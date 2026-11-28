@@ -720,6 +720,30 @@ AssetLease::~AssetLease() {
     Drop();
 }
 
+Result<AssetLease> AssetManager::DuplicateLease(const AssetLease& lease) noexcept {
+    if (impl_ == nullptr) {
+        return Result<AssetLease>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<AssetLease>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<AssetLease>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (lease.manager_ != this ||
+        !impl.ValidSlot(lease.slot_, lease.generation_, ManagerSlotKind::Lease) ||
+        impl.Slot(lease.slot_).revoked) {
+        return Result<AssetLease>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 복제본은 scope가 없다(11.7절 14).
+    return impl.MakeLease(impl.Slot(lease.slot_).package, ManagerNoIndex);
+}
+
 void AssetLease::Drop() noexcept {
     if (manager_ != nullptr) {
         manager_->impl_->PostRelease(slot_);
