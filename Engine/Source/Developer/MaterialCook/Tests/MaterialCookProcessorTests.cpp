@@ -24,6 +24,8 @@
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MaterialCook/MaterialShaderBundles.h>
+#include <MaterialSchema/VertexInputUsage.h>
+#include <ShaderCore/ShaderType.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
@@ -600,6 +602,12 @@ TEST(MaterialCook_ShaderBundlesCollect) {
     NuggetScene nuggets(scene.env.allocator);
     REQUIRE(nuggets.ready);
     MaterialShaderBundleTable table(scene.env.allocator);
+    // 사용 대상 StaticMesh는 Record에 셰이더 타입 id로 담긴다(MSR20).
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto name = scene.env.source->Names()->TryIntern(material::StaticMeshVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
     CookOut out(scene.env.allocator);
     REQUIRE(scene.Cook(out, nuggets.cache.Get(), false, &table));
     REQUIRE(table.Size() == 1);
@@ -649,9 +657,14 @@ TEST(MaterialCook_ShaderBundlesCollect) {
         CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
     }
 
-    // verify: 다시 만든 Record가 같으면 통과, 집합 id가 다르면 NuggetMismatch다.
+    // 정점 입력 id다(이름 해시 — RS0a의 VertexInputType id와 같은 규칙).
     const MaterialShaderBundleRecord* stored = table.Find(entry.asset, entry.cookKey);
     REQUIRE(stored != nullptr);
+    REQUIRE(stored->vertexInputTypes.Size() == 1);
+    CHECK(stored->vertexInputTypes[0] ==
+          shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
+
+    // verify: 다시 만든 Record가 같으면 통과, 집합 id가 다르면 NuggetMismatch다.
     TestRebuilder rebuilder(*stored);
     REQUIRE(source.Bind(&table, &rebuilder));
     request.verifyNuggets = true;

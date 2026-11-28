@@ -30,7 +30,7 @@ inline constexpr NuggetProcessorId MaterialShaderBundleNuggetId{
 inline constexpr StringView MaterialShaderBundleBucket = "material_shader_bundles";
 
 // 값 형식 버전·part 수다.
-inline constexpr uint32 MaterialShaderBundleRecordVersion = 1;
+inline constexpr uint32 MaterialShaderBundleRecordVersion = 2;
 inline constexpr uint32 MaterialShaderBundleRecordParts = 2;
 
 struct MaterialShaderBundleRecord {
@@ -42,7 +42,8 @@ struct MaterialShaderBundleRecord {
     Array<MaterialShaderSetData> sets;
     // (형식, 품질) 대상 순이다.
     Array<MaterialShaderBundleEntry> entries;
-    // 사용 대상 정점 입력 타입 id다(shader::VertexInputTypeId — MS3g·RS0 전에는 빈다).
+    // 사용 대상 정점 입력 타입 id다(shader::VertexInputTypeId = ShaderTypeNameHash(usage 이름),
+    // 선언 순).
     Array<uint64> vertexInputTypes;
 };
 

@@ -109,6 +109,24 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     REQUIRE(read.customOutputs.Size() == 1);
     CHECK(read.customOutputs[0].View() == StringView("BentNormal"));
 
+    // 고정 부분 읽기(MSR20)는 같은 칸과 이름 수, 같은 consumed를 준다.
+    MaterialShaderTraitsFixed fixed;
+    usize fixedConsumed = 0;
+    REQUIRE(ReadMaterialShaderTraitsFixed(bytes.View(), fixed, fixedConsumed));
+    CHECK(fixedConsumed == bytes.Size());
+    CHECK(fixed.domain == traits.domain);
+    CHECK(fixed.blendMode == traits.blendMode);
+    CHECK(fixed.twoSided == traits.twoSided);
+    CHECK(fixed.shadingModels == traits.shadingModels);
+    CHECK(fixed.translucencyPass == traits.translucencyPass);
+    CHECK(fixed.castsShadow == traits.castsShadow);
+    CHECK(fixed.usesPdo == traits.usesPdo);
+    CHECK(fixed.vertexFeatures == traits.vertexFeatures);
+    CHECK(fixed.pixelFeatures == traits.pixelFeatures);
+    CHECK(fixed.minimumTier == traits.minimumTier);
+    CHECK(fixed.quality == traits.quality);
+    CHECK(fixed.customOutputCount == 1);
+
     // 버전(0번 byte)·domain(4번)·불 값(9번)을 망가뜨리면 CorruptData, 잘린 바이트도 같다.
     const usize corruptAt[] = {0, 4, 9};
     for (usize at : corruptAt) {
@@ -117,7 +135,13 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
         broken[at] = 0xff;
         CHECK(ReadMaterialShaderTraits(broken.View(), read, consumed).Error() ==
               ErrorCode::CorruptData);
+        CHECK(ReadMaterialShaderTraitsFixed(broken.View(), fixed, consumed).Error() ==
+              ErrorCode::CorruptData);
     }
+
+    CHECK(ReadMaterialShaderTraitsFixed(Span<const uint8>(bytes.Data(), bytes.Size() - 1), fixed,
+                                        consumed)
+              .Error() == ErrorCode::CorruptData);
 
     CHECK(
         ReadMaterialShaderTraits(Span<const uint8>(bytes.Data(), bytes.Size() - 1), read, consumed)

@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCompiler/MaterialConstants.h>
@@ -23,6 +24,7 @@
 #include <MaterialCook/MaterialTranslationKey.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <ShaderCore/ShaderType.h>
 
 // Material 쿠킹 처리기다(Docs/Design/MaterialSystem 12.8절 MS3d3).
 namespace rocks {
@@ -295,6 +297,10 @@ public:
             }
         }
 
+        if (auto recorded = RecordVertexInputs(material); !recorded) {
+            return CookFail(context_, AssetDiagnosticCode::None, recorded.Error());
+        }
+
         for (const CookTarget& target : targets_) {
             material::MaterialFormatArtifact entry(formatArtifacts.GetAllocator());
             if (auto assigned = entry.formatId.TryAssign(target.formatId); !assigned) {
@@ -351,6 +357,26 @@ public:
     MaterialShaderBundleRecord bundles;
 
 private:
+    // 사용 대상 정점 입력 이름을 셰이더 타입 id(ShaderTypeNameHash)로 Record에 담는다(12.8절
+    // MSR20 — 등록 전인 타입 이름도 담는다: 셰이더 컴파일이 등록된 타입만 짝짓는다).
+    Result<void> RecordVertexInputs(const Material& material) noexcept {
+        NamePool& names = *context_.registry->Names();
+        bundles.vertexInputTypes.Clear();
+        for (const Name& input : material.usage.vertexInputs) {
+            auto lease = names.Acquire(input);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            const uint64 id = shader::ShaderTypeNameHash(lease.Value().View());
+            if (auto pushed = bundles.vertexInputTypes.TryPushBack(id); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> TranslateTarget(const Material& material, usize index) noexcept {
         CookTarget& target = targets_[index];
         MaterialTranslationKeyDesc desc;
