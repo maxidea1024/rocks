@@ -5,6 +5,8 @@
 #include <Core/Memory/Allocator.h>
 #include <Texture/TextureEnums.h>
 
+#include "TextureUeColorTables.h"
+
 // 텍스처 빌드의 작업 픽셀과 공용 단계다(Docs/Design/AssetSystem 12.13절·12.14절 A5j2b). 빌드
 // (TextureBuild.cpp)와 원본 변환(TextureSourceConvert.cpp)이 같은 풀기·재표본·양자화를 쓴다(두 번
 // 구현하지 않는다).
@@ -72,6 +74,16 @@ Result<void> ResampleLevel(Allocator& allocator, Level& level, uint32 targetX,
 // UE FColor::QuantizeUNormFloatTo8·16이다((uint)(0.5f + Clamp01NansTo0(v) × 최대)).
 uint8 QuantizeUnorm8Value(float value) noexcept;
 uint16 QuantizeUnorm16Value(float value) noexcept;
+
+// UE 8·16비트 정수 → float다(12.18 TP2a — FColor::DequantizeUNorm8ToFloat·DequantizeUNorm16ToFloat,
+// FLinearColor(FColor)의 알파, CopyImage: 역수를 곱한다 — 나눗셈과 마지막 bit가 다를 수 있다).
+inline float UeUnorm8ToFloat(uint32 value) noexcept {
+    return static_cast<float>(value) * (1.0f / 255.0f);
+}
+
+inline float UeUnorm16ToFloat(uint32 value) noexcept {
+    return static_cast<float>(value) * (1.0f / 65535.0f);
+}
 
 // 작업 픽셀 byte 수가 빌드 상한(TextureBuildMaxWorkingBytes) 안인지다.
 bool WithinTextureWorkingBytes(uint64 x, uint64 y, uint64 z, uint64 layers) noexcept;

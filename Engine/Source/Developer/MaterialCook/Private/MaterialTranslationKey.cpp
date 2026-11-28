@@ -193,50 +193,6 @@ Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
     return Result<void>::Success();
 }
 
-// custom 속성 표 서명이다(null이면 "builtin", 아니면 등록 정의를 id 순으로 — 12.8절 키 세부).
-Result<void> WriteAttributes(NuggetKeyWriter& writer,
-                             const material::MaterialAttributeTable* table) noexcept {
-    if (table == nullptr) {
-        writer.WriteString("builtin");
-        return Result<void>::Success();
-    }
-
-    SystemAllocator scratch;
-    Array<const material::MaterialAttributeDefinition*> order(scratch);
-    for (usize index = 0; index < table->Size(); ++index) {
-        if (auto pushed = order.TryPushBack(&table->At(index)); !pushed) {
-            return pushed;
-        }
-    }
-
-    for (usize index = 1; index < order.Size(); ++index) {
-        for (usize at = index; at > 0 && GuidLess(order[at]->id, order[at - 1]->id); --at) {
-            const material::MaterialAttributeDefinition* swap = order[at];
-            order[at] = order[at - 1];
-            order[at - 1] = swap;
-        }
-    }
-
-    writer.WriteString("registered");
-    writer.WriteList(order.Size());
-    for (const material::MaterialAttributeDefinition* definition : order) {
-        writer.WriteGuid(definition->id);
-        writer.WriteString(definition->name);
-        writer.WriteU32(static_cast<uint32>(definition->type));
-        writer.WriteU32(definition->defaultValue.componentCount);
-        for (float value : definition->defaultValue.values) {
-            writer.WriteF32(value);
-        }
-
-        writer.WriteU32(static_cast<uint32>(definition->frequency));
-        writer.WriteBool(definition->hidden);
-        writer.WriteString(definition->customOutput);
-        writer.WriteU32(definition->customOutputIndex);
-    }
-
-    return Result<void>::Success();
-}
-
 // 텍스처 참조 위치 하나다(그래프 asset·노드 id·필드 순으로 정렬해 쓴다 — 저장 순서와 무관).
 struct TextureSite {
     Guid graph;
@@ -342,6 +298,50 @@ Result<void> WriteTextureSites(NuggetKeyWriter& writer,
 
 } // namespace
 
+Result<void>
+WriteMaterialAttributeSignature(NuggetKeyWriter& writer,
+                                const material::MaterialAttributeTable* table) noexcept {
+    if (table == nullptr) {
+        writer.WriteString("builtin");
+        return Result<void>::Success();
+    }
+
+    SystemAllocator scratch;
+    Array<const material::MaterialAttributeDefinition*> order(scratch);
+    for (usize index = 0; index < table->Size(); ++index) {
+        if (auto pushed = order.TryPushBack(&table->At(index)); !pushed) {
+            return pushed;
+        }
+    }
+
+    for (usize index = 1; index < order.Size(); ++index) {
+        for (usize at = index; at > 0 && GuidLess(order[at]->id, order[at - 1]->id); --at) {
+            const material::MaterialAttributeDefinition* swap = order[at];
+            order[at] = order[at - 1];
+            order[at - 1] = swap;
+        }
+    }
+
+    writer.WriteString("registered");
+    writer.WriteList(order.Size());
+    for (const material::MaterialAttributeDefinition* definition : order) {
+        writer.WriteGuid(definition->id);
+        writer.WriteString(definition->name);
+        writer.WriteU32(static_cast<uint32>(definition->type));
+        writer.WriteU32(definition->defaultValue.componentCount);
+        for (float value : definition->defaultValue.values) {
+            writer.WriteF32(value);
+        }
+
+        writer.WriteU32(static_cast<uint32>(definition->frequency));
+        writer.WriteBool(definition->hidden);
+        writer.WriteString(definition->customOutput);
+        writer.WriteU32(definition->customOutputIndex);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<Sha256Digest>
 ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
     // 키·모으기·hook은 같은 NamePool을 쓴다(다르면 노드 종류·참조 위치가 조용히 빈다).
@@ -419,7 +419,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
     }
 
     WriteTarget(writer, desc.target);
-    if (auto attributes = WriteAttributes(writer, desc.attributes); !attributes) {
+    if (auto attributes = WriteMaterialAttributeSignature(writer, desc.attributes); !attributes) {
         return Result<Sha256Digest>::Failure(attributes.Error());
     }
 

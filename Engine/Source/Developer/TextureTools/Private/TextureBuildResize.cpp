@@ -21,7 +21,6 @@ namespace rocks::texture_build_detail {
 namespace build_resize {
 
 // 16비트 정수·16F 상한이다.
-constexpr double Unorm8Max = 255.0;
 constexpr double Unorm16Max = 65535.0;
 
 // 원본 종류다(12.4.3절 열).
@@ -126,13 +125,14 @@ Result<void> DecodeFormat(TextureSourceFormat format, Decode decode, uint32 widt
     const uint32 channels = ChannelsOf(format);
     const usize texels = out.texels.Size() / Channels;
     const usize texelBytes = TextureSourceTexelBytes(format);
-    // 8비트 색 표(디코딩 방식마다 256개 — 같은 값이면 같은 float).
+    // 8비트 색 표(UE CopyImage·FLinearColor(FColor)와 같은 값 — sRGB는 UE 리터럴 표, 레거시 감마는
+    // Pow22OneOver255Table, 선형은 v × (1/255), 12.18 TP2a).
     float table[256];
     if (source == SourceClass::Unorm8) {
         for (uint32 value = 0; value < 256; ++value) {
-            table[value] = decode == Decode::Srgb
-                               ? deterministic::SrgbByteToLinear(static_cast<uint8>(value))
-                               : DecodeChannel(value, Unorm8Max, decode);
+            table[value] = decode == Decode::Srgb      ? UeSrgbToLinearTable[value]
+                           : decode == Decode::Gamma22 ? UePow22OneOver255Table[value]
+                                                       : UeUnorm8ToFloat(value);
         }
     }
 
@@ -144,8 +144,7 @@ Result<void> DecodeFormat(TextureSourceFormat format, Decode decode, uint32 widt
             for (uint32 channel = 0; channel < channels; ++channel) {
                 const bool alpha = (channels == 2 && channel == 1) || channel == 3;
                 color[alpha ? Alpha : channel] =
-                    alpha ? static_cast<float>(static_cast<double>(texel[channel]) / Unorm8Max)
-                          : table[texel[channel]];
+                    alpha ? UeUnorm8ToFloat(texel[channel]) : table[texel[channel]];
             }
 
             break;
@@ -153,9 +152,11 @@ Result<void> DecodeFormat(TextureSourceFormat format, Decode decode, uint32 widt
             for (uint32 channel = 0; channel < channels; ++channel) {
                 const bool alpha = (channels == 2 && channel == 1) || channel == 3;
                 const uint32 value = LoadLe16(texel + channel * 2);
-                color[alpha ? Alpha : channel] =
-                    alpha ? static_cast<float>(static_cast<double>(value) / Unorm16Max)
-                          : DecodeChannel(value, Unorm16Max, decode);
+                // 16비트 선형·알파는 UE v × (1/65535)다. sRGB 인코딩 강제는 색 관리 범위라 아직
+                // 정확 계산이다(12.18 범위 밖).
+                color[alpha ? Alpha : channel] = alpha || decode == Decode::Linear
+                                                     ? UeUnorm16ToFloat(value)
+                                                     : DecodeChannel(value, Unorm16Max, decode);
             }
 
             break;

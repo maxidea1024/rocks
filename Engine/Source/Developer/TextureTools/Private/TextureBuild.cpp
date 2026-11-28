@@ -624,12 +624,13 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     if (targetX != level.width || targetY != level.height || targetZ != level.depth) {
         Result<void> changed = Result<void>::Success();
         if (pad) {
-            // 채움 색은 8비트 sRGB로 디코딩한다(UE FLinearColor(FColor) — 원본 형식과 무관).
+            // 채움 색은 8비트 sRGB로 디코딩한다(UE FLinearColor(FColor) — 원본 형식과 무관, UE 표·
+            // 역수 곱 — 12.18 TP2a).
             const Color color = settings.paddingColor;
-            const float fill[Channels] = {deterministic::SrgbByteToLinear(color.r),
-                                          deterministic::SrgbByteToLinear(color.g),
-                                          deterministic::SrgbByteToLinear(color.b),
-                                          static_cast<float>(color.a) * (1.0f / 255.0f)};
+            const float fill[Channels] = {texture_build_detail::UeSrgbToLinearTable[color.r],
+                                          texture_build_detail::UeSrgbToLinearTable[color.g],
+                                          texture_build_detail::UeSrgbToLinearTable[color.b],
+                                          texture_build_detail::UeUnorm8ToFloat(color.a)};
             changed =
                 Pad(allocator, level, targetX, targetY, targetZ, settings.padWithBorderColor, fill);
         } else {
