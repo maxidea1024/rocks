@@ -49,7 +49,9 @@ constexpr uint32 OpMemberDecorateString = 5633;
 
 constexpr uint32 DecorationBlock = 2;
 constexpr uint32 DecorationBufferBlock = 3;
+constexpr uint32 DecorationInvariant = 18;
 constexpr uint32 DecorationBuiltIn = 11;
+constexpr uint32 BuiltInPosition = 0;
 constexpr uint32 DecorationLocation = 30;
 constexpr uint32 DecorationBinding = 33;
 constexpr uint32 DecorationDescriptorSet = 34;
@@ -283,6 +285,11 @@ public:
             auto located = RewriteInputLocations();
             if (!located) {
                 return located;
+            }
+
+            auto invariant = DecorateInvariantPosition();
+            if (!invariant) {
+                return invariant;
             }
         }
 
@@ -592,6 +599,60 @@ private:
             }
 
             words_[decoration->literal] = location;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 정점 단계의 BuiltIn Position 출력 변수에 Invariant 장식을 더한다(ShaderSystem 7.2절 8항 개정
+    // 73 — GLSL invariant gl_Position·Vulkan 위치 불변, Renderer 21.3절). DXC는 HLSL precise를 연산
+    // NoContraction으로만 내고 Invariant 장식은 내지 않는다(UE는 DXC 갈래의
+    // -fspv-svposition-implicit-invariant — ShaderConductorContext.h:99, SPIR-V 경로 기본값). 이미
+    // 있으면 더하지 않는다.
+    Result<void> DecorateInvariantPosition() noexcept {
+        bool found = false;
+        for (const Decoration& decoration : decorations_) {
+            if (decoration.kind != DecorationBuiltIn ||
+                words_[decoration.literal] != BuiltInPosition) {
+                continue;
+            }
+
+            bool output = false;
+            for (const Variable& variable : variables_) {
+                output = output ||
+                         (variable.id == decoration.target && variable.storage == StorageOutput);
+            }
+
+            bool already = false;
+            for (const Decoration& other : decorations_) {
+                already = already ||
+                          (other.target == decoration.target && other.kind == DecorationInvariant);
+            }
+
+            found = found || output;
+            if (!output || already) {
+                continue;
+            }
+
+            Insertion insertion;
+            insertion.after = decoration.instruction;
+            insertion.count = 3;
+            insertion.words[0] = (3u << 16) | OpDecorate;
+            insertion.words[1] = decoration.target;
+            insertion.words[2] = DecorationInvariant;
+            auto inserted = insertions_.TryPushBack(insertion);
+            if (!inserted) {
+                return inserted;
+            }
+        }
+
+        // 정점 셰이더는 위치 출력 변수가 있어야 한다(DXC는 gl_PerVertex 블록이 아니라 변수 하나로
+        // 낸다 — 다른 꼴이 오면 Invariant를 빠뜨리지 않도록 크게 실패한다).
+        if (!found) {
+            return Reject(
+                diagnostics_,
+                StringView(
+                    "vertex shader has no BuiltIn Position output variable to mark Invariant"));
         }
 
         return Result<void>::Success();

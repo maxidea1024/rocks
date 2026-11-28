@@ -158,6 +158,9 @@ struct ROCKS_SHADERCOMPILERCOMMON_API ShaderFormatDefinition {
     // 플랫폼 분류 비트(ShaderPlatformClassBits — "platformClass", 16.5절 SSD89)다. OpenGL backend는
     // Mobile을 담아야 한다.
     uint32 platformClasses = 0;
+    // 기능 등급("capabilityTier" — 12.1절 개정 73, 머티리얼 MSR9)이다. Mobile 분류 형식은
+    // Mobile이고, Sm6은 셰이더 모델 6 이상이어야 한다.
+    ShaderCapabilityTier capabilityTier = ShaderCapabilityTier::Mobile;
     ShaderFormatProducer producers[MaxShaderFormatProducers] = {};
     usize producerCount = 0;
     // 파일 byte의 SHA-256(job 키 3항).

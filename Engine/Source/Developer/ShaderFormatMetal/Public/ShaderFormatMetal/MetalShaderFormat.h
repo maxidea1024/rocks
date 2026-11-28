@@ -23,7 +23,8 @@
 namespace rocks::shader {
 
 // 처리기 버전이다(형식 정의 processor.version).
-inline constexpr uint32 MetalShaderProcessorVersion = 5;
+// 6: SPIR-V 정점 BuiltIn Position Invariant 장식(RewriteSpirv — ShaderSystem 개정 73).
+inline constexpr uint32 MetalShaderProcessorVersion = 6;
 
 class ROCKS_SHADERFORMATMETAL_API MetalShaderFormatBackend final : public ShaderFormatBackend {
 public:

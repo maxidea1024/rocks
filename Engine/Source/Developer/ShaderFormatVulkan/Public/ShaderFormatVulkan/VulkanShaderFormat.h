@@ -13,7 +13,8 @@
 namespace rocks::shader {
 
 // 처리기 버전이다(형식 정의 processor.version).
-inline constexpr uint32 VulkanShaderProcessorVersion = 6;
+// 7: SPIR-V 정점 BuiltIn Position Invariant 장식(RewriteSpirv — ShaderSystem 개정 73).
+inline constexpr uint32 VulkanShaderProcessorVersion = 7;
 
 class ROCKS_SHADERFORMATVULKAN_API VulkanShaderFormatBackend final : public ShaderFormatBackend {
 public:
