@@ -9,10 +9,11 @@
 #include <Core/Text/StringBuilder.h>
 #include <HostConfig/HostSettings.h>
 #include <ShaderCompiler/ShaderNugget.h>
+#include <ShaderCompiler/ShaderWorkerLocation.h>
 #include <ShaderCore/ShaderVirtualPath.h>
-#include <TargetProfiles/TargetProfile.h>
 #include <stdio.h>
 #include <string.h>
+#include <TargetProfiles/TargetProfile.h>
 
 // 셰이더 라이브러리 비에셋 산출물 단계(Docs/Design/ShaderSystem 16.1절 SSD44–SSD46)다. 규칙은 공개
 // 헤더 주석을 따른다.
@@ -386,9 +387,10 @@ private:
                 return ReportEnvironment(ErrorCode::CapacityExceeded,
                                          "the worker path is too long");
             }
-        } else if (!compile_support::FindWorkerNextToExecutable(worker_)) {
+        } else if (!FindShaderCompileWorker(worker_, sizeof(worker_))) {
             return ReportEnvironment(ErrorCode::NotFound,
-                                     "ShaderCompileWorker is not next to this executable");
+                                     "ShaderCompileWorker is neither next to this executable nor "
+                                     "in the ShaderCompileWorker target output");
         }
 
         const int work = snprintf(work_, sizeof(work_), "%.*s/%s",
