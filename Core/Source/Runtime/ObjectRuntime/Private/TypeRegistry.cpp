@@ -270,6 +270,17 @@ void TypeRegistry::DestroyRecord(Record* record) noexcept {
         --record->base->dependents;
     }
 
+    if (record->subobjectTypes) {
+        platform::LockGuard lock(gate_);
+        for (usize index = 0; index < record->schema.subobjects.Size(); ++index) {
+            if (record->subobjectTypes[index]->dependents == 0) {
+                platform::Fatal("TypeRegistry subobject type dependency underflow");
+            }
+
+            --record->subobjectTypes[index]->dependents;
+        }
+    }
+
     if (record->fieldTypes) {
         platform::LockGuard lock(gate_);
         for (usize index = 0; index < record->schema.fields.Size(); ++index) {
@@ -286,6 +297,15 @@ void TypeRegistry::DestroyRecord(Record* record) noexcept {
 
                 --target->dependents;
             }
+        }
+    }
+
+    // 선언 subobject 기본값 상태(Prefab 10.6절 — 같은 블록에 항목·byte)를 해제한다.
+    if (SubobjectDefaultsState* subobjectDefaults = record->subobjectDefaults) {
+        record->subobjectDefaults = nullptr;
+        subobjectDefaults->~SubobjectDefaultsState();
+        if (!allocator_.Deallocate(subobjectDefaults)) {
+            platform::Fatal("TypeRegistry subobject defaults ownership mismatch");
         }
     }
 
