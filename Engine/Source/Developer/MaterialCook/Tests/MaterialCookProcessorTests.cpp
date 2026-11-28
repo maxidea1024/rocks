@@ -1,4 +1,5 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+#include "../../ShaderCompiler/Tests/ShaderManagerTestSupport.h"
 
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
@@ -25,7 +26,14 @@
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MaterialCook/MaterialShaderBundles.h>
 #include <MaterialSchema/VertexInputUsage.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <ShaderCompiler/ShaderCompileManager.h>
+#include <ShaderCompiler/ShaderLibraryCook.h>
+#include <ShaderCompiler/ShaderSourceTree.h>
+#include <ShaderCompilerCommon/ShaderFormatDefinition.h>
+#include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderType.h>
+#include <ShaderCore/ShaderTypeRegistry.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
@@ -48,6 +56,8 @@
 // 형식 사실을 담는지 본다.
 using namespace rocks;
 namespace material_cook_processor_tests_file {
+
+namespace manager_test = rocks::shader_manager_test;
 
 namespace {
 
@@ -269,6 +279,25 @@ struct ProcessorScene {
         return context;
     }
 
+    // 번역 대상 형식을 실제 형식 하나로 바꾼다(프로필 = backend 하나·형식 하나).
+    bool UseFormat(const shader::ShaderFormatFacts& facts, StringView backendName) noexcept {
+        for (shader::ShaderFormatFacts& slot : formats) {
+            slot = facts;
+        }
+
+        profile.graphicsBackends.Clear();
+        profile.shaderFormats.Clear();
+        String backend(env.allocator);
+        String key(env.allocator);
+        String format(env.allocator);
+        ShaderFormatList list(env.allocator);
+        return backend.TryAssign(backendName).IsOk() && key.TryAssign(backendName).IsOk() &&
+               format.TryAssign(facts.FormatId()).IsOk() &&
+               list.formats.TryPushBack(Move(format)).IsOk() &&
+               profile.graphicsBackends.TryPushBack(Move(backend)).IsOk() &&
+               profile.shaderFormats.FindOrAdd(Move(key), Move(list)).IsOk();
+    }
+
     Result<void> Cook(CookOut& out, NuggetCache* nuggets = nullptr, bool verify = false,
                       MaterialShaderBundleTable* table = nullptr) noexcept {
         MaterialCookProcessor processor(env.allocator,
@@ -347,6 +376,25 @@ public:
     Array<String> formats;
     Array<Sha256Digest> sets;
     Array<AssetDiagnosticCode> reports;
+};
+
+// 넘긴 묶음을 그대로 모은다(가리키는 값은 실행 안 표·프로필이 쥔다).
+class KeepBundleSink final : public shader::MaterialShaderBundleSink {
+public:
+    explicit KeepBundleSink(Allocator& allocator) noexcept : bundles(allocator) {
+    }
+
+    Result<void> Add(const shader::MaterialShaderBundle& bundle) noexcept override {
+        return bundles.TryPushBack(bundle);
+    }
+
+    Result<void> Report(const CookDiagnostic&) noexcept override {
+        ++reports;
+        return Result<void>::Success();
+    }
+
+    Array<shader::MaterialShaderBundle> bundles;
+    uint32 reports = 0;
 };
 
 // 시험 다시 만들기 hook이다(record를 그대로, 또는 집합 id 하나를 바꿔 돌려준다).
@@ -687,6 +735,129 @@ TEST(MaterialCook_ShaderBundlesCollect) {
     }
 
     source.Unbind();
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+// MS3f(12.8절): 실제 형식(D3D12_SM6)으로 쿠킹한 머티리얼의 셰이더 묶음이 RendererShaders pass
+// 타입으로 Project 라이브러리에 실제로 컴파일된다(Unlit·Opaque·PDO — 머티리얼 pass 타입 넷).
+TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
+    constexpr StringView FormatId = "D3D12_SM6";
+    char worker[manager_test::ManagerPathBytes];
+    if (!manager_test::WorkerExecutable(worker)) {
+        printf("[SKIP] MaterialCook_ShaderLibraryCompilesCookedMaterial: no ShaderCompileWorker\n");
+        return;
+    }
+
+    shader_source_test::Fixture work;
+    REQUIRE(work.Make("materialcooklibrary"));
+    if (!manager_test::ToolsReady(worker, work)) {
+        printf("[SKIP] MaterialCook_ShaderLibraryCompilesCookedMaterial: shader tool store is not "
+               "bootstrapped\n");
+        return;
+    }
+
+    Allocator& allocator = manager_test::TestAllocator();
+    shader::ShaderFormatSnapshot snapshot(allocator);
+    REQUIRE(shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, FormatId, snapshot));
+
+    // 1. 쿠킹: 사용 대상 StaticMesh, 실행 안 표에 Record.
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.UseFormat(shader::MakeShaderFormatFacts(snapshot.definition), "D3D12"));
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto name = scene.env.source->Names()->TryIntern(material::StaticMeshVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    MaterialShaderBundleTable table(scene.env.allocator);
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out, nullptr, false, &table));
+
+    // 2. 묶음 원천이 프로필 형식의 묶음을 넘긴다.
+    CookedManifestEntry entry(scene.env.allocator);
+    entry.asset = asset_test::FixedId(MaterialIdValue);
+    entry.type = GeneratedType<Material>::Id();
+    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    const CookedManifestEntry* packages[] = {&entry};
+    CookArtifactRequest request;
+    request.allocator = &scene.env.allocator;
+    request.profile = &scene.profile;
+    request.packages = Span<const CookedManifestEntry* const>(packages);
+    MaterialShaderBundles source;
+    REQUIRE(source.Bind(&table, nullptr));
+    KeepBundleSink sink(scene.env.allocator);
+    REQUIRE(source.Collect(request, sink));
+    source.Unbind();
+    REQUIRE(sink.bundles.Size() == 1);
+    CHECK(sink.reports == 0);
+
+    // 3. RendererShaders 타입으로 Project 라이브러리를 컴파일한다.
+    shader::ShaderTypeRegistry registry(allocator);
+    REQUIRE(registry.Register(render::RendererShaderTypes()));
+    REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+    REQUIRE(registry.Freeze());
+    char engine[manager_test::ManagerPathBytes];
+    REQUIRE(shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)));
+    shader::ShaderSourceTree tree(allocator);
+    REQUIRE(tree.Mount("/Engine", StringView(engine)));
+    manager_test::KeyEnv keys;
+    REQUIRE(keys.registered);
+    char workRoot[manager_test::ManagerPathBytes];
+    REQUIRE(snprintf(workRoot, sizeof(workRoot), "%s/Work", work.Path()) > 0);
+    shader::ShaderCompileManagerConfig config;
+    config.allocator = &allocator;
+    config.tree = &tree;
+    config.reflection = keys.Reflection();
+    config.workerExecutable = StringView(worker);
+    config.workRoot = StringView(workRoot);
+    shader::ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+
+    const shader::ShaderFormatSnapshot* const formats[] = {&snapshot};
+    shader::ShaderLibraryCookDesc desc;
+    desc.allocator = &allocator;
+    desc.registry = &registry;
+    desc.formats = Span<const shader::ShaderFormatSnapshot* const>(formats);
+    desc.library = shader::ShaderLibraryKind::Project;
+    desc.manager = &manager;
+    desc.materialBundles = sink.bundles.View();
+    shader::ShaderLibraryCookReport report(allocator);
+    Array<uint8> library(allocator);
+    const Result<void> compiled = shader::CompileShaderLibrary(desc, report, library);
+    for (const shader::ShaderLibraryCookJobFailure& failure : report.failures) {
+        if (failure.status == shader::ShaderCompileStatus::UnsupportedCapability) {
+            printf("[SKIP] MaterialCook_ShaderLibraryCompilesCookedMaterial: this host cannot "
+                   "build %s\n",
+                   failure.formatId);
+            return;
+        }
+
+        fprintf(stderr, "%s %s: %s\n%.*s\n", failure.formatId, failure.typeName,
+                shader::ShaderCompileStatusName(failure.status),
+                static_cast<int>(failure.diagnostics.ByteCount()), failure.diagnostics.Data());
+    }
+
+    REQUIRE(compiled);
+    CHECK(report.failures.IsEmpty());
+    CHECK(report.bundleProblems.IsEmpty());
+    REQUIRE(report.formats.Size() == 1);
+    CHECK(report.formats[0].materialBundles == 1);
+
+    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 넷이다(Renderer 21.4절 거르기 표).
+    shader::ShaderLibraryView view;
+    REQUIRE(view.Open(library.View()));
+    CHECK(view.Kind() == shader::ShaderLibraryKind::Project);
+    CHECK(view.EntryCount() == 4);
+    const uint64 bundleId = shader::MaterialShaderBundleId(sink.bundles[0].shaderSetId);
+    const StringView passTypes[] = {"DepthPassVertex", "DepthPassPixel", "ForwardOpaqueVertex",
+                                    "ForwardOpaquePixel"};
+    for (const StringView name : passTypes) {
+        shader::ShaderLibraryEntry found;
+        CHECK(view.Find(shader::ShaderLibraryKey{bundleId, shader::ShaderTypeNameHash(name),
+                                                 render::StaticMeshVertexInputName.hash, 0},
+                        found));
+    }
 }
 #endif
 
