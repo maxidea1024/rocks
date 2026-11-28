@@ -15,10 +15,11 @@
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
+#include <ShaderCompiler/ShaderWorkerLocation.h>
 #include <ShaderCompilerCommon/ShaderDebugSymbols.h>
-#include <Task/WorkerScheduler.h>
 #include <stdio.h>
 #include <string.h>
+#include <Task/WorkerScheduler.h>
 
 // shader-compile 명령이다(SC13). 규칙은 공개 헤더 주석을 따른다.
 namespace rocks::shader {
@@ -374,9 +375,11 @@ private:
             snprintf(worker_, sizeof(worker_), "%.*s",
                      static_cast<int>(context_.workerExecutable.ByteCount()),
                      context_.workerExecutable.Data());
-        } else if (!compile_support::FindWorkerNextToExecutable(worker_)) {
+        } else if (!FindShaderCompileWorker(worker_, sizeof(worker_))) {
             return Fail(output_, ExitFailed,
-                        "%s: ShaderCompileWorker is not next to this executable\n", CommandName);
+                        "%s: ShaderCompileWorker is neither next to this executable nor in the "
+                        "ShaderCompileWorker target output\n",
+                        CommandName);
         }
 
         snprintf(formats_, sizeof(formats_), "%s/Config/ShaderFormats", engine_);

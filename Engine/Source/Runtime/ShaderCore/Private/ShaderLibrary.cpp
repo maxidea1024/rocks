@@ -17,7 +17,8 @@ namespace library_detail {
 // 머리 칸 오프셋이다(공개 헤더 표와 같다).
 constexpr usize VersionAt = 4;
 constexpr usize KindAt = 8;
-constexpr usize KindPadAt = 9;
+constexpr usize CapabilityTierAt = 9;
+constexpr usize KindPadAt = 10;
 constexpr usize FormatIdAt = 16;
 constexpr usize FormatShaAt = 48;
 constexpr usize TypeSetShaAt = 80;
@@ -272,9 +273,10 @@ Result<void> BuildShaderLibrary(const ShaderLibraryBuildDesc& desc, Allocator& a
     if (static_cast<uint8>(desc.kind) > LastKind ||
         static_cast<uint8>(desc.facts.backend) > LastBackend ||
         !core_detail::IsShaderFormatId(desc.facts.FormatId()) ||
-        (desc.facts.platformClasses & ~AllShaderPlatformClasses) != 0) {
-        return Reject(reason, "shader library kind, backend, format id or platform classes are "
-                              "invalid");
+        (desc.facts.platformClasses & ~AllShaderPlatformClasses) != 0 ||
+        desc.facts.capabilityTier > ShaderCapabilityTier::Sm6) {
+        return Reject(reason, "shader library kind, backend, format id, platform classes or "
+                              "capability tier are invalid");
     }
 
     const Span<const ShaderLibraryBuildEntry> entries = desc.entries;
@@ -373,6 +375,7 @@ Result<void> BuildShaderLibrary(const ShaderLibraryBuildDesc& desc, Allocator& a
                                         sizeof(ShaderLibraryMagic)));
     writer.WriteU32LE(ShaderLibraryVersion);
     writer.WriteU8(static_cast<uint8>(desc.kind));
+    writer.WriteU8(static_cast<uint8>(desc.facts.capabilityTier));
     writer.WriteZeros(FormatIdAt - KindPadAt);
     // 형식 id 칸은 NUL 뒤까지 0이다(SetShaderFormatFactsId 계약과 무관하게 정규화한다).
     const StringView formatId = desc.facts.FormatId();
@@ -499,9 +502,11 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
 
     if (file.U8(KindAt) > LastKind || !IsZero(bytes.Data() + KindPadAt, FormatIdAt - KindPadAt) ||
         file.U8(BackendAt) > LastBackend ||
-        (file.U8(PlatformClassAt) & ~AllShaderPlatformClasses) != 0 || file.U32(CountPadAt) != 0) {
+        (file.U8(PlatformClassAt) & ~AllShaderPlatformClasses) != 0 ||
+        file.U8(CapabilityTierAt) > static_cast<uint8>(ShaderCapabilityTier::Sm6) ||
+        file.U32(CountPadAt) != 0) {
         return ShaderReadStatus::Corrupt("shader library header has an invalid kind, backend, "
-                                         "platform classes or non-zero padding");
+                                         "platform classes, capability tier or non-zero padding");
     }
 
     const uint8* idField = bytes.Data() + FormatIdAt;
@@ -640,6 +645,7 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
     facts_.features = file.U32(FeaturesAt);
     facts_.deviceRequirements = file.U32(DeviceRequirementsAt);
     facts_.platformClasses = file.U8(PlatformClassAt);
+    facts_.capabilityTier = static_cast<ShaderCapabilityTier>(file.U8(CapabilityTierAt));
     uint32 limitValues[LimitCount];
     for (usize index = 0; index < LimitCount; ++index) {
         limitValues[index] = file.U32(LimitsAt + index * sizeof(uint32));

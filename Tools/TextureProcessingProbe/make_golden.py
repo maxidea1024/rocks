@@ -24,9 +24,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 TCM_RELATIVE = pathlib.Path('Engine/Source/Developer/TextureCompressor/Private/TextureCompressorModule.cpp')
 LOD_RELATIVE = pathlib.Path('Engine/Source/Runtime/Engine/Private/TextureLODSettings.cpp')
+COLOR_H_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Public/Math/Color.h')
+COLOR_CPP_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Private/Math/Color.cpp')
 OUTPUT = ROOT / 'Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden'
 EXPECTED_COMMIT = 'f45729c0b6f097038e72b52d366a62baeca3275b'
-OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin']
+OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin', 'DecodeGolden.bin']
 DETERMINISTIC_MATH = ROOT / 'Core/Source/Runtime/DeterministicMath'
 
 # 잘라 올 구간이다: (원본, 첫 줄, 마지막 줄, 마지막 줄 뒤 더 가져올 줄 수) — 양 끝을 포함하고
@@ -35,6 +37,7 @@ RANGES = [
     (TCM_RELATIVE, 'enum EMipGenAddressMode', '\tfloat KernelWeights1D[MaxKernelExtend];', 1),
     (TCM_RELATIVE, 'static float DetermineScaledThreshold(float Threshold, float Scale)', '\treturn AddressMode;', 1),
     (TCM_RELATIVE, 'void ITextureCompressorModule::GenerateMipChain(', '\t\t\tLowLevelTasks::ETaskPriority::BackgroundNormal);', 2),
+    (COLOR_CPP_RELATIVE, 'float FLinearColor::Pow22OneOver255Table[256] =', '};', 0),
     (LOD_RELATIVE, 'void UTextureLODSettings::GetMipGenSettings(const UTexture& Texture, TextureMipGenSettings& OutMipGenSettings, float& OutSharpen, uint32& OutKernelSize, bool& bOutDownsampleWithAverage, bool& bOutSharpenWithoutColorShift, bool &bOutBorderColorBlack) const', None, 0),
 ]
 
@@ -68,6 +71,21 @@ def extract(unreal: pathlib.Path) -> str:
         pieces.extend(lines[start:end + 1])
         cursors[relative] = end + 1
     return '\n'.join(pieces) + '\n'
+
+
+# FLinearColor shim 안에 include하는 Color.h sRGB 표 구간이다(클래스 멤버 선언 그대로).
+COLOR_TABLE = (COLOR_H_RELATIVE, '\tstatic constexpr float sRGBToLinearTable[] =', '\t};')
+
+
+def extract_color_table(unreal: pathlib.Path) -> str:
+    relative, first, last = COLOR_TABLE
+    lines = (unreal / relative).read_text(encoding='utf-8-sig').splitlines()
+    try:
+        start = next(i for i in range(len(lines)) if lines[i] == first)
+        end = next(i for i in range(start, len(lines)) if lines[i] == last)
+    except StopIteration:
+        sys.exit('range not found in ' + str(relative) + ': ' + first.strip())
+    return '\n'.join(lines[start:end + 1]) + '\n'
 
 
 def build(clang: pathlib.Path, work: pathlib.Path, ue_libm: bool) -> pathlib.Path:
@@ -113,7 +131,7 @@ def main() -> int:
     args = parser.parse_args()
 
     unreal = pathlib.Path(args.unreal)
-    for relative in (TCM_RELATIVE, LOD_RELATIVE):
+    for relative in (TCM_RELATIVE, LOD_RELATIVE, COLOR_H_RELATIVE, COLOR_CPP_RELATIVE):
         if not (unreal / relative).is_file():
             sys.exit(str(relative) + ' not found under ' + str(unreal))
 
@@ -125,6 +143,7 @@ def main() -> int:
     work = pathlib.Path(args.work) if args.work else pathlib.Path(tempfile.mkdtemp(prefix='texture-processing-'))
     work.mkdir(parents=True, exist_ok=True)
     (work / 'TcmExtract.inc').write_text(extract(unreal), encoding='utf-8')
+    (work / 'ColorTables.inc').write_text(extract_color_table(unreal), encoding='utf-8')
 
     reference = build(clang, work, False)
     ue = build(clang, work, True)

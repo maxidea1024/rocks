@@ -110,6 +110,12 @@ A1d(`Engine/Source/Runtime/AssetRuntime` — `AssetManager.h`, 상태: 구현)�
 12. **종료**: `Shutdown()`은 먼저 종료 중으로 표시해 새 요청을 막고(`ShuttingDown` — 이어지는 전달의 callback·`fail` 안에서 낸 요청·보류 명령·묶음 로드·scope와 티켓·묶음 티켓의 `OnReady` 등록도 `ShuttingDown`이다 — 다시 전달할 Pump가 없으므로 받지 않고 callback은 caller에 남는다. 처음 구현은 전달 뒤에 표시해 그 안에서 낸 요청의 callback이 영영 불리지 않을 수 있었다 — 리뷰 지적, 고침) 모든 scope를 Revoke하고 아직 부르지 않은 callback·보류 명령 실패 함수에 `ShuttingDown`을 한 번 전달한 뒤 로더를 Shutdown하고(공개 패키지 RootRef를 놓는다) Registry를 끝낸다. 그 뒤 lease·티켓 객체의 소멸은 회수된 슬롯이라 무동작이다. AssetManager 파괴 때 lease·티켓 객체가 남아 있으면 `platform::Fatal`(6).
 13. **시험 방법**: Discard Busy는 그 패키지 아래 공개 전 객체를 만든 `ConstructionContext`를 열어 두어 결정적으로 만든다(Discard 계약 — 부분 트리에 Reserved 객체가 있으면 Busy). 다른 스레드 해제는 스레드에서 lease 소멸 → Join → Pump(명시 순서). 시나리오 23·28은 상태(Resident·Closing·revive·Discarding·끝)와 전이마다 시험을 대응시킨다(14.1.7절 대조표).
 
+14. **lease 복제(CL-R1, 2026-11-29 — 렌더 RS0b 요구, 엔진 런타임 33.5절)**: `Result<AssetLease> AssetManager::DuplicateLease(const AssetLease& lease)`는 같은 상주 단위에 lease를 하나 더 만든다(단위의 lease 계수 + 1). Game 스레드에서 부른다.
+   - 복제본은 scope가 없다. 원본 scope를 Revoke해도 복제본은 남아 상주를 붙잡고, 그 단위는 복제본을 놓은 뒤 다음 Pump에서 풀린다. 렌더 lane이 쥐는 복제본이면 늦어지는 시간은 GPU 완료 gate까지(frame slot 수 정도)다.
+   - 오류: AssetManager 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 회수(Revoke·Shutdown)·무효·다른 AssetManager의 lease StaleHandle, 할당 실패 OutOfMemory.
+   - AssetLease는 lane 전달 가능(`ROCKS_LANE_TRANSFERABLE` — Meta/LaneTransfer.h)이다. 받는 lane에서는 이동·소멸만 한다(`IsValid`·`Object`와 `With`는 Game 스레드). 소멸은 아무 스레드에서 되고 해제 큐에 넣어 다음 Pump가 반영한다(`PostRelease`).
+   - 시험: `AssetManager_DuplicateLease`(계수·원본을 놓아도 복제본이 붙잡음·scope Revoke 뒤 복제본 유지·복제본을 다른 스레드에서 소멸하면 다음 Pump에서 풀림·오류 다섯, `LaneTransferable<AssetLease>`).
+
 ### 11.8 구현에서 정한 점(A1e — EngineAssets)
 
 A1e(`Engine/Source/Runtime/EngineAssets`, 상태: 구현 — 14.1.9·14.1.10절)가 3절의 연결 모듈과 11.4절(런타임 쿠킹 루트)·11.5절 3(프레임 판정 주입)·6.1절(GC·종료)을 다음과 같이 정한다. 애매한 곳은 UE 5.8을 따른다: 비동기 로드 진행은 World Tick 전(`UGameEngine::Tick`의 `StaticTick` → `ProcessAsyncLoading`, GameEngine.cpp:1854), 로드·GC 시간 예산은 console 변수(`s.AsyncLoadingTimeLimit` 기본 5 ms — CoreSettings.cpp:14, GC 증분 5 ms — GarbageCollection.cpp:310). 설계 교차 검증(리뷰어 1명, 필수 4·권장 8)을 반영했다.

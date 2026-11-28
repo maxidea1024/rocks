@@ -924,21 +924,32 @@ Result<Sha256Digest> MaterialLayoutSignature(const MaterialTranslationValue& val
     return Result<Sha256Digest>::Success(Sha256::Hash(layout.View()));
 }
 
+Sha256Digest MaterialShaderSetIdOf(StringView source, const Sha256Digest& layoutSignature,
+                                   Span<const uint8> traits) noexcept {
+    // 형식 버전과 생성 원문 길이(앞붙임 — 경계를 모호하지 않게)다(little-endian 고정 폭).
+    uint8 head[sizeof(uint32) + sizeof(uint64)] = {};
+    for (usize at = 0; at < sizeof(uint32); ++at) {
+        head[at] = static_cast<uint8>(MaterialShaderSetFormatVersion >> (at * 8));
+    }
+
+    const uint64 length = static_cast<uint64>(source.ByteCount());
+    for (usize at = 0; at < sizeof(uint64); ++at) {
+        head[sizeof(uint32) + at] = static_cast<uint8>(length >> (at * 8));
+    }
+
+    Sha256 hasher;
+    hasher.Update(Span<const uint8>(head, sizeof(head)));
+    hasher.Update(
+        Span<const uint8>(reinterpret_cast<const uint8*>(source.Data()), source.ByteCount()));
+    hasher.Update(Span<const uint8>(layoutSignature.bytes, Sha256Digest::Bytes));
+    hasher.Update(traits);
+    return hasher.Finish();
+}
+
 Result<Sha256Digest> MaterialShaderSetId(const MaterialTranslationValue& value) noexcept {
     auto signature = MaterialLayoutSignature(value);
     if (!signature) {
         return signature;
-    }
-
-    Array<uint8> head(value.members.GetAllocator());
-    {
-        // 형식 버전과 생성 원문 길이(앞붙임 — 경계를 모호하지 않게)다.
-        ByteWriter writer(head);
-        writer.WriteLittleEndian<uint32>(MaterialShaderSetFormatVersion);
-        writer.WriteLittleEndian<uint64>(static_cast<uint64>(value.source.ByteCount()));
-        if (auto status = writer.Status(); !status) {
-            return Result<Sha256Digest>::Failure(status.Error());
-        }
     }
 
     Array<uint8> traits(value.members.GetAllocator());
@@ -946,14 +957,8 @@ Result<Sha256Digest> MaterialShaderSetId(const MaterialTranslationValue& value) 
         return Result<Sha256Digest>::Failure(written.Error());
     }
 
-    const Sha256Digest layoutSignature = signature.Value();
-    Sha256 hasher;
-    hasher.Update(head.View());
-    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(value.source.Data()),
-                                    value.source.ByteCount()));
-    hasher.Update(Span<const uint8>(layoutSignature.bytes, Sha256Digest::Bytes));
-    hasher.Update(traits.View());
-    return Result<Sha256Digest>::Success(hasher.Finish());
+    return Result<Sha256Digest>::Success(
+        MaterialShaderSetIdOf(value.source.View(), signature.Value(), traits.View()));
 }
 
 } // namespace rocks

@@ -1,4 +1,5 @@
 #include "ProcessingGoldenImages.h"
+#include "ProcessingGoldenSupport.h"
 #include "../Private/TextureBuildSteps.h"
 
 #include <Base/NumericLimits.h>
@@ -27,6 +28,9 @@ namespace texture_build_mip_filter_tests_file {
 namespace {
 
 namespace pg = rocks::test::processing_golden;
+using test::processing_golden::LoadGolden;
+using test::processing_golden::Reader;
+using test::processing_golden::SameBits;
 using texture_build_detail::Level;
 using texture_build_detail::build_kernel::BuildMipKernel;
 using texture_build_detail::build_kernel::MipKernel;
@@ -35,112 +39,12 @@ using texture_build_detail::build_mips::MipChainLength;
 using texture_build_detail::build_mips::MipChainParams;
 using texture_build_detail::build_mips::MipChainParamsFor;
 
-constexpr usize PathCapacity = 4096;
-constexpr uint64 MaxGoldenBytes = uint64{16} << 20;
 constexpr StringView KernelGoldenPath =
     "/Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden/KernelGolden.bin";
 constexpr StringView MipChainGoldenPath = "/Engine/Source/Developer/TextureTools/Tests/Fixtures/"
                                           "TextureProcessingGolden/MipChainGolden.bin";
 constexpr uint32 KernelGoldenVersion = 1;
 constexpr uint32 MipChainGoldenVersion = 1;
-
-bool IsSeparator(char value) noexcept {
-    return value == '/' || value == '\\';
-}
-
-// 실행 파일 위치에서 위로 올라가며 저장소 뿌리의 golden을 찾는다.
-bool FindGolden(StringView relative, FixedStringBuilder& out) noexcept {
-    char executable[PathCapacity];
-    usize length = 0;
-    if (!platform::GetExecutablePath(executable, sizeof(executable), length)) {
-        return false;
-    }
-
-    platform::FileSystem& files = platform::PhysicalFileSystem();
-    while (length != 0) {
-        usize cut = length;
-        while (cut != 0 && !IsSeparator(executable[cut - 1])) {
-            --cut;
-        }
-
-        if (cut == 0) {
-            return false;
-        }
-
-        length = cut - 1;
-        out.Clear();
-        if (!out.TryAppendFormat("{}{}", StringView(executable, length), relative)) {
-            return false;
-        }
-
-        platform::FileInfo info;
-        if (files.Stat(out.View().Data(), out.View().ByteCount(), info) &&
-            info.type == platform::FileType::File) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-bool LoadGolden(StringView relative, Array<uint8>& file) noexcept {
-    char pathText[PathCapacity];
-    FixedStringBuilder path{Span<char>(pathText)};
-    bool existed = false;
-    return FindGolden(relative, path) &&
-           ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxGoldenBytes, file,
-                         existed) &&
-           existed;
-}
-
-struct Reader {
-    Span<const uint8> bytes;
-    usize at = 0;
-    bool ok = true;
-
-    bool Has(usize count) noexcept {
-        ok = ok && at <= bytes.Size() && bytes.Size() - at >= count;
-        return ok;
-    }
-
-    uint32 U32() noexcept {
-        if (!Has(4)) {
-            return 0;
-        }
-
-        uint32 value = 0;
-        for (uint32 i = 0; i < 4; ++i) {
-            value |= uint32{bytes[at + i]} << (8 * i);
-        }
-
-        at += 4;
-        return value;
-    }
-
-    uint64 U64() noexcept {
-        const uint64 low = U32();
-        const uint64 high = U32();
-        return low | (high << 32);
-    }
-
-    float F32() noexcept {
-        return platform::BitCast<float>(U32());
-    }
-
-    Span<const uint8> Take(usize count) noexcept {
-        if (!Has(count)) {
-            return {};
-        }
-
-        const Span<const uint8> taken = bytes.Slice(at, count);
-        at += count;
-        return taken;
-    }
-};
-
-bool SameBits(float a, float b) noexcept {
-    return platform::BitCast<uint32>(a) == platform::BitCast<uint32>(b);
-}
 
 // 경우 표 한 줄을 Rocks 빌드 설정으로 옮긴다(UE probe의 SettingsFor와 같은 입력).
 TextureBuildSettings SettingsFor(const pg::MipCase& one) noexcept {

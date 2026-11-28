@@ -1215,6 +1215,16 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "CurveTableUnusedRows";
     case AssetDiagnosticCode::MaterialTranslationFailed:
         return "MaterialTranslationFailed";
+    case AssetDiagnosticCode::MaterialReferencesOutOfSync:
+        return "MaterialReferencesOutOfSync";
+    case AssetDiagnosticCode::MaterialDependencyUndeclared:
+        return "MaterialDependencyUndeclared";
+    case AssetDiagnosticCode::MaterialTranslationWarning:
+        return "MaterialTranslationWarning";
+    case AssetDiagnosticCode::MaterialShaderSetMissing:
+        return "MaterialShaderSetMissing";
+    case AssetDiagnosticCode::MaterialStaticVariantPending:
+        return "MaterialStaticVariantPending";
     }
 
     return "Unknown";
@@ -1235,6 +1245,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PlatformFormatFallback:
     case AssetDiagnosticCode::CurveImportRowSkipped:
     case AssetDiagnosticCode::CurveTableUnusedRows:
+    case AssetDiagnosticCode::MaterialTranslationWarning:
+    case AssetDiagnosticCode::MaterialStaticVariantPending:
     case AssetDiagnosticCode::NotDurable:
     case AssetDiagnosticCode::NonFiniteAttribute:
     case AssetDiagnosticCode::UvOutOfRange:

@@ -90,7 +90,8 @@ struct TextureBuildResult {
 // 4: 빌드 설정 compressionQuality(ASTC 블록 크기 — 12.17.8 7).
 // 5: mip 필터 Sharpen·Blur·alpha coverage·useNewMipFilter 두 경로, 테두리 평균 역수 곱, Volume 깊이
 //    1 평균, 키의 주소 칸(12.18 TP1).
-inline constexpr uint32 TextureBuildVersion = 5;
+// 6: 8·16비트 원본 디코딩·PaddingColor를 UE 표·역수 곱으로(12.18 TP2a).
+inline constexpr uint32 TextureBuildVersion = 6;
 
 // 빌드 경고 수
 // 상한이다(SrgbIgnored·PreserveBorderWithWrap·EncoderUnavailable·PlatformFormatFallback).

@@ -1,0 +1,69 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <ShaderCore/ShaderFormatFacts.h>
+#include <ShaderCore/ShaderType.h>
+
+// 렌더러 셰이더 타입이다(Docs/Design/Renderer 21.3–21.5절, RS0a1). 머티리얼 pass 타입 넷은
+// ShaderTypeMaterialShader라 머티리얼 쿠킹이 머티리얼마다 곱한다. 엔진 타입(위치 전용
+// depth·velocity)은 엔진 라이브러리에 들어간다. 모듈 수명 객체가 호스트 등록부(ShaderTypeRegistry
+// 서비스)에 넣고, 등록부를 직접 만드는 호스트(시험)는
+// RendererShaderTypes()·RendererVertexInputTypes()를 등록한다.
+//
+// 공개 헤더에는 이름·해시 상수와 거르기 판정만 둔다(desc는 cpp — 셰이더 시스템 SSD2).
+//
+// 사용 예(렌더러가 머티리얼 하나의 지원 여부를 본다):
+//   const bool supported = render::RendererSupportsMaterial(traits, facts);
+//   if (!supported) { /* 머티리얼 단위로 엔진 기본 머티리얼을 쓴다 — 21.4절 */ }
+namespace rocks::render {
+
+// 머티리얼 pass 타입(21.3절 표)이다.
+ROCKS_SHADER_TYPE_NAME(DepthPassVertexType, "DepthPassVertex");
+ROCKS_SHADER_TYPE_NAME(DepthPassPixelType, "DepthPassPixel");
+ROCKS_SHADER_TYPE_NAME(ForwardOpaqueVertexType, "ForwardOpaqueVertex");
+ROCKS_SHADER_TYPE_NAME(ForwardOpaquePixelType, "ForwardOpaquePixel");
+// 엔진 타입(머티리얼 없음, 정점 입력 축만)이다.
+ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
+ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
+ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel");
+
+// 정적 메시 정점 입력 타입이다(21.5절). 이름은 머티리얼 사용 대상 이름(MaterialSchema
+// VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.
+ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
+
+// 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
+// DefaultLit을 더한다(21.4절).
+inline constexpr uint32 RendererSupportedShadingModels =
+    1u << static_cast<uint32>(ShadingModel::Unlit);
+
+// 형식의 머티리얼 능력 등급이다(21.4절): 형식 정의 capabilityTier(셰이더 시스템 12.1절 개정 73 —
+// DXC 셰이더 모델과 따로다. VULKAN_SM5·METAL_SM5는 셰이더 모델 6_0이지만 Sm5다).
+ROCKS_RENDERERSHADERS_API material::MaterialCapabilityTier
+MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept;
+
+// 머티리얼 단위 지원 판정이다(21.4절): Surface, Opaque 또는 Masked, shading model이 0이 아니고
+// RendererSupportedShadingModels의 부분집합, 형식 등급 ≥ minimumTier. 엔진 기본 머티리얼도 이
+// 판정을 만족해야 한다(어기면 셰이더 라이브러리 단계의 Inconsistent).
+ROCKS_RENDERERSHADERS_API bool
+RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
+                         const shader::ShaderFormatFacts& format) noexcept;
+
+// pass 타입별 판정이다(21.4절). 지원 머티리얼이 아니면 늘 false다.
+// DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
+ROCKS_RENDERERSHADERS_API bool
+DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// DepthPassPixel: 마스크 또는 PDO를 쓴다.
+ROCKS_RENDERERSHADERS_API bool
+DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 등록할 셰이더 타입 desc 목록이다(정적 수명).
+ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
+
+// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh 하나).
+ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
+RendererVertexInputTypes() noexcept;
+
+} // namespace rocks::render

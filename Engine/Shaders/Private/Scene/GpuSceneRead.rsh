@@ -1,0 +1,145 @@
+// GPU Scene 인스턴스 항목 읽기와 변환이다(Docs/Design/Renderer 21.5·21.7절). 정점 입력 타입(위치·
+// tangent 기저)과 머티리얼 문맥 공급(PRIMITIVE 값 — 21.6.1절)이 같이 쓴다. 메시 pass 셰이더 타입만
+// include한다(파라미터 layout에 View·MeshPass·MeshDraw가 있다 — RendererShaderTypes.cpp).
+//
+// 좌표: 항목은 위치 상위(DF high) h와 local → 상대 world 3×4 행렬 M(열 셋)을 둔다. world = h + p·M,
+// 카메라 상대(translated world) = (h − cameraHigh) + (p·M − cameraLow)다. 이 식은
+// GpuSceneTranslatedWorldPosition 하나로만 계산한다(depth·velocity·base pass의 위치 불변 — 21.3절).
+//
+// 인스턴스 번호: 그리기는 늘 첫 인스턴스 0으로 내고(RenderBase 10.5절), 인스턴스 목록 시작은 루트 상수
+// MeshDraw.instanceListOffset이다. 그래서 SV_InstanceID가 base instance를 포함하는지와 무관하다.
+//
+// 사용 예(VS):
+//   const uint instanceIndex = GpuSceneInstanceIndex(instanceId);
+//   const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
+//   const float3 translated = GpuSceneTranslatedWorldPosition(instance, localPosition);
+#pragma once
+
+#include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
+#include "/Engine/Generated/RendererShaders/MeshDrawConstants.rsh"
+
+// 항목 배치(float4 수·번호·표시 비트)는 C++와 공용이다. 표시 비트는 정수값 float로 담는다(비트 패턴으로
+// 담으면 작은 정수가 float denormal이라 typed·texel buffer fetch가 0으로 내릴 수 있다 — 21.7절).
+struct GpuSceneInstance {
+    // 현재 위치 상위와 local → 상대 world 행렬의 열 셋(dot(float4(p, 1), 열 j) = world j − 상위 j)이다.
+    float3 positionHigh;
+    float4 localToRelative0;
+    float4 localToRelative1;
+    float4 localToRelative2;
+    // 이전 프레임의 같은 값이다(갱신이 없으면 현재와 같다 — 4.2절).
+    float3 previousPositionHigh;
+    float4 previousLocalToRelative0;
+    float4 previousLocalToRelative1;
+    float4 previousLocalToRelative2;
+    uint flags;
+    // local 경계 중심·반 크기와 구 반지름(메시 에셋 bounds)이다.
+    float3 localBoundsCenter;
+    float3 localBoundsExtent;
+    float localSphereRadius;
+    // per-instance random(UE RandomID — 비 ISM은 0)이다.
+    float perInstanceRandom;
+    // actor world 위치 − 현재 위치 상위다(UE ActorWorldPosition).
+    float3 actorOffset;
+};
+
+// 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다.
+uint GpuSceneInstanceIndex(uint instanceId) {
+    return sceneResources_instanceIndices[MeshDraw.instanceListOffset + instanceId];
+}
+
+GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
+    const uint base = instanceIndex * GpuSceneInstanceFloat4Count;
+    const float4 current = sceneResources_instanceData[base + GpuSceneCurrentPositionFloat4];
+    const float4 previous = sceneResources_instanceData[base + GpuScenePreviousPositionFloat4];
+    const float4 boundsCenter = sceneResources_instanceData[base + GpuSceneBoundsCenterFloat4];
+    const float4 boundsExtent = sceneResources_instanceData[base + GpuSceneBoundsExtentFloat4];
+    const float4 actor = sceneResources_instanceData[base + GpuSceneActorFloat4];
+    GpuSceneInstance instance;
+    instance.positionHigh = current.xyz;
+    instance.flags = (uint)current.w;
+    instance.localToRelative0 = sceneResources_instanceData[base + GpuSceneCurrentMatrixFloat4];
+    instance.localToRelative1 = sceneResources_instanceData[base + GpuSceneCurrentMatrixFloat4 + 1u];
+    instance.localToRelative2 = sceneResources_instanceData[base + GpuSceneCurrentMatrixFloat4 + 2u];
+    instance.previousPositionHigh = previous.xyz;
+    instance.localSphereRadius = previous.w;
+    instance.previousLocalToRelative0 = sceneResources_instanceData[base + GpuScenePreviousMatrixFloat4];
+    instance.previousLocalToRelative1 = sceneResources_instanceData[base + GpuScenePreviousMatrixFloat4 + 1u];
+    instance.previousLocalToRelative2 = sceneResources_instanceData[base + GpuScenePreviousMatrixFloat4 + 2u];
+    instance.localBoundsCenter = boundsCenter.xyz;
+    instance.perInstanceRandom = boundsCenter.w;
+    instance.localBoundsExtent = boundsExtent.xyz;
+    instance.actorOffset = actor.xyz;
+    return instance;
+}
+
+// 행렬식 부호(±1)다.
+float GpuSceneDeterminantSign(GpuSceneInstance instance) {
+    return (instance.flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u ? -1.0 : 1.0;
+}
+
+// local → world 선형 부분(3×3, 행 = local 축의 world 상)이다(현재·이전).
+float3x3 GpuSceneLocalToWorldLinear(GpuSceneInstance instance) {
+    return float3x3(instance.localToRelative0.x, instance.localToRelative1.x, instance.localToRelative2.x,
+                    instance.localToRelative0.y, instance.localToRelative1.y, instance.localToRelative2.y,
+                    instance.localToRelative0.z, instance.localToRelative1.z, instance.localToRelative2.z);
+}
+
+float3x3 GpuScenePreviousLocalToWorldLinear(GpuSceneInstance instance) {
+    return float3x3(instance.previousLocalToRelative0.x, instance.previousLocalToRelative1.x,
+                    instance.previousLocalToRelative2.x, instance.previousLocalToRelative0.y,
+                    instance.previousLocalToRelative1.y, instance.previousLocalToRelative2.y,
+                    instance.previousLocalToRelative0.z, instance.previousLocalToRelative1.z,
+                    instance.previousLocalToRelative2.z);
+}
+
+// local 원점의 상대 world 위치(M의 평행 이동 — world 원점 = 상위 + 이 값)다(현재·이전).
+float3 GpuSceneRelativeOrigin(GpuSceneInstance instance) {
+    return float3(instance.localToRelative0.w, instance.localToRelative1.w, instance.localToRelative2.w);
+}
+
+float3 GpuScenePreviousRelativeOrigin(GpuSceneInstance instance) {
+    return float3(instance.previousLocalToRelative0.w, instance.previousLocalToRelative1.w,
+                  instance.previousLocalToRelative2.w);
+}
+
+// p·M(상대 world)이다. 위치 불변을 위해 precise다.
+float3 GpuSceneRelativePosition(float4 column0, float4 column1, float4 column2, float3 localPosition) {
+    precise const float4 homogeneous = float4(localPosition, 1.0);
+    precise const float3 relative =
+        float3(dot(homogeneous, column0), dot(homogeneous, column1), dot(homogeneous, column2));
+    return relative;
+}
+
+// 카메라 상대 위치(cm)다(21.5절 공용 함수 — 위치는 이 함수로만 만든다).
+float3 GpuSceneTranslatedWorldPosition(GpuSceneInstance instance, float3 localPosition) {
+    precise const float3 relative = GpuSceneRelativePosition(
+        instance.localToRelative0, instance.localToRelative1, instance.localToRelative2, localPosition);
+    precise const float3 translated =
+        (instance.positionHigh - cameraPositionHigh) + (relative - cameraPositionLow);
+    return translated;
+}
+
+// 이전 프레임 카메라 상대 위치(이전 변환·이전 카메라)다.
+float3 GpuScenePreviousTranslatedWorldPosition(GpuSceneInstance instance, float3 localPosition) {
+    precise const float3 relative =
+        GpuSceneRelativePosition(instance.previousLocalToRelative0, instance.previousLocalToRelative1,
+                                 instance.previousLocalToRelative2, localPosition);
+    precise const float3 translated =
+        (instance.previousPositionHigh - prevCameraPositionHigh) + (relative - prevCameraPositionLow);
+    return translated;
+}
+
+// 카메라 상대 위치 → clip(jitter 포함)이다. SV_Position 출력은 이 값을 precise로 받는다.
+float4 GpuSceneClipPosition(float3 translatedWorldPosition) {
+    precise const float4 clip = mul(float4(translatedWorldPosition, 1.0), translatedWorldToClip);
+    return clip;
+}
+
+// local → world 3×3에서 축마다 scale을 뺀 행렬이다(행을 정규화 — UE CalcTangentToWorldNoScale의
+// LocalToWorld × InvNonUniformScale, LocalVertexFactory.ush:600–608). 법선·tangent를 이 행렬로 바꾼다(UE와
+// 같다 — 비균일 scale의 법선을 역전치로 바꾸지 않는다, 21.5절).
+float3x3 GpuSceneLocalToWorldNoScale(float3x3 localToWorld3x3) {
+    return float3x3(normalize(localToWorld3x3[0]), normalize(localToWorld3x3[1]), normalize(localToWorld3x3[2]));
+}

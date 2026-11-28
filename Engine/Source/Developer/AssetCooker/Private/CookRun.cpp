@@ -106,10 +106,10 @@ private:
         }
     }
 
-    void Diagnose(AssetDiagnosticCode code, AssetId asset, AssetId related,
-                  ErrorCode error) noexcept {
-        Keep(
-            result_.diagnostics.TryPushBack(CookDiagnostic{code, false, asset, related, 0, error}));
+    void Diagnose(AssetDiagnosticCode code, AssetId asset, AssetId related, ErrorCode error,
+                  uint32 setting = 0) noexcept {
+        Keep(result_.diagnostics.TryPushBack(
+            CookDiagnostic{code, false, asset, related, setting, error}));
     }
 
     // 대상 번호다(대상은 AssetId 순 — 없으면 algo::NotFound).
@@ -220,6 +220,7 @@ private:
         context.access = packages.Access();
         context.package = info.package;
         context.entry = &entry;
+        context.cookKey = key.cookKey;
         context.profile = request_.profile;
         context.profileSettings = request_.profileSettings;
         context.cookerVersion = request_.cookerVersion;
@@ -246,8 +247,11 @@ private:
             Keep(result_.diagnostics.TryPushBack(warning));
         }
 
+        // 처리기 실패의 detail은 쿠킹 진단 setting으로 옮긴다(MaterialSystem 16절 MAS11 — 예:
+        // MaterialTranslationFailed의 첫 오류 코드).
         if (!cooked) {
-            Diagnose(failure.code, target.id, failure.related, cooked.Error());
+            Diagnose(failure.code, target.id, failure.related, cooked.Error(),
+                     static_cast<uint32>(failure.detail));
             return Release();
         }
 

@@ -58,7 +58,7 @@
 - 개정 12(2026-11-18): GX1(장치 능력·MSAA 표본 수)·GX2 버퍼 부분(버퍼 용도·버퍼 view·`ReadBuffer`·그리기 slot) 1단계 구현을 반영했다(4.2절 GX1·GX2 상태, 4.4절 구현 메모와 장치 측정 표). 스펙과 다르게 정한 것: 버퍼 view 묶기는 GX6 전 개발 경로 고정 배치(slot 0–3 = `t1–t4`)이고, Vulkan 그리기 descriptor는 파이프라인별 layout과 기록 단위 pool로 바꿨다.
 - 개정 13(2026-11-18): [CVar·치트 명령 설계](../CVarSystem.ko.md) 개정 2를 반영했다(4.2절 CP4 행, 12절 CVar 이관 메모). RB1의 설정 snapshot 연결은 CVar 구현 때 `Acquire()`·모든 CVar 포함·렌더 lane `SnapshotBinding`으로 바뀐다.
 - 개정 14(2026-11-18): CP7(엔진 전역 `Name` pool)을 권장안으로 정했다: 전역 pool 없음, 렌더 이름은 정적 문자열 리터럴 + 64 bit 해시 조회, 등록 때 충돌·중복은 실패, 쿠킹 형식은 이름 정렬·SHA-256 그대로(4.3절, CP 표).
-- 개정 15(2026-11-18): [렌더러](../Renderer.ko.md) 18절 요구 RQ7·RQ8·RQ15·RQ16·RQ17을 설계로 반영했다(구현은 화면 마일스톤 뒤 렌더러 단계).
+- 개정 15(2026-11-18): [렌더러](../Renderer/README.ko.md) 18절 요구 RQ7·RQ8·RQ15·RQ16·RQ17을 설계로 반영했다(구현은 화면 마일스톤 뒤 렌더러 단계).
   - RQ7: 9.5절에 렌더러 공유 상수 slot 여섯(`View`·`Scene`·`ForwardLight`·`Shadow`·`Fog`·`PrecomputedLighting`)과 상수 버퍼 예산, 9.6절에 자원 묶음 규칙(펼쳐 넣기·이름·쓰는 멤버만 의존·view마다).
   - RQ8: 10.5절 인스턴스 데이터 읽기(GPU Scene typed buffer, 인스턴스 번호 목록 + `SV_InstanceID`, 루트 상수 `MeshDrawConstants`, 행렬식 부호별 그리기, 결정 R13).
   - RQ15: 7.5절 렌더러 사용 요구(`GraphSharedData`와 `SceneTextureSet`, history export 성공 조건과 무효 표시, mip view와 GLES view 기준 mip, view 여럿의 한 그래프와 pass 묶음 구간). 렌더 그래프 별도 문서가 없어 이 문서에 두었다.
@@ -71,6 +71,7 @@
   - 10.5절: typed buffer 원소 용량과 넘침(결정 R16), 행렬식 부호의 인스턴스 단위 분할과 재분류.
   - 11.1절: 빈 light grid의 셀 좌표 clamp, 검은 cube array 알파 0(UE와 같은 반사 합성 의미). 11.2절: MSAA resolve 범위(깊이 늘, velocity는 temporal 때, 색은 결정 R17), 스텐실 0, UE 줄 인용 정정.
   - 2절 용어(`SharedResourceStruct`·`DrawResourceStruct`·`GraphScope`), GX1 기능 이름 "VS layer 출력".
+- 개정 72(2026-11-29): 6.1절 "갱신"에 업로드 복사와 앞 제출의 순서(WAR·WAW — Vulkan barrier, D3D12 연이은 `ExecuteCommandLists`, D3D11·GL 드라이버, async compute는 보장 밖)를 적었다(Renderer 22.7절 GPU Scene 변환 갱신의 근거, RS0a2 설계 리뷰).
 - 개정 71(2026-11-28): 18.5절 끝 "시작 시간 측정" — Sandbox 쿠킹·Development 경로 시작 시간, 느린 원인(Development 공급자 너겟 캐시 미사용, ShaderSystem 개정 63)과 수정 뒤 값.
 - 개정 70(2026-11-28): 18.5절 9항 구현 기록 — 파일, 표면 작업 값 정리(`SurfaceReleaseWait`), UI 배경 흐림 셰이더의 GLES 교차 컴파일 실패(표본과 `Load`·`GetDimensions` 혼용 — dummy 샘플러 없음)를 표본만 쓰게 고침, 여덟 장치 시험 결과.
 - 개정 69(2026-11-27): 18.5절 9항 Sandbox UI overlay(UiToolkit 18.6절 요청 2 — UT5). 창 스왑체인은 UI 창 표면이다(UE Slate가 창 viewport를 갖고 게임 viewport가 그 백버퍼에 바로 그리는 구조 — `UiLaneRenderer::WindowSwapChain` 조회 추가). `ScreenPacket`에 창 id·크기·`UiFramePacket` 자리를 두고, 프레임 순서는 장면 → tone map(Clear) → UI(Load) → capture 복사(`CopyPassTarget`, `HasSideEffects`)다. 크기는 장면 pass 전에 맞추고, 셰이더 교체는 `ReloadShaders`(실패 시 옛 UI 파이프라인)로 받는다. 글자 없는 상태 패널(글꼴 FT3 뒤 글자), 쿠커·쿠킹 시험 호스트에 UI 셰이더 타입을 더하고, 화면 self-test 단언(present 1·UI 픽셀·두 모드 동일)을 정했다. 1항 구조·표면 작업 문구를 함께 고쳤다.

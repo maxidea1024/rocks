@@ -3,7 +3,7 @@
   "id": "D3D11_SM5",
   "status": "supported",
   "backend": "D3D11",
-  "processor": { "module": "ShaderFormatD3D", "version": 7 },
+  "processor": { "module": "ShaderFormatD3D", "version": 8 },
   "bindingConvention": 1,
   "tools": ["D3DCompiler", "DirectXShaderCompiler", "SpirvTools", "SpirvCross"],
   "language": { "hlsl2021": false },
@@ -30,5 +30,6 @@
   "features": ["compute", "vertexViewportLayerOutput"],
   "deviceRequirements": ["D3D_FEATURE_LEVEL_11_0"],
   "platformClass": ["Pc"],
+  "capabilityTier": "Sm5",
   "producers": [{ "host": "windows-x64" }]
 }

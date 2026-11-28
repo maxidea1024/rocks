@@ -32,6 +32,8 @@ struct ShaderFormatFacts {
     uint32 deviceRequirements = 0;
     // ShaderPlatformClassBits다(형식 정의 platformClass — 16.5절 SSD89).
     uint32 platformClasses = 0;
+    // 기능 등급(형식 정의 capabilityTier — 12.1절 개정 73)이다.
+    ShaderCapabilityTier capabilityTier = ShaderCapabilityTier::Mobile;
 
     StringView FormatId() const noexcept {
         return StringView(formatId);

@@ -63,4 +63,10 @@ MaterialShaderSetId(const MaterialTranslationValue& value) noexcept;
 ROCKS_MATERIALCOOK_API Result<Sha256Digest>
 MaterialLayoutSignature(const MaterialTranslationValue& value) noexcept;
 
+// (생성 원문, layout 서명, traits 정규 바이트)의 셰이더 집합 id다(MaterialShaderSetId와 같은 식 —
+// 셰이더 묶음 원천이 Record를 대조할 때 쓴다).
+ROCKS_MATERIALCOOK_API Sha256Digest MaterialShaderSetIdOf(StringView source,
+                                                          const Sha256Digest& layoutSignature,
+                                                          Span<const uint8> traits) noexcept;
+
 } // namespace rocks
