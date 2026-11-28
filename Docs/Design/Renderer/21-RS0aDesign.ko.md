@@ -17,11 +17,11 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 
 ### 21.2 모듈
 
-- `Engine/Source/Runtime/RendererShaders`, 의존은 ShaderCore·RenderData·MaterialSchema·Core(3.2절). 장치·Renderer·RenderBase를 링크하지 않는다(쿠커가 링크한다 — 결정 RN11).
+- `Engine/Source/Runtime/RendererShaders`, 의존은 ShaderCore·RenderData·MaterialSchema·Core와, 파라미터 구조체의 자원 멤버 타입(`GraphBufferSrvParameter` 등)을 위해 RenderBase·RenderGraph다(3.2절 개정 19). Renderer를 링크하지 않고, 장치를 만들거나 명령을 기록하지 않는다. 쿠커(Commandlet)는 이미 RenderBase·RenderGraph·장치 backend를 링크하고, 장치 쪽 모듈이 셰이더 타입을 등록하는 선례(UiRender — `Commandlet.Build.cs:49–52`)가 있으므로 결정 RN11의 "쿠커는 장치 모듈을 링크하지 않는다"는 "쿠커는 장치를 만들지 않는다"로 읽는다.
 - 수명 객체 Startup이 셰이더 타입 등록부(ShaderCore `ShaderTypeRegistry` — RenderBase `EngineShaderTypes`와 같은 방식)에 21.3절 타입과 21.5절 정점 입력 타입을 등록한다. 등록부가 얼기 전(엔진 모듈 시작 단계)이다.
 - 쿠킹 등록부 원천(`ModuleShaderCookRegistrySource`)은 엔진 모듈 묶음을 시작해 등록부를 받으므로(`ModuleShaderCookRegistrySource.cpp:55–79`), `RendererShaders`가 엔진 모듈 묶음에 들어 있으면 쿠커가 이 타입을 본다(3.2절 개정 14). 엔진을 쓰는 모든 타깃(Sandbox·Commandlet·EngineModular·게임 템플릿)의 엔진 묶음에 넣는다.
 - 원문: `/Engine/Private/Renderer/`(pass `.rsf`, 공용 `.rsh`), 정점 입력 `.rsh`는 `/Engine/Private/VertexInput/`.
-- 장치 정점 배치(어느 stream·형식을 어느 location에 묶는지)는 RenderBase 10.6절 (3)대로 desc에 넣지 않고 **Renderer**가 메시마다 만든다(`RendererShaders`는 RenderBase를 링크하지 않는다). `RendererShaders`는 location 표(21.5절)만 정한다.
+- 장치 정점 배치(어느 stream·형식을 어느 location에 묶는지)는 RenderBase 10.6절 (3)대로 desc에 넣지 않고 **Renderer**가 메시마다 만든다. `RendererShaders`는 location 표(21.5절)만 정한다.
 
 ### 21.3 셰이더 타입
 
