@@ -1,0 +1,462 @@
+{
+  "schema": 1,
+  "name": "ufbx",
+  "version": "0.21.2",
+  "upstreamDirectory": "ufbx-0.21.2",
+  "globalState": false,
+  "source": {
+    "verification": "SHA-256 of the upstream v0.21.2 tag archive. Rocks.patch reproduces both modified source files; LICENSE is verbatim.",
+    "sha256": "41488cde8a7dd43e361d04a7d4003123be9af8eaa2cc26d48e1834b44d120606",
+    "url": "https://codeload.github.com/ufbx/ufbx/tar.gz/refs/tags/v0.21.2"
+  },
+  "licenses": [
+    {
+      "upstreamExpression": "MIT OR LicenseRef-Public-Domain",
+      "file": "ufbx-0.21.2/LICENSE",
+      "spdx": "MIT",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "translationUnits": [
+    "ufbx-0.21.2/ufbx.c"
+  ],
+  "includeDirectories": [
+    "ufbx-0.21.2"
+  ],
+  "defines": [
+    "UFBX_NO_STDIO"
+  ],
+  "platformDefines": {},
+  "consumerDefines": [],
+  "adapterHeaders": [
+    "ufbx-0.21.2/ufbx.h"
+  ],
+  "files": {
+    "LICENSE": "0dd48ebadf52273c736256325c8f078c03c8bb4facee22a4122de0ad3f615391",
+    "ufbx.c": "b0c77c50610204e007a9e8400e785706b0c4f20cdfca1a265bdb2654ca0ec07f",
+    "ufbx.h": "8e30b4b3bba14ae0f57d15283b897cc423c76a35706b02b622d49a085cce29ec"
+  },
+  "pragmaDirectives": [
+    {
+      "file": "ufbx.c",
+      "line": 443,
+      "text": "#define ufbxi_nounroll _Pragma(\"clang loop unroll(disable)\") _Pragma(\"clang loop vectorize(disable)\")"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 445,
+      "text": "#define ufbxi_nounroll _Pragma(\"GCC unroll 0\")"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 447,
+      "text": "#define ufbxi_nounroll __pragma(loop(no_vector))"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 459,
+      "text": "#pragma warning(push)"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 460,
+      "text": "#pragma warning(disable: 4061) // enumerator 'ENUM' in switch of enum 'enum' is not explicitly handled by a case label"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 461,
+      "text": "#pragma warning(disable: 4200) // nonstandard extension used: zero-sized array in struct/union"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 462,
+      "text": "#pragma warning(disable: 4201) // nonstandard extension used: nameless struct/union"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 463,
+      "text": "#pragma warning(disable: 4210) // nonstandard extension used: function given file scope"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 464,
+      "text": "#pragma warning(disable: 4127) // conditional expression is constant"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 465,
+      "text": "#pragma warning(disable: 4706) // assignment within conditional expression"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 466,
+      "text": "#pragma warning(disable: 4789) // buffer 'type_and_name' of size 8 bytes will be overrun; 16 bytes will be written starting at offset 0"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 467,
+      "text": "#pragma warning(disable: 4820) // type': 'N' bytes padding added after data member 'member'"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 469,
+      "text": "#pragma warning(disable: 4996) // 'fopen': This function or variable may be unsafe. Consider using fopen_s instead."
+    },
+    {
+      "file": "ufbx.c",
+      "line": 472,
+      "text": "#pragma warning(disable: 4100) // 'name': unreferenced formal parameter"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 473,
+      "text": "#pragma warning(disable: 4505) // 'func': unreferenced function with internal linkage has been removed"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 478,
+      "text": "#pragma clang diagnostic push"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 479,
+      "text": "#pragma clang diagnostic ignored \"-Wmissing-field-initializers\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 480,
+      "text": "#pragma clang diagnostic ignored \"-Wmissing-braces\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 481,
+      "text": "#pragma clang diagnostic ignored \"-Wdouble-promotion\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 482,
+      "text": "#pragma clang diagnostic ignored \"-Wpedantic\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 483,
+      "text": "#pragma clang diagnostic ignored \"-Wcast-qual\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 484,
+      "text": "#pragma clang diagnostic ignored \"-Wcast-align\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 485,
+      "text": "#pragma clang diagnostic ignored \"-Wcovered-switch-default\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 486,
+      "text": "#pragma clang diagnostic ignored \"-Wpadded\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 487,
+      "text": "#pragma clang diagnostic ignored \"-Wswitch-enum\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 488,
+      "text": "#pragma clang diagnostic ignored \"-Wfloat-equal\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 489,
+      "text": "#pragma clang diagnostic ignored \"-Wformat-nonliteral\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 491,
+      "text": "#pragma clang diagnostic ignored \"-Watomic-implicit-seq-cst\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 494,
+      "text": "#pragma clang diagnostic ignored \"-Wunused-function\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 497,
+      "text": "#pragma clang diagnostic ignored \"-Wunused-function\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 498,
+      "text": "#pragma clang diagnostic ignored \"-Wunused-parameter\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 501,
+      "text": "#pragma clang diagnostic ignored \"-Wold-style-cast\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 502,
+      "text": "#pragma clang diagnostic ignored \"-Wzero-as-null-pointer-constant\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 504,
+      "text": "#pragma clang diagnostic ignored \"-Wdeclaration-after-statement\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 505,
+      "text": "#pragma clang diagnostic ignored \"-Wbad-function-cast\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 510,
+      "text": "#pragma GCC diagnostic push"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 511,
+      "text": "#pragma GCC diagnostic ignored \"-Wmissing-field-initializers\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 512,
+      "text": "#pragma GCC diagnostic ignored \"-Wmissing-braces\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 513,
+      "text": "#pragma GCC diagnostic ignored \"-Wdouble-promotion\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 514,
+      "text": "#pragma GCC diagnostic ignored \"-Wpedantic\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 515,
+      "text": "#pragma GCC diagnostic ignored \"-Wcast-qual\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 516,
+      "text": "#pragma GCC diagnostic ignored \"-Wcast-align\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 517,
+      "text": "#pragma GCC diagnostic ignored \"-Wpadded\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 518,
+      "text": "#pragma GCC diagnostic ignored \"-Wswitch-enum\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 519,
+      "text": "#pragma GCC diagnostic ignored \"-Wfloat-equal\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 520,
+      "text": "#pragma GCC diagnostic ignored \"-Wformat-nonliteral\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 521,
+      "text": "#pragma GCC diagnostic ignored \"-Wlong-long\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 523,
+      "text": "#pragma GCC diagnostic ignored \"-Wunused-function\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 526,
+      "text": "#pragma GCC diagnostic ignored \"-Wunused-function\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 527,
+      "text": "#pragma GCC diagnostic ignored \"-Wunused-parameter\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 530,
+      "text": "#pragma GCC diagnostic ignored \"-Wold-style-cast\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 531,
+      "text": "#pragma GCC diagnostic ignored \"-Wzero-as-null-pointer-constant\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 533,
+      "text": "#pragma GCC diagnostic ignored \"-Wdeclaration-after-statement\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 534,
+      "text": "#pragma GCC diagnostic ignored \"-Wbad-function-cast\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 536,
+      "text": "#pragma GCC diagnostic ignored \"-Wc90-c99-compat\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 537,
+      "text": "#pragma GCC diagnostic ignored \"-Wc99-c11-compat\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 542,
+      "text": "#pragma GCC diagnostic ignored \"-Wfloat-conversion\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 547,
+      "text": "#pragma GCC diagnostic ignored \"-Warray-bounds\""
+    },
+    {
+      "file": "ufbx.c",
+      "line": 33128,
+      "text": "#pragma warning(pop)"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 33130,
+      "text": "#pragma clang diagnostic pop"
+    },
+    {
+      "file": "ufbx.c",
+      "line": 33132,
+      "text": "#pragma GCC diagnostic pop"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 62,
+      "text": "#pragma warning(push)"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 63,
+      "text": "#pragma warning(disable: 4061) // enumerator 'ENUM' in switch of enum 'enum' is not explicitly handled by a case label"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 64,
+      "text": "#pragma warning(disable: 4201) // nonstandard extension used: nameless struct/union"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 65,
+      "text": "#pragma warning(disable: 4505) // unreferenced local function has been removed"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 66,
+      "text": "#pragma warning(disable: 4820) // type': 'N' bytes padding added after data member 'member'"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 68,
+      "text": "#pragma clang diagnostic push"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 69,
+      "text": "#pragma clang diagnostic ignored \"-Wpedantic\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 70,
+      "text": "#pragma clang diagnostic ignored \"-Wpadded\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 72,
+      "text": "#pragma clang diagnostic ignored \"-Wzero-as-null-pointer-constant\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 73,
+      "text": "#pragma clang diagnostic ignored \"-Wold-style-cast\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 76,
+      "text": "#pragma GCC diagnostic push"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 77,
+      "text": "#pragma GCC diagnostic ignored \"-Wpedantic\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 78,
+      "text": "#pragma GCC diagnostic ignored \"-Wpadded\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 80,
+      "text": "#pragma GCC diagnostic ignored \"-Wzero-as-null-pointer-constant\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 81,
+      "text": "#pragma GCC diagnostic ignored \"-Wold-style-cast\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 84,
+      "text": "#pragma GCC diagnostic ignored \"-Wc90-c99-compat\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 85,
+      "text": "#pragma GCC diagnostic ignored \"-Wc99-c11-compat\""
+    },
+    {
+      "file": "ufbx.h",
+      "line": 6059,
+      "text": "#pragma warning(pop)"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 6061,
+      "text": "#pragma clang diagnostic pop"
+    },
+    {
+      "file": "ufbx.h",
+      "line": 6063,
+      "text": "#pragma GCC diagnostic pop"
+    }
+  ],
+  "notes": [
+    "Memory-only FBX parsing for the desktop asset importer."
+  ],
+  "modifications": [
+    {
+      "file": "ufbx.c",
+      "upstreamSha256": "4baa516619913da54bd795cfa075412ef854ead56c03fa5b1ff696b35ccd75f5",
+      "reason": "Use Clang attributes on clang-cl. Preserve raw face smoothing masks for normal generation and subdivision, and expose FBX 7.x material IDs for reimport. Isolate hole faces when generating vertex normals."
+    },
+    {
+      "file": "ufbx.h",
+      "upstreamSha256": "d8950c56c9bd9f6b2c94eecc26b97616f595f664cb4b15d6ace46718ab384bb4",
+      "reason": "Expose the original face smoothing masks and the file-level material object ID."
+    }
+  ],
+  "patch": "Rocks.patch"
+}

@@ -3681,4 +3681,160 @@ TEST(AssetImportStatus_AllocationFailures) {
     }
 }
 
+namespace {
+
+AssetImporterInfo PrefixedTestImporterInfo() noexcept {
+    static const AssetImportNameRule names[] = {
+        {IdOf<TestAsset>(), "SK_", {}},
+        {IdOf<BaseGameAsset>(), "SKEL_", "Skeleton"},
+        {IdOf<DerivedGameAsset>(), "AS_", {}},
+        {IdOf<asset_fixture::DuplicableAsset>(), "SM_", {}},
+    };
+    AssetImporterInfo info = TestImporterInfo();
+    info.outputNames = names;
+    return info;
+}
+
+} // namespace
+
+TEST(AssetImport_TypedOutputNamesAndCollisions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    ImportScene scene(env, sources, "import-typed-names");
+    REQUIRE(scene.ready);
+    scene.testToken.Release();
+    TestImporter importer(PrefixedTestImporterInfo());
+    auto registered = scene.importers.Register(importer);
+    REQUIRE(registered);
+    REQUIRE(
+        scene.PutSource(RockSource, "value=2\noutputs=Skeleton:BaseGameAsset,Lod:BaseGameAsset"));
+
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    TextDiagnostics diagnostics(env.allocator);
+    const String source = scene.Absolute(env.allocator, RockSource);
+    const AssetImportSourceInput inputs[] = {{DefaultImportSourceRole, source.View()}};
+    auto other = service.New(scene.lock, "TestAsset", "/Game/SM_Art/SM_Hero", {}, diagnostics);
+    REQUIRE(other);
+    AssetImportResult result(env.allocator);
+    REQUIRE(
+        service.Import(scene.lock, "/Game/SM_Art/sm_Hero", inputs, {}, {}, diagnostics, result));
+    REQUIRE(result.outputs.Size() == 2);
+    CHECK(result.path.View() == "/Game/SM_Art/SK_Hero");
+    CHECK(result.outputs[0].key.View() == "Skeleton" &&
+          result.outputs[0].path.View() == "/Game/SM_Art/SKEL_Hero");
+    CHECK(result.outputs[1].path.View() == "/Game/SM_Art/SK_Hero_Lod");
+    auto mesh = ReadFile(env, scene, "Content/SM_Art/SK_Hero.rasset");
+    auto skeleton = ReadFile(env, scene, "Content/SM_Art/SKEL_Hero.rasset");
+    auto sibling = ReadFile(env, scene, "Content/SM_Art/SM_Hero.rasset");
+    REQUIRE(mesh && skeleton && sibling);
+    CHECK(mesh.Value().header.assetId == result.id);
+    CHECK(skeleton.Value().header.assetId == result.outputs[0].id);
+    CHECK(sibling.Value().header.assetId == other.Value());
+
+    auto occupied =
+        service.New(scene.lock, "TestAsset", "/Game/SM_Art/SKEL_Taken", {}, diagnostics);
+    REQUIRE(occupied);
+    const usize filesBefore = PackageFiles(scene);
+    const usize openBefore = service.Packages().Count();
+    AssetDiagnostic failure;
+    AssetImportResult rejected(env.allocator);
+    auto duplicate = service.Import(scene.lock, "/Game/SM_Art/AS_sK_Hero", inputs, {}, {},
+                                    diagnostics, rejected, nullptr, &failure);
+    CHECK(duplicate.Error() == ErrorCode::AlreadyExists &&
+          failure.code == AssetDiagnosticCode::DuplicatePath);
+    auto blocked = service.Import(scene.lock, "/Game/SM_Art/Taken", inputs, {}, {}, diagnostics,
+                                  rejected, nullptr, &failure);
+    CHECK(blocked.Error() == ErrorCode::AlreadyExists &&
+          failure.code == AssetDiagnosticCode::DuplicatePath);
+    auto empty = service.Import(scene.lock, "/Game/SM_Art/SKEL_AS_", inputs, {}, {}, diagnostics,
+                                rejected, nullptr, &failure);
+    CHECK(empty.Error() == ErrorCode::InvalidArgument &&
+          failure.code == AssetDiagnosticCode::InvalidPath);
+    CHECK(PackageFiles(scene) == filesBefore && service.Packages().Count() == openBefore);
+    auto retained = ReadFile(env, scene, "Content/SM_Art/SKEL_Taken.rasset");
+    REQUIRE(retained);
+    CHECK(retained.Value().header.assetId == occupied.Value());
+    CHECK(Matches(env, scene, service.Index()));
+}
+
+TEST(AssetReimport_TypedOutputNamesPreserveLegacyPathsAndIds) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    ImportScene scene(env, sources, "reimport-typed-names");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.PutSource(RockSource, "value=1\noutputs=Skeleton:BaseGameAsset"));
+    const String source = scene.Absolute(env.allocator, RockSource);
+    const AssetImportSourceInput inputs[] = {{DefaultImportSourceRole, source.View()}};
+    TextDiagnostics diagnostics(env.allocator);
+    AssetImportResult legacy(env.allocator);
+    AssetImportResult externalSkeleton(env.allocator);
+    {
+        AssetService old(env.allocator, scene.layout, scene.Config(env));
+        REQUIRE(old.Initialize());
+        REQUIRE(old.Import(scene.lock, "/Game/Rigs/Hero", inputs, {}, {}, diagnostics, legacy));
+        REQUIRE(legacy.outputs.Size() == 1);
+        REQUIRE(legacy.outputs[0].path.View() == "/Game/Rigs/Hero_Skeleton");
+        REQUIRE(scene.PutSource(RockSource, "value=1"));
+        REQUIRE(old.Import(scene.lock, "/Game/Rigs/SKEL", inputs, {}, {}, diagnostics,
+                           externalSkeleton));
+        REQUIRE(externalSkeleton.outputs.IsEmpty());
+    }
+
+    scene.testToken.Release();
+    TestImporter importer(PrefixedTestImporterInfo());
+    auto registered = scene.importers.Register(importer);
+    REQUIRE(registered);
+    REQUIRE(scene.PutSource(RockSource, "value=9\noutputs=Skeleton:BaseGameAsset"));
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    AssetImportResult fresh(env.allocator);
+    REQUIRE(service.Import(scene.lock, "/Game/Rigs/Hero", inputs, {}, {}, diagnostics, fresh));
+    REQUIRE(fresh.outputs.Size() == 1);
+    REQUIRE(fresh.path.View() == "/Game/Rigs/SK_Hero" &&
+            fresh.outputs[0].path.View() == "/Game/Rigs/SKEL_Hero");
+
+    const usize filesBefore = PackageFiles(scene);
+    AssetImportResult updated(env.allocator);
+    REQUIRE(service.Reimport(scene.lock, "/Game/Rigs/Hero", {}, {}, diagnostics, updated));
+    REQUIRE(updated.outputs.Size() == 1);
+    CHECK(updated.path.View() == legacy.path.View() && updated.id == legacy.id);
+    CHECK(updated.outputs[0].path.View() == legacy.outputs[0].path.View() &&
+          updated.outputs[0].id == legacy.outputs[0].id);
+    CHECK(updated.id != fresh.id && updated.outputs[0].id != fresh.outputs[0].id);
+    CHECK(PackageFiles(scene) == filesBefore && Matches(env, scene, service.Index()));
+    String details(env.allocator);
+    REQUIRE(service.Info("/Game/Rigs/Hero", AssetInfoOptions{}, details));
+    TestAsset* asset = Representative(service.Packages(), legacy.id);
+    REQUIRE(asset != nullptr);
+    CHECK(asset->value == 9);
+
+    AssetImportResult firstSkeleton(env.allocator);
+    REQUIRE(service.Reimport(scene.lock, "/Game/rigs/skel", {}, {}, diagnostics, firstSkeleton));
+    REQUIRE(firstSkeleton.id == externalSkeleton.id &&
+            firstSkeleton.path.View() == "/Game/Rigs/SKEL");
+    REQUIRE(firstSkeleton.outputs.Size() == 1);
+    CHECK(firstSkeleton.outputs[0].path.View() == "/Game/Rigs/SKEL_SKEL");
+    auto skeleton = ReadFile(env, scene, "Content/Rigs/SKEL_SKEL.rasset");
+    REQUIRE(skeleton);
+    CHECK(skeleton.Value().header.assetId == firstSkeleton.outputs[0].id);
+    CHECK(PackageFiles(scene) == filesBefore + 1 && Matches(env, scene, service.Index()));
+
+    REQUIRE(scene.PutSource(RockSource, "value=9"));
+    AssetImportResult detached(env.allocator);
+    REQUIRE(service.Reimport(scene.lock, "/Game/Rigs/SKEL", {}, {}, diagnostics, detached));
+    REQUIRE(detached.outputs.IsEmpty());
+    REQUIRE(scene.PutSource(RockSource, "value=9\noutputs=Skeleton:BaseGameAsset"));
+    AssetImportResult restored(env.allocator);
+    REQUIRE(service.Reimport(scene.lock, "/Game/Rigs/SKEL", {}, {}, diagnostics, restored));
+    REQUIRE(restored.outputs.Size() == 1);
+    CHECK(restored.outputs[0].key.View() == "Skeleton" &&
+          restored.outputs[0].id == firstSkeleton.outputs[0].id);
+    CHECK(PackageFiles(scene) == filesBefore + 1 && Matches(env, scene, service.Index()));
+}
+
 } // namespace asset_import_tests_file

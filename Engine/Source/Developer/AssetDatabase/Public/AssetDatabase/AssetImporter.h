@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/AssetImportNameRule.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/BulkData.h>
@@ -69,6 +70,10 @@ struct AssetImporterInfo {
     // 옵션 struct(등록 ROCKS_STRUCT)다. 0이면 옵션 없음. 필드 이름은 outputType의 노출 속성
     // 이름·ImportReservedNames와 겹칠 수 없다(대소문자 무시 — 옵션과 설정을 첫 이름으로 나눈다).
     TypeId optionsType{};
+    // 새 출력의 마지막 경로 구성 요소에 적용한다. 알려진 접두사를 걷어 내고 출력 타입의
+    // 접두사를 한 번 붙인다. 규칙이 없으면 요청 경로와 기존 <주 경로>_<키> 규약을 사용한다.
+    // 재임포트에서는 기록된 출력의 id와 실제 경로가 우선한다. 표는 임포터와 수명이 같다.
+    Span<const AssetImportNameRule> outputNames{};
 };
 
 // 임포트 원본 하나다(문맥이 준다 — 수명은 Import 호출 동안). path는 표시용 OS 경로다.

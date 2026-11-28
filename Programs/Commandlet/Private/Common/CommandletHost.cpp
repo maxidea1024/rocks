@@ -7,6 +7,7 @@
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
 #include <AudioTools/SoundClipImporter.h>
 #include <CurveAssetTools/CurveAssetImporterSet.h>
+#include <MeshTools/Fbx/FbxImporter.h>
 #include "ContentSignCommandlet.h"
 #include "LogCommandlet.h"
 #include "ProductAssetSetup.h"
@@ -39,6 +40,9 @@ constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
 // Docs/Design/UnrealExchange 10.6절 9번, 5.5절 10번 — 일반 asset-reimport도 교환 에셋을 다시
 // 임포트한다). 교환 임포터는 옵션 타입이 UnrealExchange 모듈에 있어 그 모듈이 시작했을 때만 건다.
 struct ProductImporters {
+    FbxImporter fbx[3] = {FbxImporter(FbxAssetKind::StaticMesh),
+                          FbxImporter(FbxAssetKind::SkeletalMesh),
+                          FbxImporter(FbxAssetKind::Animation)};
     TextureImporterSet textures;
     SoundClipImporter sound;
     CurveAssetImporterSet curves;
@@ -63,6 +67,17 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
 
     if (auto curves = RegisterCurveAssetImporters(&importers.curves, table, tokens); !curves) {
         return curves;
+    }
+
+    for (auto& importer : importers.fbx) {
+        auto registration = table.Register(importer);
+        if (!registration) {
+            return Result<void>::Failure(registration.Error());
+        }
+
+        if (auto added = tokens.TryPushBack(Move(registration.Value())); !added) {
+            return Result<void>::Failure(added.Error());
+        }
     }
 
     return importers.unrealExchange
@@ -244,9 +259,11 @@ int Run(Span<const StringView> args, CommandletOutput output, Allocator& allocat
         ModuleLoader& modules) noexcept {
     HostSettings settings(allocator);
     AssetCommandContext assetContext{&allocator, &modules};
-    // 제품 임포터(텍스처·사운드)·예약 인자 번역기다(Docs/Design/AssetSystem 12.12절, AudioSystem
-    // 3.36.3절 — 임포터 묶음은 명령보다 오래 산다. 번역기는 예약 인자 없는 사운드 원본을 그대로
-    // 통과시킨다).
+    // 세션이 리플렉션 타입을 수집하기 전에 FBX 애니메이션 옵션을 소유하는 모듈을 시작한다.
+    if (!modules.Load("MeshTools").IsOk()) {
+        return 1;
+    }
+
     ProductImporters productImporters;
     // 교환 임포터의 옵션 타입(UnrealExchangeImportOptions)은 UnrealExchange 모듈 타입이다 — 세션
     // 타입 등록기가 붙을 때 시작한 모듈의 타입을 등록하므로 먼저 시작한다(실패하면 교환 임포터만

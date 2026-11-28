@@ -1,4 +1,5 @@
 #include "../../../Runtime/MeshSource/Tests/MeshSourceTestSupport.h"
+#include "FbxSmoothingTestSupport.h"
 
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -7,6 +8,7 @@
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <MeshTools/StaticMeshImport.h>
+#include <MeshTools/Fbx/FbxImporter.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
@@ -34,8 +36,8 @@ class FakeContext final : public AssetImportContext {
 public:
     FakeContext(ObjectRegistry& registry, ObjectHandle output, Allocator& allocator,
                 bool reimport = false) noexcept
-        : bulk(allocator), registry_(registry), access_(registry.OwnerAccess()), output_(output),
-          reimport_(reimport) {
+        : savedTag(allocator), bulk(allocator), registry_(registry),
+          access_(registry.OwnerAccess()), output_(output), reimport_(reimport) {
         for (uint32 index = 0; index < DummyBulkEntries; ++index) {
             const uint8 filler = static_cast<uint8>(index);
             dummyAdded = bulk.AddCopy(Span<const uint8>(&filler, 1)).IsOk() && dummyAdded;
@@ -43,7 +45,7 @@ public:
     }
 
     Span<const AssetImportSource> Sources() const noexcept override {
-        return {};
+        return sources;
     }
 
     const void* Options() const noexcept override {
@@ -90,12 +92,16 @@ public:
         return Result<void>::Failure(error);
     }
 
-    Result<void> AddTag(StringView, StringView) noexcept override {
-        return Result<void>::Success();
+    Result<void> AddTag(StringView key, StringView value) noexcept override {
+        if (auto set = savedTag.key.TryAssign(key); !set) {
+            return set;
+        }
+
+        return savedTag.value.TryAssign(value);
     }
 
     Span<const ImportTag> PreviousTags() const noexcept override {
-        return {};
+        return previousTags;
     }
 
     // 표에 없는 id는 실제 문맥처럼 MissingDependency 진단을 남기고 NotFound다.
@@ -132,6 +138,9 @@ public:
         ++count;
     }
 
+    Span<const AssetImportSource> sources;
+    ImportTag savedTag;
+    Span<const ImportTag> previousTags;
     MemoryBulkSource bulk;
     bool dummyAdded = true;
     uint32 addedBulks = 0;
@@ -243,6 +252,325 @@ StaticMeshImportSpec Basic(const StaticMeshImportLod& lod) noexcept {
 }
 
 } // namespace
+
+// Y-up 미터 원본을 X축으로 반사한다. 두 면의 첫 정점은 같지만 UV는 seam 양쪽에서 다르다.
+TEST(FbxStaticMesh_ImportsMirroredMeterGeometryAndCornerUvs) {
+    static constexpr char source[] = R"fbx(; FBX 7.4.0 project file
+FBXHeaderExtension: { FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",1
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",2
+        P: "FrontAxisSign", "int", "Integer", "",1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1,"Model::Tile","Mesh" {
+        Properties70: { P: "Lcl Scaling","Lcl Scaling","","A",-1,1,1 }
+    }
+    Geometry: 2,"Geometry::Tile","Mesh" {
+        Vertices: *12 { a: 0,0,0,1,0,0,1,1,0,0,1,0 }
+        PolygonVertexIndex: *6 { a: 0,1,-3,0,2,-4 }
+        LayerElementNormal: 0 {
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "Direct"
+            Normals: *18 { a: 0,0,1,0,0,1,0,0,1,0,0,1,0,0,1,0,0,1 }
+        }
+        LayerElementUV: 0 {
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "Direct"
+            UV: *12 { a: 0,0,1,0,1,1,0.25,0.5,1,1,0,1 }
+        }
+        LayerElementMaterial: 0 {
+            MappingInformationType: "ByPolygon"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *2 { a: 0,1 }
+        }
+        Layer: 0 {
+            LayerElement: { Type: "LayerElementUV" TypedIndex: 0 }
+            LayerElement: { Type: "LayerElementNormal" TypedIndex: 0 }
+            LayerElement: { Type: "LayerElementMaterial" TypedIndex: 0 }
+        }
+    }
+    Material: 3,"Material::Tile","" {}
+    Material: 4,"Material::Tile","" {}
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",3,1
+    C: "OO",4,1
+}
+)fbx";
+
+    ImportScene scene;
+    REQUIRE(scene.ready);
+
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator);
+    const AssetImportSource input{DefaultImportSourceRole,
+                                  "Tile.fbx",
+                                  {reinterpret_cast<const uint8*>(source), sizeof(source) - 1}};
+    context.sources = {&input, 1};
+
+    FbxImporter importer(FbxAssetKind::StaticMesh);
+    REQUIRE(importer.Import(context));
+
+    MeshSource mesh(scene.allocator);
+    REQUIRE(mesh.Load(scene.Mesh()->sourceLods[0].source, context.bulk, scene.names));
+    REQUIRE(mesh.Count(MeshElement::Vertex) == 4);
+    REQUIRE(mesh.Count(MeshElement::Triangle) == 2);
+    REQUIRE(mesh.Count(MeshElement::PolygonGroup) == 2);
+    CHECK(mesh.Positions()[1] == Vec3(0, -100, 0));
+    CHECK(mesh.Positions()[3] == Vec3(0, 0, 100));
+
+    const auto normal = mesh.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal);
+    const auto uv = mesh.FindAttribute(MeshElement::Corner, MeshAttributeName::TexCoord);
+    REQUIRE(uv != MeshNoAttribute);
+    REQUIRE(normal != MeshNoAttribute);
+
+    bool foundFirst = false;
+    bool foundSeam = false;
+    for (uint32 corner = 0; corner < mesh.Count(MeshElement::Corner); ++corner) {
+        if (mesh.CornerVertices()[corner] == 0) {
+            foundFirst |= mesh.GetVec2(uv, 0, corner) == Vec2(0, 1);
+            foundSeam |= mesh.GetVec2(uv, 0, corner) == Vec2(0.25f, 0.5f);
+        }
+    }
+
+    CHECK(foundFirst);
+    CHECK(foundSeam);
+
+    for (const auto& triangle : mesh.TriangleCorners()) {
+        const auto* corners = triangle.corners;
+        const auto a = mesh.Positions()[mesh.CornerVertices()[corners[0]]];
+        const auto b = mesh.Positions()[mesh.CornerVertices()[corners[1]]];
+        const auto c = mesh.Positions()[mesh.CornerVertices()[corners[2]]];
+        CHECK(Dot(Cross(c - a, b - a), mesh.GetVec3(normal, 0, corners[0])) > 0);
+    }
+
+    // 같은 이름의 두 재질에 서로 다른 엔진 에셋을 지정한 뒤 DCC의 연결 순서를 뒤집는다.
+    // 숫자 슬롯 번호가 바뀌어도 페인트한 면이 원래 재질 에셋을 참조해야 한다.
+    {
+        auto owner = scene.registry->ResolveForWrite<StaticMesh>(context.Access(), scene.mesh);
+        REQUIRE(owner);
+        auto original = owner.Value().Get();
+        REQUIRE(original);
+        auto& slots = original.Value()->materialSlots;
+        REQUIRE(slots.Size() == 2);
+        REQUIRE(scene.registry->SetElementReference(context.Access(), scene.mesh, slots, 0,
+                                                    slots[0].material, scene.material));
+        REQUIRE(scene.registry->SetElementReference(context.Access(), scene.mesh, slots, 1,
+                                                    slots[1].material, scene.second));
+    }
+
+    String reordered(scene.allocator);
+    REQUIRE(reordered.TryAssign(source));
+    auto connections = reordered.TryReplace("3,1\n    C: \"OO\",4,1", "4,1\n    C: \"OO\",3,1");
+    REQUIRE(connections && connections.Value() == 1);
+    auto faces = reordered.TryReplace("Materials: *2 { a: 0,1 }", "Materials: *2 { a: 1,0 }");
+    REQUIRE(faces && faces.Value() == 1);
+
+    FakeContext repeat(*scene.registry, scene.mesh, scene.allocator, true);
+    const AssetImportSource changed{
+        DefaultImportSourceRole,
+        "Tile.fbx",
+        {reinterpret_cast<const uint8*>(reordered.View().Data()), reordered.View().ByteCount()}};
+    repeat.sources = {&changed, 1};
+    repeat.previousTags = {&context.savedTag, 1};
+    REQUIRE(importer.Import(repeat));
+    REQUIRE(repeat.savedTag.key.View() == context.savedTag.key.View());
+    REQUIRE(repeat.savedTag.value.View() == context.savedTag.value.View());
+    MeshSource reloaded(scene.allocator);
+    REQUIRE(reloaded.Load(scene.Mesh()->sourceLods[0].source, repeat.bulk, scene.names));
+    REQUIRE(reloaded.PolygonGroups().Size() == 2);
+    const auto& slots = scene.Mesh()->materialSlots;
+    REQUIRE(slots.Size() == 2);
+    REQUIRE(reloaded.PolygonGroups()[0] == 1 && reloaded.PolygonGroups()[1] == 0);
+    CHECK(slots[reloaded.PolygonGroups()[0]].material.Handle() == scene.material);
+    CHECK(slots[reloaded.PolygonGroups()[1]].material.Handle() == scene.second);
+
+    // 내보내기가 동명 재질의 ID 3을 30으로 재발급하면 원래 편집을 연결할 근거가 없다.
+    // 새 bulk를 만들기 전에 실패하며 직전 성공 결과의 재질·면 대응이 남아야 한다.
+    auto object = reordered.TryReplace("Material: 3,", "Material: 30,");
+    REQUIRE(object && object.Value() == 1);
+    auto connection = reordered.TryReplace("C: \"OO\",3,1", "C: \"OO\",30,1");
+    REQUIRE(connection && connection.Value() == 1);
+
+    const AssetImportSource regenerated{
+        DefaultImportSourceRole,
+        "Tile.fbx",
+        {reinterpret_cast<const uint8*>(reordered.Data()), reordered.ByteCount()}};
+    FakeContext refused(*scene.registry, scene.mesh, scene.allocator, true);
+    refused.sources = {&regenerated, 1};
+    refused.previousTags = {&repeat.savedTag, 1};
+    CHECK(!importer.Import(refused));
+    CHECK(refused.failCode == AssetDiagnosticCode::UnsupportedSourceLayout);
+    CHECK(refused.addedBulks == 0);
+    REQUIRE(slots.Size() == 2);
+    CHECK(slots[1].material.Handle() == scene.material);
+    CHECK(slots[0].material.Handle() == scene.second);
+}
+
+// 빈 UV 선언은 ufbx에서 제거된다. UV 없이도 형상은 보존되어야 한다.
+TEST(FbxStaticMesh_ImportsEmptyUvLayerAsMeshWithoutTexCoords) {
+    static constexpr char source[] = R"fbx(; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+Objects: {
+    Model: 1,"Model::Tile","Mesh" {}
+    Geometry: 2,"Geometry::Tile","Mesh" {
+        Vertices: *9 { a: 0,0,0,1,0,0,0,1,0 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 }
+        LayerElementUV: 0 {
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "Direct"
+        }
+        Layer: 0 { LayerElement: { Type: "LayerElementUV" TypedIndex: 0 } }
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+}
+)fbx";
+
+    ImportScene scene;
+    REQUIRE(scene.ready);
+
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator);
+    const AssetImportSource input{DefaultImportSourceRole,
+                                  "EmptyUv.fbx",
+                                  {reinterpret_cast<const uint8*>(source), sizeof(source) - 1}};
+    context.sources = {&input, 1};
+
+    FbxImporter importer(FbxAssetKind::StaticMesh);
+    REQUIRE(importer.Import(context));
+
+    MeshSource mesh(scene.allocator);
+    REQUIRE(mesh.Load(scene.Mesh()->sourceLods[0].source, context.bulk, scene.names));
+    CHECK(mesh.Count(MeshElement::Triangle) == 1);
+    CHECK(mesh.FindAttribute(MeshElement::Corner, MeshAttributeName::TexCoord) == MeshNoAttribute);
+}
+
+// Maya식 hole은 렌더 면에서 빠지고 두 번째 정점색의 알파는 원본 코너에 남는다.
+TEST(FbxStaticMesh_PreservesExtraColorSetsAndSkipsHoleFaces) {
+    static constexpr char source[] = R"fbx(; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+Objects: {
+    Model: 1,"Model::Painted","Mesh" {}
+    Geometry: 2,"Geometry::Painted","Mesh" {
+        Vertices: *12 { a: 0,0,0,1,0,0,1,1,0,0,1,0 }
+        PolygonVertexIndex: *6 { a: 0,1,-3,0,2,-4 }
+        LayerElementColor: 0 {
+            Name: "Base"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "Direct"
+            Colors: *24 { a: 1,0,0,1,1,0,0,1,1,0,0,1,0,1,0,1,0,1,0,1,0,1,0,1 }
+        }
+        LayerElementColor: 1 {
+            Name: "Mask"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "Direct"
+            Colors: *24 { a: 0,0,1,0.25,0,0,1,0.5,0,0,1,0.75,0,0,0,0,0,0,0,0,0,0,0,0 }
+        }
+        LayerElementHole: 0 {
+            MappingInformationType: "ByPolygon"
+            ReferenceInformationType: "Direct"
+            Hole: *2 { a: 0,1 }
+        }
+        Layer: 0 {
+            LayerElement: { Type: "LayerElementColor" TypedIndex: 0 }
+            LayerElement: { Type: "LayerElementHole" TypedIndex: 0 }
+        }
+        Layer: 1 { LayerElement: { Type: "LayerElementColor" TypedIndex: 1 } }
+    }
+    Model: 3,"Model::Plain","Mesh" {}
+    Geometry: 4,"Geometry::Plain","Mesh" {
+        Vertices: *9 { a: 0,0,1,1,0,1,1,1,1 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 }
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",3,0
+    C: "OO",4,3
+}
+)fbx";
+
+    ImportScene scene;
+    REQUIRE(scene.ready);
+
+    FakeContext context(*scene.registry, scene.mesh, scene.allocator);
+    const AssetImportSource input{DefaultImportSourceRole,
+                                  "Colors.fbx",
+                                  {reinterpret_cast<const uint8*>(source), sizeof(source) - 1}};
+    context.sources = {&input, 1};
+    FbxImporter importer(FbxAssetKind::StaticMesh);
+    REQUIRE(importer.Import(context));
+
+    MeshSource mesh(scene.allocator);
+    REQUIRE(mesh.Load(scene.Mesh()->sourceLods[0].source, context.bulk, scene.names));
+    REQUIRE(mesh.Count(MeshElement::Triangle) == 2);
+    REQUIRE(mesh.Count(MeshElement::Corner) == 6);
+
+    const auto color = mesh.FindAttribute(MeshElement::Corner, MeshAttributeName::Color);
+    const auto mask = mesh.FindAttribute(MeshElement::Corner, "Fbx.ColorSet.1.Mask");
+    REQUIRE(color != MeshNoAttribute);
+    REQUIRE(mask != MeshNoAttribute);
+
+    uint32 white = 0;
+    uint32 alphaMask = 0;
+    for (uint32 corner = 0; corner < mesh.Count(MeshElement::Corner); ++corner) {
+        const auto value = mesh.GetVec4(color, 0, corner);
+        if (value == Vec4(1, 1, 1, 1)) {
+            ++white;
+            continue;
+        }
+
+        CHECK(value == Vec4(1, 0, 0, 1));
+        const auto secondary = mesh.GetVec4(mask, 0, corner);
+        const auto vertex = mesh.CornerVertices()[corner];
+        REQUIRE(vertex < 3);
+        CHECK(secondary == Vec4(0, 0, 1, static_cast<float>(vertex + 1) * 0.25f));
+        alphaMask |= 1u << vertex;
+    }
+
+    CHECK(white == 3);
+    CHECK(alphaMask == 7);
+}
+
+// 같은 두 면을 FBX 스무딩 그룹과 명시 법선으로 각각 표현해 저장된 변의 경계를 대조한다.
+TEST(FbxStaticMesh_PreservesSmoothingGroupsAndHardEdges) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+
+    fbx_smoothing_tests::CheckSmoothingCases(
+        scene.allocator, [&](StringView file, MeshSource& mesh) {
+            FakeContext context(*scene.registry, scene.mesh, scene.allocator);
+            const AssetImportSource source{
+                DefaultImportSourceRole,
+                "Corner.fbx",
+                {reinterpret_cast<const uint8*>(file.Data()), file.ByteCount()}};
+            context.sources = {&source, 1};
+
+            FbxImporter importer(FbxAssetKind::StaticMesh);
+            return importer.Import(context).IsOk() &&
+                   mesh.Load(scene.Mesh()->sourceLods[0].source, context.bulk, scene.names).IsOk();
+        });
+}
 
 // 필드 채우기와 bulk 왕복: 원본·baked·볼록 bulk가 출력 번호로 옮겨지고(앞 entry로 번호를 어긋나게
 // 해도 출력 bulk에서 Load가 같은 메시), 슬롯·참조·섹션 정보·소켓·충돌·플랫폼 값이 채워지고

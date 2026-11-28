@@ -30,6 +30,39 @@ bool IsToken(StringView text, usize maxBytes, bool upper, bool dot) noexcept {
     return true;
 }
 
+// 규칙은 등록 시 확인해 이름 변환 중 빈 접두사나 모호한 보조 키가 생기지 않게 한다.
+bool ValidOutputNames(const AssetImporterInfo& info) noexcept {
+    bool primary = info.outputNames.IsEmpty();
+    for (usize i = 0; i < info.outputNames.Size(); ++i) {
+        const auto& rule = info.outputNames[i];
+        if (rule.type == TypeId{} || rule.prefix.ByteCount() < 2 || !rule.prefix.EndsWith("_") ||
+            (!rule.auxiliaryKey.IsEmpty() &&
+             !IsToken(rule.auxiliaryKey, MaxImportOutputKeyBytes, true, false))) {
+            return false;
+        }
+
+        for (usize j = 0; j + 1 < rule.prefix.ByteCount(); ++j) {
+            const char c = rule.prefix.Data()[j];
+            if (c == '_' || !IsWordChar(c, true, false)) {
+                return false;
+            }
+        }
+
+        for (usize j = 0; j < i; ++j) {
+            const auto& previous = info.outputNames[j];
+            if (previous.type == rule.type ||
+                EqualsIgnoringAsciiCase(previous.prefix, rule.prefix) ||
+                (!rule.auxiliaryKey.IsEmpty() && previous.auxiliaryKey == rule.auxiliaryKey)) {
+                return false;
+            }
+        }
+
+        primary = primary || rule.type == info.outputType;
+    }
+
+    return primary;
+}
+
 // 원본 역할이다(1–MaxImportRoleBytes byte의 `[A-Za-z0-9_.:]` — `:`는 가변 원본 역할
 // `blob:<sha256>`, Docs/Design/AssetSystem 7.1절 19 A2f3b).
 bool IsRole(StringView role) noexcept {
@@ -109,7 +142,7 @@ Result<void> AssetImporterTable::Validate(const AssetImporterInfo& info, Entry& 
         info.tagPrefix.IsEmpty() || (IsToken(info.tagPrefix, MaxImporterNameBytes, true, false) &&
                                      !IsReservedImporterName(info.tagPrefix));
     if (info.id == Guid{} || !IsToken(info.name, MaxImporterNameBytes, true, false) ||
-        IsReservedImporterName(info.name) || !tagPrefixValid ||
+        IsReservedImporterName(info.name) || !tagPrefixValid || !ValidOutputNames(info) ||
         info.extensions.Size() > MaxImporterExtensions || info.roles.Size() > MaxImportSources ||
         HasDuplicate(info.extensions) || HasDuplicate(info.roles)) {
         return invalid();

@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <AssetDatabase/ImportRecord.h>
+#include "AssetImportNaming.h"
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <AssetRuntime/Package.generated.h>
@@ -47,6 +48,40 @@ Result<T> FailImport(AssetDiagnostic* failure, AssetDiagnosticCode code, ErrorCo
     }
 
     return Result<T>::Failure(error);
+}
+
+Result<AssetImporter*> SelectImporter(AssetImporterTable* importers, StringView name,
+                                      Span<const AssetImportSourceInput> sources,
+                                      AssetDiagnostic* failure) noexcept {
+    // 임포터: 이름 또는 원본 확장자의 기본(원본이 여럿이면 모두 같아야 한다).
+    AssetImporter* chosen = nullptr;
+    if (importers == nullptr) {
+        return FailImport<AssetImporter*>(failure, AssetDiagnosticCode::UnsupportedSourceFormat,
+                                          ErrorCode::Unsupported);
+    }
+
+    if (!name.IsEmpty()) {
+        chosen = importers->FindByName(name);
+        if (chosen == nullptr) {
+            return FailImport<AssetImporter*>(failure, AssetDiagnosticCode::UnsupportedSourceFormat,
+                                              ErrorCode::NotFound);
+        }
+    } else {
+        for (usize index = 0; index < sources.Size(); ++index) {
+            auto extension = Path::Extension(sources[index].path);
+            AssetImporter* found =
+                extension ? importers->FindByExtension(extension.Value()) : nullptr;
+            if (found == nullptr || (chosen != nullptr && found != chosen)) {
+                return FailImport<AssetImporter*>(failure,
+                                                  AssetDiagnosticCode::UnsupportedSourceFormat,
+                                                  ErrorCode::Unsupported, {}, index);
+            }
+
+            chosen = found;
+        }
+    }
+
+    return Result<AssetImporter*>::Success(chosen);
 }
 
 // 옵션 struct 값 하나다(타입 lease의 함수표로 만들고 소멸한다 — lease는 임포터 표가 쥔다).
@@ -265,7 +300,7 @@ using asset_database_detail::ImportGroupMember;
 class ImportContext final : public AssetImportContext {
 public:
     ImportContext(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
-                  const AssetIndex& index, const AssetAliasTable& aliases, StringView path,
+                  const AssetIndex& index, const AssetAliasTable& aliases, const LogicalPath& path,
                   const AssetImporterInfo& info, Span<const AssetImportSource> sources,
                   const void* options, AssetId mainId, Array<EditorWarning>* warnings,
                   bool reimport, Span<const ImportTag> previousTags) noexcept
@@ -366,28 +401,22 @@ public:
         }
 
         MadeOutput made(allocator_);
-        Result<void> step = made.key.TryAssign(key);
-        if (step) {
-            step = made.path.TryAssign(path_);
-        }
-
-        if (step && !main) {
-            step = made.path.TryAppend("_");
-            if (step) {
-                step = made.path.TryAppend(key);
-            }
-        }
-
-        if (!step) {
-            return invalid(AssetDiagnosticCode::None, step.Error());
-        }
-
-        auto parsed = ParseLogicalPath(allocator_, made.path.View());
+        auto parsed = main
+                          ? path_.TryClone()
+                          : asset_import_naming::AuxiliaryPath(allocator_, path_, info_, key, type);
         if (!parsed) {
             return invalid(parsed.Error() == ErrorCode::InvalidArgument
                                ? AssetDiagnosticCode::InvalidPath
                                : AssetDiagnosticCode::None,
                            parsed.Error());
+        }
+
+        auto step = made.key.TryAssign(key);
+        if (step) {
+            step = made.path.TryAssign(parsed.Value().Text());
+        }
+        if (!step) {
+            return invalid(AssetDiagnosticCode::None, step.Error());
         }
 
         // 별칭이 있는 경로는 점유된 것이다(New와 같다).
@@ -686,7 +715,7 @@ private:
     TypeRegistry& types_;
     const AssetIndex& index_;
     const AssetAliasTable& aliases_;
-    StringView path_;
+    const LogicalPath& path_;
     const AssetImporterInfo& info_;
     Span<const AssetImportSource> sources_;
     const void* options_;
@@ -1483,6 +1512,24 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
                                 parsed.Error());
     }
 
+    // 출력 파일명부터 확정해야 별칭과 기존 패키지, 묶음 간 충돌을 실제 경로로 판정한다.
+    // 임포터가 없으면 원래 요청 경로의 점유 오류가 형식 오류에 우선하는 기존 계약을 지킨다.
+    AssetDiagnostic selectionDiagnostic;
+    auto selection = SelectImporter(importers_, member.importer, sources, &selectionDiagnostic);
+    if (selection) {
+        const auto& info = selection.Value()->Info();
+        if (const auto* rule = asset_import_naming::FindRule(info, info.outputType, {})) {
+            parsed = asset_import_naming::PrefixedPath(allocator, parsed.Value(), info, *rule);
+            if (!parsed) {
+                return FailImport<void>(failure,
+                                        parsed.Error() == ErrorCode::InvalidArgument
+                                            ? AssetDiagnosticCode::InvalidPath
+                                            : AssetDiagnosticCode::None,
+                                        parsed.Error());
+            }
+        }
+    }
+
     auto aliases = Aliases(failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
@@ -1524,33 +1571,15 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
         }
     }
 
-    // 임포터: 이름 또는 원본 확장자의 기본(원본이 여럿이면 모두 같아야 한다).
-    AssetImporter* chosen = nullptr;
-    if (importers_ == nullptr) {
-        return FailImport<void>(failure, AssetDiagnosticCode::UnsupportedSourceFormat,
-                                ErrorCode::Unsupported);
+    if (!selection) {
+        if (failure != nullptr) {
+            *failure = selectionDiagnostic;
+        }
+
+        return Result<void>::Failure(selection.Error());
     }
 
-    if (!member.importer.IsEmpty()) {
-        chosen = importers_->FindByName(member.importer);
-        if (chosen == nullptr) {
-            return FailImport<void>(failure, AssetDiagnosticCode::UnsupportedSourceFormat,
-                                    ErrorCode::NotFound);
-        }
-    } else {
-        for (usize index = 0; index < sources.Size(); ++index) {
-            auto extension = Path::Extension(sources[index].path);
-            AssetImporter* found =
-                extension ? importers_->FindByExtension(extension.Value()) : nullptr;
-            if (found == nullptr || (chosen != nullptr && found != chosen)) {
-                return FailImport<void>(failure, AssetDiagnosticCode::UnsupportedSourceFormat,
-                                        ErrorCode::Unsupported, {}, index);
-            }
-
-            chosen = found;
-        }
-    }
-
+    AssetImporter* chosen = selection.Value();
     const AssetImporterInfo& info = chosen->Info();
     // 역할: 고정 역할 정확히 한 번씩 + 접두 역할(A2f3b), 문맥은 고정 → 접두(byte 순).
     Array<usize> order(allocator);
@@ -1753,7 +1782,7 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
 
     // 임포터 호출(실패하면 묶음이 이번에 연 것을 닫는다).
     auto createdContext = UniquePtr<ImportContext>::TryMake(
-        allocator, allocator, set_, *types_, index_, *run.aliases, run.path->Text(), info,
+        allocator, allocator, set_, *types_, index_, *run.aliases, *run.path, info,
         run.contextSources.View(), static_cast<const void*>(options.Get()), run.mainId,
         warnings != nullptr ? &run.pending : nullptr, run.member->reimport, run.previousTags);
     if (!createdContext) {
@@ -2044,6 +2073,15 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
                                 mainId);
     }
 
+    // 대소문자가 다른 조회 경로로 재임포트해도 보조 파일은 실제 주 패키지의 디렉터리와
+    // 이름 표기를 따른다. 접두사 규칙을 도입하기 전에 만든 패키지도 이 경로로 식별한다.
+    if (!importer->Info().outputNames.IsEmpty() && parsed.Value().Text() != main.path.View()) {
+        parsed = ParseLogicalPath(allocator, main.path.View());
+        if (!parsed) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, parsed.Error(), mainId);
+        }
+    }
+
     // 기록 출력(주 출력 말고): 색인에 없으면(지워짐) 새 출력으로, 있으면 같은 id 하나·읽기 전용
     // 아님·이 owner의 참조 기록·열려 있지 않음.
     for (AssetId output : main.importRecord.outputs) {
@@ -2282,7 +2320,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
         (void)run.existing.TryPushBack(rocks::Move(existing));
     }
 
-    // 이 owner를 가리키는 참조 기록의 고아 출력(`<주 경로>_<key>` — 앞선 임포트가 기존 파일을
+    // 이 owner를 가리키는 참조 기록의 고아 출력(등록한 이름 또는 `<주 경로>_<key>` — 기존 파일을
     // 교체한 뒤 실패해 남긴 새 출력, 7.1절 19 A2f3d)도 기존 출력으로 더한다: 임포터가 같은 key를
     // 청하면 그 패키지를 다시 쓰고(아니면 OrphanedOutput 경고), 같은 경로 점유(DuplicatePath)로
     // 다시 실행이 막히지 않는다(수렴한다). 후보는 색인의 owner 표로 찾는다(O(log N + 후보) —
@@ -2296,22 +2334,51 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
     for (const AssetIndexEntry* entry : referencing) {
         const AssetIndexEntry& candidate = *entry;
         const StringView path = candidate.path.View();
-        if (candidate.id == mainId || candidate.duplicateId ||
-            path.ByteCount() <= mainPath.ByteCount() + 1 ||
-            !path.StartsWith(mainPath, StringComparison::CaseSensitive) ||
-            path.Data()[mainPath.ByteCount()] != '_') {
+        if (candidate.id == mainId || candidate.duplicateId) {
             continue;
         }
 
-        const StringView key =
-            path.SliceBytes(mainPath.ByteCount() + 1, path.ByteCount() - mainPath.ByteCount() - 1);
-        bool listed = !IsOutputKey(key);
+        bool listed = false;
         for (const ImportOutput& output : recorded.outputs) {
             listed = listed || output.asset == candidate.id;
         }
 
         if (listed) {
             continue;
+        }
+
+        StringView key;
+        if (const auto* rule = asset_import_naming::FindRule(info, candidate.type, {});
+            rule && !rule->auxiliaryKey.IsEmpty()) {
+            auto expected = asset_import_naming::AuxiliaryPath(allocator, parsed.Value(), info,
+                                                               rule->auxiliaryKey, candidate.type);
+            if (!expected && expected.Error() != ErrorCode::InvalidArgument) {
+                return FailImport<void>(failure, AssetDiagnosticCode::None, expected.Error(),
+                                        candidate.id);
+            }
+            if (expected && expected.Value().Text() == path) {
+                key = rule->auxiliaryKey;
+            }
+        }
+
+        if (key.IsEmpty() && path.ByteCount() > mainPath.ByteCount() + 1 &&
+            path.StartsWith(mainPath, StringComparison::CaseSensitive) &&
+            path.Data()[mainPath.ByteCount()] == '_') {
+            key = path.SliceBytes(mainPath.ByteCount() + 1,
+                                  path.ByteCount() - mainPath.ByteCount() - 1);
+        }
+
+        if (!IsOutputKey(key)) {
+            continue;
+        }
+
+        if (!info.outputNames.IsEmpty()) {
+            for (const auto& existing : run.existing) {
+                if (existing.key.View() == key) {
+                    return FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                                            ErrorCode::AlreadyExists, candidate.id);
+                }
+            }
         }
 
         // 기록 출력과 입양 출력의 합은 출력 상한 안이다(넘으면 기록 쓰기가 실패한다 — 그 전에

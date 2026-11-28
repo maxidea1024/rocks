@@ -1,0 +1,127 @@
+diff --git a/ufbx.c b/ufbx.c
+index 3b67f3d7e..9ad85a213 100644
+--- a/ufbx.c
++++ b/ufbx.c
+@@ -412,7 +412,7 @@ extern "C" {
+ 	#define UFBXI_GNUC_VERSION 0
+ #endif
+ 
+-#if !defined(UFBX_STANDARD_C) && defined(_MSC_VER)
++#if !defined(UFBX_STANDARD_C) && defined(_MSC_VER) && !defined(__clang__)
+ 	#define ufbxi_noinline __declspec(noinline)
+ 	#define ufbxi_forceinline __forceinline
+ 	#define ufbxi_restrict __restrict
+@@ -8330,7 +8330,7 @@ static bool ufbxi_is_array_node(ufbxi_context *uc, ufbxi_parse_state parent, con
+ 
+ 	case UFBXI_PARSE_LAYER_ELEMENT_SMOOTHING:
+ 		if (name == ufbxi_Smoothing) {
+-			info->type = uc->opts.ignore_geometry ? '-' : 'b';
++			info->type = uc->opts.ignore_geometry ? '-' : 'i';
+ 			info->flags = UFBXI_ARRAY_FLAG_RESULT;
+ 			return true;
+ 		}
+@@ -13586,10 +13586,24 @@ ufbxi_nodiscard ufbxi_noinline static int ufbxi_read_mesh(ufbxi_context *uc, ufb
+ 			ufbxi_ignore(ufbxi_find_val1(n, ufbxi_MappingInformationType, "c", (char**)&mapping));
+ 			if (mapping == ufbxi_ByEdge) {
+ 				if (mesh->edge_smoothing.count) continue;
+-				ufbxi_check(ufbxi_read_truncated_array(uc, &mesh->edge_smoothing.data, &mesh->edge_smoothing.count, n, ufbxi_Smoothing, 'b', mesh->num_edges));
++				ufbx_uint32_list flags = { NULL, 0 };
++				ufbxi_check(ufbxi_read_truncated_array(uc, &flags.data, &flags.count, n, ufbxi_Smoothing, 'i', mesh->num_edges));
++				if (flags.count > 0) {
++					mesh->edge_smoothing.data = ufbxi_push(&uc->result, bool, flags.count);
++					ufbxi_check(mesh->edge_smoothing.data);
++					mesh->edge_smoothing.count = flags.count;
++					for (size_t i = 0; i < flags.count; i++) mesh->edge_smoothing.data[i] = flags.data[i] != 0;
++				}
+ 			} else if (mapping == ufbxi_ByPolygon) {
+ 				if (mesh->face_smoothing.count) continue;
+-				ufbxi_check(ufbxi_read_truncated_array(uc, &mesh->face_smoothing.data, &mesh->face_smoothing.count, n, ufbxi_Smoothing, 'b', mesh->num_faces));
++				ufbx_uint32_list *groups = &mesh->face_smoothing_groups;
++				ufbxi_check(ufbxi_read_truncated_array(uc, &groups->data, &groups->count, n, ufbxi_Smoothing, 'i', mesh->num_faces));
++				if (groups->count > 0) {
++					mesh->face_smoothing.data = ufbxi_push(&uc->result, bool, groups->count);
++					ufbxi_check(mesh->face_smoothing.data);
++					mesh->face_smoothing.count = groups->count;
++					for (size_t i = 0; i < groups->count; i++) mesh->face_smoothing.data[i] = groups->data[i] != 0;
++				}
+ 			} else {
+ 				ufbxi_check(ufbxi_warn_polygon_mapping(uc, ufbxi_Smoothing, mapping));
+ 			}
+@@ -14508,6 +14522,8 @@ ufbxi_nodiscard ufbxi_noinline static int ufbxi_read_material(ufbxi_context *uc,
+ 	ufbx_material *material = ufbxi_push_element(uc, info, ufbx_material, UFBX_ELEMENT_MATERIAL);
+ 	ufbxi_check(material);
+ 
++	if (uc->version >= 7000) material->fbx_object_id = info->fbx_id;
++
+ 	if (!ufbxi_find_val1(node, ufbxi_ShadingModel, "S", &material->shading_model_name)) {
+ 		material->shading_model_name = ufbx_empty_string;
+ 	}
+@@ -28678,9 +28694,20 @@ static bool ufbxi_is_edge_smooth(const ufbx_mesh *mesh, const ufbx_topo_edge *to
+ {
+ 	ufbxi_ignore(num_topo);
+ 	ufbx_assert((size_t)index < num_topo);
++	if (mesh->face_hole.data) {
++		uint32_t twin = topo[index].twin;
++		if (mesh->face_hole.data[topo[index].face] ||
++			(twin != UFBX_NO_INDEX && mesh->face_hole.data[topo[twin].face])) return false;
++	}
+ 	if (mesh->edge_smoothing.data) {
+ 		uint32_t edge = topo[index].edge;
+-		if (edge != UFBX_NO_INDEX && mesh->edge_smoothing.data[edge]) return true;
++		if (edge != UFBX_NO_INDEX) return mesh->edge_smoothing.data[edge];
++	}
++
++	if (mesh->face_smoothing_groups.data) {
++		uint32_t twin = topo[index].twin;
++		return twin != UFBX_NO_INDEX && (mesh->face_smoothing_groups.data[topo[index].face]
++			& mesh->face_smoothing_groups.data[topo[twin].face]) != 0;
+ 	}
+ 
+ 	if (mesh->face_smoothing.data) {
+@@ -29757,6 +29784,11 @@ ufbxi_nodiscard static ufbxi_noinline int ufbxi_subdivide_mesh_level(ufbxi_subdi
+ 		result->face_smoothing.data = ufbxi_push(&sc->result, bool, result->num_faces);
+ 		ufbxi_check_err(&sc->error, result->face_smoothing.data);
+ 	}
++	if (mesh->face_smoothing_groups.data) {
++		result->face_smoothing_groups.count = result->num_faces;
++		result->face_smoothing_groups.data = ufbxi_push(&sc->result, uint32_t, result->num_faces);
++		ufbxi_check_err(&sc->error, result->face_smoothing_groups.data);
++	}
+ 	if (mesh->face_group.data) {
+ 		result->face_group.count = result->num_faces;
+ 		result->face_group.data = ufbxi_push(&sc->result, uint32_t, result->num_faces);
+@@ -29790,6 +29822,12 @@ ufbxi_nodiscard static ufbxi_noinline int ufbxi_subdivide_mesh_level(ufbxi_subdi
+ 				result->face_smoothing.data[index_offset + ci] = flag;
+ 			}
+ 		}
++		if (mesh->face_smoothing_groups.data) {
++			uint32_t mask = mesh->face_smoothing_groups.data[i];
++			for (size_t ci = 0; ci < face.num_indices; ci++) {
++				result->face_smoothing_groups.data[index_offset + ci] = mask;
++			}
++		}
+ 		if (mesh->face_group.data) {
+ 			uint32_t group = mesh->face_group.data[i];
+ 			for (size_t ci = 0; ci < face.num_indices; ci++) {
+diff --git a/ufbx.h b/ufbx.h
+index 939952f5a..70e3310ad 100644
+--- a/ufbx.h
++++ b/ufbx.h
+@@ -1279,6 +1279,7 @@ struct ufbx_mesh {
+ 	// Faces and optional per-face extra data
+ 	ufbx_face_list faces;           // < Face index range
+ 	ufbx_bool_list face_smoothing;  // < Should the face have soft normals
++	ufbx_uint32_list face_smoothing_groups; // < Original FBX ByPolygon smoothing group bitmasks
+ 	ufbx_uint32_list face_material; // < Indices to `ufbx_mesh.materials[]` and `ufbx_node.materials[]`
+ 	ufbx_uint32_list face_group;    // < Face polygon group index, indices to `ufbx_mesh.face_groups[]`
+ 	ufbx_bool_list face_hole;       // < Should the face be hidden as a "hole"
+@@ -2641,6 +2642,9 @@ struct ufbx_material {
+ 	// NOTE: These may be empty if the material is using a custom shader
+ 	ufbx_material_fbx_maps fbx;
+ 
++	// File object ID for persistent associations in FBX 7.x. Zero for legacy/synthetic materials.
++	uint64_t fbx_object_id;
++
+ 	// PBR material properties, defined for all shading models but may be
+ 	// somewhat approximate if `shader == NULL`.
+ 	ufbx_material_pbr_maps pbr;

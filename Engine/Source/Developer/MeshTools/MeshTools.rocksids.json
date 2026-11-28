@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::FbxAnimationOptions::take",
+      "id": "15544692ebd64cb18350c200254bce3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FbxAnimationOptions::targetSkeleton",
+      "id": "7ae864370faf45a8a7f5620eb10f578d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FbxAnimationOptions",
+      "id": "7f20373c91e54917bf8d8434776d5123",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

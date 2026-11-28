@@ -22,5 +22,5 @@ public sealed class MeshTools : EngineModuleRules
 
     protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget"];
 
-    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace"];
+    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "Ufbx"];
 }

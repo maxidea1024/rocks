@@ -1,6 +1,10 @@
 #include "SkinnedMeshTestSupport.h"
 
 #include <Animation/Skeleton.generated.h>
+#include <Animation/AnimationClip.generated.h>
+#include <Animation/ClipSource.h>
+#include <MeshTools/Fbx/FbxImporter.h>
+#include <MeshTools/Fbx/FbxAnimationOptions.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
@@ -43,11 +47,11 @@ public:
     }
 
     Span<const AssetImportSource> Sources() const noexcept override {
-        return {};
+        return sources;
     }
 
     const void* Options() const noexcept override {
-        return nullptr;
+        return options;
     }
 
     bool IsReimport() const noexcept override {
@@ -63,7 +67,7 @@ public:
     }
 
     Result<ObjectHandle> Output(StringView key, TypeId type) noexcept override {
-        if (key.IsEmpty() && type == TypeIdOf<SkeletalMesh>()) {
+        if (key.IsEmpty() && type == outputType) {
             return Result<ObjectHandle>::Success(output_);
         }
 
@@ -142,6 +146,9 @@ public:
         ++count;
     }
 
+    Span<const AssetImportSource> sources;
+    const void* options = nullptr;
+    TypeId outputType = TypeIdOf<SkeletalMesh>();
     MemoryBulkSource bulk;
     uint32 addedBulks = 0;
     uint32 failCount = 0;
@@ -294,7 +301,234 @@ SkeletalMeshImportSpec Basic(const SkeletalMeshImportLod& lod, const TestBoneLis
     return spec;
 }
 
+constexpr char FbxRigSource[] = R"fbx(; FBX 7.4.0 project file
+FBXHeaderExtension: { FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UpAxis","int","Integer","",1
+        P: "UpAxisSign","int","Integer","",1
+        P: "FrontAxis","int","Integer","",2
+        P: "FrontAxisSign","int","Integer","",1
+        P: "CoordAxis","int","Integer","",0
+        P: "CoordAxisSign","int","Integer","",1
+        P: "UnitScaleFactor","double","Number","",1
+        P: "TimeMode","enum","","",11
+    }
+}
+Objects: {
+    Model: 1,"Model::Body","Mesh" {}
+    Geometry: 2,"Geometry::Body","Mesh" {
+        Vertices: *9 { a: 0,0,0,1,0,0,0,1,0 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 }
+    }
+    Model: 3,"Model::root","LimbNode" {
+        Properties70: { P: "Lcl Translation","Lcl Translation","","A",2,0,0 }
+    }
+    Deformer: 4,"Deformer::Skin","Skin" { Version: 101 }
+    Deformer: 5,"SubDeformer::Cluster","Cluster" {
+        Version: 100
+        Indexes: *3 { a: 0,1,2 }
+        Weights: *3 { a: 1,1,1 }
+        Transform: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,-1,0,0,1 }
+        TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,1,0,0,1 }
+    }
+    AnimationStack: 6,"AnimStack::Step","" {
+        Properties70: {
+            P: "LocalStart","KTime","Time","",1924423250
+            P: "LocalStop","KTime","Time","",3848846500
+        }
+    }
+    AnimationLayer: 7,"AnimLayer::Base","" {}
+    AnimationCurveNode: 8,"AnimCurveNode::T","" {
+        Properties70: { P: "d|X","Number","","A",2 }
+    }
+    AnimationCurve: 9,"AnimCurve::X","" {
+        Default: 2
+        KeyVer: 4008
+        KeyTime: *2 { a: 1924423250,3848846500 }
+        KeyValueFloat: *2 { a: 2,4 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",3,0
+    C: "OO",4,2
+    C: "OO",5,4
+    C: "OO",3,5
+    C: "OO",7,6
+    C: "OO",8,7
+    C: "OP",8,3,"Lcl Translation"
+    C: "OP",9,8,"d|X"
+}
+)fbx";
+
 } // namespace
+
+// 클러스터 바인드는 X=1, 첫 애니메이션 키는 X=2다. 두 변환을 혼동하면
+// 바인드와 첫 키 중 하나가 달라진다. FBX의 X를 rocks의 오른쪽인 +Y로 검증한다.
+TEST(FbxSkeletalMesh_BindPoseAndAnimationEndpoints) {
+
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    const AssetImportSource input{
+        DefaultImportSourceRole,
+        "Rig.fbx",
+        {reinterpret_cast<const uint8*>(FbxRigSource), sizeof(FbxRigSource) - 1}};
+
+    FakeContext meshContext(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    meshContext.sources = {&input, 1};
+
+    FbxImporter meshImporter(FbxAssetKind::SkeletalMesh);
+    REQUIRE(meshImporter.Import(meshContext));
+    REQUIRE(meshContext.skeletonOutputs == 1);
+
+    const auto* rig = scene.Get<Skeleton>(scene.auxiliary);
+    REQUIRE(rig != nullptr);
+    REQUIRE(rig->bones.referencePose.Size() == 1);
+    CHECK(rig->bones.referencePose[0].translation == Vec3d(0, 1, 0));
+
+    MeshSource mesh(scene.allocator);
+    REQUIRE(mesh.Load(scene.Mesh()->sourceLods[0].source, meshContext.bulk, scene.names));
+    CHECK(scene.Mesh()->sourceLods[0].reduction.percentTriangles == 1.0f);
+    CHECK(scene.Mesh()->sourceLods[0].reduction.percentVertices == 1.0f);
+    const auto attribute = mesh.FindAttribute(MeshElement::Vertex, MeshAttributeName::SkinWeights);
+    REQUIRE(attribute != MeshNoAttribute);
+
+    for (uint32 i = 0; i < mesh.Count(MeshElement::Vertex); ++i) {
+        const auto influence = mesh.Influences(attribute, i);
+        REQUIRE(influence.Size() == 1);
+        CHECK(influence[0].boneIndex == 0);
+        CHECK(influence[0].weight == BoneWeightTotal);
+    }
+
+    RootRef<AnimationClip> clipRoot;
+    ObjectHandle clipHandle;
+    REQUIRE(scene.Make<AnimationClip>(clipHandle, clipRoot));
+
+    FakeContext clipContext(*scene.registry, clipHandle, scene.auxiliary, scene.allocator);
+    FbxAnimationOptions options(scene.allocator);
+    options.targetSkeleton = SkeletonAsset;
+    clipContext.Add(SkeletonAsset, scene.auxiliary);
+    clipContext.sources = {&input, 1};
+    clipContext.options = &options;
+    clipContext.outputType = TypeIdOf<AnimationClip>();
+
+    FbxImporter animationImporter(FbxAssetKind::Animation);
+    REQUIRE(animationImporter.Import(clipContext));
+
+    const auto* animation = scene.Get<AnimationClip>(clipHandle);
+    REQUIRE(animation != nullptr);
+
+    ClipSource clip(scene.allocator);
+    REQUIRE(LoadClipSource(animation->source, clipContext.bulk, scene.names, clip));
+    CHECK(clip.frameRate == FrameRate::TryCreate(24, 1).Value());
+    CHECK(clip.frameCount == 1);
+    REQUIRE(clip.tracks.Size() == 1);
+    REQUIRE(clip.tracks[0].translation.Size() == 2);
+    CHECK(clip.tracks[0].translation[0] == Vec3(0, 2, 0));
+    CHECK(clip.tracks[0].translation[1] == Vec3(0, 4, 0));
+
+    // 외부 Skeleton의 잘못된 부모 번호는 기존 클립의 bulk를 건드리기 전에 진단한다.
+    auto* invalidRig = scene.Get<Skeleton>(scene.auxiliary);
+    REQUIRE(invalidRig != nullptr);
+    invalidRig->bones.bones[0].parentIndex = 9;
+    const uint32 savedBulks = clipContext.addedBulks;
+
+    CHECK(!animationImporter.Import(clipContext));
+    CHECK(clipContext.failCode == AssetDiagnosticCode::InvalidSkeletonData);
+    CHECK(clipContext.addedBulks == savedBulks);
+}
+
+// 서로 다른 리그의 동명 메시, 본을 구동하는 활성 제약과 한 프레임보다 촘촘한 원본 키를
+// 실제 임포터에 건넨다. 실패 시 진단과 bulk 미기록을, 성공 시 저장된 위치 키를 확인한다.
+TEST(FbxAnimation_ValidatesDriversAndPreservesSubframeMotion) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SetExisting(1));
+    auto* skeleton = scene.Get<Skeleton>(scene.existing);
+    REQUIRE(skeleton != nullptr);
+    skeleton->bones.bones[0].name = scene.Intern("root");
+
+    RootRef<AnimationClip> clipRoot;
+    ObjectHandle clipHandle;
+    REQUIRE(scene.Make<AnimationClip>(clipHandle, clipRoot));
+    FbxAnimationOptions options(scene.allocator);
+    options.targetSkeleton = SkeletonAsset;
+
+    String source(scene.allocator);
+    const auto check = [&](AssetDiagnosticCode expected, int32 rate, Span<const Vec3> positions) {
+        const AssetImportSource input{
+            DefaultImportSourceRole,
+            "Take.fbx",
+            {reinterpret_cast<const uint8*>(source.View().Data()), source.View().ByteCount()}};
+        FakeContext context(*scene.registry, clipHandle, scene.existing, scene.allocator);
+        context.Add(SkeletonAsset, scene.existing);
+        context.sources = {&input, 1};
+        context.options = &options;
+        context.outputType = TypeIdOf<AnimationClip>();
+
+        FbxImporter importer(FbxAssetKind::Animation);
+        auto result = importer.Import(context);
+        if (expected != AssetDiagnosticCode::None) {
+            CHECK(!result);
+            CHECK(context.failCode == expected);
+            CHECK(context.addedBulks == 0);
+            return;
+        }
+
+        REQUIRE(result);
+        const auto* animation = scene.Get<AnimationClip>(clipHandle);
+        REQUIRE(animation != nullptr);
+
+        ClipSource clip(scene.allocator);
+        REQUIRE(LoadClipSource(animation->source, context.bulk, scene.names, clip));
+        CHECK(clip.frameRate == FrameRate::TryCreate(rate, 1).Value());
+        REQUIRE(clip.tracks.Size() == 1);
+        REQUIRE(clip.tracks[0].translation.Size() == positions.Size());
+        for (usize i = 0; i < positions.Size(); ++i) {
+            CHECK(clip.tracks[0].translation[i] == positions[i]);
+        }
+    };
+
+    REQUIRE(source.TryAssign(FbxRigSource));
+    REQUIRE(source.TryReplace("Model::root", "Model::Other"));
+    REQUIRE(source.TryReplace("Model::Body", "Model::root"));
+    check(AssetDiagnosticCode::SkeletonMismatch, 0, {});
+
+    const Vec3 pulse[] = {{0, 2, 0}, {0, 10, 0}, {0, 2, 0}};
+    REQUIRE(source.TryAssign(FbxRigSource));
+    REQUIRE(source.TryReplace("KeyTime: *2 { a: 1924423250,3848846500 }",
+                              "KeyTime: *3 { a: 1924423250,2886634875,3848846500 }"));
+    REQUIRE(source.TryReplace("KeyValueFloat: *2 { a: 2,4 }", "KeyValueFloat: *3 { a: 2,10,2 }"));
+    REQUIRE(source.TryReplace("KeyAttrRefCount: *1 { a: 2 }", "KeyAttrRefCount: *1 { a: 3 }"));
+    check(AssetDiagnosticCode::None, 48, pulse);
+
+    const Vec3 endpoints[] = {{0, 2, 0}, {0, 4, 0}};
+    REQUIRE(source.TryAssign(FbxRigSource));
+    REQUIRE(source.TryReplace("3848846500", "2405529062"));
+    check(AssetDiagnosticCode::None, 96, endpoints);
+
+    REQUIRE(source.TryAssign(FbxRigSource));
+    REQUIRE(source.TryReplace("Objects: {", R"fbx(Objects: {
+    Constraint: 20,"Constraint::Pin","Position" {
+        Type: "Position"
+        Properties70: { P: "Active","bool","","",1 }
+    })fbx"));
+    REQUIRE(source.TryReplace("Connections: {", R"fbx(Connections: {
+    C: "OP",3,20,"Constrained Object"
+    C: "OP",1,20,"Source")fbx"));
+    check(AssetDiagnosticCode::UnsupportedSourceLayout, 0, {});
+
+    REQUIRE(
+        source.TryReplace(R"fbx("Active","bool","","",1)fbx", R"fbx("Active","bool","","",0)fbx"));
+    check(AssetDiagnosticCode::None, 24, endpoints);
+}
 
 // 필드 채우기(스켈레톤 null — 보조 출력을 메시 본으로 만든다): 원본 bulk가 출력 bulk로
 // 옮겨지고(출력 bulk에서 Load가 같은 메시), 메시 본·스켈레톤 참조·슬롯·소켓·가중치 프로필·LOD
