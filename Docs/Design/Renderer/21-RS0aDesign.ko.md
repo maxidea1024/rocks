@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 21. RS0a 설계(개정 16–18, 2026-11-28)
+## 21. RS0a 설계(개정 16–20, 2026-11-28–29)
 
 17.2절 RS0a(렌더 단독)의 구현 설계다. 머티리얼 세션이 MS3f(머티리얼 셰이더를 Project 라이브러리에 실제로 컴파일)를 하려면 렌더러 pass 셰이더 타입이 먼저 있어야 하므로, 그 부분을 **RS0a1**로 먼저 끝내고 알린다. 나머지 런타임(장면·view·가시성·GPU Scene 업로드·pass 실행)이 **RS0a2**다. 개정 18은 교차 리뷰(막는 문제 4·중요 12·사소 6)를 반영했다.
 
@@ -19,8 +19,8 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 
 - `Engine/Source/Runtime/RendererShaders`, 의존은 ShaderCore·RenderData·MaterialSchema·Core와, 파라미터 구조체의 자원 멤버 타입(`GraphBufferSrvParameter` 등)을 위해 RenderBase·RenderGraph다(3.2절 개정 19). Renderer를 링크하지 않고, 장치를 만들거나 명령을 기록하지 않는다. 쿠커(Commandlet)는 이미 RenderBase·RenderGraph·장치 backend를 링크하고, 장치 쪽 모듈이 셰이더 타입을 등록하는 선례(UiRender — `Commandlet.Build.cs:49–52`)가 있으므로 결정 RN11의 "쿠커는 장치 모듈을 링크하지 않는다"는 "쿠커는 장치를 만들지 않는다"로 읽는다.
 - 수명 객체 Startup이 셰이더 타입 등록부(ShaderCore `ShaderTypeRegistry` — RenderBase `EngineShaderTypes`와 같은 방식)에 21.3절 타입과 21.5절 정점 입력 타입을 등록한다. 등록부가 얼기 전(엔진 모듈 시작 단계)이다.
-- 쿠킹 등록부 원천(`ModuleShaderCookRegistrySource`)은 엔진 모듈 묶음을 시작해 등록부를 받으므로(`ModuleShaderCookRegistrySource.cpp:55–79`), `RendererShaders`가 엔진 모듈 묶음에 들어 있으면 쿠커가 이 타입을 본다(3.2절 개정 14). 엔진을 쓰는 모든 타깃(Sandbox·Commandlet·EngineModular·게임 템플릿)의 엔진 묶음에 넣는다.
-- 원문: `/Engine/Private/Renderer/`(pass `.rsf`, 공용 `.rsh`), 정점 입력 `.rsh`는 `/Engine/Private/VertexInput/`.
+- 쿠킹 등록부 원천(`ModuleShaderCookRegistrySource`)은 엔진 모듈 묶음을 시작해 등록부를 받으므로(`ModuleShaderCookRegistrySource.cpp:55–79`), `RendererShaders`가 엔진 모듈 묶음에 들어 있으면 쿠커가 이 타입을 본다(3.2절 개정 14). 엔진 렌더를 쓰는 타깃(Sandbox·Commandlet·EngineTests·EngineModular)의 엔진 묶음에 넣는다(개정 20 — 게임 템플릿은 지금 Foundation 계층만 써서 엔진 렌더 모듈이 없다. 엔진 렌더를 쓰는 템플릿이 생기면 함께 넣는다).
+- 원문(개정 20 — 엔진 셰이더 3장 배치): pass `.rsf`와 공용 `.rsh`는 `/Engine/Private/BasePass/`(`MeshPassCommon.rsh`·`MaterialPassSupply.rsh`·`DepthPasses.rsf`·`ForwardOpaquePass.rsf`·`PositionOnlyDepth.rsf`·`VelocityPass.rsf`·`VelocityEncoding.rsh`), GPU Scene 읽기는 `/Engine/Private/Scene/GpuSceneRead.rsh`, 정점 입력은 `/Engine/Private/VertexInput/`. 위치 전용 엔진 타입은 머티리얼 pass와 파일을 나눈다(머티리얼 생성 원문 연결 `/Engine/Generated/Material.rsh`는 머티리얼 job에만 있다).
 - 장치 정점 배치(어느 stream·형식을 어느 location에 묶는지)는 RenderBase 10.6절 (3)대로 desc에 넣지 않고 **Renderer**가 메시마다 만든다. `RendererShaders`는 location 표(21.5절)만 정한다.
 
 ### 21.3 셰이더 타입
@@ -29,17 +29,17 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 
 | 타입 | 단계 | `MeshPass` | 원문·진입점 | 거르기(21.4절) | UE |
 |---|---|---|---|---|---|
-| `DepthPassVertex` | VS | `Depth` | `Renderer/DepthPass.rsf` `DepthPassVertex` | 지원 머티리얼·(위치를 바꾸거나 모든 픽셀을 쓰지 않음) | `TDepthOnlyVS<false>` |
+| `DepthPassVertex` | VS | `Depth` | `BasePass/DepthPasses.rsf` `DepthPassVertex` | 지원 머티리얼·(위치를 바꾸거나 모든 픽셀을 쓰지 않음) | `TDepthOnlyVS<false>` |
 | `DepthPassPixel` | PS | `Depth` | 같은 파일 `DepthPassPixel` | 지원 머티리얼·(마스크 또는 PDO) | `FDepthOnlyPS` |
-| `ForwardOpaqueVertex` | VS | `ForwardOpaque` | `Renderer/ForwardOpaquePass.rsf` `ForwardOpaqueVertex` | 지원 머티리얼 | `TBasePassVS` |
+| `ForwardOpaqueVertex` | VS | `ForwardOpaque` | `BasePass/ForwardOpaquePass.rsf` `ForwardOpaqueVertex` | 지원 머티리얼 | `TBasePassVS` |
 | `ForwardOpaquePixel` | PS | `ForwardOpaque` | 같은 파일 `ForwardOpaquePixel` | 지원 머티리얼 | `TBasePassPS` |
 
 엔진 타입(머티리얼 없음, 정점 입력 축만 — RenderBase `BuiltinMeshVertex`와 같은 방식, `EngineShaderTypes.cpp:22–39`):
 
 | 타입 | 단계 | 쓰임 | UE |
 |---|---|---|---|
-| `DepthPositionOnlyVertex` | VS | 위치 전용 depth(아래) | `TDepthOnlyVS<true>` |
-| `VelocityPositionOnlyVertex`·`VelocityPositionOnlyPixel` | VS·PS | 위치 전용 머티리얼의 이동 물체 velocity(현재·이전 변환) | `FVelocityVS`·`FVelocityPS`의 기본 머티리얼 경로 |
+| `DepthPositionOnlyVertex` | VS | 위치 전용 depth(아래) — `BasePass/PositionOnlyDepth.rsf` | `TDepthOnlyVS<true>` |
+| `VelocityPositionOnlyVertex`·`VelocityPositionOnlyPixel` | VS·PS | 위치 전용 머티리얼의 이동 물체 velocity(현재·이전 변환) — `BasePass/VelocityPass.rsf`, 출력은 `RG16Float`의 (이전 − 현재) viewport UV(jitter 없음, 7.1절 velocity 규약) | `FVelocityVS`·`FVelocityPS`의 기본 머티리얼 경로 |
 | `HzbBuild`(RS0a2) | CS | HZB furthest·closest(F5) | `FHZBBuildCS` |
 
 - 머티리얼 타입 넷은 `ShaderTypeMaterialShader | ShaderTypeVertexInputAxis`이고 `materialShouldCompile`(셰이더 시스템 SSD86)만 쓴다. 엔진 타입은 `shouldCompile`(정점 입력 = `StaticMesh`)이다.
@@ -48,9 +48,9 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
   - UE `WritesEveryPixel`은 dithered LOD 전환·stencil·wireframe에서도 거짓이다(`MaterialShared.cpp:4886–4895`). Rocks에 이 기능이 생기면 이 판정에 더한다.
 - **RS0의 base pass는 따로 두지 않는다.** RS0의 "Unlit·emissive base pass"는 `ForwardOpaque`를 지원 shading model {Unlit}으로 만든 것이고, RS1이 같은 타입에 DefaultLit 조명과 14.3절 퍼뮤테이션 차원을 더한다(원문이 바뀌므로 셰이더 집합 id가 바뀐다 — 하위 호환 없음 규칙대로 다시 쿠킹한다).
 - **출력.**
-  - `DepthPassPixel`: 마스크면 `clip(opacityMask − clipValue)`, PDO면 `SV_Depth`.
+  - `DepthPassPixel`: 마스크면 `clip(opacityMask − clipValue)`, PDO면 `SV_Depth`. 둘 다 없는 머티리얼(WPO만·엔진 기본 머티리얼)은 VS가 위치만 내고 PS는 빈 함수다(개정 20 리뷰 — UE `TDepthOnlyVS`의 위치 전용 출력과 null PS). `SV_Depth`는 conservative depth(`SV_DepthLessEqual` — UE `OPTIONAL_OutDepthConservative`)가 아니어서 early-Z를 잃는다: GLES(`GL_EXT_conservative_depth`)·형식별 지원을 확인해 성능 단계에서 바꾼다.
   - `ForwardOpaquePixel`: SceneColor(`RGBA16Float`) 하나에 Unlit 결과 `emissive`(UE Unlit은 emissive를 장면 색에 그대로 쓴다). **마스크면 늘 `clip`**(prepass 없는 프로필 — 21.12절 — 에서도 맞고, prepass가 있으면 `Equal` 깊이와 같은 결과다). **PDO면 `SV_Depth`**(prepass와 같은 깊이를 써야 `Equal`이 성립한다 — 14.1절).
-- **위치 불변(invariance).** depth·velocity·base pass의 VS가 같은 정점에 bit 단위로 같은 clip 위치를 내야 `Equal`이 맞는다(엔진 라이브러리 VS와 Project 라이브러리 VS가 섞인다). 규칙: 위치는 공용 함수 하나(`StaticMeshTranslatedWorldPosition`, 21.5절)로만 만들고, `SV_Position` 출력은 `precise`다(UE `INVARIANT_OUTPUT`·`INVARIANT()` — `PositionOnlyDepthVertexShader.usf:13,25`, `DepthOnlyVertexShader.usf:24,61`, `BasePassVertexShader.usf:76`). GLSL에서 `invariant gl_Position`이 나오는지는 RS0a1 컴파일 시험에서 확인하고(SPIRV-Cross 출력 대조), 안 나오면 셰이더 시스템에 요구로 올린다. 최종 확인은 RS0b의 깊이 `Equal` 영상 시험이다.
+- **위치 불변(invariance).** depth·velocity·base pass의 VS가 같은 정점에 bit 단위로 같은 clip 위치를 내야 `Equal`이 맞는다(엔진 라이브러리 VS와 Project 라이브러리 VS가 섞인다). 규칙: 위치는 공용 함수 하나(`GpuSceneTranslatedWorldPosition`·머티리얼 VS는 `MeshPassMaterialTranslatedPosition`, 21.5절)로만 만들고, `SV_Position` 출력은 단계 사이 struct 맨 앞의 `precise` 멤버다(셰이더 시스템 7.2절 7항)(UE `INVARIANT_OUTPUT`·`INVARIANT()` — `PositionOnlyDepthVertexShader.usf:13,25`, `DepthOnlyVertexShader.usf:24,61`, `BasePassVertexShader.usf:76`). GLSL은 RS0a1 컴파일 시험에서 HLSL `precise`만으로는 `invariant gl_Position`이 나오지 않음을 확인했고(SPIR-V에 연산 NoContraction만 남는다), 셰이더 시스템 개정 73(7.2절 8항)이 SPIR-V 고쳐 쓰기에서 정점 `BuiltIn Position` 출력에 `Invariant` 장식을 늘 더해 해결했다(UE SPIR-V 경로 기본값과 같은 결과 — `ShaderConductorContext.h:99`. upstream DXC에는 그 인자가 없다). 시험이 GLES 정점 출력마다 `invariant gl_Position`을 확인한다. 최종 확인은 RS0b의 깊이 `Equal` 영상 시험이다.
 
 ### 21.4 지원 머티리얼 판정과 traits 거르기
 
@@ -58,22 +58,23 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
   - `domain == Surface`, `blendMode`가 Opaque 또는 Masked.
   - `shadingModels`가 0이 아니고 지원 집합의 부분집합(RS0 {Unlit}, RS1부터 {Unlit, DefaultLit} — `RendererShaders` 상수 하나).
   - 형식 등급 ≥ `minimumTier`(아래).
-- **형식 등급.** MaterialSystem 6.4절 요구("형식 등급이 `minimumTier`보다 낮은 형식은 거르기에서 빠진다")를 따른다. `ShaderFormatFacts`에는 등급 칸이 없으므로 렌더러가 유도한다: `platformClasses`에 Mobile이 있으면 Mobile, 아니면 형식 셰이더 모델 6 이상이면 Sm6, 그 밖은 Sm5(SSD89 `platformClasses`, 형식 정의 셰이더 모델). GLES31_PC(Pc+Mobile)는 Mobile 등급이다(실행 기기 능력이 모바일 GLES와 같다). 이 유도식은 셰이더 시스템에 요구로 올려 `ShaderFormatFacts`의 칸으로 옮긴다(공용화).
+- **형식 등급.** MaterialSystem 6.4절 요구("형식 등급이 `minimumTier`보다 낮은 형식은 거르기에서 빠진다")를 따른다. 등급은 형식 정의 `capabilityTier`(Mobile·Sm5·Sm6 — 셰이더 시스템 12.1절 개정 73, 머티리얼 요구 MSR9)이고 `ShaderFormatFacts.capabilityTier`·셰이더 정의 `ROCKS_CAPABILITY_TIER_*`로 온다. DXC 셰이더 모델에서 유도하지 않는다(개정 20 리뷰 — VULKAN_SM5·METAL_SM5·GLES는 DXC 6_0으로 컴파일하지만 UE처럼 SM5·Mobile 등급이다: `SP_VULKAN_SM5`·`SP_METAL_SM5` = `ERHIFeatureLevel::SM5`). GLES31_PC(Pc+Mobile)는 Mobile 등급이다(실행 기기 능력이 모바일 GLES와 같다 — 형식 정의 검사가 Mobile 분류 ⇔ Mobile 등급을 강제한다).
 - **pass별 조건.**
   - `DepthPassVertex`: `usesWpo || usesPdo || usesOpacityMask`(UE `!bWritesEveryPixel || MayModifyMeshPosition` — `DepthRendering.h:93–98`). 아니면 `DepthPositionOnlyVertex`가 그린다.
   - `DepthPassPixel`: `usesOpacityMask || usesPdo`(UE `DepthRendering.h:136`).
   - `ForwardOpaque*`: 지원 머티리얼이면 늘.
   - 정점 입력 타입이 `StaticMesh`(21.5절).
-- **엔진 기본 머티리얼.** `engineDefaultMaterial`이면 네 타입을 모두 컴파일한다(UE special 머티리얼은 `TDepthOnlyVS<false>`도 컴파일한다 — `DepthRendering.h:86,96`). 기본 머티리얼은 지원 머티리얼이어야 한다(Opaque·Unlit 또는 DefaultLit). 어기면 쿠킹 오류다: 셰이더 라이브러리 단계의 묶음 정규화(셰이더 시스템 SSD88)가 "엔진 기본 머티리얼인데 머티리얼 pass 타입 조합이 0인 형식"을 `Inconsistent`로 낸다(거르기 함수는 bool이라 오류를 낼 수 없으므로 검사 자리를 단계로 둔다).
-- **traits 읽기.** 거르기는 조합마다 불리므로 할당 없이 읽어야 한다. MaterialSchema에 고정 부분만 읽는 `ReadMaterialShaderTraitsFixed(bytes, fixed, consumed)`(custom 출력 이름 목록은 길이만 건너뜀, 할당 없음)를 요청한다(머티리얼 세션 요구 MSR20). 손상 바이트는 거르기 false다. 조용히 지나가지 않도록 셰이더 라이브러리 단계가 묶음마다 한 번 `ReadMaterialShaderTraits`로 전체 검증(`consumed == size` 포함)을 먼저 하고, 실패하면 그 묶음을 `Inconsistent`로 낸다(묶음마다 진단 한 번 — 조합마다 Log를 쓰지 않는다).
+- **엔진 기본 머티리얼.** `engineDefaultMaterial`이면 네 타입을 모두 컴파일한다(UE special 머티리얼은 `TDepthOnlyVS<false>`도 컴파일한다 — `DepthRendering.h:86,96`). 기본 머티리얼은 지원 머티리얼이어야 한다(Opaque·Unlit 또는 DefaultLit). 어기면 쿠킹 오류여야 한다: 거르기 함수는 bool이라 오류를 낼 수 없으므로 검사 자리는 엔진 기본 머티리얼을 쿠킹하는 MaterialCook이다(개정 20 리뷰 정정 — 셰이더 라이브러리 단계는 traits를 해석하지 않는다, ShaderCore 계약). MaterialCook이 엔진 기본 머티리얼 묶음마다 형식별 `EnumerateMaterialShaderCombinations` 결과에 머티리얼 pass 타입 넷이 모두 있는지 확인하고 없으면 그 형식을 실패로 낸다(머티리얼 세션 "엔진 기본 머티리얼" 작업에 요청 — 21.9절). 런타임(RS0b)도 엔진 기본 머티리얼의 셰이더가 없으면 Fatal이다(대체할 머티리얼이 없다).
+- **traits 읽기.** 거르기는 조합마다 불리므로 할당 없이 읽어야 한다. MaterialSchema에 고정 부분만 읽는 `ReadMaterialShaderTraitsFixed(bytes, fixed, consumed)`(custom 출력 이름 목록은 길이만 건너뜀, 할당 없음)를 요청한다(머티리얼 세션 요구 MSR20). 손상 바이트는 거르기 false와 Log Error다(계약 위반). 묶음 원천(MaterialCook)이 묶음을 넣기 전에 traits를 읽기로 검사하므로(`MaterialShaderBundle.traits` 계약 — `MaterialTranslationNugget.cpp`) 정상 쿠킹에서는 일어나지 않는다(개정 20 리뷰 정정 — 셰이더 라이브러리 단계의 별도 검증은 두지 않는다).
 - **문맥 기능.** 공급하지 않는 기능(21.6절 밖)을 쓰는 머티리얼도 컴파일한다. 그 접근자는 UE 기본값을 돌려준다(`MaterialContext.rsh` 머리 계약 — UE도 그 데이터가 없는 정점 팩토리·pass에서 같은 기본값이다). 렌더러가 그 기능을 나중에 공급하면 원문이 바뀌어 다시 컴파일된다.
 
 ### 21.5 정적 메시 정점 입력 타입 `StaticMesh`
 
 - **이름.** 정점 입력 타입 이름은 머티리얼 사용 대상 이름과 같은 `StaticMesh`다(`MaterialSchema/VertexInputUsage.h:16`). 정점 입력 id는 이름 해시이므로, 머티리얼 쪽은 사용 대상 이름을 해시해 id를 얻는다(변환 표가 없다 — MaterialSystem 12장 "usage → id 표는 RS0가 만든다"를 이 규칙으로 닫는다). 다른 정점 입력 타입(skinned — RS12)도 같은 규칙이다.
 - **원문 둘(위치 전용과 머티리얼 채우기 분리).**
-  - `/Engine/Private/VertexInput/StaticMeshVertexFetch.rsh`: 정점 입력 구조체(location 표), 인스턴스 번호 → GPU Scene 항목 읽기(21.7절), `StaticMeshTranslatedWorldPosition`(현재·이전)과 법선·tangent 변환. 머티리얼 원문을 include하지 않는다. 엔진 타입(위치 전용 depth·velocity)과 머티리얼 타입이 같이 쓴다.
-  - `/Engine/Private/VertexInput/StaticMeshVertexInput.rsh`: 위 파일을 include하고 `MaterialVertexInputs`·보간값을 채운다. 머티리얼 pass만 include한다(`MaterialCommon.rsh` 뒤).
+  - 등록 원문 `/Engine/Private/VertexInput/StaticMeshVertexInput.rsh`(개정 20): pass가 `VERTEX_INPUT_POSITION_ONLY`·`VERTEX_INPUT_MATERIAL_PASS`(0·1)를 정의하고 `/Engine/Generated/VertexInput.rsh`로 include한다. 위치 전용이면 속성 읽기만, 머티리얼 pass면 `MaterialVertexInputs`·`MaterialInputs` 채우기와 정점 → 픽셀 출력(정점 입력 계약 함수 `VertexInputGetIntermediates`·`…GetMaterialVertexInputs`·`…GetVaryings`·`…GetMaterialInputs`·`…FinishMaterialInputs` — 다른 정점 입력 타입도 같은 이름을 준다)을 더한다(`MaterialCommon.rsh` 뒤).
+  - `/Engine/Private/VertexInput/StaticMeshVertexFetch.rsh`: 정점 속성 구조체(location 표), UV clamp, tangent 기저. 머티리얼 원문을 include하지 않는다.
+  - `/Engine/Private/Scene/GpuSceneRead.rsh`: 인스턴스 번호 → GPU Scene 항목 읽기(21.7절), 카메라 상대 위치 공용 함수(`GpuSceneTranslatedWorldPosition`·이전 판 — 21.3절 위치 불변), clip 변환, 법선 변환. 정점 입력과 공급 함수가 같이 쓴다.
 - **location 표(고정).** 메시 에셋 5.1절 `MeshRenderStream`에서 Renderer가 장치 배치를 만든다. 셰이더가 읽는 location은 늘 같다.
 
 | location | 속성 | 형식(메시) | 없을 때 |
@@ -84,16 +85,19 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 | 3–6 | UV 쌍 0–3(채널 2k, 2k+1) | `Half4`·`Float4`(마지막 홀수 채널 `Half2`·`Float2`) | 마지막 UV stream을 되풀이해 묶는다. UV가 하나도 없으면 공용 기본 stream(0) |
 | 7 | 정점 색 | `Bgra8Unorm`·`UByte4Unorm` | 공용 기본 stream(흰색) |
 
-  - 셰이더가 읽는 UV 쌍 수는 머티리얼이 쓰는 UV 수(`NUM_MATERIAL_TEXCOORDS`, 생성 원문)에서 정한다. 머티리얼마다 컴파일하므로 퍼뮤테이션이 아니다. 위치 전용 엔진 타입은 location 0만 읽는다.
+  - 셰이더가 선언하는 UV 쌍 수는 머티리얼이 쓰는 UV 수(`MATERIAL_NUM_TEXCOORDS`, 생성 원문)의 ⌈n/2⌉다. 머티리얼마다 컴파일하므로 퍼뮤테이션이 아니다. 위치 전용 엔진 타입은 location 0만 읽는다.
+  - **UV 채널 clamp(개정 20).** 머티리얼이 메시보다 많은 UV를 읽으면 UE는 메시의 마지막 채널을 준다(`LocalVertexFactory.ush:731–758` — `min(채널, 메시 UV 수 − 1)`). 쌍 stream을 되풀이해 묶는 것만으로는 홀수 채널 수(마지막 쌍이 `Half2`)에서 `.zw`가 (0, 1)이 되어 UE와 다르다. 그래서 셰이더가 `MeshDrawConstants.texCoordCount`(21.8절 — 그리기의 메시 UV 수)로 채널을 clamp하고 그 채널의 쌍·반쪽을 고른다. UV 수 0이면 공용 기본 stream(0)을 읽는다.
   - **공용 기본 stream.** RenderBase 10.4절은 stride ≥ 형식 크기라 stride 0을 쓸 수 없다. 그래서 Renderer가 "정점 수 이상" 크기의 공용 버퍼(흰색 `UByte4Unorm`·0 `Half4`)를 하나씩 두고 필요한 메시 정점 수까지 늘린다. 셰이더가 읽는 location ⊆ 배치(10.4절)를 늘 지킨다.
   - 형식 변형(Snorm 폭, Half·Float)은 장치 배치가 흡수하고 셰이더 입력은 모두 float다. 정점 입력 타입은 하나이고 퍼뮤테이션이 없다.
 - **인스턴스 변환.** RenderBase 10.5절: `instanceIndex = InstanceIndices[MeshDrawConstants.instanceListOffset + SV_InstanceID]` → 21.7절 항목 → 카메라 상대 위치.
-- **법선 변환.** 비균일 scale에서도 맞도록 local → world 행렬 3×3의 여인수 행렬(adjugate의 전치)로 법선을 변환하고 정규화한다. 행렬식 부호(항목의 표시 비트)를 곱해 음수 scale에서도 바깥을 향하게 한다. 역행렬·`InvNonUniformScale`을 항목에 두지 않는다(UE는 둔다 — `SceneData.ush:233–234`). 셰이더 ALU가 조금 늘지만 항목이 작다. tangent는 3×3 그대로 변환한다.
-- **보간값.** 머티리얼 보간값은 생성 원문의 `MATERIAL_NUM_INTERPOLANT_VECTORS`(상한 `MATERIAL_MAX_INTERPOLANT_VECTORS` 16 — `MaterialContext.rsh:14`)만큼 정점 출력에 이어 붙인다.
+- **법선·tangent 변환(개정 20 리뷰 — UE와 같게).** local에서 쌍법선 B = cross(N, T)·부호를 만들고 T = cross(B, N)·부호로 다시 구해 직교화한 뒤(UE `CalcTangentToLocal` — `LocalVertexFactory.ush:836–845`, 양자화 오차 보정), local → world 3×3에서 축마다 scale을 뺀 행렬(행 정규화 — UE `CalcTangentToWorldNoScale`의 `InvNonUniformScale`, `:600–608`)로 법선과 tangent를 바꾼다. UE처럼 비균일 scale의 법선을 역전치로 바꾸지 않는다(처음 설계의 여인수 변환은 수학적으로 더 정확하지만 UE와 결과가 달라 버렸다). `InvNonUniformScale`은 항목에 두지 않고 행 길이로 구한다.
+- **tangent 기저(개정 20, UE와 같은 배치).** world tangent 기저 행은 [T′, B′, N′]이다: T′·N′ = 위 변환, B′ = cross(N′, T′) × (쌍법선 부호 × 행렬식 부호)(UE `AssembleTangentToWorld` — `LocalVertexFactoryCommon.ush`, `TangentToWorldSign = TangentSign × DeterminantSign` — `LocalVertexFactory.ush:974`). `UnMirrored`는 같은 부호(UE `Result.UnMirrored = TangentToWorld2.w` — `:517`)다. `VertexNormal` = N′, `VertexTangent` = T′.
+- **보간값.** 머티리얼 보간값은 생성 원문의 `MATERIAL_NUM_INTERPOLANT_VECTORS`만큼 정점 출력에 이어 붙인다.
+- **정점 → 픽셀 출력(개정 20).** 머티리얼 pass(Depth 픽셀·ForwardOpaque)는 같은 출력 구조체를 쓴다(셰이더 시스템 7.2절 7항 — `SV_Position`이 맨 앞, 그 뒤 `TEXCOORDn` 오름차순). 고정: `SV_Position`(`precise`), 카메라 상대 위치(WPO 포함), WPO 전 위치(머티리얼이 WPO를 쓸 때만 — 아니면 같은 값이라 보간하지 않는다), T′, N′와 부호(w), 정점 색, 인스턴스 번호(`nointerpolation uint` — 픽셀의 PRIMITIVE 값). 가변: CustomizedUv ⌈`MATERIAL_NUM_CUSTOMIZED_UVS`/2⌉개 float4, 사용자 보간 `MATERIAL_NUM_INTERPOLANT_VECTORS`개. 고정 6 + UV 최대 4 + 사용자 보간이 TEXCOORD 16(셰이더 시스템 7.2절 7항)을 넘지 않아야 한다. UE는 UV와 사용자 보간을 합쳐 16 scalar(float4 4개)로 막는다(`HLSLMaterialTranslator.cpp:1851–1858`) — Rocks 머티리얼 V9 상한(사용자 보간만 float4 16개)은 UE보다 넓어 pass 고정 출력과 합치면 넘을 수 있다. 머티리얼에 UE 규칙(UV + 사용자 보간 ≤ 16 scalar)을 요구한다(MSR22, 21.9절). 그 전에 넘는 머티리얼은 셰이더 컴파일 오류로 드러난다(조용히 자르지 않는다).
 
 ### 21.6 머티리얼 문맥 공급(RS0)
 
-머티리얼 pass는 `MATERIAL_SUPPLY_VIEW`·`MATERIAL_SUPPLY_VERTEX`·`MATERIAL_SUPPLY_PRIMITIVE`를 1로 정의한 뒤 `/Engine/Private/Material/MaterialCommon.rsh`를 include한다(이 파일이 생성 원문 `/Engine/Generated/Material.rsh`를 include한다 — `MaterialCommon.rsh:168`). 공급 함수는 렌더러 공용 원문 `/Engine/Private/Renderer/MaterialPassSupply.rsh`가 정의한다. 나머지 기능(SKIN·LIGHTMAP·LIGHT·SKY·SCENE 등)은 공급하지 않으므로 UE 기본값이다(21.4절).
+머티리얼 pass는 `MATERIAL_SUPPLY_VIEW`·`MATERIAL_SUPPLY_VERTEX`·`MATERIAL_SUPPLY_PRIMITIVE`를 1로 정의한 뒤 `MaterialContext.rsh` → 공급 함수 `/Engine/Private/BasePass/MaterialPassSupply.rsh` → `/Engine/Private/Material/MaterialCommon.rsh` 순으로 include한다(공급 함수는 생성 원문 `/Engine/Generated/Material.rsh` — `MaterialCommon.rsh` 끝 — 보다 먼저 선언돼야 하고 문맥 구조체 타입이 필요하다. 개정 20). PRIMITIVE 값과 `TexCoord`는 pass가 `Evaluate*` 전에 채우는 정적 상태(현재 인스턴스·단계별 UV)를 읽는다(문맥 구조체는 생성 표가 정해 인스턴스 칸이 없다). 나머지 기능(SKIN·LIGHTMAP·LIGHT·SKY·SCENE 등)은 공급하지 않으므로 UE 기본값이다(21.4절).
 
 - **함수 수.** VIEW 36, VERTEX 3, PRIMITIVE 60(생성 표 `MaterialContext.rsh`). 값의 출처는 다음과 같다.
 
@@ -115,18 +119,71 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 - `MaterialInputs`의 view 칸(실시간·pre-exposure·FOV·temporal 번호·mip bias·이전 행렬 등)은 같은 `View` 값으로 채운다. RS0에 없는 값(노출 — RS6)은 UE의 "노출 없음" 값(pre-exposure 1)이다.
 - 이 표의 "UE 기본값"은 데이터가 아직 없는 칸이다. 공급하지 않은 채 0이 조용히 들어가는 것이 아니라, 문서로 정한 값이다. 칸이 생기는 단계에서 표를 고친다.
 
+#### 21.6.1 값별 정의(개정 20)
+
+UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `SceneView.cpp:2740–2830`)와 대조한 값별 식이다. **원칙: 렌더러 단계가 바뀌어도 머티리얼 셰이더가 다시 컴파일되지 않도록, 단계마다 달라질 값은 상수로 박지 않고 `View`·GPU Scene 칸에서 읽는다**(셰이더 컴파일 시간 — 모든 머티리얼이 렌더러 원문에 의존한다). 상수로 박는 것은 RS0 이후에도 정적 메시 단일 인스턴스에서 UE가 상수인 값뿐이다.
+
+- **좌표.** translated world = world + PreViewTranslation, PreViewTranslation = −카메라 위치(UE와 같다). `M` = 항목의 local → 상대 world 3×4(21.7절), `h` = 항목 위치 상위, `c` = `View` 카메라 DF. 카메라 상대 위치 = `(h − c.high) + (p·M − c.low)`(21.5절 공용 함수).
+- **Double 값**(`MaterialDouble3` — tile + offset): DF(high, low) → tile = `round(high / 2097152)`, offset = `(high − tile × 2097152) + low`(21.7절). 이 변환 하나만 쓴다.
+
+| 값(공급 함수·칸) | 정점 | 픽셀 | UE 근거 |
+|---|---|---|---|
+| `PreViewTranslation`(이전) | −(c.high + c.low) Double | 같음 | `GetPreViewTranslation` |
+| `Transform…ToView`·`…ToCamera`·`…FromView`·`…FromCamera`(위치·벡터, 이전) | `View`의 translatedWorldToView·translatedWorldToCameraView와 역(이전 판은 prev 행렬). 벡터는 3×3 | 같음 | ini `TransformTranslatedWorld…` |
+| `PeriodicWorldOrigin(s)` | `frac(frac(hi) + frac(lo)) × s`, (hi, lo) = TwoProduct(PreView.high, 1/s) + PreView.low/s(확장 정밀도 — `ExtendedPrecision.rsh`) | 같음 | `GetPeriodicWorldOrigin`·`DFFracDemote` |
+| `PeriodicWorldOriginPow2(s)` | `frac(frac(PreView.high/s) + frac(PreView.low/s)) × s` | 같음 | `DFFmodByPow2Demote` |
+| `IsOrthographic` | `viewToClip._44 ≥ 1` → 1·0 | 같음 | `IsOrthoProjectionFloat` |
+| `ScreenPosition`(칸) | `mul(float4(twp, 1), translatedWorldToClip)` | 같은 식(픽셀 twp) | `GetScreenPosition` |
+| `PixelDepth` | view 공간 z = `mul(float4(twp, 1), translatedWorldToView).z` | 같음 | `GetScreenPositionDepth`(원근 w·직교 device z 역변환 = view z) |
+| `ViewportUv` | clip → NDC → (x·0.5 + 0.5, −y·0.5 + 0.5) | `(SV_Position.xy − viewRectMin) × invViewSize` | `GetViewportUV` |
+| `PixelPosition` | `ViewportUv × viewSize` | `SV_Position.xy − viewRectMin` | `GetPixelPosition` |
+| `ScalarBlueNoise` | — | UE 기본값 0(파란 잡음 텍스처 — 시스템 텍스처 단계) | |
+| pass 정체 6종 | 거짓(RS0 pass는 모두 일반 view pass) | 같음 | |
+| `RenderPathDeferred`·`ForwardPlus` | pass 원문의 `RENDER_PATH_*` 정의(ForwardOpaque는 ForwardPlus, Depth·Velocity는 둘 다 거짓 — Default 입력). 깊이에 닿는 진입점(WPO·마스크·PDO)에서는 머티리얼 검증 V15가 경로 조건을 막으므로(`Translator.cpp:1472`) depth와 base pass의 위치·coverage·깊이가 같다(개정 20 리뷰 확인). UE는 경로를 플랫폼으로 하나 고른다(편차는 MaterialSystem 6.9절) | 같음 | MaterialSystem 6.9절 3항 |
+| `CapabilityTierSm5`·`Sm6` | 형식 등급 SC10 정의 `ROCKS_CAPABILITY_TIER_SM5`·`ROCKS_CAPABILITY_TIER_SM6`(셰이더 시스템 개정 73 — 21.4절) | 같음 | |
+| `PostProcessVolumeFlagTest(i)` | `(View.postVolumeUserFlags >> i) & 1` → 1·0 | 같음 | HT:11934–11944 |
+| `CameraVector`(칸) | — | 직교면 −viewForward, 아니면 normalize(−twp) | `MaterialTemplate.ush:4702` |
+| `ReflectionVector`(칸) | — | `−V + N × dot(N, V) × 2`(N = 픽셀 노멀, V = CameraVector) | `:4383` |
+| 시간·크기 칸 | `time`·`realTime`·`deltaTime`(이전), `viewSize` = renderSize, `sceneTexelSize` = invBufferSize | 같음 | View UB |
+| FOV 칸 | `fieldOfView`, tan·cotan = `tanAndInvTanHalfFov`(이전) | 같음 | `FieldOfViewWideAngles`·`TanAndInvTanHalfFOV` |
+| 1인칭 칸 | `View` first person 값(1인칭 없으면 CPU가 장면 FOV·scale 1을 넣는다 — UE `GetFirstPersonScale`) | 같음 | `SceneView.cpp:2812–2815` |
+| `worldViewOrigin`(이전) | viewToTranslatedWorld 원점 − PreViewTranslation(이전 = 이전 카메라 위치) | 같음 | `SceneView.cpp:2762, 2787` |
+| 그 밖 view 칸 | `temporalSample*` = temporalAaParams, `resolutionFraction`(역수), `preExposure`·`oneOverPreExposure`, `postVolumeUserFlags`, `nearPlane`, `materialTextureMipBias`·`DerivativeMultiply`, `stateFrameIndexMod8` | 같음 | View UB |
+| `TexCoord(i)` | 정점 UV(21.5절 clamp) | CustomizedUv i의 보간 값 | `GetMaterialPixelParameters` |
+| `TransformTangentVectorToWorld(v)`·`WorldVectorToTangent(v)` | `mul(v, T2W)`·`mul(T2W, v)`(T2W = [T′, B′, N′]) | 같음 | HT `TransformTangent…` |
+| 정점 칸 | `vertexColor`, `vertexNormal` = N′, `vertexTangent` = T′, `tangentToWorld`, `twoSidedSign`(픽셀: 양면 머티리얼이면 facing × View.cullingSign × 행렬식 부호, 아니면 1 — `:4713–4728`), `unMirrored` | | |
+| 위치 칸 | `translatedWorldPosition`(정점: WPO 전, 이전 판은 이전 변환·이전 카메라), `worldPosition` = Double(twp − PreView), `localPosition`(정점: 정점 local 위치, 픽셀: twp의 local 역변환), `primitivePosition` = `localPosition`(단일 인스턴스), `…NoShaderOffsets`(픽셀: WPO 전 위치에서 같은 식) | | `MaterialTemplate.ush:4664–4690` |
+| 변환 행렬 `InstanceToWorld`·`LocalToWorld…`(이전) | local → world float4x4(평행 이동 = world 위치를 float로 줄임 — UE `DFDemote`). `*Double` 판도 같은 float4x4다(MaterialSchema가 행렬을 Float4x4 하나로 둔다 — MSR23로 표현 확인 요청) | 같음 | `GetInstanceToWorld`·`GetLocalToWorldDF` |
+| 역행렬 `WorldToLocal`·`WorldToInstance`(이전) | 3×3 역(여인수 / 행렬식)과 −원점·역 | 같음 | `GetWorldToLocal` |
+| 위치·벡터 변환(local·instance ↔ world·translated world, 이전) | 위 행렬과 21.5절 공용 함수. world 위치 인자·결과는 Double | 같음 | HT `TransformBase` |
+| `ObjectPosition`·`ObjectTranslatedPosition` | world 경계 중심 = local 경계 중심·M + h(Double·translated) | 같음 | `ObjectWorldPosition` = world bounds origin(Builder:194) |
+| `ObjectBounds` | world 경계 반 크기 = Σ\|extent_i × M 행 i\| | 같음 | `ObjectBoundsX/Y/Z` = world BoxExtent(Builder:196–198) |
+| `ObjectRadius` | min(local 구 반지름 × √max(열 길이²), \|world 반 크기\|) | 같음 | `FBoxSphereBounds::TransformBy`(`BoxSphereBounds.h:529–537`) |
+| `ObjectOrientation` | normalize(M 행 2)(local Z축) | 같음 | `ObjectOrientation` |
+| `ObjectLocalBounds*`·`InstanceLocalBounds*`·`PreSkinnedLocalBounds*` | local 경계(중심 ± 반 크기, Full = 2 × 반). 정적 메시 단일 인스턴스는 셋이 같다 | 같음 | ini 1115–1126 |
+| `ActorPosition`·`ActorTranslatedPosition`(이전) | 항목 actor 상대 위치 + h. 이전 = actor의 local 좌표를 이전 변환으로(UE와 같은 식) | 같음 | `MaterialTemplate.ush:1460–1462` |
+| `PerInstanceRandom` | 항목 칸(RS0 CPU는 0 — UE 비인스턴스 `RandomID` 0) | 인스턴스 번호로 같은 칸 | `:1982–1990` |
+| `PerInstanceFadeAmount` | 1(UE 비인스턴스 `PerInstanceParams.x` = 1 — ISM 단계에서 칸) | 같음 | `:1994–2010` |
+| `PerInstanceCustomData*(i, 기본값)` | 기본값 인자(custom data 없음 — UE 범위 밖이면 기본값) | 같음 | `:1501–1593` |
+| `CustomPrimitiveData1·4` | 0(UE custom data 없는 primitive) — MS4·RS 후속에서 칸 | 같음 | |
+| `DistanceCullFade` | 1 | 1(UE fade 없는 primitive는 `FadeTimeScaleBias` (0, 1)) — fade 단계에서 칸 | `:2013–2020` |
+
+- **양면 픽셀 노멀.** UE는 tangent 공간 노멀 머티리얼의 world 노멀을 `TwoSidedSign`으로 뒤집는다(`MaterialTemplate.ush:4378–4381`). 뒤집을지는 머티리얼 속성(`tangentSpaceNormal`)이 정하므로 생성 원문 `EvaluateMaterialNormal`이 뒤집어야 한다(MSR21, 21.9절). pass는 `EvaluateMaterialNormal` 결과를 그대로 `pixelNormal`에 넣고 그 뒤 `ReflectionVector`를 채운다. MSR21 전에는 양면 머티리얼의 뒷면 노멀이 뒤집히지 않는다(RS0 Unlit에서 노멀은 PixelNormal·ReflectionVector 노드만 읽는다).
+- **단일 인스턴스 가정.** RS0 GPU Scene 항목은 primitive 하나 = 인스턴스 하나다(UE 비 ISM 정적 메시와 같다). ISM(인스턴스 여럿)이 오면 primitive 값(Object·Actor·local 경계)을 별도 표로 나누고 이 표를 고친다.
+
 ### 21.7 GPU Scene 인스턴스 항목(MRD7 확정)
 
-`RGBA32Float` typed buffer에서 인스턴스마다 `float4` 10개다(RenderBase 10.5절 추정 10–12 안). 용량은 `texelBufferElements ÷ 10`이다(최소 보장 65536이면 6,553 인스턴스).
+`RGBA32Float` typed buffer에서 인스턴스마다 `float4` 11개다(RenderBase 10.5절 추정 10–12 안, 개정 20에서 10 → 11). 용량은 `texelBufferElements ÷ 11`이다(최소 보장 65536이면 5,957 인스턴스).
 
 | float4 | 내용 |
 |---|---|
-| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트(`asuint`: 행렬식 음수, 그림자 caster 등) |
+| 0 | 현재 위치 상위(DF high) xyz, w = 표시 비트를 정수값 float로(`uint(w)` — 비트 0 행렬식 음수, 나머지 예약, 2^24 미만). 비트 패턴(`asuint`)으로 담지 않는다: 작은 정수 비트는 float denormal이라 typed·texel buffer fetch(GLES·모바일)가 0으로 내릴 수 있다(개정 20 리뷰) |
 | 1–3 | 현재 local → 상대 world 행렬의 열 셋(행 벡터 `p·M`의 열 — `dot(float4(p, 1), 열 j)` = world j − 상위 j) |
-| 4 | 이전 위치 상위 xyz, w = 0 |
+| 4 | 이전 위치 상위 xyz, w = local 경계 구 반지름(메시 에셋 bounds — `ObjectRadius`, 21.6.1절) |
 | 5–7 | 이전 local → 상대 world 행렬의 열 셋 |
-| 8 | local bounds 중심 xyz, w = 0 |
+| 8 | local bounds 중심 xyz, w = per-instance random(RS0 CPU는 0) |
 | 9 | local bounds 반 크기(half extent) xyz, w = 0(예약 — custom data 배치는 그 칸이 생기는 단계에서 정한다) |
+| 10 | actor world 위치 − 현재 위치 상위 xyz(UE `ActorWorldPosition`), w = 0(예약) |
 
 - **큰 월드: UE와 같은 double-float(MRD6 확정, 개정 18).** UE 5.8 GPU Scene은 격자가 아니라 double-float다: CPU에서 원점을 double로 만들고 `PositionHigh = float(원점)`, 행렬은 그 상위 기준의 상대 값이다(`Engine/Public/PrimitiveUniformShaderParametersBuilder.h:313–323`, `Core/Public/Math/DoubleFloat.h:22–25`, `Shaders/Private/SceneData.ush:153–155`). Rocks도 같다. 격자(tile) 방식은 버린다: 2^21 cm 격자면 격자 가장자리에서 하위 값이 2^20 cm까지 커져 정점이 약 0.125 cm 간격으로 양자화된다. DF는 위치와 무관하게 국소 정밀도가 유지된다.
 - 카메라 상대 위치 = `(인스턴스 상위 − View.cameraPositionHigh) + (p·M − View.cameraPositionLow)`이고(5.1절), 이전 프레임도 같은 식이다. 계산은 21.5절 공용 함수 하나로만 한다(21.3절 위치 불변).
@@ -138,10 +195,10 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 
 15.2절 `View`·`Scene`을 RS0 멤버로 선언한다. 상수는 공유 상수 slot(RenderBase 9.5절), 자원은 공유 자원 구조체(9.6절), 생성 HLSL은 셰이더 시스템 SH3(16.2절)이다.
 
-- `View`(slot): `translatedWorldToClip`(jitter 포함)·`translatedWorldToClipNoJitter`·`clipToTranslatedWorld`·`translatedWorldToView`·`viewToTranslatedWorld`·`viewToClip`·`clipToView`와 각 이전 값, `cameraPositionHigh`·`cameraPositionLow`·`prevCameraPositionHigh`·`prevCameraPositionLow`(float3, DF), `renderSize`·`invRenderSize`(float2), `realTime`·`deltaTime`·`frameIndexMod8`, `isOrthographic`, `preExposure`(RS0은 1), `materialTextureMipBias`(RS0은 0). 21.6절 공급 함수가 읽는 값은 모두 여기서 온다.
+- `View`(slot): `translatedWorldToClip`(jitter 포함)·`translatedWorldToClipNoJitter`·`clipToTranslatedWorld`·`translatedWorldToView`·`viewToTranslatedWorld`·`translatedWorldToCameraView`·`cameraViewToTranslatedWorld`·`viewToClip`·`clipToView`와 각 이전 값, `cameraPositionHigh`·`cameraPositionLow`·`prevCameraPositionHigh`·`prevCameraPositionLow`(float3, DF), `renderSize`·`invRenderSize`·`viewRectMin`·`invBufferSize`(float2), `time`(UE GameTime)·`prevTime`·`realTime`·`prevRealTime`·`deltaTime`, `stateFrameIndex`·`frameIndexMod8`, `cullingSign`(UE `CullingSign` — 거울 view면 −1), `nearPlane`, `fieldOfView`·`prevFieldOfView`(float2 전체 각), `tanAndInvTanHalfFov`·`prevTanAndInvTanHalfFov`(float4), 1인칭 같은 넷과 `firstPersonScale`·`prevFirstPersonScale`, `temporalAaParams`(번호·개수·offset — RS0은 (0, 1, 0, 0)), `resolutionFraction`(비율·역수 — RS0은 1), `preExposure`·`oneOverPreExposure`(RS0은 1), `postVolumeUserFlags`(RS0은 0), `materialTextureMipBias`(RS0은 0)·`materialTextureDerivativeMultiply`(1). 개정 20에서 21.6.1절 값별 정의에 맞춰 늘렸다(UE View UB 값 — `SceneView.cpp:2740–2830`). 21.6절 공급 함수가 읽는 값은 모두 여기서 온다. 직교 투영 여부는 칸을 두지 않고 `viewToClip._44 ≥ 1`로 본다(UE `IsOrthoProjection`).
 - `Scene`(slot): `instanceCount`.
 - `SceneResources`(공유 자원 구조체): `InstanceData`(`RGBA32Float` typed buffer SRV), `InstanceIndices`(`R32Uint` typed buffer SRV).
-- `MeshDrawConstants`(루트 상수 앞 16 byte, RenderBase 10.5절): `instanceListOffset` + 예약 12 byte.
+- `MeshDrawConstants`(루트 상수 앞 16 byte, RenderBase 10.5절): `instanceListOffset`, `texCoordCount`(이 그리기 메시의 UV 채널 수 — 21.5절 clamp, 개정 20) + 예약 8 byte.
 - **타입별 `parameterLayouts`**(라이브러리 항목의 layout 서명이 이 값이다 — 셰이더 시스템 SSD88):
   - 메시 pass 타입(머티리얼 넷·위치 전용 depth·velocity): `View`, `Scene`, `SceneResources`, `MeshDrawConstants`. 머티리얼 상수·텍스처는 머티리얼 생성 원문의 layout이고(MS4가 값을 채운다), 레이아웃 서명 칸은 MSR14가 정한다.
   - `HzbBuild`: 자기 pass 상수(원본 mip·크기)와 SRV·UAV.
@@ -152,6 +209,7 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 |---|---|
 | 렌더 → 머티리얼(RS0a1) | 타입 이름 넷과 21.4절 거르기, 정점 입력 이름 = 사용 대상 이름(`StaticMesh`), 공급 기능 VIEW·VERTEX·PRIMITIVE, 생성 원문 호출 계약(아래) |
 | 머티리얼 → 렌더 | MSR20 `ReadMaterialShaderTraitsFixed`(할당 없는 고정 부분 읽기), MS3d4·MS3f(RS0a1 타입으로 실제 컴파일), MS4 최소(17.1절) |
+| 렌더 → 머티리얼(개정 20 요구) | 엔진 기본 머티리얼 쿠킹이 형식마다 머티리얼 pass 타입 넷의 조합을 모두 얻는지 확인(21.4절). MSR21: `tangentSpaceNormal`이면 `EvaluateMaterialNormal`이 결과에 `MaterialContextTwoSidedSign(c)`를 곱한다(UE `MaterialTemplate.ush:4378–4381` — 뒤집을지는 머티리얼 속성이 정한다). MSR22: 보간 예산을 UE 규칙으로 — CustomizedUv와 사용자 보간을 합쳐 16 scalar(`HLSLMaterialTranslator.cpp:1851–1858`), `MATERIAL_MAX_INTERPOLANT_VECTORS`를 그에 맞게(21.5절 정점 출력). MSR23: LWC 행렬 값(`*Double`)의 원문 표현 — 지금은 Float4x4 하나라 Double 판과 float 판이 같은 값이다(21.6.1절). MSR24: 생성 원문에 `MATERIAL_PIXEL_DEPTH_OFFSET_LEGACY` 0·1(traits `pixelDepthOffsetMode` — UE `PIXEL_DEPTH_OFFSET_MODE`, `HLSLMaterialTranslator.cpp:2320`) — 오기 전에는 pass가 기본값 AlongCameraVector로 계산한다 |
 
 - **생성 원문 호출 계약.** 공급 정의 → `MaterialCommon.rsh` include → 픽셀에서 `EvaluateMaterialNormal`로 `pixelNormal`을 먼저 채운 뒤 `EvaluateMaterialSurface`(MaterialSystem 7장, 시험 pass `MaterialTestPass.rsf:32`와 같은 순서). 정점에서 `EvaluateMaterialVertex`(·이전), 마스크·PDO는 `EvaluateMaterialOpacityMask`·`EvaluateMaterialPixelDepthOffset`. 이것으로 MRD17(픽셀 법선 순서 — Renderer 담당)을 닫는다.
 
@@ -168,8 +226,9 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 ### 21.11 RS0a1 완료 기준
 
 - 등록: 머티리얼 타입 넷과 정점 입력 타입이 등록되고 엔진 열거(`EnumerateShaderLibraryCombinations` — `ShaderLibraryContents.h:46`)에 나오지 않는다(SSD88). 엔진 타입 셋(`DepthPositionOnlyVertex`·`VelocityPositionOnlyVertex`·`VelocityPositionOnlyPixel`)은 엔진 열거에 나오고 엔진 라이브러리에 쿠킹된다.
-- 거르기 표 시험: traits 조합(domain·blend·shading model·마스크·WPO·PDO·기본 머티리얼·tier × 형식 class·셰이더 모델)마다 네 타입의 컴파일 여부가 21.4절과 같다. 손상 traits 바이트는 false. 묶음 단계의 손상·기본 머티리얼 검사는 `Inconsistent`.
-- 컴파일 시험: MS2 노드 모음의 Unlit·Masked·PDO·WPO 머티리얼 생성 원문으로 머티리얼 타입 넷을 형식마다(D3D12·D3D11·Vulkan·GLES) 컴파일한다(`MaterialShaderCompileTests` 방식, `warningsAsErrors` false — SSD79). 엔진 타입 셋도 형식마다 컴파일한다. GLSL 출력의 `invariant gl_Position` 유무를 확인한다(21.3절).
+- 거르기 표 시험: traits 조합(domain·blend·shading model·마스크·WPO·PDO·기본 머티리얼·tier × 실제 형식 정의 다섯의 등급)마다 네 타입의 컴파일 여부가 21.4절과 같다. 손상 traits 바이트(잘림·남는 byte)는 false. 기본 머티리얼 조합 검사는 MaterialCook 몫이다(21.4절).
+- 컴파일 시험(개정 20 — 구현): 문맥 값 표의 VIEW·VERTEX·PRIMITIVE 값을 전부 부르는 시험 원문 넷(Opaque·Masked 양면 UV 8·보간 6·WPO+PDO 홀수 UV·Masked WPO+PDO)과 생성기 골든 원문 넷으로 머티리얼 타입 넷을, 엔진 타입 셋과 함께 형식마다(D3D12·D3D11·Vulkan·GLES 둘) 컴파일한다. 머티리얼 job은 쿠킹 옵션(`warningsAsErrors` false — SSD79)이고 생성 머티리얼 원문 밖의 경고가 없음을 단언한다(생성 원문 경고는 생성기 몫 — 골든 Math의 FXC X3554 `[branch]`는 머티리얼 세션에 알림). GLES 정점 출력의 `invariant gl_Position`과 Vulkan SPIR-V Position의 Invariant 장식을 확인한다(21.3절). Metal·D3D11 대체 경로는 이 호스트에서 확인하지 못한다(Mac·SH5).
+- 공급 값의 수치 확인(CPU 참조 대조)은 장치가 있는 RS0a2·RS0b 영상 시험에서 한다(RS0a1 시험은 컴파일만 본다).
 - 엔진 셰이더 쿠킹(`asset-cook --engine`) 결과는 엔진 타입 셋 항목만 늘어난다.
 - 알림: 21.9절 표를 머티리얼 세션에 보낸다(MS3f 선행 해소).
 

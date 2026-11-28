@@ -1,0 +1,37 @@
+// GPU Scene 인스턴스 항목 배치다(Docs/Design/Renderer 21.7절, EngineShaders 04.06 A06).
+// HLSL(GpuSceneRead.rsh)과 C++ 업로드(Renderer GpuScene — RS0a2)가 같은 번호를 쓴다. 배치를
+// 바꾸면 21.7절 표·셰이더·업로드를 함께 바꾼다.
+#pragma once
+
+#include "ShaderStaticAssert.h"
+
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_GPU_SCENE_CONSTANT static const uint
+#else
+#include <Base/Types.h>
+namespace rocks::render {
+#define ROCKS_GPU_SCENE_CONSTANT inline constexpr rocks::uint32
+#endif
+
+// 인스턴스 하나의 float4 수다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFloat4Count = 11;
+// float4 번호: 현재 위치 상위·표시 비트, 현재 행렬 열 셋, 이전 위치 상위·local 구 반지름, 이전 행렬
+// 열 셋, local bounds 중심·random, local bounds 반 크기, actor 상대 위치.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentPositionFloat4 = 0;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentMatrixFloat4 = 1;
+ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousPositionFloat4 = 4;
+ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousMatrixFloat4 = 5;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsCenterFloat4 = 8;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneBoundsExtentFloat4 = 9;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
+// 표시 비트(정수값 float로 담는다 — 21.7절): 비트 0 = local → world 행렬식이 음수.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagNegativeDeterminant = 1;
+
+ROCKS_SHADER_STATIC_ASSERT(GpuSceneActorFloat4 + 1 == GpuSceneInstanceFloat4Count,
+                           "the GPU Scene instance layout must end with the actor float4");
+
+#undef ROCKS_GPU_SCENE_CONSTANT
+
+#if !defined(ROCKS_SHADER_MODEL_MAJOR)
+} // namespace rocks::render
+#endif

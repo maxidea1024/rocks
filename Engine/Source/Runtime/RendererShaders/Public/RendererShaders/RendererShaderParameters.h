@@ -1,0 +1,144 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+#include <ShaderCore/ShaderResourceTypes.h>
+
+// 렌더러 공유 상수 slot과 공유 자원 구조체의 RS0 멤버다(Docs/Design/Renderer 15.2절·21.8절,
+// RenderBase 9.5·9.6절). 빌드가 RendererShaderParameters.shaderparams.h(생성 표)와
+// /Engine/Generated/ RendererShaders/<이름>.rsh(생성 HLSL)를 만든다. 셰이더는 `View`·`Scene` 멤버를
+// 전역 이름으로(생성 cbuffer는 멤버를 펼친다), 루트 상수는 MeshDraw.<멤버>, 포함 자원은
+// sceneResources_<멤버>로 읽는다(포함 멤버 이름 sceneResources — RenderBase 9.6절 표준 이름).
+//
+// 행렬은 행 벡터 p·M(행 우선)이다(셰이더 시스템 7.2절 6항). 위치는 카메라 상대 world(translated
+// world, cm)이고, 큰 월드는 double-float 상위·하위로 둔다(21.7절 — UE GPU Scene과 같다).
+//
+// 사용 예(렌더러가 view마다 채운다):
+//   render::ViewConstants view;
+//   view.translatedWorldToClip = ToShader(jitteredViewProjection);
+//   view.cameraPositionHigh = {high.x, high.y, high.z};
+namespace rocks::render {
+
+// view 상수 slot `View`다(RenderBase 9.5절 표, 수명 PerFrame, view마다). 값은 UE View 균일 버퍼와
+// 같은 뜻이다(Renderer 21.6.1·21.8절, UE SceneView.cpp:2740–2830). 단계마다 달라질
+// 값(노출·temporal· resolution fraction 등)도 칸으로 두어 렌더러 단계가 바뀌어도 머티리얼 셰이더가
+// 다시 컴파일되지 않게 한다(21.6.1절 원칙).
+ROCKS_SHADER_PARAMETERS(Name = "View")
+struct alignas(16) ViewConstants {
+    // 카메라 상대 world(translated world) → clip(jitter 포함·없음)과 그 역이다.
+    shader::ShaderFloat4x4 translatedWorldToClip;
+    shader::ShaderFloat4x4 translatedWorldToClipNoJitter;
+    shader::ShaderFloat4x4 clipToTranslatedWorld;
+    // view 공간 변환이다(UE overridden view — 그림자 pass가 바꾼다). 일반 view는 카메라 view와
+    // 같다.
+    shader::ShaderFloat4x4 translatedWorldToView;
+    shader::ShaderFloat4x4 viewToTranslatedWorld;
+    // 카메라 view 공간 변환이다(UE TranslatedWorldToCameraView·CameraViewToTranslatedWorld).
+    shader::ShaderFloat4x4 translatedWorldToCameraView;
+    shader::ShaderFloat4x4 cameraViewToTranslatedWorld;
+    // 투영과 그 역이다. 직교 여부는 viewToClip._44 ≥ 1이다(UE IsOrthoProjection).
+    shader::ShaderFloat4x4 viewToClip;
+    shader::ShaderFloat4x4 clipToView;
+    // 이전 프레임의 같은 행렬이다(velocity·이전 변환 공급 함수).
+    shader::ShaderFloat4x4 prevTranslatedWorldToClip;
+    shader::ShaderFloat4x4 prevTranslatedWorldToClipNoJitter;
+    shader::ShaderFloat4x4 prevClipToTranslatedWorld;
+    shader::ShaderFloat4x4 prevTranslatedWorldToView;
+    shader::ShaderFloat4x4 prevViewToTranslatedWorld;
+    shader::ShaderFloat4x4 prevTranslatedWorldToCameraView;
+    shader::ShaderFloat4x4 prevCameraViewToTranslatedWorld;
+    shader::ShaderFloat4x4 prevViewToClip;
+    shader::ShaderFloat4x4 prevClipToView;
+    // 화각 반의 tan(x, y)과 그 역수(z, w)다(UE TanAndInvTanHalfFOV — 직교면 1). 이전 프레임 값이다.
+    shader::ShaderFloat4 tanAndInvTanHalfFov;
+    shader::ShaderFloat4 prevTanAndInvTanHalfFov;
+    // 1인칭 화각의 같은 값이다. 1인칭 설정이 없으면 장면 값과 같다(UE
+    // GetFirstPersonTanAndInvTanHalfFOV).
+    shader::ShaderFloat4 firstPersonTanAndInvTanHalfFov;
+    shader::ShaderFloat4 prevFirstPersonTanAndInvTanHalfFov;
+    // temporal AA 표본 번호·개수·offset(x, y)이다(UE TemporalAAParams — TAA가 없으면 (0, 1, 0, 0)).
+    shader::ShaderFloat4 temporalAaParams = {0.0f, 1.0f, 0.0f, 0.0f};
+    // 카메라 world 위치의 double-float 상위·하위(cm)다. translated world = world − 카메라.
+    shader::ShaderFloat3 cameraPositionHigh;
+    shader::ShaderFloat3 cameraPositionLow;
+    shader::ShaderFloat3 prevCameraPositionHigh;
+    shader::ShaderFloat3 prevCameraPositionLow;
+    // render 크기(픽셀)와 역수, view 사각형 왼쪽 위(픽셀), render target 버퍼 크기의 역수다.
+    shader::ShaderFloat2 renderSize;
+    shader::ShaderFloat2 invRenderSize;
+    shader::ShaderFloat2 viewRectMin;
+    shader::ShaderFloat2 invBufferSize;
+    // 화각 전체 각(라디안, x·y — UE FieldOfViewWideAngles)과 1인칭 화각이다. 이전 프레임 값이다.
+    shader::ShaderFloat2 fieldOfView;
+    shader::ShaderFloat2 prevFieldOfView;
+    shader::ShaderFloat2 firstPersonFieldOfView;
+    shader::ShaderFloat2 prevFirstPersonFieldOfView;
+    // 해상도 비율과 그 역수다(UE ResolutionFractionAndInv — 동적 해상도가 없으면 (1, 1)).
+    shader::ShaderFloat2 resolutionFraction = {1.0f, 1.0f};
+    // 게임 시간(초, 일시 정지에 멈춘다 — UE GameTime)·실시간(초)과 이전 프레임 값, 프레임
+    // 간격(초)이다.
+    float time = 0.0f;
+    float prevTime = 0.0f;
+    float realTime = 0.0f;
+    float prevRealTime = 0.0f;
+    float deltaTime = 0.0f;
+    // 가까운 평면(cm — UE NearPlane)과 culling 부호(거울 view면 −1 — UE CullingSign)다.
+    float nearPlane = 0.0f;
+    float cullingSign = 1.0f;
+    // 노출 전 배율과 그 역수다(RS6 노출 전에는 1).
+    float preExposure = 1.0f;
+    float oneOverPreExposure = 1.0f;
+    // 1인칭 scale(1인칭 설정이 없으면 1 — UE GetFirstPersonScale)과 이전 프레임 값이다.
+    float firstPersonScale = 1.0f;
+    float prevFirstPersonScale = 1.0f;
+    // 머티리얼 텍스처 mip bias와 미분 배율이다(UE MaterialTextureMipBias 0·DerivativeMultiply 1).
+    float materialTextureMipBias = 0.0f;
+    float materialTextureDerivativeMultiply = 1.0f;
+    // 16 byte 칸 하나에 float과 uint를 섞지 않도록 채운다(셰이더 시스템 7.2절 5항).
+    float reserved0 = 0.0f;
+    // 프레임 번호(UE StateFrameIndex)와 mod 8, 후처리 볼륨 사용자 플래그 비트(UE
+    // PostVolumeUserFlags)다.
+    uint32 stateFrameIndex = 0;
+    uint32 frameIndexMod8 = 0;
+    uint32 postVolumeUserFlags = 0;
+};
+
+// 장면 상수 slot `Scene`이다(RenderBase 9.5절 표, 수명 PerFrame, ViewSet마다).
+ROCKS_SHADER_PARAMETERS(Name = "Scene")
+struct alignas(16) SceneConstants {
+    // GPU Scene 인스턴스 수다(21.7절 항목 수).
+    uint32 instanceCount = 0;
+};
+
+// 장면 공유 자원 구조체다(RenderBase 9.6절 SharedResourceStruct — 상수 없음). pass 파라미터
+// 구조체가 멤버 이름 sceneResources로 포함하면 HLSL 이름은 sceneResources_instanceData·
+// sceneResources_instanceIndices다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) SceneResources {
+    // GPU Scene 인스턴스 항목(인스턴스마다 float4 11개, 21.7절)이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceData;
+    // 그리기 항목마다의 인스턴스 번호 목록이다(RenderBase 10.5절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> instanceIndices;
+};
+
+// 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
+// 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "MeshDraw", RootConstants)
+struct alignas(16) MeshDrawConstants {
+    // 이 그리기의 인스턴스 번호 목록 시작이다.
+    uint32 instanceListOffset = 0;
+    // 이 그리기 메시의 UV 채널 수다(0–8). 셰이더가 머티리얼이 읽는 채널을 이 수로 clamp한다(UE
+    // LocalVertexFactory의 VF_NumTexcoords — Renderer 21.5절).
+    uint32 texCoordCount = 0;
+    uint32 reserved0 = 0;
+    uint32 reserved1 = 0;
+};
+
+// 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
+ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
+struct alignas(16) MeshPassParameters {
+    SceneResources sceneResources;
+};
+
+} // namespace rocks::render
