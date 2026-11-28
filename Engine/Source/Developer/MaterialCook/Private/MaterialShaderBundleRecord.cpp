@@ -81,8 +81,8 @@ Result<void> WriteMaterialShaderBundleRecord(const MaterialShaderBundleRecord& r
                 return counted;
             }
 
-            for (uint32 type : record.vertexInputTypes) {
-                writer.WriteLittleEndian<uint32>(type);
+            for (uint64 type : record.vertexInputTypes) {
+                writer.WriteLittleEndian<uint64>(type);
             }
         } else {
             if (auto counted = RecordWriteCount(writer, record.sets.Size()); !counted) {
@@ -203,12 +203,12 @@ Result<void> ReadMaterialShaderBundleRecord(Span<const NuggetValue> parts,
         }
     }
 
-    if (!RecordReadCount(reader, RecordCountBytes, count)) {
+    if (!RecordReadCount(reader, sizeof(uint64), count)) {
         return corrupt();
     }
 
     for (uint32 at = 0; at < count; ++at) {
-        const uint32 type = reader.ReadLittleEndian<uint32>();
+        const uint64 type = reader.ReadLittleEndian<uint64>();
         if (reader.Failed()) {
             return corrupt();
         }

@@ -5,7 +5,13 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AudioTools/SoundClipCook.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <CurveAssetTools/CurveTableCook.h>
+#include <MaterialCook/MaterialCookProcessor.h>
+#include <MaterialCook/MaterialCookRunBinding.h>
+#include <MaterialCook/MaterialInstanceCookProcessor.h>
+#include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <TextureTools/TextureCook.h>
@@ -15,23 +21,36 @@
 // 건다.
 //
 // 사용 예(CommandletHost):
-//   ProductCookProcessors cook;
+//   ProductCookProcessors cook(allocator);
 //   assetContext.cookProcessors = {&RegisterProductCookProcessors, &cook};
 //   assetContext.typeHooks = {&RegisterProductTypeHooks, nullptr};
 namespace rocks {
 
-// 제품 쿠킹 처리기다(명령 동안 산다).
+// 제품 쿠킹 처리기다(명령 동안 산다). 머티리얼 처리기는 등록 때 형식 정의 사실을 읽고, 실행 안
+// 셰이더 묶음 표를 MaterialCook 원천에 건다(MaterialSystem 12.8절 MS3d4 — 원천은 MaterialCook 모듈
+// 수명 객체가 등록한다).
 struct ProductCookProcessors {
+    explicit ProductCookProcessors(Allocator& allocator) noexcept
+        : material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
+    }
+
     TextureCookProcessor texture;
     StaticMeshCookProcessor staticMesh;
     SkeletalMeshCookProcessor skeletalMesh;
     AnimationClipCookProcessor animationClip;
     SoundClipCookProcessor soundClip;
     CurveTableCookProcessor curveTable;
+    MaterialCookProcessor material;
+    MaterialInstanceCookProcessor materialInstance;
+    // 머티리얼 처리기가 빌리는 형식 사실·실행 안 셰이더 묶음 표와 원천 연결이다.
+    Array<shader::ShaderFormatFacts> formats;
+    MaterialShaderBundleTable bundles;
+    UniquePtr<MaterialCookRunBinding> binding;
 };
 
-// state(ProductCookProcessors*)의 처리기 여섯을 table에 차례로 등록한다. 오류: null state
-// InvalidArgument, 처음 실패한 등록의 오류.
+// state(ProductCookProcessors*)의 처리기를 table에 차례로 등록한다(머티리얼은 형식 정의를 읽고
+// 셰이더 묶음 표를 원천에 건다). 오류: null state InvalidArgument, 형식 정의 읽기 오류, 원천이 다른
+// 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 
 // 텍스처 hook(설정 정규화·원본 재구성), 애니메이션 hook(Build 의존), 색 커브 atlas hook(굽기·

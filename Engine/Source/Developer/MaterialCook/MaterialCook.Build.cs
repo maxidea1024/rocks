@@ -17,8 +17,11 @@ public sealed class MaterialCook : EngineModuleRules
     // Material for the asset classes and the graph reference collection, MaterialCompiler for the translator input types and the
     // source provider interface, AssetCooker for the cook processor interface and the dependency opener, ShaderCore for the
     // library bundle id of a shader set (MaterialShaderBundleId).
-    protected override string[] PublicDependencies => ["Core", "Material", "MaterialSchema", "MaterialCompiler", "AssetCooker", "AssetRuntime", "AssetNugget", "ShaderCore"];
+    // ShaderCompiler for the material shader bundle source interface (MS3d4).
+    protected override string[] PublicDependencies => ["Core", "Material", "MaterialSchema", "MaterialCompiler", "AssetCooker", "AssetRuntime", "AssetNugget", "ShaderCore", "ShaderCompiler"];
 
     // Texture, CurveAssets and CurveAtlas for reading the referenced assets, ObjectRuntime for Registry access.
-    protected override string[] PrivateDependencies => ["Texture", "CurveAssets", "CurveAtlas", "Curves", "ObjectRuntime", "NodeGraph"];
+    // ShaderCompilerCommon and HostConfig for reading the shader format definitions, ModuleLoader for the module lifetime object
+    // that registers the bundle source, TargetProfiles for the profile shader formats.
+    protected override string[] PrivateDependencies => ["Texture", "CurveAssets", "CurveAtlas", "Curves", "ObjectRuntime", "NodeGraph", "ShaderCompilerCommon", "HostConfig", "ModuleLoader", "TargetProfiles", "PlatformBase"];
 }

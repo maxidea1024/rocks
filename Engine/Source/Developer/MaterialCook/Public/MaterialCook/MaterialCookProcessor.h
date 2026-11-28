@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
@@ -38,6 +39,17 @@ public:
     MaterialCookProcessor(const MaterialCookProcessor&) = delete;
     MaterialCookProcessor& operator=(const MaterialCookProcessor&) = delete;
 
+    // 형식 사실을 바꾼다(호스트가 등록 뒤 형식 정의를 읽어 넘긴다 — 빌린다).
+    void SetFormats(Span<const shader::ShaderFormatFacts> formats) noexcept {
+        formats_ = formats;
+    }
+
+    // 실행 안 셰이더 묶음 표다(null이면 너겟만 — 12.8절 MS3d4). 처리기가 만든 Record를
+    // (AssetId, cookKey)로 넣는다.
+    void SetBundleTable(MaterialShaderBundleTable* table) noexcept {
+        bundleTable_ = table;
+    }
+
     NuggetProcessorId Identity() const noexcept override {
         return MaterialCookProcessorId;
     }
@@ -63,6 +75,7 @@ private:
     const material::MaterialAttributeTable* attributes_;
     mutable UniquePtr<MaterialCookCatalog> catalog_;
     mutable NamePool* catalogNames_ = nullptr;
+    MaterialShaderBundleTable* bundleTable_ = nullptr;
 };
 
 // 쿠킹 처리기 등록이다(state = MaterialCookProcessor*, 명령 동안 산다). 오류: null state

@@ -42,8 +42,8 @@ struct MaterialShaderBundleRecord {
     Array<MaterialShaderSetData> sets;
     // (형식, 품질) 대상 순이다.
     Array<MaterialShaderBundleEntry> entries;
-    // 사용 대상 정점 입력 타입 id다(MS3g·RS0 전에는 빈다).
-    Array<uint32> vertexInputTypes;
+    // 사용 대상 정점 입력 타입 id다(shader::VertexInputTypeId — MS3g·RS0 전에는 빈다).
+    Array<uint64> vertexInputTypes;
 };
 
 // Record 키다(머리 — 정체·결정적 수학 버전·툴체인 지문·projectGeneration, 쿠킹 대상, cookKey).

@@ -22,6 +22,8 @@
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialShaderBundleRecord.h>
+#include <MaterialCook/MaterialShaderBundleTable.h>
+#include <MaterialCook/MaterialShaderBundles.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
@@ -265,9 +267,11 @@ struct ProcessorScene {
         return context;
     }
 
-    Result<void> Cook(CookOut& out, NuggetCache* nuggets = nullptr, bool verify = false) noexcept {
+    Result<void> Cook(CookOut& out, NuggetCache* nuggets = nullptr, bool verify = false,
+                      MaterialShaderBundleTable* table = nullptr) noexcept {
         MaterialCookProcessor processor(env.allocator,
                                         Span<const shader::ShaderFormatFacts>(formats), nullptr);
+        processor.SetBundleTable(table);
         CookContext context = Context(packages[0].Handle(), MaterialIdValue, out);
         context.nuggets = nuggets;
         context.verifyNuggets = verify;
@@ -312,6 +316,67 @@ struct NuggetScene {
     NuggetSystemClock clock;
     UniquePtr<NuggetCache> cache;
     bool ready = false;
+};
+
+// 원천 sink다(넘긴 묶음의 형식·집합 id와 Report 코드를 모은다).
+class TestBundleSink final : public shader::MaterialShaderBundleSink {
+public:
+    explicit TestBundleSink(Allocator& allocator) noexcept
+        : formats(allocator), sets(allocator), reports(allocator) {
+    }
+
+    Result<void> Add(const shader::MaterialShaderBundle& bundle) noexcept override {
+        String format(formats.GetAllocator());
+        if (auto assigned = format.TryAssign(bundle.formatId); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = formats.TryPushBack(Move(format)); !pushed) {
+            return pushed;
+        }
+
+        return sets.TryPushBack(bundle.shaderSetId);
+    }
+
+    Result<void> Report(const CookDiagnostic& diagnostic) noexcept override {
+        return reports.TryPushBack(diagnostic.code);
+    }
+
+    Array<String> formats;
+    Array<Sha256Digest> sets;
+    Array<AssetDiagnosticCode> reports;
+};
+
+// 시험 다시 만들기 hook이다(record를 그대로, 또는 집합 id 하나를 바꿔 돌려준다).
+class TestRebuilder final : public MaterialShaderSetRebuilder {
+public:
+    explicit TestRebuilder(const MaterialShaderBundleRecord& source) noexcept : source_(&source) {
+    }
+
+    Result<bool> Rebuild(const CookArtifactRequest&, const CookedManifestEntry&,
+                         MaterialShaderBundleRecord& out) noexcept override {
+        ++calls;
+        Array<NuggetValue> parts(out.sets.GetAllocator());
+        if (auto written = WriteMaterialShaderBundleRecord(*source_, parts); !written) {
+            return Result<bool>::Failure(written.Error());
+        }
+
+        if (auto read = ReadMaterialShaderBundleRecord(parts.View(), out); !read) {
+            return Result<bool>::Failure(read.Error());
+        }
+
+        if (differ) {
+            out.sets[0].shaderSetId.bytes[0] ^= 0xffu;
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    bool differ = false;
+    uint32 calls = 0;
+
+private:
+    const MaterialShaderBundleRecord* source_;
 };
 
 bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
@@ -524,5 +589,92 @@ TEST(MaterialCook_ProcessorSettingsKey) {
     REQUIRE(rightKey);
     CHECK(!(leftKey.Value() == rightKey.Value()));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 셰이더 묶음 원천(12.8절 MS3d4): 실행 안 표에서 찾아 프로필 형식마다 묶음을 넘기고, 표가 없으면
+// 너겟 Record에서, 둘 다 없으면 MaterialShaderSetMissing을 Report한다. verify면 다시 만든 Record와
+// 집합 id를 대조한다(다르면 NuggetMismatch).
+TEST(MaterialCook_ShaderBundlesCollect) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.env.allocator);
+    REQUIRE(nuggets.ready);
+    MaterialShaderBundleTable table(scene.env.allocator);
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out, nuggets.cache.Get(), false, &table));
+    REQUIRE(table.Size() == 1);
+
+    CookedManifestEntry entry(scene.env.allocator);
+    entry.asset = asset_test::FixedId(MaterialIdValue);
+    entry.type = GeneratedType<Material>::Id();
+    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    const CookedManifestEntry* packages[] = {&entry};
+    CookArtifactRequest request;
+    request.allocator = &scene.env.allocator;
+    request.profile = &scene.profile;
+    request.packages = Span<const CookedManifestEntry* const>(packages);
+
+    // 실행 안 표다(너겟 없이).
+    MaterialShaderBundles source;
+    REQUIRE(source.Bind(&table, nullptr));
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, sink));
+        REQUIRE(sink.formats.Size() == TestFormats);
+        CHECK(sink.formats[0].View() == StringView("TEST_PC"));
+        CHECK(sink.formats[1].View() == StringView("TEST_PC_ALT"));
+        CHECK(sink.sets[0] == sink.sets[1]);
+        CHECK(sink.reports.IsEmpty());
+    }
+
+    CHECK(source.Bind(&table, nullptr).Error() == ErrorCode::Busy);
+    source.Unbind();
+
+    // 너겟 Record다(표 없이).
+    request.nuggets = nuggets.cache.Get();
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, sink));
+        CHECK(sink.formats.Size() == TestFormats);
+        CHECK(sink.reports.IsEmpty());
+    }
+
+    // 표도 너겟도 없으면 Report다(조용히 빼지 않는다).
+    request.nuggets = nullptr;
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, sink));
+        CHECK(sink.formats.IsEmpty());
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
+    }
+
+    // verify: 다시 만든 Record가 같으면 통과, 집합 id가 다르면 NuggetMismatch다.
+    const MaterialShaderBundleRecord* stored = table.Find(entry.asset, entry.cookKey);
+    REQUIRE(stored != nullptr);
+    TestRebuilder rebuilder(*stored);
+    REQUIRE(source.Bind(&table, &rebuilder));
+    request.verifyNuggets = true;
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, sink));
+        CHECK(rebuilder.calls == 1);
+        CHECK(source.Rebuilt() == 1);
+        CHECK(sink.formats.Size() == TestFormats);
+        CHECK(sink.reports.IsEmpty());
+    }
+
+    rebuilder.differ = true;
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, sink));
+        CHECK(sink.formats.IsEmpty());
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::NuggetMismatch);
+    }
+
+    source.Unbind();
+}
+#endif
 
 } // namespace material_cook_processor_tests_file

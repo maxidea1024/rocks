@@ -953,9 +953,17 @@ Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
-    // 9. 셰이더 묶음 Record다.
+    // 9. 셰이더 묶음 Record다(너겟과 실행 안 표 — 표는 너겟이 꺼졌거나 밀려도 이번 실행의 묶음을
+    // 준다).
     if (auto put = run.PutBundles(); !put) {
         return put;
+    }
+
+    if (bundleTable_ != nullptr && !profile.graphicsBackends.IsEmpty()) {
+        const AssetId assetId = context.entry != nullptr ? context.entry->id : AssetId{};
+        if (auto stored = bundleTable_->Put(assetId, context.cookKey, Move(run.bundles)); !stored) {
+            return CookFail(context, AssetDiagnosticCode::None, stored.Error());
+        }
     }
 
     // 10. 쓰기: 쿠킹 데이터를 옮겨 넣고 쓴 뒤, 성공·실패 모두 원래 값으로 되돌린다(이동이라
