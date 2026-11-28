@@ -15,6 +15,7 @@
 - **소멸 진단.** `Ready` 상태로 소유자가 파괴되면 모든 구성에서 `Retire` 경로로 넘기고, Development에서는 진단을 더한다(누수 Gate, 계획 29.6절).
 - **장치 재생성.** 장치 손실 뒤 새 device epoch에서 소유자 목록을 다시 초기화한다. 구 장치 handle은 stale이다(계획 11.2절 device epoch, 9.6절 BR04). 장치 능력이 바뀌는 경우(장치 교체)도 같은 경로다.
 - **갱신.** 버퍼·텍스처 내용 갱신은 GX8 업로드 ring을 쓰는 lane 작업이다. 같은 프레임 안 갱신 순서는 lane FIFO가 보장한다.
+  - **앞 제출과의 순서(개정 72 — Renderer 22.7절).** `Device::UpdateBuffer`의 복사는 다음 제출 앞에서 같은 queue로 실행되고, **앞 제출의 같은 버퍼 읽기·쓰기가 끝난 뒤** 실행된다(WAR·WAW). Vulkan backend는 업로드 복사 앞에 barrier를 건다(`VulkanUpload.cpp`). D3D12는 같은 queue에 연이은 `ExecuteCommandLists`의 앞 일이 끝난 뒤 다음 일이 실행된다(Microsoft "Executing and synchronizing command lists"). D3D11·GL은 드라이버가 같은 자원의 순서를 지킨다. 그래서 GPU가 직전 프레임에 읽는 영역도 다음 프레임 값을 `UpdateBuffer`로 바로 덮어쓸 수 있다(GPU Scene 변환 갱신). 다른 queue(async compute — RS4)가 읽는 버퍼는 이 보장 밖이라 queue 사이 fence가 필요하다.
 
 ### 6.3 내장 자원 팩 초기화
 
