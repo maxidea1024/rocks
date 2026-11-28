@@ -213,7 +213,7 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 
 - **생성 원문 호출 계약.** 공급 정의 → `MaterialCommon.rsh` include → 픽셀에서 `EvaluateMaterialNormal`로 `pixelNormal`을 먼저 채운 뒤 `EvaluateMaterialSurface`(MaterialSystem 7장, 시험 pass `MaterialTestPass.rsf:32`와 같은 순서). 정점에서 `EvaluateMaterialVertex`(·이전), 마스크·PDO는 `EvaluateMaterialOpacityMask`·`EvaluateMaterialPixelDepthOffset`. 이것으로 MRD17(픽셀 법선 순서 — Renderer 담당)을 닫는다.
 
-### 21.10 RS0a2(런타임) 순서
+### 21.10 RS0a2(런타임) 순서 — 상세 설계는 22장(개정 21)
 
 1. `Renderer` 모듈 골격, `RenderScene`(변경 목록 적용·SoA 표), `RenderView`·`ViewHistory`.
 2. 가시성 V1(5.3절), 그리기 항목 캐시·상태 묶음(위치 전용 depth·velocity 항목 — 컬 모드는 머티리얼 양면, 행렬식 부호 따로 묶음).
