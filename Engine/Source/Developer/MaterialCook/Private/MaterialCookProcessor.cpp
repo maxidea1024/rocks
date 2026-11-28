@@ -1,0 +1,1013 @@
+#include "MaterialCookLog.h"
+#include "MaterialCookParameterTable.h"
+
+#include <Base/Compiler.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <MaterialCompiler/MaterialConstants.h>
+#include <MaterialCompiler/MaterialDiagnosticCode.h>
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
+#include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialCompiler/MaterialTranslator.h>
+#include <MaterialCook/MaterialArtifactBuild.h>
+#include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialCookProcessor.h>
+#include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialCookTarget.h>
+#include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCook/MaterialShaderBundleRecord.h>
+#include <MaterialCook/MaterialTranslationKey.h>
+#include <MaterialCook/MaterialTranslationNugget.h>
+#include <MaterialSchema/MaterialSchemaModule.h>
+
+// Material 쿠킹 처리기다(Docs/Design/MaterialSystem 12.8절 MS3d3).
+namespace rocks {
+
+namespace {
+
+using material::MaterialTranslationTarget;
+
+Result<void> CookFail(const CookContext& context, AssetDiagnosticCode code, ErrorCode error,
+                      AssetId related = {}, uint64 detail = 0) noexcept {
+    if (context.failure != nullptr) {
+        *context.failure = AssetDiagnostic{};
+        context.failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
+        context.failure->error = error;
+        context.failure->asset = context.entry != nullptr ? context.entry->id : AssetId{};
+        context.failure->related = related;
+        context.failure->detail = detail;
+    }
+
+    return Result<void>::Failure(error);
+}
+
+// (품질, 형식) 대상 하나다.
+struct CookTarget {
+    StringView formatId;
+    MaterialTranslationTarget target{};
+    // values 번호다.
+    usize value = 0;
+};
+
+const shader::ShaderFormatFacts* FindFacts(Span<const shader::ShaderFormatFacts> formats,
+                                           StringView id) noexcept {
+    for (const shader::ShaderFormatFacts& facts : formats) {
+        if (facts.FormatId() == id) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+// 두 값 part가 byte로 같은가(verify 대조).
+bool SameParts(Span<const NuggetValue> left, Span<const NuggetValue> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        const Span<const uint8> a = left[index].bytes.View();
+        const Span<const uint8> b = right[index].bytes.View();
+        if (left[index].id != right[index].id || a.Size() != b.Size()) {
+            return false;
+        }
+
+        for (usize at = 0; at < a.Size(); ++at) {
+            if (a[at] != b[at]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+template <class T, class Same>
+bool SameArray(const Array<T>& left, const Array<T>& right, Same&& same) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!same(left[index], right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 두 artifact가 같은 값인가(정규 byte가 같음과 같다 — 리플렉션 필드 전부).
+bool SameArtifact(const material::MaterialArtifact& left,
+                  const material::MaterialArtifact& right) noexcept {
+    const auto sameInstruction = [](const material::MaterialConstantInstruction& a,
+                                    const material::MaterialConstantInstruction& b) noexcept {
+        bool same = a.op == b.op && a.scalar == b.scalar && a.components == b.components &&
+                    a.operandCount == b.operandCount;
+        for (usize index = 0; same && index < material::MaterialConstantOperands; ++index) {
+            same = a.operands[index] == b.operands[index];
+        }
+
+        for (usize index = 0; same && index < material::MaterialConstantImmediates; ++index) {
+            same = a.immediates[index] == b.immediates[index];
+        }
+
+        return same;
+    };
+    const auto sameSlot = [](const material::MaterialConstantSlot& a,
+                             const material::MaterialConstantSlot& b) noexcept {
+        return a.kind == b.kind && a.vector == b.vector && a.firstComponent == b.firstComponent &&
+               a.components == b.components && a.instruction == b.instruction;
+    };
+    const auto sameTexture = [](const material::MaterialTextureSlot& a,
+                                const material::MaterialTextureSlot& b) noexcept {
+        return a.source == b.source && a.kind == b.kind && a.sampler == b.sampler &&
+               a.parameter == b.parameter && a.texture == b.texture &&
+               a.logicalSize == b.logicalSize && a.wholeResident == b.wholeResident;
+    };
+    const auto equal = [](const auto& a, const auto& b) noexcept { return a == b; };
+    return left.shaderSetId == right.shaderSetId && left.layoutSignature == right.layoutSignature &&
+           left.floatVectors == right.floatVectors && SameArray(left.traits, right.traits, equal) &&
+           SameArray(left.constants, right.constants, sameSlot) &&
+           SameArray(left.program, right.program, sameInstruction) &&
+           SameArray(left.parameters, right.parameters, equal) &&
+           SameArray(left.textures, right.textures, sameTexture) &&
+           SameArray(left.collections, right.collections, equal) &&
+           SameArray(left.userSceneTextures, right.userSceneTextures, equal);
+}
+
+// 값의 출처다(정체 순 — 이진 탐색).
+const material::IrParameterOrigin* FindOrigin(const MaterialTranslationValue& value,
+                                              Guid identity) noexcept {
+    usize low = 0;
+    usize high = value.origins.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const Guid at = value.origins[middle].identity;
+        if (at == identity) {
+            return &value.origins[middle];
+        }
+
+        if (GuidLess(at, identity)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return nullptr;
+}
+
+// 진단 하나의 영어 Log다(쿠킹 진단에는 노드·문구 칸이 없다 — 12.8절 MS3d3 5단계).
+void LogDiagnostic(AssetId target, const MaterialTranslationDiagnostic& diagnostic) noexcept {
+    const AssetId asset = diagnostic.asset == Guid{} ? target : AssetId{diagnostic.asset};
+    if (diagnostic.severity == nodegraph::GraphDiagnosticSeverity::Error) {
+        Log::Error(LogMaterialCook,
+                   "Material translation error {Code} in {Asset} node {Node}: {Message}",
+                   diagnostic.code, asset, diagnostic.node, diagnostic.message.View());
+    } else if (diagnostic.severity == nodegraph::GraphDiagnosticSeverity::Warning) {
+        Log::Warning(LogMaterialCook,
+                     "Material translation warning {Code} in {Asset} node {Node}: {Message}",
+                     diagnostic.code, asset, diagnostic.node, diagnostic.message.View());
+    } else {
+        Log::Info(LogMaterialCook,
+                  "Material translation note {Code} in {Asset} node {Node}: {Message}",
+                  diagnostic.code, asset, diagnostic.node, diagnostic.message.View());
+    }
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// Cook 한 번의 상태다(12.8절 MS3d3 2–9단계). 읽기 borrow 동안 Build가 모으기·번역·파라미터 표·
+// artifact·셰이더 묶음 Record를 만들고, Cook이 쓰기 사본으로 넣는다.
+class MaterialCookRun {
+public:
+    MaterialCookRun(CookContext& context, const MaterialCookCatalog& catalog,
+                    const material::MaterialAttributeTable* attributes,
+                    Allocator& objectAllocator) noexcept
+        : parameters(objectAllocator), artifacts(objectAllocator), formatArtifacts(objectAllocator),
+          bundles(*context.allocator), context_(context), allocator_(*context.allocator),
+          catalog_(catalog), attributes_(attributes),
+          assetId_(context.entry != nullptr ? context.entry->id : AssetId{}),
+          sources_(*context.allocator), values_(*context.allocator), targets_(*context.allocator),
+          seen_(*context.allocator) {
+    }
+
+    Result<void> AddTarget(StringView formatId, const MaterialTranslationTarget& target) noexcept {
+        CookTarget entry;
+        entry.formatId = formatId;
+        entry.target = target;
+        return targets_.TryPushBack(entry);
+    }
+
+    // 모으기와 참조 동기화 대조다(2단계).
+    Result<void> Gather(ObjectHandle asset, const Material& material) noexcept {
+        const MaterialCookGatherContext gather{context_.registry, context_.access,
+                                               context_.dependencies};
+        if (auto gathered = sources_.Gather(gather, material.graph); !gathered) {
+            return CookFail(context_, AssetDiagnosticCode::None, gathered.Error());
+        }
+
+        AssetId missing{};
+        auto inSync = MaterialReferencesInSync(gather, asset, sources_, missing);
+        if (!inSync) {
+            return CookFail(context_, AssetDiagnosticCode::None, inSync.Error());
+        }
+
+        if (!inSync.Value()) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset} references {Missing} that is not in its reference fields; "
+                       "save the material again",
+                       assetId_, missing);
+            return CookFail(context_, AssetDiagnosticCode::MaterialReferencesOutOfSync,
+                            ErrorCode::InvalidArgument, missing);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 대상마다 값을 정한다(4–6단계 — 공유·너겟·번역·verify·진단 재생·의존 대조).
+    Result<void> Translate(const Material& material) noexcept {
+        for (usize index = 0; index < targets_.Size(); ++index) {
+            if (auto done = TranslateTarget(material, index); !done) {
+                return done;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 파라미터 표·artifact·(형식, 품질) 표·셰이더 묶음 Record다(7–9단계).
+    Result<void> Assemble(const Material& material) noexcept {
+        const detail::ParameterTableInputs inputs{&catalog_.Catalog(), &material.graph, assetId_,
+                                                  &sources_};
+        detail::ParameterTable table(allocator_);
+        bool conflict = false;
+        for (const UniquePtr<MaterialTranslationValue>& value : values_) {
+            for (const material::IrParameterOrigin& origin : value->origins) {
+                auto added = table.AddOrigin(inputs, origin);
+                if (!added) {
+                    return CookFail(context_, AssetDiagnosticCode::None, added.Error());
+                }
+
+                conflict = conflict || added.Value();
+            }
+        }
+
+        auto primitive = table.AddPrimitiveData(inputs);
+        if (!primitive) {
+            return CookFail(context_, AssetDiagnosticCode::None, primitive.Error());
+        }
+
+        if (conflict || primitive.Value()) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset} has parameter nodes with the same id and different values",
+                       assetId_);
+            return CookFail(
+                context_, AssetDiagnosticCode::MaterialTranslationFailed,
+                ErrorCode::InvalidArgument, {},
+                static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
+        }
+
+        table.Sort();
+        const auto textureIndex = [&](Guid asset) noexcept {
+            return ReferenceIndex(material.referencedTextures, asset, true);
+        };
+        if (auto emitted = table.Emit(*context_.registry->Names(), textureIndex, parameters);
+            !emitted) {
+            return CookFail(context_, AssetDiagnosticCode::None, emitted.Error());
+        }
+
+        // 값마다 artifact(정규 byte가 같으면 하나)다.
+        Array<uint32> artifactOf(allocator_);
+        for (const UniquePtr<MaterialTranslationValue>& value : values_) {
+            auto index = ArtifactFor(material, inputs, table, *value);
+            if (!index) {
+                return CookFail(context_, AssetDiagnosticCode::None, index.Error());
+            }
+
+            if (auto pushed = artifactOf.TryPushBack(index.Value()); !pushed) {
+                return CookFail(context_, AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+
+        for (const CookTarget& target : targets_) {
+            material::MaterialFormatArtifact entry(formatArtifacts.GetAllocator());
+            if (auto assigned = entry.formatId.TryAssign(target.formatId); !assigned) {
+                return CookFail(context_, AssetDiagnosticCode::None, assigned.Error());
+            }
+
+            entry.quality = target.target.quality;
+            entry.artifact = artifactOf[target.value];
+            if (auto pushed = formatArtifacts.TryPushBack(Move(entry)); !pushed) {
+                return CookFail(context_, AssetDiagnosticCode::None, pushed.Error());
+            }
+
+            if (auto recorded = RecordBundle(target); !recorded) {
+                return CookFail(context_, AssetDiagnosticCode::None, recorded.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 셰이더 묶음 Record를 Put한다(9단계 — 너겟이 없으면 MS3d4의 실행 안 표가 대신한다).
+    Result<void> PutBundles() noexcept {
+        NuggetCache* nuggets = context_.nuggets;
+        if (nuggets == nullptr || targets_.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        auto key =
+            MaterialShaderBundleKey(nuggets->ProjectGeneration(), assetId_, context_.cookKey);
+        if (!key) {
+            return CookFail(context_, AssetDiagnosticCode::None, key.Error());
+        }
+
+        Array<NuggetValue> parts(allocator_);
+        if (auto written = WriteMaterialShaderBundleRecord(bundles, parts); !written) {
+            return CookFail(context_, AssetDiagnosticCode::None, written.Error());
+        }
+
+        const NuggetCachePutResult stored =
+            nuggets->Put(NuggetCachePut{MaterialShaderBundleBucket, key.Value(),
+                                        Span<NuggetValue>(parts.Data(), parts.Size())});
+        if (stored.failed && nuggets->IsRequired()) {
+            return CookFail(context_, AssetDiagnosticCode::None,
+                            stored.error != ErrorCode::None ? stored.error : ErrorCode::IoError);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 쿠킹 패키지에 쓸 값이다(Material 객체 allocator).
+    Array<material::MaterialParameterInfo> parameters;
+    Array<material::MaterialArtifact> artifacts;
+    Array<material::MaterialFormatArtifact> formatArtifacts;
+    MaterialShaderBundleRecord bundles;
+
+private:
+    Result<void> TranslateTarget(const Material& material, usize index) noexcept {
+        CookTarget& target = targets_[index];
+        MaterialTranslationKeyDesc desc;
+        desc.catalog = &catalog_;
+        desc.registry = context_.registry;
+        desc.access = context_.access;
+        desc.assetType = TypeIdOf<Material>();
+        desc.root = &material.graph;
+        desc.traits = &material.traits;
+        desc.target = target.target;
+        desc.sources = &sources_;
+        desc.attributes = attributes_;
+        NuggetCache* nuggets = context_.nuggets;
+        desc.projectGeneration = nuggets != nullptr ? nuggets->ProjectGeneration() : Guid{};
+        auto key = ComputeMaterialTranslationKey(desc);
+        if (!key) {
+            return CookFail(context_, AssetDiagnosticCode::None, key.Error());
+        }
+
+        // 앞선 대상의 결과가 이 대상의 읽은 칸에서 같으면 그 결과다(8.5절 공유).
+        usize shared = values_.Size();
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            const MaterialTranslationValue& value = *values_[targets_[earlier].value];
+            if (SameConsultedTarget(targets_[earlier].target, target.target,
+                                    value.consultedTarget)) {
+                shared = targets_[earlier].value;
+                break;
+            }
+        }
+
+        // 너겟 조회다(공유면 하지 않는다 — 자기 키로 Put만).
+        auto hit = UniquePtr<MaterialTranslationValue>::TryMake(allocator_, allocator_);
+        if (!hit) {
+            return CookFail(context_, AssetDiagnosticCode::None, hit.Error());
+        }
+
+        bool found = shared != values_.Size();
+        NuggetCacheGetResult got(allocator_);
+        if (!found && nuggets != nullptr) {
+            got = nuggets->Get(NuggetCacheGet{MaterialTranslationBucket, key.Value()});
+            if (got.failed && nuggets->IsRequired()) {
+                return CookFail(context_, AssetDiagnosticCode::None,
+                                got.error != ErrorCode::None ? got.error : ErrorCode::IoError);
+            }
+
+            if (got.status == NuggetStatus::Hit) {
+                auto read = ReadMaterialTranslationNugget(got.values.View(), *hit.Value());
+                if (read) {
+                    found = true;
+                } else if (read.Error() == ErrorCode::CorruptData) {
+                    // 손상은 미적중이다(치워 두지 않으면 다시 만든 값의 Put이 Conflict다).
+                    auto rejected =
+                        nuggets->Reject(MaterialTranslationBucket, key.Value(), got.digest);
+                    if (!rejected && nuggets->IsRequired()) {
+                        return CookFail(context_, AssetDiagnosticCode::None, rejected.Error());
+                    }
+                } else {
+                    return CookFail(context_, AssetDiagnosticCode::None, read.Error());
+                }
+            }
+        }
+
+        // 미적중이거나 verify면 번역한다.
+        UniquePtr<MaterialTranslationValue> built;
+        if (!found || context_.verifyNuggets) {
+            auto made = UniquePtr<MaterialTranslationValue>::TryMake(allocator_, allocator_);
+            if (!made) {
+                return CookFail(context_, AssetDiagnosticCode::None, made.Error());
+            }
+
+            built = Move(made.Value());
+            if (auto translated = TranslateValue(material, target.target, *built); !translated) {
+                return translated;
+            }
+        }
+
+        const MaterialTranslationValue* chosen = nullptr;
+        if (shared != values_.Size()) {
+            chosen = values_[shared].Get();
+            target.value = shared;
+        } else if (found) {
+            chosen = hit.Value().Get();
+        } else {
+            chosen = built.Get();
+        }
+
+        // verify: 다시 만든 값과 쓸 값이 byte로 같아야 한다.
+        Array<NuggetValue> parts(allocator_);
+        if (auto written = WriteMaterialTranslationNugget(*chosen, parts); !written) {
+            return CookFail(context_, AssetDiagnosticCode::None, written.Error());
+        }
+
+        if (built && chosen != built.Get()) {
+            Array<NuggetValue> again(allocator_);
+            if (auto written = WriteMaterialTranslationNugget(*built, again); !written) {
+                return CookFail(context_, AssetDiagnosticCode::None, written.Error());
+            }
+
+            if (!SameParts(parts.View(), again.View())) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} translation differs from the nugget for format "
+                           "{Format}",
+                           assetId_, target.formatId);
+                return CookFail(context_, AssetDiagnosticCode::NuggetMismatch,
+                                ErrorCode::InvalidArgument);
+            }
+        }
+
+        // 공유·미적중 결과는 자기 키로 Put한다(적중은 이미 있다).
+        if (nuggets != nullptr && (shared != values_.Size() || !found)) {
+            const NuggetCachePutResult stored =
+                nuggets->Put(NuggetCachePut{MaterialTranslationBucket, key.Value(),
+                                            Span<NuggetValue>(parts.Data(), parts.Size())});
+            if (stored.failed && nuggets->IsRequired()) {
+                return CookFail(context_, AssetDiagnosticCode::None,
+                                stored.error != ErrorCode::None ? stored.error
+                                                                : ErrorCode::IoError);
+            }
+        }
+
+        if (shared != values_.Size()) {
+            return Result<void>::Success();
+        }
+
+        target.value = values_.Size();
+        UniquePtr<MaterialTranslationValue> keep = found ? Move(hit.Value()) : Move(built);
+        if (auto replayed = Replay(*keep); !replayed) {
+            return replayed;
+        }
+
+        if (auto pushed = values_.TryPushBack(Move(keep)); !pushed) {
+            return CookFail(context_, AssetDiagnosticCode::None, pushed.Error());
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 번역 → 생성 원문 → 상수 → traits → 값이다. 번역 오류면 MaterialTranslationFailed,
+    // 번역 의존이 모은 참조 밖이면 MaterialDependencyUndeclared다.
+    Result<void> TranslateValue(const Material& material, const MaterialTranslationTarget& target,
+                                MaterialTranslationValue& out) noexcept {
+        NamePool& names = *context_.registry->Names();
+        const material::MaterialTranslationInput input{material.graph,
+                                                       catalog_.Catalog(),
+                                                       names,
+                                                       material.traits,
+                                                       assetId_.value,
+                                                       target,
+                                                       {},
+                                                       sources_.Collections(),
+                                                       sources_.Textures(),
+                                                       attributes_,
+                                                       &sources_};
+        material::MaterialTranslation translation(allocator_);
+        if (auto translated = material::TranslateMaterial(allocator_, input, translation);
+            !translated) {
+            return CookFail(context_, AssetDiagnosticCode::None, translated.Error());
+        }
+
+        if (!translation.succeeded) {
+            return FailTranslation(translation.diagnostics);
+        }
+
+        // 번역 의존은 모은 참조 안이어야 한다(노드 참조 선언 결함을 잡는다).
+        for (const material::MaterialTranslationDependency& dependency : translation.dependencies) {
+            bool declared = false;
+            for (const MaterialCookReference& reference : sources_.References()) {
+                declared = declared || reference.asset.value == dependency.asset;
+            }
+
+            if (!declared) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} translation read {Dependency} that the node reference "
+                           "declarations did not gather",
+                           assetId_, AssetId{dependency.asset});
+                return CookFail(context_, AssetDiagnosticCode::MaterialDependencyUndeclared,
+                                ErrorCode::InvalidArgument, AssetId{dependency.asset});
+            }
+        }
+
+        material::MaterialGeneratedSource source(allocator_);
+        if (auto written =
+                material::WriteMaterialSource(allocator_, translation.module, material.traits,
+                                              assetId_.value, material.graph.mainGraph, source);
+            !written) {
+            return CookFail(context_, AssetDiagnosticCode::None, written.Error());
+        }
+
+        if (!source.succeeded) {
+            return FailTranslation(source.diagnostics);
+        }
+
+        material::MaterialConstants constants(allocator_);
+        if (auto made = material::BuildMaterialConstants(translation.module, constants); !made) {
+            return CookFail(context_, AssetDiagnosticCode::None, made.Error());
+        }
+
+        material::MaterialShaderTraits traits(allocator_);
+        if (auto made = material::MakeMaterialShaderTraits(translation, material.traits,
+                                                           target.quality, traits);
+            !made) {
+            return CookFail(context_, AssetDiagnosticCode::None, made.Error());
+        }
+
+        if (auto made = MakeMaterialTranslationValue(names, translation, source, constants,
+                                                     Move(traits), assetId_.value, out);
+            !made) {
+            return CookFail(context_, AssetDiagnosticCode::None, made.Error());
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 번역 오류다(detail = 첫 오류 코드, related = 그 진단의 에셋 — 노드·문구는 영어 Log).
+    Result<void> FailTranslation(const nodegraph::GraphDiagnosticList& diagnostics) noexcept {
+        uint64 code = 0;
+        AssetId related{};
+        bool first = true;
+        for (const nodegraph::GraphDiagnostic& item : diagnostics.items) {
+            if (item.severity != nodegraph::GraphDiagnosticSeverity::Error) {
+                continue;
+            }
+
+            const AssetId asset = item.asset == Guid{} ? assetId_ : AssetId{item.asset};
+            Log::Error(LogMaterialCook,
+                       "Material translation error {Code} in {Asset} node {Node}: {Message}",
+                       item.code, asset, item.node, item.message.View());
+            if (first) {
+                first = false;
+                code = item.code;
+                related = asset == assetId_ ? AssetId{} : asset;
+            }
+        }
+
+        return CookFail(context_, AssetDiagnosticCode::MaterialTranslationFailed,
+                        ErrorCode::InvalidArgument, related, code);
+    }
+
+    // 값의 경고를 쿠킹 경고로 옮긴다(대상 사이 같은 (asset, node, code, 문구)는 한 번).
+    Result<void> Replay(const MaterialTranslationValue& value) noexcept {
+        for (const MaterialTranslationDiagnostic& diagnostic : value.diagnostics) {
+            bool repeated = false;
+            for (const MaterialTranslationDiagnostic* earlier : seen_) {
+                repeated = repeated ||
+                           (earlier->asset == diagnostic.asset &&
+                            earlier->node == diagnostic.node && earlier->code == diagnostic.code &&
+                            earlier->message.View() == diagnostic.message.View());
+            }
+
+            if (repeated) {
+                continue;
+            }
+
+            if (auto pushed = seen_.TryPushBack(&diagnostic); !pushed) {
+                return CookFail(context_, AssetDiagnosticCode::None, pushed.Error());
+            }
+
+            LogDiagnostic(assetId_, diagnostic);
+            if (diagnostic.severity != nodegraph::GraphDiagnosticSeverity::Warning ||
+                context_.warnings == nullptr) {
+                continue;
+            }
+
+            const AssetId related =
+                diagnostic.asset == Guid{} ? AssetId{} : AssetId{diagnostic.asset};
+            if (auto pushed = context_.warnings->TryPushBack(
+                    CookDiagnostic{AssetDiagnosticCode::MaterialTranslationWarning, true, assetId_,
+                                   related, diagnostic.code, ErrorCode::None});
+                !pushed) {
+                return CookFail(context_, AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 모은 참조의 AssetId → Material 참조 필드 번호다(텍스처는 Texture·CurveAtlas 역할,
+    // 컬렉션은 Collection 역할 — 없으면 NoMaterialReference).
+    template <class Field>
+    uint32 ReferenceIndex(const Field& field, Guid asset, bool texture) const noexcept {
+        for (const MaterialCookReference& reference : sources_.References()) {
+            const bool role =
+                texture ? (reference.role == material::MaterialAssetReferenceRole::Texture ||
+                           reference.role == material::MaterialAssetReferenceRole::CurveAtlas)
+                        : reference.role == material::MaterialAssetReferenceRole::Collection;
+            if (!role || !(reference.asset.value == asset) || reference.object.IsNull()) {
+                continue;
+            }
+
+            for (usize index = 0; index < field.Size(); ++index) {
+                if (field[index] == reference.object) {
+                    return static_cast<uint32>(index);
+                }
+            }
+        }
+
+        return material::NoMaterialReference;
+    }
+
+    // 값 하나의 artifact 번호다(같은 artifact가 있으면 그 번호).
+    Result<uint32> ArtifactFor(const Material& material, const detail::ParameterTableInputs& inputs,
+                               const detail::ParameterTable& table,
+                               const MaterialTranslationValue& value) noexcept {
+        Array<uint32> parameterLinks(allocator_);
+        Array<uint32> textureLinks(allocator_);
+        Array<uint32> textureParameterLinks(allocator_);
+        Array<uint32> collectionLinks(allocator_);
+        for (const material::IrParameter& parameter : value.parameters) {
+            const material::IrParameterOrigin* origin = FindOrigin(value, parameter.id);
+            const uint32 index =
+                origin != nullptr ? table.IndexOf(inputs, *origin) : material::NoMaterialReference;
+            if (auto pushed = parameterLinks.TryPushBack(index); !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
+            }
+        }
+
+        for (const material::IrTexture& slot : value.textures) {
+            uint32 parameter = material::NoMaterialReference;
+            Guid textureAsset = slot.id;
+            if (slot.source == material::IrTextureSource::Parameter) {
+                const material::IrParameterOrigin* origin = FindOrigin(value, slot.id);
+                parameter = origin != nullptr ? table.IndexOf(inputs, *origin)
+                                              : material::NoMaterialReference;
+                textureAsset = table.DefaultTexture(parameter);
+            }
+
+            if (auto pushed = textureParameterLinks.TryPushBack(parameter); !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
+            }
+
+            if (auto pushed = textureLinks.TryPushBack(
+                    ReferenceIndex(material.referencedTextures, textureAsset, true));
+                !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
+            }
+        }
+
+        for (const material::IrCollection& collection : value.collections) {
+            if (auto pushed = collectionLinks.TryPushBack(
+                    ReferenceIndex(material.parameterCollections, collection.asset, false));
+                !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
+            }
+        }
+
+        MaterialArtifactLinks links;
+        links.parameters = parameterLinks.View();
+        links.textures = textureLinks.View();
+        links.textureParameters = textureParameterLinks.View();
+        links.collections = collectionLinks.View();
+        material::MaterialArtifact artifact(artifacts.GetAllocator());
+        if (auto made = MakeMaterialArtifact(value, *context_.registry->Names(), links, artifact);
+            !made) {
+            return Result<uint32>::Failure(made.Error());
+        }
+
+        for (usize index = 0; index < artifacts.Size(); ++index) {
+            if (SameArtifact(artifacts[index], artifact)) {
+                return Result<uint32>::Success(static_cast<uint32>(index));
+            }
+        }
+
+        if (auto pushed = artifacts.TryPushBack(Move(artifact)); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+
+        return Result<uint32>::Success(static_cast<uint32>(artifacts.Size() - 1));
+    }
+
+    // 대상 하나의 셰이더 묶음 Record 항목이다(같은 집합 id는 원문·traits를 한 번만).
+    Result<void> RecordBundle(const CookTarget& target) noexcept {
+        const MaterialTranslationValue& value = *values_[target.value];
+        const material::MaterialArtifact& artifact =
+            artifacts[formatArtifacts[formatArtifacts.Size() - 1].artifact];
+        uint32 set = static_cast<uint32>(bundles.sets.Size());
+        for (usize index = 0; index < bundles.sets.Size(); ++index) {
+            if (bundles.sets[index].shaderSetId == artifact.shaderSetId) {
+                set = static_cast<uint32>(index);
+            }
+        }
+
+        if (set == bundles.sets.Size()) {
+            MaterialShaderSetData data(bundles.sets.GetAllocator());
+            data.shaderSetId = artifact.shaderSetId;
+            data.layoutSignature = artifact.layoutSignature;
+            if (auto assigned = data.source.TryAssign(value.source.View()); !assigned) {
+                return assigned;
+            }
+
+            if (auto copied = data.traits.TryAppend(artifact.traits.View()); !copied) {
+                return copied;
+            }
+
+            if (auto pushed = bundles.sets.TryPushBack(Move(data)); !pushed) {
+                return pushed;
+            }
+        }
+
+        MaterialShaderBundleEntry entry(bundles.entries.GetAllocator());
+        if (auto assigned = entry.formatId.TryAssign(target.formatId); !assigned) {
+            return assigned;
+        }
+
+        entry.quality = target.target.quality;
+        entry.set = set;
+        return bundles.entries.TryPushBack(Move(entry));
+    }
+
+    CookContext& context_;
+    Allocator& allocator_;
+    const MaterialCookCatalog& catalog_;
+    const material::MaterialAttributeTable* attributes_;
+    AssetId assetId_;
+    MaterialCookSources sources_;
+    Array<UniquePtr<MaterialTranslationValue>> values_;
+    Array<CookTarget> targets_;
+    // 재생한 진단이다(대상 사이 중복 제거 — values_의 원소를 가리킨다).
+    Array<const MaterialTranslationDiagnostic*> seen_;
+};
+#endif
+
+} // namespace
+
+MaterialCookProcessor::MaterialCookProcessor(
+    Allocator& allocator, Span<const shader::ShaderFormatFacts> formats,
+    const material::MaterialAttributeTable* attributes) noexcept
+    : allocator_(&allocator), formats_(formats), attributes_(attributes) {
+}
+
+MaterialCookProcessor::~MaterialCookProcessor() = default;
+
+Result<const MaterialCookCatalog*>
+MaterialCookProcessor::CatalogFor(NamePool& names) const noexcept {
+    if (catalog_ && catalogNames_ == &names) {
+        return Result<const MaterialCookCatalog*>::Success(catalog_.Get());
+    }
+
+    catalog_.Reset();
+    catalogNames_ = nullptr;
+    auto made = UniquePtr<MaterialCookCatalog>::TryMake(*allocator_, *allocator_, names);
+    if (!made) {
+        return Result<const MaterialCookCatalog*>::Failure(made.Error());
+    }
+
+    if (auto initialized = made.Value()->Initialize(); !initialized) {
+        return Result<const MaterialCookCatalog*>::Failure(initialized.Error());
+    }
+
+    catalog_ = Move(made.Value());
+    catalogNames_ = &names;
+    return Result<const MaterialCookCatalog*>::Success(catalog_.Get());
+}
+
+void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
+                                             const AssetIndexEntry& entry) const noexcept {
+    (void)entry;
+    // 계약·형식 버전이다.
+    writer.WriteU32(MaterialTranslationKeyLayoutVersion);
+    writer.WriteU32(MaterialCommonContractVersion);
+    writer.WriteU32(material::MaterialConstantProgramVersion);
+    writer.WriteU32(material::MaterialShaderTraitsVersion);
+    writer.WriteU32(MaterialTranslationValueVersion);
+    writer.WriteU32(MaterialShaderSetFormatVersion);
+    writer.WriteU32(MaterialShaderBundleRecordVersion);
+    // 엔진 노드 정의 서명(종류·schema·lowering 버전 — 정의 순)이다.
+    uint64 definitions = 0;
+    for (const Span<const material::MaterialNodeDefinition> group :
+         material::BuiltinMaterialNodeGroups()) {
+        definitions += group.Size();
+    }
+
+    writer.WriteList(definitions);
+    for (const Span<const material::MaterialNodeDefinition> group :
+         material::BuiltinMaterialNodeGroups()) {
+        for (const material::MaterialNodeDefinition& definition : group) {
+            writer.WriteString(definition.type);
+            writer.WriteU32(definition.schemaVersion);
+            writer.WriteU32(definition.loweringVersion);
+        }
+    }
+
+    // custom 속성 표 서명이다.
+    if (auto signature = WriteMaterialAttributeSignature(writer, attributes_); !signature) {
+        writer.Fail(signature.Error());
+        return;
+    }
+
+    // 알려진 형식 사실 전부다(번역 대상이 읽는 칸 — 형식 정의가 바뀌면 재사용하지 않게).
+    writer.WriteList(formats_.Size());
+    for (const shader::ShaderFormatFacts& facts : formats_) {
+        writer.WriteString(facts.FormatId());
+        writer.WriteU32(facts.platformClasses);
+        writer.WriteU32(facts.limits.samplers);
+    }
+}
+
+Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
+#if !ROCKS_WITH_EDITOR_DATA
+    return CookFail(context, AssetDiagnosticCode::None, ErrorCode::Unsupported);
+#else
+    if (context.allocator == nullptr || context.registry == nullptr ||
+        context.dependencies == nullptr || context.profile == nullptr ||
+        context.registry->Names() == nullptr) {
+        return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext access = context.access;
+    NamePool& names = *registry.Names();
+
+    // 1. 대표 에셋은 Material이다.
+    auto asset = registry.FindChild(access, context.package, "");
+    if (!asset) {
+        return CookFail(context, AssetDiagnosticCode::None, asset.Error());
+    }
+
+    auto type = registry.AcquireType(access, asset.Value());
+    if (!type) {
+        return CookFail(context, AssetDiagnosticCode::None, type.Error());
+    }
+
+    if (!type.Value().IsA(TypeIdOf<Material>())) {
+        return CookFail(context, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch);
+    }
+
+    auto catalog = CatalogFor(names);
+    if (!catalog) {
+        return CookFail(context, AssetDiagnosticCode::None, catalog.Error());
+    }
+
+    // 쓰기 사본은 객체 allocator로 만든다(되돌린 뒤 객체가 쿠킹 할당기를 쥐지 않게).
+    Allocator* objectAllocator = nullptr;
+    {
+        auto borrowed = registry.Resolve<Material>(access, asset.Value());
+        if (!borrowed) {
+            return CookFail(context, AssetDiagnosticCode::None, borrowed.Error());
+        }
+
+        auto pointer = borrowed.Value().Get();
+        if (!pointer) {
+            return CookFail(context, AssetDiagnosticCode::None, pointer.Error());
+        }
+
+        objectAllocator = &pointer.Value()->artifacts.GetAllocator();
+    }
+
+    MaterialCookRun run(context, *catalog.Value(), attributes_, *objectAllocator);
+
+    // 3. 대상: 품질은 프로필 품질 목록(16절 MAS4)이 생길 때까지 [None], 형식은 backend 순 각
+    // backend의 형식 순이다. 형식이 없으면(전용 서버) 번역하지 않는다.
+    const TargetProfile& profile = *context.profile;
+    for (const String& backend : profile.graphicsBackends) {
+        const ShaderFormatList* list = profile.shaderFormats.Find(backend);
+        if (list == nullptr) {
+            return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        }
+
+        for (const String& format : list->formats) {
+            const shader::ShaderFormatFacts* facts = FindFacts(formats_, format.View());
+            if (facts == nullptr) {
+                Log::Error(LogMaterialCook, "Shader format {Format} has no format definition facts",
+                           format.View());
+                return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+            }
+
+            if (auto added = run.AddTarget(
+                    format.View(),
+                    MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *facts));
+                !added) {
+                return CookFail(context, AssetDiagnosticCode::None, added.Error());
+            }
+        }
+    }
+
+    // 2·4–8. 읽기 borrow 동안 모으기·번역·파라미터 표·artifact다.
+    {
+        auto borrowed = registry.Resolve<Material>(access, asset.Value());
+        if (!borrowed) {
+            return CookFail(context, AssetDiagnosticCode::None, borrowed.Error());
+        }
+
+        auto pointer = borrowed.Value().Get();
+        if (!pointer) {
+            return CookFail(context, AssetDiagnosticCode::None, pointer.Error());
+        }
+
+        const Material& material = *pointer.Value();
+        if (!profile.graphicsBackends.IsEmpty()) {
+            if (auto gathered = run.Gather(asset.Value(), material); !gathered) {
+                return gathered;
+            }
+
+            if (auto translated = run.Translate(material); !translated) {
+                return translated;
+            }
+
+            if (auto assembled = run.Assemble(material); !assembled) {
+                return assembled;
+            }
+        }
+    }
+
+    // 9. 셰이더 묶음 Record다.
+    if (auto put = run.PutBundles(); !put) {
+        return put;
+    }
+
+    // 10. 쓰기: 쿠킹 데이터를 옮겨 넣고 쓴 뒤, 성공·실패 모두 원래 값으로 되돌린다(이동이라
+    // 되돌리기가 할당하지 않는다).
+    const auto swap = [&]() noexcept {
+        auto writable = registry.ResolveForWrite<Material>(access, asset.Value());
+        if (!writable) {
+            return Result<void>::Failure(writable.Error());
+        }
+
+        auto pointer = writable.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        Material& material = *pointer.Value();
+        Array<material::MaterialParameterInfo> parameters = Move(material.parameters);
+        Array<material::MaterialArtifact> artifacts = Move(material.artifacts);
+        Array<material::MaterialFormatArtifact> formats = Move(material.formatArtifacts);
+        material.parameters = Move(run.parameters);
+        material.artifacts = Move(run.artifacts);
+        material.formatArtifacts = Move(run.formatArtifacts);
+        run.parameters = Move(parameters);
+        run.artifacts = Move(artifacts);
+        run.formatArtifacts = Move(formats);
+        return Result<void>::Success();
+    };
+
+    if (auto swapped = swap(); !swapped) {
+        return CookFail(context, AssetDiagnosticCode::None, swapped.Error());
+    }
+
+    const Result<void> written = WriteCookedPackage(context, 0);
+    const Result<void> restored = swap();
+    if (!written) {
+        return Result<void>::Failure(written.Error());
+    }
+
+    if (!restored) {
+        return CookFail(context, AssetDiagnosticCode::None, restored.Error());
+    }
+
+    return Result<void>::Success();
+#endif
+}
+
+Result<void> RegisterMaterialCookProcessor(void* state, CookProcessorTable& table) noexcept {
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return table.Register(TypeIdOf<Material>(), *static_cast<const MaterialCookProcessor*>(state));
+}
+
+} // namespace rocks
