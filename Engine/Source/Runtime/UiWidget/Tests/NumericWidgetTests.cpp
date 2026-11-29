@@ -150,6 +150,10 @@ TEST(UiWidget_SpinBoxWidgetAppliesRangesDeltaAndUnits) {
     CHECK(!widget.SetSliderExponent(0.0f));
     // 모르는 단위 기호는 거부한다.
     CHECK(!widget.SetUnits("not-a-unit", {}, false));
+    // 표시 단위가 저장 단위와 호환되지 않으면 거부한다(cm·kg — 24.4절).
+    CHECK(!widget.SetUnits("cm", "kg", false));
+    CHECK(!widget.SetUnits({}, "cm", false));
+    REQUIRE(widget.SetUnits("cm", "m", false));
     REQUIRE(widget.SetUnits("cm", {}, false));
     REQUIRE(widget.SetDelta(0.5f));
     REQUIRE(widget.SetFractionalDigits(0, 2));

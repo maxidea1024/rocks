@@ -122,7 +122,7 @@ Result<void> VectorInputBoxWidget::SetFractionalDigits(int32 minimum, int32 maxi
 
 Result<void> VectorInputBoxWidget::SetUnits(StringView unit, StringView displayUnit,
                                             bool bestFit) noexcept {
-    if (!IsWidgetUnitSymbol(unit) || !IsWidgetUnitSymbol(displayUnit)) {
+    if (!AreWidgetUnitsValid(unit, displayUnit)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -137,7 +137,7 @@ Result<void> VectorInputBoxWidget::SetUnits(StringView unit, StringView displayU
 
     bestFitUnit_ = bestFit;
     if (auto live = CachedElement()) {
-        StaticElementCast<VectorInputBox>(*live).SetUnits(
+        return StaticElementCast<VectorInputBox>(*live).SetUnits(
             ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
     }
 
@@ -194,7 +194,8 @@ Result<SharedPtr<Element>> VectorInputBoxWidget::BuildElement(ObjectRegistry& ob
     }
 
     if (initialized) {
-        vector.SetUnits(ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
+        initialized =
+            vector.SetUnits(ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
     }
 
     for (uint32 i = 0; initialized && i < ComponentCount(); ++i) {

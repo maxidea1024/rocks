@@ -4,6 +4,8 @@
 #include <UiCore/Styles/CoreStyles.h>
 
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollView.h>
@@ -49,7 +51,8 @@ enum Failure : int {
     RadioGroupBroken = 63,
     NumericSamplesMissing = 64,
     SpinDragFailed = 65,
-    SpinExpressionFailed = 66
+    SpinExpressionFailed = 66,
+    ComboRowHoverMissing = 67
 };
 
 Optional<Vec2> Center(const Element* element) noexcept {
@@ -129,6 +132,31 @@ bool HasBox(const CacheRoot& cache, const Element& within, LinearColor color) no
     }
 
     return false;
+}
+
+// root 아래 index번째(깊이 우선) 버튼이다(콤보 펼침 목록의 행 — 행은 Button 파생).
+Button* FindButton(Element& root, usize& index) noexcept {
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        Element* child = root.ChildAt(i);
+        if (!child) {
+            continue;
+        }
+
+        if (auto* button = ElementCast<Button>(child)) {
+            if (index == 0) {
+                return button;
+            }
+
+            --index;
+            continue;
+        }
+
+        if (Button* found = FindButton(*child, index)) {
+            return found;
+        }
+    }
+
+    return nullptr;
 }
 
 // target을 감싼 스크롤 영역을 target이 보이게 옮기고 다시 배치한다(행이 많아 창 아래로 밀린 견본을
@@ -376,6 +404,36 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         checks.radios[0]->GetState() != CheckState::Unchecked ||
         checks.radios[1]->GetState() != CheckState::Unchecked) {
         return RadioGroupBroken;
+    }
+
+    // 콤보(23.7절): 펼친 목록에서 고르지 않은 행(두 번째)에 포인터를 올리면 Primary 바탕이다(UE
+    // "ComboBox.Row" 올림).
+    const SharedPtr<ComboBox>& combo = gallery.ComboSample();
+    if (!combo || !Reveal(app, *combo, viewport)) {
+        return ComboRowHoverMissing;
+    }
+
+    const auto comboPoint = Center(combo.Get());
+    if (!comboPoint || !Click(app, *comboPoint) || !combo->IsOpen() || !combo->MenuContent() ||
+        !app.UpdatePaintCache(viewport, 1)) {
+        return ComboRowHoverMissing;
+    }
+
+    usize rowIndex = 1;
+    Button* row = FindButton(*combo->MenuContent(), rowIndex);
+    const auto rowPoint = Center(row);
+    if (!rowPoint || !app.RoutePointer({PointerEventType::Move, *rowPoint})) {
+        return ComboRowHoverMissing;
+    }
+
+    cache = app.UpdatePaintCache(viewport, 1);
+    if (!cache || !HasBox(*cache.Value(), *row, theme.Get(ThemeSlot::Primary))) {
+        return ComboRowHoverMissing;
+    }
+
+    combo->Close();
+    if (!app.UpdatePaintCache(viewport, 1)) {
+        return ComboRowHoverMissing;
     }
 
     // 숫자 입력(24.8절): 정수 스핀을 오른쪽으로 끌면 값이 커지고, 실수 스핀을 눌러 글자 모드에서

@@ -272,4 +272,33 @@ TEST(UiFramework_VectorInputBoxTogglesComponents) {
     bench.app.Shutdown();
 }
 
+TEST(UiFramework_VectorInputBoxComponentsDragWithoutTheEntrySliderRange) {
+    SystemAllocator allocator;
+    VectorBench bench(allocator);
+    REQUIRE(bench.Build(allocator, {.componentCount = 3, .allowSpin = true}));
+    REQUIRE(bench.vector->SetComponent(0, 200.0));
+    REQUIRE(bench.Layout());
+    SpinBox* spin = bench.vector->Entry(0)->Spin();
+    REQUIRE(spin);
+    // 숫자 입력 칸 기본 슬라이더 범위(0–100)를 비운다 — 채움 막대 없음(범위 없는 끌기, UE).
+    CHECK(!spin->FillFraction());
+    // Delta 1·선형 감도 1(UE 기본): 문턱 뒤 12 px이면 12 / 1 × 1 × 1 = +12, 100으로 자르지 않는다.
+    const Vec2 size = spin->GetGeometry().size;
+    const Vec2 at = spin->GetGeometry().render.Apply({size.x * 0.5f, size.y * 0.5f});
+    REQUIRE(bench.app.RoutePointer(
+        {.type = PointerEventType::Down, .position = at, .source = PointerSource::Mouse}));
+    REQUIRE(bench.app.RoutePointer({.type = PointerEventType::Move,
+                                    .position = at + Vec2{6, 0},
+                                    .source = PointerSource::Mouse}));
+    REQUIRE(bench.app.RoutePointer({.type = PointerEventType::Move,
+                                    .position = at + Vec2{18, 0},
+                                    .source = PointerSource::Mouse}));
+    CHECK(spin->Value() == 212);
+    REQUIRE(bench.app.RoutePointer({.type = PointerEventType::Up,
+                                    .position = at + Vec2{18, 0},
+                                    .source = PointerSource::Mouse}));
+    CHECK(bench.vector->Component(0).Value() == 212);
+    bench.app.Shutdown();
+}
+
 } // namespace rocks::ui

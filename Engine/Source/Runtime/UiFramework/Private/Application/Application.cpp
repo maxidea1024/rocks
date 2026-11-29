@@ -1585,6 +1585,25 @@ void Application::ReleaseInactiveTargets(const Element* releasing) noexcept {
     focusChanging_ = false;
 }
 
+void Application::ReleasePointerCaptures(const Element& target) noexcept {
+    // 푸는 동안 capture 목록이 바뀌므로 하나씩 찾아 푼다.
+    for (;;) {
+        bool found = false;
+        for (usize i = 0; i < captures_.Size(); ++i) {
+            if (captures_[i].target.Lock().Get() == &target) {
+                const Capture& capture = captures_[i];
+                ReleaseCapture(capture.source, capture.userId, capture.pointerId);
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            return;
+        }
+    }
+}
+
 void Application::ReleaseCapture(PointerSource source, uint32 userId, uint32 pointerId) noexcept {
     for (usize i = 0; i < captures_.Size(); ++i) {
         if (captures_[i].source == source && captures_[i].userId == userId &&

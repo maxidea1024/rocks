@@ -202,7 +202,7 @@ void SpinBoxWidget::SetSelectAllTextOnCommit(bool enabled) noexcept {
 
 Result<void> SpinBoxWidget::SetUnits(StringView unit, StringView displayUnit,
                                      bool bestFit) noexcept {
-    if (!IsWidgetUnitSymbol(unit) || !IsWidgetUnitSymbol(displayUnit)) {
+    if (!AreWidgetUnitsValid(unit, displayUnit)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -217,7 +217,7 @@ Result<void> SpinBoxWidget::SetUnits(StringView unit, StringView displayUnit,
 
     bestFitUnit_ = bestFit;
     if (auto live = CachedElement()) {
-        StaticElementCast<SpinBox>(*live).SetUnits(
+        return StaticElementCast<SpinBox>(*live).SetUnits(
             ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
     }
 
@@ -296,7 +296,8 @@ Result<SharedPtr<Element>> SpinBoxWidget::BuildElement(ObjectRegistry& objects) 
     }
 
     if (initialized) {
-        box.SetUnits(ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
+        initialized =
+            box.SetUnits(ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
         initialized = box.SetValue(value_);
     }
 

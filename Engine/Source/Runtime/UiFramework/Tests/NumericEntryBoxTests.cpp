@@ -181,6 +181,62 @@ TEST(UiFramework_NumericEntryBoxCommitsTypedTextAndUndeterminedEntries) {
     bench.app.Shutdown();
 }
 
+TEST(UiFramework_NumericEntryBoxUndeterminedChangesUseTheirOwnDelegate) {
+    SystemAllocator allocator;
+    EntryBench bench(allocator);
+    REQUIRE(bench.Build(allocator, false));
+    REQUIRE(bench.entry->SetValue({}));
+    int changes = 0;
+    double lastChanged = 0;
+    bench.entry->SetOnValueChanged(Delegate<void(double)>::CreateLambda([&](double value) noexcept {
+        ++changes;
+        lastChanged = value;
+    }));
+    // 확정용 delegate만 묶여 있으면 미정이어도 치는 동안 바뀐 값을 낸다(UE는 변경용으로 판단).
+    bench.entry->SetOnUndeterminedCommitted(
+        Delegate<bool(StringView, SpinCommitReason)>::CreateLambda(
+            [](StringView, SpinCommitReason) noexcept { return true; }));
+    REQUIRE(bench.app.SetFocus(0, bench.entry->TextBox()->Editor(), FocusCause::Pointer));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('5')));
+    CHECK(changes == 1 && lastChanged == 5);
+    // 변경용 delegate가 처리하면 바뀐 값을 내지 않는다. 거짓이면 낸다.
+    String received(allocator);
+    bool handled = true;
+    bench.entry->SetOnUndeterminedChanged(
+        Delegate<bool(StringView)>::CreateLambda([&](StringView text) noexcept {
+            (void)received.TryAssign(text);
+            return handled;
+        }));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('6')));
+    CHECK(changes == 1 && received.View() == "56");
+    handled = false;
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::Text('7')));
+    CHECK(changes == 2 && lastChanged == 567);
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_NumericEntryBoxRejectsIncompatibleUnitsAndInvertedRanges) {
+    SystemAllocator allocator;
+    EntryBench bench(allocator);
+    REQUIRE(bench.Build(allocator, true));
+    // 표시 단위가 저장 단위와 호환되지 않으면(cm·kg) 받지 않고 그대로다.
+    REQUIRE(bench.entry->SetUnits({.underlying = NumericUnit::Centimeters}));
+    REQUIRE(bench.entry->SetValue(150.0));
+    CHECK(!bench.entry->SetUnits(
+        {.underlying = NumericUnit::Centimeters, .display = NumericUnit::Kilograms}));
+    REQUIRE(bench.entry->SetUnits(
+        {.underlying = NumericUnit::Centimeters, .display = NumericUnit::Meters}));
+    CHECK(bench.entry->Spin()->Editor()->GetText() == "1.5 m");
+    // 형식 범위와 뒤집힌 값 범위는 받지 않는다(스핀이 있어도 없어도 같다).
+    REQUIRE(bench.entry->SetUnits({}));
+    REQUIRE(bench.entry->SetNumericKind(NumericKind::UInt8));
+    CHECK(!bench.entry->SetValueRange({}, -10.0));
+    REQUIRE(bench.entry->SetNumericKind(NumericKind::Double));
+    REQUIRE(bench.entry->SetValueRange({}, -10.0));
+    CHECK(!bench.entry->SetNumericKind(NumericKind::UInt8));
+    bench.app.Shutdown();
+}
+
 TEST(UiFramework_NumericEntryBoxPlacesLabelsAndTogglesTheField) {
     SystemAllocator allocator;
     EntryBench bench(allocator);

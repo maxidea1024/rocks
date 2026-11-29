@@ -150,7 +150,7 @@ Result<void> NumericEntryBoxWidget::SetLabel(StringView label) noexcept {
 
 Result<void> NumericEntryBoxWidget::SetUnits(StringView unit, StringView displayUnit,
                                              bool bestFit) noexcept {
-    if (!IsWidgetUnitSymbol(unit) || !IsWidgetUnitSymbol(displayUnit)) {
+    if (!AreWidgetUnitsValid(unit, displayUnit)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -165,7 +165,7 @@ Result<void> NumericEntryBoxWidget::SetUnits(StringView unit, StringView display
 
     bestFitUnit_ = bestFit;
     if (auto live = CachedElement()) {
-        StaticElementCast<NumericEntryBox>(*live).SetUnits(
+        return StaticElementCast<NumericEntryBox>(*live).SetUnits(
             ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
     }
 
@@ -244,7 +244,8 @@ Result<SharedPtr<Element>> NumericEntryBoxWidget::BuildElement(ObjectRegistry& o
     }
 
     if (initialized) {
-        entry.SetUnits(ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
+        initialized =
+            entry.SetUnits(ResolveWidgetUnits(unit_.View(), displayUnit_.View(), bestFitUnit_));
         initialized = entry.SetValue(Value() ? Optional<double>(value_) : Optional<double>{});
     }
 

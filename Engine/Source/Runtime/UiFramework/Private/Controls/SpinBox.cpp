@@ -29,7 +29,8 @@ float Fraction(double value, double minimum, double maximum) noexcept {
     return static_cast<float>(math::Clamp((value - minimum) / span, 0.0, 1.0));
 }
 
-// 중립값 양쪽으로 따로 지수 곡선을 쓴다(UE SpinBoxComputeExponentSliderFraction).
+// 중립값 양쪽으로 따로 지수 곡선을 쓴다(UE SpinBoxComputeExponentSliderFraction — 양쪽 모두
+// 1 - (1 - d)^e로 중립값이 없는 곡선과 같은 방향으로 휜다).
 float ExponentFraction(float fraction, float start, float exponent) noexcept {
     if (fraction > start) {
         const float range = 1.0f - start;
@@ -38,7 +39,7 @@ float ExponentFraction(float fraction, float start, float exponent) noexcept {
         }
 
         const float local = (fraction - start) / range;
-        return start + platform::PlatformMath::Pow(local, exponent) * range;
+        return start + (1.0f - platform::PlatformMath::Pow(1.0f - local, exponent)) * range;
     }
 
     if (start <= 0) {
@@ -46,7 +47,7 @@ float ExponentFraction(float fraction, float start, float exponent) noexcept {
     }
 
     const float local = (start - fraction) / start;
-    return start - platform::PlatformMath::Pow(local, exponent) * start;
+    return start - (1.0f - platform::PlatformMath::Pow(1.0f - local, exponent)) * start;
 }
 
 double GridSnap(double value, double grid) noexcept {
@@ -104,6 +105,12 @@ Result<void> SpinBox::SetValue(double value) noexcept {
     }
 
     const double next = math::Clamp(RoundToNumericKind(value, kind_), MinValue(), MaxValue());
+    // 끄는 중 같은 값을 되돌려 주는 바인딩이 누적값을 지우지 않게 한다(UE는 CachedExternalValue와
+    // 다를 때만 바깥 값을 따른다).
+    if (tracking_ && next == value_) {
+        return Result<void>::Success();
+    }
+
     value_ = next;
     internal_ = next;
     GrowSliderRange(next);
@@ -115,9 +122,13 @@ double SpinBox::Value() const noexcept {
     return value_;
 }
 
-void SpinBox::SetNumericKind(NumericKind kind) noexcept {
+Result<void> SpinBox::SetNumericKind(NumericKind kind) noexcept {
+    if (!IsNumericRangeOrdered(kind, minValue_, maxValue_, minSlider_, maxSlider_)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     kind_ = kind;
-    (void)SetValue(value_);
+    return SetValue(value_);
 }
 
 NumericKind SpinBox::GetNumericKind() const noexcept {
@@ -127,7 +138,8 @@ NumericKind SpinBox::GetNumericKind() const noexcept {
 Result<void> SpinBox::SetValueRange(Optional<double> minimum, Optional<double> maximum) noexcept {
     if ((minimum && !math::IsFinite(minimum.Value())) ||
         (maximum && !math::IsFinite(maximum.Value())) ||
-        (minimum && maximum && minimum.Value() > maximum.Value())) {
+        (minimum && maximum && minimum.Value() > maximum.Value()) ||
+        !IsNumericRangeOrdered(kind_, minimum, maximum, minSlider_, maxSlider_)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -139,7 +151,8 @@ Result<void> SpinBox::SetValueRange(Optional<double> minimum, Optional<double> m
 Result<void> SpinBox::SetSliderRange(Optional<double> minimum, Optional<double> maximum) noexcept {
     if ((minimum && !math::IsFinite(minimum.Value())) ||
         (maximum && !math::IsFinite(maximum.Value())) ||
-        (minimum && maximum && minimum.Value() > maximum.Value())) {
+        (minimum && maximum && minimum.Value() > maximum.Value()) ||
+        !IsNumericRangeOrdered(kind_, minValue_, maxValue_, minimum, maximum)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -232,11 +245,13 @@ Result<void> SpinBox::SetMinDesiredWidth(float width) noexcept {
     return Result<void>::Success();
 }
 
-void SpinBox::SetUnits(const NumericUnitOptions& units) noexcept {
-    units_ = units;
-    if (!editing_) {
-        (void)RefreshText();
+Result<void> SpinBox::SetUnits(const NumericUnitOptions& units) noexcept {
+    if (!IsNumericDisplayUnitCompatible(units)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    units_ = units;
+    return editing_ ? Result<void>::Success() : RefreshText();
 }
 
 void SpinBox::SetClearKeyboardFocusOnCommit(bool enabled) noexcept {
@@ -550,9 +565,10 @@ void SpinBox::HandleTextChanged(StringView text) noexcept {
         return;
     }
 
-    // 키마다 숫자면 값을 알린다(UE BroadcastValueChangesPerKey — 수식 중간은 건너뛴다).
+    // 키마다 읽히면 값을 알린다(UE BroadcastValueChangesPerKey — Interface->FromString처럼 단위·
+    // 수식을 읽는다. 읽히지 않는 수식 중간은 건너뛴다).
     if (perKey_) {
-        auto parsed = TryParseDouble(text);
+        auto parsed = ParseNumberWithUnit(text, value_, kind_, units_);
         if (parsed && math::IsFinite(parsed.Value())) {
             CommitValue(parsed.Value(), parsed.Value(), CommitMethod::Code, {});
         }
@@ -560,6 +576,11 @@ void SpinBox::HandleTextChanged(StringView text) noexcept {
 }
 
 void SpinBox::HandleTextCommitted(StringView text, TextCommitReason reason) noexcept {
+    // 글자 모드가 끝난 뒤(위·아래 키) 편집기가 늦게 내는 확정은 반올림된 표시 글자라 버린다.
+    if (!editing_) {
+        return;
+    }
+
     // 초점 잃음 확정은 표시 모드로 돌아간다. Enter는 글자 모드에 남는다(UE
     // TextField_OnTextCommitted).
     const SpinCommitReason committed =
@@ -600,7 +621,8 @@ void SpinBox::OnFocusReceived(uint32 user) noexcept {
     // 알림 안에서는 초점을 옮길 수 없어 다음 프레임 시작으로 미룬다. 누름이 준 초점은 끌기를
     // 기다린다.
     Application* app = Application::Find(*this);
-    if (!app || tracking_ || editing_ || app->GetFocusCause(user) == FocusCause::Pointer) {
+    if (!app || tracking_ || editing_ || reclaimingFocus_ ||
+        app->GetFocusCause(user) == FocusCause::Pointer) {
         return;
     }
 
@@ -622,6 +644,37 @@ void SpinBox::OnFocusReceived(uint32 user) noexcept {
         }));
 }
 
+bool SpinBox::OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
+                                KeyChord chord) noexcept {
+    // 글자 모드에서 좌우는 caret 이동이라 편집기에 둔다. 위·아래만 한 단계다.
+    if (!editing_ || event.type != input::InputEventType::KeyDown ||
+        (event.key != input::Key::Up && event.key != input::Key::Down)) {
+        return Element::OnPreviewKeyChord(user, event, chord);
+    }
+
+    Application* app = Application::Find(*this);
+    if (!app || !editor_ || app->GetFocus(user).Get() != editor_.Get()) {
+        return Element::OnPreviewKeyChord(user, event, chord);
+    }
+
+    StepByArrow(event.key == input::Key::Up, chord, user);
+    return true;
+}
+
+void SpinBox::StepByArrow(bool up, const KeyChord& chord, uint32 user) noexcept {
+    const float multiplier = Multiplier(chord.shift, chord.control, chord.alt);
+    const double step = delta_ > 0 ? delta_ : DefaultStep(multiplier);
+    const double next = value_ + (up ? step : -step);
+    internal_ = value_;
+    const bool wasEditing = editing_;
+    ExitTextMode();
+    if (wasEditing) {
+        ReclaimFocusFromEditor(user);
+    }
+
+    CommitValue(next, next, CommitMethod::ArrowKey, SpinCommitReason::ArrowKey);
+}
+
 KeyReply SpinBox::OnKeyEvent(const KeyEvent& key) noexcept {
     const input::InputEvent& event = key.input;
     if (event.type != input::InputEventType::KeyDown) {
@@ -629,16 +682,12 @@ KeyReply SpinBox::OnKeyEvent(const KeyEvent& key) noexcept {
     }
 
     using input::Key;
-    // 끄는 중 Esc는 끌기 전 값으로 되돌린다(UE OnKeyDown Escape → CancelMouseCapture).
+    // 끄는 중 Esc는 끌기 전 값으로 되돌리고 capture·커서 잠금을 푼다(UE OnKeyDown Escape →
+    // CancelMouseCapture·ReleaseMouseCapture).
     if (event.key == Key::Escape && tracking_) {
-        const bool wasDragging = dragging_;
-        ResetDrag();
-        if (wasDragging) {
-            internal_ = preDrag_;
-            value_ = preDrag_;
-            committed_.ExecuteIfBound(value_, SpinCommitReason::Spin);
-            endDrag_.ExecuteIfBound(value_);
-            (void)RefreshText();
+        CancelDrag();
+        if (Application* app = Application::Find(*this)) {
+            app->ReleasePointerCaptures(*this);
         }
 
         return KeyReply::Handled();
@@ -647,13 +696,7 @@ KeyReply SpinBox::OnKeyEvent(const KeyEvent& key) noexcept {
     const bool up = event.key == Key::Up || event.key == Key::Right;
     const bool down = event.key == Key::Down || event.key == Key::Left;
     if (up || down) {
-        // 한 단계(Delta, 없으면 기본 단계 × 배수 — UE OnKeyDown 676–693행).
-        const float multiplier = Multiplier(key.chord.shift, key.chord.control, key.chord.alt);
-        const double step = delta_ > 0 ? delta_ : DefaultStep(multiplier);
-        const double next = value_ + (up ? step : -step);
-        internal_ = value_;
-        ExitTextMode();
-        CommitValue(next, next, CommitMethod::ArrowKey, SpinCommitReason::ArrowKey);
+        StepByArrow(up, key.chord, key.user);
         return KeyReply::Handled();
     }
 
@@ -818,7 +861,9 @@ PointerReply SpinBox::OnPointerEvent(const PointerEvent& event) noexcept {
                            step;
             } else {
                 const double moved = math::Abs(dx) / static_cast<double>(width);
-                const double magnitude = math::Clamp(math::Abs(internal_), 1.0, MaxValue());
+                // 크기는 형식 최대까지다(UE numeric_limits::max — 값 최대는 음수일 수 있다).
+                const double magnitude =
+                    math::Clamp(math::Abs(internal_), 1.0, NumericKindMax(kind_));
                 next = internal_ +
                        sign * moved *
                            platform::PlatformMath::Pow(magnitude, static_cast<double>(exponent_)) *
@@ -838,20 +883,36 @@ PointerReply SpinBox::OnPointerEvent(const PointerEvent& event) noexcept {
 
         const bool dragged = dragging_;
         const bool tap = event.type == PointerEventType::Up && distance_ <= PointerDragThreshold;
+        if (event.type == PointerEventType::Cancel) {
+            // 취소는 Esc와 같이 끌기 전 값으로 되돌린다.
+            CancelDrag();
+            return {.handled = true, .releaseCapture = true};
+        }
+
         ResetDrag();
-        if (dragged && event.type == PointerEventType::Up) {
-            // 놓으면 Delta에 맞추고(배수 키를 누른 채면 맞추지 않음) 확정한다(UE OnMouseButtonUp).
+        if (dragged) {
+            // 놓으면 Delta에 맞추고(배수 키를 누른 채면 맞추지 않음) 값 범위로 다시 잘라 확정한다
+            // (UE OnMouseButtonUp, 24.5절 — 맞춘 값은 값 범위를 넘지 않는다).
             Application* app = Application::Find(*this);
             const bool multiplier =
                 app && (app->IsShiftDown(event.userId) || app->IsControlDown(event.userId));
+            double released = internal_;
             if (delta_ > 0 && !multiplier) {
-                internal_ = GridSnap(internal_, delta_);
+                released = GridSnap(released, delta_);
             }
 
-            value_ = RoundToNumericKind(internal_, kind_);
+            released = math::Clamp(RoundToNumericKind(released, kind_), MinValue(), MaxValue());
+            const bool changed = released != value_;
+            value_ = released;
+            internal_ = released;
+            GrowSliderRange(value_);
             InvalidatePaint();
             (void)RefreshText();
             committed_.ExecuteIfBound(value_, SpinCommitReason::Spin);
+            if (changed) {
+                changed_.ExecuteIfBound(value_);
+            }
+
             endDrag_.ExecuteIfBound(value_);
         } else if (tap) {
             // 끌지 않고 놓으면 글자 모드다.
@@ -876,9 +937,49 @@ void SpinBox::ResetDrag() noexcept {
     distance_ = 0;
 }
 
+void SpinBox::CancelDrag() noexcept {
+    const bool wasDragging = dragging_;
+    ResetDrag();
+    if (!wasDragging) {
+        return;
+    }
+
+    internal_ = preDrag_;
+    const bool changed = value_ != preDrag_;
+    value_ = preDrag_;
+    (void)RefreshText();
+    committed_.ExecuteIfBound(value_, SpinCommitReason::Spin);
+    if (changed) {
+        changed_.ExecuteIfBound(value_);
+    }
+
+    endDrag_.ExecuteIfBound(value_);
+}
+
+void SpinBox::ReclaimFocusFromEditor(uint32 user) noexcept {
+    Application* app = Application::Find(*this);
+    if (!app || !editor_ || app->GetFocus(user).Get() != editor_.Get()) {
+        return;
+    }
+
+    // 루트로 붙은 스핀 상자는 부모가 없어 앱 루트가 자기 참조다.
+    const SharedPtr<Element> self = Parent()                       ? Parent()->FindChild(this)
+                                    : app->GetRoot().Get() == this ? app->GetRoot()
+                                                                   : SharedPtr<Element>{};
+    if (!self) {
+        return;
+    }
+
+    reclaimingFocus_ = true;
+    (void)app->SetFocus(user, self, FocusCause::Navigation);
+    reclaimingFocus_ = false;
+}
+
 void SpinBox::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept {
+    // 창 초점 잃음 등으로 끄는 중 capture를 잃으면 Esc와 같이 끝을 맞춘다 — dragBegin만 받은
+    // 구독자(트랜잭션 시작)가 끝을 받는다.
     if (tracking_ && source == source_ && user == user_ && pointer == pointer_) {
-        ResetDrag();
+        CancelDrag();
     }
 }
 

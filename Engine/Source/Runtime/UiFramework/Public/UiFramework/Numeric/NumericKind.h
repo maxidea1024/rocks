@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Optional.h>
 
 namespace rocks::ui {
 
@@ -26,6 +27,16 @@ ROCKS_UIFRAMEWORK_API bool IsIntegralNumericKind(NumericKind kind) noexcept;
 // 않는 가장 큰 double이다(INT64_MAX·UINT64_MAX 자체는 double로 정확히 나타나지 않는다).
 ROCKS_UIFRAMEWORK_API double NumericKindLowest(NumericKind kind) noexcept;
 ROCKS_UIFRAMEWORK_API double NumericKindMax(NumericKind kind) noexcept;
+// 비운 값 끝은 형식 범위, 비운 슬라이더 끝은 값 범위로 채운 실효 값 범위·슬라이더 범위가 둘 다
+// 바른 순서(최소 <= 최대)인지다(24.5절 — 뒤집히면 자르기 최소 > 최대가 된다). 숫자 입력의 범위
+// setter가 이것으로 InvalidArgument를 정한다.
+//
+// 사용 예:
+//   IsNumericRangeOrdered(NumericKind::UInt8, {}, -10.0)   // false — 형식 최소 0 > 최대 -10
+ROCKS_UIFRAMEWORK_API bool IsNumericRangeOrdered(NumericKind kind, const Optional<double>& minValue,
+                                                 const Optional<double>& maxValue,
+                                                 const Optional<double>& minSlider = {},
+                                                 const Optional<double>& maxSlider = {}) noexcept;
 // 값을 형식에 맞춘다: 정수 형식은 Floor(v + 0.5)(UE RoundIfIntegerValue), 모두 형식 범위로 자르고
 // float는 float로 반올림한다. 유한하지 않은 값은 그대로 돌려준다(호출자가 거른다).
 //

@@ -171,6 +171,9 @@ public:
     // 여러 가상 창을 가로지르는 포인터의 다음 이벤트를 어느 창에 보낼지 결정한다.
     bool HasPointerCapture(PointerSource source, uint32 user, uint32 pointer) const noexcept;
     bool HasMouseCapture(const Element& element, uint32 user, uint32 pointer) const noexcept;
+    // target이 쥔 capture를 모두 푼다(UE FReply::ReleaseMouseCapture — 끄는 중 Esc 등). 잠근 커서는
+    // 되돌리고 target에 OnPointerCaptureLost를 보낸다.
+    void ReleasePointerCaptures(const Element& target) noexcept;
     SharedPtr<Element> GetFocus(uint32 userId) const noexcept;
     // cause가 Navigation이면 대상에 초점 외곽선을 켠다(9.1절 UW4f1). 같은 대상에 다시 부르면
     // 원인과 외곽선만 바꾼다(키보드로 옮긴 초점을 마우스로 누르면 외곽선이 꺼진다).

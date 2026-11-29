@@ -4,6 +4,7 @@
 #include "NumericInputRows.h"
 
 #include <Core/Memory/UniquePtr.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 
 // 위젯 탭이다(UE SStarshipGallery::ConstructWidgetGallery, 716–1400행). UE 순서로
@@ -38,6 +39,8 @@ struct WidgetsPage {
     TextInputSamples textInput;
     CheckSamples checks;
     NumericInputSamples numeric;
+    // "Combo Box" 행의 콤보다(23.7절 — self-test가 펼친 행 올림 바탕을 본다).
+    SharedPtr<ComboBox> combo;
 };
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept;

@@ -33,7 +33,7 @@
   - 곱하기: 둘 다 단위면 오류, 결과는 단위 있는 쪽. 나누기: 오른쪽이 단위면 오류, 0이면 오류.
   - UE 단위 수식은 이항 연산이 오른쪽 결합이라("10 - 4 - 3" → 9) 결함이다 — Rocks는 왼쪽 결합이다. `^ % sqrt`는 단위 수식에 없다(UE와 같다).
   - 결과에 단위가 없으면 기본 단위다(UE `TryParseExpression`).
-- **칸의 단위**(UE `TNumericUnitTypeInterface`): `NumericUnitOptions` — 값이 저장된 단위(`underlying`, 기본 `Unspecified`), 고정 표시 단위(`display`, Optional), 가장 알맞은 단위로 표시(`bestFit`).
+- **칸의 단위**(UE `TNumericUnitTypeInterface`): `NumericUnitOptions` — 값이 저장된 단위(`underlying`, 기본 `Unspecified`), 고정 표시 단위(`display`, Optional), 가장 알맞은 단위로 표시(`bestFit`). 고정 표시 단위는 저장 단위와 호환되어야 한다 — `SetUnits`는 호환되지 않으면 `InvalidArgument`다(UE `FixedDisplayUnits`는 조용히 무시한다). Widget 층 setter도 같은 검사로 거부하고, setter를 거치지 않은 직렬화 값은 경고 로그를 남기고 저장 단위로 보인다.
   - 글자로: 단위가 `Unspecified`면 24.2절 그대로. 아니면 표시 단위(고정 → 가장 알맞은 → 저장 단위 순)로 바꿔 "값 + 공백 + 기호"다("100 cm"). 정수 형식이라도 다른 단위로 바꿔 보이면 소수를 남긴다(500 m를 km로 → "0.5 km". UE는 정수로 잘라 "0 km" — `ToString`이 형식 값으로 바꾼다).
   - 글자에서: 단위가 `Unspecified`면 24.2절. 아니면 단위 수식을 표시 단위(고정 또는 저장 단위)를 기본으로 계산하고, 결과를 저장 단위로 바꾼다. 호환되지 않으면 실패다. 정수 형식에도 double로 계산한 뒤 반올림한다("0.5km"를 m 정수 칸에 → 500).
   - 칠 수 있는 글자는 탭 말고 모두다(UE `IsCharacterValid` — 단위 글자).
@@ -49,15 +49,17 @@
   - `_Dark`: 활성 채움 Hover·비활성 채움 Secondary·글자 여백 0, 활성 바탕 없음(올림 바탕을 쓴다).
   - 앱 스타일 "SpinBox"를 따르고 `SetSpinBoxStyle`이 명시하면 고정한다(23장 규칙).
 - **인자 기본값**(UE `SSpinBox::FArguments`): 값 0, 값 범위 없음(형식 최소·최대), 슬라이더 범위 없음, Delta 0, Shift ×10·Ctrl ×0.1·Shift+Alt ×100·Ctrl+Alt ×0.01, 선형 감도 없음, 슬라이더 지수 1(중립값 없음), 휠 켬, 키마다 값 알림 끔, 내용 여백 (2, 1), 확정 때 초점 지우기 끔, 확정 때 전체 선택 켬, 최소 원하는 폭 0, 왼쪽 정렬, Esc 되돌림 켬.
-- **그리기**(UE `OnPaint`): 활성(끌기 또는 글자 모드)·올림·보통 바탕. 슬라이더 범위가 둘 다 있으면 채움 막대: 값을 Delta에 맞춘 뒤 비율 `Fraction(값, 최소, 최대)`, 지수 ≠ 1이면 `1 - (1 - f)^지수`(중립값이 범위 안이면 양쪽 로그 곡선 — `SpinBoxComputeExponentSliderFraction`), 폭 × 비율에서 안쪽 여백을 뺀 크기, 글자 모드에서는 그리지 않는다.
+- **그리기**(UE `OnPaint`): 활성(끌기 또는 글자 모드)·올림·보통 바탕. 양쪽 끝이 슬라이더나 값 범위로 정해지면 채움 막대(UE `bUnlimitedSpinRange`는 값 범위 둘 다 또는 슬라이더 범위 둘 다일 때만 막대를 그린다 — 최소 값 + 최대 슬라이더 같은 섞인 조합도 막대를 그리는 Rocks 보강): 값을 Delta에 맞춘 뒤 비율 `Fraction(값, 최소, 최대)`, 지수 ≠ 1이면 `1 - (1 - f)^지수`(중립값이 범위 안이면 양쪽 로그 곡선 — `SpinBoxComputeExponentSliderFraction`), 폭 × 비율에서 안쪽 여백을 뺀 크기, 글자 모드에서는 그리지 않는다.
 - **끌기**(UE `OnMouseButtonDown·Move·Up`):
   - 왼쪽 누름: capture, 초점(Mouse), 끈 거리 0, 끌기 전 값 저장. 커서는 끌기가 시작될 때 잠근다(`lockCursor` — 23.5절, UE는 누름에서 `UseHighPrecisionMouseMovement`). 끌기 문턱(`PointerDragThreshold`)을 넘으면 끌기 시작(`OnBeginSliderMovement`).
-  - 이동: 단계 = (범위 ≤ 10이면 0.1, 아니면 1) × 배수 키. 슬라이더 범위가 있으면 채움 비율에 `delta.x × 단계`를 더해(최소 폭 100) 값으로 되돌린다(지수 역함수 포함). 범위가 없으면 선형 감도·Delta가 있으면 `|dx| / 감도 × Delta^지수 × 단계`, 없으면 `|dx| / 폭 × max(|값|, 1)^지수 × 단계`. 슬라이더 범위·값 범위로 자른다. Alt는 동적 슬라이더 범위(UE `SupportDynamicSliderMaxValue`)를 늘린다.
-  - 놓음: 끌었으면 Delta에 맞추고(배수 키를 누른 채면 맞추지 않음) 확정(`OnValueCommitted(Enter)`·`OnEndSliderMovement`). 커서는 누른 자리로 되돌린다(`releaseCursorAt` — UE `SetMousePos(CachedMousePosition)`). 끌지 않았으면 글자 모드로 들어가 편집기에 초점을 준다.
-  - 끌기 중 Esc는 끌기 전 값으로 되돌리고 capture를 푼다(UE `OnKeyDown` Escape).
+  - 이동: 단계 = (범위 ≤ 10이면 0.1, 아니면 1) × 배수 키. 슬라이더 범위가 있으면 채움 비율에 `delta.x × 단계`를 더해(최소 폭 100) 값으로 되돌린다(지수 역함수 포함). 범위가 없으면 선형 감도·Delta가 있으면 `|dx| / 감도 × Delta^지수 × 단계`, 없으면 `|dx| / 폭 × clamp(|값|, 1, 형식 최대)^지수 × 단계`(UE `numeric_limits::max` — 값 최대는 음수일 수 있어 쓰지 않는다). 슬라이더 범위·값 범위로 자른다. Alt는 동적 슬라이더 범위(UE `SupportDynamicSliderMaxValue`)를 늘린다.
+  - 놓음: 끌었으면 Delta에 맞추고(배수 키를 누른 채면 맞추지 않음) 값 범위로 다시 잘라 확정(`OnValueCommitted(Enter)`, 맞춘 값이 바뀌었으면 `OnValueChanged`, `OnEndSliderMovement`). 커서는 누른 자리로 되돌린다(`releaseCursorAt` — UE `SetMousePos(CachedMousePosition)`). 끌지 않았으면 글자 모드로 들어가 편집기에 초점을 준다.
+  - 끌기 중 Esc는 끌기 전 값으로 되돌리고 capture·커서 잠금을 푼다(UE `OnKeyDown` Escape — `Application::ReleasePointerCaptures`). 포인터 취소와 capture 잃음(창 초점 잃음)도 같은 되돌림으로 committed(Spin)·`OnEndSliderMovement` 짝을 맞춘다(UE는 capture 잃음 때 알리지 않는다 — 끌기 시작만 받은 구독자가 끝을 받게 한 Rocks 보강).
+  - 끄는 중 바깥에서 같은 값을 다시 주면(`SetValue` — 바인딩 되돌림) 누적값을 지우지 않는다(UE `CachedExternalValue` 비교).
+  - 실효 범위(비운 값 끝은 형식 범위, 비운 슬라이더 끝은 값 범위)가 뒤집히는 설정(값 범위·슬라이더 범위·형식)은 `InvalidArgument`다(자르기 최소 > 최대 방지).
   - 커서 모양: 끌기 꺼짐 기본, 끄는 중 없음, 평소 좌우 크기 조절(UE `OnCursorQuery`).
   - 펜·터치는 같은 끌기다(커서 잠금 없이 위치 차이 — Rocks 보강, UE는 마우스만 이동량을 쓴다).
-- **키**(UE `OnKeyDown`): 위·오른쪽 = +Delta(없으면 기본 단계 × 배수), 아래·왼쪽 = −, 확정(`ArrowKey` — 슬라이더 범위로 자르고 Delta에 맞춤) 뒤 표시 모드. Enter는 글자 모드. 초점이 Navigation·직접 지정으로 오면 글자 모드(UE `OnFocusReceived`).
+- **키**(UE `OnKeyDown`): 위·오른쪽 = +Delta(없으면 기본 단계 × 배수), 아래·왼쪽 = −, 확정(`ArrowKey` — 슬라이더 범위로 자르고 Delta에 맞춤) 뒤 표시 모드. 글자 모드에서는 위·아래를 키 미리보기(`OnPreviewKeyChord`)로 편집기보다 먼저 받는다(Rocks 한 줄 편집기는 위·아래를 navigation 응답으로 바꿔 라우팅을 멈춘다 — UE는 처리되지 않은 키가 `SSpinBox`로 올라온다. 좌우는 caret 이동이라 편집기에 둔다). 글자 모드였으면 편집기가 쥔 초점을 스핀 상자로 되돌리고(다시 글자 모드로 들어가지 않는다), 그 뒤 편집기가 늦게 내는 확정은 버린다(반올림된 표시 글자를 다시 확정하지 않는다). Enter는 글자 모드. 초점이 Navigation·직접 지정으로 오면 글자 모드(UE `OnFocusReceived`).
 - **휠**(UE `OnMouseWheel`): 켜져 있고 끄는 중이 아니며 글자 모드 초점일 때만. 단계는 `WheelStep` 또는 기본 단계(실수이고 범위 ≤ 10이면 0.1) × 배수.
 - **글자 모드**: 편집기 글자는 값 문자열(표시 delegate와 따로 — UE `OnEditEditableText`). 잘못된 글자는 앞까지만. Enter 확정은 글자 모드를 유지하고(전체 선택), 초점 잃음 확정은 표시 모드로 돌아간다. 확정 값은 `FromString`(수식·단위)이고 값 범위로 자른다. Esc는 되돌림(편집 텍스트 22장).
 - **확정 규칙**(UE `CommitValue`): Spin·ArrowKey는 슬라이더 범위로, 모두 값 범위로 자른다. Spin·ArrowKey(또는 `AlwaysUsesDeltaSnap`)는 그 뒤 Delta에 맞춘다(그래서 슬라이더 범위는 넘을 수 있다 — UE와 같다). 맞춘 값은 값 범위로 다시 자른다(UE는 맞춘 값이 값 최대를 넘는다 — 결함). TypeIn·ArrowKey는 `OnValueCommitted`, 모두 `OnValueChanged`. 바인딩된 값이 끄는 사이 바깥에서 바뀌면 그 값을 따른다.
@@ -69,7 +71,7 @@
 
 - **구조**(UE `Construct` 255–440행): Element 파생, 자식은 [토글 체크 상자] [바깥 레이블] [칸]이고 칸은 스핀 상자(`AllowSpin`)와 편집 텍스트 상자(늘 만든다)가 겹치며, 안쪽 레이블이 그 위에 놓인다. `Initialize(글자 크기, allowSpin)`로 만든다(`AllowSpin` 기본 끔 — UE).
 - **값**은 Optional이다. 있고 스핀이면 스핀이 보이고 상자는 접힌다. 없거나 스핀이 아니면 상자가 보인다. 미정이면 상자 글자는 미정 문자열(기본 "---", UE `DefaultUndeterminedString`)이다(UE `Tick`·`OnGetValueForTextBox`). 상자가 초점을 가진 동안에는 글자를 바꾸지 않는다(치는 중).
-- **상자 경로**(UE `OnTextChanged`·`OnTextCommitted`·`SendChangesFromText`): 글자가 바뀌면 읽히는 값으로 `OnValueChanged`, 확정이면 `OnValueCommitted`(Enter·FocusLost). 미정이고 `OnUndeterminedValueCommitted`가 있으면 그것을 부른다(글자 그대로). 그 delegate는 처리했는지를 돌려주고, 거짓이면 읽어 값으로 확정한다(Widget 층은 구독이 없을 때 거짓 — 24.8절). 읽기는 24.4절 `ParseNumberWithUnit`이고 값 범위로 자른다. 상자는 "NormalEditableTextBox" 스타일 편집 텍스트 상자다(UE는 `SEditableText` + 상자 스타일 `SBorder` — Rocks `EditableTextBox`가 같다).
+- **상자 경로**(UE `OnTextChanged`·`OnTextCommitted`·`SendChangesFromText`): 글자가 바뀌면 읽히는 값으로 `OnValueChanged`, 확정이면 `OnValueCommitted`(Enter·FocusLost). 미정이고 `OnUndeterminedValueCommitted`가 있으면 그것을 부른다(글자 그대로). 그 delegate는 처리했는지를 돌려주고, 거짓이면 읽어 값으로 확정한다(Widget 층은 구독이 없을 때 거짓 — 24.8절). 치는 동안은 따로인 `OnUndeterminedValueChanged`(글자 그대로, 처리했는지를 돌려줌)로 판단한다 — 묶이지 않았거나 거짓이면 미정이어도 `OnValueChanged`를 낸다(UE `OnTextChanged`는 확정용이 아니라 변경용 delegate로 판단한다). 읽기는 24.4절 `ParseNumberWithUnit`이고 값 범위로 자른다. 상자는 "NormalEditableTextBox" 스타일 편집 텍스트 상자다(UE는 `SEditableText` + 상자 스타일 `SBorder` — Rocks `EditableTextBox`가 같다).
 - **스핀 경로**: 범위·슬라이더 범위·Delta·자릿수·형식·단위·배수·감도·지수·휠·키마다 알림·최소 폭은 스핀으로 넘기고, 스핀 사건(`OnValueChanged`·`OnValueCommitted`·끌기 시작·끝)을 그대로 내보낸다. 스타일은 "NumericEntrySpinBox"다.
 - **레이블**: 호출자가 만든 요소를 바깥(기본 — 칸 왼쪽 별도 칸) 또는 안쪽(칸 위 왼쪽에 겹침, 세로 채움 — UE `LabelVAlign` 기본 Fill)에 둔다. 여백 기본 (3, 0)(UE `LabelPadding`). 만들기 도우미:
   - `MakeLabel(글자, 전경, 바탕)`: 둥근 바탕(RB(바탕, 3) — UE 꾸밈 `Common/TextBoxLabelBorder` png 대신 Rocks가 그린다) 위 글자, 여백 (1, 0, 6, 0), hit 투명(UE `BuildLabel`).
@@ -84,7 +86,7 @@
 - **`VectorInputOptions`**(UE 인자 기본값): `componentCount` 3(2–4, 밖이면 InvalidArgument), `allowSpin` 끔, `colorAxisLabels` 끔(UE `bColorAxisLabels`), `swizzle` {0, 1, 2, 3}(UE `Swizzle` — 표시 순서 i번째 칸이 성분 swizzle[i]다. 성분 수 안의 순열이 아니면 InvalidArgument — UE는 `ensure`만 하고 칸을 빠뜨린다), `displayToggle` 끔.
 - **축 색**(`colorAxisLabels`면 성분마다 `MakeNarrowColorLabel`): UE `AxisDisplayInfo::GetAxisColor` 기본값 X (0.594, 0.0197, 0)·Y (0.1349, 0.3959, 0)·Z (0.0251, 0.207, 0.85), W는 UE `LilacLabelBackgroundColor` (0.8, 0.121, 0.8)(선형). 상수 `AxisColorX`·`AxisColorY`·`AxisColorZ`·`AxisColorW`(`UiFramework/Controls/AxisColors.h`). 성분 이름 기본은 "X"·"Y"·"Z"·"W"다. `SetComponentName`·`SetComponentColor`로 바꾼다(색은 colorAxisLabels일 때 막대를 다시 만든다).
 - **값**: 성분마다 Optional(`SetComponent(i, Optional<double>)` — 여러 대상을 골라 값이 다르면 비움, UE 성분별 `X`·`Y`… 속성) 또는 한꺼번에(`SetVector(Span<const double>)` — 수가 맞지 않으면 InvalidArgument). `Component(i)`, `IsDetermined()`(모든 성분이 값 있음).
-- **설정**(모든 성분 또는 성분별): 값 범위·슬라이더 범위(성분별 — UE `MinVector`·`MaxVector`·`MinSliderVector`·`MaxSliderVector`), `SetSpinDelta`(기본 1 — UE `SpinDelta`), `SetLinearDeltaSensitivity`(기본 1, 스핀일 때), 형식(`SetNumericKind`·`SetFractionalDigits`·`SetUnits`).
+- **설정**(모든 성분 또는 성분별): 값 범위·슬라이더 범위(성분별 — UE `MinVector`·`MaxVector`·`MinSliderVector`·`MaxSliderVector`), `SetSpinDelta`(기본 1 — UE `SpinDelta`), `SetLinearDeltaSensitivity`(기본 1, 스핀일 때), 형식(`SetNumericKind`·`SetFractionalDigits`·`SetUnits`). 성분 칸은 숫자 입력 칸 기본 슬라이더 범위(0–100)를 비우고 시작한다 — 범위 없는 끌기다(UE `ConstructComponent`가 빈 `TOptional`을 넘긴다).
 - **사건**(성분 번호를 싣는다 — UE 성분별 delegate 넷을 하나로):
   - `SetOnComponentChanged(i, 값)`·`SetOnComponentCommitted(i, 값, 이유)`·`SetOnDragBegin(i)`·`SetOnDragEnd(i, 값)`·`SetOnToggleChanged(i, 켬)`.
   - `SetOnVectorChanged(Span 값)`·`SetOnVectorCommitted(Span 값, 이유)`: 모든 성분이 값이 있을 때 성분 사건 뒤에 부른다(UE `OnVectorChanged`·`OnVectorCommitted`).
@@ -112,7 +114,7 @@
   - 속성: `componentCount` 3, `x`·`y`·`z`·`w`와 `hasX`…`hasW`(켬 — 끄면 그 성분 미정), `allowSpin` 끔, `colorAxisLabels` 끔, `spinDelta` 1, 자릿수 1–6, 단위 셋.
   - 사건: `componentChanged(component, value)`·`componentCommitted(component, value, reason)`·`dragBegin(component)`·`dragEnd(component, value)`.
   - swizzle·비율 고정·토글은 C++ Element 설정이다(리플렉션 함수 delegate가 필요해 Widget 속성으로 두지 않는다).
-- 새 리플렉션 필드는 MetaCompiler `ids add --field`, 새 클래스는 `ids add --type`로 등록한다. 지운 필드의 id는 은퇴한다.
+- 새 리플렉션 필드는 MetaCompiler `ids add --field`, 새 클래스는 `ids add --type`로 등록한다. 지운 필드의 id는 은퇴한다. 뜻이 같은 개명만 id를 잇는다(`minFractionDigits_`→`minFractionalDigits_`·`maxFractionDigits_`→`maxFractionalDigits_`). 뜻이 바뀐 옛 SpinBoxWidget 필드(`minimum_`·`maximum_` — 새 `has*` 표지가 따로 있다, `step_` — Delta는 끌기 맞춤까지 한다, `snapToStep_` — 새 `alwaysUsesDeltaSnap_`은 글자 입력 맞춤이다)는 은퇴하고 새 필드는 새 id다(옛 에셋 값이 다른 뜻으로 읽히지 않게).
 
 ### 24.8a 동적 슬라이더 범위(UW4n7 — UE `SupportDynamicSliderMaxValue`·`SupportDynamicSliderMinValue`, SSpinBox.cpp 135–142·393–446·488–497·1044–1051행)
 

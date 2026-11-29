@@ -50,6 +50,7 @@ public:
     const TextInputSamples& TextInput() const noexcept;
     const CheckSamples& Checks() const noexcept;
     const NumericInputSamples& NumericInput() const noexcept;
+    const SharedPtr<ComboBox>& ComboSample() const noexcept;
     const GalleryGrid* Layout() const noexcept;
     const SharedPtr<DockManager>& LayoutDocking() const noexcept;
 

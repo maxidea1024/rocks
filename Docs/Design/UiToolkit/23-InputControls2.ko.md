@@ -79,7 +79,7 @@
 - **결함**: "hello" 뒤에 Win+.(이모지 패널)로 이모지를 넣고 Backspace를 두 번 누르면, 두 번째에 "hello"가 한꺼번에 지워졌다. Win 누름(`LeftSuper` KeyDown)은 창에 오지만, 뗌은 이모지 패널이 가져가 창에 오지 않는다. 창 초점은 그대로라 FocusLost도 없다. Application의 modifier 상태(`UpdateChord`)가 Super를 누른 채로 두고, 편집 텍스트는 Super+Backspace를 Ctrl+Backspace처럼 단어 지우기로 처리했다. 첫 Backspace도 이모지를 단어 하나로 지워 정상처럼 보였다.
 - **UE**: Windows에서 Win 키를 modifier로 세지 않는다. Shift는 다른 Shift가 눌려 있으면 뗌 메시지가 오지 않아 키 메시지 때 `GetKeyState`로 확인하고 KeyUp을 만든다(`CheckForShiftUpEvents`). 입력을 버리는 창·활성화 때는 `GetAsyncKeyState`로 전체를 다시 읽는다(`UpdateAllModifierKeyStates`). 다른 modifier의 놓친 뗌은 보정하지 않는다.
 - **Rocks(UE보다 넓게)**: 창이 누름을 보고한 modifier(Shift·Control·Alt·Super 좌우 여덟)를 적어 둔다(`ModifierLatch` — `PlatformWindow/Private/Common/ModifierLatch.h`, 플랫폼 헤더 없는 판정, EngineTests로 시험).
-  - 확인 시점: 키·글자 메시지(`WM_KEYDOWN`·`WM_KEYUP`·`WM_SYSKEY*`·`WM_CHAR`)와 마우스 버튼 누름을 처리하기 전, 그리고 스레드 메시지를 다 처리한 뒤(펌프 끝 — 키를 누르지 않고 마우스만 써도 풀린다).
+  - 확인 시점: 키·글자 메시지(`WM_KEYDOWN`·`WM_KEYUP`·`WM_SYSKEY*`·`WM_CHAR`)와 마우스 버튼 누름을 처리하기 전, 그리고 스레드 메시지를 다 처리한 뒤(펌프 끝 — 키를 누르지 않고 마우스만 써도 풀린다). 뗌 메시지(`WM_KEYUP`·`WM_SYSKEYUP`)만은 그 키를 먼저 지운 뒤 나머지를 확인한다 — 메시지가 이미 큐에서 빠져 그 키의 물리 상태도 뗌이라, 먼저 확인하면 정상 뗌을 놓친 뗌으로 보고 틀린 로그를 남긴다.
   - 판정: 적힌 modifier 가운데 OS 물리 상태(`GetAsyncKeyState`)가 뗌이면 KeyUp을 만들어 넣고 적힘을 지운다. 단, 스레드 큐에 키 메시지가 남아 있으면(`GetQueueStatus(QS_KEY)`) 보정하지 않는다 — 빨리 뗀 키의 진짜 뗌이 아직 큐에 있으면 순서대로 오게 둔다(그 앞 키의 chord가 바뀌지 않는다).
   - 보정한 뒤 늦게 온 진짜 뗌(적히지 않은 modifier의 KeyUp)은 버린다(뗌이 두 번 가지 않는다). 창 밖에서 누르고 창 안에서 뗀 modifier도 누름을 보고하지 않았으므로 같다.
   - 초점을 잃으면 적힘을 비운다(FocusLost가 입력 상태 전체를 되돌린다).

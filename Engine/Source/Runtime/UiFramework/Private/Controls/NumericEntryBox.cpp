@@ -248,20 +248,28 @@ Result<void> NumericEntryBox::SetToolTipPrefix(StringView prefix) noexcept {
     return toolTipPrefix_.TryAssign(prefix);
 }
 
-void NumericEntryBox::SetNumericKind(NumericKind kind) noexcept {
-    kind_ = kind;
-    if (spin_) {
-        spin_->SetNumericKind(kind);
+Result<void> NumericEntryBox::SetNumericKind(NumericKind kind) noexcept {
+    if (!IsNumericRangeOrdered(kind, minValue_, maxValue_)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    (void)SetValue(value_);
+    if (spin_) {
+        auto set = spin_->SetNumericKind(kind);
+        if (!set) {
+            return set;
+        }
+    }
+
+    kind_ = kind;
+    return SetValue(value_);
 }
 
 Result<void> NumericEntryBox::SetValueRange(Optional<double> minimum,
                                             Optional<double> maximum) noexcept {
     if ((minimum && !math::IsFinite(minimum.Value())) ||
         (maximum && !math::IsFinite(maximum.Value())) ||
-        (minimum && maximum && minimum.Value() > maximum.Value())) {
+        (minimum && maximum && minimum.Value() > maximum.Value()) ||
+        !IsNumericRangeOrdered(kind_, minimum, maximum)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -304,13 +312,20 @@ Result<void> NumericEntryBox::SetFractionalDigits(int32 minimum, int32 maximum) 
     return RefreshText();
 }
 
-void NumericEntryBox::SetUnits(const NumericUnitOptions& units) noexcept {
-    units_ = units;
-    if (spin_) {
-        spin_->SetUnits(units);
+Result<void> NumericEntryBox::SetUnits(const NumericUnitOptions& units) noexcept {
+    if (!IsNumericDisplayUnitCompatible(units)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    (void)RefreshText();
+    if (spin_) {
+        auto set = spin_->SetUnits(units);
+        if (!set) {
+            return set;
+        }
+    }
+
+    units_ = units;
+    return RefreshText();
 }
 
 void NumericEntryBox::SetDynamicSliderRange(bool maximum, bool minimum) noexcept {
@@ -350,6 +365,10 @@ void NumericEntryBox::SetOnValueCommitted(
 void NumericEntryBox::SetOnUndeterminedCommitted(
     Delegate<bool(StringView, SpinCommitReason)>&& callback) noexcept {
     undeterminedCommitted_ = Move(callback);
+}
+
+void NumericEntryBox::SetOnUndeterminedChanged(Delegate<bool(StringView)>&& callback) noexcept {
+    undeterminedChanged_ = Move(callback);
 }
 
 void NumericEntryBox::SetOnDragBegin(Delegate<void()>&& callback) noexcept {
@@ -408,8 +427,9 @@ void NumericEntryBox::HandleTextChanged(StringView text) noexcept {
         return;
     }
 
-    // 미정이고 받는 쪽이 있으면 바뀐 값을 내지 않는다(UE OnTextChanged).
-    if (!value_ && undeterminedCommitted_.IsBound()) {
+    // 미정이고 변경용 받는 쪽이 처리하면 바뀐 값을 내지 않는다(UE OnTextChanged —
+    // OnUndeterminedValueChanged로 판단한다. 확정용 delegate와는 따로다).
+    if (!value_ && undeterminedChanged_.IsBound() && undeterminedChanged_.Execute(text)) {
         return;
     }
 

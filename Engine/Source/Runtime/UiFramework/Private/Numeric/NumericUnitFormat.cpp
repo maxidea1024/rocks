@@ -12,6 +12,11 @@ bool HasDisplayUnit(const NumericUnitOptions& units) noexcept {
 
 } // namespace
 
+bool IsNumericDisplayUnitCompatible(const NumericUnitOptions& units) noexcept {
+    return !units.display || units.display.Value() == NumericUnit::Unspecified ||
+           AreNumericUnitsCompatible(units.underlying, units.display.Value());
+}
+
 Result<void> FormatNumberWithUnit(double value, const NumericFormatOptions& format,
                                   const NumericUnitOptions& units, String& out) noexcept {
     if (units.underlying == NumericUnit::Unspecified) {

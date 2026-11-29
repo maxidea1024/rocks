@@ -440,6 +440,7 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     AddCheckTypeRows(context, rows, status, checks);
 
     // 콤보 상자(UE 1095–1120행): 고른 항목을 옆 레이블에 보인다.
+    SharedPtr<ComboBox> comboSample;
     {
         auto combo = SharedPtr<ComboBox>::TryMake(allocator, allocator);
         auto chosen = MakeText(context, ComboItems[0]);
@@ -460,6 +461,7 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
                          }
                      })});
             if (status.Take(built)) {
+                comboSample = combo.Value();
                 const SharedPtr<Element> parts[] = {combo.Value(), chosen.Value()};
                 rows.AddRow("Combo Box", "ComboBox + DefaultComboBoxStyle()", parts);
             }
@@ -647,8 +649,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         return Result<WidgetsPage>::Failure(root.Error());
     }
 
-    return Result<WidgetsPage>::Success(
-        {root.Value(), Move(grid.Value()), Move(textInput), Move(checks), Move(numeric)});
+    return Result<WidgetsPage>::Success({root.Value(), Move(grid.Value()), Move(textInput),
+                                         Move(checks), Move(numeric), Move(comboSample)});
 }
 
 } // namespace rocks::ui::gallery

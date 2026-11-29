@@ -7,6 +7,9 @@ namespace rocks::ui {
 
 // 성분 칸의 미정 글자다(UE SVectorInputBox "Multiple Values").
 inline constexpr StringView VectorMultipleValuesText = "Multiple Values";
+// 성분 칸 끌기 기본값이다(UE SVectorInputBox SpinDelta·LinearDeltaSensitivity 기본 1).
+inline constexpr double VectorDefaultSpinDelta = 1.0;
+inline constexpr int32 VectorDefaultLinearDeltaSensitivity = 1;
 // 성분 칸 레이블 여백이다(UE LabelPadding(FMargin(3))).
 inline constexpr Vec4 VectorLabelPadding{3.0f, 3.0f, 3.0f, 3.0f};
 
@@ -62,9 +65,11 @@ public:
     // 모든 성분에 넘기는 설정이다(UE SpinDelta 기본 1·LinearDeltaSensitivity 기본 1).
     Result<void> SetSpinDelta(double delta) noexcept;
     void SetLinearDeltaSensitivity(int32 pixels) noexcept;
-    void SetNumericKind(NumericKind kind) noexcept;
+    // 숫자 형식이다. 성분 칸 범위와 뒤집히면 그 칸의 오류(InvalidArgument)다.
+    Result<void> SetNumericKind(NumericKind kind) noexcept;
     Result<void> SetFractionalDigits(int32 minimum, int32 maximum) noexcept;
-    void SetUnits(const NumericUnitOptions& units) noexcept;
+    // 고정 표시 단위가 저장 단위와 호환되지 않으면 InvalidArgument이고 그대로다.
+    Result<void> SetUnits(const NumericUnitOptions& units) noexcept;
 
     // 성분 토글이다(displayToggle일 때 — 아니면 Unsupported).
     Result<void> SetComponentToggle(uint32 component, bool checked) noexcept;

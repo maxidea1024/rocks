@@ -68,6 +68,20 @@ double NumericKindMax(NumericKind kind) noexcept {
     return NumericLimits<double>::Max();
 }
 
+bool IsNumericRangeOrdered(NumericKind kind, const Optional<double>& minValue,
+                           const Optional<double>& maxValue, const Optional<double>& minSlider,
+                           const Optional<double>& maxSlider) noexcept {
+    const double low = minValue ? minValue.Value() : NumericKindLowest(kind);
+    const double high = maxValue ? maxValue.Value() : NumericKindMax(kind);
+    if (low > high) {
+        return false;
+    }
+
+    const double sliderLow = minSlider ? minSlider.Value() : low;
+    const double sliderHigh = maxSlider ? maxSlider.Value() : high;
+    return sliderLow <= sliderHigh;
+}
+
 double RoundToNumericKind(double value, NumericKind kind) noexcept {
     if (!math::IsFinite(value)) {
         return value;

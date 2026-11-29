@@ -2,7 +2,7 @@
 #include <Core/Math/UnitConversion.h>
 #include <Core/Text/NumberText.h>
 #include <UiFramework/Numeric/NumericExpression.h>
-#include <UiFramework/Numeric/NumericUnit.h>
+#include <UiFramework/Numeric/NumericUnitConversion.h>
 
 namespace rocks::ui {
 
@@ -383,6 +383,8 @@ constexpr double NewtonsPerKilogramForce = 9.80665;
 constexpr double DaysPerYear = 365.242;
 constexpr double MonthsPerYear = 12;
 constexpr double HoursPerDay = 24;
+constexpr double SecondsPerMinute = 60;
+constexpr double MinutesPerHour = 60;
 constexpr double SecondsPerHour = 3600;
 constexpr double BytesPerKilobyte = 1024;
 constexpr double KelvinAtZeroCelsius = 273.15;
@@ -463,7 +465,7 @@ double UnificationFactor(U unit) noexcept {
     case U::Gigahertz:
         return 1e6;
     case U::RevolutionsPerMinute:
-        return 1e-3 / 60;
+        return 1e-3 / SecondsPerMinute;
     case U::Bytes:
         return 1.0 / (BytesPerKilobyte * BytesPerKilobyte);
     case U::Kilobytes:
@@ -481,7 +483,7 @@ double UnificationFactor(U unit) noexcept {
     case U::Seconds:
         return 1.0 / SecondsPerHour;
     case U::Minutes:
-        return 60.0 / SecondsPerHour;
+        return SecondsPerMinute / SecondsPerHour;
     case U::Days:
         return HoursPerDay;
     case U::Months:
@@ -557,7 +559,7 @@ constexpr QuantizationStep MetricDistance[] = {{U::Micrometers, 1000},
                                                {U::Meters, 1000},
                                                {U::Kilometers, 0}};
 constexpr QuantizationStep ImperialDistance[] = {
-    {U::Inches, 12}, {U::Feet, 3}, {U::Yards, 1760}, {U::Miles, 0}};
+    {U::Inches, InchesPerFoot}, {U::Feet, FeetPerYard}, {U::Yards, YardsPerMile}, {U::Miles, 0}};
 constexpr QuantizationStep MetricMass[] = {{U::Micrograms, 1000},
                                            {U::Milligrams, 1000},
                                            {U::Grams, 1000},
@@ -576,10 +578,10 @@ constexpr QuantizationStep DataSizeSteps[] = {{U::Bytes, 1024},
                                               {U::Gigabytes, 1024},
                                               {U::Terabytes, 0}};
 constexpr QuantizationStep TimeSteps[] = {
-    {U::Microseconds, 1000}, {U::Milliseconds, 1000},
-    {U::Seconds, 60},        {U::Minutes, 60},
-    {U::Hours, 24},          {U::Days, DaysPerYear / MonthsPerYear},
-    {U::Months, 12},         {U::Years, 0}};
+    {U::Microseconds, 1000},        {U::Milliseconds, 1000},
+    {U::Seconds, SecondsPerMinute}, {U::Minutes, MinutesPerHour},
+    {U::Hours, HoursPerDay},        {U::Days, DaysPerYear / MonthsPerYear},
+    {U::Months, MonthsPerYear},     {U::Years, 0}};
 constexpr QuantizationStep StressSteps[] = {
     {U::Pascals, 1000}, {U::KiloPascals, 1000}, {U::MegaPascals, 1000}, {U::GigaPascals, 0}};
 

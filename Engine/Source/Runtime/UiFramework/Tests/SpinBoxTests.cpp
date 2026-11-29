@@ -10,8 +10,9 @@
 
 // 숫자 입력(스핀 상자) 시험이다(Docs/Design/UiToolkit 24.5절 — UE SSpinBox): 스타일 키·값, 표시
 // 글자(자릿수·단위), 채움 비율(지수·중립), 끌기(문턱·범위 있음·없음·Delta 맞춤·확정 사건·커서
-// 잠금·Esc 되돌림), 키, 글자 모드(진입·수식 확정·잘못된 글자·초점 잃음), 휠(글자 모드 초점일 때만),
-// 터치 끌기.
+// 잠금·Esc 되돌림·놓음 다시 자르기·취소·capture 잃음·바깥 같은 값), 키(배수), 글자 모드(진입·수식
+// 확정·잘못된 글자·초점 잃음·위아래 키 뒤 초점), 휠(글자 모드 초점일 때만), 터치 끌기, 실효 범위
+// 검사, 동적 슬라이더 범위.
 
 namespace rocks::ui {
 
@@ -195,14 +196,14 @@ TEST(UiFramework_SpinBoxShowsFormattedValuesAndFillFractions) {
     REQUIRE(bench.spin->SetValue(3));
     CHECK(bench.Shown() == "3.0");
     // 단위 칸.
-    bench.spin->SetUnits({.underlying = NumericUnit::Centimeters});
+    REQUIRE(bench.spin->SetUnits({.underlying = NumericUnit::Centimeters}));
     CHECK(bench.Shown() == "3.0 cm");
-    bench.spin->SetUnits({});
+    REQUIRE(bench.spin->SetUnits({}));
     // 정수 형식.
-    bench.spin->SetNumericKind(NumericKind::Int32);
+    REQUIRE(bench.spin->SetNumericKind(NumericKind::Int32));
     REQUIRE(bench.spin->SetValue(7.6));
     CHECK(bench.spin->Value() == 8 && bench.Shown() == "8");
-    bench.spin->SetNumericKind(NumericKind::Double);
+    REQUIRE(bench.spin->SetNumericKind(NumericKind::Double));
     // 범위가 없으면 채움 막대도 없다. 값 범위가 둘 다 있으면 그 비율이다.
     CHECK(!bench.spin->FillFraction());
     REQUIRE(bench.spin->SetValueRange(0.0, 100.0));
@@ -212,6 +213,13 @@ TEST(UiFramework_SpinBoxShowsFormattedValuesAndFillFractions) {
     // 지수 2: 1 - (1 - 0.5)^2.
     REQUIRE(bench.spin->SetSliderExponent(2));
     CHECK(SpinNear(bench.spin->FillFraction().Value(), 0.75));
+    // 중립값 50: 양쪽 모두 1 - (1 - d)^2(UE) — 75는 0.5 + 0.75 × 0.5, 25는 0.5 - 0.75 × 0.5.
+    REQUIRE(bench.spin->SetValue(75));
+    REQUIRE(bench.spin->SetSliderExponent(2, 50.0));
+    CHECK(SpinNear(bench.spin->FillFraction().Value(), 0.875));
+    REQUIRE(bench.spin->SetValue(25));
+    CHECK(SpinNear(bench.spin->FillFraction().Value(), 0.125));
+    REQUIRE(bench.spin->SetValue(50));
     // 슬라이더 범위가 값 범위보다 앞선다.
     REQUIRE(bench.spin->SetSliderExponent(1));
     REQUIRE(bench.spin->SetSliderRange(0.0, 200.0));
@@ -259,6 +267,9 @@ TEST(UiFramework_SpinBoxDragsWithinTheSliderRangeAndLocksTheCursor) {
     CHECK(bench.spin->Value() != 52);
     REQUIRE(bench.Key(input::Key::Escape));
     CHECK(bench.spin->Value() == 52 && bench.lastCommitted == 52 && !bench.spin->IsDragging());
+    // Esc는 capture와 커서 잠금도 푼다(UE ReleaseMouseCapture) — 끌기 끝도 짝이 맞는다.
+    CHECK(cursor.Value()->unlocks == 2 && bench.ends == 2);
+    CHECK(!bench.app.HasPointerCapture(PointerSource::Mouse, 0, 0));
     (void)bench.Pointer(PointerEventType::Up, {40, 12});
     bench.app.Shutdown();
 }
@@ -320,6 +331,23 @@ TEST(UiFramework_SpinBoxArrowKeysStepAndClampToTheSliderRange) {
     REQUIRE(bench.spin->SetValue(5));
     REQUIRE(bench.Key(input::Key::Right));
     CHECK(bench.spin->Value() == 6);
+    // 배수 키(Delta 없음, 범위 > 10이라 기본 단계 1): Ctrl ×0.1, Shift+Alt ×100, Ctrl+Alt ×0.01.
+    REQUIRE(bench.spin->SetDelta(0));
+    REQUIRE(bench.spin->SetSliderRange({}, {}));
+    REQUIRE(bench.spin->SetValueRange(0.0, 10000.0));
+    REQUIRE(bench.spin->SetValue(5000));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)));
+    REQUIRE(bench.Key(input::Key::Up));
+    CHECK(SpinNear(bench.spin->Value(), 5000.1));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt)));
+    REQUIRE(bench.Key(input::Key::Up));
+    CHECK(SpinNear(bench.spin->Value(), 5000.11));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(bench.Key(input::Key::Up));
+    CHECK(SpinNear(bench.spin->Value(), 5100.11));
+    (void)bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift));
+    (void)bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt));
     bench.app.Shutdown();
 }
 
@@ -366,6 +394,131 @@ TEST(UiFramework_SpinBoxTypesExpressionsInTextMode) {
     bench.Type("1/0");
     REQUIRE(bench.Key(input::Key::Enter));
     CHECK(bench.spin->Value() == 7 && bench.Shown() == "7.0");
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_SpinBoxArrowKeyInTextModeReturnsFocusWithoutRecommitting) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetFractionalDigits(0, 2));
+    REQUIRE(bench.spin->SetValue(1.23456));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    REQUIRE(bench.spin->IsEditing());
+    // 글자 모드에서 위 키: 한 단계 확정 뒤 표시 모드이고, 초점은 편집기가 아니라 스핀 상자다.
+    REQUIRE(bench.Key(input::Key::Up));
+    CHECK(SpinNear(bench.spin->Value(), 2.23456) && !bench.spin->IsEditing());
+    CHECK(bench.app.GetFocus(0).Get() == bench.spin.Get());
+    // 초점을 잃어도 반올림된 표시 글자("2.23")를 다시 확정하지 않는다.
+    const int commits = bench.commits;
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(bench.commits == commits && SpinNear(bench.spin->Value(), 2.23456));
+    // 스핀 상자가 초점을 가지면 Enter로 다시 글자 모드다.
+    REQUIRE(bench.app.SetFocus(0, bench.spin, FocusCause::Pointer));
+    REQUIRE(bench.Key(input::Key::Enter));
+    CHECK(bench.spin->IsEditing() && bench.app.GetFocus(0).Get() == bench.spin->Editor());
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_SpinBoxRejectsInvertedEffectiveRanges) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    // 형식 범위와 뒤집힌 값 범위(UInt8 최소 0 > 최대 -10)는 받지 않는다. 형식 쪽도 같다.
+    REQUIRE(bench.spin->SetNumericKind(NumericKind::UInt8));
+    CHECK(!bench.spin->SetValueRange({}, -10.0));
+    REQUIRE(bench.spin->SetNumericKind(NumericKind::Double));
+    REQUIRE(bench.spin->SetValueRange({}, -10.0));
+    CHECK(!bench.spin->SetNumericKind(NumericKind::UInt8));
+    CHECK(bench.spin->GetNumericKind() == NumericKind::Double);
+    REQUIRE(bench.spin->SetValueRange({}, {}));
+    // 값 최소 50 + 슬라이더 최대 10은 실효 슬라이더 범위가 뒤집힌다(어느 순서로 정해도).
+    REQUIRE(bench.spin->SetValueRange(50.0, {}));
+    CHECK(!bench.spin->SetSliderRange({}, 10.0));
+    REQUIRE(bench.spin->SetValueRange({}, {}));
+    REQUIRE(bench.spin->SetSliderRange({}, 10.0));
+    CHECK(!bench.spin->SetValueRange(50.0, {}));
+    REQUIRE(bench.spin->SetSliderRange({}, {}));
+    // 최대만 정한 범위 없는 끌기: 크기는 형식 최대까지다(값 최대 0.5로 자르지 않는다) —
+    // 12 / 120 × |−10| × 1 = 1.
+    REQUIRE(bench.spin->SetValueRange({}, 0.5));
+    REQUIRE(bench.spin->SetValue(-10));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {16, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {28, 12}));
+    CHECK(SpinNear(bench.spin->Value(), -9));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {28, 12}));
+    CHECK(SpinNear(bench.lastCommitted, -9));
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_SpinBoxReleaseReclampsAndCancelledDragsPairTheirEnd) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    // 값 범위 [0, 7]·Delta 4: 끝까지 끌면 놓을 때 Delta에 맞춘 8이 아니라 값 범위 7이다.
+    REQUIRE(bench.spin->SetValueRange(0.0, 7.0));
+    REQUIRE(bench.spin->SetDelta(4));
+    REQUIRE(bench.spin->SetValue(4));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {16, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {2016, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {2016, 12}));
+    CHECK(bench.spin->Value() == 7 && bench.lastCommitted == 7 && bench.lastEnded == 7);
+    // Ctrl을 누른 채 끈 값은 맞추지 않는다. 떼고 놓으면 맞춘 값이 바뀌어 changed도 낸다.
+    REQUIRE(bench.spin->SetValueRange(0.0, 100.0));
+    REQUIRE(bench.spin->SetDelta(10));
+    REQUIRE(bench.spin->SetValue(40));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {16, 12}));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)));
+    // 채움 0.4 × 120 + 12 × 0.1 = 49.2 → 41.
+    REQUIRE(bench.Pointer(PointerEventType::Move, {28, 12}));
+    CHECK(SpinNear(bench.spin->Value(), 41));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)));
+    const int changes = bench.changes;
+    REQUIRE(bench.Pointer(PointerEventType::Up, {28, 12}));
+    CHECK(bench.spin->Value() == 40 && bench.changes == changes + 1 && bench.lastChanged == 40);
+    // 포인터 취소: 끌기 전 값 + committed(Spin) + 끌기 끝.
+    int ends = bench.ends;
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {16, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {76, 12}));
+    CHECK(bench.spin->Value() != 40);
+    REQUIRE(bench.Pointer(PointerEventType::Cancel, {76, 12}));
+    CHECK(bench.spin->Value() == 40 && bench.ends == ends + 1 && bench.lastEnded == 40);
+    CHECK(bench.lastReason == SpinCommitReason::Spin && !bench.spin->IsDragging());
+    // capture 잃음(창 초점 잃음 — 모든 포인터 취소)도 같다.
+    ends = bench.ends;
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {16, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {76, 12}));
+    bench.app.CancelAllPointers();
+    CHECK(bench.spin->Value() == 40 && bench.ends == ends + 1 && !bench.spin->IsDragging());
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_SpinBoxKeepsAccumulatingWhenABindingEchoesTheSameValue) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetValueRange(0.0, 100.0));
+    REQUIRE(bench.spin->SetDelta(10));
+    REQUIRE(bench.spin->SetValue(40));
+    // 바뀐 값을 그대로 되돌려 주는 바인딩이다(UE 속성 바인딩).
+    SpinBox* spin = bench.spin.Get();
+    spin->SetOnChanged(Delegate<void(double)>::CreateLambda(
+        [spin](double value) noexcept { (void)spin->SetValue(value); }));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {16, 12}));
+    // 1 px마다 +0.83(맞춘 값은 40 그대로) — 8 px 누적하면 46.7 → 50이다.
+    for (float x = 17; x <= 24; x += 1) {
+        REQUIRE(bench.Pointer(PointerEventType::Move, {x, 12}));
+    }
+
+    CHECK(spin->Value() == 50);
+    REQUIRE(bench.Pointer(PointerEventType::Up, {24, 12}));
     bench.app.Shutdown();
 }
 
@@ -426,10 +579,52 @@ TEST(UiFramework_SpinBoxDynamicSliderRangeGrowsAndMovesWithAlt) {
     REQUIRE(bench.Pointer(PointerEventType::Move, center + Vec2{10, 0}));
     const int before = moves;
     REQUIRE(bench.Pointer(PointerEventType::Move, center + Vec2{10 + SpinView.x, 0}));
-    CHECK(moves == before + 1 && maximum && bound > 150);
+    // 폭만큼 끌면 비율 1 × 범위 폭(150 − (−20) = 170)만큼 옮긴다 — 150 + 170 = 320.
+    CHECK(moves == before + 1 && maximum && SpinNear(bound, 320));
     REQUIRE(bench.Pointer(PointerEventType::Up, center + Vec2{10 + SpinView.x, 0}));
     (void)bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt));
     bench.app.Shutdown();
+}
+
+TEST(UiFramework_SpinBoxDynamicSliderRangeShrinksWithoutInvertingAndNeedsASliderEnd) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetSliderRange(0.0, 100.0));
+    REQUIRE(bench.spin->SetValue(100.0));
+    double bound = 0;
+    bool maximum = false;
+    int moves = 0;
+    bench.spin->SetOnDynamicSliderRangeChanged(
+        Delegate<void(double, bool)>::CreateLambda([&](double next, bool isMax) noexcept {
+            ++moves;
+            bound = next;
+            maximum = isMax;
+        }));
+    bench.spin->SetDynamicSliderRange(true, false);
+    CHECK(moves == 0);
+    // 끝(최대 100)에서 Alt+왼쪽으로 크게 끌면 최대는 최소(0) 아래로 가지 않는다.
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt)));
+    const Vec2 center{SpinView.x * 0.5f, SpinView.y * 0.5f};
+    REQUIRE(bench.Pointer(PointerEventType::Down, center));
+    REQUIRE(bench.Pointer(PointerEventType::Move, center + Vec2{-10, 0}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, center + Vec2{-10 - SpinView.x * 5, 0}));
+    CHECK(moves == 1 && maximum && bound == 0);
+    REQUIRE(bench.Pointer(PointerEventType::Up, center + Vec2{-10 - SpinView.x * 5, 0}));
+    (void)bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt));
+    bench.app.Shutdown();
+
+    // 슬라이더 범위가 없으면 켜도 끝이 움직이지 않는다.
+    SpinBench unbounded(allocator);
+    REQUIRE(unbounded.Build(allocator));
+    int openMoves = 0;
+    unbounded.spin->SetOnDynamicSliderRangeChanged(
+        Delegate<void(double, bool)>::CreateLambda([&](double, bool) noexcept { ++openMoves; }));
+    unbounded.spin->SetDynamicSliderRange(true, true);
+    REQUIRE(unbounded.spin->SetValue(1.0e6));
+    REQUIRE(unbounded.spin->SetValue(-1.0e6));
+    CHECK(openMoves == 0 && !unbounded.spin->FillFraction());
+    unbounded.app.Shutdown();
 }
 
 } // namespace rocks::ui

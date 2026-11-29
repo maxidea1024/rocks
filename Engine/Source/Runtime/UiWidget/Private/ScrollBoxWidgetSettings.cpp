@@ -1,7 +1,17 @@
 #include <UiWidget/ScrollBoxWidget.generated.h>
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogScrollBoxWidget{"UiWidget.ScrollBox"};
+// 직렬화 값의 범위다(ScrollBarVisibility 넷, 배치는 0 = 정하지 않음 + ScrollBarPlacement 둘).
+constexpr uint8 ScrollBarVisibilityCount = static_cast<uint8>(ScrollBarVisibility::OnHover) + 1;
+constexpr uint8 ScrollBarPlacementStoredCount = static_cast<uint8>(ScrollBarPlacement::Overlay) + 2;
+
+} // namespace
 
 Result<SharedPtr<Element>> ScrollBoxWidget::BuildElement(ObjectRegistry& objects) noexcept {
     auto element = PanelWidget::BuildElement(objects);
@@ -38,8 +48,22 @@ void ScrollBoxWidget::ApplyProperties(Element& element) noexcept {
     (void)view.SetWheelMultiplier(wheelMultiplier_);
     (void)view.SetScrollbarThickness(thickness_);
     view.SetShowScrollbar(showBar_);
-    view.SetScrollBarVisibility(static_cast<ScrollBarVisibility>(visibility_));
-    if (placement_ != 0) {
+    // 손상된 에셋의 범위 밖 값은 기본으로 두되 원인을 남긴다(조용히 넘기지 않는다).
+    if (visibility_ >= ScrollBarVisibilityCount) {
+        Log::Warning(LogScrollBoxWidget,
+                     "Scroll bar visibility value {Value} is out of range; using Auto",
+                     visibility_);
+        view.SetScrollBarVisibility(ScrollBarVisibility::Auto);
+    } else {
+        view.SetScrollBarVisibility(static_cast<ScrollBarVisibility>(visibility_));
+    }
+
+    if (placement_ >= ScrollBarPlacementStoredCount) {
+        Log::Warning(LogScrollBoxWidget,
+                     "Scroll bar placement value {Value} is out of range; using the policy default",
+                     placement_);
+        view.ResetScrollBarPlacement();
+    } else if (placement_ != 0) {
         view.SetScrollBarPlacement(static_cast<ScrollBarPlacement>(placement_ - 1));
     } else {
         view.ResetScrollBarPlacement();

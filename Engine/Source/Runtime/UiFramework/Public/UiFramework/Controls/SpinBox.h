@@ -3,6 +3,7 @@
 #include <UiCore/Element.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/SpinCommitReason.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Numeric/NumericUnitFormat.h>
@@ -11,17 +12,6 @@ namespace rocks::ui {
 
 class EditableText;
 class TextShaper;
-
-// 숫자 입력 확정 사유다(Docs/Design/UiToolkit 24.5절 — UE ECommitMethod·ETextCommit). Enter·
-// FocusLost는 글자 입력 확정, Spin은 끌기 놓음, ArrowKey는 위아래 키다.
-enum class SpinCommitReason : uint8 {
-    Enter,
-    FocusLost,
-    Spin,
-    ArrowKey,
-    // 끝 표지다(값 개수 — Widget 층 미러가 개수를 대조한다).
-    Count
-};
 
 // 배수 키 기본값이다(UE SSpinBox — Shift ×10·Ctrl ×0.1·Shift+Alt ×100·Ctrl+Alt ×0.01).
 inline constexpr float SpinShiftMultiplier = 10.0f;
@@ -64,13 +54,18 @@ public:
     // InvalidArgument다.
     Result<void> SetValue(double value) noexcept;
     double Value() const noexcept;
-    void SetNumericKind(NumericKind kind) noexcept;
+    // 숫자 형식이다. 값 범위·슬라이더 범위와 실효 범위가 뒤집히면(예: UInt8에 최대 -10)
+    // InvalidArgument이고 형식은 그대로다.
+    Result<void> SetNumericKind(NumericKind kind) noexcept;
     NumericKind GetNumericKind() const noexcept;
     // 값 범위다(비어 있으면 형식 범위 — UE MinValue·MaxValue). 최소 > 최대·비유한이면
-    // InvalidArgument.
+    // InvalidArgument. 비운 쪽은 형식 범위, 비운 슬라이더 끝은 값 범위를 따르는데, 그렇게 채운
+    // 실효 값 범위·슬라이더 범위가 뒤집혀도 InvalidArgument다(24.5절).
     Result<void> SetValueRange(Optional<double> minimum, Optional<double> maximum) noexcept;
-    // 슬라이더 범위다(비어 있으면 값 범위를 따른다 — UE MinSliderValue·MaxSliderValue). 둘 다
-    // 있거나 값 범위가 둘 다 있으면 채움 막대를 그린다(UE bUnlimitedSpinRange).
+    // 슬라이더 범위다(비어 있으면 값 범위를 따른다 — UE MinSliderValue·MaxSliderValue). 양쪽 끝이
+    // 슬라이더나 값 범위로 정해지면 채움 막대를 그린다(UE bUnlimitedSpinRange는 값 범위 둘 다 또는
+    // 슬라이더 범위 둘 다일 때만 — 최소 값 + 최대 슬라이더 같은 섞인 조합도 막대를 그리는 Rocks
+    // 보강, 24.5절). 실효 범위가 뒤집히면 InvalidArgument다.
     Result<void> SetSliderRange(Optional<double> minimum, Optional<double> maximum) noexcept;
     // 한 단계(0이면 맞추지 않음 — UE Delta)다. 음수·비유한이면 InvalidArgument다.
     Result<void> SetDelta(double delta) noexcept;
@@ -94,7 +89,8 @@ public:
     void SetBroadcastValueChangesPerKey(bool enabled) noexcept;
     Result<void> SetMinDesiredWidth(float width) noexcept;
     // 칸의 단위다(24.4절 — 표시 "100 cm", 입력 "1m").
-    void SetUnits(const NumericUnitOptions& units) noexcept;
+    // 고정 표시 단위가 저장 단위와 호환되지 않으면 InvalidArgument이고 그대로다.
+    Result<void> SetUnits(const NumericUnitOptions& units) noexcept;
     void SetClearKeyboardFocusOnCommit(bool enabled) noexcept;
     void SetSelectAllTextOnCommit(bool enabled) noexcept;
     void SetRevertTextOnEscape(bool enabled) noexcept;
@@ -126,6 +122,10 @@ public:
     AccessibleRole GetAccessibleRole() const noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
+    // 글자 모드의 위·아래 키를 편집기보다 먼저 받는다(한 줄 편집기는 위·아래를 navigation으로
+    // 바꿔 스핀 상자까지 올라오지 않는다 — UE는 처리되지 않은 키가 SSpinBox로 올라온다).
+    bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
+                           KeyChord chord) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
@@ -169,6 +169,15 @@ private:
     void HandleTextChanged(StringView text) noexcept;
     void HandleTextCommitted(StringView text, TextCommitReason reason) noexcept;
     void ResetDrag() noexcept;
+    // 끄는 중이었으면 끌기 전 값으로 되돌리고 committed(Spin)·dragEnd로 짝을 맞춘다(Esc·취소·
+    // capture 잃음 — UE CancelMouseCapture). 끌기 상태를 지운다.
+    void CancelDrag() noexcept;
+    // 위·아래 키 한 단계다(Delta, 없으면 기본 단계 × 배수 — UE OnKeyDown 676–693행). 글자
+    // 모드였으면 표시 모드로 돌아가며 초점을 스핀 상자로 되돌린다.
+    void StepByArrow(bool up, const KeyChord& chord, uint32 user) noexcept;
+    // 글자 모드를 끝낼 때 편집기가 쥔 초점을 스핀 상자로 되돌린다(글자 모드로 다시 들어가지
+    // 않는다).
+    void ReclaimFocusFromEditor(uint32 user) noexcept;
     bool ToLocalDelta(const PointerEvent& event, float& dx) noexcept;
     // 값이 켠 쪽 슬라이더 끝을 넘으면 그 끝을 값으로 넓힌다(24.8a절).
     void GrowSliderRange(double value) noexcept;
@@ -224,6 +233,8 @@ private:
     bool dragging_ = false;
     bool editing_ = false;
     bool filtering_ = false;
+    // 편집기에서 초점을 되찾는 중이다(OnFocusReceived가 글자 모드로 들어가지 않는다).
+    bool reclaimingFocus_ = false;
     bool hovered_ = false;
     PointerSource source_ = PointerSource::Mouse;
     uint32 user_ = 0;

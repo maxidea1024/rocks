@@ -271,7 +271,11 @@ void AddNumericInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
     // 정수(범위 없음 — 끌면 Delta 1씩, UE 정수 형식).
     samples.integer = builder.AddSpinRow("Spin Box (integer)", "SpinBox + NumericKind::Int32",
                                          IntegerSample, [](SpinBox& spin) noexcept {
-                                             spin.SetNumericKind(NumericKind::Int32);
+                                             auto kind = spin.SetNumericKind(NumericKind::Int32);
+                                             if (!kind) {
+                                                 return kind;
+                                             }
+
                                              return spin.SetDelta(1.0);
                                          });
     // 실수 소수 2자리(글자 모드에서 수식을 읽는다 — "10+5*2").
@@ -297,18 +301,26 @@ void AddNumericInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
     // 단위(UE TNumericUnitTypeInterface): 길이는 크기에 맞는 단위로 보인다.
     (void)builder.AddSpinRow("Spin Box (length)", "SpinBox + SetUnits(cm, best fit)", LengthSample,
                              [](SpinBox& spin) noexcept {
-                                 spin.SetUnits(
+                                 return spin.SetUnits(
                                      {.underlying = NumericUnit::Centimeters, .bestFit = true});
-                                 return Result<void>::Success();
                              });
     (void)builder.AddSpinRow("Spin Box (angle)", "SpinBox + SetUnits(degrees)", AngleSample,
                              [](SpinBox& spin) noexcept {
-                                 spin.SetUnits({.underlying = NumericUnit::Degrees});
+                                 auto units = spin.SetUnits({.underlying = NumericUnit::Degrees});
+                                 if (!units) {
+                                     return units;
+                                 }
+
                                  return spin.SetValueRange(0.0, AngleMaximum);
                              });
     (void)builder.AddSpinRow("Spin Box (percent)", "SpinBox + SetUnits(percentage)", PercentSample,
                              [](SpinBox& spin) noexcept {
-                                 spin.SetUnits({.underlying = NumericUnit::Percentage});
+                                 auto units =
+                                     spin.SetUnits({.underlying = NumericUnit::Percentage});
+                                 if (!units) {
+                                     return units;
+                                 }
+
                                  return spin.SetValueRange(0.0, PercentMaximum);
                              });
     AddEntryRows(builder);

@@ -1686,10 +1686,8 @@
     {
       "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::alwaysUsesDeltaSnap_",
-      "id": "1d6f3e8510834ebbb5cd9393c33d4cb6",
-      "aliases": [
-        "rocks::ui::SpinBoxWidget::snapToStep_"
-      ],
+      "id": "d1c12c84d6ef4fc8b3be154f7c831041",
+      "aliases": [],
       "retired": false
     },
     {
@@ -1730,10 +1728,8 @@
     {
       "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::delta_",
-      "id": "ddb72c2e8ff546ae8357f143fd066b94",
-      "aliases": [
-        "rocks::ui::SpinBoxWidget::step_"
-      ],
+      "id": "727f3fc2330245849caa831ea4776888",
+      "aliases": [],
       "retired": false
     },
     {
@@ -1797,11 +1793,16 @@
     {
       "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::maxValue_",
-      "id": "94062c1a8d5e4561aefbb81ee1725892",
-      "aliases": [
-        "rocks::ui::SpinBoxWidget::maximum_"
-      ],
+      "id": "8cb12c260c3e46bd8cca7ba9030ae860",
+      "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::maximum_",
+      "id": "94062c1a8d5e4561aefbb81ee1725892",
+      "aliases": [],
+      "retired": true
     },
     {
       "kind": "field",
@@ -1829,11 +1830,16 @@
     {
       "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::minValue_",
-      "id": "9c945395019d4c888406afe2ea55310d",
-      "aliases": [
-        "rocks::ui::SpinBoxWidget::minimum_"
-      ],
+      "id": "48430adb34af4449a7bf50beb7fbce3a",
+      "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::minimum_",
+      "id": "9c945395019d4c888406afe2ea55310d",
+      "aliases": [],
+      "retired": true
     },
     {
       "kind": "field",
@@ -1855,6 +1861,20 @@
       "id": "374da98a197840bc91c98bdc0e5e6e36",
       "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::snapToStep_",
+      "id": "1d6f3e8510834ebbb5cd9393c33d4cb6",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::step_",
+      "id": "ddb72c2e8ff546ae8357f143fd066b94",
+      "aliases": [],
+      "retired": true
     },
     {
       "kind": "field",

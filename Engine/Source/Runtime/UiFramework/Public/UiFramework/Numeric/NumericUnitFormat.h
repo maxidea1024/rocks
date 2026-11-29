@@ -1,19 +1,14 @@
 #pragma once
 
 #include <UiFramework/Numeric/NumericFormat.h>
-#include <UiFramework/Numeric/NumericUnit.h>
+#include <UiFramework/Numeric/NumericUnitConversion.h>
+#include <UiFramework/Numeric/NumericUnitOptions.h>
 
 namespace rocks::ui {
 
-// 칸의 단위다(Docs/Design/UiToolkit 24.4절 — UE TNumericUnitTypeInterface).
-struct NumericUnitOptions {
-    // 값이 저장된 단위다. Unspecified면 단위 없이 24.2절 그대로다.
-    NumericUnit underlying = NumericUnit::Unspecified;
-    // 고정 표시 단위다(UE FixedDisplayUnits). 저장 단위와 호환되지 않으면 무시한다.
-    Optional<NumericUnit> display{};
-    // 고정 표시 단위가 없을 때 크기에 맞는 단위로 표시한다(UE QuantizeUnitsToBestFit).
-    bool bestFit = false;
-};
+// 고정 표시 단위가 없거나(Unspecified 포함) 저장 단위와 호환되는지다(24.4절). 숫자 입력의
+// SetUnits가 이것으로 InvalidArgument를 정한다.
+ROCKS_UIFRAMEWORK_API bool IsNumericDisplayUnitCompatible(const NumericUnitOptions& units) noexcept;
 
 // 값을 "값 + 공백 + 기호"로 쓴다("100 cm"). 표시 단위는 고정 → 가장 알맞은 → 저장 단위 순이다.
 // 단위가 Unspecified면 FormatNumber와 같다. 정수 형식이라도 다른 단위로 바꿔 보이면 소수를

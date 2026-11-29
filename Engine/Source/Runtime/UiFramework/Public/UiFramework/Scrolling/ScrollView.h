@@ -13,6 +13,9 @@ class UiTimer;
 
 // 스크롤 막대 둘레 여백 기본값(UI 단위)이다(UE SScrollBox ScrollBarPadding 2).
 inline constexpr float ScrollBarPaddingDefault = 2.0f;
+// 아직 상호작용이 없을 때의 마지막 상호작용 시각이다(흐려짐 지연·시간을 한참 지난 아주 오래전 —
+// UE LastInteractionTime 0).
+inline constexpr double ScrollBarNeverInteracted = -1.0e9;
 
 enum class ConsumeMouseWheel : uint8 {
     WhenScrolling,
@@ -128,8 +131,8 @@ private:
     // 표시 정책·배치(정하지 않았으면 비어 있다 — 정책에서 나온다)다(23.6절).
     ScrollBarVisibility visibility_ = ScrollBarVisibility::Auto;
     Optional<ScrollBarPlacement> placement_{};
-    // 마지막 막대 상호작용 시각이다(처음에는 아주 오래전 — UE LastInteractionTime 0).
-    double lastInteraction_ = -1.0e9;
+    // 마지막 막대 상호작용 시각이다(처음에는 아주 오래전).
+    double lastInteraction_ = ScrollBarNeverInteracted;
     // 마지막 배치에서 넘쳤는지(원하는 크기의 Reserve 칸)와 그때의 위치(바뀌면 상호작용)다.
     bool overflowing_ = false;
     float arrangedOffset_ = 0;

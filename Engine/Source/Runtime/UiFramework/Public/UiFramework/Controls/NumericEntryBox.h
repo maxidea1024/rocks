@@ -57,12 +57,14 @@ public:
     Result<void> SetToolTipPrefix(StringView prefix) noexcept;
 
     // 스핀·상자에 함께 넘기는 설정이다(24.6절).
-    void SetNumericKind(NumericKind kind) noexcept;
+    // 숫자 형식이다. 값 범위와 실효 범위가 뒤집히면 InvalidArgument이고 그대로다(SpinBox와 같다).
+    Result<void> SetNumericKind(NumericKind kind) noexcept;
     Result<void> SetValueRange(Optional<double> minimum, Optional<double> maximum) noexcept;
     Result<void> SetSliderRange(Optional<double> minimum, Optional<double> maximum) noexcept;
     Result<void> SetDelta(double delta) noexcept;
     Result<void> SetFractionalDigits(int32 minimum, int32 maximum) noexcept;
-    void SetUnits(const NumericUnitOptions& units) noexcept;
+    // 고정 표시 단위가 저장 단위와 호환되지 않으면 InvalidArgument이고 그대로다.
+    Result<void> SetUnits(const NumericUnitOptions& units) noexcept;
     // 동적 슬라이더 범위를 스핀으로 넘긴다(24.8a절 — 스핀이 없으면 아무것도 하지 않는다).
     void SetDynamicSliderRange(bool maximum, bool minimum) noexcept;
     void SetOnDynamicSliderRangeChanged(Delegate<void(double, bool)>&& callback) noexcept;
@@ -78,6 +80,9 @@ public:
     // 돌려준다. 없거나 거짓이면 읽어 값으로 확정한다(Widget 층은 구독이 없을 때 거짓).
     void
     SetOnUndeterminedCommitted(Delegate<bool(StringView, SpinCommitReason)>&& callback) noexcept;
+    // 미정 값에서 치는 글자를 그대로 받는다(UE OnUndeterminedValueChanged). 처리했으면 참을
+    // 돌려주고 그때는 valueChanged를 내지 않는다. 없거나 거짓이면 읽어 valueChanged를 낸다.
+    void SetOnUndeterminedChanged(Delegate<bool(StringView)>&& callback) noexcept;
     void SetOnDragBegin(Delegate<void()>&& callback) noexcept;
     void SetOnDragEnd(Delegate<void(double)>&& callback) noexcept;
 
@@ -124,6 +129,7 @@ private:
     Delegate<void(double)> changed_;
     Delegate<void(double, SpinCommitReason)> committed_;
     Delegate<bool(StringView, SpinCommitReason)> undeterminedCommitted_;
+    Delegate<bool(StringView)> undeterminedChanged_;
     Delegate<void()> beginDrag_;
     Delegate<void(double)> endDrag_;
     Delegate<void(bool)> toggled_;

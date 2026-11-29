@@ -1746,12 +1746,15 @@ private:
             break;
         case WM_KEYUP:
         case WM_SYSKEYUP: {
-            ReconcileModifiers();
+            // 이 메시지의 키를 먼저 지운 뒤 나머지를 보정한다 — 메시지가 이미 큐에서 빠져 이 키는
+            // 비동기 상태도 뗌이라, 먼저 보정하면 정상 뗌을 놓친 뗌으로 잘못 본다.
             const Key key = KeyFromMessage(lParam);
             // 보정 뒤 늦게 온 뗌·창 밖에서 누른 modifier의 뗌은 버린다(23.5a절).
             if (key != Key::None && modifiers_.NoteUp(key)) {
                 Push(input::InputEvent::KeyUp(key));
             }
+
+            ReconcileModifiers();
             break;
         }
 

@@ -82,6 +82,23 @@ Result<void> VectorInputBox::BuildEntry(uint32 component) noexcept {
         ready = entry.SetToggle(true, true);
     }
 
+    // 성분 칸은 숫자 입력 칸 기본 슬라이더 범위(0–100)를 비우고 Delta·선형 감도 1로 시작한다
+    // (UE SVectorInputBox ConstructComponent 527–530행 — 빈 TOptional, SpinDelta·
+    // LinearDeltaSensitivity 기본 1). 범위 없는 끌기다.
+    if (ready) {
+        ready = entry.SetSliderRange({}, {});
+    }
+
+    if (ready) {
+        ready = entry.SetDelta(VectorDefaultSpinDelta);
+    }
+
+    if (ready) {
+        if (SpinBox* spin = entry.Spin()) {
+            spin->SetLinearDeltaSensitivity(VectorDefaultLinearDeltaSensitivity);
+        }
+    }
+
     if (ready) {
         ready = TryAddChild(made.Value());
     }
@@ -261,11 +278,17 @@ void VectorInputBox::SetLinearDeltaSensitivity(int32 pixels) noexcept {
     }
 }
 
-void VectorInputBox::SetNumericKind(NumericKind kind) noexcept {
+Result<void> VectorInputBox::SetNumericKind(NumericKind kind) noexcept {
     for (uint32 i = 0; i < options_.componentCount && entries_[i]; ++i) {
-        entries_[i]->SetNumericKind(kind);
+        auto set = entries_[i]->SetNumericKind(kind);
+        if (!set) {
+            return set;
+        }
+
         values_[i] = entries_[i]->Value();
     }
+
+    return Result<void>::Success();
 }
 
 Result<void> VectorInputBox::SetFractionalDigits(int32 minimum, int32 maximum) noexcept {
@@ -281,10 +304,19 @@ Result<void> VectorInputBox::SetFractionalDigits(int32 minimum, int32 maximum) n
     return Result<void>::Success();
 }
 
-void VectorInputBox::SetUnits(const NumericUnitOptions& units) noexcept {
-    for (uint32 i = 0; i < options_.componentCount && entries_[i]; ++i) {
-        entries_[i]->SetUnits(units);
+Result<void> VectorInputBox::SetUnits(const NumericUnitOptions& units) noexcept {
+    if (!IsNumericDisplayUnitCompatible(units)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    for (uint32 i = 0; i < options_.componentCount && entries_[i]; ++i) {
+        auto set = entries_[i]->SetUnits(units);
+        if (!set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> VectorInputBox::SetComponentToggle(uint32 component, bool checked) noexcept {
