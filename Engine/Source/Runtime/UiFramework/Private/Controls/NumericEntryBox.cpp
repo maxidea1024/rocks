@@ -313,6 +313,19 @@ void NumericEntryBox::SetUnits(const NumericUnitOptions& units) noexcept {
     (void)RefreshText();
 }
 
+void NumericEntryBox::SetDynamicSliderRange(bool maximum, bool minimum) noexcept {
+    if (spin_) {
+        spin_->SetDynamicSliderRange(maximum, minimum);
+    }
+}
+
+void NumericEntryBox::SetOnDynamicSliderRangeChanged(
+    Delegate<void(double, bool)>&& callback) noexcept {
+    if (spin_) {
+        spin_->SetOnDynamicSliderRangeChanged(Move(callback));
+    }
+}
+
 SpinBox* NumericEntryBox::Spin() const noexcept {
     return spin_.Get();
 }

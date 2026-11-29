@@ -108,6 +108,12 @@ public:
     void SetOnCommitted(Delegate<void(double, SpinCommitReason)>&& callback) noexcept;
     void SetOnDragBegin(Delegate<void()>&& callback) noexcept;
     void SetOnDragEnd(Delegate<void(double)>&& callback) noexcept;
+    // 동적 슬라이더 범위다(24.8a절 — UE SupportDynamicSliderMaxValue·MinValue, 기본 끔). 켠 쪽
+    // 끝은 값이 넘으면 넓어지고, 값이 그 끝에 있을 때 Alt+끌기로 옮길 수 있다. 그쪽 슬라이더 범위가
+    // 정해져 있을 때만 움직인다.
+    void SetDynamicSliderRange(bool maximum, bool minimum) noexcept;
+    // 끝이 바뀐 뒤 새 끝과 최대 쪽인지를 받는다(UE OnDynamicSliderMaxValueChanged·Min…).
+    void SetOnDynamicSliderRangeChanged(Delegate<void(double, bool)>&& callback) noexcept;
 
     // 글자 모드인지·끄는 중인지다.
     bool IsEditing() const noexcept;
@@ -164,6 +170,10 @@ private:
     void HandleTextCommitted(StringView text, TextCommitReason reason) noexcept;
     void ResetDrag() noexcept;
     bool ToLocalDelta(const PointerEvent& event, float& dx) noexcept;
+    // 값이 켠 쪽 슬라이더 끝을 넘으면 그 끝을 값으로 넓힌다(24.8a절).
+    void GrowSliderRange(double value) noexcept;
+    // 켠 쪽 끝을 amount만큼 옮긴다(Alt+끌기). 최대는 최소 아래로, 최소는 최대 위로 가지 않는다.
+    void MoveSliderEnd(bool maximum, double amount) noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -205,6 +215,9 @@ private:
     Delegate<void(double, SpinCommitReason)> committed_;
     Delegate<void()> beginDrag_;
     Delegate<void(double)> endDrag_;
+    bool dynamicMax_ = false;
+    bool dynamicMin_ = false;
+    Delegate<void(double, bool)> dynamicChanged_;
 
     // 끌기 상태다(UE PointerDraggingSliderIndex·DistanceDragged·PreDragValue).
     bool tracking_ = false;

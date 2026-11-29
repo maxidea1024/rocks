@@ -387,4 +387,49 @@ TEST(UiFramework_SpinBoxTouchDragChangesTheValueWithoutCursorLock) {
     bench.app.Shutdown();
 }
 
+TEST(UiFramework_SpinBoxDynamicSliderRangeGrowsAndMovesWithAlt) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetSliderRange(0.0, 100.0));
+    REQUIRE(bench.spin->SetValue(50.0));
+    double bound = 0;
+    bool maximum = false;
+    int moves = 0;
+    bench.spin->SetOnDynamicSliderRangeChanged(
+        Delegate<void(double, bool)>::CreateLambda([&](double next, bool isMax) noexcept {
+            ++moves;
+            bound = next;
+            maximum = isMax;
+        }));
+    // 꺼져 있으면 넘는 값도 슬라이더 범위를 바꾸지 않는다.
+    REQUIRE(bench.spin->SetValue(150.0));
+    CHECK(moves == 0 && bench.spin->FillFraction().Value() == 1.0f);
+    // 켜면 넘는 값(새 값 기준)으로 끝을 넓힌다 — 켜는 순간 지금 값도 본다.
+    bench.spin->SetDynamicSliderRange(true, true);
+    CHECK(moves == 1 && maximum && bound == 150);
+    REQUIRE(bench.spin->SetValue(-20.0));
+    CHECK(moves == 2 && !maximum && bound == -20);
+    CHECK(bench.spin->FillFraction().Value() == 0.0f);
+    // 끝이 아닌 값에서 Alt+끌기는 끝을 옮기지 않는다.
+    REQUIRE(bench.spin->SetValue(10.0));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt)));
+    const Vec2 center{SpinView.x * 0.5f, SpinView.y * 0.5f};
+    REQUIRE(bench.Pointer(PointerEventType::Down, center));
+    REQUIRE(bench.Pointer(PointerEventType::Move, center + Vec2{10, 0}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, center + Vec2{20, 0}));
+    CHECK(moves == 2);
+    REQUIRE(bench.Pointer(PointerEventType::Up, center + Vec2{20, 0}));
+    // 끝(최대 150)에서 Alt+끌기는 범위 폭(170)에 비례해 끝을 옮긴다.
+    REQUIRE(bench.spin->SetValue(150.0));
+    REQUIRE(bench.Pointer(PointerEventType::Down, center));
+    REQUIRE(bench.Pointer(PointerEventType::Move, center + Vec2{10, 0}));
+    const int before = moves;
+    REQUIRE(bench.Pointer(PointerEventType::Move, center + Vec2{10 + SpinView.x, 0}));
+    CHECK(moves == before + 1 && maximum && bound > 150);
+    REQUIRE(bench.Pointer(PointerEventType::Up, center + Vec2{10 + SpinView.x, 0}));
+    (void)bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt));
+    bench.app.Shutdown();
+}
+
 } // namespace rocks::ui

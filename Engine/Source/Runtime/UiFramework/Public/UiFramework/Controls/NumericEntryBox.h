@@ -63,6 +63,9 @@ public:
     Result<void> SetDelta(double delta) noexcept;
     Result<void> SetFractionalDigits(int32 minimum, int32 maximum) noexcept;
     void SetUnits(const NumericUnitOptions& units) noexcept;
+    // 동적 슬라이더 범위를 스핀으로 넘긴다(24.8a절 — 스핀이 없으면 아무것도 하지 않는다).
+    void SetDynamicSliderRange(bool maximum, bool minimum) noexcept;
+    void SetOnDynamicSliderRangeChanged(Delegate<void(double, bool)>&& callback) noexcept;
 
     // 스핀 상자(AllowSpin이 아니면 nullptr)와 편집 텍스트 상자다(Initialize 전에는 nullptr).
     SpinBox* Spin() const noexcept;

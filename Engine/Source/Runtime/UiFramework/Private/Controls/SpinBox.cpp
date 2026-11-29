@@ -106,6 +106,7 @@ Result<void> SpinBox::SetValue(double value) noexcept {
     const double next = math::Clamp(RoundToNumericKind(value, kind_), MinValue(), MaxValue());
     value_ = next;
     internal_ = next;
+    GrowSliderRange(next);
     InvalidatePaint();
     return editing_ ? Result<void>::Success() : RefreshText();
 }
@@ -308,6 +309,52 @@ void SpinBox::SetOnDragEnd(Delegate<void(double)>&& callback) noexcept {
     endDrag_ = Move(callback);
 }
 
+void SpinBox::SetDynamicSliderRange(bool maximum, bool minimum) noexcept {
+    dynamicMax_ = maximum;
+    dynamicMin_ = minimum;
+    GrowSliderRange(value_);
+}
+
+void SpinBox::SetOnDynamicSliderRangeChanged(Delegate<void(double, bool)>&& callback) noexcept {
+    dynamicChanged_ = Move(callback);
+}
+
+void SpinBox::GrowSliderRange(double value) noexcept {
+    // UE는 확정 때 옛 값(ValueAttribute)과 비교해 한 번 늦게 넓힌다 — 새 값으로 바로 넓힌다.
+    if (dynamicMax_ && maxSlider_ && value > maxSlider_.Value()) {
+        maxSlider_ = value;
+        InvalidatePaint();
+        dynamicChanged_.ExecuteIfBound(value, true);
+    } else if (dynamicMin_ && minSlider_ && value < minSlider_.Value()) {
+        minSlider_ = value;
+        InvalidatePaint();
+        dynamicChanged_.ExecuteIfBound(value, false);
+    }
+}
+
+void SpinBox::MoveSliderEnd(bool maximum, double amount) noexcept {
+    if (maximum) {
+        const double next = math::Max(maxSlider_.Value() + amount, MinSliderValue());
+        if (next == maxSlider_.Value()) {
+            return;
+        }
+
+        maxSlider_ = next;
+        InvalidatePaint();
+        dynamicChanged_.ExecuteIfBound(next, true);
+        return;
+    }
+
+    const double next = math::Min(minSlider_.Value() + amount, MaxSliderValue());
+    if (next == minSlider_.Value()) {
+        return;
+    }
+
+    minSlider_ = next;
+    InvalidatePaint();
+    dynamicChanged_.ExecuteIfBound(next, false);
+}
+
 bool SpinBox::IsEditing() const noexcept {
     return editing_;
 }
@@ -405,6 +452,7 @@ void SpinBox::CommitValue(double value, double spinValue, CommitMethod method,
     }
 
     value_ = RoundToNumericKind(value, kind_);
+    GrowSliderRange(value_);
     InvalidatePaint();
     if (committed) {
         committed_.ExecuteIfBound(value_, committed.Value());
@@ -723,6 +771,18 @@ PointerReply SpinBox::OnPointerEvent(const PointerEvent& event) noexcept {
             shift || control ? CommitMethod::SpinMultiplier : CommitMethod::Spin;
         const double step = DefaultStep(Multiplier(shift, control, alt));
         const float width = math::Max(GetGeometry().size.x, SpinMinSliderWidth);
+        // 값이 켠 쪽 끝에 있으면 Alt+끌기가 그 끝을 옮긴다(UE 488–497행). UE는 이동 비율을 값
+        // 단위로 그대로 더한다 — 지금 슬라이더 범위 폭을 곱해 범위가 커도 움직이게 한다.
+        if (alt && dx != 0) {
+            const double moved =
+                static_cast<double>(dx / width) * (MaxSliderValue() - MinSliderValue());
+            if (dynamicMax_ && maxSlider_ && internal_ == maxSlider_.Value()) {
+                MoveSliderEnd(true, moved);
+            } else if (dynamicMin_ && minSlider_ && internal_ == minSlider_.Value()) {
+                MoveSliderEnd(false, moved);
+            }
+        }
+
         double next = internal_;
         if (!IsSpinRangeUnlimited()) {
             // 채움 비율에 이동량을 더해 값으로 되돌린다(UE OnMouseMove 505–551행).
