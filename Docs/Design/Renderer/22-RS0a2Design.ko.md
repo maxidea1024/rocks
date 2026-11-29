@@ -90,6 +90,14 @@
 - **업로드.** 프레임마다 `dirtyFrame == 이번 프레임`인 행만 연속 구간으로 `Device::UpdateBuffer`한다. 항목 값: 위치 상위 = float(원점), 행렬 열 = 원점 상대 local→world 3×4(float), 이전 판, local bounds·구 반지름, per-instance random 0(비 ISM), actor 상대 위치, 표시 비트(정수값 float).
 - **`InstanceIndices`(리뷰 I6).** 프레임마다 (view, pass, 메시, 컬 방향) 묶음 순서로 GPU 행 번호 목록(`R32Uint`)을 만들어 그래프 버퍼로 올린다. section은 같은 목록을 쓴다(section마다 그리기, 같은 `instanceListOffset`). 묶음 안 순서는 행 번호 순. 목록 합계가 `texelBufferElements`를 넘으면 넘는 묶음을 그리지 않고 프레임마다 Log Error 한 줄이다(RS0 장면 크기에서는 일어나지 않는다 — 넘으면 view·pass별 버퍼로 나누는 일을 RS4에서 한다).
 - `Scene` slot `instanceCount` = 배정된 GPU 행 최대 번호 + 1.
+- **구현 나눔(개정 25).** RS0a2c는 장치 없이 시험하는 CPU 부분이다: `GpuScene`(장면마다 — GPU 행 배정·격리·대기 목록·항목 채우기·업로드 구간과 자료), 업로드 함수(`UploadGpuScene` — 구간마다 `Device::UpdateBuffer`, 시험은 기록 장치의 버퍼 갱신 기록), `InstanceIndices` 묶음(CPU 목록과 묶음 표). GPU 버퍼 만들기(용량 = min(`texelBufferElements` ÷ 11, CVar `renderer.gpu_scene_max_instances`))·그래프 import·SRV view, 메시 GPU import·정점 배치는 pass를 기록하는 RS0a2d에서 한다(장치·lane이 그때 붙는다). `GpuScene`은 용량을 생성 인자로 받는다.
+  - 행 배정 순서: 이번 프레임 제거 행을 먼저 격리하고(같은 프레임 제거 → 재추가는 다른 행을 받는다), 대기 목록과 이번 변경 행 가운데 GPU 행이 없는 살아 있는 행을 장면 행 순으로 배정한다. 격리가 끝난 행(해제 프레임 + slot 수 ≤ 이번 프레임)은 프레임 시작에 빈 행 목록으로 돌아온다.
+  - 업로드 대상: 변경 행(GPU 행이 있는 것), 이번에 배정된 대기 행, 이번에 해제한 행(해제 표시 항목). GPU 행 순으로 정렬해 이어진 행을 한 구간으로 묶는다.
+  - 실패: `GpuScene::Update`는 필요한 용량(행 표·격리·대기·업로드 목록·항목 자료)을 먼저 모두 확보한다. 확보가 실패하면 매핑을 바꾸지 않고 오류를 돌려주며(렌더러 프레임 실패) 다음 Update가 재동기화한다: 살아 있지 않거나 다른 장면 행을 가리키는 GPU 행을 격리하고, GPU 행 없는 살아 있는 행을 배정하고, 남은 행을 모두 다시 올린다(그 프레임의 제거·변경 목록을 잃었으므로). 격리 목록은 풀린 앞부분을 매 Update 지우고(누적 제거 수만큼 자라지 않는다), 풀린 행은 정렬해 빈 행 목록과 한 번에 merge한다.
+  - `InstanceIndices` 상한: 넘는 묶음만 건너뛰고 뒤의 맞는 묶음은 넣는다(결정적 — 키 순서).
+  - 장면 제거(`RemoveScene`): RS0a2d에서 장면별 GPU Scene 버퍼를 lane `Retire`하고 같은 id 장면은 새 버퍼를 만든다(이전 프레임 읽기와 섞이지 않게).
+  - 프레임 번호: 격리는 `RenderFrameContext::FrameNumber`(lane 프레임)로 센다. 렌더러가 lane에 붙기 전(RS0a2c)에는 `ApplyFrame` 적용 번호를 쓰고(장면 하나 = packet 하나 = lane 프레임 하나), RS0a2d에서 `ApplyFrame`이 lane 프레임 번호를 받게 바꾼다(장면이 여럿이면 적용 번호가 lane 프레임보다 빨리 올라 격리가 짧아지므로).
+  - 기록 장치(`RecordingDevice`)는 `UpdateBuffer` 호출마다 (버퍼 handle, offset, byte 수, 내용 해시)를 따로 남긴다(기존 호출 열 값은 그대로).
 
 ### 22.8 공유 상수 slot(RS0a2b)
 

@@ -11,11 +11,15 @@ namespace rocks::render {
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
-      meshes_(allocator), scenes_(allocator), views_(allocator), history_(allocator) {
+      meshes_(allocator), scenes_(allocator), gpuScenes_(allocator), instanceIndices_(allocator),
+      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
+      views_(allocator), history_(allocator) {
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
-        desc.frameSlots > MaxFrameSlots) {
+        desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
+        desc.maxInstanceIndices == 0) {
         platform::Fatal(
-            "RendererDesc needs a scheduler and frameSlots in MinFrameSlots..MaxFrameSlots");
+            "RendererDesc needs a scheduler, frameSlots in MinFrameSlots..MaxFrameSlots, a GPU "
+            "Scene capacity and an instance index limit");
     }
 }
 
@@ -28,14 +32,19 @@ Renderer::~Renderer() {
 
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
     viewCount_ = 0;
-    auto scene = FindOrCreateScene(packet.scene);
-    if (!scene) {
-        return Result<void>::Failure(scene.Error());
+    instanceIndices_.Clear();
+    sceneConstants_ = SceneConstants{};
+    auto found = FindOrCreateScene(packet.scene);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
+
+    RenderScene& scene = *scenes_[found.Value()];
+    GpuScene& gpuScene = *gpuScenes_[found.Value()];
 
     // 장면 행·메시 표 용량을 먼저 확보한다(할당 실패면 packet 전체가 바뀌지 않는다 — 22.3절 개정
     // 23).
-    if (auto reserved = scene.Value()->Reserve(packet.changes); !reserved) {
+    if (auto reserved = scene.Reserve(packet.changes); !reserved) {
         return reserved;
     }
 
@@ -48,15 +57,22 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
         return added;
     }
 
-    if (auto applied = scene.Value()->ApplyInstanceChanges(packet.changes, meshes_, frame);
-        !applied) {
+    if (auto applied = scene.ApplyInstanceChanges(packet.changes, meshes_, frame); !applied) {
         return applied;
     }
 
     RemoveMeshes(packet.changes);
     frame_ = frame;
-    if (auto built = BuildViews(packet, *scene.Value(), frame); !built) {
+    // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
+    // 남는다.
+    if (auto updated = gpuScene.Update(scene, meshes_, frame); !updated) {
+        return updated;
+    }
+
+    sceneConstants_.instanceCount = gpuScene.InstanceCount();
+    if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
         viewCount_ = 0;
+        instanceIndices_.Clear();
         return built;
     }
 
@@ -67,6 +83,7 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->Id() == id) {
             scenes_[index]->Clear(meshes_);
+            (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;
             for (usize entry = 0; entry < history_.Size(); ++entry) {
                 if (!(history_[entry].scene == id)) {
@@ -92,25 +109,45 @@ const RenderScene* Renderer::FindScene(RenderSceneId id) const noexcept {
     return nullptr;
 }
 
-Result<RenderScene*> Renderer::FindOrCreateScene(RenderSceneId id) noexcept {
-    for (UniquePtr<RenderScene>& scene : scenes_) {
-        if (scene->Id() == id) {
-            return Result<RenderScene*>::Success(scene.Get());
+Result<usize> Renderer::FindOrCreateScene(RenderSceneId id) noexcept {
+    for (usize index = 0; index < scenes_.Size(); ++index) {
+        if (scenes_[index]->Id() == id) {
+            return Result<usize>::Success(index);
         }
     }
 
     if (auto reserved = scenes_.TryEnsureCapacity(scenes_.Size() + 1); !reserved) {
-        return Result<RenderScene*>::Failure(reserved.Error());
+        return Result<usize>::Failure(reserved.Error());
+    }
+
+    if (auto reserved = gpuScenes_.TryEnsureCapacity(gpuScenes_.Size() + 1); !reserved) {
+        return Result<usize>::Failure(reserved.Error());
     }
 
     auto created = UniquePtr<RenderScene>::TryMake(*allocator_, *allocator_, id);
     if (!created) {
-        return Result<RenderScene*>::Failure(created.Error());
+        return Result<usize>::Failure(created.Error());
     }
 
-    RenderScene* scene = created.Value().Get();
+    auto gpu = UniquePtr<GpuScene>::TryMake(*allocator_, *allocator_,
+                                            GpuSceneDesc{gpuSceneCapacity_, frameSlots_});
+    if (!gpu) {
+        return Result<usize>::Failure(gpu.Error());
+    }
+
     (void)scenes_.TryPushBack(Move(created.Value()));
-    return Result<RenderScene*>::Success(scene);
+    (void)gpuScenes_.TryPushBack(Move(gpu.Value()));
+    return Result<usize>::Success(scenes_.Size() - 1);
+}
+
+const GpuScene* Renderer::FindGpuScene(RenderSceneId id) const noexcept {
+    for (usize index = 0; index < scenes_.Size(); ++index) {
+        if (scenes_[index]->Id() == id) {
+            return gpuScenes_[index].Get();
+        }
+    }
+
+    return nullptr;
 }
 
 Result<void> Renderer::AddMeshes(const SceneChangeList& changes) noexcept {
@@ -184,7 +221,8 @@ Renderer::ViewHistoryEntry* Renderer::FindHistory(RenderSceneId scene, ViewId vi
 }
 
 Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
-                                  uint64 frame) noexcept {
+                                  const GpuScene& gpuScene, uint64 frame) noexcept {
+    uint32 skipped = 0;
     const uint64 sceneFrame = scene.ApplyCount();
     for (usize index = 0; index < packet.views.Size(); ++index) {
         if (!CheckView(packet, index)) {
@@ -221,6 +259,26 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             !visible) {
             return visible;
         }
+
+        // depth prepass 묶음(22.7절 InstanceIndices — velocity 묶음은 pass와 함께 RS0a2d)이다.
+        result.batches.Clear();
+        auto appended = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
+                                              MeshPass::DepthPrepass, maxInstanceIndices_,
+                                              *allocator_, instanceIndices_, result.batches);
+        if (!appended) {
+            return Result<void>::Failure(appended.Error());
+        }
+
+        skipped += appended.Value();
+    }
+
+    if (skipped > 0) {
+        skippedBatches_ += skipped;
+        Log::Error(
+            LogRenderer,
+            "InstanceIndices exceed {Limit} entries: {Skipped} draw batches were not drawn this "
+            "frame",
+            maxInstanceIndices_, skipped);
     }
 
     if (auto reserved = history_.TryEnsureCapacity(history_.Size() + viewCount_); !reserved) {

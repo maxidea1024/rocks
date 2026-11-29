@@ -9,6 +9,8 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/RenderMeshTable.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -40,16 +42,24 @@ class WorkerScheduler;
 
 namespace rocks::render {
 
+// InstanceIndices 상한 기본값이다(장치 texel buffer 원소 최소 보장).
+inline constexpr uint32 DefaultMaxInstanceIndices = 65536;
+
 struct RendererDesc {
     // 가시성 ParallelFor scheduler다(렌더러보다 오래 산다, null이면 Fatal).
     WorkerScheduler* scheduler = nullptr;
     // 렌더 lane 프레임 slot 수(MinFrameSlots–MaxFrameSlots)다. 범위 밖이면 Fatal이다.
     uint32 frameSlots = 0;
+    // 장면마다 GPU Scene 행 수(22.7절 — 장치가 붙으면 min(texelBufferElements ÷ 11, CVar))다.
+    uint32 gpuSceneCapacity = DefaultGpuSceneMaxInstances;
+    // InstanceIndices 목록 전체 상한(texelBufferElements — 최소 보장 65536)이다.
+    uint32 maxInstanceIndices = DefaultMaxInstanceIndices;
 };
 
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
-    explicit RenderViewResult(Allocator& allocator) noexcept : visibleRows(allocator) {
+    explicit RenderViewResult(Allocator& allocator) noexcept
+        : visibleRows(allocator), batches(allocator) {
     }
 
     RenderView view;
@@ -58,6 +68,8 @@ struct RenderViewResult {
     ViewConstants constants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
+    // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
+    Array<InstanceBatch> batches;
 };
 
 class ROCKS_RENDERER_API Renderer {
@@ -82,6 +94,24 @@ public:
 
     // 장면이다(없으면 nullptr).
     const RenderScene* FindScene(RenderSceneId id) const noexcept;
+
+    // 장면의 GPU Scene이다(없으면 nullptr).
+    const GpuScene* FindGpuScene(RenderSceneId id) const noexcept;
+
+    // 마지막 ApplyFrame의 InstanceIndices 목록(모든 view·pass 묶음을 이은 GPU 행 번호)과 Scene
+    // 상수다.
+    Span<const uint32> InstanceIndices() const noexcept {
+        return instanceIndices_.View();
+    }
+
+    const SceneConstants& LastSceneConstants() const noexcept {
+        return sceneConstants_;
+    }
+
+    // 지금까지 InstanceIndices 상한 때문에 건너뛴 묶음 수다.
+    uint64 SkippedInstanceBatches() const noexcept {
+        return skippedBatches_;
+    }
 
     const RenderMeshTable& Meshes() const noexcept {
         return meshes_;
@@ -125,11 +155,11 @@ private:
         uint64 sceneFrame = 0;
     };
 
-    Result<RenderScene*> FindOrCreateScene(RenderSceneId id) noexcept;
+    Result<usize> FindOrCreateScene(RenderSceneId id) noexcept;
     Result<void> AddMeshes(const SceneChangeList& changes) noexcept;
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
-                            uint64 frame) noexcept;
+                            const GpuScene& gpuScene, uint64 frame) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     bool CheckView(const RendererFramePacket& packet, usize index) noexcept;
     ViewHistoryEntry* FindHistory(RenderSceneId scene, ViewId view) noexcept;
@@ -141,6 +171,13 @@ private:
     RenderMeshTable meshes_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
+    // scenes_와 같은 번호의 GPU Scene이다.
+    Array<UniquePtr<GpuScene>> gpuScenes_;
+    Array<uint32> instanceIndices_;
+    SceneConstants sceneConstants_;
+    uint32 gpuSceneCapacity_;
+    uint32 maxInstanceIndices_;
+    uint64 skippedBatches_ = 0;
     // view 결과는 프레임 사이에 다시 쓴다(가시 목록 용량 유지).
     Array<RenderViewResult> views_;
     usize viewCount_ = 0;

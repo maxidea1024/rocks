@@ -23,7 +23,7 @@ constexpr StringView ContextHeader =
     "#include \"/Engine/Private/Material/MaterialDouble.rsh\"\n\n"
     "// UV channel and custom interpolant vector limits (Docs/Design/MaterialSystem 6.9).\n"
     "#define MATERIAL_MAX_TEXCOORDS 8\n"
-    "#define MATERIAL_MAX_INTERPOLANT_VECTORS 16\n";
+    "#define MATERIAL_MAX_INTERPOLANT_VECTORS 4\n";
 
 } // namespace
 
