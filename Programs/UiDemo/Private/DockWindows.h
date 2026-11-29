@@ -35,6 +35,9 @@ public:
     // 창마다 단계별 프레임 시간을 로그로 남긴다(--frame-stats, Docs/Design/UiToolkit 19.5절). Run
     // 전에 부른다.
     void SetFrameStats(bool enabled) noexcept;
+    // 떠 있는 도킹 창의 OS 아이콘이다(19.6절). icons는 이 객체보다 오래 살아야 한다. Run 전에
+    // 부른다.
+    void SetWindowIcons(Span<const platform::WindowIconImage> icons) noexcept;
 
 private:
     struct Surface {
@@ -99,6 +102,7 @@ private:
     SlotArray<UniquePtr<Surface>> windows_;
     // --frame-stats이면 창마다·제출의 단계별 시간을 남긴다.
     bool frameStats_ = false;
+    Span<const platform::WindowIconImage> windowIcons_{};
     FrameStats submitStats_;
     // 다음 창의 frame-stats 번호다.
     uint32 nextStatsIndex_ = 0;

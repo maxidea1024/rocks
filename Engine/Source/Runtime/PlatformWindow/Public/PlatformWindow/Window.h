@@ -12,6 +12,7 @@
 #include <Input/InputEvent.h>
 #include <Input/MotorValues.h>
 #include <PlatformWindow/TextInputClient.h>
+#include <PlatformWindow/WindowIconImage.h>
 
 namespace rocks::platform {
 
@@ -66,6 +67,11 @@ struct WindowDesc {
     // Custom은 Windows만 지원한다(다른 플랫폼은 Unsupported). Custom 창의 width·height는 창 전체
     // 크기다(OS 테두리가 없어 client와 같다).
     WindowFrame frame = WindowFrame::System;
+    // OS 창 아이콘 그림들(크기가 다른 것 여럿 — Docs/Design/UiToolkit 19.6절)이다. 비우면 OS 기본
+    // 아이콘이다. 잘못된 그림(WindowIconImage::IsValid가 거짓)이 있으면 InvalidArgument다. 창이
+    // 크기에 맞는 것을 골라 복사하므로 생성 동안만 살아 있으면 된다. Android는 창 아이콘이 없어
+    // 쓰지 않는다.
+    Span<const WindowIconImage> icons{};
 };
 
 // 창 계층의 로그 카테고리다(Docs/Design/LoggingSystem.ko.md 13절). 창 생성 실패는 창을 여는

@@ -327,6 +327,107 @@ public:
             SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
             DestroyWindow(window_);
         }
+
+        // 창이 쓰던 아이콘은 창을 지운 뒤 지운다.
+        if (bigIcon_ != nullptr) {
+            DestroyIcon(bigIcon_);
+        }
+
+        if (smallIcon_ != nullptr) {
+            DestroyIcon(smallIcon_);
+        }
+    }
+
+    // OS 크기 target 이상 중 가장 작은 그림, 없으면 가장 큰 그림이다(19.6절).
+    static const WindowIconImage& PickIcon(Span<const WindowIconImage> icons, int target) noexcept {
+        const WindowIconImage* above = nullptr;
+        const WindowIconImage* largest = &icons[0];
+        for (const WindowIconImage& icon : icons) {
+            if (icon.width > largest->width) {
+                largest = &icon;
+            }
+
+            if (static_cast<int>(icon.width) >= target && (!above || icon.width < above->width)) {
+                above = &icon;
+            }
+        }
+
+        return above ? *above : *largest;
+    }
+
+    // straight alpha RGBA 그림으로 HICON을 만든다(32비트 BGRA DIB + 빈 mask). 실패면 nullptr다.
+    static HICON MakeIcon(const WindowIconImage& image) noexcept {
+        BITMAPV5HEADER header{};
+        header.bV5Size = sizeof(header);
+        header.bV5Width = static_cast<LONG>(image.width);
+        // 음수 높이는 첫 줄이 위인 DIB다.
+        header.bV5Height = -static_cast<LONG>(image.height);
+        header.bV5Planes = 1;
+        header.bV5BitCount = 32;
+        header.bV5Compression = BI_BITFIELDS;
+        header.bV5RedMask = 0x00FF0000;
+        header.bV5GreenMask = 0x0000FF00;
+        header.bV5BlueMask = 0x000000FF;
+        header.bV5AlphaMask = 0xFF000000;
+        void* bits = nullptr;
+        HDC screen = GetDC(nullptr);
+        HBITMAP color = CreateDIBSection(screen, reinterpret_cast<const BITMAPINFO*>(&header),
+                                         DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, screen);
+        if (color == nullptr) {
+            return nullptr;
+        }
+
+        auto* pixels = static_cast<uint8*>(bits);
+        for (usize i = 0; i < image.rgba.Size(); i += 4) {
+            pixels[i] = image.rgba[i + 2];
+            pixels[i + 1] = image.rgba[i + 1];
+            pixels[i + 2] = image.rgba[i];
+            pixels[i + 3] = image.rgba[i + 3];
+        }
+
+        HBITMAP mask = CreateBitmap(static_cast<int>(image.width), static_cast<int>(image.height),
+                                    1, 1, nullptr);
+        HICON icon = nullptr;
+        if (mask != nullptr) {
+            ICONINFO info{TRUE, 0, 0, mask, color};
+            icon = CreateIconIndirect(&info);
+            DeleteObject(mask);
+        }
+
+        DeleteObject(color);
+        return icon;
+    }
+
+    // 창 아이콘(작업 표시줄·Alt+Tab·OS 제목 막대)을 건다(19.6절). 만들지 못하면 경고를 남기고 OS
+    // 기본 아이콘으로 둔다.
+    void ApplyIcons(Span<const WindowIconImage> icons, UINT dpi) noexcept {
+        if (icons.IsEmpty()) {
+            return;
+        }
+
+        HICON big = MakeIcon(PickIcon(icons, GetSystemMetricsForDpi(SM_CXICON, dpi)));
+        HICON small = MakeIcon(PickIcon(icons, GetSystemMetricsForDpi(SM_CXSMICON, dpi)));
+        if (big == nullptr || small == nullptr) {
+            Log::Warning(LogPlatformWindow,
+                         "Could not create the window icon (error {Error}); keeping the default "
+                         "icon",
+                         static_cast<uint64>(GetLastError()));
+            if (big != nullptr) {
+                DestroyIcon(big);
+            }
+
+            if (small != nullptr) {
+                DestroyIcon(small);
+            }
+
+            return;
+        }
+
+        SendMessageW(window_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
+        SendMessageW(window_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
+        bigIcon_ = big;
+        smallIcon_ = small;
     }
 
     // 이 스레드의 OS 메시지를 모두 디스패치한다. 창 프로시저가 입력을 그 창의 대기 큐에 넣는다.
@@ -442,6 +543,7 @@ public:
         // 깜빡이지 않는다.
         const UINT dpi = GetDpiForWindow(window_);
         dpiScale_ = static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
+        ApplyIcons(desc.icons, dpi != 0 ? dpi : USER_DEFAULT_SCREEN_DPI);
         if (dpi != USER_DEFAULT_SCREEN_DPI && dpi != 0) {
             RECT scaled = {0, 0, MulDiv(static_cast<int>(desc.width), dpi, USER_DEFAULT_SCREEN_DPI),
                            MulDiv(static_cast<int>(desc.height), dpi, USER_DEFAULT_SCREEN_DPI)};
@@ -2040,6 +2142,9 @@ private:
     bool clipping_ = false;
     // 끄는 동안 커서를 붙여 두는 잠금이다(23.5절 — LockPointer).
     PointerLock pointerLock_;
+    // 창에 건 OS 아이콘이다(19.6절 — 없으면 nullptr).
+    HICON bigIcon_ = nullptr;
+    HICON smallIcon_ = nullptr;
     // 누름을 보고한 modifier다(23.5a절 — 놓친 뗌 보정).
     ModifierLatch modifiers_;
     // UI가 게시한 영역 지도다(OS 질의가 다른 스레드에서 와도 읽도록 잠금 아래 둔다).
@@ -2306,7 +2411,8 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
         return Result<UniquePtr<Window>>::Failure(error);
     };
 
-    if (desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8()) {
+    if (desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8() ||
+        !AreWindowIconsValid(desc.icons)) {
         return fail(ErrorCode::InvalidArgument, nullptr, 0);
     }
 

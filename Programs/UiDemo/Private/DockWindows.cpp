@@ -384,6 +384,7 @@ Result<void> DockWindows::FloatTab(Surface& source, StringView id, Vec2) noexcep
     desc.desktopPosition = {desktop.Value().x - static_cast<int32>(inset.x * scale),
                             desktop.Value().y - static_cast<int32>((inset.y + barHeight) * scale)};
     desc.frame = platform::WindowFrame::Custom;
+    desc.icons = windowIcons_;
     auto window = platform::Window::Create(allocator_, desc);
     // 직접 그린 테두리를 지원하지 않는 플랫폼은 OS 테두리로 연다.
     if (!window && window.Error() == ErrorCode::Unsupported) {
@@ -684,6 +685,10 @@ Result<bool> DockWindows::Render(Surface& host, bool refreshCursor, UiDrawBuffer
 void DockWindows::SetFrameStats(bool enabled) noexcept {
     frameStats_ = enabled;
     submitStats_.SetEnabled(enabled);
+}
+
+void DockWindows::SetWindowIcons(Span<const platform::WindowIconImage> icons) noexcept {
+    windowIcons_ = icons;
 }
 
 uint32 DockWindows::IdleWaitMilliseconds() const noexcept {

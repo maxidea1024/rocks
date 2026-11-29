@@ -16,7 +16,8 @@ bool Window::SupportsFrame(WindowFrame) noexcept {
 
 Result<UniquePtr<Window>> Window::Create(Allocator&, const WindowDesc& desc,
                                          WindowCreateReport* report) noexcept {
-    const ErrorCode error = desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8()
+    const ErrorCode error = desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8() ||
+                                    !AreWindowIconsValid(desc.icons)
                                 ? ErrorCode::InvalidArgument
                                 : ErrorCode::Unsupported;
     if (report != nullptr) {
