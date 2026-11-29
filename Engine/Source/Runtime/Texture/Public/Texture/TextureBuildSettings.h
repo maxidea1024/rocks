@@ -46,6 +46,20 @@ struct TextureBuildSettings {
     // UE GetTextureBuildSettings).
     ROCKS_PROPERTY() bool alphaCoverage = false;
     ROCKS_PROPERTY() Vec4 alphaCoverageThresholds { 0.0f, 0.0f, 0.0f, 0.0f };
+    // 색 보정·chroma key다(텍스처 값 그대로 — 12.18 TP2b, UE ColorAdjustment·bChromaKeyTexture·
+    // ChromaKeyColor·ChromaKeyThreshold). 너겟 키 사본은 효과가 없는 값을 기본값으로 둔다
+    // (TextureCook — 보정이 필요 없으면 Adjust* 여덟 칸, chroma key가 꺼져 있으면 키 색·임계값).
+    ROCKS_PROPERTY() float adjustBrightness = 1.0f;
+    ROCKS_PROPERTY() float adjustBrightnessCurve = 1.0f;
+    ROCKS_PROPERTY() float adjustVibrance = 0.0f;
+    ROCKS_PROPERTY() float adjustSaturation = 1.0f;
+    ROCKS_PROPERTY() float adjustRGBCurve = 1.0f;
+    ROCKS_PROPERTY() float adjustHue = 0.0f;
+    ROCKS_PROPERTY() float adjustMinAlpha = 0.0f;
+    ROCKS_PROPERTY() float adjustMaxAlpha = 1.0f;
+    ROCKS_PROPERTY() bool chromaKey = false;
+    ROCKS_PROPERTY() float chromaKeyThreshold = 1.0f / 255.0f;
+    ROCKS_PROPERTY() Color chromaKeyColor { 255, 0, 255, 255 };
     // Normalmap일 때만 켠다(UE bNormalizeNormals && IsNormalMap()).
     ROCKS_PROPERTY() bool normalizeNormals = false;
     // 축별 주소다(Cube·CubeArray는 Clamp — PreserveBorder Wrap 경고만 본다, 재표본은 늘 clamp).

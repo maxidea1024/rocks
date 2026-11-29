@@ -211,10 +211,12 @@ double SignalToNoise(const DecodedAudioPcm& reference, uint64 referenceStart,
 // 청크 index부터 열어 둔 동안 Pending을 내는 공급자다(AU6b 경로 시험).
 class GatedChunkSource final : public AudioChunkSource {
 public:
-    explicit GatedChunkSource(const AudioPlatformDataView& view) noexcept : resident_(view) {
+    GatedChunkSource(Allocator& allocator, const AudioPlatformDataView& view) noexcept
+        : resident_(view), asks(allocator), prefetches(allocator) {
     }
 
-    AudioChunkAcquire TryAcquire(uint32 index) noexcept override {
+    AudioChunkAcquire TryAcquire(uint32 index, AudioChunkUrgency urgency) noexcept override {
+        CHECK(asks.TryPushBack(Ask{index, urgency}));
         if (index >= gateFrom && closed) {
             ++pendingReplies;
             AudioChunkAcquire got;
@@ -223,7 +225,7 @@ public:
         }
 
         ++acquired;
-        return resident_.TryAcquire(index);
+        return resident_.TryAcquire(index, urgency);
     }
 
     void Release(uint32 index) noexcept override {
@@ -232,10 +234,19 @@ public:
     }
 
     void Prefetch(uint32 index) noexcept override {
+        CHECK(prefetches.TryPushBack(index));
         resident_.Prefetch(index);
     }
 
+    struct Ask {
+        uint32 index = 0;
+        AudioChunkUrgency urgency = AudioChunkUrgency::Playback;
+    };
+
     ResidentAudioChunkSource resident_;
+    // 얻기(index·급함)와 미리 읽기 index를 부른 순서대로 쌓는다.
+    Array<Ask> asks;
+    Array<uint32> prefetches;
     uint32 gateFrom = 0;
     bool closed = false;
     uint32 pendingReplies = 0;
@@ -458,7 +469,7 @@ TEST(AudioStream_PendingChunkResumes) {
     Encode(allocator, AudioCodecId::Adpcm, 1, Rate, encoded);
     DecodedAudioPcm full(allocator);
     REQUIRE(DecodeAudioPlatformData(encoded.view, table, allocator, full));
-    GatedChunkSource chunks(encoded.view);
+    GatedChunkSource chunks(allocator, encoded.view);
     chunks.gateFrom = 2;
     chunks.closed = true;
     UniquePtr<AudioStreamDecoder> stream = MakeStream(allocator, table, encoded.view, chunks);
@@ -483,6 +494,116 @@ TEST(AudioStream_PendingChunkResumes) {
 
     CHECK(same);
     CHECK(chunks.acquired == chunks.released);
+}
+
+// 얻기 급함(3.46.9절): 링을 아직 소비하지 않은 시작 전 얻기는 Playback이다. 소비가 시작된 뒤 링이
+// 시작 수위 밑으로 비었는데 청크가 아직 없으면(Pending) Starving으로 다시 청한다. 열린 뒤 이어지는
+// 얻기도 결과는 전체 디코드와 같다.
+TEST(AudioStream_AcquireUrgency) {
+    SystemAllocator allocator;
+    const AudioDecoderTable table = MakeTable();
+    Encoded encoded(allocator);
+    Encode(allocator, AudioCodecId::Adpcm, 1, Rate, encoded);
+    REQUIRE(encoded.view.Header().chunkCount > 3);
+    GatedChunkSource chunks(allocator, encoded.view);
+    constexpr uint32 GateChunk = 2;
+    chunks.gateFrom = GateChunk;
+    chunks.closed = true;
+    UniquePtr<AudioStreamDecoder> stream = MakeStream(allocator, table, encoded.view, chunks);
+    UniquePtr<AudioStreamRing> ring = MakeRing(allocator, 1);
+    stream->Pump(*ring);
+    REQUIRE(!chunks.asks.IsEmpty());
+    CHECK(!ring->HasConsumed());
+    // 소비 전 얻기는 모두 Playback이다(시작 수위 대기 포함).
+    bool beforeStart = true;
+    for (const GatedChunkSource::Ask& ask : chunks.asks) {
+        beforeStart = beforeStart && ask.urgency == AudioChunkUrgency::Playback;
+    }
+
+    CHECK(beforeStart);
+    Collected out(allocator);
+    Collect(allocator, *stream, *ring, encoded.view.Header().frames, out);
+    CHECK(out.state == AudioStreamState::Running && chunks.pendingReplies > 0);
+    CHECK(ring->HasConsumed() && ring->ReadableFrames() == 0);
+    REQUIRE(!chunks.asks.IsEmpty());
+    const GatedChunkSource::Ask last = chunks.asks[chunks.asks.Size() - 1];
+    CHECK(last.index == GateChunk && last.urgency == AudioChunkUrgency::Starving);
+    chunks.closed = false;
+    Collected rest(allocator);
+    Collect(allocator, *stream, *ring, encoded.view.Header().frames - out.frames, rest);
+    CHECK(rest.state == AudioStreamState::Ended);
+    CHECK(out.frames + rest.frames == encoded.view.Header().frames);
+    CHECK(chunks.acquired == chunks.released);
+}
+
+// loop 미리 읽기(3.46.9절): loop 끝을 담은 청크를 연 뒤에는 그 다음 청크가 아니라 loop 시작 청크를
+// 미리 읽는다 — loop 끝 뒤 청크는 미리 읽지 않는다. 전체 loop는 마지막 청크 뒤에 청크 0으로 감는다.
+TEST(AudioStream_LoopPrefetchWraps) {
+    SystemAllocator allocator;
+    const AudioDecoderTable table = MakeTable();
+    constexpr uint32 LoopBegin = 9000;
+    constexpr uint32 LoopEnd = 30000;
+    constexpr uint32 Laps = 3;
+    Encoded encoded(allocator);
+    Encode(allocator, AudioCodecId::Adpcm, 1, Rate, encoded);
+    const uint32 delay = encoded.view.Header().encoderDelay;
+    const auto chunkOf = [&](uint64 codecFrame) noexcept {
+        uint32 index = 0;
+        while (index < encoded.view.Header().chunkCount) {
+            const AudioChunkEntry chunk = encoded.view.Chunk(index);
+            if (codecFrame >= chunk.firstFrame &&
+                codecFrame - chunk.firstFrame < chunk.frameCount) {
+                break;
+            }
+
+            ++index;
+        }
+
+        return index;
+    };
+    const uint32 beginChunk = chunkOf(static_cast<uint64>(LoopBegin) + delay);
+    const uint32 endChunk = chunkOf(static_cast<uint64>(LoopEnd) - 1 + delay);
+    REQUIRE(beginChunk > 0 && beginChunk < endChunk);
+    REQUIRE(endChunk + 1 < encoded.view.Header().chunkCount);
+    {
+        GatedChunkSource chunks(allocator, encoded.view);
+        UniquePtr<AudioStreamDecoder> stream =
+            MakeStream(allocator, table, encoded.view, chunks, 0, true, LoopBegin, LoopEnd);
+        UniquePtr<AudioStreamRing> ring = MakeRing(allocator, 1);
+        const uint64 lap = LoopEnd - LoopBegin;
+        Collected out(allocator);
+        Collect(allocator, *stream, *ring, LoopEnd + lap * Laps, out);
+        REQUIRE(out.frames == LoopEnd + lap * Laps);
+        uint32 wraps = 0;
+        bool inside = true;
+        for (usize index = 0; index < chunks.prefetches.Size(); ++index) {
+            inside = inside && chunks.prefetches[index] <= endChunk;
+            if (index > 0 && chunks.prefetches[index] == beginChunk &&
+                chunks.prefetches[index - 1] == endChunk) {
+                ++wraps;
+            }
+        }
+
+        CHECK(inside);
+        CHECK(wraps >= Laps);
+    }
+
+    // 전체 loop: 마지막 청크를 연 뒤 청크 0을 미리 읽는다(처음 연 청크 0은 미리 읽지 않는다).
+    GatedChunkSource chunks(allocator, encoded.view);
+    UniquePtr<AudioStreamDecoder> stream =
+        MakeStream(allocator, table, encoded.view, chunks, 0, true);
+    UniquePtr<AudioStreamRing> ring = MakeRing(allocator, 1);
+    Collected out(allocator);
+    Collect(allocator, *stream, *ring, encoded.view.Header().frames * 2, out);
+    REQUIRE(out.frames == encoded.view.Header().frames * 2);
+    const uint32 lastChunk = encoded.view.Header().chunkCount - 1;
+    bool wrapped = false;
+    for (usize index = 1; index < chunks.prefetches.Size(); ++index) {
+        wrapped =
+            wrapped || (chunks.prefetches[index] == 0 && chunks.prefetches[index - 1] == lastChunk);
+    }
+
+    CHECK(wrapped);
 }
 
 // 서비스(Inline): 슬롯 잡기 → 시작 → PumpAll로 링이 찬다, 취소 뒤 반납 전 ReleaseSlot은 Busy,
@@ -546,8 +667,8 @@ TEST(AudioStream_ServiceCancelAfterReturn) {
     auto made = AudioStreamService::TryCreate(allocator, config);
     REQUIRE(made);
     AudioStreamService& service = *made.Value();
-    GatedChunkSource shortChunks(shortClip.view);
-    GatedChunkSource longChunks(longClip.view);
+    GatedChunkSource shortChunks(allocator, shortClip.view);
+    GatedChunkSource longChunks(allocator, longClip.view);
     for (uint32 round = 0; round < CancelRounds; ++round) {
         auto slot = service.AcquireSlot(1);
         REQUIRE(slot);

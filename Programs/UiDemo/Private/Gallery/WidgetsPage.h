@@ -1,8 +1,10 @@
 #pragma once
 
 #include "GalleryGrid.h"
+#include "NumericInputRows.h"
 
 #include <Core/Memory/UniquePtr.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 
 // 위젯 탭이다(UE SStarshipGallery::ConstructWidgetGallery, 716–1400행). UE 순서로
@@ -22,11 +24,23 @@ struct TextInputSamples {
     SharedPtr<EditableTextBox> multiLine;
 };
 
+// 체크 상자 형식 견본이다(23.3절 — self-test가 토글 바탕·라디오 묶음을 본다).
+inline constexpr usize RadioSampleCount = 3;
+
+struct CheckSamples {
+    SharedPtr<CheckBox> toggle;
+    SharedPtr<CheckBox> radios[RadioSampleCount];
+};
+
 struct WidgetsPage {
     SharedPtr<Element> root;
     // self-test가 행의 활성 상태를 바꿔 본다.
     UniquePtr<GalleryGrid> grid;
     TextInputSamples textInput;
+    CheckSamples checks;
+    NumericInputSamples numeric;
+    // "Combo Box" 행의 콤보다(23.7절 — self-test가 펼친 행 올림 바탕을 본다).
+    SharedPtr<ComboBox> combo;
 };
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept;

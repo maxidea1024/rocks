@@ -1,4 +1,5 @@
 #include "AudioEngineTestSupport.h"
+#include "SoundPayloadTestSupport.h"
 
 #include <Audio/AudioDecoder.h>
 #include <Audio/AudioPlatformData.h>
@@ -578,63 +579,159 @@ TEST(EngineAudio_StreamShutdownWhilePlaying) {
 
 namespace {
 
-// 읽지 않는 sidecar payload다(크기만 맞춘다 — 재생이 읽기 전에 거부되는지 본다).
-class UnreadPayload final : public SoundStreamedPayload {
-public:
-    explicit UnreadPayload(uint64 bytes) noexcept : bytes_(bytes) {
+// sidecar 재생 하나의 준비다: 1 s mono Opus를 청크 여럿으로 나눠 앞부분 + gate payload로 만든다.
+// dataAllocator는 데이터·payload의 allocator다(엔진보다 오래 쥘 시험은 바깥 allocator를 준다).
+struct SidecarPlay {
+    explicit SidecarPlay(AudioEngine& engine) noexcept : SidecarPlay(engine, engine.allocator) {
     }
 
-    uint64 Bytes() const noexcept override {
-        return bytes_;
+    SidecarPlay(AudioEngine& engine, Allocator& dataAllocator) noexcept
+        : fixture(engine), bytes(MakeStreamBytes(engine.allocator, audio::OpusPlatformSampleRate)),
+          log(engine.allocator) {
+        data = MakeSidecarData(dataAllocator, bytes.View(), payload);
     }
 
-    Result<SoundPayloadRead> Read(uint64, Span<uint8>, SoundReadPriority, SoundReadCallback,
-                                  void*) noexcept override {
-        ++reads;
-        return Result<SoundPayloadRead>::Failure(ErrorCode::Unsupported);
+    bool Play() noexcept {
+        if (!data) {
+            return false;
+        }
+
+        sound = StreamSound(fixture.allocator, data);
+        PlayOptions play;
+        play.onEvent = log.Callback(fixture.allocator);
+        return sound.IsValid() && fixture.audio->Play2D(sound, Move(play)).IsOk();
     }
 
-    uint32 reads = 0;
-
-private:
-    uint64 bytes_ = 0;
+    AudioEngine& fixture;
+    Array<uint8> bytes;
+    SharedPtr<GatePayload> payload;
+    SharedPtr<const SoundStreamData> data;
+    SoundSourceRef sound;
+    EventLog log;
 };
 
 } // namespace
 
-// sidecar 형태 스트림(청크 0만 상주 — 3.46.3절)은 청크 캐시(AU6b2) 전까지 재생하지 않는다: 시작
-// 없이 Ended(Failed)이고 payload를 읽지 않으며 voice·슬롯이 남지 않는다.
-TEST(EngineAudio_StreamSidecarFormRejectedUntilCache) {
+// sidecar 재생(3.46.4절 — 청크 0 상주, 나머지는 캐시): 완료가 Read 안에서 바로 오면 출력·시작·끝이
+// 상주 스트림 재생과 bit까지 같다. 청크마다 읽기는 한 번이고(미리 읽기 → 얻기 바꾸기), 끝나면 pin이
+// 모두 풀려 손잡이가 남지 않는다.
+TEST(EngineAudio_StreamSidecarPlaybackMatchesResident) {
+    SystemAllocator allocator;
+    PlaybackRun resident(allocator);
+    RunPlayback(AudioControlMode::Inline, true, false, resident);
+
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized && fixture.audio->ChunkCacheStats().limitBytes > 0);
+    PlaybackRun sidecar(allocator);
+    REQUIRE(sidecar.capture.TryResize(static_cast<usize>(MaxStreamFrames) * PumpFrames * 2));
+    fixture.audio->Device()->NullOutput()->CaptureTo(
+        Span<float>(sidecar.capture.Data(), sidecar.capture.Size()));
+    SidecarPlay play(fixture);
+    REQUIRE(play.data && !play.data->HasAllPayload());
+    play.payload->completeInline = true;
+    REQUIRE(play.Play());
+    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, play.log));
+    for (const PlaybackEvent& event : play.log.events) {
+        CHECK(sidecar.events.TryPushBack(event));
+    }
+
+    REQUIRE(RunUntilStreamsIdle(fixture));
+    CheckSamePlayback(sidecar, resident);
+    const uint32 chunks = play.data->View().Header().chunkCount;
+    CHECK(play.payload->reads == chunks - 1);
+    const AudioChunkCacheStats stats = fixture.audio->ChunkCacheStats();
+    CHECK(stats.reads == chunks - 1 && stats.readFailures == 0 && stats.entries == chunks - 1);
+    CHECK(play.payload->liveRequests == 0 && play.payload->pendingDestroyed == 0);
+}
+
+// 굶음(3.46.4절): 다음 청크의 완료를 늦추면 청크 0만 내고 굶는다(streamStarvedFrames). 시작 뒤 굶는
+// 얻기는 Critical로 올라간다. 완료를 내보내면 이어 내고 끝까지 간다(NaturalEnd).
+TEST(EngineAudio_StreamSidecarStarvesThenResumes) {
     OpusRegistryScope opus;
     AudioEngine fixture(DeterministicOptions(true));
     REQUIRE(fixture.initialized);
-    const Array<uint8> bytes = MakeStreamBytes(fixture.allocator, audio::OpusPlatformSampleRate);
-    auto view = audio::AudioPlatformDataView::Parse(bytes.View());
-    REQUIRE(view && view.Value().Header().chunkCount > 1);
-    const audio::AudioChunkEntry chunk0 = view.Value().Chunk(0);
-    const usize prefixBytes =
-        view.Value().MetaBytes() + static_cast<usize>(chunk0.payloadOffset) + chunk0.payloadBytes;
-    auto payload =
-        SharedPtr<UnreadPayload>::TryMake(fixture.allocator, view.Value().Header().payloadBytes);
-    REQUIRE(payload);
-    auto made = SoundStreamData::TryCreateStreamed(
-        fixture.allocator, bytes.View().Slice(0, prefixBytes), payload.Value());
-    REQUIRE(made);
-    REQUIRE(!made.Value()->HasAllPayload());
-    const SoundSourceRef sound =
-        StreamSound(fixture.allocator, SharedPtr<const SoundStreamData>(Move(made.Value())));
-    REQUIRE(sound.IsValid());
-    EventLog log(fixture.allocator);
-    PlayOptions play;
-    play.onEvent = log.Callback(fixture.allocator);
-    REQUIRE(fixture.audio->Play2D(sound, Move(play)));
-    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, log));
-    REQUIRE(log.events.Size() == 1);
-    CHECK(log.events[0].kind == PlaybackEventKind::Ended &&
-          log.events[0].reason == PlaybackEndReason::Failed);
-    CHECK(payload.Value()->reads == 0);
+    SidecarPlay play(fixture);
+    REQUIRE(play.Play());
+    // 청크 0을 다 내고 굶을 때까지 프레임을 돈다(완료는 내보내지 않는다).
+    uint32 frame = 0;
+    while (frame < MaxStreamFrames &&
+           fixture.audio->Device()->Mixer().CountersSnapshot().streamStarvedFrames == 0) {
+        REQUIRE(fixture.Frame());
+        ++frame;
+    }
+
+    CHECK(fixture.audio->Device()->Mixer().CountersSnapshot().streamStarvedFrames > 0);
+    CHECK(play.log.Count(PlaybackEventKind::Started) == 1);
+    CHECK(play.log.Count(PlaybackEventKind::Ended) == 0);
+    REQUIRE(!play.payload->pending.IsEmpty());
+    // 미리 읽기(Normal)로 낸 청크 1을 시작 뒤 굶으며 얻었다 — Critical로 올렸다.
+    CHECK(play.payload->priorities[0] == SoundReadPriority::Critical);
+    // 이제 완료를 바로 낸다.
+    play.payload->completeInline = true;
+    play.payload->CompleteAll();
+    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, play.log));
+    REQUIRE(play.log.events.Size() == 2);
+    CHECK(play.log.events[1].reason == PlaybackEndReason::NaturalEnd);
     REQUIRE(RunUntilStreamsIdle(fixture));
-    CHECK(fixture.audio->StreamService()->AcquiredSlots() == 0);
+    CHECK(play.payload->pendingDestroyed == 0 && play.payload->liveRequests == 0);
+}
+
+// 읽기 실패(3.46.4절): 청크 읽기가 CorruptData면 재생이 Failed로 끝나고 readFailures가 오른다. 실패
+// 항목은 pin이 풀리면 지워져 다음 재생은 다시 읽는다.
+TEST(EngineAudio_StreamSidecarReadFailureFails) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    REQUIRE(play.Play());
+    for (uint32 frame = 0; frame < MaxStreamFrames && play.log.Count(PlaybackEventKind::Ended) == 0;
+         ++frame) {
+        play.payload->CompleteAll(ErrorCode::CorruptData);
+        REQUIRE(fixture.Frame());
+    }
+
+    REQUIRE(play.log.Count(PlaybackEventKind::Ended) == 1);
+    CHECK(play.log.events[play.log.events.Size() - 1].reason == PlaybackEndReason::Failed);
+    CHECK(fixture.audio->ChunkCacheStats().readFailures >= 1);
+    REQUIRE(RunUntilStreamsIdle(fixture));
+    CHECK(fixture.audio->ChunkCacheStats().entries == 0);
+    const uint32 readsBefore = play.payload->reads;
+    EventLog again(fixture.allocator);
+    PlayOptions options;
+    options.onEvent = again.Callback(fixture.allocator);
+    REQUIRE(fixture.audio->Play2D(play.sound, Move(options)));
+    REQUIRE(fixture.Frames(4));
+    CHECK(play.payload->reads > readsBefore);
+    play.payload->completeInline = true;
+    play.payload->CompleteAll();
+    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, again));
+    CHECK(again.events[again.events.Size() - 1].reason == PlaybackEndReason::NaturalEnd);
+}
+
+// 종료(3.46.6절): 읽기가 진행 중인 채 엔진을 내리면 캐시 Shutdown이 Cancel(그 자리 callback)로
+// 회수한다. 끝나면 오디오가 쥔 payload 참조·손잡이가 없다(남은 참조는 시험 것뿐).
+TEST(EngineAudio_StreamSidecarShutdownWhileLoading) {
+    SystemAllocator allocator;
+    SharedPtr<GatePayload> payload;
+    SharedPtr<const SoundStreamData> data;
+    {
+        OpusRegistryScope opus;
+        AudioEngine fixture(DeterministicOptions(true));
+        REQUIRE(fixture.initialized);
+        SidecarPlay play(fixture, allocator);
+        REQUIRE(play.Play());
+        REQUIRE(fixture.Frames(2));
+        REQUIRE(!play.payload->pending.IsEmpty());
+        payload = play.payload;
+        data = play.data;
+    }
+
+    CHECK(payload->liveRequests == 0 && payload->pendingDestroyed == 0);
+    CHECK(payload->cancels >= 1);
+    // 시험이 쥔 payload와 데이터 안의 참조뿐이다.
+    CHECK(payload.UseCount() == 2);
+    CHECK(data.UseCount() == 1);
 }
 
 } // namespace audio_stream_playback_tests_file

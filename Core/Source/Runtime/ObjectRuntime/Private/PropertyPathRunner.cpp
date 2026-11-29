@@ -1150,6 +1150,59 @@ Result<void> RunThroughHookBox(ObjectRegistry& registry, const ObjectAccessConte
     return Result<void>::Success();
 }
 
+// 상자 값을 setter로 넣는 꼬리다(RunThroughSetter·PathCommitThroughSetter — CN-D14): 값 트리 검증 →
+// 변경 표지 대조(checkStamp면 expected와) → 쓰기 Borrow·호출자 문맥 실행 scope 아래 setter.
+// 실패는 failure에 단계 0으로 남는다(검증 거부는 사유 StructValidation). 통지 묶음은 호출자가
+// 연다.
+Result<void> CommitBoxThroughSetter(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle object, DetachedValue& box,
+                                    FieldSetterFunction setter, bool checkStamp, uint64 expected,
+                                    PropertyPathFailure* failure,
+                                    bool validateHooks = true) noexcept {
+    const auto atTop = [failure](ErrorCode error,
+                                 PropertyPathError reason = PropertyPathError::None) noexcept {
+        if (failure) {
+            *failure = PropertyPathFailure{reason, 0, 0};
+        }
+
+        return Result<void>::Failure(error);
+    };
+
+    if (validateHooks) {
+        if (auto checked = box.ValidateTree(); !checked) {
+            return atTop(checked.Error(), PropertyPathError::StructValidation);
+        }
+    }
+
+    if (checkStamp) {
+        auto now = registry.MutationStamp(access, object);
+        if (!now) {
+            return atTop(now.Error());
+        }
+
+        if (now.Value() != expected) {
+            return atTop(ErrorCode::Busy);
+        }
+    }
+
+    auto owner = registry.ResolveForWrite<Object>(access, object);
+    if (!owner) {
+        return atTop(owner.Error());
+    }
+
+    auto live = owner.Value().Get();
+    if (!live) {
+        return atTop(live.Error());
+    }
+
+    ObjectAccessScope scope(access);
+    if (auto set = setter(*live.Value(), PathRunner::BoxValue(box)); !set) {
+        return atTop(set.Error());
+    }
+
+    return Result<void>::Success();
+}
+
 // setter 있는 최상위 필드(path.steps[0])에 대한 게시된 객체 object의 변경이다(Docs/Design/
 // ChangeNotification.ko.md CN-D14 — UE CallSetter·PerformOperationWithSetter): 변경 표지를 읽고 →
 // 최상위 필드를 상자(지금 값의 깊은 사본 — ReadOnly 허용)로 분리 → 원래 경로 연산을 상자에 그대로
@@ -1169,14 +1222,6 @@ Result<void> RunThroughSetter(ObjectRegistry& registry, const ObjectAccessContex
     unitStep.selector = PathSelector::None;
     unitStep.index = 0;
     const PropertyPath unit{Span<const PathStep>(&unitStep, 1), path.keys};
-    const auto atTop = [failure](ErrorCode error) noexcept {
-        if (failure) {
-            *failure = PropertyPathFailure{PropertyPathError::None, 0, 0};
-        }
-
-        return Result<void>::Failure(error);
-    };
-
     NotifyGroup group;
     if (auto opened = registry.BeginNotifyGroup(access); opened) {
         group = Move(opened.Value());
@@ -1220,38 +1265,10 @@ Result<void> RunThroughSetter(ObjectRegistry& registry, const ObjectAccessContex
 
     *changed = !(operation == PathOperation::InsertKey && produced == 0 && setElement);
     if (*changed) {
-        if (auto checked = box.ValidateTree(); !checked) {
-            if (failure) {
-                failure->reason = PropertyPathError::StructValidation;
-                failure->step = 0;
-                failure->offset = 0;
-            }
-
-            return checked;
-        }
-
-        auto now = registry.MutationStamp(access, object);
-        if (!now) {
-            return atTop(now.Error());
-        }
-
-        if (now.Value() != stamp.Value()) {
-            return atTop(ErrorCode::Busy);
-        }
-
-        auto owner = registry.ResolveForWrite<Object>(access, object);
-        if (!owner) {
-            return atTop(owner.Error());
-        }
-
-        auto live = owner.Value().Get();
-        if (!live) {
-            return atTop(live.Error());
-        }
-
-        ObjectAccessScope scope(access);
-        if (auto set = setter(*live.Value(), PathRunner::BoxValue(box)); !set) {
-            return atTop(set.Error());
+        if (auto committed = CommitBoxThroughSetter(registry, access, object, box, setter, true,
+                                                    stamp.Value(), failure);
+            !committed) {
+            return committed;
         }
     }
 
@@ -1352,6 +1369,41 @@ Result<void> WriteFieldThroughSetter(ObjectRegistry& registry, const ObjectAcces
 }
 
 } // namespace detail
+
+Result<void> PathCommitThroughSetter(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                     ObjectHandle object, DetachedValue& box,
+                                     Optional<uint64> expectedStamp, PropertyPathFailure* failure,
+                                     bool validateHooks) noexcept {
+    if (box.IsEmpty() || PathRunner::BoxPosition(box) != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto type = registry.AcquireType(access, object);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    // 상자의 필드 스키마가 지금 객체 타입 레코드의 것이어야 한다(포인터 대조 — 상자가 분리 때의
+    // 레코드 lease를 쥐므로 다른 revision·별칭이면 다른 포인터다. setter thunk의 형식이 맞는다).
+    const usize index = type.Value().FieldIndex(box.FieldId());
+    if (index == TypeLease::NoField || &type.Value().Schema().fields[index] != box.Field()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const RuntimeFieldOps* ops = type.Value().FieldOps(index);
+    if (!ops || !ops->setter) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    NotifyGroup group;
+    if (auto opened = registry.BeginNotifyGroup(access); opened) {
+        group = Move(opened.Value());
+    }
+
+    return CommitBoxThroughSetter(
+        registry, access, object, box, ops->setter, expectedStamp.HasValue(),
+        expectedStamp.HasValue() ? expectedStamp.Value() : 0, failure, validateHooks);
+}
 
 namespace {
 

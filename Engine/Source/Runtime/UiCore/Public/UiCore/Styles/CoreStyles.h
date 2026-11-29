@@ -2,6 +2,8 @@
 
 #include <UiCore/Styles/ButtonStyle.h>
 #include <UiCore/Styles/CheckBoxStyle.h>
+#include <UiCore/Styles/ComboBoxStyle.h>
+#include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
 #include <UiCore/Styles/MenuBarStyle.h>
@@ -9,6 +11,7 @@
 #include <UiCore/Styles/ProgressBarStyle.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/SliderStyle.h>
+#include <UiCore/Styles/TableRowStyle.h>
 #include <UiCore/Styles/TextStyle.h>
 #include <UiCore/Styles/ToolTipStyle.h>
 #include <UiCore/Styles/WindowStyle.h>
@@ -59,6 +62,29 @@ ROCKS_UICORE_API const ButtonStyle& SimpleButtonStyle() noexcept;
 // ForegroundHover).
 ROCKS_UICORE_API const CheckBoxStyle& DefaultCheckBoxStyle() noexcept;
 
+// 토글 버튼 여백(UE ToggleButtonMargins (16, 2) — CoreStyle.cpp 57행), 라디오 여백(UE "RadioButton"
+// 4)과 라디오 상자 크기(UE radio SVG 16 — 바탕 없음)다.
+inline constexpr Vec4 ToggleButtonMargins{16.0f, 2.0f, 16.0f, 2.0f};
+inline constexpr Vec4 RadioButtonPadding{4.0f, 4.0f, 4.0f, 4.0f};
+inline constexpr Vec2 RadioButtonBoxSize{16.0f, 16.0f};
+// 토글 버튼 바탕 반경이다(UE FSlateRoundedBoxBrush(…, 4.0f) — StarshipCoreStyle.cpp 1712–1745행).
+inline constexpr float ToggleButtonCornerRadius = 4.0f;
+
+// 토글 버튼 체크 상자다(UE "ToggleButtonCheckbox" — 1709–1726행: 체크 RB(Primary, 4)·올림
+// PrimaryHover·눌림 Dropdown, 해제 없음·올림·눌림 RB(Dropdown, 4), 전경 Foreground·나머지
+// ForegroundHover, 여백 (16, 2)).
+ROCKS_UICORE_API const CheckBoxStyle& DefaultToggleButtonCheckBoxStyle() noexcept;
+// 다른 토글 버튼이다(UE "ToggleButtonCheckboxAlt" — 1729–1745행: 체크 RB(Input, 4)·올림 RB(Hover,
+// 4)·눌림 RB(Input, 4), 해제 없음·올림 RB(Hover, 4)·눌림 RB(Input, 4), 체크 전경 White).
+ROCKS_UICORE_API const CheckBoxStyle& DefaultToggleButtonCheckBoxAltStyle() noexcept;
+// 투명 토글이다(UE "TransparentCheckBox" — 1688–1706행: 이미지 없음, 전경 Foreground·나머지
+// ForegroundHover).
+ROCKS_UICORE_API const CheckBoxStyle& DefaultTransparentCheckBoxStyle() noexcept;
+// 라디오 버튼이다(UE "RadioButton" — 1818–1840행: 체크 상자 형식, 바탕 없음, 해제 RadioOff
+// Dropdown·올림 Hover·눌림 Dropdown, 체크 RadioOn Primary·올림 PrimaryHover·눌림 Primary, 미정
+// RadioOff White25·올림·눌림 ForegroundHover, 전경 White, 여백 4).
+ROCKS_UICORE_API const CheckBoxStyle& DefaultRadioButtonStyle() noexcept;
+
 // 패널 탭 스타일이다(UE "Docking.Tab" — StarshipCoreStyle.cpp 1876–1899행: 선택 탭 Panel, 올림
 // Panel 80%, 내용 Panel, 탭 줄 Background, 여백 (4, 3, 10, 4), 간격 2, 전경 Foreground·올림
 // ForegroundHover).
@@ -79,6 +105,45 @@ ROCKS_UICORE_API const ProgressBarStyle& DefaultProgressBarStyle() noexcept;
 // 기본 스크롤 막대 스타일이다(UE "Scrollbar" — 186–195행: 손잡이 RB(Hover, 4), 올림·끌기 RB(Hover2,
 // 4), 트랙 없음, 두께 8).
 ROCKS_UICORE_API const ScrollBarStyle& DefaultScrollBarStyle() noexcept;
+
+// 콤보 버튼 여백이다(UE ComboButtonMargin (8, 1, 8, 1)·PressedComboButtonMargin (8, 2, 8, 0) —
+// CoreStyle.cpp 58–59행)와 펼침 목록 행 여백(UE "ComboBox" (8, 3)·"SimpleComboBox" (8, 2) —
+// StarshipCoreStyle.cpp 1590·1617행)이다.
+inline constexpr Vec4 ComboButtonMargin{8.0f, 1.0f, 8.0f, 1.0f};
+inline constexpr Vec4 PressedComboButtonMargin{8.0f, 2.0f, 8.0f, 0.0f};
+inline constexpr Vec4 ComboMenuRowPadding{8.0f, 3.0f, 8.0f, 3.0f};
+inline constexpr Vec4 SimpleComboMenuRowPadding{8.0f, 2.0f, 8.0f, 2.0f};
+// 콤보 입력 반경·외곽선 두께다(UE InputFocusRadius 4·InputFocusThickness 1).
+inline constexpr float ComboCornerRadius = 4.0f;
+inline constexpr float ComboOutlineThickness = 1.0f;
+
+// 기본 콤보 버튼 스타일이다(UE "ComboButton" — StarshipCoreStyle.cpp 1557–1584행: 버튼 RB(Input,
+// 4, InputOutline, 1)·올림·눌림 RB(Input, 4, Hover, 1)·비활성 RB(Dropdown, 4, DropdownOutline, 1),
+// 전경 Foreground·나머지 ForegroundHover, 내용 여백 0, 화살표 wide-chevron-down 16, 목록 바탕
+// RB(Dropdown, 0, DropdownOutline, 1)·여백 0).
+ROCKS_UICORE_API const ComboButtonStyle& DefaultComboButtonStyle() noexcept;
+// 테두리 없는 콤보 버튼이다(UE "SimpleComboButton" — 버튼은 단순 버튼 스타일).
+ROCKS_UICORE_API const ComboButtonStyle& DefaultSimpleComboButtonStyle() noexcept;
+// 기본 콤보 상자 스타일이다(UE "ComboBox" — 내용 여백 0, 행 여백 (8, 3)).
+ROCKS_UICORE_API const ComboBoxStyle& DefaultComboBoxStyle() noexcept;
+// 테두리 없는 콤보 상자다(UE "SimpleComboBox" — 행 여백 (8, 2)).
+ROCKS_UICORE_API const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept;
+// 콤보 펼침 목록 행 스타일이다(UE "ComboBox.Row" — 1620–1640행: 바탕 없음·올림 Color(Primary),
+// 선택 행 바탕 없음·올림 Primary, 초점 선택 RB(Transparent, 4, Select, 1), 글자 White).
+ROCKS_UICORE_API const TableRowStyle& DefaultComboBoxRowStyle() noexcept;
+
+// 숫자 입력 글자 칸 여백과 채움 막대 안쪽 여백이다(UE "SpinBox" TextPadding (7, 2.5)·InsetPadding
+// 1).
+inline constexpr Vec4 SpinBoxTextPadding{7.0f, 2.5f, 7.0f, 2.5f};
+inline constexpr Vec4 SpinBoxInsetPadding{1.0f, 1.0f, 1.0f, 1.0f};
+// 기본 숫자 입력 스타일이다(UE "SpinBox" — StarshipCoreStyle 614–625행: 바탕 RB(Input, 4,
+// InputOutline, 1)·올림 RB(Input, 4, Hover, 1)·활성 RB(Input, 4, Primary, 1), 채움 활성 RB(Primary,
+// 4)· 올림 RB(Hover, 4)·보통 RB(Dropdown, 4), 화살표 없음, 전경 ForegroundHover, 글자 여백
+// (7, 2.5), 안쪽 여백 1). "NumericEntrySpinBox"도 같은 값이다.
+ROCKS_UICORE_API const SpinBoxStyle& DefaultSpinBoxStyle() noexcept;
+// 어두운 숫자 입력 칸이다(UE "NumericEntrySpinBox_Dark" — 632–640행: 활성 바탕 없음(올림을 쓴다),
+// 채움 활성 RB(Hover, 4)·보통 RB(Secondary, 4), 글자 여백 0).
+ROCKS_UICORE_API const SpinBoxStyle& DefaultDarkNumericEntrySpinBoxStyle() noexcept;
 
 // 편집 글자 상자의 반경·여백이다(UE "NormalEditableTextBox" — StarshipCoreStyle.cpp 1364–1378행:
 // RB(…, InputFocusRadius 4, …), Padding (8, 3, 8, 4)).

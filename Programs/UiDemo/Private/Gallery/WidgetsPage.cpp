@@ -1,6 +1,7 @@
 #include "WidgetsPage.h"
 
 #include "../DemoTextShaper.h"
+#include "NumericInputRows.h"
 
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
@@ -14,7 +15,6 @@
 #include <UiFramework/Controls/RadialSlider.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Controls/Slider.h>
-#include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Controls/Timeline.h>
@@ -34,7 +34,6 @@ constexpr usize ComboItemCount = sizeof(ComboItems) / sizeof(ComboItems[0]);
 
 // 너비가 내용에서 나오지 않는 위젯의 갤러리 크기다(UE 갤러리 행 높이에 맞춘 값).
 constexpr Vec2 BarSize{200, 20};
-constexpr Vec2 SpinSize{120, 22};
 constexpr Vec2 RadialSize{64, 64};
 constexpr Vec2 TimelineSize{240, 36};
 constexpr Vec2 HorizontalScrollSize{200, 12};
@@ -43,9 +42,6 @@ constexpr Vec2 ImageSize{48, 48};
 constexpr Vec2 SpacerSize{40, 1};
 // UE 체크 상자 행의 상자 사이 여백이다(1037–1041행 Padding 8).
 constexpr float CheckBoxSpacing = 8;
-// 숫자 입력 견본 값이다.
-constexpr float SpinValue = 42;
-constexpr float SpinMaximum = 100;
 constexpr float ProgressValue = 0.5f;
 constexpr float SliderValue = 0.5f;
 constexpr float ScrollThumb = 0.3f;
@@ -60,7 +56,7 @@ constexpr int32 MultiLineSampleLines = 12;
 // 값 레이블 처음 글자다.
 constexpr StringView ValueIdle = "Value: (type in the box)";
 
-// 위젯이 정한 표시 문자열을 레이블에 shaping하는 콜백이다(SpinBox·InputKeySelector caption).
+// 위젯이 정한 표시 문자열을 레이블에 shaping하는 콜백이다(InputKeySelector caption).
 // 레이블이 사라져도 매달리지 않게 약한 참조로 잡는다.
 Delegate<Result<void>(StringView)> Caption(GalleryContext& context,
                                            const SharedPtr<TextLabel>& label) noexcept {
@@ -135,6 +131,103 @@ void ShowValue(GalleryContext& context, const WeakPtr<TextLabel>& target, String
 StringView CommitPrefix(TextCommitReason reason) noexcept {
     return reason == TextCommitReason::Enter ? StringView("Committed (Enter)")
                                              : StringView("Committed (focus lost)");
+}
+
+// 레이블이 붙은 체크 상자를 style로 만든다.
+Result<SharedPtr<CheckBox>> MakeStyledCheckBox(GalleryContext& context, const CheckBoxStyle& style,
+                                               CheckState state, StringView label) noexcept {
+    auto check = SharedPtr<CheckBox>::TryMake(context.allocator, context.allocator);
+    if (!check) {
+        return check;
+    }
+
+    auto result = check.Value()->SetCheckBoxStyle(style);
+    if (result) {
+        result = check.Value()->SetState(state);
+    }
+
+    if (result && !label.IsEmpty()) {
+        auto text = MakeText(context, label);
+        result =
+            text ? check.Value()->TryAddChild(text.Value()) : Result<void>::Failure(text.Error());
+    }
+
+    if (!result) {
+        return Result<SharedPtr<CheckBox>>::Failure(result.Error());
+    }
+
+    return check;
+}
+
+// 체크 상자 형식 행이다(23.3절 — UE "ToggleButtonCheckbox"·"ToggleButtonCheckboxAlt"·
+// "TransparentCheckBox"·"RadioButton"). 라디오 셋은 묶음 하나다(하나를 체크하면 나머지를 푼다 —
+// UE처럼 호출자가 묶는다).
+void AddCheckTypeRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status,
+                      CheckSamples& samples) noexcept {
+    auto toggle =
+        MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxStyle(), CheckState::Checked, "On");
+    auto toggleOff = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxStyle(),
+                                        CheckState::Unchecked, "Off");
+    auto alt = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxAltStyle(),
+                                  CheckState::Checked, "On");
+    auto altOff = MakeStyledCheckBox(context, DefaultToggleButtonCheckBoxAltStyle(),
+                                     CheckState::Unchecked, "Off");
+    auto transparent = MakeStyledCheckBox(context, DefaultTransparentCheckBoxStyle(),
+                                          CheckState::Checked, "Transparent");
+    if (!status.Take(toggle, "Toggle Button") || !status.Take(toggleOff) || !status.Take(alt) ||
+        !status.Take(altOff) || !status.Take(transparent)) {
+        return;
+    }
+
+    const SharedPtr<Element> toggles[] = {toggle.Value(), toggleOff.Value()};
+    rows.AddRow("Toggle Button", "CheckBox + DefaultToggleButtonCheckBoxStyle()", toggles);
+    const SharedPtr<Element> alts[] = {alt.Value(), altOff.Value()};
+    rows.AddRow("Toggle Button (alt)", "CheckBox + DefaultToggleButtonCheckBoxAltStyle()", alts);
+    rows.AddRow("Transparent Check Box", "CheckBox + DefaultTransparentCheckBoxStyle()",
+                transparent.Value());
+    samples.toggle = toggle.Value();
+    constexpr const char* RadioLabels[RadioSampleCount] = {"One", "Two", "Three"};
+    SharedPtr<Element> radios[RadioSampleCount];
+    for (usize i = 0; i < RadioSampleCount; ++i) {
+        auto radio = MakeStyledCheckBox(context, DefaultRadioButtonStyle(),
+                                        i == 0 ? CheckState::Checked : CheckState::Unchecked,
+                                        RadioLabels[i]);
+        if (!status.Take(radio, "Radio Button")) {
+            return;
+        }
+
+        samples.radios[i] = radio.Value();
+        radios[i] = radio.Value();
+    }
+
+    // 묶음: 하나를 체크하면 나머지를 푼다. 체크된 것을 다시 누르면 그대로 둔다(라디오 관례). 묶음은
+    // 공유 객체 하나로 잡고(delegate 안 저장 크기), 견본은 약한 참조다.
+    struct RadioGroup {
+        WeakPtr<CheckBox> members[RadioSampleCount];
+    };
+
+    auto group = SharedPtr<RadioGroup>::TryMake(context.allocator);
+    if (!status.Take(group, "Radio Button group")) {
+        return;
+    }
+
+    for (usize i = 0; i < RadioSampleCount; ++i) {
+        group.Value()->members[i] = WeakPtr<CheckBox>(samples.radios[i]);
+    }
+
+    for (usize i = 0; i < RadioSampleCount; ++i) {
+        samples.radios[i]->SetOnChanged(Delegate<void(CheckState)>::CreateLambda(
+            [shared = group.Value(), i](CheckState) noexcept {
+                for (usize j = 0; j < RadioSampleCount; ++j) {
+                    if (auto member = shared->members[j].Lock()) {
+                        (void)member->SetState(j == i ? CheckState::Checked
+                                                      : CheckState::Unchecked);
+                    }
+                }
+            }));
+    }
+
+    rows.AddRow("Radio Button", "CheckBox + DefaultRadioButtonStyle()", radios);
 }
 
 // "Text Input" 묶음(UE 갤러리 1365–1405행 — SEditableText·SEditableTextBox·여러 줄)과 Rocks가 더한
@@ -342,7 +435,12 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         one("Check Box (label)", "CheckBox + TextLabel", Move(labeled));
     }
 
+    // 체크 상자 형식(토글·라디오 — 23.3절).
+    CheckSamples checks;
+    AddCheckTypeRows(context, rows, status, checks);
+
     // 콤보 상자(UE 1095–1120행): 고른 항목을 옆 레이블에 보인다.
+    SharedPtr<ComboBox> comboSample;
     {
         auto combo = SharedPtr<ComboBox>::TryMake(allocator, allocator);
         auto chosen = MakeText(context, ComboItems[0]);
@@ -363,8 +461,31 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
                          }
                      })});
             if (status.Take(built)) {
+                comboSample = combo.Value();
                 const SharedPtr<Element> parts[] = {combo.Value(), chosen.Value()};
-                rows.AddRow("Combo Box", "ComboBox (MenuAnchor)", parts);
+                rows.AddRow("Combo Box", "ComboBox + DefaultComboBoxStyle()", parts);
+            }
+        }
+    }
+
+    // 테두리 없는 콤보(UE "SimpleComboBox" — 23.2절).
+    {
+        auto combo = SharedPtr<ComboBox>::TryMake(allocator, allocator);
+        if (status.Take(combo)) {
+            auto built = combo.Value()->Construct(
+                {.count = ComboItemCount,
+                 .selected = 0,
+                 .makeOption = ComboBox::MakeOption::CreateLambda(
+                     [target = &context](usize index, bool) noexcept -> Result<SharedPtr<Element>> {
+                         return AsElement(MakeText(*target, ComboItems[index]));
+                     })});
+            if (built) {
+                built = combo.Value()->SetComboStyle(DefaultSimpleComboBoxStyle());
+            }
+
+            if (status.Take(built)) {
+                one("Simple Combo Box", "ComboBox + DefaultSimpleComboBoxStyle()",
+                    Result<SharedPtr<Element>>::Success(combo.Value()));
             }
         }
     }
@@ -418,22 +539,9 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         }
     }
 
-    // 숫자 입력(UE 1313–1328행).
-    {
-        auto spin = SharedPtr<SpinBox>::TryMake(allocator, allocator);
-        auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-        if (status.Take(spin) && status.Take(label)) {
-            auto built = spin.Value()->Construct({.value = SpinValue,
-                                                  .minimum = 0,
-                                                  .maximum = SpinMaximum,
-                                                  .step = 1,
-                                                  .content = label.Value(),
-                                                  .caption = Caption(context, label.Value())});
-            if (status.Take(built)) {
-                one("Spin Box", "SpinBox", Sized(context, spin.Value(), SpinSize));
-            }
-        }
-    }
+    // 숫자 입력 묶음(UE 1313–1328행 자리 — 24.8절).
+    NumericInputSamples numeric;
+    AddNumericInputRows(context, rows, status, numeric);
 
     // 편집 텍스트(UE 순서 — 숫자 입력 다음, 1365행).
     TextInputSamples textInput;
@@ -541,7 +649,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         return Result<WidgetsPage>::Failure(root.Error());
     }
 
-    return Result<WidgetsPage>::Success({root.Value(), Move(grid.Value()), Move(textInput)});
+    return Result<WidgetsPage>::Success({root.Value(), Move(grid.Value()), Move(textInput),
+                                         Move(checks), Move(numeric), Move(comboSample)});
 }
 
 } // namespace rocks::ui::gallery

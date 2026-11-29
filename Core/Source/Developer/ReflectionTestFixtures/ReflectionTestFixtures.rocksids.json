@@ -3345,6 +3345,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::NotifyWidget::maybeSpan",
+      "id": "152b4ef74b7240419e4baf65d97e1c5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::NotifyWidget::nickname",
       "id": "0a11266113a34cc4bda334b07d0c4ace",
       "aliases": [],
@@ -3354,6 +3361,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::NotifyWidget::note",
       "id": "1b49823035ee41fea13e570eee193883",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::NotifyWidget::payload",
+      "id": "bdc4bc4721f141c1b55e546d35901cdf",
       "aliases": [],
       "retired": false
     },

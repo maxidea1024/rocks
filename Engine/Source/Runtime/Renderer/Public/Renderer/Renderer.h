@@ -30,7 +30,7 @@
 //
 // 사용 예(렌더 lane):
 //   render::Renderer renderer(allocator, {&scheduler, lane.FrameSlots()});
-//   if (auto applied = renderer.ApplyFrame(packet); !applied) { ... }   // 할당 실패
+//   if (auto applied = renderer.ApplyFrame(packet, context.FrameNumber()); !applied) { ... }
 //   for (const render::RenderViewResult& view : renderer.Views()) { ... }
 //
 // 스레드: 렌더 lane 전용이다(동기화 없음).
@@ -82,11 +82,13 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    // packet의 변경을 적용하고 view 결과를 만든 뒤 프레임 번호를 올린다. 장면 행·메시 표 용량을
-    // 먼저 확보하므로 할당 실패면 packet이 바뀌지 않는다. 예외: 메시 desc 목록 복사의 할당 실패는
-    // 앞선 메시 추가가 남고 그 뒤 변경은 적용하지 않는다(렌더러 프레임 실패). view 단계의 할당
-    // 실패는 장면 변경이 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과 없음).
-    Result<void> ApplyFrame(const RendererFramePacket& packet) noexcept;
+    // packet의 변경을 적용하고 view 결과를 만든다. frameNumber는 lane 프레임
+    // 번호(RenderFrameContext:: FrameNumber — 22.9.2절)이고 그 장면의 직전 적용보다 커야
+    // 한다(아니면 InvalidArgument, 아무것도 바꾸지 않는다). 장면 행·메시 표 용량을 먼저 확보하므로
+    // 할당 실패면 packet이 바뀌지 않는다. 예외: 메시 desc 목록 복사의 할당 실패는 앞선 메시 추가가
+    // 남고 그 뒤 변경은 적용하지 않는다(렌더러 프레임 실패). view 단계의 할당 실패는 장면 변경이
+    // 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과 없음).
+    Result<void> ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept;
 
     // 장면을 버린다(인스턴스를 지우고 메시 사용자 수를 내린다, 그 장면의 ViewHistory도 버린다).
     // 없으면 NotFound다.
@@ -132,7 +134,7 @@ public:
         return frameSlots_ + 1;
     }
 
-    // 마지막으로 적용한 프레임 번호다(처음 0, 적용마다 1씩).
+    // 마지막으로 적용에 성공한 프레임 번호다(처음 0).
     uint64 FrameNumber() const noexcept {
         return frame_;
     }

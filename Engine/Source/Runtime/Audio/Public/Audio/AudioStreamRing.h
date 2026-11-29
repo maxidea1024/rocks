@@ -83,6 +83,10 @@ public:
     // 읽을 수 있는 frame 수다.
     uint32 ReadableFrames() const noexcept;
 
+    // 소비자가 한 번이라도 읽었는지다(읽기 위치 > 0 — voice가 시작했다). 생산자가 굶음 판정에
+    // 쓴다(3.46.9절).
+    bool HasConsumed() const noexcept;
+
     // 상태다. Ended·Failed를 보았으면 그때까지 쓴 PCM은 ReadableFrames에 이미 들어 있다.
     AudioStreamState State() const noexcept;
 

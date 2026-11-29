@@ -472,6 +472,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::adjustBrightness",
+      "id": "b22025df8f174e6495ceaf24defac4a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::adjustBrightnessCurve",
+      "id": "b04c81e9c68f4d37bf82579514bdb245",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::adjustHue",
+      "id": "664f0e565f594392bd88624bf2917658",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::adjustMaxAlpha",
+      "id": "f4add95c96a34e3a94484344746325d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::adjustMinAlpha",
+      "id": "409384d883f744228be77875fc5f20bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::adjustRGBCurve",
+      "id": "401d091354cf439ea6a8de562369843a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::adjustSaturation",
+      "id": "d5533f6af46447eaa8ad13a02a605989",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::adjustVibrance",
+      "id": "c988ad717c3b42688f9515601d59d71c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::alphaCoverage",
       "id": "690ffa5295e544628fc50a968d5b1451",
       "aliases": [],
@@ -481,6 +537,27 @@
       "kind": "field",
       "name": "rocks::TextureBuildSettings::alphaCoverageThresholds",
       "id": "1ba1c3b909c6429ba40b09157f6b42b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::chromaKey",
+      "id": "5b8e3a683bd046808a55a500c837c6dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::chromaKeyColor",
+      "id": "a63b77902f3a42ab9f37af2d9a2f8806",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::chromaKeyThreshold",
+      "id": "bb6e4c18e8ca45e883a27d87c1d8e72c",
       "aliases": [],
       "retired": false
     },

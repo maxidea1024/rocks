@@ -10,6 +10,8 @@
 #include <PlatformWindow/Window.h>
 
 #include "../Common/GamepadMotorMapping.h"
+#include "../Common/ModifierLatch.h"
+#include "../Common/PointerLock.h"
 #include "../Common/PointerTouchMapping.h"
 #include "../Common/TextInputSession.h"
 #include "Win64TextServices.h"
@@ -258,6 +260,33 @@ Key ExtendedKey(uint32 scanCode) noexcept {
     }
 }
 
+// GetAsyncKeyState 결과에서 지금 눌림을 뜻하는 비트다.
+constexpr SHORT AsyncKeyDownMask = static_cast<SHORT>(0x8000);
+
+// modifier 키의 좌우 구분 가상 키다(놓친 뗌 확인 — 23.5a절). modifier가 아니면 0이다.
+int ModifierVirtualKey(Key key) noexcept {
+    switch (key) {
+    case Key::LeftShift:
+        return VK_LSHIFT;
+    case Key::RightShift:
+        return VK_RSHIFT;
+    case Key::LeftControl:
+        return VK_LCONTROL;
+    case Key::RightControl:
+        return VK_RCONTROL;
+    case Key::LeftAlt:
+        return VK_LMENU;
+    case Key::RightAlt:
+        return VK_RMENU;
+    case Key::LeftSuper:
+        return VK_LWIN;
+    case Key::RightSuper:
+        return VK_RWIN;
+    default:
+        return 0;
+    }
+}
+
 // lParam의 스캔코드(16–23비트)와 확장 플래그(24비트)로 물리 키를 정한다.
 Key KeyFromMessage(LPARAM lParam) noexcept {
     const uint32 scanCode = static_cast<uint32>((lParam >> 16) & 0xFF);
@@ -298,6 +327,107 @@ public:
             SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
             DestroyWindow(window_);
         }
+
+        // 창이 쓰던 아이콘은 창을 지운 뒤 지운다.
+        if (bigIcon_ != nullptr) {
+            DestroyIcon(bigIcon_);
+        }
+
+        if (smallIcon_ != nullptr) {
+            DestroyIcon(smallIcon_);
+        }
+    }
+
+    // OS 크기 target 이상 중 가장 작은 그림, 없으면 가장 큰 그림이다(19.6절).
+    static const WindowIconImage& PickIcon(Span<const WindowIconImage> icons, int target) noexcept {
+        const WindowIconImage* above = nullptr;
+        const WindowIconImage* largest = &icons[0];
+        for (const WindowIconImage& icon : icons) {
+            if (icon.width > largest->width) {
+                largest = &icon;
+            }
+
+            if (static_cast<int>(icon.width) >= target && (!above || icon.width < above->width)) {
+                above = &icon;
+            }
+        }
+
+        return above ? *above : *largest;
+    }
+
+    // straight alpha RGBA 그림으로 HICON을 만든다(32비트 BGRA DIB + 빈 mask). 실패면 nullptr다.
+    static HICON MakeIcon(const WindowIconImage& image) noexcept {
+        BITMAPV5HEADER header{};
+        header.bV5Size = sizeof(header);
+        header.bV5Width = static_cast<LONG>(image.width);
+        // 음수 높이는 첫 줄이 위인 DIB다.
+        header.bV5Height = -static_cast<LONG>(image.height);
+        header.bV5Planes = 1;
+        header.bV5BitCount = 32;
+        header.bV5Compression = BI_BITFIELDS;
+        header.bV5RedMask = 0x00FF0000;
+        header.bV5GreenMask = 0x0000FF00;
+        header.bV5BlueMask = 0x000000FF;
+        header.bV5AlphaMask = 0xFF000000;
+        void* bits = nullptr;
+        HDC screen = GetDC(nullptr);
+        HBITMAP color = CreateDIBSection(screen, reinterpret_cast<const BITMAPINFO*>(&header),
+                                         DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, screen);
+        if (color == nullptr) {
+            return nullptr;
+        }
+
+        auto* pixels = static_cast<uint8*>(bits);
+        for (usize i = 0; i < image.rgba.Size(); i += 4) {
+            pixels[i] = image.rgba[i + 2];
+            pixels[i + 1] = image.rgba[i + 1];
+            pixels[i + 2] = image.rgba[i];
+            pixels[i + 3] = image.rgba[i + 3];
+        }
+
+        HBITMAP mask = CreateBitmap(static_cast<int>(image.width), static_cast<int>(image.height),
+                                    1, 1, nullptr);
+        HICON icon = nullptr;
+        if (mask != nullptr) {
+            ICONINFO info{TRUE, 0, 0, mask, color};
+            icon = CreateIconIndirect(&info);
+            DeleteObject(mask);
+        }
+
+        DeleteObject(color);
+        return icon;
+    }
+
+    // 창 아이콘(작업 표시줄·Alt+Tab·OS 제목 막대)을 건다(19.6절). 만들지 못하면 경고를 남기고 OS
+    // 기본 아이콘으로 둔다.
+    void ApplyIcons(Span<const WindowIconImage> icons, UINT dpi) noexcept {
+        if (icons.IsEmpty()) {
+            return;
+        }
+
+        HICON big = MakeIcon(PickIcon(icons, GetSystemMetricsForDpi(SM_CXICON, dpi)));
+        HICON small = MakeIcon(PickIcon(icons, GetSystemMetricsForDpi(SM_CXSMICON, dpi)));
+        if (big == nullptr || small == nullptr) {
+            Log::Warning(LogPlatformWindow,
+                         "Could not create the window icon (error {Error}); keeping the default "
+                         "icon",
+                         static_cast<uint64>(GetLastError()));
+            if (big != nullptr) {
+                DestroyIcon(big);
+            }
+
+            if (small != nullptr) {
+                DestroyIcon(small);
+            }
+
+            return;
+        }
+
+        SendMessageW(window_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
+        SendMessageW(window_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
+        bigIcon_ = big;
+        smallIcon_ = small;
     }
 
     // 이 스레드의 OS 메시지를 모두 디스패치한다. 창 프로시저가 입력을 그 창의 대기 큐에 넣는다.
@@ -316,6 +446,11 @@ public:
 
             TranslateMessage(&message);
             DispatchMessageW(&message);
+        }
+
+        // 키를 누르지 않고 마우스만 써도 놓친 modifier 뗌이 풀린다(23.5a절).
+        for (Win64Window* window = threadWindows; window; window = window->next_) {
+            window->ReconcileModifiers();
         }
     }
 
@@ -408,6 +543,7 @@ public:
         // 깜빡이지 않는다.
         const UINT dpi = GetDpiForWindow(window_);
         dpiScale_ = static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
+        ApplyIcons(desc.icons, dpi != 0 ? dpi : USER_DEFAULT_SCREEN_DPI);
         if (dpi != USER_DEFAULT_SCREEN_DPI && dpi != 0) {
             RECT scaled = {0, 0, MulDiv(static_cast<int>(desc.width), dpi, USER_DEFAULT_SCREEN_DPI),
                            MulDiv(static_cast<int>(desc.height), dpi, USER_DEFAULT_SCREEN_DPI)};
@@ -587,7 +723,7 @@ public:
             (!captured && GetCursorPos(&point) && WindowFromPoint(point) == window_ &&
              ScreenToClient(window_, &point) && GetClientRect(window_, &client) &&
              PtInRect(&client, point))) {
-            SetCursor(cursorHidden_ ? nullptr : cursor_);
+            SetCursor(CursorHidden() ? nullptr : cursor_);
         }
     }
 
@@ -599,14 +735,7 @@ public:
         }
 
         cursorHidden_ = !visible;
-        POINT point{};
-        RECT client{};
-        if (GetCursorPos(&point) && WindowFromPoint(point) == window_ &&
-            ScreenToClient(window_, &point) && GetClientRect(window_, &client) &&
-            PtInRect(&client, point)) {
-            SetCursor(cursorHidden_ ? nullptr : cursor_);
-        }
-
+        RefreshCursorOverClient();
         return Result<void>::Success();
     }
 
@@ -614,6 +743,38 @@ public:
         AssertOwnerThread();
         mouseLocked_ = locked;
         ApplyMouseClip();
+        return Result<void>::Success();
+    }
+
+    // 끄는 동안의 잠금이다(23.5절). 이동량은 WM_MOUSEMOVE를 바꾸는 자리에서 잰다(PointerLock).
+    Result<void> LockPointer(float x, float y) noexcept override {
+        AssertOwnerThread();
+        pointerLock_.Lock(x, y);
+        RefreshCursorOverClient();
+        return Result<void>::Success();
+    }
+
+    void UnlockPointer() noexcept override {
+        AssertOwnerThread();
+        if (!pointerLock_.IsLocked()) {
+            return;
+        }
+
+        pointerLock_.Unlock();
+        RefreshCursorOverClient();
+    }
+
+    Result<void> SetCursorPosition(float x, float y) noexcept override {
+        AssertOwnerThread();
+        if (!focused_) {
+            return Result<void>::Success();
+        }
+
+        if (!WarpCursor(x, y)) {
+            return Result<void>::Failure(ErrorCode::IoError);
+        }
+
+        pointerLock_.NoteWarp(x, y);
         return Result<void>::Success();
     }
 
@@ -1189,10 +1350,53 @@ private:
         }
     }
 
+    // OS가 다른 창에 준 modifier 뗌을 보정한다(23.5a절 — UE CheckForShiftUpEvents를 모든
+    // modifier로). Win+. 이모지 패널은 Win 뗌을 가져가고 창 초점은 그대로다.
+    void ReconcileModifiers() noexcept {
+        const uint8 held = modifiers_.Held();
+        if (held == 0) {
+            return;
+        }
+
+        // 스레드 큐에 키 메시지가 남았으면 진짜 뗌이 순서대로 오게 둔다.
+        const bool pending = (HIWORD(GetQueueStatus(QS_KEY)) & QS_KEY) != 0;
+        uint8 physical = 0;
+        for (uint32 i = 0; i < ModifierLatch::Capacity; ++i) {
+            const auto bit = static_cast<uint8>(1u << i);
+            if ((held & bit) != 0 &&
+                (GetAsyncKeyState(ModifierVirtualKey(ModifierLatch::KeyOf(bit))) &
+                 AsyncKeyDownMask) != 0) {
+                physical = static_cast<uint8>(physical | bit);
+            }
+        }
+
+        input::Key released[ModifierLatch::Capacity] = {};
+        const uint32 count = modifiers_.Reconcile(pending, physical, released);
+        for (uint32 i = 0; i < count; ++i) {
+            Log::Info(LogWin64Window,
+                      "Releasing {Key}: the system no longer holds it but the window did not "
+                      "receive its key-up",
+                      input::KeyName(released[i]));
+            Push(input::InputEvent::KeyUp(released[i]));
+        }
+    }
+
     void MouseButton(input::MouseButton button, bool down, LPARAM position,
                      uint8 clicks = 1) noexcept {
-        const float x = static_cast<float>(static_cast<int16>(LOWORD(position)));
-        const float y = static_cast<float>(static_cast<int16>(HIWORD(position)));
+        if (down) {
+            ReconcileModifiers();
+        }
+
+        float x = static_cast<float>(static_cast<int16>(LOWORD(position)));
+        float y = static_cast<float>(static_cast<int16>(HIWORD(position)));
+        // 잠금 중 버튼 위치는 잠금 자리다(23.5절 — 커서는 보이지 않고 그 자리에 붙어 있다).
+        if (pointerLock_.IsLocked()) {
+            x = pointerLock_.AnchorX();
+            y = pointerLock_.AnchorY();
+        } else {
+            pointerLock_.NoteMove(x, y);
+        }
+
         // 버튼을 누른 채 창 밖으로 나가도 놓기 이벤트를 받도록 캡처한다.
         const uint32 bit = 1u << static_cast<uint32>(button);
         if (down) {
@@ -1539,8 +1743,8 @@ private:
             break;
         case WM_SETCURSOR:
             if (reinterpret_cast<HWND>(wParam) == window_ && LOWORD(lParam) == HTCLIENT &&
-                (cursor_ || cursorHidden_)) {
-                SetCursor(cursorHidden_ ? nullptr : cursor_);
+                (cursor_ || CursorHidden())) {
+                SetCursor(CursorHidden() ? nullptr : cursor_);
                 return TRUE;
             }
             break;
@@ -1582,8 +1786,12 @@ private:
             return 0;
         case WM_KILLFOCUS: {
             focused_ = false;
-            // 초점이 없는 창이 커서를 가두지 않는다(다른 창·OS를 쓸 수 있게).
+            // 초점이 없는 창이 커서를 가두지 않는다(다른 창·OS를 쓸 수 있게). 끄는 동안의 잠금도
+            // 푼다(UI는 FocusLost로 capture를 푼다 — 23.5절).
             ReleaseMouseClip();
+            UnlockPointer();
+            // FocusLost가 입력 상태 전체를 되돌린다 — 적힌 modifier도 비운다(23.5a절).
+            modifiers_.Clear();
             capturedButtons_ = 0;
             if (GetCapture() == window_) {
                 ReleaseCapture();
@@ -1619,9 +1827,11 @@ private:
             break;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
+            ReconcileModifiers();
             const Key key = KeyFromMessage(lParam);
             const bool repeat = ((lParam >> 30) & 1) != 0;
             if (key != Key::None) {
+                modifiers_.NoteDown(key);
                 Push(input::InputEvent::KeyDown(key, repeat));
             }
 
@@ -1638,10 +1848,15 @@ private:
             break;
         case WM_KEYUP:
         case WM_SYSKEYUP: {
+            // 이 메시지의 키를 먼저 지운 뒤 나머지를 보정한다 — 메시지가 이미 큐에서 빠져 이 키는
+            // 비동기 상태도 뗌이라, 먼저 보정하면 정상 뗌을 놓친 뗌으로 잘못 본다.
             const Key key = KeyFromMessage(lParam);
-            if (key != Key::None) {
+            // 보정 뒤 늦게 온 뗌·창 밖에서 누른 modifier의 뗌은 버린다(23.5a절).
+            if (key != Key::None && modifiers_.NoteUp(key)) {
                 Push(input::InputEvent::KeyUp(key));
             }
+
+            ReconcileModifiers();
             break;
         }
 
@@ -1688,6 +1903,7 @@ private:
             }
             break;
         case WM_CHAR:
+            ReconcileModifiers();
             PushText(static_cast<wchar_t>(wParam));
             return 0;
         case WM_MOUSELEAVE: {
@@ -1706,9 +1922,28 @@ private:
                 trackingMouse_ = TrackMouseEvent(&tracking) != FALSE;
             }
 
-            Push(input::InputEvent::MouseMove(
-                static_cast<float>(static_cast<int16>(LOWORD(lParam))),
-                static_cast<float>(static_cast<int16>(HIWORD(lParam)))));
+            {
+                const float x = static_cast<float>(static_cast<int16>(LOWORD(lParam)));
+                const float y = static_cast<float>(static_cast<int16>(HIWORD(lParam)));
+                if (!pointerLock_.IsLocked()) {
+                    pointerLock_.NoteMove(x, y);
+                    Push(input::InputEvent::MouseMove(x, y));
+                    return 0;
+                }
+
+                // 잠금 중: 이동량을 싣고 커서를 잠금 자리로 되돌린다. 되돌림이 만든 이동은
+                // 이동량 0이라 내지 않는다(23.5절).
+                const PointerLockMove move = pointerLock_.Move(x, y);
+                if (move.warp) {
+                    (void)WarpCursor(move.x, move.y);
+                }
+
+                if (move.push) {
+                    Push(input::InputEvent::MouseMoveRelative(move.x, move.y, move.deltaX,
+                                                              move.deltaY));
+                }
+            }
+
             return 0;
         case WM_LBUTTONDBLCLK:
         case WM_LBUTTONDOWN:
@@ -1868,6 +2103,28 @@ private:
         ReleaseMouseClip();
     }
 
+    // client 영역 위의 커서를 숨김 상태에 맞춘다(SetCursorVisible·LockPointer 뒤).
+    void RefreshCursorOverClient() noexcept {
+        POINT point{};
+        RECT client{};
+        if (GetCursorPos(&point) && WindowFromPoint(point) == window_ &&
+            ScreenToClient(window_, &point) && GetClientRect(window_, &client) &&
+            PtInRect(&client, point)) {
+            SetCursor(CursorHidden() ? nullptr : cursor_);
+        }
+    }
+
+    // SetCursorVisible(false)이거나 끄는 동안 잠갔으면 client 영역에서 빈 커서다.
+    bool CursorHidden() const noexcept {
+        return cursorHidden_ || pointerLock_.IsLocked();
+    }
+
+    // 커서를 client (x, y)로 옮긴다.
+    bool WarpCursor(float x, float y) noexcept {
+        POINT point{static_cast<LONG>(x), static_cast<LONG>(y)};
+        return ClientToScreen(window_, &point) != FALSE && SetCursorPos(point.x, point.y) != FALSE;
+    }
+
     // 이 창이 건 잠금만 푼다(다른 프로그램의 ClipCursor를 지우지 않게).
     void ReleaseMouseClip() noexcept {
         if (clipping_) {
@@ -1883,6 +2140,13 @@ private:
     // SetMouseLocked 값과 지금 이 창이 ClipCursor를 걸었는지다.
     bool mouseLocked_ = false;
     bool clipping_ = false;
+    // 끄는 동안 커서를 붙여 두는 잠금이다(23.5절 — LockPointer).
+    PointerLock pointerLock_;
+    // 창에 건 OS 아이콘이다(19.6절 — 없으면 nullptr).
+    HICON bigIcon_ = nullptr;
+    HICON smallIcon_ = nullptr;
+    // 누름을 보고한 modifier다(23.5a절 — 놓친 뗌 보정).
+    ModifierLatch modifiers_;
     // UI가 게시한 영역 지도다(OS 질의가 다른 스레드에서 와도 읽도록 잠금 아래 둔다).
     mutable Mutex regionGate_;
     input::WindowRegionMap regionMap_;
@@ -2147,7 +2411,8 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
         return Result<UniquePtr<Window>>::Failure(error);
     };
 
-    if (desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8()) {
+    if (desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8() ||
+        !AreWindowIconsValid(desc.icons)) {
         return fail(ErrorCode::InvalidArgument, nullptr, 0);
     }
 

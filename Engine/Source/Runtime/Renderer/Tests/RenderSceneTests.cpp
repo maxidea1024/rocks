@@ -228,7 +228,7 @@ TEST(RenderScene_ApplyOrderWithinPacket) {
     RendererFramePacket first = Packet(SceneA);
     first.changes.meshAdds = meshAdds;
     first.changes.adds = adds;
-    REQUIRE(renderer.ApplyFrame(first));
+    REQUIRE(renderer.ApplyFrame(first, renderer.FrameNumber() + 1));
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
     CHECK(scene->IsAlive(Instance(0)));
@@ -243,7 +243,7 @@ TEST(RenderScene_ApplyOrderWithinPacket) {
     second.changes.removes = removes;
     second.changes.adds = readds;
     second.changes.meshRemoves = meshRemoves;
-    REQUIRE(renderer.ApplyFrame(second));
+    REQUIRE(renderer.ApplyFrame(second, renderer.FrameNumber() + 1));
     CHECK(!scene->IsAlive(Instance(0)));
     CHECK(scene->IsAlive(Instance(0, 2)));
     CHECK(renderer.Meshes().Contains(MeshId(0)));
@@ -257,7 +257,7 @@ TEST(RenderScene_ApplyOrderWithinPacket) {
     RendererFramePacket third = Packet(SceneA);
     third.changes.removes = lastRemoves;
     third.changes.meshRemoves = meshRemoves;
-    REQUIRE(renderer.ApplyFrame(third));
+    REQUIRE(renderer.ApplyFrame(third, renderer.FrameNumber() + 1));
     CHECK(!renderer.Meshes().Contains(MeshId(0)));
     CHECK(scene->LiveCount() == 0);
     CHECK(renderer.FrameNumber() == 3);
@@ -293,7 +293,7 @@ TEST(RenderScene_ContractViolationsAreIgnoredWithError) {
     packet.changes.transforms = transforms;
     packet.changes.flagUpdates = flags;
     packet.changes.meshRemoves = meshRemoves;
-    REQUIRE(renderer.ApplyFrame(packet));
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
 
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
@@ -327,7 +327,7 @@ TEST(RenderScene_PreviousTransformFollowsMovedList) {
     RendererFramePacket added = Packet(SceneA);
     added.changes.meshAdds = meshAdds;
     added.changes.adds = adds;
-    REQUIRE(renderer.ApplyFrame(added));
+    REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
     CHECK(scene->PreviousLocalToWorld(0) == start);
@@ -338,20 +338,20 @@ TEST(RenderScene_PreviousTransformFollowsMovedList) {
                                              {Instance(1), step3, Vec3d(), true}};
     RendererFramePacket moving = Packet(SceneA);
     moving.changes.transforms = moves;
-    REQUIRE(renderer.ApplyFrame(moving));
+    REQUIRE(renderer.ApplyFrame(moving, renderer.FrameNumber() + 1));
     CHECK(scene->LocalToWorld(0) == step2);
     CHECK(scene->PreviousLocalToWorld(0) == start);
     CHECK(scene->PreviousLocalToWorld(1) == step3);
     CHECK(scene->DirtyRows().Size() == 2);
 
     // 프레임 3: 갱신 없음 → 행 0만 이전 = 현재로 바뀌고 변경 행이다(행 1은 이미 같다).
-    REQUIRE(renderer.ApplyFrame(Packet(SceneA)));
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA), renderer.FrameNumber() + 1));
     CHECK(scene->PreviousLocalToWorld(0) == step2);
     CHECK(scene->DirtyRows().Size() == 1 && scene->DirtyRows()[0] == 0);
     CHECK(scene->DirtyFrame(0) == 3);
 
     // 프레임 4: 변경 없음.
-    REQUIRE(renderer.ApplyFrame(Packet(SceneA)));
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA), renderer.FrameNumber() + 1));
     CHECK(scene->DirtyRows().IsEmpty());
 
     // 프레임 5–6: teleport 뒤 같은 프레임의 보통 갱신도 이전 = 현재다.
@@ -359,10 +359,10 @@ TEST(RenderScene_PreviousTransformFollowsMovedList) {
                                                         {Instance(0), step3, Vec3d(), false}};
     RendererFramePacket teleported = Packet(SceneA);
     teleported.changes.transforms = teleportThenMove;
-    REQUIRE(renderer.ApplyFrame(teleported));
+    REQUIRE(renderer.ApplyFrame(teleported, renderer.FrameNumber() + 1));
     CHECK(scene->LocalToWorld(0) == step3);
     CHECK(scene->PreviousLocalToWorld(0) == step3);
-    REQUIRE(renderer.ApplyFrame(Packet(SceneA)));
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA), renderer.FrameNumber() + 1));
     CHECK(scene->DirtyRows().IsEmpty());
 }
 
@@ -381,7 +381,7 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
     RendererFramePacket added = Packet(SceneA);
     added.changes.meshAdds = meshAdds;
     added.changes.adds = adds;
-    REQUIRE(renderer.ApplyFrame(added));
+    REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
     CHECK(scene->DrawItemRebuilds() == 1);
@@ -400,7 +400,7 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
         {Instance(0), Mat4d::Translation(Vec3d(5.0, 0.0, 0.0)), Vec3d(), false}};
     RendererFramePacket moved = Packet(SceneA);
     moved.changes.transforms = same;
-    REQUIRE(renderer.ApplyFrame(moved));
+    REQUIRE(renderer.ApplyFrame(moved, renderer.FrameNumber() + 1));
     CHECK(scene->DrawItemRebuilds() == 1);
 
     // 음수 행렬식(x 반전)은 Front로 다시 만든다.
@@ -408,7 +408,7 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
         {Instance(0), Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0)), Vec3d(), false}};
     RendererFramePacket flipped = Packet(SceneA);
     flipped.changes.transforms = mirrored;
-    REQUIRE(renderer.ApplyFrame(flipped));
+    REQUIRE(renderer.ApplyFrame(flipped, renderer.FrameNumber() + 1));
     CHECK(scene->NegativeDeterminant(0));
     CHECK(scene->DrawItemRebuilds() == 2);
     CHECK(scene->DrawItem(0, render::MeshPass::DepthPrepass).cull == graphics::CullMode::Front);
@@ -416,7 +416,7 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
     const RenderInstanceFlagsUpdate flags[] = {{Instance(0), render::RenderInstanceCastShadow}};
     RendererFramePacket flagged = Packet(SceneA);
     flagged.changes.flagUpdates = flags;
-    REQUIRE(renderer.ApplyFrame(flagged));
+    REQUIRE(renderer.ApplyFrame(flagged, renderer.FrameNumber() + 1));
     CHECK(scene->Flags(0) == render::RenderInstanceCastShadow);
     CHECK(scene->DirtyRows().Size() == 1);
 }
@@ -432,10 +432,10 @@ TEST(Renderer_ScenesAreSeparatedById) {
     RendererFramePacket a = Packet(SceneA);
     a.changes.meshAdds = meshAdds;
     a.changes.adds = adds;
-    REQUIRE(renderer.ApplyFrame(a));
+    REQUIRE(renderer.ApplyFrame(a, renderer.FrameNumber() + 1));
     RendererFramePacket b = Packet(SceneB);
     b.changes.adds = adds;
-    REQUIRE(renderer.ApplyFrame(b));
+    REQUIRE(renderer.ApplyFrame(b, renderer.FrameNumber() + 1));
     CHECK(renderer.FindScene(SceneA)->IsAlive(Instance(0)));
     CHECK(renderer.FindScene(SceneB)->IsAlive(Instance(0)));
     CHECK(renderer.Meshes().UserCount(MeshId(0)) == 2);
@@ -447,7 +447,7 @@ TEST(Renderer_ScenesAreSeparatedById) {
     const RenderMeshId meshRemoves[] = {MeshId(0)};
     RendererFramePacket removed = Packet(SceneA);
     removed.changes.meshRemoves = meshRemoves;
-    REQUIRE(renderer.ApplyFrame(removed));
+    REQUIRE(renderer.ApplyFrame(removed, renderer.FrameNumber() + 1));
     CHECK(renderer.Meshes().LiveCount() == 0);
 }
 
@@ -510,8 +510,8 @@ TEST(Renderer_SamePacketsSameSceneState) {
         packet.changes.removes = Span<const RenderInstanceId>(removes, removeCount);
         packet.changes.transforms = Span<const RenderInstanceTransform>(transforms, transformCount);
         packet.changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(flags, flagCount);
-        REQUIRE(first.ApplyFrame(packet));
-        REQUIRE(second.ApplyFrame(packet));
+        REQUIRE(first.ApplyFrame(packet, first.FrameNumber() + 1));
+        REQUIRE(second.ApplyFrame(packet, second.FrameNumber() + 1));
 
         const RenderScene* a = first.FindScene(SceneA);
         const RenderScene* b = second.FindScene(SceneA);
@@ -571,7 +571,7 @@ TEST(RenderScene_SamePacketCommandsAndLimits) {
     first.changes.meshAdds = meshAdds;
     first.changes.adds = adds;
     first.changes.transforms = transforms;
-    REQUIRE(renderer.ApplyFrame(first));
+    REQUIRE(renderer.ApplyFrame(first, renderer.FrameNumber() + 1));
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
     CHECK(scene->RowCount() == 2);
@@ -588,7 +588,7 @@ TEST(RenderScene_SamePacketCommandsAndLimits) {
     second.changes.removes = removes;
     second.changes.transforms = removedMove;
     second.changes.flagUpdates = flags;
-    REQUIRE(renderer.ApplyFrame(second));
+    REQUIRE(renderer.ApplyFrame(second, renderer.FrameNumber() + 1));
     CHECK(scene->ContractViolations() == 4);
     CHECK(logs.Count(LogLevel::Error, SceneViolationTemplate) == 4);
 
@@ -598,22 +598,22 @@ TEST(RenderScene_SamePacketCommandsAndLimits) {
     const RenderMeshId meshRemoves[] = {MeshId(0)};
     RendererFramePacket other = Packet(SceneB);
     other.changes.adds = otherAdds;
-    REQUIRE(renderer.ApplyFrame(other));
+    REQUIRE(renderer.ApplyFrame(other, renderer.FrameNumber() + 1));
     RendererFramePacket third = Packet(SceneA);
     third.changes.removes = sceneARemoves;
     third.changes.meshRemoves = meshRemoves;
-    REQUIRE(renderer.ApplyFrame(third));
+    REQUIRE(renderer.ApplyFrame(third, renderer.FrameNumber() + 1));
     CHECK(renderer.Meshes().Contains(MeshId(0)));
     CHECK(renderer.MeshContractViolations() == 2);
     REQUIRE(renderer.RemoveScene(SceneB));
     RendererFramePacket fourth = Packet(SceneA);
     fourth.changes.meshRemoves = meshRemoves;
-    REQUIRE(renderer.ApplyFrame(fourth));
+    REQUIRE(renderer.ApplyFrame(fourth, renderer.FrameNumber() + 1));
     CHECK(!renderer.Meshes().Contains(MeshId(0)));
     const RenderMeshAdd staleAdd[] = {{MeshId(0, 1), mesh.desc}};
     RendererFramePacket fifth = Packet(SceneA);
     fifth.changes.meshAdds = staleAdd;
-    REQUIRE(renderer.ApplyFrame(fifth));
+    REQUIRE(renderer.ApplyFrame(fifth, renderer.FrameNumber() + 1));
     CHECK(!renderer.Meshes().Contains(MeshId(0, 1)));
     CHECK(renderer.MeshContractViolations() == 3);
     CHECK(logs.Count(LogLevel::Error, MeshAddViolationTemplate) == 2);
@@ -635,24 +635,24 @@ TEST(RenderScene_MovedRowRemovedAndReaddedStaysClean) {
     RendererFramePacket first = Packet(SceneA);
     first.changes.meshAdds = meshAdds;
     first.changes.adds = adds;
-    REQUIRE(renderer.ApplyFrame(first));
+    REQUIRE(renderer.ApplyFrame(first, renderer.FrameNumber() + 1));
 
     const RenderInstanceTransform transforms[] = {{Instance(0), moved, Vec3d(), false}};
     RendererFramePacket second = Packet(SceneA);
     second.changes.transforms = transforms;
-    REQUIRE(renderer.ApplyFrame(second));
+    REQUIRE(renderer.ApplyFrame(second, renderer.FrameNumber() + 1));
 
     const RenderInstanceId removes[] = {Instance(0)};
     const RenderInstanceAdd readds[] = {{Instance(0, 2), InstanceDesc(MeshId(0), readded)}};
     RendererFramePacket third = Packet(SceneA);
     third.changes.removes = removes;
     third.changes.adds = readds;
-    REQUIRE(renderer.ApplyFrame(third));
+    REQUIRE(renderer.ApplyFrame(third, renderer.FrameNumber() + 1));
     const RenderScene* scene = renderer.FindScene(SceneA);
     CHECK(scene->LocalToWorld(0) == readded);
     CHECK(scene->PreviousLocalToWorld(0) == readded);
     CHECK(scene->DirtyRows().Size() == 1);
-    REQUIRE(renderer.ApplyFrame(Packet(SceneA)));
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA), renderer.FrameNumber() + 1));
     CHECK(scene->DirtyRows().IsEmpty());
 }
 
@@ -678,6 +678,29 @@ TEST(RenderScene_FrameNumberMustIncrease) {
     REQUIRE(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, 3));
     scene.Clear(meshes);
     CHECK(meshes.UserCount(MeshId(0)) == 0);
+}
+
+// 시험 11(22.9.2절): ApplyFrame의 프레임 번호는 lane 프레임 번호다. 같은 lane 프레임에 장면 여럿을
+// 적용할 수 있고(장면마다 단조 증가), 그 장면의 직전 번호 이하는 InvalidArgument이며 메시 추가도
+// 하지 않는다.
+TEST(Renderer_FrameNumberIsLaneFrame) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    TestMesh mesh;
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA), 5));
+    REQUIRE(renderer.ApplyFrame(Packet(SceneB), 5));
+    CHECK(renderer.FrameNumber() == 5);
+
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
+    RendererFramePacket stale = Packet(SceneA);
+    stale.changes.meshAdds = meshAdds;
+    CHECK(renderer.ApplyFrame(stale, 5).Error() == ErrorCode::InvalidArgument);
+    CHECK(renderer.ApplyFrame(stale, 4).Error() == ErrorCode::InvalidArgument);
+    CHECK(!renderer.Meshes().Contains(MeshId(0)));
+    REQUIRE(renderer.ApplyFrame(stale, 7));
+    CHECK(renderer.Meshes().Contains(MeshId(0)));
+    CHECK(renderer.FindScene(SceneA)->LastFrame() == 7);
 }
 
 } // namespace render_scene_tests_file

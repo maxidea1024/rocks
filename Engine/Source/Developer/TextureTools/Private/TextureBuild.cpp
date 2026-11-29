@@ -30,9 +30,14 @@ using texture_build_detail::EncodeOptions;
 using texture_build_detail::Green;
 using texture_build_detail::Level;
 using texture_build_detail::Red;
+using texture_build_detail::build_adjust::AdjustLevel;
+using texture_build_detail::build_adjust::AdjustParams;
+using texture_build_detail::build_adjust::AdjustParamsFor;
+using texture_build_detail::build_adjust::AlphaTransparent;
+using texture_build_detail::build_adjust::ComputeBokehAlpha;
+using texture_build_detail::build_adjust::SourceAlphaRange;
 using texture_build_detail::build_encode::Clamp01NansTo0;
 using texture_build_detail::build_encode::Encode;
-using texture_build_detail::build_encode::HasTransparentAlpha;
 using texture_build_detail::build_encode::Replicate;
 using texture_build_detail::build_mips::GenerateMipChain;
 using texture_build_detail::build_mips::Half;
@@ -474,6 +479,18 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
                                            static_cast<float>(texture.alphaCoverageThresholds.z),
                                            static_cast<float>(texture.alphaCoverageThresholds.w)};
     }
+    // 색 보정·chroma key(UE TDD 1148–1155·1349–1351 — 그대로).
+    out.adjustBrightness = texture.adjustBrightness;
+    out.adjustBrightnessCurve = texture.adjustBrightnessCurve;
+    out.adjustVibrance = texture.adjustVibrance;
+    out.adjustSaturation = texture.adjustSaturation;
+    out.adjustRGBCurve = texture.adjustRGBCurve;
+    out.adjustHue = texture.adjustHue;
+    out.adjustMinAlpha = texture.adjustMinAlpha;
+    out.adjustMaxAlpha = texture.adjustMaxAlpha;
+    out.chromaKey = texture.chromaKeyTexture;
+    out.chromaKeyThreshold = texture.chromaKeyThreshold;
+    out.chromaKeyColor = texture.chromaKeyColor;
     out.normalizeNormals = texture.normalizeNormals != 0 &&
                            texture.compressionSettings == TextureCompressionSettings::Normalmap;
     // 합은 int32 범위로 자른다(넘침 없이 — 편향은 사슬 길이로 다시 잘린다).
@@ -614,11 +631,14 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     }
 
     // 알파 판정(AutoDXT·BC7일 때만 — TextureFormatNeedsAlpha): 원본의 모든
-    // slice(PowerOfTwoMode·크기 조정 전)다 — UE 주 경로의 원본 층
+    // slice(PowerOfTwoMode·크기 조정 전)의 알파 min·max다 — UE 주 경로의 원본 층
     // ColorMin·ColorMax(TextureDerivedData.cpp 886–894 → DetermineAlphaChannelTransparency)와 같은
-    // 대상이다(12.17.5 3).
-    const bool alphaTransparent =
-        TextureFormatNeedsAlpha(request, target) && HasTransparentAlpha(level);
+    // 대상이고, chroma key·Bokeh·보정의 알파 Lerp를 반영한다(12.17.5 3, 12.18 TP2b — 처리 뒤 그림은
+    // 다시 보지 않는다).
+    const AdjustParams adjust = AdjustParamsFor(settings);
+    const bool bokeh = settings.lodGroup == TextureGroup::Bokeh;
+    const bool alphaTransparent = TextureFormatNeedsAlpha(request, target) &&
+                                  AlphaTransparent(adjust, bokeh, SourceAlphaRange(level));
 
     // 3. PowerOfTwoMode.
     if (targetX != level.width || targetY != level.height || targetZ != level.depth) {
@@ -677,6 +697,18 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
 
                 level = rocks::Move(next[0]);
             }
+        }
+    }
+
+    // 색 보정 → Bokeh 알파(UE TCM 4586–4597 — 최대 크기를 거친 원본 mip, FlipGreen 앞 — 12.18
+    // TP-D2).
+    if (auto adjusted = AdjustLevel(adjust, level, execution); !adjusted) {
+        return Fail(out, AssetDiagnosticCode::None, adjusted.Error(), 0);
+    }
+
+    if (bokeh) {
+        if (auto computed = ComputeBokehAlpha(allocator, level, execution); !computed) {
+            return Fail(out, AssetDiagnosticCode::None, computed.Error(), 0);
         }
     }
 

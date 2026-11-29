@@ -792,6 +792,174 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::allowSpin_",
+      "id": "5be3b560b73146c3a20109d586ffb772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::beginDrag_",
+      "id": "40e33fa961a94b8199950953d43d303f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::bestFitUnit_",
+      "id": "455f15f0210e4e7f935dfa35e0d8b77e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::changed_",
+      "id": "129c5a078ff04f3da1ac3fc372335a3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::committed_",
+      "id": "047a9dfd36904ff8903659032546ee21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::delta_",
+      "id": "53acbe959e2847c9a106fe42373ced4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::displayUnit_",
+      "id": "ef219f60e0914403a91a9c32b3a5e2fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::endDrag_",
+      "id": "20938053ac6d40b093f3b35c29ac5dc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::hasMaxSliderValue_",
+      "id": "cadd91aa7b4846849137e840138ec963",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::hasMaxValue_",
+      "id": "1348c28976024867a9596ddfe92dcda1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::hasMinSliderValue_",
+      "id": "e6fedc98d2fc421a95a5b009ffa469f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::hasMinValue_",
+      "id": "a47a7a0b71864016ac5c59f565481d24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::hasValue_",
+      "id": "bcb9ab1076334aedaa118f0427cca1cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::label_",
+      "id": "338aa6a7f29c4afe9878d71b742db213",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::maxFractionalDigits_",
+      "id": "385a99c1de214626b5304bf659704efd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::maxSliderValue_",
+      "id": "0fbf3a113d304d918a7367d6ed4f30aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::maxValue_",
+      "id": "e7ecd0d378804ccb81443397ccede43a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::minFractionalDigits_",
+      "id": "e0daaddb0cc54261bcd740efa148ab9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::minSliderValue_",
+      "id": "d251e383cd374c908c57bbb579fd586b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::minValue_",
+      "id": "f926c73016714a289c95b4e29fd13235",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::undeterminedCommitted_",
+      "id": "410628a589d84948a8d52ae5d4d12c66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::undeterminedText_",
+      "id": "9dac91f723344b5d996f1ee023b8fd1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::unit_",
+      "id": "a2ab09e0389344cbaa0b72550358bed0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::NumericEntryBoxWidget::value_",
+      "id": "1a07f273d4704b139a9179b79b5b5e8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::OffscreenLayerWidget::effectMaterial_",
       "id": "3bd4ab7f3c324f798bb9c674fff0abb3",
       "aliases": [
@@ -1247,7 +1415,7 @@
       "name": "rocks::ui::ScrollBoxWidget::alwaysShow_",
       "id": "bb727f4feaa14032a3485c40e129ca98",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -1286,6 +1454,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ScrollBoxWidget::placement_",
+      "id": "ff154ca14c864199a9e025f2b4386768",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ScrollBoxWidget::rightDrag_",
       "id": "0ed5081a968847f088fab82cc775bc26",
       "aliases": [],
@@ -1316,6 +1491,13 @@
       "kind": "field",
       "name": "rocks::ui::ScrollBoxWidget::touchScrolling_",
       "id": "2d151391816543c58f4e2a3dbd48d88a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScrollBoxWidget::visibility_",
+      "id": "cb68d42aba114a378cdad0226537eb34",
       "aliases": [],
       "retired": false
     },
@@ -1503,8 +1685,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::alwaysUsesDeltaSnap_",
+      "id": "d1c12c84d6ef4fc8b3be154f7c831041",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::beginDrag_",
       "id": "f9d63fb802c14d1dac99a59df9f38937",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::bestFitUnit_",
+      "id": "267a32f9c3994cbb933238bfb25dda29",
       "aliases": [],
       "retired": false
     },
@@ -1517,8 +1713,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::clearKeyboardFocusOnCommit_",
+      "id": "b6d25313872a43feb6dafeb9f74dd367",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::committed_",
       "id": "7c38a73db672477ab5681d2b1a8ba49a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::delta_",
+      "id": "727f3fc2330245849caa831ea4776888",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::displayUnit_",
+      "id": "e9ca493b34ad4544b55d708182122a27",
       "aliases": [],
       "retired": false
     },
@@ -1531,8 +1748,52 @@
     },
     {
       "kind": "field",
-      "name": "rocks::ui::SpinBoxWidget::maxFractionDigits_",
+      "name": "rocks::ui::SpinBoxWidget::hasMaxSliderValue_",
+      "id": "1f93840c8e0f4fd29b8368b6ae21e24a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::hasMaxValue_",
+      "id": "925393a0e21146fcb77d596e8eefc4bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::hasMinSliderValue_",
+      "id": "a0964f25ebe949a386cbc2dc5fa78918",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::hasMinValue_",
+      "id": "8e15ef3be14b42b383556e64185e6d6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::maxFractionalDigits_",
       "id": "9d282364bda340658c31f2400dce0fc4",
+      "aliases": [
+        "rocks::ui::SpinBoxWidget::maxFractionDigits_"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::maxSliderValue_",
+      "id": "6b12e3cbeb344b87941e019708a70b6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::maxValue_",
+      "id": "8cb12c260c3e46bd8cca7ba9030ae860",
       "aliases": [],
       "retired": false
     },
@@ -1541,12 +1802,35 @@
       "name": "rocks::ui::SpinBoxWidget::maximum_",
       "id": "94062c1a8d5e4561aefbb81ee1725892",
       "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::minDesiredWidth_",
+      "id": "802b4b0cc789424694546eb32f520406",
+      "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::ui::SpinBoxWidget::minFractionDigits_",
+      "name": "rocks::ui::SpinBoxWidget::minFractionalDigits_",
       "id": "22680a3c24a343e2a1b12457bd552fbf",
+      "aliases": [
+        "rocks::ui::SpinBoxWidget::minFractionDigits_"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::minSliderValue_",
+      "id": "34e1c084f77e420ca3110557913d26ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::minValue_",
+      "id": "48430adb34af4449a7bf50beb7fbce3a",
       "aliases": [],
       "retired": false
     },
@@ -1554,6 +1838,13 @@
       "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::minimum_",
       "id": "9c945395019d4c888406afe2ea55310d",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::selectAllTextOnCommit_",
+      "id": "8a5a17ef67fb41178e40994b99d51458",
       "aliases": [],
       "retired": false
     },
@@ -1566,15 +1857,29 @@
     },
     {
       "kind": "field",
-      "name": "rocks::ui::SpinBoxWidget::snapToStep_",
-      "id": "1d6f3e8510834ebbb5cd9393c33d4cb6",
+      "name": "rocks::ui::SpinBoxWidget::sliderExponent_",
+      "id": "374da98a197840bc91c98bdc0e5e6e36",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::snapToStep_",
+      "id": "1d6f3e8510834ebbb5cd9393c33d4cb6",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::step_",
       "id": "ddb72c2e8ff546ae8357f143fd066b94",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::unit_",
+      "id": "b288ebefc2e04d2188fb8f0d9c89def4",
       "aliases": [],
       "retired": false
     },
@@ -1582,6 +1887,13 @@
       "kind": "field",
       "name": "rocks::ui::SpinBoxWidget::value_",
       "id": "b21790c1526641aaa719489d8163c916",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SpinBoxWidget::wheelEnabled_",
+      "id": "5c585fd34ce843ea9a1d85aae8be69e8",
       "aliases": [],
       "retired": false
     },
@@ -1890,6 +2202,153 @@
       "kind": "field",
       "name": "rocks::ui::UserWidget::viewModel_",
       "id": "7b5917ae11964ad5968ba87ccf41d4e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::allowSpin_",
+      "id": "71b01470c745431aaf5bc66ec0bbf97f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::beginDrag_",
+      "id": "ca5421a74c394f2ba375d9fb9b16fe97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::bestFitUnit_",
+      "id": "4a538c0f122d43eab616f52881631c91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::changed_",
+      "id": "8abe32a077af4d93a6e93a4320468410",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::colorAxisLabels_",
+      "id": "b3d955d148694c32b43cdf9edaf715d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::committed_",
+      "id": "9b3679db129f4ceeb7cb8adb05f2364b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::componentCount_",
+      "id": "efb7bca31b8f4a83a0ee071b0873fe45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::displayUnit_",
+      "id": "986649f797c449529877af3226089661",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::endDrag_",
+      "id": "30ea04afcecc42bebf816e74cf56fa48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::hasW_",
+      "id": "bd0155b86feb4f0e844c1e222fb432d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::hasX_",
+      "id": "abcc10f01c8e4326a15db530b09fd9be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::hasY_",
+      "id": "f6439d1e51e14b27a8c5c61bce2ea3ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::hasZ_",
+      "id": "27ec241bf10b45d0be88fd51bd0865f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::maxFractionalDigits_",
+      "id": "1d5290024eb4407c96df99105c36582b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::minFractionalDigits_",
+      "id": "0aa829a5e4024b9496967842c4ff6e74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::spinDelta_",
+      "id": "c9f0aba4a37f4354abea0bc32864c3b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::unit_",
+      "id": "c878e7d4568d4d6088c135125fd366b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::w_",
+      "id": "4d24e519ed2a422b92842584bc9b50d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::x_",
+      "id": "e7237c3aa18b4a62a8d9ea1a5fff7f49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::y_",
+      "id": "7abc222f55ab45198669f108b694849f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::VectorInputBoxWidget::z_",
+      "id": "8745a58b9be24a018ea5ad96026e7ca8",
       "aliases": [],
       "retired": false
     },
@@ -2644,6 +3103,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::NumericEntryBoxWidget",
+      "id": "1b3fa73ae7f442f29270a67038012f38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::OffscreenLayerWidget",
       "id": "41f11535158b4448a9c2d7e8319a10bc",
       "aliases": [
@@ -2897,6 +3363,13 @@
       "kind": "type",
       "name": "rocks::ui::UserWidget",
       "id": "c2a86cda3f0e450e870f0da3601ecb59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::VectorInputBoxWidget",
+      "id": "ca8f919de28c4c50a279c19b342e3420",
       "aliases": [],
       "retired": false
     },

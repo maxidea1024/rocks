@@ -4,9 +4,9 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 
-// 스트림 생산자가 청크 payload를 얻는 인터페이스다(Docs/Design/AudioSystem 3.40.2절). AU6a는 상주
-// byte 구현(ResidentAudioChunkSource)을 쓰고, AU6b의 청크 캐시(sidecar·비동기 IO)가 같은 자리에
-// 들어간다.
+// 스트림 생산자가 청크 payload를 얻는 인터페이스다(Docs/Design/AudioSystem 3.40.2·3.46.9절). 상주
+// byte 구현(ResidentAudioChunkSource)과 엔진의 청크 캐시 구현(EngineAudio CachedAudioChunkSource —
+// sidecar·비동기 IO)이 있다.
 //
 // 계약:
 // - Ready가 준 payload는 검증된 것이다(크기·SHA-256 — VerifyAudioChunk). 생산자는 다시 보지 않는다.
@@ -15,7 +15,7 @@
 // - Failed는 그 스트림의 실패다(error가 원인 — 손상 CorruptData, IO 오류 등).
 //
 // 사용 예:
-//   const AudioChunkAcquire got = source.TryAcquire(index);
+//   const AudioChunkAcquire got = source.TryAcquire(index, AudioChunkUrgency::Playback);
 //   if (got.status == AudioChunkStatus::Ready) { decoder.BeginChunk(chunk, got.payload, start); }
 //   ... 청크를 다 낸 뒤 source.Release(index);
 //
@@ -29,6 +29,14 @@ enum class AudioChunkStatus : uint8 {
     Failed
 };
 
+// 얻기의 급함이다(3.46.4절 — 읽기 우선순위를 정한다). Playback: 디코더가 지금 필요한 청크(시작 전
+// 시작 수위 대기 포함). Starving: voice가 시작한 뒤 링의 읽을 frame이 시작 수위 밑인데 청크가 아직
+// 없다(UE 굶음 승격).
+enum class AudioChunkUrgency : uint8 {
+    Playback,
+    Starving
+};
+
 struct AudioChunkAcquire {
     AudioChunkStatus status = AudioChunkStatus::Failed;
     Span<const uint8> payload{};
@@ -40,7 +48,8 @@ public:
     virtual ~AudioChunkSource() = default;
 
     // index 청크의 검증된 payload를 얻는다. index가 청크 수 이상이면 Failed(InvalidArgument)다.
-    virtual AudioChunkAcquire TryAcquire(uint32 index) noexcept = 0;
+    // urgency는 아직 없는 청크의 읽기 우선순위다(상주 구현은 무시한다).
+    virtual AudioChunkAcquire TryAcquire(uint32 index, AudioChunkUrgency urgency) noexcept = 0;
 
     // TryAcquire가 Ready로 준 청크를 놓는다.
     virtual void Release(uint32 index) noexcept = 0;
@@ -56,7 +65,7 @@ public:
     explicit ResidentAudioChunkSource(const AudioPlatformDataView& view) noexcept : view_(view) {
     }
 
-    AudioChunkAcquire TryAcquire(uint32 index) noexcept override;
+    AudioChunkAcquire TryAcquire(uint32 index, AudioChunkUrgency urgency) noexcept override;
 
     void Release(uint32 index) noexcept override {
         (void)index;

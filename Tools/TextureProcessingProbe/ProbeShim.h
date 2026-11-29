@@ -20,6 +20,8 @@
 
 #if !ROCKS_PROBE_UE_LIBM
 #include <DeterministicMath/DeterministicMath.h>
+// Rocks 텍스처 보정과 같은 Pow helper(12.18 TP2b — powf 특수값 규칙 + DeterministicMath).
+#include "../../Engine/Source/Developer/TextureTools/Private/TextureUeMath.h"
 #endif
 
 #ifndef ROCKS_PROBE_UE_LIBM
@@ -47,6 +49,7 @@ using uint8 = std::uint8_t;
 #define UE_LOGF(...)
 #define MoveTemp(value) std::move(value)
 #define PLATFORM_CACHE_LINE_SIZE 64
+#define IMAGECORE_API
 
 #undef PI
 constexpr float PI = 3.1415926535897932f;
@@ -63,26 +66,57 @@ struct FMath {
         return value * value;
     }
 
-    // UE FMath는 섞인 정수 타입(int32·int64)을 받는다 — 공통 타입으로 비교한다.
-    template <class T, class U, class V>
-    static auto Clamp(T value, U minimum, V maximum) -> decltype(value + minimum + maximum) {
-        using C = decltype(value + minimum + maximum);
-        return static_cast<C>(value) < static_cast<C>(minimum)
-                   ? static_cast<C>(minimum)
-                   : (static_cast<C>(value) < static_cast<C>(maximum) ? static_cast<C>(value)
-                                                                      : static_cast<C>(maximum));
-    }
-
+    // UE FMath는 섞인 정수 타입(int32·int64)을 받는다 — 공통 타입으로 비교한다. 비교 식은 UE 5.8과
+    // 같다(GenericPlatformMath.h 944–970: Min = A < B ? A : B, Max = B < A ? A : B,
+    // UnrealMathUtility.h 592: Clamp = Max(Min(X, Max), Min) — 부호 있는 0·NaN도 UE와 같은 값).
     template <class T, class U>
     static auto Min(T a, U b) -> decltype(a + b) {
         using C = decltype(a + b);
-        return static_cast<C>(a) <= static_cast<C>(b) ? static_cast<C>(a) : static_cast<C>(b);
+        return static_cast<C>(a) < static_cast<C>(b) ? static_cast<C>(a) : static_cast<C>(b);
     }
 
     template <class T, class U>
     static auto Max(T a, U b) -> decltype(a + b) {
         using C = decltype(a + b);
-        return static_cast<C>(a) >= static_cast<C>(b) ? static_cast<C>(a) : static_cast<C>(b);
+        return static_cast<C>(b) < static_cast<C>(a) ? static_cast<C>(a) : static_cast<C>(b);
+    }
+
+    template <class T, class U, class V>
+    static auto Clamp(T value, U minimum, V maximum) -> decltype(value + minimum + maximum) {
+        return Max(Min(value, maximum), minimum);
+    }
+
+    template <class T>
+    static T Min3(T a, T b, T c) {
+        return Min(Min(a, b), c);
+    }
+
+    template <class T>
+    static T Max3(T a, T b, T c) {
+        return Max(Max(a, b), c);
+    }
+
+    // UE Lerp = A + Alpha · (B − A)(UnrealMathUtility.h 1123).
+    static float Lerp(float a, float b, float alpha) {
+        return a + alpha * (b - a);
+    }
+
+    // UE IsNearlyEqual·IsNearlyZero(<=)다.
+    static bool IsNearlyEqual(float a, float b, float tolerance) {
+        return fabsf(a - b) <= tolerance;
+    }
+
+    static bool IsNearlyZero(float value, float tolerance) {
+        return fabsf(value) <= tolerance;
+    }
+
+    static float Abs(float value) {
+        return fabsf(value);
+    }
+
+    // UE GenericPlatformMath.cpp 88–98.
+    static float Fmod(float x, float y) {
+        return fabsf(y) <= SMALL_NUMBER ? 0.0f : fmodf(x, y);
     }
 
     template <class T>
@@ -115,10 +149,17 @@ struct FMath {
     }
 
     static float Pow(float base, float exponent) {
-        return static_cast<float>(
-            rocks::deterministic::Pow(static_cast<double>(base), static_cast<double>(exponent)));
+        return rocks::texture_build_detail::UePow(base, exponent);
     }
 #endif
+};
+
+// UE FColor다(구간이 쓰는 칸만 — 메모리 배치는 쓰지 않는다).
+struct FColor {
+    uint8 R = 0;
+    uint8 G = 0;
+    uint8 B = 0;
+    uint8 A = 0;
 };
 
 struct FLinearColor {
@@ -130,6 +171,36 @@ struct FLinearColor {
     FLinearColor() = default;
 
     FLinearColor(float r, float g, float b, float a = 1.0f) : R(r), G(g), B(b), A(a) {
+    }
+
+    // UE Color.h 838–843: sRGB 표와 알파 v × (1/255).
+    FLinearColor(const FColor& color)
+        : R(sRGBToLinearTable[color.R]), G(sRGBToLinearTable[color.G]),
+          B(sRGBToLinearTable[color.B]), A(static_cast<float>(color.A) * (1.0f / 255.0f)) {
+    }
+
+    static const FLinearColor Transparent;
+
+    // UE Color.h 342: 네 채널 모두 엄격 <.
+    bool Equals(const FLinearColor& other, float tolerance) const {
+        return fabsf(R - other.R) < tolerance && fabsf(G - other.G) < tolerance &&
+               fabsf(B - other.B) < tolerance && fabsf(A - other.A) < tolerance;
+    }
+
+    // Color.cpp 383–443(잘라 온 구간이 정의한다).
+    FLinearColor LinearRGBToHSV() const;
+    FLinearColor HSVToLinearRGB() const;
+
+    FLinearColor operator*(const FLinearColor& other) const {
+        return FLinearColor(R * other.R, G * other.G, B * other.B, A * other.A);
+    }
+
+    FLinearColor& operator*=(float scalar) {
+        R *= scalar;
+        G *= scalar;
+        B *= scalar;
+        A *= scalar;
+        return *this;
     }
 
     // UE Color.h sRGBToLinearTable(잘라 온 구간 그대로)과 Color.cpp Pow22OneOver255Table 선언이다.
@@ -170,6 +241,8 @@ struct FLinearColor {
         return *this;
     }
 };
+
+inline const FLinearColor FLinearColor::Transparent(0.0f, 0.0f, 0.0f, 0.0f);
 
 struct FVector4f {
     float X = 0.0f;
@@ -237,6 +310,10 @@ struct TArray {
         Items.clear();
         Items.shrink_to_fit();
         Items.reserve(static_cast<size_t>(slack));
+    }
+
+    void SetNum(int64 count) {
+        Items.resize(static_cast<size_t>(count));
     }
 
     void AddUninitialized(int64 count) {
@@ -307,6 +384,98 @@ struct FImage {
         return SizeX * SizeY;
     }
 };
+
+// UE TArrayView64다(얕은 const — const 보기에서도 원소를 고칠 수 있다).
+template <class T>
+struct TArrayView64 {
+    T* Data = nullptr;
+    int64 Count = 0;
+
+    TArrayView64() = default;
+
+    TArrayView64(T* data, int64 count) : Data(data), Count(count) {
+    }
+
+    TArrayView64(TArray<T>& array) : Data(array.GetData()), Count(array.Num()) {
+    }
+
+    int64 Num() const {
+        return Count;
+    }
+
+    T& operator[](int64 index) const {
+        return Data[index];
+    }
+
+    T* begin() const {
+        return Data;
+    }
+
+    T* end() const {
+        return Data + Count;
+    }
+};
+
+// UE FImageView다(RawData는 포인터 — FImage에서 만든다).
+struct FImageView {
+    int64 SizeX = 0;
+    int64 SizeY = 0;
+    int64 NumSlices = 1;
+    ERawImageFormat::Type Format = ERawImageFormat::RGBA32F;
+    EGammaSpace GammaSpace = EGammaSpace::Linear;
+    void* RawData = nullptr;
+
+    FImageView() = default;
+
+    FImageView(const FImage& image)
+        : SizeX(image.SizeX), SizeY(image.SizeY), NumSlices(image.NumSlices),
+          Format(image.Format), GammaSpace(image.GammaSpace),
+          RawData(const_cast<uint8*>(image.RawData.Items.data())) {
+    }
+
+    int64 GetNumPixels() const {
+        return SizeX * SizeY * NumSlices;
+    }
+
+    TArrayView64<FLinearColor> AsRGBA32F() const {
+        return TArrayView64<FLinearColor>(static_cast<FLinearColor*>(RawData), GetNumPixels());
+    }
+};
+
+// UE ImageParallelFor.h의 행 처리(직렬 — 행 순서대로, RGBA32F만).
+namespace FImageCore {
+
+enum class ProcessLinearPixelsAction {
+    ReadOnly,
+    Modified,
+};
+
+inline int64 ImageParallelForComputeNumRows(const FImageView& image) {
+    return image.SizeY * image.NumSlices;
+}
+
+template <class Lambda>
+void ImageParallelProcessLinearPixels(const char* name, const FImageView& image,
+                                      const Lambda& body) {
+    (void)name;
+    check(image.Format == ERawImageFormat::RGBA32F);
+    FLinearColor* start = static_cast<FLinearColor*>(image.RawData);
+    for (int64 y = 0; y < ImageParallelForComputeNumRows(image); ++y) {
+        TArrayView64<FLinearColor> row(start + y * image.SizeX, image.SizeX);
+        (void)body(row, y);
+    }
+}
+
+// RGBA32F 밖 형식은 probe가 쓰지 않는다.
+inline void CopyImage(const FImageView& from, const FImageView& to) {
+    (void)from;
+    (void)to;
+    check(false);
+}
+
+FLinearColor ComputeImageLinearAverage(const FImageView& image);
+
+} // namespace FImageCore
 
 // ---- 병렬 helper(직렬 — 결과는 행 분할과 무관) ----
 
@@ -428,6 +597,27 @@ inline VectorRegister4Float VectorDivide(const VectorRegister4Float& a,
     return {{a.V[0] / b.V[0], a.V[1] / b.V[1], a.V[2] / b.V[2], a.V[3] / b.V[3]}};
 }
 
+// SSE minps·maxps(a < b ? a : b, a > b ? a : b — NaN이면 둘째 값).
+inline VectorRegister4Float VectorMin(const VectorRegister4Float& a,
+                                      const VectorRegister4Float& b) {
+    VectorRegister4Float out;
+    for (int i = 0; i < 4; ++i) {
+        out.V[i] = a.V[i] < b.V[i] ? a.V[i] : b.V[i];
+    }
+
+    return out;
+}
+
+inline VectorRegister4Float VectorMax(const VectorRegister4Float& a,
+                                      const VectorRegister4Float& b) {
+    VectorRegister4Float out;
+    for (int i = 0; i < 4; ++i) {
+        out.V[i] = a.V[i] > b.V[i] ? a.V[i] : b.V[i];
+    }
+
+    return out;
+}
+
 // UnrealMathSSE.h 1493–1506: (x·x' + y·y') + z·z'를 네 칸에 복제한다.
 inline VectorRegister4Float VectorDot3(const VectorRegister4Float& a,
                                        const VectorRegister4Float& b) {
@@ -505,6 +695,18 @@ enum class ETextureClass {
     Volume,
 };
 
+// UE TextureCompressorModule.h FColorAdjustmentParameters(칸 순서 그대로).
+struct FColorAdjustmentParameters {
+    float AdjustBrightness = 1.0f;
+    float AdjustBrightnessCurve = 1.0f;
+    float AdjustSaturation = 1.0f;
+    float AdjustVibrance = 0.0f;
+    float AdjustRGBCurve = 1.0f;
+    float AdjustHue = 0.0f;
+    float AdjustMinAlpha = 0.0f;
+    float AdjustMaxAlpha = 1.0f;
+};
+
 struct FTextureBuildSettings {
     uint8 MipGenSettings = TMGS_SimpleAverage;
     float MipSharpening = 0.0f;
@@ -521,11 +723,25 @@ struct FTextureBuildSettings {
     FVector4f AlphaCoverageThresholds;
     int32 TextureAddressModeX = TA_Wrap;
     int32 TextureAddressModeY = TA_Wrap;
+    FColorAdjustmentParameters ColorAdjustment;
+    bool bChromaKeyTexture = false;
+    FColor ChromaKeyColor;
+    float ChromaKeyThreshold = 1.0f / 255.0f;
+    bool bHDRSource = false;
+    bool bForceNoAlphaChannel = false;
+    bool bForceAlphaChannel = false;
+    bool bHasColorSpaceDefinition = false;
+    bool bReplicateRed = false;
+    bool bComputeBokehAlpha = false;
 };
 
 struct ITextureCompressorModule {
     static void GenerateMipChain(const FTextureBuildSettings& Settings, const FImage& BaseImage,
                                  TArray<FImage>& OutMipChain, uint32 MipChainDepth = MAX_uint32);
+    static bool DetermineAlphaChannelTransparency(const FTextureBuildSettings& InBuildSettings,
+                                                  const FLinearColor& InChannelMin,
+                                                  const FLinearColor& InChannelMax,
+                                                  bool& bOutAlphaIsTransparent);
 };
 
 struct FTextureLODGroup {

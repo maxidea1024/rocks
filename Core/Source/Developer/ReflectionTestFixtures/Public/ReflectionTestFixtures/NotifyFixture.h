@@ -9,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <Meta/Annotations.h>
+#include <Object/InstancedStruct.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefMap.h>
@@ -162,6 +163,8 @@ public:
     explicit NotifyWidget(Allocator& allocator) noexcept
         : label(allocator), style(allocator), values(allocator), link(allocator), scores(allocator),
           stack(allocator), tags(allocator) {
+        maybeSpan.Emplace();
+        maybeSpan.Value().high = 3;
         constructorScale = SetScale(2.0f);
         auto caption = Text::Invariant(allocator, "constructed");
         constructorCaption = caption ? SetCaption(caption.Value()) : Result<void>::Success();
@@ -186,6 +189,10 @@ public:
     ROCKS_PROPERTY(Notify) int32 grid[GridCells] = {};
     ROCKS_PROPERTY(Notify) Array<int32> stack;
     ROCKS_PROPERTY(Notify) OrderedSet<int32> tags;
+    // 되돌리기의 EmplaceOptional·ClearInstanced 연산이 setter 상자에서 도는지 본다(기본값은 set —
+    // 생성자).
+    ROCKS_PROPERTY(Notify) Optional<ValidRange> maybeSpan;
+    ROCKS_PROPERTY(Notify) InstancedStruct<> payload;
 #if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(EditorOnly) int32 note = 0;
     ROCKS_SETTER(SetNote, note)
@@ -193,6 +200,7 @@ public:
 #endif
 
     ROCKS_NATIVE() uint32 relayouts = 0;
+    ROCKS_NATIVE() bool destroyOnRelayout = false;
     ROCKS_NATIVE() Result<void> constructorScale = Result<void>::Success();
     ROCKS_NATIVE() Result<void> constructorCaption = Result<void>::Success();
 
@@ -211,6 +219,8 @@ public:
     ROCKS_SETTER(SetGrid, grid)
     ROCKS_SETTER(SetStack, stack)
     ROCKS_SETTER(SetTags, tags)
+    ROCKS_SETTER(SetMaybeSpan, maybeSpan)
+    ROCKS_SETTER(SetPayload, payload)
 
     // count + quiet이다(virtual 계산 값 — NotifyChanged가 템플릿 인자 동등성으로 ID를 찾는다).
     ROCKS_FUNCTION(Pure, Notify) virtual int32 Total() const noexcept {
@@ -227,6 +237,10 @@ public:
 private:
     void Relayout() noexcept {
         ++relayouts;
+        // 시험이 켜면 Apply 안에서 자기를 파괴 요청한다(대입 묶음의 뒤 setter 단위 실패를 만든다).
+        if (destroyOnRelayout) {
+            (void)Destroy();
+        }
     }
 };
 

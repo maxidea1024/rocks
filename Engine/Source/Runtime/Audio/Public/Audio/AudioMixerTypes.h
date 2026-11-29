@@ -96,6 +96,11 @@ namespace rocks::audio {
 // 스트림 원본이 시작하는 링 수위(frame)다(3.40.1절 시작 대기 — StreamRingMinFrames의 절반).
 inline constexpr uint32 StreamStartFrames = 4096;
 
+// 시작한 스트림이 굶는 중이라고 보는 링 수위(frame)다(3.46.9절). 채우기 깨우기 문턱(링 절반 =
+// 시작 수위)보다 낮게 둬, 청크 경계의 보통 얻기는 Playback으로 남고 실제로 바닥나는 중인 얻기만
+// Starving(Critical)이 된다.
+inline constexpr uint32 StreamStarvingFrames = StreamStartFrames / 2;
+
 // clip 표 handle이다. generation 0은 무효다.
 struct AudioClipId {
     uint32 index = 0;

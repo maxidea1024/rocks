@@ -2,6 +2,7 @@
 #include "DemoLog.h"
 #include "DemoFiles.h"
 #include "DemoShaders.h"
+#include "DemoWindowIcons.h"
 #include "DockWindows.h"
 #include "GameHud.h"
 #include "Gallery/GalleryCapture.h"
@@ -197,8 +198,17 @@ int Run(launch::ApplicationContext& context) noexcept {
                    : 7;
     }
 
+    // 창 아이콘은 Rocks 로고다(Docs/Design/UiToolkit 19.6절). 읽지 못하면 원인을 남기고 OS 기본
+    // 아이콘으로 연다.
+    DemoWindowIcons windowIcons(allocator);
+    if (auto loaded = windowIcons.Load(); !loaded) {
+        Log::Warning(LogUiDemo, "Could not load the window icon ({Error}); using the default icon",
+                     loaded.Error());
+    }
+
     platform::WindowDesc desc;
     desc.title = GalleryTitle;
+    desc.icons = windowIcons.Images();
     desc.width = GalleryWidth;
     desc.height = GalleryHeight;
     // 에디터처럼 OS 테두리 없이 제목 막대·창 버튼을 직접 그린다(Docs/Design/UiToolkit 9.1절 UW7b).
@@ -245,6 +255,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
+        windows.SetWindowIcons(windowIcons.Images());
         auto mainArea = area.Value();
         if (!windows.Run(Move(window.Value()), area.Value(), GalleryTitle,
                          DockWindows::MainMenuFactory::CreateLambda(
