@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
@@ -31,6 +32,9 @@ class FileSystem;
 // 수명: renderer가 이 객체보다 오래 살아야 한다.
 namespace rocks::ui {
 
+// 생성 이미지의 화소를 채우는 함수다(width, height, straight alpha sRGB RGBA).
+using VectorImageGenerator = Delegate<void(uint32 width, uint32 height, Span<uint8> rgba)>;
+
 // atlas 페이지 한 변(화소)이다(UE FSlateVectorGraphicsCache AtlasSize).
 inline constexpr uint32 VectorAtlasPageSize = 1024;
 
@@ -57,6 +61,18 @@ public:
     // 빈 경로·파싱 실패·크기 0인 그림은 InvalidArgument, 같은 경로나 해시가 겹치는 경로는
     // AlreadyExists, byte 수가 MaxVectorImageFileBytes를 넘으면 Overflow다.
     Result<VectorImageKey> Register(StringView path, Span<const uint8> svg) noexcept;
+
+    // 화소를 함수가 채우는 생성 이미지를 등록한다(Docs/Design/UiToolkit 25.2절 — 색상환처럼 SVG로
+    // 정확히 그릴 수 없는 그림). generator는 (키, 화소 크기)마다 한 번 width × height straight
+    // alpha sRGB RGBA(첫 줄이 위, 0으로 채운 버퍼)를 채운다. logicalSize는 ImageSize가 돌려줄 원래
+    // 크기다. 빈 경로·크기 0·비유한·묶이지 않은 generator는 InvalidArgument, 겹치는 경로는
+    // AlreadyExists다.
+    //
+    // 사용 예:
+    //   (void)atlas.RegisterGenerated("ColorPicker/ColorWheel", {200, 200},
+    //                                 VectorImageGenerator::CreateLambda(GenerateColorWheelPixels));
+    Result<VectorImageKey> RegisterGenerated(StringView path, Vec2 logicalSize,
+                                             VectorImageGenerator&& generator) noexcept;
 
     // root 아래 모든 *.svg를 하위 디렉터리까지 등록하고 등록한 수를 돌려준다. 키 경로는 root 기준
     // 상대 경로에서 ".svg"를 뺀 것이다(예: root/Common/Check.svg → "Common/Check"). root가 없으면

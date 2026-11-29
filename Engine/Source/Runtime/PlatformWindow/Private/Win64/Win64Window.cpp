@@ -313,9 +313,19 @@ constexpr usize WindowPendingEvents = 256;
 constexpr uint8 DoubleClickCount = 2;
 
 class Win64Window final : public Window {
+    // 등록한 그림 커서다(25.2절 — 그림은 복사해 두고 DPI가 바뀌면 다시 고른다).
+    struct CustomCursor {
+        input::MouseCursor shape = input::MouseCursor::Arrow;
+        Array<uint8> pixels;
+        Array<WindowIconImage> images;
+        Vec2 hotspot{};
+        HCURSOR handle = nullptr;
+    };
+
 public:
     explicit Win64Window(Allocator& allocator) noexcept
-        : pending_(allocator), textServices_(allocator, textInput_) {
+        : customCursors_(allocator), allocator_(allocator), pending_(allocator),
+          textServices_(allocator, textInput_) {
     }
 
     ~Win64Window() override {
@@ -336,6 +346,12 @@ public:
         if (smallIcon_ != nullptr) {
             DestroyIcon(smallIcon_);
         }
+
+        for (CustomCursor& custom : customCursors_) {
+            if (custom.handle != nullptr) {
+                DestroyCursor(custom.handle);
+            }
+        }
     }
 
     // OS 크기 target 이상 중 가장 작은 그림, 없으면 가장 큰 그림이다(19.6절).
@@ -355,8 +371,10 @@ public:
         return above ? *above : *largest;
     }
 
-    // straight alpha RGBA 그림으로 HICON을 만든다(32비트 BGRA DIB + 빈 mask). 실패면 nullptr다.
-    static HICON MakeIcon(const WindowIconImage& image) noexcept {
+    // straight alpha RGBA 그림으로 HICON을 만든다(32비트 BGRA DIB + 빈 mask). cursor면 hotspot
+    // (화소)을 가진 커서다(25.2절). 실패면 nullptr다.
+    static HICON MakeIcon(const WindowIconImage& image, bool cursor = false, DWORD hotspotX = 0,
+                          DWORD hotspotY = 0) noexcept {
         BITMAPV5HEADER header{};
         header.bV5Size = sizeof(header);
         header.bV5Width = static_cast<LONG>(image.width);
@@ -390,7 +408,7 @@ public:
                                     1, 1, nullptr);
         HICON icon = nullptr;
         if (mask != nullptr) {
-            ICONINFO info{TRUE, 0, 0, mask, color};
+            ICONINFO info{cursor ? FALSE : TRUE, hotspotX, hotspotY, mask, color};
             icon = CreateIconIndirect(&info);
             DeleteObject(mask);
         }
@@ -428,6 +446,103 @@ public:
         SendMessageW(window_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
         bigIcon_ = big;
         smallIcon_ = small;
+    }
+
+    Result<void> SetCursorImages(input::MouseCursor shape, Span<const WindowIconImage> images,
+                                 Vec2 hotspotFraction) noexcept override {
+        AssertOwnerThread();
+        if (images.IsEmpty() || !AreWindowIconsValid(images) || !hotspotFraction.IsFinite() ||
+            hotspotFraction.x < 0 || hotspotFraction.x > 1 || hotspotFraction.y < 0 ||
+            hotspotFraction.y > 1 || shape > input::LastMouseCursor) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        CustomCursor* custom = nullptr;
+        for (CustomCursor& entry : customCursors_) {
+            if (entry.shape == shape) {
+                custom = &entry;
+            }
+        }
+
+        if (custom == nullptr) {
+            auto added = customCursors_.TryPushBack(CustomCursor{
+                shape, Array<uint8>(allocator_), Array<WindowIconImage>(allocator_), {}, nullptr});
+            if (!added) {
+                return added;
+            }
+
+            custom = &customCursors_[customCursors_.Size() - 1];
+        }
+
+        // 그림을 복사한다(DPI가 바뀌면 다시 고른다).
+        usize total = 0;
+        for (const WindowIconImage& image : images) {
+            total += image.rgba.Size();
+        }
+
+        if (!custom->pixels.TryResize(total) || !custom->images.TryResize(images.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        usize offset = 0;
+        for (usize i = 0; i < images.Size(); ++i) {
+            for (usize b = 0; b < images[i].rgba.Size(); ++b) {
+                custom->pixels[offset + b] = images[i].rgba[b];
+            }
+
+            custom->images[i] = {
+                images[i].width, images[i].height,
+                Span<const uint8>(custom->pixels.Data() + offset, images[i].rgba.Size())};
+            offset += images[i].rgba.Size();
+        }
+
+        custom->hotspot = hotspotFraction;
+        if (!RebuildCustomCursor(*custom)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        // 지금 그 모양이면 새 그림으로 바꿔 보인다.
+        if (cursorShape_ == shape) {
+            cursorShape_ = input::MouseCursor::Arrow;
+            SetMouseCursor(shape);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 창 DPI의 커서 크기에 맞는 그림으로 커서를 다시 만든다. 실패면 앞의 커서를 남기고 false다.
+    bool RebuildCustomCursor(CustomCursor& custom) noexcept {
+        const UINT dpi = window_ != nullptr ? GetDpiForWindow(window_) : 0;
+        const int target =
+            GetSystemMetricsForDpi(SM_CXCURSOR, dpi != 0 ? dpi : USER_DEFAULT_SCREEN_DPI);
+        const WindowIconImage& image = PickIcon(custom.images.View(), target);
+        const auto hotspotX =
+            static_cast<DWORD>(custom.hotspot.x * static_cast<float>(image.width - 1) + 0.5f);
+        const auto hotspotY =
+            static_cast<DWORD>(custom.hotspot.y * static_cast<float>(image.height - 1) + 0.5f);
+        HICON made = MakeIcon(image, true, hotspotX, hotspotY);
+        if (made == nullptr) {
+            Log::Warning(LogPlatformWindow, "Could not create a cursor image (error {Error})",
+                         static_cast<uint64>(GetLastError()));
+            return false;
+        }
+
+        if (custom.handle != nullptr) {
+            DestroyCursor(custom.handle);
+        }
+
+        custom.handle = made;
+        return true;
+    }
+
+    const CustomCursor* FindCustomCursor(input::MouseCursor shape) const noexcept {
+        for (const CustomCursor& custom : customCursors_) {
+            if (custom.shape == shape && custom.handle != nullptr) {
+                return &custom;
+            }
+        }
+
+        return nullptr;
     }
 
     // 이 스레드의 OS 메시지를 모두 디스패치한다. 창 프로시저가 입력을 그 창의 대기 큐에 넣는다.
@@ -708,7 +823,23 @@ public:
             break;
         }
 
-        HCURSOR cursor = LoadCursorW(nullptr, resource);
+        HCURSOR cursor = nullptr;
+        if (const CustomCursor* custom = FindCustomCursor(shape)) {
+            cursor = custom->handle;
+        } else if (shape == input::MouseCursor::EyeDropper) {
+            // 그림이 없으면 십자다(25.2절 — 창마다 한 번 알린다).
+            if (!eyeDropperFallbackLogged_) {
+                eyeDropperFallbackLogged_ = true;
+                Log::Info(LogPlatformWindow, "EyeDropper cursor has no image; using Crosshair");
+            }
+
+            resource = reinterpret_cast<LPCWSTR>(IDC_CROSS);
+        }
+
+        if (cursor == nullptr) {
+            cursor = LoadCursorW(nullptr, resource);
+        }
+
         if (!cursor) {
             return;
         }
@@ -1710,6 +1841,17 @@ private:
             dpiScale_ =
                 static_cast<float>(LOWORD(wParam)) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
             dpiChanged_ = true;
+            // 등록한 그림 커서를 새 DPI 크기로 다시 고른다(25.2절).
+            for (CustomCursor& custom : customCursors_) {
+                (void)RebuildCustomCursor(custom);
+            }
+
+            if (FindCustomCursor(cursorShape_) != nullptr) {
+                const input::MouseCursor shape = cursorShape_;
+                cursorShape_ = input::MouseCursor::Arrow;
+                SetMouseCursor(shape);
+            }
+
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
             if (suggested != nullptr) {
                 SetWindowPos(window_, nullptr, suggested->left, suggested->top,
@@ -2145,6 +2287,9 @@ private:
     // 창에 건 OS 아이콘이다(19.6절 — 없으면 nullptr).
     HICON bigIcon_ = nullptr;
     HICON smallIcon_ = nullptr;
+    // 등록한 그림 커서(25.2절)와 그림 없는 스포이드를 알렸는지다.
+    Array<CustomCursor> customCursors_;
+    bool eyeDropperFallbackLogged_ = false;
     // 누름을 보고한 modifier다(23.5a절 — 놓친 뗌 보정).
     ModifierLatch modifiers_;
     // UI가 게시한 영역 지도다(OS 질의가 다른 스레드에서 와도 읽도록 잠금 아래 둔다).
@@ -2163,6 +2308,7 @@ private:
     bool active_ = false;
     input::MouseCursor cursorShape_ = input::MouseCursor::Arrow;
     HINSTANCE instance_ = nullptr;
+    Allocator& allocator_;
     input::InputQueue pending_;
     TextInputSession textInput_;
     // TSF 연결이다(22.13절 — textInput_ 뒤에 둔다: 그 기록 세션을 쓴다).

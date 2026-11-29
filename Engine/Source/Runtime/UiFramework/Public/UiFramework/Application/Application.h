@@ -117,6 +117,9 @@ public:
     // 본다). 비우면 단조 시계다. 시험·snapshot은 ManualClock을 준다. 바꾸면 열린 툴팁을 닫고 다음
     // BeginFrame을 첫 프레임(간격 0)으로 본다.
     void SetClock(ClockFunction&& clock) noexcept;
+    // 지금 UI 시각(초)이다(원천 + 교체 차이 — 20.3절). 프레임 시각과 달리 부를 때마다 시계를 읽어
+    // 콜백 실행 시간을 잴 수 있다(색 선택기 성능 판정 — 25.6절).
+    double ReadClock() const noexcept;
     // 사용자의 키 → navigation 대응이다(Docs/Design/UiToolkit 20.7절 — UE 사용자별
     // FNavigationConfig). 정하지 않은 사용자는 기본값(NavigationConfig::Default)이다.
     Result<void> SetNavigationConfig(uint32 userId, const NavigationConfig& config) noexcept;
@@ -389,8 +392,6 @@ private:
     void ApplyHostServices() noexcept;
     // 시계 원천 값이다(교체 이어 붙이기 차이를 더하기 전).
     double ReadSourceClock() const noexcept;
-    // UI 시각이다(원천 + 교체 차이 — 20.3절).
-    double ReadClock() const noexcept;
     // 대기 계산 기준 시각이다(바깥 시각 프레임 뒤에는 그 프레임 시각).
     double WaitClock() const noexcept;
     // 암묵 시작 호스트에서 프레임이 열려 있지 않으면 연다(20.3절).

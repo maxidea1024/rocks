@@ -2,7 +2,7 @@
 #include "DemoLog.h"
 #include "DemoFiles.h"
 #include "DemoShaders.h"
-#include "DemoWindowIcons.h"
+#include "DemoRasterImages.h"
 #include "DockWindows.h"
 #include "GameHud.h"
 #include "Gallery/GalleryCapture.h"
@@ -200,9 +200,17 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 창 아이콘은 Rocks 로고다(Docs/Design/UiToolkit 19.6절). 읽지 못하면 원인을 남기고 OS 기본
     // 아이콘으로 연다.
-    DemoWindowIcons windowIcons(allocator);
+    DemoRasterImages windowIcons(allocator, WindowIconPath, WindowIconSizes);
     if (auto loaded = windowIcons.Load(); !loaded) {
         Log::Warning(LogUiDemo, "Could not load the window icon ({Error}); using the default icon",
+                     loaded.Error());
+    }
+
+    // 스포이드 커서 그림이다(25.2절). 읽지 못하면 Crosshair로 보인다.
+    DemoRasterImages eyeDropperCursor(allocator, EyeDropperCursorPath, EyeDropperCursorSizes);
+    if (auto loaded = eyeDropperCursor.Load(); !loaded) {
+        Log::Warning(LogUiDemo,
+                     "Could not load the EyeDropper cursor ({Error}); using the Crosshair cursor",
                      loaded.Error());
     }
 
@@ -223,6 +231,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     if (!window) {
         return 8;
     }
+
+    ApplyEyeDropperCursor(*window.Value(), eyeDropperCursor.Images());
 
     auto& files = platform::PhysicalFileSystem();
     Array<uint8> layoutBytes(allocator);
@@ -255,7 +265,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
-        windows.SetWindowIcons(windowIcons.Images());
+        windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images());
         auto mainArea = area.Value();
         if (!windows.Run(Move(window.Value()), area.Value(), GalleryTitle,
                          DockWindows::MainMenuFactory::CreateLambda(

@@ -237,4 +237,43 @@ TEST(UiRender_RasterizeVectorImageKeepsAspectAndRejectsBadInput) {
           ErrorCode::InvalidArgument);
 }
 
+// 생성 이미지(25.2절): (키, 크기)마다 generator를 한 번 부르고, 원래 크기를 돌려주며, 잘못된 등록은
+// 거부한다.
+TEST(UiRender_VectorImageAtlasRasterizesGeneratedImages) {
+    AtlasBench bench;
+    VectorImageAtlas atlas(bench.allocator, bench.renderer);
+    int calls = 0;
+    auto key = atlas.RegisterGenerated(
+        "Test/Generated", {20, 10},
+        VectorImageGenerator::CreateLambda([&](uint32 width, uint32 height,
+                                               Span<uint8> rgba) noexcept {
+            ++calls;
+            // 왼쪽 위 화소만 불투명하다.
+            if (width > 0 && height > 0 && rgba.Size() == static_cast<usize>(width) * height * 4) {
+                rgba[3] = 255;
+            }
+        }));
+    REQUIRE(key);
+    CHECK(atlas.ImageSize(atlas.ImageCount() - 1) == Vec2(20, 10));
+    auto first = atlas.Resolve(key.Value(), 8, 8);
+    REQUIRE(first);
+    auto again = atlas.Resolve(key.Value(), 8, 8);
+    REQUIRE(again);
+    CHECK(calls == 1 && AlphaAt(atlas, first.Value(), 0, 0) == 255);
+    CHECK(AlphaAt(atlas, first.Value(), 1, 0) == 0);
+    REQUIRE(atlas.Resolve(key.Value(), 16, 16));
+    CHECK(calls == 2);
+    // 같은 경로·빈 경로·크기 0·묶이지 않은 함수는 거부한다.
+    const auto noop = [](uint32, uint32, Span<uint8>) noexcept {};
+    CHECK(
+        atlas.RegisterGenerated("Test/Generated", {1, 1}, VectorImageGenerator::CreateLambda(noop))
+            .Error() == ErrorCode::AlreadyExists);
+    CHECK(atlas.RegisterGenerated({}, {1, 1}, VectorImageGenerator::CreateLambda(noop)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(atlas.RegisterGenerated("Test/Zero", {0, 1}, VectorImageGenerator::CreateLambda(noop))
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(atlas.RegisterGenerated("Test/Unbound", {1, 1}, VectorImageGenerator{}).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 } // namespace rocks::ui
