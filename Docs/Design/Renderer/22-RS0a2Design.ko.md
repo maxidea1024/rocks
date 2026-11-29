@@ -53,7 +53,14 @@
 - **`ViewHistory`**는 (장면 id, `ViewId`)를 키로 렌더러가 갖는다. 담는 것: 직전 view 행렬 묶음, 직전 카메라 DF, 직전 `time`·`realTime`, 직전 HZB(RS4가 쓴다 — RS0a2는 만들어 두기만), 직전 렌더 프레임 번호.
   - 이전 값이 이번 값과 같아지는 경우(이전 = 현재): 처음, `cut`, 직전 렌더 프레임 ≠ 이번 − 1(view가 몇 프레임 빠졌다 돌아옴 — 리뷰 M4).
   - 크기가 바뀌면 이전 행렬은 두고 크기에 묶인 history(HZB)만 버린다(UE도 history 텍스처만 버린다).
-  - packet에서 빠진 지 `ViewHistoryIdleFrames`(= 프레임 slot 수 + 1) 프레임 뒤 history를 버린다(GPU 자원은 lane Retire).
+  - 마지막으로 온 뒤 장면 적용이 `ViewHistoryIdleFrames`(= 프레임 slot 수 + 1)번을 넘으면(IdleFrames + 1번째 적용에서) history를 버린다(GPU 자원은 lane Retire).
+- **구현 세부(개정 24).**
+  - `Renderer`는 `RendererDesc { WorkerScheduler& scheduler; uint32 frameSlots; }`로 만든다. `frameSlots`는 렌더 lane과 같은 값(`MinFrameSlots`–`MaxFrameSlots`)이고 `ViewHistoryIdleFrames`·GPU Scene 격리(22.7절)가 쓴다. 범위 밖이면 Fatal(호스트 구성 오류).
+  - **`ViewDesc` 검사.** 다음 위반은 그 view만 그리지 않고 Log Error다(장면 변경은 적용한다): null `ViewId`, 같은 packet 안 같은 `ViewId`, `renderSize` ≤ 0, `viewRectMin` < 0, `viewRectMin + renderSize` > `bufferSize`, 유한하지 않은 카메라 위치·회전·시간, `cullingSign` ≠ +1(RA9), `preExposure` ≤ 0. 원근은 `horizontalFov` ∈ (0, π)·`nearPlane` > 0, 직교는 `orthoWidth` > 0·`orthoFarPlane` > `orthoNearPlane` ≥ 0.
+  - **직전 프레임 판정.** `ViewHistory`의 "직전 렌더 프레임"은 그 장면의 적용 번호(`RenderScene::ApplyCount`)다(packet 하나에 장면 하나라 렌더러 프레임 번호는 장면이 여럿이면 장면마다 연속이 아니다). 버림 기준 `ViewHistoryIdleFrames`도 장면 적용 수다. 장면을 버리면 그 장면의 history도 버린다.
+  - **프레임 결과.** `ApplyFrame`은 장면 변경 적용 뒤 view마다 `RenderView`(double 행렬·frustum), `ViewConstants` CPU 값(이전 칸은 `ViewHistory`), 가시 행 목록을 만든다(packet view 순서). 상수 블록 `Commit`·`SharedConstantBindings` 묶기는 pass와 함께 RS0a2d다(장치 없이 시험하도록 CPU 값과 GPU 올리기를 나눈다). `SceneConstants.instanceCount`는 GPU Scene(RS0a2c)이 채운다.
+  - 행렬 변환: double 행렬을 그대로 float로 내린다(원소마다 가장 가까운 값). 역행렬은 double `TryInverse`다. 검사를 통과한 극단 입력(아주 작은 화각·near·폭, 아주 큰 폭)으로 투영·역행렬·frustum 평면이 유한하지 않으면 그 view를 계약 위반으로 뺀다(`MakeRenderView`가 `Result` — 게임 lane 입력 하나로 렌더 lane을 멈추지 않는다).
+  - history 반영: packet의 모든 view가 만들어진 뒤 한꺼번에 반영한다(중간 할당 실패면 바꾸지 않는다). 같은 packet에 같은 `ViewId`가 다시 오면 앞 view의 검사 결과와 상관없이 뒤 view를 뺀다.
 
 ### 22.5 렌더 메시(RS0a2a CPU·RS0a2c GPU)
 
@@ -66,7 +73,7 @@
 
 ### 22.6 가시성 V1(RS0a2b)
 
-- 5.3절 V1: world bounds 상자를 view frustum과 최대 그리기 거리로 판정한다. **UE 기본처럼 상자만 본다**(구 판정 먼저 하지 않음 — `R/SceneVisibility.cpp:351, 3911`, 리뷰 M1). 평면: 원근은 다섯(near + 옆 넷 — 무한 원평면이라 far 없음), 직교는 여섯(far 포함). 평면은 행 벡터 규약 `translatedWorldToView × viewToClip`에서 뽑고(UE `GetViewFrustumBounds`) Core `ConvexVolume`·상자 겹침(`Shapes.h`)을 쓴다(공용 기능 재사용).
+- 5.3절 V1: world bounds 상자를 view frustum과 최대 그리기 거리로 판정한다. **UE 기본처럼 상자만 본다**(구 판정 먼저 하지 않음 — `R/SceneVisibility.cpp:351, 3911`, 리뷰 M1). 평면: 원근은 옆 넷(무한 원평면이라 far 없음), 직교는 옆 넷 + far(UE 주 view처럼 near 평면은 넣지 않는다 — `SceneView.cpp:807` `GetViewFrustumBounds(…, false)`, 개정 24). 평면은 행 벡터 규약 `translatedWorldToView × viewToClip`에서 뽑고(UE `GetViewFrustumBounds`) Core `ConvexVolume`·상자 겹침(`Shapes.h`)을 쓴다(공용 기능 재사용).
 - 최대 그리기 거리: bounds 원점과 카메라의 거리 > `maxDrawDistance`면 버린다(UE `R/SceneVisibility.cpp:1011–1029` — fade는 없다).
 - 판정은 카메라 상대 double이다(큰 월드에서 경계 물체를 float 오차로 버리지 않게). 경계(거리 = 0)는 보인다로 친다("가시 물체 누락 0" — 계획 13.1절).
 - 행을 CP2 `ParallelFor`로 나누고 결과는 view마다 행 번호 순 목록이다. SpatialIndex 후보 축소는 측정 뒤(결정 RA5).
@@ -87,6 +94,7 @@
 ### 22.8 공유 상수 slot(RS0a2b)
 
 - `Renderer` 모듈 Startup이 호스트 서비스 `EngineShaderHost`의 `SharedConstantSlots()`에 `View`(`ViewConstants`, PerFrame)·`Scene`(`SceneConstants`, PerFrame)를 등록한다(RenderBase 9.5절 — Freeze 전 엔진 모듈 시작 단계. Sandbox는 `engine.Initialize` 뒤 `Freeze`, self-test 호스트는 엔진 묶음 시작 뒤 `Freeze`라 가능하다). `Renderer` 모듈을 Sandbox·Commandlet·EngineTests·EngineModular 엔진 묶음에 넣는다.
+- 등록(개정 24): 호스트에 `EngineShaderHost` 서비스가 없으면(쿠커·시험 호스트) 등록하지 않는다. 같은 선언(이름·layout)이 이미 있으면(같은 호스트에서 엔진 묶음 재시작) 그대로 쓰고, 표가 이미 Freeze됐거나 다른 선언과 이름이 겹치면 모듈 시작 실패다(호스트 구성 오류를 숨기지 않는다). 표에 slot 해제가 없으므로 모듈 Shutdown은 등록을 그대로 둔다(엔진 묶음 모듈은 호스트 수명 동안 남는다).
 - 프레임마다 view마다 `ConstantBlock<View>`, 장면마다 `ConstantBlock<Scene>`을 채워 `Commit`하고 pass가 `SharedConstantBindings`로 묶는다. `MeshPass` 파라미터 구조체(`SceneResources`)는 그래프 파라미터(`AllocateParameters`·구조체 `AddPass`)로 묶는다.
 
 ### 22.9 pass(RS0a2d)
