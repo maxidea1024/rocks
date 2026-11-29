@@ -210,6 +210,7 @@ void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> le
 
     ComponentAssetReady ready;
     ready.world = world_;
+    ready.allocator = &allocator_;
     ready.component = key.component;
     ready.slot = key.slot;
     ready.asset = entry->asset;

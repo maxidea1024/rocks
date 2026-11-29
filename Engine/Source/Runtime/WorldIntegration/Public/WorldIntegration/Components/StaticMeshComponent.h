@@ -12,10 +12,12 @@ namespace rocks {
 struct ComponentAssetReady;
 
 // 정적 메시를 그리는 컴포넌트다(UE UStaticMeshComponent — Docs/Design/EngineRuntime 30.3절).
-// 메시 참조는 SoftObjectRef<StaticMesh>다. 렌더 proxy·충돌은 나중이다(30.6절).
+// 메시 참조는 SoftObjectRef<StaticMesh>다. 렌더 proxy는 나중이다(30.6절). 물리 body 형상은 로드
+// 사본의 단순 충돌 원소다(PhysicsModule 7.1.26절).
 //
 // 메시 로드(33장): World에 ComponentAssetLoader가 있으면 등록 때 메시를 요청하고(slot
-// StaticMeshAssetSlot), 준비 통지가 로드 사본(StaticMeshLoadInfo — 확장 bounds·슬롯 수)을
+// StaticMeshAssetSlot), 준비 통지가 로드 사본(StaticMeshLoadInfo — 확장 bounds·슬롯 수·단순
+// 충돌 원소)을
 // ApplyLoadedMeshInfo로 넣는다(에셋 객체를 쥐지 않는다 — Registry 수명이 다르다). 요청이 대기
 // 중이면 IsReadyToStart가 거짓이다(소유 Actor 시작을 미룬다 — ERD78). 등록된 동안 SetStaticMesh가
 // 값을 바꾸면 사본을 지우고 다시 요청한다. 사본은 저장하지 않는 런타임 상태다. 사본이 없으면
@@ -57,7 +59,7 @@ public:
     static constexpr float DefaultDistanceFieldIndirectShadowMinVisibility = 0.1f;
 
     explicit StaticMeshComponent(Allocator& allocator) noexcept
-        : MeshComponent(allocator), staticMesh_(allocator) {
+        : MeshComponent(allocator), staticMesh_(allocator), loadedMesh_(allocator) {
     }
 
     StringView DefaultCollisionProfileName() const noexcept override {
@@ -76,11 +78,12 @@ public:
     // 값, 할당 실패. 요청 실패는 오류가 아니다(Warning 뒤 사본 없이 둔다 — 33.4절).
     Result<void> SetStaticMesh(const SoftObjectRef<StaticMesh>& mesh) noexcept;
 
-    // 로드 사본을 넣는다(30.3절). 로드 통지가 요청한 에셋(requested)과 함께 부른다. 넣으면 bounds를
-    // 무효화하고 Render 다시 만들기를 표시하며 물리 상태가 있으면 다시 만든다(33.4절 — UE
-    // SetStaticMesh). 오류: requested가 null이거나 지금 staticMesh(경로 없는 대표 에셋)와 다름
-    // (InvalidArgument — 늦게 끝난 옛 요청, 값 유지).
-    Result<void> ApplyLoadedMeshInfo(AssetId requested, StaticMeshLoadInfo&& info) noexcept;
+    // 로드 사본을 넣는다(30.3절). 로드 통지가 요청한 에셋(requested)과 함께 부른다. 값은 컴포넌트
+    // 할당기로 복사한다(info의 버퍼를 넘겨받지 않는다). 넣으면 bounds를 무효화하고 렌더 상태를
+    // 갱신하며 물리 상태를 다시 만든다(33.4절 — UE SetStaticMesh). 오류: requested가 null이거나
+    // 지금 staticMesh(경로 없는 대표 에셋)와 다름(InvalidArgument — 늦게 끝난 옛 요청, 값 유지),
+    // 할당 실패(사본을 지운다).
+    Result<void> ApplyLoadedMeshInfo(AssetId requested, const StaticMeshLoadInfo& info) noexcept;
 
     // 로드 사본을 지운다(bounds 무효화·렌더 상태 갱신·물리 상태 다시 만들기 — 33.4절).
     void ClearLoadedMeshInfo() noexcept;
@@ -346,6 +349,10 @@ protected:
     // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).
     void OnUnregister() noexcept override;
 
+    // 로드 사본의 단순 충돌 원소를 더한다(PhysicsModule 7.1.26절 — 사본이 없으면 원소 없음, body
+    // 없음). 오류: 할당 실패.
+    Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
+
     // profile을 바꾸면 메시 기본 충돌을 끈다(UE SetCollisionProfileName — :2621).
     void OnCollisionProfileNameSet() noexcept override {
         useDefaultCollision_ = false;
@@ -409,7 +416,7 @@ private:
 
     // 로드 사본(저장하지 않는다 — 30.3절).
     ROCKS_NATIVE() bool loadedMeshInfo_ = false;
-    ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_ {};
+    ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_;
 };
 
 } // namespace rocks
