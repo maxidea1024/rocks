@@ -94,6 +94,24 @@ struct MipChainParams {
     float thresholds[Channels] = {};
 };
 
+// 행 rows개를 batch로 나눈 계획이다(batch마다 최소 MipMinBatchTexels texel — 12.18 TP1b, 보정·
+// Bokeh도 같은 기준 — TP2b).
+struct RowPlan {
+    uint64 rows = 0;
+    uint64 texelsPerRow = 1;
+    uint64 rowsPerBatch = 1;
+    uint64 batches = 0;
+};
+
+// 행 [begin, end)를 처리하는 본문이다(범위마다 겹치지 않는 출력을 쓴다).
+using RowBody = void (*)(void* context, uint64 begin, uint64 end) noexcept;
+
+RowPlan PlanRows(uint64 rows, uint64 texelsPerRow) noexcept;
+// 계획대로 행을 body로 실행한다(압축 단계 RunBlockRows — batch마다 결정적 FP, scheduler가 없으면
+// 호출 스레드 혼자). batch 번호는 begin / rowsPerBatch다. 오류: 병렬 실행 오류.
+Result<void> RunRows(const TextureBuildExecution& execution, const RowPlan& plan, void* context,
+                     RowBody body) noexcept;
+
 // 다음 mip 길이 max(1, n >> 1)이다.
 uint32 Half(uint32 n) noexcept;
 ROCKS_TEXTURETOOLS_API MipChainParams
@@ -116,6 +134,58 @@ Result<void> NormalizeNormals(Level& level, const TextureBuildExecution& executi
 
 } // namespace build_mips
 
+namespace build_adjust {
+
+// 색 보정·chroma key 입력이다(UE FColorAdjustmentParameters·bChromaKeyTexture·ChromaKeyColor·
+// ChromaKeyThreshold·bHDRSource·bUseNewMipFilter — 12.18 TP2b). 값은 텍스처 값 그대로다.
+struct AdjustParams {
+    float brightness = 1.0f;
+    float brightnessCurve = 1.0f;
+    float vibrance = 0.0f;
+    float saturation = 1.0f;
+    float rgbCurve = 1.0f;
+    float hue = 0.0f;
+    float minAlpha = 0.0f;
+    float maxAlpha = 1.0f;
+    bool chromaKey = false;
+    float chromaKeyThreshold = 1.0f / 255.0f;
+    Color chromaKeyColor{255, 0, 255, 255};
+    // 원본이 HDR 형식인지다(UE IsHDR — RGBA16F·RGBA32F·R16F·R32F).
+    bool hdrSource = false;
+    bool useNewMipFilter = false;
+};
+
+// 원본 알파의 min·max다(UE 층 ColorMin.A·ColorMax.A — SourceAlphaRange).
+struct AlphaRange {
+    float minimum = 0.0f;
+    float maximum = 0.0f;
+};
+
+ROCKS_TEXTURETOOLS_API AdjustParams AdjustParamsFor(const TextureBuildSettings& settings) noexcept;
+// 보정이 필요한지다(UE NeedAdjustImageColors — 1e-4 이내는 꺼짐, chroma key면 참).
+ROCKS_TEXTURETOOLS_API bool NeedAdjustColors(const AdjustParams& params) noexcept;
+// RGBA texel count개를 보정한다(UE AdjustColorsNew·AdjustColorsOld — useNewMipFilter로 고른다).
+// NeedAdjustColors와 무관하게 식을 적용한다(UE와 같이 호출자가 먼저 판정한다).
+ROCKS_TEXTURETOOLS_API void AdjustColors(const AdjustParams& params, float* texels,
+                                         usize count) noexcept;
+// 보정이 필요하면 level 전체를 행 단위로 보정한다(UE AdjustImageColors). 오류: 병렬 실행 오류.
+Result<void> AdjustLevel(const AdjustParams& params, Level& level,
+                         const TextureBuildExecution& execution = {}) noexcept;
+// Bokeh 알파를 만든다(UE ComputeBokehAlpha — 평균 휘도를 0.25로 맞춘 배율과 A = 휘도). 오류: 할당
+// 실패(행 합 배열), 병렬 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void>
+ComputeBokehAlpha(Allocator& allocator, Level& level,
+                  const TextureBuildExecution& execution = {}) noexcept;
+// 원본 알파 min·max다(UE ComputeChannelLinearMinMax float 경로와 층 접기 — NaN·±Inf는 ±FLT_MAX가
+// 될 수 있다, 12.18 TP2b 착수 세부).
+ROCKS_TEXTURETOOLS_API AlphaRange SourceAlphaRange(const Level& level) noexcept;
+// 알파가 투명인지다(UE DetermineAlphaChannelTransparency의 chroma key·Bokeh·보정 반영·문턱 —
+// ForceNoAlpha·ForceAlpha·ReplicateRed는 형식 선택이 다룬다).
+ROCKS_TEXTURETOOLS_API bool AlphaTransparent(const AdjustParams& params, bool bokeh,
+                                             AlphaRange range) noexcept;
+
+} // namespace build_adjust
+
 namespace build_encode {
 
 // [0, 1]로 자르고 NaN은 0이다.
@@ -125,8 +195,6 @@ Result<void> Encode(Allocator& allocator, const Level& level, const TextureForma
                     const EncodeOptions& options, Array<uint8>& out) noexcept;
 // 채널을 복제한다(12.17절 TD6).
 void Replicate(Level& level, TextureChannelReplicate replicate) noexcept;
-// 투명 알파가 있는지다(UE DetectAlphaChannel 8비트 문턱).
-bool HasTransparentAlpha(const Level& level) noexcept;
 
 } // namespace build_encode
 

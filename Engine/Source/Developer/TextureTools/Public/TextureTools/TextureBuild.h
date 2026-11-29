@@ -91,7 +91,8 @@ struct TextureBuildResult {
 // 5: mip 필터 Sharpen·Blur·alpha coverage·useNewMipFilter 두 경로, 테두리 평균 역수 곱, Volume 깊이
 //    1 평균, 키의 주소 칸(12.18 TP1).
 // 6: 8·16비트 원본 디코딩·PaddingColor를 UE 표·역수 곱으로(12.18 TP2a).
-inline constexpr uint32 TextureBuildVersion = 6;
+// 7: 색 보정·chroma key·Bokeh 알파, 알파 판정의 보정 반영·NaN 접기(12.18 TP2b).
+inline constexpr uint32 TextureBuildVersion = 7;
 
 // 빌드 경고 수
 // 상한이다(SrgbIgnored·PreserveBorderWithWrap·EncoderUnavailable·PlatformFormatFallback).

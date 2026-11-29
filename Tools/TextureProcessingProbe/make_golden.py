@@ -2,8 +2,8 @@
 
 Usage: python make_golden.py <Unreal Engine 5.8 clone> [--clang <clang++>] [--work <directory>]
 
-The script cuts function ranges out of TextureCompressorModule.cpp and TextureLODSettings.cpp
-(UE 5.8.4, commit f45729c0b6f0 - every range is checked by its first and last line), compiles them with ProbeShim.h
+The script cuts function ranges out of TextureCompressorModule.cpp, TextureLODSettings.cpp, Color.cpp and
+ImageParallelFor.cpp (UE 5.8.4, commit f45729c0b6f0 - every range is checked by its first and last line), compiles them with ProbeShim.h
 twice and writes the reference build output to Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden.
 The reference build computes transcendental functions with Rocks DeterministicMath and rounds to float (the Rocks
 build values); the UE build calls the host
@@ -26,9 +26,10 @@ TCM_RELATIVE = pathlib.Path('Engine/Source/Developer/TextureCompressor/Private/T
 LOD_RELATIVE = pathlib.Path('Engine/Source/Runtime/Engine/Private/TextureLODSettings.cpp')
 COLOR_H_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Public/Math/Color.h')
 COLOR_CPP_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Private/Math/Color.cpp')
+IMAGE_PARALLEL_RELATIVE = pathlib.Path('Engine/Source/Runtime/ImageCore/Private/ImageParallelFor.cpp')
 OUTPUT = ROOT / 'Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden'
 EXPECTED_COMMIT = 'f45729c0b6f097038e72b52d366a62baeca3275b'
-OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin', 'DecodeGolden.bin']
+OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin', 'DecodeGolden.bin', 'AdjustGolden.bin']
 DETERMINISTIC_MATH = ROOT / 'Core/Source/Runtime/DeterministicMath'
 
 # 잘라 올 구간이다: (원본, 첫 줄, 마지막 줄, 마지막 줄 뒤 더 가져올 줄 수) — 양 끝을 포함하고
@@ -37,7 +38,19 @@ RANGES = [
     (TCM_RELATIVE, 'enum EMipGenAddressMode', '\tfloat KernelWeights1D[MaxKernelExtend];', 1),
     (TCM_RELATIVE, 'static float DetermineScaledThreshold(float Threshold, float Scale)', '\treturn AddressMode;', 1),
     (TCM_RELATIVE, 'void ITextureCompressorModule::GenerateMipChain(', '\t\t\tLowLevelTasks::ETaskPriority::BackgroundNormal);', 2),
+    # 색 보정·알파 판정·Bokeh(12.18 TP2b).
+    (TCM_RELATIVE, 'static bool NeedAdjustImageColors(const FTextureBuildSettings& InBuildSettings)', None, 0),
+    (TCM_RELATIVE, 'static inline void AdjustColorsOld(FLinearColor * Colors,int64 Count, const FTextureBuildSettings& InBuildSettings)', None, 0),
+    (TCM_RELATIVE, 'static inline void AdjustColorsNew(FLinearColor* Colors, int64 Count, const FTextureBuildSettings& InBuildSettings)', None, 0),
+    (TCM_RELATIVE, 'bool ITextureCompressorModule::DetermineAlphaChannelTransparency(const FTextureBuildSettings& InBuildSettings, const FLinearColor& InChannelMin, const FLinearColor& InChannelMax, bool& bOutAlphaIsTransparent)', None, 0),
+    (TCM_RELATIVE, 'static void ComputeBokehAlpha(FImage& Image)', None, 0),
+    (COLOR_CPP_RELATIVE, 'FLinearColor FLinearColor::LinearRGBToHSV() const', None, 0),
+    (COLOR_CPP_RELATIVE, 'FLinearColor FLinearColor::HSVToLinearRGB() const', None, 0),
     (COLOR_CPP_RELATIVE, 'float FLinearColor::Pow22OneOver255Table[256] =', '};', 0),
+    (IMAGE_PARALLEL_RELATIVE, 'static inline FLinearColor SumColors(const TArrayView64<FLinearColor> & Colors)', None, 0),
+    (IMAGE_PARALLEL_RELATIVE, 'IMAGECORE_API FLinearColor FImageCore::ComputeImageLinearAverage(const FImageView & Image)', None, 0),
+    (IMAGE_PARALLEL_RELATIVE, 'namespace', '};', 0),
+    (IMAGE_PARALLEL_RELATIVE, 'static void ComputeChannelLinearMinMax_Generic(const FImageView & Image, FLinearColor & OutMin, FLinearColor & OutMax)', None, 0),
     (LOD_RELATIVE, 'void UTextureLODSettings::GetMipGenSettings(const UTexture& Texture, TextureMipGenSettings& OutMipGenSettings, float& OutSharpen, uint32& OutKernelSize, bool& bOutDownsampleWithAverage, bool& bOutSharpenWithoutColorShift, bool &bOutBorderColorBlack) const', None, 0),
 ]
 
@@ -131,7 +144,7 @@ def main() -> int:
     args = parser.parse_args()
 
     unreal = pathlib.Path(args.unreal)
-    for relative in (TCM_RELATIVE, LOD_RELATIVE, COLOR_H_RELATIVE, COLOR_CPP_RELATIVE):
+    for relative in (TCM_RELATIVE, LOD_RELATIVE, COLOR_H_RELATIVE, COLOR_CPP_RELATIVE, IMAGE_PARALLEL_RELATIVE):
         if not (unreal / relative).is_file():
             sys.exit(str(relative) + ' not found under ' + str(unreal))
 

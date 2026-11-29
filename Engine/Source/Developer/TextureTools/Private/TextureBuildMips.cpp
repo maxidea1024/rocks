@@ -15,6 +15,30 @@ namespace rocks::texture_build_detail {
 
 namespace build_mips {
 
+// 행 batch의 최소 texel 수다(12.18 TP1b — UE NormalizeMipChain이 작은 mip을 한 작업으로 묶는 기준,
+// TCM 4670–4677).
+constexpr uint64 MipMinBatchTexels = 16384;
+
+RowPlan PlanRows(uint64 rows, uint64 texelsPerRow) noexcept {
+    RowPlan plan;
+    plan.rows = rows;
+    plan.texelsPerRow = texelsPerRow == 0 ? 1 : texelsPerRow;
+    plan.rowsPerBatch = (MipMinBatchTexels + plan.texelsPerRow - 1) / plan.texelsPerRow;
+    plan.rowsPerBatch = plan.rowsPerBatch == 0 ? 1 : plan.rowsPerBatch;
+    plan.batches = (rows + plan.rowsPerBatch - 1) / plan.rowsPerBatch;
+    return plan;
+}
+
+Result<void> RunRows(const TextureBuildExecution& execution, const RowPlan& plan, void* context,
+                     RowBody body) noexcept {
+    TextureBlockOptions options;
+    options.scheduler = execution.scheduler;
+    options.scratch = execution.scratch;
+    options.minBatchBlocks = static_cast<uint32>(plan.rowsPerBatch * plan.texelsPerRow);
+    return texture_block_detail::RunBlockRows(options, plan.rows, plan.texelsPerRow, 0, context,
+                                              body);
+}
+
 namespace {
 
 using build_kernel::MipKernel;
@@ -30,40 +54,6 @@ constexpr float LuminanceRed = 0.3f;
 constexpr float LuminanceGreen = 0.59f;
 constexpr float LuminanceBlue = 0.11f;
 constexpr float LuminanceMinimum = 0.001f;
-
-// 행 batch의 최소 texel 수다(12.18 TP1b — UE NormalizeMipChain이 작은 mip을 한 작업으로 묶는 기준,
-// TCM 4670–4677).
-constexpr uint64 MipMinBatchTexels = 16384;
-
-// 행 rows개를 batch로 나눈 계획이다(batch마다 최소 MipMinBatchTexels texel).
-struct RowPlan {
-    uint64 rows = 0;
-    uint64 texelsPerRow = 1;
-    uint64 rowsPerBatch = 1;
-    uint64 batches = 0;
-};
-
-RowPlan PlanRows(uint64 rows, uint64 texelsPerRow) noexcept {
-    RowPlan plan;
-    plan.rows = rows;
-    plan.texelsPerRow = texelsPerRow == 0 ? 1 : texelsPerRow;
-    plan.rowsPerBatch = (MipMinBatchTexels + plan.texelsPerRow - 1) / plan.texelsPerRow;
-    plan.rowsPerBatch = plan.rowsPerBatch == 0 ? 1 : plan.rowsPerBatch;
-    plan.batches = (rows + plan.rowsPerBatch - 1) / plan.rowsPerBatch;
-    return plan;
-}
-
-// 계획대로 행 [begin, end)를 body로 실행한다(압축 단계 RunBlockRows — batch마다 결정적 FP,
-// scheduler가 없으면 호출 스레드 혼자). batch 번호는 begin / rowsPerBatch다.
-Result<void> RunRows(const TextureBuildExecution& execution, const RowPlan& plan, void* context,
-                     texture_block_detail::BlockRowBody body) noexcept {
-    TextureBlockOptions options;
-    options.scheduler = execution.scheduler;
-    options.scratch = execution.scratch;
-    options.minBatchBlocks = static_cast<uint32>(plan.rowsPerBatch * plan.texelsPerRow);
-    return texture_block_detail::RunBlockRows(options, plan.rows, plan.texelsPerRow, 0, context,
-                                              body);
-}
 
 // 한 사슬이 되풀이해 쓰는 작업 버퍼다(batch별 분리 커널 행 버퍼·coverage 개수, Volume 두 번째 slice
 // 결과 평면 — 미리 할당해 worker 안에서는 할당하지 않는다).

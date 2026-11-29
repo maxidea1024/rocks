@@ -20,6 +20,8 @@
 #include <TextureTools/TextureBlockEncode.h>
 #include <TextureTools/TextureFormatSelect.h>
 
+#include "TextureBuildSteps.h"
+
 // 텍스처 쿠킹 처리기다(Docs/Design/AssetSystem 12.14절 — A5j1).
 namespace rocks {
 
@@ -187,6 +189,28 @@ Result<Sha256Digest> CookLocalKey(const CookContext& context, TypeId type,
     if (keyed.lodGroup != TextureGroup::ColorLookupTable && keyed.lodGroup != TextureGroup::Bokeh &&
         keyed.lodGroup != TextureGroup::IESLightProfile) {
         keyed.lodGroup = TextureGroup::World;
+    }
+
+    // 보정·chroma key 칸은 효과가 있을 때만 남긴다(12.18 TP2b): 보정이 필요 없으면(UE
+    // NeedAdjustImageColors) Adjust* 여덟 칸을, chroma key가 꺼져 있으면 키 색·임계값을 기본값으로
+    // 둔다. 하나라도 켜지면 경로 안의 정확 비교(!= 1)로 나머지 값도 적용되므로 칸마다 따로 정규화하지
+    // 않는다(TCM 2682–2686).
+    const TextureBuildSettings defaults{};
+    if (!texture_build_detail::build_adjust::NeedAdjustColors(
+            texture_build_detail::build_adjust::AdjustParamsFor(settings))) {
+        keyed.adjustBrightness = defaults.adjustBrightness;
+        keyed.adjustBrightnessCurve = defaults.adjustBrightnessCurve;
+        keyed.adjustVibrance = defaults.adjustVibrance;
+        keyed.adjustSaturation = defaults.adjustSaturation;
+        keyed.adjustRGBCurve = defaults.adjustRGBCurve;
+        keyed.adjustHue = defaults.adjustHue;
+        keyed.adjustMinAlpha = defaults.adjustMinAlpha;
+        keyed.adjustMaxAlpha = defaults.adjustMaxAlpha;
+    }
+
+    if (!keyed.chromaKey) {
+        keyed.chromaKeyThreshold = defaults.chromaKeyThreshold;
+        keyed.chromaKeyColor = defaults.chromaKeyColor;
     }
 
     const AssignmentTarget target = AssignmentTarget::Value(
