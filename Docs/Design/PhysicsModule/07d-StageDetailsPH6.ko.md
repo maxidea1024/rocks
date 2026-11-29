@@ -6,7 +6,7 @@
 
 ### 7.1.20 PH6 하위 단계(2026-11-28)
 
-PH6은 일곱으로 나눈다(크기 — "순서대로", PH6b는 셋 — 2026-11-28). 각 하위 단계는 설계 갱신 → 구현 → 리뷰어 1명 → 커밋이다. 메시 로드 시스템(엔진 런타임 30.6절 — `StaticMeshComponent`가 메시 lease를 얻는 곳)이 아직 없으므로 메시에 기대지 않는 PH6a·PH6b를 먼저 한다.
+PH6은 아홉으로 나눈다(크기 — "순서대로", PH6b·PH6c는 셋 — 2026-11-28). 각 하위 단계는 설계 갱신 → 구현 → 리뷰어 1명 → 커밋이다. 메시 로드 시스템(엔진 런타임 30.6절 — `StaticMeshComponent`가 메시 lease를 얻는 곳)이 아직 없으므로 메시에 기대지 않는 PH6a·PH6b를 먼저 한다.
 
 | 하위 단계 | 내용 | 선행 |
 |---|---|---|
@@ -14,7 +14,9 @@ PH6은 일곱으로 나눈다(크기 — "순서대로", PH6b는 셋 — 2026-11
 | PH6b1 | weld 장면 쪽(7.1.22절): `WeldBody`·`UnweldBody`, body 부분(part) 표, 부분 원소를 루트 공간으로 굽기, 잎 user data의 부분 번호, 질의 hit·접촉 hit의 원래 컴포넌트, 부분별 무시 목록, 컴포넌트 sweep 제외 Actor(모든 부분), 부분별 overlap(UE `IsShapeBoundToBody`), 질량 다시 계산 | PH6a |
 | PH6b2 | weld 컴포넌트 쪽(2.8절): `autoWeld` 상태 생성, 부착 규칙 `weldSimulatedBodies`, 떼기·상태 파괴의 unweld, 루트 시뮬레이션 전환의 `ApplyWeldOnChildren`, 직접 이동·형상 변경의 다시 weld, Kinematic 루트 규칙, 힘·속도·질량·잠듦·body 값 API를 루트로(UE `GetBodyInstance()` 기본 weld), 깨움 이벤트 전하기(7.1.19절) | PH6b1 |
 | PH6b3 | weld 부분별 object type·응답·접촉 알림(UE `UpdatePhysicsFilterData`가 원래 body 값으로 형상마다 필터를 만든다) | PH6b2 |
-| PH6c | `StaticMeshComponent` 단순 충돌: 메시 로드 정보의 충돌 사본(엔진 런타임 30.3절 `ApplyLoadedMeshInfo` 확장), `SimpleCollision` → 원소, convex(점 → Jolt hull — 실행 중 만들기는 편집기·개발 빌드만, 계획 16.4절), `useDefaultCollision`·`complexity` Default·SimpleAndComplex·SimpleAsComplex | PH6b3, 메시 로드 시스템(없으면 착수 때 런타임 세션에 요청) |
+| PH6c1 | 공용 컴포넌트 에셋 로드(7.1.25절 — 엔진 런타임 33장 `ComponentAssetLoader`, 렌더 세션 동의 2026-11-28): StaticMeshComponent 메시 요청·로드 사본 `StaticMeshLoadInfo`·시작 준비 대기 | PH6b3 |
+| PH6c2 | `StaticMeshComponent` 단순 충돌: 로드 사본의 충돌 몫(`SimpleCollision` 구·상자·캡슐·테이퍼드 캡슐 → 원소, UE 생성 순서), `useDefaultCollision`·`complexity` Default·SimpleAndComplex·SimpleAsComplex, 사본이 들어오면 물리 상태 다시 만들기 | PH6c1 |
+| PH6c3 | convex 원소(점 → Jolt hull — 실행 중 만들기는 편집기·개발 빌드만, 계획 16.4절, 패키지 bulk 복사 — 엔진 런타임 33.5절) | PH6c2 |
 | PH6d | complex-as-simple·`traceComplex` 삼각형 메시(Jolt `MeshShape` — 정적·Kinematic만, 어댑터 경계 4절), MTD의 complex 하위 형상 거르기(7.1.14절 한계), 뒷면 모드(7.1.7절 한계), PA06·PA09(메시)·PA11 | PH6c |
 | PH6e | 쿠킹 형상 너겟(계획 16.4절 cook — PC05: Jolt 판·schema·축 사상·단위 변환 판 불일치 거부), 장면 형상 공유(에셋 lease와 같은 수명 — 2.4절), 공유 형상 캐시 수명(7.1.1절 PH6 재검토) | PH6c·PH6d, 에셋 쿠킹 |
 
@@ -159,3 +161,12 @@ UE는 weld body의 형상마다 원래 body 값으로 filter data를 만든다(`
 
 **시험(`PhysicsWeldSceneTests.cpp`·`PhysicsWeldTests.cpp`).** 응답 묶음 참조 수 균형(weld·같은 부분 다시 weld·unweld·삭제 전후 `Stats().responseSets`), 둘 다 닿고 자식만 알림 → 자식 hit, 루트 응답 변경의 접촉 cache 무효화(놓인 compound가 바닥을 지남), shape sweep·overlap의 부분 object type, 자식 object type이 루트와 다를 때 질의 ObjectTypes 필터가 부분마다 갈림(자식 채널만 → 자식 hit, 루트 채널만 → 루트 hit), 채널 질의 응답(자식이 그 채널을 Ignore → 자식 원소를 지나 루트 hit), 시뮬레이션 쌍(자식이 바닥 채널을 Ignore → 자식은 바닥을 지나고 루트는 막힘), 부분 알림 표지(자식만 알림 → 자식 접촉 hit만), unweld 뒤 루트 층 복귀, weld 컴포넌트 응답 setter의 다시 weld.
 
+### 7.1.25 PH6c1 구현 세부(2026-11-28)
+
+메시 로드 시스템은 렌더 세션(2026-11-28 답 — 엔진 런타임 30장의 공용 기능, 렌더는 RS0b에서 같은 시스템에 붙는다)이 이 단계에서 공용 형태로 만들라고 했다. 설계는 [엔진 런타임 33장](../EngineRuntime/33-ComponentAssetLoad.ko.md)이다. 이 단계의 범위:
+- EngineAssets: `ComponentAssetLoader`(33.2절 표 전부), 공유 inbox, `ComponentAssetLoaderStats`.
+- WorldIntegration: 공개 의존에 EngineAssets. `StaticMeshLoadInfo`·`ReadStaticMeshLoadInfo`, `ApplyLoadedMeshInfo(requested, info)`(옛 `(requested, mesh)` 대체 — 하위 호환 없음), 등록 요청·`SetStaticMesh` 교체·해제 놓기, `IsReadyToStart`, 사본 넣기·지우기의 렌더 상태 갱신과 물리 상태 다시 만들기(33.4절 — 없던 상태도 원하면 만든다). 대기 표지는 loader 항목에서 읽는다(`IsPending`). 물리가 사본의 충돌을 쓰는 것은 PH6c2다.
+- Sandbox: 게임 World Subsystem 목록에 `ComponentAssetLoader`를 더한다(호스트가 넣지 않으면 메시가 로드되지 않는다 — Warning 한 번).
+- 시험: 엔진 런타임 33.7절 1–8(`MeshLoad_`), 30장 시험의 `ApplyLoadedMeshInfo` 호출을 사본 판으로.
+
+UE와 다른 점: UE는 메시가 하드 참조라 로드 대기가 없다. Rocks는 대기 동안 Actor 시작을 미뤄 같은 시점을 맞추고(ERD78), 로드 실패는 Warning 뒤 메시 없는 컴포넌트로 시작한다(UE의 null 메시와 같다).

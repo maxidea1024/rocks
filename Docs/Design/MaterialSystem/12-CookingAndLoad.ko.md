@@ -101,7 +101,7 @@ MS3(15.2절)은 다섯 묶음으로 나눈다. 묶음마다 교차 리뷰(두 �
 | MS3c | `MaterialCook` 모듈, `MaterialShaderTraits`, 참조 동기화(`referencedTextures` — 4.2절), 번역 입력 모으기, 번역 너겟(키·값·bucket), 셰이더 집합 id | 쿠킹 문맥에서 Build 의존 열기(16절 MAS7), 형식 정의 `platformClasses`(MSR18 — 반영) |
 | MS3d | `MaterialArtifact`(품질 × 형식 묶음)와 Material 쿠킹 처리기, 원본 없이 쿠킹 데이터만으로 로드. static 아닌 `MaterialInstance`·함수·컬렉션은 MS6까지 기본 처리기다. 엔진 기본 머티리얼 에셋은 MS4(렌더 연결)에서 만들고 그때 늘 쿠킹 목록에 넣는다 | MS3c |
 | MS3e | 셰이더 job 목록(8.2절 축)과 퍼뮤테이션 보고(8.5절), 머티리얼별 job 상한 | MS3d. 조합은 `EnumerateMaterialShaderCombinations`(MSR19 반영), traits 해석은 RendererShaders RS0 |
-| MS3f | 머티리얼 셰이더 컴파일·프로젝트 셰이더 라이브러리 항목(묶음 id), 형식별 텍스처 예산 오류(MS-T10) | 셰이더 시스템 MSR17(반영 — 등록부 원천 `MaterialShaderBundleSource`)·`warningsAsErrors`(7.8절) |
+| MS3f | 머티리얼 셰이더 컴파일·프로젝트 셰이더 라이브러리 항목(묶음 id) — 실제 pass 타입 사슬 시험. 형식별 텍스처 예산 오류(MS-T10)는 MS3f2 | 셰이더 시스템 MSR17(반영 — 등록부 원천 `MaterialShaderBundleSource`)·`warningsAsErrors`(7.8절) |
 | MS3g | 사용 대상 유도(8.4절, MS-T11), 부분 쿠킹 시험(함수 변경의 역의존 — 역방향 Build 확장은 쿠커에 이미 있다) | MS3e |
 
 **pass 셰이더 타입의 출처(3.2절 정정).** 쿠커가 훑는 pass 셰이더 타입은 ShaderCore 셰이더 타입 등록부에서 `ShaderTypeMaterialShader` 표지를 단 타입이다(셰이더 시스템 12.2절 — `RendererShaders`가 그 표지로 등록한다). 그래서 `MaterialCook`은 `RendererShaders`를 링크하지 않고 등록부 원천(`ShaderCookRegistrySource` — 엔진 라이브러리 단계와 같은 원천)만 본다. 아직 머티리얼 셰이더 타입이 없으면 job 목록이 빈다(보고에 0). 시험은 `ShaderTypeMaterialShader` 표지를 단 `ShaderTypeDesc`(엔트리 `MaterialTestPass.rsf` — 7.8절)를 시험 등록부에 등록해 쓴다.
@@ -190,6 +190,12 @@ MS3(15.2절)은 다섯 묶음으로 나눈다. 묶음마다 교차 리뷰(두 �
   - 정점 입력 타입: 선언 `usage`의 이름마다 `shader::ShaderTypeNameHash(이름)`이 정점 입력 타입 id다(RendererShaders RS0a — 정점 입력 타입 id = 이름 해시, 기본 "StaticMesh"). 처리기가 Record에 선언 순으로 담는다(등록 전인 이름도 담는다 — 셰이더 컴파일이 등록된 타입만 짝짓는다). 참조로 유도한 사용 대상(8.4절)은 MS3g다.
   - traits 고정 부분 읽기(rocks-80 요청 MSR20): pass 타입 거르기가 조합마다 부르는 `ReadMaterialShaderTraitsFixed(bytes, MaterialShaderTraitsFixed&, consumed)`는 할당하지 않는다 — custom 출력 이름은 길이만 검사하고 건너뛰고 수(`customOutputCount`)만 준다. 검사(버전·열거 범위·불 값·길이)는 전체 읽기와 같다.
 - **MS3d5 시험.** 처리기 쿠킹 → 패키지 byte → 쿠킹 로드(EditorOnly 필드 없음)로 파라미터 표·artifact·formatArtifacts가 같고 graph가 비어 있음, 적중·미적중 같은 패키지 byte(MS-T1), 진단 재생(대상 사이 중복 제거), 의존 대조 실패, 동기화 누락 실패, 적중 기본값 = 미적중 IR 기본값(함수 안·레이어 안·MaterialSample 안·함수 인스턴스 경유·atlas 행), 파라미터 충돌 오류, 출처 일대일, 같은 원문·다른 프로그램 → artifact 둘, consultedTarget 공유(두 형식 → artifact 하나)와 verify 대조, 텍스처 AssetId 키(사실 같은 참조 텍스처 교체 → 다른 키, 파라미터 기본 텍스처 교체 → 같은 키), 형식 사실·lowering 버전만 바꿈 → cookKey 다름, 형식 없는 프로필, 묶음 원천(실행 안 표·Record 적중·Record 손상·축출 → 다시 만들기·hook 없음 → Report·프로필 형식 누락 Report·verify), static 변형 경고.
+
+**MS3f 머티리얼 셰이더 컴파일(Renderer RS0a1 뒤, 개정 46).** 라이브러리 단계(셰이더 시스템 SSD85–SSD92 — 묶음 원천 Collect, 조합 열거, 머티리얼 job `warningsAsErrors = false`, Project 항목 키 = 묶음 id, Collision·Inconsistent·UnknownVertexInput)는 이미 있으므로 MS3f의 머티리얼 쪽 일은 실제 사슬의 확인이다.
+- 완료 기준 시험(MaterialCook): 처리기가 실제 형식 정의(`D3D12_SM6` — 호스트가 못 만들면 SKIP)의 사실로 쿠킹한 머티리얼(사용 대상 StaticMesh)의 묶음을 `MaterialShaderBundles::Collect`로 받아, RendererShaders 타입·정점 입력 타입을 등록한 등록부로 `CompileShaderLibrary`(Project)를 돌린다. job 실패·묶음 문제가 없고, 라이브러리에 (묶음 id, pass 타입, StaticMesh, 퍼뮤테이션 0) 항목이 거르기 표(Renderer 21.4절)대로 있다 — 시험 머티리얼은 Unlit·Opaque·PDO라 머티리얼 pass 타입 넷 모두다.
+- 생성 원문의 `[branch] if (상수 조건)`이 FXC에서 X3554 경고를 낸다(rocks-80 보고). UE `HLSLMaterialTranslator`도 동적 분기에 같은 `[branch]`를 쓰고 머티리얼 job은 경고를 오류로 하지 않으므로 바꾸지 않는다.
+- 형식별 텍스처 예산 오류(MS-T10)는 pass별 텍스처 예산(Renderer 7.4절)이 정해진 뒤 MS3f2로 나눈다(RS0b 전 최소에 들지 않는다 — Renderer 17.1절).
+- 형식 등급: 번역 대상은 형식 등급을 읽지 않는다(traits `minimumTier`는 그래프 기능에서 유도). 등급 비교는 pass 타입 거르기가 `ShaderFormatFacts::capabilityTier`(셰이더 시스템 개정 73)로 한다.
 
 **MS3e traits 거르기(MSR19 반영).** job 목록과 보고는 ShaderCore `EnumerateMaterialShaderCombinations(types, inputs, facts, traits, bundleId, includeDevelopment, out)`로 만든다(셰이더 라이브러리 단계와 같은 열거 — 조합 수가 같다). traits는 정규 바이트(`Span<const uint8>` — ShaderCore는 MaterialSchema를 모른다)로 넘기고 pass 타입(`RendererShaders`)의 `materialShouldCompile`이 MaterialSchema로 해석한다. 해석기(RS0)가 오기 전에는 traits로 거르지 않으므로 보고서에 "traits 거르기 없음"을 남긴다(머티리얼 쪽에서 pass별 규칙을 짐작해 거르지 않는다 — 그 규칙은 pass 타입 소유다).
 
