@@ -20,6 +20,13 @@ inline constexpr uint32 MaxActiveVoicesSetting = 512;
 // 않게 하는 여유분이다(3.35.6절).
 inline constexpr uint32 MixerVoiceHeadroomFactor = 2;
 
+// sidecar 청크 캐시 상한(audio.stream.cachekb — 3.46.4절)의 기본값(UE Windows 64 MB)과 설정 상한(4
+// GB), KB 환산, 스트림마다 둘 청크 수(지금 청크 + 다음 청크)다.
+inline constexpr int32 DefaultStreamCacheKilobytes = 65536;
+inline constexpr int32 MaxStreamCacheKilobytes = 4 * 1024 * 1024;
+inline constexpr uint64 BytesPerKilobyte = 1024;
+inline constexpr uint64 ChunksPerStream = 2;
+
 // audio.mixer.samplerate의 범위(0 = 장치 기본)다.
 inline constexpr uint32 MinMixerSampleRateSetting = 8000;
 inline constexpr uint32 MaxMixerSampleRateSetting = 192000;
@@ -35,6 +42,7 @@ extern cvar::BootCVar<int32> MaxVoicesVar;
 extern cvar::BootCVar<int32> MixerMaxBusesVar;
 extern cvar::BootCVar<int32> StreamRingFramesVar;
 extern cvar::BootCVar<int32> StreamMaxStreamsVar;
+extern cvar::BootCVar<int32> StreamCacheKilobytesVar;
 extern cvar::CVar<int32> StreamDefaultLoadingVar;
 extern cvar::CVar<float> ConcurrencyMinDistanceDeltaVar;
 extern cvar::CVar<int32> FocusInitializeOnFirstUpdateVar;

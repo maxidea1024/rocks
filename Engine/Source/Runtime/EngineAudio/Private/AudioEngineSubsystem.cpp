@@ -1,3 +1,4 @@
+#include "AudioChunkCache.h"
 #include "AudioDeviceContext.h"
 #include "AudioEngineSettingsInternal.h"
 #include "ControlBatch.h"
@@ -7,6 +8,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.h>
 #include <AudioAssets/AudioObjectKey.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -226,6 +228,9 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
 
     streams_ = Move(streams.Value());
     mixerConfig.streamRefillSignal = &streams_->WakeSignal();
+    if (auto cache = CreateChunkCache(engine, streamConfig.maxStreams); !cache) {
+        return cache;
+    }
 
     UniquePtr<audio::AudioOutputBackend> backend;
     if (options_.useBackend && engine.Modules() != nullptr) {
@@ -283,7 +288,7 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     }
 
     auto context = UniquePtr<AudioDeviceContext>::TryMake(allocator_, allocator_, *device_,
-                                                          streams_.Get(), &decoders_);
+                                                          streams_.Get(), &decoders_, chunkCache_);
     if (!context) {
         return Result<void>::Failure(context.Error());
     }
@@ -1624,6 +1629,12 @@ void AudioEngineSubsystem::Drain() noexcept {
         context_->Abandon();
     }
 
+    // 5단계(3.46.6절): 청크 캐시 — 진행 읽기를 취소·회수하고 버퍼와 sidecar 참조를 놓는다. 이 뒤로
+    // 오디오가 쥔 StreamedBulk가 없다.
+    if (chunkCache_ != nullptr) {
+        chunkCache_->Shutdown();
+    }
+
     // 종료 뒤에는 콜백을 부르지 않는다(UE도 종료 때 완료 delegate를 부르지 않는다).
     for (GamePlayback& playback : playbacks_) {
         playback.onEvent = PlaybackEventCallback{};
@@ -1632,6 +1643,40 @@ void AudioEngineSubsystem::Drain() noexcept {
 
     ignored_.Clear();
     delivering_.Clear();
+}
+
+Result<void> AudioEngineSubsystem::CreateChunkCache(Engine& engine, uint32 maxStreams) noexcept {
+    using namespace engine_audio_detail;
+    int32 limitSetting = DefaultStreamCacheKilobytes;
+    if (engine.Settings() != nullptr) {
+        limitSetting = StreamCacheKilobytesVar.Get();
+    }
+
+    // 재생마다 현재 + 다음 청크를 둘 수 있어야 한다(3.46.4절 Boot 검사).
+    uint64 limitBytes = static_cast<uint64>(limitSetting) * BytesPerKilobyte;
+    const uint64 minimumBytes =
+        static_cast<uint64>(maxStreams) * ChunksPerStream * audio::AudioTargetChunkBytes;
+    if (limitBytes < minimumBytes) {
+        Log::Warning(LogEngineAudio,
+                     "audio.stream.cachekb {Requested} KB cannot hold two chunks for {Streams} "
+                     "streams; using {Used} KB",
+                     limitSetting, maxStreams, minimumBytes / BytesPerKilobyte);
+        limitBytes = minimumBytes;
+    }
+
+    auto cache = AudioChunkCache::TryCreate(allocator_, limitBytes, &streams_->WakeSignal());
+    if (!cache) {
+        Log::Error(LogEngineAudio, "Audio chunk cache creation failed ({Error})",
+                   ErrorCodeName(cache.Error()));
+        return Result<void>::Failure(cache.Error());
+    }
+
+    chunkCache_ = Move(cache.Value());
+    return Result<void>::Success();
+}
+
+AudioChunkCacheStats AudioEngineSubsystem::ChunkCacheStats() const noexcept {
+    return chunkCache_ != nullptr ? chunkCache_->Stats() : AudioChunkCacheStats{};
 }
 
 SoundCookedLoadOptions AudioEngineSubsystem::CookedLoadOptions() const noexcept {
@@ -1687,9 +1732,13 @@ bool IsOutputTailPlayed(const audio::AudioOutputRingCounters& counters,
 }
 
 EngineSubsystemType AudioEngineSubsystemType() noexcept {
+    // 에셋보다 뒤에 초기화하고 먼저 정리한다(3.46.6절 — 청크 캐시가 쥔 StreamedBulk를 AssetManager
+    // 파괴 전에 놓는다). 에셋이 없는 실행도 된다(선택 의존).
+    static const SubsystemKey audioOrder[] = {SubsystemKeyOf<EngineAssetsSubsystem>()};
     EngineSubsystemType type;
     type.key = SubsystemKeyOf<AudioEngineSubsystem>();
     type.name = "Audio";
+    type.optionalDependencies = audioOrder;
     type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<EngineSubsystem>> {
         auto created = UniquePtr<AudioEngineSubsystem>::TryMake(allocator, allocator);
         if (!created) {

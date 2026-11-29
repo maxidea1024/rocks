@@ -68,4 +68,20 @@ struct AudioControlStats {
     uint64 droppedBusSends = 0;
 };
 
+// sidecar 청크 캐시 계수다(Docs/Design/AudioSystem 3.46.9절 —
+// AudioEngineSubsystem::ChunkCacheStats).
+struct AudioChunkCacheStats {
+    uint64 limitBytes = 0;
+    // 지금 버퍼 byte 합(읽는 중 포함)과 그중 상한을 넘은 byte다(현재값).
+    uint64 usedBytes = 0;
+    uint64 overcommitBytes = 0;
+    uint32 entries = 0;
+    // 낸 읽기 수, Ready 항목을 바로 준 수, 미리 읽기 거부 수, 읽기 실패 수, 내보낸 항목 수다(누계).
+    uint64 reads = 0;
+    uint64 hits = 0;
+    uint64 denials = 0;
+    uint64 readFailures = 0;
+    uint64 evictions = 0;
+};
+
 } // namespace rocks
