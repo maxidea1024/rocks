@@ -69,4 +69,32 @@ enum class MaterialConstantOp : uint8 {
 // 마지막 연산이다(해석의 범위 검사).
 inline constexpr MaterialConstantOp LastMaterialConstantOp = MaterialConstantOp::Convert;
 
+// 연산의 피연산자 수다(Constant·Parameter·Texture 0, Clamp 3, 이항 연산·Dot·Cross·Append 2, 그 밖
+// 1 — 로드 검증 ValidateMaterialArtifact와 실행 평가기가 함께 쓴다, 9.4절 MS4a).
+constexpr uint8 MaterialConstantOperandCount(MaterialConstantOp op) noexcept {
+    switch (op) {
+    case MaterialConstantOp::Constant:
+    case MaterialConstantOp::Parameter:
+    case MaterialConstantOp::Texture:
+        return 0;
+    case MaterialConstantOp::Clamp:
+        return 3;
+    case MaterialConstantOp::Add:
+    case MaterialConstantOp::Subtract:
+    case MaterialConstantOp::Multiply:
+    case MaterialConstantOp::Divide:
+    case MaterialConstantOp::Min:
+    case MaterialConstantOp::Max:
+    case MaterialConstantOp::Dot:
+    case MaterialConstantOp::Cross:
+    case MaterialConstantOp::ATan2:
+    case MaterialConstantOp::Fmod:
+    case MaterialConstantOp::Modulo:
+    case MaterialConstantOp::Append:
+        return 2;
+    default:
+        return 1;
+    }
+}
+
 } // namespace rocks::material
