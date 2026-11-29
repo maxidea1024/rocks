@@ -116,6 +116,10 @@ internal sealed record PropertySpec(bool Transient, bool ReadOnly, string Catego
     // "Method", 없으면 ""). ROCKS_SETTER가 없는 필드는 SchemaValidator가 RMC2904로 거부한다.
     public string Apply { get; init; } = "";
 
+    // 리플렉션 읽기가 필드 메모리 대신 부르는 같은 클래스의 함수 이름이다(Docs/Design/ChangeNotification.ko.md CN-D25 — Getter = "Method",
+    // 없으면 ""). 모양은 생성 thunk의 static_assert가, 대상은 SchemaValidator가 본다(RMC2905).
+    public string Getter { get; init; } = "";
+
     // 이벤트 필드의 Sparks 노출 지정자다(Docs/Design/SparksBinding.ko.md B20 — UE BlueprintAssignable). 이벤트가 아닌 필드는
     // SchemaValidator가 RMC2603으로 거부한다.
     public bool ScriptAssignable { get; init; }
@@ -318,7 +322,7 @@ internal static class Specifiers
             bool flag = key is "Transient" or "ReadOnly" or "EditorOnly" or "Required" or "DuplicateTransient" or "NonTryoutDuplicateTransient" or
                 "SaveGame" or "TextExportTransient" or "TextMapMergeByKey" or "UserConfig" or "RestartRequired" or "StartupOnly" or "RenderRead" or "DevelopmentOnly" or
                 "ScriptReadOnly" or "ScriptWritable" or "ScriptAssignable" or "Notify" or "Subobject" or "Root";
-            bool label = key is "Category" or "DisplayName" or "Name" or "ConsoleName" or "AssetBundles" or "ScriptName" or "Params" or "AttachParent" or "Apply";
+            bool label = key is "Category" or "DisplayName" or "Name" or "ConsoleName" or "AssetBundles" or "ScriptName" or "Params" or "AttachParent" or "Apply" or "Getter";
             bool number = key is "MaxElements";
             if ((!flag && !label && !number) || (flag && value is not null) || (label && value?.Text is null) ||
                 (number && value?.Number is null))
@@ -339,6 +343,13 @@ internal static class Specifiers
         {
             throw new MetadataException($"{symbol}: Apply must name a member function of the class with an ASCII identifier: \"{apply}\"", "RMC2904",
                 "Write Apply = \"Method\" where Method is `void Method() noexcept` of the same class; the generated setter calls it after a change.");
+        }
+
+        string getter = values.GetValueOrDefault("Getter")?.Text ?? "";
+        if (values.ContainsKey("Getter") && !IsAsciiIdentifier(getter))
+        {
+            throw new MetadataException($"{symbol}: Getter must name a member function of the class with an ASCII identifier: \"{getter}\"", "RMC2905",
+                "Write Getter = \"Method\" where Method is `T Method() const noexcept`, `const T& Method() const noexcept` or `Result<void> Method(T& out) const noexcept`.");
         }
 
         string consoleName = values.GetValueOrDefault("ConsoleName")?.Text ?? "";
@@ -448,6 +459,7 @@ internal static class Specifiers
             ScriptAssignable = scriptAssignable,
             Notify = values.ContainsKey("Notify"),
             Apply = apply,
+            Getter = getter,
             Params = values.GetValueOrDefault("Params")?.Text
         };
     }

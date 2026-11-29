@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/OrderedSet.h>
+#include <Object/DetachedPath.h>
 #include <ReflectionText/TextValue.h>
 
 // ReflectionText 구현 안에서만 쓰는 도우미다(리플렉션 B9i3b).
@@ -97,6 +98,54 @@ struct SchemaScope {
     StructView FieldStruct(usize index) const noexcept {
         return lease ? lease->FieldStruct(index) : view.FieldStruct(index);
     }
+};
+
+// 게시된 객체의 getter 최상위 필드(Docs/Design/ChangeNotification.ko.md CN-D25)를 한 번 분리해
+// walker의 시작 위치를 그 상자로 바꾼다 — 원소마다 경로 읽기를 하면 원소마다 getter가 값 전체를
+// 복사한다. 소멸 때 시작 위치를 되돌린다(상자를 놓기 전에). getter가 없거나 객체 시작 위치가 아니면
+// 아무것도 하지 않는다.
+class GetterFieldScope {
+public:
+    explicit GetterFieldScope(Allocator& allocator) noexcept : box_(allocator) {
+    }
+
+    ~GetterFieldScope() {
+        if (root_) {
+            *root_ = saved_;
+        }
+    }
+
+    GetterFieldScope(const GetterFieldScope&) = delete;
+    GetterFieldScope& operator=(const GetterFieldScope&) = delete;
+
+    // scope(객체 타입의 최상위 — lease가 있다)의 index번째 필드를 path(그 필드 한 단계)로 본다.
+    // 분리 실패는 그 오류다(root는 그대로).
+    Result<void> Enter(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       PathTarget& root, const SchemaScope& scope, usize index,
+                       PropertyPath path) noexcept {
+        if (!scope.lease || root.GetKind() != PathTarget::Kind::Object) {
+            return Result<void>::Success();
+        }
+
+        const RuntimeFieldOps* ops = scope.lease->FieldOps(index);
+        if (!ops || !ops->getter) {
+            return Result<void>::Success();
+        }
+
+        if (auto detached = PathDetach(registry, access, root, path, box_); !detached) {
+            return detached;
+        }
+
+        saved_ = root;
+        root_ = &root;
+        root = PathTarget::Value(box_);
+        return Result<void>::Success();
+    }
+
+private:
+    DetachedValue box_;
+    PathTarget* root_ = nullptr;
+    PathTarget saved_{ObjectHandle{}};
 };
 
 } // namespace rocks::reflection_text::detail

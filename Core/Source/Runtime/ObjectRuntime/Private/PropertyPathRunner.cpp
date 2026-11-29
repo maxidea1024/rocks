@@ -98,6 +98,24 @@ PropertyPathError WriteReason(ErrorCode code, uint32 effectiveFlags) noexcept {
     }
 }
 
+// getter 있는 최상위 필드를 지날 때 getter 값으로 하는 읽기 연산이다(CN-D25). 최상위 필드 하나의
+// Detach는 분리가 상자를 getter로 바로 채우므로 빠진다.
+bool ReadsThroughGetter(PathOperation operation, usize steps) noexcept {
+    switch (operation) {
+    case PathOperation::Read:
+    case PathOperation::Length:
+    case PathOperation::QueryOptional:
+    case PathOperation::Contains:
+    case PathOperation::ReadKeys:
+    case PathOperation::QueryInstanced:
+        return true;
+    case PathOperation::Detach:
+        return steps > 1;
+    default:
+        return false;
+    }
+}
+
 } // namespace
 
 Result<void> PathRunner::RunTopRead(PathCursor& cursor) noexcept {
@@ -128,7 +146,17 @@ Result<void> PathRunner::RunTopWrite(PathCursor& cursor) noexcept {
     cursor.current_ = 0;
     FieldValue captured(cursor.output_ ? cursor.output_->GetAllocator()
                                        : cursor.input_->GetAllocator());
-    if (cursor.output_) {
+    if (cursor.output_ && cursor.topOps_->getter) {
+        // getter 필드의 previous는 getter 값이다(CN-D25 — 쓰기 전에 같은 시작 위치의 읽기로
+        // 얻는다. 읽기는 자기 Borrow·고정을 쥐고 놓는다).
+        const PathStep step{cursor.frames_[0].field->id, 0, PathSelector::None};
+        const PropertyPath unit{Span<const PathStep>(&step, 1), {}};
+        PathCursor previous(cursor.registry_, cursor.access_, cursor.target_, PathOperation::Read,
+                            nullptr, &captured, cursor.failure_);
+        if (auto read = Run(previous, unit); !read) {
+            return read;
+        }
+    } else if (cursor.output_) {
         // previous는 write 직전에 등록된 read로 얻는다. 쓰기용 Borrow로 고정 중이면 read 전에
         // Busy를 판정하고, 고정 아래 previous의 allocator로 복사한 뒤 owner를 다시 확인한다.
         auto borrowed = cursor.registry_.ResolveForWrite<Object>(cursor.access_, cursor.owner_);
@@ -304,6 +332,38 @@ Result<void> PathRunner::ResolveInstancedStep(PathCursor& cursor, PropertyPath p
 }
 
 Result<void> PathRunner::Run(PathCursor& cursor, PropertyPath path) noexcept {
+    Result<void> result = RunSteps(cursor, path);
+    if (!result || !cursor.getter_) {
+        return result;
+    }
+
+    return RunThroughGetter(cursor, path);
+}
+
+Result<void> PathRunner::RunThroughGetter(PathCursor& cursor, PropertyPath path) noexcept {
+    PathStep unitStep = path.steps[0];
+    unitStep.selector = PathSelector::None;
+    unitStep.index = 0;
+    const PropertyPath unit{Span<const PathStep>(&unitStep, 1), path.keys};
+    DetachedValue box(cursor.registry_.ObjectAllocator());
+    if (auto detached = PathDetach(cursor.registry_, cursor.access_, cursor.target_, unit, box,
+                                   cursor.failure_);
+        !detached) {
+        return detached;
+    }
+
+    PathCursor inner(cursor.registry_, cursor.access_, PathTarget::Value(box), cursor.operation_,
+                     cursor.input_, cursor.output_, cursor.failure_);
+    inner.box_ = cursor.box_;
+    inner.keys_ = cursor.keys_;
+    inner.instancedOut_ = cursor.instancedOut_;
+    Result<void> result = RunSteps(inner, path);
+    cursor.length_ = inner.length_;
+    cursor.setElement_ = inner.setElement_;
+    return result;
+}
+
+Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcept {
     const Span<const PathStep> steps = path.steps;
     const PathOperation operation = cursor.operation_;
     const bool keyOperation = operation == PathOperation::Contains ||
@@ -540,6 +600,20 @@ Result<void> PathRunner::Run(PathCursor& cursor, PropertyPath path) noexcept {
             // InstancedStruct 뒤 멤버 단계는 지금 담긴 struct로 해석한다(리플렉션 B9j — 같은
             // 시작 위치에서 이 단계까지 담긴 타입을 먼저 조회한다).
             if (kind == ValueKind::InstancedStruct && !setElement) {
+                // getter 필드 아래의 읽기는 담긴 타입을 getter 상자 위에서 해석한다(CN-D25 —
+                // 여기서 조회하면 getter가 한 번 더 불린다). 상자 위 실행이 검증을 다시 한다.
+                if (cursor.root_ == PathTarget::Kind::Object && !cursor.reference_ &&
+                    !cursor.stage_ && !cursor.elements_ &&
+                    ReadsThroughGetter(operation, steps.Size())) {
+                    const RuntimeFieldOps* top =
+                        cursor.ownerType_.FieldOps(cursor.frames_[0].schemaIndex);
+                    if (top && top->getter) {
+                        cursor.current_ = 0;
+                        cursor.getter_ = top->getter;
+                        return Result<void>::Success();
+                    }
+                }
+
                 if (auto resolved = ResolveInstancedStep(cursor, path, index); !resolved) {
                     return resolved;
                 }
@@ -719,8 +793,9 @@ Result<void> PathRunner::Run(PathCursor& cursor, PropertyPath path) noexcept {
             const RuntimeFieldOps* ops = cursor.ownerType_.FieldOps(cursor.frames_[0].schemaIndex);
             const bool available =
                 ops && (topValue ? (operation == PathOperation::Read
-                                        ? ops->read != nullptr
-                                        : ops->write && (!cursor.output_ || ops->read != nullptr))
+                                        ? ops->read != nullptr || ops->getter != nullptr
+                                        : ops->write && (!cursor.output_ || ops->read != nullptr ||
+                                                         ops->getter != nullptr))
                                  : ops->path != nullptr);
             if (!available) {
                 return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
@@ -732,6 +807,17 @@ Result<void> PathRunner::Run(PathCursor& cursor, PropertyPath path) noexcept {
                         .path) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
         }
+    }
+
+    // getter 경유(Docs/Design/ChangeNotification.ko.md CN-D25): 게시된 객체의 읽기가 getter 있는
+    // 최상위 필드를 지나면 연산하지 않고 getter를 남긴다 — Run이 최상위 값을 getter로 상자에 받아
+    // 같은 연산을 한다(최상위 단일 값의 등록된 read도 대신한다 — read는 늘 메모리를 읽는다).
+    if (cursor.root_ == PathTarget::Kind::Object && cursor.topOps_ &&
+        cursor.topOps_->getter != nullptr && !cursor.reference_ && !cursor.stage_ &&
+        !cursor.elements_ && ReadsThroughGetter(operation, steps.Size())) {
+        cursor.current_ = 0;
+        cursor.getter_ = cursor.topOps_->getter;
+        return Result<void>::Success();
     }
 
     // setter 경유(Docs/Design/ChangeNotification.ko.md CN-D14): 게시된 객체의 변경이 setter 있는
@@ -927,6 +1013,14 @@ Result<void> PathRunner::Run(PathCursor& cursor, PropertyPath path) noexcept {
     if (cursor.redirectHooks_ && objectRoot && IsMutation(operation) && !cursor.reference_ &&
         !cursor.stage_ && !cursor.elements_) {
         usize hook = FindHookStep(cursor.frames_, steps.Size(), steps.Size());
+        // setter 없는 getter 필드(CN-D25)의 하위 변경은 최상위 필드를 getter 값으로 분리한 상자에서
+        // 연산해 메모리에 붙인다(UE PerformOperationWithSetter가 setter 없을 때 getter 값 사본을
+        // SetValue_InContainer로 메모리에 쓰는 것과 같다).
+        if (cursor.root_ == PathTarget::Kind::Object && cursor.topOps_ && cursor.topOps_->getter &&
+            !cursor.topOps_->setter) {
+            hook = 0;
+        }
+
         if (hook == IndexNone) {
             // Registry 컨테이너(StructRefArray — 참조 struct 원소)는 상자로 분리할 수 없으므로 원소
             // 기본값은 제자리로 만든다(그 원소의 hook 멤버는 대입 묶음의 추가 원소 검증과 뒤 쓰기가
@@ -1232,9 +1326,20 @@ Result<void> RunThroughSetter(ObjectRegistry& registry, const ObjectAccessContex
         return Result<void>::Failure(stamp.Error());
     }
 
+    // 최상위 값 전체 쓰기는 상자 기준 값을 곧 덮으므로 getter를 부르지 않는다(CN-D25 — UE
+    // SetValue_InContainer도 setter가 있으면 getter를 부르지 않는다). 그 밖은 getter 값이 기준이다.
     DetachedValue box(registry.ObjectAllocator());
-    if (auto detached = PathDetach(registry, access, object, unit, box, failure); !detached) {
-        return detached;
+    {
+        detail::PathCursor detach = PathRunner::Make(
+            registry, access, object, PathOperation::Detach, nullptr, nullptr, failure);
+        PathRunner::BindBox(detach, box, nullptr);
+        if (operation == PathOperation::Write && path.steps.Size() == 1) {
+            PathRunner::SkipGetter(detach);
+        }
+
+        if (auto detached = PathRunner::Run(detach, unit); !detached) {
+            return detached;
+        }
     }
 
     // 분리가 상자의 ReadOnly 허용을 원래 자리의 것으로 덮으므로 분리 뒤에 켠다.

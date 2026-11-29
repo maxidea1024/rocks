@@ -493,6 +493,12 @@ private:
     // Docs/Design/ChangeNotification.ko.md CN-D14). 진입점이 최상위 값을 상자로 분리해 연산하고
     // setter로 넣는다.
     FieldSetterFunction setter_ = nullptr;
+    // 게시된 객체 시작 위치의 읽기 연산이 getter 있는 최상위 필드(RuntimeFieldOps::getter)를
+    // 지나면 연산하지 않고 그 getter를 남기고 돌아온다(Docs/Design/ChangeNotification.ko.md
+    // CN-D25). PathRunner::Run이 최상위 값을 getter로 상자에 받아 같은 연산을 상자에 한다.
+    FieldGetterFunction getter_ = nullptr;
+    // 최상위 필드의 게시된 객체 분리가 getter 값을 담는지다(PathRunner::SkipGetter가 끈다).
+    bool fillFromGetter_ = true;
 };
 
 } // namespace rocks::detail
