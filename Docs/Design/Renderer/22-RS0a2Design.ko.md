@@ -19,11 +19,12 @@
 
 ### 22.2 `RenderData` 값 타입
 
-게임 lane이 만들고 프레임 packet으로 넘기는 값이다(4.2절). 모두 `ROCKS_LANE_TRANSFERABLE`로 등록한다(RenderBase 5.2절 — 객체 참조·이벤트 필드 없음). 가변 목록은 프레임 arena의 `Span`이다.
+게임 lane이 만들고 프레임 packet으로 넘기는 값이다(4.2절). 프레임 packet(`RendererFramePacket`)을 `ROCKS_LANE_TRANSFERABLE`로 등록하고 나머지 값은 packet 안에서 넘는다(RenderBase 5.2절 — 객체 참조·이벤트 필드 없음, 개정 23). 가변 목록은 프레임 arena의 `Span`이다.
 
 - **장면 id.** `RenderSceneId`는 (SessionId, WorldEpoch, 장면 번호)다(계획 11.4절·4.2절의 id domain). 프레임 packet이 장면 id를 싣고, 렌더러는 장면 id마다 `RenderScene`·`ViewHistory`를 둔다(Editor World와 Tryout World가 섞이지 않는다 — 결정 RA2).
-- **id.** `RenderInstanceId`·`RenderMeshId`·`ViewId`는 `SlotHandle`(index + generation, 1부터)이다. 게임 lane의 `RenderIdAllocator`가 예약하고 해제한다. Core `SlotArray`는 해제 즉시 같은 index를 다시 주므로(LIFO) 할당기는 **보류 해제 목록**을 둔다: 해제한 index는 그 해제를 실은 프레임 packet을 제출한 뒤(`SubmitFrame` 다음)에야 할당 가능 목록으로 옮긴다. 그래서 같은 packet 안에 "제거한 index의 새 추가"가 없다(있더라도 generation이 달라 적용 순서 제거 → 추가로 안전하다).
+- **id.** `RenderInstanceId`·`RenderMeshId`·`ViewId`는 `SlotHandle`(index + generation, 1부터)이다. 게임 lane의 `RenderIdAllocator`가 예약하고 해제한다. Core `SlotArray`는 해제 즉시 같은 index를 다시 주므로(LIFO) 할당기는 **보류 해제 목록**을 둔다: 해제한 index는 그 해제를 실은 프레임 packet을 제출한 뒤(`SubmitFrame` 다음)에야 할당 가능 목록으로 옮긴다. 그래서 같은 packet 안에 "제거한 index의 새 추가"가 없다(인스턴스는 있더라도 generation이 달라 적용 순서 제거 → 추가로 안전하다. 메시는 추가 → 제거 순서라 같은 index 재추가가 계약 위반이므로 보류 해제가 반드시 필요하다). id index 상한은 `RenderIdIndexLimit`(2^24)이고 할당기는 넘으면 `CapacityExceeded`, 렌더러는 넘는 index의 명령을 계약 위반으로 무시한다(장면·메시 표가 잘못된 index로 커지지 않는다 — 개정 23). 해제 확정은 보류 목록을 정렬해 할당 가능 목록과 한 번에 merge한다(대량 해제에도 선형).
 - **`RenderMeshDesc`**(22.5절): 정점 stream 목록, index 버퍼, section 목록, local bounds(상자 중심·반 크기, 구 반지름), `texCoordCount`.
+- **버퍼 참조(개정 23).** `RenderData`는 장치 모듈에 의존하지 않는다(3.2절 — MaterialSchema 같은 쿠킹 도구가 RenderData를 쓴다). 그래서 버퍼 참조는 RenderBase `RenderHandle`이 아니라 같은 slot 값의 `RenderBufferRef { SlotHandle slot; }`이고, 렌더러가 `RenderHandle{ref.slot}`으로 바꾼다(게임 lane은 `RenderLane::ReserveHandle`이 준 handle의 slot을 담는다).
 - **`RenderInstanceDesc`**: `kind`(RS0은 `StaticMesh`만), `mesh`(`RenderMeshId`), `localToWorld`(double 4×4 — 행 벡터 `p·M`, cm), `actorWorldPosition`(double3 — UE `ActorWorldPosition`), `flags`(`CastShadow`·`Movable`·`Visible`), `maxDrawDistance`(cm, 0 = 무한).
 - **`RenderInstanceTransform`**: `id`, `localToWorld`, `actorWorldPosition`, `teleport`(true면 이전 = 현재 — 4.2절).
 - **`SceneChangeList`**: `meshAdds`·`removes`·`adds`·`transforms`·`flagUpdates`·`meshRemoves`. 적용 순서는 이 순서다: 메시 추가 → 인스턴스 제거 → 인스턴스 추가 → 변환 갱신 → 플래그 갱신 → 메시 제거(인스턴스가 쓰던 메시를 같은 프레임에 지우는 경우를 받는다).
@@ -32,10 +33,11 @@
 
 ### 22.3 `RenderScene`과 그리기 항목 캐시(RS0a2a)
 
-- 렌더 lane 소유 SoA 표다. 행 = `RenderInstanceId.index`(빈 행은 alive 0). 칸: generation, alive, mesh, 현재·이전 local-to-world(double), actor 위치(double3), flags, world bounds(메시 local bounds × 변환 — UE `FBoxSphereBounds::TransformBy` 식), 행렬식 부호, GPU Scene 행(22.7절), `dirtyFrame`, 그리기 항목 키.
+- 렌더 lane 소유 SoA 표다. 행 = `RenderInstanceId.index`(빈 행은 alive 0). 칸: generation, alive, mesh, 현재·이전 local-to-world(double), actor 위치(double3), flags, world bounds(메시 local bounds × 변환 — UE `FBoxSphereBounds::TransformBy` 식, Core `TransformBoxSphereBounds`: World `TransformComponentBounds`의 식을 Core `BoxSphereBounds.h`로 옮겨 World·렌더러가 같이 쓴다 — 개정 23), 행렬식 부호, GPU Scene 행(22.7절), `dirtyFrame`, 그리기 항목 키.
 - **적용.** 22.2절 순서, 목록 순서대로다. 같은 프레임 같은 id 갱신이 둘이면 뒤가 이긴다. generation이 다르거나 없는 id에 대한 명령, 살아 있는 인스턴스가 쓰는 메시의 제거는 계약 위반이라 그 명령만 무시하고 Log Error다(게임 lane 버그를 드러낸다 — 메시는 남는다).
-- **이전 변환(리뷰 B1).** 변환 갱신을 받은 행은 이전 = 직전 현재, 현재 = 새 값이고 **직전 이동 목록**(이번 프레임)에 넣는다. 다음 프레임 적용 끝에 직전 이동 목록에 있었고 이번에 갱신이 없는 행은 이전 = 현재로 바꾸고 `dirtyFrame`을 표시한다(GPU 항목 4–7을 다시 올린다 — UE도 움직인 다음 프레임에 GPU 갱신을 강제한다, `R/RendererScene.cpp:3329–3336`). 전수 순회 없이 목록만 본다. `teleport`와 추가된 행은 이전 = 현재다.
+- **이전 변환(리뷰 B1).** 변환 갱신을 받은 행은 이전 = 직전 현재, 현재 = 새 값이고 **직전 이동 목록**(이번 프레임)에 넣는다. 다음 프레임 적용 끝에 직전 이동 목록에 있었고 이번에 갱신이 없는 행은 이전 = 현재로 바꾸고 `dirtyFrame`을 표시한다(GPU 항목 4–7을 다시 올린다 — UE도 움직인 다음 프레임에 GPU 갱신을 강제한다, `R/RendererScene.cpp:3329–3336`). 전수 순회 없이 목록만 본다. `teleport`와 추가된 행은 이전 = 현재다. 추가와 같은 packet의 변환 갱신은 보통 갱신이라 이전 = 추가 값이다(UE와 같다 — `RendererScene.cpp`의 추가 `UpdateTransform(cur, cur)` 뒤 같은 batch `UpdatedTransforms`가 이전을 옛 값으로 덮는다). 같은 프레임 갱신이 둘 이상이면 이전은 프레임 시작의 현재이고, 그 가운데 `teleport`가 하나라도 있으면 그 프레임의 뒤 갱신도 이전 = 현재다(개정 23).
 - **그리기 항목 캐시(4.2절, 17.2절).** 인스턴스마다 pass별 그리기 항목 키를 추가·메시 교체·행렬식 부호가 바뀔 때만 다시 만든다. RS0a2의 키는 (pass, 메시, 컬 방향)이다(머티리얼이 오면 셰이더 집합·상태 묶음이 더해진다 — RS0b). 프레임마다 묶음은 가시 목록과 이 키로 만든다(22.7절).
+- **적용 단위(개정 23).** 렌더러는 packet의 장면 행·메시 표 용량을 먼저 확보하고 적용한다(할당 실패면 packet 전체가 바뀌지 않는다 — 메시 desc 목록 복사의 할당 실패만 앞선 메시 추가가 남는다). 프레임 번호는 1부터 단조 증가하고 장면은 같거나 작은 번호를 거부한다.
 - **결정성.** 적용·가시성·묶음은 행 번호 순이다(해시·포인터 순서를 쓰지 않는다). 같은 packet 열이면 같은 장치 호출 열이다(완료 기준 (a)).
 
 ### 22.4 `RenderView`·`ViewHistory`(RS0a2b)
@@ -56,8 +58,8 @@
 ### 22.5 렌더 메시(RS0a2a CPU·RS0a2c GPU)
 
 - 렌더러가 `RenderMeshId` → `RenderMesh` 표를 갖는다(장면들이 같이 쓴다). `RenderMeshDesc`:
-  - 정점 stream 목록 `{RenderHandle buffer, offset, stride, VertexFormat, location}` — location 표는 21.5절(0 위치 필수, 1 tangent, 2 법선, 3–6 UV 쌍, 7 색).
-  - index 버퍼 `{RenderHandle, offset, IndexFormat}`, section `{firstIndex, indexCount}` 목록, local bounds, `texCoordCount`(0–8).
+  - 정점 stream 목록 `{RenderBufferRef buffer, offset, stride, VertexFormat, location}` — location 표는 21.5절(0 위치 필수, 1 tangent, 2 법선, 3–6 UV 쌍, 7 색).
+  - index 버퍼 `{RenderBufferRef, offset, IndexFormat}`, section `{firstIndex, indexCount}` 목록, local bounds, `texCoordCount`(0–8).
 - 쿠킹 정적 메시(`StaticMeshRenderLod`)를 이 desc로 바꾸는 함수 `MakeStaticMeshRenderDesc(lod, bulkBuffer)`를 둔다(한 bulk 버퍼 안 stream offset — `MeshRenderStream`). bulk 버퍼 업로드는 게임 lane이 `RenderLane::PostResource`로 한다(TextureRenderCache와 같은 방식). 컴포넌트 연결(StaticMeshComponent → 변경 목록)은 CR12·RS0b다(결정 RA7).
 - **수명.** 그리기마다 메시 버퍼를 그래프 `ImportBuffer`로 lease해 쓴다. handle이 Pending·Failed이면(`NotFound`) 그 메시의 그리기를 건너뛰고, 상태가 바뀔 때마다 메시마다 한 번 Warning(Pending → Failed는 Error)이다. 게임 lane은 `meshRemoves`를 실은 packet을 제출한 뒤 버퍼를 `Retire`한다(lane FIFO라 제거가 먼저 적용된다).
 - **정점 배치.** pass·메시마다 `VertexLayout`을 만든다(RenderBase 10.6절 (3) — desc에 넣지 않는다). 위치 전용 pass는 location 0 stream 하나다. 그리기는 `DrawIndexed`(base vertex·base instance 0 — Graphics 계약)라서 stream마다 정점 버퍼 offset으로 묶는다.

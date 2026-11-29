@@ -1,0 +1,673 @@
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Math/BoxSphereBounds.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Platform/Fatal.h>
+#include <RenderData/RenderIdAllocator.h>
+#include <RenderData/RendererFramePacket.h>
+#include <Renderer/RenderMeshTable.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/Renderer.h>
+#include <TestSupport/Test.h>
+#include <string.h>
+
+// RS0a2a 시험이다(Docs/Design/Renderer 22.11절 (a)·이전 변환): id 할당기의 보류 해제, 적용
+// 순서(메시 추가 → 제거 → 추가 → 변환 → 플래그 → 메시 제거), 계약 위반의 Log Error와 무시, 이전
+// 변환(이동 다음 프레임 이전 = 현재와 변경 행), teleport, 그리기 항목 캐시, world bounds, 같은
+// packet 열의 같은 결과.
+using namespace rocks;
+
+namespace render_scene_tests_file {
+
+using render::RenderBufferRef;
+using render::Renderer;
+using render::RendererFramePacket;
+using render::RenderIdAllocator;
+using render::RenderInstanceAdd;
+using render::RenderInstanceFlagsUpdate;
+using render::RenderInstanceId;
+using render::RenderInstanceTransform;
+using render::RenderMeshAdd;
+using render::RenderMeshDesc;
+using render::RenderMeshId;
+using render::RenderMeshSection;
+using render::RenderScene;
+using render::RenderSceneId;
+using render::RenderVertexStreamDesc;
+
+// 로그 템플릿을 남기는 sink다(Manual 모드에서 Pump로 받는다).
+class TemplateCapture final : public RuntimeLogSink {
+public:
+    static constexpr uint32 MaxRecords = 64;
+    static constexpr usize TextBytes = 160;
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (count < MaxRecords) {
+            levels[count] = event.level;
+            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
+                                    ? event.messageTemplate.ByteCount()
+                                    : TextBytes - 1;
+            memcpy(templates[count], event.messageTemplate.Data(), bytes);
+            templates[count][bytes] = 0;
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 Count(LogLevel level, const char* text) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] == level && strcmp(templates[index], text) == 0) {
+                ++matches;
+            }
+        }
+
+        return matches;
+    }
+
+    LogLevel levels[MaxRecords]{};
+    char templates[MaxRecords][TextBytes]{};
+    uint32 count = 0;
+};
+
+// 시험 동안 Manual LogSystem에 capture를 붙여 설치한다.
+struct CapturedLogs {
+    CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
+        {
+            LogSystem reset(allocator, LogSystemConfig::ForTool());
+            (void)reset.Start();
+            LogInstallScope drained(reset);
+        }
+
+        if (!logs.Start() || !logs.AddSink(capture)) {
+            platform::Fatal("Manual log system did not start");
+        }
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count(LogLevel level, const char* text) noexcept {
+        (void)logs.Pump();
+        return capture.Count(level, text);
+    }
+
+    SystemAllocator allocator;
+    TemplateCapture capture;
+    LogSystem logs;
+};
+
+constexpr const char* SceneViolationTemplate =
+    "Render scene {Command} ignored for instance {Index}:{Generation}: {Reason}";
+constexpr const char* MeshRemoveViolationTemplate =
+    "Render mesh remove ignored for mesh {Index}:{Generation}: {Error}";
+constexpr const char* MeshAddViolationTemplate =
+    "Render mesh add ignored for mesh {Index}:{Generation}: {Error}";
+
+constexpr RenderSceneId SceneA{7, 1, 0};
+constexpr RenderSceneId SceneB{7, 2, 0};
+
+RenderInstanceId Instance(uint32 index, uint32 generation = 1) noexcept {
+    return RenderInstanceId{SlotHandle{index, generation}};
+}
+
+RenderMeshId MeshId(uint32 index, uint32 generation = 1) noexcept {
+    return RenderMeshId{SlotHandle{index, generation}};
+}
+
+// 위치 stream 하나·section 하나의 메시다(local bounds 중심 (0, 0, 50), 반 크기 50, 반지름 86.6).
+struct TestMesh {
+    TestMesh() noexcept {
+        streams[0].buffer = RenderBufferRef{SlotHandle{0, 1}};
+        streams[0].stride = 12;
+        sections[0] = RenderMeshSection{0, 36};
+        desc.streams = Span<const RenderVertexStreamDesc>(streams, 1);
+        desc.indices.buffer = RenderBufferRef{SlotHandle{1, 1}};
+        desc.sections = Span<const RenderMeshSection>(sections, 1);
+        desc.bounds.center = Vec3d(0.0, 0.0, 50.0);
+        desc.bounds.extent = Vec3d(50.0, 50.0, 50.0);
+        desc.bounds.sphereRadius = 86.6;
+    }
+
+    RenderVertexStreamDesc streams[1];
+    RenderMeshSection sections[1];
+    RenderMeshDesc desc;
+};
+
+render::RenderInstanceDesc InstanceDesc(RenderMeshId mesh, const Mat4d& localToWorld) noexcept {
+    render::RenderInstanceDesc desc;
+    desc.mesh = mesh;
+    desc.localToWorld = localToWorld;
+    desc.actorWorldPosition = localToWorld.GetTranslation();
+    return desc;
+}
+
+RendererFramePacket Packet(RenderSceneId scene) noexcept {
+    RendererFramePacket packet;
+    packet.scene = scene;
+    return packet;
+}
+
+// 시험 1: 해제한 index는 CommitReleases 전에는 다시 주지 않고, 그 뒤에는 가장 작은 index부터
+// generation을 올려 준다. 이중 해제·stale handle은 InvalidArgument다.
+TEST(RenderIdAllocator_PendingReleaseAndSmallestFirst) {
+    SystemAllocator allocator;
+    RenderIdAllocator ids(allocator);
+    const SlotHandle a = ids.Allocate().Value();
+    const SlotHandle b = ids.Allocate().Value();
+    const SlotHandle c = ids.Allocate().Value();
+    CHECK(a == (SlotHandle{0, 1}) && b == (SlotHandle{1, 1}) && c == (SlotHandle{2, 1}));
+
+    REQUIRE(ids.Release(b));
+    CHECK(!ids.IsAlive(b));
+    CHECK(ids.Release(b).Error() == ErrorCode::InvalidArgument);
+    // 보류 중에는 새 index다.
+    CHECK(ids.Allocate().Value() == (SlotHandle{3, 1}));
+    REQUIRE(ids.CommitReleases());
+    CHECK(ids.Allocate().Value() == (SlotHandle{1, 2}));
+
+    REQUIRE(ids.Release(c));
+    REQUIRE(ids.Release(a));
+    REQUIRE(ids.CommitReleases());
+    CHECK(ids.Allocate().Value() == (SlotHandle{0, 2}));
+    CHECK(ids.Allocate().Value() == (SlotHandle{2, 2}));
+    CHECK(ids.Release(a).Error() == ErrorCode::InvalidArgument);
+    CHECK(ids.Release(SlotHandle{}).Error() == ErrorCode::InvalidArgument);
+    CHECK(ids.IndexCount() == 4);
+}
+
+// 시험 1b: 여러 index를 한 번에 확정하면 할당 가능 목록과 merge돼 작은 index부터 나온다.
+// maxGeneration에 닿은 index는 폐기한다.
+TEST(RenderIdAllocator_MergeOrderAndRetirement) {
+    SystemAllocator allocator;
+    RenderIdAllocator ids(allocator, 2);
+    SlotHandle handles[6];
+    for (SlotHandle& handle : handles) {
+        handle = ids.Allocate().Value();
+    }
+
+    REQUIRE(ids.Release(handles[4]));
+    REQUIRE(ids.Release(handles[1]));
+    REQUIRE(ids.Release(handles[5]));
+    REQUIRE(ids.CommitReleases());
+    REQUIRE(ids.Release(handles[0]));
+    REQUIRE(ids.Release(handles[3]));
+    REQUIRE(ids.CommitReleases());
+    CHECK(ids.Allocate().Value() == (SlotHandle{0, 2}));
+    CHECK(ids.Allocate().Value() == (SlotHandle{1, 2}));
+    CHECK(ids.Allocate().Value() == (SlotHandle{3, 2}));
+    CHECK(ids.Allocate().Value() == (SlotHandle{4, 2}));
+    CHECK(ids.Allocate().Value() == (SlotHandle{5, 2}));
+
+    // generation 2(최대)에서 해제한 index 0은 다시 주지 않는다.
+    REQUIRE(ids.Release(SlotHandle{0, 2}));
+    REQUIRE(ids.CommitReleases());
+    CHECK(ids.Allocate().Value() == (SlotHandle{6, 1}));
+}
+
+// 시험 2: 같은 packet의 메시 추가 → 인스턴스 추가가 되고, 인스턴스 제거 → 메시 제거가 된다. 같은
+// packet에서 제거한 index의 새 generation 추가도 된다(제거가 먼저).
+TEST(RenderScene_ApplyOrderWithinPacket) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    Renderer renderer(allocator);
+    TestMesh mesh;
+
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), Mat4d::Identity())}};
+    RendererFramePacket first = Packet(SceneA);
+    first.changes.meshAdds = meshAdds;
+    first.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(first));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->IsAlive(Instance(0)));
+    CHECK(renderer.Meshes().UserCount(MeshId(0)) == 1);
+
+    // 제거 → 새 generation 추가(같은 index) → 메시 제거 시도(아직 새 인스턴스가 쓴다 → 무시·Error).
+    const RenderInstanceId removes[] = {Instance(0)};
+    const RenderInstanceAdd readds[] = {
+        {Instance(0, 2), InstanceDesc(MeshId(0), Mat4d::Identity())}};
+    const RenderMeshId meshRemoves[] = {MeshId(0)};
+    RendererFramePacket second = Packet(SceneA);
+    second.changes.removes = removes;
+    second.changes.adds = readds;
+    second.changes.meshRemoves = meshRemoves;
+    REQUIRE(renderer.ApplyFrame(second));
+    CHECK(!scene->IsAlive(Instance(0)));
+    CHECK(scene->IsAlive(Instance(0, 2)));
+    CHECK(renderer.Meshes().Contains(MeshId(0)));
+    CHECK(renderer.MeshContractViolations() == 1);
+    CHECK(logs.Count(LogLevel::Error, MeshRemoveViolationTemplate) == 1);
+    CHECK(scene->RemovedRows().Size() == 1 && scene->RemovedRows()[0] == 0);
+    CHECK(scene->DirtyRows().Size() == 1 && scene->DirtyRows()[0] == 0);
+
+    // 인스턴스 제거와 메시 제거를 한 packet에 — 메시 제거가 마지막이라 된다.
+    const RenderInstanceId lastRemoves[] = {Instance(0, 2)};
+    RendererFramePacket third = Packet(SceneA);
+    third.changes.removes = lastRemoves;
+    third.changes.meshRemoves = meshRemoves;
+    REQUIRE(renderer.ApplyFrame(third));
+    CHECK(!renderer.Meshes().Contains(MeshId(0)));
+    CHECK(scene->LiveCount() == 0);
+    CHECK(renderer.FrameNumber() == 3);
+    CHECK(scene->ContractViolations() == 0);
+}
+
+// 시험 3: 계약 위반 명령은 그 명령만 무시하고 Log Error다 — stale generation 변환·플래그, 없는
+// 메시의 추가, 살아 있는 index의 추가, 유한하지 않은 행렬, 잘못된 메시 desc, 없는 메시 제거.
+TEST(RenderScene_ContractViolationsAreIgnoredWithError) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    Renderer renderer(allocator);
+    TestMesh mesh;
+    TestMesh noPosition;
+    noPosition.streams[0].location = 1;
+
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}, {MeshId(1), noPosition.desc}};
+    const Mat4d moved = Mat4d::Translation(Vec3d(10.0, 0.0, 0.0));
+    Mat4d notFinite = Mat4d::Identity();
+    notFinite.m[12] = NumericLimits<double>::Max() * 2.0;
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), Mat4d::Identity())},
+                                      {Instance(0), InstanceDesc(MeshId(0), moved)},
+                                      {Instance(1), InstanceDesc(MeshId(1), Mat4d::Identity())},
+                                      {Instance(2), InstanceDesc(MeshId(0), notFinite)}};
+    const RenderInstanceTransform transforms[] = {{Instance(0, 5), moved, Vec3d(), false}};
+    const RenderInstanceFlagsUpdate flags[] = {{Instance(3), 0u}};
+    const RenderMeshId meshRemoves[] = {MeshId(4)};
+    RendererFramePacket packet = Packet(SceneA);
+    packet.changes.meshAdds = meshAdds;
+    packet.changes.adds = adds;
+    packet.changes.transforms = transforms;
+    packet.changes.flagUpdates = flags;
+    packet.changes.meshRemoves = meshRemoves;
+    REQUIRE(renderer.ApplyFrame(packet));
+
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->LiveCount() == 1);
+    CHECK(scene->LocalToWorld(0) == Mat4d::Identity());
+    CHECK(scene->ContractViolations() == 5);
+    CHECK(logs.Count(LogLevel::Error, SceneViolationTemplate) == 5);
+    CHECK(renderer.MeshContractViolations() == 2);
+    CHECK(logs.Count(LogLevel::Error, MeshAddViolationTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Error, MeshRemoveViolationTemplate) == 1);
+    CHECK(!renderer.Meshes().Contains(MeshId(1)));
+    CHECK(renderer.Meshes().UserCount(MeshId(0)) == 1);
+}
+
+// 시험 4: 이동 프레임은 이전 = 프레임 시작의 현재, 다음 프레임(갱신 없음)은 이전 = 현재로 바꾸고
+// 변경 행이다. 그다음 프레임은 변경 행이 아니다. 같은 프레임 두 갱신은 뒤가 이기고 이전은 프레임
+// 시작 값, teleport는 그 프레임 동안 이전 = 현재다.
+TEST(RenderScene_PreviousTransformFollowsMovedList) {
+    SystemAllocator allocator;
+    Renderer renderer(allocator);
+    TestMesh mesh;
+    const Mat4d start = Mat4d::Translation(Vec3d(0.0, 0.0, 0.0));
+    const Mat4d step1 = Mat4d::Translation(Vec3d(10.0, 0.0, 0.0));
+    const Mat4d step2 = Mat4d::Translation(Vec3d(20.0, 0.0, 0.0));
+    const Mat4d step3 = Mat4d::Translation(Vec3d(30.0, 0.0, 0.0));
+
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), start)},
+                                      {Instance(1), InstanceDesc(MeshId(0), start)}};
+    RendererFramePacket added = Packet(SceneA);
+    added.changes.meshAdds = meshAdds;
+    added.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(added));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->PreviousLocalToWorld(0) == start);
+
+    // 프레임 2: 행 0은 두 번 갱신(뒤가 이김, 이전 = 시작), 행 1은 teleport.
+    const RenderInstanceTransform moves[] = {{Instance(0), step1, Vec3d(), false},
+                                             {Instance(0), step2, Vec3d(), false},
+                                             {Instance(1), step3, Vec3d(), true}};
+    RendererFramePacket moving = Packet(SceneA);
+    moving.changes.transforms = moves;
+    REQUIRE(renderer.ApplyFrame(moving));
+    CHECK(scene->LocalToWorld(0) == step2);
+    CHECK(scene->PreviousLocalToWorld(0) == start);
+    CHECK(scene->PreviousLocalToWorld(1) == step3);
+    CHECK(scene->DirtyRows().Size() == 2);
+
+    // 프레임 3: 갱신 없음 → 행 0만 이전 = 현재로 바뀌고 변경 행이다(행 1은 이미 같다).
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA)));
+    CHECK(scene->PreviousLocalToWorld(0) == step2);
+    CHECK(scene->DirtyRows().Size() == 1 && scene->DirtyRows()[0] == 0);
+    CHECK(scene->DirtyFrame(0) == 3);
+
+    // 프레임 4: 변경 없음.
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA)));
+    CHECK(scene->DirtyRows().IsEmpty());
+
+    // 프레임 5–6: teleport 뒤 같은 프레임의 보통 갱신도 이전 = 현재다.
+    const RenderInstanceTransform teleportThenMove[] = {{Instance(0), step1, Vec3d(), true},
+                                                        {Instance(0), step3, Vec3d(), false}};
+    RendererFramePacket teleported = Packet(SceneA);
+    teleported.changes.transforms = teleportThenMove;
+    REQUIRE(renderer.ApplyFrame(teleported));
+    CHECK(scene->LocalToWorld(0) == step3);
+    CHECK(scene->PreviousLocalToWorld(0) == step3);
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA)));
+    CHECK(scene->DirtyRows().IsEmpty());
+}
+
+// 시험 5: 그리기 항목 키는 추가·행렬식 부호가 바뀔 때만 다시 만든다(음수면 Front 컬). world
+// bounds는 Core TransformBoxSphereBounds 값이다. 플래그 갱신은 변경 행이다.
+TEST(RenderScene_DrawItemCacheAndWorldBounds) {
+    SystemAllocator allocator;
+    Renderer renderer(allocator);
+    TestMesh mesh;
+    const Mat4d placed =
+        Mat4d::Scale(Vec3d(2.0, 2.0, 2.0)) * Mat4d::Translation(Vec3d(100.0, 0.0, 0.0));
+
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), placed)}};
+    RendererFramePacket added = Packet(SceneA);
+    added.changes.meshAdds = meshAdds;
+    added.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(added));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->DrawItemRebuilds() == 1);
+    CHECK(
+        scene->DrawItem(0, render::MeshPass::DepthPrepass) ==
+        (render::DrawItemKey{render::MeshPass::DepthPrepass, MeshId(0), graphics::CullMode::Back}));
+    CHECK(scene->DrawItem(0, render::MeshPass::Velocity).pass == render::MeshPass::Velocity);
+
+    const BoxSphereBounds<double>& bounds = scene->WorldBounds(0);
+    CHECK(bounds.origin == Vec3d(100.0, 0.0, 100.0));
+    CHECK(bounds.boxExtent == Vec3d(100.0, 100.0, 100.0));
+    CHECK(bounds.sphereRadius == 173.2);
+
+    // 같은 부호 이동은 다시 만들지 않는다.
+    const RenderInstanceTransform same[] = {
+        {Instance(0), Mat4d::Translation(Vec3d(5.0, 0.0, 0.0)), Vec3d(), false}};
+    RendererFramePacket moved = Packet(SceneA);
+    moved.changes.transforms = same;
+    REQUIRE(renderer.ApplyFrame(moved));
+    CHECK(scene->DrawItemRebuilds() == 1);
+
+    // 음수 행렬식(x 반전)은 Front로 다시 만든다.
+    const RenderInstanceTransform mirrored[] = {
+        {Instance(0), Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0)), Vec3d(), false}};
+    RendererFramePacket flipped = Packet(SceneA);
+    flipped.changes.transforms = mirrored;
+    REQUIRE(renderer.ApplyFrame(flipped));
+    CHECK(scene->NegativeDeterminant(0));
+    CHECK(scene->DrawItemRebuilds() == 2);
+    CHECK(scene->DrawItem(0, render::MeshPass::DepthPrepass).cull == graphics::CullMode::Front);
+
+    const RenderInstanceFlagsUpdate flags[] = {{Instance(0), render::RenderInstanceCastShadow}};
+    RendererFramePacket flagged = Packet(SceneA);
+    flagged.changes.flagUpdates = flags;
+    REQUIRE(renderer.ApplyFrame(flagged));
+    CHECK(scene->Flags(0) == render::RenderInstanceCastShadow);
+    CHECK(scene->DirtyRows().Size() == 1);
+}
+
+// 시험 6: 장면 id마다 따로다. 장면을 버리면 메시 사용자 수가 내려가 메시를 지울 수 있다.
+TEST(Renderer_ScenesAreSeparatedById) {
+    SystemAllocator allocator;
+    Renderer renderer(allocator);
+    TestMesh mesh;
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), Mat4d::Identity())}};
+    RendererFramePacket a = Packet(SceneA);
+    a.changes.meshAdds = meshAdds;
+    a.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(a));
+    RendererFramePacket b = Packet(SceneB);
+    b.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(b));
+    CHECK(renderer.FindScene(SceneA)->IsAlive(Instance(0)));
+    CHECK(renderer.FindScene(SceneB)->IsAlive(Instance(0)));
+    CHECK(renderer.Meshes().UserCount(MeshId(0)) == 2);
+
+    REQUIRE(renderer.RemoveScene(SceneA));
+    CHECK(renderer.FindScene(SceneA) == nullptr);
+    CHECK(renderer.RemoveScene(SceneA).Error() == ErrorCode::NotFound);
+    REQUIRE(renderer.RemoveScene(SceneB));
+    const RenderMeshId meshRemoves[] = {MeshId(0)};
+    RendererFramePacket removed = Packet(SceneA);
+    removed.changes.meshRemoves = meshRemoves;
+    REQUIRE(renderer.ApplyFrame(removed));
+    CHECK(renderer.Meshes().LiveCount() == 0);
+}
+
+// 시험 7: 같은 packet 열을 두 렌더러에 주면 프레임마다 같은 변경 행·제거 행·칸이다(완료 기준 (a)의
+// 장면 부분 — 장치 호출 열은 RS0a2c·d).
+TEST(Renderer_SamePacketsSameSceneState) {
+    SystemAllocator allocator;
+    Renderer first(allocator);
+    Renderer second(allocator);
+    TestMesh mesh;
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
+
+    // 결정적 의사 난수(LCG)로 추가·이동·제거를 섞는다.
+    uint64 state = 12345;
+    const auto next = [&state]() noexcept {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<uint32>(state >> 33);
+    };
+
+    constexpr uint32 Slots = 32;
+    uint32 generations[Slots] = {};
+    bool live[Slots] = {};
+    for (uint32 frame = 0; frame < 40; ++frame) {
+        RenderInstanceAdd adds[Slots];
+        RenderInstanceId removes[Slots];
+        RenderInstanceTransform transforms[Slots];
+        RenderInstanceFlagsUpdate flags[Slots];
+        uint32 addCount = 0;
+        uint32 removeCount = 0;
+        uint32 transformCount = 0;
+        uint32 flagCount = 0;
+        for (uint32 slot = 0; slot < Slots; ++slot) {
+            const uint32 roll = next() % 6;
+            const Mat4d at =
+                Mat4d::Translation(Vec3d(static_cast<double>(next() % 1000), 0.0, 0.0));
+            if (!live[slot] && roll == 0) {
+                ++generations[slot];
+                adds[addCount++] = {Instance(slot, generations[slot]), InstanceDesc(MeshId(0), at)};
+                live[slot] = true;
+            } else if (live[slot] && roll == 1) {
+                removes[removeCount++] = Instance(slot, generations[slot]);
+                live[slot] = false;
+            } else if (live[slot] && (roll == 2 || roll == 3)) {
+                // 음수 scale(행렬식 부호)과 teleport를 섞는다.
+                const Mat4d placed = roll == 3 ? Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0)) * at : at;
+                transforms[transformCount++] = {Instance(slot, generations[slot]), placed, Vec3d(),
+                                                (next() % 3) == 0};
+            } else if (live[slot] && roll == 4) {
+                flags[flagCount++] = {Instance(slot, generations[slot]), next() % 8};
+            }
+        }
+
+        RendererFramePacket packet = Packet(SceneA);
+        if (frame == 0) {
+            packet.changes.meshAdds = meshAdds;
+        }
+
+        packet.changes.adds = Span<const RenderInstanceAdd>(adds, addCount);
+        packet.changes.removes = Span<const RenderInstanceId>(removes, removeCount);
+        packet.changes.transforms = Span<const RenderInstanceTransform>(transforms, transformCount);
+        packet.changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(flags, flagCount);
+        REQUIRE(first.ApplyFrame(packet));
+        REQUIRE(second.ApplyFrame(packet));
+
+        const RenderScene* a = first.FindScene(SceneA);
+        const RenderScene* b = second.FindScene(SceneA);
+        REQUIRE(a->DirtyRows().Size() == b->DirtyRows().Size());
+        REQUIRE(a->RemovedRows().Size() == b->RemovedRows().Size());
+        for (usize index = 0; index < a->RemovedRows().Size(); ++index) {
+            CHECK(a->RemovedRows()[index] == b->RemovedRows()[index]);
+        }
+
+        for (usize index = 0; index < a->DirtyRows().Size(); ++index) {
+            CHECK(a->DirtyRows()[index] == b->DirtyRows()[index]);
+            if (index > 0) {
+                CHECK(a->DirtyRows()[index - 1] < a->DirtyRows()[index]);
+            }
+        }
+
+        for (uint32 row = 0; row < a->RowCount(); ++row) {
+            CHECK(a->IsRowAlive(row) == b->IsRowAlive(row));
+            CHECK(a->LocalToWorld(row) == b->LocalToWorld(row));
+            CHECK(a->PreviousLocalToWorld(row) == b->PreviousLocalToWorld(row));
+            CHECK(a->Flags(row) == b->Flags(row));
+            CHECK(a->DirtyFrame(row) == b->DirtyFrame(row));
+            CHECK(a->WorldBounds(row).origin == b->WorldBounds(row).origin);
+            CHECK(a->WorldBounds(row).boxExtent == b->WorldBounds(row).boxExtent);
+            CHECK(a->WorldBounds(row).sphereRadius == b->WorldBounds(row).sphereRadius);
+            CHECK(a->DrawItem(row, render::MeshPass::DepthPrepass) ==
+                  b->DrawItem(row, render::MeshPass::DepthPrepass));
+            CHECK(a->DrawItem(row, render::MeshPass::Velocity) ==
+                  b->DrawItem(row, render::MeshPass::Velocity));
+        }
+
+        CHECK(a->ContractViolations() == 0);
+    }
+}
+
+// 시험 8: 같은 packet의 추가 -> 변환은 이전 = 추가 값(UE식), 제거 -> 변환·플래그는 위반, stale
+// generation 플래그는 위반, RenderIdIndexLimit 이상 index 추가는 행을 늘리지 않고 위반이다. 메시는
+// 같은 packet 중복 추가(AlreadyExists)·옛 generation 재추가(StaleHandle)·다른 장면이 쓰는 메시
+// 제거(Busy)가 위반이다.
+TEST(RenderScene_SamePacketCommandsAndLimits) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    Renderer renderer(allocator);
+    TestMesh mesh;
+    const Mat4d start = Mat4d::Translation(Vec3d(1.0, 0.0, 0.0));
+    const Mat4d moved = Mat4d::Translation(Vec3d(2.0, 0.0, 0.0));
+
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}, {MeshId(0), mesh.desc}};
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), InstanceDesc(MeshId(0), start)},
+        {Instance(1), InstanceDesc(MeshId(0), start)},
+        {Instance(render::RenderIdIndexLimit), InstanceDesc(MeshId(0), start)}};
+    const RenderInstanceTransform transforms[] = {{Instance(0), moved, Vec3d(), false}};
+    RendererFramePacket first = Packet(SceneA);
+    first.changes.meshAdds = meshAdds;
+    first.changes.adds = adds;
+    first.changes.transforms = transforms;
+    REQUIRE(renderer.ApplyFrame(first));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->RowCount() == 2);
+    CHECK(scene->LocalToWorld(0) == moved);
+    CHECK(scene->PreviousLocalToWorld(0) == start);
+    CHECK(scene->ContractViolations() == 1);
+    CHECK(renderer.MeshContractViolations() == 1);
+
+    // 제거 -> 같은 id 변환·플래그(위반 둘), stale generation 플래그(위반 하나).
+    const RenderInstanceId removes[] = {Instance(1)};
+    const RenderInstanceTransform removedMove[] = {{Instance(1), moved, Vec3d(), false}};
+    const RenderInstanceFlagsUpdate flags[] = {{Instance(1), 0u}, {Instance(0, 7), 0u}};
+    RendererFramePacket second = Packet(SceneA);
+    second.changes.removes = removes;
+    second.changes.transforms = removedMove;
+    second.changes.flagUpdates = flags;
+    REQUIRE(renderer.ApplyFrame(second));
+    CHECK(scene->ContractViolations() == 4);
+    CHECK(logs.Count(LogLevel::Error, SceneViolationTemplate) == 4);
+
+    // 다른 장면이 메시를 쓰면 지울 수 없고, 옛 generation 재추가는 StaleHandle이다.
+    const RenderInstanceAdd otherAdds[] = {{Instance(0), InstanceDesc(MeshId(0), start)}};
+    const RenderInstanceId sceneARemoves[] = {Instance(0)};
+    const RenderMeshId meshRemoves[] = {MeshId(0)};
+    RendererFramePacket other = Packet(SceneB);
+    other.changes.adds = otherAdds;
+    REQUIRE(renderer.ApplyFrame(other));
+    RendererFramePacket third = Packet(SceneA);
+    third.changes.removes = sceneARemoves;
+    third.changes.meshRemoves = meshRemoves;
+    REQUIRE(renderer.ApplyFrame(third));
+    CHECK(renderer.Meshes().Contains(MeshId(0)));
+    CHECK(renderer.MeshContractViolations() == 2);
+    REQUIRE(renderer.RemoveScene(SceneB));
+    RendererFramePacket fourth = Packet(SceneA);
+    fourth.changes.meshRemoves = meshRemoves;
+    REQUIRE(renderer.ApplyFrame(fourth));
+    CHECK(!renderer.Meshes().Contains(MeshId(0)));
+    const RenderMeshAdd staleAdd[] = {{MeshId(0, 1), mesh.desc}};
+    RendererFramePacket fifth = Packet(SceneA);
+    fifth.changes.meshAdds = staleAdd;
+    REQUIRE(renderer.ApplyFrame(fifth));
+    CHECK(!renderer.Meshes().Contains(MeshId(0, 1)));
+    CHECK(renderer.MeshContractViolations() == 3);
+    CHECK(logs.Count(LogLevel::Error, MeshAddViolationTemplate) == 2);
+    CHECK(logs.Count(LogLevel::Error, MeshRemoveViolationTemplate) == 1);
+}
+
+// 시험 9: 이동한 다음 프레임에 지우고 다시 추가한 행은 직전 이동 목록에 남아도 오염되지 않는다(이전
+// = 추가 값, 그다음 프레임 변경 행 아님).
+TEST(RenderScene_MovedRowRemovedAndReaddedStaysClean) {
+    SystemAllocator allocator;
+    Renderer renderer(allocator);
+    TestMesh mesh;
+    const Mat4d start = Mat4d::Translation(Vec3d(1.0, 0.0, 0.0));
+    const Mat4d moved = Mat4d::Translation(Vec3d(2.0, 0.0, 0.0));
+    const Mat4d readded = Mat4d::Translation(Vec3d(3.0, 0.0, 0.0));
+    const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), start)}};
+    RendererFramePacket first = Packet(SceneA);
+    first.changes.meshAdds = meshAdds;
+    first.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(first));
+
+    const RenderInstanceTransform transforms[] = {{Instance(0), moved, Vec3d(), false}};
+    RendererFramePacket second = Packet(SceneA);
+    second.changes.transforms = transforms;
+    REQUIRE(renderer.ApplyFrame(second));
+
+    const RenderInstanceId removes[] = {Instance(0)};
+    const RenderInstanceAdd readds[] = {{Instance(0, 2), InstanceDesc(MeshId(0), readded)}};
+    RendererFramePacket third = Packet(SceneA);
+    third.changes.removes = removes;
+    third.changes.adds = readds;
+    REQUIRE(renderer.ApplyFrame(third));
+    const RenderScene* scene = renderer.FindScene(SceneA);
+    CHECK(scene->LocalToWorld(0) == readded);
+    CHECK(scene->PreviousLocalToWorld(0) == readded);
+    CHECK(scene->DirtyRows().Size() == 1);
+    REQUIRE(renderer.ApplyFrame(Packet(SceneA)));
+    CHECK(scene->DirtyRows().IsEmpty());
+}
+
+// 시험 10: 장면 적용 frame은 1부터 단조 증가해야 한다(0·같은 번호·작은 번호는 InvalidArgument이고
+// 장면은 그대로다).
+TEST(RenderScene_FrameNumberMustIncrease) {
+    SystemAllocator allocator;
+    render::RenderMeshTable meshes(allocator);
+    RenderScene scene(allocator, SceneA);
+    TestMesh mesh;
+    REQUIRE(meshes.Add(MeshId(0), mesh.desc));
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), Mat4d::Identity())}};
+    render::SceneChangeList changes;
+    changes.adds = adds;
+    CHECK(scene.ApplyInstanceChanges(changes, meshes, 0).Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.LiveCount() == 0);
+    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, 2));
+    CHECK(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, 2).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, 1).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(scene.DirtyRows().Size() == 1);
+    REQUIRE(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, 3));
+    scene.Clear(meshes);
+    CHECK(meshes.UserCount(MeshId(0)) == 0);
+}
+
+} // namespace render_scene_tests_file
