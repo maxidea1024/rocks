@@ -49,10 +49,11 @@ constexpr StringView CustomizedUvPins[] = {"CustomizedUv0", "CustomizedUv1", "Cu
 // 노드 종류 이름의 머티리얼 접두다(진단의 "(Node <짧은 이름>)" — 6.12절 MS2e2).
 constexpr StringView MaterialNodeTypePrefix = "Material.";
 
-// 보간 벡터(float4) 상한이다(6.9절 MS2b4a — V9 보간 예산, TEXCOORDn n ≤ 15).
-constexpr uint32 MaxInterpolantVectors = 16;
-// 보간 벡터 하나의 성분 수다.
-constexpr uint32 InterpolantVectorComponents = 4;
+// 사용자 보간이 있을 때 UV와 사용자 보간을 합친 scalar 상한이다(UE MaxNumScalars = 8 × 2 —
+// HLSLMaterialTranslator.cpp:1851–1858, Renderer 21.9절 MSR22).
+constexpr uint32 MaxInterpolantScalars = 16;
+// UV 채널 하나의 scalar 수다(float2).
+constexpr uint32 TexCoordScalars = 2;
 
 // 영역의 진단용 영어 이름이다(V6 문구).
 StringView DomainText(MaterialDomain domain) noexcept {
@@ -1674,14 +1675,36 @@ Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& outp
 }
 
 Result<void> Translator::CheckInterpolantBudget() noexcept {
-    const uint32 components = out_.module.InterpolantComponents();
-    if (components <= MaxInterpolantVectors * InterpolantVectorComponents) {
+    // UE는 사용자 보간이 있을 때만 UV(채널마다 2 scalar)와 합쳐 본다.
+    const uint32 custom = out_.module.InterpolantComponents();
+    if (custom == 0) {
+        return Result<void>::Success();
+    }
+
+    uint32 texCoords = 0;
+    for (const IrResult& result : results_) {
+        texCoords +=
+            result.entry == IrEntry::Vertex && result.slot != StringView("WorldPositionOffset")
+                ? TexCoordScalars
+                : 0u;
+    }
+
+    const uint32 used = texCoords + custom;
+    if (used <= MaxInterpolantScalars) {
         return Result<void>::Success();
     }
 
     out_.module.Clear();
+    StringBuilder<> message(allocator_);
+    message << "Maximum number of custom vertex interpolators exceeded. (" << used << " / "
+            << MaxInterpolantScalars << " scalar values) (TexCoord: " << texCoords
+            << " scalars, Custom: " << custom << " scalars)";
+    if (auto status = message.Status(); !status) {
+        return status;
+    }
+
     return Report(nodegraph::GraphDiagnosticSeverity::Error, MaterialDiagnosticCode::BudgetExceeded,
-                  Guid{}, Name(), "Maximum number of custom vertex interpolators exceeded");
+                  Guid{}, Name(), message.View());
 }
 
 namespace {

@@ -260,7 +260,7 @@ struct MaterialVariant {
 
 constexpr MaterialVariant Variants[] = {
     {"OpaqueUnlit", false, false, false, false, 0, 0},
-    {"MaskedTwoSidedUvInterpolants", true, true, false, false, 8, 6},
+    {"MaskedTwoSidedUvInterpolants", true, true, false, false, 8, 4},
     {"WpoPdoOddUv", false, false, true, true, 3, 1},
     {"MaskedWpoPdo", true, true, true, true, 1, 0}};
 

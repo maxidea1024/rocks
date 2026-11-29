@@ -144,14 +144,12 @@ TEST(MaterialInterpolator_Errors) {
     }
 }
 
-// 보간 성분이 16 벡터(64 성분)를 넘으면 V9다.
-TEST(MaterialInterpolator_Budget) {
-    TranslatorEnv env;
-    REQUIRE(env.ready);
+// float4 보간 interpolators개(와 uv면 TexCoord 1 — UV 두 채널)를 쓰는 그래프를 번역한다.
+bool TranslateInterpolators(TranslatorEnv& env, usize interpolators, bool uv,
+                            MaterialTranslation& out) noexcept {
     GraphFixture fixture(env);
-    constexpr usize Interpolators = 17;
     Guid previous = Guid{};
-    for (usize index = 0; index < Interpolators; ++index) {
+    for (usize index = 0; index < interpolators; ++index) {
         const Guid color = fixture.Add("Material.VertexColor");
         const Guid scale = fixture.Add("Material.Multiply");
         fixture.Connect(color, "Result", scale, "A");
@@ -174,12 +172,63 @@ TEST(MaterialInterpolator_Budget) {
         previous = sum;
     }
 
+    if (uv) {
+        TextureCoordinateProperties properties;
+        properties.coordinateIndex = 1;
+        const Guid coordinate = fixture.Add("Material.TextureCoordinate", env.Save(properties));
+        const Guid mask = AddMask(fixture, true, false, false);
+        fixture.Connect(coordinate, "Result", mask, "Input");
+        const Guid sum = fixture.Add("Material.Add");
+        fixture.Connect(previous, "Result", sum, "A");
+        fixture.Connect(mask, "Result", sum, "B");
+        previous = sum;
+    }
+
     fixture.Connect(previous, "Result", OutputNodeId, "AmbientOcclusion");
-    MaterialTranslation out(env.allocator);
-    REQUIRE(Translate(fixture, Traits(), out));
-    CHECK(!out.succeeded);
-    CHECK(HasError(out, MaterialDiagnosticCode::BudgetExceeded));
-    CHECK(out.module.Values().IsEmpty());
+    return static_cast<bool>(Translate(fixture, Traits(), out));
+}
+
+// 보간 예산은 UE 규칙이다(Renderer 21.9절 MSR22 — 사용자 보간이 있으면 UV 채널마다 2 scalar와
+// 합쳐 16 scalar, HLSLMaterialTranslator.cpp:1851–1858). 넘으면 V9(BudgetExceeded)이고 문구는
+// UE와 같다.
+TEST(MaterialInterpolator_Budget) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    {
+        // float4 4개 = 16 scalar: 통과.
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateInterpolators(env, 4, false, out));
+        CHECK(out.succeeded);
+    }
+    {
+        // float4 5개 = 20 scalar: 초과.
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateInterpolators(env, 5, false, out));
+        CHECK(!out.succeeded);
+        CHECK(HasError(out, MaterialDiagnosticCode::BudgetExceeded));
+        CHECK(out.module.Values().IsEmpty());
+    }
+    {
+        // UV 두 채널(4 scalar) + float4 3개(12) = 16: 통과.
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateInterpolators(env, 3, true, out));
+        CHECK(out.succeeded);
+    }
+    {
+        // UV 두 채널(4) + float4 4개(16) = 20: 초과, UE 문구.
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateInterpolators(env, 4, true, out));
+        CHECK(!out.succeeded);
+        bool found = false;
+        for (const nodegraph::GraphDiagnostic& item : out.diagnostics.items) {
+            found = found || item.message.View() ==
+                                 StringView("Maximum number of custom vertex interpolators "
+                                            "exceeded. (20 / 16 scalar values) (TexCoord: 4 "
+                                            "scalars, Custom: 16 scalars)");
+        }
+
+        CHECK(found);
+    }
 }
 
 // CustomizedUv: 픽셀이 쓰는 채널 수만큼 정점 결과를 낸다. customizedUvCount 안의 연결은 그 값,

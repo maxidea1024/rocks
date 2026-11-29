@@ -2455,6 +2455,14 @@ Result<void> SourceWriter::Run() noexcept {
         return end;
     }
 
+    // PDO 방향 모드다(UE PIXEL_DEPTH_OFFSET_MODE — HLSLMaterialTranslator.cpp:2320, Renderer 21.9절
+    // MSR24): 1이면 view 깊이 방향(UE PDOM_Legacy), 0이면 카메라 벡터 방향.
+    if (auto mode = Flag("MATERIAL_PIXEL_DEPTH_OFFSET_LEGACY",
+                         traits_.pixelDepthOffsetMode == PixelDepthOffsetMode::ViewDepth);
+        !mode) {
+        return mode;
+    }
+
     if (auto usage = UsageDefines(); !usage) {
         return usage;
     }
@@ -2479,10 +2487,27 @@ Result<void> SourceWriter::Run() noexcept {
         return vertex;
     }
 
-    // 대표 노멀이다(6.11절 MS2d1 — pass가 먼저 불러 c.pixelNormal을 채운다).
-    if (auto normal = ScalarFunction("float3 EvaluateMaterialNormal(in MaterialInputs c)",
-                                     IrEntry::Normal, "Normal", "float3(0.0, 0.0, 1.0)");
-        !normal) {
+    // 대표 노멀이다(6.11절 MS2d1 — pass가 먼저 불러 c.pixelNormal을 채운다). 접선 공간 노멀이면
+    // 양면 머티리얼의 뒷면에서 뒤집는다(UE MaterialTemplate.ush:4378–4381 — WorldNormal ×
+    // TwoSidedSign. 접선→월드 변환이 선형이라 변환 전에 곱해도 같다, Renderer 21.9절 MSR21).
+    if (traits_.tangentSpaceNormal) {
+        if (auto normal =
+                ScalarFunction("float3 EvaluateMaterialNormalUnsigned(in MaterialInputs c)",
+                               IrEntry::Normal, "Normal", "float3(0.0, 0.0, 1.0)");
+            !normal) {
+            return normal;
+        }
+
+        if (auto sign = Raw(
+                "\nfloat3 EvaluateMaterialNormal(in MaterialInputs c) {\n"
+                "    return EvaluateMaterialNormalUnsigned(c) * MaterialContextTwoSidedSign(c);\n"
+                "}\n");
+            !sign) {
+            return sign;
+        }
+    } else if (auto normal = ScalarFunction("float3 EvaluateMaterialNormal(in MaterialInputs c)",
+                                            IrEntry::Normal, "Normal", "float3(0.0, 0.0, 1.0)");
+               !normal) {
         return normal;
     }
 
