@@ -23,7 +23,7 @@
 - **시스템 연결**은 하지 않는다. 시스템 상태(23.2절 `WantsSystemState`)를 요청하지 않으므로 아무것도 그리지 않는다. setter는 Render 시스템 상태가 있을 때만 다시 보내기를 표시한다(`MarkSystemStateDirty(Render)` — 상태가 없으면 아무것도 하지 않는다). 그래서 RS 단계가 상태를 붙이면 setter를 고치지 않아도 된다.
 - 모듈은 World다(CameraComponent와 같은 자리 — 23.4절). 에셋 참조(텍스처·머티리얼)가 필요한 속성은 그 참조 필드 체계가 World에 들어올 때 넣는다(24.2.8절).
 
-파일 배치(2026-11-25 사용자 지시 — [코드 스타일](../../CodingStyle.md) "파일 배치"): 클래스마다 헤더·cpp 하나, 범주 폴더 `Lights/`·`Primitives/`·`Spline/`·`Movement/`·`Camera/`(D5는 `Environment/`·`PostProcess/`)를 `Public/World/`와 `Private/`에 같이 둔다. 같이 쓰는 타입은 `LightingChannels.h`·`LightUnits.h`·`PrimitiveTypes.h`·`SplineTypes.h`다. 공용 도우미는 `World/ComponentValueChecks.h`(setter 값 검사 — `rocks::component_checks`), `World/ActorRootSetup.h`(24.2.5절 root 준비 — `rocks::actor_root_setup::PrepareRoot<T>`)이고 World 밖 컴포넌트 모듈(`WorldIntegration` — 30.1절)도 쓰므로 공개 헤더다(2026-11-25 D2b에서 Private에서 옮김). private은 `Private/Lights/LightUnitMath.h`(24.2.4절 단위 변환 — `rocks::light_math`)다.
+파일 배치(2026-11-25 사용자 지시 — [코드 스타일](../../CodingStyle.md) "파일 배치"): 클래스마다 헤더·cpp 하나, 범주 폴더 `Lights/`·`Primitives/`·`Spline/`·`Movement/`·`Camera/`(D5는 `Environment/`·`PostProcess/`)를 `Public/World/`와 `Private/`에 같이 둔다. 같이 쓰는 타입은 `LightingChannels.h`·`LightUnits.h`·`PrimitiveTypes.h`·`SplineTypes.h`다. 공용 도우미는 `World/ComponentValueChecks.h`(setter 값 검사 — `rocks::component_checks`)(24.2.5절 root 준비 `World/ActorRootSetup.h`는 PF1e가 선언 subobject로 바꾸며 지웠다)이고 World 밖 컴포넌트 모듈(`WorldIntegration` — 30.1절)도 쓰므로 공개 헤더다(2026-11-25 D2b에서 Private에서 옮김). private은 `Private/Lights/LightUnitMath.h`(24.2.4절 단위 변환 — `rocks::light_math`)다.
 
 묶음마다 설계 → 구현 → 리뷰어 1명 → 커밋으로 간다. D2는 24.3절이다. 이 장이 길어져 D3부터는 장을 나눈다: D3 [25장](25-SplineComponent.ko.md), D4 [26장](26-MovementComponents.ko.md), D5 [27장](27-EnvironmentComponents.ko.md).
 
@@ -168,10 +168,8 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 
 #### 24.2.5 Actor
 
-- `Light`(Abstract): root가 광원 컴포넌트다. `LightComponentHandle()`(root handle), `SetLightEnabled(bool)`·`IsLightEnabled()`(root 컴포넌트의 visible — UE `ALight::SetEnabled`·`bEnabled`가 컴포넌트 visibility로 간다, `E/Private/Light.cpp:88–120`). 복제(`bEnabled` replicated)는 네트워크 단계다.
-- 파생은 프레임워크 PreAwake(17.8절)에서 root를 만든다. `PlayerStart`와 같은 자리다(Spawn Transform이 root에 붙는다 — 17.3절). 엔진 Actor 클래스도 이 hook을 쓸 수 있게 Actor 주석을 고친다.
-  - **PF1에서 선언 subobject로 옮긴다**(2026-11-28 — [Prefab](../Prefab/03-ArchetypeSpawnOverride.ko.md) 3.2절): root를 `ROCKS_PROPERTY(Subobject, Root)` 필드로 선언하고 instancing이 만든다. 레벨 로드 재사용은 graph "선언 subobject" 노드가 대신하고, Mobility·회전 기본값은 `InitSubobjectDefaults`가 준다. PF1은 `Runtime` 출처 component를 저장하지 않으므로 `actor_root_setup::PrepareRoot`를 쓰는 엔진 Actor(광원·Trigger·StaticMeshActor 등) 모두를 같은 단계에서 옮긴다.
-  - root가 이미 그 광원 타입(파생 포함)이면(레벨 로드로 영속 컴포넌트가 먼저 등록된 경우) 그대로 쓰고 다시 설정하지 않는다. 다른 타입 root가 있으면 Spawn이 `InvalidArgument`로 실패한다(옛 root를 떼어 둔 채 바꾸지 않는다 — UE 광원 Actor는 root를 생성자에서 정하므로 이 상태가 없다). root가 없으면 만들어 root로 둔다.
+- `Light`(Abstract): 광원 컴포넌트를 갖는다. `LightComponentHandle()`(virtual — 파생이 선언 subobject 필드를 돌려준다, UE `ALight::LightComponent`), `SetLightEnabled(bool)`·`IsLightEnabled()`(광원 컴포넌트의 visible — UE `ALight::SetEnabled`·`bEnabled`가 컴포넌트 visibility로 간다, `E/Private/Light.cpp:88–120`). 복제(`bEnabled` replicated)는 네트워크 단계다.
+- 파생은 root를 **선언 subobject**로 갖는다(PF1e 끝 — 2026-11-29, [Prefab](../Prefab/07-Pf1ClassSubobjects.ko.md) 10.7절): `ROCKS_PROPERTY(Subobject, Root) ObjectRef<광원 컴포넌트>` 필드를 SpawnActor가 Actor와 같은 트랜잭션에서 만들고(PreAwake 전 — Spawn Transform이 root에 붙는다, 17.3절) 레벨 로드는 graph "선언 subobject" 노드가 되살린다. Mobility·회전 기본값은 `InitSubobjectDefaults`가 준다. 표가 타입을 정하므로 다른 타입 root 거부는 없다 — `SetRootComponent`로 root를 바꿔도 `LightComponentHandle()`은 선언 필드다. 처음에는 프레임워크 PreAwake(17.8절)에서 `actor_root_setup::PrepareRoot`로 만들었다(PF1e가 지움).
   - 만든 컴포넌트의 Mobility는 **Stationary**다(UE 각 Actor 생성자 — `Light.cpp:190`·`244`, `SpotLight.cpp:27`, `RectLight.cpp:12`).
   - `SpotLight`는 root 상대 회전 pitch −90°(아래), `DirectionalLight`는 pitch −46°다(UE `SpotLight.cpp:28`, `Light.cpp:245`). Spawn Transform은 이 값에 곱해진다(UE `RootRelative × UserSpawnTransform` — Rocks 17.3절과 같다).
   - UE `ADirectionalLight`의 scale 2.5(편집기 아이콘 크기)와 화살표 컴포넌트(편집기 전용)는 들이지 않는다(24.2.8절).
@@ -184,7 +182,7 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 | ERD34 | 데이터 먼저 | 렌더·물리 없이 정해지는 데이터·순수 계산을 먼저 넣고, 시스템 상태는 요청하지 않는다 | 사용자 결정 2026-11-24 |
 | ERD35 | 광원 수치 형식 | UE와 같은 `float` | 렌더 입력 정밀도, UE 값 대조 |
 | ERD36 | Static 광원 setter | 게임 World 초기화 뒤 `InvalidArgument` + `StaticComponentDataChanged` | 23.3절 이동 검사와 같은 규칙, UE는 조용히 무시 |
-| ERD37 | 광원 Actor root | 프레임워크 PreAwake에서 만들고 같은 타입이 이미 있으면 재사용, 다른 타입이면 거부(PF1에서 선언 subobject `Root`로 이전 — Prefab 3.2절, 2026-11-28) | Spawn Transform 적용 순서, 레벨 로드 |
+| ERD37 | 광원 Actor root | 선언 subobject `Root`(SpawnActor부터 있다 — [Prefab](../Prefab/07-Pf1ClassSubobjects.ko.md) 10.7절, PF1e 2026-11-29). 처음 결정(프레임워크 PreAwake에서 만들고 같은 타입 재사용·다른 타입 거부)은 PF1e가 바꿨다 | Spawn Transform 적용 순서, 레벨 로드 |
 | ERD38 | 이름 | UE 이름에서 접두만 뗀 업계 공용어 | Rocks 이름 규칙의 공용어 예외 |
 
 #### 24.2.7 시험
@@ -196,7 +194,7 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 4. 계산: 단위 계수 표 전체(5×5, Spot 원뿔 cos 포함), Point·Spot·Rect 밝기(단위별, 1/r² 꺼짐), 원뿔 clamp(inner > outer, 0°, 89° 넘는 값), cubemap 해상도 정리(1·8·100·128·20000·0), 경계 구·AffectsBounds, Direction(회전한 root).
 5. 색: sRGB 왕복, `SetLightColor(LinearColor, false)` 양자화.
 6. 리플렉션: base·필드 수와 Abstract 표시, Level 그래프 저장 → 로드 값 보존(Spot·Directional·Sky — float·int32·enum·Color·LinearColor·구조체 필드).
-7. Spawn Transform이 Directional 기본 회전에 곱해진다. 레벨 로드처럼 같은 타입 root가 먼저 있는 Actor는 컴포넌트를 더 만들지 않고, 다른 타입 root면 Spawn이 실패한다.
+7. Spawn Transform이 Directional 기본 회전에 곱해진다. 선언 root는 SpawnActorDeferred부터 기본값으로 있고, root를 다른 컴포넌트로 바꿔도 `LightComponentHandle`은 선언 필드다(PF1e).
 
 #### 24.2.8 들이지 않은 UE 속성(사유)
 
@@ -367,7 +365,7 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 UE `TriggerBase.cpp:12`, `TriggerActors.cpp:20–180`.
 
 - `TriggerBase`(Abstract)는 `CollisionComponentHandle()`(root)을 가진다.
-  - 파생은 PreAwake에서 shape root를 만든다. 광원 Actor와 같은 규칙이다: 같은 타입 root는 재사용하고, 다른 타입은 `InvalidArgument`다.
+  - 파생은 shape root를 선언 subobject `Root`(SpawnActor부터 있다 — [Prefab](../Prefab/07-Pf1ClassSubobjects.ko.md) 10.7절, PF1e 2026-11-29)로 갖는다. 광원 Actor와 같은 규칙이다(`CollisionComponentHandle`은 virtual — 파생이 선언 필드를 돌려준다).
 - 만든 shape의 설정:
   - 색 (100, 255, 100, 255)
   - profile "Trigger"
@@ -412,5 +410,5 @@ UE `TriggerBase.cpp:12`, `TriggerActors.cpp:20–180`.
 2. setter 검증·값 유지, enum 범위, Mobility를 보지 않음(게임 World Static에서도 됨).
 3. 충돌 profile: 클래스 기본, override, 기본과 같은 이름(대소문자 무시)은 빈 값, 저장 왕복(override·빈 값 둘 다).
 4. Shape 크기 검증·캡슐 반 높이 올림, scaled 값(비균일·음수 scale — 부호가 원래 축에), bounds(회전·비균일 scale·0 scale 축 — UE 식 손계산 대조), 크기만 바꾼 뒤 bounds 갱신.
-5. Trigger Actor root·크기·색·profile, root 재사용·거부.
+5. Trigger Actor root·크기·색·profile, 선언 root(Spawn 전부터 있음·root 교체 뒤 접근자 — PF1e).
 6. 리플렉션 형태(Abstract·base·필드 수)와 저장 왕복.

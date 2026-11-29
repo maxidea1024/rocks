@@ -1,3 +1,4 @@
+using Rocks.Build;
 using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
@@ -156,4 +157,17 @@ public sealed class EngineModularTarget : TargetRules
     public override string TestExecutable => "EngineModularTests";
 
     public override IReadOnlyList<string> TestPrograms => LaunchTestPrograms.ModularTargets;
+
+    // The shader tests start ShaderCompileWorker (Docs/Design/ShaderSystem section 11.1 SC14). A Modular target cannot have companion targets, so
+    // the worker is built before it with its own rules and output (Docs/Design/BuildTargets section 3.11), and the tests find it in the sibling
+    // output (FindShaderCompileWorker). A worker left next to the test executable still comes first; the shader manager rejects a worker
+    // built from other sources (WorkerFailed, "rebuild ShaderCompileWorker"), and pruning stale build outputs is a BuildTargets follow-up.
+    public override IReadOnlyList<PrerequisiteTarget> PrerequisiteTargets =>
+    [
+        new("ShaderCompileWorker")
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
+            Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
+        }
+    ];
 }

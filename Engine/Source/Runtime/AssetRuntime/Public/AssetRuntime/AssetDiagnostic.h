@@ -170,7 +170,19 @@ enum class AssetDiagnosticCode : uint16 {
     // 머티리얼 쿠킹(Docs/Design/MaterialSystem 12.8절 MS3c — MAS8): 번역이 오류를 냈다
     // (MaterialTranslationFailed — 오류, detail = 첫 오류의 MaterialDiagnosticCode 번호, related =
     // 진단이 가리키는 에셋 — 함수일 수 있다. 노드·문구는 쿠킹 보고서 경고 목록으로 간다).
-    MaterialTranslationFailed
+    MaterialTranslationFailed,
+    // 머티리얼 쿠킹(12.8절 MS3d — MAS10): 참조 필드(referencedTextures·parameterCollections)가
+    // 그래프와 어긋났다(MaterialReferencesOutOfSync — 오류, related = 빠진 에셋, 다시 저장), 번역
+    // 의존이 모은 참조 밖이다(MaterialDependencyUndeclared — 오류, related = 그 에셋, 노드 참조
+    // 선언 결함), 번역 경고(MaterialTranslationWarning — 경고, 쿠킹 진단 setting =
+    // MaterialDiagnosticCode 번호, related = 진단 에셋), 셰이더 묶음 원천이 셰이더 집합을 찾지도
+    // 다시 만들지도 못했다(MaterialShaderSetMissing — 오류), static 변형 인스턴스가 부모 artifact를
+    // 쓴다(MaterialStaticVariantPending — 경고, related = 부모, MS6까지).
+    MaterialReferencesOutOfSync,
+    MaterialDependencyUndeclared,
+    MaterialTranslationWarning,
+    MaterialShaderSetMissing,
+    MaterialStaticVariantPending
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -32,9 +32,10 @@ public:
     explicit TriggerBase(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
-    // root shape 컴포넌트다(PreAwake 전에는 null — UE GetCollisionComponent).
-    ObjectHandle CollisionComponentHandle() const noexcept {
-        return RootComponent();
+    // shape 컴포넌트다(UE GetCollisionComponent). 파생이 선언 subobject 필드를 돌려준다
+    // (Docs/Design/Prefab 10.7절 — SpawnActor부터 있고 파괴되면 null). 기반은 null이다.
+    virtual ObjectHandle CollisionComponentHandle() const noexcept {
+        return ObjectHandle{};
     }
 };
 

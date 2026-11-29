@@ -1,0 +1,355 @@
+#include <Renderer/GpuScene.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Graphics/Device.h>
+#include <Platform/Fatal.h>
+#include <RenderBase/RenderLane.h>
+#include <Renderer/RenderMeshTable.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/RendererLog.h>
+#include <Shared/GpuSceneLayout.h>
+
+namespace rocks::render {
+
+namespace {
+
+// 행렬 열 셋(local → world 3×4)이다.
+constexpr int GpuSceneMatrixColumns = 3;
+
+void PushReservedGpuRow(Array<uint32>& values, uint32 value) noexcept {
+    // 용량을 먼저 확보한 배열만 부른다.
+    (void)values.TryPushBack(value);
+}
+
+// 위치 상위(double-float high)다: float(원점).
+Vec3d HighPart(const Vec3d& origin) noexcept {
+    return Vec3d(static_cast<double>(static_cast<float>(origin.x)),
+                 static_cast<double>(static_cast<float>(origin.y)),
+                 static_cast<double>(static_cast<float>(origin.z)));
+}
+
+// 위치 상위 xyz와 w다.
+shader::ShaderFloat4 PositionFloat4(const Vec3d& high, float w) noexcept {
+    return {static_cast<float>(high.x), static_cast<float>(high.y), static_cast<float>(high.z), w};
+}
+
+// 상위 기준 상대 local → world 행렬의 열 셋이다(dot(float4(p, 1), 열 j) = world j − 상위 j).
+void MatrixColumns(const Mat4d& localToWorld, const Vec3d& high,
+                   shader::ShaderFloat4* out) noexcept {
+    const double highComponent[GpuSceneMatrixColumns] = {high.x, high.y, high.z};
+    for (int column = 0; column < GpuSceneMatrixColumns; ++column) {
+        out[column] = {static_cast<float>(localToWorld.At(0, column)),
+                       static_cast<float>(localToWorld.At(1, column)),
+                       static_cast<float>(localToWorld.At(2, column)),
+                       static_cast<float>(localToWorld.At(3, column) - highComponent[column])};
+    }
+}
+
+} // namespace
+
+void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMeshTable& meshes,
+                       shader::ShaderFloat4* out) noexcept {
+    const Mat4d& current = scene.LocalToWorld(sceneRow);
+    const Mat4d& previous = scene.PreviousLocalToWorld(sceneRow);
+    const Vec3d currentHigh = HighPart(current.GetTranslation());
+    const Vec3d previousHigh = HighPart(previous.GetTranslation());
+    const RenderMesh* mesh = meshes.Find(scene.Mesh(sceneRow));
+    if (mesh == nullptr) {
+        platform::Fatal("GPU Scene entry for a live instance whose mesh is not live");
+    }
+
+    // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
+    const uint32 flags =
+        scene.NegativeDeterminant(sceneRow) ? GpuSceneInstanceFlagNegativeDeterminant : 0u;
+    out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));
+    MatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);
+    out[GpuScenePreviousPositionFloat4] =
+        PositionFloat4(previousHigh, static_cast<float>(mesh->bounds.sphereRadius));
+    MatrixColumns(previous, previousHigh, out + GpuScenePreviousMatrixFloat4);
+    // per-instance random은 비 ISM이라 0이다(21.6.1절).
+    out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(mesh->bounds.center.x),
+                                       static_cast<float>(mesh->bounds.center.y),
+                                       static_cast<float>(mesh->bounds.center.z), 0.0f};
+    out[GpuSceneBoundsExtentFloat4] = {static_cast<float>(mesh->bounds.extent.x),
+                                       static_cast<float>(mesh->bounds.extent.y),
+                                       static_cast<float>(mesh->bounds.extent.z), 0.0f};
+    const Vec3d actor = scene.ActorWorldPosition(sceneRow) - currentHigh;
+    out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
+                                static_cast<float>(actor.z), 0.0f};
+}
+
+GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept
+    : capacity_(desc.capacity), frameSlots_(desc.frameSlots), gpuRowOf_(allocator),
+      sceneRowOf_(allocator), free_(allocator), released_(allocator), quarantine_(allocator),
+      waiting_(allocator), pending_(allocator), uploadRows_(allocator), ranges_(allocator),
+      data_(allocator) {
+    if (desc.capacity == 0 || desc.frameSlots < MinFrameSlots || desc.frameSlots > MaxFrameSlots) {
+        platform::Fatal(
+            "GpuSceneDesc needs a capacity and frameSlots in MinFrameSlots..MaxFrameSlots");
+    }
+}
+
+void GpuScene::CompactQuarantine() noexcept {
+    // 풀린 앞부분을 지운다(배열이 누적 제거 수만큼 자라지 않게 — 할당 없음).
+    if (quarantineHead_ == 0) {
+        return;
+    }
+
+    const usize live = quarantine_.Size() - quarantineHead_;
+    for (usize index = 0; index < live; ++index) {
+        quarantine_[index] = quarantine_[quarantineHead_ + index];
+    }
+
+    (void)quarantine_.TryResize(live);
+    quarantineHead_ = 0;
+}
+
+void GpuScene::ReleaseQuarantine(uint64 frame) noexcept {
+    // 해제 프레임 + slot 수 ≤ 이번 프레임이면 그 프레임까지의 GPU 일은 끝났다(22.7절 귀납). 풀린
+    // 행을 모아 내림차순으로 정렬한 뒤 빈 행 목록(내림차순)과 한 번에 merge한다(대량 해제에도
+    // 선형).
+    released_.Clear();
+    while (quarantineHead_ < quarantine_.Size() &&
+           quarantine_[quarantineHead_].releasedFrame + frameSlots_ <= frame) {
+        PushReservedGpuRow(released_, quarantine_[quarantineHead_].row);
+        ++quarantineHead_;
+    }
+
+    if (released_.IsEmpty()) {
+        return;
+    }
+
+    released_.Sort([](uint32 left, uint32 right) noexcept { return left > right; });
+    const usize freeCount = free_.Size();
+    (void)free_.TryResize(freeCount + released_.Size());
+    usize from = freeCount;
+    usize releasedLeft = released_.Size();
+    usize to = freeCount + released_.Size();
+    while (releasedLeft > 0) {
+        if (from > 0 && free_[from - 1] < released_[releasedLeft - 1]) {
+            free_[--to] = free_[--from];
+        } else {
+            free_[--to] = released_[--releasedLeft];
+        }
+    }
+}
+
+uint32 GpuScene::TakeFreeRow() noexcept {
+    if (!free_.IsEmpty()) {
+        return free_.TryPopBack().Value();
+    }
+
+    if (nextUnused_ < capacity_) {
+        PushReservedGpuRow(sceneRowOf_, NoGpuSceneRow);
+        return nextUnused_++;
+    }
+
+    return NoGpuSceneRow;
+}
+
+void GpuScene::Quarantine(uint32 gpuRow, uint64 frame) noexcept {
+    const uint32 sceneRow = sceneRowOf_[gpuRow];
+    if (sceneRow < gpuRowOf_.Size() && gpuRowOf_[sceneRow] == gpuRow) {
+        gpuRowOf_[sceneRow] = NoGpuSceneRow;
+    }
+
+    sceneRowOf_[gpuRow] = NoGpuSceneRow;
+    (void)quarantine_.TryPushBack(QuarantinedRow{gpuRow, frame});
+    PushReservedGpuRow(uploadRows_, gpuRow);
+}
+
+Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& meshes,
+                              uint64 frame) noexcept {
+    if (frame <= lastFrame_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Span<const uint32> removed = scene.RemovedRows();
+    const Span<const uint32> dirty = scene.DirtyRows();
+    const usize rows = scene.RowCount();
+    // 재동기화(직전 Update 실패 — 그 프레임의 제거·변경 목록을 잃었다)는 전체 행을 본다.
+    const usize releaseBound = resync_ ? nextUnused_ : removed.Size();
+    const usize candidates = resync_ ? rows : waiting_.Size() + dirty.Size();
+    const usize uploadBound = releaseBound + candidates + (resync_ ? nextUnused_ : dirty.Size());
+    const usize uniqueBound = uploadBound < capacity_ ? uploadBound : capacity_;
+    const usize unusedRows = capacity_ - nextUnused_;
+    const usize newRows = candidates < unusedRows ? candidates : unusedRows;
+
+    // 용량을 먼저 모두 확보한다(실패하면 매핑을 바꾸지 않고 다음 Update가 재동기화한다).
+    CompactQuarantine();
+    Result<void> reserved = Result<void>::Success();
+    const auto ensure = [&reserved](auto& values, usize capacity) noexcept {
+        if (reserved) {
+            reserved = values.TryEnsureCapacity(capacity);
+        }
+    };
+    ensure(gpuRowOf_, rows);
+    ensure(sceneRowOf_, nextUnused_ + newRows);
+    ensure(free_, free_.Size() + quarantine_.Size());
+    ensure(released_, quarantine_.Size());
+    ensure(quarantine_, quarantine_.Size() + releaseBound);
+    ensure(uploadRows_, uploadBound);
+    ensure(waiting_, candidates);
+    ensure(pending_, candidates);
+    ensure(data_, uniqueBound * GpuSceneInstanceFloat4Count);
+    ensure(ranges_, uniqueBound);
+    if (!reserved) {
+        resync_ = true;
+        return reserved;
+    }
+
+    const usize oldRows = gpuRowOf_.Size();
+    (void)gpuRowOf_.TryResize(rows);
+    for (usize row = oldRows; row < rows; ++row) {
+        gpuRowOf_[row] = NoGpuSceneRow;
+    }
+
+    ReleaseQuarantine(frame);
+    uploadRows_.Clear();
+    pending_.Clear();
+    if (resync_) {
+        // 살아 있지 않거나 다른 장면 행을 가리키게 된 GPU 행을 해제하고, 남은 행은 모두 다시
+        // 올린다.
+        for (uint32 gpuRow = 0; gpuRow < nextUnused_; ++gpuRow) {
+            const uint32 sceneRow = sceneRowOf_[gpuRow];
+            if (sceneRow == NoGpuSceneRow) {
+                continue;
+            }
+
+            if (!scene.IsRowAlive(sceneRow) || gpuRowOf_[sceneRow] != gpuRow) {
+                Quarantine(gpuRow, frame);
+            } else {
+                PushReservedGpuRow(uploadRows_, gpuRow);
+            }
+        }
+
+        for (uint32 row = 0; row < rows; ++row) {
+            if (scene.IsRowAlive(row) && gpuRowOf_[row] == NoGpuSceneRow) {
+                PushReservedGpuRow(pending_, row);
+            }
+        }
+    } else {
+        // 제거 행의 GPU 행을 먼저 격리한다(같은 프레임 제거 → 재추가는 다른 행을 받는다).
+        for (const uint32 row : removed) {
+            if (gpuRowOf_[row] != NoGpuSceneRow) {
+                Quarantine(gpuRowOf_[row], frame);
+            }
+        }
+
+        // 배정 후보: 대기 행과 이번 변경 행 가운데 GPU 행이 없는 살아 있는 행(장면 행 순, 중복
+        // 없음).
+        usize waitAt = 0;
+        usize dirtyAt = 0;
+        while (waitAt < waiting_.Size() || dirtyAt < dirty.Size()) {
+            uint32 row = 0;
+            if (dirtyAt == dirty.Size() ||
+                (waitAt < waiting_.Size() && waiting_[waitAt] <= dirty[dirtyAt])) {
+                row = waiting_[waitAt++];
+                if (dirtyAt < dirty.Size() && dirty[dirtyAt] == row) {
+                    ++dirtyAt;
+                }
+            } else {
+                row = dirty[dirtyAt++];
+            }
+
+            if (scene.IsRowAlive(row) && gpuRowOf_[row] == NoGpuSceneRow) {
+                PushReservedGpuRow(pending_, row);
+            }
+        }
+
+        // 이미 GPU 행이 있는 변경 행을 다시 올린다(이번에 배정되는 행은 아래에서 넣는다 — 정렬 뒤
+        // 중복 제거).
+        for (const uint32 row : dirty) {
+            if (gpuRowOf_[row] != NoGpuSceneRow) {
+                PushReservedGpuRow(uploadRows_, gpuRowOf_[row]);
+            }
+        }
+    }
+
+    waiting_.Clear();
+    for (const uint32 row : pending_) {
+        const uint32 gpuRow = TakeFreeRow();
+        if (gpuRow == NoGpuSceneRow) {
+            // 용량을 넘었다: 장면에 남되 그리지 않고 다음 프레임에 다시 본다.
+            PushReservedGpuRow(waiting_, row);
+            continue;
+        }
+
+        gpuRowOf_[row] = gpuRow;
+        sceneRowOf_[gpuRow] = row;
+        if (gpuRow + 1 > highWater_) {
+            highWater_ = gpuRow + 1;
+        }
+
+        PushReservedGpuRow(uploadRows_, gpuRow);
+    }
+
+    if (!waiting_.IsEmpty()) {
+        Log::Error(LogRenderer,
+                   "GPU Scene is full: {Waiting} instances wait for a row (capacity {Capacity})",
+                   static_cast<uint64>(waiting_.Size()), capacity_);
+    }
+
+    resync_ = false;
+    lastFrame_ = frame;
+    BuildUpload(scene, meshes);
+    return Result<void>::Success();
+}
+
+void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes) noexcept {
+    uploadRows_.Sort();
+    usize unique = 0;
+    for (usize index = 0; index < uploadRows_.Size(); ++index) {
+        if (unique == 0 || uploadRows_[unique - 1] != uploadRows_[index]) {
+            uploadRows_[unique++] = uploadRows_[index];
+        }
+    }
+
+    // 용량은 Update가 확보했다(unique ≤ uniqueBound).
+    (void)uploadRows_.TryResize(unique);
+    ranges_.Clear();
+    data_.Clear();
+    (void)data_.TryResize(unique * GpuSceneInstanceFloat4Count);
+    for (usize index = 0; index < unique; ++index) {
+        const uint32 gpuRow = uploadRows_[index];
+        shader::ShaderFloat4* entry = data_.Data() + index * GpuSceneInstanceFloat4Count;
+        const uint32 sceneRow = sceneRowOf_[gpuRow];
+        if (sceneRow == NoGpuSceneRow) {
+            // 해제 행: 빈 항목에 해제 표시(UE도 해제 행을 무효 값으로 지운다).
+            for (uint32 float4 = 0; float4 < GpuSceneInstanceFloat4Count; ++float4) {
+                entry[float4] = {};
+            }
+
+            entry[GpuSceneCurrentPositionFloat4].w = static_cast<float>(GpuSceneInstanceFlagFree);
+        } else {
+            PackGpuSceneEntry(scene, sceneRow, meshes, entry);
+        }
+
+        if (!ranges_.IsEmpty() && ranges_.Last().firstRow + ranges_.Last().rowCount == gpuRow) {
+            ++ranges_.Last().rowCount;
+            continue;
+        }
+
+        (void)ranges_.TryPushBack(
+            GpuSceneUploadRange{gpuRow, 1, index * GpuSceneInstanceFloat4Count});
+    }
+}
+
+Result<void> UploadGpuScene(graphics::Device& device, graphics::BufferHandle buffer,
+                            const GpuScene& scene) noexcept {
+    constexpr uint64 EntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
+    const Span<const shader::ShaderFloat4> data = scene.UploadData();
+    for (const GpuSceneUploadRange& range : scene.UploadRanges()) {
+        const auto* bytes = reinterpret_cast<const uint8*>(data.Data() + range.firstFloat4);
+        if (auto updated =
+                device.UpdateBuffer(buffer, range.firstRow * EntryBytes,
+                                    Span<const uint8>(bytes, range.rowCount * EntryBytes));
+            !updated) {
+            return updated;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::render

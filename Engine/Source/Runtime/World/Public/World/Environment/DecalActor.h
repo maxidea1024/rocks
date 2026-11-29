@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Meta/Annotations.h>
+#include <Object/SubobjectDefaultsContext.h>
+#include <World/Environment/DecalComponent.h>
 #include <World/Actor.h>
 
 namespace rocks {
@@ -20,8 +22,16 @@ public:
     explicit DecalActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
+    // 선언 root DecalComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다. 파괴되면 null).
+    ObjectHandle DecalComponentHandle() const noexcept {
+        return decal.Handle();
+    }
+
+    // 선언 root의 기본값을 정한다(Docs/Design/Prefab 10.2절 — SpawnActor·로드 instancing이 부른다).
+    static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
 protected:
-    Result<void> OnFrameworkPreAwake() noexcept final;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<DecalComponent> decal;
 };
 
 } // namespace rocks

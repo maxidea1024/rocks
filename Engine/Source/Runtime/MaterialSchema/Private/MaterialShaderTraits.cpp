@@ -57,9 +57,10 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     return writer.Status();
 }
 
-Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTraits& out,
-                                      usize& consumed) noexcept {
-    ByteReader reader(bytes);
+namespace {
+
+// 고정 부분(이름 수까지)을 읽는다. 위반이면 false다(할당하지 않는다).
+bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept {
     const uint32 version = reader.ReadLittleEndian<uint32>();
     const uint8 domain = reader.ReadU8();
     const uint8 blend = reader.ReadU8();
@@ -72,7 +73,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     for (bool* flag : flags) {
         const uint8 value = reader.ReadU8();
         if (value > 1) {
-            return Result<void>::Failure(ErrorCode::CorruptData);
+            return false;
         }
 
         *flag = value == 1;
@@ -81,11 +82,11 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.shadingModels = reader.ReadLittleEndian<uint32>();
     out.vertexFeatures = reader.ReadLittleEndian<uint32>();
     out.pixelFeatures = reader.ReadLittleEndian<uint32>();
-    const uint32 outputs = reader.ReadLittleEndian<uint32>();
+    out.customOutputCount = reader.ReadLittleEndian<uint32>();
     if (reader.Failed() || version != MaterialShaderTraitsVersion || domain > LastDomain ||
         blend > LastBlendMode || pass > LastTranslucencyPass || quality > LastQuality ||
-        tier > LastTier || static_cast<usize>(outputs) * NameLengthBytes > reader.Remaining()) {
-        return Result<void>::Failure(ErrorCode::CorruptData);
+        tier > LastTier || out.customOutputCount > reader.Remaining() / NameLengthBytes) {
+        return false;
     }
 
     out.domain = static_cast<MaterialDomain>(domain);
@@ -93,8 +94,57 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.translucencyPass = static_cast<TranslucencyPass>(pass);
     out.quality = static_cast<MaterialQualityLevel>(quality);
     out.minimumTier = static_cast<MaterialCapabilityTier>(tier);
+    return true;
+}
+
+} // namespace
+
+Result<void> ReadMaterialShaderTraitsFixed(Span<const uint8> bytes, MaterialShaderTraitsFixed& out,
+                                           usize& consumed) noexcept {
+    ByteReader reader(bytes);
+    if (!ReadFixedHead(reader, out)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    // 이름은 길이만 검사하고 건너뛴다(할당 없음).
+    for (uint32 index = 0; index < out.customOutputCount; ++index) {
+        const uint32 length = reader.ReadLittleEndian<uint32>();
+        (void)reader.Take(length);
+        if (reader.Failed()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    consumed = reader.Position();
+    return Result<void>::Success();
+}
+
+Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTraits& out,
+                                      usize& consumed) noexcept {
+    ByteReader reader(bytes);
+    MaterialShaderTraitsFixed fixed;
+    if (!ReadFixedHead(reader, fixed)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    out.domain = fixed.domain;
+    out.blendMode = fixed.blendMode;
+    out.twoSided = fixed.twoSided;
+    out.shadingModels = fixed.shadingModels;
+    out.translucencyPass = fixed.translucencyPass;
+    out.writesVelocity = fixed.writesVelocity;
+    out.castsShadow = fixed.castsShadow;
+    out.usesWpo = fixed.usesWpo;
+    out.usesPreviousWpo = fixed.usesPreviousWpo;
+    out.usesPdo = fixed.usesPdo;
+    out.usesOpacityMask = fixed.usesOpacityMask;
+    out.vertexFeatures = fixed.vertexFeatures;
+    out.pixelFeatures = fixed.pixelFeatures;
+    out.minimumTier = fixed.minimumTier;
+    out.engineDefaultMaterial = fixed.engineDefaultMaterial;
+    out.quality = fixed.quality;
     out.customOutputs.Clear();
-    for (uint32 index = 0; index < outputs; ++index) {
+    for (uint32 index = 0; index < fixed.customOutputCount; ++index) {
         const uint32 length = reader.ReadLittleEndian<uint32>();
         const Span<const uint8> text = reader.Take(length);
         if (reader.Failed()) {

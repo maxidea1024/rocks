@@ -9,6 +9,7 @@
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ObjectOrigin.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -40,6 +41,18 @@ constexpr double Tolerance = 1.0e-4;
 constexpr AssetId ChairAsset{Guid{0x4348414952000000ull, 1}};
 constexpr AssetId RedAsset{Guid{0x5245440000000000ull, 2}};
 constexpr AssetId GlowAsset{Guid{0x474c4f5700000000ull, 3}};
+constexpr AssetId OtherMeshAsset{Guid{0x4f54484552000000ull, 4}};
+
+// 로드 통지가 하는 일(사본 만들기 → 넣기 — EngineRuntime 33.4절)을 한 번에 한다.
+Result<void> ApplyMesh(StaticMeshComponent& component, AssetId requested,
+                       const StaticMesh& mesh) noexcept {
+    StaticMeshLoadInfo info;
+    if (auto read = ReadStaticMeshLoadInfo(mesh, info); !read) {
+        return read;
+    }
+
+    return component.ApplyLoadedMeshInfo(requested, Move(info));
+}
 
 bool Near(double value, double expected) noexcept {
     const bool same = fabs(value - expected) <= Tolerance;
@@ -308,7 +321,7 @@ TEST(MeshComponent_MaterialSetters) {
         CHECK(component.SlotOverlayMaterial(-1) == nullptr &&
               component.SlotOverlayMaterial(5) == nullptr);
         // 로드 정보(슬롯 2개)가 있으면: 있는 원소(2–4)는 그대로 쓰고, 늘릴 때만 슬롯 수 미만이다.
-        REQUIRE(component.ApplyLoadedMeshInfo(component.GetStaticMesh(), *asset));
+        REQUIRE(ApplyMesh(component, component.GetStaticMesh().asset, *asset));
         CHECK(component.NumMaterials() == 2);
         CHECK(component.SetSlotOverlayMaterial(1, glow));
         CHECK(component.SetSlotOverlayMaterial(3, glow));
@@ -481,14 +494,15 @@ TEST(MeshComponent_BoundsFromLoadedMeshInfo) {
 
         // 메시가 null이거나 요청 참조가 지금 메시와 다르면 거부한다(늦게 끝난 옛 요청).
         const SoftObjectRef<StaticMesh> chair = Soft<StaticMesh>(allocator, ChairAsset);
-        CHECK(ErrorOf(component.ApplyLoadedMeshInfo(chair, *asset)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(ApplyMesh(component, chair.asset, *asset)) == ErrorCode::InvalidArgument);
+        // 하위 객체 경로가 있는 참조는 로드 사본을 받지 않는다(대표 에셋만 — 33.6절).
+        REQUIRE(component.SetStaticMesh(Soft<StaticMesh>(allocator, ChairAsset, "Sub")));
+        CHECK(ErrorOf(ApplyMesh(component, ChairAsset, *asset)) == ErrorCode::InvalidArgument);
         REQUIRE(component.SetStaticMesh(chair));
-        CHECK(ErrorOf(component.ApplyLoadedMeshInfo(SoftObjectRef<StaticMesh>(allocator),
-                                                    *asset)) == ErrorCode::InvalidArgument);
-        CHECK(ErrorOf(component.ApplyLoadedMeshInfo(Soft<StaticMesh>(allocator, ChairAsset, "Old"),
-                                                    *asset)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(ApplyMesh(component, AssetId{}, *asset)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(ApplyMesh(component, OtherMeshAsset, *asset)) == ErrorCode::InvalidArgument);
         CHECK(!component.HasLoadedMeshInfo());
-        REQUIRE(component.ApplyLoadedMeshInfo(chair, *asset));
+        REQUIRE(ApplyMesh(component, chair.asset, *asset));
         CHECK(component.HasLoadedMeshInfo() && component.LoadedMeshMaterialSlotCount() == 0);
         // 균일 scale 2: 중심 (100, 0, 0) + 2·(10, 0, 25), extent 2·(10, 10, 25), 반지름 min(2R,
         // |extent|).
@@ -521,11 +535,11 @@ TEST(MeshComponent_BoundsFromLoadedMeshInfo) {
         CHECK(Near(turned.sphereRadius, sqrt(1125.0)));
 
         // 메시를 바꾸면 정보를 지우고 위치의 점으로 돌아간다.
-        REQUIRE(component.SetStaticMesh(Soft<StaticMesh>(allocator, ChairAsset, "Other")));
+        REQUIRE(component.SetStaticMesh(Soft<StaticMesh>(allocator, OtherMeshAsset)));
         CHECK(!component.HasLoadedMeshInfo() && component.NumMaterials() == 0);
         CHECK(component.Bounds().sphereRadius == 0.0);
         // Clear도 캐시를 버린다(Apply 뒤 Bounds로 캐시를 채운 다음 Clear).
-        REQUIRE(component.ApplyLoadedMeshInfo(component.GetStaticMesh(), *asset));
+        REQUIRE(ApplyMesh(component, component.GetStaticMesh().asset, *asset));
         CHECK(component.Bounds().sphereRadius > 0.0);
         component.ClearLoadedMeshInfo();
         CHECK(!component.HasLoadedMeshInfo() && component.Bounds().sphereRadius == 0.0);
@@ -555,36 +569,37 @@ TEST(MeshComponent_StaticMeshActor) {
     });
     CHECK(handle && handle.Value());
 
-    // 게임 초기화 전(Deferred Spawn 중)에는 Static 메시도 정할 수 있다.
+    // 선언 root(Docs/Design/Prefab 10.7절)는 SpawnActorDeferred부터 기본값(BlockAll·Static)으로
+    // 있어, 게임 초기화 전(Deferred Spawn 중)에 Static 메시를 정할 수 있다.
     auto deferred = world.SpawnActorDeferred<StaticMeshActor>();
     REQUIRE(deferred);
-    auto preset = world.AddComponent<StaticMeshComponent>(deferred.Value());
-    REQUIRE(preset);
-    REQUIRE(
-        world.With<StaticMeshComponent>(preset.Value(), [&](StaticMeshComponent& mesh) noexcept {
-            mesh.SetMobility(ComponentMobility::Static);
-            return mesh.SetStaticMesh(Soft<StaticMesh>(fixture.allocator, ChairAsset));
-        }));
-    REQUIRE(world.With<Actor>(deferred.Value(), [&](Actor& value) noexcept {
-        return value.SetRootComponent(preset.Value());
+    const ObjectHandle declared = fixture.RootOf(deferred.Value());
+    REQUIRE(world.With<StaticMeshComponent>(declared, [&](StaticMeshComponent& mesh) noexcept {
+        CHECK(mesh.CollisionProfileName() == StringView("BlockAll"));
+        CHECK(mesh.Mobility() == ComponentMobility::Static);
+        return mesh.SetStaticMesh(Soft<StaticMesh>(fixture.allocator, ChairAsset));
     }));
     REQUIRE(world.FinishSpawning(deferred.Value()));
-    // 같은 타입 root는 재사용한다(다시 설정하지 않는다 — 클래스 기본 profile 그대로).
-    CHECK(fixture.RootOf(deferred.Value()) == preset.Value());
-    CHECK(world.With<StaticMeshComponent>(preset.Value(), [](StaticMeshComponent& mesh) noexcept {
-        CHECK(mesh.CollisionProfileName() == StringView("BlockAllDynamic"));
+    CHECK(world.With<StaticMeshComponent>(declared, [](StaticMeshComponent& mesh) noexcept {
         CHECK(mesh.GetStaticMesh().asset == ChairAsset);
     }));
 
-    // 다른 타입 root면 Spawn이 실패한다.
-    auto mismatched = world.SpawnActorDeferred<StaticMeshActor>();
-    REQUIRE(mismatched);
-    auto other = world.AddComponent<SceneComponent>(mismatched.Value());
+    // root를 다른 컴포넌트로 바꿔도 메시 컴포넌트는 선언 필드 그대로다(표가 타입을 정하므로 다른
+    // 타입 root 거부는 없다).
+    auto rerooted = world.SpawnActorDeferred<StaticMeshActor>();
+    REQUIRE(rerooted);
+    const ObjectHandle meshRoot = fixture.RootOf(rerooted.Value());
+    auto other = world.AddComponent<SceneComponent>(rerooted.Value());
     REQUIRE(other);
-    REQUIRE(world.With<Actor>(mismatched.Value(), [&](Actor& value) noexcept {
+    REQUIRE(world.With<Actor>(rerooted.Value(), [&](Actor& value) noexcept {
         return value.SetRootComponent(other.Value());
     }));
-    CHECK(ErrorOf(world.FinishSpawning(mismatched.Value())) == ErrorCode::InvalidArgument);
+    REQUIRE(world.FinishSpawning(rerooted.Value()));
+    auto meshHandle =
+        world.With<StaticMeshActor>(rerooted.Value(), [](StaticMeshActor& value) noexcept {
+            return value.StaticMeshComponentHandle();
+        });
+    CHECK(meshHandle && meshHandle.Value() == meshRoot);
     REQUIRE(world.Shutdown());
 }
 
@@ -601,11 +616,11 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분을 포함한다(Primitive 62, Actor 8 — 태그 ER 31.4절·물리 이벤트 PH4e·PH5d
-    // 포함). MeshComponent가 4, StaticMeshComponent가 27을 더한다.
+    // 포함). MeshComponent가 4, StaticMeshComponent가 27, StaticMeshActor가 선언 root 1을 더한다.
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 66, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 93, false},
-        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 8, false},
+        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 9, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);
@@ -633,8 +648,7 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     Allocator& allocator = fixture.allocator;
     REQUIRE(world.With<StaticMeshComponent>(
         fixture.RootOf(placed.Value()), [&](StaticMeshComponent& mesh) noexcept {
-            if (auto set = mesh.SetStaticMesh(Soft<StaticMesh>(allocator, ChairAsset, "Chair_LOD"));
-                !set) {
+            if (auto set = mesh.SetStaticMesh(Soft<StaticMesh>(allocator, ChairAsset)); !set) {
                 return set;
             }
 
@@ -657,7 +671,7 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
             }
 
             mesh.SetReverseCulling(true);
-            if (auto applied = mesh.ApplyLoadedMeshInfo(mesh.GetStaticMesh(), *asset); !applied) {
+            if (auto applied = ApplyMesh(mesh, mesh.GetStaticMesh().asset, *asset); !applied) {
                 return applied;
             }
 
@@ -689,12 +703,16 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
             meshHandle = actorPointer->StaticMeshComponentHandle();
         }
 
+        // 선언 root는 graph "선언 subobject" 노드로 되살아난다(Prefab 10.4·10.7절 — 모듈 경계
+        // 상속: WorldIntegration 클래스가 World Actor의 SubobjectList를 이어받는다).
+        auto origin = restored.GetOrigin(access, meshHandle);
+        CHECK(origin && origin.Value() == ObjectOrigin::ClassSubobject);
         auto borrowed = restored.Resolve<StaticMeshComponent>(access, meshHandle);
         REQUIRE(borrowed);
         StaticMeshComponent* mesh = Get(borrowed.Value());
         REQUIRE(mesh != nullptr);
         CHECK(mesh->GetStaticMesh().asset == ChairAsset &&
-              mesh->GetStaticMesh().objectPath.View() == StringView("Chair_LOD"));
+              mesh->GetStaticMesh().objectPath.ByteCount() == 0);
         REQUIRE(mesh->NumOverrideMaterials() == 2);
         CHECK(mesh->OverrideMaterial(0)->IsNull() && mesh->OverrideMaterial(1)->asset == RedAsset);
         CHECK(mesh->OverlayMaterial().asset == GlowAsset &&

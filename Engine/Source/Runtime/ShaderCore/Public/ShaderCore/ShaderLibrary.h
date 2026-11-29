@@ -21,7 +21,7 @@
 // byte 형식(little-endian, 섹션은 8 byte 정렬, 정렬·stride 사이 빈 byte는 0):
 //   머리(ShaderLibraryHeaderBytes):
 //     0   magic "RSHL"                    4   u32 형식 버전(= ShaderLibraryVersion)
-//     8   u8 라이브러리(0 Engine·1 Project), 0 × 7
+//     8   u8 라이브러리(0 Engine·1 Project), u8 기능 등급(0 Mobile·1 Sm5·2 Sm6 — 개정 73), 0 × 6
 //     16  형식 id(MaxShaderFormatIdBytes, NUL 종료·남는 byte 0)
 //     48  형식 정의 SHA-256               80  셰이더 타입 집합 SHA-256(SSD3)
 //     112 형식 사실: u8 backend, u8 셰이더 모델 major, u8 minor, u8 플랫폼 분류 비트, u32 features,
@@ -58,7 +58,7 @@
 namespace rocks::shader {
 
 inline constexpr char ShaderLibraryMagic[4] = {'R', 'S', 'H', 'L'};
-inline constexpr uint32 ShaderLibraryVersion = 2;
+inline constexpr uint32 ShaderLibraryVersion = 3;
 // 파일 확장자다(점 없이).
 inline constexpr char ShaderLibraryExtension[] = "rshl";
 

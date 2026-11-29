@@ -84,6 +84,12 @@ constexpr NameEntry<uint32> PlatformClassNames[] = {{"Mobile", ShaderPlatformCla
                                                     {"Pc", ShaderPlatformClassPc},
                                                     {"Console", ShaderPlatformClassConsole}};
 
+// 기능 등급("capabilityTier" — 12.1절 개정 73)이다.
+constexpr NameEntry<ShaderCapabilityTier> CapabilityTierNames[] = {
+    {"Mobile", ShaderCapabilityTier::Mobile},
+    {"Sm5", ShaderCapabilityTier::Sm5},
+    {"Sm6", ShaderCapabilityTier::Sm6}};
+
 constexpr NameEntry<uint32> DeviceRequirementNames[] = {
     {"D3D_FEATURE_LEVEL_11_0", DeviceRequiresD3DFeatureLevel11_0},
     {"D3D12_SHADER_MODEL_6_6", DeviceRequiresD3D12ShaderModel6_6},
@@ -746,6 +752,16 @@ bool CheckConsistency(Reader& reader, JsonValue root,
                            root.Find("platformClass"));
     }
 
+    // 기능 등급: Mobile 분류 형식은 Mobile 등급이고(GLES31_PC는 Pc이기도 하지만 실행 기기 능력이
+    // 모바일 GLES와 같다 — Renderer 21.4절), Sm6은 셰이더 모델 6 이상이다.
+    const bool mobile = (definition.platformClasses & ShaderPlatformClassMobile) != 0;
+    if (mobile != (definition.capabilityTier == ShaderCapabilityTier::Mobile) ||
+        (definition.capabilityTier == ShaderCapabilityTier::Sm6 &&
+         definition.compiler.shaderModel.major < 6)) {
+        return reader.Fail(ShaderFormatErrorCode::InvalidValue, "", "capabilityTier",
+                           root.Find("capabilityTier"));
+    }
+
     bool needsSpirvTools = true;
     bool needsSpirvCross = true;
     bool needsFxc = false;
@@ -978,6 +994,7 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
                                        "features",
                                        "deviceRequirements",
                                        "platformClass",
+                                       "capabilityTier",
                                        "producers"};
     if (!reader.CheckKeys(root, Span<const char* const>(Keys), "")) {
         return status;
@@ -1023,6 +1040,8 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
                          out.deviceRequirements) ||
         !reader.ReadBits(root, "", "platformClass", Names(PlatformClassNames),
                          out.platformClasses) ||
+        !reader.ReadName(root, "", "capabilityTier", Names(CapabilityTierNames),
+                         out.capabilityTier) ||
         !ReadProducers(reader, root, tools, out) || !CheckConsistency(reader, root, out)) {
         return status;
     }
@@ -1052,6 +1071,7 @@ ShaderFormatFacts MakeShaderFormatFacts(const ShaderFormatDefinition& definition
     facts.features = definition.features;
     facts.deviceRequirements = definition.deviceRequirements;
     facts.platformClasses = definition.platformClasses;
+    facts.capabilityTier = definition.capabilityTier;
     return facts;
 }
 

@@ -9,6 +9,8 @@
 //   MipChainGolden.bin — "RTPM", 판 1, 경우 수, 경우마다(ProcessingGoldenImages.h MipCases 순서)
 //   { 이름 길이 u32·이름, mip 수 u32, mip마다 { X·Y·slice 수 u32, FNV-1a 64 u64 }, 전체 float 수가
 //   FullDataFloats 이하면 mip마다 float 전부 }.
+//   DecodeGolden.bin — "RTPD", 판 1, UE sRGBToLinearTable·Pow22OneOver255Table·v × (1/255) 각 256
+//   f32.
 //
 // 사용: TextureProcessingProbe <출력 디렉터리>
 
@@ -97,6 +99,28 @@ std::vector<uint8> KernelGolden() {
 }
 
 namespace pg = rocks::test::processing_golden;
+
+constexpr uint32 DecodeGoldenVersion = 1;
+
+// UE 8비트 디코딩 표다(12.18 TP2a): sRGB 표, Pow22 표, FColor::DequantizeUNorm8ToFloat 식(Color.h
+// 675 — v × (1/255)).
+std::vector<uint8> DecodeGolden() {
+    std::vector<uint8> out = {'R', 'T', 'P', 'D'};
+    PutU32(out, DecodeGoldenVersion);
+    for (uint32 value = 0; value < 256; ++value) {
+        PutF32(out, FLinearColor::sRGBToLinearTable[value]);
+    }
+
+    for (uint32 value = 0; value < 256; ++value) {
+        PutF32(out, FLinearColor::Pow22OneOver255Table[value]);
+    }
+
+    for (uint32 value = 0; value < 256; ++value) {
+        PutF32(out, (float)value * (1.f / 255.f));
+    }
+
+    return out;
+}
 
 constexpr uint32 MipChainGoldenVersion = 1;
 
@@ -241,7 +265,8 @@ int main(int argc, char** argv) {
 
     const std::string directory = argv[1];
     if (!WriteFile(directory + "/KernelGolden.bin", KernelGolden()) ||
-        !WriteFile(directory + "/MipChainGolden.bin", MipChainGolden())) {
+        !WriteFile(directory + "/MipChainGolden.bin", MipChainGolden()) ||
+        !WriteFile(directory + "/DecodeGolden.bin", DecodeGolden())) {
         std::fprintf(stderr, "cannot write golden files under %s\n", directory.c_str());
         return 1;
     }

@@ -5,11 +5,13 @@
 #include <Gameplay/GameplayTypes.h>
 #include <Meta/Annotations.h>
 #include <World/Actor.h>
+#include <World/SceneComponent.h>
 
 namespace rocks {
 
 // 플레이어 시작 위치 표지다(UE APlayerStart, Docs/Design/EngineRuntime 19.2절). 맵에 배치하고 root
-// SceneComponent의 Transform만 가진다(PreAwake에서 만든다 — Spawn Transform이 여기에 붙는다).
+// SceneComponent의 Transform만 가진다(선언 subobject sceneRoot — SpawnActor가 만들고 Spawn
+// Transform이 여기에 붙는다, 레벨 로드는 저장된 root를 되살린다 — Docs/Design/Prefab 10.7절).
 // GameDirector::FindPlayerStart가 고른다.
 //
 // 사용 예(populate):
@@ -35,8 +37,7 @@ public:
     }
 
 protected:
-    // root SceneComponent를 만든다.
-    Result<void> OnFrameworkPreAwake() noexcept final;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> sceneRoot;
 
 private:
     ROCKS_NATIVE() String tag_;

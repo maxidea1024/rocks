@@ -1,0 +1,204 @@
+#include <Renderer/RenderMeshTable.h>
+
+#include <Core/Math/MathUtility.h>
+#include <GraphicsTypes/IndexFormat.h>
+#include <GraphicsTypes/VertexFormat.h>
+#include <Platform/Fatal.h>
+
+namespace rocks::render {
+
+namespace {
+
+constexpr uint32 TriangleIndexCount = 3;
+
+bool IsNonNegativeVector(const Vec3d& value) noexcept {
+    return value.x >= 0.0 && value.y >= 0.0 && value.z >= 0.0;
+}
+
+} // namespace
+
+Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
+    uint32 usedLocations = 0;
+    bool hasPosition = false;
+    for (const RenderVertexStreamDesc& stream : desc.streams) {
+        if (stream.location >= RenderMeshMaxStreams ||
+            (usedLocations & (1u << stream.location)) != 0 || stream.buffer.IsNull() ||
+            stream.stride == 0 || !graphics::IsValidVertexFormat(stream.format)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        usedLocations |= 1u << stream.location;
+        if (stream.location == RenderMeshPositionLocation) {
+            if (stream.format != graphics::VertexFormat::Float3) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            hasPosition = true;
+        }
+    }
+
+    if (!hasPosition || desc.indices.buffer.IsNull() ||
+        !graphics::IsValidIndexFormat(desc.indices.format) || desc.sections.IsEmpty() ||
+        desc.texCoordCount > RenderMeshMaxTexCoords) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const RenderMeshSection& section : desc.sections) {
+        if (section.indexCount == 0 || section.indexCount % TriangleIndexCount != 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const RenderLocalBounds& bounds = desc.bounds;
+    if (!bounds.center.IsFinite() || !bounds.extent.IsFinite() ||
+        !IsNonNegativeVector(bounds.extent) || !math::IsFinite(bounds.sphereRadius) ||
+        bounds.sphereRadius < 0.0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+RenderMeshTable::RenderMeshTable(Allocator& allocator) noexcept
+    : allocator_(&allocator), generations_(allocator), alive_(allocator), users_(allocator),
+      meshes_(allocator) {
+}
+
+Result<void> RenderMeshTable::Reserve(Span<const RenderMeshAdd> adds) noexcept {
+    usize rows = meshes_.Size();
+    for (const RenderMeshAdd& add : adds) {
+        if (!add.id.IsNull() && add.id.slot.index < RenderIdIndexLimit &&
+            add.id.slot.index >= rows) {
+            rows = static_cast<usize>(add.id.slot.index) + 1;
+        }
+    }
+
+    if (auto reserved = generations_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = alive_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = users_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    return meshes_.TryEnsureCapacity(rows);
+}
+
+Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) noexcept {
+    if (id.IsNull() || id.slot.index >= RenderIdIndexLimit) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateRenderMeshDesc(desc); !valid) {
+        return valid;
+    }
+
+    const uint32 index = id.slot.index;
+    if (index < meshes_.Size()) {
+        if (alive_[index]) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        if (id.slot.generation <= generations_[index]) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+    }
+
+    // 행을 늘린다(실패하면 늘어난 빈 행만 남는다 — 살아 있는 행은 그대로).
+    while (meshes_.Size() <= index) {
+        if (auto reserved = generations_.TryEnsureCapacity(generations_.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = alive_.TryEnsureCapacity(alive_.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = users_.TryEnsureCapacity(users_.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        if (auto pushed = meshes_.TryPushBack(RenderMesh(*allocator_)); !pushed) {
+            return pushed;
+        }
+
+        (void)generations_.TryPushBack(0u);
+        (void)alive_.TryPushBack(false);
+        (void)users_.TryPushBack(0u);
+    }
+
+    RenderMesh& mesh = meshes_[index];
+    mesh.streams.Clear();
+    mesh.sections.Clear();
+    if (auto copied = mesh.streams.TryAppend(desc.streams); !copied) {
+        mesh.streams.Clear();
+        return copied;
+    }
+
+    if (auto copied = mesh.sections.TryAppend(desc.sections); !copied) {
+        mesh.streams.Clear();
+        mesh.sections.Clear();
+        return copied;
+    }
+
+    mesh.indices = desc.indices;
+    mesh.bounds = desc.bounds;
+    mesh.texCoordCount = desc.texCoordCount;
+    generations_[index] = id.slot.generation;
+    alive_[index] = true;
+    users_[index] = 0;
+    ++liveCount_;
+    return Result<void>::Success();
+}
+
+Result<void> RenderMeshTable::Remove(RenderMeshId id) noexcept {
+    if (!IsLive(id)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const uint32 index = id.slot.index;
+    if (users_[index] != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    alive_[index] = false;
+    meshes_[index].streams.Clear();
+    meshes_[index].sections.Clear();
+    --liveCount_;
+    return Result<void>::Success();
+}
+
+const RenderMesh* RenderMeshTable::Find(RenderMeshId id) const noexcept {
+    return IsLive(id) ? &meshes_[id.slot.index] : nullptr;
+}
+
+void RenderMeshTable::AddUser(RenderMeshId id) noexcept {
+    if (!IsLive(id)) {
+        platform::Fatal("RenderMeshTable::AddUser called with a mesh id that is not live");
+    }
+
+    ++users_[id.slot.index];
+}
+
+void RenderMeshTable::RemoveUser(RenderMeshId id) noexcept {
+    if (!IsLive(id) || users_[id.slot.index] == 0) {
+        platform::Fatal("RenderMeshTable::RemoveUser called with a mesh id that has no users");
+    }
+
+    --users_[id.slot.index];
+}
+
+uint32 RenderMeshTable::UserCount(RenderMeshId id) const noexcept {
+    return IsLive(id) ? users_[id.slot.index] : 0;
+}
+
+bool RenderMeshTable::IsLive(RenderMeshId id) const noexcept {
+    return !id.IsNull() && id.slot.index < meshes_.Size() && alive_[id.slot.index] &&
+           generations_[id.slot.index] == id.slot.generation;
+}
+
+} // namespace rocks::render

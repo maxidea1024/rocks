@@ -1,5 +1,6 @@
 #include "RecordingDevice.h"
 
+#include <Core/Hash/Crc32.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
@@ -14,9 +15,10 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       textureUses_(allocator), bufferUses_(allocator), heaps_(allocator),
       placedTextures_(allocator), placedBuffers_(allocator), buffers_(allocator),
       bufferStrides_(allocator), allocator_(allocator), textures_(allocator),
-      transitions_(allocator), splits_(allocator), pendingSplits_(allocator), pipelines_(allocator),
-      swapChains_(allocator), shaders_(allocator), bufferViews_(allocator),
-      constantBuffers_(allocator), retired_(allocator), readbacks_(allocator),
+      transitions_(allocator), bufferUpdates_(allocator), splits_(allocator),
+      pendingSplits_(allocator), pipelines_(allocator), swapChains_(allocator), shaders_(allocator),
+      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
+      readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
@@ -79,6 +81,12 @@ Result<void> RecordingDevice::UpdateBuffer(BufferHandle buffer, uint64 offset,
 
     if (!buffers_.IsValid(buffer.slot)) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (auto pushed =
+            bufferUpdates_.TryPushBack(BufferUpdateCall{buffer, offset, data.Size(), Crc32(data)});
+        !pushed) {
+        return pushed;
     }
 
     Record(Op::UpdateBuffer, offset + data.Size());

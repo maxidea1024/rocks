@@ -40,7 +40,8 @@ struct SpirvRewriteOptions {
 // DXC SPIR-V(-fspv-reflect)를 Rocks 규약으로 고쳐 쓴다(ShaderSystem 7.2절 2·4·7항): 정점 입력
 // location = ATTRIBUTEn, (선택) 단계 사이 location = TEXCOORDn, (선택) 이름의 상수 버퍼 → push
 // constant, set = 단계· binding = 종류 순서(상수 버퍼 → 구조화·raw → storage image → SRV 텍스처 →
-// 샘플러, set 3 PS 진단 버퍼는 그대로 — SSD34), SPV_GOOGLE 반영 확장·장식 제거. 실행 모델이 단계와
+// 샘플러, set 3 PS 진단 버퍼는 그대로 — SSD34), 정점 단계 BuiltIn Position 출력에 Invariant
+// 장식(개정 73 — GLSL invariant gl_Position), SPV_GOOGLE 반영 확장·장식 제거. 실행 모델이 단계와
 // 다르거나 규칙 위반·망가진 SPIR-V는 InvalidArgument와 diagnostics다(output은 정해지지 않는다).
 ROCKS_SHADERCOMPILERCOMMON_API Result<void> RewriteSpirv(Span<const uint32> input,
                                                          const SpirvRewriteOptions& options,

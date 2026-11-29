@@ -1,4 +1,5 @@
 #include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 
 // 쿠킹 artifact 구조 검증이다(Docs/Design/MaterialSystem 12.8절 MS3d2).
@@ -12,7 +13,14 @@ constexpr uint32 VectorComponents = 4;
 // 명령의 연산·형이 맞는가(Texture 명령만 Texture 형·성분 0, 그 밖은 Float·Double 1–4 성분).
 bool ValidShape(const MaterialConstantInstruction& instruction) noexcept {
     if (static_cast<uint8>(instruction.op) > static_cast<uint8>(LastMaterialConstantOp) ||
-        instruction.operandCount > MaterialConstantOperands) {
+        instruction.operandCount != MaterialConstantOperandCount(instruction.op)) {
+        return false;
+    }
+
+    // TextureSize 모드는 Logical·Texel 둘이다.
+    if (instruction.op == MaterialConstantOp::TextureSize &&
+        instruction.immediates[0] != MaterialTextureSizeLogical &&
+        instruction.immediates[0] != MaterialTextureSizeTexel) {
         return false;
     }
 

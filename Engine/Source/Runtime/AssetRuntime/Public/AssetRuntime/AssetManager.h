@@ -4,6 +4,7 @@
 #include <AssetRuntime/BulkData.h>
 #include <AssetRuntime/StreamedBulk.h>
 #include <Base/NumericLimits.h>
+#include <Meta/LaneTransfer.h>
 #include <Core/Function.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ReferenceObserver.h>
@@ -378,6 +379,16 @@ public:
     Result<AssetLease> LoadBlocking(const AssetRequest& request, const char* site,
                                     AssetDiagnostic* failure = nullptr) noexcept;
 
+    // lease를 하나 더 만든다(같은 상주 단위 — 11.7절 14, 렌더 lane이 GPU 완료까지 쥐는 사본 등).
+    // 복제본은 scope가 없어 원본 scope Revoke와 무관하게 상주를 붙잡는다(놓은 뒤 다음 Pump에서
+    // 풀린다). Game 스레드. 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown,
+    // 회수·무효·다른 AssetManager의 lease StaleHandle, 할당 실패.
+    //
+    // 사용 예:
+    //   auto copy = manager.DuplicateLease(lease);
+    //   if (copy) { renderPacket.lease = Move(copy.Value()); }
+    Result<AssetLease> DuplicateLease(const AssetLease& lease) noexcept;
+
     // 대상이 준비되면 run을, 실패하면 fail을 Pump에서 정확히 한 번 부른다(11.7절 9).
     // 오류: Fail 정책이고 상주가 아니면 NotReady(run·fail 모두 부르지 않는다), Revoke된 scope
     // ScopeClosed, 보류 큐 상한 CapacityExceeded, RequestAsset의 오류, 빈 함수 InvalidArgument.
@@ -462,3 +473,7 @@ private:
 };
 
 } // namespace rocks
+
+// AssetLease는 lane 전달 가능하다(11.7절 14 — 받는 lane은 이동·소멸만, 소멸은 해제 큐로 다음 Pump가
+// 반영한다).
+ROCKS_LANE_TRANSFERABLE(rocks::AssetLease);

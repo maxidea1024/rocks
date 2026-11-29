@@ -624,12 +624,13 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     if (targetX != level.width || targetY != level.height || targetZ != level.depth) {
         Result<void> changed = Result<void>::Success();
         if (pad) {
-            // 채움 색은 8비트 sRGB로 디코딩한다(UE FLinearColor(FColor) — 원본 형식과 무관).
+            // 채움 색은 8비트 sRGB로 디코딩한다(UE FLinearColor(FColor) — 원본 형식과 무관, UE 표·
+            // 역수 곱 — 12.18 TP2a).
             const Color color = settings.paddingColor;
-            const float fill[Channels] = {deterministic::SrgbByteToLinear(color.r),
-                                          deterministic::SrgbByteToLinear(color.g),
-                                          deterministic::SrgbByteToLinear(color.b),
-                                          static_cast<float>(color.a) * (1.0f / 255.0f)};
+            const float fill[Channels] = {texture_build_detail::UeSrgbToLinearTable[color.r],
+                                          texture_build_detail::UeSrgbToLinearTable[color.g],
+                                          texture_build_detail::UeSrgbToLinearTable[color.b],
+                                          texture_build_detail::UeUnorm8ToFloat(color.a)};
             changed =
                 Pad(allocator, level, targetX, targetY, targetZ, settings.padWithBorderColor, fill);
         } else {
@@ -669,7 +670,8 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
                     return Fail(out, AssetDiagnosticCode::None, reserved.Error(), 0);
                 }
 
-                if (auto made = GenerateMipChain(allocator, mipParams, level, 1, next); !made) {
+                if (auto made = GenerateMipChain(allocator, mipParams, level, 1, next, execution);
+                    !made) {
                     return Fail(out, AssetDiagnosticCode::None, made.Error(), 0);
                 }
 
@@ -708,7 +710,8 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
 
     (void)mips.TryPushBack(rocks::Move(level));
     // 나머지 사슬(UE TCM 4642 — 자리는 위에서 chain개 예약했다).
-    if (auto made = GenerateMipChain(allocator, mipParams, mips[0], chain - 1, mips); !made) {
+    if (auto made = GenerateMipChain(allocator, mipParams, mips[0], chain - 1, mips, execution);
+        !made) {
         return Fail(out, AssetDiagnosticCode::None, made.Error(), 0);
     }
 
@@ -719,7 +722,9 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     // 6. NormalizeNormals(사슬을 다 만든 뒤 mip 0 포함 — UE NormalizeMip).
     if (settings.normalizeNormals) {
         for (Level& mip : mips) {
-            NormalizeNormals(mip);
+            if (auto normalized = NormalizeNormals(mip, execution); !normalized) {
+                return Fail(out, AssetDiagnosticCode::None, normalized.Error(), 0);
+            }
         }
     }
 

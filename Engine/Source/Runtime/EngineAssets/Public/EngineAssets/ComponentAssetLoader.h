@@ -1,0 +1,172 @@
+#pragma once
+
+#include <AssetRuntime/AssetManager.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/TypeKey.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+#include <World/World.h>
+
+// World 컴포넌트의 에셋 참조를 lease로 바꾸는 공용 로드 시스템이다(Docs/Design/EngineRuntime 33장 —
+// CR4 로드 시스템, UE의 레벨과 함께 로드되는 하드 참조·FStreamableManager::RequestAsyncLoad 자리).
+// 컴포넌트가 (자기 handle, slot)으로 요청하면 AssetManager 준비 callback(Game lane — 엔진에서는
+// 프레임 시작 Pump, World Tick 전)에서 컴포넌트 타입의 통지 함수를 부른다. 통지 함수는 lease로
+// 로드 사본을 만들어 컴포넌트에 넣는다(33.4절). 항목은 lease를 쥐어 에셋을 상주시키고, 같은 slot의
+// 새 요청·Release·컴포넌트 해제·World 종료가 놓는다.
+//
+// 호스트가 World Subsystem 목록에 넣는다:
+//   config.worldSubsystems.TryPushBack(ComponentAssetLoader::Type());
+// 엔진 목록에 EngineAssetsSubsystemType()이 있으면 그 AssetManager에 묶인다. 없으면 BindManager로
+// 묶는다(도구·시험).
+//
+// 사용 예(컴포넌트 등록):
+//   if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
+//       auto requested = loader->Request(Handle(), MySlot, asset, GeneratedType<Thing>::Id(),
+//                                        &MyComponent::OnThingReady);
+//       pending_ = requested.IsOk();
+//   }
+//
+// 스레드: AssetManager 소유 스레드(Game)이자 World의 게임 스레드 전용이다. 함수는 통지 함수
+// 안에서도 부를 수 있다(33.3절 2).
+namespace rocks {
+
+// 준비 통지 값이다. 통지 함수 호출 동안만 유효하다.
+struct ComponentAssetReady {
+    World* world = nullptr;
+    // 요청한 컴포넌트다(World::With로 연다 — 이미 사라졌으면 With가 실패한다).
+    ObjectHandle component;
+    uint32 slot = 0;
+    // 요청한 에셋이다(대표 에셋 — 하위 객체 경로는 받지 않는다, 33.6절).
+    AssetId asset;
+    // 성공이면 묶인 manager와 lease(With로 대표 에셋·패키지를 읽는다), 실패면 nullptr이다.
+    AssetManager* manager = nullptr;
+    const AssetLease* lease = nullptr;
+    // 실패 코드다(성공이면 None).
+    ErrorCode error = ErrorCode::None;
+};
+
+// 컴포넌트 타입이 주는 통지 함수다(33.4절 — 에셋 범위에서 사본을 만들고, 범위를 나와 World
+// 범위에서 넣는다).
+using ComponentAssetReadyFn = void (*)(const ComponentAssetReady& ready) noexcept;
+
+// 관측 값이다(시험·진단).
+struct ComponentAssetLoaderStats {
+    // 받은 요청 누적 수다.
+    uint64 requests = 0;
+    // 통지를 기다리는 항목 수다.
+    uint32 pending = 0;
+    // lease를 쥔 항목 수다.
+    uint32 held = 0;
+    // 실패 통지 누적 수다.
+    uint64 failed = 0;
+    // 버린 늦은 통지 누적 수다(교체·해제 뒤 온 옛 callback, 33.3절 3).
+    uint64 staleNotices = 0;
+};
+
+class ROCKS_ENGINEASSETS_API ComponentAssetLoader final : public WorldSubsystem {
+public:
+    explicit ComponentAssetLoader(Allocator& allocator) noexcept;
+    ~ComponentAssetLoader() override;
+
+    ComponentAssetLoader(const ComponentAssetLoader&) = delete;
+    ComponentAssetLoader& operator=(const ComponentAssetLoader&) = delete;
+
+    // World Subsystem 목록에 넣을 생성 정보다(이름 "ComponentAssetLoader", 모든 World 종류).
+    static WorldSubsystemType Type() noexcept;
+
+    // 엔진 Subsystem EngineAssetsSubsystem이 있으면 그 AssetManager에 묶는다. 없어도 성공이다.
+    Result<void> Initialize(World& world) noexcept override;
+    // 남은 항목을 모두 놓고 통지 창을 닫는다(뒤에 온 callback은 lease를 놓기만 한다 — 33.3절 5).
+    void Deinitialize(World& world) noexcept override;
+
+    // EngineAssets 없는 호스트가 manager를 묶는다. manager는 이 World보다 오래 산다. 오류: 이미
+    // 다른 manager에 묶였으면 AlreadyExists(같은 manager는 성공).
+    Result<void> BindManager(AssetManager& manager) noexcept;
+
+    // (component, slot)의 에셋을 요청한다. 같은 키가 있으면 먼저 놓는다(교체 — 옛 통지는 오지
+    // 않는다). 준비되면 다음 Pump에서 ready를 정확히 한 번 부른다(성공·실패). expectedType이 null이
+    // 아니면 대표 에셋이 그 타입이어야 한다(아니면 TypeMismatch 실패 통지).
+    //
+    // 오류(항목을 만들지 않는다 — 옛 항목은 이미 놓였다): null component·asset·ready는
+    // InvalidArgument, 묶인 manager가 없으면 Unsupported, World 종료 뒤 ShuttingDown,
+    // AssetManager RequestAsset·OnReady의 오류(매니페스트에 없는 id NotFound 등), 할당 실패.
+    Result<void> Request(ObjectHandle component, uint32 slot, AssetId asset, TypeId expectedType,
+                         ComponentAssetReadyFn ready) noexcept;
+
+    // 항목(티켓·lease)을 놓는다. 없으면 무동작이다. 통지는 다시 오지 않는다.
+    void Release(ObjectHandle component, uint32 slot) noexcept;
+
+    // 그 컴포넌트의 모든 slot을 놓는다.
+    void ReleaseAll(ObjectHandle component) noexcept;
+
+    // 준비된 항목의 lease다(없거나 대기·실패면 nullptr). 다음 Request·Release·ReleaseAll까지
+    // 유효하다. 나중 읽기(스트리밍 bulk — 33.5절)가 쓴다. 통지 함수 안에서는 lease가 항목 밖에
+    // 있어 자기 slot도 nullptr이다 — 통지 안에서는 ready.lease를 쓴다.
+    const AssetLease* FindLease(ObjectHandle component, uint32 slot) const noexcept;
+
+    // 통지를 기다리는 slot이 있는지다.
+    bool IsPending(ObjectHandle component, uint32 slot) const noexcept;
+
+    // 묶인 manager다(없으면 nullptr).
+    AssetManager* Manager() const noexcept {
+        return manager_;
+    }
+
+    ComponentAssetLoaderStats Stats() const noexcept;
+
+    // 준비 callback이 잡는 공유 통지 창이다(구현 세부 — loader가 사라진 뒤 온 callback이 확인한다).
+    struct Inbox {
+        ComponentAssetLoader* owner = nullptr;
+    };
+
+private:
+    struct Key {
+        ObjectHandle component;
+        uint32 slot = 0;
+
+        bool operator==(const Key&) const noexcept = default;
+    };
+
+    struct KeyHash {
+        uint64 operator()(const Key& key) const noexcept {
+            return HashCombine(Hash<ObjectHandle>{}(key.component), MixHash(key.slot));
+        }
+    };
+
+    enum class EntryState : uint8 {
+        Pending,
+        Held,
+        Failed
+    };
+
+    struct Entry {
+        uint64 serial = 0;
+        EntryState state = EntryState::Pending;
+        AssetId asset;
+        ComponentAssetReadyFn ready = nullptr;
+        LoadTicket ticket;
+        AssetLease lease;
+    };
+
+    // 준비 callback이다(inbox가 열려 있을 때 owner가 부른다).
+    void OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept;
+    // 항목 하나를 놓는다(관측 값 갱신).
+    void Drop(const Entry& entry) noexcept;
+
+    Allocator& allocator_;
+    World* world_ = nullptr;
+    AssetManager* manager_ = nullptr;
+    SharedPtr<Inbox> inbox_;
+    HashMap<Key, Entry, KeyHash> entries_;
+    uint64 nextSerial_ = 1;
+    ComponentAssetLoaderStats stats_;
+    bool closed_ = false;
+};
+
+} // namespace rocks
+
+// 다른 모듈(WorldIntegration 컴포넌트·시험)이 GetSubsystem<ComponentAssetLoader>()로 찾으므로 모듈
+// 사이에 같은 키를 export한다(World/Subsystem.h SubsystemKeyOf).
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::ComponentAssetLoader, ROCKS_ENGINEASSETS_API)

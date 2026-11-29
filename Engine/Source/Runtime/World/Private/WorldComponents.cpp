@@ -7,8 +7,17 @@
 #include <World/WorldLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
+#include <Core/Text/NameComponent.h>
+#include <Core/Text/String.h>
 
 namespace rocks {
+
+namespace {
+
+// Component 이름 번호(uint64 십진)의 최대 자릿수다.
+constexpr usize MaxComponentNameDigits = 20;
+
+} // namespace
 
 // --- Component ---
 
@@ -35,12 +44,20 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     }
 
     ObjectAccessScope scope(Access());
+    // Outer는 소유 Actor이고 이름은 `<타입 도구 이름>_<n>`이다(Docs/Design/Prefab 10.7절 — 생성
+    // 실패가 트랜잭션을 고정하므로 빈 이름을 먼저 고른다).
+    char name[MaxNameComponentBytes];
+    auto named = ComposeComponentName(actor, type, Span<char>(name, MaxNameComponentBytes));
+    if (!named) {
+        return Result<ObjectHandle>::Failure(named.Error());
+    }
+
     // Actor가 Level 클러스터 소속이면 Component도 같은 클러스터에 가입한다(13.3절 — Actor가 소속이
     // 아니면 Component의 소유 간선이 클러스터 밖이라 넣지 않는다).
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
         ConstructionContext transaction(objects_, Access());
-        auto pending = transaction.Create<Component>(type);
+        auto pending = transaction.Create<Component>(type, actor, StringView(name, named.Value()));
         if (!pending) {
             return Result<ObjectHandle>::Failure(pending.Error());
         }
@@ -60,31 +77,18 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
 
     const ObjectHandle handle = created.Value().Handle();
     auto rollback = [&](ErrorCode error) noexcept {
-        componentRecords_.Erase(handle.slot);
         RequestDestroyOwned(handle);
         created.Value().Reset();
         return Result<ObjectHandle>::Failure(error);
     };
-
-    auto attached = With<Component>(handle, [this, actor](Component& component) noexcept {
-        component.world_ = this;
-        component.owner_ = actor;
-    });
-    if (!attached) {
-        return rollback(attached.Error());
-    }
 
     // 타입 규칙·EditorOnly(23.2절) — 등록 전이라 hook을 하나도 부르지 않는다.
     if (auto allowed = CheckComponentRules(actor, handle); !allowed) {
         return rollback(allowed.Error());
     }
 
-    ComponentRecord entry;
-    entry.component = handle;
-    entry.actor = actor;
-    auto indexed = componentRecords_.Insert(handle.slot, entry);
-    if (!indexed) {
-        return rollback(indexed.Error());
+    if (auto recorded = RecordComponent(actor, handle); !recorded) {
+        return rollback(recorded.Error());
     }
 
     // Actor의 강한 간선으로 소유를 넘긴다. 이후 임시 루트를 놓아도 Actor가 살아 있는 동안 보존된다.
@@ -92,15 +96,11 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
         return objects_.AddReference(Access(), actor, owner.components_, handle);
     });
     if (!owned) {
+        ForgetRecordedComponent(actor, handle);
         return rollback(owned.Error());
     }
 
     created.Value().Reset();
-    ++componentCount_;
-    // 용량을 위에서 확보했으므로 실패하지 않는다.
-    record = FindActorRecord(actor);
-    auto listed = record->components.TryPushBack(handle);
-    (void)listed;
 
     // Actor가 이미 깨어 있으면(OnAwake 이후) 지금 Actor 단계까지 진행한다. 아직 Constructed이거나
     // OnAwake 실행 중이면 FinishSpawning이 OnAwake 뒤에 진행한다.
@@ -456,6 +456,255 @@ void World::FlushSystemStateUpdates() noexcept {
             }
         });
         (void)updated;
+    }
+}
+
+Result<void> World::RecordComponent(ObjectHandle actor, ObjectHandle component) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    ComponentRecord entry;
+    entry.component = component;
+    entry.actor = actor;
+    auto indexed = componentRecords_.Insert(component.slot, entry);
+    if (!indexed) {
+        return Result<void>::Failure(indexed.Error());
+    }
+
+    // 목록 용량은 호출자가 확보했다.
+    (void)record->components.TryPushBack(component);
+    ++componentCount_;
+    (void)With<Component>(component, [this, actor](Component& value) noexcept {
+        value.world_ = this;
+        value.owner_ = actor;
+    });
+    return Result<void>::Success();
+}
+
+void World::ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept {
+    if (!componentRecords_.Erase(component.slot)) {
+        return;
+    }
+
+    --componentCount_;
+    if (ActorRecord* record = FindActorRecord(actor)) {
+        const usize at = record->components.Find(component);
+        if (at != Array<ObjectHandle>::NotFound) {
+            (void)record->components.TryRemoveAt(at);
+        }
+    }
+
+    (void)With<Component>(component, [](Component& value) noexcept {
+        value.world_ = nullptr;
+        value.owner_ = ObjectHandle{};
+    });
+}
+
+Result<void> World::RecordDeclaredSubobjects(ObjectHandle actor,
+                                             Span<const ObjectHandle> subobjects) noexcept {
+    const usize count = subobjects.Size();
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    if (count > MaxClassSubobjects) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // Component 하나는 각 큐에 많아야 한 번 들어간다(AddComponent와 같다).
+    if (!destroyComponents_.TryEnsureCapacity(componentCount_ + count) ||
+        !pendingComponentStart_.TryEnsureCapacity(componentCount_ + count) ||
+        !record->components.TryEnsureCapacity(record->components.Size() + count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    usize recorded = 0;
+    auto undo = [&](ErrorCode error) noexcept {
+        for (usize index = recorded; index > 0; --index) {
+            ForgetRecordedComponent(actor, subobjects[index - 1]);
+        }
+
+        return Result<void>::Failure(error);
+    };
+
+    for (; recorded < count; ++recorded) {
+        if (auto inserted = RecordComponent(actor, subobjects[recorded]); !inserted) {
+            return undo(inserted.Error());
+        }
+    }
+
+    for (const ObjectHandle subobject : subobjects) {
+        if (auto allowed = CheckComponentRules(actor, subobject); !allowed) {
+            return undo(allowed.Error());
+        }
+    }
+
+    // 부착 부모는 표의 앞쪽 subobject다(등록 검사 — 순환이 없다). hook이 바꾼 값도 같은 규칙으로
+    // 본다.
+    struct Attachment {
+        ObjectHandle parent;
+        bool scene = false;
+        bool staticMobility = false;
+    };
+
+    Attachment links[MaxClassSubobjects];
+    for (usize index = 0; index < count; ++index) {
+        auto read = With<SceneComponent>(subobjects[index], [](SceneComponent& value) noexcept {
+            Attachment link;
+            link.parent = value.attachParent_.Handle();
+            link.scene = true;
+            link.staticMobility = value.mobility_ == ComponentMobility::Static;
+            return link;
+        });
+        if (!read) {
+            if (read.Error() != ErrorCode::TypeMismatch) {
+                return undo(read.Error());
+            }
+
+            continue;
+        }
+
+        links[index] = read.Value();
+        const ObjectHandle parent = links[index].parent;
+        if (parent.IsNull()) {
+            continue;
+        }
+
+        usize at = index;
+        for (usize scan = 0; scan < index; ++scan) {
+            if (subobjects[scan] == parent) {
+                at = scan;
+            }
+        }
+
+        if (at == index || !links[at].scene) {
+            return undo(ErrorCode::InvalidArgument);
+        }
+
+        if (links[index].staticMobility && !links[at].staticMobility) {
+            String child(allocator_);
+            String target(allocator_);
+            (void)objects_.GetName(Access(), subobjects[index], child);
+            (void)objects_.GetName(Access(), parent, target);
+            LogContextScope context("World", Name());
+            Log::Warning(LogWorld,
+                         "Detached declared subobject {Child}: a static component cannot attach to "
+                         "the non-static parent {Parent} ({Code})",
+                         child.View(), target.View(), DiagSubobjectAttachDropped);
+            (void)With<SceneComponent>(subobjects[index], [](SceneComponent& value) noexcept {
+                value.attachParent_ = WeakObjectRef<SceneComponent>();
+                value.attachSocket_.Clear();
+            });
+            links[index].parent = ObjectHandle{};
+        }
+    }
+
+    // 부모마다 자식 수만큼 자식 목록 용량을 먼저 늘린다(연결이 실패하지 않게).
+    for (usize index = 0; index < count; ++index) {
+        uint32 children = 0;
+        for (usize scan = index + 1; scan < count; ++scan) {
+            children += links[scan].parent == subobjects[index] ? 1u : 0u;
+        }
+
+        if (children == 0) {
+            continue;
+        }
+
+        auto reserved =
+            With<SceneComponent>(subobjects[index], [children](SceneComponent& value) noexcept {
+                return value.children_.TryEnsureCapacity(value.children_.Size() + children);
+            });
+        if (!reserved) {
+            return undo(reserved.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void World::LinkDeclaredSubobjects(Span<const ObjectHandle> subobjects) noexcept {
+    for (const ObjectHandle subobject : subobjects) {
+        auto parent = With<SceneComponent>(
+            subobject, [](SceneComponent& value) noexcept { return value.attachParent_.Handle(); });
+        if (parent && !parent.Value().IsNull()) {
+            LinkAttachment(subobject, parent.Value());
+        }
+    }
+
+    for (const ObjectHandle subobject : subobjects) {
+        (void)With<SceneComponent>(subobject,
+                                   [](SceneComponent& value) noexcept { value.MarkDirty(); });
+    }
+}
+
+void World::LinkAttachment(ObjectHandle child, ObjectHandle parent) noexcept {
+    (void)With<SceneComponent>(
+        child, [parent](SceneComponent& value) noexcept { value.parent_ = parent; });
+    // 용량은 호출자가 확보했다.
+    (void)With<SceneComponent>(
+        parent, [child](SceneComponent& value) noexcept { return value.AddChild(child); });
+    UpdateAttachmentTicks(child, ObjectHandle{}, parent);
+}
+
+Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
+                                          Span<char> out) noexcept {
+    if (out.Size() < MaxNameComponentBytes) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = objects_.Types().Acquire(type);
+    if (!lease) {
+        return Result<usize>::Failure(lease.Error());
+    }
+
+    // 도구 이름이 없는 수동 등록 타입은 C++ 이름이다. Sparks 타입 이름(`A.B`)·한정 이름은 마지막
+    // 조각만 쓴다.
+    const TypeSchema& schema = lease.Value().Schema();
+    Span<const char> base = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+    for (usize index = base.Size(); index > 0; --index) {
+        if (base[index - 1] == '.' || base[index - 1] == ':') {
+            base = Span<const char>(base.Data() + index, base.Size() - index);
+            break;
+        }
+    }
+
+    for (uint64 number = 0;; ++number) {
+        char digits[MaxComponentNameDigits];
+        usize digitCount = 0;
+        uint64 rest = number;
+        do {
+            digits[digitCount++] = static_cast<char>('0' + rest % 10);
+            rest /= 10;
+        } while (rest != 0);
+
+        // 이름이 상한을 넘지 않게 base를 자른다(`_`와 번호 자리를 남긴다).
+        const usize room = MaxNameComponentBytes - 1 - digitCount;
+        const usize keep = base.Size() < room ? base.Size() : room;
+        usize length = 0;
+        for (usize index = 0; index < keep; ++index) {
+            out[length++] = base[index];
+        }
+
+        out[length++] = '_';
+        for (usize index = digitCount; index > 0; --index) {
+            out[length++] = digits[index - 1];
+        }
+
+        auto taken = objects_.IsNameTaken(Access(), actor, StringView(out.Data(), length));
+        if (!taken) {
+            return Result<usize>::Failure(taken.Error());
+        }
+
+        if (!taken.Value()) {
+            return Result<usize>::Success(length);
+        }
     }
 }
 

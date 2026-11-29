@@ -38,6 +38,12 @@ inline constexpr uint32 MaterialCommonContractVersion = 1;
 // desc의 번역 너겟 키다. 오류: desc의 필수 포인터가 null이거나 카탈로그와 Registry의 NamePool이
 // 다르거나 static 값의 parameterId가 겹치면 InvalidArgument, semantic hash 오류,
 // 리플렉션 쓰기 오류, 할당 실패.
+// custom 속성 표 서명을 쓴다(null이면 "builtin", 아니면 등록 정의를 id 순으로 — 번역 키와 처리기
+// 설정 키가 함께 쓴다, 12.8절). 오류: 할당 실패.
+ROCKS_MATERIALCOOK_API Result<void>
+WriteMaterialAttributeSignature(NuggetKeyWriter& writer,
+                                const material::MaterialAttributeTable* table) noexcept;
+
 ROCKS_MATERIALCOOK_API Result<Sha256Digest>
 ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept;
 

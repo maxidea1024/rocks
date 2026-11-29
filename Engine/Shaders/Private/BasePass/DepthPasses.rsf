@@ -1,0 +1,49 @@
+// 머티리얼 depth pass다(머티리얼 셰이더 타입 DepthPassVertex·DepthPassPixel — Docs/Design/Renderer 21.3·
+// 21.4절, UE DepthOnlyVertexShader.usf·DepthOnlyPixelShader.usf). WPO·PDO·마스크를 쓰는 머티리얼과 엔진
+// 기본 머티리얼만 컴파일된다(나머지는 PositionOnlyDepth.rsf). 경로를 가리지 않는 pass라 렌더 경로 조건은
+// 둘 다 거짓이다(Default 입력 — MaterialSystem 6.9절 3항). 깊이에 닿는 진입점(WPO·마스크·PDO)은 머티리얼
+// 검증 V15가 렌더 경로 조건을 막으므로 base pass와 깊이가 같다(21.6.1절).
+//
+// 픽셀 셰이더가 머티리얼 값을 읽는 것은 마스크·PDO뿐이다. 둘 다 없으면 VS는 위치만 내고 PS는 비어 있다
+// (UE TDepthOnlyVS의 위치 전용 출력·null PS와 같은 일).
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+
+#define DEPTH_PASS_PIXEL_READS_MATERIAL (MATERIAL_USES_OPACITY_MASK || MATERIAL_USES_PIXEL_DEPTH_OFFSET)
+
+#if DEPTH_PASS_PIXEL_READS_MATERIAL
+VertexInputVaryings DepthPassVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+// 마스크면 버리고 PDO면 깊이를 쓴다.
+void DepthPassPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+                    ,
+                    out float depth : SV_Depth
+#endif
+) {
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    depth = MeshPassPixelDepthOffsetDepth(inputs);
+#endif
+}
+#else
+// 위치만이다(단계 사이 struct 규칙 — SV_Position 하나, 셰이더 시스템 7.2절 7항).
+struct DepthPassPositionVaryings {
+    precise float4 position : SV_Position;
+};
+
+DepthPassPositionVaryings DepthPassVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    DepthPassPositionVaryings varyings;
+    varyings.position = MeshPassMaterialClipPosition(input, instanceId);
+    return varyings;
+}
+
+// 머티리얼 값을 읽지 않는 depth(엔진 기본 머티리얼 등)의 빈 PS다.
+void DepthPassPixel() {
+}
+#endif

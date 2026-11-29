@@ -1,4 +1,5 @@
 #include "ProcessingGoldenImages.h"
+#include "ProcessingGoldenSupport.h"
 #include "../Private/TextureBuildSteps.h"
 
 #include <Base/NumericLimits.h>
@@ -10,6 +11,7 @@
 #include <Platform/Memory.h>
 #include <Platform/Process.h>
 #include <TestSupport/NFailAllocator.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <TextureTools/TextureBuild.h>
 
@@ -26,6 +28,9 @@ namespace texture_build_mip_filter_tests_file {
 namespace {
 
 namespace pg = rocks::test::processing_golden;
+using test::processing_golden::LoadGolden;
+using test::processing_golden::Reader;
+using test::processing_golden::SameBits;
 using texture_build_detail::Level;
 using texture_build_detail::build_kernel::BuildMipKernel;
 using texture_build_detail::build_kernel::MipKernel;
@@ -34,112 +39,12 @@ using texture_build_detail::build_mips::MipChainLength;
 using texture_build_detail::build_mips::MipChainParams;
 using texture_build_detail::build_mips::MipChainParamsFor;
 
-constexpr usize PathCapacity = 4096;
-constexpr uint64 MaxGoldenBytes = uint64{16} << 20;
 constexpr StringView KernelGoldenPath =
     "/Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden/KernelGolden.bin";
 constexpr StringView MipChainGoldenPath = "/Engine/Source/Developer/TextureTools/Tests/Fixtures/"
                                           "TextureProcessingGolden/MipChainGolden.bin";
 constexpr uint32 KernelGoldenVersion = 1;
 constexpr uint32 MipChainGoldenVersion = 1;
-
-bool IsSeparator(char value) noexcept {
-    return value == '/' || value == '\\';
-}
-
-// 실행 파일 위치에서 위로 올라가며 저장소 뿌리의 golden을 찾는다.
-bool FindGolden(StringView relative, FixedStringBuilder& out) noexcept {
-    char executable[PathCapacity];
-    usize length = 0;
-    if (!platform::GetExecutablePath(executable, sizeof(executable), length)) {
-        return false;
-    }
-
-    platform::FileSystem& files = platform::PhysicalFileSystem();
-    while (length != 0) {
-        usize cut = length;
-        while (cut != 0 && !IsSeparator(executable[cut - 1])) {
-            --cut;
-        }
-
-        if (cut == 0) {
-            return false;
-        }
-
-        length = cut - 1;
-        out.Clear();
-        if (!out.TryAppendFormat("{}{}", StringView(executable, length), relative)) {
-            return false;
-        }
-
-        platform::FileInfo info;
-        if (files.Stat(out.View().Data(), out.View().ByteCount(), info) &&
-            info.type == platform::FileType::File) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-bool LoadGolden(StringView relative, Array<uint8>& file) noexcept {
-    char pathText[PathCapacity];
-    FixedStringBuilder path{Span<char>(pathText)};
-    bool existed = false;
-    return FindGolden(relative, path) &&
-           ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxGoldenBytes, file,
-                         existed) &&
-           existed;
-}
-
-struct Reader {
-    Span<const uint8> bytes;
-    usize at = 0;
-    bool ok = true;
-
-    bool Has(usize count) noexcept {
-        ok = ok && at <= bytes.Size() && bytes.Size() - at >= count;
-        return ok;
-    }
-
-    uint32 U32() noexcept {
-        if (!Has(4)) {
-            return 0;
-        }
-
-        uint32 value = 0;
-        for (uint32 i = 0; i < 4; ++i) {
-            value |= uint32{bytes[at + i]} << (8 * i);
-        }
-
-        at += 4;
-        return value;
-    }
-
-    uint64 U64() noexcept {
-        const uint64 low = U32();
-        const uint64 high = U32();
-        return low | (high << 32);
-    }
-
-    float F32() noexcept {
-        return platform::BitCast<float>(U32());
-    }
-
-    Span<const uint8> Take(usize count) noexcept {
-        if (!Has(count)) {
-            return {};
-        }
-
-        const Span<const uint8> taken = bytes.Slice(at, count);
-        at += count;
-        return taken;
-    }
-};
-
-bool SameBits(float a, float b) noexcept {
-    return platform::BitCast<uint32>(a) == platform::BitCast<uint32>(b);
-}
 
 // 경우 표 한 줄을 Rocks 빌드 설정으로 옮긴다(UE probe의 SettingsFor와 같은 입력).
 TextureBuildSettings SettingsFor(const pg::MipCase& one) noexcept {
@@ -186,8 +91,8 @@ TextureBuildSettings SettingsFor(const pg::MipCase& one) noexcept {
 
 // UE probe BuildChain과 같은 순서다: 최대 크기 단계 경로(GenerateMipChain(…, 1) 반복) → mip 0 →
 // 나머지 사슬.
-Result<void> BuildChain(Allocator& allocator, const pg::MipCase& one,
-                        Array<Level>& chain) noexcept {
+Result<void> BuildChain(Allocator& allocator, const pg::MipCase& one, Array<Level>& chain,
+                        const TextureBuildExecution& execution = {}) noexcept {
     const TextureBuildSettings settings = SettingsFor(one);
     const MipChainParams params = MipChainParamsFor(settings);
     const bool volume = settings.dimension == TextureDimension::Volume;
@@ -206,7 +111,7 @@ Result<void> BuildChain(Allocator& allocator, const pg::MipCase& one,
                 return reserved;
             }
 
-            if (auto made = GenerateMipChain(allocator, params, top, 1, next); !made) {
+            if (auto made = GenerateMipChain(allocator, params, top, 1, next, execution); !made) {
                 return made;
             }
 
@@ -223,7 +128,7 @@ Result<void> BuildChain(Allocator& allocator, const pg::MipCase& one,
     }
 
     (void)chain.TryPushBack(rocks::Move(top));
-    return GenerateMipChain(allocator, params, chain[0], count - 1, chain);
+    return GenerateMipChain(allocator, params, chain[0], count - 1, chain, execution);
 }
 
 } // namespace
@@ -406,6 +311,37 @@ TEST(TextureBuild_MipFilterThroughBuildTexture) {
 
             CHECK(same);
         }
+    }
+}
+
+// 행 단위 병렬(12.18 TP1b): scheduler 참여자 1(없음)·2·5에서 모든 경우의 사슬이 byte까지 같다
+// (대상 행·coverage 행 batch — 분할과 무관). 100×100 경우는 batch가 여럿이다.
+TEST(TextureBuild_MipChainParallelMatchesSerial) {
+    SystemAllocator allocator;
+    const uint32 workerCounts[] = {1, 4};
+    for (uint32 workers : workerCounts) {
+        WorkerScheduler scheduler(allocator);
+        WorkerSchedulerConfig config;
+        config.workerCount = workers;
+        REQUIRE(scheduler.Start(config));
+        TextureBuildExecution execution;
+        execution.scheduler = &scheduler;
+        execution.scratch = &allocator;
+        for (const pg::MipCase& one : pg::MipCases) {
+            Array<Level> serial(allocator);
+            Array<Level> parallel(allocator);
+            REQUIRE(BuildChain(allocator, one, serial));
+            REQUIRE(BuildChain(allocator, one, parallel, execution));
+            REQUIRE(serial.Size() == parallel.Size());
+            for (usize mip = 0; mip < serial.Size(); ++mip) {
+                const bool same = serial[mip].texels.Size() == parallel[mip].texels.Size() &&
+                                  memcmp(serial[mip].texels.Data(), parallel[mip].texels.Data(),
+                                         serial[mip].texels.Size() * sizeof(float)) == 0;
+                CHECK(same);
+            }
+        }
+
+        REQUIRE(scheduler.Shutdown());
     }
 }
 

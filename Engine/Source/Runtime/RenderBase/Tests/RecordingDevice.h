@@ -227,6 +227,19 @@ public:
         return Span<const Call>(calls_, callCount_);
     }
 
+    // UpdateBuffer 호출마다의 기록이다(Renderer 22.7절 개정 25 — 버퍼·offset·byte 수·내용 CRC32).
+    // 호출 열의 Op::UpdateBuffer 값(끝 byte)은 그대로다.
+    struct BufferUpdateCall {
+        graphics::BufferHandle buffer;
+        uint64 offset = 0;
+        uint64 bytes = 0;
+        uint32 crc = 0;
+    };
+
+    Span<const BufferUpdateCall> BufferUpdates() const noexcept {
+        return bufferUpdates_.View();
+    }
+
     // 명시 전이 기록이다(GX5). 전이마다 하나다.
     Span<const TransitionCall> TransitionLog() const noexcept {
         return transitions_.View();
@@ -672,6 +685,7 @@ private:
     Allocator& allocator_;
     SlotArray<TextureState> textures_;
     Array<TransitionCall> transitions_;
+    Array<BufferUpdateCall> bufferUpdates_;
     // 열린 분리 전이 짝과 그 전이다.
     graphics::SplitTransitionTracker splits_;
     struct PendingTransition {

@@ -772,7 +772,7 @@ TEST(Light_ColorEncoding) {
 }
 
 // 24.2.5절: 광원 Actor가 Stationary root를 만들고 Spot·Directional 회전, Spawn Transform 곱,
-// 켜고 끄기, 이미 있는 root 재사용.
+// 켜고 끄기, 선언 root(Spawn 전부터 있음·root 교체 뒤 접근자 — Prefab 10.7절).
 TEST(Light_ActorsCreateStationaryRoots) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -836,32 +836,27 @@ TEST(Light_ActorsCreateStationaryRoots) {
     });
     CHECK(toggled);
 
-    // root가 이미 그 타입(파생 포함)이면 재사용한다 — 레벨 로드처럼 Spawn 전에 붙여 둔다.
+    // 선언 root(Docs/Design/Prefab 10.7절)는 SpawnActorDeferred부터 있고 기본값(Stationary)이
+    // 걸려 있다. root를 다른 컴포넌트로 바꿔도 광원 컴포넌트는 선언 필드 그대로다(표가 타입을
+    // 정하므로 다른 타입 root 거부는 없다).
     auto deferred = world.SpawnActorDeferred<PointLight>();
     REQUIRE(deferred);
-    auto preset = world.AddComponent<SpotLightComponent>(deferred.Value());
-    REQUIRE(preset);
-    REQUIRE(world.With<Actor>(deferred.Value(), [&](Actor& actor) noexcept {
-        return actor.SetRootComponent(preset.Value());
-    }));
-    REQUIRE(world.FinishSpawning(deferred.Value()));
-    CHECK(fixture.RootOf(deferred.Value()) == preset.Value());
-    ObjectHandle components[2];
-    auto count = world.GetComponents(deferred.Value(), Span<ObjectHandle>(components, 2));
-    CHECK(count && count.Value() == 1);
-    // 재사용한 root는 다시 설정하지 않는다(Mobility 그대로).
-    CHECK(mobilityOf(deferred.Value()) == ComponentMobility::Movable);
-
-    // 다른 타입 root(SceneComponent)면 Spawn이 InvalidArgument로 실패한다(옛 root를 떼어 두지
-    // 않는다).
-    auto mismatched = world.SpawnActorDeferred<RectLight>();
-    REQUIRE(mismatched);
-    auto plain = world.AddComponent<SceneComponent>(mismatched.Value());
+    const ObjectHandle declared = fixture.RootOf(deferred.Value());
+    CHECK(!declared.IsNull());
+    CHECK(mobilityOf(deferred.Value()) == ComponentMobility::Stationary);
+    auto plain = world.AddComponent<SceneComponent>(deferred.Value());
     REQUIRE(plain);
-    REQUIRE(world.With<Actor>(mismatched.Value(), [&](Actor& actor) noexcept {
+    REQUIRE(world.With<Actor>(deferred.Value(), [&](Actor& actor) noexcept {
         return actor.SetRootComponent(plain.Value());
     }));
-    CHECK(ErrorOf(world.FinishSpawning(mismatched.Value())) == ErrorCode::InvalidArgument);
+    REQUIRE(world.FinishSpawning(deferred.Value()));
+    CHECK(fixture.RootOf(deferred.Value()) == plain.Value());
+    ObjectHandle components[3];
+    auto count = world.GetComponents(deferred.Value(), Span<ObjectHandle>(components, 3));
+    CHECK(count && count.Value() == 2 && components[0] == declared);
+    auto lightHandle = world.With<Light>(
+        deferred.Value(), [](Light& light) noexcept { return light.LightComponentHandle(); });
+    CHECK(lightHandle && lightHandle.Value() == declared);
     REQUIRE(world.Shutdown());
 }
 
@@ -879,7 +874,7 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
 
     // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 8 — 태그 ER 31.4절·hit·overlap 이벤트
     // PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase 11·LightComponent 14·LocalLight
-    // 3·Point 5·Spot 2·Rect 4·Directional 15·Sky 8, 광원 Actor 0이다.
+    // 3·Point 5·Spot 2·Rect 4·Directional 15·Sky 8, 광원 Actor 1(선언 root — Prefab 10.7절)이다.
     const Expected expected[] = {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 23, true},
         {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 37, true},
@@ -890,8 +885,8 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 52, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 31, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 8, true},
-        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 8, false},
-        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 8, false},
+        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 9, false},
+        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 9, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

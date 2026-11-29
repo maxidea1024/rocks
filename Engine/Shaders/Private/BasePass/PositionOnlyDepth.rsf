@@ -1,0 +1,24 @@
+// 위치 전용 depth VS다(엔진 셰이더 타입 DepthPositionOnlyVertex — Docs/Design/Renderer 21.3절, UE
+// PositionOnlyDepthVertexShader.usf·TDepthOnlyVS<true>). WPO·PDO·마스크가 없는 불투명 머티리얼의 depth를
+// 머티리얼 없이 그린다(정점 입력 StaticMesh의 위치 stream만 읽는다). 머티리얼 pass 원문(DepthPasses.rsf)과
+// 파일을 나눈 것은 머티리얼 생성 원문 연결이 머티리얼 job에만 있기 때문이다.
+//
+// 위치는 머티리얼 pass와 같은 GpuSceneTranslatedWorldPosition·GpuSceneClipPosition이고 SV_Position은
+// precise다(21.3절 위치 불변 — base pass Equal 깊이).
+
+#define VERTEX_INPUT_POSITION_ONLY 1
+#define VERTEX_INPUT_MATERIAL_PASS 0
+#include "/Engine/Generated/VertexInput.rsh"
+
+// 위치만이다(단계 사이 struct 규칙 — 셰이더 시스템 7.2절 7항).
+struct PositionOnlyDepthVaryings {
+    precise float4 position : SV_Position;
+};
+
+PositionOnlyDepthVaryings DepthPositionOnlyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    const GpuSceneInstance instance = LoadGpuSceneInstance(GpuSceneInstanceIndex(instanceId));
+    PositionOnlyDepthVaryings varyings;
+    varyings.position =
+        GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input)));
+    return varyings;
+}

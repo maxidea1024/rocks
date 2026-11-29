@@ -30,6 +30,13 @@ struct LevelGraphTestAccess {
         });
     }
 
+    // Actor Tick 간격을 검사 없이 정한다(음수면 FinishSpawning이 InvalidArgument로 실패한다).
+    static Result<void> SetTickInterval(World& world, ObjectHandle actor, double seconds) noexcept {
+        return world.With<Actor>(actor, [seconds](Actor& value) noexcept {
+            value.tickSettings_.intervalSeconds = seconds;
+        });
+    }
+
     // rootComponent를 검사 없이 정한다(components 밖도).
     static Result<void> SetRoot(World& world, ObjectHandle actor, ObjectHandle component) noexcept {
         return world.With<Actor>(actor, [&](Actor& value) noexcept {

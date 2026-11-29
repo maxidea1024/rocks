@@ -23,7 +23,7 @@
 - 필드가 많은 대기·안개·후처리는 설정 구조체 하나(`SkyAtmosphereSettings`·`HeightFogSettings`·`PostProcessSettings` — 리플렉션 구조체, 공개 필드)를 영속 필드로 갖고 `Settings()`·`SetSettings()`로 바꾼다. `SetSettings`는 범위를 검증하고 하나라도 벗어나면 `InvalidArgument`로 전체를 거부한다(값 유지). Decal·반사 캡처는 필드가 적어 필드별 setter다(D1–D4와 같다).
 - 값이 바뀌면 Render 시스템 상태 다시 보내기를 표시한다(24.1절).
 - 파일(24.1절 파일 배치): `World/Environment/`에 클래스마다 헤더 하나(`SkyAtmosphereComponent.h`·`HeightFogComponent.h`·`DecalComponent.h`·`ReflectionCaptureComponent.h`·`Sphere`/`Box`/`PlaneReflectionCaptureComponent.h`와 Actor 7개), 설정·enum은 `SkyAtmosphereSettings.h`·`HeightFogSettings.h`·`ReflectionSourceType.h`. 후처리는 `World/PostProcess/`의 `PostProcessTypes.h`(enum)·`PostProcessSettings.h`(구조체·범위 검사)·`PostProcessBlending.h`(덮어쓰기)·`PostProcessComponent.h`다. `Private/`도 같은 폴더에 cpp를 하나씩 둔다.
-- Actor는 광원 Actor와 같은 규칙으로 PreAwake에서 root를 만든다(24.2.5절 — 같은 타입 root는 재사용, 다른 타입은 `InvalidArgument`). 켜고 끄기(`SetFogEnabled`·`IsFogEnabled` — root visible)는 `HeightFog`에만 있다. UE에서 replicated `bEnabled`가 있는 환경 Actor는 `AExponentialHeightFog`뿐이다(복제는 네트워크 단계). Actor 이름은 UE 접두만 뗐다(decal은 컴포넌트와 구별하려고 `DecalActor`).
+- Actor는 광원 Actor와 같은 규칙으로 root를 선언 subobject `Root`(SpawnActor부터 있다 — [Prefab](../Prefab/07-Pf1ClassSubobjects.ko.md) 10.7절, PF1e 2026-11-29)로 갖는다(24.2.5절). 켜고 끄기(`SetFogEnabled`·`IsFogEnabled` — 선언 root의 visible, 선언 root가 파괴됐으면 `InvalidArgument`)는 `HeightFog`에만 있다. UE에서 replicated `bEnabled`가 있는 환경 Actor는 `AExponentialHeightFog`뿐이다(복제는 네트워크 단계). Actor 이름은 UE 접두만 뗐다(decal은 컴포넌트와 구별하려고 `DecalActor`).
 
 ### 27.2 SkyAtmosphereComponent
 

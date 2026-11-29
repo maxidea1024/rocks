@@ -422,6 +422,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::StaticMeshActor::staticMeshComponent",
+      "id": "c5ad09bc20c64113b18e9ebf5f74c86b",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::MeshComponent",
       "id": "70d6a4d821104096959861418e8dbe11",

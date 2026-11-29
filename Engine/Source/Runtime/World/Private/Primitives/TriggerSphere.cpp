@@ -7,26 +7,24 @@
 #include <World/Primitives/TriggerBase.generated.h>
 #include <World/Primitives/TriggerSphere.generated.h>
 #include <World/Primitives/TriggerSphere.h>
-#include <World/ActorRootSetup.h>
+#include <Object/SubobjectDefaultsContext.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 // Trigger Actor TriggerSphere다(Docs/Design/EngineRuntime 24.3.7절, D2).
 namespace rocks {
 
-Result<void> TriggerSphere::OnFrameworkPreAwake() noexcept {
+Result<void> TriggerSphere::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
     // Trigger 색·profile·크기(UE TriggerActors.cpp:20–21·:179).
-    return actor_root_setup::PrepareRoot<SphereComponent>(
-        *this, [](SphereComponent& shape) noexcept {
-            shape.SetShapeColor(TriggerShapeColor);
-            if (auto profile =
-                    shape.SetCollisionProfileName(StringView(TriggerCollisionProfileName));
-                !profile) {
-                return profile;
-            }
+    return context.With(&TriggerSphere::collisionComponent, [](SphereComponent& shape) noexcept {
+        shape.SetShapeColor(TriggerShapeColor);
+        if (auto profile = shape.SetCollisionProfileName(StringView(TriggerCollisionProfileName));
+            !profile) {
+            return profile;
+        }
 
-            return shape.SetSphereRadius(TriggerSphereRadius);
-        });
+        return shape.SetSphereRadius(TriggerSphereRadius);
+    });
 }
 
 } // namespace rocks

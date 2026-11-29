@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Meta/Annotations.h>
+#include <Object/SubobjectDefaultsContext.h>
+#include <World/Lights/DirectionalLightComponent.h>
 #include <World/Actor.h>
 #include <World/Lights/Light.h>
 
@@ -19,8 +21,17 @@ public:
     explicit DirectionalLight(Allocator& allocator) noexcept : Light(allocator) {
     }
 
+    // 선언 root DirectionalLightComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다.
+    // 파괴되면 null).
+    ObjectHandle LightComponentHandle() const noexcept override {
+        return directionalLightComponent.Handle();
+    }
+
+    // 선언 root의 기본값을 정한다(Docs/Design/Prefab 10.2절 — SpawnActor·로드 instancing이 부른다).
+    static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
 protected:
-    Result<void> OnFrameworkPreAwake() noexcept final;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<DirectionalLightComponent> directionalLightComponent;
 };
 
 } // namespace rocks

@@ -48,6 +48,9 @@ struct CookContext {
     ObjectAccessContext access{};
     ObjectHandle package{};
     const AssetIndexEntry* entry = nullptr;
+    // 이 대상의 패키지 cookKey다(실행기가 Cook 전에 계산한 재사용 키 — 처리기가 쿠킹 패키지와
+    // 짝짓는 부가 Record의 키로 쓴다, Docs/Design/MaterialSystem 16절 MAS9).
+    Sha256Digest cookKey{};
     // 대상 프로파일과 그 출력 설정 SHA-256, 쿠커 버전이다(쿠킹 Summary 값).
     const TargetProfile* profile = nullptr;
     Sha256Digest profileSettings{};

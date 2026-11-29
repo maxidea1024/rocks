@@ -1,0 +1,74 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Result.h>
+#include <RenderData/ViewDesc.h>
+#include <RendererShaders/RendererShaderParameters.h>
+
+// 렌더러 view다(Docs/Design/Renderer 22.4절, 5.1절). ViewDesc에서 만든 double 행렬·frustum이다.
+// 좌표는 UE와 같다: translated world = world − 카메라 위치, view 공간 +X 오른쪽·+Y 위·+Z 전방,
+// reversed-Z 투영(원근은 무한 원평면).
+//
+// 사용 예:
+//   if (const char* reason = render::ValidateViewDesc(desc)) { ... }   // 계약 위반
+//   auto view = render::MakeRenderView(desc);   // 극단 입력이면 InvalidArgument
+//   render::FillViewConstants(view, previous, frame, constants);
+namespace rocks::render {
+
+// 원근 frustum 평면 수(옆 넷 — UE 주 view처럼 near 없음, 무한 원평면이라 far 없음)와 직교 평면
+// 수(옆 넷 + far)다.
+inline constexpr uint32 PerspectiveFrustumPlanes = 4;
+inline constexpr uint32 OrthographicFrustumPlanes = 5;
+
+struct RenderView {
+    ViewId id;
+    ViewProjection projection = ViewProjection::Perspective;
+    Vec3d cameraLocation;
+    Mat4d translatedWorldToView;
+    Mat4d viewToTranslatedWorld;
+    Mat4d viewToClip;
+    Mat4d clipToView;
+    // jitter가 없으므로(RS0 — TAA는 RS6) jitter 포함·없음이 같다.
+    Mat4d translatedWorldToClip;
+    Mat4d clipToTranslatedWorld;
+    // 화각 전체 각(라디안 x·y — 직교면 0)과 반의 tan(x, y)·그 역수(z, w — 직교면 1)다.
+    double fieldOfViewX = 0.0;
+    double fieldOfViewY = 0.0;
+    double tanHalfFov[2] = {1.0, 1.0};
+    double invTanHalfFov[2] = {1.0, 1.0};
+    // translated world의 frustum이다(안쪽 normal — 원근 평면 넷, 직교 다섯).
+    ConvexVolume<double> frustum;
+    // 가까운 평면(cm — 원근 nearPlane, 직교 orthoNearPlane)이다.
+    double nearPlane = 0.0;
+    IntVec2 renderSize;
+    IntVec2 bufferSize;
+    IntVec2 viewRectMin;
+    float time = 0.0f;
+    float realTime = 0.0f;
+    float deltaTime = 0.0f;
+    float preExposure = 1.0f;
+};
+
+// ViewDesc 계약 검사다(22.4절 개정 24 — 같은 packet 중복 id는 렌더러가 본다). 위반이면 영어 이유,
+// 아니면 nullptr다.
+ROCKS_RENDERER_API const char* ValidateViewDesc(const ViewDesc& desc) noexcept;
+
+// view를 만든다. 오류: InvalidArgument(ValidateViewDesc 위반, 또는 검사를 통과한 극단 입력 — 아주
+// 작은 화각·near·폭이나 아주 큰 폭 — 으로 투영·역행렬·frustum 평면이 유한하지 않음). 렌더러는 그
+// view를 계약 위반으로 뺀다.
+ROCKS_RENDERER_API Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept;
+
+// View 상수 CPU 값을 채운다(22.4절 — 21.8절 칸). previous는 이전 프레임 view(처음·cut·빠진
+// 프레임이면 current와 같은 값), frame은 렌더러 프레임 번호다.
+ROCKS_RENDERER_API void FillViewConstants(const RenderView& current, const RenderView& previous,
+                                          uint64 frame, ViewConstants& out) noexcept;
+
+// double 값을 상위·하위 float로 나눈다(high = float(v), low = float(v − high) — UE FDFScalar).
+ROCKS_RENDERER_API void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,
+                                         shader::ShaderFloat3& low) noexcept;
+
+} // namespace rocks::render

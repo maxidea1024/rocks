@@ -825,7 +825,8 @@ TEST(ShaderCore_LibraryRoundTrip) {
     memset(zeroed.Data() + FileShaAt, 0, Sha256Digest::Bytes);
     CHECK(view.FileSha256() == Sha256::Hash(zeroed.View()));
     // 머리 golden 몇 칸.
-    CHECK(memcmp(bytes.Data(), "RSHL", 4) == 0 && LoadLittleEndian<uint32>(bytes.Data() + 4) == 2);
+    CHECK(memcmp(bytes.Data(), "RSHL", 4) == 0 &&
+          LoadLittleEndian<uint32>(bytes.Data() + 4) == ShaderLibraryVersion);
     // v2(16.5절 SSD90): offset 115는 플랫폼 분류 비트다.
     CHECK(bytes[115] == (ShaderPlatformClassPc | ShaderPlatformClassMobile));
     CHECK(bytes[8] == 1 &&
@@ -1033,9 +1034,10 @@ TEST(ShaderCore_LibraryOpenRejectsCorruption) {
         },
         "value framing"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[b.Size() - 1] = 1; }, "code"));
-    // 머리: 종류·빈 byte·backend·형식 id·개수·오프셋.
+    // 머리: 종류·기능 등급(v3 offset 9 — Sm6 다음 값)·빈 byte·backend·형식 id·개수·오프셋.
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[8] = 2; }, "header"));
-    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[9] = 1; }, "header"));
+    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[9] = 3; }, "header"));
+    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 1; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[112] = 5; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[115] = 0x80; }, "platform classes"));
     // Engine 라이브러리의 머티리얼 묶음 항목(표본은 Project — 종류만 바꾼다).

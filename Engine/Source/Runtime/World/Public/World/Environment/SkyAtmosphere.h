@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Meta/Annotations.h>
+#include <World/Environment/SkyAtmosphereComponent.h>
 #include <World/Actor.h>
 
 namespace rocks {
@@ -19,8 +20,14 @@ public:
     explicit SkyAtmosphere(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
+    // 선언 root SkyAtmosphereComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다. 파괴되면
+    // null).
+    ObjectHandle SkyAtmosphereComponentHandle() const noexcept {
+        return skyAtmosphereComponent.Handle();
+    }
+
 protected:
-    Result<void> OnFrameworkPreAwake() noexcept final;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SkyAtmosphereComponent> skyAtmosphereComponent;
 };
 
 } // namespace rocks

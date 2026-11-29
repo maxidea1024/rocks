@@ -3,7 +3,7 @@
   "id": "D3D12_SM6",
   "status": "supported",
   "backend": "D3D12",
-  "processor": { "module": "ShaderFormatD3D", "version": 7 },
+  "processor": { "module": "ShaderFormatD3D", "version": 8 },
   "bindingConvention": 1,
   "tools": ["DirectXShaderCompiler"],
   "language": { "hlsl2021": true },
@@ -28,5 +28,6 @@
   "features": ["compute", "waveOperations", "vertexViewportLayerOutput", "typedUavLoad", "debugPixelUav"],
   "deviceRequirements": ["D3D_FEATURE_LEVEL_11_0", "D3D12_SHADER_MODEL_6_6", "D3D12_TYPED_UAV_LOAD_ADDITIONAL_FORMATS"],
   "platformClass": ["Pc"],
+  "capabilityTier": "Sm6",
   "producers": [{ "host": "windows-x64" }]
 }
