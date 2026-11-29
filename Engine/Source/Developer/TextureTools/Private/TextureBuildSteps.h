@@ -169,8 +169,9 @@ ROCKS_TEXTURETOOLS_API bool NeedAdjustColors(const AdjustParams& params) noexcep
 ROCKS_TEXTURETOOLS_API void AdjustColors(const AdjustParams& params, float* texels,
                                          usize count) noexcept;
 // 보정이 필요하면 level 전체를 행 단위로 보정한다(UE AdjustImageColors). 오류: 병렬 실행 오류.
-Result<void> AdjustLevel(const AdjustParams& params, Level& level,
-                         const TextureBuildExecution& execution = {}) noexcept;
+ROCKS_TEXTURETOOLS_API Result<void>
+AdjustLevel(const AdjustParams& params, Level& level,
+            const TextureBuildExecution& execution = {}) noexcept;
 // Bokeh 알파를 만든다(UE ComputeBokehAlpha — 평균 휘도를 0.25로 맞춘 배율과 A = 휘도). 오류: 할당
 // 실패(행 합 배열), 병렬 실행 오류.
 ROCKS_TEXTURETOOLS_API Result<void>
@@ -189,7 +190,7 @@ ROCKS_TEXTURETOOLS_API bool AlphaTransparent(const AdjustParams& params, bool bo
 namespace build_encode {
 
 // [0, 1]로 자르고 NaN은 0이다.
-float Clamp01NansTo0(float value) noexcept;
+ROCKS_TEXTURETOOLS_API float Clamp01NansTo0(float value) noexcept;
 // level을 choice 형식으로 부호화한다(12.17.5 3). 오류: 할당 실패, 인코더 오류.
 Result<void> Encode(Allocator& allocator, const Level& level, const TextureFormatChoice& choice,
                     const EncodeOptions& options, Array<uint8>& out) noexcept;
