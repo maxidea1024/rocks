@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRefs.h>
@@ -70,30 +71,17 @@ enum class TransformSpace : uint8 {
 };
 
 // Component의 경계다(UE FBoxSphereBounds — 위치 cm). 상자는 origin ± boxExtent이고 구는 origin
-// 중심 반지름 sphereRadius다.
-struct ComponentBounds {
-    Vec3d origin;
-    Vec3d boxExtent;
-    double sphereRadius = 0.0;
-};
+// 중심 반지름 sphereRadius다. 식과 구 반지름 규칙(BoundsSphereRule)은 Core BoxSphereBounds다.
+using ComponentBounds = BoxSphereBounds<double>;
 
-// 옮긴 bounds의 구 반지름 규칙이다(UE 클래스마다 식이 다르다 — Docs/Design/EngineRuntime 24.3.6·
-// 25.7절).
-enum class BoundsSphereRule : uint8 {
-    // min(R × 3×3 부분의 최대 열 길이, |새 extent|)(UE FBoxSphereBounds::TransformBy — Shape).
-    TransformedSphere,
-    // |새 extent|(UE FBoxSphereBounds(FBox::TransformBy) — 스플라인).
-    BoxExtent
-};
-
-// 지역 bounds를 affine 행렬(행 벡터 규약)로 옮긴다(UE FBoxSphereBounds::TransformBy(FMatrix) —
-// Core/Public/Math/BoxSphereBounds.h:498, Docs/Design/EngineRuntime 24.3.6절). 중심은 행렬로
-// 옮기고, extent는 |E.x·행0| + |E.y·행1| + |E.z·행2|, 구 반지름은 rule을 따른다(TransformedSphere는
-// UE가 행 0–2의 성분별 제곱합 — 열 길이 — 을 쓴다). CalcBounds 재정의(Shape·스플라인·메시 계열)가
-// 쓴다.
-ROCKS_WORLD_API ComponentBounds
+// 지역 bounds를 affine 행렬(행 벡터 규약)로 옮긴다(Core TransformBoxSphereBounds — UE
+// FBoxSphereBounds::TransformBy(FMatrix), Docs/Design/EngineRuntime 24.3.6절). CalcBounds
+// 재정의(Shape·스플라인·메시 계열)가 쓴다.
+inline ComponentBounds
 TransformComponentBounds(const ComponentBounds& local, const Mat4d& localToWorld,
-                         BoundsSphereRule rule = BoundsSphereRule::TransformedSphere) noexcept;
+                         BoundsSphereRule rule = BoundsSphereRule::TransformedSphere) noexcept {
+    return TransformBoxSphereBounds(local, localToWorld, rule);
+}
 
 // Transform 계층을 가진 Component다. 부모 기준 상대 Transform을 저장하고 월드 행렬은 필요할 때
 // 계산한다(dirty 플래그). 렌더·물리·카메라 Component의 기반이다.

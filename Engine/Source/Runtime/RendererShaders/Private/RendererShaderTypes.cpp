@@ -1,0 +1,185 @@
+#include <RendererShaders/RendererShaderTypes.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <ShaderCore/ShaderFormatTypes.h>
+#include <ShaderCore/ShaderParameterLayout.h>
+
+// 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
+// /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
+namespace rocks::render {
+
+namespace {
+
+constexpr LogCategory LogRendererShaders{"RendererShaders"};
+
+constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
+constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
+constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
+constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
+constexpr char StaticMeshVertexInputSource[] =
+    "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh";
+
+// traits 바이트의 고정 부분을 할당 없이 읽는다(머티리얼 MSR20 — 조합마다 불린다, 21.4절). 묶음
+// 원천(MaterialCook)이 묶음을 넣기 전에 traits를 읽기로 검사하므로(MaterialShaderBundle.traits
+// 계약) 실패는 계약 위반이다(셰이더 시스템 SSD86 — Log Error와 false).
+bool ReadTraits(Span<const uint8> bytes, material::MaterialShaderTraitsFixed& traits) noexcept {
+    usize consumed = 0;
+    const Result<void> read = material::ReadMaterialShaderTraitsFixed(bytes, traits, consumed);
+    if (!read || consumed != bytes.Size()) {
+        Log::Error(
+            LogRendererShaders,
+            "Material shader traits could not be read ({Error}, {Consumed} of {Size} bytes); "
+            "the material pass type is not compiled",
+            read ? StringView("trailing bytes") : StringView(ErrorCodeName(read.Error())),
+            static_cast<uint64>(consumed), static_cast<uint64>(bytes.Size()));
+        return false;
+    }
+
+    return true;
+}
+
+bool IsStaticMesh(shader::VertexInputTypeId vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash;
+}
+
+// 머티리얼 pass 타입 넷의 공통 거르기: 정점 입력 StaticMesh·지원 머티리얼, 그리고 pass 조건.
+template <bool (*PassCondition)(const material::MaterialShaderTraitsFixed&)>
+bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
+                               shader::VertexInputTypeId vertexInputType, uint32,
+                               const shader::ShaderFormatFacts& format) noexcept {
+    if (!IsStaticMesh(vertexInputType)) {
+        return false;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !RendererSupportsMaterial(traits, format)) {
+        return false;
+    }
+
+    // 엔진 기본 머티리얼은 pass 조건과 상관없이 모든 머티리얼 pass 타입을 컴파일한다(UE special
+    // 머티리얼 — 21.4절).
+    return traits.engineDefaultMaterial || PassCondition(traits);
+}
+
+bool Always(const material::MaterialShaderTraitsFixed&) noexcept {
+    return true;
+}
+
+// 엔진 타입의 거르기: 정점 입력 StaticMesh만.
+bool StaticMeshOnly(shader::VertexInputTypeId vertexInputType, uint32,
+                    const shader::ShaderFormatFacts&) noexcept {
+    return IsStaticMesh(vertexInputType);
+}
+
+constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeMaterialPass(shader::ShaderTypeName name, StringView source, StringView entry, uint32 stage,
+                 shader::ShaderMaterialShouldCompileFunction filter) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis;
+    desc.materialShouldCompile = filter;
+    desc.parameterLayouts = MeshPassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeEngineMeshPass(shader::ShaderTypeName name, StringView source,
+                                                    StringView entry, uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeVertexInputAxis;
+    desc.shouldCompile = &StaticMeshOnly;
+    desc.parameterLayouts = MeshPassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DepthPassVertexDesc =
+    MakeMaterialPass(DepthPassVertexType, DepthPassSource, "DepthPassVertex",
+                     shader::ShaderStageVertex, &MaterialPassShouldCompile<&DepthPassVertexNeeded>);
+constexpr shader::ShaderTypeDesc DepthPassPixelDesc =
+    MakeMaterialPass(DepthPassPixelType, DepthPassSource, "DepthPassPixel",
+                     shader::ShaderStagePixel, &MaterialPassShouldCompile<&DepthPassPixelNeeded>);
+constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc =
+    MakeMaterialPass(ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex",
+                     shader::ShaderStageVertex, &MaterialPassShouldCompile<&Always>);
+constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc =
+    MakeMaterialPass(ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel",
+                     shader::ShaderStagePixel, &MaterialPassShouldCompile<&Always>);
+constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
+    MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
+                       "DepthPositionOnlyVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc =
+    MakeEngineMeshPass(VelocityPositionOnlyVertexType, VelocitySource, "VelocityPositionOnlyVertex",
+                       shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc =
+    MakeEngineMeshPass(VelocityPositionOnlyPixelType, VelocitySource, "VelocityPositionOnlyPixel",
+                       shader::ShaderStagePixel);
+
+constexpr const shader::ShaderTypeDesc* Types[] = {
+    &DepthPassVertexDesc,          &DepthPassPixelDesc,          &ForwardOpaqueVertexDesc,
+    &ForwardOpaquePixelDesc,       &DepthPositionOnlyVertexDesc, &VelocityPositionOnlyVertexDesc,
+    &VelocityPositionOnlyPixelDesc};
+
+constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeShaderVertexInputType(
+    StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};
+
+} // namespace
+
+material::MaterialCapabilityTier
+MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept {
+    switch (format.capabilityTier) {
+    case shader::ShaderCapabilityTier::Mobile:
+        return material::MaterialCapabilityTier::Mobile;
+    case shader::ShaderCapabilityTier::Sm5:
+        return material::MaterialCapabilityTier::Sm5;
+    case shader::ShaderCapabilityTier::Sm6:
+        return material::MaterialCapabilityTier::Sm6;
+    }
+
+    // 형식 정의·라이브러리 읽기가 범위를 검사하므로 여기 오면 계약 위반이다.
+    Log::Error(LogRendererShaders, "Shader format {Format} has an unknown capability tier {Tier}",
+               format.FormatId(), static_cast<uint32>(format.capabilityTier));
+    return material::MaterialCapabilityTier::Mobile;
+}
+
+bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
+                              const shader::ShaderFormatFacts& format) noexcept {
+    if (traits.domain != MaterialDomain::Surface ||
+        (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked)) {
+        return false;
+    }
+
+    if (traits.shadingModels == 0 ||
+        (traits.shadingModels & ~RendererSupportedShadingModels) != 0) {
+        return false;
+    }
+
+    return static_cast<uint8>(MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.usesWpo || traits.usesPdo || traits.usesOpacityMask;
+}
+
+bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.usesOpacityMask || traits.usesPdo;
+}
+
+Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept {
+    return Span<const shader::ShaderTypeDesc* const>(Types);
+}
+
+Span<const shader::ShaderVertexInputType> RendererVertexInputTypes() noexcept {
+    return Span<const shader::ShaderVertexInputType>(VertexInputs);
+}
+
+} // namespace rocks::render

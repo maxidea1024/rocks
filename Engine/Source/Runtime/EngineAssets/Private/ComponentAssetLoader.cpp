@@ -1,0 +1,243 @@
+#include <Core/Move.h>
+#include <Engine/Engine.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ComponentAssetLoader)
+
+// 컴포넌트 에셋 로드다(Docs/Design/EngineRuntime 33장).
+namespace rocks {
+
+ComponentAssetLoader::ComponentAssetLoader(Allocator& allocator) noexcept
+    : allocator_(allocator), entries_(allocator) {
+}
+
+ComponentAssetLoader::~ComponentAssetLoader() {
+    // Initialize가 실패했거나 Deinitialize 없이 파괴되는 경우도 통지 창을 닫고 항목을 놓는다.
+    if (!closed_) {
+        closed_ = true;
+        if (inbox_) {
+            inbox_->owner = nullptr;
+        }
+
+        entries_.Clear();
+    }
+}
+
+WorldSubsystemType ComponentAssetLoader::Type() noexcept {
+    WorldSubsystemType type;
+    type.key = SubsystemKeyOf<ComponentAssetLoader>();
+    type.name = "ComponentAssetLoader";
+    type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
+        auto created = UniquePtr<ComponentAssetLoader>::TryMake(allocator, allocator);
+        if (!created) {
+            return Result<UniquePtr<WorldSubsystem>>::Failure(created.Error());
+        }
+
+        return Result<UniquePtr<WorldSubsystem>>::Success(
+            UniquePtr<WorldSubsystem>(Move(created.Value())));
+    };
+    return type;
+}
+
+Result<void> ComponentAssetLoader::Initialize(World& world) noexcept {
+    auto inbox = SharedPtr<Inbox>::TryMake(allocator_);
+    if (!inbox) {
+        return Result<void>::Failure(inbox.Error());
+    }
+
+    inbox_ = Move(inbox.Value());
+    inbox_->owner = this;
+    world_ = &world;
+    if (auto* assets = GetEngineSubsystem<EngineAssetsSubsystem>(world)) {
+        manager_ = &assets->Manager();
+    }
+
+    return Result<void>::Success();
+}
+
+void ComponentAssetLoader::Deinitialize(World& world) noexcept {
+    (void)world;
+    closed_ = true;
+    if (inbox_) {
+        inbox_->owner = nullptr;
+    }
+
+    // 티켓을 놓으면 AssetManager가 다음 Pump에 Cancelled를 보내지만 inbox가 닫혀 무동작이다.
+    entries_.Clear();
+    stats_.pending = 0;
+    stats_.held = 0;
+}
+
+Result<void> ComponentAssetLoader::BindManager(AssetManager& manager) noexcept {
+    if (manager_ == &manager) {
+        return Result<void>::Success();
+    }
+
+    // 항목은 묶인 manager가 있어야 생기므로 묶이지 않은 loader에는 항목이 없다.
+    if (manager_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    manager_ = &manager;
+    return Result<void>::Success();
+}
+
+Result<void> ComponentAssetLoader::Request(ObjectHandle component, uint32 slot, AssetId asset,
+                                           TypeId expectedType,
+                                           ComponentAssetReadyFn ready) noexcept {
+    if (component.IsNull() || asset.IsNull() || ready == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (closed_ || !inbox_) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    // 교체: 옛 항목을 먼저 놓는다(옛 티켓의 늦은 callback은 serial이 달라 버린다 — 33.3절 3).
+    Release(component, slot);
+    if (manager_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    AssetRequest request;
+    request.id = asset;
+    request.expectedType = expectedType;
+    auto ticket = manager_->RequestAsset(request);
+    if (!ticket) {
+        return Result<void>::Failure(ticket.Error());
+    }
+
+    const Key key{component, slot};
+    Entry entry;
+    entry.serial = nextSerial_++;
+    entry.asset = asset;
+    entry.ready = ready;
+    entry.ticket = Move(ticket.Value());
+    const uint64 serial = entry.serial;
+    if (auto inserted = entries_.Insert(key, Move(entry)); !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    Entry* stored = entries_.Find(key);
+    auto callback = AssetReadyCallback::TryCreate(
+        allocator_,
+        [inbox = inbox_, key, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+            // loader가 사라진 뒤(World 종료)면 받은 lease를 놓기만 한다(33.3절 5).
+            if (inbox->owner != nullptr) {
+                inbox->owner->OnReady(key, serial, Move(lease));
+            }
+        });
+    if (!callback) {
+        (void)entries_.Erase(key);
+        return Result<void>::Failure(callback.Error());
+    }
+
+    // 등록이 실패하면 callback은 등록되지 않으므로 항목(티켓)을 지워도 늦은 통지가 없다.
+    if (auto registered = manager_->OnReady(stored->ticket, TaskLane::Game, Move(callback.Value()));
+        !registered) {
+        (void)entries_.Erase(key);
+        return registered;
+    }
+
+    ++stats_.requests;
+    ++stats_.pending;
+    return Result<void>::Success();
+}
+
+void ComponentAssetLoader::Drop(const Entry& entry) noexcept {
+    if (entry.state == EntryState::Pending) {
+        --stats_.pending;
+    } else if (entry.state == EntryState::Held) {
+        --stats_.held;
+    }
+}
+
+void ComponentAssetLoader::Release(ObjectHandle component, uint32 slot) noexcept {
+    const Key key{component, slot};
+    Entry* entry = entries_.Find(key);
+    if (entry == nullptr) {
+        return;
+    }
+
+    Drop(*entry);
+    (void)entries_.Erase(key);
+}
+
+void ComponentAssetLoader::ReleaseAll(ObjectHandle component) noexcept {
+    if (component.IsNull() || entries_.IsEmpty()) {
+        return;
+    }
+
+    auto erased = entries_.EraseIf([this, component](const Key& key, const Entry& entry) noexcept {
+        if (key.component != component) {
+            return false;
+        }
+
+        Drop(entry);
+        return true;
+    });
+    // 통지 함수 안에서 부르면 순회 중이 아니므로 Busy가 나지 않는다(이 함수만 순회한다).
+    (void)erased;
+}
+
+const AssetLease* ComponentAssetLoader::FindLease(ObjectHandle component,
+                                                  uint32 slot) const noexcept {
+    const Entry* entry = entries_.Find(Key{component, slot});
+    if (entry == nullptr || entry->state != EntryState::Held || !entry->lease.IsValid()) {
+        return nullptr;
+    }
+
+    return &entry->lease;
+}
+
+bool ComponentAssetLoader::IsPending(ObjectHandle component, uint32 slot) const noexcept {
+    const Entry* entry = entries_.Find(Key{component, slot});
+    return entry != nullptr && entry->state == EntryState::Pending;
+}
+
+ComponentAssetLoaderStats ComponentAssetLoader::Stats() const noexcept {
+    return stats_;
+}
+
+void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept {
+    Entry* entry = entries_.Find(key);
+    // 교체·해제된 옛 요청의 callback(Cancelled·늦은 성공)은 버린다(받은 lease는 여기서 놓인다).
+    if (entry == nullptr || entry->serial != serial || entry->state != EntryState::Pending) {
+        ++stats_.staleNotices;
+        return;
+    }
+
+    ComponentAssetReady ready;
+    ready.world = world_;
+    ready.component = key.component;
+    ready.slot = key.slot;
+    ready.asset = entry->asset;
+    const ComponentAssetReadyFn notify = entry->ready;
+    --stats_.pending;
+    // 통지 동안 lease는 지역 값이다(통지 함수가 Request·Release로 표를 바꿔도 안전 — 33.3절 2).
+    AssetLease local;
+    if (lease) {
+        local = Move(lease.Value());
+        entry->state = EntryState::Held;
+        ++stats_.held;
+        ready.manager = manager_;
+        ready.lease = &local;
+    } else {
+        entry->state = EntryState::Failed;
+        ++stats_.failed;
+        ready.error = lease.Error();
+    }
+
+    notify(ready);
+    if (!local.IsValid()) {
+        return;
+    }
+
+    // 항목이 그대로면 lease를 돌려놓는다. 통지 함수가 그 slot을 놓았거나 바꿨으면 여기서 놓인다.
+    if (Entry* after = entries_.Find(key); after != nullptr && after->serial == serial) {
+        after->lease = Move(local);
+    }
+}
+
+} // namespace rocks

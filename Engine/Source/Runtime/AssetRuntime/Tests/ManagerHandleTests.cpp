@@ -124,6 +124,69 @@ TEST(AssetManager_DroppedTicketCancelsAndFailureCarriesDiagnostic) {
     CHECK(cancelled.calls == 1);
 }
 
+// lease 복제(11.7절 14 — CL-R1): 같은 단위에 lease가 하나 더 생기고, 원본을 놓거나 원본 scope를
+// Revoke해도 복제본이 상주를 붙잡는다. 복제본을 다른 스레드에서 소멸하면 다음 Pump에서 풀린다.
+// 오류: 빈·회수 lease StaleHandle, 다른 스레드 WrongThread, Shutdown 뒤 ShuttingDown. AssetLease는
+// lane 전달 가능이다.
+TEST(AssetManager_DuplicateLease) {
+    static_assert(LaneTransferable<AssetLease>);
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    rig.scene.Add(1);
+    REQUIRE(rig.Cook());
+    REQUIRE(rig.Start());
+    auto scope = rig.manager->CreateScope();
+    REQUIRE(scope);
+    AssetRequest request;
+    request.id = FixedId(1);
+    request.scope = &scope.Value();
+    auto loaded = rig.manager->LoadBlocking(request, "ManagerHandleTests");
+    REQUIRE(loaded);
+    AssetLease original = Move(loaded.Value());
+    auto copied = rig.manager->DuplicateLease(original);
+    REQUIRE(copied);
+    AssetLease copy = Move(copied.Value());
+    CHECK(copy.IsValid() && copy.Asset() == FixedId(1) && copy.Object() == original.Object());
+    CHECK(rig.UnitOf(1).info.leases == 2);
+
+    // 원본 scope Revoke: 원본은 회수되고 복제본은 남는다.
+    REQUIRE(scope.Value().Revoke());
+    CHECK(!original.IsValid() && copy.IsValid());
+    CHECK(rig.manager->DuplicateLease(original).Error() == ErrorCode::StaleHandle);
+    CHECK(rig.manager->DuplicateLease(AssetLease()).Error() == ErrorCode::StaleHandle);
+    REQUIRE(rig.Pump());
+    CHECK(rig.IsLoaded(1) && rig.UnitOf(1).info.leases == 1);
+
+    // 다른 스레드: 복제는 WrongThread, 소멸은 되고 다음 Pump가 반영한다.
+    struct OffThread {
+        AssetManager* manager;
+        AssetLease* lease;
+        ErrorCode duplicate;
+    } off{rig.manager.Get(), &copy, ErrorCode::None};
+    platform::Thread thread;
+    REQUIRE(thread.Start(
+                [](void* context) noexcept {
+                    auto& state = *static_cast<OffThread*>(context);
+                    auto result = state.manager->DuplicateLease(*state.lease);
+                    state.duplicate = result ? ErrorCode::None : result.Error();
+                    *state.lease = AssetLease();
+                },
+                &off) == platform::ThreadStatus::Success);
+    (void)thread.Join();
+    CHECK(off.duplicate == ErrorCode::WrongThread && !copy.IsValid());
+    REQUIRE(rig.Settle());
+    CHECK(!rig.IsLoaded(1));
+
+    // Shutdown 뒤 ShuttingDown.
+    AssetRequest again;
+    again.id = FixedId(1);
+    auto reloaded = rig.manager->LoadBlocking(again, "ManagerHandleTests");
+    REQUIRE(reloaded);
+    REQUIRE(rig.manager->Shutdown());
+    CHECK(rig.manager->DuplicateLease(reloaded.Value()).Error() == ErrorCode::ShuttingDown);
+}
+
 // scope Revoke(11.7절 7): 그 scope의 진행 중 callback은 ScopeClosed를 한 번 받고, lease는 회수되며
 // (IsValid false — 소멸은 무동작), 새 요청은 ScopeClosed다. 다른 scope의 같은 에셋 lease는
 // 그대로다. scope의 소멸도 Revoke다.

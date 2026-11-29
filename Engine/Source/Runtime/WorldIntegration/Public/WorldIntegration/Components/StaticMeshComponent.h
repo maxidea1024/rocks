@@ -5,16 +5,21 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Components/StaticMeshLoadInfo.h>
 
 namespace rocks {
 
+struct ComponentAssetReady;
+
 // 정적 메시를 그리는 컴포넌트다(UE UStaticMeshComponent — Docs/Design/EngineRuntime 30.3절).
-// 데이터만 있다: 메시 로드·렌더 proxy·충돌은 나중이다(30.6절). 메시 참조는
-// SoftObjectRef<StaticMesh>다.
+// 메시 참조는 SoftObjectRef<StaticMesh>다. 렌더 proxy·충돌은 나중이다(30.6절).
 //
-// 로드 정보: 메시 로드 시스템이 lease를 얻은 뒤 ApplyLoadedMeshInfo로 확장 bounds와 슬롯 수만
-// 값으로 복사한다(에셋 객체를 쥐지 않는다 — Registry 수명이 다르다). 저장하지 않는 런타임 상태이고
-// SetStaticMesh가 바뀌면 지운다. 정보가 없으면 bounds는 위치의 점이다(UE CalcBounds — 메시 없음).
+// 메시 로드(33장): World에 ComponentAssetLoader가 있으면 등록 때 메시를 요청하고(slot
+// StaticMeshAssetSlot), 준비 통지가 로드 사본(StaticMeshLoadInfo — 확장 bounds·슬롯 수)을
+// ApplyLoadedMeshInfo로 넣는다(에셋 객체를 쥐지 않는다 — Registry 수명이 다르다). 요청이 대기
+// 중이면 IsReadyToStart가 거짓이다(소유 Actor 시작을 미룬다 — ERD78). 등록된 동안 SetStaticMesh가
+// 값을 바꾸면 사본을 지우고 다시 요청한다. 사본은 저장하지 않는 런타임 상태다. 사본이 없으면
+// bounds는 위치의 점이다(UE CalcBounds — 메시 없음).
 //
 // 규약: setter는 값 검증 실패면 InvalidArgument이고 값을 바꾸지 않는다. Mobility는 SetStaticMesh만
 // 본다(UE SetStaticMesh — 게임 초기화 뒤 Static이면 거부, 진단 StaticComponentDataChanged). 바뀌면
@@ -34,6 +39,8 @@ class ROCKS_WORLDINTEGRATION_API StaticMeshComponent : public MeshComponent {
     ROCKS_GENERATED_BODY()
 
 public:
+    // 메시 로드 slot이다(ComponentAssetLoader 키 — 33.3절).
+    static constexpr uint32 StaticMeshAssetSlot = 0;
     // 클래스 기본 충돌 profile(UE StaticMeshComponent.cpp:206 BlockAllDynamic)이다.
     static constexpr const char* StaticMeshCollisionProfileName = "BlockAllDynamic";
     // UE 생성자 기본값(StaticMeshComponent.cpp:208–231)이다.
@@ -63,31 +70,46 @@ public:
         return staticMesh_;
     }
 
-    // 메시를 바꾼다(같은 값이면 아무것도 하지 않는다). 바뀌면 로드 정보를 지우고 bounds를
-    // 무효화한다. 오류: 게임 초기화 뒤 Static(InvalidArgument + StaticComponentDataChanged), 잘못된
-    // soft 참조 값, 할당 실패.
+    // 메시를 바꾼다(같은 값이면 아무것도 하지 않는다). 바뀌면 로드 사본을 지우고 bounds를
+    // 무효화하며, 등록된 동안이면 옛 요청을 놓고 새 메시를 요청한다(33.3절 — null이면 놓기만).
+    // 오류: 게임 초기화 뒤 Static(InvalidArgument + StaticComponentDataChanged), 잘못된 soft 참조
+    // 값, 할당 실패. 요청 실패는 오류가 아니다(Warning 뒤 사본 없이 둔다 — 33.4절).
     Result<void> SetStaticMesh(const SoftObjectRef<StaticMesh>& mesh) noexcept;
 
-    // 로드된 메시의 확장 bounds(StaticMeshExtendedBounds)와 슬롯 수를 복사한다(30.3절). 메시 로드
-    // 시스템이 lease를 얻은 뒤 요청에 쓴 참조(requested)와 함께 부른다. mesh를 쥐지 않는다. 오류:
-    // requested가 null이거나 지금 staticMesh와 다름(InvalidArgument — 늦게 끝난 옛 요청, 값 유지).
-    Result<void> ApplyLoadedMeshInfo(const SoftObjectRef<StaticMesh>& requested,
-                                     const StaticMesh& mesh) noexcept;
+    // 로드 사본을 넣는다(30.3절). 로드 통지가 요청한 에셋(requested)과 함께 부른다. 넣으면 bounds를
+    // 무효화하고 Render 다시 만들기를 표시하며 물리 상태가 있으면 다시 만든다(33.4절 — UE
+    // SetStaticMesh). 오류: requested가 null이거나 지금 staticMesh(경로 없는 대표 에셋)와 다름
+    // (InvalidArgument — 늦게 끝난 옛 요청, 값 유지).
+    Result<void> ApplyLoadedMeshInfo(AssetId requested, StaticMeshLoadInfo&& info) noexcept;
 
-    // 로드 정보를 지운다(bounds 무효화·Render 다시 보내기). 메시를 놓을 때 로드 시스템이 부른다.
+    // 로드 사본을 지운다(bounds 무효화·렌더 상태 갱신·물리 상태 다시 만들기 — 33.4절).
     void ClearLoadedMeshInfo() noexcept;
+
+    // 메시 요청이 통지를 기다리는지다(IsReadyToStart가 본다 — ERD78). loader 항목에서 읽으므로
+    // 다른 코드가 slot을 놓아도 어긋나지 않는다. World 밖·등록 전·loader 없음이면 거짓이다.
+    bool IsMeshLoadPending() const noexcept;
+
+    // 메시 요청이 대기 중이면 거짓이다(17.4절 CR4 — 소유 Actor 시작을 미룬다).
+    bool IsReadyToStart() const noexcept override {
+        return !IsMeshLoadPending() && MeshComponent::IsReadyToStart();
+    }
 
     bool HasLoadedMeshInfo() const noexcept {
         return loadedMeshInfo_;
     }
 
     usize LoadedMeshMaterialSlotCount() const noexcept {
-        return loadedMeshSlotCount_;
+        return loadedMesh_.materialSlotCount;
+    }
+
+    // 로드 사본이다(없으면 기본값 — HasLoadedMeshInfo로 확인한다).
+    const StaticMeshLoadInfo& LoadedMeshInfo() const noexcept {
+        return loadedMesh_;
     }
 
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials — 메시가 없으면 0).
     usize NumMaterials() const noexcept override {
-        return loadedMeshInfo_ ? loadedMeshSlotCount_ : 0;
+        return loadedMeshInfo_ ? loadedMesh_.materialSlotCount : 0;
     }
 
     // --- LOD ---
@@ -311,12 +333,18 @@ public:
 protected:
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
     usize SlotOverlayLimit() const noexcept override {
-        return loadedMeshInfo_ ? loadedMeshSlotCount_ : static_cast<usize>(MaxMaterialSlots);
+        return loadedMeshInfo_ ? loadedMesh_.materialSlotCount
+                               : static_cast<usize>(MaxMaterialSlots);
     }
 
     // 로드 정보의 확장 bounds × boundsScale이다(UE CalcBounds — StaticMeshComponent.cpp:662).
     // 정보가 없으면 거짓(위치의 점).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+
+    // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
+    Result<void> OnRegister() noexcept override;
+    // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).
+    void OnUnregister() noexcept override;
 
     // profile을 바꾸면 메시 기본 충돌을 끈다(UE SetCollisionProfileName — :2621).
     void OnCollisionProfileNameSet() noexcept override {
@@ -367,10 +395,21 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "streamingDistanceMultiplier")
     float streamingDistanceMultiplier_ = 1.0f;
 
-    // 로드 정보(저장하지 않는다 — 30.3절).
+    // 메시 로드 통지 함수다(33.4절 — 에셋 범위에서 사본, World 범위에서 넣기).
+    static void OnMeshReady(const ComponentAssetReady& ready) noexcept;
+    // staticMesh를 요청한다(null이면 요청 없음 — 옛 요청 놓기는 호출자가 한다). 실패는
+    // Warning이고 대기하지 않는다(33.4절).
+    void RequestMeshLoad() noexcept;
+    // 메시 요청을 놓는다(대기 해제·lease 놓기).
+    void ReleaseMeshLoad() noexcept;
+    // 사본이 바뀐 뒤 시스템 상태를 갱신한다(렌더 갱신·물리 다시 만들기 — 33.4절).
+    void OnLoadedMeshChanged() noexcept;
+    // 시스템 상태 하나를 지금 다시 만든다(실패는 Warning — 조용히 넘기지 않는다).
+    void RecreateLoadedMeshState(SystemStateKind kind) noexcept;
+
+    // 로드 사본(저장하지 않는다 — 30.3절).
     ROCKS_NATIVE() bool loadedMeshInfo_ = false;
-    ROCKS_NATIVE() usize loadedMeshSlotCount_ = 0;
-    ROCKS_NATIVE() ComponentBounds loadedMeshBounds_ {};
+    ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_ {};
 };
 
 } // namespace rocks

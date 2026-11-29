@@ -9,6 +9,7 @@
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <RenderData/MaterialEnums.h>
 
@@ -65,5 +66,12 @@ ROCKS_MATERIALSCHEMA_API Result<void> WriteMaterialShaderTraits(const MaterialSh
 ROCKS_MATERIALSCHEMA_API Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes,
                                                                MaterialShaderTraits& out,
                                                                usize& consumed) noexcept;
+
+// 정규 바이트의 고정 부분만 해석한다(16절 MSR20 — 할당하지 않는다: custom 출력 이름은 길이만
+// 검사하고 건너뛰고 수만 준다. pass 셰이더 타입 거르기가 조합마다 부른다). consumed는 읽은 byte
+// 수(이름 포함)다. 오류: 버전·열거 값·길이가 맞지 않음 CorruptData.
+ROCKS_MATERIALSCHEMA_API Result<void> ReadMaterialShaderTraitsFixed(Span<const uint8> bytes,
+                                                                    MaterialShaderTraitsFixed& out,
+                                                                    usize& consumed) noexcept;
 
 } // namespace rocks::material

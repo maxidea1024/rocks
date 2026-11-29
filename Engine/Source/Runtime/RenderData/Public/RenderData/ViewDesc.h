@@ -1,0 +1,51 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/RenderIds.h>
+
+// view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
+// — translated world = world − 카메라, view 공간 +X 오른쪽·+Y 위·+Z 전방, reversed-Z).
+namespace rocks::render {
+
+enum class ViewProjection : uint8 {
+    Perspective = 0,
+    Orthographic = 1
+};
+
+// 직교 기본 near·far(cm — UE OrthoNearClipPlane·OrthoFarClipPlane 기본값)다.
+inline constexpr double DefaultOrthoNearPlane = 0.0;
+inline constexpr double DefaultOrthoFarPlane = 2097152.0;
+
+struct ViewDesc {
+    ViewId id;
+    Vec3d cameraLocation;
+    // UE pitch·yaw·roll(도)이다.
+    Rotator<double> cameraRotation;
+    ViewProjection projection = ViewProjection::Perspective;
+    // 원근: 수평 화각(라디안)과 가까운 평면(cm)이다.
+    double horizontalFov = 1.5707963267948966;
+    double nearPlane = 10.0;
+    // 직교: 보이는 폭(cm)과 near·far(cm)다.
+    double orthoWidth = 0.0;
+    double orthoNearPlane = DefaultOrthoNearPlane;
+    double orthoFarPlane = DefaultOrthoFarPlane;
+    // render 크기·render target 버퍼 크기(≥ render)·view 사각형 왼쪽 위(픽셀 — UE FIntPoint)다.
+    IntVec2 renderSize;
+    IntVec2 bufferSize;
+    IntVec2 viewRectMin;
+    // 게임 시간·실시간·프레임 간격(초)이다.
+    float time = 0.0f;
+    float realTime = 0.0f;
+    float deltaTime = 0.0f;
+    // 첫 프레임·카메라 컷이면 참이다(이전 값 = 현재, history를 버린다).
+    bool cut = false;
+    // 거울 view면 −1(RS0은 +1만 받는다 — 22.4절)이다.
+    float cullingSign = 1.0f;
+    // 노출 전 배율이다(RS6 노출 전에는 1).
+    float preExposure = 1.0f;
+};
+
+} // namespace rocks::render

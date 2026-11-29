@@ -13,8 +13,9 @@
 // 놓아야 한다.
 namespace rocks::engine_audio_detail {
 
-// bulk를 감싼 payload를 만든다. 오류: 빈 bulk InvalidArgument, 할당 실패.
-Result<SharedPtr<SoundStreamedPayload>> MakeStreamedBulkPayload(Allocator& allocator,
-                                                                StreamedBulk bulk) noexcept;
+// bulk를 감싼 payload를 만든다. 오류: 빈 bulk InvalidArgument, 할당 실패. 시험(AudioSidecarTests)이
+// 부르므로 export한다(BuildTargets BS8d5 — Modular 시험용 내부 export).
+ROCKS_ENGINEAUDIO_API Result<SharedPtr<SoundStreamedPayload>>
+MakeStreamedBulkPayload(Allocator& allocator, StreamedBulk bulk) noexcept;
 
 } // namespace rocks::engine_audio_detail

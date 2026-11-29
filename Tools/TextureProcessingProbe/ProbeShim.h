@@ -132,6 +132,10 @@ struct FLinearColor {
     FLinearColor(float r, float g, float b, float a = 1.0f) : R(r), G(g), B(b), A(a) {
     }
 
+    // UE Color.h sRGBToLinearTable(잘라 온 구간 그대로)과 Color.cpp Pow22OneOver255Table 선언이다.
+#include "ColorTables.inc"
+    static float Pow22OneOver255Table[256];
+
     float& Component(int32 index) {
         return (&R)[index];
     }

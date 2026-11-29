@@ -1,0 +1,29 @@
+// Forward+ 불투명 base pass다(머티리얼 셰이더 타입 ForwardOpaqueVertex·ForwardOpaquePixel — Docs/Design/
+// Renderer 21.3절, UE BasePassVertexShader.usf·BasePassPixelShader.usf). RS0은 Unlit만이다: SceneColor
+// (RGBA16Float)에 emissive × pre-exposure를 쓴다(UE Unlit은 emissive를 장면 색에 그대로 쓰고 불투명의
+// alpha는 확산 세기 — Unlit은 0, BasePassPixelShader.usf:2486–2496). RS1이 같은 타입에 DefaultLit 조명을
+// 더한다. 마스크면 늘 clip하고(prepass 없는 프로필 — 21.12절), PDO면 prepass와 같은 깊이를 쓴다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+
+VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                        out float4 sceneColor : SV_Target0
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+                        ,
+                        out float depth : SV_Depth
+#endif
+) {
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    sceneColor = float4(surface.emissive, 0.0) * preExposure;
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    depth = MeshPassPixelDepthOffsetDepth(inputs);
+#endif
+}

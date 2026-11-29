@@ -293,7 +293,7 @@ TEST(ShaderFormat_RejectsUnknownProperties) {
     CHECK(FailsWith("D3D12_SM6", "\"shaderModel\": \"6_6\",",
                     "\"shaderModel\": \"6_6\", \"esslVersion\": 320,",
                     ShaderFormatErrorCode::UnknownProperty, "compiler.esslVersion"));
-    CHECK(FailsWith("D3D12_SM6", "\"version\": 7 }", "\"version\": 7, \"name\": \"x\" }",
+    CHECK(FailsWith("D3D12_SM6", "\"version\": 8 }", "\"version\": 8, \"name\": \"x\" }",
                     ShaderFormatErrorCode::UnknownProperty, "processor.name"));
     // uniformVectors는 GLES 에뮬레이션만의 상한이다.
     CHECK(FailsWith("VULKAN_SM5", "\"rootConstantBytes\": 128",
@@ -437,7 +437,7 @@ TEST(ShaderFormat_DefinitionDigestFollowsFileBytes) {
     const char* const changes[][2] = {
         {"\"storageImages\": 4,", "\"storageImages\": 3,"},
         {"\"hlsl2021\": true", "\"hlsl2021\": false"},
-        {"\"version\": 6 }", "\"version\": 7 }"},
+        {"\"version\": 7 }", "\"version\": 8 }"},
         {"\"bindingConvention\": 1,", "\"bindingConvention\":  1,"},
     };
     for (const auto& change : changes) {
@@ -447,5 +447,43 @@ TEST(ShaderFormat_DefinitionDigestFollowsFileBytes) {
         REQUIRE(ParseShaderFormatDefinition(changed.View(), "VULKAN_SM5", definition));
         CHECK(!(definition.sha256 == first.sha256));
     }
+}
+
+// 기능 등급(12.1절 개정 73, 머티리얼 MSR9)은 DXC 셰이더 모델과 따로다: VULKAN_SM5·METAL_SM5는 DXC
+// 6_0으로 컴파일하지만 UE처럼 SM5 등급이다(SP_VULKAN_SM5·SP_METAL_SM5 = ERHIFeatureLevel::SM5).
+TEST(ShaderFormat_CapabilityTierIsSeparateFromShaderModel) {
+    LoadedFormats loaded;
+    REQUIRE(loaded.Load(
+        {"D3D12_SM6", "D3D11_SM5", "VULKAN_SM5", "METAL_SM5", "GLES31_PC", "GLES31_ANDROID"}));
+    const struct {
+        const char* id;
+        ShaderCapabilityTier tier;
+    } expected[] = {{"D3D12_SM6", ShaderCapabilityTier::Sm6},
+                    {"D3D11_SM5", ShaderCapabilityTier::Sm5},
+                    {"VULKAN_SM5", ShaderCapabilityTier::Sm5},
+                    {"METAL_SM5", ShaderCapabilityTier::Sm5},
+                    {"GLES31_PC", ShaderCapabilityTier::Mobile},
+                    {"GLES31_ANDROID", ShaderCapabilityTier::Mobile}};
+    for (const auto& entry : expected) {
+        const ShaderFormatDefinition* definition = Find(loaded, entry.id);
+        REQUIRE(definition != nullptr);
+        CHECK(definition->capabilityTier == entry.tier);
+        CHECK(MakeShaderFormatFacts(*definition).capabilityTier == entry.tier);
+    }
+
+    CHECK(Find(loaded, "VULKAN_SM5")->compiler.shaderModel.major == 6);
+
+    // 음성 대조: 없음, 어휘 밖, Mobile 분류인데 Mobile 등급이 아님, 데스크톱인데 Mobile 등급,
+    // 셰이더 모델 5인데 Sm6.
+    CHECK(FailsWith("D3D12_SM6", "  \"capabilityTier\": \"Sm6\",\n", "",
+                    ShaderFormatErrorCode::MissingProperty, "capabilityTier"));
+    CHECK(FailsWith("D3D12_SM6", "\"capabilityTier\": \"Sm6\"", "\"capabilityTier\": \"SM6\"",
+                    ShaderFormatErrorCode::InvalidValue, "capabilityTier"));
+    CHECK(FailsWith("GLES31_PC", "\"capabilityTier\": \"Mobile\"", "\"capabilityTier\": \"Sm5\"",
+                    ShaderFormatErrorCode::InvalidValue, "capabilityTier"));
+    CHECK(FailsWith("VULKAN_SM5", "\"capabilityTier\": \"Sm5\"", "\"capabilityTier\": \"Mobile\"",
+                    ShaderFormatErrorCode::InvalidValue, "capabilityTier"));
+    CHECK(FailsWith("D3D11_SM5", "\"capabilityTier\": \"Sm5\"", "\"capabilityTier\": \"Sm6\"",
+                    ShaderFormatErrorCode::InvalidValue, "capabilityTier"));
 }
 } // namespace shader_format_definition_tests_file

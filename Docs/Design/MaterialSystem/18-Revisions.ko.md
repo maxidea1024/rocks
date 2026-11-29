@@ -4,6 +4,9 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 46(초안) | 2026-11-29 | 12.8절 MS3f: 실제 사슬 시험(처리기 → 묶음 원천 → RendererShaders 타입 Project 라이브러리 컴파일), `[branch]` 경고는 UE와 같아 유지, 텍스처 예산 MS-T10은 MS3f2로 분리, 형식 등급은 pass 거르기 소유 |
+| 45(초안) | 2026-11-28 | MS3d3 교차 리뷰 반영(9.5·12.8·19.11절): static 변형 판정 = 부모 있음 + UE `HasOverridenBaseProperties` 11칸(부모 값 대조는 MS6), 파라미터 표 문서별 1회 훑기·키 순 삽입·할당 없는 조회·읽기 실패 InvalidArgument·이름 정규 선택, 공개 `CompareParameterKeys`·`ValidateMaterialParameterTable`, 미적중도 해석본, artifact 같음은 정규 byte, 설정 키 형식 사실 = 번역 대상 키 byte, verify Put Conflict는 NuggetMismatch, 루트 경고 related = 대상, cookKey 0 거부, CookRun setting 포화 |
+| 44(초안) | 2026-11-28 | 12.8절 MS3d4 뒤: Record 정점 입력 id = `ShaderTypeNameHash(usage 이름)`(RS0a), 할당 없는 traits 고정 부분 읽기 `ReadMaterialShaderTraitsFixed`(rocks-80 MSR20) |
 | 43(초안) | 2026-11-28 | MS3d2 교차 리뷰 반영(12.2·12.8절): 값 목록을 구현 part 0–14로, 런타임 형은 모두 MaterialSchema, 프로그램 계약 상수 `MaterialConstantProgram.h`(컴파일러도 사용), Parameter·Texture 즉시값 [3]은 artifact 번호(번역 표 순) 그대로, `ValidateMaterialArtifact`(로드 검증), 파라미터 표에서 그룹·순위 제외(UE 에디터 정보), CPD 파라미터는 처리기가 그래프를 훑어 넣음, 해석 의미 검사 보강(연산 집합·형·칸·출처·컬렉션) |
 | 42(초안) | 2026-11-28 | MS3d1 구현과 교차 리뷰 반영(12.8절): 충돌은 UE pedantic 검사를 늘 켬(이름·수/텍스처 표 사이·비트 비교, UE 문구), 처리기도 적중 때 같은 대조, 공유 파라미터는 레이어 안에서도 Global, 키의 파라미터 기본값 필드 = Parameter 표지·비의미·이름 있음(실제 결함은 이름 빈 파라미터 샘플), hook NotFound는 InvalidArgument, ChannelMask·CurveAtlasRow hook UE 맞춤, 값 v2는 별도 part 13(출처)·14(컬렉션). 개정 41 설명의 "UE TryAddParameter·레이어 우선"은 이 개정으로 바뀐다 |
 | 41(초안) | 2026-11-28 | MS3d 설계 교차 리뷰 반영: artifact는 순수 값(텍스처·컬렉션은 Material Hard 필드 번호, 머티리얼 파라미터 표), artifact 합치기는 정규 byte로, 파라미터 충돌 오류(UE TryAddParameter)·출처 규칙(인스턴스 소유·레이어 우선·callPath 전체)·기본값 해석 하나, 번역 키 텍스처 위치에 AssetId(MS3c 결함), cookKey 설정 키, 쿠킹 Tags 대신 `CookContext::cookKey`로 찾는 셰이더 묶음 Record(MAS9 개정)·진단 setting(MAS11), 실행 범위 연결·다시 만들기 hook, 값 v2 컬렉션 part, static 변형 경고, 9.2·9.4·12.2·12.4절 정정 |

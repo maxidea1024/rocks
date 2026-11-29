@@ -65,7 +65,7 @@
 
 ### 9.5 static 파라미터와 변형
 
-- static 값(Static Bool·Component Mask·Enum·컬렉션 참조·레이어 구성)과 **기본 속성 override**(블렌드 모드·양면·마스크 기준값·shading preset)를 인스턴스가 바꾸면 static 변형이 생긴다. UE도 기본 속성 override가 있으면 static 변형을 만든다(`RE/Private/Materials/MaterialInstance.cpp:2415–2424`, 키 `RE/Public/MaterialShared.h:1376` `BasePropertyOverridesHash`).
+- 부모가 있는 인스턴스가 static 값(Static Bool·Component Mask·Enum·컬렉션 참조·레이어 구성)이나 **변형을 만드는 기본 속성 override**(UE `HasOverridenBaseProperties`의 11칸 — 블렌드 모드·shading preset·양면·thin surface·dithered LOD·masked 그림자·반투명 velocity·pixel animation·테셀레이션·마스크 기준값·사용 대상, 12.8절 MS3d3)를 바꾸면 static 변형이 생긴다. maxWorldPositionOffset·displacement·surfaceCacheSharing·blendable 위치·우선순위 override는 변형을 만들지 않는다. UE도 기본 속성 override가 있으면 static 변형을 만든다(`RE/Private/Materials/MaterialInstance.cpp:2415–2424`, 키 `RE/Public/MaterialShared.h:1376` `BasePropertyOverridesHash`).
 - 변형은 부모 머티리얼 그래프 + 인스턴스 사슬의 static 값으로 번역한다. 번역 너겟 키에 정규화한 static 값 목록이 들어간다(12.2절).
 - static 변형이 없는 인스턴스는 부모 산출물(셰이더 집합)을 그대로 쓰고 자기 값 배열만 가진다.
 - 에디터는 static 값을 바꿀 때 "새 변형 컴파일" 비용을 표시한다(계획 14.5절 "static variant"). dynamic 값만 바꾸면 compile job은 0이다(계획 MT04).
