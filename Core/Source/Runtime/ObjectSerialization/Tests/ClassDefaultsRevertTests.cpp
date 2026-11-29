@@ -1,7 +1,9 @@
 #include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
+#include <ReflectionTestFixtures/NotifyFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/FieldNotifications.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ClassDefaults.h>
@@ -523,4 +525,54 @@ TEST(ClassDefaultsRevert_ApplyDoesNotAllocateForInlineDefaults) {
     }
 }
 
+// 최상위 setter 필드의 되돌리기(Docs/Design/ChangeNotification.ko.md CN-D14 — CN2b2)는 연산 전부를
+// 그 필드 상자 하나에 적용하고 setter를 한 번 부른다: 문자열(Apply 한 번), struct 멤버 여럿(통지 한
+// 번), ReadOnly setter 필드(거부하지 않는다), Optional<struct>(EmplaceOptional + 멤버),
+// InstancedStruct (ClearInstanced). 계획은 throughSetter를 표시한다.
+TEST(ClassDefaultsRevert_SetterFieldsRevertThroughSetter) {
+    using reflection_fixture::NotifyWidget;
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x5256, 9});
+        const TypeId type = TypeIdOf<NotifyWidget>();
+        auto created = objects.NewObject<NotifyWidget>(objects.OwnerAccess(), type);
+        REQUIRE(created);
+        const ObjectHandle handle = created.Value().Handle();
+        uint32 notified = 0;
+        auto watched =
+            objects.TrySubscribeAll(objects.OwnerAccess(), handle,
+                                    FieldChangeDelegate::CreateLambda(
+                                        [&notified](ObjectHandle, Guid) noexcept { ++notified; }));
+        REQUIRE(watched);
+        EditNative<NotifyWidget>(objects, handle, [](NotifyWidget& widget) noexcept {
+            CHECK(widget.label.TryAssign("changed"));
+            widget.style.size = 30.0f;
+            CHECK(widget.style.font.TryAssign("Serif"));
+            widget.locked = 7;
+            widget.maybeSpan.Reset();
+        });
+
+        const char* paths[] = {"label", "style", "locked", "maybeSpan", "payload"};
+        for (const char* text : paths) {
+            const PropertyPathBuffer path = fixture.Path(type, StringView(text));
+            RevertPlan plan(allocator);
+            REQUIRE(PlanRevert(objects, objects.OwnerAccess(), handle, path, allocator, plan));
+            CHECK(plan.throughSetter);
+            REQUIRE(ApplyRevert(objects, objects.OwnerAccess(), plan));
+        }
+
+        EditNative<NotifyWidget>(objects, handle, [](NotifyWidget& widget) noexcept {
+            CHECK(widget.label.IsEmpty() && widget.relayouts == 1);
+            CHECK(widget.style.size == 0.0f && widget.style.font.IsEmpty());
+            CHECK(widget.locked == 0);
+            CHECK(widget.maybeSpan.HasValue() && widget.maybeSpan.Value().high == 3);
+            CHECK(widget.payload.IsEmpty());
+        });
+        // 필드마다 한 번(payload는 비교할 수 없는 값이라 늘 다르다 — 한 번).
+        CHECK(notified == 5);
+        created.Value().Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
 } // namespace class_defaults_revert_tests_file

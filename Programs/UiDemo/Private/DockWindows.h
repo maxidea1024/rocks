@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DemoCursor.h"
 #include "DemoTextInput.h"
 #include "FrameStats.h"
 
@@ -34,6 +35,9 @@ public:
     // 창마다 단계별 프레임 시간을 로그로 남긴다(--frame-stats, Docs/Design/UiToolkit 19.5절). Run
     // 전에 부른다.
     void SetFrameStats(bool enabled) noexcept;
+    // 떠 있는 도킹 창의 OS 아이콘이다(19.6절). icons는 이 객체보다 오래 살아야 한다. Run 전에
+    // 부른다.
+    void SetWindowIcons(Span<const platform::WindowIconImage> icons) noexcept;
 
 private:
     struct Surface {
@@ -64,6 +68,8 @@ private:
         ErrorCode liveResizeError = ErrorCode::None;
         // 창의 텍스트 입력 서비스다(19.2절 — 만들지 못하면 IME 글자가 Text 이벤트로 온다).
         SharedPtr<DemoTextInput> textInput;
+        // 창의 커서 서비스다(23.5절 — 끄는 동안 커서 숨김·되돌림).
+        SharedPtr<DemoCursor> cursor;
         // --frame-stats 단계별 시간이다(제출은 모든 창을 한 번에 하므로 DockWindows가 센다).
         FrameStats stats;
         // 로그에서 창을 가르는 번호다(만든 순서 — 0은 주 창).
@@ -96,6 +102,7 @@ private:
     SlotArray<UniquePtr<Surface>> windows_;
     // --frame-stats이면 창마다·제출의 단계별 시간을 남긴다.
     bool frameStats_ = false;
+    Span<const platform::WindowIconImage> windowIcons_{};
     FrameStats submitStats_;
     // 다음 창의 frame-stats 번호다.
     uint32 nextStatsIndex_ = 0;

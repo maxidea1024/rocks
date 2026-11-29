@@ -18,6 +18,26 @@ TEST(PlatformWindow_ZeroSizeIsRejectedBeforeCreatingWindow) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 잘못된 아이콘 그림(크기 0·화소 수 불일치)은 창을 만들기 전에 InvalidArgument다(19.6절).
+TEST(PlatformWindow_InvalidIconImagesAreRejectedBeforeCreatingWindow) {
+    SystemAllocator allocator;
+    const uint8 pixels[2 * 2 * 4] = {};
+    const platform::WindowIconImage wrongBytes[] = {{2, 2, Span<const uint8>(pixels, 3)}};
+    const platform::WindowIconImage zeroSize[] = {{0, 2, Span<const uint8>(pixels, 0)}};
+    const Span<const platform::WindowIconImage> cases[] = {
+        Span<const platform::WindowIconImage>(wrongBytes, 1),
+        Span<const platform::WindowIconImage>(zeroSize, 1)};
+    for (const Span<const platform::WindowIconImage>& icons : cases) {
+        platform::WindowDesc desc;
+        desc.icons = icons;
+        CHECK(platform::Window::Create(allocator, desc).Error() == ErrorCode::InvalidArgument);
+    }
+
+    const platform::WindowIconImage good{2, 2, Span<const uint8>(pixels, sizeof(pixels))};
+    CHECK(good.IsValid() && platform::AreWindowIconsValid({&good, 1}));
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 잘못된 UTF-8 제목(잘린 sequence·overlong)은 창을 만들기 전에 InvalidArgument다. SetTitle의 같은
 // 규칙은 실제 창이 필요해 여기서는 시험하지 않는다(변환 자체는 WindowsWideStringTests가 본다).
 TEST(PlatformWindow_InvalidUtf8TitleIsRejectedBeforeCreatingWindow) {

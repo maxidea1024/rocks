@@ -181,6 +181,18 @@
   - 커서 호출 순서: UiDemo 창 호스트(`DockWindows`)에는 단위 시험 틀이 없다. 최종 빌드 뒤 사람 확인으로 본다.
 - **사람 확인.** 최종 빌드 뒤 Debug·Release에서 `--frame-stats`로 증상을 다시 본다. 남으면 H2로 페이싱을 정한다.
 
+### 19.6 창 아이콘(사용자 요청 2026-11-29 — "UiDemo 창 아이콘은 모두 Rocks 로고로, 지금은 의미 없는 와이어 박스")
+
+- **지금**: 직접 그린 제목 막대의 앱 아이콘(`WindowStyle::appIcon` = `Common/RocksLogo`)은 임시 선 그림이고, OS 창 아이콘(작업 표시줄·Alt+Tab·OS 제목 막대)은 정하지 않아 Windows 기본 아이콘이다.
+- **앱 아이콘 SVG**: `Engine/Content/Ui/Icons/Common/RocksLogo.svg`를 브랜드 심볼(`Assets/Branding/Logos/rocks-symbol-white.svg` — 흰 세 조각)로 바꾼다.
+- **OS 창 아이콘**(UE `FWindowsApplication`은 실행 파일 리소스 아이콘을 창 클래스에 건다 — Rocks 빌드는 아직 `.rc` 리소스가 없어 실행 중에 건다):
+  - `WindowDesc::icons`: 크기가 다른 straight alpha RGBA 그림 목록(`WindowIconImage` — 너비·높이·화소, 창 생성 동안만 빌린다). 화소 수가 너비 × 높이 × 4가 아니거나 크기 0이면 `InvalidArgument`다.
+  - Win64: 큰 아이콘(`SM_CXICON`)·작은 아이콘(`SM_CXSMICON`)을 창 DPI로 재고, 그 크기 이상 중 가장 작은 그림(없으면 가장 큰 그림)으로 `CreateIconIndirect` → `WM_SETICON`. 만들지 못하면 OS 오류와 함께 경고 로그를 남기고 기본 아이콘으로 둔다. 창이 없어질 때 아이콘을 지운다.
+  - Android는 창 아이콘이 없다(앱 아이콘은 manifest) — 목록을 쓰지 않는다. Mac은 앱 묶음 아이콘이다(그 플랫폼 단계).
+- **래스터화**: UiRender `RasterizeVectorImage(svg, 크기)` — nanosvg로 정사각형 RGBA를 만든다(비율 유지, 가운데).
+- **UiDemo**: 시작 때 `RocksLogo.svg`를 16·24·32·48·64·256 px로 래스터화해 주 창과 떠 있는 도킹 창 모두에 건다.
+- **후속**: 실행 파일 리소스 아이콘(탐색기 아이콘 — 빌드 `.rc` 지원), 모니터를 옮겨 DPI가 바뀔 때 다시 고르기.
+
 ### 19.3 단계
 
 | 단계 | 범위 | 완료 판정 |

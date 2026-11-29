@@ -55,6 +55,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/ModifierLatch.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/PointerLock.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/PointerTouchMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputDocument.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputSession.h",

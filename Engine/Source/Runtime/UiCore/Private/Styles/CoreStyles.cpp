@@ -160,6 +160,225 @@ const EditableTextStyle& DefaultEditableTextStyle() noexcept {
     return style;
 }
 
+namespace {
+
+// 상태별 전경색을 한 번에 정한다(보통만 따로).
+void SetForegrounds(CheckBoxStyle& style, ColorRef normal, ColorRef others) noexcept {
+    style.foreground = normal;
+    style.hoveredForeground = others;
+    style.pressedForeground = others;
+    style.checkedForeground = others;
+    style.checkedHoveredForeground = others;
+    style.checkedPressedForeground = others;
+    style.undeterminedForeground = others;
+}
+
+} // namespace
+
+const CheckBoxStyle& DefaultToggleButtonCheckBoxStyle() noexcept {
+    static const CheckBoxStyle style = [] {
+        CheckBoxStyle toggle;
+        toggle.type = CheckBoxType::ToggleButton;
+        toggle.checkedImage = StyleBrush::RoundedBox(ThemeSlot::Primary, ToggleButtonCornerRadius);
+        toggle.checkedHoveredImage =
+            StyleBrush::RoundedBox(ThemeSlot::PrimaryHover, ToggleButtonCornerRadius);
+        toggle.checkedPressedImage =
+            StyleBrush::RoundedBox(ThemeSlot::Dropdown, ToggleButtonCornerRadius);
+        toggle.uncheckedImage = StyleBrush::None();
+        toggle.uncheckedHoveredImage =
+            StyleBrush::RoundedBox(ThemeSlot::Dropdown, ToggleButtonCornerRadius);
+        toggle.uncheckedPressedImage = toggle.uncheckedHoveredImage;
+        SetForegrounds(toggle, ColorRef::FromTheme(ThemeSlot::Foreground),
+                       ColorRef::FromTheme(ThemeSlot::ForegroundHover));
+        // UE 토글은 미정 전경을 정하지 않는다(UseForeground).
+        toggle.undeterminedForeground = ColorRef{ColorSource::Foreground};
+        toggle.padding = ToggleButtonMargins;
+        return toggle;
+    }();
+    return style;
+}
+
+const CheckBoxStyle& DefaultToggleButtonCheckBoxAltStyle() noexcept {
+    static const CheckBoxStyle style = [] {
+        CheckBoxStyle toggle;
+        toggle.type = CheckBoxType::ToggleButton;
+        toggle.checkedImage = StyleBrush::RoundedBox(ThemeSlot::Input, ComboCornerRadius);
+        toggle.checkedHoveredImage = StyleBrush::RoundedBox(ThemeSlot::Hover, ComboCornerRadius);
+        toggle.checkedPressedImage = toggle.checkedImage;
+        toggle.uncheckedImage = StyleBrush::None();
+        toggle.uncheckedHoveredImage = toggle.checkedHoveredImage;
+        toggle.uncheckedPressedImage = toggle.checkedImage;
+        const ColorRef hover = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
+        toggle.foreground = ColorRef::FromTheme(ThemeSlot::Foreground);
+        toggle.hoveredForeground = hover;
+        toggle.pressedForeground = hover;
+        toggle.checkedForeground = ColorRef::FromTheme(ThemeSlot::White);
+        toggle.checkedHoveredForeground = ColorRef::FromTheme(ThemeSlot::White);
+        // UE Alt는 체크 눌림·미정 전경을 정하지 않는다(UseForeground).
+        toggle.checkedPressedForeground = ColorRef{ColorSource::Foreground};
+        toggle.undeterminedForeground = ColorRef{ColorSource::Foreground};
+        toggle.padding = ToggleButtonMargins;
+        return toggle;
+    }();
+    return style;
+}
+
+const CheckBoxStyle& DefaultTransparentCheckBoxStyle() noexcept {
+    static const CheckBoxStyle style = [] {
+        CheckBoxStyle toggle;
+        toggle.type = CheckBoxType::ToggleButton;
+        SetForegrounds(toggle, ColorRef::FromTheme(ThemeSlot::Foreground),
+                       ColorRef::FromTheme(ThemeSlot::ForegroundHover));
+        toggle.undeterminedForeground = ColorRef{ColorSource::Foreground};
+        return toggle;
+    }();
+    return style;
+}
+
+const CheckBoxStyle& DefaultRadioButtonStyle() noexcept {
+    static const CheckBoxStyle style = [] {
+        CheckBoxStyle radio;
+        radio.type = CheckBoxType::CheckBox;
+        radio.uncheckedImage = StyleBrush::Svg(icons::RadioOff, icons::Icon16, ThemeSlot::Dropdown);
+        radio.uncheckedHoveredImage =
+            StyleBrush::Svg(icons::RadioOff, icons::Icon16, ThemeSlot::Hover);
+        radio.uncheckedPressedImage = radio.uncheckedImage;
+        radio.checkedImage = StyleBrush::Svg(icons::RadioOn, icons::Icon16, ThemeSlot::Primary);
+        radio.checkedHoveredImage =
+            StyleBrush::Svg(icons::RadioOn, icons::Icon16, ThemeSlot::PrimaryHover);
+        radio.checkedPressedImage = radio.checkedImage;
+        radio.undeterminedImage =
+            StyleBrush::Svg(icons::RadioOff, icons::Icon16, ThemeSlot::White25);
+        radio.undeterminedHoveredImage =
+            StyleBrush::Svg(icons::RadioOff, icons::Icon16, ThemeSlot::ForegroundHover);
+        radio.undeterminedPressedImage = radio.undeterminedHoveredImage;
+        const ColorRef white = ColorRef::FromTheme(ThemeSlot::White);
+        SetForegrounds(radio, white, white);
+        radio.boxSize = RadioButtonBoxSize;
+        radio.padding = RadioButtonPadding;
+        return radio;
+    }();
+    return style;
+}
+
+const ComboButtonStyle& DefaultComboButtonStyle() noexcept {
+    static const ComboButtonStyle style = [] {
+        const ColorRef foreground = ColorRef::FromTheme(ThemeSlot::Foreground);
+        const ColorRef hover = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
+        ComboButtonStyle combo;
+        ButtonStyle& button = combo.button;
+        button.normal = StyleBrush::RoundedBox(ThemeSlot::Input, ComboCornerRadius,
+                                               ThemeSlot::InputOutline, ComboOutlineThickness);
+        button.hovered = StyleBrush::RoundedBox(ThemeSlot::Input, ComboCornerRadius,
+                                                ThemeSlot::Hover, ComboOutlineThickness);
+        button.pressed = button.hovered;
+        button.disabled = StyleBrush::RoundedBox(ThemeSlot::Dropdown, ComboCornerRadius,
+                                                 ThemeSlot::DropdownOutline, ComboOutlineThickness);
+        button.normalForeground = foreground;
+        button.hoveredForeground = hover;
+        button.pressedForeground = hover;
+        button.disabledForeground = hover;
+        button.normalPadding = ComboButtonMargin;
+        button.pressedPadding = PressedComboButtonMargin;
+        combo.contentPadding = {};
+        // 흰 이미지에 전경색을 곱해 그린다(UE ForegroundArrowImage UseForeground).
+        combo.downArrow = StyleBrush::Svg(icons::WideChevronDown, icons::Icon16, ThemeSlot::White);
+        combo.menuBorder =
+            StyleBrush::RoundedBox(ThemeSlot::Dropdown, 0.0f, ThemeSlot::DropdownOutline, 1.0f);
+        combo.menuBorderPadding = {};
+        return combo;
+    }();
+    return style;
+}
+
+const ComboButtonStyle& DefaultSimpleComboButtonStyle() noexcept {
+    static const ComboButtonStyle style = [] {
+        ComboButtonStyle combo = DefaultComboButtonStyle();
+        combo.button = SimpleButtonStyle();
+        return combo;
+    }();
+    return style;
+}
+
+const ComboBoxStyle& DefaultComboBoxStyle() noexcept {
+    static const ComboBoxStyle style = [] {
+        ComboBoxStyle combo;
+        combo.comboButton = DefaultComboButtonStyle();
+        combo.contentPadding = {};
+        combo.menuRowPadding = ComboMenuRowPadding;
+        return combo;
+    }();
+    return style;
+}
+
+const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept {
+    static const ComboBoxStyle style = [] {
+        ComboBoxStyle combo;
+        combo.comboButton = DefaultSimpleComboButtonStyle();
+        combo.contentPadding = {};
+        combo.menuRowPadding = SimpleComboMenuRowPadding;
+        return combo;
+    }();
+    return style;
+}
+
+const SpinBoxStyle& DefaultSpinBoxStyle() noexcept {
+    static const SpinBoxStyle style = [] {
+        SpinBoxStyle spin;
+        spin.background = StyleBrush::RoundedBox(ThemeSlot::Input, ComboCornerRadius,
+                                                 ThemeSlot::InputOutline, ComboOutlineThickness);
+        spin.hoveredBackground = StyleBrush::RoundedBox(ThemeSlot::Input, ComboCornerRadius,
+                                                        ThemeSlot::Hover, ComboOutlineThickness);
+        spin.activeBackground = StyleBrush::RoundedBox(ThemeSlot::Input, ComboCornerRadius,
+                                                       ThemeSlot::Primary, ComboOutlineThickness);
+        // 채움은 투명 외곽선이다(UE FLinearColor::Transparent, 1 — 외곽선 없이 그린다).
+        spin.activeFill = StyleBrush::RoundedBox(ThemeSlot::Primary, ComboCornerRadius);
+        spin.hoveredFill = StyleBrush::RoundedBox(ThemeSlot::Hover, ComboCornerRadius);
+        spin.inactiveFill = StyleBrush::RoundedBox(ThemeSlot::Dropdown, ComboCornerRadius);
+        spin.arrowsImage = StyleBrush::None();
+        spin.foreground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
+        spin.textPadding = SpinBoxTextPadding;
+        spin.insetPadding = SpinBoxInsetPadding;
+        return spin;
+    }();
+    return style;
+}
+
+const SpinBoxStyle& DefaultDarkNumericEntrySpinBoxStyle() noexcept {
+    static const SpinBoxStyle style = [] {
+        SpinBoxStyle spin = DefaultSpinBoxStyle();
+        spin.activeBackground = StyleBrush::None();
+        spin.activeFill = StyleBrush::RoundedBox(ThemeSlot::Hover, ComboCornerRadius);
+        spin.hoveredFill = StyleBrush::None();
+        spin.inactiveFill = StyleBrush::RoundedBox(ThemeSlot::Secondary, ComboCornerRadius);
+        spin.textPadding = {};
+        spin.insetPadding = {};
+        return spin;
+    }();
+    return style;
+}
+
+const TableRowStyle& DefaultComboBoxRowStyle() noexcept {
+    static const TableRowStyle style = [] {
+        TableRowStyle row;
+        const StyleBrush primary = StyleBrush::Color(ThemeSlot::Primary);
+        row.evenRow = StyleBrush::None();
+        row.evenRowHovered = primary;
+        row.oddRow = StyleBrush::None();
+        row.oddRowHovered = primary;
+        row.active = StyleBrush::None();
+        row.activeHovered = primary;
+        // 투명 채움에 Select 외곽선이다(UE FSlateRoundedBoxBrush(Transparent, 4, Select, 1)).
+        row.selectorFocused = StyleBrush::RoundedBox(ThemeSlot::Select, ComboCornerRadius,
+                                                     ThemeSlot::Select, ComboOutlineThickness);
+        row.selectorFocused.fill = ColorRef::Specified({0.0f, 0.0f, 0.0f, 0.0f});
+        row.text = ColorRef::FromTheme(ThemeSlot::White);
+        row.selectedText = ColorRef::FromTheme(ThemeSlot::White);
+        return row;
+    }();
+    return style;
+}
+
 const EditableTextBoxStyle& DefaultEditableTextBoxStyle() noexcept {
     static const EditableTextBoxStyle style = [] {
         EditableTextBoxStyle box;

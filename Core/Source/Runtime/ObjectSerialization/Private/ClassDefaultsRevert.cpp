@@ -2,6 +2,7 @@
 
 #include <Core/Text/NamePool.h>
 #include <Object/ClassRef.h>
+#include <Object/DetachedPath.h>
 #include <Object/FieldValueParse.h>
 #include <Object/NameField.h>
 #include <Object/PropertyPath.h>
@@ -399,6 +400,17 @@ Result<void> PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& acc
         const TypeSchema& owner = top ? lease.Value().Schema() : view.Schema();
         const FieldSchema& field = owner.fields[index];
         flags = PropagateFieldFlags(flags, field.flags);
+        // 최상위 setter 필드는 되돌리기도 setter로 가므로 ReadOnly(전파 포함)를 막지
+        // 않는다(CN-D14).
+        if (top) {
+            const RuntimeFieldOps* ops = lease.Value().FieldOps(index);
+            out.throughSetter = ops && ops->setter;
+        }
+
+        if (out.throughSetter) {
+            flags &= ~static_cast<uint32>(FieldFlags::ReadOnly);
+        }
+
         position.field = &field;
         position.declaringType = owner.id;
         position.enumeration = top ? lease.Value().FieldEnum(index) : view.FieldEnum(index);
@@ -421,24 +433,27 @@ Result<void> PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& acc
     return emitted;
 }
 
-Result<void> ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access,
-                         const RevertPlan& plan, PropertyPathFailure* failure) noexcept {
+namespace {
+
+// 되돌리기 연산들을 target에 차례로 적용한다(첫 실패에서 멈춘다).
+Result<void> ApplyRevertOperations(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   const PathTarget& target, const RevertPlan& plan,
+                                   PropertyPathFailure* failure) noexcept {
     for (const RevertOperation& operation : plan.operations) {
         const PropertyPath path = operation.Path();
         Result<void> applied = Result<void>::Success();
         switch (operation.kind) {
         case RevertOperation::Kind::Write:
-            applied =
-                PathWrite(registry, access, plan.object, path, operation.value, nullptr, failure);
+            applied = PathWrite(registry, access, target, path, operation.value, nullptr, failure);
             break;
         case RevertOperation::Kind::ResetOptional:
-            applied = PathResetOptional(registry, access, plan.object, path, failure);
+            applied = PathResetOptional(registry, access, target, path, failure);
             break;
         case RevertOperation::Kind::EmplaceOptional:
-            applied = PathEmplaceOptional(registry, access, plan.object, path, failure);
+            applied = PathEmplaceOptional(registry, access, target, path, failure);
             break;
         case RevertOperation::Kind::ClearInstanced:
-            applied = PathClearInstanced(registry, access, plan.object, path, failure);
+            applied = PathClearInstanced(registry, access, target, path, failure);
             break;
         }
 
@@ -448,6 +463,47 @@ Result<void> ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& ac
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         const RevertPlan& plan, PropertyPathFailure* failure) noexcept {
+    if (!plan.throughSetter || plan.operations.IsEmpty()) {
+        return ApplyRevertOperations(registry, access, plan.object, plan, failure);
+    }
+
+    // 최상위 setter 필드(CN-D14 — CN2b2): 연산 전부를 그 필드의 상자 하나에 적용하고 setter를 한 번
+    // 부른다(멤버마다 Apply하지 않는다). 분리 전에 변경 표지를 읽어 넣기 직전에 대조한다(분리 뒤의
+    // 변경을 덮지 않는다 — Busy).
+    auto stamp = registry.MutationStamp(access, plan.object);
+    if (!stamp) {
+        return Result<void>::Failure(stamp.Error());
+    }
+
+    // 계획은 경로 하나에서 만든다 — 모든 연산이 같은 최상위 필드다(계약 위반이면 InvalidArgument).
+    const Guid topField = plan.operations[0].Path().steps[0].fieldId;
+    for (const RevertOperation& operation : plan.operations) {
+        if (operation.Path().steps.IsEmpty() || !(operation.Path().steps[0].fieldId == topField)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const PathStep top{topField, 0, PathSelector::None};
+    const PropertyPath unit{Span<const PathStep>(&top, 1), {}};
+    DetachedValue box(registry.ObjectAllocator());
+    if (auto detached = PathDetach(registry, access, plan.object, unit, box, failure); !detached) {
+        return detached;
+    }
+
+    box.AcceptReadOnlyWrites();
+    if (auto applied =
+            ApplyRevertOperations(registry, access, PathTarget::Value(box), plan, failure);
+        !applied) {
+        return applied;
+    }
+
+    return PathCommitThroughSetter(registry, access, plan.object, box, stamp.Value(), failure);
 }
 
 Result<void> RevertToDefault(ObjectRegistry& registry, const ObjectAccessContext& access,

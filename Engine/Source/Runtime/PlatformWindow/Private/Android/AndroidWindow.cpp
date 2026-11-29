@@ -1489,7 +1489,8 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
         return Result<UniquePtr<Window>>::Failure(error);
     };
 
-    if (desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8()) {
+    if (desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8() ||
+        !AreWindowIconsValid(desc.icons)) {
         return fail(ErrorCode::InvalidArgument);
     }
 

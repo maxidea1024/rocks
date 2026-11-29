@@ -82,6 +82,7 @@
     - 보통 팝업(메뉴·콤보·문맥 메뉴 — 초점을 받는다)은 닫는다(UE는 탭을 누르면 메뉴 stack을 닫는다). 접기만 하면 초점이 빈 층에 남아 사라지고, 돌아와도 복원되지 않는다(리뷰 2026-11-28).
     - 숨어도 남는 팝업(`PopupRequest::keepWhileHidden` — `MenuAnchor::SetKeepOpenWhileHidden`, 오류 팝업만 켠다)은 층을 접고(Collapsed), 다시 보이면 붙일 때의 보이기로 되돌린다. 오류 팝업이 다른 탭 위에 떠 있지 않고 탭으로 돌아오면 다시 보인다. 이런 팝업은 초점을 받지 않는다.
     - UE는 숨은 anchor가 Tick되지 않아 팝업 창이 옛 자리에 남는다.
+    - 배치를 대신하는 Overlay 파생(창 루트 `WindowChrome`)도 배치 처음에 같은 처리를 한다(`Overlay::SyncPopupVisibility` — protected). 2026-11-28 사용자 보고: 실제 UiDemo 창(루트 `WindowChrome`)에서 오류 팝업이 다른 탭에도 남았다. self-test는 일반 Overlay 루트라 놓쳤다 — `WindowChrome` 루트 시험을 더했다.
   - 갤러리 self-test·스냅샷 루트도 실제 창처럼 Overlay(팝업 호스트)로 감싼다.
 - 문구 shaping은 호출자가 넘긴 `Text`를 상자가 `TextShaper`로 한다(지역화 — 지금 오류 캡션과 같다).
 - **`UiHostServices` 프레임 동작 대기열**(새 계약): `Result<void> DeferFrameAction(Delegate<void()>&&)`·`usize RunFrameActions()`·`PendingFrameActionCount()`. 해체 대기열(21.4절)과 같은 방식(넣은 순서, 도는 중 넣은 항목은 다음 프레임, 재진입 0)이지만 사용자 hook 해체가 아니라 "트리 순회 밖에서 할 일"이다. `Shutdown`에서는 돌리지 않고 버린다(닫는 앱에서 팝업을 열지 않는다). 빈 delegate는 `InvalidArgument`, 할당 실패는 `OutOfMemory`다.
@@ -106,7 +107,7 @@
 - **오른쪽 끌기 스크롤**(UE `SMultiLineEditableText::OnMouseMove` 823–857행, `IsRightClickScrolling` 914–917행)
   - 여러 줄이고 넘칠 때만이다(ContentHeight > ViewHeight — UE `VScrollBar->IsNeeded`). 세로 이동량의 절댓값을 누적한다.
   - 누적이 `PointerDragThreshold`(5 px — UE `GetDragTriggerDistance`) 이상이면 스크롤 중이다. 스크롤을 포인터 이동만큼 반대로 옮긴다(`scroll -= dy` — 내용을 잡아 끄는 방향).
-  - 커서: UE는 숨기고 놓을 때 누른 자리로 되돌린다(high precision mouse, software cursor). Rocks에는 Platform 커서 숨김·위치 hook이 아직 없어 커서를 그대로 둔다. hook은 UW4n(숫자 입력 끌기 — 같은 요구)에서 생기면 이 규칙에도 넣는다.
+  - 커서: UE처럼 끌기 스크롤이 시작되면 커서를 숨겨 잠그고, 잡은 자리에 소프트웨어 커서(잡은 손)를 그리며, 놓으면 내용과 함께 움직인 그 자리로 되돌린다(23.5절 — UW4b2d).
 - **오른쪽 놓기**(UE `HandleMouseButtonUp` 1436–1470행, `SMultiLineEditableText::OnMouseButtonUp` 803–821행): capture를 놓는다. 스크롤 중이었으면 메뉴를 열지 않는다. 아니고 놓은 자리가 편집기 안이면 문맥 메뉴를 놓은 자리에 연다.
 - **키보드로 열기(Rocks 보강)**: Shift+F10이면 caret 자리(caret 줄 아래)에 연다(Windows 관례 — UE 편집 텍스트에는 없다). 메뉴 키(Apps)는 `input::Key`에 없어 넣지 않는다.
 - **메뉴 항목**(UE `BuildDefaultContextMenu` 3808–3852행): 묶음 "Modify Text"(제목 — ASCII 대문자로 보임)에 Undo, 다음 묶음 Cut·Copy·Paste·Delete, 다음 묶음 Select All. 단축키 표시는 Ctrl+Z·Ctrl+X·Ctrl+C·Ctrl+V·Delete·Ctrl+A다(macOS는 Ctrl 대신 Cmd — 호스트가 `Platform::commandIsSuper`로 알린다. UiFramework는 플랫폼 매크로를 쓰지 않는다. 키 처리는 Ctrl·Cmd 둘 다 받는다).
