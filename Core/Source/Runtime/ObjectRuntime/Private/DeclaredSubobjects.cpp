@@ -411,4 +411,42 @@ Result<void> ConstructionContext::RestoreDeclaredSubobjectList(ObjectHandle owne
     return Result<void>::Success();
 }
 
+Result<bool> ObjectRegistry::ClearSubobjectField(const ObjectAccessContext& access,
+                                                 ObjectHandle owner,
+                                                 ObjectHandle subobject) noexcept {
+    auto borrow = Resolve<Object>(access, owner);
+    if (!borrow) {
+        return Result<bool>::Failure(borrow.Error());
+    }
+
+    auto object = borrow.Value().Get();
+    if (!object) {
+        return Result<bool>::Failure(object.Error());
+    }
+
+    auto type = object.Value()->TryGetType();
+    if (!type) {
+        return Result<bool>::Failure(type.Error());
+    }
+
+    // 필드 위치는 펼친 표의 접근자가 준다(첫 멤버 주소 — 파일 머리 static_assert).
+    bool cleared = false;
+    const Span<const RuntimeSubobjectOps> ops = type.Value().Ops().subobjects;
+    for (usize index = 0; index < ops.Size() && !subobject.IsNull(); ++index) {
+        auto* field = static_cast<ObjectHandle*>(ops[index].field(*object.Value()));
+        if (*field != subobject) {
+            continue;
+        }
+
+        if (auto set = SetEdge(access, owner, *field, ObjectHandle{}, 0, nullptr); !set) {
+            return Result<bool>::Failure(set.Error());
+        }
+
+        NotifyMember(access, owner, field);
+        cleared = true;
+    }
+
+    return Result<bool>::Success(cleared);
+}
+
 } // namespace rocks

@@ -63,6 +63,10 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     // 남는다).
     const bool levelClustered = levelRecord->clustered;
     bool clustered = false;
+    // 선언 subobject(Docs/Design/Prefab 10.7절)는 Actor와 같은 트랜잭션에서 만든다 — 하나라도
+    // 실패하면 Actor째 만들지 않는다.
+    ObjectHandle subobjects[MaxClassSubobjects];
+    usize subobjectCount = 0;
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
         ConstructionContext transaction(objects_, Access());
@@ -71,6 +75,13 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
             return Result<ObjectHandle>::Failure(pending.Error());
         }
 
+        auto made = transaction.CreateDeclaredSubobjects(
+            pending.Value(), Span<ObjectHandle>(subobjects, MaxClassSubobjects));
+        if (!made) {
+            return Result<ObjectHandle>::Failure(made.Error());
+        }
+
+        subobjectCount = made.Value();
         if (levelClustered) {
             auto joined = transaction.JoinCluster(pending.Value(), level);
             if (!joined) {
@@ -78,6 +89,13 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
             }
 
             clustered = JoinsCluster(transaction, pending.Value());
+            // Actor가 클러스터 소속일 때만 Component도 가입한다(AddComponent와 같다).
+            for (usize index = 0; clustered && index < subobjectCount; ++index) {
+                auto member = transaction.JoinCluster(subobjects[index], level);
+                if (!member) {
+                    return Result<ObjectHandle>::Failure(member.Error());
+                }
+            }
         }
 
         created = transaction.Commit();
@@ -87,7 +105,13 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     }
 
     const ObjectHandle handle = created.Value().Handle();
+    // 선언 subobject도 하나씩 파괴 요청한다 — 클러스터 소속은 루트가 살아 있으면 함께 살아 남으므로
+    // 요청 없이 두면 Level이 끝날 때까지 고아 소속으로 남는다(GarbageCollectionScale 13.3절).
     auto rollback = [&](ErrorCode error) noexcept {
+        for (usize index = subobjectCount; index > 0; --index) {
+            RequestDestroyOwned(subobjects[index - 1]);
+        }
+
         RequestDestroyOwned(handle);
         created.Value().Reset();
         return Result<ObjectHandle>::Failure(error);
@@ -113,6 +137,16 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
         return rollback(indexed.Error());
     }
 
+    // 선언 subobject 장부·타입 규칙·부착 검사(모두 장부에 넣은 뒤 규칙을 본다 — 편입과 같다).
+    const Span<const ObjectHandle> declared(subobjects, subobjectCount);
+    actors_.Find(slot.Value())->handle = handle;
+    if (auto recorded = RecordDeclaredSubobjects(handle, declared); !recorded) {
+        actorIndex_.Erase(handle.slot);
+        auto removed = actors_.TryRemove(slot.Value());
+        (void)removed;
+        return rollback(recorded.Error());
+    }
+
     // Level의 강한 간선으로 소유를 넘긴다. 이후 임시 루트를 놓아도 Level이 살아 있는 동안 보존된다.
     uint32 levelPosition = 0;
     auto owned = With<Level>(level, [&](Level& owner) noexcept {
@@ -120,6 +154,10 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
         return objects_.AddReference(Access(), level, owner.actors_, handle);
     });
     if (!owned) {
+        for (usize index = subobjectCount; index > 0; --index) {
+            ForgetRecordedComponent(handle, subobjects[index - 1]);
+        }
+
         actorIndex_.Erase(handle.slot);
         auto removed = actors_.TryRemove(slot.Value());
         (void)removed;
@@ -136,6 +174,8 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     created.Value().Reset();
     FindLevelRecord(level)->actorCount += 1;
     record.spawnOrder = ++spawnedTotal_;
+    // 부착 실행 상태는 레코드가 다 찬 뒤 만든다(용량은 RecordDeclaredSubobjects가 확보했다).
+    LinkDeclaredSubobjects(declared);
 
     // 소유자·원인은 위에서 검사했다(새 Actor는 아무도 소유하지 않아 고리가 생길 수 없다).
     if (!params.owner.IsNull() || !params.instigator.IsNull()) {

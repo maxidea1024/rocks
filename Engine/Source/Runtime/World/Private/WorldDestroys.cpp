@@ -4,20 +4,41 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/WorldLog.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogContext.h>
 
 namespace rocks {
 
 // --- 파괴 ---
 
-void World::ClearRootComponent(ObjectHandle actor, Actor& owner, ObjectHandle component) noexcept {
-    if (component.IsNull() || owner.rootComponent_.Handle() != component) {
+void World::ClearComponentFields(ObjectHandle actor, Actor& owner,
+                                 ObjectHandle component) noexcept {
+    if (component.IsNull()) {
         return;
     }
 
     // null 대입은 대상 검증·장벽이 없고 Borrow를 쥔 Alive owner면 실패하지 않는다. owner가 이미
-    // 파괴 요청됐으면 실패하지만 그 Actor도 회수되므로 root가 살릴 생존 경로가 없다.
-    auto cleared = objects_.SetReference(Access(), actor, owner.rootComponent_, ObjectHandle{});
-    (void)cleared;
+    // 파괴 요청됐으면(Destroyed) 그 Actor도 회수되므로 필드가 살릴 생존 경로가 없다. 그 밖의
+    // 실패(encode 고정 중 Busy 등)는 필드가 파괴 대기 객체를 붙잡으므로 원인을 남긴다.
+    Result<void> cleared = Result<void>::Success();
+    if (owner.rootComponent_.Handle() == component) {
+        cleared = objects_.SetReference(Access(), actor, owner.rootComponent_, ObjectHandle{});
+    }
+
+    if (cleared) {
+        auto subobject = objects_.ClearSubobjectField(Access(), actor, component);
+        cleared = subobject ? Result<void>::Success() : Result<void>::Failure(subobject.Error());
+    }
+
+    if (!cleared && cleared.Error() != ErrorCode::Destroyed) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Could not clear the actor fields of a destroyed component (slot {Actor} -> "
+                     "slot {Component}): {Error} ({Code})",
+                     actor.slot, component.slot, ErrorCodeName(cleared.Error()),
+                     DiagComponentFieldClearFailed);
+    }
 }
 
 void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
@@ -63,7 +84,7 @@ void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
     // 대표였다면 비운다(강한 참조가 파괴된 객체의 저장소를 붙잡지 않게 — 좀비 방지). 소유 Actor도
     // 정리 중이면 목록 간선은 Actor 정리 끝에 한 번에 비운다(O(n) 회피).
     auto detached = With<Actor>(actor, [&](Actor& owner) noexcept {
-        ClearRootComponent(actor, owner, component);
+        ClearComponentFields(actor, owner, component);
         if (ownerDestroyed) {
             return Result<void>::Success();
         }
@@ -174,7 +195,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     }
 
     auto cleared = With<Actor>(actor, [&](Actor& owner) noexcept {
-        ClearRootComponent(actor, owner, owner.rootComponent_.Handle());
+        ClearComponentFields(actor, owner, owner.rootComponent_.Handle());
         return objects_.ClearReferences(Access(), actor, owner.components_);
     });
     (void)cleared;
@@ -247,7 +268,7 @@ void World::FlushDestroys() noexcept {
             ForgetComponent(component);
             // 대표였다면 함께 비운다(우회 파괴된 객체를 root가 붙잡아 좀비로 남지 않게).
             auto detached = With<Actor>(actor, [&](Actor& value) noexcept {
-                ClearRootComponent(actor, value, component);
+                ClearComponentFields(actor, value, component);
                 return objects_.RemoveReference(Access(), actor, value.components_, component);
             });
             if (detached && componentCount_ != 0) {

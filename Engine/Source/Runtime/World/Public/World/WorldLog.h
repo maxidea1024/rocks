@@ -67,6 +67,12 @@ inline constexpr char DiagWeldFailed[] = "WeldFailed";
 //   모두 Block 응답으로 질의했다(Warning — Docs/Design/PhysicsModule 4.2절, UE
 //   World.cpp:2052-2063).
 inline constexpr char DiagQueryProfileMissing[] = "QueryProfileMissing";
+// - SubobjectAttachDropped: Static 선언 subobject가 Static 아닌 부모에 붙도록 선언되어 부착을
+//   끊었다(Warning — Docs/Design/Prefab 10.7절, ERD59, UE AttachToComponent의 Mobility 규칙).
+inline constexpr char DiagSubobjectAttachDropped[] = "SubobjectAttachDropped";
+// - ComponentFieldClearFailed: 파괴하는 Component를 가리키는 Actor root·선언 subobject 필드를
+//   비우지 못했다(Warning — Docs/Design/Prefab 10.7절). 필드가 파괴 대기 객체를 붙잡는다.
+inline constexpr char DiagComponentFieldClearFailed[] = "ComponentFieldClearFailed";
 inline constexpr char DiagAutoTickPrerequisiteCycleSkipped[] = "AutoTickPrerequisiteCycleSkipped";
 inline constexpr char DiagBeginPlayDispatchContractViolated[] = "BeginPlayDispatchContractViolated";
 
