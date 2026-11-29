@@ -138,6 +138,13 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded) noexcept {
                     return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
                 }
 
+                // Component의 Outer는 그 목록을 가진 Actor다(Docs/Design/Prefab 10.7절 —
+                // AddComponent·선언 subobject가 같은 규칙으로 만든다).
+                auto outer = objects_.GetOuter(Access(), component);
+                if (!outer || outer.Value() != actor) {
+                    return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 auto scene = With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
                     adopted.parent = value.attachParent_.Handle();
                     adopted.staticMobility = value.mobility_ == ComponentMobility::Static;
@@ -437,14 +444,8 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded) noexcept {
             continue;
         }
 
-        (void)With<SceneComponent>(component.handle, [&](SceneComponent& value) noexcept {
-            value.parent_ = component.parent;
-        });
         // 용량은 위에서 확보했다.
-        (void)With<SceneComponent>(component.parent, [&](SceneComponent& value) noexcept {
-            return value.AddChild(component.handle);
-        });
-        UpdateAttachmentTicks(component.handle, ObjectHandle{}, component.parent);
+        LinkAttachment(component.handle, component.parent);
     }
 
     for (const AdoptedComponent& component : components) {

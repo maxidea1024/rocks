@@ -80,8 +80,15 @@ class SceneComponent;
 //   레벨 편입(EngineRuntime 문서 4.6절) 전까지 World API를 쓰지 못한다: SetRootComponent·Destroy는
 //   InvalidArgument다.
 //
+// - 선언 subobject(Docs/Design/Prefab 10절 — UE CreateDefaultSubobject 대응): 파생은
+//   `ROCKS_PROPERTY(Subobject[, Root][, AttachParent="필드"]) ObjectRef<T>` 필드로 클래스가 늘 갖는
+//   Component를 선언한다. SpawnActor가 Actor와 같은 트랜잭션에서 만들어(Outer = Actor, 이름 = 필드
+//   도구 이름) components 목록 앞에 표 순서로 넣고, Root면 rootComponent에도 넣는다. 값 기본값은
+//   static `InitSubobjectDefaults(SubobjectDefaultsContext&)`가 정한다.
+//
 // 스레드: World의 게임 스레드에서만 접근한다.
-ROCKS_CLASS(WorldOnly, ScriptExtensible)
+ROCKS_CLASS(WorldOnly, ScriptExtensible, SubobjectList = "components",
+            SubobjectRoot = "rootComponent")
 class ROCKS_WORLD_API Actor : public Object {
     ROCKS_GENERATED_BODY()
 

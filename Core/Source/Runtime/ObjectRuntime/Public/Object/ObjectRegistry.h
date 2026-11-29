@@ -308,6 +308,20 @@ public:
     Result<void> SetReference(const ObjectAccessContext& access, ObjectHandle owner,
                               ObjectRef<T>& field, ObjectHandle target) noexcept;
 
+    // owner의 선언 subobject 소유 필드(ROCKS_PROPERTY(Subobject) — Docs/Design/Prefab 10.7절)
+    // 가운데 subobject를 가리키는 것을 null로 비우고 비운 필드가 있었는지 돌려준다. World가 그
+    // subobject를 파괴할 때 부른다(남은 강한 참조가 파괴 대기 객체를 붙잡지 않게 — Actor root
+    // 비우기와 같은 규칙). owner 타입의 생성 연산표가 필드 위치를 주므로 호출자는 소유 타입을
+    // 몰라도 된다. 표가 없는 타입이거나 가리키는 필드가 없으면 거짓이다. null 대입이라 대상 검사가
+    // 없고 쓰기 규칙은 SetReference와 같다(owner가 Alive여야 한다 — DestroyRequested면 Destroyed).
+    // 오류: owner handle 규칙(Resolve와 같다), 타입 조회 오류, 참조 쓰기 오류(Busy 등).
+    //
+    // 사용 예:
+    //   auto cleared = registry.ClearSubobjectField(access, actor, component);
+    //   if (!cleared) { /* owner가 이미 파괴 요청됨 등 */ }
+    Result<bool> ClearSubobjectField(const ObjectAccessContext& access, ObjectHandle owner,
+                                     ObjectHandle subobject) noexcept;
+
     // ObjectRefArray의 live 변경 API다(ObjectRefArray.h). 공통 규칙:
     // - owner는 게시된 생존 객체(Alive — 제거·비우기는 DestroyRequested도)이고 호출자가 owner의
     //   Borrow를 쥐고 있어야 한다(없으면 InvalidArgument). 배열은 owner 저장소 안의 멤버여야
