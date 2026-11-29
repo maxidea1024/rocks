@@ -95,6 +95,12 @@ Result<void> Visitor::VisitField(const SchemaScope& scope, usize index, uint32 f
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    detail::GetterFieldScope getter(registry.ObjectAllocator());
+    if (auto entered = getter.Enter(registry, access, root, scope, index, path.View()); !entered) {
+        path.Pop();
+        return entered;
+    }
+
     Result<void> visited =
         visitor.Field(detail::FieldToolName(*slot.field), *slot.field, slot.flags);
     if (visited) {

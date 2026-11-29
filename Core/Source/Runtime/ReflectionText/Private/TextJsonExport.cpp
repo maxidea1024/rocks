@@ -256,6 +256,12 @@ Result<void> Exporter::WriteField(const SchemaScope& scope, usize index, uint32 
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    detail::GetterFieldScope getter(registry.ObjectAllocator());
+    if (auto entered = getter.Enter(registry, access, root, scope, index, path.View()); !entered) {
+        path.Pop();
+        return entered;
+    }
+
     Result<void> written = writer.Key(detail::FieldToolName(*slot.field));
     if (written) {
         written = WriteValue(slot);
