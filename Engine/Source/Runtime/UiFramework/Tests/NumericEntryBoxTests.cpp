@@ -166,8 +166,11 @@ TEST(UiFramework_NumericEntryBoxCommitsTypedTextAndUndeterminedEntries) {
     REQUIRE(bench.entry->SetValue({}));
     String received(allocator);
     bench.entry->SetOnUndeterminedCommitted(
-        Delegate<void(StringView, SpinCommitReason)>::CreateLambda(
-            [&](StringView text, SpinCommitReason) noexcept { (void)received.TryAssign(text); }));
+        Delegate<bool(StringView, SpinCommitReason)>::CreateLambda(
+            [&](StringView text, SpinCommitReason) noexcept {
+                (void)received.TryAssign(text);
+                return true;
+            }));
     bench.TypeAndEnter("7");
     CHECK(received.View() == "7" && !bench.entry->Value());
     // 받는 쪽이 없으면 읽어 값으로 확정한다(스핀 칸이면 스핀으로 돌아간다).

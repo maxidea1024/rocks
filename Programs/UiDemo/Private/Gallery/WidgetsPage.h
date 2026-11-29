@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GalleryGrid.h"
+#include "NumericInputRows.h"
 
 #include <Core/Memory/UniquePtr.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -36,6 +37,7 @@ struct WidgetsPage {
     UniquePtr<GalleryGrid> grid;
     TextInputSamples textInput;
     CheckSamples checks;
+    NumericInputSamples numeric;
 };
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept;

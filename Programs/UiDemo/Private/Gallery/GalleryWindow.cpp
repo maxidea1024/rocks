@@ -57,6 +57,10 @@ const CheckSamples& GalleryWindow::Checks() const noexcept {
     return widgets_.checks;
 }
 
+const NumericInputSamples& GalleryWindow::NumericInput() const noexcept {
+    return widgets_.numeric;
+}
+
 const GalleryGrid* GalleryWindow::Layout() const noexcept {
     return layout_.grid.Get();
 }

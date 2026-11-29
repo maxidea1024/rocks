@@ -71,10 +71,10 @@ public:
 
     void SetOnValueChanged(Delegate<void(double)>&& callback) noexcept;
     void SetOnValueCommitted(Delegate<void(double, SpinCommitReason)>&& callback) noexcept;
-    // 미정 값에 친 글자를 그대로 받는다(UE OnUndeterminedValueCommitted). 없으면 읽어 값으로
-    // 확정한다.
+    // 미정 값에 친 글자를 그대로 받는다(UE OnUndeterminedValueCommitted). 처리했으면 참을
+    // 돌려준다. 없거나 거짓이면 읽어 값으로 확정한다(Widget 층은 구독이 없을 때 거짓).
     void
-    SetOnUndeterminedCommitted(Delegate<void(StringView, SpinCommitReason)>&& callback) noexcept;
+    SetOnUndeterminedCommitted(Delegate<bool(StringView, SpinCommitReason)>&& callback) noexcept;
     void SetOnDragBegin(Delegate<void()>&& callback) noexcept;
     void SetOnDragEnd(Delegate<void(double)>&& callback) noexcept;
 
@@ -120,7 +120,7 @@ private:
 
     Delegate<void(double)> changed_;
     Delegate<void(double, SpinCommitReason)> committed_;
-    Delegate<void(StringView, SpinCommitReason)> undeterminedCommitted_;
+    Delegate<bool(StringView, SpinCommitReason)> undeterminedCommitted_;
     Delegate<void()> beginDrag_;
     Delegate<void(double)> endDrag_;
     Delegate<void(bool)> toggled_;

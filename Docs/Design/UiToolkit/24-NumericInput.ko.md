@@ -69,7 +69,7 @@
 
 - **구조**(UE `Construct` 255–440행): Element 파생, 자식은 [토글 체크 상자] [바깥 레이블] [칸]이고 칸은 스핀 상자(`AllowSpin`)와 편집 텍스트 상자(늘 만든다)가 겹치며, 안쪽 레이블이 그 위에 놓인다. `Initialize(글자 크기, allowSpin)`로 만든다(`AllowSpin` 기본 끔 — UE).
 - **값**은 Optional이다. 있고 스핀이면 스핀이 보이고 상자는 접힌다. 없거나 스핀이 아니면 상자가 보인다. 미정이면 상자 글자는 미정 문자열(기본 "---", UE `DefaultUndeterminedString`)이다(UE `Tick`·`OnGetValueForTextBox`). 상자가 초점을 가진 동안에는 글자를 바꾸지 않는다(치는 중).
-- **상자 경로**(UE `OnTextChanged`·`OnTextCommitted`·`SendChangesFromText`): 글자가 바뀌면 읽히는 값으로 `OnValueChanged`, 확정이면 `OnValueCommitted`(Enter·FocusLost). 미정이고 `OnUndeterminedValueCommitted`가 있으면 그것을 부른다(글자 그대로). 읽기는 24.4절 `ParseNumberWithUnit`이고 값 범위로 자른다. 상자는 "NormalEditableTextBox" 스타일 편집 텍스트 상자다(UE는 `SEditableText` + 상자 스타일 `SBorder` — Rocks `EditableTextBox`가 같다).
+- **상자 경로**(UE `OnTextChanged`·`OnTextCommitted`·`SendChangesFromText`): 글자가 바뀌면 읽히는 값으로 `OnValueChanged`, 확정이면 `OnValueCommitted`(Enter·FocusLost). 미정이고 `OnUndeterminedValueCommitted`가 있으면 그것을 부른다(글자 그대로). 그 delegate는 처리했는지를 돌려주고, 거짓이면 읽어 값으로 확정한다(Widget 층은 구독이 없을 때 거짓 — 24.8절). 읽기는 24.4절 `ParseNumberWithUnit`이고 값 범위로 자른다. 상자는 "NormalEditableTextBox" 스타일 편집 텍스트 상자다(UE는 `SEditableText` + 상자 스타일 `SBorder` — Rocks `EditableTextBox`가 같다).
 - **스핀 경로**: 범위·슬라이더 범위·Delta·자릿수·형식·단위·배수·감도·지수·휠·키마다 알림·최소 폭은 스핀으로 넘기고, 스핀 사건(`OnValueChanged`·`OnValueCommitted`·끌기 시작·끝)을 그대로 내보낸다. 스타일은 "NumericEntrySpinBox"다.
 - **레이블**: 호출자가 만든 요소를 바깥(기본 — 칸 왼쪽 별도 칸) 또는 안쪽(칸 위 왼쪽에 겹침, 세로 채움 — UE `LabelVAlign` 기본 Fill)에 둔다. 여백 기본 (3, 0)(UE `LabelPadding`). 만들기 도우미:
   - `MakeLabel(글자, 전경, 바탕)`: 둥근 바탕(RB(바탕, 3) — UE 꾸밈 `Common/TextBoxLabelBorder` png 대신 Rocks가 그린다) 위 글자, 여백 (1, 0, 6, 0), hit 투명(UE `BuildLabel`).
@@ -78,17 +78,50 @@
 - **툴팁**: 앞말(`SetToolTipPrefix` — UE `ToolTipTextFormat` "X: {0}")과 값 글자, 범위가 둘 다 있으면 " (최소 – 최대)"를 붙인다(Rocks 보강). 거의 정수 표시("...")면 "Exact value: " + 지수 표기를 보인다(UE `NearZeroWarning_ToolTip`).
 - 기본은 UE `SNumericEntryBox` 값이다: 값 범위 형식 최소·최대, 슬라이더 범위 0–100(스핀일 때), 휠 켬, 최소 폭 0, 배수 Shift ×10·Ctrl ×0.1.
 
-### 24.7 벡터 입력(`VectorInputBox` — UE `SNumericVectorInputBox`)
+### 24.7 벡터 입력(`VectorInputBox` — UE `SNumericVectorInputBox`, SVectorInputBox.h)
 
-- 성분 2–4개(X·Y·Z·W), 성분마다 `NumericEntryBox`(레이블 안쪽, 여백 3, 미정 "Multiple Values")를 가로로 나란히 둔다. 값은 Optional 벡터 또는 성분별 Optional이다(여러 개 고른 대상).
-- `ColorAxisLabels`(기본 끔)면 성분마다 좁은 색 레이블이다. 축 색은 UE `AxisDisplayInfo::GetAxisColor` 기본값: X (0.594, 0.0197, 0), Y (0.1349, 0.3959, 0), Z (0.0251, 0.207, 0.85)(선형). W는 색 없음.
-- 성분 이름(툴팁 "X: {0}"), 성분별 변경·확정·끌기 시작·끝 사건, 범위·슬라이더 범위 벡터, `SpinDelta`(기본 1)·선형 감도(기본 1), `AllowSpin`(기본 끔), 성분 순서(`Swizzle`), 토글.
-- 비율 고정(UE `ConstrainVector`): 호출자가 성분 변경을 다른 성분에 퍼뜨리는 delegate를 준다.
+- **구조**(UE `Construct`·`ConstructComponent`): Element 파생, 성분 2–4개(X·Y·Z·W)마다 `NumericEntryBox`를 가로로 같은 폭씩 나눠 둔다(UE `SHorizontalBox` 기본 슬롯 — 채움 1, 사이 여백 없음). 성분 칸은 레이블 안쪽·여백 (3, 3, 3, 3)(UE `LabelPadding(FMargin(3))`)·미정 글자 "Multiple Values"·툴팁 앞말 "{이름}: "이다. `Initialize(글자 크기, VectorInputOptions)`로 만든다.
+- **`VectorInputOptions`**(UE 인자 기본값): `componentCount` 3(2–4, 밖이면 InvalidArgument), `allowSpin` 끔, `colorAxisLabels` 끔(UE `bColorAxisLabels`), `swizzle` {0, 1, 2, 3}(UE `Swizzle` — 표시 순서 i번째 칸이 성분 swizzle[i]다. 성분 수 안의 순열이 아니면 InvalidArgument — UE는 `ensure`만 하고 칸을 빠뜨린다), `displayToggle` 끔.
+- **축 색**(`colorAxisLabels`면 성분마다 `MakeNarrowColorLabel`): UE `AxisDisplayInfo::GetAxisColor` 기본값 X (0.594, 0.0197, 0)·Y (0.1349, 0.3959, 0)·Z (0.0251, 0.207, 0.85), W는 UE `LilacLabelBackgroundColor` (0.8, 0.121, 0.8)(선형). 상수 `AxisColorX`·`AxisColorY`·`AxisColorZ`·`AxisColorW`(`UiFramework/Controls/AxisColors.h`). 성분 이름 기본은 "X"·"Y"·"Z"·"W"다. `SetComponentName`·`SetComponentColor`로 바꾼다(색은 colorAxisLabels일 때 막대를 다시 만든다).
+- **값**: 성분마다 Optional(`SetComponent(i, Optional<double>)` — 여러 대상을 골라 값이 다르면 비움, UE 성분별 `X`·`Y`… 속성) 또는 한꺼번에(`SetVector(Span<const double>)` — 수가 맞지 않으면 InvalidArgument). `Component(i)`, `IsDetermined()`(모든 성분이 값 있음).
+- **설정**(모든 성분 또는 성분별): 값 범위·슬라이더 범위(성분별 — UE `MinVector`·`MaxVector`·`MinSliderVector`·`MaxSliderVector`), `SetSpinDelta`(기본 1 — UE `SpinDelta`), `SetLinearDeltaSensitivity`(기본 1, 스핀일 때), 형식(`SetNumericKind`·`SetFractionalDigits`·`SetUnits`).
+- **사건**(성분 번호를 싣는다 — UE 성분별 delegate 넷을 하나로):
+  - `SetOnComponentChanged(i, 값)`·`SetOnComponentCommitted(i, 값, 이유)`·`SetOnDragBegin(i)`·`SetOnDragEnd(i, 값)`·`SetOnToggleChanged(i, 켬)`.
+  - `SetOnVectorChanged(Span 값)`·`SetOnVectorCommitted(Span 값, 이유)`: 모든 성분이 값이 있을 때 성분 사건 뒤에 부른다(UE `OnVectorChanged`·`OnVectorCommitted`).
+- **비율 고정**(UE `ConstrainVector`, `FOnConstrainVector(성분, 옛 벡터, 새 벡터&)`): `SetConstrain(Delegate<void(uint32 성분, Span<const double> 옛, Span<double> 새)>)`. 모든 성분이 값이 있을 때 성분이 바뀌면 새 벡터(그 성분만 바꾼 것)를 delegate가 고치고, 상자가 다른 성분 칸의 값을 스스로 맞춘 뒤 성분 사건(고친 값)·벡터 사건을 낸다. 바뀐 성분 자신은 확정 때만 고친 값으로 맞춘다(끄는 동안 스핀 누적값을 지킨다 — UE `SSpinBox`도 끄는 동안 바깥 값을 읽지 않는다). 칸이 형식·범위로 자른 값을 알린다. UE는 속성 바인딩이라 호출자가 다음 Tick에 값을 다시 준다. Rocks는 값을 들고 있으므로 상자가 바로 맞춘다(다른 칸이 한 프레임 늦지 않다). 미정 성분이 있으면 delegate를 부르지 않는다(UE와 같다).
+- **토글**: `displayToggle`이면 성분마다 토글이다(UE `ToggleXChecked`…). `SetComponentToggle(i, 켬)`·`IsComponentToggleChecked(i)`.
+- 성분 칸은 `Entry(i)`(성분 번호, swizzle과 무관)로 꺼낸다(시험·세부 설정).
 
 ### 24.8 갤러리와 Widget 층
 
-- 갤러리 Widgets 탭 "Numeric Input" 묶음(UE 갤러리 Spin Box 행과 같은 자리): 정수, 실수(소수 2자리), 슬라이더 범위 채움(0–100), 지수 슬라이더, 단위(cm·°·%), 바깥 글자 레이블, 축 색 벡터(X·Y·Z), 여러 값 미정, 토글. 값은 옆 레이블에 보인다(16장 원칙). 이름 열은 Rocks 이름이다.
-- Widget 층: `SpinBoxWidget`을 새 계약으로 바꾸고(모양은 "SpinBox" 스타일, 값·범위·슬라이더 범위·Delta·자릿수·배수·지수·휠·단위 속성), `NumericEntryBoxWidget`·`VectorInputBoxWidget`을 더한다(UMG `USpinBox`·에디터 `SNumericEntryBox` 대응). 새 리플렉션 필드는 MetaCompiler `ids add`로 등록한다.
+- **갤러리** Widgets 탭 "Numeric Input" 묶음(UE 갤러리 Spin Box 행과 같은 자리). 값은 옆 레이블에 보인다(16장 원칙). 이름 열은 Rocks 이름이다.
+  - 행: 정수, 실수(소수 2자리), 슬라이더 범위 채움(0–100), 지수 슬라이더(지수 3), 단위(cm·°·%), 바깥 글자 레이블, 축 색 벡터(X·Y·Z, 스핀), 여러 값 미정(Y 미정), 토글, 비율 고정(벡터 — 한 성분을 바꾸면 비율대로).
+  - self-test(16.8절): 정수 스핀 칸을 오른쪽으로 끌면 값이 커진다. 실수 칸에 글자 "10+5*2"를 치고 Enter면 값이 20이다.
+- **`SpinBoxWidget`**(UMG `USpinBox` 대응, 새 계약 — 하위 호환 없음)
+  - 값은 float다(UMG `USpinBox`와 같고, Widget 사건 서명 `Number`를 Slider·ScrollBar와 함께 쓴다. 정밀 값이 필요한 에디터 부품은 double인 Element 층을 바로 쓴다). 옛 `minimum`·`maximum`·`step`·`snapToStep`·`SetLimits`는 지운다.
+  - 속성과 기본값(UMG 생성자 값):
+    - `value` 0, `minFractionalDigits` 1, `maxFractionalDigits` 6, `delta` 0, `alwaysUsesDeltaSnap` 끔, `sliderEnabled` 켬, `sliderExponent` 1, `minDesiredWidth` 0, `clearKeyboardFocusOnCommit` 끔, `selectAllTextOnCommit` 켬.
+    - 범위는 UMG `bOverride_*`처럼 켬 표지와 값 쌍이다: `hasMinValue`·`minValue`, `hasMaxValue`·`maxValue`, `hasMinSliderValue`·`minSliderValue`, `hasMaxSliderValue`·`maxSliderValue`(모두 끔·0).
+    - Rocks 추가(UE `SSpinBox` 인자): `wheelEnabled` 켬, 단위 `unit`·`displayUnit`(기호 글자 "cm"·"deg" — `NumericUnitFromString`, 빈 글자면 없음)·`bestFitUnit` 끔. 모르는 기호는 Element를 만들 때 경고 로그를 남기고 단위 없이 둔다(조용히 넘기지 않는다).
+  - 사건(서명은 지금 그대로): `valueChanged(value)`·`valueCommitted(value, reason)`·`dragBegin`·`dragEnd(value)`.
+  - 모양은 "SpinBox" 스타일이다(UMG `WidgetStyle` 기본 — 런타임 스타일).
+- **`NumericEntryBoxWidget`**(에디터 `SNumericEntryBox` 대응 — UMG에 없음)
+  - 속성: `hasValue`·`value`(값이 없으면 미정), `allowSpin` 끔, 범위 넷(위와 같은 쌍 — 슬라이더 범위를 정하지 않으면 24.6절 기본 0–100), `delta` 0, 자릿수 1–6, `undeterminedText` "---", `label`(빈 글자가 아니면 바깥 글자 레이블 — `MakeLabel`, 전경 Foreground·바탕 Input), 단위 셋.
+  - 사건: `valueChanged`·`valueCommitted`·`dragBegin`·`dragEnd`·`undeterminedCommitted(text, reason)`(묶인 구독이 있을 때만 미정 확정 글자를 넘긴다 — 24.6절).
+- **`VectorInputBoxWidget`**(에디터 `SNumericVectorInputBox` 대응)
+  - 속성: `componentCount` 3, `x`·`y`·`z`·`w`와 `hasX`…`hasW`(켬 — 끄면 그 성분 미정), `allowSpin` 끔, `colorAxisLabels` 끔, `spinDelta` 1, 자릿수 1–6, 단위 셋.
+  - 사건: `componentChanged(component, value)`·`componentCommitted(component, value, reason)`·`dragBegin(component)`·`dragEnd(component, value)`.
+  - swizzle·비율 고정·토글은 C++ Element 설정이다(리플렉션 함수 delegate가 필요해 Widget 속성으로 두지 않는다).
+- 새 리플렉션 필드는 MetaCompiler `ids add --field`, 새 클래스는 `ids add --type`로 등록한다. 지운 필드의 id는 은퇴한다.
+
+### 24.8a 동적 슬라이더 범위(UW4n7 — UE `SupportDynamicSliderMaxValue`·`SupportDynamicSliderMinValue`, SSpinBox.cpp 135–142·393–446·488–497·1044–1051행)
+
+- **켜기**: `SpinBox::SetDynamicSliderRange(max, min)`(기본 둘 다 끔 — UE). 슬라이더 범위 그쪽이 정해져 있을 때만 움직인다(UE `MaxSliderValue.IsSet()`).
+- **값이 범위를 넘으면 넓힌다**: 값을 정하거나(`SetValue`) 확정할 때 값이 슬라이더 최대보다 크면 최대를 값으로, 최소보다 작으면 최소를 값으로 옮긴다(UE `ApplySliderMaxValueChanged(값 - 최대, UpdateOnlyIfHigher)`). UE는 확정 때 **옛 값**(`ValueAttribute`)과 비교해 한 번 늦게 넓힌다 — Rocks는 새 값으로 바로 넓힌다.
+- **Alt+끌기로 끝을 옮긴다**(UE 488–497행): 값이 슬라이더 최대(또는 최소)와 같을 때 Alt를 누르고 끌면 그 끝을 옮긴다. UE는 커서 이동 ÷ max(폭, 100)을 값 단위로 그대로 더해 범위가 크면 거의 움직이지 않는다 — Rocks는 그 비율에 지금 슬라이더 범위 폭을 곱한다(폭만큼 끌면 범위가 한 배 넓어진다). 줄어드는 쪽(UE `UpdateOnlyIfHigher = false`)도 되지만 최대는 최소 아래로, 최소는 최대 위로 가지 않는다.
+- **알림**: `SetOnDynamicSliderRangeChanged(Delegate<void(double 새 끝, bool 최대)>)` — 끝이 바뀐 뒤 부른다(UE `OnDynamicSliderMaxValueChanged`·`Min…`의 값과 방향만 — 위젯 포인터·갱신 조건 인자는 Rocks에 필요 없다).
+- `NumericEntryBox`는 둘을 스핀으로 넘긴다(UE `SNumericEntryBox` 277–280행). Widget 층 속성은 두지 않는다(UMG `USpinBox`에 없음).
+- **시험**: 꺼져 있으면 범위 그대로, 값·확정이 넘으면 넓힘(새 값 기준), 끝이 아닌 값에서 Alt+끌기는 넓히지 않음, 끝에서 Alt+끌기 넓힘·줄임(범위 폭 비례, 최소·최대 역전 없음), 알림 값·방향, 슬라이더 범위가 없으면 움직이지 않음.
 
 ### 24.9 시험과 단계
 
@@ -104,5 +137,5 @@
 - **UW4n4**: 숫자 입력 칸(24.6절).
 - **UW4n5**: 벡터 입력(24.7절).
 - **UW4n6**: 갤러리·Widget 층(24.8절).
-- **UW4n7**: 동적 슬라이더 범위(UE `SupportDynamicSliderMaxValue`·`SupportDynamicSliderMinValue`·`OnDynamicSliderMaxValueChanged`).
+- **UW4n7**: 동적 슬라이더 범위(24.8a절).
 - 리뷰어는 UW4b 2차 끝(UW4n7 뒤)에 한 번 둔다(9.1절).

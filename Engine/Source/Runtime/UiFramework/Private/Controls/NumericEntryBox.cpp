@@ -335,7 +335,7 @@ void NumericEntryBox::SetOnValueCommitted(
 }
 
 void NumericEntryBox::SetOnUndeterminedCommitted(
-    Delegate<void(StringView, SpinCommitReason)>&& callback) noexcept {
+    Delegate<bool(StringView, SpinCommitReason)>&& callback) noexcept {
     undeterminedCommitted_ = Move(callback);
 }
 
@@ -411,8 +411,8 @@ void NumericEntryBox::HandleTextChanged(StringView text) noexcept {
 void NumericEntryBox::HandleTextCommitted(StringView text, TextCommitReason reason) noexcept {
     const SpinCommitReason committed =
         reason == TextCommitReason::Enter ? SpinCommitReason::Enter : SpinCommitReason::FocusLost;
-    if (!value_ && undeterminedCommitted_.IsBound()) {
-        undeterminedCommitted_.Execute(text, committed);
+    if (!value_ && undeterminedCommitted_.IsBound() &&
+        undeterminedCommitted_.Execute(text, committed)) {
         return;
     }
 

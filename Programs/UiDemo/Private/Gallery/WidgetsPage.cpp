@@ -1,6 +1,7 @@
 #include "WidgetsPage.h"
 
 #include "../DemoTextShaper.h"
+#include "NumericInputRows.h"
 
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
@@ -14,7 +15,6 @@
 #include <UiFramework/Controls/RadialSlider.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Controls/Slider.h>
-#include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Controls/Timeline.h>
@@ -34,7 +34,6 @@ constexpr usize ComboItemCount = sizeof(ComboItems) / sizeof(ComboItems[0]);
 
 // 너비가 내용에서 나오지 않는 위젯의 갤러리 크기다(UE 갤러리 행 높이에 맞춘 값).
 constexpr Vec2 BarSize{200, 20};
-constexpr Vec2 SpinSize{120, 22};
 constexpr Vec2 RadialSize{64, 64};
 constexpr Vec2 TimelineSize{240, 36};
 constexpr Vec2 HorizontalScrollSize{200, 12};
@@ -43,9 +42,6 @@ constexpr Vec2 ImageSize{48, 48};
 constexpr Vec2 SpacerSize{40, 1};
 // UE 체크 상자 행의 상자 사이 여백이다(1037–1041행 Padding 8).
 constexpr float CheckBoxSpacing = 8;
-// 숫자 입력 견본 값이다.
-constexpr float SpinValue = 42;
-constexpr float SpinMaximum = 100;
 constexpr float ProgressValue = 0.5f;
 constexpr float SliderValue = 0.5f;
 constexpr float ScrollThumb = 0.3f;
@@ -60,7 +56,7 @@ constexpr int32 MultiLineSampleLines = 12;
 // 값 레이블 처음 글자다.
 constexpr StringView ValueIdle = "Value: (type in the box)";
 
-// 위젯이 정한 표시 문자열을 레이블에 shaping하는 콜백이다(SpinBox·InputKeySelector caption).
+// 위젯이 정한 표시 문자열을 레이블에 shaping하는 콜백이다(InputKeySelector caption).
 // 레이블이 사라져도 매달리지 않게 약한 참조로 잡는다.
 Delegate<Result<void>(StringView)> Caption(GalleryContext& context,
                                            const SharedPtr<TextLabel>& label) noexcept {
@@ -541,28 +537,9 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         }
     }
 
-    // 숫자 입력(UE 1313–1328행 — SSpinBox, 범위 0–100이라 채움 막대가 보인다).
-    {
-        auto shaper = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
-        auto spin = shaper ? SharedPtr<SpinBox>::TryMake(allocator, allocator, shaper.Value(),
-                                                         DesktopPlatform())
-                           : Result<SharedPtr<SpinBox>>::Failure(shaper.Error());
-        if (status.Take(spin, "Spin Box")) {
-            SpinBox& box = *spin.Value();
-            auto built = box.Initialize(NormalFontSize);
-            if (built) {
-                built = box.SetValueRange(0.0, SpinMaximum);
-            }
-
-            if (built) {
-                built = box.SetValue(SpinValue);
-            }
-
-            if (status.Take(built)) {
-                one("Spin Box", "SpinBox", Sized(context, spin.Value(), SpinSize));
-            }
-        }
-    }
+    // 숫자 입력 묶음(UE 1313–1328행 자리 — 24.8절).
+    NumericInputSamples numeric;
+    AddNumericInputRows(context, rows, status, numeric);
 
     // 편집 텍스트(UE 순서 — 숫자 입력 다음, 1365행).
     TextInputSamples textInput;
@@ -671,7 +648,7 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     }
 
     return Result<WidgetsPage>::Success(
-        {root.Value(), Move(grid.Value()), Move(textInput), Move(checks)});
+        {root.Value(), Move(grid.Value()), Move(textInput), Move(checks), Move(numeric)});
 }
 
 } // namespace rocks::ui::gallery

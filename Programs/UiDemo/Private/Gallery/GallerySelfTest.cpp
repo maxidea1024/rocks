@@ -17,6 +17,10 @@ namespace {
 constexpr Vec2 Viewport{1280, 800};
 // 탭 끌기 판정 거리(5)를 넘기는 중간 이동 거리다.
 constexpr float DragStep = 12;
+// 정수 스핀을 끄는 거리와 수식 "10+5*2"의 값이다(24.8절).
+constexpr float SpinDragDistance = 40;
+constexpr double SpinExpressionResult = 20;
+constexpr StringView SpinExpression = "10+5*2";
 
 enum Failure : int {
     LayoutFailed = 40,
@@ -42,7 +46,10 @@ enum Failure : int {
     TextCommitFailed = 60,
     CheckSamplesMissing = 61,
     ToggleBackgroundMissing = 62,
-    RadioGroupBroken = 63
+    RadioGroupBroken = 63,
+    NumericSamplesMissing = 64,
+    SpinDragFailed = 65,
+    SpinExpressionFailed = 66
 };
 
 Optional<Vec2> Center(const Element* element) noexcept {
@@ -369,6 +376,45 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         checks.radios[0]->GetState() != CheckState::Unchecked ||
         checks.radios[1]->GetState() != CheckState::Unchecked) {
         return RadioGroupBroken;
+    }
+
+    // 숫자 입력(24.8절): 정수 스핀을 오른쪽으로 끌면 값이 커지고, 실수 스핀을 눌러 글자 모드에서
+    // "10+5*2"를 치고 Enter면 20이다(UE 수식 입력).
+    const NumericInputSamples& numeric = gallery.NumericInput();
+    if (!numeric.integer || !numeric.decimal) {
+        return NumericSamplesMissing;
+    }
+
+    if (!Reveal(app, *numeric.integer, viewport)) {
+        return SpinDragFailed;
+    }
+
+    const double before = numeric.integer->Value();
+    const auto spinPoint = Center(numeric.integer.Get());
+    if (!spinPoint || !Drag(app, *spinPoint, *spinPoint + Vec2{SpinDragDistance, 0}) ||
+        !(numeric.integer->Value() > before)) {
+        return SpinDragFailed;
+    }
+
+    if (!Reveal(app, *numeric.decimal, viewport)) {
+        return SpinExpressionFailed;
+    }
+
+    const auto decimalPoint = Center(numeric.decimal.Get());
+    if (!decimalPoint || !Click(app, *decimalPoint)) {
+        return SpinExpressionFailed;
+    }
+
+    for (usize i = 0; i < SpinExpression.ByteCount(); ++i) {
+        if (!app.RouteKey(0,
+                          input::InputEvent::Text(static_cast<uint8>(SpinExpression.Data()[i])))) {
+            return SpinExpressionFailed;
+        }
+    }
+
+    if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) ||
+        numeric.decimal->Value() != SpinExpressionResult) {
+        return SpinExpressionFailed;
     }
 
     // 탭 머리를 실제 위치로 눌러 배치 탭으로 간다.
