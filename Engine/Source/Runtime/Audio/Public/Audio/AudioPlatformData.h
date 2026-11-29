@@ -74,6 +74,9 @@ inline constexpr uint32 AudioChannelMaskAll = (1u << 9) - 1;
 // 8 FL FR FC LFE SL SR BL BR). 채널 수가 1–8 밖이면 0이다.
 ROCKS_AUDIO_API uint32 DefaultAudioChannelMask(uint32 channels) noexcept;
 
+// 쿠킹 목표 청크 byte다(256 KiB — AudioTools 쓰기 기본값, 엔진 청크 캐시 상한 검사 — 3.46.4절).
+inline constexpr uint32 AudioTargetChunkBytes = 256 * 1024;
+
 // 켜진 bit 수다.
 ROCKS_AUDIO_API uint32 AudioChannelMaskCount(uint32 mask) noexcept;
 

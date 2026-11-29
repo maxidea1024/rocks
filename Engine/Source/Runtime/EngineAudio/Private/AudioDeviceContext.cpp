@@ -1,5 +1,7 @@
 #include "AudioDeviceContext.h"
 
+#include "AudioChunkCache.h"
+
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -57,16 +59,17 @@ void AudioDeviceContext::ValueRamp::StartFrom(float current, float value, uint64
 
 AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputDevice& device,
                                        audio::AudioStreamService* streams,
-                                       const audio::AudioDecoderTable* decoders) noexcept
+                                       const audio::AudioDecoderTable* decoders,
+                                       SharedPtr<AudioChunkCache> chunkCache) noexcept
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
-      decoders_(decoders), records_(allocator), voiceOwners_(allocator), clips_(allocator),
-      scenes_(allocator), emitters_(allocator), releasing_(allocator), detached_(allocator),
-      deferred_(allocator), awaitingStart_(allocator), terminalScratch_(allocator),
-      candidates_(allocator), groups_(allocator), groupScratch_(allocator), mixes_(allocator),
-      overrides_(allocator), adjustments_(allocator), categoryScales_(allocator),
-      categoryCache_(allocator), passive_(allocator), busEntries_(allocator),
-      voiceBusRefs_(allocator), busModifiers_(allocator), loggedBusFallbacks_(allocator),
-      busLinks_(allocator) {
+      decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
+      voiceOwners_(allocator), clips_(allocator), scenes_(allocator), emitters_(allocator),
+      releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
+      terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
+      groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
+      categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
+      busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
+      loggedBusFallbacks_(allocator), busLinks_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -1066,16 +1069,12 @@ Result<uint32> AudioDeviceContext::AcquireStreamClip(const SoundPlayable& playab
     }
 
     const SoundStreamData& data = *playable.stream;
-    // sidecar 형태(청크 0만 상주)는 청크 캐시가 읽는다(AU6b2 — 3.46.4절). 그 전에는 재생하지
-    // 않는다.
-    if (!data.HasAllPayload()) {
-        if (!sidecarPlaybackLogged_) {
-            sidecarPlaybackLogged_ = true;
-            Log::Warning(LogAudioStreamClips,
-                         "Sidecar streamed sound playback needs the chunk cache (AU6b2); the "
-                         "playback ends as Failed");
-        }
-
+    // sidecar 형태(청크 0만 상주)는 청크 캐시가 읽는다(3.46.4절). 캐시는 장치와 같이 만드므로 여기
+    // 오면 있다.
+    if (!data.HasAllPayload() && chunkCache_ == nullptr) {
+        Log::Warning(LogAudioStreamClips,
+                     "Sidecar streamed sound playback has no chunk cache; the playback ends as "
+                     "Failed");
         return Acquired::Failure(ErrorCode::Unsupported);
     }
 
@@ -1095,12 +1094,23 @@ Result<uint32> AudioDeviceContext::AcquireStreamClip(const SoundPlayable& playab
         return Acquired::Failure(error);
     };
 
-    auto chunks = UniquePtr<audio::ResidentAudioChunkSource>::TryMake(allocator_, data.View());
-    if (!chunks) {
-        return fail(chunks.Error());
+    if (data.HasAllPayload()) {
+        auto chunks = UniquePtr<audio::ResidentAudioChunkSource>::TryMake(allocator_, data.View());
+        if (!chunks) {
+            return fail(chunks.Error());
+        }
+
+        entry.chunks = Move(chunks.Value());
+    } else {
+        auto chunks =
+            UniquePtr<CachedAudioChunkSource>::TryMake(allocator_, chunkCache_, playable.stream);
+        if (!chunks) {
+            return fail(chunks.Error());
+        }
+
+        entry.chunks = Move(chunks.Value());
     }
 
-    entry.chunks = Move(chunks.Value());
     auto codec = decoders_->Create(data.View().Header().codec, allocator_);
     if (!codec) {
         return fail(codec.Error());

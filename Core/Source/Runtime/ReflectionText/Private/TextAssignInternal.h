@@ -120,6 +120,10 @@ struct AssignmentUnit {
     Array<PathStep> steps;
     PreparedAttach prepared;
     bool dirty = false;
+    // 게시된 객체의 최상위 setter 필드 단위다(Docs/Design/ChangeNotification.ko.md CN-D14 — CN2b2):
+    // 묶음 게시에서 빼고 묶음이 끝난 뒤 상자를 setter로 넣는다(PathCommitThroughSetter). 상자는
+    // ReadOnly를 막지 않는다.
+    bool throughSetter = false;
     // 대조할 ReadOnly 자리(서로 겹치지 않는다 — 경로마다 처음 ReadOnly가 붙는 단계)와 그 자리에
     // 처음 닿은 대입의 진단 위치다.
     PathSet readOnlyPaths;
@@ -299,6 +303,11 @@ Result<void> PreparedInstancedType(AssignmentState& state, PropertyPath path,
 // 오류: DescribeTextPath와 같다.
 Result<void> DescribeAssignmentPath(AssignmentState& state, PropertyPath path,
                                     TextSlot& out) noexcept;
+
+// path(대상 기준)의 최상위 필드가 게시된 객체의 생성 setter 필드인지다(Docs/Design/
+// ChangeNotification.ko.md CN-D14 — 그 필드의 대입은 setter로 가므로 ReadOnly를 막지 않는다).
+// staged·struct 값 대상은 거짓이다(setter를 거치지 않는다).
+bool AssignsThroughSetter(const AssignmentState& state, PropertyPath path) noexcept;
 
 // 대입 묶음의 경로 path(대상 기준)의 정규 텍스트를 out에 쓴다(진단 경로 — FormatPropertyPath +
 // 문맥 KeyHook + 준비 상태 resolver라 InstancedStruct 내용 멤버도 쓴다). 쓸 수 없는 경로(resolver가

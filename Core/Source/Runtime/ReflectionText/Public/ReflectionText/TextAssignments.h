@@ -17,7 +17,8 @@
 //     상태 위에서 해석된다(`anchor={}` 뒤 `anchor.x=1`).
 //   - Publish는 바뀐 단위를 원래 자리와 무할당으로 맞바꾼다. 살아 있는 객체는 묶음 게시
 //     구간(ObjectRegistry::BeginBatchPublish) 안에서 한 번에 게시하므로, 실패는 모두 구간에
-//     들어가기 전에 나고 그때 객체는 바뀌지 않는다.
+//     들어가기 전에 나고 그때 객체는 바뀌지 않는다. 생성 setter가 있는 최상위 필드의 단위는 구간이
+//     끝난 뒤 setter로 넣는다(ChangeNotification CN-D14 — 그 실패만 부분 게시다, Publish 참고).
 //   - 강한 참조는 간선 변경 단위로 받는다: 단일 ObjectRef 위치는 참조 단위(B9i3c2),
 //     ObjectRefArray·ObjectRefMap은 컨테이너 단위(B9i3c3), 참조 struct `{}`는 멤버마다 나누고,
 //     StructRefArray는 원소 지우기·비우기만 받는다(B9i3c4 — 원소 추가는 아직 없다).
@@ -156,7 +157,8 @@ public:
     PublishedAssignments& operator=(const PublishedAssignments&) = delete;
 
     // 게시한 override 경로다(PreparedAssignments::OverridePaths와 같다 — 값이 바뀌지 않은 대입
-    // 포함, 값이 같은 ReadOnly 대입 제외).
+    // 포함, 값이 같은 ReadOnly 대입 제외. setter 필드의 ReadOnly는 막지 않으므로 그 대입은
+    // 들어간다).
     Span<const PropertyPath> OverridePaths() const noexcept;
 
     // 게시한(값을 맞바꾼) 단위 수다.
@@ -166,6 +168,8 @@ public:
     PropertyPath UnitPath(usize index) const noexcept;
 
     // index번째 게시 단위의 옛 값이다(Undo가 읽는다 — PathTarget::Value(box)로 경로 연산을 쓴다).
+    // 생성 setter 단위(ChangeNotification CN-D14)는 setter가 교환으로 가져간 옛 값이고, 값이 같아
+    // setter가 바꾸지 않았으면 대입한 값이다(같은 값이므로 되쓰면 무동작이다).
     DetachedValue& OldValue(usize index) noexcept;
 
     // 게시한 단일 강한 참조 위치(간선 변경 단위 — 리플렉션 B9i3c2) 수다. 값 단위(UnitCount)와 따로
@@ -240,7 +244,9 @@ public:
     // override 단위로 정규화한 경로다(중복 없음 — 선택자 없는 필드 경로): 경로를 위에서부터 보아
     // 처음 만나는 컨테이너 필드(Array·StaticArray·Map·Set·Optional)는 그 필드 경로, Atomic struct는
     // 그 struct 경로, 그 밖은 끝 경로다. 값이 바뀌지 않은 대입도 넣고, 값이 같아 무동작인 ReadOnly
-    // 대입은 넣지 않는다. 겹치는 경로(`s`와 `s.x`)는 둘 다 남는다. 다음 Append까지 유효하다.
+    // 대입은 넣지 않는다(생성 setter가 있는 최상위 필드는 ReadOnly를 막지 않으므로 그 대입은 다른
+    // 대입처럼 넣는다 — ChangeNotification CN-D14). 겹치는 경로(`s`와 `s.x`)는 둘 다 남는다. 다음
+    // Append까지 유효하다.
     Span<const PropertyPath> OverridePaths() const noexcept;
 
     // unit 경로가 override 경로 하나와 겹치는지(한쪽의 필드 ID 사슬이 다른 쪽의 앞부분인지)다.
@@ -255,10 +261,13 @@ public:
     //      단위를 무할당으로 맞바꾸고 End가 표지를 올린다. Staged·Value: 값 단위 → 참조 → 컨테이너
     //      → 원소 압축 순서로 게시한다(Staged는 트랜잭션 쓰기의 오류).
     //   3. 대상 고정을 놓는다.
-    // Live·Value는 실패하면 대상이 바뀌지 않는다. Staged는 값 단위 게시가 실패하지 않지만 그 뒤
-    // 참조·컨테이너·원소 게시가 실패할 수 있다 — 그때 원자성은 호출자의 트랜잭션 rollback이 준다.
-    // 성공하면 override 경로와 옛 값을 돌려준다. 오류: 위 단계의 오류, 앞 Append가 실패한 묶음은
-    // InvalidArgument.
+    // 게시된 객체의 최상위 setter 필드 단위(CN-D14)는 묶음 게시에서 빼고 구간이 끝난 뒤 단위
+    // 순서대로 setter로 넣는다 — 그 실패(앞 단위 setter의 Apply가 객체를 파괴 요청·encode 고정한
+    // 경우)는 Publish의 실패이고, 앞서 게시한 단위·setter 단위는 남는다(부분 게시 — 그때는 옛
+    // 값을 돌려받지 못한다. CU4 Transaction이 undo를 쓸 때 다시 본다). Live·Value는 실패하면 대상이
+    // 바뀌지 않는다. Staged는 값 단위 게시가 실패하지 않지만 그 뒤 참조·컨테이너·원소 게시가 실패할
+    // 수 있다 — 그때 원자성은 호출자의 트랜잭션 rollback이 준다. 성공하면 override 경로와 옛 값을
+    // 돌려준다. 오류: 위 단계의 오류, 앞 Append가 실패한 묶음은 InvalidArgument.
     Result<PublishedAssignments> Publish() noexcept;
 
 private:

@@ -39,6 +39,7 @@ namespace rocks {
 
 class AssetLease;
 class AssetManager;
+class AudioChunkCache;
 class AudioDeviceContext;
 class Package;
 struct ControlBatch;
@@ -243,6 +244,9 @@ public:
     Result<void> LoadCookedClip(SoundClip& clip, const Package& package, AssetManager& assets,
                                 const AssetLease& lease) noexcept;
 
+    // sidecar 청크 캐시 계수다(3.46.9절 — 장치가 없으면 0). 아무 스레드.
+    AudioChunkCacheStats ChunkCacheStats() const noexcept;
+
     // 스트림 디코드 서비스다(장치가 없으면 null — 진단·시험).
     audio::AudioStreamService* StreamService() noexcept {
         return streams_.Get();
@@ -320,6 +324,8 @@ private:
     };
 
     Result<void> OpenDevice(Engine& engine) noexcept;
+    // 청크 캐시를 만든다(audio.stream.cachekb — 3.46.4절 Boot 검사).
+    Result<void> CreateChunkCache(Engine& engine, uint32 maxStreams) noexcept;
     Result<void> StartControl() noexcept;
     Result<PlaybackHandle> Accept(const SoundSourceRef& sound, PlayOptions& options,
                                   AudioSceneId scene, const Placement& placement) noexcept;
@@ -356,6 +362,9 @@ private:
     audio::AudioDecoderTable decoders_;
     // 장치보다 먼저 선언한다(믹서가 서비스의 깨우기 신호를 쥐므로 장치가 먼저 파괴된다).
     UniquePtr<audio::AudioStreamService> streams_;
+    // sidecar 청크 캐시(3.46.4절)다. 서비스의 깨우기 신호를 쥐므로 서비스 뒤에 선언한다(먼저
+    // 파괴된다). 종료는 Drain 5단계다.
+    SharedPtr<AudioChunkCache> chunkCache_;
     UniquePtr<audio::AudioOutputDevice> device_;
     UniquePtr<AudioDeviceContext> context_;
     // DedicatedLane은 Task 모듈(Private 의존)이라 불투명하게 둔다.

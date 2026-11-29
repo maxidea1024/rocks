@@ -1,7 +1,17 @@
 #include <UiWidget/ScrollBoxWidget.generated.h>
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogScrollBoxWidget{"UiWidget.ScrollBox"};
+// 직렬화 값의 범위다(ScrollBarVisibility 넷, 배치는 0 = 정하지 않음 + ScrollBarPlacement 둘).
+constexpr uint8 ScrollBarVisibilityCount = static_cast<uint8>(ScrollBarVisibility::OnHover) + 1;
+constexpr uint8 ScrollBarPlacementStoredCount = static_cast<uint8>(ScrollBarPlacement::Overlay) + 2;
+
+} // namespace
 
 Result<SharedPtr<Element>> ScrollBoxWidget::BuildElement(ObjectRegistry& objects) noexcept {
     auto element = PanelWidget::BuildElement(objects);
@@ -37,7 +47,28 @@ void ScrollBoxWidget::ApplyProperties(Element& element) noexcept {
     view.SetWheelPolicy(static_cast<ConsumeMouseWheel>(wheelPolicy_));
     (void)view.SetWheelMultiplier(wheelMultiplier_);
     (void)view.SetScrollbarThickness(thickness_);
-    view.SetShowScrollbar(showBar_, alwaysShow_);
+    view.SetShowScrollbar(showBar_);
+    // 손상된 에셋의 범위 밖 값은 기본으로 두되 원인을 남긴다(조용히 넘기지 않는다).
+    if (visibility_ >= ScrollBarVisibilityCount) {
+        Log::Warning(LogScrollBoxWidget,
+                     "Scroll bar visibility value {Value} is out of range; using Auto",
+                     visibility_);
+        view.SetScrollBarVisibility(ScrollBarVisibility::Auto);
+    } else {
+        view.SetScrollBarVisibility(static_cast<ScrollBarVisibility>(visibility_));
+    }
+
+    if (placement_ >= ScrollBarPlacementStoredCount) {
+        Log::Warning(LogScrollBoxWidget,
+                     "Scroll bar placement value {Value} is out of range; using the policy default",
+                     placement_);
+        view.ResetScrollBarPlacement();
+    } else if (placement_ != 0) {
+        view.SetScrollBarPlacement(static_cast<ScrollBarPlacement>(placement_ - 1));
+    } else {
+        view.ResetScrollBarPlacement();
+    }
+
     (void)view.SetScrollbarPadding(barPadding_);
     view.SetAlwaysShowTrack(alwaysShowTrack_);
     view.SetScrollPadding(padBefore_, padAfter_);
@@ -140,9 +171,33 @@ Result<void> ScrollBoxWidget::SetScrollbarThickness(float value) noexcept {
     return Result<void>::Success();
 }
 
-void ScrollBoxWidget::SetShowScrollbar(bool visible, bool alwaysShow) noexcept {
+void ScrollBoxWidget::SetShowScrollbar(bool visible) noexcept {
     showBar_ = visible;
-    alwaysShow_ = alwaysShow;
+    if (auto view = CachedElement()) {
+        ApplyProperties(*view);
+    }
+}
+
+void ScrollBoxWidget::SetScrollBarVisibility(ScrollBarVisibility visibility) noexcept {
+    visibility_ = static_cast<uint8>(visibility);
+    if (auto view = CachedElement()) {
+        ApplyProperties(*view);
+    }
+}
+
+ScrollBarVisibility ScrollBoxWidget::GetScrollBarVisibility() const noexcept {
+    return static_cast<ScrollBarVisibility>(visibility_);
+}
+
+void ScrollBoxWidget::SetScrollBarPlacement(ScrollBarPlacement placement) noexcept {
+    placement_ = static_cast<uint8>(static_cast<uint8>(placement) + 1);
+    if (auto view = CachedElement()) {
+        ApplyProperties(*view);
+    }
+}
+
+void ScrollBoxWidget::UseDefaultScrollBarPlacement() noexcept {
+    placement_ = 0;
     if (auto view = CachedElement()) {
         ApplyProperties(*view);
     }

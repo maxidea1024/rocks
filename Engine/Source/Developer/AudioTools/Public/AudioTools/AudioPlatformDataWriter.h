@@ -12,8 +12,8 @@
 //   if (auto written = WriteAudioPlatformData(encoded, options, bytes); !written) { ... }
 namespace rocks::audio {
 
-// 목표 청크 byte 기본값이다(256 KiB).
-inline constexpr uint32 TargetChunkBytes = 256 * 1024;
+// 목표 청크 byte 기본값이다(256 KiB — 런타임 청크 캐시 상한 검사도 쓴다).
+inline constexpr uint32 TargetChunkBytes = AudioTargetChunkBytes;
 
 struct AudioPlatformDataOptions {
     // 청크 자기 단위 byte 목표(pre-roll 복제분 제외)다. 단위 하나가 목표보다 크면 그 청크만 넘는다.

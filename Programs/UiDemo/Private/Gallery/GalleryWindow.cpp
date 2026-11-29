@@ -53,6 +53,18 @@ const TextInputSamples& GalleryWindow::TextInput() const noexcept {
     return widgets_.textInput;
 }
 
+const CheckSamples& GalleryWindow::Checks() const noexcept {
+    return widgets_.checks;
+}
+
+const NumericInputSamples& GalleryWindow::NumericInput() const noexcept {
+    return widgets_.numeric;
+}
+
+const SharedPtr<ComboBox>& GalleryWindow::ComboSample() const noexcept {
+    return widgets_.combo;
+}
+
 const GalleryGrid* GalleryWindow::Layout() const noexcept {
     return layout_.grid.Get();
 }

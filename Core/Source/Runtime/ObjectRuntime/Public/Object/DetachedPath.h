@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Optional.h>
 #include <Object/PropertyPath.h>
 
 // 분리된 값과 경로 연산 Detach·Attach다(리플렉션 B9i3c0 — Docs/Design/ReflectionExtensions.ko.md
@@ -325,5 +326,35 @@ ROCKS_OBJECTRUNTIME_API Result<void>
 PathPrepareReference(ObjectRegistry& registry, const ObjectAccessContext& access,
                      const PathTarget& target, PropertyPath path, const FieldValue& value,
                      PreparedReference& out, PropertyPathFailure* failure = nullptr) noexcept;
+
+// box(PathDetach로 게시된 객체 object의 최상위 필드 하나를 분리해 고친 상자)를 그 필드의 생성
+// setter로 넣는다(Docs/Design/ChangeNotification.ko.md CN-D14 — 대입 묶음·클래스 기본값
+// 되돌리기처럼 여러 연산을 상자 하나에 모은 뒤 setter를 한 번 부를 때). 상자는 지금 object 타입
+// 레코드의 그 필드 스키마에서 분리한 것이어야 한다(스키마 포인터 대조 — 상자가 레코드 lease를
+// 쥐므로 다른 revision·별칭 스키마는 다른 포인터다, setter thunk의 C++ 형식이 그 스키마 함수표의
+// 것과 같다). 순서: validateHooks면 상자 값 트리의 검증 hook(거부는 InvalidArgument — failure 사유
+// StructValidation, 대입 묶음처럼 미리 검증한 호출자는 false) → expectedStamp가 있으면 객체의 변경
+// 표지(ObjectRegistry::MutationStamp)가 그 값인지(아니면 Busy — 분리 뒤의 변경을 덮지 않는다) →
+// 쓰기 Borrow(encode 고정 중 Busy, 변경 표지 올림) 아래 호출자의 접근 문맥을 실행 scope로 두고
+// setter(상자 값을 교환으로 가져간다 — 상자에는 옛 값이 남는다. 같은 값이면 아무것도 바꾸지 않아
+// 상자에 새 값이 남는다). 통지는 setter가 내고, 통지 묶음이 쓰기 Borrow를 놓은 뒤 낸다.
+// setter·표지·Borrow의 실패는 failure에 단계 0(사유 None)으로 남는다.
+//
+// 오류: 빈 상자·object 타입의 최상위 필드가 아닌 상자 InvalidArgument, 그 필드에 setter가 없으면
+// Unsupported, 접근·수명(AcquireType·ResolveForWrite의 오류), 표지 불일치 Busy, setter의 오류.
+//
+// 사용 예(같은 setter 필드에 연산 둘):
+//   auto stamp = registry.MutationStamp(access, object);
+//   DetachedValue box(registry.ObjectAllocator());
+//   PathDetach(registry, access, object, stylePath, box);
+//   box.AcceptReadOnlyWrites();
+//   PathWrite(registry, access, PathTarget::Value(box), styleSizePath, size);
+//   PathWrite(registry, access, PathTarget::Value(box), styleFontPath, font);
+//   auto committed = PathCommitThroughSetter(registry, access, object, box, stamp.Value());
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathCommitThroughSetter(ObjectRegistry& registry, const ObjectAccessContext& access,
+                        ObjectHandle object, DetachedValue& box,
+                        Optional<uint64> expectedStamp = {}, PropertyPathFailure* failure = nullptr,
+                        bool validateHooks = true) noexcept;
 
 } // namespace rocks

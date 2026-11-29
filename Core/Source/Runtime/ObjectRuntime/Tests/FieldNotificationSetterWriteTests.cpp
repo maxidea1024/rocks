@@ -2,6 +2,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/DetachedPath.h>
 #include <Object/FieldNotifications.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
@@ -509,6 +510,79 @@ TEST(FieldNotificationSetterWrite_InheritedSubscriberReadsAndDestroyed) {
 
         const FieldValue late = fixture.Str("Late");
         CHECK(!fixture.Path(Kind::Write, object, "label", &late));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 상자를 setter로 넣는 공개 진입점(PathCommitThroughSetter — CN2b2)의 거부: 빈 상자·하위 상자·다른
+// 타입 레코드에서 분리한 상자 InvalidArgument, setter 없는 필드 Unsupported, 분리 뒤 객체가 바뀌면
+// Busy. validateHooks를 끄면 검증 hook을 보지 않는다.
+TEST(FieldNotificationSetterWrite_CommitThroughSetterRejections) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        auto root = fixture.Make<NotifyWidget>();
+        auto child = fixture.Make<NotifyWidgetChild>();
+        REQUIRE(!root.Handle().IsNull() && !child.Handle().IsNull());
+        const ObjectHandle object = root.Handle();
+        auto widgetLease = fixture.types.Acquire(TypeIdOf<NotifyWidget>());
+        auto childLease = fixture.types.Acquire(TypeIdOf<NotifyWidgetChild>());
+        REQUIRE(widgetLease && childLease);
+        const auto parse = [](const TypeLease& lease, const char* text) noexcept {
+            PropertyPathBuffer path;
+            CHECK(ParsePropertyPath(lease, StringView(text), path));
+            return path;
+        };
+
+        DetachedValue empty(allocator);
+        CHECK(ErrorOf(PathCommitThroughSetter(fixture.registry, fixture.access, object, empty)) ==
+              ErrorCode::InvalidArgument);
+
+        DetachedValue member(allocator);
+        REQUIRE(PathDetach(fixture.registry, fixture.access, object,
+                           parse(widgetLease.Value(), "style.font").View(), member));
+        CHECK(ErrorOf(PathCommitThroughSetter(fixture.registry, fixture.access, object, member)) ==
+              ErrorCode::InvalidArgument);
+
+        DetachedValue foreign(allocator);
+        REQUIRE(PathDetach(fixture.registry, fixture.access, child.Handle(),
+                           parse(childLease.Value(), "label").View(), foreign));
+        CHECK(ErrorOf(PathCommitThroughSetter(fixture.registry, fixture.access, object, foreign)) ==
+              ErrorCode::InvalidArgument);
+
+        DetachedValue plain(allocator);
+        REQUIRE(PathDetach(fixture.registry, fixture.access, object,
+                           parse(widgetLease.Value(), "count").View(), plain));
+        CHECK(ErrorOf(PathCommitThroughSetter(fixture.registry, fixture.access, object, plain)) ==
+              ErrorCode::Unsupported);
+
+        auto stamp = fixture.registry.MutationStamp(fixture.access, object);
+        REQUIRE(stamp);
+        DetachedValue label(allocator);
+        REQUIRE(PathDetach(fixture.registry, fixture.access, object,
+                           parse(widgetLease.Value(), "label").View(), label));
+        REQUIRE(
+            fixture.WriteDirect(object, TypeIdOf<NotifyWidget>(), fixture.quiet, fixture.Int(4)));
+        CHECK(ErrorOf(PathCommitThroughSetter(fixture.registry, fixture.access, object, label,
+                                              stamp.Value())) == ErrorCode::Busy);
+
+        // 검증 hook을 끄면 hook이 거부할 값(low > high)도 넣는다.
+        DetachedValue span(allocator);
+        REQUIRE(PathDetach(fixture.registry, fixture.access, object,
+                           parse(widgetLease.Value(), "span").View(), span));
+        span.AcceptReadOnlyWrites();
+        const FieldValue low = fixture.Int(9);
+        REQUIRE(PathWrite(fixture.registry, fixture.access, PathTarget::Value(span),
+                          parse(widgetLease.Value(), "span.low").View(), low));
+        CHECK(ErrorOf(PathCommitThroughSetter(fixture.registry, fixture.access, object, span)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(PathCommitThroughSetter(fixture.registry, fixture.access, object, span, {}, nullptr,
+                                      false));
+        auto borrowed = fixture.registry.Resolve<NotifyWidget>(fixture.access, object);
+        REQUIRE(borrowed);
+        CHECK(borrowed.Value().Get().Value()->span.low == 9);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
