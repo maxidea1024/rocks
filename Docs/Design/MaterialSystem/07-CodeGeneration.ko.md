@@ -40,7 +40,7 @@ pass 셰이더(.rsf, Renderer 스펙)                 MaterialCommon.rsh와 Vert
 | `MATERIAL_OPACITY_MASK_CLIP` | 마스크 기준값(기본 속성 상수) |
 | `void EvaluateMaterialVertex(in MaterialVertexInputs c, inout MaterialVertexResult r)` | WPO(cm, world 공간 오프셋)·customized UV·보간 값 |
 | `void EvaluateMaterialVertexPrevious(in MaterialVertexInputs c, inout MaterialVertexResult r)` | 이전 프레임 WPO(계획 14.7절 current/previous 계약). 문맥의 이전 시간·이전 instance 데이터로 평가한다 |
-| `float3 EvaluateMaterialNormal(in MaterialInputs c)` | 대표 노멀(world, 정규화 — 6.11절). pass가 다른 함수보다 먼저 불러 `c.pixelNormal`을 채운다(UE `CalcPixelMaterialInputs` 순서) |
+| `float3 EvaluateMaterialNormal(in MaterialInputs c)` | 대표 노멀(world, 정규화 — 6.11절). pass가 다른 함수보다 먼저 불러 `c.pixelNormal`을 채운다(UE `CalcPixelMaterialInputs` 순서) 접선 공간 노멀(`tangentSpaceNormal`)이면 `EvaluateMaterialNormalUnsigned(c) × MaterialContextTwoSidedSign(c)`다(UE `MaterialTemplate.ush:4378–4381` — 양면 뒷면 뒤집기, Renderer MSR21) |
 | `SurfaceAttributes EvaluateMaterialSurface(in MaterialInputs c)` | 표면 속성(Renderer 14.1절 함수 이름) |
 | `float EvaluateMaterialOpacity(in MaterialInputs c)` | 반투명 coverage(`SurfaceAttributes.opacity`와 같은 값, 표면 전체 없이) |
 | `float EvaluateMaterialOpacityMask(in MaterialInputs c)` | 마스크 값. depth·shadow pass가 표면 전체를 계산하지 않게 따로 둔다(10.4절 D8) |
