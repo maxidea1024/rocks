@@ -318,10 +318,9 @@ TEST(Texture_CheckSettings) {
                                        other.Value().Handle()));
         });
         REQUIRE(CheckTextureSettings(objects, access, handle, allocator, issues));
-        // 스키마 필드 순이다(선언 순이 아니다 — TypeSchema fields 배열 순). alpha coverage는
-        // 구현이라 이슈가 아니다(12.18 TP1 — 임계값 (0,0,0,0.75)은 쓸 수 있는 값).
-        const StringView conditioned[] = {"compositeTextureMode", "compositeTexture",
-                                          "chromaKeyThreshold", "chromaKeyTexture"};
+        // 스키마 필드 순이다(선언 순이 아니다 — TypeSchema fields 배열 순). alpha coverage·chroma
+        // key는 구현이라 이슈가 아니다(12.18 TP1·TP2b — 임계값 (0,0,0,0.75)은 쓸 수 있는 값).
+        const StringView conditioned[] = {"compositeTextureMode", "compositeTexture"};
         REQUIRE(issues.Size() == sizeof(conditioned) / sizeof(conditioned[0]));
         for (usize index = 0; index < issues.Size(); ++index) {
             CHECK(issues[index].code == AssetDiagnosticCode::UnsupportedSetting);

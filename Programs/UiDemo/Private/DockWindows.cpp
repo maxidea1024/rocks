@@ -71,6 +71,13 @@ DockWindows::Surface::Surface(Allocator& allocator, UiRenderer& uiRenderer,
         textInput = Move(service.Value());
         (void)app.SetTextInputService(textInput);
     }
+
+    // 끄는 동안 커서를 숨기고 놓으면 되돌린다(23.5절). 만들지 못하면 잠금은 capture만 한다.
+    auto pointer = SharedPtr<DemoCursor>::TryMake(allocator, *window);
+    if (pointer) {
+        cursor = Move(pointer.Value());
+        (void)app.SetCursorService(cursor);
+    }
 }
 
 DockWindows::Surface::~Surface() noexcept {
@@ -81,6 +88,10 @@ DockWindows::Surface::~Surface() noexcept {
     // 편집 요소가 서비스를 더 오래 쥘 수 있어 창과의 연결을 먼저 끊는다.
     if (textInput) {
         textInput->Detach();
+    }
+
+    if (cursor) {
+        cursor->Detach();
     }
 
     area->SetOnExternalDrop({});
@@ -373,6 +384,7 @@ Result<void> DockWindows::FloatTab(Surface& source, StringView id, Vec2) noexcep
     desc.desktopPosition = {desktop.Value().x - static_cast<int32>(inset.x * scale),
                             desktop.Value().y - static_cast<int32>((inset.y + barHeight) * scale)};
     desc.frame = platform::WindowFrame::Custom;
+    desc.icons = windowIcons_;
     auto window = platform::Window::Create(allocator_, desc);
     // 직접 그린 테두리를 지원하지 않는 플랫폼은 OS 테두리로 연다.
     if (!window && window.Error() == ErrorCode::Unsupported) {
@@ -673,6 +685,10 @@ Result<bool> DockWindows::Render(Surface& host, bool refreshCursor, UiDrawBuffer
 void DockWindows::SetFrameStats(bool enabled) noexcept {
     frameStats_ = enabled;
     submitStats_.SetEnabled(enabled);
+}
+
+void DockWindows::SetWindowIcons(Span<const platform::WindowIconImage> icons) noexcept {
+    windowIcons_ = icons;
 }
 
 uint32 DockWindows::IdleWaitMilliseconds() const noexcept {

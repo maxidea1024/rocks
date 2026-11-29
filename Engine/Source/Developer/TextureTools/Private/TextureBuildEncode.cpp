@@ -278,18 +278,6 @@ void Replicate(Level& level, TextureChannelReplicate replicate) noexcept {
     }
 }
 
-// 알파 판정(UE DetectAlphaChannel의 8비트 문턱 — 최소 알파 ≤ 254.5 / 255면 투명)이다.
-bool HasTransparentAlpha(const Level& level) noexcept {
-    constexpr float Threshold = 254.5f / 255.0f;
-    for (usize index = Alpha; index < level.texels.Size(); index += Channels) {
-        if (level.texels[index] <= Threshold) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 } // namespace build_encode
 
 uint8 QuantizeUnorm8Value(float value) noexcept {

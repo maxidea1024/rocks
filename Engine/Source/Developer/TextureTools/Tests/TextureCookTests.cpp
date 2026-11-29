@@ -1081,6 +1081,66 @@ TEST(TextureCook_WarningAllocationFailures) {
     }
 }
 
+// 보정·chroma key 너겟 키(12.18 TP2b): 효과 없는 값(chroma key 꺼짐의 키 색·임계값, 1e-4 이내
+// 보정)은 같은 키, 보정 값·chroma key·켜진 키 색은 다른 키다. chroma key가 켜지면 1e-4 이내 밝기도
+// 정확 비교(!= 1)로 적용되므로 키가 바뀐다.
+TEST(TextureCook_AdjustNuggetKeys) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "texture-cook-adjust-keys");
+    REQUIRE(nuggets.ready);
+    TextureCookProcessor processor;
+    REQUIRE(scene.MakeGray(1, 16, 16));
+    const auto keyAfter = [&](auto edit, Sha256Digest& out) noexcept {
+        if (!scene.Edit([&](Texture& texture) noexcept {
+                edit(texture);
+                return true;
+            })) {
+            return false;
+        }
+
+        CookOut cooked(scene.allocator);
+        if (!scene.Cook(processor, cooked, nuggets.cache.Get())) {
+            return false;
+        }
+
+        out = processor.LastNuggetKey();
+        return true;
+    };
+    Sha256Digest base{};
+    REQUIRE(keyAfter([](Texture&) noexcept {}, base));
+    Sha256Digest same{};
+    REQUIRE(keyAfter(
+        [](Texture& texture) noexcept {
+            texture.chromaKeyColor = Color{1, 2, 3, 4};
+            texture.chromaKeyThreshold = 0.25f;
+            texture.adjustBrightness = 1.00005f;
+            texture.adjustHue = 0.00009f;
+        },
+        same));
+    CHECK(same == base);
+    Sha256Digest brighter{};
+    REQUIRE(keyAfter([](Texture& texture) noexcept { texture.adjustBrightness = 1.3f; }, brighter));
+    CHECK(brighter != base);
+    Sha256Digest keyed{};
+    REQUIRE(keyAfter(
+        [](Texture& texture) noexcept {
+            texture.adjustBrightness = 1.0f;
+            texture.adjustHue = 0.0f;
+            texture.chromaKeyTexture = true;
+        },
+        keyed));
+    CHECK(keyed != base && keyed != brighter);
+    Sha256Digest recolored{};
+    REQUIRE(keyAfter([](Texture& texture) noexcept { texture.chromaKeyColor = Color{9, 9, 9, 9}; },
+                     recolored));
+    CHECK(recolored != keyed);
+    Sha256Digest nearOne{};
+    REQUIRE(
+        keyAfter([](Texture& texture) noexcept { texture.adjustBrightness = 1.00005f; }, nearOne));
+    CHECK(nearOne != recolored);
+}
+
 // 너겟(12.14절 5·6번): 미적중 → Put(SCC meta 구성원 0·ValueId 0..N) → 같은 키 적중(빌드 없음·같은
 // byte), 키 밖 입력(샘플러 filter·neverStream·같은 값의 그룹·프로파일 id·주소·8비트 원본의 norm16 —
 // 적중), 키 변이(LODBias·압축 기록·원본·16비트 원본의 norm16 — 미적중), verify 일치(빌드하고 Put

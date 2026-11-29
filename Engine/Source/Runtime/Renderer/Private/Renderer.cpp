@@ -30,7 +30,7 @@ Renderer::~Renderer() {
     }
 }
 
-Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
+Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
     viewCount_ = 0;
     instanceIndices_.Clear();
     sceneConstants_ = SceneConstants{};
@@ -41,6 +41,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
 
     RenderScene& scene = *scenes_[found.Value()];
     GpuScene& gpuScene = *gpuScenes_[found.Value()];
+    // 프레임 번호는 장면마다 단조 증가한다(메시 추가 전에 본다 — 실패하면 아무것도 바꾸지 않는다).
+    if (frameNumber <= scene.LastFrame()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
 
     // 장면 행·메시 표 용량을 먼저 확보한다(할당 실패면 packet 전체가 바뀌지 않는다 — 22.3절 개정
     // 23).
@@ -52,7 +56,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
         return reserved;
     }
 
-    const uint64 frame = frame_ + 1;
+    const uint64 frame = frameNumber;
     if (auto added = AddMeshes(packet.changes); !added) {
         return added;
     }

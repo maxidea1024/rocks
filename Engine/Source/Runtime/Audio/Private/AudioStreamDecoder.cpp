@@ -84,26 +84,46 @@ void AudioStreamDecoder::Fail(AudioStreamRing& ring) noexcept {
     ReleaseChunk();
 }
 
-bool AudioStreamDecoder::OpenAtCursor(AudioStreamRing& ring) noexcept {
-    const uint64 target = effective_ + header_.encoderDelay;
+uint32 AudioStreamDecoder::ChunkOf(uint64 codecFrame) const noexcept {
     const AudioPlatformDataView& view = *desc_.view;
     uint32 index = 0;
     while (index < header_.chunkCount) {
         const AudioChunkEntry chunk = view.Chunk(index);
-        if (target >= chunk.firstFrame && target - chunk.firstFrame < chunk.frameCount) {
+        if (codecFrame >= chunk.firstFrame && codecFrame - chunk.firstFrame < chunk.frameCount) {
             break;
         }
 
         ++index;
     }
 
+    return index;
+}
+
+void AudioStreamDecoder::PrefetchAfter(uint32 index) noexcept {
+    uint32 next = index + 1;
+    // loop: 다음 청크가 loop 끝(codec frame) 이상에서 시작하면 loop 시작 청크로 감는다.
+    if (desc_.loop &&
+        (next >= header_.chunkCount || desc_.view->Chunk(next).firstFrame >=
+                                           static_cast<uint64>(loopEnd_) + header_.encoderDelay)) {
+        next = ChunkOf(static_cast<uint64>(loopBegin_) + header_.encoderDelay);
+    }
+
+    if (next < header_.chunkCount && next != index) {
+        desc_.chunks->Prefetch(next);
+    }
+}
+
+bool AudioStreamDecoder::OpenAtCursor(AudioStreamRing& ring, AudioChunkUrgency urgency) noexcept {
+    const uint64 target = effective_ + header_.encoderDelay;
+    const AudioPlatformDataView& view = *desc_.view;
+    const uint32 index = ChunkOf(target);
     // 청크 표가 codec frame 전체를 덮는다(Parse가 확인한다) — 못 찾으면 손상이다.
     if (index == header_.chunkCount) {
         Fail(ring);
         return false;
     }
 
-    const AudioChunkAcquire got = desc_.chunks->TryAcquire(index);
+    const AudioChunkAcquire got = desc_.chunks->TryAcquire(index, urgency);
     if (got.status == AudioChunkStatus::Pending) {
         return false;
     }
@@ -122,14 +142,12 @@ bool AudioStreamDecoder::OpenAtCursor(AudioStreamRing& ring) noexcept {
 
     codecCursor_ = target;
     awaitingNext_ = false;
-    if (index + 1 < header_.chunkCount) {
-        desc_.chunks->Prefetch(index + 1);
-    }
-
+    PrefetchAfter(index);
     return true;
 }
 
-bool AudioStreamDecoder::ContinueNextChunk(AudioStreamRing& ring) noexcept {
+bool AudioStreamDecoder::ContinueNextChunk(AudioStreamRing& ring,
+                                           AudioChunkUrgency urgency) noexcept {
     const uint32 next = chunkIndex_ + 1;
     // 데이터가 구간 끝 전에 끝났다(청크 표·frame 수 불일치).
     if (next >= header_.chunkCount) {
@@ -137,7 +155,7 @@ bool AudioStreamDecoder::ContinueNextChunk(AudioStreamRing& ring) noexcept {
         return false;
     }
 
-    const AudioChunkAcquire got = desc_.chunks->TryAcquire(next);
+    const AudioChunkAcquire got = desc_.chunks->TryAcquire(next, urgency);
     if (got.status == AudioChunkStatus::Pending) {
         return false;
     }
@@ -156,10 +174,7 @@ bool AudioStreamDecoder::ContinueNextChunk(AudioStreamRing& ring) noexcept {
     }
 
     awaitingNext_ = false;
-    if (next + 1 < header_.chunkCount) {
-        desc_.chunks->Prefetch(next + 1);
-    }
-
+    PrefetchAfter(next);
     return true;
 }
 
@@ -195,6 +210,11 @@ void AudioStreamDecoder::Pump(AudioStreamRing& ring) noexcept {
     }
 
     ROCKS_ASSERT(ring.ChannelCount() == header_.channels);
+    // 시작한 voice의 링이 굶음 수위 밑이면 굶는 중이다(아직 없는 청크를 Critical로 청한다).
+    const AudioChunkUrgency urgency =
+        ring.HasConsumed() && ring.ReadableFrames() < StreamStarvingFrames
+            ? AudioChunkUrgency::Starving
+            : AudioChunkUrgency::Playback;
     while (true) {
         if (pendingFrames_ > 0 && !FlushPending(ring)) {
             return;
@@ -218,11 +238,11 @@ void AudioStreamDecoder::Pump(AudioStreamRing& ring) noexcept {
             return;
         }
 
-        if (!chunkOpen_ && !OpenAtCursor(ring)) {
+        if (!chunkOpen_ && !OpenAtCursor(ring, urgency)) {
             return;
         }
 
-        if (awaitingNext_ && !ContinueNextChunk(ring)) {
+        if (awaitingNext_ && !ContinueNextChunk(ring, urgency)) {
             return;
         }
 
@@ -267,7 +287,9 @@ void AudioStreamDecoder::Pump(AudioStreamRing& ring) noexcept {
     }
 }
 
-AudioChunkAcquire ResidentAudioChunkSource::TryAcquire(uint32 index) noexcept {
+AudioChunkAcquire ResidentAudioChunkSource::TryAcquire(uint32 index,
+                                                       AudioChunkUrgency urgency) noexcept {
+    (void)urgency;
     AudioChunkAcquire got;
     if (index >= view_.Header().chunkCount || !view_.HasAllPayload()) {
         got.status = AudioChunkStatus::Failed;

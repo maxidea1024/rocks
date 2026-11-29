@@ -529,13 +529,13 @@ TEST(Renderer_GpuSceneAndInstanceIndices) {
     other.scene = render::RenderSceneId{9, 2, 0};
     other.changes.meshAdds = meshAdds;
     other.changes.adds = Span<const RenderInstanceAdd>(adds, 1);
-    REQUIRE(renderer.ApplyFrame(other));
+    REQUIRE(renderer.ApplyFrame(other, renderer.FrameNumber() + 1));
 
     render::RendererFramePacket packet;
     packet.scene = Scene;
     packet.changes.adds = adds;
     packet.views = views;
-    REQUIRE(renderer.ApplyFrame(packet));
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
     CHECK(renderer.LastSceneConstants().instanceCount == 2);
     REQUIRE(renderer.Views().Size() == 2);
     REQUIRE(renderer.Views()[0].batches.Size() == 1 && renderer.Views()[1].batches.Size() == 1);

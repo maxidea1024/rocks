@@ -25,6 +25,8 @@
 // 목록에서 fade를 마치고 이벤트 없이 회수된다.
 namespace rocks {
 
+class AudioChunkCache;
+
 class AudioDeviceContext {
 public:
     // 보내기 전 Stop이 없다는 표지다.
@@ -71,10 +73,11 @@ public:
     }
 
     // streams·decoders는 스트림 재생(3.40.3절)에 쓴다(null이면 스트림 재생은 Failed). 둘 다
-    // context보다 오래 살아야 한다.
+    // context보다 오래 살아야 한다. chunkCache는 sidecar 스트림의 청크 캐시다(3.46.4절 — null이면
+    // sidecar 재생은 Failed).
     AudioDeviceContext(Allocator& allocator, audio::AudioOutputDevice& device,
-                       audio::AudioStreamService* streams,
-                       const audio::AudioDecoderTable* decoders) noexcept;
+                       audio::AudioStreamService* streams, const audio::AudioDecoderTable* decoders,
+                       SharedPtr<AudioChunkCache> chunkCache) noexcept;
     AudioDeviceContext(const AudioDeviceContext&) = delete;
     AudioDeviceContext& operator=(const AudioDeviceContext&) = delete;
     ~AudioDeviceContext() noexcept;
@@ -439,7 +442,8 @@ private:
         // 스트림 clip(3.40.3절 — 재생마다 하나, 공유하지 않는다): 압축 데이터·청크 공급자·생산자와
         // 서비스 슬롯이다. 디코더가 공급자·데이터를 가리키므로 ResetStream이 디코더부터 놓는다.
         SharedPtr<const SoundStreamData> stream;
-        UniquePtr<audio::ResidentAudioChunkSource> chunks;
+        // 상주 데이터는 ResidentAudioChunkSource, sidecar는 CachedAudioChunkSource(3.46.4절)다.
+        UniquePtr<audio::AudioChunkSource> chunks;
         UniquePtr<audio::AudioStreamDecoder> decoder;
         uint32 streamSlot = 0;
         bool hasStreamSlot = false;
@@ -685,6 +689,7 @@ private:
     audio::AudioMixer& mixer_;
     audio::AudioStreamService* streams_ = nullptr;
     const audio::AudioDecoderTable* decoders_ = nullptr;
+    SharedPtr<AudioChunkCache> chunkCache_;
     uint32 maxActiveVoices_ = 0;
     // 게임 재생 슬롯과 같은 색인이다(MaxPlaybacks).
     Array<Record> records_;
@@ -737,8 +742,6 @@ private:
     Array<BusModifier> busModifiers_;
     Array<uint64> loggedBusFallbacks_;
     bool busFallbackLogFull_ = false;
-    // sidecar 형태 재생 거부를 알렸는지다(AU6b2 전 가드 — 한 번만 알린다).
-    bool sidecarPlaybackLogged_ = false;
     Array<audio::AudioBusLink> busLinks_;
     MixBusRef masterBus_;
     MixBusRef baseDefaultBus_;

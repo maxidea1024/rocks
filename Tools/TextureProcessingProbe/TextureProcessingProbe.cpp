@@ -11,6 +11,12 @@
 //   FullDataFloats 이하면 mip마다 float 전부 }.
 //   DecodeGolden.bin — "RTPD", 판 1, UE sRGBToLinearTable·Pow22OneOver255Table·v × (1/255) 각 256
 //   f32.
+//   AdjustGolden.bin — "RTPA", 판 1, 그 뒤 네 묶음(AdjustGoldenImages.h 순서):
+//   보정 경우 수, 경우마다 { NeedAdjustImageColors u32, texel 수 u32, 보정한 RGBA f32 전부 }
+//   (AdjustColorsNew·Old), Bokeh 경우 수, 경우마다 { texel 수 u32, RGBA f32 전부 }
+//   (ComputeBokehAlpha), 알파 min·max 경우 수, 경우마다 { min.A f32, max.A f32 }
+//   (ComputeChannelLinearMinMax_Generic + 층 접기), 알파 판정 경우 수, 경우마다 { 판정 가능 u32,
+//   투명 u32 }(DetermineAlphaChannelTransparency).
 //
 // 사용: TextureProcessingProbe <출력 디렉터리>
 
@@ -18,8 +24,9 @@
 
 #include "TcmExtract.inc"
 
-#include "../../Engine/Source/Developer/TextureTools/Tests/ProcessingGoldenImages.h"
+#include "../../Engine/Source/Developer/TextureTools/Tests/AdjustGoldenImages.h"
 
+#include <cfloat>
 #include <cstring>
 #include <string>
 
@@ -255,6 +262,108 @@ std::vector<uint8> MipChainGolden() {
     return out;
 }
 
+constexpr uint32 AdjustGoldenVersion = 1;
+
+// 경우의 설정을 UE 빌드 설정으로 옮긴다(TDD 1148–1155·1349–1351 — 그대로).
+FTextureBuildSettings AdjustSettings(const pg::AdjustCase& one) {
+    FTextureBuildSettings settings;
+    settings.ColorAdjustment.AdjustBrightness = one.brightness;
+    settings.ColorAdjustment.AdjustBrightnessCurve = one.brightnessCurve;
+    settings.ColorAdjustment.AdjustVibrance = one.vibrance;
+    settings.ColorAdjustment.AdjustSaturation = one.saturation;
+    settings.ColorAdjustment.AdjustRGBCurve = one.rgbCurve;
+    settings.ColorAdjustment.AdjustHue = one.hue;
+    settings.ColorAdjustment.AdjustMinAlpha = one.minAlpha;
+    settings.ColorAdjustment.AdjustMaxAlpha = one.maxAlpha;
+    settings.bChromaKeyTexture = one.chromaKey;
+    settings.ChromaKeyThreshold = one.chromaKeyThreshold;
+    settings.ChromaKeyColor = FColor{one.key[0], one.key[1], one.key[2], one.key[3]};
+    settings.bHDRSource = one.hdrSource;
+    settings.bUseNewMipFilter = one.useNewMipFilter;
+    return settings;
+}
+
+std::vector<uint8> AdjustGolden() {
+    std::vector<uint8> out = {'R', 'T', 'P', 'A'};
+    PutU32(out, AdjustGoldenVersion);
+    PutU32(out, pg::AdjustCaseCount);
+    for (uint32 index = 0; index < pg::AdjustCaseCount; ++index) {
+        const pg::AdjustCase one = pg::AdjustCaseAt(index);
+        const FTextureBuildSettings settings = AdjustSettings(one);
+        const FLinearColor key(settings.ChromaKeyColor);
+        const float keyFloats[4] = {key.R, key.G, key.B, key.A};
+        const uint32 count = one.sizeX * one.sizeY;
+        std::vector<FLinearColor> colors(count);
+        pg::GenerateAdjust(one, keyFloats, &colors[0].R);
+        if (one.useNewMipFilter) {
+            AdjustColorsNew(colors.data(), count, settings);
+        } else {
+            AdjustColorsOld(colors.data(), count, settings);
+        }
+
+        PutU32(out, NeedAdjustImageColors(settings) ? 1u : 0u);
+        PutU32(out, count);
+        for (const FLinearColor& color : colors) {
+            PutF32(out, color.R);
+            PutF32(out, color.G);
+            PutF32(out, color.B);
+            PutF32(out, color.A);
+        }
+    }
+
+    PutU32(out, pg::BokehCaseCount);
+    for (const pg::BokehCase& one : pg::BokehCases) {
+        FImage image(one.sizeX, one.sizeY, one.slices, ERawImageFormat::RGBA32F);
+        pg::GenerateBokeh(one, &image.AsRGBA32F()->R);
+        ComputeBokehAlpha(image);
+        const uint32 count = static_cast<uint32>(image.GetNumPixels());
+        PutU32(out, count);
+        for (uint32 texel = 0; texel < count; ++texel) {
+            const FLinearColor& color = image.AsRGBA32F()[texel];
+            PutF32(out, color.R);
+            PutF32(out, color.G);
+            PutF32(out, color.B);
+            PutF32(out, color.A);
+        }
+    }
+
+    // 원본 층 min·max(Texture.cpp 4915–4950 — 블록 하나의 층 접기를 손으로 옮김).
+    PutU32(out, pg::AlphaRangeCaseCount);
+    for (const pg::AlphaRangeCase& one : pg::AlphaRangeCases) {
+        FImage image(one.sizeX, one.sizeY, one.slices, ERawImageFormat::RGBA32F);
+        pg::GenerateAlphaRange(one, ProbeFloat(0x7FC00000u), ProbeFloat(0x7F800000u),
+                               &image.AsRGBA32F()->R);
+        FLinearColor minColor;
+        FLinearColor maxColor;
+        ComputeChannelLinearMinMax_Generic(image, minColor, maxColor);
+        FLinearColor totalMin(FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX);
+        FLinearColor totalMax(-FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX);
+        totalMin.A = FMath::Min(minColor.A, totalMin.A);
+        totalMax.A = FMath::Max(maxColor.A, totalMax.A);
+        PutF32(out, totalMin.A);
+        PutF32(out, totalMax.A);
+    }
+
+    PutU32(out, pg::AlphaJudgeCaseCount);
+    for (const pg::AlphaJudgeCase& one : pg::AlphaJudgeCases) {
+        pg::AdjustCase adjust = pg::MakeSetCase(pg::AdjustSets[one.adjustSet],
+                                                one.useNewMipFilter, one.hdrSource);
+        adjust.chromaKey = one.chromaKey;
+        FTextureBuildSettings settings = AdjustSettings(adjust);
+        settings.bComputeBokehAlpha = one.bokeh;
+        // RGB는 결과 알파에 영향이 없다 — 임의 값.
+        const FLinearColor minimum(0.25f, 0.5f, 0.75f, one.minimum);
+        const FLinearColor maximum(0.75f, 0.5f, 0.25f, one.maximum);
+        bool transparent = false;
+        const bool known = ITextureCompressorModule::DetermineAlphaChannelTransparency(
+            settings, minimum, maximum, transparent);
+        PutU32(out, known ? 1u : 0u);
+        PutU32(out, transparent ? 1u : 0u);
+    }
+
+    return out;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -266,7 +375,8 @@ int main(int argc, char** argv) {
     const std::string directory = argv[1];
     if (!WriteFile(directory + "/KernelGolden.bin", KernelGolden()) ||
         !WriteFile(directory + "/MipChainGolden.bin", MipChainGolden()) ||
-        !WriteFile(directory + "/DecodeGolden.bin", DecodeGolden())) {
+        !WriteFile(directory + "/DecodeGolden.bin", DecodeGolden()) ||
+        !WriteFile(directory + "/AdjustGolden.bin", AdjustGolden())) {
         std::fprintf(stderr, "cannot write golden files under %s\n", directory.c_str());
         return 1;
     }

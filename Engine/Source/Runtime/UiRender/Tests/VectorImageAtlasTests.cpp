@@ -6,6 +6,7 @@
 #include <TextLayout/FontAtlas.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <UiRender/VectorImageRaster.h>
 
 // 벡터 이미지 atlas 시험이다(Docs/Design/UiToolkit 17.2·17.5절). nanosvg 래스터 결과의 화소, 같은
 // 키·크기 재사용, 비균등 배율, 단독 페이지, 비우기와 revision, 오류, Rocks 힙 경유 할당을 단언한다.
@@ -208,6 +209,32 @@ TEST(UiRender_VectorImageAtlasAllocatesThroughLibraryHeap) {
 
     // atlas가 사라지면 그림·래스터라이저가 모두 풀린다.
     CHECK(LibraryHeapLiveBlocks() == before);
+}
+
+// atlas 밖 래스터화(19.6절 창 아이콘): 비율을 지켜 가운데에 두고, 잘못된 입력은 거부한다.
+TEST(UiRender_RasterizeVectorImageKeepsAspectAndRejectsBadInput) {
+    SystemAllocator allocator;
+    // 2:1 그림을 8×8로: 배율 4, 높이 4가 가운데(2–5줄)에 온다.
+    constexpr StringView Wide =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"1\" viewBox=\"0 0 2 1\">"
+        "<rect x=\"0\" y=\"0\" width=\"2\" height=\"1\" fill=\"#FFFFFF\"/></svg>";
+    constexpr uint32 Side = 8;
+    constexpr usize Rgba = 4;
+    Array<uint8> pixels(allocator);
+    REQUIRE(RasterizeVectorImage(allocator, Bytes(Wide), Side, pixels));
+    REQUIRE(pixels.Size() == Side * Side * Rgba);
+    const auto alpha = [&](uint32 x, uint32 y) noexcept {
+        return pixels[(y * Side + x) * Rgba + 3];
+    };
+    CHECK(alpha(4, 0) == 0 && alpha(4, 7) == 0);
+    CHECK(alpha(4, 3) == 255 && alpha(0, 4) == 255);
+    CHECK(RasterizeVectorImage(allocator, {}, Side, pixels).Error() == ErrorCode::InvalidArgument);
+    CHECK(RasterizeVectorImage(allocator, Bytes(Wide), 0, pixels).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(RasterizeVectorImage(allocator, Bytes(Wide), MaxVectorImagePixels + 1, pixels).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(RasterizeVectorImage(allocator, Bytes("<svg"), Side, pixels).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks::ui
