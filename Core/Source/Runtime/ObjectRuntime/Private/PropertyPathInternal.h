@@ -11,7 +11,18 @@ namespace rocks::detail {
 // 참조 값 lease → 단일 검증 지점 → Borrow와 고정 → 생성 thunk 실행(정적 대조, index·key, 길이,
 // 키가 없을 때만 넣기 준비, 할당, 게시 직전 재확인).
 struct PathRunner {
+    // 경로 연산 하나를 실행한다. getter 있는 최상위 필드를 지나는 게시된 객체의 읽기(RunSteps가
+    // getter를 남긴다 — CN-D25)는 RunThroughGetter로 이어 간다.
     static Result<void> Run(PathCursor& cursor, PropertyPath path) noexcept;
+
+    // 위 실행 순서 그대로의 본체다.
+    static Result<void> RunSteps(PathCursor& cursor, PropertyPath path) noexcept;
+
+    // getter 있는 최상위 필드(path.steps[0])를 지나는 게시된 객체의 읽기다(Docs/Design/
+    // ChangeNotification.ko.md CN-D25 — UE PerformOperationWithGetter): 최상위 필드를 상자로
+    // 분리하면(분리가 getter로 채운다 — PathCursor::DetachValue) 같은 연산을 같은 경로로 상자에
+    // 한다. 출력(output·키 목록·담긴 타입·Detach 상자)은 cursor가 건 그대로 쓴다.
+    static Result<void> RunThroughGetter(PathCursor& cursor, PropertyPath path) noexcept;
 
     static Result<void> RunTopRead(PathCursor& cursor) noexcept;
     static Result<void> RunTopWrite(PathCursor& cursor) noexcept;
@@ -41,6 +52,12 @@ struct PathRunner {
         cursor.box_ = &box;
         cursor.attach_ = attach;
         cursor.validateHooks_ = validateHooks;
+    }
+
+    // 최상위 필드의 분리가 getter 대신 메모리를 복사하게 한다(CN-D25 — 최상위 값 전체를 setter로
+    // 쓰는 상자는 기준 값을 곧 덮는다).
+    static void SkipGetter(PathCursor& cursor) noexcept {
+        cursor.fillFromGetter_ = false;
     }
 
     // PathPrepareReference의 출력 자리를 건다(리플렉션 B9i3c2).

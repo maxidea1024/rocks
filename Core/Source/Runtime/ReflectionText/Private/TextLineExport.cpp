@@ -129,6 +129,12 @@ Result<void> LineExporter::WriteField(const SchemaScope& scope, usize index,
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    detail::GetterFieldScope getter(registry.ObjectAllocator());
+    if (auto entered = getter.Enter(registry, access, root, scope, index, path.View()); !entered) {
+        path.Pop();
+        return entered;
+    }
+
     const FieldSchema& field = *slot.field;
     Result<void> written = Result<void>::Success();
     switch (field.value.kind) {
@@ -433,10 +439,11 @@ Result<void> ExportLines(const AssignmentTarget& target, String& out,
     }
 
     const TypeLease& type = lease.Value();
-    TargetInstancedTypes instanced(registry, access, root);
-    context.SetInstancedTypes(&instanced);
     LineExporter exporter{context, registry, access,    root,
                           type,    out,      allocator, JsonPathBuilder(allocator)};
+    // resolver는 walker의 시작 위치를 본다(getter 필드는 그 상자 — CN-D25).
+    TargetInstancedTypes instanced(registry, access, exporter.root);
+    context.SetInstancedTypes(&instanced);
     const SchemaScope scope = type.Kind() == TypeKind::Struct ? SchemaScope{nullptr, type.Struct()}
                                                               : SchemaScope{&type, StructView{}};
     return exporter.WriteMembers(scope, 0);

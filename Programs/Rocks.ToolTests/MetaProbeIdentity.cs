@@ -51,7 +51,8 @@ internal static class MetaProbeIdentity
 
     private static readonly string[] SetterFields =
         ["probe::Value::note", "probe::Value::shade", "probe::Value::cached", "probe::Value::partner", "probe::Value::partners",
-            "probe::Shade::tone", "probe::Shade::hint", "probe::Cached::value", "probe::Base::inherited"];
+            "probe::Shade::tone", "probe::Shade::hint", "probe::Cached::value", "probe::Base::inherited",
+            "probe::Value::total", "probe::Value::words"];
 
     private static readonly string[] SetterFunctions = ["probe::Value::Total"];
 

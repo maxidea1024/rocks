@@ -451,11 +451,12 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // setter는 사본을 만들 수 있는 값 필드에만 둔다(CN-D14 — 강한 참조와 그 원소는 Registry
-        // API로 제자리에 쓴다, 참조 struct 대상은 값 타입 해석 뒤에 본다). 상자 경유가 path thunk로
-        // 분리·연산하므로 path가 있어야 한다.
-        if (field.setter && (!field.path || matched->value.kind == ValueKind::ObjectReference ||
-                             matched->element.kind == ValueKind::ObjectReference)) {
+        // setter·getter는 사본을 만들 수 있는 값 필드에만 둔다(CN-D14·CN-D25 — 강한 참조와 그
+        // 원소는 Registry API로 제자리에 쓴다, 참조 struct 대상은 값 타입 해석 뒤에 본다). 상자
+        // 경유가 path thunk로 분리·연산하므로 path가 있어야 한다.
+        if ((field.setter || field.getter) &&
+            (!field.path || matched->value.kind == ValueKind::ObjectReference ||
+             matched->element.kind == ValueKind::ObjectReference)) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -537,10 +538,10 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
             return Result<TypeRegistrationToken>::Failure(resolved.Error());
         }
 
-        // setter 필드의 struct 대상(필드·원소·Optional 내부)은 강한 참조를 담지 않는다(CN-D14 —
-        // 상자 사본을 만들 수 없다).
+        // setter·getter 필드의 struct 대상(필드·원소·Optional 내부)은 강한 참조를 담지 않는다
+        // (CN-D14·CN-D25 — 상자 사본을 만들 수 없다).
         for (const RuntimeFieldOps& field : ops.fields) {
-            if (!field.setter) {
+            if (!field.setter && !field.getter) {
                 continue;
             }
 
@@ -806,14 +807,21 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     record->opsIndex = opsIndex;
     for (usize index = 0; index < ops.fields.Size(); ++index) {
         ::new (fieldOps + index) RuntimeFieldOps(ops.fields[index]);
-        // 상속 필드의 setter는 기반 레코드의 함수표에서
-        // 물려받는다(Docs/Design/ChangeNotification.ko.md CN-D14 — 생성 코드는 자기 필드의 칸만
-        // 채운다. 기반 thunk는 파생 객체에도 맞다). 상자 경유가 path thunk로 분리·연산하므로 path가
-        // 있는 항목만 받는다.
-        if (!fieldOps[index].setter && fieldOps[index].path && base) {
+        // 상속 필드의 setter·getter는 기반 레코드의 함수표에서
+        // 물려받는다(Docs/Design/ChangeNotification.ko.md CN-D14·CN-D25 — 생성 코드는 자기 필드의
+        // 칸만 채운다. 기반 thunk는 파생 객체에도 맞다). 상자 경유가 path thunk로 분리·연산하므로
+        // path가 있는 항목만 받는다.
+        if ((!fieldOps[index].setter || !fieldOps[index].getter) && fieldOps[index].path && base) {
             for (const RuntimeFieldOps& inherited : base->ops.fields) {
                 if (inherited.fieldId == fieldOps[index].fieldId) {
-                    fieldOps[index].setter = inherited.setter;
+                    if (!fieldOps[index].setter) {
+                        fieldOps[index].setter = inherited.setter;
+                    }
+
+                    if (!fieldOps[index].getter) {
+                        fieldOps[index].getter = inherited.getter;
+                    }
+
                     break;
                 }
             }
