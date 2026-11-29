@@ -160,6 +160,16 @@ Result<void> ConstantBlock::Set(StringView member, Span<const uint8> bytes) noex
     return Result<void>::Success();
 }
 
+Result<void> ConstantBlock::SetBytes(Span<const uint8> bytes) noexcept {
+    if (bytes_.IsEmpty() || bytes.Size() != bytes_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    memcpy(bytes_.Data(), bytes.Data(), bytes.Size());
+    ++version_;
+    return Result<void>::Success();
+}
+
 graphics::ShaderStage ShaderStageOfBit(uint32 stage) noexcept {
     switch (stage) {
     case shader::ShaderStageVertex:
