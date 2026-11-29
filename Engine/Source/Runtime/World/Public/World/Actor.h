@@ -51,6 +51,28 @@ class SceneComponent;
 //       auto destroyed = world.DestroyActor(spawned.Value());   // 프레임 끝에 OnDestroy·회수
 //   }
 //
+// (OnAwake의 AddComponent는 실행 중 추가 예다. 클래스가 늘 갖는 Component는 아래처럼 선언한다 —
+// 저장·로드·prefab이 같은 Component를 되살린다.)
+//
+// 선언 subobject 예(리플렉션 클래스 — Docs/Design/Prefab 10절, UE CreateDefaultSubobject):
+//   ROCKS_CLASS()
+//   class Lamp : public Actor {
+//       ROCKS_GENERATED_BODY()
+//   public:
+//       using Actor::Actor;
+//       // bulb를 Stationary로 둔다(정의는 Lamp.generated.h를 include한 cpp):
+//       //   return context.With(&Lamp::bulb, [](PointLightComponent& light) noexcept {
+//       //       light.SetMobility(ComponentMobility::Stationary);
+//       //       return Result<void>::Success();
+//       //   });
+//       static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+//   protected:
+//       ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> base;
+//       ROCKS_PROPERTY(Subobject) ObjectRef<PointLightComponent> bulb;   // base에 붙는다
+//   };
+//
+//   auto lamp = world.SpawnActor<Lamp>();   // base·bulb가 Actor와 같은 트랜잭션에서 생긴다
+//
 // 리플렉션(Docs/Design/ReflectionFoundations.ko.md 9.1절): WorldOnly 리플렉션 클래스다. 영속
 // 필드는 components(소유 Component 목록 — 강한 GC 간선), rootComponent(대표 SceneComponent —
 // 늘 components 안에 있는 강한 참조), enabled이고 모두 ReadOnly다(경로·리플렉션 쓰기가 World 장부 —

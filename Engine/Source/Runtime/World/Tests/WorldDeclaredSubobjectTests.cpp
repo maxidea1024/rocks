@@ -12,6 +12,14 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Lights/Light.generated.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponentBase.generated.h>
+#include <World/Lights/LocalLightComponent.generated.h>
+#include <World/Lights/PointLight.generated.h>
+#include <World/Lights/PointLight.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.h>
 #include <World/WorldTypes.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -428,5 +436,54 @@ TEST(DefaultSubobject_SpawnTransformAppliesToDeclaredRoot) {
         return at.x == 100.0 && at.y == 20.0 && at.z == -5.0;
     });
     CHECK(placed && placed.Value());
+    REQUIRE(world.Shutdown());
+}
+
+// 엔진 Actor root(ERD37 — PF1e)는 선언 subobject로 저장·복원된다: 광원 root가 생성 출처
+// ClassSubobject·Outer = Actor로 다시 생기고 기본값(Stationary)과 광원 접근자가 이어진다.
+TEST(DefaultSubobject_EngineActorRootSavedAsSubobject) {
+    SubobjectWorld fixture(11);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto source = world.CreateLevel("Lights");
+    REQUIRE(source);
+    SpawnParams params;
+    params.level = source.Value();
+    auto original = world.SpawnActor<PointLight>(params);
+    REQUIRE(original);
+
+    auto bytes =
+        SaveObjectGraph(fixture.allocator, world.Objects(), world.Access(), source.Value());
+    REQUIRE(bytes);
+    auto loaded = LoadObjectGraph(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                                  bytes.Value().View());
+    REQUIRE(loaded);
+    const ObjectHandle level = loaded.Value().Handle();
+    auto adopted = world.AdoptLevel(Move(loaded.Value()));
+    REQUIRE(adopted);
+    CHECK(adopted.Value().failedActors == 0);
+
+    auto first = world.With<Level>(level, [](Level& value) noexcept {
+        return value.Actors().Size() == 1 ? value.Actors()[0] : ObjectHandle{};
+    });
+    REQUIRE(first && !first.Value().IsNull());
+    const ObjectHandle actor = first.Value();
+    auto light = world.With<PointLight>(actor, [](PointLight& value) noexcept {
+        return value.LightComponentHandle() == value.RootComponent() ? value.RootComponent()
+                                                                     : ObjectHandle{};
+    });
+    REQUIRE(light && !light.Value().IsNull());
+    auto outer = world.Objects().GetOuter(world.Access(), light.Value());
+    CHECK(outer && outer.Value() == actor);
+    auto origin = world.Objects().GetOrigin(world.Access(), light.Value());
+    CHECK(origin && origin.Value() == ObjectOrigin::ClassSubobject);
+    CHECK(HasName(world, light.Value(), "pointLightComponent"));
+    auto mobility = world.With<PointLightComponent>(
+        light.Value(), [](PointLightComponent& value) noexcept { return value.Mobility(); });
+    CHECK(mobility && mobility.Value() == ComponentMobility::Stationary);
+    auto listed =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.Components().Size(); });
+    CHECK(listed && listed.Value() == 1);
     REQUIRE(world.Shutdown());
 }

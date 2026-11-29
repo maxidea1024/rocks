@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Meta/Annotations.h>
+#include <World/Environment/HeightFogComponent.h>
 #include <World/Actor.h>
 
 namespace rocks {
@@ -25,8 +26,14 @@ public:
     // root visible이다(root가 없으면 거짓).
     bool IsFogEnabled() const noexcept;
 
+    // 선언 root HeightFogComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다. 파괴되면
+    // null).
+    ObjectHandle HeightFogComponentHandle() const noexcept {
+        return heightFogComponent.Handle();
+    }
+
 protected:
-    Result<void> OnFrameworkPreAwake() noexcept final;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<HeightFogComponent> heightFogComponent;
 };
 
 } // namespace rocks

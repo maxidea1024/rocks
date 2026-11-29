@@ -7,19 +7,12 @@
 #include <World/Environment/HeightFogSettings.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
-#include <World/ActorRootSetup.h>
 
 // 환경 Actor HeightFog다(Docs/Design/EngineRuntime 27.1절, D5).
 namespace rocks {
 
-Result<void> HeightFog::OnFrameworkPreAwake() noexcept {
-    // root는 HeightFogComponent다(UE AExponentialHeightFog).
-    return actor_root_setup::PrepareRoot<HeightFogComponent>(
-        *this, [](HeightFogComponent&) noexcept { return Result<void>::Success(); });
-}
-
 Result<void> HeightFog::SetFogEnabled(bool enabled) noexcept {
-    const ObjectHandle root = RootComponent();
+    const ObjectHandle root = heightFogComponent.Handle();
     if (root.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -30,7 +23,7 @@ Result<void> HeightFog::SetFogEnabled(bool enabled) noexcept {
 }
 
 bool HeightFog::IsFogEnabled() const noexcept {
-    const ObjectHandle root = RootComponent();
+    const ObjectHandle root = heightFogComponent.Handle();
     if (root.IsNull()) {
         return false;
     }

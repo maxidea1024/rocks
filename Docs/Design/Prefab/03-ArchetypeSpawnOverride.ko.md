@@ -29,7 +29,7 @@
 **문제.** UE는 생성자 안의 `CreateDefaultSubobject`로 하위 객체를 만든다(2.1절). Rocks 생성자는 Registry·World·다른 객체를 건드리지 못하고 C++ 레코드의 객체 참조는 구조적으로 null이다(RCM 58·59행). 생성자는 `Actor(Allocator&)` 하나뿐이다(`WD/Actor.h:90-93`). 지금 component는 두 경로로 생긴다.
 
 - 게임 코드: `OnAwake`에서 `AddComponent`(`WD/Actor.h:26-46`의 예시, 35-41행).
-- 엔진 Actor 약 15종(광원·Trigger·StaticMeshActor 등): `OnFrameworkPreAwake`에서 `actor_root_setup::PrepareRoot`로 root를 만들고, 레벨 로드면 저장된 root를 재사용한다(ER 17.8·24.2.5절 ERD37 — `WD/ActorRootSetup.h:14-36`). 즉 이 root는 지금 레벨에 저장된다.
+- (PF1 전 상태 — PF1e가 선언 subobject로 옮겼다, 2026-11-29) 엔진 Actor 약 15종(광원·Trigger·StaticMeshActor 등): `OnFrameworkPreAwake`에서 `actor_root_setup::PrepareRoot`로 root를 만들고, 레벨 로드면 저장된 root를 재사용한다(ER 17.8·24.2.5절 ERD37 — `WD/ActorRootSetup.h:14-36`). 즉 이 root는 지금 레벨에 저장된다.
 
 graph v2에는 "이미 만들어진 객체를 노드로 쓰는" 개념이 없다(OF 5.1절). 모듈 경계도 정해져 있다: World는 ObjectRuntime·CoreTypeBindings·Config·Collision만 보고(`World.Build.cs:19`) graph v2(ObjectSerialization)는 World를 부를 수 없다.
 

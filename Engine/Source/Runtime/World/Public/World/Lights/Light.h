@@ -27,16 +27,17 @@ public:
     explicit Light(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
-    // root 광원 컴포넌트다(PreAwake 전에는 null).
-    ObjectHandle LightComponentHandle() const noexcept {
-        return RootComponent();
+    // 광원 컴포넌트다(UE ALight::LightComponent). 파생이 선언 subobject 필드를 돌려준다
+    // (Docs/Design/Prefab 10.7절 — SpawnActor부터 있고 파괴되면 null). 기반은 null이다.
+    virtual ObjectHandle LightComponentHandle() const noexcept {
+        return ObjectHandle{};
     }
 
-    // 광원을 켜고 끈다: root 컴포넌트의 visible이다(UE ALight::SetEnabled — 복제는 네트워크
-    // 단계). 오류: root가 없으면 InvalidArgument.
+    // 광원을 켜고 끈다: 광원 컴포넌트의 visible이다(UE ALight::SetEnabled — 복제는 네트워크
+    // 단계). 오류: 광원 컴포넌트가 없으면 InvalidArgument.
     Result<void> SetLightEnabled(bool enabled) noexcept;
 
-    // root 컴포넌트의 visible이다(root가 없으면 거짓).
+    // 광원 컴포넌트의 visible이다(없으면 거짓).
     bool IsLightEnabled() const noexcept;
 };
 

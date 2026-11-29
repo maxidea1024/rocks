@@ -71,5 +71,5 @@
   - 정리: Level null·Component null·root 밖을 순서를 지키며 정리(`droppedEntries` 3), 앞 Actor 파괴 뒤 바꿔 떼기 위치가 맞음.
   - 부착: 다른 Actor Component에 붙은 부착 재구성(socket 유지), Level 밖 부모 끊기, Static 자식·Movable 부모 끊기, 부모 없는 socket 비우기.
   - 거부(아무것도 바뀌지 않음): 중복 Actor, 중복 Component, 잘못된 Transform, 부착 순환, Level이 아닌 루트, 장부 안 Level, 두 번 편입, Created World.
-  - Actor 하나의 실패(PreAwake가 거부하는 root)를 `failedActors`로 센다. Playing 중 편입한 Actor는 다음 Tick에 시작한다.
+  - Actor 하나의 실패(FinishSpawning 실패 — 시험은 잘못된 Tick 간격을 쓴다, 처음엔 PreAwake가 거부하는 root였다가 PF1e가 그 거부를 없앴다)를 `failedActors`로 센다. Playing 중 편입한 Actor는 다음 Tick에 시작한다.
   - 미시험: 타입 규칙 위반의 되돌림 경로. 저장할 수 있는(리플렉션) Component 가운데 타입 규칙·EditorOnly를 가진 것이 아직 없다. 그런 Component가 생기면 더한다.

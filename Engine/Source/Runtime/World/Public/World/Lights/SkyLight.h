@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Meta/Annotations.h>
+#include <Object/SubobjectDefaultsContext.h>
+#include <World/Lights/SkyLightComponent.h>
 #include <World/Actor.h>
 #include <World/Lights/Light.h>
 
@@ -16,8 +18,17 @@ public:
     explicit SkyLight(Allocator& allocator) noexcept : Light(allocator) {
     }
 
+    // 선언 root SkyLightComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다. 파괴되면
+    // null).
+    ObjectHandle LightComponentHandle() const noexcept override {
+        return skyLightComponent.Handle();
+    }
+
+    // 선언 root의 기본값을 정한다(Docs/Design/Prefab 10.2절 — SpawnActor·로드 instancing이 부른다).
+    static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
 protected:
-    Result<void> OnFrameworkPreAwake() noexcept final;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SkyLightComponent> skyLightComponent;
 };
 
 } // namespace rocks

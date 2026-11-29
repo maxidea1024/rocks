@@ -8,17 +8,19 @@
 #include <World/Environment/ReflectionCaptureComponent.generated.h>
 #include <World/Environment/ReflectionSourceType.generated.h>
 #include <World/SceneComponent.generated.h>
-#include <World/ActorRootSetup.h>
+#include <Object/SubobjectDefaultsContext.h>
 
 // 환경 Actor PlaneReflectionCapture다(Docs/Design/EngineRuntime 27.1절, D5).
 namespace rocks {
 
-Result<void> PlaneReflectionCapture::OnFrameworkPreAwake() noexcept {
+Result<void>
+PlaneReflectionCapture::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
     // root 상대 scale (1, 1000, 1000)이다(UE ReflectionCaptureComponent.cpp:387).
-    return actor_root_setup::PrepareRoot<PlaneReflectionCaptureComponent>(
-        *this, [](PlaneReflectionCaptureComponent& capture) noexcept {
-            return capture.SetRelativeScale(Vec3d(1.0, DefaultScaleYZ, DefaultScaleYZ));
-        });
+    return context.With(&PlaneReflectionCapture::captureComponent,
+                        [](PlaneReflectionCaptureComponent& capture) noexcept {
+                            return capture.SetRelativeScale(
+                                Vec3d(1.0, DefaultScaleYZ, DefaultScaleYZ));
+                        });
 }
 
 } // namespace rocks

@@ -310,7 +310,7 @@ TEST(LevelAdoption_RoundTripMatchesSpawnedLevel) {
     REQUIRE(world.Shutdown());
 }
 
-// 29.2절 6: FinishSpawning이 실패한 Actor(다른 타입 root의 광원)는 정리하고 계속한다.
+// 29.2절 6: FinishSpawning이 실패한 Actor(잘못된 Tick 설정의 광원)는 정리하고 계속한다.
 TEST(LevelAdoption_FailedActorIsCountedAndRemoved) {
     AdoptionFixture fixture;
     REQUIRE(fixture.registered);
@@ -320,19 +320,17 @@ TEST(LevelAdoption_FailedActorIsCountedAndRemoved) {
     REQUIRE(source);
     SpawnParams params;
     params.level = source.Value();
-    // 지연 Spawn으로 PointLight에 SceneComponent root를 둔 채 저장한다(PreAwake가 거부한다).
-    auto broken = world.SpawnActorDeferred<PointLight>(params);
-    REQUIRE(broken);
-    auto wrongRoot = world.AddComponent<SceneComponent>(broken.Value());
-    REQUIRE(wrongRoot);
-    REQUIRE(world.With<Actor>(broken.Value(), [&](Actor& actor) noexcept {
-        return actor.SetRootComponent(wrongRoot.Value());
-    }));
+    auto broken = world.SpawnActor<PointLight>(params);
     auto healthy = world.SpawnActor<PointLight>(params);
-    REQUIRE(healthy);
+    REQUIRE(broken && healthy);
 
+    // 다시 읽은 첫 Actor의 Tick 간격을 음수로 만든다(FinishSpawning이 InvalidArgument로 거부한다).
     auto reloaded = fixture.SaveAndReload(source.Value());
     REQUIRE(reloaded);
+    auto first = world.With<Level>(reloaded.Value().Handle(),
+                                   [](Level& level) noexcept { return level.Actors()[0]; });
+    REQUIRE(first);
+    REQUIRE(detail::LevelGraphTestAccess::SetTickInterval(world, first.Value(), -1.0));
     auto adopted = world.AdoptLevel(Move(reloaded.Value()));
     REQUIRE(adopted);
     CHECK(adopted.Value().actors == 2);

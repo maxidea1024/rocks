@@ -9,7 +9,7 @@
 namespace rocks {
 
 Result<void> Light::SetLightEnabled(bool enabled) noexcept {
-    const ObjectHandle root = RootComponent();
+    const ObjectHandle root = LightComponentHandle();
     if (root.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -20,7 +20,7 @@ Result<void> Light::SetLightEnabled(bool enabled) noexcept {
 }
 
 bool Light::IsLightEnabled() const noexcept {
-    const ObjectHandle root = RootComponent();
+    const ObjectHandle root = LightComponentHandle();
     if (root.IsNull()) {
         return false;
     }

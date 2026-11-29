@@ -137,16 +137,6 @@ PlayerStart::PlayerStart(Allocator& allocator) noexcept : Actor(allocator), tag_
 
 PlayerStart::~PlayerStart() noexcept = default;
 
-Result<void> PlayerStart::OnFrameworkPreAwake() noexcept {
-    // 위치 표지다: root SceneComponent 하나(Spawn Transform이 FinishSpawning에서 붙는다 — 17.3절).
-    auto root = GetWorld().AddComponent<SceneComponent>(Handle());
-    if (!root) {
-        return Result<void>::Failure(root.Error());
-    }
-
-    return SetRootComponent(root.Value());
-}
-
 // --- GameDirector ---
 
 GameDirector::GameDirector(Allocator& allocator) noexcept : Actor(allocator), options_(allocator) {

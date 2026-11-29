@@ -2,6 +2,8 @@
 
 #include <Core/Math/Color.h>
 #include <Meta/Annotations.h>
+#include <Object/SubobjectDefaultsContext.h>
+#include <World/Primitives/CapsuleComponent.h>
 #include <World/Actor.h>
 #include <World/Primitives/TriggerBase.h>
 
@@ -16,8 +18,16 @@ public:
     explicit TriggerCapsule(Allocator& allocator) noexcept : TriggerBase(allocator) {
     }
 
+    // 선언 root CapsuleComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다. 파괴되면 null).
+    ObjectHandle CollisionComponentHandle() const noexcept override {
+        return collisionComponent.Handle();
+    }
+
+    // 선언 root의 기본값을 정한다(Docs/Design/Prefab 10.2절 — SpawnActor·로드 instancing이 부른다).
+    static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
 protected:
-    Result<void> OnFrameworkPreAwake() noexcept final;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<CapsuleComponent> collisionComponent;
 };
 
 } // namespace rocks
