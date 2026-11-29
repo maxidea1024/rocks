@@ -126,6 +126,11 @@ public:
         return removedRows_.View();
     }
 
+    // 성공한 적용 수다(장면의 프레임 번호 — ViewHistory의 "직전 프레임" 판정, 22.4절 개정 24).
+    uint64 ApplyCount() const noexcept {
+        return applyCount_;
+    }
+
     // 지금까지 무시한 계약 위반 명령 수다(시험·진단).
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
@@ -167,6 +172,7 @@ private:
     Array<uint32> movedLastFrame_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;
+    uint64 applyCount_ = 0;
     uint64 contractViolations_ = 0;
     uint64 drawItemRebuilds_ = 0;
 };

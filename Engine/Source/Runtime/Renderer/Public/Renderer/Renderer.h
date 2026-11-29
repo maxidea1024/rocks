@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -9,37 +10,74 @@
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/RenderView.h>
+#include <RendererShaders/RendererShaderParameters.h>
 
-// 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을
-// 적용한다. RS0a2a는 변경 적용(메시 표·장면 표)까지이고 view·가시성·GPU Scene·pass는 RS0a2b–d가
-// 더한다.
+// 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
+// view마다 행렬·View 상수 CPU 값·가시 행을 만든다. GPU Scene·pass는 RS0a2c–d가 더한다.
 //
 // 적용 순서(22.2절): 메시 추가 → 인스턴스 제거 → 인스턴스 추가 → 변환 갱신 → 플래그 갱신 → 메시
 // 제거. 메시 명령의 계약 위반(잘못된 desc, 살아 있는 index, stale id, 사용 중 메시 제거)은 그
 // 명령만 무시하고 Log Error다. 장면은 packet의 장면 id로 처음 볼 때 만든다(결정 RA2 — 장면 id마다
-// 하나).
+// 하나). view 계약 위반(ValidateViewDesc, 같은 packet 중복 id)은 그 view만 빼고 Log Error다.
+//
+// ViewHistory(22.4절)는 (장면 id, ViewId)마다 직전 view를 담는다. 이전 = 현재인 경우: 처음, cut, 그
+// 장면의 직전 적용에 그 view가 없었음. 마지막으로 온 뒤 장면 적용이 ViewHistoryIdleFrames번을
+// 넘으면 history를 버린다. 같은 packet에 같은 ViewId가 다시 오면 앞 view의 검사 결과와 상관없이 뒤
+// view를 뺀다.
 //
 // 사용 예(렌더 lane):
-//   render::Renderer renderer(allocator);
+//   render::Renderer renderer(allocator, {&scheduler, lane.FrameSlots()});
 //   if (auto applied = renderer.ApplyFrame(packet); !applied) { ... }   // 할당 실패
+//   for (const render::RenderViewResult& view : renderer.Views()) { ... }
 //
 // 스레드: 렌더 lane 전용이다(동기화 없음).
+namespace rocks {
+
+class WorkerScheduler;
+
+} // namespace rocks
+
 namespace rocks::render {
+
+struct RendererDesc {
+    // 가시성 ParallelFor scheduler다(렌더러보다 오래 산다, null이면 Fatal).
+    WorkerScheduler* scheduler = nullptr;
+    // 렌더 lane 프레임 slot 수(MinFrameSlots–MaxFrameSlots)다. 범위 밖이면 Fatal이다.
+    uint32 frameSlots = 0;
+};
+
+// view 하나의 프레임 결과다(packet view 순서).
+struct RenderViewResult {
+    explicit RenderViewResult(Allocator& allocator) noexcept : visibleRows(allocator) {
+    }
+
+    RenderView view;
+    // 이전 값이 이번 값과 같은가(처음·cut·빠진 프레임 — velocity를 그리지 않는다).
+    bool historyReset = true;
+    ViewConstants constants;
+    // 보이는 장면 행(오름차순)이다.
+    Array<uint32> visibleRows;
+};
 
 class ROCKS_RENDERER_API Renderer {
 public:
-    explicit Renderer(Allocator& allocator) noexcept;
+    // allocator는 표·결과와 가시성 ParallelFor 작업 본문을 할당한다 — 여러 스레드의 할당·해제를
+    // 지원해야 한다(SystemAllocator 같은 범용 allocator, 단일 스레드 arena는 안 된다).
+    Renderer(Allocator& allocator, const RendererDesc& desc) noexcept;
     ~Renderer();
 
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    // packet의 변경을 적용하고 프레임 번호를 올린다. 장면 행·메시 표 용량을 먼저 확보하므로 할당
-    // 실패면 packet이 바뀌지 않는다. 예외: 메시 desc 목록 복사의 할당 실패는 앞선 메시 추가가 남고
-    // 그 뒤 변경은 적용하지 않는다(렌더러 프레임 실패).
+    // packet의 변경을 적용하고 view 결과를 만든 뒤 프레임 번호를 올린다. 장면 행·메시 표 용량을
+    // 먼저 확보하므로 할당 실패면 packet이 바뀌지 않는다. 예외: 메시 desc 목록 복사의 할당 실패는
+    // 앞선 메시 추가가 남고 그 뒤 변경은 적용하지 않는다(렌더러 프레임 실패). view 단계의 할당
+    // 실패는 장면 변경이 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과 없음).
     Result<void> ApplyFrame(const RendererFramePacket& packet) noexcept;
 
-    // 장면을 버린다(인스턴스를 지우고 메시 사용자 수를 내린다). 없으면 NotFound다.
+    // 장면을 버린다(인스턴스를 지우고 메시 사용자 수를 내린다, 그 장면의 ViewHistory도 버린다).
+    // 없으면 NotFound다.
     Result<void> RemoveScene(RenderSceneId id) noexcept;
 
     // 장면이다(없으면 nullptr).
@@ -49,27 +87,67 @@ public:
         return meshes_;
     }
 
+    // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효).
+    Span<const RenderViewResult> Views() const noexcept {
+        return Span<const RenderViewResult>(views_.Data(), viewCount_);
+    }
+
+    // ViewHistory 항목 수다(시험·진단).
+    uint32 ViewHistoryCount() const noexcept {
+        return static_cast<uint32>(history_.Size());
+    }
+
+    // history를 버리는 장면 적용 수(프레임 slot 수 + 1 — 22.4절)다.
+    uint32 ViewHistoryIdleFrames() const noexcept {
+        return frameSlots_ + 1;
+    }
+
     // 마지막으로 적용한 프레임 번호다(처음 0, 적용마다 1씩).
     uint64 FrameNumber() const noexcept {
         return frame_;
     }
 
-    // 지금까지 무시한 메시 명령 계약 위반 수다(장면 명령은 RenderScene::ContractViolations).
+    // 지금까지 무시한 메시 명령·view 계약 위반 수다(장면 명령은 RenderScene::ContractViolations).
     uint64 MeshContractViolations() const noexcept {
         return meshContractViolations_;
     }
 
+    uint64 ViewContractViolations() const noexcept {
+        return viewContractViolations_;
+    }
+
 private:
+    struct ViewHistoryEntry {
+        RenderSceneId scene;
+        ViewId view;
+        RenderView previous;
+        // 이 view가 마지막으로 온 장면 적용 번호(RenderScene::ApplyCount)다.
+        uint64 sceneFrame = 0;
+    };
+
     Result<RenderScene*> FindOrCreateScene(RenderSceneId id) noexcept;
     Result<void> AddMeshes(const SceneChangeList& changes) noexcept;
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
+    Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
+                            uint64 frame) noexcept;
+    Result<RenderViewResult*> NextViewResult() noexcept;
+    bool CheckView(const RendererFramePacket& packet, usize index) noexcept;
+    ViewHistoryEntry* FindHistory(RenderSceneId scene, ViewId view) noexcept;
+    void PruneHistory(const RenderScene& scene) noexcept;
 
     Allocator* allocator_;
+    WorkerScheduler* scheduler_;
+    uint32 frameSlots_;
     RenderMeshTable meshes_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
+    // view 결과는 프레임 사이에 다시 쓴다(가시 목록 용량 유지).
+    Array<RenderViewResult> views_;
+    usize viewCount_ = 0;
+    Array<ViewHistoryEntry> history_;
     uint64 frame_ = 0;
     uint64 meshContractViolations_ = 0;
+    uint64 viewContractViolations_ = 0;
 };
 
 } // namespace rocks::render

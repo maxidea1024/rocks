@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <RenderBase/SharedConstantSlotTable.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <ShaderCore/ShaderType.h>
 
@@ -65,5 +66,9 @@ ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShad
 // 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh 하나).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
+
+// 렌더러 공유 상수 slot 선언이다(Renderer 22.8절 — RS0은 View·Scene, 수명 PerFrame, 정적 수명).
+// Renderer 모듈 Startup이 EngineShaderHost 표에 등록한다.
+ROCKS_RENDERERSHADERS_API Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept;
 
 } // namespace rocks::render

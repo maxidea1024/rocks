@@ -182,4 +182,13 @@ Span<const shader::ShaderVertexInputType> RendererVertexInputTypes() noexcept {
     return Span<const shader::ShaderVertexInputType>(VertexInputs);
 }
 
+Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
+    static const SharedConstantSlotDesc Slots[] = {
+        {"View", &shader::ShaderParameterLayoutOf<ViewConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"Scene", &shader::ShaderParameterLayoutOf<SceneConstants>(),
+         ConstantBlockLifetime::PerFrame}};
+    return Span<const SharedConstantSlotDesc>(Slots);
+}
+
 } // namespace rocks::render

@@ -226,6 +226,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
     movedThisFrame_.Clear();
     dirtyRows_.Sort();
     removedRows_.Sort();
+    ++applyCount_;
     return Result<void>::Success();
 }
 

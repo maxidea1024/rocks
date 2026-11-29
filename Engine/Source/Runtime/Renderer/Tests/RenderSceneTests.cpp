@@ -4,11 +4,13 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Fatal.h>
+#include <RenderBase/RenderLane.h>
 #include <RenderData/RenderIdAllocator.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <string.h>
 
@@ -217,7 +219,8 @@ TEST(RenderScene_ApplyOrderWithinPacket) {
     CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     SystemAllocator allocator;
-    Renderer renderer(allocator);
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
 
     const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
@@ -267,7 +270,8 @@ TEST(RenderScene_ContractViolationsAreIgnoredWithError) {
     CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     SystemAllocator allocator;
-    Renderer renderer(allocator);
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
     TestMesh noPosition;
     noPosition.streams[0].location = 1;
@@ -309,7 +313,8 @@ TEST(RenderScene_ContractViolationsAreIgnoredWithError) {
 // 시작 값, teleport는 그 프레임 동안 이전 = 현재다.
 TEST(RenderScene_PreviousTransformFollowsMovedList) {
     SystemAllocator allocator;
-    Renderer renderer(allocator);
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
     const Mat4d start = Mat4d::Translation(Vec3d(0.0, 0.0, 0.0));
     const Mat4d step1 = Mat4d::Translation(Vec3d(10.0, 0.0, 0.0));
@@ -365,7 +370,8 @@ TEST(RenderScene_PreviousTransformFollowsMovedList) {
 // bounds는 Core TransformBoxSphereBounds 값이다. 플래그 갱신은 변경 행이다.
 TEST(RenderScene_DrawItemCacheAndWorldBounds) {
     SystemAllocator allocator;
-    Renderer renderer(allocator);
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
     const Mat4d placed =
         Mat4d::Scale(Vec3d(2.0, 2.0, 2.0)) * Mat4d::Translation(Vec3d(100.0, 0.0, 0.0));
@@ -418,7 +424,8 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
 // 시험 6: 장면 id마다 따로다. 장면을 버리면 메시 사용자 수가 내려가 메시를 지울 수 있다.
 TEST(Renderer_ScenesAreSeparatedById) {
     SystemAllocator allocator;
-    Renderer renderer(allocator);
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
     const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
     const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), Mat4d::Identity())}};
@@ -448,8 +455,9 @@ TEST(Renderer_ScenesAreSeparatedById) {
 // 장면 부분 — 장치 호출 열은 RS0a2c·d).
 TEST(Renderer_SamePacketsSameSceneState) {
     SystemAllocator allocator;
-    Renderer first(allocator);
-    Renderer second(allocator);
+    WorkerScheduler scheduler(allocator);
+    Renderer first(allocator, {&scheduler, render::DefaultFrameSlots});
+    Renderer second(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
     const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
 
@@ -547,7 +555,8 @@ TEST(RenderScene_SamePacketCommandsAndLimits) {
     CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     SystemAllocator allocator;
-    Renderer renderer(allocator);
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
     const Mat4d start = Mat4d::Translation(Vec3d(1.0, 0.0, 0.0));
     const Mat4d moved = Mat4d::Translation(Vec3d(2.0, 0.0, 0.0));
@@ -615,7 +624,8 @@ TEST(RenderScene_SamePacketCommandsAndLimits) {
 // = 추가 값, 그다음 프레임 변경 행 아님).
 TEST(RenderScene_MovedRowRemovedAndReaddedStaysClean) {
     SystemAllocator allocator;
-    Renderer renderer(allocator);
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
     const Mat4d start = Mat4d::Translation(Vec3d(1.0, 0.0, 0.0));
     const Mat4d moved = Mat4d::Translation(Vec3d(2.0, 0.0, 0.0));
