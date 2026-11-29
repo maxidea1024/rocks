@@ -13,7 +13,7 @@
   - UE는 `TObjectPtr<UStaticMesh>`(하드 참조 — 레벨과 함께 로드)다. Rocks의 "함께 로드"는 로드 시스템 몫이다: 컴포넌트 시작 준비 hook(CR4 `IsReadyToStart` — 17.4절)이 메시 lease를 기다리고, 쿠킹은 레벨의 soft 참조를 의존으로 센다. 둘 다 메시 로드·렌더 연결 단계에서 붙인다(30.6절).
   - 런타임 보유(AssetLease)와 로드된 메시 객체로의 접근은 이 단계에 없다. 대신 로드 시스템이 메시를 붙일 때 부를 **로드 정보 사본**(30.3절 `ApplyLoadedMeshInfo`)을 둔다: 확장 bounds와 머티리얼 슬롯 수만 값으로 복사하고 에셋 객체 포인터는 쥐지 않는다(Registry 수명이 다르다).
 - 파일 배치(24.1절 규칙): `Public/WorldIntegration/Components/`(`MeshComponent.h`·`StaticMeshComponent.h`)와 `Public/WorldIntegration/Actors/`(`StaticMeshActor.h`), `Private/`도 같은 폴더다. 리플렉션 등록은 `RegisterWorldIntegrationTypes`(생성 집계 — World·Mesh·Material 타입도 함께)다.
-- World의 공용 도우미 둘을 공개 헤더로 옮긴다(동작 불변 이동 — World 밖 컴포넌트 모듈이 같은 규칙을 쓴다): `World/ComponentValueChecks.h`(`rocks::component_checks`), `World/ActorRootSetup.h`(`rocks::actor_root_setup::PrepareRoot<T>`).
+- World의 공용 도우미 둘을 공개 헤더로 옮긴다(동작 불변 이동 — World 밖 컴포넌트 모듈이 같은 규칙을 쓴다): `World/ComponentValueChecks.h`(`rocks::component_checks`), `World/ActorRootSetup.h`(`rocks::actor_root_setup::PrepareRoot<T>` — Prefab PF1e가 선언 subobject로 바꾸며 지웠다, 2026-11-29).
 
 ### 30.2 MeshComponent
 
@@ -63,7 +63,9 @@ setter:
 - `SetStaticMesh(mesh)`: 같은 값이면 아무것도 하지 않는다(UE는 false를 돌려준다 — Rocks는 성공·무변경). 바뀌면 로드 정보를 버리고(30.3절 아래) bounds를 무효화한다.
 
 로드 정보(native 런타임 상태 — 저장하지 않는다):
-- `ApplyLoadedMeshInfo(requested, mesh)`: 메시 로드 시스템이 lease를 얻은 뒤 요청에 쓴 참조와 함께 부른다. requested가 null이거나 지금 `staticMesh`와 다르면 `InvalidArgument`(늦게 끝난 옛 요청이 새 메시에 옛 bounds를 붙이지 않게 — 값 유지). 맞으면 `StaticMeshExtendedBounds(mesh)`(Mesh — UE `GetBounds` = ExtendedBounds)와 슬롯 수(`materialSlots.Size()`)를 복사하고 bounds를 무효화한다. 에셋 객체를 쥐지 않는다. `ClearLoadedMeshInfo()`는 지운다. 둘 다 Render 다시 보내기를 표시한다.
+- 로드 사본은 `StaticMeshLoadInfo`다(33.5절 — 확장 bounds·슬롯 수, PH6c2·RS0b가 필드를 더한다). `ReadStaticMeshLoadInfo(mesh, info)`가 에셋 범위 안에서 `StaticMeshExtendedBounds(mesh)`(Mesh — UE `GetBounds` = ExtendedBounds)와 슬롯 수(`materialSlots.Size()`)를 채운다.
+- `ApplyLoadedMeshInfo(requested, info)`: 로드 시스템(33장)의 통지가 요청에 쓴 참조와 함께 부른다. requested가 null이거나 지금 `staticMesh`와 다르면 `InvalidArgument`(늦게 끝난 옛 요청이 새 메시에 옛 bounds를 붙이지 않게 — 값 유지). 맞으면 사본을 옮겨 넣고 bounds를 무효화한다. 에셋 객체를 쥐지 않는다. `ClearLoadedMeshInfo()`는 지운다. 둘 다 렌더 상태를 갱신하고(있으면 표시, 없고 원하면 다시 만들기) 물리 상태를 다시 만든다(없던 상태도 원하면 만든다 — 33.4절, UE `SetStaticMesh`).
+- 로드 요청(33.3절, slot `StaticMeshAssetSlot` = 0): 등록에서 `staticMesh`가 null이 아니면 요청하고, 등록된 동안 `SetStaticMesh`가 값을 바꾸면 옛 항목을 놓고 사본을 지운 뒤 새로 요청한다(null이면 놓기만). 해제에서 놓는다. 요청이 대기 중이면 `IsReadyToStart`가 거짓이다(ERD78).
 - `HasLoadedMeshInfo()`, `LoadedMeshMaterialSlotCount()`. `NumMaterials()`는 로드 정보가 있으면 슬롯 수, 없으면 0이다(UE `GetNumMaterials` — 메시가 없으면 0).
 
 bounds(UE `CalcBounds` — `:662`):
@@ -72,7 +74,7 @@ bounds(UE `CalcBounds` — `:662`):
 
 ### 30.4 StaticMeshActor
 
-`StaticMeshActor` : `Actor`(UE `AStaticMeshActor` — `E/Private/StaticMeshActor.cpp:27`). 프레임워크 PreAwake에서 `StaticMeshComponent` root를 준비한다(24.2.5절 규칙 — 같은 타입 재사용, 다른 타입 `InvalidArgument`). 만든 컴포넌트 설정(UE 생성자):
+`StaticMeshActor` : `Actor`(UE `AStaticMeshActor` — `E/Private/StaticMeshActor.cpp:27`). `StaticMeshComponent` root를 선언 subobject `Root`(SpawnActor부터 있다 — [Prefab](../Prefab/07-Pf1ClassSubobjects.ko.md) 10.7절, PF1e 2026-11-29)로 갖는다(24.2.5절 규칙, 필드 `staticMeshComponent`). 기본값(`InitSubobjectDefaults` — UE 생성자):
 - 충돌 profile "BlockAll"(`StaticMeshActor::StaticMeshActorCollisionProfileName`)
 - Mobility Static
 - `generateOverlapEvents` 거짓
@@ -97,9 +99,9 @@ bounds(UE `CalcBounds` — `:662`):
 - 머티리얼 해석과 슬롯 overlay 정리(UE `CleanUpMaterialSlotsOverlayMaterial` — 메시 슬롯 수보다 긴 배열 자르기)는 메시 슬롯 정보가 있는 렌더 proxy 단계에서 한다. 로드 정보가 없을 때 받은 긴 슬롯 overlay 배열은 그때 잘린다.
 - `forcedLodModel`·`minLod`는 범위를 메시 LOD 수로 자르지 않는다(UE도 쓰는 쪽이 자른다).
 
-### 30.6 시스템 연결(나중)
+### 30.6 시스템 연결
 
-- 메시 로드: 컴포넌트 등록·시작 준비(CR4)에서 `staticMesh` lease를 요청하고 준비되면 `ApplyLoadedMeshInfo`, 바뀌거나 해제되면 `ClearLoadedMeshInfo`. 쿠킹은 레벨 패키지의 soft 참조를 쿠킹 대상 의존으로 센다(AssetSystem 10절).
+- 메시 로드: [33장](33-ComponentAssetLoad.ko.md) 컴포넌트 에셋 로드가 한다(PH6c1). 쿠킹은 레벨 패키지의 soft 참조를 쿠킹 대상 의존으로 센다(AssetSystem 10절 — 이 장 밖).
 - 렌더 proxy(RS1): 머티리얼 해석·LOD 선택·WPO·가상 기하 플래그를 쓴다.
 - 충돌(CR16): 메시 단순 충돌·`useDefaultCollision`.
 
@@ -118,5 +120,5 @@ bounds(UE `CalcBounds` — `:662`):
 2. 머티리얼 setter: 늘리기(null 채움)·같은 값 무변경·범위 밖 index·잘못된 soft 참조 값 유지, overlay 같은 값·null로 되돌리기, 슬롯 overlay(로드 정보 없음 = 상한까지, 있음 = 있는 원소는 쓰고 늘릴 때만 슬롯 수 미만), 거리 검증. 할당 실패 경로는 World 컴포넌트 시험에 실패 주입 할당기가 없어 시험하지 않는다(할당을 먼저 마치는 순서로 지킨다).
 3. StaticMeshComponent setter 검증(음수·비유한·[0, 1]·lightmap [4, 4096] 4의 배수·step [1, 128]), profile setter가 `useDefaultCollision`을 끈다, `SetStaticMesh` Mobility(게임 World Static 거부 + 진단, Stationary·Movable 성공, 편집 World 성공), 다른 setter는 Static에서도 성공.
 4. bounds: 로드 정보 없음 = 위치 점, `ApplyLoadedMeshInfo`(에셋 Registry에서 만든 StaticMesh — 확장 bounds)·회전·비균일 scale·`boundsScale` 손계산 대조, `CalcBounds(Transform)`, 요청 참조 불일치·null 거부, `SetStaticMesh`·`ClearLoadedMeshInfo`가 정보와 캐시를 지움, `NumMaterials`.
-5. StaticMeshActor root·profile "BlockAll"·Static·overlap 꺼짐·useDefaultCollision, root 재사용·다른 타입 거부.
+5. StaticMeshActor root·profile "BlockAll"·Static·overlap 꺼짐·useDefaultCollision, 선언 root(Spawn 전 메시 지정·root 교체 뒤 접근자·저장·편입 왕복 — PF1e).
 6. 리플렉션 형태(Abstract·base·필드 수)와 저장 왕복(soft 참조 AssetId·경로, override 배열 null 원소 포함).

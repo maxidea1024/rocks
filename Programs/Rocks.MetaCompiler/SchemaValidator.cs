@@ -1240,6 +1240,12 @@ internal static partial class SchemaValidator
                 CheckStaticArray(field);
                 CheckContainer(field);
                 CheckInstanced(model, field);
+                // struct 멤버에는 setter가 없으므로 ReadOnly와 ScriptWritable을 함께 쓸 수 없다(RMC2603 — 클래스 필드는 CheckAccessors).
+                if (field.Spec.ScriptWritable && field.Spec.ReadOnly)
+                {
+                    throw new MetadataException($"{field.Owner}::{field.Name}: a ReadOnly field without a ROCKS_SETTER cannot be ScriptWritable", "RMC2603",
+                        "Reflection writes refuse ReadOnly fields without a setter; use ScriptReadOnly or remove ReadOnly.").At(field.Site);
+                }
             }
         }
 
@@ -1252,6 +1258,67 @@ internal static partial class SchemaValidator
                 CheckStaticArray(field);
                 CheckContainer(field);
                 CheckInstanced(model, field);
+            }
+
+            CheckAccessors(model);
+        }
+
+        // 생성 setter·getter의 대상과 Apply 지정자다(Docs/Design/ChangeNotification.ko.md CN-D13 — RMC2903·RMC2904). 대상은 그 클래스가 선언한
+        // PROPERTY 필드이고, setter는 이벤트·bitfield·Registry 참조를 담는 필드(사본을 만들 수 없다 — Registry API로 제자리에 쓴다)에 쓸 수
+        // 없다. Apply는 setter가 있는 필드만 받는다(리플렉션 쓰기는 setter를 거칠 때만 Apply를 부른다).
+        void CheckAccessors(ClassModel model)
+        {
+            HashSet<(string Field, bool Setter)> seen = [];
+            foreach (AccessorModel accessor in model.Accessors)
+            {
+                string macro = accessor.Setter ? "ROCKS_SETTER" : "ROCKS_GETTER";
+                string symbol = $"{model.Name}::{accessor.Name}";
+                FieldModel? field = model.OwnFields.FirstOrDefault(own => own.Name == accessor.Field);
+                if (field is null)
+                {
+                    string why = model.NativeMembers.Any(native => native.Name == accessor.Field) ? "is a ROCKS_NATIVE member"
+                        : model.Fields.Any(any => any.Name == accessor.Field) ? "is inherited from a base class" : "is not a field of the class";
+                    throw new MetadataException($"{symbol}: {macro} target '{accessor.Field}' {why}", "RMC2903",
+                        $"{macro} names a ROCKS_PROPERTY field declared by the same class; put the setter or getter on the class that declares the field.").At(accessor.Site);
+                }
+
+                if (!seen.Add((accessor.Field, accessor.Setter)))
+                {
+                    throw new MetadataException($"{symbol}: field '{accessor.Field}' already has a {macro}", "RMC2903",
+                        $"Keep one {macro} per field; reflection, path and edit writes call exactly one setter.").At(accessor.Site);
+                }
+
+                string? refused = field.IsEvent ? "an Event field" : field.Bitfield ? "a bitfield" : null;
+                if (refused is null && accessor.Setter && (field.IsObjectReferenceFieldKind || field.IsRegistryContainer(Find) ||
+                    (field.StructTarget && Find(field.Reference!).ContainsStrongReference)))
+                {
+                    refused = "a field that holds Registry references (ObjectRef, ObjectRefArray, ObjectRefMap, StructRefArray or a reference struct)";
+                }
+
+                if (refused is not null)
+                {
+                    throw new MetadataException($"{symbol}: {macro} cannot target {refused}", "RMC2903",
+                        field.IsEvent ? "Events are not values; bind them with ScriptAssignable or the event API."
+                        : field.Bitfield ? "A bitfield has no member pointer; write it in code and announce it with ObjectRegistry::Notify."
+                        : "Registry reference fields are written in place through the ObjectRegistry API, which also announces Notify fields.").At(accessor.Site);
+                }
+            }
+
+            // 리플렉션 ReadOnly 필드는 setter 없이 ScriptWritable일 수 없다(Docs/Design/SparksBinding.ko.md B1 — setter가 있으면 리플렉션 쓰기가
+            // setter로 가서 ReadOnly가 막지 않는다, ChangeNotification CN-D14).
+            foreach (FieldModel field in model.OwnFields.Where(own => own.Spec.ScriptWritable && own.Spec.ReadOnly && !seen.Contains((own.Name, true))))
+            {
+                throw new MetadataException($"{field.Owner}::{field.Name}: a ReadOnly field without a ROCKS_SETTER cannot be ScriptWritable", "RMC2603",
+                    "Reflection writes refuse ReadOnly fields without a setter; use ScriptReadOnly, remove ReadOnly, or declare ROCKS_SETTER for the field.").At(field.Site);
+            }
+
+            foreach (FieldModel field in model.OwnFields.Where(own => own.Spec.Apply.Length != 0))
+            {
+                if (!seen.Contains((field.Name, true)))
+                {
+                    throw new MetadataException($"{field.Owner}::{field.Name}: Apply needs a ROCKS_SETTER for the field", "RMC2904",
+                        "Declare ROCKS_SETTER(SetName, field) after the field; the generated setter calls the Apply method after a change.").At(field.Site);
+                }
             }
         }
 
@@ -1377,6 +1444,18 @@ internal static partial class SchemaValidator
                     "Mark the class ROCKS_CLASS(WorldOnly) or move the member to a World-side type.").At(worldOnlyNative.Site);
             }
 
+            // 선언 subobject 타입(이 모듈 클래스)은 소유 클래스보다 먼저 등록한다(Docs/Design/Prefab 10.6절 —
+            // 등록이 subobject 타입 레코드를 의존으로 잡는다, struct 필드 타입과 같다).
+            foreach (FieldModel field in model.OwnFields.Where(field => field.Spec.Subobject))
+            {
+                // 방문 중인 타입(자기 자신·조상 사슬)은 건너뛴다 — 잘못된 subobject 타입은 ResolveSubobjects가 RMC3002로 거부한다.
+                if (field.Reference is string target && classes.TryGetValue(target, out ClassModel? subobjectType) && !subobjectType.IsStruct &&
+                    !subobjectType.IsEnum && !visiting.Contains(target))
+                {
+                    Order(subobjectType);
+                }
+            }
+
             visiting.Remove(model.Name);
             visited.Add(model.Name);
             ordered.Add(model);
@@ -1392,6 +1471,8 @@ internal static partial class SchemaValidator
         {
             Order(model);
         }
+
+        ResolveSubobjects(ordered, Find, DerivesFrom);
 
         // Deprecated가 아닌 타입의 PROPERTY는 Deprecated 클래스를 가리키지 않는다(RMC2209 — UE도 막는다, 리플렉션 B9h2): 강한·weak·소프트
         // 참조와 ClassRef(그 컨테이너 원소·Map 값 포함)의 대상, Map 키의 Soft·ClassRef 대상. Deprecated 타입 자신의 필드와 NATIVE 멤버는
@@ -1415,6 +1496,182 @@ internal static partial class SchemaValidator
 
         return new(classes, ordered, imported);
     }
+
+    // 선언 subobject(Docs/Design/Prefab 10.2절 — RMC3002)를 푼다. ordered는 base가 먼저인 이 모듈 타입 순서다. 클래스마다 소유 구조 지정자
+    // (SubobjectList·Root·Attach — base에서 상속, 다시 지정 불가)의 필드 ID와 펼친 표(base 표 뒤에 자기 항목 — 자기 Root가 맨 앞, 나머지는
+    // 선언 순서)를 정한다. import 클래스는 descriptor가 같은 값을 준다.
+    private static void ResolveSubobjects(List<ClassModel> ordered, Func<string, ClassModel> find, Func<string, string, bool> derivesFrom)
+    {
+        const string hint = "Declare ROCKS_PROPERTY(Subobject[, Root | AttachParent = \"<subobject field>\"]) ObjectRef<T> fields in a class whose hierarchy " +
+            "has ROCKS_CLASS(SubobjectList = \"…\") (an Actor), with T a concrete, non-EditorOnly element type of that list (Docs/Design/Prefab 10.2).";
+        // Core NameComponent의 장치 예약어(COM0–9·LPT0–9 포함)와 같다.
+        string[] reserved = ["CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
+        foreach (ClassModel model in ordered.Where(type => !type.IsEnum))
+        {
+            if (model.IsStruct)
+            {
+                if (model.OwnFields.FirstOrDefault(field => field.Spec.Subobject) is FieldModel structField)
+                {
+                    throw new MetadataException($"{structField.Owner}::{structField.Name}: a struct member cannot be a Subobject", "RMC3002", hint).At(structField.Site);
+                }
+
+                continue;
+            }
+
+            ClassModel? baseModel = model.Base == "rocks::Object" ? null : find(model.Base);
+            string? ResolveSpecifier(string key, string spelling, string? inherited, Func<FieldModel, bool> shape, string shapeText)
+            {
+                if (spelling.Length == 0)
+                {
+                    return inherited;
+                }
+
+                if (inherited is not null)
+                {
+                    throw new MetadataException($"{model.Name}: {key} is inherited from {model.Base} and cannot be specified again", "RMC3002", hint).At(model.Site);
+                }
+
+                // 자기 필드만 받는다(생성 접근자가 이 클래스에서 필드를 읽는다 — base의 private 필드는 읽을 수 없다).
+                FieldModel field = model.OwnFields.FirstOrDefault(candidate => candidate.EffectiveToolName == spelling) ??
+                    throw new MetadataException($"{model.Name}: {key} = \"{spelling}\" does not name a reflected field declared in this class", "RMC3002", hint).At(model.Site);
+                // EditorOnly 필드는 에디터 데이터 없는 빌드의 스키마에서 빠지므로 소유 구조 지정자가 가리킬 수 없다.
+                if (!shape(field) || field.Spec.EditorOnly)
+                {
+                    throw new MetadataException($"{model.Name}: {key} field {field.Name} must be {shapeText} and not EditorOnly", "RMC3002", hint).At(model.Site);
+                }
+
+                return field.Id;
+            }
+
+            model.SubobjectListId = ResolveSpecifier("SubobjectList", model.SubobjectListSpelling, baseModel?.SubobjectListId,
+                field => field.Kind == "Array" && field.ElementKind == "ObjectReference", "an ObjectRefArray<T>");
+            model.SubobjectRootId = ResolveSpecifier("SubobjectRoot", model.SubobjectRootSpelling, baseModel?.SubobjectRootId,
+                field => field.Kind == "ObjectReference", "an ObjectRef<T>");
+            model.SubobjectAttachId = ResolveSpecifier("SubobjectAttach", model.SubobjectAttachSpelling, baseModel?.SubobjectAttachId,
+                field => field.Kind == "WeakObjectReference", "a WeakObjectRef<T>");
+        }
+
+        // 표는 모든 클래스의 지정자가 정해진 뒤에 만든다(subobject 타입의 SubobjectAttach를 본다 — 이름 순서와 무관하게).
+        foreach (ClassModel model in ordered.Where(type => !type.IsEnum && !type.IsStruct))
+        {
+            ClassModel? baseModel = model.Base == "rocks::Object" ? null : find(model.Base);
+            // subobject 타입의 부착 필드(WeakObjectRef<T>)의 T다(지정자가 없거나 T가 없으면 null).
+            string? AttachTarget(ClassModel subobjectType) =>
+                subobjectType.SubobjectAttachId is string attachId ? subobjectType.Fields.FirstOrDefault(candidate => candidate.Id == attachId)?.Reference : null;
+
+            List<SubobjectModel> table = [.. baseModel?.Subobjects ?? []];
+            // 상속 subobject의 소유 필드(protected)는 생성 접근자가 이 클래스의 friend로 읽는다(GENERATED_BODY 필요).
+            if (table.Count != 0 && !model.HasGeneratedBody)
+            {
+                throw new MetadataException($"{model.Name}: a class that inherits subobjects must contain ROCKS_GENERATED_BODY()", "RMC3002", hint).At(model.Site);
+            }
+
+            // 자기 Root가 자기 항목의 맨 앞이다(생략한 AttachParent가 앞쪽 index만 가리키도록).
+            IEnumerable<FieldModel> own = model.OwnFields.Where(field => field.Spec.Subobject).OrderBy(field => field.Spec.SubobjectRoot ? 0 : 1);
+            foreach (FieldModel field in own)
+            {
+                string symbol = field.Owner + "::" + field.Name;
+                FieldModel? list = model.SubobjectListId is string listId ? model.Fields.First(candidate => candidate.Id == listId) : null;
+                if (list is null)
+                {
+                    throw new MetadataException($"{symbol}: Subobject needs ROCKS_CLASS(SubobjectList = \"…\") in the class hierarchy", "RMC3002", hint).At(field.Site);
+                }
+
+                if (field.Kind != "ObjectReference" || field.Reference is not string target)
+                {
+                    throw new MetadataException($"{symbol}: a Subobject field must be ObjectRef<T>", "RMC3002", hint).At(field.Site);
+                }
+
+                if (field.Id == model.SubobjectRootId)
+                {
+                    throw new MetadataException($"{symbol}: the SubobjectRoot field itself cannot be a Subobject (mark a separate field Root)", "RMC3002", hint)
+                        .At(field.Site);
+                }
+
+                ClassModel targetModel = find(target);
+                if (list.Reference is string element && !derivesFrom(target, element))
+                {
+                    throw new MetadataException($"{symbol}: subobject type {target} must derive from {element} (the {list.Name} element type)", "RMC3002", hint).At(field.Site);
+                }
+
+                if (targetModel.Abstract || targetModel.EditorOnly)
+                {
+                    throw new MetadataException($"{symbol}: subobject type {target} must be a concrete, non-EditorOnly class", "RMC3002", hint).At(field.Site);
+                }
+
+                // 객체 이름 규칙(NameComponent — 첫 글자는 글자·숫자, 64 byte 이하, 장치 예약어 아님)이다.
+                string name = field.EffectiveToolName;
+                if (System.Text.Encoding.UTF8.GetByteCount(name) > SubobjectNameMaxBytes || !char.IsAsciiLetterOrDigit(name[0]) ||
+                    reserved.Contains(name.ToUpperInvariant()))
+                {
+                    throw new MetadataException($"{symbol}: subobject object name \"{name}\" must start with a letter or digit, be at most {SubobjectNameMaxBytes} bytes " +
+                        "and not be a reserved device name", "RMC3002", hint).At(field.Site);
+                }
+
+                if (table.Any(entry => entry.ToolName == name))
+                {
+                    throw new MetadataException($"{symbol}: subobject object name \"{name}\" is already used by another subobject", "RMC3002", hint).At(field.Site);
+                }
+
+                int parent = -1;
+                bool root = field.Spec.SubobjectRoot;
+                if (root)
+                {
+                    FieldModel? rootField = model.SubobjectRootId is string rootId ? model.Fields.First(candidate => candidate.Id == rootId) : null;
+                    if (rootField is null || table.Any(entry => entry.Root))
+                    {
+                        throw new MetadataException($"{symbol}: Root needs ROCKS_CLASS(SubobjectRoot = \"…\") and at most one Root subobject in the hierarchy", "RMC3002", hint)
+                            .At(field.Site);
+                    }
+
+                    if (rootField.Reference is string rootType && !derivesFrom(target, rootType))
+                    {
+                        throw new MetadataException($"{symbol}: Root subobject type {target} must derive from {rootType}", "RMC3002", hint).At(field.Site);
+                    }
+                }
+                else if (field.Spec.AttachParent.Length != 0)
+                {
+                    parent = table.FindIndex(entry => entry.ToolName == field.Spec.AttachParent);
+                    if (parent < 0)
+                    {
+                        throw new MetadataException($"{symbol}: AttachParent \"{field.Spec.AttachParent}\" must name a subobject declared in a base class or above this field",
+                            "RMC3002", hint).At(field.Site);
+                    }
+
+                    if (targetModel.SubobjectAttachId is null || find(table[parent].Type).SubobjectAttachId is null)
+                    {
+                        throw new MetadataException($"{symbol}: AttachParent needs ROCKS_CLASS(SubobjectAttach = \"…\") on both subobject types", "RMC3002", hint).At(field.Site);
+                    }
+
+                    if (AttachTarget(targetModel) is string expected && !derivesFrom(table[parent].Type, expected))
+                    {
+                        throw new MetadataException($"{symbol}: AttachParent {field.Spec.AttachParent} is {table[parent].Type}, not a {expected} (the attach field type)",
+                            "RMC3002", hint).At(field.Site);
+                    }
+                }
+                else if (targetModel.SubobjectAttachId is not null)
+                {
+                    // 생략하면 Root에 붙는다 — Root 타입이 부착 필드 타입의 파생일 때만(아니면 붙지 않는다).
+                    int rootIndex = table.FindIndex(entry => entry.Root);
+                    parent = rootIndex >= 0 && (AttachTarget(targetModel) is not string expected || derivesFrom(table[rootIndex].Type, expected)) ? rootIndex : -1;
+                }
+
+                table.Add(new SubobjectModel(field.Id, field.Name, name, target, targetModel.Id, parent, root, model.Name));
+            }
+
+            if (table.Count > MaxClassSubobjects)
+            {
+                throw new MetadataException($"{model.Name}: {table.Count} subobjects exceed the limit {MaxClassSubobjects}", "RMC3002", hint).At(model.Site);
+            }
+
+            model.Subobjects = table;
+        }
+    }
+
+    // 선언 subobject 객체 이름의 byte 상한(Core MaxNameComponentBytes)과 클래스 하나의 펼친 표 상한(MetaSchema MaxClassSubobjects)이다.
+    private const int SubobjectNameMaxBytes = 64;
+    private const int MaxClassSubobjects = 256;
 
     // 콘솔 설정·설정 snapshot이 담을 수 있는 필드 종류다(Docs/Design/ConfigSystem.ko.md 5.1절 — bool·int32·int64·float·double·String·Name·
     // 리플렉션 enum). Optional·컨테이너·struct는 받지 않는다.

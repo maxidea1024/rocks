@@ -8,20 +8,19 @@
 #include <World/Lights/RectLight.h>
 #include <World/Lights/RectLightComponent.generated.h>
 #include <World/Lights/RectLightComponent.h>
-#include <World/ActorRootSetup.h>
+#include <Object/SubobjectDefaultsContext.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 // 광원 Actor RectLight다(Docs/Design/EngineRuntime 24.2.5절, D1).
 namespace rocks {
 
-Result<void> RectLight::OnFrameworkPreAwake() noexcept {
+Result<void> RectLight::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
     // root는 Stationary RectLightComponent다(UE ARectLight — RectLight.cpp:12).
-    return actor_root_setup::PrepareRoot<RectLightComponent>(
-        *this, [](RectLightComponent& light) noexcept {
-            light.SetMobility(ComponentMobility::Stationary);
-            return Result<void>::Success();
-        });
+    return context.With(&RectLight::rectLightComponent, [](RectLightComponent& light) noexcept {
+        light.SetMobility(ComponentMobility::Stationary);
+        return Result<void>::Success();
+    });
 }
 
 } // namespace rocks

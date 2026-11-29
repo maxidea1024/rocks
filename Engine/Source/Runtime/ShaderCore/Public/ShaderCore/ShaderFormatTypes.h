@@ -88,6 +88,29 @@ enum ShaderDeviceRequirementBits : uint32 {
     DeviceRequiresD3D12TypedUavLoadAdditionalFormats = 1u << 7
 };
 
+// 형식의 플랫폼 분류 비트("platformClass" — Docs/Design/ShaderSystem 16.5절 SSD89, UE DDSPI
+// bIsMobile·bIsPC·bIsConsole). UE처럼 서로 독립이다(GLES31_PC는 Mobile과 Pc 둘 다). 머티리얼 번역
+// 대상의 isMobile·isPc·isConsole이 이 값이다.
+enum ShaderPlatformClassBits : uint32 {
+    ShaderPlatformClassMobile = 1u << 0,
+    ShaderPlatformClassPc = 1u << 1,
+    ShaderPlatformClassConsole = 1u << 2
+};
+
+// 형식의 기능 등급이다("capabilityTier" — Docs/Design/ShaderSystem 12.1절 개정 73, 머티리얼 요구
+// MSR9, UE ERHIFeatureLevel의 머티리얼 용도). DXC 셰이더 모델과 따로다: VULKAN_SM5·METAL_SM5는 DXC
+// 6_0으로 컴파일하지만 등급은 Sm5다(UE SP_VULKAN_SM5·SP_METAL_SM5 = ERHIFeatureLevel::SM5). 순서가
+// 등급 순서이고 머티리얼 MaterialCapabilityTier와 같은 값이다.
+enum class ShaderCapabilityTier : uint8 {
+    Mobile = 0,
+    Sm5 = 1,
+    Sm6 = 2
+};
+
+// 모든 플랫폼 분류 비트다(라이브러리 머리의 u8 칸에 들어간다).
+inline constexpr uint32 AllShaderPlatformClasses =
+    ShaderPlatformClassMobile | ShaderPlatformClassPc | ShaderPlatformClassConsole;
+
 // 셰이더 모델·언어 버전(major.minor)이다. 셰이더 모델 6.6은 {6, 6}, MSL 2.4는 {2, 4}다.
 struct ShaderVersion {
     uint8 major = 0;

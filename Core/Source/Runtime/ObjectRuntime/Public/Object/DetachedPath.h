@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Optional.h>
 #include <Object/PropertyPath.h>
 
 // 분리된 값과 경로 연산 Detach·Attach다(리플렉션 B9i3c0 — Docs/Design/ReflectionExtensions.ko.md
@@ -35,6 +36,12 @@ using DetachedPathFunction = Result<void> (*)(PathCursor& cursor, void* value) n
 //   }
 //
 //   auto count = PathCount(registry, access, PathTarget::Value(box), path.View());
+// 상자가 할당 없이 담는 값의 최대 크기·정렬이다(DetachedValue 안 인라인 저장소 — 단일 값·String·
+// 작은 struct는 상자를 만들 때 할당하지 않는다. setter 경유 쓰기가 쓰기마다 상자를 만든다 —
+// Docs/Design/ChangeNotification.ko.md CN-D14).
+inline constexpr usize DetachedInlineBytes = 64;
+inline constexpr usize DetachedInlineAlignment = 16;
+
 class ROCKS_OBJECTRUNTIME_API DetachedValue {
 public:
     explicit DetachedValue(Allocator& allocator) noexcept : allocator_(&allocator) {
@@ -66,7 +73,8 @@ public:
     }
 
     // 값을 소멸하고 저장소와 lease를 반환한다(빈 상자는 무동작). 해제 콜백은 이 안에서 돈다 — 묶음
-    // 게시 구간 밖에서 부른다.
+    // 게시 구간 밖에서 부른다. 해제 콜백이 같은 상자에 다시 분리하면 계약 위반이다(인라인 저장소의
+    // 값이 아직 소멸 중이다).
     void Reset() noexcept;
 
     // 담은 값을 그 형식의 기본값(T(Allocator&) 또는 T() — 상자의 allocator)으로 바꾼다(리플렉션
@@ -116,8 +124,18 @@ private:
     friend struct detail::PathRunner;
     friend class PreparedAttach;
 
+    // 값 저장소를 얻는다: DetachedInlineBytes·DetachedInlineAlignment 이하는 인라인 저장소(할당
+    // 없음 — 비어 있을 때만 부른다), 그 밖은 allocator다.
+    Result<void*> AcquireStorage(usize size, usize alignment) noexcept;
+    // AcquireStorage로 얻은 저장소를 돌려준다(인라인이면 아무것도 하지 않는다).
+    void ReleaseStorage(void* storage) noexcept;
+
     Allocator* allocator_;
     void* storage_ = nullptr;
+    // 분리·비우기마다 바뀌는 번호다(PreparedAttach가 준비 뒤 상자가 비워지고 다시 분리됐는지 본다 —
+    // 인라인 저장소는 다시 분리해도 같은 주소라 주소만으로는 가를 수 없다).
+    uint32 generation_ = 0;
+    alignas(DetachedInlineAlignment) uint8 inline_[DetachedInlineBytes];
     const RuntimeValueOps* ops_ = nullptr;
     detail::DetachedPathFunction enter_ = nullptr;
     TypeLease lease_;
@@ -137,6 +155,11 @@ private:
 // 변경은 변경 표지가 잡아 BeginBatchPublish가 Busy다 — C++ 직접 쓰기는 호출자 책임) 상자를 비우면
 // 계약 위반이다. 같은 묶음의 게시 자리들은 서로 겹치지 않아야 한다(한 자리가 다른 자리를 담으면
 // 먼저 게시한 쪽이 뒤 자리의 주소를 무효로 만들 수 있다).
+//
+// 변경 통지: 구간 안의 게시는 Notify 필드를 알리지 않는다(그 구간의 통지는 Busy다 —
+// Docs/Design/ChangeNotification.ko.md CN-D10·CN-D11). 게시한 호출자가 End 뒤에 게시한 최상위
+// 필드를 ObjectRegistry::NotifyIfTarget으로 알린다(여러 자리면 NotifyGroup으로 한 번씩 — 경로
+// 진입점과 ReflectionText 대입 묶음이 그렇게 한다). 알리지 않으면 구독자는 그 변경을 놓친다.
 class ROCKS_OBJECTRUNTIME_API PreparedAttach {
 public:
     PreparedAttach() noexcept = default;
@@ -177,6 +200,8 @@ private:
     usize bytes_ = 0;
     DetachedValue* box_ = nullptr;
     void* boxStorage_ = nullptr;
+    // 준비할 때 상자의 분리 번호다(DetachedValue::generation_).
+    uint32 boxGeneration_ = 0;
     ObjectHandle owner_{};
     PathTarget::Kind kind_ = PathTarget::Kind::Object;
     ConstructionContext* transaction_ = nullptr;
@@ -301,5 +326,35 @@ ROCKS_OBJECTRUNTIME_API Result<void>
 PathPrepareReference(ObjectRegistry& registry, const ObjectAccessContext& access,
                      const PathTarget& target, PropertyPath path, const FieldValue& value,
                      PreparedReference& out, PropertyPathFailure* failure = nullptr) noexcept;
+
+// box(PathDetach로 게시된 객체 object의 최상위 필드 하나를 분리해 고친 상자)를 그 필드의 생성
+// setter로 넣는다(Docs/Design/ChangeNotification.ko.md CN-D14 — 대입 묶음·클래스 기본값
+// 되돌리기처럼 여러 연산을 상자 하나에 모은 뒤 setter를 한 번 부를 때). 상자는 지금 object 타입
+// 레코드의 그 필드 스키마에서 분리한 것이어야 한다(스키마 포인터 대조 — 상자가 레코드 lease를
+// 쥐므로 다른 revision·별칭 스키마는 다른 포인터다, setter thunk의 C++ 형식이 그 스키마 함수표의
+// 것과 같다). 순서: validateHooks면 상자 값 트리의 검증 hook(거부는 InvalidArgument — failure 사유
+// StructValidation, 대입 묶음처럼 미리 검증한 호출자는 false) → expectedStamp가 있으면 객체의 변경
+// 표지(ObjectRegistry::MutationStamp)가 그 값인지(아니면 Busy — 분리 뒤의 변경을 덮지 않는다) →
+// 쓰기 Borrow(encode 고정 중 Busy, 변경 표지 올림) 아래 호출자의 접근 문맥을 실행 scope로 두고
+// setter(상자 값을 교환으로 가져간다 — 상자에는 옛 값이 남는다. 같은 값이면 아무것도 바꾸지 않아
+// 상자에 새 값이 남는다). 통지는 setter가 내고, 통지 묶음이 쓰기 Borrow를 놓은 뒤 낸다.
+// setter·표지·Borrow의 실패는 failure에 단계 0(사유 None)으로 남는다.
+//
+// 오류: 빈 상자·object 타입의 최상위 필드가 아닌 상자 InvalidArgument, 그 필드에 setter가 없으면
+// Unsupported, 접근·수명(AcquireType·ResolveForWrite의 오류), 표지 불일치 Busy, setter의 오류.
+//
+// 사용 예(같은 setter 필드에 연산 둘):
+//   auto stamp = registry.MutationStamp(access, object);
+//   DetachedValue box(registry.ObjectAllocator());
+//   PathDetach(registry, access, object, stylePath, box);
+//   box.AcceptReadOnlyWrites();
+//   PathWrite(registry, access, PathTarget::Value(box), styleSizePath, size);
+//   PathWrite(registry, access, PathTarget::Value(box), styleFontPath, font);
+//   auto committed = PathCommitThroughSetter(registry, access, object, box, stamp.Value());
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathCommitThroughSetter(ObjectRegistry& registry, const ObjectAccessContext& access,
+                        ObjectHandle object, DetachedValue& box,
+                        Optional<uint64> expectedStamp = {}, PropertyPathFailure* failure = nullptr,
+                        bool validateHooks = true) noexcept;
 
 } // namespace rocks

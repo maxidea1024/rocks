@@ -1,0 +1,267 @@
+#include <Renderer/RenderView.h>
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
+
+namespace rocks::render {
+
+namespace {
+
+// View frameIndexMod8의 법이다(UE FrameIndexMod8).
+constexpr uint64 FrameIndexModulus = 8;
+
+// clip 열 j(행 벡터 규약 clip = p·M이라 clip 성분 j = p·열 j)다.
+Vector4<double> ClipColumn(const Mat4d& matrix, int column) noexcept {
+    return Vector4<double>(matrix.At(0, column), matrix.At(1, column), matrix.At(2, column),
+                           matrix.At(3, column));
+}
+
+// a·p + d ≥ 0이 안쪽인 평면을 단위 normal 평면으로 만든다(Plane: Dot(n, p) = distance).
+bool AppendPlane(const Vector4<double>& clip, Plane<double>* planes, uint32& count) noexcept {
+    auto plane = Plane<double>::TryMake(Vec3d(clip.x, clip.y, clip.z), -clip.w);
+    if (!plane) {
+        return false;
+    }
+
+    planes[count++] = plane.Value();
+    return true;
+}
+
+// 행 벡터 규약 view-projection에서 frustum 평면을 뽑는다(UE 주 view의 GetViewFrustumBounds(…,
+// false) — SceneView.cpp:807: near 평면 없음, reversed-Z far는 z ≥ 0). 무한 원평면 원근은 far가
+// 없다. 평면이 퇴화하면(극단 입력) 실패다.
+Result<ConvexVolume<double>> TryMakeFrustum(const Mat4d& translatedWorldToClip,
+                                            bool withFar) noexcept {
+    const Vector4<double> x = ClipColumn(translatedWorldToClip, 0);
+    const Vector4<double> y = ClipColumn(translatedWorldToClip, 1);
+    const Vector4<double> z = ClipColumn(translatedWorldToClip, 2);
+    const Vector4<double> w = ClipColumn(translatedWorldToClip, 3);
+    Plane<double> planes[OrthographicFrustumPlanes];
+    uint32 count = 0;
+    const bool built = AppendPlane(w + x, planes, count) && AppendPlane(w - x, planes, count) &&
+                       AppendPlane(w + y, planes, count) && AppendPlane(w - y, planes, count) &&
+                       (!withFar || AppendPlane(z, planes, count));
+    if (!built) {
+        return Result<ConvexVolume<double>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return ConvexVolume<double>::TryMake(Span<const Plane<double>>(planes, count));
+}
+
+shader::ShaderFloat4x4 ToShader(const Mat4d& matrix) noexcept {
+    shader::ShaderFloat4x4 result;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            result.m[row][column] = static_cast<float>(matrix.At(row, column));
+        }
+    }
+
+    return result;
+}
+
+shader::ShaderFloat4 TanAndInvTan(const RenderView& view) noexcept {
+    return {static_cast<float>(view.tanHalfFov[0]), static_cast<float>(view.tanHalfFov[1]),
+            static_cast<float>(view.invTanHalfFov[0]), static_cast<float>(view.invTanHalfFov[1])};
+}
+
+shader::ShaderFloat2 FieldOfView(const RenderView& view) noexcept {
+    return {static_cast<float>(view.fieldOfViewX), static_cast<float>(view.fieldOfViewY)};
+}
+
+bool IsFiniteRotator(const Rotator<double>& rotator) noexcept {
+    return math::IsFinite(rotator.pitch) && math::IsFinite(rotator.yaw) &&
+           math::IsFinite(rotator.roll);
+}
+
+} // namespace
+
+const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
+    if (desc.id.IsNull()) {
+        return "null view id";
+    }
+
+    if (desc.renderSize.x <= 0 || desc.renderSize.y <= 0) {
+        return "render size is not positive";
+    }
+
+    if (desc.viewRectMin.x < 0 || desc.viewRectMin.y < 0 ||
+        static_cast<int64>(desc.viewRectMin.x) + desc.renderSize.x > desc.bufferSize.x ||
+        static_cast<int64>(desc.viewRectMin.y) + desc.renderSize.y > desc.bufferSize.y) {
+        return "view rectangle does not fit in the buffer";
+    }
+
+    if (!desc.cameraLocation.IsFinite() || !IsFiniteRotator(desc.cameraRotation) ||
+        !math::IsFinite(desc.time) || !math::IsFinite(desc.realTime) ||
+        !math::IsFinite(desc.deltaTime)) {
+        return "camera or time is not finite";
+    }
+
+    if (desc.cullingSign != 1.0f) {
+        return "mirrored views (cullingSign -1) are not supported before planar reflections";
+    }
+
+    if (!(desc.preExposure > 0.0f) || !math::IsFinite(desc.preExposure)) {
+        return "pre-exposure is not positive";
+    }
+
+    if (desc.projection == ViewProjection::Perspective) {
+        if (!(desc.horizontalFov > 0.0) || !(desc.horizontalFov < math::Pi<double>) ||
+            !(desc.nearPlane > 0.0) || !math::IsFinite(desc.nearPlane)) {
+            return "perspective field of view or near plane is out of range";
+        }
+    } else if (desc.projection == ViewProjection::Orthographic) {
+        if (!(desc.orthoWidth > 0.0) || !math::IsFinite(desc.orthoWidth) ||
+            !(desc.orthoNearPlane >= 0.0) || !math::IsFinite(desc.orthoFarPlane) ||
+            !(desc.orthoFarPlane > desc.orthoNearPlane)) {
+            return "orthographic width or clip planes are out of range";
+        }
+    } else {
+        return "unknown projection";
+    }
+
+    return nullptr;
+}
+
+Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
+    if (ValidateViewDesc(desc) != nullptr) {
+        return Result<RenderView>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    RenderView view;
+    view.id = desc.id;
+    view.projection = desc.projection;
+    view.cameraLocation = desc.cameraLocation;
+    view.translatedWorldToView = MakeViewRotation(desc.cameraRotation);
+    const double width = static_cast<double>(desc.renderSize.x);
+    const double height = static_cast<double>(desc.renderSize.y);
+    if (desc.projection == ViewProjection::Perspective) {
+        auto projection =
+            TryMakePerspective(desc.horizontalFov * 0.5, width, height, desc.nearPlane);
+        if (!projection) {
+            return Result<RenderView>::Failure(projection.Error());
+        }
+
+        view.viewToClip = projection.Value();
+        view.nearPlane = desc.nearPlane;
+        // UE FieldOfViewWideAngles·TanAndInvTanHalfFOV(투영 행렬 대각에서 읽는다).
+        const double m00 = view.viewToClip.At(0, 0);
+        const double m11 = view.viewToClip.At(1, 1);
+        view.tanHalfFov[0] = 1.0 / m00;
+        view.tanHalfFov[1] = 1.0 / m11;
+        view.invTanHalfFov[0] = m00;
+        view.invTanHalfFov[1] = m11;
+        view.fieldOfViewX = 2.0 * math::Atan(1.0 / m00);
+        view.fieldOfViewY = 2.0 * math::Atan(1.0 / m11);
+    } else {
+        // UE FReversedZOrthoMatrix(OrthoWidth / 2, OrthoHeight / 2, …) — 높이는 폭 / 화면 비율.
+        const double halfWidth = desc.orthoWidth * 0.5;
+        auto projection = TryMakeOrthographic(halfWidth, halfWidth * height / width,
+                                              desc.orthoNearPlane, desc.orthoFarPlane);
+        if (!projection) {
+            return Result<RenderView>::Failure(projection.Error());
+        }
+
+        view.viewToClip = projection.Value();
+        view.nearPlane = desc.orthoNearPlane;
+    }
+
+    // 극단 입력(아주 작은 화각·near·폭, 아주 큰 폭)은 역행렬·평면이 유한하지 않아 실패한다.
+    view.translatedWorldToClip = view.translatedWorldToView * view.viewToClip;
+    auto viewInverse = view.translatedWorldToView.TryInverse();
+    auto projectionInverse = view.viewToClip.TryInverse();
+    auto clipInverse = view.translatedWorldToClip.TryInverse();
+    auto frustum =
+        TryMakeFrustum(view.translatedWorldToClip, desc.projection == ViewProjection::Orthographic);
+    if (!viewInverse || !projectionInverse || !clipInverse || !frustum) {
+        return Result<RenderView>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    view.viewToTranslatedWorld = viewInverse.Value();
+    view.clipToView = projectionInverse.Value();
+    view.clipToTranslatedWorld = clipInverse.Value();
+    view.frustum = frustum.Value();
+    view.renderSize = desc.renderSize;
+    view.bufferSize = desc.bufferSize;
+    view.viewRectMin = desc.viewRectMin;
+    view.time = desc.time;
+    view.realTime = desc.realTime;
+    view.deltaTime = desc.deltaTime;
+    view.preExposure = desc.preExposure;
+    return Result<RenderView>::Success(view);
+}
+
+void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,
+                      shader::ShaderFloat3& low) noexcept {
+    high = {static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)};
+    low = {static_cast<float>(value.x - static_cast<double>(high.x)),
+           static_cast<float>(value.y - static_cast<double>(high.y)),
+           static_cast<float>(value.z - static_cast<double>(high.z))};
+}
+
+void FillViewConstants(const RenderView& current, const RenderView& previous, uint64 frame,
+                       ViewConstants& out) noexcept {
+    out.translatedWorldToClip = ToShader(current.translatedWorldToClip);
+    out.translatedWorldToClipNoJitter = out.translatedWorldToClip;
+    out.clipToTranslatedWorld = ToShader(current.clipToTranslatedWorld);
+    out.translatedWorldToView = ToShader(current.translatedWorldToView);
+    out.viewToTranslatedWorld = ToShader(current.viewToTranslatedWorld);
+    out.translatedWorldToCameraView = out.translatedWorldToView;
+    out.cameraViewToTranslatedWorld = out.viewToTranslatedWorld;
+    out.viewToClip = ToShader(current.viewToClip);
+    out.clipToView = ToShader(current.clipToView);
+
+    out.prevTranslatedWorldToClip = ToShader(previous.translatedWorldToClip);
+    out.prevTranslatedWorldToClipNoJitter = out.prevTranslatedWorldToClip;
+    out.prevClipToTranslatedWorld = ToShader(previous.clipToTranslatedWorld);
+    out.prevTranslatedWorldToView = ToShader(previous.translatedWorldToView);
+    out.prevViewToTranslatedWorld = ToShader(previous.viewToTranslatedWorld);
+    out.prevTranslatedWorldToCameraView = out.prevTranslatedWorldToView;
+    out.prevCameraViewToTranslatedWorld = out.prevViewToTranslatedWorld;
+    out.prevViewToClip = ToShader(previous.viewToClip);
+    out.prevClipToView = ToShader(previous.clipToView);
+
+    out.tanAndInvTanHalfFov = TanAndInvTan(current);
+    out.prevTanAndInvTanHalfFov = TanAndInvTan(previous);
+    // 1인칭 기능 전에는 장면 값과 같다(UE GetFirstPersonTanAndInvTanHalfFOV 기본).
+    out.firstPersonTanAndInvTanHalfFov = out.tanAndInvTanHalfFov;
+    out.prevFirstPersonTanAndInvTanHalfFov = out.prevTanAndInvTanHalfFov;
+    out.temporalAaParams = {0.0f, 1.0f, 0.0f, 0.0f};
+
+    SplitDoubleFloat(current.cameraLocation, out.cameraPositionHigh, out.cameraPositionLow);
+    SplitDoubleFloat(previous.cameraLocation, out.prevCameraPositionHigh,
+                     out.prevCameraPositionLow);
+
+    const float width = static_cast<float>(current.renderSize.x);
+    const float height = static_cast<float>(current.renderSize.y);
+    out.renderSize = {width, height};
+    out.invRenderSize = {1.0f / width, 1.0f / height};
+    out.viewRectMin = {static_cast<float>(current.viewRectMin.x),
+                       static_cast<float>(current.viewRectMin.y)};
+    out.invBufferSize = {1.0f / static_cast<float>(current.bufferSize.x),
+                         1.0f / static_cast<float>(current.bufferSize.y)};
+
+    out.fieldOfView = FieldOfView(current);
+    out.prevFieldOfView = FieldOfView(previous);
+    out.firstPersonFieldOfView = out.fieldOfView;
+    out.prevFirstPersonFieldOfView = out.prevFieldOfView;
+    out.resolutionFraction = {1.0f, 1.0f};
+
+    out.time = current.time;
+    out.prevTime = previous.time;
+    out.realTime = current.realTime;
+    out.prevRealTime = previous.realTime;
+    out.deltaTime = current.deltaTime;
+    out.nearPlane = static_cast<float>(current.nearPlane);
+    out.cullingSign = 1.0f;
+    out.preExposure = current.preExposure;
+    out.oneOverPreExposure = 1.0f / current.preExposure;
+    out.firstPersonScale = 1.0f;
+    out.prevFirstPersonScale = 1.0f;
+    out.materialTextureMipBias = 0.0f;
+    out.materialTextureDerivativeMultiply = 1.0f;
+    out.stateFrameIndex = static_cast<uint32>(frame);
+    out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
+    out.postVolumeUserFlags = 0;
+}
+
+} // namespace rocks::render

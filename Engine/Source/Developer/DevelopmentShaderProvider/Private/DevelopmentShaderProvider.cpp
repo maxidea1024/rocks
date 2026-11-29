@@ -32,6 +32,8 @@
 #include <ShaderCompiler/ShaderLibraryReloader.h>
 #include <ShaderCompiler/ShaderNugget.h>
 #include <ShaderCompiler/ShaderSourceTree.h>
+#include <ShaderCompiler/ShaderWatchSettle.h>
+#include <ShaderCompiler/ShaderWorkerLocation.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
 #include <ShaderCore/ShaderVirtualPath.h>
 #include <Task/WorkerScheduler.h>
@@ -64,16 +66,22 @@ constexpr uint32 WatchIdleMilliseconds = 100;
 
 // 한 번의 재컴파일에 모으는 바뀐 원문 수의 상한이다(넘으면 모두 바뀐 것으로 본다).
 constexpr usize MaxPendingSources = 256;
+// 공급자 스케줄러 스레드 수의 상한이다(ShaderSystem 16.6절 SSD95 — 너겟 조회·쓰기와 job 준비 병렬).
+constexpr uint32 MaxProviderSchedulerWorkers = 16;
+
+// 공급자 스케줄러 스레드 수다: LogicalProcessorCount() - 1(호출 스레드 몫을 뺀다), 최소 1, 상한
+// MaxProviderSchedulerWorkers(엔진 GC 스케줄러의 자동 크기와 같은 모양).
+uint32 ProviderSchedulerWorkers() noexcept {
+    const uint32 processors = platform::LogicalProcessorCount();
+    const uint32 workers = processors > 1 ? processors - 1 : 1;
+    return workers < MaxProviderSchedulerWorkers ? workers : MaxProviderSchedulerWorkers;
+}
 
 // 실패 로그에 남기는 진단 수의 상한이다(나머지는 수만 센다).
 constexpr usize MaxLoggedDiagnostics = 32;
 
 // 나노초 → 밀리초다.
 constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
-
-// 실행 파일 출력 폴더의 이름 규칙(<도구>-<플랫폼>-<타깃>-<구성>)에서 바꿔 넣는 워커 타깃 이름이다
-// (Docs/Design/BuildTargets 3.11절 선행 타깃 출력).
-constexpr char WorkerTargetName[] = "shadercompileworker";
 
 // 심볼 파일 디렉터리(<너겟 root> 아래 — UE <ProjectSaved>/ShaderSymbols, 16.3절 SSD74)다.
 constexpr char SymbolDirectoryName[] = "Saved/ShaderSymbols";
@@ -173,10 +181,6 @@ private:
     bool finished_ = false;
 };
 
-bool IsSeparator(char c) noexcept {
-    return c == '/' || c == '\\';
-}
-
 // 옵션 리플렉션 문맥이다(키 6행 — shader-compile 명령과 같은 준비).
 struct Reflection {
     explicit Reflection(Allocator& allocator) noexcept
@@ -218,6 +222,8 @@ struct WatchVisit {
     Array<String>* pending = nullptr;
     bool everything = false;
     bool rootRemoved = false;
+    // 이번 Poll에 셰이더 원문 사건(이미 모은 경로 포함)이나 Overflow가 있었다(SSD100 묶기).
+    bool changed = false;
 };
 
 bool AddPending(WatchVisit& visit, StringView relative) noexcept {
@@ -225,6 +231,8 @@ bool AddPending(WatchVisit& visit, StringView relative) noexcept {
     if (!MakeWatchedShaderPath(visit.root->virtualRoot.View(), relative, path)) {
         return true;
     }
+
+    visit.changed = true;
 
     for (const String& existing : *visit.pending) {
         if (existing.View() == path.View()) {
@@ -244,6 +252,7 @@ bool VisitChange(const platform::DirectoryChange& change, void* context) noexcep
     switch (change.kind) {
     case platform::DirectoryChangeKind::Overflow:
         visit.everything = true;
+        visit.changed = true;
         return true;
     case platform::DirectoryChangeKind::RootRemoved:
         visit.rootRemoved = true;
@@ -309,7 +318,9 @@ struct DevelopmentShaderProvider::State {
         // 여기서 시작한다. 첫 셰이더 요청은 렌더 lane에서 오므로 Prepare에서 시작하면 WrongThread다
         // (Docs/Design/ShaderSystem 12.3.1절 SSD16 "너겟 캐시를 쓰지 못하던 결함"). 실패해도
         // 공급자는 캐시 없이 동작한다.
-        if (auto started = scheduler.Start(); !started) {
+        WorkerSchedulerConfig schedulerConfig;
+        schedulerConfig.workerCount = ProviderSchedulerWorkers();
+        if (auto started = scheduler.Start(schedulerConfig); !started) {
             Log::Warning(LogDevelopmentShaderProvider,
                          "The shader nugget scheduler could not start ({Error}); shaders compile "
                          "without the cache",
@@ -412,7 +423,9 @@ struct DevelopmentShaderProvider::State {
         }
 
         snprintf(formats, sizeof(formats), "%s/Config/ShaderFormats", engine);
-        if (!FindWorker()) {
+        // 워커는 실행 파일 옆, 없으면 같은 출력 뿌리의 ShaderCompileWorker 타깃 출력이다(Game
+        // 타깃은 선행 타깃으로 먼저 빌드한다 — Docs/Design/BuildTargets 3.11절).
+        if (!FindShaderCompileWorker(worker, sizeof(worker))) {
             Note("ShaderCompileWorker is neither next to the executable nor in the "
                  "ShaderCompileWorker target output of the same build (build it first)");
             return false;
@@ -499,83 +512,6 @@ struct DevelopmentShaderProvider::State {
         return true;
     }
 
-    // 워커는 실행 파일 옆, 없으면 같은 출력 뿌리의 ShaderCompileWorker 타깃 출력이다: 실행 파일
-    // 폴더가 <out>/<도구>-<플랫폼>-<타깃>-<구성>/bin이면 <out>/<도구>-<플랫폼>-shadercompileworker-
-    // <구성>/bin이다. Game 타깃은 워커를 동반 타깃으로 함께 빌드하지 못해 선행 타깃으로 그 출력에
-    // 먼저 빌드한다(Docs/Design/BuildTargets 3.1·3.11절).
-    bool FindWorker() noexcept {
-        usize bytes = 0;
-        char executable[ProviderPathBytes] = {};
-        if (!platform::GetExecutablePath(executable, sizeof(executable), bytes)) {
-            return false;
-        }
-
-        while (bytes > 0 && !IsSeparator(executable[bytes - 1])) {
-            --bytes;
-        }
-
-        executable[bytes] = '\0';
-        if (TryWorker(executable)) {
-            return true;
-        }
-
-        // executable = "<out>/<폴더>/<bin>/"이다. <폴더>를 찾는다.
-        usize leafEnd = bytes;
-        if (leafEnd == 0) {
-            return false;
-        }
-
-        --leafEnd;
-        usize leafStart = leafEnd;
-        while (leafStart > 0 && !IsSeparator(executable[leafStart - 1])) {
-            --leafStart;
-        }
-
-        if (leafStart == 0) {
-            return false;
-        }
-
-        const usize folderEnd = leafStart - 1;
-        usize folderStart = folderEnd;
-        while (folderStart > 0 && !IsSeparator(executable[folderStart - 1])) {
-            --folderStart;
-        }
-
-        // <도구>-<플랫폼>-<타깃>-<구성>: 둘째 '-'와 마지막 '-' 사이가 타깃이다.
-        usize second = 0;
-        usize last = 0;
-        uint32 dashes = 0;
-        for (usize index = folderStart; index < folderEnd; ++index) {
-            if (executable[index] == '-') {
-                ++dashes;
-                second = dashes == 2 ? index : second;
-                last = index;
-            }
-        }
-
-        if (dashes < 3) {
-            return false;
-        }
-
-        char sibling[ProviderPathBytes] = {};
-        snprintf(sibling, sizeof(sibling), "%.*s-%s%.*s", static_cast<int>(second), executable,
-                 WorkerTargetName, static_cast<int>(bytes - last), executable + last);
-        return TryWorker(sibling);
-    }
-
-    bool TryWorker(const char* directory) noexcept {
-        for (const char* name : {"ShaderCompileWorker.exe", "ShaderCompileWorker"}) {
-            snprintf(worker, sizeof(worker), "%s%s", directory, name);
-            bool exists = false;
-            if (platform::PhysicalFileSystem().FileExists(worker, strlen(worker), exists) &&
-                exists) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     ShaderLibraryReloader* Published(ShaderLibraryKind kind) const noexcept {
         const usize index = static_cast<usize>(kind);
         return index < LibraryKindCount
@@ -650,8 +586,10 @@ struct DevelopmentShaderProvider::State {
         static_cast<State*>(context)->WatchLoop();
     }
 
-    // 감시 스레드 본체다(SSD77): mount마다 감시기를 열고, 기다리지 않는 Poll로 모은 변경을 한 번의
-    // 재컴파일로 넘기고, 변경이 없으면 정지 event를 WatchIdleMilliseconds까지 기다린다.
+    // 감시 스레드 본체다(SSD77): mount마다 감시기를 열고, 기다리지 않는 Poll로 변경을 모은다. 첫
+    // 사건 뒤 조용한 구간까지 모았다가(16.6절 SSD100 — ShaderWatchSettled) 한 번 재컴파일한다.
+    // 모으는 동안은 ShaderWatchSettlePollMilliseconds, 변경이 없으면 WatchIdleMilliseconds까지 정지
+    // event를 기다린다.
     void WatchLoop() noexcept {
         Array<UniquePtr<WatchRoot>> roots(allocator);
         for (usize index = 0; index < tree.MountCount(); ++index) {
@@ -681,8 +619,12 @@ struct DevelopmentShaderProvider::State {
 
         Array<String> pending(allocator);
         Array<StringView> views(allocator);
+        bool everything = false;
+        bool collecting = false;
+        uint64 firstChange = 0;
+        uint64 lastChange = 0;
         while (stopWatch.Wait(0) != platform::WaitResult::Signaled) {
-            bool everything = false;
+            bool changed = false;
             for (UniquePtr<WatchRoot>& root : roots) {
                 if (!root->watcher.IsOpen()) {
                     continue;
@@ -693,6 +635,7 @@ struct DevelopmentShaderProvider::State {
                 visit.pending = &pending;
                 (void)root->watcher.Poll(&VisitChange, &visit);
                 everything = everything || visit.everything;
+                changed = changed || visit.changed;
                 if (visit.rootRemoved) {
                     Log::Error(LogDevelopmentShaderProvider,
                                "The watched shader source root {Root} was removed; it is no "
@@ -702,18 +645,39 @@ struct DevelopmentShaderProvider::State {
                 }
             }
 
-            if (pending.IsEmpty() && !everything) {
+            const uint64 now = platform::MonotonicNanoseconds();
+            if (changed) {
+                if (!collecting) {
+                    collecting = true;
+                    firstChange = now;
+                }
+
+                lastChange = now;
+            }
+
+            if (!collecting) {
                 (void)stopWatch.Wait(WatchIdleMilliseconds);
                 continue;
             }
 
-            views.Clear();
-            for (const String& path : pending) {
-                (void)views.TryPushBack(path.View());
+            if (!ShaderWatchSettled(firstChange, lastChange, now, ShaderWatchSettleMilliseconds,
+                                    ShaderWatchSettleLimitMilliseconds)) {
+                (void)stopWatch.Wait(ShaderWatchSettlePollMilliseconds);
+                continue;
             }
 
-            (void)Reload(views.View(), everything);
+            if (!pending.IsEmpty() || everything) {
+                views.Clear();
+                for (const String& path : pending) {
+                    (void)views.TryPushBack(path.View());
+                }
+
+                (void)Reload(views.View(), everything);
+            }
+
             pending.Clear();
+            everything = false;
+            collecting = false;
         }
 
         for (UniquePtr<WatchRoot>& root : roots) {
@@ -910,14 +874,20 @@ DevelopmentShaderProvider::RequestLibrary(const render::ShaderProvisionRequest& 
         if (built && state.manager != nullptr) {
             const ShaderCompileProgress after = state.manager->Progress();
             const uint64 end = platform::MonotonicNanoseconds();
-            Log::Info(LogDevelopmentShaderProvider,
-                      "The {Format} shader library was built in {BuildMs} ms after {PrepareMs} ms "
-                      "of preparation: {Jobs} jobs, {Hits} nugget hits, {Workers} workers started, "
-                      "{Batches} batches",
-                      request.formatId, (end - buildStart) / NanosecondsPerMillisecond,
-                      (buildStart - prepareStart) / NanosecondsPerMillisecond,
-                      after.total - before.total, after.cacheHits - before.cacheHits,
-                      after.workersStarted - before.workersStarted, after.batches - before.batches);
+            Log::Info(
+                LogDevelopmentShaderProvider,
+                "The {Format} shader library was built in {BuildMs} ms after {PrepareMs} ms "
+                "of preparation: {Jobs} jobs, {Hits} nugget hits, {Workers} workers started, "
+                "{Batches} batches (started at monotonic {StartMs} ms; prepare {PrepMs} ms, "
+                "lookup {LookupMs} ms, compile {CompileMs} ms, publish {PublishMs} ms)",
+                request.formatId, (end - buildStart) / NanosecondsPerMillisecond,
+                (buildStart - prepareStart) / NanosecondsPerMillisecond, after.total - before.total,
+                after.cacheHits - before.cacheHits, after.workersStarted - before.workersStarted,
+                after.batches - before.batches, buildStart / NanosecondsPerMillisecond,
+                (after.prepareNanoseconds - before.prepareNanoseconds) / NanosecondsPerMillisecond,
+                (after.lookupNanoseconds - before.lookupNanoseconds) / NanosecondsPerMillisecond,
+                (after.compileNanoseconds - before.compileNanoseconds) / NanosecondsPerMillisecond,
+                (after.publishNanoseconds - before.publishNanoseconds) / NanosecondsPerMillisecond);
         }
 
         if (!built) {

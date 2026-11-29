@@ -23,6 +23,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::PlayerStart::sceneRoot",
+      "id": "ad0cb65fb19943e999c11aeb4fffb911",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AiController",
       "id": "48eb910cb4634ae38dc763bcb036262d",

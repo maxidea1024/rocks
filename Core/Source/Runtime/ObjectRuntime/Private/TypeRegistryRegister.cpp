@@ -1,6 +1,7 @@
 #include "TypeRegistryFunctions.h"
 #include "TypeRegistryInternal.h"
 #include "TypeRegistryRegisterInternal.h"
+#include "TypeRegistrySubobjects.h"
 
 #include <Base/PlacementNew.h>
 #include <Object/TypeRegistry.h>
@@ -83,6 +84,13 @@ bool SupportedFieldKind(ValueKind kind, bool structMember) noexcept {
 // read·write·writeStaged가 없어야 하고 Transient가 아니면 codec이 필수다).
 bool IsAggregateField(const FieldSchema& field) noexcept {
     return FieldIsAggregate(field);
+}
+
+// Registry 참조·컨테이너 API가 쓸 수 있는 Notify 필드다(강한 참조와 aggregate — 함수표에 storage가
+// 있어야 한다, Docs/Design/ChangeNotification.ko.md CN-D10).
+bool NotifyNeedsStorage(const FieldSchema& field) noexcept {
+    return HasFlag(field.flags, FieldFlags::Notify) &&
+           (field.value.kind == ValueKind::ObjectReference || IsAggregateField(field));
 }
 
 // 클래스 함수표에서 필드 ID의 valueNativeType(key면 keyNativeType)을 찾는다(ResolveValueTypes의
@@ -376,6 +384,14 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
 
     detail::FunctionBlockLayout functionBlock = functionsChecked.Value();
 
+    // 선언 subobject 표(Docs/Design/Prefab 10.2절)다. base 표와의 대조는 잠금 안에서 본다.
+    auto subobjectsChecked = detail::ValidateSubobjectList(schema, ops);
+    if (!subobjectsChecked) {
+        return Result<TypeRegistrationToken>::Failure(subobjectsChecked.Error());
+    }
+
+    detail::SubobjectBlockLayout subobjectBlock = subobjectsChecked.Value();
+
     // 완전한 필드 배치를 선언한 타입은 그래프에 저장할 수 있어야 하므로 Transient가 아닌 모든
     // 필드에 codec(encode·decode)이 있어야 한다(Docs/Design/ReflectionFoundations.ko.md 6.4절).
     if (ops.completeFieldLayout) {
@@ -428,6 +444,21 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // 참조·컨테이너를 담을 수 있는 Notify 필드는 멤버 저장소 thunk가 있어야 한다(Registry 참조
+        // API가 받은 멤버 주소로 통지할 필드를 찾는다 — Docs/Design/ChangeNotification.ko.md
+        // CN-D10).
+        if (NotifyNeedsStorage(*matched) && !field.storage) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // setter는 사본을 만들 수 있는 값 필드에만 둔다(CN-D14 — 강한 참조와 그 원소는 Registry
+        // API로 제자리에 쓴다, 참조 struct 대상은 값 타입 해석 뒤에 본다). 상자 경유가 path thunk로
+        // 분리·연산하므로 path가 있어야 한다.
+        if (field.setter && (!field.path || matched->value.kind == ValueKind::ObjectReference ||
+                             matched->element.kind == ValueKind::ObjectReference)) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
         for (usize previous = 0; previous < index; ++previous) {
             if (field.fieldId == ops.fields[previous].fieldId) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::AlreadyExists);
@@ -453,8 +484,10 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
         functionBlock.Place(opsIndexOffset + schema.fields.Size() * sizeof(uint32));
     // 이벤트 필드 인자·연산(ED15)을 함수 배열 뒤에 둔다.
     const usize eventsEnd = eventBlock.Place(functionsEnd);
+    // 선언 subobject 표·연산(Prefab 10.2절)을 이벤트 배열 뒤에 둔다.
+    const usize subobjectsEnd = subobjectBlock.Place(eventsEnd);
     // EditorOnly 필드 ID 목록(Guid 정렬)을 문자열보다 먼저 둔다.
-    const usize idsOffset = (eventsEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
+    const usize idsOffset = (subobjectsEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
     usize bytes = idsOffset + schema.editorOnlyFieldIds.Size() * sizeof(Guid);
     if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolName.Size()) ||
         !AddBytes(bytes, functionBlock.textBytes) || !AddBytes(bytes, eventBlock.textBytes)) {
@@ -502,6 +535,30 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                                   HasFlag(schema.flags, TypeFlags::WorldOnly), nullptr, nullptr);
             !resolved) {
             return Result<TypeRegistrationToken>::Failure(resolved.Error());
+        }
+
+        // setter 필드의 struct 대상(필드·원소·Optional 내부)은 강한 참조를 담지 않는다(CN-D14 —
+        // 상자 사본을 만들 수 없다).
+        for (const RuntimeFieldOps& field : ops.fields) {
+            if (!field.setter) {
+                continue;
+            }
+
+            for (const FieldSchema& schemaField : schema.fields) {
+                if (schemaField.id != field.fieldId) {
+                    continue;
+                }
+
+                const TypeId target =
+                    schemaField.value.kind == ValueKind::Struct
+                        ? schemaField.value.type
+                        : (schemaField.element.kind == ValueKind::Struct ? schemaField.element.type
+                                                                         : TypeId{});
+                const Record* record = target == TypeId{} ? nullptr : FindLocked(target);
+                if (record && record->containsStrongReference) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
         }
 
         if (schema.baseType != TypeId{}) {
@@ -567,8 +624,30 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
             if (!ContainsInheritedFields(base->schema.fields, schema.fields)) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
             }
+
+            // 파생 스키마는 base의 선언 subobject 표를 앞부분으로 그대로 싣고 소유 구조 지정자를
+            // 이어받는다(Prefab 10.2절 — 펼친 표).
+            if (!detail::InheritsSubobjects(base->schema, schema)) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+            }
         } else if (ops.nativeBaseType != nullptr) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 선언 subobject 표의 타입은 먼저 등록된 클래스여야 한다(Prefab 10.6절 — 의존 계수로 잡아
+        // subobject 기본값 레코드가 낡지 않게 한다, struct 필드 타입과 같은 규칙).
+        for (const SubobjectSchema& entry : schema.subobjects) {
+            const Record* target = FindLocked(entry.type);
+            if (target == nullptr) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
+            }
+
+            if (target->kind != TypeKind::Class ||
+                target->dependents == NumericLimits<uint32>::Max()) {
+                return Result<TypeRegistrationToken>::Failure(target->kind != TypeKind::Class
+                                                                  ? ErrorCode::TypeMismatch
+                                                                  : ErrorCode::Overflow);
+            }
         }
 
         // 변경 통지 대상 수다(Docs/Design/ChangeNotification.ko.md CN-D2): 기반의 대상(번호 그대로)
@@ -698,6 +777,9 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     record->schema.baseType = schema.baseType;
     record->schema.flags = schema.flags;
     record->schema.withinType = schema.withinType;
+    record->schema.subobjectListField = schema.subobjectListField;
+    record->schema.subobjectRootField = schema.subobjectRootField;
+    record->schema.subobjectAttachField = schema.subobjectAttachField;
     record->schema.editorOnlyFieldIds = CopyBytes(schema.editorOnlyFieldIds, cursor);
     record->schema.name = CopyBytes(schema.name, cursor);
     record->schema.toolName = CopyBytes(schema.toolName, cursor);
@@ -724,11 +806,25 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     record->opsIndex = opsIndex;
     for (usize index = 0; index < ops.fields.Size(); ++index) {
         ::new (fieldOps + index) RuntimeFieldOps(ops.fields[index]);
+        // 상속 필드의 setter는 기반 레코드의 함수표에서
+        // 물려받는다(Docs/Design/ChangeNotification.ko.md CN-D14 — 생성 코드는 자기 필드의 칸만
+        // 채운다. 기반 thunk는 파생 객체에도 맞다). 상자 경유가 path thunk로 분리·연산하므로 path가
+        // 있는 항목만 받는다.
+        if (!fieldOps[index].setter && fieldOps[index].path && base) {
+            for (const RuntimeFieldOps& inherited : base->ops.fields) {
+                if (inherited.fieldId == fieldOps[index].fieldId) {
+                    fieldOps[index].setter = inherited.setter;
+                    break;
+                }
+            }
+        }
+
         for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {
             if (fields[fieldIndex].id == fieldOps[index].fieldId) {
                 opsIndex[fieldIndex] = static_cast<uint32>(index);
                 // 원본 입력 함수표는 변경하지 않는다. 등록된 복사본에만 정책을 결합한다.
-                fieldOps[index].write.Bind(*this, ops.nativeType, fields[fieldIndex]);
+                fieldOps[index].write.Bind(*this, ops.nativeType, fields[fieldIndex],
+                                           fieldOps[index].setter);
                 break;
             }
         }
@@ -740,10 +836,29 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     Span<const RuntimeEventOps> eventOps;
     detail::CopyEvents(eventBlock, static_cast<uint8*>(memory.Value()), schema, ops, cursor, fields,
                        eventOps);
+    Span<const RuntimeSubobjectOps> subobjectOps;
+    detail::CopySubobjects(subobjectBlock, static_cast<uint8*>(memory.Value()), schema, ops,
+                           record->schema.subobjects, subobjectOps);
     record->ops = Move(ops);
     record->ops.fields = {fieldOps, record->ops.fields.Size()};
     record->ops.functions = functionOps;
     record->ops.events = eventOps;
+    record->ops.subobjects = subobjectOps;
+    if (subobjectBlock.count != 0) {
+        // mutating_이 등록·해제를 막으므로 위에서 확인한 subobject 타입 레코드가 그대로 있다.
+        platform::LockGuard lock(gate_);
+        auto** types = reinterpret_cast<Record**>(static_cast<uint8*>(memory.Value()) +
+                                                  subobjectBlock.typesOffset);
+        for (usize index = 0; index < subobjectBlock.count; ++index) {
+            types[index] = FindLocked(schema.subobjects[index].type);
+            if (types[index] == nullptr) {
+                platform::Fatal(
+                    "TypeRegistry subobject type dependency vanished during registration");
+            }
+        }
+
+        record->subobjectTypes = types;
+    }
     record->base = base;
     if (notifyCount != 0) {
         record->notifyIds =
@@ -793,6 +908,11 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     PublishLocked(record, growth);
     if (base) {
         ++base->dependents;
+    }
+
+    for (usize index = 0; record->subobjectTypes != nullptr && index < subobjectBlock.count;
+         ++index) {
+        ++record->subobjectTypes[index]->dependents;
     }
 
     for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {

@@ -25,6 +25,7 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/Compression/Private/CompressedBlocksInternal.h",
         "Core/Source/Runtime/Core/Private/App/CommandLineStorage.h",
         "Core/Source/Runtime/Core/Private/Diagnostics/LogInternal.h",
+        "Core/Source/Runtime/Core/Private/Hash/Sha256Kernels.h",
         "Core/Source/Runtime/Core/Private/Memory/AddressLedger.h",
         "Core/Source/Runtime/Core/Private/Memory/BinnedAllocatorTestHooks.h",
         "Core/Source/Runtime/Core/Private/Text/DecimalConversion.h",
@@ -50,6 +51,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AssetRuntime/Private/PackageInternal.h",
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
+        "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/ModifierLatch.h",
@@ -58,6 +60,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputDocument.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputSession.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
+        "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h"
     ];
 

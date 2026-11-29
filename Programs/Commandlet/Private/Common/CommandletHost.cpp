@@ -213,6 +213,8 @@ bool BootSettings(HostSettings& settings, ModuleLoader& modules) noexcept {
 
 // 셰이더 라이브러리 단계를 등록하는 모듈이다(Docs/Design/BuildTargets 3.10절 4항).
 constexpr char ShaderCookStageModule[] = "ShaderCompiler";
+// 머티리얼 셰이더 묶음 원천을 등록하는 모듈이다(MaterialSystem 12.8절 MS3d4).
+constexpr char MaterialCookModule[] = "MaterialCook";
 
 // asset-cook 앞에 ShaderCompiler 모듈을 시작해 모듈 수명 객체가 셰이더 라이브러리 비에셋 산출물
 // 단계를 등록하게 한다(ShaderSystem 16.1절 SSD44). 모듈을 시작하지 못하면 명령은 그대로 돌고
@@ -230,6 +232,14 @@ Result<int32> RunCookWithShaderStage(void* context, Span<const StringView> args,
         (void)output.write(output.context, CommandletStream::Error,
                            "asset-cook: warning: the shader library cook stage module did not "
                            "start\n");
+    }
+
+    // 머티리얼 셰이더 묶음 원천이 없으면 머티리얼 셰이더가 라이브러리에 들어가지 않으므로 명령을
+    // 멈춘다(조용히 빠진 라이브러리를 게시하지 않게).
+    if (const ModuleLoadReport loaded = cook->modules->Load(MaterialCookModule); !loaded.IsOk()) {
+        (void)output.write(output.context, CommandletStream::Error,
+                           "asset-cook: error: the material cook module did not start\n");
+        return Result<int32>::Success(1);
     }
 
     return RunAssetCookCommand(cook->asset, args, output);
@@ -259,7 +269,7 @@ int Run(Span<const StringView> args, CommandletOutput output, Allocator& allocat
     assetContext.typeHooks = {&RegisterProductTypeHooks, nullptr};
     assetContext.importTranslator = {&TranslateTextureImportArguments, nullptr};
     // 쿠킹 처리기다(텍스처 12.14절, 정적·스킨 메시·애니메이션 클립 — MeshAnimationAssets 13.1절 1).
-    ProductCookProcessors cookProcessors;
+    ProductCookProcessors cookProcessors(allocator);
     assetContext.cookProcessors = {&RegisterProductCookProcessors, &cookProcessors};
     // 종류별 임포터다(Docs/Design/UnrealExchange 10.5절 7번 — 텍스처 10.6절·4.6절).
     ExchangeServiceKind exchangeServices;

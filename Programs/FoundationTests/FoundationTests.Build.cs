@@ -24,7 +24,7 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] ObjectTestModules = ["MetaSchema", "ObjectRuntime", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Curves"];
 
     // Tests of engine layer modules (EngineTests only). Paths are Group/Module under Engine/Source.
-    private static readonly string[] EngineTestModules = ["Runtime/UiCore", "Runtime/UiFramework", "Runtime/UiRender", "Runtime/UiWidget", "Runtime/UiScreens", "Runtime/UiWorld", "Runtime/Input", "Runtime/InputActions", "Runtime/CurveAssets", "Developer/CurveAssetTools", "Developer/CurveAtlasTools", "Runtime/PlatformWindow", "Runtime/Collision", "Runtime/World", "Runtime/WorldIntegration", "Runtime/Physics", "Runtime/Engine", "Runtime/Gameplay", "Runtime/GraphicsTypes", "Runtime/Graphics", "Runtime/RenderBase", "Runtime/RenderGraph", "Runtime/AssetRuntime", "Runtime/EngineAssets", "Developer/AssetDatabase", "Developer/AssetCommandlets", "Developer/AssetNugget", "Developer/AssetCooker", "Developer/TargetProfiles", "Developer/AssetTools", "Runtime/Texture", "Developer/ImageCodec", "Developer/TextureTools", "Runtime/ShaderCore", "Developer/ShaderToolTable", "Developer/ShaderToolLoader", "Developer/ShaderCompilerCommon", "Developer/ShaderCompiler", "Developer/ShaderFormatVulkan", "Runtime/VulkanGraphics", "Runtime/SpatialIndex", "Runtime/MeshSource", "Runtime/Mesh", "Developer/MeshTools", "Runtime/Animation", "Developer/AnimationTools", "Runtime/Material", "Runtime/MaterialSchema", "Developer/MaterialCompiler", "Runtime/SparksVm", "Runtime/SparksCompiler", "Developer/SparksTestHost", "Developer/SparksTools", "Runtime/Audio", "Runtime/AudioMiniaudio", "Runtime/EngineAudio", "Developer/AudioTools", "Runtime/NodeGraph", "Developer/NodeGraphTools", "Runtime/TextLayout", "Runtime/TextLayoutBackend", "Runtime/SplashScreen"];
+    private static readonly string[] EngineTestModules = ["Runtime/UiCore", "Runtime/UiFramework", "Runtime/UiRender", "Runtime/UiWidget", "Runtime/UiScreens", "Runtime/UiWorld", "Runtime/Input", "Runtime/InputActions", "Runtime/CurveAssets", "Developer/CurveAssetTools", "Developer/CurveAtlasTools", "Runtime/PlatformWindow", "Runtime/Collision", "Runtime/World", "Runtime/WorldIntegration", "Runtime/Physics", "Runtime/Engine", "Runtime/Gameplay", "Runtime/GraphicsTypes", "Runtime/Graphics", "Runtime/RenderBase", "Runtime/RenderGraph", "Runtime/RendererShaders", "Runtime/Renderer", "Runtime/AssetRuntime", "Runtime/EngineAssets", "Developer/AssetDatabase", "Developer/AssetCommandlets", "Developer/AssetNugget", "Developer/AssetCooker", "Developer/TargetProfiles", "Developer/AssetTools", "Runtime/Texture", "Developer/ImageCodec", "Developer/TextureTools", "Runtime/ShaderCore", "Developer/ShaderToolTable", "Developer/ShaderToolLoader", "Developer/ShaderCompilerCommon", "Developer/ShaderCompiler", "Developer/ShaderFormatVulkan", "Runtime/VulkanGraphics", "Runtime/SpatialIndex", "Runtime/MeshSource", "Runtime/Mesh", "Developer/MeshTools", "Runtime/Animation", "Developer/AnimationTools", "Runtime/Material", "Runtime/MaterialSchema", "Developer/MaterialCompiler", "Developer/MaterialCook", "Runtime/MaterialRuntime", "Runtime/SparksVm", "Runtime/SparksCompiler", "Developer/SparksTestHost", "Developer/SparksTools", "Runtime/Audio", "Runtime/AudioMiniaudio", "Runtime/EngineAudio", "Developer/AudioTools", "Runtime/NodeGraph", "Developer/NodeGraphTools", "Runtime/TextLayout", "Runtime/TextLayoutBackend", "Runtime/SplashScreen"];
 
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
@@ -32,7 +32,7 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange"];
 
     // Engine modules EngineTests links (only the top modules tests use; lower dependencies propagate).
-    private static readonly string[] EngineTestDependencies = ["UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "PlatformWindow", "Physics", "InputActions", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "Engine", "Gameplay", "WorldIntegration", "Graphics", "RenderBase", "RenderGraph", "ShaderCore", "ShaderToolLoader", "ShaderCompiler", "ShaderFormatVulkan", "VulkanGraphics", "SpatialIndex", "MeshSource", "MeshTools", "Animation", "AnimationTools", "Material", "MaterialSchema", "MaterialCompiler", "Texture", "ImageCodec", "TextureTools", "SparksTestHost", "SparksTools", "EngineAssets", "AssetDatabase", "AssetCommandlets", "AssetNugget", "AssetCooker", "TargetProfiles", "Audio", "AudioOpus", "AudioMiniaudio", "EngineAudio", "AudioTools", "NodeGraph", "NodeGraphTools", "TextLayoutBackend", "SplashScreen"];
+    private static readonly string[] EngineTestDependencies = ["UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "PlatformWindow", "Physics", "InputActions", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "Engine", "Gameplay", "WorldIntegration", "Graphics", "RenderBase", "RenderGraph", "RendererShaders", "Renderer", "ShaderCore", "ShaderToolLoader", "ShaderCompiler", "ShaderFormatVulkan", "VulkanGraphics", "SpatialIndex", "MeshSource", "MeshTools", "Animation", "AnimationTools", "Material", "MaterialSchema", "MaterialCompiler", "MaterialCook", "MaterialRuntime", "Texture", "ImageCodec", "TextureTools", "SparksTestHost", "SparksTools", "EngineAssets", "AssetDatabase", "AssetCommandlets", "AssetNugget", "AssetCooker", "TargetProfiles", "Audio", "AudioOpus", "AudioMiniaudio", "EngineAudio", "AudioTools", "NodeGraph", "NodeGraphTools", "TextLayoutBackend", "SplashScreen"];
 
     // Libraries included by the EngineTests shader tool external library tests (Programs/FoundationTests/Engine), the MeshTools MikkTSpace reference
     // comparison test, the font library tests (Docs/Design/Font section 8.5, FT1), the Jolt physics link test (Docs/Design/PhysicsJoltAdapter.ko.md
@@ -54,10 +54,13 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsAdapterTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSetterSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsCompoundSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsContactSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsDofSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsForceSceneTests.cpp",
-        "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp"
+        "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsSleepSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsWeldSceneTests.cpp"
     ];
 
     // Unity build (Docs/Design/UnityBuildPch.ko.md section 9.3). Test sources keep their file-local helpers and TEST bodies in a namespace
@@ -137,8 +140,9 @@ public abstract class TestsModule : ModuleRules
         // (InputActions IA6b) cook input context packages with the asset test scene support.
         ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures"],
         ["EngineAssets"] = ["AssetTestFixtures", "ConfigTestFixtures", "Curves"],
-        // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars).
-        ["EngineAudio"] = ["ConfigTestFixtures", "AudioTools", "AudioOpus"],
+        // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars); the sidecar tests (AudioSystem 3.46 AU6b)
+        // open a streamed bulk of an AssetManager test scene (AssetRuntime ManagerTestSupport.h uses the asset fixture types).
+        ["EngineAudio"] = ["ConfigTestFixtures", "AudioTools", "AudioOpus", "AssetTestFixtures"],
         ["ImageCodec"] = ["Compression"],
         // Input asset tests (InputActions IA6a) cook input asset packages with the asset test scene support; the function binding tests
         // (IA7) bind to the reflected handlers of InputActionsTestFixtures.
@@ -153,6 +157,9 @@ public abstract class TestsModule : ModuleRules
         // The translator tests build material graphs whose node properties and pin values are written with the reflection codec; the MS2 completion
         // corpus compiles the generated material source with the shader compile manager and its test support (Docs/Design/MaterialSystem section 7.8).
         ["MaterialCompiler"] = ["ObjectSerialization", "ShaderCompiler"],
+        // The material cook tests build editor packages with the asset test support and write node properties with the reflection codec
+        // (Docs/Design/MaterialSystem section 12.8 MS3c).
+        ["MaterialCook"] = ["AssetTestFixtures", "MaterialCompiler", "ShaderCompiler", "RendererShaders", "ShaderCompilerCommon", "ObjectSerialization", "CurveAssets", "CurveAtlas", "Curves", "Texture", "NodeGraph"],
         ["Mesh"] = ["AssetTestFixtures", "MeshSource"],
         ["MeshSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Mesh"],
         ["MeshTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves"],
@@ -177,6 +184,8 @@ public abstract class TestsModule : ModuleRules
         ["ShaderToolLoader"] = ["SpirvCross", "SpirvTools"],
         // The engine shader compile matrix (Docs/Design/EngineShaders section 7.6) compiles the engine shader types RenderBase registers; the shader
         // parameter struct tests compile the generated fixture structs (Docs/Design/ShaderSystem section 16.2 SSD58).
+        // The renderer shader tests compile the mesh pass types with the shader compile manager test support (Docs/Design/Renderer section 21.11).
+        ["RendererShaders"] = ["ShaderCompiler"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         ["SparksTestHost"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
@@ -203,6 +212,7 @@ public abstract class TestsModule : ModuleRules
         ["AssetCooker"] = ["AssetRuntime"],
         ["AssetDatabase"] = ["AssetRuntime"],
         ["EngineAssets"] = ["AssetRuntime"],
+        ["EngineAudio"] = ["AssetRuntime"],
         ["Gameplay"] = ["AssetRuntime"],
         ["InputActions"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],

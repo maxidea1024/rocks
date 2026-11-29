@@ -475,29 +475,25 @@ TEST(Primitive_TriggerActors) {
                                            CHECK(shape.UnscaledCapsuleHalfHeight() == 80.0f);
                                        }));
 
-    // 같은 타입 root는 재사용한다(다시 설정하지 않는다 — 기본 크기 그대로).
-    auto reused = world.SpawnActorDeferred<TriggerSphere>();
-    REQUIRE(reused);
-    auto preset = world.AddComponent<SphereComponent>(reused.Value());
-    REQUIRE(preset);
-    REQUIRE(world.With<Actor>(reused.Value(), [&](Actor& value) noexcept {
-        return value.SetRootComponent(preset.Value());
+    // 선언 root(Docs/Design/Prefab 10.7절)는 SpawnActorDeferred부터 기본 크기로 있다. root를 다른
+    // 컴포넌트로 바꿔도 shape 컴포넌트는 선언 필드 그대로다.
+    auto deferred = world.SpawnActorDeferred<TriggerBox>();
+    REQUIRE(deferred);
+    const ObjectHandle declared = fixture.RootOf(deferred.Value());
+    CHECK(world.With<BoxComponent>(declared, [](BoxComponent& shape) noexcept {
+        CHECK(shape.UnscaledBoxExtent().x == 40.0);
     }));
-    REQUIRE(world.FinishSpawning(reused.Value()));
-    CHECK(fixture.RootOf(reused.Value()) == preset.Value());
-    CHECK(world.With<SphereComponent>(preset.Value(), [](SphereComponent& shape) noexcept {
-        CHECK(shape.UnscaledSphereRadius() == 32.0f);
-    }));
-
-    // 다른 타입 root면 Spawn이 실패한다.
-    auto mismatched = world.SpawnActorDeferred<TriggerBox>();
-    REQUIRE(mismatched);
-    auto other = world.AddComponent<SphereComponent>(mismatched.Value());
+    auto other = world.AddComponent<SphereComponent>(deferred.Value());
     REQUIRE(other);
-    REQUIRE(world.With<Actor>(mismatched.Value(), [&](Actor& value) noexcept {
+    REQUIRE(world.With<Actor>(deferred.Value(), [&](Actor& value) noexcept {
         return value.SetRootComponent(other.Value());
     }));
-    CHECK(ErrorOf(world.FinishSpawning(mismatched.Value())) == ErrorCode::InvalidArgument);
+    REQUIRE(world.FinishSpawning(deferred.Value()));
+    CHECK(fixture.RootOf(deferred.Value()) == other.Value());
+    auto shapeHandle = world.With<TriggerBase>(deferred.Value(), [](TriggerBase& value) noexcept {
+        return value.CollisionComponentHandle();
+    });
+    CHECK(shapeHandle && shapeHandle.Value() == declared);
     REQUIRE(world.Shutdown());
 }
 
@@ -512,18 +508,19 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 5 — 태그 ER 31.4절 포함). Primitive가
-    // 42(bodySettings 포함 — CD2), Shape가 3, Box·Sphere 가 1, Capsule이 2를 더한다.
+    // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 8 — 태그 ER 31.4절·물리 이벤트 PH4e
+    // 포함). Primitive가 50(bodySettings 포함 — CD2, 물리 이벤트 PH4e·PH5d), Shape가 3, Box·Sphere
+    // 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root 1이다(Prefab 10.7절).
     const Expected expected[] = {
-        {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(), 54, true},
-        {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 57, true},
-        {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(), 58, false},
-        {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(), 58, false},
-        {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(), 59, false},
-        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 5, true},
-        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 5, false},
-        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 5, false},
-        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 5, false},
+        {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(), 62, true},
+        {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 65, true},
+        {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(), 66, false},
+        {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(), 66, false},
+        {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(), 67, false},
+        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 8, true},
+        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 9, false},
+        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 9, false},
+        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 9, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

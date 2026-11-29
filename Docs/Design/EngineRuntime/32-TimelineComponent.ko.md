@@ -41,7 +41,7 @@ UE 근거: `RE/Classes/Components/TimelineComponent.h`(이하 `TH`), `RE/Private
 **커브 원천(ERD71).** UE 트랙은 커브 객체(`TObjectPtr<UCurveFloat>` 등 — Blueprint 타임라인은 클래스 안 커브 객체)를 가리킨다. Rocks World는 에셋 객체를 직접 잡지 못한다(ERD60). 그래서 트랙마다:
 - `curveAsset`이 null이면 인라인 `curve`가 트랙 커브다(Blueprint 안 커브 대응 — 레벨·Prefab에 그대로 저장된다).
 - `curveAsset`이 있으면 로드 시스템이 lease를 얻은 뒤 `ApplyLoadedFloatCurve(trackIndex, requested, curve)`(벡터·색도 같은 꼴)로 **로드 사본**을 넣는다(30.3절 `ApplyLoadedMeshInfo`와 같은 규칙 — 요청 참조가 지금 `curveAsset`과 다르면 `InvalidArgument`, 늦게 끝난 옛 요청이 새 커브를 덮지 않는다). 사본은 native(저장하지 않는다)이고, 로드 전·해제 뒤(`ClearLoadedCurve(kind, trackIndex)`)에는 그 트랙을 평가하지 않는다(UE의 null 커브 트랙과 같다 — `TL:285`).
-- 로드 시스템 연결(등록·시작 준비에서 lease 요청 — CR4)은 에셋 lease를 World에 잇는 단계(30.4절 메시와 같은 자리)에서 붙인다. 지금은 위 함수와 시험만 둔다.
+- 로드 시스템 연결(등록·시작 준비에서 lease 요청 — CR4)은 [33장](33-ComponentAssetLoad.ko.md) `ComponentAssetLoader`에 트랙마다 slot 하나로 붙인다(이 장의 후속). 지금은 위 함수와 시험만 둔다.
 
 **이벤트(ERD72 — 리플렉션 `Event` 필드, 구독할 때만 상태 할당).** UE는 트랙마다 delegate(`InterpFunc`)와 이름 기반 속성 쓰기(`PropertySetObject`)를 둔다. `Event`는 struct·배열 원소에 둘 수 없으므로(EventReflection ED14) 컴포넌트 이벤트 하나에 트랙 이름을 인자로 준다:
 - `floatTrackUpdated: Event<Name, float>`(트랙 이름, 값)

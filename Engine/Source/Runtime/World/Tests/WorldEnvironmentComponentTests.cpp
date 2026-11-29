@@ -1056,37 +1056,41 @@ TEST(Environment_ActorRoots) {
         fixture.RootOf(fog.Value()),
         [](HeightFogComponent& c) noexcept { CHECK(c.GetVisibleFlag()); }));
 
-    // root가 없으면(Spawn 전) 켜고 끄기는 InvalidArgument다.
+    // 선언 root(Docs/Design/Prefab 10.7절)는 SpawnActorDeferred부터 있어 Spawn 전에도 켜고 끌 수
+    // 있다. 선언 root가 파괴되면(필드가 비면) InvalidArgument다.
     auto deferredFog = world.SpawnActorDeferred<HeightFog>();
     REQUIRE(deferredFog);
     CHECK(world.With<HeightFog>(deferredFog.Value(), [](HeightFog& actor) noexcept {
+        CHECK(actor.SetFogEnabled(false));
+        CHECK(!actor.IsFogEnabled());
+        CHECK(actor.SetFogEnabled(true));
+    }));
+    REQUIRE(world.FinishSpawning(deferredFog.Value()));
+    REQUIRE(world.DestroyComponent(fixture.RootOf(deferredFog.Value())));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(world.With<HeightFog>(deferredFog.Value(), [](HeightFog& actor) noexcept {
+        CHECK(actor.HeightFogComponentHandle().IsNull());
         CHECK(EnvironmentErrorOf(actor.SetFogEnabled(false)) == ErrorCode::InvalidArgument);
         CHECK(!actor.IsFogEnabled());
     }));
-    REQUIRE(world.FinishSpawning(deferredFog.Value()));
 
-    // 같은 타입 root는 재사용한다(다시 설정하지 않는다 — scale 그대로).
-    auto deferredBox = world.SpawnActorDeferred<BoxReflectionCapture>();
-    REQUIRE(deferredBox);
-    auto preset = world.AddComponent<BoxReflectionCaptureComponent>(deferredBox.Value());
-    REQUIRE(preset);
-    REQUIRE(world.With<Actor>(deferredBox.Value(), [&](Actor& actor) noexcept {
-        return actor.SetRootComponent(preset.Value());
+    // 선언 root는 Spawn 전부터 기본 scale이다. root를 다른 컴포넌트로 바꿔도 캡처 컴포넌트는 선언
+    // 필드 그대로다(표가 타입을 정하므로 다른 타입 root 거부는 없다).
+    auto deferredPlane = world.SpawnActorDeferred<PlaneReflectionCapture>();
+    REQUIRE(deferredPlane);
+    const ObjectHandle declared = fixture.RootOf(deferredPlane.Value());
+    CHECK(NearEnvironmentVector(relativeOf(deferredPlane.Value()).scale, 1.0, 1000.0, 1000.0));
+    auto other = world.AddComponent<SphereReflectionCaptureComponent>(deferredPlane.Value());
+    REQUIRE(other);
+    REQUIRE(world.With<Actor>(deferredPlane.Value(), [&](Actor& actor) noexcept {
+        return actor.SetRootComponent(other.Value());
     }));
-    REQUIRE(world.FinishSpawning(deferredBox.Value()));
-    CHECK(fixture.RootOf(deferredBox.Value()) == preset.Value());
-    CHECK(NearEnvironmentVector(relativeOf(deferredBox.Value()).scale, 1.0, 1.0, 1.0));
-
-    // 다른 타입 root(Sphere 캡처를 Plane Actor에)면 Spawn이 InvalidArgument다.
-    auto mismatched = world.SpawnActorDeferred<PlaneReflectionCapture>();
-    REQUIRE(mismatched);
-    auto wrong = world.AddComponent<SphereReflectionCaptureComponent>(mismatched.Value());
-    REQUIRE(wrong);
-    REQUIRE(world.With<Actor>(mismatched.Value(), [&](Actor& actor) noexcept {
-        return actor.SetRootComponent(wrong.Value());
-    }));
-    CHECK(EnvironmentErrorOf(world.FinishSpawning(mismatched.Value())) ==
-          ErrorCode::InvalidArgument);
+    REQUIRE(world.FinishSpawning(deferredPlane.Value()));
+    CHECK(fixture.RootOf(deferredPlane.Value()) == other.Value());
+    CHECK(world.With<ReflectionCapture>(deferredPlane.Value(),
+                                        [&](ReflectionCapture& actor) noexcept {
+                                            CHECK(actor.CaptureComponentHandle() == declared);
+                                        }));
     REQUIRE(world.Shutdown());
 }
 
@@ -1102,7 +1106,7 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 5 — 태그 ER 31.4절 포함). 더하는 수는
+    // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 8 — 태그 ER 31.4절 포함). 더하는 수는
     // 대기·안개 1, decal 9, 후처리 6, 반사 캡처 기반 8, Sphere·Box·Plane 1, 환경 Actor 0이다.
     const Expected expected[] = {
         {ObjectTypeIdOf<SkyAtmosphereComponent>(), ObjectTypeIdOf<SceneComponent>(), 13, false},
@@ -1116,13 +1120,14 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
          ObjectTypeIdOf<ReflectionCaptureComponent>(), 21, false},
         {ObjectTypeIdOf<PlaneReflectionCaptureComponent>(),
          ObjectTypeIdOf<ReflectionCaptureComponent>(), 21, false},
-        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 5, false},
-        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 5, false},
-        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 5, false},
-        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 5, true},
-        {ObjectTypeIdOf<SphereReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(), 5, false},
-        {ObjectTypeIdOf<BoxReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(), 5, false},
-        {ObjectTypeIdOf<PlaneReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(), 5, false},
+        // 환경 Actor는 선언 root 1을 더한다(Prefab 10.7절 — 기반 ReflectionCapture는 없다).
+        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 9, false},
+        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 9, false},
+        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 9, false},
+        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 8, true},
+        {ObjectTypeIdOf<SphereReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(), 9, false},
+        {ObjectTypeIdOf<BoxReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(), 9, false},
+        {ObjectTypeIdOf<PlaneReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(), 9, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

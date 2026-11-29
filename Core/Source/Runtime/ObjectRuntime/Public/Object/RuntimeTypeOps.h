@@ -4,7 +4,7 @@
 #include <Object/ReferenceLayout.h>
 #include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
-#include <Core/Encoding/Sha256.h>
+#include <Core/Hash/Sha256.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
@@ -17,6 +17,7 @@
 namespace rocks {
 
 class ConstructionContext;
+class SubobjectDefaultsContext;
 class DelegateHandle;
 struct FrameLayout;
 class ArchiveWriter;
@@ -282,25 +283,35 @@ ROCKS_OBJECTRUNTIME_API Result<void> ValidateClassReference(ObjectRegistry& regi
 
 } // namespace detail
 
-// 등록된 필드의 실제 대상 schema, 타입과 값 형식을 검사한다. 오류 순서는 context·수명, 타입·필드,
-// 전달 값 종류(TypeMismatch — enum은 FieldValue::type이 필드의 enum ID와 다를 때도), 읽기
-// 전용(Unsupported), 값 내용(정수 폭 Overflow·소프트 참조의 null 규칙과 경로 상한·선언되지 않은
-// enum 값 InvalidArgument, weak 참조는 강한 참조와 같은 대상 검사 — 이 Registry의 생존 객체·기대
-// 타입의 파생, ClassRef 값은 detail::ValidateClassReference — 등록된 클래스이고 스키마 Base의 파생,
-// 미등록 NotFound·그 밖 InvalidArgument, Name 토큰은 Object/NameField.h의 ValidateNameFieldToken —
-// 이 Registry의 pool이 없으면 None 말고 Unsupported, 다른 pool의 토큰 WrongContext, 게시되지 않은
-// 토큰 StaleHandle, 표시 문자열 규칙 InvalidArgument)이다. Optional 필드(내부가 단일 값 — 리플렉션
-// B9e)는 value.kind가 내부 종류이고 present = false면 unset으로 되돌린다(값 내용 검사 없음).
-// Optional이 아닌 필드에 present = false는 InvalidArgument다. aggregate 필드(FieldIsAggregate —
-// Struct·Array·Optional<값 struct>)는 FieldValue로 통째 쓰지 않으므로 문맥·수명·대상 타입·필드
-// 검사 뒤 Unsupported다(멤버·원소 단위는 B6 경로 접근). 참조
-// 값의 비정규 null(IsNull인 non-zero handle)은 null로 정규화한다 — 검증은 null로 하고 callback에는
-// reference를 ObjectHandle{}로 바꾼 사본(할당 없음)을 넘긴다(수동 함수표가 비정규 handle을 저장하지
-// 않게, 7.1절). 이 연산 자체는 encode 고정을 쥐지 않는다: 생성 callback(WriteGeneratedField)은
-// String·Soft 새 값 할당부터 게시까지 스스로 고정해 할당 콜백의 재진입 쓰기를 Busy로 막지만, 수동
-// callback은 그렇지 않으므로 할당하는 수동 callback은 같은 규칙을 스스로 지킨다. callback 코드
-// 수명은 TypeLease가 보유하는 ModuleLease에 종속되므로 이 값을 lease보다 오래 보관하거나 호출하지
-// 않는다.
+// 등록된 필드의 실제 대상 schema, 타입과 값 형식을 검사한다. 쓰기가 성공하면 Notify 필드의
+// 구독자에게 알린다(Docs/Design/ChangeNotification.ko.md CN-D10 — 강한 참조 필드는 callback이
+// 부르는 SetReference가 handle이 바뀐 때만 알린다). 구독자가 있으면 callback 전에 등록된 read로
+// 지금 값을 읽어(value의 allocator로) 같은 값이면 알리지 않는다(CN-D15 — Text는 늘 알린다). 통지의
+// 실패는 쓰기 결과를 바꾸지 않는다. 오류 순서는 context·수명, 타입·필드, 전달 값 종류(TypeMismatch
+// — enum은 FieldValue::type이 필드의 enum ID와 다를 때도), 읽기 전용(Unsupported), 값 내용(정수 폭
+// Overflow·소프트 참조의 null 규칙과 경로 상한·선언되지 않은 enum 값 InvalidArgument, weak 참조는
+// 강한 참조와 같은 대상 검사 — 이 Registry의 생존 객체·기대 타입의 파생, ClassRef 값은
+// detail::ValidateClassReference — 등록된 클래스이고 스키마 Base의 파생, 미등록 NotFound·그 밖
+// InvalidArgument, Name 토큰은 Object/NameField.h의 ValidateNameFieldToken — 이 Registry의 pool이
+// 없으면 None 말고 Unsupported, 다른 pool의 토큰 WrongContext, 게시되지 않은 토큰 StaleHandle, 표시
+// 문자열 규칙 InvalidArgument)이다. Optional 필드(내부가 단일 값 — 리플렉션 B9e)는 value.kind가
+// 내부 종류이고 present = false면 unset으로 되돌린다(값 내용 검사 없음). Optional이 아닌 필드에
+// present = false는 InvalidArgument다. aggregate 필드(FieldIsAggregate — Struct·Array·Optional<값
+// struct>)는 FieldValue로 통째 쓰지 않으므로 문맥·수명·대상 타입·필드 검사 뒤
+// Unsupported다(멤버·원소 단위는 B6 경로 접근). 참조 값의 비정규 null(IsNull인 non-zero handle)은
+// null로 정규화한다 — 검증은 null로 하고 callback에는 reference를 ObjectHandle{}로 바꾼 사본(할당
+// 없음)을 넘긴다(수동 함수표가 비정규 handle을 저장하지 않게, 7.1절). 이 연산 자체는 encode 고정을
+// 쥐지 않는다: 생성 callback(WriteGeneratedField)은 String·Soft 새 값 할당부터 게시까지 스스로
+// 고정해 할당 콜백의 재진입 쓰기를 Busy로 막지만, 수동 callback은 그렇지 않으므로 할당하는 수동
+// callback은 같은 규칙을 스스로 지킨다. callback 코드 수명은 TypeLease가 보유하는 ModuleLease에
+// 종속되므로 이 값을 lease보다 오래 보관하거나 호출하지 않는다.
+// 생성 setter thunk다(Docs/Design/ChangeNotification.ko.md CN-D14 — RuntimeFieldOps::setter).
+// object(그 필드를 가진 클래스 또는 파생 객체)의 필드에 value(필드 형식 T의 값 — T*)를 setter의
+// 규칙으로 넣는다: 같은 값이면 아무것도 하지 않고, 다르면 교환으로 넣은 뒤(사본 없음 — value에는 옛
+// 값이 남는다) Apply·통지. 호출자(리플렉션 쓰기의 상자)는 value를 버린다. 생성 코드는
+// GeneratedType<C>::SetterOf<&C::field>()의 인라인 thunk다.
+using FieldSetterFunction = Result<void> (*)(Object& object, void* value) noexcept;
+
 class ROCKS_OBJECTRUNTIME_API FieldWriteOperation {
 public:
     using Callback = Result<void> (*)(ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
@@ -330,7 +341,8 @@ private:
 
     // 등록된 필드(field — 원본 스키마)의 쓰기 정책을 묶는다. FieldValue로 쓰는 값 형식은 Optional
     // 필드면 내부 형식(element), 아니면 값 형식이다.
-    void Bind(TypeRegistry& registry, const void* nativeType, const FieldSchema& field) noexcept {
+    void Bind(TypeRegistry& registry, const void* nativeType, const FieldSchema& field,
+              FieldSetterFunction setter) noexcept {
         const bool optional = field.value.kind == ValueKind::Optional;
         const ValueType& written = optional ? field.element : field.value;
         registry_ = &registry;
@@ -341,6 +353,7 @@ private:
         optional_ = optional;
         aggregate_ = FieldIsAggregate(field);
         readOnly_ = HasFlag(field.flags, FieldFlags::ReadOnly);
+        setter_ = setter;
         bound_ = true;
     }
 
@@ -354,6 +367,9 @@ private:
     bool aggregate_ = false;
     bool readOnly_ = false;
     bool bound_ = false;
+    // 이 필드의 생성 setter다(없으면 nullptr — CN-D14). 있으면 쓰기는 callback 대신 setter
+    // 경유(상자 — detail::WriteFieldThroughSetter)이고 ReadOnly는 막지 않는다.
+    FieldSetterFunction setter_ = nullptr;
 };
 
 // 함수는 owner context/handle을 검사하는 generated thunk다. offset이나 raw field 주소를 공개하지
@@ -410,6 +426,34 @@ struct RuntimeFieldOps {
     // TypeMismatch — valueNativeType과 같은 규칙). ClassRef 키의 Base·Soft 키의 기대 타입은
     // 레코드를 붙잡지 않으므로(값 자리와 같다) 싣지 않는다.
     const void* keyNativeType = nullptr;
+    // 멤버 저장소 thunk다(Docs/Design/ChangeNotification.ko.md CN-D10 — 생성 코드는
+    // detail::FieldStorage). object(이 타입 또는 파생 타입의 객체)에서 그 필드 멤버의 주소와 크기를
+    // 돌려준다. Registry 참조·컨테이너 API(SetReference·ObjectRefArray·ObjectRefMap·StructRefArray
+    // 변경)가 받은 멤버 주소로 통지할 최상위 필드를 찾을 때 쓴다(통지 구독자가 있는 owner만). 참조·
+    // 컨테이너를 담을 수 있는 Notify 필드(강한 참조와 aggregate — struct·배열·Map·Set·정적 배열·
+    // Optional<struct>)는 필수다(없으면 등록 InvalidArgument). 그 밖은 선택이다(생성 코드는
+    // bitfield가 아닌 Notify 필드마다 싣는다).
+    //
+    // 사용 예(수동 함수표):
+    //   ops.storage = [](const Object& object) noexcept -> Span<const uint8> {
+    //       const auto& owner = static_cast<const Mesh&>(object);
+    //       return Span<const uint8>(reinterpret_cast<const uint8*>(&owner.materials),
+    //                                sizeof(owner.materials));
+    //   };
+    Span<const uint8> (*storage)(const Object& object) noexcept = nullptr;
+    // 생성 setter thunk다(Docs/Design/ChangeNotification.ko.md CN-D14 — 생성 코드는
+    // GeneratedType<C>::SetterOf<&C::field>(), setter 없는 필드는 nullptr). 있으면 게시된 객체의 이
+    // 필드 쓰기(등록된 write·경로 연산 — 최상위 값과 하위 경로 모두)는 최상위 값을 상자로 분리해
+    // 같은 연산을 하고 검증한 뒤 이 thunk로 넣는다(ReadOnly는 막지 않는다 — setter가 검증한다).
+    // 통지는 setter가 낸다. staged 쓰기·로드는 거치지 않는다. Registry 참조를 담는 필드(강한
+    // 참조·참조 원소·참조 struct 대상)에는 둘 수 없고, 상자 경유가 path thunk로 분리·연산하므로
+    // path가 있어야 한다(등록 InvalidArgument).
+    //
+    // 사용 예(수동 함수표 — 교환이 아니라 setter를 부르면 사본이 하나 더 생긴다):
+    //   ops.setter = [](Object& object, void* value) noexcept -> Result<void> {
+    //       return static_cast<Label&>(object).SetText(*static_cast<const String*>(value));
+    //   };
+    FieldSetterFunction setter = nullptr;
 };
 
 // 리플렉션 enum 등록의 실행 정보다(TypeRegistry::RegisterEnum). nativeType은 NativeTypeKey<E>()이며
@@ -721,6 +765,15 @@ struct RuntimeEventOps {
     const FrameLayout* frameLayout = nullptr;
 };
 
+// 선언 subobject 하나의 연산이다(Docs/Design/Prefab 10.2절 — TypeSchema::subobjects와 같은 수·순서,
+// 펼친 표). field는 소유 객체 안 소유 필드(ObjectRef<T>)의 주소를 돌려준다 — ObjectRuntime이 소유
+// 타입을 모른 채 배선하고(ConstructionContext::CreateDeclaredSubobjects), 기본값 덮기 문맥이 멤버
+// 포인터를 항목에 맞춘다(SubobjectDefaultsContext::With). owner는 이 타입 또는 파생 객체여야 한다.
+struct RuntimeSubobjectOps {
+    Guid id;
+    void* (*field)(Object& owner) noexcept = nullptr;
+};
+
 // 생성·추적·소멸 콜백은 noexcept이며 Registry 잠금 밖에서 실행된다.
 // Trace는 읽기만 수행한다. 콜백 중 생성·간선 변경·수집 재진입은 Busy로 거부한다.
 // lease 반환과 통계 조회는 허용한다. 활성 ConstructionContext의 롤백/소멸 재진입은 금지한다.
@@ -778,6 +831,21 @@ struct RuntimeTypeOps {
     // 포함, Docs/Design/EventReflection.ko.md ED15). 이벤트 필드에는 RuntimeFieldOps가 없다. 등록이
     // 배열과 매개변수 연산 배열을 깊게 복사한다.
     Span<const RuntimeEventOps> events{};
+    // 선언 subobject 연산이다(TypeSchema::subobjects와 같은 수·순서 — 펼친 표, Docs/Design/Prefab
+    // 10.2절). 등록이 배열을 깊게 복사한다.
+    Span<const RuntimeSubobjectOps> subobjects{};
+    // 이 클래스가 선언한 subobject 기본값 덮기다(static InitSubobjectDefaults — 자기 선언만, 없으면
+    // null). base 것을 부르지 않는다 — 런타임이 base 체인(가장 먼 base 먼저)을 걸으며 부른다
+    // (Docs/Design/Prefab 10.2절). World 없이 값만 설정한다(생성자 결정성 계약과 같다).
+    Result<void> (*initSubobjectDefaults)(SubobjectDefaultsContext&) noexcept = nullptr;
+    // 소유 구조 클래스 지정자(SubobjectList·SubobjectRoot·SubobjectAttach) 필드의 주소 접근자다
+    // (Docs/Design/Prefab 10.3절). 그 지정자를 **선언한 클래스**만 싣고(필드가 private일 수 있어
+    // 파생이 접근하지 못한다), ConstructionContext가 base 사슬을 걸어 처음 만나는 접근자를 쓴다.
+    // 순서대로 ObjectRefArray<T>·ObjectRef<T>·WeakObjectRef<T> 객체의 주소다(셋 다
+    // standard-layout이라 첫 멤버 — 배열 저장소·handle — 와 주소가 같다).
+    void* (*subobjectListAccess)(Object& owner) noexcept = nullptr;
+    void* (*subobjectRootAccess)(Object& owner) noexcept = nullptr;
+    void* (*subobjectAttachAccess)(Object& owner) noexcept = nullptr;
 };
 
 // noexcept T(Allocator&)가 있으면 registry allocator를 주입하고, 없으면 noexcept T()를 사용한다.

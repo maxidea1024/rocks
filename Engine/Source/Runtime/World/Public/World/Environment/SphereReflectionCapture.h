@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Meta/Annotations.h>
+#include <World/Environment/SphereReflectionCaptureComponent.h>
 #include <World/Actor.h>
 #include <World/Environment/ReflectionCapture.h>
 
@@ -17,8 +18,14 @@ public:
     explicit SphereReflectionCapture(Allocator& allocator) noexcept : ReflectionCapture(allocator) {
     }
 
+    // 선언 root SphereReflectionCaptureComponent다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있다.
+    // 파괴되면 null).
+    ObjectHandle CaptureComponentHandle() const noexcept override {
+        return captureComponent.Handle();
+    }
+
 protected:
-    Result<void> OnFrameworkPreAwake() noexcept final;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SphereReflectionCaptureComponent> captureComponent;
 };
 
 } // namespace rocks

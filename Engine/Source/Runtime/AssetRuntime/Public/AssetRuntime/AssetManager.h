@@ -1,7 +1,10 @@
 #pragma once
 
 #include <AssetRuntime/AssetLoader.h>
+#include <AssetRuntime/BulkData.h>
+#include <AssetRuntime/StreamedBulk.h>
 #include <Base/NumericLimits.h>
+#include <Meta/LaneTransfer.h>
 #include <Core/Function.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ReferenceObserver.h>
@@ -240,7 +243,9 @@ private:
 struct AssetFootprint {
     uint32 packages = 0;
     uint64 packageBytes = 0;
+    // 패키지 안 bulk(상주)만이다 — sidecar(스트리밍 bulk)는 sidecarBytes로 따로 센다(AS 20.1 7).
     uint64 bulkRawBytes = 0;
+    uint64 sidecarBytes = 0;
 };
 
 using AssetReadyCallback = Function<void(Result<AssetLease>, const AssetDiagnostic&)>;
@@ -267,6 +272,11 @@ struct AssetManagerConfig {
     // 관찰자 키 상한이다(ReferenceObserver::DefaultMaxKeys).
     usize observerMaxKeys = ReferenceObserver::DefaultMaxKeys;
     uint32 maxDeferredCommands = DefaultMaxDeferredCommands;
+    // 스트리밍 bulk 범위 IO다(AS 20.6 1 — null이면 OpenStreamedBulk가 Unsupported). 쓰려면 로더
+    // worker(loader.worker)가 있어야 한다. 이 객체보다 오래 살아야 한다.
+    StreamedBulkIo* streamedIo = nullptr;
+    // 진행 IO 수 상한이다(0은 InvalidArgument).
+    uint32 streamedMaxInFlight = StreamedBulkMaxInFlight;
 };
 
 struct AssetManagerPumpBudget {
@@ -369,6 +379,16 @@ public:
     Result<AssetLease> LoadBlocking(const AssetRequest& request, const char* site,
                                     AssetDiagnostic* failure = nullptr) noexcept;
 
+    // lease를 하나 더 만든다(같은 상주 단위 — 11.7절 14, 렌더 lane이 GPU 완료까지 쥐는 사본 등).
+    // 복제본은 scope가 없어 원본 scope Revoke와 무관하게 상주를 붙잡는다(놓은 뒤 다음 Pump에서
+    // 풀린다). Game 스레드. 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown,
+    // 회수·무효·다른 AssetManager의 lease StaleHandle, 할당 실패.
+    //
+    // 사용 예:
+    //   auto copy = manager.DuplicateLease(lease);
+    //   if (copy) { renderPacket.lease = Move(copy.Value()); }
+    Result<AssetLease> DuplicateLease(const AssetLease& lease) noexcept;
+
     // 대상이 준비되면 run을, 실패하면 fail을 Pump에서 정확히 한 번 부른다(11.7절 9).
     // 오류: Fail 정책이고 상주가 아니면 NotReady(run·fail 모두 부르지 않는다), Revoke된 scope
     // ScopeClosed, 보류 큐 상한 CapacityExceeded, RequestAsset의 오류, 빈 함수 InvalidArgument.
@@ -389,10 +409,25 @@ public:
     Result<void> OnReady(PrimaryAssetTicket& ticket, TaskLane lane,
                          PrimaryReadyCallback&& callback) noexcept;
 
-    // 대표·지정 bundle 구성원의 Hard 전이 폐포에 대한 매니페스트 packageBytes·bulkRawBytes 합이다
-    // (로드하지 않는다). 오류는 LoadPrimaryAsset의 인자 오류와 같고, 할당 실패는 그 오류다.
+    // 대표·지정 bundle 구성원의 Hard 전이 폐포에 대한 매니페스트 packageBytes·bulkRawBytes·
+    // sidecarBytes 합이다(로드하지 않는다). 오류는 LoadPrimaryAsset의 인자 오류와 같고, 할당 실패는
+    // 그 오류다.
     Result<AssetFootprint> EstimatePrimaryAsset(AssetId asset,
                                                 Span<const StringView> bundles) const noexcept;
+
+    // lease가 가리키는 에셋 패키지의 스트리밍 bulk(sidecar) 하나를 연다(AS 20.6 3 — IO 없음, 첫
+    // Read가 worker에서 파일을 연다). 손잡이는 패키지가 아니라 계수된 sidecar 파일을 쥐어 lease
+    // 반납 뒤에도 읽는다. AssetManager 파괴 전에 놓아야 한다.
+    //
+    // 사용 예:
+    //   auto bulk = manager.OpenStreamedBulk(lease, clip->payload);
+    //   if (bulk) { auto handle = bulk.Value().Read(0, buffer.View(), BulkReadPriority::Normal,
+    //                                               OnLoaded, &state); }
+    //
+    // 오류(검사 순서): WrongThread, Shutdown 뒤 ShuttingDown, 범위 IO 없음 Unsupported, 회수·무효
+    // lease StaleHandle, 빈 ref InvalidArgument, 없는 bulkId NotFound, 다른 값 TypeMismatch, 패키지
+    // 안 bulk Unsupported, 할당 실패.
+    Result<StreamedBulk> OpenStreamedBulk(const AssetLease& lease, const BulkDataRef& ref) noexcept;
 
     // 보류 명령을 취소한다(fail에 Cancelled를 다음 Pump에서 한 번). 이미 끝났으면 무동작.
     // 오류: WrongThread, 무효 handle StaleHandle.
@@ -438,3 +473,7 @@ private:
 };
 
 } // namespace rocks
+
+// AssetLease는 lane 전달 가능하다(11.7절 14 — 받는 lane은 이동·소멸만, 소멸은 해제 큐로 다음 Pump가
+// 반영한다).
+ROCKS_LANE_TRANSFERABLE(rocks::AssetLease);

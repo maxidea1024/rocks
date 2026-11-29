@@ -1,0 +1,86 @@
+#pragma once
+
+#include <AssetCooker/CookProcessor.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/UniquePtr.h>
+#include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialShaderBundleTable.h>
+#include <MaterialSchema/MaterialAttributeTable.h>
+#include <ShaderCore/ShaderFormatFacts.h>
+
+// Material 쿠킹 처리기다(Docs/Design/MaterialSystem 12.8절 MS3d3). 쿠킹 대상 머티리얼의 번역 입력을
+// 모으고, (품질, 셰이더 형식) 대상마다 번역 너겟을 찾거나 번역해(결과 공유·verify 포함) 파라미터
+// 표·artifact·(형식, 품질) 표를 쿠킹 패키지에 쓰고, 셰이더 묶음 Record를 (AssetId, cookKey)로
+// 너겟에 둔다. 에디터 객체는 바꾸지 않는다(쓰기 동안만 필드를 채우고 되돌린다 — CurveTable 처리기와
+// 같은 규칙).
+//
+// 사용 예(호스트 — 명령 동안 처리기를 쥔다):
+//   MaterialCookProcessor materials(allocator, formats, nullptr);
+//   (void)RegisterMaterialCookProcessor(&materials, table);
+//
+// 스레드: 쿠킹 실행기 스레드(Registry 소유 스레드) 전용이다.
+namespace rocks {
+
+// 처리기 정체다(artifact 배치·처리 규칙이 바뀌면 버전 Guid를 올린다).
+inline constexpr NuggetProcessorId MaterialCookProcessorId{
+    Guid{0x524f434b4d415443ull, 0x0000000000000001ull},
+    Guid{0x524f434b4d415456ull, 0x0000000000000001ull}};
+
+class ROCKS_MATERIALCOOK_API MaterialCookProcessor final : public CookProcessor {
+public:
+    // formats는 알려진 형식 정의 전부의 사실이다(등록 때는 프로필을 모르므로 Cook이 프로필 형식을
+    // 이 표에서 고른다 — 빌린다, 처리기보다 오래 산다). attributes는 custom 속성 표다(null이면
+    // 내장).
+    MaterialCookProcessor(Allocator& allocator, Span<const shader::ShaderFormatFacts> formats,
+                          const material::MaterialAttributeTable* attributes) noexcept;
+    ~MaterialCookProcessor() override;
+
+    MaterialCookProcessor(const MaterialCookProcessor&) = delete;
+    MaterialCookProcessor& operator=(const MaterialCookProcessor&) = delete;
+
+    // 형식 사실을 바꾼다(호스트가 등록 뒤 형식 정의를 읽어 넘긴다 — 빌린다).
+    void SetFormats(Span<const shader::ShaderFormatFacts> formats) noexcept {
+        formats_ = formats;
+    }
+
+    // 실행 안 셰이더 묶음 표다(null이면 너겟만 — 12.8절 MS3d4). 처리기가 만든 Record를
+    // (AssetId, cookKey)로 넣는다.
+    void SetBundleTable(MaterialShaderBundleTable* table) noexcept {
+        bundleTable_ = table;
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return MaterialCookProcessorId;
+    }
+
+    // 번역 결과를 바꾸지만 패키지 콘텐츠·SCC에 없는 입력의 서명이다(엔진 노드 정의 서명, custom
+    // 속성 표, 형식 사실 전부, 계약·형식 버전 — 12.8절 MS3d3 "정체·cookKey").
+    void WriteSettingsKey(NuggetKeyWriter& writer,
+                          const AssetIndexEntry& entry) const noexcept override;
+
+    // 오류: 대표 에셋이 Material이 아님 TypeMismatch, 의존 열기 없음·형식 사실 없음
+    // InvalidArgument, 참조 동기화 누락 MaterialReferencesOutOfSync, 번역 오류·파라미터 충돌
+    // MaterialTranslationFailed(detail = 진단 코드), 번역 의존이 모은 참조 밖
+    // MaterialDependencyUndeclared, verify 불일치 NuggetMismatch, 쓰기 오류, 할당 실패(진단
+    // None).
+    Result<void> Cook(CookContext& context) const noexcept override;
+
+private:
+    // Registry NamePool의 노드 카탈로그다(처음 Cook 때 만든다 — 키·모으기·번역이 같은 풀을 쓴다).
+    Result<const MaterialCookCatalog*> CatalogFor(NamePool& names) const noexcept;
+
+    Allocator* allocator_;
+    Span<const shader::ShaderFormatFacts> formats_;
+    const material::MaterialAttributeTable* attributes_;
+    mutable UniquePtr<MaterialCookCatalog> catalog_;
+    mutable NamePool* catalogNames_ = nullptr;
+    MaterialShaderBundleTable* bundleTable_ = nullptr;
+};
+
+// 쿠킹 처리기 등록이다(state = MaterialCookProcessor*, 명령 동안 산다). 오류: null state
+// InvalidArgument, CookProcessorTable::Register의 오류.
+ROCKS_MATERIALCOOK_API Result<void>
+RegisterMaterialCookProcessor(void* state, CookProcessorTable& table) noexcept;
+
+} // namespace rocks

@@ -2,6 +2,7 @@
 
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
+#include <MaterialCook/MaterialCookFormats.h>
 #include <TextureTools/TextureImport.h>
 
 // 제품 명령 실행 파일의 에셋 처리기·타입 hook 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).
@@ -37,7 +38,40 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    return RegisterCurveTableCookProcessor(&processors.curveTable, table);
+    if (auto registered = RegisterCurveTableCookProcessor(&processors.curveTable, table);
+        !registered) {
+        return registered;
+    }
+
+    // 머티리얼: 형식 정의 사실(처리기는 프로필 형식을 이 표에서 고른다)과 실행 안 셰이더 묶음 표다.
+    if (auto loaded =
+            LoadMaterialCookFormats(processors.formats.GetAllocator(), processors.formats);
+        !loaded) {
+        return loaded;
+    }
+
+    processors.material.SetFormats(processors.formats.View());
+    processors.material.SetBundleTable(&processors.bundles);
+    if (!processors.binding) {
+        auto binding = UniquePtr<MaterialCookRunBinding>::TryMake(processors.formats.GetAllocator(),
+                                                                  MaterialCookShaderBundles(),
+                                                                  &processors.bundles, nullptr);
+        if (!binding) {
+            return Result<void>::Failure(binding.Error());
+        }
+
+        if (!binding.Value()->Bound()) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        processors.binding = Move(binding.Value());
+    }
+
+    if (auto registered = RegisterMaterialCookProcessor(&processors.material, table); !registered) {
+        return registered;
+    }
+
+    return RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
 }
 
 Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,

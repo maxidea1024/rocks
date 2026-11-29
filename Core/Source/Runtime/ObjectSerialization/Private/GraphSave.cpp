@@ -309,6 +309,8 @@ Result<void> GraphEncodeContext::BeginBaseline(const TypeSchema& schema, Span<co
 void GraphEncodeContext::EndBaseline() noexcept {
     baselines_.Clear();
     overrides_ = nullptr;
+    forcedFirst_ = Guid{};
+    forcedSecond_ = Guid{};
 }
 
 Result<bool> GraphEncodeContext::BeginStructBaseline() noexcept {
@@ -385,6 +387,10 @@ Result<bool> GraphEncodeContext::OmitCurrent(uint32 wire, Span<const uint8> payl
         }
 
         return Result<bool>::Success(header.Value().fieldCount == 0);
+    }
+
+    if (field.id != Guid{} && (field.id == forcedFirst_ || field.id == forcedSecond_)) {
+        return Result<bool>::Success(false);
     }
 
     if (overrides_ != nullptr) {
@@ -586,6 +592,84 @@ private:
     usize fieldWeak_ = 0;
 };
 
+// 노드 하나의 차이 쓰기 기준 byte다(opened 거짓이면 기준 없이 전부 쓴다).
+struct NodeBaseline {
+    bool opened = false;
+    Span<const uint8> bytes{};
+};
+
+// 노드의 차이 쓰기 기준을 고른다(Docs/Design/Prefab 10.6절 — 노드별 기준): 생성 출처가
+// ClassSubobject이고 Outer가 집합 안 소유 노드(종류 1로 쓰일 노드)면 소유 클래스의 subobject 기본값
+// 레코드(이름 = 소유 필드 도구 이름인 항목), 그 밖은 그 구체 클래스의 레코드다. 레코드가 없는
+// 타입(불완전 배치·손 함수표 — 소유 클래스·subobject 타입 포함)은 기준 없이 전부 쓴다.
+Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& registry,
+                                        const ObjectAccessContext& access, Array<SaveNode>& nodes,
+                                        usize nodeIndex, GraphEncodeContext& context,
+                                        ClassDefaultsConfiguration configuration) noexcept {
+    using Out = Result<NodeBaseline>;
+    const ObjectHandle handle = nodes[nodeIndex].handle;
+    const uint32 owner =
+        nodes[nodeIndex].outer != ObjectHandle{} ? context.LocalOf(nodes[nodeIndex].outer) : 0;
+    if (owner != 0 && nodes[owner - 1].lease.Schema().subobjects.Size() != 0) {
+        auto origin = registry.GetOrigin(access, handle);
+        if (!origin) {
+            return Out::Failure(origin.Error());
+        }
+
+        if (origin.Value() == ObjectOrigin::ClassSubobject) {
+            // 이름은 NodeTable 이름 버퍼(이미 모았다)에서 읽고, NodeTable을 쓰지 않으면
+            // Registry에서 읽는다(선언 subobject는 그때 가리기가 거부하지만 기준은 먼저 정한다).
+            String fetched(allocator);
+            StringView name(context.Names().Data() + nodes[nodeIndex].nameOffset,
+                            nodes[nodeIndex].nameBytes);
+            if (nodes[nodeIndex].nameBytes == 0) {
+                if (auto named = registry.GetName(access, handle, fetched); !named) {
+                    return Out::Failure(named.Error());
+                }
+
+                name = fetched.View();
+            }
+
+            const TypeLease& ownerLease = nodes[owner - 1].lease;
+            const TypeSchema& ownerSchema = ownerLease.Schema();
+            for (usize index = 0; index < ownerSchema.subobjects.Size(); ++index) {
+                const Guid id = ownerSchema.subobjects[index].id;
+                for (const FieldSchema& field : ownerSchema.fields) {
+                    const Span<const char> fieldName = EffectiveToolName(field);
+                    if (field.id != id || StringView(fieldName.Data(), fieldName.Size()) != name) {
+                        continue;
+                    }
+
+                    ClassDefaultsDiagnostic why;
+                    auto entries = AcquireSubobjectDefaults(ownerLease, allocator, &why);
+                    if (!entries) {
+                        if (IsClassWithoutDefaults(why.reason)) {
+                            return Out::Success({});
+                        }
+
+                        return Out::Failure(entries.Error());
+                    }
+
+                    return Out::Success({true, entries.Value()[index].Record(configuration)});
+                }
+            }
+        }
+    }
+
+    ClassDefaultsDiagnostic why;
+    auto defaults = AcquireClassDefaults(nodes[nodeIndex].lease, allocator, &why);
+    if (defaults) {
+        return Out::Success({true, defaults.Value()->Record(configuration)});
+    }
+
+    if (why.reason != ClassDefaultsReason::IncompleteLayout &&
+        why.reason != ClassDefaultsReason::ManualFields) {
+        return Out::Failure(defaults.Error());
+    }
+
+    return Out::Success({});
+}
+
 // 노드 하나의 필드를 encode해 Record를 만든다. fileBytes는 지금까지의 출력 byte 누계이고 이 노드의
 // Bytes(Record)와(NodeTable이면) 노드 항목, 외부 참조 위치 표 메모리를 더해 maxBytes와 비교한다.
 // 필드마다 외부 참조 위치를 필드 writer offset에서 Record offset으로 바꾼다.
@@ -616,6 +700,8 @@ Result<void> SaveNodeFields(Allocator& allocator, ObjectRegistry& registry,
     // 남은 파일 byte(이 노드의 Record 길이 prefix와 NodeTable 항목, 지금까지의 위치 표를 뺀 것)라
     // 넘칠 Record를 끝까지 만들지 않고, 노드 Record들의 합이 maxBytes로 묶인다(필드 writer도 같은
     // 한도로 연다).
+    // 선언 subobject 노드(종류 1)는 이름을 비워 쓰지만 가리기가 encode 뒤라 이름 byte를 그대로
+    // 청구한다(조금 넉넉하다 — maxBytes 경계에서만 차이).
     const usize entryBytes = nodeTable ? NodeEntryBytes + nodes[nodeIndex].nameBytes : 0;
     const usize firstPosition = context.PositionCount();
     usize reserved = 0;
@@ -636,22 +722,39 @@ Result<void> SaveNodeFields(Allocator& allocator, ObjectRegistry& registry,
     context.BeginObject(schema.id, static_cast<uint32>(nodeIndex), fileBytes);
     // 차이 쓰기(A5b): 그 구체 클래스의 기준 레코드를 연다. 레코드가 없는 타입은 전부 쓴다.
     if (baseline != GraphBaseline::None) {
-        ClassDefaultsDiagnostic why;
-        auto defaults = AcquireClassDefaults(nodes[nodeIndex].lease, allocator, &why);
-        if (defaults) {
-            const ClassDefaultsConfiguration configuration =
-                baseline == GraphBaseline::Editor ? ClassDefaultsConfiguration::Editor
-                                                  : ClassDefaultsConfiguration::Cooked;
+        const ClassDefaultsConfiguration configuration = baseline == GraphBaseline::Editor
+                                                             ? ClassDefaultsConfiguration::Editor
+                                                             : ClassDefaultsConfiguration::Cooked;
+        auto record = NodeBaselineRecord(allocator, registry, access, nodes, nodeIndex, context,
+                                         configuration);
+        if (!record) {
+            return Result<void>::Failure(record.Error());
+        }
+
+        if (record.Value().opened) {
             if (auto opened =
-                    context.BeginBaseline(schema, defaults.Value()->Record(configuration),
+                    context.BeginBaseline(schema, record.Value().bytes,
                                           overrides != nullptr ? overrides->Find(handle) : nullptr);
                 !opened) {
                 return opened;
             }
-        } else if (why.reason != ClassDefaultsReason::IncompleteLayout &&
-                   why.reason != ClassDefaultsReason::ManualFields) {
-            return Result<void>::Failure(defaults.Error());
         }
+
+        // 선언 subobject의 소유 구조 필드는 기준과 같아도 쓴다: 소유 객체의 Root 필드, 선언
+        // subobject의 부착 부모(Docs/Design/Prefab 10.4절).
+        const Guid root = schema.subobjects.Size() != 0 ? schema.subobjectRootField : Guid{};
+        Guid attach{};
+        if (schema.subobjectAttachField != Guid{}) {
+            auto origin = registry.GetOrigin(access, handle);
+            if (!origin) {
+                return Result<void>::Failure(origin.Error());
+            }
+
+            attach = origin.Value() == ObjectOrigin::ClassSubobject ? schema.subobjectAttachField
+                                                                    : Guid{};
+        }
+
+        context.SetForcedFields(root, attach);
     }
 
     RecordBuilder record(allocator, schema.id, schema.version, recordLimits);
@@ -791,6 +894,12 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
     // (노드 encode 순서와 무관한 결과 — 리플렉션 B9 5.1절).
     if (auto resolved = context.ResolveWeakDeferrals(); !resolved) {
         return Output::Failure(resolved.Error());
+    }
+
+    if (auto classified = ClassifyDeclaredSubobjects(nodes, context, registry, access,
+                                                     options.writeNodeTable, budget.Value());
+        !classified) {
+        return Output::Failure(classified.Error());
     }
 
     Array<uint32> outers(allocator);

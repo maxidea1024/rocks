@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRefs.h>
@@ -24,11 +25,14 @@ enum class AttachmentRule : uint8 {
     SnapToTarget
 };
 
-// 위치·회전·scale 성분마다의 부착 규칙이다(UE FAttachmentTransformRules).
+// 위치·회전·scale 성분마다의 부착 규칙이다(UE FAttachmentTransformRules). weldSimulatedBodies면
+// 붙인 뒤 물리 body를 부모 body에 합친다(UE bWeldSimulatedBodies — 기본 거짓, Docs/Design/
+// PhysicsModule 7.1.23절).
 struct AttachmentRules {
     AttachmentRule location = AttachmentRule::KeepRelative;
     AttachmentRule rotation = AttachmentRule::KeepRelative;
     AttachmentRule scale = AttachmentRule::KeepRelative;
+    bool weldSimulatedBodies = false;
 
     static constexpr AttachmentRules KeepRelativeTransform() noexcept {
         return {};
@@ -67,30 +71,17 @@ enum class TransformSpace : uint8 {
 };
 
 // Component의 경계다(UE FBoxSphereBounds — 위치 cm). 상자는 origin ± boxExtent이고 구는 origin
-// 중심 반지름 sphereRadius다.
-struct ComponentBounds {
-    Vec3d origin;
-    Vec3d boxExtent;
-    double sphereRadius = 0.0;
-};
+// 중심 반지름 sphereRadius다. 식과 구 반지름 규칙(BoundsSphereRule)은 Core BoxSphereBounds다.
+using ComponentBounds = BoxSphereBounds<double>;
 
-// 옮긴 bounds의 구 반지름 규칙이다(UE 클래스마다 식이 다르다 — Docs/Design/EngineRuntime 24.3.6·
-// 25.7절).
-enum class BoundsSphereRule : uint8 {
-    // min(R × 3×3 부분의 최대 열 길이, |새 extent|)(UE FBoxSphereBounds::TransformBy — Shape).
-    TransformedSphere,
-    // |새 extent|(UE FBoxSphereBounds(FBox::TransformBy) — 스플라인).
-    BoxExtent
-};
-
-// 지역 bounds를 affine 행렬(행 벡터 규약)로 옮긴다(UE FBoxSphereBounds::TransformBy(FMatrix) —
-// Core/Public/Math/BoxSphereBounds.h:498, Docs/Design/EngineRuntime 24.3.6절). 중심은 행렬로
-// 옮기고, extent는 |E.x·행0| + |E.y·행1| + |E.z·행2|, 구 반지름은 rule을 따른다(TransformedSphere는
-// UE가 행 0–2의 성분별 제곱합 — 열 길이 — 을 쓴다). CalcBounds 재정의(Shape·스플라인·메시 계열)가
-// 쓴다.
-ROCKS_WORLD_API ComponentBounds
+// 지역 bounds를 affine 행렬(행 벡터 규약)로 옮긴다(Core TransformBoxSphereBounds — UE
+// FBoxSphereBounds::TransformBy(FMatrix), Docs/Design/EngineRuntime 24.3.6절). CalcBounds
+// 재정의(Shape·스플라인·메시 계열)가 쓴다.
+inline ComponentBounds
 TransformComponentBounds(const ComponentBounds& local, const Mat4d& localToWorld,
-                         BoundsSphereRule rule = BoundsSphereRule::TransformedSphere) noexcept;
+                         BoundsSphereRule rule = BoundsSphereRule::TransformedSphere) noexcept {
+    return TransformBoxSphereBounds(local, localToWorld, rule);
+}
 
 // Transform 계층을 가진 Component다. 부모 기준 상대 Transform을 저장하고 월드 행렬은 필요할 때
 // 계산한다(dirty 플래그). 렌더·물리·카메라 Component의 기반이다.
@@ -131,7 +122,9 @@ TransformComponentBounds(const ComponentBounds& local, const Mat4d& localToWorld
 //   안에서 호출해도 된다.
 // - World 장부 밖 객체(HasWorld()가 거짓 — 그래프 로드 등)의 계층 API(AttachTo·Detach)는
 //   InvalidArgument다. 상대 Transform 설정·월드 행렬 계산은 부모가 없으므로 된다.
-ROCKS_CLASS()
+// - 선언 subobject(Actor 주석)의 부착 부모는 attachParent에 쓰인다(SubobjectAttach — Docs/Design/
+//   Prefab 10.2절). SpawnActor가 그 값으로 계층을 만든다.
+ROCKS_CLASS(SubobjectAttach = "attachParent")
 class ROCKS_WORLD_API SceneComponent : public Component {
     ROCKS_GENERATED_BODY()
 
@@ -321,6 +314,21 @@ protected:
     virtual void OnVisibilityChanged() noexcept {
     }
 
+    // 부모에서 떼기 직전(Detach, 다른 부모에 붙이기 — 링크를 바꾸기 전)에 불린다(UE
+    // DetachFromComponent의 UnWeldFromParent — PhysicsModule 7.1.23절).
+    virtual void OnDetachingFromParent() noexcept {
+    }
+
+    // 붙인 뒤(transform 통지 다음) 불린다(UE AttachToComponent의 weld — 7.1.23절).
+    virtual void OnAttachedToParent(const AttachmentRules&) noexcept {
+    }
+
+    // 지금 OnTransformUpdated가 부모의 변경에서 전해진 것인지다(UE EUpdateTransformFlags::
+    // PropagateFromParent — 7.1.23절). OnTransformUpdated 안에서만 의미가 있다.
+    bool IsTransformUpdateFromParent() const noexcept {
+        return transformFromParent_;
+    }
+
     // Render 시스템 상태가 있으면 다시 보내기를 표시한다(실패는 무시 — 다음 변경이 다시 표시한다).
     // 데이터 컴포넌트 setter가 값이 바뀐 뒤 부른다(Docs/Design/EngineRuntime 24.1절).
     void MarkRenderStateDirtyIfPresent() noexcept;
@@ -375,6 +383,8 @@ protected:
     // 7.1.11절).
     ROCKS_NATIVE() bool overlapUpdateDeferred_ = false;
     ROCKS_NATIVE() bool overlapUpdateSkipped_ = false;
+    // 부모의 변경을 전해 받는 중이다(IsTransformUpdateFromParent).
+    ROCKS_NATIVE() bool transformFromParent_ = false;
 
 private:
     // 자신과 자손에 OnTransformUpdated를 부르고 bounds·Render 상태를 표시한 뒤 overlap을

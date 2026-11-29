@@ -63,6 +63,39 @@ constexpr FeatureDefine FeatureDefines[] = {
     {ShaderFeatureTypedUavLoad, "ROCKS_FEATURE_TYPED_UAV_LOAD"},
     {ShaderFeatureDebugPixelUav, "ROCKS_FEATURE_DEBUG_PIXEL_UAV"}};
 
+// 플랫폼 분류 정의(SC10, 개정 73)다. 분류마다 늘 0·1로 정의한다(UE DDSPI bIsMobile·bIsPC·bIsConsole
+// — 서로 독립, GLES31_PC는 MOBILE과 PC 둘 다 1).
+struct PlatformClassDefine {
+    uint32 bit;
+    const char* name;
+};
+
+constexpr PlatformClassDefine PlatformClassDefines[] = {
+    {ShaderPlatformClassMobile, "ROCKS_PLATFORM_MOBILE"},
+    {ShaderPlatformClassPc, "ROCKS_PLATFORM_PC"},
+    {ShaderPlatformClassConsole, "ROCKS_PLATFORM_CONSOLE"}};
+
+constexpr uint32 DefinedPlatformClasses() noexcept {
+    uint32 bits = 0;
+    for (const PlatformClassDefine& platformClass : PlatformClassDefines) {
+        bits |= platformClass.bit;
+    }
+
+    return bits;
+}
+
+static_assert(DefinedPlatformClasses() == AllShaderPlatformClasses,
+              "every shader platform class needs a ROCKS_PLATFORM_ define (SC10)");
+
+// 기능 등급 정의(SC10, 개정 73)다. 셋 가운데 형식 등급 하나만 1이다(머티리얼 CapabilityTier 조건 값
+// — Renderer 21.6.1절).
+constexpr const char* CapabilityTierDefines[] = {
+    "ROCKS_CAPABILITY_TIER_MOBILE", "ROCKS_CAPABILITY_TIER_SM5", "ROCKS_CAPABILITY_TIER_SM6"};
+
+static_assert(sizeof(CapabilityTierDefines) / sizeof(CapabilityTierDefines[0]) ==
+                  static_cast<usize>(ShaderCapabilityTier::Sm6) + 1,
+              "every capability tier needs a ROCKS_CAPABILITY_TIER_ define (SC10)");
+
 constexpr uint32 DefinedFeatures() noexcept {
     uint32 bits = 0;
     for (const FeatureDefine& feature : FeatureDefines) {
@@ -208,6 +241,17 @@ ShaderSourceStatus BuildShaderPreprocessDefines(const ShaderFormatDefinition& fo
     for (const FeatureDefine& feature : FeatureDefines) {
         add(StringView(), StringView(feature.name),
             (format.features & feature.bit) != 0 ? StringView("1") : StringView("0"));
+    }
+
+    for (const PlatformClassDefine& platformClass : PlatformClassDefines) {
+        add(StringView(), StringView(platformClass.name),
+            (format.platformClasses & platformClass.bit) != 0 ? StringView("1") : StringView("0"));
+    }
+
+    for (usize tier = 0; tier < sizeof(CapabilityTierDefines) / sizeof(CapabilityTierDefines[0]);
+         ++tier) {
+        add(StringView(), StringView(CapabilityTierDefines[tier]),
+            tier == static_cast<usize>(format.capabilityTier) ? StringView("1") : StringView("0"));
     }
 
     for (const ShaderDefine& define : jobDefines) {

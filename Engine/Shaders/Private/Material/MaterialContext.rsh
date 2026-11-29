@@ -11,7 +11,7 @@
 
 // UV channel and custom interpolant vector limits (Docs/Design/MaterialSystem 6.9).
 #define MATERIAL_MAX_TEXCOORDS 8
-#define MATERIAL_MAX_INTERPOLANT_VECTORS 16
+#define MATERIAL_MAX_INTERPOLANT_VECTORS 4
 
 // Supply flags (0 unless the pass defines them).
 #ifndef MATERIAL_SUPPLY_VIEW

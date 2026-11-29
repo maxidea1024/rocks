@@ -6,17 +6,21 @@
 #include <Material/MaterialBase.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/ParameterCollection.h>
+#include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialAssetReference.h>
+#include <MaterialSchema/MaterialFormatArtifact.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
+#include <Texture/Texture.h>
 
 // 그래프를 가진 머티리얼 에셋이다(Docs/Design/MaterialSystem 4.2·4.6·19.9절, UE UMaterial).
 namespace rocks {
 
-// 그래프(EditorOnly)와 기본 속성·사용 대상·물리 재질 필드를 가진다. 쿠킹 데이터(번역 결과)는 MS3이
-// 더한다.
+// 그래프(EditorOnly)와 기본 속성·사용 대상·물리 재질 필드, 쿠킹 데이터(파라미터 표·artifact —
+// 쿠킹 처리기가 쓰기 동안만 채운다, 12.8절 MS3d2)를 가진다.
 //
 // 사용 예:
 //   auto material = package.NewAsset<Material>(...);
@@ -33,8 +37,9 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
           graph(allocator), layout(allocator),
 #endif
-          usage(allocator), parameterCollections(allocator),
-          renderTracePhysicalMaterials(allocator) {
+          usage(allocator), parameterCollections(allocator), referencedTextures(allocator),
+          renderTracePhysicalMaterials(allocator), parameters(allocator), artifacts(allocator),
+          formatArtifacts(allocator) {
     }
 
     // ---- 에디터 데이터 ----
@@ -53,6 +58,11 @@ public:
     // 그래프의 컬렉션 노드가 쓰는 파라미터 컬렉션(Hard — 실행 때 layout·기본값을 함께
     // 로드, 4.4·4.6.1절) 이다. 번역이 그래프에서 채운다.
     ROCKS_PROPERTY() ObjectRefArray<ParameterCollection> parameterCollections;
+    // 그래프와 그 함수·레이어 닫힘이 참조하는 텍스처(Hard — UE FMaterialCachedExpressionData::
+    // ReferencedTextures)다. 참조 동기화(MaterialCook SyncMaterialReferences — 12.8절 MS3c)가
+    // 채우고 쿠킹이 번역 결과의 텍스처가 이 안에 있는지 대조한다. 그래프 텍스처가 쿠킹 대상과
+    // cookKey에 드는 길이다.
+    ROCKS_PROPERTY() ObjectRefArray<Texture> referencedTextures;
     // TODO(MPQ-PhysicalMaterial): 물리 재질 에셋이 생기면 Hard 참조로 바꾸지 않고 대상 클래스를
     // 검사한다 (UE PhysMaterial·PhysMaterialMask·RenderTracePhysicalMaterialOutputs).
     ROCKS_PROPERTY() material::MaterialAssetReference physicalMaterial;
@@ -64,6 +74,16 @@ public:
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 경로용 대체 머티리얼(UE
     // NaniteOverrideMaterial).
     ROCKS_PROPERTY() material::MaterialAssetReference virtualizedGeometryOverride;
+
+    // ---- 쿠킹 데이터(12.4절, 12.8절 MS3d2) — 에디터 패키지에서는 빈다, 쿠킹 처리기가 쓰기 동안만
+    // 채운다 ----
+    // 머티리얼 파라미터 표다(ParameterKey 순 — 모든 artifact의 파라미터 합집합, UE cached
+    // expression data의 파라미터 목록).
+    ROCKS_PROPERTY() Array<material::MaterialParameterInfo> parameters;
+    // 번역 결과마다 하나(정규 byte가 같은 결과는 하나)다.
+    ROCKS_PROPERTY() Array<material::MaterialArtifact> artifacts;
+    // (셰이더 형식, 품질) → artifact 번호다(대상 순).
+    ROCKS_PROPERTY() Array<material::MaterialFormatArtifact> formatArtifacts;
 };
 
 } // namespace rocks

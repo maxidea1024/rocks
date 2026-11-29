@@ -17,9 +17,10 @@ public:
     explicit ReflectionCapture(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
-    // root(반사 캡처 컴포넌트)다. PreAwake 전에는 비어 있다.
-    ObjectHandle CaptureComponentHandle() const noexcept {
-        return RootComponent();
+    // 반사 캡처 컴포넌트다(UE AReflectionCapture::CaptureComponent). 파생이 선언 subobject 필드를
+    // 돌려준다(Docs/Design/Prefab 10.7절 — SpawnActor부터 있고 파괴되면 null). 기반은 null이다.
+    virtual ObjectHandle CaptureComponentHandle() const noexcept {
+        return ObjectHandle{};
     }
 };
 

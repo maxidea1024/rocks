@@ -51,6 +51,21 @@ struct MaterialTraitOverrides {
     // 집합에 같은 이름이 있으면 removed가 이긴다.
     ROCKS_PROPERTY() Array<Name> addedVertexInputs;
     ROCKS_PROPERTY() Array<Name> removedVertexInputs;
+
+    // 덮는 칸이 하나라도 있는가(있으면 static 변형이다 — UE BasePropertyOverridesHash, 9.5절).
+    bool HasOverrides() const noexcept {
+        return opacityMaskClipValue.HasValue() || blendMode.HasValue() || shadingModel.HasValue() ||
+               ditheredLodTransition.HasValue() || castDynamicShadowAsMasked.HasValue() ||
+               twoSided.HasValue() || thinSurface.HasValue() ||
+               outputTranslucentVelocity.HasValue() || hasPixelAnimation.HasValue() ||
+               enableTessellation.HasValue() || displacementMagnitude.HasValue() ||
+               displacementCenter.HasValue() || enableDisplacementFade.HasValue() ||
+               displacementFadeStartSizePixels.HasValue() ||
+               displacementFadeEndSizePixels.HasValue() || maxWorldPositionOffset.HasValue() ||
+               surfaceCacheSharing.HasValue() || blendableLocation.HasValue() ||
+               blendablePriority.HasValue() || !addedVertexInputs.IsEmpty() ||
+               !removedVertexInputs.IsEmpty();
+    }
 };
 
 } // namespace rocks::material

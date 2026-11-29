@@ -22,7 +22,7 @@
 ### 9.2 식별
 
 `ParameterKey = { ownerAssetId, ParameterId, scope }`.
-- **ownerAssetId** = 파라미터 노드가 있는 에셋(머티리얼 또는 함수)이다. 계획 14.7절의 "MaterialAssetId·ParameterId·layer instance 경로·function call-site NodeId 경로"와 같다.
+- **ownerAssetId** = 파라미터 노드가 있는 에셋(머티리얼 또는 함수 — 함수 인스턴스를 거쳐 부른 함수면 호출된 인스턴스, MaterialSample로 펼친 머티리얼이면 그 머티리얼, 12.8절 MS3d1)이다. 계획 14.7절의 "MaterialAssetId·ParameterId·layer instance 경로·function call-site NodeId 경로"와 같다.
 - **scope** = 전역 | 함수 호출 경로(호출 위치 NodeId 목록) | 레이어(레이어 Guid, 그 안의 호출 경로) | 혼합(혼합 Guid, 그 안의 호출 경로).
 - 계획 14.7절대로 함수 안 파라미터는 **호출 위치마다 독립**이다. 같은 함수를 두 번 부르면 두 파라미터다. 여러 호출이 공유해야 하는 파라미터는 파라미터 노드의 "공유" 표시로 전역 scope에 둔다. 이것은 UE와 다르다(9.1절: UE는 같은 이름이면 합쳐진다).
 - **이름**은 표시·검색용이다. 인스턴스 에디터는 이름과 그룹으로 보여 주고, 저장은 키로 한다. 같은 scope의 같은 이름은 V8 오류다.
@@ -53,7 +53,7 @@
 - **상수 식 프로그램**(`MaterialConstants::steps`): 모든 `Uniform` 빈도 출력을 함께 계산하는 명령열 하나다. 명령은 모듈 번호 순 IR 값이고 피연산자는 앞 명령 번호이며 형식 버전을 가진다(6.10절 MS2c2 — 스택 기계는 버렸다).
   - 명령: 상수, 파라미터 읽기(모듈 파라미터 표 번호), 그리고 UE가 uniform 식으로 접는 연산과 같은 목록(사칙·Min·Max·Abs·Floor·Ceil·Round·Truncate·Frac·Saturate·Sign·Sqrt·Reciprocal·Length·Normalize·Dot·Cross·삼각·역삼각·Exp·Log 계열·Fmod·Modulo·Negate·Clamp·swizzle·구성·Float↔Double). Lerp·Pow·비교·선택은 UE처럼 접지 않는다(셰이더가 계산하고 피연산자가 출력이 된다). 컬렉션 값은 World마다 실행 중에 바뀌므로 명령이 아니라 컬렉션 cbuffer 읽기다.
   - UE preshader opcode(`RE/Public/Shader/Preshader.h:19–75`)와 같은 연산 집합이다.
-  - 텍스처 크기는 명령이 아니라 텍스처 slot의 논리 크기 상수다(7.4절, TextureStreaming 5.3절).
+  - 텍스처 크기는 텍스처 slot의 논리 크기를 읽는 프로그램 명령(TextureSize)이다 — 셰이더는 그 결과 상수를 읽는다(7.4절, TextureStreaming 5.3절).
   - 실행은 float32이고 Double 값만 double이다(LWC 파라미터 — UE도 double 두 칸이다). 실행 결과는 쿠킹 바이트가 아니므로 결정성 규칙(AssetSystem 10절) 대상이 아니다. 다만 같은 실행 파일에서는 같은 입력에 같은 결과를 낸다(멀티스레드 평가도 순서 무관).
 - **상수 블록 layout**(`MaterialConstants`): 머티리얼 컴파일러가 7.4절 5항 규칙으로 정한다.
   - 순서: float 계열 slot(상수 식 출력을 크기 큰 것부터, 같은 크기는 값 번호 순으로 채움, Double은 tile·offset 두 칸) → int·uint slot → bool 비트 slot. MS2c2는 float 계열만 낸다(프로그램 값이 Float·Double뿐이다). int·uint·bool slot은 Dynamic Bool 파라미터(MAT2)가 생길 때 더한다.
@@ -63,9 +63,20 @@
 - **평가 위치.** 렌더 lane이 `MaterialRenderState`마다 (파라미터 version, 컬렉션 version)이 바뀐 때만 상수 식을 실행하고 상수 블록을 채운다(UE와 같은 위치, 9.1절). 게임 lane은 바뀐 파라미터 값만 프레임 packet으로 보낸다(RenderBase 1절 "불변 값 묶음"). 평가가 많으면 CP2 병렬 실행을 쓴다(구현 때 측정).
 - **상수 블록 수명.** 머티리얼 렌더 상태의 상수 블록은 `Persistent`(RenderBase 9.4절)다. 값이 바뀌면 새 블록을 할당하고 이전 블록은 `Retire`한다(진행 중 프레임이 읽고 있을 수 있다). GLES는 CPU 사본이고 업로드 판단은 RenderBase 9.4절대로다.
 
+**MS4a 런타임 평가(MaterialRuntime — Renderer 17.1절 "MS4 최소", 개정 47).** 렌더 lane이 쓰는 순수 계산만 둔다(장치·상수 블록 할당·업로드는 RS0b 렌더러 몫). 모듈 `MaterialRuntime`(Engine Runtime, 의존 MaterialSchema·Core — 3.2절 표의 RenderBase·ShaderCore·GraphicsTypes 의존은 셰이더 집합 열기·상수 블록을 더할 때 붙인다).
+- **렌더 상태** `MaterialRenderState`: artifact traits를 `ReadMaterialShaderTraitsFixed`(할당 없음)로 읽은 domain·blendMode·twoSided·shadingModels·usesOpacityMask·usesWpo·usesPdo·castsShadow·engineDefaultMaterial과 `floatVectors`·텍스처 slot 수다. `MakeMaterialRenderState(artifact, out)` — traits 손상은 CorruptData. 마스크 기준값은 생성 원문 정의(`MATERIAL_OPACITY_MASK_CLIP`)라 상태에 없다.
+- **상수 평가** `EvaluateMaterialConstants(artifact, inputs, workspace, out)`: `out`은 `floatVectors × 4` float(상수 블록 byte 그대로 — float4 배열). 명령 번호 순으로 한 번 실행하고(피연산자는 앞 명령 — 로드 검증 `ValidateMaterialArtifact`가 보장, 평가도 범위를 다시 보고 위반은 CorruptData), slot마다 그 명령 값의 성분을 `vector·firstComponent`에 쓴다. `workspace`는 명령마다 값 4칸을 담는 재사용 버퍼(`MaterialConstantWorkspace` — 처음 크기를 맞춘 뒤 할당 없음)다.
+  - 입력 `MaterialConstantInputs`: 파라미터 값 표(`Span<const MaterialParameterInfo>` — 지금은 `Material::parameters` 기본값, 인스턴스 override 평탄화는 MS6)와 텍스처 slot마다 크기(`MaterialTextureExtent` x·y·z — 수는 slot 수와 같아야 하고 아니면 InvalidArgument, 텍스처가 없는 slot은 0 — 렌더러가 해석한 텍스처의 크기, UE `GetResource()->GetSizeX/Y/Z`).
+  - 값 형: Float 명령은 float32로, Double 명령은 double로 계산한다(UE `FValue` 성분 형). 결과 성분 수는 명령 `components`다. 피연산자가 1성분이면 넓히고 성분 수 밖은 0이다(UE `AsType` — 컴파일러는 같은 형만 만든다). 연산별 피연산자 수(`MaterialConstantOperandCount`)·TextureSize 모드는 로드 검증과 평가가 같은 규칙으로 본다.
+  - 연산 의미(UE `ShaderValue.cpp:965–1013`·`Preshader.cpp`): Divide·Reciprocal·Fmod·Modulo는 안전 제수(|x| < 1e-5면 부호대로 ±1e-5 — UE `GetSafeDivisor`, 0은 +), Fmod·Modulo는 그 뒤 C fmod(UE `FMath::Fmod` — |y| ≤ 1e-8이면 0), Round = floor(x + 0.5), Frac = x − floor(x), Sign = −1·0·1, Saturate = clamp(x, 0, 1), Clamp = min(max(x, lo), hi)(UE preshader `ShaderValue.cpp:1569–1572` — lo > hi면 hi), Min·Max = UE `(a < b)`, Abs = UE `(x < 0) ? −x : x`(−0 유지), Asin·Acos는 [−1, 1]로 자른 뒤(UE `FMath`), Exp2 = pow(2, x), Log2 = ln(x) × 1/ln 2(UE `FMath` 상수), Length = sqrt(dot), Normalize = x × 1/sqrt(max(dot, 1e-5²))(UE `NormalizeInPlace`), Log10 = ln(x)·(1/ln 10), Atan2(y, x), Splat·Swizzle(즉시값 2 bit씩 — 피연산자 성분 수 밖이면 0)·Append·Convert(Float↔Double — Double→Float은 float 반올림), Parameter = 표의 `defaults[0..components)`, Texture = slot 번호(TextureSize의 피연산자), TextureSize Logical = (x, y, z), Texel = (1/x, 1/y, z > 0 ? 1/z : 0) — 텍스처가 없으면(크기 0) UE처럼 (0, 0, 0).
+  - slot 종류: Value는 값 성분(Double 값이면 float로), DoubleTile·DoubleOffset은 tile = floor(v / `MaterialDoubleTileSize` + 0.5)(double로 — 생성 원문 상수·`MaterialDouble.rsh`와 같은 규칙. UE `GetTileFor`는 float로 바꾼 뒤 floor해 큰 값 경계에서 다를 수 있다), offset = v − tile × 크기를 float로 쓴다.
+  - 결정성: 같은 실행 파일·같은 입력이면 같은 byte다(분기·순서가 입력에만 기댄다). 쿠킹 byte가 아니므로 플랫폼 사이 같음은 요구하지 않는다.
+- **텍스처 slot 해석** `MaterialTextureReference(artifact, parameters, slot)`: 파라미터 slot이면 그 파라미터의 기본 텍스처 번호(`MaterialParameterInfo::texture` — 파라미터 번호가 표 밖이면 NoMaterialReference), 아니면 slot의 `texture` — 둘 다 `Material::referencedTextures` 번호다(없으면 NoMaterialReference — 렌더러는 Error 로그와 엔진 기본 텍스처, RenderBase 대체 규칙). 샘플러 상태는 slot `sampler`(텍스처 자기 샘플러·노드 샘플러)이고 장치 샘플러 선택은 렌더러 몫이다.
+- 시험(MS-T7 일부): 연산마다 UE 값 대조(안전 제수·Fmod 0·Normalize 0·Round 음수·Sign 0), 성분 넓히기, Double tile·offset 경계(±크기/2), TextureSize·TexelSize·텍스처 없음, 손상(피연산자 앞 번호 아님·slot 범위 밖·표 번호 밖) CorruptData, 출력 크기 InvalidArgument, 같은 입력 두 번 같은 byte, 렌더 상태·텍스처 slot 대상. 실제 쿠킹 artifact를 렌더러가 평가하는 사슬 시험은 RS0b 연결 때 둔다.
+
 ### 9.5 static 파라미터와 변형
 
-- static 값(Static Bool·Component Mask·Enum·컬렉션 참조·레이어 구성)과 **기본 속성 override**(블렌드 모드·양면·마스크 기준값·shading preset)를 인스턴스가 바꾸면 static 변형이 생긴다. UE도 기본 속성 override가 있으면 static 변형을 만든다(`RE/Private/Materials/MaterialInstance.cpp:2415–2424`, 키 `RE/Public/MaterialShared.h:1376` `BasePropertyOverridesHash`).
+- 부모가 있는 인스턴스가 static 값(Static Bool·Component Mask·Enum·컬렉션 참조·레이어 구성)이나 **변형을 만드는 기본 속성 override**(UE `HasOverridenBaseProperties`의 11칸 — 블렌드 모드·shading preset·양면·thin surface·dithered LOD·masked 그림자·반투명 velocity·pixel animation·테셀레이션·마스크 기준값·사용 대상, 12.8절 MS3d3)를 바꾸면 static 변형이 생긴다. maxWorldPositionOffset·displacement·surfaceCacheSharing·blendable 위치·우선순위 override는 변형을 만들지 않는다. UE도 기본 속성 override가 있으면 static 변형을 만든다(`RE/Private/Materials/MaterialInstance.cpp:2415–2424`, 키 `RE/Public/MaterialShared.h:1376` `BasePropertyOverridesHash`).
 - 변형은 부모 머티리얼 그래프 + 인스턴스 사슬의 static 값으로 번역한다. 번역 너겟 키에 정규화한 static 값 목록이 들어간다(12.2절).
 - static 변형이 없는 인스턴스는 부모 산출물(셰이더 집합)을 그대로 쓰고 자기 값 배열만 가진다.
 - 에디터는 static 값을 바꿀 때 "새 변형 컴파일" 비용을 표시한다(계획 14.5절 "static variant"). dynamic 값만 바꾸면 compile job은 0이다(계획 MT04).

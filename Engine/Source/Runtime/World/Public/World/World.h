@@ -414,9 +414,22 @@ public:
     // --- Actor ---
 
     // T를 만들어 Level에 넣고 레코드에 등록한다(Constructed). OnAwake 전이므로 Component
-    // 추가·설정을 할 수 있다. FinishSpawning까지 hook·Tick이 없다. Created 상태는 InvalidArgument,
-    // T가 등록되지 않았으면 NotFound, 종료 중이면 ShuttingDown, params.level이 이 World의 Level이
-    // 아니면 StaleHandle이다.
+    // 추가·설정을 할 수 있다. FinishSpawning까지 hook·Tick이 없다. T의 선언 subobject(Actor 주석 —
+    // Docs/Design/Prefab 10.7절)는 Actor와 같은 생성 트랜잭션에서 만들고(Outer = Actor, 이름 = 필드
+    // 도구 이름, 기본값 덮기 InitSubobjectDefaults) Component 장부·부착 계층까지 만든다. 하나라도
+    // 실패하면 Actor째 만들지 않는다(만든 객체는 파괴 요청한다).
+    //
+    // 오류: Created 상태는 InvalidArgument, T가 등록되지 않았으면 NotFound, 종료 중이면
+    // ShuttingDown, params.level이 이 World의 Level이 아니면 StaleHandle이다. 선언 subobject는 생성
+    // 오류 (CreateDeclaredSubobjects — InitSubobjectDefaults가 돌려준 오류 포함), 타입 규칙
+    // (AddComponent와 같다 — AlreadyExists·DependencyFailed·InvalidArgument, 게임 World의
+    // EditorOnly는 Unsupported), 부착 부모가 앞쪽 SceneComponent subobject가 아님(InvalidArgument),
+    // 할당 (OutOfMemory)이다. Static subobject가 Static 아닌 부모에 붙도록 선언됐으면 부착을 끊고
+    // 경고한다.
+    //
+    // 사용 예:
+    //   auto lamp = world.SpawnActorDeferred<Lamp>();   // Lamp의 선언 root·전구가 함께 생긴다
+    //   if (!lamp) { return Result<void>::Failure(lamp.Error()); }
     template <class T>
     Result<ObjectHandle> SpawnActorDeferred(const SpawnParams& params = {}) noexcept {
         static_assert(IsBaseOfV<Actor, T>);
@@ -585,6 +598,14 @@ public:
     // 이미 초기화됐으면 즉시 OnRegister·OnAwake·OnEnable을 부르고 OnStart는 Actor 시작 때 또는 다음
     // 프레임 시작에 부른다. OnRegister·OnAwake가 실패하거나 Tick 설정이 잘못되면 그 오류를 반환하고
     // Component를 정리한다. 파괴 대기 Actor는 Destroyed다.
+    //
+    // Component의 Outer는 actor이고 이름은 `<타입 도구 이름>_<n>`이다(Docs/Design/Prefab 10.7절 —
+    // n은 그 Actor 아래 비어 있는 가장 작은 0 이상의 수, 파괴 요청한 Component의 이름은 회수 전까지
+    // 점유, Sparks 타입 `A.B`는 마지막 조각, 64 byte를 넘지 않게 타입 이름을 자른다). 생성 출처는
+    // Default다(선언 subobject와 구분).
+    //
+    // 사용 예:
+    //   auto light = world.AddComponent<PointLightComponent>(actor);   // "PointLightComponent_0"
     template <class T>
     Result<ObjectHandle> AddComponent(ObjectHandle actor) noexcept {
         static_assert(IsBaseOfV<Component, T>);
@@ -910,9 +931,9 @@ private:
     void QueueComponentStart(ObjectHandle component) noexcept;
     void ProcessStarts() noexcept;
     void FlushDestroys() noexcept;
-    // owner(actor의 Borrow 안)의 대표가 component면 Registry SetReference로 비운다. component가
-    // null이면 아무것도 하지 않는다.
-    void ClearRootComponent(ObjectHandle actor, Actor& owner, ObjectHandle component) noexcept;
+    // owner(actor의 Borrow 안)의 대표와 선언 subobject 소유 필드(Docs/Design/Prefab 10.7절)가
+    // component면 Registry 참조 쓰기로 비운다. component가 null이면 아무것도 하지 않는다.
+    void ClearComponentFields(ObjectHandle actor, Actor& owner, ObjectHandle component) noexcept;
     void DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
@@ -943,6 +964,29 @@ private:
     void FlushSystemStateUpdates() noexcept;
     // AddComponent의 타입 규칙·EditorOnly 검사다(등록 전).
     Result<void> CheckComponentRules(ObjectHandle actor, ObjectHandle component) noexcept;
+    // Commit한 component를 World 장부에 넣는다(world_·owner_, Component 색인, Actor 레코드 목록 —
+    // AddComponent·SpawnActor 공용, Docs/Design/Prefab 10.7절). Actor 레코드가 있어야 하고 그 목록
+    // 용량은 호출자가 확보했다. 색인 할당 실패(OutOfMemory)면 아무것도 바꾸지 않는다.
+    Result<void> RecordComponent(ObjectHandle actor, ObjectHandle component) noexcept;
+    // RecordComponent를 되돌린다(색인·Actor 레코드 목록에서 빼고 world_·owner_를 비운다).
+    void ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept;
+    // SpawnActor가 만든 선언 subobject(표 순서)를 장부에 넣고, 모두 넣은 뒤 타입 규칙을 보고(편입과
+    // 같다 — 하나씩 보면 필수 타입 규칙이 거짓 실패한다), 부착 부모를 검사하고 자식 목록 용량을
+    // 확보한다. 부착 부모가 앞쪽 subobject SceneComponent가 아니면 InvalidArgument, Static 자식이
+    // Static 아닌 부모에 붙으면 부착을 끊고 경고한다(ERD59 — UE AttachToComponent). 실패하면 넣은
+    // 장부를 되돌린다.
+    Result<void> RecordDeclaredSubobjects(ObjectHandle actor,
+                                          Span<const ObjectHandle> subobjects) noexcept;
+    // 장부에 넣은 선언 subobject의 attachParent로 부착 실행 상태를 만든다(Level 간선 뒤 — 실패하지
+    // 않는다).
+    void LinkDeclaredSubobjects(Span<const ObjectHandle> subobjects) noexcept;
+    // 부착 실행 상태를 만든다(child의 parent_, parent의 자식 목록, Tick 간선 — 레벨 편입·SpawnActor
+    // 공용). 자식 목록 용량은 호출자가 확보했다.
+    void LinkAttachment(ObjectHandle child, ObjectHandle parent) noexcept;
+    // AddComponent가 만들 Component 이름 `<타입 도구 이름>_<n>`을 out(MaxNameComponentBytes 이상)에
+    // 쓰고 길이를 돌려준다. n은 actor 아래 이름이 비어 있는 가장 작은 0 이상의 수다(Docs/Design/
+    // Prefab 10.7절 — UE MakeUniqueObjectName). 타입 조회·IsNameTaken 오류를 그대로 돌려준다.
+    Result<usize> ComposeComponentName(ObjectHandle actor, TypeId type, Span<char> out) noexcept;
 
     // --- Tick 의존 선언(WorldTickDependencies.cpp) ---
 

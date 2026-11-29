@@ -311,6 +311,19 @@ Result<AssignmentUnit*> AcquireUnit(AssignmentState& state, PropertyPath unitPat
         return Result<AssignmentUnit*>::Success(nullptr);
     }
 
+    // 최상위 setter 필드 단위는 게시 때 setter로 넣는다(CN-D14). 분리가 상자의 ReadOnly 허용을 원래
+    // 자리의 것으로 덮으므로 분리 뒤에 켠다.
+    if (AssignsThroughSetter(state, unitPath)) {
+        // setter 필드의 단위는 늘 최상위 필드 하나다(FindUnitEnd) — 더 깊은 단위는 묶음 게시로
+        // setter를 조용히 우회하므로 계약 위반이다.
+        if (unitPath.steps.Size() != 1) {
+            return Result<AssignmentUnit*>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        unit.throughSetter = true;
+        unit.box.AcceptReadOnlyWrites();
+    }
+
     (void)state.units.TryPushBack(Move(made.Value()));
     return Result<AssignmentUnit*>::Success(&unit);
 }
@@ -774,6 +787,17 @@ Result<PublishedAssignments> PreparedAssignments::Publish() noexcept {
                                 : state.Root();
     for (usize index = 0; index < state.units.Size(); ++index) {
         detail::AssignmentUnit& unit = *state.units[index];
+        // setter 단위는 붙이지 않고 묶음 게시 뒤 setter로 넣는다 — 상자 값 트리 검증만 먼저 한다.
+        if (unit.throughSetter) {
+            if (validateHooks) {
+                if (auto checked = unit.box.ValidateTree(); !checked) {
+                    return rejectStruct(unit.Path(), "the value failed its struct validation hook");
+                }
+            }
+
+            continue;
+        }
+
         PropertyPathFailure failure;
         if (auto located = PathPrepareAttach(registry, access, root, unit.Path(), unit.box,
                                              unit.prepared, &failure, validateHooks);
@@ -854,7 +878,9 @@ Result<PublishedAssignments> PreparedAssignments::Publish() noexcept {
         }
 
         for (usize index = 0; index < state.units.Size(); ++index) {
-            state.units[index]->prepared.Publish(batch.Value());
+            if (!state.units[index]->throughSetter) {
+                state.units[index]->prepared.Publish(batch.Value());
+            }
         }
 
         for (usize index = 0; index < state.references.Size(); ++index) {
@@ -875,6 +901,61 @@ Result<PublishedAssignments> PreparedAssignments::Publish() noexcept {
         // 떼어 낸 원소는 구간 밖에서 소멸한다.
         for (usize index = 0; index < state.elements.Size(); ++index) {
             state.elements[index]->stage.ReleaseRemoved();
+        }
+
+        // 묶음 게시 안의 게시는 통지하지 않으므로 게시한 최상위 필드를 알린다(Docs/Design/
+        // ChangeNotification.ko.md CN-D10 — 비교 없이). 통지 묶음이 같은 필드의 여러 단위를 한
+        // 번으로 합친다(열지 못하면 — 접근·종료는 위 게시가 먼저 보았다 — 단위마다 바로 알린다).
+        // 게시는 이미 끝났으므로 통지의 실패는 결과를 바꾸지 않는다.
+        ErrorCode setterFailure = ErrorCode::None;
+        {
+            auto group = registry.BeginNotifyGroup(access);
+            const ObjectHandle owner = state.target.Handle();
+            auto notify = [&](PropertyPath path) noexcept {
+                if (!path.steps.IsEmpty()) {
+                    (void)registry.NotifyIfTarget(access, owner, path.steps[0].fieldId);
+                }
+            };
+
+            // setter 단위는 묶음 게시가 끝난 뒤 단위 순서대로 setter로 넣는다(CN-D14 — 통지는
+            // setter가 내고 이 묶음이 모은다). 묶음 게시가 변경 표지를 대조했고 값 트리 검증은 구간
+            // 전에 했으므로 다시 하지 않는다. 상자에는 교환으로 옛 값이 남는다(OldValue). 첫
+            // 실패에서 멈추고 Publish의 실패로 돌려준다(아래 — 묻히지 않게). 앞서 게시한 단위는
+            // 남는다(부분 게시 — 남는 원인은 앞 단위 setter의 Apply가 한 일(encode 고정·파괴
+            // 요청)뿐이다).
+            for (usize index = 0; index < state.units.Size(); ++index) {
+                detail::AssignmentUnit& unit = *state.units[index];
+                if (!unit.throughSetter) {
+                    notify(unit.Path());
+                    continue;
+                }
+
+                if (setterFailure != ErrorCode::None) {
+                    continue;
+                }
+
+                if (auto committed = PathCommitThroughSetter(registry, access, owner, unit.box, {},
+                                                             nullptr, false);
+                    !committed) {
+                    setterFailure = committed.Error();
+                }
+            }
+
+            for (usize index = 0; index < state.references.Size(); ++index) {
+                notify(state.references[index]->Path());
+            }
+
+            for (usize index = 0; index < state.containers.Size(); ++index) {
+                notify(state.containers[index]->Path());
+            }
+
+            for (usize index = 0; index < state.elements.Size(); ++index) {
+                notify(state.elements[index]->Path());
+            }
+        }
+
+        if (setterFailure != ErrorCode::None) {
+            return PublishResult::Failure(setterFailure);
         }
     } else {
         for (usize index = 0; index < state.units.Size(); ++index) {

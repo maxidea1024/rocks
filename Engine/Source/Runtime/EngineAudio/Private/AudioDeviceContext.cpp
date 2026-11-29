@@ -1,11 +1,14 @@
 #include "AudioDeviceContext.h"
 
 #include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 
 namespace rocks {
 
 namespace {
+
+inline constexpr LogCategory LogAudioStreamClips{"AudioStreamClips"};
 
 // CollectFinished 한 번에 받는 terminal 수다(다 받을 때까지 반복한다).
 constexpr usize TerminalBatch = 64;
@@ -61,7 +64,9 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       deferred_(allocator), awaitingStart_(allocator), terminalScratch_(allocator),
       candidates_(allocator), groups_(allocator), groupScratch_(allocator), mixes_(allocator),
       overrides_(allocator), adjustments_(allocator), categoryScales_(allocator),
-      categoryCache_(allocator), passive_(allocator) {
+      categoryCache_(allocator), passive_(allocator), busEntries_(allocator),
+      voiceBusRefs_(allocator), busModifiers_(allocator), loggedBusFallbacks_(allocator),
+      busLinks_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -79,7 +84,11 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices) noexcept {
         !overrides_.TryReserve(MaxMixOverrides) ||
         !adjustments_.TryReserve(MaxActiveMixes * MaxMixAdjusters + MaxMixOverrides) ||
         !categoryScales_.TryReserve(MaxCategoryDistanceScales) ||
-        !categoryCache_.TryReserve(MaxPlaybacks) || !passive_.TryReserve(MaxActiveMixes)) {
+        !categoryCache_.TryReserve(MaxPlaybacks) || !passive_.TryReserve(MaxActiveMixes) ||
+        !busEntries_.TryResize(mixer_.Config().maxBuses - 1) ||
+        !voiceBusRefs_.TryResize(mixerVoices) || !busModifiers_.TryReserve(MaxBusModifiers) ||
+        !loggedBusFallbacks_.TryReserve(MaxLoggedBusFallbacks) ||
+        !busLinks_.TryReserve(mixer_.Config().maxBuses)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -103,6 +112,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     occlusion_ = batch.occlusion;
     userVolume_ = batch.userVolume;
     ApplySnapshots(batch);
+    ApplyBusSettings(batch);
     // 일시정지 전환을 미룬 Play 재시도 앞에 반영한다(일시정지되는 Deferred는 보내지 않고 놓는다
     // — 3.44.4절).
     UpdatePause(batch, now);
@@ -151,6 +161,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::SetCategoryDistanceScale:
             // 위에서 이미 적용했다.
             break;
+        case ControlCommandType::SetBusSend:
+            ApplySetBusSend(command);
+            break;
         }
     }
 
@@ -176,6 +189,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     }
 
     ApplyMasterGain(batch.masterGain);
+    // 버스 표(참조 없는 버스 빼기·plan·칸 놓기·값)와 바뀐 라우팅을 낸다(3.45.8절).
+    UpdateBuses();
+    PublishRoutes();
     PublishParams(now);
     // Inline 서비스는 묶음마다 이 자리에서 링을 채운다(엔진 Inline 시험이 훅 없이 결정적
     // — 3.40.2절).
@@ -243,6 +259,15 @@ void AudioDeviceContext::Abandon() noexcept {
 
     for (uint32& owner : voiceOwners_) {
         owner = 0;
+    }
+
+    // 버스 칸은 믹서와 함께 사라진다(3.45.8절).
+    for (BusEntry& entry : busEntries_) {
+        entry = BusEntry{};
+    }
+
+    for (VoiceBusRefs& refs : voiceBusRefs_) {
+        refs = VoiceBusRefs{};
     }
 
     releasing_.Clear();
@@ -384,6 +409,16 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.playbackHighPass = command.highPassFrequency;
     record.hasOcclusionInterval = command.hasOcclusionInterval;
     record.occlusionInterval = command.occlusionInterval;
+    // 재생 단위 버스 send(UE PendingSubmixSends — 3.45.7절)다.
+    record.busOverrideCount = command.busSendCount;
+    for (uint32 index = 0; index < command.busSendCount; ++index) {
+        record.busOverrides[index] = command.busSends[index];
+    }
+
+    record.route = audio::AudioVoiceRoute{};
+    record.routeDirty = false;
+    record.distanceSends = false;
+    record.routeWarned = false;
     record.everAssigned = false;
     record.occlusionPending = false;
     record.occlusionChecked = false;
@@ -576,6 +611,12 @@ void AudioDeviceContext::ApplyRemoveScene(const ControlCommand& command,
             continue;
         }
 
+        // 정지 꼬리 동안 다시 게시할 값은 fader를 곱한 마지막 값이다(일시정지 전환이 감쇠 전
+        // gain을 내지 않게).
+        if (detached.fading) {
+            detached.params.gain *= detached.fader.At(mixer_.CompletedMixFrame());
+        }
+
         detached.fading = false;
         if (detached.stopFade > SceneRemoveFadeFrames) {
             detached.stopFade = SceneRemoveFadeFrames;
@@ -626,6 +667,7 @@ void AudioDeviceContext::UpdateSpatial(Record& record, uint64 now, bool acceptin
     // 1) 우선순위 거리 감쇠(UE AS 2080–2103 — 모양 반경을 빼지 않은 거리).
     const float listenerDistance =
         static_cast<float>((record.position - scene.listenerPosition).Length());
+    record.listenerDistance = listenerDistance;
     const float attenuated =
         record.priority * PriorityAttenuationScale(attenuation, listenerDistance);
     const auto factorNow = [&]() noexcept {
@@ -740,13 +782,15 @@ void AudioDeviceContext::CollectStarted(ControlBatch& batch) noexcept {
             record.cursorMixFrame = startMixFrame;
             record.cursorUnread = 0;
             record.cursorRunning = true;
-            // 복귀 fade-in은 실제 시작에서 시작한다(3.41.1절). 일시정지 중이면 멈춘 시각에서 걸어
-            // 풀린 뒤 진행한다(3.44.3절).
+            // 복귀 fade-in은 실제 시작에서 시작한다(3.41.1절). 일시정지 중에 들어온 시작 frame만
+            // 멈춘 시각으로 자른다(풀린 뒤 진행 — 3.44.3절). Thread 렌더는 블록 도중에 시작을
+            // 게시하므로 완료 frame으로 자르면 fade-in이 앞당겨진다.
             if (record.resumePending) {
                 record.resumePending = false;
-                const uint64 at = RecordNow(record, mixer_.CompletedMixFrame());
-                record.resume.StartFrom(0.0f, 1.0f, startMixFrame < at ? startMixFrame : at,
-                                        ResumeFadeFrames);
+                const uint64 begin = record.paused && startMixFrame > record.pauseStartMixFrame
+                                         ? record.pauseStartMixFrame
+                                         : startMixFrame;
+                record.resume.StartFrom(0.0f, 1.0f, begin, ResumeFadeFrames);
                 record.paramsDirty = true;
             }
 
@@ -845,6 +889,7 @@ void AudioDeviceContext::ReclaimVoices() noexcept {
     while (index < releasing_.Size()) {
         // Busy는 AudioRT ACK가 아직 마지막 사용 블록에 닿지 않았다는 뜻이다(다음 묶음에서 다시).
         if (mixer_.ReleaseVoice(releasing_[index].voice)) {
+            ReleaseVoiceBusRefs(releasing_[index].voice.index);
             ReleaseClipUser(releasing_[index].clip);
             (void)releasing_.TryRemoveAt(index);
             continue;
@@ -907,10 +952,14 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
     // 곱은 믹서 범위로 자른다(UE처럼 — PreparePlay·PublishParams가 범위 밖을 거부한다).
     const float stereo =
         playable.normalizeStereo && playable.ChannelCount() == 2 ? StereoNormalizationGain : 1.0f;
-    params.gain = ClampGain(
-        record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
-        record.spatial.attenuationGain * record.focus.volume * record.occlusionVolume.At(at) *
-        record.resume.At(at) * record.concurrencyScale * record.stealFader.At(frame));
+    params.gain =
+        ClampGain(record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
+                  record.focus.volume * record.resume.At(at) * record.concurrencyScale *
+                  record.stealFader.At(frame));
+    // 거리 감쇠 × 차폐 볼륨은 필터 뒤에 건다(UE GetDistanceAndOcclusionAttenuation — 3.45.5절).
+    params.attenuationGain =
+        math::Clamp(record.spatial.attenuationGain * record.occlusionVolume.At(at), 0.0f,
+                    audio::MaxAttenuationGain);
     // LPF는 공기 흡수·차폐·분류·재생 값의 최솟값, HPF는 최댓값이다(UE
     // FSoundSource::SetFilterFrequency — Audio.cpp:555–623).
     params.lowPassCutoffHz =
@@ -1017,6 +1066,19 @@ Result<uint32> AudioDeviceContext::AcquireStreamClip(const SoundPlayable& playab
     }
 
     const SoundStreamData& data = *playable.stream;
+    // sidecar 형태(청크 0만 상주)는 청크 캐시가 읽는다(AU6b2 — 3.46.4절). 그 전에는 재생하지
+    // 않는다.
+    if (!data.HasAllPayload()) {
+        if (!sidecarPlaybackLogged_) {
+            sidecarPlaybackLogged_ = true;
+            Log::Warning(LogAudioStreamClips,
+                         "Sidecar streamed sound playback needs the chunk cache (AU6b2); the "
+                         "playback ends as Failed");
+        }
+
+        return Acquired::Failure(ErrorCode::Unsupported);
+    }
+
     auto slot = streams_->AcquireSlot(data.ChannelCount());
     if (!slot) {
         slotRejected = slot.Error() == ErrorCode::CapacityExceeded;

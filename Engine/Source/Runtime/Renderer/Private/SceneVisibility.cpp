@@ -1,0 +1,73 @@
+#include <Renderer/SceneVisibility.h>
+
+#include <Core/Math/IntersectionOverlap.h>
+#include <Task/ParallelFor.h>
+
+namespace rocks::render {
+
+bool IsInstanceVisible(const BoxSphereBounds<double>& worldBounds, uint32 flags,
+                       double maxDrawDistance, const RenderView& view) noexcept {
+    if ((flags & RenderInstanceVisible) == 0) {
+        return false;
+    }
+
+    // 카메라 상대 double이다(큰 월드에서 경계 물체를 float 오차로 버리지 않게).
+    const Vec3d origin = worldBounds.origin - view.cameraLocation;
+    // 최대 그리기 거리: bounds 원점과 카메라 거리(UE SceneVisibility.cpp:1011–1029, fade 없음).
+    if (maxDrawDistance > 0.0 && origin.LengthSquared() > maxDrawDistance * maxDrawDistance) {
+        return false;
+    }
+
+    const Box<double> box(origin - worldBounds.boxExtent, origin + worldBounds.boxExtent);
+    return Overlap(view.frustum, box) == QueryResult::Hit;
+}
+
+Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view,
+                                WorkerScheduler& scheduler, Allocator& scratch,
+                                Array<uint32>& visibleRows) noexcept {
+    visibleRows.Clear();
+    const uint32 rows = scene.RowCount();
+    Array<uint8> visible(scratch);
+    if (auto sized = visible.TryResize(rows); !sized) {
+        return sized;
+    }
+
+    ParallelForOptions options;
+    options.minBatchSize = VisibilityMinBatchRows;
+    auto done = ParallelFor(
+        scheduler, scratch, rows,
+        [&scene, &view, &visible](usize begin, usize end) noexcept {
+            for (usize row = begin; row < end; ++row) {
+                const uint32 index = static_cast<uint32>(row);
+                visible[row] =
+                    scene.IsRowAlive(index) &&
+                            IsInstanceVisible(scene.WorldBounds(index), scene.Flags(index),
+                                              scene.MaxDrawDistance(index), view)
+                        ? 1
+                        : 0;
+            }
+        },
+        options);
+    if (!done) {
+        return done;
+    }
+
+    usize count = 0;
+    for (const uint8 flag : visible) {
+        count += flag;
+    }
+
+    if (auto reserved = visibleRows.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 row = 0; row < rows; ++row) {
+        if (visible[row] != 0) {
+            (void)visibleRows.TryPushBack(row);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::render

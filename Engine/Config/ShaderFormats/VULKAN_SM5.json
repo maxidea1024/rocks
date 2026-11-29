@@ -3,7 +3,7 @@
   "id": "VULKAN_SM5",
   "status": "supported",
   "backend": "Vulkan",
-  "processor": { "module": "ShaderFormatVulkan", "version": 6 },
+  "processor": { "module": "ShaderFormatVulkan", "version": 7 },
   "bindingConvention": 1,
   "tools": ["DirectXShaderCompiler", "SpirvTools"],
   "language": { "hlsl2021": true },
@@ -28,5 +28,7 @@
   },
   "features": ["compute", "vertexViewportLayerOutput", "debugPixelUav"],
   "deviceRequirements": ["VULKAN_1_1"],
+  "platformClass": ["Pc"],
+  "capabilityTier": "Sm5",
   "producers": [{ "host": "windows-x64" }, { "host": "macos-arm64" }]
 }

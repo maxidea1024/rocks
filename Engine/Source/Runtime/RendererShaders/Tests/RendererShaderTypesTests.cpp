@@ -1,0 +1,724 @@
+#include "../../../Developer/ShaderCompiler/Tests/ShaderManagerTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Core/FileRead.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <MaterialSchema/MaterialContextFeature.h>
+#include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
+#include <MaterialSchema/VertexInputUsage.h>
+#include <Platform/File.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <ShaderCompiler/ShaderCompileManager.h>
+#include <ShaderCompiler/ShaderCompileOptions.h>
+#include <ShaderCompilerCommon/ShaderFormatDefinition.h>
+#include <ShaderCore/ShaderLibraryContents.h>
+#include <ShaderCore/ShaderType.h>
+#include <ShaderCore/ShaderTypeRegistry.h>
+#include <TestSupport/Test.h>
+#include <stdio.h>
+#include <string.h>
+
+// RS0a1 완료 기준 시험이다(Docs/Design/Renderer 21.11절): 렌더러 셰이더 타입·정점 입력 타입 등록과
+// 엔진 열거, 머티리얼 pass 타입의 traits 거르기 표(21.4절), 네 머티리얼 pass 타입과 세 엔진 타입의
+// 형식별 컴파일(실제 ShaderCompileWorker). 컴파일 시험의 머티리얼 원문은 생성 원문
+// 계약(MaterialSystem 7.3·7.7절)대로 만든 시험 원문이고, 문맥 값 표의 VIEW·VERTEX·PRIMITIVE 값을
+// 전부 부른다(표에 값이 늘면 인자 표에 없어 시험이 실패한다 — 공급 함수 99개가 모두 컴파일되는지
+// 본다). GLES는 정점 출력의 `invariant gl_Position`을, Vulkan은 SPIR-V Position의 Invariant 장식을
+// 확인한다(21.3절 위치 불변).
+using namespace rocks;
+
+namespace renderer_shader_types_tests_file {
+
+namespace shader = rocks::shader;
+namespace manager_test = rocks::shader_manager_test;
+using material::MaterialCapabilityTier;
+using material::MaterialContextFeature;
+using material::MaterialContextValue;
+using material::MaterialContextValueForm;
+using material::MaterialShaderTraits;
+
+namespace {
+
+// 실제 형식 정의(Engine/Config/ShaderFormats)의 사실이다.
+shader::ShaderFormatFacts FormatFacts(StringView id) noexcept {
+    shader::ShaderFormatDefinition definition;
+    const shader::ShaderFormatStatus loaded =
+        shader::LoadShaderFormatDefinition(shader::ShaderFormatDirectory, id, definition);
+    CHECK(loaded);
+    return shader::MakeShaderFormatFacts(definition);
+}
+
+const shader::ShaderTypeDesc* FindType(StringView name) noexcept {
+    for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
+        if (type->name == name) {
+            return type;
+        }
+    }
+
+    return nullptr;
+}
+
+Array<uint8> TraitsBytes(const MaterialShaderTraits& traits) noexcept {
+    Array<uint8> bytes(manager_test::TestAllocator());
+    CHECK(material::WriteMaterialShaderTraits(traits, bytes));
+    return bytes;
+}
+
+uint32 Bit(ShadingModel model) noexcept {
+    return 1u << static_cast<uint32>(model);
+}
+
+} // namespace
+
+TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
+    const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
+    const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
+    REQUIRE(types.Size() == 7);
+    REQUIRE(inputs.Size() == 1);
+
+    // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
+    CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
+    CHECK(inputs[0].id == render::StaticMeshVertexInputName.hash);
+
+    const StringView materialTypes[] = {"DepthPassVertex", "DepthPassPixel", "ForwardOpaqueVertex",
+                                        "ForwardOpaquePixel"};
+    const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
+                                      "VelocityPositionOnlyPixel"};
+    for (const StringView name : materialTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->flags ==
+              (shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis));
+        CHECK(type->materialShouldCompile != nullptr);
+        CHECK(type->shouldCompile == nullptr);
+        CHECK(type->parameterLayouts.Size() == 4);
+    }
+
+    for (const StringView name : engineTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->flags == shader::ShaderTypeVertexInputAxis);
+        CHECK(type->shouldCompile != nullptr);
+        CHECK(type->parameterLayouts.Size() == 4);
+    }
+
+    // 등록부가 받는다(이름·해시·표지·레이아웃 검증).
+    shader::ShaderTypeRegistry registry(manager_test::TestAllocator());
+    REQUIRE(registry.Register(types));
+    REQUIRE(registry.RegisterVertexInputTypes(inputs));
+    REQUIRE(registry.Freeze());
+
+    // 엔진 열거에는 엔진 타입 셋 × StaticMesh만 나온다(머티리얼 타입은 묶음마다 — SSD88).
+    for (const shader::ShaderFormatFacts& facts :
+         {FormatFacts("D3D12_SM6"), FormatFacts("GLES31_PC")}) {
+        Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
+        REQUIRE(shader::EnumerateShaderLibraryCombinations(
+            registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
+            false, combinations));
+        REQUIRE(combinations.Size() == 3);
+        for (const shader::ShaderLibraryCombination& combination : combinations) {
+            CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
+            CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);
+        }
+    }
+
+    // 다른 정점 입력 타입은 엔진 타입 거르기에서 빠진다.
+    const shader::ShaderFormatFacts d3d12 = FormatFacts("D3D12_SM6");
+    for (const StringView name : engineTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        CHECK(type->shouldCompile(render::StaticMeshVertexInputName.hash, 0, d3d12));
+        CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("SkinnedMesh"), 0, d3d12));
+    }
+}
+
+TEST(RendererShaders_MaterialCapabilityTier) {
+    // 실제 형식 정의의 등급이다(셰이더 시스템 12.1절 개정 73 — DXC 셰이더 모델과 따로다).
+    using render::MaterialCapabilityTierOf;
+    CHECK(MaterialCapabilityTierOf(FormatFacts("D3D12_SM6")) == MaterialCapabilityTier::Sm6);
+    CHECK(MaterialCapabilityTierOf(FormatFacts("D3D11_SM5")) == MaterialCapabilityTier::Sm5);
+    // VULKAN_SM5·METAL_SM5는 DXC 6_0으로 컴파일하지만 UE처럼 SM5 등급이다.
+    CHECK(FormatFacts("VULKAN_SM5").shaderModel.major == 6);
+    CHECK(MaterialCapabilityTierOf(FormatFacts("VULKAN_SM5")) == MaterialCapabilityTier::Sm5);
+    CHECK(MaterialCapabilityTierOf(FormatFacts("METAL_SM5")) == MaterialCapabilityTier::Sm5);
+    // GLES31_PC는 Pc와 Mobile 둘 다지만 Mobile 등급이다(21.4절).
+    CHECK(MaterialCapabilityTierOf(FormatFacts("GLES31_PC")) == MaterialCapabilityTier::Mobile);
+    CHECK(MaterialCapabilityTierOf(FormatFacts("GLES31_ANDROID")) ==
+          MaterialCapabilityTier::Mobile);
+}
+
+// 거르기 표다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
+TEST(RendererShaders_MaterialFilterTable) {
+    const shader::ShaderTypeDesc* depthVertex = FindType("DepthPassVertex");
+    const shader::ShaderTypeDesc* depthPixel = FindType("DepthPassPixel");
+    const shader::ShaderTypeDesc* forwardVertex = FindType("ForwardOpaqueVertex");
+    const shader::ShaderTypeDesc* forwardPixel = FindType("ForwardOpaquePixel");
+    REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel);
+
+    const shader::ShaderFormatFacts formats[] = {
+        FormatFacts("D3D12_SM6"), FormatFacts("D3D11_SM5"), FormatFacts("VULKAN_SM5"),
+        FormatFacts("METAL_SM5"), FormatFacts("GLES31_PC")};
+    const MaterialDomain domains[] = {MaterialDomain::Surface, MaterialDomain::PostProcess,
+                                      MaterialDomain::DeferredDecal};
+    const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent,
+                                BlendMode::Additive};
+    const uint32 shadingModels[] = {0u, Bit(ShadingModel::Unlit), Bit(ShadingModel::DefaultLit),
+                                    Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit)};
+    const MaterialCapabilityTier tiers[] = {
+        MaterialCapabilityTier::Mobile, MaterialCapabilityTier::Sm5, MaterialCapabilityTier::Sm6};
+    const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
+    const uint64 otherInput = shader::ShaderTypeNameHash("SkinnedMesh");
+    usize checked = 0;
+    for (const shader::ShaderFormatFacts& facts : formats) {
+        const MaterialCapabilityTier formatTier = render::MaterialCapabilityTierOf(facts);
+        for (const MaterialDomain domain : domains) {
+            for (const BlendMode blend : blends) {
+                for (const uint32 models : shadingModels) {
+                    for (const MaterialCapabilityTier tier : tiers) {
+                        for (uint32 flags = 0; flags < 16; ++flags) {
+                            MaterialShaderTraits traits(manager_test::TestAllocator());
+                            traits.domain = domain;
+                            traits.blendMode = blend;
+                            traits.shadingModels = models;
+                            traits.minimumTier = tier;
+                            traits.usesWpo = (flags & 1u) != 0;
+                            traits.usesPdo = (flags & 2u) != 0;
+                            traits.usesOpacityMask = (flags & 4u) != 0;
+                            traits.engineDefaultMaterial = (flags & 8u) != 0;
+                            const Array<uint8> bytes = TraitsBytes(traits);
+
+                            // 스펙 식(21.4절)이다.
+                            const bool supported =
+                                domain == MaterialDomain::Surface &&
+                                (blend == BlendMode::Opaque || blend == BlendMode::Masked) &&
+                                models != 0 && (models & ~Bit(ShadingModel::Unlit)) == 0 &&
+                                static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
+                            const bool defaultMaterial = traits.engineDefaultMaterial;
+                            const bool expectDepthVertex =
+                                supported && (defaultMaterial || traits.usesWpo || traits.usesPdo ||
+                                              traits.usesOpacityMask);
+                            const bool expectDepthPixel =
+                                supported &&
+                                (defaultMaterial || traits.usesOpacityMask || traits.usesPdo);
+
+                            material::MaterialShaderTraitsFixed fixed;
+                            usize consumed = 0;
+                            REQUIRE(material::ReadMaterialShaderTraitsFixed(bytes.View(), fixed,
+                                                                            consumed));
+                            CHECK(render::RendererSupportsMaterial(fixed, facts) == supported);
+                            CHECK(depthVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                     facts) == expectDepthVertex);
+                            CHECK(depthPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                    facts) == expectDepthPixel);
+                            CHECK(forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                       facts) == supported);
+                            CHECK(forwardPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                      facts) == supported);
+                            // StaticMesh가 아닌 정점 입력은 늘 빠진다.
+                            CHECK(!forwardVertex->materialShouldCompile(bytes.View(), otherInput, 0,
+                                                                        facts));
+                            ++checked;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    CHECK(checked == 5u * 3u * 4u * 4u * 3u * 16u);
+
+    // 손상 바이트(잘림·뒤에 남는 byte)는 false다(계약 위반 — Log Error).
+    MaterialShaderTraits supported(manager_test::TestAllocator());
+    supported.shadingModels = Bit(ShadingModel::Unlit);
+    const Array<uint8> bytes = TraitsBytes(supported);
+    REQUIRE(bytes.Size() > 1);
+    CHECK(forwardPixel->materialShouldCompile(bytes.View(), staticMesh, 0, formats[0]));
+    CHECK(!forwardPixel->materialShouldCompile(bytes.View().Left(bytes.Size() - 1), staticMesh, 0,
+                                               formats[0]));
+    Array<uint8> trailing(manager_test::TestAllocator());
+    REQUIRE(trailing.TryAppend(bytes.View()));
+    REQUIRE(trailing.TryPushBack(0));
+    CHECK(!forwardPixel->materialShouldCompile(trailing.View(), staticMesh, 0, formats[0]));
+}
+
+namespace {
+
+// 컴파일 시험 머티리얼의 변형이다(시험 원문 정의).
+struct MaterialVariant {
+    const char* name;
+    bool masked;
+    bool twoSided;
+    bool wpo;
+    bool pdo;
+    uint32 texCoords;
+    uint32 interpolants;
+};
+
+constexpr MaterialVariant Variants[] = {
+    {"OpaqueUnlit", false, false, false, false, 0, 0},
+    {"MaskedTwoSidedUvInterpolants", true, true, false, false, 8, 4},
+    {"WpoPdoOddUv", false, false, true, true, 3, 1},
+    {"MaskedWpoPdo", true, true, true, true, 1, 0}};
+
+// 함수형 값의 시험 인자다(표의 모든 인자 있는 함수 — 없으면 시험 실패).
+struct ArgumentRule {
+    const char* name;
+    const char* arguments;
+};
+
+constexpr ArgumentRule ArgumentRules[] = {
+    {"TexCoord", "0u"},
+    {"PeriodicWorldOrigin", "float3(1024.0, 2048.0, 4096.0)"},
+    {"PeriodicWorldOriginPow2", "float3(1024.0, 2048.0, 4096.0)"},
+    {"PostProcessVolumeFlagTest", "3u"},
+    {"PerInstanceCustomData", "0u, 0.5"},
+    {"PerInstanceCustomData3Vector", "0u, float3(0.5, 0.5, 0.5)"},
+    {"CustomPrimitiveData1", "0u"},
+    {"CustomPrimitiveData4", "0u"},
+    {"TransformWorldPositionToLocal",
+     "MakeMaterialDouble3(float3(1.0, 0.0, 0.0), float3(4.0, 5.0, 6.0))"},
+    {"TransformWorldPositionToInstance",
+     "MakeMaterialDouble3(float3(1.0, 0.0, 0.0), float3(4.0, 5.0, 6.0))"}};
+
+constexpr char Float3Argument[] = "float3(1.0, 2.0, 3.0)";
+
+bool IsSuppliedFeature(MaterialContextFeature feature) noexcept {
+    return feature == MaterialContextFeature::View || feature == MaterialContextFeature::Vertex ||
+           feature == MaterialContextFeature::Primitive;
+}
+
+// 값의 인자 글이다. 모르는 인자 있는 함수면 false다.
+bool ArgumentsOf(const MaterialContextValue& value, StringView& out) noexcept {
+    for (const ArgumentRule& rule : ArgumentRules) {
+        if (value.name == StringView(rule.name)) {
+            out = StringView(rule.arguments);
+            return true;
+        }
+    }
+
+    // 나머지 인자 하나 함수는 공간 변환(위치·벡터 float3)이다.
+    if (value.argumentCount == 1 &&
+        value.name.StartsWith("Transform", StringComparison::CaseSensitive)) {
+        out = StringView(Float3Argument);
+        return true;
+    }
+
+    return value.argumentCount == 0;
+}
+
+// 값 하나를 부르는 식을 붙인다(previous면 이전 프레임 판).
+bool AppendCall(StringBuilder<>& out, const MaterialContextValue& value, bool previous) noexcept {
+    StringView arguments;
+    if (!ArgumentsOf(value, arguments)) {
+        printf("no test arguments for context value %.*s\n",
+               static_cast<int>(value.name.ByteCount()), value.name.Data());
+        return false;
+    }
+
+    out << "    total += MaterialTestReduce(MaterialContext" << (previous ? "Previous" : "")
+        << value.name << "(c";
+    if (value.argumentCount != 0) {
+        out << ", " << arguments;
+    }
+
+    out << "));\n";
+    return true;
+}
+
+// 생성 원문 계약(MaterialSystem 7.3·7.7절 — 골든 MaterialSource_DefaultSurface와 같은
+// 정의·함수)대로 시험 원문을 만든다. 정점 함수는 정점 단계 값 전부, 이전 정점 함수는 이전 프레임 값
+// 전부, 표면 함수는 픽셀 단계 값 전부를 부른다.
+bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
+    StringBuilder<> text(manager_test::TestAllocator());
+    text << "// Renderer RS0a1 test material (generated-source contract, MaterialSystem 7.3).\n"
+         << "#pragma once\n\n"
+         << "#define MATERIAL_DOMAIN_SURFACE 1\n#define MATERIAL_DOMAIN_DEFERRED_DECAL 0\n"
+         << "#define MATERIAL_DOMAIN_LIGHT_FUNCTION 0\n#define MATERIAL_DOMAIN_VOLUME 0\n"
+         << "#define MATERIAL_DOMAIN_POST_PROCESS 0\n#define MATERIAL_DOMAIN_USER_INTERFACE 0\n"
+         << "#define MATERIAL_BLEND_OPAQUE " << (variant.masked ? 0 : 1) << "\n"
+         << "#define MATERIAL_BLEND_MASKED " << (variant.masked ? 1 : 0) << "\n"
+         << "#define MATERIAL_BLEND_TRANSLUCENT 0\n#define MATERIAL_BLEND_ADDITIVE 0\n"
+         << "#define MATERIAL_BLEND_MODULATE 0\n#define MATERIAL_BLEND_ALPHA_COMPOSITE 0\n"
+         << "#define MATERIAL_BLEND_ALPHA_HOLDOUT 0\n#define "
+            "MATERIAL_BLEND_TRANSLUCENT_COLORED_TRANSMITTANCE 0\n"
+         << "#define MATERIAL_TWO_SIDED " << (variant.twoSided ? 1 : 0) << "\n"
+         << "#define MATERIAL_USES_WPO " << (variant.wpo ? 1 : 0) << "\n"
+         << "#define MATERIAL_USES_PREVIOUS_WPO " << (variant.wpo ? 1 : 0) << "\n"
+         << "#define MATERIAL_USES_PIXEL_DEPTH_OFFSET " << (variant.pdo ? 1 : 0) << "\n"
+         << "#define MATERIAL_USES_OPACITY_MASK " << (variant.masked ? 1 : 0) << "\n"
+         << "#define MATERIAL_SHADING_MODELS 1u\n#define MATERIAL_SINGLE_SHADING_MODEL 0\n"
+         << "#define MATERIAL_NUM_TEXCOORDS " << variant.texCoords << "\n"
+         << "#define MATERIAL_NUM_INTERPOLANT_VECTORS " << variant.interpolants << "\n"
+         << "#define MATERIAL_NUM_CUSTOMIZED_UVS " << variant.texCoords << "\n"
+         << "#define MATERIAL_OPACITY_MASK_CLIP 0.3333\n";
+    for (const char* entry :
+         {"VERTEX", "VERTEX_PREVIOUS", "SURFACE", "OPACITY_MASK", "PIXEL_DEPTH_OFFSET"}) {
+        for (const char* feature : {"VIEW", "VERTEX", "PRIMITIVE"}) {
+            text << "#define MATERIAL_" << entry << "_USES_" << feature << " 1\n";
+        }
+    }
+
+    text << "#define MATERIAL_NUM_CONSTANT_VECTORS 0\n#define MATERIAL_NUM_COLLECTIONS 0\n"
+         << "#define MATERIAL_NUM_TEXTURES 0\n\n";
+    // 값 타입마다 float4로 줄이는 시험 보조다.
+    text << "float4 MaterialTestReduce(float v) { return float4(v, v, v, v); }\n"
+         << "float4 MaterialTestReduce(float2 v) { return float4(v, v); }\n"
+         << "float4 MaterialTestReduce(float3 v) { return float4(v, 1.0); }\n"
+         << "float4 MaterialTestReduce(float4 v) { return v; }\n"
+         << "float4 MaterialTestReduce(uint v) { return float4((float)v, 0.0, 0.0, 0.0); }\n"
+         << "float4 MaterialTestReduce(bool v) { return float4(v ? 1.0 : 0.0, 0.0, 0.0, 0.0); }\n"
+         << "float4 MaterialTestReduce(float3x3 v) { return float4(v[0] + v[1] + v[2], 1.0); }\n"
+         << "float4 MaterialTestReduce(float4x4 v) { return v[0] + v[1] + v[2] + v[3]; }\n"
+         << "float4 MaterialTestReduce(MaterialDouble3 v) { return float4(MaterialDoubleDemote(v), "
+            "1.0); }\n\n";
+
+    for (const bool previous : {false, true}) {
+        text << "void EvaluateMaterialVertex" << (previous ? "Previous" : "")
+             << "(in MaterialVertexInputs c, inout MaterialVertexResult r) {\n"
+             << "    float4 total = float4(0.0, 0.0, 0.0, 0.0);\n";
+        for (const MaterialContextValue& value : material::MaterialContextValues()) {
+            if (!IsSuppliedFeature(value.feature) ||
+                (value.stages & material::MaterialVertexStage) == 0 ||
+                (previous && !value.hasPrevious)) {
+                continue;
+            }
+
+            if (!AppendCall(text, value, previous)) {
+                return false;
+            }
+        }
+
+        text << "    r.worldPositionOffset = "
+             << (variant.wpo ? "total.xyz * 1.0e-6" : "float3(0.0, 0.0, 0.0)") << ";\n";
+        if (!previous) {
+            for (uint32 index = 0; index < variant.texCoords; ++index) {
+                text << "    r.customizedUvs[" << index << "] = MaterialContextTexCoord(c, "
+                     << index << "u) + total.xy * 1.0e-6;\n";
+            }
+
+            for (uint32 index = 0; index < variant.interpolants; ++index) {
+                text << "    r.interpolants[" << index << "] = total * " << (index + 1) << ".0;\n";
+            }
+        }
+
+        text << "}\n\n";
+    }
+
+    text << "float3 EvaluateMaterialNormal(in MaterialInputs c) {\n"
+         << "    return normalize(MaterialContextVertexNormal(c));\n}\n\n"
+         << "float4 MaterialTestPixelTotal(in MaterialInputs c) {\n"
+         << "    float4 total = float4(0.0, 0.0, 0.0, 0.0);\n";
+    for (const MaterialContextValue& value : material::MaterialContextValues()) {
+        if (IsSuppliedFeature(value.feature) &&
+            (value.stages & material::MaterialPixelStage) != 0 && !AppendCall(text, value, false)) {
+            return false;
+        }
+    }
+
+    for (uint32 index = 0; index < variant.interpolants; ++index) {
+        text << "    total += c.interpolants[" << index << "];\n";
+    }
+
+    for (uint32 index = 1; index < variant.texCoords; ++index) {
+        text << "    total.xy += MaterialContextTexCoord(c, " << index << "u);\n";
+    }
+
+    text << "    return total;\n}\n\n"
+         << "SurfaceAttributes EvaluateMaterialSurface(in MaterialInputs c) {\n"
+         << "    SurfaceAttributes s = DefaultSurfaceAttributes();\n"
+         << "    s.emissive = MaterialTestPixelTotal(c).xyz;\n"
+         << "    s.shadingModel = 0u;\n    return s;\n}\n\n"
+         << "float EvaluateMaterialOpacity(in MaterialInputs c) {\n    return 1.0;\n}\n\n"
+         << "float EvaluateMaterialOpacityMask(in MaterialInputs c) {\n"
+         << "    return " << (variant.masked ? "MaterialTestPixelTotal(c).x" : "1.0") << ";\n}\n\n"
+         << "float EvaluateMaterialPixelDepthOffset(in MaterialInputs c) {\n"
+         << "    return " << (variant.pdo ? "MaterialTestPixelTotal(c).y" : "0.0") << ";\n}\n\n"
+         << "float4 EvaluateMaterialPreview(in MaterialInputs c) {\n"
+         << "    return float4(0.0, 0.0, 0.0, 0.0);\n}\n";
+    if (!text.Status()) {
+        return false;
+    }
+
+    return out.TryAssign(text.View()).IsOk();
+}
+
+// SPIR-V에 OpDecorate <id> Invariant(word 수 3, opcode 71, 장식 18)가 있는가.
+bool HasSpirvInvariant(Span<const uint8> bytes) noexcept {
+    constexpr uint32 DecorateInvariantHead = (3u << 16) | 71u;
+    constexpr uint32 DecorationInvariant = 18u;
+    const usize words = bytes.Size() / sizeof(uint32);
+    for (usize at = 0; at + 2 < words; ++at) {
+        uint32 head = 0;
+        uint32 decoration = 0;
+        memcpy(&head, bytes.Data() + at * sizeof(uint32), sizeof(uint32));
+        memcpy(&decoration, bytes.Data() + (at + 2) * sizeof(uint32), sizeof(uint32));
+        if (head == DecorateInvariantHead && decoration == DecorationInvariant) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool Contains(Span<const uint8> bytes, const char* needle) noexcept {
+    const usize length = strlen(needle);
+    for (usize at = 0; at + length <= bytes.Size(); ++at) {
+        if (memcmp(bytes.Data() + at, needle, length) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 생성 머티리얼 원문의 가상 경로다(그 안의 경고는 생성기 몫 — 머티리얼 job은 경고를 오류로 하지
+// 않는다).
+constexpr char GeneratedMaterialPath[] = "/Engine/Generated/Material.rsh";
+
+// 진단의 줄마다 "warning"이 있으면 그 줄이 생성 머티리얼 원문 위치인가. 아니면(렌더러
+// pass·공급·정점 입력 원문의 경고) false다.
+bool WarningsOnlyInGeneratedMaterial(StringView diagnostics) noexcept {
+    usize begin = 0;
+    while (begin < diagnostics.ByteCount()) {
+        usize end = begin;
+        while (end < diagnostics.ByteCount() && diagnostics.Data()[end] != '\n') {
+            ++end;
+        }
+
+        const StringView line(diagnostics.Data() + begin, end - begin);
+        const Span<const uint8> bytes(reinterpret_cast<const uint8*>(line.Data()),
+                                      line.ByteCount());
+        if (Contains(bytes, "warning") && !Contains(bytes, GeneratedMaterialPath)) {
+            return false;
+        }
+
+        begin = end + 1;
+    }
+
+    return true;
+}
+
+// 머티리얼 생성기의 골든 원문이다(실제 번역 결과 — MaterialCompiler 시험이 생성기와 대조한다).
+// 저장소 뿌리 기준 경로다(시험은 저장소 뿌리에서 돈다).
+constexpr const char* GoldenMaterials[] = {
+    "Engine/Source/Developer/MaterialCompiler/Tests/Golden/MaterialSource_Context.txt",
+    "Engine/Source/Developer/MaterialCompiler/Tests/Golden/MaterialSource_DefaultSurface.txt",
+    "Engine/Source/Developer/MaterialCompiler/Tests/Golden/MaterialSource_Math.txt",
+    "Engine/Source/Developer/MaterialCompiler/Tests/Golden/MaterialSource_Parameters.txt"};
+
+// 골든 파일 최대 크기다.
+constexpr uint64 MaxGoldenBytes = 1024u * 1024u;
+
+bool ReadGolden(const char* path, String& out) noexcept {
+    Array<uint8> bytes(manager_test::TestAllocator());
+    bool existed = false;
+    if (!ReadWholeFile(platform::PhysicalFileSystem(), StringView(path), MaxGoldenBytes, bytes,
+                       existed)
+             .IsOk() ||
+        !existed) {
+        return false;
+    }
+
+    return out.TryAssign(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()))
+        .IsOk();
+}
+
+struct JobInfo {
+    const char* material;
+    const shader::ShaderTypeDesc* type;
+};
+
+} // namespace
+
+// 네 머티리얼 pass 타입(시험 머티리얼 변형과 생성기 골든 원문마다)과 세 엔진 타입을 형식 정의
+// 전부에 컴파일한다. 머티리얼 job은 쿠킹과 같은 옵션이다(경고는 오류가 아니라 진단 — 셰이더 시스템
+// SSD79). 대신 생성 머티리얼 원문 밖의 경고가 없어야 한다(렌더러 pass·공급·정점 입력 원문의 경고를
+// 잡는다). 이 호스트가 만들지 못하는 형식(Metal)과 D3D11 대체 경로의 invariant는 이 시험이 보지
+// 못한다(Mac·SH5).
+TEST(RendererShaders_CompilesMeshPassTypes) {
+    Allocator& allocator = manager_test::TestAllocator();
+    Array<UniquePtr<String>> sources(allocator);
+    Array<const char*> sourceNames(allocator);
+    for (const MaterialVariant& variant : Variants) {
+        auto source = UniquePtr<String>::TryMake(allocator, allocator);
+        REQUIRE(source);
+        REQUIRE(BuildMaterialSource(variant, *source.Value()));
+        REQUIRE(sources.TryPushBack(Move(source.Value())));
+        REQUIRE(sourceNames.TryPushBack(variant.name));
+    }
+
+    for (const char* golden : GoldenMaterials) {
+        auto source = UniquePtr<String>::TryMake(allocator, allocator);
+        REQUIRE(source);
+        REQUIRE(ReadGolden(golden, *source.Value()));
+        REQUIRE(sources.TryPushBack(Move(source.Value())));
+        REQUIRE(sourceNames.TryPushBack(golden));
+    }
+
+    char worker[manager_test::ManagerPathBytes];
+    if (!manager_test::WorkerExecutable(worker)) {
+        printf("[SKIP] RendererShaders_CompilesMeshPassTypes: ShaderCompileWorker is neither next "
+               "to the "
+               "test executable nor in the ShaderCompileWorker target output\n");
+        return;
+    }
+
+    shader_source_test::Fixture work;
+    REQUIRE(work.Make("renderershaders"));
+    if (!manager_test::ToolsReady(worker, work)) {
+        printf("[SKIP] RendererShaders_CompilesMeshPassTypes: shader tool store is not "
+               "bootstrapped\n");
+        return;
+    }
+
+    char engine[manager_test::ManagerPathBytes];
+    REQUIRE(shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)));
+    shader::ShaderSourceTree tree(allocator);
+    REQUIRE(tree.Mount("/Engine", StringView(engine)));
+    manager_test::KeyEnv keys;
+    REQUIRE(keys.registered);
+
+    Array<UniquePtr<shader::ShaderFormatSnapshot>> snapshots(allocator);
+    for (const StringView id : manager_test::ShaderFormatIds) {
+        auto snapshot = UniquePtr<shader::ShaderFormatSnapshot>::TryMake(allocator, allocator);
+        REQUIRE(snapshot);
+        REQUIRE(
+            shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, id, *snapshot.Value()));
+        REQUIRE(snapshots.TryPushBack(Move(snapshot.Value())));
+    }
+
+    const StringView vertexInputSource = render::RendererVertexInputTypes()[0].sourcePath;
+    Array<shader::ShaderCompileJob> jobs(allocator);
+    Array<JobInfo> infos(allocator);
+    Array<usize> formatBegins(allocator);
+    for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : snapshots) {
+        REQUIRE(formatBegins.TryPushBack(jobs.Size()));
+        for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
+            const bool materialType = (type->flags & shader::ShaderTypeMaterialShader) != 0;
+            const usize materialCount = materialType ? sources.Size() : 1;
+            for (usize index = 0; index < materialCount; ++index) {
+                shader::ShaderCompileJob job;
+                job.format = snapshot.Get();
+                job.entryPath = type->sourcePath;
+                job.entryPoint = type->entryPoint;
+                job.stage = type->stage;
+                job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
+                job.parameterLayouts = type->parameterLayouts;
+                job.requiredFeatures = type->requiredFeatures;
+                job.vertexInputSource = vertexInputSource;
+                if (materialType) {
+                    job.materialSource = sources[index]->View();
+                    // 머티리얼 job 정책(SSD79): 경고는 진단이다. 아래에서 진단이 없음을 단언한다.
+                    job.options.warningsAsErrors = false;
+                }
+
+                REQUIRE(jobs.TryPushBack(job));
+                REQUIRE(infos.TryPushBack(JobInfo{materialType ? sourceNames[index] : "", type}));
+            }
+        }
+    }
+
+    REQUIRE(formatBegins.TryPushBack(jobs.Size()));
+    shader::ShaderCompileManagerConfig config;
+    char workRoot[manager_test::ManagerPathBytes];
+    REQUIRE(snprintf(workRoot, sizeof(workRoot), "%s/Work", work.Path()) > 0);
+    config.allocator = &allocator;
+    config.tree = &tree;
+    config.reflection = keys.Reflection();
+    config.workerExecutable = StringView(worker);
+    config.workRoot = StringView(workRoot);
+    shader::ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+    Array<shader::ShaderCompileJobResult> results(allocator);
+    REQUIRE(manager.Compile(jobs.View(), results));
+    REQUIRE(results.Size() == jobs.Size());
+
+    for (usize format = 0; format < snapshots.Size(); ++format) {
+        const StringView id = manager_test::ShaderFormatIds[format];
+        const usize begin = formatBegins[format];
+        const usize end = formatBegins[format + 1];
+        if (snapshots[format]->definition.stages == 0) {
+            printf("[SKIP] RendererShaders_CompilesMeshPassTypes %.*s: placeholder format without "
+                   "stages\n",
+                   static_cast<int>(id.ByteCount()), id.Data());
+            continue;
+        }
+
+        const bool gles = snapshots[format]->definition.backend == shader::ShaderBackend::OpenGL;
+        const bool vulkan = snapshots[format]->definition.backend == shader::ShaderBackend::Vulkan;
+        usize compiled = 0;
+        usize skipped = 0;
+        usize invariantMissing = 0;
+        const char* reason = "";
+        for (usize index = begin; index < end; ++index) {
+            const shader::ShaderCompileJobResult& result = results[index];
+            const JobInfo& info = infos[index];
+            if (result.status == shader::ShaderCompileStatus::Success) {
+                ++compiled;
+                // 경고는 생성 머티리얼 원문 안에서만 허용한다(너겟 적중 job은 진단이 비어 있다 —
+                // 처음 컴파일한 결과가 본다). 생성 원문 경고는 찍기만 한다(생성기 몫).
+                if (!result.diagnostics.IsEmpty()) {
+                    fprintf(stderr, "%.*s %s %.*s: warnings\n%.*s\n",
+                            static_cast<int>(id.ByteCount()), id.Data(), info.material,
+                            static_cast<int>(info.type->name.ByteCount()), info.type->name.Data(),
+                            static_cast<int>(result.diagnostics.ByteCount()),
+                            result.diagnostics.Data());
+                }
+
+                CHECK(WarningsOnlyInGeneratedMaterial(result.diagnostics.View()));
+                // 위치 불변: GLES 정점 출력은 invariant gl_Position이어야 한다(21.3절).
+                if (gles && info.type->stage == shader::ShaderStageVertex &&
+                    !Contains(result.values.code.View(), "invariant gl_Position")) {
+                    ++invariantMissing;
+                    fprintf(stderr, "%.*s %s %.*s: no invariant gl_Position in the GLSL output\n",
+                            static_cast<int>(id.ByteCount()), id.Data(), info.material,
+                            static_cast<int>(info.type->name.ByteCount()), info.type->name.Data());
+                }
+
+                // Vulkan SPIR-V 정점 출력은 Position에 Invariant 장식이 있어야 한다(셰이더
+                // 시스템 7.2절 8항).
+                if (vulkan && info.type->stage == shader::ShaderStageVertex &&
+                    !HasSpirvInvariant(result.values.code.View())) {
+                    ++invariantMissing;
+                    fprintf(stderr,
+                            "%.*s %s %.*s: no Invariant Position decoration in the SPIR-V\n",
+                            static_cast<int>(id.ByteCount()), id.Data(), info.material,
+                            static_cast<int>(info.type->name.ByteCount()), info.type->name.Data());
+                }
+
+                continue;
+            }
+
+            if (result.status == shader::ShaderCompileStatus::UnsupportedCapability) {
+                ++skipped;
+                reason = shader::ShaderCompileStatusName(result.status);
+                continue;
+            }
+
+            fprintf(stderr, "%.*s %s %.*s: %s\n%.*s\n", static_cast<int>(id.ByteCount()), id.Data(),
+                    info.material, static_cast<int>(info.type->name.ByteCount()),
+                    info.type->name.Data(), shader::ShaderCompileStatusName(result.status),
+                    static_cast<int>(result.diagnostics.ByteCount()), result.diagnostics.Data());
+            CHECK(result.status == shader::ShaderCompileStatus::Success);
+        }
+
+        if (skipped == end - begin) {
+            printf("[SKIP] RendererShaders_CompilesMeshPassTypes %.*s: this host cannot build the "
+                   "format "
+                   "(%s)\n",
+                   static_cast<int>(id.ByteCount()), id.Data(), reason);
+            continue;
+        }
+
+        CHECK(skipped == 0);
+        CHECK(invariantMissing == 0);
+        printf("  RendererShaders_CompilesMeshPassTypes %.*s: %zu jobs compiled\n",
+               static_cast<int>(id.ByteCount()), id.Data(), compiled);
+    }
+}
+
+} // namespace renderer_shader_types_tests_file

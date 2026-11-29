@@ -11,6 +11,7 @@
 #include "../Translation/CustomOutputTable.h"
 #include "EntryDefineNames.h"
 #include "HlslFloatLiteral.h"
+#include "IrResultQueries.h"
 #include <MaterialCompiler/MaterialIrCustomTable.h>
 #include <MaterialCompiler/MaterialIrLibrary.h>
 
@@ -22,8 +23,6 @@ namespace {
 // Swizzle 즉시값의 성분 하나 bit 수와 마스크다(IR 빌더 형식 — 6.8절).
 constexpr uint32 WriterSwizzleBits = 2;
 constexpr uint64 WriterSwizzleMask = (uint64{1} << WriterSwizzleBits) - 1;
-// float 비트에서 부호를 뺀 마스크(부호 bit 31만 0)다(0 판정).
-constexpr uint32 WriterFloatMagnitudeMask = static_cast<uint32>(NumericLimits<int32>::Max());
 // DefaultLit shading model 번호다(Renderer 14.2절 — SurfaceAttributes.rsh ShadingModelDefaultLit).
 constexpr uint32 WriterDefaultLitShadingModel = 1;
 // SpeedTree가 쓰는 정점 UV 채널 수다(UV 2–7 — 6.9절 MS2b4b).
@@ -1842,32 +1841,11 @@ Result<void> SourceWriter::CheckSupported() noexcept {
 }
 
 const IrResult* SourceWriter::FindResult(IrEntry entry, StringView slot) const noexcept {
-    for (const IrResult& result : module_.Results()) {
-        if (result.entry == entry && result.slot == slot) {
-            return &result;
-        }
-    }
-
-    return nullptr;
+    return detail::FindIrResult(module_, entry, slot);
 }
 
 bool SourceWriter::IsZero(const IrResult* result) const noexcept {
-    if (result == nullptr) {
-        return true;
-    }
-
-    const IrValue& value = module_.Values()[result->value];
-    if (value.op != IrOp::Constant || value.type.scalar != IrScalar::Float) {
-        return false;
-    }
-
-    for (uint8 index = 0; index < value.type.components; ++index) {
-        if ((static_cast<uint32>(value.immediate[index]) & WriterFloatMagnitudeMask) != 0) {
-            return false;
-        }
-    }
-
-    return true;
+    return detail::IsZeroIrResult(module_, result);
 }
 
 Result<void> SourceWriter::UsageDefines() noexcept {
@@ -2477,6 +2455,14 @@ Result<void> SourceWriter::Run() noexcept {
         return end;
     }
 
+    // PDO 방향 모드다(UE PIXEL_DEPTH_OFFSET_MODE — HLSLMaterialTranslator.cpp:2320, Renderer 21.9절
+    // MSR24): 1이면 view 깊이 방향(UE PDOM_Legacy), 0이면 카메라 벡터 방향.
+    if (auto mode = Flag("MATERIAL_PIXEL_DEPTH_OFFSET_LEGACY",
+                         traits_.pixelDepthOffsetMode == PixelDepthOffsetMode::ViewDepth);
+        !mode) {
+        return mode;
+    }
+
     if (auto usage = UsageDefines(); !usage) {
         return usage;
     }
@@ -2501,10 +2487,27 @@ Result<void> SourceWriter::Run() noexcept {
         return vertex;
     }
 
-    // 대표 노멀이다(6.11절 MS2d1 — pass가 먼저 불러 c.pixelNormal을 채운다).
-    if (auto normal = ScalarFunction("float3 EvaluateMaterialNormal(in MaterialInputs c)",
-                                     IrEntry::Normal, "Normal", "float3(0.0, 0.0, 1.0)");
-        !normal) {
+    // 대표 노멀이다(6.11절 MS2d1 — pass가 먼저 불러 c.pixelNormal을 채운다). 접선 공간 노멀이면
+    // 양면 머티리얼의 뒷면에서 뒤집는다(UE MaterialTemplate.ush:4378–4381 — WorldNormal ×
+    // TwoSidedSign. 접선→월드 변환이 선형이라 변환 전에 곱해도 같다, Renderer 21.9절 MSR21).
+    if (traits_.tangentSpaceNormal) {
+        if (auto normal =
+                ScalarFunction("float3 EvaluateMaterialNormalUnsigned(in MaterialInputs c)",
+                               IrEntry::Normal, "Normal", "float3(0.0, 0.0, 1.0)");
+            !normal) {
+            return normal;
+        }
+
+        if (auto sign = Raw(
+                "\nfloat3 EvaluateMaterialNormal(in MaterialInputs c) {\n"
+                "    return EvaluateMaterialNormalUnsigned(c) * MaterialContextTwoSidedSign(c);\n"
+                "}\n");
+            !sign) {
+            return sign;
+        }
+    } else if (auto normal = ScalarFunction("float3 EvaluateMaterialNormal(in MaterialInputs c)",
+                                            IrEntry::Normal, "Normal", "float3(0.0, 0.0, 1.0)");
+               !normal) {
         return normal;
     }
 

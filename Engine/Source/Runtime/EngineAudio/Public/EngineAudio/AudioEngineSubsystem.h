@@ -6,6 +6,7 @@
 #include <AudioAssets/SoundClip.h>
 #include <EngineAudio/AudioAttenuation.h>
 #include <EngineAudio/AudioOcclusionQuery.h>
+#include <AudioAssets/MixBusData.h>
 #include <AudioAssets/MixSnapshotData.h>
 #include <AudioAssets/SoundCategory.h>
 #include <Core/Containers/Array.h>
@@ -36,7 +37,10 @@
 // 스레드: 공개 함수는 모두 게임 스레드에서 부른다.
 namespace rocks {
 
+class AssetLease;
+class AssetManager;
 class AudioDeviceContext;
+class Package;
 struct ControlBatch;
 struct ControlCommand;
 struct OcclusionRequest;
@@ -138,6 +142,25 @@ public:
     // 3.42.5절). 다음 프레임 끝 묶음부터 쓰인다. 칸이 음수·비유한이면 InvalidArgument다.
     Result<void> SetGlobalFocusSettings(const GlobalFocusSettings& settings) noexcept;
 
+    // 버스(Docs/Design/AudioSystem 3.45.9절)다. 다음 프레임 끝 묶음에 실린다.
+    // - SetMasterBus: Master의 값(볼륨·wet·dry)을 정한다(UE UAudioSettings::MasterSubmix). 빈 ref면
+    //   엔진 내장 Master다. 부모가 있는 버스는 InvalidArgument다. 이 키를 가리키는 버스·send는
+    //   Master로 간다.
+    // - SetBaseDefaultBus: 버스를 정하지 않은 재생의 기본 버스다(UE BaseDefaultSubmix). 그 뒤에
+    //   voice를 받는 재생부터 쓴다. 빈 ref면 Master다.
+    // - SetBusOutputVolume·SetBusWetLevel·SetBusDryLevel: 선형 실행 배수(≥ 0, UE
+    //   SetSubmixOutputVolume 등)다. 버스가 아직 없어도 키로 남는다. 빈 ref·음수·비유한은
+    //   InvalidArgument, 배수 표(MaxBusModifiers)가 차면 CapacityExceeded다.
+    // - SetBusSend: 재생 단위 send(UE UAudioComponent::SetSubmixSend)다. 같은 버스가 사운드 send에
+    //   있으면 level만 바꾸고, 없으면 덧붙인다. 끝난 재생은 아무 일도 하지 않는다(Stop과 같다).
+    // 오류: 사슬 검사 실패(ValidateMixBusChain).
+    Result<void> SetMasterBus(MixBusRef bus) noexcept;
+    Result<void> SetBaseDefaultBus(MixBusRef bus) noexcept;
+    Result<void> SetBusOutputVolume(const MixBusRef& bus, float volume) noexcept;
+    Result<void> SetBusWetLevel(const MixBusRef& bus, float level) noexcept;
+    Result<void> SetBusDryLevel(const MixBusRef& bus, float level) noexcept;
+    Result<void> SetBusSend(PlaybackHandle handle, const MixBusRef& bus, float level) noexcept;
+
     // 엔진 기본 분류다(UE UAudioSettings::DefaultSoundClass — 3.43.1절). 분류가 없는 사운드의 다음
     // Play부터 쓴다. 빈 ref면 분류 없음이다. 오류: 사슬 검사 실패(ValidateSoundCategoryChain).
     Result<void> SetDefaultCategory(SoundCategoryChainRef chain) noexcept;
@@ -207,6 +230,18 @@ public:
     // 쿠킹 clip 로드(SoundClip::LoadCooked)의 엔진 설정 값이다(audio.stream.defaultloading —
     // 3.40.3절). 설정 문맥이 없으면 기본값이다.
     SoundCookedLoadOptions CookedLoadOptions() const noexcept;
+
+    // 쿠킹 clip을 올리는 엔진 로드 도우미다(3.46.3절 — 쿠킹 clip을 쓰는 호스트는 이것 하나를
+    // 부른다). 순서: 이미 같은 쿠킹 데이터면 아무것도 하지 않는다(sidecar를 열지 않는다) →
+    // streamedPayload가 있으면 assets.OpenStreamedBulk(lease, ...)로 sidecar를 연다(Unsupported —
+    // 그 bulk가 패키지 안이거나 범위 IO가 없음 — 이면 상주 경로) → SoundClip::LoadCooked(reader는
+    // package.BulkBytes, 디코더 표·로드 옵션은 엔진 값). package는 lease가 가리키는 clip의
+    // 패키지다. 예:
+    //   auto loaded = audio->LoadCookedClip(*clip, *package, assets, lease);
+    // 오류: OpenStreamedBulk의 그 밖 오류(StaleHandle 등), LoadCooked 오류. 실패하면 clip의 앞
+    // 원본을 둔다. 게임 스레드 전용이다.
+    Result<void> LoadCookedClip(SoundClip& clip, const Package& package, AssetManager& assets,
+                                const AssetLease& lease) noexcept;
 
     // 스트림 디코드 서비스다(장치가 없으면 null — 진단·시험).
     audio::AudioStreamService* StreamService() noexcept {
@@ -336,6 +371,25 @@ private:
     GlobalFocusSettings focusSettings_;
     SoundCategoryChainRef defaultCategory_;
     MixSnapshotRef defaultBaseMix_;
+    // 버스 설정과 실행 배수 표다(3.45.8절 — 묶음에는 바뀐 것만 싣는다).
+    struct GameBusModifier {
+        uint64 key = 0;
+        float volume = 1.0f;
+        float wet = 1.0f;
+        float dry = 1.0f;
+    };
+
+    enum class BusModifierKind : uint8 {
+        Volume,
+        Wet,
+        Dry
+    };
+
+    Result<void> SetBusModifier(const MixBusRef& bus, BusModifierKind kind, float value) noexcept;
+    MixBusRef masterBus_;
+    MixBusRef baseDefaultBus_;
+    bool busSettingsDirty_ = false;
+    Array<GameBusModifier> busModifiers_;
     // 이번 프레임 끝에 정한 차폐 허용(mute·audio.occlusion.disable이 아님)이다. 다음 프레임의 Play
     // 첫 검사와 요청 응답이 쓴다.
     bool occlusionEnabled_ = true;

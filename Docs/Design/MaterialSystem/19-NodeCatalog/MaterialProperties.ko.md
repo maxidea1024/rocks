@@ -222,7 +222,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 
 **base property override**(UE `FMaterialInstanceBasePropertyOverrides`, `MaterialInstanceBasePropertyOverrides.h:12–141`). 값 16개와 그 `bOverride_*` 16개다. Rocks는 `MaterialTraitOverrides`의 `Optional<값>` 필드 16개로 둔다. UE의 bool 짝을 Optional 하나로 합친 것이다.
 - 대상 값: opacityMaskClipValue·blendMode·shadingModel(`ShadingModelPreset` — UE 값 전부, Rocks에서는 static 변형 → Surface preset 값)·ditheredLodTransition·castDynamicShadowAsMasked·twoSided·thinSurface·outputTranslucentVelocity·hasPixelAnimation·enableTessellation(TODO)·displacementScaling(TODO)·enableDisplacementFade(TODO)·displacementFadeRange(TODO)·maxWorldPositionOffset·surfaceCacheSharing·usage(`addedVertexInputs`·`removedVertexInputs` — 4.6.1절).
-- 값을 덮으면 static 변형이 생긴다. 실행 중 인스턴스(DynamicMaterialInstance)는 덮을 수 없다(4.2절, `UnsupportedSetting`).
+- 변형을 만드는 칸(UE `HasOverridenBaseProperties`의 11칸 — `HasStaticPermutationOverrides()`, 9.5절·12.8절 MS3d3)을 덮으면 static 변형이 생긴다. maxWorldPositionOffset·displacement·surfaceCacheSharing·blendable 둘은 값만 덮는다. 실행 중 인스턴스(DynamicMaterialInstance)는 덮을 수 없다(4.2절, `UnsupportedSetting`).
 
 ### 19.12 custom attribute·플랫폼 품질 설정·조명 굽기 설정
 

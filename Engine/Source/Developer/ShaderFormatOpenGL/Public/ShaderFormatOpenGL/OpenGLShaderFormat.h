@@ -18,8 +18,9 @@
 //   gles.Compile(format, job, context, result);
 namespace rocks::shader {
 
-// 처리기 버전이다(형식 정의 processor.version).
-inline constexpr uint32 OpenGLShaderProcessorVersion = 6;
+// 처리기 버전이다(형식 정의 processor.version). 7: SPIR-V 정점 BuiltIn Position Invariant
+// 장식(RewriteSpirv — ShaderSystem 개정 73) — GLSL invariant gl_Position.
+inline constexpr uint32 OpenGLShaderProcessorVersion = 7;
 
 class ROCKS_SHADERFORMATOPENGL_API OpenGLShaderFormatBackend final : public ShaderFormatBackend {
 public:

@@ -79,6 +79,17 @@ constexpr NameEntry<uint32> FeatureNames[] = {
     {"typedUavLoad", ShaderFeatureTypedUavLoad},
     {"debugPixelUav", ShaderFeatureDebugPixelUav}};
 
+// 플랫폼 분류("platformClass" — 16.5절 SSD89, UE DDSPI bIsMobile·bIsPC·bIsConsole)다.
+constexpr NameEntry<uint32> PlatformClassNames[] = {{"Mobile", ShaderPlatformClassMobile},
+                                                    {"Pc", ShaderPlatformClassPc},
+                                                    {"Console", ShaderPlatformClassConsole}};
+
+// 기능 등급("capabilityTier" — 12.1절 개정 73)이다.
+constexpr NameEntry<ShaderCapabilityTier> CapabilityTierNames[] = {
+    {"Mobile", ShaderCapabilityTier::Mobile},
+    {"Sm5", ShaderCapabilityTier::Sm5},
+    {"Sm6", ShaderCapabilityTier::Sm6}};
+
 constexpr NameEntry<uint32> DeviceRequirementNames[] = {
     {"D3D_FEATURE_LEVEL_11_0", DeviceRequiresD3DFeatureLevel11_0},
     {"D3D12_SHADER_MODEL_6_6", DeviceRequiresD3D12ShaderModel6_6},
@@ -733,6 +744,24 @@ bool CheckConsistency(Reader& reader, JsonValue root,
                            root.Find("compiler"));
     }
 
+    // OpenGL ES 형식은 ES 3.1 기능 수준이라 Mobile이다(UE IsMobilePlatform = 기능 수준 ES3_1 —
+    // 16.5절 SSD89).
+    if (definition.backend == ShaderBackend::OpenGL &&
+        (definition.platformClasses & ShaderPlatformClassMobile) == 0) {
+        return reader.Fail(ShaderFormatErrorCode::InvalidValue, "", "platformClass",
+                           root.Find("platformClass"));
+    }
+
+    // 기능 등급: Mobile 분류 형식은 Mobile 등급이고(GLES31_PC는 Pc이기도 하지만 실행 기기 능력이
+    // 모바일 GLES와 같다 — Renderer 21.4절), Sm6은 셰이더 모델 6 이상이다.
+    const bool mobile = (definition.platformClasses & ShaderPlatformClassMobile) != 0;
+    if (mobile != (definition.capabilityTier == ShaderCapabilityTier::Mobile) ||
+        (definition.capabilityTier == ShaderCapabilityTier::Sm6 &&
+         definition.compiler.shaderModel.major < 6)) {
+        return reader.Fail(ShaderFormatErrorCode::InvalidValue, "", "capabilityTier",
+                           root.Find("capabilityTier"));
+    }
+
     bool needsSpirvTools = true;
     bool needsSpirvCross = true;
     bool needsFxc = false;
@@ -964,6 +993,8 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
                                        "limits",
                                        "features",
                                        "deviceRequirements",
+                                       "platformClass",
+                                       "capabilityTier",
                                        "producers"};
     if (!reader.CheckKeys(root, Span<const char* const>(Keys), "")) {
         return status;
@@ -1007,6 +1038,10 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
         !reader.ReadBits(root, "", "features", Names(FeatureNames), out.features) ||
         !reader.ReadBits(root, "", "deviceRequirements", Names(DeviceRequirementNames),
                          out.deviceRequirements) ||
+        !reader.ReadBits(root, "", "platformClass", Names(PlatformClassNames),
+                         out.platformClasses) ||
+        !reader.ReadName(root, "", "capabilityTier", Names(CapabilityTierNames),
+                         out.capabilityTier) ||
         !ReadProducers(reader, root, tools, out) || !CheckConsistency(reader, root, out)) {
         return status;
     }
@@ -1035,6 +1070,8 @@ ShaderFormatFacts MakeShaderFormatFacts(const ShaderFormatDefinition& definition
     facts.limits = definition.limits;
     facts.features = definition.features;
     facts.deviceRequirements = definition.deviceRequirements;
+    facts.platformClasses = definition.platformClasses;
+    facts.capabilityTier = definition.capabilityTier;
     return facts;
 }
 

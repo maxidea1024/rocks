@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Meta/Annotations.h>
+#include <Object/SubobjectDefaultsContext.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <World/Actor.h>
 
 namespace rocks {
@@ -33,15 +35,17 @@ public:
     explicit StaticMeshActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
-    // root StaticMeshComponent다(PreAwake 전에는 null — UE GetStaticMeshComponent). 뒤에 root를
-    // 다른 컴포넌트로 바꾸면 그 handle이다(타입은 부르는 쪽이 With<StaticMeshComponent>로
-    // 확인한다).
+    // 선언 root StaticMeshComponent다(UE GetStaticMeshComponent — Docs/Design/Prefab 10.7절,
+    // SpawnActor부터 있다. 파괴되면 null).
     ObjectHandle StaticMeshComponentHandle() const noexcept {
-        return RootComponent();
+        return staticMeshComponent.Handle();
     }
 
+    // 선언 root의 기본값을 정한다(Docs/Design/Prefab 10.2절 — SpawnActor·로드 instancing이 부른다).
+    static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
 protected:
-    Result<void> OnFrameworkPreAwake() noexcept override;
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<StaticMeshComponent> staticMeshComponent;
 };
 
 } // namespace rocks

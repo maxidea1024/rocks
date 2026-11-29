@@ -191,7 +191,9 @@ void SceneComponent::PropagateTransformUpdated() noexcept {
     for (usize index = 0; index < children_.Size(); ++index) {
         const ObjectHandle child = children_[index];
         auto notified = world.With<SceneComponent>(child, [](SceneComponent& component) noexcept {
+            component.transformFromParent_ = true;
             component.PropagateTransformUpdated();
+            component.transformFromParent_ = false;
         });
         (void)notified;
     }
@@ -310,7 +312,9 @@ void SceneComponent::NotifyChildSocketsChanged() noexcept {
         auto notified =
             world.With<SceneComponent>(children_[index], [](SceneComponent& component) noexcept {
                 component.MarkDirty();
+                component.transformFromParent_ = true;
                 component.NotifyTransformUpdated();
+                component.transformFromParent_ = false;
             });
         (void)notified;
     }
@@ -486,40 +490,6 @@ const ComponentBounds& SceneComponent::Bounds() const noexcept {
     return bounds_;
 }
 
-ComponentBounds TransformComponentBounds(const ComponentBounds& local, const Mat4d& localToWorld,
-                                         BoundsSphereRule rule) noexcept {
-    // UE TransformBy(FMatrix)와 같은 순서다.
-    const Vec3d axisX = localToWorld.GetScaledAxis(0);
-    const Vec3d axisY = localToWorld.GetScaledAxis(1);
-    const Vec3d axisZ = localToWorld.GetScaledAxis(2);
-    const Vec4d translation = localToWorld.Row(3);
-    ComponentBounds world;
-    world.origin = axisX * local.origin.x + axisY * local.origin.y + axisZ * local.origin.z +
-                   Vec3d(translation.x, translation.y, translation.z);
-    const Vec3d spanX = axisX * local.boxExtent.x;
-    const Vec3d spanY = axisY * local.boxExtent.y;
-    const Vec3d spanZ = axisZ * local.boxExtent.z;
-    world.boxExtent = Vec3d(math::Abs(spanX.x) + math::Abs(spanY.x) + math::Abs(spanZ.x),
-                            math::Abs(spanX.y) + math::Abs(spanY.y) + math::Abs(spanZ.y),
-                            math::Abs(spanX.z) + math::Abs(spanY.z) + math::Abs(spanZ.z));
-    if (rule == BoundsSphereRule::BoxExtent) {
-        world.sphereRadius = world.boxExtent.Length();
-        return world;
-    }
-
-    // UE는 행 0–2를 성분별로 제곱해 더한다(m0² + m1² + m2²) — 3×3 부분의 열 길이 제곱이다. 그
-    // 최댓값을 쓴다.
-    const Vec3d columnSquared(axisX.x * axisX.x + axisY.x * axisY.x + axisZ.x * axisZ.x,
-                              axisX.y * axisX.y + axisY.y * axisY.y + axisZ.y * axisZ.y,
-                              axisX.z * axisX.z + axisY.z * axisY.z + axisZ.z * axisZ.z);
-    const double maxAxisSquared =
-        math::Max(math::Max(columnSquared.x, columnSquared.y), columnSquared.z);
-    // 비균일 scale에서는 box에서 얻은 구가 더 작다(UE 주석).
-    world.sphereRadius =
-        math::Min(math::Sqrt(maxAxisSquared) * local.sphereRadius, world.boxExtent.Length());
-    return world;
-}
-
 ComponentBounds SceneComponent::CalcBounds(const Transform& world) const noexcept {
     ComponentBounds bounds;
     bounds.origin = world.translation;
@@ -693,6 +663,7 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
     worldDirty_ = false;
     MarkDirty();
     NotifyTransformUpdated();
+    OnAttachedToParent(rules);
     return Result<void>::Success();
 }
 
@@ -734,8 +705,10 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
         current = next.Value();
     }
 
-    // 같은 부모의 다른 socket으로 옮기면 자식 목록은 그대로다.
+    // 같은 부모의 다른 socket으로 옮기면 자식 목록은 그대로다. 떼기 알림은 검증이 끝난 뒤다(UE
+    // AttachToComponent → DetachFromComponent — 같은 부모·socket이면 부르지 않는다, 7.1.23절).
     if (parent == parent_) {
+        OnDetachingFromParent();
         attachSocket_ = Move(socketName);
         worldDirty_ = false;
         MarkDirty();
@@ -750,6 +723,7 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     }
 
     if (!parent_.IsNull()) {
+        OnDetachingFromParent();
         auto removed = world.With<SceneComponent>(
             parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
         (void)removed;
@@ -803,6 +777,7 @@ Result<void> SceneComponent::Detach(AttachmentRule rule) noexcept {
         relative = current.Value();
     }
 
+    OnDetachingFromParent();
     const ObjectHandle self = Handle();
     auto removed = GetWorld().With<SceneComponent>(
         parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
@@ -826,6 +801,7 @@ void SceneComponent::DetachForDestroy() noexcept {
 
     // 파괴 정리는 Mobility와 무관하게 뗀다(상대 값 유지).
     if (!parent_.IsNull()) {
+        OnDetachingFromParent();
         const ObjectHandle self = Handle();
         auto removed = GetWorld().With<SceneComponent>(
             parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
@@ -844,6 +820,13 @@ void SceneComponent::DetachForDestroy() noexcept {
     // 낸 뒤 모두 고아로 만들고 나서 통지한다.
     World& world = GetWorld();
     const ObjectHandle self = Handle();
+    // 자식이 고아가 되기 전 떼기 알림이다(weld가 루트를 잃지 않게 — PhysicsModule 7.1.23절).
+    for (usize index = 0; index < children_.Size(); ++index) {
+        (void)world.With<SceneComponent>(children_[index], [](SceneComponent& component) noexcept {
+            component.OnDetachingFromParent();
+        });
+    }
+
     Array<ObjectHandle> orphans(Move(children_));
     children_ = Array<ObjectHandle>(orphans.GetAllocator());
     for (const ObjectHandle child : orphans) {

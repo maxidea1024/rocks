@@ -1,0 +1,564 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/RendererFramePacket.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <Renderer/RenderMeshTable.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererSharedSlots.h>
+#include <Renderer/SceneVisibility.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+
+// RS0a2b 시험이다(Docs/Design/Renderer 22.4·22.6절, 22.11절 (b)): view 행렬·투영이 UE
+// 규약(translated world, view +X 오른쪽·+Y 위·+Z 전방, reversed-Z), FOV 칸, ViewDesc 검사,
+// double-float 분할, View 상수의 이전 칸과 ViewHistory(처음·cut·빠진 프레임·버림), 가시성 V1 = 직렬
+// 참조(원근·직교, 무작위 장면, 큰 월드).
+using namespace rocks;
+
+namespace render_view_tests_file {
+
+using render::Renderer;
+using render::RendererFramePacket;
+using render::RenderInstanceAdd;
+using render::RenderInstanceId;
+using render::RenderMeshAdd;
+using render::RenderMeshId;
+using render::RenderScene;
+using render::RenderSceneId;
+using render::RenderView;
+using render::ViewDesc;
+using render::ViewId;
+using render::ViewProjection;
+
+constexpr RenderSceneId Scene{3, 1, 0};
+constexpr double Tolerance = 1e-9;
+
+ViewDesc PerspectiveView(uint32 index = 0) noexcept {
+    ViewDesc desc;
+    desc.id = ViewId{SlotHandle{index, 1}};
+    desc.horizontalFov = math::HalfPi<double>;
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(1920, 1080);
+    desc.bufferSize = IntVec2(1920, 1080);
+    return desc;
+}
+
+ViewDesc OrthographicView() noexcept {
+    ViewDesc desc = PerspectiveView();
+    desc.projection = ViewProjection::Orthographic;
+    desc.orthoWidth = 1000.0;
+    desc.orthoNearPlane = 0.0;
+    desc.orthoFarPlane = 5000.0;
+    desc.renderSize = IntVec2(100, 100);
+    desc.bufferSize = IntVec2(100, 100);
+    return desc;
+}
+
+// translated world 점의 NDC다(clip / w).
+Vec3d ToNdc(const RenderView& view, const Vec3d& translated) noexcept {
+    const Vec4d clip = view.translatedWorldToClip.TransformVector4(Vec4d::Point(translated));
+    return Vec3d(clip.x / clip.w, clip.y / clip.w, clip.z / clip.w);
+}
+
+bool Near(double value, double expected, double tolerance = Tolerance) noexcept {
+    return math::Abs(value - expected) <= tolerance;
+}
+
+// 위치 stream 하나·section 하나의 메시다(local bounds 중심 원점, 반 크기 50).
+struct TestMesh {
+    TestMesh() noexcept {
+        stream.buffer = render::RenderBufferRef{SlotHandle{0, 1}};
+        stream.stride = 12;
+        section = render::RenderMeshSection{0, 36};
+        desc.streams = Span<const render::RenderVertexStreamDesc>(&stream, 1);
+        desc.indices.buffer = render::RenderBufferRef{SlotHandle{1, 1}};
+        desc.sections = Span<const render::RenderMeshSection>(&section, 1);
+        desc.bounds.extent = Vec3d(50.0, 50.0, 50.0);
+        desc.bounds.sphereRadius = 86.6;
+    }
+
+    render::RenderVertexStreamDesc stream;
+    render::RenderMeshSection section;
+    render::RenderMeshDesc desc;
+};
+
+render::RenderInstanceDesc InstanceAt(const Mat4d& localToWorld,
+                                      double maxDrawDistance = 0.0) noexcept {
+    render::RenderInstanceDesc desc;
+    desc.mesh = RenderMeshId{SlotHandle{0, 1}};
+    desc.localToWorld = localToWorld;
+    desc.actorWorldPosition = localToWorld.GetTranslation();
+    desc.maxDrawDistance = maxDrawDistance;
+    return desc;
+}
+
+// 시험 1: 원근 view — 카메라 (100, 0, 0) yaw 0은 world +X를 본다. 전방 점은 view z = 거리, NDC z =
+// near / 거리(reversed-Z 무한 원평면), world +Y는 화면 오른쪽(NDC x > 0), +Z는 위(NDC y > 0). FOV
+// 칸은 UE 식이다.
+TEST(RenderView_PerspectiveFollowsUeConventions) {
+    ViewDesc desc = PerspectiveView();
+    desc.cameraLocation = Vec3d(100.0, 0.0, 0.0);
+    REQUIRE(render::ValidateViewDesc(desc) == nullptr);
+    const RenderView view = render::MakeRenderView(desc).Value();
+
+    const Vec3d viewPoint = view.translatedWorldToView.TransformPoint(Vec3d(500.0, 0.0, 0.0));
+    CHECK(Near(viewPoint.x, 0.0) && Near(viewPoint.y, 0.0) && Near(viewPoint.z, 500.0));
+    const Vec3d ahead = ToNdc(view, Vec3d(500.0, 0.0, 0.0));
+    CHECK(Near(ahead.x, 0.0) && Near(ahead.y, 0.0) && Near(ahead.z, 10.0 / 500.0));
+    CHECK(ToNdc(view, Vec3d(500.0, 100.0, 0.0)).x > 0.0);
+    CHECK(ToNdc(view, Vec3d(500.0, 0.0, 100.0)).y > 0.0);
+    // near 평면 위 점은 NDC z = 1이다.
+    CHECK(Near(ToNdc(view, Vec3d(10.0, 0.0, 0.0)).z, 1.0));
+
+    CHECK(Near(view.fieldOfViewX, math::HalfPi<double>));
+    CHECK(Near(view.tanHalfFov[0], 1.0) && Near(view.tanHalfFov[1], 1080.0 / 1920.0));
+    CHECK(Near(view.fieldOfViewY, 2.0 * math::Atan(1080.0 / 1920.0)));
+    CHECK(view.frustum.planeCount == render::PerspectiveFrustumPlanes);
+    const Mat4d identity = view.translatedWorldToClip * view.clipToTranslatedWorld;
+    CHECK(identity.Equals(Mat4d::Identity(), 1e-9));
+}
+
+// 시험 2: 직교 view — 폭 1000, 정사각 100×100이면 view x 500이 NDC 1, far 평면이 있다(평면 여섯),
+// FOV는 0· tan 1이다.
+TEST(RenderView_OrthographicFollowsUeConventions) {
+    const RenderView view = render::MakeRenderView(OrthographicView()).Value();
+    const Vec3d edge = ToNdc(view, Vec3d(100.0, 500.0, 500.0));
+    CHECK(Near(edge.x, 1.0) && Near(edge.y, 1.0));
+    CHECK(Near(ToNdc(view, Vec3d(0.0, 0.0, 0.0)).z, 1.0));
+    CHECK(Near(ToNdc(view, Vec3d(5000.0, 0.0, 0.0)).z, 0.0));
+    CHECK(view.frustum.planeCount == render::OrthographicFrustumPlanes);
+    CHECK(view.fieldOfViewX == 0.0 && view.tanHalfFov[0] == 1.0 && view.invTanHalfFov[1] == 1.0);
+}
+
+// 시험 3: ViewDesc 계약 위반은 이유를 돌려준다.
+TEST(RenderView_ValidateRejectsContractViolations) {
+    CHECK(render::ValidateViewDesc(PerspectiveView()) == nullptr);
+    CHECK(render::ValidateViewDesc(OrthographicView()) == nullptr);
+
+    ViewDesc desc = PerspectiveView();
+    desc.id = ViewId{};
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.renderSize = IntVec2(0, 1080);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.viewRectMin = IntVec2(1, 0);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.cullingSign = -1.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.horizontalFov = math::Pi<double>;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.nearPlane = 0.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.cameraLocation.x = NumericLimits<double>::Max() * 2.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.preExposure = 0.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = OrthographicView();
+    desc.orthoFarPlane = desc.orthoNearPlane;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = OrthographicView();
+    desc.orthoWidth = 0.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = OrthographicView();
+    desc.orthoNearPlane = -1.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.horizontalFov = 0.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.cameraRotation.yaw = NumericLimits<double>::Max() * 2.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = PerspectiveView();
+    desc.time = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+
+    // 검사를 통과한 극단 입력은 MakeRenderView가 InvalidArgument다(Fatal이 아니다).
+    desc = PerspectiveView();
+    desc.horizontalFov = 1e-300;
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    CHECK(render::MakeRenderView(desc).Error() == ErrorCode::InvalidArgument);
+    desc = PerspectiveView();
+    desc.nearPlane = 1e-310;
+    CHECK(render::MakeRenderView(desc).Error() == ErrorCode::InvalidArgument);
+    desc = OrthographicView();
+    desc.orthoWidth = 1e300;
+    CHECK(render::MakeRenderView(desc).Error() == ErrorCode::InvalidArgument);
+}
+
+// 시험 4: double-float 분할은 high = float(v), low = float(v − high)다(2^24 cm 밖 0.25 cm가 low에
+// 남는다).
+TEST(RenderView_SplitDoubleFloatKeepsLargeWorldPrecision) {
+    shader::ShaderFloat3 high;
+    shader::ShaderFloat3 low;
+    render::SplitDoubleFloat(Vec3d(16777216.25, -33554432.5, 1.0), high, low);
+    CHECK(high.x == 16777216.0f && low.x == 0.25f);
+    CHECK(high.y == -33554432.0f && low.y == -0.5f);
+    CHECK(high.z == 1.0f && low.z == 0.0f);
+}
+
+// 시험 5: View 상수 — 이전 칸은 ViewHistory 값이다. 처음은 이전 = 현재, 다음 프레임은 직전 값,
+// cut은 이전 = 현재, 그 장면의 직전 적용에 없던 view도 이전 = 현재다. 오지 않은 view의 history는
+// ViewHistoryIdleFrames 적용 뒤 버린다. 잘못된 view·같은 packet 중복 id는 그 view만 빠지고 Error다.
+TEST(Renderer_ViewHistoryAndViewConstants) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+
+    ViewDesc desc = PerspectiveView();
+    desc.cameraLocation = Vec3d(1.0, 2.0, 3.0);
+    desc.time = 1.0f;
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = Span<const ViewDesc>(&desc, 1);
+    REQUIRE(renderer.ApplyFrame(packet));
+    REQUIRE(renderer.Views().Size() == 1);
+    CHECK(renderer.Views()[0].historyReset);
+    CHECK(renderer.Views()[0].constants.prevCameraPositionHigh.x == 1.0f);
+    CHECK(renderer.Views()[0].constants.stateFrameIndex == 1);
+
+    desc.cameraLocation = Vec3d(5.0, 2.0, 3.0);
+    desc.time = 2.0f;
+    REQUIRE(renderer.ApplyFrame(packet));
+    const render::ViewConstants& second = renderer.Views()[0].constants;
+    CHECK(!renderer.Views()[0].historyReset);
+    CHECK(second.cameraPositionHigh.x == 5.0f && second.prevCameraPositionHigh.x == 1.0f);
+    CHECK(second.time == 2.0f && second.prevTime == 1.0f);
+    CHECK(second.frameIndexMod8 == 2);
+
+    desc.cut = true;
+    desc.cameraLocation = Vec3d(9.0, 2.0, 3.0);
+    REQUIRE(renderer.ApplyFrame(packet));
+    CHECK(renderer.Views()[0].historyReset);
+    CHECK(renderer.Views()[0].constants.prevCameraPositionHigh.x == 9.0f);
+    desc.cut = false;
+
+    // view 없는 적용 하나 뒤에는 이전 = 현재다.
+    RendererFramePacket empty;
+    empty.scene = Scene;
+    REQUIRE(renderer.ApplyFrame(empty));
+    CHECK(renderer.Views().IsEmpty());
+    REQUIRE(renderer.ApplyFrame(packet));
+    CHECK(renderer.Views()[0].historyReset);
+
+    // 버림: IdleFrames보다 많이 오지 않으면 history가 사라진다.
+    CHECK(renderer.ViewHistoryCount() == 1);
+    for (uint32 frame = 0; frame <= renderer.ViewHistoryIdleFrames(); ++frame) {
+        REQUIRE(renderer.ApplyFrame(empty));
+    }
+
+    CHECK(renderer.ViewHistoryCount() == 0);
+
+    // 버림 경계: 마지막 적용 뒤 IdleFrames번까지는 남고 IdleFrames + 1번째에 버린다.
+    REQUIRE(renderer.ApplyFrame(packet));
+    for (uint32 frame = 0; frame < renderer.ViewHistoryIdleFrames(); ++frame) {
+        REQUIRE(renderer.ApplyFrame(empty));
+    }
+
+    CHECK(renderer.ViewHistoryCount() == 1);
+    REQUIRE(renderer.ApplyFrame(empty));
+    CHECK(renderer.ViewHistoryCount() == 0);
+
+    // 검사를 통과한 극단 입력(아주 작은 화각)은 Fatal이 아니라 그 view만 뺀다.
+    ViewDesc extreme = PerspectiveView(5);
+    extreme.horizontalFov = 1e-300;
+    RendererFramePacket extremePacket;
+    extremePacket.scene = Scene;
+    extremePacket.views = Span<const ViewDesc>(&extreme, 1);
+    REQUIRE(renderer.ApplyFrame(extremePacket));
+    CHECK(renderer.Views().IsEmpty());
+    CHECK(renderer.ViewContractViolations() == 1);
+
+    // 잘못된 view(거울)와 같은 id 두 번째는 빠진다.
+    ViewDesc views[3] = {PerspectiveView(0), PerspectiveView(1), PerspectiveView(0)};
+    views[1].cullingSign = -1.0f;
+    RendererFramePacket mixed;
+    mixed.scene = Scene;
+    mixed.views = Span<const ViewDesc>(views, 3);
+    REQUIRE(renderer.ApplyFrame(mixed));
+    CHECK(renderer.Views().Size() == 1);
+    CHECK(renderer.ViewContractViolations() == 3);
+}
+
+// 시험 5b: 장면 둘을 번갈아 적용하면 렌더러 프레임은 장면마다 연속이 아니지만 history는 장면 적용
+// 번호로 이어진다(이전 칸 = 직전 값 — 행렬·FOV 포함). 장면을 버리면 그 장면 history만 사라진다.
+TEST(Renderer_ViewHistoryPerSceneAndPreviousMatrices) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    constexpr RenderSceneId Other{3, 2, 0};
+
+    ViewDesc first = PerspectiveView();
+    first.cameraRotation = Rotator<double>(0.0, 30.0, 0.0);
+    RendererFramePacket a;
+    a.scene = Scene;
+    a.views = Span<const ViewDesc>(&first, 1);
+    RendererFramePacket b;
+    b.scene = Other;
+    b.views = Span<const ViewDesc>(&first, 1);
+    REQUIRE(renderer.ApplyFrame(a));
+    REQUIRE(renderer.ApplyFrame(b));
+    const shader::ShaderFloat4x4 firstClip = renderer.Views()[0].constants.translatedWorldToClip;
+    const shader::ShaderFloat4x4 firstProjection = renderer.Views()[0].constants.viewToClip;
+    const shader::ShaderFloat4 firstTan = renderer.Views()[0].constants.tanAndInvTanHalfFov;
+
+    ViewDesc second = first;
+    second.cameraRotation = Rotator<double>(10.0, 60.0, 0.0);
+    second.horizontalFov = math::DegreesToRadians(60.0);
+    a.views = Span<const ViewDesc>(&second, 1);
+    b.views = Span<const ViewDesc>(&second, 1);
+    REQUIRE(renderer.ApplyFrame(a));
+    CHECK(!renderer.Views()[0].historyReset);
+    REQUIRE(renderer.ApplyFrame(b));
+    const render::ViewConstants& constants = renderer.Views()[0].constants;
+    CHECK(!renderer.Views()[0].historyReset);
+    bool samePrevious = true;
+    for (uint32 row = 0; row < 4; ++row) {
+        for (uint32 column = 0; column < 4; ++column) {
+            samePrevious =
+                samePrevious &&
+                constants.prevTranslatedWorldToClip.m[row][column] == firstClip.m[row][column] &&
+                constants.prevViewToClip.m[row][column] == firstProjection.m[row][column];
+        }
+    }
+
+    CHECK(samePrevious);
+    CHECK(constants.prevTanAndInvTanHalfFov.x == firstTan.x &&
+          constants.prevTanAndInvTanHalfFov.w == firstTan.w);
+    CHECK(constants.tanAndInvTanHalfFov.x != firstTan.x);
+    CHECK(Near(constants.prevFieldOfView.x, math::HalfPi<double>, 1e-6));
+    CHECK(renderer.ViewHistoryCount() == 2);
+    REQUIRE(renderer.RemoveScene(Other));
+    CHECK(renderer.ViewHistoryCount() == 1);
+}
+
+// 시험 5c: 직교 View 상수(nearPlane = orthoNearPlane, fieldOfView 0, tan 1)와 view 사각형·버퍼 크기
+// 칸.
+TEST(RenderView_OrthographicConstantsAndViewRect) {
+    ViewDesc desc = OrthographicView();
+    desc.orthoNearPlane = 25.0;
+    desc.viewRectMin = IntVec2(10, 20);
+    desc.bufferSize = IntVec2(200, 400);
+    const RenderView view = render::MakeRenderView(desc).Value();
+    render::ViewConstants constants;
+    render::FillViewConstants(view, view, 9, constants);
+    CHECK(constants.nearPlane == 25.0f);
+    CHECK(constants.fieldOfView.x == 0.0f && constants.fieldOfView.y == 0.0f);
+    CHECK(constants.tanAndInvTanHalfFov.x == 1.0f && constants.tanAndInvTanHalfFov.w == 1.0f);
+    CHECK(constants.viewRectMin.x == 10.0f && constants.viewRectMin.y == 20.0f);
+    CHECK(constants.invBufferSize.x == 1.0f / 200.0f && constants.invBufferSize.y == 1.0f / 400.0f);
+    CHECK(constants.renderSize.x == 100.0f && constants.invRenderSize.y == 1.0f / 100.0f);
+    CHECK(constants.stateFrameIndex == 9 && constants.frameIndexMod8 == 1);
+}
+
+// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene 둘, 다시 부르면 같은 선언이라 그대로(재시작), Freeze
+// 뒤 빈 표는 실패, 같은 이름 다른 선언은 실패다.
+TEST(Renderer_SharedConstantSlotRegistration) {
+    render::SharedConstantSlotTable table;
+    REQUIRE(render::RegisterRendererSharedConstantSlots(table));
+    CHECK(table.Count() == 2);
+    REQUIRE(render::RegisterRendererSharedConstantSlots(table));
+    CHECK(table.Count() == 2);
+    table.Freeze();
+    REQUIRE(render::RegisterRendererSharedConstantSlots(table));
+
+    render::SharedConstantSlotTable frozen;
+    frozen.Freeze();
+    CHECK(render::RegisterRendererSharedConstantSlots(frozen).Error() == ErrorCode::ScopeClosed);
+
+    render::SharedConstantSlotTable conflicting;
+    const Span<const render::SharedConstantSlotDesc> slots = render::RendererSharedConstantSlots();
+    REQUIRE(conflicting.Register({"View", slots[1].layout, slots[1].lifetime}));
+    CHECK(!render::RegisterRendererSharedConstantSlots(conflicting));
+}
+
+// 시험 6: V1 손 사례 — 앞은 보이고 뒤는 안 보인다(원근), 옆 평면 밖·최대 그리기 거리 밖·Visible
+// 플래그 끔은 안 보인다, 거리 = 상한은 보인다, 직교 far 밖은 안 보인다, 2^30 cm 밖 큰 월드에서도
+// 카메라 앞 물체가 보인다.
+TEST(SceneVisibility_HandCases) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RenderMeshTable meshes(allocator);
+    RenderScene scene(allocator, Scene);
+    TestMesh mesh;
+    REQUIRE(meshes.Add(RenderMeshId{SlotHandle{0, 1}}, mesh.desc));
+
+    const double far = 1073741824.0;
+    render::RenderInstanceDesc hidden = InstanceAt(Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)));
+    hidden.flags = 0;
+    const RenderInstanceAdd adds[] = {
+        {RenderInstanceId{SlotHandle{0, 1}},
+         InstanceAt(Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)))},
+        {RenderInstanceId{SlotHandle{1, 1}},
+         InstanceAt(Mat4d::Translation(Vec3d(-500.0, 0.0, 0.0)))},
+        {RenderInstanceId{SlotHandle{2, 1}},
+         InstanceAt(Mat4d::Translation(Vec3d(5000.0, 0.0, 0.0)), 1000.0)},
+        {RenderInstanceId{SlotHandle{3, 1}}, hidden},
+        {RenderInstanceId{SlotHandle{4, 1}},
+         InstanceAt(Mat4d::Translation(Vec3d(far + 500.0, far, 2.0 * far)))},
+        {RenderInstanceId{SlotHandle{5, 1}},
+         InstanceAt(Mat4d::Translation(Vec3d(8000.0, 0.0, 0.0)))},
+        {RenderInstanceId{SlotHandle{6, 1}},
+         InstanceAt(Mat4d::Translation(Vec3d(500.0, 2000.0, 0.0)))},
+        {RenderInstanceId{SlotHandle{7, 1}},
+         InstanceAt(Mat4d::Translation(Vec3d(1000.0, 0.0, 0.0)), 1000.0)}};
+    render::SceneChangeList changes;
+    changes.adds = adds;
+    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, 1));
+
+    Array<uint32> visible(allocator);
+    const RenderView perspective = render::MakeRenderView(PerspectiveView()).Value();
+    REQUIRE(render::ComputeVisibleRows(scene, perspective, scheduler, allocator, visible));
+    // 행 6은 옆 평면 밖, 행 7은 거리 = 최대 그리기 거리라 보인다(UE와 같은 > 비교).
+    REQUIRE(visible.Size() == 3);
+    CHECK(visible[0] == 0 && visible[1] == 5 && visible[2] == 7);
+
+    ViewDesc largeWorld = PerspectiveView();
+    largeWorld.cameraLocation = Vec3d(far, far, 2.0 * far);
+    REQUIRE(render::ComputeVisibleRows(scene, render::MakeRenderView(largeWorld).Value(), scheduler,
+                                       allocator, visible));
+    CHECK(visible.Contains(4));
+
+    // 직교 far 5000: 8000의 행 5는 버리고 500의 행 0은 보인다. UE 주 view처럼 near 평면이 없어
+    // 카메라 뒤 행 1도 보인다(SceneView.cpp:807).
+    REQUIRE(render::ComputeVisibleRows(scene, render::MakeRenderView(OrthographicView()).Value(),
+                                       scheduler, allocator, visible));
+    CHECK(visible.Contains(0) && visible.Contains(1) && visible.Contains(7));
+    CHECK(!visible.Contains(5) && !visible.Contains(6));
+    scene.Clear(meshes);
+}
+
+// 시험 7(22.11절 (b)): 무작위 장면(위치·회전·비균일·음수 scale·거리 상한·플래그)에서 ParallelFor
+// 결과 = 직렬 참조(같은 식), 원근·직교 view 여러 개. worker 셋으로 batch를 나눠도 같다.
+TEST(SceneVisibility_ParallelMatchesSerialReference) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = 3;
+    REQUIRE(scheduler.Start(config));
+    render::RenderMeshTable meshes(allocator);
+    RenderScene scene(allocator, Scene);
+    TestMesh mesh;
+    REQUIRE(meshes.Add(RenderMeshId{SlotHandle{0, 1}}, mesh.desc));
+
+    uint64 state = 987654321;
+    const auto next = [&state]() noexcept {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<double>(state >> 11) / 9007199254740992.0;
+    };
+
+    constexpr uint32 Count = 5000;
+    Array<RenderInstanceAdd> adds(allocator);
+    REQUIRE(adds.TryResize(Count));
+    for (uint32 index = 0; index < Count; ++index) {
+        const Vec3d scale(0.2 + next() * 3.0, 0.2 + next() * 3.0,
+                          (next() < 0.2 ? -1.0 : 1.0) * (0.2 + next()));
+        const Rotator<double> rotation(next() * 360.0, next() * 360.0, next() * 360.0);
+        const Vec3d at((next() - 0.5) * 40000.0, (next() - 0.5) * 40000.0,
+                       (next() - 0.5) * 40000.0);
+        const Mat4d localToWorld =
+            Mat4d::Scale(scale) * MakeRotation(rotation.ToQuaternion()) * Mat4d::Translation(at);
+        adds[index] = {RenderInstanceId{SlotHandle{index, 1}},
+                       InstanceAt(localToWorld, next() < 0.3 ? 5000.0 + next() * 10000.0 : 0.0)};
+        if (next() < 0.1) {
+            adds[index].desc.flags = 0;
+        }
+    }
+
+    render::SceneChangeList changes;
+    changes.adds = adds.View();
+    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, 1));
+
+    ViewDesc views[4] = {PerspectiveView(), PerspectiveView(), OrthographicView(),
+                         OrthographicView()};
+    views[1].cameraLocation = Vec3d(3000.0, -2000.0, 500.0);
+    views[1].cameraRotation = Rotator<double>(-20.0, 135.0, 10.0);
+    views[1].horizontalFov = math::DegreesToRadians(60.0);
+    // 직교 view는 무작위 장면(한 변 40000 cm)에 비해 영역이 작으면 비므로 넓힌다.
+    views[2].orthoWidth = 16000.0;
+    views[2].orthoFarPlane = 30000.0;
+    views[3].cameraLocation = Vec3d(-5000.0, 0.0, 8000.0);
+    views[3].cameraRotation = Rotator<double>(-60.0, 45.0, 0.0);
+    views[3].orthoWidth = 20000.0;
+    views[3].orthoFarPlane = 30000.0;
+
+    Array<uint32> visible(allocator);
+    for (const ViewDesc& desc : views) {
+        const RenderView view = render::MakeRenderView(desc).Value();
+        REQUIRE(render::ComputeVisibleRows(scene, view, scheduler, allocator, visible));
+        usize at = 0;
+        bool same = true;
+        for (uint32 row = 0; row < scene.RowCount(); ++row) {
+            if (!render::IsInstanceVisible(scene.WorldBounds(row), scene.Flags(row),
+                                           scene.MaxDrawDistance(row), view)) {
+                continue;
+            }
+
+            same = same && at < visible.Size() && visible[at] == row;
+            ++at;
+        }
+
+        CHECK(same && at == visible.Size());
+        CHECK(!visible.IsEmpty());
+
+        // 독립 참조(평면 추출과 무관한 clip 변환): 중심이 NDC 안쪽(여유 10%)이면 반드시 보이고,
+        // 상자 8꼭짓점이 모두 같은 clip 경계 밖이면 반드시 안 보인다.
+        uint32 checkedInside = 0;
+        uint32 checkedOutside = 0;
+        for (uint32 row = 0; row < scene.RowCount(); ++row) {
+            const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+            const double maxDraw = scene.MaxDrawDistance(row);
+            const Vec3d origin = bounds.origin - view.cameraLocation;
+            if ((scene.Flags(row) & render::RenderInstanceVisible) == 0 ||
+                (maxDraw > 0.0 && origin.Length() > maxDraw)) {
+                continue;
+            }
+
+            const Vec4d center = view.translatedWorldToClip.TransformVector4(Vec4d::Point(origin));
+            if (center.w > 0.0 && math::Abs(center.x) < 0.9 * center.w &&
+                math::Abs(center.y) < 0.9 * center.w && center.z > 0.0 && center.z < center.w) {
+                CHECK(visible.Contains(row));
+                ++checkedInside;
+            }
+
+            uint32 outside[5] = {};
+            for (uint32 corner = 0; corner < 8; ++corner) {
+                const Vec3d point(
+                    origin.x + ((corner & 1) ? bounds.boxExtent.x : -bounds.boxExtent.x),
+                    origin.y + ((corner & 2) ? bounds.boxExtent.y : -bounds.boxExtent.y),
+                    origin.z + ((corner & 4) ? bounds.boxExtent.z : -bounds.boxExtent.z));
+                const Vec4d clip = view.translatedWorldToClip.TransformVector4(Vec4d::Point(point));
+                outside[0] += clip.x < -clip.w ? 1 : 0;
+                outside[1] += clip.x > clip.w ? 1 : 0;
+                outside[2] += clip.y < -clip.w ? 1 : 0;
+                outside[3] += clip.y > clip.w ? 1 : 0;
+                outside[4] += clip.z < 0.0 ? 1 : 0;
+            }
+
+            const bool farApplies = desc.projection == ViewProjection::Orthographic;
+            if (outside[0] == 8 || outside[1] == 8 || outside[2] == 8 || outside[3] == 8 ||
+                (farApplies && outside[4] == 8)) {
+                CHECK(!visible.Contains(row));
+                ++checkedOutside;
+            }
+        }
+
+        CHECK(checkedInside > 0 && checkedOutside > 0);
+    }
+
+    scene.Clear(meshes);
+}
+
+} // namespace render_view_tests_file

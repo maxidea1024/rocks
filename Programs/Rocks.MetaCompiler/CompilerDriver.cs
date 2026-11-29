@@ -454,7 +454,7 @@ internal static class CompilerDriver
 
             var declarations = schema.Ordered.SelectMany(type =>
                 new[] { Declaration("type", type.Name, type.Id, type.Site) }
-                    .Concat(type.OwnFields.Select(field => Declaration("field", field.Owner + "::" + field.Name, field.Id, field.Site)))
+                    .Concat(type.OwnFields.Select(field => Declaration(field.Spec.Subobject ? "subobject" : "field", field.Owner + "::" + field.Name, field.Id, field.Site)))
                     .Concat(type.Functions.Select(function => Declaration("function", function.Owner + "::" + function.Name, function.Id, function.Site))))
                 .ToArray();
             string json = JsonSerializer.Serialize(new { schema = 1, declarations }, new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n";
@@ -972,6 +972,24 @@ internal static class CompilerDriver
                     "Write editor-only fields as ROCKS_PROPERTY(EditorOnly, ...) directly inside '#if ROCKS_WITH_EDITOR_DATA' ... '#endif', and every " +
                     "other field outside it; a Binds mirror lists the real type's members without EditorOnly (Docs/Design/BuildTargets section 3.4).")
                     .At(field.Site);
+            }
+
+            // 생성 setter·getter는 대상 필드와 같은 자리다(EditorOnly 필드면 #if ROCKS_WITH_EDITOR_DATA 블록 안, 아니면 밖 — ChangeNotification
+            // CN-D13). 생성 setter 정의도 같은 조건으로 감싼다.
+            foreach (AccessorModel accessor in type.Accessors)
+            {
+                FieldModel? field = type.OwnFields.FirstOrDefault(own => own.Name == accessor.Field);
+                if (field is null || scan.InEditorDataBlock(accessor.Site.File, accessor.Site.Line) == field.Spec.EditorOnly)
+                {
+                    continue;
+                }
+
+                string macro = accessor.Setter ? "ROCKS_SETTER" : "ROCKS_GETTER";
+                string problem = field.Spec.EditorOnly ? $"targets EditorOnly field '{field.Name}' but is not inside '#if ROCKS_WITH_EDITOR_DATA'"
+                    : $"is inside '#if ROCKS_WITH_EDITOR_DATA' but field '{field.Name}' is not EditorOnly";
+                throw new MetadataException($"{type.Name}::{accessor.Name} ({macro}) {problem}", "RMC2502",
+                    $"Write the {macro} of an EditorOnly field in the same '#if ROCKS_WITH_EDITOR_DATA' block as the field, and every other one outside it.")
+                    .At(accessor.Site);
             }
 
             // 리플렉션 함수도 EditorOnly 지정과 #if ROCKS_WITH_EDITOR 블록 위치가 같아야 한다(RMC2706 — Docs/Design/FunctionReflection.ko.md FD14).

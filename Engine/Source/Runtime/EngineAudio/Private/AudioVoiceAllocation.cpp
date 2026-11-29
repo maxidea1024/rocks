@@ -76,10 +76,19 @@ void AudioDeviceContext::AdvanceCursor(Record& record, uint64 now, bool voiced) 
 
     uint64 elapsed = until - record.cursorMixFrame;
     if (voiced && record.voicePaused) {
-        const uint64 unread = VoiceUnreadAt(record.voice, now);
+        uint64 unread = 0;
+        if (!VoiceUnreadAt(record.voice, now, unread)) {
+            // 찢어진 읽기다: 이번 묶음은 진행하지 않고 다음 묶음에 따라잡는다(0으로 보면 그 구간을
+            // 읽은 것으로 적분해 커서가 영구히 앞선다).
+            ++stats_.cursorUnreadRetries;
+            return;
+        }
+
+        // 이번 구간보다 많이 건너뛴 누적(Thread 렌더가 앞서 게시)은 다음 묶음으로 넘긴다.
         const uint64 skipped = unread > record.cursorUnread ? unread - record.cursorUnread : 0;
-        record.cursorUnread = unread > record.cursorUnread ? unread : record.cursorUnread;
-        elapsed = skipped < elapsed ? elapsed - skipped : 0;
+        const uint64 consumed = skipped < elapsed ? skipped : elapsed;
+        record.cursorUnread += consumed;
+        elapsed -= consumed;
     }
 
     const SoundPlayable& playable = *record.sound.Get();
@@ -100,21 +109,33 @@ void AudioDeviceContext::AdvanceCursor(Record& record, uint64 now, bool voiced) 
     }
 }
 
-uint64 AudioDeviceContext::VoiceUnreadAt(audio::AudioVoiceHandle voice, uint64 now) const noexcept {
+bool AudioDeviceContext::VoiceUnreadAt(audio::AudioVoiceHandle voice, uint64 now,
+                                       uint64& unread) const noexcept {
+    unread = 0;
     auto queried = mixer_.QueryVoice(voice);
-    if (!queried || queried.Value().unreadAsOfFrame == audio::UnsetMixFrame) {
-        return 0;
+    if (!queried) {
+        return true;
+    }
+
+    if (queried.Value().unreadReadFailed) {
+        return false;
+    }
+
+    if (queried.Value().unreadAsOfFrame == audio::UnsetMixFrame) {
+        return true;
     }
 
     // 게시값은 블록 끝 기준이다. now가 그 뒤면 Paused 동안의 frame을 더하고, Thread 렌더가 앞서
     // 게시했으면 그만큼 뺀다(3.44.6절).
     const audio::AudioVoiceStatus& status = queried.Value();
     if (status.unreadAsOfFrame <= now) {
-        return status.unreadFrames + (status.pausedAtAsOf ? now - status.unreadAsOfFrame : 0);
+        unread = status.unreadFrames + (status.pausedAtAsOf ? now - status.unreadAsOfFrame : 0);
+        return true;
     }
 
     const uint64 ahead = status.pausedAtAsOf ? status.unreadAsOfFrame - now : 0;
-    return status.unreadFrames > ahead ? status.unreadFrames - ahead : 0;
+    unread = status.unreadFrames > ahead ? status.unreadFrames - ahead : 0;
+    return true;
 }
 
 void AudioDeviceContext::UpdateEstimates(ControlBatch& batch, uint64 now) noexcept {
@@ -126,7 +147,8 @@ void AudioDeviceContext::UpdateEstimates(ControlBatch& batch, uint64 now) noexce
 
         const SoundPlayable& playable = *record.sound.Get();
         if (!record.cursorRunning) {
-            record.cursorMixFrame = now;
+            // 시작 전 커서 기준은 record 시계다(3.44.3절 표 — 풀 때 민다).
+            record.cursorMixFrame = RecordNow(record, now);
         } else {
             AdvanceCursor(record, now, record.state == RecordState::Submitted && record.started);
         }
@@ -308,7 +330,8 @@ void AudioDeviceContext::DropVoice(uint32 slot, ControlBatch& batch, uint64 now)
     const bool keep = KeepsWithoutVoice(*record.sound.Get(), record.remainActive);
     switch (record.state) {
     case RecordState::Voiceless:
-        // voice 없는 one-shot은 이번 묶음에 수락한 새 재생뿐이다(시작하지 못함).
+        // voice 없는 one-shot은 아직 시작하지 못한 재생뿐이다(이번 묶음에 수락했거나, 기본 버스
+        // plan을 기다렸다 — 3.45.8절).
         if (!keep) {
             ++stats_.voiceLimitRejects;
             EndVoiceless(slot, PlaybackEndReason::VoiceLimit, batch);
@@ -362,6 +385,14 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
         }
     }
 
+    // 라우팅을 먼저 만든다(새 버스는 plan을 게시한 뒤에만 쓴다 — 3.45.8절).
+    audio::AudioVoiceRoute route;
+    uint32 routeEntries[audio::MaxVoiceSends] = {};
+    bool routePending = false;
+    if (BuildRoute(record, route, routeEntries, routePending, true) != RouteOutcome::Ready) {
+        return StartOutcome::BusPending;
+    }
+
     auto voice = mixer_.AcquireVoice();
     if (!voice) {
         return StartOutcome::NoRoom;
@@ -382,7 +413,7 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     record.resumePending = fadeIn;
 
     auto play = mixer_.PreparePlay(record.voice, clips_[record.clip].id, start, playable.looping,
-                                   ParamsFor(record, now));
+                                   ParamsFor(record, now), route);
     if (!play) {
         (void)mixer_.ReleaseVoice(record.voice);
         ReleaseClipUser(record.clip);
@@ -393,6 +424,12 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
         return StartOutcome::Failed;
     }
 
+    // 새 voice는 참조가 없으므로 라우팅의 버스 수(≤ MaxVoiceSends)는 늘 들어간다.
+    const bool retained = AddVoiceBusRefs(record.voice.index, route, routeEntries);
+    ROCKS_ASSERT(retained);
+    (void)retained;
+    record.route = route;
+    record.routeDirty = routePending;
     record.play = play.Value();
     record.state = RecordState::Deferred;
     record.started = false;
@@ -424,6 +461,11 @@ void AudioDeviceContext::OnStartFailure(uint32 slot, StartOutcome outcome,
     if (outcome == StartOutcome::Failed) {
         ++stats_.failedPlays;
         EndVoiceless(slot, PlaybackEndReason::Failed, batch);
+        return;
+    }
+
+    // 버스 plan 대기는 자리 부족이 아니다: voice 없이 두고 다음 묶음에 다시 시작한다.
+    if (outcome == StartOutcome::BusPending) {
         return;
     }
 
@@ -528,6 +570,7 @@ void AudioDeviceContext::ReleaseDeferredVoice(uint32 slot, uint64 now) noexcept 
     const bool released = abandoned && mixer_.ReleaseVoice(record.voice).IsOk();
     ROCKS_ASSERT(released);
     (void)released;
+    ReleaseVoiceBusRefs(record.voice.index);
     ReleaseClipUser(record.clip);
     voiceOwners_[record.voice.index] = 0;
     RemoveSlot(deferred_, slot);

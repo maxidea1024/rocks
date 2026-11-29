@@ -10,6 +10,7 @@
 #include <Platform/Process.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderWorkerChannel.h>
+#include <ShaderCompiler/ShaderWorkerLocation.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
 #include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
@@ -54,27 +55,10 @@ inline constexpr char NuggetSettings[] =
     "{ \"localPath\": \"Cache/Shader\", \"required\": true, "
     "\"generation\": \"01234567-89ab-cdef-0123-456789abcdef\" }";
 
-// 시험 실행 파일 옆의 워커다.
+// 시험이 띄울 워커다: 실행 파일 옆(동반 타깃) 또는 같은 출력 뿌리의 ShaderCompileWorker 타깃
+// 출력(Modular 시험 타깃의 선행 타깃 — Docs/Design/BuildTargets 3.11절).
 inline bool WorkerExecutable(char (&out)[ManagerPathBytes]) noexcept {
-    usize bytes = 0;
-    if (!platform::GetExecutablePath(out, sizeof(out), bytes)) {
-        return false;
-    }
-
-    while (bytes > 0 && out[bytes - 1] != '/' && out[bytes - 1] != '\\') {
-        --bytes;
-    }
-
-    for (const char* name : {"ShaderCompileWorker.exe", "ShaderCompileWorker"}) {
-        const int written = snprintf(out + bytes, sizeof(out) - bytes, "%s", name);
-        bool exists = false;
-        if (written > 0 && platform::PhysicalFileSystem().FileExists(out, strlen(out), exists) &&
-            exists) {
-            return true;
-        }
-    }
-
-    return false;
+    return FindShaderCompileWorker(out, sizeof(out));
 }
 
 // 도구 저장소가 준비되었는가(워커 도구 조회).

@@ -584,6 +584,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HitResult::elementIndex",
+      "id": "41bd7f21801043d689640bf501129078",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HitResult::faceIndex",
       "id": "4f94062774cc4c2b8608da9a618b9cc9",
       "aliases": [],
@@ -1858,6 +1865,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentPhysicsStateChanged",
+      "id": "3611dbaabd2f44e793f1c552708d9183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentSleep",
+      "id": "164391ddb66e446788dcd6921ecad667",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentWake",
+      "id": "75d9e30e5de04a699540ebbdbc624204",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::customDepthStencilValue_",
       "id": "b60114d1b64b4747800443869a8c447e",
       "aliases": [],
@@ -2942,6 +2970,104 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::BoxReflectionCapture::captureComponent",
+      "id": "310796ab02d64957a32dad4b46f57727",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::DecalActor::decal",
+      "id": "bcc068d830a4441a84bc1182b2494d1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::DirectionalLight::directionalLightComponent",
+      "id": "b8b1428f76dc49e4966b83fe6e0034f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::HeightFog::heightFogComponent",
+      "id": "e6144cd4b0ac454da2e36935f3ec259c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::PlaneReflectionCapture::captureComponent",
+      "id": "b1a2c1ae078f4186bd58abfa87ddadcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::PointLight::pointLightComponent",
+      "id": "03e4e3094c1a4f129c0bc83fde8ba660",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::RectLight::rectLightComponent",
+      "id": "4aa5d122c0ae436b969a2d47ae74da17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::SkyAtmosphere::skyAtmosphereComponent",
+      "id": "fd472bcf1cc6447f95e038a7205d001f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::SkyLight::skyLightComponent",
+      "id": "a928a634e23e4d16af0e5c956340c171",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::SphereReflectionCapture::captureComponent",
+      "id": "9b6c8a4a30464037a5e42e4f13d0f68c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::SpotLight::spotLightComponent",
+      "id": "68f35977dba4472397838f3a0a9ac52a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::TriggerBox::collisionComponent",
+      "id": "020b399e8876494fad76ad441e041b9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::TriggerCapsule::collisionComponent",
+      "id": "4b168d726ded453aa5683ec9591c2194",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::TriggerSphere::collisionComponent",
+      "id": "b334ebda89564b92870d60ea92b4dde1",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::Actor",
       "id": "390b007f97694694a6348a88ff0afe0f",
@@ -3022,6 +3148,13 @@
       "kind": "type",
       "name": "rocks::ComponentMobility",
       "id": "0a5cbc1ea18e46acaf7eab49af171151",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ComponentPhysicsStateChange",
+      "id": "21e446dff9d1418b9416c8e98f1cc0b8",
       "aliases": [],
       "retired": false
     },

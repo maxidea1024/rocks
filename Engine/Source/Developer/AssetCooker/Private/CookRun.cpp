@@ -22,6 +22,27 @@ struct TargetOrder {
     }
 };
 
+// 처리기의 의존 패키지 열기다(MAS7 — 연 수를 실행 결과에 센다, 닫기는 CookWalk::Release).
+class DependencyOpener final : public CookDependencyOpener {
+public:
+    DependencyOpener(EditorPackageSet& packages, uint64& opens) noexcept
+        : packages_(packages), opens_(opens) {
+    }
+
+    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
+        if (const EditorPackageInfo* opened = packages_.Find(id)) {
+            return Result<ObjectHandle>::Success(opened->package);
+        }
+
+        ++opens_;
+        return packages_.Open(id, nullptr, failure);
+    }
+
+private:
+    EditorPackageSet& packages_;
+    uint64& opens_;
+};
+
 // 실행 상태다. 진단 push의 할당 실패는 error_에 두고 끝에서 돌려준다(CookTargets와 같은 방식).
 class CookWalk {
 public:
@@ -85,10 +106,10 @@ private:
         }
     }
 
-    void Diagnose(AssetDiagnosticCode code, AssetId asset, AssetId related,
-                  ErrorCode error) noexcept {
-        Keep(
-            result_.diagnostics.TryPushBack(CookDiagnostic{code, false, asset, related, 0, error}));
+    void Diagnose(AssetDiagnosticCode code, AssetId asset, AssetId related, ErrorCode error,
+                  uint32 setting = 0) noexcept {
+        Keep(result_.diagnostics.TryPushBack(
+            CookDiagnostic{code, false, asset, related, setting, error}));
     }
 
     // 대상 번호다(대상은 AssetId 순 — 없으면 algo::NotFound).
@@ -190,6 +211,7 @@ private:
         }
 
         MemoryPackageSink sink(allocator_);
+        MemoryPackageSink sidecar(allocator_);
         AssetDiagnostic failure;
         warnings_.Clear();
         CookContext context;
@@ -198,6 +220,7 @@ private:
         context.access = packages.Access();
         context.package = info.package;
         context.entry = &entry;
+        context.cookKey = key.cookKey;
         context.profile = request_.profile;
         context.profileSettings = request_.profileSettings;
         context.cookerVersion = request_.cookerVersion;
@@ -207,8 +230,11 @@ private:
         context.scheduler = request_.scheduler;
         context.scratch = request_.scratch;
         context.sink = &sink;
+        context.sidecar = &sidecar;
         context.failure = &failure;
         context.warnings = &warnings_;
+        DependencyOpener dependencies(packages, result_.opens);
+        context.dependencies = &dependencies;
         auto cooked = processor.Value()->Cook(context);
         if (!cooked && cooked.Error() == ErrorCode::OutOfMemory) {
             return cooked;
@@ -221,8 +247,11 @@ private:
             Keep(result_.diagnostics.TryPushBack(warning));
         }
 
+        // 처리기 실패의 detail은 쿠킹 진단 setting으로 옮긴다(MaterialSystem 16절 MAS11 — 예:
+        // MaterialTranslationFailed의 첫 오류 코드).
         if (!cooked) {
-            Diagnose(failure.code, target.id, failure.related, cooked.Error());
+            Diagnose(failure.code, target.id, failure.related, cooked.Error(),
+                     static_cast<uint32>(failure.detail));
             return Release();
         }
 
@@ -255,7 +284,10 @@ private:
 
         uint64 bulkRawBytes = 0;
         for (const PackageBulkEntry& bulk : contents.Value().bulkEntries) {
-            bulkRawBytes += bulk.rawBytes;
+            // sidecar entry는 상주 raw 합에 들지 않는다(AssetSystem 20.1 4).
+            if ((bulk.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) == 0) {
+                bulkRawBytes += bulk.rawBytes;
+            }
         }
 
         // 만든 항목을 로더 대조로 확인한다(처리기가 다른 프로파일 값·대표 타입을 썼으면 게시 뒤
@@ -266,6 +298,11 @@ private:
         checkEntry_.packageSha256 = sha256;
         checkEntry_.packageBytes = sink.Bytes().Size();
         checkEntry_.bulkRawBytes = bulkRawBytes;
+        // sidecar 칸은 처리기가 쓴 sidecar byte에서 잰다(AssetSystem 20.5 3).
+        const Span<const uint8> sidecarBytes = sidecar.Bytes();
+        checkEntry_.sidecarBytes = sidecarBytes.Size();
+        checkEntry_.sidecarSha256 =
+            sidecarBytes.IsEmpty() ? Sha256Digest{} : Sha256::Hash(sidecarBytes);
         AssetDiagnostic mismatch;
         if (auto checked =
                 CheckCookedPackage(check_, checkEntry_, sink.Bytes(), contents.Value(), &mismatch);
@@ -286,6 +323,8 @@ private:
         package.bytes = sink.Bytes();
         package.sha256 = sha256;
         package.bulkRawBytes = bulkRawBytes;
+        package.sidecar = sidecarBytes;
+        package.sidecarSha256 = checkEntry_.sidecarSha256;
         package.cookKey = key.cookKey;
         if (auto put = request_.output->Put(package); !put) {
             return put;

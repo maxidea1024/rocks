@@ -1,0 +1,74 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/SlotArray.h>
+
+// 렌더러 장면 데이터의 id다(Docs/Design/Renderer 22.2절, 4.2절). 게임 lane이 RenderIdAllocator로
+// 예약하고 프레임 packet으로 넘긴다. 장면 id 안에서만 뜻을 가진다(장면을 넘는 id 비교는 없다).
+//
+// 사용 예:
+//   render::RenderIdAllocator instances(allocator);
+//   const render::RenderInstanceId id{instances.Allocate().Value()};
+namespace rocks::render {
+
+// id index 상한이다(22.2절 개정 23). 할당기는 이 수만큼만 index를 만들고(넘으면 CapacityExceeded),
+// 렌더러는 넘는 index의 명령을 계약 위반으로 무시한다(장면·메시 표가 잘못된 index로 커지지 않는다).
+inline constexpr uint32 RenderIdIndexLimit = 1u << 24;
+
+// 장면 id다(계획 11.4절 id domain — SessionId·WorldEpoch와 세션 안 장면 번호). 렌더러는 장면
+// id마다 RenderScene·ViewHistory를 둔다(Editor World와 Tryout World를 섞지 않는다).
+struct RenderSceneId {
+    uint64 session = 0;
+    uint32 worldEpoch = 0;
+    uint32 index = 0;
+
+    bool operator==(const RenderSceneId&) const noexcept = default;
+};
+
+// 장면 인스턴스 id다(slot + generation).
+struct RenderInstanceId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderInstanceId&) const noexcept = default;
+};
+
+// 렌더 메시 id다(렌더러의 메시 표 — 장면들이 같이 쓴다).
+struct RenderMeshId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderMeshId&) const noexcept = default;
+};
+
+// view id다(ViewHistory 키 — 장면 id와 함께).
+struct ViewId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const ViewId&) const noexcept = default;
+};
+
+// 렌더 lane 버퍼 참조다. RenderBase RenderHandle의 slot 값과 같다(RenderData는 장치 모듈에
+// 의존하지 않는다 — 22.2절 개정 23). 게임 lane은 RenderLane::ReserveHandle이 준 handle의 slot을
+// 담고, 렌더러가 RenderHandle{ref.slot}으로 바꾼다.
+struct RenderBufferRef {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderBufferRef&) const noexcept = default;
+};
+
+} // namespace rocks::render

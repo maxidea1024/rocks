@@ -20,6 +20,19 @@ namespace detail {
 struct PackageAccess;
 } // namespace detail
 
+// 로드한 쿠킹 패키지의 sidecar 정보다(AS 20.6 2 — Sidecar 섹션 값과 머리 기대값, 범위 읽기 손잡이가
+// 쓴다). 블록 해시 표는 이 객체가 소유한다.
+struct PackageSidecarState {
+    explicit PackageSidecarState(Allocator& allocator) noexcept : blockHashes(allocator) {
+    }
+
+    uint64 fileBytes = 0;
+    Sha256Digest sha256{};
+    uint32 hashBlockBytes = 0;
+    SidecarHeaderExpectation header{};
+    Array<Sha256Digest> blockHashes;
+};
+
 // 에셋 패키지다(Docs/Design/AssetSystem 6.1절, UE UPackage 대응). 에셋 객체 Registry(패키지
 // 정책 Registry)에서 Outer·이름이 없는 유일한 객체이며 정체성은 AssetId다. 소속 객체(export)는
 // 목록이 아니라 Registry의 자식 고리가 붙잡고(패키지 정책 — outer → inner 강한 간선), 소속 객체는
@@ -66,15 +79,26 @@ public:
     // 저장소에 묻는다(지연 읽기).
     //
     // 오류: 빈 ref(bulkId 0)는 InvalidArgument, 이 패키지에 없는 bulkId는 NotFound,
-    // rawBytes·sha256이 entry와 다르면 TypeMismatch(다른 패키지의 값)다. 저장소가 있으면 그
+    // rawBytes·sha256이 entry와 다르면 TypeMismatch(다른 패키지의 값)다. 스트리밍 bulk(sidecar — AS
+    // 20.1 7)는 메모리에 없으므로 Unsupported다(범위 읽기 손잡이로 읽는다). 저장소가 있으면 그
     // 지연 읽기의 오류(PackageBulkStore::Read — 손상 CorruptPackage, 외부 변경
     // ExternalModification, IO 오류)도 failure에 진단과 함께 온다.
     Result<Span<const uint8>> BulkBytes(const BulkDataRef& ref,
                                         AssetDiagnostic* failure = nullptr) const noexcept;
 
+    // ref가 가리키는 entry의 자리다(스트리밍 bulk의 sidecar 위치 — AS 20.6 3). 오류: 빈 ref
+    // InvalidArgument, 없는 bulkId NotFound, rawBytes·sha256이 다르면 TypeMismatch, bulk 저장소가
+    // 있는 에디터 패키지 Unsupported.
+    Result<PackageBulkSlot> BulkSlot(const BulkDataRef& ref) const noexcept;
+
     // bulk 저장소다(에디터 패키지 — 없으면 null).
     PackageBulkStore* BulkStore() const noexcept {
         return bulkStore_.Get();
+    }
+
+    // sidecar 정보다(Sidecar 섹션이 있는 쿠킹 패키지 — 없으면 null, AS 20.6 2).
+    const PackageSidecarState* Sidecar() const noexcept {
+        return sidecar_.Get();
     }
 
 private:
@@ -85,6 +109,7 @@ private:
     ROCKS_NATIVE() Array<uint8> bulkBytes_;
     ROCKS_NATIVE() Array<PackageBulkSlot> bulkSlots_;
     ROCKS_NATIVE() UniquePtr<PackageBulkStore> bulkStore_;
+    ROCKS_NATIVE() UniquePtr<PackageSidecarState> sidecar_;
 };
 
 // 에셋 클래스의 기반이다(UE UObject 중 에셋인 것 — Texture·Material 등이 상속한다). 패키지당 대표

@@ -8,20 +8,19 @@
 #include <World/Lights/PointLight.h>
 #include <World/Lights/PointLightComponent.generated.h>
 #include <World/Lights/PointLightComponent.h>
-#include <World/ActorRootSetup.h>
+#include <Object/SubobjectDefaultsContext.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 // 광원 Actor PointLight다(Docs/Design/EngineRuntime 24.2.5절, D1).
 namespace rocks {
 
-Result<void> PointLight::OnFrameworkPreAwake() noexcept {
+Result<void> PointLight::InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
     // root는 Stationary PointLightComponent다(UE APointLight — Light.cpp:190).
-    return actor_root_setup::PrepareRoot<PointLightComponent>(
-        *this, [](PointLightComponent& light) noexcept {
-            light.SetMobility(ComponentMobility::Stationary);
-            return Result<void>::Success();
-        });
+    return context.With(&PointLight::pointLightComponent, [](PointLightComponent& light) noexcept {
+        light.SetMobility(ComponentMobility::Stationary);
+        return Result<void>::Success();
+    });
 }
 
 } // namespace rocks

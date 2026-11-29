@@ -1,0 +1,111 @@
+// 정적 메시 정점 속성 읽기다(Docs/Design/Renderer 21.5절). 정점 입력 타입 StaticMesh의 원문
+// StaticMeshVertexInput.rsh가 include한다. 머티리얼 원문을 include하지 않는다(위치 전용 엔진 타입도 쓴다).
+//
+// location 표(고정, 21.5절): 0 위치 float3, 1 tangent(w = 1), 2 법선(w = 쌍법선 부호), 3–6 UV 쌍
+// 0–3(채널 2k·2k+1), 7 정점 색. 장치 정점 배치는 Renderer가 메시마다 만들고(빈 UV·색은 공용 기본
+// stream), 형식 변형(Snorm 폭·Half·Float)은 배치가 흡수해 셰이더 입력은 모두 float다.
+//
+// include 전에 정의해야 한다:
+//   STATIC_MESH_POSITION_ONLY  1이면 location 0만 선언한다(위치 전용 depth·velocity).
+//   STATIC_MESH_TEXCOORD_PAIRS 선언할 UV 쌍 수(0–4, 위치 전용이 아닐 때).
+#pragma once
+
+#include "/Engine/Private/Scene/GpuSceneRead.rsh"
+
+#if !defined(STATIC_MESH_POSITION_ONLY)
+#error "STATIC_MESH_POSITION_ONLY must be defined before including the StaticMesh vertex input"
+#endif
+
+#if !STATIC_MESH_POSITION_ONLY
+#if !defined(STATIC_MESH_TEXCOORD_PAIRS)
+#error "STATIC_MESH_TEXCOORD_PAIRS must be defined before including the StaticMesh vertex input"
+#endif
+#if STATIC_MESH_TEXCOORD_PAIRS < 0 || STATIC_MESH_TEXCOORD_PAIRS > 4
+#error "STATIC_MESH_TEXCOORD_PAIRS must be between 0 and 4"
+#endif
+#endif
+
+struct VertexInputAttributes {
+    float3 position : ATTRIBUTE0;
+#if !STATIC_MESH_POSITION_ONLY
+    float4 tangent : ATTRIBUTE1;
+    float4 normal : ATTRIBUTE2;
+#if STATIC_MESH_TEXCOORD_PAIRS > 0
+    float4 texCoords0 : ATTRIBUTE3;
+#endif
+#if STATIC_MESH_TEXCOORD_PAIRS > 1
+    float4 texCoords1 : ATTRIBUTE4;
+#endif
+#if STATIC_MESH_TEXCOORD_PAIRS > 2
+    float4 texCoords2 : ATTRIBUTE5;
+#endif
+#if STATIC_MESH_TEXCOORD_PAIRS > 3
+    float4 texCoords3 : ATTRIBUTE6;
+#endif
+    float4 color : ATTRIBUTE7;
+#endif
+};
+
+// local 위치(cm)다.
+float3 GetVertexInputLocalPosition(VertexInputAttributes input) {
+    return input.position;
+}
+
+#if !STATIC_MESH_POSITION_ONLY
+// UV 채널 channel이다. 메시 UV 수(MeshDraw.texCoordCount)로 clamp해 메시보다 많은 채널을 읽으면
+// 마지막 채널을 준다(UE LocalVertexFactory.ush:731–758). UV가 없으면 공용 기본 stream(0)이다.
+float2 GetVertexInputTexCoord(VertexInputAttributes input, uint channel) {
+#if STATIC_MESH_TEXCOORD_PAIRS == 0
+    return float2(0.0, 0.0);
+#else
+    const uint clamped = min(channel, max(MeshDraw.texCoordCount, 1u) - 1u);
+    float4 pair = input.texCoords0;
+#if STATIC_MESH_TEXCOORD_PAIRS > 1
+    pair = clamped >= 2u ? input.texCoords1 : pair;
+#endif
+#if STATIC_MESH_TEXCOORD_PAIRS > 2
+    pair = clamped >= 4u ? input.texCoords2 : pair;
+#endif
+#if STATIC_MESH_TEXCOORD_PAIRS > 3
+    pair = clamped >= 6u ? input.texCoords3 : pair;
+#endif
+    return (clamped & 1u) != 0u ? pair.zw : pair.xy;
+#endif
+}
+
+// 정점 색(선형)이다.
+float4 GetVertexInputColor(VertexInputAttributes input) {
+    return input.color;
+}
+
+// world tangent 기저다(21.5절 — UE와 같다). local에서 쌍법선 B = cross(N, T)·부호를 만들고 T를
+// cross(B, N)·부호로 다시 구해 직교화한 뒤(UE CalcTangentToLocal — LocalVertexFactory.ush:836–845, 양자화
+// 오차 보정), scale을 뺀 local → world 행렬로 바꾼다(UE CalcTangentToWorldNoScale). 부호는 쌍법선 부호 ×
+// 행렬식 부호다(UE TangentToWorldSign — :974).
+struct StaticMeshTangentBasis {
+    // T′(world)
+    float3 tangent;
+    // N′(world)
+    float3 normal;
+    // 쌍법선 부호 × 행렬식 부호(UE TangentToWorldSign·UnMirrored)
+    float sign;
+};
+
+StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, float3x3 localToWorld3x3,
+                                                  float determinantSign) {
+    const float tangentSign = input.normal.w;
+    const float3 bitangent = cross(input.normal.xyz, input.tangent.xyz) * tangentSign;
+    const float3 tangent = cross(bitangent, input.normal.xyz) * tangentSign;
+    const float3x3 noScale = GpuSceneLocalToWorldNoScale(localToWorld3x3);
+    StaticMeshTangentBasis basis;
+    basis.tangent = mul(tangent, noScale);
+    basis.normal = mul(input.normal.xyz, noScale);
+    basis.sign = tangentSign * determinantSign;
+    return basis;
+}
+
+// [T′, B′, N′] 행렬이다. B′ = cross(N′, T′) × 부호(UE AssembleTangentToWorld).
+float3x3 StaticMeshTangentToWorld(float3 tangent, float3 normal, float sign) {
+    return float3x3(tangent, cross(normal, tangent) * sign, normal);
+}
+#endif
