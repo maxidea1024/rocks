@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 47(초안) | 2026-11-29 | 9.4절 MS4a 런타임 평가(MaterialRuntime): 렌더 상태, 상수 평가(UE preshader 연산 의미 — 안전 제수·Fmod·Normalize·LWC tile), 텍스처 slot 해석. 엔진 기본 머티리얼은 `/Engine` 마운트(에셋 세션) 뒤로 |
 | 46(초안) | 2026-11-29 | 12.8절 MS3f: 실제 사슬 시험(처리기 → 묶음 원천 → RendererShaders 타입 Project 라이브러리 컴파일), `[branch]` 경고는 UE와 같아 유지, 텍스처 예산 MS-T10은 MS3f2로 분리, 형식 등급은 pass 거르기 소유 |
 | 45(초안) | 2026-11-28 | MS3d3 교차 리뷰 반영(9.5·12.8·19.11절): static 변형 판정 = 부모 있음 + UE `HasOverridenBaseProperties` 11칸(부모 값 대조는 MS6), 파라미터 표 문서별 1회 훑기·키 순 삽입·할당 없는 조회·읽기 실패 InvalidArgument·이름 정규 선택, 공개 `CompareParameterKeys`·`ValidateMaterialParameterTable`, 미적중도 해석본, artifact 같음은 정규 byte, 설정 키 형식 사실 = 번역 대상 키 byte, verify Put Conflict는 NuggetMismatch, 루트 경고 related = 대상, cookKey 0 거부, CookRun setting 포화 |
 | 44(초안) | 2026-11-28 | 12.8절 MS3d4 뒤: Record 정점 입력 id = `ShaderTypeNameHash(usage 이름)`(RS0a), 할당 없는 traits 고정 부분 읽기 `ReadMaterialShaderTraitsFixed`(rocks-80 MSR20) |

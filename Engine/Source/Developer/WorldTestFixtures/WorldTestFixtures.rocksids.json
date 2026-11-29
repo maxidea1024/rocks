@@ -37,6 +37,76 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::world_fixture::SubobjectLogicComponent::level",
+      "id": "28d8a168f3bd4366b741d53769ba9437",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SubobjectSceneComponent::setting",
+      "id": "5ac793ad210840c3a90ac0b4ab7fa067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SubobjectActor::logic",
+      "id": "7b3fc807c25f436a91dc52b05240fae9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SubobjectActor::part",
+      "id": "3e1239e4eb774baf9b76684aa08ba852",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SubobjectActor::root",
+      "id": "4a68d6841f614555859423361170dcb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SubobjectClashActor::first",
+      "id": "84632cd5117a44448ab6ffd94499043d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SubobjectClashActor::root",
+      "id": "024ddd729d2948f1bd56686989bc0db1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SubobjectClashActor::second",
+      "id": "020317f7592d4f04a21fc51aedcc8240",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SubobjectStaticPartActor::part",
+      "id": "7f07387c7f924eb0b54fea4b32de557d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SubobjectStaticPartActor::root",
+      "id": "2afa7f8954b24616b5b2b8515baeffb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::world_fixture::SaveActor",
       "id": "97e5577857f34e8fbb7f65c81891e444",
@@ -47,6 +117,55 @@
       "kind": "type",
       "name": "rocks::world_fixture::SaveComponent",
       "id": "274f35a0692c4e8bbdcf0ef8653c4034",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectActor",
+      "id": "daaac82e23814c379d32fd74867ad967",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectClashActor",
+      "id": "3f67ffa635b5415cae3160b9399f716a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectLogicComponent",
+      "id": "df180f93b02e4b509535f97813c2196f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectLongNamedComponent",
+      "id": "c8e90e7ea9cc4b2ab8c2c19809d6624d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectSceneComponent",
+      "id": "b45862ee565349769044c79a99fe605d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectStaticPartActor",
+      "id": "e9d5046d66204fc2833ef716ce620093",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SubobjectUniqueComponent",
+      "id": "1134c93b83aa40a9a0c2328a1f29902b",
       "aliases": [],
       "retired": false
     }

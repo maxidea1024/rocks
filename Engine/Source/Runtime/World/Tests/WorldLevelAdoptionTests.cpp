@@ -492,18 +492,21 @@ TEST(LevelAdoption_AttachmentRulesOnLoad) {
     REQUIRE(other.Shutdown());
 }
 
-// 29.2절 2: 손상된 그래프(중복 Actor·중복 Component·잘못된 Transform·부착 순환)는 거부하고 아무것도
-// 바꾸지 않는다.
+// 29.2절 2: 손상된 그래프(중복 Actor·같은 Actor 목록에 두 번 든 Component·Outer가 다른 Actor인
+// Component(Docs/Design/Prefab 10.7절)·잘못된 Transform·부착 순환)는 거부하고 아무것도 바꾸지
+// 않는다.
 TEST(LevelAdoption_RejectsCorruptGraphsUnchanged) {
     using Access = detail::LevelGraphTestAccess;
     enum class Corruption {
         DuplicateActor,
         DuplicateComponent,
+        ForeignComponent,
         InvalidTransform,
         Cycle
     };
-    for (Corruption corruption : {Corruption::DuplicateActor, Corruption::DuplicateComponent,
-                                  Corruption::InvalidTransform, Corruption::Cycle}) {
+    for (Corruption corruption :
+         {Corruption::DuplicateActor, Corruption::DuplicateComponent, Corruption::ForeignComponent,
+          Corruption::InvalidTransform, Corruption::Cycle}) {
         AdoptionFixture fixture;
         REQUIRE(fixture.registered);
         World& world = *fixture.world;
@@ -515,6 +518,9 @@ TEST(LevelAdoption_RejectsCorruptGraphsUnchanged) {
             REQUIRE(Access::AppendActor(world, graph.level, graph.actorA));
             break;
         case Corruption::DuplicateComponent:
+            REQUIRE(Access::AppendComponent(world, graph.actorA, graph.s1));
+            break;
+        case Corruption::ForeignComponent:
             REQUIRE(Access::AppendComponent(world, graph.actorB, graph.s1));
             break;
         case Corruption::InvalidTransform: {
