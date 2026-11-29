@@ -161,6 +161,10 @@ struct RevertPlan {
 
     ObjectHandle object{};
     Array<RevertOperation> operations;
+    // 경로의 최상위 필드에 생성 setter가 있는지다(Docs/Design/ChangeNotification.ko.md CN-D14 —
+    // CN2b2). 있으면 ApplyRevert가 연산 전부를 최상위 필드 상자 하나에 적용한 뒤 setter를 한 번
+    // 부르고(멤버마다 Apply하지 않는다), 계획은 ReadOnly를 막지 않는다.
+    bool throughSetter = false;
 };
 
 // object의 path(필드 → struct 멤버 단계만 — ParsePropertyPath로 해석)를 클래스 기본값(Editor

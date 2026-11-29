@@ -196,6 +196,12 @@ struct UnitEnd {
 // 원소·항목 포함 — 컨테이너 단위). 참조를 담은 인라인 struct와 정적 배열·StructRefArray의 struct
 // 원소로는 내려간다. 그 밖(StructRefArray 통째·원소 통째·참조 struct 통째)은 None이다.
 Result<UnitEnd> FindUnitEnd(AssignmentState& state, PropertyPath path) noexcept {
+    // setter 필드는 최상위 필드 통째가 단위다(setter에 값 하나를 넘긴다 — CN-D14, Registry 참조가
+    // 없어 늘 복사할 수 있다).
+    if (AssignsThroughSetter(state, path)) {
+        return Result<UnitEnd>::Success(UnitEnd{0, UnitKind::Value});
+    }
+
     for (usize index = 0; index < path.steps.Size(); ++index) {
         TextSlot slot;
         const PropertyPath prefix{Span<const PathStep>(path.steps.Data(), index + 1), path.keys};
@@ -276,7 +282,28 @@ private:
 Result<void> DescribeAssignmentPath(AssignmentState& state, PropertyPath path,
                                     TextSlot& out) noexcept {
     PreparedInstancedTypes resolver(state);
-    return DescribeTextPath(state.lease, path, out, &resolver);
+    if (auto described = DescribeTextPath(state.lease, path, out, &resolver); !described) {
+        return described;
+    }
+
+    // setter 필드의 대입은 setter로 가므로 ReadOnly(전파된 하위 플래그 포함)를 막지 않는다.
+    if (AssignsThroughSetter(state, path)) {
+        out.flags &= ~static_cast<uint32>(FieldFlags::ReadOnly);
+    }
+
+    return Result<void>::Success();
+}
+
+bool AssignsThroughSetter(const AssignmentState& state, PropertyPath path) noexcept {
+    if (state.target.GetKind() != AssignmentTarget::Kind::Live || path.steps.IsEmpty() ||
+        !state.lease.IsValid()) {
+        return false;
+    }
+
+    const usize index = state.lease.FieldIndex(path.steps[0].fieldId);
+    const RuntimeFieldOps* ops =
+        index == TypeLease::NoField ? nullptr : state.lease.FieldOps(index);
+    return ops && ops->setter;
 }
 
 Result<void> FormatAssignmentPath(AssignmentState& state, PropertyPath path, String& out) noexcept {
@@ -371,8 +398,14 @@ private:
 
 Result<void> ProcessResolvedAssignment(AssignmentState& state, const TextAssignment& assignment,
                                        TextSource source, PropertyPath resolvedPath,
-                                       const TextSlot& slot, TextValue* value) noexcept {
+                                       const TextSlot& resolvedSlot, TextValue* value) noexcept {
     PreparsedScope preparsed(state, value);
+    // setter 필드의 대입은 setter로 가므로 ReadOnly를 막지 않는다(DescribeAssignmentPath와 같다).
+    TextSlot slot = resolvedSlot;
+    if (AssignsThroughSetter(state, resolvedPath)) {
+        slot.flags &= ~static_cast<uint32>(FieldFlags::ReadOnly);
+    }
+
     // StructRefArray `items[i]={}`의 i가 지금 원소 수면 끝에 원소를 더한다(리플렉션 B9i5).
     auto appended = AppendElement(state, assignment, slot, resolvedPath, source);
     if (!appended || appended.Value()) {

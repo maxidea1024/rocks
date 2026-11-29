@@ -145,12 +145,18 @@ struct SetterAccess<M C::*> {
     }
 
 private:
-    // 사본의 allocator다: 필드 자신의 것(String·Array·Map·Set·Soft의 경로), 없으면 객체 Registry의
-    // 객체 allocator(Registry가 없으면 nullptr).
+    // 사본의 allocator다: 필드 자신의 것(String·Array·Map·Set·Soft의 경로, 값을 담은
+    // InstancedStruct), 없으면 객체 Registry의 객체 allocator(Registry가 없으면 nullptr).
     template <class Value>
     static Allocator* ValueAllocatorOf(const Object& object, const Value& field) noexcept {
         if constexpr (requires { field.GetAllocator(); }) {
-            return &field.GetAllocator();
+            // InstancedStruct는 포인터를 돌려준다(비어 있으면 nullptr — 객체 allocator로).
+            if constexpr (IsPointerV<decltype(field.GetAllocator())>) {
+                Allocator* own = field.GetAllocator();
+                return own ? own : object.ValueAllocator();
+            } else {
+                return &field.GetAllocator();
+            }
         } else if constexpr (requires { field.objectPath.GetAllocator(); }) {
             return &field.objectPath.GetAllocator();
         } else {

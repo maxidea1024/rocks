@@ -108,6 +108,11 @@ struct PathRunner {
     static void* BoxValue(DetachedValue& box) noexcept {
         return box.storage_;
     }
+
+    // 상자 값이 원래 놓였던 자리의 위치 깊이다(최상위 필드는 0).
+    static uint32 BoxPosition(const DetachedValue& box) noexcept {
+        return box.position_;
+    }
 };
 
 // setter 있는 필드 fieldId(최상위)의 등록된 write다(FieldWriteOperation — Docs/Design/
