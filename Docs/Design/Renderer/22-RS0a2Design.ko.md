@@ -127,6 +127,19 @@
   - 형식: 장치 형식 능력에 storage 쓰기가 있으면 `R16Float`(UE), 없으면 `R32Float`(GLES — ES 3.1 image 형식에 r16f가 없다)이고 바꿀 때 Info 로그 한 번(결정 RA6). R32Float에서도 closest는 fp16 올림 값을 쓴다(형식에 따라 결과가 달라지지 않게).
   - mip마다 dispatch 하나. 읽기 view가 mip 범위를 받지 못하는 장치(GLES `textureViewRanges` 거짓)는 텍스처 전체를 묶고 기준 mip을 상수로 넘긴다(`Load(…, mip)`).
 
+- **22.9.2 구현 나눔과 연결(개정 26).** RS0a2d를 셋으로 나눠 각각 리뷰·커밋한다.
+  - **RS0a2d1 — lane 연결·GPU 자원·depth prepass.**
+    - `Renderer::ApplyFrame(packet, frameNumber)`: `frameNumber`는 `RenderFrameContext::FrameNumber`(lane 프레임, 버린 프레임 포함 — 22.7절 격리 귀납의 번호)다. 장면 적용·GPU Scene 격리·View 상수 `stateFrameIndex`가 이 번호를 쓴다. 장면마다 단조 증가하면 되고(같은 lane 프레임에 장면 여럿 허용), 시험은 직접 번호를 준다.
+    - `RenderLane::FrameSlots()` 접근자(설정 `frameSlots`)를 더한다. 렌더러 생성 인자 `frameSlots`는 이 값이다.
+    - `RendererGpu`(렌더 lane 처리기 쪽 객체 — 장치가 있을 때만): 장면마다 GPU Scene 버퍼(`RGBA32Float` typed — 용량 = min(`texelBufferElements` ÷ 11, CVar `renderer.gpu_scene_max_instances` 기본 262,144), 렌더러 생성 인자 `gpuSceneCapacity`는 이 값), 프레임마다 `UploadGpuScene`, 그래프 `ImportBuffer` + SRV view. 장면을 버리면 버퍼를 lane `Retire`한다. `InstanceIndices`는 프레임 그래프 버퍼(`R32Uint`, `CreateBuffer` + 업로드)다.
+    - 메시 GPU: `RenderBufferRef` → `RenderHandle{slot}`을 그래프 `ImportBuffer`로 lease한다. Pending·Failed(`NotFound`)이면 그 메시 묶음을 건너뛰고 메시마다 상태가 바뀔 때 한 번 Warning(Pending → Failed는 Error)이다. 정점 배치는 pass·메시마다 `VertexLayout`(위치 전용 pass는 location 0 stream 하나)이고 파이프라인 캐시 키에 들어간다.
+    - 상수: view마다 `ConstantBlock`(View, PerFrame)·장면마다 `ConstantBlock`(Scene)을 채워 `Commit`하고 pass가 `SharedConstantBindings`로 묶는다. `SceneResources`는 그래프 파라미터(`AllocateParameters`)로 묶고 `MeshDrawConstants`는 그리기마다 루트 상수다(`instanceListOffset`, `texCoordCount`).
+    - depth prepass(22.9절 표): 셰이더 `DepthPositionOnlyVertex` + RenderBase `DepthOnlyPixel`, 컬은 묶음의 `cull`, 출력 `SceneDepth`(`D32Float`, clear 0). 묶음마다 section마다 `DrawIndexedInstanced`(인스턴스 수 = 묶음 수).
+    - 렌더러 설정 `depthPrepass`(기본 켬)가 꺼지면 pass를 더하지 않는다.
+    - Sandbox `--renderer-self-test` 1부: 8장치에서 깊이 readback = CPU 광선-상자 깊이(회전·비균일·음수 행렬식·2^24 cm 밖), `instanceListOffset ≠ 0` 묶음, 뒤를 향한 Plane 컬링, 직교 view 하나, 검증 계층 오류 0.
+  - **RS0a2d2 — velocity.** velocity 묶음(이전 ≠ 현재, 성분 차 > 1e-4), 컷 view 생략, `VelocityEncoding.rsh` 표지 (65504, 0)와 ±2 clamp, pass 상태 `GreaterEqual` 읽기·쓰기 없음. self-test 2부: 정지 표지, 알려진 이동의 값·부호, 이동 다음 프레임 표지, teleport 표지, cut 프레임 velocity pass 없음.
+  - **RS0a2d3 — HZB.** `HzbBuildCompute`(22.9.1절)와 원문 `Scene/BuildHzb.rsf`, 형식 선택(R16Float·R32Float + Info), mip마다 dispatch. self-test 3부: readback 깊이로 CPU가 같은 규칙으로 만든 mip과 같다. `ViewHistory`의 직전 HZB(RS4가 읽는다)를 이때 담는다.
+
 ### 22.10 결정(권장안 확정)
 
 | 번호 | 결정 | 이유 |
