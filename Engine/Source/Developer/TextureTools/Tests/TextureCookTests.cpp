@@ -1141,6 +1141,65 @@ TEST(TextureCook_AdjustNuggetKeys) {
     CHECK(nearOne != recolored);
 }
 
+// Downscale 너겟 키(12.18 TP3): 버린 값(mip 있음)은 같은 키, 적용된 값·옵션은 다른 키, 1이면 옵션과
+// 무관하게 Downscale 없음과 같은 키다.
+TEST(TextureCook_DownscaleNuggetKeys) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "texture-cook-downscale-keys");
+    REQUIRE(nuggets.ready);
+    TextureCookProcessor processor;
+    REQUIRE(scene.MakeGray(1, 16, 16));
+    const auto keyAfter = [&](auto edit, Sha256Digest& out) noexcept {
+        if (!scene.Edit([&](Texture& texture) noexcept {
+                edit(texture);
+                return true;
+            })) {
+            return false;
+        }
+
+        CookOut cooked(scene.allocator);
+        if (!scene.Cook(processor, cooked, nuggets.cache.Get())) {
+            return false;
+        }
+
+        out = processor.LastNuggetKey();
+        return true;
+    };
+    Sha256Digest base{};
+    REQUIRE(keyAfter(
+        [](Texture& texture) noexcept {
+            texture.mipGenSettings = TextureMipGenSettings::SimpleAverage;
+        },
+        base));
+    Sha256Digest ignored{};
+    REQUIRE(keyAfter([](Texture& texture) noexcept { texture.downscale.defaultValue = 2.0f; },
+                     ignored));
+    CHECK(ignored == base);
+    Sha256Digest flat{};
+    REQUIRE(keyAfter(
+        [](Texture& texture) noexcept {
+            texture.mipGenSettings = TextureMipGenSettings::NoMipmaps;
+            texture.downscale.defaultValue = 1.0f;
+        },
+        flat));
+    Sha256Digest scaled{};
+    REQUIRE(
+        keyAfter([](Texture& texture) noexcept { texture.downscale.defaultValue = 2.0f; }, scaled));
+    CHECK(scaled != flat);
+    Sha256Digest sharpened{};
+    REQUIRE(keyAfter(
+        [](Texture& texture) noexcept {
+            texture.downscaleOptions = TextureDownscaleOptions::Sharpen3;
+        },
+        sharpened));
+    CHECK(sharpened != scaled);
+    Sha256Digest unscaled{};
+    REQUIRE(keyAfter([](Texture& texture) noexcept { texture.downscale.defaultValue = 1.0f; },
+                     unscaled));
+    CHECK(unscaled == flat);
+}
+
 // 너겟(12.14절 5·6번): 미적중 → Put(SCC meta 구성원 0·ValueId 0..N) → 같은 키 적중(빌드 없음·같은
 // byte), 키 밖 입력(샘플러 filter·neverStream·같은 값의 그룹·프로파일 id·주소·8비트 원본의 norm16 —
 // 적중), 키 변이(LODBias·압축 기록·원본·16비트 원본의 norm16 — 미적중), verify 일치(빌드하고 Put

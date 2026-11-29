@@ -32,6 +32,11 @@ struct TextureLodGroupValues {
     int32 maxLodSize = 4096;
     int32 lodBias = 0;
     TextureMipGenSettings mipGenSettings = TextureMipGenSettings::SimpleAverage;
+    // 축소 비율·필터(12.18 TP3 — UE GetDownscaleOptions)와 텍스처 PerPlatformFloat downscale을 고를
+    // 대상 프로필 이름(None이면 기본값)이다.
+    float downscale = 1.0f;
+    TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
+    Name profile;
 };
 
 // 작업 단계 하나의 작업 픽셀 byte 상한이다(16384² RGBA32F — 넘으면 InvalidSource +
@@ -92,11 +97,13 @@ struct TextureBuildResult {
 //    1 평균, 키의 주소 칸(12.18 TP1).
 // 6: 8·16비트 원본 디코딩·PaddingColor를 UE 표·역수 곱으로(12.18 TP2a).
 // 7: 색 보정·chroma key·Bokeh 알파, 알파 판정의 보정 반영·NaN 접기(12.18 TP2b).
-inline constexpr uint32 TextureBuildVersion = 7;
+// 8: Downscale 새·옛 두 경로(12.18 TP3).
+inline constexpr uint32 TextureBuildVersion = 8;
 
 // 빌드 경고 수
-// 상한이다(SrgbIgnored·PreserveBorderWithWrap·EncoderUnavailable·PlatformFormatFallback).
-inline constexpr usize TextureBuildMaxWarnings = 4;
+// 상한이다(SrgbIgnored·PreserveBorderWithWrap·DownscaleIgnored·형식 경고 둘 —
+// EncoderUnavailable·PlatformFormatFallback).
+inline constexpr usize TextureBuildMaxWarnings = 5;
 
 // 출력 형식이다(12.17.5 형식 선택 — BuildTexture 결과와 같다).
 struct TextureBuildOutputInfo {
@@ -110,7 +117,7 @@ struct TextureBuildOutputInfo {
 
 // settings와 알파 판정 결과의 빌드 경고를 out에 쓰고 수를 돌려준다(설정·알파만으로 정한다 — 너겟
 // 적중은 머리의 형식이 맞는 알파로 다시 계산한다, 12.17.5 4). 순서: SrgbIgnored,
-// PreserveBorderWithWrap, EncoderUnavailable, PlatformFormatFallback.
+// PreserveBorderWithWrap, DownscaleIgnored, EncoderUnavailable, PlatformFormatFallback.
 ROCKS_TEXTURETOOLS_API usize
 TextureBuildWarnings(const TextureBuildSettings& settings, bool alphaTransparent,
                      TextureBuildWarning (&out)[TextureBuildMaxWarnings]) noexcept;

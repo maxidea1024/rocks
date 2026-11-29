@@ -48,6 +48,12 @@ using texture_build_detail::build_resize::DecodeSource;
 using texture_build_detail::build_resize::Pad;
 using texture_build_detail::build_resize::Resample;
 using texture_build_detail::build_resize::RoundUpPowerOfTwo32;
+// UE FMath::Clamp(float) — Max(Min(x, hi), lo)다.
+float UeClampFloat(float value, float low, float high) noexcept {
+    const float upper = value < high ? value : high;
+    return low < upper ? upper : low;
+}
+
 // 최대 크기 상한이다(12.5절 4번 — UE GetMaximumDimensionOfNonVT).
 constexpr uint32 MaxDimension2D = 16384;
 // 숨김 CompressionSettings다(UE TC_LQ·TC_EncodedReflectionCapture — 12.4.1절).
@@ -214,6 +220,13 @@ SizePlan PlanSizes(const TextureBuildSettings& settings) noexcept {
         plan.fitZ = stepPath && volume ? Half(plan.fitZ) : plan.fitZ;
     }
 
+    // Downscale(12.18 TP3 — UE GetOutputMipInfo TCM 3735–3748, NoMipmaps인 Texture2D만 온다).
+    if (settings.downscale > 1.0f) {
+        texture_build_detail::build_downscale::DownscaleSizeFor(
+            plan.fitX, plan.fitY, settings.downscale, settings.useNewMipFilter, plan.fitX,
+            plan.fitY);
+    }
+
     uint32 longest = plan.fitX > plan.fitY ? plan.fitX : plan.fitY;
     longest = volume && plan.fitZ > longest ? plan.fitZ : longest;
     plan.chain =
@@ -336,6 +349,17 @@ usize TextureBuildWarnings(const TextureBuildSettings& settings, bool alphaTrans
         (settings.addressX == TextureAddress::Wrap || settings.addressY == TextureAddress::Wrap ||
          (volume && settings.addressZ == TextureAddress::Wrap))) {
         out[count++] = TextureBuildWarning{AssetDiagnosticCode::PreserveBorderWithWrap, 0};
+    }
+
+    // 버린 Downscale(12.18 TP3 — UE TDD 1404–1410 경고, detail = 이유).
+    if (settings.ignoredDownscale != 0.0f) {
+        constexpr uint64 DownscaleIgnoredMips = 1;
+        constexpr uint64 DownscaleIgnoredDimension = 2;
+        out[count++] =
+            TextureBuildWarning{AssetDiagnosticCode::DownscaleIgnored,
+                                settings.mipGenSettings != TextureMipGenSettings::NoMipmaps
+                                    ? DownscaleIgnoredMips
+                                    : DownscaleIgnoredDimension};
     }
 
     for (usize index = 0; chosen && index < choice.warningCount; ++index) {
@@ -508,6 +532,36 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.compressionForceAlpha = texture.compressionForceAlpha != 0;
     out.compressionQuality = texture.compressionQuality;
     out.lodGroup = texture.lodGroup;
+    // Downscale(12.18 TP3 — UE GetDownscaleOptions·TDD 1389–1407): 그룹 값은 [1, 8], 그룹 옵션
+    // Default는 옛 경로면 SimpleAverage, 텍스처 값이 1 미만이면 그룹 값, 텍스처 옵션 Default는 그룹
+    // 옵션이다. NoMipmaps인 Texture2D만 쓰고 그 밖은 1이 아닌 값을 경고 입력으로 남긴다.
+    {
+        const float groupDownscale = UeClampFloat(
+            group.downscale, 1.0f, texture_build_detail::build_downscale::MaxDownscaleRatio);
+        TextureDownscaleOptions groupOptions = group.downscaleOptions;
+        if (groupOptions == TextureDownscaleOptions::Default && !texture.useNewMipFilter) {
+            groupOptions = TextureDownscaleOptions::SimpleAverage;
+        }
+
+        float downscale = texture.downscale.Resolve(group.profile);
+        if (downscale < 1.0f) {
+            downscale = groupDownscale;
+        }
+
+        TextureDownscaleOptions options = texture.downscaleOptions;
+        if (options == TextureDownscaleOptions::Default) {
+            options = groupOptions;
+        }
+
+        if (mipGen == TextureMipGenSettings::NoMipmaps &&
+            dimension == TextureDimension::Texture2D) {
+            out.downscale = downscale;
+            out.downscaleOptions = options;
+        } else if (downscale != 1.0f) {
+            out.ignoredDownscale = downscale;
+        }
+    }
+
     // 주소(12.4.2절): texture는 dimension의 클래스다(호출자 계약 — 쿠킹이 타입으로 정한다).
     switch (dimension) {
     case TextureDimension::Texture2D: {
@@ -592,6 +646,17 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     if (!BuildableMipGen(settings.mipGenSettings)) {
         return Fail(out, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
                     static_cast<uint64>(settings.mipGenSettings));
+    }
+
+    // Downscale은 NoMipmaps인 Texture2D만이고 옛 경로 옵션 Default는 해석이 바꾼 뒤라 오지
+    // 않는다(12.18 TP3 — UE check·GetOutputMipInfo 오류).
+    if (settings.downscale > 1.0f &&
+        (settings.mipGenSettings != TextureMipGenSettings::NoMipmaps ||
+         settings.dimension != TextureDimension::Texture2D ||
+         (!settings.useNewMipFilter &&
+          settings.downscaleOptions == TextureDownscaleOptions::Default))) {
+        return Fail(out, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
+                    static_cast<uint64>(settings.downscaleOptions));
     }
 
     // PowerOfTwoMode 대상 크기(UE GetPowerOfTwoTargetTextureSize — 작업 byte를 먼저 판정한다).
@@ -698,6 +763,14 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
                 level = rocks::Move(next[0]);
             }
         }
+    }
+
+    // Downscale(UE TCM 4574–4582 — 최대 크기를 거친 원본 mip, 보정 앞 — 12.18 TP3).
+    if (auto downscaled = texture_build_detail::build_downscale::Downscale(
+            allocator, level, settings.downscale, settings.downscaleOptions,
+            settings.useNewMipFilter, execution);
+        !downscaled) {
+        return Fail(out, AssetDiagnosticCode::None, downscaled.Error(), 0);
     }
 
     // 색 보정 → Bokeh 알파(UE TCM 4586–4597 — 최대 크기를 거친 원본 mip, FlipGreen 앞 — 12.18

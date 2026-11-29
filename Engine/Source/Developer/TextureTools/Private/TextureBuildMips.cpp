@@ -807,6 +807,34 @@ void NormalizeRows(void* context, uint64 begin, uint64 end) noexcept {
 
 } // namespace
 
+Result<void> HalveClamped(Allocator& allocator, const Level& source, bool unfiltered, Level& out,
+                          const TextureBuildExecution& execution) noexcept {
+    // UE 옛 경로 Downscale의 반 줄이기(TCM 1614–1629 — GenerateSharpenedMipB8G8R8A8Templ<Clamp>,
+    // 커널 2, alpha coverage·색 이동 보정 없음, bUseNewMipFilter 거짓).
+    if (auto made =
+            out.Allocate(Half(source.width), Half(source.height), source.depth, source.layers);
+        !made) {
+        return made;
+    }
+
+    const MipKernel kernel = build_kernel::BuildMipKernel(2, 0.0f);
+    MipStep step;
+    step.address = MipAddress::Clamp;
+    step.kernel = &kernel;
+    step.unfiltered = unfiltered;
+    step.useNewMipFilter = false;
+    MipScratch scratch(allocator);
+    for (usize plane = 0; plane < PlaneCount(source); ++plane) {
+        if (auto made = GenerateStep(ViewOf(source, plane), MutableViewOf(out, plane), step,
+                                     execution, scratch);
+            !made) {
+            return made;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> NormalizeNormals(Level& level, const TextureBuildExecution& execution) noexcept {
     // (평면, 행) 단위 batch다(텍스셀마다 독립 — 12.18 TP1b).
     const RowPlan plan = PlanRows(uint64{level.layers} * level.depth * level.height, level.width);

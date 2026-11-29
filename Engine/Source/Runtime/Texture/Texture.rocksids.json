@@ -619,6 +619,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::downscale",
+      "id": "20642e25efc94f82b20d8934539392de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::downscaleOptions",
+      "id": "dff11934181f4d6087334bfb1c25a198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::encodingOverride",
       "id": "9d8adafe0ca14a81a7180e4ec7029ed5",
       "aliases": [],
@@ -635,6 +649,13 @@
       "kind": "field",
       "name": "rocks::TextureBuildSettings::format",
       "id": "34d72449056d4138bd72505dc00bd0a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::ignoredDownscale",
+      "id": "0028428576404bf687ec52fc82178b27",
       "aliases": [],
       "retired": false
     },

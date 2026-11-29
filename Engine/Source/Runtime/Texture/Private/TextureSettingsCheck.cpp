@@ -59,8 +59,6 @@ constexpr ContractField ContractFields[] = {
     {"compositeTexture", nullptr, ContractCondition::Always},
     {"compositeTextureMode", nullptr, ContractCondition::Composite},
     {"compositePower", nullptr, ContractCondition::Composite},
-    {"downscale", nullptr, ContractCondition::Always},
-    {"downscaleOptions", nullptr, ContractCondition::Always},
     {"sourceColorSettings", "redChromaticityCoordinate", ContractCondition::CustomColorSpace},
     {"sourceColorSettings", "greenChromaticityCoordinate", ContractCondition::CustomColorSpace},
     {"sourceColorSettings", "blueChromaticityCoordinate", ContractCondition::CustomColorSpace},

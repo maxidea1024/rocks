@@ -182,7 +182,10 @@ enum class AssetDiagnosticCode : uint16 {
     MaterialDependencyUndeclared,
     MaterialTranslationWarning,
     MaterialShaderSetMissing,
-    MaterialStaticVariantPending
+    MaterialStaticVariantPending,
+    // 텍스처 빌드(AssetSystem 12.18 TP3): Downscale 값이 적용 조건(NoMipmaps·Texture2D)을 못 맞춰
+    // 쓰지 않았다(DownscaleIgnored — 경고, detail = 이유: 1 mip 있음, 2 Texture2D 아님).
+    DownscaleIgnored
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

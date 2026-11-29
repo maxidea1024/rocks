@@ -9,6 +9,7 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Hash/Sha256.h>
+#include <Core/Text/NamePool.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 #include <GraphicsTypes/GraphicsPlatform.h>
 #include <Meta/GeneratedType.h>
@@ -211,6 +212,14 @@ Result<Sha256Digest> CookLocalKey(const CookContext& context, TypeId type,
     if (!keyed.chromaKey) {
         keyed.chromaKeyThreshold = defaults.chromaKeyThreshold;
         keyed.chromaKeyColor = defaults.chromaKeyColor;
+    }
+
+    // Downscale(12.18 TP3): 버린 값은 경고 입력일 뿐이고(너겟 밖에서 계산), 1 이하(NaN 포함 — TCM
+    // `> 1` 판정)는 옵션과 함께 결과를 바꾸지 않는다.
+    keyed.ignoredDownscale = defaults.ignoredDownscale;
+    if (!(keyed.downscale > 1.0f)) {
+        keyed.downscale = defaults.downscale;
+        keyed.downscaleOptions = defaults.downscaleOptions;
     }
 
     const AssignmentTarget target = AssignmentTarget::Value(
@@ -629,6 +638,13 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         values.maxLodSize = group.maxLodSize;
         values.lodBias = group.lodBias;
         values.mipGenSettings = group.mipGenSettings;
+        values.downscale = group.downscale;
+        values.downscaleOptions = group.downscaleOptions;
+        // 텍스처 PerPlatformFloat downscale은 프로필 id 이름으로 고른다(없는 이름이면 기본값).
+        if (NamePool* names = context.registry->Names(); names != nullptr) {
+            auto found = names->TryFind(context.profile->id.View());
+            values.profile = found ? found.Value() : Name{};
+        }
         if (auto resolved =
                 ResolveTextureBuildSettings(texture, dimension, values, settings, built);
             !resolved) {

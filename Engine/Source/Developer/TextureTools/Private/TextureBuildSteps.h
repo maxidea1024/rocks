@@ -30,8 +30,28 @@ Result<void> DecodeSource(const TextureBuildSettings& settings, Span<const uint8
                           Level& out) noexcept;
 // value 이상인 가장 작은 2의 거듭제곱이다.
 uint32 RoundUpPowerOfTwo32(uint32 value) noexcept;
-// 각 평면을 (targetX, targetY)로 재표본한다(12.5절 크기 조정 필터). 오류: 할당 실패.
-Result<void> Resample(Allocator& allocator, Level& level, uint32 targetX, uint32 targetY) noexcept;
+// 각 평면을 (targetX, targetY)로 재표본한다(12.5절 크기 조정 필터 AdaptiveSharp). 오류: 할당 실패.
+ROCKS_TEXTURETOOLS_API Result<void> Resample(Allocator& allocator, Level& level, uint32 targetX,
+                                             uint32 targetY) noexcept;
+
+// 재표본 필터다(UE EResizeImageFilter의 부분 — 12.18 TP3 Downscale 새 경로).
+enum class ResampleFilter : uint8 {
+    AdaptiveSharp,
+    PointSample,
+    Triangle,
+    CubicBSpline,
+    Mitchell,
+    CatmullRom,
+    MitchellQuarter,
+    MitchellSixth,
+    MitchellNegativeSixth,
+    MitchellNegativeThird,
+};
+
+// 필터를 골라 재표본한다(cubic 계열은 같은 길이 축도 필터한다 — UE FilterIsNopWhenSameSize). 오류:
+// 할당 실패.
+Result<void> ResampleWith(Allocator& allocator, Level& level, uint32 targetX, uint32 targetY,
+                          ResampleFilter filter) noexcept;
 // 각 평면을 늘린다(12.5절 3번 Pad). 오류: 할당 실패.
 Result<void> Pad(Allocator& allocator, Level& level, uint32 targetX, uint32 targetY, uint32 targetZ,
                  bool borderColor, const float* fill) noexcept;
@@ -129,6 +149,10 @@ ROCKS_TEXTURETOOLS_API Result<void>
 GenerateMipChain(Allocator& allocator, const MipChainParams& params, const Level& base,
                  uint32 depth, Array<Level>& out,
                  const TextureBuildExecution& execution = {}) noexcept;
+// source 각 평면을 반으로 줄인다(UE 옛 경로 Downscale의 2× 단계 — Clamp 주소·커널 2 평균,
+// unfiltered면 점 표본, 12.18 TP3). 오류: 할당 실패, 병렬 실행 오류.
+Result<void> HalveClamped(Allocator& allocator, const Level& source, bool unfiltered, Level& out,
+                          const TextureBuildExecution& execution = {}) noexcept;
 // 법선을 정규화한다(UE NormalizeMip — (평면, 행) batch 병렬, 12.18 TP1b). 오류: 병렬 실행 오류.
 Result<void> NormalizeNormals(Level& level, const TextureBuildExecution& execution = {}) noexcept;
 
@@ -186,6 +210,25 @@ ROCKS_TEXTURETOOLS_API bool AlphaTransparent(const AdjustParams& params, bool bo
                                              AlphaRange range) noexcept;
 
 } // namespace build_adjust
+
+namespace build_downscale {
+
+// Downscale 배율 상한이다(UE GetDownscaleOptions 그룹 값·GetDownscaleFinalSizeAndClampedDownscale).
+inline constexpr float MaxDownscaleRatio = 8.0f;
+
+// Downscale 최종 크기다(UE GetDownscaleFinalSizeAndClampedDownscale — 12.18 TP3, 배율은 [1, 8]로
+// 자르고 블록 4 정렬 원본은 정렬을 지킨다). downscale > 1이어야 한다.
+ROCKS_TEXTURETOOLS_API void DownscaleSizeFor(uint32 width, uint32 height, float downscale,
+                                             bool useNewMipFilter, uint32& outWidth,
+                                             uint32& outHeight) noexcept;
+// level을 줄인다(UE DownscaleImage — 새 경로는 옵션 필터 재표본, 옛 경로는 2× 단계 + 점·bilinear·
+// sharpen 표본). downscale ≤ 1이면 그대로다. 오류: 옛 경로 옵션 Default InvalidArgument, 할당 실패,
+// 병렬 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void> Downscale(Allocator& allocator, Level& level, float downscale,
+                                              TextureDownscaleOptions options, bool useNewMipFilter,
+                                              const TextureBuildExecution& execution = {}) noexcept;
+
+} // namespace build_downscale
 
 namespace build_encode {
 

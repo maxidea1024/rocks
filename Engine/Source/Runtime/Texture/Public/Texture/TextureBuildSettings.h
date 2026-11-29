@@ -60,6 +60,13 @@ struct TextureBuildSettings {
     ROCKS_PROPERTY() bool chromaKey = false;
     ROCKS_PROPERTY() float chromaKeyThreshold = 1.0f / 255.0f;
     ROCKS_PROPERTY() Color chromaKeyColor { 255, 0, 255, 255 };
+    // 축소다(12.18 TP3 — UE GetDownscaleOptions 해석과 적용 조건(NoMipmaps·Texture2D) 뒤 값, 1
+    // 이하면 없음). ignoredDownscale은 조건이 거짓이라 버린 값이다(0이면 없음 — DownscaleIgnored
+    // 경고 입력, 너겟 키 사본은 0으로 둔다).
+    ROCKS_PROPERTY() float downscale = 1.0f;
+    ROCKS_PROPERTY()
+    TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
+    ROCKS_PROPERTY() float ignoredDownscale = 0.0f;
     // Normalmap일 때만 켠다(UE bNormalizeNormals && IsNormalMap()).
     ROCKS_PROPERTY() bool normalizeNormals = false;
     // 축별 주소다(Cube·CubeArray는 Clamp — PreserveBorder Wrap 경고만 본다, 재표본은 늘 clamp).
