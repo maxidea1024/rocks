@@ -1225,6 +1225,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MaterialShaderSetMissing";
     case AssetDiagnosticCode::MaterialStaticVariantPending:
         return "MaterialStaticVariantPending";
+    case AssetDiagnosticCode::MaterialDefaultIncomplete:
+        return "MaterialDefaultIncomplete";
     }
 
     return "Unknown";

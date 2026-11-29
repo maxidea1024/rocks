@@ -462,7 +462,7 @@ private:
         }
 
         StageBundleSink bundleSink(allocator_, owned_, sink_);
-        Result<void> collected = source->Collect(request_, bundleSink);
+        Result<void> collected = source->Collect(request_, *registry_, bundleSink);
         if (!collected) {
             if (bundleSink.ForwardError() != ErrorCode::None ||
                 collected.Error() == ErrorCode::OutOfMemory) {
