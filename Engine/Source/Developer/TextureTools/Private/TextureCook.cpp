@@ -193,8 +193,8 @@ Result<Sha256Digest> CookLocalKey(const CookContext& context, TypeId type,
 
     // 보정·chroma key 칸은 효과가 있을 때만 남긴다(12.18 TP2b): 보정이 필요 없으면(UE
     // NeedAdjustImageColors) Adjust* 여덟 칸을, chroma key가 꺼져 있으면 키 색·임계값을 기본값으로
-    // 둔다. 하나라도 켜지면 경로 안의 정확 비교(!= 1)로 나머지 값도 적용되므로 칸마다 따로 정규화하지
-    // 않는다(TCM 2682–2686).
+    // 둔다. 하나라도 켜지면 경로 안의 정확 비교(!= 1)로 나머지 값도 적용되므로 칸마다 따로
+    // 정규화하지 않는다(TCM 2682–2686).
     const TextureBuildSettings defaults{};
     if (!texture_build_detail::build_adjust::NeedAdjustColors(
             texture_build_detail::build_adjust::AdjustParamsFor(settings))) {

@@ -291,8 +291,7 @@ void AdjustNew(const AdjustParams& params, const Prepared& prepared, float* texe
     texel[Red] = color[Red];
     texel[Green] = color[Green];
     texel[Blue] = color[Blue];
-    texel[Alpha] =
-        UeLerp(params.minAlpha, params.maxAlpha, UeClamp(original[Alpha], 0.0f, 1.0f));
+    texel[Alpha] = UeLerp(params.minAlpha, params.maxAlpha, UeClamp(original[Alpha], 0.0f, 1.0f));
 }
 
 struct AdjustJob {

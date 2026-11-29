@@ -7,8 +7,8 @@
 
 // UE FMath::Pow(float)(= C powf)와 같은 특수값 규칙의 결정적 Pow다(Docs/Design/AssetSystem 12.18
 // TP2b 착수 세부). 텍스처 보정(TextureBuildAdjust.cpp)과 golden probe 기준 판
-// (Tools/TextureProcessingProbe/ProbeShim.h)이 이 헤더 하나를 같이 쓴다 — 그래서 TextureTools 타입 없이
-// Base 타입·DeterministicMath·<math.h>만 쓴다.
+// (Tools/TextureProcessingProbe/ProbeShim.h)이 이 헤더 하나를 같이 쓴다 — 그래서 TextureTools 타입
+// 없이 Base 타입·DeterministicMath·<math.h>만 쓴다.
 namespace rocks::texture_build_detail {
 
 // DeterministicMath Pow가 C powf(C99 부록 F)와 다른 입력만 따로 처리하고, 나머지는 float 인자를

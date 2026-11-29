@@ -1120,8 +1120,7 @@ TEST(TextureCook_AdjustNuggetKeys) {
         same));
     CHECK(same == base);
     Sha256Digest brighter{};
-    REQUIRE(keyAfter([](Texture& texture) noexcept { texture.adjustBrightness = 1.3f; },
-                     brighter));
+    REQUIRE(keyAfter([](Texture& texture) noexcept { texture.adjustBrightness = 1.3f; }, brighter));
     CHECK(brighter != base);
     Sha256Digest keyed{};
     REQUIRE(keyAfter(
@@ -1137,8 +1136,8 @@ TEST(TextureCook_AdjustNuggetKeys) {
                      recolored));
     CHECK(recolored != keyed);
     Sha256Digest nearOne{};
-    REQUIRE(keyAfter([](Texture& texture) noexcept { texture.adjustBrightness = 1.00005f; },
-                     nearOne));
+    REQUIRE(
+        keyAfter([](Texture& texture) noexcept { texture.adjustBrightness = 1.00005f; }, nearOne));
     CHECK(nearOne != recolored);
 }
 
