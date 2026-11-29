@@ -284,10 +284,12 @@ TEST(UiFramework_SpinBoxUnboundedDragScalesWithTheValueAndHonorsMultipliers) {
     // 범위 없음: 12 / 120 × max(|10|, 1) × 단계 1 = 1(서비스가 없으면 이동량은 위치 차이).
     REQUIRE(bench.Pointer(PointerEventType::Move, {28, 12}));
     CHECK(SpinNear(bench.spin->Value(), 11));
-    // Shift는 ×10이다.
+    // Shift는 ×10이다. 크기는 끌기 시작 값(10)으로 고정이라 값이 커져도 빨라지지 않는다(24.5절).
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
     REQUIRE(bench.Pointer(PointerEventType::Move, {40, 12}));
-    CHECK(SpinNear(bench.spin->Value(), 11 + 12.0 / 120.0 * 11 * 10));
+    CHECK(SpinNear(bench.spin->Value(), 11 + 12.0 / 120.0 * 10 * 10));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {52, 12}));
+    CHECK(SpinNear(bench.spin->Value(), 21 + 12.0 / 120.0 * 10 * 10));
     (void)bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift));
     REQUIRE(bench.Pointer(PointerEventType::Up, {40, 12}));
     // 선형 감도와 Delta: 12 / 6 × Delta 0.5^1 × 1 = 1.

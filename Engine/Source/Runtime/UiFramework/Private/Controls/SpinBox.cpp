@@ -861,9 +861,10 @@ PointerReply SpinBox::OnPointerEvent(const PointerEvent& event) noexcept {
                            step;
             } else {
                 const double moved = math::Abs(dx) / static_cast<double>(width);
-                // 크기는 형식 최대까지다(UE numeric_limits::max — 값 최대는 음수일 수 있다).
+                // 크기는 끌기 시작 값으로 고정한다(24.5절 — UE는 지금 값을 써 끌수록 빨라진다).
+                // 상한은 형식 최대다(UE numeric_limits::max — 값 최대는 음수일 수 있다).
                 const double magnitude =
-                    math::Clamp(math::Abs(internal_), 1.0, NumericKindMax(kind_));
+                    math::Clamp(math::Abs(preDrag_), 1.0, NumericKindMax(kind_));
                 next = internal_ +
                        sign * moved *
                            platform::PlatformMath::Pow(magnitude, static_cast<double>(exponent_)) *
