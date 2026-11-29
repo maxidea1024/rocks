@@ -34,7 +34,7 @@
   - 축은 긴 쪽이다(폭 ≥ 높이면 가로). Separate는 축의 앞 절반 알파 적용·뒤 절반 불투명, SeparateReverse는 반대, Ignore는 불투명.
   - LDR은 단색이다. HDR(max > 1)이면 스톱 셋 — 양 끝 = 정규화색(rgb / max, 알파 A), 가운데 = 원색을 1로 자른 것(알파 min(1, A·max)) — 으로 넘침을 보인다(UE 125–154행).
   - sRGB 표시를 끄면 표시 색 = `LinearColor::FromSRGB(QuantizeRound(값))` — UE `ToFColor(false)`와 같은 결과다.
-  - 위젯 전경 색조(tint)를 곱한다.
+  - 누적 불투명도(그리기 목록이 곱한다 — UE `GetColorAndOpacityTint`의 알파)를 따른다. 색조(전경색)는 곱하지 않는다(견본은 값 그대로 보여야 한다).
 
 ### 25.4 색 영역(`ColorWheel`·`ColorSpectrum`·`ColorSquare`)
 
