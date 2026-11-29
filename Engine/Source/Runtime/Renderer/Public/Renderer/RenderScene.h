@@ -1,0 +1,180 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/BoxSphereBounds.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/SceneChangeList.h>
+#include <Renderer/DrawItemKey.h>
+
+// 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 표이고 행 =
+// RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
+//
+// 적용(ApplyInstanceChanges)은 22.2절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → 플래그
+// 갱신, 각 목록은 순서대로. 메시 추가·제거는 렌더러가 앞뒤에서 메시 표에 한다. 계약 위반(없는
+// id·다른 generation, 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬, 잘못된 kind)은 그
+// 명령만 무시하고 Log Error다.
+//
+// 이전 변환(22.3절 리뷰 B1): 변환 갱신을 받은 행은 이전 = 그 프레임 시작의 현재, 현재 = 새 값이고
+// 이번 프레임 이동 목록에 들어간다(같은 프레임 갱신이 둘이면 뒤가 이기고 이전은 프레임 시작 값).
+// 다음 프레임 적용 끝에 직전 이동 목록의 행 가운데 이번에 갱신이 없는 행은 이전 = 현재로 바꾸고
+// 변경 행이 된다(GPU 항목을 다시 올린다). 추가된 행과 teleport는 이전 = 현재다.
+//
+// 결정성: 변경 행·제거 행 목록은 행 번호 오름차순이다. 같은 packet 열이면 같은 표·목록이다.
+//
+// 스레드: 렌더 lane 전용이다(동기화 없음).
+namespace rocks::render {
+
+class RenderMeshTable;
+
+class ROCKS_RENDERER_API RenderScene {
+public:
+    RenderScene(Allocator& allocator, RenderSceneId id) noexcept;
+
+    RenderScene(const RenderScene&) = delete;
+    RenderScene& operator=(const RenderScene&) = delete;
+
+    RenderSceneId Id() const noexcept {
+        return id_;
+    }
+
+    // changes를 적용할 행·목록 용량을 확보한다(렌더러가 메시 추가 전에 불러 packet 전체를
+    // 원자적으로 만든다 — 확보만 하고 적용하지 않는다). RenderIdIndexLimit를 넘는 index는 세지
+    // 않는다. 오류: 할당 실패(늘어난 빈 행만 남는다).
+    Result<void> Reserve(const SceneChangeList& changes) noexcept;
+
+    // 인스턴스 명령을 적용한다(frame은 렌더러 프레임 번호 — 1부터, 적용마다 커진다). 변경 행·제거
+    // 행 목록을 이번 프레임 것으로 바꾼다. 오류: InvalidArgument(frame이 지난 적용 번호 이하 — 0
+    // 포함), 할당 실패(적용 전에 용량을 확보하므로 장면은 그대로다).
+    Result<void> ApplyInstanceChanges(const SceneChangeList& changes, RenderMeshTable& meshes,
+                                      uint64 frame) noexcept;
+
+    // 모든 인스턴스를 지운다(메시 사용자 수를 내린다 — 장면을 버리기 전에 부른다). 제거 행 목록은
+    // 지운 행이다.
+    void Clear(RenderMeshTable& meshes) noexcept;
+
+    // 행 수(가장 큰 index + 1)와 살아 있는 인스턴스 수다.
+    uint32 RowCount() const noexcept {
+        return static_cast<uint32>(alive_.Size());
+    }
+
+    uint32 LiveCount() const noexcept {
+        return liveCount_;
+    }
+
+    bool IsAlive(RenderInstanceId id) const noexcept;
+
+    bool IsRowAlive(uint32 row) const noexcept {
+        return row < alive_.Size() && alive_[row];
+    }
+
+    // 행 칸이다(row < RowCount() 전제 — 죽은 행은 마지막 값이 남는다).
+    RenderMeshId Mesh(uint32 row) const noexcept {
+        return mesh_[row];
+    }
+
+    const Mat4d& LocalToWorld(uint32 row) const noexcept {
+        return localToWorld_[row];
+    }
+
+    const Mat4d& PreviousLocalToWorld(uint32 row) const noexcept {
+        return previousLocalToWorld_[row];
+    }
+
+    const Vec3d& ActorWorldPosition(uint32 row) const noexcept {
+        return actorWorldPosition_[row];
+    }
+
+    uint32 Flags(uint32 row) const noexcept {
+        return flags_[row];
+    }
+
+    double MaxDrawDistance(uint32 row) const noexcept {
+        return maxDrawDistance_[row];
+    }
+
+    // world bounds다(메시 local bounds × localToWorld — Core TransformBoxSphereBounds).
+    const BoxSphereBounds<double>& WorldBounds(uint32 row) const noexcept {
+        return worldBounds_[row];
+    }
+
+    // localToWorld 행렬식이 음수인가.
+    bool NegativeDeterminant(uint32 row) const noexcept {
+        return negativeDeterminant_[row];
+    }
+
+    // 마지막으로 바뀐 프레임이다(GPU 항목을 다시 올릴 기준 — 22.7절).
+    uint64 DirtyFrame(uint32 row) const noexcept {
+        return dirtyFrame_[row];
+    }
+
+    const DrawItemKey& DrawItem(uint32 row, MeshPass pass) const noexcept {
+        return drawItems_[row * MeshPassCount + static_cast<uint32>(pass)];
+    }
+
+    // 이번 적용에서 바뀐 살아 있는 행(오름차순)과 지운 행(오름차순)이다. 다음 적용 전까지 유효하다.
+    Span<const uint32> DirtyRows() const noexcept {
+        return dirtyRows_.View();
+    }
+
+    Span<const uint32> RemovedRows() const noexcept {
+        return removedRows_.View();
+    }
+
+    // 성공한 적용 수다(장면의 프레임 번호 — ViewHistory의 "직전 프레임" 판정, 22.4절 개정 24).
+    uint64 ApplyCount() const noexcept {
+        return applyCount_;
+    }
+
+    // 지금까지 무시한 계약 위반 명령 수다(시험·진단).
+    uint64 ContractViolations() const noexcept {
+        return contractViolations_;
+    }
+
+    // 지금까지 그리기 항목 키를 다시 만든 행 수다(캐시 관찰 — 시험).
+    uint64 DrawItemRebuilds() const noexcept {
+        return drawItemRebuilds_;
+    }
+
+private:
+    bool CheckLive(RenderInstanceId id, const char* command) noexcept;
+    void Violation(const char* command, RenderInstanceId id, const char* reason) noexcept;
+    void MarkDirty(uint32 row, uint64 frame) noexcept;
+    void UpdateWorldState(uint32 row, const RenderMeshTable& meshes) noexcept;
+    void RebuildDrawItems(uint32 row) noexcept;
+    void RemoveRow(uint32 row, RenderMeshTable& meshes) noexcept;
+
+    RenderSceneId id_;
+    Array<uint32> generation_;
+    Array<bool> alive_;
+    Array<RenderMeshId> mesh_;
+    Array<Mat4d> localToWorld_;
+    Array<Mat4d> previousLocalToWorld_;
+    Array<Vec3d> actorWorldPosition_;
+    Array<uint32> flags_;
+    Array<double> maxDrawDistance_;
+    Array<BoxSphereBounds<double>> worldBounds_;
+    Array<bool> negativeDeterminant_;
+    Array<uint64> dirtyFrame_;
+    // 변환 갱신을 받은 마지막 프레임이다(같은 프레임 두 번째 갱신 구분, 직전 이동 목록 판정).
+    Array<uint64> transformFrame_;
+    // teleport 갱신을 받은 마지막 프레임이다(그 프레임 동안 이전 = 현재).
+    Array<uint64> teleportFrame_;
+    Array<DrawItemKey> drawItems_;
+    Array<uint32> dirtyRows_;
+    Array<uint32> removedRows_;
+    Array<uint32> movedThisFrame_;
+    Array<uint32> movedLastFrame_;
+    uint32 liveCount_ = 0;
+    uint64 lastFrame_ = 0;
+    uint64 applyCount_ = 0;
+    uint64 contractViolations_ = 0;
+    uint64 drawItemRebuilds_ = 0;
+};
+
+} // namespace rocks::render

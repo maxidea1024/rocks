@@ -1,0 +1,104 @@
+# 엔진 런타임 — 33. 컴포넌트 에셋 로드(CR4 로드 시스템)
+
+[목차](README.ko.md)
+
+## 33. 컴포넌트 에셋 로드(CR4 로드 시스템)
+
+설계일 2026-11-28. 30.6절 "메시 로드"와 32장 에셋 커브 트랙이 기다리던 공용 로드 시스템이다. World 컴포넌트의 `SoftObjectRef` 에셋 참조(ERD60)를 에셋 lease로 바꾸고, 준비되면 컴포넌트에 **로드 사본**을 넣는다. 컴포넌트 종류와 무관하다: StaticMeshComponent(30장)가 처음 쓰고, 타임라인 에셋 커브(32장)·오디오 영속 사운드 참조(AudioSystem AU6)·렌더 메시 데이터(RenderBase RS0b)가 같은 시스템에 붙는다. 구현은 물리 PH6c1([물리 모듈](../PhysicsModule/07d-StageDetailsPH6.ko.md) 7.1.25절)이 한다. 렌더 세션 요구(2026-11-28)를 받았다: 종류 무관 요청·완료 통지(게임 lane)·교체·해제 순서, 늦은 옛 요청 거부(ERD64), 시스템별 다시 만들기, 확장할 수 있는 사본, 게임 lane을 막지 않는 bulk 읽기.
+
+UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8).
+
+### 33.1 UE 대응과 차이
+
+- UE `UStaticMeshComponent::StaticMesh`는 하드 참조(`TObjectPtr`)라 레벨과 함께 로드되고 `SetStaticMesh`가 그 자리에서 렌더 상태를 표시하고(`E/Private/Components/StaticMeshComponent.cpp:2407` `MarkRenderStateDirty`, 렌더 상태가 없으면 `:2414` `RecreateRenderState_Concurrent`) 물리 상태를 다시 만들고(`:2418` `RecreatePhysicsState`) bounds를 갱신한다(`:2427` `UpdateBounds`).
+- soft 참조의 비동기 로드는 UE `FStreamableManager::RequestAsyncLoad`(`E/Classes/Engine/StreamableManager.h:756`)가 하고, handle(`FStreamableHandle`)을 쥐는 동안 상주하며, 완료 delegate는 게임 스레드에서 불린다.
+- Rocks는 World 객체 → 에셋이 soft 참조뿐이므로(ERD60) 둘을 합친다: 컴포넌트가 등록·참조 변경 때 요청하고(UE의 레벨 로드 + `RequestAsyncLoad`), 준비 통지에서 UE `SetStaticMesh`가 하던 갱신(사본 넣기·bounds·렌더 표시·물리 다시 만들기)을 한다. 그 사이 시작 준비 hook(CR4 `IsReadyToStart` — 17.4절)이 Actor 시작을 미뤄 UE의 "레벨과 함께 로드"된 상태와 같은 시점에 게임플레이가 시작된다.
+
+### 33.2 모듈과 타입
+
+`ComponentAssetLoader`(`EngineAssets/Public/EngineAssets/ComponentAssetLoader.h`)는 `WorldSubsystem`이다. EngineAssets에 두는 까닭: AssetManager를 가진 엔진 Subsystem(`EngineAssetsSubsystem`)과 같은 모듈이고, WorldIntegration·EngineAudio 둘 다 그 위에 있다(World·Engine은 에셋 모듈을 모른다 — 3절). WorldIntegration은 공개 의존에 EngineAssets를 더한다.
+
+| 이름 | 뜻 |
+|---|---|
+| `ComponentAssetLoader` | World 하나의 컴포넌트 에셋 요청 표. 항목 키는 (컴포넌트 handle, slot) |
+| `ComponentAssetReady` | 준비 통지 값: `world`, `component`(handle), `slot`, `asset`(요청한 대표 에셋 — 경로는 받지 않는다, 33.6절), `manager`·`lease`(성공이면 non-null), `error`(실패면 그 코드, 성공이면 `None`). 통지 동안 유효 |
+| `ComponentAssetReadyFn` | `void (*)(const ComponentAssetReady&) noexcept` — 컴포넌트 타입이 주는 통지 함수 |
+| `ComponentAssetLoaderStats` | 관측 값: `requests`(누적 요청), `pending`(대기 항목), `held`(lease를 쥔 항목), `failed`(실패 통지 누적), `staleNotices`(버린 늦은 통지 누적) |
+
+함수(게임 스레드 전용 — AssetManager 소유 스레드):
+
+| 함수 | 계약 |
+|---|---|
+| `static WorldSubsystemType Type()` | 이름 "ComponentAssetLoader", 모든 World 종류(Game·Tryout·Editor·Preview)에서 만든다 |
+| `Initialize(World&)` | 엔진 Subsystem `EngineAssetsSubsystem`이 있으면 그 AssetManager를 묶는다. 없어도 성공(묶이지 않음) |
+| `BindManager(AssetManager&)` | EngineAssets 없는 호스트(도구·시험)가 묶는다. 이미 다른 manager에 묶였으면 `AlreadyExists`(같은 manager는 성공). 항목은 묶인 manager가 있어야 생기므로 묶기 전 항목은 없다 |
+| `Request(component, slot, asset, expectedType, ready)` | 같은 (component, slot)이 있으면 먼저 놓는다(교체). null component·asset·ready는 `InvalidArgument`, 묶인 manager가 없으면 `Unsupported`, World 종료 뒤 `ShuttingDown`, AssetManager `RequestAsset`·`OnReady`의 오류(항목을 만들지 않는다), 할당 실패 |
+| `Release(component, slot)` | 항목(티켓·lease)을 놓는다. 없으면 무동작. 통지는 다시 오지 않는다 |
+| `ReleaseAll(component)` | 그 컴포넌트의 모든 slot을 놓는다 |
+| `IsPending(component, slot)` | 통지를 기다리는지 |
+| `FindLease(component, slot)` | 준비된 항목의 lease(없거나 대기·실패면 nullptr). 다음 `Release`·`Request`·`ReleaseAll`까지 유효. 나중 읽기(스트리밍 bulk — 33.5절)가 쓴다. 통지 함수 안에서는 lease가 항목 밖(지역 값)에 있어 자기 slot도 nullptr이다 — 통지 안에서는 `ready.lease`를 쓴다 |
+| `Manager()`·`Stats()` | 묶인 manager(없으면 nullptr)·관측 값 |
+
+### 33.3 순서
+
+1. **요청**: 컴포넌트가 등록(`OnRegister`)에서, 그리고 등록된 동안 참조가 바뀔 때 `Request`한다. 항목에는 일련번호(serial)를 붙이고 AssetManager `RequestAsset`(id = requested.asset, expectedType) → `OnReady(TaskLane::Game, …)`를 건다.
+2. **준비 통지**: AssetManager가 다음 `Pump`(엔진에서는 `EngineAssetsSubsystem::OnFrameBegin` — World Tick 전)에서 callback을 한 번 부른다. loader는 항목이 아직 있고 serial이 같을 때만 처리한다. 성공이면 항목이 lease를 쥐고(Held) 실패면 항목이 Failed가 된다(lease 없음). 그 뒤 ready를 부른다. 통지 동안 lease는 loader의 지역 값이고, ready가 끝난 뒤 항목이 그대로면 항목으로 돌아간다(ready 안의 `Request`·`Release`가 표를 바꿔도 안전하다 — 같은 slot을 놓았으면 lease는 그 자리에서 놓인다).
+3. **교체**: 같은 (component, slot)의 새 `Request`·`Release`는 옛 항목의 티켓·lease를 놓는다. 옛 티켓의 늦은 callback(Cancelled 또는 늦게 끝난 성공)은 serial이 달라 버린다(`staleNotices`). 컴포넌트 쪽도 사본을 넣을 때 요청 참조와 지금 참조를 대조한다(ERD64 — 이중 방어).
+4. **해제**: 컴포넌트 `OnUnregister`(파괴 포함)가 자기가 쓰는 slot을 `Release`한다(slot을 모두 놓으려면 `ReleaseAll`). World는 등록 표지를 내린 뒤 `OnUnregister`를 부르므로 놓기는 World 연결(`HasWorld`)로 판단한다. 사본은 컴포넌트가 지운다(참조가 그대로면 다음 등록에서 다시 요청한다).
+5. **World 종료**: `Deinitialize`가 남은 항목을 모두 놓고 통지 창을 닫는다. 준비 callback은 공유 inbox(`SharedPtr`)를 잡고 있어, loader가 사라진 뒤 온 callback(놓은 티켓의 Cancelled, AssetManager Shutdown의 ShuttingDown)은 받은 lease를 놓기만 한다. World의 lease·티켓은 World 파괴가 놓는다(AssetSystem 11.8절 6 종료 계약).
+
+### 33.4 컴포넌트 계약
+
+ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 연다. 에셋 객체와 World 객체는 다른 Registry이고 접근 범위가 겹치지 않아야 하기 때문이다.
+1. 성공이면 `manager->With(lease, …)` 안에서 대표 에셋(과 패키지 bulk)을 읽어 **로드 사본**(native 값 — 에셋 객체 포인터를 쥐지 않는다, ERD61)을 만든다.
+2. 범위를 나와 `world->With<T>(component, …)` 안에서 사본을 넣는다(`ApplyLoaded…`). 컴포넌트가 이미 사라졌으면 With가 실패하고 아무것도 하지 않는다.
+
+넣을 때(그리고 지울 때) 컴포넌트가 하는 일은 UE `SetStaticMesh`와 같다(33.1절):
+- bounds 무효화.
+- Render: 렌더 상태가 있으면 `MarkSystemStateDirty(Render)`(다음 갱신 지점에 렌더 상태를 지우고 다시 만든다 — 렌더는 RS0b에서 렌더 인스턴스 다시 등록, SceneChangeList 추가·제거). 없고 `WantsSystemState(Render)`가 참이면 바로 다시 만든다(UE `RecreateRenderState_Concurrent` — `StaticMeshComponent.cpp:2414`).
+- Physics: `RecreateSystemStateNow(Physics)`를 조건 없이 부른다(있으면 지우고 다시, 없던 상태도 `WantsSystemState`가 참이 되면 만든다 — 메시가 들어와 형상이 생긴 경우. UE `RecreatePhysicsState` :2418). 그 프레임의 질의가 새 충돌을 본다(물리가 메시 충돌을 쓰는 PH6c2부터). 등록 전·해제 뒤에는 무동작이다.
+- 다시 만들기 실패(Busy 등)는 Warning이다(조용히 넘기지 않는다).
+- 다른 시스템도 같은 함수(`MarkSystemStateDirty`·`RecreateSystemStateNow` — 23.2절, 종류 무관)로 붙는다.
+
+한 컴포넌트가 slot 여럿을 쓴다(키가 (component, slot)). 예 — 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + 머티리얼 slot n개(섹션별 `overrideMaterials`와 메시 슬롯 기본 머티리얼 — 모두 `SoftObjectRef`). 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 기본 머티리얼로 그린다(Warning). 메시 slot이 바뀌면 메시 슬롯 기본 머티리얼 slot도 다시 요청한다.
+
+붙을 자리(이 단계 밖): 타임라인은 트랙마다 slot 하나(32장 `ApplyLoaded…Curve`). 오디오 `AudioComponent`의 영속 사운드 참조(AU6)는 ready 안에서 `AudioEngineSubsystem::LoadCookedClip(clip, package, manager, lease)`(Game 스레드 — 같은 쿠킹 데이터면 무동작, sidecar는 스스로 `OpenStreamedBulk`)를 부른 뒤 준비로 친다(오디오 세션 2026-11-28).
+
+시작 준비: 요청이 성공한 slot이 대기 중이면 컴포넌트 `IsReadyToStart`가 거짓이다(17.4절 — 소유 Actor 시작을 미룬다). 통지(성공·실패)·해제가 대기를 푼다. 실패는 Warning을 남기고 준비로 친다(사본 없이 시작 — UE의 메시 없는 컴포넌트와 같다, 조용한 대체 금지). loader가 없는 World(호스트가 Subsystem 목록에 넣지 않음)·묶인 manager 없음·요청 실패도 Warning을 남기고 대기하지 않는다 — 없음은 프로세스에서 처음 한 번, 요청 실패는 매번.
+
+### 33.5 로드 사본과 bulk 읽기
+
+- 사본은 컴포넌트 타입마다 하나의 native struct다. StaticMeshComponent는 `StaticMeshLoadInfo`(WorldIntegration): 확장 bounds·머티리얼 슬롯 수(30.3절 지금 값), 물리 충돌 사본(PH6c2 — 단순 충돌 원소·complexity·convex 점), 렌더 몫(RS0b — 메시 렌더 데이터 handle·섹션별 머티리얼 참조)이다. 시스템이 자기 필드와 채우기 함수를 더한다. 채우기는 `ReadStaticMeshLoadInfo(mesh, info)`가 한 곳에서 한다(시스템별 부분 함수를 차례로 부른다 — 패키지 bulk가 필요한 시스템이 생기면 인자를 더한다).
+- **패키지 안 bulk**(쿠킹 패키지에 함께 실린 byte — `Package::BulkBytes`)는 상주 메모리라 ready 안에서 복사한다(IO 없음).
+- **스트리밍 bulk**(sidecar — AssetSystem 20.6절 PR12)는 ready 안에서 기다리지 않는다. 필요한 시스템이 `FindLease`의 lease로 `AssetManager::OpenStreamedBulk`를 열어 비동기로 읽고, 완료를 자기 단계(렌더 lane 업로드 등)에서 처리한다. 게임 lane의 IO 대기는 금지다.
+- **다른 lane으로 넘기는 lease**: 시스템은 lease 복제본을 자기 몫 사본에 담아 자기 lane으로 넘길 수 있어야 한다(렌더 요구 2026-11-28 — 컴포넌트가 메시를 바꾸거나 놓아도 렌더 lane은 이미 기록한 프레임(최대 frame slot 수)의 GPU 사용이 끝날 때까지 옛 메시 렌더 데이터를 쥔다. 복제본은 SceneChangeList로 렌더 lane에 넘어가고 GPU 완료 gate 뒤에 놓인다). 확인(2026-11-28): `AssetLease`는 move-only이고 소멸은 어느 스레드에서도 된다(다음 Pump가 반영 — AssetManager.h). 이동·다른 스레드 소멸은 이미 된다. **복제 함수는 없다** → 에셋 쪽 요구 CL-R1: `AssetManager::DuplicateLease(const AssetLease&) → Result<AssetLease>`(게임 스레드, 같은 상주 단위의 새 lease, 회수·무효 lease는 StaleHandle). lane 전달 표지(`ROCKS_LANE_TRANSFERABLE` — MetaSchema `<Meta/LaneTransfer.h>`)는 `AssetLease`에 붙이고, 못 붙이면 렌더가 RS0b에서 자기 포장 타입에 붙인다. CL-R1은 렌더 세션이 에셋 세션(rocks-2c)에 전달했다(2026-11-28). RS0b 전에 필요하다(이 단계는 쓰지 않는다).
+- 사본을 만드는 CPU 비용이 큰 일(실행 중 convex hull — PH6c3)은 쿠킹 형상 너겟(PH6e)이 없앤다. 그 전까지 편집기·개발 빌드에서만 하고 그 비용은 그 단계가 적는다.
+
+### 33.6 한계
+
+- 하위 객체 경로가 있는 soft 참조(`SoftObjectRef`의 경로가 비지 않음)는 받지 않는다: 컴포넌트가 요청하지 않고 Warning을 남기며, 사본 넣기도 거부한다(`InvalidArgument`). loader는 에셋 id만 받는다. 메시·커브·사운드 참조는 대표 에셋이다. 필요해지면 경로 해석(AssetSystem 객체 경로)을 더한다.
+- 같은 에셋을 여러 컴포넌트가 요청하면 AssetManager 요청이 컴포넌트마다 하나다(상주 단위는 AssetManager가 하나로 공유한다). 장면 형상 공유(PH6e)는 사본 쪽 공유다.
+- 쿠킹 의존(레벨 패키지의 soft 참조를 쿠킹 대상으로 세기 — AssetSystem 10절)은 이 장 밖이다(30.6절 그대로).
+- 우선순위는 `Normal` 하나다. 거리·가시성 우선순위는 스트리밍 단계 몫이다.
+
+### 33.7 결정·시험
+
+| ID | 항목 | 결정 | 근거 |
+|---|---|---|---|
+| ERD75 | 로드 시스템 자리 | EngineAssets의 World Subsystem `ComponentAssetLoader`, 컴포넌트 종류 무관(handle + slot + 통지 함수) | AssetManager 소유 모듈, WorldIntegration·EngineAudio 공용 |
+| ERD76 | 통지 시점 | AssetManager Pump의 Game lane callback(엔진 프레임 시작, World Tick 전)에서 바로 사본을 넣는다 | 같은 프레임 Tick·시작 판정이 사본을 본다 |
+| ERD77 | 늦은 통지 | 항목 serial(loader) + 요청 참조 대조(컴포넌트, ERD64) | 교체·해제와 완료의 순서 |
+| ERD78 | 시작 준비 | 대기 slot이 있으면 `IsReadyToStart` 거짓, 실패는 Warning 뒤 준비 | UE 하드 참조의 "레벨과 함께 로드" 시점, 조용한 대체 금지 |
+| ERD79 | 넣은 뒤 갱신 | bounds 무효화·Render 다시 만들기 표시·물리 상태 즉시 다시 만들기 | UE `SetStaticMesh`(33.1절) |
+| ERD80 | bulk | 패키지 bulk는 ready에서 복사, 스트리밍 bulk는 lease로 비동기 | 게임 lane IO 대기 금지(렌더 요구 4) |
+
+시험 `WorldIntegration/Tests/StaticMeshLoadTests.cpp`(`MeshLoad_` 접두 — 쿠킹 StaticMesh 패키지와 손으로 돌리는 로더 IO·worker 위 AssetManager, 텍스처 렌더 캐시 시험과 같은 rig, 순서는 모두 시험이 정한다):
+1. 등록 요청 → Pump 뒤 사본(bounds·슬롯 수)·bounds 갱신·`FindLease`, 대기 동안 Actor 시작 안 함 → 통지 뒤 프레임에 시작.
+2. 교체: A 대기 중 B로 바꾸면 A 통지를 버리고(staleNotices) B만 들어간다. A 준비 뒤 B로 바꾸면 사본을 지우고 B 통지에서 다시 채운다. null로 바꾸면 사본 없음·대기 없음.
+3. 해제: 컴포넌트 파괴(준비된 것과 대기 중인 것) 뒤 Settle하면 상주 단위 0. 파괴 뒤 온 통지는 무동작.
+4. 실패: 매니페스트에 없는 id는 요청 오류(Warning, 대기 없음). 로드 실패(IO 오류)는 Failed 통지(Warning, 준비로 침, 사본 없음).
+5. loader 없는 World·묶이지 않은 loader: 요청 없음, 대기 없음, Actor 바로 시작. `BindManager`의 `AlreadyExists`.
+6. World 종료: 준비된 항목(lease)과 대기 항목이 있는 채 World를 지우고 Pump하면 늦은 callback이 무동작(inbox 닫힘)이고 상주 단위 0.
+7. ready 안 재진입: 통지 함수가 같은 컴포넌트의 다른 slot을 `Request`해도(시험 컴포넌트) lease가 항목으로 돌아간다.
+8. 시스템 다시 만들기: 사본을 넣고 지울 때 Render 다시 만들기 표시가 선다(Render 상태를 원하는 시험 컴포넌트의 Create 횟수). 물리 상태 즉시 다시 만들기는 메시 충돌 body가 생기는 PH6c2 시험이 확인한다.
+9. 하위 객체 경로 참조: 요청하지 않는다(Warning, 대기 없음, Actor 바로 시작 — 33.6절). 실패 경로(4)와 함께 메시 로드 로그 범주의 Warning 수를 센다.

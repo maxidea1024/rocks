@@ -49,10 +49,12 @@ public sealed class CommandletHost : ModuleRules
         // (Docs/Design/RenderBase section 18.5 item 9); UiRender's module lifetime object registers the UI shader types, so the engine cook carries them.
         // RendererShaders registers the renderer mesh pass shader types and the StaticMesh vertex input type (Docs/Design/Renderer section 21.2), so the
         // engine cook carries the engine mesh pass types and the material cook sees the material pass types.
+        // Renderer joins the engine group like the Sandbox (Docs/Design/Renderer section 22.8); it registers shared constant slots only when the
+        // host has an EngineShaderHost service, which the cooker does not.
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics",
             "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "WorldIntegration", "Material", "MaterialCook",
-            "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders"]
+            "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer"]
     };
 }

@@ -63,7 +63,9 @@ setter:
 - `SetStaticMesh(mesh)`: 같은 값이면 아무것도 하지 않는다(UE는 false를 돌려준다 — Rocks는 성공·무변경). 바뀌면 로드 정보를 버리고(30.3절 아래) bounds를 무효화한다.
 
 로드 정보(native 런타임 상태 — 저장하지 않는다):
-- `ApplyLoadedMeshInfo(requested, mesh)`: 메시 로드 시스템이 lease를 얻은 뒤 요청에 쓴 참조와 함께 부른다. requested가 null이거나 지금 `staticMesh`와 다르면 `InvalidArgument`(늦게 끝난 옛 요청이 새 메시에 옛 bounds를 붙이지 않게 — 값 유지). 맞으면 `StaticMeshExtendedBounds(mesh)`(Mesh — UE `GetBounds` = ExtendedBounds)와 슬롯 수(`materialSlots.Size()`)를 복사하고 bounds를 무효화한다. 에셋 객체를 쥐지 않는다. `ClearLoadedMeshInfo()`는 지운다. 둘 다 Render 다시 보내기를 표시한다.
+- 로드 사본은 `StaticMeshLoadInfo`다(33.5절 — 확장 bounds·슬롯 수, PH6c2·RS0b가 필드를 더한다). `ReadStaticMeshLoadInfo(mesh, info)`가 에셋 범위 안에서 `StaticMeshExtendedBounds(mesh)`(Mesh — UE `GetBounds` = ExtendedBounds)와 슬롯 수(`materialSlots.Size()`)를 채운다.
+- `ApplyLoadedMeshInfo(requested, info)`: 로드 시스템(33장)의 통지가 요청에 쓴 참조와 함께 부른다. requested가 null이거나 지금 `staticMesh`와 다르면 `InvalidArgument`(늦게 끝난 옛 요청이 새 메시에 옛 bounds를 붙이지 않게 — 값 유지). 맞으면 사본을 옮겨 넣고 bounds를 무효화한다. 에셋 객체를 쥐지 않는다. `ClearLoadedMeshInfo()`는 지운다. 둘 다 렌더 상태를 갱신하고(있으면 표시, 없고 원하면 다시 만들기) 물리 상태를 다시 만든다(없던 상태도 원하면 만든다 — 33.4절, UE `SetStaticMesh`).
+- 로드 요청(33.3절, slot `StaticMeshAssetSlot` = 0): 등록에서 `staticMesh`가 null이 아니면 요청하고, 등록된 동안 `SetStaticMesh`가 값을 바꾸면 옛 항목을 놓고 사본을 지운 뒤 새로 요청한다(null이면 놓기만). 해제에서 놓는다. 요청이 대기 중이면 `IsReadyToStart`가 거짓이다(ERD78).
 - `HasLoadedMeshInfo()`, `LoadedMeshMaterialSlotCount()`. `NumMaterials()`는 로드 정보가 있으면 슬롯 수, 없으면 0이다(UE `GetNumMaterials` — 메시가 없으면 0).
 
 bounds(UE `CalcBounds` — `:662`):
@@ -97,9 +99,9 @@ bounds(UE `CalcBounds` — `:662`):
 - 머티리얼 해석과 슬롯 overlay 정리(UE `CleanUpMaterialSlotsOverlayMaterial` — 메시 슬롯 수보다 긴 배열 자르기)는 메시 슬롯 정보가 있는 렌더 proxy 단계에서 한다. 로드 정보가 없을 때 받은 긴 슬롯 overlay 배열은 그때 잘린다.
 - `forcedLodModel`·`minLod`는 범위를 메시 LOD 수로 자르지 않는다(UE도 쓰는 쪽이 자른다).
 
-### 30.6 시스템 연결(나중)
+### 30.6 시스템 연결
 
-- 메시 로드: 컴포넌트 등록·시작 준비(CR4)에서 `staticMesh` lease를 요청하고 준비되면 `ApplyLoadedMeshInfo`, 바뀌거나 해제되면 `ClearLoadedMeshInfo`. 쿠킹은 레벨 패키지의 soft 참조를 쿠킹 대상 의존으로 센다(AssetSystem 10절).
+- 메시 로드: [33장](33-ComponentAssetLoad.ko.md) 컴포넌트 에셋 로드가 한다(PH6c1). 쿠킹은 레벨 패키지의 soft 참조를 쿠킹 대상 의존으로 센다(AssetSystem 10절 — 이 장 밖).
 - 렌더 proxy(RS1): 머티리얼 해석·LOD 선택·WPO·가상 기하 플래그를 쓴다.
 - 충돌(CR16): 메시 단순 충돌·`useDefaultCollision`.
 
