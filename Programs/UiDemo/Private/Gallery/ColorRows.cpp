@@ -4,6 +4,9 @@
 #include <UiFramework/Colors/ColorBlock.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
 #include <UiFramework/Colors/ColorSlider.h>
+#include <UiFramework/Colors/ColorSpectrum.h>
+#include <UiFramework/Colors/ColorSquare.h>
+#include <UiFramework/Colors/ColorWheel.h>
 
 namespace rocks::ui::gallery {
 
@@ -22,6 +25,9 @@ constexpr double HueSliderMaximum = 359.999;
 constexpr double HueDelta = 1.0;
 constexpr double AlphaSample = 0.5;
 constexpr double ValueSample = 0.8;
+// 색 영역 견본 색(HSV — 하늘색)과 옆 견본 크기다.
+constexpr LinearColor AreaSample{200.0f, 0.6f, 1.0f, 1.0f};
+constexpr Vec2 AreaSwatchSize{40, 40};
 
 struct ColorRowBuilder {
     GalleryContext& context;
@@ -51,6 +57,44 @@ struct ColorRowBuilder {
         swatch.SetUseSrgb(useSrgb);
         return status.Take(ready, "Color Block") ? SharedPtr<Element>(block.Value())
                                                  : SharedPtr<Element>{};
+    }
+
+    // 색 영역과 고른 색을 보이는 견본이다.
+    template <typename Area>
+    void AreaRow(StringView name, StringView usage) noexcept {
+        Allocator& allocator = context.allocator;
+        auto area = SharedPtr<Area>::TryMake(allocator, allocator);
+        auto swatch = SharedPtr<ColorBlock>::TryMake(allocator, allocator);
+        if (!status.Take(area, name) || !status.Take(swatch, name)) {
+            return;
+        }
+
+        auto ready = area.Value()->SetSelectedColor(AreaSample);
+        if (ready) {
+            ready = swatch.Value()->SetColor(AreaSample);
+        }
+
+        if (ready) {
+            ready = swatch.Value()->SetSize(AreaSwatchSize);
+        }
+
+        if (ready) {
+            ready = swatch.Value()->SetCornerRadius(ColorSampleRadius);
+        }
+
+        if (!status.Take(ready, name)) {
+            return;
+        }
+
+        swatch.Value()->SetColorIsHsv(true);
+        area.Value()->SetOnValueChanged(Delegate<void(LinearColor)>::CreateLambda(
+            [target = WeakPtr<ColorBlock>(swatch.Value())](LinearColor hsv) noexcept {
+                if (auto locked = target.Lock()) {
+                    (void)locked->SetColor(hsv);
+                }
+            }));
+        const SharedPtr<Element> parts[] = {area.Value(), swatch.Value()};
+        rows.AddRow(name, usage, parts);
     }
 
     // 색 막대(가로면 레이블 글자)다.
@@ -154,6 +198,11 @@ void AddColorRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& statu
             rows.AddRow("Color Slider", "ColorSlider + gradient bar / SpinBox (R, H, A)", parts);
         }
     }
+
+    // 색 영역: 색상환(UE SColorWheel), 스펙트럼(UE SColorSpectrum), 채도·명도 사각형(Rocks).
+    builder.AreaRow<ColorWheel>("Color Wheel", "ColorWheel + relative drag / arrow keys");
+    builder.AreaRow<ColorSpectrum>("Color Spectrum", "ColorSpectrum + relative drag / arrow keys");
+    builder.AreaRow<ColorSquare>("Color Square", "ColorSquare + saturation / value / hue bar");
 
     {
         const LinearColor value[] = {LinearColor::Black(), {0.2f, 0.6f, 1.0f, 1.0f}};
