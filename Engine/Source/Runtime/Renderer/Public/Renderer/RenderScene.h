@@ -131,6 +131,11 @@ public:
         return applyCount_;
     }
 
+    // 마지막으로 성공한 적용의 프레임 번호다(처음 0).
+    uint64 LastFrame() const noexcept {
+        return lastFrame_;
+    }
+
     // 지금까지 무시한 계약 위반 명령 수다(시험·진단).
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
