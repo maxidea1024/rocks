@@ -177,12 +177,15 @@ enum class AssetDiagnosticCode : uint16 {
     // 선언 결함), 번역 경고(MaterialTranslationWarning — 경고, 쿠킹 진단 setting =
     // MaterialDiagnosticCode 번호, related = 진단 에셋), 셰이더 묶음 원천이 셰이더 집합을 찾지도
     // 다시 만들지도 못했다(MaterialShaderSetMissing — 오류), static 변형 인스턴스가 부모 artifact를
-    // 쓴다(MaterialStaticVariantPending — 경고, related = 부모, MS6까지).
+    // 쓴다(MaterialStaticVariantPending — 경고, related = 부모, MS6까지), 엔진 기본 머티리얼이
+    // 형식의 머티리얼 pass 타입 × 정점 입력 조합을 다 갖추지 못했다(MaterialDefaultIncomplete —
+    // 오류, setting = 프로필 형식 번호, MaterialSystem 11.3절 EC3).
     MaterialReferencesOutOfSync,
     MaterialDependencyUndeclared,
     MaterialTranslationWarning,
     MaterialShaderSetMissing,
     MaterialStaticVariantPending,
+    MaterialDefaultIncomplete,
     // 텍스처 빌드(AssetSystem 12.18 TP3): Downscale 값이 적용 조건(NoMipmaps·Texture2D)을 못 맞춰
     // 쓰지 않았다(DownscaleIgnored — 경고, detail = 이유: 1 mip 있음, 2 Texture2D 아님).
     DownscaleIgnored

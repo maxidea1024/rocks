@@ -46,12 +46,13 @@ constexpr AssetId OtherMeshAsset{Guid{0x4f54484552000000ull, 4}};
 // 로드 통지가 하는 일(사본 만들기 → 넣기 — EngineRuntime 33.4절)을 한 번에 한다.
 Result<void> ApplyMesh(StaticMeshComponent& component, AssetId requested,
                        const StaticMesh& mesh) noexcept {
-    StaticMeshLoadInfo info;
+    SystemAllocator allocator;
+    StaticMeshLoadInfo info(allocator);
     if (auto read = ReadStaticMeshLoadInfo(mesh, info); !read) {
         return read;
     }
 
-    return component.ApplyLoadedMeshInfo(requested, Move(info));
+    return component.ApplyLoadedMeshInfo(requested, info);
 }
 
 bool Near(double value, double expected) noexcept {

@@ -20,7 +20,7 @@ namespace class_defaults_golden_tests_file {
 namespace {
 
 // 기대 줄이다(TypeId 순 — 2026-11-25 첫 빌드 출력으로 채웠고, 2026-11-28 graph 형식 3으로 지문을
-// 다시 고정했다).
+// 다시 고정했다, 2026-11-29 GetterWidget·GetterWidgetChild 추가).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "0ad998d020a27c551183a0bfeab0c7f72ddd58b8fe61b6abd1f40d5efc6d9dcd "
@@ -62,6 +62,9 @@ constexpr const char* GoldenLines[] = {
     "21cfc71f-30ef-4d88-bf27-fe507f6f0b54 present "
     "7b0b342a2f44a6072791219e7f5e0941120777df3223028fa943a6be3c586c7e "
     "0b74e2aa7ccf03034d6d90995f7714ffe5cf4bd2b385f83f9544496bf5b4fc5d",
+    "2952d629-a49c-43a3-ab7a-c38ae7d3585b present "
+    "e613a0bb49914463298c2944bd079ee6ad290c3098ecdff97fe6b00d1d151f26 "
+    "efa15ef63301ee51f725456b0383bb5b963a903992a10e6cb0b3c8bdce890657",
     "2a57318a-d0a6-4f0d-a745-8e7b1545328a present "
     "3cf454957a369eef403959362049f529d35aaf36a39f82f08fa0c3b06f344b3f "
     "d1b2001c0c3cf9fd8cd89c272516809f7921ef0cf7ee918c30a74c74a0ca3a00",
@@ -297,6 +300,9 @@ constexpr const char* GoldenLines[] = {
     "f84efdb1-9e97-4c0a-a334-ba161c400144 present "
     "88d3f45771fbbf3274f905db2dcbba52044d15f5a2d870c3cc3ca72e44997180 "
     "047b2998812cd67b2ce3474cc6d76f196bc2506c0139ecfb21a115cac8a736ce",
+    "f8e4961f-4ef0-4681-a4ea-0a57ffeee565 present "
+    "4412f5a51e5cede98c21b2b7e9397940b706acd82a8188830f0c8c6024750bd9 "
+    "de78ebba81e268873f7ca20c4e6db48364550c1b4f0b85f8e7caef6a0e14a812",
     "fa56cb13-8bff-42e3-a21c-d940aa268446 present "
     "e23c0135432195d0b36d37cac8ae731ebc47285af1c79af30dde8bc0a361bd5a "
     "953952890d9a10a46d877ee6e2babaaa2b7e6a765acf99322300fde51bf76de9",

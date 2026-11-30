@@ -312,6 +312,15 @@ ROCKS_OBJECTRUNTIME_API Result<void> ValidateClassReference(ObjectRegistry& regi
 // GeneratedType<C>::SetterOf<&C::field>()의 인라인 thunk다.
 using FieldSetterFunction = Result<void> (*)(Object& object, void* value) noexcept;
 
+// 생성 getter thunk다(Docs/Design/ChangeNotification.ko.md CN-D25 — RuntimeFieldOps::getter).
+// object(그 필드를 가진 클래스 또는 파생 객체)의 `Getter` 함수 값을 out(상자 안의 필드 형식 값 —
+// T*, allocator로 만든 기본 값)에 넣는다: 값 반환은 대입, const 참조 반환은 allocator로 복사,
+// `Result<void>(T&)` 모양은 out을 넘긴다. 실패는 그 오류다(out은 정해지지 않는다 — 호출자가
+// 버린다). 호출자는 읽기 Borrow·encode 고정·호출자 문맥 실행 scope를 쥔다. 생성 코드는
+// GeneratedType<C>::GetterOf<&C::field>()의 인라인 thunk다.
+using FieldGetterFunction = Result<void> (*)(const Object& object, void* out,
+                                             Allocator& allocator) noexcept;
+
 class ROCKS_OBJECTRUNTIME_API FieldWriteOperation {
 public:
     using Callback = Result<void> (*)(ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
@@ -454,6 +463,19 @@ struct RuntimeFieldOps {
     //       return static_cast<Label&>(object).SetText(*static_cast<const String*>(value));
     //   };
     FieldSetterFunction setter = nullptr;
+    // 생성 getter thunk다(Docs/Design/ChangeNotification.ko.md CN-D25 — 생성 코드는
+    // GeneratedType<C>::GetterOf<&C::field>(), `Getter` 없는 필드는 nullptr). 있으면 게시된 객체의
+    // 이 필드 경로 읽기(최상위 단일 값 포함)·분리는 최상위 값을 이 thunk로 상자에 받아 같은 연산을
+    // 한다. setter가 없으면 이 필드의 경로 변경은 getter 값으로 분리한 상자에서 연산해 메모리에
+    // 붙인다. read·codec·staged·로드는 거치지 않는다(read는 늘 메모리를 읽는다). setter와 같은 등록
+    // 제한이다(Registry 참조를 담는 필드 금지, path 필수 — InvalidArgument).
+    //
+    // 사용 예(수동 함수표):
+    //   ops.getter = [](const Object& object, void* out, Allocator&) noexcept -> Result<void> {
+    //       *static_cast<float*>(out) = static_cast<const Label&>(object).ShownScale();
+    //       return Result<void>::Success();
+    //   };
+    FieldGetterFunction getter = nullptr;
 };
 
 // 리플렉션 enum 등록의 실행 정보다(TypeRegistry::RegisterEnum). nativeType은 NativeTypeKey<E>()이며

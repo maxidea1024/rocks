@@ -21,6 +21,26 @@ inline constexpr bool SameMemberV = IsSameV<MemberTag<Left>, MemberTag<Right>>;
 template <auto>
 inline constexpr bool NotNotifyTargetV = false;
 
+// 생성 getter의 함수 모양이다(Docs/Design/ChangeNotification.ko.md CN-D25): 값 반환(할당 없는 값),
+// const 참조 반환, `Result<void> Method(T& out) const noexcept`.
+enum class GetterShape : uint8 {
+    Value,
+    Reference,
+    Fill
+};
+
+// 생성 GetterMethod<Member>()가 고른 모양과 멤버 함수 포인터다(템플릿 인자로 넘긴다 — 구조 형식).
+template <GetterShape Shape, class Method>
+struct GetterPickValue {
+    static constexpr GetterShape shape = Shape;
+    Method method;
+};
+
+template <GetterShape Shape, class Method>
+consteval GetterPickValue<Shape, Method> GetterPick(Method method) noexcept {
+    return GetterPickValue<Shape, Method>{method};
+}
+
 template <class M, class C>
 struct SetterAccess<M C::*> {
     // object(C 또는 파생)의 Member에 value를 넣는다(CN-D13 대입 규칙 — 같으면 false, 넣었으면
@@ -107,6 +127,57 @@ struct SetterAccess<M C::*> {
         }
 
         return Result<bool>::Success(true);
+    }
+
+    // object의 Getter 값을 out(상자 안의 M — allocator로 만든 기본 값)에 넣는다(생성 getter thunk —
+    // CN-D25). 값 반환은 대입, const 참조 반환은 allocator로 복사(정적 배열은 원소마다), 채우기
+    // 모양은 out을 넘긴다. 실패는 그 오류다(out은 호출자가 버린다).
+    template <M C::* Member, auto Pick>
+    static Result<void> GetInto(const Object& object, void* out, Allocator& allocator) noexcept {
+        if constexpr (IsSameV<decltype(Pick.method), decltype(nullptr)>) {
+            // 모양이 없다 — 생성 GetterMethod의 static_assert가 이미 막았다.
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        } else {
+            const C& self = static_cast<const C&>(object);
+            M& target = *static_cast<M*>(out);
+            if constexpr (Pick.shape == GetterShape::Value) {
+                target = (self.*Pick.method)();
+                return Result<void>::Success();
+            } else if constexpr (Pick.shape == GetterShape::Reference) {
+                const M& source = (self.*Pick.method)();
+                if constexpr (IsPlainCopyV<M>) {
+                    target = source;
+                    return Result<void>::Success();
+                } else if constexpr (IsArrayV<M> && IsPlainCopyV<RemoveExtentT<M>>) {
+                    for (usize index = 0; index < sizeof(M) / sizeof(RemoveExtentT<M>); ++index) {
+                        target[index] = source[index];
+                    }
+
+                    return Result<void>::Success();
+                } else {
+                    static_assert(ValueCopy<M>::Supported,
+                                  "the Getter field cannot be copied by value (ValueCopy) - use "
+                                  "'Result<void> Method(T& out) const noexcept' (RMC2905)");
+                    return ValueCopy<M>::Copy(target, source, allocator);
+                }
+            } else {
+                return (self.*Pick.method)(target);
+            }
+        }
+    }
+
+    // Getter 필드의 같은 값 판정에서 메모리가 value와 같을 때 getter 값도 같은지다(CN-D25 — 생성
+    // setter·thunk). 채우기 모양은 임시 값 없이 비교할 수 없으므로 다르다고 본다(Apply·통지가
+    // 한 번 더 날 수 있다 — 값은 그대로다).
+    // (Value는 M이다 — 함수 멤버의 SetterAccess도 이 선언을 만들므로 M을 바로 쓰지 않는다.)
+    template <auto Pick, class Value = M>
+    static bool GetterSame(const Object& object, const Value& value) noexcept {
+        if constexpr (IsSameV<decltype(Pick.method), decltype(nullptr)> ||
+                      Pick.shape == GetterShape::Fill) {
+            return false;
+        } else {
+            return ValueSame<M>::Same((static_cast<const C&>(object).*Pick.method)(), value);
+        }
     }
 
     // Member(Notify 필드·계산 값 함수)의 변경을 object의 구독자에게 알린다(CN-D9).

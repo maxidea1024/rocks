@@ -45,6 +45,9 @@ struct ComponentAssetReady {
     const AssetLease* lease = nullptr;
     // 실패 코드다(성공이면 None).
     ErrorCode error = ErrorCode::None;
+    // 통지 안 임시 사본을 만들 할당기다(loader의 할당기 — 늘 있다). 컴포넌트는 사본을 자기
+    // 할당기 값으로 복사해 넣는다(임시 사본의 버퍼를 넘겨받지 않는다).
+    Allocator* allocator = nullptr;
 };
 
 // 컴포넌트 타입이 주는 통지 함수다(33.4절 — 에셋 범위에서 사본을 만들고, 범위를 나와 World

@@ -2029,6 +2029,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidget::corners",
+      "id": "36345fcffcc9425fae2c5d5aad058a47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidget::doubled",
+      "id": "4696612b38b2471289dec1b9e62d4ebe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidget::items",
+      "id": "10e2d60ff7554acb8a566e9c20b0e806",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidget::level",
+      "id": "0d767b6bc7c041bb9fb2b4a35db292f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidget::payload",
+      "id": "bf6b0a79fcd84f8cbf5c4c2f41d86b85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidget::range",
+      "id": "74bc40b40b154b12aa2becd464a61b3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidget::scores",
+      "id": "d459fbbab47e4b2eace1dd27fc463438",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidget::title",
+      "id": "3df56b4ac75a449592aed5521c96c844",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::GetterWidgetChild::extra",
+      "id": "af99f15062c746f6ae25c09e5398f54b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::InheritAtomicBase::x",
       "id": "a8eeca7174734c90b155c2376817af88",
       "aliases": [],
@@ -5379,6 +5442,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::FlagSlot",
       "id": "309117d3591a4da3bc1ffecba1814fef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::GetterWidget",
+      "id": "f8e4961f4ef04681a4ea0a57ffeee565",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::GetterWidgetChild",
+      "id": "2952d629a49c43a3ab7ac38ae7d3585b",
       "aliases": [],
       "retired": false
     },
