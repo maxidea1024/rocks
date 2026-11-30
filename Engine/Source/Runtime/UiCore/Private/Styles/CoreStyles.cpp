@@ -322,6 +322,19 @@ const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept {
     return style;
 }
 
+namespace {
+
+// 숫자 칸 채움 brush다(UE FSlateRoundedBoxBrush(색, 4, Transparent, 1) — 투명 외곽선 띠가 채움을
+// 1 px 안으로 줄여, InsetPadding 1과 함께 바탕 테두리에서 띄운다).
+StyleBrush SpinFillBrush(ThemeSlot fill) noexcept {
+    StyleBrush brush = StyleBrush::RoundedBox(fill, ComboCornerRadius);
+    brush.outlineColor = ColorRef::Specified({0, 0, 0, 0});
+    brush.outlineWidth = ComboOutlineThickness;
+    return brush;
+}
+
+} // namespace
+
 const SpinBoxStyle& DefaultSpinBoxStyle() noexcept {
     static const SpinBoxStyle style = [] {
         SpinBoxStyle spin;
@@ -331,10 +344,10 @@ const SpinBoxStyle& DefaultSpinBoxStyle() noexcept {
                                                         ThemeSlot::Hover, ComboOutlineThickness);
         spin.activeBackground = StyleBrush::RoundedBox(ThemeSlot::Input, ComboCornerRadius,
                                                        ThemeSlot::Primary, ComboOutlineThickness);
-        // 채움은 투명 외곽선이다(UE FLinearColor::Transparent, 1 — 외곽선 없이 그린다).
-        spin.activeFill = StyleBrush::RoundedBox(ThemeSlot::Primary, ComboCornerRadius);
-        spin.hoveredFill = StyleBrush::RoundedBox(ThemeSlot::Hover, ComboCornerRadius);
-        spin.inactiveFill = StyleBrush::RoundedBox(ThemeSlot::Dropdown, ComboCornerRadius);
+        // 채움은 투명 1 px 외곽선의 둥근 상자다(UE FLinearColor::Transparent, 1 — 24.5절).
+        spin.activeFill = SpinFillBrush(ThemeSlot::Primary);
+        spin.hoveredFill = SpinFillBrush(ThemeSlot::Hover);
+        spin.inactiveFill = SpinFillBrush(ThemeSlot::Dropdown);
         spin.arrowsImage = StyleBrush::None();
         spin.foreground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
         spin.textPadding = SpinBoxTextPadding;
@@ -397,9 +410,9 @@ const SpinBoxStyle& DefaultDarkNumericEntrySpinBoxStyle() noexcept {
     static const SpinBoxStyle style = [] {
         SpinBoxStyle spin = DefaultSpinBoxStyle();
         spin.activeBackground = StyleBrush::None();
-        spin.activeFill = StyleBrush::RoundedBox(ThemeSlot::Hover, ComboCornerRadius);
+        spin.activeFill = SpinFillBrush(ThemeSlot::Hover);
         spin.hoveredFill = StyleBrush::None();
-        spin.inactiveFill = StyleBrush::RoundedBox(ThemeSlot::Secondary, ComboCornerRadius);
+        spin.inactiveFill = SpinFillBrush(ThemeSlot::Secondary);
         spin.textPadding = {};
         spin.insetPadding = {};
         return spin;

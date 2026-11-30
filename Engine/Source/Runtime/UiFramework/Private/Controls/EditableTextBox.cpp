@@ -45,7 +45,7 @@ ButtonStyle MarkerButtonStyle(const EditableTextBoxStyle& style) noexcept {
 EditableTextBox::EditableTextBox(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                  Platform platform, bool multiline) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      multiline_(multiline) {
+      multiline_(multiline), selectAllOnFocus_(!multiline) {
 }
 
 EditableTextBox::~EditableTextBox() noexcept {
@@ -74,6 +74,8 @@ Result<void> EditableTextBox::Initialize(StringView text, float fontSize) noexce
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
+
+    made.Value()->SetSelectAllTextWhenFocused(selectAllOnFocus_);
 
     SharedPtr<ScrollBar> bar;
     if (multiline_) {
@@ -136,6 +138,13 @@ Result<void> EditableTextBox::Initialize(StringView text, float fontSize) noexce
 
 bool EditableTextBox::IsInitialized() const noexcept {
     return editor_.Get() != nullptr;
+}
+
+void EditableTextBox::SetSelectAllTextWhenFocused(bool enabled) noexcept {
+    selectAllOnFocus_ = enabled;
+    if (editor_) {
+        editor_->SetSelectAllTextWhenFocused(enabled);
+    }
 }
 
 EditableText& EditableTextBox::Editor() const noexcept {

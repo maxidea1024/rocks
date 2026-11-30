@@ -423,6 +423,9 @@ public:
 
     // 자기 자신과 자식의 그리기·입력을 경계 안으로 제한한다.
     void SetClipToBounds(bool enabled) noexcept;
+    // 경계 자르기의 그리기 영역이다(기본은 자기 영역 — 안쪽 여백 안만 그려야 하는 요소가 좁힌다,
+    // 편집 텍스트 22장). 입력 판정은 자기 영역 그대로다.
+    virtual Geometry ClipGeometry() const noexcept;
 
     bool ClipsToBounds() const noexcept;
 

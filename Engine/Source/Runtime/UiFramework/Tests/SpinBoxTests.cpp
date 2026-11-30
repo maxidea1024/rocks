@@ -173,16 +173,26 @@ TEST(UiFramework_SpinBoxStylesAreRegisteredWithUeValues) {
     const SpinBoxStyle* dark = styles.Find<SpinBoxStyle>("NumericEntrySpinBox_Dark");
     REQUIRE(spin && entry && dark);
     CHECK(*spin == DefaultSpinBoxStyle() && *entry == DefaultSpinBoxStyle());
+    // 채움은 투명 1 px 외곽선의 둥근 상자다(UE Transparent, 1 — 바탕 테두리에서 띄운다, 24.5절).
+    CHECK(spin->activeFill.outlineWidth == 1.0f && spin->inactiveFill.outlineWidth == 1.0f);
+    CHECK(spin->activeFill.outlineColor == ColorRef::Specified({0, 0, 0, 0}));
     CHECK(spin->background ==
           StyleBrush::RoundedBox(ThemeSlot::Input, 4, ThemeSlot::InputOutline, 1));
     CHECK(spin->activeBackground ==
           StyleBrush::RoundedBox(ThemeSlot::Input, 4, ThemeSlot::Primary, 1));
-    CHECK(spin->activeFill == StyleBrush::RoundedBox(ThemeSlot::Primary, 4));
-    CHECK(spin->inactiveFill == StyleBrush::RoundedBox(ThemeSlot::Dropdown, 4));
+    // 채움 brush는 UE FSlateRoundedBoxBrush(색, 4, Transparent, 1)다.
+    const auto fill = [](ThemeSlot slot) noexcept {
+        StyleBrush brush = StyleBrush::RoundedBox(slot, 4);
+        brush.outlineColor = ColorRef::Specified({0, 0, 0, 0});
+        brush.outlineWidth = 1;
+        return brush;
+    };
+    CHECK(spin->activeFill == fill(ThemeSlot::Primary));
+    CHECK(spin->inactiveFill == fill(ThemeSlot::Dropdown));
     CHECK(spin->textPadding == SpinBoxTextPadding && spin->insetPadding == SpinBoxInsetPadding);
     CHECK(spin->foreground == ColorRef::FromTheme(ThemeSlot::ForegroundHover));
     CHECK(dark->activeBackground.mode == BrushMode::None);
-    CHECK(dark->inactiveFill == StyleBrush::RoundedBox(ThemeSlot::Secondary, 4));
+    CHECK(dark->inactiveFill == fill(ThemeSlot::Secondary));
     CHECK(dark->textPadding == Vec4{});
 }
 
