@@ -90,7 +90,8 @@ private:
 // RenderMeshDesc 계약 검사다(22.5절·21.5절): 위치 stream(location 0, Float3) 필수, location < 8이고
 // 겹치지 않음, stream마다 버퍼 있음·stride > 0, index 버퍼 있음·형식 유효, section 하나
 // 이상·indexCount가 3의 배수 > 0, texCoordCount ≤ 8, bounds 유한·extent·반지름 ≥ 0. 위반이면
-// InvalidArgument다.
+// InvalidArgument다. stream offset은 4 byte, index offset은 index 크기의 배수여야 한다(Vulkan은
+// 어긋난 index offset의 그리기를 조용히 무시한다).
 ROCKS_RENDERER_API Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept;
 
 } // namespace rocks::render

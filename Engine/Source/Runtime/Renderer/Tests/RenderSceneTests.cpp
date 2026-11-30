@@ -688,8 +688,12 @@ TEST(Renderer_FrameNumberIsLaneFrame) {
     WorkerScheduler scheduler(allocator);
     Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
     TestMesh mesh;
+    // 0은 잘못된 번호다 — 장면을 만들지 않는다.
+    CHECK(renderer.ApplyFrame(Packet(SceneA), 0).Error() == ErrorCode::InvalidArgument);
+    CHECK(renderer.FindScene(SceneA) == nullptr);
     REQUIRE(renderer.ApplyFrame(Packet(SceneA), 5));
     REQUIRE(renderer.ApplyFrame(Packet(SceneB), 5));
+    CHECK(renderer.LastScene() == SceneB);
     CHECK(renderer.FrameNumber() == 5);
 
     const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};

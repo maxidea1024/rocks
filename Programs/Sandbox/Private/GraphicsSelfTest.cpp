@@ -12,6 +12,7 @@
 #include "RenderGraphSelfTest.h"
 #include "RenderLaneSelfTest.h"
 #include "RenderUtilitySelfTest.h"
+#include "RendererSelfTest.h"
 #include "ScreenSelfTest.h"
 #include "TextureSceneSelfTest.h"
 #include "ShaderReloadSelfTest.h"
@@ -112,6 +113,7 @@ bool cookedShadersOnly = false;
 bool texturesOnly = false;
 // 감시 재컴파일 검사만 도는 실행인가(--shader-reload-self-test, ShaderSystem 16.3절 SSD78).
 bool shaderReloadOnly = false;
+bool rendererOnly = false;
 // 감시 재컴파일 검사를 돈 장치 수다(장치마다 다른 색을 고른다).
 uint32 reloadDevices = 0;
 // 렌더 lane 검사의 엔진이 쓰는 프로세스 모듈 로더다(RunGraphicsSelfTest 동안 유효).
@@ -528,6 +530,13 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         printf("  [NOT RUN] %s: shaders unavailable: %.*s\n", name,
                static_cast<int>(problem.ByteCount()), problem.Data());
         result.ran = false;
+        return;
+    }
+
+    if (rendererOnly) {
+        failures += RunRendererChecks(name, device, result.triangle.GetAllocator());
+        result.passed = failures == before;
+        printf("  [%s] %s\n", result.passed ? "PASS" : "FAIL", name);
         return;
     }
 
@@ -990,6 +999,7 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     cookedShadersOnly = scope == GraphicsSelfTestScope::CookedShaders;
     texturesOnly = scope == GraphicsSelfTestScope::Textures;
     shaderReloadOnly = scope == GraphicsSelfTestScope::ShaderReload;
+    rendererOnly = scope == GraphicsSelfTestScope::Renderer;
     reloadDevices = 0;
     ResetEngineShaderRecords();
     // 검증 계층이 프로세스를 끝내도 그때까지의 진행이 남도록 출력 버퍼를 쓰지 않는다.
@@ -1051,13 +1061,15 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     RunVulkan(allocator, desc, vulkan, vulkanSoftware);
     // 엔진 셰이더 probe의 장치 사이 대조(Docs/Design/EngineShaders 8.5절)와 coverage 사유.
     failures += ReportEngineShaderCrossDevice();
-    if (engineShadersOnly || cookedShadersOnly || texturesOnly || shaderReloadOnly) {
+    if (engineShadersOnly || cookedShadersOnly || texturesOnly || shaderReloadOnly ||
+        rendererOnly) {
         const bool ranAny = d3d12.ran || warp.ran || d3d11.ran || d3d11Warp.ran ||
                             glesProfile.ran || glesDesktop.ran || vulkan.ran || vulkanSoftware.ran;
         printf("%s self-test: %s (%u failure%s)\n",
                engineShadersOnly   ? "Engine shader"
                : cookedShadersOnly ? "Cooked shader"
                : shaderReloadOnly  ? "Shader reload"
+               : rendererOnly      ? "Renderer"
                                    : "Texture",
                failures == 0 && ranAny ? "PASS" : (ranAny ? "FAIL" : "NOT RUN"), failures,
                failures == 1 ? "" : "s");

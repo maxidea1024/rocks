@@ -1,0 +1,41 @@
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/RendererSettings.h>
+#include <TestSupport/Test.h>
+
+// 렌더러 설정 시험이다(Docs/Design/Renderer 22.9.2절, 결정 RA4): render.gpu_scene.max_instances의
+// 기본값 262,144와 장치 typed buffer 원소 수 ÷ 11과의 작은 값.
+using namespace rocks;
+
+namespace renderer_settings_tests_file {
+
+TEST(RendererSettings_GpuSceneCapacityIsTheSmallerLimit) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::GpuSceneMaxInstancesSetting() == render::DefaultGpuSceneMaxInstances);
+    // D3D 2^27 원소면 설정이, GLES 최소 보장 65536이면 장치가 작다.
+    CHECK(render::GpuSceneCapacityFor(1u << 27) == render::DefaultGpuSceneMaxInstances);
+    CHECK(render::GpuSceneCapacityFor(65536) == 65536 / 11);
+    CHECK(render::GpuSceneCapacityFor(10) == 0);
+}
+
+// 설정 층의 값을 따르고(용량 = 작은 값), 범위 밖 값은 받지 않는다.
+TEST(RendererSettings_AssignedGpuSceneLimitIsRead) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.gpu_scene.max_instances", "1000"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::GpuSceneMaxInstancesSetting() == 1000);
+    CHECK(render::GpuSceneCapacityFor(1u << 27) == 1000);
+    CHECK(render::GpuSceneCapacityFor(65536) == 1000);
+    CHECK(render::GpuSceneCapacityFor(1100) == 100);
+}
+
+} // namespace renderer_settings_tests_file
