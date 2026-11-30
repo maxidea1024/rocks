@@ -113,6 +113,7 @@ internal static partial class MetaTests
         RegisterSparksEvents(context);
         RegisterNotify(context);
         RegisterSetters(context);
+        RegisterEditHooks(context);
         RegisterSubobjects(context);
         RegisterDependencyRecords(context);
     }
