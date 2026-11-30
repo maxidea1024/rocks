@@ -38,6 +38,11 @@ public:
         return packages_.Open(id, nullptr, failure);
     }
 
+    PackageBulkSource* BulkSource(AssetId id) noexcept override {
+        const EditorPackageInfo* opened = packages_.Find(id);
+        return opened != nullptr ? opened->store : nullptr;
+    }
+
 private:
     EditorPackageSet& packages_;
     uint64& opens_;

@@ -7,9 +7,28 @@
 
 // UE FMath::Pow(float)(= C powf)와 같은 특수값 규칙의 결정적 Pow다(Docs/Design/AssetSystem 12.18
 // TP2b 착수 세부). 텍스처 보정(TextureBuildAdjust.cpp)과 golden probe 기준 판
-// (Tools/TextureProcessingProbe/ProbeShim.h)이 이 헤더 하나를 같이 쓴다 — 그래서 TextureTools 타입 없이
-// Base 타입·DeterministicMath·<math.h>만 쓴다.
+// (Tools/TextureProcessingProbe/ProbeShim.h)이 이 헤더 하나를 같이 쓴다 — 그래서 TextureTools 타입
+// 없이 Base 타입·DeterministicMath·<math.h>만 쓴다.
 namespace rocks::texture_build_detail {
+
+// UE FMath::Min·Max·Clamp·Lerp(float)다(GenericPlatformMath.h 944–970: Min = A < B ? A : B, Max = B
+// < A ? A : B, UnrealMathUtility.h 592·1123: Clamp = Max(Min(X, Hi), Lo), Lerp = A + Alpha · (B −
+// A) — 부호 있는 0·NaN도 UE와 같은 값, 12.18 TP2b 착수 세부).
+inline float UeMinFloat(float a, float b) noexcept {
+    return a < b ? a : b;
+}
+
+inline float UeMaxFloat(float a, float b) noexcept {
+    return b < a ? a : b;
+}
+
+inline float UeClampFloat(float value, float low, float high) noexcept {
+    return UeMaxFloat(UeMinFloat(value, high), low);
+}
+
+inline float UeLerpFloat(float a, float b, float alpha) noexcept {
+    return a + alpha * (b - a);
+}
 
 // DeterministicMath Pow가 C powf(C99 부록 F)와 다른 입력만 따로 처리하고, 나머지는 float 인자를
 // double로 넓혀 DeterministicMath Pow로 계산한 뒤 float로 반올림한다(12.18 TP-D3).

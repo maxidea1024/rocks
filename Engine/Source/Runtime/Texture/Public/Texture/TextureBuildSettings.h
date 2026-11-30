@@ -60,6 +60,26 @@ struct TextureBuildSettings {
     ROCKS_PROPERTY() bool chromaKey = false;
     ROCKS_PROPERTY() float chromaKeyThreshold = 1.0f / 255.0f;
     ROCKS_PROPERTY() Color chromaKeyColor { 255, 0, 255, 255 };
+    // 축소다(12.18 TP3 — UE GetDownscaleOptions 해석과 적용 조건(NoMipmaps·Texture2D) 뒤 값, 1
+    // 이하면 없음). ignoredDownscale은 조건이 거짓이라 버린 값이다(0이면 없음 — DownscaleIgnored
+    // 경고 입력, 너겟 키 사본은 0으로 둔다).
+    ROCKS_PROPERTY() float downscale = 1.0f;
+    ROCKS_PROPERTY()
+    TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
+    ROCKS_PROPERTY() float ignoredDownscale = 0.0f;
+    // 합성(12.18 TP4 — UE CompositeTextureMode·CompositePower): 참조 텍스처가 없거나 원본이 없거나
+    // CPU Availability면 Disabled다. 합성 원본 기술(형식·크기·slice·감마 — 참조 텍스처의 원본과
+    // SRGB· LegacyGamma)은 쿠킹 처리기가 참조 패키지를 연 뒤 채운다(BuildTexture가 그 byte 수를
+    // 본다).
+    ROCKS_PROPERTY()
+    TextureCompositeMode compositeMode = TextureCompositeMode::Disabled;
+    ROCKS_PROPERTY() float compositePower = 1.0f;
+    ROCKS_PROPERTY() TextureSourceFormat compositeFormat = TextureSourceFormat::Invalid;
+    ROCKS_PROPERTY() uint32 compositeSizeX = 0;
+    ROCKS_PROPERTY() uint32 compositeSizeY = 0;
+    ROCKS_PROPERTY() uint32 compositeSlices = 0;
+    ROCKS_PROPERTY() bool compositeSrgb = false;
+    ROCKS_PROPERTY() bool compositeLegacyGamma = false;
     // Normalmap일 때만 켠다(UE bNormalizeNormals && IsNormalMap()).
     ROCKS_PROPERTY() bool normalizeNormals = false;
     // 축별 주소다(Cube·CubeArray는 Clamp — PreserveBorder Wrap 경고만 본다, 재표본은 늘 clamp).

@@ -79,8 +79,7 @@ bool OpenGolden(Array<uint8>& file, Reader& reader) noexcept {
 
     reader = Reader{file.View()};
     const Span<const uint8> magic = reader.Take(4);
-    return reader.ok && memcmp(magic.Data(), "RTPA", 4) == 0 &&
-           reader.U32() == AdjustGoldenVersion;
+    return reader.ok && memcmp(magic.Data(), "RTPA", 4) == 0 && reader.U32() == AdjustGoldenVersion;
 }
 
 // golden 보정 묶음을 건너뛴다(뒤 묶음을 읽는 시험용).
@@ -105,8 +104,7 @@ bool SkipBokeh(Reader& reader) noexcept {
     return reader.ok && cases == pg::BokehCaseCount;
 }
 
-bool LevelOf(uint32 width, uint32 height, uint32 layers, const float* texels,
-             Level& out) noexcept {
+bool LevelOf(uint32 width, uint32 height, uint32 layers, const float* texels, Level& out) noexcept {
     if (!out.Allocate(width, height, 1, layers)) {
         return false;
     }
@@ -118,8 +116,8 @@ bool LevelOf(uint32 width, uint32 height, uint32 layers, const float* texels,
 // 잡음 그림(값 [−0.2, 1.3]) — 병렬·BuildTexture 시험용.
 void Noise(uint32 seed, float* texels, usize floats) noexcept {
     for (usize index = 0; index < floats; ++index) {
-        const uint32 h = pg::Hash(seed, static_cast<uint32>(index / 4),
-                                  static_cast<uint32>(index % 4), 9);
+        const uint32 h =
+            pg::Hash(seed, static_cast<uint32>(index / 4), static_cast<uint32>(index % 4), 9);
         texels[index] = static_cast<float>(static_cast<int>(h % 1501u) - 200) / 1000.0f;
     }
 }
@@ -277,8 +275,8 @@ TEST(TextureBuild_UePowSpecialValues) {
 }
 
 // BuildTexture 경로(12.18 TP-D2·TP2b): RGBA32F 원본(HDR — HDR_F32 출력은 양자화 없음)에 보정 →
-// Bokeh → FlipGreen을 직접 적용한 값과 쿠킹 mip 0이 같고, 8비트 sRGB 원본 + chroma key·보정은 UE 표로
-// 디코딩한 뒤 보정한 값과 같다.
+// Bokeh → FlipGreen을 직접 적용한 값과 쿠킹 mip 0이 같고, 8비트 sRGB 원본 + chroma key·보정은 UE
+// 표로 디코딩한 뒤 보정한 값과 같다.
 TEST(TextureBuild_AdjustThroughBuildTexture) {
     SystemAllocator allocator;
     constexpr uint32 Width = 13;
@@ -302,8 +300,7 @@ TEST(TextureBuild_AdjustThroughBuildTexture) {
             settings.adjustHue = 33.0f;
             settings.adjustMinAlpha = 0.1f;
             settings.lodGroup = bokeh ? TextureGroup::Bokeh : TextureGroup::World;
-            const Span<const uint8> pixels(reinterpret_cast<const uint8*>(texels),
-                                           sizeof(texels));
+            const Span<const uint8> pixels(reinterpret_cast<const uint8*>(texels), sizeof(texels));
             TextureBuildResult result(allocator);
             REQUIRE(BuildTexture(allocator, settings, pixels, result));
             REQUIRE(result.pixelFormat == graphics::PixelFormat::RGBA32Float);
@@ -324,8 +321,7 @@ TEST(TextureBuild_AdjustThroughBuildTexture) {
                 green = 1.0f - texture_build_detail::build_encode::Clamp01NansTo0(green);
             }
 
-            CHECK(memcmp(result.mips[0].bytes.Data(), expected.texels.Data(), sizeof(texels)) ==
-                  0);
+            CHECK(memcmp(result.mips[0].bytes.Data(), expected.texels.Data(), sizeof(texels)) == 0);
         }
     }
 
@@ -396,8 +392,8 @@ TEST(TextureBuild_AdjustAlphaChangesFormat) {
         bool expected;
     };
     const Case cases[] = {
-        {0.0f, 1.0f, false, false},  {0.0f, 0.5f, false, true}, {0.2f, 0.8f, false, true},
-        {0.9f, 0.1f, false, true},   {0.0f, 1.0f, true, true},  {0.00009f, 0.99995f, false, false},
+        {0.0f, 1.0f, false, false}, {0.0f, 0.5f, false, true}, {0.2f, 0.8f, false, true},
+        {0.9f, 0.1f, false, true},  {0.0f, 1.0f, true, true},  {0.00009f, 0.99995f, false, false},
         {0.5f, 1.0f, false, false},
     };
     for (const bool useNew : {false, true}) {

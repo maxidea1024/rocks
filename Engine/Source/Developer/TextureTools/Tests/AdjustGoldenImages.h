@@ -19,8 +19,8 @@ enum AdjustPattern : unsigned {
     AdjustWide,
     // HDR 값: RGB [0, 4], 알파 [0, 1].
     AdjustHdr,
-    // 키 색이 섞인 그림: texel 번호 % 4가 0이면 키 색, 1이면 한 채널이 키 + 임계값, 2면 키 − 임계값의
-    // 절반, 3이면 AdjustWide 값.
+    // 키 색이 섞인 그림: texel 번호 % 4가 0이면 키 색, 1이면 한 채널이 키 + 임계값, 2면 키 −
+    // 임계값의 절반, 3이면 AdjustWide 값.
     AdjustKeyMix,
 };
 
@@ -81,8 +81,7 @@ inline constexpr AdjustSet AdjustSets[] = {
     {"AlphaInverted", 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.9f, 0.1f},
     // 1e-4 이내(float 차 9.0e-5)는 NeedAdjust가 끄지만 다른 칸이 켜지면 정확 비교(!= 1)로 적용된다.
     {"NearOneWithHue", 1.00009f, 1.0f, 0.0f, 0.99991f, 1.0f, 30.0f, 0.00009f, 0.99991f},
-    {"NearOneOnly", 1.00009f, 1.00009f, 0.00009f, 0.99991f, 1.00009f, 0.00009f, 0.00009f,
-     0.99991f},
+    {"NearOneOnly", 1.00009f, 1.00009f, 0.00009f, 0.99991f, 1.00009f, 0.00009f, 0.00009f, 0.99991f},
     // 1e-4를 넘는 값(float 차 1.00017e-4)은 NeedAdjust가 켠다.
     {"JustOverNear", 1.0001f, 1.0f, 0.0f, 0.9999f, 1.0f, 0.0f, 0.0f, 1.0f},
     {"All", 1.2f, 1.4f, 0.5f, 0.8f, 0.9f, 200.0f, 0.1f, 0.95f},
@@ -256,22 +255,17 @@ struct AlphaRangeCase {
 };
 
 inline constexpr AlphaRangeCase AlphaRangeCases[] = {
-    {"TinyPlain", 501, 4, 4, 1, AlphaPlain},
-    {"TinyNanFirst", 502, 4, 4, 2, AlphaNanFirst},
-    {"TinyNanMiddle", 503, 5, 3, 1, AlphaNanMiddle},
-    {"TinyNanLast", 504, 8, 4, 1, AlphaNanLast},
-    {"TinyInfinity", 505, 3, 3, 1, AlphaInfinity},
-    {"TinyZero", 506, 2, 2, 1, AlphaSignedZero},
-    {"RowsPlain", 507, 7, 6, 1, AlphaPlain},
-    {"RowsNanFirst", 508, 6, 6, 1, AlphaNanFirst},
-    {"RowsNanMiddle", 509, 5, 7, 2, AlphaNanMiddle},
-    {"RowsNanLast", 510, 9, 4, 1, AlphaNanLast},
-    {"RowsNanRow", 511, 6, 6, 1, AlphaNanRow},
-    {"RowsInfinity", 512, 6, 6, 1, AlphaInfinity},
+    {"TinyPlain", 501, 4, 4, 1, AlphaPlain},         {"TinyNanFirst", 502, 4, 4, 2, AlphaNanFirst},
+    {"TinyNanMiddle", 503, 5, 3, 1, AlphaNanMiddle}, {"TinyNanLast", 504, 8, 4, 1, AlphaNanLast},
+    {"TinyInfinity", 505, 3, 3, 1, AlphaInfinity},   {"TinyZero", 506, 2, 2, 1, AlphaSignedZero},
+    {"RowsPlain", 507, 7, 6, 1, AlphaPlain},         {"RowsNanFirst", 508, 6, 6, 1, AlphaNanFirst},
+    {"RowsNanMiddle", 509, 5, 7, 2, AlphaNanMiddle}, {"RowsNanLast", 510, 9, 4, 1, AlphaNanLast},
+    {"RowsNanRow", 511, 6, 6, 1, AlphaNanRow},       {"RowsInfinity", 512, 6, 6, 1, AlphaInfinity},
     {"RowsZero", 513, 6, 6, 1, AlphaSignedZero},
 };
 
-inline constexpr unsigned AlphaRangeCaseCount = sizeof(AlphaRangeCases) / sizeof(AlphaRangeCases[0]);
+inline constexpr unsigned AlphaRangeCaseCount =
+    sizeof(AlphaRangeCases) / sizeof(AlphaRangeCases[0]);
 inline constexpr unsigned AlphaRangeMaxTexels = 128;
 
 // nan·inf는 호출자가 bit로 만든 0x7FC00000·0x7F800000이다(이 헤더는 bit 변환 helper를 쓰지 않는다).
@@ -342,8 +336,8 @@ inline constexpr AlphaJudgeCase AlphaJudgeCases[] = {
     {"FoldedNan", 3.4028234663852886e38f, -3.4028234663852886e38f, 0, true, false, false, true},
     {"FoldedNanAdjust", 3.4028234663852886e38f, -3.4028234663852886e38f, 14, true, false, false,
      true},
-    {"FoldedNanAdjustOld", 3.4028234663852886e38f, -3.4028234663852886e38f, 14, false, false,
-     false, true},
+    {"FoldedNanAdjustOld", 3.4028234663852886e38f, -3.4028234663852886e38f, 14, false, false, false,
+     true},
     // 보정 칸이 1e-4 이내면 NeedAdjust가 거짓이라 Lerp를 하지 않는다: 원본 최소 알파 0.99805(문턱
     // 254.5/255 바로 위)는 Lerp(0.00009, 0.99991, ·)를 하면 문턱 아래로 내려간다.
     {"NearOneOnly", 0.99805f, 1.0f, 17, true, false, false, false},
@@ -352,6 +346,7 @@ inline constexpr AlphaJudgeCase AlphaJudgeCases[] = {
     {"NearOneWithHue", 0.99805f, 1.0f, 16, true, false, false, false},
 };
 
-inline constexpr unsigned AlphaJudgeCaseCount = sizeof(AlphaJudgeCases) / sizeof(AlphaJudgeCases[0]);
+inline constexpr unsigned AlphaJudgeCaseCount =
+    sizeof(AlphaJudgeCases) / sizeof(AlphaJudgeCases[0]);
 
 } // namespace rocks::test::processing_golden

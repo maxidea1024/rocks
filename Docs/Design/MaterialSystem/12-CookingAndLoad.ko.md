@@ -197,6 +197,8 @@ MS3(15.2절)은 다섯 묶음으로 나눈다. 묶음마다 교차 리뷰(두 �
 - 형식별 텍스처 예산 오류(MS-T10)는 pass별 텍스처 예산(Renderer 7.4절)이 정해진 뒤 MS3f2로 나눈다(RS0b 전 최소에 들지 않는다 — Renderer 17.1절).
 - 형식 등급: 번역 대상은 형식 등급을 읽지 않는다(traits `minimumTier`는 그래프 기능에서 유도). 등급 비교는 pass 타입 거르기가 `ShaderFormatFacts::capabilityTier`(셰이더 시스템 개정 73)로 한다.
 
+**EC3 엔진 기본 머티리얼 완결 검사(AssetSystem 10.4절 결정 7, 개정 49).** `shader::MaterialShaderBundleSource::Collect(request, shaderTypes, sink)` — 단계가 Acquire한 Freeze 등록부를 넘긴다(셰이더 시스템 인터페이스 개정, 단계 `ShaderLibraryCookStage`가 `registry_`를 준다). `MaterialShaderBundles::Bind(table, rebuilder, formats)`가 형식 사실(`LoadMaterialCookFormats` — 호스트가 처리기와 같은 표를 준다)을 받는다. Collect는 traits `engineDefaultMaterial`인 묶음의 `vertexInputTypes`를 등록부의 정점 입력 전부로 넘기고, 형식마다 11.3절 완결 규칙을 검사한다(형식 사실이 없으면 그 형식은 `MaterialShaderSetMissing`). 불완전하면 그 형식의 묶음을 넘기지 않고 `MaterialDefaultIncomplete`를 Report한다(Project 라이브러리 단계가 그 형식을 실패로 본다).
+
 **MS3e traits 거르기(MSR19 반영).** job 목록과 보고는 ShaderCore `EnumerateMaterialShaderCombinations(types, inputs, facts, traits, bundleId, includeDevelopment, out)`로 만든다(셰이더 라이브러리 단계와 같은 열거 — 조합 수가 같다). traits는 정규 바이트(`Span<const uint8>` — ShaderCore는 MaterialSchema를 모른다)로 넘기고 pass 타입(`RendererShaders`)의 `materialShouldCompile`이 MaterialSchema로 해석한다. 해석기(RS0)가 오기 전에는 traits로 거르지 않으므로 보고서에 "traits 거르기 없음"을 남긴다(머티리얼 쪽에서 pass별 규칙을 짐작해 거르지 않는다 — 그 규칙은 pass 타입 소유다).
 
 **UE와 다른 점(12.1절 대응).** UE 번역 키는 셰이더 맵 키 문자열 전체(플랫폼·`TextureReferencesHash`·Usage 포함 — `RE/Private/Materials/MaterialShared.cpp:3547`)다. Rocks는 사용 대상(8.4절)과 기본 텍스처 AssetId를 뺀다(의도한 편차 — 사용 대상은 job 목록만 바꾸고, 기본 텍스처는 사실만 결과에 닿는다). UE는 쓰는 품질 수준만 쿠킹하고 나머지를 기본 하나로 묶는다(`GetQualityLevelUsageForCooking` — `RE/Private/Materials/Material.cpp:2689–2714`). Rocks는 결과 공유로 같은 효과를 낸다(위).
