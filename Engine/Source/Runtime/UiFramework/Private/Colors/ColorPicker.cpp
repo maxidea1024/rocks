@@ -11,12 +11,15 @@
 #include <UiFramework/Colors/ColorSlider.h>
 #include <UiFramework/Colors/ColorSpectrum.h>
 #include <UiFramework/Colors/ColorSquare.h>
+#include <UiFramework/Colors/ColorThemeBar.h>
+#include <UiFramework/Colors/ColorThemeStore.h>
 #include <UiFramework/Colors/ColorWheel.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/Image.h>
+#include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -38,6 +41,9 @@ constexpr double HdrDigitsScale = 100.0;
 constexpr StringView HexErrorText = "Not a hex color";
 // 팝업 틀 제목이다(UE 선택기 창 제목).
 constexpr StringView PickerTitle = "Color Picker";
+// 테마 표시 버튼·견본 "+" 툴팁이다(UE LOCTEXT와 같은 문구).
+constexpr StringView ThemesToolTipText = "Toggle visibility of color themes";
+constexpr StringView PreviewAddToolTipText = "Add this color to the current color theme";
 
 constexpr const char* ChannelLabels[ChannelCount] = {"R", "G", "B", "A", "H", "S", "V"};
 
@@ -82,7 +88,11 @@ ColorPicker::ColorPicker(Allocator& allocator, SharedPtr<TextShaper> shaper,
       style_(DefaultColorPickerStyle()), windowStyle_(DefaultWindowStyle()) {
 }
 
-ColorPicker::~ColorPicker() noexcept = default;
+ColorPicker::~ColorPicker() noexcept {
+    if (args_.themes) {
+        args_.themes->RemoveOnChanged(themeSubscription_);
+    }
+}
 
 Result<SharedPtr<TextLabel>> ColorPicker::MakeLabel(StringView value) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
@@ -127,7 +137,8 @@ Result<SharedPtr<Button>> ColorPicker::MakeTextButton(StringView value, bool pri
     return button;
 }
 
-Result<SharedPtr<Button>> ColorPicker::MakeIconButton(VectorImageKey icon) noexcept {
+Result<SharedPtr<Button>> ColorPicker::MakeIconButton(VectorImageKey icon,
+                                                      SharedPtr<Image>* iconOut) noexcept {
     auto image = SharedPtr<Image>::TryMake(allocator_, allocator_);
     if (!image) {
         return Result<SharedPtr<Button>>::Failure(image.Error());
@@ -150,8 +161,8 @@ Result<SharedPtr<Button>> ColorPicker::MakeIconButton(VectorImageKey icon) noexc
         return Result<SharedPtr<Button>>::Failure(built.Error());
     }
 
-    if (icon == ModeIcon(NextMode(settings_.mode))) {
-        modeIcon_ = image.Value();
+    if (iconOut) {
+        *iconOut = image.Value();
     }
 
     return button;
@@ -227,11 +238,26 @@ Result<void> ColorPicker::Initialize(ColorPickerArgs&& args, float fontSize) noe
         built = BuildFrame();
     }
 
+    if (built && !args_.inlineForm && args_.themes) {
+        built = BuildThemes();
+    }
+
     if (!built) {
         return built;
     }
 
+    if (args_.themes && !args_.inlineForm) {
+        auto subscribed = args_.themes->AddOnChanged(
+            Delegate<void()>::CreateLambda([this]() noexcept { RefreshThemeControls(); }));
+        if (!subscribed) {
+            return Result<void>::Failure(subscribed.Error());
+        }
+
+        themeSubscription_ = subscribed.Value();
+    }
+
     initialized_ = true;
+    RefreshThemeControls();
     RefreshModeVisibility();
     RefreshControls();
     InvalidateLayout();
@@ -368,7 +394,7 @@ Result<void> ColorPicker::BuildTools() noexcept {
     auto hdr = MakeLabel("HDR x1.00");
     auto check = SharedPtr<CheckBox>::TryMake(allocator_, allocator_);
     auto checkLabel = MakeLabel("sRGB Preview");
-    auto mode = MakeIconButton(ModeIcon(NextMode(settings_.mode)));
+    auto mode = MakeIconButton(ModeIcon(NextMode(settings_.mode)), &modeIcon_);
     if (!hdr || !check || !checkLabel || !mode) {
         return Result<void>::Failure(!hdr          ? hdr.Error()
                                      : !check      ? check.Error()
@@ -522,6 +548,211 @@ Result<void> ColorPicker::BuildFrame() noexcept {
     return Result<void>::Success();
 }
 
+Result<SharedPtr<Button>> ColorPicker::MakePreviewAddButton(bool old) noexcept {
+    auto icon = SharedPtr<Image>::TryMake(allocator_, allocator_);
+    auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
+    if (!icon || !button) {
+        return Result<SharedPtr<Button>>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 견본 위 덮개 버튼이다(UE ColorPicker.ColorPreviewButton): 올리면 어둡게 하고 "+"를 보인다.
+    Brush brush;
+    brush.mode = BrushMode::Image;
+    brush.vectorImage = icons::Plus;
+    brush.imageSize = PickerIconSize;
+    ButtonStyle style;
+    style.hovered = style_.previewButtonOverlay;
+    style.pressed = style_.previewButtonOverlay;
+    auto ready = icon.Value()->SetBrush(brush);
+    if (ready) {
+        ready = button.Value()->Construct({.content = icon.Value(),
+                                           .style = style,
+                                           .horizontalAlignment = StackAlignment::Center,
+                                           .verticalAlignment = StackAlignment::Center,
+                                           .focusable = false});
+    }
+
+    if (ready) {
+        ready = button.Value()->SetToolTipFactory(
+            Element::ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
+                auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+                auto text = Text::Invariant(allocator_, PreviewAddToolTipText);
+                auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
+                if (!label || !text || !tip) {
+                    return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                auto shaped = shaper_->Shape(*label.Value(), text.Value(),
+                                             DefaultToolTipStyle().text.font.size);
+                if (shaped) {
+                    shaped = tip.Value()->Construct({.text = label.Value()});
+                }
+
+                if (!shaped) {
+                    return Result<SharedPtr<Element>>::Failure(shaped.Error());
+                }
+
+                return Result<SharedPtr<Element>>::Success(tip.Value());
+            }));
+    }
+
+    if (!ready) {
+        return Result<SharedPtr<Button>>::Failure(ready.Error());
+    }
+
+    Image& plus = *icon.Value();
+    plus.SetVisibility(Visibility::Hidden);
+    button.Value()->SetOnHovered(Delegate<void()>::CreateLambda(
+        [&plus]() noexcept { plus.SetVisibility(Visibility::HitTestInvisible); }));
+    button.Value()->SetOnUnhovered(Delegate<void()>::CreateLambda(
+        [&plus]() noexcept { plus.SetVisibility(Visibility::Hidden); }));
+    // 누르면 그 견본 색을 지금 테마 맨 앞에 더한다(UE HandleNew·OldColorPreviewClicked).
+    button.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this, old]() noexcept {
+        if (!args_.themes || !args_.themes->CurrentTheme()) {
+            return;
+        }
+
+        auto added = args_.themes->AddColor(old ? oldHsv_ : currentHsv_);
+        if (!added) {
+            Log::Warning(LogColorPicker, "Could not add the color to the theme: {Error}",
+                         ErrorCodeName(added.Error()));
+        }
+    }));
+    return button;
+}
+
+Result<void> ColorPicker::BuildThemes() noexcept {
+    auto bar = SharedPtr<ColorThemeBar>::TryMake(allocator_, allocator_, shaper_, platform_);
+    if (!bar) {
+        return Result<void>::Failure(bar.Error());
+    }
+
+    auto ready =
+        bar.Value()->Initialize({.store = args_.themes,
+                                 .useAlpha = args_.useAlpha,
+                                 .srgbPreview = settings_.srgbPreview,
+                                 .fontSize = fontSize_,
+                                 .onSelect = Delegate<void(LinearColor)>::CreateLambda(
+                                     [this](LinearColor hsv) noexcept { HandleThemeColor(hsv); }),
+                                 .getActiveColor = Delegate<LinearColor()>::CreateLambda(
+                                     [this]() noexcept { return currentHsv_; })});
+    auto toggle =
+        ready ? MakeIconButton(settings_.showThemes ? icons::ColorThemes : icons::ColorThemesOff,
+                               &themesIcon_)
+              : Result<SharedPtr<Button>>::Failure(ready.Error());
+    auto addNew =
+        toggle ? MakePreviewAddButton(false) : Result<SharedPtr<Button>>::Failure(toggle.Error());
+    auto addOld =
+        addNew ? MakePreviewAddButton(true) : Result<SharedPtr<Button>>::Failure(addNew.Error());
+    if (!addOld) {
+        return Result<void>::Failure(addOld.Error());
+    }
+
+    themeBar_ = bar.Value();
+    themesButton_ = toggle.Value();
+    addNewButton_ = addNew.Value();
+    addOldButton_ = addOld.Value();
+    themesButton_->SetOnClicked(
+        Delegate<void()>::CreateLambda([this]() noexcept { ToggleThemes(); }));
+    auto tip = themesButton_->SetToolTipFactory(
+        Element::ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
+            auto label = MakeLabel(ThemesToolTipText);
+            auto made = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
+            if (!label || !made) {
+                return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            auto built = made.Value()->Construct({.text = label.Value()});
+            if (!built) {
+                return Result<SharedPtr<Element>>::Failure(built.Error());
+            }
+
+            return Result<SharedPtr<Element>>::Success(made.Value());
+        }));
+    if (!tip) {
+        return tip;
+    }
+
+    // 덮개 버튼은 견본 뒤에 더해 위에서 누름을 받는다.
+    const SharedPtr<Element> children[] = {themeBar_, themesButton_, addNewButton_, addOldButton_};
+    for (const SharedPtr<Element>& child : children) {
+        auto added = TryAddChild(child);
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void ColorPicker::RefreshThemeControls() noexcept {
+    if (!themeBar_) {
+        return;
+    }
+
+    // 견본 "+"는 테마일 때만이다(최근 색이면 숨김 — UE HandleColorPreviewButtonVisibility).
+    const Visibility add =
+        args_.themes->CurrentTheme() ? Visibility::Visible : Visibility::Collapsed;
+    addNewButton_->SetVisibility(add);
+    addOldButton_->SetVisibility(add);
+    themeBar_->SetVisibility(settings_.showThemes ? Visibility::Visible : Visibility::Collapsed);
+    InvalidateLayout();
+}
+
+void ColorPicker::ToggleThemes() noexcept {
+    settings_.showThemes = !settings_.showThemes;
+    // 아이콘은 보일 때 ColorThemes, 숨길 때 ColorThemesOff다(UE HandleThemePanelButtonImageBrush).
+    if (themesIcon_) {
+        Brush brush;
+        brush.mode = BrushMode::Image;
+        brush.vectorImage = settings_.showThemes ? icons::ColorThemes : icons::ColorThemesOff;
+        brush.imageSize = PickerIconSize;
+        (void)themesIcon_->SetBrush(brush);
+    }
+
+    RefreshThemeControls();
+    NotifySettings();
+}
+
+void ColorPicker::HandleThemeColor(LinearColor hsv) noexcept {
+    // 알파를 안 쓰면 A = 1, 강제 갱신이다(UE HandleThemeBarColorSelected 1007–1017행).
+    if (!args_.useAlpha) {
+        hsv.a = 1.0f;
+    }
+
+    SetFromHsv(hsv, true);
+}
+
+void ColorPicker::AddRecent(LinearColor hsv) noexcept {
+    if (!args_.themes) {
+        return;
+    }
+
+    auto added = args_.themes->AddRecent(hsv);
+    if (!added) {
+        Log::Warning(LogColorPicker, "Could not add the color to the recent colors: {Error}",
+                     ErrorCodeName(added.Error()));
+    }
+}
+
+bool ColorPicker::ThemesVisible() const noexcept {
+    return themeBar_ && settings_.showThemes;
+}
+
+Box2<float> ColorPicker::ThemePanelBounds() const noexcept {
+    if (!ThemesVisible()) {
+        return {};
+    }
+
+    // 2행(막대 넷) 아래 + 16, 폭은 내용 폭(여백 안), 높이는 막대 + 위아래 여백 8.
+    const Box2<float> area = AreaBounds();
+    const float sliders = ColorSliderHorizontalSize.y * 4 + ColorPickerSliderGap * 3;
+    const float top = area.max.y + ColorPickerRowGap + sliders + ColorPickerRowGap;
+    const float width = ColorPickerAreaSize.x + ColorPickerColumnGap + ColorPickerPreviewSize.x;
+    const float height = themeBar_->GetDesiredSize().y + ColorPickerThemePadding * 2;
+    return {{area.min.x, top}, {area.min.x + width, top + height}};
+}
+
 Vec4 ColorPicker::FrameInsets() const noexcept {
     if (args_.inlineForm) {
         return {};
@@ -602,6 +833,18 @@ ColorSlider* ColorPicker::Slider(ColorPickerChannel channel) const noexcept {
 
 EditableTextBox* ColorPicker::HexBox() const noexcept {
     return hexBox_.Get();
+}
+
+ColorThemeBar* ColorPicker::ThemeBar() const noexcept {
+    return themeBar_.Get();
+}
+
+Button* ColorPicker::ThemesButton() const noexcept {
+    return themesButton_.Get();
+}
+
+Button* ColorPicker::PreviewAddButton(bool old) const noexcept {
+    return old ? addOldButton_.Get() : addNewButton_.Get();
 }
 
 bool ColorPicker::IsInteractive() const noexcept {
@@ -694,6 +937,7 @@ void ColorPicker::BeginInteractive() noexcept {
 
     args_.onInteractiveBegin.ExecuteIfBound();
     interactive_ = true;
+    interactiveStartHsv_ = currentHsv_;
 }
 
 void ColorPicker::EndInteractive() noexcept {
@@ -707,6 +951,11 @@ void ColorPicker::EndInteractive() noexcept {
         UpdateColorPick();
     }
 
+    // 인라인은 확인이 없으므로 상호작용 끝마다 바뀐 색을 최근 색에 더한다(25.6절 — Rocks 결정).
+    if (args_.inlineForm && !AreColorsNearlyEqual(interactiveStartHsv_, currentHsv_)) {
+        AddRecent(currentHsv_);
+    }
+
     args_.onInteractiveEnd.ExecuteIfBound();
 }
 
@@ -714,6 +963,11 @@ void ColorPicker::Ok() noexcept {
     // 닫기 요청이 팝업을 닫으며 이 선택기를 놓아도 함수가 끝날 때까지 살려 둔다.
     const SharedPtr<Element> keep = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     UpdateColorPick();
+    // 처음과 다르면 최근 색에 더한다(UE 1362–1375행).
+    if (!AreColorsNearlyEqual(oldHsv_, currentHsv_)) {
+        AddRecent(currentHsv_);
+    }
+
     closedByDialog_ = true;
     requestClose_.ExecuteIfBound();
 }
@@ -950,6 +1204,10 @@ void ColorPicker::RefreshControls() noexcept {
         oldBlock_->SetUseSrgb(settings_.srgbPreview);
     }
 
+    if (themeBar_) {
+        themeBar_->SetSrgbPreview(settings_.srgbPreview);
+    }
+
     // HDR 강도(UE에 없음 — 25.10절): max(R,G,B) > 1이면 "HDR x{N}".
     if (hdrLabel_) {
         const float peak = math::Max(currentRgb_.r, math::Max(currentRgb_.g, currentRgb_.b));
@@ -1071,8 +1329,14 @@ Vec2 ColorPicker::ComputeDesiredSize(float) const noexcept {
     const float width = ColorPickerPadding * 2 + ColorPickerAreaSize.x + ColorPickerColumnGap +
                         ColorPickerPreviewSize.x;
     const float sliders = ColorSliderHorizontalSize.y * 4 + ColorPickerSliderGap * 3;
-    const float height = ColorPickerPadding * 2 + ColorPickerAreaSize.y + ColorPickerRowGap +
-                         sliders + ColorPickerRowGap + ColorPickerDialogButtonSize.y;
+    float height = ColorPickerPadding * 2 + ColorPickerAreaSize.y + ColorPickerRowGap + sliders +
+                   ColorPickerRowGap + ColorPickerDialogButtonSize.y;
+    // 3행 테마 막대(보일 때)다.
+    const Box2<float> themes = ThemePanelBounds();
+    if (ThemesVisible()) {
+        height += themes.max.y - themes.min.y + ColorPickerRowGap;
+    }
+
     return {width + frame.x + frame.z, height + frame.y + frame.w};
 }
 
@@ -1156,6 +1420,31 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
     y += ColorPickerCheckBoxSize + ColorPickerItemGap;
     if (arranged) {
         arranged = place(modeButton_, {right, y}, ColorPickerToolButtonSize);
+    }
+
+    // 테마 표시 버튼(모드 버튼 아래 + 8)과 견본 위 "+" 덮개 버튼이다.
+    y += ColorPickerToolButtonSize.y + ColorPickerItemGap;
+    if (arranged) {
+        arranged = place(themesButton_, {right, y}, ColorPickerToolButtonSize);
+    }
+
+    if (arranged) {
+        arranged = place(addNewButton_, {right, area.min.y}, ColorPickerPreviewSize);
+    }
+
+    if (arranged) {
+        arranged = place(addOldButton_,
+                         {right, area.min.y + ColorPickerPreviewSize.y + ColorPickerPreviewGap},
+                         ColorPickerPreviewSize);
+    }
+
+    // 3행 테마 막대(Recessed 바탕 여백 8 안)다.
+    if (arranged && ThemesVisible()) {
+        const Box2<float> panel = ThemePanelBounds();
+        arranged =
+            place(themeBar_, panel.min + Vec2{ColorPickerThemePadding, ColorPickerThemePadding},
+                  {panel.max.x - panel.min.x - ColorPickerThemePadding * 2,
+                   panel.max.y - panel.min.y - ColorPickerThemePadding * 2});
     }
 
     // 2행: 왼쪽 R·G·B·A, 오른쪽 H·S·V·16진.
@@ -1257,6 +1546,14 @@ Result<void> ColorPicker::OnPaint(PaintList& list, int32 layer) const noexcept {
     if (painted) {
         painted = draw(style_.background,
                        whole.MakeChild(content, {1, 0, 0, 1, frame.x, frame.y}, {}, {}));
+    }
+
+    // 테마 막대 바탕이다(UE ColorPicker.RecessedBackground).
+    if (painted && ThemesVisible()) {
+        const Box2<float> panel = ThemePanelBounds();
+        painted = draw(
+            style_.recessedBackground,
+            whole.MakeChild(panel.max - panel.min, {1, 0, 0, 1, panel.min.x, panel.min.y}, {}, {}));
     }
 
     return painted;

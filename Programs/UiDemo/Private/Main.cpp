@@ -1,3 +1,4 @@
+#include "DemoColorThemes.h"
 #include "DemoLane.h"
 #include "DemoLog.h"
 #include "DemoFiles.h"
@@ -176,7 +177,11 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 11;
     }
 
-    gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons);
+    // 색 선택기 테마·최근 색이다(Docs/Design/UiToolkit 25.7절). 저장은 창을 열 때 켠다(자체
+    // 시험·캡처는 사용자 파일을 바꾸지 않는다).
+    DemoColorThemes colorThemes(allocator);
+    colorThemes.Load();
+    gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store());
     auto area = gallery.Create();
     if (!area) {
         return 6;
@@ -233,6 +238,10 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     ApplyEyeDropperCursor(*window.Value(), eyeDropperCursor.Images());
+
+    if (auto saving = colorThemes.EnableSaving(); !saving) {
+        Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})", saving.Error());
+    }
 
     auto& files = platform::PhysicalFileSystem();
     Array<uint8> layoutBytes(allocator);

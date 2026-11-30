@@ -83,6 +83,7 @@ Result<SharedPtr<Element>> ColorPickerButton::MakePicker() noexcept {
     args.onlyRefreshOnOk = onlyOnOk_;
     args.clampValue = clamp_;
     args.settings = settings_;
+    args.themes = themes_;
     args.onCommitted =
         Delegate<void(LinearColor)>::CreateLambda([this](LinearColor color) noexcept {
             ShowColor(color);
@@ -145,6 +146,10 @@ void ColorPickerButton::SetRefreshPolicy(bool onlyOnMouseUp, bool onlyOnOk) noex
 
 void ColorPickerButton::SetClampValue(bool clamp) noexcept {
     clamp_ = clamp;
+}
+
+void ColorPickerButton::SetThemeStore(ColorThemeStore* store) noexcept {
+    themes_ = store;
 }
 
 void ColorPickerButton::SetSettings(const ColorPickerSettings& settings) noexcept {

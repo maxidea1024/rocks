@@ -8,7 +8,10 @@
 #include <UiFramework/Colors/ColorPicker.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
 #include <UiFramework/Colors/ColorSlider.h>
+#include <UiFramework/Colors/ColorThemeBar.h>
+#include <UiFramework/Colors/ColorThemeStore.h>
 #include <UiFramework/Colors/ColorWheel.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -17,7 +20,7 @@
 // 고급 선택기 시험이다(Docs/Design/UiToolkit 25.6절 — UE SColorPicker): 처음 상태, 갱신 조건 조합
 // (실시간·놓을 때만·확인 때만·인라인), 휠 V·A 보정, 확인·취소·닫기 규칙과 콜백 순서, 16진(같은
 // 글자· 잘못된 글자·sRGB), 성능 느림(콜백 안 시계 전진), 모드 전환(오른쪽 누름 저장 안 함·버튼
-// 저장), Esc.
+// 저장), Esc, 테마(막대·견본 "+"·테마 고르기 알파·확인과 인라인의 최근 색·테마 막대 숨기기).
 
 namespace rocks::ui {
 
@@ -102,7 +105,18 @@ struct PickerBench {
         picker->SetOnRequestClose(
             Delegate<void()>::CreateLambda([this]() noexcept { ++closeRequests; }));
         app.SetRoot(picker);
+        return Relayout();
+    }
+
+    Result<void> Relayout() noexcept {
         return app.PrepareLayout(Geometry::Root(picker->ComputeDesiredSize(1), {}), 1);
+    }
+
+    void Click(const Element& target) noexcept {
+        const Geometry& geometry = target.GetGeometry();
+        const Vec2 at = geometry.render.Apply(geometry.size * 0.5f);
+        (void)Pointer(PointerEventType::Down, at);
+        (void)Pointer(PointerEventType::Up, at);
     }
 
     Result<bool> Pointer(PointerEventType type, Vec2 at,
@@ -356,6 +370,83 @@ TEST(UiFramework_ColorPickerCyclesModesAndHandlesEscape) {
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
     CHECK(bench.closeRequests == 1);
     bench.app.Shutdown();
+}
+
+TEST(UiFramework_ColorPickerAddsThemeColorsAndRecents) {
+    SystemAllocator allocator;
+    ColorThemeStore themes(allocator);
+    PickerBench bench(allocator);
+    ColorPickerArgs args;
+    args.initialColor = {1, 0, 0, 1};
+    args.useAlpha = false;
+    args.themes = &themes;
+    REQUIRE(bench.Build(allocator, Move(args)));
+    REQUIRE(bench.picker->ThemeBar() && bench.picker->ThemesButton());
+    // 최근 색이면 견본 "+"가 없고, 테마를 고르면 생긴다.
+    CHECK(bench.picker->PreviewAddButton(false)->GetVisibility() == Visibility::Collapsed);
+    REQUIRE(themes.SelectTheme(0));
+    REQUIRE(bench.Relayout());
+    REQUIRE(bench.picker->PreviewAddButton(false)->GetVisibility() == Visibility::Visible);
+    // 이전 색 견본 "+"는 처음 색(빨강 — H 0)을 테마 맨 앞에 더한다.
+    bench.Click(*bench.picker->PreviewAddButton(true));
+    REQUIRE(themes.Theme(0).colors.Size() == 1);
+    CHECK(PickerNear(themes.Theme(0).colors[0].hsv.r, 0) &&
+          PickerNear(themes.Theme(0).colors[0].hsv.g, 1));
+    // 테마 견본을 고르면 알파를 안 쓰므로 A = 1로 강제 갱신한다(UE 1007–1017행).
+    REQUIRE(themes.AddColor({120, 1, 1, 0.25f}));
+    REQUIRE(bench.Relayout());
+    ColorThemeBar& bar = *bench.picker->ThemeBar();
+    const Box2<float> swatch = bar.SwatchBounds(0);
+    const Vec2 center = bar.GetGeometry().render.Apply((swatch.min + swatch.max) * 0.5f);
+    const int commits = bench.commits;
+    (void)bench.Pointer(PointerEventType::Down, center);
+    (void)bench.Pointer(PointerEventType::Up, center);
+    CHECK(PickerNear(bench.picker->CurrentHsv().r, 120) && bench.picker->CurrentHsv().a == 1.0f);
+    CHECK(bench.commits == commits + 1);
+    // 확인은 처음과 다르면 최근 색에 더한다.
+    bench.picker->Ok();
+    REQUIRE(themes.Recents().Size() == 1);
+    CHECK(PickerNear(themes.Recents()[0].r, 120));
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_ColorPickerTogglesThemesAndRecordsInlineRecents) {
+    SystemAllocator allocator;
+    // 테마 표시 버튼은 막대를 숨기고(높이가 줄고) 설정 바뀜을 알린다.
+    {
+        ColorThemeStore themes(allocator);
+        PickerBench bench(allocator);
+        ColorPickerArgs args;
+        args.themes = &themes;
+        REQUIRE(bench.Build(allocator, Move(args)));
+        const float shown = bench.picker->ComputeDesiredSize(1).y;
+        bench.Click(*bench.picker->ThemesButton());
+        CHECK(!bench.picker->Settings().showThemes && bench.settingsChanges == 1);
+        // 막대 한 줄(24) + 바탕 여백 8·8 + 행 간격 16이 빠진다.
+        CHECK(bench.picker->ComputeDesiredSize(1).y ==
+              shown - (ThemeBarCellSize + ColorPickerThemePadding * 2 + ColorPickerRowGap));
+        bench.app.Shutdown();
+    }
+
+    // 인라인은 상호작용 끝에 바뀐 색만 최근 색에 더한다(막대는 없다).
+    {
+        ColorThemeStore themes(allocator);
+        PickerBench bench(allocator);
+        ColorPickerArgs args;
+        args.inlineForm = true;
+        args.themes = &themes;
+        REQUIRE(bench.Build(allocator, Move(args)));
+        CHECK(!bench.picker->ThemeBar());
+        REQUIRE(bench.Pointer(PointerEventType::Down, bench.WheelPoint({150, 100})));
+        CHECK(themes.Recents().IsEmpty());
+        (void)bench.Pointer(PointerEventType::Up, bench.WheelPoint({150, 100}));
+        REQUIRE(themes.Recents().Size() == 1);
+        const uint64 revision = themes.Revision();
+        REQUIRE(bench.Pointer(PointerEventType::Down, bench.WheelPoint({150, 100})));
+        (void)bench.Pointer(PointerEventType::Up, bench.WheelPoint({150, 100}));
+        CHECK(themes.Revision() == revision);
+        bench.app.Shutdown();
+    }
 }
 
 } // namespace rocks::ui

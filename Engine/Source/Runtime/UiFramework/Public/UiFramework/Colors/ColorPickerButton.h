@@ -9,6 +9,7 @@ namespace rocks::ui {
 
 class ColorBlock;
 class ColorPicker;
+class ColorThemeStore;
 class TextShaper;
 
 // 선택기 버튼 견본 크기다(UE 디테일 패널 색 견본 — 높이는 숫자 칸과 같다).
@@ -42,6 +43,8 @@ public:
     void SetUseAlpha(bool useAlpha) noexcept;
     void SetRefreshPolicy(bool onlyOnMouseUp, bool onlyOnOk) noexcept;
     void SetClampValue(bool clamp) noexcept;
+    // 테마·최근 색 저장소다(없으면 테마 막대 없음 — 25.7절). 버튼보다 오래 살아야 한다.
+    void SetThemeStore(ColorThemeStore* store) noexcept;
     void SetSettings(const ColorPickerSettings& settings) noexcept;
     const ColorPickerSettings& Settings() const noexcept;
 
@@ -68,6 +71,7 @@ private:
     bool onlyOnMouseUp_ = false;
     bool onlyOnOk_ = false;
     bool clamp_ = false;
+    ColorThemeStore* themes_ = nullptr;
     ColorPickerSettings settings_{};
     SharedPtr<ColorBlock> swatch_;
     WeakPtr<ColorPicker> picker_;

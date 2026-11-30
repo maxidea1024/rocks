@@ -17,6 +17,7 @@ class ColorBlock;
 class ColorSlider;
 class ColorSpectrum;
 class ColorSquare;
+class ColorThemeBar;
 class ColorWheel;
 class EditableTextBox;
 class Image;
@@ -42,6 +43,8 @@ inline constexpr float ColorPickerHexModeWidth = 82.0f;
 inline constexpr float ColorPickerHexBoxWidth = 109.0f;
 inline constexpr Vec2 ColorPickerDialogButtonSize{80.0f, 24.0f};
 inline constexpr float ColorPickerInlineGap = 8.0f;
+// 테마 막대 바탕(Recessed) 여백이다(UE SBorder Padding 8).
+inline constexpr float ColorPickerThemePadding = 8.0f;
 // 한 번 반영이 이 시간을 넘으면 그 뒤 비강제 갱신을 다음 반영까지 건너뛴다(UE
 // MAX_ALLOWED_UPDATE_TIME).
 inline constexpr double MaxAllowedUpdateSeconds = 0.1;
@@ -91,6 +94,10 @@ public:
     ColorArea* ActiveArea() const noexcept;
     ColorSlider* Slider(ColorPickerChannel channel) const noexcept;
     EditableTextBox* HexBox() const noexcept;
+    // 테마 막대·테마 표시 버튼·새·이전 색 견본 "+" 버튼이다(저장소가 없거나 인라인이면 null).
+    ColorThemeBar* ThemeBar() const noexcept;
+    Button* ThemesButton() const noexcept;
+    Button* PreviewAddButton(bool old) const noexcept;
     bool IsInteractive() const noexcept;
     bool IsPerformanceLimited() const noexcept;
     // 16진 상자에 보이는(보일) 글자다.
@@ -112,12 +119,25 @@ private:
     Result<void> BuildDialogButtons() noexcept;
     // 팝업 틀의 제목·닫기 버튼이다(25.6절 개정 3).
     Result<void> BuildFrame() noexcept;
+    // 테마 막대·테마 표시 버튼·견본 "+" 버튼이다(25.6·25.7절).
+    Result<void> BuildThemes() noexcept;
+    Result<SharedPtr<Button>> MakePreviewAddButton(bool old) noexcept;
+    // 저장소가 바뀌면 견본 "+"(테마일 때만)·막대 보이기를 맞춘다.
+    void RefreshThemeControls() noexcept;
+    void ToggleThemes() noexcept;
+    void HandleThemeColor(LinearColor hsv) noexcept;
+    void AddRecent(LinearColor hsv) noexcept;
+    bool ThemesVisible() const noexcept;
+    // 테마 막대 바탕 칸이다(보이지 않으면 빈 칸).
+    Box2<float> ThemePanelBounds() const noexcept;
     // 틀이 내용 둘레에 차지하는 두께(왼쪽·위(제목 막대 포함)·오른쪽·아래)다. 인라인은 0이다.
     Vec4 FrameInsets() const noexcept;
     // 틀 닫기 버튼: 확인·취소가 아닌 닫기(닫기 규칙)를 요청한다.
     void CloseFromFrame() noexcept;
     Result<SharedPtr<Button>> MakeTextButton(StringView text, bool primary) noexcept;
-    Result<SharedPtr<Button>> MakeIconButton(VectorImageKey icon) noexcept;
+    // 아이콘 버튼이다. iconOut이 있으면 아이콘 요소를 돌려준다(아이콘을 바꿀 때).
+    Result<SharedPtr<Button>> MakeIconButton(VectorImageKey icon,
+                                             SharedPtr<Image>* iconOut = nullptr) noexcept;
 
     // 색을 바꾸고(HSV·RGB) 화면을 맞춘 뒤 갱신 조건에 따라 반영한다(UE SetNewTargetColor*).
     void SetFromHsv(LinearColor hsv, bool force) noexcept;
@@ -150,6 +170,8 @@ private:
     LinearColor currentHsv_{};
     LinearColor currentRgb_{};
     bool interactive_ = false;
+    // 상호작용 시작 때 색이다(인라인 최근 색 — 바뀌었을 때만 더한다).
+    LinearColor interactiveStartHsv_{};
     bool performanceLimited_ = false;
     bool closedByDialog_ = false;
     bool closed_ = false;
@@ -176,6 +198,12 @@ private:
     SharedPtr<TextLabel> titleLabel_;
     SharedPtr<Button> closeButton_;
     SharedPtr<Button> cancelButton_;
+    SharedPtr<ColorThemeBar> themeBar_;
+    SharedPtr<Button> themesButton_;
+    SharedPtr<Image> themesIcon_;
+    SharedPtr<Button> addNewButton_;
+    SharedPtr<Button> addOldButton_;
+    DelegateHandle themeSubscription_{};
 };
 
 } // namespace rocks::ui

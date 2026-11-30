@@ -1,0 +1,310 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
+#include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Colors/ColorBlock.h>
+#include <UiFramework/Colors/ColorPickerMath.h>
+#include <UiFramework/Colors/ColorThemeBar.h>
+#include <UiFramework/Colors/ColorThemeStore.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/TextEntryPopup.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+// 테마 막대·입력 팝업 시험이다(Docs/Design/UiToolkit 25.7절 — UE SThemeColorBlocksBar·
+// SColorThemesViewer·STextEntryPopup): 툴팁 숫자 자릿수(짝수 쪽 반올림), 칸 배치(콤보 두 칸·"+"·
+// 견본·줄 바꿈·최근 색), 누르고 같은 견본에서 놓아야 고름, "+"로 지금 색 더하기, 오른쪽 클릭 메뉴
+// (테마만), 레이블 입력(Enter 확정), 이름 바꾸기(빈 이름 오류·Esc 취소), 긴 이름 자르기.
+
+namespace rocks::ui {
+
+namespace {
+
+// 코드 포인트마다 8 px 폭 클러스터 하나다.
+class ThemeBarTestShaper final : public TextShaper {
+public:
+    explicit ThemeBarTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        auto got = text.TryGetPersistentForm(view);
+        if (!got) {
+            return got;
+        }
+
+        Array<text::TextCluster> clusters(allocator_);
+        auto points = view.source.TryCodePoints();
+        if (!points) {
+            return Result<void>::Failure(points.Error());
+        }
+
+        usize index = 0;
+        for (char32_t point : points.Value()) {
+            (void)point;
+            auto offset = view.source.TryByteOffsetOfCodePoint(++index);
+            if (!offset) {
+                return Result<void>::Failure(offset.Error());
+            }
+
+            auto added = clusters.TryPushBack({.byteEnd = offset.Value(), .advance = 8.0f});
+            if (!added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
+    }
+
+private:
+    Allocator& allocator_;
+};
+
+constexpr float ThemeBarFontSize = 10.0f;
+constexpr Vec2 ThemeBarWindowSize{500, 300};
+
+// 바깥 Overlay(메뉴 층) → 캔버스 → 막대다.
+struct ThemeBarBench {
+    explicit ThemeBarBench(Allocator& allocator) noexcept : store(allocator), app(allocator) {
+    }
+
+    Result<void> Build(Allocator& allocator) noexcept {
+        auto shaper = SharedPtr<ThemeBarTestShaper>::TryMake(allocator, allocator);
+        auto made = shaper ? SharedPtr<ColorThemeBar>::TryMake(allocator, allocator, shaper.Value(),
+                                                               Platform{})
+                           : Result<SharedPtr<ColorThemeBar>>::Failure(shaper.Error());
+        auto overlay = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+        if (!made || !overlay || !canvas) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        bar = made.Value();
+        root = overlay.Value();
+        auto ready = bar->Initialize({.store = &store,
+                                      .fontSize = ThemeBarFontSize,
+                                      .onSelect = Delegate<void(LinearColor)>::CreateLambda(
+                                          [this](LinearColor hsv) noexcept {
+                                              ++selections;
+                                              selected = hsv;
+                                          }),
+                                      .getActiveColor = Delegate<LinearColor()>::CreateLambda(
+                                          [this]() noexcept { return active; })});
+        if (ready) {
+            ready = root->TryAddChild(canvas.Value());
+        }
+
+        if (ready) {
+            ready = canvas.Value()->TryAddSlot(bar, {.offset = {0, 0, 414, 80}, .alignment = {}});
+        }
+
+        if (!ready) {
+            return ready;
+        }
+
+        app.SetRoot(root);
+        return Layout();
+    }
+
+    Result<void> Layout() noexcept {
+        return app.UpdatePaintCache(Geometry::Root(ThemeBarWindowSize, {}), 1);
+    }
+
+    Vec2 SwatchCenter(usize index) const noexcept {
+        const Box2<float> bounds = bar->SwatchBounds(index);
+        return bar->GetGeometry().render.Apply((bounds.min + bounds.max) * 0.5f);
+    }
+
+    void Click(Vec2 at, input::MouseButton button = input::MouseButton::Left) noexcept {
+        (void)app.RoutePointer({.type = PointerEventType::Down, .position = at, .button = button});
+        (void)app.RoutePointer({.type = PointerEventType::Up, .position = at, .button = button});
+    }
+
+    void Type(StringView text) noexcept {
+        for (usize i = 0; i < text.ByteCount(); ++i) {
+            (void)app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(text.Data()[i])));
+        }
+    }
+
+    ColorThemeStore store;
+    Application app;
+    SharedPtr<Overlay> root;
+    SharedPtr<ColorThemeBar> bar;
+    LinearColor active{200, 1, 1, 1};
+    LinearColor selected{};
+    int selections = 0;
+};
+
+} // namespace
+
+TEST(UiFramework_ColorToolTipNumberFollowsUeDigits) {
+    char digits[ColorToolTipNumberCapacity] = {};
+    // 최소 소수 자릿수 = max(0, 2 − PreRadix), 최대 3자리, 끝 0은 최소까지만 지운다.
+    CHECK(WriteColorToolTipNumber(0.5f, digits) == "0.50");
+    CHECK(WriteColorToolTipNumber(0.0f, digits) == "0.00");
+    CHECK(WriteColorToolTipNumber(1.0f, digits) == "1.00");
+    CHECK(WriteColorToolTipNumber(0.25f, digits) == "0.25");
+    CHECK(WriteColorToolTipNumber(12.5f, digits) == "12.5");
+    CHECK(WriteColorToolTipNumber(12.25f, digits) == "12.25");
+    CHECK(WriteColorToolTipNumber(360.0f, digits) == "360");
+    CHECK(WriteColorToolTipNumber(359.5f, digits) == "359.5");
+    CHECK(WriteColorToolTipNumber(1234.5f, digits) == "1234.5");
+    // 반올림은 짝수 쪽(UE HalfToEven): 0.0625 → 0.062, 0.1875 → 0.188. 0.9996 → 1.00(자리 올림).
+    CHECK(WriteColorToolTipNumber(0.0625f, digits) == "0.062");
+    CHECK(WriteColorToolTipNumber(0.1875f, digits) == "0.188");
+    CHECK(WriteColorToolTipNumber(9.99999f, digits) == "10.00");
+    // 음수·비유한은 빈 글자다(UE는 음수를 비운다).
+    CHECK(WriteColorToolTipNumber(-1.0f, digits).IsEmpty());
+    CHECK(WriteColorToolTipNumber(platform::PlatformMath::Infinity<float>(), digits).IsEmpty());
+}
+
+TEST(UiFramework_ColorThemeBarLaysOutComboAddButtonAndSwatches) {
+    SystemAllocator allocator;
+    ThemeBarBench bench(allocator);
+    REQUIRE(bench.store.SelectTheme(0));
+    REQUIRE(bench.Build(allocator));
+    // 빈 테마: 견본 없음, "+" 보임, 한 줄(24).
+    CHECK(bench.bar->SwatchCount() == 0);
+    CHECK(bench.bar->AddButton()->GetVisibility() == Visibility::Visible);
+    CHECK(bench.bar->ComputeDesiredSize(1) == Vec2(414, 24));
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(bench.store.AddColor({static_cast<float>(i * 30), 1, 1, 1}));
+    }
+
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.bar->SwatchCount() == 3);
+    // 견본은 넷째 칸부터(콤보 두 칸 + "+")이고 칸 24 안에 22(테두리 1)다.
+    CHECK(bench.bar->SwatchBounds(0).min == Vec2(3 * ThemeBarPitch, 0));
+    CHECK(bench.bar->Swatch(0)->GetGeometry().size == Vec2(22, 22));
+    CHECK(bench.bar->Swatch(0)->GetColor().r == 60);
+    // 3 + 14 = 17칸이면 두 줄(26 + 24)이다.
+    for (int i = 0; i < 11; ++i) {
+        REQUIRE(bench.store.AddColor({static_cast<float>(100 + i), 1, 1, 1}));
+    }
+
+    REQUIRE(bench.Layout());
+    CHECK(bench.bar->SwatchCount() == 14);
+    CHECK(bench.bar->ComputeDesiredSize(1).y == 50);
+    CHECK(bench.bar->SwatchBounds(13).min == Vec2(0, ThemeBarPitch));
+    // 최근 색: "+" 없음, 견본은 셋째 칸부터다.
+    REQUIRE(bench.store.AddRecent({10, 1, 1, 1}));
+    REQUIRE(bench.store.SelectTheme({}));
+    REQUIRE(bench.Layout());
+    CHECK(bench.bar->AddButton()->GetVisibility() == Visibility::Collapsed);
+    REQUIRE(bench.bar->SwatchCount() == 1);
+    CHECK(bench.bar->SwatchBounds(0).min == Vec2(2 * ThemeBarPitch, 0));
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_ColorThemeBarSelectsOnReleaseAndAddsTheActiveColor) {
+    SystemAllocator allocator;
+    ThemeBarBench bench(allocator);
+    REQUIRE(bench.store.SelectTheme(0));
+    REQUIRE(bench.store.AddColor({0, 1, 1, 1}));
+    REQUIRE(bench.store.AddColor({120, 1, 1, 0.5f}));
+    REQUIRE(bench.Build(allocator));
+    // 누르고 같은 견본에서 놓으면 고른다(맨 앞이 가장 최근 — 120).
+    bench.Click(bench.SwatchCenter(0));
+    CHECK(bench.selections == 1 && bench.selected.r == 120 && bench.selected.a == 0.5f);
+    // 다른 견본에서 놓으면 고르지 않는다.
+    (void)bench.app.RoutePointer(
+        {.type = PointerEventType::Down, .position = bench.SwatchCenter(0)});
+    (void)bench.app.RoutePointer({.type = PointerEventType::Up, .position = bench.SwatchCenter(1)});
+    CHECK(bench.selections == 1);
+    // "+"는 지금 색을 맨 앞에 더하고 막대가 다시 그린다. 같은 색을 다시 누르면 더하지 않는다.
+    const Geometry& add = bench.bar->AddButton()->GetGeometry();
+    const Vec2 addCenter = add.render.Apply(add.size * 0.5f);
+    bench.Click(addCenter);
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.bar->SwatchCount() == 3);
+    CHECK(bench.bar->Swatch(0)->GetColor().r == 200);
+    bench.Click(addCenter);
+    CHECK(bench.store.Theme(0).colors.Size() == 3);
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_ColorThemeBarMenuLabelAndRenamePopups) {
+    SystemAllocator allocator;
+    ThemeBarBench bench(allocator);
+    REQUIRE(bench.store.SelectTheme(0));
+    REQUIRE(bench.store.AddColor({0, 1, 1, 1}));
+    REQUIRE(bench.store.AddColor({120, 1, 1, 1}));
+    REQUIRE(bench.Build(allocator));
+    // 오른쪽 클릭은 견본 메뉴를 연다.
+    bench.Click(bench.SwatchCenter(1), input::MouseButton::Right);
+    CHECK(bench.bar->IsSwatchMenuOpen() && bench.selections == 0);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    CHECK(!bench.bar->IsSwatchMenuOpen());
+
+    // 레이블: 상자가 초점을 받고 전체 선택이므로 입력이 바꾸고 Enter가 확정해 닫는다.
+    REQUIRE(bench.store.SetColorLabel(0, 1, "Old"));
+    REQUIRE(bench.bar->BeginSetLabel(1));
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.bar->EntryPopup());
+    CHECK(bench.bar->EntryPopup()->Box()->Editor().GetText() == "Old");
+    bench.Type("Red");
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
+    CHECK(bench.store.Theme(0).colors[1].label.View() == "Red");
+    CHECK(!bench.bar->EntryPopup());
+
+    // 이름 바꾸기: 빈 이름은 오류이고 닫지 않는다. Esc는 바꾸지 않고 닫는다.
+    REQUIRE(bench.bar->BeginRenameTheme());
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.bar->EntryPopup());
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
+    REQUIRE(bench.bar->EntryPopup());
+    CHECK(!bench.bar->EntryPopup()->ErrorText().IsEmpty());
+    CHECK(bench.store.Theme(0).name.View() == DefaultColorThemeName);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    CHECK(!bench.bar->EntryPopup());
+    CHECK(bench.store.Theme(0).name.View() == DefaultColorThemeName);
+    REQUIRE(bench.bar->BeginRenameTheme());
+    REQUIRE(bench.Layout());
+    bench.Type("Warm");
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
+    CHECK(bench.store.Theme(0).name.View() == "Warm" && !bench.bar->EntryPopup());
+
+    // 최근 색은 오른쪽 클릭 메뉴·레이블 입력이 없다.
+    REQUIRE(bench.store.AddRecent({30, 1, 1, 1}));
+    REQUIRE(bench.store.SelectTheme({}));
+    REQUIRE(bench.Layout());
+    bench.Click(bench.SwatchCenter(0), input::MouseButton::Right);
+    CHECK(!bench.bar->IsSwatchMenuOpen());
+    CHECK(bench.bar->BeginSetLabel(0).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.bar->BeginRenameTheme().Error() == ErrorCode::InvalidArgument);
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_ColorThemeStoreFitsLongNamesInCodePoints) {
+    SystemAllocator allocator;
+    ColorThemeStore store(allocator);
+    // 한도는 코드 포인트다 — 한글 128자(384 byte)는 받고 129자는 거부한다.
+    StringBuilder<> korean(allocator);
+    for (usize i = 0; i < MaxThemeNameLength; ++i) {
+        REQUIRE(korean.TryAppend("가"));
+    }
+
+    CHECK(IsValidColorThemeName(korean.View()));
+    REQUIRE(store.RenameTheme(0, korean.View()));
+    REQUIRE(korean.TryAppend("가"));
+    CHECK(!IsValidColorThemeName(korean.View()));
+    // 128자 이름의 복제는 " Copy"가 들어가게 앞에서 자르고, 저장 파일을 다시 읽을 수 있다.
+    auto copy = store.DuplicateTheme(0);
+    REQUIRE(copy);
+    const StringView name = store.Theme(copy.Value()).name.View();
+    CHECK(name.TryCountCodePoints().Value() == MaxThemeNameLength);
+    CHECK(name.EndsWith(ColorThemeCopySuffix));
+    String text(allocator);
+    REQUIRE(store.Serialize(text));
+    ColorThemeStore loaded(allocator);
+    REQUIRE(loaded.Deserialize(text.View()));
+    CHECK(loaded.ThemeCount() == 2);
+}
+
+} // namespace rocks::ui

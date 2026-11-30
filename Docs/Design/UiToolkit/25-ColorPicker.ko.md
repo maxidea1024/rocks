@@ -5,6 +5,7 @@
 - 개정 1(2026-11-29): 설계 교차 검증 16건 반영 — Core 색 함수 재사용, 채도·명도 사각형 모드 추가, 그라데이션 둥근 끝을 전체 크기 UV 구간으로, 선형 혼합에 맞춘 스톱 수, 색상환은 생성 이미지(선형 식), 스포이드는 OS 커서 위치를 프레임마다 읽기, 여닫기·콜백 규칙, UE 인용 정정(모드 전환·오차 1e-4·최근 색 중복·테마 삭제·툴팁 자릿수), 커서 그림은 창별 크기 목록.
 - 개정 2(2026-11-30): 색 영역 끌기를 커서를 따라가는 절대 위치로(Ctrl 미세 조정, 커서 잠금 없음) — UE 상대 이동이 손과 따로 놀아 부자연스럽다는 사용자 확인.
 - 개정 3(2026-11-30): 팝업 틀(창 테두리·제목 막대·닫기 버튼)과 대화 상자 버튼 글자 가운데 정렬 — 사용자 확인.
+- 개정 4(2026-11-30): UW4p4 구현 세부 — 저장 형식, 이름 한도는 코드 포인트·긴 이름 자르기, 바뀜 구독은 여럿(앱 저장 + 열린 막대), 입력 팝업 규칙, 테마 표시 버튼·견본 "+" 자리, 최근 색은 오른쪽 클릭 메뉴 없음, 툴팁 숫자 형식.
 
 ### 25.1 지금 상태
 
@@ -69,9 +70,9 @@
 - **버튼 글자**: 확인·취소·16진 모드 버튼의 글자는 가로·세로 가운데다(UE SButton HAlign·VAlign Center — 대화 상자 버튼).
 - **배치**(UE 129–478행, 바탕 Panel·여백 16, 행 간격 16):
   - 1행 왼쪽(색 영역): 휠 모드 = [색상환 200] + 20 + [채도 세로 막대] + 20 + [명도 세로 막대], 스펙트럼 모드 = [스펙트럼 304×200], 사각형 모드 = [사각형 200] + 20 + [색상 막대] + 20 + [알파 세로 막대(알파 쓰기일 때)]. 색 영역을 오른쪽 버튼으로 누르면 다음 모드로 간다(저장하지 않는다 — UE 1279–1289행).
-  - 1행 오른쪽(여백 20): 새 색·이전 색 견본(106×32 둘, 간격 2, 반경 4, 알파 배경, 알파 모드 = 알파 쓰기면 SeparateReverse 아니면 Ignore), HDR이면 새 색 견본 아래 "HDR x{N}"(N = max(R,G,B), 소수 2자리 — ASCII x), "sRGB Preview" 체크 상자(+8), [모드 버튼 48](다음 모드 아이콘, 누르면 다음 모드 — 저장한다) + 10 + [스포이드 48](높이 28, +8), [테마 표시 버튼 48](+8).
+  - 1행 오른쪽(여백 20): 새 색·이전 색 견본(106×32 둘, 간격 2, 반경 4, 알파 배경, 알파 모드 = 알파 쓰기면 SeparateReverse 아니면 Ignore), HDR이면 새 색 견본 아래 "HDR x{N}"(N = max(R,G,B), 소수 2자리 — ASCII x), "sRGB Preview" 체크 상자(+8), [모드 버튼 48](다음 모드 아이콘, 누르면 다음 모드 — 저장한다) + 10 + [스포이드 48](높이 28, +8), [테마 표시 버튼 48×28](+8 — 아이콘 보일 때 ColorThemes·숨길 때 ColorThemesOff, 툴팁 "Toggle visibility of color themes", 누르면 막대를 숨기거나 보이고 설정을 저장한다. 저장소가 없으면 없다).
   - 2행: 왼쪽 R·G·B·A 가로 색 막대(간격 8 — A는 알파 쓰기일 때만) + 16 + 오른쪽 H·S·V 막대와 16진 행(모드 버튼 "Hex sRGB"/"Hex Linear" — 누를 때마다 바뀐다, UE는 두 항목 콤보 + 편집 상자 최소 폭 109).
-  - 3행: 테마 막대(Recessed 바탕, 여백 8 — 25.7절, 숨길 수 있다).
+  - 3행: 테마 막대(Recessed 바탕, 여백 8 — 25.7절, 숨길 수 있다). 바탕 폭은 내용 폭 430이고 막대는 그 안 414(16칸)다. 막대 줄 수가 늘면 선택기 높이도 는다. 저장소가 없거나 숨기면 이 행과 그 앞 간격 16이 없다.
   - 4행: 확인 | 취소(오른쪽 정렬 — 팝업 형태일 때만).
   - 인라인 형태: 지금 모드의 색 영역 + 8 + 세로 막대들 + 8 + [A 세로 막대](알파 쓰기일 때). UE 인라인은 휠 모드가 아니면 비지만, Rocks는 지금 모드를 보인다.
 - **막대 값**(UE 699–814행): 숫자 범위 0..(자르기면 1, 아니면 큰 값 — A는 늘 0..1, Rocks: 알파 > 1은 뜻이 없다), 막대 범위 0..1(H는 0..359.999), 단계 0.001(H는 1), 동적 최대는 H만 끔, 알파 배경은 A만. 그라데이션은 25.2절 스톱 수(R·G·B = 검정 → 순색, A = 투명 → 불투명 지금 색, S = hsv(H,0,1) → hsv(H,1,1), V = hsv(H,S,0) → hsv(H,S,1), H = 60°마다 7개).
@@ -82,7 +83,7 @@
   - 테마 색 고르기: 알파를 안 쓰면 A = 1, 강제 갱신(UE 1007–1017행).
   - 16진: Enter·초점 잃음 때만 읽는다. 글자가 지금 표시값과 같으면 아무것도 하지 않는다(초점 잃음만으로 HDR이 0..1로 잘리지 않게 — Rocks 보강). 알파를 안 쓰면 8자리의 AA는 무시한다. 잘못된 글자는 상자 오류 표시(22장 오류 팝업, 문구 "Not a hex color")를 켜고 색을 바꾸지 않는다. 모드는 설정으로 기억한다(기본 sRGB).
 - **sRGB 미리보기**: 견본·막대·테마 견본의 표시만 바꾸고 값은 그대로다(UE와 같다).
-- **이전·새 색 견본 버튼**: 올리면 어둡게 하고 "+" 아이콘, 누르면 그 색을 지금 테마 맨 앞에 더한다(최근 색 테마면 숨김).
+- **이전·새 색 견본 버튼**: 견본 위에 같은 크기의 덮개 버튼(초점 받지 않음)을 둔다. 올리면 어둡게 하고(UE ColorPreviewButton) "+" 아이콘, 툴팁 "Add this color to the current color theme", 누르면 그 색(HSV)을 지금 테마 맨 앞에 더한다(맨 앞과 같으면 더하지 않음). 최근 색 테마면 덮개를 접는다(견본은 그대로 보인다). 저장소 바뀜을 구독해 맞춘다.
 - **상호작용 시작·끝**(UE 1252–1276행): 시작 때 이미 진행 중이면 끝을 먼저 낸다. 끝 때 갱신 조건에 따라 반영한다(확인 때만이고 인라인이 아니면 반영하지 않는다).
 - **확인·취소·닫기**(UE 968–983·1362–1413행):
   - 확인 = 반영 + (처음 ≠ 지금이면 최근 색에 더함) + 닫기.
@@ -98,13 +99,18 @@
 
 - **데이터**: 테마 = 이름 + 색 목록(HSV 값 + 레이블). 지금 테마(이름 저장 — UE `CurrentTheme`, 기본 최근 색). 최근 색 = 최대 46개(`MaxRecentColors` — UE (3 − 1)·16 + 14), 맨 앞에 넣고 넘치면 마지막을 버린다. 같은 색(1e-4)이 이미 있으면 맨 앞으로 옮긴다(Rocks 결정 — UE `AddToRecents`는 중복 검사가 없다).
 - **테마 색 더하기**(UE `AddNewColorBlock` 634–659행): 맨 앞 색과 같으면(1e-4) 더하지 않는다(끌어 옮겨 다시 넣을 때는 허용). 최근 색 테마에는 직접 더할 수 없다.
-- **저장**: UE는 전역 static + GEditorPerProjectIni다. Rocks는 `ColorThemeStore` 객체(앱이 하나 만들어 선택기에 넘긴다)이고 JSON5로 읽고 엄격한 JSON으로 쓴다(`Serialize`·`Deserialize` — 파일 위치는 앱이 정한다, UiDemo는 `Saved/UiDemo/ColorThemes.json`). 읽기:
+- **저장**: UE는 전역 static + GEditorPerProjectIni다. Rocks는 `ColorThemeStore` 객체(앱이 하나 만들어 선택기에 넘긴다 — 선택기·막대보다 오래 산다)이고 바뀔 때마다 Revision이 오르고 구독자를 등록 순서로 부른다(`AddOnChanged`·`RemoveOnChanged` — 앱 저장과 열린 테마 막대·선택기가 함께 구독한다). 저장소는 JSON5로 읽고 엄격한 JSON으로 쓴다(`Serialize`·`Deserialize` — 파일 위치는 앱이 정한다, UiDemo는 `Saved/UiDemo/ColorThemes.json`). 읽기:
   - 순서는 파일 순서 그대로다(UE는 맨 앞에 넣어 뒤집힌다 — Rocks 보강). 근사 중복(1e-4)은 버리고, 최근 색이 46개를 넘으면 자른다. 테마가 없으면 기본 테마 "New Theme"를 만든다.
-  - 손상된 텍스트는 CorruptData와 경고 로그이고 기본 상태로 시작한다. 이때 저장소는 `HasUnsavedCorruptSource`를 켜고, 앱은 첫 저장 전에 원본을 `.corrupt.json`으로 남긴다(사용자 파일을 조용히 덮어쓰지 않는다).
+  - 손상된 텍스트는 CorruptData와 경고 로그이고 기본 상태로 시작한다. 이때 저장소는 `HasUnsavedCorruptSource`를 켜고, 앱은 첫 저장 전에 원본을 `.corrupt.json`으로 남긴다(사용자 파일을 조용히 덮어쓰지 않는다 — 남기지 못하면 오류 로그를 남기고 저장하지 않는다).
+  - UiDemo는 창을 열 때 저장을 켠다. 자체 시험·캡처는 저장하지 않는다(사용자 파일을 바꾸지 않는다).
+- **이름 한도**: 128자는 코드 포인트다(`IsValidColorThemeName` — 비지 않은 올바른 UTF-8, UE MaximumLength는 글자 수). 새 테마 번호(" N")나 복제(" Copy")를 붙여 한도를 넘으면 바탕 이름 끝을 잘라 맞춘다(Rocks 보강 — 그대로 두면 저장한 파일을 다시 읽을 때 거부된다).
+- **저장 형식**(엄격 JSON으로 쓰고 JSON5로 읽는다): `{"version": 1, "currentTheme": "이름" 또는 null(최근 색), "themes": [{"name": …, "colors": [{"h", "s", "v", "a", "label"}]}], "recents": [{"h", "s", "v", "a"}]}`. 값은 HSV다(UE도 HSV로 저장). 버전이 다르거나 모양이 틀리면 CorruptData다.
 - **막대**(UE `SThemeColorBlocksBar`): 16열(`ThemeBarColumns`), 견본 24×24(여백 2, 칸 26 — `ThemeBarPitch`), 앞 두 칸 = 테마 콤보(50×24), 셋째 칸 = "+" 버튼(지금 색을 맨 앞에 더함, 최근 색 테마면 없음), 그 뒤 색 견본(22×22, 반경 4, MultipleValuesBackground 테두리 1). 빈 테마면 "No Colors Added Yet".
-- **견본**: 누르고 놓으면 그 색을 고른다. 툴팁 = 110×110 견본 + 레이블(굵게, 비면 없음) + 선형 R·G·B, H(반올림)·S·V(·A). 자릿수는 UE식 — PreRadix = max(0, trunc(log10(v + 1e-4))), 최소 소수 자릿수 = max(0, 2 − PreRadix).
-- **오른쪽 클릭 메뉴**(UE는 레이블 입력 팝업뿐이고 삭제는 끌어서 휴지통): "Set Label…"(입력 팝업 "Color Label"), "Move to Front", "Delete". 끌어 옮기기·휴지통은 UW4g 뒤(UE 동작 — 끌면 그 자리에서 빠지고, 바 밖이나 휴지통에 놓으면 삭제).
-- **테마 콤보 메뉴**(UE `SColorThemesViewer`): Recents, 저장한 테마 목록(라디오, 이름 바꾸기 중이면 편집 상자 최대 128자 `MaxThemeNameLength`, 빈 이름은 거부), 구분선, "Create New Theme"("New Theme", 겹치면 " N" — 만든 뒤 바로 이름 바꾸기), "Edit Current Theme" — Rename·Duplicate("{0} Copy", 레이블 포함 — 만든 뒤 바로 이름 바꾸기)·Delete(최근 색이면 셋 다 비활성). 테마를 지우면 늘 최근 색으로 가고, 테마가 하나도 없으면 기본 테마를 만든다(UE 1246–1259행).
+- **견본**: 누르고 같은 견본에서 놓으면 그 색을 고른다(다른 견본에서 놓으면 아무것도 하지 않는다). 견본은 누름을 처리하지 않고 막대가 칸 위치로 판정한다(칸 사이 간격 2는 어느 견본도 아니다). 툴팁 = 110×110 견본 + 레이블(비면 없음) + 선형 R·G·B | H(반올림)·S·V + A(알파를 쓸 때). 레이블은 UE가 굵게다 — 지금 `TextShaper`에 굵기 인자가 없어 보통 글꼴이고, 셰이퍼가 글꼴 모양을 받게 되면 굵게 한다(후속). 숫자 형식(`WriteColorToolTipNumber`)은 UE `FormatToolTipText`와 같다 — PreRadix = max(0, trunc(log10(v + 1e-4))), 최소 소수 자릿수 = max(0, 2 − PreRadix), 최대 3자리(FText 기본), 반올림은 짝수 쪽(FText 기본 HalfToEven), 음수는 빈 글자. 자릿수 묶음 쉼표는 두지 않는다(언어 중립).
+- **오른쪽 클릭 메뉴**(UE는 레이블 입력 팝업뿐이고 삭제는 끌어서 휴지통): 오른쪽 버튼을 누르고 같은 견본에서 놓으면 놓은 자리에 "Set Label..."(입력 팝업 "Color Label", 빈 레이블 허용 — 지운다), "Move to Front"(맨 앞이면 비활성), "Delete". 최근 색은 레이블이 없어 메뉴가 없다(UE도 최근 색은 레이블 팝업이 없다). 끌어 옮기기·휴지통은 UW4g 뒤(UE 동작 — 끌면 그 자리에서 빠지고, 바 밖이나 휴지통에 놓으면 삭제).
+- **콤보·"+" 모양**: 콤보 = 아이콘 16(최근 색이면 Recent, 테마면 ColorThemesSmall — UE GetComboButtonImage) + 펼침 화살표, ThemesComboButton 바탕, 툴팁 "Color Theme Options". "+" = Plus 16 + 여백 4, AddButton·AddButtonHovered 바탕, 툴팁 "Add the currently selected color to the current color theme".
+- **입력 팝업**(`TextEntryPopup` — UE `STextEntryPopup`): 메뉴 바탕·외곽선, 여백 10, 레이블 + 4 + 한 줄 편집 상자(최소 폭 200). anchor로 열면 상자가 초점을 받고 전체 선택된다. Enter = 검사(오류 문구가 있으면 상자 오류 표시이고 닫지 않는다 — UE OnVerifyTextChanged + ErrorReporting, 글자를 고칠 때마다 다시 검사) 뒤 확정. Esc = 닫기(편집 상자의 Esc 되돌리기를 꺼 첫 Esc가 바로 취소). 초점 잃음·바깥 누름은 확정하지 않는다(UE 호출자는 OnEnter만 받는다). 이름 바꾸기는 콤보 아래, 레이블은 그 견본 아래에 연다. 이름 오류 문구: "A theme name cannot be empty", "A theme name can be at most 128 characters".
+- **테마 콤보 메뉴**(UE `SColorThemesViewer`): Recents(아이콘 Recent), "Saved Color Themes" 묶음의 저장한 테마 목록(라디오, 아이콘 ColorThemesSmall). 이름 바꾸기는 레이블과 같은 입력 팝업(`TextEntryPopup` — UE `STextEntryPopup`, Enter 확정·Esc 취소)으로 받는다(UE는 메뉴 항목이 편집 상자로 바뀐다 — 메뉴 안 편집은 메뉴 키 처리와 다퉈 Rocks는 팝업으로 한다). 최대 128자 `MaxThemeNameLength`, 빈 이름은 거부, 구분선, "Create New Theme"("New Theme", 겹치면 " N" — 만든 뒤 바로 이름 바꾸기), "Edit Current Theme" — Rename·Duplicate("{0} Copy", 레이블 포함 — 만든 뒤 바로 이름 바꾸기)·Delete(최근 색이면 셋 다 비활성, 메뉴 머리글 "Edit Current Theme"). 테마를 지우면 늘 최근 색으로 가고, 테마가 하나도 없으면 기본 테마를 만든다(UE 1246–1259행).
 
 ### 25.8 스포이드(`EyeDropperButton` — UE `SEyeDropperButton`)
 
@@ -138,7 +144,7 @@
 
 ### 25.11 이름 있는 상수
 
-`PickerCtrlScale` 0.1, `ColorEqualTolerance` 1e-4, `MaxAllowedUpdateSeconds` 0.1, `MaxRecentColors` 46, `ThemeBarColumns` 16, `ThemeBarPitch` 26, `MaxThemeNameLength` 128, `CheckerCellSize` 8, `CheckerLight`·`CheckerDark`, `HueGradientStops` 7, `NonSrgbGradientStops` 11, `PaletteColumns` 8, 크기(200·256·304·207×20·28×200·106×32).
+`PickerCtrlScale` 0.1, `ColorEqualTolerance` 1e-4, `MaxAllowedUpdateSeconds` 0.1, `MaxRecentColors` 46, `ThemeBarColumns` 16, `ThemeBarPitch` 26, `MaxThemeNameLength` 128(코드 포인트), `ThemeBarCellSize` 24, `ColorPickerThemePadding` 8, `TextEntryPopupPadding` 10, `ColorToolTipNumberCapacity` 48, `CheckerCellSize` 8, `CheckerLight`·`CheckerDark`, `HueGradientStops` 7, `NonSrgbGradientStops` 11, `PaletteColumns` 8, 크기(200·256·304·207×20·28×200·106×32).
 
 ### 25.12 갤러리·시험
 
@@ -164,7 +170,7 @@
 - **UW4p1**: `ColorBlock`·`ColorSlider` + 갤러리 행.
 - **UW4p2**: `ColorWheel`·`ColorSpectrum`·`ColorSquare`(상대 끌기·키보드).
 - **UW4p3**: `ColorPicker`·`ColorPickerButton`(배치·막대·16진·sRGB·견본 버튼·갱신·콜백·여닫기·인라인·설정).
-- **UW4p4**: `ColorThemeStore`·`ColorThemeBar`(메뉴·최근 색·JSON).
+- **UW4p4**: `ColorThemeStore`·`ColorThemeBar`·`TextEntryPopup`(메뉴·최근 색·JSON), 선택기 연결(테마 표시 버튼·견본 "+"·확인·인라인 최근 색), UiDemo 저장.
 - **UW4p5**: 스포이드(화면 색 서비스·Win64·커서).
 - **UW4p6**: `ColorPaletteCombo`.
 - 리뷰어 한 명이 UW4p 끝에 교차 검증한다. Widget 층(UMG 대응) 색 위젯은 UMG 코어에 없어 이 단계에서 두지 않는다 — 디테일 패널(UW4d3)이 Element를 쓴다.

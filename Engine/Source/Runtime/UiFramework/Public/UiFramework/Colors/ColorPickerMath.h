@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Color.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks::ui {
 
@@ -24,5 +25,17 @@ ROCKS_UIFRAMEWORK_API float WrapHue(float hue) noexcept;
 ROCKS_UIFRAMEWORK_API LinearColor ColorForDisplay(LinearColor value, bool useSrgb) noexcept;
 // 두 색의 채널 차이가 모두 ColorEqualTolerance 안인지다(UE FLinearColor::Equals).
 ROCKS_UIFRAMEWORK_API bool AreColorsNearlyEqual(LinearColor a, LinearColor b) noexcept;
+
+// 테마 견본 툴팁 숫자 글자 칸 크기다(정수부 39자리 + 소수점 + 소수 3자리 + 끝 0).
+inline constexpr usize ColorToolTipNumberCapacity = 48;
+// 테마 견본 툴팁의 숫자다(Docs/Design/UiToolkit 25.7절 — UE SThemeColorBlock::FormatToolTipText).
+// 소수는 최대 3자리(UE FText::AsNumber 기본, 반올림은 짝수 쪽)이고 최소 자릿수는 max(0, 2 −
+// PreRadix), PreRadix = max(0, trunc(log10(v + 1e-4)))다. 끝 0은 최소 자릿수까지만 지운다. 음수·
+// 비유한은 빈 글자다(UE는 음수를 비운다). 자릿수 묶음 쉼표는 두지 않는다(언어 중립 — 1000 이상은
+// HDR에서만 나온다). 반환값은 output 안의 글자다.
+//
+// 사용 예: WriteColorToolTipNumber(0.5f, digits) → "0.50", 12.25f → "12.25", 359.6f → "359.6"
+ROCKS_UIFRAMEWORK_API StringView
+WriteColorToolTipNumber(float value, char (&output)[ColorToolTipNumberCapacity]) noexcept;
 
 } // namespace rocks::ui

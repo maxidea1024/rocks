@@ -214,6 +214,7 @@ void AddColorRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& statu
             ColorPickerArgs args;
             args.initialColor = HsvToLinearColor(AreaSample);
             args.inlineForm = true;
+            args.themes = context.colorThemes;
             auto ready = picker.Value()->Initialize(Move(args), SmallFontSize);
             if (status.Take(ready, "Color Picker")) {
                 rows.AddRow("Color Picker (inline)", "ColorPicker + inlineForm", picker.Value());
@@ -229,6 +230,8 @@ void AddColorRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& statu
             if (ready) {
                 ready = button.Value()->SetColor(TranslucentSample);
             }
+
+            button.Value()->SetThemeStore(context.colorThemes);
 
             if (status.Take(ready, "Color Picker Button")) {
                 rows.AddRow("Color Picker (popup)", "ColorPickerButton + ColorPicker popup",
