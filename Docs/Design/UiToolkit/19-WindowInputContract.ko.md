@@ -83,7 +83,7 @@
   - 스플래시의 스레드 단위 PMv2와 충돌하지 않는다. SplashScreen 9.2절의 "프로세스 DPI 모드는 바꾸지 않는다"는 이 함수를 부르지 않은 앱 기준으로 고친다.
   - 부르지 않은 앱(Sandbox 등)은 지금 동작 그대로다.
 - **`Window::DpiScale()`(유효 DPI / 96).**
-  - `WindowDesc` 크기는 96 DPI 논리 크기다. 생성은 `AdjustWindowRectExForDpi`로 한다. 위치를 모르는 생성(`CW_USEDEFAULT`)은 숨긴 채 만들고 `GetDpiForWindow`로 크기를 다시 맞춘 뒤 보인다.
+  - `WindowDesc` 크기는 96 DPI 논리 크기다. 생성은 `AdjustWindowRectExForDpi`로 한다. 위치를 모르는 생성(`CW_USEDEFAULT`)은 숨긴 채 만들고 `GetDpiForWindow`로 크기를 다시 맞춘 뒤 보인다. `WindowDesc::centerInWorkArea`(26.2절 — 외부 작업 2026-11-30, UiDemo가 켬)면 OS가 고른 모니터 작업 영역 가운데에 창 전체를 놓고 작업 영역보다 크면 그 축만 줄인다(`useDesktopPosition`이 우선, `GetMonitorInfoW`·`SetWindowPos` 실패는 생성 실패). `GetDpiForWindow`가 0이면 96으로 본다. 다른 플랫폼은 무시한다.
   - `desktopPosition`은 물리 픽셀이다. 떠 있는 탭 창 크기는 원래 창 배율로 논리 크기로 바꾼다.
 - **`WM_DPICHANGED`(크기·이동 modal 루프 안 포함).** backend가 배율을 먼저 바꾸고, OS가 제안한 사각형으로 `SetWindowPos`한다(UE WindowsApplication.cpp 4001–4021행). 그 `WM_SIZE`는 live resize로 새 배율로 그린다. `ConsumeDpiChange(float&)`는 글꼴 cache 비우기 같은 부수 처리용이다.
 - **UI 좌표 모델: 루트 변환으로 배율을 준다(UE 창 루트 변환 `AppScale × DPI`와 같다).**

@@ -1,0 +1,118 @@
+## 26. 에디터 견본 탭과 선행 부품(UW4w — 9.1절)
+
+외부 작업(ChatGPT, 2026-11-30 — 커밋하지 않은 채 남김)이 갤러리에 Outliner·Content Browser 견본 탭, 오류 팝업 자동 열기 옵션, 스포이드 "Esc" 안내의 툴팁 이동, 창 작업 영역 가운데 배치를 더했다. 사용자는 실행해 보고 모두 정상 동작한다고 확인했고(2026-12-01), 리뷰(엔진 쪽 2건 + UiDemo 22건) 뒤 "리뷰 지적 다 반영하고 이어서 진행해"라고 정했다. 이 장은 그 반영의 설계다.
+
+리뷰의 큰 줄기는 셋이다.
+- 견본 Outliner가 UE `SSceneOutliner`가 아니라 Godot Scene 독을 흉내 냈다(노드 형식 이름·"Filter Nodes"·자식 더하기·장면 인스턴스 링크) — UI는 UE 구조를 따르고 Godot을 배제한다는 결정 위반.
+- 두 페이지가 일반 부품(분할 막대·열 머리·검색 상자·경로 표시·제자리 이름 편집·지점 메뉴·트리 키)을 데모 안에서 손으로 만들었다 — 15장에서 UW4c 부품으로 예약한 것들이다. 그리고 `TreeView`가 `Application&`를 생성자에서 받는 한계(16.5절 UW4a2 미완)를 배치 중 트리 다시 만들기로 우회했다.
+- 실패를 조용히 삼키는 곳·이름 없는 수치·한 파일 여러 형식·스펙 누락.
+
+그래서 순서는 (1) 외부 작업 원본을 그대로 커밋해 기준을 남기고, (2) 엔진 쪽 지적, (3) UW4a2와 일반 부품을 엔진에 정공법으로 넣고, (4) 두 견본 페이지를 그 부품 위에 UE 구조로 다시 짓는다. 15장의 해당 UW4c 행(분할기·열 머리·검색 상자·경로 표시·제자리 편집)은 이 단계가 먼저 채운다 — UW4c에는 남은 부품만 남는다.
+
+### 26.1 외부 작업 원본(UW4w0)
+
+- 커밋 하나로 그대로 남긴다(빌드·EngineTests UiFramework·PlatformWindow 시험·UiDemo self-test 통과를 확인한 상태). 메시지에 외부 작업임을 적는다.
+- 이후 단계는 이 위에서 고친다. 리뷰 원문 번호(엔진 E1–E2, UiDemo D1–D22)를 단계 설명에 적어 추적한다.
+
+### 26.2 엔진 쪽 정리(UW4w1)
+
+- **E1 창 가운데 배치**: `WindowDesc::centerInWorkArea`(Windows — OS가 고른 모니터 작업 영역 가운데, 작업 영역보다 크면 그 축만 줄임, `useDesktopPosition`이 우선)는 19장 창 계약에 적는다. 다른 플랫폼은 무시한다(창 위치를 정할 수 없는 Android, Mac은 backend가 생길 때 같은 뜻으로 구현).
+- **E2 스포이드 초기화 인자**: "Esc" 글자를 툴팁으로 옮겨 `Initialize(fontSize)`의 글꼴 크기를 더는 쓰지 않는다 — 인자를 없애 `Initialize()`로 한다(쓰지 않는 인자를 검사하지 않는다).
+- 오류 팝업 자동 열기 옵션(`EditableTextBox::SetAutoOpenErrorPopup`)은 22장에 반영돼 있고 시험도 있다 — 그대로 둔다.
+
+### 26.3 Application 찾기(UW4w2 — 16.5절 UW4a2)
+
+- 바꿀 API(16.5절 목록 그대로): `ListView`·`TreeView`·`TileView` 생성자에서 `Application&`를 뺀다. `MenuAnchor::OpenFocused(Application&, user, cause)` → `OpenFocused(user, cause)`. UiWidget `ListViewBaseWidget::SetSource(app, …)`·`CarouselWidget::BeginAutoScrolling(app, …)`·`UserWidget::StartAnimation(…, app)`, UiScreens `ScreenContainer` 생성자도 같은 방식으로 바꾼다.
+- 찾기는 쓸 때마다 `Application::Find(*this)`(22.7a절 — 루트의 `UiHostServices` 소유자 표지)다. 요소가 트리에 붙지 않았거나 Application이 없으면 그 동작은 하지 않고 결과를 돌려주는 함수는 `NotReady`, 결과가 없는 함수는 경고 로그(조용히 넘기지 않는다)다. 키 수식자(Shift·Ctrl) 질의는 Application이 없으면 눌리지 않은 것으로 본다 — 사건이 온 이상 Application이 있으므로 실제로는 생기지 않는다.
+- 효과: 탭을 다른 창으로 옮긴 목록이 새 창의 Application으로 초점·수식자를 묻는다. 목록을 창보다 먼저 만들 수 있다(갤러리 탭 생성 순서). Outliner의 배치 중 트리 다시 만들기(D4)가 필요 없다.
+
+### 26.4 분할 막대(`Splitter` — UE `SSplitter`, UW4w3)
+
+- 방향(가로·세로), 칸마다 크기 규칙(`FractionOfParent` — 값 비율 / `SizeToContent`), 값(기본 1), 최소 크기, 크기 조절 가능 여부, 칸 크기 바뀜 콜백(UE `OnSlotResized` — 묶이면 값을 바꾸지 않고 알린다, 앱이 값을 들고 있을 때).
+- 배치는 UE `ArrangeChildrenForLayout`(150–286행)과 같다: 접힌 칸은 0, 손잡이 공간 = (보이는 칸 − 1) × 손잡이 두께, 내용 크기 칸을 뺀 나머지를 비율로 나누고, 공간이 최소 합보다 크면 최소보다 작은 칸은 앞 칸들에서 빌리고 모자라면 뒤 칸에서 빌린다. 위치는 정수로 반올림해 쌓는다(UE `RoundToInt`).
+- 끌기: 손잡이 위 누름(왼쪽 버튼)에서 capture, 이동마다 손잡이 가운데와 포인터 차이를 delta로 앞 칸과 뒤 칸에 나눈다 — 크기 조절 모드 `FixedPosition`(바로 뒤 조절 가능 칸, 기본)·`FixedSize`(마지막 조절 가능 칸)·`Fill`(뒤 조절 가능 칸 모두에 나눔), 최소에 막힌 몫은 다른 칸으로 다시 나눈다(UE `HandleResizingDelta` 686–831행). 끝나면 크기 조절 끝 콜백. 끌기 기준은 **배치된 크기**다(UE와 같다 — 저장된 비율은 끌기가 일어난 칸만 새 값이 된다).
+- UE보다 낫게: UE `ClampChild`(858–864행)는 최소 칸 길이(`MinimumSlotHeight` 20)를 둘째 줄이 덮어써 무시한다 — Rocks는 max(최소 칸 길이, 칸 최소)로 자른다.
+- 손잡이: 두께 5(`SplitterHandleSize`), 판정 두께 5, 최소 칸 길이 20, 커서 ResizeLeftRight·ResizeUpDown(조절 가능한 손잡이 위·끄는 중). 그리기는 자식 위에 손잡이 brush — 보통 Background, 올림·끄는 중 Secondary(UE "Splitter" 651–654행 — UE 그리기 코드가 두 brush의 색을 엇갈려 곱하는 것은 따라 하지 않는다, 스타일 값 그대로 보통·올림). 스타일 `SplitterStyle`(보통·올림 brush, 두께) 키 "Splitter"와 "SplitterPanel"(Panel·(96,96,96)).
+- 두 번 누르기 최대 크기(UE `OnGetMaxSlotSize`)는 묶였을 때만 — 손잡이 앞 칸을 그 크기로 맞춘다.
+- 시험: 비율 배치·내용 크기 칸·접힌 칸·최소에서 빌리기·손잡이 판정·세 모드 끌기·최소 막힘 재분배·콜백 모드·커서.
+
+### 26.5 열 머리(`HeaderRow` — UE `SHeaderRow`, UW4w4)
+
+- 열: id(Name), 표시 글자, 툴팁, 너비 규칙(채움 비율 기본 1 / 고정 / 수동 — UE `FillWidth`·`FixedWidth`·`ManualWidth`), 최소 너비, 머리 가로 정렬, 정렬 상태(없음·오름·내림)와 정렬 가능 여부, 정렬 요청 콜백(UE `OnSort` — 누르면 없음→오름→내림→오름 순환, 앱이 정렬하고 상태를 돌려 둔다), 숨김.
+- 열 사이 경계는 26.4절 `Splitter` 규칙으로 끈다(UE `SHeaderRow`가 `SSplitter`를 `Fill` 모드·손잡이 1로 쓴다 — `ResizeMode` 기본 Fill). 고정 너비 열은 끌 수 없다.
+- 행이 열 너비를 읽는다: `ColumnLayout()`(열마다 x·너비, 숨김 제외)와 바뀜 콜백. 목록 행은 이 값으로 칸을 놓는다(UE `SMultiColumnTableRow` — `TableRowSource`가 열 id별 칸을 만든다). `ListView`·`TreeView`·`TileView` 자체는 바꾸지 않는다 — 열 머리는 목록 위에 두는 별도 Element이고 행 결합은 `TableRowSource` 구현의 몫이다(UE도 열 머리를 목록에 넘기지만 칸 배치는 행이 한다).
+- 모양(UE "TableView.Header" 2284–2293행): 바탕 Recessed, 열 Header·올림 Dropdown, 정렬 화살표 12 px(sort-up/down-arrow SVG — 자체 아이콘 `CoreWidgets/TableView/SortUp`·`SortDown`), 경계 두께 1(Recessed), 아래 구분선 2(Recessed), 글자 전경색.
+- 열 오른쪽 클릭 메뉴(열 숨기기·보이기 — UE `bCanSelectGeneratedColumn`)는 행 정렬 메뉴와 함께 둔다: 숨길 수 있는 열 목록(체크)만.
+- 시험: 너비 규칙 배치·끌기(Fill)·고정 열 고정·정렬 순환과 콜백·숨김·열 배치 값·화살표 그리기.
+
+### 26.6 검색 상자(`SearchBox` — UE `SSearchBox`, UW4w5)
+
+- `EditableTextBox` 위에 왼쪽 돋보기(글자가 비었을 때)·지우기 X 버튼(글자가 있을 때 — UE `GetXVisibility`, 누르면 비우고 바뀜·확정 알림)을 둔다(UE 스타일: 아이콘 14, 여백 왼쪽 4, 돋보기·지우기 왼쪽 정렬, 힌트 "Search").
+- 글자 바뀜 알림은 초점이 있는 동안 0.25초 늦춘다(UE `DelayChangeNotificationsWhileTyping` 기본 켬·0.25초 — `Application::StartTimer`, 시험은 수동 시계). 확정이 오면 대기 중인 바뀜을 먼저 알린다(UE `HandleTextCommitted`). 초점 받을 때 전체 선택(기본 켬), Esc는 되돌림(UE `RevertTextOnEscape`).
+- 모양(UE "SearchBox" 1391행): 상자 바탕 Input, 외곽선 보통 Secondary·올림 Hover·초점 Primary, 읽기 전용 Header·InputOutline.
+- 검색 결과 이동(위·아래 화살표·"n / m")은 결과 정보가 주어질 때만 보인다 — 이 단계에 둔다(UE `SearchResultData`, Output Log·디테일 검색이 쓴다).
+- 시험: 돋보기·X 전환, X가 비우고 알림, 늦춘 알림(시계 0.24 → 없음, 0.25 → 한 번), 확정이 대기 알림을 먼저, 결과 이동 표시·콜백.
+
+### 26.7 경로 표시(`Breadcrumb` — UE `SBreadcrumbTrail`, UW4w6)
+
+- 조각 목록(글자 + 앱 값 번호), 조각 사이 구분 화살표(Common/ChevronRight 16 — UE "BreadcrumbTrail.Delimiter"), 앞 구분 표시(기본 끔), 누르면 그 조각 콜백(UE `OnCrumbClicked`)과 뒤 조각 버리기(UE `PersistentBreadcrumbs` 끔 기본 — 켜면 남김), 구분 화살표 누르면 하위 메뉴(묶였을 때만 — UE `GetCrumbMenuContent`).
+- 버튼 모양(UE "BreadcrumbButton" 680–686행): 보통 없음, 올림·눌림 둥근 선택색, 여백 0. 넘치면 앞 조각부터 접어 "…" 메뉴로 둔다(Rocks 보강 — UE는 잘린다).
+- 시험: Push·Pop·Clear, 누름 콜백과 뒤 조각 버리기·유지, 구분 메뉴, 넘침 접기.
+
+### 26.8 제자리 이름 편집(`InlineEditableText` — UE `SInlineEditableTextBlock`, UW4w7)
+
+- 보통은 글자 레이블, 편집 중에는 한 줄 `EditableTextBox`(초점 받을 때 전체 선택, Esc 되돌림)로 바뀐다.
+- 편집 시작: F2(초점이 있을 때), 두 번 누르기(선택 질의가 없거나 참일 때), 이미 선택된 항목을 다시 누르고 0.5초(UE `DoubleSelectDelay`, 수동 시계로 시험 — 그 사이 두 번 누르기·끌기·Ctrl·Shift 누름이면 취소), `EnterEditingMode()`. 읽기 전용이면 시작하지 않는다. 포인터 capture가 있으면 시작하지 않는다(UE `HasAnyMouseCaptor`).
+- 끝: Enter = 검사(최대 길이·검사 콜백 — 오류면 상자 오류 표시이고 머문다) 뒤 확정. 초점 잃음 = 검사가 통과하면 확정, 아니면 취소(UE 422–437행 OnUserMovedFocus). Esc = 되돌린 뒤 취소. 확정·취소 모두 확정 콜백을 부른다(취소는 원래 글자 — UE와 같다). 편집 시작·끝 콜백.
+- 시험: 세 진입 방식(지연 타이머 포함)·읽기 전용·확정·검사 오류·초점 잃음 확정·Esc 취소·콜백 순서.
+
+### 26.9 지점 메뉴(UW4w8)
+
+- `MenuAnchor::OpenAt(Vec2 local, user, cause)`: anchor 로컬 지점에 메뉴를 연다(UE `FSlateApplication::PushMenu(..., SummonLocation)` — 오른쪽 클릭 문맥 메뉴). 지금 세 곳이 따로 만든 "보이지 않는 크기 0 anchor를 그 자리로 옮겨 연다"(EditableText 문맥 메뉴, 테마 막대 견본 메뉴, 견본 페이지들)를 이것으로 바꾼다.
+- 보이지 않는 anchor 만들기도 부품으로 둔다: `MenuAnchor::MakeContextAnchor(allocator)`(바탕 없음·초점 없음·HitTestInvisible·크기 0). 부모가 자식으로 들고 `OpenAt`을 부른다.
+- 시험: 지점 배치(창 밖 밀어 넣기 포함)·초점 이동·닫힘 뒤 초점 복원.
+
+### 26.10 트리 키·펼침(UW4w9)
+
+- `TreeView`가 키를 처리한다(UE `STreeView::OnKeyDown`): 오른쪽 = 접혀 있으면 펼치고, 펼쳐져 있으면 첫 자식으로. 왼쪽 = 펼쳐져 있으면 접고, 아니면 부모로. 자식이 없는 항목의 오른쪽은 아무것도 하지 않는다.
+- 펼침 화살표 누름과 행의 다른 단추(보이기 눈 등)는 선택을 바꾸지 않는다(UE `SExpanderArrow`·Outliner 보이기 열 — 버튼이 누름을 먹는다). `TableRowSource`가 단추 영역을 알려 줄 필요 없이, 단추가 누름을 처리하면 행 선택으로 올라가지 않는 지금 규칙을 견본이 지킨다.
+- 시험: 오른쪽·왼쪽 네 경우, 자식 없음, 화살표 누름이 선택을 바꾸지 않음.
+
+### 26.11 견본 Outliner(UW4w10 — UE `SSceneOutliner` 액터 보기)
+
+- 구조: 위 줄 = 검색 상자(힌트 "Search...") + 설정 버튼(⚙ — 메뉴: 이름 순 정렬·형식 열 보이기), 열 머리 = [보이기 눈 열(고정 24)] [Item Label(채움)] [Type(고정 120)], `TreeView` 행, 바닥 줄 = "N actors" / "N actors (M selected)" / "Showing N of T actors (M selected)" / "No matching actors (T total)"(UE `ActorBrowsingMode.cpp` 361–379행 문구).
+- 견본 데이터는 UE·Rocks 액터 이름이다(Rocks 클래스 이름 — EngineRuntime 19장·컴포넌트 카탈로그): World(루트) 아래 폴더 "Lighting"(DirectionalLight·SkyLight·ExponentialHeightFog), "Gameplay"(PlayerStart·CameraActor), "Geometry"(StaticMeshActor 여럿), Landscape. 형식 열은 클래스 이름이다. 아이콘은 엔진 공용 아이콘을 쓰고 없는 것만 데모 아이콘(UiDemo/ 접두)이다.
+- 동작: 검색은 이름 부분 일치(대소문자 무시)이고 맞는 항목의 조상은 펼쳐 보인다(UE). 보이기 눈은 액터면 그 액터, 폴더면 아래 모든 액터를 켜고 끈다(빈 폴더는 눈이 없다 — D10). 눈·화살표 누름은 선택을 바꾸지 않는다. F2·두 번 누르기·선택 후 다시 누르기로 제자리 이름 편집(26.8절), 문맥 메뉴(26.9절 — Rename·Delete·Create Folder), Delete 키 삭제. 이름 바꾸기·추가는 스크롤을 지키고 새 항목은 보이게 스크롤한다(D5). 바뀐 이름은 정렬 규칙에 따라 다시 놓인다.
+- Godot 흉내(노드 형식·자식 더하기 버튼·장면 인스턴스 링크·Scene/Import 안쪽 탭·이름으로 고른 링크 아이콘 D11)는 모두 없앤다.
+
+### 26.12 견본 Content Browser(UW4w11 — UE `SContentBrowser`)
+
+- 구조: 위 도구 막대 = "Add"(메뉴: New Folder·Material·Level·Prefab), "Import", "Save All", 뒤로·앞으로(Common/ChevronLeft·ChevronRight 아이콘 — D20), 경로 표시(26.7절), 설정. 아래는 `Splitter`(26.4절) 왼쪽 원본 패널(폴더 `TreeView` — D7) | 오른쪽 자산 보기(위: 필터 콤보 "Filters"(형식 체크 목록 — 체크 상자 포인터를 배열로 든다 D9)·검색 상자 "Search {폴더}", 가운데: 보기 방식 타일(`TileView`)·목록(`ListView` + `HeaderRow` 26.5절 Name·Type·Path), 아래: "N items" / "N items (M selected)").
+- 자산 형식 이름은 Rocks 용어다: Material·Texture·StaticMesh·SkeletalMesh·Level·Prefab(UE Blueprint 대응)·Sound·Curve. UE 전용 이름("Blueprint"·"Map Build Data")은 쓰지 않는다(D20).
+- 동작: 폴더 고르기·뒤로·앞으로·경로 조각 누름으로 이동, 검색은 부분 일치, 필터, 정렬(목록 보기 열 머리 — 보기를 바꾸면 그 보기에 없는 정렬 열은 이름 정렬로 되돌린다 D14), 제자리 이름 편집(F2·두 번 누르기 지연), 문맥 메뉴(26.9절 — Rename·Delete·Copy Path·Show in Folder View), 선택(단일·Ctrl·Shift).
+- 자산 목록은 키 입력마다 요소를 다시 만들지 않는다 — `TileView`·`ListView`의 행 재사용(`TableRowSource`)이다(D7).
+
+### 26.13 견본 공통(UW4w12)
+
+- 실패는 조용히 버리지 않는다(D8): 견본 빌더는 `Result`를 돌려주고 실패하면 원인과 함께 경고 로그다. 사용자 동작(이름 바꾸기·이동·클립보드)이 실패하면 경고 로그다.
+- 초점은 동작한 사용자(사건의 user)에게 준다(D13).
+- 수치는 이름 있는 상수(D16, D15 분할 막대 수치는 부품으로 사라진다), 파일은 형식마다 하나(D17 — `Gallery/Outliner/`·`Gallery/ContentBrowser/` 폴더, 페이지 진입 파일은 짧게), 멤버 이름 `_` 꼬리·`explicit`·namespace 주석(D19), namespace 범위 `using` 금지(D6).
+- 데모 아이콘(D3): 엔진 공용 아이콘과 같은 그림은 지우고 공용 키(Common/Visible·Hidden·Folder·CaretDown·CaretRight·Ellipsis 등)를 쓴다. 남는 데모 전용 아이콘은 `Programs/UiDemo/Content/Icons/UiDemo/…`에 두어 키가 `UiDemo/…`로 시작하게 한다(엔진 키와 겹치지 않게). 찾기는 엔진 폴더 기준 상대 경로가 아니라 저장소 루트(엔진 폴더의 부모 — `FindEngineDirectory`가 찾은 루트) 아래 이름 있는 상수 경로이고, 실패하면 경로와 원인을 로그로 남긴다. Icons 탭은 엔진 아이콘만 보인다(제목 "ICONS (SVG, Engine/Content/Ui/Icons)" 되돌림) — 데모 아이콘은 견본 탭에서만 쓴다.
+- 탭 배치 저장(D2): 갤러리 탭 구성이 바뀌었으므로 `LayoutVersion`을 2로 올리고 옛 배치는 버린다(하위 호환 없음). 시작할 때 닫힌 탭을 다시 여는 코드는 없앤다. 복원 실패는 원인과 함께 경고 로그다.
+- 탭 메뉴 항목은 `OpenTab`(닫힌 탭도 다시 연다 — 외부 작업의 변경을 유지).
+
+### 26.14 갤러리·self-test(UW4w12)
+
+- 16.2절 탭 표에 Outliner·Content Browser를 더하고(Icons 다음), 16.7절의 "Content Browser 조각·열 있는 Outliner 트리" 예약 행은 이 탭으로 옮겼다고 적는다.
+- self-test 실패 번호: 견본 탭은 190–215(외부 작업 그대로 — 기존 40–67·121–128·141–161·170·180–184와 겹치지 않는다). 번호 표를 16.8절에 둔다(지금까지 문서에 없던 기존 번호 포함).
+- self-test는 구조(자식 순서·개수)가 아니라 부품 접근자로 확인한다(D22): 검색 입력 → 바닥 줄 문구, F2 → 편집 상자 초점, Enter → 이름, 눈 누름 → 선택 그대로·숨김, 오른쪽 → 펼침, 폴더 고르기 → 경로 조각, 뒤로·앞으로, 목록 보기 정렬, 문맥 메뉴 Rename. `RouteKey` 결과는 모두 확인한다. 실수 비교는 허용 오차(0.5 px)다.
+
+### 26.15 단계
+
+- **UW4w0**: 외부 작업 원본 커밋.
+- **UW4w1**: E1·E2(19장 기록, 스포이드 `Initialize()`).
+- **UW4w2**: Application 찾기(26.3절 — 목록·`OpenFocused`·Widget·Screen API).
+- **UW4w3**: `Splitter`. **UW4w4**: `HeaderRow`. **UW4w5**: `SearchBox`. **UW4w6**: `Breadcrumb`. **UW4w7**: `InlineEditableText`. **UW4w8**: 지점 메뉴(세 곳 교체). **UW4w9**: 트리 키.
+- 부품마다 갤러리 행(Widgets 탭 — 분할 막대·검색 상자·경로 표시·제자리 편집은 Widgets, 열 머리는 Lists 자리가 없으므로 Widgets "Lists" 묶음)과 시험을 같은 단계에 둔다.
+- **UW4w10**: 견본 Outliner 다시 짓기. **UW4w11**: 견본 Content Browser 다시 짓기. **UW4w12**: 견본 공통·아이콘·배치 판·self-test·16장.
+- 리뷰어 한 명이 UW4w 끝에 교차 검증한다. 그 뒤 원래 순서(UW4r → …)로 돌아간다.
