@@ -4,6 +4,7 @@
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
 #include "TextureBuildSteps.h"
+#include "TextureUeMath.h"
 #include "TextureImportInternal.h"
 
 #include <TextureTools/TextureBlockEncode.h>
@@ -48,12 +49,6 @@ using texture_build_detail::build_resize::DecodeSource;
 using texture_build_detail::build_resize::Pad;
 using texture_build_detail::build_resize::Resample;
 using texture_build_detail::build_resize::RoundUpPowerOfTwo32;
-// UE FMath::Clamp(float) — Max(Min(x, hi), lo)다.
-float UeClampFloat(float value, float low, float high) noexcept {
-    const float upper = value < high ? value : high;
-    return low < upper ? upper : low;
-}
-
 // 최대 크기 상한이다(12.5절 4번 — UE GetMaximumDimensionOfNonVT).
 constexpr uint32 MaxDimension2D = 16384;
 // 숨김 CompressionSettings다(UE TC_LQ·TC_EncodedReflectionCapture — 12.4.1절).
@@ -532,11 +527,20 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.compressionForceAlpha = texture.compressionForceAlpha != 0;
     out.compressionQuality = texture.compressionQuality;
     out.lodGroup = texture.lodGroup;
+    // 합성(12.18 TP4 — UE TDD 1332–1337·TextureDerivedDataTask 1374–1378): 참조 텍스처가 있고
+    // 모드가 켜졌으면 텍스처 값이다. CPU에서 읽는 텍스처는 합성 데이터를 만들지 않는다. 참조 원본이
+    // 없으면 처리기가 Disabled로 바꾸고 원본 기술을 채운다.
+    if (!texture.compositeTexture.Handle().IsNull() &&
+        texture.compositeTextureMode != TextureCompositeMode::Disabled && !cpuAvailable) {
+        out.compositeMode = texture.compositeTextureMode;
+        out.compositePower = texture.compositePower;
+    }
+
     // Downscale(12.18 TP3 — UE GetDownscaleOptions·TDD 1389–1407): 그룹 값은 [1, 8], 그룹 옵션
     // Default는 옛 경로면 SimpleAverage, 텍스처 값이 1 미만이면 그룹 값, 텍스처 옵션 Default는 그룹
     // 옵션이다. NoMipmaps인 Texture2D만 쓰고 그 밖은 1이 아닌 값을 경고 입력으로 남긴다.
     {
-        const float groupDownscale = UeClampFloat(
+        const float groupDownscale = texture_build_detail::UeClampFloat(
             group.downscale, 1.0f, texture_build_detail::build_downscale::MaxDownscaleRatio);
         TextureDownscaleOptions groupOptions = group.downscaleOptions;
         if (groupOptions == TextureDownscaleOptions::Default && !texture.useNewMipFilter) {
@@ -598,7 +602,8 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
 // 빌드 본문이다(결정적 부동소수 환경 안에서 불린다 — BuildTexture).
 static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSettings& settings,
                                      Span<const uint8> sourcePixels, TextureBuildResult& out,
-                                     const TextureBuildExecution& execution) noexcept {
+                                     const TextureBuildExecution& execution,
+                                     const TextureCompositeSource* composite) noexcept {
     out.mips.Clear();
     out.warnings.Clear();
     out.failure = TextureBuildFailure{};
@@ -646,6 +651,24 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     if (!BuildableMipGen(settings.mipGenSettings)) {
         return Fail(out, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
                     static_cast<uint64>(settings.mipGenSettings));
+    }
+
+    // 합성 원본은 설정의 원본 기술과 byte 수가 맞아야 한다(12.18 TP4).
+    const bool compositing = settings.compositeMode != TextureCompositeMode::Disabled;
+    if (compositing) {
+        const uint64 texelBytes = TextureSourceTexelBytes(settings.compositeFormat);
+        const uint64 expected = texelBytes * settings.compositeSizeX * settings.compositeSizeY *
+                                settings.compositeSlices;
+        if (composite == nullptr || expected == 0 || composite->pixels.Size() != expected) {
+            return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
+                        composite == nullptr ? 0 : composite->pixels.Size());
+        }
+
+        if (!WithinWorkingBytes(settings.compositeSizeX, settings.compositeSizeY, 1,
+                                settings.compositeSlices)) {
+            return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::CapacityExceeded,
+                        composite->pixels.Size());
+        }
     }
 
     // Downscale은 NoMipmaps인 Texture2D만이고 옛 경로 옵션 Default는 해석이 바꾼 뒤라 오지
@@ -838,6 +861,39 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
         Replicate(mip, choice.replicate);
     }
 
+    // 6d. 합성(12.18 TP4 — UE BuildTexture 3930–3962: 참조 원본으로 법선 사슬을 만들고 본 사슬
+    // 전체에 Toksvig roughness를 쓴다. 알파 판정은 원본에서 이미 끝났다).
+    if (compositing) {
+        Level normal(allocator);
+        const texture_build_detail::TexelGamma gamma =
+            !settings.compositeSrgb         ? texture_build_detail::TexelGamma::Linear
+            : settings.compositeLegacyGamma ? texture_build_detail::TexelGamma::Pow22
+                                            : texture_build_detail::TexelGamma::Srgb;
+        if (auto decoded = texture_build_detail::DecodeTexels(
+                settings.compositeFormat, gamma, settings.compositeSizeX, settings.compositeSizeY,
+                1, settings.compositeSlices, composite->pixels, normal);
+            !decoded) {
+            return Fail(out, AssetDiagnosticCode::None, decoded.Error(), 0);
+        }
+
+        Array<Level> normals(allocator);
+        if (auto chained = texture_build_detail::build_composite::BuildNormalChain(
+                allocator, normal, settings.useNewMipFilter, normals, execution);
+            !chained) {
+            return Fail(out, AssetDiagnosticCode::None, chained.Error(), 0);
+        }
+
+        if (auto applied = texture_build_detail::build_composite::ApplyComposite(
+                allocator, mips, normals, settings.compositeMode, settings.compositePower);
+            !applied) {
+            return Fail(out,
+                        applied.Error() == ErrorCode::Unsupported
+                            ? AssetDiagnosticCode::InvalidSetting
+                            : AssetDiagnosticCode::None,
+                        applied.Error(), 0);
+        }
+    }
+
     // 6c. 원본 알파 판정 결과로 형식을 다시 고른다(AutoDXT 형식·BC7 프로필).
     if (alphaTransparent) {
         if (!SelectTextureFormat(request, target, alphaTransparent, choice)) {
@@ -893,13 +949,14 @@ struct Job {
     Span<const uint8> pixels;
     TextureBuildResult* out;
     const TextureBuildExecution* execution;
+    const TextureCompositeSource* composite;
     Result<void> result;
 };
 
 void Run(void* opaque) noexcept {
     Job& job = *static_cast<Job*>(opaque);
-    job.result =
-        BuildTextureBody(*job.allocator, *job.settings, job.pixels, *job.out, *job.execution);
+    job.result = BuildTextureBody(*job.allocator, *job.settings, job.pixels, *job.out,
+                                  *job.execution, job.composite);
 }
 
 } // namespace build_environment
@@ -910,9 +967,10 @@ void Run(void* opaque) noexcept {
 // — 호출자의 FTZ·DAZ·반올림 설정이 결과를 바꾸지 않게. 인코더 batch는 따로 같은 환경을 건다).
 Result<void> BuildTexture(Allocator& allocator, const TextureBuildSettings& settings,
                           Span<const uint8> sourcePixels, TextureBuildResult& out,
-                          const TextureBuildExecution& execution) noexcept {
-    build_environment::Job job{&allocator, &settings,  sourcePixels,
-                               &out,       &execution, Result<void>::Success()};
+                          const TextureBuildExecution& execution,
+                          const TextureCompositeSource* composite) noexcept {
+    build_environment::Job job{&allocator, &settings, sourcePixels,           &out,
+                               &execution, composite, Result<void>::Success()};
     platform::RunWithDeterministicFloatingPoint(&build_environment::Run, &job);
     return rocks::Move(job.result);
 }

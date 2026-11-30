@@ -98,7 +98,8 @@ struct TextureBuildResult {
 // 6: 8·16비트 원본 디코딩·PaddingColor를 UE 표·역수 곱으로(12.18 TP2a).
 // 7: 색 보정·chroma key·Bokeh 알파, 알파 판정의 보정 반영·NaN 접기(12.18 TP2b).
 // 8: Downscale 새·옛 두 경로(12.18 TP3).
-inline constexpr uint32 TextureBuildVersion = 8;
+// 9: 합성(CompositeTexture — 법선 사슬·Toksvig, 12.18 TP4).
+inline constexpr uint32 TextureBuildVersion = 9;
 
 // 빌드 경고 수
 // 상한이다(SrgbIgnored·PreserveBorderWithWrap·DownscaleIgnored·형식 경고 둘 —
@@ -156,14 +157,22 @@ struct TextureBuildExecution {
     Allocator* scratch = nullptr;
 };
 
+// 합성 원본이다(12.18 TP4 — 참조 텍스처 TextureSource bulk raw byte, settings의 composite 원본
+// 기술과 byte 수가 맞아야 한다). 호출 동안만 쓴다.
+struct TextureCompositeSource {
+    Span<const uint8> pixels;
+};
+
 // settings와 원본 정규 픽셀(TextureSource bulk raw byte)로 쿠킹 mip을 만든다(out — 앞 결과는
-// 지운다). 결과 byte는 execution과 무관하다. 오류: 픽셀 byte 수·Cube 면 비정사각
+// 지운다). 결과 byte는 execution과 무관하다. composite는 settings.compositeMode가 Disabled가 아닐
+// 때 필요하다. 오류: 픽셀 byte 수·Cube 면 비정사각·합성 원본 없음·byte 수 다름
 // InvalidArgument(InvalidSource), Resize가 Cube 정사각을 깸·숨김 CompressionSettings
-// InvalidArgument(InvalidSetting), scheduler가 있는데 scratch 없음 InvalidArgument(진단 None), 할당
-// 실패 OutOfMemory(진단 None).
+// InvalidArgument(InvalidSetting), 합성 늘림인데 slice ≠ 1 Unsupported(InvalidSetting), scheduler가
+// 있는데 scratch 없음 InvalidArgument(진단 None), 할당 실패 OutOfMemory(진단 None).
 ROCKS_TEXTURETOOLS_API Result<void>
 BuildTexture(Allocator& allocator, const TextureBuildSettings& settings,
              Span<const uint8> sourcePixels, TextureBuildResult& out,
-             const TextureBuildExecution& execution = {}) noexcept;
+             const TextureBuildExecution& execution = {},
+             const TextureCompositeSource* composite = nullptr) noexcept;
 
 } // namespace rocks

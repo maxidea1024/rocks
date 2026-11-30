@@ -25,6 +25,7 @@
 #include <Texture/Texture.generated.h>
 #include <TextureTools/TextureBlockEncode.h>
 #include <TextureTools/TextureCook.h>
+#include <TextureTools/TextureImport.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -1198,6 +1199,105 @@ TEST(TextureCook_DownscaleNuggetKeys) {
     REQUIRE(keyAfter([](Texture& texture) noexcept { texture.downscale.defaultValue = 1.0f; },
                      unscaled));
     CHECK(unscaled == flat);
+}
+
+// 합성 쿠킹(12.18 TP4): 참조(여기서는 자기 자신 — 같은 패키지 bulk)의 원본으로 합성하고, 모드가
+// 꺼지면 참조·power가 달라도 합성 없음과 같은 키, 모드·power가 바뀌면 다른 키이고 출력이 달라진다.
+TEST(TextureCook_CompositeNuggetKeys) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "texture-cook-composite-keys");
+    REQUIRE(nuggets.ready);
+    TextureCookProcessor processor;
+    REQUIRE(scene.MakeGray(1, 16, 16));
+    const auto cookWith = [&](auto edit, Sha256Digest& key, CookOut& out) noexcept {
+        if (!scene.Edit([&](Texture& texture) noexcept {
+                edit(texture);
+                return true;
+            })) {
+            return false;
+        }
+
+        if (!scene.Cook(processor, out, nuggets.cache.Get())) {
+            return false;
+        }
+
+        key = processor.LastNuggetKey();
+        return true;
+    };
+    Sha256Digest base{};
+    CookOut plain(scene.allocator);
+    REQUIRE(cookWith([](Texture&) noexcept {}, base, plain));
+    Sha256Digest disabled{};
+    CookOut off(scene.allocator);
+    REQUIRE(cookWith(
+        [&](Texture& texture) noexcept {
+            (void)scene.editor->SetReference(scene.EditorAccess(), scene.texture,
+                                             texture.compositeTexture, scene.texture);
+            texture.compositeTextureMode = TextureCompositeMode::Disabled;
+            texture.compositePower = 3.0f;
+        },
+        disabled, off));
+    CHECK(disabled == base);
+    Sha256Digest red{};
+    CookOut mixed(scene.allocator);
+    const uint64 before = processor.Builds();
+    REQUIRE(cookWith(
+        [](Texture& texture) noexcept {
+            texture.compositeTextureMode = TextureCompositeMode::NormalRoughnessToRed;
+        },
+        red, mixed));
+    CHECK(red != base && processor.Builds() == before + 1);
+    CHECK(!(mixed.sink.Bytes().Size() == plain.sink.Bytes().Size() &&
+            platform::MemoryEquals(mixed.sink.Bytes().Data(), plain.sink.Bytes().Data(),
+                                   plain.sink.Bytes().Size())));
+    Sha256Digest stronger{};
+    CookOut strong(scene.allocator);
+    REQUIRE(cookWith([](Texture& texture) noexcept { texture.compositePower = 2.0f; }, stronger,
+                     strong));
+    CHECK(stronger != red);
+}
+
+// 합성 Build 의존(12.18 TP4 — 16.2절): 참조가 다른 패키지면 그 id(종류 Build), 자기 자신·없음이면
+// 없다.
+TEST(TextureCook_CompositeBuildDependency) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.MakeGray(1, 4, 4));
+    RootRef<Package> first = Move(scene.package);
+    const ObjectHandle firstTexture = scene.texture;
+    REQUIRE(scene.MakeGray(2, 4, 4));
+    AssetTypeHookTable hooks(scene.allocator, scene.types);
+    Array<AssetTypeHookRegistration> tokens(scene.allocator);
+    REQUIRE(RegisterTextureTypeHooks(nullptr, hooks, tokens));
+    const auto collect = [&](usize& count, AssetId& id) noexcept {
+        AssetDependencySink sink(scene.allocator);
+        if (!hooks.CollectBuildDependencies(*scene.editor, scene.EditorAccess(), scene.texture,
+                                            TypeIdOf<Texture2D>(), scene.asset, sink)) {
+            return false;
+        }
+
+        count = sink.Dependencies().Size();
+        id = count == 0 ? AssetId{} : sink.Dependencies()[0].asset;
+        return count == 0 || sink.Dependencies()[0].kind == PackageDependencyKind::Build;
+    };
+    usize count = 9;
+    AssetId id{};
+    REQUIRE(collect(count, id));
+    CHECK(count == 0);
+    REQUIRE(scene.Edit([&](Texture& texture) noexcept {
+        return static_cast<bool>(scene.editor->SetReference(
+            scene.EditorAccess(), scene.texture, texture.compositeTexture, firstTexture));
+    }));
+    REQUIRE(collect(count, id));
+    CHECK(count == 1 && id == TextureId(1));
+    REQUIRE(scene.Edit([&](Texture& texture) noexcept {
+        return static_cast<bool>(scene.editor->SetReference(
+            scene.EditorAccess(), scene.texture, texture.compositeTexture, scene.texture));
+    }));
+    REQUIRE(collect(count, id));
+    CHECK(count == 0);
+    first.Reset();
 }
 
 // 너겟(12.14절 5·6번): 미적중 → Put(SCC meta 구성원 0·ValueId 0..N) → 같은 키 적중(빌드 없음·같은

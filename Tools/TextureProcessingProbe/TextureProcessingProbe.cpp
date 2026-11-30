@@ -18,8 +18,10 @@
 //   (ComputeChannelLinearMinMax_Generic + 층 접기), 알파 판정 경우 수, 경우마다 { 판정 가능 u32,
 //   투명 u32 }(DetermineAlphaChannelTransparency).
 //   DownscaleGolden.bin — "RTPS", 판 1, 크기 경우 수, 경우마다 { X u32, Y u32 }
-//   (GetDownscaleFinalSizeAndClampedDownscale), 그림 경우 수, 경우마다 { X u32, Y u32, RGBA f32 전부 }
-//   (DownscaleImage — 새 경로는 stb_image_resize2, 옛 경로는 TCM 원본).
+//   (GetDownscaleFinalSizeAndClampedDownscale), 그림 경우 수, 경우마다 { X u32, Y u32, RGBA f32
+//   전부 } (DownscaleImage — 새 경로는 stb_image_resize2, 옛 경로는 TCM 원본). CompositeGolden.bin
+//   — "RTPC", 판 1, 경우 수, 경우마다 { 성공 u32, 법선 mip 수 u32, 법선 mip마다 FNV-1a 64 u64, 대상
+//   mip 수 u32, 대상 mip마다 RGBA f32 전부(성공일 때) }.
 //
 // 사용: TextureProcessingProbe <출력 디렉터리>
 
@@ -34,8 +36,14 @@
 
 #include "TcmExtract.inc"
 
+// FTextureCompressorModule 멤버(ApplyCompositeTextureToMips)를 감싼다.
+struct FTextureCompressorProbe {
+#include "TcmClassExtract.inc"
+};
+
 #include "../../Engine/Source/Developer/TextureTools/Tests/AdjustGoldenImages.h"
 #include "../../Engine/Source/Developer/TextureTools/Tests/DownscaleGoldenImages.h"
+#include "../../Engine/Source/Developer/TextureTools/Tests/CompositeGoldenImages.h"
 
 #include <cfloat>
 #include <cstring>
@@ -285,8 +293,8 @@ void FImageCore::ResizeImageAllocDest(const FImageView& source, FImage& dest, in
                                       int32 sizeY, EResizeImageFilter filter) {
     dest.Init(sizeX, sizeY, source.NumSlices, ERawImageFormat::RGBA32F);
     for (int64 slice = 0; slice < source.NumSlices; ++slice) {
-        FLinearColor* from = static_cast<FLinearColor*>(source.RawData) +
-                             slice * source.SizeX * source.SizeY;
+        FLinearColor* from =
+            static_cast<FLinearColor*>(source.RawData) + slice * source.SizeX * source.SizeY;
         FLinearColor* to = dest.AsRGBA32F() + slice * dest.SizeX * dest.SizeY;
         if (source.SizeX == sizeX && source.SizeY == sizeY && FilterIsNopWhenSameSize(filter)) {
             std::memcpy(to, from, static_cast<size_t>(sizeX * sizeY) * sizeof(FLinearColor));
@@ -294,11 +302,10 @@ void FImageCore::ResizeImageAllocDest(const FImageView& source, FImage& dest, in
         }
 
         STBIR_RESIZE resize;
-        stbir_resize_init(&resize, from, static_cast<int>(source.SizeX),
-                          static_cast<int>(source.SizeY),
-                          static_cast<int>(source.SizeX * sizeof(FLinearColor)), to, sizeX, sizeY,
-                          static_cast<int>(sizeX * sizeof(FLinearColor)), STBIR_RGBA_PM,
-                          STBIR_TYPE_FLOAT);
+        stbir_resize_init(
+            &resize, from, static_cast<int>(source.SizeX), static_cast<int>(source.SizeY),
+            static_cast<int>(source.SizeX * sizeof(FLinearColor)), to, sizeX, sizeY,
+            static_cast<int>(sizeX * sizeof(FLinearColor)), STBIR_RGBA_PM, STBIR_TYPE_FLOAT);
         stbir_set_pixel_layouts(&resize, STBIR_RGBA_PM, STBIR_RGBA_PM);
         stbir_set_datatypes(&resize, STBIR_TYPE_FLOAT, STBIR_TYPE_FLOAT);
         stbir_edge edgeX;
@@ -317,6 +324,78 @@ void FImageCore::ResizeImageAllocDest(const FImageView& source, FImage& dest, in
 
 namespace {
 
+constexpr uint32 CompositeGoldenVersion = 1;
+
+// UE BuildTexture 3940–3962의 법선 사슬(BuildTextureMips DefaultSettings — NormalizeMip →
+// GenerateTopMip → GenerateMipChain)과 ApplyCompositeTextureToMips다. 선형 입력이라 선형화는 없다.
+std::vector<uint8> CompositeGolden() {
+    std::vector<uint8> out = {'R', 'T', 'P', 'C'};
+    PutU32(out, CompositeGoldenVersion);
+    PutU32(out, pg::CompositeCaseCount);
+    for (const pg::CompositeCase& one : pg::CompositeCases) {
+        FTextureBuildSettings settings;
+        settings.MipSharpening = -3.5f;
+        settings.SharpenMipKernelSize = 6;
+        settings.bDownsampleWithAverage = false;
+        settings.bSharpenWithoutColorShift = false;
+        settings.bBorderColorBlack = false;
+        settings.bUseNewMipFilter = one.useNewMipFilter;
+        FImage normal(one.normalX, one.normalY, one.normalSlices, ERawImageFormat::RGBA32F);
+        pg::GenerateCompositeNormal(one, &normal.AsRGBA32F()->R);
+        NormalizeMip(normal);
+        FImage top;
+        GenerateTopMip(normal, top, settings);
+        uint32 count = 1;
+        for (int64 longest = top.SizeX > top.SizeY ? top.SizeX : top.SizeY; longest > 1;
+             longest >>= 1) {
+            ++count;
+        }
+
+        TArray<FImage> normals;
+        normals.Empty(count);
+        normals.Emplace_GetRef(top);
+        if (count > 1) {
+            ITextureCompressorModule::GenerateMipChain(settings, normals[0], normals, MAX_uint32);
+        }
+
+        const uint32 levels = pg::CompositeDestLevels(one);
+        TArray<FImage> dest;
+        dest.Empty(levels);
+        for (uint32 level = 0; level < levels; ++level) {
+            FImage& mip = dest.Emplace_GetRef(pg::CompositeDestSize(one.destX, level),
+                                              pg::CompositeDestSize(one.destY, level),
+                                              one.destSlices, ERawImageFormat::RGBA32F);
+            pg::GenerateCompositeDest(one, level, &mip.AsRGBA32F()->R);
+        }
+
+        FTextureCompressorProbe module;
+        const bool ok = module.ApplyCompositeTextureToMips(
+            dest, normals, static_cast<uint8>(one.mode), one.power, 0);
+        PutU32(out, ok ? 1u : 0u);
+        PutU32(out, static_cast<uint32>(normals.Num()));
+        for (const FImage& mip : normals.Items) {
+            PutU64(out,
+                   pg::Fnv1a64(mip.RawData.Items.data(),
+                               static_cast<uint64>(mip.GetNumPixels()) * sizeof(FLinearColor)));
+        }
+
+        PutU32(out, levels);
+        if (ok) {
+            for (const FImage& mip : dest.Items) {
+                const FLinearColor* colors = mip.AsRGBA32F();
+                for (int64 texel = 0; texel < mip.GetNumPixels(); ++texel) {
+                    PutF32(out, colors[texel].R);
+                    PutF32(out, colors[texel].G);
+                    PutF32(out, colors[texel].B);
+                    PutF32(out, colors[texel].A);
+                }
+            }
+        }
+    }
+
+    return out;
+}
+
 std::vector<uint8> DownscaleGolden() {
     std::vector<uint8> out = {'R', 'T', 'P', 'S'};
     PutU32(out, DownscaleGoldenVersion);
@@ -327,10 +406,9 @@ std::vector<uint8> DownscaleGolden() {
         settings.bUseNewMipFilter = one.useNewMipFilter;
         int32 sizeX = 0;
         int32 sizeY = 0;
-        (void)GetDownscaleFinalSizeAndClampedDownscale(static_cast<int32>(one.sizeX),
-                                                       static_cast<int32>(one.sizeY),
-                                                       FTextureDownscaleSettings(settings), sizeX,
-                                                       sizeY);
+        (void)GetDownscaleFinalSizeAndClampedDownscale(
+            static_cast<int32>(one.sizeX), static_cast<int32>(one.sizeY),
+            FTextureDownscaleSettings(settings), sizeX, sizeY);
         PutU32(out, static_cast<uint32>(sizeX));
         PutU32(out, static_cast<uint32>(sizeY));
     }
@@ -442,8 +520,8 @@ std::vector<uint8> AdjustGolden() {
 
     PutU32(out, pg::AlphaJudgeCaseCount);
     for (const pg::AlphaJudgeCase& one : pg::AlphaJudgeCases) {
-        pg::AdjustCase adjust = pg::MakeSetCase(pg::AdjustSets[one.adjustSet],
-                                                one.useNewMipFilter, one.hdrSource);
+        pg::AdjustCase adjust =
+            pg::MakeSetCase(pg::AdjustSets[one.adjustSet], one.useNewMipFilter, one.hdrSource);
         adjust.chromaKey = one.chromaKey;
         FTextureBuildSettings settings = AdjustSettings(adjust);
         settings.bComputeBokehAlpha = one.bokeh;
@@ -473,7 +551,8 @@ int main(int argc, char** argv) {
         !WriteFile(directory + "/MipChainGolden.bin", MipChainGolden()) ||
         !WriteFile(directory + "/DecodeGolden.bin", DecodeGolden()) ||
         !WriteFile(directory + "/AdjustGolden.bin", AdjustGolden()) ||
-        !WriteFile(directory + "/DownscaleGolden.bin", DownscaleGolden())) {
+        !WriteFile(directory + "/DownscaleGolden.bin", DownscaleGolden()) ||
+        !WriteFile(directory + "/CompositeGolden.bin", CompositeGolden())) {
         std::fprintf(stderr, "cannot write golden files under %s\n", directory.c_str());
         return 1;
     }

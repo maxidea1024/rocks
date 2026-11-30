@@ -1,5 +1,6 @@
 #include "TextureImportInternal.h"
 
+#include <AssetRuntime/Package.generated.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
@@ -135,6 +136,91 @@ void NormalizeTextureSettings(Texture& texture, TextureDimension dimension,
     }
 }
 
+namespace texture_import {
+
+Result<AssetId> OutermostPackageId(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle object) noexcept {
+    auto outermost = registry.GetOutermost(access, object);
+    if (!outermost) {
+        return Result<AssetId>::Failure(outermost.Error());
+    }
+
+    auto type = registry.AcquireType(access, outermost.Value());
+    if (!type) {
+        return Result<AssetId>::Failure(type.Error());
+    }
+
+    if (!type.Value().IsA(TypeIdOf<Package>())) {
+        return Result<AssetId>::Success(AssetId{});
+    }
+
+    auto package = registry.Resolve<Package>(access, outermost.Value());
+    if (!package) {
+        return Result<AssetId>::Failure(package.Error());
+    }
+
+    auto value = package.Value().Get();
+    if (!value) {
+        return Result<AssetId>::Failure(value.Error());
+    }
+
+    return Result<AssetId>::Success(value.Value()->Id());
+}
+
+} // namespace texture_import
+
+namespace {
+
+// 합성 참조 텍스처의 패키지를 Build 의존으로 더한다(12.18 TP4 — 합성은 참조 원본을 읽는다, 자기
+// 패키지·패키지 밖이면 아님, 부모 hook도 부른다).
+Result<void> TextureBuildDependencies(const AssetTypeHookContext& context,
+                                      AssetDependencySink& sink) noexcept {
+    if (auto base = context.CallBaseBuildDependencies(sink); !base) {
+        return base;
+    }
+
+    ObjectHandle composite;
+    {
+        auto borrowed = context.registry.Resolve<Texture>(context.access, context.object);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        composite = value.Value()->compositeTexture.Handle();
+    }
+
+    if (composite.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    // 같은 패키지(자기 참조 포함)는 바깥 끝 객체로 판정한다 — 복제는 context.asset이 사본 id이고
+    // object는 원본이라 id 비교로는 원본 패키지가 의존으로 붙는다.
+    auto self = context.registry.GetOutermost(context.access, context.object);
+    auto target = context.registry.GetOutermost(context.access, composite);
+    if (!self || !target) {
+        return Result<void>::Failure(!self ? self.Error() : target.Error());
+    }
+
+    if (self.Value() == target.Value()) {
+        return Result<void>::Success();
+    }
+
+    auto id = texture_import::OutermostPackageId(context.registry, context.access, composite);
+    if (!id) {
+        return Result<void>::Failure(id.Error());
+    }
+
+    return id.Value() == context.asset || id.Value().IsNull() ? Result<void>::Success()
+                                                              : sink.Add(id.Value());
+}
+
+} // namespace
+
 Result<void> RegisterTextureTypeHooks(void* state, AssetTypeHookTable& table,
                                       Array<AssetTypeHookRegistration>& tokens) noexcept {
     (void)state;
@@ -144,6 +230,7 @@ Result<void> RegisterTextureTypeHooks(void* state, AssetTypeHookTable& table,
 
     AssetTypeHooks hooks;
     hooks.normalizeSettings = &NormalizeTextureHook;
+    hooks.buildDependencies = &TextureBuildDependencies;
     auto registered = table.Register(TypeIdOf<Texture>(), hooks);
     if (!registered) {
         return Result<void>::Failure(registered.Error());

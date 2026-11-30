@@ -283,6 +283,58 @@ inline FLinearColor operator*(float scalar, const FLinearColor& color) {
     return FLinearColor(color.R * scalar, color.G * scalar, color.B * scalar, color.A * scalar);
 }
 
+// UE FVector(double — NormalizeMip의 GetSafeNormal, Vector.h 2058–2073)와 FVector3f::Size(√((x² +
+// y²) + z²)).
+struct FVector {
+    double X = 0.0;
+    double Y = 0.0;
+    double Z = 0.0;
+
+    FVector(double x, double y, double z) : X(x), Y(y), Z(z) {
+    }
+
+    FVector GetSafeNormal(double tolerance, const FVector& resultIfZero) const {
+        const double squareSum = X * X + Y * Y + Z * Z;
+        if (squareSum == 1.f) {
+            return *this;
+        } else if (squareSum < tolerance) {
+            return resultIfZero;
+        }
+
+        const double scale = 1.0 / std::sqrt(squareSum);
+        return FVector(X * scale, Y * scale, Z * scale);
+    }
+};
+
+struct FVector3f {
+    float X = 0.0f;
+    float Y = 0.0f;
+    float Z = 0.0f;
+
+    FVector3f(float x, float y, float z) : X(x), Y(y), Z(z) {
+    }
+
+    float Size() const {
+        return sqrtf(X * X + Y * Y + Z * Z);
+    }
+};
+
+constexpr float UE_SMALL_NUMBER = SMALL_NUMBER;
+
+// UE ECompositeTextureMode(값 그대로).
+enum ECompositeTextureMode {
+    CTM_Disabled,
+    CTM_NormalRoughnessToRed,
+    CTM_NormalRoughnessToGreen,
+    CTM_NormalRoughnessToBlue,
+    CTM_NormalRoughnessToAlpha,
+};
+
+inline int32 ImageParallelForComputeNumJobsForPixels(int64& pixelsPerJob, int64 pixels) {
+    pixelsPerJob = pixels;
+    return 1;
+}
+
 struct FVector4f {
     float X = 0.0f;
     float Y = 0.0f;
@@ -407,12 +459,29 @@ struct FImage {
         RawData.Items.assign(static_cast<size_t>(x * y * slices) * sizeof(FLinearColor), 0);
     }
 
-    FLinearColor* AsRGBA32F() {
-        return reinterpret_cast<FLinearColor*>(RawData.Items.data());
-    }
+    // UE AsRGBA32F(TArrayView64)처럼 []·GetData를, probe 본문처럼 포인터 변환·->를 둘 다 받는다.
+    struct ColorSpan {
+        FLinearColor* Data;
 
-    const FLinearColor* AsRGBA32F() const {
-        return reinterpret_cast<const FLinearColor*>(RawData.Items.data());
+        FLinearColor& operator[](int64 index) const {
+            return Data[index];
+        }
+
+        FLinearColor* GetData() const {
+            return Data;
+        }
+
+        FLinearColor* operator->() const {
+            return Data;
+        }
+
+        operator FLinearColor*() const {
+            return Data;
+        }
+    };
+
+    ColorSpan AsRGBA32F() const {
+        return ColorSpan{reinterpret_cast<FLinearColor*>(const_cast<uint8*>(RawData.Items.data()))};
     }
 
     int64 GetNumPixels() const {
@@ -476,9 +545,8 @@ struct FImageView {
     FImageView() = default;
 
     FImageView(const FImage& image)
-        : SizeX(image.SizeX), SizeY(image.SizeY), NumSlices(image.NumSlices),
-          Format(image.Format), GammaSpace(image.GammaSpace),
-          RawData(const_cast<uint8*>(image.RawData.Items.data())) {
+        : SizeX(image.SizeX), SizeY(image.SizeY), NumSlices(image.NumSlices), Format(image.Format),
+          GammaSpace(image.GammaSpace), RawData(const_cast<uint8*>(image.RawData.Items.data())) {
     }
 
     int64 GetNumPixels() const {

@@ -149,6 +149,13 @@ ROCKS_TEXTURETOOLS_API Result<void>
 GenerateMipChain(Allocator& allocator, const MipChainParams& params, const Level& base,
                  uint32 depth, Array<Level>& out,
                  const TextureBuildExecution& execution = {}) noexcept;
+// source를 같은 크기로 kernel 필터한다(UE GenerateTopMip — 배율 1, 주소는 MipAddressFor(params), 색
+// 이동 보정·unfiltered·새 경로는 params 값, 12.18 TP4 합성 법선의 top mip). 오류: 할당 실패, 병렬
+// 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void>
+FilterTopMip(Allocator& allocator, const MipChainParams& params,
+             const build_kernel::MipKernel& kernel, const Level& source, Level& out,
+             const TextureBuildExecution& execution = {}) noexcept;
 // source 각 평면을 반으로 줄인다(UE 옛 경로 Downscale의 2× 단계 — Clamp 주소·커널 2 평균,
 // unfiltered면 점 표본, 12.18 TP3). 오류: 할당 실패, 병렬 실행 오류.
 Result<void> HalveClamped(Allocator& allocator, const Level& source, bool unfiltered, Level& out,
@@ -229,6 +236,26 @@ ROCKS_TEXTURETOOLS_API Result<void> Downscale(Allocator& allocator, Level& level
                                               const TextureBuildExecution& execution = {}) noexcept;
 
 } // namespace build_downscale
+
+namespace build_composite {
+
+// 합성 법선 사슬의 mip 설정이다(UE BuildTexture DefaultSettings — 커널 6·sharpen −3.5·평균 사슬
+// 없음·색 이동 보정 없음·Wrap, 새 경로는 본 텍스처 값 — 12.18 TP4).
+ROCKS_TEXTURETOOLS_API build_mips::MipChainParams NormalChainParams(bool useNewMipFilter) noexcept;
+// 선형화한 합성 원본 source로 법선 사슬을 만든다(UE BuildTextureMips DefaultSettings — 정규화 →
+// GenerateTopMip(커널 7·배율 1) → GenerateMipChain, 1×1까지). source는 정규화된다. 오류: 할당 실패,
+// 병렬 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void>
+BuildNormalChain(Allocator& allocator, Level& source, bool useNewMipFilter, Array<Level>& out,
+                 const TextureBuildExecution& execution = {}) noexcept;
+// 대상 사슬 dest의 모드 채널에 Toksvig roughness를 쓴다(UE ApplyCompositeTextureToMips — 같은 크기
+// 법선 mip을 찾고 없으면 늘림). 오류: 늘림인데 slice ≠ 1 Unsupported, 모드 Disabled·빈 사슬
+// InvalidArgument, 할당 실패.
+ROCKS_TEXTURETOOLS_API Result<void> ApplyComposite(Allocator& allocator, Array<Level>& dest,
+                                                   const Array<Level>& normals,
+                                                   TextureCompositeMode mode, float power) noexcept;
+
+} // namespace build_composite
 
 namespace build_encode {
 

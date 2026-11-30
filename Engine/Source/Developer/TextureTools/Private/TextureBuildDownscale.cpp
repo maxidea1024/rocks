@@ -1,4 +1,5 @@
 #include "TextureBuildSteps.h"
+#include "TextureUeMath.h"
 
 #include <math.h>
 
@@ -20,18 +21,6 @@ constexpr float HalvingRatio = 2.0f;
 // 옛 경로 Sharpen 커널 크기와 단계당 sharpen이다(TCM 1658–1662).
 constexpr uint32 LegacySharpenKernelSize = 8;
 constexpr float LegacySharpenStep = 0.2f;
-
-float UeMinFloat(float a, float b) noexcept {
-    return a < b ? a : b;
-}
-
-float UeMaxFloat(float a, float b) noexcept {
-    return b < a ? a : b;
-}
-
-float UeClampFloat(float value, float low, float high) noexcept {
-    return UeMaxFloat(UeMinFloat(value, high), low);
-}
 
 // UE RoundToInt(float) = FloorToInt32(F + 0.5f)·CeilToInt(float).
 int32 UeRoundToInt(float value) noexcept {
