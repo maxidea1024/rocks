@@ -760,7 +760,7 @@ TEST(AssetService_Lifecycle) {
     }
 
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(fileRoot.Root()));
+    REQUIRE(layout.Initialize(fileRoot.Root(), StringView()));
     AssetServiceConfig physical = ServiceConfig(env, project, hooks);
     physical.packages.files = &platform::PhysicalFileSystem();
     AssetService onFile(env.allocator, layout, physical);

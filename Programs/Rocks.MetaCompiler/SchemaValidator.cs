@@ -785,6 +785,13 @@ internal static partial class SchemaValidator
                         "that holds it, events are not values, and editor-only fields are not in game builds.").At(field.Site);
                 }
 
+                // Getter는 클래스 필드만이다(Docs/Design/ChangeNotification.ko.md CN-D25 — struct 값은 담은 필드의 getter로 읽는다).
+                if (field.Spec.Getter.Length != 0 && model.IsStruct)
+                {
+                    throw new MetadataException($"{field.Owner}::{field.Name}: Getter cannot apply to a struct member", "RMC2905",
+                        "Put the Getter on the class field that holds the struct; reflection reads the whole struct through it.").At(field.Site);
+                }
+
                 if (field.IsEvent)
                 {
                     continue;
@@ -1310,6 +1317,22 @@ internal static partial class SchemaValidator
             {
                 throw new MetadataException($"{field.Owner}::{field.Name}: a ReadOnly field without a ROCKS_SETTER cannot be ScriptWritable", "RMC2603",
                     "Reflection writes refuse ReadOnly fields without a setter; use ScriptReadOnly, remove ReadOnly, or declare ROCKS_SETTER for the field.").At(field.Site);
+            }
+
+            // Getter의 대상이다(CN-D25 — RMC2905): 이벤트·bitfield·Registry 참조를 담는 필드(상자에 담을 수 없다)는 거부한다. setter 유무는
+            // 묻지 않는다(setter 없는 getter 필드의 변경은 getter 값 상자에서 연산해 메모리에 붙인다 — UE와 같다).
+            foreach (FieldModel field in model.OwnFields.Where(own => own.Spec.Getter.Length != 0))
+            {
+                string? refused = field.IsEvent ? "an Event field" : field.Bitfield ? "a bitfield"
+                    : field.IsObjectReferenceFieldKind || field.IsRegistryContainer(Find) || (field.StructTarget && Find(field.Reference!).ContainsStrongReference)
+                        ? "a field that holds Registry references (ObjectRef, ObjectRefArray, ObjectRefMap, StructRefArray or a reference struct)" : null;
+                if (refused is not null)
+                {
+                    throw new MetadataException($"{field.Owner}::{field.Name}: Getter cannot target {refused}", "RMC2905",
+                        field.IsEvent ? "Events are not values; bind them with ScriptAssignable or the event API."
+                        : field.Bitfield ? "A bitfield has no member pointer; read it in code."
+                        : "Registry reference fields cannot be copied into a detached value; read the reference through the field itself.").At(field.Site);
+                }
             }
 
             foreach (FieldModel field in model.OwnFields.Where(own => own.Spec.Apply.Length != 0))

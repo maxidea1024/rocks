@@ -1,10 +1,12 @@
 #include "DemoLog.h"
+#include "DemoRasterImages.h"
 #include "DockWindows.h"
 
 #include <UiFramework/Layout/VerticalStack.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
+#include <PlatformWindow/ScreenPixel.h>
 
 namespace rocks::ui {
 
@@ -77,6 +79,25 @@ DockWindows::Surface::Surface(Allocator& allocator, UiRenderer& uiRenderer,
     if (pointer) {
         cursor = Move(pointer.Value());
         (void)app.SetCursorService(cursor);
+    }
+
+    // 스포이드가 OS 커서 아래 화소를 읽는다(25.8절). 읽을 수 없는 플랫폼은 달지 않는다(버튼
+    // 비활성).
+    if (platform::CanReadScreenPixels()) {
+        auto screen = SharedPtr<DemoScreenColor>::TryMake(allocator);
+        Result<void> attached =
+            screen ? Result<void>::Success() : Result<void>::Failure(screen.Error());
+        if (attached) {
+            screenColor = Move(screen.Value());
+            attached = app.SetScreenColorService(screenColor);
+        }
+
+        if (!attached) {
+            Log::Warning(LogUiDemo,
+                         "The screen color service could not be attached ({Error}); the eye "
+                         "dropper is disabled",
+                         ErrorCodeName(attached.Error()));
+        }
     }
 }
 
@@ -399,6 +420,7 @@ Result<void> DockWindows::FloatTab(Surface& source, StringView id, Vec2) noexcep
         return Result<void>::Failure(window.Error());
     }
 
+    ApplyEyeDropperCursor(*window.Value(), eyeDropperCursor_);
     auto area = SharedPtr<DockManager>::TryMake(allocator_, allocator_);
     if (!area) {
         return Result<void>::Failure(area.Error());
@@ -687,8 +709,10 @@ void DockWindows::SetFrameStats(bool enabled) noexcept {
     submitStats_.SetEnabled(enabled);
 }
 
-void DockWindows::SetWindowIcons(Span<const platform::WindowIconImage> icons) noexcept {
+void DockWindows::SetWindowImages(Span<const platform::WindowIconImage> icons,
+                                  Span<const platform::WindowIconImage> eyeDropperCursor) noexcept {
     windowIcons_ = icons;
+    eyeDropperCursor_ = eyeDropperCursor;
 }
 
 uint32 DockWindows::IdleWaitMilliseconds() const noexcept {

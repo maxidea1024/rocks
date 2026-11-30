@@ -239,7 +239,8 @@ Result<BehaviorPage> BuildBehaviorPage(GalleryContext& context) noexcept {
                                       {"ResizeNWSE", input::MouseCursor::ResizeNorthWestSouthEast},
                                       {"ResizeNESW", input::MouseCursor::ResizeNorthEastSouthWest},
                                       {"Unavailable", input::MouseCursor::Unavailable},
-                                      {"Wait", input::MouseCursor::Wait}};
+                                      {"Wait", input::MouseCursor::Wait},
+                                      {"EyeDropper", input::MouseCursor::EyeDropper}};
         constexpr usize CursorsPerRow = 6;
         for (usize first = 0; first < sizeof(Cursors) / sizeof(Cursors[0]);
              first += CursorsPerRow) {

@@ -2,6 +2,7 @@
 
 #include <HostConfig/HostSettings.h>
 #include <Platform/File.h>
+#include <UiRender/GeneratedUiImages.h>
 #include <UiRender/VectorImageAtlas.h>
 
 namespace rocks::ui {
@@ -74,7 +75,19 @@ Result<usize> RegisterEngineIcons(VectorImageAtlas& atlas) noexcept {
         engine[length++] = byte;
     }
 
-    return atlas.RegisterDirectory(platform::PhysicalFileSystem(), StringView(engine, length));
+    auto registered =
+        atlas.RegisterDirectory(platform::PhysicalFileSystem(), StringView(engine, length));
+    if (!registered) {
+        return registered;
+    }
+
+    // 색상환처럼 화소를 계산하는 엔진 그림도 함께 등록한다(Docs/Design/UiToolkit 25.2절).
+    auto generated = RegisterGeneratedUiImages(atlas);
+    if (!generated) {
+        return Result<usize>::Failure(generated.Error());
+    }
+
+    return Result<usize>::Success(registered.Value() + generated.Value());
 }
 
 } // namespace rocks::ui

@@ -1,6 +1,9 @@
 #pragma once
 
+#include "MaterialCookLog.h"
+
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
@@ -10,14 +13,16 @@
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/ParameterKey.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/AssetId.h>
 
-// 쿠킹 파라미터 표다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계 — UE cached expression data의
-// 파라미터 목록). 번역 값의 출처마다 소유 그래프의 같은 parameterId 파라미터 노드를 모두 값
+// 쿠킹 파라미터 표다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계·리뷰 반영 — UE cached expression
+// data의 파라미터 목록). 번역 값의 출처마다 소유 그래프의 같은 parameterId 파라미터 노드를 모두 값
 // hook으로 읽어 대조하고(다르면 충돌 — 기본값은 semantic hash 밖이라 적중이면 번역의 충돌 진단이
-// 돌지 않는다), custom primitive data 파라미터를 그래프에서 훑어 넣고, ParameterKey 순으로
-// 정렬한다.
+// 돌지 않는다), custom primitive data 파라미터를 그래프에서 훑어 넣는다. 문서마다 파라미터 노드를
+// 한 번만 훑어 parameterId 순 목록으로 두고 출처마다 이진 탐색한다. 항목은 늘 CompareParameterKeys
+// 순이다(키 순 삽입).
 namespace rocks::detail {
 
 // 표 입력이다(모두 빌린다).
@@ -33,21 +38,19 @@ class ParameterTable {
 public:
     explicit ParameterTable(Allocator& allocator) noexcept;
 
-    // 출처 하나의 파라미터를 더한다(같은 키면 값이 같아야 한다). 충돌이면 true다. 오류: 소유
-    // 그래프에 그 parameterId 노드가 없거나 hook이 읽지 못함(번역이 이미 읽은 노드라 생기지 않는다)
-    // InvalidArgument, 할당 실패.
+    // 출처 하나의 파라미터를 더한다(같은 키면 값이 같아야 한다 — 이름이 대소문자만 다르면 byte
+    // 순으로 작은 이름). 충돌이면 true다(소유 에셋·parameterId·이름을 영어 Log Error로 남긴다).
+    // 오류: 소유 그래프가 없거나 그 parameterId 노드가 없음 InvalidArgument, 파라미터 노드
+    // 속성·hook 읽기 실패·커브가 atlas에 없음 InvalidArgument(원인 Log Error), 할당 실패.
     Result<bool> AddOrigin(const ParameterTableInputs& inputs,
                            const material::IrParameterOrigin& origin) noexcept;
 
     // 루트·모은 그래프의 custom primitive data 파라미터를 더한다(IR 파라미터를 만들지 않으므로 —
     // UE GatherDefaultCustomPrimitiveDataParametersFromMaterials가 머티리얼에서 찾는다). 충돌이면
-    // true다. 오류: 할당 실패.
+    // true다. 오류: AddOrigin과 같은 읽기 실패, 할당 실패.
     Result<bool> AddPrimitiveData(const ParameterTableInputs& inputs) noexcept;
 
-    // ParameterKey 순으로 정렬한다(AddOrigin·AddPrimitiveData를 다 부른 뒤).
-    void Sort() noexcept;
-
-    // 출처의 표 번호다(없으면 NoMaterialReference).
+    // 출처의 표 번호다(없으면 NoMaterialReference — 키 사본 없이 이진 탐색, 할당하지 않는다).
     uint32 IndexOf(const ParameterTableInputs& inputs,
                    const material::IrParameterOrigin& origin) const noexcept;
 
@@ -83,14 +86,61 @@ private:
         Guid texture;
     };
 
-    // key의 항목 번호다(없으면 Size()).
-    usize Find(const material::ParameterKey& key) const noexcept;
+    // 문서 하나에서 읽은 파라미터 노드 하나다(기본값은 ResolveParameterDefaults를 거친 값).
+    struct NodeValue {
+        explicit NodeValue(Allocator& allocator) noexcept : name(allocator) {
+        }
 
-    // entry를 더하거나(새 키) 같은 키 항목과 대조한다(다르면 충돌 true).
-    Result<bool> Merge(Entry&& entry) noexcept;
+        NodeValue(NodeValue&&) noexcept = default;
+        NodeValue& operator=(NodeValue&&) noexcept = default;
+        NodeValue(const NodeValue&) = delete;
+        NodeValue& operator=(const NodeValue&) = delete;
+
+        Guid parameterId;
+        String name;
+        material::MaterialParameterType type = material::MaterialParameterType::Scalar;
+        int32 primitiveDataIndex = material::NoPrimitiveDataIndex;
+        double defaults[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
+        Guid texture;
+        // 커브 atlas 행 기본값을 정하지 못했다(커브가 atlas에 없음 — 표에 합칠 때 실패한다, 연결
+        // 안 된 노드는 번역도 보지 않으므로 훑기에서는 실패하지 않는다).
+        bool curveMissing = false;
+        Guid node;
+        Guid curve;
+        Guid atlas;
+    };
+
+    // 문서 하나를 훑은 결과다(nodes는 parameterId 순).
+    struct DocumentScan {
+        explicit DocumentScan(Allocator& allocator) noexcept : nodes(allocator) {
+        }
+
+        DocumentScan(DocumentScan&&) noexcept = default;
+        DocumentScan& operator=(DocumentScan&&) noexcept = default;
+        DocumentScan(const DocumentScan&) = delete;
+        DocumentScan& operator=(const DocumentScan&) = delete;
+
+        const nodegraph::GraphDocument* document = nullptr;
+        Array<NodeValue> nodes;
+    };
+
+    // 키 부품의 삽입 위치(같거나 큰 첫 항목 번호)다.
+    usize LowerBound(AssetId owner, Guid parameterId, material::ParameterScopeKind kind, Guid layer,
+                     Span<const Guid> callPath) const noexcept;
+
+    // document를 훑은 결과다(처음이면 훑어 둔다). owner는 Log용 소유 에셋이다.
+    Result<const DocumentScan*> Scan(const ParameterTableInputs& inputs,
+                                     const nodegraph::GraphDocument& document,
+                                     AssetId owner) noexcept;
+
+    // node를 키 부품의 항목으로 더하거나 같은 키 항목과 대조한다(다르면 충돌 true와 Log Error).
+    Result<bool> Merge(const ParameterTableInputs& inputs, const NodeValue& node, AssetId owner,
+                       material::ParameterScopeKind kind, Guid layer,
+                       Span<const Guid> callPath) noexcept;
 
     Allocator* allocator_;
     Array<Entry> entries_;
+    Array<DocumentScan> scans_;
 };
 
 template <class TextureIndex>
@@ -123,6 +173,10 @@ Result<void> ParameterTable::Emit(NamePool& names, TextureIndex&& textureIndex,
         if (entry.type == material::MaterialParameterType::Texture && !(entry.texture == Guid{})) {
             info.texture = textureIndex(entry.texture);
             if (info.texture == material::NoMaterialReference) {
+                Log::Error(LogMaterialCook,
+                           "The default texture {Texture} of parameter {Name} is not in the "
+                           "material's referenced textures",
+                           entry.texture, entry.name.View());
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
         }

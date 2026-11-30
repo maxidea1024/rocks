@@ -223,7 +223,7 @@ TEST(Renderer_ViewHistoryAndViewConstants) {
     RendererFramePacket packet;
     packet.scene = Scene;
     packet.views = Span<const ViewDesc>(&desc, 1);
-    REQUIRE(renderer.ApplyFrame(packet));
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
     REQUIRE(renderer.Views().Size() == 1);
     CHECK(renderer.Views()[0].historyReset);
     CHECK(renderer.Views()[0].constants.prevCameraPositionHigh.x == 1.0f);
@@ -231,7 +231,7 @@ TEST(Renderer_ViewHistoryAndViewConstants) {
 
     desc.cameraLocation = Vec3d(5.0, 2.0, 3.0);
     desc.time = 2.0f;
-    REQUIRE(renderer.ApplyFrame(packet));
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
     const render::ViewConstants& second = renderer.Views()[0].constants;
     CHECK(!renderer.Views()[0].historyReset);
     CHECK(second.cameraPositionHigh.x == 5.0f && second.prevCameraPositionHigh.x == 1.0f);
@@ -240,7 +240,7 @@ TEST(Renderer_ViewHistoryAndViewConstants) {
 
     desc.cut = true;
     desc.cameraLocation = Vec3d(9.0, 2.0, 3.0);
-    REQUIRE(renderer.ApplyFrame(packet));
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
     CHECK(renderer.Views()[0].historyReset);
     CHECK(renderer.Views()[0].constants.prevCameraPositionHigh.x == 9.0f);
     desc.cut = false;
@@ -248,27 +248,27 @@ TEST(Renderer_ViewHistoryAndViewConstants) {
     // view 없는 적용 하나 뒤에는 이전 = 현재다.
     RendererFramePacket empty;
     empty.scene = Scene;
-    REQUIRE(renderer.ApplyFrame(empty));
+    REQUIRE(renderer.ApplyFrame(empty, renderer.FrameNumber() + 1));
     CHECK(renderer.Views().IsEmpty());
-    REQUIRE(renderer.ApplyFrame(packet));
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
     CHECK(renderer.Views()[0].historyReset);
 
     // 버림: IdleFrames보다 많이 오지 않으면 history가 사라진다.
     CHECK(renderer.ViewHistoryCount() == 1);
     for (uint32 frame = 0; frame <= renderer.ViewHistoryIdleFrames(); ++frame) {
-        REQUIRE(renderer.ApplyFrame(empty));
+        REQUIRE(renderer.ApplyFrame(empty, renderer.FrameNumber() + 1));
     }
 
     CHECK(renderer.ViewHistoryCount() == 0);
 
     // 버림 경계: 마지막 적용 뒤 IdleFrames번까지는 남고 IdleFrames + 1번째에 버린다.
-    REQUIRE(renderer.ApplyFrame(packet));
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
     for (uint32 frame = 0; frame < renderer.ViewHistoryIdleFrames(); ++frame) {
-        REQUIRE(renderer.ApplyFrame(empty));
+        REQUIRE(renderer.ApplyFrame(empty, renderer.FrameNumber() + 1));
     }
 
     CHECK(renderer.ViewHistoryCount() == 1);
-    REQUIRE(renderer.ApplyFrame(empty));
+    REQUIRE(renderer.ApplyFrame(empty, renderer.FrameNumber() + 1));
     CHECK(renderer.ViewHistoryCount() == 0);
 
     // 검사를 통과한 극단 입력(아주 작은 화각)은 Fatal이 아니라 그 view만 뺀다.
@@ -277,7 +277,7 @@ TEST(Renderer_ViewHistoryAndViewConstants) {
     RendererFramePacket extremePacket;
     extremePacket.scene = Scene;
     extremePacket.views = Span<const ViewDesc>(&extreme, 1);
-    REQUIRE(renderer.ApplyFrame(extremePacket));
+    REQUIRE(renderer.ApplyFrame(extremePacket, renderer.FrameNumber() + 1));
     CHECK(renderer.Views().IsEmpty());
     CHECK(renderer.ViewContractViolations() == 1);
 
@@ -287,7 +287,7 @@ TEST(Renderer_ViewHistoryAndViewConstants) {
     RendererFramePacket mixed;
     mixed.scene = Scene;
     mixed.views = Span<const ViewDesc>(views, 3);
-    REQUIRE(renderer.ApplyFrame(mixed));
+    REQUIRE(renderer.ApplyFrame(mixed, renderer.FrameNumber() + 1));
     CHECK(renderer.Views().Size() == 1);
     CHECK(renderer.ViewContractViolations() == 3);
 }
@@ -308,8 +308,8 @@ TEST(Renderer_ViewHistoryPerSceneAndPreviousMatrices) {
     RendererFramePacket b;
     b.scene = Other;
     b.views = Span<const ViewDesc>(&first, 1);
-    REQUIRE(renderer.ApplyFrame(a));
-    REQUIRE(renderer.ApplyFrame(b));
+    REQUIRE(renderer.ApplyFrame(a, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.ApplyFrame(b, renderer.FrameNumber() + 1));
     const shader::ShaderFloat4x4 firstClip = renderer.Views()[0].constants.translatedWorldToClip;
     const shader::ShaderFloat4x4 firstProjection = renderer.Views()[0].constants.viewToClip;
     const shader::ShaderFloat4 firstTan = renderer.Views()[0].constants.tanAndInvTanHalfFov;
@@ -319,9 +319,9 @@ TEST(Renderer_ViewHistoryPerSceneAndPreviousMatrices) {
     second.horizontalFov = math::DegreesToRadians(60.0);
     a.views = Span<const ViewDesc>(&second, 1);
     b.views = Span<const ViewDesc>(&second, 1);
-    REQUIRE(renderer.ApplyFrame(a));
+    REQUIRE(renderer.ApplyFrame(a, renderer.FrameNumber() + 1));
     CHECK(!renderer.Views()[0].historyReset);
-    REQUIRE(renderer.ApplyFrame(b));
+    REQUIRE(renderer.ApplyFrame(b, renderer.FrameNumber() + 1));
     const render::ViewConstants& constants = renderer.Views()[0].constants;
     CHECK(!renderer.Views()[0].historyReset);
     bool samePrevious = true;

@@ -26,11 +26,12 @@ namespace rocks {
 
 // 캐시 파일 이름이다(Intermediate 아래).
 inline constexpr StringView AssetIndexCacheFileName = "AssetIndex.cache";
-// 형식 버전(헤더·본문 배치)이다.
-inline constexpr uint32 AssetIndexCacheFormatVersion = 1;
+// 형식 버전(헤더·본문 배치)이다. 2: 헤더에 마운트 루트 SHA-256(4.7절 EC1a).
+inline constexpr uint32 AssetIndexCacheFormatVersion = 2;
 // 항목 스키마 버전(본문 항목의 칸)이다. AssetIndexEntry·요약 칸이 바뀌면 올린다.
-// 2: 요약의 출력 수가 출력 id 목록이 됐다(7.1절 17 A2e4). 4: export 타입 목록(A5c).
-inline constexpr uint32 AssetIndexCacheSchemaVersion = 4;
+// 2: 요약의 출력 수가 출력 id 목록이 됐다(7.1절 17 A2e4). 4: export 타입 목록(A5c). 5: 항목
+// 마운트(4.7절 EC1a).
+inline constexpr uint32 AssetIndexCacheSchemaVersion = 5;
 // 판정 의미 버전이다. 색인 판정 규칙(ReadPackageIndex·ImportRecord·Tags 파서·ImportOwner 대조·
 // 논리 경로 규칙)을 바꾸면 올린다 — 도구 빌드 ID는 키가 아니므로(7.1절 16).
 inline constexpr uint32 AssetIndexCacheSemanticVersion = 1;
@@ -52,6 +53,9 @@ struct AssetIndexCacheKey {
     Sha256Digest customVersions{};
     // 이름 정규화 파일 시스템인지다(FileSystemNormalizesNames — 비 NFC 이름 판정이 기댄다).
     bool normalizesNames = FileSystemNormalizesNames;
+    // 마운트별 콘텐츠 루트 절대 경로의 SHA-256이다(4.7절 4 — `--engine-dir`·엔진 checkout이
+    // 바뀌면 같은 상대 이름·크기·시각이어도 다시 읽는다). 레이아웃 없는 키는 0이다.
+    Sha256Digest roots{};
 
     friend bool operator==(const AssetIndexCacheKey&, const AssetIndexCacheKey&) noexcept = default;
 };
@@ -59,6 +63,10 @@ struct AssetIndexCacheKey {
 // options(색인 읽기 옵션)의 캐시 키다.
 ROCKS_ASSETDATABASE_API AssetIndexCacheKey
 MakeAssetIndexCacheKey(const PackageReadOptions& options) noexcept;
+
+// options와 layout(마운트 루트 — roots 칸)의 캐시 키다(Load·WriteAssetIndexCache가 쓴다).
+ROCKS_ASSETDATABASE_API AssetIndexCacheKey
+MakeAssetIndexCacheKey(const PackageReadOptions& options, const ProjectLayout& layout) noexcept;
 
 // 캐시 항목이다(진단 없이 색인된 파일 하나).
 struct AssetIndexCacheEntry {
@@ -70,7 +78,8 @@ struct AssetIndexCacheEntry {
     AssetIndexCacheEntry(AssetIndexCacheEntry&&) noexcept = default;
     AssetIndexCacheEntry& operator=(AssetIndexCacheEntry&&) noexcept = default;
 
-    // Content 상대 OS 이름(색인 항목의 fileName과 같은 철자)이다.
+    // 마운트와 그 Content 상대 OS 이름(색인 항목의 mount·fileName과 같다)이다.
+    AssetMount mount = AssetMount::Game;
     String fileName;
     PackageFingerprint fingerprint{};
     AssetId id{};
@@ -105,8 +114,8 @@ public:
     // 지점). 오류: 할당 실패.
     Result<bool> Parse(Span<const uint8> bytes, const AssetIndexCacheKey& key) noexcept;
 
-    // fileName·fingerprint가 같은 항목이다(없으면 null).
-    const AssetIndexCacheEntry* Find(StringView fileName,
+    // mount·fileName·fingerprint가 같은 항목이다(없으면 null).
+    const AssetIndexCacheEntry* Find(AssetMount mount, StringView fileName,
                                      const PackageFingerprint& fingerprint) const noexcept;
 
     usize Count() const noexcept {
@@ -124,7 +133,7 @@ public:
 
 private:
     Allocator* allocator_;
-    // 파일 이름 byte 순(엄격 증가 — Find 이진 검색)이다.
+    // (마운트, 파일 이름 byte) 순(엄격 증가 — Find 이진 검색)이다.
     Array<AssetIndexCacheEntry> entries_;
     Sha256Digest toolBuildId_{};
 };

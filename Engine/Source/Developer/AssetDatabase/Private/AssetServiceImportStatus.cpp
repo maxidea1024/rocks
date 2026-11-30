@@ -92,7 +92,7 @@ Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& ou
     const AssetId id = entry->id;
     // 파일의 ImportRecord 칸만 읽는다(부분 읽기 — 헤더·섹션 표·고른 섹션).
     String file(allocator);
-    Result<void> step = file.TryAppend(layout_->ContentDirectory());
+    Result<void> step = file.TryAppend(layout_->ContentDirectory(entry->mount));
     if (step) {
         step = file.TryAppend("/");
     }

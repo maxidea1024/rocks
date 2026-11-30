@@ -81,6 +81,11 @@ void Window::PublishRegionMap(const input::WindowRegionMap&) noexcept {
 void Window::SetMouseCursor(input::MouseCursor) noexcept {
 }
 
+Result<void> Window::SetCursorImages(input::MouseCursor, Span<const WindowIconImage>,
+                                     Vec2) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<void> Window::SetCursorVisible(bool) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }

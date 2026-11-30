@@ -100,7 +100,7 @@ TEST(UnrealExchange_IndexLookup) {
     REQUIRE(AddPackage(env, project, "V.rasset", 22, Span<const PackageTagInput>(vTags)));
     REQUIRE(AddPackage(env, project, "W.rasset", 23, Span<const PackageTagInput>(wTags)));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     AssetIndex index(env.allocator, layout);
     REQUIRE(index.Rebuild(platform::PhysicalFileSystem(), PackageReadOptions{}));
     REQUIRE(index.Count() == 15);

@@ -53,9 +53,9 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     processors.material.SetFormats(processors.formats.View());
     processors.material.SetBundleTable(&processors.bundles);
     if (!processors.binding) {
-        auto binding = UniquePtr<MaterialCookRunBinding>::TryMake(processors.formats.GetAllocator(),
-                                                                  MaterialCookShaderBundles(),
-                                                                  &processors.bundles, nullptr);
+        auto binding = UniquePtr<MaterialCookRunBinding>::TryMake(
+            processors.formats.GetAllocator(), MaterialCookShaderBundles(), &processors.bundles,
+            nullptr, processors.formats.View());
         if (!binding) {
             return Result<void>::Failure(binding.Error());
         }

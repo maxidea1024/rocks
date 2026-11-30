@@ -1225,6 +1225,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MaterialShaderSetMissing";
     case AssetDiagnosticCode::MaterialStaticVariantPending:
         return "MaterialStaticVariantPending";
+    case AssetDiagnosticCode::MaterialDefaultIncomplete:
+        return "MaterialDefaultIncomplete";
+    case AssetDiagnosticCode::DownscaleIgnored:
+        return "DownscaleIgnored";
     }
 
     return "Unknown";
@@ -1247,6 +1251,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::CurveTableUnusedRows:
     case AssetDiagnosticCode::MaterialTranslationWarning:
     case AssetDiagnosticCode::MaterialStaticVariantPending:
+    case AssetDiagnosticCode::DownscaleIgnored:
     case AssetDiagnosticCode::NotDurable:
     case AssetDiagnosticCode::NonFiniteAttribute:
     case AssetDiagnosticCode::UvOutOfRange:

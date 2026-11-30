@@ -3,6 +3,7 @@
 #include <UiCore/Styles/ButtonStyle.h>
 #include <UiCore/Styles/CheckBoxStyle.h>
 #include <UiCore/Styles/ComboBoxStyle.h>
+#include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
@@ -144,6 +145,22 @@ ROCKS_UICORE_API const SpinBoxStyle& DefaultSpinBoxStyle() noexcept;
 // 어두운 숫자 입력 칸이다(UE "NumericEntrySpinBox_Dark" — 632–640행: 활성 바탕 없음(올림을 쓴다),
 // 채움 활성 RB(Hover, 4)·보통 RB(Secondary, 4), 글자 여백 0).
 ROCKS_UICORE_API const SpinBoxStyle& DefaultDarkNumericEntrySpinBoxStyle() noexcept;
+
+// 색 선택 반경·외곽선·선택자 크기다(UE ColorPicker.* — InputFocusRadius 4, 1 px, Circle 8×8,
+// RecessedBackground 8).
+inline constexpr float ColorPickerCornerRadius = 4.0f;
+inline constexpr float ColorPickerRecessedRadius = 8.0f;
+inline constexpr float ColorPickerOutlineThickness = 1.0f;
+inline constexpr Vec2 ColorPickerSelectorSize{8.0f, 8.0f};
+// 견본 버튼 덮개 색이다(UE ColorPreviewButton (0,0,0,0.4)).
+inline constexpr LinearColor ColorPreviewOverlay{0.0f, 0.0f, 0.0f, 0.4f};
+// 기본 색 선택 스타일이다(UE StarshipCoreStyle 2040–2159행: 입력 테두리 투명 + InputOutline·
+// Primary·Hover 1 px 반경 4, MultipleValuesBackground RB(Input, 4), RecessedBackground RB(Recessed,
+// 8), AddButton 투명 + DropdownOutline(올림 Hover2), DeleteButton 투명(올림 DropdownOutline),
+// ThemesComboButton RB(Dropdown, 4, Input, 1), HexMode RB(Panel, 4, Panel, 1), 선택자 흰 원
+// 8×8(검정 외곽선 1 — UE Circle 그림 대신), "ColorSlider.SpinBox" = 기본 숫자 칸에 바탕
+// Input·외곽선 없음).
+ROCKS_UICORE_API const ColorPickerStyle& DefaultColorPickerStyle() noexcept;
 
 // 편집 글자 상자의 반경·여백이다(UE "NormalEditableTextBox" — StarshipCoreStyle.cpp 1364–1378행:
 // RB(…, InputFocusRadius 4, …), Padding (8, 3, 8, 4)).

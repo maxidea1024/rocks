@@ -62,7 +62,7 @@ struct DuplicateScene {
     }
 
     static StringView Initialized(ProjectLayout& layout, const TempProject& project) noexcept {
-        return layout.Initialize(project.Root()) ? layout.Root() : project.Root();
+        return layout.Initialize(project.Root(), StringView()) ? layout.Root() : project.Root();
     }
 
     AssetServiceConfig Config(AssetEnv& env) noexcept {
@@ -616,7 +616,7 @@ TEST(AssetDuplicate_NativePathLimit) {
     String root(env.allocator);
     REQUIRE(MakeDeepRoot(project, rootBytes, root));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(root.View()));
+    REQUIRE(layout.Initialize(root.View(), StringView()));
     MemoryFileSystem files(env.allocator, layout.Root());
     REQUIRE(files.Ready() && files.AddDirectory("Content") && files.AddDirectory("Config") &&
             files.AddFile("Content/Leaf.rasset", sources.leaf.View()));
@@ -723,7 +723,7 @@ TEST(AssetDuplicate_RealDisk) {
     REQUIRE(WriteContentFile(env.allocator, project, "Base.rasset", sources.base.View()));
     REQUIRE(WriteContentFile(env.allocator, project, "Derived.rasset", sources.derived.View()));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     AssetDatabaseLock lock;
     REQUIRE(lock.Acquire(layout, 0));
     AssetTypeHookTable hooks(env.allocator, env.types);

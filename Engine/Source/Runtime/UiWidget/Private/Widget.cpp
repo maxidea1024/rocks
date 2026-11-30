@@ -37,7 +37,7 @@ Result<SharedPtr<Element>> Widget::TakeElement(ObjectRegistry& objects) noexcept
             (void)built.Value()->SetRenderTransform(affine.Value(), renderPivot_);
         }
 
-        if (cursorOverride_ <= static_cast<uint8>(input::MouseCursor::Wait)) {
+        if (cursorOverride_ <= static_cast<uint8>(input::LastMouseCursor)) {
             built.Value()->SetCursorOverride(static_cast<input::MouseCursor>(cursorOverride_));
         }
 

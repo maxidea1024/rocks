@@ -30,10 +30,17 @@ Renderer::~Renderer() {
     }
 }
 
-Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
+Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
     viewCount_ = 0;
     instanceIndices_.Clear();
     sceneConstants_ = SceneConstants{};
+    // 프레임 번호는 장면마다 단조 증가한다(장면을 만들거나 메시를 추가하기 전에 본다 — 실패하면
+    // 아무것도 바꾸지 않는다).
+    const RenderScene* existing = FindScene(packet.scene);
+    if (frameNumber == 0 || (existing != nullptr && frameNumber <= existing->LastFrame())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto found = FindOrCreateScene(packet.scene);
     if (!found) {
         return Result<void>::Failure(found.Error());
@@ -41,7 +48,6 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
 
     RenderScene& scene = *scenes_[found.Value()];
     GpuScene& gpuScene = *gpuScenes_[found.Value()];
-
     // 장면 행·메시 표 용량을 먼저 확보한다(할당 실패면 packet 전체가 바뀌지 않는다 — 22.3절 개정
     // 23).
     if (auto reserved = scene.Reserve(packet.changes); !reserved) {
@@ -52,7 +58,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
         return reserved;
     }
 
-    const uint64 frame = frame_ + 1;
+    const uint64 frame = frameNumber;
     if (auto added = AddMeshes(packet.changes); !added) {
         return added;
     }
@@ -63,6 +69,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet) noexcept {
 
     RemoveMeshes(packet.changes);
     frame_ = frame;
+    lastScene_ = packet.scene;
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
     // 남는다.
     if (auto updated = gpuScene.Update(scene, meshes_, frame); !updated) {
@@ -138,6 +145,16 @@ Result<usize> Renderer::FindOrCreateScene(RenderSceneId id) noexcept {
     (void)scenes_.TryPushBack(Move(created.Value()));
     (void)gpuScenes_.TryPushBack(Move(gpu.Value()));
     return Result<usize>::Success(scenes_.Size() - 1);
+}
+
+GpuScene* Renderer::FindGpuScene(RenderSceneId id) noexcept {
+    for (usize index = 0; index < scenes_.Size(); ++index) {
+        if (scenes_[index]->Id() == id) {
+            return gpuScenes_[index].Get();
+        }
+    }
+
+    return nullptr;
 }
 
 const GpuScene* Renderer::FindGpuScene(RenderSceneId id) const noexcept {

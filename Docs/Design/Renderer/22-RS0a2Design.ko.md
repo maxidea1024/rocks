@@ -81,7 +81,7 @@
 
 ### 22.7 `GpuScene`(RS0a2c)
 
-- **버퍼.** `RGBA32Float` typed buffer 하나(21.7절 항목 11 float4 — `Shared/GpuSceneLayout.h`). 용량(인스턴스) = min(`texelBufferElements` ÷ 11, 설정 `renderer.gpu_scene_max_instances`(기본 262,144 — 46 MB)). 영속 `RenderHandle` 버퍼이고 프레임마다 그래프에 import해 SRV view를 만든다.
+- **버퍼.** `RGBA32Float` typed buffer 하나(21.7절 항목 11 float4 — `Shared/GpuSceneLayout.h`). 용량(인스턴스) = min(`texelBufferElements` ÷ 11, 설정 `render.gpu_scene.max_instances`(기본 262,144 — 46 MB)). 영속 `RenderHandle` 버퍼이고 프레임마다 그래프에 import해 SRV view를 만든다.
 - **행.** GPU Scene 행은 장면 행과 따로 배정한다(빈 행 목록, 작은 번호 먼저). 해제한 행에는 "해제" 표시 비트(비트 1 — `GpuSceneInstanceFlagFree`)를 쓴 항목을 올린다(UE도 해제 행을 무효 값으로 지운다 — RS4 GPU 순회 대비).
 - **용량 초과(리뷰 I6).** 행이 없으면 그 인스턴스는 장면에 남되 GPU 행 없음(그리지 않음)이고 대기 목록(장면 행 순)에 들어간다. 매 프레임 행이 생기면 대기 목록 앞부터 배정한다. 대기 목록이 비지 않은 프레임마다 Log Error 한 줄(대기 수)이다.
 - **격리(완료 기준 (c)).** 제거된 인스턴스의 GPU 행은 해제 프레임 번호와 함께 격리하고 `해제 프레임 + 프레임 slot 수` 이후 프레임에서만 다시 배정한다.
@@ -90,7 +90,7 @@
 - **업로드.** 프레임마다 `dirtyFrame == 이번 프레임`인 행만 연속 구간으로 `Device::UpdateBuffer`한다. 항목 값: 위치 상위 = float(원점), 행렬 열 = 원점 상대 local→world 3×4(float), 이전 판, local bounds·구 반지름, per-instance random 0(비 ISM), actor 상대 위치, 표시 비트(정수값 float).
 - **`InstanceIndices`(리뷰 I6).** 프레임마다 (view, pass, 메시, 컬 방향) 묶음 순서로 GPU 행 번호 목록(`R32Uint`)을 만들어 그래프 버퍼로 올린다. section은 같은 목록을 쓴다(section마다 그리기, 같은 `instanceListOffset`). 묶음 안 순서는 행 번호 순. 목록 합계가 `texelBufferElements`를 넘으면 넘는 묶음을 그리지 않고 프레임마다 Log Error 한 줄이다(RS0 장면 크기에서는 일어나지 않는다 — 넘으면 view·pass별 버퍼로 나누는 일을 RS4에서 한다).
 - `Scene` slot `instanceCount` = 배정된 GPU 행 최대 번호 + 1.
-- **구현 나눔(개정 25).** RS0a2c는 장치 없이 시험하는 CPU 부분이다: `GpuScene`(장면마다 — GPU 행 배정·격리·대기 목록·항목 채우기·업로드 구간과 자료), 업로드 함수(`UploadGpuScene` — 구간마다 `Device::UpdateBuffer`, 시험은 기록 장치의 버퍼 갱신 기록), `InstanceIndices` 묶음(CPU 목록과 묶음 표). GPU 버퍼 만들기(용량 = min(`texelBufferElements` ÷ 11, CVar `renderer.gpu_scene_max_instances`))·그래프 import·SRV view, 메시 GPU import·정점 배치는 pass를 기록하는 RS0a2d에서 한다(장치·lane이 그때 붙는다). `GpuScene`은 용량을 생성 인자로 받는다.
+- **구현 나눔(개정 25).** RS0a2c는 장치 없이 시험하는 CPU 부분이다: `GpuScene`(장면마다 — GPU 행 배정·격리·대기 목록·항목 채우기·업로드 구간과 자료), 업로드 함수(`UploadGpuScene` — 구간마다 `Device::UpdateBuffer`, 시험은 기록 장치의 버퍼 갱신 기록), `InstanceIndices` 묶음(CPU 목록과 묶음 표). GPU 버퍼 만들기(용량 = min(`texelBufferElements` ÷ 11, CVar `render.gpu_scene.max_instances`))·그래프 import·SRV view, 메시 GPU import·정점 배치는 pass를 기록하는 RS0a2d에서 한다(장치·lane이 그때 붙는다). `GpuScene`은 용량을 생성 인자로 받는다.
   - 행 배정 순서: 이번 프레임 제거 행을 먼저 격리하고(같은 프레임 제거 → 재추가는 다른 행을 받는다), 대기 목록과 이번 변경 행 가운데 GPU 행이 없는 살아 있는 행을 장면 행 순으로 배정한다. 격리가 끝난 행(해제 프레임 + slot 수 ≤ 이번 프레임)은 프레임 시작에 빈 행 목록으로 돌아온다.
   - 업로드 대상: 변경 행(GPU 행이 있는 것), 이번에 배정된 대기 행, 이번에 해제한 행(해제 표시 항목). GPU 행 순으로 정렬해 이어진 행을 한 구간으로 묶는다.
   - 실패: `GpuScene::Update`는 필요한 용량(행 표·격리·대기·업로드 목록·항목 자료)을 먼저 모두 확보한다. 확보가 실패하면 매핑을 바꾸지 않고 오류를 돌려주며(렌더러 프레임 실패) 다음 Update가 재동기화한다: 살아 있지 않거나 다른 장면 행을 가리키는 GPU 행을 격리하고, GPU 행 없는 살아 있는 행을 배정하고, 남은 행을 모두 다시 올린다(그 프레임의 제거·변경 목록을 잃었으므로). 격리 목록은 풀린 앞부분을 매 Update 지우고(누적 제거 수만큼 자라지 않는다), 풀린 행은 정렬해 빈 행 목록과 한 번에 merge한다.
@@ -126,6 +126,30 @@
   - closest는 fp16으로 내릴 때 보수 쪽으로 올린다(`RoundUpF16` — `HZB.usf:76–79, 281`).
   - 형식: 장치 형식 능력에 storage 쓰기가 있으면 `R16Float`(UE), 없으면 `R32Float`(GLES — ES 3.1 image 형식에 r16f가 없다)이고 바꿀 때 Info 로그 한 번(결정 RA6). R32Float에서도 closest는 fp16 올림 값을 쓴다(형식에 따라 결과가 달라지지 않게).
   - mip마다 dispatch 하나. 읽기 view가 mip 범위를 받지 못하는 장치(GLES `textureViewRanges` 거짓)는 텍스처 전체를 묶고 기준 mip을 상수로 넘긴다(`Load(…, mip)`).
+
+- **22.9.2 구현 나눔과 연결(개정 26).** RS0a2d를 셋으로 나눠 각각 리뷰·커밋한다.
+  - **RS0a2d1 — lane 연결·GPU 자원·depth prepass.**
+    - `Renderer::ApplyFrame(packet, frameNumber)`: `frameNumber`는 `RenderFrameContext::FrameNumber`(lane 프레임, 버린 프레임 포함 — 22.7절 격리 귀납의 번호)다. 장면 적용·GPU Scene 격리·View 상수 `stateFrameIndex`가 이 번호를 쓴다. 장면마다 단조 증가하면 되고(같은 lane 프레임에 장면 여럿 허용), 시험은 직접 번호를 준다.
+    - `RenderLane::FrameSlots()` 접근자(설정 `frameSlots`)를 더한다. 렌더러 생성 인자 `frameSlots`는 이 값이다.
+    - `RendererGpu`(렌더 lane 처리기 쪽 객체 — 장치가 있을 때만): 장면마다 GPU Scene 버퍼(`RGBA32Float` typed — 용량 = min(`texelBufferElements` ÷ 11, CVar `render.gpu_scene.max_instances` 기본 262,144), 렌더러 생성 인자 `gpuSceneCapacity`는 이 값), 프레임마다 `UploadGpuScene`, 그래프 `ImportBuffer` + SRV view. 장면을 버리면 버퍼를 lane `Retire`한다. `InstanceIndices`는 프레임 그래프 버퍼(`R32Uint`, `CreateBuffer` + 업로드)다.
+    - 메시 GPU: `RenderBufferRef` → `RenderHandle{slot}`을 그래프 `ImportBuffer`로 lease한다. Pending·Failed(`NotFound`)이면 그 메시 묶음을 건너뛰고 메시마다 상태가 바뀔 때 한 번 Warning(Pending → Failed는 Error)이다. 정점 배치는 pass·메시마다 `VertexLayout`(위치 전용 pass는 location 0 stream 하나)이고 파이프라인 캐시 키에 들어간다.
+    - 상수: view마다 `ConstantBlock`(View, PerFrame)·장면마다 `ConstantBlock`(Scene)을 채워 `Commit`하고 pass가 `SharedConstantBindings`로 묶는다. `SceneResources`는 그래프 파라미터(`AllocateParameters`)로 묶고 `MeshDrawConstants`는 그리기마다 루트 상수다(`instanceListOffset`, `texCoordCount`).
+    - depth prepass(22.9절 표): 셰이더 `DepthPositionOnlyVertex` + RenderBase `DepthOnlyPixel`, 컬은 묶음의 `cull`, 출력 `SceneDepth`(`D32Float`, clear 0). 묶음마다 section마다 `DrawIndexedInstanced`(인스턴스 수 = 묶음 수).
+    - 렌더러 설정 `depthPrepass`(기본 켬)가 꺼지면 pass를 더하지 않는다.
+    - Sandbox `--renderer-self-test` 1부: 8장치에서 깊이 readback = CPU 광선-상자 깊이(회전·비균일·음수 행렬식·2^24 cm 밖), `instanceListOffset ≠ 0` 묶음, 뒤를 향한 Plane 컬링, 직교 view 하나, 검증 계층 오류 0.
+    - 구현 확정(개정 28): GPU 쪽은 `RendererGpu`(Open·AddDepthPrepass·RemoveScene·Close)이고 렌더 lane 처리기에 묶이지 않는다(장치·handle 표·그래프·파이프라인 캐시를 인자로 받는다). 장면 GPU Scene 버퍼는 렌더 lane 쪽에서 handle 표에 `Reserve`·`BindBuffer`로 잇는다. self-test 1부는 렌더 lane 없이 그래프로 이 경로를 확인한다(handle 표·풀·arena를 직접 둔다 — 기존 그래프 self-test와 같다). 렌더 lane 처리기(OnLaneStart에서 `Open`, 프레임에서 `ApplyFrame`·`AddDepthPrepass`)로 Sandbox `--engine` 화면에 붙이는 일은 화면 색이 생기는 RS0b에서 한다(결정 RA1 — RS0a는 화면에 연결하지 않는다).
+    - 용량: 호스트가 `RendererDesc::gpuSceneCapacity = GpuSceneCapacityFor(Caps().limits.texelBufferElements)`로 준다(Boot CVar `render.gpu_scene.max_instances`, Renderer 모듈 `RegisterSettings`가 등록). 깊이 전용 파이프라인은 색 타깃 수 0이다(Vulkan render pass 호환 — self-test에서 확인).
+    - 리뷰 반영(개정 28 — 막는 1·중요 4):
+      - **handle 회수.** `RendererGpu`는 장면 GPU Scene 버퍼 handle을 직접 지우지 않고 `RemoveScene`·`Close`가 돌려준다. 주인이 lane `Retire`(lane이 있을 때) 또는 `BeginRetire` → `ReleaseRetiredResource` → GPU 완료 뒤 `Remove`로 회수한다(RenderHandleTable 계약 — `Remove`는 Retired handle만 받는다). 생성 실패는 `MarkFailed` → `BeginRetire` → `Remove`다.
+      - **업로드 분리.** `UploadScene(scene)`을 `ApplyFrame` 성공 뒤 장면마다 늘 부른다(depth prepass를 그리지 않는 프레임도). `GpuScene`은 업로드 확인 표지(`MarkUploaded` — `UploadGpuScene`이 세운다)를 두고, 올리지 않은 채 다음 `Update`가 오면 재동기화로 배정된 행을 전부 다시 올린다(구간을 잃지 않는다). `AddDepthPrepass`는 같은 프레임의 `UploadScene` 뒤에만 받는다.
+      - **장면 여럿.** `Renderer::LastScene()`이 마지막 적용 장면이고 `UploadScene`·`AddDepthPrepass`는 그 장면만 받는다(view·묶음·Scene 상수가 그 장면 것이다). View 상수 블록은 장면마다 따로다. pass 실행 때 읽는 메시 값(texCoordCount·section)은 그래프 arena에 복사한다(실행 전 다른 장면 적용이 메시 표를 바꿔도 된다).
+      - **viewport.** pass는 viewport·scissor를 view 사각형(`viewRectMin`, `renderSize`)으로 둔다(깊이 텍스처는 `bufferSize`).
+      - **묶기 실패.** 공유 상수·장면 자원 묶기가 실패한 그리기는 건너뛰고 pass마다 Log Error 한 번이다.
+      - 메시 desc는 stream offset 4 byte·index offset index 크기 배수여야 한다(Vulkan은 어긋난 index offset 그리기를 조용히 무시한다).
+      - 렌더러 설정 `depthPrepass`(끄기)는 base pass가 깊이를 쓰는 RS0b로 미룬다(RS0a는 늘 prepass).
+      - self-test 1부: view z(cm) 절대 오차 0.05로 대조(깊이 값 상대 오차는 직교에서 둔하다), 카메라 2^30 cm, view 사각형 view(버퍼 80×72 안 (8, 5)부터 64²), 2프레임(이동 뒤 재업로드), Pending 메시 건너뛰기, 같은 그래프에 장면 둘, 끝에 handle 표 비움 확인.
+  - **RS0a2d2 — velocity.** velocity 묶음(이전 ≠ 현재, 성분 차 > 1e-4), 컷 view 생략, `VelocityEncoding.rsh` 표지 (65504, 0)와 ±2 clamp, pass 상태 `GreaterEqual` 읽기·쓰기 없음. self-test 2부: 정지 표지, 알려진 이동의 값·부호, 이동 다음 프레임 표지, teleport 표지, cut 프레임 velocity pass 없음.
+  - **RS0a2d3 — HZB.** `HzbBuildCompute`(22.9.1절)와 원문 `Scene/BuildHzb.rsf`, 형식 선택(R16Float·R32Float + Info), mip마다 dispatch. self-test 3부: readback 깊이로 CPU가 같은 규칙으로 만든 mip과 같다. `ViewHistory`의 직전 HZB(RS4가 읽는다)를 이때 담는다.
 
 ### 22.10 결정(권장안 확정)
 

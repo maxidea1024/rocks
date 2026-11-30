@@ -36,6 +36,13 @@ public:
     // 색인에 없음 NotFound 등), 할당 실패.
     virtual Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept = 0;
 
+    // 열린 id 패키지의 bulk 저장소다(Open 뒤 — 의존 에셋의 원본 bulk를 읽는다, AssetSystem 12.18
+    // TP4 텍스처 합성). 열리지 않았거나 저장소가 없으면 null이다(기본 구현).
+    virtual PackageBulkSource* BulkSource(AssetId id) noexcept {
+        (void)id;
+        return nullptr;
+    }
+
 protected:
     ~CookDependencyOpener() = default;
 };

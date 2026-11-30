@@ -154,8 +154,14 @@ enum class MouseCursor : uint8 {
     ResizeNorthWestSouthEast,
     ResizeNorthEastSouthWest,
     Unavailable,
-    Wait
+    Wait,
+    // 스포이드다(UE EMouseCursor::EyeDropper — Docs/Design/UiToolkit 25.2절). 표준 OS 커서가 없어
+    // 창에 그림을 등록해야 한다(Window::SetCursorImages). 없으면 Crosshair로 보인다.
+    EyeDropper
 };
+
+// 마지막 커서 값이다(범위 검사).
+inline constexpr MouseCursor LastMouseCursor = MouseCursor::EyeDropper;
 
 // 게임패드 버튼이다. 얼굴 버튼은 제조사 표기(A/B, ×/○) 대신 위치(South·East·West·North)로 부른다.
 // Xbox 배치에서 South=A, East=B, West=X, North=Y다.
