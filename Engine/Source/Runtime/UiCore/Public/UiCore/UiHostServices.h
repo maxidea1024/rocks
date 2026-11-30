@@ -40,6 +40,7 @@ public:
 
     void SetCursorService(SharedPtr<CursorService> service) noexcept;
     const SharedPtr<CursorService>& Cursor() const noexcept;
+    // 있고 없음이 바뀌면 StyleRevision이 오른다(서비스 유무로 활성이 바뀌는 부품이 다시 맞춘다).
     void SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept;
     const SharedPtr<ScreenColorService>& ScreenColor() const noexcept;
 

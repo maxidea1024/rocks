@@ -38,6 +38,8 @@ constexpr Vec4 ThemeComboPadding{6, 4, 4, 4};
 // 툴팁 칸 여백이다(UE 툴팁 Padding 2, 수치 줄 Padding 3).
 constexpr float ThemeToolTipSlotPadding = 2.0f;
 constexpr float ThemeToolTipLinePadding = 3.0f;
+// 툴팁 세로 줄 수 상한(견본·레이블·수치·A)이다.
+constexpr usize ThemeToolTipRows = 4;
 
 // 글자(영어 — 실행 메시지, UE LOCTEXT와 같은 문구)다.
 constexpr StringView EmptyThemeText = "No Colors Added Yet";
@@ -414,7 +416,8 @@ Result<void> ColorThemeBar::Refresh() noexcept {
     for (usize i = 0; i < count; ++i) {
         ColorBlock& swatch = *swatches_[i];
         swatch.SetShowAlphaBackground(useAlpha_);
-        swatch.SetAlphaMode(useAlpha_ ? ColorBlockAlphaMode::Separate
+        // UE SThemeColorBlock::OnGetAlphaDisplayMode(333행) — 알파를 쓰면 SeparateReverse.
+        swatch.SetAlphaMode(useAlpha_ ? ColorBlockAlphaMode::SeparateReverse
                                       : ColorBlockAlphaMode::Ignore);
         swatch.SetUseSrgb(srgbPreview_);
         (void)swatch.SetColor(ShownColor(i));
@@ -660,7 +663,8 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcep
 
     block.Value()->SetColorIsHsv(true);
     block.Value()->SetShowAlphaBackground(useAlpha_);
-    block.Value()->SetAlphaMode(useAlpha_ ? ColorBlockAlphaMode::Separate
+    // UE 툴팁 견본(465–468행)은 알파를 쓰면 Combined다.
+    block.Value()->SetAlphaMode(useAlpha_ ? ColorBlockAlphaMode::Combined
                                           : ColorBlockAlphaMode::Ignore);
     block.Value()->SetUseSrgb(srgbPreview_);
     auto ready = block.Value()->SetSize(ThemeBarToolTipSwatchSize);
@@ -717,7 +721,7 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcep
         label = made.Value();
     }
 
-    StackPanel::SlotArgs columnSlots[4] = {};
+    StackPanel::SlotArgs columnSlots[ThemeToolTipRows] = {};
     usize slotCount = 0;
     columnSlots[slotCount++] = {.padding = ThemeToolTipSlotPadding, .content = block.Value()};
     if (label) {

@@ -6,6 +6,7 @@
 #include <UiCore/Element.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiFramework/Application/Platform.h>
+#include <UiFramework/Colors/ColorThemeEntryKind.h>
 
 namespace rocks::ui {
 
@@ -28,12 +29,6 @@ inline constexpr usize ThemeBarComboCells = 2;
 inline constexpr Vec2 ThemeBarIconSize{16.0f, 16.0f};
 // 툴팁 큰 견본 크기다(UE SThemeColorBlock 툴팁 110×110).
 inline constexpr Vec2 ThemeBarToolTipSwatchSize{110.0f, 110.0f};
-
-// 입력 팝업이 하는 일이다(테마 이름 바꾸기·견본 레이블).
-enum class ColorThemeEntryKind : uint8 {
-    RenameTheme,
-    ColorLabel
-};
 
 // 색 테마 막대다(Docs/Design/UiToolkit 25.7절 — UE SThemeColorBlocksBar + SColorThemesViewer).
 // 16열 격자에 테마 콤보(앞 두 칸), "+" 버튼(지금 테마일 때 셋째 칸 — 지금 색을 맨 앞에 더함), 지금

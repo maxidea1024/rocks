@@ -155,9 +155,11 @@ TEST(UiFramework_ColorToolTipNumberFollowsUeDigits) {
     CHECK(WriteColorToolTipNumber(359.5f, digits) == "359.5");
     CHECK(WriteColorToolTipNumber(1234.5f, digits) == "1234.5");
     // 반올림은 짝수 쪽(UE HalfToEven): 0.0625 → 0.062, 0.1875 → 0.188. 0.9996 → 1.00(자리 올림).
+    // 9.99999는 v + 1e-4 ≥ 10이라 PreRadix 1 — 최소 1자리다(UE와 같다).
     CHECK(WriteColorToolTipNumber(0.0625f, digits) == "0.062");
     CHECK(WriteColorToolTipNumber(0.1875f, digits) == "0.188");
-    CHECK(WriteColorToolTipNumber(9.99999f, digits) == "10.00");
+    CHECK(WriteColorToolTipNumber(0.9996f, digits) == "1.00");
+    CHECK(WriteColorToolTipNumber(9.99999f, digits) == "10.0");
     // 음수·비유한은 빈 글자다(UE는 음수를 비운다).
     CHECK(WriteColorToolTipNumber(-1.0f, digits).IsEmpty());
     CHECK(WriteColorToolTipNumber(platform::PlatformMath::Infinity<float>(), digits).IsEmpty());

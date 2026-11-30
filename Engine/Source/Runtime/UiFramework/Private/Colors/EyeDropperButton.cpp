@@ -171,23 +171,31 @@ void EyeDropperButton::Start() noexcept {
         return;
     }
 
+    // 프레임마다 읽는다(UE OnPreTick). 타이머가 있는 동안 앱은 프레임을 이어 간다. 타이머를 걸 수
+    // 없으면 읽지 못하므로 켜지 않는다(켜진 채 아무것도 하지 않는 상태를 만들지 않는다).
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!self) {
+        Log::Warning(LogEyeDropper,
+                     "The eye dropper cannot start: the button has no owning parent for its frame "
+                     "timer");
+        return;
+    }
+
+    auto timer = app->StartFrameTimer(
+        self, Delegate<void(double)>::CreateLambda([this](double) noexcept { SampleFrame(); }));
+    if (!timer) {
+        Log::Warning(LogEyeDropper,
+                     "The eye dropper cannot start: the frame timer failed ({Error})",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    frameTimer_ = Move(timer.Value());
     active_ = true;
     left_ = false;
     reentered_ = false;
     lastCursor_.Reset();
     lastFailure_ = ErrorCode::None;
-    // 프레임마다 읽는다(UE OnPreTick). 타이머가 있는 동안 앱은 프레임을 이어 간다.
-    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
-    if (self) {
-        auto timer = app->StartFrameTimer(
-            self, Delegate<void(double)>::CreateLambda([this](double) noexcept { SampleFrame(); }));
-        if (timer) {
-            frameTimer_ = Move(timer.Value());
-        } else {
-            Log::Warning(LogEyeDropper, "The eye dropper frame timer could not start: {Error}",
-                         ErrorCodeName(timer.Error()));
-        }
-    }
 
     // 팝업의 Esc 닫기보다 먼저 Esc를 받게 키보드 초점을 잡는다.
     (void)app->SetFocus(captureUser_, *this, FocusCause::Pointer);
@@ -223,8 +231,16 @@ void EyeDropperButton::SampleFrame() noexcept {
         return;
     }
 
+    // 켜진 동안 서비스를 떼면 읽지 않는다 — 한 번 남기고, 끝은 사용자의 놓음·Esc에 맡긴다(타이머
+    // 콜백 안에서 타이머를 놓지 않는다).
     const UiHostServices* host = FindUiHostServices();
     if (!host || !host->ScreenColor()) {
+        if (lastFailure_ != ErrorCode::NotFound) {
+            lastFailure_ = ErrorCode::NotFound;
+            Log::Warning(LogEyeDropper,
+                         "The screen color service was detached; the eye dropper stops sampling");
+        }
+
         return;
     }
 

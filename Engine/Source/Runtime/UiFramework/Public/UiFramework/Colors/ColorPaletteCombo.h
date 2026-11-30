@@ -6,6 +6,7 @@
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Colors/ColorPaletteChoice.h>
 #include <UiFramework/Colors/ColorPaletteEntry.h>
+#include <UiFramework/Colors/ColorPickerSettings.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
@@ -50,6 +51,10 @@ public:
     // 최근 색 줄과 선택기 테마 막대의 저장소다(콤보보다 오래 살아야 한다).
     void SetThemeStore(ColorThemeStore* store) noexcept;
     void SetUseAlpha(bool useAlpha) noexcept;
+    // "More..." 선택기의 화면 설정이다(선택기가 바꾸면 이어 간다 — 25.6절 ColorPickerSettings).
+    void SetPickerSettings(const ColorPickerSettings& settings) noexcept;
+    const ColorPickerSettings& PickerSettings() const noexcept;
+    void SetOnPickerSettingsChanged(Delegate<void(const ColorPickerSettings&)>&& callback) noexcept;
     // 보이는 값이다(알리지 않는다). 색이 비유한이면 InvalidArgument다.
     Result<void> SetChoice(const ColorPaletteChoice& choice) noexcept;
     const ColorPaletteChoice& Choice() const noexcept;
@@ -85,6 +90,10 @@ private:
     SharedPtr<TextLabel> nameLabel_;
     // 다음 펼침이 고급 선택기인지다("More..." 뒤 한 번).
     bool pickerMode_ = false;
+    // 선택기를 열기 전 값이다(취소가 되돌린다 — 테마 slot이면 slot 그대로).
+    ColorPaletteChoice pickerBefore_{};
+    ColorPickerSettings pickerSettings_{};
+    Delegate<void(const ColorPickerSettings&)> pickerSettingsChanged_;
     WeakPtr<ColorPaletteGrid> grid_;
     WeakPtr<ColorPicker> picker_;
     Delegate<void(const ColorPaletteChoice&)> chosen_;

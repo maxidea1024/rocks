@@ -151,6 +151,19 @@ void ColorPaletteCombo::SetUseAlpha(bool useAlpha) noexcept {
     useAlpha_ = useAlpha;
 }
 
+void ColorPaletteCombo::SetPickerSettings(const ColorPickerSettings& settings) noexcept {
+    pickerSettings_ = settings;
+}
+
+const ColorPickerSettings& ColorPaletteCombo::PickerSettings() const noexcept {
+    return pickerSettings_;
+}
+
+void ColorPaletteCombo::SetOnPickerSettingsChanged(
+    Delegate<void(const ColorPickerSettings&)>&& callback) noexcept {
+    pickerSettingsChanged_ = Move(callback);
+}
+
 Result<void> ColorPaletteCombo::SetChoice(const ColorPaletteChoice& choice) noexcept {
     if (!choice.color.IsFinite()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -219,7 +232,9 @@ void ColorPaletteCombo::RefreshDisplay() noexcept {
 }
 
 void ColorPaletteCombo::HandleChosen(const ColorPaletteChoice& choice) noexcept {
-    choice_ = choice;
+    // choice가 pickerBefore_일 수 있어 값으로 받아 둔다.
+    const ColorPaletteChoice picked = choice;
+    choice_ = picked;
     RefreshDisplay();
     chosen_.ExecuteIfBound(choice_);
 }
@@ -277,13 +292,14 @@ Result<SharedPtr<Element>> ColorPaletteCombo::MakePicker() noexcept {
     }
 
     // 취소는 선택기를 열기 전 값(테마 slot이면 slot 그대로)으로 되돌린다.
-    const ColorPaletteChoice before = choice_;
+    pickerBefore_ = choice_;
     ColorPickerArgs args;
     args.initialColor = choice_.source == ColorPaletteSource::ThemeSlot
                             ? CurrentTheme().Get(choice_.slot)
                             : choice_.color;
     args.useAlpha = useAlpha_;
     args.themes = themes_;
+    args.settings = pickerSettings_;
     args.onCommitted =
         Delegate<void(LinearColor)>::CreateLambda([this](LinearColor color) noexcept {
             ColorPaletteChoice picked;
@@ -293,7 +309,12 @@ Result<SharedPtr<Element>> ColorPaletteCombo::MakePicker() noexcept {
             HandleChosen(picked);
         });
     args.onCancelled = Delegate<void(LinearColor)>::CreateLambda(
-        [this, before](LinearColor) noexcept { HandleChosen(before); });
+        [this](LinearColor) noexcept { HandleChosen(pickerBefore_); });
+    args.onSettingsChanged = Delegate<void(const ColorPickerSettings&)>::CreateLambda(
+        [this](const ColorPickerSettings& settings) noexcept {
+            pickerSettings_ = settings;
+            pickerSettingsChanged_.ExecuteIfBound(settings);
+        });
     auto initialized = made.Value()->Initialize(Move(args), fontSize_);
     if (!initialized) {
         return Result<SharedPtr<Element>>::Failure(initialized.Error());

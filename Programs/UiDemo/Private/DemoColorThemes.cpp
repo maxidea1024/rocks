@@ -4,6 +4,7 @@
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileRead.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
 
 namespace rocks::ui {
@@ -12,7 +13,6 @@ namespace {
 
 constexpr StringView ThemeDirectory = "Saved/UiDemo";
 constexpr StringView ThemeFile = "ColorThemes.json";
-constexpr StringView ThemePath = "Saved/UiDemo/ColorThemes.json";
 constexpr StringView CorruptThemeFile = "ColorThemes.corrupt.json";
 constexpr uint64 ThemeFileLimit = 4 * 1024 * 1024;
 
@@ -37,14 +37,24 @@ ColorThemeStore& DemoColorThemes::Store() noexcept {
 }
 
 void DemoColorThemes::Load() noexcept {
+    StringBuilder<> path(allocator_);
+    if (!path.TryAppend(ThemeDirectory) || !path.TryAppend("/") || !path.TryAppend(ThemeFile)) {
+        unreadable_ = true;
+        Log::Error(LogUiDemo, "The color theme path could not be built; color theme changes are "
+                              "not saved");
+        return;
+    }
+
     bool exists = false;
-    auto read =
-        ReadWholeFile(platform::PhysicalFileSystem(), ThemePath, ThemeFileLimit, original_, exists);
+    auto read = ReadWholeFile(platform::PhysicalFileSystem(), path.View(), ThemeFileLimit,
+                              original_, exists);
     if (!read) {
-        Log::Warning(LogUiDemo,
-                     "Color themes could not be read from '{Path}' ({Error}); starting "
-                     "with the default themes",
-                     ThemePath, ErrorCodeName(read.Error()));
+        // 읽지 못한 파일(크기 초과·공유 위반·권한)은 덮어쓰지 않는다 — 저장을 막는다(25.7절).
+        unreadable_ = true;
+        Log::Error(LogUiDemo,
+                   "Color themes could not be read from '{Path}' ({Error}); starting with the "
+                   "default themes and not saving over that file",
+                   path.View(), ErrorCodeName(read.Error()));
         original_.Clear();
         return;
     }
@@ -77,6 +87,18 @@ Result<void> DemoColorThemes::EnableSaving() noexcept {
 }
 
 void DemoColorThemes::Save() noexcept {
+    if (unreadable_) {
+        if (!unreadableReported_) {
+            unreadableReported_ = true;
+            Log::Error(LogUiDemo,
+                       "Color theme changes are not saved: the existing file '{File}' "
+                       "could not be read at startup",
+                       ThemeFile);
+        }
+
+        return;
+    }
+
     auto& files = platform::PhysicalFileSystem();
     if (store_.HasUnsavedCorruptSource()) {
         auto kept = WriteFileAtomically(files, allocator_, ThemeDirectory, CorruptThemeFile,
@@ -106,8 +128,8 @@ void DemoColorThemes::Save() noexcept {
     auto written =
         WriteFileAtomically(files, allocator_, ThemeDirectory, ThemeFile, AsBytes(text.View()));
     if (!written) {
-        Log::Error(LogUiDemo, "Color themes could not be saved to '{Path}' ({Error})", ThemePath,
-                   ErrorCodeName(written.Error()));
+        Log::Error(LogUiDemo, "Color themes could not be saved to '{Directory}/{File}' ({Error})",
+                   ThemeDirectory, ThemeFile, ErrorCodeName(written.Error()));
     }
 }
 

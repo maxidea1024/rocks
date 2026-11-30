@@ -742,6 +742,8 @@ void ColorPicker::HandleThemeColor(LinearColor hsv) noexcept {
 void ColorPicker::HandleDropperBegin() noexcept {
     // 시작 색을 기억하고 상호작용을 시작한다(UE HandleEyeDropperButtonBegin).
     dropperStartHsv_ = currentHsv_;
+    // 화면 색이 바뀌는 동안 색상환 선택자를 숨긴다(UE 1126–1129행).
+    wheel_->SetShowSelector(false);
     BeginInteractive();
 }
 
@@ -752,6 +754,7 @@ void ColorPicker::HandleDropperValue(LinearColor rgb) noexcept {
 }
 
 void ColorPicker::HandleDropperComplete(bool cancelled) noexcept {
+    wheel_->SetShowSelector(true);
     // 취소는 스포이드 시작 때 색으로 강제 되돌린다(25.8절 — UE는 선택기를 연 때의 색).
     if (cancelled) {
         SetFromHsv(dropperStartHsv_, true);

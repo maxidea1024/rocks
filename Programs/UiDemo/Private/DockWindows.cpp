@@ -85,9 +85,18 @@ DockWindows::Surface::Surface(Allocator& allocator, UiRenderer& uiRenderer,
     // 비활성).
     if (platform::CanReadScreenPixels()) {
         auto screen = SharedPtr<DemoScreenColor>::TryMake(allocator);
-        if (screen) {
+        Result<void> attached =
+            screen ? Result<void>::Success() : Result<void>::Failure(screen.Error());
+        if (attached) {
             screenColor = Move(screen.Value());
-            (void)app.SetScreenColorService(screenColor);
+            attached = app.SetScreenColorService(screenColor);
+        }
+
+        if (!attached) {
+            Log::Warning(LogUiDemo,
+                         "The screen color service could not be attached ({Error}); the eye "
+                         "dropper is disabled",
+                         ErrorCodeName(attached.Error()));
         }
     }
 }

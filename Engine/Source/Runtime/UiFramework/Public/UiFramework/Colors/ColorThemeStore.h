@@ -58,8 +58,8 @@ public:
     Result<usize> CreateTheme() noexcept;
     // 테마를 레이블까지 복제("{0} Copy")해 고르고 그 번호다.
     Result<usize> DuplicateTheme(usize index) noexcept;
-    // 이름을 바꾼다. IsValidColorThemeName이 아니거나 범위 밖이면 InvalidArgument다(다른 테마와
-    // 같은 이름은 허용 — UE와 같다).
+    // 이름을 바꾼다. 다른 테마와 겹치면 " N"을 붙인다(UE MakeUniqueThemeName).
+    // IsValidColorThemeName이 아니거나 범위 밖이면 InvalidArgument다.
     Result<void> RenameTheme(usize index, StringView name) noexcept;
     // 테마를 지우고 늘 최근 색으로 간다(UE 1246–1259행). 하나도 없으면 기본 테마를 만든다.
     Result<void> DeleteTheme(usize index) noexcept;
@@ -67,8 +67,9 @@ public:
     // 엄격 JSON으로 쓴다(25.7절 저장 형식).
     Result<void> Serialize(String& out) const noexcept;
     // JSON5로 읽는다. 파일 순서를 지키고 근사 중복은 버리며 최근 색은 46개로 자른다. 테마가 없으면
-    // 기본 테마를 만든다. 문법·모양이 틀리면 CorruptData이고 기본 상태로 시작하며
-    // HasUnsavedCorruptSource를 켠다(앱이 첫 저장 전에 원본을 남긴다).
+    // 기본 테마를 만든다. 문법·모양이 틀리거나 테마 이름이 겹치면 CorruptData이고 원인을 경고
+    // 로그로 남기며 기본 상태로 시작하고 HasUnsavedCorruptSource를 켠다(앱이 첫 저장 전에 원본을
+    // 남긴다).
     Result<void> Deserialize(StringView text) noexcept;
     bool HasUnsavedCorruptSource() const noexcept;
     void ClearCorruptSource() noexcept;
@@ -82,7 +83,10 @@ public:
 private:
     Result<void> EnsureDefaultTheme() noexcept;
     Result<usize> AppendTheme(StringView baseName) noexcept;
-    bool HasThemeNamed(StringView name) const noexcept;
+    bool HasThemeNamed(StringView name, Optional<usize> except) const noexcept;
+    // baseName(겹치면 " N", 128자로 자름)을 out에 쓴다. except 테마는 겹침에서 뺀다.
+    Result<void> MakeUniqueName(String& out, StringView baseName,
+                                Optional<usize> except) const noexcept;
     void Changed() noexcept;
 
     Allocator& allocator_;

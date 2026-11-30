@@ -10,6 +10,18 @@ namespace {
 
 constexpr LogCategory LogColorThemes{"UiFramework.ColorThemes"};
 constexpr uint32 DecimalBase = 10;
+// uint32 10진 자릿수 상한(10자리)과 " N" 꼬리 칸(공백 + 자릿수)이다.
+constexpr usize MaxDecimalDigits = 10;
+constexpr usize NumberSuffixCapacity = MaxDecimalDigits + 1;
+// 손상 원인(영어 — 로그 문구)이다.
+constexpr StringView CauseVersion = "missing or unsupported version";
+constexpr StringView CauseShape = "themes or recents is not an array";
+constexpr StringView CauseThemeName = "a theme has a missing, empty or too long name";
+constexpr StringView CauseThemeColors = "a theme has no colors array";
+constexpr StringView CauseDuplicateName = "two themes have the same name";
+constexpr StringView CauseColor = "a color is not an object with numeric h, s, v and a";
+constexpr StringView CauseLabel = "a color label is not a string";
+constexpr StringView CauseMemory = "out of memory while reading";
 
 // 뒤에 reserve자(ASCII)를 붙여도 한도 안이 되게 앞에서부터 자른 이름이다.
 Result<StringView> FitThemeName(StringView name, usize reserve) noexcept {
@@ -28,10 +40,10 @@ Result<StringView> FitThemeName(StringView name, usize reserve) noexcept {
 // 이름 뒤에 " N"(0이면 없음)을 붙인다. 합이 한도(128자)를 넘으면 바탕 이름 끝을 잘라 맞춘다(25.7절
 // — 번호·" Copy"가 붙은 이름이 저장 파일 읽기에서 거부되지 않게, Rocks 보강).
 Result<void> AppendNumbered(String& out, StringView base, uint32 number) noexcept {
-    char suffix[17] = {' '};
+    char suffix[NumberSuffixCapacity] = {' '};
     usize suffixLength = 0;
     if (number != 0) {
-        char digits[16] = {};
+        char digits[MaxDecimalDigits] = {};
         usize count = 0;
         do {
             digits[count++] = static_cast<char>('0' + number % DecimalBase);
@@ -256,9 +268,9 @@ Result<void> ColorThemeStore::AddRecent(LinearColor hsv) noexcept {
     return Result<void>::Success();
 }
 
-bool ColorThemeStore::HasThemeNamed(StringView name) const noexcept {
-    for (const ColorTheme& theme : themes_) {
-        if (theme.name.View() == name) {
+bool ColorThemeStore::HasThemeNamed(StringView name, Optional<usize> except) const noexcept {
+    for (usize i = 0; i < themes_.Size(); ++i) {
+        if ((!except || except.Value() != i) && themes_[i].name.View() == name) {
             return true;
         }
     }
@@ -266,18 +278,26 @@ bool ColorThemeStore::HasThemeNamed(StringView name) const noexcept {
     return false;
 }
 
-Result<usize> ColorThemeStore::AppendTheme(StringView baseName) noexcept {
-    ColorTheme theme(allocator_);
-    // 겹치면 " N"을 붙인다(UE MakeUniqueThemeName).
+Result<void> ColorThemeStore::MakeUniqueName(String& out, StringView baseName,
+                                             Optional<usize> except) const noexcept {
+    // 겹치면 " N"을 붙인다(UE MakeUniqueThemeName — 새 테마·복제·이름 바꾸기 모두).
     for (uint32 number = 0;; ++number) {
-        auto named = AppendNumbered(theme.name, baseName, number);
+        auto named = AppendNumbered(out, baseName, number);
         if (!named) {
-            return Result<usize>::Failure(named.Error());
+            return named;
         }
 
-        if (!HasThemeNamed(theme.name.View())) {
-            break;
+        if (!HasThemeNamed(out.View(), except)) {
+            return Result<void>::Success();
         }
+    }
+}
+
+Result<usize> ColorThemeStore::AppendTheme(StringView baseName) noexcept {
+    ColorTheme theme(allocator_);
+    auto named = MakeUniqueName(theme.name, baseName, {});
+    if (!named) {
+        return Result<usize>::Failure(named.Error());
     }
 
     auto added = themes_.TryPushBack(Move(theme));
@@ -340,6 +360,8 @@ Result<usize> ColorThemeStore::DuplicateTheme(usize index) noexcept {
         }
 
         if (!label) {
+            // 반쯤 복사한 테마를 남기지 않는다(다음 저장에 섞이지 않게).
+            (void)themes_.TryRemoveAt(added.Value());
             return Result<usize>::Failure(label.Error());
         }
     }
@@ -354,7 +376,14 @@ Result<void> ColorThemeStore::RenameTheme(usize index, StringView name) noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto assigned = themes_[index].name.TryAssign(name);
+    // 다른 테마와 겹치면 " N"을 붙인다(UE 1203–1210행 MakeUniqueThemeName — 현재 테마는 이름으로
+    // 저장하므로 겹치면 다시 읽을 때 다른 테마를 고른다).
+    String unique(allocator_);
+    auto assigned = MakeUniqueName(unique, name, index);
+    if (assigned) {
+        assigned = themes_[index].name.TryAssign(unique.View());
+    }
+
     if (assigned) {
         Changed();
     }
@@ -510,9 +539,24 @@ Result<void> ColorThemeStore::Deserialize(StringView text) noexcept {
     auto versionNumber = version.IsValid() && version.IsNumber()
                              ? version.TryGetInt64()
                              : Result<int64>::Failure(ErrorCode::CorruptData);
-    bool valid = error.code == JsonErrorCode::None && versionNumber &&
-                 versionNumber.Value() == ColorThemeFormatVersion && themes.IsValid() &&
-                 themes.IsArray() && recents.IsValid() && recents.IsArray();
+    // 첫 실패의 원인이다(비면 문법 오류 — JSON 오류 문구로 남긴다).
+    StringView cause;
+    const auto fail = [&cause](StringView reason) noexcept {
+        if (cause.IsEmpty()) {
+            cause = reason;
+        }
+
+        return false;
+    };
+    bool valid = error.code == JsonErrorCode::None;
+    if (valid && (!versionNumber || versionNumber.Value() != ColorThemeFormatVersion)) {
+        valid = fail(CauseVersion);
+    }
+
+    if (valid &&
+        !(themes.IsValid() && themes.IsArray() && recents.IsValid() && recents.IsArray())) {
+        valid = fail(CauseShape);
+    }
 
     Array<ColorTheme> loaded(allocator_);
     Array<LinearColor> loadedRecents(allocator_);
@@ -521,21 +565,42 @@ Result<void> ColorThemeStore::Deserialize(StringView text) noexcept {
         const JsonValue entry = themes.At(t);
         const JsonValue name = entry.IsObject() ? entry.Find("name") : JsonValue();
         const JsonValue colors = entry.IsObject() ? entry.Find("colors") : JsonValue();
-        if (!name.IsValid() || !name.IsString() || !IsValidColorThemeName(name.GetString()) ||
-            !colors.IsValid() || !colors.IsArray()) {
-            valid = false;
+        if (!name.IsValid() || !name.IsString() || !IsValidColorThemeName(name.GetString())) {
+            valid = fail(CauseThemeName);
+            break;
+        }
+
+        if (!colors.IsValid() || !colors.IsArray()) {
+            valid = fail(CauseThemeColors);
+            break;
+        }
+
+        // 같은 이름은 손상이다(현재 테마를 이름으로 찾는다 — 이름 바꾸기도 겹치지 않게 한다).
+        for (const ColorTheme& previous : loaded) {
+            if (previous.name.View() == name.GetString()) {
+                valid = fail(CauseDuplicateName);
+                break;
+            }
+        }
+
+        if (!valid) {
             break;
         }
 
         ColorTheme theme(allocator_);
         Array<LinearColor> seen(allocator_);
-        valid = theme.name.TryAssign(name.GetString()).IsOk();
+        valid = theme.name.TryAssign(name.GetString()).IsOk() || fail(CauseMemory);
         for (usize c = 0; valid && c < colors.Size(); ++c) {
             const JsonValue color = colors.At(c);
             ColorThemeColor item(allocator_);
             const JsonValue label = color.IsObject() ? color.Find("label") : JsonValue();
-            if (!ReadHsv(color, item.hsv) || (label.IsValid() && !label.IsString())) {
-                valid = false;
+            if (!ReadHsv(color, item.hsv)) {
+                valid = fail(CauseColor);
+                break;
+            }
+
+            if (label.IsValid() && !label.IsString()) {
+                valid = fail(CauseLabel);
                 break;
             }
 
@@ -544,23 +609,24 @@ Result<void> ColorThemeStore::Deserialize(StringView text) noexcept {
                 continue;
             }
 
-            valid = (!label.IsValid() || item.label.TryAssign(label.GetString()).IsOk()) &&
-                    seen.TryPushBack(item.hsv).IsOk() &&
-                    theme.colors.TryPushBack(Move(item)).IsOk();
+            valid = ((!label.IsValid() || item.label.TryAssign(label.GetString()).IsOk()) &&
+                     seen.TryPushBack(item.hsv).IsOk() &&
+                     theme.colors.TryPushBack(Move(item)).IsOk()) ||
+                    fail(CauseMemory);
         }
 
-        valid = valid && loaded.TryPushBack(Move(theme)).IsOk();
+        valid = valid && (loaded.TryPushBack(Move(theme)).IsOk() || fail(CauseMemory));
     }
 
     for (usize r = 0; valid && r < recents.Size(); ++r) {
         LinearColor hsv;
         if (!ReadHsv(recents.At(r), hsv)) {
-            valid = false;
+            valid = fail(CauseColor);
             break;
         }
 
         if (loadedRecents.Size() < MaxRecentColors && !ContainsNearly(loadedRecents.View(), hsv)) {
-            valid = loadedRecents.TryPushBack(hsv).IsOk();
+            valid = loadedRecents.TryPushBack(hsv).IsOk() || fail(CauseMemory);
         }
     }
 
@@ -583,11 +649,18 @@ Result<void> ColorThemeStore::Deserialize(StringView text) noexcept {
         current_ = {};
         corruptSource_ = true;
         (void)EnsureDefaultTheme();
-        Log::Warning(LogColorThemes,
-                     "Color theme data is corrupt ({Error} at line {Line}); starting with the "
-                     "default theme",
-                     JsonErrorMessage(error.code, JsonSyntax::Json5),
-                     static_cast<uint64>(error.position.line));
+        if (cause.IsEmpty()) {
+            Log::Warning(LogColorThemes,
+                         "Color theme data is not valid JSON5 ({Error} at line {Line}); starting "
+                         "with the default theme",
+                         JsonErrorMessage(error.code, JsonSyntax::Json5),
+                         static_cast<uint64>(error.position.line));
+        } else {
+            Log::Warning(LogColorThemes,
+                         "Color theme data is corrupt ({Cause}); starting with the default theme",
+                         cause);
+        }
+
         Changed();
         return Result<void>::Failure(ErrorCode::CorruptData);
     }

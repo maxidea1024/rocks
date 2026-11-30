@@ -513,6 +513,8 @@ void ColorPaletteGrid::Choose(usize index) noexcept {
         return;
     }
 
+    // 콜백이 팝업을 닫아 이 격자를 놓아도 함수가 끝날 때까지 살려 둔다(MenuRow와 같다).
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     if (cells_[index].more) {
         more_.ExecuteIfBound();
         return;

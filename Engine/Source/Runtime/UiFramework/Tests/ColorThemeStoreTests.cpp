@@ -77,6 +77,11 @@ TEST(UiFramework_ColorThemeStoreCreatesDuplicatesRenamesAndDeletesThemes) {
     CHECK(store.Theme(2).colors[0].label.View() == "Orange");
     REQUIRE(store.RenameTheme(2, "Warm"));
     CHECK(store.Theme(2).name.View() == "Warm");
+    // 다른 테마와 같은 이름은 " N"을 붙인다(UE MakeUniqueThemeName). 자기 이름은 그대로다.
+    REQUIRE(store.RenameTheme(1, "Warm"));
+    CHECK(store.Theme(1).name.View() == "Warm 1");
+    REQUIRE(store.RenameTheme(1, "Warm 1"));
+    CHECK(store.Theme(1).name.View() == "Warm 1");
     CHECK(!store.RenameTheme(2, {}));
     char tooLong[MaxThemeNameLength + 2] = {};
     for (usize i = 0; i < MaxThemeNameLength + 1; ++i) {
@@ -144,6 +149,12 @@ TEST(UiFramework_ColorThemeStoreReadsJson5DropsDuplicatesAndRejectsCorruptText) 
         store
             .Deserialize(R"({"version": 1, "themes": [{"name": "", "colors": []}], "recents": []})")
             .Error() == ErrorCode::CorruptData);
+    // 같은 이름의 테마 둘은 손상이다(현재 테마를 이름으로 찾는다).
+    CHECK(store
+              .Deserialize(R"({"version": 1, "themes": [{"name": "A", "colors": []},
+                                                        {"name": "A", "colors": []}],
+                               "recents": []})")
+              .Error() == ErrorCode::CorruptData);
 }
 
 } // namespace rocks::ui
