@@ -277,8 +277,9 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             return visible;
         }
 
-        // depth prepass 묶음(22.7절 InstanceIndices — velocity 묶음은 pass와 함께 RS0a2d)이다.
+        // depth prepass 묶음과 velocity 묶음(움직인 행만, historyReset view는 없음 — 22.9절)이다.
         result.batches.Clear();
+        result.velocityBatches.Clear();
         auto appended = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
                                               MeshPass::DepthPrepass, maxInstanceIndices_,
                                               *allocator_, instanceIndices_, result.batches);
@@ -287,6 +288,16 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         }
 
         skipped += appended.Value();
+        if (!result.historyReset) {
+            auto velocity = AppendInstanceBatches(
+                scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,
+                *allocator_, instanceIndices_, result.velocityBatches, true);
+            if (!velocity) {
+                return Result<void>::Failure(velocity.Error());
+            }
+
+            skipped += velocity.Value();
+        }
     }
 
     if (skipped > 0) {

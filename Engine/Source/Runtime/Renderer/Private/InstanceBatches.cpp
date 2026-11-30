@@ -1,5 +1,6 @@
 #include <Renderer/InstanceBatches.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderScene.h>
 
@@ -39,10 +40,22 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
 
 } // namespace
 
+bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
+    const Mat4d& current = scene.LocalToWorld(row);
+    const Mat4d& previous = scene.PreviousLocalToWorld(row);
+    for (int index = 0; index < 16; ++index) {
+        if (math::Abs(current.m[index] - previous.m[index]) > VelocityMoveTolerance) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                      Span<const uint32> visibleRows, MeshPass pass,
                                      usize maxIndices, Allocator& scratch, Array<uint32>& indices,
-                                     Array<InstanceBatch>& batches) noexcept {
+                                     Array<InstanceBatch>& batches, bool movingOnly) noexcept {
     Array<BatchEntry> entries(scratch);
     if (auto reserved = entries.TryReserve(visibleRows.Size()); !reserved) {
         return Result<uint32>::Failure(reserved.Error());
@@ -50,7 +63,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
 
     for (const uint32 row : visibleRows) {
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
-        if (gpuRow == NoGpuSceneRow) {
+        if (gpuRow == NoGpuSceneRow || (movingOnly && !IsInstanceMoving(scene, row))) {
             continue;
         }
 
