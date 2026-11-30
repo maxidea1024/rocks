@@ -85,16 +85,24 @@ Result<void> PlanChunks(const EncodedAudio& encoded, const AudioPlatformDataOpti
                         Array<ChunkPlan>& plans) noexcept {
     const uint64 firstTarget =
         options.firstChunkBytes != 0 ? options.firstChunkBytes : options.targetChunkBytes;
+    // 첫 청크가 덮을 codec frame이다(encoderDelay 뒤 firstChunkFrames — 0이면 frame으로 끊지
+    // 않는다).
+    const uint64 firstFrames =
+        options.firstChunkFrames != 0
+            ? static_cast<uint64>(encoded.encoderDelay) + options.firstChunkFrames
+            : 0;
     usize unit = 0;
     uint64 codecFrame = 0;
     while (unit < encoded.units.Size()) {
         ChunkPlan plan;
         plan.firstUnit = unit;
         plan.firstFrame = codecFrame;
-        const uint64 target = plans.Size() == 0 ? firstTarget : options.targetChunkBytes;
+        const bool first = plans.Size() == 0;
+        const uint64 target = first ? firstTarget : options.targetChunkBytes;
         uint64 ownBytes = 0;
         while (unit < encoded.units.Size() &&
-               (ownBytes == 0 || ownBytes + encoded.units[unit].payloadBytes <= target)) {
+               (ownBytes == 0 || (ownBytes + encoded.units[unit].payloadBytes <= target &&
+                                  !(first && firstFrames != 0 && plan.frames >= firstFrames)))) {
             ownBytes += encoded.units[unit].payloadBytes;
             plan.frames += encoded.units[unit].frames;
             ++unit;

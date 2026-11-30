@@ -26,11 +26,30 @@ Result<SharedPtr<SoundStreamData>> SoundStreamData::TryCreate(Allocator& allocat
         return Made::Failure(made.Error());
     }
 
-    SoundStreamData& data = *made.Value();
-    if (auto copied = data.bytes_.TryAppend(bytes); !copied) {
+    if (auto copied = made.Value()->bytes_.TryAppend(bytes); !copied) {
         return Made::Failure(copied.Error());
     }
 
+    return FinishResident(Move(made));
+}
+
+Result<SharedPtr<SoundStreamData>> SoundStreamData::TryAdopt(Allocator& allocator,
+                                                             Array<uint8>&& bytes) noexcept {
+    using Made = Result<SharedPtr<SoundStreamData>>;
+    Array<uint8> taken(Move(bytes));
+    auto made = SharedPtr<SoundStreamData>::TryMake(allocator, allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    made.Value()->bytes_ = Move(taken);
+    return FinishResident(Move(made));
+}
+
+Result<SharedPtr<SoundStreamData>>
+SoundStreamData::FinishResident(Result<SharedPtr<SoundStreamData>> made) noexcept {
+    using Made = Result<SharedPtr<SoundStreamData>>;
+    SoundStreamData& data = *made.Value();
     // 보기는 이 객체의 byte를 가리킨다(객체는 힙에 있고 byte는 다시 할당하지 않는다).
     auto view = audio::AudioPlatformDataView::Parse(data.bytes_.View());
     if (!view) {
