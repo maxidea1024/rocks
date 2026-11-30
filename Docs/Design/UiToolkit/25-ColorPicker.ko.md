@@ -7,6 +7,7 @@
 - 개정 3(2026-11-30): 팝업 틀(창 테두리·제목 막대·닫기 버튼)과 대화 상자 버튼 글자 가운데 정렬 — 사용자 확인.
 - 개정 4(2026-11-30): UW4p4 구현 세부 — 저장 형식, 이름 한도는 코드 포인트·긴 이름 자르기, 바뀜 구독은 여럿(앱 저장 + 열린 막대), 입력 팝업 규칙, 테마 표시 버튼·견본 "+" 자리, 최근 색은 오른쪽 클릭 메뉴 없음, 툴팁 숫자 형식.
 - 개정 5(2026-11-30): UW4p5 구현 세부 — 프레임 타이머로 읽기, 키보드로는 켜지지 않음, 알파 유지, 실패는 NotReady·종류가 바뀔 때만 로그, 플랫폼 함수와 Android 제외.
+- 개정 6(2026-11-30): UW4p6 구현 세부 — 격자 배치 값, 이름(slot 이름 공개 함수·16진), 키보드(Home·End·Space, 글자 찾기 ASCII), 고급 선택기 반영·취소 규칙.
 
 ### 25.1 지금 상태
 
@@ -123,8 +124,8 @@
 
 ### 25.9 정해진 색 콤보(`ColorPaletteCombo` — Rocks 추가)
 
-- 콤보 버튼 = 색 견본(16×16, 반경 2) + 이름 + 펼침 화살표(ComboBox 스타일 23.2절).
-- 펼침 = 묶음별 격자(견본 20×20, 8열 `PaletteColumns`, 묶음 머리글):
+- 콤보 버튼 = 색 견본(16×16, 반경 2, 알파 배경) + 이름(남은 폭) + 펼침 화살표(WideChevronDown 16), 간격 6, ComboBox 스타일(23.2절 — 버튼 모양·내용 여백, "Button" 키는 받지 않는다). 이름은 테마 slot이면 slot 이름(`ThemeSlotName` — 테마 파일 키와 같다), 팔레트면 항목 이름, 그 밖(최근 색·고급 선택기·처음 값)은 "#" + sRGB 16진 8자리다. 테마 slot 값은 스타일을 적용할 때마다 지금 테마 색으로 다시 칠한다.
+- 펼침 = `ColorPaletteGrid` — 묶음별 격자(머리글 + 4 + 견본 20×20 반경 2, 칸 24, 8열 `PaletteColumns`, 여백 8, 묶음 사이 6), 바탕은 콤보 스타일 MenuBorder:
 
   | 묶음 | slot |
   |---|---|
@@ -133,9 +134,11 @@
   | Base | Black·White·Background·Panel·Recessed·Header·Input·Foreground |
   | User | User1–User16 |
 
-  내부용 slot(Hover·Hover2·Select*·Foreground*·PrimaryHover·PrimaryPress·Dropdown*·InputOutline·White25·Title·WindowBorder·Foldout)은 보이지 않는다. 그다음 앱이 준 팔레트(이름 있는 색 목록 — 묶음 이름 포함), 마지막 줄은 테마 저장소 최근 색(저장소가 있을 때). 툴팁은 이름(slot 이름 또는 팔레트 이름)과 16진.
-- 키보드: 방향키로 격자 이동, Enter 고르기, Esc 닫기, 글자 입력으로 이름 찾기(UE 메뉴 글자 점프와 같다). 마지막 칸 "More…": 콤보 팝업을 닫은 뒤 같은 콤보 버튼을 앵커로 고급 선택기 팝업을 연다(콤보가 `ColorPicker`를 팝업 내용으로 바꾼다).
-- 사건: 고른 색(`ColorPaletteChoice` — 값 `LinearColor` + 출처: 테마 slot·팔레트 이름·최근·고급 선택기). 테마 slot이면 `ColorRef::FromTheme(slot)`도 준다(테마가 바뀌면 따라간다 — UE에 없는 이점).
+  내부용 slot(Hover·Hover2·Select*·Foreground*·PrimaryHover·PrimaryPress·Dropdown*·InputOutline·White25·Title·WindowBorder·Foldout)은 보이지 않는다. 그다음 앱이 준 팔레트(`ColorPaletteEntry` — 이름·묶음 이름·선형 색, 묶음 이름이 처음 나온 순서대로 묶고 묶음 안은 팔레트 순서), 그다음 "Recent" 묶음(테마 저장소 최근 색 — 저장소가 있고 비어 있지 않을 때, 이름은 sRGB 16진), 마지막 줄 "More..."(전체 폭, 높이 24). 툴팁은 이름과 "#" + sRGB 16진(알파 포함)이다. 처음 강조는 지금 값과 같은 칸(같은 출처·slot 또는 번호)이다.
+- 강조: 올린 칸은 InputBorderHovered, 키보드 강조 칸은 InputBorderActive 테두리(견본 둘레 2 — 칸 24, "More..."는 줄 전체)다. 견본은 칸 간격의 절반까지 누름을 받는다(칸 사이 빈틈이 없게).
+- 키보드(격자가 초점을 받는다 — 콤보를 키보드로 열면 첫 초점): 왼쪽·오른쪽 = 칸 순서(묶음을 넘는다), 위·아래 = 가장 가까운 앞·뒤 줄에서 가장 가까운 열(묶음을 넘는다), Home·End = 첫·마지막 칸, Enter·Space = 고르기, 글자 = 이름 찾기(UE 메뉴 글자 점프와 같다 — 대소문자 무시 앞부분 일치, 새 찾기는 지금 칸 다음부터·이어 붙인 찾기는 지금 칸부터, 1초 쉬면 새로 찾는다 `PaletteSearchResetSeconds`, 이름이 영어라 ASCII 글자만 — 그 밖의 글자는 넘긴다), Esc는 메뉴 층이 닫는다. 포인터: 누르고 같은 칸에서 놓으면 고르기.
+- 고르면 펼침을 닫은 뒤 알린다(메뉴 항목과 같은 순서 — 콜백이 다른 팝업을 열 수 있다). "More...": 펼침을 닫은 뒤 같은 콤보 버튼을 앵커로 고급 선택기 팝업을 연다(콤보가 다음 펼침 내용을 `ColorPicker`로 바꾼다 — 닫히면 다시 격자). 선택기 처음 색은 지금 값(테마 slot이면 지금 테마 색), 테마 저장소를 넘긴다. 선택기의 반영마다 출처 Picker로 알린다(실시간). 취소는 선택기를 열기 전 값(테마 slot이면 slot 그대로)으로 되돌려 알린다. 닫기 규칙은 25.6절과 같다(`NotifyClosed`).
+- 사건: 고른 색(`ColorPaletteChoice` — 값 `LinearColor` + 출처 `ColorPaletteSource`: 테마 slot·팔레트·최근·고급 선택기, slot, 팔레트·최근 번호, `ColorRef`). 테마 slot이면 `ColorRef::FromTheme(slot)`이다(테마가 바뀌면 따라간다 — UE에 없는 이점). 그 밖은 `ColorRef::Specified(color)`다. `SetChoice`는 보이는 값만 바꾸고 알리지 않는다.
 
 ### 25.10 UE보다 낫게(요약)
 
@@ -146,7 +149,7 @@
 
 ### 25.11 이름 있는 상수
 
-`PickerCtrlScale` 0.1, `ColorEqualTolerance` 1e-4, `MaxAllowedUpdateSeconds` 0.1, `MaxRecentColors` 46, `ThemeBarColumns` 16, `ThemeBarPitch` 26, `MaxThemeNameLength` 128(코드 포인트), `ThemeBarCellSize` 24, `ColorPickerThemePadding` 8, `TextEntryPopupPadding` 10, `ColorToolTipNumberCapacity` 48, `CheckerCellSize` 8, `CheckerLight`·`CheckerDark`, `HueGradientStops` 7, `NonSrgbGradientStops` 11, `PaletteColumns` 8, 크기(200·256·304·207×20·28×200·106×32).
+`PickerCtrlScale` 0.1, `ColorEqualTolerance` 1e-4, `MaxAllowedUpdateSeconds` 0.1, `MaxRecentColors` 46, `ThemeBarColumns` 16, `ThemeBarPitch` 26, `MaxThemeNameLength` 128(코드 포인트), `ThemeBarCellSize` 24, `ColorPickerThemePadding` 8, `TextEntryPopupPadding` 10, `ColorToolTipNumberCapacity` 48, `CheckerCellSize` 8, `CheckerLight`·`CheckerDark`, `HueGradientStops` 7, `NonSrgbGradientStops` 11, `PaletteColumns` 8, `PaletteSwatchSize` 20, `PalettePitch` 24, `PalettePadding` 8, `PaletteSearchResetSeconds` 1, 크기(200·256·304·207×20·28×200·106×32).
 
 ### 25.12 갤러리·시험
 
@@ -174,5 +177,5 @@
 - **UW4p3**: `ColorPicker`·`ColorPickerButton`(배치·막대·16진·sRGB·견본 버튼·갱신·콜백·여닫기·인라인·설정).
 - **UW4p4**: `ColorThemeStore`·`ColorThemeBar`·`TextEntryPopup`(메뉴·최근 색·JSON), 선택기 연결(테마 표시 버튼·견본 "+"·확인·인라인 최근 색), UiDemo 저장.
 - **UW4p5**: 스포이드(`EyeDropperButton`·화면 색 서비스·`platform::ReadScreenPixelUnderCursor` Win64·커서·선택기 연결·UiDemo 서비스).
-- **UW4p6**: `ColorPaletteCombo`.
+- **UW4p6**: `ColorPaletteCombo`·`ColorPaletteGrid`·`ThemeSlotName`, 갤러리 행(앱 팔레트 견본 두 묶음).
 - 리뷰어 한 명이 UW4p 끝에 교차 검증한다. Widget 층(UMG 대응) 색 위젯은 UMG 코어에 없어 이 단계에서 두지 않는다 — 디테일 패널(UW4d3)이 Element를 쓴다.

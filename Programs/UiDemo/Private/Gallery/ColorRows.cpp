@@ -2,6 +2,7 @@
 #include "../DemoTextShaper.h"
 
 #include <UiFramework/Colors/ColorBlock.h>
+#include <UiFramework/Colors/ColorPaletteCombo.h>
 #include <UiFramework/Colors/ColorPicker.h>
 #include <UiFramework/Colors/ColorPickerButton.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
@@ -27,6 +28,17 @@ constexpr double HueSliderMaximum = 359.999;
 constexpr double HueDelta = 1.0;
 constexpr double AlphaSample = 0.5;
 constexpr double ValueSample = 0.8;
+// 정해진 색 콤보의 앱 팔레트 견본(묶음 둘)이다.
+struct PaletteSample {
+    const char* name;
+    const char* group;
+    LinearColor color;
+};
+constexpr PaletteSample PaletteSamples[] = {{"Health", "Game", {0.8f, 0.05f, 0.05f, 1.0f}},
+                                            {"Mana", "Game", {0.05f, 0.2f, 0.9f, 1.0f}},
+                                            {"Stamina", "Game", {0.1f, 0.7f, 0.1f, 1.0f}},
+                                            {"Ink", "Brand", {0.02f, 0.02f, 0.03f, 1.0f}},
+                                            {"Paper", "Brand", {0.95f, 0.93f, 0.88f, 1.0f}}};
 // 색 영역 견본 색(HSV — 하늘색)과 옆 견본 크기다.
 constexpr LinearColor AreaSample{200.0f, 0.6f, 1.0f, 1.0f};
 constexpr Vec2 AreaSwatchSize{40, 40};
@@ -236,6 +248,43 @@ void AddColorRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& statu
             if (status.Take(ready, "Color Picker Button")) {
                 rows.AddRow("Color Picker (popup)", "ColorPickerButton + ColorPicker popup",
                             button.Value());
+            }
+        }
+    }
+
+    // 정해진 색 콤보(Rocks 추가 — 25.9절): 테마 slot·앱 팔레트·최근 색·More...
+    {
+        auto combo =
+            SharedPtr<ColorPaletteCombo>::TryMake(allocator, allocator, builder.shaper, Platform{});
+        Array<ColorPaletteEntry> palette(allocator);
+        bool filled = true;
+        for (const PaletteSample& sample : PaletteSamples) {
+            ColorPaletteEntry entry(allocator);
+            entry.color = sample.color;
+            filled = filled && entry.name.TryAssign(sample.name) &&
+                     entry.group.TryAssign(sample.group) && palette.TryPushBack(Move(entry));
+        }
+
+        if (status.Take(combo, "Color Palette Combo")) {
+            auto ready = filled ? combo.Value()->Initialize(SmallFontSize)
+                                : Result<void>::Failure(ErrorCode::OutOfMemory);
+            if (ready) {
+                ready = combo.Value()->SetPalette(
+                    Span<const ColorPaletteEntry>(palette.Data(), palette.Size()));
+            }
+
+            if (ready) {
+                combo.Value()->SetThemeStore(context.colorThemes);
+                ColorPaletteChoice start;
+                start.source = ColorPaletteSource::ThemeSlot;
+                start.slot = ThemeSlot::AccentBlue;
+                start.ref = ColorRef::FromTheme(ThemeSlot::AccentBlue);
+                ready = combo.Value()->SetChoice(start);
+            }
+
+            if (status.Take(ready, "Color Palette Combo")) {
+                rows.AddRow("Color Palette Combo", "ColorPaletteCombo + theme slots / palette",
+                            combo.Value());
             }
         }
     }
