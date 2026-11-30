@@ -6,10 +6,7 @@
 
 namespace rocks::ui {
 
-// 색 영역 끌기·키 단계 값이다(Docs/Design/UiToolkit 25.4·25.11절 — UE SColorWheel 0.35·
-// SColorSpectrum 0.4·CtrlMultiplier 0.1).
-inline constexpr float WheelDragScale = 0.35f;
-inline constexpr float SpectrumDragScale = 0.4f;
+// Ctrl 미세 조정 배율이다(Docs/Design/UiToolkit 25.4·25.11절 — UE CtrlMultiplier 0.1).
 inline constexpr float PickerCtrlScale = 0.1f;
 // 키 한 단계(색상 1°·채도 등 0.01)와 Shift 배수다.
 inline constexpr float ColorAreaHueStep = 1.0f;
@@ -19,8 +16,9 @@ inline constexpr float ColorAreaShiftScale = 10.0f;
 inline constexpr float HueSliderEnd = 359.999f;
 
 // 색 영역(색상환·스펙트럼·사각형)의 공통 동작이다(25.4절 — UE SColorWheel·SColorSpectrum의 같은
-// 부분). 누르면 그 자리 색, 끌면 커서를 잠그고 상대 이동 × 배율(Ctrl × 0.1)로 선택 점을 옮기며,
-// 놓으면 커서를 선택자 자리에 둔다. 초점을 받고 방향키(Shift × 10, Ctrl × 0.1)로 바꾼다. 선택 색은
+// 부분). 누르면 그 자리 색이고, 끄는 동안 선택 점이 커서를 따라간다(Ctrl을 누른 동안은 마우스 이동
+// × 0.1로 미세 조정 — 25.4절 개정 2, UE 상대 이동은 쓰지 않는다). 커서는 잠그지 않는다. 초점을 받고
+// 방향키(Shift × 10, Ctrl × 0.1)로 바꾼다. 선택 색은
 // HSV(R = H 도, G = S, B = V, A)다. 파생 부품은 영역 판정·점 ↔ 색·그리기를 정한다.
 class ROCKS_UIFRAMEWORK_API ColorArea : public Element {
     ROCKS_UI_ELEMENT(ColorArea, Element)
@@ -57,8 +55,6 @@ protected:
     virtual Vec2 ClampToRegion(uint32 region, Vec2 point) const noexcept = 0;
     // 구역의 선택자 점이다(그 구역에 그릴 수 없으면 비어 있다).
     virtual Optional<Vec2> SelectorPoint(uint32 region) const noexcept = 0;
-    // 상대 끌기 배율이다.
-    virtual float DragScale(uint32 region) const noexcept = 0;
     // 방향키(PageUp·PageDown 포함) 한 단계의 새 색이다. 다루지 않는 키면 비어 있다.
     virtual Optional<LinearColor> StepByKey(input::Key key, float scale) const noexcept = 0;
     // 영역 그림(선택자 아래)이다.
@@ -81,6 +77,8 @@ private:
     bool dragging_ = false;
     uint32 dragRegion_ = 0;
     Vec2 dragPoint_{};
+    // 직전 포인터 로컬 위치다(Ctrl 미세 조정의 이동량).
+    Vec2 lastPointer_{};
     PointerSource source_ = PointerSource::Mouse;
     uint32 user_ = 0;
     uint32 pointer_ = 0;

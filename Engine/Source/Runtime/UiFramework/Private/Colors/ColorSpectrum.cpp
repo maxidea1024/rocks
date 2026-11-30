@@ -64,10 +64,6 @@ Optional<Vec2> ColorSpectrum::SelectorPoint(uint32) const noexcept {
     return Vec2{WrapHue(selected.r) / HueDegreesPerTurn * size.x, y * size.y};
 }
 
-float ColorSpectrum::DragScale(uint32) const noexcept {
-    return SpectrumDragScale;
-}
-
 Optional<LinearColor> ColorSpectrum::StepByKey(input::Key key, float scale) const noexcept {
     const LinearColor selected = SelectedColor();
     const Vec2 size = GetGeometry().size;

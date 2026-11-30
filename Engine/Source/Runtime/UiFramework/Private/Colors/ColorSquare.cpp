@@ -100,10 +100,6 @@ Optional<Vec2> ColorSquare::SelectorPoint(uint32 region) const noexcept {
                 square.min.y + (1.0f - math::Clamp(selected.b, 0.0f, 1.0f)) * side};
 }
 
-float ColorSquare::DragScale(uint32) const noexcept {
-    return SpectrumDragScale;
-}
-
 Optional<LinearColor> ColorSquare::StepByKey(input::Key key, float scale) const noexcept {
     LinearColor next = SelectedColor();
     const float unit = ColorAreaUnitStep * scale;

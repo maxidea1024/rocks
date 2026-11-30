@@ -131,10 +131,11 @@ PointerReply ColorArea::OnPointerEvent(const PointerEvent& event) noexcept {
             return {};
         }
 
-        // 누름: 그 자리 값, 끌기 시작, capture·초점·커서 잠금(UE 48–77행 — Rocks는 늘 잠근다).
+        // 누름: 그 자리 값, 끌기 시작, capture·초점(UE 48–77행 — 커서는 잠그지 않는다).
         dragging_ = true;
         dragRegion_ = region.Value();
         dragPoint_ = ClampToRegion(dragRegion_, local);
+        lastPointer_ = local;
         source_ = event.source;
         user_ = event.userId;
         pointer_ = event.pointerId;
@@ -149,7 +150,7 @@ PointerReply ColorArea::OnPointerEvent(const PointerEvent& event) noexcept {
             }
         }
 
-        return {.handled = true, .capture = true, .lockCursor = mouse};
+        return {.handled = true, .capture = true};
     }
 
     if (!dragging_) {
@@ -157,38 +158,23 @@ PointerReply ColorArea::OnPointerEvent(const PointerEvent& event) noexcept {
     }
 
     if (event.type == PointerEventType::Move) {
-        // 상대 이동 × 배율(Ctrl × 0.1)로 선택 점을 옮기고 구역으로 자른다(UE 198–223행). 이동량은
-        // 창 좌표라 로컬로 바꾼다.
-        Vec2 moved{};
-        if (event.hasDelta) {
-            moved = inverse.Apply(event.position + event.delta) - inverse.Apply(event.position);
-        } else {
-            moved = inverse.Apply(event.position) - dragPoint_;
-        }
-
+        // 선택 점이 커서를 따라가고 구역으로 자른다. Ctrl을 누른 동안은 이동량 × 0.1로 미세
+        // 조정한다(25.4절 개정 2 — 로컬 좌표라 창 배율은 이미 빠져 있다).
+        const Vec2 local = inverse.Apply(event.position);
         Application* app = Application::Find(*this);
-        const bool fine = app && app->IsControlDown(event.userId);
-        const float scale = DragScale(dragRegion_) * (fine ? PickerCtrlScale : 1.0f);
-        if (event.hasDelta) {
-            dragPoint_ = ClampToRegion(dragRegion_, dragPoint_ + moved * scale);
-        } else {
-            // 잠그지 않은 끌기(터치·펜)는 손가락 자리를 따른다.
-            dragPoint_ = ClampToRegion(dragRegion_, inverse.Apply(event.position));
-        }
+        const bool fine = mouse && app && app->IsControlDown(event.userId);
+        dragPoint_ =
+            fine ? ClampToRegion(dragRegion_, dragPoint_ + (local - lastPointer_) * PickerCtrlScale)
+                 : ClampToRegion(dragRegion_, local);
+        lastPointer_ = local;
 
         ChangeSelected(ColorAt(dragRegion_, dragPoint_));
         return {.handled = true};
     }
 
     if (event.type == PointerEventType::Up || event.type == PointerEventType::Cancel) {
-        PointerReply reply{.handled = true, .releaseCapture = true};
-        // 커서는 선택자 자리로 둔다(UE SetMousePos).
-        if (const Optional<Vec2> point = SelectorPoint(dragRegion_)) {
-            reply.releaseCursorAt = GetGeometry().render.Apply(point.Value());
-        }
-
         EndDrag();
-        return reply;
+        return {.handled = true, .releaseCapture = true};
     }
 
     return {.handled = true};

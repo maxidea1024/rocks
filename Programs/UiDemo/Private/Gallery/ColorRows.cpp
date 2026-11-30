@@ -2,6 +2,8 @@
 #include "../DemoTextShaper.h"
 
 #include <UiFramework/Colors/ColorBlock.h>
+#include <UiFramework/Colors/ColorPicker.h>
+#include <UiFramework/Colors/ColorPickerButton.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
 #include <UiFramework/Colors/ColorSlider.h>
 #include <UiFramework/Colors/ColorSpectrum.h>
@@ -203,6 +205,37 @@ void AddColorRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& statu
     builder.AreaRow<ColorWheel>("Color Wheel", "ColorWheel + relative drag / arrow keys");
     builder.AreaRow<ColorSpectrum>("Color Spectrum", "ColorSpectrum + relative drag / arrow keys");
     builder.AreaRow<ColorSquare>("Color Square", "ColorSquare + saturation / value / hue bar");
+
+    // 고급 선택기: 인라인(UE DisplayInlineVersion)과 팝업 버튼(UE OpenColorPicker bOpenAsMenu).
+    {
+        auto picker =
+            SharedPtr<ColorPicker>::TryMake(allocator, allocator, builder.shaper, Platform{});
+        if (status.Take(picker, "Color Picker")) {
+            ColorPickerArgs args;
+            args.initialColor = HsvToLinearColor(AreaSample);
+            args.inlineForm = true;
+            auto ready = picker.Value()->Initialize(Move(args), SmallFontSize);
+            if (status.Take(ready, "Color Picker")) {
+                rows.AddRow("Color Picker (inline)", "ColorPicker + inlineForm", picker.Value());
+            }
+        }
+    }
+
+    {
+        auto button =
+            SharedPtr<ColorPickerButton>::TryMake(allocator, allocator, builder.shaper, Platform{});
+        if (status.Take(button, "Color Picker Button")) {
+            auto ready = button.Value()->Initialize(SmallFontSize);
+            if (ready) {
+                ready = button.Value()->SetColor(TranslucentSample);
+            }
+
+            if (status.Take(ready, "Color Picker Button")) {
+                rows.AddRow("Color Picker (popup)", "ColorPickerButton + ColorPicker popup",
+                            button.Value());
+            }
+        }
+    }
 
     {
         const LinearColor value[] = {LinearColor::Black(), {0.2f, 0.6f, 1.0f, 1.0f}};

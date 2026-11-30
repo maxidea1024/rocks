@@ -65,10 +65,6 @@ Optional<Vec2> ColorWheel::SelectorPoint(uint32) const noexcept {
     return Center() + Vec2{math::Cos(angle), math::Sin(angle)} * distance;
 }
 
-float ColorWheel::DragScale(uint32) const noexcept {
-    return WheelDragScale;
-}
-
 Optional<LinearColor> ColorWheel::StepByKey(input::Key key, float scale) const noexcept {
     LinearColor next = SelectedColor();
     switch (key) {

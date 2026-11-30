@@ -25,7 +25,6 @@ protected:
     LinearColor ColorAt(uint32 region, Vec2 point) const noexcept override;
     Vec2 ClampToRegion(uint32 region, Vec2 point) const noexcept override;
     Optional<Vec2> SelectorPoint(uint32 region) const noexcept override;
-    float DragScale(uint32 region) const noexcept override;
     Optional<LinearColor> StepByKey(input::Key key, float scale) const noexcept override;
     Result<void> PaintArea(PaintList& list, int32 layer) const noexcept override;
 
