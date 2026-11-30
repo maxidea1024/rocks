@@ -310,7 +310,7 @@ TEST(Texture_CheckSettings) {
         REQUIRE(CheckTextureSettings(objects, access, handle, allocator, issues));
         CHECK(issues.IsEmpty());
 
-        // 영향 조건이 참이면 이슈다.
+        // 예전 영향 조건(chroma key·alpha coverage·합성)을 켜도 이슈가 아니다.
         EditTexture(objects, handle, [&](Texture2D& texture) noexcept {
             texture.chromaKeyTexture = true;
             texture.doScaleMipsForAlphaCoverage = true;
@@ -318,14 +318,9 @@ TEST(Texture_CheckSettings) {
                                        other.Value().Handle()));
         });
         REQUIRE(CheckTextureSettings(objects, access, handle, allocator, issues));
-        // 스키마 필드 순이다(선언 순이 아니다 — TypeSchema fields 배열 순). alpha coverage·chroma
-        // key는 구현이라 이슈가 아니다(12.18 TP1·TP2b — 임계값 (0,0,0,0.75)은 쓸 수 있는 값).
-        const StringView conditioned[] = {"compositeTextureMode", "compositeTexture"};
-        REQUIRE(issues.Size() == sizeof(conditioned) / sizeof(conditioned[0]));
-        for (usize index = 0; index < issues.Size(); ++index) {
-            CHECK(issues[index].code == AssetDiagnosticCode::UnsupportedSetting);
-            CHECK(PathIs(lease.Value(), issues[index].path, conditioned[index]));
-        }
+        // alpha coverage·chroma key·합성은 구현이라 이슈가 아니다(12.18 TP1·TP2b·TP4 — 임계값
+        // (0,0,0,0.75)은 쓸 수 있는 값).
+        CHECK(issues.IsEmpty());
 
         // 값 판정과 숨김 값(새 객체).
         auto values = objects.NewObject<Texture2D>(access, TypeIdOf<Texture2D>());

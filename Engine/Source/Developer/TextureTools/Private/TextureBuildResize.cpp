@@ -217,6 +217,62 @@ struct CubicKernel {
 constexpr CubicKernel CatmullRom{0.0, 0.5};
 constexpr CubicKernel Mitchell{1.0 / 3.0, 1.0 / 3.0};
 constexpr double CubicSupport = 2.0;
+// point·triangle 지지 반경이다(출력 공간 — stbir support 0.5·1).
+constexpr double PointSupport = 0.5;
+constexpr double TriangleSupport = 1.0;
+
+// UE pulse_cubic_mitchell_B의 B와 C = (1 − B)/2다(ImageCore.cpp 1958–1975 — 12.18 TP3).
+constexpr CubicKernel MitchellFromB(double b) noexcept {
+    return CubicKernel{b, (1.0 - b) * 0.5};
+}
+
+// 필터 하나의 축 계산 방법이다.
+enum class KernelShape : uint8 {
+    Point,
+    Triangle,
+    Cubic,
+};
+
+struct AxisKernel {
+    KernelShape shape = KernelShape::Cubic;
+    CubicKernel cubic{};
+    double support = CubicSupport;
+};
+
+// 같은 길이 축을 복사로 두는 필터인지다(UE FilterIsNopWhenSameSize — cubic 계열은 같은 길이에서도
+// 필터한다).
+bool NopWhenSameSize(ResampleFilter filter) noexcept {
+    return filter == ResampleFilter::AdaptiveSharp || filter == ResampleFilter::PointSample ||
+           filter == ResampleFilter::Triangle;
+}
+
+AxisKernel KernelFor(ResampleFilter filter, uint32 source, uint32 target) noexcept {
+    switch (filter) {
+    case ResampleFilter::PointSample:
+        return {KernelShape::Point, {}, PointSupport};
+    case ResampleFilter::Triangle:
+        return {KernelShape::Triangle, {}, TriangleSupport};
+    case ResampleFilter::CubicBSpline:
+        return {KernelShape::Cubic, CubicKernel{1.0, 0.0}, CubicSupport};
+    case ResampleFilter::Mitchell:
+        return {KernelShape::Cubic, Mitchell, CubicSupport};
+    case ResampleFilter::CatmullRom:
+        return {KernelShape::Cubic, CatmullRom, CubicSupport};
+    case ResampleFilter::MitchellQuarter:
+        return {KernelShape::Cubic, MitchellFromB(0.25), CubicSupport};
+    case ResampleFilter::MitchellSixth:
+        return {KernelShape::Cubic, MitchellFromB(1.0 / 6.0), CubicSupport};
+    case ResampleFilter::MitchellNegativeSixth:
+        return {KernelShape::Cubic, MitchellFromB(-1.0 / 6.0), CubicSupport};
+    case ResampleFilter::MitchellNegativeThird:
+        return {KernelShape::Cubic, MitchellFromB(-1.0 / 3.0), CubicSupport};
+    case ResampleFilter::AdaptiveSharp:
+        break;
+    }
+
+    // AdaptiveSharp: 확대면 Catmull-Rom, 축소면 Mitchell.
+    return {KernelShape::Cubic, source < target ? CatmullRom : Mitchell, CubicSupport};
+}
 
 double CubicWeight(const CubicKernel& kernel, double x) noexcept {
     const double ax = x < 0.0 ? -x : x;
@@ -242,6 +298,71 @@ double CubicWeight(const CubicKernel& kernel, double x) noexcept {
     return 0.0;
 }
 
+// stbir__double_to_rational(stb_image_resize2.h 7571–7645)이다: scale을 2^25 고정소수로 잘라
+// 연분수로 근사하고, 오차가 2^−24 미만이면 유리수다. limitDenominator가 거짓이면 분자를 limit로
+// 제한한다.
+bool StbirDoubleToRational(double value, uint32 limit, uint32& numerator, uint32& denominator,
+                           bool limitDenominator) noexcept {
+    constexpr uint64 FixedOne = uint64{1} << 25;
+    constexpr double FloatBit = 1.0 / static_cast<double>(1 << 24);
+    uint64 top = static_cast<uint64>(value * static_cast<double>(FixedOne));
+    uint64 bottom = FixedOne;
+    uint64 numeratorLast = 0;
+    uint64 denominatorLast = 1;
+    uint64 numeratorEstimate = 1;
+    uint64 denominatorEstimate = 0;
+    for (;;) {
+        if ((limitDenominator ? denominatorEstimate : numeratorEstimate) >= limit) {
+            break;
+        }
+
+        if (denominatorEstimate != 0) {
+            double error =
+                static_cast<double>(numeratorEstimate) / static_cast<double>(denominatorEstimate) -
+                value;
+            error = error < 0.0 ? -error : error;
+            if (error < FloatBit) {
+                numerator = static_cast<uint32>(numeratorEstimate);
+                denominator = static_cast<uint32>(denominatorEstimate);
+                return true;
+            }
+        }
+
+        if (bottom == 0) {
+            break;
+        }
+
+        const uint64 estimate = top / bottom;
+        const uint64 rest = top % bottom;
+        top = bottom;
+        bottom = rest;
+        uint64 next = estimate * denominatorEstimate + denominatorLast;
+        denominatorLast = denominatorEstimate;
+        denominatorEstimate = next;
+        next = estimate * numeratorEstimate + numeratorLast;
+        numeratorLast = numeratorEstimate;
+        numeratorEstimate = next;
+    }
+
+    if (limitDenominator) {
+        numeratorEstimate = static_cast<uint64>(value * static_cast<double>(limit) + 0.5);
+        denominatorEstimate = limit;
+    } else {
+        numeratorEstimate = limit;
+        denominatorEstimate = static_cast<uint64>(static_cast<double>(limit) / value + 0.5);
+    }
+
+    numerator = static_cast<uint32>(numeratorEstimate);
+    denominator = static_cast<uint32>(denominatorEstimate);
+    double error = denominatorEstimate != 0
+                       ? static_cast<double>(static_cast<uint32>(numeratorEstimate)) /
+                                 static_cast<double>(static_cast<uint32>(denominatorEstimate)) -
+                             value
+                       : 1.0;
+    error = error < 0.0 ? -error : error;
+    return error < FloatBit;
+}
+
 // 한 축 재표본 가중치 표다(대상 위치마다 시작 원본 위치와 정규화 가중치 — stride칸).
 struct AxisFilter {
     explicit AxisFilter(Allocator& allocator) noexcept
@@ -254,10 +375,99 @@ struct AxisFilter {
     usize stride = 0;
 };
 
-// AdaptiveSharp: 확대면 Catmull-Rom, 축소면 Mitchell, 같은 길이 축은 point 표본(복사 — UE ImageCore
-// MapFilterToStb의 FilterIsNopWhenSameSize).
-Result<void> MakeAxisFilter(uint32 source, uint32 target, AxisFilter& out) noexcept {
-    if (source == target) {
+// stbir point 축소 표다(stbir__calculate_coefficients_for_gather_downsample·
+// stbir__cleanup_gathered_coefficients를 float 식 그대로 — 12.18 TP3): 입력 화소마다 출력 범위
+// [floor(하한 + ½), floor(상한 − ½)]를 구해 그 출력들의 기여 화소로 더한다. scale이 유리수
+// 근사(분자 p < 출력 길이)면 첫 p개 출력만 구하고 나머지는 앞 출력의 범위를 분모 q만큼 옮겨
+// 쓴다(polyphase). 원본 밖 화소는 가장자리로 접힌다(clamp — 표본 시 index를 자른다). 가중치는 같은
+// 값이다.
+Result<void> MakePointDownsampleFilter(uint32 source, uint32 target, AxisFilter& out) noexcept {
+    const double ratio = static_cast<double>(target) / static_cast<double>(source);
+    const float scale = static_cast<float>(ratio);
+    const float inverse = static_cast<float>(1.0 / ratio);
+    const float radius = static_cast<float>(PointSupport) * inverse;
+    uint32 numerator = 0;
+    uint32 denominator = 0;
+    const bool rational = StbirDoubleToRational(ratio, target, numerator, denominator, false);
+    const bool polyphase = rational && numerator < target;
+    const int64 computed = polyphase ? numerator : target;
+    // 출력마다 [첫, 끝] 입력이다(아직 없음 = 끝 < 첫).
+    Result<void> step = out.starts.TryResize(target);
+    if (step) {
+        step = out.counts.TryResize(target);
+    }
+
+    if (!step) {
+        return step;
+    }
+
+    for (uint32 i = 0; i < target; ++i) {
+        out.starts[i] = 0;
+        out.counts[i] = 0;
+    }
+
+    const int64 margin = static_cast<int64>(ceilf(radius)) + 2;
+    for (int64 j = -margin; j < static_cast<int64>(source) + margin; ++j) {
+        const float center = static_cast<float>(j) + 0.5f;
+        const float lower = (center - radius) * scale;
+        const float upper = (center + radius) * scale;
+        int64 first = static_cast<int64>(floorf(lower + 0.5f));
+        int64 last = static_cast<int64>(floorf(upper - 0.5f));
+        first = first < 0 ? 0 : first;
+        last = last >= static_cast<int64>(target) ? static_cast<int64>(target) - 1 : last;
+        if (first > last) {
+            continue;
+        }
+
+        if (polyphase) {
+            if (first == computed) {
+                break;
+            }
+
+            last = last >= computed ? computed - 1 : last;
+        }
+
+        for (int64 o = first; o <= last; ++o) {
+            if (out.counts[o] == 0) {
+                out.starts[o] = j;
+            }
+
+            out.counts[o] = static_cast<uint32>(j - out.starts[o] + 1);
+        }
+    }
+
+    for (int64 o = computed; o < static_cast<int64>(target); ++o) {
+        out.starts[o] = out.starts[o - computed] + denominator;
+        out.counts[o] = out.counts[o - computed];
+    }
+
+    uint32 widest = 1;
+    for (uint32 i = 0; i < target; ++i) {
+        widest = out.counts[i] > widest ? out.counts[i] : widest;
+    }
+
+    out.stride = widest;
+    if (auto sized = out.weights.TryResize(usize{target} * out.stride); !sized) {
+        return sized;
+    }
+
+    for (uint32 i = 0; i < target; ++i) {
+        // 기여가 없으면(UE도 모두 0이면 0) 가중치 없이 둔다.
+        const uint32 count = out.counts[i];
+        for (uint32 tap = 0; tap < count; ++tap) {
+            out.weights[usize{i} * out.stride + tap] = 1.0 / static_cast<double>(count);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 한 축 가중치 표를 만든다(12.5절 재표본, 12.18 TP3 필터 종류): 같은 길이 축은 복사 필터면
+// 복사(UE MapFilterToStb의 FilterIsNopWhenSameSize), point 축소는 stbir 포함 판정의 같은 가중치,
+// triangle·cubic은 출력 공간 거리의 커널 값을 정규화한다.
+Result<void> MakeAxisFilter(uint32 source, uint32 target, ResampleFilter filter,
+                            AxisFilter& out) noexcept {
+    if (source == target && NopWhenSameSize(filter)) {
         out.stride = 1;
         Result<void> step = out.starts.TryResize(target);
         if (step) {
@@ -281,10 +491,14 @@ Result<void> MakeAxisFilter(uint32 source, uint32 target, AxisFilter& out) noexc
         return Result<void>::Success();
     }
 
-    const CubicKernel& kernel = source < target ? CatmullRom : Mitchell;
+    if (filter == ResampleFilter::PointSample && target < source) {
+        return MakePointDownsampleFilter(source, target, out);
+    }
+
+    const AxisKernel kernel = KernelFor(filter, source, target);
     const double ratio = static_cast<double>(source) / static_cast<double>(target);
     const double scale = target < source ? static_cast<double>(target) / source : 1.0;
-    const double support = CubicSupport / scale;
+    const double support = kernel.support / scale;
     out.stride = static_cast<usize>(floor(2.0 * support)) + 2;
     Result<void> step = out.starts.TryResize(target);
     if (step) {
@@ -302,17 +516,35 @@ Result<void> MakeAxisFilter(uint32 source, uint32 target, AxisFilter& out) noexc
     for (uint32 i = 0; i < target; ++i) {
         const double scaled = (static_cast<double>(i) + 0.5) * ratio;
         const double center = scaled - 0.5;
-        const int64 first = static_cast<int64>(ceil(center - support));
+        int64 first = static_cast<int64>(ceil(center - support));
         const int64 last = static_cast<int64>(floor(center + support));
         double* weights = out.weights.Data() + usize{i} * out.stride;
         double total = 0.0;
         uint32 count = 0;
+        int64 firstUsed = first;
         for (int64 j = first; j <= last && count < out.stride; ++j) {
             const double distance = (static_cast<double>(j) - center) * scale;
-            const double weight = CubicWeight(kernel, distance);
+            double weight = 0.0;
+            if (kernel.shape == KernelShape::Cubic) {
+                weight = CubicWeight(kernel.cubic, distance);
+            } else if (kernel.shape == KernelShape::Triangle) {
+                const double magnitude = distance < 0.0 ? -distance : distance;
+                weight = magnitude <= 1.0 ? 1.0 - magnitude : 0.0;
+            } else {
+                // point 확대: 가장 가까운 화소(중심 거리 ½ 미만, 같으면 앞 화소 — stbir 범위 규칙).
+                const double offset = static_cast<double>(j) - center;
+                weight = offset > -0.5 && offset <= 0.5 ? 1.0 : 0.0;
+                if (weight == 0.0 && count == 0) {
+                    ++firstUsed;
+                    continue;
+                }
+            }
+
             weights[count++] = weight;
             total += weight;
         }
+
+        first = firstUsed;
 
         for (uint32 tap = 0; tap < count; ++tap) {
             weights[tap] = total != 0.0 ? weights[tap] / total : 0.0;
@@ -332,17 +564,22 @@ int64 ClampIndex(int64 index, int64 n) noexcept {
 // level의 각 평면(layer·깊이 slice)을 (targetX, targetY)로 재표본한다(X 먼저, 그다음 Y, 가장자리
 // clamp). 결과를 자르지 않는다(UE float 재표본 — 자르기는 출력 양자화 한 번뿐).
 Result<void> Resample(Allocator& allocator, Level& level, uint32 targetX, uint32 targetY) noexcept {
-    if (targetX == level.width && targetY == level.height) {
+    return ResampleWith(allocator, level, targetX, targetY, ResampleFilter::AdaptiveSharp);
+}
+
+Result<void> ResampleWith(Allocator& allocator, Level& level, uint32 targetX, uint32 targetY,
+                          ResampleFilter filter) noexcept {
+    if (targetX == level.width && targetY == level.height && NopWhenSameSize(filter)) {
         return Result<void>::Success();
     }
 
     AxisFilter filterX(allocator);
     AxisFilter filterY(allocator);
-    if (auto made = MakeAxisFilter(level.width, targetX, filterX); !made) {
+    if (auto made = MakeAxisFilter(level.width, targetX, filter, filterX); !made) {
         return made;
     }
 
-    if (auto made = MakeAxisFilter(level.height, targetY, filterY); !made) {
+    if (auto made = MakeAxisFilter(level.height, targetY, filter, filterY); !made) {
         return made;
     }
 

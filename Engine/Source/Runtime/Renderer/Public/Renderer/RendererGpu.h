@@ -1,0 +1,149 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Graphics/DeviceTypes.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderBase/ShaderParameters.h>
+#include <RenderBase/ShaderResourceMap.h>
+#include <RenderBase/SharedConstantSlotMap.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderData/RenderIds.h>
+#include <RenderGraph/GraphTypes.h>
+
+// 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d1). Renderer(CPU 표)가 만든
+// 장면· view 결과로 장면마다 GPU Scene 버퍼를 올리고(UploadScene) 그래프에 depth prepass를 더한다
+// (AddDepthPrepass). 렌더 lane 처리기가 OnLaneStart에서 Open, 프레임마다 Renderer::ApplyFrame 뒤
+// UploadScene과 AddDepthPrepass, OnLaneStop에서 Close를 부른다. 렌더 lane 처리기와
+// 독립이다(장치·handle 표·그래프·파이프라인 캐시를 인자로 받는다).
+//
+// handle 회수: 장면 GPU Scene 버퍼 handle은 이 객체가 handle 표에 잇고(Reserve·BindBuffer), 버릴
+// 때는 회수할 handle을 돌려준다(RemoveScene·Close의 retired). 주인이 lane Retire(lane이 있을 때)
+// 또는 BeginRetire·ReleaseRetiredResource·GPU 완료 뒤 Remove(lane 없는 도구·시험)로 회수한다.
+//
+// 사용 예(렌더 lane 프레임 — 장면 하나):
+//   (void)renderer.ApplyFrame(packet, context.FrameNumber());
+//   (void)gpu.UploadScene(device, handles, packet.scene);
+//   Array<render::RendererDepthOutput> depths(allocator);
+//   (void)gpu.AddDepthPrepass(device, handles, graph, cache, packet.scene, depths);
+//
+// 스레드: 렌더 lane(장치 소유 스레드) 전용이다.
+namespace rocks::graphics {
+
+class Device;
+
+} // namespace rocks::graphics
+
+namespace rocks::render {
+
+class Renderer;
+class RenderGraph;
+class RenderHandleTable;
+class ShaderSet;
+
+// depth prepass 깊이 형식이다(22.9절 표 — reversed-Z, clear 0).
+inline constexpr graphics::PixelFormat RendererSceneDepthFormat = graphics::PixelFormat::D32Float;
+
+// view 하나의 depth prepass 결과다(Renderer::Views() 순서). 깊이 텍스처는 view의 bufferSize이고
+// 그리는 영역은 viewRectMin + renderSize다(밖은 clear 값 0).
+struct RendererDepthOutput {
+    ViewId view;
+    GraphTexture depth;
+};
+
+class ROCKS_RENDERER_API RendererGpu {
+public:
+    RendererGpu(Allocator& allocator, Renderer& renderer) noexcept;
+    ~RendererGpu();
+
+    RendererGpu(const RendererGpu&) = delete;
+    RendererGpu& operator=(const RendererGpu&) = delete;
+
+    // 셰이더 집합에서 depth prepass 항목(DepthPositionOnlyVertex·StaticMesh, DepthOnlyPixel)을 찾고
+    // 공유 slot 지도·장면 자원 지도를 만든다. 오류: 항목 없음 NotFound, 지도 실패
+    // InvalidArgument(Log Error).
+    Result<void> Open(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+
+    // 모든 장면의 GPU 자원을 놓는다: 상수 블록은 장치 Retire하고 GPU Scene 버퍼 handle은 retired에
+    // 붙인다(주인이 회수한다). 그 뒤 Open 전 상태다.
+    void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
+
+    // 마지막 Renderer::ApplyFrame의 장면(scene)의 GPU Scene 버퍼를 보장하고(처음이면 만들어 handle
+    // 표에 잇는다) 이번 업로드 구간을 올린 뒤 Scene 상수를 commit한다. ApplyFrame이 성공한 뒤 그
+    // 장면마다 늘 부른다(depth prepass를 그리지 않는 프레임도 — 올리지 않은 구간은 다음
+    // GpuScene::Update가 전체 재동기화로 되살린다). 오류: scene이 마지막 적용 장면이 아님
+    // InvalidArgument, 장치·할당 실패는 그 오류다.
+    Result<void> UploadScene(graphics::Device& device, RenderHandleTable& handles,
+                             RenderSceneId scene) noexcept;
+
+    // 마지막 ApplyFrame의 view마다 View 상수를 commit하고 depth prepass를 graph에 더한다. 같은 lane
+    // 프레임에 UploadScene을 먼저 불러야 한다. outputs에 view마다 깊이 텍스처를 붙인다. 메시 버퍼가
+    // Pending·Failed면 그 묶음을 그리지 않는다(상태가 바뀔 때 Warning·Error 한 번). 상수·자원
+    // 묶기가 실패한 그리기는 건너뛰고 pass마다 Log Error 한 번이다. 그래프 하나에 장면마다 한 번
+    // 부른다(View 상수 블록은 장면마다 따로다). 오류: scene이 마지막 적용 장면이 아니거나 이번
+    // 프레임 UploadScene 전 InvalidArgument, Open 전 NotReady, 장치·그래프·할당 실패는 그 오류다.
+    Result<void> AddDepthPrepass(graphics::Device& device, RenderHandleTable& handles,
+                                 RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
+                                 Array<RendererDepthOutput>& outputs) noexcept;
+
+    // 장면의 GPU 자원을 놓는다(Renderer::RemoveScene과 함께 — 22.7절 개정 25): 상수 블록은 장치
+    // Retire, GPU Scene 버퍼 handle은 retired에 붙인다. 없는 장면은 아무것도 하지 않는다.
+    void RemoveScene(graphics::Device& device, RenderSceneId scene,
+                     Array<RenderHandle>& retired) noexcept;
+
+private:
+    struct SceneBuffers {
+        explicit SceneBuffers(Allocator& allocator) noexcept : viewConstants(allocator) {
+        }
+
+        RenderSceneId scene;
+        RenderHandle instanceData;
+        uint32 capacity = 0;
+        // 마지막 UploadScene의 Renderer 프레임 번호다(AddDepthPrepass 순서 검사).
+        uint64 uploadedFrame = 0;
+        UniquePtr<ConstantBlock> sceneConstants;
+        // view 순번마다 View 상수 블록이다(장면마다 따로 — 같은 그래프에 장면이 여럿이어도 섞이지
+        // 않는다).
+        Array<UniquePtr<ConstantBlock>> viewConstants;
+    };
+
+    struct PipelineKey {
+        graphics::CullMode cull = graphics::CullMode::Back;
+        uint32 stride = 0;
+        graphics::PipelineHandle pipeline;
+    };
+
+    struct MeshState {
+        RenderMeshId mesh;
+        RenderResourceState state = RenderResourceState::Ready;
+    };
+
+    SceneBuffers* FindScene(RenderSceneId scene) noexcept;
+    Result<SceneBuffers*> CreateScene(graphics::Device& device, RenderHandleTable& handles,
+                                      RenderSceneId scene, uint32 capacity) noexcept;
+    void ReleaseScene(graphics::Device& device, SceneBuffers& scene,
+                      Array<RenderHandle>& retired) noexcept;
+    Result<graphics::PipelineHandle> PipelineFor(PipelineCache& cache, graphics::CullMode cull,
+                                                 uint32 stride) noexcept;
+    Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    void ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept;
+
+    Allocator* allocator_;
+    Renderer* renderer_;
+    ShaderSet* shaders_ = nullptr;
+    uint32 vertexEntry_ = 0;
+    uint32 pixelEntry_ = 0;
+    const SharedConstantSlotTable* slots_ = nullptr;
+    SharedConstantSlotMap slotMap_;
+    UniquePtr<ShaderResourceMap> resourceMap_;
+    Array<UniquePtr<SceneBuffers>> scenes_;
+    Array<PipelineKey> pipelines_;
+    Array<MeshState> meshStates_;
+};
+
+} // namespace rocks::render

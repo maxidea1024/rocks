@@ -10,6 +10,8 @@ namespace rocks::render {
 namespace {
 
 constexpr uint32 TriangleIndexCount = 3;
+// 정점 stream 시작 byte 정렬이다(정점 원소 4 byte 단위 — 장치 정점 버퍼 offset 규칙, 메시 쿠킹 16).
+constexpr uint64 VertexStreamOffsetAlignment = 4;
 
 bool IsNonNegativeVector(const Vec3d& value) noexcept {
     return value.x >= 0.0 && value.y >= 0.0 && value.z >= 0.0;
@@ -23,7 +25,8 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
     for (const RenderVertexStreamDesc& stream : desc.streams) {
         if (stream.location >= RenderMeshMaxStreams ||
             (usedLocations & (1u << stream.location)) != 0 || stream.buffer.IsNull() ||
-            stream.stride == 0 || !graphics::IsValidVertexFormat(stream.format)) {
+            stream.stride == 0 || stream.offset % VertexStreamOffsetAlignment != 0 ||
+            !graphics::IsValidVertexFormat(stream.format)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -38,8 +41,9 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
     }
 
     if (!hasPosition || desc.indices.buffer.IsNull() ||
-        !graphics::IsValidIndexFormat(desc.indices.format) || desc.sections.IsEmpty() ||
-        desc.texCoordCount > RenderMeshMaxTexCoords) {
+        !graphics::IsValidIndexFormat(desc.indices.format) ||
+        desc.indices.offset % graphics::IndexFormatSize(desc.indices.format) != 0 ||
+        desc.sections.IsEmpty() || desc.texCoordCount > RenderMeshMaxTexCoords) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

@@ -129,6 +129,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureLodGroup::downscale",
+      "id": "557c8fd2687e4e099f8f2f4a62eb050e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::downscaleOptions",
+      "id": "9673da7e8c0e40b4a14ffd0d8f28e7c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureLodGroup::highPriorityLoad",
       "id": "1c9f2c9540f049f2abf67b1a4e1bb1af",
       "aliases": [],

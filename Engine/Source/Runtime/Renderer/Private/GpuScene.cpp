@@ -167,7 +167,12 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     const Span<const uint32> removed = scene.RemovedRows();
     const Span<const uint32> dirty = scene.DirtyRows();
     const usize rows = scene.RowCount();
-    // 재동기화(직전 Update 실패 — 그 프레임의 제거·변경 목록을 잃었다)는 전체 행을 본다.
+    // 재동기화(직전 Update 실패, 또는 직전 업로드 구간을 올리지 않음 — 그 프레임의 제거·변경
+    // 목록이나 올릴 자료를 잃었다)는 전체 행을 본다.
+    if (!uploaded_) {
+        resync_ = true;
+    }
+
     const usize releaseBound = resync_ ? nextUnused_ : removed.Size();
     const usize candidates = resync_ ? rows : waiting_.Size() + dirty.Size();
     const usize uploadBound = releaseBound + candidates + (resync_ ? nextUnused_ : dirty.Size());
@@ -291,6 +296,7 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     }
 
     resync_ = false;
+    uploaded_ = false;
     lastFrame_ = frame;
     BuildUpload(scene, meshes);
     return Result<void>::Success();
@@ -336,7 +342,7 @@ void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& mesh
 }
 
 Result<void> UploadGpuScene(graphics::Device& device, graphics::BufferHandle buffer,
-                            const GpuScene& scene) noexcept {
+                            GpuScene& scene) noexcept {
     constexpr uint64 EntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
     const Span<const shader::ShaderFloat4> data = scene.UploadData();
     for (const GpuSceneUploadRange& range : scene.UploadRanges()) {
@@ -349,6 +355,7 @@ Result<void> UploadGpuScene(graphics::Device& device, graphics::BufferHandle buf
         }
     }
 
+    scene.MarkUploaded();
     return Result<void>::Success();
 }
 
