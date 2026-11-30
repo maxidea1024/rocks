@@ -6,6 +6,7 @@
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <TestSupport/Test.h>
+#include <string.h>
 
 // 상수 블록의 장치 경로 시험이다(Docs/Design/RenderBase 9.11절 7항 GX6): 수명별 commit(PerDraw
 // 없음, PerFrame SingleFrame·값이 바뀌면 새 버퍼·옛것 Retire, Persistent MultiFrame·Update), 지도
@@ -176,6 +177,22 @@ TEST(ConstantBlock_CommitByLifetimeAndApplyToPlacements) {
     CHECK(device.LiveConstantBuffers() == 0);
     REQUIRE(device.WaitIdle());
     CHECK(device.PendingRetireCount() == 0);
+}
+
+// SetBytes·SetStruct는 블록 전체 값을 바꾸고 version을 올린다. Initialize 전이거나 크기가 다르면
+// InvalidArgument이고 값은 그대로다(Renderer 22.9.2절 View·Scene 상수).
+TEST(ConstantBlock_SetBytesReplacesWholeBlock) {
+    ConstantBlock block(Allocator_(), MaterialLayout, ConstantBlockLifetime::PerFrame);
+    const float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    CHECK(block.SetStruct(red).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(block.Initialize());
+    const uint64 before = block.Version();
+    REQUIRE(block.SetStruct(red));
+    CHECK(block.Version() == before + 1);
+    CHECK(memcmp(block.Bytes().Data(), red, sizeof(red)) == 0);
+    const float tooShort[2] = {0.5f, 0.5f};
+    CHECK(block.SetStruct(tooShort).Error() == ErrorCode::InvalidArgument);
+    CHECK(memcmp(block.Bytes().Data(), red, sizeof(red)) == 0);
 }
 
 TEST(ConstantBlock_RecordingDeviceKeepsTheDeviceRules) {

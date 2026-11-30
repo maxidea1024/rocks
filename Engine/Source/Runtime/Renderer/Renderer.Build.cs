@@ -15,10 +15,11 @@ public sealed class Renderer : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["RenderData", "RendererShaders", "RenderBase", "Graphics", "Task", "Core"];
+    protected override string[] PublicDependencies => ["RenderData", "RendererShaders", "RenderBase", "RenderGraph", "Graphics", "Task", "Core"];
 
-    // The module lifetime object registers the View and Scene shared constant slots (ModuleLoader start context).
-    protected override string[] PrivateDependencies => ["ModuleLoader"];
+    // The module lifetime object registers the View and Scene shared constant slots (ModuleLoader start context); its RegisterSettings
+    // registers the renderer CVars (Config).
+    protected override string[] PrivateDependencies => ["ModuleLoader", "Config"];
 
     // C++ and HLSL shared layout headers (Engine/Shaders/Shared — the GPU Scene entry layout, Docs/Design/EngineShaders section 3.3): the
     // upload and the shaders use the same numbers, included as <Shared/GpuSceneLayout.h>.

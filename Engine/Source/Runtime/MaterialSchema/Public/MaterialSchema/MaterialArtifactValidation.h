@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
 
 // 쿠킹 artifact의 구조 검증이다(Docs/Design/MaterialSystem 12.8절 MS3d2 — 리플렉션 해석은 필드
 // 사이 번호를 대조하지 않으므로 로드가 쓰기 전에 한 번 부른다). 손상이면 CorruptData다(조용히
@@ -29,5 +31,10 @@ struct MaterialArtifactTables {
 ROCKS_MATERIALSCHEMA_API Result<void>
 ValidateMaterialArtifact(const MaterialArtifact& artifact,
                          const MaterialArtifactTables& tables) noexcept;
+
+// 쿠킹 파라미터 표(Material::parameters)가 CompareParameterKeys 순으로 정렬되고 키가 유일한지
+// 본다(12.8절 MS3d3 — 조회가 이진 탐색이고 artifact가 번호로 가리킨다). 오류: 위반 CorruptData.
+ROCKS_MATERIALSCHEMA_API Result<void>
+ValidateMaterialParameterTable(Span<const MaterialParameterInfo> parameters) noexcept;
 
 } // namespace rocks::material

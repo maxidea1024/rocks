@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ShaderCore/ShaderTypeRegistry.h>
 #include <AssetCooker/CookArtifacts.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
@@ -21,6 +22,7 @@
 //   class MaterialBundles final : public shader::MaterialShaderBundleSource {
 //   public:
 //       Result<void> Collect(const CookArtifactRequest& request,
+//                            const shader::ShaderTypeRegistry& shaderTypes,
 //                            shader::MaterialShaderBundleSink& sink) noexcept override {
 //           for (const CookedManifestEntry* package : request.packages) {
 //               // 머티리얼 패키지면 형식별 셰이더 집합 id·사용 대상을 읽고 원문·traits를 조회한다.
@@ -77,8 +79,11 @@ public:
     // request.packages의 머티리얼 셰이더 묶음을 프로필 shaderFormats의 형식마다 sink.Add로 넘긴다.
     // 패키지별 실패는 sink.Report로 남기고 다음 패키지로 간다(조용히 빼지 않는다). 쿠킹 단계 Run
     // 하나에서 한 번 부른다(단계 스레드). 오류: sink 오류(그대로), 할당 실패 — 그 밖의 오류도
-    // 단계는 쿠킹 오류(DependencyFailed)로 보고한다.
+    // 단계는 쿠킹 오류(DependencyFailed)로 보고한다. shaderTypes는 단계가 Acquire한 Freeze 등록부다
+    // (원천이 머티리얼 타입 조합을 검사할 때 쓴다 — 엔진 기본 머티리얼 완결, MaterialSystem 11.3절
+    // EC3). Collect 동안만 유효하다.
     virtual Result<void> Collect(const CookArtifactRequest& request,
+                                 const ShaderTypeRegistry& shaderTypes,
                                  MaterialShaderBundleSink& sink) noexcept = 0;
 };
 

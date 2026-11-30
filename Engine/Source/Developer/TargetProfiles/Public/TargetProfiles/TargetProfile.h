@@ -73,6 +73,11 @@ struct TextureLodGroup {
     ROCKS_PROPERTY()
     TextureLodMinMagFilter minMagFilter = TextureLodMinMagFilter::Aniso;
     ROCKS_PROPERTY() TextureLodMipFilter mipFilter = TextureLodMipFilter::Point;
+    // 축소 비율·필터다(UE FTextureLODGroup Downscale·DownscaleOptions — 그룹 값은 [1, 8]로 잘라
+    // 쓴다, AssetSystem 12.18 TP3).
+    ROCKS_PROPERTY() float downscale = 1.0f;
+    ROCKS_PROPERTY()
+    TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
     // 계약 칸(저장·전달만 — 런타임 스트리밍 단계가 쓴다): 스트리밍 mip 수(-1 = 전부), UE 5.8 품질
     // 등급별 상한(-1 = 없음).
     ROCKS_PROPERTY() int32 numStreamedMips = -1;

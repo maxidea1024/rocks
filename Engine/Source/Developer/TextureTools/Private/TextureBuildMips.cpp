@@ -314,6 +314,8 @@ struct MipStep {
     bool sharpenWithoutColorShift = false;
     bool unfiltered = false;
     bool useNewMipFilter = true;
+    // 원본 → 대상 배율이다(UE ScaleFactor — mip은 2, 합성 top mip은 1 — 12.18 TP4).
+    uint32 scaleFactor = MipScaleFactor;
 };
 
 // 분리 커널 mip(UE GenerateMipSharpenedSeparable — TCM 855–935). row는 원본 너비의 행 버퍼다.
@@ -322,7 +324,7 @@ void SeparableMip(const PlaneView& source, const MutablePlane& dest, const MipSt
     const int64 size = step.kernel->size;
     const int64 center = (size - 1) / 2;
     for (int64 destY = rowBegin; destY < rowEnd; ++destY) {
-        const int64 sourceY = destY * MipScaleFactor;
+        const int64 sourceY = destY * step.scaleFactor;
         for (int64 sourceX = 0; sourceX < source.width; ++sourceX) {
             float color[Channels] = {};
             for (int64 ky = 0; ky < size; ++ky) {
@@ -337,7 +339,7 @@ void SeparableMip(const PlaneView& source, const MutablePlane& dest, const MipSt
         }
 
         for (int64 destX = 0; destX < dest.width; ++destX) {
-            const int64 sourceX = destX * MipScaleFactor;
+            const int64 sourceX = destX * step.scaleFactor;
             float color[Channels] = {};
             for (int64 kx = 0; kx < size; ++kx) {
                 const float* sample =
@@ -369,8 +371,8 @@ void SharpenedMip(const PlaneView& source, const MutablePlane& dest, const MipSt
     const int64 center = (size - 1) / 2;
     for (int64 destY = rowBegin; destY < rowEnd; ++destY) {
         for (int64 destX = 0; destX < dest.width; ++destX) {
-            const int64 sourceX = destX * MipScaleFactor;
-            const int64 sourceY = destY * MipScaleFactor;
+            const int64 sourceX = destX * step.scaleFactor;
+            const int64 sourceY = destY * step.scaleFactor;
             float color[Channels] = {};
             for (int64 ky = 0; ky < size; ++ky) {
                 for (int64 kx = 0; kx < size; ++kx) {
@@ -413,8 +415,9 @@ void SharpenedMip(const PlaneView& source, const MutablePlane& dest, const MipSt
 
 // 2×2 Simple 경로인지다(UE GenerateSharpenedMipB8G8R8A8Templ 966–975 — alpha scale을 구하기 전).
 bool IsSimple(const PlaneView& source, const MutablePlane& dest, const MipStep& step) noexcept {
-    return step.kernel->size == 2 && dest.width * 2 == source.width &&
-           dest.height * 2 == source.height && !step.coverage && !step.unfiltered;
+    return step.kernel->size == 2 && step.scaleFactor == MipScaleFactor &&
+           dest.width * 2 == source.width && dest.height * 2 == source.height && !step.coverage &&
+           !step.unfiltered;
 }
 
 // 한 평면의 대상 행 [rowBegin, rowEnd)를 만든다(UE GenerateSharpenedMipB8G8R8A8Templ — scales는
@@ -440,7 +443,7 @@ void GenerateRows(const PlaneView& source, const MutablePlane& dest, const MipSt
         for (int64 y = rowBegin; y < rowEnd; ++y) {
             for (int64 x = 0; x < dest.width; ++x) {
                 const float* sample =
-                    Lookup(source, step.address, x * MipScaleFactor, y * MipScaleFactor);
+                    Lookup(source, step.address, x * step.scaleFactor, y * step.scaleFactor);
                 float* target = dest.At(x, y);
                 for (usize channel = 0; channel < Channels; ++channel) {
                     target[channel] = sample[channel] * scales[channel];
@@ -455,8 +458,8 @@ void GenerateRows(const PlaneView& source, const MutablePlane& dest, const MipSt
         // UE GenerateMip2x2.
         for (int64 y = rowBegin; y < rowEnd; ++y) {
             for (int64 x = 0; x < dest.width; ++x) {
-                const int64 sx = x * MipScaleFactor;
-                const int64 sy = y * MipScaleFactor;
+                const int64 sx = x * step.scaleFactor;
+                const int64 sy = y * step.scaleFactor;
                 float* target = dest.At(x, y);
                 Average4(Lookup(source, step.address, sx, sy),
                          Lookup(source, step.address, sx + 1, sy),
@@ -806,6 +809,62 @@ void NormalizeRows(void* context, uint64 begin, uint64 end) noexcept {
 }
 
 } // namespace
+
+Result<void> FilterTopMip(Allocator& allocator, const MipChainParams& params,
+                          const MipKernel& kernel, const Level& source, Level& out,
+                          const TextureBuildExecution& execution) noexcept {
+    // UE GenerateTopMip(TCM 1245–1303): 같은 크기, 배율 1, 주소는 ComputeAddressMode, alpha
+    // coverage 없음.
+    if (auto made = out.Allocate(source.width, source.height, source.depth, source.layers); !made) {
+        return made;
+    }
+
+    MipStep step;
+    step.address = MipAddressFor(params, source.width, source.height);
+    step.kernel = &kernel;
+    step.sharpenWithoutColorShift = params.filter.sharpenWithoutColorShift;
+    step.unfiltered = params.unfiltered;
+    step.useNewMipFilter = params.useNewMipFilter;
+    step.scaleFactor = 1;
+    MipScratch scratch(allocator);
+    for (usize plane = 0; plane < PlaneCount(source); ++plane) {
+        if (auto made = GenerateStep(ViewOf(source, plane), MutableViewOf(out, plane), step,
+                                     execution, scratch);
+            !made) {
+            return made;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> HalveClamped(Allocator& allocator, const Level& source, bool unfiltered, Level& out,
+                          const TextureBuildExecution& execution) noexcept {
+    // UE 옛 경로 Downscale의 반 줄이기(TCM 1614–1629 — GenerateSharpenedMipB8G8R8A8Templ<Clamp>,
+    // 커널 2, alpha coverage·색 이동 보정 없음, bUseNewMipFilter 거짓).
+    if (auto made =
+            out.Allocate(Half(source.width), Half(source.height), source.depth, source.layers);
+        !made) {
+        return made;
+    }
+
+    const MipKernel kernel = build_kernel::BuildMipKernel(2, 0.0f);
+    MipStep step;
+    step.address = MipAddress::Clamp;
+    step.kernel = &kernel;
+    step.unfiltered = unfiltered;
+    step.useNewMipFilter = false;
+    MipScratch scratch(allocator);
+    for (usize plane = 0; plane < PlaneCount(source); ++plane) {
+        if (auto made = GenerateStep(ViewOf(source, plane), MutableViewOf(out, plane), step,
+                                     execution, scratch);
+            !made) {
+            return made;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 Result<void> NormalizeNormals(Level& level, const TextureBuildExecution& execution) noexcept {
     // (평면, 행) 단위 batch다(텍스셀마다 독립 — 12.18 TP1b).

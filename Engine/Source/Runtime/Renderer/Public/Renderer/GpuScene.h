@@ -35,7 +35,7 @@ class RenderScene;
 
 // GPU 행이 없다는 표지다.
 inline constexpr uint32 NoGpuSceneRow = 0xFFFF'FFFFu;
-// 설정 renderer.gpu_scene_max_instances의 기본값이다(46 MB — 22.7절 결정 RA4).
+// 설정 render.gpu_scene.max_instances의 기본값이다(46 MB — 22.7절 결정 RA4).
 inline constexpr uint32 DefaultGpuSceneMaxInstances = 262144;
 
 struct GpuSceneDesc {
@@ -91,9 +91,16 @@ public:
         return static_cast<uint32>(quarantine_.Size() - quarantineHead_);
     }
 
-    // 다음 Update가 재동기화하는가(직전 Update 실패 — 시험·진단).
+    // 다음 Update가 재동기화하는가(직전 Update 실패, 또는 직전 업로드 구간을 올리지 않음 —
+    // 시험·진단).
     bool NeedsResync() const noexcept {
-        return resync_;
+        return resync_ || !uploaded_;
+    }
+
+    // 이번 업로드 구간을 장치에 올렸다(UploadGpuScene이 부른다). 올리지 않고 다음 Update가 오면 그
+    // 구간을 잃으므로 다음 Update가 전체 행을 다시 맞춘다(22.9.2절 개정 28).
+    void MarkUploaded() noexcept {
+        uploaded_ = true;
     }
 
     // 이번 Update의 업로드 구간(GPU 행 오름차순)과 자료다.
@@ -141,6 +148,8 @@ private:
     Array<shader::ShaderFloat4> data_;
     uint64 lastFrame_ = 0;
     bool resync_ = false;
+    // 마지막 Update의 업로드 구간을 올렸는가(처음은 올릴 것이 없다).
+    bool uploaded_ = true;
 };
 
 // GPU Scene 항목 하나(float4 11개 — 21.7절)를 채운다. out은 GpuSceneInstanceFloat4Count개다.
@@ -148,10 +157,10 @@ ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 scene
                                           const RenderMeshTable& meshes,
                                           shader::ShaderFloat4* out) noexcept;
 
-// 업로드 구간마다 buffer에 Device::UpdateBuffer를 부른다(offset = 첫 행 × 11 × 16 byte). 오류: 장치
-// 오류(앞 구간은 이미 올라갔다).
-ROCKS_RENDERER_API Result<void> UploadGpuScene(graphics::Device& device,
-                                               graphics::BufferHandle buffer,
-                                               const GpuScene& scene) noexcept;
+// 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
+// 첫 행 × 11 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 표지를 세우지 않아 다음 Update가
+// 전체를 다시 올린다).
+ROCKS_RENDERER_API Result<void>
+UploadGpuScene(graphics::Device& device, graphics::BufferHandle buffer, GpuScene& scene) noexcept;
 
 } // namespace rocks::render

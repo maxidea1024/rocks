@@ -44,7 +44,7 @@
 
 **엔진 기본 머티리얼.**
 - 영역마다 하나(Surface·DeferredDecal·LightFunction·PostProcess·UserInterface, Volume은 후속)다. 엔진 에셋이며, 그 셰이더는 엔진 내장 셰이더 라이브러리(셰이더 시스템 12.3절)에 들어간다.
-- 모든 엔진 정점 입력 타입과 모든 pass에 대해 컴파일한다(`isDefaultMaterial` 특성, 8.3절). 그래서 사용 대상 거르기를 받지 않는다.
+- 모든 엔진 정점 입력 타입과 모든 pass에 대해 컴파일한다(`isDefaultMaterial` 특성, 8.3절). 그래서 사용 대상 거르기를 받지 않는다. **구현(EC3, 개정 49 — AssetSystem 10.4절 결정 7):** 대상 판정은 traits `engineDefaultMaterial` 표지다(UE `bUsedAsSpecialEngineMaterial` — 목록 id가 아니라 머티리얼 속성). 묶음 원천이 그 묶음의 정점 입력을 등록부의 정점 입력 전부로 넘기고, 형식마다 완결을 검사한다: 머티리얼 셰이더 타입 전부(개발 전용 제외, 요구 기능을 형식이 갖춘 것) × 정점 입력 전부(정점 입력 축 타입만 — 아니면 축 없음 하나)의 조합이 `EnumerateMaterialShaderCombinations`에 모두 있어야 한다. 빠지면 그 형식은 `MaterialDefaultIncomplete`(오류, setting = 프로필 형식 번호 — 빠진 타입·정점 입력은 영어 Log)다. 셰이더는 엔진 콘텐츠 머티리얼도 Project 종류 라이브러리에 든다(UE도 엔진 콘텐츠 머티리얼을 프로젝트 라이브러리에 담는다 — AssetSystem 10.4절). Renderer 21.4절의 "머티리얼 pass 타입 넷"은 지금 등록된 타입 집합의 경우다.
 - 렌더 lane 시작의 엔진 셰이더 완결성 검사(RenderBase 9.2절)에 포함한다. UE는 기본 머티리얼을 처음 쓸 때 동기 컴파일하지만, Rocks는 쿠킹 라이브러리에서 시작 때 검사한다.
 - 엔진 내장 라이브러리를 만드는 `shader-compile --engine`(셰이더 시스템 12.3절)은 지금 `Engine/Shaders` 원문만 다룬다. 엔진 기본 머티리얼 에셋을 번역해 넣는 경로를 더해야 한다(16절 MSR11). 필요 시 컴파일 형식(`GLES31_PC`)은 RenderBase SX14 셰이더 공급자가 엔진 기본 머티리얼 번역도 맡는다(16절 MRB1).
 - 셰이더 시스템 12.2·12.3절은 "필요한 셰이더가 없으면 `IncompatibleCook`"이다. 머티리얼 셰이더는 그 예외로 위 표의 조합 단위 대체를 쓴다(16절 MSR10). 엔진 셰이더와 엔진 기본 머티리얼은 그 규칙 그대로다.

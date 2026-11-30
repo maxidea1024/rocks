@@ -41,23 +41,6 @@ constexpr uint8 HueSwizzle[HueSectors][3] = {
     {0, 3, 1}, {2, 0, 1}, {1, 0, 3}, {1, 2, 0}, {3, 1, 0}, {0, 1, 2},
 };
 
-float UeMin(float a, float b) noexcept {
-    return a < b ? a : b;
-}
-
-float UeMax(float a, float b) noexcept {
-    return b < a ? a : b;
-}
-
-float UeClamp(float value, float low, float high) noexcept {
-    return UeMax(UeMin(value, high), low);
-}
-
-// UE Lerp = A + Alpha · (B − A).
-float UeLerp(float a, float b, float alpha) noexcept {
-    return a + alpha * (b - a);
-}
-
 bool NearlyEqual(float a, float b) noexcept {
     return fabsf(a - b) <= KindaSmallNumber;
 }
@@ -73,8 +56,8 @@ void LinearRgbToHsv(const float* color, float* hsv) noexcept {
     const float red = color[Red];
     const float green = color[Green];
     const float blue = color[Blue];
-    const float minimum = UeMin(UeMin(red, green), blue);
-    const float maximum = UeMax(UeMax(red, green), blue);
+    const float minimum = UeMinFloat(UeMinFloat(red, green), blue);
+    const float maximum = UeMaxFloat(UeMaxFloat(red, green), blue);
     const float range = maximum - minimum;
     hsv[Alpha] = color[Alpha];
     if (maximum <= 0.0f) {
@@ -109,7 +92,7 @@ void HsvToLinearRgb(const float* hsv, float* color) noexcept {
         hue += HueTurn;
     }
 
-    const float saturation = UeClamp(hsv[Green], 0.0f, 1.0f);
+    const float saturation = UeClampFloat(hsv[Green], 0.0f, 1.0f);
     const float value = hsv[Blue];
     const float sector = hue / HueSector;
     // 유한한 색조는 [0, 360]이라 sector는 [0, 6]이다.
@@ -191,21 +174,21 @@ void AdjustOld(const AdjustParams& params, const Prepared& prepared, float* texe
         }
 
         if (!params.hdrSource) {
-            hsv[Blue] = UeClamp(hsv[Blue], 0.0f, 1.0f);
+            hsv[Blue] = UeClampFloat(hsv[Blue], 0.0f, 1.0f);
         }
     }
 
     if (prepared.saturation) {
         if (prepared.vibrance) {
             const float raised = UePow(1.0f - hsv[Green], VibrancePower);
-            const float clamped = UeClamp(params.vibrance, 0.0f, 1.0f);
+            const float clamped = UeClampFloat(params.vibrance, 0.0f, 1.0f);
             const float half = clamped * VibranceHalf;
             const float product = half * raised;
             hsv[Green] += product;
         }
 
         hsv[Green] *= params.saturation;
-        hsv[Green] = UeClamp(hsv[Green], 0.0f, 1.0f);
+        hsv[Green] = UeClampFloat(hsv[Green], 0.0f, 1.0f);
     }
 
     if (prepared.hue != 0.0f) {
@@ -225,15 +208,15 @@ void AdjustOld(const AdjustParams& params, const Prepared& prepared, float* texe
 
     if (params.hdrSource) {
         const float limit = originalLuminance > 1.0f ? originalLuminance : 1.0f;
-        color[Red] = UeClamp(color[Red], 0.0f, limit);
-        color[Green] = UeClamp(color[Green], 0.0f, limit);
-        color[Blue] = UeClamp(color[Blue], 0.0f, limit);
+        color[Red] = UeClampFloat(color[Red], 0.0f, limit);
+        color[Green] = UeClampFloat(color[Green], 0.0f, limit);
+        color[Blue] = UeClampFloat(color[Blue], 0.0f, limit);
     }
 
     texel[Red] = color[Red];
     texel[Green] = color[Green];
     texel[Blue] = color[Blue];
-    texel[Alpha] = UeLerp(params.minAlpha, params.maxAlpha, original[Alpha]);
+    texel[Alpha] = UeLerpFloat(params.minAlpha, params.maxAlpha, original[Alpha]);
 }
 
 // UE AdjustColorsNew(TCM 2814–2957).
@@ -248,8 +231,8 @@ void AdjustNew(const AdjustParams& params, const Prepared& prepared, float* texe
 
     float original[Channels] = {texel[Red], texel[Green], texel[Blue], texel[Alpha]};
     for (usize channel = Red; channel <= Blue; ++channel) {
-        original[channel] = params.hdrSource ? UeMax(original[channel], 0.0f)
-                                             : UeClamp(original[channel], 0.0f, 1.0f);
+        original[channel] = params.hdrSource ? UeMaxFloat(original[channel], 0.0f)
+                                             : UeClampFloat(original[channel], 0.0f, 1.0f);
     }
 
     float hsv[Channels];
@@ -261,7 +244,7 @@ void AdjustNew(const AdjustParams& params, const Prepared& prepared, float* texe
         }
 
         if (!params.hdrSource) {
-            hsv[Blue] = UeClamp(hsv[Blue], 0.0f, 1.0f);
+            hsv[Blue] = UeClampFloat(hsv[Blue], 0.0f, 1.0f);
         }
     }
 
@@ -270,7 +253,7 @@ void AdjustNew(const AdjustParams& params, const Prepared& prepared, float* texe
             // 곱 다섯 번(UE와 같은 순서 — ((((x · x) · x) · x) · x)).
             const float inverse = 1.0f - hsv[Green];
             const float raised = inverse * inverse * inverse * inverse * inverse;
-            const float clamped = UeClamp(params.vibrance, 0.0f, 1.0f);
+            const float clamped = UeClampFloat(params.vibrance, 0.0f, 1.0f);
             const float half = clamped * VibranceHalf;
             const float product = half * raised;
             hsv[Green] += product;
@@ -291,7 +274,8 @@ void AdjustNew(const AdjustParams& params, const Prepared& prepared, float* texe
     texel[Red] = color[Red];
     texel[Green] = color[Green];
     texel[Blue] = color[Blue];
-    texel[Alpha] = UeLerp(params.minAlpha, params.maxAlpha, UeClamp(original[Alpha], 0.0f, 1.0f));
+    texel[Alpha] =
+        UeLerpFloat(params.minAlpha, params.maxAlpha, UeClampFloat(original[Alpha], 0.0f, 1.0f));
 }
 
 struct AdjustJob {
@@ -352,7 +336,7 @@ void ScaleRows(void* context, uint64 begin, uint64 end) noexcept {
         texel[Blue] *= job.scale;
         texel[Alpha] *= job.scale;
         const float luminance = (texel[Red] + texel[Green] + texel[Blue]) * OneThird;
-        texel[Alpha] = UeClamp(luminance, 0.0f, 1.0f);
+        texel[Alpha] = UeClampFloat(luminance, 0.0f, 1.0f);
     }
 }
 
@@ -443,7 +427,7 @@ Result<void> ComputeBokehAlpha(Allocator& allocator, Level& level,
 
     // 평균 휘도를 0.25로 맞춘다(배율 (1, 1, 1, 1) × 목표 / max(휘도, 0.001)).
     const float luminance = (average[Red] + average[Green] + average[Blue]) * OneThird;
-    job.scale = BokehLuminanceGoal / UeMax(luminance, BokehLuminanceMinimum);
+    job.scale = BokehLuminanceGoal / UeMaxFloat(luminance, BokehLuminanceMinimum);
     return build_mips::RunRows(execution, plan, &job, &ScaleRows);
 }
 
@@ -487,8 +471,8 @@ AlphaRange SourceAlphaRange(const Level& level) noexcept {
 
     // 층 접기(UE Texture.cpp 4919–4950 — 시작 값 FLT_MAX·−FLT_MAX와 FMath::Min·Max).
     AlphaRange out;
-    out.minimum = UeMin(minimum, NumericLimits<float>::Max());
-    out.maximum = UeMax(maximum, NumericLimits<float>::Lowest());
+    out.minimum = UeMinFloat(minimum, NumericLimits<float>::Max());
+    out.maximum = UeMaxFloat(maximum, NumericLimits<float>::Lowest());
     return out;
 }
 
@@ -503,15 +487,16 @@ bool AlphaTransparent(const AdjustParams& params, bool bokeh, AlphaRange range) 
     float second = range.maximum;
     if (NeedAdjustColors(params)) {
         if (params.useNewMipFilter) {
-            first = UeLerp(params.minAlpha, params.maxAlpha, UeClamp(first, 0.0f, 1.0f));
-            second = UeLerp(params.minAlpha, params.maxAlpha, UeClamp(second, 0.0f, 1.0f));
+            first = UeLerpFloat(params.minAlpha, params.maxAlpha, UeClampFloat(first, 0.0f, 1.0f));
+            second =
+                UeLerpFloat(params.minAlpha, params.maxAlpha, UeClampFloat(second, 0.0f, 1.0f));
         } else {
-            first = UeLerp(params.minAlpha, params.maxAlpha, first);
-            second = UeLerp(params.minAlpha, params.maxAlpha, second);
+            first = UeLerpFloat(params.minAlpha, params.maxAlpha, first);
+            second = UeLerpFloat(params.minAlpha, params.maxAlpha, second);
         }
     }
 
-    return UeMin(first, second) <= NonOpaqueAlpha;
+    return UeMinFloat(first, second) <= NonOpaqueAlpha;
 }
 
 } // namespace build_adjust

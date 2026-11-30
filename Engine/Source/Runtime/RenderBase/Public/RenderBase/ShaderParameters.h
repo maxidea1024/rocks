@@ -111,6 +111,15 @@ public:
         return Set(member, Span<const uint8>(reinterpret_cast<const uint8*>(&value), sizeof(T)));
     }
 
+    // 블록 전체 값을 바꾼다(생성 파라미터 구조체 한 벌 — 렌더러 View·Scene 상수,
+    // Renderer 22.9.2절). 실패: Initialize 전이거나 크기가 표 크기와 다름 InvalidArgument.
+    Result<void> SetBytes(Span<const uint8> bytes) noexcept;
+
+    template <class T>
+    Result<void> SetStruct(const T& value) noexcept {
+        return SetBytes(Span<const uint8>(reinterpret_cast<const uint8*>(&value), sizeof(T)));
+    }
+
     Span<const uint8> Bytes() const noexcept {
         return bytes_.View();
     }

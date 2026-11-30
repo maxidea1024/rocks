@@ -88,7 +88,17 @@ struct Bench {
     bool Apply(const SceneChangeList& changes) noexcept {
         ++frame;
         return scene.ApplyInstanceChanges(changes, meshes, frame).IsOk() &&
-               gpu.Update(scene, meshes, frame).IsOk();
+               gpu.Update(scene, meshes, frame).IsOk() && Uploaded();
+    }
+
+    // 장치 업로드를 흉내 낸다(시험이 장치 없이 구간만 본다 — 올리지 않으면 다음 Update가
+    // 재동기화한다).
+    bool Uploaded() noexcept {
+        if (markUploads) {
+            gpu.MarkUploaded();
+        }
+
+        return true;
     }
 
     bool Add(Span<const RenderInstanceAdd> adds) noexcept {
@@ -103,6 +113,7 @@ struct Bench {
     RenderScene scene;
     GpuScene gpu;
     uint64 frame = 0;
+    bool markUploads = true;
 };
 
 // 시험 1(22.11절 (c)): 지운 GPU 행은 해제 프레임 + slot 수 이후 프레임에서만 다시 배정된다. 같은
@@ -389,6 +400,7 @@ TEST(GpuScene_ResyncAfterAllocationFailure) {
     firstChanges.adds = first;
     REQUIRE(scene.ApplyInstanceChanges(firstChanges, meshes, 1));
     REQUIRE(gpu.Update(scene, meshes, 1));
+    gpu.MarkUploaded();
 
     // 프레임 2: 행 0 제거, 행 2–99 추가(배열이 커져야 한다) — GPU Scene 할당 실패.
     Array<RenderInstanceAdd> adds(system);
@@ -410,6 +422,7 @@ TEST(GpuScene_ResyncAfterAllocationFailure) {
     failing.DisableFailure();
     REQUIRE(scene.ApplyInstanceChanges(SceneChangeList{}, meshes, 3));
     REQUIRE(gpu.Update(scene, meshes, 3));
+    gpu.MarkUploaded();
     CHECK(!gpu.NeedsResync());
     CHECK(gpu.GpuRowOf(0) == NoGpuSceneRow && gpu.QuarantinedCount() == 1);
     CHECK(gpu.GpuRowOf(1) == 1);
@@ -548,6 +561,25 @@ TEST(Renderer_GpuSceneAndInstanceIndices) {
     REQUIRE(gpu != nullptr);
     CHECK(gpu->InstanceCount() == 2 && gpu->GpuRowOf(1) == 1);
     CHECK(renderer.FindGpuScene(other.scene) == nullptr);
+}
+
+// 시험 13(22.9.2절 개정 28): 업로드 구간을 올리지 않고 다음 Update가 오면(그리지 않은 프레임) 그
+// Update는 재동기화로 배정된 행 전부를 다시 올린다. 올렸으면 바뀐 행만 올린다.
+TEST(GpuScene_UnuploadedRangesAreRecovered) {
+    Bench bench;
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceAt(Mat4d::Identity())},
+                                      {Instance(1), InstanceAt(Mat4d::Identity())},
+                                      {Instance(2), InstanceAt(Mat4d::Identity())}};
+    bench.markUploads = false;
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.gpu.NeedsResync());
+    bench.markUploads = true;
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    REQUIRE(bench.gpu.UploadRanges().Size() == 1);
+    CHECK(bench.gpu.UploadRanges()[0].firstRow == 0 && bench.gpu.UploadRanges()[0].rowCount == 3);
+    CHECK(!bench.gpu.NeedsResync());
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.gpu.UploadRanges().IsEmpty());
 }
 
 } // namespace gpu_scene_tests_file

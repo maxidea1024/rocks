@@ -13,44 +13,75 @@ namespace rocks {
 
 namespace {
 
-// 인스턴스가 static 변형인가(UE: static 값·기본 속성 override가 있으면 static permutation — 9.5절,
-// MaterialInstance.cpp:2415–2424).
+// 인스턴스가 static 변형인가(UE InitStaticPermutation — MaterialInstance.cpp:2422 `Parent &&
+// (HasStaticParameters() || HasOverridenBaseProperties())`, 9.5절·12.8절 MS3d3). 부모 값 대조와
+// 엔진 기본 머티리얼 부모 제외는 MS6이다(그 전에는 덮은 값이 있으면 센다).
 bool IsStaticVariant(const MaterialInstance& instance) noexcept {
+    if (instance.parent.Handle().IsNull()) {
+        return false;
+    }
+
     bool layered = false;
 #if ROCKS_WITH_EDITOR_DATA
     layered = instance.overridesLayerStack;
 #endif
     return layered || !instance.staticSwitchOverrides.IsEmpty() ||
            !instance.staticComponentMaskOverrides.IsEmpty() ||
-           !instance.staticEnumOverrides.IsEmpty() || instance.traitOverrides.HasOverrides();
+           !instance.staticEnumOverrides.IsEmpty() ||
+           instance.traitOverrides.HasStaticPermutationOverrides();
 }
 
-// 부모의 AssetId다(없으면 null).
-AssetId ParentAsset(const CookContext& context, ObjectHandle parent) noexcept {
-    if (parent.IsNull()) {
-        return AssetId{};
+// 처리기 실패다(TypeMismatch가 아니면 code None — 원인은 error).
+Result<void> InstanceFail(const CookContext& context, AssetDiagnosticCode code,
+                          ErrorCode error) noexcept {
+    if (context.failure != nullptr) {
+        *context.failure = AssetDiagnostic{};
+        context.failure->code = code;
+        context.failure->error = error;
+        context.failure->asset = context.entry != nullptr ? context.entry->id : AssetId{};
     }
 
+    return Result<void>::Failure(error);
+}
+
+// 부모의 AssetId다(찾지 못하면 Warning Log와 null).
+AssetId ParentAsset(const CookContext& context, AssetId self, ObjectHandle parent) noexcept {
     auto outermost = context.registry->GetOutermost(context.access, parent);
-    if (!outermost) {
-        return AssetId{};
+    if (outermost) {
+        auto package = context.registry->Resolve<Package>(context.access, outermost.Value());
+        auto pointer = package ? package.Value().Get() : Result<Package*>::Failure(package.Error());
+        if (pointer) {
+            return pointer.Value()->Id();
+        }
     }
 
-    auto package = context.registry->Resolve<Package>(context.access, outermost.Value());
-    auto pointer = package ? package.Value().Get() : Result<Package*>::Failure(package.Error());
-    return pointer ? pointer.Value()->Id() : AssetId{};
+    Log::Warning(LogMaterialCook,
+                 "Material instance {Asset}: the parent asset id cannot be found; the static "
+                 "variant warning has no related asset",
+                 self);
+    return AssetId{};
 }
 
 } // namespace
 
 Result<void> MaterialInstanceCookProcessor::Cook(CookContext& context) const noexcept {
     if (context.registry == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return InstanceFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
     auto asset = context.registry->FindChild(context.access, context.package, "");
     if (!asset) {
-        return Result<void>::Failure(asset.Error());
+        return InstanceFail(context, AssetDiagnosticCode::None, asset.Error());
+    }
+
+    // Material 처리기처럼 형식으로 TypeMismatch를 가린다(Resolve 실패를 형식 불일치로 보지 않는다).
+    auto type = context.registry->AcquireType(context.access, asset.Value());
+    if (!type) {
+        return InstanceFail(context, AssetDiagnosticCode::None, type.Error());
+    }
+
+    if (!type.Value().IsA(TypeIdOf<MaterialInstance>())) {
+        return InstanceFail(context, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch);
     }
 
     bool variant = false;
@@ -58,17 +89,12 @@ Result<void> MaterialInstanceCookProcessor::Cook(CookContext& context) const noe
     {
         auto borrowed = context.registry->Resolve<MaterialInstance>(context.access, asset.Value());
         if (!borrowed) {
-            if (context.failure != nullptr) {
-                context.failure->code = AssetDiagnosticCode::TypeMismatch;
-                context.failure->error = borrowed.Error();
-            }
-
-            return Result<void>::Failure(borrowed.Error());
+            return InstanceFail(context, AssetDiagnosticCode::None, borrowed.Error());
         }
 
         auto pointer = borrowed.Value().Get();
         if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
+            return InstanceFail(context, AssetDiagnosticCode::None, pointer.Error());
         }
 
         variant = IsStaticVariant(*pointer.Value());
@@ -77,7 +103,7 @@ Result<void> MaterialInstanceCookProcessor::Cook(CookContext& context) const noe
 
     if (variant) {
         const AssetId self = context.entry != nullptr ? context.entry->id : AssetId{};
-        const AssetId related = ParentAsset(context, parent);
+        const AssetId related = ParentAsset(context, self, parent);
         Log::Warning(LogMaterialCook,
                      "Material instance {Asset} is a static variant; it uses the parent {Parent} "
                      "artifacts until static variants are cooked",
@@ -87,7 +113,7 @@ Result<void> MaterialInstanceCookProcessor::Cook(CookContext& context) const noe
                     CookDiagnostic{AssetDiagnosticCode::MaterialStaticVariantPending, true, self,
                                    related, 0, ErrorCode::None});
                 !pushed) {
-                return pushed;
+                return InstanceFail(context, AssetDiagnosticCode::None, pushed.Error());
             }
         }
     }
