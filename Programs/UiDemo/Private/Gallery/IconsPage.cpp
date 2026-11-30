@@ -93,7 +93,7 @@ Result<SharedPtr<Element>> BuildIconsPage(GalleryContext& context) noexcept {
     auto page = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
     auto wrap = SharedPtr<WrapStack>::TryMake(allocator, allocator);
-    auto title = MakeSectionTitle(context, "ICONS (SVG, Engine/Content/Ui/Icons)");
+    auto title = MakeSectionTitle(context, "ICONS (SVG)");
     if (const ErrorCode error = FirstError(page, scroll, wrap, title); error != ErrorCode::None) {
         return Result<SharedPtr<Element>>::Failure(error);
     }

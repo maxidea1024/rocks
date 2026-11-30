@@ -72,8 +72,8 @@
   - 팝업 내용은 상자 전용 Element(`EditableTextErrorPopup`, Private)다: `errorMarker` 바탕 위 `errorText` 글자, 여백 (3, 0, 3, 0)(UE `SErrorText`의 `FMargin(3, 0)`). 바탕은 그릴 때 테마로 푼다(테마가 바뀌어도 따라간다 — `Frame`은 푼 `Brush`만 받으므로 쓰지 않는다).
   - 팝업 층은 바깥 누름을 받지 않는다(`SetCatchOutsidePresses(false)`) — 오류 팝업이 다른 입력을 막지 않는다.
   - 초점을 뺏지 않는다(UE `SetIsOpen(bHasError, false)` — 둘째 인자 `bFocusMenu = false`).
-- 열고 닫는 때는 UE `SPopupErrorText::SetError`와 같다: `SetError`가 부를 때마다 오류가 있으면 열고 없으면 닫는다. 사용자가 표지를 눌러 닫으면 다음 `SetError`까지 닫혀 있다.
-- **트리에 붙기 전에 정한 오류(Rocks 보강)**: UE는 창에 붙기 전 `SetError`의 팝업을 열지 못하고 버린다(Widget 층은 속성을 붙기 전에 넣는다 — 갤러리·UMG에서 팝업이 안 뜬다). Rocks는 상자가 호스트 묶음이 있는 트리에 붙을 때(`OnUiHostServicesChanged`) 오류가 있으면 연다.
+- 기본적으로 `SetError`는 오류가 있으면 팝업을 열고 없으면 닫는다. 갤러리처럼 미리 설정한 오류는 `SetAutoOpenErrorPopup(false)`로 표지만 보이게 할 수 있다. 이때 표지를 누르면 설명이 열리고 다시 누르면 닫힌다. 열린 상태에서 오류 문구가 바뀌면 설명도 갱신된다.
+- 자동 열기가 켜져 있으면 트리에 붙기 전에 정한 오류도 상자가 호스트에 붙을 때(`OnUiHostServicesChanged`) 연다.
   - 붙는 통지 안에서 바로 열지 않는다 — 통지는 트리 순회(루트 교체·목록 행 생성이 배치 중에 일어난다) 안에서 오므로 루트 Overlay 자식 목록을 바꾸면 순회가 깨진다. `UiHostServices::DeferFrameAction`에 넣어 다음 프레임 시작(`Application::StartFrame` — 해체 대기열 다음)에 연다.
   - 대기열 항목은 상자를 약하게 잡는다(그 사이 버려진 상자는 아무 일도 하지 않는다). 한 상자는 대기 항목을 하나만 둔다.
   - 대기열이 버려지면(`Shutdown`·Application 소멸) 그 항목은 돌지 않는다. 상자는 넣은 묶음과 그 묶음의 버림 세대(`UiHostServices::FrameActionEpoch` — 버릴 때마다 오른다)를 기억하고, 다시 붙을 때 묶음이나 세대가 다르면 대기를 새로 넣는다(리뷰 2026-11-28 — 다시 붙여도 팝업이 영영 안 열리던 결함).
@@ -140,7 +140,7 @@
 Editable Text, Editable Text Box(힌트), Read Only, Password, Error(표지·팝업), Multi-Line Editable Text(힌트 — UE 갤러리 행), Multi-Line Editable Text Box(스크롤 막대가 생기는 긴 글), 값 레이블(바뀐 값·확정 사유 — 힌트 상자 행 옆). 부품 이름은 Rocks 이름으로 적는다(16장 규칙 — UE 클래스 이름을 쓰지 않는다). 순서는 UE 갤러리대로 숫자 입력 다음이다(SStarshipGallery.cpp 1365–1405행).
 
 - 셰이퍼는 데모 `DemoTextShaper`(`ui::TextShaper` 구현 — DemoText 글꼴 조합, 크기는 96 DPI 포인트, 단어 경계는 ICU `FindBoundaries(Word)`)다. 클립보드는 창 세션(`platform::ReadClipboardText`·`WriteClipboardText`)이다.
-- self-test(`VerifyGallery`, 실패 번호 54–60): 오류 팝업이 열리고 안에 Error 바탕, 여러 줄 상자 막대 보임, 상자를 누르면 안쪽 편집기 초점·Primary 외곽선 바탕·흰 caret, "Hi" 타자가 값 레이블 "Changed: Hi", Enter가 "Committed (Enter): Hi".
+- self-test(`VerifyGallery`, 실패 번호 54–60)는 시작 시 오류 표지만 보이고 표지를 눌러야 Error 바탕에 문구가 나타나는지, 다시 누르면 닫히는지 확인한다. 여러 줄 상자의 스크롤 막대, 편집기 초점·Primary 외곽선·흰 caret, "Hi" 입력과 Enter 확정 시 값 레이블도 확인한다.
 
 ### 22.10 시험
 

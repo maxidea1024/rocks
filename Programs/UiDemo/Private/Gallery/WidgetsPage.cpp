@@ -315,6 +315,7 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         auto box = MakeBox(context, shaper, "Untitled", false);
         auto message = Text::Invariant(allocator, "Name is already in use");
         if (status.Take(box) && status.Take(message)) {
+            box.Value()->SetAutoOpenErrorPopup(false);
             auto set = box.Value()->SetError(message.Value());
             if (status.Take(set, "Editable Text Box (error)")) {
                 one("Editable Text Box (error)", "EditableTextBox::SetError",

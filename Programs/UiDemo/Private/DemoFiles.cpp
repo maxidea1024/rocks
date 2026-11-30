@@ -57,7 +57,7 @@ Result<void> ReadEngineFile(StringView relative, Array<uint8>& out) noexcept {
                         : Result<void>::Failure(ErrorCode::DependencyFailed);
 }
 
-Result<usize> RegisterEngineIcons(VectorImageAtlas& atlas) noexcept {
+Result<usize> RegisterDemoIcons(VectorImageAtlas& atlas) noexcept {
     char engine[PathBytes] = {};
     auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
     if (!found) {
@@ -65,20 +65,23 @@ Result<usize> RegisterEngineIcons(VectorImageAtlas& atlas) noexcept {
     }
 
     const usize base = found.Value();
-    if (base + 1 + IconDirectory.ByteCount() + 1 > PathBytes) {
-        return Result<usize>::Failure(ErrorCode::Overflow);
-    }
-
-    usize length = base;
-    engine[length++] = '/';
-    for (char byte : IconDirectory) {
-        engine[length++] = byte;
-    }
-
-    auto registered =
-        atlas.RegisterDirectory(platform::PhysicalFileSystem(), StringView(engine, length));
-    if (!registered) {
-        return registered;
+    constexpr StringView directories[] = {IconDirectory, "../Programs/UiDemo/Content/Icons"};
+    usize total = 0;
+    for (StringView directory : directories) {
+        if (base + 1 + directory.ByteCount() + 1 > PathBytes) {
+            return Result<usize>::Failure(ErrorCode::Overflow);
+        }
+        usize length = base;
+        engine[length++] = '/';
+        for (char byte : directory) {
+            engine[length++] = byte;
+        }
+        auto registered =
+            atlas.RegisterDirectory(platform::PhysicalFileSystem(), StringView(engine, length));
+        if (!registered) {
+            return registered;
+        }
+        total += registered.Value();
     }
 
     // 색상환처럼 화소를 계산하는 엔진 그림도 함께 등록한다(Docs/Design/UiToolkit 25.2절).
@@ -87,7 +90,7 @@ Result<usize> RegisterEngineIcons(VectorImageAtlas& atlas) noexcept {
         return Result<usize>::Failure(generated.Error());
     }
 
-    return Result<usize>::Success(registered.Value() + generated.Value());
+    return Result<usize>::Success(total + generated.Value());
 }
 
 } // namespace rocks::ui

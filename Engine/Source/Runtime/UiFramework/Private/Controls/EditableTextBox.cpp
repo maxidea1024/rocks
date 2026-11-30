@@ -289,8 +289,12 @@ Result<void> EditableTextBox::SetError(const Text& message) noexcept {
     return Result<void>::Success();
 }
 
+void EditableTextBox::SetAutoOpenErrorPopup(bool enabled) noexcept {
+    autoOpenErrorPopup_ = enabled;
+}
+
 void EditableTextBox::SyncErrorPopup() noexcept {
-    if (!marker_) {
+    if (!marker_ || (!autoOpenErrorPopup_ && !marker_->IsOpen())) {
         return;
     }
 
@@ -312,7 +316,7 @@ void EditableTextBox::OnUiHostServicesChanged() noexcept {
         popupQueued_ = false;
     }
 
-    if (!marker_ || marker_->IsOpen() || popupQueued_ || !Parent()) {
+    if (!autoOpenErrorPopup_ || !marker_ || marker_->IsOpen() || popupQueued_ || !Parent()) {
         return;
     }
 
@@ -338,7 +342,7 @@ void EditableTextBox::OnUiHostServicesChanged() noexcept {
 
 void EditableTextBox::OpenQueuedPopup() noexcept {
     popupQueued_ = false;
-    if (marker_ && errorText_.IsValid() && !marker_->IsOpen()) {
+    if (autoOpenErrorPopup_ && marker_ && errorText_.IsValid() && !marker_->IsOpen()) {
         (void)marker_->Open();
     }
 }

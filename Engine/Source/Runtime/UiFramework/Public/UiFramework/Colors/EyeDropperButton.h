@@ -8,7 +8,6 @@
 namespace rocks::ui {
 
 class Image;
-class TextLabel;
 class TextShaper;
 class UiTimer;
 
@@ -22,8 +21,8 @@ inline constexpr LinearColor EyeDropperActiveTint{0.3f, 0.3f, 0.3f, 1.0f};
 // SEyeDropperButton). 누르고 놓으면 켜지고 포인터를 capture하고 키보드 초점을 잡는다. 켜진 동안
 // 프레임마다(Application::StartFrameTimer — UE OnPreTick) 화면 색 서비스로 OS 커서 아래 색을 읽어,
 // 커서가 버튼을 한 번 벗어난 뒤 움직였으면 값 콜백(선형 RGB)으로 알린다. 버튼 위로 돌아오면 멈추고
-// 다시 나가면 이어 간다. 그동안 커서는 MouseCursor::EyeDropper이고 버튼은 아이콘을 어둡게 하고
-// "Esc"를 보인다.
+// 다시 나가면 이어 간다. 그동안 커서는 MouseCursor::EyeDropper이고 버튼 아이콘은 어두워진다.
+// Esc로 취소할 수 있다는 안내는 활성 상태의 툴팁에 표시한다.
 //
 // 끝: 다음 놓음 = 확정, Esc = 취소, 버튼 밖에서 capture를 잃으면 확정, 버튼 위에서 잃으면 취소(UE는
 // 아무것도 하지 않는다 — Rocks 결정). 끝 콜백 인자는 취소 여부다. 키보드(Enter·Space)로는 켜지지
@@ -43,7 +42,7 @@ public:
     EyeDropperButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
     ~EyeDropperButton() noexcept override;
 
-    // 아이콘·"Esc" 글자를 만든다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니면
+    // 아이콘과 툴팁을 초기화한다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니면
     // InvalidArgument, 만들기 실패는 그 오류다.
     Result<void> Initialize(float fontSize) noexcept;
     void SetOnValueChanged(Delegate<void(LinearColor)>&& callback) noexcept;
@@ -75,10 +74,8 @@ private:
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
-    float fontSize_ = 0;
     bool initialized_ = false;
     SharedPtr<Image> icon_;
-    SharedPtr<TextLabel> escape_;
     Delegate<void(LinearColor)> valueChanged_;
     Delegate<void()> begin_;
     Delegate<void(bool)> complete_;

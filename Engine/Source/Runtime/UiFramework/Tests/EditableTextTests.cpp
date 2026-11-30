@@ -681,6 +681,34 @@ TEST(UiFramework_EditableTextBoxErrorPopupFollowsSetErrorWithoutStealingFocus) {
     bench.app.Shutdown();
 }
 
+TEST(UiFramework_EditableTextBoxCanShowErrorsOnMarkerClick) {
+    SystemAllocator allocator;
+    BoxBench bench(allocator);
+    REQUIRE(bench.Make(allocator, false));
+    REQUIRE(bench.box->Initialize("abc", EditFontSize));
+    auto required = Text::Invariant(allocator, "Required");
+    auto tooLong = Text::Invariant(allocator, "Too long");
+    REQUIRE(required && tooLong && bench.box->SetError(required.Value()));
+    REQUIRE(bench.Place());
+    bench.app.SetRoot(bench.root);
+
+    // 부착 때 예약한 자동 열기도 사용자가 누를 때까지 대기해야 한다.
+    bench.box->SetAutoOpenErrorPopup(false);
+    bench.app.BeginFrame(FrameTime{1, 0});
+    MenuAnchor* marker = bench.box->ErrorMarker();
+    REQUIRE(marker && !marker->IsOpen());
+    REQUIRE(bench.box->SetError(tooLong.Value()) && bench.Layout());
+    CHECK(!marker->IsOpen());
+
+    bench.Click(*marker);
+    CHECK(marker->IsOpen() && PopupText(*marker) == "Too long");
+    REQUIRE(bench.box->SetError(required.Value()));
+    CHECK(marker->IsOpen() && PopupText(*marker) == "Required");
+    REQUIRE(bench.box->SetError({}));
+    CHECK(bench.box->ErrorMarker() == nullptr && bench.root->ChildCount() == 1);
+    bench.app.Shutdown();
+}
+
 TEST(UiFramework_EditableTextBoxOpensErrorPopupAtFrameStartAfterAttach) {
     SystemAllocator allocator;
     BoxBench bench(allocator);

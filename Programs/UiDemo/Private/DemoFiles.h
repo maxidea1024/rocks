@@ -21,8 +21,8 @@ namespace rocks::ui {
 // 너무 길면 Overflow, 읽기 실패는 DependencyFailed다. 실패하면 out의 내용은 정하지 않는다.
 Result<void> ReadEngineFile(StringView relative, Array<uint8>& out) noexcept;
 
-// 엔진 아이콘 폴더(Content/Ui/Icons — Docs/Design/UiToolkit 17.3절)의 SVG와 생성 이미지(25.2절)를
+// 엔진 공용 아이콘, Programs/UiDemo/Content/Icons의 데모 전용 SVG와 생성 이미지를
 // atlas에 등록하고 그 수를 돌려준다. 엔진 폴더를 찾지 못하면 NotFound, 등록 실패는 그 오류다.
-Result<usize> RegisterEngineIcons(VectorImageAtlas& atlas) noexcept;
+Result<usize> RegisterDemoIcons(VectorImageAtlas& atlas) noexcept;
 
 } // namespace rocks::ui

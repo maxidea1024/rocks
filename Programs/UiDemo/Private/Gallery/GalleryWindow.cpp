@@ -3,7 +3,9 @@
 #include "MainMenu.h"
 
 #include "ColorsPage.h"
+#include "ContentBrowserPage.h"
 #include "IconsPage.h"
+#include "OutlinerPage.h"
 #include "TextPage.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -165,6 +167,24 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
 
     if (result) {
         result = AddTab(dock, IconsTab, iconsPage.Value());
+    }
+
+    if (result) {
+        auto outliner = BuildOutlinerPage(context_);
+        if (!outliner) {
+            return Fail("outliner page", outliner);
+        }
+
+        result = AddTab(dock, OutlinerTab, outliner.Value());
+    }
+
+    if (result) {
+        auto browser = BuildContentBrowserPage(context_);
+        if (!browser) {
+            return Fail("content browser page", browser);
+        }
+
+        result = AddTab(dock, ContentBrowserTab, browser.Value());
     }
 
     // UE SetForegroundTab("Starship Widgets")다.
