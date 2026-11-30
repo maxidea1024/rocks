@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiFramework/Colors/ColorPickerMath.h>

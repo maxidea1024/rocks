@@ -81,7 +81,8 @@ StringView WriteColorToolTipNumber(float value,
     const int32 preRadix = probe >= ToolTipTwoDigitLimit   ? 2
                            : probe >= ToolTipOneDigitLimit ? 1
                                                            : 0;
-    const int32 minimumDigits = math::Max(0, ToolTipPrecisionBase - preRadix);
+    const int32 minimumDigits =
+        preRadix < ToolTipPrecisionBase ? ToolTipPrecisionBase - preRadix : 0;
     // 정수부와 소수 3자리를 한 번에 반올림한다(0.9996 → 1.000).
     double whole = 0.0;
     int32 fraction = 0;

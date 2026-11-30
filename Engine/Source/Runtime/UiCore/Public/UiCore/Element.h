@@ -102,6 +102,8 @@ struct PointerEvent {
 // 이벤트 소비와 포인터 capture 변경 요청이다.
 struct PointerReply {
     bool handled = false;
+    // capture를 잡는다. 누른 버튼의 Up은 capture를 풀지만, 그 Up의 reply가 capture를 요청하면(풀기
+    // 없이) 쥔 채 둔다(UE 놓음 reply의 CaptureMouse — 스포이드, Docs/Design/UiToolkit 25.8절).
     bool capture = false;
     bool releaseCapture = false;
     // 터치 탭을 감시하는 캡처다. 실제 팬이 시작되면 조상 스크롤 영역이 넘겨받을 수 있다.

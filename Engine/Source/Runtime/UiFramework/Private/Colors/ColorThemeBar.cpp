@@ -507,7 +507,8 @@ Optional<usize> ColorThemeBar::SwatchAt(Vec2 position) const noexcept {
 }
 
 Vec2 ColorThemeBar::ComputeDesiredSize(float) const noexcept {
-    const usize cells = FirstSwatchCell() + math::Max<usize>(swatches_.Size(), 1);
+    // 빈 테마도 "No Colors Added Yet" 한 줄을 차지한다.
+    const usize cells = FirstSwatchCell() + (swatches_.IsEmpty() ? 1 : swatches_.Size());
     const usize rows = (cells + ThemeBarColumns - 1) / ThemeBarColumns;
     const float gap = ThemeBarPitch - ThemeBarCellSize;
     return {ThemeBarPitch * static_cast<float>(ThemeBarColumns) - gap,

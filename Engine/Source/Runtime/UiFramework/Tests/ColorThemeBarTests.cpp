@@ -112,7 +112,8 @@ struct ThemeBarBench {
     }
 
     Result<void> Layout() noexcept {
-        return app.UpdatePaintCache(Geometry::Root(ThemeBarWindowSize, {}), 1);
+        auto updated = app.UpdatePaintCache(Geometry::Root(ThemeBarWindowSize, {}), 1);
+        return updated ? Result<void>::Success() : Result<void>::Failure(updated.Error());
     }
 
     Vec2 SwatchCenter(usize index) const noexcept {

@@ -117,7 +117,7 @@
 
 ### 25.8 스포이드(`EyeDropperButton` — UE `SEyeDropperButton`)
 
-- 버튼(여백 (2, 2.5), 아이콘 20, 켜진 동안 아이콘 (0.3,0.3,0.3) 색조와 "Esc" 글자 — Rocks는 글자를 아이콘 옆에 둔다, 48 폭에 둘이 들어간다). 누르고 놓으면 켜지고, 그 놓음의 capture를 그대로 쥐고 키보드 초점을 잡는다(팝업의 Esc 닫기보다 먼저 Esc를 받는다 — 선택기의 Esc 미리 받기도 스포이드가 켜져 있으면 넘긴다). 키보드(Enter·Space)로는 켜지지 않는다(UE와 같다 — capture할 포인터가 없다). 툴팁: "Activates the eye-dropper for selecting a colored pixel from any window.", 켜진 동안 "Hit Escape key to stop the eye dropper".
+- 버튼(여백 (2, 2.5), 아이콘 20, 켜진 동안 아이콘 (0.3,0.3,0.3) 색조와 "Esc" 글자 — Rocks는 글자를 아이콘 옆에 둔다, 48 폭에 둘이 들어간다). 누르고 놓으면 켜지고, 그 놓음의 capture를 그대로 쥐고(놓음 reply가 capture를 요청하면 Application이 그 놓음에서 풀지 않는다 — UE 놓음 reply의 `CaptureMouse`, `PointerReply::capture`) 키보드 초점을 잡는다(팝업의 Esc 닫기보다 먼저 Esc를 받는다 — 선택기의 Esc 미리 받기도 스포이드가 켜져 있으면 넘긴다). 키보드(Enter·Space)로는 켜지지 않는다(UE와 같다 — capture할 포인터가 없다). 툴팁: "Activates the eye-dropper for selecting a colored pixel from any window.", 켜진 동안 "Hit Escape key to stop the eye dropper".
 - 켜진 동안 프레임마다(`Application::StartFrameTimer` — UE OnPreTick, 타이머가 있는 동안 앱은 프레임을 이어 간다) 화면 색 서비스로 **지금 OS 커서 아래 색**을 읽는다(UE `GetCursorPos` — 창 밖 이동 사건은 버튼을 누르고 있지 않으면 오지 않는다). 커서가 버튼을 한 번 벗어난 뒤 OS 커서 자리가 바뀐 프레임에만 그 색을 알린다(같은 자리면 다시 알리지 않는다). 버튼 위로 돌아오면 멈추고 다시 나가면 이어 간다(벗어남·되돌아옴은 capture한 Move로 판정). 읽는 동안 커서는 `MouseCursor::EyeDropper`.
 - 끝: 다음 놓음(어느 버튼이든) = 확정. Esc = 취소 — 선택기는 스포이드 시작 때 색으로 강제 되돌린다(Rocks 결정 — UE는 선택기를 연 때의 색으로 되돌려 그 사이 바꾼 것까지 잃는다). 버튼 밖(읽는 중)에서 capture를 잃으면 확정, 버튼 위에서 잃으면 취소(UE는 아무것도 하지 않아 켜진 채 남는다 — Rocks 결정). 선택기가 닫히면 취소로 끝낸다.
 - 선택기 연결: 시작 = 시작 색 기억 + 색상환 선택자 숨김(UE 1126–1129행) + 상호작용 시작, 값 = RGB 비강제 갱신(화면 화소에는 알파가 없어 지금 알파를 둔다 — Rocks 결정, UE는 1로 바꾼다), 끝 = 색상환 선택자 보임 + (취소면 시작 색 강제) + 상호작용 끝(갱신 조건에 따라 반영).

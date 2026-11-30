@@ -436,8 +436,8 @@ void ColorPaletteGrid::MoveHighlight(int32 columns, int32 rows) noexcept {
     // 왼쪽·오른쪽은 칸 순서(묶음을 넘는다), 위·아래는 가장 가까운 앞·뒤 줄에서 가장 가까운 열이다.
     if (columns != 0) {
         const auto last = static_cast<int64>(cells_.Size() - 1);
-        const int64 next =
-            math::Clamp(static_cast<int64>(highlight_) + columns, static_cast<int64>(0), last);
+        const int64 moved = static_cast<int64>(highlight_) + columns;
+        const int64 next = moved < 0 ? 0 : (moved > last ? last : moved);
         SetHighlight(static_cast<usize>(next));
         return;
     }
