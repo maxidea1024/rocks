@@ -159,6 +159,10 @@ struct SubresourceUse {
     GraphAccessFlags flags = GraphAccessFlags::None;
     // pass attachment다. 그 전이는 장치 BeginPass가 내므로 그래프는 내지 않는다.
     bool attachment = false;
+    // 이 사용이 속한 전이 구간(state.chains 번호)이다(TrackPassTransitions가 채운다). 합친 구간의
+    // 최종 접근(ChainEntry::after)이 장치가 그 pass 동안 둘 상태다 — 깊이 attachment는
+    // DepthAttachment::stateAccess로 넘긴다(RenderBase 8절 개정 73).
+    uint32 chain = GraphIndexNone;
 };
 
 // 그래프 자원 하나다(텍스처·버퍼).
