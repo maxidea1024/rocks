@@ -572,8 +572,8 @@ TEST(EditorPackageSave_NewPackageRefusals) {
     }
 
     ProjectLayout longLayout(env.allocator);
-    REQUIRE(longLayout.Initialize(root.View()));
-    MemoryFileSystem longFiles(env.allocator, longLayout.ContentDirectory());
+    REQUIRE(longLayout.Initialize(root.View(), StringView()));
+    MemoryFileSystem longFiles(env.allocator, longLayout.ContentDirectory(AssetMount::Game));
     REQUIRE(longFiles.Ready());
     AssetIndex longIndex(env.allocator, longLayout);
     REQUIRE(longIndex.Rebuild(longFiles, PackageReadOptions{}));
@@ -667,7 +667,7 @@ TEST(EditorPackageSave_Refusals) {
         TempProject elsewhere("save-elsewhere");
         REQUIRE(elsewhere.made);
         ProjectLayout elsewhereLayout(env.allocator);
-        REQUIRE(elsewhereLayout.Initialize(elsewhere.Root()));
+        REQUIRE(elsewhereLayout.Initialize(elsewhere.Root(), StringView()));
         AssetDatabaseLock foreign;
         REQUIRE(foreign.Acquire(elsewhereLayout, 0));
         CHECK(set.Save(FixedId(LeafId), foreign, EditorSaveOptions{}, nullptr, &failure).Error() ==
@@ -1426,13 +1426,13 @@ TEST(AssetIndex_Refresh) {
     // 바뀐 파일.
     files.Remove("Leaf.rasset");
     REQUIRE(files.AddFile("Leaf.rasset", sources.villain.View()));
-    REQUIRE(index.Refresh(files, "Leaf.rasset", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "Leaf.rasset", read));
     REQUIRE(index.Count() == 2);
     CHECK(index.FindById(FixedId(VillainId)) && !index.FindById(FixedId(LeafId)));
 
     // 새 파일(같은 id — 둘 다 DuplicateAssetId), 하나를 지우면 풀린다.
     REQUIRE(files.AddFile("Copy.rasset", sources.villain.View()));
-    REQUIRE(index.Refresh(files, "Copy.rasset", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "Copy.rasset", read));
     REQUIRE(index.Count() == 3);
     CHECK(index.FindById(FixedId(VillainId)).Error() == ErrorCode::AlreadyExists);
     usize duplicates = 0;
@@ -1442,36 +1442,38 @@ TEST(AssetIndex_Refresh) {
 
     CHECK(duplicates == 2);
     files.Remove("Copy.rasset");
-    REQUIRE(index.Refresh(files, "Copy.rasset", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "Copy.rasset", read));
     CHECK(index.Count() == 2 && index.Diagnostics().IsEmpty());
     CHECK(index.FindById(FixedId(VillainId)));
 
     // 이름 규칙 위반·링크·디렉터리·Stat 실패.
     REQUIRE(files.AddFile("Bad#Name.rasset", sources.leaf.View()));
-    REQUIRE(index.Refresh(files, "Bad#Name.rasset", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "Bad#Name.rasset", read));
     REQUIRE(index.Diagnostics().Size() == 1);
     CHECK(index.Diagnostics()[0].code == AssetDiagnosticCode::InvalidPath);
     REQUIRE(files.AddFile("Link.rasset", sources.leaf.View(), MemoryFault::None,
                           platform::FileType::File, true));
     REQUIRE(files.AddDirectory("Dir.rasset"));
-    REQUIRE(index.Refresh(files, "Link.rasset", read));
-    REQUIRE(index.Refresh(files, "Dir.rasset", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "Link.rasset", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "Dir.rasset", read));
     CHECK(index.Count() == 2 && index.Diagnostics().Size() == 1);
     files.faults.stat = MemoryError;
     files.faults.statPath = "Base.rasset";
-    REQUIRE(index.Refresh(files, "Base.rasset", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "Base.rasset", read));
     files.faults.stat = {};
     CHECK(index.Count() == 1);
     REQUIRE(index.Diagnostics().Size() == 2);
     CHECK(index.Diagnostics()[1].fileName.View() == "Base.rasset");
     CHECK(index.Diagnostics()[1].code == AssetDiagnosticCode::None &&
           index.Diagnostics()[1].error == FileErrorCode(MemoryError));
-    REQUIRE(index.Refresh(files, "Base.rasset", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "Base.rasset", read));
     CHECK(index.Count() == 2 && index.Diagnostics().Size() == 1);
 
     // 인자.
-    CHECK(index.Refresh(files, "Base.txt", read).Error() == ErrorCode::InvalidArgument);
-    CHECK(index.Refresh(files, ".rasset", read).Error() == ErrorCode::InvalidArgument);
+    CHECK(index.Refresh(files, AssetMount::Game, "Base.txt", read).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(index.Refresh(files, AssetMount::Game, ".rasset", read).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(index.Count() == 2);
 
     // 할당 실패: 색인 그대로.
@@ -1481,7 +1483,7 @@ TEST(AssetIndex_Refresh) {
         AssetIndex fresh(failing, project.layout);
         REQUIRE(fresh.Rebuild(files, read));
         failing.FailOnAttempt(attempt);
-        const Result<void> result = fresh.Refresh(files, "Leaf.rasset", read);
+        const Result<void> result = fresh.Refresh(files, AssetMount::Game, "Leaf.rasset", read);
         const bool failed = failing.Attempts() >= attempt;
         failing.DisableFailure();
         if (!failed) {
@@ -1507,7 +1509,7 @@ TEST(AssetIndex_Refresh) {
 
     CHECK(paths == 2);
     files.Remove("leaf.RASSET");
-    REQUIRE(index.Refresh(files, "leaf.RASSET", read));
+    REQUIRE(index.Refresh(files, AssetMount::Game, "leaf.RASSET", read));
     for (const AssetIndexDiagnostic& diagnostic : index.Diagnostics()) {
         CHECK(diagnostic.code != AssetDiagnosticCode::DuplicatePath);
     }
@@ -1520,8 +1522,8 @@ TEST(AssetIndex_Refresh) {
     }
 
     ProjectLayout longLayout(env.allocator);
-    REQUIRE(longLayout.Initialize(root.View()));
-    MemoryFileSystem longFiles(env.allocator, longLayout.ContentDirectory());
+    REQUIRE(longLayout.Initialize(root.View(), StringView()));
+    MemoryFileSystem longFiles(env.allocator, longLayout.ContentDirectory(AssetMount::Game));
     REQUIRE(longFiles.Ready());
     REQUIRE(longFiles.AddFile("Leaf.rasset", sources.leaf.View()));
     REQUIRE(longFiles.AddFile("Base.rasset", sources.base.View()));
@@ -1534,7 +1536,8 @@ TEST(AssetIndex_Refresh) {
             longFiles.faults.stat = statFault ? MemoryError : platform::FileStatus{};
             longFiles.faults.statPath = statFault ? "Base.rasset" : nullptr;
             failing.FailOnAttempt(attempt);
-            const Result<void> result = fresh.Refresh(longFiles, "Base.rasset", read);
+            const Result<void> result =
+                fresh.Refresh(longFiles, AssetMount::Game, "Base.rasset", read);
             const bool failed = failing.Attempts() >= attempt;
             failing.DisableFailure();
             longFiles.faults.stat = {};
@@ -1565,7 +1568,7 @@ TEST(EditorPackageSave_Disk) {
     TempProject project("editor-save");
     REQUIRE(project.made);
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     REQUIRE(WriteContentFile(env.allocator, project, "Base.rasset", sources.base.View()));
     REQUIRE(WriteContentFile(env.allocator, project, "Derived.rasset", sources.derived.View()));
     REQUIRE(

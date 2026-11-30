@@ -5,14 +5,15 @@
 #include <Platform/DirectoryWatch.h>
 
 // 색인 감시 갱신이다(Docs/Design/AssetSystem 7절, 7.1절 16 — A2d3, UE AssetRegistry의
-// DirectoryWatcher 연결 대응). Content의 변경 이벤트를 받아 바뀐 파일·하위 트리만 다시 읽는다.
+// DirectoryWatcher 연결 대응). 마운트 하나의 Content 변경 이벤트를 받아 바뀐 파일·하위 트리만
+// 다시 읽는다(4.7절 4 — 마운트마다 감시를 하나씩 둔다, 다른 마운트의 항목은 건드리지 않는다).
 // 감시가 바꾸는 것은 색인뿐이다 — 이미 열린 패키지의 외부 변경은 저장 1단계(지문)와 지연 읽기가
 // 잡는다.
 //
 // 사용 예(에디터 tick):
 //   PlatformAssetChangeSource source;
 //   SystemAssetClock clock;
-//   AssetIndexWatch watch(allocator, index, files, readOptions, source, clock);
+//   AssetIndexWatch watch(allocator, index, AssetMount::Game, files, readOptions, source, clock);
 //   if (auto started = watch.Start(&cache); !started) { ... }
 //   // tick마다
 //   if (auto pumped = watch.Pump(); !pumped) { /* 할당 실패 등 — 다음 Pump가 다시 한다 */ }
@@ -62,18 +63,20 @@ private:
 class ROCKS_ASSETDATABASE_API AssetIndexWatch {
 public:
     // index·files·source·clock은 감시보다 오래 산다. options는 복사한다(customVersions 같은 span이
-    // 가리키는 것은 호출자가 살려 둔다).
-    AssetIndexWatch(Allocator& allocator, AssetIndex& index, platform::FileSystem& files,
-                    const PackageReadOptions& options, AssetChangeSource& source,
-                    AssetClock& clock) noexcept;
+    // 가리키는 것은 호출자가 살려 둔다). mount는 감시할 마운트다(레이아웃에 있어야 한다 — Start).
+    AssetIndexWatch(Allocator& allocator, AssetIndex& index, AssetMount mount,
+                    platform::FileSystem& files, const PackageReadOptions& options,
+                    AssetChangeSource& source, AssetClock& clock) noexcept;
     ~AssetIndexWatch() noexcept;
 
     AssetIndexWatch(const AssetIndexWatch&) = delete;
     AssetIndexWatch& operator=(const AssetIndexWatch&) = delete;
 
-    // 원천을 Content에 열고 색인을 다시 검색한다(cache가 있으면 재사용 — 7.1절 16 A2d1). 연 뒤의
+    // 원천을 그 마운트 Content에 열고 그 마운트를 다시 검색한다(RebuildMount — cache가 있으면
+    // 재사용, 7.1절 16 A2d1). 연 뒤의
     // 변경은 이벤트로 쌓여 다음 Pump가 적용한다(검색 중 바뀐 파일도 다시 읽힌다). 오류: 이미
-    // 시작했으면 InvalidArgument, 원천 열기 오류(Content가 없으면 NotFound), Rebuild 오류 — 원천은
+    // 시작했거나 마운트가 레이아웃에 없으면 InvalidArgument, 원천 열기 오류(Content가 없으면
+    // NotFound), RebuildMount 오류 — 원천은
     // 닫힌 채 남는다(Rebuild 오류면 색인은 Rebuild가 남긴 상태다).
     Result<void> Start(const AssetIndexCache* cache = nullptr) noexcept;
 
@@ -87,9 +90,9 @@ public:
     // 처음 본 뒤 AssetWatchWriteTimeoutTicks가 지나거나, Stat이 실패하면(없어짐 등) 다시 읽어 그
     // 결과를 남긴다. 새 이벤트는 다시 미룰 수 있다(시간 상한 전까지).
     //
-    // 루트 소실(RootRemoved): 원천을 닫고 색인을 비워 RootLost 진단 하나를 두고(대기 목록도
-    // 비운다), 이후 Pump가 AssetWatchRootRetryTicks 간격으로 다시 열어 보고 열리면 전체를 다시
-    // 검색한다. 시계가 뒤로 가면 그 기준 시각을 지금으로 당긴다(기다림이 길어질 뿐 앞당기지
+    // 루트 소실(RootRemoved): 원천을 닫고 그 마운트 항목을 비워 RootLost 진단 하나를 두고(대기
+    // 목록도 비운다), 이후 Pump가 AssetWatchRootRetryTicks 간격으로 다시 열어 보고 열리면 전체를
+    // 다시 검색한다. 시계가 뒤로 가면 그 기준 시각을 지금으로 당긴다(기다림이 길어질 뿐 앞당기지
     // 않는다).
     //
     // 오류: 시작하지 않았으면 InvalidArgument, 다시 읽기 오류(할당 실패·Content 열거 실패),
@@ -153,6 +156,7 @@ private:
 
     Allocator* allocator_;
     AssetIndex* index_;
+    AssetMount mount_;
     platform::FileSystem* fileSystem_;
     PackageReadOptions options_;
     AssetChangeSource* source_;

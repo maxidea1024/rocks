@@ -86,7 +86,10 @@ struct AssetIndexEntry {
     // 논리 경로("/Game/Dir/Name")와 비교 키("game/dir/name").
     String path;
     String key;
-    // Content 아래 실제 OS 상대 이름(열거한 byte 그대로, 구분자 '/', 확장자 포함 — 7.1절 10).
+    // 마운트다(4.7절 — fileName의 기준 Content).
+    AssetMount mount = AssetMount::Game;
+    // 그 마운트 Content 아래 실제 OS 상대 이름(열거한 byte 그대로, 구분자 '/', 확장자 포함 —
+    // 7.1절 10).
     String fileName;
     // 대표 에셋의 타입(export 1)이다.
     TypeId type{};
@@ -112,7 +115,7 @@ struct AssetIndexEntry {
     bool duplicatePath = false;
 };
 
-// 색인 진단 하나다(4.6절 코드). fileName은 Content 상대 이름(경로 진단)이다.
+// 색인 진단 하나다(4.6절 코드). fileName은 mount Content 상대 이름(경로 진단)이다.
 struct AssetIndexDiagnostic {
     explicit AssetIndexDiagnostic(Allocator& allocator) noexcept
         : fileName(allocator), related(allocator) {
@@ -128,6 +131,9 @@ struct AssetIndexDiagnostic {
     // 이름이 겹치지 않게 역슬래시·제어 문자(0x00–0x1f·0x7f)와, 이름이 유효한 UTF-8이 아니면(POSIX)
     // 0x80 이상 byte를 역슬래시 x 16진 두 자리로 적는다. Windows 이름은 대개 그대로다.
     String fileName;
+    // fileName·related의 마운트다(4.7절 — 같은 id 진단의 상대는 다른 마운트일 수 있다).
+    AssetMount mount = AssetMount::Game;
+    AssetMount relatedMount = AssetMount::Game;
     AssetId asset{};
     // InvalidPath의 사유다.
     LogicalPathError pathError = LogicalPathError::None;
@@ -185,6 +191,9 @@ struct AssetIndexRefreshPaths {
     // 이름 정규화 파일 시스템인지다(참이면 이름 대조를 NFC로 한다 — macOS 이벤트 이름이 열거
     // 이름과 다른 정규형이어도 같은 파일로 본다).
     bool normalizesNames = FileSystemNormalizesNames;
+    // 위 이름들의 마운트다(4.7절 — 감시는 마운트 루트마다 연다. 다른 마운트의 항목·진단은 그대로
+    // 둔다).
+    AssetMount mount = AssetMount::Game;
 };
 
 // 색인 게시 준비다(AssetIndex::PrepareRefresh가 채우고 CommitRefresh가 쓴다 — 7.1절 15 A2c2b). 새
@@ -243,13 +252,13 @@ public:
     AssetIndex(const AssetIndex&) = delete;
     AssetIndex& operator=(const AssetIndex&) = delete;
 
-    // Content 아래를 처음부터 다시 검색한다(링크는 따라가지 않는다). `.rasset`(대소문자 무시)만
-    // 읽고 `*.tmp`와 그 밖의 파일(장치 등 일반 파일이 아닌 것 포함)은 무시한다. 파일 하나의
-    // 실패는 진단으로 남기고 그 파일을 빼고 계속한다: 이름 규칙 위반 InvalidPath, 패키지 판정은 그
-    // 코드, 열거 뒤 사라진 파일 MissingFile, 그 밖의 열기·읽기 IO 실패는 코드 None과 그 오류다.
-    // 없는 디렉터리(Content가 없거나 검색 중 지워진 하위 디렉터리)는 비어 있는 것으로 본다.
-    // 오류(색인은 비운다): 디렉터리 열거 실패(Content가 파일이면 WrongType 대응 오류)는 그 파일
-    // 오류, 할당 실패.
+    // 레이아웃의 마운트마다 Content 아래를 처음부터 다시 검색한다(4.7절 4 — 링크는 따라가지
+    // 않는다). `.rasset`(대소문자 무시)만 읽고 `*.tmp`와 그 밖의 파일(장치 등 일반 파일이 아닌 것
+    // 포함)은 무시한다. 파일 하나의 실패는 진단으로 남기고 그 파일을 빼고 계속한다: 이름 규칙 위반
+    // InvalidPath, 패키지 판정은 그 코드, 열거 뒤 사라진 파일 MissingFile, 그 밖의 열기·읽기 IO
+    // 실패는 코드 None과 그 오류다. 없는 디렉터리(Content가 없거나 검색 중 지워진 하위 디렉터리)는
+    // 비어 있는 것으로 본다. 오류(색인은 비운다): 디렉터리 열거 실패(Content가 파일이면 WrongType
+    // 대응 오류)는 그 파일 오류, 할당 실패.
     //
     // 색인 읽기는 TypeRegistry를 쓰지 않는다(options.types를 비운다 — 색인은 형식 판정만 하고
     // 타입 축은 열기가 판정한다, 7.1절 16). cache가 있으면 파일마다 범위 읽기 지문
@@ -259,13 +268,19 @@ public:
     Result<void> Rebuild(platform::FileSystem& files, const PackageReadOptions& options,
                          const AssetIndexCache* cache = nullptr) noexcept;
 
-    // Content 상대 이름 fileName(구분자 '/', `.rasset` 확장자 — 색인 항목의 fileName과 같은 철자)
-    // 한 파일만 다시 읽는다(저장 뒤 — 7.1절 15 A2c2b). 그 파일의 항목·진단을 바꾸고(없어졌으면
-    // 빼고, 새 파일이면 더한다) 같은 id·경로 진단과 표시는 전체에서 다시 정한다. 파일 IO·판정
-    // 실패는 Rebuild처럼 진단이다(링크·일반 파일이 아닌 것은 색인하지 않는다). 오류: fileName이
-    // `.rasset`이 아니거나 비었으면 InvalidArgument, 할당 실패 — 둘 다 색인
-    // 그대로다(PrepareRefresh + CommitRefresh).
-    Result<void> Refresh(platform::FileSystem& files, StringView fileName,
+    // mount 하나만 Rebuild처럼 다시 검색하고 다른 마운트의 항목·진단은 그대로 둔다(4.7절 4 —
+    // 마운트별 감시의 시작). 같은 id·경로 진단은 전체에서 다시 정한다. 오류: mount가 레이아웃에
+    // 없으면 InvalidArgument, 그 Content의 열거 실패, 할당 실패 — 모두 색인 그대로다.
+    Result<void> RebuildMount(platform::FileSystem& files, const PackageReadOptions& options,
+                              AssetMount mount, const AssetIndexCache* cache = nullptr) noexcept;
+
+    // mount Content 상대 이름 fileName(구분자 '/', `.rasset` 확장자 — 색인 항목의 fileName과 같은
+    // 철자) 한 파일만 다시 읽는다(저장 뒤 — 7.1절 15 A2c2b). 그 파일의 항목·진단을
+    // 바꾸고(없어졌으면 빼고, 새 파일이면 더한다) 같은 id·경로 진단과 표시는 전체에서 다시 정한다.
+    // 파일 IO·판정 실패는 Rebuild처럼 진단이다(링크·일반 파일이 아닌 것은 색인하지 않는다). 오류:
+    // fileName이 `.rasset`이 아니거나 비었거나 mount가 레이아웃에 없으면 InvalidArgument, 할당
+    // 실패 — 둘 다 색인 그대로다(PrepareRefresh + CommitRefresh).
+    Result<void> Refresh(platform::FileSystem& files, AssetMount mount, StringView fileName,
                          const PackageReadOptions& options) noexcept;
 
     // Refresh를 두 단계로 한다: PrepareRefresh는 fileName 한 파일을 다시 읽어(readPath가 비지
@@ -274,7 +289,7 @@ public:
     // 실패도 색인 그대로), 실패한 plan은 준비되지 않는다. CommitRefresh는 할당 없이
     // 확정한다(실패하지 않는다). 준비와 확정 사이에 이 색인을 바꾸면(Rebuild·다른 확정) 안 되고,
     // 준비되지 않은 plan의 확정은 계약 위반이다(단언).
-    Result<void> PrepareRefresh(platform::FileSystem& files, StringView fileName,
+    Result<void> PrepareRefresh(platform::FileSystem& files, AssetMount mount, StringView fileName,
                                 StringView readPath, const PackageReadOptions& options,
                                 AssetIndexRefresh& plan) noexcept;
     void CommitRefresh(AssetIndexRefresh& plan) noexcept;
@@ -293,10 +308,10 @@ public:
                                      const PackageReadOptions& options,
                                      AssetIndexRefresh& plan) noexcept;
 
-    // 감시 루트(Content)가 사라졌다: 항목을 모두 빼고 진단을 RootLost(이름은 빈 문자열 — Content
-    // 자신, 원본 오류 NotFound) 하나로 둔다(7.1절 16 A2d3 — 파일이 진실이다, 열린 패키지는
-    // 그대로). 오류: 할당 실패(색인 그대로).
-    Result<void> MarkRootLost() noexcept;
+    // mount의 감시 루트(Content)가 사라졌다: 그 마운트 항목·진단을 모두 빼고 RootLost 진단(이름은
+    // 빈 문자열 — Content 자신, 원본 오류 NotFound, 그 마운트) 하나를 더한다(7.1절 16 A2d3·4.7절 4
+    // — 파일이 진실이다, 열린 패키지는 그대로, 다른 마운트는 그대로). 오류: 할당 실패(색인 그대로).
+    Result<void> MarkRootLost(AssetMount mount) noexcept;
 
     // 색인이 쓰는 배치다.
     const ProjectLayout& Layout() const noexcept {
@@ -337,9 +352,9 @@ public:
     //   if (hash) { writer.WriteDigest(hash.Value()); }
     Result<Sha256Digest> ContentHash(platform::FileSystem& files, AssetId id) noexcept;
 
-    // directory(마운트 "/Game" 또는 논리 경로) 아래 항목을 out에 붙인다(경로 키 순). recursive가
-    // 거짓이면 바로 아래만이다. 오류: directory가 마운트도 논리 경로도 아니면 InvalidArgument, 할당
-    // 실패.
+    // directory(마운트 "/Game"·"/Engine" 또는 논리 경로) 아래 항목을 out에 붙인다(경로 키 순).
+    // 빈 directory는 모든 마운트다(4.7절 4). recursive가 거짓이면 바로 아래만이다(빈 directory는
+    // 늘 재귀다). 오류: directory가 마운트도 논리 경로도 아니면 InvalidArgument, 할당 실패.
     Result<void> ListUnder(StringView directory, bool recursive,
                            Array<const AssetIndexEntry*>& out) const noexcept;
 
@@ -399,14 +414,16 @@ private:
     AssetOrphanReason OrphanReasonWith(const AssetIndexEntry& entry,
                                        const OrphanFacts* facts) const noexcept;
 
+    // 아래 다섯은 mount Content 기준이다(4.7절). ScanTree·RereadFile이 더한 항목·진단에 mount를
+    // 찍는다(안쪽 함수는 경로만 만든다).
     Result<void> IndexFile(platform::FileSystem& files, const PackageReadOptions& editor,
-                           String&& relative, StringView readPath, int64 modifiedTicks,
-                           Array<AssetIndexEntry>& found,
+                           AssetMount mount, String&& relative, StringView readPath,
+                           int64 modifiedTicks, Array<AssetIndexEntry>& found,
                            Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
     // cache의 같은 지문 항목으로 relative를 색인한다(found에 더하면 true, 캐시를 쓸 수 없으면
     // false — 호출자가 IndexFile로 읽는다).
     Result<bool> IndexCached(platform::FileSystem& files, const AssetIndexCache& cache,
-                             const String& relative, int64 modifiedTicks,
+                             AssetMount mount, const String& relative, int64 modifiedTicks,
                              Array<AssetIndexEntry>& found) const noexcept;
     // 걷기가 모은 패키지 후보다(Content 상대 이름과 열거한 수정 시각).
     struct ScanCandidate {
@@ -435,19 +452,28 @@ private:
     // renameTo가 비지 않으면 start 아래 이름을 renameTo 아래 이름으로 색인한다(내용은 지금 이름에서
     // 읽는다 — 이동 전 준비, 캐시는 쓰지 않는다).
     Result<void> ScanTree(platform::FileSystem& files, const PackageReadOptions& editor,
-                          const AssetIndexCache* cache, StringView start, StringView renameTo,
-                          Array<AssetIndexEntry>& found,
+                          const AssetIndexCache* cache, AssetMount mount, StringView start,
+                          StringView renameTo, Array<AssetIndexEntry>& found,
                           Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
+    Result<void> ScanTreeIn(platform::FileSystem& files, const PackageReadOptions& editor,
+                            const AssetIndexCache* cache, AssetMount mount, StringView start,
+                            StringView renameTo, Array<AssetIndexEntry>& found,
+                            Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
     // 후보를 읽어(캐시 재사용 또는 부분 읽기 — scheduler가 있으면 병렬) 후보 순서대로 더한다.
     Result<void> ReadCandidates(platform::FileSystem& files, const PackageReadOptions& editor,
-                                const AssetIndexCache* cache, Array<ScanCandidate>& candidates,
-                                Array<AssetIndexEntry>& found,
+                                const AssetIndexCache* cache, AssetMount mount,
+                                Array<ScanCandidate>& candidates, Array<AssetIndexEntry>& found,
                                 Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
     // fileName 한 파일을 Stat해 다시 읽는다(Refresh·RefreshPaths 공용 — 없어졌으면 아무것도 더하지
     // 않는다).
     Result<void> RereadFile(platform::FileSystem& files, const PackageReadOptions& editor,
-                            StringView fileName, StringView readPath, Array<AssetIndexEntry>& found,
+                            AssetMount mount, StringView fileName, StringView readPath,
+                            Array<AssetIndexEntry>& found,
                             Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
+    Result<void> RereadFileIn(platform::FileSystem& files, const PackageReadOptions& editor,
+                              AssetMount mount, StringView fileName, StringView readPath,
+                              Array<AssetIndexEntry>& found,
+                              Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
     // 항목·진단 자리로 게시를 준비한다(정렬·같은 id·경로 진단·결과 자리 — 할당은 모두 여기서).
     Result<void> PlanPublish(Span<AssetIndexEntry* const> entries,
                              Span<AssetIndexDiagnostic* const> diagnostics,

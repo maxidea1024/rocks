@@ -39,7 +39,8 @@ int LockProbe(int argc, const char* const* argv) noexcept {
 
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
-    if (!layout.Initialize(StringView(argv[RootArgument], strlen(argv[RootArgument])))) {
+    if (!layout.Initialize(StringView(argv[RootArgument], strlen(argv[RootArgument])),
+                           StringView())) {
         return ProbeFailureExit;
     }
 
@@ -123,7 +124,7 @@ TEST(AssetDatabaseLock_SameProcess) {
     REQUIRE(project.made);
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     AssetDatabaseLock first;
     REQUIRE(first.Acquire(layout, 0));
     CHECK(first.IsHeld());
@@ -134,11 +135,11 @@ TEST(AssetDatabaseLock_SameProcess) {
     CHECK(first.Acquire(layout, 0).Error() == ErrorCode::AlreadyExists);
     // 잡은 프로젝트 대조: 같은 루트의 다른 배치 객체는 참, 다른 루트·Initialize 전 배치는 거짓.
     ProjectLayout same(allocator);
-    REQUIRE(same.Initialize(project.Root()));
+    REQUIRE(same.Initialize(project.Root(), StringView()));
     TempProject otherProject("lock-other");
     REQUIRE(otherProject.made);
     ProjectLayout other(allocator);
-    REQUIRE(other.Initialize(otherProject.Root()));
+    REQUIRE(other.Initialize(otherProject.Root(), StringView()));
     ProjectLayout uninitialized(allocator);
     CHECK(first.IsHeldFor(layout) && first.IsHeldFor(same));
     CHECK(!first.IsHeldFor(other) && !first.IsHeldFor(uninitialized));
@@ -174,7 +175,7 @@ TEST(AssetDatabaseLock_OtherProcess) {
     REQUIRE(project.made);
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     {
         platform::Process child;
         REQUIRE(StartLockChild(child, project.Root()));
@@ -215,7 +216,7 @@ TEST(AssetDatabaseLock_Failures) {
     REQUIRE(project.made);
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     platform::File file;
     REQUIRE(file.Open(layout.IntermediateDirectory().Data(), platform::FileOpenMode::CreateNew));
     REQUIRE(file.Close());
@@ -229,7 +230,7 @@ TEST(AssetDatabaseLock_Failures) {
     }
 
     ProjectLayout tooLong(allocator);
-    REQUIRE(tooLong.Initialize(root.View()));
+    REQUIRE(tooLong.Initialize(root.View(), StringView()));
     CHECK(lock.Acquire(tooLong, 0).Error() == ErrorCode::CapacityExceeded);
 }
 
@@ -253,7 +254,7 @@ TEST(AssetDatabaseLock_AllocationFailures) {
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         ProjectLayout layout(failing);
-        REQUIRE(layout.Initialize(root.View()));
+        REQUIRE(layout.Initialize(root.View(), StringView()));
         REQUIRE(layout.IntermediateDirectory().ByteCount() > 512);
         AssetDatabaseLock lock;
         failing.FailOnAttempt(attempt);

@@ -9,7 +9,7 @@ asset-import <path> --source.<역할>=<파일>… [--importer=<이름>] [설정�
 asset-reimport <path> [--source=<파일> | --source.<역할>=<파일>…] [설정…]
 asset-new <Type> <path> [<속성>=<값>…]
 asset-set <path> <속성>=<값> [<속성>=<값>…]
-asset-list [--type=<Type>] [--under=<path>]
+asset-list [--type=<Type>] [--under=<path>] [--mount=Game|Engine]   (기본: 모든 마운트 — 4.7절 4)
 asset-info <path|AssetId> [--json] [--all | --import]
 asset-move <path|디렉터리> <새 path>
 asset-duplicate <path> <새 path>
@@ -26,7 +26,8 @@ asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-sourc
 asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>]   (A4f — 프로젝트 없이 엔진 셰이더 라이브러리만, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항)
 asset-load-cooked --profile=<id> [<AssetId|경로 힌트>] [--verify-sidecars]
 nugget-gc --max-bytes=<n> --unused-days=<n>   (Rockpile backend면 `rockpile gc`로 위임 — --max-bytes → maxBytes, --unused-days → maxUnusedDays)
-공통 옵션: --project=<dir>(기본: 현재 디렉터리에서 위로 *.rocksproject 탐색), --wait=<초>(쓰기 잠금 대기, 기본 0)
+공통 옵션: --project=<dir>(기본: 현재 디렉터리에서 위로 *.rocksproject 탐색), --wait=<초>(쓰기 잠금 대기, 기본 0),
+  --engine-dir=<dir>(호스트 공통 — 명령 앞 어느 자리든, 프로세스 전역 엔진 디렉터리 재정의: `/Engine` 콘텐츠·셰이더·설정이 모두 따른다, 빈 값·4095 byte 초과는 종료 2 — 4.7절 1)
 ```
 
 문법:

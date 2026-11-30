@@ -31,37 +31,39 @@ TEST(ProjectLayout_Directories) {
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
     if constexpr (IsWindows) {
-        REQUIRE(layout.Initialize("C:\\Projects\\MyGame\\\\"));
+        REQUIRE(layout.Initialize("C:\\Projects\\MyGame\\\\", StringView()));
         CHECK(layout.Root() == "C:/Projects/MyGame");
-        CHECK(layout.ContentDirectory() == "C:/Projects/MyGame/Content");
+        CHECK(layout.ContentDirectory(AssetMount::Game) == "C:/Projects/MyGame/Content");
         CHECK(layout.ConfigDirectory() == "C:/Projects/MyGame/Config");
         CHECK(layout.IntermediateDirectory() == "C:/Projects/MyGame/Intermediate");
         CHECK(layout.SavedDirectory() == "C:/Projects/MyGame/Saved");
-        CHECK(layout.Initialize("/Projects").Error() == ErrorCode::InvalidArgument);
-        CHECK(layout.Initialize("C:Projects").Error() == ErrorCode::InvalidArgument);
+        CHECK(layout.Initialize("/Projects", StringView()).Error() == ErrorCode::InvalidArgument);
+        CHECK(layout.Initialize("C:Projects", StringView()).Error() == ErrorCode::InvalidArgument);
         CHECK(layout.Root() == "C:/Projects/MyGame");
-        REQUIRE(layout.Initialize("C:/"));
-        CHECK(layout.Root() == "C:/" && layout.ContentDirectory() == "C:/Content");
+        REQUIRE(layout.Initialize("C:/", StringView()));
+        CHECK(layout.Root() == "C:/" && layout.ContentDirectory(AssetMount::Game) == "C:/Content");
     } else {
-        REQUIRE(layout.Initialize("/Projects//MyGame/"));
+        REQUIRE(layout.Initialize("/Projects//MyGame/", StringView()));
         CHECK(layout.Root() == "/Projects/MyGame");
-        CHECK(layout.ContentDirectory() == "/Projects/MyGame/Content");
+        CHECK(layout.ContentDirectory(AssetMount::Game) == "/Projects/MyGame/Content");
         CHECK(layout.IntermediateDirectory() == "/Projects/MyGame/Intermediate");
-        REQUIRE(layout.Initialize("/"));
-        CHECK(layout.Root() == "/" && layout.ContentDirectory() == "/Content");
+        REQUIRE(layout.Initialize("/", StringView()));
+        CHECK(layout.Root() == "/" && layout.ContentDirectory(AssetMount::Game) == "/Content");
     }
 
     String previous(allocator);
     REQUIRE(previous.TryAppend(layout.Root()));
-    CHECK(layout.Initialize("").Error() == ErrorCode::InvalidArgument);
+    CHECK(layout.Initialize("", StringView()).Error() == ErrorCode::InvalidArgument);
     // 경로로 해석할 수 없는 루트(NUL — Core Path가 InvalidArgument, Windows 장치 이름 공간 —
     // Unsupported)는 그 오류이고 이전 값을 그대로 둔다.
-    CHECK(layout.Initialize(StringView("Pro\0ject", 8)).Error() == ErrorCode::InvalidArgument);
+    CHECK(layout.Initialize(StringView("Pro\0ject", 8), StringView()).Error() ==
+          ErrorCode::InvalidArgument);
     if constexpr (IsWindows) {
-        CHECK(layout.Initialize("\\\\?\\C:\\Projects").Error() == ErrorCode::Unsupported);
+        CHECK(layout.Initialize("\\\\?\\C:\\Projects", StringView()).Error() ==
+              ErrorCode::Unsupported);
     }
     CHECK(layout.Root() == previous.View());
-    REQUIRE(layout.Initialize("relative/project"));
+    REQUIRE(layout.Initialize("relative/project", StringView()));
     CHECK(Path::Root(layout.Root()).Value() != PathRoot::Relative);
     CHECK(layout.Root().EndsWith("/relative/project", StringComparison::CaseSensitive));
     CHECK(layout.IntermediateDirectory().EndsWith("/relative/project/Intermediate",
@@ -85,7 +87,7 @@ TEST(ProjectLayout_Uninitialized) {
 TEST(ProjectLayout_PathRoundTrip) {
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
-    REQUIRE(layout.Initialize(AbsoluteDemoRoot));
+    REQUIRE(layout.Initialize(AbsoluteDemoRoot, StringView()));
     const char* const paths[] = {"/Game/Hero", "/game/Characters/Hero",
                                  "/Game/\xed\x95\x9c\xea\xb8\x80/A_b-9"};
     for (const char* text : paths) {
@@ -101,7 +103,7 @@ TEST(ProjectLayout_PathRoundTrip) {
         const StringView relative(file.View().Data() + prefix.ByteCount(),
                                   file.View().ByteCount() - prefix.ByteCount());
         CHECK(relative.EndsWith(EditorPackageExtension));
-        auto back = layout.TryMakeLogicalPath(relative);
+        auto back = layout.TryMakeLogicalPath(AssetMount::Game, relative);
         REQUIRE(back);
         CHECK(back.Value().Text() == path.Value().Text());
     }
@@ -112,26 +114,26 @@ TEST(ProjectLayout_PathRoundTrip) {
 TEST(ProjectLayout_NonPackageNames) {
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
-    REQUIRE(layout.Initialize("P"));
+    REQUIRE(layout.Initialize("P", StringView()));
     const char* const notPackages[] = {
         "Hero.rasset.0123.tmp", ".rasset", ".RASSET", "Hero", "Hero.rpkg", ""};
     for (const char* name : notPackages) {
         LogicalPathFailure failure;
         failure.error = LogicalPathError::TooLong;
-        auto made = layout.TryMakeLogicalPath(name, &failure);
+        auto made = layout.TryMakeLogicalPath(AssetMount::Game, name, &failure);
         CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
         CHECK(failure.error == LogicalPathError::None);
     }
 
     // 확장자는 ASCII 대소문자를 무시한다(UE와 같다 — 그 이름도 같은 패키지 자리다).
-    auto upper = layout.TryMakeLogicalPath("Dir/Hero.RASSET");
+    auto upper = layout.TryMakeLogicalPath(AssetMount::Game, "Dir/Hero.RASSET");
     REQUIRE(upper);
     CHECK(upper.Value().Text() == "/Game/Dir/Hero");
-    CHECK(layout.TryMakeLogicalPath("Dir/Hero.RaSsEt"));
+    CHECK(layout.TryMakeLogicalPath(AssetMount::Game, "Dir/Hero.RaSsEt"));
     LogicalPathFailure failure;
-    CHECK(!layout.TryMakeLogicalPath("Dir/He ro.rasset", &failure));
+    CHECK(!layout.TryMakeLogicalPath(AssetMount::Game, "Dir/He ro.rasset", &failure));
     CHECK(failure.error == LogicalPathError::InvalidComponent && failure.component == 2);
-    CHECK(!layout.TryMakeLogicalPath("Dir//Hero.rasset", &failure));
+    CHECK(!layout.TryMakeLogicalPath(AssetMount::Game, "Dir//Hero.rasset", &failure));
     CHECK(failure.error == LogicalPathError::EmptyComponent);
 }
 
@@ -141,9 +143,9 @@ TEST(ProjectLayout_NonPackageNames) {
 TEST(ProjectLayout_NonNfcFileNames) {
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
-    REQUIRE(layout.Initialize("P"));
+    REQUIRE(layout.Initialize("P", StringView()));
     LogicalPathFailure failure;
-    auto made = layout.TryMakeLogicalPath("Cafe\xcc\x81.rasset", &failure);
+    auto made = layout.TryMakeLogicalPath(AssetMount::Game, "Cafe\xcc\x81.rasset", &failure);
     if constexpr (FileSystemNormalizesNames) {
         REQUIRE(made);
         CHECK(made.Value().Text() == "/Game/Caf\xc3\xa9");
@@ -154,7 +156,7 @@ TEST(ProjectLayout_NonNfcFileNames) {
 
     // 겹친 위반(확장자 → 파싱 → NotNfc 순서): 비 NFC이면서 규칙을 어기면 InvalidComponent, 비
     // NFC이면서 너무 길면 TooLong이다. 디렉터리 구성 요소만 비 NFC여도 같은 판정이다.
-    CHECK(!layout.TryMakeLogicalPath("Cafe\xcc\x81 x.rasset", &failure));
+    CHECK(!layout.TryMakeLogicalPath(AssetMount::Game, "Cafe\xcc\x81 x.rasset", &failure));
     CHECK(failure.error == LogicalPathError::InvalidComponent);
     String nfdLong(allocator);
     // 일곱 구성 요소(각 NFD 60 byte → NFC 40 byte): NFC 전체 5 + 7 × 41 = 292 byte라 TooLong이다.
@@ -166,9 +168,10 @@ TEST(ProjectLayout_NonNfcFileNames) {
         REQUIRE(nfdLong.TryAppend(component + 1 < 7 ? "/" : ".rasset"));
     }
 
-    CHECK(!layout.TryMakeLogicalPath(nfdLong.View(), &failure));
+    CHECK(!layout.TryMakeLogicalPath(AssetMount::Game, nfdLong.View(), &failure));
     CHECK(failure.error == LogicalPathError::TooLong);
-    auto directory = layout.TryMakeLogicalPath("Cafe\xcc\x81/Hero.rasset", &failure);
+    auto directory =
+        layout.TryMakeLogicalPath(AssetMount::Game, "Cafe\xcc\x81/Hero.rasset", &failure);
     if constexpr (FileSystemNormalizesNames) {
         CHECK(directory);
     } else {
@@ -176,8 +179,8 @@ TEST(ProjectLayout_NonNfcFileNames) {
     }
 
     // NFC 이름은 어느 쪽이든 받는다. 사유 자리가 없어도 같은 판정이다.
-    CHECK(layout.TryMakeLogicalPath("Caf\xc3\xa9.rasset"));
-    CHECK(static_cast<bool>(layout.TryMakeLogicalPath("Cafe\xcc\x81.rasset")) ==
+    CHECK(layout.TryMakeLogicalPath(AssetMount::Game, "Caf\xc3\xa9.rasset"));
+    CHECK(static_cast<bool>(layout.TryMakeLogicalPath(AssetMount::Game, "Cafe\xcc\x81.rasset")) ==
           FileSystemNormalizesNames);
 }
 
@@ -196,12 +199,12 @@ TEST(ProjectLayout_NativePathLimit) {
         REQUIRE(root.TryAppend("r"));
     }
     ProjectLayout layout(allocator);
-    REQUIRE(layout.Initialize(root.View()));
+    REQUIRE(layout.Initialize(root.View(), StringView()));
     String file(allocator);
     REQUIRE(layout.TryMakeFilePath(path.Value(), file));
     CHECK(file.View().ByteCount() + TemporaryFileSuffixBytes == MaxNativePathBytes());
     REQUIRE(root.TryAppend("r"));
-    REQUIRE(layout.Initialize(root.View()));
+    REQUIRE(layout.Initialize(root.View(), StringView()));
     String unchanged(allocator);
     REQUIRE(unchanged.TryAppend("keep"));
     CHECK(layout.TryMakeFilePath(path.Value(), unchanged).Error() == ErrorCode::CapacityExceeded);
@@ -236,24 +239,26 @@ TEST(ProjectLayout_AllocationFailures) {
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         ProjectLayout layout(failing);
-        REQUIRE(layout.Initialize("Old"));
+        REQUIRE(layout.Initialize("Old", StringView()));
         String oldRoot(system);
         REQUIRE(oldRoot.TryAppend(layout.Root()));
         auto path = ParseLogicalPath(system, "/Game/Some/Deep/Path/Name");
         REQUIRE(path);
         String file(failing);
         failing.FailOnAttempt(attempt);
-        const auto initialized = layout.Initialize(longRoot.View());
+        const auto initialized = layout.Initialize(longRoot.View(), StringView());
         // 상대 루트는 작업 디렉터리 버퍼와 절대 경로를 만든다(그 할당도 실패시킨다).
-        const auto relative =
-            initialized ? layout.Initialize("Relative/Root") : Result<void>::Success();
-        const auto restored =
-            initialized && relative ? layout.Initialize(longRoot.View()) : Result<void>::Success();
+        const auto relative = initialized ? layout.Initialize("Relative/Root", StringView())
+                                          : Result<void>::Success();
+        const auto restored = initialized && relative
+                                  ? layout.Initialize(longRoot.View(), StringView())
+                                  : Result<void>::Success();
         const auto filed = initialized ? layout.TryMakeFilePath(path.Value(), file)
                                        : Result<void>::Failure(ErrorCode::OutOfMemory);
-        auto logical = layout.TryMakeLogicalPath("Some/Deep/Path/Name.rasset");
+        auto logical = layout.TryMakeLogicalPath(AssetMount::Game, "Some/Deep/Path/Name.rasset");
         LogicalPathFailure longFailure;
-        auto longLogical = layout.TryMakeLogicalPath(longRelative.View(), &longFailure);
+        auto longLogical =
+            layout.TryMakeLogicalPath(AssetMount::Game, longRelative.View(), &longFailure);
         const bool failed = failing.Attempts() >= attempt;
         failing.DisableFailure();
         if (!failed) {
@@ -297,7 +302,7 @@ TEST(ProjectLayout_NativePathLimitOnDisk) {
     REQUIRE(project.made);
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     constexpr usize DirectoryBytes = 200;
     String path(allocator);
     REQUIRE(path.TryAppend(layout.Root()));

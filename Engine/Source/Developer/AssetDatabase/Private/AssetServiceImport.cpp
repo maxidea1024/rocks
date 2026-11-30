@@ -1204,6 +1204,8 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     }
 
     Array<String> savedFiles(allocator);
+    // savedFiles의 마운트다(4.7절 — 출력 경로마다 다를 수 있다).
+    Array<AssetMount> savedMounts(allocator);
     Array<AssetId> savedIds(allocator);
     Array<StringView> savedNames(allocator);
     String target(allocator);
@@ -1213,12 +1215,15 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     }
 
     if (step) {
+        step = savedMounts.TryReserve(outputCount);
+    }
+
+    if (step) {
         step = savedNames.TryReserve(outputCount);
     }
 
     if (step) {
-        step =
-            target.TryReserve(layout_->ContentDirectory().ByteCount() + 1 + MaxNativePathBytes());
+        step = target.TryReserve(MaxNativePathBytes() + 1);
     }
 
     if (!step) {
@@ -1237,7 +1242,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         (void)set_.CloseOpened(before.View());
         for (usize index = 0; index < savedFiles.Size() && !existingSaved; ++index) {
             target.Clear();
-            (void)target.TryAppend(layout_->ContentDirectory());
+            (void)target.TryAppend(layout_->ContentDirectory(savedMounts[index]));
             (void)target.TryAppend("/");
             (void)target.TryAppend(savedFiles[index].View());
             // 경고 자리는 저장마다 미리 잡았다(실패하지 않는다).
@@ -1256,10 +1261,28 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
 
         // 색인에서 지운 파일을 뺀다. 갱신이 실패하면(할당·읽기) 이 서비스의 색인은 다음
         // 갱신·검색까지 지운 파일 항목을 남긴다(같은 경로 임포트는 DuplicatePath — 7.1절 18).
-        if (!savedNames.IsEmpty()) {
-            AssetIndexRefreshPaths paths;
-            paths.files = savedNames.View();
-            (void)index_.RefreshPaths(*files_, paths, read_);
+        // 마운트마다 따로 갱신한다(색인 갱신은 마운트 하나씩 — 4.7절 4). 이름은 savedFiles와 같은
+        // 순서다.
+        for (usize mountIndex = 0; mountIndex < AssetMountCount; ++mountIndex) {
+            const AssetMount mount = static_cast<AssetMount>(mountIndex);
+            usize kept = 0;
+            for (usize index = 0; index < savedNames.Size(); ++index) {
+                if (savedMounts[index] == mount) {
+                    savedNames[kept++] = savedNames[index];
+                }
+            }
+
+            if (kept != 0) {
+                AssetIndexRefreshPaths paths;
+                paths.files = Span<const StringView>(savedNames.Data(), kept);
+                paths.mount = mount;
+                (void)index_.RefreshPaths(*files_, paths, read_);
+            }
+
+            // 다음 마운트를 위해 이름을 다시 채운다(순서는 savedFiles와 같다).
+            for (usize index = 0; index < savedNames.Size(); ++index) {
+                savedNames[index] = savedFiles[index].View();
+            }
         }
 
         // 기존 파일을 교체한 뒤의 실패는 주 출력까지 저장한 구성원의 결과(id·경로·출력)를
@@ -1334,6 +1357,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
 
         if (created) {
             (void)file.TryAssign(set_.Find(id)->fileName.View());
+            (void)savedMounts.TryPushBack(set_.Find(id)->mount);
             (void)savedFiles.TryPushBack(rocks::Move(file));
             (void)savedIds.TryPushBack(id);
         } else {

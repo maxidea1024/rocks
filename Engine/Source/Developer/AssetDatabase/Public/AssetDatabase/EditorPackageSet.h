@@ -207,6 +207,9 @@ struct EditorPackageInfo {
     // logicalPath가 첫 저장의 경로다.
     String fileName;
     String logicalPath;
+    // fileName·logicalPath의 마운트다(Docs/Design/AssetSystem 4.7절 — 저장한 패키지는 logicalPath가
+    // 비므로 따로 둔다. 열 때 색인 항목, 만들 때 경로, 저장 때 대상의 마운트).
+    AssetMount mount = AssetMount::Game;
     // 열 때 읽은 헤더 + 섹션 표 지문이다(저장의 외부 변경 판정 — 5.5절 1).
     PackageFingerprint fingerprint{};
     // 더 새 타입·커스텀 버전·섹션, 다른 스키마·더 새 버전 ImportRecord로 읽기 전용이다.
@@ -437,9 +440,10 @@ public:
                                ObjectHandle changed, Array<EditorWarning>* warnings,
                                AssetDiagnostic* failure, bool* rebuilt = nullptr) noexcept;
 
-    // 이동하는 열린 패키지의 경로를 바꿀 준비를 한다(7.1절 17 A2e2). 저장된 패키지는 fileName이
-    // fromFile(Content 상대 OS 이름 — 파일 또는 디렉터리, 이동하는 실제 이름)과 같거나 그 아래면 그
-    // 앞부분을 toFile로 바꾼다(OS 이동과 같은 규칙 — 디스크의 실제 이름, 빈 fromFile은 없음).
+    // 이동하는 열린 패키지의 경로를 바꿀 준비를 한다(7.1절 17 A2e2). 저장된 패키지는 from과 같은
+    // 마운트이고 fileName이 fromFile(그 마운트 Content 상대 OS 이름 — 파일 또는 디렉터리, 이동하는
+    // 실제 이름)과 같거나 그 아래면 그 앞부분을 toFile로 바꾼다(OS 이동과 같은 규칙 — 디스크의 실제
+    // 이름, 빈 fromFile은 없음).
     // 저장하지 않은 새 패키지는 logicalPath(첫 저장의 경로)가 from(논리 경로 — 패키지 또는 논리
     // 디렉터리)과 같거나 그 아래면 to 뒤에 나머지 구성 요소를 붙인다. 오류(failure 진단): 새 논리
     // 경로 규칙 위반(길이 등) InvalidPath / InvalidArgument, 할당 실패 — 둘 다 집합 그대로.
@@ -450,11 +454,13 @@ public:
     // 단언).
     void CommitRelocate(EditorRelocation& plan) noexcept;
 
-    // fileName이 fromFile(Content 상대 OS 이름 — 파일 또는 디렉터리)과 같거나 그 아래인 저장된 열린
-    // 패키지의 bulk 저장소를 파일에서 떼어 낸다(FilePackageBulkStore::Detach — 읽지 않은 bulk를
-    // 메모리로 읽고 캐시 핸들을 닫는다, UE ResetLoaders, 7.1절 6). 이동·삭제 전에 부른다. 오류:
-    // Detach의 오류(그때까지 뗀 것은 그대로 — 메모리 bulk는 동작이 같다).
-    Result<void> DetachUnder(StringView fromFile, AssetDiagnostic* failure = nullptr) noexcept;
+    // mount의 패키지 중 fileName이 fromFile(그 마운트 Content 상대 OS 이름 — 파일 또는 디렉터리)과
+    // 같거나 그 아래인 저장된 열린 패키지의 bulk 저장소를 파일에서 떼어
+    // 낸다(FilePackageBulkStore::Detach — 읽지 않은 bulk를 메모리로 읽고 캐시 핸들을 닫는다, UE
+    // ResetLoaders, 7.1절 6). 이동·삭제 전에 부른다. 오류: Detach의 오류(그때까지 뗀 것은 그대로 —
+    // 메모리 bulk는 동작이 같다).
+    Result<void> DetachUnder(AssetMount mount, StringView fromFile,
+                             AssetDiagnostic* failure = nullptr) noexcept;
 
     // 관찰자에 쌓인 패키지 사이 강한 간선 변화를 간선 표에 적용한다(7.1절 17 A2e3). 묶음을 쌍별로
     // 합친 뒤 표 용량을 먼저 잡고 무할당으로 적용한다. Open(새 패키지)·Create·Save·Close가 시작할

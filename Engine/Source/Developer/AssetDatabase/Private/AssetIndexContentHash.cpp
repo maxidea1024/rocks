@@ -21,7 +21,7 @@ Result<Sha256Digest> AssetIndex::ContentHash(platform::FileSystem& files, AssetI
 
     AssetIndexEntry& entry = entries_[static_cast<usize>(found.Value() - entries_.Data())];
     String path(*allocator_);
-    Result<void> step = path.TryAppend(layout_->ContentDirectory());
+    Result<void> step = path.TryAppend(layout_->ContentDirectory(entry.mount));
     if (step) {
         step = path.TryAppend("/");
     }

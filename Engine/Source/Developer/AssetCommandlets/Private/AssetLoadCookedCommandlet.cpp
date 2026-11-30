@@ -372,7 +372,8 @@ Result<int32> RunAssetLoadCookedCommand(void* context, Span<const StringView> ar
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, LoadCookedName, parsed.project, layout, failure)) {
+    if (!OpenProject(output, allocator, LoadCookedName, parsed.project, command.engineDirectory,
+                     layout, failure)) {
         return failure;
     }
 

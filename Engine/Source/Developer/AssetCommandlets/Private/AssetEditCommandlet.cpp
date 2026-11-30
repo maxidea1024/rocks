@@ -480,8 +480,8 @@ Result<int32> RunAssetNewCommand(void* context, Span<const StringView> args,
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, NewName, parsed.project, parsed.wait, true, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, NewName, parsed.project, command.engineDirectory,
+                     parsed.wait, true, session, failure)) {
         return failure;
     }
 
@@ -552,8 +552,8 @@ Result<int32> RunAssetSetCommand(void* context, Span<const StringView> args,
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, SetName, parsed.project, parsed.wait, true, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, SetName, parsed.project, command.engineDirectory,
+                     parsed.wait, true, session, failure)) {
         return failure;
     }
 
@@ -588,8 +588,8 @@ Result<int32> RunAssetMoveCommand(void* context, Span<const StringView> args,
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, MoveName, parsed.project, parsed.wait, true, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, MoveName, parsed.project, command.engineDirectory,
+                     parsed.wait, true, session, failure)) {
         return failure;
     }
 
@@ -640,8 +640,8 @@ Result<int32> RunDelete(void* context, Span<const StringView> args, CommandletOu
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, name, parsed.project, parsed.wait, true, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, name, parsed.project, command.engineDirectory, parsed.wait,
+                     true, session, failure)) {
         return failure;
     }
 
@@ -1019,8 +1019,8 @@ Result<int32> RunImportCommand(void* context, Span<const StringView> args, Comma
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, name, parsed.project, parsed.wait, true, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, name, parsed.project, command.engineDirectory, parsed.wait,
+                     true, session, failure)) {
         return failure;
     }
 
@@ -1097,8 +1097,8 @@ Result<int32> RunAssetFixDuplicateIdCommand(void* context, Span<const StringView
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, FixIdName, parsed.project, parsed.wait, true, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, FixIdName, parsed.project, command.engineDirectory,
+                     parsed.wait, true, session, failure)) {
         return failure;
     }
 
@@ -1156,8 +1156,8 @@ Result<int32> RunAssetDuplicateCommand(void* context, Span<const StringView> arg
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, DuplicateName, parsed.project, parsed.wait, true, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, DuplicateName, parsed.project, command.engineDirectory,
+                     parsed.wait, true, session, failure)) {
         return failure;
     }
 
@@ -1393,8 +1393,8 @@ Result<int32> RunAssetInfoCommand(void* context, Span<const StringView> args,
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, InfoName, parsed.project, parsed.wait, false, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, InfoName, parsed.project, command.engineDirectory,
+                     parsed.wait, false, session, failure)) {
         return failure;
     }
 

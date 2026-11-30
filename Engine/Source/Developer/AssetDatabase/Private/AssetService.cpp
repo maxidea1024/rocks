@@ -274,7 +274,14 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
-    const StringView content = layout_->ContentDirectory();
+    // 마운트를 넘는 이동은 하지 않는다(4.7절 5 — 복제는 된다). 마운트가 레이아웃에 없으면 경로가
+    // 없다.
+    const AssetMount mount = from.Value().GetMount();
+    if (to.Value().GetMount() != mount || !layout_->HasMount(mount)) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    const StringView content = layout_->ContentDirectory(mount);
     // Content 상대 OS 이름(파일은 `.rasset`까지, 디렉터리는 확장자 없이)이다.
     auto relativeOf = [&](const LogicalPath& path, bool directory, String& out) noexcept {
         String file(*allocator_);
@@ -575,6 +582,7 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
     AssetIndexRefresh plan(*allocator_);
     const AssetIndexMove indexMove{fromRelative.View(), toRelative.View()};
     AssetIndexRefreshPaths paths;
+    paths.mount = mount;
     if (onDisk) {
         paths.moves = Span<const AssetIndexMove>(&indexMove, 1);
     }
@@ -584,7 +592,7 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
     }
 
     // 열린 패키지를 파일에서 뗀다(읽지 않은 bulk를 메모리로 — 이동 뒤 옛 경로를 읽지 않게).
-    if (auto detached = set_.DetachUnder(fromRelative.View(), failure); !detached) {
+    if (auto detached = set_.DetachUnder(mount, fromRelative.View(), failure); !detached) {
         return detached;
     }
 
@@ -844,7 +852,8 @@ Result<void> AssetService::Delete(const AssetDatabaseLock& lock, StringView targ
     String full(*allocator_);
     AssetIndexRefresh plan(*allocator_);
     if (entry != nullptr) {
-        const StringView pieces[] = {layout_->ContentDirectory(), "/", entry->fileName.View()};
+        const StringView pieces[] = {layout_->ContentDirectory(entry->mount), "/",
+                                     entry->fileName.View()};
         for (StringView piece : pieces) {
             if (auto appended = full.TryAppend(piece); !appended) {
                 return appended;
@@ -853,6 +862,7 @@ Result<void> AssetService::Delete(const AssetDatabaseLock& lock, StringView targ
 
         const StringView removed = entry->fileName.View();
         AssetIndexRefreshPaths paths;
+        paths.mount = entry->mount;
         paths.removed = Span<const StringView>(&removed, 1);
         if (auto prepared = index_.PrepareRefreshPaths(*files_, paths, read_, plan); !prepared) {
             return FailAsset<void>(failure, AssetDiagnosticCode::None, prepared.Error(), id);
@@ -1659,7 +1669,7 @@ Result<void> AssetService::List(StringView type, StringView under,
     }
 
     Array<const AssetIndexEntry*> listed(*allocator_);
-    if (auto found = index_.ListUnder(under.IsEmpty() ? GameMount : under, true, listed); !found) {
+    if (auto found = index_.ListUnder(under, true, listed); !found) {
         return FailAsset<void>(failure,
                                found.Error() == ErrorCode::InvalidArgument
                                    ? AssetDiagnosticCode::InvalidPath

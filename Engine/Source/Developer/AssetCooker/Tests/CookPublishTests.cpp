@@ -131,7 +131,7 @@ struct PublishScene {
     }
 
     static StringView Initialized(ProjectLayout& layout, const TempProject& root) noexcept {
-        return layout.Initialize(root.Root()) ? layout.Root() : root.Root();
+        return layout.Initialize(root.Root(), StringView()) ? layout.Root() : root.Root();
     }
 
     CookPublishConfig Config() noexcept {
