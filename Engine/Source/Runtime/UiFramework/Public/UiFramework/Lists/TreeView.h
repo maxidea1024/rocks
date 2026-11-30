@@ -9,9 +9,8 @@ class ROCKS_UIFRAMEWORK_API TreeView final : public ListView {
     ROCKS_UI_ELEMENT(TreeView, ListView)
 
 public:
-    TreeView(Allocator& allocator, Application& app, TableRowSource& source) noexcept;
-    TreeView(Allocator& allocator, Application& app,
-             const SharedRef<TableRowSource>& source) noexcept;
+    TreeView(Allocator& allocator, TableRowSource& source) noexcept;
+    TreeView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept;
     Result<void> SetExpanded(uint64 key, bool expanded) noexcept;
     Result<void> ExpandAll() noexcept;
     void CollapseAll() noexcept;

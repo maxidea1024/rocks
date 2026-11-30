@@ -78,7 +78,7 @@ TEST(UiFramework_MenuPlacementAndKeyboardFocusReturn) {
     const auto area = Geometry::Root({100, 80}, {});
     REQUIRE(app.UpdatePaintCache(area, 1));
     REQUIRE(app.SetFocus(1, anchor.Value()));
-    REQUIRE(anchor.Value()->OpenFocused(app, 1));
+    REQUIRE(anchor.Value()->OpenFocused(1));
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(app.GetFocus(1).Get() == button.Value().Get());
     CHECK(anchor.Value()->MenuPosition().Value() == Vec2(40, 30));

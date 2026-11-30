@@ -69,7 +69,7 @@ TEST(UiWidget_CarouselReleasesHiddenPageAndFollowsNavigationButton) {
     app.SetRoot(view.Value());
     // 타이머는 등록한 프레임의 시각으로 예약하고 뒤 프레임에서 시각이 지나면 돈다(UE active
     // timer와 같다): 등록 프레임을 닫고, 간격보다 시계를 앞당긴 다음 프레임에서 넘어간다.
-    REQUIRE(pages->BeginAutoScrolling(app, AutoScrollInterval));
+    REQUIRE(pages->BeginAutoScrolling(AutoScrollInterval));
     REQUIRE(app.UpdatePaintCache(Geometry::Root({80, 20}, {}), 1));
     CHECK(pages->ActiveIndex() == 1);
     clock.Advance(AutoScrollInterval * 2);

@@ -54,8 +54,8 @@ public:
     // 열기 직전의 요소로 복귀한다. 사용자가 다른 곳으로 옮긴 포커스는 유지한다.
     // cause는 메뉴를 연 입력이다(Enter·Space·게임패드면 Navigation — 첫 항목에 외곽선). 비우면 직전
     // 초점의 원인을 쓴다.
-    Result<void> OpenFocused(Application& app, uint32 user = 0,
-                             Optional<FocusCause> cause = {}) noexcept;
+    // 트리에 붙지 않았거나 Application이 없으면 NotReady다(Docs/Design/UiToolkit 26.3절).
+    Result<void> OpenFocused(uint32 user = 0, Optional<FocusCause> cause = {}) noexcept;
     void SetPlacement(MenuPlacement placement) noexcept;
     // 메뉴 층이 메뉴 밖 누름을 받아 닫을지다(기본 켬). 하위 메뉴·메뉴 막대 버튼은 끈다 — 층이 창
     // 전체를 덮으면 부모 메뉴나 막대의 hover·누름을 가로챈다. 끄면 층은 메뉴 영역만 받고, 바깥

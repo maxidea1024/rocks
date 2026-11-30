@@ -101,13 +101,14 @@ Result<void> CarouselWidget::PreviousPage() noexcept {
                                          false);
 }
 
-Result<void> CarouselWidget::BeginAutoScrolling(Application& app, float interval) noexcept {
+Result<void> CarouselWidget::BeginAutoScrolling(float interval) noexcept {
     auto live = CachedElement();
-    if (!live) {
+    Application* app = live ? Application::Find(*live) : nullptr;
+    if (!app) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto timer = app.StartTimer(
+    auto timer = app->StartTimer(
         live, interval, Delegate<void()>::CreateRaw(this, &CarouselWidget::AdvanceAutoPage));
     if (!timer) {
         return Result<void>::Failure(timer.Error());

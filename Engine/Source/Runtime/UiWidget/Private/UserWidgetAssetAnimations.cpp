@@ -38,7 +38,7 @@ Result<ObjectHandle> UserWidget::FindAnimation(ObjectRegistry& objects,
 }
 
 Result<SharedPtr<UserWidgetAnimation>>
-UserWidget::PlayAnimation(ObjectRegistry& objects, Application& app, Guid id,
+UserWidget::PlayAnimation(ObjectRegistry& objects, Guid id,
                           WidgetAnimationPlayback options) noexcept {
     auto found = FindAnimation(objects, id);
     if (!found) {
@@ -50,7 +50,7 @@ UserWidget::PlayAnimation(ObjectRegistry& objects, Application& app, Guid id,
         return Result<SharedPtr<UserWidgetAnimation>>::Failure(clip.Error());
     }
 
-    return PlayAnimation(objects, app, *clip.Value().Get().Value(), Move(options));
+    return PlayAnimation(objects, *clip.Value().Get().Value(), Move(options));
 }
 
 } // namespace rocks::ui

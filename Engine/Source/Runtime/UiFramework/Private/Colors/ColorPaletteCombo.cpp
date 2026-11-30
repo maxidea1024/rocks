@@ -278,8 +278,7 @@ void ColorPaletteCombo::OpenPicker() noexcept {
     // 켠다).
     Close();
     pickerMode_ = true;
-    Application* app = Application::Find(*this);
-    auto opened = app ? OpenFocused(*app) : Result<void>::Failure(ErrorCode::NotReady);
+    auto opened = OpenFocused();
     if (!opened) {
         pickerMode_ = false;
     }

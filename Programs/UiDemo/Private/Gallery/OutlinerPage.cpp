@@ -252,6 +252,7 @@ public:
         if (auto r = destination.TryAssign(name); !r) {
             return r;
         }
+
         StringBuilder<> info(context_.allocator);
         if (info.TryAppendFormat("{}   /   {}", Node(key).label, Node(key).type.name)) {
             (void)context_.text.SetText(*details_, info.View(), NormalFont);
@@ -310,6 +311,7 @@ public:
         if (!label.TryAppendFormat("{} {}", stem, extra_.Size() + 1)) {
             return;
         }
+
         ExtraNode entry{Node(parent).depth + 1, parent, &type, String(context_.allocator)};
         if (!entry.label.TryAssign(label.View()) || !states_.TryReserve(Count() + 1) ||
             !extra_.TryPushBack(Move(entry))) {
@@ -686,7 +688,7 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override {
         auto* app = Application::Find(*this);
         if (app && app != owner_) {
-            auto tree = SharedPtr<TreeView>::TryMake(allocator_, allocator_, *app, source_);
+            auto tree = SharedPtr<TreeView>::TryMake(allocator_, allocator_, source_);
             if (!tree) {
                 return Result<void>::Failure(tree.Error());
             }
@@ -834,7 +836,7 @@ private:
                 return app ? model->MakeMenu(key, *anchor, *app)
                            : Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
             }));
-        return anchor_->OpenFocused(*owner_, user, FocusCause::Pointer);
+        return anchor_->OpenFocused(user, FocusCause::Pointer);
     }
 
     Allocator& allocator_;
@@ -1003,6 +1005,7 @@ Result<SharedPtr<Element>> BuildOutlinerPage(GalleryContext& context) noexcept {
         e != ErrorCode::None) {
         return Result<SharedPtr<Element>>::Failure(e);
     }
+
     constexpr StringView assets[] = {"Player", "Enemy", "Camera Rig"};
     for (StringView asset : assets) {
         auto btn = MakeTextButton(context, asset, SimpleButtonStyle());

@@ -259,7 +259,7 @@ Result<void> EditableText::OpenContextMenu(Vec2 local, FocusCause cause) noexcep
 
     // 초점이 메뉴로 가는 동안 초점 잃음을 미룬다.
     contextMenuOpen_ = true;
-    auto opened = contextAnchor_->OpenFocused(*app, focusUser_, cause);
+    auto opened = contextAnchor_->OpenFocused(focusUser_, cause);
     if (!opened || !contextAnchor_->IsOpen()) {
         contextMenuOpen_ = false;
         (void)RemoveChild(*contextAnchor_);

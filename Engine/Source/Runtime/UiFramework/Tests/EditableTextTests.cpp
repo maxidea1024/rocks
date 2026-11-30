@@ -1499,7 +1499,7 @@ TEST(UiFramework_HiddenAnchorsCloseMenusButKeepErrorPopups) {
     MenuAnchor* marker = bench.box->ErrorMarker();
     REQUIRE(marker != nullptr && marker->IsOpen());
     // 초점을 받는 메뉴를 연다.
-    REQUIRE(menuOwner.Value()->OpenFocused(bench.app, EditUser));
+    REQUIRE(menuOwner.Value()->OpenFocused(EditUser));
     REQUIRE(bench.Layout());
     CHECK(bench.app.GetFocus(EditUser).Get() == item.Value().Get());
     // 다른 페이지로 넘기면(ActiveChildren 밖) 메뉴는 닫히고 오류 팝업은 접힌다.

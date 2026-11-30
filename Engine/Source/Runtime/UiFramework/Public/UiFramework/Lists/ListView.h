@@ -14,16 +14,17 @@ enum class ListSelectionMode : uint8 {
     Multi
 };
 
-// 고정 높이 행을 사용한다. 소스와 Application은 뷰보다 오래 살아야 한다.
+// 고정 높이 행을 사용한다. 소스는 뷰보다 오래 살아야 한다. 초점·수식자(Shift·Ctrl)는 쓸 때마다
+// 붙은 트리의 Application으로 묻는다(Docs/Design/UiToolkit 26.3절 — 다른 창으로 옮겨도 그 창의
+// Application을 본다).
 class ROCKS_UIFRAMEWORK_API ListView : public Element {
     ROCKS_UI_ELEMENT(ListView, Element)
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
-    ListView(Allocator& allocator, Application& app, TableRowSource& source) noexcept;
+    ListView(Allocator& allocator, TableRowSource& source) noexcept;
     // 공유 소스를 넘기면 뷰가 마지막 행을 반납할 때까지 모델을 붙잡는다.
-    ListView(Allocator& allocator, Application& app,
-             const SharedRef<TableRowSource>& source) noexcept;
+    ListView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept;
     ~ListView() noexcept override;
     // 보이는 행을 모두 원본에 돌려준다(TableRowSource::ReleaseRow — UE HandleRowReleased). Widget의
     // 명시 해제가 부른다. 다음 배치에서 행을 다시 만든다(소멸자는 원본을 부르지 않는다 — 21.4절).
@@ -88,11 +89,13 @@ private:
     Result<void> ReplaceSelection(uint64 key) noexcept;
     void SelectionChanged() noexcept;
     void SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept;
+    // 붙은 트리의 Application에 묻는 수식자다(없으면 눌리지 않은 것 — 26.3절).
+    bool IsShiftDown(uint32 user) const noexcept;
+    bool IsControlDown(uint32 user) const noexcept;
     Result<void> SelectRange(uint32 first, uint32 last) noexcept;
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
     void RecycleRow(usize row) noexcept;
     SharedPtr<TableRowSource> retainedSource_;
-    Application& app_;
     Array<TableItem> items_;
     Array<SharedPtr<Element>> spare_;
     uint32 first_ = 0;

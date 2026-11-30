@@ -8,7 +8,7 @@ ROCKS_CLASS()
 class ROCKS_UISCREENS_API ScreenStackWidget final : public ScreenContainerWidget {
     ROCKS_GENERATED_BODY()
 protected:
-    Result<SharedPtr<Element>> CreateContainer(ObjectRegistry& objects, Application& app,
+    Result<SharedPtr<Element>> CreateContainer(ObjectRegistry& objects,
                                                uint32 user) noexcept override;
 };
 } // namespace rocks::ui

@@ -100,7 +100,7 @@ struct DropperBench {
 
         dropper = made.Value();
         probe = service.Value();
-        auto ready = dropper->Initialize(DropperFontSize);
+        auto ready = dropper->Initialize();
         if (ready) {
             ready =
                 canvas.Value()->TryAddSlot(dropper, {.offset = {10, 10, 48, 28}, .alignment = {}});

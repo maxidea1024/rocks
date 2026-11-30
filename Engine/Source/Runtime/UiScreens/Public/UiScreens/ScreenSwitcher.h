@@ -9,7 +9,7 @@ class ROCKS_UISCREENS_API ScreenSwitcher final : public ScreenContainer {
     ROCKS_UI_ELEMENT(ScreenSwitcher, ScreenContainer)
 
 public:
-    ScreenSwitcher(ObjectRegistry& objects, Application& app, uint32 user) noexcept;
+    ScreenSwitcher(ObjectRegistry& objects, uint32 user) noexcept;
     Result<void> SetActivePage(usize index) noexcept;
 };
 } // namespace rocks::ui

@@ -102,7 +102,7 @@ TEST(UiWidget_AnimationFramesPauseReverseSeekLoopAndRestoreState) {
             ++ends;
             reason = why;
         });
-    auto player = screen->QueuePlayAnimation(objects, app, definition, Move(options));
+    auto player = screen->QueuePlayAnimation(objects, definition, Move(options));
     REQUIRE(player);
     CHECK(starts == 0 && screen->IsAnyAnimationPlaying());
     REQUIRE(screen->SetRenderOpacity(0.75f));
@@ -124,7 +124,7 @@ TEST(UiWidget_AnimationFramesPauseReverseSeekLoopAndRestoreState) {
     CHECK(ends == 1 && reason == WidgetAnimationEnd::Finished && !screen->IsAnyAnimationPlaying());
     CHECK(screen->GetRenderOpacity() == 0.75f && child->GetRenderTransform().translation.x == 0);
 
-    auto forever = screen->PlayAnimation(objects, app, definition,
+    auto forever = screen->PlayAnimation(objects, definition,
                                          {.mode = WidgetAnimationMode::Reverse, .loops = 0});
     REQUIRE(forever);
     CHECK(forever.Value()->CurrentTime() == 1);

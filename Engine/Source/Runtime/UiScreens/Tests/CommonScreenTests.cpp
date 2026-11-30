@@ -33,7 +33,7 @@ TEST(UiScreens_ReflectedStackRoutesOnlyActiveActionsAndUpdatesDeviceVisibility) 
     auto* stack = stackRef.Value().Get().Value();
     auto* hint = hintRef.Value().Get().Value();
     Application app(allocator);
-    REQUIRE(stack->BindPlayer(app, 3));
+    REQUIRE(stack->BindPlayer(3));
     auto entry = stack->TakeElement(objects);
     REQUIRE(entry);
     app.SetRoot(entry.Value());
@@ -164,7 +164,7 @@ TEST(UiScreens_SwitcherRestoresExistingScreensByIndex) {
     REQUIRE(pageModel);
     auto* pages = pageModel.Value().Get().Value();
     Application app(allocator);
-    REQUIRE(pages->BindPlayer(app, 2));
+    REQUIRE(pages->BindPlayer(2));
     auto view = pages->TakeElement(objects);
     REQUIRE(view);
     app.SetRoot(view.Value());

@@ -46,7 +46,7 @@ public:
     // 작업은 WeakContext).
     //
     // 사용 예(Element 안에서 메뉴를 열 때):
-    //   if (Application* app = Application::Find(*this)) { (void)anchor->OpenFocused(*app); }
+    //   if (Application* app = Application::Find(*this)) { app->SetFocus(0, *this); }
     static Application* Find(const Element& element) noexcept;
     void SetRoot(const SharedPtr<Element>& root) noexcept;
     // 지금 루트다(툴팁 임시 호스트로 감쌌으면 그 호스트). 없으면 빈 포인터다.

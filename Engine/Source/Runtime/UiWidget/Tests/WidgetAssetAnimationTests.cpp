@@ -58,7 +58,7 @@ TEST(UiWidget_AssetAnimationInstantiatesByIdAndRejectsMissingTarget) {
     auto root = screen->TakeElement(objects);
     REQUIRE(root);
     app.SetRoot(root.Value());
-    auto player = screen->PlayAnimation(objects, app, clip->StableId());
+    auto player = screen->PlayAnimation(objects, clip->StableId());
     REQUIRE(player);
     REQUIRE(player.Value()->Seek(0.5f));
     auto liveTree = objects.Resolve<WidgetTree>(access, screen->Tree());

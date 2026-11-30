@@ -3,13 +3,12 @@
 
 namespace rocks::ui {
 
-TreeView::TreeView(Allocator& allocator, Application& app, TableRowSource& source) noexcept
-    : ListView(allocator, app, source), expanded_(allocator), visible_(allocator) {
+TreeView::TreeView(Allocator& allocator, TableRowSource& source) noexcept
+    : ListView(allocator, source), expanded_(allocator), visible_(allocator) {
 }
 
-TreeView::TreeView(Allocator& allocator, Application& app,
-                   const SharedRef<TableRowSource>& source) noexcept
-    : ListView(allocator, app, source), expanded_(allocator), visible_(allocator) {
+TreeView::TreeView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept
+    : ListView(allocator, source), expanded_(allocator), visible_(allocator) {
 }
 
 Result<void> TreeView::SetExpanded(uint64 key, bool expanded) noexcept {

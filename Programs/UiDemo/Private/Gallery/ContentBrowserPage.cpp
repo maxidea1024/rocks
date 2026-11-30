@@ -758,6 +758,7 @@ void ContentBrowser::Go(Location target, bool record) noexcept {
         if (!history.TryPushBack(target)) {
             return;
         }
+
         ++cursor;
     }
 
@@ -859,6 +860,7 @@ void ContentBrowser::SourceRow(int id, int depth, bool searching) noexcept {
 
         display = assets[id].name.Contains(text) != exclude;
     }
+
     bool children = false;
     for (const auto& item : assets) {
         if (item.parent == id && item.kind == Kind::Folder) {
@@ -1021,6 +1023,7 @@ void ContentBrowser::BuildSources() noexcept {
             if (!collections[i].name.Contains(text)) {
                 continue;
             }
+
             StringBuilder<> title(allocator_);
             if (!title.TryAppendFormat("{}   {}", collections[i].name.View(),
                                        collections[i].members.Size())) {
@@ -1081,6 +1084,7 @@ void ContentBrowser::RememberSearch() noexcept {
             return;
         }
     }
+
     String copy(allocator_);
     if (copy.TryAssign(value)) {
         (void)searchHistory.TryPushBack(Move(copy));
@@ -1203,6 +1207,7 @@ void ContentBrowser::FinishRename(bool apply, bool restoreFocus, uint32 user) no
             if (!assets[key].name.TryAssign(value)) {
                 return;
             }
+
             assets[key].dirty = true;
         }
     }
@@ -1290,6 +1295,7 @@ void ContentBrowser::Commit() noexcept {
             return;
         }
     }
+
     {
         if (!AddAsset(parent, value, editKind, true)) {
             return;
@@ -1349,7 +1355,7 @@ void ContentBrowser::ShowContext(int key, Vec2 point, uint32 user) noexcept {
 
     pointerAnchor->SetMenuFactory(MenuAnchor::MenuFactory::CreateLambda(
         [this, key]() noexcept { return ContextMenu(*pointerAnchor, key); }));
-    (void)pointerAnchor->OpenFocused(*app, user, FocusCause::Pointer);
+    (void)pointerAnchor->OpenFocused(user, FocusCause::Pointer);
 }
 
 Result<SharedPtr<Element>> ContentBrowser::ContextMenu(MenuAnchor& owner, int key) noexcept {
@@ -1487,6 +1493,7 @@ void ContentBrowser::BuildAssets() noexcept {
             if (text.IsEmpty() || item.parent == None) {
                 continue;
             }
+
             int parent = item.parent;
             while (parent != None && parent != here.folder) {
                 parent = assets[parent].parent;
@@ -1507,12 +1514,14 @@ void ContentBrowser::BuildAssets() noexcept {
             return;
         }
     }
+
     algo::Sort(matches.View(), [this](int left, int right) noexcept {
         const auto& x = assets[left];
         const auto& y = assets[right];
         if ((x.kind == Kind::Folder) != (y.kind == Kind::Folder)) {
             return x.kind == Kind::Folder;
         }
+
         int order = 0;
         if (sortBy == SortColumn::Type) {
             order = StringView::CompareBytes(Types[static_cast<int>(x.kind)].name,

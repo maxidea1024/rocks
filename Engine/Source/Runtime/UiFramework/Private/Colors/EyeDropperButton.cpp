@@ -1,5 +1,4 @@
 #include <Core/Diagnostics/Log.h>
-#include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
@@ -30,12 +29,12 @@ EyeDropperButton::EyeDropperButton(Allocator& allocator, SharedPtr<TextShaper> s
 
 EyeDropperButton::~EyeDropperButton() noexcept = default;
 
-Result<void> EyeDropperButton::Initialize(float fontSize) noexcept {
+Result<void> EyeDropperButton::Initialize() noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !math::IsFinite(fontSize) || fontSize <= 0) {
+    if (!shaper_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

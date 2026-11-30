@@ -6,15 +6,14 @@
 
 namespace rocks::ui {
 
-ListView::ListView(Allocator& allocator, Application& app, TableRowSource& source) noexcept
-    : Element(allocator), source_(source), allocator_(allocator), app_(app), items_(allocator),
+ListView::ListView(Allocator& allocator, TableRowSource& source) noexcept
+    : Element(allocator), source_(source), allocator_(allocator), items_(allocator),
       spare_(allocator), selected_(allocator), presses_(allocator) {
     SetClipToBounds(true);
 }
 
-ListView::ListView(Allocator& allocator, Application& app,
-                   const SharedRef<TableRowSource>& source) noexcept
-    : ListView(allocator, app, *source) {
+ListView::ListView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept
+    : ListView(allocator, *source) {
     retainedSource_ = source.AsSharedPtr();
 }
 
@@ -373,7 +372,11 @@ void ListView::RecycleRow(usize index) noexcept {
         }
     }
 
-    app_.ReleaseInputForSubtree(*row);
+    // 트리에서 떨어진 목록은 행이 입력을 쥐고 있을 수 없다.
+    if (Application* app = Application::Find(*this)) {
+        app->ReleaseInputForSubtree(*row);
+    }
+
     source_.ReleaseRow(*row, items_[index]);
     (void)Element::RemoveChild(*row);
     (void)items_.TryRemoveAt(index);
@@ -550,19 +553,24 @@ Result<void> ListView::Arrange(const Geometry& geometry) noexcept {
         requestedIndex_.Reset();
         focusUser_.Reset();
         itemScrolled_.ExecuteIfBound(key);
+        Application* app = user ? Application::Find(*this) : nullptr;
+        if (user && !app) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
         if (user) {
-            auto current = app_.GetFocus(*user);
+            auto current = app->GetFocus(*user);
             if (!current || !current->IsWithin(*target)) {
                 // 목록 안 이동(방향키·NavigateToIndex)은 늘 Navigation이다(UE
                 // STableViewBase::NavigateToWidget, STableViewBase.cpp 1277행).
                 auto focused =
-                    app_.MoveFocusWithin(*user, target, true, false, FocusCause::Navigation);
+                    app->MoveFocusWithin(*user, target, true, false, FocusCause::Navigation);
                 if (!focused) {
                     return Result<void>::Failure(focused.Error());
                 }
 
                 if (!focused.Value()) {
-                    return app_.SetFocus(*user, *this, FocusCause::Navigation);
+                    return app->SetFocus(*user, *this, FocusCause::Navigation);
                 }
             }
         }
@@ -623,13 +631,23 @@ void ListView::OnPointerReleaseInPath(const PointerEvent& event) noexcept {
     }
 }
 
+bool ListView::IsShiftDown(uint32 user) const noexcept {
+    const Application* app = Application::Find(*this);
+    return app && app->IsShiftDown(user);
+}
+
+bool ListView::IsControlDown(uint32 user) const noexcept {
+    const Application* app = Application::Find(*this);
+    return app && app->IsControlDown(user);
+}
+
 void ListView::SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept {
-    if (selectionMode_ == ListSelectionMode::Multi && app_.IsShiftDown(user) && rangeAnchor_) {
+    if (selectionMode_ == ListSelectionMode::Multi && IsShiftDown(user) && rangeAnchor_) {
         (void)SelectRange(*rangeAnchor_, index);
     } else {
         rangeAnchor_ = index;
         if (selectionMode_ == ListSelectionMode::SingleToggle ||
-            (selectionMode_ == ListSelectionMode::Multi && app_.IsControlDown(user))) {
+            (selectionMode_ == ListSelectionMode::Multi && IsControlDown(user))) {
             (void)SetItemSelection(key, !IsSelected(key));
         } else {
             (void)ReplaceSelection(key);
@@ -721,7 +739,8 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     int64 index = navigationIndex_.ValueOr(first_);
     bool hasAnchor = navigationIndex_.HasValue();
     if (!requestedIndex_) {
-        if (auto focus = app_.GetFocus(user)) {
+        const Application* app = Application::Find(*this);
+        if (auto focus = app ? app->GetFocus(user) : SharedPtr<Element>{}) {
             for (usize i = 0; i < items_.Size(); ++i) {
                 if (focus->IsWithin(*ChildAt(i))) {
                     index = first_ + static_cast<int64>(i);
@@ -733,7 +752,7 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     }
 
     const bool multi = selectionMode_ == ListSelectionMode::Multi;
-    if (multi && pressed == input::Key::A && app_.IsControlDown(user)) {
+    if (multi && pressed == input::Key::A && IsControlDown(user)) {
         return Optional<bool>(static_cast<bool>(SelectRange(0, ItemCount() - 1)));
     }
 
@@ -776,7 +795,7 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     }
 
     const auto target = static_cast<uint32>(index);
-    if (multi && selectOnNavigation_ && app_.IsShiftDown(user)) {
+    if (multi && selectOnNavigation_ && IsShiftDown(user)) {
         rangeAnchor_ = anchor;
         auto range = SelectRange(anchor, target);
         return Optional<bool>(range && RequestIndex(target, user, false));
@@ -784,7 +803,7 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
 
     rangeAnchor_ = target;
     return Optional<bool>(
-        static_cast<bool>(RequestIndex(target, user, !multi || !app_.IsControlDown(user))));
+        static_cast<bool>(RequestIndex(target, user, !multi || !IsControlDown(user))));
 }
 
 PointerReply ListView::OnTouchPan(const PointerEvent& move, Vec2 origin) noexcept {

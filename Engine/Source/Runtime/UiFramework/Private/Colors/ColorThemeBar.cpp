@@ -839,7 +839,7 @@ Result<void> ColorThemeBar::OpenSwatchMenu(usize index, Vec2 local) noexcept {
         return placed;
     }
 
-    return contextAnchor_->OpenFocused(*app);
+    return contextAnchor_->OpenFocused();
 }
 
 Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchMenu() noexcept {
@@ -933,7 +933,7 @@ Result<void> ColorThemeBar::OpenEntry(ColorThemeEntryKind kind, usize index, Vec
     }
 
     // 상자가 초점을 받아 전체 선택된다(UE SelectAllTextWhenFocused).
-    return entryAnchor_->OpenFocused(*app);
+    return entryAnchor_->OpenFocused();
 }
 
 Result<SharedPtr<Element>> ColorThemeBar::MakeEntryPopup() noexcept {

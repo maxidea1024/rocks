@@ -31,7 +31,7 @@ inline constexpr LinearColor EyeDropperActiveTint{0.3f, 0.3f, 0.3f, 1.0f};
 //
 // 사용 예(선택기 안):
 //   auto dropper = SharedPtr<EyeDropperButton>::TryMake(allocator, allocator, shaper);
-//   (void)dropper.Value()->Initialize(13);
+//   (void)dropper.Value()->Initialize();
 //   dropper.Value()->SetOnValueChanged(Delegate<void(LinearColor)>::CreateLambda(...));
 //   dropper.Value()->SetOnComplete(Delegate<void(bool)>::CreateLambda(
 //       [](bool cancelled) noexcept { ... }));
@@ -42,9 +42,9 @@ public:
     EyeDropperButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
     ~EyeDropperButton() noexcept override;
 
-    // 아이콘과 툴팁을 초기화한다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니면
-    // InvalidArgument, 만들기 실패는 그 오류다.
-    Result<void> Initialize(float fontSize) noexcept;
+    // 아이콘과 툴팁을 만든다(툴팁 글자는 툴팁 스타일 크기로 shaping한다 — 26.2절). 한 번만
+    // 부른다(AlreadyExists). 셰이퍼가 없으면 InvalidArgument, 만들기 실패는 그 오류다.
+    Result<void> Initialize() noexcept;
     void SetOnValueChanged(Delegate<void(LinearColor)>&& callback) noexcept;
     void SetOnBegin(Delegate<void()>&& callback) noexcept;
     void SetOnComplete(Delegate<void(bool)>&& callback) noexcept;

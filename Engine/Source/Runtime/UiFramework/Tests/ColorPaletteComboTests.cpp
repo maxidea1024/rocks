@@ -230,7 +230,7 @@ TEST(UiFramework_ColorPaletteComboChoosesAndOpensThePickerFromMore) {
     CHECK(chosen.ref == ColorRef::FromTheme(ThemeSlot::AccentBlue));
     CHECK(c.DisplayName() == "AccentBlue");
     // More...: 키보드로 고르면 같은 버튼에 고급 선택기가 열린다. 취소는 앞 값(AccentBlue)이다.
-    REQUIRE(c.OpenFocused(app));
+    REQUIRE(c.OpenFocused());
     REQUIRE(layout());
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::End)));
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
@@ -241,7 +241,7 @@ TEST(UiFramework_ColorPaletteComboChoosesAndOpensThePickerFromMore) {
     CHECK(!c.IsOpen() && chosen.source == ColorPaletteSource::ThemeSlot);
     CHECK(c.Choice().slot == ThemeSlot::AccentBlue);
     // 다시 More... → 확인은 출처 Picker로 알리고 이름은 16진이다.
-    REQUIRE(c.OpenFocused(app));
+    REQUIRE(c.OpenFocused());
     REQUIRE(layout());
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::End)));
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));

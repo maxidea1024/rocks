@@ -25,7 +25,7 @@ TEST(UiScreens_StackQueuePoolAndBackArePlayerScoped) {
     ROCKS_ON_SCOPE_EXIT {
         app.Shutdown();
     };
-    auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, app, 7u);
+    auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, 7u);
     REQUIRE(stack);
     app.SetRoot(stack.Value());
     ScreenInputRouter router(allocator, app, *stack.Value());
@@ -47,7 +47,7 @@ TEST(UiScreens_StackQueuePoolAndBackArePlayerScoped) {
     CHECK(stack.Value()->ActiveScreen() == first.Value());
     REQUIRE(stack.Value()->RemoveScreen(first.Value()));
     CHECK(!router.Route(input::InputEvent::KeyDown(input::Key::Escape)).Value());
-    auto queue = SharedPtr<ScreenQueue>::TryMake(allocator, objects, app, 7u);
+    auto queue = SharedPtr<ScreenQueue>::TryMake(allocator, objects, 7u);
     REQUIRE(queue);
     app.SetRoot(queue.Value());
     auto a = queue.Value()->AddScreen(ClassRef<Screen>::Of<Screen>());
@@ -126,7 +126,7 @@ TEST(UiScreens_AssetBindsIndependentInstancesAndRestoresFocus) {
         ROCKS_ON_SCOPE_EXIT {
             app.Shutdown();
         };
-        auto stack = SharedPtr<ScreenStack>::TryMake(allocator, game, app, 3u);
+        auto stack = SharedPtr<ScreenStack>::TryMake(allocator, game, 3u);
         REQUIRE(stack);
         app.SetRoot(stack.Value());
         REQUIRE(stack.Value()->AddScreen(first.Value().Handle()));

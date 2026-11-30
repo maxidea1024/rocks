@@ -116,8 +116,14 @@ Result<WeakPtr<Application*>> Application::WeakContext() noexcept {
     return Result<WeakPtr<Application*>>::Success(WeakPtr<Application*>(context_));
 }
 
-Result<void> MenuAnchor::OpenFocused(Application& app, uint32 user,
-                                     Optional<FocusCause> openCause) noexcept {
+Result<void> MenuAnchor::OpenFocused(uint32 user, Optional<FocusCause> openCause) noexcept {
+    // 붙은 트리의 Application이다(26.3절 — 다른 창으로 옮긴 anchor도 그 창의 Application).
+    Application* found = Application::Find(*this);
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Application& app = *found;
     auto context = app.WeakContext();
     if (!context) {
         return Result<void>::Failure(context.Error());
