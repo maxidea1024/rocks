@@ -1,0 +1,35 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Result.h>
+
+// 렌더러 설정이다(Docs/Design/Renderer 22.7절 결정 RA4·22.9.2절). Renderer 모듈의
+// RegisterSettings가 호스트 설정 읽기 전에 등록한다.
+//
+// - render.gpu_scene.max_instances(Boot, 기본 262,144 — 46 MB): 장면마다 GPU Scene 행 수
+// 상한이다.
+//   실제 용량은 GpuSceneCapacityFor(장치 typed buffer 원소 수 ÷ 11과의 작은 값)다.
+//
+// 사용 예:
+//   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
+namespace rocks::render {
+
+// GPU Scene 상한 설정의 범위 끝이다(장치 상한 2^27 원소 ÷ 11 — D3D typed buffer).
+inline constexpr uint32 MaxGpuSceneInstancesSetting = (1u << 27) / 11;
+
+ROCKS_RENDERER_API Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept;
+
+// 설정 render.gpu_scene.max_instances 값이다(등록 전이면 기본값).
+ROCKS_RENDERER_API uint32 GpuSceneMaxInstancesSetting() noexcept;
+
+// 장면마다 GPU Scene 용량이다: min(texelBufferElements ÷ 11, 설정). texelBufferElements가 11보다
+// 작으면 0이다(GPU Scene을 만들 수 없는 장치 — 렌더러 생성자가 거부한다).
+ROCKS_RENDERER_API uint32 GpuSceneCapacityFor(uint32 texelBufferElements) noexcept;
+
+} // namespace rocks::render

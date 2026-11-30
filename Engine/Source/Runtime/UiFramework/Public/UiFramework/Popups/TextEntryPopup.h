@@ -1,0 +1,83 @@
+#pragma once
+
+#include <Core/Delegate.h>
+#include <UiCore/Element.h>
+#include <UiCore/Styles/MenuStyle.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::ui {
+
+class EditableTextBox;
+class TextLabel;
+class TextShaper;
+
+// 입력 팝업 배치 값이다(UE STextEntryPopup — 바탕 여백 10). 상자 최소 폭은 Rocks 값이다(UE는 10과
+// 메뉴 폭).
+inline constexpr float TextEntryPopupPadding = 10.0f;
+inline constexpr float TextEntryPopupLabelGap = 4.0f;
+inline constexpr float TextEntryPopupMinBoxWidth = 200.0f;
+
+// 한 줄 글자를 받는 작은 팝업 내용이다(Docs/Design/UiToolkit 25.7절 — UE STextEntryPopup). 위에
+// 레이블, 아래 편집 상자를 메뉴 바탕 위에 둔다. 메뉴 anchor의 메뉴 내용으로 열면(OpenFocused)
+// 상자가 초점을 받고 전체 선택된다. Enter는 검사(verify) 뒤 확정 콜백, Esc는 메뉴 층이 닫는다(편집
+// 상자의 Esc 되돌리기는 끈다 — 첫 Esc가 바로 취소). 검사가 오류 문구를 주면 상자에 오류를 보이고
+// 확정하지 않는다(UE OnVerifyTextChanged + ErrorReporting). 초점 잃음은 확정하지 않는다(UE
+// 호출자들이 OnEnter만 받는다). 확정 콜백 안에서 anchor를 닫아도 된다(사건 경로가 요소를 붙잡는다).
+//
+// 사용 예(메뉴 factory 안에서):
+//   auto popup = SharedPtr<TextEntryPopup>::TryMake(allocator, allocator, shaper, platform);
+//   (void)popup.Value()->Initialize({.label = "Color Label", .text = current, .fontSize = 13,
+//       .onCommitted = Delegate<void(StringView)>::CreateLambda([&](StringView text) noexcept {
+//           (void)store.SetColorLabel(t, i, text);
+//           anchor.Close();
+//       })});
+//   return popup;
+class ROCKS_UIFRAMEWORK_API TextEntryPopup final : public Element {
+    ROCKS_UI_ELEMENT(TextEntryPopup, Element)
+
+public:
+    // 검사: 받아들일 수 없으면 오류 문구(영어 — 실행 메시지), 받아들이면 빈 글자다.
+    using Verifier = Delegate<StringView(StringView)>;
+
+    struct Args {
+        StringView label{};
+        StringView text{};
+        StringView hint{};
+        float fontSize = 0;
+        Verifier verify{};
+        Delegate<void(StringView)> onCommitted{};
+    };
+
+    TextEntryPopup(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;
+    ~TextEntryPopup() noexcept override;
+
+    // 레이블·상자를 만든다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니면
+    // InvalidArgument, 만들기 실패는 그 오류다.
+    Result<void> Initialize(Args&& args) noexcept;
+    // 편집 상자다(시험 — Initialize 전에는 null).
+    EditableTextBox* Box() const noexcept;
+    // 지금 오류 문구다(없으면 빈 글자 — 시험).
+    StringView ErrorText() const noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+
+private:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+    void HandleCommitted(StringView text, bool enter) noexcept;
+    void ShowError(StringView message) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<TextShaper> shaper_;
+    Platform platform_;
+    MenuStyle style_;
+    bool initialized_ = false;
+    Verifier verify_;
+    Delegate<void(StringView)> committed_;
+    String error_;
+    SharedPtr<TextLabel> label_;
+    SharedPtr<EditableTextBox> box_;
+};
+
+} // namespace rocks::ui

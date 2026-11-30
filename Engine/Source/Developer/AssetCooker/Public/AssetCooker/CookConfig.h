@@ -162,7 +162,7 @@ enum class CookPathKind : uint8 {
     Invalid,
     // 논리 경로 하나(`/Game/A/B`).
     Asset,
-    // 디렉터리(끝 '/' — `/Game/`은 마운트 전체).
+    // 디렉터리(끝 '/' — `/Game/`·`/Engine/`은 그 마운트 전체, Docs/Design/AssetSystem 4.7절).
     Directory
 };
 

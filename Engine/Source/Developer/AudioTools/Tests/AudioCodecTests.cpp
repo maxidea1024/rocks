@@ -459,6 +459,43 @@ TEST(Audio_Codec_AdpcmRoundTripAndGolden) {
           StringView("658c1e545aa1fcf71659d350dbc38080aab315f53cde765145a12bb5e4c7c297"));
 }
 
+// 첫 청크 frame 목표(3.46.10절): 첫 청크는 codec frame이 encoderDelay + firstChunkFrames 이상이
+// 되는 첫 단위 경계에서 끝난다(단위 하나 더 짧으면 모자란다). byte 목표가 먼저 닿으면 그쪽에서
+// 끝난다. 그 뒤 청크는 보통 목표다.
+TEST(Audio_Codec_FirstChunkFrames) {
+    SystemAllocator allocator;
+    constexpr uint32 Frames = 48000;
+    constexpr uint32 FirstFrames = 4096;
+    const Signal signal(allocator, 1, Frames);
+    Pcm16AudioEncoder pcmEncoder;
+    AdpcmAudioEncoder adpcmEncoder;
+    for (AudioEncoder* encoder :
+         {static_cast<AudioEncoder*>(&pcmEncoder), static_cast<AudioEncoder*>(&adpcmEncoder)}) {
+        EncodedAudio encoded(allocator);
+        REQUIRE(encoder->Encode(signal.View(), Rate, DefaultAudioChannelMask(1), {}, encoded));
+        const uint32 unitFrames = encoded.units[0].frames;
+        AudioPlatformDataOptions options;
+        options.firstChunkFrames = FirstFrames;
+        const Array<uint8> bytes = WriteOrDie(allocator, encoded, options);
+        auto parsed = AudioPlatformDataView::Parse(bytes.View());
+        REQUIRE(parsed);
+        const AudioPlatformDataView& view = parsed.Value();
+        const uint64 wanted = uint64{view.Header().encoderDelay} + FirstFrames;
+        REQUIRE(view.Header().chunkCount == 2);
+        CHECK(view.Chunk(0).frameCount >= wanted);
+        CHECK(view.Chunk(0).frameCount < wanted + unitFrames);
+        // 나머지는 보통 목표(256 KiB) 하나에 든다.
+        CHECK(view.Chunk(1).firstFrame == view.Chunk(0).frameCount);
+
+        // byte 목표가 먼저면 그쪽이다(단위 하나).
+        options.firstChunkBytes = encoded.units[0].payloadBytes;
+        const Array<uint8> capped = WriteOrDie(allocator, encoded, options);
+        auto cappedView = AudioPlatformDataView::Parse(capped.View());
+        REQUIRE(cappedView);
+        CHECK(cappedView.Value().Chunk(0).frameCount == unitFrames);
+    }
+}
+
 TEST(Audio_Codec_ChunkingAndMidChunkStart) {
     SystemAllocator allocator;
     const AudioDecoderTable table = MakeTable();

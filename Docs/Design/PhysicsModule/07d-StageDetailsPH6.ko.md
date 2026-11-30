@@ -6,7 +6,7 @@
 
 ### 7.1.20 PH6 하위 단계(2026-11-28)
 
-PH6은 아홉으로 나눈다(크기 — "순서대로", PH6b·PH6c는 셋 — 2026-11-28). 각 하위 단계는 설계 갱신 → 구현 → 리뷰어 1명 → 커밋이다. 메시 로드 시스템(엔진 런타임 30.6절 — `StaticMeshComponent`가 메시 lease를 얻는 곳)이 아직 없으므로 메시에 기대지 않는 PH6a·PH6b를 먼저 한다.
+PH6은 열로 나눈다(크기 — "순서대로", PH6b는 셋, PH6c는 넷 — 2026-11-29). 각 하위 단계는 설계 갱신 → 구현 → 리뷰어 1명 → 커밋이다. 메시 로드 시스템(엔진 런타임 30.6절 — `StaticMeshComponent`가 메시 lease를 얻는 곳)이 아직 없으므로 메시에 기대지 않는 PH6a·PH6b를 먼저 한다.
 
 | 하위 단계 | 내용 | 선행 |
 |---|---|---|
@@ -15,8 +15,9 @@ PH6은 아홉으로 나눈다(크기 — "순서대로", PH6b·PH6c는 셋 — 2
 | PH6b2 | weld 컴포넌트 쪽(2.8절): `autoWeld` 상태 생성, 부착 규칙 `weldSimulatedBodies`, 떼기·상태 파괴의 unweld, 루트 시뮬레이션 전환의 `ApplyWeldOnChildren`, 직접 이동·형상 변경의 다시 weld, Kinematic 루트 규칙, 힘·속도·질량·잠듦·body 값 API를 루트로(UE `GetBodyInstance()` 기본 weld), 깨움 이벤트 전하기(7.1.19절) | PH6b1 |
 | PH6b3 | weld 부분별 object type·응답·접촉 알림(UE `UpdatePhysicsFilterData`가 원래 body 값으로 형상마다 필터를 만든다) | PH6b2 |
 | PH6c1 | 공용 컴포넌트 에셋 로드(7.1.25절 — 엔진 런타임 33장 `ComponentAssetLoader`, 렌더 세션 동의 2026-11-28): StaticMeshComponent 메시 요청·로드 사본 `StaticMeshLoadInfo`·시작 준비 대기 | PH6b3 |
-| PH6c2 | `StaticMeshComponent` 단순 충돌: 로드 사본의 충돌 몫(`SimpleCollision` 구·상자·캡슐·테이퍼드 캡슐 → 원소, UE 생성 순서), `useDefaultCollision`·`complexity` Default·SimpleAndComplex·SimpleAsComplex, 사본이 들어오면 물리 상태 다시 만들기 | PH6c1 |
+| PH6c2 | `StaticMeshComponent` 단순 충돌(7.1.26절): 로드 사본의 충돌 몫(`SimpleCollision` 구·상자·캡슐·테이퍼드 캡슐 → 원소, UE 생성 순서), `complexity` 사본, 사본이 들어오면 body 생성·다시 만들기 | PH6c1 |
 | PH6c3 | convex 원소(점 → Jolt hull — 실행 중 만들기는 편집기·개발 빌드만, 계획 16.4절, 패키지 bulk 복사 — 엔진 런타임 33.5절) | PH6c2 |
+| PH6c4 | 메시 기본 충돌 값과 `useDefaultCollision`(UE `UseExternalCollisionProfile` — 메시 BodySetup `DefaultInstance`의 profile·충돌 켬·object type·응답): StaticMesh 형식 필드(Mesh 세션과 협의), UnrealExchange 읽기, 컴포넌트 실효 충돌 값 | PH6c3, Mesh 형식 |
 | PH6d | complex-as-simple·`traceComplex` 삼각형 메시(Jolt `MeshShape` — 정적·Kinematic만, 어댑터 경계 4절), MTD의 complex 하위 형상 거르기(7.1.14절 한계), 뒷면 모드(7.1.7절 한계), PA06·PA09(메시)·PA11 | PH6c |
 | PH6e | 쿠킹 형상 너겟(계획 16.4절 cook — PC05: Jolt 판·schema·축 사상·단위 변환 판 불일치 거부), 장면 형상 공유(에셋 lease와 같은 수명 — 2.4절), 공유 형상 캐시 수명(7.1.1절 PH6 재검토) | PH6c·PH6d, 에셋 쿠킹 |
 
@@ -170,3 +171,29 @@ UE는 weld body의 형상마다 원래 body 값으로 filter data를 만든다(`
 - 시험: 엔진 런타임 33.7절 1–8(`MeshLoad_`), 30장 시험의 `ApplyLoadedMeshInfo` 호출을 사본 판으로.
 
 UE와 다른 점: UE는 메시가 하드 참조라 로드 대기가 없다. Rocks는 대기 동안 Actor 시작을 미뤄 같은 시점을 맞추고(ERD78), 로드 실패는 Warning 뒤 메시 없는 컴포넌트로 시작한다(UE의 null 메시와 같다).
+
+### 7.1.26 PH6c2 구현 세부(2026-11-29)
+
+**로드 사본의 충돌 몫.** `StaticMeshLoadInfo`(엔진 런타임 33.5절)가 할당기 생성이 되고 필드 셋을 더한다.
+- `collisionElements`: `BodyShapeElement` 배열(scale 전 cm, 메시 공간). UE `CreateGeometry`(`E/Private/PhysicsEngine/Experimental/ChaosInterfaceUtils.cpp:137–229`) 순서대로 구 → 상자 → 캡슐 → 테이퍼드 캡슐이다. 원소 번호(`elementIndex`)가 이 순서다.
+- `complexity`: 메시 `CollisionComplexity` 그대로.
+- `deferredConvexes`·`deferredCylinders`: 아직 원소로 만들지 않는 형상 수(convex — PH6c3, 실린더 — CY2).
+
+변환(UE `FK…Elem` → 7.1.21절 원소):
+- 구: `center`·`radius`.
+- 상자: `center`, `rotation`(Rotator 도 → 쿼터니언), `halfExtent = size / 2`.
+- 캡슐: `center`, `rotation`, `radius`, `halfHeight = length / 2 + radius`(반구 포함 — UE `FKSphylElem`).
+- 테이퍼드 캡슐: `center`, `rotation`, `radius = radius0`, `radius1`, `halfHeight = (length + radius0 + radius1) / 2`.
+- 공통: `collisionEnabled`·`contributeToMass`를 옮긴다. `restOffset`은 옮기지 않는다(Chaos 단순 형상 생성이 읽지 않는다 — 한계 없음). 이름은 디버그용이라 옮기지 않는다.
+
+**complexity.** UE는 `bMakeSimpleGeometry = complexity != ComplexAsSimple || 삼각형 메시 없음`이다(`:91`). 삼각형 메시는 PH6d이므로 지금은 네 값 모두 단순 원소를 만든다. `Default`의 프로젝트 기본값(UE `DefaultShapeComplexity`)과 ComplexAsSimple의 단순 원소 빼기는 PH6d가 한다. 사본에는 값을 그대로 둔다.
+
+**컴포넌트.** `StaticMeshComponent::BuildBodyGeometry`가 사본이 있으면 `collisionElements`를 차례로 더한다. 사본이 없으면 원소가 없고 body가 없다(UE의 메시 없는 컴포넌트). 사본이 들어오면 PH6c1의 `RecreateSystemStateNow(Physics)`가 body를 처음 만들거나 다시 만든다. 사본을 지우면 body가 없어진다. `IsZeroExtent`는 재정의하지 않는다(UE와 같다 — 거짓). 미룬 형상이 있으면 사본을 넣은 뒤 컴포넌트마다 Warning이다(종류별 수 — 조용히 빠지지 않는다). 사본은 통지의 임시 값(loader 할당기)이고 `ApplyLoadedMeshInfo(requested, const info&)`가 컴포넌트 할당기 배열로 복사한다(버퍼를 넘겨받지 않는다 — 할당 실패면 사본을 지우고 오류).
+
+**`useDefaultCollision`.** UE는 이 표지가 켜지면 메시 BodySetup `DefaultInstance`의 충돌 값을 쓴다(`StaticMeshComponent.cpp:2175–2189`). Rocks StaticMesh에는 그 값이 아직 없다. 그래서 PH6c4로 미룬다. 그때까지는 컴포넌트 자기 값을 쓴다. UE 새 메시의 기본 profile은 "BlockAll"(`StaticMesh.cpp:9541`)이고 StaticMeshActor가 같은 값을 넣으므로 기본 경우의 결과는 같다.
+
+**시험(`WorldIntegration/Tests/StaticMeshLoadTests.cpp`의 `MeshCollision_` — 로드 시험 장치를 물리 장면과 함께 쓴다. 시험 묶음 의존에 Physics).**
+- 사본 변환: 형상 넷과 실린더가 섞인 메시에서 원소 순서·값(반높이·반폭·손 계산 쿼터니언·충돌 켬·질량 포함)·미룬 수·complexity, 다시 읽기의 비움.
+- `BuildBodyGeometry`: 사본 없으면 원소 0, 있으면 사본 원소 그대로.
+- 물리 장면 World에서 로드: 대기 동안 body 없음 → 통지 뒤 body 생김·line trace hit(상자 윗면) → 다른 메시로 바꾸면 통지 전 body 없음·뒤 새 형상 → 지원 원소 없는 메시면 body 없음 → 메시를 비우면 body 없음.
+- 미룬 형상 Warning 수.

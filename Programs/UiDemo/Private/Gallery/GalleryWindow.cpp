@@ -25,9 +25,9 @@ Result<SharedPtr<DockManager>> Fail(StringView step, const Result<T>& failed) no
 } // namespace
 
 GalleryWindow::GalleryWindow(Allocator& allocator, DemoText& text, const GalleryTextures& textures,
-                             const VectorImageAtlas* icons) noexcept
+                             const VectorImageAtlas* icons, ColorThemeStore* colorThemes) noexcept
     : allocator_(allocator), strings_(allocator),
-      context_{allocator, text, strings_, textures, icons}, definitions_(allocator),
+      context_{allocator, text, strings_, textures, icons, colorThemes}, definitions_(allocator),
       bindings_(allocator) {
 }
 

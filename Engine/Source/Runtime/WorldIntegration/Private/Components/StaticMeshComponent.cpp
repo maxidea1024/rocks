@@ -22,20 +22,87 @@ namespace {
 
 constexpr LogCategory LogStaticMeshLoad{"WorldIntegration.StaticMeshLoad"};
 
+// 메시 형상 공통 값을 원소에 옮긴다(UE FKShapeElem — 7.1.26절).
+template <class Shape>
+BodyShapeElement WithShapeFlags(BodyShapeElement element, const Shape& shape) noexcept {
+    element.collisionEnabled = shape.collisionEnabled;
+    element.contributeToMass = shape.contributeToMass;
+    return element;
+}
+
+// 메시 단순 충돌을 원소로 바꾼다(UE CreateGeometry 순서 — ChaosInterfaceUtils.cpp:137–229).
+Result<void> ReadCollisionElements(const SimpleCollision& collision,
+                                   StaticMeshLoadInfo& out) noexcept {
+    const usize elements = collision.spheres.Size() + collision.boxes.Size() +
+                           collision.capsules.Size() + collision.taperedCapsules.Size();
+    if (auto reserved = out.collisionElements.TryReserve(elements); !reserved) {
+        return reserved;
+    }
+
+    for (const CollisionSphere& sphere : collision.spheres) {
+        BodyShapeElement element = BodyShapeElement::Sphere(static_cast<double>(sphere.radius));
+        element.center = sphere.center;
+        if (auto added = out.collisionElements.TryPushBack(WithShapeFlags(element, sphere));
+            !added) {
+            return added;
+        }
+    }
+
+    for (const CollisionBox& box : collision.boxes) {
+        BodyShapeElement element = BodyShapeElement::Box(box.size * 0.5);
+        element.center = box.center;
+        element.rotation = box.rotation.ToQuaternion();
+        if (auto added = out.collisionElements.TryPushBack(WithShapeFlags(element, box)); !added) {
+            return added;
+        }
+    }
+
+    // 캡슐 반높이는 반구 포함이다(UE FKSphylElem — Length/2 + Radius).
+    for (const CollisionCapsule& capsule : collision.capsules) {
+        const double radius = static_cast<double>(capsule.radius);
+        BodyShapeElement element =
+            BodyShapeElement::Capsule(radius, static_cast<double>(capsule.length) * 0.5 + radius);
+        element.center = capsule.center;
+        element.rotation = capsule.rotation.ToQuaternion();
+        if (auto added = out.collisionElements.TryPushBack(WithShapeFlags(element, capsule));
+            !added) {
+            return added;
+        }
+    }
+
+    // 테이퍼드 캡슐 반높이는 (Length + Radius0 + Radius1)/2다(7.1.21절).
+    for (const CollisionTaperedCapsule& tapered : collision.taperedCapsules) {
+        const double radius0 = static_cast<double>(tapered.radius0);
+        const double radius1 = static_cast<double>(tapered.radius1);
+        BodyShapeElement element = BodyShapeElement::TaperedCapsule(
+            radius0, radius1, (static_cast<double>(tapered.length) + radius0 + radius1) * 0.5);
+        element.center = tapered.center;
+        element.rotation = tapered.rotation.ToQuaternion();
+        if (auto added = out.collisionElements.TryPushBack(WithShapeFlags(element, tapered));
+            !added) {
+            return added;
+        }
+    }
+
+    out.deferredConvexes = collision.convexes.Size();
+    out.deferredCylinders = collision.cylinders.Size();
+    return Result<void>::Success();
+}
+
 } // namespace
 
 static_assert(MeshComponent::MaxMaterialSlots == static_cast<int32>(StaticMeshMaxMaterialSlots),
               "MeshComponent slot limit must match the static mesh material slot limit");
 
 Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, StaticMeshLoadInfo& out) noexcept {
+    out.Reset();
     const MeshBounds bounds = StaticMeshExtendedBounds(mesh);
-    StaticMeshLoadInfo info;
-    info.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
-    info.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
-    info.bounds.sphereRadius = bounds.sphereRadius;
-    info.materialSlotCount = mesh.materialSlots.Size();
-    out = Move(info);
-    return Result<void>::Success();
+    out.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
+    out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
+    out.bounds.sphereRadius = bounds.sphereRadius;
+    out.materialSlotCount = mesh.materialSlots.Size();
+    out.complexity = mesh.complexity;
+    return ReadCollisionElements(mesh.simpleCollision, out);
 }
 
 Result<void> StaticMeshComponent::SetStaticMesh(const SoftObjectRef<StaticMesh>& mesh) noexcept {
@@ -69,7 +136,7 @@ Result<void> StaticMeshComponent::SetStaticMesh(const SoftObjectRef<StaticMesh>&
 }
 
 Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
-                                                      StaticMeshLoadInfo&& info) noexcept {
+                                                      const StaticMeshLoadInfo& info) noexcept {
     // 늦게 끝난 옛 요청이 새 메시에 옛 사본을 붙이지 않게 지금 참조(경로 없는 대표 에셋)와
     // 대조한다(ERD64).
     if (requested.IsNull() || staticMesh_.asset != requested ||
@@ -77,7 +144,19 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         return component_checks::Invalid();
     }
 
-    loadedMesh_ = Move(info);
+    // 컴포넌트 할당기 배열로 복사한다(통지의 임시 사본은 loader 할당기다).
+    loadedMesh_.Reset();
+    if (auto copied = loadedMesh_.collisionElements.TryAppend(info.collisionElements.View());
+        !copied) {
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
+    loadedMesh_.bounds = info.bounds;
+    loadedMesh_.materialSlotCount = info.materialSlotCount;
+    loadedMesh_.complexity = info.complexity;
+    loadedMesh_.deferredConvexes = info.deferredConvexes;
+    loadedMesh_.deferredCylinders = info.deferredCylinders;
     loadedMeshInfo_ = true;
     OnLoadedMeshChanged();
     return Result<void>::Success();
@@ -89,7 +168,7 @@ void StaticMeshComponent::ClearLoadedMeshInfo() noexcept {
     }
 
     loadedMeshInfo_ = false;
-    loadedMesh_ = StaticMeshLoadInfo{};
+    loadedMesh_.Reset();
     OnLoadedMeshChanged();
 }
 
@@ -137,6 +216,20 @@ void StaticMeshComponent::OnUnregister() noexcept {
     ReleaseMeshLoad();
     ClearLoadedMeshInfo();
     MeshComponent::OnUnregister();
+}
+
+Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) const noexcept {
+    if (!loadedMeshInfo_) {
+        return Result<void>::Success();
+    }
+
+    for (const BodyShapeElement& element : loadedMesh_.collisionElements) {
+        if (auto added = geometry.Add(element); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void StaticMeshComponent::RequestMeshLoad() noexcept {
@@ -188,7 +281,7 @@ void StaticMeshComponent::ReleaseMeshLoad() noexcept {
 void StaticMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcept {
     // 1) 에셋 범위에서 사본을 만든다(33.4절 — 에셋 객체와 World 객체는 범위가 겹치지 않게).
     ErrorCode error = ready.error;
-    StaticMeshLoadInfo info;
+    StaticMeshLoadInfo info(*ready.allocator);
     if (error == ErrorCode::None) {
         auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
             ObjectRegistry& registry = ready.manager->Registry();
@@ -223,10 +316,21 @@ void StaticMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcept
                 return;
             }
 
-            if (auto applied = component.ApplyLoadedMeshInfo(ready.asset, Move(info)); !applied) {
-                // loader serial이 늦은 통지를 이미 거르므로 여기 오면 계약 위반이다(ERD77).
+            if (auto applied = component.ApplyLoadedMeshInfo(ready.asset, info); !applied) {
+                // loader serial이 늦은 통지를 이미 거르므로 InvalidArgument면 계약 위반이다(ERD77).
                 Log::Error(LogStaticMeshLoad, "Static mesh {Asset} load copy was rejected: {Error}",
                            ready.asset, ErrorCodeName(applied.Error()));
+                return;
+            }
+
+            // 아직 원소로 만들지 않는 형상은 조용히 빠지지 않게 넣은 컴포넌트마다 알린다(7.1.26절).
+            if (info.deferredConvexes != 0 || info.deferredCylinders != 0) {
+                Log::Warning(
+                    LogStaticMeshLoad,
+                    "Static mesh {Asset} collision skips {Convexes} convex and {Cylinders} "
+                    "cylinder shapes that are not supported yet",
+                    ready.asset, static_cast<uint64>(info.deferredConvexes),
+                    static_cast<uint64>(info.deferredCylinders));
             }
         });
 }

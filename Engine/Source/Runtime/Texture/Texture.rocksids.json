@@ -563,6 +563,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::compositeFormat",
+      "id": "be1b0fdb1bc446d78312c42df565ffa3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::compositeLegacyGamma",
+      "id": "3b613e03545f43d79ba2667bd518a7a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::compositeMode",
+      "id": "58ba6b761c994bbea9bde91204b96f2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::compositePower",
+      "id": "a63beec0351446f8be47841572003f5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::compositeSizeX",
+      "id": "56d688757f61408589b1240f3431f314",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::compositeSizeY",
+      "id": "e6958bb2513b433ab238d185c31923ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::compositeSlices",
+      "id": "d4c3c8d0baee4b5aa008069d34acd95e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::compositeSrgb",
+      "id": "f8c592b750c646ec96f7f661f5563ef9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::compression",
       "id": "44d864fc8c8242e399c4f9bce6d8f207",
       "aliases": [],
@@ -619,6 +675,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::downscale",
+      "id": "20642e25efc94f82b20d8934539392de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::downscaleOptions",
+      "id": "dff11934181f4d6087334bfb1c25a198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::encodingOverride",
       "id": "9d8adafe0ca14a81a7180e4ec7029ed5",
       "aliases": [],
@@ -635,6 +705,13 @@
       "kind": "field",
       "name": "rocks::TextureBuildSettings::format",
       "id": "34d72449056d4138bd72505dc00bd0a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::ignoredDownscale",
+      "id": "0028428576404bf687ec52fc82178b27",
       "aliases": [],
       "retired": false
     },

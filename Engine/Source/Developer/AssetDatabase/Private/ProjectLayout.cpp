@@ -37,69 +37,97 @@ Result<void> MakeChild(String& out, StringView root, StringView child) noexcept 
 } // namespace
 
 ProjectLayout::ProjectLayout(Allocator& allocator) noexcept
-    : allocator_(&allocator), root_(allocator), content_(allocator), config_(allocator),
-      intermediate_(allocator), saved_(allocator) {
+    : allocator_(&allocator), root_(allocator), engine_(allocator), gameContent_(allocator),
+      engineContent_(allocator), config_(allocator), intermediate_(allocator), saved_(allocator) {
 }
 
-Result<void> ProjectLayout::Initialize(StringView root) noexcept {
-    if (root.IsEmpty()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
+namespace {
 
-    // 절대 경로로 바꾼다(UE FPaths::ConvertRelativePathToFull — 상대 경로는 현재 작업 디렉터리
-    // 기준). Windows의 현재 드라이브 루트("/x")·드라이브 상대("C:x")는 뜻이 실행 상태에 달려
-    // 거부한다.
+// root를 절대·정규 경로로 바꾼다(UE FPaths::ConvertRelativePathToFull — 상대 경로는 현재 작업
+// 디렉터리 기준). Windows의 현재 드라이브 루트("/x")·드라이브 상대("C:x")는 뜻이 실행 상태에 달려
+// 거부한다. 정규화 결과의 구분자는 '/'다.
+Result<String> MakeAbsoluteRoot(Allocator& allocator, StringView root) noexcept {
     auto kind = Path::Root(root);
     if (!kind) {
-        return Result<void>::Failure(kind.Error());
+        return Result<String>::Failure(kind.Error());
     }
 
-    Result<String> absolute = Result<String>::Failure(ErrorCode::InvalidArgument);
     switch (kind.Value()) {
     case PathRoot::Relative: {
-        Array<char> working(*allocator_);
+        Array<char> working(allocator);
         if (auto sized = working.TryResize(MaxNativePathBytes() + 1); !sized) {
-            return sized;
+            return Result<String>::Failure(sized.Error());
         }
 
         usize bytes = 0;
         if (auto got = platform::GetStandardDirectory(platform::StandardDirectory::Working,
                                                       working.Data(), working.Size(), bytes);
             !got) {
-            return Result<void>::Failure(FileErrorCode(got));
+            return Result<String>::Failure(FileErrorCode(got));
         }
 
-        absolute = Path::MakeAbsolute(*allocator_, StringView(working.Data(), bytes), root);
-        break;
+        return Path::MakeAbsolute(allocator, StringView(working.Data(), bytes), root);
     }
+
     case PathRoot::WindowsCurrentDriveRoot:
     case PathRoot::WindowsDriveRelative:
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Result<String>::Failure(ErrorCode::InvalidArgument);
     default:
-        absolute = Path::Normalize(*allocator_, root);
-        break;
+        return Path::Normalize(allocator, root);
+    }
+}
+
+// 루트뿐인 경로("C:/"·"/")는 끝 '/'를 남기므로 자식은 그 '/' 앞에 붙인다.
+StringView ChildPrefix(StringView base) noexcept {
+    return StringView(base.Data(), base.EndsWith("/") ? base.ByteCount() - 1 : base.ByteCount());
+}
+
+} // namespace
+
+Result<void> ProjectLayout::Initialize(StringView projectRoot, StringView engineRoot) noexcept {
+    if (projectRoot.IsEmpty() && engineRoot.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!absolute) {
-        return Result<void>::Failure(absolute.Error());
+    String newEngine(*allocator_);
+    String newEngineContent(*allocator_);
+    if (!engineRoot.IsEmpty()) {
+        auto absolute = MakeAbsoluteRoot(*allocator_, engineRoot);
+        if (!absolute) {
+            return Result<void>::Failure(absolute.Error());
+        }
+
+        newEngine = Move(absolute.Value());
+        if (auto made = MakeChild(newEngineContent, ChildPrefix(newEngine.View()), ContentName);
+            !made) {
+            return made;
+        }
     }
 
-    // 정규화 결과의 구분자는 '/'다(Core Path — POSIX에서 '\'는 이름의 문자다). 루트뿐인
-    // 경로("C:/"·"/")는 끝 '/'를 남기고 자식은 그 뒤에 붙인다.
-    const StringView base = absolute.Value().View();
-    const bool rootOnly = base.EndsWith("/");
-    const StringView prefix(base.Data(), rootOnly ? base.ByteCount() - 1 : base.ByteCount());
+    // 엔진 전용(빈 projectRoot)이면 Config·Intermediate·Saved가 엔진 디렉터리의 것이다(4.7절 1).
     String newRoot(*allocator_);
-    String newContent(*allocator_);
+    String newGameContent(*allocator_);
+    if (!projectRoot.IsEmpty()) {
+        auto absolute = MakeAbsoluteRoot(*allocator_, projectRoot);
+        if (!absolute) {
+            return Result<void>::Failure(absolute.Error());
+        }
+
+        newRoot = Move(absolute.Value());
+        if (auto made = MakeChild(newGameContent, ChildPrefix(newRoot.View()), ContentName);
+            !made) {
+            return made;
+        }
+    } else if (auto copied = newRoot.TryAssign(newEngine.View()); !copied) {
+        return copied;
+    }
+
+    const StringView prefix = ChildPrefix(newRoot.View());
     String newConfig(*allocator_);
     String newIntermediate(*allocator_);
     String newSaved(*allocator_);
-    if (auto made = newRoot.TryAppend(base); !made) {
-        return made;
-    }
-
-    String* const outs[] = {&newContent, &newConfig, &newIntermediate, &newSaved};
-    const StringView names[] = {ContentName, ConfigName, IntermediateName, SavedName};
+    String* const outs[] = {&newConfig, &newIntermediate, &newSaved};
+    const StringView names[] = {ConfigName, IntermediateName, SavedName};
     for (usize index = 0; index < sizeof(names) / sizeof(names[0]); ++index) {
         if (auto made = MakeChild(*outs[index], prefix, names[index]); !made) {
             return made;
@@ -107,7 +135,9 @@ Result<void> ProjectLayout::Initialize(StringView root) noexcept {
     }
 
     root_ = Move(newRoot);
-    content_ = Move(newContent);
+    engine_ = Move(newEngine);
+    gameContent_ = Move(newGameContent);
+    engineContent_ = Move(newEngineContent);
     config_ = Move(newConfig);
     intermediate_ = Move(newIntermediate);
     saved_ = Move(newSaved);
@@ -115,19 +145,19 @@ Result<void> ProjectLayout::Initialize(StringView root) noexcept {
 }
 
 Result<void> ProjectLayout::TryMakeFilePath(const LogicalPath& path, String& out) const noexcept {
-    if (root_.View().IsEmpty()) {
+    const StringView content = ContentDirectory(path.GetMount());
+    if (content.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const usize bytes = content_.View().ByteCount() + 1 + path.Relative().ByteCount() +
-                        EditorPackageExtension.ByteCount();
+    const usize bytes =
+        content.ByteCount() + 1 + path.Relative().ByteCount() + EditorPackageExtension.ByteCount();
     if (bytes + TemporaryFileSuffixBytes > MaxNativePathBytes()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     String made(out.GetAllocator());
-    const StringView pieces[] = {content_.View(), StringView("/"), path.Relative(),
-                                 EditorPackageExtension};
+    const StringView pieces[] = {content, StringView("/"), path.Relative(), EditorPackageExtension};
     for (StringView piece : pieces) {
         if (auto appended = made.TryAppend(piece); !appended) {
             return appended;
@@ -138,7 +168,7 @@ Result<void> ProjectLayout::TryMakeFilePath(const LogicalPath& path, String& out
     return Result<void>::Success();
 }
 
-Result<LogicalPath> ProjectLayout::TryMakeLogicalPath(StringView contentRelative,
+Result<LogicalPath> ProjectLayout::TryMakeLogicalPath(AssetMount mount, StringView contentRelative,
                                                       LogicalPathFailure* failure) const noexcept {
     if (failure != nullptr) {
         *failure = LogicalPathFailure{};
@@ -154,7 +184,7 @@ Result<LogicalPath> ProjectLayout::TryMakeLogicalPath(StringView contentRelative
 
     const StringView stem(contentRelative.Data(), contentRelative.ByteCount() - extension);
     StringBuilder<LayoutScratchBytes> text(*allocator_);
-    const StringView pieces[] = {GameMount, "/", stem};
+    const StringView pieces[] = {AssetMountName(mount), "/", stem};
     if (auto appended = asset_database_detail::AppendAll(text, pieces); !appended) {
         return Result<LogicalPath>::Failure(appended.Error());
     }

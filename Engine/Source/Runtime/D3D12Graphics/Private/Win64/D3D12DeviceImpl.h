@@ -892,6 +892,10 @@ private:
         TextureHandle depth;
         D3D12_CPU_DESCRIPTOR_HANDLE dsv = {};
         bool depthReadOnly = false;
+        // 패스 동안 깊이 attachment의 추적 상태다(DepthAttachmentState — 쓰기 구간에 합친 읽기
+        // 전용 사용은 DepthWrite|DepthRead라 DEPTH_WRITE 상태에서 읽기 전용 DSV로 붙이고, SRV와
+        // 합친 읽기 전용은 DEPTH_READ에 SRV 상태를 더한다).
+        ResourceAccess depthState = ResourceAccess::Unknown;
         // 색 attachment마다 패스 끝에 resolve할 대상이다(ColorAttachment::resolveTarget).
         TextureHandle resolves[MaxColorTargets];
         // attachment 표본 수다(1이면 MSAA가 아니다).

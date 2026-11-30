@@ -20,15 +20,15 @@ namespace {
 
 // 파일 첫 4 byte다("RKAI").
 constexpr uint32 CacheMagic = 0x49414b52u;
-// 헤더 byte 수다: magic·버전 셋·Unicode·호환 주부·정규화 플래그와 예약 셋·customVersions·도구 빌드
-// ID·항목 수·본문 byte·본문 SHA-256.
+// 헤더 byte 수다: magic·버전 셋·Unicode·호환 주부·정규화 플래그와 예약 셋·customVersions·마운트
+// 루트·도구 빌드 ID·항목 수·본문 byte·본문 SHA-256.
 constexpr usize DigestBytes = 32;
 constexpr usize ReservedBytes = 3;
 constexpr usize HeaderBytes = 4 + 4 * 3 + DigestBytes + 2 * 2 + 1 + ReservedBytes + DigestBytes +
-                              DigestBytes + 4 + 8 + DigestBytes;
+                              DigestBytes + DigestBytes + 4 + 8 + DigestBytes;
 // 항목 하나의 최소 byte(빈 이름·의존·태그 없음·요약 없음)다 — 항목 수 상한의 근거.
 constexpr usize GuidBytes = 16;
-constexpr usize MinEntryBytes = 4 + DigestBytes + GuidBytes * 2 + 1 + 4 + 4 + 1;
+constexpr usize MinEntryBytes = 1 + 4 + DigestBytes + GuidBytes * 2 + 1 + 4 + 4 + 1;
 // 의존 하나·태그 하나의 최소 byte다.
 constexpr usize DependencyBytes = GuidBytes + 4 + GuidBytes + 1;
 constexpr usize MinTagBytes = 4 + 4;
@@ -86,6 +86,16 @@ bool IsKnownDependencyKind(uint32 kind) noexcept {
            kind <= static_cast<uint32>(PackageDependencyKind::ImportOwner);
 }
 
+// (마운트, 이름 byte) 순 비교다(항목 정렬·Find).
+int CompareCached(AssetMount leftMount, StringView left, AssetMount rightMount,
+                  StringView right) noexcept {
+    if (leftMount != rightMount) {
+        return leftMount < rightMount ? -1 : 1;
+    }
+
+    return StringView::CompareBytes(left, right);
+}
+
 // 파일 자신의 진단이다(같은 id·경로 진단은 게시가 다시 정하므로 캐시를 막지 않는다).
 bool IsFileDiagnostic(const AssetIndexDiagnostic& diagnostic) noexcept {
     return diagnostic.code != AssetDiagnosticCode::DuplicateAssetId &&
@@ -94,6 +104,12 @@ bool IsFileDiagnostic(const AssetIndexDiagnostic& diagnostic) noexcept {
 
 // 항목 하나를 읽는다(의미 검사 포함). 형식 위반은 false다.
 Result<bool> ReadEntry(ByteReader& reader, AssetIndexCacheEntry& entry) noexcept {
+    const uint8 mount = reader.ReadU8();
+    if (reader.Failed() || mount >= AssetMountCount) {
+        return Result<bool>::Success(false);
+    }
+
+    entry.mount = static_cast<AssetMount>(mount);
     auto named = ReadText(reader, entry.fileName);
     if (!named || !named.Value()) {
         return named;
@@ -265,6 +281,26 @@ AssetIndexCacheKey MakeAssetIndexCacheKey(const PackageReadOptions& options) noe
     return key;
 }
 
+AssetIndexCacheKey MakeAssetIndexCacheKey(const PackageReadOptions& options,
+                                          const ProjectLayout& layout) noexcept {
+    AssetIndexCacheKey key = MakeAssetIndexCacheKey(options);
+    // 마운트마다 (번호 1 byte, 루트 byte 수 8 byte, 루트 byte)를 넣는다(없는 마운트는 길이 0).
+    constexpr usize RootHeadBytes = sizeof(uint8) + sizeof(uint64);
+    Sha256 roots;
+    for (usize index = 0; index < AssetMountCount; ++index) {
+        const StringView root = layout.ContentDirectory(static_cast<AssetMount>(index));
+        uint8 head[RootHeadBytes];
+        head[0] = static_cast<uint8>(index);
+        StoreLittleEndian<uint64>(head + 1, root.ByteCount());
+        roots.Update(Span<const uint8>(head, sizeof(head)));
+        roots.Update(
+            Span<const uint8>(reinterpret_cast<const uint8*>(root.Data()), root.ByteCount()));
+    }
+
+    key.roots = roots.Finish();
+    return key;
+}
+
 AssetIndexCache::AssetIndexCache(Allocator& allocator) noexcept
     : allocator_(&allocator), entries_(allocator) {
 }
@@ -298,6 +334,7 @@ Result<bool> AssetIndexCache::Parse(Span<const uint8> bytes,
     }
 
     (void)ReadDigest(reader, stored.customVersions);
+    (void)ReadDigest(reader, stored.roots);
     (void)ReadDigest(reader, toolBuildId_);
     const uint32 count = reader.ReadU32LE();
     const uint64 bodyBytes = reader.ReadU64LE();
@@ -328,11 +365,11 @@ Result<bool> AssetIndexCache::Parse(Span<const uint8> bytes,
             return Result<bool>::Failure(read.Error());
         }
 
-        // 이름은 byte 순으로 엄격 증가한다(같은 이름 둘 없음 — Find 이진 검색).
+        // (마운트, 이름 byte) 순으로 엄격 증가한다(같은 이름 둘 없음 — Find 이진 검색).
         if (!read.Value() ||
-            (!entries_.IsEmpty() &&
-             StringView::CompareBytes(entries_[entries_.Size() - 1].fileName.View(),
-                                      entry.fileName.View()) >= 0)) {
+            (!entries_.IsEmpty() && CompareCached(entries_[entries_.Size() - 1].mount,
+                                                  entries_[entries_.Size() - 1].fileName.View(),
+                                                  entry.mount, entry.fileName.View()) >= 0)) {
             return empty();
         }
 
@@ -382,17 +419,19 @@ Result<bool> AssetIndexCache::Load(platform::FileSystem& files, const ProjectLay
         return Result<bool>::Success(false);
     }
 
-    return Parse(bytes.View(), MakeAssetIndexCacheKey(options));
+    return Parse(bytes.View(), MakeAssetIndexCacheKey(options, layout));
 }
 
 const AssetIndexCacheEntry*
-AssetIndexCache::Find(StringView fileName, const PackageFingerprint& fingerprint) const noexcept {
+AssetIndexCache::Find(AssetMount mount, StringView fileName,
+                      const PackageFingerprint& fingerprint) const noexcept {
     const usize at = algo::LowerBound(
-        entries_.View(), fileName, [](const AssetIndexCacheEntry& entry, StringView key) noexcept {
-            return StringView::CompareBytes(entry.fileName.View(), key) < 0;
+        entries_.View(), fileName,
+        [mount](const AssetIndexCacheEntry& entry, StringView key) noexcept {
+            return CompareCached(entry.mount, entry.fileName.View(), mount, key) < 0;
         });
-    if (at == entries_.Size() || entries_[at].fileName.View() != fileName ||
-        !(entries_[at].fingerprint == fingerprint)) {
+    if (at == entries_.Size() || entries_[at].mount != mount ||
+        entries_[at].fileName.View() != fileName || !(entries_[at].fingerprint == fingerprint)) {
         return nullptr;
     }
 
@@ -402,25 +441,33 @@ AssetIndexCache::Find(StringView fileName, const PackageFingerprint& fingerprint
 Result<void> EncodeAssetIndexCache(const AssetIndex& index, const AssetIndexCacheKey& key,
                                    Array<uint8>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
-    // 파일 자신의 진단이 있는 이름(정렬)이다 — 그 파일은 넣지 않는다(다음 시작에 다시 읽는다).
-    Array<StringView> excluded(allocator);
+    // 파일 자신의 진단이 있는 (마운트, 이름)(정렬)이다 — 그 파일은 넣지 않는다(다음 시작에 다시
+    // 읽는다).
+    struct Excluded {
+        AssetMount mount;
+        StringView name;
+    };
+
+    Array<Excluded> excluded(allocator);
     for (const AssetIndexDiagnostic& diagnostic : index.Diagnostics()) {
         if (IsFileDiagnostic(diagnostic)) {
-            if (auto pushed = excluded.TryPushBack(diagnostic.fileName.View()); !pushed) {
+            if (auto pushed =
+                    excluded.TryPushBack(Excluded{diagnostic.mount, diagnostic.fileName.View()});
+                !pushed) {
                 return pushed;
             }
         }
     }
 
-    algo::Sort(excluded.View(), [](StringView left, StringView right) noexcept {
-        return StringView::CompareBytes(left, right) < 0;
+    algo::Sort(excluded.View(), [](const Excluded& left, const Excluded& right) noexcept {
+        return CompareCached(left.mount, left.name, right.mount, right.name) < 0;
     });
-    auto isExcluded = [&](StringView name) noexcept {
-        const usize at =
-            algo::LowerBound(excluded.View(), name, [](StringView left, StringView key) noexcept {
-                return StringView::CompareBytes(left, key) < 0;
+    auto isExcluded = [&](AssetMount mount, StringView name) noexcept {
+        const usize at = algo::LowerBound(
+            excluded.View(), name, [mount](const Excluded& left, StringView key) noexcept {
+                return CompareCached(left.mount, left.name, mount, key) < 0;
             });
-        return at != excluded.Size() && excluded[at] == name;
+        return at != excluded.Size() && excluded[at].mount == mount && excluded[at].name == name;
     };
 
     Array<const AssetIndexEntry*> entries(allocator);
@@ -429,15 +476,16 @@ Result<void> EncodeAssetIndexCache(const AssetIndex& index, const AssetIndexCach
     }
 
     for (usize position = 0; position < index.Count(); ++position) {
-        if (!isExcluded(index.At(position).fileName.View())) {
+        if (!isExcluded(index.At(position).mount, index.At(position).fileName.View())) {
             (void)entries.TryPushBack(&index.At(position));
         }
     }
 
-    algo::Sort(
-        entries.View(), [](const AssetIndexEntry* left, const AssetIndexEntry* right) noexcept {
-            return StringView::CompareBytes(left->fileName.View(), right->fileName.View()) < 0;
-        });
+    algo::Sort(entries.View(),
+               [](const AssetIndexEntry* left, const AssetIndexEntry* right) noexcept {
+                   return CompareCached(left->mount, left->fileName.View(), right->mount,
+                                        right->fileName.View()) < 0;
+               });
 
     const usize start = out.Size();
     ByteWriter writer(out);
@@ -451,6 +499,7 @@ Result<void> EncodeAssetIndexCache(const AssetIndex& index, const AssetIndexCach
     writer.WriteU8(key.normalizesNames ? 1 : 0);
     writer.WriteZeros(ReservedBytes);
     WriteDigest(writer, key.customVersions);
+    WriteDigest(writer, key.roots);
     WriteDigest(writer, build::ToolBuildId());
     writer.WriteU32LE(static_cast<uint32>(entries.Size()));
     const usize bodyBytesAt = out.Size();
@@ -459,6 +508,7 @@ Result<void> EncodeAssetIndexCache(const AssetIndex& index, const AssetIndexCach
     writer.WriteZeros(DigestBytes);
     const usize bodyStart = out.Size();
     for (const AssetIndexEntry* entry : entries) {
+        writer.WriteU8(static_cast<uint8>(entry->mount));
         WriteText(writer, entry->fileName.View());
         WriteDigest(writer, entry->fingerprint.digest);
         WriteGuid(writer, entry->id.value);
@@ -527,7 +577,7 @@ Result<void> WriteAssetIndexCache(platform::FileSystem& files, const ProjectLayo
 
     Allocator& allocator = layout.GetAllocator();
     Array<uint8> bytes(allocator);
-    if (auto encoded = EncodeAssetIndexCache(index, MakeAssetIndexCacheKey(options), bytes);
+    if (auto encoded = EncodeAssetIndexCache(index, MakeAssetIndexCacheKey(options, layout), bytes);
         !encoded) {
         return encoded;
     }

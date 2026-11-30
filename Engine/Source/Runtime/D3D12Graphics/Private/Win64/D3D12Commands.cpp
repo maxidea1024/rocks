@@ -249,6 +249,14 @@ Result<CommandContext*> D3D12Device::BeginPass(const PassDesc& pass) noexcept {
         }
     }
 
+    // 깊이 attachment 상태는 깊이 비트를 포함한 한 상태(DepthAttachmentState)이고 쓰기면
+    // DepthWrite를 포함한다(RenderBase 8절 개정 73).
+    if (hasDepth && DepthAttachmentState(pass.depth) == ResourceAccess::Unknown) {
+        return FailCode<CommandContext*>(ErrorCode::InvalidArgument,
+                                         "depth attachment state must hold a depth access, combine "
+                                         "into one state, and include DepthWrite unless read-only");
+    }
+
     // resolve 대상: MSAA attachment의 1표본 RenderTarget, 같은 형식·크기, view 아님, 겹침 없음.
     for (uint32 index = 0; index < pass.colorCount; ++index) {
         const TextureHandle resolve = pass.colors[index].resolveTarget;
@@ -329,6 +337,7 @@ Result<CommandContext*> D3D12Device::BeginPass(const PassDesc& pass) noexcept {
         const TextureRecord* depth = textures_.Find(pass.depth.texture.slot);
         target_.depth = pass.depth.texture;
         target_.depthReadOnly = pass.depth.readOnly;
+        target_.depthState = DepthAttachmentState(pass.depth);
         target_.depthMip = pass.depth.mipLevel;
         target_.depthSlice = pass.depth.slice;
         // DSV는 칸 하나를 패스마다 그 mip·slice·읽기 전용 여부로 다시 쓴다(OMSetRenderTargets가

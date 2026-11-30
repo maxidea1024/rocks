@@ -29,9 +29,6 @@ constexpr usize IndexPathBytes = 512;
 // 병렬 읽기 batch 하나의 최소 파일 수다(파일 하나는 열기 + 범위 읽기 몇 번 — 분배 비용을 나눈다).
 constexpr usize ScanBatchFiles = 8;
 
-// 마운트 "/Game"의 경로 키다(논리 경로 키의 첫 구성 요소 — 7.1절 1).
-constexpr StringView GameMountKey = "game";
-
 int CompareId(AssetId a, AssetId b) noexcept {
     if (a.value.high != b.value.high) {
         return a.value.high < b.value.high ? -1 : 1;
@@ -191,7 +188,9 @@ Result<void> DiagnoseNeighbors(Span<AssetIndexEntry* const> entries, Span<const 
 
         AssetIndexDiagnostic& diagnostic = diagnostics[diagnostics.Size() - 1];
         diagnostic.asset = entry.id;
+        diagnostic.mount = entry.mount;
         const usize partner = order[before ? position - 1 : position + 1];
+        diagnostic.relatedMount = entries[partner]->mount;
         if (auto assigned =
                 AssignDisplayName(diagnostic.related, entries[partner]->fileName.View());
             !assigned) {
@@ -301,6 +300,19 @@ Result<void> SortByKey(Span<const StringView> names, bool normalizes, Array<Stri
     return Result<void>::Success();
 }
 
+// found·diagnostics의 firstEntry·firstDiagnostic 뒤(이번에 더한 것)에 mount를 찍는다(4.7절).
+void StampMount(AssetMount mount, Array<AssetIndexEntry>& found, usize firstEntry,
+                Array<AssetIndexDiagnostic>& diagnostics, usize firstDiagnostic) noexcept {
+    for (usize at = firstEntry; at < found.Size(); ++at) {
+        found[at].mount = mount;
+    }
+
+    for (usize at = firstDiagnostic; at < diagnostics.Size(); ++at) {
+        diagnostics[at].mount = mount;
+        diagnostics[at].relatedMount = mount;
+    }
+}
+
 } // namespace
 
 void AssetIndexRefresh::Reset() noexcept {
@@ -324,12 +336,12 @@ AssetIndex::AssetIndex(Allocator& allocator, const ProjectLayout& layout,
 // 파일의 진단을 더한다(Rebuild·Refresh 공용). 이름 규칙 위반·패키지 판정·IO 실패는 진단이고 항목을
 // 더하지 않는다. 오류: 할당 실패.
 Result<void> AssetIndex::IndexFile(platform::FileSystem& files, const PackageReadOptions& editor,
-                                   String&& relative, StringView readPath, int64 modifiedTicks,
-                                   Array<AssetIndexEntry>& found,
+                                   AssetMount mount, String&& relative, StringView readPath,
+                                   int64 modifiedTicks, Array<AssetIndexEntry>& found,
                                    Array<AssetIndexDiagnostic>& diagnostics) const noexcept {
-    const StringView content = layout_->ContentDirectory();
+    const StringView content = layout_->ContentDirectory(mount);
     LogicalPathFailure pathFailure;
-    auto path = layout_->TryMakeLogicalPath(relative.View(), &pathFailure);
+    auto path = layout_->TryMakeLogicalPath(mount, relative.View(), &pathFailure);
     if (!path) {
         if (path.Error() == ErrorCode::OutOfMemory) {
             return Result<void>::Failure(path.Error());
@@ -520,8 +532,9 @@ Result<void> AssetIndex::PlanPublish(Span<AssetIndexEntry* const> entries,
         return diagnosed;
     }
 
-    // 진단은 파일 이름 → 코드 → 칸 순이다. 한 이름(파일·디렉터리)의 진단은 (코드, 칸)마다
-    // 하나뿐이라(경로·패키지 판정 진단은 서로 배타이고 그 밖의 항목 진단과도 배타, 항목 진단은
+    // 진단은 마운트 → 파일 이름 → 코드 → 칸 순이다(4.7절 — 다른 마운트의 같은 상대 이름은 다른
+    // 파일이다). 한 (마운트, 이름)(파일·디렉터리)의 진단은 (코드, 칸)마다 하나뿐이라(경로·패키지
+    // 판정 진단은 서로 배타이고 그 밖의 항목 진단과도 배타, 항목 진단은
     // Tags·ImportRecord·Dependencies 칸마다 하나, 같은 id·경로 진단은 각각 하나 — 칸 0) 이 비교가
     // 전순서다.
     const usize diagnosticCount = diagnostics.Size() + plan.neighbors_.Size();
@@ -539,6 +552,10 @@ Result<void> AssetIndex::PlanPublish(Span<AssetIndexEntry* const> entries,
 
     algo::Sort(plan.diagnosticOrder_.View(), [](const AssetIndexDiagnostic* left,
                                                 const AssetIndexDiagnostic* right) noexcept {
+        if (left->mount != right->mount) {
+            return static_cast<uint8>(left->mount) < static_cast<uint8>(right->mount);
+        }
+
         const int name = StringView::CompareBytes(left->fileName.View(), right->fileName.View());
         if (name != 0) {
             return name < 0;
@@ -612,7 +629,7 @@ void AssetIndex::CommitPublish(AssetIndexRefresh& plan) noexcept {
 }
 
 Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetIndexCache& cache,
-                                     const String& relative, int64 modifiedTicks,
+                                     AssetMount mount, const String& relative, int64 modifiedTicks,
                                      Array<AssetIndexEntry>& found) const noexcept {
     // 이름이 캐시에 없으면 읽지 않는다(지문 읽기 비용 없이 부분 읽기로 간다).
     if (cache.Count() == 0) {
@@ -620,7 +637,7 @@ Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetInd
     }
 
     String full(*allocator_);
-    const StringView pieces[] = {layout_->ContentDirectory(), "/", relative.View()};
+    const StringView pieces[] = {layout_->ContentDirectory(mount), "/", relative.View()};
     for (StringView piece : pieces) {
         if (auto appended = full.TryAppend(piece); !appended) {
             return Result<bool>::Failure(appended.Error());
@@ -639,13 +656,13 @@ Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetInd
                    : Result<bool>::Success(false);
     }
 
-    const AssetIndexCacheEntry* cached = cache.Find(relative.View(), fingerprint.Value());
+    const AssetIndexCacheEntry* cached = cache.Find(mount, relative.View(), fingerprint.Value());
     if (cached == nullptr) {
         return Result<bool>::Success(false);
     }
 
     // 논리 경로·key는 캐시에 두지 않고 이름에서 다시 만든다(신뢰하지 않는 입력 — 7.1절 16).
-    auto path = layout_->TryMakeLogicalPath(relative.View());
+    auto path = layout_->TryMakeLogicalPath(mount, relative.View());
     if (!path) {
         return path.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(path.Error())
                                                       : Result<bool>::Success(false);
@@ -718,10 +735,22 @@ Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetInd
 }
 
 Result<void> AssetIndex::ScanTree(platform::FileSystem& files, const PackageReadOptions& editor,
-                                  const AssetIndexCache* cache, StringView start,
+                                  const AssetIndexCache* cache, AssetMount mount, StringView start,
                                   StringView renameTo, Array<AssetIndexEntry>& found,
                                   Array<AssetIndexDiagnostic>& diagnostics) const noexcept {
-    const StringView content = layout_->ContentDirectory();
+    const usize firstEntry = found.Size();
+    const usize firstDiagnostic = diagnostics.Size();
+    auto scanned = ScanTreeIn(files, editor, cache, mount, start, renameTo, found, diagnostics);
+    StampMount(mount, found, firstEntry, diagnostics, firstDiagnostic);
+    return scanned;
+}
+
+Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageReadOptions& editor,
+                                    const AssetIndexCache* cache, AssetMount mount,
+                                    StringView start, StringView renameTo,
+                                    Array<AssetIndexEntry>& found,
+                                    Array<AssetIndexDiagnostic>& diagnostics) const noexcept {
+    const StringView content = layout_->ContentDirectory(mount);
     // 이름 바꾸기(renameTo — 7.1절 17 A2e2): start 아래 이름을 renameTo 아래 이름으로 색인하고
     // 내용은 지금 이름(start 아래)에서 읽는다(이동 전에 준비한다). 이름 앞부분을 바꾼다.
     auto named = [&](StringView relative, Array<char>& out) noexcept -> Result<void> {
@@ -807,7 +836,7 @@ Result<void> AssetIndex::ScanTree(platform::FileSystem& files, const PackageRead
                 return assigned;
             }
 
-            return IndexFile(files, editor, Move(name),
+            return IndexFile(files, editor, mount, Move(name),
                              renameTo.IsEmpty() ? StringView() : full.View(), info.modifiedTicks,
                              found, diagnostics);
         }
@@ -959,12 +988,12 @@ Result<void> AssetIndex::ScanTree(platform::FileSystem& files, const PackageRead
         }
     }
 
-    return ReadCandidates(files, editor, cache, candidates, found, diagnostics);
+    return ReadCandidates(files, editor, cache, mount, candidates, found, diagnostics);
 }
 
 Result<void> AssetIndex::ReadCandidates(platform::FileSystem& files,
                                         const PackageReadOptions& editor,
-                                        const AssetIndexCache* cache,
+                                        const AssetIndexCache* cache, AssetMount mount,
                                         Array<ScanCandidate>& candidates,
                                         Array<AssetIndexEntry>& found,
                                         Array<AssetIndexDiagnostic>& diagnostics) const noexcept {
@@ -983,7 +1012,7 @@ Result<void> AssetIndex::ReadCandidates(platform::FileSystem& files,
             ScanCandidate& candidate = candidates[at];
             ScanSlot& slot = slots[at];
             if (cache != nullptr) {
-                auto reused = IndexCached(files, *cache, candidate.relative,
+                auto reused = IndexCached(files, *cache, mount, candidate.relative,
                                           candidate.modifiedTicks, slot.found);
                 if (!reused) {
                     return reused.Error();
@@ -994,9 +1023,9 @@ Result<void> AssetIndex::ReadCandidates(platform::FileSystem& files,
                 }
             }
 
-            if (auto indexed =
-                    IndexFile(files, editor, Move(candidate.relative), candidate.readPath.View(),
-                              candidate.modifiedTicks, slot.found, slot.diagnostics);
+            if (auto indexed = IndexFile(files, editor, mount, Move(candidate.relative),
+                                         candidate.readPath.View(), candidate.modifiedTicks,
+                                         slot.found, slot.diagnostics);
                 !indexed) {
                 return indexed.Error();
             }
@@ -1056,10 +1085,17 @@ Result<void> AssetIndex::Rebuild(platform::FileSystem& files, const PackageReadO
     editor.expectedKind = PackageKind::Editor;
     // 색인은 형식 판정만 한다(타입 축은 열기가 — 캐시 키에 타입 버전이 없다, 7.1절 16).
     editor.types = nullptr;
-    if (auto scanned =
-            ScanTree(files, editor, cache, StringView(), StringView(), found, diagnostics);
-        !scanned) {
-        return scanned;
+    for (usize index = 0; index < AssetMountCount; ++index) {
+        const AssetMount mount = static_cast<AssetMount>(index);
+        if (!layout_->HasMount(mount)) {
+            continue;
+        }
+
+        if (auto scanned = ScanTree(files, editor, cache, mount, StringView(), StringView(), found,
+                                    diagnostics);
+            !scanned) {
+            return scanned;
+        }
     }
 
     // 게시(같은 id·경로 진단 — 실패하면 비운 색인 그대로).
@@ -1090,10 +1126,69 @@ Result<void> AssetIndex::Rebuild(platform::FileSystem& files, const PackageReadO
     return Result<void>::Success();
 }
 
-Result<void> AssetIndex::Refresh(platform::FileSystem& files, StringView fileName,
+Result<void> AssetIndex::RebuildMount(platform::FileSystem& files,
+                                      const PackageReadOptions& options, AssetMount mount,
+                                      const AssetIndexCache* cache) noexcept {
+    if (!layout_->HasMount(mount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<AssetIndexEntry> found(*allocator_);
+    Array<AssetIndexDiagnostic> diagnostics(*allocator_);
+    PackageReadOptions editor = options;
+    editor.expectedKind = PackageKind::Editor;
+    editor.types = nullptr;
+    if (auto scanned =
+            ScanTree(files, editor, cache, mount, StringView(), StringView(), found, diagnostics);
+        !scanned) {
+        return scanned;
+    }
+
+    Array<AssetIndexEntry*> entryPlaces(*allocator_);
+    Array<AssetIndexDiagnostic*> diagnosticPlaces(*allocator_);
+    if (auto reserved = entryPlaces.TryReserve(entries_.Size() + found.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = diagnosticPlaces.TryReserve(diagnostics_.Size() + diagnostics.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (AssetIndexEntry& entry : entries_) {
+        if (entry.mount != mount) {
+            (void)entryPlaces.TryPushBack(&entry);
+        }
+    }
+
+    for (AssetIndexEntry& entry : found) {
+        (void)entryPlaces.TryPushBack(&entry);
+    }
+
+    for (AssetIndexDiagnostic& diagnostic : diagnostics_) {
+        if (diagnostic.mount != mount && !IsNeighborDiagnostic(diagnostic)) {
+            (void)diagnosticPlaces.TryPushBack(&diagnostic);
+        }
+    }
+
+    for (AssetIndexDiagnostic& diagnostic : diagnostics) {
+        (void)diagnosticPlaces.TryPushBack(&diagnostic);
+    }
+
+    AssetIndexRefresh plan(*allocator_);
+    if (auto planned = PlanPublish(entryPlaces.View(), diagnosticPlaces.View(), plan); !planned) {
+        return planned;
+    }
+
+    CommitPublish(plan);
+    return Result<void>::Success();
+}
+
+Result<void> AssetIndex::Refresh(platform::FileSystem& files, AssetMount mount, StringView fileName,
                                  const PackageReadOptions& options) noexcept {
     AssetIndexRefresh plan(*allocator_);
-    if (auto prepared = PrepareRefresh(files, fileName, StringView(), options, plan); !prepared) {
+    if (auto prepared = PrepareRefresh(files, mount, fileName, StringView(), options, plan);
+        !prepared) {
         return prepared;
     }
 
@@ -1102,11 +1197,22 @@ Result<void> AssetIndex::Refresh(platform::FileSystem& files, StringView fileNam
 }
 
 Result<void> AssetIndex::RereadFile(platform::FileSystem& files, const PackageReadOptions& editor,
-                                    StringView fileName, StringView readPath,
+                                    AssetMount mount, StringView fileName, StringView readPath,
                                     Array<AssetIndexEntry>& found,
                                     Array<AssetIndexDiagnostic>& diagnostics) const noexcept {
+    const usize firstEntry = found.Size();
+    const usize firstDiagnostic = diagnostics.Size();
+    auto reread = RereadFileIn(files, editor, mount, fileName, readPath, found, diagnostics);
+    StampMount(mount, found, firstEntry, diagnostics, firstDiagnostic);
+    return reread;
+}
+
+Result<void> AssetIndex::RereadFileIn(platform::FileSystem& files, const PackageReadOptions& editor,
+                                      AssetMount mount, StringView fileName, StringView readPath,
+                                      Array<AssetIndexEntry>& found,
+                                      Array<AssetIndexDiagnostic>& diagnostics) const noexcept {
     String full(*allocator_);
-    const StringView pieces[] = {layout_->ContentDirectory(), "/", fileName};
+    const StringView pieces[] = {layout_->ContentDirectory(mount), "/", fileName};
     if (readPath.IsEmpty()) {
         for (StringView piece : pieces) {
             if (auto appended = full.TryAppend(piece); !appended) {
@@ -1136,15 +1242,16 @@ Result<void> AssetIndex::RereadFile(platform::FileSystem& files, const PackageRe
         return assigned;
     }
 
-    return IndexFile(files, editor, Move(relative), readPath, info.modifiedTicks, found,
+    return IndexFile(files, editor, mount, Move(relative), readPath, info.modifiedTicks, found,
                      diagnostics);
 }
 
-Result<void> AssetIndex::PrepareRefresh(platform::FileSystem& files, StringView fileName,
-                                        StringView readPath, const PackageReadOptions& options,
+Result<void> AssetIndex::PrepareRefresh(platform::FileSystem& files, AssetMount mount,
+                                        StringView fileName, StringView readPath,
+                                        const PackageReadOptions& options,
                                         AssetIndexRefresh& plan) noexcept {
     plan.Reset();
-    if (fileName.ByteCount() <= EditorPackageExtension.ByteCount() ||
+    if (!layout_->HasMount(mount) || fileName.ByteCount() <= EditorPackageExtension.ByteCount() ||
         !fileName.EndsWith(EditorPackageExtension)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1157,8 +1264,8 @@ Result<void> AssetIndex::PrepareRefresh(platform::FileSystem& files, StringView 
     PackageReadOptions editor = options;
     editor.expectedKind = PackageKind::Editor;
     editor.types = nullptr;
-    if (auto reread =
-            RereadFile(files, editor, fileName, readPath, plan.added_, plan.fileDiagnostics_);
+    if (auto reread = RereadFile(files, editor, mount, fileName, readPath, plan.added_,
+                                 plan.fileDiagnostics_);
         !reread) {
         return reread;
     }
@@ -1179,7 +1286,7 @@ Result<void> AssetIndex::PrepareRefresh(platform::FileSystem& files, StringView 
 
     // 자리 포인터는 확정이 옮길 대상이다(준비는 색인을 바꾸지 않고 가리키기만 한다).
     for (AssetIndexEntry& entry : entries_) {
-        if (!(entry.fileName.View() == fileName)) {
+        if (entry.mount != mount || !(entry.fileName.View() == fileName)) {
             (void)entryPlaces.TryPushBack(&entry);
         }
     }
@@ -1189,7 +1296,8 @@ Result<void> AssetIndex::PrepareRefresh(platform::FileSystem& files, StringView 
     }
 
     for (AssetIndexDiagnostic& diagnostic : diagnostics_) {
-        if (!(diagnostic.fileName.View() == display.View()) && !IsNeighborDiagnostic(diagnostic)) {
+        if ((diagnostic.mount != mount || !(diagnostic.fileName.View() == display.View())) &&
+            !IsNeighborDiagnostic(diagnostic)) {
             (void)diagnosticPlaces.TryPushBack(&diagnostic);
         }
     }
@@ -1218,8 +1326,9 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
                                              const PackageReadOptions& options,
                                              AssetIndexRefresh& plan) noexcept {
     plan.Reset();
-    if (!paths.mayDefer.IsEmpty() &&
-        (paths.mayDefer.Size() != paths.files.Size() || paths.deferred == nullptr)) {
+    if (!layout_->HasMount(paths.mount) ||
+        (!paths.mayDefer.IsEmpty() &&
+         (paths.mayDefer.Size() != paths.files.Size() || paths.deferred == nullptr))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1430,8 +1539,8 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
 
         const usize entriesBefore = plan.added_.Size();
         const usize diagnosticsBefore = plan.fileDiagnostics_.Size();
-        if (auto reread =
-                RereadFile(files, editor, name, StringView(), plan.added_, plan.fileDiagnostics_);
+        if (auto reread = RereadFile(files, editor, paths.mount, name, StringView(), plan.added_,
+                                     plan.fileDiagnostics_);
             !reread) {
             return reread;
         }
@@ -1481,8 +1590,8 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     refreshed.Finish();
     refreshedDisplays.Finish();
     for (StringView root : roots) {
-        if (auto scanned = ScanTree(files, editor, nullptr, root, StringView(), plan.added_,
-                                    plan.fileDiagnostics_);
+        if (auto scanned = ScanTree(files, editor, nullptr, paths.mount, root, StringView(),
+                                    plan.added_, plan.fileDiagnostics_);
             !scanned) {
             return scanned;
         }
@@ -1490,8 +1599,8 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
 
     // 이름 바꾸기: 지금 from의 내용을 to 이름으로 읽는다(이동 전 준비).
     for (const AssetIndexMove& move : paths.moves) {
-        if (auto scanned = ScanTree(files, editor, nullptr, move.from, move.to, plan.added_,
-                                    plan.fileDiagnostics_);
+        if (auto scanned = ScanTree(files, editor, nullptr, paths.mount, move.from, move.to,
+                                    plan.added_, plan.fileDiagnostics_);
             !scanned) {
             return scanned;
         }
@@ -1512,6 +1621,12 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     }
 
     for (AssetIndexEntry& entry : entries_) {
+        // 다른 마운트의 항목은 그대로 둔다(4.7절 4).
+        if (entry.mount != paths.mount) {
+            (void)entryPlaces.TryPushBack(&entry);
+            continue;
+        }
+
         auto key = CompareKey(entry.fileName.View(), normalizes, scratch);
         if (!key) {
             return Result<void>::Failure(key.Error());
@@ -1532,6 +1647,11 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
             continue;
         }
 
+        if (diagnostic.mount != paths.mount) {
+            (void)diagnosticPlaces.TryPushBack(&diagnostic);
+            continue;
+        }
+
         auto key = CompareKey(diagnostic.fileName.View(), normalizes, scratch);
         if (!key) {
             return Result<void>::Failure(key.Error());
@@ -1549,7 +1669,7 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     return PlanPublish(entryPlaces.View(), diagnosticPlaces.View(), plan);
 }
 
-Result<void> AssetIndex::MarkRootLost() noexcept {
+Result<void> AssetIndex::MarkRootLost(AssetMount mount) noexcept {
     Array<AssetIndexDiagnostic> lost(*allocator_);
     if (auto added =
             AddDiagnostic(lost, AssetDiagnosticCode::RootLost, ErrorCode::NotFound, StringView());
@@ -1557,11 +1677,38 @@ Result<void> AssetIndex::MarkRootLost() noexcept {
         return added;
     }
 
-    entries_.Clear();
-    byId_.Clear();
-    byOwner_.Clear();
-    diagnostics_ = Move(lost);
-    ++revision_;
+    lost[0].mount = mount;
+    lost[0].relatedMount = mount;
+    // 다른 마운트의 항목·진단(같은 id·경로 진단은 게시가 다시 만든다)과 RootLost를 게시한다.
+    Array<AssetIndexEntry*> entryPlaces(*allocator_);
+    Array<AssetIndexDiagnostic*> diagnosticPlaces(*allocator_);
+    if (auto reserved = entryPlaces.TryReserve(entries_.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = diagnosticPlaces.TryReserve(diagnostics_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    for (AssetIndexEntry& entry : entries_) {
+        if (entry.mount != mount) {
+            (void)entryPlaces.TryPushBack(&entry);
+        }
+    }
+
+    for (AssetIndexDiagnostic& diagnostic : diagnostics_) {
+        if (diagnostic.mount != mount && !IsNeighborDiagnostic(diagnostic)) {
+            (void)diagnosticPlaces.TryPushBack(&diagnostic);
+        }
+    }
+
+    (void)diagnosticPlaces.TryPushBack(&lost[0]);
+    AssetIndexRefresh plan(*allocator_);
+    if (auto planned = PlanPublish(entryPlaces.View(), diagnosticPlaces.View(), plan); !planned) {
+        return planned;
+    }
+
+    CommitPublish(plan);
     return Result<void>::Success();
 }
 
@@ -1629,9 +1776,24 @@ Result<const AssetIndexEntry*> AssetIndex::FindByPath(const LogicalPath& path) c
 
 Result<void> AssetIndex::ListUnder(StringView directory, bool recursive,
                                    Array<const AssetIndexEntry*>& out) const noexcept {
-    if (directory.ByteCount() == GameMount.ByteCount() &&
-        directory.StartsWith(GameMount, StringComparison::IgnoreAsciiCase)) {
-        return AppendUnder(entries_.View(), GameMountKey, recursive, out);
+    if (directory.IsEmpty()) {
+        for (const AssetIndexEntry& entry : entries_) {
+            if (auto pushed = out.TryPushBack(&entry); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    AssetMount mount = AssetMount::Game;
+    auto isMount = TryParseAssetMount(*allocator_, directory, mount);
+    if (!isMount) {
+        return Result<void>::Failure(isMount.Error());
+    }
+
+    if (isMount.Value()) {
+        return AppendUnder(entries_.View(), AssetMountKey(mount), recursive, out);
     }
 
     auto parsed = ParseLogicalPath(*allocator_, directory);
@@ -1896,6 +2058,7 @@ Result<void> AssetIndex::Verify(TypeRegistry* types,
 
             out[out.Size() - 1].asset = entry.id;
             out[out.Size() - 1].relatedAsset = dependency.asset;
+            out[out.Size() - 1].mount = entry.mount;
         }
     }
 
@@ -1919,6 +2082,7 @@ Result<void> AssetIndex::Verify(TypeRegistry* types,
 
         AssetIndexDiagnostic& orphan = out[out.Size() - 1];
         orphan.asset = entry.id;
+        orphan.mount = entry.mount;
         orphan.relatedAsset = entry.importRecord.owner;
         orphan.detail = static_cast<uint64>(reason);
     }
@@ -1931,7 +2095,11 @@ Result<void> AppendAssetIndexDiagnosticLine(StringBuilderBase& line,
     const char* code = diagnostic.code == AssetDiagnosticCode::None
                            ? ErrorCodeName(diagnostic.error)
                            : AssetDiagnosticName(diagnostic.code);
-    if (auto formatted = line.TryAppendFormat("{}: Content/", code); !formatted) {
+    // `/Engine` 진단은 엔진 Content라 `Engine/Content/`로 적는다(4.7절).
+    if (auto formatted = line.TryAppendFormat(
+            "{}: {}Content/", code,
+            diagnostic.mount == AssetMount::Engine ? StringView("Engine/") : StringView());
+        !formatted) {
         return formatted;
     }
 
@@ -1957,8 +2125,14 @@ Result<void> AppendAssetIndexDiagnosticLine(StringBuilderBase& line,
     case AssetDiagnosticCode::DuplicatePath: {
         auto formatted =
             diagnostic.code == AssetDiagnosticCode::DuplicateAssetId
-                ? line.TryAppendFormat("asset id {} is also in 'Content/", diagnostic.asset)
-                : line.TryAppend("the logical path is also used by 'Content/");
+                ? line.TryAppendFormat("asset id {} is also in '{}Content/", diagnostic.asset,
+                                       diagnostic.relatedMount == AssetMount::Engine
+                                           ? StringView("Engine/")
+                                           : StringView())
+                : line.TryAppendFormat("the logical path is also used by '{}Content/",
+                                       diagnostic.mount == AssetMount::Engine
+                                           ? StringView("Engine/")
+                                           : StringView());
         if (!formatted) {
             return formatted;
         }

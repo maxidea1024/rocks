@@ -115,7 +115,7 @@ Result<void> Widget::SetRenderTransformPivot(Vec2 pivot) noexcept {
 }
 
 Result<void> Widget::SetCursor(input::MouseCursor cursor) noexcept {
-    if (cursor > input::MouseCursor::Wait) {
+    if (cursor > input::LastMouseCursor) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

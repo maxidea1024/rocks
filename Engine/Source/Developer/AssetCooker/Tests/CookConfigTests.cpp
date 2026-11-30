@@ -273,7 +273,10 @@ TEST(CookConfig_SettingsFields) {
         {"Game/A", CookPathKind::Invalid},     {"/Other/A", CookPathKind::Invalid},
         {"/Game//", CookPathKind::Invalid},    {"/Game/A b/", CookPathKind::Invalid},
         {"", CookPathKind::Invalid},           {"/", CookPathKind::Invalid},
-        {"/Other/", CookPathKind::Invalid},
+        {"/Other/", CookPathKind::Invalid},    {"/Engine/", CookPathKind::Directory},
+        {"/ENGINE/", CookPathKind::Directory}, {"/Engine/M/", CookPathKind::Directory},
+        {"/Engine/M", CookPathKind::Asset},    {"/Engine", CookPathKind::Invalid},
+        {"/Engines/", CookPathKind::Invalid},
     };
     for (const PathCase& item : paths) {
         auto kind = ClassifyCookPath(allocator, item.text);

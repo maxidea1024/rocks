@@ -40,8 +40,10 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
     return "Unknown";
 }
 
-void WriteTarget(NuggetKeyWriter& writer,
-                 const material::MaterialTranslationTarget& target) noexcept {
+} // namespace
+
+void WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
+                                    const material::MaterialTranslationTarget& target) noexcept {
     writer.WriteU32(static_cast<uint32>(target.quality));
     writer.WriteBool(target.isMobile);
     writer.WriteBool(target.isPc);
@@ -56,6 +58,8 @@ void WriteTarget(NuggetKeyWriter& writer,
     writer.WriteBool(target.lightBake);
     writer.WriteBool(target.simulateMobileForLowQuality);
 }
+
+namespace {
 
 void WriteFacts(NuggetKeyWriter& writer, const material::MaterialTextureFacts& facts) noexcept {
     writer.WriteU32(static_cast<uint32>(facts.kind));
@@ -418,7 +422,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
         }
     }
 
-    WriteTarget(writer, desc.target);
+    WriteMaterialTranslationTarget(writer, desc.target);
     if (auto attributes = WriteMaterialAttributeSignature(writer, desc.attributes); !attributes) {
         return Result<Sha256Digest>::Failure(attributes.Error());
     }

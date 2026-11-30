@@ -206,13 +206,13 @@ int RunMain(launch::ApplicationContext& context) noexcept {
     ProjectLayout layout(allocator);
     if (!platform::MakeDirectoryTree(platform::PhysicalFileSystem(), arguments[0].Data(),
                                      arguments[0].ByteCount()) ||
-        !layout.Initialize(arguments[0])) {
+        !layout.Initialize(arguments[0], StringView())) {
         fprintf(stderr, "cannot use the project directory\n");
         return 1;
     }
 
     platform::FileSystem& files = platform::PhysicalFileSystem();
-    const StringView content = layout.ContentDirectory();
+    const StringView content = layout.ContentDirectory(AssetMount::Game);
     bool exists = false;
     if (!files.FileExists(content.Data(), content.ByteCount(), exists) || !exists) {
         printf("generating %llu packages...\n", static_cast<unsigned long long>(count));

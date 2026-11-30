@@ -14,17 +14,23 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Physics/HitResult.h>
+#include <World/Physics/QueryFilter.h>
+#include <World/Physics/QueryParams.h>
+#include <World/Physics/WorldCollision.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
+#include <math.h>
 
 // 컴포넌트 에셋 로드 시험이다(Docs/Design/EngineRuntime 33.7절 — PH6c1). 쿠킹 StaticMesh 패키지를
 // 손으로 돌리는 로더 IO·worker 위의 AssetManager로 읽고, World의 ComponentAssetLoader가 메시
@@ -48,6 +54,20 @@ constexpr usize SlotsC = 1;
 constexpr double HalfA = 10.0;
 constexpr double HalfB = 20.0;
 constexpr double HalfC = 30.0;
+// 충돌 시험의 line trace 끝점 높이(메시보다 높고 낮게)와 hit 위치 허용치(Jolt float)다.
+constexpr double TraceHeight = 100.0;
+constexpr double HitTolerance = 1.0e-3;
+// 변환 시험의 회전 반각(라디안 — yaw 45도, pitch 90도)과 쿼터니언 비교 허용치다.
+constexpr double YawHalfRadians = math::DegreesToRadians(22.5);
+constexpr double PitchHalfRadians = math::DegreesToRadians(45.0);
+constexpr double QuatTolerance = 1.0e-12;
+
+bool Near(const Quatd& value, const Quatd& expected) noexcept {
+    return fabs(value.x - expected.x) <= QuatTolerance &&
+           fabs(value.y - expected.y) <= QuatTolerance &&
+           fabs(value.z - expected.z) <= QuatTolerance &&
+           fabs(value.w - expected.w) <= QuatTolerance;
+}
 // 재진입 시험이 통지 안에서 더 요청하는 slot 수다(표 rehash를 일으킬 만큼).
 constexpr uint32 ReentrantSlots = 16;
 
@@ -79,6 +99,21 @@ public:
     }
 
     uint32 renderCreates = 0;
+
+    // 물리가 받을 형상 원소 수다(BuildBodyGeometry 그대로). 원소가 있으면 첫 원소를 first에 쓴다.
+    usize GeometryElements(BodyShapeElement& first) const noexcept {
+        SystemAllocator allocator;
+        BodyGeometry geometry(allocator);
+        if (!BuildBodyGeometry(geometry)) {
+            return 0;
+        }
+
+        if (!geometry.IsEmpty()) {
+            first = geometry.View()[0];
+        }
+
+        return geometry.Size();
+    }
 
 protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override {
@@ -217,7 +252,8 @@ struct LoadRig {
         }
 
         ready = ready && source.Get() != nullptr;
-        loaderTypes[0] = ComponentAssetLoader::Type();
+        subsystemTypes[0] = ComponentAssetLoader::Type();
+        subsystemTypes[1] = PhysicsWorldSubsystem::Type();
     }
 
     ~LoadRig() noexcept {
@@ -258,6 +294,10 @@ struct LoadRig {
                 value.renderData.box.min = Vec3d(-half, -half, -half);
                 value.renderData.box.max = Vec3d(half, half, half);
                 value.renderData.sphereRadius = half;
+                if (!AddCollision(id, half, value.simpleCollision)) {
+                    return false;
+                }
+
                 for (usize index = 0; index < slots; ++index) {
                     if (!registry.AddElement(registry.OwnerAccess(), mesh, value.materialSlots)) {
                         return false;
@@ -285,6 +325,24 @@ struct LoadRig {
         return LoaderPackagePath(path, root, id, added.Value()->packageSha256) &&
                copy.TryAssign(path.View()).IsOk() && paths.TryPushBack(Move(copy)).IsOk() &&
                files.TryPushBack(Move(file)).IsOk();
+    }
+
+    // 메시 단순 충돌이다(PhysicsModule 7.1.26절 시험): A는 ±half 상자, B는 반경 half 구, C는
+    // 실린더 하나(아직 원소로 만들지 않는다 — body 없음·Warning).
+    static bool AddCollision(uint64 id, double half, SimpleCollision& collision) noexcept {
+        if (id == MeshA) {
+            CollisionBox box;
+            box.size = Vec3d(half, half, half) * 2.0;
+            return collision.boxes.TryPushBack(box).IsOk();
+        }
+
+        if (id == MeshB) {
+            CollisionSphere sphere;
+            sphere.radius = static_cast<float>(half);
+            return collision.spheres.TryPushBack(sphere).IsOk();
+        }
+
+        return collision.cylinders.TryPushBack(CollisionCylinder{}).IsOk();
     }
 
     // 세 메시를 쓰고 AssetManager를 시작한다.
@@ -327,15 +385,15 @@ struct LoadRig {
     }
 
     // Game World를 만들고 시작한다. withLoader면 ComponentAssetLoader를 넣고, bind면 manager에
-    // 묶는다.
-    bool StartWorld(bool withLoader = true, bool bind = true) noexcept {
+    // 묶는다. withPhysics면 물리 장면(PhysicsWorldSubsystem)도 넣는다(loader와 함께만).
+    bool StartWorld(bool withLoader = true, bool bind = true, bool withPhysics = false) noexcept {
         WorldDesc desc;
         desc.name = "MeshLoads";
         desc.context = {0x4d4c4f4144ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = WorldKind::Game;
         if (withLoader) {
-            desc.subsystems = Span<const WorldSubsystemType>(loaderTypes, 1);
+            desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, withPhysics ? 2 : 1);
         }
 
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -443,6 +501,33 @@ struct LoadRig {
         return viewed ? viewed.Value() : MeshView{};
     }
 
+    // 컴포넌트가 물리에 줄 형상 원소 수다(RenderProbeMesh만 — 첫 원소를 first에).
+    usize Elements(ObjectHandle component, BodyShapeElement& first) noexcept {
+        auto counted =
+            world->With<RenderProbeMesh>(component, [&](RenderProbeMesh& target) noexcept {
+                return target.GeometryElements(first);
+            });
+        return counted ? counted.Value() : 0;
+    }
+
+    // 컴포넌트에 물리 body가 있는지다.
+    bool HasBody(ObjectHandle component) noexcept {
+        auto body =
+            world->With<StaticMeshComponent>(component, [](StaticMeshComponent& target) noexcept {
+                return !target.PhysicsBody().IsNull();
+            });
+        return body && body.Value();
+    }
+
+    // 원점 위에서 아래로 line trace해 가장 가까운 hit를 쓴다(정적·동적 object type).
+    bool TraceDown(HitResult& hit) noexcept {
+        const QueryFilter filter =
+            QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic) |
+                                       CollisionObjectTypeBit(CollisionChannel::WorldDynamic));
+        return LineTraceFirst(*world, Vec3d(0.0, 0.0, TraceHeight), Vec3d(0.0, 0.0, -TraceHeight),
+                              filter, QueryParams{}, hit);
+    }
+
     bool Playing(ObjectHandle actor) noexcept {
         auto state = world->GetActorState(actor);
         return state && state.Value() == ActorState::Playing;
@@ -480,7 +565,8 @@ struct LoadRig {
     TestLoaderWorker worker;
     AssetManagerConfig managerConfig;
     UniquePtr<AssetManager> manager;
-    WorldSubsystemType loaderTypes[1];
+    // [0] loader, [1] 물리 장면(StartWorld의 withPhysics).
+    WorldSubsystemType subsystemTypes[2];
     UniquePtr<World> world;
     bool ready = false;
 };
@@ -756,6 +842,113 @@ TEST(MeshLoad_CopyMarksRenderState) {
     REQUIRE(rig.SetMesh(mesh, 0));
     REQUIRE(rig.world->Tick(FrameSeconds));
     CHECK(creates() == registered + 2);
+}
+
+// PhysicsModule 7.1.26절: 메시 단순 충돌이 UE 생성 순서(구·상자·캡슐·테이퍼드 캡슐)와 값으로
+// 원소가 된다. convex·실린더는 미룬 수로 센다. 다시 읽으면 앞 값을 비운다.
+TEST(MeshCollision_ReadConvertsSimpleShapes) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    mesh.complexity = CollisionComplexity::SimpleAsComplex;
+    // 넣는 순서를 원소 순서와 다르게 해 종류별 순서임을 본다.
+    CollisionTaperedCapsule tapered;
+    tapered.center = Vec3d(0.0, 0.0, 5.0);
+    tapered.radius0 = 2.0f;
+    tapered.radius1 = 3.0f;
+    tapered.length = 10.0f;
+    tapered.collisionEnabled = CollisionEnabled::QueryOnly;
+    REQUIRE(mesh.simpleCollision.taperedCapsules.TryPushBack(tapered));
+    CollisionCapsule capsule;
+    capsule.radius = 4.0f;
+    capsule.length = 6.0f;
+    capsule.rotation = Rotator<double>(90.0, 0.0, 0.0);
+    capsule.contributeToMass = false;
+    REQUIRE(mesh.simpleCollision.capsules.TryPushBack(capsule));
+    CollisionBox box;
+    box.center = Vec3d(1.0, 2.0, 3.0);
+    box.rotation = Rotator<double>(0.0, 45.0, 0.0);
+    box.size = Vec3d(2.0, 4.0, 6.0);
+    REQUIRE(mesh.simpleCollision.boxes.TryPushBack(box));
+    CollisionSphere sphere;
+    sphere.center = Vec3d(7.0, 0.0, 0.0);
+    sphere.radius = 5.0f;
+    REQUIRE(mesh.simpleCollision.spheres.TryPushBack(sphere));
+    REQUIRE(mesh.simpleCollision.cylinders.TryPushBack(CollisionCylinder{}));
+
+    StaticMeshLoadInfo info(allocator);
+    REQUIRE(ReadStaticMeshLoadInfo(mesh, info));
+    REQUIRE(info.collisionElements.Size() == 4);
+    const BodyShapeElement& first = info.collisionElements[0];
+    CHECK(first.kind == BodyGeometryKind::Sphere && first.radius == 5.0 &&
+          first.center == Vec3d(7.0, 0.0, 0.0));
+    const BodyShapeElement& second = info.collisionElements[1];
+    CHECK(second.kind == BodyGeometryKind::Box && second.halfExtent == Vec3d(1.0, 2.0, 3.0) &&
+          second.center == Vec3d(1.0, 2.0, 3.0));
+    // yaw 45도 = Z축 회전(UE FRotator::Quaternion — Z = sin(22.5도), W = cos(22.5도)).
+    CHECK(Near(second.rotation, Quatd(0.0, 0.0, sin(YawHalfRadians), cos(YawHalfRadians))));
+    // 캡슐 반높이는 반구 포함(6/2 + 4)이다.
+    const BodyShapeElement& third = info.collisionElements[2];
+    CHECK(third.kind == BodyGeometryKind::Capsule && third.radius == 4.0 &&
+          third.halfHeight == 7.0 && !third.contributeToMass);
+    // pitch 90도 = Y축 회전(UE FRotator::Quaternion — Y = −sin(45도), W = cos(45도)).
+    CHECK(Near(third.rotation, Quatd(0.0, -sin(PitchHalfRadians), 0.0, cos(PitchHalfRadians))));
+    // 테이퍼드 캡슐 반높이는 (10 + 2 + 3)/2다.
+    const BodyShapeElement& fourth = info.collisionElements[3];
+    CHECK(fourth.kind == BodyGeometryKind::TaperedCapsule && fourth.radius == 2.0 &&
+          fourth.radius1 == 3.0 && fourth.halfHeight == 7.5 &&
+          fourth.center == Vec3d(0.0, 0.0, 5.0));
+    CHECK(fourth.collisionEnabled == CollisionEnabled::QueryOnly && fourth.contributeToMass);
+    CHECK(info.deferredConvexes == 0 && info.deferredCylinders == 1);
+    CHECK(info.complexity == CollisionComplexity::SimpleAsComplex);
+
+    StaticMesh empty(allocator);
+    REQUIRE(ReadStaticMeshLoadInfo(empty, info));
+    CHECK(info.collisionElements.IsEmpty() && info.deferredCylinders == 0);
+    CHECK(info.complexity == CollisionComplexity::Default);
+}
+
+// PhysicsModule 7.1.26절: 물리 장면 World에서 로드 대기 동안 형상 원소·body가 없고, 통지 뒤 사본
+// 원소(BuildBodyGeometry)로 body가 생겨 line trace가 맞는다. 다른 메시로 바꾸면 통지 전 body가
+// 없어지고 뒤에 새 형상이 된다. 지원 원소가 없는 메시는 body가 없고 미룬 형상 Warning이 하나다.
+// 메시를 비우면 원소·body가 없다.
+TEST(MeshCollision_LoadCreatesAndReplacesBody) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshA, actor, mesh));
+    HitResult hit;
+    BodyShapeElement first;
+    CHECK(rig.Elements(mesh, first) == 0);
+    CHECK(!rig.HasBody(mesh) && !rig.TraceDown(hit));
+
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Elements(mesh, first) == 1);
+    CHECK(first.kind == BodyGeometryKind::Box && first.halfExtent == Vec3d(HalfA, HalfA, HalfA));
+    CHECK(rig.HasBody(mesh));
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(fabs(hit.location.z - HalfA) <= HitTolerance && hit.component == mesh);
+
+    REQUIRE(rig.SetMesh(mesh, MeshB));
+    CHECK(!rig.HasBody(mesh) && !rig.TraceDown(hit));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(fabs(hit.location.z - HalfB) <= HitTolerance);
+
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.SetMesh(mesh, MeshC));
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && !rig.HasBody(mesh) && !rig.TraceDown(hit));
+    CHECK(rig.Elements(mesh, first) == 0);
+    CHECK(logs.Warnings() == before + 1);
+
+    REQUIRE(rig.SetMesh(mesh, MeshB));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.HasBody(mesh));
+    REQUIRE(rig.SetMesh(mesh, 0));
+    CHECK(rig.Elements(mesh, first) == 0 && !rig.HasBody(mesh) && !rig.TraceDown(hit));
 }
 
 } // namespace static_mesh_load_tests_file
