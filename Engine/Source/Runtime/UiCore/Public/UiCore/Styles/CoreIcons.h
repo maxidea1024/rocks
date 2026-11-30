@@ -43,5 +43,23 @@ inline constexpr VectorImageKey WindowClose = VectorImageKey::FromPath("CoreWidg
 inline constexpr VectorImageKey WindowExitFullscreen =
     VectorImageKey::FromPath("CoreWidgets/Window/ExitFullscreen");
 inline constexpr VectorImageKey RocksLogo = VectorImageKey::FromPath("Common/RocksLogo");
+inline constexpr VectorImageKey Plus = VectorImageKey::FromPath("Common/Plus");
+inline constexpr VectorImageKey Delete = VectorImageKey::FromPath("Common/Delete");
+inline constexpr VectorImageKey Recent = VectorImageKey::FromPath("Common/Recent");
+// 색 선택 아이콘이다(Docs/Design/UiToolkit 25.2절 — UE ColorPicker.EyeDropperLarge·ModeWheel·
+// ModeSpectrum·ColorThemes·ColorThemesSmall·ColorThemesOff, 사각형 모드는 Rocks 추가).
+inline constexpr VectorImageKey ColorPickerEyeDropper =
+    VectorImageKey::FromPath("ColorPicker/EyeDropper");
+inline constexpr VectorImageKey ColorPickerModeWheel =
+    VectorImageKey::FromPath("ColorPicker/ModeWheel");
+inline constexpr VectorImageKey ColorPickerModeSpectrum =
+    VectorImageKey::FromPath("ColorPicker/ModeSpectrum");
+inline constexpr VectorImageKey ColorPickerModeSquare =
+    VectorImageKey::FromPath("ColorPicker/ModeSquare");
+inline constexpr VectorImageKey ColorThemes = VectorImageKey::FromPath("ColorPicker/ColorThemes");
+inline constexpr VectorImageKey ColorThemesSmall =
+    VectorImageKey::FromPath("ColorPicker/ColorThemesSmall");
+inline constexpr VectorImageKey ColorThemesOff =
+    VectorImageKey::FromPath("ColorPicker/ColorThemesOff");
 
 } // namespace rocks::ui::icons

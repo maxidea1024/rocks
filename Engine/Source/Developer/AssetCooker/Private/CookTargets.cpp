@@ -12,20 +12,16 @@ bool AssetIdLess(AssetId left, AssetId right) noexcept {
     return GuidLess(left.value, right.value);
 }
 
-// 경로 항목 하나의 판정이다(비교 키 — 에셋은 일치, 디렉터리는 접두, 마운트는 전체).
+// 경로 항목 하나의 판정이다(비교 키 — 에셋은 일치, 디렉터리는 접두, 마운트는 그 마운트 키 접두 —
+// `/Game/`은 `/Engine` 에셋을 걸지 않는다, Docs/Design/AssetSystem 4.7절).
 struct PathMatcher {
     explicit PathMatcher(Allocator& allocator) noexcept : key(allocator) {
     }
 
     String key;
     CookPathKind kind = CookPathKind::Invalid;
-    bool everything = false;
 
     bool Matches(StringView entryKey) const noexcept {
-        if (everything) {
-            return true;
-        }
-
         if (kind == CookPathKind::Asset) {
             return entryKey == key.View();
         }
@@ -50,9 +46,16 @@ Result<void> MakeMatcher(Allocator& allocator, StringView text, PathMatcher& out
     out.kind = kind.Value();
     const bool directory = kind.Value() == CookPathKind::Directory;
     const StringView path = directory ? StringView(text.Data(), text.ByteCount() - 1) : text;
-    if (directory && EqualsIgnoringAsciiCase(path, GameMount)) {
-        out.everything = true;
-        return Result<void>::Success();
+    if (directory) {
+        AssetMount mount = AssetMount::Game;
+        auto isMount = TryParseAssetMount(allocator, path, mount);
+        if (!isMount) {
+            return Result<void>::Failure(isMount.Error());
+        }
+
+        if (isMount.Value()) {
+            return out.key.TryAssign(AssetMountKey(mount));
+        }
     }
 
     auto parsed = ParseLogicalPath(allocator, path, nullptr);

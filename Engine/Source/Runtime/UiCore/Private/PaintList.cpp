@@ -21,6 +21,7 @@ Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
             disabled_ && !disabledExempt_ ? opacity_ * DisabledEffectOpacity : opacity_;
         clipped.color.a *= opacity;
         clipped.outlineColor.a *= opacity;
+        clipped.endColor.a *= opacity;
     }
 
     if (!clips_.IsEmpty()) {
@@ -122,6 +123,59 @@ SliceAxis Slice(float length, float original, float before, float after, float u
 }
 
 } // namespace
+
+Result<void> PaintList::TryAddGradient(const Geometry& geometry, Span<const GradientStop> stops,
+                                       GradientAxis axis, Vec4 cornerRadius, int32 layer) noexcept {
+    const Vec2 size = geometry.size;
+    if (stops.Size() < 2 || axis == GradientAxis::None || !size.IsFinite() || size.x < 0 ||
+        size.y < 0 || !cornerRadius.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize i = 0; i < stops.Size(); ++i) {
+        const GradientStop& stop = stops[i];
+        if (!math::IsFinite(stop.position) || stop.position < 0 || stop.position > 1 ||
+            !stop.color.IsFinite() || (i > 0 && stop.position < stops[i - 1].position)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const bool horizontal = axis == GradientAxis::Horizontal;
+    const float length = horizontal ? size.x : size.y;
+    const bool rounded = cornerRadius != Vec4{};
+    for (usize i = 1; i < stops.Size(); ++i) {
+        const float from = stops[i - 1].position;
+        const float to = stops[i].position;
+        if (to <= from) {
+            continue;
+        }
+
+        PaintBox box;
+        box.layer = layer;
+        box.color = stops[i - 1].color;
+        box.endColor = stops[i].color;
+        box.gradientAxis = axis;
+        const Vec2 offset = horizontal ? Vec2{from * length, 0} : Vec2{0, from * length};
+        const Vec2 extent =
+            horizontal ? Vec2{(to - from) * length, size.y} : Vec2{size.x, (to - from) * length};
+        box.geometry = geometry.MakeChild(extent, {1, 0, 0, 1, offset.x, offset.y}, {}, {});
+        if (rounded) {
+            // 칸마다 전체 모양의 UV 구간이다(둥근 상자 자르기와 같은 방식 — 25.2절).
+            box.roundedBox = true;
+            box.roundedSize = size;
+            box.cornerRadius = cornerRadius;
+            box.uvStart = horizontal ? Vec2{from, 0} : Vec2{0, from};
+            box.uvEnd = horizontal ? Vec2{to, 1} : Vec2{1, to};
+        }
+
+        auto added = TryAddBox(box);
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 Result<void> PaintList::TryAddBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
                                     int32 layer) noexcept {
@@ -389,6 +443,7 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes) noexcept {
         if (box.operation == PaintOperation::Draw) {
             box.color.a *= opacity_;
             box.outlineColor.a *= opacity_;
+            box.endColor.a *= opacity_;
         }
 
         if (clips_.IsEmpty()) {

@@ -3,19 +3,16 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialParameterDefaults.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/NodePropertyReader.h>
 #include <Platform/Memory.h>
 
-// 쿠킹 파라미터 표다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계).
+// 쿠킹 파라미터 표다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계·리뷰 반영).
 namespace rocks::detail {
 
 namespace {
-
-using material::IrParameterOrigin;
-using material::MaterialParameterMetadata;
-using material::ParameterKey;
 
 bool SameBits(double left, double right) noexcept {
     uint64 leftBits = 0;
@@ -23,45 +20,6 @@ bool SameBits(double left, double right) noexcept {
     platform::MemoryCopy(&leftBits, &left, sizeof(double));
     platform::MemoryCopy(&rightBits, &right, sizeof(double));
     return leftBits == rightBits;
-}
-
-// 두 키의 순서다(소유 → parameterId → scope 종류 → layer → 경로 사전 순).
-int32 CompareKeys(const ParameterKey& left, const ParameterKey& right) noexcept {
-    const auto compare = [](Guid a, Guid b) noexcept {
-        return GuidLess(a, b) ? -1 : (GuidLess(b, a) ? 1 : 0);
-    };
-
-    if (int32 order = compare(left.ownerAssetId.value, right.ownerAssetId.value); order != 0) {
-        return order;
-    }
-
-    if (int32 order = compare(left.parameterId, right.parameterId); order != 0) {
-        return order;
-    }
-
-    if (left.scope.kind != right.scope.kind) {
-        return static_cast<uint8>(left.scope.kind) < static_cast<uint8>(right.scope.kind) ? -1 : 1;
-    }
-
-    if (int32 order = compare(left.scope.layer, right.scope.layer); order != 0) {
-        return order;
-    }
-
-    const usize shared = left.scope.callPath.Size() < right.scope.callPath.Size()
-                             ? left.scope.callPath.Size()
-                             : right.scope.callPath.Size();
-    for (usize index = 0; index < shared; ++index) {
-        if (int32 order = compare(left.scope.callPath[index], right.scope.callPath[index]);
-            order != 0) {
-            return order;
-        }
-    }
-
-    if (left.scope.callPath.Size() != right.scope.callPath.Size()) {
-        return left.scope.callPath.Size() < right.scope.callPath.Size() ? -1 : 1;
-    }
-
-    return 0;
 }
 
 // 출처의 소유 그래프다(루트는 null 소유).
@@ -79,9 +37,16 @@ const nodegraph::GraphDocument* OwnerDocument(const ParameterTableInputs& inputs
     return material != nullptr ? material->document : nullptr;
 }
 
-// 노드 하나의 hook 값이다(파라미터 노드가 아니면 false).
+// 출처의 소유 에셋이다(루트 그래프는 쿠킹 대상).
+AssetId OwnerAsset(const ParameterTableInputs& inputs, Guid owner) noexcept {
+    return owner == Guid{} ? inputs.rootAsset : AssetId{owner};
+}
+
+// 노드 하나의 hook 값이다(파라미터 hook이 없는 노드면 false). 파라미터 노드의 속성이나 hook을 읽지
+// 못하면 조용히 건너뛰지 않고 InvalidArgument다(할당 실패는 그대로).
 Result<bool> ReadNode(const ParameterTableInputs& inputs, const nodegraph::GraphNode& node,
-                      Allocator& scratch, MaterialParameterMetadata& out) noexcept {
+                      AssetId owner, Allocator& scratch,
+                      material::MaterialParameterMetadata& out) noexcept {
     const material::MaterialNodeDefinition* definition = inputs.catalog->Find(node.type);
     if (definition == nullptr || definition->parameterValue == nullptr) {
         return Result<bool>::Success(false);
@@ -90,14 +55,26 @@ Result<bool> ReadNode(const ParameterTableInputs& inputs, const nodegraph::Graph
     auto reader = material::NodePropertyReader::Open(scratch, node.properties.bytes.View(),
                                                      definition->propertiesSchema());
     if (!reader) {
-        return reader.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(reader.Error())
-                                                        : Result<bool>::Success(false);
+        if (reader.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(reader.Error());
+        }
+
+        Log::Error(LogMaterialCook,
+                   "The properties of parameter node {Node} in {Owner} cannot be read ({Error})",
+                   node.id, owner, reader.Error());
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto read = definition->parameterValue(reader.Value(), out);
     if (!read) {
-        return read.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(read.Error())
-                                                      : Result<bool>::Success(false);
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            return read;
+        }
+
+        Log::Error(LogMaterialCook,
+                   "The parameter value of node {Node} in {Owner} cannot be read ({Error})",
+                   node.id, owner, read.Error());
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
     return read;
@@ -106,104 +83,205 @@ Result<bool> ReadNode(const ParameterTableInputs& inputs, const nodegraph::Graph
 } // namespace
 
 ParameterTable::ParameterTable(Allocator& allocator) noexcept
-    : allocator_(&allocator), entries_(allocator) {
+    : allocator_(&allocator), entries_(allocator), scans_(allocator) {
 }
 
-usize ParameterTable::Find(const ParameterKey& key) const noexcept {
-    for (usize index = 0; index < entries_.Size(); ++index) {
-        if (CompareKeys(entries_[index].key, key) == 0) {
-            return index;
+usize ParameterTable::LowerBound(AssetId owner, Guid parameterId, material::ParameterScopeKind kind,
+                                 Guid layer, Span<const Guid> callPath) const noexcept {
+    usize low = 0;
+    usize high = entries_.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (material::CompareParameterKeyParts(entries_[middle].key, owner, parameterId, kind,
+                                               layer, callPath) < 0) {
+            low = middle + 1;
+        } else {
+            high = middle;
         }
     }
 
-    return entries_.Size();
+    return low;
 }
 
-Result<bool> ParameterTable::Merge(Entry&& entry) noexcept {
-    const usize at = Find(entry.key);
-    if (at == entries_.Size()) {
-        if (auto pushed = entries_.TryPushBack(Move(entry)); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
+Result<const ParameterTable::DocumentScan*>
+ParameterTable::Scan(const ParameterTableInputs& inputs, const nodegraph::GraphDocument& document,
+                     AssetId owner) noexcept {
+    using ScanResult = Result<const DocumentScan*>;
+    for (const DocumentScan& scan : scans_) {
+        if (scan.document == &document) {
+            return ScanResult::Success(&scan);
+        }
+    }
+
+    DocumentScan scan(*allocator_);
+    scan.document = &document;
+    SystemAllocator scratch;
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            material::MaterialParameterMetadata metadata;
+            auto read = ReadNode(inputs, node, owner, scratch, metadata);
+            if (!read) {
+                return ScanResult::Failure(read.Error());
+            }
+
+            if (!read.Value()) {
+                continue;
+            }
+
+            NodeValue value(*allocator_);
+            value.parameterId = metadata.parameterId;
+            if (auto assigned = value.name.TryAssign(metadata.name); !assigned) {
+                return ScanResult::Failure(assigned.Error());
+            }
+
+            value.type = metadata.type;
+            value.primitiveDataIndex = metadata.primitiveDataIndex;
+            value.texture = metadata.texture;
+            // custom primitive data 기본값도 번역과 같은 함수를 거친다.
+            double defaults[material::MaxIrComponents] = {};
+            value.node = node.id;
+            value.curve = metadata.atlasCurve;
+            value.atlas = metadata.atlas;
+            value.curveMissing = !material::ResolveParameterDefaults(
+                metadata, inputs.sources->FindCurveAtlas(metadata.atlas), defaults);
+
+            for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+                value.defaults[index] = defaults[index];
+            }
+
+            // parameterId 순 삽입(같은 id는 뒤에 — 합치기가 순서와 무관하다).
+            usize at = scan.nodes.Size();
+            while (at > 0 && GuidLess(value.parameterId, scan.nodes[at - 1].parameterId)) {
+                --at;
+            }
+
+            if (auto inserted = scan.nodes.TryInsert(Move(value), at); !inserted) {
+                return ScanResult::Failure(inserted.Error());
+            }
+        }
+    }
+
+    if (auto pushed = scans_.TryPushBack(Move(scan)); !pushed) {
+        return ScanResult::Failure(pushed.Error());
+    }
+
+    return ScanResult::Success(&scans_[scans_.Size() - 1]);
+}
+
+Result<bool> ParameterTable::Merge(const ParameterTableInputs& inputs, const NodeValue& node,
+                                   AssetId owner, material::ParameterScopeKind kind, Guid layer,
+                                   Span<const Guid> callPath) noexcept {
+    if (node.curveMissing) {
+        Log::Error(LogMaterialCook,
+                   "Material {Asset}: the curve {Curve} of parameter node {Node} in {Owner} is not "
+                   "in the curve atlas {Atlas}",
+                   inputs.rootAsset, node.curve, node.node, owner, node.atlas);
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize at = LowerBound(owner, node.parameterId, kind, layer, callPath);
+    if (at == entries_.Size() ||
+        material::CompareParameterKeyParts(entries_[at].key, owner, node.parameterId, kind, layer,
+                                           callPath) != 0) {
+        Entry entry(*allocator_);
+        entry.key.ownerAssetId = owner;
+        entry.key.parameterId = node.parameterId;
+        entry.key.scope.kind = kind;
+        entry.key.scope.layer = layer;
+        if (auto copied = entry.key.scope.callPath.TryAppend(callPath); !copied) {
+            return Result<bool>::Failure(copied.Error());
+        }
+
+        if (auto assigned = entry.name.TryAssign(node.name.View()); !assigned) {
+            return Result<bool>::Failure(assigned.Error());
+        }
+
+        entry.type = node.type;
+        entry.primitiveDataIndex = node.primitiveDataIndex;
+        entry.texture = node.texture;
+        for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+            entry.defaults[index] = node.defaults[index];
+        }
+
+        if (auto inserted = entries_.TryInsert(Move(entry), at); !inserted) {
+            return Result<bool>::Failure(inserted.Error());
         }
 
         return Result<bool>::Success(false);
     }
 
-    const Entry& existing = entries_[at];
-    bool same = existing.type == entry.type &&
-                NameTextEquals(existing.name.View(), entry.name.View()) &&
-                existing.primitiveDataIndex == entry.primitiveDataIndex &&
-                existing.texture == entry.texture;
+    Entry& existing = entries_[at];
+    bool same =
+        existing.type == node.type && NameTextEquals(existing.name.View(), node.name.View()) &&
+        existing.primitiveDataIndex == node.primitiveDataIndex && existing.texture == node.texture;
     for (usize index = 0; same && index < material::MaterialParameterComponents; ++index) {
-        same = SameBits(existing.defaults[index], entry.defaults[index]);
+        same = SameBits(existing.defaults[index], node.defaults[index]);
     }
 
-    return Result<bool>::Success(!same);
-}
-
-Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
-                                       const IrParameterOrigin& origin) noexcept {
-    const nodegraph::GraphDocument* document = OwnerDocument(inputs, origin.owner);
-    if (document == nullptr) {
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    if (!same) {
+        Log::Error(LogMaterialCook,
+                   "Material {Asset}: parameter {Parameter} ({Name}, owned by {Owner}) has nodes "
+                   "with different types, names or default values",
+                   inputs.rootAsset, node.parameterId, node.name.View(), owner);
+        return Result<bool>::Success(true);
     }
 
-    // 소유 그래프의 같은 parameterId 파라미터 노드를 모두 읽어 하나의 항목으로 합친다(다르면 충돌).
-    SystemAllocator scratch;
-    bool found = false;
-    bool conflict = false;
-    for (const nodegraph::Graph& graph : document->graphs) {
-        for (const nodegraph::GraphNode& node : graph.nodes) {
-            MaterialParameterMetadata metadata;
-            auto read = ReadNode(inputs, node, scratch, metadata);
-            if (!read) {
-                return Result<bool>::Failure(read.Error());
-            }
-
-            if (!read.Value() || !(metadata.parameterId == origin.parameterId)) {
-                continue;
-            }
-
-            Entry entry(*allocator_);
-            entry.key.ownerAssetId =
-                origin.owner == Guid{} ? inputs.rootAsset : AssetId{origin.owner};
-            entry.key.parameterId = origin.parameterId;
-            entry.key.scope.kind = origin.scope;
-            entry.key.scope.layer = origin.layer;
-            if (auto copied = entry.key.scope.callPath.TryAppend(origin.callPath.View()); !copied) {
-                return Result<bool>::Failure(copied.Error());
-            }
-
-            if (auto assigned = entry.name.TryAssign(metadata.name); !assigned) {
-                return Result<bool>::Failure(assigned.Error());
-            }
-
-            entry.type = metadata.type;
-            entry.primitiveDataIndex = metadata.primitiveDataIndex;
-            entry.texture = metadata.texture;
-            double defaults[material::MaxIrComponents] = {};
-            if (!material::ResolveParameterDefaults(
-                    metadata, inputs.sources->FindCurveAtlas(metadata.atlas), defaults)) {
-                // 커브가 atlas에 없다(번역이 오류로 냈을 입력 — 적중이면 atlas 행이 키에 들어
-                // 같은 결과였다).
-                conflict = true;
-            }
-
-            for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
-                entry.defaults[index] = defaults[index];
-            }
-
-            found = true;
-            auto merged = Merge(Move(entry));
-            if (!merged) {
-                return merged;
-            }
-
-            conflict = conflict || merged.Value();
+    // 대소문자만 다른 이름은 byte 순으로 작은 쪽이다(노드 저장 순서와 무관하게).
+    if (StringView::CompareBytes(node.name.View(), existing.name.View()) < 0) {
+        if (auto assigned = existing.name.TryAssign(node.name.View()); !assigned) {
+            return Result<bool>::Failure(assigned.Error());
         }
     }
 
-    if (!found) {
+    return Result<bool>::Success(false);
+}
+
+Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
+                                       const material::IrParameterOrigin& origin) noexcept {
+    const AssetId owner = OwnerAsset(inputs, origin.owner);
+    const nodegraph::GraphDocument* document = OwnerDocument(inputs, origin.owner);
+    if (document == nullptr) {
+        Log::Error(LogMaterialCook,
+                   "Material {Asset}: the graph of parameter owner {Owner} is not among the "
+                   "gathered sources",
+                   inputs.rootAsset, owner);
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto scanned = Scan(inputs, *document, owner);
+    if (!scanned) {
+        return Result<bool>::Failure(scanned.Error());
+    }
+
+    // 소유 그래프의 같은 parameterId 파라미터 노드를 모두 하나의 항목으로 합친다(다르면 충돌).
+    const Array<NodeValue>& nodes = scanned.Value()->nodes;
+    usize low = 0;
+    usize high = nodes.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (GuidLess(nodes[middle].parameterId, origin.parameterId)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    bool conflict = false;
+    usize at = low;
+    for (; at < nodes.Size() && nodes[at].parameterId == origin.parameterId; ++at) {
+        auto merged =
+            Merge(inputs, nodes[at], owner, origin.scope, origin.layer, origin.callPath.View());
+        if (!merged) {
+            return merged;
+        }
+
+        conflict = conflict || merged.Value();
+    }
+
+    if (at == low) {
+        Log::Error(LogMaterialCook,
+                   "Material {Asset}: no parameter node {Parameter} ({Name}) in {Owner}",
+                   inputs.rootAsset, origin.parameterId, origin.name.View(), owner);
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -211,49 +289,32 @@ Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
 }
 
 Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs) noexcept {
-    SystemAllocator scratch;
     bool conflict = false;
-    const auto scan = [&](const nodegraph::GraphDocument& document, AssetId owner) noexcept {
-        for (const nodegraph::Graph& graph : document.graphs) {
-            for (const nodegraph::GraphNode& node : graph.nodes) {
-                MaterialParameterMetadata metadata;
-                auto read = ReadNode(inputs, node, scratch, metadata);
-                if (!read) {
-                    return Result<void>::Failure(read.Error());
-                }
+    const auto add = [&](const nodegraph::GraphDocument& document, AssetId owner) noexcept {
+        auto scanned = Scan(inputs, document, owner);
+        if (!scanned) {
+            return Result<void>::Failure(scanned.Error());
+        }
 
-                if (!read.Value() ||
-                    metadata.primitiveDataIndex == material::NoPrimitiveDataIndex) {
-                    continue;
-                }
-
-                Entry entry(*allocator_);
-                entry.key.ownerAssetId = owner;
-                entry.key.parameterId = metadata.parameterId;
-                if (auto assigned = entry.name.TryAssign(metadata.name); !assigned) {
-                    return assigned;
-                }
-
-                entry.type = metadata.type;
-                entry.primitiveDataIndex = metadata.primitiveDataIndex;
-                for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
-                    entry.defaults[index] = metadata.defaults[index];
-                }
-
-                auto merged = Merge(Move(entry));
-                if (!merged) {
-                    return Result<void>::Failure(merged.Error());
-                }
-
-                conflict = conflict || merged.Value();
+        for (const NodeValue& node : scanned.Value()->nodes) {
+            if (node.primitiveDataIndex == material::NoPrimitiveDataIndex) {
+                continue;
             }
+
+            auto merged = Merge(inputs, node, owner, material::ParameterScopeKind::Global, Guid{},
+                                Span<const Guid>());
+            if (!merged) {
+                return Result<void>::Failure(merged.Error());
+            }
+
+            conflict = conflict || merged.Value();
         }
 
         return Result<void>::Success();
     };
 
-    if (auto scanned = scan(*inputs.root, inputs.rootAsset); !scanned) {
-        return Result<bool>::Failure(scanned.Error());
+    if (auto added = add(*inputs.root, inputs.rootAsset); !added) {
+        return Result<bool>::Failure(added.Error());
     }
 
     for (usize index = 0; index < inputs.sources->GraphCount(); ++index) {
@@ -262,39 +323,26 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
             continue;
         }
 
-        if (auto scanned = scan(*snapshot.document, AssetId{snapshot.asset}); !scanned) {
-            return Result<bool>::Failure(scanned.Error());
+        if (auto added = add(*snapshot.document, AssetId{snapshot.asset}); !added) {
+            return Result<bool>::Failure(added.Error());
         }
     }
 
     return Result<bool>::Success(conflict);
 }
 
-void ParameterTable::Sort() noexcept {
-    for (usize index = 1; index < entries_.Size(); ++index) {
-        for (usize at = index; at > 0 && CompareKeys(entries_[at].key, entries_[at - 1].key) < 0;
-             --at) {
-            Entry swap = Move(entries_[at]);
-            entries_[at] = Move(entries_[at - 1]);
-            entries_[at - 1] = Move(swap);
-        }
-    }
-}
-
 uint32 ParameterTable::IndexOf(const ParameterTableInputs& inputs,
-                               const IrParameterOrigin& origin) const noexcept {
-    SystemAllocator scratch;
-    ParameterKey key(scratch);
-    key.ownerAssetId = origin.owner == Guid{} ? inputs.rootAsset : AssetId{origin.owner};
-    key.parameterId = origin.parameterId;
-    key.scope.kind = origin.scope;
-    key.scope.layer = origin.layer;
-    if (!key.scope.callPath.TryAppend(origin.callPath.View())) {
+                               const material::IrParameterOrigin& origin) const noexcept {
+    const AssetId owner = OwnerAsset(inputs, origin.owner);
+    const usize at =
+        LowerBound(owner, origin.parameterId, origin.scope, origin.layer, origin.callPath.View());
+    if (at == entries_.Size() || material::CompareParameterKeyParts(
+                                     entries_[at].key, owner, origin.parameterId, origin.scope,
+                                     origin.layer, origin.callPath.View()) != 0) {
         return material::NoMaterialReference;
     }
 
-    const usize at = Find(key);
-    return at == entries_.Size() ? material::NoMaterialReference : static_cast<uint32>(at);
+    return static_cast<uint32>(at);
 }
 
 Guid ParameterTable::DefaultTexture(uint32 index) const noexcept {

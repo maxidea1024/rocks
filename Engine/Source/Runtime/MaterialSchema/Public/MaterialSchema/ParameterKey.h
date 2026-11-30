@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
@@ -47,5 +48,22 @@ struct ParameterKey {
     ROCKS_PROPERTY() Guid parameterId;
     ROCKS_PROPERTY() ParameterScope scope;
 };
+
+// 두 키의 순서다(소유 에셋 → parameterId → scope 종류 → layer → callPath 사전 순, 앞부분이 같으면
+// 짧은 쪽 먼저 — Guid는 GuidLess). 쿠킹 파라미터 표(Material::parameters)가 이 순으로 정렬되고
+// 유일하다(로드 검증 ValidateMaterialParameterTable, 12.8절 MS3d3). 음수면 left가 앞, 0이면 같다.
+ROCKS_MATERIALSCHEMA_API int32 CompareParameterKeys(const ParameterKey& left,
+                                                    const ParameterKey& right) noexcept;
+
+// key와 부품으로 준 키의 순서다(CompareParameterKeys(key, 부품 키)와 같다 — 키 사본을 만들지 않고
+// 표를 이진 탐색할 때).
+//
+// 사용 예:
+//   const int32 order = CompareParameterKeyParts(entry.key, owner, parameterId, kind, layer,
+//                                                callPath.View());
+ROCKS_MATERIALSCHEMA_API int32 CompareParameterKeyParts(const ParameterKey& key, AssetId owner,
+                                                        Guid parameterId, ParameterScopeKind kind,
+                                                        Guid layer,
+                                                        Span<const Guid> callPath) noexcept;
 
 } // namespace rocks::material

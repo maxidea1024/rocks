@@ -2,6 +2,7 @@
 
 #include "ControlBatch.h"
 
+#include <Audio/AudioPlatformData.h>
 #include <Base/Types.h>
 #include <Config/CVarHandle.h>
 #include <Core/Diagnostics/LogCategory.h>
@@ -26,6 +27,17 @@ inline constexpr int32 DefaultStreamCacheKilobytes = 65536;
 inline constexpr int32 MaxStreamCacheKilobytes = 4 * 1024 * 1024;
 inline constexpr uint64 BytesPerKilobyte = 1024;
 inline constexpr uint64 ChunksPerStream = 2;
+
+// 청크 캐시 상한 byte다(3.46.4절 Boot 검사): 설정 KB가 재생마다 청크 둘(지금 + 다음, 쿠킹 목표
+// AudioTargetChunkBytes)을 두지 못하면 그 최소값으로 올리고 raised를 참으로 둔다. 목표보다 큰
+// 단위가 있는 청크는 이를 넘을 수 있지만 재생 얻기의 초과 할당이 흡수한다.
+inline uint64 ChunkCacheLimitBytes(int32 kilobytes, uint32 maxStreams, bool& raised) noexcept {
+    const uint64 requested = static_cast<uint64>(kilobytes < 0 ? 0 : kilobytes) * BytesPerKilobyte;
+    const uint64 minimum =
+        static_cast<uint64>(maxStreams) * ChunksPerStream * audio::AudioTargetChunkBytes;
+    raised = requested < minimum;
+    return raised ? minimum : requested;
+}
 
 // audio.mixer.samplerate의 범위(0 = 장치 기본)다.
 inline constexpr uint32 MinMixerSampleRateSetting = 8000;

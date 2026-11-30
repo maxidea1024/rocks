@@ -20,6 +20,9 @@ struct AudioPlatformDataOptions {
     uint32 targetChunkBytes = TargetChunkBytes;
     // 첫 청크 목표다. 0이면 targetChunkBytes다(UE ZerothChunkSize에 해당 — 상주 첫 청크를 작게).
     uint32 firstChunkBytes = 0;
+    // 첫 청크가 덮을 출력 frame 수다(0이면 없음 — 3.46.10절). 첫 청크는 codec frame 합이
+    // encoderDelay + firstChunkFrames 이상이 되는 첫 단위 경계에서 끝난다(byte 목표가 먼저면 그쪽).
+    uint32 firstChunkFrames = 0;
     // loop 구간(유효 frame 기준, loopEnd 0이면 없음)이다.
     uint64 loopStart = 0;
     uint64 loopEnd = 0;

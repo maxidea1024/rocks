@@ -12,8 +12,8 @@
 // FMaterialInstanceBasePropertyOverrides —
 // RE/Public/Materials/MaterialInstanceBasePropertyOverrides.h:12–141, UMaterialInstance
 // BlendableLocationOverride·BlendablePriorityOverride). UE의 bOverride_* bool과 값 짝을 Optional
-// 하나로 둔다. 값이 있으면 덮는다. 덮으면 static 변형이 생기고 실행 중 인스턴스는 덮을 수
-// 없다(4.2절).
+// 하나로 둔다. 값이 있으면 덮는다. 변형을 만드는 칸(HasStaticPermutationOverrides)을 덮으면
+// static 변형이 생긴다. 실행 중 인스턴스는 덮을 수 없다(4.2절).
 namespace rocks::material {
 
 ROCKS_STRUCT()
@@ -52,7 +52,21 @@ struct MaterialTraitOverrides {
     ROCKS_PROPERTY() Array<Name> addedVertexInputs;
     ROCKS_PROPERTY() Array<Name> removedVertexInputs;
 
-    // 덮는 칸이 하나라도 있는가(있으면 static 변형이다 — UE BasePropertyOverridesHash, 9.5절).
+    // static 변형을 만드는 칸을 덮는가(UE HasOverridenBaseProperties의 11칸 —
+    // MaterialInstance.cpp:5170–5191, 9.5절·12.8절 MS3d3). maxWorldPositionOffset·displacement·
+    // surfaceCacheSharing·blendable 둘은 값만 덮고 변형을 만들지 않는다. UE는 부모와 값이 다를
+    // 때만 세지만 부모 값 대조는 부모 사슬 평탄화가 생기는 MS6에서 한다.
+    bool HasStaticPermutationOverrides() const noexcept {
+        return blendMode.HasValue() || shadingModel.HasValue() || twoSided.HasValue() ||
+               thinSurface.HasValue() || ditheredLodTransition.HasValue() ||
+               castDynamicShadowAsMasked.HasValue() || outputTranslucentVelocity.HasValue() ||
+               hasPixelAnimation.HasValue() || enableTessellation.HasValue() ||
+               opacityMaskClipValue.HasValue() || !addedVertexInputs.IsEmpty() ||
+               !removedVertexInputs.IsEmpty();
+    }
+
+    // 덮는 칸이 하나라도 있는가(값만 덮는 칸 포함 — static 변형 판정은
+    // HasStaticPermutationOverrides).
     bool HasOverrides() const noexcept {
         return opacityMaskClipValue.HasValue() || blendMode.HasValue() || shadingModel.HasValue() ||
                ditheredLodTransition.HasValue() || castDynamicShadowAsMasked.HasValue() ||

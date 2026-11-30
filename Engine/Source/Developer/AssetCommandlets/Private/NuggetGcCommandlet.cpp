@@ -105,7 +105,8 @@ Result<int32> RunNuggetGcCommand(void* context, Span<const StringView> args,
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, NuggetGcName, parsed.project, layout, failure)) {
+    if (!OpenProject(output, allocator, NuggetGcName, parsed.project, command.engineDirectory,
+                     layout, failure)) {
         return failure;
     }
 

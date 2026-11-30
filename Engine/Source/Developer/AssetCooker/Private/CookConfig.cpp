@@ -96,8 +96,16 @@ Result<Sha256Digest> HashReflected(const CookConfigContext& context, const T& va
 Result<CookPathKind> ClassifyCookPath(Allocator& allocator, StringView text) noexcept {
     const bool directory = text.EndsWith("/", StringComparison::CaseSensitive);
     const StringView path = directory ? StringView(text.Data(), text.ByteCount() - 1) : text;
-    if (directory && EqualsIgnoringAsciiCase(path, GameMount)) {
-        return Result<CookPathKind>::Success(CookPathKind::Directory);
+    if (directory) {
+        AssetMount mount = AssetMount::Game;
+        auto isMount = TryParseAssetMount(allocator, path, mount);
+        if (!isMount) {
+            return Result<CookPathKind>::Failure(isMount.Error());
+        }
+
+        if (isMount.Value()) {
+            return Result<CookPathKind>::Success(CookPathKind::Directory);
+        }
     }
 
     auto parsed = ParseLogicalPath(allocator, path, nullptr);

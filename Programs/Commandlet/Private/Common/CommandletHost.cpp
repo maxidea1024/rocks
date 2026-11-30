@@ -250,8 +250,47 @@ Result<int32> RunCookWithShaderStage(void* context, Span<const StringView> args,
 // 명령을 등록하고 실행한다. 명령의 Log 호출은 Launch가 설치한 도구 로그로 간다(명령이 로그를
 // 남기지 않으면 출력은 그대로다). 설정 문맥과 명령의 작업 메모리는 allocator(실행 진입점의 범용
 // 할당자)에서 나온다 — core-check만 자기 SystemAllocator를 만든다(그 명령이 점검하는 대상이다).
-int Run(Span<const StringView> args, CommandletOutput output, Allocator& allocator,
+int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allocator,
         ModuleLoader& modules) noexcept {
+    // 공통 옵션 `--engine-dir=<경로>`는 어느 자리에 있어도 명령보다 먼저 프로세스 전역 엔진
+    // 디렉터리 재정의로 건다(Docs/Design/AssetSystem 4.7절 1 — 설정 부팅·셰이더·콘텐츠가 모두 같은
+    // 엔진을 본다). 명령에는 넘기지 않는다.
+    constexpr StringView EngineDirectoryOption = "--engine-dir=";
+    Array<StringView> filtered(allocator);
+    if (!filtered.TryReserve(rawArgs.Size())) {
+        if (output.write) {
+            (void)output.write(output.context, CommandletStream::Error,
+                               "out of memory while reading the command line\n");
+        }
+
+        return 1;
+    }
+
+    for (const StringView arg : rawArgs) {
+        if (!arg.StartsWith(EngineDirectoryOption)) {
+            (void)filtered.TryPushBack(arg);
+            continue;
+        }
+
+        const StringView directory = arg.SliceBytes(
+            EngineDirectoryOption.ByteCount(), arg.ByteCount() - EngineDirectoryOption.ByteCount());
+        if (directory.IsEmpty() || !SetEngineDirectoryOverride(directory)) {
+            if (output.write) {
+                char message[96] = {};
+                const int written =
+                    snprintf(message, sizeof(message),
+                             "--engine-dir needs a directory path of at most %zu bytes\n",
+                             static_cast<size_t>(MaxEngineDirectoryOverrideBytes));
+                (void)output.write(
+                    output.context, CommandletStream::Error,
+                    StringView(message, written > 0 ? static_cast<usize>(written) : 0));
+            }
+
+            return 2;
+        }
+    }
+
+    const Span<const StringView> args = filtered.View();
     HostSettings settings(allocator);
     AssetCommandContext assetContext{&allocator, &modules};
     // 제품 임포터(텍스처·사운드)·예약 인자 번역기다(Docs/Design/AssetSystem 12.12절, AudioSystem

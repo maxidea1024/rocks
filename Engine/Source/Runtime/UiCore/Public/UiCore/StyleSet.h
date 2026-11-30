@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <UiCore/Styles/ButtonStyle.h>
 #include <UiCore/Styles/CheckBoxStyle.h>
+#include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/ComboBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
 #include <UiCore/Styles/MenuBarStyle.h>
@@ -89,6 +90,8 @@ public:
     Result<void> SetValue(StringView name, const SliderStyle& value) noexcept;
     const SliderStyle* FindValue(StringView name, const SliderStyle*) const noexcept;
     Result<void> SetValue(StringView name, const SpinBoxStyle& value) noexcept;
+    Result<void> SetValue(StringView name, const ColorPickerStyle& value) noexcept;
+    const ColorPickerStyle* FindValue(StringView name, const ColorPickerStyle*) const noexcept;
     const SpinBoxStyle* FindValue(StringView name, const SpinBoxStyle*) const noexcept;
     Result<void> SetValue(StringView name, const TableRowStyle& value) noexcept;
     const TableRowStyle* FindValue(StringView name, const TableRowStyle*) const noexcept;
@@ -135,6 +138,7 @@ private:
     Array<Entry<ScrollBarStyle>> scrollBars_;
     Array<Entry<SliderStyle>> sliders_;
     Array<Entry<SpinBoxStyle>> spinBoxes_;
+    Array<Entry<ColorPickerStyle>> colorPickers_;
     Array<Entry<TableRowStyle>> tableRows_;
     Array<Entry<TextStyle>> texts_;
     Array<Entry<ToolTipStyle>> toolTips_;

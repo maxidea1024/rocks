@@ -73,7 +73,7 @@ struct ImportScene {
     }
 
     static StringView Initialized(ProjectLayout& layout, const TempProject& project) noexcept {
-        return layout.Initialize(project.Root()) ? layout.Root() : project.Root();
+        return layout.Initialize(project.Root(), StringView()) ? layout.Root() : project.Root();
     }
 
     AssetServiceConfig Config(AssetEnv& env) noexcept {
@@ -2453,7 +2453,7 @@ TEST(AssetImport_RealDisk) {
     TempProject project("import-disk");
     REQUIRE(project.made);
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     String sourcePath(env.allocator);
     REQUIRE(sourcePath.TryAppend(layout.Root()) && sourcePath.TryAppend("/Rock.trock"));
     {
