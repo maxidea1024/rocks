@@ -6,6 +6,7 @@
 - [10.2 A4 구현 세부](10.2-A4Details.ko.md)
 - [10.3 A4f 셰이더 라이브러리 연동 설계](10.3-ShaderLibrary.ko.md)
 - [10.3.1 A4f 구현 세부](10.3.1-A4fDetails.ko.md)
+- [10.4 엔진 필수 에셋 쿠킹(EC2)](10.4-EngineContent.ko.md)
 
 - `TargetProfile`(엔진 `Engine/Config/TargetProfiles/<id>.json` + 프로젝트 재정의): id, 그래픽 backend, 형식 지원 표(비압축, 블록 압축 지원 = 이번에는 없음), LOD 그룹 표(12.4.5절), bulk 정렬. 엔진 기본: `Windows`, `Android`(형식 표만, 그래픽 backend 후속). JSON은 리플렉션 공용 codec `ReflectionText`(struct 멤버 병합, Map은 선택 `MergeByKey` — ReflectionExtensions 10.4절)로 읽고, 프로젝트 재정의를 그룹 단위로 덮는 방식은 A4가 고른다.
 - `CookSettings`(`Config/CookSettings.json`): AlwaysCook·NeverCook(경로·디렉터리), PrimaryAsset 규칙(타입 → 디렉터리), `CookSoftReferences`. 같은 codec으로 읽는다. bundle은 규칙이 아니라 PrimaryAsset의 Soft 참조 필드 지정자에서 온다(저장 때 색인 태그 — 10.2절 결정 9, 2026-11-23 교차 검증으로 고침).

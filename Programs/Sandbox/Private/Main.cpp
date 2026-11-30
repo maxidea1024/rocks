@@ -64,6 +64,7 @@ int Usage() noexcept {
     fprintf(stderr,
             "usage: Sandbox [--self-test] [--gpu-validation] | --engine-shader-self-test | "
             "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
+            "--renderer-self-test | "
             "--splash-self-test | "
             "--audio-tone [--seconds N] | "
             "--engine [--window] [--frames N] "
@@ -134,6 +135,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool cookedShaders = false;
     bool textures = false;
     bool shaderReload = false;
+    bool rendererPasses = false;
     bool framesGiven = false;
     bool audioTone = false;
     bool splashSelfTest = false;
@@ -163,6 +165,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             textures = true;
         } else if (Is(argument, "--shader-reload-self-test")) {
             shaderReload = true;
+        } else if (Is(argument, "--renderer-self-test")) {
+            rendererPasses = true;
         } else if (Is(argument, "--gpu-validation")) {
             gpuValidation = true;
         } else if (Is(argument, "--window")) {
@@ -218,12 +222,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                                      static_cast<rocks::uint32>(toneSeconds));
     }
 
-    if (engineShaders || cookedShaders || textures || shaderReload) {
+    if (engineShaders || cookedShaders || textures || shaderReload || rendererPasses) {
         const sandbox::GraphicsSelfTestScope scope =
-            engineShaders   ? sandbox::GraphicsSelfTestScope::EngineShaders
-            : cookedShaders ? sandbox::GraphicsSelfTestScope::CookedShaders
-            : shaderReload  ? sandbox::GraphicsSelfTestScope::ShaderReload
-                            : sandbox::GraphicsSelfTestScope::Textures;
+            engineShaders    ? sandbox::GraphicsSelfTestScope::EngineShaders
+            : cookedShaders  ? sandbox::GraphicsSelfTestScope::CookedShaders
+            : shaderReload   ? sandbox::GraphicsSelfTestScope::ShaderReload
+            : rendererPasses ? sandbox::GraphicsSelfTestScope::Renderer
+                             : sandbox::GraphicsSelfTestScope::Textures;
         return sandbox::RunGraphicsSelfTest(context.DefaultAllocator(), context.Modules(), false,
                                             scope);
     }

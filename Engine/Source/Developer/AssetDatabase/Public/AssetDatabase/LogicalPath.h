@@ -13,8 +13,8 @@
 // 규칙(판정 순서대로 — 앞 단계 위반이 이긴다):
 //   1. 비지 않고 '/'로 시작한다. '\'는 쓸 수 없다(구분자는 '/'만).
 //   2. 빈 구성 요소('//')와 끝 '/'가 없다. 구성 요소는 둘 이상이다(마운트 + 이름).
-//   3. 첫 구성 요소는 등록된 마운트다(지금은 `/Game` 하나 — 대소문자 무시로 맞추고 표기는 마운트의
-//      철자로 바꾼다. UE FPackageName 마운트처럼).
+//   3. 첫 구성 요소는 등록된 마운트다(`/Game`·`/Engine` — 4.7절. 대소문자 무시로 맞추고 표기는
+//      마운트의 철자로 바꾼다. UE FPackageName 마운트처럼).
 //   4. 나머지 구성 요소마다 NFC로 정규화한 뒤 Core 이름 구성 요소 규칙(ValidateNameComponent — 1–64
 //      byte, L*·N*·M*·'_'·'-', 첫 문자 L*·N*, Default_Ignorable·Windows 예약 이름 거부)을 지킨다.
 //      그래서 '.'·'..'·공백·구두점은 들어갈 수 없다.
@@ -35,6 +35,33 @@ namespace rocks {
 inline constexpr usize MaxLogicalPathBytes = 256;
 // 프로젝트 콘텐츠 마운트다(UE `/Game/` → 프로젝트 Content).
 inline constexpr StringView GameMount = "/Game";
+// 엔진 콘텐츠 마운트다(UE `/Engine/` → 엔진 Content — Docs/Design/AssetSystem 4.7절).
+inline constexpr StringView EngineMount = "/Engine";
+
+// 마운트다(4.2·4.7절). 값은 마운트 표의 순서다(ProjectLayout·색인이 마운트마다 루트를 둔다).
+enum class AssetMount : uint8 {
+    Game = 0,
+    Engine = 1
+};
+
+// 마운트 수다.
+inline constexpr usize AssetMountCount = 2;
+
+// 마운트 표기("/Game"·"/Engine")다.
+constexpr StringView AssetMountName(AssetMount mount) noexcept {
+    return mount == AssetMount::Engine ? EngineMount : GameMount;
+}
+
+// 마운트의 비교 키("game"·"engine" — LogicalPath::Key의 첫 구성 요소)다.
+constexpr StringView AssetMountKey(AssetMount mount) noexcept {
+    return mount == AssetMount::Engine ? StringView("engine") : StringView("game");
+}
+
+// text가 마운트 이름(앞 '/' 포함 — "/Game"·"/engine", 비교는 ParseLogicalPath 3번 규칙과 같은
+// caseless 키 — allocator는 긴 입력의 키 저장소)이면 out에 그 마운트를 쓰고 참이다. 오류: 할당
+// 실패(잘못된 UTF-8은 거짓).
+ROCKS_ASSETDATABASE_API Result<bool> TryParseAssetMount(Allocator& allocator, StringView text,
+                                                        AssetMount& out) noexcept;
 
 // ParseLogicalPath가 거부한 사유다(규칙 번호 순).
 enum class LogicalPathError : uint8 {
@@ -83,8 +110,14 @@ public:
         return key_.View();
     }
 
-    // 마운트("/Game")다.
+    // 마운트 표기("/Game"·"/Engine")다.
     StringView Mount() const noexcept;
+
+    // 마운트다.
+    AssetMount GetMount() const noexcept {
+        return mount_;
+    }
+
     // 마운트 뒤 상대 부분("Dir/Name")이다.
     StringView Relative() const noexcept;
     // 마지막 구성 요소("Name")다.
@@ -107,6 +140,7 @@ private:
     String text_;
     String key_;
     usize mountBytes_ = 0;
+    AssetMount mount_ = AssetMount::Game;
 };
 
 // text를 규칙대로 검사·정규화한다. 오류: 규칙 위반 InvalidArgument(failure에 사유), 할당 실패는 그

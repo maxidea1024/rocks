@@ -134,7 +134,9 @@ struct HashScene {
     }
 
     static StringView Initialized(ProjectLayout& layout) noexcept {
-        return layout.Initialize(MemoryRoot) ? layout.ContentDirectory() : StringView(MemoryRoot);
+        return layout.Initialize(MemoryRoot, StringView())
+                   ? layout.ContentDirectory(AssetMount::Game)
+                   : StringView(MemoryRoot);
     }
 
     static PackageReadOptions ReadOptions() noexcept {
@@ -155,8 +157,8 @@ struct HashScene {
     platform::FileInfo StatOf(Allocator& allocator, StringView relative) noexcept {
         platform::FileInfo info;
         String path(allocator);
-        const bool built = path.TryAppend(layout.ContentDirectory()) && path.TryAppend("/") &&
-                           path.TryAppend(relative);
+        const bool built = path.TryAppend(layout.ContentDirectory(AssetMount::Game)) &&
+                           path.TryAppend("/") && path.TryAppend(relative);
         CHECK(built && files.Stat(path.View().Data(), path.View().ByteCount(), info));
         return info;
     }

@@ -36,10 +36,10 @@ namespace {
 constexpr uint64 TaggedId = 2950;
 constexpr uint64 BadTagsId = 2951;
 // 캐시 헤더 배치(시험 쪽 독립 정의 — 구현과 같아야 한다).
-constexpr usize HeaderBytes = 164;
-constexpr usize CountAt = 120;
-constexpr usize BodyBytesAt = 124;
-constexpr usize BodyDigestAt = 132;
+constexpr usize HeaderBytes = 196;
+constexpr usize CountAt = 152;
+constexpr usize BodyBytesAt = 156;
+constexpr usize BodyDigestAt = 164;
 constexpr usize ReservedAt = 53;
 constexpr usize NormalizesAt = 52;
 constexpr usize DigestBytes = 32;
@@ -71,7 +71,7 @@ struct CacheScene {
 
     // layout을 root로 초기화하고 절대 루트를 준다(메모리 파일 시스템의 경로가 배치와 같게).
     static StringView Initialized(ProjectLayout& layout, const TempProject& root) noexcept {
-        return layout.Initialize(root.Root()) ? layout.Root() : root.Root();
+        return layout.Initialize(root.Root(), StringView()) ? layout.Root() : root.Root();
     }
 
     static Span<const uint8> JunkBytes() noexcept {
@@ -153,6 +153,8 @@ bool Patch(Array<uint8>& bytes, StringView needle, StringView replacement) noexc
 
 // 시험 쪽 항목 작성기다(형식을 구현과 따로 쓴다 — 손상 모양을 정확히 만든다).
 struct EntrySpec {
+    // 마운트 byte다(4.7절 — schemaVersion 5).
+    uint8 mount = 0;
     StringView name = "A.rasset";
     uint8 readOnly = 0;
     // 콘텐츠 해시 칸이다(10.2절 A4b — schemaVersion 3).
@@ -187,6 +189,7 @@ void WriteSpecText(ByteWriter& writer, StringView text) noexcept {
 }
 
 void WriteEntry(ByteWriter& writer, const EntrySpec& spec) noexcept {
+    writer.WriteU8(spec.mount);
     if (spec.rawName) {
         writer.WriteU32LE(1);
         writer.WriteU8(spec.rawNameByte);
@@ -259,6 +262,7 @@ Array<uint8> MakeCache(Allocator& allocator, const AssetIndexCacheKey& key,
     writer.WriteU8(key.normalizesNames ? 1 : 0);
     writer.WriteZeros(3);
     writer.WriteBytes(Span<const uint8>(key.customVersions.bytes, DigestBytes));
+    writer.WriteBytes(Span<const uint8>(key.roots.bytes, DigestBytes));
     writer.WriteZeros(DigestBytes);
     writer.WriteU32LE(countOverride != 0 ? countOverride : static_cast<uint32>(entries.Size()));
     writer.WriteU64LE(0);
@@ -319,7 +323,8 @@ TEST(AssetIndexCache_RoundTripsAndReuses) {
     CHECK(cache.ToolBuildId() == build::ToolBuildId());
     for (usize index = 0; index < plain.Count(); ++index) {
         const AssetIndexEntry& entry = plain.At(index);
-        const AssetIndexCacheEntry* cached = cache.Find(entry.fileName.View(), entry.fingerprint);
+        const AssetIndexCacheEntry* cached =
+            cache.Find(AssetMount::Game, entry.fileName.View(), entry.fingerprint);
         if (entry.fileName.View() == "BadTags.rasset") {
             CHECK(cached == nullptr);
             continue;
@@ -346,10 +351,10 @@ TEST(AssetIndexCache_RoundTripsAndReuses) {
             CHECK(cached->exportTypes[at] == entry.exportTypes[at]);
         }
 
-        CHECK(cache.Find(entry.fileName.View(), PackageFingerprint{}) == nullptr);
+        CHECK(cache.Find(AssetMount::Game, entry.fileName.View(), PackageFingerprint{}) == nullptr);
     }
 
-    CHECK(cache.Find("Missing.rasset", PackageFingerprint{}) == nullptr);
+    CHECK(cache.Find(AssetMount::Game, "Missing.rasset", PackageFingerprint{}) == nullptr);
     AssetIndex reused(env.allocator, scene.layout);
     REQUIRE(reused.Rebuild(scene.files, options, &cache));
     CHECK(SameIndex(plain, reused));
@@ -430,7 +435,7 @@ TEST(AssetIndexCache_KeyAxes) {
     auto accepted = cache.Parse(bytes.View(), base);
     REQUIRE(accepted && accepted.Value());
     CHECK(cache.Count() == 1);
-    AssetIndexCacheKey keys[8] = {base, base, base, base, base, base, base, base};
+    AssetIndexCacheKey keys[9] = {base, base, base, base, base, base, base, base, base};
     ++keys[0].formatVersion;
     ++keys[1].schemaVersion;
     ++keys[2].semanticVersion;
@@ -439,6 +444,7 @@ TEST(AssetIndexCache_KeyAxes) {
     ++keys[5].compatibleMinor;
     keys[6].customVersions.bytes[0] ^= 1;
     keys[7].normalizesNames = !keys[7].normalizesNames;
+    keys[8].roots.bytes[0] ^= 1;
     for (const AssetIndexCacheKey& key : keys) {
         auto rejected = cache.Parse(bytes.View(), key);
         CHECK(rejected && !rejected.Value() && cache.Count() == 0);
@@ -560,7 +566,8 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
                     {EntrySpec{}, "tag key too long"},
                     {EntrySpec{}, "tag value too long"},
                     {EntrySpec{}, "output count"},
-                    {EntrySpec{}, "hasContentHash 2"}};
+                    {EntrySpec{}, "hasContentHash 2"},
+                    {EntrySpec{}, "mount 2"}};
     cases[0].spec.rawName = true;
     cases[0].spec.rawNameByte = 0xff;
     cases[1].spec.name = "";
@@ -597,6 +604,7 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
     cases[19].spec.present = 1;
     cases[19].spec.outputCount = static_cast<uint32>(MaxImportOutputs + 1);
     cases[20].spec.hasContentHash = 2;
+    cases[21].spec.mount = static_cast<uint8>(AssetMountCount);
     for (const Case& item : cases) {
         const Array<uint8> bytes =
             MakeCache(env.allocator, key, Span<const EntrySpec>(&item.spec, 1));
@@ -616,6 +624,18 @@ TEST(AssetIndexCache_RejectsUntrustedInput) {
     CHECK(rejects(MakeCache(env.allocator, key, same)));
     const EntrySpec reversed[] = {second, EntrySpec{}};
     CHECK(rejects(MakeCache(env.allocator, key, reversed)));
+    // 순서는 (마운트, 이름)이다: 이름이 앞서도 마운트가 크면 뒤다. 다른 마운트의 같은 이름은
+    // 받는다.
+    EntrySpec engineFirst;
+    engineFirst.mount = static_cast<uint8>(AssetMount::Engine);
+    const EntrySpec mountReversed[] = {engineFirst, second};
+    CHECK(rejects(MakeCache(env.allocator, key, mountReversed)));
+    const EntrySpec mountOrdered[] = {second, engineFirst};
+    auto acceptedMounts = cache.Parse(MakeCache(env.allocator, key, mountOrdered).View(), key);
+    CHECK(acceptedMounts && acceptedMounts.Value() && cache.At(1).mount == AssetMount::Engine);
+    const EntrySpec sameNameMounts[] = {EntrySpec{}, engineFirst};
+    auto acceptedSame = cache.Parse(MakeCache(env.allocator, key, sameNameMounts).View(), key);
+    CHECK(acceptedSame && acceptedSame.Value() && cache.Count() == 2);
     Array<uint8> trailing = MakeCache(env.allocator, key, Span<const EntrySpec>(&full, 1));
     REQUIRE(trailing.TryPushBack(0));
     Resign(trailing);
@@ -762,7 +782,7 @@ TEST(AssetIndexCache_WriteFailures) {
 
     test::NFailAllocator failing(env.allocator);
     ProjectLayout failingLayout(failing);
-    REQUIRE(failingLayout.Initialize(scene.root.Root()));
+    REQUIRE(failingLayout.Initialize(scene.root.Root(), StringView()));
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         scene.files.Remove("Intermediate/AssetIndex.cache");
@@ -868,7 +888,8 @@ TEST(AssetIndexCache_ReuseEdges) {
     REQUIRE(EncodeAssetIndexCache(fromForged, key, again));
     AssetIndexCache reread(env.allocator);
     REQUIRE(reread.Parse(again.View(), key));
-    const AssetIndexCacheEntry* forgedEntry = reread.Find("Base.rasset", base->fingerprint);
+    const AssetIndexCacheEntry* forgedEntry =
+        reread.Find(AssetMount::Game, "Base.rasset", base->fingerprint);
     REQUIRE(forgedEntry != nullptr);
     CHECK(forgedEntry->readOnly && forgedEntry->dependencies.Size() == 1 &&
           forgedEntry->dependencies[0].required);
@@ -1080,7 +1101,7 @@ TEST(AssetIndexCache_ServiceUsesCache) {
     AssetIndex plain(env.allocator, scene.layout);
     REQUIRE(plain.Rebuild(scene.files, options));
     Array<uint8> bytes(env.allocator);
-    REQUIRE(EncodeAssetIndexCache(plain, MakeAssetIndexCacheKey(options), bytes));
+    REQUIRE(EncodeAssetIndexCache(plain, MakeAssetIndexCacheKey(options, scene.layout), bytes));
     REQUIRE(Patch(bytes, "Champion", "Champixn"));
     Resign(bytes);
     REQUIRE(scene.files.AddFile("Intermediate/AssetIndex.cache", bytes.View()));

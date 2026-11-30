@@ -125,7 +125,7 @@ TEST(AssetIndexParallel_MatchesSerial) {
     REQUIRE(project.made);
     REQUIRE(MakeProject(env, project, 300));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     platform::FileSystem& files = platform::PhysicalFileSystem();
     AssetIndex serial(env.allocator, layout);
     REQUIRE(serial.Rebuild(files, ReadOptions()));
@@ -194,7 +194,7 @@ TEST(AssetIndexParallel_AllocationFailures) {
     REQUIRE(project.made);
     REQUIRE(MakeProject(env, project, 24));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     platform::FileSystem& files = platform::PhysicalFileSystem();
     AssetIndex serial(env.allocator, layout);
     REQUIRE(serial.Rebuild(files, ReadOptions()));

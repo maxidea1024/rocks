@@ -34,14 +34,16 @@ constexpr StringView RebuildUsage =
     "  there are diagnostics (asset-index-verify checks); lock, IO and cache failures exit 1.\n";
 
 constexpr StringView ListUsage =
-    "usage: asset-list [--type=<Type>] [--under=<path>] [--project=<dir>] [--wait=<seconds>]\n"
-    "  List the editor packages under Content/ in logical path order, one line each:\n"
+    "usage: asset-list [--type=<Type>] [--under=<path>] [--mount=Game|Engine] [--project=<dir>]\n"
+    "                  [--wait=<seconds>]\n"
+    "  List the editor packages of every mount (/Game: the project Content/, /Engine: the\n"
+    "  engine Content/) in logical path order, one line each:\n"
     "  '<logical path> <AssetId> <representative type id>'. --type=<Type> keeps the packages\n"
     "  whose representative asset is that class or derives from it (a type tool name).\n"
-    "  --under=<path> keeps the\n"
-    "  packages below a logical directory (/Game or /Game/...). --project=<dir> picks the\n"
-    "  project; without it the nearest '*.rocksproject' from the current directory up is used.\n"
-    "  --wait is accepted like the other asset commands; listing takes no lock.\n";
+    "  --under=<path> keeps the packages below a logical directory (/Game, /Engine or\n"
+    "  /Game/...). --mount keeps one mount. --project=<dir> picks the project; without it the\n"
+    "  nearest '*.rocksproject' from the current directory up is used. --wait is accepted like\n"
+    "  the other asset commands; listing takes no lock.\n";
 
 constexpr StringView VerifyUsage =
     "usage: asset-index-verify [--project=<dir>] [--wait=<seconds>]\n"
@@ -63,12 +65,15 @@ struct Options {
     StringView project;
     StringView under;
     StringView type;
+    // 목록 마운트 거르기(Docs/Design/AssetSystem 4.7절 4 — "Game"·"Engine", 대소문자 무시)다. 비면
+    // 모든 마운트다.
+    StringView mount;
     // 13절 공통 옵션 --wait=<초>(쓰기 잠금 대기)다. 읽기 명령은 잠금을 잡지 않으므로 형식(10진
     // 숫자)만 검사하고 쓰지 않는다.
     StringView wait;
     bool help = false;
 
-    // allowUnder는 --under·--type을 받는지다(asset-list).
+    // allowUnder는 --under·--type·--mount를 받는지다(asset-list).
     bool Parse(Span<const StringView> args, bool allowUnder) noexcept {
         if (args.Size() == 1 && args[0] == "--help") {
             help = true;
@@ -79,8 +84,9 @@ struct Options {
             StringView* slot = nullptr;
             StringView value;
             StringView* const slots[] = {&project, allowUnder ? &under : nullptr, &wait,
-                                         allowUnder ? &type : nullptr};
-            const StringView names[] = {"--project=", "--under=", "--wait=", "--type="};
+                                         allowUnder ? &type : nullptr,
+                                         allowUnder ? &mount : nullptr};
+            const StringView names[] = {"--project=", "--under=", "--wait=", "--type=", "--mount="};
             for (usize index = 0; index < sizeof(names) / sizeof(names[0]); ++index) {
                 if (argument.StartsWith(names[index], StringComparison::CaseSensitive)) {
                     slot = slots[index];
@@ -102,14 +108,30 @@ struct Options {
             }
         }
 
-        return true;
+        return mount.IsEmpty() || EqualsIgnoringAsciiCase(mount, "Game") ||
+               EqualsIgnoringAsciiCase(mount, "Engine");
+    }
+
+    // 항목이 --mount에 드는지다.
+    bool InMount(const AssetIndexEntry& entry) const noexcept {
+        if (mount.IsEmpty()) {
+            return true;
+        }
+
+        const AssetMount wanted =
+            EqualsIgnoringAsciiCase(mount, "Engine") ? AssetMount::Engine : AssetMount::Game;
+        return entry.mount == wanted;
     }
 };
 
-// 항목을 한 줄씩 쓴다(`<논리 경로> <AssetId> <대표 타입 id>`).
-Result<int32> WriteEntries(CommandletOutput& output, Allocator& allocator,
+// --mount에 드는 항목을 한 줄씩 쓴다(`<논리 경로> <AssetId> <대표 타입 id>`).
+Result<int32> WriteEntries(CommandletOutput& output, Allocator& allocator, const Options& options,
                            const Array<const AssetIndexEntry*>& entries) noexcept {
     for (const AssetIndexEntry* entry : entries) {
+        if (!options.InMount(*entry)) {
+            continue;
+        }
+
         StringBuilder<LineBytes> line(allocator);
         if (auto formatted =
                 line.TryAppendFormat("{} {} {}\n", entry->path.View(), entry->id, entry->type);
@@ -131,8 +153,8 @@ Result<int32> ListByType(CommandletOutput& output, const AssetCommandContext& co
     Allocator& allocator = *command.allocator;
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, ListName, options.project, options.wait, false, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, ListName, options.project, command.engineDirectory,
+                     options.wait, false, session, failure)) {
         return failure;
     }
 
@@ -163,7 +185,7 @@ Result<int32> ListByType(CommandletOutput& output, const AssetCommandContext& co
                     options.type, description);
     }
 
-    return WriteEntries(output, allocator, entries);
+    return WriteEntries(output, allocator, options, entries);
 }
 
 } // namespace
@@ -187,7 +209,8 @@ Result<int32> RunAssetListCommand(void* context, Span<const StringView> args,
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, ListName, options.project, layout, failure)) {
+    if (!OpenProject(output, allocator, ListName, options.project, command.engineDirectory, layout,
+                     failure)) {
         return failure;
     }
 
@@ -207,14 +230,13 @@ Result<int32> RunAssetListCommand(void* context, Span<const StringView> args,
             return Result<int32>::Failure(rebuilt.Error());
         }
 
-        return Fail(output, allocator, ListName, 1, "cannot scan '{}' ({})",
-                    layout.ContentDirectory(), ErrorCodeName(rebuilt.Error()));
+        return Fail(output, allocator, ListName, 1, "cannot scan '{}' ({})", layout.Root(),
+                    ErrorCodeName(rebuilt.Error()));
     }
 
+    // --under가 없으면 모든 마운트다(4.7절 4).
     Array<const AssetIndexEntry*> entries(allocator);
-    if (auto listed =
-            index.ListUnder(options.under.IsEmpty() ? GameMount : options.under, true, entries);
-        !listed) {
+    if (auto listed = index.ListUnder(options.under, true, entries); !listed) {
         if (listed.Error() == ErrorCode::OutOfMemory) {
             return Result<int32>::Failure(listed.Error());
         }
@@ -223,7 +245,7 @@ Result<int32> RunAssetListCommand(void* context, Span<const StringView> args,
                     options.under);
     }
 
-    return WriteEntries(output, allocator, entries);
+    return WriteEntries(output, allocator, options, entries);
 }
 
 Result<int32> RunAssetIndexVerifyCommand(void* context, Span<const StringView> args,
@@ -240,7 +262,8 @@ Result<int32> RunAssetIndexVerifyCommand(void* context, Span<const StringView> a
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, VerifyName, options.project, layout, failure)) {
+    if (!OpenProject(output, allocator, VerifyName, options.project, StringView(), layout,
+                     failure)) {
         return failure;
     }
 
@@ -252,8 +275,8 @@ Result<int32> RunAssetIndexVerifyCommand(void* context, Span<const StringView> a
             return Result<int32>::Failure(rebuilt.Error());
         }
 
-        return Fail(output, allocator, VerifyName, 1, "cannot scan '{}' ({})",
-                    layout.ContentDirectory(), ErrorCodeName(rebuilt.Error()));
+        return Fail(output, allocator, VerifyName, 1, "cannot scan '{}' ({})", layout.Root(),
+                    ErrorCodeName(rebuilt.Error()));
     }
 
     // 타입 Registry 없이 대조한다(명령은 타입을 등록하지 않는다 — 파생 판정은 정확 일치).
@@ -307,7 +330,8 @@ Result<int32> RunAssetOrphansListCommand(void* context, Span<const StringView> a
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, OrphansListName, options.project, layout, failure)) {
+    if (!OpenProject(output, allocator, OrphansListName, options.project, StringView(), layout,
+                     failure)) {
         return failure;
     }
 
@@ -327,8 +351,8 @@ Result<int32> RunAssetOrphansListCommand(void* context, Span<const StringView> a
             return Result<int32>::Failure(rebuilt.Error());
         }
 
-        return Fail(output, allocator, OrphansListName, 1, "cannot scan '{}' ({})",
-                    layout.ContentDirectory(), ErrorCodeName(rebuilt.Error()));
+        return Fail(output, allocator, OrphansListName, 1, "cannot scan '{}' ({})", layout.Root(),
+                    ErrorCodeName(rebuilt.Error()));
     }
 
     Array<const AssetIndexEntry*> orphans(allocator);
@@ -374,7 +398,8 @@ Result<int32> RunAssetIndexRebuildCommand(void* context, Span<const StringView> 
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, RebuildName, options.project, layout, failure)) {
+    if (!OpenProject(output, allocator, RebuildName, options.project, StringView(), layout,
+                     failure)) {
         return failure;
     }
 
@@ -398,7 +423,7 @@ Result<int32> RunAssetIndexRebuildCommand(void* context, Span<const StringView> 
         }
 
         return Fail(output, allocator, RebuildName, 1, "{}: {}: cannot scan the content directory",
-                    ErrorCodeName(rebuilt.Error()), layout.ContentDirectory());
+                    ErrorCodeName(rebuilt.Error()), layout.Root());
     }
 
     usize removed = 0;

@@ -43,8 +43,6 @@ namespace {
 // 계약 필드가 결과를 바꾸는 조건이다(거짓이면 판정하지 않는다 — UE 새 텍스처 설정이 걸리지 않게).
 enum class ContractCondition : uint8 {
     Always,
-    ChromaKey,
-    Composite,
     CustomColorSpace,
     VirtualTexture
 };
@@ -57,22 +55,6 @@ struct ContractField {
 };
 
 constexpr ContractField ContractFields[] = {
-    {"adjustBrightness", nullptr, ContractCondition::Always},
-    {"adjustBrightnessCurve", nullptr, ContractCondition::Always},
-    {"adjustVibrance", nullptr, ContractCondition::Always},
-    {"adjustSaturation", nullptr, ContractCondition::Always},
-    {"adjustRGBCurve", nullptr, ContractCondition::Always},
-    {"adjustHue", nullptr, ContractCondition::Always},
-    {"adjustMinAlpha", nullptr, ContractCondition::Always},
-    {"adjustMaxAlpha", nullptr, ContractCondition::Always},
-    {"chromaKeyTexture", nullptr, ContractCondition::Always},
-    {"chromaKeyThreshold", nullptr, ContractCondition::ChromaKey},
-    {"chromaKeyColor", nullptr, ContractCondition::ChromaKey},
-    {"compositeTexture", nullptr, ContractCondition::Always},
-    {"compositeTextureMode", nullptr, ContractCondition::Composite},
-    {"compositePower", nullptr, ContractCondition::Composite},
-    {"downscale", nullptr, ContractCondition::Always},
-    {"downscaleOptions", nullptr, ContractCondition::Always},
     {"sourceColorSettings", "redChromaticityCoordinate", ContractCondition::CustomColorSpace},
     {"sourceColorSettings", "greenChromaticityCoordinate", ContractCondition::CustomColorSpace},
     {"sourceColorSettings", "blueChromaticityCoordinate", ContractCondition::CustomColorSpace},
@@ -93,9 +75,7 @@ constexpr ContractField ContractFields[] = {
 
 // 판정에 쓰는 값 사본이다(Borrow를 오래 쥐지 않는다).
 struct TextureFacts {
-    bool chromaKey = false;
     bool alphaCoverage = false;
-    bool composite = false;
     bool virtualTexture = false;
     bool alphaThresholdsValid = true;
     bool cube = false;
@@ -110,10 +90,6 @@ bool Holds(ContractCondition condition, const TextureFacts& facts) noexcept {
     switch (condition) {
     case ContractCondition::Always:
         return true;
-    case ContractCondition::ChromaKey:
-        return facts.chromaKey;
-    case ContractCondition::Composite:
-        return facts.composite;
     case ContractCondition::CustomColorSpace:
         return facts.colorSpace == TextureColorSpace::Custom;
     case ContractCondition::VirtualTexture:
@@ -292,11 +268,9 @@ Result<void> CheckTextureSettings(ObjectRegistry& registry, const ObjectAccessCo
         const Texture& read = *value.Value();
         // 에디터 데이터가 없는 빌드는 EditorOnly 설정이 없으므로 그 사실은 기본값(거짓)이다.
 #if ROCKS_WITH_EDITOR_DATA
-        facts.chromaKey = read.chromaKeyTexture;
         facts.alphaCoverage = read.doScaleMipsForAlphaCoverage;
         facts.alphaThresholdsValid =
             TextureAlphaCoverageThresholdsValid(read.alphaCoverageThresholds);
-        facts.composite = !read.compositeTexture.Handle().IsNull();
         facts.mipGen = read.mipGenSettings;
         facts.encoding = read.sourceColorSettings.encodingOverride;
         facts.colorSpace = read.sourceColorSettings.colorSpace;

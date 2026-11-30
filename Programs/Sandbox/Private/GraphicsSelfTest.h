@@ -32,7 +32,9 @@ enum class GraphicsSelfTestScope : rocks::uint8 {
     // 데이터 장면과 시험 콘텐츠 쿠킹 장면).
     Textures,
     // 감시 재컴파일만(Sandbox --shader-reload-self-test, ShaderSystem 16.3절 SSD78).
-    ShaderReload
+    ShaderReload,
+    // 렌더러 pass만(Sandbox --renderer-self-test, Renderer 22.9.2절 — RS0a2d).
+    Renderer
 };
 
 int RunGraphicsSelfTest(rocks::Allocator& allocator, rocks::ModuleLoader& modules,

@@ -619,6 +619,7 @@ internal static partial class CppEmitter
         EmitVisitFields(schema, type, native, $"::{{0}}", Line);
         EmitNotifyIds(type, native, Line);
         EmitSetterOf(type, native, Line);
+        EmitGetterOf(type, native, Line);
         Line("static RuntimeTypeOps Ops(ModuleLease module = {}) noexcept;");
         Body($"RuntimeTypeOps {self}::Ops(ModuleLease module) noexcept {{");
         Body($"auto ops = MakeRuntimeTypeOps<{native}, {(type.Abstract ? "true" : "false")}>(Move(module));");
@@ -670,6 +671,12 @@ internal static partial class CppEmitter
                 // 생성 setter thunk(Docs/Design/ChangeNotification.ko.md CN-D14)는 storage 뒤 끝 칸이다. 이 클래스가 선언한 ROCKS_SETTER
                 // 필드만 채운다 — 상속 필드는 등록이 기반 레코드의 함수표에서 물려받는다(기반의 생성 헤더가 이 소스에 보이지 않을 수 있다).
                 string setter = HasGeneratedSetter(type, field) ? $", GeneratedType<{native}>::template SetterOf<{member}>()" : "";
+                // 생성 getter thunk(CN-D25)는 setter 뒤 끝 칸이다(상속 필드는 setter처럼 등록이 물려받는다).
+                if (field.Owner == type.Name && field.Spec.Getter.Length != 0)
+                {
+                    setter = (setter.Length == 0 ? ", nullptr" : setter) + $", GeneratedType<{native}>::template GetterOf<{member}>()";
+                }
+
                 Body($"{{{GuidValue(field.Id)},");
                 if (field.IsMap || field.IsSet)
                 {
@@ -723,7 +730,7 @@ internal static partial class CppEmitter
                 EmitClassCodec(native, member, scalarNative + ClassPathThunk(native, member, field) + Tail("", storage, setter), Body);
             }
 
-            // path 뒤의 readStaged(생성 코드는 싣지 않는다)·keyNativeType·storage·setter 칸이다. keyNative는 Map의 ", nullptr, <키 native>"
+            // path 뒤의 readStaged(생성 코드는 싣지 않는다)·keyNativeType·storage·setter(뒤에 getter가 붙을 수 있다) 칸이다. keyNative는 Map의 ", nullptr, <키 native>"
             // (readStaged·keyNativeType)이고, 뒤 칸이 있으면 앞 칸을 nullptr로 채운다.
             static string Tail(string keyNative, string storage, string setter)
             {
@@ -1546,7 +1553,73 @@ internal static partial class CppEmitter
             [
                 $"if constexpr (::rocks::detail::SameMemberV<Member, {member}>) {{",
                 "return +[](Object& object, void* value) noexcept -> Result<void> {",
-                .. SetterBody(type, native, field, $"AssignOwned<{member}>(object, *static_cast<decltype({native}::{field.Name})*>(value))"),
+                .. SetterBody(type, native, field, $"AssignOwned<{member}>(object, *static_cast<decltype({native}::{field.Name})*>(value))",
+                    $"*static_cast<decltype({native}::{field.Name})*>(value)"),
+                "};",
+                "}"
+            ];
+            Line(Guard(field, string.Join("\n", lines)));
+        }
+
+        Line("return nullptr;");
+        Line("}");
+    }
+
+    // 멤버 → 생성 getter thunk 표다(Docs/Design/ChangeNotification.ko.md CN-D25 — RuntimeFieldOps::getter). 이 클래스가 선언한 Getter 필드마다
+    // GetterMethod<Member>()가 함수 모양(값·const 참조 반환·Result<void>(T&))과 멤버 함수 포인터를 고르고(오버로드에서도 그 모양 하나 —
+    // static_cast, 기반 클래스의 함수도 받는다 — 없으면 RMC2905 문구의 static_assert), GetterOf<Member>()의 인라인 람다가
+    // SetterAccess::GetInto로 상자 값을 채운다. GeneratedType<C>(C의 friend) 안이라 private 함수도 부른다. 그 밖의 멤버는 nullptr다.
+    private static void EmitGetterOf(ClassModel type, string native, Action<string> Line)
+    {
+        FieldModel[] getters = [.. type.OwnFields.Where(field => field.Spec.Getter.Length != 0)];
+        if (getters.Length != 0)
+        {
+            Line($"template <auto Member, class Self = {native}>");
+            Line("static consteval auto GetterMethod() noexcept {");
+            foreach (FieldModel field in getters)
+            {
+                string member = $"&{native}::{field.Name}";
+                string m = $"decltype({native}::{field.Name})";
+                string name = field.Spec.Getter;
+                string valueShape = $"static_cast<{m} (Self::*)() const noexcept>(&Self::{name})";
+                string referenceShape = $"static_cast<const {m}& (Self::*)() const noexcept>(&Self::{name})";
+                string fillShape = $"static_cast<::rocks::Result<void> (Self::*)({m}&) const noexcept>(&Self::{name})";
+                // 정적 배열은 값 반환 모양이 없다(C 배열을 돌려주는 함수 형식은 만들 수 없다 — 그 형식을 쓰면 requires 밖의 오류다).
+                List<string> lines =
+                [
+                    $"if constexpr (::rocks::detail::SameMemberV<Member, {member}>) {{",
+                    .. field.IsStaticArray ? new[] { "if constexpr (false) {", "return ::rocks::detail::GetterPick<::rocks::detail::GetterShape::Value>(nullptr);" }
+                        : [$"if constexpr (::rocks::detail::IsPlainCopyV<{m}> && requires {{ {valueShape}; }}) {{",
+                           $"return ::rocks::detail::GetterPick<::rocks::detail::GetterShape::Value>({valueShape});"],
+                    $"}} else if constexpr (requires {{ {referenceShape}; }}) {{",
+                    $"return ::rocks::detail::GetterPick<::rocks::detail::GetterShape::Reference>({referenceShape});",
+                    $"}} else if constexpr (requires {{ {fillShape}; }}) {{",
+                    $"return ::rocks::detail::GetterPick<::rocks::detail::GetterShape::Fill>({fillShape});",
+                    "} else {",
+                    $"static_assert(::rocks::detail::NotNotifyTargetV<Member>, \"Getter method {type.Name}::{name} must be 'T {name}() const noexcept' (non-allocating T), 'const T& {name}() const noexcept' or 'Result<void> {name}(T& out) const noexcept' of {type.Name} or a base (RMC2905)\");",
+                    "return ::rocks::detail::GetterPick<::rocks::detail::GetterShape::Value>(nullptr);",
+                    "}",
+                    "} else"
+                ];
+                Line(Guard(field, string.Join("\n", lines)));
+            }
+
+            Line("{");
+            Line("return ::rocks::detail::GetterPick<::rocks::detail::GetterShape::Value>(nullptr);");
+            Line("}");
+            Line("}");
+        }
+
+        Line("template <auto Member>");
+        Line("static constexpr FieldGetterFunction GetterOf() noexcept {");
+        foreach (FieldModel field in getters)
+        {
+            string member = $"&{native}::{field.Name}";
+            List<string> lines =
+            [
+                $"if constexpr (::rocks::detail::SameMemberV<Member, {member}>) {{",
+                "return +[](const Object& object, void* out, Allocator& allocator) noexcept -> Result<void> {",
+                $"return ::rocks::detail::SetterAccess<decltype({member})>::template GetInto<{member}, GetterMethod<{member}>()>(object, out, allocator);",
                 "};",
                 "}"
             ];
@@ -1561,7 +1634,7 @@ internal static partial class CppEmitter
     // 객체 — ::rocks::Object&)에 대해 Notify면 접근 검사(Prepare) → assign(대입 호출 — 생성 setter는 사본 뒤 교환 Assign, thunk는 상자 값 교환
     // AssignOwned) → 같은 값이면 끝 → Apply → Notify면 통지다. Apply는 템플릿 람다의 의존 requires로 모양을 보고(오버로드에서도 `void ()`
     // noexcept 하나를 고르고 기반 클래스의 함수도 받는다 — decltype(&C::F)는 오버로드에서 ill-formed라 쓰지 않는다) 없으면 RMC2904 문구다.
-    private static List<string> SetterBody(ClassModel type, string native, FieldModel field, string assign)
+    private static List<string> SetterBody(ClassModel type, string native, FieldModel field, string assign, string value)
     {
         string member = $"&{native}::{field.Name}";
         List<string> lines = [$"using Access = ::rocks::detail::SetterAccess<decltype({member})>;"];
@@ -1573,7 +1646,20 @@ internal static partial class CppEmitter
         lines.AddRange([
             $"auto assigned = Access::template {assign};",
             "if (!assigned) {", "return ::rocks::Result<void>::Failure(assigned.Error());", "}",
-            "if (!assigned.Value()) {", "return ::rocks::Result<void>::Success();", "}"]);
+            "if (!assigned.Value()) {"]);
+        // getter 필드는 메모리와 getter 값이 둘 다 같을 때만 생략한다(CN-D25 — getter가 다른 출처를 읽으면 그 출처를 Apply가 고친다).
+        if (field.Spec.Getter.Length != 0)
+        {
+            lines.AddRange([
+                $"if (Access::template GetterSame<::rocks::GeneratedType<{native}>::template GetterMethod<{member}>()>(object, {value})) {{",
+                "return ::rocks::Result<void>::Success();", "}"]);
+        }
+        else
+        {
+            lines.Add("return ::rocks::Result<void>::Success();");
+        }
+
+        lines.Add("}");
         if (field.Spec.Apply.Length != 0)
         {
             string shape = $"requires {{ static_cast<void (Self::*)() noexcept>(&Self::{field.Spec.Apply}); }}";
@@ -1607,7 +1693,7 @@ internal static partial class CppEmitter
             [
                 $"auto {native}::{setter.Name}(::rocks::detail::SetterParam<decltype({native}::{field.Name})> value) noexcept -> ::rocks::Result<void> {{",
                 "::rocks::Object& object = *this;",
-                .. SetterBody(type, native, field, $"Assign<{member}>(object, value)"),
+                .. SetterBody(type, native, field, $"Assign<{member}>(object, value)", "value"),
                 "}"
             ];
             Body(Guard(field, SiteComment(type.Header, setter.Site.Line, $"{type.Name}::{setter.Name}") + "\n" + string.Join("\n", lines)));

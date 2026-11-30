@@ -14,6 +14,9 @@
 // - 순차: 청크 끝에서 ContinueChunk로 상태를 이어 연다(전체 디코드와 bit까지 같다).
 // - loop: loop 끝까지 쓰고 남은 단위 PCM을 버린 뒤, 같은 디코더로 loop 시작에 BeginChunk한다
 //   (BeginChunk는 결정적이라 이음매 뒤 PCM은 늘 같다 — UE PrepareToLoop).
+// - 청크를 열면 다음 청크를 미리 청한다. loop면 loop 끝을 넘는 다음 청크 대신 loop 시작 청크다.
+// - 아직 없는 청크는 urgency로 청한다: voice가 시작했고(링을 읽었고) 읽을 frame이 시작 수위
+//   밑이면 Starving, 아니면 Playback이다(3.46.9절).
 // - 출력은 유효 frame 구간(앞 delay·끝 padding을 자른 구간)만이다. 디코더가 청크 frame 수와 다르게
 //   내거나 디코드·청크 오류면 링을 Failed로, non-loop가 끝까지 쓰면 Ended로 둔다.
 //
@@ -71,9 +74,13 @@ public:
 
 private:
     // 다음에 쓸 유효 frame(effective_)의 codec frame에서 디코드를 연다. 청크가 Pending이면 false다.
-    bool OpenAtCursor(AudioStreamRing& ring) noexcept;
+    bool OpenAtCursor(AudioStreamRing& ring, AudioChunkUrgency urgency) noexcept;
     // 지금 청크를 끝까지 냈다 — 다음 청크를 ContinueChunk로 연다. Pending이면 false다.
-    bool ContinueNextChunk(AudioStreamRing& ring) noexcept;
+    bool ContinueNextChunk(AudioStreamRing& ring, AudioChunkUrgency urgency) noexcept;
+    // codec frame을 담은 청크 번호다(없으면 chunkCount).
+    uint32 ChunkOf(uint64 codecFrame) const noexcept;
+    // 청크 index를 연 뒤 미리 청할 청크를 청한다(loop면 loop 시작으로 감는다).
+    void PrefetchAfter(uint32 index) noexcept;
     // 남은 단위 PCM(pending_)을 ring에 쓴다. 다 쓰면 true다.
     bool FlushPending(AudioStreamRing& ring) noexcept;
     void Fail(AudioStreamRing& ring) noexcept;

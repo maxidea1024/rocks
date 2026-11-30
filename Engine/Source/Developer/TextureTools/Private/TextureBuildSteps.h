@@ -30,8 +30,28 @@ Result<void> DecodeSource(const TextureBuildSettings& settings, Span<const uint8
                           Level& out) noexcept;
 // value 이상인 가장 작은 2의 거듭제곱이다.
 uint32 RoundUpPowerOfTwo32(uint32 value) noexcept;
-// 각 평면을 (targetX, targetY)로 재표본한다(12.5절 크기 조정 필터). 오류: 할당 실패.
-Result<void> Resample(Allocator& allocator, Level& level, uint32 targetX, uint32 targetY) noexcept;
+// 각 평면을 (targetX, targetY)로 재표본한다(12.5절 크기 조정 필터 AdaptiveSharp). 오류: 할당 실패.
+ROCKS_TEXTURETOOLS_API Result<void> Resample(Allocator& allocator, Level& level, uint32 targetX,
+                                             uint32 targetY) noexcept;
+
+// 재표본 필터다(UE EResizeImageFilter의 부분 — 12.18 TP3 Downscale 새 경로).
+enum class ResampleFilter : uint8 {
+    AdaptiveSharp,
+    PointSample,
+    Triangle,
+    CubicBSpline,
+    Mitchell,
+    CatmullRom,
+    MitchellQuarter,
+    MitchellSixth,
+    MitchellNegativeSixth,
+    MitchellNegativeThird,
+};
+
+// 필터를 골라 재표본한다(cubic 계열은 같은 길이 축도 필터한다 — UE FilterIsNopWhenSameSize). 오류:
+// 할당 실패.
+Result<void> ResampleWith(Allocator& allocator, Level& level, uint32 targetX, uint32 targetY,
+                          ResampleFilter filter) noexcept;
 // 각 평면을 늘린다(12.5절 3번 Pad). 오류: 할당 실패.
 Result<void> Pad(Allocator& allocator, Level& level, uint32 targetX, uint32 targetY, uint32 targetZ,
                  bool borderColor, const float* fill) noexcept;
@@ -94,6 +114,24 @@ struct MipChainParams {
     float thresholds[Channels] = {};
 };
 
+// 행 rows개를 batch로 나눈 계획이다(batch마다 최소 MipMinBatchTexels texel — 12.18 TP1b, 보정·
+// Bokeh도 같은 기준 — TP2b).
+struct RowPlan {
+    uint64 rows = 0;
+    uint64 texelsPerRow = 1;
+    uint64 rowsPerBatch = 1;
+    uint64 batches = 0;
+};
+
+// 행 [begin, end)를 처리하는 본문이다(범위마다 겹치지 않는 출력을 쓴다).
+using RowBody = void (*)(void* context, uint64 begin, uint64 end) noexcept;
+
+RowPlan PlanRows(uint64 rows, uint64 texelsPerRow) noexcept;
+// 계획대로 행을 body로 실행한다(압축 단계 RunBlockRows — batch마다 결정적 FP, scheduler가 없으면
+// 호출 스레드 혼자). batch 번호는 begin / rowsPerBatch다. 오류: 병렬 실행 오류.
+Result<void> RunRows(const TextureBuildExecution& execution, const RowPlan& plan, void* context,
+                     RowBody body) noexcept;
+
 // 다음 mip 길이 max(1, n >> 1)이다.
 uint32 Half(uint32 n) noexcept;
 ROCKS_TEXTURETOOLS_API MipChainParams
@@ -111,22 +149,123 @@ ROCKS_TEXTURETOOLS_API Result<void>
 GenerateMipChain(Allocator& allocator, const MipChainParams& params, const Level& base,
                  uint32 depth, Array<Level>& out,
                  const TextureBuildExecution& execution = {}) noexcept;
+// source를 같은 크기로 kernel 필터한다(UE GenerateTopMip — 배율 1, 주소는 MipAddressFor(params), 색
+// 이동 보정·unfiltered·새 경로는 params 값, 12.18 TP4 합성 법선의 top mip). 오류: 할당 실패, 병렬
+// 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void>
+FilterTopMip(Allocator& allocator, const MipChainParams& params,
+             const build_kernel::MipKernel& kernel, const Level& source, Level& out,
+             const TextureBuildExecution& execution = {}) noexcept;
+// source 각 평면을 반으로 줄인다(UE 옛 경로 Downscale의 2× 단계 — Clamp 주소·커널 2 평균,
+// unfiltered면 점 표본, 12.18 TP3). 오류: 할당 실패, 병렬 실행 오류.
+Result<void> HalveClamped(Allocator& allocator, const Level& source, bool unfiltered, Level& out,
+                          const TextureBuildExecution& execution = {}) noexcept;
 // 법선을 정규화한다(UE NormalizeMip — (평면, 행) batch 병렬, 12.18 TP1b). 오류: 병렬 실행 오류.
 Result<void> NormalizeNormals(Level& level, const TextureBuildExecution& execution = {}) noexcept;
 
 } // namespace build_mips
 
+namespace build_adjust {
+
+// 색 보정·chroma key 입력이다(UE FColorAdjustmentParameters·bChromaKeyTexture·ChromaKeyColor·
+// ChromaKeyThreshold·bHDRSource·bUseNewMipFilter — 12.18 TP2b). 값은 텍스처 값 그대로다.
+struct AdjustParams {
+    float brightness = 1.0f;
+    float brightnessCurve = 1.0f;
+    float vibrance = 0.0f;
+    float saturation = 1.0f;
+    float rgbCurve = 1.0f;
+    float hue = 0.0f;
+    float minAlpha = 0.0f;
+    float maxAlpha = 1.0f;
+    bool chromaKey = false;
+    float chromaKeyThreshold = 1.0f / 255.0f;
+    Color chromaKeyColor{255, 0, 255, 255};
+    // 원본이 HDR 형식인지다(UE IsHDR — RGBA16F·RGBA32F·R16F·R32F).
+    bool hdrSource = false;
+    bool useNewMipFilter = false;
+};
+
+// 원본 알파의 min·max다(UE 층 ColorMin.A·ColorMax.A — SourceAlphaRange).
+struct AlphaRange {
+    float minimum = 0.0f;
+    float maximum = 0.0f;
+};
+
+ROCKS_TEXTURETOOLS_API AdjustParams AdjustParamsFor(const TextureBuildSettings& settings) noexcept;
+// 보정이 필요한지다(UE NeedAdjustImageColors — 1e-4 이내는 꺼짐, chroma key면 참).
+ROCKS_TEXTURETOOLS_API bool NeedAdjustColors(const AdjustParams& params) noexcept;
+// RGBA texel count개를 보정한다(UE AdjustColorsNew·AdjustColorsOld — useNewMipFilter로 고른다).
+// NeedAdjustColors와 무관하게 식을 적용한다(UE와 같이 호출자가 먼저 판정한다).
+ROCKS_TEXTURETOOLS_API void AdjustColors(const AdjustParams& params, float* texels,
+                                         usize count) noexcept;
+// 보정이 필요하면 level 전체를 행 단위로 보정한다(UE AdjustImageColors). 오류: 병렬 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void>
+AdjustLevel(const AdjustParams& params, Level& level,
+            const TextureBuildExecution& execution = {}) noexcept;
+// Bokeh 알파를 만든다(UE ComputeBokehAlpha — 평균 휘도를 0.25로 맞춘 배율과 A = 휘도). 오류: 할당
+// 실패(행 합 배열), 병렬 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void>
+ComputeBokehAlpha(Allocator& allocator, Level& level,
+                  const TextureBuildExecution& execution = {}) noexcept;
+// 원본 알파 min·max다(UE ComputeChannelLinearMinMax float 경로와 층 접기 — NaN·±Inf는 ±FLT_MAX가
+// 될 수 있다, 12.18 TP2b 착수 세부).
+ROCKS_TEXTURETOOLS_API AlphaRange SourceAlphaRange(const Level& level) noexcept;
+// 알파가 투명인지다(UE DetermineAlphaChannelTransparency의 chroma key·Bokeh·보정 반영·문턱 —
+// ForceNoAlpha·ForceAlpha·ReplicateRed는 형식 선택이 다룬다).
+ROCKS_TEXTURETOOLS_API bool AlphaTransparent(const AdjustParams& params, bool bokeh,
+                                             AlphaRange range) noexcept;
+
+} // namespace build_adjust
+
+namespace build_downscale {
+
+// Downscale 배율 상한이다(UE GetDownscaleOptions 그룹 값·GetDownscaleFinalSizeAndClampedDownscale).
+inline constexpr float MaxDownscaleRatio = 8.0f;
+
+// Downscale 최종 크기다(UE GetDownscaleFinalSizeAndClampedDownscale — 12.18 TP3, 배율은 [1, 8]로
+// 자르고 블록 4 정렬 원본은 정렬을 지킨다). downscale > 1이어야 한다.
+ROCKS_TEXTURETOOLS_API void DownscaleSizeFor(uint32 width, uint32 height, float downscale,
+                                             bool useNewMipFilter, uint32& outWidth,
+                                             uint32& outHeight) noexcept;
+// level을 줄인다(UE DownscaleImage — 새 경로는 옵션 필터 재표본, 옛 경로는 2× 단계 + 점·bilinear·
+// sharpen 표본). downscale ≤ 1이면 그대로다. 오류: 옛 경로 옵션 Default InvalidArgument, 할당 실패,
+// 병렬 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void> Downscale(Allocator& allocator, Level& level, float downscale,
+                                              TextureDownscaleOptions options, bool useNewMipFilter,
+                                              const TextureBuildExecution& execution = {}) noexcept;
+
+} // namespace build_downscale
+
+namespace build_composite {
+
+// 합성 법선 사슬의 mip 설정이다(UE BuildTexture DefaultSettings — 커널 6·sharpen −3.5·평균 사슬
+// 없음·색 이동 보정 없음·Wrap, 새 경로는 본 텍스처 값 — 12.18 TP4).
+ROCKS_TEXTURETOOLS_API build_mips::MipChainParams NormalChainParams(bool useNewMipFilter) noexcept;
+// 선형화한 합성 원본 source로 법선 사슬을 만든다(UE BuildTextureMips DefaultSettings — 정규화 →
+// GenerateTopMip(커널 7·배율 1) → GenerateMipChain, 1×1까지). source는 정규화된다. 오류: 할당 실패,
+// 병렬 실행 오류.
+ROCKS_TEXTURETOOLS_API Result<void>
+BuildNormalChain(Allocator& allocator, Level& source, bool useNewMipFilter, Array<Level>& out,
+                 const TextureBuildExecution& execution = {}) noexcept;
+// 대상 사슬 dest의 모드 채널에 Toksvig roughness를 쓴다(UE ApplyCompositeTextureToMips — 같은 크기
+// 법선 mip을 찾고 없으면 늘림). 오류: 늘림인데 slice ≠ 1 Unsupported, 모드 Disabled·빈 사슬
+// InvalidArgument, 할당 실패.
+ROCKS_TEXTURETOOLS_API Result<void> ApplyComposite(Allocator& allocator, Array<Level>& dest,
+                                                   const Array<Level>& normals,
+                                                   TextureCompositeMode mode, float power) noexcept;
+
+} // namespace build_composite
+
 namespace build_encode {
 
 // [0, 1]로 자르고 NaN은 0이다.
-float Clamp01NansTo0(float value) noexcept;
+ROCKS_TEXTURETOOLS_API float Clamp01NansTo0(float value) noexcept;
 // level을 choice 형식으로 부호화한다(12.17.5 3). 오류: 할당 실패, 인코더 오류.
 Result<void> Encode(Allocator& allocator, const Level& level, const TextureFormatChoice& choice,
                     const EncodeOptions& options, Array<uint8>& out) noexcept;
 // 채널을 복제한다(12.17절 TD6).
 void Replicate(Level& level, TextureChannelReplicate replicate) noexcept;
-// 투명 알파가 있는지다(UE DetectAlphaChannel 8비트 문턱).
-bool HasTransparentAlpha(const Level& level) noexcept;
 
 } // namespace build_encode
 

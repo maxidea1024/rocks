@@ -193,7 +193,41 @@ Result<void> UserDataDirectory(String& out) noexcept {
     return AssignForwardSlashes(StringView(buffer, bytes), out);
 }
 
+namespace {
+
+// FindEngineDirectory의 재정의다(빈 길이 = 없음).
+char engineDirectoryOverride[MaxEngineDirectoryOverrideBytes + 1] = {};
+usize engineDirectoryOverrideBytes = 0;
+
+} // namespace
+
+Result<void> SetEngineDirectoryOverride(StringView directory) noexcept {
+    if (directory.ByteCount() > MaxEngineDirectoryOverrideBytes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (usize index = 0; index < directory.ByteCount(); ++index) {
+        engineDirectoryOverride[index] = directory.Data()[index];
+    }
+
+    engineDirectoryOverride[directory.ByteCount()] = '\0';
+    engineDirectoryOverrideBytes = directory.ByteCount();
+    return Result<void>::Success();
+}
+
 Result<usize> FindEngineDirectory(Span<char> out) noexcept {
+    if (engineDirectoryOverrideBytes != 0) {
+        if (out.Size() <= engineDirectoryOverrideBytes) {
+            return Result<usize>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        for (usize index = 0; index <= engineDirectoryOverrideBytes; ++index) {
+            out[index] = engineDirectoryOverride[index];
+        }
+
+        return Result<usize>::Success(engineDirectoryOverrideBytes);
+    }
+
     char executable[4096];
     usize length = 0;
     if (const platform::FileStatus found =

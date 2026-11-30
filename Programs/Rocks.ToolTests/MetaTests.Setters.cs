@@ -122,6 +122,54 @@ internal static partial class MetaTests
             SetterValue(""),
             SetterValue("ROCKS_SETTER(SetLabel, label)", label: "ROCKS_PROPERTY(Notify, Apply = \"Re layout\") rocks::String label;")],
             "RMC2904", "Apply");
+        // Getter 지정자(CN-D25): 세 모양(값 반환·const 참조 반환·Result<void>(T&))과 오버로드·EditorOnly 필드가 컴파일되고 함수표 getter 칸을 채운다.
+        // getter 필드 setter의 같은 값은 GetterSame을 거친다.
+        suite.Add("Meta.GetterShapes", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(SetterValue(
+                "ROCKS_PROPERTY(Getter = \"ShownTotal\") rocks::int32 total = 0;\n" +
+                "ROCKS_PROPERTY(Getter = \"FillWords\") rocks::String words;\n" +
+                EditorDataOpen + "ROCKS_PROPERTY(EditorOnly, Getter = \"ShownNote\") rocks::int32 note = 0;\n#endif\n" +
+                "ROCKS_SETTER(SetLabel, label)\n" +
+                "rocks::int32 ShownTotal() const noexcept { return total + 1; }\n" +
+                "rocks::int32 ShownTotal(rocks::int32 extra) const noexcept { return total + extra; }\n" +
+                "rocks::Result<void> FillWords(rocks::String& out) const noexcept { return out.TryAssign(label.View()); }\n" +
+                "rocks::int32 ShownNote() const noexcept { return 0; }\n" +
+                "const rocks::String& ShownLabel() const noexcept { return label; }",
+                label: "ROCKS_PROPERTY(Notify, Apply = \"Relayout\", Getter = \"ShownLabel\") rocks::String label;")
+                .Replace(": label(allocator)", ": label(allocator), words(allocator)", StringComparison.Ordinal));
+            string compact = Compact(File.ReadAllText(probe.Source));
+            Verify.That(compact.Contains("GetterOf<&::probe::Value::total>()", StringComparison.Ordinal), "a getter field fills the getter slot:\n" + compact);
+            Verify.That(compact.Contains("GetterSame<", StringComparison.Ordinal), "the setter of a getter field checks the getter value");
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+        // getter 함수 모양이 없으면(할당하는 값의 값 반환·없는 이름·non-const) 생성 코드 검증이 RMC2905 문구의 static_assert로 거부한다(RMC3000).
+        suite.Add("Meta.GetterShapeRejected", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.RejectAsync(SetterValue("rocks::String ShownLabel() const noexcept { return rocks::String(label.GetAllocator()); }",
+                label: "ROCKS_PROPERTY(Getter = \"ShownLabel\") rocks::String label;"), "RMC3000", "RMC2905");
+            await probe.RejectAsync(SetterValue("", label: "ROCKS_PROPERTY(Getter = \"Missing\") rocks::String label;"), "RMC3000", "RMC2905");
+            await probe.RejectAsync(SetterValue("ROCKS_SETTER(SetLabel, label)\nrocks::int32 ShownCount() noexcept { return count; }")
+                .Replace("ROCKS_PROPERTY(Notify) rocks::int32 count = 0;", "ROCKS_PROPERTY(Notify, Getter = \"ShownCount\") rocks::int32 count = 0;", StringComparison.Ordinal),
+                "RMC3000", "RMC2905");
+        });
+        // Getter 대상(RMC2905): struct 멤버, 이벤트 필드, bitfield, 강한 참조·참조 배열·참조 struct 필드, 식별자가 아닌 값.
+        AddRejectGroup(context, "Meta.GetterTargets", [
+            SetterPreamble + "ROCKS_STRUCT()\nstruct Leaf {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Getter = \"Shown\") rocks::int32 count = 0;\n" +
+                "rocks::int32 Shown() const noexcept { return count; }\n};\n}\n",
+            SetterValue("ROCKS_PROPERTY(Getter = \"Shown\") rocks::Event<> changed;")
+                .Replace(": label(allocator)", ": label(allocator), changed(allocator)", StringComparison.Ordinal),
+            SetterValue("ROCKS_PROPERTY(Getter = \"Shown\") rocks::uint8 flag : 1;"),
+            SetterValue("ROCKS_PROPERTY(Getter = \"Shown\") rocks::ObjectRef<Value> partner;"),
+            SetterValue("ROCKS_PROPERTY(Getter = \"Shown\") rocks::ObjectRefArray<Value> partners;")
+                .Replace(": label(allocator)", ": label(allocator), partners(allocator)", StringComparison.Ordinal),
+            SetterValue("ROCKS_PROPERTY(Getter = \"Shown\") Slot slot;", SetterSlot)
+                .Replace(": label(allocator)", ": label(allocator), slot(allocator)", StringComparison.Ordinal),
+            SetterValue("", label: "ROCKS_PROPERTY(Getter = \"Shown label\") rocks::String label;")],
+            "RMC2905", "Getter");
         // 조건 블록: 다른 조건 블록 안의 setter(RMC2501), EditorOnly 필드 setter·getter가 블록 밖·보통 필드 setter·getter가 블록 안(RMC2502).
         AddRejectGroup(context, "Meta.SetterConditionalBlock", [
             SetterValue("#if 1\nROCKS_SETTER(SetCount, count)\n#endif\nROCKS_SETTER(SetLabel, label)")],

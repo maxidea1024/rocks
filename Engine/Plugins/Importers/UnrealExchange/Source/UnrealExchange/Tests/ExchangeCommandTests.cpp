@@ -475,7 +475,7 @@ TEST(UnrealExchangeCommand_RunOutcomes) {
 
     {
         ProjectLayout layout(env.allocator);
-        REQUIRE(layout.Initialize(scene.root.Root()));
+        REQUIRE(layout.Initialize(scene.root.Root(), StringView()));
         AssetDatabaseLock lock;
         REQUIRE(lock.Acquire(layout, 0));
         Run dry(env.allocator);

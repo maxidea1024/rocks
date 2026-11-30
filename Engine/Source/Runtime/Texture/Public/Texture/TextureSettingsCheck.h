@@ -23,9 +23,7 @@ struct TextureSettingIssue {
 // texture(Texture 파생 객체)의 설정을 판정해 이슈를 out에 쓴다(경로 순 — 스키마 필드 순 → 멤버
 // 순, 결정적).
 // - 계약 필드가 기본값과 다르면 UnsupportedSetting이다(FindChangedFields — 차이 저장과 같은 같음).
-//   영향 조건이 거짓인 필드는 보지 않는다: chromaKeyThreshold·chromaKeyColor(chromaKeyTexture일
-//   때), compositeTextureMode·
-//   compositePower(compositeTexture가 non-null일 때), 색도 좌표
+//   영향 조건이 거짓인 필드는 보지 않는다: 색도 좌표
 //   넷·chromaticAdaptationMethod(colorSpace = Custom일 때), VT
 //   우선순위·useVirtualTextureStreamingPriority·virtualTexturePrefetchMips
 //   (virtualTextureStreaming일 때). oodleTextureSdkVersion은 기록만 한다(판정 없음).

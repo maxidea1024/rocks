@@ -161,7 +161,18 @@ Result<void> PathCursor::DetachValue(const RuntimeValueOps& ops, const void* val
 
     void* storage = memory.Value();
     ops.construct(storage, allocator);
-    Result<void> copied = ops.copy(storage, value, allocator);
+    // getter 있는 최상위 필드의 게시된 객체 분리는 getter 값을 담는다(Docs/Design/
+    // ChangeNotification.ko.md CN-D25 — 읽기 Borrow·고정 아래, 호출자 문맥을 실행 scope로). 하위
+    // 경로의 분리는 PathRunner::Run이 이 분리 위에서 한다.
+    Result<void> copied = Result<void>::Success();
+    if (root_ == PathTarget::Kind::Object && current_ == 0 && fillFromGetter_ && topOps_ &&
+        topOps_->getter) {
+        ObjectAccessScope scope(access_);
+        copied = topOps_->getter(*object_, storage, allocator);
+    } else {
+        copied = ops.copy(storage, value, allocator);
+    }
+
     if (copied) {
         copied = CheckOwner();
     }

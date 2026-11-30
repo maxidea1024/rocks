@@ -189,7 +189,8 @@ Result<int32> RunAssetAliasListCommand(void* context, Span<const StringView> arg
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, AliasListName, options.project, layout, failure)) {
+    if (!OpenProject(output, allocator, AliasListName, options.project, StringView(), layout,
+                     failure)) {
         return failure;
     }
 
@@ -216,7 +217,7 @@ Result<int32> RunAssetAliasListCommand(void* context, Span<const StringView> arg
 
         return Fail(output, allocator, AliasListName, 1,
                     "{}: {}: cannot scan the content directory", ErrorCodeName(rebuilt.Error()),
-                    layout.ContentDirectory());
+                    layout.Root());
     }
 
     SystemAssetClock clock;
@@ -267,7 +268,8 @@ Result<int32> RunAssetAliasRemoveCommand(void* context, Span<const StringView> a
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, AliasRemoveName, options.project, layout, failure)) {
+    if (!OpenProject(output, allocator, AliasRemoveName, options.project, StringView(), layout,
+                     failure)) {
         return failure;
     }
 
@@ -334,7 +336,8 @@ Result<int32> RunAssetAliasPruneCommand(void* context, Span<const StringView> ar
 
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenProject(output, allocator, AliasPruneName, options.project, layout, failure)) {
+    if (!OpenProject(output, allocator, AliasPruneName, options.project, StringView(), layout,
+                     failure)) {
         return failure;
     }
 

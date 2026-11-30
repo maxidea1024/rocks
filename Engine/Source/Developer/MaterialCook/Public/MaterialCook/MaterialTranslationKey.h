@@ -40,6 +40,12 @@ inline constexpr uint32 MaterialCommonContractVersion = 1;
 // 리플렉션 쓰기 오류, 할당 실패.
 // custom 속성 표 서명을 쓴다(null이면 "builtin", 아니면 등록 정의를 id 순으로 — 번역 키와 처리기
 // 설정 키가 함께 쓴다, 12.8절). 오류: 할당 실패.
+// 번역 대상의 키 byte다(번역 너겟 키와 처리기 설정 키의 형식 사실이 함께 쓴다 — 12.8절 MS3d3 리뷰
+// 반영: 대상 유도가 다른 칸을 읽게 되면 두 키가 함께 따른다).
+ROCKS_MATERIALCOOK_API void
+WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
+                               const material::MaterialTranslationTarget& target) noexcept;
+
 ROCKS_MATERIALCOOK_API Result<void>
 WriteMaterialAttributeSignature(NuggetKeyWriter& writer,
                                 const material::MaterialAttributeTable* table) noexcept;

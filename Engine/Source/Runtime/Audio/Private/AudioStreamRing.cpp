@@ -123,6 +123,10 @@ uint32 AudioStreamRing::ReadableFrames() const noexcept {
     return static_cast<uint32>(PositionOf(word) - read);
 }
 
+bool AudioStreamRing::HasConsumed() const noexcept {
+    return AtomicLoad<MemoryOrder::Acquire>(&read_.position) != 0;
+}
+
 AudioStreamState AudioStreamRing::State() const noexcept {
     return StateOf(AtomicLoad<MemoryOrder::Acquire>(&write_.word));
 }

@@ -11,6 +11,7 @@
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
+#include <Base/InitializerList.h>
 #include <ShaderCore/ShaderLibrary.h>
 
 // 번역 너겟 시험이다(Docs/Design/MaterialSystem 12.8절 MS3c "번역 너겟", MS-T1·MS-T5 번역 부분):
@@ -581,6 +582,54 @@ TEST(MaterialCook_ArtifactFromHandValue) {
         const bool expected = op == IrOp::Constant || IsMaterialConstantProgramOp(op);
         CHECK(MakeMaterialArtifact(single, env.names, singleLinks, converted).IsOk() == expected);
     }
+}
+
+// 파라미터 키 순서(12.8절 MS3d3 리뷰 반영): 소유 → parameterId → scope 종류 → layer → callPath
+// 사전 순(앞부분이 같으면 짧은 쪽 먼저). 부품 비교는 키 비교와 같고, 표 검증은 정렬·유일을 본다.
+TEST(MaterialCook_ParameterKeyOrder) {
+    SystemAllocator allocator;
+    const auto make = [&](uint8 owner, uint8 parameter, ParameterScopeKind kind,
+                          std::initializer_list<uint8> path) noexcept {
+        MaterialParameterInfo info(allocator);
+        info.key.ownerAssetId = AssetId{Guid{owner, 0}};
+        info.key.parameterId = Guid{parameter, 0};
+        info.key.scope.kind = kind;
+        for (uint8 call : path) {
+            (void)info.key.scope.callPath.TryPushBack(Guid{call, 0});
+        }
+
+        return info;
+    };
+
+    Array<MaterialParameterInfo> table(allocator);
+    REQUIRE(table.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
+    REQUIRE(table.TryPushBack(make(1, 1, ParameterScopeKind::FunctionCall, {3})));
+    REQUIRE(table.TryPushBack(make(1, 1, ParameterScopeKind::FunctionCall, {3, 1})));
+    REQUIRE(table.TryPushBack(make(1, 1, ParameterScopeKind::FunctionCall, {4})));
+    REQUIRE(table.TryPushBack(make(1, 2, ParameterScopeKind::Global, {})));
+    REQUIRE(table.TryPushBack(make(2, 1, ParameterScopeKind::Global, {})));
+    for (usize index = 1; index < table.Size(); ++index) {
+        CHECK(CompareParameterKeys(table[index - 1].key, table[index].key) < 0);
+        CHECK(CompareParameterKeys(table[index].key, table[index - 1].key) > 0);
+        const ParameterKey& key = table[index].key;
+        CHECK(CompareParameterKeyParts(table[index - 1].key, key.ownerAssetId, key.parameterId,
+                                       key.scope.kind, key.scope.layer,
+                                       key.scope.callPath.View()) < 0);
+    }
+
+    CHECK(CompareParameterKeys(table[2].key, table[2].key) == 0);
+    CHECK(ValidateMaterialParameterTable(table.View()));
+    CHECK(ValidateMaterialParameterTable(Span<const MaterialParameterInfo>()));
+
+    // 순서가 뒤집히거나 같은 키가 두 번이면 CorruptData다.
+    Array<MaterialParameterInfo> reversed(allocator);
+    REQUIRE(reversed.TryPushBack(make(2, 1, ParameterScopeKind::Global, {})));
+    REQUIRE(reversed.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
+    CHECK(ValidateMaterialParameterTable(reversed.View()).Error() == ErrorCode::CorruptData);
+    Array<MaterialParameterInfo> repeated(allocator);
+    REQUIRE(repeated.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
+    REQUIRE(repeated.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
+    CHECK(ValidateMaterialParameterTable(repeated.View()).Error() == ErrorCode::CorruptData);
 }
 
 } // namespace material_translation_nugget_tests_file

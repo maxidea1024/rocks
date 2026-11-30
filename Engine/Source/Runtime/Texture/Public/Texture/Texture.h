@@ -33,7 +33,7 @@ public:
     // ---- 에디터 데이터(UE WITH_EDITORONLY_DATA) ----
 #if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(EditorOnly) TextureSource source;
-    // 보정(계약).
+    // 색 보정(12.18 TP2b — UE AdjustColorsNew·Old).
     ROCKS_PROPERTY(EditorOnly) float adjustBrightness = 1.0f;
     ROCKS_PROPERTY(EditorOnly) float adjustBrightnessCurve = 1.0f;
     ROCKS_PROPERTY(EditorOnly) float adjustVibrance = 0.0f;

@@ -326,7 +326,8 @@ Result<int32> RunAssetImportUnrealCommand(void* context, Span<const StringView> 
     EditSession session(*command.assets);
     Result<int32> failure = Result<int32>::Success(FailureExitCode);
     if (!commandlet_host::OpenSession(output, allocator, AssetImportUnrealName, parsed.project,
-                                      parsed.wait, !parsed.dryRun, session, failure)) {
+                                      command.assets->engineDirectory, parsed.wait, !parsed.dryRun,
+                                      session, failure)) {
         return failure;
     }
 

@@ -335,6 +335,12 @@ public:
     // 무시한다).
     Result<void> Retire(RenderHandle handle) noexcept;
 
+    // 프레임 slot 수(설정 frameSlots — Start 전에는 기본값)다. 렌더러 GPU Scene 격리 길이가 이
+    // 값이다 (Docs/Design/Renderer 22.7·22.9.2절).
+    uint32 FrameSlots() const noexcept {
+        return config_.frameSlots;
+    }
+
     // 장치 자원 내용 갱신 작업이다(6.2절 "갱신", GX8 업로드 ring). lane이 handle의 장치 자원에
     // 업로드를 기록하고, 다음 제출 앞에서 실행된다. 같은 프레임 안의 갱신 순서는 lane FIFO가
     // 지킨다. Ready가 아닌 handle이면 그 갱신은 버리고 LaneFailed 통지를 하지

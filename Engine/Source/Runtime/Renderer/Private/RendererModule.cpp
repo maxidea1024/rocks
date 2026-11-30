@@ -2,6 +2,7 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <RenderBase/EngineShaderHost.h>
+#include <Renderer/RendererSettings.h>
 #include <Renderer/RendererSharedSlots.h>
 
 namespace rocks::render {
@@ -14,6 +15,11 @@ namespace {
 // 실패다(호스트 구성 오류). 표에 slot 해제가 없어 Shutdown은 등록을 그대로 둔다.
 class RendererModule final : public ModuleImplementation {
 public:
+    // 호스트 설정 읽기 전에 렌더러 CVar를 등록한다(render.gpu_scene.max_instances — 22.9.2절).
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return RegisterRendererSettings(context);
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         EngineShaderHost* host = context.Services().Find<EngineShaderHost>();
         if (host == nullptr) {

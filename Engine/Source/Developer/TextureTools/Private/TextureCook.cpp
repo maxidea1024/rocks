@@ -9,6 +9,7 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Hash/Sha256.h>
+#include <Core/Text/NamePool.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 #include <GraphicsTypes/GraphicsPlatform.h>
 #include <Meta/GeneratedType.h>
@@ -19,6 +20,9 @@
 #include <Texture/TextureSettingsCheck.h>
 #include <TextureTools/TextureBlockEncode.h>
 #include <TextureTools/TextureFormatSelect.h>
+
+#include "TextureBuildSteps.h"
+#include "TextureImportInternal.h"
 
 // 텍스처 쿠킹 처리기다(Docs/Design/AssetSystem 12.14절 — A5j1).
 namespace rocks {
@@ -105,6 +109,9 @@ struct CookTextureFacts {
     bool neverStream = false;
     Guid compressionCacheId{};
     TextureSamplerSettings sampler;
+    // 합성 참조 텍스처와 그 원본 bulk다(12.18 TP4 — 모드가 켜졌을 때만 뜻이 있다).
+    ObjectHandle composite{};
+    BulkDataRef compositeBulk{};
 };
 
 // 샘플러 주소·Border 색이다(12.14절 8번 — UE Texture.h 2033·TextureCubeArray.cpp 171–176·
@@ -170,6 +177,11 @@ Result<Sha256Digest> CookLocalKey(const CookContext& context, TypeId type,
     writer.WriteU32(source.numSlices);
     writer.WriteU32(source.numMips);
     writer.WriteU32(source.numLayers);
+    // 합성 참조 원본(12.18 TP4 — 원본 기술·감마는 설정 칸으로 들어간다).
+    if (settings.compositeMode != TextureCompositeMode::Disabled) {
+        writer.WriteDigest(facts.compositeBulk.sha256);
+        writer.WriteU64(facts.compositeBulk.rawBytes);
+    }
     // 결과를 바꾸지 않는 칸은 사본에서 고정한다(12.14절 5번 — 경고는 너겟 밖에서 계산한다). 주소는
     // 커널 mip의 원본 밖 처리를 바꾸므로 고정하지 않는다(12.18 TP1). 대상 칸(플랫폼·backend·
     // norm16·샘플러 필터)은 형식으로만 결과에 닿으므로 고정하고, 두 후보 형식과 인코더 버전을 대신
@@ -187,6 +199,47 @@ Result<Sha256Digest> CookLocalKey(const CookContext& context, TypeId type,
     if (keyed.lodGroup != TextureGroup::ColorLookupTable && keyed.lodGroup != TextureGroup::Bokeh &&
         keyed.lodGroup != TextureGroup::IESLightProfile) {
         keyed.lodGroup = TextureGroup::World;
+    }
+
+    // 보정·chroma key 칸은 효과가 있을 때만 남긴다(12.18 TP2b): 보정이 필요 없으면(UE
+    // NeedAdjustImageColors) Adjust* 여덟 칸을, chroma key가 꺼져 있으면 키 색·임계값을 기본값으로
+    // 둔다. 하나라도 켜지면 경로 안의 정확 비교(!= 1)로 나머지 값도 적용되므로 칸마다 따로
+    // 정규화하지 않는다(TCM 2682–2686).
+    const TextureBuildSettings defaults{};
+    if (!texture_build_detail::build_adjust::NeedAdjustColors(
+            texture_build_detail::build_adjust::AdjustParamsFor(settings))) {
+        keyed.adjustBrightness = defaults.adjustBrightness;
+        keyed.adjustBrightnessCurve = defaults.adjustBrightnessCurve;
+        keyed.adjustVibrance = defaults.adjustVibrance;
+        keyed.adjustSaturation = defaults.adjustSaturation;
+        keyed.adjustRGBCurve = defaults.adjustRGBCurve;
+        keyed.adjustHue = defaults.adjustHue;
+        keyed.adjustMinAlpha = defaults.adjustMinAlpha;
+        keyed.adjustMaxAlpha = defaults.adjustMaxAlpha;
+    }
+
+    if (!keyed.chromaKey) {
+        keyed.chromaKeyThreshold = defaults.chromaKeyThreshold;
+        keyed.chromaKeyColor = defaults.chromaKeyColor;
+    }
+
+    // 합성(12.18 TP4): 꺼져 있으면 power·원본 기술은 결과를 바꾸지 않는다.
+    if (keyed.compositeMode == TextureCompositeMode::Disabled) {
+        keyed.compositePower = defaults.compositePower;
+        keyed.compositeFormat = defaults.compositeFormat;
+        keyed.compositeSizeX = defaults.compositeSizeX;
+        keyed.compositeSizeY = defaults.compositeSizeY;
+        keyed.compositeSlices = defaults.compositeSlices;
+        keyed.compositeSrgb = defaults.compositeSrgb;
+        keyed.compositeLegacyGamma = defaults.compositeLegacyGamma;
+    }
+
+    // Downscale(12.18 TP3): 버린 값은 경고 입력일 뿐이고(너겟 밖에서 계산), 1 이하(NaN 포함 — TCM
+    // `> 1` 판정)는 옵션과 함께 결과를 바꾸지 않는다.
+    keyed.ignoredDownscale = defaults.ignoredDownscale;
+    if (!(keyed.downscale > 1.0f)) {
+        keyed.downscale = defaults.downscale;
+        keyed.downscaleOptions = defaults.downscaleOptions;
     }
 
     const AssignmentTarget target = AssignmentTarget::Value(
@@ -598,6 +651,7 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         facts.availability = texture.availability;
         facts.neverStream = texture.neverStream != 0;
         facts.compressionCacheId = texture.compressionCacheId;
+        facts.composite = texture.compositeTexture.Handle();
         CookSamplerAddress(texture, dimension, facts.sampler);
         group = FindTextureLodGroup(*context.profile, facts.lodGroup);
         TextureLodGroupValues values;
@@ -605,6 +659,13 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         values.maxLodSize = group.maxLodSize;
         values.lodBias = group.lodBias;
         values.mipGenSettings = group.mipGenSettings;
+        values.downscale = group.downscale;
+        values.downscaleOptions = group.downscaleOptions;
+        // 텍스처 PerPlatformFloat downscale은 프로필 id 이름으로 고른다(없는 이름이면 기본값).
+        if (NamePool* names = context.registry->Names(); names != nullptr) {
+            auto found = names->TryFind(context.profile->id.View());
+            values.profile = found ? found.Value() : Name{};
+        }
         if (auto resolved =
                 ResolveTextureBuildSettings(texture, dimension, values, settings, built);
             !resolved) {
@@ -641,6 +702,68 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
     facts.sampler.maxAniso = group.maxAniso > 0 ? static_cast<uint32>(group.maxAniso) : 0u;
     if (facts.source.bulk.IsEmpty() || facts.source.bulk.rawBytes == 0) {
         return CookFail(context, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument);
+    }
+
+    // 합성 참조(12.18 TP4): 참조 패키지(Build 의존 — 열린 패키지의 EditorOnly 닫힘으로 이미
+    // 열렸다)의 bulk 저장소와 원본 기술을 얻는다. 참조 원본이 없으면 UE와 같이 합성을 끈다(TDD
+    // 1333–1337).
+    PackageBulkSource* compositeSource = nullptr;
+    if (settings.compositeMode != TextureCompositeMode::Disabled) {
+        auto packageId = texture_import::OutermostPackageId(registry, access, facts.composite);
+        if (!packageId) {
+            return CookFail(context, AssetDiagnosticCode::None, packageId.Error());
+        }
+
+        if (packageId.Value() == assetId) {
+            compositeSource = context.bulkSource;
+        } else if (!packageId.Value().IsNull() && context.dependencies != nullptr) {
+            compositeSource = context.dependencies->BulkSource(packageId.Value());
+            if (compositeSource == nullptr) {
+                AssetDiagnostic failure;
+                if (auto opened = context.dependencies->Open(packageId.Value(), &failure);
+                    !opened) {
+                    return CookFail(context, AssetDiagnosticCode::MissingDependency,
+                                    opened.Error());
+                }
+
+                compositeSource = context.dependencies->BulkSource(packageId.Value());
+            }
+        }
+
+        auto borrowed = registry.Resolve<Texture>(access, facts.composite);
+        if (!borrowed) {
+            return CookFail(context, AssetDiagnosticCode::MissingDependency, borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return CookFail(context, AssetDiagnosticCode::None, value.Error());
+        }
+
+        const Texture& referenced = *value.Value();
+        const TextureSource& normal = referenced.source;
+        if (normal.format == TextureSourceFormat::Invalid || normal.bulk.IsEmpty() ||
+            normal.bulk.rawBytes == 0) {
+            settings.compositeMode = TextureCompositeMode::Disabled;
+            settings.compositePower = TextureBuildSettings{}.compositePower;
+        } else {
+            settings.compositeFormat = normal.format;
+            settings.compositeSizeX = normal.sizeX;
+            settings.compositeSizeY = normal.sizeY;
+            // Cube·Array·Volume이 아닌 본 텍스처는 합성 원본의 첫 slice만 쓴다(UE
+            // FTextureSourceData::Init — TextureDerivedDataTask.cpp 271–274).
+            settings.compositeSlices =
+                dimension == TextureDimension::Texture2D ? 1 : normal.numSlices;
+            // 감마는 8비트 원본에만 뜻이 있다(UE GetFormatNeedsGammaSpace — 그 밖은 키를 나누지
+            // 않게 끈다).
+            const bool gammaFormat = normal.format == TextureSourceFormat::G8 ||
+                                     normal.format == TextureSourceFormat::GA8 ||
+                                     normal.format == TextureSourceFormat::RGBA8;
+            settings.compositeSrgb = gammaFormat && referenced.srgb != 0;
+            settings.compositeLegacyGamma =
+                settings.compositeSrgb && referenced.useLegacyGamma != 0;
+            facts.compositeBulk = normal.bulk;
+        }
     }
 
     // 형식을 고를 수 없는 대상이면 쿠킹 전에 실패한다(TD12 — 보장 대체 없음).
@@ -702,6 +825,39 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
             return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
         }
 
+        // 합성 원본을 먼저 복사해 둔다(같은 저장소의 다음 ReadBulk가 span을 무효로 만들 수 있다).
+        Array<uint8> compositePixels(allocator);
+        const bool compositing = settings.compositeMode != TextureCompositeMode::Disabled;
+        if (compositing) {
+            // 참조 패키지 bulk가 없으면(패키지 밖 객체 등) 빌드할 수 없다 — 너겟 적중은 원본을 읽지
+            // 않으므로 여기서만 요구한다.
+            if (compositeSource == nullptr) {
+                return CookFail(context, AssetDiagnosticCode::MissingDependency,
+                                ErrorCode::NotFound);
+            }
+
+            auto normal = compositeSource->ReadBulk(facts.compositeBulk);
+            if (!normal) {
+                return CookFail(context, AssetDiagnosticCode::InvalidSource, normal.Error());
+            }
+
+            // 첫 compositeSlices slice만 쓴다(slice는 원본 bulk에서 차례로 이어진다).
+            const uint64 used = TextureSourceTexelBytes(settings.compositeFormat) *
+                                settings.compositeSizeX * settings.compositeSizeY *
+                                settings.compositeSlices;
+            if (used > normal.Value().Size()) {
+                return CookFail(context, AssetDiagnosticCode::InvalidSource,
+                                ErrorCode::CorruptData);
+            }
+
+            if (auto sized = compositePixels.TryResize(static_cast<usize>(used)); !sized) {
+                return CookFail(context, AssetDiagnosticCode::None, sized.Error());
+            }
+
+            platform::MemoryCopy(compositePixels.Data(), normal.Value().Data(),
+                                 static_cast<usize>(used));
+        }
+
         auto read = context.bulkSource->ReadBulk(facts.source.bulk);
         if (!read) {
             return CookFail(context, AssetDiagnosticCode::InvalidSource, read.Error());
@@ -710,7 +866,10 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         ++builds_;
         // 블록 압축은 쿠킹의 scheduler로 나눠 실행한다(12.17.9 4 — 결과는 같다).
         const TextureBuildExecution execution{context.scheduler, context.scratch};
-        if (auto done = BuildTexture(allocator, settings, read.Value(), built, execution); !done) {
+        const TextureCompositeSource composite{compositePixels.View()};
+        if (auto done = BuildTexture(allocator, settings, read.Value(), built, execution,
+                                     compositing ? &composite : nullptr);
+            !done) {
             return CookFail(context, built.failure.code, done.Error(), built.failure.detail);
         }
 

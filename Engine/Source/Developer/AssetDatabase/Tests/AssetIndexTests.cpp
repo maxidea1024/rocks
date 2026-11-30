@@ -335,7 +335,7 @@ TEST(AssetIndex_DiskScanAndQueries) {
     TempProject project("index-disk");
     REQUIRE(project.made);
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     AssetIndex index(env.allocator, layout);
     // Content가 없으면 빈 색인이다.
     REQUIRE(index.Rebuild(platform::PhysicalFileSystem(), PackageReadOptions{}));
@@ -441,7 +441,11 @@ TEST(AssetIndex_DiskScanAndQueries) {
         CHECK(out.Size() == listing.count);
     }
 
-    const StringView badDirectories[] = {"Game", "/Other", "/Gamx", "/Game/", "", "/Game//Items"};
+    // 빈 디렉터리는 모든 마운트다(4.7절 4).
+    Array<const AssetIndexEntry*> all(env.allocator);
+    REQUIRE(index.ListUnder("", true, all));
+    CHECK(all.Size() == index.Count());
+    const StringView badDirectories[] = {"Game", "/Other", "/Gamx", "/Game/", "/Game//Items"};
     for (StringView directory : badDirectories) {
         Array<const AssetIndexEntry*> out(env.allocator);
         CHECK(index.ListUnder(directory, true, out).Error() == ErrorCode::InvalidArgument);
@@ -598,7 +602,7 @@ TEST(AssetIndex_VerifyTypes) {
     IndexPackages packages(env.allocator);
     REQUIRE(MakePackages(env, packages));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(MemoryRoot));
+    REQUIRE(layout.Initialize(MemoryRoot, StringView()));
     TypeRegistry empty(env.allocator);
     TypeRegistry closed(env.allocator);
     REQUIRE(closed.Shutdown());
@@ -648,7 +652,7 @@ TEST(AssetIndex_VerifyTypes) {
          {C::None, C::None, C::None}},
     };
     for (const Scene& scene : scenes) {
-        MemoryFileSystem files(env.allocator, layout.ContentDirectory());
+        MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
         REQUIRE(files.Ready());
         REQUIRE(files.AddFile("Hero.rasset", packages.hero.View()));
         REQUIRE(files.AddFile("Villain.rasset", packages.villain.View()));
@@ -710,7 +714,7 @@ TEST(AssetIndex_VerifyTypes) {
     REQUIRE(edit.Parse(packages.base.View()));
     REQUIRE(ReplaceGuid(edit, IdOf<BaseGameAsset>(), IdOf<FixturePoint>()) > 0);
     const Array<uint8> structTyped = edit.Build();
-    MemoryFileSystem files(env.allocator, layout.ContentDirectory());
+    MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
     REQUIRE(files.Ready());
     REQUIRE(files.AddFile("Hero.rasset", packages.hero.View()));
     REQUIRE(files.AddFile("Derived.rasset", packages.derived.View()));
@@ -750,8 +754,8 @@ TEST(AssetIndex_Diagnostics) {
     IndexPackages packages(env.allocator);
     REQUIRE(MakePackages(env, packages));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(MemoryRoot));
-    MemoryFileSystem files(env.allocator, layout.ContentDirectory());
+    REQUIRE(layout.Initialize(MemoryRoot, StringView()));
+    MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
     REQUIRE(files.Ready());
     const uint8 junk[] = {'J', 'U', 'N', 'K', 0, 1, 2, 3};
     REQUIRE(files.AddDirectory("Good"));
@@ -998,8 +1002,8 @@ TEST(AssetIndex_ImportRecords) {
     AssetEnv env;
     REQUIRE(env.Ready());
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(MemoryRoot));
-    MemoryFileSystem files(env.allocator, layout.ContentDirectory());
+    REQUIRE(layout.Initialize(MemoryRoot, StringView()));
+    MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
     REQUIRE(files.Ready());
     // 메모리 파일 시스템은 byte를 빌리므로 시험 동안 살려 둔다.
     constexpr usize count = sizeof(RecordPackages) / sizeof(RecordPackages[0]);
@@ -1102,7 +1106,7 @@ TEST(AssetIndex_RebuildFailures) {
     IndexPackages packages(env.allocator);
     REQUIRE(MakePackages(env, packages));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(MemoryRoot));
+    REQUIRE(layout.Initialize(MemoryRoot, StringView()));
     const ErrorCode systemError = FileErrorCode(MemoryError);
     const ErrorCode wrongType = FileErrorCode(MemoryWrongType);
     enum class Fault {
@@ -1115,7 +1119,7 @@ TEST(AssetIndex_RebuildFailures) {
     const Fault faults[] = {Fault::ContentEnumerate, Fault::ContentIsFile, Fault::SubEnumerate,
                             Fault::ContentMissing, Fault::SubMissing};
     for (Fault fault : faults) {
-        MemoryFileSystem files(env.allocator, layout.ContentDirectory());
+        MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
         REQUIRE(files.Ready());
         REQUIRE(files.AddFile("Hero.rasset", packages.hero.View()));
         REQUIRE(files.AddFile("Broken.rasset", packages.hero.View().Slice(0, 10)));
@@ -1158,7 +1162,7 @@ TEST(AssetIndex_RebuildFailures) {
         CHECK(index.FindById(FixedId(HeroId)).Error() == ErrorCode::NotFound);
     }
 
-    MemoryFileSystem files(env.allocator, layout.ContentDirectory());
+    MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
     REQUIRE(files.Ready());
     REQUIRE(files.AddFile("Hero.rasset", packages.hero.View()));
     REQUIRE(files.AddFile(".rasset", packages.base.View()));
@@ -1309,9 +1313,9 @@ TEST(AssetIndex_AllocationFailures) {
     }
 
     ProjectLayout layout(failing);
-    REQUIRE(layout.Initialize(root.View()));
-    REQUIRE(layout.ContentDirectory().ByteCount() > LongRootMinimumBytes);
-    MemoryFileSystem files(env.allocator, layout.ContentDirectory());
+    REQUIRE(layout.Initialize(root.View(), StringView()));
+    REQUIRE(layout.ContentDirectory(AssetMount::Game).ByteCount() > LongRootMinimumBytes);
+    MemoryFileSystem files(env.allocator, layout.ContentDirectory(AssetMount::Game));
     REQUIRE(files.Ready());
     REQUIRE(files.AddDirectory("Good"));
     REQUIRE(files.AddFile("Good/Hero.rasset", packages.hero.View()));

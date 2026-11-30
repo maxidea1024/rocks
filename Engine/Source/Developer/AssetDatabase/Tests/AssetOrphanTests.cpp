@@ -452,7 +452,7 @@ TEST(AssetOrphan_ServiceDelete) {
     TempProject root("orphan-delete");
     REQUIRE(root.made);
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(root.Root()));
+    REQUIRE(layout.Initialize(root.Root(), StringView()));
     MemoryFileSystem files(env.allocator, layout.Root());
     // Hero는 고아(owner 없음)이고 Villain이 참조한다. Lost는 아무도 참조하지 않는 고아다.
     const Array<uint8> lost = WritePackage(env, LostOwnerId, MissingId);

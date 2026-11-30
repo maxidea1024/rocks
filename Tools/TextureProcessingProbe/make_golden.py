@@ -2,8 +2,8 @@
 
 Usage: python make_golden.py <Unreal Engine 5.8 clone> [--clang <clang++>] [--work <directory>]
 
-The script cuts function ranges out of TextureCompressorModule.cpp and TextureLODSettings.cpp
-(UE 5.8.4, commit f45729c0b6f0 - every range is checked by its first and last line), compiles them with ProbeShim.h
+The script cuts function ranges out of TextureCompressorModule.cpp, TextureLODSettings.cpp, Color.cpp and
+ImageParallelFor.cpp (UE 5.8.4, commit f45729c0b6f0 - every range is checked by its first and last line), compiles them with ProbeShim.h
 twice and writes the reference build output to Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden.
 The reference build computes transcendental functions with Rocks DeterministicMath and rounds to float (the Rocks
 build values); the UE build calls the host
@@ -26,9 +26,13 @@ TCM_RELATIVE = pathlib.Path('Engine/Source/Developer/TextureCompressor/Private/T
 LOD_RELATIVE = pathlib.Path('Engine/Source/Runtime/Engine/Private/TextureLODSettings.cpp')
 COLOR_H_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Public/Math/Color.h')
 COLOR_CPP_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Private/Math/Color.cpp')
+IMAGE_PARALLEL_RELATIVE = pathlib.Path('Engine/Source/Runtime/ImageCore/Private/ImageParallelFor.cpp')
+IMAGE_CORE_RELATIVE = pathlib.Path('Engine/Source/Runtime/ImageCore/Private/ImageCore.cpp')
+STB_RESIZE_RELATIVE = pathlib.Path('Engine/Source/ThirdParty/stb_image_resize')
 OUTPUT = ROOT / 'Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden'
 EXPECTED_COMMIT = 'f45729c0b6f097038e72b52d366a62baeca3275b'
-OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin', 'DecodeGolden.bin']
+OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin', 'DecodeGolden.bin', 'AdjustGolden.bin',
+                'DownscaleGolden.bin', 'CompositeGolden.bin']
 DETERMINISTIC_MATH = ROOT / 'Core/Source/Runtime/DeterministicMath'
 
 # 잘라 올 구간이다: (원본, 첫 줄, 마지막 줄, 마지막 줄 뒤 더 가져올 줄 수) — 양 끝을 포함하고
@@ -36,8 +40,38 @@ DETERMINISTIC_MATH = ROOT / 'Core/Source/Runtime/DeterministicMath'
 RANGES = [
     (TCM_RELATIVE, 'enum EMipGenAddressMode', '\tfloat KernelWeights1D[MaxKernelExtend];', 1),
     (TCM_RELATIVE, 'static float DetermineScaledThreshold(float Threshold, float Scale)', '\treturn AddressMode;', 1),
+    # 합성(12.18 TP4): top mip.
+    (TCM_RELATIVE, 'static void GenerateTopMip(const FImage& SrcImage, FImage& DestImage, const FTextureBuildSettings& Settings)', None, 0),
+    # Downscale(12.18 TP3): 옛 경로 bilinear 조회와 크기·축소 구간.
+    (TCM_RELATIVE, 'static FLinearColor Bilerp(', None, 0),
+    (TCM_RELATIVE, 'static FLinearColor LookupSourceMipBilinear(const FImageView2D& SourceImageData, float X, float Y)', None, 0),
+    # 합성(12.18 TP4): 법선 길이 bilinear.
+    (TCM_RELATIVE, 'static float LookupFloatBilinear(const float * FloatPlane,int32 SizeX,int32 SizeY, float X, float Y)', None, 0),
+    (TCM_RELATIVE, 'static float LookupFloatBilinearUV(const float * FloatPlane,int32 SizeX,int32 SizeY, float U, float V)', None, 0),
+    (TCM_RELATIVE, 'struct FTextureDownscaleSettings', '};', 0),
+    (TCM_RELATIVE, 'static float GetDownscaleFinalSizeAndClampedDownscale(int32 SrcImageWidth, int32 SrcImageHeight,  const FTextureDownscaleSettings& Settings, int32& OutWidth, int32& OutHeight)', None, 0),
+    (TCM_RELATIVE, 'static void DownscaleImage(const FImage& SrcImage, FImage& DstImage, const FTextureDownscaleSettings& Settings)', None, 0),
     (TCM_RELATIVE, 'void ITextureCompressorModule::GenerateMipChain(', '\t\t\tLowLevelTasks::ETaskPriority::BackgroundNormal);', 2),
+    # 색 보정·알파 판정·Bokeh(12.18 TP2b).
+    (TCM_RELATIVE, 'static bool NeedAdjustImageColors(const FTextureBuildSettings& InBuildSettings)', None, 0),
+    (TCM_RELATIVE, 'static inline void AdjustColorsOld(FLinearColor * Colors,int64 Count, const FTextureBuildSettings& InBuildSettings)', None, 0),
+    (TCM_RELATIVE, 'static inline void AdjustColorsNew(FLinearColor* Colors, int64 Count, const FTextureBuildSettings& InBuildSettings)', None, 0),
+    (TCM_RELATIVE, 'bool ITextureCompressorModule::DetermineAlphaChannelTransparency(const FTextureBuildSettings& InBuildSettings, const FLinearColor& InChannelMin, const FLinearColor& InChannelMax, bool& bOutAlphaIsTransparent)', None, 0),
+    (TCM_RELATIVE, 'static void ComputeBokehAlpha(FImage& Image)', None, 0),
+    # 합성(12.18 TP4): Toksvig·적용·법선 정규화.
+    (TCM_RELATIVE, 'static float CompositeNormalLengthToRoughness(const float LengthN, float Roughness, float CompositePower)', None, 0),
+    (TCM_RELATIVE, 'static float CompositeNormalToRoughness(const FLinearColor & NormalColor, float Roughness, float CompositePower)', None, 0),
+    (TCM_RELATIVE, 'static bool ApplyCompositeTexture(FImage& DestRoughness, const FImage& SourceNormals, uint8 CompositeTextureMode, float CompositePower)', None, 0),
+    (TCM_RELATIVE, 'static void NormalizeMip(FImage& InOutMip)', None, 0),
+    (COLOR_CPP_RELATIVE, 'FLinearColor FLinearColor::LinearRGBToHSV() const', None, 0),
+    (COLOR_CPP_RELATIVE, 'FLinearColor FLinearColor::HSVToLinearRGB() const', None, 0),
     (COLOR_CPP_RELATIVE, 'float FLinearColor::Pow22OneOver255Table[256] =', '};', 0),
+    (IMAGE_PARALLEL_RELATIVE, 'static inline FLinearColor SumColors(const TArrayView64<FLinearColor> & Colors)', None, 0),
+    (IMAGE_PARALLEL_RELATIVE, 'IMAGECORE_API FLinearColor FImageCore::ComputeImageLinearAverage(const FImageView & Image)', None, 0),
+    (IMAGE_PARALLEL_RELATIVE, 'namespace', '};', 0),
+    (IMAGE_PARALLEL_RELATIVE, 'static void ComputeChannelLinearMinMax_Generic(const FImageView & Image, FLinearColor & OutMin, FLinearColor & OutMax)', None, 0),
+    # stb_image_resize2 필터 대응(UE FilterIsNopWhenSameSize·pulse_cubic_mitchell_B·MapFilterToStb).
+    (IMAGE_CORE_RELATIVE, 'static bool FilterIsNopWhenSameSize(EResizeImageFilter FilterWithFlags)', '\t\t\treturn STBIR_FILTER_DEFAULT;', 2),
     (LOD_RELATIVE, 'void UTextureLODSettings::GetMipGenSettings(const UTexture& Texture, TextureMipGenSettings& OutMipGenSettings, float& OutSharpen, uint32& OutKernelSize, bool& bOutDownsampleWithAverage, bool& bOutSharpenWithoutColorShift, bool &bOutBorderColorBlack) const', None, 0),
 ]
 
@@ -73,6 +107,27 @@ def extract(unreal: pathlib.Path) -> str:
     return '\n'.join(pieces) + '\n'
 
 
+# FTextureCompressorModule 멤버 구간이다(클래스 밖에서 컴파일하도록 probe가 struct 안에 include한다 —
+# TcmClassExtract.inc). 들여쓴 '\t}'가 끝이다.
+CLASS_RANGES = [
+    (TCM_RELATIVE, '\tbool ApplyCompositeTextureToMips(TArray<FImage>& DestRoughnessMips, const TArray<FImage>& NormalSourceMips, uint8 CompositeTextureMode, float CompositePower, int32 DestLODBias)', '\t}', 0),
+]
+
+
+def extract_class(unreal: pathlib.Path) -> str:
+    pieces = []
+    for relative, first, last, tail in CLASS_RANGES:
+        lines = (unreal / relative).read_text(encoding='utf-8-sig').splitlines()
+        try:
+            start = next(i for i in range(len(lines)) if lines[i] == first)
+            end = next(i for i in range(start, len(lines)) if lines[i] == last) + tail
+        except StopIteration:
+            sys.exit('range not found in ' + str(relative) + ': ' + first[:60])
+        pieces.append('#line {} "{}"'.format(start + 1, relative.name))
+        pieces.extend(lines[start:end + 1])
+    return '\n'.join(pieces) + '\n'
+
+
 # FLinearColor shim 안에 include하는 Color.h sRGB 표 구간이다(클래스 멤버 선언 그대로).
 COLOR_TABLE = (COLOR_H_RELATIVE, '\tstatic constexpr float sRGBToLinearTable[] =', '\t};')
 
@@ -88,13 +143,14 @@ def extract_color_table(unreal: pathlib.Path) -> str:
     return '\n'.join(lines[start:end + 1]) + '\n'
 
 
-def build(clang: pathlib.Path, work: pathlib.Path, ue_libm: bool) -> pathlib.Path:
+def build(clang: pathlib.Path, work: pathlib.Path, ue_libm: bool, unreal: pathlib.Path) -> pathlib.Path:
     name = 'TextureProcessingProbe' + ('Ue' if ue_libm else 'Reference')
     probe = work / (name + ('.exe' if os.name == 'nt' else ''))
     command = [
         str(clang), '-std=c++20', '-O2', '-msse2', '-mno-avx', '-mno-avx2', '-mno-fma', '-ffp-contract=off',
         '-fno-fast-math', '-DNDEBUG', '-DROCKS_PROBE_UE_LIBM=' + ('1' if ue_libm else '0'), '-w',
-        '-I', str(work), '-I', str(HERE), str(HERE / 'TextureProcessingProbe.cpp'), '-o', str(probe),
+        '-I', str(work), '-I', str(HERE), '-I', str(unreal / STB_RESIZE_RELATIVE),
+        str(HERE / 'TextureProcessingProbe.cpp'), '-o', str(probe),
     ]
     if not ue_libm:
         # 기준 판은 Rocks DeterministicMath를 같이 컴파일한다(정의상 Rocks 빌드와 같은 값).
@@ -131,7 +187,8 @@ def main() -> int:
     args = parser.parse_args()
 
     unreal = pathlib.Path(args.unreal)
-    for relative in (TCM_RELATIVE, LOD_RELATIVE, COLOR_H_RELATIVE, COLOR_CPP_RELATIVE):
+    for relative in (TCM_RELATIVE, LOD_RELATIVE, COLOR_H_RELATIVE, COLOR_CPP_RELATIVE, IMAGE_PARALLEL_RELATIVE,
+                     IMAGE_CORE_RELATIVE, STB_RESIZE_RELATIVE / 'stb_image_resize2.h'):
         if not (unreal / relative).is_file():
             sys.exit(str(relative) + ' not found under ' + str(unreal))
 
@@ -144,9 +201,10 @@ def main() -> int:
     work.mkdir(parents=True, exist_ok=True)
     (work / 'TcmExtract.inc').write_text(extract(unreal), encoding='utf-8')
     (work / 'ColorTables.inc').write_text(extract_color_table(unreal), encoding='utf-8')
+    (work / 'TcmClassExtract.inc').write_text(extract_class(unreal), encoding='utf-8')
 
-    reference = build(clang, work, False)
-    ue = build(clang, work, True)
+    reference = build(clang, work, False, unreal)
+    ue = build(clang, work, True, unreal)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     ue_output = work / 'ue'
     ue_output.mkdir(exist_ok=True)

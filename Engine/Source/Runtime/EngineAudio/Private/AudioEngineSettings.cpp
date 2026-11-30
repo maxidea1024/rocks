@@ -93,6 +93,12 @@ constinit cvar::BootCVar<int32> StreamMaxStreamsVar =
               "startup.")
         .Range(0, int32{audio::MaxStreamSlots});
 
+constinit cvar::BootCVar<int32> StreamCacheKilobytesVar =
+    cvar::Boot("audio.stream.cachekb", DefaultStreamCacheKilobytes)
+        .Help("Sidecar audio chunk cache size in kilobytes (Docs/Design/AudioSystem 3.46.4). "
+              "Raised to hold two chunks per streaming slot. Fixed after startup.")
+        .Range(1, MaxStreamCacheKilobytes);
+
 constinit cvar::CVar<int32> StreamDefaultLoadingVar =
     cvar::Var("audio.stream.defaultloading",
               int32{static_cast<uint8>(SoundLoadingBehavior::LoadOnDemand)})
@@ -200,10 +206,11 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     return context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
         MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar, StreamRingFramesVar,
-        StreamMaxStreamsVar, StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar,
-        FocusInitializeOnFirstUpdateVar, MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar,
-        InterfaceVolumeVar, OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar,
-        VirtualEnabledVar, VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
+        StreamMaxStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
+        ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar, MusicVolumeVar,
+        EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar, OcclusionCheckIntervalVar,
+        OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
+        VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar);
 }
 
