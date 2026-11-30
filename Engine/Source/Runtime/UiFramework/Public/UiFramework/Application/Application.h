@@ -5,6 +5,7 @@
 #include <UiCore/CacheRoot.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/HitGrid.h>
+#include <UiCore/ScreenColorService.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/AccessibleNode.h>
 #include <UiCore/FocusCause.h>
@@ -67,6 +68,9 @@ public:
     // LockPointer, 풀릴 때 UnlockPointer를 부른다. 빈 포인터면 뗀다(잠금은 capture만 하고 delta는
     // 위치 차이다). 이미 잠근 capture는 잠글 때의 서비스로 푼다.
     Result<void> SetCursorService(SharedPtr<CursorService> service) noexcept;
+    // 창의 화면 색 서비스다(Docs/Design/UiToolkit 25.8절 — 스포이드). 빈 포인터면 뗀다(스포이드
+    // 버튼이 비활성이 된다).
+    Result<void> SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept;
     // 그 포인터의 capture가 커서를 잠갔는지다(시험·진단).
     bool IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept;
 

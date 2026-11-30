@@ -95,6 +95,7 @@ Application::~Application() noexcept {
         host_->SetPopupWorkArea({});
         host_->SetTextInputService({});
         host_->SetCursorService({});
+        host_->SetScreenColorService({});
     }
 }
 
@@ -341,6 +342,16 @@ Result<void> Application::SetCursorService(SharedPtr<CursorService> service) noe
     }
 
     host->SetCursorService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetScreenColorService(Move(service));
     return Result<void>::Success();
 }
 

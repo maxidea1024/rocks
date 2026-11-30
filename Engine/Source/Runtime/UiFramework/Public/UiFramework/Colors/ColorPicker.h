@@ -20,6 +20,7 @@ class ColorSquare;
 class ColorThemeBar;
 class ColorWheel;
 class EditableTextBox;
+class EyeDropperButton;
 class Image;
 class TextLabel;
 class TextShaper;
@@ -96,6 +97,8 @@ public:
     EditableTextBox* HexBox() const noexcept;
     // 테마 막대·테마 표시 버튼·새·이전 색 견본 "+" 버튼이다(저장소가 없거나 인라인이면 null).
     ColorThemeBar* ThemeBar() const noexcept;
+    // 스포이드 버튼이다(인라인이면 null — 25.8절).
+    EyeDropperButton* EyeDropper() const noexcept;
     Button* ThemesButton() const noexcept;
     Button* PreviewAddButton(bool old) const noexcept;
     bool IsInteractive() const noexcept;
@@ -126,6 +129,10 @@ private:
     void RefreshThemeControls() noexcept;
     void ToggleThemes() noexcept;
     void HandleThemeColor(LinearColor hsv) noexcept;
+    // 스포이드 시작·값·끝이다(UE HandleEyeDropperButtonBegin·HandleRGBColorChanged·Complete).
+    void HandleDropperBegin() noexcept;
+    void HandleDropperValue(LinearColor rgb) noexcept;
+    void HandleDropperComplete(bool cancelled) noexcept;
     void AddRecent(LinearColor hsv) noexcept;
     bool ThemesVisible() const noexcept;
     // 테마 막대 바탕 칸이다(보이지 않으면 빈 칸).
@@ -189,6 +196,9 @@ private:
     SharedPtr<CheckBox> srgbCheck_;
     SharedPtr<TextLabel> srgbLabel_;
     SharedPtr<Button> modeButton_;
+    SharedPtr<EyeDropperButton> eyeDropper_;
+    // 스포이드 시작 때 색이다(Esc 취소가 되돌릴 색 — Rocks 결정).
+    LinearColor dropperStartHsv_{};
     SharedPtr<Image> modeIcon_;
     SharedPtr<ColorSlider> sliders_[static_cast<usize>(ColorPickerChannel::Count)];
     SharedPtr<Button> hexModeButton_;

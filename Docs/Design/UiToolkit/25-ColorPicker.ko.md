@@ -6,6 +6,7 @@
 - 개정 2(2026-11-30): 색 영역 끌기를 커서를 따라가는 절대 위치로(Ctrl 미세 조정, 커서 잠금 없음) — UE 상대 이동이 손과 따로 놀아 부자연스럽다는 사용자 확인.
 - 개정 3(2026-11-30): 팝업 틀(창 테두리·제목 막대·닫기 버튼)과 대화 상자 버튼 글자 가운데 정렬 — 사용자 확인.
 - 개정 4(2026-11-30): UW4p4 구현 세부 — 저장 형식, 이름 한도는 코드 포인트·긴 이름 자르기, 바뀜 구독은 여럿(앱 저장 + 열린 막대), 입력 팝업 규칙, 테마 표시 버튼·견본 "+" 자리, 최근 색은 오른쪽 클릭 메뉴 없음, 툴팁 숫자 형식.
+- 개정 5(2026-11-30): UW4p5 구현 세부 — 프레임 타이머로 읽기, 키보드로는 켜지지 않음, 알파 유지, 실패는 NotReady·종류가 바뀔 때만 로그, 플랫폼 함수와 Android 제외.
 
 ### 25.1 지금 상태
 
@@ -114,10 +115,11 @@
 
 ### 25.8 스포이드(`EyeDropperButton` — UE `SEyeDropperButton`)
 
-- 버튼(여백 (2, 2.5), 아이콘 20, 켜진 동안 아이콘 (0.3,0.3,0.3) 색조와 "Esc" 글자). 누르고 놓으면 켜지고, 포인터를 capture하고 키보드 초점을 잡는다(팝업의 Esc 닫기보다 먼저 Esc를 받는다).
-- 켜진 동안 프레임마다(프레임 동작 — `UiHostServices::DeferFrameAction`) 화면 색 서비스로 **지금 OS 커서 아래 색**을 읽는다(UE OnPreTick + `GetCursorPos` — 창 밖 이동 사건은 버튼을 누르고 있지 않으면 오지 않는다). 커서가 버튼을 한 번 벗어난 뒤 움직였으면 그 색을 실시간으로 알린다. 버튼 위로 돌아오면 멈추고 다시 나가면 이어 간다. 커서는 `MouseCursor::EyeDropper`.
-- 끝: 다음 놓음 = 확정. Esc = 취소 — 선택기는 스포이드 시작 때 색으로 강제 되돌린다(Rocks 결정 — UE는 선택기를 연 때의 색으로 되돌려 그 사이 바꾼 것까지 잃는다). 버튼 밖에서 capture를 잃으면 확정, 버튼 위에서 잃으면 취소(UE는 아무것도 하지 않는다 — Rocks 결정).
-- **화면 색 서비스**(`ScreenColorService` — `UiHostServices`에 커서 서비스와 같은 방식으로 둔다, UiCore는 플랫폼을 모른다): `Result<LinearColor> ReadUnderCursor()`. Win64 = `GetCursorPos` + 화면 DC `GetPixel`, sRGB 바이트를 `LinearColor::FromSRGB`로 디코딩한다(UE `GetScreenPixelColor`는 감마 인자를 무시한다 — 표시 감마 보정 없음). `CLR_INVALID`(데스크톱 밖·보안 데스크톱)는 Unavailable 실패와 디버그 로그이고, 그 프레임은 색을 바꾸지 않는다. 서비스가 없으면 버튼을 비활성으로 두고 툴팁에 "Screen color sampling is not available on this platform"을 보인다(조용히 무시하지 않는다). Android는 서비스가 없다.
+- 버튼(여백 (2, 2.5), 아이콘 20, 켜진 동안 아이콘 (0.3,0.3,0.3) 색조와 "Esc" 글자 — Rocks는 글자를 아이콘 옆에 둔다, 48 폭에 둘이 들어간다). 누르고 놓으면 켜지고, 그 놓음의 capture를 그대로 쥐고 키보드 초점을 잡는다(팝업의 Esc 닫기보다 먼저 Esc를 받는다 — 선택기의 Esc 미리 받기도 스포이드가 켜져 있으면 넘긴다). 키보드(Enter·Space)로는 켜지지 않는다(UE와 같다 — capture할 포인터가 없다). 툴팁: "Activates the eye-dropper for selecting a colored pixel from any window.", 켜진 동안 "Hit Escape key to stop the eye dropper".
+- 켜진 동안 프레임마다(`Application::StartFrameTimer` — UE OnPreTick, 타이머가 있는 동안 앱은 프레임을 이어 간다) 화면 색 서비스로 **지금 OS 커서 아래 색**을 읽는다(UE `GetCursorPos` — 창 밖 이동 사건은 버튼을 누르고 있지 않으면 오지 않는다). 커서가 버튼을 한 번 벗어난 뒤 OS 커서 자리가 바뀐 프레임에만 그 색을 알린다(같은 자리면 다시 알리지 않는다). 버튼 위로 돌아오면 멈추고 다시 나가면 이어 간다(벗어남·되돌아옴은 capture한 Move로 판정). 읽는 동안 커서는 `MouseCursor::EyeDropper`.
+- 끝: 다음 놓음(어느 버튼이든) = 확정. Esc = 취소 — 선택기는 스포이드 시작 때 색으로 강제 되돌린다(Rocks 결정 — UE는 선택기를 연 때의 색으로 되돌려 그 사이 바꾼 것까지 잃는다). 버튼 밖(읽는 중)에서 capture를 잃으면 확정, 버튼 위에서 잃으면 취소(UE는 아무것도 하지 않아 켜진 채 남는다 — Rocks 결정). 선택기가 닫히면 취소로 끝낸다.
+- 선택기 연결: 시작 = 시작 색 기억 + 상호작용 시작, 값 = RGB 비강제 갱신(화면 화소에는 알파가 없어 지금 알파를 둔다 — Rocks 결정, UE는 1로 바꾼다), 끝 = (취소면 시작 색 강제) + 상호작용 끝(갱신 조건에 따라 반영).
+- **화면 색 서비스**(`ScreenColorService` — `UiHostServices`에 커서 서비스와 같은 방식으로 두고 `Application::SetScreenColorService`로 단다, UiCore는 플랫폼을 모른다): `Result<ScreenColorSample> ReadUnderCursor()`(OS 화면 좌표 커서 자리 + 선형 색). 플랫폼 함수 `platform::ReadScreenPixelUnderCursor`(PlatformWindow) — Win64 = `GetCursorPos` + 화면 DC `GetPixel`, sRGB 바이트(창 호스트가 `LinearColor::FromSRGB`로 디코딩 — UE `GetScreenPixelColor`는 감마 인자를 무시한다, 표시 감마 보정 없음). `CLR_INVALID`(데스크톱 밖·보안 데스크톱)는 NotReady 실패이고 그 프레임은 색을 바꾸지 않는다(실패 종류가 바뀔 때만 디버그 로그 — 프레임마다 쌓이지 않게). `platform::CanReadScreenPixels`가 거짓인 플랫폼(Android — 다른 앱 화면은 MediaProjection 권한이 필요, 그 밖 Unsupported)은 창 호스트가 서비스를 달지 않는다. 서비스가 없으면 버튼을 비활성으로 두고 툴팁에 "Screen color sampling is not available on this platform"을 보인다(조용히 무시하지 않는다).
 
 ### 25.9 정해진 색 콤보(`ColorPaletteCombo` — Rocks 추가)
 
@@ -171,6 +173,6 @@
 - **UW4p2**: `ColorWheel`·`ColorSpectrum`·`ColorSquare`(상대 끌기·키보드).
 - **UW4p3**: `ColorPicker`·`ColorPickerButton`(배치·막대·16진·sRGB·견본 버튼·갱신·콜백·여닫기·인라인·설정).
 - **UW4p4**: `ColorThemeStore`·`ColorThemeBar`·`TextEntryPopup`(메뉴·최근 색·JSON), 선택기 연결(테마 표시 버튼·견본 "+"·확인·인라인 최근 색), UiDemo 저장.
-- **UW4p5**: 스포이드(화면 색 서비스·Win64·커서).
+- **UW4p5**: 스포이드(`EyeDropperButton`·화면 색 서비스·`platform::ReadScreenPixelUnderCursor` Win64·커서·선택기 연결·UiDemo 서비스).
 - **UW4p6**: `ColorPaletteCombo`.
 - 리뷰어 한 명이 UW4p 끝에 교차 검증한다. Widget 층(UMG 대응) 색 위젯은 UMG 코어에 없어 이 단계에서 두지 않는다 — 디테일 패널(UW4d3)이 Element를 쓴다.

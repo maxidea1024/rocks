@@ -14,6 +14,7 @@
 #include <UiFramework/Colors/ColorThemeBar.h>
 #include <UiFramework/Colors/ColorThemeStore.h>
 #include <UiFramework/Colors/ColorWheel.h>
+#include <UiFramework/Colors/EyeDropperButton.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -395,12 +396,27 @@ Result<void> ColorPicker::BuildTools() noexcept {
     auto check = SharedPtr<CheckBox>::TryMake(allocator_, allocator_);
     auto checkLabel = MakeLabel("sRGB Preview");
     auto mode = MakeIconButton(ModeIcon(NextMode(settings_.mode)), &modeIcon_);
-    if (!hdr || !check || !checkLabel || !mode) {
+    auto dropper = SharedPtr<EyeDropperButton>::TryMake(allocator_, allocator_, shaper_);
+    if (!hdr || !check || !checkLabel || !mode || !dropper) {
         return Result<void>::Failure(!hdr          ? hdr.Error()
                                      : !check      ? check.Error()
                                      : !checkLabel ? checkLabel.Error()
-                                                   : mode.Error());
+                                     : !mode       ? mode.Error()
+                                                   : dropper.Error());
     }
+
+    auto dropperReady = dropper.Value()->Initialize(fontSize_);
+    if (!dropperReady) {
+        return dropperReady;
+    }
+
+    eyeDropper_ = dropper.Value();
+    eyeDropper_->SetOnBegin(
+        Delegate<void()>::CreateLambda([this]() noexcept { HandleDropperBegin(); }));
+    eyeDropper_->SetOnValueChanged(Delegate<void(LinearColor)>::CreateLambda(
+        [this](LinearColor rgb) noexcept { HandleDropperValue(rgb); }));
+    eyeDropper_->SetOnComplete(Delegate<void(bool)>::CreateLambda(
+        [this](bool cancelled) noexcept { HandleDropperComplete(cancelled); }));
 
     hdrLabel_ = hdr.Value();
     srgbCheck_ = check.Value();
@@ -420,8 +436,8 @@ Result<void> ColorPicker::BuildTools() noexcept {
         }));
     modeButton_->SetOnClicked(Delegate<void()>::CreateLambda(
         [this]() noexcept { SetMode(NextMode(settings_.mode), true); }));
-    const SharedPtr<Element> children[] = {newBlock_,  oldBlock_,  hdrLabel_,
-                                           srgbCheck_, srgbLabel_, modeButton_};
+    const SharedPtr<Element> children[] = {newBlock_,  oldBlock_,   hdrLabel_,  srgbCheck_,
+                                           srgbLabel_, modeButton_, eyeDropper_};
     for (const SharedPtr<Element>& child : children) {
         auto added = TryAddChild(child);
         if (!added) {
@@ -723,6 +739,27 @@ void ColorPicker::HandleThemeColor(LinearColor hsv) noexcept {
     SetFromHsv(hsv, true);
 }
 
+void ColorPicker::HandleDropperBegin() noexcept {
+    // 시작 색을 기억하고 상호작용을 시작한다(UE HandleEyeDropperButtonBegin).
+    dropperStartHsv_ = currentHsv_;
+    BeginInteractive();
+}
+
+void ColorPicker::HandleDropperValue(LinearColor rgb) noexcept {
+    // 화면 화소에는 알파가 없어 지금 알파를 둔다(Rocks 결정 — UE는 1로 바꾼다).
+    rgb.a = currentRgb_.a;
+    SetFromRgb(rgb, false);
+}
+
+void ColorPicker::HandleDropperComplete(bool cancelled) noexcept {
+    // 취소는 스포이드 시작 때 색으로 강제 되돌린다(25.8절 — UE는 선택기를 연 때의 색).
+    if (cancelled) {
+        SetFromHsv(dropperStartHsv_, true);
+    }
+
+    EndInteractive();
+}
+
 void ColorPicker::AddRecent(LinearColor hsv) noexcept {
     if (!args_.themes) {
         return;
@@ -837,6 +874,10 @@ EditableTextBox* ColorPicker::HexBox() const noexcept {
 
 ColorThemeBar* ColorPicker::ThemeBar() const noexcept {
     return themeBar_.Get();
+}
+
+EyeDropperButton* ColorPicker::EyeDropper() const noexcept {
+    return eyeDropper_.Get();
 }
 
 Button* ColorPicker::ThemesButton() const noexcept {
@@ -986,6 +1027,11 @@ void ColorPicker::NotifyClosed() noexcept {
     }
 
     closed_ = true;
+    // 스포이드가 켜져 있으면 취소로 끝낸다(상호작용 끝도 그 안에서 낸다).
+    if (eyeDropper_ && eyeDropper_->IsActive()) {
+        eyeDropper_->Cancel();
+    }
+
     if (interactive_) {
         EndInteractive();
     }
@@ -1422,6 +1468,13 @@ Result<void> ColorPicker::Arrange(const Geometry& geometry) noexcept {
         arranged = place(modeButton_, {right, y}, ColorPickerToolButtonSize);
     }
 
+    // 스포이드는 모드 버튼 오른쪽 + 10이다(UE 같은 줄).
+    if (arranged) {
+        arranged =
+            place(eyeDropper_, {right + ColorPickerToolButtonSize.x + ColorPickerToolButtonGap, y},
+                  ColorPickerToolButtonSize);
+    }
+
     // 테마 표시 버튼(모드 버튼 아래 + 8)과 견본 위 "+" 덮개 버튼이다.
     y += ColorPickerToolButtonSize.y + ColorPickerItemGap;
     if (arranged) {
@@ -1561,7 +1614,12 @@ Result<void> ColorPicker::OnPaint(PaintList& list, int32 layer) const noexcept {
 
 bool ColorPicker::OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
                                     KeyChord chord) noexcept {
-    // 팝업에서 Esc는 취소다(25.6절 — 팝업이 닫기로 먹기 전에 받는다).
+    // 팝업에서 Esc는 취소다(25.6절 — 팝업이 닫기로 먹기 전에 받는다). 스포이드가 켜져 있으면
+    // 스포이드가 Esc를 받아 스포이드만 취소한다.
+    if (eyeDropper_ && eyeDropper_->IsActive()) {
+        return Element::OnPreviewKeyChord(user, event, chord);
+    }
+
     if (!args_.inlineForm && event.type == input::InputEventType::KeyDown &&
         event.key == input::Key::Escape && !closed_) {
         Cancel();

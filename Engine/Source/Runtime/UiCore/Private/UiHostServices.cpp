@@ -118,6 +118,14 @@ const SharedPtr<CursorService>& UiHostServices::Cursor() const noexcept {
     return cursor_;
 }
 
+void UiHostServices::SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept {
+    screenColor_ = Move(service);
+}
+
+const SharedPtr<ScreenColorService>& UiHostServices::ScreenColor() const noexcept {
+    return screenColor_;
+}
+
 void UiHostServices::SetFrameTime(const FrameTime& time) noexcept {
     time_ = time;
 }

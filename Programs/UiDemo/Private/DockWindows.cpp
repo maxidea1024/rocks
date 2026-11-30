@@ -6,6 +6,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
+#include <PlatformWindow/ScreenPixel.h>
 
 namespace rocks::ui {
 
@@ -78,6 +79,16 @@ DockWindows::Surface::Surface(Allocator& allocator, UiRenderer& uiRenderer,
     if (pointer) {
         cursor = Move(pointer.Value());
         (void)app.SetCursorService(cursor);
+    }
+
+    // 스포이드가 OS 커서 아래 화소를 읽는다(25.8절). 읽을 수 없는 플랫폼은 달지 않는다(버튼
+    // 비활성).
+    if (platform::CanReadScreenPixels()) {
+        auto screen = SharedPtr<DemoScreenColor>::TryMake(allocator);
+        if (screen) {
+            screenColor = Move(screen.Value());
+            (void)app.SetScreenColorService(screenColor);
+        }
     }
 }
 
