@@ -484,6 +484,7 @@ TEST(MaterialCook_ProcessorCooksMaterial) {
     const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
     REQUIRE(cooked != nullptr);
     CHECK(cooked->graph.graphs.IsEmpty());
+    CHECK(material::ValidateMaterialParameterTable(cooked->parameters.View()));
     REQUIRE(cooked->parameters.Size() == 1);
     const material::MaterialParameterInfo& gloss = cooked->parameters[0];
     CHECK(gloss.key.parameterId == GlossId);
@@ -623,6 +624,140 @@ TEST(MaterialCook_InstanceStaticVariantWarns) {
     CHECK(out.warnings[0].code == AssetDiagnosticCode::MaterialStaticVariantPending);
     CHECK(out.warnings[0].related == asset_test::FixedId(MaterialIdValue));
     CHECK(!out.sink.Bytes().IsEmpty());
+}
+
+// static 변형 판정(UE InitStaticPermutation): 부모가 있어야 하고, 기본 속성은
+// HasOverridenBaseProperties의 11칸만 센다(maxWorldPositionOffset 등은 값만 덮는다).
+TEST(MaterialCook_InstanceStaticVariantRules) {
+    const auto warnings = [](auto&& edit, bool parent) noexcept -> usize {
+        ProcessorScene scene;
+        if (!scene.ready) {
+            return SIZE_MAX;
+        }
+
+        const ObjectHandle instance = scene.MakeAsset<MaterialInstance>(InstanceIdValue, 2);
+        const bool edited = asset_test::WithBorrow<MaterialInstance>(
+            *scene.env.source, instance, [&](MaterialInstance& value) noexcept {
+                if (parent && !scene.env.source
+                                   ->SetReference(scene.env.source->OwnerAccess(), instance,
+                                                  value.parent, scene.material)
+                                   .IsOk()) {
+                    return false;
+                }
+
+                return edit(scene, value);
+            });
+        if (!edited) {
+            return SIZE_MAX;
+        }
+
+        MaterialInstanceCookProcessor processor;
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(scene.packages[2].Handle(), InstanceIdValue, out);
+        return processor.Cook(context) ? out.warnings.Size() : SIZE_MAX;
+    };
+
+    // 값만 덮는 칸은 변형이 아니다.
+    CHECK(warnings(
+              [](ProcessorScene&, MaterialInstance& value) noexcept {
+                  value.traitOverrides.maxWorldPositionOffset = 12.5f;
+                  value.traitOverrides.blendablePriority = 2;
+                  value.traitOverrides.surfaceCacheSharing = true;
+                  return true;
+              },
+              true) == 0);
+    // 변형을 만드는 칸(블렌드 모드·마스크 기준값)은 변형이다.
+    CHECK(warnings(
+              [](ProcessorScene&, MaterialInstance& value) noexcept {
+                  value.traitOverrides.blendMode = BlendMode::Masked;
+                  return true;
+              },
+              true) == 1);
+    CHECK(warnings(
+              [](ProcessorScene&, MaterialInstance& value) noexcept {
+                  value.traitOverrides.opacityMaskClipValue = 0.25f;
+                  return true;
+              },
+              true) == 1);
+    CHECK(warnings(
+              [](ProcessorScene& scene, MaterialInstance& value) noexcept {
+                  auto skinned = scene.env.source->Names()->TryIntern("SkinnedMesh");
+                  return skinned.IsOk() &&
+                         value.traitOverrides.addedVertexInputs.TryPushBack(skinned.Value()).IsOk();
+              },
+              true) == 1);
+    // 부모가 없으면 static 값이 있어도 변형이 아니다.
+    CHECK(warnings(
+              [](ProcessorScene& scene, MaterialInstance& value) noexcept {
+                  material::StaticSwitchOverride flag(scene.env.source->ObjectAllocator());
+                  return value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk();
+              },
+              false) == 0);
+}
+
+// 같은 키 노드의 이름이 대소문자만 다르면 byte 순으로 작은 이름이다(노드 저장 순서와 무관 — 뒤에
+// 둔 노드의 이름 "GLOSS"가 앞 노드의 "Gloss"보다 byte로 작다). backend는 있고 형식 목록이 빈
+// 프로필은 번역 대상이 없어 빈 표다.
+TEST(MaterialCook_ProcessorParameterNameAndEmptyFormats) {
+    {
+        ProcessorScene scene;
+        REQUIRE(scene.ready);
+        REQUIRE(asset_test::WithBorrow<Material>(
+            *scene.env.source, scene.material, [&](Material& value) noexcept {
+                material::ScalarParameterProperties upper = scene.Gloss(GlossDefault);
+                upper.parameterName = scene.env.source->Names()->TryIntern("GLOSS").Value();
+                return scene.AddNode(value.graph, DuplicateNodeId, "Material.ScalarParameter",
+                                     &upper);
+            }));
+        CookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(out));
+        DefaultCookProcessor textures;
+        CookOut brick(scene.env.allocator);
+        CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+        REQUIRE(textures.Cook(brickContext));
+        Array<uint8> files[2] = {asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+                                 asset_test::Copy(scene.env.allocator, brick.sink.Bytes())};
+        RootRef<Object> loaded[2];
+        ObjectHandle handles[2];
+        REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked,
+                                    nullptr, loaded, handles));
+        auto found =
+            scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+        REQUIRE(found);
+        const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+        REQUIRE(cooked != nullptr);
+        REQUIRE(cooked->parameters.Size() == 1);
+        auto name = scene.env.target->Names()->Acquire(cooked->parameters[0].name);
+        REQUIRE(name);
+        CHECK(name.Value().View() == StringView("GLOSS"));
+    }
+
+    {
+        ProcessorScene scene;
+        REQUIRE(scene.ready);
+        for (const String& backend : scene.profile.graphicsBackends) {
+            ShaderFormatList* list = scene.profile.shaderFormats.Find(backend);
+            REQUIRE(list != nullptr);
+            list->formats.Clear();
+        }
+
+        CookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(out));
+        CHECK(!out.sink.Bytes().IsEmpty());
+    }
+}
+
+// cookKey가 0이면 InvalidArgument다(서로 다른 쿠킹이 같은 셰이더 묶음 Record 키를 쓰지 않게).
+TEST(MaterialCook_ProcessorRejectsZeroCookKey) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    MaterialCookProcessor processor(scene.env.allocator,
+                                    Span<const shader::ShaderFormatFacts>(scene.formats), nullptr);
+    CookOut out(scene.env.allocator);
+    CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+    context.cookKey = Sha256Digest{};
+    CHECK(processor.Cook(context).Error() == ErrorCode::InvalidArgument);
+    CHECK(out.sink.Bytes().IsEmpty());
 }
 #endif
 

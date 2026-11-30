@@ -1,5 +1,6 @@
 #include <AssetCooker/CookRun.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Graph/StrongComponents.h>
 
@@ -250,8 +251,11 @@ private:
         // 처리기 실패의 detail은 쿠킹 진단 setting으로 옮긴다(MaterialSystem 16절 MAS11 — 예:
         // MaterialTranslationFailed의 첫 오류 코드).
         if (!cooked) {
-            Diagnose(failure.code, target.id, failure.related, cooked.Error(),
-                     static_cast<uint32>(failure.detail));
+            // u32를 넘는 detail은 u32 최대로 포화한다(잘라 다른 값이 되지 않게).
+            constexpr uint64 SettingMax = NumericLimits<uint32>::Max();
+            Diagnose(
+                failure.code, target.id, failure.related, cooked.Error(),
+                static_cast<uint32>(failure.detail > SettingMax ? SettingMax : failure.detail));
             return Release();
         }
 

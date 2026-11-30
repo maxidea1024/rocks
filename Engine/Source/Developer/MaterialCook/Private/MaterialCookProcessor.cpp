@@ -6,7 +6,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
+#include <Object/TypeRegistry.h>
+#include <ObjectSerialization/StructRecord.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCompiler/MaterialConstants.h>
@@ -23,6 +26,7 @@
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialTranslationKey.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
+#include <MaterialSchema/MaterialArtifact.generated.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <ShaderCore/ShaderType.h>
 
@@ -30,8 +34,6 @@
 namespace rocks {
 
 namespace {
-
-using material::MaterialTranslationTarget;
 
 Result<void> CookFail(const CookContext& context, AssetDiagnosticCode code, ErrorCode error,
                       AssetId related = {}, uint64 detail = 0) noexcept {
@@ -48,9 +50,9 @@ Result<void> CookFail(const CookContext& context, AssetDiagnosticCode code, Erro
 }
 
 // (품질, 형식) 대상 하나다.
-struct CookTarget {
+struct MaterialCookTargetSlot {
     StringView formatId;
-    MaterialTranslationTarget target{};
+    material::MaterialTranslationTarget target{};
     // values 번호다.
     usize value = 0;
 };
@@ -89,58 +91,19 @@ bool SameParts(Span<const NuggetValue> left, Span<const NuggetValue> right) noex
     return true;
 }
 
-template <class T, class Same>
-bool SameArray(const Array<T>& left, const Array<T>& right, Same&& same) noexcept {
+// 두 byte 열이 같은가.
+bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
     }
 
     for (usize index = 0; index < left.Size(); ++index) {
-        if (!same(left[index], right[index])) {
+        if (left[index] != right[index]) {
             return false;
         }
     }
 
     return true;
-}
-
-// 두 artifact가 같은 값인가(정규 byte가 같음과 같다 — 리플렉션 필드 전부).
-bool SameArtifact(const material::MaterialArtifact& left,
-                  const material::MaterialArtifact& right) noexcept {
-    const auto sameInstruction = [](const material::MaterialConstantInstruction& a,
-                                    const material::MaterialConstantInstruction& b) noexcept {
-        bool same = a.op == b.op && a.scalar == b.scalar && a.components == b.components &&
-                    a.operandCount == b.operandCount;
-        for (usize index = 0; same && index < material::MaterialConstantOperands; ++index) {
-            same = a.operands[index] == b.operands[index];
-        }
-
-        for (usize index = 0; same && index < material::MaterialConstantImmediates; ++index) {
-            same = a.immediates[index] == b.immediates[index];
-        }
-
-        return same;
-    };
-    const auto sameSlot = [](const material::MaterialConstantSlot& a,
-                             const material::MaterialConstantSlot& b) noexcept {
-        return a.kind == b.kind && a.vector == b.vector && a.firstComponent == b.firstComponent &&
-               a.components == b.components && a.instruction == b.instruction;
-    };
-    const auto sameTexture = [](const material::MaterialTextureSlot& a,
-                                const material::MaterialTextureSlot& b) noexcept {
-        return a.source == b.source && a.kind == b.kind && a.sampler == b.sampler &&
-               a.parameter == b.parameter && a.texture == b.texture &&
-               a.logicalSize == b.logicalSize && a.wholeResident == b.wholeResident;
-    };
-    const auto equal = [](const auto& a, const auto& b) noexcept { return a == b; };
-    return left.shaderSetId == right.shaderSetId && left.layoutSignature == right.layoutSignature &&
-           left.floatVectors == right.floatVectors && SameArray(left.traits, right.traits, equal) &&
-           SameArray(left.constants, right.constants, sameSlot) &&
-           SameArray(left.program, right.program, sameInstruction) &&
-           SameArray(left.parameters, right.parameters, equal) &&
-           SameArray(left.textures, right.textures, sameTexture) &&
-           SameArray(left.collections, right.collections, equal) &&
-           SameArray(left.userSceneTextures, right.userSceneTextures, equal);
 }
 
 // 값의 출처다(정체 순 — 이진 탐색).
@@ -196,11 +159,17 @@ public:
           catalog_(catalog), attributes_(attributes),
           assetId_(context.entry != nullptr ? context.entry->id : AssetId{}),
           sources_(*context.allocator), values_(*context.allocator), targets_(*context.allocator),
-          seen_(*context.allocator) {
+          artifactRecords_(*context.allocator), seen_(*context.allocator) {
     }
 
-    Result<void> AddTarget(StringView formatId, const MaterialTranslationTarget& target) noexcept {
-        CookTarget entry;
+    // 번역 대상이 있는가(형식이 하나도 없는 프로필 — 전용 서버·형식이 빈 backend — 는 빈 표다).
+    bool HasTargets() const noexcept {
+        return !targets_.IsEmpty();
+    }
+
+    Result<void> AddTarget(StringView formatId,
+                           const material::MaterialTranslationTarget& target) noexcept {
+        MaterialCookTargetSlot entry;
         entry.formatId = formatId;
         entry.target = target;
         return targets_.TryPushBack(entry);
@@ -266,16 +235,12 @@ public:
         }
 
         if (conflict || primitive.Value()) {
-            Log::Error(LogMaterialCook,
-                       "Material {Asset} has parameter nodes with the same id and different values",
-                       assetId_);
             return CookFail(
                 context_, AssetDiagnosticCode::MaterialTranslationFailed,
                 ErrorCode::InvalidArgument, {},
                 static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
         }
 
-        table.Sort();
         const auto textureIndex = [&](Guid asset) noexcept {
             return ReferenceIndex(material.referencedTextures, asset, true);
         };
@@ -301,7 +266,7 @@ public:
             return CookFail(context_, AssetDiagnosticCode::None, recorded.Error());
         }
 
-        for (const CookTarget& target : targets_) {
+        for (const MaterialCookTargetSlot& target : targets_) {
             material::MaterialFormatArtifact entry(formatArtifacts.GetAllocator());
             if (auto assigned = entry.formatId.TryAssign(target.formatId); !assigned) {
                 return CookFail(context_, AssetDiagnosticCode::None, assigned.Error());
@@ -342,11 +307,33 @@ public:
         const NuggetCachePutResult stored =
             nuggets->Put(NuggetCachePut{MaterialShaderBundleBucket, key.Value(),
                                         Span<NuggetValue>(parts.Data(), parts.Size())});
-        if (stored.failed && nuggets->IsRequired()) {
-            return CookFail(context_, AssetDiagnosticCode::None,
-                            stored.error != ErrorCode::None ? stored.error : ErrorCode::IoError);
+        return CheckPut(stored, "shader bundle record");
+    }
+
+    // 너겟 Put 결과다: verify에서 Conflict(같은 키에 다른 값 — 결정성 결함)면 NuggetMismatch, 필수
+    // 너겟의 실패는 오류, 필수가 아니면 Warning Log만 남기고 계속한다.
+    Result<void> CheckPut(const NuggetCachePutResult& stored, StringView what) noexcept {
+        if (context_.verifyNuggets && stored.status == NuggetStatus::Conflict) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: the {What} nugget conflicts with a different value under "
+                       "the same key",
+                       assetId_, what);
+            return CookFail(context_, AssetDiagnosticCode::NuggetMismatch,
+                            ErrorCode::InvalidArgument);
         }
 
+        if (!stored.failed) {
+            return Result<void>::Success();
+        }
+
+        const ErrorCode error = stored.error != ErrorCode::None ? stored.error : ErrorCode::IoError;
+        if (context_.nuggets->IsRequired()) {
+            return CookFail(context_, AssetDiagnosticCode::None, error);
+        }
+
+        Log::Warning(LogMaterialCook,
+                     "Material {Asset}: storing the {What} nugget failed ({Error})", assetId_, what,
+                     error);
         return Result<void>::Success();
     }
 
@@ -378,7 +365,7 @@ private:
     }
 
     Result<void> TranslateTarget(const Material& material, usize index) noexcept {
-        CookTarget& target = targets_[index];
+        MaterialCookTargetSlot& target = targets_[index];
         MaterialTranslationKeyDesc desc;
         desc.catalog = &catalog_;
         desc.registry = context_.registry;
@@ -417,9 +404,16 @@ private:
         NuggetCacheGetResult got(allocator_);
         if (!found && nuggets != nullptr) {
             got = nuggets->Get(NuggetCacheGet{MaterialTranslationBucket, key.Value()});
-            if (got.failed && nuggets->IsRequired()) {
-                return CookFail(context_, AssetDiagnosticCode::None,
-                                got.error != ErrorCode::None ? got.error : ErrorCode::IoError);
+            if (got.failed) {
+                if (nuggets->IsRequired()) {
+                    return CookFail(context_, AssetDiagnosticCode::None,
+                                    got.error != ErrorCode::None ? got.error : ErrorCode::IoError);
+                }
+
+                Log::Warning(LogMaterialCook,
+                             "Material {Asset}: reading the translation nugget failed ({Error}); "
+                             "translating again",
+                             assetId_, got.error);
             }
 
             if (got.status == NuggetStatus::Hit) {
@@ -430,8 +424,15 @@ private:
                     // 손상은 미적중이다(치워 두지 않으면 다시 만든 값의 Put이 Conflict다).
                     auto rejected =
                         nuggets->Reject(MaterialTranslationBucket, key.Value(), got.digest);
-                    if (!rejected && nuggets->IsRequired()) {
-                        return CookFail(context_, AssetDiagnosticCode::None, rejected.Error());
+                    if (!rejected) {
+                        if (nuggets->IsRequired()) {
+                            return CookFail(context_, AssetDiagnosticCode::None, rejected.Error());
+                        }
+
+                        Log::Warning(LogMaterialCook,
+                                     "Material {Asset}: rejecting a corrupt translation nugget "
+                                     "failed ({Error})",
+                                     assetId_, rejected.Error());
                     }
                 } else {
                     return CookFail(context_, AssetDiagnosticCode::None, read.Error());
@@ -485,15 +486,36 @@ private:
             }
         }
 
+        // 미적중으로 번역한 값도 Put할 part를 다시 해석한 값을 쓴다(4단계 "늘 해석본" —
+        // 적중·미적중이 같은 길이고 정규화를 우연에 기대지 않는다).
+        // Put이 part를 가져가므로 해석은 Put 전이다.
+        UniquePtr<MaterialTranslationValue> keep;
+        if (found) {
+            keep = Move(hit.Value());
+        } else if (shared == values_.Size()) {
+            auto decoded = UniquePtr<MaterialTranslationValue>::TryMake(allocator_, allocator_);
+            if (!decoded) {
+                return CookFail(context_, AssetDiagnosticCode::None, decoded.Error());
+            }
+
+            if (auto read = ReadMaterialTranslationNugget(parts.View(), *decoded.Value()); !read) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset}: the translation value for format {Format} does not "
+                           "read back ({Error})",
+                           assetId_, target.formatId, read.Error());
+                return CookFail(context_, AssetDiagnosticCode::None, read.Error());
+            }
+
+            keep = Move(decoded.Value());
+        }
+
         // 공유·미적중 결과는 자기 키로 Put한다(적중은 이미 있다).
         if (nuggets != nullptr && (shared != values_.Size() || !found)) {
             const NuggetCachePutResult stored =
                 nuggets->Put(NuggetCachePut{MaterialTranslationBucket, key.Value(),
                                             Span<NuggetValue>(parts.Data(), parts.Size())});
-            if (stored.failed && nuggets->IsRequired()) {
-                return CookFail(context_, AssetDiagnosticCode::None,
-                                stored.error != ErrorCode::None ? stored.error
-                                                                : ErrorCode::IoError);
+            if (auto checked = CheckPut(stored, "translation"); !checked) {
+                return checked;
             }
         }
 
@@ -502,7 +524,7 @@ private:
         }
 
         target.value = values_.Size();
-        UniquePtr<MaterialTranslationValue> keep = found ? Move(hit.Value()) : Move(built);
+
         if (auto replayed = Replay(*keep); !replayed) {
             return replayed;
         }
@@ -516,7 +538,8 @@ private:
 
     // 번역 → 생성 원문 → 상수 → traits → 값이다. 번역 오류면 MaterialTranslationFailed,
     // 번역 의존이 모은 참조 밖이면 MaterialDependencyUndeclared다.
-    Result<void> TranslateValue(const Material& material, const MaterialTranslationTarget& target,
+    Result<void> TranslateValue(const Material& material,
+                                const material::MaterialTranslationTarget& target,
                                 MaterialTranslationValue& out) noexcept {
         NamePool& names = *context_.registry->Names();
         const material::MaterialTranslationInput input{material.graph,
@@ -596,18 +619,25 @@ private:
         AssetId related{};
         bool first = true;
         for (const nodegraph::GraphDiagnostic& item : diagnostics.items) {
+            const AssetId asset = item.asset == Guid{} ? assetId_ : AssetId{item.asset};
+            if (item.severity == nodegraph::GraphDiagnosticSeverity::Warning) {
+                Log::Warning(LogMaterialCook,
+                             "Material translation warning {Code} in {Asset} node {Node}: "
+                             "{Message}",
+                             item.code, asset, item.node, item.message.View());
+            }
+
             if (item.severity != nodegraph::GraphDiagnosticSeverity::Error) {
                 continue;
             }
 
-            const AssetId asset = item.asset == Guid{} ? assetId_ : AssetId{item.asset};
             Log::Error(LogMaterialCook,
                        "Material translation error {Code} in {Asset} node {Node}: {Message}",
                        item.code, asset, item.node, item.message.View());
             if (first) {
                 first = false;
                 code = item.code;
-                related = asset == assetId_ ? AssetId{} : asset;
+                related = asset;
             }
         }
 
@@ -641,7 +671,7 @@ private:
             }
 
             const AssetId related =
-                diagnostic.asset == Guid{} ? AssetId{} : AssetId{diagnostic.asset};
+                diagnostic.asset == Guid{} ? assetId_ : AssetId{diagnostic.asset};
             if (auto pushed = context_.warnings->TryPushBack(
                     CookDiagnostic{AssetDiagnosticCode::MaterialTranslationWarning, true, assetId_,
                                    related, diagnostic.code, ErrorCode::None});
@@ -688,6 +718,14 @@ private:
             const material::IrParameterOrigin* origin = FindOrigin(value, parameter.id);
             const uint32 index =
                 origin != nullptr ? table.IndexOf(inputs, *origin) : material::NoMaterialReference;
+            if (index == material::NoMaterialReference) {
+                Log::Error(
+                    LogMaterialCook,
+                    "Material {Asset}: IR parameter {Parameter} has no parameter table entry",
+                    assetId_, parameter.id);
+                return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+            }
+
             if (auto pushed = parameterLinks.TryPushBack(index); !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
@@ -700,24 +738,47 @@ private:
                 const material::IrParameterOrigin* origin = FindOrigin(value, slot.id);
                 parameter = origin != nullptr ? table.IndexOf(inputs, *origin)
                                               : material::NoMaterialReference;
+                if (parameter == material::NoMaterialReference) {
+                    Log::Error(LogMaterialCook,
+                               "Material {Asset}: texture parameter {Parameter} has no parameter "
+                               "table entry",
+                               assetId_, slot.id);
+                    return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 textureAsset = table.DefaultTexture(parameter);
+            }
+
+            const uint32 texture = ReferenceIndex(material.referencedTextures, textureAsset, true);
+            if (texture == material::NoMaterialReference) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset}: texture {Texture} of slot {Slot} is not in the "
+                           "material's referenced textures",
+                           assetId_, textureAsset, slot.id);
+                return Result<uint32>::Failure(ErrorCode::InvalidArgument);
             }
 
             if (auto pushed = textureParameterLinks.TryPushBack(parameter); !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
 
-            if (auto pushed = textureLinks.TryPushBack(
-                    ReferenceIndex(material.referencedTextures, textureAsset, true));
-                !pushed) {
+            if (auto pushed = textureLinks.TryPushBack(texture); !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
         }
 
         for (const material::IrCollection& collection : value.collections) {
-            if (auto pushed = collectionLinks.TryPushBack(
-                    ReferenceIndex(material.parameterCollections, collection.asset, false));
-                !pushed) {
+            const uint32 index =
+                ReferenceIndex(material.parameterCollections, collection.asset, false);
+            if (index == material::NoMaterialReference) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset}: parameter collection {Collection} is not in the "
+                           "material's parameter collections",
+                           assetId_, AssetId{collection.asset});
+                return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (auto pushed = collectionLinks.TryPushBack(index); !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
         }
@@ -733,10 +794,20 @@ private:
             return Result<uint32>::Failure(made.Error());
         }
 
-        for (usize index = 0; index < artifacts.Size(); ++index) {
-            if (SameArtifact(artifacts[index], artifact)) {
+        // 같음은 리플렉션 정규 byte다(8단계 — 필드가 늘어도 따라간다).
+        auto record = ArtifactRecord(artifact);
+        if (!record) {
+            return Result<uint32>::Failure(record.Error());
+        }
+
+        for (usize index = 0; index < artifactRecords_.Size(); ++index) {
+            if (SameBytes(artifactRecords_[index].View(), record.Value().View())) {
                 return Result<uint32>::Success(static_cast<uint32>(index));
             }
+        }
+
+        if (auto pushed = artifactRecords_.TryPushBack(Move(record.Value())); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
         }
 
         if (auto pushed = artifacts.TryPushBack(Move(artifact)); !pushed) {
@@ -746,8 +817,24 @@ private:
         return Result<uint32>::Success(static_cast<uint32>(artifacts.Size() - 1));
     }
 
+    // artifact의 정규 Record byte다(SaveStructRecord — 타입 lease는 처음에 한 번 얻는다).
+    Result<Array<uint8>> ArtifactRecord(const material::MaterialArtifact& artifact) noexcept {
+        ObjectRegistry& registry = *context_.registry;
+        if (!artifactType_.HasValue()) {
+            auto lease = registry.Types().AcquireValueType(
+                GeneratedType<material::MaterialArtifact>::Id(), TypeKind::Struct);
+            if (!lease) {
+                return Result<Array<uint8>>::Failure(lease.Error());
+            }
+
+            artifactType_.Emplace(Move(lease.Value()));
+        }
+
+        return SaveStructRecord(allocator_, registry, context_.access, *artifactType_, &artifact);
+    }
+
     // 대상 하나의 셰이더 묶음 Record 항목이다(같은 집합 id는 원문·traits를 한 번만).
-    Result<void> RecordBundle(const CookTarget& target) noexcept {
+    Result<void> RecordBundle(const MaterialCookTargetSlot& target) noexcept {
         const MaterialTranslationValue& value = *values_[target.value];
         const material::MaterialArtifact& artifact =
             artifacts[formatArtifacts[formatArtifacts.Size() - 1].artifact];
@@ -792,7 +879,10 @@ private:
     AssetId assetId_;
     MaterialCookSources sources_;
     Array<UniquePtr<MaterialTranslationValue>> values_;
-    Array<CookTarget> targets_;
+    Array<MaterialCookTargetSlot> targets_;
+    // artifacts와 같은 순서의 정규 Record byte다(같음 비교).
+    Array<Array<uint8>> artifactRecords_;
+    Optional<TypeLease> artifactType_;
     // 재생한 진단이다(대상 사이 중복 제거 — values_의 원소를 가리킨다).
     Array<const MaterialTranslationDiagnostic*> seen_;
 };
@@ -864,12 +954,13 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
         return;
     }
 
-    // 알려진 형식 사실 전부다(번역 대상이 읽는 칸 — 형식 정의가 바뀌면 재사용하지 않게).
+    // 알려진 형식 사실 전부다(형식 id와 그 형식의 번역 대상 키 byte — 형식 정의가 바뀌면 재사용하지
+    // 않게, 대상 유도가 읽는 칸을 번역 키와 같은 함수로 쓴다).
     writer.WriteList(formats_.Size());
     for (const shader::ShaderFormatFacts& facts : formats_) {
         writer.WriteString(facts.FormatId());
-        writer.WriteU32(facts.platformClasses);
-        writer.WriteU32(facts.limits.samplers);
+        WriteMaterialTranslationTarget(
+            writer, MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts));
     }
 }
 
@@ -880,6 +971,12 @@ Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
     if (context.allocator == nullptr || context.registry == nullptr ||
         context.dependencies == nullptr || context.profile == nullptr ||
         context.registry->Names() == nullptr) {
+        return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    // 서로 다른 쿠킹이 같은 셰이더 묶음 Record 키를 쓰지 않게 cookKey가 있어야 한다.
+    if (context.cookKey == Sha256Digest{}) {
+        Log::Error(LogMaterialCook, "Material cook was called without a package cook key");
         return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
@@ -931,6 +1028,10 @@ Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
     for (const String& backend : profile.graphicsBackends) {
         const ShaderFormatList* list = profile.shaderFormats.Find(backend);
         if (list == nullptr) {
+            Log::Error(LogMaterialCook,
+                       "Graphics backend {Backend} has no shader format list in "
+                       "the target profile",
+                       backend.View());
             return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
         }
 
@@ -964,7 +1065,7 @@ Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
         }
 
         const Material& material = *pointer.Value();
-        if (!profile.graphicsBackends.IsEmpty()) {
+        if (run.HasTargets()) {
             if (auto gathered = run.Gather(asset.Value(), material); !gathered) {
                 return gathered;
             }
@@ -985,7 +1086,7 @@ Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
         return put;
     }
 
-    if (bundleTable_ != nullptr && !profile.graphicsBackends.IsEmpty()) {
+    if (bundleTable_ != nullptr && run.HasTargets()) {
         const AssetId assetId = context.entry != nullptr ? context.entry->id : AssetId{};
         if (auto stored = bundleTable_->Put(assetId, context.cookKey, Move(run.bundles)); !stored) {
             return CookFail(context, AssetDiagnosticCode::None, stored.Error());
@@ -1029,6 +1130,10 @@ Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     if (!restored) {
+        Log::Error(LogMaterialCook,
+                   "Material {Asset}: restoring the editor values after writing the cooked package "
+                   "failed ({Error}); the object keeps the cooked tables",
+                   context.entry != nullptr ? context.entry->id : AssetId{}, restored.Error());
         return CookFail(context, AssetDiagnosticCode::None, restored.Error());
     }
 
