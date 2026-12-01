@@ -206,6 +206,12 @@ void ObjectRegistry::FinishReclaim(ReclaimWork& work) noexcept {
 }
 
 void ObjectRegistry::DestroyReclaimed(ReclaimWork& work) noexcept {
+    // 표지한 객체는 회수 관찰자를 먼저 부른다(Docs/Design/ReclaimObserver.ko.md RO-D4 — 객체는 소멸
+    // 전이고 통지 상태도 아직 있다, 표지는 여기서 꺼져 정확히 한 번이다).
+    if (work.slot->reclaimWatched) {
+        NotifyReclaimed(work);
+    }
+
     // 회수(GC로 Retire된 객체·Discard된 객체 포함)는 남은 변경 통지 상태를 반환한다(Docs/Design/
     // ChangeNotification.ko.md CN-D11 — 잠금 밖, 회수는 소유 스레드).
     if (work.slot->notified) {
