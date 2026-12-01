@@ -26,7 +26,8 @@ constexpr StringView RootKeys[] = {"format", "package", "module", "types"};
 constexpr StringView TypeKeys[] = {
     "name",      "id",     "kind",  "base", "scriptExtensible", "constructible", "fields",
     "functions", "events", "cases", "held"};
-constexpr StringView FieldKeys[] = {"name", "id", "type", "access", "computed", "changed"};
+constexpr StringView FieldKeys[] = {"name",     "id",     "type",   "access",
+                                    "computed", "getter", "setter", "changed"};
 constexpr StringView FunctionKeys[] = {
     "name",       "id",      "static",  "async", "overridable", "typeParameters",
     "parameters", "returns", "effects", "pure",  "oneShot"};
@@ -310,13 +311,21 @@ private:
     }
 
     bool ReadId(JsonValue object, SchemaText& out, SourceSpan& span) noexcept {
-        const JsonValue value = object.Find("id");
+        return ReadIdKey(object, "id",
+                         "'id' must be 32 lowercase hexadecimal digits, not all zero.", out, span);
+    }
+
+    // ID 형식의 key 하나다(`id`, 계산 속성의 `getter`·`setter` — 모두 schema 전체의 ID 공간에
+    // 든다).
+    bool ReadIdKey(JsonValue object, StringView key, StringView message, SchemaText& out,
+                   SourceSpan& span) noexcept {
+        const JsonValue value = object.Find(key);
         if (!value.IsValid()) {
             return false;
         }
 
         if (!value.IsString() || !IsStableIdText(value.GetString())) {
-            ReportAt(value, "'id' must be 32 lowercase hexadecimal digits, not all zero.");
+            ReportAt(value, message);
             return false;
         }
 
@@ -513,20 +522,20 @@ private:
         }
 
         memberNames_.Clear();
+        // kind를 모르면 kind 전용 key(computed·overridable)도 거부하지 않는다(kind 규칙과 같다).
+        const bool classKind =
+            !knownKind || type.kind == SchemaTypeKind::Object || type.kind == SchemaTypeKind::Asset;
         type.firstField = static_cast<uint32>(out_.fields_.Size());
         const JsonValue fields = allowFields ? ArrayOf(object, "fields") : JsonValue();
         for (usize index = 0; index < fields.Size() && error_ == ErrorCode::None; ++index) {
-            ReadField(fields.At(index));
+            ReadField(fields.At(index), classKind);
         }
 
         type.fieldCount = static_cast<uint32>(out_.fields_.Size()) - type.firstField;
         type.firstFunction = static_cast<uint32>(out_.functions_.Size());
         const JsonValue functions = allowFunctions ? ArrayOf(object, "functions") : JsonValue();
-        // kind를 모르면 overridable도 거부하지 않는다(kind 규칙과 같다).
-        const bool overridableKind =
-            !knownKind || type.kind == SchemaTypeKind::Object || type.kind == SchemaTypeKind::Asset;
         for (usize index = 0; index < functions.Size() && error_ == ErrorCode::None; ++index) {
-            ReadFunction(functions.At(index), overridableKind);
+            ReadFunction(functions.At(index), classKind);
         }
 
         type.functionCount = static_cast<uint32>(out_.functions_.Size()) - type.firstFunction;
@@ -588,7 +597,8 @@ private:
         }
     }
 
-    void ReadField(JsonValue object) noexcept {
+    // classKind는 계산 속성을 둘 수 있는 타입(object·asset, 또는 kind를 모름)인지다(SL 10.2).
+    void ReadField(JsonValue object, bool classKind) noexcept {
         if (!object.IsObject()) {
             ReportAt(object, "Each field must be an object.");
             return;
@@ -624,6 +634,36 @@ private:
             } else if (!access.IsString() || access.GetString() != "read") {
                 ReportAt(access, "'access' must be \"read\" or \"readWrite\".");
             }
+        }
+
+        // 계산 속성의 접근자 FunctionId다(SparksBinding B34): getter는 계산 속성에 필수, setter는
+        // 쓰기 가능한 계산 속성에 필수이고 그 밖에는 쓸 수 없다.
+        const JsonValue computed = object.Find("computed");
+        if (field.computed && !classKind) {
+            ReportAt(computed, "Only object and asset types have computed properties.");
+        }
+
+        const JsonValue getter = object.Find("getter");
+        const JsonValue setter = object.Find("setter");
+        if (!field.computed && getter.IsValid()) {
+            ReportAt(getter, "Only a computed property has a 'getter'.");
+        } else if (field.computed && !getter.IsValid()) {
+            ReportAt(object, "Key 'getter' is missing from a computed property.");
+        } else if (field.computed) {
+            ReadIdKey(object, "getter",
+                      "'getter' must be 32 lowercase hexadecimal digits, not all zero.",
+                      field.getter, field.getterSpan);
+        }
+
+        const bool writableComputed = field.computed && field.readWrite;
+        if (!writableComputed && setter.IsValid()) {
+            ReportAt(setter, "Only a computed property with readWrite access has a 'setter'.");
+        } else if (writableComputed && !setter.IsValid()) {
+            ReportAt(object, "Key 'setter' is missing from a computed readWrite property.");
+        } else if (writableComputed) {
+            ReadIdKey(object, "setter",
+                      "'setter' must be 32 lowercase hexadecimal digits, not all zero.",
+                      field.setter, field.setterSpan);
         }
 
         field.changed = ReadBool(object, "changed", false);

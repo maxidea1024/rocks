@@ -1,5 +1,5 @@
 # Assignment paths (3.11): writes to let locals and fields (S0701), parameters and binders (S0702),
-# fields of another object, also of the same class (S0703), read-only engine properties (S0704), struct fields
+# fields of another object, also of the same class (S0703), read-only engine properties including read-only computed properties (S0704), struct fields
 # from a struct function (S0705), non-assignable targets (S0706) and value call results or '?.' paths (S0731);
 # mutating methods (Array, Map, Set, TagSet) count as writes; a property of an object returned by a call can be
 # written; S0211 targets get no further diagnostic.
@@ -39,5 +39,7 @@ error S0702 109:9
 error S0731 110:9
 error S0211 113:9
 error S0211 115:9
+error S0704 125:9
+error S0704 126:9
 # Flow rules only: context and lifecycle rules (LC3) are checked in the Rules area.
 stage flow
