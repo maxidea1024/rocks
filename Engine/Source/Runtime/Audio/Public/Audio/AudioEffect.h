@@ -90,7 +90,27 @@ struct DelayEffectParams {
     float delayMs = 1000.0f;
 };
 
-// 리버브 효과 값이다(UE FSubmixEffectReverbSettings — AU7g1b에서 채운다).
+// 리버브 다채널 출력 배치다(3.47.5절 — UE FPlateReverbFastSettings::EQuadBehavior, UE는 CVar로
+// 고른다).
+enum class ReverbQuadBehavior : uint8 {
+    StereoOnly,
+    QuadMatched,
+    QuadFlipped
+};
+
+// 리버브 값 범위다(UE FSubmixEffectReverbSettings ClampMin/ClampMax).
+inline constexpr float MaxReverbReflectionsDelay = 0.3f;
+inline constexpr float MaxReverbReflectionsGain = 3.16f;
+inline constexpr float MaxReverbLateDelay = 0.1f;
+inline constexpr float MinReverbDecayTime = 0.1f;
+inline constexpr float MaxReverbDecayTime = 20.0f;
+inline constexpr float MinReverbDecayHfRatio = 0.1f;
+inline constexpr float MaxReverbDecayHfRatio = 2.0f;
+inline constexpr float MaxReverbLateGain = 10.0f;
+inline constexpr float MaxReverbWetLevel = 10.0f;
+
+// 리버브 효과 값이다(UE FSubmixEffectReverbSettings 필드·기본값 — gain은 UE 새 에셋 값 1, quad는
+// UE CVar 기본 QuadMatched — 3.47.5절).
 struct ReverbEffectParams {
     bool bypassEarlyReflections = false;
     float reflectionsDelay = 0.007f;
@@ -104,10 +124,11 @@ struct ReverbEffectParams {
     float airAbsorptionGainHf = 0.994f;
     float decayHfRatio = 0.83f;
     float lateGain = 1.26f;
-    float gain = 0.0f;
+    float gain = 1.0f;
     float wetLevel = 0.3f;
     float dryLevel = 0.0f;
     bool bypass = false;
+    ReverbQuadBehavior quad = ReverbQuadBehavior::QuadMatched;
 };
 
 // 효과 값 묶음이다(kind의 칸만 쓴다 — 고정 크기 POD, 믹서 seqlock으로 넘긴다).
@@ -156,8 +177,8 @@ public:
 };
 
 // 효과를 만든다(제어 쪽 — 할당). sampleRate는 IsValidMixSampleRate, channels는 1–MaxOutputChannels,
-// maxFrames는 1–MaxBlockFrames다. 오류: 범위 밖·값 검사 실패 InvalidArgument, 아직 없는 효과(Reverb
-// — AU7g1b) Unsupported, 할당 실패 OutOfMemory. allocator는 효과보다 오래 살아야 한다.
+// maxFrames는 1–MaxBlockFrames다. 오류: 범위 밖·값 검사 실패 InvalidArgument, 할당 실패
+// OutOfMemory. allocator는 효과보다 오래 살아야 한다.
 ROCKS_AUDIO_API Result<UniquePtr<AudioEffect>> CreateAudioEffect(const AudioEffectParams& params,
                                                                  uint32 sampleRate, uint32 channels,
                                                                  uint32 maxFrames,

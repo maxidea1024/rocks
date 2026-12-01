@@ -3,6 +3,7 @@
 #include "DelayEffect.h"
 #include "DynamicsEffect.h"
 #include "EqEffect.h"
+#include "ReverbEffect.h"
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 
@@ -72,6 +73,22 @@ bool IsValidDelay(const DelayEffectParams& delay) noexcept {
            IsWithin(delay.delayMs, 0.0f, MaxDelayMaximumMs);
 }
 
+bool IsValidReverb(const ReverbEffectParams& reverb) noexcept {
+    return IsWithin(reverb.reflectionsDelay, 0.0f, MaxReverbReflectionsDelay) &&
+           IsWithin(reverb.gainHf, 0.0f, 1.0f) &&
+           IsWithin(reverb.reflectionsGain, 0.0f, MaxReverbReflectionsGain) &&
+           IsWithin(reverb.lateDelay, 0.0f, MaxReverbLateDelay) &&
+           IsWithin(reverb.decayTime, MinReverbDecayTime, MaxReverbDecayTime) &&
+           IsWithin(reverb.density, 0.0f, 1.0f) && IsWithin(reverb.diffusion, 0.0f, 1.0f) &&
+           IsWithin(reverb.airAbsorptionGainHf, 0.0f, 1.0f) &&
+           IsWithin(reverb.decayHfRatio, MinReverbDecayHfRatio, MaxReverbDecayHfRatio) &&
+           IsWithin(reverb.lateGain, 0.0f, MaxReverbLateGain) &&
+           IsWithin(reverb.gain, 0.0f, 1.0f) &&
+           IsWithin(reverb.wetLevel, 0.0f, MaxReverbWetLevel) &&
+           IsWithin(reverb.dryLevel, 0.0f, 1.0f) &&
+           static_cast<uint32>(reverb.quad) <= static_cast<uint32>(ReverbQuadBehavior::QuadFlipped);
+}
+
 } // namespace
 
 AudioEffectParams MakeAudioEffectParams(AudioEffectKind kind) noexcept {
@@ -101,8 +118,7 @@ Result<void> ValidateAudioEffectParams(const AudioEffectParams& params) noexcept
         valid = IsValidDelay(params.delay);
         break;
     case AudioEffectKind::Reverb:
-        // 리버브 값 검사는 AU7g1b에서 더한다.
-        valid = true;
+        valid = IsValidReverb(params.reverb);
         break;
     }
 
@@ -165,8 +181,23 @@ Result<UniquePtr<AudioEffect>> CreateAudioEffect(const AudioEffectParams& params
 
         return Created::Success(UniquePtr<AudioEffect>(Move(made.Value())));
     }
-    case AudioEffectKind::Reverb:
-        return Created::Failure(ErrorCode::Unsupported);
+    case AudioEffectKind::Reverb: {
+        const usize floats = ReverbEffect::FloatsFor(sampleRate, maxFrames);
+        auto memory = allocator.Allocate(floats * sizeof(float), AudioBufferAlignment);
+        if (!memory) {
+            return Created::Failure(memory.Error());
+        }
+
+        float* block = static_cast<float*>(memory.Value());
+        auto made = UniquePtr<ReverbEffect>::TryMake(allocator, allocator, block, sampleRate,
+                                                     channels, maxFrames, params.reverb);
+        if (!made) {
+            (void)allocator.Deallocate(block);
+            return Created::Failure(made.Error());
+        }
+
+        return Created::Success(UniquePtr<AudioEffect>(Move(made.Value())));
+    }
     }
 
     return Created::Failure(ErrorCode::InvalidArgument);
