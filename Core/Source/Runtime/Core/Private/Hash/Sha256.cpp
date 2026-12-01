@@ -1,5 +1,6 @@
 #include <Core/Hash/Sha256.h>
 
+#include "HexDigest.h"
 #include "Sha256Kernels.h"
 
 #include <Base/Compiler.h>
@@ -13,43 +14,18 @@ constexpr uint32 RotateRight(uint32 value, uint32 count) noexcept {
     return (value >> count) | (value << (32u - count));
 }
 
-int HexValue(char value) noexcept {
-    if (value >= '0' && value <= '9') {
-        return value - '0';
-    }
-    if (value >= 'a' && value <= 'f') {
-        return value - 'a' + 10;
-    }
-    if (value >= 'A' && value <= 'F') {
-        return value - 'A' + 10;
-    }
-    return -1;
-}
-
 } // namespace
 
 void Sha256Digest::ToHex(char (&out)[HexBytes + 1]) const noexcept {
-    constexpr char Digits[] = "0123456789abcdef";
-    for (usize index = 0; index < Bytes; ++index) {
-        out[index * 2u] = Digits[bytes[index] >> 4];
-        out[index * 2u + 1u] = Digits[bytes[index] & 0x0Fu];
-    }
-    out[HexBytes] = '\0';
+    detail::WriteHexDigest(bytes, Bytes, out);
 }
 
 Result<Sha256Digest> Sha256Digest::ParseHex(StringView text) noexcept {
-    if (text.ByteCount() != HexBytes) {
+    Sha256Digest digest;
+    if (!detail::ReadHexDigest(text, digest.bytes, Bytes)) {
         return Result<Sha256Digest>::Failure(ErrorCode::InvalidArgument);
     }
-    Sha256Digest digest;
-    for (usize index = 0; index < Bytes; ++index) {
-        const int high = HexValue(text.Data()[index * 2u]);
-        const int low = HexValue(text.Data()[index * 2u + 1u]);
-        if (high < 0 || low < 0) {
-            return Result<Sha256Digest>::Failure(ErrorCode::InvalidArgument);
-        }
-        digest.bytes[index] = static_cast<uint8>((high << 4) | low);
-    }
+
     return Result<Sha256Digest>::Success(digest);
 }
 

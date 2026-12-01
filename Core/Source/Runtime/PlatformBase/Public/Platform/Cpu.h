@@ -22,6 +22,11 @@ struct CpuFeatures {
     bool avx2 = false;
     bool fma = false;
     bool bmi2 = false;
+    // AVX-512 Foundation·Vector Length 확장이다. CPU 지원과 OS의 opmask·ZMM 상태 저장 지원(XCR0 bit
+    // 5·6·7과 YMM bit)이 모두 있을 때만 true다(BLAKE3 AVX-512 커널 — Docs/Design/ContentHash.ko.md
+    // CH10).
+    bool avx512f = false;
+    bool avx512vl = false;
     // AES-NI(AESENC 등)·carry-less 곱셈(PCLMULQDQ)·SHA 확장(SHA256RNDS2 등)이다. 명령 자체는 XMM만
     // 쓰므로 AVX와 독립이다. 암호 모듈(Crypto)은 AES 경로에 aes·pclmulqdq·avx를 모두
     // 요구한다(Docs/Design/Crypto.ko.md 6절).

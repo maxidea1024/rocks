@@ -23,6 +23,7 @@ public static partial class PolicyChecks
     [
         "Core/Source/Runtime/Compression/Private/CompressionInternal.h",
         "Core/Source/Runtime/Compression/Private/CompressedBlocksInternal.h",
+        "Core/Source/Runtime/ContentHashing/Private/Blake3Kernels.h",
         "Core/Source/Runtime/Core/Private/App/CommandLineStorage.h",
         "Core/Source/Runtime/Core/Private/Diagnostics/LogInternal.h",
         "Core/Source/Runtime/Core/Private/Hash/Sha256Kernels.h",
