@@ -1,4 +1,4 @@
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Platform/File.h>
 #include <Platform/Path.h>
 #include <ShaderToolLoader/ShaderToolLoader.h>
@@ -88,7 +88,7 @@ ShaderToolLoadStatus VerifyFile(const ShaderTool& tool, const ShaderToolFile& fi
         return Failure(ShaderToolLoadCode::DigestMismatch, &tool);
     }
 
-    Sha256 hasher;
+    ContentHasher hasher;
     static constexpr usize BufferBytes = DigestReadBytes;
     uint8 buffer[BufferBytes];
     uint64 total = 0;
@@ -112,7 +112,7 @@ ShaderToolLoadStatus VerifyFile(const ShaderTool& tool, const ShaderToolFile& fi
     }
 
     // 크기를 본 뒤 파일이 바뀌었으면 읽은 양이 다르다.
-    if (total != file.size || !(hasher.Finish() == file.sha256)) {
+    if (total != file.size || !(hasher.Finish() == file.hash)) {
         return Failure(ShaderToolLoadCode::DigestMismatch, &tool);
     }
 

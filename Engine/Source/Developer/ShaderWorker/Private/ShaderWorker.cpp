@@ -344,7 +344,7 @@ private:
             return Exit(ShaderWorkerExit::BadToolchain);
         }
 
-        if (!(header.toolTable == ShaderToolTableSha256())) {
+        if (!(header.toolTable == ShaderToolTableHash())) {
             Log("tool table mismatch");
             return Exit(ShaderWorkerExit::BadToolTable);
         }

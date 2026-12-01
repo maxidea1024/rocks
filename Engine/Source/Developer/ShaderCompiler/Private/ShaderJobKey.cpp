@@ -76,8 +76,7 @@ Result<void> WriteTools(NuggetKeyWriter& writer, const ShaderJobKeyInput& input)
                     continue;
                 }
 
-                if (!settings.TryAppend(
-                        Span<const uint8>(entry.sha256.bytes, ContentHash::Bytes))) {
+                if (!settings.TryAppend(Span<const uint8>(entry.hash.bytes, ContentHash::Bytes))) {
                     return Fail(writer, ErrorCode::OutOfMemory);
                 }
             }

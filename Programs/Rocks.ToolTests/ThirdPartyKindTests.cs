@@ -39,6 +39,7 @@ internal static class ThirdPartyKindTests
         suite.Add("Policy.ThirdPartyHeadersLibrary", HeadersKind);
         suite.Add("Policy.ThirdPartyBinaryLibrary", BinaryKind);
         suite.Add("Policy.ThirdPartyBinarySdkAndSystem", SdkAndSystemKinds);
+        suite.Add("Policy.ThirdPartyBinaryBlake3", BinaryBlake3);
     }
 
     private static void EngineRoot()
@@ -191,6 +192,63 @@ internal static class ThirdPartyKindTests
         {
             ExpectBinaryFailure(label, fixture => WriteBinaryFixture(fixture, change));
         }
+    }
+
+    // 호스트 파일 blake3 칸(ContentHash 4.1.3절): 기록(hosts 뒤 sha256 줄만, 교체·CRLF·다른 줄 보존), 읽기, 도구 표 생성(누락 시 실패).
+    private static void BinaryBlake3()
+    {
+        string hashC = new('c', 64);
+        string hashD = new('d', 64);
+        using (TemporaryDirectory fixture = new())
+        {
+            WriteBinaryFixture(fixture, manifest => { });
+            string path = fixture.FilePath(BinaryLibrary + "/ThirdParty.json");
+            string original = File.ReadAllText(path);
+            // 아직 기록하지 않은 manifest: 읽기는 되고, 도구 표 생성은 실패한다.
+            Verify.That(ThirdPartyManifest.Read(fixture.FilePath(BinaryLibrary)).Binary!.Host("windows-x64").Files.All(file => file.Blake3 is null),
+                "blake3 must be null before record-blake3");
+            Verify.Throws<FormatException>(() => ShaderToolTableSource.Generate(fixture.Root, "windows-x64"));
+
+            // 호스트 파일 셋이 모두 HashB이고 build.source·dependencies도 HashB다: hosts 뒤 줄만 받는다.
+            string recorded = ThirdPartyBlake3Record.Apply(original, new Dictionary<string, string> { [HashB] = hashC });
+            string[] recordedLines = recorded.Split('\n');
+            string[] originalLines = original.Split('\n');
+            string[] added = recordedLines.Except(originalLines).ToArray();
+            Verify.That(added.Length == 1 && added[0].Trim() == $"\"blake3\": \"{hashC}\"," &&
+                        recordedLines.Count(line => line.Contains("\"blake3\"", StringComparison.Ordinal)) == 3 &&
+                        recordedLines.Length == originalLines.Length + 3,
+                "blake3 must follow each host file sha256 line only");
+            File.WriteAllText(path, recorded);
+            NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+            Verify.That(ThirdPartyManifest.Read(fixture.FilePath(BinaryLibrary)).Binary!.Host("windows-x64").Files.All(file => file.Blake3 == hashC),
+                "recorded blake3 was not read");
+            string table = ShaderToolTableSource.Generate(fixture.Root, "windows-x64");
+            Verify.That(table.Contains("ContentHash{{0xcc, 0xcc", StringComparison.Ordinal) && !table.Contains("Sha256Digest", StringComparison.Ordinal) &&
+                        !table.Contains("0xbb", StringComparison.Ordinal),
+                "the tool table must carry blake3, not sha256");
+
+            // 다시 기록하면 같은 줄을 바꾼다(늘지 않는다). 같은 값이면 원문이 그대로다.
+            string replaced = ThirdPartyBlake3Record.Apply(recorded, new Dictionary<string, string> { [HashB] = hashD });
+            Verify.That(replaced == recorded.Replace(hashC, hashD, StringComparison.Ordinal), "a second record must replace the blake3 lines");
+            Verify.Equal(recorded, ThirdPartyBlake3Record.Apply(recorded, new Dictionary<string, string> { [HashB] = hashC }), "same record changed the text");
+
+            // CRLF 원문은 CRLF로 남는다.
+            string crlf = ThirdPartyBlake3Record.Apply(original.Replace("\n", "\r\n", StringComparison.Ordinal),
+                new Dictionary<string, string> { [HashB] = hashC });
+            Verify.That(crlf == recorded.Replace("\n", "\r\n", StringComparison.Ordinal), "CRLF manifest lines were not kept");
+
+            // 파일 항목에 없는 SHA-256(archive의 HashA)·형식 오류·hosts 없음은 실패한다.
+            Verify.Throws<FormatException>(() => ThirdPartyBlake3Record.Apply(original, new Dictionary<string, string> { [HashA] = hashC }));
+            Verify.Throws<FormatException>(() => ThirdPartyBlake3Record.Apply(original, new Dictionary<string, string> { [HashB] = "abc" }));
+            Verify.Throws<FormatException>(() => ThirdPartyBlake3Record.Apply("{\n  \"path\": \"x\",\n  \"sha256\": \"" + HashB + "\",\n}\n",
+                new Dictionary<string, string> { [HashB] = hashC }));
+        }
+
+        ExpectBinaryFailure("host file blake3 malformed", fixture => WriteBinaryFixture(fixture, manifest => HostFile(manifest)["blake3"] = "abc"));
+        ExpectBinaryFailure("host file blake3 uppercase", fixture =>
+            WriteBinaryFixture(fixture, manifest => HostFile(manifest)["blake3"] = new string('C', 64)));
+        ExpectManifestFailure("system tool with blake3", SystemLibrary, SystemManifest(),
+            manifest => HostFile(manifest, "macos-arm64")["blake3"] = HashA);
     }
 
     private static void SdkAndSystemKinds()

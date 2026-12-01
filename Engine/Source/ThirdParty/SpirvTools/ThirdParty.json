@@ -60,18 +60,21 @@
         {
           "path": "bin/SPIRV-Tools-c.dll",
           "sha256": "3b01a06cced8199a4bb057fe07156cbb039fd24e2da66600aec38c74575cb298",
+          "blake3": "f9467df524d159c6b47a7d8bebe29e22205bcaebdf9cd5964fdc0567976b79a7",
           "size": 3644416,
           "role": "runtime"
         },
         {
           "path": "bin/SPIRV-Tools-c.pdb",
           "sha256": "2abb62997ffc0e59ace1aa9603c0f7338c8a9957be5ec5cddc8af7aeabdbd0bf",
+          "blake3": "1bd3ef5f26e0bacee0dce49b63586e0266983edfa6114218f942c5c14f9e94c2",
           "size": 44085248,
           "role": "symbols"
         },
         {
           "path": "LICENSE",
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "blake3": "83cb3a2fcf829b6138e095b083016c34ddcdfa07b68d38782722c14fcf85ace6",
           "size": 11358,
           "role": "notice"
         }

@@ -1,5 +1,4 @@
 #include <Core/Build/BuildInfo.h>
-#include <Core/Hash/Sha256.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <DeterministicMath/DeterministicMath.h>
 #include <Platform/Memory.h>
@@ -21,17 +20,6 @@ namespace {
 SystemAllocator& ProtocolAllocator() noexcept {
     static SystemAllocator allocator;
     return allocator;
-}
-
-// 셰이더 도구 파일 SHA-256 시험 값이다(제3자 manifest 대조 값이라 SHA-256으로 남는다 —
-// ContentHash.ko.md CH5).
-Sha256Digest ToolSeeded(uint8 seed) noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
-        digest.bytes[index] = static_cast<uint8>(seed + index);
-    }
-
-    return digest;
 }
 
 ContentHash Seeded(uint8 seed) noexcept {
@@ -225,22 +213,22 @@ TEST(ShaderWorkerProtocol_HeaderAndToolTable) {
     REQUIRE(MakeShaderWorkerHeader(formats, header));
     CHECK(header.toolchain == build::ToolchainFingerprint());
     CHECK(header.mathVersion == deterministic::Version);
-    CHECK(header.toolTable == ShaderToolTableSha256());
+    CHECK(header.toolTable == ShaderToolTableHash());
     REQUIRE(header.processors.Size() == 1);
     CHECK(strcmp(header.processors[0].formatId, "VULKAN_SM5") == 0 &&
           header.processors[0].version == format.moduleVersion);
 
     // 도구 표 SHA는 항목 내용을 따른다(빈 표·파일 SHA 하나 다름).
-    ShaderToolFile file{"bin/a.dll", ToolSeeded(1), 10, ShaderToolFileRole::Runtime, true};
+    ShaderToolFile file{"bin/a.dll", Seeded(1), 10, ShaderToolFileRole::Runtime, true};
     ShaderTool tool{"Tool", "1.0", ShaderToolOrigin::Build, "key", &file, 1};
-    const ContentHash one = ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1));
-    CHECK(!(one == ShaderToolTableSha256(Span<const ShaderTool>())));
-    file.sha256 = ToolSeeded(2);
-    CHECK(!(one == ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1))));
-    file.sha256 = ToolSeeded(1);
-    CHECK(one == ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1)));
+    const ContentHash one = ShaderToolTableHash(Span<const ShaderTool>(&tool, 1));
+    CHECK(!(one == ShaderToolTableHash(Span<const ShaderTool>())));
+    file.hash = Seeded(2);
+    CHECK(!(one == ShaderToolTableHash(Span<const ShaderTool>(&tool, 1))));
+    file.hash = Seeded(1);
+    CHECK(one == ShaderToolTableHash(Span<const ShaderTool>(&tool, 1)));
     tool.version = "1.1";
-    CHECK(!(one == ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1))));
+    CHECK(!(one == ShaderToolTableHash(Span<const ShaderTool>(&tool, 1))));
 }
 
 TEST(ShaderWorkerProtocol_ExitCodesAndProfiles) {
