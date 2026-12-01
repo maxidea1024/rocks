@@ -313,6 +313,10 @@ bool Element::SupportsKeyboardFocus() const noexcept {
     return false;
 }
 
+bool Element::IsTabStop() const noexcept {
+    return true;
+}
+
 SharedPtr<Element> Element::FocusDelegate() const noexcept {
     return {};
 }

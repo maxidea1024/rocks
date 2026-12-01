@@ -12,9 +12,9 @@ StyleSet::StyleSet(Allocator& allocator) noexcept
       editableTexts_(allocator), editableTextBoxes_(allocator), menuBars_(allocator),
       menus_(allocator), progressBars_(allocator), scrollBars_(allocator), sliders_(allocator),
       spinBoxes_(allocator), colorPickers_(allocator), headerRows_(allocator),
-      splitters_(allocator), tableRows_(allocator), texts_(allocator), toolTips_(allocator),
-      windows_(allocator), brushes_(allocator), colors_(allocator), floats_(allocator),
-      margins_(allocator) {
+      splitters_(allocator), tableRows_(allocator), texts_(allocator), markdowns_(allocator),
+      toolTips_(allocator), windows_(allocator), brushes_(allocator), colors_(allocator),
+      floats_(allocator), margins_(allocator) {
 }
 
 template <typename T>
@@ -210,6 +210,14 @@ Result<void> StyleSet::SetValue(StringView name, const TextStyle& value) noexcep
 
 const TextStyle* StyleSet::FindValue(StringView name, const TextStyle*) const noexcept {
     return Lookup(texts_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const MarkdownStyle& value) noexcept {
+    return Store(markdowns_, name, value);
+}
+
+const MarkdownStyle* StyleSet::FindValue(StringView name, const MarkdownStyle*) const noexcept {
+    return Lookup(markdowns_, name);
 }
 
 Result<void> StyleSet::SetValue(StringView name, const ToolTipStyle& value) noexcept {
@@ -411,6 +419,11 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
 
     if (added) {
         added = styles.Set<ToolTipStyle>("ToolTip", DefaultToolTipStyle());
+    }
+
+    // 마크다운 뷰(Docs/Design/UiToolkit 28.3절 — UE에 없음, GitHub 기본 모양).
+    if (added) {
+        added = styles.Set<MarkdownStyle>("Markdown", DefaultMarkdownStyle());
     }
 
     if (added) {

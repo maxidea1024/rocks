@@ -91,5 +91,5 @@
 - **UW4m1 반입·문서 모델**: md4c 반입(ThirdParty.json·glue·hook·시험 카운트다운), `MarkdownDocument`(콜백 → 블록·마크업·엔티티·속성·slug·상한), 시험.
 - **UW4m2 MarkdownView**: 배치·장식 그리기·스타일, RichText `MeasureForWidth`·`SetSelectionTabStop`, 링크(`#조각` 스크롤), 그림 해석기, 선택 전달, 갤러리 묶음, self-test 230–235.
 - **UW4m3 Widget**: `MarkdownWidget`, 시험.
-- 진행(2026-12-02): UW4m1(이 커밋 — md4c 0.5.2 반입·`MarkdownDocument`·인라인 처리·할당 hook과 시험 주입 `Md4cFaults.h`, 정책 예외: md4c.h의 쓰지 않는 Windows 분기·`Md4cFaults.h` export). 다음 UW4m2.
+- 진행(2026-12-02): UW4m1 2e991af27(md4c 0.5.2 반입·`MarkdownDocument`·인라인 처리·할당 hook과 시험 주입 `Md4cFaults.h`, 정책 예외: md4c.h의 쓰지 않는 Windows 분기·`Md4cFaults.h` export), UW4m2(이 커밋 — `MarkdownView`·`MarkdownStyle`(UiCore 스타일 "Markdown")·`Element::IsTabStop`·RichText `MeasureForWidth`·`SetSelectionTabStop`, 갤러리 MARKDOWN 견본, self-test 230–235). 다음 UW4m3.
 - 리뷰어 한 명이 UW4m 끝에 교차 검증한다. 사람 확인(견본 모양 — 제목 크기·코드 바탕·표 선·표지 도형)은 끝에 모아서 묻는다.

@@ -1810,7 +1810,8 @@ Result<void> Application::CollectFocusTargets(const SharedPtr<Element>& element,
         return Result<void>::Success();
     }
 
-    if (element->SupportsKeyboardFocus() && visibility != Visibility::SelfHitTestInvisible) {
+    if (element->SupportsKeyboardFocus() && element->IsTabStop() &&
+        visibility != Visibility::SelfHitTestInvisible) {
         auto added = targets.TryPushBack(element);
         if (!added) {
             return added;

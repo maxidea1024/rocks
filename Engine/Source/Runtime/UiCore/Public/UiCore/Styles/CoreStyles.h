@@ -16,6 +16,7 @@
 #include <UiCore/Styles/SplitterStyle.h>
 #include <UiCore/Styles/TableRowStyle.h>
 #include <UiCore/Styles/TextStyle.h>
+#include <UiCore/Styles/MarkdownStyle.h>
 #include <UiCore/Styles/ToolTipStyle.h>
 #include <UiCore/Styles/WindowStyle.h>
 
@@ -230,6 +231,8 @@ inline constexpr float BrightToolTipRadius = 3.0f;
 // Regular 9, 여백 11이다(SToolTip.cpp 64–80행, Documentation.cpp 258–266행, StarshipStyle.cpp
 // 3456–3462행). Element::SetToolTipFactory에 글자만 줄 때 쓴다.
 ROCKS_UICORE_API const ToolTipStyle& DefaultToolTipStyle() noexcept;
+// 마크다운 뷰 기본값이다(Docs/Design/UiToolkit 28.3절 — MarkdownStyle 기본 멤버 값).
+ROCKS_UICORE_API const MarkdownStyle& DefaultMarkdownStyle() noexcept;
 
 // 내용 툴팁 스타일이다(UE "ToolTip.Background" — StarshipCoreStyle.cpp 511행: RB(Dropdown, 0,
 // DropdownOutline, 1), 여백 8, 글자 Regular 9·전경색). 제목·설명·단축키처럼 여러 부품을 담는 툴팁에
