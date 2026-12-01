@@ -293,6 +293,16 @@ TEST(StaticMeshImport_FillsFields) {
     spec.lodGroup = "SmallProp";
     spec.minLodPerPlatform = Span<const StaticMeshImportInt>(minLods);
     spec.lightMapResolution = 32;
+    // 기본 충돌 값(개정 26 — 사본으로 옮긴다).
+    BodyCollisionDefaults defaults(scene.allocator);
+    REQUIRE(defaults.profileName.TryAssign("Custom"));
+    defaults.objectType = CollisionChannel::Pawn;
+    defaults.collisionEnabled = CollisionEnabled::QueryOnly;
+    ChannelResponse response(scene.allocator);
+    REQUIRE(response.channel.TryAssign("Camera"));
+    response.response = CollisionResponse::Ignore;
+    REQUIRE(defaults.customResponses.TryPushBack(Move(response)));
+    spec.defaultCollision = &defaults;
     MeshDiagnostic meshFailure;
     REQUIRE(ImportStaticMesh(context, scene.mesh, spec, &meshFailure));
     CHECK(meshFailure.code == AssetDiagnosticCode::None && context.failCount == 0);
@@ -330,6 +340,13 @@ TEST(StaticMeshImport_FillsFields) {
           mesh->simpleCollision.spheres[0].radius == 3.0f);
     CHECK(mesh->minLod.Resolve(android) == 1 && mesh->lightMapResolution == 32 &&
           mesh->renderData.lods.IsEmpty() && mesh->lodGroup == scene.Intern("SmallProp"));
+    REQUIRE(mesh->defaultCollision.customResponses.Size() == 1);
+    CHECK(mesh->defaultCollision.profileName.View() == "Custom" &&
+          mesh->defaultCollision.objectType == CollisionChannel::Pawn &&
+          mesh->defaultCollision.collisionEnabled == CollisionEnabled::QueryOnly &&
+          mesh->defaultCollision.customResponses[0].channel.View() == "Camera" &&
+          mesh->defaultCollision.customResponses[0].response == CollisionResponse::Ignore &&
+          mesh->defaultCollision.profileName.View().Data() != defaults.profileName.View().Data());
 }
 
 // 새 임포트(재임포트 아님)는 옛 슬롯·소켓·참조·설정을 남기지 않고 renderData를 비운다.
@@ -355,6 +372,7 @@ TEST(StaticMeshImport_NewImportReplaces) {
     REQUIRE(scene.Mesh() != nullptr);
     CHECK(scene.Mesh()->materialSlots.Size() == 2 && scene.Mesh()->sockets.Size() == 1);
     scene.Mesh()->renderData.sphereRadius = 5.0;
+    REQUIRE(scene.Mesh()->defaultCollision.profileName.TryAssign("Custom"));
     REQUIRE(ImportStaticMesh(context, scene.mesh, Basic(lod)));
     StaticMesh* mesh = scene.Mesh();
     CHECK(mesh->materialSlots.Size() == 0 && mesh->sockets.IsEmpty() &&
@@ -362,6 +380,8 @@ TEST(StaticMeshImport_NewImportReplaces) {
     CHECK(mesh->complexCollisionMesh.Handle() == ObjectHandle{} &&
           mesh->lightMapResolution == StaticMeshDefaultLightMapResolution &&
           mesh->renderData.sphereRadius == 0.0 && mesh->lodGroup.IsNone());
+    // 명세 기본 충돌 값이 null이면 기본값이다.
+    CHECK(mesh->defaultCollision.profileName.IsEmpty());
 }
 
 // 재임포트: importedSlotName이 같은 옛 슬롯의 이름·머티리얼, 편집기 소켓, 설정을 보존한다.
@@ -399,6 +419,7 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
     editor.name = scene.Intern("Editor");
     REQUIRE(mesh->sockets.TryPushBack(Move(editor)));
     mesh->lightMapResolution = 128;
+    REQUIRE(mesh->defaultCollision.profileName.TryAssign("OverlapAll"));
     mesh->sourceLods[0].build.useFullPrecisionUVs = true;
     mesh->renderData.sphereRadius = 5.0;
 
@@ -407,6 +428,9 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
     StaticMeshImportSocket resocket;
     resocket.name = "Imported2";
     StaticMeshImportSpec again = Basic(lod);
+    BodyCollisionDefaults blockAll(scene.allocator);
+    REQUIRE(blockAll.profileName.TryAssign("BlockAll"));
+    again.defaultCollision = &blockAll;
     again.slots = Span<const StaticMeshImportSlot>(&reslot, 1);
     again.sockets = Span<const StaticMeshImportSocket>(&resocket, 1);
     {
@@ -421,7 +445,8 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
           mesh->materialSlots[0].slotName == scene.Intern("Renamed"));
     CHECK(mesh->sockets[0].name == scene.Intern("Imported2") &&
           mesh->sockets[1].name == scene.Intern("Editor") && !mesh->sockets[1].createdAtImport);
-    CHECK(mesh->lightMapResolution == 128 && mesh->sourceLods[0].build.useFullPrecisionUVs);
+    CHECK(mesh->lightMapResolution == 128 && mesh->sourceLods[0].build.useFullPrecisionUVs &&
+          mesh->defaultCollision.profileName.View() == "OverlapAll");
     // 명세 섹션 정보가 비면 옛 값을 유지하고, renderData는 비운다.
     CHECK(mesh->sectionInfo.Size() == 1 && !mesh->sectionInfo[0].info.castShadow &&
           mesh->renderData.sphereRadius == 0.0);
@@ -439,7 +464,8 @@ TEST(StaticMeshImport_ReimportPreservesEdits) {
     CHECK(mesh->materialSlots[0].material.Handle() == scene.second &&
           mesh->materialSlots[0].slotName == scene.Intern("Renamed"));
     CHECK(mesh->lightMapResolution == StaticMeshDefaultLightMapResolution &&
-          !mesh->sourceLods[0].build.useFullPrecisionUVs);
+          !mesh->sourceLods[0].build.useFullPrecisionUVs &&
+          mesh->defaultCollision.profileName.View() == "BlockAll");
 }
 
 // 검증 실패의 코드·detail·순서. 모두 저장 전에 실패하므로 bulk를 넘기지 않는다.

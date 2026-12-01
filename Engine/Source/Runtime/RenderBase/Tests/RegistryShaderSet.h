@@ -31,10 +31,15 @@ struct RegistryShaderSet {
     }
 
     // 등록부의 모든 조합을 담은 라이브러리 byte를 out에 만든다(집합을 여러 개 여는 시험 — 교체).
+    // kind가 Project면 Project 소유 타입만 담는다(엔진 타입만 등록한 등록부는 빈 Project
+    // 라이브러리). materialBundle이 0이 아니면 Project 라이브러리에 엔진 조합을 그 묶음 id로 다시
+    // 붙인 머티리얼 묶음 항목을 담는다(묶음 조회 시험). wrongTypeSet이면 타입 집합 SHA를 바꾼다.
     static bool BuildLibrary(Allocator& allocator, const shader::ShaderTypeRegistry& registry,
-                             Array<uint8>& out) noexcept {
+                             Array<uint8>& out,
+                             shader::ShaderLibraryKind kind = shader::ShaderLibraryKind::Engine,
+                             uint64 materialBundle = 0, bool wrongTypeSet = false) noexcept {
         shader::ShaderLibraryBuildDesc build;
-        build.kind = shader::ShaderLibraryKind::Engine;
+        build.kind = materialBundle != 0 ? shader::ShaderLibraryKind::Engine : kind;
         if (!shader::SetShaderFormatFactsId(build.facts, "D3D12_SM6")) {
             return false;
         }
@@ -78,6 +83,7 @@ struct RegistryShaderSet {
                 shader::ShaderLibraryValueBindingLayout, layouts[layouts.Size() - 1].View()});
             shader::ShaderLibraryBuildEntry entry;
             entry.key = shader::ShaderLibraryCombinationKey(combination);
+            entry.key.bundleId = materialBundle;
             entry.typeName = combination.type->name;
             entry.stage = combination.type->stage;
             entry.layoutSignature =
@@ -87,6 +93,11 @@ struct RegistryShaderSet {
         }
 
         build.typeSetSha256 = registry.TypeSetDigest();
+        if (wrongTypeSet) {
+            build.typeSetSha256.bytes[0] ^= 1;
+        }
+
+        build.kind = kind;
         build.entries = entries.View();
         return static_cast<bool>(shader::BuildShaderLibrary(build, allocator, out));
     }

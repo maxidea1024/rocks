@@ -15,8 +15,10 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
+#include <ShaderCompiler/ShaderPreprocessor.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
 #include <ShaderCore/ShaderLibraryContents.h>
+#include <ShaderCore/ShaderPermutation.h>
 #include <ShaderCore/ShaderType.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -78,7 +80,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 7);
+    REQUIRE(types.Size() == 8);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -89,6 +91,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                                         "ForwardOpaquePixel"};
     const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
                                       "VelocityPositionOnlyPixel"};
+    // HZB 생성 CS(22.9.1절)는 정점 입력 축이 없는 엔진 compute 타입이고 퍼뮤테이션 HZB_FORMAT은
+    // GLES에서 R32f만 남긴다.
+    const shader::ShaderTypeDesc* hzb = FindType("HzbBuildCompute");
+    REQUIRE(hzb != nullptr);
+    CHECK(hzb->stage == shader::ShaderStageCompute && hzb->flags == 0);
+    CHECK(hzb->permutation.dimensions.Size() == 1);
+    REQUIRE(hzb->shouldCompile != nullptr);
     for (const StringView name : materialTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -113,18 +122,31 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     REQUIRE(registry.RegisterVertexInputTypes(inputs));
     REQUIRE(registry.Freeze());
 
-    // 엔진 열거에는 엔진 타입 셋 × StaticMesh만 나온다(머티리얼 타입은 묶음마다 — SSD88).
-    for (const shader::ShaderFormatFacts& facts :
-         {FormatFacts("D3D12_SM6"), FormatFacts("GLES31_PC")}) {
+    // 엔진 열거에는 엔진 메시 타입 셋 × StaticMesh와 HZB CS의 퍼뮤테이션(D3D12 둘, GLES는 R32f
+    // 하나)만 나온다(머티리얼 타입은 묶음마다 — SSD88).
+    const struct {
+        const char* format;
+        usize hzbPermutations;
+    } enumerations[] = {{"D3D12_SM6", 2}, {"GLES31_PC", 1}};
+    for (const auto& expected : enumerations) {
+        const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
         Array<shader::ShaderLibraryCombination> combinations(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
             false, combinations));
-        REQUIRE(combinations.Size() == 3);
+        REQUIRE(combinations.Size() == 3 + expected.hzbPermutations);
+        usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
-            CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);
+            if (combination.type == hzb) {
+                ++hzbCombinations;
+                CHECK(combination.vertexInputType == shader::NoVertexInputType);
+            } else {
+                CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);
+            }
         }
+
+        CHECK(hzbCombinations == expected.hzbPermutations);
     }
 
     // 다른 정점 입력 타입은 엔진 타입 거르기에서 빠진다.
@@ -595,11 +617,59 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
+    // 퍼뮤테이션 정의다(job이 끝날 때까지 산다 — 차원 하나·정수 값, 엔진 compute 타입 HZB_FORMAT).
+    struct PermutationDefine {
+        char value[16] = {};
+        shader::ShaderDefine define;
+    };
+
+    Array<UniquePtr<PermutationDefine>> defines(allocator);
     for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : snapshots) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
+        const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
         for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
             const bool materialType = (type->flags & shader::ShaderTypeMaterialShader) != 0;
             const usize materialCount = materialType ? sources.Size() : 1;
+            // 퍼뮤테이션이 있는 엔진 타입은 형식의 거르기(shouldCompile)를 지난 퍼뮤테이션마다
+            // job이다(쿠킹과 같다 — GLES의 HZB는 R32f만).
+            const auto permutationCount =
+                shader::ValidateShaderPermutationDomain(type->permutation);
+            REQUIRE(permutationCount);
+            if (type->permutation.dimensions.Size() == 1) {
+                const shader::ShaderPermutationDimension& dimension =
+                    type->permutation.dimensions[0];
+                for (uint32 permutation = 0; permutation < permutationCount.Value();
+                     ++permutation) {
+                    if (type->shouldCompile != nullptr &&
+                        !type->shouldCompile(shader::NoVertexInputType, permutation, facts)) {
+                        continue;
+                    }
+
+                    auto made = UniquePtr<PermutationDefine>::TryMake(allocator);
+                    REQUIRE(made);
+                    auto value = shader::ShaderPermutationDefineValue(dimension, permutation);
+                    REQUIRE(value);
+                    (void)snprintf(made.Value()->value, sizeof(made.Value()->value), "%d",
+                                   value.Value());
+                    made.Value()->define =
+                        shader::ShaderDefine{dimension.defineName, StringView(made.Value()->value)};
+                    shader::ShaderCompileJob job;
+                    job.format = snapshot.Get();
+                    job.entryPath = type->sourcePath;
+                    job.entryPoint = type->entryPoint;
+                    job.stage = type->stage;
+                    job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
+                    job.parameterLayouts = type->parameterLayouts;
+                    job.requiredFeatures = type->requiredFeatures;
+                    job.defines = Span<const shader::ShaderDefine>(&made.Value()->define, 1);
+                    REQUIRE(defines.TryPushBack(Move(made.Value())));
+                    REQUIRE(jobs.TryPushBack(job));
+                    REQUIRE(infos.TryPushBack(JobInfo{"", type}));
+                }
+
+                continue;
+            }
+
             for (usize index = 0; index < materialCount; ++index) {
                 shader::ShaderCompileJob job;
                 job.format = snapshot.Get();
