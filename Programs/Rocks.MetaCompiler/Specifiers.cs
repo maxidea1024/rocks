@@ -43,6 +43,9 @@ internal sealed record ScriptTypeSpec(bool Type, bool NotType, bool Extensible, 
 // 정한다(문자열로 비교하지 않는다). Atomic은 TypeFlags::Atomic(값이 통째 단위 — Docs/Design/ReflectionExtensions.ko.md
 // 3.1절)이고 struct 전용이다(CLASS 지정자 표에는 없으므로 ROCKS_CLASS(Atomic)은 모르는 지정자다). ToolName은 Name="…"의
 // 타입 도구 이름(없으면 "")이다.
+// INTERFACE 지정자 결과다(Docs/Design/InterfaceReflection.ko.md IR-D2). ToolName은 Name="…"의 값(없으면 "")이다.
+internal sealed record InterfaceSpec(string ToolName, bool NativeOnly, bool EditorOnly);
+
 internal sealed record StructSpec(uint Version, string Binds, bool Atomic, string ToolName = "")
 {
     // 설정 struct 지정자 Settings(Branch="…", Section="…")다(Docs/Design/ConfigSystem.ko.md 7절). 둘 다 비어 있으면 설정 struct가 아니다.
@@ -240,6 +243,25 @@ internal static class Specifiers
             SubobjectAttach = values.GetValueOrDefault("SubobjectAttach")?.Text ?? "",
             Script = ScriptType(values, symbol, classes: true)
         };
+    }
+
+    // ROCKS_INTERFACE 지정자다(Docs/Design/InterfaceReflection.ko.md IR-D2): Name="…"(타입 도구 이름)·NativeOnly·EditorOnly. Sparks 노출
+    // (ScriptType)은 IF2가 받는다.
+    public static InterfaceSpec Interface(string text, string symbol)
+    {
+        Dictionary<string, Value?> values = Parse(text, symbol);
+        foreach ((string key, Value? value) in values)
+        {
+            bool flag = key is "NativeOnly" or "EditorOnly";
+            bool label = key is "Name";
+            if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
+            {
+                throw new MetadataException($"{symbol}: unsupported INTERFACE specifier/value {key}",
+                    hint: "ROCKS_INTERFACE takes Name=\"<type tool name>\", NativeOnly and EditorOnly (Sparks exposure comes with a later stage).");
+            }
+        }
+
+        return new(TypeName(values, symbol), values.ContainsKey("NativeOnly"), values.ContainsKey("EditorOnly"));
     }
 
     public static StructSpec Struct(string text, string symbol)

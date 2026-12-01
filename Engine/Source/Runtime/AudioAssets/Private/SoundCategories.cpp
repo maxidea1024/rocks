@@ -56,6 +56,7 @@ SoundCategoryProperties PropertiesOf(const SoundCategory& category) noexcept {
     properties.isMusic = category.isMusic;
     properties.reverb = category.reverb;
     properties.default2DReverbSendAmount = category.default2DReverbSendAmount;
+    properties.applyAmbientVolumes = category.applyAmbientVolumes;
     properties.userVolume = category.userVolume;
     properties.loadingBehavior = category.loadingBehavior;
     return properties;

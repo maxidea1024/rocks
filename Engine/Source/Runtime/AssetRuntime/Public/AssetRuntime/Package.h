@@ -33,6 +33,20 @@ struct PackageSidecarState {
     Array<Sha256Digest> blockHashes;
 };
 
+// 선택 payload(선택 sidecar)의 가용 상태다(AS 21.1 5).
+enum class OptionalPayloadState : uint8 {
+    // 패키지에 선택 payload가 없다(OptionalSidecar 섹션 없음).
+    None,
+    // 있지만 로더가 파일을 보지 않았다(로더 밖 직접 로드 — 범위 읽기가 열 때 검증한다).
+    Unchecked,
+    // 파일이 있고 크기가 매니페스트와 같다.
+    Available,
+    // 파일이 없다(따로 설치하는 파일 — 정상, 범위 읽기는 NotFound).
+    Absent,
+    // 파일이 있는데 크기가 다르다(설치가 깨짐 — 패키지 로드는 성공, 범위 읽기는 CorruptData).
+    Corrupt
+};
+
 // 에셋 패키지다(Docs/Design/AssetSystem 6.1절, UE UPackage 대응). 에셋 객체 Registry(패키지
 // 정책 Registry)에서 Outer·이름이 없는 유일한 객체이며 정체성은 AssetId다. 소속 객체(export)는
 // 목록이 아니라 Registry의 자식 고리가 붙잡고(패키지 정책 — outer → inner 강한 간선), 소속 객체는
@@ -96,9 +110,15 @@ public:
         return bulkStore_.Get();
     }
 
-    // sidecar 정보다(Sidecar 섹션이 있는 쿠킹 패키지 — 없으면 null, AS 20.6 2).
-    const PackageSidecarState* Sidecar() const noexcept {
-        return sidecar_.Get();
+    // 파일 종류 kind(기본 sidecar)의 정보다(그 섹션이 있는 쿠킹 패키지 — 없으면 null, AS 20.6
+    // 2·21.1 5).
+    const PackageSidecarState* Sidecar(SidecarKind kind = SidecarKind::Streaming) const noexcept {
+        return kind == SidecarKind::Optional ? optionalSidecar_.Get() : sidecar_.Get();
+    }
+
+    // 선택 payload 가용 상태다(AS 21.1 5 — 로더가 로드 때 정한다).
+    OptionalPayloadState OptionalPayload() const noexcept {
+        return optionalPayload_;
     }
 
 private:
@@ -110,6 +130,8 @@ private:
     ROCKS_NATIVE() Array<PackageBulkSlot> bulkSlots_;
     ROCKS_NATIVE() UniquePtr<PackageBulkStore> bulkStore_;
     ROCKS_NATIVE() UniquePtr<PackageSidecarState> sidecar_;
+    ROCKS_NATIVE() UniquePtr<PackageSidecarState> optionalSidecar_;
+    ROCKS_NATIVE() OptionalPayloadState optionalPayload_ = OptionalPayloadState::None;
 };
 
 // 에셋 클래스의 기반이다(UE UObject 중 에셋인 것 — Texture·Material 등이 상속한다). 패키지당 대표

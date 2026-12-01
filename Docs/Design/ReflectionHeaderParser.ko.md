@@ -305,7 +305,7 @@ NATIVE 멤버의 직접 형식과 템플릿 인자에서 값으로 만나는 레
   - NATIVE 비리플렉션 형식 철자 79건 — 5절대로 해석하지 않음, 생성물 무관.
   - WorldOnly NATIVE 1건 — HP4 `ROCKS_NATIVE(WorldOnly)`.
   - 나머지 6개 모듈은 이름 있는 상수 배열 크기 — HP3 `ROCKS_CONSTANT`.
-  남은 것: HP2d 진단 동일성. 타입 이름 표·Core 키워드 표·해석(5절)과 키워드 표 생성 검사. 새 앞단이 SchemaModel(ClassModel)을 만들고 2.1·2.2절 규칙을 돈다. ConditionalScan을 파서에 합친다 | 모든 슬롯의 값 종류·대상·정규 철자가 지금과 같다(플랫폼별). **모든 메타 진단 시험의 RMC 코드·위치가 지금과 같다**(HP1에서 옮김 — 모델을 만들어야 규칙을 돌 수 있다) |
+  **HP2d 끝(2026-12-02)**: MetaCompiler 시험용 앞단 스위치 `ROCKS_META_FRONTEND=header`(빌드 Cli는 넘기지 않는다 — HP5·HP6에서 정식 옵션)로 meta 시험 전체 424개를 새 앞단으로 돌려 모두 통과했다(진단 RMC 코드·위치 동일). 같은 입력에서 두 앞단이 실제로 다르게 도는 것을 별도 탐침으로 확인했다(모듈 사적 별칭 — header는 해석 단계 진입, clang은 clang 진단). 타입 이름 표·Core 키워드 표·해석(5절)과 키워드 표 생성 검사. 새 앞단이 SchemaModel(ClassModel)을 만들고 2.1·2.2절 규칙을 돈다. ConditionalScan을 파서에 합친다 | 모든 슬롯의 값 종류·대상·정규 철자가 지금과 같다(플랫폼별). **모든 메타 진단 시험의 RMC 코드·위치가 지금과 같다**(HP1에서 옮김 — 모델을 만들어야 규칙을 돌 수 있다) |
 | HP3 | 메타 때 값(6.1·6.2절), `Abstract` 필수, 4절 헤더 변경 | 열거자 값·배열 크기·추상성이 지금과 같다 |
 | HP4 | 생성 검사: 2절 C 항목 전부, 6.3·6.4절의 Core 템플릿·매크로(`NativeContainsStrongReferenceV`·집합체 멤버 열거·`ROCKS_NATIVE_MEMBERS`·`ROCKS_NATIVE_OPAQUE`·`ROCKS_NATIVE_POINTEE`·`ROCKS_NATIVE(WorldOnly)`)와 기존 헤더 선언 추가. 이 단계부터 지금 clang 앞단도 새 emitter를 쓴다 | 음성 시험마다 본 컴파일이 RMC 코드가 든 메시지로 실패한다. 기존 빌드가 모두 통과한다 |
 | HP5 | **shadow 비교**: 두 앞단을 함께 돌려 SchemaModel·descriptor·생성 텍스트를 비교한다(`ROCKS_META_FRONTEND=shadow`) | EngineModular·Sandbox·Commandlet·UIDemo·시험 fixture 전부 차이 0 |

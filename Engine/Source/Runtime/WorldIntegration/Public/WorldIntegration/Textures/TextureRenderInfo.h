@@ -41,13 +41,15 @@ struct TextureRenderInfo {
     graphics::PixelFormat format = graphics::PixelFormat::Unknown;
     // 쿠킹 swizzle(sampler type 계약 — 셰이더가 적용한다, RenderBase 6.5절)이다.
     graphics::ChannelSwizzle swizzle;
-    // 기준 크기(mip 0)다. depth는 volume만(아니면 1), slices는 배열 층 수·cube 면 수(6 × cube
-    // 수)다(2D·volume은 1).
+    // 논리 크기(쿠킹 mip 0)와 쿠킹 mip 수다(선택 mip 유무와 상관없다 — TextureStreaming 4.3절).
+    // depth는 volume만(아니면 1), slices는 배열 층 수·cube 면 수(6 × cube 수)다(2D·volume은 1).
     uint32 width = 0;
     uint32 height = 0;
     uint32 depth = 1;
     uint32 slices = 1;
     uint32 mips = 0;
+    // GPU 텍스처의 맨 위 mip(건너뛴 선택 mip 수)이다. GPU mip i는 논리 mip baseMip + i다.
+    uint32 baseMip = 0;
 };
 
 } // namespace rocks

@@ -1068,6 +1068,108 @@ TEST(AssetLoadCookedCommand_VerifySidecars) {
     CHECK(load({"--profile=Windows"}) == 2);
 }
 
+// asset-load-cooked --verify-sidecars의 선택 sidecar(AS 21.1 6): Optional 배치 패키지 하나와 그
+// 매니페스트를 두면 `sidecars verified 1`이고, 선택 파일이 없으면(쿠킹 결과 검증 — 런타임과 달리
+// 실패) MissingFile `(optional sidecar)` 줄·종료 코드 1이다.
+TEST(AssetLoadCookedCommand_VerifyOptionalSidecar) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene cook(env.allocator, "load-cooked-optional");
+    REQUIRE(cook.ready);
+    auto package =
+        NewPackage(*env.source, env.source->OwnerAccess(), FixedId(4200), PackageKind::Cooked);
+    REQUIRE(package);
+    const ObjectHandle asset =
+        Make<TestAsset>(*env.source, TestAssetType(), package.Value().Handle(), "");
+    TestAsset* value = Pointer<TestAsset>(*env.source, asset);
+    REQUIRE(value != nullptr);
+    Array<uint8> pixels(env.allocator);
+    constexpr usize PixelCount = 9000;
+    REQUIRE(pixels.TryResize(PixelCount));
+    for (usize index = 0; index < PixelCount; ++index) {
+        pixels[index] = static_cast<uint8>(index * 11 + index / 97);
+    }
+
+    TestBulkSource bulk;
+    value->pixels = bulk.Add(1, pixels.View(), PackageBulkPlacement::Optional);
+    PackageWriteOptions options = CookedOptions();
+    options.profileId = "Windows";
+    options.bulkSource = &bulk;
+    MemoryPackageSink packageSink(env.allocator);
+    MemoryPackageSink sidecarSink(env.allocator);
+    MemoryPackageSink optionalSink(env.allocator);
+    options.sidecar = &sidecarSink;
+    options.optionalSidecar = &optionalSink;
+    auto written = WritePackage(env.allocator, *env.source, env.source->OwnerAccess(),
+                                package.Value().Handle(), options, packageSink);
+    REQUIRE(written && written.Value().optionalSidecarBytes == optionalSink.Bytes().Size() &&
+            sidecarSink.Bytes().IsEmpty());
+
+    CookedManifest manifest(env.allocator);
+    REQUIRE(manifest.profileId.TryAssign("Windows"));
+    manifest.profileSettings = options.profileSettings;
+    manifest.cookSettings = Sha256::Hash(pixels.View().Slice(0, 16));
+    manifest.cookerVersion = options.cookerVersion;
+    manifest.cookedBy = TestEngineVersion;
+    auto added = manifest.entries.TryEmplaceBack(env.allocator);
+    REQUIRE(added);
+    CookedManifestEntry& entry = *added.Value();
+    entry.asset = FixedId(4200);
+    entry.type = TestAssetType();
+    REQUIRE(entry.pathHint.TryAssign("/Game/Optional"));
+    entry.packageBytes = packageSink.Bytes().Size();
+    entry.packageSha256 = Sha256::Hash(packageSink.Bytes());
+    entry.optionalSidecarBytes = written.Value().optionalSidecarBytes;
+    entry.optionalSidecarSha256 = written.Value().optionalSidecarSha256;
+    entry.cookKey = Sha256::Hash(pixels.View().Slice(16, 16));
+    Array<uint8> manifestBytes(env.allocator);
+    REQUIRE(WriteCookedManifest(env.allocator, manifest, manifestBytes));
+
+    StringBuilder<256> packageName(env.allocator);
+    StringBuilder<256> optionalName(env.allocator);
+    REQUIRE(packageName.TryAppend("Saved/Cooked/Windows/") &&
+            AppendCookedPackagePath(packageName, entry.asset, entry.packageSha256));
+    REQUIRE(
+        optionalName.TryAppend("Saved/Cooked/Windows/") &&
+        AppendCookedOptionalSidecarPath(optionalName, entry.asset, entry.optionalSidecarSha256));
+    StringBuilder<512> directory(env.allocator);
+    const StringView packageView = packageName.View();
+    usize slash = packageView.ByteCount();
+    while (packageView.Data()[slash - 1] != '/') {
+        --slash;
+    }
+
+    REQUIRE(directory.TryAppendFormat("{}/{}", cook.scene.root.Root(),
+                                      StringView(packageView.Data(), slash - 1)));
+    REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), directory.View().Data(),
+                                        directory.View().ByteCount()));
+    const auto text = [](Span<const uint8> bytes) noexcept {
+        return StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+    };
+    REQUIRE(cook.scene.WriteFile("Saved/Cooked/Windows/CookedManifest.rman",
+                                 text(manifestBytes.View())));
+    REQUIRE(cook.scene.WriteFile(packageName.View(), text(packageSink.Bytes())));
+    REQUIRE(cook.scene.WriteFile(optionalName.View(), text(optionalSink.Bytes())));
+    const auto load = [&]() noexcept {
+        const StringView args[] = {cook.project.View(), "--profile=Windows", "--verify-sidecars"};
+        return cook.run.Call(&RunAssetLoadCookedCommand, Span<const StringView>(args, 3));
+    };
+    CHECK(load() == 0);
+    CHECK(cook.run.Out("asset-load-cooked: Windows sidecars verified 1\n"));
+
+    StringBuilder<64> id(env.allocator);
+    REQUIRE(id.TryAppendFormat("{}", entry.asset));
+    StringBuilder<512> optionalPath(env.allocator);
+    REQUIRE(optionalPath.TryAppendFormat("{}/{}", cook.scene.root.Root(), optionalName.View()));
+    REQUIRE(platform::PhysicalFileSystem().Delete(optionalPath.View().Data(),
+                                                  optionalPath.View().ByteCount()));
+    CHECK(load() == 1);
+    StringBuilder<256> missing(env.allocator);
+    REQUIRE(missing.TryAppendFormat(
+        "asset-load-cooked: MissingFile: {}: error NotFound (optional sidecar)\n", id.View()));
+    CHECK(cook.run.Error(missing.View()));
+}
+
 // nugget-gc(13.1절 A6): 로컬 backend에 너겟 하나를 둔 뒤 큰 상한(바이트 최대·일수 포화)은 남기고,
 // --max-bytes=0은 지운다(바이트 상한이 결정적으로 보장 — 시계에 기대지 않는다). off·rockpile 설정
 // 줄, 읽기 전용 루트(tmp 자리가 파일) 줄, 사용법 오류(빠짐·문법·u32 넘침·두 번).

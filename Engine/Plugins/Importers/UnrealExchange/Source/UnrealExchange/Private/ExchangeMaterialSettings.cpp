@@ -137,7 +137,8 @@ constexpr ExchangeSettingRow MaterialRows[] = {
         R"({"bEnableOverride": true, "OverrideMaterialEditor": null, "OverrideMaterial": null, "OverrideMaterialRef": null})"),
     UnsupportedRow("DisplacementScaling", R"({"Magnitude": 4, "Center": 0.5})"),
     UnsupportedRow("DisplacementFadeRange", R"({"StartSizePixels": 4, "EndSizePixels": 1})"),
-    Row("ShadingModel", Kind::Ignore),
+    // UXR18(개정 38): 속성 집합 숨은 변환과 그래프 번역이 쓰는 shading model이다.
+    Grouped(Renamed("ShadingModel", "shadingModel"), Kind::Enum, 0),
     Row("bCastDynamicShadowAsMasked"),
     Row("ShadingModels", Kind::Ignore),
     Row("OpacityMaskClipValue"),

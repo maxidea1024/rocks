@@ -397,6 +397,19 @@ private:
         // 리버브(3.48.3절): 재생 옵션 reverb, 마지막 라우팅에 리버브 send가 있었는지다.
         bool reverb = false;
         bool reverbSend = false;
+        // 리버브 존 안팎(UE FActiveSound — AU7h2b): 질의한 위치·영역·설정, Source·지금 볼륨·LPF,
+        // 마지막 출발 frame, 리스너와 같은 영역인지(영역 send 판정)다.
+        bool interiorQueried = false;
+        Vec3d interiorPosition;
+        uint64 interiorZone = 0;
+        ZoneInteriorSettings interiorSettings;
+        bool interiorStarted = false;
+        uint64 interiorUpdate = 0;
+        float interiorSourceVolume = 1.0f;
+        float interiorSourceLowPass = MaxAttenuationFilterFrequency;
+        float interiorVolume = 1.0f;
+        float interiorLowPass = MaxAttenuationFilterFrequency;
+        bool interiorInside = true;
     };
 
     // 버스 효과 체인의 효과 하나다(AudioBusEffects.cpp — 3.47.6절). 프리셋 키·kind·delay 최대
@@ -528,6 +541,20 @@ private:
         // 3.48.5절, UE는 실제 리스너만).
         uint64 reverbZone = 0;
         bool listenerSet = false;
+        // 리스너 안팎 전환(UE FListener — AU7h2b): 적용한 영역·설정, 시작 frame과 값 넷의 끝 frame,
+        // 이번 묶음 진행률 넷이다.
+        bool interiorStarted = false;
+        uint64 interiorZone = 0;
+        ZoneInteriorSettings interiorSettings;
+        uint64 interiorStart = 0;
+        uint64 interiorVolumeEnd = 0;
+        uint64 exteriorVolumeEnd = 0;
+        uint64 interiorLowPassEnd = 0;
+        uint64 exteriorLowPassEnd = 0;
+        float interiorVolumeProgress = 1.0f;
+        float exteriorVolumeProgress = 1.0f;
+        float interiorLowPassProgress = 1.0f;
+        float exteriorLowPassProgress = 1.0f;
         Vec3d listenerPosition;
         Quatd listenerRotation = Quatd::Identity();
         // 이번 묶음에 리스너가 forceUpdateDistance보다 많이 움직였다(가상 재생을 바로 검사
@@ -823,6 +850,9 @@ private:
     void SetZoneChainOverride(uint64 busKey, const BusEffectChainRef& chain,
                               float seconds) noexcept;
     void UpdateReverbZones(uint64 now) noexcept;
+    void ApplyListenerInterior(ControlScene& scene, const ZoneInteriorSettings& settings,
+                               uint64 now) noexcept;
+    void UpdateInterior(uint64 now) noexcept;
     void UpdateReverb(uint64 now) noexcept;
     // distanceDependent는 거리 방법이라 묶음마다 다시 볼지다(양이 0이어도).
     float ReverbSendLevelFor(const Record& record, bool& distanceDependent) const noexcept;
@@ -962,6 +992,8 @@ private:
     ReverbSettingsValue reverbDefault_;
     uint64 deviceZone_ = 0;
     ReverbZoneRef deviceZoneValue_;
+    ZoneInteriorSettings defaultInterior_;
+    bool zonesMoved_ = false;
     AudioControlStats stats_;
 };
 

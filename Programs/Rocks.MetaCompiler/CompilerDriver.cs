@@ -103,8 +103,12 @@ internal static class CompilerDriver
         arguments.Add("-");
         // 모듈의 리플렉션 헤더 전부를 한 번역 단위로 읽는다(같은 모듈 안 헤더 사이의 base·참조가 풀린다).
         string unit = string.Concat(options.Inputs.Select(input => $"#include \"{input.Path.Replace('\\', '/')}\"\n"));
+        // 앞단 선택(Docs/Design/ReflectionHeaderParser.ko.md HP2d — 시험용): ROCKS_META_FRONTEND=header면 clang AST 대신 새 앞단(UHT식 헤더 파서)이 모델을
+        // 짓는다. 빌드(Cli)는 이 변수를 MetaCompiler에 넘기지 않는다 — HP5·HP6에서 정식 옵션이 된다.
+        bool headerFrontEnd = Environment.GetEnvironmentVariable(FrontEndVariable) == "header";
         recorder?.Mark("ast");
-        ProcessResult compiled = await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
+        ProcessResult compiled = headerFrontEnd ? new ProcessResult(0, "", "")
+            : await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
         if (compiled.ExitCode != 0 || compiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
         {
             if (compiled.ExitCode != 0 && ArrayElementFailure(compiled, options.Inputs, root) is MetadataException converted)
@@ -142,60 +146,65 @@ internal static class CompilerDriver
         SchemaModel schema;
         try
         {
-            Dictionary<string, ClassModel> declared = parser.Parse(compiled.StdOut, "parse");
+            Dictionary<string, ClassModel> declared = headerFrontEnd
+                ? HeaderFrontEnd.Build(options.Inputs, manifest, imported, options.Module, options.RequireGeneratedBody, DataModelOf(clangCl, clangArguments))
+                : parser.Parse(compiled.StdOut, "parse");
             long placementStart = System.Diagnostics.Stopwatch.GetTimestamp();
             // EditorOnly 필드와 #if ROCKS_WITH_EDITOR_DATA 블록의 양방향 일치(RMC2502)와 두 변형 비교(RMC2503 — 어휘 스캔을 빠져나간 조건을 잡는다).
             CheckEditorOnlyPlacement(declared, scan);
             recorder?.AddTime("parse.editorOnlyPlacement", System.Diagnostics.Stopwatch.GetTimestamp() - placementStart);
-            List<string> gameArguments = [.. arguments.Select(argument => GameVariantArgument(argument, clangCl))];
-            recorder?.Mark("game-ast");
-            long gameClangStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
-            recorder?.AddTime("game.clang", System.Diagnostics.Stopwatch.GetTimestamp() - gameClangStart);
-            if (gameCompiled.ExitCode != 0 || gameCompiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
+            if (!headerFrontEnd)
             {
-                throw new MetadataException("Clang rejected reflection input without editor data (ROCKS_WITH_EDITOR=0, ROCKS_WITH_EDITOR_DATA=0):\n" +
-                    gameCompiled.StdErr, "RMC2503",
-                    "Put every use of an EditorOnly member in '#if ROCKS_WITH_EDITOR_DATA' (Docs/Design/BuildTargets section 3.4).");
-            }
+                List<string> gameArguments = [.. arguments.Select(argument => GameVariantArgument(argument, clangCl))];
+                recorder?.Mark("game-ast");
+                long gameClangStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
+                recorder?.AddTime("game.clang", System.Diagnostics.Stopwatch.GetTimestamp() - gameClangStart);
+                if (gameCompiled.ExitCode != 0 || gameCompiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new MetadataException("Clang rejected reflection input without editor data (ROCKS_WITH_EDITOR=0, ROCKS_WITH_EDITOR_DATA=0):\n" +
+                        gameCompiled.StdErr, "RMC2503",
+                        "Put every use of an EditorOnly member in '#if ROCKS_WITH_EDITOR_DATA' (Docs/Design/BuildTargets section 3.4).");
+                }
 
-            Dictionary<string, ClassModel> gameDeclared = new ClangAstParser(options.Inputs, manifest, imported, ResolveHeader, options.RequireGeneratedBody,
-                options.Module).Parse(gameCompiled.StdOut, "game-parse");
-            long compareStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            CompareVariants(declared, gameDeclared);
-            recorder?.AddTime("game.compareVariants", System.Diagnostics.Stopwatch.GetTimestamp() - compareStart);
-            // 형식 철자는 첫 실행 JSON의 qualType·desugaredQualType이 아니라 정규 형식 탐침이 돌려준 Clang 정규 철자로 판단한다
-            // (Docs/Design/ClangVersionSupport.ko.md 4절 — Clang 22는 한정 없이 쓴 비템플릿 레코드의 desugar 철자를 내지 않는다). 1단계는
-            // PROPERTY·NATIVE 형식, C 배열 원소·크기, base이고, 레코드 닫힘은 NATIVE 멤버가 값으로 닿는 레코드를 따라가 강한 참조·WorldOnly
-            // 형질 경로를 본다(검증보다 먼저 — WorldOnly 경로가 형질 계산에 들어간다).
-            recorder?.Mark("probes");
-            List<string> canonicalArguments = [.. arguments.Take(arguments.Count - 1)];
-            canonicalArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter] : ["-w", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter]);
-            canonicalArguments.Add("-");
-            await parser.CanonicalizeAsync(declared, new ClangProbe.Session<string>(options.Inputs.Count,
-                extra => ClangInvocation.RunAsync(new(compiler, canonicalArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl),
-                CanonicalTypeProbe.Read));
-            List<string> closureArguments = [.. probeIncludeArguments];
-            closureArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter] : ["-w", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter]);
-            closureArguments.Add("-");
-            await parser.VerifyNativeMembersAsync(declared, new ClangProbe.Session<string>(options.Inputs.Count,
-                extra => ClangInvocation.RunAsync(new(compiler, closureArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl),
-                CanonicalTypeProbe.Read), () => ModulePublicHeaders(options));
-            // Binds 미러의 실제 타입 철자는 문자열로 비교하지 않고 같은 번역 단위에 별칭을 붙인 두 번째 Clang 실행으로
-            // 정규화한다(Docs/Design/ReflectionFoundations.ko.md 4.6절 Binds). 필드 형식 해석이 그 철자를 쓰므로 검증 전에 한다.
-            List<string> bindsArguments = [.. arguments.Take(arguments.Count - 1)];
-            bindsArguments.AddRange(clangCl ? ["/clang:-Xclang", "/clang:-ast-dump-filter=rocksBinds_"] : ["-Xclang", "-ast-dump-filter=rocksBinds_"]);
-            bindsArguments.Add("-");
-            await ResolveBindsAsync(declared, options.Module, options.Inputs.Count,
-                extra => ClangInvocation.RunAsync(new(compiler, bindsArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
-            // Binds enum 미러는 실제 enum의 열거자 목록(첫 실행의 AST)과 1:1이어야 한다(RMC2401).
-            parser.VerifyEnumMirrors(declared.Values);
-            // Within="…" 철자도 Binds처럼 별칭을 붙인 Clang 실행으로 정규 이름을 얻는다(리플렉션 B9h2 — Within이 없으면 실행하지 않는다).
-            List<string> withinArguments = [.. arguments.Take(arguments.Count - 1)];
-            withinArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksWithin_"] : ["-w", "-Xclang", "-ast-dump-filter=rocksWithin_"]);
-            withinArguments.Add("-");
-            await ResolveWithinAsync(declared,
-                extra => ClangInvocation.RunAsync(new(compiler, withinArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                Dictionary<string, ClassModel> gameDeclared = new ClangAstParser(options.Inputs, manifest, imported, ResolveHeader, options.RequireGeneratedBody,
+                    options.Module).Parse(gameCompiled.StdOut, "game-parse");
+                long compareStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                CompareVariants(declared, gameDeclared);
+                recorder?.AddTime("game.compareVariants", System.Diagnostics.Stopwatch.GetTimestamp() - compareStart);
+                // 형식 철자는 첫 실행 JSON의 qualType·desugaredQualType이 아니라 정규 형식 탐침이 돌려준 Clang 정규 철자로 판단한다
+                // (Docs/Design/ClangVersionSupport.ko.md 4절 — Clang 22는 한정 없이 쓴 비템플릿 레코드의 desugar 철자를 내지 않는다). 1단계는
+                // PROPERTY·NATIVE 형식, C 배열 원소·크기, base이고, 레코드 닫힘은 NATIVE 멤버가 값으로 닿는 레코드를 따라가 강한 참조·WorldOnly
+                // 형질 경로를 본다(검증보다 먼저 — WorldOnly 경로가 형질 계산에 들어간다).
+                recorder?.Mark("probes");
+                List<string> canonicalArguments = [.. arguments.Take(arguments.Count - 1)];
+                canonicalArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter] : ["-w", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter]);
+                canonicalArguments.Add("-");
+                await parser.CanonicalizeAsync(declared, new ClangProbe.Session<string>(options.Inputs.Count,
+                    extra => ClangInvocation.RunAsync(new(compiler, canonicalArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl),
+                    CanonicalTypeProbe.Read));
+                List<string> closureArguments = [.. probeIncludeArguments];
+                closureArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=" + CanonicalTypeProbe.Filter] : ["-w", "-Xclang", "-ast-dump-filter=" + CanonicalTypeProbe.Filter]);
+                closureArguments.Add("-");
+                await parser.VerifyNativeMembersAsync(declared, new ClangProbe.Session<string>(options.Inputs.Count,
+                    extra => ClangInvocation.RunAsync(new(compiler, closureArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl),
+                    CanonicalTypeProbe.Read), () => ModulePublicHeaders(options));
+                // Binds 미러의 실제 타입 철자는 문자열로 비교하지 않고 같은 번역 단위에 별칭을 붙인 두 번째 Clang 실행으로
+                // 정규화한다(Docs/Design/ReflectionFoundations.ko.md 4.6절 Binds). 필드 형식 해석이 그 철자를 쓰므로 검증 전에 한다.
+                List<string> bindsArguments = [.. arguments.Take(arguments.Count - 1)];
+                bindsArguments.AddRange(clangCl ? ["/clang:-Xclang", "/clang:-ast-dump-filter=rocksBinds_"] : ["-Xclang", "-ast-dump-filter=rocksBinds_"]);
+                bindsArguments.Add("-");
+                await ResolveBindsAsync(declared, options.Module, options.Inputs.Count,
+                    extra => ClangInvocation.RunAsync(new(compiler, bindsArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+                // Binds enum 미러는 실제 enum의 열거자 목록(첫 실행의 AST)과 1:1이어야 한다(RMC2401).
+                parser.VerifyEnumMirrors(declared.Values);
+                // Within="…" 철자도 Binds처럼 별칭을 붙인 Clang 실행으로 정규 이름을 얻는다(리플렉션 B9h2 — Within이 없으면 실행하지 않는다).
+                List<string> withinArguments = [.. arguments.Take(arguments.Count - 1)];
+                withinArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksWithin_"] : ["-w", "-Xclang", "-ast-dump-filter=rocksWithin_"]);
+                withinArguments.Add("-");
+                await ResolveWithinAsync(declared,
+                    extra => ClangInvocation.RunAsync(new(compiler, withinArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+            }
             // 앞단 비교 자료(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 환경 변수가 있을 때만, 결과에 영향 없음).
             FrontEndModelDump.WriteIfRequested("clang", options, declared);
             schema = SchemaValidator.Validate(declared, imported);
@@ -679,6 +688,15 @@ internal static class CompilerDriver
     // 두 descriptor에 있으면 RMC2004, 클래스·struct의 타입 도구 이름이 두 import 모듈 사이에서 대소문자 무시로 겹치면
     // RMC2203이다(그 둘을 함께 쓰는 프로그램의 TypeRegistry 등록이 AlreadyExists가 되기 전에 막는다 — Docs/Design/
     // ReflectionExtensions.ko.md 5.2절).
+    /// <summary>앞단을 고르는 환경 변수다(<c>header</c>면 새 앞단 — 시험용, Docs/Design/ReflectionHeaderParser.ko.md HP2d).</summary>
+    internal const string FrontEndVariable = "ROCKS_META_FRONTEND";
+
+    // usize·isize의 데이터 모델이다: clang-cl이거나 Windows 대상(--target=…windows…)이면 LLP64, 그 밖은 LP64다.
+    private static CoreKeywordTable.DataModel DataModelOf(bool clangCl, IEnumerable<string> clangArguments) =>
+        clangCl || clangArguments.Any(argument => argument.Contains("windows", StringComparison.OrdinalIgnoreCase) && argument.Contains("target", StringComparison.OrdinalIgnoreCase))
+            ? CoreKeywordTable.DataModel.Llp64
+            : CoreKeywordTable.DataModel.Lp64;
+
     internal static (Dictionary<string, ClassModel> Types, List<string> PublicModules) LoadImports(IEnumerable<string> descriptors, string self)
     {
         Dictionary<string, ClassModel> types = new(StringComparer.Ordinal);
@@ -1070,7 +1088,7 @@ internal static class CompilerDriver
                 throw Differs(type, "the reflected type set");
             }
 
-            if (type.IsEnum != other.IsEnum || type.IsStruct != other.IsStruct || type.Base != other.Base)
+            if (type.IsEnum != other.IsEnum || type.IsStruct != other.IsStruct || type.IsInterface != other.IsInterface || type.Base != other.Base)
             {
                 throw Differs(type, "the kind or base");
             }
@@ -1302,7 +1320,7 @@ internal static class CompilerDriver
                 continue;
             }
 
-            string label = type.IsEnum ? "ENUM" : type.IsStruct ? "STRUCT" : "CLASS";
+            string label = type.IsEnum ? "ENUM" : type.IsStruct ? "STRUCT" : type.IsInterface ? "INTERFACE" : "CLASS";
             string description = qualified ? "diagnostic references " + label : "candidate " + label;
             notes.AppendLine($"{type.Site.File}:{type.Site.Line}: note: {description} {type.Name}");
             foreach (FieldModel field in type.Fields)

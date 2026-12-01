@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "name": "BLAKE3",
+  "version": "1.8.9",
+  "upstreamDirectory": "BLAKE3-1.8.9",
+  "globalState": false,
+  "source": {
+    "url": "https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.8.9.tar.gz",
+    "sha256": "e5c4e4cc0cf38530aa34ed9db3579e0bcfb8a130029f724196a7e8ec9be69748",
+    "verification": "GitHub HTTPS release tag archive (checked 2026-12-01, release 1.8.9 of 2026-12-01 — fixes out-of-bounds reads in the AVX2 and AVX-512 assembly implementations, which Rocks does not use; 1.8.8 fixed blake3_xof_many_avx512). It is a tag archive, so there is no signature. Imported files are the three license files, the C implementation files of c/ that the intrinsics build uses (no assembly, no TBB, no examples or build scripts) and test_vectors/test_vectors.json."
+  },
+  "licenses": [
+    {
+      "spdx": "CC0-1.0",
+      "upstreamExpression": "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception (the user chooses; Rocks uses CC0-1.0)",
+      "file": "BLAKE3-1.8.9/LICENSE_CC0",
+      "binaryNoticeRequired": false
+    }
+  ],
+  "translationUnits": [
+    "BLAKE3-1.8.9/c/blake3.c",
+    "BLAKE3-1.8.9/c/blake3_dispatch.c",
+    "BLAKE3-1.8.9/c/blake3_portable.c",
+    "BLAKE3-1.8.9/c/blake3_sse2.c",
+    "BLAKE3-1.8.9/c/blake3_sse41.c",
+    "BLAKE3-1.8.9/c/blake3_avx2.c",
+    "BLAKE3-1.8.9/c/blake3_avx512.c",
+    "BLAKE3-1.8.9/c/blake3_neon.c"
+  ],
+  "includeDirectories": [
+    "BLAKE3-1.8.9/c"
+  ],
+  "defines": [],
+  "platformDefines": {},
+  "consumerDefines": [],
+  "adapterHeaders": [
+    "BLAKE3-1.8.9/c/blake3.h"
+  ],
+  "files": {
+    "LICENSE_A2": "00fcc7a934ddbc9ece2a7cc063ac788e284b703b1d705ccbba72d462aa97921e",
+    "LICENSE_A2LLVM": "a5695f57ea0c221e0e8b7d784ff774c35e88c3d3270353646a925880bb3492cc",
+    "LICENSE_CC0": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+    "c/blake3.c": "b118ddf7cf9e6e5ef3fded72dcb1acf9dfdc4ea923cbe4605900ad6ee9afe1af",
+    "c/blake3.h": "46d19744aa113945880479fbbb7405e60f0be6ab6a64cc9a7f516206a97bbeea",
+    "c/blake3_avx2.c": "87fa26780683f5d726581a296190f4b3f9d0ae098a0d1745bffbaa9ecea0c57c",
+    "c/blake3_avx512.c": "b11d4e58739c201e1925040f08326323384291f213c63a4a1ea5d4cb8a0e533e",
+    "c/blake3_dispatch.c": "9fb9b0d382a0ca90056ffaf75ab60085b37493388c391d7ab3a778697adebe13",
+    "c/blake3_impl.h": "d388dca3574602c8849805ea3c8c0a12d082ac0e428756f305e111942f099af4",
+    "c/blake3_neon.c": "7137ddf042d3881f9f7502939d1dcba0bb9943f823644565230675244d8b4216",
+    "c/blake3_portable.c": "2bc25b0dad67b4329d0b49cfa075ab2b0d04e424addbddc4e9c389c52a192524",
+    "c/blake3_sse2.c": "54d65100b426f0d0c4c1d8680e551aa3543f860b7e8fa6c6053bfa80c44e131c",
+    "c/blake3_sse41.c": "487fe0ab82c34eb75f0f77a37accd44553797d650cc12bd33dcdb48750135474",
+    "test_vectors/test_vectors.json": "dcb91ea8accc77e6d6e632af7cdc1a99a9f3ae78cf648da595c7d064db32f624"
+  },
+  "pragmaDirectives": [
+    {
+      "file": "c/blake3_avx2.c",
+      "line": 7,
+      "text": "#pragma clang attribute push(__attribute__((target(\"avx2\"))), apply_to = function)"
+    },
+    {
+      "file": "c/blake3_avx2.c",
+      "line": 332,
+      "text": "#pragma clang attribute pop"
+    },
+    {
+      "file": "c/blake3_avx512.c",
+      "line": 7,
+      "text": "#pragma clang attribute push(__attribute__((target(\"avx512f,avx512vl\"))), apply_to = function)"
+    },
+    {
+      "file": "c/blake3_avx512.c",
+      "line": 1394,
+      "text": "#pragma clang attribute pop"
+    },
+    {
+      "file": "c/blake3_sse2.c",
+      "line": 7,
+      "text": "#pragma clang attribute push(__attribute__((target(\"sse2\"))), apply_to = function)"
+    },
+    {
+      "file": "c/blake3_sse2.c",
+      "line": 572,
+      "text": "#pragma clang attribute pop"
+    },
+    {
+      "file": "c/blake3_sse41.c",
+      "line": 7,
+      "text": "#pragma clang attribute push(__attribute__((target(\"sse4.1\"))), apply_to = function)"
+    },
+    {
+      "file": "c/blake3_sse41.c",
+      "line": 566,
+      "text": "#pragma clang attribute pop"
+    }
+  ],
+  "modifications": [
+    {
+      "file": "c/blake3_dispatch.c",
+      "upstreamSha256": "134f21550138c0af6312925c988aeee35df287e4119e8ad1d206fccdb2238fe3",
+      "reason": "Kernel selection follows the engine CPU detection and a known-answer self-test (Docs/Design/ContentHash.ko.md CH10): the upstream CPUID detection (cpuid, cpuidex, xgetbv) and its cached g_cpu_features are replaced by a call to rocks_blake3_cpu_features(), which the ContentHashing module supplies with the same enum cpu_feature bits and caches."
+    },
+    {
+      "file": "c/blake3_sse2.c",
+      "upstreamSha256": "51194fff1b0e9cb79f4db6fc148a3b34f683ca6ec3a260d66166e0f7d5b7012e",
+      "reason": "ISA target (Docs/Design/ContentHash.ko.md CH4, libsodium precedent): the whole file is compiled only on x86-64 (#if defined(__x86_64__) || defined(_M_X64), otherwise one unused typedef so the translation unit is not empty) and #pragma clang attribute push(__attribute__((target(\"sse2\"))), apply_to = function) after the includes with the matching pop at the end applies the ISA to the kernel functions. The manifest has no per-architecture translation units and the repository does not pass ISA flags per file."
+    },
+    {
+      "file": "c/blake3_sse41.c",
+      "upstreamSha256": "1f38e2ca58aa59af094f492f1326957b423d7a25e32daaae159fcc1966949f58",
+      "reason": "ISA target (Docs/Design/ContentHash.ko.md CH4, libsodium precedent): the whole file is compiled only on x86-64 (#if defined(__x86_64__) || defined(_M_X64), otherwise one unused typedef so the translation unit is not empty) and #pragma clang attribute push(__attribute__((target(\"sse4.1\"))), apply_to = function) after the includes with the matching pop at the end applies the ISA to the kernel functions. The manifest has no per-architecture translation units and the repository does not pass ISA flags per file."
+    },
+    {
+      "file": "c/blake3_avx2.c",
+      "upstreamSha256": "8b3516a8e42d981a9868ef670b1698f6d10207283086bd810b11cdaac1aca8f1",
+      "reason": "ISA target (Docs/Design/ContentHash.ko.md CH4, libsodium precedent): the whole file is compiled only on x86-64 (#if defined(__x86_64__) || defined(_M_X64), otherwise one unused typedef so the translation unit is not empty) and #pragma clang attribute push(__attribute__((target(\"avx2\"))), apply_to = function) after the includes with the matching pop at the end applies the ISA to the kernel functions. The manifest has no per-architecture translation units and the repository does not pass ISA flags per file."
+    },
+    {
+      "file": "c/blake3_avx512.c",
+      "upstreamSha256": "46653e718211d883e56d5caa9ded6d9450f2f5b44ebfa81372b3c0be538e9e3c",
+      "reason": "ISA target (Docs/Design/ContentHash.ko.md CH4, libsodium precedent): the whole file is compiled only on x86-64 (#if defined(__x86_64__) || defined(_M_X64), otherwise one unused typedef so the translation unit is not empty) and #pragma clang attribute push(__attribute__((target(\"avx512f,avx512vl\"))), apply_to = function) after the includes with the matching pop at the end applies the ISA to the kernel functions. The manifest has no per-architecture translation units and the repository does not pass ISA flags per file."
+    },
+    {
+      "file": "c/blake3_neon.c",
+      "upstreamSha256": "67e88d017a82df1b76d5f841e7b7215135a007486ac14c5be1407e1bca5201b0",
+      "reason": "The whole file is compiled only on AArch64 (#if defined(__aarch64__) || defined(_M_ARM64), otherwise one unused typedef) because the manifest has no per-architecture translation units. NEON is part of the AArch64 baseline, so no target attribute is needed."
+    }
+  ],
+  "patch": "Rocks.patch",
+  "notes": [
+    "The SIMD kernels are the upstream intrinsics files (not the .S/.asm assembly). Each kernel file is guarded by its architecture and the x86 kernels get their ISA target through #pragma clang attribute push/pop (Rocks.patch, recorded in pragmaDirectives) — Docs/Design/ContentHash.ko.md CH4.",
+    "Kernel selection on x86 follows rocks_blake3_cpu_features() (Rocks.patch in blake3_dispatch.c — CH10): the ContentHashing module detects CPU features with the engine query, self-tests every kernel and caches the result. NEON is compile-time on AArch64 (BLAKE3_USE_NEON autodetects AArch64 in blake3_impl.h) because NEON is part of the AArch64 baseline.",
+    "test_vectors/test_vectors.json is the official test vector file (outside c/); the ContentHashing tests read it.",
+    "Only the ContentHashing module may depend on this library: blake3_dispatch.c calls rocks_blake3_cpu_features(), which ContentHashing defines, so any other consumer would leave that symbol unresolved."
+  ]
+}

@@ -10,10 +10,12 @@ Result<void> CookProcessor::Cook(CookContext& context) const noexcept {
 
 namespace {
 
-// 배치만 Package로 바꾸는 bulk 원본이다(sidecar 출력이 없는 쿠킹 — AssetSystem 20.5 2).
-class PackagePlacementOnly final : public PackageBulkSource {
+// 출력이 없는 배치를 바꾸는 bulk 원본이다(AssetSystem 20.5 2·21.1 6 — 선택 출력이 없으면 Optional
+// → Sidecar, sidecar 출력이 없으면 Sidecar → Package).
+class PlacementFallback final : public PackageBulkSource {
 public:
-    explicit PackagePlacementOnly(PackageBulkSource& next) noexcept : next_(next) {
+    PlacementFallback(PackageBulkSource& next, bool sidecar, bool optional) noexcept
+        : next_(next), sidecar_(sidecar), optional_(optional) {
     }
 
     Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override {
@@ -24,8 +26,23 @@ public:
         return next_.ReadStoredBulk(ref);
     }
 
+    PackageBulkPlacement Placement(const BulkDataRef& ref) const noexcept override {
+        PackageBulkPlacement placement = next_.Placement(ref);
+        if (placement == PackageBulkPlacement::Optional && !optional_) {
+            placement = PackageBulkPlacement::Sidecar;
+        }
+
+        if (placement == PackageBulkPlacement::Sidecar && !sidecar_) {
+            placement = PackageBulkPlacement::Package;
+        }
+
+        return placement;
+    }
+
 private:
     PackageBulkSource& next_;
+    bool sidecar_;
+    bool optional_;
 };
 
 } // namespace
@@ -46,10 +63,13 @@ Result<void> CookProcessor::WriteCookedPackage(CookContext& context,
         profileAlignment < minimumBulkAlignment ? minimumBulkAlignment : profileAlignment;
     options.bulkSource = context.bulkSource;
     options.sidecar = context.sidecar;
-    Optional<PackagePlacementOnly> packaged;
-    if (context.sidecar == nullptr && context.bulkSource != nullptr) {
-        packaged.Emplace(*context.bulkSource);
-        options.bulkSource = &packaged.Value();
+    options.optionalSidecar = context.optionalSidecar;
+    Optional<PlacementFallback> fallback;
+    if ((context.sidecar == nullptr || context.optionalSidecar == nullptr) &&
+        context.bulkSource != nullptr) {
+        fallback.Emplace(*context.bulkSource, context.sidecar != nullptr,
+                         context.optionalSidecar != nullptr);
+        options.bulkSource = &fallback.Value();
     }
 
     auto written = WritePackage(*context.allocator, *context.registry, context.access,

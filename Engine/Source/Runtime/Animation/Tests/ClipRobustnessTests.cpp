@@ -58,7 +58,8 @@ bool FillFullClip(asset_test::AssetEnv& env, AnimationClip& clip, MemoryBulkSour
 }
 
 // 저장 → 로드 → 재저장 byte 일치(에디터·쿠킹), 두 번 쓴 byte 일치, 원본 트랙(이름 순 정렬·상수
-// 접기)·커브·변환 커브·이벤트·설정·쿠킹 데이터 왕복. 쿠킹 패키지에는 EditorOnly 원본이 없다.
+// 접기)·커브·변환 커브·이벤트·설정·쿠킹 데이터 왕복. 쿠킹 패키지에는 EditorOnly 원본·이벤트 트랙
+// 이름·동기 마커 track이 없다.
 TEST(Clip_PackageRoundTripResaveIdentical) {
     const PackageKind kinds[] = {PackageKind::Editor, PackageKind::Cooked};
     for (PackageKind kind : kinds) {
@@ -94,7 +95,9 @@ TEST(Clip_PackageRoundTripResaveIdentical) {
         REQUIRE(loaded != nullptr && loadedPackage != nullptr);
         CHECK(loaded->events.Size() == 2 && loaded->events[1].triggerOnFollower &&
               loaded->events[1].duration == 0.5f);
-        CHECK(loaded->syncMarkers.Size() == 2 && loaded->syncMarkers[1].track == 1);
+        // 동기 마커 track은 EditorOnly다(7.1절 — 쿠킹 패키지에는 기본값 0으로 돌아온다).
+        CHECK(loaded->syncMarkers.Size() == 2 &&
+              loaded->syncMarkers[1].track == (kind == PackageKind::Editor ? 1 : 0));
         CHECK(loaded->interpolation == ClipInterpolation::Step && loaded->loop &&
               loaded->rateScale == 1.5f);
         CHECK(loaded->rootMotion.rootLock == RootMotionRootLock::FirstFrame &&

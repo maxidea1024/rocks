@@ -120,7 +120,8 @@ struct PackageContents {
     explicit PackageContents(Allocator& allocator) noexcept
         : sections(allocator), summary(allocator), exports(allocator), imports(allocator),
           dependencies(allocator), bulkEntries(allocator), sidecarBlocks(allocator),
-          changedDefaults(allocator), unavailableDefaults(allocator) {
+          optionalSidecarBlocks(allocator), changedDefaults(allocator),
+          unavailableDefaults(allocator) {
     }
 
     PackageContents(PackageContents&&) noexcept = default;
@@ -149,6 +150,10 @@ struct PackageContents {
     // Sidecar 섹션 값이다(sidecarPresent일 때 — blockHashes는 sidecarBlocks를 가리킨다).
     PackageSidecarInfo sidecar{};
     Array<Sha256Digest> sidecarBlocks;
+    // OptionalSidecar 섹션이 있는지와 그 값이다(AS 21.1 3 — 선택 sidecar).
+    bool optionalSidecarPresent = false;
+    PackageSidecarInfo optionalSidecar{};
+    Array<Sha256Digest> optionalSidecarBlocks;
     // 에디터 패키지를 읽기 전용으로 열어야 하는지다(더 새 타입·커스텀 버전, 건너뛴 Required가 아닌
     // 모르는 섹션·더 새 섹션 — AS 5.3절). 쿠킹 패키지는 언제나 거짓이다.
     bool readOnly = false;
@@ -253,14 +258,27 @@ ROCKS_ASSETRUNTIME_API Result<PackageFingerprint>
 ReadPackageFingerprint(Allocator& allocator, PackageRangeReader& reader,
                        AssetDiagnostic* failure = nullptr) noexcept;
 
-// 읽은 패키지(ReadPackage·ReadPackageForEdit 결과 — BulkIndex를 읽은 것, ReadPackageIndex 결과는
-// bulkEntries가 비어 entryCount가 0이 되므로 쓰지 않는다)에서 sidecar 머리 기대값을 만든다:
-// 헤더 bulkAlignment·assetId, Sidecar 항목 수, Sidecar 섹션 fileBytes. sidecar가 없는 패키지는
-// entryCount·fileBytes가 0이다.
-ROCKS_ASSETRUNTIME_API SidecarHeaderExpectation
-ExpectedSidecarHeader(const PackageContents& contents) noexcept;
+// 파일 종류 kind의 섹션이 있는지와 그 값이다(AS 21.1 — Streaming은 sidecar, Optional은 선택
+// sidecar).
+inline bool SidecarPresent(const PackageContents& contents, SidecarKind kind) noexcept {
+    return kind == SidecarKind::Optional ? contents.optionalSidecarPresent
+                                         : contents.sidecarPresent;
+}
 
-// sidecar 파일의 처음 64 byte(header)를 검증한다(AS 20.2 1): magic "RBSC", formatVersion
+inline const PackageSidecarInfo& SidecarInfo(const PackageContents& contents,
+                                             SidecarKind kind) noexcept {
+    return kind == SidecarKind::Optional ? contents.optionalSidecar : contents.sidecar;
+}
+
+// 읽은 패키지(ReadPackage·ReadPackageForEdit 결과 — BulkIndex를 읽은 것, ReadPackageIndex 결과는
+// bulkEntries가 비어 entryCount가 0이 되므로 쓰지 않는다)에서 파일 종류 kind(기본 sidecar)의 머리
+// 기대값을 만든다: 종류, 헤더 bulkAlignment·assetId, 그 종류 항목 수, 그 섹션 fileBytes. 그 파일이
+// 없는 패키지는 entryCount·fileBytes가 0이다.
+ROCKS_ASSETRUNTIME_API SidecarHeaderExpectation ExpectedSidecarHeader(
+    const PackageContents& contents, SidecarKind kind = SidecarKind::Streaming) noexcept;
+
+// sidecar 파일의 처음 64 byte(header)를 검증한다(AS 20.2 1): magic(expected.kind — sidecar "RBSC",
+// 선택 sidecar "RBSO" — AS 21.1 2), formatVersion
 // (SidecarFormatVersion), headerBytes 64, bulkAlignment·entryCount·fileBytes·assetId가 expected와
 // 같음, reserved(40–59) 0, headerCrc = CRC32(byte 0–59). 런타임 손잡이가 첫 열기 때(첫 Read 앞),
 // 검증 명령이 전체 대조 때 부른다. 정렬 여백·entry 내용은 보지 않는다(블록 해시가 본다).
@@ -275,11 +293,11 @@ ExpectedSidecarHeader(const PackageContents& contents) noexcept;
 ROCKS_ASSETRUNTIME_API Result<void>
 ReadSidecarHeader(Span<const uint8> header, const SidecarHeaderExpectation& expected) noexcept;
 
-// sidecar 파일 전체를 검증한다(AS 20.5 8 — 검증 명령 `asset-load-cooked --verify-sidecars`):
-// reader의 파일을 scratch 크기 조각으로 흘려 읽어 파일 크기 = contents.sidecar.fileBytes, 머리
-// (ReadSidecarHeader — ExpectedSidecarHeader(contents)), 블록 SHA-256 전부, 전체 SHA-256 =
-// contents.sidecar.sha256을 본다. contents는 ReadPackage·ReadPackageForEdit 결과(BulkIndex를 읽은
-// 것)여야 한다.
+// 파일 종류 kind(기본 sidecar — 선택 sidecar는 AS 21.1 6)의 파일 전체를 검증한다(AS 20.5 8 — 검증
+// 명령 `asset-load-cooked --verify-sidecars`): reader의 파일을 scratch 크기 조각으로 흘려 읽어 파일
+// 크기 = 그 섹션 fileBytes, 머리(ReadSidecarHeader — ExpectedSidecarHeader(contents, kind)), 블록
+// SHA-256 전부, 전체 SHA-256 = 그 섹션 sha256을 본다. contents는 ReadPackage·ReadPackageForEdit
+// 결과(BulkIndex를 읽은 것)여야 한다.
 //
 // 사용 예:
 //   FilePackageRangeReader sidecar;
@@ -287,14 +305,14 @@ ReadSidecarHeader(Span<const uint8> header, const SidecarHeaderExpectation& expe
 //   if (auto verified = VerifySidecarFile(sidecar, contents, scratch.View(), &failure);
 //       !verified) { ... }
 //
-// 오류: 빈 scratch·sidecar 없는 contents InvalidArgument(진단 없음), 크기·머리 다름은
-// CorruptPackage / CorruptData(section = Sidecar, detail 0), 블록 해시 다름은 같은 진단(detail = 첫
-// 다른 블록 번호), 전체 SHA-256 다름은 detail 0, 범위 읽기 오류는 그 오류(진단 None, section =
-// Sidecar).
-ROCKS_ASSETRUNTIME_API Result<void> VerifySidecarFile(PackageRangeReader& reader,
-                                                      const PackageContents& contents,
-                                                      Span<uint8> scratch,
-                                                      AssetDiagnostic* failure = nullptr) noexcept;
+// 오류: 빈 scratch·그 파일 없는 contents InvalidArgument(진단 없음), 크기·머리 다름은
+// CorruptPackage / CorruptData(section = Sidecar·OptionalSidecar, detail 0), 블록 해시 다름은 같은
+// 진단(detail = 첫 다른 블록 번호), 전체 SHA-256 다름은 detail 0, 범위 읽기 오류는 그 오류(진단
+// None, section = 그 섹션).
+ROCKS_ASSETRUNTIME_API Result<void>
+VerifySidecarFile(PackageRangeReader& reader, const PackageContents& contents, Span<uint8> scratch,
+                  AssetDiagnostic* failure = nullptr,
+                  SidecarKind kind = SidecarKind::Streaming) noexcept;
 
 // 저장한 패키지 파일의 재검증이다(AS 5.5절 5, 7.1절 15 — A2c1). 에디터 패키지로 헤더·섹션 표·
 // 모든 섹션 CRC·섹션 사이 패딩 0·BulkIndex 배치·entry 사이 패딩 0·entry 저장 CRC를 scratch 크기

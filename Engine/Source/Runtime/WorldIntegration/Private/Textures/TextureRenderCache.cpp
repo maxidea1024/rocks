@@ -248,11 +248,14 @@ void TextureRenderCache::Upload(AssetId texture, Entry& entry) noexcept {
             info.dimension = source.source.dimension;
             info.format = source.source.format;
             info.swizzle = source.swizzle;
-            info.width = source.source.width;
-            info.height = source.source.height;
-            info.depth = source.source.depth;
+            const TexturePlatformData& data = asset.platformData;
+            info.width = data.sizeX;
+            info.height = data.sizeY;
+            info.depth =
+                source.source.dimension == graphics::TextureDimension::Texture3D ? data.sizeZ : 1u;
             info.slices = source.source.slices;
-            info.mips = static_cast<uint32>(source.source.mips.Size());
+            info.mips = data.numMips;
+            info.baseMip = data.streaming.numOptionalMips;
         });
     if (!opened) {
         error = opened.Error();

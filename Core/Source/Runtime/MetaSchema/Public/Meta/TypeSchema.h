@@ -44,7 +44,10 @@ enum class TypeFlags : uint32 {
     Transient = 4,
     Deprecated = 8,
     Atomic = 16,
-    EditorOnly = 32
+    EditorOnly = 32,
+    // interface만: Sparks 클래스가 구현할 수 없다(ROCKS_INTERFACE(NativeOnly) — UE
+    // NotBlueprintable, Docs/Design/InterfaceReflection.ko.md IR-D2).
+    NativeOnly = 64
 };
 
 // 저장 불가 클래스 비트(Transient·Deprecated — 리플렉션 B9h2)다.

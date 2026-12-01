@@ -777,17 +777,24 @@ struct SidecarOutcome {
     Sha256Digest sha256{};
 };
 
-// Sidecar bulk를 sidecar 파일에 쓴다(머리 → entry 본문을 bulkAlignment 정렬로 BulkIndex 순서대로 —
-// AS 20.1 3). raw를 그대로(codec None) 쓰고 index[position]에 sidecar 안 위치를 채운다.
-Result<void> WriteSidecar(Allocator& allocator, const PackageWriteOptions& options,
-                          uint32 alignment, Span<const BulkDraft> drafts,
-                          Span<const uint8> placements, Array<PackageBulkEntry>& index,
-                          AssetId self, SidecarOutcome& outcome,
+// 배치 표 값이다(0 = 패키지 안, 그 밖은 1 + SidecarKind).
+constexpr uint8 PlacementOf(SidecarKind kind) noexcept {
+    return static_cast<uint8>(1 + static_cast<uint8>(kind));
+}
+
+// 파일 종류 kind의 bulk를 그 sidecar 파일에 쓴다(머리 → entry 본문을 bulkAlignment 정렬로 BulkIndex
+// 순서대로 — AS 20.1 3·21.1 2). raw를 그대로(codec None) 쓰고 index[position]에 파일 안 위치를
+// 채운다.
+Result<void> WriteSidecar(Allocator& allocator, PackageSink* sink, SidecarKind kind,
+                          const PackageWriteOptions& options, uint32 alignment,
+                          Span<const BulkDraft> drafts, Span<const uint8> placements,
+                          Array<PackageBulkEntry>& index, AssetId self, SidecarOutcome& outcome,
                           AssetDiagnostic* failure) noexcept {
+    const uint8 placement = PlacementOf(kind);
     uint32 count = 0;
     uint64 fileBytes = SidecarHeaderBytes;
     for (usize position = 0; position < drafts.Size(); ++position) {
-        if (placements[position] != 0) {
+        if (placements[position] == placement) {
             ++count;
             fileBytes = AlignUp(fileBytes, alignment) + drafts[position].original.rawBytes;
         }
@@ -798,8 +805,9 @@ Result<void> WriteSidecar(Allocator& allocator, const PackageWriteOptions& optio
     }
 
     uint8 header[SidecarHeaderBytes] = {};
+    const uint8* magic = kind == SidecarKind::Optional ? OptionalSidecarMagic : SidecarMagic;
     for (usize i = 0; i < 4; ++i) {
-        header[i] = SidecarMagic[i];
+        header[i] = magic[i];
     }
 
     StoreLittleEndian<uint16>(header + 4, SidecarFormatVersion);
@@ -810,13 +818,13 @@ Result<void> WriteSidecar(Allocator& allocator, const PackageWriteOptions& optio
     StoreLittleEndian<uint64>(header + 24, self.value.high);
     StoreLittleEndian<uint64>(header + 32, self.value.low);
     StoreLittleEndian<uint32>(header + 60, Crc32(Span<const uint8>(header, 60)));
-    SidecarWriter out(allocator, *options.sidecar);
+    SidecarWriter out(allocator, *sink);
     if (auto written = out.Append(Span<const uint8>(header, SidecarHeaderBytes)); !written) {
         return written;
     }
 
     for (usize position = 0; position < drafts.Size(); ++position) {
-        if (placements[position] == 0) {
+        if (placements[position] != placement) {
             continue;
         }
 
@@ -830,7 +838,7 @@ Result<void> WriteSidecar(Allocator& allocator, const PackageWriteOptions& optio
             !(Sha256::Hash(raw.Value()) == draft.original.sha256)) {
             return FailAsset<void>(
                 failure, AssetDiagnosticCode::CorruptPackage, ErrorCode::CorruptData, self,
-                static_cast<uint32>(PackageSectionKind::Sidecar), draft.original.bulkId);
+                static_cast<uint32>(SidecarSectionKind(kind)), draft.original.bulkId);
         }
 
         if (auto padded = out.Pad(alignment); !padded) {
@@ -839,7 +847,7 @@ Result<void> WriteSidecar(Allocator& allocator, const PackageWriteOptions& optio
 
         PackageBulkEntry& entry = index[position];
         entry.bulkId = static_cast<uint32>(position + 1);
-        entry.flags = static_cast<uint32>(BulkEntryFlags::Sidecar);
+        entry.flags = static_cast<uint32>(SidecarEntryFlag(kind));
         entry.offset = out.Position();
         entry.rawBytes = raw.Value().Size();
         entry.storedBytes = raw.Value().Size();
@@ -864,7 +872,7 @@ Result<void> WriteSidecar(Allocator& allocator, const PackageWriteOptions& optio
 Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWriteOptions& options,
                        uint32 alignment, Span<const BulkDraft> drafts,
                        Array<PackageBulkEntry>& index, AssetId self, SidecarOutcome& sidecar,
-                       AssetDiagnostic* failure) noexcept {
+                       SidecarOutcome& optionalSidecar, AssetDiagnostic* failure) noexcept {
     if (drafts.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -873,7 +881,7 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 배치(AS 20.1 1): Sidecar는 쿠킹 패키지에 sidecar 출력이 있을 때만 받는다.
+    // 배치(AS 20.1 1·21.1 1): Sidecar·Optional은 쿠킹 패키지에 그 출력이 있을 때만 받는다.
     Array<uint8> placements(allocator);
     if (auto sized = placements.TryResize(drafts.Size()); !sized) {
         return sized;
@@ -881,28 +889,41 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
 
     usize packaged = 0;
     for (usize position = 0; position < drafts.Size(); ++position) {
-        const bool streamed = options.bulkSource->Placement(drafts[position].original) ==
-                              PackageBulkPlacement::Sidecar;
-        if (streamed && (options.kind != PackageKind::Cooked || options.sidecar == nullptr ||
-                         drafts[position].editorOnly)) {
+        const PackageBulkPlacement wanted =
+            options.bulkSource->Placement(drafts[position].original);
+        const bool outside = wanted != PackageBulkPlacement::Package;
+        const SidecarKind kind = wanted == PackageBulkPlacement::Optional ? SidecarKind::Optional
+                                                                          : SidecarKind::Streaming;
+        PackageSink* sink =
+            kind == SidecarKind::Optional ? options.optionalSidecar : options.sidecar;
+        if (outside && (options.kind != PackageKind::Cooked || sink == nullptr ||
+                        drafts[position].editorOnly)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         // rawBytes 0인 bulk는 읽을 byte가 없으므로 패키지 안에 둔다(AS 20.1 4).
-        const bool inSidecar = streamed && drafts[position].original.rawBytes != 0;
-        placements[position] = inSidecar ? 1 : 0;
-        packaged += inSidecar ? 0 : 1;
+        const bool placedOutside = outside && drafts[position].original.rawBytes != 0;
+        placements[position] = placedOutside ? PlacementOf(kind) : 0;
+        packaged += placedOutside ? 0 : 1;
     }
 
-    // BulkIndex는 bulkId(= 위치 + 1) 순서다 — 두 공간에 나눠 써도 자리에 채운다.
+    // BulkIndex는 bulkId(= 위치 + 1) 순서다 — 세 공간에 나눠 써도 자리에 채운다.
     if (auto sized = index.TryResize(drafts.Size()); !sized) {
         return sized;
     }
 
-    if (auto streamed = WriteSidecar(allocator, options, alignment, drafts, placements.View(),
-                                     index, self, sidecar, failure);
+    if (auto streamed =
+            WriteSidecar(allocator, options.sidecar, SidecarKind::Streaming, options, alignment,
+                         drafts, placements.View(), index, self, sidecar, failure);
         !streamed) {
         return streamed;
+    }
+
+    if (auto optional = WriteSidecar(allocator, options.optionalSidecar, SidecarKind::Optional,
+                                     options, alignment, drafts, placements.View(), index, self,
+                                     optionalSidecar, failure);
+        !optional) {
+        return optional;
     }
 
     if (packaged == 0) {
@@ -1764,9 +1785,10 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
 
     Array<PackageBulkEntry> bulkIndex(allocator);
     SidecarOutcome sidecar(allocator);
+    SidecarOutcome optionalSidecar(allocator);
     if (step) {
         step = WriteBulk(allocator, out, options, alignment, hooks.Bulk(), bulkIndex, selfId,
-                         sidecar, failure);
+                         sidecar, optionalSidecar, failure);
     }
 
     if (step && !bulkIndex.IsEmpty()) {
@@ -1812,6 +1834,11 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
 
     if (step && !sidecar.section.IsEmpty()) {
         step = out.WriteSection(PackageSectionKind::Sidecar, sidecar.section.View());
+    }
+
+    if (step && !optionalSidecar.section.IsEmpty()) {
+        step =
+            out.WriteSection(PackageSectionKind::OptionalSidecar, optionalSidecar.section.View());
     }
 
     if (step) {
@@ -1870,6 +1897,8 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     result.fileBytes = out.Position();
     result.sidecarBytes = sidecar.fileBytes;
     result.sidecarSha256 = sidecar.sha256;
+    result.optionalSidecarBytes = optionalSidecar.fileBytes;
+    result.optionalSidecarSha256 = optionalSidecar.sha256;
     Sha256 fingerprint;
     fingerprint.Update(Span<const uint8>(header, PackageHeaderBytes));
     fingerprint.Update(table.View());
