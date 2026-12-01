@@ -7,6 +7,7 @@
 | 기본 코덱 | `ProjectDefined` → 모든 플랫폼 BINKA(`PlatformSpecific`이면 ini 형식) | Opus(짧은 clip ADPCM) | 위와 같음 |
 | 임포트 디코더 | libsndfile | 형식별 참조 구현 + minimp3, SIMD 고정 | LGPL 회피, 기기 간 결정성 |
 | 원본 bulk | 16비트 교차 WAV byte(헤더 포함) | 24비트·float 정밀도 유지 planar PCM | 고해상도 원본 보존 |
+| 소스 렌더 병렬 | 기본으로 소스별 step을 task로 띄우고 `Wait`(`FAudioRenderScheduler` — `au.UseRenderScheduler` 1, `au.DisableParallelSourceProcessing` 0) | 단일 AudioRT가 차례로 렌더 | AU9d2 측정(3.50.11절)에서 voice 128 + 스트림 8도 p99.9 19%·over50 0이라 필요 없고, task 대기로 생기는 AudioRT 지연 변동을 피한다. 모바일 측정에서 기준을 넘으면 다시 연다 |
 | 장치 backend | 플랫폼별 직접 구현 | miniaudio 저수준 장치 IO(같은 인터페이스로 직접 구현 추가 가능) | 초기 구현·검증 비용 |
 | 기본 블록 | 1024 frame, 블록 = 콜백 크기 | 256 frame, 콜백 크기와 다를 수 있고 링 칸 수를 계산 | 계획 §18 지연 목표, backend가 콜백 크기를 정하는 경우 |
 | 렌더 깨우기 | `FEvent` | 잠금 없는 `RealtimeWakeSignal` | 장치 콜백과 AudioRT의 우선순위 역전 방지 |
