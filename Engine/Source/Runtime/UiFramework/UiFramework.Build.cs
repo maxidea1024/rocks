@@ -6,7 +6,8 @@ public sealed class UiFramework : EngineModuleRules
 {
     protected override string ModuleName => "UiFramework";
 
-    protected override string[] PrivateDependencies => ["PlatformBase"];
+    // Md4c parses markdown for MarkdownView (Docs/Design/UiToolkit/28-Markdown.ko.md section 28.1).
+    protected override string[] PrivateDependencies => ["PlatformBase", "Md4c"];
 
     protected override string[] PublicDependencies => ["UiCore", "TextLayout", "Localization"];
 }

@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "name": "Md4c",
+  "version": "0.5.2 (mity/md4c release-0.5.2)",
+  "upstreamDirectory": "md4c-release-0.5.2",
+  "globalState": false,
+  "source": {
+    "url": "https://github.com/mity/md4c/archive/refs/tags/release-0.5.2.tar.gz",
+    "sha256": "55d0111d48fb11883aaee91465e642b8b640775a4d6993c2d0e7a8092758ef21",
+    "verification": "GitHub HTTPS tag archive of the author's repository (tag release-0.5.2), downloaded on 2026-12-02 and its SHA-256 recorded. Upstream publishes no signatures, so it is pinned by the tag archive hash. Imported files are src/md4c.c, src/md4c.h, src/entity.c, src/entity.h and LICENSE.md (md4c-html, md2html, scripts and tests are not imported)."
+  },
+  "licenses": [
+    {
+      "spdx": "MIT",
+      "upstreamExpression": "MIT license in LICENSE.md and in the source file headers",
+      "file": "md4c-release-0.5.2/LICENSE.md",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "translationUnits": [
+    "Md4cGlue.c"
+  ],
+  "includeDirectories": [
+    "md4c-release-0.5.2"
+  ],
+  "defines": [],
+  "platformDefines": {},
+  "consumerDefines": [],
+  "adapterHeaders": [
+    "md4c-release-0.5.2/md4c.h"
+  ],
+  "files": {
+    "LICENSE.md": "d30937367d5413e7eaa218b1640b8946ff76fd34d97152f6979fd96169d5d0fc",
+    "entity.c": "69d9362cd3b61261c3ed9d9f226ae1c66a3209f9db03805b1d114841ee3a6c1f",
+    "entity.h": "7d021cb683c0e7643df6ce0db51d75f8cbc313be9ec754cb4dc18c40ebaa400b",
+    "md4c.c": "52e39843b96b64d0281bf795128bcc88c9c4dc52d7436737e9f4306648dc4590",
+    "md4c.h": "4efd19bf7ec270691d5b4189f496886e421768a814b5e817eb945aa85e859f18"
+  },
+  "pragmaDirectives": [],
+  "notes": [
+    "CommonMark markdown parser for the UI markdown view (Docs/Design/UiToolkit/28-Markdown.ko.md section 28.1). The only Rocks consumer is UiFramework, which keeps it a private dependency: MarkdownParse.cpp includes md4c.h (it has an extern \"C\" guard) and calls md_parse with its own callbacks.",
+    "Allocation: Md4cGlue.c includes the standard headers and then renames malloc, realloc and free to RocksMd4cMalloc, RocksMd4cRealloc and RocksMd4cFree before it compiles entity.c and md4c.c, so every parser allocation goes through the Rocks library heap (Core LibraryHeap). The module that links Md4c defines the three hooks. qsort and bsearch do not allocate and are used as is.",
+    "Entities: the parser hands entities to the callbacks undecoded (MD_TEXT_ENTITY); the HTML entity table entity.c (from the same repository, used there by md4c-html) is compiled into the glue and exposed as RocksMd4cLookupEntity, because entity.h has no extern \"C\" guard and an unprefixed name.",
+    "The parser runs with MD_FLAG_TABLES, MD_FLAG_STRIKETHROUGH, MD_FLAG_TASKLISTS, MD_FLAG_PERMISSIVEAUTOLINKS and MD_FLAG_NOHTML (raw HTML stays text). It keeps no global state; md_parse is reentrant.",
+    "binaryNoticeRequired: the MIT license asks that the notice be included in all copies or substantial portions of the software, so a shipped binary carries it."
+  ]
+}

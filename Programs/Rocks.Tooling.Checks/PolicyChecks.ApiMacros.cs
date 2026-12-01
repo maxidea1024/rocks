@@ -64,7 +64,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputSession.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
-        "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h"
+        "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
+        "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h"
     ];
 
     /// <summary>
