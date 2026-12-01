@@ -78,15 +78,15 @@ template <auto Member>
 RuntimeFieldOps NodeField(Guid id) noexcept {
     return {
         id,
-        [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-           FieldValue& value) noexcept {
+        [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+           ObjectHandle object, FieldValue& value) noexcept {
             return detail::ReadGeneratedField<StageNode>(registry, access, object, Member, value);
         },
         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
            const FieldValue& value) noexcept {
             return detail::WriteGeneratedField<StageNode>(registry, access, object, Member, value);
         },
-        [](ConstructionContext& transaction, ObjectHandle object,
+        [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle object,
            const FieldValue& value) noexcept {
             return detail::WriteGeneratedStagedField<StageNode>(transaction, object, Member, value);
         },
@@ -109,8 +109,8 @@ inline bool RegisterTypes(TypeRegistry& types) noexcept {
     fields[2].value.kind = ValueKind::UInt32;
     fields[2].flags = static_cast<uint32>(FieldFlags::Transient);
     RuntimeFieldOps number = NodeField<&StageNode::number>(NumberId);
-    number.writeStaged = [](ConstructionContext& transaction, ObjectHandle object,
-                            const FieldValue& value) noexcept -> Result<void> {
+    number.writeStaged = [](const RuntimeFieldOps&, ConstructionContext& transaction,
+                            ObjectHandle object, const FieldValue& value) noexcept -> Result<void> {
         if (FailNumberWrite) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -123,8 +123,8 @@ inline bool RegisterTypes(TypeRegistry& types) noexcept {
     cache.decode = nullptr;
     // 수동 함수표의 Required 필드는 Required 검사(2c)가 staged 객체를 readStaged로 읽는다.
     RuntimeFieldOps link = NodeField<&StageNode::link>(LinkId);
-    link.readStaged = [](ConstructionContext& transaction, ObjectHandle object,
-                         FieldValue& out) noexcept -> Result<void> {
+    link.readStaged = [](const RuntimeFieldOps&, ConstructionContext& transaction,
+                         ObjectHandle object, FieldValue& out) noexcept -> Result<void> {
         auto owner = transaction.Get<StageNode>(object);
         if (!owner) {
             return Result<void>::Failure(owner.Error());

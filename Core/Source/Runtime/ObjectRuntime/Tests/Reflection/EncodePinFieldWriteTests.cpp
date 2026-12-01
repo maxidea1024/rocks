@@ -89,7 +89,7 @@ TEST(EncodePin_RegisteredFieldWritesAreBusy) {
               ErrorCode::Busy);
         // 읽기는 고정과 무관하고 값은 바뀌지 않았다. 고정되지 않은 다른 객체는 쓸 수 있다.
         FieldValue read(allocator);
-        REQUIRE(label.read(objects, access, handle, read));
+        REQUIRE(label.Read(objects, access, handle, read));
         CHECK(read.string.View() == StringView("old"));
         CHECK(label.write(objects, access, other.Value().Handle(), text));
 
@@ -100,7 +100,7 @@ TEST(EncodePin_RegisteredFieldWritesAreBusy) {
         CHECK(flags.write(objects, access, handle, number));
         CHECK(next.write(objects, access, handle, reference));
         CHECK(icon.write(objects, access, asset.Value().Handle(), soft));
-        REQUIRE(label.read(objects, access, handle, read));
+        REQUIRE(label.Read(objects, access, handle, read));
         CHECK(read.string.View() == StringView("new"));
         nodeType.Value().Reset();
         assetType.Value().Reset();

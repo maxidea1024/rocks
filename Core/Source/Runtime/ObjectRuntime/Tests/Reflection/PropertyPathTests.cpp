@@ -247,16 +247,17 @@ RuntimeFieldOps ValueField(Guid id) noexcept {
     using O = typename detail::StructMemberPointer<decltype(Member)>::Owner;
     RuntimeFieldOps ops;
     ops.fieldId = id;
-    ops.read = +[](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-                   FieldValue& out) noexcept {
-        return detail::ReadGeneratedField<O>(registry, access, object, Member, out);
-    };
+    ops.read =
+        +[](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle object, FieldValue& out) noexcept {
+            return detail::ReadGeneratedField<O>(registry, access, object, Member, out);
+        };
     ops.write = +[](ObjectRegistry& registry, const ObjectAccessContext& access,
                     ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedField<O>(registry, access, object, Member, value);
     };
-    ops.writeStaged = +[](ConstructionContext& construction, ObjectHandle object,
-                          const FieldValue& value) noexcept {
+    ops.writeStaged = +[](const RuntimeFieldOps&, ConstructionContext& construction,
+                          ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedStagedField<O>(construction, object, Member, value);
     };
     ops.encode =
@@ -1695,8 +1696,8 @@ TEST(PropertyPath_RegistryIndexesAndPathRegistrationRule) {
 
 namespace {
 
-Result<void> ReadManual(ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-                        FieldValue& out) noexcept {
+Result<void> ReadManual(const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&,
+                        ObjectHandle, FieldValue& out) noexcept {
     out.kind = ValueKind::ObjectReference;
     out.reference = Manual::Received;
     return Result<void>::Success();
@@ -1712,7 +1713,8 @@ Result<void> WriteManual(ObjectRegistry&, const ObjectAccessContext&, ObjectHand
     return Result<void>::Success();
 }
 
-Result<void> WriteManualStaged(ConstructionContext&, ObjectHandle, const FieldValue&) noexcept {
+Result<void> WriteManualStaged(const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
+                               const FieldValue&) noexcept {
     return Result<void>::Success();
 }
 

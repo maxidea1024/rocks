@@ -468,9 +468,9 @@ TEST(NativeReflectedBase_BaseFieldsReadWriteAndPathAccess) {
                 REQUIRE(target->write(objects, access, self,
                                       Reference(allocator, node.Value().Handle())));
                 FieldValue read(allocator);
-                REQUIRE(note->read(objects, access, self, read));
+                REQUIRE(note->Read(objects, access, self, read));
                 CHECK(read.kind == ValueKind::Int32 && read.signedInteger == 41);
-                REQUIRE(target->read(objects, access, self, read));
+                REQUIRE(target->Read(objects, access, self, read));
                 CHECK(read.kind == ValueKind::ObjectReference &&
                       read.reference == node.Value().Handle());
                 {
@@ -489,7 +489,7 @@ TEST(NativeReflectedBase_BaseFieldsReadWriteAndPathAccess) {
                     worldLease.Value().FieldOps(worldLease.Value().FieldIndex(noteId));
                 REQUIRE(baseNote != nullptr);
                 REQUIRE(baseNote->write(objects, access, self, Signed(allocator, 42)));
-                REQUIRE(note->read(objects, access, self, read));
+                REQUIRE(note->Read(objects, access, self, read));
                 CHECK(read.signedInteger == 42);
 
                 // 경로 접근(B6): 도구 이름(Name="Label")으로 해석하고 읽고 쓴다.
@@ -750,7 +750,7 @@ TEST(NativeReflectedBase_InheritsOnlyWorldOnlyFromReflectedBase) {
                     lease.Value().FieldOps(lease.Value().FieldIndex(baseValueId));
                 REQUIRE(baseValue != nullptr);
                 FieldValue read(allocator);
-                REQUIRE(baseValue->read(objects, access, concrete.Value().Handle(), read));
+                REQUIRE(baseValue->Read(objects, access, concrete.Value().Handle(), read));
                 CHECK(read.kind == ValueKind::Int32 && read.signedInteger == 17);
                 CHECK(baseValue
                           ->write(objects, access, concrete.Value().Handle(), Signed(allocator, 3))

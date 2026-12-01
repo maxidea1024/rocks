@@ -72,7 +72,7 @@ bool IconIs(ObjectRegistry& objects, const TypeLease& lease, ObjectHandle handle
             StringView path, Allocator& allocator) noexcept {
     FieldValue read(allocator);
     return FieldOps(lease.Ops().fields, "icon")
-               .read(objects, objects.OwnerAccess(), handle, read) &&
+               .Read(objects, objects.OwnerAccess(), handle, read) &&
            read.kind == ValueKind::SoftObjectReference && read.guid == asset.value &&
            read.string.View() == path;
 }
@@ -302,12 +302,12 @@ TEST(AssetValueFields_StagedAndUnboundSoftWritesRejectInvalidValues) {
             REQUIRE(created);
             FieldValue value(allocator);
             SetSoft(value, OldAsset, "Body.Old");
-            REQUIRE(icon.writeStaged(construction, created.Value(), value));
+            REQUIRE(icon.WriteStaged(construction, created.Value(), value));
             SetSoft(value, AssetId{}, "Orphan");
-            CHECK(icon.writeStaged(construction, created.Value(), value).Error() ==
+            CHECK(icon.WriteStaged(construction, created.Value(), value).Error() ==
                   ErrorCode::InvalidArgument);
             SetSoft(value, NewAsset, LongPath());
-            CHECK(icon.writeStaged(construction, created.Value(), value).Error() ==
+            CHECK(icon.WriteStaged(construction, created.Value(), value).Error() ==
                   ErrorCode::InvalidArgument);
             auto pending = construction.Get<AssetFields>(created.Value());
             REQUIRE(pending);
@@ -437,7 +437,7 @@ TEST(AssetValueFields_SoftReadOomKeepsOutput) {
         output.guid = NewAsset.value;
         REQUIRE(output.string.TryAssign("preserved"));
         failing.FailOnAttempt(1);
-        CHECK(icon.read(objects, objects.OwnerAccess(), root.Value().Handle(), output).Error() ==
+        CHECK(icon.Read(objects, objects.OwnerAccess(), root.Value().Handle(), output).Error() ==
               ErrorCode::OutOfMemory);
         CHECK(output.kind == ValueKind::UInt64 && output.unsignedInteger == 91);
         CHECK(output.guid == NewAsset.value);
@@ -475,10 +475,10 @@ TEST(AssetValueFields_ReadOnlySoftReferencePolicyPrecedesValueChecks) {
             REQUIRE(created);
             FieldValue value(allocator);
             SetSoft(value, AssetId{}, "Orphan");
-            CHECK(icon.writeStaged(construction, created.Value(), value).Error() ==
+            CHECK(icon.WriteStaged(construction, created.Value(), value).Error() ==
                   ErrorCode::InvalidArgument);
             SetSoft(value, OldAsset, "Body.Old");
-            REQUIRE(icon.writeStaged(construction, created.Value(), value));
+            REQUIRE(icon.WriteStaged(construction, created.Value(), value));
             auto committed = construction.Commit();
             REQUIRE(committed);
             const ObjectHandle handle = committed.Value().Handle();

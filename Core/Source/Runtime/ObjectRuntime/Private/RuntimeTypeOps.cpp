@@ -1,4 +1,5 @@
 #include <Object/RuntimeTypeOps.h>
+#include "ExternalFields.h"
 #include "PropertyPathInternal.h"
 #include <Object/ClassRef.h>
 #include <Object/NameField.h>
@@ -78,7 +79,9 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
     // 묶인 aggregate 필드(struct·배열·Optional<값 struct>)는 callback이 없다(아래에서 문맥·대상
     // 검사 뒤 Unsupported).
     const bool aggregateField = bound_ && aggregate_;
-    if (!callback_ && !aggregateField) {
+    // 객체 밖 필드(XF-D4)는 callback이 없고 검증 뒤 엔진 dispatcher로 간다.
+    const bool external = bound_ && self_ != nullptr && self_->external != nullptr;
+    if (!callback_ && !aggregateField && !external) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -228,7 +231,7 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
         if (HasFlag(found.Value().Schema().flags, TypeFlags::Deprecated)) {
             const RuntimeFieldOps* ops = type.Value().FieldOps(actualIndex);
             FieldValue current(value.GetAllocator());
-            if (!ops || !ops->read || !ops->read(registry, access, handle, current) ||
+            if (!ops || !ops->read || !ops->read(*ops, registry, access, handle, current) ||
                 current.kind != ValueKind::ClassReference || current.guid != value.guid) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
@@ -257,8 +260,15 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
     if (notify && registry.NotifyWatched(handle)) {
         const RuntimeFieldOps* ops = type.Value().FieldOps(actualIndex);
         FieldValue current(value.GetAllocator());
-        unchanged = ops && ops->read && ops->read(registry, access, handle, current) &&
+        unchanged = ops && ops->read && ops->read(*ops, registry, access, handle, current) &&
                     SameFieldValue(current, value);
+    }
+
+    // 객체 밖 필드는 대상 객체의 실제 타입(파생·새 revision) 함수표의 host 연산으로 쓴다(이 연산을
+    // 묶은 레코드의 것이 아니다 — XF-D4). 저장 모드는 상속·revision 교체에서 바뀌지 않는다.
+    const RuntimeFieldOps* actualOps = external ? type.Value().FieldOps(actualIndex) : nullptr;
+    if (external && (actualOps == nullptr || actualOps->external == nullptr)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
     // 수동 함수표가 비정규 handle을 저장하지 않게 callback에는 정규 null 사본을 넘긴다(참조 값의
@@ -270,9 +280,11 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
         FieldValue normalized(value.GetAllocator());
         normalized.kind = value.kind;
         normalized.reference = ObjectHandle{};
-        written = callback_(registry, access, handle, normalized);
+        written = external ? detail::ExternalWrite(*actualOps, registry, access, handle, normalized)
+                           : callback_(registry, access, handle, normalized);
     } else {
-        written = callback_(registry, access, handle, value);
+        written = external ? detail::ExternalWrite(*actualOps, registry, access, handle, value)
+                           : callback_(registry, access, handle, value);
     }
 
     // 쓰기는 이미 성공했다 — 통지의 실패는 쓰기 결과를 바꾸지 않는다(접근·종료는 위에서 보았고,

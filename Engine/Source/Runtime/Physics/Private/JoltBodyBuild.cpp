@@ -11,6 +11,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector4.h>
 #include <DeterministicMath/DeterministicMath.h>
+#include <Physics/PhysicsShapeCook.h>
 #include <Platform/Memory.h>
 
 // clang-format off
@@ -216,82 +217,148 @@ double SignedScaleAxis(double axis) noexcept {
 
 // convex 원소를 거부하고 원인을 남긴다(body는 생기지 않는다 — 7.1.27절).
 Result<LeafShape> RejectConvex(const char* reason, usize points, ErrorCode error) noexcept {
-    Log::Warning(LogPhysics, "Convex collision element with {Points} points was rejected: {Reason}",
-                 static_cast<uint64>(points), reason);
+    WarnConvexRejected(reason, points);
     return Result<LeafShape>::Failure(error);
+}
+
+// Release 구성(UE Shipping)은 실행 중 hull·메시 형상을 만들지 않는다(계획 16.4절 — 쿠킹 형상만
+// 복원한다, 7.1.30절 PH6e3a).
+constexpr bool RuntimeShapeBuilding = ROCKS_BUILD_RELEASE == 0;
+
+// 쿠킹 형상을 어떻게 쓸지다(7.1.30절 PH6e3a).
+enum class CookedUse : uint8 {
+    // 형식이 맞아 byte를 복원한다.
+    Restore,
+    // 형식이 달라 점·삼각형 원천으로 실행 중 만든다(개발 구성 — 원인 Warning을 남겼다).
+    Build,
+    // 쓸 수 없다(error — 원인 Warning을 남겼다).
+    Reject
+};
+
+struct CookedDecision {
+    CookedUse use = CookedUse::Reject;
+    ErrorCode error = ErrorCode::None;
+};
+
+// 원소의 쿠킹 형상을 쓸지 정한다. 쿠킹 원소는 center 0·rotation 단위(w = ±1 — 같은 회전)여야
+// 한다(메시 공간 — 아니면 InvalidArgument). 형식이 장면 값과 다르면 다른 첫 필드를 Warning으로
+// 남기고(쿠킹 형상마다 장면에서 한 번 — cache가 null이면 매번), 개발 구성에 원천이 있으면 Build,
+// 아니면 Unsupported다(PC05). kind는 로그 이름이다.
+CookedDecision DecideCooked(const BodyShapeElement& element, bool hasSource,
+                            const BodyShapeOptions& options, SharedShapeCache* cache,
+                            const char* kind) noexcept {
+    const bool placed = element.center.x != 0.0 || element.center.y != 0.0 ||
+                        element.center.z != 0.0 || element.rotation.x != 0.0 ||
+                        element.rotation.y != 0.0 || element.rotation.z != 0.0 ||
+                        math::Abs(element.rotation.w) != 1.0;
+    if (placed) {
+        Log::Warning(LogPhysics,
+                     "Cooked {Kind} collision element has a center or rotation; cooked shapes "
+                     "are already in mesh space",
+                     kind);
+        return CookedDecision{CookedUse::Reject, ErrorCode::InvalidArgument};
+    }
+
+    const CookedShapeFormat current =
+        CurrentCookedShapeFormat(static_cast<float>(options.collisionMarginFraction),
+                                 static_cast<float>(options.collisionMarginMax));
+    const char* field = CookedShapeFormatMismatch(element.cooked->format, current,
+                                                  element.kind == BodyGeometryKind::Convex);
+    if (field == nullptr) {
+        return CookedDecision{CookedUse::Restore, ErrorCode::None};
+    }
+
+    const bool build = RuntimeShapeBuilding && hasSource;
+    if (cache != nullptr && !cache->FirstFormatMismatch(element.cooked)) {
+        return build ? CookedDecision{CookedUse::Build, ErrorCode::None}
+                     : CookedDecision{CookedUse::Reject, ErrorCode::Unsupported};
+    }
+
+    Log::Warning(
+        LogPhysics,
+        "Cooked {Kind} collision shape format differs from this build in {Field}; {Action}", kind,
+        field, build ? "building the shape from its source data" : "the element is rejected");
+    return build ? CookedDecision{CookedUse::Build, ErrorCode::None}
+                 : CookedDecision{CookedUse::Reject, ErrorCode::Unsupported};
+}
+
+// 쿠킹 형상 원소의 공유 키다(7.1.30절 PH6e3a — 원천은 CookedShape 주소, convex radius는 byte에
+// 고정이라 0, scale은 감싸기).
+SharedShapeKey CookedSharedShapeKey(const BodyShapeElement& element, bool contributes) noexcept {
+    SharedShapeKey key = MakeSharedShapeKey(element);
+    key.source = element.cooked.Get();
+    key.convexRadius = 0;
+    key.contributesToMass = contributes;
+    return key;
 }
 
 // convex hull이다(UE CreateGeometry convex — ChaosInterfaceUtils.cpp:249-296, 7.1.27절). 점에 원소
 // 변환(center + rotation·p)을 적용해 hull을 만들고 크기 scale은 ScaledShape로 씌운다(Jolt hull은
 // 비균일·거울 scale을 받는다 — 0 축은 KindaSmallNumber라 납작한 형상도 만든다). convex radius는 UE
 // margin(scale한 점 bounds 크기의 최솟값 × fraction, 상한 max)을 scale 전 공간으로 나눈
-// 값이다(Jolt가 최소 |scale|을 곱한다). 오류: Release 구성(실행 중 hull 금지 — Unsupported), 점
-// 부족·비유한 점·hull 생성 실패(InvalidArgument). 거부는 Warning을 남긴다.
+// 값이다(Jolt가 최소 |scale|을 곱한다). 쿠킹 형상이 있으면 형식이 맞을 때 복원한다(7.1.30절 PH6e3a
+// — radius는 쿠킹 값). 오류: Release 구성의 실행 중 만들기(Unsupported), 쿠킹 형상 형식 불일치
+// (Unsupported)·변환 있음(InvalidArgument)·복원 실패(CorruptData), 점 부족·비유한 점·hull 생성
+// 실패(InvalidArgument). 거부는 Warning을 남긴다.
 Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale,
                              const BodyShapeOptions& options, bool contributes,
                              SharedShapeCache* cache) noexcept {
     const usize count = element.convex ? element.convex->points.Size() : 0;
-    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    if (element.cooked) {
+        const CookedDecision decision =
+            DecideCooked(element, static_cast<bool>(element.convex), options, cache, "convex");
+        if (decision.use == CookedUse::Reject) {
+            return RejectConvex("cooked shape cannot be used", count, decision.error);
+        }
+
+        if (decision.use == CookedUse::Restore) {
+            // 밀도는 원소 질량 기여로 다시 넣는다(쿠킹 byte의 밀도는 쓰지 않는다 — 키에 든다).
+            const SharedShapeKey key = CookedSharedShapeKey(element, contributes);
+            return WrapSharedInner(
+                element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+                    auto restored =
+                        RestoreCookedShape(*element.cooked, JPH::EShapeSubType::ConvexHull);
+                    if (!restored) {
+                        auto rejected = RejectConvex("cooked shape bytes could not be restored",
+                                                     count, restored.Error());
+                        return Result<JPH::RefConst<JPH::Shape>>::Failure(rejected.Error());
+                    }
+
+                    JPH::Ref<JPH::Shape> hull = restored.Value();
+                    static_cast<JPH::ConvexShape&>(*hull).SetDensity(contributes ? MaterialDensity()
+                                                                                 : 0.0f);
+                    return Result<JPH::RefConst<JPH::Shape>>::Success(
+                        JPH::RefConst<JPH::Shape>(hull));
+                });
+        }
+    }
+
+    if constexpr (!RuntimeShapeBuilding) {
         return RejectConvex("runtime hull building is disabled in Release builds", count,
                             ErrorCode::Unsupported);
     }
 
-    if (count < ConvexHullMinPoints) {
-        return RejectConvex("too few points", count, ErrorCode::InvalidArgument);
+    auto input = PrepareHull(element.convex ? element.convex->points.View() : Span<const Vec3d>(),
+                             element.center, element.rotation, net, options);
+    if (!input) {
+        return Result<LeafShape>::Failure(input.Error());
     }
 
-    auto rotation = element.rotation.TryNormalize();
-    if (!rotation) {
-        return RejectConvex("invalid rotation", count, ErrorCode::InvalidArgument);
-    }
-
-    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
-    JPH::Array<JPH::Vec3> points;
-    points.reserve(count);
-    Vec3d low = Vec3d::Zero();
-    Vec3d high = Vec3d::Zero();
-    bool first = true;
-    for (const Vec3d& point : element.convex->points) {
-        if (!math::IsFinite(point.x) || !math::IsFinite(point.y) || !math::IsFinite(point.z)) {
-            return RejectConvex("non-finite point", count, ErrorCode::InvalidArgument);
-        }
-
-        const Vec3d body = element.center + rotation.Value().RotateVector(point);
-        low = first ? body
-                    : Vec3d(math::Min(low.x, body.x), math::Min(low.y, body.y),
-                            math::Min(low.z, body.z));
-        high = first ? body
-                     : Vec3d(math::Max(high.x, body.x), math::Max(high.y, body.y),
-                             math::Max(high.z, body.z));
-        first = false;
-        points.push_back(ToJoltDisplacement(body));
-    }
-
-    const Vec3d size = high - low;
-    const Vec3d magnitude(math::Abs(net.x), math::Abs(net.y), math::Abs(net.z));
-    const double scaledMin =
-        math::Min(size.x * magnitude.x, math::Min(size.y * magnitude.y, size.z * magnitude.z));
-    const double margin =
-        math::Min(scaledMin * options.collisionMarginFraction, options.collisionMarginMax);
-    const double minScale = math::Min(magnitude.x, math::Min(magnitude.y, magnitude.z));
-    const float convexRadius = ToJoltLength(margin / minScale);
     // 키: 원천·원소 변환·convex radius·밀도(7.1.30절 — radius는 scale에 따른다).
     SharedShapeKey key = MakeSharedShapeKey(element);
-    key.convexRadius = platform::BitCast<uint32>(convexRadius);
+    key.convexRadius = platform::BitCast<uint32>(input.Value().convexRadius);
     key.contributesToMass = contributes;
     return WrapSharedInner(
         element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
-            const JPH::ConvexHullShapeSettings settings(points, convexRadius);
-            JPH::Shape::ShapeResult created = settings.Create();
-            if (created.HasError()) {
-                auto rejected =
-                    RejectConvex(created.GetError().c_str(), count, ErrorCode::InvalidArgument);
-                return Result<JPH::RefConst<JPH::Shape>>::Failure(rejected.Error());
+            auto created = CreateHull(input.Value(), count);
+            if (!created) {
+                return Result<JPH::RefConst<JPH::Shape>>::Failure(created.Error());
             }
 
             // 질량에 넣지 않는 원소는 밀도 0이다(Jolt compound 질량은 자식 질량 합 — 어댑터 경계
             // 4절 J21). 밀도는 안쪽 hull에 있어 키에 든다.
-            JPH::Ref<JPH::Shape> hull = created.Get();
+            JPH::Ref<JPH::Shape> hull = created.Value();
             static_cast<JPH::ConvexShape&>(*hull).SetDensity(contributes ? MaterialDensity()
                                                                          : 0.0f);
             return Result<JPH::RefConst<JPH::Shape>>::Success(JPH::RefConst<JPH::Shape>(hull));
@@ -300,98 +367,69 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
 
 // 삼각형 메시 원소를 거부하고 원인을 남긴다(body는 생기지 않는다 — 7.1.29절).
 Result<LeafShape> RejectTriangleMesh(const char* reason, usize vertices, ErrorCode error) noexcept {
-    Log::Warning(LogPhysics,
-                 "Triangle mesh collision element with {Vertices} vertices was rejected: {Reason}",
-                 static_cast<uint64>(vertices), reason);
+    WarnTriangleMeshRejected(reason, vertices);
     return Result<LeafShape>::Failure(error);
-}
-
-// 삼각형 메시 원소의 안쪽 Jolt MeshShape다(MakeTriangleMesh — 검사·거부 규칙 그대로).
-Result<JPH::RefConst<JPH::Shape>> MakeMeshInner(const BodyShapeElement& element,
-                                                usize vertexCount) noexcept {
-    using MeshResult = Result<JPH::RefConst<JPH::Shape>>;
-    auto reject = [&](const char* reason, ErrorCode error) noexcept {
-        return MeshResult::Failure(RejectTriangleMesh(reason, vertexCount, error).Error());
-    };
-
-    if (vertexCount < TriangleMeshMinVertices) {
-        return reject("too few vertices", ErrorCode::InvalidArgument);
-    }
-
-    const Array<uint32>& indices = element.triangles->indices;
-    if (indices.IsEmpty() || indices.Size() % TriangleMeshIndicesPerTriangle != 0) {
-        return reject("index count is not a positive multiple of three",
-                      ErrorCode::InvalidArgument);
-    }
-
-    auto rotation = element.rotation.TryNormalize();
-    if (!rotation) {
-        return reject("invalid rotation", ErrorCode::InvalidArgument);
-    }
-
-    JPH::VertexList vertices;
-    vertices.reserve(vertexCount);
-    for (const Vec3d& point : element.triangles->vertices) {
-        if (!math::IsFinite(point.x) || !math::IsFinite(point.y) || !math::IsFinite(point.z)) {
-            return reject("non-finite vertex", ErrorCode::InvalidArgument);
-        }
-
-        const JPH::Vec3 body =
-            ToJoltDisplacement(element.center + rotation.Value().RotateVector(point));
-        vertices.push_back(JPH::Float3(body.GetX(), body.GetY(), body.GetZ()));
-    }
-
-    JPH::IndexedTriangleList triangles;
-    triangles.reserve(indices.Size() / TriangleMeshIndicesPerTriangle);
-    for (usize first = 0; first < indices.Size(); first += TriangleMeshIndicesPerTriangle) {
-        const uint32 a = indices[first];
-        const uint32 b = indices[first + 1];
-        const uint32 c = indices[first + 2];
-        if (a >= vertexCount || b >= vertexCount || c >= vertexCount) {
-            return reject("index out of range", ErrorCode::InvalidArgument);
-        }
-
-        triangles.push_back(JPH::IndexedTriangle(a, b, c));
-    }
-
-    const usize given = triangles.size();
-    const JPH::MeshShapeSettings settings(Move(vertices), Move(triangles));
-    // Jolt가 퇴화·중복 삼각형을 버린다(MeshShapeSettings::Sanitize) — 조용히 넘기지 않는다.
-    if (settings.mIndexedTriangles.size() != given) {
-        Log::Warning(LogPhysics,
-                     "Triangle mesh collision element dropped {Dropped} degenerate or duplicate "
-                     "triangles of {Triangles}",
-                     static_cast<uint64>(given - settings.mIndexedTriangles.size()),
-                     static_cast<uint64>(given));
-    }
-
-    JPH::Shape::ShapeResult created = settings.Create();
-    if (created.HasError()) {
-        return reject(created.GetError().c_str(), ErrorCode::InvalidArgument);
-    }
-
-    return MeshResult::Success(JPH::RefConst<JPH::Shape>(created.Get()));
 }
 
 // 삼각형 메시다(7.1.29절 — UE complex 충돌 trimesh). 점에 원소 변환(center + rotation·p)을 적용해
 // Jolt MeshShape를 만들고 크기 scale은 convex처럼 ScaledShape로 씌운다(음수 scale은 Jolt가
 // inside-out으로 다룬다 — PA11). 삼각형 순서는 기하 앞면 순서 그대로다(축 사상 A는 행렬식 +1 —
-// 어댑터 경계 4절). 오류: Release 구성(Unsupported), 정점·index 부족·범위 밖 index·비유한 정점·Jolt
+// 어댑터 경계 4절). 쿠킹 형상이 있으면 형식이 맞을 때 복원한다(7.1.30절 PH6e3a). 오류: Release
+// 구성의 실행 중 만들기(Unsupported), 쿠킹 형상 형식 불일치(Unsupported)·변환 있음
+// (InvalidArgument)·복원 실패(CorruptData), 정점·index 부족·범위 밖 index·비유한 정점·Jolt
 // 실패(InvalidArgument). 거부는 Warning을 남긴다.
 Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d& scale,
+                                   const BodyShapeOptions& options,
                                    SharedShapeCache* cache) noexcept {
     const usize vertexCount = element.triangles ? element.triangles->vertices.Size() : 0;
-    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    if (element.cooked) {
+        const CookedDecision decision = DecideCooked(element, static_cast<bool>(element.triangles),
+                                                     options, cache, "triangle mesh");
+        if (decision.use == CookedUse::Reject) {
+            return RejectTriangleMesh("cooked shape cannot be used", vertexCount, decision.error);
+        }
+
+        if (decision.use == CookedUse::Restore) {
+            const SharedShapeKey key = CookedSharedShapeKey(element, false);
+            return WrapSharedInner(
+                element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+                    auto restored = RestoreCookedShape(*element.cooked, JPH::EShapeSubType::Mesh);
+                    if (!restored) {
+                        auto rejected =
+                            RejectTriangleMesh("cooked shape bytes could not be restored",
+                                               vertexCount, restored.Error());
+                        return Result<JPH::RefConst<JPH::Shape>>::Failure(rejected.Error());
+                    }
+
+                    return Result<JPH::RefConst<JPH::Shape>>::Success(
+                        JPH::RefConst<JPH::Shape>(restored.Value()));
+                });
+        }
+    }
+
+    if constexpr (!RuntimeShapeBuilding) {
         return RejectTriangleMesh("runtime mesh shape building is disabled in Release builds",
                                   vertexCount, ErrorCode::Unsupported);
     }
 
     // 키: 원천·원소 변환(7.1.30절 — scale은 감싸기라 키에 없다). 원천은 넘긴 뒤 바꾸지 않으므로
     // 찾으면 검사·만들기를 건너뛴다.
-    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
     const SharedShapeKey key = MakeSharedShapeKey(element);
-    return WrapSharedInner(element, key, net, cache,
-                           [&]() noexcept { return MakeMeshInner(element, vertexCount); });
+    return WrapSharedInner(
+        element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+            const Span<const Vec3d> vertices =
+                element.triangles ? element.triangles->vertices.View() : Span<const Vec3d>();
+            const Span<const uint32> indices =
+                element.triangles ? element.triangles->indices.View() : Span<const uint32>();
+            auto created = CreateTriangleMesh(vertices, indices, element.center, element.rotation);
+            if (!created) {
+                return Result<JPH::RefConst<JPH::Shape>>::Failure(created.Error());
+            }
+
+            return Result<JPH::RefConst<JPH::Shape>>::Success(
+                JPH::RefConst<JPH::Shape>(created.Value()));
+        });
 }
 
 // 원소 하나의 잎 형상이다(UE GetFinalScaled — 7.1.21절). magnitude는 |scale|(0 축은
@@ -399,6 +437,17 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
 Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& scale,
                                 const Vec3d& magnitude, const BodyShapeOptions& options,
                                 bool contributes, SharedShapeCache* cache) noexcept {
+    // 쿠킹 형상은 hull·삼각형 메시 원소만 받는다(BodyShapeElement 계약 — 조용히 무시하지 않는다).
+    if (element.cooked && element.kind != BodyGeometryKind::Convex &&
+        element.kind != BodyGeometryKind::TriangleMesh) {
+        Log::Warning(
+            LogPhysics,
+            "Collision element of kind {Kind} has a cooked shape; only convex and triangle "
+            "mesh elements take cooked shapes",
+            static_cast<uint32>(element.kind));
+        return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const double tiny = math::KindaSmallNumber<double>;
     LeafShape leaf;
     switch (element.kind) {
@@ -445,7 +494,7 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
         return MakeConvex(element, scale, options, contributes, cache);
 
     case BodyGeometryKind::TriangleMesh:
-        return MakeTriangleMesh(element, scale, cache);
+        return MakeTriangleMesh(element, scale, options, cache);
 
     case BodyGeometryKind::None:
         break;

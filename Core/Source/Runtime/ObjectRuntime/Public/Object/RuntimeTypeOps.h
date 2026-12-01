@@ -25,6 +25,7 @@ struct FieldView;
 class FieldEncodeContext;
 class FieldDecodeContext;
 struct RuntimeFieldOps;
+struct RuntimeExternalFieldOps;
 struct RuntimeStructFieldOps;
 struct EditChange;
 struct EditQuery;
@@ -353,8 +354,12 @@ private:
 
     // 등록된 필드(field — 원본 스키마)의 쓰기 정책을 묶는다. FieldValue로 쓰는 값 형식은 Optional
     // 필드면 내부 형식(element), 아니면 값 형식이다.
+    // self는 등록된 복사본(레코드가 소유 — 이 연산과 수명이 같다)이다. 객체 밖
+    // 필드(self.external)의 쓰기는 검증 뒤 엔진 dispatcher로
+    // 간다(Docs/Design/ExternalFieldStorage.ko.md XF-D4).
     void Bind(TypeRegistry& registry, const void* nativeType, const FieldSchema& field,
-              FieldSetterFunction setter) noexcept {
+              const RuntimeFieldOps& self, FieldSetterFunction setter) noexcept {
+        self_ = &self;
         const bool optional = field.value.kind == ValueKind::Optional;
         const ValueType& written = optional ? field.element : field.value;
         registry_ = &registry;
@@ -370,6 +375,7 @@ private:
     }
 
     Callback callback_ = nullptr;
+    const RuntimeFieldOps* self_ = nullptr;
     TypeRegistry* registry_ = nullptr;
     TypeId referencedType_{};
     const void* nativeType_ = nullptr;
@@ -387,12 +393,15 @@ private:
 // 함수는 owner context/handle을 검사하는 generated thunk다. offset이나 raw field 주소를 공개하지
 // 않는다. read 실패는 out 불변, write 실패는 해당 필드에 새 값을 게시하지 않는다.
 // String commit 뒤 이전 buffer 반환 callback의 논리 파괴는 이미 완료된 성공을 되돌리지 않는다.
+// read·writeStaged·readStaged의 self는 이 thunk를 가진 함수표다(encode·decode·path와 같은 모양 —
+// 객체 밖 필드의 엔진 dispatcher가 self.external로 host 연산을 찾는다, Docs/Design/
+// ExternalFieldStorage.ko.md XF-D4). 생성 thunk와 수동 함수표는 쓰지 않아도 된다.
 struct RuntimeFieldOps {
     Guid fieldId{};
-    Result<void> (*read)(ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-                         FieldValue&) noexcept = nullptr;
+    Result<void> (*read)(const RuntimeFieldOps& self, ObjectRegistry&, const ObjectAccessContext&,
+                         ObjectHandle, FieldValue&) noexcept = nullptr;
     FieldWriteOperation write;
-    Result<void> (*writeStaged)(ConstructionContext&, ObjectHandle,
+    Result<void> (*writeStaged)(const RuntimeFieldOps& self, ConstructionContext&, ObjectHandle,
                                 const FieldValue&) noexcept = nullptr;
     // 그래프 저장·복원 codec이다. 둘 다 있거나 둘 다 없어야 하고, completeFieldLayout인 타입은
     // Transient가 아닌 모든 필드에 있어야 한다. 수동 함수표는 detail::EncodeThroughFieldValue·
@@ -421,7 +430,8 @@ struct RuntimeFieldOps {
     // 쓰기를 막으므로 같은 트랜잭션에 쓰지 않는다.
     //
     // 사용 예(수동 함수표):
-    //   ops.readStaged = [](ConstructionContext& transaction, ObjectHandle object,
+    //   ops.readStaged = [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle
+    //   object,
     //                       FieldValue& out) noexcept -> Result<void> {
     //       auto owner = transaction.Get<Mesh>(object);
     //       if (!owner) {
@@ -432,7 +442,8 @@ struct RuntimeFieldOps {
     //       out.reference = owner.Value()->material.Handle();
     //       return Result<void>::Success();
     //   };
-    Result<void> (*readStaged)(ConstructionContext&, ObjectHandle, FieldValue&) noexcept = nullptr;
+    Result<void> (*readStaged)(const RuntimeFieldOps& self, ConstructionContext&, ObjectHandle,
+                               FieldValue&) noexcept = nullptr;
     // Map 필드의 키가 Enum일 때 키 enum C++ 타입의 NativeTypeKey다(리플렉션 B9f2 — 그 밖의 필드는
     // nullptr). 등록이 키 형식(FieldKeyType)으로 찾은 enum 레코드의 native 키와 대조한다(어긋나면
     // TypeMismatch — valueNativeType과 같은 규칙). ClassRef 키의 Base·Soft 키의 기대 타입은
@@ -483,6 +494,32 @@ struct RuntimeFieldOps {
     // 생성 코드는 `ROCKS_PROPERTY(Apply = "Method")` 필드마다, 없으면 nullptr). setter 없는
     // 되쓰기(Interactive 취소·undo)가 값을 놓은 뒤 부른다(setter 경유 쓰기는 setter가 부른다).
     void (*apply)(Object& object) noexcept = nullptr;
+    // 객체 밖 필드의 host 연산이다(Docs/Design/ExternalFieldStorage.ko.md XF-D1 — null이면 객체 안
+    // 필드). 있으면
+    // read·write·writeStaged·readStaged·encode·decode·path·storage·setter·getter·apply는 비어
+    // 있어야 하고(등록 InvalidArgument), 등록이 값 단위 칸을 엔진 dispatcher로 채운다. 가리키는
+    // 표와 그 context의 수명은 host가 이 함수표의 revision이 retire될 때까지 지킨다(module lease와
+    // 같은 규칙 — 등록은 표를 복사하지 않는다).
+    const RuntimeExternalFieldOps* external = nullptr;
+
+    // 칸을 이 함수표를 self로 넘겨 부른다(칸이 비었으면 InvalidArgument — 호출자 편의).
+    Result<void> Read(ObjectRegistry& registry, const ObjectAccessContext& access,
+                      ObjectHandle handle, FieldValue& out) const noexcept {
+        return read ? read(*this, registry, access, handle, out)
+                    : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Result<void> WriteStaged(ConstructionContext& construction, ObjectHandle handle,
+                             const FieldValue& value) const noexcept {
+        return writeStaged ? writeStaged(*this, construction, handle, value)
+                           : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Result<void> ReadStaged(ConstructionContext& construction, ObjectHandle handle,
+                            FieldValue& out) const noexcept {
+        return readStaged ? readStaged(*this, construction, handle, out)
+                          : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
 };
 
 // 리플렉션 enum 등록의 실행 정보다(TypeRegistry::RegisterEnum). nativeType은 NativeTypeKey<E>()이며
@@ -696,6 +733,77 @@ struct RuntimeParameterOps {
     Result<void> (*read)(const void* slot, FieldValue& value) noexcept = nullptr;
 };
 
+namespace detail {
+// 상자 진입 함수다(정의와 계약은 Object/DetachedPath.h — 같은 별칭의 재선언).
+using DetachedPathFunction = Result<void> (*)(PathCursor& cursor, void* value) noexcept;
+} // namespace detail
+
+// 객체 밖 필드 연산의 대상이다(Docs/Design/ExternalFieldStorage.ko.md XF-D3). 세 모드 중 하나다:
+// 게시(registry·access·handle — 게시된 객체), staged(construction·handle — 공개 전 객체의 로드·
+// override·spawn 값), raw(handle null — 클래스 기본값 레코드, host는 클래스 초기값을 준다).
+struct ExternalFieldTarget {
+    ObjectRegistry* registry = nullptr;
+    const ObjectAccessContext* access = nullptr;
+    ConstructionContext* construction = nullptr;
+    ObjectHandle handle{};
+};
+
+// 준비한 객체 밖 쓰기다(XF-D13 — prepareStore가 채우고 commitStore·discardStore가 해석한다). 엔진이
+// 소유하는 고정 저장소이며 내용은 host만 안다. 상한을 넘는 준비는 host가 자기 할당을 가리킨다.
+inline constexpr usize PreparedExternalStoreBytes = 64;
+
+struct PreparedExternalStore {
+    alignas(16) uint8 bytes[PreparedExternalStoreBytes] = {};
+};
+
+// 객체 밖 필드(VM instance 저장소 등)의 host 연산이다(Docs/Design/ExternalFieldStorage.ko.md XF-D2·
+// XF-D3·XF-D13). 엔진은 값의 주소를 보지 않고 필드 형식의 엔진 값(상자)으로만 주고받는다. 상자는
+// slot->value로 만들고 소멸한다. 콜백은 noexcept이고 Registry 잠금 밖에서 불린다 — load·
+// prepareStore는 읽기 Borrow(또는 staged 접근)·encode 고정 아래, commitStore는 쓰기 Borrow 또는
+// 묶음 게시 안이다. 그 객체의 Registry 쓰기 재진입은 Busy다.
+//
+// slot: 상자 형식 연산(값 ops + FieldValue 변환 — 함수 칸과 같다, FunctionReflection FD9). 단일 값
+//   필드는 read·write가 있고 aggregate(struct·배열·Map·Set·Optional<값 struct>)는 둘 다 null이다.
+// enter: 상자 아래 경로(struct 멤버·원소)로 들어가는 함수다. aggregate 필드에 필수.
+// encodeValue·decodeValue: 상자 값의 wire codec이다(encode는 wire tag를 돌려준다).
+// load: target의 값을 box(slot->value로 만든 기본 값)에 넣는다. 실패하면 box는 정해지지 않는다.
+// prepareStore: box 값을 host 표현으로 바꿀 준비를 prepared에 한다(할당·검사 — 실패할 수 있다).
+// commitStore: 준비한 값을 넣는다(교환 — 실패하지 않는다). discardStore: 넣지 않은 준비를 버린다.
+//   성공한 prepareStore 하나에는 commitStore 또는 discardStore가 정확히 한 번 불리고, 둘 다
+//   prepared가 가리키는 host 할당을 거둔다(상한을 넘는 준비).
+struct RuntimeExternalFieldOps {
+    const void* context = nullptr;
+    const RuntimeParameterOps* slot = nullptr;
+    detail::DetachedPathFunction enter = nullptr;
+    Result<uint32> (*encodeValue)(const RuntimeExternalFieldOps& self, const void* box,
+                                  ArchiveWriter& payload,
+                                  FieldEncodeContext& context) noexcept = nullptr;
+    Result<void> (*decodeValue)(const RuntimeExternalFieldOps& self, void* box,
+                                const FieldView& field,
+                                FieldDecodeContext& context) noexcept = nullptr;
+    Result<void> (*load)(const RuntimeExternalFieldOps& self, const ExternalFieldTarget& target,
+                         void* box) noexcept = nullptr;
+    Result<void> (*prepareStore)(const RuntimeExternalFieldOps& self,
+                                 const ExternalFieldTarget& target, void* box,
+                                 PreparedExternalStore& prepared) noexcept = nullptr;
+    void (*commitStore)(const RuntimeExternalFieldOps& self,
+                        PreparedExternalStore& prepared) noexcept = nullptr;
+    void (*discardStore)(const RuntimeExternalFieldOps& self,
+                         PreparedExternalStore& prepared) noexcept = nullptr;
+};
+
+// 객체 밖 필드를 가진 클래스의 instance 수명 hook이다(Docs/Design/ExternalFieldStorage.ko.md
+// XF-D6). attach는 native 생성자 직후(선언 subobject·기본값·decode보다 먼저) host 저장소를 만들고
+// 초기값을 채운다 — 실패하면 그 생성이 실패한다. release는 attach가 성공한 객체의 소멸 직전에
+// 정확히 1회 불린다. context(host 문맥)는 그 Registry보다 오래 산다(종료의 회수가 release를
+// 부른다).
+struct RuntimeExternalInstanceOps {
+    const void* context = nullptr;
+    Result<void> (*attach)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
+                           Object& object) noexcept = nullptr;
+    void (*release)(const RuntimeExternalInstanceOps& self, ObjectHandle handle) noexcept = nullptr;
+};
+
 // 리플렉션 함수 하나의 생성 연산이다(UE 생성 exec thunk·Parms 대응 — Docs/Design/
 // FunctionReflection.ko.md FD7). construct는 호출 frame(FunctionSchema::frameSize·frameAlignment의
 // 빈 저장소)에 모든 칸을 기본값으로 만들고(할당 실패면 만든 칸을 되돌린다), destroy는 소멸한다.
@@ -899,6 +1007,10 @@ struct RuntimeTypeOps {
     };
 
     EditHookOps editHooks{};
+    // 객체 밖 필드의 instance 수명 hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). 필드
+    // 표에 객체 밖 필드가 있는 구체 클래스는 attach·release가 둘 다 있어야 하고, 없는 클래스는 비어
+    // 있어야 한다(등록 InvalidArgument).
+    RuntimeExternalInstanceOps externalInstance{};
 };
 
 // noexcept T(Allocator&)가 있으면 registry allocator를 주입하고, 없으면 noexcept T()를 사용한다.
