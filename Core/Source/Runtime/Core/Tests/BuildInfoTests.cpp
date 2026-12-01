@@ -6,14 +6,37 @@ namespace build_info_tests_file {
 
 // 빌드가 이 시험 실행 파일에 주입한 두 값이 비어 있지 않고 서로 다르며, 부를 때마다 같아야 한다.
 TEST(BuildInfo_InjectedValuesAreDistinctAndStable) {
-    const Sha256Digest zero{};
-    const Sha256Digest fingerprint = build::ToolchainFingerprint();
-    const Sha256Digest id = build::ToolBuildId();
+    const BuildFingerprint zero{};
+    const BuildFingerprint fingerprint = build::ToolchainFingerprint();
+    const BuildFingerprint id = build::ToolBuildId();
     CHECK(fingerprint != zero);
     CHECK(id != zero);
     CHECK(fingerprint != id);
     CHECK(build::ToolchainFingerprint() == fingerprint);
     CHECK(build::ToolBuildId() == id);
+}
+
+// 빌드 지문 16진수 왕복(소문자 쓰기, 대소문자 무관 읽기)과 길이·문자 오류다(CH9).
+TEST(BuildInfo_FingerprintHexRoundTrip) {
+    const BuildFingerprint fingerprint = build::ToolchainFingerprint();
+    char hex[BuildFingerprint::HexBytes + 1];
+    fingerprint.ToHex(hex);
+    auto parsed = BuildFingerprint::ParseHex(StringView(hex, BuildFingerprint::HexBytes));
+    REQUIRE(parsed);
+    CHECK(parsed.Value() == fingerprint);
+    for (usize index = 0; index < BuildFingerprint::HexBytes; ++index) {
+        hex[index] = hex[index] >= 'a' && hex[index] <= 'f' ? static_cast<char>(hex[index] - 32)
+                                                            : hex[index];
+    }
+
+    auto upper = BuildFingerprint::ParseHex(StringView(hex, BuildFingerprint::HexBytes));
+    REQUIRE(upper);
+    CHECK(upper.Value() == fingerprint);
+    CHECK(BuildFingerprint::ParseHex(StringView(hex, BuildFingerprint::HexBytes - 1)).Error() ==
+          ErrorCode::InvalidArgument);
+    hex[0] = 'x';
+    CHECK(BuildFingerprint::ParseHex(StringView(hex, BuildFingerprint::HexBytes)).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 // 시험 실행 파일은 Program 타깃이다(Docs/Design/BuildTargets 3.2절 BS2a). 빌드 정보 TU가 타깃

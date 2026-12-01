@@ -8,6 +8,7 @@
 #include <Core/Build/BuildInfo.h>
 #include <Core/Text/StringBuilder.h>
 #include <DeterministicMath/DeterministicMath.h>
+#include <Platform/Memory.h>
 #include <Platform/Math/GenericPlatformMath.h>
 
 // 에셋 너겟 키 기록이다(Docs/Design/AssetSystem 9.1절 결정 2–4).
@@ -181,18 +182,32 @@ void NuggetKeyWriter::WriteGuid(Guid value) noexcept {
     Emit(bytes);
 }
 
-void NuggetKeyWriter::WriteDigest(const Sha256Digest& value) noexcept {
+static_assert(Sha256Digest::Bytes == 32 && BuildFingerprint::Bytes == 32,
+              "nugget key digest fields are 32 bytes");
+
+void NuggetKeyWriter::WriteDigestBytes(const uint8 (&bytes)[32]) noexcept {
     if (trace_ != nullptr) {
-        char hex[Sha256Digest::HexBytes + 1];
+        // 16진수 표기는 32 byte 값 타입의 ToHex를 그대로 쓴다(해시·지문 표기가 같다).
+        BuildFingerprint value;
+        platform::MemoryCopy(value.bytes, bytes, BuildFingerprint::Bytes);
+        char hex[BuildFingerprint::HexBytes + 1];
         value.ToHex(hex);
-        char text[Sha256Digest::HexBytes + 8] = {};
+        char text[BuildFingerprint::HexBytes + 8] = {};
         FixedStringBuilder line{Span<char>(text)};
-        (void)line.TryAppendFormat("digest {}", StringView(hex, Sha256Digest::HexBytes));
+        (void)line.TryAppendFormat("digest {}", StringView(hex, BuildFingerprint::HexBytes));
         Note(line.View());
     }
 
     Tag(NuggetKeyTag::Digest);
-    Emit(value.bytes);
+    Emit(bytes);
+}
+
+void NuggetKeyWriter::WriteDigest(const Sha256Digest& value) noexcept {
+    WriteDigestBytes(value.bytes);
+}
+
+void NuggetKeyWriter::WriteBuildFingerprint(const BuildFingerprint& value) noexcept {
+    WriteDigestBytes(value.bytes);
 }
 
 void NuggetKeyWriter::WriteString(StringView value) noexcept {
@@ -358,7 +373,7 @@ void WriteNuggetKeyHeader(NuggetKeyWriter& writer, const NuggetProcessorId& proc
     writer.WriteGuid(processor.processor);
     writer.WriteGuid(processor.version);
     writer.WriteU32(deterministic::Version);
-    writer.WriteDigest(build::ToolchainFingerprint());
+    writer.WriteBuildFingerprint(build::ToolchainFingerprint());
 }
 
 void WriteNuggetEncoder(NuggetKeyWriter& writer, StringView name, StringView version,

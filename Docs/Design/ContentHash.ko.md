@@ -80,7 +80,7 @@
 | H0 | 해시 폴더 이동(2절 H0) | 빌드·format·policy, Sha256 시험 |
 | CH-B1 | 제3자 `Blake3`: 공식 C 구현을 릴리스 태그와 archive SHA-256으로 고정한다. 라이선스(CC0-1.0 / Apache-2.0 계열)와 `test_vectors/test_vectors.json`(`c/` 밖이라 `files`에 포함)을 manifest에 넣고, `Rocks.patch`(CH4 pragma, CH10 감지)와 `pragmaDirectives`·`globalState`를 기록한다. 대상 매트릭스: Windows X64·Arm64, Android Arm64·X64, Mac Arm64(Mac은 미빌드라 확인은 그 플랫폼 빌드 때) | 공식 벡터 전체(길이 0–102,400, chunk 경계), 커널별 대조(시험 hook mask). 이 CPU에 없는 커널(예: AVX-512)은 건너뛰었다고 진단을 남긴다. 처리량을 작은 입력(64 B·1 KiB)과 큰 입력(1 MiB·22 MB)에서 Debug·Release로 재고, SHA-256 HW와 비교해 기록한다 |
 | CH-B2a | Core `ContentHash`·`SeededHash<ContentHash>`, 모듈 `ContentHashing`(`ContentHasher`·`HashFileContent`·`Blake3Hasher`·`ActiveKernelName`, 커널 선택·자가 시험), 처리량 도구 `Programs/ContentHashBench`(4.1절). CH-B1과 한 커밋이다(B1 시험이 이 모듈을 쓴다) | API 시험, B1 완료 기준 |
-| CH-B2b | Core `BuildFingerprint`(CH9) — `ToolchainFingerprint`·`ToolBuildId`와 Rocks.Build 생성 코드, 그 값을 기록하는 곳의 타입 | 빌드 정보 시험, 생성 코드 |
+| CH-B2b(완료 2026-12-02) | Core `BuildFingerprint`(CH9) — `ToolchainFingerprint`·`ToolBuildId`와 Rocks.Build 생성 코드, 그 값을 기록하는 곳의 타입 | 빌드 정보 시험, 생성 코드 |
 | CH-B2c | 리플렉션이 `ContentHash`도 반사한다(CH13의 타입 분기와 MetaCompiler 형식 표에 더함). `Sha256Digest` 반사 제거는 모든 필드가 바뀌는 CH-B3a에서 한다 | 리플렉션 왕복, MetaCompiler 형식 표·시험 |
 | CH-B3a | 일괄 A: 3절 모든 영역의 타입·이름 교체(출력 byte 동일), UE 플러그인 포함 | 전체 빌드·영역 시험(골든 변화 없음) |
 | CH-B3b | 일괄 B: `ContentHasher`를 BLAKE3로 바꾸고, 형식 버전·골든·manifest `blake3`(CH11) 갱신 | 영역 시험, 형식 버전 시험(옛 버전 `UnsupportedVersion`) |
@@ -109,6 +109,7 @@
   - 자가 시험은 실제 커널이 통과하고, 틀린 커널(hash_many·xof 각각)은 그 bit만 꺼지는지 본다.
   - 그 밖에 커널 이름 우선순위, Reset·복사·빈 입력을 본다.
   - `ContentHasher`는 일괄 A 동안 SHA-256과 byte가 같은지 보고, `HashFileContent`는 조각·읽던 위치·빈 파일·빈 buffer를 본다. Core `ContentHashTests`는 16진수 왕복·`SeededHash`를 본다.
+- **빌드 지문(CH-B2b).** `BuildFingerprint`(`Core/Build/BuildFingerprint.h`, `ToHex`·`ParseHex`·`==`)다. Rocks.Build 생성 TU(BuildInfo 4)가 이 타입을 돌려준다. 값은 계속 SHA-256이고 일괄 B에서도 바뀌지 않는다(CH9). 기록하는 곳은 타입만 바꾸고 byte는 같다: 너겟 키 `NuggetKeyWriter::WriteBuildFingerprint`(Digest 표지 + 32 byte, 추적 표기도 `digest`), AssetIndex 캐시 header, 셰이더 워커 요청 머리 `toolchain`, Trace header build id.
 - **처리량.** `Programs/ContentHashBench`(Release)는 64 B·1 KiB·1 MiB·22 MB에서 BLAKE3(지금 커널)와 Core SHA-256(SHA 확장 HW 커널)을 잰다. 결과는 4.2절에 적는다.
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)

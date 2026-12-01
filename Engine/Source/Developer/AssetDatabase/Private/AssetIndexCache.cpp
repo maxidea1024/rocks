@@ -53,6 +53,15 @@ bool ReadDigest(ByteReader& reader, Sha256Digest& out) noexcept {
     return reader.ReadInto(Span<uint8>(out.bytes, DigestBytes));
 }
 
+// 도구 빌드 ID(빌드 지문 — 32 byte, 해시와 같은 칸 크기)다.
+void WriteFingerprint(ByteWriter& writer, const BuildFingerprint& fingerprint) noexcept {
+    writer.WriteBytes(Span<const uint8>(fingerprint.bytes, BuildFingerprint::Bytes));
+}
+
+bool ReadFingerprint(ByteReader& reader, BuildFingerprint& out) noexcept {
+    return reader.ReadInto(Span<uint8>(out.bytes, BuildFingerprint::Bytes));
+}
+
 void WriteText(ByteWriter& writer, StringView text) noexcept {
     writer.WriteU32LE(static_cast<uint32>(text.ByteCount()));
     writer.WriteBytes(
@@ -308,7 +317,7 @@ AssetIndexCache::AssetIndexCache(Allocator& allocator) noexcept
 Result<bool> AssetIndexCache::Parse(Span<const uint8> bytes,
                                     const AssetIndexCacheKey& key) noexcept {
     entries_.Clear();
-    toolBuildId_ = Sha256Digest{};
+    toolBuildId_ = BuildFingerprint{};
     auto empty = [&]() noexcept {
         entries_.Clear();
         return Result<bool>::Success(false);
@@ -335,7 +344,7 @@ Result<bool> AssetIndexCache::Parse(Span<const uint8> bytes,
 
     (void)ReadDigest(reader, stored.customVersions);
     (void)ReadDigest(reader, stored.roots);
-    (void)ReadDigest(reader, toolBuildId_);
+    (void)ReadFingerprint(reader, toolBuildId_);
     const uint32 count = reader.ReadU32LE();
     const uint64 bodyBytes = reader.ReadU64LE();
     Sha256Digest bodyDigest;
@@ -500,7 +509,7 @@ Result<void> EncodeAssetIndexCache(const AssetIndex& index, const AssetIndexCach
     writer.WriteZeros(ReservedBytes);
     WriteDigest(writer, key.customVersions);
     WriteDigest(writer, key.roots);
-    WriteDigest(writer, build::ToolBuildId());
+    WriteFingerprint(writer, build::ToolBuildId());
     writer.WriteU32LE(static_cast<uint32>(entries.Size()));
     const usize bodyBytesAt = out.Size();
     writer.WriteU64LE(0);

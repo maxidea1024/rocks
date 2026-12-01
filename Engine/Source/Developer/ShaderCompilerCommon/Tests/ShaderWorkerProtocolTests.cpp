@@ -1,6 +1,7 @@
 #include <Core/Build/BuildInfo.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <DeterministicMath/DeterministicMath.h>
+#include <Platform/Memory.h>
 #include <ShaderCompilerCommon/ShaderFormatBackend.h>
 #include <ShaderCompilerCommon/ShaderWorkerProtocol.h>
 #include <TestSupport/Test.h>
@@ -34,7 +35,7 @@ void FillRequest(ShaderWorkerRequest& request) noexcept {
     Allocator& allocator = ProtocolAllocator();
     request.kind = ShaderWorkerRequestKind::Compile;
     request.header.toolTable = Seeded(1);
-    request.header.toolchain = Seeded(2);
+    platform::MemoryCopy(request.header.toolchain.bytes, Seeded(2).bytes, BuildFingerprint::Bytes);
     request.header.mathVersion = 7;
     ShaderWorkerProcessorVersion processor;
     memcpy(processor.formatId, "D3D12_SM6", 10);
@@ -84,7 +85,9 @@ TEST(ShaderWorkerProtocol_RequestRoundTrips) {
     ShaderWorkerRequest back(ProtocolAllocator());
     REQUIRE(DecodeShaderWorkerRequest(bytes.View(), back));
     CHECK(back.kind == ShaderWorkerRequestKind::Compile);
-    CHECK(back.header.toolTable == Seeded(1) && back.header.toolchain == Seeded(2) &&
+    CHECK(back.header.toolTable == Seeded(1) &&
+          platform::MemoryEquals(back.header.toolchain.bytes, Seeded(2).bytes,
+                                 BuildFingerprint::Bytes) &&
           back.header.mathVersion == 7);
     REQUIRE(back.header.processors.Size() == 1);
     CHECK(strcmp(back.header.processors[0].formatId, "D3D12_SM6") == 0 &&
