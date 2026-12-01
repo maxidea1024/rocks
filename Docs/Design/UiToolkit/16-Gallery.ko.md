@@ -33,7 +33,7 @@ UiDemo가 보여 주는 UI 갤러리의 페이지 구성이다(9.1절 UW4의 상
 | Icons | "Icons" | 등록한 SVG 아이콘 전부를 16·20·32 px로 키 문자열과 함께 보이고 tint(Foreground·Primary·Warning)를 바꿔 본다(17.4절). UE 탭은 엔진 아이콘 폴더 PNG 목록이지만 Rocks는 자체 제작 SVG 세트를 보인다 | UW4s |
 | Outliner | (UE 에디터 "Outliner" 탭 — 갤러리에는 없음) | 견본 UE `SSceneOutliner` 액터 보기(26.11절): 검색·설정·열 머리(눈·Item Label·Type)·트리·바닥 줄, 제자리 이름 편집, 문맥 메뉴, F2·Delete | UW4w10 |
 | Content Browser | (UE 에디터 "Content Browser" — 갤러리에는 없음) | 견본 UE `SContentBrowser`(26.12절): 도구 막대(Add·Import·Save All·뒤로·앞으로·경로·Settings), 폴더 트리 | 자산 보기(타일·목록 + 열 머리, Filters·검색, 바닥 줄), 이름 편집·문맥 메뉴 | UW4w11 |
-| Drag & Drop | (없음 — Rocks 추가) | 드래그·드롭 틀(9.1절 UW4g)의 견본: 목록 행 → drop 칸(형식이 맞으면 받음·안 맞으면 거부 표시), 같은 목록 안 순서 바꾸기(끼워 넣을 자리 표시), 커서 옆 장식(아이콘 + "Move"/"Copy" 문구, Ctrl로 복사 전환), 문턱(5 px) 전 놓기 = 클릭, Escape 취소, 창 밖 놓기 취소, 받은 결과 레이블 | UW4g |
+| Drag & Drop | (없음 — Rocks 추가) | 드래그·드롭 틀(9.1절 UW4g)의 견본: 목록 행 → drop 칸(형식이 맞으면 받음·안 맞으면 거부 표시), 같은 목록 안 순서 바꾸기(끼워 넣을 자리 표시), 커서 옆 장식(아이콘 + "Move"/"Copy" 문구, Ctrl로 복사 전환), 문턱(5 px) 전 놓기 = 클릭, Escape 취소, 놓을 곳 밖·창 밖 놓기는 아무것도 바꾸지 않음(받지 않음), 목록 키보드 대안 Alt+위·아래, 받은 결과 레이블(29.6절) | UW4g |
 | Editor Parts | (없음 — Rocks 추가) | 16.7절 | UW4d1–UW4d3, 그 뒤 |
 | Game UI | (없음 — Rocks 추가) | Widget 층 전용 부품과 UiScreens(16.10절): 화면 스택·대기열·전환·탭 목록, 입력 장치별 보이기, safe zone, 캐러셀 점 막대, 동적 항목 상자(원형 배치), UserWidget 애니메이션, MVVM 바인딩. 에디터 우선이라 맨 뒤에 두되 무엇이 있는지 알 수 있게 한다. 월드 위젯은 3D 장면이 필요해 갤러리에서 빼고 WorldWidgetSelfTest를 가리킨다 | UW4a2 |
 

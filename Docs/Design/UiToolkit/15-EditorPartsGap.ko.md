@@ -152,7 +152,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 
 | UE 클래스 (파일) | 에디터 용도 | Rocks |
 |---|---|---|
-| `FDragDropOperation`·`FReply::DetectDrag`·`OnDragEnter/Over/Leave/Drop` (`SC/Input/DragAndDrop.h`) | 모든 drag·drop의 기반 | **없음**. 스펙 3.10절(`DragOperation`, `EventReply::DetectDrag`)에 계약만 있다. `Element`에 drag 감지와 drop 대상 가상 함수가 없다. `DockManager` 탭 drag는 내부 전용이다 |
+| `FDragDropOperation`·`FReply::DetectDrag`·`OnDragEnter/Over/Leave/Drop` (`SC/Input/DragAndDrop.h`) | 모든 drag·drop의 기반 | UW4g(29장): `DragOperation`·`PointerReply::detectDrag`·`beginDrag`, Element `OnDragDetected`·`OnDragEnter/Over/Leave`·`OnDrop`, Application 라우팅·창 없는 장식. `DockManager` 탭 drag는 내부 전용 그대로(멀티 창 끌기 후속) |
 | `FDecoratedDragDropOp` (`Editor/UnrealEd/Public/DragAndDrop/DecoratedDragDropOp.h`) | 커서 옆 장식(아이콘 + "Move/Copy" 문구) | **없음**. OS 창 쪽 `PlatformWindow::DragImage`(Win64)는 있다 |
 | `FAssetDragDropOp`·Actor·Class drag op (`.../DragAndDrop/AssetDragDropOp.h` 등) | Content Browser → viewport·디테일, Outliner 부모 바꾸기 | **없음** |
 | `SDropTarget`·`SAssetDropTarget` (`EW/`) | 자산 drop 받는 칸(디테일 객체 행) | **없음** |
@@ -185,7 +185,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 | 명령·단축키 | `TCommands<T>`(binding context, 부모 context), `FUICommandInfo`(아이콘, `EUserInterfaceActionType` Button·ToggleButton·RadioButton·Check), `FUICommandList::Append`, `FInputChord::GetInputText`, 충돌 검사, `FGenericCommands` | id·레이블·설명·chord 2개, delegate 4개, scope별 목록과 전역 목록, 재지정 저장 | 아이콘, 동작 형식, **context 계층**(같은 chord를 편집기마다 다르게), 목록 합치기(Append), chord 충돌 검사(`Commands.cpp`는 id 중복만 거부), chord 표시 문자열, 공용 명령 세트, 단축키 편집 화면 |
 | 탭 배치 | `FTabManager::FLayout`·`FArea`·`FStack`, `FLayoutSaveRestore`(ini·버전), `FWorkspaceItem` 그룹 → Window 메뉴, `STabDrawer` sidebar, `FLayoutExtender`, 자산 편집기별 tab manager | `DockManager` JSON 저장·복원(버전), 생성기·그룹·listed | 코드로 쓰는 기본 배치 선언(`NewLayout()->AddArea()->Split()` 같은 빌더 — 지금은 `Dock()`을 차례로 부른다), 파일 서비스, sidebar, 확장 지점, 탭 메뉴·아이콘, 편집기별 tab manager 수명 |
 | 창·modal | `SWindow`, `AddModalWindow`, popup 창, `SCustomDialog` | 호스트 + `PlatformWindow`. 떠 있는 탭은 `SetOnExternalDrop`로 호스트에 넘긴다 | UI 쪽 창 추상, modal stack(다른 창 입력 막기), 대화상자 부품 |
-| 드래그·드롭 | `FDragDropOperation` 형식 ID, `DetectDrag`, drag·drop 이벤트, 장식 창, cursor 질의 | 없다(스펙 계약만) | 틀 전체: Element 가상 함수, Application 라우팅, 장식(`DragImage` 활용), 형식 있는 payload(자산·객체·탭·명령), OS 파일 drop |
+| 드래그·드롭 | `FDragDropOperation` 형식 ID, `DetectDrag`, drag·drop 이벤트, 장식 창, cursor 질의 | UW4g 틀(29장 — 창 없는 장식만) | 틀 전체: Element 가상 함수, Application 라우팅, 장식(`DragImage` 활용), 형식 있는 payload(자산·객체·탭·명령), OS 파일 drop |
 | 알림 관리자 | `FSlateNotificationManager`, `FNotificationInfo`(진행 상태, 버튼, hyperlink, 사라지는 시간), `SNotificationList` | 없다 | 관리자, toast Element, 진행·취소 연결(ProgressReporting 설계와 맞물림) |
 | 속성 handle | `IPropertyHandle`(`PE/Public/PropertyHandle.h`): 형식별 Get·Set, 텍스트 왕복, 여러 객체(값이 다름), `NotifyPreChange`·`NotifyPostChange`, 배열·Map handle, 기본값 비교·되돌리기, 메타데이터 조회 | Core `PropertyPath`(경로 읽기·쓰기, 배열 편집)와 `displayName`·`category`가 있다. 편집 메타데이터 CU1(`ClampMin`·`UIMin`·`EditCondition` 등)은 Core 헤더에서 찾지 못했다 — 미구현으로 본다 | `FieldHandle`(스펙 6절): 여러 객체, 변경 통지, 기본값, 메타데이터. CU1·CU4·CU6이 먼저다 |
 | 디테일 사용자 정의 | `IDetailCustomization`·`IPropertyTypeCustomization`·`IDetailLayoutBuilder`·`IDetailCategoryBuilder`·`FDetailWidgetRow`·`IDetailChildrenBuilder`·`IPropertyRowGenerator`(헤드리스) | 없다 | 클래스별·형식별 등록, 행 builder, 이름·값 위젯 칸, 헤드리스 행 생성기 |

@@ -45,7 +45,7 @@ UE와 다르게 정한 것:
 
 - 범위: 끌기 사건 라우팅도 `RoutePointerWithin`·`RouteKeyWithin`의 scope를 지킨다(scope 밖 요소는 경로에 넣지 않는다).
 - 감지: 누름(Down)을 처리한 reply가 `detectDrag`면 그 (user·pointer)에 감지 상태(요소 약한 참조·시작 위치·버튼)를 둔다. 끌기 중인 사용자에게는 감지를 두지 않는다(UE 5695행). 같은 포인터의 이동이 문턱을 엄격히 넘으면(`>`) 라우팅보다 먼저 감지 상태를 지우고 그 요소에 직접 `OnDragDetected`를 부른다(UE 5705–5728행). `beginDrag`가 있으면 그 이동으로 끌기를 시작하고(그 이동은 captor에 가지 않는다), 없으면 그 이동을 평소대로 라우팅한다. 감지 상태는 감지 버튼의 놓음, 입력 끊김(OS capture 상실 → `CancelPointers`, 초점 상실 → `ResetInput`), 감지 요소 분리, 그리고 다른 요소가 그 포인터 capture를 가져갈 때 지운다 — 감지 요소 자신의 UI capture 변화는 지우지 않는다(UE와 같다). 그래서 터치 팬(`TouchPan` 5 px)이 터치 감지(10 px)보다 먼저 capture를 가져가면 팬이 이긴다(목록 터치 끌기는 길게 누름 후속).
-- 시작: 그 포인터 capture를 풀고(`OnPointerCaptureLost`), `ClearHover(user)`(hover 경로에 Leave — UE 3455행과 같다)·툴팁 닫기, 장식을 만들어 붙이고(29.4), 지금 포인터 아래 경로에 `OnDragEnter`(바깥에서 안쪽 순)를 보낸 뒤 첫 `OnDragOver`. 사용자에 이미 끌기가 있으면 새 연산은 버린다(경고 로그 — UE는 check).
+- 시작: 그 포인터 capture를 풀고(`OnPointerCaptureLost`), `ClearHover(user)`(hover 경로에 Leave — UE 3455행과 같다)·툴팁 닫기, 지금 포인터 아래 경로에 `OnDragEnter`(바깥에서 안쪽 순)와 첫 `OnDragOver`를 보낸 뒤 장식을 만들어 붙인다(29.4 — 루트를 감싸면 hit grid가 다음 그리기까지 무효라 경로를 먼저 구한다). 사용자에 이미 끌기가 있으면 새 연산은 버린다(경고 로그 — UE는 check).
 - 이동: 끌기 포인터의 이동마다 hit 경로를 새로 구해 전 경로와 비교한다 — 빠진 요소에 `OnDragLeave`(안쪽부터), 새 요소에 `OnDragEnter`(바깥부터). 그다음 경로를 안쪽부터 `OnDragOver`로 bubble해 `Unhandled`가 아닌 요소에서 멈춘다(그 결과가 커서 규칙 29.1). 연산 `OnDragged`, 장식 위치 갱신. 끌기 동안 hover·툴팁은 갱신하지 않는다. 창 hit grid가 무효인 프레임(장식을 막 붙인 프레임 등)에는 경로를 갱신하지 않는다(빈 경로로 보고 Leave를 보내지 않는다).
 - 수정키: 끌기 중 수정키 키 사건(누름·놓음)은 키 라우팅보다 먼저 지금 위치로 `OnDragOver`·커서를 다시 평가한다(Ctrl 복사 전환이 바로 보이게). 그 키 사건은 평소대로도 라우팅한다.
 - 창 밖: OS가 버튼을 누른 동안 capture를 유지하므로(Win64 — `Win64Window.cpp` 1622–1637) 창 밖 이동·놓음도 온다. 창 밖 위치의 경로는 비고(Leave), 창 MouseLeave(`InputAdapter` → `ClearHover`)는 끌기 중에 취소가 아니라 경로를 비우는 것(Leave)뿐이다. 창 밖 놓음은 `NotHandled`다.
@@ -105,4 +105,5 @@ UE와 다르게 정한 것:
 
 - **UW4g1 틀**: UiCore 형식·Element 가상 함수·PointerReply, Application 감지·시작·이동·놓기·취소·재진입, 장식 층, 시험.
 - **UW4g2 견본**: `DragDecorator`, 갤러리 Drag & Drop 탭, 테마 막대 끌기(25.7절), self-test 236–241.
+- 진행(2026-12-02): UW4g1(이 커밋 — UiCore `DragOperation`·`DragEvent`·`DragOverReply`·`DragEndReason`·`PointerReply::detectDrag`·`beginDrag`·Element 가상 함수·`PopupRequest::dismissible`·`TouchDragThreshold`, UiFramework `ApplicationDragDrop.cpp`(감지·시작·경로·놓기·취소·재진입·장식 층), 툴팁과 공용 루트 감싸기 `WrapRootForPopup`·`ReleaseIdleRootHost`, 시험 `DragDropTests.cpp` 12개). 다음 UW4g2.
 - 리뷰어 한 명이 UW4g 끝에 교차 검증한다. 사람 확인(끌기 느낌·장식 위치·커서)은 끝에 모아서 묻는다.

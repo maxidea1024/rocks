@@ -194,7 +194,7 @@ UE `FSlateApplication`의 라우팅 정책 4종(직접·최하위·tunnel(루트
 
 | 기능 | Rocks | UE 5.8 근거 | 계약 |
 |---|---|---|---|
-| drag 감지 | `EventReply::DetectDrag` | `SlateUser.cpp:1220-1237`, `SlateApplication.cpp:994-1002` | pointer별 감지 상태. 기본 거리는 1 mm 환산이며 최소값은 데스크톱 5 px, 그 외 10 px. 초과 시 drag 감지 이벤트 |
+| drag 감지 | `PointerReply::detectDrag` | `SlateUser.cpp:1220-1237`, `SlateApplication.cpp:994-1002` | pointer별 감지 상태. UE 기본 거리는 1 mm 환산이며 최소값은 데스크톱 5 px, 그 외 10 px. Rocks는 입력 종류별 논리 px(마우스·펜 5, 터치 10 — 29.1절). 초과 시 drag 감지 이벤트(29장) |
 | drag/drop | `DragOperation` | `SlateCore/Public/Input/DragAndDrop.h:19-120` | drop·drag 중·cursor 질의, 장식 창 또는 창 없는 장식, 형식 ID |
 | tooltip | `ui::User` tooltip 상태 | `SlateUser.cpp:52-61, 1315-1455` | 소환 지연 0.15초, 등장 0.1초(UE 기본값). 대화형 tooltip 지원 |
 | menu | `MenuStack` | `MenuStack.h:72`, `PopupMethodReply.h:8-14` | 새 OS 창 또는 현재 창 overlay 중 방식을 bubble 질의로 결정(UD4), 바깥 클릭·focus 상실·창 활성화 시 닫기 |
