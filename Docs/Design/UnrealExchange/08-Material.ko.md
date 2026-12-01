@@ -103,7 +103,7 @@ UX4a(UE 쪽 머티리얼 계열 추출, `FRocksMaterialExtractor`) 중 8.1·8.2�
        - BlendableLocation: `BL_SceneColorBeforeDOF` → `SceneColorBeforeDepthOfField`, `BL_SceneColorAfterDOF` → `SceneColorAfterDepthOfField`, `BL_TranslucencyAfterDOF` → `TranslucencyAfterDepthOfField`, `BL_SSRInput` → `ScreenSpaceReflectionInput`, 나머지는 접두를 뗀 이름이다.
        - "Rocks에 없는 값"은 `UnsupportedSetting`(detail = 행 번호)이고 키를 버려 Rocks 기본값이 남는다(10.6절 8번 `EnumMap`). 표에 없는 값은 지금처럼 `CorruptData`다.
      - **사용 대상(19.10절).** 표에서는 `Ignore`이고 변환이 덤프를 읽어 `Material.usage`를 정한다: `bUsedWithStaticMesh` 참 → `StaticMesh`(`StaticMeshVertexInputName`), 거짓이면 넣지 않는다(키가 없으면 UE 기본값 true — UMaterial 생성자). `bUsedWithSkeletalMesh`·`bUsedWithMorphTargets`는 옮기지 않는다 — skinned 정점 입력 이름을 RenderBase RB5가 아직 정하지 않았고, 쿠킹 유도(MaterialSystem 8.4절)가 그 머티리얼을 쓰는 스킨 메시에서 모으므로 선언이 없어도 쿠킹된다(이름이 생기면 옮긴다). `bUsedWithEditorCompositing`은 `Ignore`(다른 곳), 나머지 TODO 플래그는 `Unsupported`(기본 false)다.
-     - **미리보기.** `EditorPitch`·`EditorYaw`는 표에서 `Ignore`이고 변환이 `Material.preview.cameraPitch`·`cameraYaw`(EditorOnly)에 옮긴다. `PreviewMesh`는 그때까지 `Unsupported`(기본 null — 값이 있으면 경고)다(미리보기 메시 참조는 UX4b1b의 참조 연결과 함께 옮긴다).
+     - **미리보기.** `EditorPitch`·`EditorYaw`는 표에서 `Ignore`이고 변환이 `Material.preview.cameraPitch`·`cameraYaw`(EditorOnly)에 옮긴다. `PreviewMesh`는 UX4b1b2부터 임포터가 옮긴다(14번 UX4b1b2 4 — 설정 표 행은 `Ignore`).
      - **그래프 쪽 키.** `ShadingModel`·`ShadingModels`는 `Ignore`다(6번 그래프 번역이 `ShadingModel`을 읽는다).
      - **API.** `ExchangeMaterialSettings.h`(표·묶음 이름·행 번호 enum), 변환 `ExchangeMaterialSettingsInput{asset, substrate, registry, access}` → `TranslateExchangeMaterialSettings(input, traits, usage, preview, warnings, failure)`. 오류 규칙은 정적 메시와 같다(10.6절 8번 — 번역 `CorruptData`는 `InvalidSource`, `ImportJson` 진단 거부는 `InvalidSource` / `CorruptData`, 행 표 결함·writer·할당 오류는 코드 없이 그 오류).
      - **시험.** golden `M_Golden`(경고 없음, 결과 traits가 기본 `MaterialTraitsDesc`와 같음, usage = `StaticMesh`), 엔진 머티리얼 `DefaultLightFunctionMaterial`(GoldenBaked — 모르는 키 경고 없음, LightFunction·ViewDepth), 경로 편집 사본(enum 대응 전부, 묶음 하위 칸, `Flatten`, TODO 칸 경고, Rocks에 없는 값, ColoredTransmittance 두 프로젝트 설정, 사용 플래그, 미리보기, 모르는 키).
@@ -138,7 +138,14 @@ UX4a(UE 쪽 머티리얼 계열 추출, `FRocksMaterialExtractor`) 중 8.1·8.2�
        10. 끝에 `CanonicalizeGraphDocument`·`ValidateGraphDocument`를 부른다. 위반은 변환 결함이라 `InvalidSource` / `InvalidArgument`(detail = 첫 위반 GI 번호)다.
        11. 새 진단 코드(AssetDiagnosticCode 끝에 더함): `UntranslatedMaterialNode`, `ParameterDefaultConflict`, `ParameterKindConflict`, `ParameterIdCollision`.
        12. 시험: golden `M_Golden`(모든 노드 번역 — 노드·간선·출력·layout 대조, 결정적 id), `M_GoldenSubstrate`(FrontMaterial 연결 → 실패), 경로 편집으로 mask가 다른 간선(전체 출력에서 받음)·미연결 상수(명시 대응)·핀 이름 세 단계·`None` 순서 대응·짝 없는 연결·옛 출력 핀·Opacity 두 곳·domain 변환 다섯·ShadingModel·속성 집합·파라미터 맞춤(입력 있는 스위치 둘)·종류 충돌·id 충돌·번역 못 한 노드(닿음 = 실패, 안 닿음 = 빠짐, custom output·이름 있는 reroute 경유 도달)·TODO 상태 노드·모르는 속성.
-     - **UX4b1b2 — A2f 임포터 `unreal_material`.** 문서 읽기·참조 연결(텍스처 resolver, `PreviewMesh` — 7번)·`Material` 쓰기(그래프·layout·UX4b1a 설정)·재임포트, 명령·서비스 시험.
+     - **UX4b1b2 — A2f 임포터 `unreal_material`(착수 세부 — 개정 36).**
+       1. 임포터 `unreal_material`(`UnrealMaterialImporter` — id `6a4f1c3e-2b7d-4e95-9c18-d3a07b5e41f2`, 버전 1), 출력 `Material`, 고정 역할·blob 접두·태그 접두·옵션 타입은 텍스처와 같다(4.6절 1번). `ExchangeServiceKind`가 Material 클래스를 받고 `UnrealExchangeImporterSet`이 등록한다.
+       2. 옵션 `substrate`(bool — 묶음 `projectSettings.substrate`, 서비스가 모든 클래스에 대입하고 머티리얼만 쓴다 — 설정 번역의 ColoredTransmittance 경고, 8.8절 3번).
+       3. 순서: 문서 읽기(10.6절 6번 공통) → 설정 번역(UX4b1a — `substrate` 옵션) → 그래프 번역(UX4b1b1 — 노드 등록부는 임포트마다 `MaterialCookCatalog`(Registry Name pool)로 만든다, MaterialSystem 파일 임포터 `MaterialSourceImporter`와 같다) → 경고 전달 → 출력 `Material`에 traits·usage·preview·graph·layout을 쓴다 → 머티리얼 스키마 진단(`GraphReadView` — 파일 임포터와 같다): error가 있으면 `InvalidSource` / `InvalidArgument`(변환이 스키마를 어긴 결함), warning은 `MaterialTranslationWarning`이다.
+       4. `PreviewMesh`(7번 — 이제 옮긴다): 참조 `{objectPath}`를 옵션 `references`로 `preview.mesh`(`MaterialAssetReference` — expectedClass 없음)에 건다. 대상이 없으면 비운다. 설정 표의 `PreviewMesh` 행은 `Ignore`로 바꾸고 임포터가 덤프에서 직접 읽는다.
+       5. 재임포트: 모든 칸을 새 값으로 바꾼다(UE가 정본 — 텍스처·메시 교환 경로와 같다).
+       6. 실패는 변환 단계의 코드·detail 그대로 진단이다(`UntranslatedMaterialNode`·`UnsupportedSetting`·`ParameterKindConflict`·`CorruptBundle` 등).
+       7. 시험: 서비스 임포트(golden `M_Golden` 새 임포트 — graph 노드·traits·usage·태그, 재임포트 같은 id), 실패 진단(FrontMaterial 연결), 명령 `asset-import-unreal`이 Golden 묶음의 머티리얼을 만든다(기존 명령 시험의 생성 수는 머티리얼만큼 는다). `substrate` 옵션 대입.
      - **UX4b1b3 — 함수·컬렉션(MS6 뒤).** 9번 전부와 8번의 함수 쪽 값 맞춤, `FunctionCall` 번역.
      - **UX4b1b4 — 하위 그래프·정밀 판정.** `Composite`·`PinBase` → `Graph.Collapsed`(머티리얼 번역기의 하위 그래프 통과 뒤), 8의 잠정 판정을 UXR14로 교체. 결과 2·3번은 UX6b·UXR15다.
 
