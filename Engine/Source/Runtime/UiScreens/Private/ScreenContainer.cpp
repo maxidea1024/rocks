@@ -13,18 +13,26 @@ constexpr LogCategory LogUiScreens{"UiScreens"};
 
 } // namespace
 
-ScreenStack::ScreenStack(ObjectRegistry& objects, Application& app, uint32 userId) noexcept
-    : ScreenContainer(objects, app, userId, Order::Stack) {
+ScreenStack::ScreenStack(ObjectRegistry& objects, uint32 userId) noexcept
+    : ScreenContainer(objects, userId, Order::Stack) {
 }
 
-ScreenQueue::ScreenQueue(ObjectRegistry& objects, Application& app, uint32 userId) noexcept
-    : ScreenContainer(objects, app, userId, Order::Queue) {
+ScreenQueue::ScreenQueue(ObjectRegistry& objects, uint32 userId) noexcept
+    : ScreenContainer(objects, userId, Order::Queue) {
 }
 
-ScreenContainer::ScreenContainer(ObjectRegistry& objects, Application& app, uint32 userId,
-                                 Order order) noexcept
-    : Switcher(objects.ObjectAllocator()), objects_(objects), app_(app), userId_(userId),
-      order_(order), pools_(objects.ObjectAllocator()), pages_(objects.ObjectAllocator()) {
+ScreenContainer::ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order) noexcept
+    : Switcher(objects.ObjectAllocator()), objects_(objects), userId_(userId), order_(order),
+      pools_(objects.ObjectAllocator()), pages_(objects.ObjectAllocator()) {
+}
+
+void ScreenContainer::OnUiHostServicesChanged() noexcept {
+    // 떨어질 때(빈 묶음)는 앞 묶음을 둔다 — 소멸자가 그 대기열에 넣는다.
+    if (SharedPtr<UiHostServices> host = FindUiHostServicesRef()) {
+        teardownHost_ = Move(host);
+    }
+
+    Switcher::OnUiHostServicesChanged();
 }
 
 // 활성 화면의 OnDeactivated(사용자 hook)는 소멸자에서 부르지 않고 앱의 해체 대기열로 미룬다
@@ -43,8 +51,12 @@ ScreenContainer::~ScreenContainer() noexcept {
                 auto pinned = objects_.TryPin<Screen>(access, page.screen);
                 Result<void> queued =
                     pinned ? Result<void>::Success() : Result<void>::Failure(pinned.Error());
+                if (queued && !teardownHost_) {
+                    queued = Result<void>::Failure(ErrorCode::NotReady);
+                }
+
                 if (queued) {
-                    queued = app_.DeferTeardown(Delegate<void()>::CreateLambda(
+                    queued = teardownHost_->DeferTeardown(Delegate<void()>::CreateLambda(
                         [objects = &objects_, screen = Move(pinned.Value())]() noexcept {
                             auto live = objects->ResolveForWrite<Screen>(objects->OwnerAccess(),
                                                                          screen.Handle());
@@ -278,8 +290,10 @@ Result<void> ScreenContainer::Attach(ObjectHandle handle, WidgetPool* pool) noex
 
     const bool first = pages_.IsEmpty();
     if (first) {
-        previousFocus_ = WeakPtr<Element>(app_.GetFocus(userId_));
-        previousCause_ = app_.GetFocusCause(userId_);
+        // 붙지 않은 컨테이너는 되돌릴 초점이 없다(26.3절).
+        const Application* app = Application::Find(*this);
+        previousFocus_ = WeakPtr<Element>(app ? app->GetFocus(userId_) : SharedPtr<Element>{});
+        previousCause_ = app ? app->GetFocusCause(userId_) : FocusCause::Direct;
         lastCause_ = previousCause_;
     } else if (order_ == Order::Stack) {
         Deactivate(pages_[Top()]);
@@ -297,12 +311,13 @@ Result<void> ScreenContainer::Attach(ObjectHandle handle, WidgetPool* pool) noex
 
 void ScreenContainer::Deactivate(Page& page) noexcept {
     page.root->DismissHostedPopups();
-    auto focus = app_.GetFocus(userId_);
+    Application* app = Application::Find(*this);
+    auto focus = app ? app->GetFocus(userId_) : SharedPtr<Element>{};
     if (focus && focus->IsWithin(*page.root)) {
         page.focus = WeakPtr<Element>(focus);
-        page.focusCause = app_.GetFocusCause(userId_);
+        page.focusCause = app->GetFocusCause(userId_);
         lastCause_ = page.focusCause;
-        (void)app_.SetFocus(userId_, {});
+        (void)app->SetFocus(userId_, {});
     }
 
     auto screen = objects_.ResolveForWrite<Screen>(objects_.OwnerAccess(), page.screen);
@@ -336,10 +351,16 @@ bool ScreenContainer::FocusDesiredTarget() noexcept {
 }
 
 bool ScreenContainer::ApplyDesiredFocus(Page& page, const Screen& screen) noexcept {
+    // 붙지 않은 컨테이너는 초점을 줄 곳이 없다 — 붙은 뒤 FocusDesiredTarget이 다시 준다.
+    Application* app = Application::Find(*this);
+    if (!app) {
+        return false;
+    }
+
     if (screen.restoreFocus_) {
         auto focus = page.focus.Lock();
         if (focus && focus->IsWithin(*page.root) &&
-            app_.SetFocus(userId_, focus, page.focusCause)) {
+            app->SetFocus(userId_, focus, page.focusCause)) {
             return true;
         }
     }
@@ -348,13 +369,13 @@ bool ScreenContainer::ApplyDesiredFocus(Page& page, const Screen& screen) noexce
         auto widget = objects_.Resolve<Widget>(objects_.OwnerAccess(), screen.FocusTarget());
         if (widget) {
             auto focus = widget.Value().Get().Value()->CachedElement();
-            if (focus && focus->IsWithin(*page.root) && app_.SetFocus(userId_, focus, lastCause_)) {
+            if (focus && focus->IsWithin(*page.root) && app->SetFocus(userId_, focus, lastCause_)) {
                 return true;
             }
         }
     }
 
-    auto moved = app_.MoveFocusWithin(userId_, page.root, true, false, lastCause_);
+    auto moved = app->MoveFocusWithin(userId_, page.root, true, false, lastCause_);
     return moved && moved.Value();
 }
 
@@ -395,8 +416,9 @@ Result<void> ScreenContainer::RemoveScreen(ObjectHandle handle) noexcept {
                 Activate(pages_[Top()]);
             }
         } else {
-            if (auto previous = previousFocus_.Lock()) {
-                (void)app_.SetFocus(userId_, previous, previousCause_);
+            Application* app = Application::Find(*this);
+            if (auto previous = previousFocus_.Lock(); previous && app) {
+                (void)app->SetFocus(userId_, previous, previousCause_);
             }
 
             previousFocus_ = {};

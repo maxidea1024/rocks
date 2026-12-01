@@ -36,13 +36,22 @@ using namespace rocks::commandlet_test;
 
 namespace {
 
+bool PrepareEngine(Allocator& allocator, CommandScene& engine) noexcept;
+
 struct Run {
-    Run(Allocator& allocator, ImporterState& state) noexcept : captured(allocator) {
+    // 기본 엔진 디렉터리는 빈 fixture다(빈 EngineContent.json — Docs/Design/AssetSystem 10.4절 EC2
+    // 세부 5: 저장소 목록의 엔진 기본 머티리얼을 쿠킹하지 않는다). 시험이 엔진 칸을 바꾸면
+    // 그것이다.
+    Run(Allocator& allocator, ImporterState& state) noexcept
+        : emptyEngine("cook-empty-engine"), captured(allocator) {
         context.allocator = &allocator;
         context.modules = &test::ProcessModules();
         context.typeModule = "AssetTestFixtures";
         context.importers.registerImporters = &RegisterTestImporters;
         context.importers.state = &state;
+        const bool prepared = emptyEngine.ready && PrepareEngine(allocator, emptyEngine);
+        CHECK(prepared);
+        context.engineDirectory = emptyEngine.root.Root();
     }
 
     int32 Cook(Span<const StringView> args) noexcept {
@@ -79,6 +88,7 @@ struct Run {
         return StringView(captured.error.View()).Contains(part);
     }
 
+    CommandScene emptyEngine;
     AssetCommandContext context;
     Captured captured;
     // 마지막 명령 함수 오류다(종료 코드를 돌려줬으면 None).
@@ -616,6 +626,15 @@ TEST(AssetCookCommand_EngineContentRejects) {
                 "MissingDependency: "));
     CHECK(cook.run.Error("(related /Engine/Materials/Rock)"));
     CHECK(fails("/Engine/Materials/Rock", scene.id.View(), "BaseGameAsset", "TypeMismatch: "));
+
+    // `/Engine` 대상 임포트의 원본은 Engine 원본 루트 아래여야 한다(AssetSystem 4.7절 6 — 프로젝트
+    // 디렉터리의 원본은 InvalidSource).
+    const StringView outside[] = {"/Engine/Materials/Outside", cook.source.View(),
+                                  cook.project.View()};
+    cook.run.captured.error.Clear();
+    CHECK(cook.run.Import(outside) == 1);
+    CHECK(cook.run.Error("InvalidSource") &&
+          !scene.engine.Exists("Content/Materials/Outside.rasset"));
 }
 
 // 쿠킹 함수 오류: 쿠킹 루트의 Packages 자리가 파일이면 게시가 실패한다(실패 줄 1 — 보고서 없음).

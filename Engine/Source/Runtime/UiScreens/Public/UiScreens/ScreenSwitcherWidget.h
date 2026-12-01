@@ -12,7 +12,7 @@ public:
     Result<void> SetActivePage(usize index) noexcept;
 
 protected:
-    Result<SharedPtr<Element>> CreateContainer(ObjectRegistry& objects, Application& app,
+    Result<SharedPtr<Element>> CreateContainer(ObjectRegistry& objects,
                                                uint32 user) noexcept override;
 };
 } // namespace rocks::ui

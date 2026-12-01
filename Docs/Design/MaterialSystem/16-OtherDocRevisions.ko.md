@@ -80,6 +80,8 @@
 | MAS9 | 10.2절 결정 6(쿠킹 처리기 문맥) | `CookContext::cookKey` — 실행기가 Cook 전에 계산한 패키지 cookKey를 처리기에 준다(머티리얼 셰이더 묶음 Record 키 — 12.8절 MS3d3·MS3d4. 쿠킹 패키지는 Tags를 가질 수 없어(AssetSystem 5장 표, `PackageReader.cpp` 검사) 패키지에 셰이더 집합 id를 적는 대신 이 키로 찾는다). 머티리얼 세션이 구현한다 |
 | MAS10 | AssetDiagnosticCode 목록(`AssetDiagnostic.h`, `AssetDiagnosticIsWarning`) | 머티리얼 쿠킹 진단 `MaterialReferencesOutOfSync`(오류 — 참조 필드 동기화 누락, related = 빠진 AssetId), `MaterialDependencyUndeclared`(오류 — 번역 의존이 모은 집합 밖), `MaterialTranslationWarning`(경고 — setting = 진단 코드), `MaterialShaderSetMissing`(오류 — 묶음 원천이 셰이더 집합을 찾지도 다시 만들지도 못함), `MaterialStaticVariantPending`(경고 — static 변형 인스턴스는 MS6까지 부모 artifact). 머티리얼 세션이 구현한다 |
 | MAS11 | 쿠킹 실행 진단(`CookRun.cpp` 실패 경로) | 처리기 실패의 `AssetDiagnostic::detail`을 쿠킹 진단 `setting`으로 옮긴다(지금은 0 — `MaterialTranslationFailed`의 첫 오류 코드가 보고서에 남게). 머티리얼 세션이 구현한다 |
+| NGR1 | NodeGraph 9.2절(텍스트 codec) | 파싱한 JSON 값에서 문서를 읽는 공개 `ReadGraphDocumentJsonValue(context, root, document, layout, diagnostics)`(`ReadGraphDocumentJson`은 파싱 뒤 이것을 부른다 — `.rmaterial`처럼 다른 문서 안에 든 그래프, 4.7절). **반영(개정 55 — EC4a 구현 커밋)** |
+| MAS13 | 10.2절(TargetProfile)·4.6절(진단) | TargetProfile `materialShaderJobWarning`·`materialShaderJobError`(uint32, 0 = 끔)와 진단 `MaterialShaderJobsOverLimit`(오류 상한 초과는 오류, 경고 상한 초과는 경고 — setting = job 수, 12.8절 MS3e). **반영(개정 54 — MaterialSystem 구현 커밋)** |
 | MAS12 | 10.3절(비에셋 산출물 단계 요청)·쿠킹 실행기 | `CookArtifactRequest::editorPackages`(이번 쿠킹의 에디터 패키지 집합)와 공개 `EditorDependencyOpener`(`CookRun`의 의존 열기를 꺼냄) — 머티리얼 셰이더 묶음 다시 만들기 hook(12.8절 MS3d4b)이 단계 Run 안에서 에디터 머티리얼을 연다 |
 
 **엔진 구현 계획(EngineImplementationPlan.ko.md)**

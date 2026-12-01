@@ -113,15 +113,13 @@ struct ExpiredKey {
     usize slot = 0;
 };
 
-// 경로 텍스트로 보는 마운트 앞부분이다(ASCII 소문자 — 논리 경로는 마운트로 시작한다).
-constexpr StringView MountLower = "/game";
-
-// bytes를 한 번 훑어 마운트로 시작하는 경로 후보(뒤 경계 또는 파일 끝까지, 논리 경로 상한 안)를
-// 소문자로 만들어 keys에서 찾고, 맞으면 (항목 위치, 줄)을 hits에 붙인다. 논리 경로에는 경계 문자가
-// 없으므로 이것은 "그 경로 텍스트가 나오고 뒤가 경계"와 같은 판정이다 — 비용은 byte × log(항목
-// 수)다. 오류: 할당 실패.
-Result<void> FindUses(Span<const uint8> bytes, Span<const ExpiredKey> keys, String& scratch,
-                      Array<usize>& slots, Array<uint64>& lines) noexcept {
+// bytes를 한 번 훑어 표의 마운트 mount(`/Game`·`/Engine` — ASCII 대소문자 무시, 4.7절 "EC1b 구현
+// 세부" 8: 엔진 표는 `/Engine` 텍스트를 찾는다)로 시작하는 경로 후보(뒤 경계 또는 파일 끝까지, 논리
+// 경로 상한 안)를 소문자로 만들어 keys에서 찾고, 맞으면 (항목 위치, 줄)을 hits에 붙인다. 논리
+// 경로에는 경계 문자가 없으므로 이것은 "그 경로 텍스트가 나오고 뒤가 경계"와 같은 판정이다 — 비용은
+// byte × log(항목 수)다. 오류: 할당 실패.
+Result<void> FindUses(Span<const uint8> bytes, StringView mount, Span<const ExpiredKey> keys,
+                      String& scratch, Array<usize>& slots, Array<uint64>& lines) noexcept {
     uint64 line = 1;
     for (usize at = 0; at < bytes.Size(); ++at) {
         if (bytes[at] == '\n') {
@@ -129,16 +127,17 @@ Result<void> FindUses(Span<const uint8> bytes, Span<const ExpiredKey> keys, Stri
             continue;
         }
 
-        if (bytes[at] != '/' || bytes.Size() - at < MountLower.ByteCount()) {
+        if (bytes[at] != '/' || bytes.Size() - at < mount.ByteCount()) {
             continue;
         }
 
-        bool mount = true;
-        for (usize offset = 1; offset < MountLower.ByteCount() && mount; ++offset) {
-            mount = AsciiLower(bytes[at + offset]) == static_cast<uint8>(MountLower.Data()[offset]);
+        bool matched = true;
+        for (usize offset = 1; offset < mount.ByteCount() && matched; ++offset) {
+            matched = AsciiLower(bytes[at + offset]) ==
+                      AsciiLower(static_cast<uint8>(mount.Data()[offset]));
         }
 
-        if (!mount) {
+        if (!matched) {
             continue;
         }
 
@@ -223,9 +222,37 @@ int64 AssetAliasExpiryTicks(const AssetAlias& alias) noexcept {
 }
 
 AssetAliasTable::AssetAliasTable(Allocator& allocator, const ProjectLayout& layout,
-                                 usize maxEntries) noexcept
-    : allocator_(&allocator), layout_(&layout), maxEntries_(maxEntries), entries_(allocator),
-      currentBytes_(allocator), previousBytes_(allocator), previousEntries_(allocator) {
+                                 usize maxEntries, AssetMount mount) noexcept
+    : allocator_(&allocator), layout_(&layout), maxEntries_(maxEntries), mount_(mount),
+      directory_(allocator), entries_(allocator), currentBytes_(allocator),
+      previousBytes_(allocator), previousEntries_(allocator) {
+}
+
+bool AssetAliasTable::EngineHeld(const AssetDatabaseLock& lock) const noexcept {
+    // `/Game` 표는 프로젝트 잠금만, `/Engine` 표는 엔진 잠금도 있어야 쓴다(엔진 전용 배치는
+    // 프로젝트 잠금이 엔진 잠금이다 — 4.7절 5).
+    return mount_ != AssetMount::Engine || lock.IsHeldForEngine(*layout_) ||
+           (engineLock_ != nullptr && engineLock_->IsHeldForEngine(*layout_));
+}
+
+Result<void> AssetAliasTable::Refresh(platform::FileSystem& files,
+                                      AssetDiagnostic* failure) noexcept {
+    if (loaded_ && !directory_.IsEmpty()) {
+        auto unchanged = Unchanged(files);
+        if (!unchanged) {
+            return unchanged.Error() == ErrorCode::OutOfMemory
+                       ? Result<void>::Failure(unchanged.Error())
+                       : FailIo<void>(failure, unchanged.Error());
+        }
+
+        if (unchanged.Value()) {
+            return Result<void>::Success();
+        }
+    } else if (loaded_) {
+        return Result<void>::Success();
+    }
+
+    return Load(files, failure);
 }
 
 usize AssetAliasTable::Find(StringView key) const noexcept {
@@ -242,8 +269,31 @@ Result<void> AssetAliasTable::Load(platform::FileSystem& files, AssetDiagnostic*
     currentExisted_ = false;
     loaded_ = false;
     restorable_ = false;
+    // 표 디렉터리(4.7절 5 "EC1b 구현 세부" 3): `/Game`은 프로젝트 Config, `/Engine`은 엔진
+    // Config(엔진 전용 배치에서는 배치의 Config). 마운트가 배치에 없으면 빈 표다.
+    directory_.Clear();
+    if (!layout_->HasMount(mount_)) {
+        loaded_ = true;
+        return Result<void>::Success();
+    }
+
+    const bool engineOnly = layout_->Root() == layout_->EngineDirectory();
+    if (mount_ == AssetMount::Game || engineOnly) {
+        if (auto assigned = directory_.TryAssign(layout_->ConfigDirectory()); !assigned) {
+            return assigned;
+        }
+    } else {
+        const StringView engine[] = {layout_->EngineDirectory(), "/",
+                                     asset_database_detail::EngineConfigName};
+        for (StringView piece : engine) {
+            if (auto appended = directory_.TryAppend(piece); !appended) {
+                return appended;
+            }
+        }
+    }
+
     String path(*allocator_);
-    const StringView pieces[] = {layout_->ConfigDirectory(), "/", AssetAliasFileName};
+    const StringView pieces[] = {directory_.View(), "/", AssetAliasFileName};
     for (StringView piece : pieces) {
         if (auto appended = path.TryAppend(piece); !appended) {
             return appended;
@@ -329,6 +379,11 @@ Result<void> AssetAliasTable::Load(platform::FileSystem& files, AssetDiagnostic*
                            ? Result<void>::Failure(logical.Error())
                            : FailAlias<void>(failure, ErrorCode::CorruptData, AssetAliasField::Path,
                                              at);
+            }
+
+            // 다른 마운트 경로는 이 표의 것이 아니다(4.7절 5).
+            if (logical.Value().GetMount() != mount_) {
+                return FailAlias<void>(failure, ErrorCode::CorruptData, AssetAliasField::Path, at);
             }
 
             const JsonValue assetValue = item.Find(AliasAssetKey);
@@ -447,7 +502,7 @@ Result<void> AssetAliasTable::EncodeTo(const Array<AssetAlias>& entries,
 
 Result<bool> AssetAliasTable::Unchanged(platform::FileSystem& files) const noexcept {
     String path(*allocator_);
-    const StringView pieces[] = {layout_->ConfigDirectory(), "/", AssetAliasFileName};
+    const StringView pieces[] = {directory_.View(), "/", AssetAliasFileName};
     for (StringView piece : pieces) {
         if (auto appended = path.TryAppend(piece); !appended) {
             return Result<bool>::Failure(appended.Error());
@@ -481,7 +536,7 @@ Result<void> AssetAliasTable::Write(platform::FileSystem& files, const AssetData
                                     Span<const AssetAliasInput> add, bool& notDurable,
                                     AssetDiagnostic* failure) noexcept {
     notDurable = false;
-    if (!loaded_ || !lock.IsHeldFor(*layout_)) {
+    if (!loaded_ || directory_.IsEmpty() || !lock.IsHeldFor(*layout_) || !EngineHeld(lock)) {
         return FailIo<void>(failure, ErrorCode::InvalidArgument);
     }
 
@@ -525,18 +580,19 @@ Result<void> AssetAliasTable::Write(platform::FileSystem& files, const AssetData
         }
 
         auto logical = ParseLogicalPath(*allocator_, input.path);
-        if (!logical) {
-            if (logical.Error() == ErrorCode::OutOfMemory) {
-                return Result<void>::Failure(logical.Error());
+        if (!logical || logical.Value().GetMount() != mount_) {
+            const ErrorCode error = logical ? ErrorCode::InvalidArgument : logical.Error();
+            if (error == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(error);
             }
 
             if (failure != nullptr) {
                 *failure = AssetDiagnostic{};
                 failure->code = AssetDiagnosticCode::InvalidPath;
-                failure->error = logical.Error();
+                failure->error = error;
             }
 
-            return Result<void>::Failure(logical.Error());
+            return Result<void>::Failure(error);
         }
 
         AssetAlias alias(*allocator_);
@@ -610,8 +666,8 @@ Result<void> AssetAliasTable::Write(platform::FileSystem& files, const AssetData
         return encoded;
     }
 
-    auto written = WriteFileAtomically(files, *allocator_, layout_->ConfigDirectory(),
-                                       AssetAliasFileName, bytes.View());
+    auto written = WriteFileAtomically(files, *allocator_, directory_.View(), AssetAliasFileName,
+                                       bytes.View());
     if (!written) {
         return written.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(written.Error())
                                                          : FailIo<void>(failure, written.Error());
@@ -630,7 +686,7 @@ Result<void> AssetAliasTable::Write(platform::FileSystem& files, const AssetData
 
 Result<void> AssetAliasTable::Restore(platform::FileSystem& files,
                                       const AssetDatabaseLock& lock) noexcept {
-    if (!lock.IsHeldFor(*layout_)) {
+    if (!lock.IsHeldFor(*layout_) || !EngineHeld(lock)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -649,14 +705,14 @@ Result<void> AssetAliasTable::Restore(platform::FileSystem& files,
     }
 
     if (previousExisted_) {
-        auto written = WriteFileAtomically(files, *allocator_, layout_->ConfigDirectory(),
+        auto written = WriteFileAtomically(files, *allocator_, directory_.View(),
                                            AssetAliasFileName, previousBytes_.View());
         if (!written) {
             return Result<void>::Failure(written.Error());
         }
     } else {
         String path(*allocator_);
-        const StringView pieces[] = {layout_->ConfigDirectory(), "/", AssetAliasFileName};
+        const StringView pieces[] = {directory_.View(), "/", AssetAliasFileName};
         for (StringView piece : pieces) {
             if (auto appended = path.TryAppend(piece); !appended) {
                 return appended;
@@ -686,7 +742,7 @@ Result<void> AssetAliasTable::Prune(platform::FileSystem& files, const AssetData
     report.truncated = false;
     report.notDurable = false;
     report.uses.Clear();
-    if (!loaded_ || !lock.IsHeldFor(*layout_)) {
+    if (!loaded_ || directory_.IsEmpty() || !lock.IsHeldFor(*layout_) || !EngineHeld(lock)) {
         return FailIo<void>(failure, ErrorCode::InvalidArgument);
     }
 
@@ -705,7 +761,7 @@ Result<void> AssetAliasTable::Prune(platform::FileSystem& files, const AssetData
     }
 
     // Config 아래 텍스트 참조 검색(깊이 우선, 링크는 따라가지 않는다).
-    const StringView config = layout_->ConfigDirectory();
+    const StringView config = directory_.View();
     Array<Array<char>> pending(*allocator_);
     if (auto pushed = pending.TryPushBack(Array<char>(*allocator_)); !pushed) {
         return pushed;
@@ -849,7 +905,8 @@ Result<void> AssetAliasTable::Prune(platform::FileSystem& files, const AssetData
 
             hitSlots.Clear();
             lines.Clear();
-            if (auto found = FindUses(bytes.View(), keys.View(), scratch, hitSlots, lines);
+            if (auto found = FindUses(bytes.View(), AssetMountName(mount_), keys.View(), scratch,
+                                      hitSlots, lines);
                 !found) {
                 return found;
             }

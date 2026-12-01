@@ -18,6 +18,9 @@ namespace rocks {
 // 원본 루트 표 파일 이름(Config 아래)과 기본 루트 이름이다.
 inline constexpr StringView AssetSourceRootsFileName = "AssetSources.json";
 inline constexpr StringView ProjectSourceRootName = "Project";
+// 엔진 디렉터리를 가리키는 내장 루트 이름이다(Docs/Design/AssetSystem 4.7절 6 — 예약, 표가 정의하면
+// 오류, `/Engine` 대상 원본은 이 루트 아래여야 한다).
+inline constexpr StringView EngineSourceRootName = "Engine";
 // 표 파일 크기·루트 수 상한이다.
 inline constexpr uint64 MaxAssetSourceRootsFileBytes = 1024 * 1024;
 inline constexpr usize MaxAssetSourceRoots = 256;
@@ -63,7 +66,11 @@ public:
     // `Config/AssetSources.json` = `{"roots": {"<이름>": "<경로>"}}`를 읽는다. 이름은 1–
     // MaxImportRootBytes byte의 `[A-Za-z0-9_]`, 경로는 프로젝트 루트 기준 상대 또는 절대(`/`·OS
     // 구분자, `.`·`..` 정규화). 파일이 없거나 `Project`가 없으면 `Project` = 프로젝트 루트를
-    // 더한다. 표는 이름 byte 순이다. 다시 부르면 바꾼다(실패하면 빈 표).
+    // 더한다. 배치에 엔진 디렉터리가 있으면 내장 `Engine` = 엔진 디렉터리를 더한다(표의 `Engine`
+    // 정의는 대소문자 무시로 예약 위반 — InvalidArgument, 4.7절 6). 표 항목의 경로가 엔진
+    // 디렉터리와 같거나 그 아래면 InvalidArgument다(그 아래 파일은 늘 `Engine` 루트라 쓰일 수 없는
+    // 루트 — 4.7절 "EC1b 구현 세부" 8). 파일에 없어서 더한 기본 `Project`는 검사하지 않는다. 표는
+    // 이름 byte 순이다. 다시 부르면 바꾼다(실패하면 빈 표).
     //
     // 오류(failure 진단 InvalidSource — detail = JSON 오류면 (줄 << 32) | 열, 항목 오류면 항목 번호
     // + 1, 그 밖은 0): 읽기 IO 오류(진단 None — 그 오류), 크기 상한 CapacityExceeded, JSON 문법·
@@ -81,7 +88,8 @@ public:
     }
 
     // 절대 OS 경로 osPath의 기록 위치를 out에 쓴다: 정규화한 뒤 성분 단위로 가장 긴 접두 루트(같은
-    // 길이면 이름 byte 순 첫째 — 대소문자 무시)를 고르고 그 아래 `/` 구분 상대 경로를 쓴다. 어느
+    // 길이면 이름 byte 순 첫째 — 대소문자 무시)를 고르고 그 아래 `/` 구분 상대 경로를 쓴다. 엔진
+    // 디렉터리 아래 경로는 더 깊은 루트가 있어도 `Engine` 루트다(4.7절 "EC1b 구현 세부" 8). 어느
     // 루트 아래도 아니면(루트 자신 포함) root 빈 문자열·relative = 정규화한 절대 경로·absolute 참.
     // 오류: 상대·Windows 드라이브 상대 경로·정규화 오류 InvalidArgument, 기록 경로가
     // MaxImportRelativePathBytes 초과 CapacityExceeded, 할당 실패.

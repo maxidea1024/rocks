@@ -6,12 +6,26 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <World/Physics/ConvexHullPoints.h>
+#include <World/Physics/TriangleMeshData.h>
 #include <World/Physics/BodyGeometryKind.h>
 
 namespace rocks {
 
 // body 형상 원소 수 상한이다(메시 단순 충돌 CollisionMaxElements와 같은 값 — 7.1.21절).
 inline constexpr usize BodyGeometryMaxElements = 65535;
+
+// 원소 역할이 body 운동에 따라 바뀌는 규칙이다(Docs/Design/PhysicsModule 7.1.29절 PH6d1b — UE
+// ComplexAsSimple 메시). Physics가 body 운동(weld면 루트 body)으로 형상을 만들 때 적용하고 운동이
+// Dynamic과 그 밖 사이에서 바뀌면 형상을 다시 만든다.
+enum class BodyElementMotionRule : uint8 {
+    // 운동과 관계없이 원소 값 그대로다.
+    None = 0,
+    // Dynamic body에서만 쓴다. 그 밖에서는 질의·시뮬레이션·질량에 들지 않는다(ComplexAsSimple
+    // 메시의 단순 형상 — Jolt 메시를 동적 body에서 시뮬레이션하지 않으므로 대신 시뮬레이션한다).
+    DynamicOnly = 1,
+    // Dynamic body에서는 단순 역할이 없다(ComplexAsSimple 삼각형 메시).
+    NoSimpleWhenDynamic = 2
+};
 
 // body 형상 원소 하나다(UE FKShapeElem — Docs/Design/PhysicsModule 7.1.21절). 값은 scale 전 cm이고
 // 컴포넌트 공간이다. scale은 Physics가 UE GetFinalScaled 규칙으로 원소마다 굽는다.
@@ -23,6 +37,13 @@ inline constexpr usize BodyGeometryMaxElements = 65535;
 //   Radius0 + Radius1)/2 — 반구 포함), 축은 원소 +Z.
 // - Convex: convex(원소 공간 점 — 7.1.27절). center·rotation은 점에 먼저 적용한다(메시 경로는
 //   0·단위 — 점이 이미 메시 공간이다).
+// - TriangleMesh: triangles(원소 공간 정점·삼각형 — 7.1.29절). center·rotation은 점에 먼저
+//   적용한다.
+//
+// 질의 역할(simpleQuery·complexQuery — 7.1.29절, UE 형상 SimpleCollision·ComplexCollision 표지):
+// 단순 질의(traceComplex 거짓)는 simpleQuery, complex 질의는 complexQuery인 원소만 맞는다. 기본은
+// 둘 다 참이다(UE Shape 컴포넌트의 SimpleAsComplex). 메시 컴포넌트가 complexity로 정한다.
+// motionRule이 None이 아니면 body 운동에 따라 역할이 바뀐다(BodyElementMotionRule).
 //
 // 사용 예:
 //   BodyShapeElement box = BodyShapeElement::Box(Vec3d(50.0, 50.0, 10.0));
@@ -42,6 +63,13 @@ struct BodyShapeElement {
     bool contributeToMass = true;
     // Convex의 점이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
     SharedPtr<ConvexHullPoints> convex;
+    // TriangleMesh의 정점·삼각형이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
+    SharedPtr<TriangleMeshData> triangles;
+    // 질의 역할이다(위 설명).
+    bool simpleQuery = true;
+    bool complexQuery = true;
+    // 운동에 따른 역할 규칙이다(위 설명).
+    BodyElementMotionRule motionRule = BodyElementMotionRule::None;
 
     static BodyShapeElement Box(const Vec3d& halfExtent) noexcept {
         BodyShapeElement element;
@@ -79,6 +107,13 @@ struct BodyShapeElement {
         BodyShapeElement element;
         element.kind = BodyGeometryKind::Convex;
         element.convex = Move(points);
+        return element;
+    }
+
+    static BodyShapeElement TriangleMesh(SharedPtr<TriangleMeshData> mesh) noexcept {
+        BodyShapeElement element;
+        element.kind = BodyGeometryKind::TriangleMesh;
+        element.triangles = Move(mesh);
         return element;
     }
 };

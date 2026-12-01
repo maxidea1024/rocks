@@ -1,0 +1,192 @@
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+// 열 머리 시험이다(Docs/Design/UiToolkit 26.5절 — UE SHeaderRow): 고정·채움·수동 열 배치, 정렬 요청
+// 순환(없음 → 오름, 내림 ↔ 오름)·정렬 불가 열, 숨기기·숨길 수 없는 열, 경계 끌기(Fill)와 열 바뀜
+// 콜백, 원하는 높이.
+
+namespace rocks::ui {
+
+namespace {
+
+// 코드 포인트마다 8 px 폭 클러스터 하나다.
+class HeaderTestShaper final : public TextShaper {
+public:
+    explicit HeaderTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        auto got = text.TryGetPersistentForm(view);
+        if (!got) {
+            return got;
+        }
+
+        Array<text::TextCluster> clusters(allocator_);
+        auto points = view.source.TryCodePoints();
+        if (!points) {
+            return Result<void>::Failure(points.Error());
+        }
+
+        usize index = 0;
+        for (char32_t point : points.Value()) {
+            (void)point;
+            auto offset = view.source.TryByteOffsetOfCodePoint(++index);
+            if (!offset) {
+                return Result<void>::Failure(offset.Error());
+            }
+
+            auto added = clusters.TryPushBack({.byteEnd = offset.Value(), .advance = 8.0f});
+            if (!added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
+    }
+
+private:
+    Allocator& allocator_;
+};
+
+constexpr float HeaderTestFontSize = 10.0f;
+constexpr float HeaderTestWidth = 400.0f;
+
+bool HeaderNear(float a, float b) noexcept {
+    return math::Abs(a - b) <= 0.01f;
+}
+
+} // namespace
+
+TEST(UiFramework_HeaderRowLaysOutSortsHidesAndResizesColumns) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Visible",
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = 24,
+                              .sortable = false,
+                              .hideable = false}));
+    REQUIRE(header.AddColumn({.id = "Label", .label = "Item Label"}));
+    REQUIRE(header.AddColumn(
+        {.id = "Type", .label = "Type", .sizing = HeaderColumnSizing::Manual, .width = 120}));
+    CHECK(header.AddColumn({.id = "Type"}).Error() == ErrorCode::InvalidArgument);
+    CHECK(header.FindColumn("Label").Value() == 1 && header.ColumnId(2) == "Type");
+    int changes = 0;
+    header.SetOnColumnsChanged(Delegate<void()>::CreateLambda([&]() noexcept { ++changes; }));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    const auto layout = [&]() noexcept {
+        auto updated = app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 40}, {}), 1);
+        return static_cast<bool>(updated);
+    };
+    REQUIRE(layout());
+    // 칸 높이 24 + 구분선 2. 경계 1 × 2를 뺀 나머지가 채움 열이다(400 − 2 − 24 − 120 = 254).
+    CHECK(header.ComputeDesiredSize(1).y == 26.0f);
+    CHECK(HeaderNear(header.ColumnLayout(0).width, 24) && header.ColumnLayout(0).x == 0);
+    CHECK(header.ColumnLayout(1).x == 25.0f && HeaderNear(header.ColumnLayout(1).width, 254));
+    CHECK(header.ColumnLayout(2).x == 280.0f && HeaderNear(header.ColumnLayout(2).width, 120));
+
+    // 정렬: 없음 → 오름, 앱이 상태를 돌려 둔 뒤 오름 → 내림. 정렬 불가 열은 요청하지 않는다.
+    usize sortedColumn = 99;
+    ColumnSortMode requested = ColumnSortMode::None;
+    header.SetOnSort(
+        HeaderRow::SortRequest::CreateLambda([&](usize column, ColumnSortMode mode) noexcept {
+            sortedColumn = column;
+            requested = mode;
+        }));
+    header.RequestSort(1);
+    CHECK(sortedColumn == 1 && requested == ColumnSortMode::Ascending);
+    REQUIRE(header.SetSortMode(1, ColumnSortMode::Ascending));
+    header.RequestSort(1);
+    CHECK(requested == ColumnSortMode::Descending);
+    sortedColumn = 99;
+    header.RequestSort(0);
+    CHECK(sortedColumn == 99);
+
+    // 경계 끌기(Fill): Label | Type 경계를 20 왼쪽으로 — Type이 140, Label이 234.
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Down, .position = {279.5f, 10}}));
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = {259.5f, 10}});
+    (void)app.RoutePointer({.type = PointerEventType::Up, .position = {259.5f, 10}});
+    REQUIRE(layout());
+    CHECK(HeaderNear(header.ColumnLayout(2).width, 140));
+    CHECK(HeaderNear(header.ColumnLayout(1).width, 234));
+    CHECK(changes > 0);
+
+    // 숨기기: Type을 숨기면 채움 열이 넓어진다. 숨길 수 없는 열은 거부한다.
+    const int before = changes;
+    REQUIRE(header.SetColumnVisible(2, false));
+    REQUIRE(layout());
+    CHECK(!header.ColumnLayout(2).visible && changes == before + 1);
+    CHECK(HeaderNear(header.ColumnLayout(1).width, HeaderTestWidth - 1 - 24));
+    CHECK(header.SetColumnVisible(0, false).Error() == ErrorCode::InvalidArgument);
+    app.SetRoot({});
+}
+
+TEST(UiFramework_HeaderRowOpensColumnMenuOnRightReleaseAndTogglesAll) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Visible",
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = 24,
+                              .sortable = false,
+                              .hideable = false}));
+    REQUIRE(header.AddColumn({.id = "Label", .label = "Item Label"}));
+    REQUIRE(header.AddColumn({.id = "Type", .label = "Type"}));
+    REQUIRE(root.Value()->TryAddChild(made.Value()));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(
+            app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 200}, {}), 1));
+    };
+    REQUIRE(layout());
+    // 열 선택이 꺼져 있으면 오른쪽 놓기에 메뉴가 없다.
+    PointerEvent press{
+        .type = PointerEventType::Down, .position = {100, 10}, .button = input::MouseButton::Right};
+    PointerEvent release = press;
+    release.type = PointerEventType::Up;
+    (void)app.RoutePointer(press);
+    (void)app.RoutePointer(release);
+    REQUIRE(header.ColumnMenu());
+    CHECK(!header.ColumnMenu()->IsOpen());
+    CHECK(header.OpenColumnMenu({100, 10}).Error() == ErrorCode::NotReady);
+    // 켜면 놓은 자리에 연다(UE OnMouseButtonUp — 왼쪽 위가 그 지점).
+    header.SetCanSelectColumns(true);
+    (void)app.RoutePointer(press);
+    (void)app.RoutePointer(release);
+    REQUIRE(header.ColumnMenu()->IsOpen());
+    REQUIRE(layout());
+    CHECK(header.ColumnMenu()->MenuPosition().Value() == Vec2(100, 10));
+    CHECK(header.ColumnMenu()->MenuContent() != nullptr);
+    header.ColumnMenu()->Close();
+    // 모두 보이면 숨길 수 있는 열을 모두 숨기고(숨길 수 없는 열은 남는다), 다시 부르면 모두 보인다.
+    header.ToggleAllColumns();
+    CHECK(header.IsColumnVisible(0) && !header.IsColumnVisible(1) && !header.IsColumnVisible(2));
+    header.ToggleAllColumns();
+    CHECK(header.IsColumnVisible(1) && header.IsColumnVisible(2));
+    // 끄면 열린 메뉴도 닫는다.
+    REQUIRE(header.OpenColumnMenu({50, 5}));
+    header.SetCanSelectColumns(false);
+    CHECK(!header.ColumnMenu()->IsOpen());
+    app.SetRoot({});
+}
+
+} // namespace rocks::ui

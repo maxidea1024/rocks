@@ -174,7 +174,7 @@ TEST(UiFramework_ListViewReleasesRowsOnlyOnTheExplicitPath) {
     CountingRows source;
     Application app(allocator);
     {
-        auto view = SharedPtr<ListView>::TryMake(allocator, allocator, app, source);
+        auto view = SharedPtr<ListView>::TryMake(allocator, allocator, source);
         REQUIRE(view);
         REQUIRE(view.Value()->SetRowHeight(20));
         app.SetRoot(view.Value());

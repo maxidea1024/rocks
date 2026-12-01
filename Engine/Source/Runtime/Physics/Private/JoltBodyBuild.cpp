@@ -15,6 +15,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
@@ -256,6 +257,97 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
     return Result<LeafShape>::Success(leaf);
 }
 
+// 삼각형 메시 원소를 거부하고 원인을 남긴다(body는 생기지 않는다 — 7.1.29절).
+Result<LeafShape> RejectTriangleMesh(const char* reason, usize vertices, ErrorCode error) noexcept {
+    Log::Warning(LogPhysics,
+                 "Triangle mesh collision element with {Vertices} vertices was rejected: {Reason}",
+                 static_cast<uint64>(vertices), reason);
+    return Result<LeafShape>::Failure(error);
+}
+
+// 삼각형 메시다(7.1.29절 — UE complex 충돌 trimesh). 점에 원소 변환(center + rotation·p)을 적용해
+// Jolt MeshShape를 만들고 크기 scale은 convex처럼 ScaledShape로 씌운다(음수 scale은 Jolt가
+// inside-out으로 다룬다 — PA11). 삼각형 순서는 기하 앞면 순서 그대로다(축 사상 A는 행렬식 +1 —
+// 어댑터 경계 4절). 오류: Release 구성(Unsupported), 정점·index 부족·범위 밖 index·비유한 정점·Jolt
+// 실패(InvalidArgument). 거부는 Warning을 남긴다.
+Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d& scale) noexcept {
+    const usize vertexCount = element.triangles ? element.triangles->vertices.Size() : 0;
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        return RejectTriangleMesh("runtime mesh shape building is disabled in Release builds",
+                                  vertexCount, ErrorCode::Unsupported);
+    }
+
+    if (vertexCount < TriangleMeshMinVertices) {
+        return RejectTriangleMesh("too few vertices", vertexCount, ErrorCode::InvalidArgument);
+    }
+
+    const Array<uint32>& indices = element.triangles->indices;
+    if (indices.IsEmpty() || indices.Size() % TriangleMeshIndicesPerTriangle != 0) {
+        return RejectTriangleMesh("index count is not a positive multiple of three", vertexCount,
+                                  ErrorCode::InvalidArgument);
+    }
+
+    auto rotation = element.rotation.TryNormalize();
+    if (!rotation) {
+        return RejectTriangleMesh("invalid rotation", vertexCount, ErrorCode::InvalidArgument);
+    }
+
+    JPH::VertexList vertices;
+    vertices.reserve(vertexCount);
+    for (const Vec3d& point : element.triangles->vertices) {
+        if (!math::IsFinite(point.x) || !math::IsFinite(point.y) || !math::IsFinite(point.z)) {
+            return RejectTriangleMesh("non-finite vertex", vertexCount, ErrorCode::InvalidArgument);
+        }
+
+        const JPH::Vec3 body =
+            ToJoltDisplacement(element.center + rotation.Value().RotateVector(point));
+        vertices.push_back(JPH::Float3(body.GetX(), body.GetY(), body.GetZ()));
+    }
+
+    JPH::IndexedTriangleList triangles;
+    triangles.reserve(indices.Size() / TriangleMeshIndicesPerTriangle);
+    for (usize first = 0; first < indices.Size(); first += TriangleMeshIndicesPerTriangle) {
+        const uint32 a = indices[first];
+        const uint32 b = indices[first + 1];
+        const uint32 c = indices[first + 2];
+        if (a >= vertexCount || b >= vertexCount || c >= vertexCount) {
+            return RejectTriangleMesh("index out of range", vertexCount,
+                                      ErrorCode::InvalidArgument);
+        }
+
+        triangles.push_back(JPH::IndexedTriangle(a, b, c));
+    }
+
+    const usize given = triangles.size();
+    const JPH::MeshShapeSettings settings(Move(vertices), Move(triangles));
+    // Jolt가 퇴화·중복 삼각형을 버린다(MeshShapeSettings::Sanitize) — 조용히 넘기지 않는다.
+    if (settings.mIndexedTriangles.size() != given) {
+        Log::Warning(LogPhysics,
+                     "Triangle mesh collision element dropped {Dropped} degenerate or duplicate "
+                     "triangles of {Triangles}",
+                     static_cast<uint64>(given - settings.mIndexedTriangles.size()),
+                     static_cast<uint64>(given));
+    }
+
+    JPH::Shape::ShapeResult created = settings.Create();
+    if (created.HasError()) {
+        return RejectTriangleMesh(created.GetError().c_str(), vertexCount,
+                                  ErrorCode::InvalidArgument);
+    }
+
+    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    LeafShape leaf;
+    leaf.inner = created.Get();
+    if (net == Vec3d(1.0, 1.0, 1.0)) {
+        leaf.shape = leaf.inner;
+        return Result<LeafShape>::Success(leaf);
+    }
+
+    // scale도 Jolt 축으로 옮긴다(성분 재배치 — 점과 같은 축 사상).
+    leaf.shape = new JPH::ScaledShape(leaf.inner, AxisToJolt(net));
+    return Result<LeafShape>::Success(leaf);
+}
+
 // 원소 하나의 잎 형상이다(UE GetFinalScaled — 7.1.21절). magnitude는 |scale|(0 축은
 // KindaSmallNumber)다.
 Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& scale,
@@ -305,6 +397,9 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
     case BodyGeometryKind::Convex:
         return MakeConvex(element, scale, options);
 
+    case BodyGeometryKind::TriangleMesh:
+        return MakeTriangleMesh(element, scale);
+
     case BodyGeometryKind::None:
         break;
     }
@@ -344,9 +439,26 @@ bool ArePartsValid(Span<const BodyShapeElement> geometry, Span<const ShapePart> 
 
 } // namespace
 
+ElementRoles EffectiveElementRoles(const BodyShapeElement& element, BodyMotion motion) noexcept {
+    ElementRoles roles;
+    roles.simpleQuery = element.simpleQuery;
+    roles.complexQuery = element.complexQuery;
+    roles.contributeToMass = element.contributeToMass;
+    const bool dynamic = motion == BodyMotion::Dynamic;
+    if (element.motionRule == BodyElementMotionRule::DynamicOnly && !dynamic) {
+        roles.simpleQuery = false;
+        roles.complexQuery = false;
+        roles.contributeToMass = false;
+    } else if (element.motionRule == BodyElementMotionRule::NoSimpleWhenDynamic && dynamic) {
+        roles.simpleQuery = false;
+    }
+
+    return roles;
+}
+
 Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geometry,
-                                                Span<const ShapePart> parts, const Vec3d& scale,
-                                                const BodyShapeOptions& options,
+                                                BodyMotion motion, Span<const ShapePart> parts,
+                                                const Vec3d& scale, const BodyShapeOptions& options,
                                                 Array<ElementShape>* elements,
                                                 bool* mixedCollision) noexcept {
     if (geometry.IsEmpty() || geometry.Size() > BodyGeometryMaxElements ||
@@ -407,9 +519,10 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             // BodySetup.cpp:2048-2064, 7.1.22절). 루트만이면 7.1.21절 그대로다.
             // convex는 점이 원소 변환·scale을 이미 담으므로 자리가 부분 원점·부분 회전이다(UE
             // ConvexTransform = (RelativeTM 회전, Scale·RelativeTM 이동) — 7.1.27절).
-            const bool convex = element.kind == BodyGeometryKind::Convex;
+            const bool baked = element.kind == BodyGeometryKind::Convex ||
+                               element.kind == BodyGeometryKind::TriangleMesh;
             Quatd placedRotation = partRotation.Value();
-            if (!convex) {
+            if (!baked) {
                 auto localRotation = ScaledElementRotation(normalized.Value(), relativeScale);
                 if (!localRotation) {
                     return Invalid();
@@ -435,18 +548,25 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             tag.enabled = part.welded ? CollisionEnabledIntersection(part.collisionEnabled,
                                                                      element.collisionEnabled)
                                       : element.collisionEnabled;
+            const ElementRoles roles = EffectiveElementRoles(element, motion);
+            tag.simpleQuery = roles.simpleQuery;
+            tag.complexQuery = roles.complexQuery;
             if (index == 0) {
                 firstEnabled = tag.enabled;
             }
 
             mixed = mixed || tag.enabled != firstEnabled;
-            contributes = contributes || element.contributeToMass;
             JPH::Shape& shape = *leaf.Value().shape;
             JPH::Shape& massShape = leaf.Value().inner ? *leaf.Value().inner : shape;
             // 질량에 넣지 않는 원소는 밀도 0이다(Jolt compound 질량은 자식 질량 합 — 어댑터 경계
-            // 4절 J21). 밀도는 볼록 형상(convex는 ScaledShape 안 hull)에 둔다.
-            static_cast<JPH::ConvexShape&>(massShape).SetDensity(
-                element.contributeToMass ? MaterialDensity() : 0.0f);
+            // 4절 J21). 밀도는 볼록 형상(convex는 ScaledShape 안 hull)에 둔다. 삼각형 메시는 부피가
+            // 없어 질량에 들지 않는다(Jolt MeshShape 질량 0 — 7.1.29절).
+            if (massShape.GetType() == JPH::EShapeType::Convex) {
+                contributes = contributes || roles.contributeToMass;
+                static_cast<JPH::ConvexShape&>(massShape).SetDensity(
+                    roles.contributeToMass ? MaterialDensity() : 0.0f);
+            }
+
             shape.SetUserData(PackElementUserData(tag));
             massShape.SetUserData(PackElementUserData(tag));
             // 루트 공간 중심: relative로 옮긴 중심 × 루트 scale(UE
@@ -458,7 +578,7 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             const Vec3d rootCenter(relativeCenter.x * scale.x, relativeCenter.y * scale.y,
                                    relativeCenter.z * scale.z);
             const Vec3d position =
-                convex ? partOrigin : rootCenter + placedRotation.RotateVector(offset);
+                baked ? partOrigin : rootCenter + placedRotation.RotateVector(offset);
             if (elements != nullptr) {
                 ElementShape placed;
                 placed.shape = leaf.Value().shape;
@@ -467,6 +587,7 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
                 placed.partPosition = toPart.RotateVector(position - partOrigin);
                 placed.partRotation = toPart * placedRotation;
                 placed.kind = element.kind;
+                placed.simpleQuery = roles.simpleQuery;
                 placed.index = static_cast<uint32>(index);
                 placed.part = static_cast<uint32>(partIndex);
                 // 용량을 앞에서 잡았으므로 실패하지 않는다.
@@ -689,9 +810,10 @@ bool AreMassValuesValid(const BodyMassValues& mass) noexcept {
 
 Result<BodyShape> MakeBodyShape(Span<const BodyShapeElement> geometry, Span<const ShapePart> parts,
                                 const Vec3d& scale, const BodyShapeOptions& options,
-                                Array<ElementShape>* elements) noexcept {
+                                BodyMotion motion, Array<ElementShape>* elements) noexcept {
     BodyShape built;
-    auto inner = MakeJoltShape(geometry, parts, scale, options, elements, &built.mixedCollision);
+    auto inner =
+        MakeJoltShape(geometry, motion, parts, scale, options, elements, &built.mixedCollision);
     if (!inner) {
         return Result<BodyShape>::Failure(inner.Error());
     }

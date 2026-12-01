@@ -146,8 +146,6 @@ private:
     SharedPtr<MenuAnchor> contextAnchor_;
     SharedPtr<MenuAnchor> entryAnchor_;
     WeakPtr<TextEntryPopup> entryPopup_;
-    Vec2 contextPoint_{};
-    Vec2 entryPoint_{};
     usize menuSwatch_ = 0;
     ColorThemeEntryKind entryKind_ = ColorThemeEntryKind::RenameTheme;
     usize entryIndex_ = 0;

@@ -24,7 +24,7 @@ TEST(UiWidget_ObjectListKeepsSelectedObjectWhenInsertingBeforeIt) {
     Application app(allocator);
     ObjectHandle bound{};
     REQUIRE(list->UseObjectItems(
-        objects, app, ListViewWidget::CreateEntry::CreateLambda([](Allocator& storage) noexcept {
+        objects, ListViewWidget::CreateEntry::CreateLambda([](Allocator& storage) noexcept {
             return SharedPtr<Element>::TryMake(storage, storage);
         }),
         ListViewWidget::BindEntry::CreateLambda([&bound](Element&, ObjectHandle item) noexcept {

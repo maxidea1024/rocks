@@ -68,6 +68,30 @@ Result<SharedPtr<TextLabel>> TextShaper::ShapeEllipsis(Allocator& allocator,
     return marker;
 }
 
+Result<float> TextShaper::MeasureLineHeight(Allocator& allocator, float fontSize) noexcept {
+    auto probe = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    if (!probe) {
+        return Result<float>::Failure(probe.Error());
+    }
+
+    auto text = Text::Invariant(allocator, " ");
+    if (!text) {
+        return Result<float>::Failure(text.Error());
+    }
+
+    auto shaped = Shape(*probe.Value(), text.Value(), fontSize);
+    if (!shaped) {
+        return Result<float>::Failure(shaped.Error());
+    }
+
+    const float height = probe.Value()->LineHeight();
+    if (!math::IsFinite(height) || height <= 0) {
+        return Result<float>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<float>::Success(height);
+}
+
 Result<void> TextShaper::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {
     out.Clear();
     auto points = utf8.TryCodePoints();

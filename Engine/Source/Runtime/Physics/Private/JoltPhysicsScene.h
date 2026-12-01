@@ -185,7 +185,10 @@ private:
     // 않고 질량을 늘 다시 계산).
     enum class ShapeChange : uint8 {
         Resize,
-        Weld
+        Weld,
+        // 운동이 Dynamic과 그 밖 사이에서 바뀌어 운동 규칙 원소의 역할이 바뀜(7.1.29절 PH6d1b —
+        // 깨우지 않고 질량을 늘 다시 계산, 진단은 운동 전환이 남긴다).
+        Motion
     };
 
     // body 칸이다. 세대 0은 쓰지 않는다(PhysicsBodyHandle의 "없음").
@@ -510,6 +513,19 @@ private:
 
     // 운동 종류에 맞는 자유도를 body에 넣고 CustomPlane 구속을 붙이거나 뗀다(7.1.16절 — Dynamic만).
     void ApplyDegreesOfFreedom(BodySlot& slot) noexcept;
+    // 동적 body가 시뮬레이션 역할의 삼각형 메시 원소를 가지면 Warning을 남긴다(7.1.29절 — 메시는
+    // 정적·Kinematic용, Jolt 메시끼리 충돌 없음).
+    void WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept;
+
+    // Dynamic body에 운동 규칙 원소가 있으면(ComplexAsSimple 메시) Warning을 남긴다 — 단순 형상이
+    // 삼각형 메시 대신 시뮬레이션하거나, 단순 형상이 없으면 시뮬레이션 충돌이 없다(UE PIE 경고
+    // SimComplexAsSimple — 7.1.29절 PH6d1b).
+    void WarnComplexAsSimpleDynamic(const BodySlot& slot) const noexcept;
+
+    // 운동 규칙 원소(BodyElementMotionRule)가 있으면 지금 운동으로 형상을 다시 만든다(7.1.29절
+    // PH6d1b). 실패하면 이전 형상을 두고 Warning BodyShapeRebuildFailed다.
+    void ApplyMotionRoles(BodySlot& slot) noexcept;
+
     void DetachDofConstraint(BodySlot& slot) noexcept;
 
     // 루트 형상 값·scale로 형상을 다시 만들어 바꾸고 깨운다(7.1.5절 — weld 부분은 그대로 둔다).

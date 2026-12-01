@@ -1,6 +1,7 @@
 #include "AudioAssetsValidation.h"
 
 #include <AudioAssets/AudioObjectKey.h>
+#include <AudioAssets/BusEffectPreset.generated.h>
 #include <AudioAssets/MixBus.generated.h>
 #include <AudioAssets/MixBusSend.generated.h>
 #include <Audio/Decibels.h>
@@ -33,10 +34,23 @@ bool IsMixBusLinear(float value) noexcept {
 }
 
 // 버스 하나를 사슬 원소로 옮긴다.
-Result<void> FillMixBusLink(const MixBus& bus, MixBusLinkValue& link) noexcept {
+Result<void> FillMixBusLink(const MixBus& bus, MixBusLinkValue& link, Allocator& allocator,
+                            ObjectRegistry& registry, const ObjectAccessContext& access) noexcept {
     if (!IsMixBusLevelDb(bus.outputVolumeDb) || !IsMixBusLevelDb(bus.wetLevelDb) ||
         !IsMixBusLevelDb(bus.dryLevelDb)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 효과 체인 스냅숏(3.47.6절)이다. 효과가 없고 자동 비활성이 기본이면 싣지 않는다.
+    if (bus.effects.Size() != 0 || !bus.autoDisable ||
+        bus.autoDisableTime != DefaultBusAutoDisableTime) {
+        auto chain = MakeBusEffectChainValue(bus.effects.View(), bus.autoDisable,
+                                             bus.autoDisableTime, allocator, registry, access);
+        if (!chain) {
+            return Result<void>::Failure(chain.Error());
+        }
+
+        link.effects = chain.Value();
     }
 
     link.key = AudioObjectKey(bus.Handle());
@@ -72,6 +86,12 @@ Result<void> ValidateMixBusChain(const MixBusChain& chain) noexcept {
         for (uint32 earlier = 0; earlier < index; ++earlier) {
             if (chain.links[earlier].key == link.key) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (link.effects) {
+            if (auto valid = ValidateBusEffectChainValue(*link.effects.Get()); !valid) {
+                return valid;
             }
         }
     }
@@ -135,7 +155,7 @@ Result<MixBusRef> MixBus::MakeRef(Allocator& allocator, ObjectRegistry& registry
     }
 
     MixBusChain& chain = *made.Value().Get();
-    if (auto filled = FillMixBusLink(*this, chain.links[0]); !filled) {
+    if (auto filled = FillMixBusLink(*this, chain.links[0], allocator, registry, access); !filled) {
         return Made::Failure(filled.Error());
     }
 
@@ -164,7 +184,9 @@ Result<MixBusRef> MixBus::MakeRef(Allocator& allocator, ObjectRegistry& registry
             return Made::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto filled = FillMixBusLink(*bus.Value(), chain.links[chain.depth]); !filled) {
+        if (auto filled =
+                FillMixBusLink(*bus.Value(), chain.links[chain.depth], allocator, registry, access);
+            !filled) {
             return Made::Failure(filled.Error());
         }
 

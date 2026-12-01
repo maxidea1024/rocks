@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
+#include <MaterialCook/MaterialShaderJobCounts.h>
 #include <MaterialCook/MaterialShaderSetRebuilder.h>
 #include <ShaderCompiler/MaterialShaderBundleSource.h>
 #include <ShaderCore/ShaderFormatFacts.h>
@@ -17,6 +19,12 @@
 // 넘기고 형식마다 완결(머티리얼 셰이더 타입 전부 × 정점 입력 전부)을 검사해, 빠지면 그 형식 묶음
 // 대신 MaterialDefaultIncomplete를 Report한다(11.3절 EC3).
 //
+// job 수(12.8절 MS3e): (형식, 셰이더 집합)마다 라이브러리 단계와 같은 열거로 조합을 세어
+// 머티리얼마다 영어 Log Info 한 줄(축별 수·job 수)과 끝에 합계 한 줄을 남긴다. 형식 사실이 없으면
+// 셀 수 없어 그 형식은 MaterialShaderSetMissing이다. 프로필 materialShaderJobError를 넘으면
+// MaterialShaderJobsOverLimit 오류이고 그 머티리얼의 묶음은 넘기지 않는다(컴파일하지 않는다),
+// materialShaderJobWarning을 넘으면 같은 코드의 경고다(0이면 끔).
+//
 // 스레드: 쿠킹 실행기 스레드(단계 Run) 전용이다.
 namespace rocks {
 
@@ -28,11 +36,13 @@ public:
     MaterialShaderBundles(const MaterialShaderBundles&) = delete;
     MaterialShaderBundles& operator=(const MaterialShaderBundles&) = delete;
 
-    // 명령의 실행 안 표·다시 만들기 hook·형식 사실(엔진 기본 머티리얼 완결 검사 — 처리기와 같은
-    // LoadMaterialCookFormats 표, 빌린다)을 건다(표·hook은 null일 수 있다 — 너겟만 본다). 오류:
-    // 이미 걸려 있음 Busy.
+    // 명령의 실행 안 표·다시 만들기 hook·형식 사실(job 수 열거와 엔진 기본 머티리얼 완결 검사 —
+    // 처리기와 같은 LoadMaterialCookFormats 표, 빌린다, 필수)·job 수 배열(빌림 — Collect가 비우고
+    // 머티리얼마다 한 줄을 package 순으로 담는다, null이면 담지 않는다)을 건다(표·hook은 null일
+    // 수 있다 — 너겟만 본다). 오류: 이미 걸려 있음 Busy, 형식 사실이 빔 InvalidArgument.
     Result<void> Bind(MaterialShaderBundleTable* table, MaterialShaderSetRebuilder* rebuilder,
-                      Span<const shader::ShaderFormatFacts> formats = {}) noexcept;
+                      Span<const shader::ShaderFormatFacts> formats,
+                      Array<MaterialShaderJobCounts>* jobs = nullptr) noexcept;
     void Unbind() noexcept;
 
     Result<void> Collect(const CookArtifactRequest& request,
@@ -48,6 +58,7 @@ private:
     MaterialShaderBundleTable* table_ = nullptr;
     MaterialShaderSetRebuilder* rebuilder_ = nullptr;
     Span<const shader::ShaderFormatFacts> formats_{};
+    Array<MaterialShaderJobCounts>* jobs_ = nullptr;
     bool bound_ = false;
     uint64 rebuilt_ = 0;
 };

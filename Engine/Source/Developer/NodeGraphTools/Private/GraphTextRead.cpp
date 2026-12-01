@@ -853,27 +853,33 @@ Result<void> ReadGraphDocumentJson(GraphTextContext& context, StringView text,
         return Result<void>::Failure(root.Error());
     }
 
+    return ReadGraphDocumentJsonValue(context, root.Value(), document, layout, diagnostics);
+}
+
+Result<void> ReadGraphDocumentJsonValue(GraphTextContext& context, const JsonValue& root,
+                                        GraphDocument& document, GraphDocumentLayout& layout,
+                                        GraphTextDiagnostics& diagnostics) noexcept {
     Reader reader(context, diagnostics, TextUse::Edit, false);
     static constexpr StringView Keys[] = {
         "format", "formatVersion", "domain", "documentFormatVersion", "mainGraph", "graphs"};
-    if (auto checked = reader.Object(root.Value(), Keys); !checked) {
+    if (auto checked = reader.Object(root, Keys); !checked) {
         return checked;
     }
 
     document.graphs.Clear();
     layout.graphs.Clear();
-    if (auto header = reader.Header(root.Value(), DocumentFormat, document.domain); !header) {
+    if (auto header = reader.Header(root, DocumentFormat, document.domain); !header) {
         return header;
     }
 
-    auto version = reader.Require(root.Value(), "documentFormatVersion");
-    auto main = version ? reader.Require(root.Value(), "mainGraph") : Move(version);
+    auto version = reader.Require(root, "documentFormatVersion");
+    auto main = version ? reader.Require(root, "mainGraph") : Move(version);
     if (!main) {
         return Result<void>::Failure(main.Error());
     }
 
-    if (auto read = reader.ReadU32(root.Value().Find("documentFormatVersion"),
-                                   document.documentFormatVersion);
+    if (auto read =
+            reader.ReadU32(root.Find("documentFormatVersion"), document.documentFormatVersion);
         !read) {
         return read;
     }
@@ -882,7 +888,7 @@ Result<void> ReadGraphDocumentJson(GraphTextContext& context, StringView text,
         return read;
     }
 
-    auto graphs = reader.Array(root.Value(), "graphs");
+    auto graphs = reader.Array(root, "graphs");
     if (!graphs) {
         return Result<void>::Failure(graphs.Error());
     }
@@ -910,7 +916,7 @@ Result<void> ReadGraphDocumentJson(GraphTextContext& context, StringView text,
             return canonical;
         }
 
-        return reader.Fail(GraphTextCode::InvalidValue, root.Value(),
+        return reader.Fail(GraphTextCode::InvalidValue, root,
                            "document cannot be put in canonical order");
     }
 

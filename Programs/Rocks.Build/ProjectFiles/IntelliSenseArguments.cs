@@ -36,10 +36,10 @@ public readonly record struct IntelliSenseArgument(IntelliSenseArgumentKind Kind
 public static class IntelliSenseArguments
 {
     // 같은 철자로 IntelliSense 옵션에 넘긴다. 미리 정의 매크로(_DEBUG·_DLL·_CPPRTTI·__cpp_exceptions·__cplusplus·__SANITIZE_ADDRESS__)나
-    // 원본 문자 집합을 바꾼다.
+    // 원본 문자 집합을 바꾼다. /GR은 RTTI를 켜는 서드파티(ICU — NativeModuleInput.RuntimeTypeInformation)가 프로필의 /GR- 뒤에 둔다.
     private static readonly HashSet<string> PassThrough = new(StringComparer.Ordinal)
     {
-        "/MDd", "/MD", "/GR-", "/EHs-c-", "/Zc:__cplusplus", "/utf-8", "/fsanitize=address"
+        "/MDd", "/MD", "/GR-", "/GR", "/EHs-c-", "/Zc:__cplusplus", "/utf-8", "/fsanitize=address"
     };
 
     // 철자를 바꿔 넘긴다. IntelliSense는 /clang: 접두를 모른다. clang-cl 17 이상의 /std:c++latest는 C++26이라 C++23은 미리 보기 철자다

@@ -149,12 +149,58 @@ struct AudioBusParams {
     float dryGain = 0.0f;
 };
 
+// 버스 효과 칸 수의 기본값과 상한이다(3.47.6절).
+inline constexpr uint32 DefaultMaxEffects = 128;
+inline constexpr uint32 MaxMixerEffects = 1024;
+
+// 버스 하나의 효과 체인 수(기본 + 교차 페이드 재정의), 체인 하나의 효과 수, plan 하나의 key 버퍼
+// 수다(3.47.6절).
+inline constexpr uint32 MaxBusEffectChains = 4;
+inline constexpr uint32 MaxBusEffects = 8;
+inline constexpr uint32 MaxKeyBuses = 8;
+
+// 자동 비활성 기본 길이(UE AutoDisableTime 0.1 s × 48 kHz)와 무음 판정 허용치(UE SMALL_NUMBER —
+// IsAudioBufferSilent)다.
+inline constexpr uint32 DefaultAutoDisableFrames = 4800;
+inline constexpr float BusSilenceThreshold = 1.0e-8f;
+
+// 믹서 효과 칸 handle이다(generation 0은 무효).
+struct AudioEffectHandle {
+    uint32 index = 0;
+    uint32 generation = 0;
+
+    bool IsValid() const noexcept {
+        return generation != 0;
+    }
+};
+
+// 버스 효과 체인 하나다(3.47.6절). id는 버스 안에서 체인을 가리고(같은 id면 fade 상태를 잇는다),
+// keys[i]가 유효하면 효과 i(dynamics)의 외부 key 버스다. fadeTarget은 [0, 1]이고 fadeFrames 동안
+// ramp한다(0이면 바로 — 새 체인은 0에서 시작).
+struct AudioBusEffectChain {
+    uint32 id = 0;
+    uint32 effectCount = 0;
+    AudioEffectHandle effects[MaxBusEffects];
+    AudioBusHandle keys[MaxBusEffects];
+    float fadeTarget = 1.0f;
+    uint32 fadeFrames = 0;
+};
+
+// 버스 하나의 효과 묶음이다(앞 chainCount개 체인, 자동 비활성 — UE bAutoDisable·AutoDisableTime).
+struct AudioBusEffects {
+    uint32 chainCount = 0;
+    AudioBusEffectChain chains[MaxBusEffectChains];
+    bool autoDisable = true;
+    uint32 autoDisableFrames = DefaultAutoDisableFrames;
+};
+
 // plan의 버스 연결이다(3.45.4절). parent는 Master거나 같은 plan의 다른 버스다. initialParams는 이
-// generation이 처음 plan에 들어올 때 ramp 없이 쓰는 값이다.
+// generation이 처음 plan에 들어올 때 ramp 없이 쓰는 값이다. effects는 효과 체인이다(3.47.6절).
 struct AudioBusLink {
     AudioBusHandle bus;
     AudioBusHandle parent;
     AudioBusParams initialParams;
+    AudioBusEffects effects;
 };
 
 // 소유하지 않는 planar float PCM이다. 메모리는 UnregisterClip이 성공할 때까지 살아 있어야 한다.
@@ -326,6 +372,11 @@ struct AudioMixerCounters {
     uint64 cutBusSends = 0;
     // 지금 채택한 plan의 버스 칸 수(Master 포함, 현재값)다.
     uint64 activeBuses = 0;
+    // 효과 실행 누적 수, 지금 자동 비활성으로 건너뛴 효과 버스 수, 지금 plan의 효과 수(현재값)다
+    // (3.47.6절).
+    uint64 effectsProcessed = 0;
+    uint64 disabledBuses = 0;
+    uint64 activeEffects = 0;
 };
 
 // 마스터 limiter 기본 프리셋이다(3.22.7절): −1 dBFS, 지연 0, 즉시 어택, 100 ms 릴리스.
@@ -351,6 +402,8 @@ struct AudioMixerConfig {
     uint32 maxClips = DefaultMaxClips;
     // 버스 칸 수다([1, MaxMixerBuses], Master 포함 — 3.45.3절).
     uint32 maxBuses = DefaultMaxBuses;
+    // 효과 칸 수다([1, MaxMixerEffects] — 3.47.6절).
+    uint32 maxEffects = DefaultMaxEffects;
     DynamicsSettings masterLimiter = DefaultMasterLimiterSettings();
     bool masterLimiterEnabled = true;
     // 스트림 링이 refill 수위(용량의 절반) 아래로 내려가면 블록 끝에 Signal할 신호다(디코드

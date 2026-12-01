@@ -7,11 +7,13 @@
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
+#include <UiCore/Styles/HeaderRowStyle.h>
 #include <UiCore/Styles/MenuBarStyle.h>
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiCore/Styles/ProgressBarStyle.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/SliderStyle.h>
+#include <UiCore/Styles/SplitterStyle.h>
 #include <UiCore/Styles/TableRowStyle.h>
 #include <UiCore/Styles/TextStyle.h>
 #include <UiCore/Styles/ToolTipStyle.h>
@@ -106,6 +108,17 @@ ROCKS_UICORE_API const ProgressBarStyle& DefaultProgressBarStyle() noexcept;
 // 기본 스크롤 막대 스타일이다(UE "Scrollbar" — 186–195행: 손잡이 RB(Hover, 4), 올림·끌기 RB(Hover2,
 // 4), 트랙 없음, 두께 8).
 ROCKS_UICORE_API const ScrollBarStyle& DefaultScrollBarStyle() noexcept;
+// 분할 막대 손잡이다(UE "Splitter" — 보통 Background·올림 Secondary, 두께 5 — 26.4절).
+ROCKS_UICORE_API const SplitterStyle& DefaultSplitterStyle() noexcept;
+// 열 머리다(UE "TableView.Header" 2284–2293행 — 바탕 Recessed, 열 Header·올림 Dropdown, 경계 1
+// Recessed, 아래 구분선 2 Recessed, 정렬 화살표 12 — 26.5절).
+ROCKS_UICORE_API const HeaderRowStyle& DefaultHeaderRowStyle() noexcept;
+// 열 경계 판정 두께다(경계 1보다 넓게 — 끌기 쉬움, UE 분할 막대 기본 판정 5).
+inline constexpr float HeaderColumnHitSize = 5.0f;
+inline constexpr float HeaderColumnBoundarySize = 1.0f;
+// 패널 사이 분할 막대다(UE "SplitterPanel" — 보통 Panel·올림 (96, 96, 96)).
+inline constexpr uint8 SplitterPanelHighlightByte = 96;
+ROCKS_UICORE_API const SplitterStyle& DefaultSplitterPanelStyle() noexcept;
 
 // 콤보 버튼 여백이다(UE ComboButtonMargin (8, 1, 8, 1)·PressedComboButtonMargin (8, 2, 8, 0) —
 // CoreStyle.cpp 58–59행)와 펼침 목록 행 여백(UE "ComboBox" (8, 3)·"SimpleComboBox" (8, 2) —
@@ -175,6 +188,15 @@ ROCKS_UICORE_API const EditableTextStyle& DefaultEditableTextStyle() noexcept;
 // InputOutline, 1)·올림 RB(Input, 4, Hover, 1)·초점 RB(Input, 4, Primary, 1)·읽기 전용 RB(Header,
 // 4, InputOutline, 1), 전경 Foreground·초점 White·읽기 전용 물려받음, 오류 표지 RB(Error, 4)).
 ROCKS_UICORE_API const EditableTextBoxStyle& DefaultEditableTextBoxStyle() noexcept;
+// 검색 상자다(UE "SearchBox" 1383–1389행 — 외곽선 보통 Secondary·올림 Hover·초점 Primary, 읽기
+// 전용 Header·InputOutline, 나머지는 편집 상자와 같다 — 26.6절).
+ROCKS_UICORE_API const EditableTextBoxStyle& DefaultSearchBoxStyle() noexcept;
+// 경로 표시 조각 버튼이다(UE "BreadcrumbButton" 680–686행 — 보통 없음, 올림 선택색
+// 18A0FB(sRGB)·눌림 (0.701, 0.225, 0.003)(선형), 반경 4 — 26.7절).
+ROCKS_UICORE_API const ButtonStyle& DefaultBreadcrumbButtonStyle() noexcept;
+inline constexpr uint32 BreadcrumbSelectionRgba = 0x18A0FBFFu;
+inline constexpr LinearColor BreadcrumbPressedColor{0.701f, 0.225f, 0.003f, 1.0f};
+inline constexpr float BreadcrumbCornerRadius = 4.0f;
 
 // 툴팁 글꼴 크기(UE "ToolTip.Font" = Regular 9 — StarshipCoreStyle.cpp 510행)와 줄바꿈 폭(UE
 // Slate.ToolTipWrapWidth 기본 1000 — SToolTip.cpp 9–12행)이다.

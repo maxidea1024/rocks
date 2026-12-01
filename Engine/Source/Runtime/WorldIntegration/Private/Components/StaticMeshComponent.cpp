@@ -1,12 +1,15 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/Endian.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <GraphicsTypes/IndexFormat.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Meta/GeneratedType.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 #include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
@@ -78,6 +81,210 @@ Result<void> ReadConvexElement(const CollisionConvex& convex, usize index, const
 
     return out.collisionElements.TryPushBack(
         WithShapeFlags(BodyShapeElement::Convex(Move(points.Value())), convex));
+}
+
+// 프로젝트 기본 complexity다(UE UPhysicsSettings DefaultShapeComplexity의 기본값 — 7.1.29절).
+constexpr CollisionComplexity DefaultShapeComplexity = CollisionComplexity::SimpleAndComplex;
+
+// Release 구성은 실행 중 메시 형상을 만들지 않으므로 삼각형도 읽지 않는다(7.1.29절 PH6d1b).
+constexpr bool RuntimeTriangleMeshes = !ROCKS_BUILD_RELEASE;
+
+// 렌더 LOD 위치 원소(Float3)의 성분 수·byte 수다(StaticMeshRenderLod 배치).
+constexpr usize PositionComponents = 3;
+constexpr usize PositionBytes = PositionComponents * sizeof(float);
+
+CollisionComplexity ResolveComplexity(CollisionComplexity complexity) noexcept {
+    return complexity == CollisionComplexity::Default ? DefaultShapeComplexity : complexity;
+}
+
+const char* TriangleMeshDeferralName(TriangleMeshDeferral deferral) noexcept {
+    switch (deferral) {
+    case TriangleMeshDeferral::None:
+        return "None";
+    case TriangleMeshDeferral::RuntimeCooking:
+        return "RuntimeCooking";
+    case TriangleMeshDeferral::StreamedLod:
+        return "StreamedLod";
+    case TriangleMeshDeferral::NoRenderStreams:
+        return "NoRenderStreams";
+    case TriangleMeshDeferral::NoRenderLods:
+        return "NoRenderLods";
+    }
+
+    return "Unknown";
+}
+
+// 렌더 데이터 손상을 남기고 그 오류를 돌려준다. 손상 LOD는 진단의 index(LOD 수·bounds면
+// MeshNoIndex)이고 collisionLod는 읽던 충돌 LOD다.
+Result<void> ReportCorruptRenderData(Result<void> failed, uint32 collisionLod,
+                                     const MeshDiagnostic& failure) noexcept {
+    Log::Warning(LogStaticMeshLoad,
+                 "Static mesh render data is corrupt while reading collision LOD {CollisionLod}: "
+                 "{Error} ({Issue}, LOD {Lod}, item {Item})",
+                 collisionLod, ErrorCodeName(failed.Error()), MeshIssueName(failure.issue),
+                 failure.index, failure.count);
+    return failed;
+}
+
+// 충돌 LOD의 충돌 켠 섹션 삼각형을 읽는다(7.1.29절 PH6d1b — UE GetPhysicsTriMeshData). 정점은
+// LOD 위치 전부, 삼각형은 v0·v1을 바꾼 기하 앞면 순서다(UE bFlipNormals — StaticMesh.cpp:9343).
+Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
+                              StaticMeshLoadInfo& out) noexcept {
+    // SimpleAsComplex에 단순 형상이 있으면 complex 형상을 만들지 않는다(UE bMakeComplexGeometry
+    // — ChaosInterfaceUtils.cpp:95).
+    const SimpleCollision& collision = mesh.simpleCollision;
+    const usize simpleShapes = collision.spheres.Size() + collision.boxes.Size() +
+                               collision.capsules.Size() + collision.taperedCapsules.Size() +
+                               collision.convexes.Size();
+    if (ResolveComplexity(mesh.complexity) == CollisionComplexity::SimpleAsComplex &&
+        simpleShapes != 0) {
+        return Result<void>::Success();
+    }
+
+    const Array<StaticMeshRenderLod>& lods = mesh.renderData.lods;
+    if (lods.IsEmpty()) {
+        out.deferredTriangles = TriangleMeshDeferral::NoRenderLods;
+        return Result<void>::Success();
+    }
+
+    MeshDiagnostic failure;
+    // [0, LOD 수 − 1]로 자른다(UE GetPhysicsTriMeshData의 LODForCollision 자르기).
+    const auto lastLod = static_cast<uint32>(lods.Size() - 1);
+    const uint32 lodIndex = mesh.lodForCollision <= 0
+                                ? 0
+                                : (static_cast<uint32>(mesh.lodForCollision) > lastLod
+                                       ? lastLod
+                                       : static_cast<uint32>(mesh.lodForCollision));
+    if (auto valid = ValidateStaticMeshRenderData(mesh.renderData, &failure); !valid) {
+        return ReportCorruptRenderData(Move(valid), lodIndex, failure);
+    }
+
+    const StaticMeshRenderLod& lod = lods[lodIndex];
+    usize triangleCount = 0;
+    for (const MeshRenderSection& section : lod.sections) {
+        if (section.enableCollision) {
+            triangleCount += section.triangleCount;
+        }
+    }
+
+    if (triangleCount == 0) {
+        return Result<void>::Success();
+    }
+
+    if (lod.data.IsEmpty()) {
+        out.deferredTriangles = TriangleMeshDeferral::NoRenderStreams;
+        return Result<void>::Success();
+    }
+
+    if constexpr (!RuntimeTriangleMeshes) {
+        out.deferredTriangles = TriangleMeshDeferral::RuntimeCooking;
+        return Result<void>::Success();
+    }
+
+    if (package == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto bytes = package->BulkBytes(lod.data);
+    if (!bytes) {
+        // 스트리밍 bulk는 메모리에 없다(범위 읽기·쿠킹 형상은 PH6e).
+        if (bytes.Error() == ErrorCode::Unsupported) {
+            out.deferredTriangles = TriangleMeshDeferral::StreamedLod;
+            return Result<void>::Success();
+        }
+
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh collision LOD {Lod} bulk could not be read: {Error}", lodIndex,
+                     ErrorCodeName(bytes.Error()));
+        return Result<void>::Failure(bytes.Error());
+    }
+
+    const Span<const uint8> data = bytes.Value();
+    if (auto checked = ValidateStaticMeshIndices(lod, lodIndex, data, &failure); !checked) {
+        return ReportCorruptRenderData(Move(checked), lodIndex, failure);
+    }
+
+    Allocator& allocator = out.collisionElements.GetAllocator();
+    auto made = SharedPtr<TriangleMeshData>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    TriangleMeshData& triangles = *made.Value();
+    if (auto reserved = triangles.vertices.TryReserve(lod.vertexCount); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved =
+            triangles.indices.TryReserve(triangleCount * TriangleMeshIndicesPerTriangle);
+        !reserved) {
+        return reserved;
+    }
+
+    // 검증이 구간·형식을 보았으므로 위치는 정점 수만큼, index는 섹션 범위 안에 있다.
+    const uint8* positions = data.Data() + lod.positions.offset;
+    for (uint32 vertex = 0; vertex < lod.vertexCount; ++vertex) {
+        const uint8* at = positions + static_cast<usize>(vertex) * PositionBytes;
+        const auto x = platform::BitCast<float>(LoadLittleEndian<uint32>(at));
+        const auto y = platform::BitCast<float>(LoadLittleEndian<uint32>(at + sizeof(float)));
+        const auto z = platform::BitCast<float>(
+            LoadLittleEndian<uint32>(at + (PositionComponents - 1) * sizeof(float)));
+        // 용량을 앞에서 잡았으므로 실패하지 않는다.
+        (void)triangles.vertices.TryPushBack(
+            Vec3d(static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)));
+    }
+
+    const bool wide =
+        graphics::IndexFormatFromNumber(lod.indexFormat).Value() == graphics::IndexFormat::UInt32;
+    const usize width = wide ? sizeof(uint32) : sizeof(uint16);
+    const uint8* indices = data.Data() + lod.indices.offset;
+    const auto readIndex = [&](usize position) noexcept {
+        const uint8* at = indices + position * width;
+        return wide ? LoadLittleEndian<uint32>(at) : uint32{LoadLittleEndian<uint16>(at)};
+    };
+
+    for (const MeshRenderSection& section : lod.sections) {
+        if (!section.enableCollision) {
+            continue;
+        }
+
+        for (uint32 triangle = 0; triangle < section.triangleCount; ++triangle) {
+            const usize first =
+                section.firstIndex + static_cast<usize>(triangle) * TriangleMeshIndicesPerTriangle;
+            // 용량을 앞에서 잡았으므로 실패하지 않는다.
+            (void)triangles.indices.TryPushBack(readIndex(first + 1));
+            (void)triangles.indices.TryPushBack(readIndex(first));
+            (void)triangles.indices.TryPushBack(readIndex(first + 2));
+        }
+    }
+
+    out.triangles = Move(made.Value());
+    return Result<void>::Success();
+}
+
+// 삼각형을 allocator의 새 버퍼로 깊게 복사한다(source가 비면 target도 빈다).
+Result<void> CopyTriangles(const SharedPtr<TriangleMeshData>& source, Allocator& allocator,
+                           SharedPtr<TriangleMeshData>& target) noexcept {
+    target.Reset();
+    if (!source) {
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<TriangleMeshData>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto copied = made.Value()->vertices.TryAppend(source->vertices.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = made.Value()->indices.TryAppend(source->indices.View()); !copied) {
+        return copied;
+    }
+
+    target = Move(made.Value());
+    return Result<void>::Success();
 }
 
 // 원소를 target 할당기로 복사한다. convex 점은 target 할당기의 새 버퍼로 깊게 복사한다.
@@ -199,7 +406,12 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
         !copied) {
         return copied;
     }
-    return ReadCollisionElements(mesh.simpleCollision, package, out);
+
+    if (auto read = ReadCollisionElements(mesh.simpleCollision, package, out); !read) {
+        return read;
+    }
+
+    return ReadTriangleMesh(mesh, package, out);
 }
 
 Result<void> StaticMeshComponent::SetStaticMesh(const SoftObjectRef<StaticMesh>& mesh) noexcept {
@@ -252,11 +464,20 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         return copied;
     }
 
+    if (auto copied = CopyTriangles(info.triangles, loadedMesh_.collisionElements.GetAllocator(),
+                                    loadedMesh_.triangles);
+        !copied) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
     loadedMesh_.bounds = info.bounds;
     loadedMesh_.materialSlotCount = info.materialSlotCount;
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredCylinders = info.deferredCylinders;
+    loadedMesh_.deferredTriangles = info.deferredTriangles;
     if (auto copied =
             CopyBodyCollisionDefaults(info.defaultCollision, loadedMesh_.defaultCollision);
         !copied) {
@@ -341,8 +562,32 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
         return Result<void>::Success();
     }
 
+    // 형상 질의 표지다(UE BuildBodyFilterData — BodyInstance.cpp:4871-4877, 형상 만들기
+    // ChaosInterfaceUtils.cpp:91). ComplexAsSimple은 UE처럼 단순 형상을 쓰지 않지만 Jolt 메시는
+    // 동적 body에서 시뮬레이션하지 않으므로, 단순 형상은 Dynamic body에서만 쓰고 그때 메시는 단순
+    // 역할이 없다(운동 규칙 — Physics가 body 운동으로 적용, weld면 루트 body, UE는 PIE 경고
+    // SimComplexAsSimple — BodyInstance.cpp:2702).
+    const CollisionComplexity complexity = ResolveComplexity(loadedMesh_.complexity);
+    const bool triangles = static_cast<bool>(loadedMesh_.triangles);
+    const bool complexAsSimple = complexity == CollisionComplexity::ComplexAsSimple && triangles;
     for (const BodyShapeElement& element : loadedMesh_.collisionElements) {
-        if (auto added = geometry.Add(element); !added) {
+        BodyShapeElement simple = element;
+        simple.simpleQuery = true;
+        simple.complexQuery = complexity == CollisionComplexity::SimpleAsComplex;
+        simple.motionRule =
+            complexAsSimple ? BodyElementMotionRule::DynamicOnly : BodyElementMotionRule::None;
+        if (auto added = geometry.Add(simple); !added) {
+            return added;
+        }
+    }
+
+    if (triangles) {
+        BodyShapeElement mesh = BodyShapeElement::TriangleMesh(loadedMesh_.triangles);
+        mesh.simpleQuery = complexAsSimple;
+        mesh.complexQuery = true;
+        mesh.motionRule = complexAsSimple ? BodyElementMotionRule::NoSimpleWhenDynamic
+                                          : BodyElementMotionRule::None;
+        if (auto added = geometry.Add(mesh); !added) {
             return added;
         }
     }
@@ -469,6 +714,13 @@ void StaticMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcept
                     "cylinder shapes that are not supported yet",
                     ready.asset, static_cast<uint64>(info.deferredConvexes),
                     static_cast<uint64>(info.deferredCylinders));
+            }
+
+            if (info.deferredTriangles != TriangleMeshDeferral::None) {
+                Log::Warning(
+                    LogStaticMeshLoad,
+                    "Static mesh {Asset} complex collision triangles are skipped: {Reason}",
+                    ready.asset, TriangleMeshDeferralName(info.deferredTriangles));
             }
         });
 }

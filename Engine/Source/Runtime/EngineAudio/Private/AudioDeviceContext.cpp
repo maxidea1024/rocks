@@ -69,12 +69,15 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
       categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
       busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
-      loggedBusFallbacks_(allocator), busLinks_(allocator) {
+      loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
+      presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
+      keyVisited_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
 
-Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices) noexcept {
+Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
+                                            audio::ReverbQuadBehavior reverbQuad) noexcept {
     const uint32 mixerVoices = mixer_.Config().maxVoices;
     const uint32 mixerClips = mixer_.Config().maxClips;
     if (!records_.TryResize(MaxPlaybacks) || !voiceOwners_.TryResize(mixerVoices) ||
@@ -91,9 +94,16 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices) noexcept {
         !busEntries_.TryResize(mixer_.Config().maxBuses - 1) ||
         !voiceBusRefs_.TryResize(mixerVoices) || !busModifiers_.TryReserve(MaxBusModifiers) ||
         !loggedBusFallbacks_.TryReserve(MaxLoggedBusFallbacks) ||
-        !busLinks_.TryReserve(mixer_.Config().maxBuses)) {
+        !busLinks_.TryReserve(mixer_.Config().maxBuses) ||
+        !chainOverrides_.TryReserve(MaxBusChainOverrides) ||
+        !presetUpdates_.TryReserve(MaxPresetUpdates) ||
+        !releasingEffects_.TryReserve(mixer_.Config().maxEffects) ||
+        !keyWalk_.TryReserve(mixer_.Config().maxBuses) ||
+        !keyVisited_.TryResize(mixer_.Config().maxBuses)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
+    reverbQuad_ = reverbQuad;
 
     // 엔진 scene은 종료까지 산다(엔진 소유 재생 — 리스너 원점·항등 회전).
     scenes_[EngineSceneIndex].epoch = EngineSceneEpoch;
@@ -166,6 +176,13 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
             break;
         case ControlCommandType::SetBusSend:
             ApplySetBusSend(command);
+            break;
+        case ControlCommandType::SetBusEffectChainOverride:
+        case ControlCommandType::ClearBusEffectChainOverride:
+            ApplyBusEffectChainOverride(command);
+            break;
+        case ControlCommandType::UpdateBusEffectPreset:
+            ApplyUpdateBusEffectPreset(command);
             break;
         }
     }
@@ -264,10 +281,15 @@ void AudioDeviceContext::Abandon() noexcept {
         owner = 0;
     }
 
-    // 버스 칸은 믹서와 함께 사라진다(3.45.8절).
+    // 버스 칸·효과는 믹서와 함께 사라진다(3.45.8·3.47.6절 — 재정의·프리셋 갱신 표는 게임 의도라
+    // 남긴다).
     for (BusEntry& entry : busEntries_) {
         entry = BusEntry{};
     }
+
+    masterEffects_ = BusEffectState{};
+    releasingEffects_.Clear();
+    liveEffects_ = 0;
 
     for (VoiceBusRefs& refs : voiceBusRefs_) {
         refs = VoiceBusRefs{};

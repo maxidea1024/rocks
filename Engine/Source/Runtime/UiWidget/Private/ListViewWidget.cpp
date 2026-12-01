@@ -9,8 +9,8 @@ ListViewWidget::ListViewWidget(Allocator& allocator) noexcept
     : ListViewBaseWidget(allocator), items_(allocator) {
 }
 
-Result<void> ListViewWidget::UseObjectItems(ObjectRegistry& objects, Application& app,
-                                            CreateEntry&& create, BindEntry&& bind) noexcept {
+Result<void> ListViewWidget::UseObjectItems(ObjectRegistry& objects, CreateEntry&& create,
+                                            BindEntry&& bind) noexcept {
     if (CachedElement()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -21,7 +21,7 @@ Result<void> ListViewWidget::UseObjectItems(ObjectRegistry& objects, Application
 
     auto source = SharedRef<ObjectListRowSource>::TryMake(objects.ObjectAllocator(), objects,
                                                           Handle(), Move(create), Move(bind));
-    return source ? SetSource(app, source.Value()) : Result<void>::Failure(source.Error());
+    return source ? SetSource(source.Value()) : Result<void>::Failure(source.Error());
 }
 
 Span<const ObjectHandle> ListViewWidget::Items() const noexcept {
@@ -90,9 +90,8 @@ Result<void> ListViewWidget::ScrollObjectIntoView(ObjectHandle item) noexcept {
 }
 
 Result<SharedPtr<Element>>
-ListViewWidget::CreateView(Allocator& allocator, Application& app,
-                           const SharedRef<TableRowSource>& source) noexcept {
-    return MakeWidgetElement<ListView>(allocator, app, source);
+ListViewWidget::CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept {
+    return MakeWidgetElement<ListView>(allocator, source);
 }
 
 Result<void> ListViewWidget::SetRowHeight(float height) noexcept {
