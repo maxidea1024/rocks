@@ -117,3 +117,4 @@
 | 오디오 trace 기록 스레드 | 렌더 스레드에서도 기록 | 게임 스레드만(3.49.2절) | AudioRT 무대기 계약 |
 | 장치 교체의 채널 | 채널 수가 바뀌면 `UpdateDeviceChannelCount`로 믹서 채널 맵을 바로 다시 만듦 | 믹서 레이아웃은 엔진 시작까지 유지하고 다른 장치에는 콜백에서 AC-3 이득 행렬로 줄이거나 넓힘(3.50.8절) | 믹서·제어 상태 재전송 없이 교체 |
 | 장치 교체 스레드 | 오디오 렌더 스레드·플랫폼 스레드 | 게임 스레드는 gate만 닫고 장치 작업 스레드가 Stop·Close·Open(3.50.8절) | 게임 프레임 막힘 방지 |
+| 오디오 품질 | 시작 때 `AudioQualityLevel` → `QualityLevels[i].MaxChannels`(기본 32), 실행 중 배율 둘(CVar × API)과 `au.SetAudioChannelCount`(시작 때 MaxSources를 늘릴 수도 — 시험용) | 부팅 값은 기기 프로필, 실행 중 `audio.voices.scale`(배율 하나)·`audio.voices.count`(늘리지 않음)와 품질 묶음 `quality.audio`(Rocks 새 묶음)(3.50.9절) | Rocks 설정 층·품질 묶음 체계에 맞춤 |
