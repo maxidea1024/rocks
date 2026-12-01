@@ -85,7 +85,8 @@ struct AudioEngineSubsystem::Control {
 AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), playbacks_(allocator), freeSlots_(allocator), ignored_(allocator),
       delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator),
-      busModifiers_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
+      readyTickets_(allocator), freeReadyTickets_(allocator), busModifiers_(allocator),
+      deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
       pendingSceneRemovals_(allocator), freeBatches_(allocator) {
 }
 
@@ -119,7 +120,9 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
         !deferredOcclusionAnswers_.TryReserve(OcclusionRequestsPerBatch * ControlBatchCount) ||
         !sceneEpochs_.TryResize(MaxAudioScenes) || !emitters_.TryResize(MaxAudioEmitters) ||
         !freeEmitters_.TryReserve(MaxAudioEmitters) ||
-        !pendingSceneRemovals_.TryReserve(MaxAudioScenes)) {
+        !pendingSceneRemovals_.TryReserve(MaxAudioScenes) ||
+        !readyTickets_.TryResize(MaxReadyTickets) ||
+        !freeReadyTickets_.TryReserve(MaxReadyTickets)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -137,6 +140,10 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
     // 낮은 슬롯부터 쓴다(시험 재현성).
     for (uint32 slot = MaxPlaybacks; slot > 0; --slot) {
         (void)freeSlots_.TryPushBack(slot - 1);
+    }
+
+    for (uint32 slot = MaxReadyTickets; slot > 0; --slot) {
+        (void)freeReadyTickets_.TryPushBack(slot - 1);
     }
 
     drained_ = false;
@@ -395,6 +402,9 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
 }
 
 void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
+    // 준비 티켓을 갱신한다(읽기 실패 pin 놓기·기한 판정 — 3.46.11절).
+    RefreshReadyTickets();
+
     if (control_ == nullptr || drained_) {
         return;
     }
@@ -549,6 +559,8 @@ void AudioEngineSubsystem::UnregisterScene(AudioSceneId scene) noexcept {
         return;
     }
 
+    // 그 scene의 준비 티켓을 해제한다(Query는 Cancelled — 3.46.11절).
+    ReleaseReadyTickets(&scene);
     scenes_[scene.index] = GameScene{};
     // 콜백을 이 자리에서 끊는다. 슬롯은 제어 쪽 Ended(또는 Ignored 끝)가 온 뒤 놓는다.
     for (GamePlayback& playback : playbacks_) {
@@ -1356,6 +1368,12 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
         return Accepted::Failure(valid.Error());
     }
 
+    if (options.notReady == PlayNotReadyPolicy::FailIfNotReady) {
+        if (auto ready = CheckStartReady(sound, options.startFrame); !ready) {
+            return Accepted::Failure(ready.Error());
+        }
+    }
+
     if (freeSlots_.IsEmpty()) {
         return Accepted::Failure(ErrorCode::CapacityExceeded);
     }
@@ -1407,6 +1425,7 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
         command.priority =
             options.priority.HasValue() ? options.priority.Value() : sound.Get()->priority;
         command.remainActiveIfDropped = options.remainActiveIfDropped;
+        command.startNow = options.notReady == PlayNotReadyPolicy::SkipToNow;
         command.owner = options.owner;
         const SoundPlayable& playable = *sound.Get();
         const SoundConcurrencyEntry* entries =
@@ -1637,8 +1656,9 @@ void AudioEngineSubsystem::Drain() noexcept {
         context_->Abandon();
     }
 
-    // 5단계(3.46.6절): 청크 캐시 — 진행 읽기를 취소·회수하고 버퍼와 sidecar 참조를 놓는다. 이 뒤로
-    // 오디오가 쥔 StreamedBulk가 없다.
+    // 5단계(3.46.6절): 준비 티켓을 해제하고(3.46.11절) 청크 캐시 — 진행 읽기를 취소·회수하고 버퍼와
+    // sidecar 참조를 놓는다. 이 뒤로 오디오가 쥔 StreamedBulk가 없다.
+    ReleaseReadyTickets(nullptr);
     if (chunkCache_ != nullptr) {
         chunkCache_->Shutdown();
     }

@@ -196,7 +196,6 @@ public:
         const usize slot = FindIssued(output.stagingFile);
         const bool valid = IsArtifactName(output.name) && IsValidShaderFormatId(output.formatId) &&
                            ProfileHasShaderFormat(*request_.profile, output.formatId) &&
-                           (!request_.engineOnly || output.name == CookedArtifactEngineName) &&
                            !Seen(output.name, output.formatId) && slot != algo::NotFound &&
                            used_[slot] == 0;
         if (!valid) {
@@ -338,7 +337,7 @@ private:
 
 // 비에셋 산출물 단계를 돈다(10.3.1절 A4f3 3번 — CookPackages 뒤, Finish 전). 셰이더 없는 프로필은
 // 단계를 부르지 않고, 단계가 없으면 오류 진단(code None, UnsupportedCapability)을 남긴다.
-// 단계 입력이다(프로젝트 쿠킹과 엔진 전용 쿠킹이 같은 코드를 쓴다).
+// 단계 입력이다.
 struct ArtifactStageInputs {
     platform::FileSystem* files = nullptr;
     const TargetProfile* profile = nullptr;
@@ -347,10 +346,12 @@ struct ArtifactStageInputs {
     uint32 cookerVersion = CookerVersion;
     NuggetCache* nuggets = nullptr;
     bool verifyNuggets = false;
-    bool engineOnly = false;
     CookArtifactStageTable* stages = nullptr;
+    // 이번 쿠킹의 에디터 패키지 집합이다(MaterialSystem 16절 MAS12 — 엔진 전용 쿠킹도 그 배치의
+    // 집합).
+    EditorPackageSet* editorPackages = nullptr;
     // 부분 쿠킹의 병합 대상(이전 매니페스트)과 지운 에셋(AssetId 오름차순)이다. 쿠킹 패키지 목록에
-    // 이전 항목을 더하는 데 쓴다(전체 쿠킹·엔진 전용은 null·빈다).
+    // 이전 항목을 더하는 데 쓴다(전체 쿠킹은 null·빈다).
     const CookedManifest* merge = nullptr;
     Span<const AssetId> removed{};
 };
@@ -363,7 +364,8 @@ bool PackageLess(const CookedManifestEntry* left, const CookedManifestEntry* rig
 // 이번에 바뀌지도 지워지지도 않은 이전 항목. AssetId 순이다.
 Result<void> CollectCookedPackages(const ArtifactStageInputs& request,
                                    const CookPublisher& publisher,
-                                   Array<const CookedManifestEntry*>& out) noexcept {
+                                   Array<const CookedManifestEntry*>& out,
+                                   Array<AssetId>& merged) noexcept {
     const Span<const CookedManifestEntry> fresh = publisher.Entries();
     const usize mergeCount = request.merge != nullptr ? request.merge->entries.Size() : 0;
     if (auto reserved = out.TryReserve(fresh.Size() + mergeCount); !reserved) {
@@ -390,8 +392,15 @@ Result<void> CollectCookedPackages(const ArtifactStageInputs& request,
                                              }) != algo::NotFound;
         if (!replaced && !gone) {
             (void)out.TryPushBack(&old);
+            if (auto pushed = merged.TryPushBack(old.asset); !pushed) {
+                return pushed;
+            }
         }
     }
+
+    algo::Sort(merged.View(), [](AssetId left, AssetId right) noexcept {
+        return GuidLess(left.value, right.value);
+    });
 
     algo::Sort(out.View(), PackageLess);
     return Result<void>::Success();
@@ -439,7 +448,8 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     }
 
     Array<const CookedManifestEntry*> packages(allocator);
-    if (auto collected = CollectCookedPackages(request, publisher, packages); !collected) {
+    Array<AssetId> merged(allocator);
+    if (auto collected = CollectCookedPackages(request, publisher, packages, merged); !collected) {
         return collected;
     }
 
@@ -457,10 +467,11 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     artifactRequest.cookedRoot = root;
     artifactRequest.stagingDirectory = staging.View();
     artifactRequest.nuggets = request.nuggets;
-    artifactRequest.engineOnly = request.engineOnly;
     artifactRequest.verifyNuggets = request.verifyNuggets;
     artifactRequest.reusable = reusable.View();
     artifactRequest.packages = packages.View();
+    artifactRequest.mergedPackages = merged.View();
+    artifactRequest.editorPackages = request.editorPackages;
     ArtifactStageSink sink(allocator, publisher, artifactRequest, *stage, result);
     Result<void> ran = Result<void>::Success();
     {
@@ -477,7 +488,7 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     return Result<void>::Success();
 }
 
-// 보고서 입력이다(프로젝트 쿠킹은 에디터 패키지 집합의 Registry, 엔진 전용은 요청의 Registry).
+// 보고서 입력이다(에디터 패키지 집합의 Registry).
 struct CookReportInputs {
     platform::FileSystem* files = nullptr;
     TypeRegistry* types = nullptr;
@@ -654,6 +665,7 @@ ArtifactStageInputs StageInputsOf(const CookProjectRequest& request) noexcept {
     inputs.nuggets = request.nuggets;
     inputs.verifyNuggets = request.verifyNuggets;
     inputs.stages = request.stages;
+    inputs.editorPackages = request.packages;
     return inputs;
 }
 
@@ -665,7 +677,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     if (request.files == nullptr || request.layout == nullptr || request.lock == nullptr ||
         request.cookLock == nullptr || request.index == nullptr || request.packages == nullptr ||
         request.types == nullptr || request.processors == nullptr || request.profile == nullptr ||
-        request.settings == nullptr) {
+        request.settings == nullptr || request.engineContent == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -693,8 +705,8 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     result.partial = hasExisting && !request.paths.IsEmpty();
     const CookedManifest* previous = hasExisting ? &existing : nullptr;
     if (result.partial) {
-        // 병합 호환(프로파일·출력 설정·CookSettings·쿠커 버전)을 쿠킹 전에 본다 — 다르면 쿠킹하지
-        // 않고 IncompatibleCook으로 끝낸다(Finish까지 가서 헛되이 쿠킹하지 않는다).
+        // 병합 호환(프로파일·출력 설정·CookSettings·엔진 콘텐츠 설정·쿠커 버전)을 쿠킹 전에 본다 —
+        // 다르면 쿠킹하지 않고 IncompatibleCook으로 끝낸다(Finish까지 가서 헛되이 쿠킹하지 않는다).
         CookedManifest header(allocator);
         if (auto assigned = header.profileId.TryAssign(request.profile->id.View()); !assigned) {
             return assigned;
@@ -702,6 +714,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
 
         header.profileSettings = request.profileSettings;
         header.cookSettings = request.cookSettings;
+        header.engineContentSettings = request.engineContentSettings;
         header.cookerVersion = request.cookerVersion;
         if (auto compatible = CheckCookedManifestMerge(existing, header); !compatible) {
             if (auto pushed = result.diagnostics.TryPushBack(CookDiagnostic{
@@ -718,6 +731,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     targetRequest.index = request.index;
     targetRequest.types = request.types;
     targetRequest.settings = request.settings;
+    targetRequest.engineContent = request.engineContent;
     targetRequest.paths = result.partial ? request.paths : Span<const StringView>();
     targetRequest.existing = result.partial ? previous : nullptr;
     CookTargetSet targets(allocator);
@@ -778,6 +792,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     publishConfig.profileId = request.profile->id.View();
     publishConfig.profileSettings = request.profileSettings;
     publishConfig.cookSettings = request.cookSettings;
+    publishConfig.engineContentSettings = request.engineContentSettings;
     publishConfig.cookerVersion = request.cookerVersion;
     publishConfig.cookedBy = request.cookedBy;
     CookPublisher publisher(allocator, publishConfig);
@@ -875,88 +890,6 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     result.bytesWritten = publisher.BytesWritten();
     algo::Sort(result.diagnostics.View(), CookDiagnosticBefore);
     return WriteReport(allocator, ReportInputsOf(request), result, root.View());
-}
-
-Result<void> CookEngine(Allocator& allocator, const CookEngineRequest& request,
-                        CookProjectResult& result) noexcept {
-    ResetCookResult(result);
-    if (request.files == nullptr || request.savedDirectory.IsEmpty() ||
-        request.cookLock == nullptr || request.types == nullptr || request.registry == nullptr ||
-        request.profile == nullptr || request.settings == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const StringView profileId = request.profile->id.View();
-    if (!request.cookLock->IsHeldFor(request.savedDirectory, profileId)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    StringBuilder<CookProjectInlineBytes> root(allocator);
-    if (auto built = AppendCookedRoot(root, request.savedDirectory, profileId); !built) {
-        return built;
-    }
-
-    CookedManifest existing(allocator);
-    bool hasExisting = false;
-    if (auto read = ReadPreviousManifest(allocator, *request.files, root.View(),
-                                         request.manifestLimitBytes, existing, hasExisting, result);
-        !read) {
-        return read;
-    }
-
-    Array<CookedManifestBackend> backends(allocator);
-    if (auto made = MakeCookedManifestBackends(allocator, *request.profile, backends); !made) {
-        return made;
-    }
-
-    CookPublishConfig publishConfig;
-    publishConfig.files = request.files;
-    publishConfig.savedDirectory = request.savedDirectory;
-    publishConfig.profileId = profileId;
-    publishConfig.profileSettings = request.profileSettings;
-    publishConfig.cookSettings = request.cookSettings;
-    publishConfig.cookerVersion = request.cookerVersion;
-    publishConfig.cookedBy = request.cookedBy;
-    publishConfig.backends = Span<const CookedManifestBackend>(backends.Data(), backends.Size());
-    CookPublisher publisher(allocator, publishConfig);
-    if (auto begun = publisher.Begin(*request.cookLock); !begun) {
-        return begun;
-    }
-
-    // 엔진 전용: `Engine` artifact만, 너겟은 단계가 엔진 root로 연다(nuggets null — 10.3.1절 A4f4
-    // 3번).
-    ArtifactStageInputs inputs;
-    inputs.files = request.files;
-    inputs.profile = request.profile;
-    inputs.settings = request.settings;
-    inputs.profileSettings = request.profileSettings;
-    inputs.cookerVersion = request.cookerVersion;
-    inputs.verifyNuggets = request.verifyNuggets;
-    inputs.engineOnly = true;
-    inputs.stages = request.stages;
-    if (auto staged = RunArtifactStages(allocator, inputs, root.View(),
-                                        hasExisting ? &existing : nullptr, publisher, result);
-        !staged) {
-        return staged;
-    }
-
-    // 늘 전체 쿠킹이다(병합 없음 — 가리키지 않는 `Shaders/` 파일을 지운다).
-    if (!result.HasErrors()) {
-        if (auto finished = publisher.Finish(nullptr, {}); !finished) {
-            return finished;
-        }
-    }
-
-    if (auto appended = AppendDiagnostics(result.diagnostics, publisher.Diagnostics()); !appended) {
-        return appended;
-    }
-
-    result.published = publisher.Published();
-    result.bytesWritten = publisher.BytesWritten();
-    algo::Sort(result.diagnostics.View(), CookDiagnosticBefore);
-    const CookReportInputs report{request.files,  request.types,   request.registry,
-                                  request.access, request.profile, request.cookedBy};
-    return WriteReport(allocator, report, result, root.View());
 }
 
 } // namespace rocks

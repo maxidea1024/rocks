@@ -216,6 +216,35 @@ public:
                                                const SoundSourceRef& sound,
                                                PlayOptions options = {}) noexcept;
 
+    // --- 재생 준비(3.12.4·3.46.11절) ---
+
+    // sound의 startFrame부터 max(preRollFrames, 시작 수위) frame과 그 다음 청크를 청크 캐시에
+    // 올리고 쥔다(재생 필요 읽기라 상한을 넘어 할당한다). 상주 재생은 바로 Ready, 장치가 없거나
+    // options.scene이 죽었으면 Unavailable인 티켓이다. 예(박자 맞춘 음악 전환):
+    //   auto ticket = audio->PreparePlayback(music, bar, 0, {audio->CompletedMixFrame() + lead});
+    //   ... 프레임마다 Query(ticket.Value())가 Ready면 notReady = FailIfNotReady로 Play하고
+    //   ReleaseReadyTicket(ticket.Value())한다.
+    // 오류: sound null·startFrame이 clip frame 수 이상(loop면 loop 끝 이상) InvalidArgument, 표
+    // 가득· 청크가 MaxReadyTicketChunks보다 많음 CapacityExceeded, BeginShutdown 뒤 ShuttingDown,
+    // 청크 표 손상 CorruptData, 할당 실패.
+    Result<AudioReadyTicket> PreparePlayback(const SoundSourceRef& sound, uint32 startFrame,
+                                             uint32 preRollFrames,
+                                             const AudioReadyOptions& options = {}) noexcept;
+
+    // 티켓 상태다. 엔진은 프레임 끝(OnFrameEnd)마다, Query는 부를 때 청크를 다시 본다: 읽기 실패면
+    // Failed(pin을 놓는다 — MissedDeadline도), 모두 있으면 Ready, 기한을 넘으면 MissedDeadline이다.
+    // 그래서 기한 판정의 해상도는 게임 프레임이다(Query를 늦게 불러도 그 프레임 끝의 판정이
+    // 남는다). 해제됐거나 낡은 티켓은 Cancelled다.
+    AudioReadyState Query(AudioReadyTicket ticket) noexcept;
+
+    // 티켓이 쥔 청크를 놓고 칸을 비운다(멱등 — 낡은 티켓은 아무 일도 하지 않는다). 재생을 시작한
+    // 뒤나 포기할 때 부른다.
+    void ReleaseReadyTicket(AudioReadyTicket ticket) noexcept;
+
+    // AudioRT가 마지막으로 끝낸 블록의 다음 mix frame이다(준비 기한 계산 — 장치가 없으면
+    // audio::UnsetMixFrame).
+    uint64 CompletedMixFrame() const noexcept;
+
     // 호스트가 창 포커스 사건에서 부른다(audio.unfocused.volume — 3.35.9절). 기본은 true다.
     void SetApplicationForeground(bool foreground) noexcept {
         foreground_ = foreground;
@@ -299,6 +328,21 @@ private:
         uint32 sceneEpoch = 0;
     };
 
+    struct GameReadyTicket {
+        uint32 generation = 1;
+        bool live = false;
+        AudioReadyState state = AudioReadyState::Pending;
+        // scene 소유면 그 scene 해제가 티켓을 해제한다.
+        bool sceneOwned = false;
+        uint32 scene = 0;
+        uint32 sceneEpoch = 0;
+        uint64 deadline = audio::UnsetMixFrame;
+        SharedPtr<const SoundStreamData> data;
+        // 사용 pin을 쥔 청크(앞 pinnedCount개)다.
+        uint32 pinnedCount = 0;
+        uint32 chunks[MaxReadyTicketChunks] = {};
+    };
+
     struct GameScene {
         // 0이면 빈 칸이다.
         uint32 epoch = 0;
@@ -363,6 +407,18 @@ private:
     void SnapshotScenes() noexcept;
     Result<void> ValidateOptions(const SoundSourceRef& sound,
                                  const PlayOptions& options) const noexcept;
+    // FailIfNotReady 검사다(시작 수위를 덮는 청크가 모두 캐시에 있는지 — 아니면 NotReady).
+    Result<void> CheckStartReady(const SoundSourceRef& sound, uint32 startFrame) const noexcept;
+    GameReadyTicket* FindReadyTicket(AudioReadyTicket ticket) noexcept;
+    void ReleaseTicketPins(GameReadyTicket& ticket) noexcept;
+    // Pending·MissedDeadline 티켓의 청크를 다시 본다(실패 → Failed, 모두 있음 → Ready, 기한 →
+    // MissedDeadline).
+    void RefreshReadyTicket(GameReadyTicket& ticket) noexcept;
+    // 살아 있는 티켓을 모두 다시 본다(OnFrameEnd — 3.46.11절).
+    void RefreshReadyTickets() noexcept;
+    void FreeReadyTicket(uint32 slot) noexcept;
+    // 모든 티켓(scene이 있으면 그 scene 티켓만)을 해제한다.
+    void ReleaseReadyTickets(const AudioSceneId* scene) noexcept;
     GamePlayback* FindLive(PlaybackHandle handle) noexcept;
     const GamePlayback* FindLive(PlaybackHandle handle) const noexcept;
     void Deliver(const PlaybackEvent& event) noexcept;
@@ -393,6 +449,8 @@ private:
     Array<GameScene> scenes_;
     Array<uint32> sceneEpochs_;
     Array<GameEmitter> emitters_;
+    Array<GameReadyTicket> readyTickets_;
+    Array<uint32> freeReadyTickets_;
     GlobalFocusSettings focusSettings_;
     SoundCategoryChainRef defaultCategory_;
     MixSnapshotRef defaultBaseMix_;

@@ -734,4 +734,292 @@ TEST(EngineAudio_StreamSidecarShutdownWhileLoading) {
     CHECK(data.UseCount() == 1);
 }
 
+namespace {
+
+// 청크 index의 첫 유효 frame이다(준비 시작 위치).
+uint32 ChunkStartFrame(const SoundStreamData& data, uint32 index) noexcept {
+    const audio::AudioPlatformDataView& view = data.View();
+    return static_cast<uint32>(view.Chunk(index).firstFrame - view.Header().encoderDelay);
+}
+
+// 굶음 정책을 준 sidecar 스냅숏이다.
+SoundSourceRef PolicySound(Allocator& allocator, const SharedPtr<const SoundStreamData>& data,
+                           SoundStarvationPolicy policy) noexcept {
+    SoundPlayable playable;
+    playable.stream = data;
+    playable.starvationPolicy = policy;
+    auto made = SoundSourceRef::TryCreate(allocator, playable);
+    return made ? made.Value() : SoundSourceRef{};
+}
+
+} // namespace
+
+// 준비 티켓 즉시 결과(3.46.11절): 상주 재생은 바로 Ready(읽기 없음), 장치가 없으면 Unavailable,
+// 해제한 티켓은 Cancelled다. 표가 차면 CapacityExceeded, 시작 위치가 범위 밖이면 InvalidArgument다.
+TEST(EngineAudio_ReadyTicketImmediateStates) {
+    {
+        AudioEngine fixture(DeterministicOptions(true));
+        REQUIRE(fixture.initialized);
+        const SharedPtr<const SoundStreamData> data =
+            MakeStreamData(fixture.allocator, audio::OpusPlatformSampleRate);
+        const SoundSourceRef sound = StreamSound(fixture.allocator, data);
+        auto ticket = fixture.audio->PreparePlayback(sound, 0, 0);
+        REQUIRE(ticket);
+        CHECK(fixture.audio->Query(ticket.Value()) == AudioReadyState::Ready);
+        fixture.audio->ReleaseReadyTicket(ticket.Value());
+        CHECK(fixture.audio->Query(ticket.Value()) == AudioReadyState::Cancelled);
+        fixture.audio->ReleaseReadyTicket(ticket.Value());
+        CHECK(fixture.audio->PreparePlayback(sound, audio::OpusPlatformSampleRate, 0).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(fixture.audio->PreparePlayback(SoundSourceRef{}, 0, 0).Error() ==
+              ErrorCode::InvalidArgument);
+        Array<AudioReadyTicket> tickets(fixture.allocator);
+        for (uint32 index = 0; index < MaxReadyTickets; ++index) {
+            auto made = fixture.audio->PreparePlayback(sound, 0, 0);
+            REQUIRE(made);
+            REQUIRE(tickets.TryPushBack(made.Value()));
+        }
+
+        CHECK(fixture.audio->PreparePlayback(sound, 0, 0).Error() == ErrorCode::CapacityExceeded);
+        for (const AudioReadyTicket& held : tickets) {
+            fixture.audio->ReleaseReadyTicket(held);
+        }
+
+        CHECK(fixture.audio->PreparePlayback(sound, 0, 0));
+        CHECK(fixture.audio->CompletedMixFrame() != audio::UnsetMixFrame);
+    }
+
+    AudioEngine silent(DeterministicOptions(false));
+    REQUIRE(silent.initialized);
+    const SharedPtr<const SoundStreamData> data =
+        MakeStreamData(silent.allocator, audio::OpusPlatformSampleRate);
+    auto ticket = silent.audio->PreparePlayback(StreamSound(silent.allocator, data), 0, 0);
+    REQUIRE(ticket);
+    CHECK(silent.audio->Query(ticket.Value()) == AudioReadyState::Unavailable);
+    CHECK(silent.audio->CompletedMixFrame() == audio::UnsetMixFrame);
+}
+
+// sidecar 티켓(3.46.11절): 시작 수위·pre-roll을 덮는 청크와 다음 청크를 얻어 쥔다(청크 0은 상주라
+// 읽지 않는다). 완료 전 Pending, 완료 뒤 Ready다. 겹치는 티켓은 캐시 적중이라 다시 읽지 않는다.
+// 해제하면 손잡이가 남지 않는다.
+TEST(EngineAudio_ReadyTicketPinsSidecarChunks) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    REQUIRE(play.data && play.data->View().Header().chunkCount >= 3);
+    const SoundSourceRef sound = StreamSound(fixture.allocator, play.data);
+    // 처음: 범위가 청크 0 안이라 다음 청크(1)만 읽는다.
+    auto first = fixture.audio->PreparePlayback(sound, 0, 0);
+    REQUIRE(first);
+    CHECK(play.payload->reads == 1);
+    CHECK(fixture.audio->Query(first.Value()) == AudioReadyState::Pending);
+    play.payload->CompleteAll();
+    CHECK(fixture.audio->Query(first.Value()) == AudioReadyState::Ready);
+    // 청크 1 시작에서 청크 2까지 걸친 pre-roll: 청크 1은 적중, 청크 2만 읽는다.
+    const uint32 start = ChunkStartFrame(*play.data, 1);
+    const uint32 preRoll = ChunkStartFrame(*play.data, 2) - start + 1;
+    auto second = fixture.audio->PreparePlayback(sound, start, preRoll);
+    REQUIRE(second);
+    const uint32 readsAfterSecond = play.payload->reads;
+    CHECK(readsAfterSecond >= 2);
+    CHECK(fixture.audio->Query(second.Value()) == AudioReadyState::Pending);
+    play.payload->CompleteAll();
+    CHECK(fixture.audio->Query(second.Value()) == AudioReadyState::Ready);
+    CHECK(fixture.audio->ChunkCacheStats().entries == readsAfterSecond);
+    fixture.audio->ReleaseReadyTicket(first.Value());
+    fixture.audio->ReleaseReadyTicket(second.Value());
+    CHECK(play.payload->liveRequests == 0 && play.payload->pendingDestroyed == 0);
+}
+
+// 실패·기한·scene 해제(3.46.11절): 읽기 실패는 Failed(바로 실패와 완료 실패 둘 다), 기한 mix
+// frame을 넘기면 MissedDeadline이고 그 뒤 완료돼도 그대로다. scene 소유 티켓은 scene 해제로
+// Cancelled다.
+TEST(EngineAudio_ReadyTicketFailureDeadlineAndScene) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    REQUIRE(play.data);
+    const SoundSourceRef sound = StreamSound(fixture.allocator, play.data);
+    // 바로 실패: Read가 오류를 돌려준다.
+    play.payload->failRead = ErrorCode::IoError;
+    auto immediate = fixture.audio->PreparePlayback(sound, 0, 0);
+    REQUIRE(immediate);
+    CHECK(fixture.audio->Query(immediate.Value()) == AudioReadyState::Failed);
+    fixture.audio->ReleaseReadyTicket(immediate.Value());
+    play.payload->failRead = ErrorCode::None;
+    // 완료 실패.
+    auto later = fixture.audio->PreparePlayback(sound, 0, 0);
+    REQUIRE(later);
+    CHECK(fixture.audio->Query(later.Value()) == AudioReadyState::Pending);
+    play.payload->CompleteAll(ErrorCode::CorruptData);
+    CHECK(fixture.audio->Query(later.Value()) == AudioReadyState::Failed);
+    fixture.audio->ReleaseReadyTicket(later.Value());
+    // 기한: 렌더로 mix frame을 넘긴다.
+    AudioReadyOptions options;
+    options.deadlineMixFrame = fixture.audio->CompletedMixFrame() + PumpFrames;
+    auto timed = fixture.audio->PreparePlayback(sound, 0, 0, options);
+    REQUIRE(timed);
+    CHECK(fixture.audio->Query(timed.Value()) == AudioReadyState::Pending);
+    REQUIRE(fixture.Frames(2));
+    CHECK(fixture.audio->Query(timed.Value()) == AudioReadyState::MissedDeadline);
+    play.payload->CompleteAll();
+    CHECK(fixture.audio->Query(timed.Value()) == AudioReadyState::MissedDeadline);
+    fixture.audio->ReleaseReadyTicket(timed.Value());
+    // scene 소유: 해제가 티켓을 해제한다.
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    REQUIRE(scene.IsValid());
+    AudioReadyOptions owned;
+    owned.scene = scene;
+    auto sceneTicket = fixture.audio->PreparePlayback(sound, 0, 0, owned);
+    REQUIRE(sceneTicket);
+    CHECK(fixture.audio->Query(sceneTicket.Value()) == AudioReadyState::Ready);
+    fixture.audio->UnregisterScene(scene);
+    CHECK(fixture.audio->Query(sceneTicket.Value()) == AudioReadyState::Cancelled);
+    // 죽은 scene은 Unavailable이다.
+    auto dead = fixture.audio->PreparePlayback(sound, 0, 0, owned);
+    REQUIRE(dead);
+    CHECK(fixture.audio->Query(dead.Value()) == AudioReadyState::Unavailable);
+    CHECK(play.payload->liveRequests == 0 && play.payload->pendingDestroyed == 0);
+}
+
+// FailIfNotReady(3.46.11절): 시작 청크가 캐시에 없으면 Play가 NotReady이고, 티켓이 Ready면 성공해
+// 시작 대기 없이 끝까지 간다. startFrame 0은 청크 0이 시작 수위를 덮어 늘 성공한다.
+TEST(EngineAudio_FailIfNotReadyUsesTicket) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    REQUIRE(play.data);
+    const SoundSourceRef sound = StreamSound(fixture.allocator, play.data);
+    const uint32 start = ChunkStartFrame(*play.data, 1);
+    PlayOptions early;
+    early.startFrame = start;
+    early.notReady = PlayNotReadyPolicy::FailIfNotReady;
+    CHECK(fixture.audio->Play2D(sound, Move(early)).Error() == ErrorCode::NotReady);
+    auto ticket = fixture.audio->PreparePlayback(sound, start, 0);
+    REQUIRE(ticket);
+    play.payload->completeInline = true;
+    play.payload->CompleteAll();
+    REQUIRE(fixture.audio->Query(ticket.Value()) == AudioReadyState::Ready);
+    EventLog log(fixture.allocator);
+    PlayOptions ready;
+    ready.startFrame = start;
+    ready.notReady = PlayNotReadyPolicy::FailIfNotReady;
+    ready.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(fixture.audio->Play2D(sound, Move(ready)));
+    REQUIRE(fixture.Frame());
+    fixture.audio->ReleaseReadyTicket(ticket.Value());
+    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, log));
+    CHECK(log.events[log.events.Size() - 1].reason == PlaybackEndReason::NaturalEnd);
+    const audio::AudioMixerCounters counters = fixture.audio->Device()->Mixer().CountersSnapshot();
+    CHECK(counters.streamStartDelayFrames == 0 && counters.streamStarvedFrames == 0);
+    PlayOptions head;
+    head.notReady = PlayNotReadyPolicy::FailIfNotReady;
+    CHECK(fixture.audio->Play2D(sound, Move(head)));
+}
+
+// SkipToNow·Skip clip의 엔진 경로(3.46.11절): 시작 청크가 없어도 바로 시작하고(Started가 완료 전에
+// 온다) 굶은 만큼 건너뛴다. 정책이 스냅숏에서 스트림 clip 설명까지 간다.
+TEST(EngineAudio_SkipToNowAndSkipPolicy) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    REQUIRE(play.data);
+    const SoundSourceRef sound =
+        PolicySound(fixture.allocator, play.data, SoundStarvationPolicy::Skip);
+    REQUIRE(sound.IsValid() && sound.Get()->starvationPolicy == SoundStarvationPolicy::Skip);
+    EventLog log(fixture.allocator);
+    PlayOptions options;
+    options.startFrame = ChunkStartFrame(*play.data, 1);
+    options.notReady = PlayNotReadyPolicy::SkipToNow;
+    options.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(fixture.audio->Play2D(sound, Move(options)));
+    for (uint32 frame = 0; frame < MaxStreamFrames && log.Count(PlaybackEventKind::Started) == 0;
+         ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    CHECK(log.Count(PlaybackEventKind::Started) == 1);
+    REQUIRE(!play.payload->pending.IsEmpty());
+    REQUIRE(fixture.Frames(2));
+    play.payload->completeInline = true;
+    play.payload->CompleteAll();
+    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, log));
+    CHECK(log.events[log.events.Size() - 1].reason == PlaybackEndReason::NaturalEnd);
+    const audio::AudioMixerCounters counters = fixture.audio->Device()->Mixer().CountersSnapshot();
+    CHECK(counters.streamStartDelayFrames == 0);
+    CHECK(counters.streamSkippedFrames > 0);
+}
+
+// 리뷰 반영(3.46.11절): 준비 읽기는 Normal 우선순위다. 프레임 끝 갱신이 Query 없이 기한을 판정한다
+// (완료 뒤 처음 Query해도 MissedDeadline). MissedDeadline 뒤 읽기가 실패하면 갱신이 pin을 놓아 같은
+// 청크의 새 재생이 다시 읽고 끝까지 간다. 상주 loop의 loop 끝 이상 시작은 InvalidArgument다.
+TEST(EngineAudio_ReadyTicketRefreshEachFrame) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    REQUIRE(play.data);
+    const SoundSourceRef sound = StreamSound(fixture.allocator, play.data);
+    AudioReadyOptions options;
+    options.deadlineMixFrame = fixture.audio->CompletedMixFrame() + PumpFrames;
+    auto ticket = fixture.audio->PreparePlayback(sound, 0, 0, options);
+    REQUIRE(ticket);
+    REQUIRE(play.payload->priorities.Size() == 1);
+    CHECK(play.payload->priorities[0] == SoundReadPriority::Normal);
+    // Query 없이 기한을 넘긴 뒤 완료한다 — 프레임 끝 갱신이 이미 MissedDeadline으로 정했다.
+    REQUIRE(fixture.Frames(2));
+    play.payload->CompleteAll(ErrorCode::CorruptData);
+    // 실패는 다음 프레임 끝 갱신이 보고 pin을 놓는다(Query 없이).
+    REQUIRE(fixture.Frame());
+    CHECK(fixture.audio->Query(ticket.Value()) == AudioReadyState::Failed);
+    REQUIRE(RunUntilStreamsIdle(fixture));
+    CHECK(fixture.audio->ChunkCacheStats().entries == 0);
+    // 같은 청크를 쓰는 새 재생은 다시 읽어 끝까지 간다(티켓은 아직 해제 전이다).
+    const uint32 readsBefore = play.payload->reads;
+    play.payload->completeInline = true;
+    EventLog log(fixture.allocator);
+    PlayOptions replay;
+    replay.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(fixture.audio->Play2D(sound, Move(replay)));
+    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, log));
+    CHECK(log.events[log.events.Size() - 1].reason == PlaybackEndReason::NaturalEnd);
+    CHECK(play.payload->reads > readsBefore);
+    fixture.audio->ReleaseReadyTicket(ticket.Value());
+
+    // 기한 판정은 완료 뒤 처음 Query해도 남는다.
+    play.payload->completeInline = false;
+    REQUIRE(RunUntilStreamsIdle(fixture));
+    const SharedPtr<const SoundStreamData> fresh =
+        MakeSidecarData(fixture.allocator, play.bytes.View(), play.payload);
+    REQUIRE(fresh);
+    const SoundSourceRef freshSound = StreamSound(fixture.allocator, fresh);
+    options.deadlineMixFrame = fixture.audio->CompletedMixFrame() + PumpFrames;
+    auto late = fixture.audio->PreparePlayback(freshSound, 0, 0, options);
+    REQUIRE(late);
+    REQUIRE(fixture.Frames(2));
+    play.payload->CompleteAll();
+    CHECK(fixture.audio->Query(late.Value()) == AudioReadyState::MissedDeadline);
+    fixture.audio->ReleaseReadyTicket(late.Value());
+
+    // 상주 loop: loop 끝 이상 시작은 거부한다.
+    SoundPlayable looped;
+    looped.stream = MakeStreamData(fixture.allocator, audio::OpusPlatformSampleRate);
+    looped.looping = true;
+    looped.loopBegin = 100;
+    looped.loopEnd = 1000;
+    auto loopSound = SoundSourceRef::TryCreate(fixture.allocator, looped);
+    REQUIRE(loopSound);
+    CHECK(fixture.audio->PreparePlayback(loopSound.Value(), 1000, 0).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(fixture.audio->PreparePlayback(loopSound.Value(), 999, 0));
+    // 범위 밖 굶음 정책은 스냅숏이 거부한다.
+    looped.starvationPolicy = static_cast<SoundStarvationPolicy>(2);
+    CHECK(SoundSourceRef::TryCreate(fixture.allocator, looped).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 } // namespace audio_stream_playback_tests_file

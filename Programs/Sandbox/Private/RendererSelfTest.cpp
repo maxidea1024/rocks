@@ -29,6 +29,8 @@
 // 행렬로 광선을 만든다 — 투영·view 행렬 자체는 RenderView 단위 시험이 보고, 여기서는 GPU
 // 경로(double-float 위치·GPU Scene 항목·셰이더·컬·viewport)를 본다.
 //   1부(RS0a2d1): depth prepass 깊이를 광선 교차 깊이(view z, cm)와 대조한다.
+//   3부(RS0a2d3): view마다 HZB 두 피라미드를 읽어 mip 0은 깊이 readback, mip k는 GPU mip k − 1에서
+//   만든 CPU 참조(표본 규칙·fp16 올림)와 대조하고, 직전 HZB handle(PreviousHzb·retired)을 본다.
 //   2부(RS0a2d2): velocity를 광선 교차점의 이전 위치 투영과 대조한다(원근·직교, 이동 값·부호,
 //   가려진 이동, teleport, 카메라 뒤에서 들어옴(±2), 이동 다음 프레임, 카메라 이동, 처음·cut
 //   프레임, Immediate·Deferred 그래프).
@@ -432,6 +434,189 @@ void CheckSceneDepth(graphics::Device& device, Allocator& allocator,
     }
 }
 
+// HZB 표본 좌표 둘이다(22.9.1절 — BuildHzb.rsf와 같은 식, 끝은 제외).
+void HzbTaps(int32 id, int32 begin, int32 end, int32& first, int32& second) noexcept {
+    const int32 upper = end - 2 > begin ? end - 2 : begin;
+    const int32 doubled = id * 2 + begin;
+    first = doubled < begin ? begin : (doubled > upper ? upper : doubled);
+    second = first + 1 < end - 1 ? first + 1 : end - 1;
+}
+
+// x 이하의 가장 큰 fp16 값이다(음이 아닌 x — BuildHzb.rsf RoundDownF16).
+float RoundDownF16(float value) noexcept {
+    Float16 half = Float16::FromFloat(value);
+    if (half.bits != 0 && half.ToFloat() > value) {
+        half = Float16::FromBits(static_cast<uint16>(half.bits - 1));
+    }
+
+    return half.ToFloat();
+}
+
+// x 이상의 가장 작은 fp16 값이다(음이 아닌 x — BuildHzb.rsf RoundUpF16).
+float RoundUpF16(float value) noexcept {
+    Float16 half = Float16::FromFloat(value);
+    if (half.ToFloat() < value) {
+        half = Float16::FromBits(static_cast<uint16>(half.bits + 1));
+    }
+
+    return half.ToFloat();
+}
+
+// 3부(RS0a2d3): view마다 마지막 export HZB 두 피라미드를 읽어 CPU 참조와 정확히 대조한다. mip 0은
+// 깊이 readback의 view 사각형에서 최솟값을 RoundDownF16, 최댓값을 RoundUpF16한 값(형식과 무관),
+// mip k는 GPU mip k − 1 readback의 최솟값·최댓값이다.
+void CheckSceneHzb(graphics::Device& device, Allocator& allocator,
+                   render::RenderHandleTable& handles, const render::RendererGpu& gpu,
+                   render::RenderSceneId scene, Span<const render::RenderView> views,
+                   Span<const render::RenderHandle> exportedDepth,
+                   const char* frameLabel) noexcept {
+    const bool half = gpu.HzbPixelFormat() == graphics::PixelFormat::R16Float;
+    Check(half || gpu.HzbPixelFormat() == graphics::PixelFormat::R32Float,
+          "the HZB format is R16Float or R32Float");
+    const usize texelBytes = half ? sizeof(uint16) : sizeof(float);
+    for (usize index = 0; index < views.Size() && index < exportedDepth.Size(); ++index) {
+        const render::RenderView& view = views[index];
+        const render::RendererHzbHandles hzb = gpu.LatestHzb(scene, view.id);
+        Check(!hzb.IsNull() && hzb.size == render::HzbSizeFor(view.renderSize),
+              "every view exports an HZB of the UE size");
+        auto depthTexture = handles.Texture(exportedDepth[index]);
+        auto furthestTexture = handles.Texture(hzb.furthest);
+        auto closestTexture = handles.Texture(hzb.closest);
+        const usize depthPixels = static_cast<usize>(view.bufferSize.x) * view.bufferSize.y;
+        Array<float> depth(allocator);
+        const bool depthRead = !hzb.IsNull() && depthTexture && furthestTexture && closestTexture &&
+                               depth.TryResize(depthPixels) &&
+                               device
+                                   .ReadTexture(depthTexture.Value(), 0, 0,
+                                                Span<uint8>(reinterpret_cast<uint8*>(depth.Data()),
+                                                            depthPixels * sizeof(float)))
+                                   .IsOk();
+        Check(depthRead, "the scene depth and HZB handles read back");
+        if (!depthRead) {
+            continue;
+        }
+
+        Array<float> previousFurthest(allocator);
+        Array<float> previousClosest(allocator);
+        Array<float> furthest(allocator);
+        Array<float> closest(allocator);
+        Array<uint8> bytes(allocator);
+        uint32 mismatches = 0;
+        const uint32 mips = render::HzbMipCountFor(hzb.size);
+        int32 sourceWidth = 0;
+        for (uint32 mip = 0; mip < mips; ++mip) {
+            const uint32 width = graphics::MipExtent(static_cast<uint32>(hzb.size.x), mip);
+            const uint32 height = graphics::MipExtent(static_cast<uint32>(hzb.size.y), mip);
+            const usize texels = static_cast<usize>(width) * height;
+            const bool read = furthest.TryResize(texels) && closest.TryResize(texels) &&
+                              bytes.TryResize(texels * texelBytes);
+            Check(read, "HZB readback buffers are allocated");
+            if (!read) {
+                break;
+            }
+
+            // 두 피라미드의 mip을 float로 읽는다(R16Float는 fp16 비트를 펼친다).
+            Array<float>* const targets[] = {&furthest, &closest};
+            const graphics::TextureHandle textures[] = {furthestTexture.Value(),
+                                                        closestTexture.Value()};
+            bool readBack = true;
+            for (uint32 pyramid = 0; pyramid < 2 && readBack; ++pyramid) {
+                readBack = device.ReadTexture(textures[pyramid], mip, 0, bytes.View()).IsOk();
+                for (usize texel = 0; readBack && texel < texels; ++texel) {
+                    float value = 0.0f;
+                    if (half) {
+                        uint16 bits = 0;
+                        memcpy(&bits, bytes.Data() + texel * sizeof(uint16), sizeof(uint16));
+                        value = Float16::FromBits(bits).ToFloat();
+                    } else {
+                        memcpy(&value, bytes.Data() + texel * sizeof(float), sizeof(float));
+                    }
+
+                    (*targets[pyramid])[texel] = value;
+                }
+            }
+
+            Check(readBack, "every HZB mip reads back");
+            if (!readBack) {
+                break;
+            }
+
+            // 원본: mip 0은 깊이의 view 사각형, mip k는 GPU mip k − 1 전체다.
+            const int32 beginX = mip == 0 ? view.viewRectMin.x : 0;
+            const int32 beginY = mip == 0 ? view.viewRectMin.y : 0;
+            const int32 endX = mip == 0 ? view.viewRectMin.x + view.renderSize.x
+                                        : static_cast<int32>(graphics::MipExtent(
+                                              static_cast<uint32>(hzb.size.x), mip - 1));
+            const int32 endY = mip == 0 ? view.viewRectMin.y + view.renderSize.y
+                                        : static_cast<int32>(graphics::MipExtent(
+                                              static_cast<uint32>(hzb.size.y), mip - 1));
+            const int32 stride = mip == 0 ? view.bufferSize.x : sourceWidth;
+            for (uint32 y = 0; y < height; ++y) {
+                for (uint32 x = 0; x < width; ++x) {
+                    int32 x0 = 0;
+                    int32 x1 = 0;
+                    int32 y0 = 0;
+                    int32 y1 = 0;
+                    HzbTaps(static_cast<int32>(x), beginX, endX, x0, x1);
+                    HzbTaps(static_cast<int32>(y), beginY, endY, y0, y1);
+                    const usize taps[] = {
+                        static_cast<usize>(y0) * stride + x0, static_cast<usize>(y0) * stride + x1,
+                        static_cast<usize>(y1) * stride + x0, static_cast<usize>(y1) * stride + x1};
+                    float minimum = 0.0f;
+                    float maximum = 0.0f;
+                    for (usize tap = 0; tap < 4; ++tap) {
+                        const float far = mip == 0 ? depth[taps[tap]] : previousFurthest[taps[tap]];
+                        const float near = mip == 0 ? depth[taps[tap]] : previousClosest[taps[tap]];
+                        minimum = tap == 0 || far < minimum ? far : minimum;
+                        maximum = tap == 0 || near > maximum ? near : maximum;
+                    }
+
+                    const usize texel = static_cast<usize>(y) * width + x;
+                    bool same = true;
+                    if (mip == 0) {
+                        same = furthest[texel] == RoundDownF16(minimum) &&
+                               closest[texel] == RoundUpF16(maximum);
+                    } else {
+                        same = furthest[texel] == minimum && closest[texel] == maximum;
+                    }
+
+                    if (!same) {
+                        if (mismatches < 4) {
+                            printf("    %s view %u HZB mip %u (%u, %u): furthest %.9g closest "
+                                   "%.9g, source min %.9g max %.9g\n",
+                                   frameLabel, static_cast<uint32>(index), mip, x, y,
+                                   furthest[texel], closest[texel], minimum, maximum);
+                        }
+
+                        ++mismatches;
+                    }
+                }
+            }
+
+            // 다음 mip의 원본은 GPU가 쓴 이 mip이다.
+            const bool kept =
+                previousFurthest.TryResize(texels) && previousClosest.TryResize(texels);
+            Check(kept, "HZB mip copies are allocated");
+            if (!kept) {
+                break;
+            }
+
+            for (usize texel = 0; texel < texels; ++texel) {
+                previousFurthest[texel] = furthest[texel];
+                previousClosest[texel] = closest[texel];
+            }
+
+            sourceWidth = static_cast<int32>(width);
+        }
+
+        if (mismatches != 0) {
+            printf("    %s: %u mismatched HZB texels\n", frameLabel, mismatches);
+        }
+
+        Check(mismatches == 0, "every HZB mip matches the CPU reduction of the depth");
+    }
+}
+
 // 2부 실행에 쓰는 렌더러 객체 묶음이다.
 struct VelocityBench {
     graphics::Device* device = nullptr;
@@ -478,6 +663,7 @@ VelocityResult RunVelocityFrame(VelocityBench& bench, const render::RendererFram
     graphDesc.frame = input.frame;
     graphDesc.mode = input.mode;
     render::RenderHandle exported[VelocityViewCount * 2];
+    Array<render::RenderHandle> retired(*bench.allocator);
     bool ok = false;
     {
         render::RenderGraph graph(graphDesc);
@@ -486,7 +672,7 @@ VelocityResult RunVelocityFrame(VelocityBench& bench, const render::RendererFram
              bench.gpu->UploadScene(*bench.device, *bench.handles, packet.scene).IsOk() &&
              bench.gpu
                  ->AddScenePasses(*bench.device, *bench.handles, graph, *bench.cache, packet.scene,
-                                  outputs)
+                                  outputs, retired)
                  .IsOk() &&
              outputs.Size() == VelocityViewCount;
         Check(ok, "the velocity scene applies, uploads and adds its scene passes");
@@ -564,6 +750,11 @@ VelocityResult RunVelocityFrame(VelocityBench& bench, const render::RendererFram
         }
     }
 
+    // 직전 HZB handle은 그래프를 실행한 뒤 회수한다.
+    for (const render::RenderHandle handle : retired) {
+        BeginRetireHandle(*bench.device, *bench.handles, handle, *bench.removals);
+    }
+
     (void)bench.arena->Reset();
     return result;
 }
@@ -617,7 +808,7 @@ void RunVelocityChecks(VelocityBench& bench, render::RenderMeshId cubeMesh,
     // C1(처음).
     packet.changes.adds = adds;
     const VelocityResult c1 =
-        RunVelocityFrame(bench, packet, {3, render::GraphMode::Deferred, false, "C1 first"},
+        RunVelocityFrame(bench, packet, {4, render::GraphMode::Deferred, false, "C1 first"},
                          instances, before, movingRows, VelocityResult{});
 
     // C2: 이동·teleport·가려진 이동·카메라 뒤에서 들어옴(Immediate 그래프).
@@ -643,7 +834,7 @@ void RunVelocityChecks(VelocityBench& bench, render::RenderMeshId cubeMesh,
     moving[4] = true;
     packet.changes.transforms = moves;
     const VelocityResult c2 =
-        RunVelocityFrame(bench, packet, {4, render::GraphMode::Immediate, true, "C2 moved"},
+        RunVelocityFrame(bench, packet, {5, render::GraphMode::Immediate, true, "C2 moved"},
                          instances, before, movingRows, c1);
     Check(c2.tallies[0].cube0Samples > 0 && c2.tallies[0].cube0SumX < 0.0,
           "a cube moving to the screen right has negative velocity x (previous - current)");
@@ -654,7 +845,7 @@ void RunVelocityChecks(VelocityBench& bench, render::RenderMeshId cubeMesh,
     // C3: 갱신 없음 — 이동 다음 프레임은 이전 = 현재다.
     packet.changes = render::SceneChangeList{};
     const VelocityResult c3 =
-        RunVelocityFrame(bench, packet, {5, render::GraphMode::Deferred, true, "C3 settled"},
+        RunVelocityFrame(bench, packet, {6, render::GraphMode::Deferred, true, "C3 settled"},
                          instances, before, movingRows, c2);
     Check(c3.tallies[0].written == 0 && c3.tallies[1].written == 0,
           "the frame after a move writes no velocity");
@@ -672,7 +863,7 @@ void RunVelocityChecks(VelocityBench& bench, render::RenderMeshId cubeMesh,
     moving[0] = true;
     packet.changes.transforms = cameraMove;
     const VelocityResult c4 =
-        RunVelocityFrame(bench, packet, {6, render::GraphMode::Deferred, true, "C4 camera"},
+        RunVelocityFrame(bench, packet, {7, render::GraphMode::Deferred, true, "C4 camera"},
                          instances, before, movingRows, c3);
     Check(c4.tallies[0].cube0Samples > 0, "the moving cube is sampled after the camera moves");
     settle();
@@ -687,7 +878,7 @@ void RunVelocityChecks(VelocityBench& bench, render::RenderMeshId cubeMesh,
     render::RenderInstanceTransform cutMove[1] = {
         {adds[0].id, scene[0].localToWorld, scene[0].localToWorld.GetTranslation(), false}};
     packet.changes.transforms = cutMove;
-    (void)RunVelocityFrame(bench, packet, {7, render::GraphMode::Deferred, false, "C5 cut"},
+    (void)RunVelocityFrame(bench, packet, {8, render::GraphMode::Deferred, false, "C5 cut"},
                            instances, before, movingRows, c4);
 }
 
@@ -762,11 +953,15 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
             {Shape::Plane, Place(Vec3d(1.5, 1.5, 1.0), Rotator<double>(-90.0, 0.0, 0.0),
                                  Vec3d(500.0, -220.0, -140.0))},
             {Shape::Cube, Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(), Vec3d(300.0, 0.0, 150.0)),
-             false}};
+             false},
+            // 화면을 덮는 배경 Plane(3부 HZB: view 가장자리 깊이가 0이 아니어야 clamp·사각형 밖
+            // 읽기가 잡힌다).
+            {Shape::Plane, Place(Vec3d(60.0, 60.0, 1.0), Rotator<double>(90.0, 0.0, 0.0),
+                                 Vec3d(1500.0, 0.0, 0.0))}};
         const TestInstance sceneB[] = {
             {Shape::Cube, Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(0.0, 45.0, 0.0),
                                 Vec3d(500.0, 100.0, 0.0))}};
-        constexpr uint32 SceneACount = 5;
+        constexpr uint32 SceneACount = 6;
         render::RenderInstanceAdd addsA[SceneACount];
         for (uint32 index = 0; index < SceneACount; ++index) {
             const uint32 mesh = index == 4 ? 2 : (sceneA[index].shape == Shape::Cube ? 0 : 1);
@@ -778,7 +973,8 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
             {render::RenderInstanceId{SlotHandle{0, 1}},
              InstanceDesc(meshAdds[0].id, sceneB[0].localToWorld)}};
 
-        // view: 원근 64², 직교 64², 원근 view 사각형(버퍼 80×72 안의 (8, 5)부터 64²).
+        // view: 원근 64², 직교 64², 원근 view 사각형(버퍼 80×72 안의 (8, 5)부터 61×50 — 홀수·
+        // 비정사각이라 HZB 가장자리 clamp를 탄다).
         render::ViewDesc views[3];
         for (uint32 index = 0; index < 3; ++index) {
             views[index].id = render::ViewId{SlotHandle{index, 1}};
@@ -790,6 +986,7 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
         views[1].projection = render::ViewProjection::Orthographic;
         views[1].orthoWidth = 1600.0;
         views[1].orthoFarPlane = 5000.0;
+        views[2].renderSize = IntVec2(61, 50);
         views[2].bufferSize = IntVec2(80, 72);
         views[2].viewRectMin = IntVec2(8, 5);
 
@@ -825,6 +1022,13 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
             graphDesc.frame = frame;
             render::RenderHandle exportedA[3];
             render::RenderHandle exportedB[1];
+            // 직전 HZB 확인용: 이번 프레임 전에 담긴 장면 A의 HZB다.
+            render::RendererHzbHandles beforeA[3];
+            for (uint32 index = 0; index < 3; ++index) {
+                beforeA[index] = gpu.LatestHzb(idA, views[index].id);
+            }
+
+            Array<render::RenderHandle> frameRetired(allocator);
             // 같은 lane 프레임에 장면 둘: A를 적용·기록한 뒤 B를 적용·기록하고 한 그래프로
             // 실행한다.
             bool ok = true;
@@ -835,9 +1039,27 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
                 Array<render::RendererSceneOutput> outputs(allocator);
                 ok = renderer.ApplyFrame(packetA, frame).IsOk() &&
                      gpu.UploadScene(device, handles, idA).IsOk() &&
-                     gpu.AddScenePasses(device, handles, graph, cache, idA, outputs).IsOk() &&
+                     gpu.AddScenePasses(device, handles, graph, cache, idA, outputs, frameRetired)
+                         .IsOk() &&
                      outputs.Size() == 3;
                 Check(ok, "scene A applies, uploads and adds the depth prepass for three views");
+                // 직전 HZB: 처음 프레임은 없고, 2프레임째는 1프레임 export이며 그 handle은
+                // retired로 온다.
+                for (uint32 index = 0; ok && index < 3; ++index) {
+                    const render::RendererHzbHandles previous =
+                        gpu.PreviousHzb(idA, views[index].id);
+                    if (frame == 1) {
+                        Check(previous.IsNull() && beforeA[index].IsNull(),
+                              "the first frame has no previous HZB");
+                    } else {
+                        Check(!previous.IsNull() && previous.furthest == beforeA[index].furthest &&
+                                  previous.closest == beforeA[index].closest,
+                              "the previous HZB is the last frame's export");
+                        Check(frameRetired.Contains(beforeA[index].furthest) &&
+                                  frameRetired.Contains(beforeA[index].closest),
+                              "the last frame's HZB handles are handed back for retire");
+                    }
+                }
                 for (const render::RenderViewResult& view : renderer.Views()) {
                     (void)recordedA.TryPushBack(view.view);
                 }
@@ -847,13 +1069,16 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
                       "the perspective view has at least three draw batches");
                 ok = ok && renderer.ApplyFrame(packetB, frame).IsOk() &&
                      gpu.UploadScene(device, handles, idB).IsOk() &&
-                     gpu.AddScenePasses(device, handles, graph, cache, idB, outputs).IsOk() &&
+                     gpu.AddScenePasses(device, handles, graph, cache, idB, outputs, frameRetired)
+                         .IsOk() &&
                      outputs.Size() == 4;
                 Check(ok, "scene B applies and draws into the same graph");
-                // 처음 프레임은 velocity가 없고 이어지는 프레임은 view마다 있다.
+                // 처음 프레임은 velocity가 없고 이어지는 프레임은 view마다 있다. HZB는 매번 있다.
                 for (const render::RendererSceneOutput& output : outputs) {
                     Check(output.velocity.IsNull() == (frame == 1),
                           "velocity outputs follow the view history");
+                    Check(!output.hzbFurthest.IsNull() && !output.hzbClosest.IsNull(),
+                          "every view outputs both HZB pyramids");
                 }
                 for (const render::RenderViewResult& view : renderer.Views()) {
                     (void)recordedB.TryPushBack(view.view);
@@ -888,6 +1113,15 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
                 CheckSceneDepth(device, allocator, handles, recordedB.View(),
                                 Span<const render::RenderHandle>(exportedB, 1),
                                 Span<const TestInstance>(sceneB, 1), label);
+                CheckSceneHzb(device, allocator, handles, gpu, idA, recordedA.View(),
+                              Span<const render::RenderHandle>(exportedA, 3), label);
+                CheckSceneHzb(device, allocator, handles, gpu, idB, recordedB.View(),
+                              Span<const render::RenderHandle>(exportedB, 1), label);
+            }
+
+            // 직전 HZB handle은 그래프를 실행한 뒤 회수한다.
+            for (const render::RenderHandle handle : frameRetired) {
+                BeginRetireHandle(device, handles, handle, removals);
             }
 
             for (const render::RenderHandle handle : exportedA) {
@@ -905,14 +1139,75 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
             (void)arena.Reset();
         }
 
+        // 3부 직전 HZB 제외(3프레임째, 장면 A만): view 0은 HZB 크기가 바뀌고, view 1은 cut이고,
+        // view 2는 빠진다 — 셋 다 PreviousHzb가 비고 직전 handle 세 쌍이 모두 retired로 온다.
+        {
+            render::RendererHzbHandles lastFrame[3];
+            for (uint32 index = 0; index < 3; ++index) {
+                lastFrame[index] = gpu.LatestHzb(idA, views[index].id);
+            }
+
+            render::ViewDesc frame3Views[2] = {views[0], views[1]};
+            frame3Views[0].renderSize = IntVec2(20, 20);
+            frame3Views[1].cut = true;
+            render::RendererFramePacket packet;
+            packet.scene = idA;
+            packet.views = frame3Views;
+            render::RenderGraphDesc graphDesc;
+            graphDesc.device = &device;
+            graphDesc.handles = &handles;
+            graphDesc.pool = &pool;
+            graphDesc.arena = &arena;
+            graphDesc.frame = 3;
+            Array<render::RenderHandle> frameRetired(allocator);
+            {
+                render::RenderGraph graph(graphDesc);
+                Array<render::RendererSceneOutput> outputs(allocator);
+                const bool added =
+                    renderer.ApplyFrame(packet, 3).IsOk() &&
+                    gpu.UploadScene(device, handles, idA).IsOk() &&
+                    gpu.AddScenePasses(device, handles, graph, cache, idA, outputs, frameRetired)
+                        .IsOk() &&
+                    outputs.Size() == 2;
+                Check(added, "scene A records the third frame with two views");
+                Check(gpu.PreviousHzb(idA, views[0].id).IsNull(),
+                      "a view whose HZB size changed has no previous HZB");
+                Check(gpu.PreviousHzb(idA, views[1].id).IsNull(), "a cut view has no previous HZB");
+                Check(gpu.PreviousHzb(idA, views[2].id).IsNull() &&
+                          gpu.LatestHzb(idA, views[2].id).IsNull(),
+                      "a view missing from the frame has no HZB");
+                bool handedBack = true;
+                for (const render::RendererHzbHandles& previous : lastFrame) {
+                    handedBack = handedBack && !previous.IsNull() &&
+                                 frameRetired.Contains(previous.furthest) &&
+                                 frameRetired.Contains(previous.closest);
+                }
+
+                Check(handedBack,
+                      "every last-frame HZB handle, the missing view's too, is retired");
+                auto executed =
+                    added ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+                Check(executed.IsOk(), "the third frame graph executes");
+            }
+
+            Check(device.WaitIdle().IsOk(), "the device finishes the third frame");
+            for (const render::RenderHandle handle : frameRetired) {
+                BeginRetireHandle(device, handles, handle, removals);
+            }
+
+            (void)arena.Reset();
+        }
+
         VelocityBench bench{&device, &allocator, &handles, &pool,    &arena,
                             &cache,  &renderer,  &gpu,     &removals};
         RunVelocityChecks(bench, meshAdds[0].id, meshAdds[1].id, views[0], views[1]);
 
-        // 정리: GPU Scene 버퍼 handle은 RendererGpu가 돌려주고 여기서 회수한다.
+        // 정리: GPU Scene 버퍼와 마지막 HZB handle은 RendererGpu가 돌려주고 여기서 회수한다(장면
+        // 셋의 버퍼 셋 + view마다 피라미드 둘 — A 둘(3프레임째), B 하나, C 둘).
         Array<render::RenderHandle> retired(allocator);
         gpu.Close(device, retired);
-        Check(retired.Size() == 3, "every scene GPU Scene buffer handle is handed back");
+        Check(retired.Size() == 3 + 2 * (2 + 1 + 2),
+              "every scene GPU Scene buffer and HZB handle is handed back");
         for (const render::RenderHandle handle : retired) {
             BeginRetireHandle(device, handles, handle, removals);
         }

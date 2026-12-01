@@ -99,6 +99,8 @@ struct TextureSpec {
     // 원본 slice 수와 픽셀 씨앗이다(씨앗 0·slice 1이면 PixelBytes).
     uint32 slices;
     uint32 seed;
+    // 원본 mip 수다(2면 mip 1은 slice마다 1×1 BGRA8 — Mip1PixelsOf, 볼륨이 아닌 클래스만).
+    uint32 mips = 1;
 };
 
 constexpr TextureSpec Spec(StringView objectPath, StringView className = "Texture2D",
@@ -125,6 +127,24 @@ bool PixelsOf(const TextureSpec& spec, Array<uint8>& out) noexcept {
     }
 
     return true;
+}
+
+// spec의 mip 1 byte다(slice마다 1×1 BGRA8, mip 0과 다른 값).
+bool Mip1PixelsOf(const TextureSpec& spec, Array<uint8>& out) noexcept {
+    out.Clear();
+    for (usize index = 0; index < 4 * spec.slices; ++index) {
+        if (!out.TryPushBack(static_cast<uint8>(spec.seed * 11 + index * 5 + 3))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// spec을 원본 mip 두 개로 바꾼 값이다.
+constexpr TextureSpec TwoMips(TextureSpec spec) noexcept {
+    spec.mips = 2;
+    return spec;
 }
 
 struct RedirectSpec {
@@ -179,19 +199,40 @@ struct Scene {
 
         char digest[Sha256Digest::HexBytes + 1];
         Sha256::Hash(pixels.View()).ToHex(digest);
+        // mip 1 원소(두 mip일 때 — mip 0 뒤에 잇는다).
+        StringBuilder<256> mip1(allocator);
+        if (spec.mips == 2) {
+            Array<uint8> mip1Pixels(allocator);
+            char mip1Digest[Sha256Digest::HexBytes + 1];
+            if (!Mip1PixelsOf(spec, mip1Pixels)) {
+                return false;
+            }
+
+            Sha256::Hash(mip1Pixels.View()).ToHex(mip1Digest);
+            if (!mip1.TryAppendFormat(
+                    ", {{\"sizeX\": 1, \"sizeY\": 1, \"numSlices\": {}, \"pixels\": [{{\"blob\": "
+                    "\"{}\", \"bytes\": {}, \"layout\": \"u8\", \"components\": 4, \"count\": "
+                    "{}}}]}}",
+                    spec.slices, StringView(mip1Digest, Sha256Digest::HexBytes), mip1Pixels.Size(),
+                    spec.slices)) {
+                return false;
+            }
+        }
+
         return static_cast<bool>(out.TryAppendFormat(
             "{{\"objectPath\": \"{}\", \"class\": \"{}\", \"ueClass\": \"/Script/Engine.{}\", "
             "\"dependencies\": {}, \"diagnostics\": {}, \"settings\": {}, \"data\": {{\"source\": "
             "{{\"format\": \"BGRA8\", \"compression\": \"None\", \"lossyOrigin\": null, "
             "\"longLat\": false, \"numLayers\": 1, \"numBlocks\": 1, \"layers\": [{{\"format\": "
             "\"BGRA8\", \"gammaSpace\": \"{}\"}}], \"blocks\": [{{\"blockX\": 0, \"blockY\": 0, "
-            "\"sizeX\": 2, \"sizeY\": 2, \"numSlices\": {}, \"numMips\": 1, \"mips\": "
+            "\"sizeX\": 2, \"sizeY\": 2, \"numSlices\": {}, \"numMips\": {}, \"mips\": "
             "[{{\"sizeX\": "
             "2, \"sizeY\": 2, \"numSlices\": {}, \"pixels\": [{{\"blob\": \"{}\", \"bytes\": {}, "
-            "\"layout\": \"u8\", \"components\": 4, \"count\": {}}}]}}]}}]}}}}}}\n",
+            "\"layout\": \"u8\", \"components\": 4, \"count\": {}}}]}}{}]}}]}}}}}}\n",
             spec.objectPath, spec.className, spec.className, spec.dependencies, spec.diagnostics,
-            spec.settings, spec.gamma, spec.slices, spec.slices,
-            StringView(digest, Sha256Digest::HexBytes), pixels.Size(), pixels.Size() / 4));
+            spec.settings, spec.gamma, spec.slices, spec.mips, spec.slices,
+            StringView(digest, Sha256Digest::HexBytes), pixels.Size(), pixels.Size() / 4,
+            mip1.View()));
     }
 
     // directory(프로젝트 안 상대)에 묶음을 쓴다. textures는 objectPath 순이어야 한다.
@@ -240,9 +281,26 @@ struct Scene {
         char digest[Sha256Digest::HexBytes + 1];
         Sha256::Hash(pixels.View()).ToHex(digest);
         StringBuilder<256> blobFile(allocator);
-        return blobFile.TryAppendFormat("{}/blobs/{}/{}.bin", directory, StringView(digest, 2),
+        if (!blobFile.TryAppendFormat("{}/blobs/{}/{}.bin", directory, StringView(digest, 2),
+                                      StringView(digest, Sha256Digest::HexBytes)) ||
+            !WriteBytes(blobFile.View(), pixels.View())) {
+            return false;
+        }
+
+        if (spec.mips != 2) {
+            return true;
+        }
+
+        Array<uint8> mip1(allocator);
+        if (!Mip1PixelsOf(spec, mip1)) {
+            return false;
+        }
+
+        Sha256::Hash(mip1.View()).ToHex(digest);
+        StringBuilder<256> mip1File(allocator);
+        return mip1File.TryAppendFormat("{}/blobs/{}/{}.bin", directory, StringView(digest, 2),
                                         StringView(digest, Sha256Digest::HexBytes)) &&
-               WriteBytes(blobFile.View(), pixels.View());
+               WriteBytes(mip1File.View(), mip1.View());
     }
 
     // 명령 결과 출력(표준 출력)을 copy에 남긴다.
@@ -307,7 +365,7 @@ TEST(UnrealExchangeTexture_ImportCommand) {
         const StringView importInfo[] = {"/Game/Unreal/Game/T/Rock", "--import",
                                          scene.project.View()};
         CHECK(tool.Info(importInfo) == 0);
-        CHECK(tool.Out("import.importer=unreal_texture_2d 1 current") &&
+        CHECK(tool.Out("import.importer=unreal_texture_2d 2 current") &&
               tool.Out("import.source.asset=") && tool.Out("import.source.blob:"));
 
         CHECK(tool.Unreal(run) == 0);
@@ -373,7 +431,10 @@ TEST(UnrealExchangeTexture_ImportVariants) {
         REQUIRE(scene.ready);
         Tool tool(allocator);
         const TextureSpec kinds[] = {
-            Spec("/Game/T/Cube.Cube", "TextureCube", "{\"SRGB\": true}", "[]", "sRGB", "[]", 6, 1),
+            // 큐브는 원본 mip 두 개다(UnrealExchange 개정 33 — 사슬 전체를 옮긴다).
+            TwoMips(Spec("/Game/T/Cube.Cube", "TextureCube",
+                         R"({"SRGB": true, "MipGenSettings": "TMGS_LeaveExistingMips"})", "[]",
+                         "sRGB", "[]", 6, 1)),
             Spec("/Game/T/CubeArr.CubeArr", "TextureCubeArray", "{\"SRGB\": true}", "[]", "sRGB",
                  "[]", 12, 2),
             Spec("/Game/T/Vol.Vol", "VolumeTexture",
@@ -387,12 +448,14 @@ TEST(UnrealExchangeTexture_ImportVariants) {
         CHECK(tool.Unreal(runKinds) == 0);
         CHECK(tool.Out("asset-import-unreal: 3 created, 0 reimported, 0 failed, 0 skipped"));
         const StringView cubeInfo[] = {"/Game/Unreal/Game/T/Cube", scene.project.View()};
-        CHECK(tool.Info(cubeInfo) == 0 && tool.Out("source.numSlices=6"));
+        CHECK(tool.Info(cubeInfo) == 0 && tool.Out("source.numSlices=6") &&
+              tool.Out("source.numMips=2") && tool.Out("mipGenSettings=LeaveExistingMips"));
         const StringView cubeArrayInfo[] = {"/Game/Unreal/Game/T/CubeArr", scene.project.View()};
         CHECK(tool.Info(cubeArrayInfo) == 0 && tool.Out("source.numSlices=12"));
         const StringView volumeInfo[] = {"/Game/Unreal/Game/T/Vol", scene.project.View()};
         CHECK(tool.Info(volumeInfo) == 0 && tool.Out("source.numSlices=2") &&
-              tool.Out("addressMode=Clamp") && tool.Out("source2DTileSizeX=4"));
+              tool.Out("source.numMips=1") && tool.Out("addressMode=Clamp") &&
+              tool.Out("source2DTileSizeX=4"));
 
         // 비ASCII 이름과 옛 경로.
         const TextureSpec named[] = {Spec("/Game/T/돌.돌")};

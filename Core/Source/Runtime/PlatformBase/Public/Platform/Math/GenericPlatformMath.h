@@ -309,6 +309,14 @@ struct GenericPlatformMath {
         return ::expf(value);
     }
 
+    static float Sinh(float value) noexcept {
+        return ::sinhf(value);
+    }
+
+    static double Sinh(double value) noexcept {
+        return ::sinh(value);
+    }
+
     static double Exp(double value) noexcept {
         return ::exp(value);
     }

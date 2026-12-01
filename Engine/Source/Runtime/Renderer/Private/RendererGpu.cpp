@@ -3,7 +3,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
+#include <Graphics/ShaderBindings.h>
 #include <Platform/Atomics.h>
+#include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantBindings.h>
@@ -30,6 +32,7 @@ namespace {
 
 TraceScopeName DepthPrepassName("Renderer.DepthPrepass");
 TraceScopeName VelocityPassName("Renderer.Velocity");
+TraceScopeName HzbPassName("Renderer.Hzb");
 // 장면 자원의 버퍼 view 이름(생성 HLSL — 포함 멤버 sceneResources)과 그 자리다.
 constexpr uint32 InstanceDataSlot = 0;
 constexpr uint32 InstanceIndicesSlot = 1;
@@ -142,7 +145,65 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
     }
 }
 
+// HZB mip 하나의 dispatch다(pass 람다가 값으로 잡는다).
+struct HzbDispatch {
+    graphics::PipelineHandle pipeline;
+    uint32 furthestSourceSlot = 0;
+    uint32 closestSourceSlot = 0;
+    GraphTextureView furthestSource;
+    GraphTextureView closestSource;
+    GraphTextureView furthestTarget;
+    GraphTextureView closestTarget;
+    HzbBuildConstants constants;
+    ComputeGroupCount groups;
+};
+
+void ExecuteHzb(GraphPassContext& pass, const HzbDispatch& dispatch) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(dispatch.pipeline);
+    commands.SetTexture(graphics::ShaderStage::Compute, dispatch.furthestSourceSlot,
+                        pass.View(dispatch.furthestSource));
+    commands.SetTexture(graphics::ShaderStage::Compute, dispatch.closestSourceSlot,
+                        pass.View(dispatch.closestSource));
+    commands.SetWritableTexture(0, pass.View(dispatch.furthestTarget));
+    commands.SetWritableTexture(1, pass.View(dispatch.closestTarget));
+    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+        Log::Error(LogRenderer, "Renderer HZB constants could not be set; the mip is skipped");
+        return;
+    }
+
+    commands.Dispatch(dispatch.groups.x, dispatch.groups.y, dispatch.groups.z);
+}
+
+// 2의 거듭제곱으로 올린 값이다(1 이상).
+uint32 RoundUpToPowerOfTwo(uint32 value) noexcept {
+    uint32 result = 1;
+    while (result < value) {
+        result <<= 1;
+    }
+
+    return result;
+}
+
 } // namespace
+
+IntVec2 HzbSizeFor(IntVec2 renderSize) noexcept {
+    const uint32 width = renderSize.x > 0 ? static_cast<uint32>(renderSize.x) : 1u;
+    const uint32 height = renderSize.y > 0 ? static_cast<uint32>(renderSize.y) : 1u;
+    const uint32 x = RoundUpToPowerOfTwo(width) >> 1;
+    const uint32 y = RoundUpToPowerOfTwo(height) >> 1;
+    return IntVec2(static_cast<int32>(x > 0 ? x : 1u), static_cast<int32>(y > 0 ? y : 1u));
+}
+
+uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
+    const uint32 largest = static_cast<uint32>(hzbSize.x > hzbSize.y ? hzbSize.x : hzbSize.y);
+    uint32 log2 = 0;
+    while ((largest >> (log2 + 1)) != 0) {
+        ++log2;
+    }
+
+    return log2 > 1 ? log2 : 1u;
+}
 
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer) noexcept
     : allocator_(&allocator), renderer_(&renderer), scenes_(allocator), pipelines_(allocator),
@@ -219,6 +280,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, const SharedConstantSlotTable
     depthShaders_ = Move(depth);
     velocityShaders_ = Move(velocity);
     pipelines_.Clear();
+    hzb_ = HzbPipeline{};
     return Result<void>::Success();
 }
 
@@ -234,6 +296,20 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                    "GPU Scene buffer handle {Index} could not be handed back for retire: {Error}",
                    scene.instanceData.slot.index, ErrorCodeName(pushed.Error()));
     }
+
+    for (const HzbEntry& entry : scene.latestHzb) {
+        const RenderHandle pair[] = {entry.handles.furthest, entry.handles.closest};
+        for (const RenderHandle handle : pair) {
+            if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                Log::Error(LogRenderer,
+                           "HZB handle {Index} could not be handed back for retire: {Error}",
+                           handle.slot.index, ErrorCodeName(pushed.Error()));
+            }
+        }
+    }
+
+    scene.latestHzb.Clear();
+    scene.previousHzb.Clear();
 }
 
 void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
@@ -244,6 +320,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     scenes_.Clear();
     pipelines_.Clear();
     meshStates_.Clear();
+    hzb_ = HzbPipeline{};
     shaders_ = nullptr;
 }
 
@@ -256,6 +333,101 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
             return;
         }
     }
+}
+
+const RendererGpu::SceneBuffers* RendererGpu::FindScene(RenderSceneId scene) const noexcept {
+    for (const UniquePtr<SceneBuffers>& existing : scenes_) {
+        if (existing->scene == scene) {
+            return existing.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+RendererHzbHandles RendererGpu::PreviousHzb(RenderSceneId scene, ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const HzbEntry& entry : buffers->previousHzb) {
+            if (entry.view == view) {
+                return entry.handles;
+            }
+        }
+    }
+
+    return RendererHzbHandles{};
+}
+
+RendererHzbHandles RendererGpu::LatestHzb(RenderSceneId scene, ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const HzbEntry& entry : buffers->latestHzb) {
+            if (entry.view == view) {
+                return entry.handles;
+            }
+        }
+    }
+
+    return RendererHzbHandles{};
+}
+
+Result<void> RendererGpu::PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept {
+    if (hzb_.ready) {
+        return Result<void>::Success();
+    }
+
+    // R16Float(UE)은 형식 능력에 storage 쓰기가 있고 그 backend가 r16f image를 선언할 수 있을 때다
+    // (GLES 3.2 core image 형식에 r16f가 없다 — 22.9.1절 결정 RA6).
+    const graphics::PixelFormatCaps halfCaps =
+        device.GetPixelFormatCaps(graphics::PixelFormat::R16Float);
+    const bool half =
+        device.Info().backend != graphics::Backend::OpenGL &&
+        graphics::HasPixelFormatCaps(halfCaps, graphics::PixelFormatCaps::Sampled |
+                                                   graphics::PixelFormatCaps::StorageWrite);
+    const HzbFormat format = half ? HzbFormat::R16f : HzbFormat::R32f;
+    const graphics::PixelFormat pixelFormat =
+        half ? graphics::PixelFormat::R16Float : graphics::PixelFormat::R32Float;
+    if (!half) {
+        Log::Info(LogRenderer, "Renderer HZB uses R32Float: R16Float storage writes are not "
+                               "available on this device");
+    }
+
+    auto entry = shaders_->FindEntry(HzbBuildComputeType.hash, shader::NoVertexInputType,
+                                     static_cast<uint32>(format));
+    const shader::ShaderBindingLayout* layout =
+        entry ? shaders_->BindingLayout(entry.Value()) : nullptr;
+    auto furthestSlot = layout != nullptr
+                            ? graphics::FindTextureSlot(*layout, HzbFurthestSourceName)
+                            : Result<uint32>::Failure(ErrorCode::NotFound);
+    auto closestSlot = layout != nullptr ? graphics::FindTextureSlot(*layout, HzbClosestSourceName)
+                                         : Result<uint32>::Failure(ErrorCode::NotFound);
+    if (!entry || !furthestSlot || !closestSlot) {
+        const ErrorCode error = !entry          ? entry.Error()
+                                : !furthestSlot ? furthestSlot.Error()
+                                                : closestSlot.Error();
+        Log::Error(LogRenderer,
+                   "Renderer HZB shader is missing from the engine shader set: {Error}",
+                   ErrorCodeName(error));
+        return Result<void>::Failure(error);
+    }
+
+    ComputePipelineRequest request;
+    request.set = shaders_;
+    request.computeEntry = entry.Value();
+    request.state.drawConstantBytes = sizeof(HzbBuildConstants);
+    request.state.bindings.writableTextures[0] = HzbFurthestTargetName;
+    request.state.bindings.writableTextures[1] = HzbClosestTargetName;
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer, "Renderer HZB pipeline could not be created: {Error}",
+                   ErrorCodeName(pipeline.Error()));
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    hzb_.ready = true;
+    hzb_.format = pixelFormat;
+    hzb_.pipeline = pipeline.Value();
+    hzb_.furthestSourceSlot = furthestSlot.Value();
+    hzb_.closestSourceSlot = closestSlot.Value();
+    return Result<void>::Success();
 }
 
 RendererGpu::SceneBuffers* RendererGpu::FindScene(RenderSceneId scene) noexcept {
@@ -473,8 +645,8 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
 
 Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
                                          RenderGraph& graph, PipelineCache& cache,
-                                         RenderSceneId scene,
-                                         Array<RendererSceneOutput>& outputs) noexcept {
+                                         RenderSceneId scene, Array<RendererSceneOutput>& outputs,
+                                         Array<RenderHandle>& retired) noexcept {
     if (shaders_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -486,7 +658,38 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto prepared = PrepareHzb(device, cache); !prepared) {
+        return prepared;
+    }
+
     SceneBuffers& buffers = *found;
+    const Span<const RenderViewResult> frameViews = renderer_->Views();
+    // 직전 HZB: 이번 프레임에도 있고 이어지며(historyReset 아님) 크기가 같고 handle이 Ready인(직전
+    // 그래프가 성공한) view만 PreviousHzb로 둔다. 담겨 있던 handle은 모두 retired로 넘긴다(주인은
+    // 이 그래프를 실행한 뒤 회수한다).
+    buffers.previousHzb.Clear();
+    for (const HzbEntry& entry : buffers.latestHzb) {
+        auto furthestState = handles.State(entry.handles.furthest);
+        auto closestState = handles.State(entry.handles.closest);
+        const bool ready = furthestState && closestState &&
+                           furthestState.Value() == RenderResourceState::Ready &&
+                           closestState.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset &&
+                HzbSizeFor(view.view.renderSize) == entry.handles.size) {
+                (void)buffers.previousHzb.TryPushBack(entry);
+            }
+        }
+
+        const RenderHandle pair[] = {entry.handles.furthest, entry.handles.closest};
+        for (const RenderHandle handle : pair) {
+            if (auto pushed = retired.TryPushBack(handle); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    buffers.latestHzb.Clear();
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -532,7 +735,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     parameters->sceneResources.instanceData.view = instanceDataView.Value();
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
-    const Span<const RenderViewResult> views = renderer_->Views();
+    const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     // 묶음마다 메시 버퍼를 import하고(Pending·Failed면 건너뛴다) 파이프라인을 고른다. 메시 값은
     // 그래프 arena에 복사한다.
@@ -672,7 +875,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(added.Error());
         }
 
-        RendererSceneOutput output{view.view.id, depth.Value(), GraphTexture{}};
+        RendererSceneOutput output{view.view.id, depth.Value(), GraphTexture{}, GraphTexture{},
+                                   GraphTexture{}};
         // velocity: 이전 프레임이 이어지는 view만이다(historyReset이면 pass도 출력도 없다 — 22.9절
         // RA8). 표지로 지우고 움직인 인스턴스만 depth prepass 깊이와 같은 표본에 쓴다.
         if (!view.historyReset) {
@@ -720,6 +924,111 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.velocity = velocity.Value();
         }
 
+        // HZB: depth prepass 깊이(view 사각형)에서 두 피라미드의 mip을 차례로 만든다(22.9.1절).
+        const IntVec2 hzbSize = HzbSizeFor(view.view.renderSize);
+        graphics::TextureDesc hzbDesc;
+        hzbDesc.width = static_cast<uint32>(hzbSize.x);
+        hzbDesc.height = static_cast<uint32>(hzbSize.y);
+        hzbDesc.mipLevels = HzbMipCountFor(hzbSize);
+        hzbDesc.format = hzb_.format;
+        hzbDesc.usage = graphics::TextureUsage::Storage;
+        auto furthest = graph.CreateTexture(hzbDesc, "HzbFurthest");
+        auto closest = graph.CreateTexture(hzbDesc, "HzbClosest");
+        auto depthRead = graph.CreateTextureView(depth.Value(), graphics::TextureViewDesc{});
+        if (!furthest || !closest || !depthRead) {
+            return Result<void>::Failure(!furthest  ? furthest.Error()
+                                         : !closest ? closest.Error()
+                                                    : depthRead.Error());
+        }
+
+        for (uint32 mip = 0; mip < hzbDesc.mipLevels; ++mip) {
+            HzbDispatch dispatch;
+            dispatch.pipeline = hzb_.pipeline;
+            dispatch.furthestSourceSlot = hzb_.furthestSourceSlot;
+            dispatch.closestSourceSlot = hzb_.closestSourceSlot;
+            dispatch.furthestSource = depthRead.Value();
+            dispatch.closestSource = depthRead.Value();
+            graphics::TextureViewDesc sourceDesc;
+            if (mip > 0) {
+                sourceDesc.firstMip = mip - 1;
+                sourceDesc.mipCount = 1;
+                auto furthestSource = graph.CreateTextureView(furthest.Value(), sourceDesc);
+                auto closestSource = graph.CreateTextureView(closest.Value(), sourceDesc);
+                if (!furthestSource || !closestSource) {
+                    return Result<void>::Failure(!furthestSource ? furthestSource.Error()
+                                                                 : closestSource.Error());
+                }
+
+                dispatch.furthestSource = furthestSource.Value();
+                dispatch.closestSource = closestSource.Value();
+            }
+
+            graphics::TextureViewDesc targetDesc;
+            targetDesc.firstMip = mip;
+            targetDesc.mipCount = 1;
+            targetDesc.access = graphics::ViewAccess::ReadWrite;
+            auto furthestTarget = graph.CreateTextureView(furthest.Value(), targetDesc);
+            auto closestTarget = graph.CreateTextureView(closest.Value(), targetDesc);
+            if (!furthestTarget || !closestTarget) {
+                return Result<void>::Failure(!furthestTarget ? furthestTarget.Error()
+                                                             : closestTarget.Error());
+            }
+
+            dispatch.furthestTarget = furthestTarget.Value();
+            dispatch.closestTarget = closestTarget.Value();
+            // 원본 사각형: mip 0은 view 사각형, mip k는 앞 mip 전체(끝은 제외).
+            if (mip == 0) {
+                dispatch.constants.sourceRect = {view.view.viewRectMin.x, view.view.viewRectMin.y,
+                                                 view.view.viewRectMin.x + view.view.renderSize.x,
+                                                 view.view.viewRectMin.y + view.view.renderSize.y};
+            } else {
+                dispatch.constants.sourceRect = {
+                    0, 0, static_cast<int32>(graphics::MipExtent(hzbDesc.width, mip - 1)),
+                    static_cast<int32>(graphics::MipExtent(hzbDesc.height, mip - 1))};
+            }
+
+            const uint32 width = graphics::MipExtent(hzbDesc.width, mip);
+            const uint32 height = graphics::MipExtent(hzbDesc.height, mip);
+            dispatch.constants.destination = {
+                width, height, graphics::TextureViewBaseMip(device.Caps().features, sourceDesc),
+                mip == 0 ? 1u : 0u};
+            dispatch.groups = GroupCountFor(width, height, HzbBuildGroupSide, HzbBuildGroupSide);
+            GraphPassAccesses hzbAccesses(graph);
+            hzbAccesses.TextureView(dispatch.furthestSource, graphics::ResourceAccess::SrvCompute);
+            if (mip > 0) {
+                hzbAccesses.TextureView(dispatch.closestSource,
+                                        graphics::ResourceAccess::SrvCompute);
+            }
+
+            hzbAccesses.TextureView(dispatch.furthestTarget, graphics::ResourceAccess::UavCompute)
+                .TextureView(dispatch.closestTarget, graphics::ResourceAccess::UavCompute);
+            if (auto added = graph.AddPass(
+                    HzbPassName, GraphPassKind::Compute, GraphPassFlags::None, hzbAccesses,
+                    [dispatch](GraphPassContext& pass) noexcept { ExecuteHzb(pass, dispatch); });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        auto furthestHandle = graph.ExportTexture(furthest.Value());
+        auto closestHandle = graph.ExportTexture(closest.Value());
+        if (!furthestHandle || !closestHandle) {
+            return Result<void>::Failure(!furthestHandle ? furthestHandle.Error()
+                                                         : closestHandle.Error());
+        }
+
+        if (auto pushed = buffers.latestHzb.TryPushBack(
+                HzbEntry{view.view.id, RendererHzbHandles{furthestHandle.Value(),
+                                                          closestHandle.Value(), hzbSize}});
+            !pushed) {
+            // 담지 못한 export handle은 주인이 회수하게 넘긴다(새지 않게).
+            (void)retired.TryPushBack(furthestHandle.Value());
+            (void)retired.TryPushBack(closestHandle.Value());
+            return pushed;
+        }
+
+        output.hzbFurthest = furthest.Value();
+        output.hzbClosest = closest.Value();
         if (auto pushed = outputs.TryPushBack(output); !pushed) {
             return pushed;
         }

@@ -332,6 +332,8 @@ private:
         uint64 sequence = 0;
         float priority = DefaultSoundPriority;
         bool remainActive = false;
+        // SkipToNow로 수락했는지다(voice를 다시 시작할 때도 그대로 — 3.46.11절).
+        bool startNow = false;
         // 요청한 시작 위치와 지금 voice가 시작한 위치(원본 frame)다.
         uint32 startFrame = 0;
         uint32 voiceStartFrame = 0;
@@ -673,10 +675,11 @@ private:
 
     Record* FindRecord(PlaybackHandle handle) noexcept;
     audio::AudioVoiceParams ParamsFor(const Record& record, uint64 frame) const noexcept;
-    Result<uint32> AcquireClip(const SoundPlayable& playable, uint32 startFrame,
+    // startNow는 스트림 clip의 SkipToNow다(상주 clip은 무시 — 3.46.11절).
+    Result<uint32> AcquireClip(const SoundPlayable& playable, uint32 startFrame, bool startNow,
                                bool& slotRejected) noexcept;
     Result<uint32> AcquireStreamClip(const SoundPlayable& playable, uint32 startFrame,
-                                     bool& slotRejected) noexcept;
+                                     bool startNow, bool& slotRejected) noexcept;
     static void ResetStream(ClipEntry& entry) noexcept;
     void ReleaseClipUser(uint32 clip) noexcept;
     void RequestStop(Record& record, uint32 fadeFrames, PlaybackEndReason reason) noexcept;

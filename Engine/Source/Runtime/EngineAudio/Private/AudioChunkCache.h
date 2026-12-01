@@ -66,6 +66,10 @@ public:
     // 사용 pin 하나를 놓는다.
     void Release(const SoundStreamData& data, uint32 index) noexcept;
 
+    // pin 없이 index 청크의 Ready 항목이 있는지다(청크 0은 상주라 늘 참 — FailIfNotReady 검사,
+    // 3.46.11절). 그 순간의 값이다(곧 내보내질 수 있다).
+    bool IsReady(const SoundStreamData& data, uint32 index) const noexcept;
+
     // 미리 읽기다. pin이 참이면 미리 읽기 pin 하나를 쥐고 true를 돌려준다(그 뒤 ConvertPrefetch나
     // ReleasePrefetch로 놓는다). 거부(상한)·실패·Shutdown 뒤는 false다(pin 없음).
     bool Prefetch(const SharedPtr<const SoundStreamData>& data, uint32 index, bool pin) noexcept;

@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 51(초안) | 2026-12-01 | MS3d4b(12.8절): 다시 만들기 hook 구현 `MaterialEditorShaderSetRebuilder`·처리기 `BuildBundles`, AssetCooker MAS12(`CookArtifactRequest::editorPackages`, 공개 `EditorDependencyOpener`) |
 | 50(초안) | 2026-11-30 | MS3d3 리뷰 반영 구현(12.8절): 파라미터 표 문서별 훑기·키 순 삽입·`CompareParameterKeyParts`, `ValidateMaterialParameterTable`, `WriteMaterialTranslationTarget` 공개(설정 키), `HasStaticPermutationOverrides`, 미적중 해석본, artifact 정규 byte 비교, verify Put Conflict = NuggetMismatch, cookKey 0 거부, CookRun setting 포화 |
 | 49(초안) | 2026-11-29 | EC3(11.3·12.8절): 엔진 기본 머티리얼 완결 검사 — 대상은 traits `engineDefaultMaterial`, 정점 입력 전부로 넘김, 머티리얼 셰이더 타입 전부 × 정점 입력 전부, `Collect`에 등록부 인자, `Bind`에 형식 사실, 진단 `MaterialDefaultIncomplete` |
 | 48(초안) | 2026-11-29 | Renderer 요구 MSR21–24(6.9·7.x절): 접선 공간 노멀 × 양면 부호, 보간 예산 UE 규칙(UV + 사용자 보간 ≤ 16 scalar, 배열 float4 4개), `MATERIAL_PIXEL_DEPTH_OFFSET_LEGACY`, LWC 행렬은 float4x4 유지·Double 행렬 형은 TODO(MPQ-LwcMatrix) |

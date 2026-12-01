@@ -24,7 +24,7 @@ struct ProjectScene {
         : env(sceneEnv), sources(env.allocator), root(tag), layout(env.allocator),
           files(env.allocator, Initialized(layout, root)), index(env.allocator, layout),
           set(env.allocator, SetConfig()), processors(env.allocator, env.types, processor),
-          profile(env.allocator), settings(env.allocator) {
+          profile(env.allocator), settings(env.allocator), engineContent(env.allocator) {
         String everything(env.allocator);
         ready = (!registerTypes || RegisterCookerTypes(env)) && MakeSources(env, sources) &&
                 root.made && files.Ready() && files.AddDirectory("Content") &&
@@ -83,6 +83,9 @@ struct ProjectScene {
         request.settings = &settings;
         request.cookSettings =
             Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("S"), 1));
+        request.engineContent = &engineContent;
+        request.engineContentSettings =
+            Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("C"), 1));
         request.cookedBy = TestEngineVersion;
         request.paths = paths;
         return request;
@@ -118,6 +121,8 @@ struct ProjectScene {
     CookProcessorTable processors;
     TargetProfile profile;
     CookSettings settings;
+    // 엔진 필수 에셋(Docs/Design/AssetSystem 10.4절 — 기본 빈 목록)이다.
+    EngineContentSettings engineContent;
     AssetDatabaseLock lock;
     // 쿠킹 루트 잠금이다(에셋 DB 잠금 뒤 — 10.3.1절 A4f4 2번).
     CookRootLock cookLock;
