@@ -7,9 +7,9 @@
 #include <UiScreens/HardwareVisibilityWidget.generated.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
-#include <UiWidget/ButtonWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
-#include <UiWidget/WidgetSwitcherWidget.generated.h>
+#include <UiWidget/Controls/ButtonWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Layout/WidgetSwitcherWidget.generated.h>
 
 namespace rocks::ui {
 

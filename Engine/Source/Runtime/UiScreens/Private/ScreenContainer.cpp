@@ -3,7 +3,7 @@
 #include <UiScreens/ScreenContainer.h>
 #include <UiScreens/Screen.generated.h>
 
-#include <UiWidget/Widget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
 
 namespace rocks::ui {
 

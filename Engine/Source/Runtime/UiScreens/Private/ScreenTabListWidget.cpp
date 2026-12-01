@@ -1,12 +1,12 @@
 #include <Core/ScopeExit.h>
 #include <UiScreens/ScreenTabListWidget.generated.h>
 #include <Core/Text/NamePool.h>
-#include <UiWidget/Widget.generated.h>
-#include <UiWidget/WidgetSwitcherWidget.generated.h>
-#include <UiWidget/WidgetSlot.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/Layout/WidgetSwitcherWidget.generated.h>
+#include <UiWidget/Core/WidgetSlot.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiFramework/Text/TextShaper.h>
-#include <UiWidget/WidgetFontSize.h>
+#include <UiWidget/Text/WidgetFontSize.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 

@@ -1,9 +1,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/RichTextBlockWidget.generated.h>
+#include <UiWidget/Text/RichTextBlockWidget.generated.h>
 #include <UiFramework/Text/RichText/RichText.h>
-#include <UiWidget/RichTextImageDecorator.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Text/RichTextImageDecorator.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

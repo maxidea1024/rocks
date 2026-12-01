@@ -2,13 +2,13 @@
 
 #include <PlatformWindow/Clipboard.h>
 
-#include <UiWidget/WidgetAsset.h>
-#include <UiWidget/WidgetAsset.generated.h>
+#include <UiWidget/Core/WidgetAsset.h>
+#include <UiWidget/Core/WidgetAsset.generated.h>
 
-#include <UiWidget/Widget.generated.h>
-#include <UiWidget/ProgressBarWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
-#include <UiWidget/UserWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/Controls/ProgressBarWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
 
 namespace rocks::ui {
 

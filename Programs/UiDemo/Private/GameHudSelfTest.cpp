@@ -5,7 +5,7 @@
 #include <Core/ScopeExit.h>
 #include <UiFramework/Application/Application.h>
 
-#include <UiWidget/ProgressBarWidget.generated.h>
+#include <UiWidget/Controls/ProgressBarWidget.generated.h>
 
 namespace rocks::ui {
 
