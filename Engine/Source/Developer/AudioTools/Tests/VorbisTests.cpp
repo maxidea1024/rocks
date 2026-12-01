@@ -141,14 +141,14 @@ TEST(Audio_Vorbis_DecodeHashFixed) {
     SystemAllocator allocator;
     DecodedSourceAudio audio(allocator);
     REQUIRE(DecodeVorbis(Bytes(VorbisStereo), audio));
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     DecodedDigest(audio, hex);
 #if ROCKS_ARCH_X64
     CHECK(StringView(hex) == StringView(StereoDigestX64));
 #else
     DecodedSourceAudio again(allocator);
     REQUIRE(DecodeVorbis(Bytes(VorbisStereo), again));
-    char repeated[Sha256Digest::HexBytes + 1];
+    char repeated[ContentHash::HexBytes + 1];
     DecodedDigest(again, repeated);
     CHECK(StringView(hex) == StringView(repeated));
 #endif

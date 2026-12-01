@@ -9,6 +9,7 @@
 #include <ShaderCompiler/ShaderNugget.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <TargetProfiles/TargetProfile.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 셰이더 라이브러리 비에셋 산출물 단계 시험이다(Docs/Design/ShaderSystem 16.1절 SSD44–SSD46): 형식
 // 목록 순서로 Engine 라이브러리 Produce, 같은 cookKey 재사용(Reuse), cookDevelopmentShaders 토글과
@@ -82,7 +83,7 @@ struct Produced {
 
     String name;
     String formatId;
-    Sha256Digest cookKey{};
+    ContentHash cookKey{};
     Array<uint8> bytes;
 };
 
@@ -374,7 +375,7 @@ bool ToCandidates(const RecordingSink& sink, Array<CookedManifestArtifact>& out)
         CookedManifestArtifact& artifact = out[out.Size() - 1];
         artifact.kind = CookArtifactKind::ShaderLibrary;
         artifact.bytes = line.bytes.Size();
-        artifact.sha256 = Sha256::Hash(line.bytes.View());
+        artifact.sha256 = ContentHasher::Hash(line.bytes.View());
         artifact.cookKey = line.cookKey;
         if (!artifact.name.TryAssign(line.name.View()) ||
             !artifact.formatId.TryAssign(line.formatId.View())) {
@@ -693,14 +694,14 @@ public:
     usize packages = 0;
 };
 
-Sha256Digest StageSetId(uint8 fill, uint8 tail = 0) noexcept {
-    Sha256Digest digest;
+ContentHash StageSetId(uint8 fill, uint8 tail = 0) noexcept {
+    ContentHash digest;
     memset(digest.bytes, fill, sizeof(digest.bytes));
-    digest.bytes[Sha256Digest::Bytes - 1] ^= tail;
+    digest.bytes[ContentHash::Bytes - 1] ^= tail;
     return digest;
 }
 
-MaterialShaderBundle StageBundle(const Sha256Digest& set, uint64 asset) noexcept {
+MaterialShaderBundle StageBundle(const ContentHash& set, uint64 asset) noexcept {
     MaterialShaderBundle bundle;
     bundle.formatId = "D3D12_SM6";
     bundle.shaderSetId = set;
@@ -745,7 +746,7 @@ TEST(ShaderLibraryCookStage_BuildsProjectLibraryFromMaterialBundles) {
     REQUIRE(registry.Freeze());
     FixedRegistrySource registrySource(registry);
     FixedBundleSource bundles;
-    const Sha256Digest red = StageSetId(0x31);
+    const ContentHash red = StageSetId(0x31);
     const MaterialShaderBundle one[] = {StageBundle(red, 7)};
     bundles.bundles = one;
     ShaderLibraryCookStageConfig config = test.Config(registrySource);

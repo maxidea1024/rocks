@@ -1,7 +1,7 @@
 #include <AudioTools/AudioPlatformDataWriter.h>
 
 #include <Base/NumericLimits.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Platform/Memory.h>
 
 namespace rocks::audio {
@@ -211,7 +211,8 @@ Result<void> WriteInto(const EncodedAudio& encoded, const AudioPlatformDataOptio
         chunk.firstFrame = plan.firstFrame;
         chunk.frameCount = static_cast<uint32>(plan.frames);
         chunk.preRollFrames = static_cast<uint32>(plan.preRollFrames);
-        const Sha256Digest digest = Sha256::Hash(Span<const uint8>(payload + offset, written));
+        const ContentHash digest =
+            ContentHasher::Hash(Span<const uint8>(payload + offset, written));
         platform::MemoryCopy(chunk.sha256, digest.bytes, AudioChunkHashBytes);
         StoreAudioChunkEntry(chunk, table + index * AudioChunkEntryBytes);
         offset += written;

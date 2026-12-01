@@ -1,6 +1,6 @@
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetRuntime/BulkStore.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 처리기의 연쇄 bulk 원본이다(Docs/Design/AssetSystem 12.14절 9번).
 namespace rocks {
@@ -19,7 +19,7 @@ Result<BulkDataRef> CookChainedBulkSource::Add(Span<const uint8> bytes,
     BulkDataRef ref;
     ref.bulkId = CookBulkIdFirst - static_cast<uint32>(entries_.Size() - 1);
     ref.rawBytes = bytes.Size();
-    ref.sha256 = Sha256::Hash(bytes);
+    ref.sha256 = ContentHasher::Hash(bytes);
     return Result<BulkDataRef>::Success(ref);
 }
 

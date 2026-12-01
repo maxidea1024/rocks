@@ -498,7 +498,7 @@ TEST(MaterialCustom_PixelDiscard) {
 TEST(MaterialCustom_CodeInHash) {
     TranslatorEnv env;
     REQUIRE(env.ready);
-    const auto hash = [&](StringView code, Sha256Digest& digest) noexcept {
+    const auto hash = [&](StringView code, ContentHash& digest) noexcept {
         GraphFixture fixture(env);
         CustomSpec spec(env);
         spec.Code(code);
@@ -513,9 +513,9 @@ TEST(MaterialCustom_CodeInHash) {
         return true;
     };
 
-    Sha256Digest first{};
-    Sha256Digest second{};
-    Sha256Digest again{};
+    ContentHash first{};
+    ContentHash second{};
+    ContentHash again{};
     REQUIRE(hash("return float3(1, 0, 0);", first));
     REQUIRE(hash("return float3(0, 1, 0);", second));
     REQUIRE(hash("return float3(1, 0, 0);", again));

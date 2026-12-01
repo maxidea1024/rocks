@@ -123,7 +123,7 @@ Result<usize> PathKeyWireBytes(const PathKeyValue& value) noexcept {
     case ValueKind::ClassReference:
         return Result<usize>::Success(GuidBytes);
     case ValueKind::Digest256:
-        return Result<usize>::Success(LengthBytes + Sha256Digest::Bytes);
+        return Result<usize>::Success(LengthBytes + ContentHash::Bytes);
     case ValueKind::Utf8String:
     case ValueKind::Name:
         if (!value.text.ValidateUtf8()) {
@@ -175,8 +175,8 @@ Result<usize> WritePathKeyWire(const PathKeyValue& value, Span<uint8> out) noexc
         StoreGuid(bytes, value.guid);
         break;
     case ValueKind::Digest256:
-        StoreLittleEndian<uint64>(bytes, uint64{Sha256Digest::Bytes});
-        for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+        StoreLittleEndian<uint64>(bytes, uint64{ContentHash::Bytes});
+        for (usize index = 0; index < ContentHash::Bytes; ++index) {
             bytes[LengthBytes + index] = value.digest.bytes[index];
         }
 
@@ -291,12 +291,12 @@ Result<PathKeyValue> ReadPathKey(const PathKey& key) noexcept {
         value.guid = LoadGuid(bytes.Data());
         break;
     case ValueKind::Digest256:
-        if (bytes.Size() != LengthBytes + Sha256Digest::Bytes ||
-            LoadLittleEndian<uint64>(bytes.Data()) != Sha256Digest::Bytes) {
+        if (bytes.Size() != LengthBytes + ContentHash::Bytes ||
+            LoadLittleEndian<uint64>(bytes.Data()) != ContentHash::Bytes) {
             return invalid();
         }
 
-        for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+        for (usize index = 0; index < ContentHash::Bytes; ++index) {
             value.digest.bytes[index] = bytes[LengthBytes + index];
         }
 

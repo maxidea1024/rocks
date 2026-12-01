@@ -32,9 +32,9 @@ AssetId OutputAsset(uint64 index) noexcept {
     return AssetId{Guid{0x10, index}};
 }
 
-Sha256Digest Digest(uint8 seed) noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Digest(uint8 seed) noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index);
     }
 
@@ -1219,7 +1219,7 @@ Array<uint8> BuildBroken(RawScene& scene, ReadBreak kind) noexcept {
         break;
     case ReadBreak::SourceShaSize:
         source.Set(ImportSourceSha256Field, WireType::Bytes,
-                   Span<const uint8>(Digest(1).bytes).Left(Sha256Digest::Bytes - 1));
+                   Span<const uint8>(Digest(1).bytes).Left(ContentHash::Bytes - 1));
         break;
     case ReadBreak::SourceBytesWire:
         source.Set(ImportSourceBytesField, WireType::I64, EightBytes);

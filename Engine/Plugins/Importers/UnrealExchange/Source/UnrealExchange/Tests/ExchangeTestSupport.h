@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
@@ -519,16 +519,16 @@ inline bool WriteSyntheticBundle(Allocator& allocator, MemoryFiles& files,
 // bytes를 내용 주소 blob 파일로 쓰고 그 참조 JSON을 out에 붙인다.
 inline bool WriteSyntheticBlob(MemoryFiles& files, Span<const uint8> bytes, StringView layout,
                                uint64 components, uint64 count, StringBuilderBase& out) noexcept {
-    const Sha256Digest digest = Sha256::Hash(bytes);
-    char hex[Sha256Digest::HexBytes + 1];
+    const ContentHash digest = ContentHasher::Hash(bytes);
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
     StringBuilder<256> path(out.GetAllocator());
     const bool written = path.TryAppend(SyntheticDirectory) && path.TryAppend("/blobs/") &&
                          path.TryAppend(StringView(hex, 2)) && path.TryAppendAscii('/') &&
-                         path.TryAppend(StringView(hex, Sha256Digest::HexBytes)) &&
+                         path.TryAppend(StringView(hex, ContentHash::HexBytes)) &&
                          path.TryAppend(".bin") && files.Put(path.View(), bytes);
     return written && out.TryAppend("{\"blob\": \"") &&
-           out.TryAppend(StringView(hex, Sha256Digest::HexBytes)) &&
+           out.TryAppend(StringView(hex, ContentHash::HexBytes)) &&
            out.TryAppendFormat("\", \"bytes\": {}, \"layout\": \"{}\", \"components\": {}, "
                                "\"count\": {}}}",
                                bytes.Size(), layout, components, count);

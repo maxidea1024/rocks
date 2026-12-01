@@ -11,6 +11,8 @@ using Rocks.Build.Rules;
 // cos/acos and allocator hooks), so MikkTSpace headers stay private to this module (adapter approach).
 // ImportSkeletalMesh (section 6.7.3, stage MA5b3) uses AnimationTools: the auxiliary skeleton output is filled by
 // ImportSkeleton and missing bones are merged into an existing skeleton with MergeBonesIntoSkeleton.
+// RegisterMeshTypeHooks (section 5.6, stage MA8) tags mesh packages with the vertex input types they use (MaterialSchema tag key and
+// names) so the material cooker can derive material usage from the asset index.
 public sealed class MeshTools : EngineModuleRules
 {
     protected override string Group => "Developer";
@@ -22,5 +24,5 @@ public sealed class MeshTools : EngineModuleRules
 
     protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget"];
 
-    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace"];
+    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "MaterialSchema"];
 }

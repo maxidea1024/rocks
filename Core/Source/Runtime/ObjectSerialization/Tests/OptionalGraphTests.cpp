@@ -12,9 +12,9 @@ using namespace rocks::test::optional;
 
 namespace {
 
-Sha256Digest DigestOf(uint8 seed) noexcept {
-    Sha256Digest digest{};
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash DigestOf(uint8 seed) noexcept {
+    ContentHash digest{};
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index);
     }
 

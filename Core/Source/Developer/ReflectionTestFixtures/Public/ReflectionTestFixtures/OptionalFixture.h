@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
@@ -99,7 +99,7 @@ struct OptionalHolder final : Object {
     ROCKS_PROPERTY() Optional<float> ratio;
     ROCKS_PROPERTY() Optional<bool> flag;
     ROCKS_PROPERTY() Optional<Guid> guid;
-    ROCKS_PROPERTY() Optional<Sha256Digest> digest;
+    ROCKS_PROPERTY() Optional<ContentHash> digest;
     ROCKS_PROPERTY() Optional<String> text;
     ROCKS_PROPERTY() Optional<Name> name;
     ROCKS_PROPERTY() Optional<OptionalMode> mode;

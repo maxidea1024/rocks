@@ -75,7 +75,7 @@ enum class NuggetSource : uint8 {
 // Get 항목이다. values가 비면 전체다.
 struct NuggetCacheGet {
     StringView bucket{};
-    Sha256Digest key{};
+    ContentHash key{};
     Span<const uint32> values{};
     NuggetPolicy policy = NuggetPolicy::Default;
 };
@@ -91,7 +91,7 @@ struct NuggetCacheGetResult {
     // backend 실패(IO·할당 등 — NuggetCache::IsFailure)인 Miss다.
     bool failed = false;
     NuggetSource source = NuggetSource::None;
-    Sha256Digest digest{};
+    ContentHash digest{};
     NuggetRecord record;
     // 청한 순서의 값(원본)이다. SkipData·DigestChanged·Miss면 비어 있다.
     Array<NuggetValue> values;
@@ -101,7 +101,7 @@ struct NuggetCacheGetResult {
 // 이전 — 호출 뒤 bytes가 비어 있을 수 있다). inputs는 정규 순서(NuggetInput 비교 — 위반은 Dropped).
 struct NuggetCachePut {
     StringView bucket{};
-    Sha256Digest key{};
+    ContentHash key{};
     Span<NuggetValue> values{};
     Span<const NuggetInput> inputs{};
     Span<const uint8> meta{};
@@ -113,8 +113,8 @@ struct NuggetCachePutResult {
     ErrorCode error = ErrorCode::None;
     // backend 실패(IO·할당 등 — NuggetCache::IsFailure)인 Dropped다.
     bool failed = false;
-    Sha256Digest digest{};
-    Sha256Digest existing{};
+    ContentHash digest{};
+    ContentHash existing{};
 };
 
 // 통계다(누적 — 결정성 gate의 근거: Conflict 0건).
@@ -186,7 +186,7 @@ public:
     // SCC Record에서 구성원 asset의 값만 Get한다(meta로 순번을 찾아 그 순번의 값을 고른다).
     // 구성원이 없으면 Miss(NotFound), 그 순번의 값이 없으면 빈 Hit다. policy의 SkipData·SkipMeta·
     // PartialRecord는 두 번째 Get에 쓴다.
-    NuggetCacheGetResult GetSccMember(StringView bucket, const Sha256Digest& sccKey, AssetId asset,
+    NuggetCacheGetResult GetSccMember(StringView bucket, const ContentHash& sccKey, AssetId asset,
                                       NuggetPolicy policy = NuggetPolicy::Default) noexcept;
 
     // 소비자 거부다(Docs/Design/AssetSystem 9절 A3c1 — 2026-11-25): 처리기가 적중 값을 해석하지
@@ -200,8 +200,8 @@ public:
     //   if (got.status == NuggetStatus::Hit && !Accept(got)) {
     //       (void)cache.Reject(NuggetBucketTexture, key, got.digest);
     //   }
-    Result<bool> Reject(StringView bucket, const Sha256Digest& key,
-                        const Sha256Digest& digest) noexcept;
+    Result<bool> Reject(StringView bucket, const ContentHash& key,
+                        const ContentHash& digest) noexcept;
 
     NuggetCacheStats Stats() const noexcept;
 
@@ -233,7 +233,7 @@ private:
     };
 
     struct Pin {
-        Sha256Digest digest{};
+        ContentHash digest{};
         PinState state = PinState::Normal;
     };
 
@@ -248,9 +248,9 @@ private:
         explicit MemoryEntry(Allocator& allocator) noexcept : bucket(allocator), values(allocator) {
         }
 
-        Sha256Digest key{};
+        ContentHash key{};
         String bucket;
-        Sha256Digest digest{};
+        ContentHash digest{};
         SharedPtr<NuggetRecord> record;
         Array<HeldValue> values;
         usize bytes = 0;
@@ -267,7 +267,7 @@ private:
         bool found = false;
         NuggetStatus status = NuggetStatus::Miss;
         ErrorCode error = ErrorCode::None;
-        Sha256Digest digest{};
+        ContentHash digest{};
         SharedPtr<NuggetRecord> record;
         // 청한 순서의 값이다.
         Array<HeldValue> values;
@@ -282,23 +282,23 @@ private:
         OutOfMemory
     };
 
-    using PinMap = HashMap<Sha256Digest, Pin, SeededHash<Sha256Digest>>;
-    using EntryIndex = HashMap<Sha256Digest, SlotHandle, SeededHash<Sha256Digest>>;
+    using PinMap = HashMap<ContentHash, Pin, SeededHash<ContentHash>>;
+    using EntryIndex = HashMap<ContentHash, SlotHandle, SeededHash<ContentHash>>;
 
     // Get·Put의 본체다. forRequest면 종료 뒤에도 실행한다(요청 항목 — drain).
     NuggetCacheGetResult Fetch(const NuggetCacheGet& request, bool forRequest) noexcept;
     NuggetCachePutResult Store(const NuggetCachePut& request, bool forRequest) noexcept;
     bool LookupMemory(const NuggetCacheGet& request, MemoryView& view) noexcept;
-    Verdict Judge(const Sha256Digest& key, const Sha256Digest& digest,
+    Verdict Judge(const ContentHash& key, const ContentHash& digest,
                   Span<const NuggetInput> inputs) noexcept;
     void Insert(MemoryEntry&& candidate) noexcept;
-    void Settle(const NuggetCachePut& request, const Sha256Digest& digest, bool planned,
+    void Settle(const NuggetCachePut& request, const ContentHash& digest, bool planned,
                 bool regenerated, MemoryEntry&& prepared, bool preparedAll) noexcept;
     usize EntryBytes(const NuggetRecord& record, Span<const HeldValue> values) const noexcept;
     void Link(SlotHandle handle) noexcept;
     void Unlink(SlotHandle handle) noexcept;
     void Evict(SlotHandle handle) noexcept;
-    void EvictKey(const Sha256Digest& key) noexcept;
+    void EvictKey(const ContentHash& key) noexcept;
     void Trim() noexcept;
     void Count(uint64& counter) noexcept;
 

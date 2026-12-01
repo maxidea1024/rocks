@@ -1,4 +1,4 @@
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Guid.h>
 #include <NodeGraph/GraphIdSource.h>
 
@@ -41,7 +41,8 @@ Result<Guid> SeededGraphIdSource::Next() noexcept {
         SeededIdPut(input + 2 * SeededIdWordBytes, asset_.low);
         SeededIdPut(input + 3 * SeededIdWordBytes, counter_);
         ++counter_;
-        const Sha256Digest digest = Sha256::Hash(Span<const uint8>(input, SeededIdInputBytes));
+        const ContentHash digest =
+            ContentHasher::Hash(Span<const uint8>(input, SeededIdInputBytes));
         const Guid id{SeededIdGet(digest.bytes), SeededIdGet(digest.bytes + SeededIdWordBytes)};
         if (id.high != 0 || id.low != 0) {
             return Result<Guid>::Success(id);

@@ -3,6 +3,7 @@
 #include <AssetCooker/CookKeys.h>
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 키 시험이다(Docs/Design/AssetSystem 10.2절 결정 5·6, "A4c 구현 세부" — A4c1): 처리기
 // 표(등록 거부·가장 가까운 base·fallback·조회 오류), 키 기본(대상 순·콘텐츠 해시·서로 다름·결정성·
@@ -134,7 +135,7 @@ struct KeyScene {
         request.types = &scene.env.types;
         request.processors = &table;
         request.targets = &targets;
-        request.profileSettings = Sha256::Hash(Span<const uint8>());
+        request.profileSettings = ContentHasher::Hash(Span<const uint8>());
         return request;
     }
 
@@ -275,7 +276,8 @@ TEST(CookKeys_BasicAndDeterministic) {
     }
 
     CHECK(KeyOf(keys, BId) == nullptr && KeyOf(keys, N2Id) == nullptr);
-    CHECK(KeyOf(keys, LId)->contentHash == Sha256::Hash(scene.scene.files.Bytes("Maps/L.rasset")));
+    CHECK(KeyOf(keys, LId)->contentHash ==
+          ContentHasher::Hash(scene.scene.files.Bytes("Maps/L.rasset")));
     auto typeTable = HashTypeTable(env.allocator, env.types);
     REQUIRE(typeTable);
     CHECK(keys.typeTable == typeTable.Value());
@@ -372,7 +374,7 @@ TEST(CookKeys_InputsChangeKeys) {
     // 프로파일 출력 설정: 모든 cookKey, build key는 그대로.
     CookKeyRequest request = scene.Request();
     request.profileSettings =
-        Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("p"), 1));
+        ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("p"), 1));
     REQUIRE(ComputeCookKeys(env.allocator, request, changed));
     CHECK(CookChanged(base, changed, KeyTargets, true) &&
           BuildChanged(base, changed, KeyTargets, false));

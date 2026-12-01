@@ -346,13 +346,12 @@ WriteMaterialAttributeSignature(NuggetKeyWriter& writer,
     return Result<void>::Success();
 }
 
-Result<Sha256Digest>
-ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
+Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
     // 키·모으기·hook은 같은 NamePool을 쓴다(다르면 노드 종류·참조 위치가 조용히 빈다).
     if (desc.catalog == nullptr || desc.registry == nullptr || desc.root == nullptr ||
         desc.traits == nullptr || desc.sources == nullptr ||
         desc.registry->Names() != &desc.catalog->Names()) {
-        return Result<Sha256Digest>::Failure(ErrorCode::InvalidArgument);
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
     }
 
     NuggetKeyWriter writer;
@@ -360,7 +359,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
     writer.WriteU32(MaterialTranslationKeyLayoutVersion);
     writer.WriteGuid(desc.assetType);
     if (auto graph = WriteGraph(writer, *desc.catalog, *desc.root); !graph) {
-        return Result<Sha256Digest>::Failure(graph.Error());
+        return Result<ContentHash>::Failure(graph.Error());
     }
 
     // 기본 속성은 리플렉션 정규 인코딩이다(필드가 늘어도 키가 따라간다).
@@ -368,7 +367,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
         auto lease = desc.registry->Types().AcquireValueType(
             GeneratedType<material::MaterialTraitsDesc>::Id(), TypeKind::Struct);
         if (!lease) {
-            return Result<Sha256Digest>::Failure(lease.Error());
+            return Result<ContentHash>::Failure(lease.Error());
         }
 
         SystemAllocator scratch;
@@ -377,7 +376,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
         const reflection_text::AssignmentTarget target = reflection_text::AssignmentTarget::Value(
             *desc.registry, desc.access, lease.Value(), &traits, scratch);
         if (auto written = WriteReflected(writer, target); !written) {
-            return Result<Sha256Digest>::Failure(written.Error());
+            return Result<ContentHash>::Failure(written.Error());
         }
     }
 
@@ -387,7 +386,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
         Array<const material::MaterialStaticParameterValue*> order(scratch);
         for (const material::MaterialStaticParameterValue& value : desc.statics) {
             if (auto pushed = order.TryPushBack(&value); !pushed) {
-                return Result<Sha256Digest>::Failure(pushed.Error());
+                return Result<ContentHash>::Failure(pushed.Error());
             }
         }
 
@@ -403,7 +402,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
         // 같은 parameterId가 둘이면 입력 오류다(합친 사슬은 하나여야 한다).
         for (usize index = 1; index < order.Size(); ++index) {
             if (order[index]->parameterId == order[index - 1]->parameterId) {
-                return Result<Sha256Digest>::Failure(ErrorCode::InvalidArgument);
+                return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
             }
         }
 
@@ -424,11 +423,11 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
 
     WriteMaterialTranslationTarget(writer, desc.target);
     if (auto attributes = WriteMaterialAttributeSignature(writer, desc.attributes); !attributes) {
-        return Result<Sha256Digest>::Failure(attributes.Error());
+        return Result<ContentHash>::Failure(attributes.Error());
     }
 
     if (auto types = WriteNodeTypes(writer, desc); !types) {
-        return Result<Sha256Digest>::Failure(types.Error());
+        return Result<ContentHash>::Failure(types.Error());
     }
 
     writer.WriteU32(MaterialCommonContractVersion);
@@ -453,7 +452,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
             }
 
             if (auto graph = WriteGraph(writer, *desc.catalog, *snapshot->document); !graph) {
-                return Result<Sha256Digest>::Failure(graph.Error());
+                return Result<ContentHash>::Failure(graph.Error());
             }
 
             writer.WriteU32(static_cast<uint32>(snapshot->usage));
@@ -468,7 +467,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
             }
 
             if (auto graph = WriteGraph(writer, *desc.catalog, *snapshot->document); !graph) {
-                return Result<Sha256Digest>::Failure(graph.Error());
+                return Result<ContentHash>::Failure(graph.Error());
             }
 
             writer.WriteString(snapshot->name);
@@ -524,7 +523,7 @@ ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept {
 
     // 텍스처 참조 위치다.
     if (auto sites = WriteTextureSites(writer, desc); !sites) {
-        return Result<Sha256Digest>::Failure(sites.Error());
+        return Result<ContentHash>::Failure(sites.Error());
     }
 
     return writer.Finish();

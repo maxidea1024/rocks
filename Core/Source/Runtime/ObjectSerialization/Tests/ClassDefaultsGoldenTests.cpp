@@ -335,8 +335,8 @@ Result<void> AppendLine(void* user, TypeId type, const ClassDefaults* defaults,
                         const ClassDefaultsDiagnostic& diagnostic) noexcept {
     auto& out = *static_cast<Collected*>(user);
     if (defaults != nullptr) {
-        char editor[Sha256Digest::HexBytes + 1] = "-";
-        char cooked[Sha256Digest::HexBytes + 1];
+        char editor[ContentHash::HexBytes + 1] = "-";
+        char cooked[ContentHash::HexBytes + 1];
 #if ROCKS_WITH_EDITOR_DATA
         defaults->Fingerprint(ClassDefaultsConfiguration::Editor).ToHex(editor);
 #endif
@@ -397,7 +397,7 @@ TEST(ClassDefaults_FingerprintGolden) {
                 REQUIRE(expected.TryAppend(line));
             } else {
                 const usize editorAt = at + Present.ByteCount();
-                const usize cookedAt = editorAt + Sha256Digest::HexBytes;
+                const usize cookedAt = editorAt + ContentHash::HexBytes;
                 REQUIRE(cookedAt <= line.ByteCount());
                 REQUIRE(expected.TryAppend(StringView(line.Data(), editorAt)));
                 REQUIRE(expected.TryAppend("-"));

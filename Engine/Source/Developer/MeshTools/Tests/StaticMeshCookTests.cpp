@@ -307,13 +307,13 @@ struct NuggetScene {
     }
 
     // key 항목을 values로 바꿔 쓴다(지우고 새 캐시로 Put — 같은 키 다른 값의 적중).
-    bool Replace(const Sha256Digest& key, AssetId member, Array<NuggetValue>& values) noexcept {
-        char hex[Sha256Digest::HexBytes + 1];
+    bool Replace(const ContentHash& key, AssetId member, Array<NuggetValue>& values) noexcept {
+        char hex[ContentHash::HexBytes + 1];
         key.ToHex(hex);
         String path(allocator);
         if (!path.TryAppend(root.View()) || !path.TryAppend("/") ||
             !path.TryAppend(StringView(hex, 2)) || !path.TryAppend("/") ||
-            !path.TryAppend(StringView(hex, Sha256Digest::HexBytes)) || !path.TryAppend(".rnug") ||
+            !path.TryAppend(StringView(hex, ContentHash::HexBytes)) || !path.TryAppend(".rnug") ||
             !platform::PhysicalFileSystem().Delete(path.View().Data(), path.View().ByteCount()) ||
             !Reopen()) {
             return false;
@@ -530,7 +530,7 @@ TEST(StaticMeshCook_Nuggets) {
     CookOut first(scene.allocator);
     REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
     CHECK(processor.Builds() == 2);
-    const Sha256Digest key = processor.LastNuggetKey();
+    const ContentHash key = processor.LastNuggetKey();
     CookOut second(scene.allocator);
     REQUIRE(scene.Cook(processor, second, nuggets.cache.Get()));
     CHECK(processor.Builds() == 2);
@@ -636,7 +636,7 @@ TEST(StaticMeshCook_NuggetKeysAndWarnings) {
     }));
     CookOut miss(scene.allocator);
     REQUIRE(scene.Cook(processor, miss, nuggets.cache.Get()));
-    const Sha256Digest base = processor.LastNuggetKey();
+    const ContentHash base = processor.LastNuggetKey();
     CHECK(CountWarnings(miss, AssetDiagnosticCode::MaterialSlotFallback) == 1);
     CookOut hit(scene.allocator);
     REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get()));
@@ -662,24 +662,24 @@ TEST(StaticMeshCook_NuggetKeysAndWarnings) {
               return true;
           }) == base);
     // 바꾸는 값.
-    const Sha256Digest slotKey = keyAfter([](StaticMesh& value) noexcept {
+    const ContentHash slotKey = keyAfter([](StaticMesh& value) noexcept {
         value.materialSlots[0].importedSlotName = Name{};
         return true;
     });
     CHECK(slotKey != base);
-    const Sha256Digest sectionKey = keyAfter([](StaticMesh& value) noexcept {
+    const ContentHash sectionKey = keyAfter([](StaticMesh& value) noexcept {
         MeshSectionInfoEntry entry;
         entry.info.forceOpaque = true;
         return value.sectionInfo.TryPushBack(entry).IsOk();
     });
     CHECK(sectionKey != slotKey);
-    const Sha256Digest settingKey = keyAfter([](StaticMesh& value) noexcept {
+    const ContentHash settingKey = keyAfter([](StaticMesh& value) noexcept {
         value.sourceLods[0].build.useFullPrecisionUVs = true;
         return true;
     });
     CHECK(settingKey != sectionKey);
     scene.profile.graphicsBackends.Clear();
-    const Sha256Digest serverKey = keyAfter([](StaticMesh&) noexcept { return true; });
+    const ContentHash serverKey = keyAfter([](StaticMesh&) noexcept { return true; });
     CHECK(serverKey != settingKey);
     const uint64 builds = processor.Builds();
     CookOut serverHit(scene.allocator);

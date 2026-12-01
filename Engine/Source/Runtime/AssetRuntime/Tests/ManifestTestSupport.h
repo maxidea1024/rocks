@@ -4,6 +4,7 @@
 
 #include <AssetRuntime/CookedManifest.h>
 #include <Serialization/Archive.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 매니페스트 시험 도구다(Docs/Design/AssetSystem 10.1절·10.3절 4항 v3): 모델 만들기, 검증하지
 // 않는 시험 인코더(규칙을 어긴 모델을 reader에 넣는다 — writer와 같은 배치), CRC 다시 맞추기.
@@ -15,16 +16,16 @@ inline void FillManifestHeader(CookedManifest& manifest) noexcept {
     (void)manifest.profileId.TryAssign(cooked.profileId);
     manifest.profileSettings = cooked.profileSettings;
     manifest.cookSettings =
-        Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("cook-settings"), 13));
-    manifest.engineContentSettings =
-        Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("engine-content"), 14));
+        ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("cook-settings"), 13));
+    manifest.engineContentSettings = ContentHasher::Hash(
+        Span<const uint8>(reinterpret_cast<const uint8*>("engine-content"), 14));
     manifest.cookerVersion = cooked.cookerVersion;
     manifest.cookedBy = TestEngineVersion;
 }
 
 // 값 v로 채운 digest다.
-inline Sha256Digest ManifestDigestOf(uint8 value) noexcept {
-    Sha256Digest digest;
+inline ContentHash ManifestDigestOf(uint8 value) noexcept {
+    ContentHash digest;
     for (uint8& byte : digest.bytes) {
         byte = value;
     }

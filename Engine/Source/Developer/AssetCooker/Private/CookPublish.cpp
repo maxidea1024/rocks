@@ -1,7 +1,7 @@
 #include <AssetCooker/CookPublish.h>
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
-#include <Core/Hash/Sha256File.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/FileError.h>
 
 namespace rocks {
@@ -105,7 +105,7 @@ Result<void> CopyEntry(const CookedManifestEntry& source, CookedManifestEntry& o
 
 // path 파일의 크기·SHA-256이다. 오류: 열기·읽기 IO 오류(FileErrorCode), 할당 실패.
 Result<void> HashPath(platform::FileSystem& files, StringView path, Allocator& allocator,
-                      Sha256Digest& digest, uint64& bytes) noexcept {
+                      ContentHash& digest, uint64& bytes) noexcept {
     Array<uint8> buffer(allocator);
     if (auto sized = buffer.TryResize(CookHashChunkBytes); !sized) {
         return sized;
@@ -118,7 +118,7 @@ Result<void> HashPath(platform::FileSystem& files, StringView path, Allocator& a
         return Result<void>::Failure(FileErrorCode(opened));
     }
 
-    auto hashed = HashFileSha256(file, buffer.View(), digest, bytes);
+    auto hashed = HashFileContent(file, buffer.View(), digest, bytes);
     (void)file.Close();
     return hashed;
 }
@@ -456,7 +456,7 @@ Result<void> CookPublisher::Put(const CookedPackage& package) noexcept {
 }
 
 Result<void> CookPublisher::PutFile(StringView relative, Span<const uint8> bytes,
-                                    const Sha256Digest& digest, AssetId asset) noexcept {
+                                    const ContentHash& digest, AssetId asset) noexcept {
     platform::FileSystem& files = *config_.files;
     PathBuilder target(*allocator_);
     const StringView targetPieces[] = {root_.View(), "/", relative};
@@ -525,7 +525,7 @@ Result<void> CookPublisher::PutFile(StringView relative, Span<const uint8> bytes
 }
 
 Result<void> CookPublisher::PlaceStaged(StringView temp, StringView target, usize directoryBytes,
-                                        uint64 bytes, const Sha256Digest& digest, AssetId asset,
+                                        uint64 bytes, const ContentHash& digest, AssetId asset,
                                         bool& wrote) noexcept {
     platform::FileSystem& files = *config_.files;
     wrote = false;
@@ -550,7 +550,7 @@ Result<void> CookPublisher::PlaceStaged(StringView temp, StringView target, usiz
     }
 
     // 같은 이름(같은 내용 해시)이 있다 — 크기·SHA-256으로 확인한다.
-    Sha256Digest existing;
+    ContentHash existing;
     uint64 existingBytes = 0;
     auto hashed = HashPath(files, target, *allocator_, existing, existingBytes);
     if (!hashed && hashed.Error() == ErrorCode::OutOfMemory) {
@@ -583,7 +583,7 @@ Result<void> CookPublisher::PlaceStaged(StringView temp, StringView target, usiz
 }
 
 Result<void> CookPublisher::PutArtifact(CookArtifactKind kind, StringView name, StringView formatId,
-                                        const Sha256Digest& cookKey, StringView stagingFile,
+                                        const ContentHash& cookKey, StringView stagingFile,
                                         const CookedManifestArtifact** placed) noexcept {
     if (!begun_ || finished_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -690,7 +690,7 @@ Result<bool> CookPublisher::ArtifactFileMatches(const CookedManifestArtifact& ar
                                                            : Result<bool>::Failure(built.Error());
     }
 
-    Sha256Digest digest;
+    ContentHash digest;
     uint64 bytes = 0;
     auto hashed = HashPath(*config_.files, path.View(), *allocator_, digest, bytes);
     if (!hashed) {
@@ -1113,7 +1113,7 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
             return built;
         }
 
-        Sha256Digest digest;
+        ContentHash digest;
         uint64 bytes = 0;
         auto hashed = HashPath(*request.files, path.View(), allocator, digest, bytes);
         if (!hashed && hashed.Error() == ErrorCode::OutOfMemory) {
@@ -1129,7 +1129,7 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
             const bool optional = kind == SidecarKind::Optional;
             const uint64 expectedBytes =
                 optional ? entry->optionalSidecarBytes : entry->sidecarBytes;
-            const Sha256Digest& expectedSha =
+            const ContentHash& expectedSha =
                 optional ? entry->optionalSidecarSha256 : entry->sidecarSha256;
             if (expectedBytes == 0) {
                 continue;
@@ -1145,7 +1145,7 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
                 return sidecarBuilt;
             }
 
-            Sha256Digest sidecarDigest;
+            ContentHash sidecarDigest;
             uint64 sidecarBytes = 0;
             auto sidecarHashed =
                 HashPath(*request.files, sidecar.View(), allocator, sidecarDigest, sidecarBytes);

@@ -153,7 +153,7 @@ struct DictionaryState {
     int32 level = 0;          // 압축 사전의 수준
     uint32 id = 0;            // frame에 기록되는 사전 ID(raw 사전은 0)
     usize bytes = 0;
-    Sha256Digest digest;
+    ContentHash digest;
     CodecMemory memory;
     void* codec = nullptr;
 

@@ -4,6 +4,7 @@
 
 #include <Audio/AudioPlatformData.h>
 #include <Base/Types.h>
+#include <Config/CVarCommand.h>
 #include <Config/CVarHandle.h>
 #include <Core/Diagnostics/LogCategory.h>
 
@@ -55,6 +56,15 @@ extern cvar::BootCVar<int32> MixerMaxBusesVar;
 extern cvar::BootCVar<int32> MixerMaxEffectsVar;
 extern cvar::BootCVar<int32> ReverbQuadVar;
 extern cvar::CVar<int32> ReverbMultichannelVar;
+// 진단 콘솔 명령(3.49.5절 — AudioDiagnostics.cpp)이다.
+extern cvar::ConsoleCommand AudioStatsCommand;
+extern cvar::ConsoleCommand AudioPlaybacksCommand;
+extern cvar::ConsoleCommand AudioPlaybackCommand;
+extern cvar::ConsoleCommand AudioBusesCommand;
+extern cvar::ConsoleCommand AudioCaptureCommand;
+extern cvar::ConsoleCommand AudioStopCaptureCommand;
+// 위 진단 명령 전부다(서브시스템이 묶고 푼다).
+Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept;
 extern cvar::BootCVar<int32> StreamRingFramesVar;
 extern cvar::BootCVar<int32> StreamMaxStreamsVar;
 extern cvar::BootCVar<int32> StreamCacheKilobytesVar;

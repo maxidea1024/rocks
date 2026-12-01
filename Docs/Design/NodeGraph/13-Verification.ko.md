@@ -19,4 +19,4 @@
 | GT11 | 화면 CPU 시험 | 가짜 플랫폼(UiToolkit UT1)에서 hover·marquee·연결 drag·노드 drag·메뉴 검색·편집 명령 결합의 명령 결과, 통지 → 증분 갱신 대상 수 |
 | GT12 | 화면 픽셀 | UiToolkit UV6 방식 픽셀 비교(노드·핀·연결선·LOD 단계) |
 | GT13 | 성능 | 11.3절 측정, 노드 하나 변경의 갱신 비용이 크기와 무관함 |
-| GT14 | 정책 | NodeGraph의 의존이 ObjectRuntime·CoreTypeBindings뿐이고 `InstancedStruct`·`TypeLease`·`ObjectHandle`·객체 Registry 헤더 include 0건(policy `nodegraph-boundary`), NodeGraphTools·GraphView의 도메인 의존 0건, GraphView의 Game·Client·Server 도달 0건(BuildTargets BD20) |
+| GT14 | 정책 | NodeGraph의 의존이 ObjectRuntime·CoreTypeBindings·ContentHashing뿐이고 `InstancedStruct`·`TypeLease`·`ObjectHandle`·객체 Registry 헤더 include 0건(policy `nodegraph-boundary`), NodeGraphTools·GraphView의 도메인 의존 0건, GraphView의 Game·Client·Server 도달 0건(BuildTargets BD20) |

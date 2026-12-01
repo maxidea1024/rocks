@@ -2,7 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
@@ -91,7 +91,7 @@ ROCKS_UNREALEXCHANGE_API uint32 ExchangeBlobElementBytes(ExchangeBlobLayout layo
 
 // blob 참조 하나다(3.3절). 리더가 형식(hex·크기 곱·components)을 확인한 값이다.
 struct ExchangeBlobRef {
-    Sha256Digest digest{};
+    ContentHash digest{};
     uint64 bytes = 0;
     uint64 count = 0;
     uint32 components = 0;
@@ -276,7 +276,7 @@ ROCKS_UNREALEXCHANGE_API Result<void> VerifyExchangeBlob(const ExchangeBlobRef& 
 // directory 아래 blob 파일 경로(`<directory>/blobs/<앞 2자>/<64자>.bin` — 3.1절)를 out 뒤에 붙인다.
 // 오류: out의 쓰기 오류(용량·할당).
 ROCKS_UNREALEXCHANGE_API Result<void> AppendExchangeBlobPath(StringView directory,
-                                                             const Sha256Digest& digest,
+                                                             const ContentHash& digest,
                                                              StringBuilderBase& out) noexcept;
 
 // 교환 JSON의 실수 값을 읽는다(3.2절): JSON 숫자이거나 문자열 "nan"·"inf"·"-inf"다. 그 밖은

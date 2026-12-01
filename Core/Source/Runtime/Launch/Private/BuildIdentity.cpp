@@ -13,7 +13,7 @@ usize FormatBuildIdentity(char* buffer, usize capacity) noexcept {
 
     char version[EngineVersion::TextBytes];
     build::CurrentEngineVersion().ToChars(version);
-    char toolBuildId[Sha256Digest::HexBytes + 1];
+    char toolBuildId[ContentHash::HexBytes + 1];
     build::ToolBuildId().ToHex(toolBuildId);
     FixedStringBuilder text{Span<char>(buffer, capacity)};
     if (!text.TryAppendFormat("\"engineVersion\": \"{}\", \"toolBuildId\": \"{}\"",

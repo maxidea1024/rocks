@@ -2,6 +2,7 @@
 
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // Unreal 교환 리더·순서의 실패 주입 시험이다(Docs/Design/UnrealExchange 12.1절, 10.4절 끝
 // coverage 문단): 진단 목록 할당 실패를 진단을 내는 모든 자리에서 일으키고, 긴 묶음 경로의 경로
@@ -298,13 +299,13 @@ ExchangeIssue ReadFaultedBlob(Allocator& allocator, const BlobBytes& bytes, Stri
         return ExchangeIssue::None;
     }
 
-    const Sha256Digest digest = Sha256::Hash(bytes.bytes.View());
-    char hex[Sha256Digest::HexBytes + 1];
+    const ContentHash digest = ContentHasher::Hash(bytes.bytes.View());
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
     StringBuilder<256> path(allocator);
     if (!path.TryAppend(SyntheticDirectory) || !path.TryAppend("/blobs/") ||
         !path.TryAppend(StringView(hex, 2)) || !path.TryAppendAscii('/') ||
-        !path.TryAppend(StringView(hex, Sha256Digest::HexBytes)) || !path.TryAppend(".bin") ||
+        !path.TryAppend(StringView(hex, ContentHash::HexBytes)) || !path.TryAppend(".bin") ||
         !files.faultPath.TryAssign(path.View())) {
         return ExchangeIssue::None;
     }

@@ -7,6 +7,7 @@
 #include <Platform/Math/GenericPlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 에셋 너겟 키 기록 시험이다(Docs/Design/AssetSystem 9.1절 결정 2–4): 태그·인코딩 golden,
 // NaN 단일화·-0, 경계(None·길이 접두), 유효하지 않은 UTF-8, buffer 기록기·Finish 규칙·Fail, 추적
@@ -28,12 +29,12 @@ Array<uint8> Encode(Allocator& allocator, Body&& body) noexcept {
 }
 
 template <class Body>
-Sha256Digest KeyOf(Body&& body) noexcept {
+ContentHash KeyOf(Body&& body) noexcept {
     NuggetKeyWriter writer;
     body(writer);
     auto key = writer.Finish();
     CHECK(key);
-    return key ? key.Value() : Sha256Digest{};
+    return key ? key.Value() : ContentHash{};
 }
 
 bool Same(Span<const uint8> left, Span<const uint8> right) noexcept {
@@ -121,18 +122,18 @@ TEST(NuggetKey_EncodingGolden) {
         0xaa};                                                         // Raw
     CHECK(Same(bytes.View(), expected));
 
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(index);
     }
 
     const Array<uint8> digestBytes =
         Encode(allocator, [&](NuggetKeyWriter& writer) noexcept { writer.WriteDigest(digest); });
-    REQUIRE(digestBytes.Size() == 1 + Sha256Digest::Bytes);
+    REQUIRE(digestBytes.Size() == 1 + ContentHash::Bytes);
     CHECK(digestBytes[0] == 9 && digestBytes[1] == 0 && digestBytes[32] == 31);
 
     // 해시 기록기의 키 = 같은 byte의 SHA-256.
-    const Sha256Digest key = KeyOf([](NuggetKeyWriter& writer) noexcept {
+    const ContentHash key = KeyOf([](NuggetKeyWriter& writer) noexcept {
         writer.WriteNone();
         writer.WriteBool(true);
         writer.WriteBool(false);
@@ -152,7 +153,7 @@ TEST(NuggetKey_EncodingGolden) {
         uint8 pre[] = {0xaa};
         writer.WriteRaw(pre);
     });
-    CHECK(key == Sha256::Hash(expected));
+    CHECK(key == ContentHasher::Hash(expected));
 }
 
 // 실수는 bit 패턴이다: NaN은 부호·payload와 무관하게 quiet NaN 하나, -0과 +0은 다르다, 무한대 둘.
@@ -304,7 +305,7 @@ TEST(NuggetKey_TraceLines) {
         writer.WriteF32(1.0f);
         writer.WriteF64(-0.0);
         writer.WriteGuid(Guid{1, 2});
-        writer.WriteDigest(Sha256Digest{});
+        writer.WriteDigest(ContentHash{});
         writer.WriteString("s");
         uint8 raw[] = {1, 2, 3};
         writer.WriteBytes(raw);
@@ -358,7 +359,7 @@ TEST(NuggetKey_TraceLines) {
 // 키가 바뀐다. 인코더 기록.
 // 빌드 지문은 같은 32 byte의 해시와 키 byte·추적 줄이 같다(CH9 — 타입만 나눴다).
 TEST(NuggetKey_BuildFingerprintMatchesDigest) {
-    Sha256Digest digest;
+    ContentHash digest;
     BuildFingerprint fingerprint;
     for (usize index = 0; index < 32; ++index) {
         digest.bytes[index] = static_cast<uint8>(index * 7 + 3);
@@ -379,10 +380,10 @@ TEST(NuggetKey_BuildFingerprintMatchesDigest) {
     REQUIRE(digestKey && fingerprintKey);
     CHECK(digestKey.Value() == fingerprintKey.Value());
     CHECK(digestTrace.text.View() == fingerprintTrace.text.View());
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
     CHECK(digestTrace.text.View().StartsWith("digest ") &&
-          digestTrace.text.View().Contains(StringView(hex, Sha256Digest::HexBytes)));
+          digestTrace.text.View().Contains(StringView(hex, ContentHash::HexBytes)));
 }
 
 TEST(NuggetKey_HeaderAndEncoder) {
@@ -409,7 +410,7 @@ TEST(NuggetKey_HeaderAndEncoder) {
             WriteNuggetKeyHeader(writer, id, generation);
         });
     };
-    const Sha256Digest base = keyWith(processor, project);
+    const ContentHash base = keyWith(processor, project);
     CHECK(!(base == keyWith(processor, Guid{})));
     CHECK(!(base == keyWith({Guid{0x12, 0x22}, processor.version}, project)));
     CHECK(!(base == keyWith({processor.processor, Guid{0x34, 0x44}}, project)));
@@ -433,9 +434,9 @@ AssetId Id(uint64 low) noexcept {
     return AssetId{Guid{0xa55e7, low}};
 }
 
-Sha256Digest Digest(uint8 seed) noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Digest(uint8 seed) noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index);
     }
 
@@ -458,13 +459,13 @@ TEST(NuggetKey_SccKeys) {
                    Span<const NuggetSccDependency> external) noexcept {
         auto made = NuggetSccKey(allocator, members, external);
         CHECK(made);
-        return made ? made.Value() : Sha256Digest{};
+        return made ? made.Value() : ContentHash{};
     };
     const NuggetSccMember ab[] = {a, b};
     const NuggetSccMember ba[] = {b, a};
     const NuggetSccDependency xy[] = {x, y};
     const NuggetSccDependency yx[] = {y, x};
-    const Sha256Digest base = key(ab, xy);
+    const ContentHash base = key(ab, xy);
     CHECK(base == key(ba, yx) && base == key(ab, yx));
     // 중복 튜플은 합친다.
     const NuggetSccDependency xyx[] = {x, y, x};

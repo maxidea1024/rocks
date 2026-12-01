@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Graph/StrongComponents.h>
+#include <ContentHashing/ContentHasher.h>
 
 namespace rocks {
 
@@ -202,6 +203,7 @@ private:
         context.access = packages.Access();
         context.package = info.package;
         context.entry = &entry;
+        context.index = request_.index;
         context.cookKey = key.cookKey;
         context.profile = request_.profile;
         context.profileSettings = request_.profileSettings;
@@ -278,7 +280,7 @@ private:
 
         // 만든 항목을 로더 대조로 확인한다(처리기가 다른 프로파일 값·대표 타입을 썼으면 게시 뒤
         // 로드가 거부할 것을 지금 잡는다).
-        const Sha256Digest sha256 = Sha256::Hash(sink.Bytes());
+        const ContentHash sha256 = ContentHasher::Hash(sink.Bytes());
         checkEntry_.asset = target.id;
         checkEntry_.type = entry.type;
         checkEntry_.packageSha256 = sha256;
@@ -288,11 +290,11 @@ private:
         const Span<const uint8> sidecarBytes = sidecar.Bytes();
         checkEntry_.sidecarBytes = sidecarBytes.Size();
         checkEntry_.sidecarSha256 =
-            sidecarBytes.IsEmpty() ? Sha256Digest{} : Sha256::Hash(sidecarBytes);
+            sidecarBytes.IsEmpty() ? ContentHash{} : ContentHasher::Hash(sidecarBytes);
         const Span<const uint8> optionalBytes = optionalSidecar.Bytes();
         checkEntry_.optionalSidecarBytes = optionalBytes.Size();
         checkEntry_.optionalSidecarSha256 =
-            optionalBytes.IsEmpty() ? Sha256Digest{} : Sha256::Hash(optionalBytes);
+            optionalBytes.IsEmpty() ? ContentHash{} : ContentHasher::Hash(optionalBytes);
         AssetDiagnostic mismatch;
         if (auto checked =
                 CheckCookedPackage(check_, checkEntry_, sink.Bytes(), contents.Value(), &mismatch);

@@ -40,11 +40,22 @@ enum class ControlCommandType : uint8 {
     SetCategoryDistanceScale,
     // 재생 단위 버스 send(3.45.9절 — handle·busSends[0]).
     SetBusSend,
+    // 출력 캡처 시작(3.49.4절 — capture)·중단.
+    StartCapture,
+    StopCapture,
     // 버스 효과 체인 재정의·해제(3.47.6절 — busKey·effectChain(해제면 null)·effectSerial·seconds).
     SetBusEffectChainOverride,
     ClearBusEffectChainOverride,
     // 프리셋 값 갱신(3.47.6절 — effectChain의 entries[0]·effectSerial).
     UpdateBusEffectPreset
+};
+
+// 출력 캡처 버퍼다(3.49.4절 — 게임이 잡아 0으로 채운 뒤 넘기고, 다 차면 돌려받아 WAV로 쓴다).
+struct AudioCaptureBuffer {
+    explicit AudioCaptureBuffer(Allocator& allocator) noexcept : samples(allocator) {
+    }
+
+    Array<float> samples;
 };
 
 struct ControlCommand {
@@ -101,6 +112,8 @@ struct ControlCommand {
     uint64 busKey = 0;
     BusEffectChainRef effectChain;
     uint64 effectSerial = 0;
+    // StartCapture.
+    SharedPtr<AudioCaptureBuffer> capture;
     // Stop.
     uint32 fadeFrames = 0;
     // SetParameter.
@@ -218,7 +231,8 @@ struct EmitterUpdate {
 struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
-          zoneUpdates(allocator), events(allocator), occlusionRequests(allocator) {
+          zoneUpdates(allocator), busMeters(allocator), events(allocator),
+          occlusionRequests(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -252,6 +266,14 @@ struct ControlBatch {
     bool zonesReset = false;
     Array<ReverbZoneUpdate> zoneUpdates;
     bool reverbMultichannel = true;
+    // 진단(3.49절): 버스 meter 켜기(게임 → 제어), meter·캡처 결과(제어 → 게임)다.
+    bool busMetering = false;
+    Array<AudioBusMeterSample> busMeters;
+    bool captureCompleted = false;
+    // 완료한 캡처에서 쓴 표본 수다(다 차면 버퍼 크기, 중단이면 그때까지 쓴 수).
+    usize captureSamples = 0;
+    bool captureRejected = false;
+    ErrorCode captureError = ErrorCode::None;
     // 제어 → 게임.
     Array<PlaybackEvent> events;
     // 차폐 질의 요청이다(용량은 미리 잡고 넘치면 다음 묶음에 다시 낸다).
@@ -268,6 +290,11 @@ struct ControlBatch {
         reverbChanged = false;
         zonesReset = false;
         zoneUpdates.Clear();
+        busMeters.Clear();
+        captureCompleted = false;
+        captureSamples = 0;
+        captureRejected = false;
+        captureError = ErrorCode::None;
         masterBus = MixBusRef{};
         baseDefaultBus = MixBusRef{};
         events.Clear();

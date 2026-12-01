@@ -54,6 +54,7 @@ pass 셰이더 타입의 거르기 함수 서명은 `bool ShouldCompile(const Ma
 UE는 에디터에서 사용 플래그를 자동으로 켜고 패키지를 dirty로 만든다. 게임에서 빠진 플래그는 기본 머티리얼로 대체된다(8.1절). Rocks는 다음과 같이 한다(결정 MD6).
 - **선언.** `Material.usage`에 정점 입력 타입 집합을 저장한다. 새 머티리얼의 기본값은 엔진 기본 정점 입력과 static mesh 정점 입력이다(메시 정점 입력 타입은 메시 단계에서 정한다).
   - 메시 에셋 스펙의 요구(MeshAnimationAssets MR4, 2026-11-20): 메시 정점 입력 타입은 정적 메시용과 skinned 메시용 둘이다(stream 집합은 RenderBase 10.4절 끝 "메시 에셋 요구"). 이름은 RenderBase RB5가 정하고 이 집합에 등록한다. skinned 메시 정점 입력은 morph 적용 여부를 정점 입력 타입의 특성으로 갖는다(UE `bUsedWithMorphTargets`에 대응 — morph 변화량은 정점 stream이 아니라 렌더러가 적용하므로 머티리얼 원문은 바뀌지 않고 job 목록만 바뀐다). 쿠킹 유도는 스킨 메시의 morph target 유무로 한다.
+- **정점 입력 이름(개정 60, 메시 rocks-33과 정함).** `StaticMesh`(정적 메시), `SkinnedMesh`(skinned 메시 — 늘), `SkinnedMeshMorph`(morph target이 있는 skinned 메시 — `SkinnedMesh`와 함께, UE `bUsedWithMorphTargets`·morph 쪽 GPU skin vertex factory). MaterialSchema `StaticMeshVertexInputName`·`SkinnedMeshVertexInputName`·`SkinnedMeshMorphVertexInputName`이고, 메시는 쓰는 이름마다 패키지 태그 `VertexInputType`을 낸다(12.8절 MS3g). 렌더러는 같은 이름으로 정점 입력 타입을 등록한다(RenderBase 10.2절 — 등록 전인 이름도 Record에 담기고 셰이더 컴파일은 등록된 타입만 짝짓는다).
 - **쿠킹 유도.** 쿠커는 AssetIndex의 역방향 Hard 의존으로 이 머티리얼(과 그 인스턴스)을 쓰는 메시 에셋 전체의 정점 입력 타입을 모아 선언과 합친다. 쿠킹 대상 집합이 아니라 프로젝트 전체에서 모으므로, 부분 쿠킹과 전체 쿠킹의 결과가 같다.
   - 유도한 집합은 머티리얼 cookKey의 지역 입력이다. 메시가 새로 생기거나 바뀌면 cookKey가 달라져 부분 쿠킹 대상에 든다(AssetSystem 10절 "cookKey가 달라진 항목", 16절 MAS5).
   - 번역 키·번역 결과에는 넣지 않는다. 원문은 사용 대상과 무관하고, 사용 대상은 job 목록만 바꾼다.

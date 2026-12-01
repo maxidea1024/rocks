@@ -18,5 +18,5 @@ public sealed class AssetRuntime : EngineModuleRules
     protected override string[] PublicDependencies => ["ObjectSerialization", "ObjectRuntime", "Serialization", "Task", "Crypto"];
 
     // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).
-    protected override string[] PrivateDependencies => ["Compression"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "Compression"];
 }

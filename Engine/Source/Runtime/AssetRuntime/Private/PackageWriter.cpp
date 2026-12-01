@@ -15,6 +15,7 @@
 #include <ObjectSerialization/ClassDefaults.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Serialization/RecordList.h>
+#include <ContentHashing/ContentHasher.h>
 
 namespace rocks {
 
@@ -523,7 +524,7 @@ Result<void> BuildClassDefaultsList(Allocator& allocator, Span<const PackageClas
 
         if (auto added =
                 item.AddField(ClassDefaultsItemFingerprintField, WireType::Bytes,
-                              Span<const uint8>(row.fingerprint.bytes, Sha256Digest::Bytes));
+                              Span<const uint8>(row.fingerprint.bytes, ContentHash::Bytes));
             !added) {
             return added;
         }
@@ -721,7 +722,7 @@ public:
     }
 
     // 마지막 짧은 블록을 닫고 Sidecar 섹션 byte를 만든다.
-    Result<void> Finish(Array<uint8>& section, Sha256Digest& sha256) noexcept {
+    Result<void> Finish(Array<uint8>& section, ContentHash& sha256) noexcept {
         if (blockFill_ != 0) {
             if (auto pushed = blocks_.TryPushBack(block_.Finish()); !pushed) {
                 return pushed;
@@ -731,22 +732,22 @@ public:
         }
 
         sha256 = whole_.Finish();
-        const usize bytes = SidecarSectionFixedBytes + Sha256Digest::Bytes * blocks_.Size();
+        const usize bytes = SidecarSectionFixedBytes + ContentHash::Bytes * blocks_.Size();
         if (auto sized = section.TryResize(bytes); !sized) {
             return sized;
         }
 
         uint8* out = section.Data();
         StoreLittleEndian<uint64>(out, position_);
-        for (usize i = 0; i < Sha256Digest::Bytes; ++i) {
+        for (usize i = 0; i < ContentHash::Bytes; ++i) {
             out[8 + i] = sha256.bytes[i];
         }
 
         StoreLittleEndian<uint32>(out + 40, SidecarHashBlockBytes);
         StoreLittleEndian<uint32>(out + 44, static_cast<uint32>(blocks_.Size()));
         for (usize block = 0; block < blocks_.Size(); ++block) {
-            for (usize i = 0; i < Sha256Digest::Bytes; ++i) {
-                out[SidecarSectionFixedBytes + Sha256Digest::Bytes * block + i] =
+            for (usize i = 0; i < ContentHash::Bytes; ++i) {
+                out[SidecarSectionFixedBytes + ContentHash::Bytes * block + i] =
                     blocks_[block].bytes[i];
             }
         }
@@ -760,10 +761,10 @@ public:
 
 private:
     PackageSink& sink_;
-    Sha256 whole_;
-    Sha256 block_;
+    ContentHasher whole_;
+    ContentHasher block_;
     uint64 blockFill_ = 0;
-    Array<Sha256Digest> blocks_;
+    Array<ContentHash> blocks_;
     uint64 position_ = 0;
 };
 
@@ -774,7 +775,7 @@ struct SidecarOutcome {
 
     Array<uint8> section;
     uint64 fileBytes = 0;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
 };
 
 // 배치 표 값이다(0 = 패키지 안, 그 밖은 1 + SidecarKind).
@@ -835,7 +836,7 @@ Result<void> WriteSidecar(Allocator& allocator, PackageSink* sink, SidecarKind k
         }
 
         if (raw.Value().Size() != draft.original.rawBytes ||
-            !(Sha256::Hash(raw.Value()) == draft.original.sha256)) {
+            !(ContentHasher::Hash(raw.Value()) == draft.original.sha256)) {
             return FailAsset<void>(
                 failure, AssetDiagnosticCode::CorruptPackage, ErrorCode::CorruptData, self,
                 static_cast<uint32>(SidecarSectionKind(kind)), draft.original.bulkId);
@@ -1002,7 +1003,7 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
         }
 
         if (raw.Value().Size() != draft.original.rawBytes ||
-            !(Sha256::Hash(raw.Value()) == draft.original.sha256)) {
+            !(ContentHasher::Hash(raw.Value()) == draft.original.sha256)) {
             return FailAsset<void>(
                 failure, AssetDiagnosticCode::CorruptPackage, ErrorCode::CorruptData, self,
                 static_cast<uint32>(PackageSectionKind::Bulk), draft.original.bulkId);
@@ -1733,7 +1734,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         if (added) {
             added = summary.AddField(
                 SummaryProfileSettingsField, WireType::Bytes,
-                Span<const uint8>(options.profileSettings.bytes, Sha256Digest::Bytes));
+                Span<const uint8>(options.profileSettings.bytes, ContentHash::Bytes));
         }
 
         if (added) {
@@ -1823,7 +1824,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
 
             if (step) {
                 step =
-                    indexBytes.WriteRaw(Span<const uint8>(entry.sha256.bytes, Sha256Digest::Bytes));
+                    indexBytes.WriteRaw(Span<const uint8>(entry.sha256.bytes, ContentHash::Bytes));
             }
         }
 
@@ -1899,7 +1900,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     result.sidecarSha256 = sidecar.sha256;
     result.optionalSidecarBytes = optionalSidecar.fileBytes;
     result.optionalSidecarSha256 = optionalSidecar.sha256;
-    Sha256 fingerprint;
+    ContentHasher fingerprint;
     fingerprint.Update(Span<const uint8>(header, PackageHeaderBytes));
     fingerprint.Update(table.View());
     result.fingerprint.digest = fingerprint.Finish();

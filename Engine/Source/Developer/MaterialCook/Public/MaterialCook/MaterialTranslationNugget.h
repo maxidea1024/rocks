@@ -20,7 +20,7 @@
 //   MakeMaterialTranslationValue(names, translation, source, constants, traits, value);
 //   Array<NuggetValue> parts(allocator);
 //   WriteMaterialTranslationNugget(value, parts);   // Put
-//   const Sha256Digest set = MaterialShaderSetId(value);
+//   const ContentHash set = MaterialShaderSetId(value);
 namespace rocks {
 
 // 값 형식 버전이다(배치가 바뀌면 올린다 — MaterialTranslationNuggetId 버전도 바꾼다).
@@ -55,18 +55,18 @@ ReadMaterialTranslationNugget(Span<const NuggetValue> parts,
 // 바이트). layout 서명은 상수 블록 모양(float4 수와 멤버마다 칸 종류·float4 번호·첫 성분·성분 수)의
 // SHA-256이다(IR 값 번호 제외). 라이브러리 묶음 id는 shader::MaterialShaderBundleId다. 오류: 할당
 // 실패.
-ROCKS_MATERIALCOOK_API Result<Sha256Digest>
+ROCKS_MATERIALCOOK_API Result<ContentHash>
 MaterialShaderSetId(const MaterialTranslationValue& value) noexcept;
 
 // value의 layout 서명이다(8.6절 — float4 수와 멤버마다 칸 종류·float4 번호·첫 성분·성분 수의
 // SHA-256, IR 번호 제외 — 셰이더 집합 id와 artifact가 같은 값을 쓴다). 오류: 할당 실패.
-ROCKS_MATERIALCOOK_API Result<Sha256Digest>
+ROCKS_MATERIALCOOK_API Result<ContentHash>
 MaterialLayoutSignature(const MaterialTranslationValue& value) noexcept;
 
 // (생성 원문, layout 서명, traits 정규 바이트)의 셰이더 집합 id다(MaterialShaderSetId와 같은 식 —
 // 셰이더 묶음 원천이 Record를 대조할 때 쓴다).
-ROCKS_MATERIALCOOK_API Sha256Digest MaterialShaderSetIdOf(StringView source,
-                                                          const Sha256Digest& layoutSignature,
-                                                          Span<const uint8> traits) noexcept;
+ROCKS_MATERIALCOOK_API ContentHash MaterialShaderSetIdOf(StringView source,
+                                                         const ContentHash& layoutSignature,
+                                                         Span<const uint8> traits) noexcept;
 
 } // namespace rocks

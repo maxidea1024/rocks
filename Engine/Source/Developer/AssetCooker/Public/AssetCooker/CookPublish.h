@@ -42,10 +42,10 @@ struct CookPublishConfig {
     // 매니페스트 머리 값이다(프로파일 id·출력 설정 SHA-256·CookSettings SHA-256·쿠커 버전·쿠킹한
     // 엔진 버전 — 엔진 버전은 진단용).
     StringView profileId{};
-    Sha256Digest profileSettings{};
-    Sha256Digest cookSettings{};
+    ContentHash profileSettings{};
+    ContentHash cookSettings{};
     // 엔진 콘텐츠 설정 SHA-256이다(매니페스트 v4 헤더 — 10.4절 결정 4).
-    Sha256Digest engineContentSettings{};
+    ContentHash engineContentSettings{};
     uint32 cookerVersion = CookerVersion;
     EngineVersion cookedBy{};
     // 매니페스트 backend 표다(TargetProfiles MakeCookedManifestBackends — 10.3.1절 A4f2 8번).
@@ -91,7 +91,7 @@ public:
     // byte·CookedArtifactMaxBytes 초과·칸 문법 위반 InvalidArgument(staging 파일은 지운다), 파일 IO
     // 오류, 할당 실패.
     Result<void> PutArtifact(CookArtifactKind kind, StringView name, StringView formatId,
-                             const Sha256Digest& cookKey, StringView stagingFile,
+                             const ContentHash& cookKey, StringView stagingFile,
                              const CookedManifestArtifact** placed = nullptr) noexcept;
 
     // 재사용 artifact 항목을 그대로 더한다(10.3절 6항). 오류: Begin 전 InvalidArgument, 할당 실패.
@@ -147,13 +147,13 @@ private:
     Result<void> AddEntry(const CookedPackage& package) noexcept;
     // bytes를 `.staging/<target 파일 이름>.tmp`에 다 쓰고 PlaceStaged로 target에 둔다(쿠킹 루트
     // 기준 경로 relative). 새로 쓴 byte는 bytesWritten_에 더한다.
-    Result<void> PutFile(StringView relative, Span<const uint8> bytes, const Sha256Digest& digest,
+    Result<void> PutFile(StringView relative, Span<const uint8> bytes, const ContentHash& digest,
                          AssetId asset) noexcept;
     // temp를 target으로 덮어쓰지 않고 옮긴다(target 디렉터리를 만들고, 같은 이름이 있으면 크기·
     // SHA-256 대조 — 같으면 temp를 지우고 wrote 거짓, 다르면 CorruptEntry 경고 뒤 교체). 실패하면
     // temp를 지운다.
     Result<void> PlaceStaged(StringView temp, StringView target, usize directoryBytes, uint64 bytes,
-                             const Sha256Digest& digest, AssetId asset, bool& wrote) noexcept;
+                             const ContentHash& digest, AssetId asset, bool& wrote) noexcept;
     Result<void> RememberDirectory(StringView directory) noexcept;
     Result<void> SyncDirectories() noexcept;
     Result<void> RemoveUnreferenced(const CookedManifest& manifest) noexcept;
@@ -185,7 +185,7 @@ struct CookReuseRequest {
     const CookKeySet* keys = nullptr;
     // 이번 쿠킹의 매니페스트 머리 값이다(기존 머리의 이 셋이 다르면 재사용 없음).
     StringView profileId{};
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     uint32 cookerVersion = CookerVersion;
 };
 

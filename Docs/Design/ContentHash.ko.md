@@ -1,6 +1,6 @@
 # 콘텐츠 해시 BLAKE3 전환 설계
 
-기준일: 2026-12-02, 개정 4(개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함).
+기준일: 2026-12-02, 개정 5(개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
 
 개정 1은 같은 날 사용자 지시로 썼다: "BLAKE3 전환 스펙으로 잡아둬", "왜 Encoding이라는 폴더에 있는거지". 개정 2는 교차 리뷰(막는 문제 3, 중요 9, 경미 7)를 모두 반영했다.
 
@@ -81,8 +81,8 @@
 | CH-B1 | 제3자 `Blake3`: 공식 C 구현을 릴리스 태그와 archive SHA-256으로 고정한다. 라이선스(CC0-1.0 / Apache-2.0 계열)와 `test_vectors/test_vectors.json`(`c/` 밖이라 `files`에 포함)을 manifest에 넣고, `Rocks.patch`(CH4 pragma, CH10 감지)와 `pragmaDirectives`·`globalState`를 기록한다. 대상 매트릭스: Windows X64·Arm64, Android Arm64·X64, Mac Arm64(Mac은 미빌드라 확인은 그 플랫폼 빌드 때) | 공식 벡터 전체(길이 0–102,400, chunk 경계), 커널별 대조(시험 hook mask). 이 CPU에 없는 커널(예: AVX-512)은 건너뛰었다고 진단을 남긴다. 처리량을 작은 입력(64 B·1 KiB)과 큰 입력(1 MiB·22 MB)에서 Debug·Release로 재고, SHA-256 HW와 비교해 기록한다 |
 | CH-B2a | Core `ContentHash`·`SeededHash<ContentHash>`, 모듈 `ContentHashing`(`ContentHasher`·`HashFileContent`·`Blake3Hasher`·`ActiveKernelName`, 커널 선택·자가 시험), 처리량 도구 `Programs/ContentHashBench`(4.1절). CH-B1과 한 커밋이다(B1 시험이 이 모듈을 쓴다) | API 시험, B1 완료 기준 |
 | CH-B2b(완료 2026-12-02) | Core `BuildFingerprint`(CH9) — `ToolchainFingerprint`·`ToolBuildId`와 Rocks.Build 생성 코드, 그 값을 기록하는 곳의 타입 | 빌드 정보 시험, 생성 코드 |
-| CH-B2c | 리플렉션이 `ContentHash`도 반사한다(CH13의 타입 분기와 MetaCompiler 형식 표에 더함). `Sha256Digest` 반사 제거는 모든 필드가 바뀌는 CH-B3a에서 한다 | 리플렉션 왕복, MetaCompiler 형식 표·시험 |
-| CH-B3a | 일괄 A: 3절 모든 영역의 타입·이름 교체(출력 byte 동일), UE 플러그인 포함 | 전체 빌드·영역 시험(골든 변화 없음) |
+| CH-B2c(일괄 A로 합침 2026-12-02) | 리플렉션 타입 교체(CH13)는 일괄 A에서 한다. 두 타입을 함께 반사하는 중간 단계를 두면 같은 분기를 두 번 고치므로, 일괄 A의 기계적 이름 교체에 넣는다 | — |
+| CH-B3a | 일괄 A: 3절 모든 영역의 타입·이름 교체(출력 byte 동일), 리플렉션 타입 교체(CH13 — `Sha256Digest` 반사 제거·`ContentHash` 반사, MetaCompiler 형식 표·안내문), UE 플러그인 포함 | 전체 빌드·영역 시험(골든 변화 없음) |
 | CH-B3b | 일괄 B: `ContentHasher`를 BLAKE3로 바꾸고, 형식 버전·골든·manifest `blake3`(CH11) 갱신 | 영역 시험, 형식 버전 시험(옛 버전 `UnsupportedVersion`) |
 | CH-B3c | UE 교환(rocks-10 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환, `Tests/Bundles`의 Golden·GoldenSubstrate·GoldenBaked `.rxbundle`을 UE 5.8 플러그인으로 다시 내보냄(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요), Basic(손으로 만든 fixture)은 해시만 다시 계산 | UnrealExchange 시험. 일괄 B와 이 커밋 사이에는 교환 fixture 시험이 실패한다(공지에 적는다) |
 | CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage` | 여덟 장치 self-test, 정책 통과 |
@@ -111,6 +111,12 @@
   - `ContentHasher`는 일괄 A 동안 SHA-256과 byte가 같은지 보고, `HashFileContent`는 조각·읽던 위치·빈 파일·빈 buffer를 본다. Core `ContentHashTests`는 16진수 왕복·`SeededHash`를 본다.
 - **빌드 지문(CH-B2b).** `BuildFingerprint`(`Core/Build/BuildFingerprint.h`, `ToHex`·`ParseHex`·`==`)다. Rocks.Build 생성 TU(BuildInfo 4)가 이 타입을 돌려준다. 값은 계속 SHA-256이고 일괄 B에서도 바뀌지 않는다(CH9). 기록하는 곳은 타입만 바꾸고 byte는 같다: 너겟 키 `NuggetKeyWriter::WriteBuildFingerprint`(Digest 표지 + 32 byte, 추적 표기도 `digest`), AssetIndex 캐시 header, 셰이더 워커 요청 머리 `toolchain`, Trace header build id.
 - **처리량.** `Programs/ContentHashBench`(Release)는 64 B·1 KiB·1 MiB·22 MB에서 BLAKE3(지금 커널)와 Core SHA-256(SHA 확장 HW 커널)을 잰다. 결과는 4.2절에 적는다.
+
+### 4.1.1 일괄 A 경계(CH-B3a, 2026-12-02)
+
+- **바꾼 것.** `Sha256Digest` → `ContentHash`, 계산기 `Sha256` → `ContentHasher`(`Sha256::Hash` → `ContentHasher::Hash`), `HashFileSha256` → `HashFileContent`, include, 계산기를 쓰는 모듈의 `ContentHashing` 의존. 리플렉션은 `ContentHash`만 반사한다(CH13 — MetaCompiler 형식 표 `rocks::ContentHash` → Digest256, 안내문). 내부는 SHA-256이라 출력 byte는 같다.
+- **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 `ContentGuid` 분리는 일괄 B 뒤 교환 세션이 한다), UE 플러그인 `RocksExport`(CH-B3c).
+- **일괄 B로 미룬 것.** 필드·함수 이름의 `sha256`(`BulkDataRef::sha256`, `preprocessedSha256` 등 — 텍스트 형식의 이름이 바뀌어 출력 byte가 달라지므로 형식 버전을 올리는 일괄 B에서 `.rocksids.json` 이름 변경 등록과 함께 한다).
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
 

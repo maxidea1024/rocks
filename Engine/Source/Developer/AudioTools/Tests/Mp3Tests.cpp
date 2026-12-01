@@ -4,7 +4,7 @@
 #include <AudioTools/SourceAudio.h>
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -163,10 +163,10 @@ TEST(Audio_Mp3_DecodeHashFixed) {
     SystemAllocator allocator;
     DecodedSourceAudio audio(allocator);
     REQUIRE(DecodeMp3(Bytes(Mp3MonoLame), audio));
-    const Sha256Digest digest =
-        Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>(audio.Channel(0)),
-                                       static_cast<usize>(audio.FrameCount()) * sizeof(float)));
-    char hex[Sha256Digest::HexBytes + 1];
+    const ContentHash digest = ContentHasher::Hash(
+        Span<const uint8>(reinterpret_cast<const uint8*>(audio.Channel(0)),
+                          static_cast<usize>(audio.FrameCount()) * sizeof(float)));
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
 #if ROCKS_ARCH_X64
     CHECK(StringView(hex) == StringView(MonoLameDigestX64));
@@ -175,9 +175,9 @@ TEST(Audio_Mp3_DecodeHashFixed) {
     // 같은지만 본다.
     DecodedSourceAudio again(allocator);
     REQUIRE(DecodeMp3(Bytes(Mp3MonoLame), again));
-    const Sha256Digest repeated =
-        Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>(again.Channel(0)),
-                                       static_cast<usize>(again.FrameCount()) * sizeof(float)));
+    const ContentHash repeated = ContentHasher::Hash(
+        Span<const uint8>(reinterpret_cast<const uint8*>(again.Channel(0)),
+                          static_cast<usize>(again.FrameCount()) * sizeof(float)));
     CHECK(repeated == digest);
 #endif
 }

@@ -43,9 +43,9 @@ public:
     int64 now = BaseTicks;
 };
 
-Sha256Digest Key(uint8 seed) noexcept {
-    Sha256Digest key;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Key(uint8 seed) noexcept {
+    ContentHash key;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         key.bytes[index] = static_cast<uint8>(seed * 13 + index);
     }
 
@@ -63,7 +63,7 @@ Array<uint8> Pattern(Allocator& allocator, usize size, uint8 seed) noexcept {
 }
 
 // 값 하나짜리 Put 항목이다.
-NuggetPutItem PutItem(Allocator& allocator, const Sha256Digest& key, usize size,
+NuggetPutItem PutItem(Allocator& allocator, const ContentHash& key, usize size,
                       uint8 seed) noexcept {
     NuggetPutItem item(allocator);
     item.bucket = NuggetBucketTexture;
@@ -109,7 +109,7 @@ struct RequestScene {
     }
 
     // 동기 Put(준비).
-    NuggetStatus Store(const Sha256Digest& key, usize size, uint8 seed) noexcept {
+    NuggetStatus Store(const ContentHash& key, usize size, uint8 seed) noexcept {
         NuggetPutItem item = PutItem(allocator, key, size, seed);
         return cache.Put(NuggetCachePut{item.bucket, item.key, item.values.View()}).status;
     }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
 #include <ShaderCompiler/ShaderSourceTree.h>
@@ -32,7 +32,7 @@ struct ShaderSourceCacheEntry {
     // 정규화한 원문(앞 UTF-8 BOM 제거, 줄 끝 LF)이다.
     StringView text;
     // 원래 파일 byte의 SHA-256이다.
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     ShaderSourceStatus loadStatus;
     ShaderSourceStatus normalizeStatus;
 };

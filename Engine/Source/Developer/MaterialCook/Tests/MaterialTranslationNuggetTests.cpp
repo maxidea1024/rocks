@@ -45,10 +45,10 @@ struct KeyEnv {
     bool ready;
 };
 
-Result<Sha256Digest> KeyOf(TranslatorEnv& env, KeyEnv& keys, const nodegraph::GraphDocument& root,
-                           const MaterialTraitsDesc& traits,
-                           Span<const MaterialStaticParameterValue> statics = {},
-                           MaterialTranslationTarget target = {}) noexcept {
+Result<ContentHash> KeyOf(TranslatorEnv& env, KeyEnv& keys, const nodegraph::GraphDocument& root,
+                          const MaterialTraitsDesc& traits,
+                          Span<const MaterialStaticParameterValue> statics = {},
+                          MaterialTranslationTarget target = {}) noexcept {
     MaterialTranslationKeyDesc desc;
     desc.catalog = &keys.catalog;
     desc.registry = &env.objects;

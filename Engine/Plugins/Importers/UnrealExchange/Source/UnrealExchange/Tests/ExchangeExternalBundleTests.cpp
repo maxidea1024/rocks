@@ -183,7 +183,7 @@ void PrintDiagnostics(const char* stage, const ExchangeDiagnostics& diagnostics)
 
 // 기록 안 blob 참조 객체와 같은 (hex, 배치, components, count)의 에셋 blob 참조다.
 const ExchangeBlobRef* FindBlob(const ExchangeAsset& asset, JsonValue reference) noexcept {
-    auto digest = Sha256Digest::ParseHex(reference.Find("blob").GetString());
+    auto digest = ContentHash::ParseHex(reference.Find("blob").GetString());
     auto count = reference.Find("count").TryGetUInt64();
     auto components = reference.Find("components").TryGetUInt64();
     if (!digest || !count || !components) {

@@ -23,5 +23,5 @@ public sealed class ShaderCompilerCommon : EngineModuleRules
     protected override string[] PublicDependencies => ["ShaderCore", "ShaderToolTable", "PlatformBase", "Core"];
 
     // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).
-    protected override string[] PrivateDependencies => ["DeterministicMath", "Serialization", "SpirvReflect"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "DeterministicMath", "Serialization", "SpirvReflect"];
 }

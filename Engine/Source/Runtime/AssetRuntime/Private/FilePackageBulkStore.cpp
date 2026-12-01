@@ -3,6 +3,7 @@
 #include <Core/Assert.h>
 #include <Core/Hash/Crc32.h>
 #include <Core/FileError.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 패키지 bulk 저장소 구현이다(Docs/Design/AssetSystem 6.1절, 7.1절 15 — A2c1).
 namespace rocks {
@@ -142,7 +143,7 @@ struct FilePackageBulkStore::Slot {
     uint32 fileId = 0;
     uint64 fileOffset = 0;
     uint64 rawBytes = 0;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     bool loaded = false;
     Array<uint8> raw;
 };
@@ -341,7 +342,7 @@ Result<BulkDataRef> FilePackageBulkStore::AddUnsaved(Array<uint8>&& raw) noexcep
     BulkDataRef ref;
     ref.bulkId = UnsavedBulkIdBit | nextUnsaved_;
     ref.rawBytes = bytes.Size();
-    ref.sha256 = Sha256::Hash(bytes.View());
+    ref.sha256 = ContentHasher::Hash(bytes.View());
     if (auto inserted = table_.Insert(ref.bulkId, slots_.Size()); !inserted) {
         return Result<BulkDataRef>::Failure(inserted.Error());
     }

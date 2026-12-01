@@ -19,5 +19,5 @@ public sealed class AssetDatabase : EngineModuleRules
     protected override string[] PublicDependencies => ["AssetRuntime", "HostConfig", "ReflectionText"];
 
     // Class default revert (asset-set --reset=) calls ObjectSerialization directly.
-    protected override string[] PrivateDependencies => ["ObjectSerialization"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization"];
 }

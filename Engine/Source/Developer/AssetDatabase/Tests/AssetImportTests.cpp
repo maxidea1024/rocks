@@ -11,7 +11,7 @@
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Time/DateTime.h>
 #include <Serialization/Record.h>
 #include <TestSupport/NFailAllocator.h>
@@ -236,7 +236,7 @@ TEST(AssetImport_NewAsset) {
     CHECK(owned.sources[0].role.View() == DefaultImportSourceRole &&
           owned.sources[0].root.View() == ProjectSourceRootName &&
           owned.sources[0].relativePath.View() == RockSource &&
-          owned.sources[0].sha256 == Sha256::Hash(Bytes(Text)) &&
+          owned.sources[0].sha256 == ContentHasher::Hash(Bytes(Text)) &&
           owned.sources[0].bytes == Text.ByteCount());
     REQUIRE(owned.outputs.Size() == 1);
     CHECK(owned.outputs[0].outputKey.IsEmpty() && owned.outputs[0].asset == result.id &&
@@ -2524,10 +2524,10 @@ struct CraftedRecord {
 bool PutCrafted(AssetEnv& env, Sources& sources, ImportScene& scene,
                 const CraftedRecord& crafted) noexcept {
     const ImportSourceInput oneSource[] = {
-        {crafted.role, crafted.root, crafted.relative, Sha256Digest{}, 0}};
+        {crafted.role, crafted.root, crafted.relative, ContentHash{}, 0}};
     const ImportSourceInput twoSources[] = {
-        {"px", "Project", "SourceArt/px.png", Sha256Digest{}, 0},
-        {"nx", "Project", "SourceArt/nx.png", Sha256Digest{}, 0}};
+        {"px", "Project", "SourceArt/px.png", ContentHash{}, 0},
+        {"nx", "Project", "SourceArt/nx.png", ContentHash{}, 0}};
     const Span<const ImportSourceInput> recordSources =
         crafted.twoRoles ? Span<const ImportSourceInput>(twoSources)
                          : Span<const ImportSourceInput>(oneSource);
@@ -2644,7 +2644,7 @@ TEST(AssetReimport_InPlace) {
     REQUIRE(read);
     auto record = ReadImportRecord(env.allocator, imported.id, read.Value().importRecord);
     REQUIRE(record);
-    CHECK(record.Value().sources[0].sha256 == Sha256::Hash(Bytes(Changed)) &&
+    CHECK(record.Value().sources[0].sha256 == ContentHasher::Hash(Bytes(Changed)) &&
           record.Value().sources[0].bytes == Changed.ByteCount() &&
           record.Value().outputs.Size() == 3);
     // 다른 패키지의 참조는 그대로 같은 에셋이다.
@@ -3361,7 +3361,7 @@ TEST(AssetImportStatus_Imported) {
           warnings[0].kind == EditorWarningKind::AliasResolved);
 
     // 원본 대조 함수: 빈 버퍼 InvalidSource / InvalidArgument, 작은 버퍼로 여러 번 읽어도 같다.
-    auto digest = Sha256::Hash(Bytes(RockText));
+    auto digest = ContentHasher::Hash(Bytes(RockText));
     ErrorCode error = ErrorCode::None;
     uint8 small[3] = {};
     CHECK(CheckImportSource(scene.files, source.View(), RockText.ByteCount(), digest, {}, error) ==

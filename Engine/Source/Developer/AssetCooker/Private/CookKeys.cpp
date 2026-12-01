@@ -167,7 +167,7 @@ private:
 
         for (usize at = 0; at < count; ++at) {
             const AssetIndexEntry& entry = *nodes_[at];
-            auto hash = request_.index->ContentHash(*request_.files, entry.id);
+            auto hash = request_.index->ContentDigest(*request_.files, entry.id);
             if (!hash) {
                 if (hash.Error() == ErrorCode::OutOfMemory) {
                     return Result<void>::Failure(hash.Error());
@@ -241,7 +241,7 @@ private:
     // 이미 있다). local·keys·failed는 노드 번호로 읽고 쓴다.
     Result<void> ComponentKeys(Span<const uint32> members, Span<const uint32> first,
                                Span<const uint32> targets, StringView role,
-                               const Array<Sha256Digest>& local, Array<Sha256Digest>& keys,
+                               const Array<ContentHash>& local, Array<ContentHash>& keys,
                                Array<uint8>& failed, uint32 stamp) noexcept {
         bool broken = false;
         for (uint32 member : members) {
@@ -321,7 +321,7 @@ private:
 
     // 대상 하나의 cookKey 지역 입력이다. 문자열은 모두 유효한 UTF-8이고(경로 키는 LogicalPath,
     // bundle 이름은 PackageTags reader가 검증) 해시 기록기는 할당하지 않으므로 실패하지 않는다.
-    Sha256Digest CookLocalKey(usize at) const noexcept {
+    ContentHash CookLocalKey(usize at) const noexcept {
         const CookTarget& target = request_.targets->targets[at];
         const AssetIndexEntry& entry = *nodes_[at];
         NuggetKeyWriter writer;
@@ -441,12 +441,60 @@ private:
             return built;
         }
 
-        return algo::ForEachStrongComponent(
-            allocator_, static_cast<uint32>(count), first.View(), targets.View(),
-            [&](Span<const uint32> members, bool) noexcept {
-                return ComponentKeys(members, first.View(), targets.View(), CookHardRole,
-                                     cookLocal_, cookKeys_, cookFailed_, stamp_++);
-            });
+        if (auto components = algo::ForEachStrongComponent(
+                allocator_, static_cast<uint32>(count), first.View(), targets.View(),
+                [&](Span<const uint32> members, bool) noexcept {
+                    return ComponentKeys(members, first.View(), targets.View(), CookHardRole,
+                                         cookLocal_, cookKeys_, cookFailed_, stamp_++);
+                });
+            !components) {
+            return components;
+        }
+
+        return MixDerivedKeys(count);
+    }
+
+    // 처리기가 색인에서 유도한 입력(WriteDerivedKey — MaterialSystem 16절 MAS5)을 대상 자신의
+    // cookKey에만 섞는다(Hard 전파 뒤 — 참조자는 바뀌지 않는다).
+    Result<void> MixDerivedKeys(usize count) noexcept {
+        for (usize at = 0; at < count; ++at) {
+            if (cookFailed_[at] != 0) {
+                continue;
+            }
+
+            const AssetIndexEntry& entry = *nodes_[at];
+            auto processor = request_.processors->Find(entry.type);
+            if (!processor) {
+                continue;
+            }
+
+            NuggetKeyWriter derived;
+            auto wrote = processor.Value()->WriteDerivedKey(derived, entry, *request_.index);
+            if (!wrote) {
+                return Result<void>::Failure(wrote.Error());
+            }
+
+            if (!wrote.Value()) {
+                continue;
+            }
+
+            auto derivedKey = derived.Finish();
+            if (!derivedKey) {
+                return Result<void>::Failure(derivedKey.Error());
+            }
+
+            NuggetKeyWriter mixed;
+            mixed.WriteDigest(cookKeys_[at]);
+            mixed.WriteDigest(derivedKey.Value());
+            auto key = mixed.Finish();
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            cookKeys_[at] = key.Value();
+        }
+
+        return Result<void>::Success();
     }
 
     Allocator& allocator_;
@@ -456,13 +504,13 @@ private:
     NodeMap map_;
     // 노드마다(앞 대상 수만큼은 대상과 같은 번호) Build 키 실패·콘텐츠 해시·지역·build key다.
     Array<uint8> failed_;
-    Array<Sha256Digest> contentHashes_;
-    Array<Sha256Digest> localKeys_;
-    Array<Sha256Digest> buildKeys_;
+    Array<ContentHash> contentHashes_;
+    Array<ContentHash> localKeys_;
+    Array<ContentHash> buildKeys_;
     // 대상마다 cookKey 실패·지역·cookKey다.
     Array<uint8> cookFailed_;
-    Array<Sha256Digest> cookLocal_;
-    Array<Sha256Digest> cookKeys_;
+    Array<ContentHash> cookLocal_;
+    Array<ContentHash> cookKeys_;
     // SCC 구성원 표지(묶음 번호)와 다음 번호다.
     Array<uint32> component_;
     uint32 stamp_ = 0;
@@ -521,10 +569,10 @@ Result<void> BuildCookClassDefaults(Allocator& allocator, TypeRegistry& types,
     return Result<void>::Success();
 }
 
-Result<Sha256Digest> HashTypeTable(Allocator& allocator, const TypeRegistry& types) noexcept {
+Result<ContentHash> HashTypeTable(Allocator& allocator, const TypeRegistry& types) noexcept {
     Array<TypeVersionEntry> list(allocator);
     if (auto listed = types.ListTypeVersions(list); !listed) {
-        return Result<Sha256Digest>::Failure(listed.Error());
+        return Result<ContentHash>::Failure(listed.Error());
     }
 
     NuggetKeyWriter writer;
@@ -542,7 +590,7 @@ Result<void> ComputeCookKeys(Allocator& allocator, const CookKeyRequest& request
                              CookKeySet& out) noexcept {
     out.keys.Clear();
     out.diagnostics.Clear();
-    out.typeTable = Sha256Digest{};
+    out.typeTable = ContentHash{};
     if (request.index == nullptr || request.files == nullptr || request.types == nullptr ||
         request.processors == nullptr || request.targets == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

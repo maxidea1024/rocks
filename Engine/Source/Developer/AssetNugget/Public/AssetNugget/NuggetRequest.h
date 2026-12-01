@@ -34,7 +34,7 @@ namespace rocks {
 
 struct NuggetGetItem {
     StringView bucket{};
-    Sha256Digest key{};
+    ContentHash key{};
     Span<const uint32> values{};
     NuggetPolicy policy = NuggetPolicy::Default;
 };
@@ -45,7 +45,7 @@ struct NuggetPutItem {
     }
 
     StringView bucket{};
-    Sha256Digest key{};
+    ContentHash key{};
     Array<NuggetValue> values;
     Span<const NuggetInput> inputs{};
     Span<const uint8> meta{};
@@ -164,7 +164,7 @@ private:
         }
 
         String bucket;
-        Sha256Digest key{};
+        ContentHash key{};
         Array<uint32> values;
         NuggetPolicy policy = NuggetPolicy::Default;
     };
@@ -196,7 +196,7 @@ private:
         }
 
         String bucket;
-        Sha256Digest key{};
+        ContentHash key{};
         Array<NuggetValue> values;
         Array<NuggetInput> inputs;
         Array<uint8> meta;

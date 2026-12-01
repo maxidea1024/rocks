@@ -28,7 +28,7 @@ K PathScalarKey(const PathKeyValue& key) noexcept {
         return key.guid;
     } else if constexpr (IsSameV<K, AssetId>) {
         return AssetId{key.guid};
-    } else if constexpr (IsSameV<K, Sha256Digest>) {
+    } else if constexpr (IsSameV<K, ContentHash>) {
         return key.digest;
     } else if constexpr (ClassReferenceField<K>::Supported) {
         return K(key.guid);

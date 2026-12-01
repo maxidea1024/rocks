@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Guid.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -16,7 +16,7 @@
 //   record.bucket = ...; record.key = key; record.values = rows;
 //   auto bytes = WriteNuggetRecord(allocator, record);   // Record TLV
 //   auto back = ReadNuggetRecord(allocator, bytes.Value().View());
-//   const Sha256Digest digest = NuggetRecordDigest(back.Value());
+//   const ContentHash digest = NuggetRecordDigest(back.Value());
 namespace rocks {
 
 // Record schema(Record TLV)와 필드다(9.1절 결정 5 — Rockpile 명세 파일이 생기면 같은 값을 옮긴다).
@@ -76,10 +76,10 @@ struct NuggetValueRow {
     uint64 rawSize = 0;
     uint64 storedSize = 0;
     uint64 indexLength = 0;
-    Sha256Digest rawHash{};
-    Sha256Digest contentHash{};
-    Sha256Digest indexHash{};
-    Sha256Digest chunkTableHash{};
+    ContentHash rawHash{};
+    ContentHash contentHash{};
+    ContentHash indexHash{};
+    ContentHash chunkTableHash{};
 };
 
 // 소비 입력 하나다(이 Record를 만들 때 쓴 다른 Record).
@@ -88,8 +88,8 @@ struct NuggetInput {
     }
 
     String bucket;
-    Sha256Digest key{};
-    Sha256Digest digest{};
+    ContentHash key{};
+    ContentHash digest{};
 };
 
 struct NuggetRecord {
@@ -100,7 +100,7 @@ struct NuggetRecord {
 
     String nameSpace;
     String bucket;
-    Sha256Digest key{};
+    ContentHash key{};
     Array<NuggetValueRow> values;
     Array<NuggetInput> inputs;
     Array<uint8> meta;
@@ -133,7 +133,7 @@ ROCKS_ASSETNUGGET_API Result<NuggetRecord> ReadNuggetRecord(Allocator& allocator
 // 논리 digest다(Rockpile 5.3절): SHA-256(echo, ValueId 순 {ValueId, rawSize, RawHash}, inputs,
 // SHA-256(meta)) — 저장 표현(encoding·storedSize·ContentHash·IndexHash·ChunkTableHash)은 넣지
 // 않는다. 정수는 little-endian, 문자열은 u64 길이 + byte다.
-ROCKS_ASSETNUGGET_API Sha256Digest NuggetRecordDigest(const NuggetRecord& record) noexcept;
+ROCKS_ASSETNUGGET_API ContentHash NuggetRecordDigest(const NuggetRecord& record) noexcept;
 
 // 소비 입력의 정규 인코딩 순서 비교다(u64 길이 + bucket, key, digest의 byte 사전순).
 ROCKS_ASSETNUGGET_API int32 CompareNuggetInputs(const NuggetInput& left,
