@@ -57,6 +57,10 @@ public:
     // 방식 시험용이다(Pump 사이에 부른다).
     void CaptureTo(Span<float> capture) noexcept;
 
+    // 장치 기본 채널 요청(AudioOutputRequest::deviceChannels)에 돌려줄 장치 칸 수·위치다(시험이
+    // 장치 마스크를 흉내 낸다 — 3.50.3절). channels 0이면 요청 레이아웃 그대로다. Open 전에 부른다.
+    void SetDeviceChannels(uint32 channels, Span<const AudioChannel> positions) noexcept;
+
     // 지금까지 받은 표본 수다(CaptureTo 이후).
     usize CapturedSamples() const noexcept {
         return captured_;
@@ -75,6 +79,8 @@ private:
     NullAudioOutputMode mode_;
     AudioOutputCallback* callback_ = nullptr;
     AudioOutputFormat format_;
+    uint32 deviceChannels_ = 0;
+    AudioChannel devicePositions_[MaxDeviceChannels] = {};
     float* buffer_ = nullptr;
     Span<float> capture_;
     usize captured_ = 0;

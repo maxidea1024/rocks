@@ -347,8 +347,10 @@ private:
         GainRamp gain;
         GainRamp attenuation;
         GainRamp fade;
-        // [원본 채널][출력 채널] 이득 ramp다.
-        GainRamp channelGains[MaxClipChannels][MaxClipChannels];
+        // [원본 채널][출력 채널] 이득 ramp와, 원본 채널마다 처리할 출력 칸 bit(목표나 지금 값이 0이
+        // 아닌 칸 — 0인 칸은 건너뛴다, 3.50.4절)다.
+        GainRamp channelGains[MaxClipChannels][MaxOutputChannels];
+        uint8 activeOutputs[MaxClipChannels] = {};
         // 라우팅(3.45.5절): send 칸, 마지막으로 본 라우팅 seqlock version과 적용한 순번.
         SendSlot sends[MaxVoiceSendSlots];
         uint32 lastRouteVersion = 0;

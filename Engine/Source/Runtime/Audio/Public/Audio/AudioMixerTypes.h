@@ -22,8 +22,11 @@ inline constexpr uint32 MaxMixerClips = 65536;
 // 한 블록을 명령 offset으로 나눈 구간 수의 상한이다(3.3절 AD16).
 inline constexpr uint32 MaxBlockSegments = 16;
 
-// clip(메모리 PCM)의 채널 수 상한(AU1)과 원본 rate 범위다.
-inline constexpr uint32 MaxClipChannels = 2;
+// clip의 채널 수 상한과 원본 rate 범위다. 채널 수는 1·2·4·6·8이고 배치는 채널 수로 정한다
+// (ClipLayoutForChannels — 3.50.2절).
+inline constexpr uint32 MaxClipChannels = 8;
+// 스트림 clip(링)의 채널 수 상한이다(다채널 스트리밍은 AU9a2 — 3.50.5절).
+inline constexpr uint32 MaxStreamChannels = 2;
 inline constexpr uint32 MinClipSampleRate = 1000;
 inline constexpr uint32 MaxClipSampleRate = 384000;
 
@@ -242,11 +245,12 @@ struct AudioStreamClipDesc {
 };
 
 enum class AudioPanMode : uint8 {
-    // mono는 양쪽 0.5(UE Linear 업믹스), stereo는 L→L·R→R.
+    // 2D 채널 맵(UE Create2DChannelMap — mono는 앞 두 칸 0.5, stereo는 L→L·R→R, 다채널은 AC-3
+    // downmix, 3.50.4절).
     Direct,
     // 방위각 equal-power(3.20.6절). mono clip은 azimuthDegrees 하나, stereo clip은 L 채널
-    // azimuthDegrees·R 채널 rightAzimuthDegrees(stereo spread — 3.42.6절). 3채널 이상 clip은 받지
-    // 않는다.
+    // azimuthDegrees·R 채널 rightAzimuthDegrees(stereo spread — 3.42.6절). 3채널 이상 clip은 2D
+    // 채널 맵으로 바꾼다(UE IsUsing3DPanning — 3.50.4절, 바꾼 수는 clampedParams).
     Azimuth
 };
 
@@ -266,6 +270,9 @@ struct AudioVoiceParams {
     // 거리 감쇠 × 차폐 볼륨이다([0, 1] — 3.45.5절). LPF·HPF 뒤에 건다(post 신호). gain은 그
     // 앞에 건다(pre 신호).
     float attenuationGain = 1.0f;
+    // mono clip의 2D 재생을 center 칸에만 보낸다(center가 있는 출력에서 — UE SoundClass
+    // bCenterChannelOnly, 3.50.4절). 방위각 패닝·2채널 이상 clip에는 영향이 없다.
+    bool centerChannelOnly = false;
     // 장면 일시정지다(3.44.5절). 켜지면 PauseFadeFrames 동안 줄인 뒤 원본을 읽지 않고(출력 0),
     // 꺼지면 같은 길이로 이어 낸다. 시작 전 voice는 시작을 미룬다. 정지 중 voice는 일시정지되면
     // 소리 없이 정지 fade만 마친다.

@@ -43,41 +43,103 @@ const char* StatusName(PlaybackStatus status) noexcept {
     return "Unknown";
 }
 
-// WAV(RIFF/WAVE, fmt 18 byte type 3 IEEE float 32·cbSize 0, fact frame 수 — PCM이 아닌 형식의
-// 규격대로, 3.49.4절)로 쓴다.
+// 캡처 WAV 머리 칸이다(3.49.4·3.50.2절). 2채널 이하는 fmt 18 byte(type 3 IEEE float·cbSize 0),
+// 그 위는 WAVE_FORMAT_EXTENSIBLE fmt 40 byte(subformat IEEE float·채널 마스크)이고, 둘 다
+// fact(frame 수)와 data가 뒤따른다.
+constexpr uint16 CaptureFloatFormat = 3;
+constexpr uint16 CaptureExtensibleFormat = 0xFFFE;
+constexpr uint16 CaptureBitsPerSample = 32;
+constexpr uint32 CaptureFmtBytes = 18;
+constexpr uint32 CaptureExtensibleFmtBytes = 40;
+constexpr uint16 CaptureExtensibleExtraBytes = 22;
+constexpr uint32 CaptureFactBytes = 4;
+constexpr usize CaptureMaxHeaderBytes = 80;
+constexpr uint32 CaptureMaxPlainChannels = 2;
+// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT {00000003-0000-0010-8000-00AA00389B71}의 data1 뒤 12 byte다.
+constexpr uint8 CaptureFloatGuidTail[] = {0x00, 0x00, 0x10, 0x00, 0x80, 0x00,
+                                          0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71};
+// 채널 수별 표준 마스크다(Quad 0x33 FL FR BL BR — SL·SR 칸을 back에 둔다, 5.1 0x60F side, 7.1
+// 0x63F — 내부 SL SR BL BR을 BL BR SL SR 순서로 바꿔 쓴다).
+constexpr uint32 CaptureMaskQuad = 0x33;
+constexpr uint32 CaptureMask51 = 0x60F;
+constexpr uint32 CaptureMask71 = 0x63F;
+constexpr uint32 CaptureQuadChannels = 4;
+constexpr uint32 Capture51Channels = 6;
+constexpr uint32 Capture71Channels = 8;
+constexpr uint32 Capture71SideLeft = 4;
+constexpr uint32 Capture71BackLeft = 6;
+
+uint32 CaptureChannelMask(uint32 channels) noexcept {
+    switch (channels) {
+    case CaptureQuadChannels:
+        return CaptureMaskQuad;
+    case Capture51Channels:
+        return CaptureMask51;
+    case Capture71Channels:
+        return CaptureMask71;
+    default:
+        return 0;
+    }
+}
+
+// 7.1 캡처를 표준 순서로 바꾼다(내부 FL FR FC LFE SL SR BL BR → FL FR FC LFE BL BR SL SR).
+void ReorderCapture71(Span<float> samples) noexcept {
+    for (usize base = 0; base + Capture71Channels <= samples.Size(); base += Capture71Channels) {
+        for (uint32 pair = 0; pair < 2; ++pair) {
+            const usize side = base + Capture71SideLeft + pair;
+            const usize back = base + Capture71BackLeft + pair;
+            const float value = samples[side];
+            samples[side] = samples[back];
+            samples[back] = value;
+        }
+    }
+}
+
+// WAV(RIFF/WAVE IEEE float 32)로 쓴다. samples는 표준 채널 순서여야 한다.
 Result<void> WriteWavFloat(const char* path, Span<const float> samples, uint32 channels,
                            uint32 sampleRate) noexcept {
-    constexpr usize HeaderBytes = 58;
-    constexpr uint16 FloatFormat = 3;
-    constexpr uint16 BitsPerSample = 32;
-    constexpr uint32 FmtChunkBytes = 18;
-    constexpr uint32 FactChunkBytes = 4;
-    constexpr uint32 RiffSizeWithoutData = 50;
+    const bool extensible = channels > CaptureMaxPlainChannels;
+    const uint32 fmtBytes = extensible ? CaptureExtensibleFmtBytes : CaptureFmtBytes;
+    const usize headerBytes = 12 + 8 + fmtBytes + 8 + CaptureFactBytes + 8;
     const uint32 dataBytes = static_cast<uint32>(samples.Size() * sizeof(float));
     const uint32 frames = static_cast<uint32>(samples.Size() / channels);
-    uint8 header[HeaderBytes] = {};
+    uint8 header[CaptureMaxHeaderBytes] = {};
     const auto tag = [&](usize at, const char* text) noexcept {
         for (usize index = 0; index < 4; ++index) {
             header[at + index] = static_cast<uint8>(text[index]);
         }
     };
     tag(0, "RIFF");
-    StoreLittleEndian<uint32>(header + 4, RiffSizeWithoutData + dataBytes);
+    StoreLittleEndian<uint32>(header + 4, static_cast<uint32>(headerBytes - 8) + dataBytes);
     tag(8, "WAVE");
     tag(12, "fmt ");
-    StoreLittleEndian<uint32>(header + 16, FmtChunkBytes);
-    StoreLittleEndian<uint16>(header + 20, FloatFormat);
+    StoreLittleEndian<uint32>(header + 16, fmtBytes);
+    StoreLittleEndian<uint16>(header + 20,
+                              extensible ? CaptureExtensibleFormat : CaptureFloatFormat);
     StoreLittleEndian<uint16>(header + 22, static_cast<uint16>(channels));
     StoreLittleEndian<uint32>(header + 24, sampleRate);
     StoreLittleEndian<uint32>(header + 28, sampleRate * channels * sizeof(float));
     StoreLittleEndian<uint16>(header + 32, static_cast<uint16>(channels * sizeof(float)));
-    StoreLittleEndian<uint16>(header + 34, BitsPerSample);
-    StoreLittleEndian<uint16>(header + 36, 0);
-    tag(38, "fact");
-    StoreLittleEndian<uint32>(header + 42, FactChunkBytes);
-    StoreLittleEndian<uint32>(header + 46, frames);
-    tag(50, "data");
-    StoreLittleEndian<uint32>(header + 54, dataBytes);
+    StoreLittleEndian<uint16>(header + 34, CaptureBitsPerSample);
+    StoreLittleEndian<uint16>(header + 36, extensible ? CaptureExtensibleExtraBytes : 0);
+    usize at = 38;
+    if (extensible) {
+        StoreLittleEndian<uint16>(header + at, CaptureBitsPerSample);
+        StoreLittleEndian<uint32>(header + at + 2, CaptureChannelMask(channels));
+        StoreLittleEndian<uint32>(header + at + 6, CaptureFloatFormat);
+        for (usize index = 0; index < sizeof(CaptureFloatGuidTail); ++index) {
+            header[at + 10 + index] = CaptureFloatGuidTail[index];
+        }
+
+        at += CaptureExtensibleExtraBytes;
+    }
+
+    tag(at, "fact");
+    StoreLittleEndian<uint32>(header + at + 4, CaptureFactBytes);
+    StoreLittleEndian<uint32>(header + at + 8, frames);
+    at += 12;
+    tag(at, "data");
+    StoreLittleEndian<uint32>(header + at + 4, dataBytes);
 
     platform::File file;
     if (const platform::FileStatus opened = file.Open(path, platform::FileOpenMode::CreateAlways);
@@ -85,7 +147,7 @@ Result<void> WriteWavFloat(const char* path, Span<const float> samples, uint32 c
         return Result<void>::Failure(ErrorCode::IoError);
     }
 
-    const platform::FileTransfer head = file.WriteAll(header, HeaderBytes);
+    const platform::FileTransfer head = file.WriteAll(header, headerBytes);
     const bool headWritten = static_cast<bool>(head.status);
     const bool bodyWritten =
         headWritten && static_cast<bool>(file.WriteAll(samples.Data(), dataBytes).status);
@@ -391,6 +453,12 @@ void AudioEngineSubsystem::CollectDiagnostics(const ControlBatch& batch) noexcep
 
     if (!capture_ || !(batch.captureCompleted || batch.captureRejected)) {
         return;
+    }
+
+    // 7.1은 표준 WAV 순서로 바꿔 쓴다(3.50.2절 — 버퍼는 이제 게임 쪽 것이다).
+    if (!batch.captureRejected && captureChannels_ == Capture71Channels) {
+        ReorderCapture71(
+            Span<float>(capture_->samples.Data(), CapturedSamples(batch.captureSamples).Size()));
     }
 
     if (batch.captureRejected) {

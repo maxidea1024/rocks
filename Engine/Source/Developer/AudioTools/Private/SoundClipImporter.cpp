@@ -1,8 +1,11 @@
+#include <Audio/AudioFormat.h>
+#include <Audio/AudioMixerTypes.h>
 #include <Audio/Decibels.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClipImportOptions.generated.h>
 #include <AudioTools/SoundClipImporter.h>
 #include <AudioTools/SourceAudio.h>
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Memory.h>
@@ -97,6 +100,128 @@ SourceKind SniffOgg(Span<const uint8> bytes) noexcept {
     }
 
     return SourceKind::Unknown;
+}
+
+// WAVE 채널 마스크 bit 순서의 위치다(bit 0 FL … — Microsoft KSAUDIO 스피커 bit, 3.50.5절). Rocks
+// 위치가 없는 bit(앞 중앙 옆·뒤 중앙·높이)는 None이다.
+constexpr audio::AudioChannel ImportMaskPositions[] = {
+    audio::AudioChannel::FrontLeft,   audio::AudioChannel::FrontRight,
+    audio::AudioChannel::FrontCenter, audio::AudioChannel::LowFrequency,
+    audio::AudioChannel::BackLeft,    audio::AudioChannel::BackRight,
+    audio::AudioChannel::None,        audio::AudioChannel::None,
+    audio::AudioChannel::None,        audio::AudioChannel::SideLeft,
+    audio::AudioChannel::SideRight};
+constexpr uint32 ImportMaskBits = 32;
+
+// 채널 수의 표준 마스크다(WAV·FLAC 기본 순서 — 4: FL FR BL BR, 6: 5.1 back, 8: 7.1).
+constexpr uint32 ImportMaskMono = 0x4;
+constexpr uint32 ImportMaskStereo = 0x3;
+constexpr uint32 ImportMaskQuad = 0x33;
+constexpr uint32 ImportMask51 = 0x3F;
+constexpr uint32 ImportMask71 = 0x63F;
+
+uint32 StandardImportMask(uint32 channels) noexcept {
+    switch (channels) {
+    case 1:
+        return ImportMaskMono;
+    case 2:
+        return ImportMaskStereo;
+    case 4:
+        return ImportMaskQuad;
+    case 6:
+        return ImportMask51;
+    case 8:
+        return ImportMask71;
+    default:
+        return 0;
+    }
+}
+
+uint32 PopCount(uint32 value) noexcept {
+    uint32 count = 0;
+    for (; value != 0; value &= value - 1) {
+        ++count;
+    }
+
+    return count;
+}
+
+// 마스크로 order[clip 칸] = 파일 칸을 채운다. 배치에 들어가지 않는 위치가 있으면 false다.
+bool OrderFromMask(uint32 mask, uint32 channels, audio::ChannelLayout layout,
+                   uint32 (&order)[audio::MaxClipChannels]) noexcept {
+    bool claimed[audio::MaxClipChannels] = {};
+    uint32 fileChannel = 0;
+    for (uint32 bit = 0; bit < ImportMaskBits && fileChannel < channels; ++bit) {
+        if (((mask >> bit) & 1u) == 0) {
+            continue;
+        }
+
+        audio::AudioChannel position =
+            bit < sizeof(ImportMaskPositions) / sizeof(ImportMaskPositions[0])
+                ? ImportMaskPositions[bit]
+                : audio::AudioChannel::None;
+        if (position == audio::AudioChannel::BackLeft &&
+            !audio::HasChannel(layout, audio::AudioChannel::BackLeft)) {
+            position = audio::AudioChannel::SideLeft;
+        } else if (position == audio::AudioChannel::BackRight &&
+                   !audio::HasChannel(layout, audio::AudioChannel::BackRight)) {
+            position = audio::AudioChannel::SideRight;
+        }
+
+        const uint32 slot = audio::ChannelIndexOf(layout, position);
+        if (position == audio::AudioChannel::None || slot >= channels || claimed[slot]) {
+            return false;
+        }
+
+        claimed[slot] = true;
+        order[slot] = fileChannel;
+        ++fileChannel;
+    }
+
+    return fileChannel == channels;
+}
+
+enum class ImportOrderResult : uint8 {
+    // 마스크(또는 표준 순서)대로 바꿨다.
+    Ordered,
+    // 파일 마스크에 배치에 없는 위치가 있어 표준 순서로 받았다(경고 — 3.50.5절).
+    StandardFallback,
+    // 채널 수가 1·2·4·6·8이 아니다.
+    Unsupported
+};
+
+// 파일 채널 순서를 clip 배치(내부 순서 — 3.50.2절)로 바꾸는 표 order[clip 칸] = 파일 칸을 만든다
+// (3.50.5절). WAV는 마스크(없거나 채널 수와 다르면 표준 마스크), FLAC은 표준 마스크, Vorbis·
+// Opus는 디코더가 이미 내부 순서다. 5.1·Quad의 BL·BR은 SL·SR 칸에 넣는다. 마스크 위치가 배치에
+// 들어가지 않으면(앞 중앙 옆·뒤 중앙·높이 등) 표준 마스크 순서로 받는다.
+ImportOrderResult ImportChannelOrder(SourceKind kind, const DecodedSourceAudio& decoded,
+                                     uint32 (&order)[audio::MaxClipChannels]) noexcept {
+    const uint32 channels = decoded.ChannelCount();
+    audio::ChannelLayout layout = audio::ChannelLayout::Mono;
+    if (!audio::ClipLayoutForChannels(channels, layout)) {
+        return ImportOrderResult::Unsupported;
+    }
+
+    for (uint32 index = 0; index < channels; ++index) {
+        order[index] = index;
+    }
+
+    if (channels <= 2 || (kind != SourceKind::Wav && kind != SourceKind::Flac)) {
+        return ImportOrderResult::Ordered;
+    }
+
+    const uint32 fileMask = kind == SourceKind::Wav ? decoded.ChannelMask() : 0;
+    const uint32 standard = StandardImportMask(channels);
+    const uint32 mask = fileMask == 0 || PopCount(fileMask) != channels ? standard : fileMask;
+    if (OrderFromMask(mask, channels, layout, order)) {
+        return ImportOrderResult::Ordered;
+    }
+
+    // 표준 마스크는 늘 배치에 들어간다.
+    const bool ordered = OrderFromMask(standard, channels, layout, order);
+    ROCKS_ASSERT(ordered);
+    (void)ordered;
+    return ImportOrderResult::StandardFallback;
 }
 
 SourceKind ChooseKind(StringView path, Span<const uint8> bytes) noexcept {
@@ -292,6 +417,26 @@ Result<void> SoundClipImporter::Import(AssetImportContext& context) noexcept {
     const bool downmix =
         options.channelHandling == SoundImportChannelHandling::DownmixToMono && sourceChannels > 1;
     const uint32 channels = downmix ? 1 : sourceChannels;
+    // 채널 수는 1·2·4·6·8이고(UE 임포트와 같다 — mono로 줄이면 상관없다) 파일 순서를 내부 순서로
+    // 바꾼다(3.50.5절). AIFF 다채널은 표준 순서가 달라 받지 않는다.
+    uint32 order[audio::MaxClipChannels] = {};
+    if (!downmix) {
+        const ImportOrderResult ordered = ImportChannelOrder(kind, decoded, order);
+        if ((kind == SourceKind::Aiff && sourceChannels > 2) ||
+            ordered == ImportOrderResult::Unsupported) {
+            return context.Fail(AssetDiagnosticCode::UnsupportedSourceFormat,
+                                ErrorCode::Unsupported, sourceChannels);
+        }
+
+        // 배치 밖 위치의 마스크는 표준 순서로 받고 원래 마스크를 경고로 남긴다.
+        if (ordered == ImportOrderResult::StandardFallback) {
+            if (auto warned = context.Warn(AssetDiagnosticCode::UnsupportedSourceFormat,
+                                           decoded.ChannelMask());
+                !warned) {
+                return warned;
+            }
+        }
+    }
 
     // 바꾸는 처리가 있으면 작업 버퍼에 담는다(downmix → normalize 순서, 3.36.3절).
     Array<float> work(allocator);
@@ -312,7 +457,7 @@ Result<void> SoundClipImporter::Import(AssetImportContext& context) noexcept {
             } else {
                 for (uint32 channel = 0; channel < channels; ++channel) {
                     work[static_cast<usize>(channel) * frames + frame] =
-                        decoded.Channel(channel)[frame];
+                        decoded.Channel(order[channel])[frame];
                 }
             }
         }
@@ -348,7 +493,7 @@ Result<void> SoundClipImporter::Import(AssetImportContext& context) noexcept {
 
     for (uint32 channel = 0; channel < channels; ++channel) {
         const float* samples = modifies ? work.Data() + static_cast<usize>(channel) * frames
-                                        : decoded.Channel(channel);
+                                        : decoded.Channel(order[channel]);
         uint8* out = raw.Data() + static_cast<usize>(channel) * frames * bytesPerSample;
         for (uint32 frame = 0; frame < frames; ++frame) {
             WriteSample(out + static_cast<usize>(frame) * bytesPerSample, samples[frame], storage);

@@ -8,10 +8,15 @@ namespace rocks::audio {
 
 namespace {
 
-// quad 출력의 앞·뒤 칸 이득과 뒤 짝의 칸(UE EAudioMixerChannel BackLeft·BackRight = 4·5)이다.
+// quad 출력의 앞·뒤 칸 이득과 뒤 짝의 칸이다. UE는 장치 칸 4·5에 쓰고 UE 칸 순서에서 그것은 5.1의
+// SL·SR, 7.1의 BL·BR이다(GetDefaultPositionMap) — Rocks 5.1은 SL·SR 칸 4·5, 7.1은 BL·BR 칸 6·7
+// (3.50.2절 — 위치로 고른다).
 constexpr float QuadGain = 0.5f;
-constexpr uint32 SurroundLeftChannel = 4;
-constexpr uint32 SurroundRightChannel = 5;
+constexpr uint32 Surround51LeftChannel = 4;
+constexpr uint32 Surround51RightChannel = 5;
+constexpr uint32 Surround71LeftChannel = 6;
+constexpr uint32 Surround71RightChannel = 7;
+constexpr uint32 Surround71Channels = 8;
 // quad 배치를 쓰는 최소 출력 채널 수다(배치에 5번 칸이 필요하다 — UE는 5부터 써서 5채널이면 frame
 // 밖에 쓰는 결함, 07장).
 constexpr uint32 MinQuadChannels = 6;
@@ -108,13 +113,16 @@ void ReverbEffect::Process(const PlanarConstView& input, const PlanarConstView* 
     }
 
     const bool flipped = quad_ == ReverbQuadBehavior::QuadFlipped;
+    const bool backs = channels_ == Surround71Channels;
+    const uint32 surroundLeft = backs ? Surround71LeftChannel : Surround51LeftChannel;
+    const uint32 surroundRight = backs ? Surround71RightChannel : Surround51RightChannel;
     for (uint32 frame = 0; frame < frames; ++frame) {
         const float left = reverbLeft_[frame] * QuadGain;
         const float right = reverbRight_[frame] * QuadGain;
         output.channels[0][frame] = left;
         output.channels[1][frame] = right;
-        output.channels[SurroundLeftChannel][frame] = flipped ? right : left;
-        output.channels[SurroundRightChannel][frame] = flipped ? left : right;
+        output.channels[surroundLeft][frame] = flipped ? right : left;
+        output.channels[surroundRight][frame] = flipped ? left : right;
     }
 }
 
