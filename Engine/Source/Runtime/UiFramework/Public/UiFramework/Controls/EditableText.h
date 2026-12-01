@@ -15,6 +15,7 @@
 namespace rocks::ui {
 
 class MenuAnchor;
+class UiTimer;
 
 // 한 줄·여러 줄 글자 편집 Element다(UE SEditableText·SMultiLineEditableText — Docs/Design/UiToolkit
 // 21.2절). 글자·선택·IME 조합·편집 이력을 스스로 든다. 셰이핑 결과의 UTF-8 클러스터 경계에서만
@@ -202,6 +203,11 @@ private:
     void ExtendUnitSelection(usize begin, usize end) noexcept;
     // 마지막 상호작용 시각을 지금 프레임 시각으로 둔다(caret 깜박임 — 22.5절).
     void MarkInteraction() noexcept;
+    // 다음 caret 깜박임 경계에 타이머를 둔다(초점 동안 — 22.5절). Application 타이머가 없는 트리는
+    // 매 프레임 다시 기록한다(volatile).
+    void ScheduleCaretBlink() noexcept;
+    // 빈 글자의 줄 높이다(셰이퍼로 잰 글꼴 줄 높이 — 없거나 실패하면 글꼴 크기, 22.5절).
+    float EmptyLineHeight(float size) noexcept;
     bool IsCaretVisible() const noexcept;
     // caret 폭(px)이다(UE CalculateCaretWidth — 줄 높이 기준).
     float CaretWidth() const noexcept;
@@ -283,6 +289,11 @@ private:
     usize unitEnd_ = 0;
     // 마지막 상호작용(타자·caret 이동·포인터 누름·초점) 프레임 시각(초)이다.
     double lastInteraction_ = 0;
+    // 다음 깜박임 경계의 타이머다(초점 동안만).
+    SharedPtr<UiTimer> blinkTimer_;
+    // 잰 빈 줄 높이와 그 글꼴 크기다(크기가 바뀌면 다시 잰다).
+    float emptyLineHeight_ = 0;
+    float emptyLineSize_ = 0;
     // 문맥 메뉴 자리 anchor(열린 동안만 자식)와 그 local 자리, 열 때 읽은 붙여 넣기 가능 여부다.
     SharedPtr<MenuAnchor> contextAnchor_;
     Vec2 contextPoint_{};

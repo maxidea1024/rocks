@@ -35,6 +35,12 @@ public:
     Result<SharedPtr<UiTimer>> StartTimer(const SharedPtr<Element>& owner, double interval,
                                           Delegate<void()>&& callback) noexcept;
 
+    // 반복 타이머의 다음 실행을 지금 프레임 시각 + interval초로 옮기고 그 뒤 주기도 interval로
+    // 바꾼다(콜백 안에서 불러도 된다 — 편집기 caret 깜박임 경계처럼 마감이 바뀌는 예약, 22.5절).
+    // 이 Application이 발행한 간격 타이머가 아니거나(프레임 타이머 포함) interval이 양의 유한수가
+    // 아니면 InvalidArgument다.
+    Result<void> RescheduleTimer(UiTimer& timer, double interval) noexcept;
+
     // 화면 트리에 붙은 요소에만 프레임 간 경과 시간을 전달한다. 토큰을 놓으면 예약이 끝난다.
     Result<SharedPtr<UiTimer>> StartFrameTimer(const SharedPtr<Element>& owner,
                                                Delegate<void(double)>&& frame) noexcept;

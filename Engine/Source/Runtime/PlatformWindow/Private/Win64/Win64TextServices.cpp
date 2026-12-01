@@ -287,6 +287,8 @@ public:
         selection[0].style.ase = document_.CaretAtStart() ? TS_AE_START : TS_AE_END;
         selection[0].style.fInterimChar = FALSE;
         *fetched = 1;
+        Log::Debug(LogWin64TextServices, "TSF GetSelection [{Start}, {End}) of {Length}",
+                   selection[0].acpStart, selection[0].acpEnd, document_.Length());
         return S_OK;
     }
 
@@ -332,6 +334,8 @@ public:
             return TF_E_INVALIDPOS;
         }
 
+        Log::Debug(LogWin64TextServices, "TSF GetText [{Start}, {End}) of {Length}", start, end,
+                   length);
         // 평문 버퍼만큼 내준다. 평문을 청하지 않으면 run만으로 나아간다(UE 같은 처리).
         const Span<const char16_t> text = document_.Text();
         const ULONG range = static_cast<ULONG>(end - start);

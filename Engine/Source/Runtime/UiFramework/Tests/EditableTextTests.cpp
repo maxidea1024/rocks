@@ -453,8 +453,8 @@ TEST(UiFramework_EditableTextCaretBlinksLikeUe) {
     REQUIRE(pointer.Start(allocator, "abc", false, false));
     auto& editor = *pointer.bench.editor;
     auto& app = pointer.app;
-    // 초점 동안 volatile이다(매 프레임 다시 기록 — 22.5절).
-    CHECK(editor.IsVolatile());
+    // 초점 동안 다시 그림은 깜박임 경계 타이머가 맡는다(매 프레임 기록하지 않는다 — 22.5절).
+    CHECK(!editor.IsVolatile());
     const auto caretVisible = [&]() noexcept {
         PaintList list(allocator);
         (void)editor.OnPaintOverlay(list, 0);

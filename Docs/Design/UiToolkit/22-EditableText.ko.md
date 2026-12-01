@@ -62,7 +62,11 @@
   - 마지막 상호작용(타자·IME·붙여 넣기·caret 이동·포인터 누름) 뒤 0.1초(`CaretBlinkPauseTime`)는 항상 보인다.
   - 그 뒤는 `round(0.5 + 0.5·sin(π/2 + 2π·t))`가 1일 때만 보인다(`MakePulsatingValue(t, BlinksPerSecond = 1)` — 켜짐·꺼짐 사각파, 밝기 감쇠 없음). t는 마지막 상호작용부터 잰 초다.
   - 9.1절 원안의 "밝기 제곱 감쇠"는 UE와 달라 버린다.
-  - 시각은 `FindFrameTime().current`(UW8a 프레임 시계 — 시험은 시계를 주입한다)다. 초점 동안만 volatile로 매 프레임 다시 기록한다(20.12절 — volatile 변경은 그 요소만 무효화). UE는 0.5초 active timer로 다시 그리는데, Element는 Application 타이머에 닿지 않으므로 volatile을 쓴다(버린 대안: 타이머 — UiCore 계약에 Element 타이머가 생길 때 다시 본다).
+  - 시각은 `FindFrameTime().current`(UW8a 프레임 시계 — 시험은 시계를 주입한다)다.
+  - **다시 그림(개정 2026-12-01 — 사람 확인에서 "가끔씩만 깜박인다").** 데모 루프는 그릴 것이 없으면 다음 타이머까지(최대 1초) 잠든다. volatile은 프레임이 돌 때만 다시 기록하므로 깜박임 경계에서 깨지 않았다. 그래서 초점 동안 **다음 깜박임 경계에 Application 타이머**를 둔다. 경계는 상호작용 뒤 0.25 + 0.5k초(사각파 cos(2πt) 부호가 바뀌는 자리)이고, 0.001초 여유를 더한다. 타이머가 울리면 다시 그리고 다음 경계로 옮긴다(`Application::RescheduleTimer` — 할당 없이 마감만 바꾼다). 상호작용은 경계를 처음부터 센다. 초점을 잃으면 타이머를 놓는다.
+  - UE는 초점 동안 0.5초 active timer(SMultiLineEditableText `EnsureActiveTick`)로 다시 그린다. 상호작용과 어긋나 최대 반주기 늦게 보일 수 있어 Rocks는 경계에 맞춘다(UE보다 낫게). 앞 판의 "Element는 Application 타이머에 닿지 않는다"는 `Application::Find`(UW4a2)로 풀렸다.
+  - Application이 없는 트리(위젯 미리보기 등 — 호스트가 프레임을 돌린다)는 앞처럼 초점 동안 volatile이다. 타이머를 만들지 못하면 경고 로그를 남기고 volatile이다.
+- **빈 글자의 줄 높이(개정 2026-12-01 — 사람 확인에서 "내용이 없으면 커서가 약간 위").** 빈 글자는 셰이핑 없이 줄 높이를 글꼴 크기로 두어, 글꼴 줄 높이를 쓰는 글자 있는 상태보다 caret이 짧고 위에 붙었다. `TextShaper::MeasureLineHeight(allocator, size)`(공백 하나를 셰이핑해 잰다)로 글꼴 줄 높이를 재서 쓴다. 크기마다 한 번 재어 둔다. 셰이퍼가 없으면 글꼴 크기, 재기 실패는 경고 로그 뒤 글꼴 크기다.
 
 ### 22.6 오류 표지와 팝업(UE `SPopupErrorText`)
 

@@ -1,6 +1,9 @@
 #include <UiFramework/Controls/EditableText.h>
 
 #include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/UiTimer.h>
 
 #include <UiCore/InputMetrics.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -31,6 +34,13 @@ constexpr float CompositionGapLength = 1.0f;
 // 보이고, 그 뒤는 초당 이 횟수로 켜짐·꺼짐을 되풀이한다(SlateEditableTextTypes.cpp 127–130행).
 constexpr double CaretBlinkPauseTime = 0.1;
 constexpr double BlinksPerSecond = 1.0;
+// 깜박임 사각파가 바뀌는 자리다: 상호작용 뒤 0.25주기에 처음 꺼지고, 그 뒤 반주기마다 바뀐다
+// (cos(2πt) 부호 — 22.5절).
+constexpr double CaretBlinkFirstEdge = 0.25 / BlinksPerSecond;
+constexpr double CaretBlinkHalfPeriod = 0.5 / BlinksPerSecond;
+// 프레임 시각이 경계를 확실히 넘은 뒤 깨도록 더하는 여유(초)다.
+constexpr double CaretBlinkEdgeSlack = 0.001;
+constexpr LogCategory LogEditableText{"UiFramework.EditableText"};
 // 포인터 누름 횟수다(두 번 = 단어, 세 번 이상 = 줄).
 constexpr uint8 WordClickCount = 2;
 constexpr uint8 LineClickCount = 3;
@@ -329,7 +339,8 @@ Result<void> EditableText::ShapeText(StringView text, float size, bool password)
     }
 
     if (text.IsEmpty()) {
-        auto empty = label_->SetShapedText({}, {}, {}, size, false);
+        // 빈 줄도 글꼴의 줄 높이다(글자가 있을 때와 caret 높이·자리가 같다 — 22.5절).
+        auto empty = label_->SetShapedText({}, {}, {}, EmptyLineHeight(size), false);
         if (!empty) {
             return empty;
         }
@@ -589,8 +600,7 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
 
     focused_ = true;
     focusUser_ = user;
-    // 초점 동안 caret이 깜박이므로 매 프레임 다시 기록한다(22.5절 — volatile은 이 요소만 무효화).
-    SetVolatile(true);
+    // 초점 동안 caret이 깜박인다 — MarkInteraction이 다음 깜박임 경계의 타이머를 둔다(22.5절).
     MarkInteraction();
     RememberFocusText();
     if (selectAllOnFocus_) {
@@ -639,6 +649,7 @@ void EditableText::HandleFocusLost(uint32 user) noexcept {
 
     focused_ = false;
     SetVolatile(false);
+    blinkTimer_.Reset();
     dragUnit_ = SelectionUnit::Cluster;
     canRevert_ = false;
     focusText_.Clear();
@@ -1410,6 +1421,82 @@ void EditableText::ExtendUnitSelection(usize begin, usize end) noexcept {
 void EditableText::MarkInteraction() noexcept {
     lastInteraction_ = FindFrameTime().current;
     InvalidatePaint();
+    if (focused_) {
+        ScheduleCaretBlink();
+    }
+}
+
+void EditableText::ScheduleCaretBlink() noexcept {
+    if (!focused_) {
+        blinkTimer_.Reset();
+        return;
+    }
+
+    Application* app = Application::Find(*this);
+    // 타이머 주인 참조다(루트면 Application이 쥔 루트 참조).
+    SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!self && app && app->GetRoot().Get() == this) {
+        self = app->GetRoot();
+    }
+
+    if (!app || !self) {
+        // Application 타이머가 없는 트리다 — 매 프레임 다시 기록한다(그 호스트가 프레임을 돌린다).
+        blinkTimer_.Reset();
+        SetVolatile(true);
+        return;
+    }
+
+    // 다음 경계까지다(UE는 0.5초 active timer — 상호작용과 어긋나 최대 반주기 늦게 보인다. Rocks는
+    // 경계에 맞춰 깬다, 22.5절).
+    const double elapsed = math::Max(0.0, FindFrameTime().current - lastInteraction_);
+    double edge = CaretBlinkFirstEdge;
+    if (elapsed >= edge) {
+        edge += CaretBlinkHalfPeriod * (math::Floor((elapsed - edge) / CaretBlinkHalfPeriod) + 1);
+    }
+
+    const double delay = edge - elapsed + CaretBlinkEdgeSlack;
+    if (blinkTimer_ && app->RescheduleTimer(*blinkTimer_, delay)) {
+        SetVolatile(false);
+        return;
+    }
+
+    auto timer = app->StartTimer(self, delay, Delegate<void()>::CreateLambda([this]() noexcept {
+                                     InvalidatePaint();
+                                     ScheduleCaretBlink();
+                                 }));
+    if (!timer) {
+        Log::Warning(LogEditableText,
+                     "The caret blink timer could not start ({Error}); repainting every frame",
+                     ErrorCodeName(timer.Error()));
+        blinkTimer_.Reset();
+        SetVolatile(true);
+        return;
+    }
+
+    blinkTimer_ = Move(timer.Value());
+    SetVolatile(false);
+}
+
+float EditableText::EmptyLineHeight(float size) noexcept {
+    if (!shaper_) {
+        return size;
+    }
+
+    if (emptyLineSize_ == size && emptyLineHeight_ > 0) {
+        return emptyLineHeight_;
+    }
+
+    auto measured = shaper_->MeasureLineHeight(allocator_, size);
+    if (!measured) {
+        Log::Warning(LogEditableText,
+                     "The empty line height could not be measured ({Error}); using the font size",
+                     ErrorCodeName(measured.Error()));
+        return size;
+    }
+
+    emptyLineSize_ = size;
+    emptyLineHeight_ = measured.Value();
+    return emptyLineHeight_;
 }
 
 bool EditableText::IsCaretVisible() const noexcept {
