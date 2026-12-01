@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
+#include <RenderBase/ShaderSet.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatTypes.h>
@@ -202,6 +203,21 @@ bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) no
 
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.usesOpacityMask || traits.usesPdo;
+}
+
+MaterialBundleState
+MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
+                     shader::VertexInputTypeId vertexInputType,
+                     const material::MaterialShaderTraitsFixed& traits) noexcept {
+    const auto has = [&](const shader::ShaderTypeName& type) noexcept {
+        return set.FindMaterialEntry(bundleId, type.hash, vertexInputType).IsOk();
+    };
+
+    const bool all = traits.engineDefaultMaterial;
+    const bool complete = has(ForwardOpaqueVertexType) && has(ForwardOpaquePixelType) &&
+                          (!(all || DepthPassVertexNeeded(traits)) || has(DepthPassVertexType)) &&
+                          (!(all || DepthPassPixelNeeded(traits)) || has(DepthPassPixelType));
+    return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
 }
 
 Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept {
