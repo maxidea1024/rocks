@@ -156,6 +156,19 @@ public:
 
 이벤트(EI1c — SparksBinding B21–B23)는 같은 코드를 쓴다: 표기할 수 없는 인자 RMC2601, `ObjectHandle`·노출하지 않은 인자 대상 RMC2602, 이름 형식 RMC2604, 필드·함수·이벤트 한 이름 공간의 겹침 RMC2605, `Changed`·hook·예약 이름·키워드 인자 RMC2606, `EditorOnly` 이벤트·asset 종류 타입의 이벤트 RMC2607.
 
+### 리플렉션 interface(`ROCKS_INTERFACE`)
+
+`class`/`struct` 정의 바로 앞에 둔다([Interface 리플렉션](../Design/InterfaceReflection.ko.md) IF1a, UE `UINTERFACE` 대응). interface는 비정적 데이터 멤버가 없고(가상 함수와 비가상 inline 함수만), base는 다른 `ROCKS_INTERFACE` 하나까지(public 비가상)이며, 직접 선언한 소멸자는 protected 비가상이고 가상 함수가 있으면 그 소멸자를 선언해야 한다. `ROCKS_GENERATED_BODY()`를 둔다. 지정자는 `Name="…"`(타입 도구 이름 — 클래스·struct와 한 이름 공간), `NativeOnly`(Sparks 클래스가 구현할 수 없다 — 리플렉션하지 않은 순수 가상이 있으면 필수), `EditorOnly`다. `NativeOnly`·`EditorOnly`는 base interface에서 상속된다. 생성 코드는 `GeneratedType<I>::Register`(`TypeRegistry::RegisterInterface` — 레코드 종류 `TypeKind::Interface`, `AcquireValueType`로 연다)와 데이터 멤버 없음 `static_assert`(`sizeof(I) == (IsPolymorphicV<I> ? sizeof(void*) : 1)`)다. descriptor는 schema 12의 `kind: "interface"` 항목이다. interface의 `ROCKS_FUNCTION`(IF1c)과 클래스의 interface 구현(IF1b)은 뒤 단계다.
+
+| 코드 | 원인 |
+|---|---|
+| RMC3301 | interface의 base가 둘 이상·virtual·private, interface가 아닌 base(리플렉션 클래스 등) |
+| RMC3302 | interface의 데이터 멤버(일반·`ROCKS_PROPERTY`·`ROCKS_NATIVE` — 생성 `static_assert`도 같은 코드) |
+| RMC3303 | interface의 `ROCKS_FUNCTION`(IF1c가 받는다) |
+| RMC3304 | 리플렉션하지 않은 순수 가상이 있는데 `NativeOnly`가 아님 |
+| RMC3305 | interface를 클래스·struct의 데이터 base나 참조 대상으로 씀(구현 base 목록은 IF1b) |
+| RMC3306 | interface 소멸자가 protected 비가상이 아님, 가상 함수가 있는데 소멸자 선언이 없음 |
+
 ### 리플렉션 함수(`ROCKS_FUNCTION`)
 
 `ROCKS_CLASS` 클래스의 멤버 함수(인스턴스·`static`) 선언 바로 앞에 둔다([함수 리플렉션](../Design/FunctionReflection.ko.md) FR1, UE `UFUNCTION` 대응). 메타 컴파일러가 함수마다 호출 frame·thunk·실행 schema(`TypeSchema::functions`)·연산표(`RuntimeTypeOps::functions`)를 만들고, `TypeRegistry::FindFunctionByName`·`FindFunction`과 `FunctionCall`로 부른다.

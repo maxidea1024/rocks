@@ -5,6 +5,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
@@ -17,6 +18,7 @@
 
 #include "AttributeEntry.h"
 #include "CustomOutputKind.h"
+#include "FlattenCollapsed.h"
 #include "FunctionSignature.h"
 #include "LoweringTable.h"
 #include "SurfaceRecord.h"
@@ -257,6 +259,12 @@ private:
     // 함수 호출·MaterialSample을 펼친 그래프를 만든다(6.12절 MS2e2 — BuildIndex 전, 펼칠 노드가
     // 없으면 주 그래프 그대로).
     Result<void> ExpandFunctions() noexcept;
+    // snapshot 문서 주 그래프 main의 평탄한 그래프다(접힌 노드가 없으면 main 그대로 — 6.12절 개정
+    // 56).
+    Result<const nodegraph::Graph*> FlattenedSnapshotGraph(const nodegraph::GraphDocument& document,
+                                                           const nodegraph::Graph& main) noexcept;
+    // 평탄화 문제를 접힌 노드 위치의 오류 진단으로 남긴다(조용히 넘기지 않는다).
+    Result<void> ReportFlattenProblem(const FlattenProblem& problem) noexcept;
     // index 노드(FunctionCall·MaterialSample) 하나를 펼친다(사본은 expanded_ 끝에 붙는다).
     Result<void> ExpandCall(usize index, bool sample) noexcept;
     // callId 호출(노드 또는 합성 호출)로 asset 그래프를 펼친다. inputIds·outputIds는 호출 사본의
@@ -446,6 +454,15 @@ private:
     MaterialTranslation& out_;
     IrBuilder builder_;
     const nodegraph::Graph* graph_ = nullptr;
+    // 하위 그래프(Graph.Collapsed)를 평탄하게 만든 주 그래프다(접힌 노드가 있을 때만 — 6.12절
+    // 개정 56).
+    nodegraph::Graph flattened_;
+    // 평탄하게 만든 함수 그래프와 그 원래 그래프다(같은 번호 — snapshot 문서의 주 그래프마다 한
+    // 번).
+    Array<UniquePtr<nodegraph::Graph>> flattenedGraphs_;
+    Array<const nodegraph::Graph*> flattenedSources_;
+    // 하위 그래프에서 옮긴 노드 → 원래 그래프 id다(진단 위치 — 주 그래프 평탄화).
+    HashMap<Guid, Guid> collapsedOwners_;
     // 함수·MaterialSample을 펼친 그래프다(펼칠 노드가 있을 때만 — graph_가 가리킨다).
     nodegraph::Graph expanded_;
     HashMap<Guid, ExpandedOrigin> origins_;

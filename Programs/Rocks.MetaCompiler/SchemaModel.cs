@@ -850,9 +850,20 @@ internal sealed class ClassModel
 
     public SourceSite? InitSubobjectDefaultsSite { get; set; }
 
-    // TypeFlags 비트: Abstract 1, WorldOnly 2, Transient 4, Deprecated 8, EditorOnly 32(클래스), Atomic 16(struct). 생성 스키마의 flags다.
+    // TypeFlags 비트: Abstract 1, WorldOnly 2, Transient 4, Deprecated 8, EditorOnly 32(클래스·interface), Atomic 16(struct),
+    // NativeOnly 64(interface). 생성 스키마의 flags다.
     public uint Flags => (Abstract ? 1u : 0u) | (WorldOnly ? 2u : 0u) | (Transient ? 4u : 0u) | (Deprecated ? 8u : 0u) | (Atomic ? 16u : 0u) |
-        (EditorOnly ? 32u : 0u);
+        (EditorOnly ? 32u : 0u) | (NativeOnly ? 64u : 0u);
+
+    // ROCKS_INTERFACE 타입이다(Docs/Design/InterfaceReflection.ko.md IR-D1). 필드·함수가 없고(IF1a — 함수는 IF1c) Base는 base interface의
+    // 정규 이름이거나 ""다. 객체를 만들지 않으며 TypeRegistry::RegisterInterface로 등록한다.
+    public bool IsInterface { get; init; }
+
+    // interface만: Sparks 클래스가 구현할 수 없다(ROCKS_INTERFACE(NativeOnly) — IR-D2). base interface에서 상속된다(SchemaValidator).
+    public bool NativeOnly { get; set; }
+
+    // Object 파생 클래스(ROCKS_CLASS)다 — enum·struct·interface가 아니다.
+    public bool IsClass => !IsEnum && !IsStruct && !IsInterface;
 
     // Name="…" 지정자의 타입 도구 이름이다(클래스·struct — 한정하지 않은 C++ 이름과 같거나 없으면 ""). import 타입은 descriptor의
     // toolName에서 온다(기본 이름과 같으면 "").

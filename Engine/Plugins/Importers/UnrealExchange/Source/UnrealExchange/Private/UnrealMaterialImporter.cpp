@@ -1,11 +1,11 @@
 #include "ExchangeImporterCommon.h"
 #include "ExchangeJsonRead.h"
 
-#include <AssetCooker/CookProcessor.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialImportDependencyOpener.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphReadView.h>
@@ -29,37 +29,6 @@ constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView PreviewMeshKey = "PreviewMesh";
 constexpr StringView ObjectPathKey = "objectPath";
-
-// 임포트 문맥으로 의존을 여는 쪽이다(참조 동기화 — 대표 객체의 패키지를 준다, MaterialCook 파일
-// 임포터와 같은 일). 처음 열지 못한 참조를 남긴다.
-class ImportDependencyOpener final : public CookDependencyOpener {
-public:
-    explicit ImportDependencyOpener(AssetImportContext& context) noexcept : context_(context) {
-    }
-
-    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
-        auto opened = context_.OpenAsset(id);
-        if (!opened) {
-            if (failure != nullptr) {
-                failure->code = AssetDiagnosticCode::MissingDependency;
-                failure->related = id;
-            }
-
-            if (missing == AssetId{}) {
-                missing = id;
-            }
-
-            return opened;
-        }
-
-        return context_.Registry().GetOutermost(context_.Access(), opened.Value());
-    }
-
-    AssetId missing{};
-
-private:
-    AssetImportContext& context_;
-};
 
 Result<void> Fail(AssetImportContext& context, AssetDiagnosticCode code, ErrorCode error,
                   uint64 detail) noexcept {
@@ -242,7 +211,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     }
 
     // 참조 필드 동기화(쓰기 borrow를 놓은 뒤 — 동기화가 참조를 쓴다).
-    ImportDependencyOpener opener(context);
+    MaterialImportDependencyOpener opener(context);
     const MaterialCookGatherContext gather{&registry, context.Access(), &opener};
     bool changed = false;
     if (auto synced = SyncMaterialReferences(gather, output.Value(), changed); !synced) {

@@ -1,11 +1,12 @@
 namespace Rocks.MetaCompiler;
 
-// 선언 앞 마커의 종류다: ROCKS_CLASS·ROCKS_STRUCT는 class/struct 정의, ROCKS_ENUM은 enum 정의에 결합한다.
+// 선언 앞 마커의 종류다: ROCKS_CLASS·ROCKS_STRUCT·ROCKS_INTERFACE는 class/struct 정의, ROCKS_ENUM은 enum 정의에 결합한다.
 internal enum PrefixMarker
 {
     Class,
     Struct,
-    Enum
+    Enum,
+    Interface
 }
 
 // 전처리된 클래스(또는 struct·enum)와 마커 사이 원문에 허용된 토큰만 있는지 보수적으로 확인한다.
@@ -15,6 +16,7 @@ internal static class PrefixSourceVerifier
     {
         PrefixMarker.Struct => "ROCKS_STRUCT",
         PrefixMarker.Enum => "ROCKS_ENUM",
+        PrefixMarker.Interface => "ROCKS_INTERFACE",
         _ => "ROCKS_CLASS"
     };
 
@@ -23,6 +25,7 @@ internal static class PrefixSourceVerifier
     {
         PrefixMarker.Struct => "struct",
         PrefixMarker.Enum => "enum",
+        PrefixMarker.Interface => "interface",
         _ => "class"
     };
 

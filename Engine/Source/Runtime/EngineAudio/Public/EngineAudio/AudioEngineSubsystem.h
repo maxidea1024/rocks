@@ -9,6 +9,7 @@
 #include <AudioAssets/MixBusData.h>
 #include <AudioAssets/MixSnapshotData.h>
 #include <AudioAssets/ReverbPreset.h>
+#include <EngineAudio/ReverbZone.h>
 #include <AudioAssets/SoundCategory.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/BoundedSpscQueue.h>
@@ -198,6 +199,19 @@ public:
     Result<void> SetDefaultReverb(const ReverbSettingsValue& settings) noexcept;
     static constexpr uint32 MaxActiveReverbs = 32;
 
+    // 리버브 영역(3.48.5절 — ReverbZoneComponent가 AudioWorldSubsystem을 거쳐 부른다). 리스너가
+    // 안인 영역(priority 높은 것, 동률은 먼저 등록한 것)의 리버브·효과 교체를 쓴다. 장치가 없어도
+    // 표에 남고 제어가 서면 첫 묶음에 모두 실린다.
+    // - RegisterReverbZone: 영역 id(0 아님)를 돌려준다. 오류: 죽은 scene·잘못된 형상·값 검사 실패
+    //   InvalidArgument, 표(MaxReverbZones)가 차면 CapacityExceeded.
+    // - UpdateReverbZoneShape·UpdateReverbZone: 형상·값을 바꾼다(없는 id는 무시·NotFound).
+    // - UnregisterReverbZone: 뺀다(없으면 아무 일도 하지 않는다).
+    Result<uint64> RegisterReverbZone(AudioSceneId scene, const VolumeShape& shape,
+                                      const ReverbZoneValue& value) noexcept;
+    void UpdateReverbZoneShape(uint64 zone, const VolumeShape& shape) noexcept;
+    Result<void> UpdateReverbZone(uint64 zone, const ReverbZoneValue& value) noexcept;
+    void UnregisterReverbZone(uint64 zone) noexcept;
+
     // 엔진 기본 분류다(UE UAudioSettings::DefaultSoundClass — 3.43.1절). 분류가 없는 사운드의 다음
     // Play부터 쓴다. 빈 ref면 분류 없음이다. 오류: 사슬 검사 실패(ValidateSoundCategoryChain).
     Result<void> SetDefaultCategory(SoundCategoryChainRef chain) noexcept;
@@ -385,6 +399,8 @@ private:
         Vec3d listenerPosition;
         Quatd listenerRotation = Quatd::Identity();
         bool listenerDirty = false;
+        // 리스너를 한 번이라도 받았는지다(리버브 영역 질의 참여 — 3.48.5절).
+        bool listenerSet = false;
         AudioOcclusionQuery* occlusionQuery = nullptr;
         // 일시정지(3.44.1절): World 값·코드 값과 제어 쪽에 보낸 실효값이다.
         bool worldPaused = false;
@@ -519,7 +535,22 @@ private:
         float fadeSeconds = 0.0f;
     };
 
-    ReverbSettingsValue SelectReverbTarget() const noexcept;
+    const GameActiveReverb* TopActiveReverb() const noexcept;
+    // 리버브 영역 원본 표(3.48.5절)와 묶음 채우기다.
+    struct GameReverbZone {
+        uint64 id = 0;
+        AudioSceneId scene;
+        VolumeShape shape;
+        ReverbZoneRef value;
+    };
+
+    void FillReverbBatch(ControlBatch& batch) noexcept;
+    void RemoveReverbZonesOf(AudioSceneId scene) noexcept;
+    Array<GameReverbZone> reverbZones_;
+    uint64 nextReverbZoneId_ = 1;
+    bool zonesFullSync_ = true;
+    bool zoneFullWarned_ = false;
+    bool zoneShapeWarned_ = false;
     Array<GameActiveReverb> activeReverbs_;
     uint64 nextReverbOrder_ = 0;
     ReverbSettingsValue defaultReverb_;
