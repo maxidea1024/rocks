@@ -89,14 +89,17 @@ struct alignas(64) ObjectRegistry::Slot {
     RetiredQueue queue = RetiredQueue::None;
     // 이름 색인에 있다·부모 고리에 있다·변경 통지 상태가 있다(notifyStates_ — Docs/Design/
     // ChangeNotification.ko.md CN-D4)·회수 관찰 표지가 있다(Docs/Design/ReclaimObserver.ko.md
-    // RO-D2). 한 byte의 bit다(hot 레코드에 빈칸이 없다). 이 byte의 모든 쓰기(이름
-    // 색인·Retire·Discard·생성 되돌리기·통지 상태·회수 관찰 표지)는 소유 스레드에서만 한다 — bit
-    // field의 read-modify-write가 다른 스레드와 겹치지 않는다(병렬 mark는 processing_ 동안에만 돌고
-    // 이 byte를 쓰지 않는다).
+    // RO-D2)·객체 밖 필드 host 저장소가 붙었다(Docs/Design/ExternalFieldStorage.ko.md XF-D6 —
+    // attach 성공 뒤 켜고 release 직전에 끈다). 한 byte의 bit다(hot 레코드에 빈칸이 없다). 이
+    // byte의 모든 쓰기(이름 색인·Retire·Discard·생성 되돌리기·통지 상태·회수 관찰 표지)는 소유
+    // 스레드에서만 한다 — bit field의 read-modify-write가 다른 스레드와 겹치지 않는다(병렬 mark는
+    // processing_ 동안에만 돌고 이 byte를 쓰지 않는다).
     bool indexed : 1 = false;
     bool linked : 1 = false;
     bool notified : 1 = false;
     bool reclaimWatched : 1 = false;
+    bool externalAttached : 1 = false;
+    // (이 byte의 남은 여유는 세 bit다.)
     // 클러스터 장부의 inCount다(ClusterCell 주석 — 클러스터를 켠 Registry만 쓴다). 같은 클러스터 안
     // 간선(가장 흔한 쓰기)은 이 계수만 바꾸고, 참조 추가는 대상 슬롯을 검증으로 이미 읽었으므로
     // 장부 칸을 따로 읽지 않는다(GcScaleExperiment.ko.md 14절). 공개 전 가입

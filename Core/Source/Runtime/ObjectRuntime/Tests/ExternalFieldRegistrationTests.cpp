@@ -256,14 +256,29 @@ TEST(ExternalField_RejectsInvalidTables) {
                   ErrorCode::InvalidArgument);
         }
 
-        // 객체 밖 필드가 있는 구체 클래스는 instance hook이 있어야 하고, 없는 클래스는 hook을
-        // 두지 않는다.
+        // 객체 밖 필드가 있는 구체 클래스는 instance hook이 있어야 하고, hook은 attach·release가
+        // 함께다(context만·한쪽만은 안 된다).
         {
             const RuntimeExternalFieldOps external = MakeExternal(intSlot);
             const RuntimeFieldOps ops = ExternalOps(CountId, external);
             CHECK(RegisterHost(types, scalar, {&ops, 1}, false).Error() ==
                   ErrorCode::InvalidArgument);
-            CHECK(RegisterHost(types, {}, {}, true).Error() == ErrorCode::InvalidArgument);
+            auto attachOnly = HostOps({}, false);
+            attachOnly.externalInstance.attach = &Attach;
+            CHECK(types.Register({HostType, 1, {}, {"Host", 4}}, Move(attachOnly)).Error() ==
+                  ErrorCode::InvalidArgument);
+            static const int marker = 0;
+            auto contextOnly = HostOps({}, false);
+            contextOnly.externalInstance.context = &marker;
+            CHECK(types.Register({HostType, 1, {}, {"Host", 4}}, Move(contextOnly)).Error() ==
+                  ErrorCode::InvalidArgument);
+        }
+
+        // 객체 밖 필드가 없는 클래스도 hook을 둘 수 있다(필드 없는 스크립트 클래스의 VM instance).
+        {
+            auto hooked = RegisterHost(types, {}, {}, true);
+            REQUIRE(hooked);
+            CHECK(types.Unregister(hooked.Value()));
         }
 
         CHECK(types.Stats().registeredTypes == 0);
