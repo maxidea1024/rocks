@@ -158,10 +158,11 @@ internal static partial class MetaTests
         // bitfield PROPERTY 규칙(리플렉션 B9m)은 MetaTests.Bitfields.cs가 본다.
         AddRejectGroup(context, "Meta.StaticAnnotatedField", [Declaration("ROCKS_PROPERTY() static inline rocks::int32 count = 0;")], "RMC200", "nonstatic");
         AddRejectGroup(context, "Meta.ManualTraceConflict", [Declaration(extra: "void Trace() noexcept {}")], "RMC2000", "Trace");
-        AddRejectGroup(context, "Meta.VirtualAndMultipleInheritance", [Declaration(bases: "public virtual rocks::Object"),
-            Declaration(bases: "public rocks::Object, public Other").Replace("namespace probe {", "namespace probe { struct Other {};", StringComparison.Ordinal)], "RMC2000", "nonvirtual");
+        AddRejectGroup(context, "Meta.VirtualAndMultipleInheritance", [Declaration(bases: "public virtual rocks::Object")], "RMC2000", "nonvirtual");
+        // 데이터 base 뒤 base는 구현 interface로 이름 해석한다(Docs/Design/InterfaceReflection.ko.md IR-D4) — 리플렉션하지 않은 뒤 base도 RMC2003이다.
         AddRejectGroup(context, "Meta.UnreflectedBaseAndReference", [
             Declaration(bases: "public Hidden").Replace("namespace probe {", "namespace probe { struct Hidden : rocks::Object {};", StringComparison.Ordinal),
+            Declaration(bases: "public rocks::Object, public Other").Replace("namespace probe {", "namespace probe { struct Other {};", StringComparison.Ordinal),
             Declaration("ROCKS_PROPERTY() rocks::ObjectRef<Hidden> next;")
                 .Replace("namespace probe {", "namespace probe { struct Hidden : rocks::Object {};", StringComparison.Ordinal),
             Declaration("ROCKS_PROPERTY() rocks::SoftObjectRef<Hidden> next;", extra: "explicit Value(rocks::Allocator& allocator) noexcept : next(allocator) {}")

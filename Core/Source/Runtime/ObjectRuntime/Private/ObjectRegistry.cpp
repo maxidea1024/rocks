@@ -315,32 +315,83 @@ Result<void*> AccessBorrow(ObjectRegistry* registry, ObjectHandle handle,
         return Result<void*>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (platform::CurrentThreadId() != registry->ownerThread_) {
-        return Result<void*>::Failure(ErrorCode::WrongThread);
+    if (auto caller = registry->CheckBorrowCaller(); !caller) {
+        return Result<void*>::Failure(caller.Error());
+    }
+
+    platform::LockGuard lock(registry->gate_);
+    auto slot = registry->BorrowSlotLocked(handle, nativeType);
+    if (!slot) {
+        return Result<void*>::Failure(slot.Error());
+    }
+
+    // 항상 Object 하위 객체 주소를 돌려준다. Borrow<T>::Get이 static_cast로 T*를 얻는다(파생 타입의
+    // 기반 T 하위 객체 위치는 C++ 변환만 정확히 안다).
+    return Result<void*>::Success(static_cast<void*>(slot.Value()->object));
+}
+
+Result<void*> AccessBorrowInterface(ObjectRegistry* registry, ObjectHandle handle,
+                                    const void* nativeType, TypeId interfaceType) noexcept {
+    if (!registry) {
+        return Result<void*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 검사는 AccessBorrow와 같다(스레드 → 문맥 → 생존·타입 → 접근 계수).
+    if (auto caller = registry->CheckBorrowCaller(); !caller) {
+        return Result<void*>::Failure(caller.Error());
+    }
+
+    // 같은 잠금 안에서 슬롯의 실제 타입 구현 표를 찾는다(Docs/Design/InterfaceReflection.ko.md
+    // IR-D6).
+    platform::LockGuard lock(registry->gate_);
+    auto slot = registry->BorrowSlotLocked(handle, nativeType);
+    if (!slot) {
+        return Result<void*>::Failure(slot.Error());
+    }
+
+    const InterfaceImplSchema* entry = slot.Value()->type.FindInterface(interfaceType);
+    if (entry == nullptr ||
+        (entry->flags & static_cast<uint32>(InterfaceImplFlags::ScriptImplemented)) != 0) {
+        return Result<void*>::Success(nullptr);
+    }
+
+    return Result<void*>::Success(reinterpret_cast<uint8*>(slot.Value()->object) +
+                                  entry->thisOffset);
+}
+
+} // namespace detail
+
+Result<void> ObjectRegistry::CheckBorrowCaller() const noexcept {
+    if (platform::CurrentThreadId() != ownerThread_) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
     // 명시된 문맥이 있으면 다른 World의 Borrow에서 포인터를 얻을 수 없다.
     // 문맥이 없을 때의 일반 조회와 다른 스레드의 Borrow 반환은 그대로 허용한다.
     auto current = ObjectAccessScope::Current();
-    if (current && !(current.Value().context == registry->context_)) {
-        return Result<void*>::Failure(ErrorCode::WrongContext);
+    if (current && !(current.Value().context == context_)) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    platform::LockGuard lock(registry->gate_);
-    auto* slot = registry->FindSlot(handle);
-    auto valid = registry->CheckLive(slot, nativeType);
+    return Result<void>::Success();
+}
+
+Result<ObjectRegistry::Slot*>
+ObjectRegistry::BorrowSlotLocked(ObjectHandle handle, const void* nativeType) const noexcept {
+    auto* slot = FindSlot(handle);
+    auto valid = CheckLive(slot, nativeType);
     if (!valid) {
-        return Result<void*>::Failure(valid.Error());
+        return Result<Slot*>::Failure(valid.Error());
     }
 
     if (slot->borrows == 0) {
-        return Result<void*>::Failure(ErrorCode::StaleHandle);
+        return Result<Slot*>::Failure(ErrorCode::StaleHandle);
     }
 
-    // 항상 Object 하위 객체 주소를 돌려준다. Borrow<T>::Get이 static_cast로 T*를 얻는다(파생 타입의
-    // 기반 T 하위 객체 위치는 C++ 변환만 정확히 안다).
-    return Result<void*>::Success(static_cast<void*>(slot->object));
+    return Result<Slot*>::Success(slot);
 }
+
+namespace detail {
 
 Result<ObjectLifecycle> InspectBorrow(ObjectRegistry* registry, ObjectHandle handle) noexcept {
     if (!registry) {

@@ -38,8 +38,10 @@ bool SameBusHandle(AudioBusHandle a, AudioBusHandle b) noexcept {
     return a.index == b.index && a.generation == b.generation;
 }
 
-// source를 stereo로 바꾼다(UE FMixerSubmix::DownmixBuffer — Get2DChannelMap).
-void DownmixToStereo(const PlanarConstView& source, const PlanarView& target) noexcept {
+// layout 배치의 source를 stereo로 바꾼다(UE FMixerSubmix::DownmixBuffer — Get2DChannelMap). 표의
+// 열은 칸의 위치로 고른다(3.50.2절 — Quad의 SL·SR은 칸 2·3이다).
+void DownmixToStereo(ChannelLayout layout, const PlanarConstView& source,
+                     const PlanarView& target) noexcept {
     const uint32 frames = target.frameCount;
     if (source.channelCount == 1) {
         for (uint32 frame = 0; frame < frames; ++frame) {
@@ -56,7 +58,8 @@ void DownmixToStereo(const PlanarConstView& source, const PlanarView& target) no
         for (uint32 frame = 0; frame < frames; ++frame) {
             float sum = 0.0f;
             for (uint32 input = 0; input < source.channelCount; ++input) {
-                sum += source.channels[input][frame] * ToStereoMatrix[output][input];
+                const uint32 column = static_cast<uint32>(ChannelAt(layout, input));
+                sum += source.channels[input][frame] * ToStereoMatrix[output][column];
             }
 
             destination[frame] = sum;
@@ -589,7 +592,7 @@ PlanarConstView AudioMixer::RunChain(const PlanChain& chain, const BusPlan& plan
             // 효과가 원하는 채널로 바꾼다(UE — 지금은 리버브의 stereo뿐이다).
             ROCKS_ASSERT(wanted == StereoChannels);
             const PlanarView downmixed = effectDownmix_.View(frames);
-            DownmixToStereo(current, downmixed);
+            DownmixToStereo(config_.layout, current, downmixed);
             input = downmixed;
         }
 

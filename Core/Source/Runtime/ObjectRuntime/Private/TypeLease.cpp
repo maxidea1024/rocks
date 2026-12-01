@@ -638,6 +638,19 @@ bool TypeLease::RecordObjectOffset(usize offset) const noexcept {
     if (platform::AtomicCompareExchangeStrong<platform::MemoryOrder::Relaxed,
                                               platform::MemoryOrder::Relaxed>(slot, expected,
                                                                               offset)) {
+        // 첫 객체에서 interface 하위 객체의 시작이 저장소 안에 있는지 확인한다(Docs/Design/
+        // InterfaceReflection.ko.md IR-D5 — 등록은 Object 위치를 몰라 느슨하게만 본다). 끝은 보지
+        // 않는다(interface 레코드에 다형 여부가 없다). 객체를 만들지 않는 Abstract 타입은 보지
+        // 않는다. 어긋나면 생성 코드의 offset 계산이 잘못된 계약 위반이다.
+        const auto* record = static_cast<TypeRegistry::Record*>(record_);
+        const int64 size = static_cast<int64>(record->ops.size);
+        for (const InterfaceImplSchema& entry : record->schema.interfaces) {
+            const int64 position = static_cast<int64>(offset) + entry.thisOffset;
+            if (position < 0 || position >= size) {
+                platform::Fatal("Interface subobject offset lies outside the object storage");
+            }
+        }
+
         return true;
     }
 
@@ -657,6 +670,26 @@ bool TypeLease::IsA(TypeId expected) const noexcept {
     }
 
     return false;
+}
+
+const InterfaceImplSchema* TypeLease::FindInterface(TypeId interfaceType) const& noexcept {
+    if (!record_) {
+        platform::Fatal("TypeLease::FindInterface called on empty lease");
+    }
+
+    // 클래스가 아닌 레코드의 구현 표는 등록이 비워 둔다(RegisterStruct·RegisterInterface 거부).
+    for (const InterfaceImplSchema& entry :
+         static_cast<TypeRegistry::Record*>(record_)->schema.interfaces) {
+        if (entry.interfaceType == interfaceType) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+bool TypeLease::Implements(TypeId interfaceType) const noexcept {
+    return FindInterface(interfaceType) != nullptr;
 }
 
 bool TypeLease::IsNativeA(const void* nativeType) const noexcept {

@@ -110,6 +110,16 @@ public:
         return Span<const SourceCue>(cues_.Data(), cues_.Size());
     }
 
+    // WAVE_FORMAT_EXTENSIBLE 채널 마스크다(0이면 없음 — 임포터가 채널 위치를 정할 때 쓴다,
+    // 3.50.5절).
+    uint32 ChannelMask() const noexcept {
+        return channelMask_;
+    }
+
+    void SetChannelMask(uint32 mask) noexcept {
+        channelMask_ = mask;
+    }
+
     // 건너뛴 모르는 chunk 수다(임포터의 IgnoredSourceChunks 경고).
     uint32 IgnoredChunks() const noexcept {
         return ignoredChunks_;
@@ -144,6 +154,7 @@ private:
     SourceSampleFormat sampleFormat_ = SourceSampleFormat::Int16;
     SourceCodec codec_ = SourceCodec::Pcm;
     uint32 ignoredChunks_ = 0;
+    uint32 channelMask_ = 0;
 };
 
 // RIFF/RIFX WAVE를 디코드한다(3.25.2절). out은 먼저 비우고, 실패하면 다시 비운다.

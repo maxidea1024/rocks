@@ -642,7 +642,8 @@ internal sealed partial class ClangAstParser
             }
         }
 
-        // base 답을 모델에 옮긴다: 클래스는 첫(유일한) base, struct는 순서대로 StructBaseSpellings다.
+        // base 답을 모델에 옮긴다: 클래스는 첫 base가 데이터 base이고 뒤 base는 순서대로 InterfaceBaseSpellings다(Docs/Design/
+        // InterfaceReflection.ko.md IR-D4 — 같은 base 질문의 답이라 새 탐침이 아니다), struct는 순서대로 StructBaseSpellings다.
         void ApplyBase(ClassModel model, int index, string answer)
         {
             if (model.IsStruct)
@@ -655,6 +656,10 @@ internal sealed partial class ClangAstParser
             else if (index == 0)
             {
                 model.Base = answer;
+            }
+            else if (index - 1 < model.InterfaceBaseSpellings.Count)
+            {
+                model.InterfaceBaseSpellings[index - 1] = answer;
             }
         }
 

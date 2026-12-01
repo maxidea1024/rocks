@@ -158,7 +158,9 @@ public:
 
 ### 리플렉션 interface(`ROCKS_INTERFACE`)
 
-`class`/`struct` 정의 바로 앞에 둔다([Interface 리플렉션](../Design/InterfaceReflection.ko.md) IF1a, UE `UINTERFACE` 대응). interface는 비정적 데이터 멤버가 없고(가상 함수와 비가상 inline 함수만), base는 다른 `ROCKS_INTERFACE` 하나까지(public 비가상)이며, 직접 선언한 소멸자는 protected 비가상이고 가상 함수가 있으면 그 소멸자를 선언해야 한다. `ROCKS_GENERATED_BODY()`를 둔다. 지정자는 `Name="…"`(타입 도구 이름 — 클래스·struct와 한 이름 공간), `NativeOnly`(Sparks 클래스가 구현할 수 없다 — 리플렉션하지 않은 순수 가상이 있으면 필수), `EditorOnly`다. `NativeOnly`·`EditorOnly`는 base interface에서 상속된다. 생성 코드는 `GeneratedType<I>::Register`(`TypeRegistry::RegisterInterface` — 레코드 종류 `TypeKind::Interface`, `AcquireValueType`로 연다)와 데이터 멤버 없음 `static_assert`(`sizeof(I) == (IsPolymorphicV<I> ? sizeof(void*) : 1)`)다. descriptor는 schema 12의 `kind: "interface"` 항목이다. interface의 `ROCKS_FUNCTION`(IF1c)과 클래스의 interface 구현(IF1b)은 뒤 단계다.
+`class`/`struct` 정의 바로 앞에 둔다([Interface 리플렉션](../Design/InterfaceReflection.ko.md) IF1a, UE `UINTERFACE` 대응). interface는 비정적 데이터 멤버가 없고(가상 함수와 비가상 inline 함수만), base는 다른 `ROCKS_INTERFACE` 하나까지(public 비가상)이며, 직접 선언한 소멸자는 protected 비가상이고 가상 함수가 있으면 그 소멸자를 선언해야 한다. `ROCKS_GENERATED_BODY()`를 둔다. 지정자는 `Name="…"`(타입 도구 이름 — 클래스·struct와 한 이름 공간), `NativeOnly`(Sparks 클래스가 구현할 수 없다 — 리플렉션하지 않은 순수 가상이 있으면 필수), `EditorOnly`다. `NativeOnly`·`EditorOnly`는 base interface에서 상속된다. 생성 코드는 `GeneratedType<I>::Register`(`TypeRegistry::RegisterInterface` — 레코드 종류 `TypeKind::Interface`, `AcquireValueType`로 연다)와 데이터 멤버 없음 `static_assert`(`sizeof(I) == (IsPolymorphicV<I> ? sizeof(void*) : 1)`)다. descriptor는 schema 12부터의 `kind: "interface"` 항목이다. interface의 `ROCKS_FUNCTION`은 IF1c다.
+
+클래스는 데이터 base(첫 base) 뒤에 구현할 interface를 public 비가상 base로 여럿 둔다(IF1b — `class C : public Base, public IFoo, public IBar`). 생성 코드는 interface 구현 표(`TypeSchema::interfaces` — 펼친 표: base 클래스 표 뒤에 자기 interface마다 조상 interface를 뿌리부터, 상한 `MaxClassInterfaces` 64)를 `Schema()`의 정적 배열로 두고 각 항목의 `thisOffset`을 등록 때 `detail::InterfaceThisOffset<C, I>()`(Object 하위 객체에서 interface 하위 객체까지 — 음수 가능)로 계산한다. interface를 구현하고 `ROCKS_CLASS(Abstract)`가 아닌 클래스는 생성 `static_assert(!IsAbstractV<C>)`(RMC3310)로 누락 구현을 막는다. 객체 포인터 cast는 `ObjectCast<I>(Borrow)`(`Object/Interface.h` — 미구현은 Success(nullptr))다. descriptor schema 13의 클래스 항목 `interfaces`가 펼친 표의 interface 이름이다. public 클래스는 private interface를 구현할 수 없다(RMC2006). 같은 interface를 두 번 구현하면(목록 중복·base 클래스가 구현·interface 상속으로 포함) C++ 하위 객체가 둘이라 clang 앞단은 `-Winaccessible-base`로 먼저 거부한다(RMC3000 — RMC3308은 헤더 파서 앞단의 같은 판정).
 
 | 코드 | 원인 |
 |---|---|
@@ -166,8 +168,12 @@ public:
 | RMC3302 | interface의 데이터 멤버(일반·`ROCKS_PROPERTY`·`ROCKS_NATIVE` — 생성 `static_assert`도 같은 코드) |
 | RMC3303 | interface의 `ROCKS_FUNCTION`(IF1c가 받는다) |
 | RMC3304 | 리플렉션하지 않은 순수 가상이 있는데 `NativeOnly`가 아님 |
-| RMC3305 | interface를 클래스·struct의 데이터 base나 참조 대상으로 씀(구현 base 목록은 IF1b) |
+| RMC3305 | interface를 클래스·struct의 데이터 base(첫 base)나 참조 대상으로 씀 |
 | RMC3306 | interface 소멸자가 protected 비가상이 아님, 가상 함수가 있는데 소멸자 선언이 없음 |
+| RMC3307 | 클래스의 둘째 이후 base가 public 비가상이 아님, 리플렉션 interface가 아님(리플렉션하지 않은 이름은 RMC2003), 펼친 구현 표 상한 초과 |
+| RMC3308 | 같은 interface를 두 번 구현(헤더 파서 앞단 — clang 앞단은 RMC3000 `-Winaccessible-base`가 먼저) |
+| RMC3309 | EditorOnly가 아닌 클래스가 EditorOnly interface를 구현 |
+| RMC3310 | interface를 구현하는 `Abstract` 아닌 클래스가 추상(interface 누락 구현·남은 순수 가상 — 생성 `static_assert`, 메타 컴파일러의 생성 코드 검증 RMC3000 안에 나온다) |
 
 ### 리플렉션 함수(`ROCKS_FUNCTION`)
 

@@ -22,9 +22,11 @@ struct SpeakerPosition {
 };
 
 // 레이아웃마다 방위각 오름차순 스피커 표다(UE
-// InitializeChannelAzimuthMap·DeviceChannelAzimuthPositions). 색인은 AudioFormat.h 내부 순서(FL 0,
-// FR 1, FC 2, LFE 3, SL 4, SR 5, BL 6, BR 7)다.
+// InitializeChannelAzimuthMap·DeviceChannelAzimuthPositions·GetDefaultPositionMap). 색인은 그
+// 레이아웃의 칸 번호다(AudioFormat.h ChannelAt — Quad는 FL 0, FR 1, SL 2, SR 3, 5.1·7.1은 FL 0, FR
+// 1, FC 2, LFE 3, SL 4, SR 5, BL 6, BR 7).
 constexpr SpeakerPosition StereoSpeakers[] = {{1, 90.0f}, {0, 270.0f}};
+constexpr SpeakerPosition QuadSpeakers[] = {{1, 30.0f}, {3, 110.0f}, {2, 250.0f}, {0, 330.0f}};
 constexpr SpeakerPosition Surround51Speakers[] = {
     {1, 30.0f}, {5, 110.0f}, {4, 250.0f}, {0, 330.0f}};
 constexpr SpeakerPosition Surround71Speakers[] = {{1, 30.0f},  {5, 110.0f}, {7, 150.0f},
@@ -34,6 +36,8 @@ Span<const SpeakerPosition> SpeakersOf(ChannelLayout layout) noexcept {
     switch (layout) {
     case ChannelLayout::Stereo:
         return Span<const SpeakerPosition>(StereoSpeakers);
+    case ChannelLayout::Quad:
+        return Span<const SpeakerPosition>(QuadSpeakers);
     case ChannelLayout::Surround51:
         return Span<const SpeakerPosition>(Surround51Speakers);
     case ChannelLayout::Surround71:
@@ -101,10 +105,11 @@ Result<void> ComputeOmniGains(ChannelLayout layout, AudioOmniMode mode, uint32 s
 
     const bool mono = sourceChannels == 1;
     const bool left = sourceChannel == 0;
-    // 측면(5.1)·후면(7.1) 채널을 쓰는 Surround2D다(UE는 6·8채널 출력만 — 스테레오 출력은 앞만).
+    // 측면(5.1)·후면(7.1) 채널을 쓰는 Surround2D다(UE는 6·8채널 출력만 — 스테레오·Quad 출력은
+    // 앞만).
     const bool surround = mode == AudioOmniMode::Surround2D;
-    const bool backs = channels == ChannelCount(ChannelLayout::Surround71);
-    const bool sides = channels == ChannelCount(ChannelLayout::Surround51);
+    const bool backs = layout == ChannelLayout::Surround71;
+    const bool sides = layout == ChannelLayout::Surround51;
     const float monoGain = MonoUpmixLinearGain;
     for (uint32 index = 0; index < channels; ++index) {
         const AudioChannel channel = ChannelAt(layout, index);
@@ -214,15 +219,18 @@ Result<void> ComputeCenterChannelOnlyGains(ChannelLayout layout, Span<float> out
         return Result<void>::Success();
     }
 
-    if (layout == ChannelLayout::Stereo) {
-        const float equalPower = 1.0f / PlatformMath::Sqrt(2.0f);
-        out[0] = equalPower;
-        out[1] = equalPower;
-        return Result<void>::Success();
-    }
-
+    // center가 없는 레이아웃(Stereo·Quad)은 앞 두 칸에 equal power로 나눈다.
+    const bool center = HasChannel(layout, AudioChannel::FrontCenter);
+    const float equalPower = 1.0f / PlatformMath::Sqrt(2.0f);
     for (uint32 index = 0; index < channels; ++index) {
-        out[index] = ChannelAt(layout, index) == AudioChannel::FrontCenter ? 1.0f : 0.0f;
+        const AudioChannel channel = ChannelAt(layout, index);
+        if (center) {
+            out[index] = channel == AudioChannel::FrontCenter ? 1.0f : 0.0f;
+        } else {
+            out[index] = channel == AudioChannel::FrontLeft || channel == AudioChannel::FrontRight
+                             ? equalPower
+                             : 0.0f;
+        }
     }
 
     return Result<void>::Success();
