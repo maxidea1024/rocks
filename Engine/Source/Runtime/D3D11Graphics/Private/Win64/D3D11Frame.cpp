@@ -93,6 +93,7 @@ void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noe
 
     stencilReference_ = 0;
     inputsDirty_ = false;
+    targetsUnbound_ = false;
     ID3D11DeviceContext* context = deferred_.Get();
     context->OMSetRenderTargets(target_.colorCount, target_.rtvs, target_.dsv);
     for (uint32 index = 0; index < target_.colorCount; ++index) {

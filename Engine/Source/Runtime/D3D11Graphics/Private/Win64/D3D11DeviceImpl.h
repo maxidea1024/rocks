@@ -688,6 +688,9 @@ private:
     // dispatch가 UAV를 묶어 런타임이 입력 binding(정점·index·SRV)을 풀었을 수 있다. 다음 그리기가
     // 정점·index 버퍼를 다시 묶는다.
     bool inputsDirty_ = false;
+    // dispatch가 OM attachment를 풀었다(다음 그리기가 target_으로 다시 묶는다 — 같은 기록의
+    // attachment를 compute가 SRV·UAV로 읽을 때 런타임이 그 view를 null로 바꾸는 hazard를 없앤다).
+    bool targetsUnbound_ = false;
     uint64 ignoredDraws_ = 0;
     // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;
