@@ -165,6 +165,10 @@ struct TargetProfile {
     ROCKS_PROPERTY() bool textureNorm16Supported = true;
     // 오디오 쿠킹 재정의다(JSON은 칸별 병합 — 프로젝트 파일이 칸 하나만 덮는다).
     ROCKS_PROPERTY() AudioCookOverrides audioCook;
+    // 머티리얼 하나의 셰이더 job 수 경고·오류 상한이다(Docs/Design/MaterialSystem 8.5절·12.8절
+    // MS3e, MAS13 — 넘으면 MaterialShaderJobsOverLimit 경고·오류, 0이면 끔).
+    ROCKS_PROPERTY() uint32 materialShaderJobWarning = 0;
+    ROCKS_PROPERTY() uint32 materialShaderJobError = 0;
 };
 
 // group의 그룹 값이다(표에 없으면 기본값).

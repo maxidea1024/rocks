@@ -495,20 +495,25 @@ public:
                            AssetDuplicateResult& result, Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr) noexcept;
 
-    // 별칭 표다(처음 부를 때 packages.files에서 읽는다 — 7.1절 17 A2e1, 실패하면 다음 호출이 다시
-    // 읽는다). 오류(failure 진단): Initialize 전 InvalidArgument, AssetAliasTable::Load의 오류.
-    Result<AssetAliasTable*> Aliases(AssetDiagnostic* failure = nullptr) noexcept;
+    // mount의 별칭 표다(처음 부를 때 packages.files에서 읽는다 — 7.1절 17 A2e1, 실패하면 다음
+    // 호출이 다시 읽는다). `/Game`은 프로젝트 Config, `/Engine`은 엔진 Config의
+    // 표다(Docs/Design/AssetSystem 4.7절 5 "EC1b 구현 세부" 3). 오류(failure 진단): Initialize 전
+    // InvalidArgument, AssetAliasTable::Load의 오류.
+    Result<AssetAliasTable*> Aliases(AssetMount mount, AssetDiagnostic* failure = nullptr) noexcept;
 
-    // asset-alias-remove <옛 path>: 그 경로 키의 별칭을 지워 쓴다. notDurable은 교체 뒤 동기화를
-    // 확인하지 못했는지다. 오류(failure 진단): Aliases의 오류, 경로 규칙 위반 InvalidPath /
-    // InvalidArgument, 별칭이 없으면 NotFound(진단 None), AssetAliasTable::Write의 오류.
+    // asset-alias-remove <옛 path>: 그 경로 마운트의 표에서 그 경로 키의 별칭을 지워
+    // 쓴다(`/Engine`은 엔진 쓰기 잠금 아래). notDurable은 교체 뒤 동기화를 확인하지 못했는지다.
+    // 오류(failure 진단): Aliases의 오류, 경로 규칙 위반 InvalidPath / InvalidArgument, 별칭이
+    // 없으면 NotFound(진단 None), AssetAliasTable::Write의 오류.
     Result<void> AliasRemove(const AssetDatabaseLock& lock, StringView path, bool& notDurable,
                              AssetDiagnostic* failure = nullptr) noexcept;
 
-    // asset-alias-prune: 지금 시각(config.clock)으로 만료 항목 가운데 Config 텍스트에서 쓰이지 않은
-    // 것을 지운다(AssetAliasTable::Prune). 오류: Aliases의 오류, Prune의 오류.
+    // asset-alias-prune: 지금 시각(config.clock)으로 mount 표의 만료 항목 가운데 그 표 Config
+    // 텍스트에서 쓰이지 않은 것을 지운다(AssetAliasTable::Prune — 기본 `/Game`, `/Engine`은 엔진
+    // 쓰기 잠금 아래, 4.7절 5). 오류: Aliases의 오류, 엔진 잠금 Busy, Prune의 오류.
     Result<void> AliasPrune(const AssetDatabaseLock& lock, AssetAliasPruneReport& report,
-                            AssetDiagnostic* failure = nullptr) noexcept;
+                            AssetDiagnostic* failure = nullptr,
+                            AssetMount mount = AssetMount::Game) noexcept;
 
 private:
     // path의 별칭 대상 id다(경고 AliasResolved — 별칭 표 읽기 실패는 failure 진단). 오류: 별칭이
@@ -566,6 +571,7 @@ private:
     platform::FileSystem* cacheFiles_;
     bool useCache_;
     AssetAliasTable aliases_;
+    AssetAliasTable engineAliases_;
     AliasLookup aliasLookup_;
     SystemAssetClock systemClock_;
     AssetClock* clock_;

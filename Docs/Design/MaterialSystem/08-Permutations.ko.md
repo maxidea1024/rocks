@@ -65,7 +65,7 @@ UE는 에디터에서 사용 플래그를 자동으로 켜고 패키지를 dirty
 - **품질 수준.** 쿠킹 품질 목록은 프로필이 정한다(기본은 하나). 그래프에 Quality Switch가 없거나 그 수준의 입력이 기본 입력과 같으면 그 수준은 기본 번역을 공유한다(UE와 같은 판정, `RE/Private/Materials/MaterialCachedData.cpp:625–637`). 공유는 결과로 정한다: 번역 키에는 품질이 늘 들어가고, 품질 칸을 읽지 않은 번역(`consultedTarget`)은 같은 실행에서 다른 수준이 재사용하며, 결과가 같으면 셰이더 집합 id가 같아 artifact·셰이더가 하나다(12.8절).
 - **static 변형 공유.** (루트 머티리얼, 사슬 전체를 합쳐 정규화한 static 값, 합친 기본 속성 override)가 같으면 같은 변형이다. 중간 인스턴스가 달라도 이 셋이 같으면 번역 키가 같다(12.2절). 번역 결과가 같은 서로 다른 조합은 셰이더 집합 id가 같아(8.6절) 셰이더를 한 번만 담는다.
 - **dynamic 파라미터는 퍼뮤테이션을 만들지 않는다**(계획 14.1절). Dynamic Bool 파라미터는 셰이더 분기로 낸다. UE도 static bool의 `DynamicBranch`를 uniform 분기로 컴파일한다(`RE/Public/Materials/MaterialExpressionStaticBoolParameter.h:22, 31–32`, `RE/Private/Materials/HLSLMaterialTranslator.cpp:8925–8945`).
-- **보고.** 쿠커는 머티리얼마다 축별 수와 job 수, 프로필 전체 합계, 이전 쿠킹 대비 증감을 보고한다(계획 14.1절 "증가량을 cooker가 보고"). 머티리얼당 job 수가 프로젝트 설정 상한을 넘으면 경고, 프로필 상한을 넘으면 쿠킹 오류(설정으로 끌 수 있음)다.
+- **보고.** 쿠커는 머티리얼마다 축별 수와 job 수, 프로필 전체 합계를 보고한다(계획 14.1절 "증가량을 cooker가 보고" — 이전 쿠킹 대비 증감은 두 쿠킹 보고서의 stat 비교로 본다, 12.8절 MS3e). 머티리얼당 job 수가 프로필의 경고 상한(`materialShaderJobWarning`)을 넘으면 경고, 오류 상한(`materialShaderJobError`)을 넘으면 쿠킹 오류다(둘 다 0이면 꺼짐 — 프로젝트 프로필 파일이 칸별로 덮으므로 프로젝트 설정이기도 하다, 개정 54).
 - **편집 중.** 에디터 미리보기는 호스트 형식 하나·정점 입력 하나·미리보기 pass만 컴파일한다(11.4절).
 
 ### 8.6 조회 키

@@ -15,6 +15,20 @@ namespace {
 // plan word의 버퍼 색인 mask다.
 constexpr uint64 BusPlanBufferMask = (uint64{1} << mixer_internal::PlanWordBufferBits) - 1;
 
+// 버스 출력이 무음인지다(모든 표본 |y| ≤ 1e−8 — UE IsAudioBufferSilent, 3.47.6절).
+bool IsBusOutputSilent(const PlanarView& view) noexcept {
+    for (uint32 channel = 0; channel < view.channelCount; ++channel) {
+        const float* samples = view.channels[channel];
+        for (uint32 frame = 0; frame < view.frameCount; ++frame) {
+            if (math::Abs(samples[frame]) > BusSilenceThreshold) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // plan 게시 scratch에서 links에 없는 칸이다.
 constexpr uint32 BusNoLink = NumericLimits<uint32>::Max();
 
@@ -251,7 +265,8 @@ uint64 AudioMixer::AdoptedPlanSerial() const noexcept {
     return AtomicLoad<MemoryOrder::Acquire>(&adoptedPlanSerial_);
 }
 
-Result<void> AudioMixer::PublishBusPlan(Span<const AudioBusLink> links) noexcept {
+Result<void> AudioMixer::PublishBusPlan(Span<const AudioBusLink> links,
+                                        const AudioBusEffects& masterEffects) noexcept {
     const uint32 slots = static_cast<uint32>(controlBuses_.Size());
     if (links.Size() >= slots) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -278,9 +293,9 @@ Result<void> AudioMixer::PublishBusPlan(Span<const AudioBusLink> links) noexcept
         planLinkOf_[link.bus.index] = index;
     }
 
-    // 부모 검사와 깊이(Master까지 단계 수). 단계가 links 수를 넘으면 순환이다.
+    // 부모 검사(Master까지 단계 수가 links 수를 넘으면 순환이다 — SortPlan이 부모 칸을 안전하게
+    // 읽게 먼저 본다).
     const uint32 count = static_cast<uint32>(links.Size());
-    uint32 maxDepth = 0;
     for (uint32 index = 0; index < count; ++index) {
         uint32 depth = 0;
         AudioBusHandle parent = links[index].parent;
@@ -294,9 +309,17 @@ Result<void> AudioMixer::PublishBusPlan(Span<const AudioBusLink> links) noexcept
             parent = links[planLinkOf_[parent.index]].parent;
             ++depth;
         }
+    }
 
-        planDepth_[links[index].bus.index] = depth + 1;
-        maxDepth = depth + 1 > maxDepth ? depth + 1 : maxDepth;
+    // 효과 검사(3.47.6절)와 처리 순서(자식 → 부모·key 버스 → 사용 버스 위상 정렬). 순서는 아래에서
+    // 고른 plan 버퍼에 쓴다(실패는 버퍼를 건드리기 전이다 — 순서 scratch는 planOrder_다).
+    if (auto effects = ValidatePlanEffects(links, masterEffects); !effects) {
+        return effects;
+    }
+
+    auto sorted = SortPlan(links, masterEffects, planOrder_.Data());
+    if (!sorted) {
+        return Result<void>::Failure(sorted.Error());
     }
 
     // 미채택 plan 수와 빈 버퍼(RT가 채택한 것보다 오래된 일련번호).
@@ -328,20 +351,16 @@ Result<void> AudioMixer::PublishBusPlan(Span<const AudioBusLink> links) noexcept
         plan.initial[link.bus.index] = link.initialParams;
     }
 
-    // 깊은 칸(자식)부터 처리하고 Master가 마지막이다.
-    uint32 written = 0;
-    for (uint32 depth = maxDepth; depth > 0; --depth) {
-        for (const AudioBusLink& link : links) {
-            if (planDepth_[link.bus.index] == depth) {
-                plan.order[written++] = link.bus.index;
-            }
-        }
+    // 위상 정렬 순서다(자식·key 버스 먼저, Master 마지막).
+    for (uint32 position = 0; position < sorted.Value(); ++position) {
+        plan.order[position] = planOrder_[position];
     }
 
-    plan.order[written++] = MasterBusIndex;
-    plan.orderCount = written;
+    plan.orderCount = sorted.Value();
+    WritePlanEffects(plan, links, masterEffects);
     const uint64 serial = ++publishedPlanSerial_;
     plan.serial = serial;
+    MarkPlanEffects(links, masterEffects, serial);
     for (uint32 slot = MasterBusIndex + 1; slot < slots; ++slot) {
         ControlBus& bus = controlBuses_[slot];
         const bool inPlan = planLinkOf_[slot] != BusNoLink;
@@ -691,6 +710,7 @@ void AudioMixer::AdoptPlan() noexcept {
     for (uint32 slot = 0; slot < rtBuses_.Size(); ++slot) {
         RtBus& bus = rtBuses_[slot];
         const uint32 generation = plan.generation[slot];
+        bus.adoptedFresh = generation != bus.generation && generation != 0;
         if (generation != bus.generation) {
             // 새 generation은 plan의 첫 값으로 ramp 없이 시작한다(3.45.4절).
             bus.generation = generation;
@@ -708,6 +728,8 @@ void AudioMixer::AdoptPlan() noexcept {
     }
 
     counters_.activeBuses = active;
+    // 체인 fade를 id로 잇는다(fresh 칸은 새로 — 3.47.6절).
+    AdoptPlanEffects(plan);
     AtomicStore<MemoryOrder::Release>(&adoptedPlanSerial_, serial);
 }
 
@@ -775,14 +797,30 @@ void AudioMixer::ProcessBusSeqlocks() noexcept {
 void AudioMixer::ProcessBuses() noexcept {
     const BusPlan& plan = plans_[rtPlan_];
     const uint32 frames = config_.blockFrames;
+    // key 버퍼를 비운다(건너뛴 key 버스의 key는 0이다 — 3.47.6절).
+    for (uint32 buffer = 0; buffer < plan.keyBufferCount; ++buffer) {
+        keyBuffers_[buffer].Clear();
+    }
+
+    uint64 disabled = 0;
     for (uint32 position = 0; position < plan.orderCount; ++position) {
         const uint32 slot = plan.order[position];
         RtBus& bus = rtBuses_[slot];
-        if (!bus.touched) {
-            // 입력이 없으면 출력도 0이다. ramp만 한 블록 진행한다(자동 비활성 꼬리는 AU7g).
+        const bool hasEffects = plan.chainCount[slot] > 0;
+        // 입력이 없으면: 효과가 없는 버스는 출력 0이다. 효과 버스는 무음이 autoDisableFrames를 넘을
+        // 때까지 꼬리를 낸다(UE bAutoDisable — 3.47.6절). 건너뛰면 ramp만 한 블록 진행한다.
+        if (!bus.touched && (!hasEffects || (plan.autoDisable[slot] != 0 &&
+                                             bus.silentFrames >= plan.autoDisableFrames[slot]))) {
             bus.output.Advance(frames);
             bus.wet.Advance(frames);
             bus.dry.Advance(frames);
+            for (RtChain& chain : bus.chains) {
+                chain.fade.Advance(frames);
+            }
+
+            bus.silentFrames += frames;
+            disabled += hasEffects ? 1u : 0u;
+            PublishBusTail(slot, plan, bus);
             continue;
         }
 
@@ -799,19 +837,35 @@ void AudioMixer::ProcessBuses() noexcept {
             bus.dry.Advance(frames);
         }
 
-        // wet 경로는 효과 체인(AU7g)이 생기기 전에는 입력 그대로이고 wet gain을 걸지 않는다(UE).
-        bus.wet.Advance(frames);
+        // wet 경로: 체인이 있으면 효과 출력에 wet을 건다. 체인이 없으면 입력 그대로이고 wet을 걸지
+        // 않는다(UE — 3.45.3·3.47.6절).
+        if (hasEffects) {
+            RunBusEffects(slot, plan, bus, input);
+        } else {
+            bus.wet.Advance(frames);
+        }
+
         if (dryActive) {
             MixAdd(input, dry, 1.0f);
         }
 
         bus.output.Apply(input);
+        // 처리한 칸은 다음 블록에 비운다(입력이 없던 꼬리 버스도 출력이 남는다).
+        bus.touched = true;
+        if (plan.keyBuffer[slot] != NumericLimits<uint32>::Max()) {
+            CopyView(keyBuffers_[plan.keyBuffer[slot]].View(frames), input);
+        }
+
+        bus.silentFrames = IsBusOutputSilent(input) ? bus.silentFrames + frames : 0;
+        PublishBusTail(slot, plan, bus);
         if (slot != MasterBusIndex) {
             const uint32 parent = plan.parent[slot];
             MixAdd(BusInput(parent), input, 1.0f);
             rtBuses_[parent].touched = true;
         }
     }
+
+    counters_.disabledBuses = disabled;
 }
 
 } // namespace rocks::audio

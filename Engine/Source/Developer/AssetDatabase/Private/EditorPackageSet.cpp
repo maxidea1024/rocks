@@ -1388,6 +1388,27 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
     return Out::Success(handle);
 }
 
+Result<void> EditorPackageSet::BeginEngineWrite() noexcept {
+    const ProjectLayout& layout = *config_.layout;
+    const bool engineOnly = layout.Root() == layout.EngineDirectory();
+    if (engineWriteDepth_ == 0 && !engineOnly && !layout.EngineDirectory().IsEmpty()) {
+        if (auto held = engineLock_.AcquireEngine(layout, config_.engineWriteWaitMilliseconds);
+            !held) {
+            return held;
+        }
+    }
+
+    ++engineWriteDepth_;
+    return Result<void>::Success();
+}
+
+void EditorPackageSet::EndEngineWrite() noexcept {
+    ROCKS_ASSERT(engineWriteDepth_ > 0);
+    if (--engineWriteDepth_ == 0) {
+        engineLock_.Release();
+    }
+}
+
 Result<void> EditorPackageSet::MarkDirty(AssetId id) noexcept {
     const usize at = LowerBound(id);
     if (at == open_.Size() || !(open_[at].id == id)) {
@@ -1428,6 +1449,13 @@ Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
     }
 
     EditorPackageInfo& info = open_[at];
+    // `/Engine` 저장은 기존 파일 대조(지문)부터 엔진 쓰기 잠금 아래에서 한다(다른 프로젝트의 저장을
+    // 덮지 않게 — 4.7절 5 "EC1b 구현 세부" 1).
+    EditorEngineWrite engineWrite(*this);
+    if (auto begun = engineWrite.Begin(info.mount); !begun) {
+        return fail(AssetDiagnosticCode::None, begun.Error());
+    }
+
     SavePlan plan(*allocator_);
     AssetDiagnostic diagnostic;
     if (auto planned = PlanSave(info, options, plan, diagnostic); !planned) {
@@ -1499,6 +1527,12 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
         if (path.Value().Key() == target.Key()) {
             return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists, other.id);
         }
+    }
+
+    // `/Engine` 대상은 대상 판정부터 엔진 쓰기 잠금 아래에서 한다(4.7절 5).
+    EditorEngineWrite engineWrite(*this);
+    if (auto begun = engineWrite.Begin(target.GetMount()); !begun) {
+        return fail(AssetDiagnosticCode::None, begun.Error());
     }
 
     SavePlan plan(allocator);
@@ -2333,6 +2367,12 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         return Result<void>::Failure(error);
     };
 
+    // `/Engine` 대상은 엔진 쓰기 잠금 아래에서 쓴다(4.7절 5 "EC1b 구현 세부" 1).
+    EditorEngineWrite engineWrite(*this);
+    if (auto begun = engineWrite.Begin(plan.mount); !begun) {
+        return fail(AssetDiagnosticCode::None, begun.Error());
+    }
+
     // 경고 자리(미해결 null 저장 + NotDurable + 고아 정리 하나)를 먼저 잡는다(교체 뒤에 실패하지
     // 않게 — 고아 정리는 실패를 경고 하나로 모은다).
     if (warnings != nullptr) {
@@ -2455,6 +2495,36 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         }
 
         reread = Move(read.Value());
+    }
+
+    // `/Engine` 패키지는 `/Game` 객체를 참조하지 않는다(4.7절 5 "EC1b 구현 세부" 4 — 반대 방향은
+    // 정상). 대상의 마운트는 열린 패키지면 정보, 아니면 색인 항목이다(없는 대상은 다른 규칙).
+    if (plan.mount == AssetMount::Engine) {
+        for (const PackageDependencyEntry& dependency : reread.contents.dependencies) {
+            if (dependency.kind != PackageDependencyKind::Hard &&
+                dependency.kind != PackageDependencyKind::Soft &&
+                dependency.kind != PackageDependencyKind::EditorOnly) {
+                continue;
+            }
+
+            AssetMount target = AssetMount::Engine;
+            if (const EditorPackageInfo* opened = Find(dependency.asset); opened != nullptr) {
+                target = opened->mount;
+            } else if (auto found = config_.index->FindById(dependency.asset); found) {
+                target = found.Value()->mount;
+            } else if (found.Error() == ErrorCode::AlreadyExists) {
+                // 같은 id 파일이 여럿이면 어느 마운트인지 가릴 수 없다 — 거부하는 쪽으로 본다.
+                target = AssetMount::Game;
+            }
+
+            if (target == AssetMount::Game) {
+                discard();
+                diagnostic = EditorDiagnostic(AssetDiagnosticCode::CrossMountReference,
+                                              ErrorCode::InvalidArgument, id);
+                diagnostic.related = dependency.asset;
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
     }
 
     // 교체 뒤의 일을 모두 준비한다(실패하면 교체 전이라 아무것도 바뀌지 않는다): 저장소를 새 파일에

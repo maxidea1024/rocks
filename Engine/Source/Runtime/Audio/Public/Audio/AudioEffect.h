@@ -172,6 +172,11 @@ public:
         return 0;
     }
 
+    // 생성 채널(출력 채널)과 한 번에 처리할 수 있는 최대 frame이다(믹서가 칸에 넣을 때 본다 —
+    // 3.47.6절).
+    virtual uint32 Channels() const noexcept = 0;
+    virtual uint32 MaxFrames() const noexcept = 0;
+
     // 상태(필터·지연·엔벌로프)를 지운다.
     virtual void Reset() noexcept = 0;
 };
