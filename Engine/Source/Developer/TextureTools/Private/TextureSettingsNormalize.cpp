@@ -124,6 +124,12 @@ void NormalizeTextureSettings(Texture& texture, TextureDimension dimension,
         texture.useLegacyGamma = 0;
     }
 
+    // PowerOfTwoMode는 LeaveExistingMips와 함께 쓸 수 없다(UE ValidateSettingsAfterImportOrEdit —
+    // Texture.cpp 637–642, 12.18 TP5a).
+    if (texture.mipGenSettings == TextureMipGenSettings::LeaveExistingMips) {
+        texture.powerOfTwoMode = TexturePowerOfTwoSetting::None;
+    }
+
     if (texture.maxTextureSize <= 0) {
         texture.maxTextureSize = 0;
     } else {

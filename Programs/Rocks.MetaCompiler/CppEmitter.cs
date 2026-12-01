@@ -620,6 +620,8 @@ internal static partial class CppEmitter
         EmitNotifyIds(type, native, Line);
         EmitSetterOf(type, native, Line);
         EmitGetterOf(type, native, Line);
+        EmitApplyOf(type, native, Line);
+        EmitEditHooks(native, Line);
         Line("static RuntimeTypeOps Ops(ModuleLease module = {}) noexcept;");
         Body($"RuntimeTypeOps {self}::Ops(ModuleLease module) noexcept {{");
         Body($"auto ops = MakeRuntimeTypeOps<{native}, {(type.Abstract ? "true" : "false")}>(Move(module));");
@@ -675,6 +677,14 @@ internal static partial class CppEmitter
                 if (field.Owner == type.Name && field.Spec.Getter.Length != 0)
                 {
                     setter = (setter.Length == 0 ? ", nullptr" : setter) + $", GeneratedType<{native}>::template GetterOf<{member}>()";
+                }
+
+                // 필드 Apply thunk(CN-D19)는 getter 뒤 끝 칸이다(상속 필드는 등록이 물려받는다).
+                if (field.Owner == type.Name && field.Spec.Apply.Length != 0)
+                {
+                    bool hasGetter = field.Owner == type.Name && field.Spec.Getter.Length != 0;
+                    setter = (setter.Length == 0 ? ", nullptr" : setter) + (hasGetter ? "" : ", nullptr") +
+                        $", GeneratedType<{native}>::template ApplyOf<{member}>()";
                 }
 
                 Body($"{{{GuidValue(field.Id)},");
@@ -751,6 +761,10 @@ internal static partial class CppEmitter
 
         EmitFunctionOps(type, self, Body);
         EmitSubobjectOps(schema, type, native, Body);
+        // 편집 hook(CN-D17)은 에디터 데이터 빌드만 싣는다(칸은 늘 있다 — 게임 빌드는 비어 있다).
+        Body($"#if {EditorDataCondition}");
+        Body($"ops.editHooks = GeneratedType<{native}>::template EditHooks<>();");
+        Body("#endif");
         Body("ops.completeFieldLayout = true;");
         // 모든 필드 encode thunk가 생성 코드다(클래스 기본값 레코드의 원본 모드 — Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드').
         Body("ops.generatedFieldCodecs = true;");
@@ -1628,6 +1642,78 @@ internal static partial class CppEmitter
 
         Line("return nullptr;");
         Line("}");
+    }
+
+    // 멤버 → 필드 Apply thunk 표다(Docs/Design/ChangeNotification.ko.md CN-D19 — RuntimeFieldOps::apply, setter 없는 되쓰기가 값을 놓은 뒤
+    // 부른다). 이 클래스가 선언한 Apply 필드만이고 Apply 모양은 생성 setter와 같은 static_cast로 고른다(RMC2904). 그 밖의 멤버는 nullptr다.
+    private static void EmitApplyOf(ClassModel type, string native, Action<string> Line)
+    {
+        Line("template <auto Member>");
+        Line("static constexpr void (*ApplyOf() noexcept)(Object&) noexcept {");
+        foreach (FieldModel field in type.OwnFields.Where(own => own.Spec.Apply.Length != 0))
+        {
+            string member = $"&{native}::{field.Name}";
+            string shape = $"static_cast<void (Self::*)() noexcept>(&Self::{field.Spec.Apply})";
+            List<string> lines =
+            [
+                $"if constexpr (::rocks::detail::SameMemberV<Member, {member}>) {{",
+                "return +[](Object& object) noexcept {",
+                $"[]<class Self = {native}>(Self& self) noexcept {{",
+                $"if constexpr (requires {{ {shape}; }}) {{",
+                $"(self.*{shape})();",
+                "}",
+                $"}}(static_cast<{native}&>(object));",
+                "};",
+                "}"
+            ];
+            Line(Guard(field, string.Join("\n", lines)));
+        }
+
+        Line("return nullptr;");
+        Line("}");
+    }
+
+    // 편집 hook 감지다(Docs/Design/ChangeNotification.ko.md CN-D17·CN-D27 — 에디터 데이터 빌드만). 이름 찾기가 기반 체인의 가장 가까운 선언을 고르고
+    // GeneratedType<C>(C의 friend) 안이라 C의 private hook도 부른다. 편집 형식(EditChange·EditQuery·UndoEvent)을 const 참조·참조·rvalue 참조로 받는
+    // 호출이 (const 없는 객체로) 되면 hook이고, 멤버 함수 포인터를 계약 형식(반환·매개변수·const·noexcept 그대로)으로 바꿀 수 있어야 한다 — 아니면 RMC2906
+    // 문구의 static_assert다(개정 12 — 매개변수 const 누락·값 매개변수·const 없는 CanEdit도 잡는다). 칸은 그 포인터로 부른다. 보이지 않는 칸(기반의
+    // private hook·이름 가림)은 등록이 기반 레코드에서 물려받는다.
+    private static void EmitEditHooks(string native, Action<string> Line)
+    {
+        Line($"#if {EditorDataCondition}");
+        Line($"template <class Self = {native}>");
+        Line("static RuntimeTypeOps::EditHookOps EditHooks() noexcept {");
+        Line("RuntimeTypeOps::EditHookOps hooks;");
+        (string Name, string Param, string Result, string Slot, string Signature, string Pointer, string Cast, string Shape)[] hooks =
+        [
+            ("BeforeEdit", "EditChange", "::rocks::Result<void>", "beforeEdit", "Object& object, const EditChange& value",
+                "::rocks::Result<void> (Self::*)(const ::rocks::EditChange&) noexcept", "Self&", "Result<void> BeforeEdit(const EditChange&) noexcept"),
+            ("AfterEdit", "EditChange", "void", "afterEdit", "Object& object, const EditChange& value",
+                "void (Self::*)(const ::rocks::EditChange&) noexcept", "Self&", "void AfterEdit(const EditChange&) noexcept"),
+            ("AfterUndo", "UndoEvent", "void", "afterUndo", "Object& object, const UndoEvent& value",
+                "void (Self::*)(const ::rocks::UndoEvent&) noexcept", "Self&", "void AfterUndo(const UndoEvent&) noexcept"),
+            ("CanEdit", "EditQuery", "bool", "canEdit", "const Object& object, const EditQuery& value",
+                "bool (Self::*)(const ::rocks::EditQuery&) const noexcept", "const Self&", "bool CanEdit(const EditQuery&) const noexcept")
+        ];
+        foreach (var hook in hooks)
+        {
+            string param = $"::rocks::{hook.Param}";
+            string shape = $"requires {{ static_cast<{hook.Pointer}>(&Self::{hook.Name}); }}";
+            Line($"if constexpr (requires(Self& self, const {param}& value) {{ self.{hook.Name}(value); }} ||");
+            Line($"              requires(Self& self, {param}& value) {{ self.{hook.Name}(value); }} ||");
+            Line($"              requires(Self& self, {param}&& value) {{ self.{hook.Name}(static_cast<{param}&&>(value)); }}) {{");
+            Line($"static_assert({shape}, \"edit hook {hook.Name} must be '{hook.Shape}' (RMC2906)\");");
+            Line($"if constexpr ({shape}) {{");
+            Line($"hooks.{hook.Slot} = +[]({hook.Signature}) noexcept -> {hook.Result} {{");
+            Line($"return (static_cast<{hook.Cast}>(object).*static_cast<{hook.Pointer}>(&Self::{hook.Name}))(value);");
+            Line("};");
+            Line("}");
+            Line("}");
+        }
+
+        Line("return hooks;");
+        Line("}");
+        Line("#endif");
     }
 
     // 생성 setter 정의와 SetterOf thunk가 함께 쓰는 본문이다(두 쓰기 경로의 의미가 갈라지지 않게 한 곳에서 낸다 — CN-D13·CN-D14): object(이

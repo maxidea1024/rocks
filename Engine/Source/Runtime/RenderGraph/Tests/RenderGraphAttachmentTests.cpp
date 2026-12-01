@@ -226,4 +226,105 @@ TEST(RenderGraph_PoolCreatesDepthStorageAndMsaaTextures) {
     CHECK(bench.pool.Stats().created == 5);
     CHECK(bench.device.ValidationErrorCount() == 0);
 }
+
+namespace {
+
+// 깊이 상태 시나리오의 pass 하나다.
+enum class DepthStep : uint8 {
+    // 깊이를 clear하고 쓴다(첫 단계 — 생산자).
+    Write,
+    // 깊이를 Load해 이어 쓴다.
+    WriteLoad,
+    // 읽기 전용 깊이 attachment(색 타깃에 그린다).
+    ReadOnly,
+    // compute SRV 읽기.
+    SrvCompute,
+    // 그래픽 SRV 읽기(색 타깃에 그린다).
+    SrvGraphics
+};
+
+TraceScopeName DepthStepName("Attachment.DepthStep");
+
+void AddDepthStep(RenderGraph& graph, DepthStep step, GraphTexture depth,
+                  GraphTexture color) noexcept {
+    GraphPassAccesses accesses(graph);
+    GraphPassKind kind = GraphPassKind::Raster;
+    GraphDepthTarget target;
+    target.texture = depth;
+    switch (step) {
+    case DepthStep::Write:
+        accesses.DepthTarget(target);
+        break;
+    case DepthStep::WriteLoad:
+        target.depthLoad = GraphLoadAction::Load;
+        target.stencilLoad = GraphLoadAction::Load;
+        accesses.DepthTarget(target);
+        break;
+    case DepthStep::ReadOnly:
+        target.depthLoad = GraphLoadAction::Load;
+        target.stencilLoad = GraphLoadAction::Load;
+        target.readOnly = true;
+        accesses.RenderTarget(color).DepthTarget(target);
+        break;
+    case DepthStep::SrvCompute:
+        kind = GraphPassKind::Compute;
+        accesses.Texture(depth, ResourceAccess::SrvCompute);
+        break;
+    case DepthStep::SrvGraphics:
+        accesses.Texture(depth, ResourceAccess::SrvGraphics).RenderTarget(color);
+        break;
+    }
+
+    const bool added =
+        graph.AddPass(DepthStepName, kind, GraphPassFlags::HasSideEffects, accesses, Draw()).IsOk();
+    CHECK(added);
+}
+
+} // namespace
+
+// 깊이 attachment 상태 계약(RenderBase 8절 개정 73): Deferred 그래프는 깊이 쓰기와 읽기 전용
+// 사용을 한 구간(DepthRead|DepthWrite — UE DSVRead|DSVWrite), SRV 읽기와 읽기 전용 사용을 한
+// 구간(DepthRead|Srv… — UE SRVMask|DSVRead)으로 합치고 장치 BeginPass가 그 구간 상태로 붙인다.
+// 합친 구간 뒤 전이(SRV, export)의 before가 장치 추적 상태와 같아 검증 오류가 없다. 합치지 않는
+// Immediate 모드도 같다. 스텐실 형식도 같다.
+TEST(RenderGraph_DepthAttachmentStateMatchesDeviceAcrossMerges) {
+    const DepthStep writeThenRead[] = {DepthStep::Write, DepthStep::ReadOnly};
+    const DepthStep readThenWrite[] = {DepthStep::Write, DepthStep::ReadOnly, DepthStep::WriteLoad};
+    const DepthStep srvThenRead[] = {DepthStep::Write, DepthStep::SrvCompute, DepthStep::ReadOnly};
+    const DepthStep readThenSrv[] = {DepthStep::Write, DepthStep::ReadOnly, DepthStep::SrvGraphics};
+    const DepthStep sampledRead[] = {DepthStep::Write, DepthStep::SrvGraphics, DepthStep::ReadOnly,
+                                     DepthStep::SrvCompute, DepthStep::WriteLoad};
+    const Span<const DepthStep> scenarios[] = {writeThenRead, readThenWrite, srvThenRead,
+                                               readThenSrv, sampledRead};
+    const graphics::PixelFormat formats[] = {graphics::PixelFormat::D32Float,
+                                             graphics::PixelFormat::D24UnormS8Uint,
+                                             graphics::PixelFormat::D32FloatS8Uint};
+    const GraphMode modes[] = {GraphMode::Deferred, GraphMode::Immediate};
+    for (const graphics::PixelFormat format : formats) {
+        for (const GraphMode mode : modes) {
+            for (const Span<const DepthStep> steps : scenarios) {
+                GraphBench bench;
+                {
+                    RenderGraph graph(bench.Next(mode));
+                    graphics::TextureDesc depthDesc = DepthDesc();
+                    depthDesc.format = format;
+                    auto color = graph.CreateTexture(TargetDesc(), "Color");
+                    auto depth = graph.CreateTexture(depthDesc, "Depth");
+                    REQUIRE(color && depth);
+                    for (const DepthStep step : steps) {
+                        AddDepthStep(graph, step, depth.Value(), color.Value());
+                    }
+
+                    REQUIRE(graph.ExportTexture(depth.Value()));
+                    REQUIRE(graph.Execute());
+                    CHECK(graph.Stats().validationErrors == 0);
+                    CHECK(graph.Stats().executedPasses == steps.Size());
+                }
+
+                CHECK(bench.device.ValidationErrorCount() == 0);
+            }
+        }
+    }
+}
+
 } // namespace render_graph_attachment_tests_file

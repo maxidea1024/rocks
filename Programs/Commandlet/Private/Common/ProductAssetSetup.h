@@ -10,6 +10,7 @@
 #include <CurveAssetTools/CurveTableCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialCookRunBinding.h>
+#include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MeshTools/SkeletalMeshCook.h>
@@ -41,6 +42,8 @@ struct ProductCookProcessors {
     SoundClipCookProcessor soundClip;
     CurveTableCookProcessor curveTable;
     MaterialCookProcessor material;
+    // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
+    MaterialEditorShaderSetRebuilder rebuilder{material};
     MaterialInstanceCookProcessor materialInstance;
     // 머티리얼 처리기가 빌리는 형식 사실·실행 안 셰이더 묶음 표와 원천 연결이다.
     Array<shader::ShaderFormatFacts> formats;

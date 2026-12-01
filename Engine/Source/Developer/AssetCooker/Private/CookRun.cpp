@@ -1,4 +1,5 @@
 #include <AssetCooker/CookRun.h>
+#include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
@@ -21,32 +22,6 @@ struct TargetOrder {
     bool operator()(AssetId key, const CookTarget& target) const noexcept {
         return AssetIdLess(key, target.id);
     }
-};
-
-// 처리기의 의존 패키지 열기다(MAS7 — 연 수를 실행 결과에 센다, 닫기는 CookWalk::Release).
-class DependencyOpener final : public CookDependencyOpener {
-public:
-    DependencyOpener(EditorPackageSet& packages, uint64& opens) noexcept
-        : packages_(packages), opens_(opens) {
-    }
-
-    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
-        if (const EditorPackageInfo* opened = packages_.Find(id)) {
-            return Result<ObjectHandle>::Success(opened->package);
-        }
-
-        ++opens_;
-        return packages_.Open(id, nullptr, failure);
-    }
-
-    PackageBulkSource* BulkSource(AssetId id) noexcept override {
-        const EditorPackageInfo* opened = packages_.Find(id);
-        return opened != nullptr ? opened->store : nullptr;
-    }
-
-private:
-    EditorPackageSet& packages_;
-    uint64& opens_;
 };
 
 // 실행 상태다. 진단 push의 할당 실패는 error_에 두고 끝에서 돌려준다(CookTargets와 같은 방식).
@@ -239,7 +214,7 @@ private:
         context.sidecar = &sidecar;
         context.failure = &failure;
         context.warnings = &warnings_;
-        DependencyOpener dependencies(packages, result_.opens);
+        EditorDependencyOpener dependencies(packages, result_.opens);
         context.dependencies = &dependencies;
         auto cooked = processor.Value()->Cook(context);
         if (!cooked && cooked.Error() == ErrorCode::OutOfMemory) {
