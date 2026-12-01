@@ -152,6 +152,11 @@ public:
         return ring_.CountersSnapshot();
     }
 
+    // AudioRT 렌더 시간·깨움 지연 계측이다(3.50.10절 — 장치 열기에서 0, 교체 뒤에도 이어진다).
+    AudioRenderTiming RenderTimingSnapshot() const noexcept {
+        return render_.TimingSnapshot();
+    }
+
     // 수동 방식: AudioRT 한 바퀴(명령을 넣고 링 빈 칸을 채운다)를 이 스레드에서 돈다.
     void RenderAvailable() noexcept;
 

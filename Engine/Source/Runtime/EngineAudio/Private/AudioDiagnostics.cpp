@@ -387,6 +387,23 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
                               StringView(device.backendName != nullptr ? device.backendName : ""),
                               device.usingNull, device.swaps, device.swapFailures,
                               audio::AudioDeviceSwapReasonName(device.lastSwapReason));
+    // 렌더 시간·깨움 지연(3.50.10절): 분위수는 칸 위 끝(%), 넘침 칸은 ">200"이다.
+    const audio::AudioRenderTiming timing = device_->RenderTimingSnapshot();
+    const auto percent = [&out](uint32 value) noexcept {
+        (void)(value == audio::TimingOverflowPercent ? out.TryAppend(">200")
+                                                     : out.TryAppendFormat("{}", value));
+    };
+    constexpr uint64 NanosecondsPerMicrosecond = 1000;
+    constexpr double TimingQuantile = 0.999;
+    (void)out.TryAppendFormat("audio render blocks={} p99.9<=", timing.render.samples);
+    percent(audio::PercentileOfPeriod(timing.render, TimingQuantile));
+    (void)out.TryAppendFormat("% maxUs={} over50={} over100={} wakes={} wakeP99.9<=",
+                              timing.render.maxNanoseconds / NanosecondsPerMicrosecond,
+                              timing.render.overHalfPeriod, timing.render.overPeriod,
+                              timing.wake.samples);
+    percent(audio::PercentileOfPeriod(timing.wake, TimingQuantile));
+    (void)out.TryAppendFormat("% wakeMaxUs={}\n",
+                              timing.wake.maxNanoseconds / NanosecondsPerMicrosecond);
     return out.TryAppendFormat("audio output underrunCallbacks={} underrunFrames={}\n",
                                ring.underrunCallbacks, ring.underrunFrames);
 }

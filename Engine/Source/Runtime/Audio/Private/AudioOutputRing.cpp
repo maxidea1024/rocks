@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 
+#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 
@@ -82,6 +83,7 @@ Result<void> AudioOutputRing::Initialize(Allocator& allocator, uint32 bufferCoun
     underrunFrames_.Store<MemoryOrder::Relaxed>(0);
     underrunCallbacks_.Store<MemoryOrder::Relaxed>(0);
     consumedFrames_.Store<MemoryOrder::Relaxed>(0);
+    wakeSignalNanoseconds_.Store<MemoryOrder::Relaxed>(0);
     return Result<void>::Success();
 }
 
@@ -266,6 +268,12 @@ void AudioOutputRing::Read(const AudioOutputView& view) noexcept {
     }
 
     if (freedBlock && wake_ != nullptr) {
+        // 깨움 지연은 AudioRT가 가져가기 전의 첫 신호부터 잰다(0은 없음 표지라 1 이상으로 쓴다).
+        if (wakeSignalNanoseconds_.Load<MemoryOrder::Relaxed>() == 0) {
+            const uint64 now = platform::MonotonicNanoseconds();
+            wakeSignalNanoseconds_.Store<MemoryOrder::Relaxed>(now != 0 ? now : 1);
+        }
+
         wake_->Signal();
     }
 }

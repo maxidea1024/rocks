@@ -109,6 +109,12 @@ public:
 
     AudioOutputRingCounters CountersSnapshot() const noexcept;
 
+    // AudioRT: 지난 호출 뒤 처음 보낸 깨우기 신호의 단조 시각(ns)을 가져가고 비운다(깨움 지연 계측
+    // — 3.50.10절). 신호가 없었으면 0이다.
+    uint64 TakeWakeSignalNanoseconds() noexcept {
+        return wakeSignalNanoseconds_.Exchange<platform::MemoryOrder::Relaxed>(0);
+    }
+
     // 다시 만든 링에 옛 링의 누계 계수를 이어 준다(장치 교체 — 3.50.8절, 소비자가 없을 때만).
     void SeedCounters(const AudioOutputRingCounters& counters) noexcept;
 
@@ -146,6 +152,8 @@ private:
     platform::Atomic<uint64> underrunFrames_;
     platform::Atomic<uint64> underrunCallbacks_;
     platform::Atomic<uint64> consumedFrames_;
+    // 아직 가져가지 않은 첫 깨우기 신호의 시각이다(0 = 없음).
+    platform::Atomic<uint64> wakeSignalNanoseconds_;
 };
 
 } // namespace rocks::audio

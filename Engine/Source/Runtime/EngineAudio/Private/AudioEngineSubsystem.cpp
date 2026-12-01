@@ -489,8 +489,14 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
                                          engine_audio_detail::VoicesScaleVar.Get())
             : maxVoices_;
     if (device_ != nullptr) {
+        // 렌더 시간의 프레임 사이 구간 최대다(누계 최댓값은 차이로 구할 수 없다 — 3.50.10절).
+        const audio::AudioTimingHistogram render = device_->RenderTimingSnapshot().render;
+        const uint32 renderMaxPercent =
+            audio::IntervalMaxPercent(audio::Subtract(render, lastRenderTiming_));
+        lastRenderTiming_ = render;
         UpdateAudioTraceCounters(lastControlStats_, device_->Mixer().CountersSnapshot(),
-                                 device_->RingCountersSnapshot(), device_->Info().swaps);
+                                 device_->RingCountersSnapshot(), device_->Info().swaps,
+                                 renderMaxPercent);
     }
 
     // 리버브 입력·영역 표(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).

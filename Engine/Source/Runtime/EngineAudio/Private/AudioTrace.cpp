@@ -75,6 +75,8 @@ TraceCounter ClippedCounter{"audio.mixer.clipped", TraceCounterKind::Integer};
 TraceCounter NonFiniteCounter{"audio.mixer.nonfinite", TraceCounterKind::Integer};
 TraceCounter StarvedCounter{"audio.mixer.starvedframes", TraceCounterKind::Integer};
 TraceCounter UnderrunCounter{"audio.output.underruns", TraceCounterKind::Integer};
+// 지난 프레임 이후 블록 렌더 시간의 구간 최대(블록 기간 %, 칸 위 끝 — 넘침은 201)다(3.50.10절).
+TraceCounter RenderMaxPercentCounter{"audio.render.maxpercent", TraceCounterKind::Integer};
 
 } // namespace
 
@@ -141,8 +143,8 @@ void TraceAudioPlaybackEvent(const PlaybackEvent& event) noexcept {
 
 void UpdateAudioTraceCounters(const AudioControlStats& stats,
                               const audio::AudioMixerCounters& mixer,
-                              const audio::AudioOutputRingCounters& ring,
-                              uint32 deviceSwaps) noexcept {
+                              const audio::AudioOutputRingCounters& ring, uint32 deviceSwaps,
+                              uint32 renderMaxPercent) noexcept {
     ActiveVoicesCounter.Set(static_cast<int64>(stats.activeVoices));
     StoppingVoicesCounter.Set(static_cast<int64>(stats.stoppingVoices));
     VoicelessCounter.Set(static_cast<int64>(stats.voicelessPlaybacks));
@@ -157,6 +159,7 @@ void UpdateAudioTraceCounters(const AudioControlStats& stats,
     NonFiniteCounter.Set(static_cast<int64>(mixer.nonFiniteSamples));
     StarvedCounter.Set(static_cast<int64>(mixer.streamStarvedFrames));
     UnderrunCounter.Set(static_cast<int64>(ring.underrunCallbacks));
+    RenderMaxPercentCounter.Set(static_cast<int64>(renderMaxPercent));
 }
 
 } // namespace rocks

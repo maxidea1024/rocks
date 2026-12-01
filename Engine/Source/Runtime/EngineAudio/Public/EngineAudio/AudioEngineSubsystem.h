@@ -659,6 +659,8 @@ private:
     BoundedSpscQueue<ControlBatch*> returned_;
     uint64 batchSerial_ = 1;
     AudioControlStats lastControlStats_;
+    // 앞 프레임의 렌더 시간 스냅숏이다(trace 구간 최대 — 3.50.10절).
+    audio::AudioTimingHistogram lastRenderTiming_;
     bool foreground_ = true;
     bool accepting_ = false;
     // 엔진에 설정 문맥이 있었는지다(CVar를 읽을 수 있다).

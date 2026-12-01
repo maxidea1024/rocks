@@ -24,7 +24,7 @@ void TraceAudioPlaybackEvent(const PlaybackEvent& event) noexcept;
 // 돌아온 묶음의 통계로 카운터를 설정한다.
 void UpdateAudioTraceCounters(const AudioControlStats& stats,
                               const audio::AudioMixerCounters& mixer,
-                              const audio::AudioOutputRingCounters& ring,
-                              uint32 deviceSwaps) noexcept;
+                              const audio::AudioOutputRingCounters& ring, uint32 deviceSwaps,
+                              uint32 renderMaxPercent) noexcept;
 
 } // namespace rocks

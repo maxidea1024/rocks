@@ -311,6 +311,7 @@ TEST(Audio_DeviceSwap_LayoutMatrixAndRingRebuild) {
     PumpSettled(*device, state, values);
 
     const uint32 oldBuffers = device->Info().bufferCount;
+    const uint64 renderSamplesBefore = device->RenderTimingSnapshot().render.samples;
     state.deviceChannels = 2;
     state.positions[0] = AudioChannel::FrontLeft;
     state.positions[1] = AudioChannel::FrontRight;
@@ -320,6 +321,10 @@ TEST(Audio_DeviceSwap_LayoutMatrixAndRingRebuild) {
     CHECK(device->Info().deviceLayout == ChannelLayout::Stereo);
     CHECK(device->Info().format.layout == ChannelLayout::Surround51);
     CHECK(device->Info().bufferCount > oldBuffers);
+    // 링을 다시 만들어도 렌더 시간 누계는 이어진다(AudioRT 객체는 그대로 — 3.50.10절).
+    CHECK(device->RenderTimingSnapshot().render.samples >= renderSamplesBefore);
+    CHECK(device->RenderTimingSnapshot().render.samples ==
+          device->RenderCountersSnapshot().renderedBlocks);
     const uint64 underrunBefore = device->RingCountersSnapshot().underrunFrames;
     PumpFake(*device, state, LongCallbackFrames, values);
     CHECK(device->RingCountersSnapshot().underrunFrames == underrunBefore);

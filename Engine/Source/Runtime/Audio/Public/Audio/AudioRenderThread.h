@@ -3,6 +3,7 @@
 #include <Audio/AudioMixer.h>
 #include <Audio/AudioMixerTypes.h>
 #include <Audio/AudioOutputRing.h>
+#include <Audio/AudioRenderTiming.h>
 #include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/BoundedSpscQueue.h>
@@ -93,6 +94,10 @@ public:
 
     AudioRenderCounters CountersSnapshot() const noexcept;
 
+    // 렌더 시간·깨움 지연 계측 스냅숏이다(3.50.10절 — 어느 스레드에서나). 계수는 Initialize에서만
+    // 0이 되고 Stop·Start(스레드 다시 만들기)로는 이어진다.
+    AudioRenderTiming TimingSnapshot() const noexcept;
+
     // pending 배열에 남은 명령 수다(AudioRT·수동 호출자만).
     uint32 PendingCount() const noexcept {
         return pendingCount_;
@@ -122,6 +127,10 @@ private:
     platform::Atomic<uint64> renderedBlocks_;
     platform::Atomic<uint64> pendingFullStalls_;
     platform::Atomic<uint64> stalledWaits_;
+    // 블록 기간(ns)이다(Initialize — 믹서 설정).
+    uint64 periodNanoseconds_ = 0;
+    AudioTimingRecorder renderTiming_;
+    AudioTimingRecorder wakeTiming_;
 };
 
 } // namespace rocks::audio
