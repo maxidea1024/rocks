@@ -13,7 +13,8 @@ enum class UiShader {
     Mask,
     Retained,
     Blur,
-    RoundedBox
+    RoundedBox,
+    Line
 };
 
 // 그리기별 상수 byte 수다(UiElements.rsf UiDrawConstants·UiBackdropBlur.rsf UiBlurConstants).
@@ -21,6 +22,8 @@ constexpr uint32 UiDrawConstantBytes = 16;
 constexpr uint32 UiBlurConstantBytes = 32;
 // UiRoundedBox.rsf UiRoundedBoxConstants(화면·params·반경·외곽선 색)다.
 constexpr uint32 UiRoundedBoxConstantBytes = 64;
+// UiLines.rsf UiLineConstants(화면·params)다.
+constexpr uint32 UiLineConstantBytes = 32;
 
 // 정점 속성 수다(위치·색, 텍스처는 UV를 더한다).
 constexpr uint32 SolidAttributeCount = 2;
@@ -43,6 +46,7 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                    streams};
     desc.drawConstantBytes = shader == UiShader::Blur         ? UiBlurConstantBytes
                              : shader == UiShader::RoundedBox ? UiRoundedBoxConstantBytes
+                             : shader == UiShader::Line       ? UiLineConstantBytes
                                                               : UiDrawConstantBytes;
     desc.colorFormats[0] = format;
     if (shader != UiShader::Blur) {
@@ -63,6 +67,8 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     case UiShader::RoundedBox:
         return CreateUiPipeline(device, shaders, UiRoundedBoxVertexType, UiRoundedBoxPixelType,
                                 desc);
+    case UiShader::Line:
+        return CreateUiPipeline(device, shaders, UiLineVertexType, UiLinePixelType, desc);
     case UiShader::Blur:
     default:
         return CreateUiPipeline(device, shaders, UiBlurVertexType, UiBlurPixelType, desc);
@@ -99,6 +105,12 @@ Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateRoundedBoxPipeline(graphics::Device& device, render::ShaderSet& shaders,
                                             graphics::PixelFormat format) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::RoundedBox);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateLinePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                      graphics::PixelFormat format) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::Line);
 }
 
 Result<graphics::PipelineHandle>

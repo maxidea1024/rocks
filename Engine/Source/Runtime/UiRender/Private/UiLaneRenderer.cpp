@@ -56,6 +56,12 @@ struct RoundedBoxConstants {
     LinearColor outline;
 };
 
+// UiLines.rsf UiLineConstants다(params.x = InsideFilterU).
+struct LineConstants {
+    ScreenTransform screen;
+    Vec4 params;
+};
+
 } // namespace
 
 struct UiLaneRenderer::Pipelines {
@@ -64,6 +70,7 @@ struct UiLaneRenderer::Pipelines {
     graphics::PipelineHandle mask{};
     graphics::PipelineHandle retained{};
     graphics::PipelineHandle rounded{};
+    graphics::PipelineHandle line{};
     graphics::PipelineHandle blur{};
     uint32 textureSlot = graphics::MaxResourceSlots;
     uint32 backdropSlot = graphics::MaxResourceSlots;
@@ -93,7 +100,7 @@ struct UiLaneRenderer::Pipelines {
 
     void Retire(graphics::Device& device) noexcept {
         for (graphics::PipelineHandle* pipeline :
-             {&solid, &image, &mask, &retained, &rounded, &blur}) {
+             {&solid, &image, &mask, &retained, &rounded, &line, &blur}) {
             if (!pipeline->IsNull()) {
                 device.Retire(*pipeline);
                 *pipeline = {};
@@ -179,7 +186,8 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
     for (auto [old, fresh] :
          {Swap{&current.solid, &next.solid}, Swap{&current.image, &next.image},
           Swap{&current.mask, &next.mask}, Swap{&current.retained, &next.retained},
-          Swap{&current.rounded, &next.rounded}, Swap{&current.blur, &next.blur}}) {
+          Swap{&current.rounded, &next.rounded}, Swap{&current.line, &next.line},
+          Swap{&current.blur, &next.blur}}) {
         if (!old->IsNull()) {
             device.Retire(*old);
         }
@@ -254,6 +262,7 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
         {&pipelines.mask, &DrawBatchRenderer::CreateMaskPipeline},
         {&pipelines.retained, &DrawBatchRenderer::CreateRetainedPipeline},
         {&pipelines.rounded, &DrawBatchRenderer::CreateRoundedBoxPipeline},
+        {&pipelines.line, &DrawBatchRenderer::CreateLinePipeline},
         {&pipelines.blur, &DrawBatchRenderer::CreateBlurPipeline}};
     for (const Creation& creation : creations) {
         auto created = creation.create(device, shaders, format);
@@ -680,6 +689,7 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
                 const graphics::PipelineHandle next =
                     IsBackdropOperation(command.operation) ? pipelines.blur
                     : command.roundedBox                   ? pipelines.rounded
+                    : command.line                         ? pipelines.line
                     : textured ? pipelines.ForSampling(batch.textures[index].sampling)
                                : pipelines.solid;
                 if (current != next) {
@@ -694,6 +704,9 @@ Result<void> UiLaneRenderer::AddBatchPass(render::RenderGraph& graph,
                         command.cornerRadius,
                         command.outlineColor};
                     (void)commands.SetDrawConstants(graphics::DrawConstantBytes(rounded));
+                } else if (command.line) {
+                    const LineConstants line{transform, {command.insideFilterU, 0, 0, 0}};
+                    (void)commands.SetDrawConstants(graphics::DrawConstantBytes(line));
                 } else if (command.operation == PaintOperation::Draw) {
                     // 다른 크기의 상수(흐림·둥근 상자) 뒤에는 화면 변환만 다시 넣는다.
                     (void)commands.SetDrawConstants(graphics::DrawConstantBytes(transform));

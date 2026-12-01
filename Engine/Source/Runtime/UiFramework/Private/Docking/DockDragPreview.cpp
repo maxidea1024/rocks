@@ -21,7 +21,8 @@ Result<void> PaintPreviewPart(const Element& element, Vec2 offset, PaintList& sc
             box.clip.max += offset;
         }
 
-        auto added = output.TryAddBox(box);
+        // 선·삼각형 기록은 scratch 점 풀을 가리키므로 점과 함께 옮긴다.
+        auto added = output.TryAppendRecorded({&box, 1}, scratch.Points());
         if (!added) {
             return added;
         }

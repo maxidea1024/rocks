@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BehaviorPage.h"
+#include "Charts/ChartsPage.h"
 #include "DragDrop/DragDropPage.h"
 #include "EffectsPage.h"
 #include "LayoutPage.h"
@@ -38,6 +39,7 @@ public:
     static constexpr StringView EffectsTab = "Effects";
     static constexpr StringView IconsTab = "Icons";
     static constexpr StringView DragDropTab = "Drag & Drop";
+    static constexpr StringView ChartsTab = "Charts";
     static constexpr StringView OutlinerTab = "Outliner";
     static constexpr StringView ContentBrowserTab = "Content Browser";
 
@@ -65,6 +67,8 @@ public:
     GalleryRichTextSamples& RichText() noexcept;
     // 끌어 놓기 탭 견본이다(Docs/Design/UiToolkit 29.6절 — self-test 접근자).
     const DragDropPage& DragDrop() const noexcept;
+    // 차트 탭 견본이다(Docs/Design/UiToolkit 30.5절 — self-test 접근자).
+    const ChartsPage& Charts() const noexcept;
     const TextInputSamples& TextInput() const noexcept;
     const CheckSamples& Checks() const noexcept;
     const NumericInputSamples& NumericInput() const noexcept;
@@ -87,6 +91,7 @@ private:
     BehaviorPage behavior_{};
     EffectsPage effects_{};
     DragDropPage dragDrop_{};
+    ChartsPage charts_{};
     SharedPtr<OutlinerView> outliner_;
     SharedPtr<BrowserView> contentBrowser_;
     GalleryRichTextSamples richText_;

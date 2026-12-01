@@ -6,7 +6,7 @@
 #include "RocksExportClosure.h"
 #include "RocksExportCommon.h"
 #include "RocksJsonWriter.h"
-#include "RocksSha256.h"
+#include "RocksContentHash.h"
 #include "Animation/MorphTarget.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "SkeletalMeshAttributes.h"
@@ -1129,7 +1129,7 @@ bool FRocksMeshDescriptionWriter::Write(const FRocksMeshSourceRecord& Record, FR
 
 FString FRocksMeshDescriptionWriter::Digest(const FRocksMeshSourceRecord& Record)
 {
-	FRocksSha256 Hash;
+	FBlake3 Hash;
 	const uint32 Counts[] = {Record.VertexCount, Record.CornerCount, Record.EdgeCount, Record.PolygonCount, Record.TriangleCount, Record.PolygonGroupCount};
 	Hash.Update(Counts, sizeof(Counts));
 	for (const TArray<uint32>* Words : {&Record.CornerVertices, &Record.EdgeVertices, &Record.PolygonStarts, &Record.PolygonCorners, &Record.PolygonGroups, &Record.TriangleCorners, &Record.TrianglePolygons})
@@ -1146,5 +1146,5 @@ FString FRocksMeshDescriptionWriter::Digest(const FRocksMeshSourceRecord& Record
 		Hash.Update(Attribute.Bytes.GetData(), uint64(Attribute.Bytes.Num()));
 	}
 
-	return Hash.FinalizeHex();
+	return RocksExport::ContentHashHex(Hash);
 }
