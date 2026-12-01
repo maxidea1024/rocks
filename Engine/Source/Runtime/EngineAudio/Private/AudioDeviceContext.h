@@ -524,6 +524,10 @@ private:
 
     struct ControlScene {
         uint32 epoch = 0;
+        // 리스너 리버브 영역(0 = 없음)과 리스너를 받았는지다(받지 않은 scene은 질의하지 않는다 —
+        // 3.48.5절, UE는 실제 리스너만).
+        uint64 reverbZone = 0;
+        bool listenerSet = false;
         Vec3d listenerPosition;
         Quatd listenerRotation = Quatd::Identity();
         // 이번 묶음에 리스너가 forceUpdateDistance보다 많이 움직였다(가상 재생을 바로 검사
@@ -801,7 +805,24 @@ private:
     static constexpr uint32 MaxReverbStereoChannels = 2;
     Result<void> RegisterReverbReturn() noexcept;
     audio::AudioEffectHandle ReverbEffectHandle() const noexcept;
-    void ApplyReverbTarget(const ControlBatch& batch, uint64 now) noexcept;
+    void ApplyReverbTarget(const ReverbSettingsValue& next, uint64 now) noexcept;
+    // 리버브 영역(AudioReverbZones.cpp — 3.48.5절).
+    struct ControlReverbZone {
+        uint64 id = 0;
+        uint32 scene = 0;
+        uint32 sceneEpoch = 0;
+        VolumeShape shape;
+        ReverbZoneRef value;
+    };
+
+    const ControlReverbZone* FindReverbZone(uint64 id) const noexcept;
+    void SortReverbZones() noexcept;
+    void ApplyReverbZoneUpdates(const ControlBatch& batch) noexcept;
+    void RemoveReverbZonesOf(uint32 scene, uint32 epoch) noexcept;
+    uint64 QueryReverbZone(uint32 scene, const Vec3d& point, uint64 current) const noexcept;
+    void SetZoneChainOverride(uint64 busKey, const BusEffectChainRef& chain,
+                              float seconds) noexcept;
+    void UpdateReverbZones(uint64 now) noexcept;
     void UpdateReverb(uint64 now) noexcept;
     // distanceDependent는 거리 방법이라 묶음마다 다시 볼지다(양이 0이어도).
     float ReverbSendLevelFor(const Record& record, bool& distanceDependent) const noexcept;
@@ -932,6 +953,15 @@ private:
     uint64 reverbLateDeadline_ = 0;
     bool reverbActive_ = false;
     bool reverbMultichannel_ = true;
+    // 리버브 영역(3.48.5절): 표(질의 순서로 정렬), 켠 리버브 최상위·기본 리버브 입력, 장치 영역과
+    // 그 값(효과 교체)이다.
+    Array<ControlReverbZone> reverbZones_;
+    bool reverbHasActivated_ = false;
+    ReverbSettingsValue reverbActivated_;
+    float reverbActivatedPriority_ = 0.0f;
+    ReverbSettingsValue reverbDefault_;
+    uint64 deviceZone_ = 0;
+    ReverbZoneRef deviceZoneValue_;
     AudioControlStats stats_;
 };
 

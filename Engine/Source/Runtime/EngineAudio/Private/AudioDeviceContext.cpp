@@ -71,7 +71,7 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
       loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
       presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
-      keyVisited_(allocator) {
+      keyVisited_(allocator), reverbZones_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -99,7 +99,8 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         !presetUpdates_.TryReserve(MaxPresetUpdates) ||
         !releasingEffects_.TryReserve(mixer_.Config().maxEffects) ||
         !keyWalk_.TryReserve(mixer_.Config().maxBuses) ||
-        !keyVisited_.TryResize(mixer_.Config().maxBuses)) {
+        !keyVisited_.TryResize(mixer_.Config().maxBuses) ||
+        !reverbZones_.TryReserve(MaxReverbZones)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -130,7 +131,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     userVolume_ = batch.userVolume;
     ApplySnapshots(batch);
     ApplyBusSettings(batch);
-    ApplyReverbTarget(batch, now);
+    reverbMultichannel_ = batch.reverbMultichannel;
+    ApplyReverbZoneUpdates(batch);
     // 일시정지 전환을 미룬 Play 재시도 앞에 반영한다(일시정지되는 Deferred는 보내지 않고 놓는다
     // — 3.44.4절).
     UpdatePause(batch, now);
@@ -214,6 +216,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     }
 
     ApplyMasterGain(batch.masterGain);
+    // 리스너 영역·장치 리버브 선택·영역 효과 교체(3.48.5절 — 게임 명령 뒤).
+    UpdateReverbZones(mixer_.CompletedMixFrame());
     // 버스 표(참조 없는 버스 빼기·plan·칸 놓기·값)와 바뀐 라우팅을 낸다(3.45.8절).
     UpdateBuses();
     // 리버브 값을 게시하고, send 활성이 바뀌면 라우팅을 다시 내게 한다(3.48.3절).
@@ -611,6 +615,7 @@ void AudioDeviceContext::ApplySnapshots(const ControlBatch& batch) noexcept {
             scene.epoch = update.epoch;
             scene.listenerPosition = update.position;
             scene.listenerRotation = update.rotation;
+            scene.listenerSet = update.listenerSet;
         }
     }
 
@@ -635,6 +640,8 @@ void AudioDeviceContext::ApplyRemoveScene(const ControlCommand& command,
     if (scenes_[command.scene].epoch == command.sceneEpoch) {
         scenes_[command.scene] = ControlScene{};
     }
+
+    RemoveReverbZonesOf(command.scene, command.sceneEpoch);
 
     for (uint32 slot = 0; slot < records_.Size(); ++slot) {
         Record& record = records_[slot];

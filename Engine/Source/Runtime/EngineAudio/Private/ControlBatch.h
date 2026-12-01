@@ -10,6 +10,7 @@
 #include <AudioAssets/BusEffectTypes.h>
 #include <AudioAssets/ReverbPreset.h>
 #include <AudioAssets/SoundSourceRef.h>
+#include <EngineAudio/ReverbZone.h>
 
 // 게임 ↔ 제어 pipe 일괄 묶음이다(Docs/Design/AudioSystem 3.35.5절). 게임이 한 프레임 명령을 모아
 // OnFrameEnd에 넘기고, 제어 쪽이 처리한 뒤 결과를 같은 묶음에 적어 돌려준다. 한 묶음은 한 번에 한
@@ -177,6 +178,8 @@ struct SceneUpdate {
     Quatd rotation = Quatd::Identity();
     // scene 일시정지(World 값 OR SetScenePaused — 3.44.1절)다.
     bool paused = false;
+    // 리스너를 받았는지다(리버브 영역 질의 — 3.48.5절).
+    bool listenerSet = false;
 };
 
 // 버스 실행 배수(3.45.8절 — 선형, UE SetSubmixOutputVolume·WetLevel·DryLevel)다. 바뀐 버스만
@@ -186,6 +189,23 @@ struct BusModifierUpdate {
     float volume = 1.0f;
     float wet = 1.0f;
     float dry = 1.0f;
+};
+
+// 리버브 영역 표 증분이다(3.48.5절 — 게임 쪽 표가 원본).
+enum class ReverbZoneUpdateKind : uint8 {
+    Add,
+    Shape,
+    Value,
+    Remove
+};
+
+struct ReverbZoneUpdate {
+    ReverbZoneUpdateKind kind = ReverbZoneUpdateKind::Add;
+    uint64 id = 0;
+    uint32 scene = 0;
+    uint32 sceneEpoch = 0;
+    VolumeShape shape;
+    ReverbZoneRef value;
 };
 
 // emitter 위치 스냅숏이다(등록·이동한 프레임에만).
@@ -198,7 +218,7 @@ struct EmitterUpdate {
 struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
-          events(allocator), occlusionRequests(allocator) {
+          zoneUpdates(allocator), events(allocator), occlusionRequests(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -221,10 +241,15 @@ struct ControlBatch {
     MixBusRef masterBus;
     MixBusRef baseDefaultBus;
     Array<BusModifierUpdate> busModifiers;
-    // 리버브(3.48.3절): 목표(바뀐 묶음과 제어 첫 묶음에만 — 지금 값 전체)와
-    // audio.reverb.multichannel이다.
+    // 리버브(3.48.3·3.48.5절): 켠 리버브 최상위·기본 리버브(바뀐 묶음과 제어 첫 묶음에만 — 지금
+    // 값 전체), 영역 표(zonesReset이면 비운 뒤 증분 — 첫 묶음은 전체), audio.reverb.multichannel.
     bool reverbChanged = false;
-    ReverbSettingsValue reverbTarget;
+    bool reverbHasActivated = false;
+    ReverbSettingsValue reverbActivated;
+    float reverbActivatedPriority = 0.0f;
+    ReverbSettingsValue reverbDefault;
+    bool zonesReset = false;
+    Array<ReverbZoneUpdate> zoneUpdates;
     bool reverbMultichannel = true;
     // 제어 → 게임.
     Array<PlaybackEvent> events;
@@ -240,6 +265,8 @@ struct ControlBatch {
         busModifiers.Clear();
         busSettingsChanged = false;
         reverbChanged = false;
+        zonesReset = false;
+        zoneUpdates.Clear();
         masterBus = MixBusRef{};
         baseDefaultBus = MixBusRef{};
         events.Clear();

@@ -86,8 +86,8 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), playbacks_(allocator), freeSlots_(allocator), ignored_(allocator),
       delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator),
       readyTickets_(allocator), freeReadyTickets_(allocator), busModifiers_(allocator),
-      activeReverbs_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
-      pendingSceneRemovals_(allocator), freeBatches_(allocator) {
+      reverbZones_(allocator), activeReverbs_(allocator), deferredOcclusionAnswers_(allocator),
+      freeEmitters_(allocator), pendingSceneRemovals_(allocator), freeBatches_(allocator) {
 }
 
 AudioEngineSubsystem::~AudioEngineSubsystem() {
@@ -354,8 +354,9 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
         (void)SetBaseMix(defaultBaseMix_);
     }
 
-    // 리버브 목표는 상태라 첫 묶음에 늘 싣는다(3.48.3절).
+    // 리버브 목표·영역 표는 상태라 첫 묶음에 늘 싣는다(3.48.3·3.48.5절).
     reverbDirty_ = true;
+    zonesFullSync_ = true;
 
     // 제어가 서기 전에 건 버스 실행 배수도 첫 묶음에 싣는다(3.45.8절 — 버스가 없어도 남는다).
     for (const GameBusModifier& modifier : busModifiers_) {
@@ -422,12 +423,8 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
     }
 
     current_->masterGain = MasterGainTarget(engine);
-    // 리버브 목표(3.48.3절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
-    if (reverbDirty_) {
-        current_->reverbChanged = true;
-        current_->reverbTarget = SelectReverbTarget();
-        reverbDirty_ = false;
-    }
+    // 리버브 입력·영역 표(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
+    FillReverbBatch(*current_);
 
     current_->reverbMultichannel =
         engine.Settings() == nullptr || engine_audio_detail::ReverbMultichannelVar.Get() != 0;
@@ -564,6 +561,7 @@ AudioSceneId AudioEngineSubsystem::RegisterScene() noexcept {
         scene.epoch = epoch;
         scene.listenerPosition = Vec3d();
         scene.listenerRotation = Quatd::Identity();
+        scene.listenerSet = false;
         scene.worldPaused = false;
         scene.codePaused = false;
         scene.sentPaused = false;
@@ -576,6 +574,8 @@ AudioSceneId AudioEngineSubsystem::RegisterScene() noexcept {
 }
 
 void AudioEngineSubsystem::UnregisterScene(AudioSceneId scene) noexcept {
+    // 그 scene의 영역은 게임 쪽 표에서 뺀다(제어 쪽은 RemoveScene이 뺀다 — 3.48.5절).
+    RemoveReverbZonesOf(scene);
     if (!IsLiveScene(scene) || scene.index == EngineSceneIndex) {
         return;
     }
@@ -617,6 +617,7 @@ void AudioEngineSubsystem::SetSceneListener(AudioSceneId scene, const Vec3d& pos
     target.listenerPosition = position;
     target.listenerRotation = normalized.Value();
     target.listenerDirty = true;
+    target.listenerSet = true;
 }
 
 Result<AudioEmitterId> AudioEngineSubsystem::RegisterEmitter(AudioSceneId scene,
@@ -1065,8 +1066,10 @@ Result<void> AudioEngineSubsystem::SetDefaultReverb(const ReverbSettingsValue& s
     return Result<void>::Success();
 }
 
-ReverbSettingsValue AudioEngineSubsystem::SelectReverbTarget() const noexcept {
-    // priority가 가장 높은 활성 리버브(동률은 먼저 켠 것), 없으면 기본 리버브다(3.48.3절).
+const AudioEngineSubsystem::GameActiveReverb*
+AudioEngineSubsystem::TopActiveReverb() const noexcept {
+    // priority가 가장 높은 켠 리버브(동률은 먼저 켠 것)다. 영역·기본과의 선택은 제어 쪽이 한다
+    // (3.48.5절).
     const GameActiveReverb* best = nullptr;
     for (const GameActiveReverb& entry : activeReverbs_) {
         if (best == nullptr || entry.priority > best->priority ||
@@ -1075,16 +1078,7 @@ ReverbSettingsValue AudioEngineSubsystem::SelectReverbTarget() const noexcept {
         }
     }
 
-    if (best == nullptr) {
-        return defaultReverb_;
-    }
-
-    ReverbSettingsValue target;
-    target.apply = true;
-    target.preset = best->preset;
-    target.volume = best->volume;
-    target.fadeSeconds = best->fadeSeconds;
-    return target;
+    return best;
 }
 
 Result<void> AudioEngineSubsystem::SetDefaultCategory(SoundCategoryChainRef chain) noexcept {
@@ -1334,6 +1328,7 @@ void AudioEngineSubsystem::SnapshotScenes() noexcept {
         update.epoch = scene.epoch;
         update.position = scene.listenerPosition;
         update.rotation = scene.listenerRotation;
+        update.listenerSet = scene.listenerSet;
         update.paused = paused;
         // 묶음을 보내지 못한 프레임이 이어져도 scene마다 하나만 둔다.
         bool merged = false;
