@@ -239,6 +239,8 @@ bool AudioDeviceContext::IsMixCommand(ControlCommandType type) noexcept {
     case ControlCommandType::SetBusEffectChainOverride:
     case ControlCommandType::ClearBusEffectChainOverride:
     case ControlCommandType::UpdateBusEffectPreset:
+    case ControlCommandType::StartCapture:
+    case ControlCommandType::StopCapture:
         return false;
     }
 
@@ -289,6 +291,8 @@ void AudioDeviceContext::ApplyMixCommand(const ControlCommand& command, uint64 n
     case ControlCommandType::SetBusEffectChainOverride:
     case ControlCommandType::ClearBusEffectChainOverride:
     case ControlCommandType::UpdateBusEffectPreset:
+    case ControlCommandType::StartCapture:
+    case ControlCommandType::StopCapture:
         break;
     }
 }
