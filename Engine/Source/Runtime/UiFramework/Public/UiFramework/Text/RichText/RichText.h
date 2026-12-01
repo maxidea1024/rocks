@@ -3,6 +3,7 @@
 #include <Core/Delegate.h>
 #include <Core/Math/Rect.h>
 #include <Localization/Text.h>
+#include <UiFramework/Application/Platform.h>
 #include <UiCore/Styles/TextStyle.h>
 #include <UiFramework/Text/RichText/RichTextDecorator.h>
 #include <UiFramework/Text/RichText/RichTextIconDecorator.h>
@@ -13,6 +14,7 @@
 
 namespace rocks::ui {
 
+class MenuAnchor;
 class RichTextLinkTarget;
 
 // 리치 텍스트다(Docs/Design/UiToolkit 27장 — UE SRichTextBlock·FRichTextLayoutMarshaller). 읽기
@@ -31,6 +33,10 @@ class RichTextLinkTarget;
 // 보이지 않는 초점 자식이 있어 Tab·Shift+Tab이 링크 사이를 돌고 Enter·Space로 연다. 열기는 클릭
 // 콜백(SetOnLinkClicked)이 먼저, 처리하지 않으면 href를 UiHostServices의 LinkService로 연다. 툴팁
 // 칸은 RichText가 쓴다 — 앱은 이 요소에 SetToolTipFactory를 쓰지 않는다(감싸는 요소에 단다).
+//
+// 선택(27.8절 — SetSelectable): 끌기·Shift·두 번(단어)·세 번(문단) 누름, Ctrl+A·C·Insert, Esc,
+// 오른쪽 놓기 문맥 메뉴(Copy·Select All). 복사는 원문 구간이고 객체 자리는 alt다. 클립보드는
+// SetPlatform이 준 ui::Platform 쓰기다. 켜면 이 요소가 초점을 받는다.
 //
 // 사용 예:
 //   auto rich = SharedPtr<RichText>::TryMake(allocator, allocator, shaper);
@@ -96,6 +102,24 @@ public:
     // 없음 NotReady(모두 경고 로그 — 서비스 실패는 서비스가 남긴다).
     Result<void> ActivateLink(usize index) noexcept;
 
+    // 읽기 전용 선택을 켜고 끈다(27.8절 — 기본 끔). 끄면 선택을 지운다.
+    void SetSelectable(bool selectable) noexcept;
+    bool IsSelectable() const noexcept;
+    // 클립보드 쓰기 등 OS 서비스다(편집 텍스트와 같다). 쓰기가 없으면 복사가 NotReady다.
+    void SetPlatform(const Platform& platform) noexcept;
+    // 선택 원문 byte 구간 [begin, end)다(begin == end면 없음).
+    void GetSelection(usize& begin, usize& end) const noexcept;
+    // 구간을 고른다(양 끝을 클러스터 경계로 맞춘다 — 앞으로). 원문 밖·begin > end는
+    // InvalidArgument, 선택이 꺼져 있으면 NotReady다.
+    Result<void> Select(usize begin, usize end) noexcept;
+    void SelectAll() noexcept;
+    void ClearSelection() noexcept;
+    // 선택 글자다(객체 자리는 alt, 없으면 비움). 선택이 없으면 빈 글자다.
+    Result<void> SelectedText(String& out) const noexcept;
+    // 선택을 클립보드에 쓴다. 선택이 없으면 NotFound, 쓰기 함수가 없으면 NotReady(경고 한 번)다.
+    Result<void> CopySelection() noexcept;
+    bool IsContextMenuOpen() const noexcept;
+
     // 원문에서 객체 자리를 alt 글자로 바꾼 것이다(27.9절).
     StringView DefaultAccessibleText() const noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
@@ -106,6 +130,10 @@ public:
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
+    bool SupportsKeyboardFocus() const noexcept override;
+    KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
+    void OnFocusReceived(uint32 user) noexcept override;
+    void OnFocusLost(uint32 user) noexcept override;
 
 protected:
     // 링크 초점 자식은 누름을 받지 않는다(자식 끝에 둔다 — 레이블·인라인 Element만 hit 대상).
@@ -183,6 +211,31 @@ private:
     // 앞 마크업의 초점 자식을 떼고 소유자 연결을 끊는다.
     void DetachLinkTargets() noexcept;
 
+    // 선택 단위다(누른 횟수 — 27.8절).
+    enum class SelectionUnit : uint8 {
+        Cluster,
+        Word,
+        Paragraph
+    };
+
+    // 창 좌표 아래 원문 byte 위치다(클러스터 경계 — 레이블 HitText).
+    usize PointerOffset(Vec2 window) const noexcept;
+    // offset 이하의 가장 가까운 클러스터 경계다.
+    usize SnapToCluster(usize offset) const noexcept;
+    // offset을 담는 단위 구간이다(단어는 UE GetWordAt 규칙, 문단은 강제 줄바꿈 사이).
+    bool UnitAt(usize offset, SelectionUnit unit, usize& begin, usize& end) const noexcept;
+    void SetSelectionPoints(usize anchor, usize caret) noexcept;
+    // 단위 끌기: 처음 단위를 늘 담게 넓힌다.
+    void ExtendUnitSelection(usize begin, usize end) noexcept;
+    // 레이블 선택 바탕을 지금 선택·초점으로 맞춘다.
+    void UpdateSelectionPaint() noexcept;
+    // 왼쪽 누름으로 선택을 시작한다(Shift·누른 횟수 반영).
+    void BeginSelection(const PointerEvent& event, usize offset) noexcept;
+    PointerReply OnRightPointer(const PointerEvent& event) noexcept;
+    Result<void> OpenContextMenu(Vec2 local, FocusCause cause) noexcept;
+    Result<SharedPtr<Element>> MakeContextMenu() noexcept;
+    void OnContextMenuOpenChanged(bool open) noexcept;
+
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     Text text_;
@@ -213,6 +266,25 @@ private:
     uint32 pressPointer_ = 0;
     bool pressDragged_ = false;
     bool linkToolTips_ = true;
+    // 선택(27.8절): 기준점·끝(원문 byte), 끄는 중인지와 단위, 링크 누름 자리(문턱을 넘으면 거기서
+    // 선택을 시작한다).
+    bool selectable_ = false;
+    usize selectionAnchor_ = 0;
+    usize selectionCaret_ = 0;
+    bool selecting_ = false;
+    SelectionUnit selectionUnit_ = SelectionUnit::Cluster;
+    usize unitBegin_ = 0;
+    usize unitEnd_ = 0;
+    usize pressOffset_ = 0;
+    uint32 focusCount_ = 0;
+    Platform platform_{};
+    bool clipboardWarned_ = false;
+    // 문맥 메뉴(오른쪽 놓기)다.
+    SharedPtr<MenuAnchor> contextAnchor_;
+    bool contextMenuOpen_ = false;
+    bool rightPressed_ = false;
+    uint32 rightPointer_ = 0;
+    uint32 rightUser_ = 0;
     // 이번 마크업에서 이미 경고한 태그 이름이다.
     Array<String> warned_;
     TextOverflow overflow_ = TextOverflow::Clip;

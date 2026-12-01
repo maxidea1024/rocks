@@ -340,15 +340,39 @@ input::MouseCursor RichText::QueryMouseCursor(Vec2 position) const noexcept {
 }
 
 PointerReply RichText::OnPointerEvent(const PointerEvent& event) noexcept {
-    const bool samePointer = pressedLink_ != MaxSize && event.source == pressSource_ &&
-                             event.userId == pressUser_ && event.pointerId == pressPointer_;
+    // 오른쪽 누름은 문맥 메뉴다(선택이 켜져 있을 때 — 27.8절).
+    if ((rightPressed_ && event.pointerId == rightPointer_ && event.userId == rightUser_) ||
+        (event.source == PointerSource::Mouse && event.button == input::MouseButton::Right &&
+         (event.type == PointerEventType::Down || event.type == PointerEventType::Up))) {
+        return OnRightPointer(event);
+    }
+
+    const bool samePointer = (pressedLink_ != MaxSize || selecting_) &&
+                             event.source == pressSource_ && event.userId == pressUser_ &&
+                             event.pointerId == pressPointer_;
     switch (event.type) {
     case PointerEventType::Move: {
-        if (samePointer && !pressDragged_ &&
+        if (samePointer && pressedLink_ != MaxSize && !pressDragged_ &&
             (event.position - pressPosition_).LengthSquared() >
                 PointerDragThreshold * PointerDragThreshold) {
-            // 문턱을 넘으면 열지 않는다(선택은 27.8절 — UW4r5).
+            // 문턱을 넘으면 링크를 열지 않는다. 선택이 켜져 있으면 누른 자리부터 선택이다(27.8절).
             pressDragged_ = true;
+            if (selectable_) {
+                pressedLink_ = MaxSize;
+                selecting_ = true;
+                selectionUnit_ = SelectionUnit::Cluster;
+                SetSelectionPoints(pressOffset_, PointerOffset(event.position));
+            }
+        } else if (samePointer && selecting_) {
+            const usize offset = PointerOffset(event.position);
+            usize begin = 0;
+            usize end = 0;
+            if (selectionUnit_ != SelectionUnit::Cluster &&
+                UnitAt(offset, selectionUnit_, begin, end)) {
+                ExtendUnitSelection(begin, end);
+            } else if (selectionUnit_ == SelectionUnit::Cluster) {
+                SetSelectionPoints(selectionAnchor_, offset);
+            }
         }
 
         if (event.source == PointerSource::Mouse) {
@@ -359,23 +383,28 @@ PointerReply RichText::OnPointerEvent(const PointerEvent& event) noexcept {
     }
 
     case PointerEventType::Down: {
-        if (event.button != input::MouseButton::Left || pressedLink_ != MaxSize) {
+        if (event.button != input::MouseButton::Left || pressedLink_ != MaxSize || selecting_) {
             return {};
         }
 
         const usize link = LinkAt(event.position);
-        if (link == MaxSize) {
+        if (link == MaxSize && !selectable_) {
             return {};
         }
 
-        pressedLink_ = link;
         pressPosition_ = event.position;
         pressSource_ = event.source;
         pressUser_ = event.userId;
         pressPointer_ = event.pointerId;
         pressDragged_ = false;
-        if (event.source == PointerSource::Mouse) {
-            SetHoveredLink(link);
+        if (link != MaxSize) {
+            pressedLink_ = link;
+            pressOffset_ = selectable_ ? PointerOffset(event.position) : 0;
+            if (event.source == PointerSource::Mouse) {
+                SetHoveredLink(link);
+            }
+        } else {
+            BeginSelection(event, PointerOffset(event.position));
         }
 
         return {.handled = true, .capture = true};
@@ -384,6 +413,11 @@ PointerReply RichText::OnPointerEvent(const PointerEvent& event) noexcept {
     case PointerEventType::Up: {
         if (!samePointer || event.button != input::MouseButton::Left) {
             return {};
+        }
+
+        if (selecting_) {
+            selecting_ = false;
+            return {.handled = true};
         }
 
         const usize link = pressedLink_;
@@ -400,6 +434,7 @@ PointerReply RichText::OnPointerEvent(const PointerEvent& event) noexcept {
     case PointerEventType::Cancel:
         if (samePointer) {
             pressedLink_ = MaxSize;
+            selecting_ = false;
         }
 
         return {};
@@ -411,9 +446,13 @@ PointerReply RichText::OnPointerEvent(const PointerEvent& event) noexcept {
 }
 
 void RichText::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept {
-    if (pressedLink_ != MaxSize && source == pressSource_ && user == pressUser_ &&
-        pointer == pressPointer_) {
+    if (source == pressSource_ && user == pressUser_ && pointer == pressPointer_) {
         pressedLink_ = MaxSize;
+        selecting_ = false;
+    }
+
+    if (rightPressed_ && user == rightUser_ && pointer == rightPointer_) {
+        rightPressed_ = false;
     }
 }
 

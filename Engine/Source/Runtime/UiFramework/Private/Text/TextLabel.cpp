@@ -122,12 +122,34 @@ Result<void> TextLabel::SetShapedText(StringView source, Span<const text::TextCl
 
     source_ = Move(string);
     clusters_ = Move(newClusters);
+    selectionBegin_ = 0;
+    selectionEnd_ = 0;
     glyphs_ = Move(newGlyphs);
     decorations_ = Move(newDecorations);
     lineHeight_ = lineHeight;
     baseline_ = baseline;
     rightToLeft_ = rightToLeft;
     InvalidateLayout();
+    return Result<void>::Success();
+}
+
+Result<void> TextLabel::SetSelectionRange(usize begin, usize end, ColorRef color,
+                                          float opacity) noexcept {
+    if (begin > end || end > source_.View().ByteCount() || !math::IsFinite(opacity) ||
+        opacity < 0 || opacity > 1 || !color.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (begin == selectionBegin_ && end == selectionEnd_ && color == selectionColor_ &&
+        opacity == selectionOpacity_) {
+        return Result<void>::Success();
+    }
+
+    selectionBegin_ = begin;
+    selectionEnd_ = end;
+    selectionColor_ = color;
+    selectionOpacity_ = opacity;
+    InvalidatePaint();
     return Result<void>::Success();
 }
 
@@ -621,6 +643,10 @@ Result<void> TextLabel::PaintSpan(PaintList& list, const Geometry& area, int32 l
                                   LinearColor color) const noexcept {
     auto painted = PaintHighlights(list, area, layer, line, first, count);
     if (painted) {
+        painted = PaintSelection(list, area, layer, line, first, count);
+    }
+
+    if (painted) {
         painted = PaintGlyphSpans(list, area, layer, line, first, count, color);
     }
 
@@ -656,6 +682,50 @@ Result<void> TextLabel::PaintHighlights(PaintList& list, const Geometry& area, i
             auto added =
                 list.TryAddBox({box, highlight->Resolve(list.Theme(), list.ColorContext()), layer});
             if (!added) {
+                return added;
+            }
+        }
+
+        begin = end;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TextLabel::PaintSelection(PaintList& list, const Geometry& area, int32 layer,
+                                       const text::TextLine& line, usize firstIndex,
+                                       usize count) const noexcept {
+    if (selectionBegin_ == selectionEnd_) {
+        return Result<void>::Success();
+    }
+
+    const auto visual = layout_.VisualClusters();
+    const auto selected = [&](usize index) noexcept {
+        const usize logical = visual[line.firstVisual + index].logicalIndex;
+        const usize start = logical == 0 ? 0 : clusters_[logical - 1].byteEnd;
+        return start >= selectionBegin_ && clusters_[logical].byteEnd <= selectionEnd_;
+    };
+    LinearColor color = selectionColor_.Resolve(list.Theme(), list.ColorContext());
+    color.a *= selectionOpacity_;
+    // 이웃한 선택 클러스터를 한 상자로 그린다(시각 순서 — RTL 조각도 x로 이어진다).
+    for (usize begin = firstIndex; begin < firstIndex + count;) {
+        if (!selected(begin)) {
+            ++begin;
+            continue;
+        }
+
+        usize end = begin + 1;
+        while (end < firstIndex + count && selected(end)) {
+            ++end;
+        }
+
+        const auto& first = visual[line.firstVisual + begin];
+        const auto& last = visual[line.firstVisual + end - 1];
+        const float length = last.x + last.advance - first.x;
+        if (length > 0) {
+            const auto box =
+                area.MakeChild({length, line.height}, {1, 0, 0, 1, first.x, line.y}, {}, {});
+            if (auto added = list.TryAddBox({box, color, layer}); !added) {
                 return added;
             }
         }

@@ -6,6 +6,7 @@
 #include "Outliner/OutlinerView.h"
 #include "RichText/GalleryRichTextSamples.h"
 
+#include <PlatformWindow/Clipboard.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
 #include <Core/ScopeExit.h>
@@ -98,8 +99,30 @@ enum Failure : int {
     RichTextLinkHoverFailed = 223,
     RichTextLinkCallbackFailed = 224,
     RichTextLinkServiceFailed = 225,
-    RichTextLinkFocusFailed = 226
+    RichTextLinkFocusFailed = 226,
+    RichTextSelectionDragFailed = 227,
+    RichTextSelectionCopyFailed = 228,
+    RichTextSelectionEscapeFailed = 229
 };
+
+// 선택 견본 복사를 받는 가짜 클립보드다(self-test는 OS 클립보드를 건드리지 않는다 — 함수 포인터라
+// 캡처가 없다).
+constexpr usize SelfTestClipboardBytes = 512;
+char SelfTestClipboard[SelfTestClipboardBytes] = {};
+usize SelfTestClipboardLength = 0;
+
+Result<void> SelfTestWriteClipboard(StringView text) noexcept {
+    if (text.ByteCount() > SelfTestClipboardBytes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (usize i = 0; i < text.ByteCount(); ++i) {
+        SelfTestClipboard[i] = text.Data()[i];
+    }
+
+    SelfTestClipboardLength = text.ByteCount();
+    return Result<void>::Success();
+}
 
 // 링크 견본이 연 URL을 기록하는 가짜 서비스다(self-test는 실제 브라우저를 띄우지 않는다).
 class SelfTestLinkService final : public LinkService {
@@ -758,6 +781,76 @@ bool HasOutline(const CacheRoot& cache, const Element& within, LinearColor outli
     return false;
 }
 
+// 리치 텍스트 선택(27.13절 — 227–229): 첫 단어를 끌어 고르고, Ctrl+A·C가 전체(아이콘은 alt)를
+// 가짜 클립보드에 쓰고, Esc가 선택을 지운다.
+int VerifyRichTextSelection(Allocator& allocator, Application& app, GalleryRichTextSamples& samples,
+                            const Geometry& viewport) noexcept {
+    RichText* rich = samples.selectable.Get();
+    if (!rich || !rich->IsSelectable() || !Reveal(app, *rich, viewport)) {
+        return RichTextSelectionDragFailed;
+    }
+
+    // 227: 두 번 누름은 첫 단어("Select"), 끌기는 앞쪽 글자를 고른다(누르면 초점을 얻는다).
+    if (!rich->Select(0, 0)) {
+        return RichTextSelectionDragFailed;
+    }
+
+    const AffineTransform2D& toWindow = rich->GetGeometry().render;
+    const Vec2 from = toWindow.Apply({1, 4});
+    PointerEvent twice{PointerEventType::Down, from};
+    twice.clickCount = 2;
+    if (!app.RoutePointer(twice) || !app.RoutePointer({PointerEventType::Up, from})) {
+        return RichTextSelectionDragFailed;
+    }
+
+    String word(allocator);
+    if (!rich->SelectedText(word) || word.View() != "Select" || app.GetFocus(0).Get() != rich) {
+        return RichTextSelectionDragFailed;
+    }
+
+    const Vec2 start = toWindow.Apply({0.5f, 4});
+    if (!rich->Select(0, 0) || !app.RoutePointer({PointerEventType::Down, start}) ||
+        !app.RoutePointer({PointerEventType::Move, toWindow.Apply({60, 4})}) ||
+        !app.RoutePointer({PointerEventType::Up, toWindow.Apply({60, 4})})) {
+        return RichTextSelectionDragFailed;
+    }
+
+    String dragged(allocator);
+    if (!rich->SelectedText(dragged) || dragged.IsEmpty() ||
+        !StringView("Select and copy this")
+             .StartsWith(dragged.View(), StringComparison::CaseSensitive)) {
+        return RichTextSelectionDragFailed;
+    }
+
+    // 228: Ctrl+A·C(가짜 클립보드 — 끝나면 원래 서비스로 되돌린다).
+    const Platform original{.readClipboardText = &platform::ReadClipboardText,
+                            .writeClipboardText = &platform::WriteClipboardText};
+    rich->SetPlatform({.writeClipboardText = &SelfTestWriteClipboard});
+    ROCKS_ON_SCOPE_EXIT {
+        rich->SetPlatform(original);
+    };
+    SelfTestClipboardLength = 0;
+    KeyChord command;
+    command.control = true;
+    String all(allocator);
+    if (!rich->SendKey(0, input::InputEvent::KeyDown(input::Key::A), command).IsHandled() ||
+        !rich->SendKey(0, input::InputEvent::KeyDown(input::Key::C), command).IsHandled() ||
+        !rich->SelectedText(all) || !all.View().Contains("(info)") ||
+        StringView(SelfTestClipboard, SelfTestClipboardLength) != all.View()) {
+        return RichTextSelectionCopyFailed;
+    }
+
+    // 229: Esc가 선택을 지운다.
+    if (!rich->SendKey(0, input::InputEvent::KeyDown(input::Key::Escape)).IsHandled()) {
+        return RichTextSelectionEscapeFailed;
+    }
+
+    usize begin = 0;
+    usize end = 0;
+    rich->GetSelection(begin, end);
+    return begin == end ? 0 : RichTextSelectionEscapeFailed;
+}
+
 // 링크 견본의 index번 링크 첫 조각 가운데(창 좌표)다.
 Optional<Vec2> LinkPoint(const RichText& rich, usize index) noexcept {
     const Optional<Box2<float>> bounds = rich.LinkBounds(index);
@@ -839,7 +932,7 @@ int VerifyRichTextLinks(Allocator& allocator, Application& app, GalleryRichTextS
         return RichTextLinkFocusFailed;
     }
 
-    return 0;
+    return VerifyRichTextSelection(allocator, app, samples, viewport);
 }
 
 // 리치 텍스트(Docs/Design/UiToolkit 27.13절): 한 줄의 크기가 다른 글자는 같은 기준선(배치 데이터 —

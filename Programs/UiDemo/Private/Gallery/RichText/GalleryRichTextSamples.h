@@ -20,6 +20,8 @@ struct GalleryRichTextSamples {
     // 횟수가 바뀐다 — 콜백 안에서 SetText).
     SharedPtr<RichText> links{};
     uint32 linkClicks = 0;
+    // 선택·복사를 켠 문단(27.8절 — 아이콘은 alt로 복사된다).
+    SharedPtr<RichText> selectable{};
 };
 
 } // namespace rocks::ui::gallery

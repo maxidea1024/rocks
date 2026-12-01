@@ -7,6 +7,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <PlatformWindow/Clipboard.h>
 #include <UiFramework/Layout/Grid.h>
 #include <UiFramework/Layout/SizeBox.h>
 
@@ -39,6 +40,10 @@ constexpr StringView LinksMarkupFormat =
     "Open <a href=\"https://example.com/\">example.com</> in the browser, or <a id=\"count\" "
     "style=\"Bold\">count this click</> (clicked {} times)";
 constexpr StringView CountLinkId = "count";
+// 선택·복사 견본이다(아이콘은 alt로 복사된다 — 27.8절).
+constexpr StringView SelectableMarkup =
+    "Select and copy this <Bold>read-only</> text <icon src=\"Common/Info\" alt=\"(info)\"/> - "
+    "drag, double-click a word, Ctrl+A, Ctrl+C, Esc, right-click for the menu";
 constexpr StringView EllipsisMarkup =
     "<Bold>Long</> rich text with <Code>code</> and an <icon src=\"Common/Settings\"/> icon that "
     "does not fit";
@@ -91,6 +96,8 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
          false,
          TextOverflow::Clip,
          &samples.links},
+        {"Selectable", "SetSelectable — drag, word, Ctrl+A·C, Esc, context menu", SelectableMarkup,
+         RichParagraphWidth, true, TextOverflow::Clip, &samples.selectable},
         {"Wrapped", "auto wrap 320", ParagraphMarkup, RichParagraphWidth, true},
         {"Ellipsis - end", "overflow End", EllipsisMarkup, RichEllipsisWidth, false,
          TextOverflow::End},
@@ -125,6 +132,13 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
 
         if (ready) {
             ready = element.AddDecorator(buttons.Value());
+        }
+
+        // 선택 견본은 OS 클립보드로 복사한다.
+        if (spec.sample == &samples.selectable) {
+            element.SetSelectable(true);
+            element.SetPlatform({.readClipboardText = &platform::ReadClipboardText,
+                                 .writeClipboardText = &platform::WriteClipboardText});
         }
 
         if (ready && spec.wrap) {

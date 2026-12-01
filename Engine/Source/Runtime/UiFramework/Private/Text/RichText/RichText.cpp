@@ -1,6 +1,7 @@
 #include <UiFramework/Text/RichText/RichText.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/RichText/RichTextMarkup.h>
 
 #include "RichTextLinkTarget.h"
@@ -34,7 +35,11 @@ RichText::RichText(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
 
 RichText::~RichText() noexcept {
     // 초점 자식이 이 요소보다 오래 남아도(밖에서 쥔 참조) 이 요소를 부르지 않게 끊는다. 자식
-    // 목록 정리는 Element가 한다.
+    // 목록 정리는 Element가 한다. 문맥 메뉴 생성기·통지도 끊는다.
+    if (contextAnchor_) {
+        contextAnchor_->DisconnectMenu();
+    }
+
     for (LinkRecord& link : links_) {
         if (link.target) {
             link.target->Detach();
@@ -741,6 +746,11 @@ Result<void> RichText::Rebuild() noexcept {
     // 마크업을 바꾸면 hover·누름을 지운다(툴팁도 다시 단다 — 앞 링크의 툴팁이 남지 않게).
     hoveredLink_ = MaxSize;
     pressedLink_ = MaxSize;
+    // 선택도 지운다(레이블은 SetShapedText가 이미 지웠다 — 27.8절).
+    selecting_ = false;
+    selectionAnchor_ = 0;
+    selectionCaret_ = 0;
+    UpdateSelectionPaint();
     if (auto tip = InstallToolTip(); !tip) {
         Log::Warning(LogRichText, "The rich text link tooltip could not be reset: {Error}",
                      ErrorCodeName(tip.Error()));
@@ -852,6 +862,12 @@ Result<void> RichText::Arrange(const Geometry& geometry) noexcept {
         const Vec2 size = bounds ? bounds->max - bounds->min : Vec2{};
         arranged = object.element->ArrangeIfNeeded(
             geometry.MakeChild(size, {1, 0, 0, 1, origin.x, origin.y}, {}, {}));
+    }
+
+    // 문맥 메뉴 자리 anchor는 열린 동안만 자식이다(원점·크기 0 — 메뉴는 OpenAt 지점에 연다).
+    if (arranged && contextAnchor_ && contextAnchor_->Parent() == this) {
+        arranged =
+            contextAnchor_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
     }
 
     // 링크 초점 자식은 첫 보이는 조각 자리다(숨은 링크는 크기 0이고 초점을 받지 않는다).

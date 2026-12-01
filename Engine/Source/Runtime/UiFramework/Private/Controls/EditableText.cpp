@@ -1,4 +1,5 @@
 #include "../Text/DottedLine.h"
+#include "../Text/WordAt.h"
 
 #include <UiFramework/Controls/EditableText.h>
 
@@ -1359,52 +1360,7 @@ bool EditableText::UnitAt(usize offset, SelectionUnit unit, usize& begin,
 
 bool EditableText::WordAt(Span<const usize> breaks, usize offset, usize& begin,
                           usize& end) const noexcept {
-    const StringView text = text_.View();
-    const usize length = text.ByteCount();
-    if (breaks.IsEmpty() || offset > length) {
-        return false;
-    }
-
-    // UE FTextLayout::GetWordAt(TextLayout.cpp 2524–2569행): offset 뒤 경계(끝이면 끝)부터 거꾸로
-    // 가며 공백이 아닌 글자가 있는 첫 구간을 고른다 — 단어 뒤 공백을 눌러도 앞 단어다.
-    // 끝(글자 오른쪽 빈 곳)이면 마지막 구간에서 거꾸로 찾는다(UE "끝이면 끝" — 리뷰 2026-11-28).
-    usize index = 0;
-    if (offset >= length) {
-        index = breaks.Size() - 1;
-    } else {
-        while (index < breaks.Size() && breaks[index] <= offset) {
-            ++index;
-        }
-    }
-
-    if (index >= breaks.Size()) {
-        index = breaks.Size() - 1;
-    }
-
-    for (;;) {
-        const usize segmentEnd = breaks[index];
-        const usize segmentBegin = index == 0 ? 0 : breaks[index - 1];
-        bool letter = false;
-        for (usize i = segmentBegin; i < segmentEnd; ++i) {
-            const char c = text.Data()[i];
-            if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
-                letter = true;
-                break;
-            }
-        }
-
-        if (letter) {
-            begin = segmentBegin;
-            end = segmentEnd;
-            return true;
-        }
-
-        if (index == 0) {
-            return false;
-        }
-
-        --index;
-    }
+    return FindWordAt(text_.View(), breaks, offset, begin, end);
 }
 
 void EditableText::ExtendUnitSelection(usize begin, usize end) noexcept {

@@ -56,6 +56,13 @@ public:
     // 지금 클러스터 장식이다(비었으면 없음). 셰이퍼가 채운 밑줄 자리·두께를 읽어 색·밑줄을 더할 때
     // 쓴다(27.9절). 다음 SetShapedText·SetDecorations까지 유효하다.
     Span<const LabelDecoration> Decorations() const noexcept;
+    // 선택 바탕이다(Docs/Design/UiToolkit 27.8절 — 읽기 전용 리치 텍스트의 선택). 원문 byte 구간
+    // [begin, end)에 든 클러스터(시작이 begin 이상이고 끝이 end 이하)마다 줄 높이 상자를 바탕
+    // highlight 위·글리프 아래에 그린다. begin == end면 선택이 없다. opacity(0–1)는 색 알파에
+    // 곱한다(초점 없는 선택을 흐리게). 배치는 바꾸지 않는다. SetShapedText는 선택을 지운다.
+    // begin > end, 원문 밖, 0–1 밖·비유한 opacity, 그릴 수 없는 색은 InvalidArgument다.
+    Result<void> SetSelectionRange(usize begin, usize end, ColorRef color,
+                                   float opacity = 1) noexcept;
     // 인라인 객체 클러스터의 폭·기준선 위·아래 높이를 바꾸고 다시 셰이핑하지 않은 채 줄을 다시
     // 나눈다(인라인 Element의 원하는 크기가 바뀔 때 — 27.4절). 범위 밖·비유한·음수 폭·ascent +
     // descent < 0은 InvalidArgument다.
@@ -151,6 +158,10 @@ private:
     Result<void> PaintSpan(PaintList& list, const Geometry& area, int32 layer,
                            const text::TextLine& line, usize first, usize count,
                            LinearColor color) const noexcept;
+    // 선택 바탕을 그린다(바탕 highlight 다음, 글리프 앞 — 27.8절).
+    Result<void> PaintSelection(PaintList& list, const Geometry& area, int32 layer,
+                                const text::TextLine& line, usize firstIndex,
+                                usize count) const noexcept;
     Result<void> PaintHighlights(PaintList& list, const Geometry& area, int32 layer,
                                  const text::TextLine& line, usize first,
                                  usize count) const noexcept;
@@ -175,6 +186,11 @@ private:
     TextOverflow overflow_ = TextOverflow::Clip;
     bool fullTextToolTip_ = false;
     Array<LabelDecoration> decorations_;
+    // 선택 바탕 구간·색·불투명도다(27.8절).
+    usize selectionBegin_ = 0;
+    usize selectionEnd_ = 0;
+    ColorRef selectionColor_{ColorSource::Foreground};
+    float selectionOpacity_ = 1;
     text::ParagraphMetrics metrics_{};
     Vec2 shadowOffset_{};
     LinearColor shadowColor_{0, 0, 0, 0};

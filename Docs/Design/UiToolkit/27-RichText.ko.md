@@ -100,11 +100,13 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 
 ### 27.8 읽기 전용 선택·복사(Rocks 추가)
 
-- `SetSelectable(bool)`(기본 끔). 켜면 `RichText`가 초점을 받는다(Ctrl+C 때문). 끄면 링크 초점 자식만 초점을 받는다 — 링크 아닌 글자를 눌러도 다른 편집기의 초점을 빼앗지 않는다.
-- 누름 → 끌기로 byte 구간 선택(클러스터 경계), Shift+누름 넓히기, 두 번 누름 단어(`TextShaper::FindWordBoundaries`), 세 번 누름 문단(강제 줄바꿈 사이). 링크 위에서 시작한 끌기도 문턱을 넘으면 선택이다.
-- 선택 상자는 글자 뒤(바탕 → 선택 → 글리프), 줄 높이 안 클러스터 폭, 편집 텍스트 선택 색. 초점이 없으면 흐린 색(편집 텍스트 비활성 선택과 같다). 마우스 초점이면 초점 외곽선은 숨긴다(`OnQueryShowFocus`).
-- Ctrl+A 전체, Ctrl+C·Ctrl+Insert 복사, Esc 선택 지움. 복사는 원문 구간이고 객체는 alt(없으면 비움)다. 클립보드는 `ui::Platform` 쓰기(편집 텍스트와 같다).
-- 오른쪽 놓기 문맥 메뉴: Copy·Select All(편집 텍스트 메뉴의 읽기 전용 부분 — `MenuAnchor::OpenAt`).
+- `SetSelectable(bool)`(기본 끔). 켜면 `RichText`가 초점을 받는다(Ctrl+C 때문 — Tab 정지이기도 하다, 링크 초점 자식보다 앞). 누르면 Application 규칙대로 경로의 가장 안쪽 초점 가능 요소인 `RichText`가 초점을 얻는다. 끄면 링크 초점 자식만 초점을 받는다 — 링크 아닌 글자를 눌러도 다른 편집기의 초점을 빼앗지 않는다. 끄면 선택을 지운다.
+- 클립보드는 `ui::Platform` 쓰기(편집 텍스트와 같다) — `SetPlatform(const Platform&)`. 쓰기 함수가 없으면 복사는 NotReady(경고 로그 한 번)다.
+- 선택은 원문(`GetPlainText`) byte 구간 `[begin, end)`이고 끝은 늘 클러스터 경계다. API: `GetSelection(begin, end)`, `Select(begin, end)`(클러스터 경계로 맞춘다), `SelectAll`, `ClearSelection`, `SelectedText(String&)`(객체 자리는 alt, 없으면 비움), `CopySelection()`.
+- 마우스(왼쪽·터치): 누름 → 끌기로 선택(클러스터 경계 — 위치는 레이블 `HitText`), Shift+누름(`Application::IsShiftDown`)은 지금 선택의 기준점에서 넓히기, 두 번 누름 단어(`TextShaper::FindWordBoundaries`, 끌면 단어 단위로 넓힘), 세 번 누름 문단(강제 줄바꿈 사이 — 줄바꿈은 넣지 않음, 끌면 문단 단위). 링크 위 누름은 링크 누름이고, 끌기 문턱을 넘으면 그 누름 자리부터 선택이 된다(링크는 열지 않는다). 링크 아닌 곳을 누르면 앞 선택을 지우고 그 자리에서 시작한다.
+- 그리기: 레이블이 바탕 highlight → 선택 → 글리프 → 밑줄 순으로 그린다(`TextLabel::SetSelectionRange(begin, end, color, opacity)` — 클러스터가 구간 안에 들면 줄 높이 상자, 배치는 바꾸지 않음). 색은 편집 텍스트 스타일 `selection`(UE SelectionBackgroundColor), 초점이 없으면 불투명도 0.5(`RichTextUnfocusedSelectionOpacity` — 초점을 잃어도 선택이 보이되 흐리다. 편집 텍스트는 초점이 없으면 선택을 그리지 않는다 — 읽기 전용 글은 복사하려고 다른 곳을 눌렀다 돌아오는 일이 잦아 남긴다).
+- 키(초점이 `RichText`일 때): Ctrl+A(macOS Cmd) 전체, Ctrl+C·Ctrl+Insert 복사, Esc는 선택이 있으면 지우고 처리, 없으면 넘긴다. Shift+F10·메뉴 키는 문맥 메뉴.
+- 오른쪽 놓기 문맥 메뉴(`MenuAnchor::MakeContextAnchor`·`MenuBuilder` — 편집 텍스트 22.7a절과 같은 방식): Copy(선택이 있을 때)·Select All. 오른쪽 누름이 선택 밖이면 선택을 지운다(UE 편집 텍스트 caret 이동과 같은 결과). 선택이 꺼져 있으면 메뉴도 없다.
 - 마크업을 바꾸면 선택·hover를 지운다.
 
 ### 27.9 레이블 쪽 바탕(UW4r1 — `TextLabel`)
@@ -164,4 +166,4 @@ URL 열기는 UI 전용이 아니다(게임의 상점 페이지·콘솔 명령·
 - **UW4r4 링크**: 링크 데코레이터·초점 자식·hover·커서·누름·키보드·툴팁·콜백, Core `UrlPolicy`·`OpenUrl`, PlatformBase `platform::LaunchUrl`(Win64·나머지 Unsupported), UiCore `LinkService`·`UiHostServices`, `DemoLinkService`, 갤러리 행, self-test 223–226.
 - **UW4r5 선택·복사**: 선택·복사·문맥 메뉴·초점 규칙, 갤러리 행, self-test 227–229.
 - 리뷰어 한 명이 UW4r 끝에 교차 검증한다. 사람 확인(링크로 브라우저 열기, 기준선·점선 밑줄 모양)은 끝에 모아서 묻는다.
-- 진행(2026-12-01): UW4r1 3330ed293, UW4r2 9f7083725, UW4r3 215efc1d7(마크업 파서·스타일 합성·아이콘 데코레이터·RichText·위젯 교체·Text 탭 RICH TEXT·self-test 220–222. Widget `RichTextStyle`은 이름·밑줄·취소선·tint만 — 글꼴 칸은 Widget 속성 Optional 지원 뒤). UW4r4(이 커밋 — 링크 데코레이터·초점 자식·hover·커서·누름·Tab·Enter·href 툴팁·콜백, 범용 Core `UrlPolicy`·`OpenUrl` + PlatformBase `LaunchUrl`, UiCore `LinkService`, UiDemo `DemoLinkService`, 갤러리 Links 행, self-test 223–226). 다음 UW4r5. Widget `linkClicked` 이벤트 필드는 위젯 이벤트 결정(9.1절 후속)과 함께 한다 — UW4r4는 Element 층까지.
+- 진행(2026-12-01): UW4r1 3330ed293, UW4r2 9f7083725, UW4r3 215efc1d7(마크업 파서·스타일 합성·아이콘 데코레이터·RichText·위젯 교체·Text 탭 RICH TEXT·self-test 220–222. Widget `RichTextStyle`은 이름·밑줄·취소선·tint만 — 글꼴 칸은 Widget 속성 Optional 지원 뒤). UW4r4 372b29b3b(링크 데코레이터·초점 자식·hover·커서·누름·Tab·Enter·href 툴팁·콜백, 범용 Core `UrlPolicy`·`OpenUrl` + PlatformBase `LaunchUrl`, UiCore `LinkService`, UiDemo `DemoLinkService`, 갤러리 Links 행, self-test 223–226), UW4r5(이 커밋 — 선택·복사·키·문맥 메뉴, `TextLabel::SetSelectionRange`, 공용 `FindWordAt`, 갤러리 Selectable 행, self-test 227–229). 다음 UW4r 리뷰. Widget `linkClicked` 이벤트 필드는 위젯 이벤트 결정(9.1절 후속)과 함께 한다 — UW4r4는 Element 층까지.
