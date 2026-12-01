@@ -345,7 +345,7 @@ TEST(WorldIntegration_TextureRenderCacheUploadsAndReleases) {
     CHECK(uploading.dimension == graphics::TextureDimension::Texture2D);
     CHECK(uploading.format == graphics::PixelFormat::RGBA8Unorm);
     CHECK(uploading.width == Side && uploading.height == Side && uploading.depth == 1 &&
-          uploading.slices == 1 && uploading.mips == MipCount);
+          uploading.slices == 1 && uploading.mips == MipCount && uploading.baseMip == 0);
     CHECK(uploading.swizzle.alpha == graphics::SwizzleSource::One &&
           uploading.swizzle.red == graphics::SwizzleSource::Red);
     CHECK(cache.Update() == 0);
