@@ -672,6 +672,46 @@ TEST(AssetService_SetIsOneEdit) {
     registry.SetEditObservers(nullptr);
 }
 
+// asset-set 항목 종류(CN-D29): key 단계로 끝나는 Set 대입은 key가 없었으면 ElementAdded(Map 새
+// 항목·Set 원소 넣기), 있었으면 Committed다.
+TEST(AssetService_SetElementKinds) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    TempProject root("service-set-kinds");
+    ServiceScene scene(env, sources, env.allocator, root);
+    REQUIRE(scene.ready);
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(scene.project.layout, 0));
+    AssetService& service = scene.service;
+    TextDiagnostics diagnostics(env.allocator);
+    REQUIRE(service.New(lock, "ComboAsset", "/Game/Fresh/Kinds", {}, diagnostics));
+    ObjectRegistry& registry = service.Packages().Registry();
+    EditObservers observers(env.allocator);
+    SetObserver observer(service);
+    REQUIRE(observers.Add(observer));
+    registry.SetEditObservers(&observers);
+
+    Array<TextAssignment> added(env.allocator);
+    const StringView addedTexts[] = {"fMap[1]=10", "fSet[3]="};
+    REQUIRE(MakeAssignments(addedTexts, added));
+    REQUIRE(service.Set(lock, "/Game/Fresh/Kinds", added.View(), false, diagnostics));
+    CHECK(observer.items == 2);
+    CHECK(observer.kinds[0] == EditChangeKind::ElementAdded);
+    CHECK(observer.kinds[1] == EditChangeKind::ElementAdded);
+
+    Array<TextAssignment> mixed(env.allocator);
+    const StringView mixedTexts[] = {"fMap[1]=11", "fSet[3]=", "fMap[2]=5"};
+    REQUIRE(MakeAssignments(mixedTexts, mixed));
+    REQUIRE(service.Set(lock, "/Game/Fresh/Kinds", mixed.View(), false, diagnostics));
+    CHECK(observer.items == 3);
+    CHECK(observer.kinds[0] == EditChangeKind::Committed);
+    CHECK(observer.kinds[1] == EditChangeKind::Committed);
+    CHECK(observer.kinds[2] == EditChangeKind::ElementAdded);
+    registry.SetEditObservers(nullptr);
+}
+
 // Weak 참조 대입(5.1절 — 같은 패키지 안만 보존): asset-set의 Weak은 대상 패키지 안의 객체만
 // 받고(저장·다시 읽기에서 그대로), 다른 패키지는 진단 Unresolved로 거부한다. asset-new의 Weak은 새
 // 패키지의 객체가 아직 공개 전이라 거부한다(한계 — 만든 뒤 asset-set으로 넣는다).

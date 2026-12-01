@@ -8,6 +8,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
@@ -21,6 +22,8 @@
 namespace rocks {
 
 namespace {
+
+inline constexpr LogCategory LogAssetEdit{"Asset.Edit"};
 
 using asset_database_detail::AfterComponents;
 using asset_database_detail::IsSameOrUnder;
@@ -1468,6 +1471,54 @@ struct AssetSetRun {
     bool changed = false;
 };
 
+// 텍스트 대입 하나의 편집 종류다(Docs/Design/ChangeNotification.ko.md CN-D29): Erase는
+// ElementRemoved, key 단계로 끝나는 Set 대입(Map 항목·Set 원소 자리)은 명령 시작 때 그 key가
+// 없었으면 ElementAdded(UE ArrayAdd 계열 — 새 항목·원소 넣기), 그 밖은 Committed다. key 유무는 경로
+// 텍스트를 다시 풀어(ResolveTextPath — 사전 준비가 검증한 대입이다) PathContains로 본다.
+// 풀이·판정이 실패하면 원인 로그를 남기고 Committed다(종류는 관찰자 표시용 분류다 — 쓰기와 결과는
+// 바뀌지 않는다).
+EditChangeKind AssignmentEditKind(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle asset, const TypeLease& lease,
+                                  const TextCodecOptions& options, Allocator& allocator,
+                                  const TextAssignment& text) noexcept {
+    if (text.kind == reflection_text::AssignmentKind::Erase) {
+        return EditChangeKind::ElementRemoved;
+    }
+
+    if (text.kind != reflection_text::AssignmentKind::Set || text.path.ByteCount() == 0 ||
+        text.path.Data()[text.path.ByteCount() - 1] != ']') {
+        return EditChangeKind::Committed;
+    }
+
+    TextDiagnostics diagnostics(allocator);
+    reflection_text::TextCodecContext context(registry.Types(), options, diagnostics, allocator);
+    reflection_text::TextPath resolved;
+    auto parsed = reflection_text::ResolveTextPath(
+        context, lease, text.path, reflection_text::TextSource::Assignment(text.sourceIndex),
+        resolved);
+    if (!parsed || !parsed.Value()) {
+        // 사전 준비가 검증한 대입이 풀리지 않는다 — 준비와 어긋났다(분류만 Committed로 둔다).
+        Log::Warning(LogAssetEdit,
+                     "asset-set could not resolve a validated path for its edit kind: {Path}",
+                     text.path);
+        return EditChangeKind::Committed;
+    }
+
+    if (resolved.path.count == 0 ||
+        resolved.path.steps[resolved.path.count - 1].selector != PathSelector::Key) {
+        return EditChangeKind::Committed;
+    }
+
+    auto present = PathContains(registry, access, asset, resolved.path.View());
+    if (!present) {
+        Log::Warning(LogAssetEdit, "asset-set could not check the key of {Path}: {Error}",
+                     text.path, StringView(ErrorCodeName(present.Error())));
+        return EditChangeKind::Committed;
+    }
+
+    return present.Value() ? EditChangeKind::Committed : EditChangeKind::ElementAdded;
+}
+
 // 실패를 보관하고 쓰기 결과로 바꾼다(바뀐 뒤면 Partial).
 EditWrite FailSetRun(AssetSetRun& run, Result<void> failed) noexcept {
     const ErrorCode error = failed.Error();
@@ -1677,9 +1728,9 @@ Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
                                        ErrorCode::InvalidArgument);
             }
 
-            const EditChangeKind kind = text.kind == reflection_text::AssignmentKind::Erase
-                                            ? EditChangeKind::ElementRemoved
-                                            : EditChangeKind::Committed;
+            const EditChangeKind kind =
+                AssignmentEditKind(set_.Registry(), set_.Access(), asset.Value(), lease.Value(),
+                                   options, *allocator_, text);
             (void)items.TryPushBack(EditItem{path.View(), kind});
         }
     }
