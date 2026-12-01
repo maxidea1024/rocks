@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 62(초안) | 2026-12-02 | 11.3절 EC4b 형식 판 올림 때 기본 머티리얼은 `--asset-id`로 같은 id 재임포트(AssetSystem A2g) |
 | 61(초안) | 2026-12-02 | 12.8절 MS3g 한계 1(부분 쿠킹에 이전 Record) 해소 확인 — 기존 매니페스트 뿌리로 유도 키 재계산, 확인 시험 둘 |
 | 60(초안) | 2026-12-02 | 8.4절 정점 입력 이름 `SkinnedMesh`·`SkinnedMeshMorph`(메시 세션과 정함 — VertexInputType 태그 값) |
 | 59(초안) | 2026-12-02 | MS3g(12.8절): 사용 대상 유도 — AssetCooker `WriteDerivedKey`·`CookContext::index`(MAS5 반영), 태그 `VertexInputType`(메시 요청), `DeriveMaterialVertexInputs`, cookKey·Record 반영, MS-T11 시험 |
