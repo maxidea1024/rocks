@@ -55,3 +55,6 @@ Rocks의 게임 UI와 에디터(Rocks Studio)는 하나의 UI 툴킷을 사용�
 - [26. 에디터 견본 탭과 선행 부품(UW4w 상세 설계)](26-EditorSamples.ko.md)
 - [27. 리치 텍스트(UW4r 상세 설계)](27-RichText.ko.md)
 - [28. 마크다운 뷰(UW4m 상세 설계)](28-Markdown.ko.md)
+- [29. 끌어 놓기(UW4g 상세 설계)](29-DragDrop.ko.md)
+- [30. 차트·그래프·flame chart(UW4h 상세 설계)](30-Charts.ko.md)
+- [31. 에디터 기본 부품(UW4c 상세 설계)](31-EditorBasics.ko.md)

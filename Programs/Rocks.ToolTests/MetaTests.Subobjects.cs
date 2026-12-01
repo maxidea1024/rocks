@@ -35,7 +35,7 @@ internal static partial class MetaTests
                 "ROCKS_PROPERTY(Subobject, Name = \"Hand\") rocks::ObjectRef<ScenePart> hand_;\n};\n"));
             using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor)))
             {
-                Verify.Equal(13, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema 13");
+                Verify.Equal(15, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema 15");
                 JsonElement owner = DescriptorType(descriptor, "probe::Owner").GetProperty("subobjects");
                 Verify.That(owner.GetProperty("list").ValueKind == JsonValueKind.String && owner.GetProperty("root").ValueKind == JsonValueKind.String &&
                     owner.GetProperty("attach").ValueKind == JsonValueKind.Null, "owner structure specifiers");

@@ -1,0 +1,41 @@
+// UI 안티에일리어싱 선 셰이더다(Docs/Design/UiToolkit 30.2절 — UE SlateElementPixelShader.usf
+// GetLineSegmentElementColor 486–528행과 같은 식, 점선은 CPU가 나눈다). 정점 uv는 (u — 가로
+// −1..1, v — 캡 방향 −1..1)이고 색은 straight 알파다(SrcAlpha 블렌드).
+//
+// 그리기 상수: screen(화면 변환), params = (InsideFilterU, 0, 0, 0).
+
+struct UiLineConstants {
+    float4 screen;
+    float4 params;
+};
+
+ROCKS_ROOT_CONSTANTS(UiLineConstants, Draw);
+
+struct UiLineInput {
+    float2 position : ATTRIBUTE0;
+    float4 color : ATTRIBUTE1;
+    float2 uv : ATTRIBUTE2;
+};
+
+struct UiLineOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    float4 color : TEXCOORD1;
+};
+
+UiLineOutput UiLineVertex(UiLineInput input) {
+    UiLineOutput output;
+    output.position = float4(input.position * Draw.screen.xy + Draw.screen.zw, 0.0, 1.0);
+    output.uv = input.uv;
+    output.color = input.color;
+    return output;
+}
+
+// 선분 옆(u)과 끝(v)까지의 거리로 덮임률을 구한다(UE: InsideFilterUV = (params.x, 0)).
+float4 UiLinePixel(UiLineOutput input) : SV_Target0 {
+    const float2 coverage =
+        smoothstep(float2(1.0, 1.0), float2(Draw.params.x, 0.0), abs(input.uv));
+    float4 color = input.color;
+    color.a *= coverage.x * coverage.y;
+    return color;
+}

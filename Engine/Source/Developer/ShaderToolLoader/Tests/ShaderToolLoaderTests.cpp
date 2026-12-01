@@ -1,3 +1,4 @@
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Hash/Sha256.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
@@ -108,14 +109,14 @@ struct Scratch {
     }
 };
 
-// path 파일의 SHA-256과 크기다.
-bool HashFile(const char* path, Sha256Digest& digest, uint64& size) noexcept {
+// path 파일의 BLAKE3(ContentHasher)와 크기다.
+bool HashFile(const char* path, ContentHash& digest, uint64& size) noexcept {
     File file;
     if (!file.Open(PhysicalFileSystem(), path, strlen(path), FileOpenMode::ReadExisting)) {
         return false;
     }
 
-    Sha256 hasher;
+    ContentHasher hasher;
     uint8 buffer[4096];
     size = 0;
     while (true) {
@@ -174,17 +175,17 @@ bool DefaultStoreRoot(char* root, usize capacity, usize& bytes) noexcept {
 
 // 대조 도구 항목 하나(runtime 파일 하나)다.
 struct FixtureTool {
-    char storeKey[Sha256Digest::HexBytes + 1]{};
+    char storeKey[ContentHash::HexBytes + 1]{};
     char path[128]{};
     ShaderToolFile file;
     ShaderTool tool;
 
-    FixtureTool(const char* key, const char* fileName, const Sha256Digest& digest,
+    FixtureTool(const char* key, const char* fileName, const ContentHash& digest,
                 uint64 size) noexcept {
         snprintf(storeKey, sizeof(storeKey), "%s", key);
         snprintf(path, sizeof(path), "bin/%s", fileName);
         file.path = path;
-        file.sha256 = digest;
+        file.hash = digest;
         file.size = size;
         file.role = ShaderToolFileRole::Runtime;
         file.hasDigest = true;
@@ -424,13 +425,13 @@ TEST(ShaderToolLoader_RejectsDigestAndSizeMismatch) {
     char path[PathCapacity];
     REQUIRE(store.Child(relative, path, sizeof(path)));
     REQUIRE(WriteFixture(path, nullptr));
-    Sha256Digest digest;
+    ContentHash digest;
     uint64 size = 0;
     REQUIRE(HashFile(path, digest, size));
 
     // SHA-256 한 byte가 다르다.
-    Sha256Digest wrong = digest;
-    wrong.bytes[Sha256Digest::Bytes - 1] ^= 0x01u;
+    ContentHash wrong = digest;
+    wrong.bytes[ContentHash::Bytes - 1] ^= 0x01u;
     FixtureTool tampered(key, name, wrong, size);
     ShaderToolLibrary library;
     ShaderToolLoadStatus opened = library.Open(tampered.tool, store.path, store.length);
@@ -481,7 +482,7 @@ namespace {
 // 디렉터리]"로 작업 디렉터리 workingDirectory에서 띄우고 종료 코드를 준다. 실행하지 못했거나 시간이
 // 다했으면 1000이다.
 uint32 RunOpenProbe(const char* storeRoot, const char* key, const char* name,
-                    const Sha256Digest& digest, uint64 size, const char* workingDirectory,
+                    const ContentHash& digest, uint64 size, const char* workingDirectory,
                     const char* pathDirectory) noexcept {
     char executable[4096];
     usize executableBytes = 0;
@@ -489,7 +490,7 @@ uint32 RunOpenProbe(const char* storeRoot, const char* key, const char* name,
         return 1000;
     }
 
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
     char sizeText[32];
     snprintf(sizeText, sizeof(sizeText), "%llu", static_cast<unsigned long long>(size));
@@ -536,7 +537,7 @@ int ShaderToolOpenProbe(int argc, const char* const* argv) noexcept {
         return 14;
     }
 
-    const Result<Sha256Digest> digest = Sha256Digest::ParseHex(StringView(arguments[6]));
+    const Result<ContentHash> digest = ContentHash::ParseHex(StringView(arguments[6]));
     if (!digest) {
         return 14;
     }
@@ -603,7 +604,7 @@ TEST(ShaderToolLoader_IgnoresWorkingDirectoryAndPath) {
     char pathA[PathCapacity];
     REQUIRE(store.Child(relative, pathA, sizeof(pathA)));
     REQUIRE(WriteFixture(pathA, nameB));
-    Sha256Digest digestA;
+    ContentHash digestA;
     uint64 sizeA = 0;
     REQUIRE(HashFile(pathA, digestA, sizeA));
     char pathB[PathCapacity];

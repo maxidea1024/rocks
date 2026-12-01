@@ -68,6 +68,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 32(2026-12-02): PH6e2 완료(7bd012be8), PH6e3을 둘로 나눔(7.1.30절 — PH6e3a 물리 쿠킹·복원, PH6e3b StaticMesh 쿠킹·로드). PH6e3a: 쿠킹 형상 형식(`CookedShapeFormat` — Jolt 판·commit·patch·schema·축·단위·margin 설정)이 장면 값과 다르면 거부하고(개발 구성은 원천이 있으면 원인 Warning 뒤 실행 중 만들기), 쿠킹 hull은 scale 1 margin으로 굽는다(Jolt radius는 안쪽 hull 값 — UE 감싸기 margin과의 차이는 한계).
 - 개정 31(2026-12-02): PH6e1 완료(596080881), PH6e2 구현 세부(7.1.30절 — StaticMesh 인스턴스 사이 사본 공유: loader 공유 값(엔진 런타임 33.5절 ERD81)으로 같은 에셋 객체의 로드 사본을 한 번 읽고, 컴포넌트는 원천 포인터를 나눠 PH6e1 캐시가 인스턴스 사이에 맞는다. UE BodySetup은 메시 하나).
 - 개정 30(2026-12-01): PH6d2 완료(944d9abf2), PH6e를 다섯으로 나눔(7.1.30절 — PH6e1 장면 공유 형상, PH6e2 인스턴스 사이 사본 공유, PH6e3 쿠킹 형상 너겟, PH6e4 미룬 삼각형, PH6e5 `ComplexCollisionMesh`·삼각형별 물리 재질). PH6e1: hull·메시 안쪽 형상을 원천 동일성 키로 장면 안에서 공유하고 표지는 body별 `ScaledShape` 감싸기에 두며, 항목은 쓰는 body가 있는 동안 산다(2.4절 개정 — 단순 형상은 body마다).
 - 개정 29(2026-12-01): PH6d1b 완료(a17c49a49), PH6d2 구현 세부(7.1.29절 — `ComputePenetration`은 단순 역할 잎만(UE `OverlapTest` `bTraceComplex` 거짓), 단면 메시는 ray·길이 있는 sweep이 뒷면을 거르고(잎 bit 58 삼각형·59 양면, Jolt는 뒷면을 모으고 수집기가 거름) 양면 뒷면 ray 법선은 ray 쪽, overlap·MTD·길이 0 sweep은 뒷면도 겹침, `BodyShapeElement::doubleSided`·StaticMesh `doubleSidedGeometry`).

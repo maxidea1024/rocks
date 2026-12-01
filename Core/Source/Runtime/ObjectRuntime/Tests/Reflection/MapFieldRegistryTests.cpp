@@ -169,14 +169,12 @@ TEST(MapFieldRegistry_ShapeRules) {
     plain.key = ValueType{ValueKind::UInt32, {}};
     RuntimeFieldOps ops;
     ops.fieldId = plain.id;
-    ops.read = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle, FieldValue&) noexcept {
-        return Result<void>::Success();
-    };
+    ops.read = [](const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
+                  FieldValue&) noexcept { return Result<void>::Success(); };
     ops.write = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
                    const FieldValue&) noexcept { return Result<void>::Success(); };
-    ops.writeStaged = [](ConstructionContext&, ObjectHandle, const FieldValue&) noexcept {
-        return Result<void>::Success();
-    };
+    ops.writeStaged = [](const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
+                         const FieldValue&) noexcept { return Result<void>::Success(); };
     auto typeOps = MakeRuntimeTypeOps<Holder>();
     typeOps.fields = Span<const RuntimeFieldOps>(&ops, 1);
     CHECK(types

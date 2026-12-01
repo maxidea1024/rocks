@@ -14,4 +14,9 @@ class ConfigContext;
 ROCKS_ENGINEAUDIO_API Result<void>
 RegisterEngineAudioSettings(config::ConfigContext& context) noexcept;
 
+// 실효 voice 상한이다(3.50.9절 AU9c — UE FAudioDevice::GetMaxChannels와 같다): count가 0보다 크면
+// count, 아니면 maxVoices에 scale([0, 1]로 자름)을 곱해 버린 값을 [1, maxVoices]로 자른다.
+ROCKS_ENGINEAUDIO_API uint32 ComputeEffectiveVoiceLimit(uint32 maxVoices, int32 count,
+                                                        float scale) noexcept;
+
 } // namespace rocks

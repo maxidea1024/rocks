@@ -498,7 +498,7 @@ inline Result<uint32> EncodeThroughFieldValue(const RuntimeFieldOps& self, Objec
             return Result<uint32>::Failure(ErrorCode::Unsupported);
         }
 
-        if (auto read = self.readStaged(*staged, handle, value); !read) {
+        if (auto read = self.readStaged(self, *staged, handle, value); !read) {
             return Result<uint32>::Failure(read.Error());
         }
     } else {
@@ -510,7 +510,7 @@ inline Result<uint32> EncodeThroughFieldValue(const RuntimeFieldOps& self, Objec
             return Result<uint32>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto read = self.read(*registry, access, handle, value); !read) {
+        if (auto read = self.read(self, *registry, access, handle, value); !read) {
             return Result<uint32>::Failure(read.Error());
         }
     }
@@ -538,7 +538,7 @@ inline Result<void> DecodeThroughFieldValue(const RuntimeFieldOps& self,
         return parsed;
     }
 
-    return self.writeStaged(*construction, handle, value);
+    return self.writeStaged(self, *construction, handle, value);
 }
 
 } // namespace rocks::detail

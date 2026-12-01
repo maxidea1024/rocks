@@ -444,6 +444,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CookedShapeFormat::axisMapping",
+      "id": "b9fdc80d3ec24dd5a42a972f29af5271",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookedShapeFormat::collisionMarginFraction",
+      "id": "e44fec5900cd4289b3eb25115994245d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookedShapeFormat::collisionMarginMax",
+      "id": "40dc36f9ba7845a6862634b6468c61c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookedShapeFormat::libraryCommit",
+      "id": "16fbfcb2db5b41a1b7559a379b54c85f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookedShapeFormat::libraryPatch",
+      "id": "64882a738bc5415294153eecdfb45617",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookedShapeFormat::libraryVersion",
+      "id": "f6aa3bb0e6b348acb3e618d6a5d6efd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookedShapeFormat::schema",
+      "id": "e90a97006bf64f16b731b9bb3c85ec7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookedShapeFormat::unitConversion",
+      "id": "60b4e1ae5f6146c8913695bb5a32956c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WalkableSlope::angleDegrees",
       "id": "d85683df1e3e4b9fb1510ddea75c03cc",
       "aliases": [],
@@ -530,6 +586,13 @@
       "kind": "type",
       "name": "rocks::CollisionSettings",
       "id": "26b569189a53487992c0215db7dc302c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CookedShapeFormat",
+      "id": "77e26d9e179045158ce1e86f40f16c7b",
       "aliases": [],
       "retired": false
     },

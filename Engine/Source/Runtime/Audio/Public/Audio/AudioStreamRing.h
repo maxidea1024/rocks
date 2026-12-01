@@ -45,10 +45,9 @@ struct AudioStreamSnapshot {
 
 class ROCKS_AUDIO_API AudioStreamRing {
 public:
-    // 링을 만든다. channels는 담을 수 있는 최대 채널 수(1–MaxStreamChannels(2) — 다채널 스트리밍은
-    // AU9a2)이고 처음 쓰는 채널 수도 그 값이다(Reset으로 줄일 수 있다). 용량 [StreamRingMinFrames,
-    // StreamRingMaxFrames] 밖은 InvalidArgument, 할당 실패는 OutOfMemory다. allocator는 링보다 오래
-    // 살아야 한다.
+    // 링을 만든다. channels는 담을 수 있는 최대 채널 수(1–MaxStreamChannels(8))이고 처음 쓰는 채널
+    // 수도 그 값이다(Reset으로 줄일 수 있다). 용량 [StreamRingMinFrames, StreamRingMaxFrames] 밖은
+    // InvalidArgument, 할당 실패는 OutOfMemory다. allocator는 링보다 오래 살아야 한다.
     [[nodiscard]] static Result<UniquePtr<AudioStreamRing>>
     TryCreate(Allocator& allocator, uint32 channels, uint32 capacityFrames) noexcept;
 

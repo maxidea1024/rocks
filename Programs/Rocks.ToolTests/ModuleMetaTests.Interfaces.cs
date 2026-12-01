@@ -64,6 +64,64 @@ internal static partial class ModuleMetaTests
             }
         });
 
+        // import interface 함수(IF1c — descriptor schema 14 functions): 다른 모듈 interface의 함수를 리플렉션 override로 구현하고, 이름 규칙
+        // (RMC3311)을 import 함수로 다시 본다.
+        suite.Add("Meta.InterfaceFunctionsAcrossModules", async () =>
+        {
+            using Layout layout = new(options, environment);
+            layout.Write("Lower/Public/Lower/Parent.h", "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\nnamespace probe {\n" +
+                "ROCKS_INTERFACE()\nclass IScore {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION() virtual rocks::int32 Score(rocks::int32 bonus) noexcept = 0;\n" +
+                "protected:\n~IScore() = default;\n};\n}\n");
+            layout.Manifest("Lower", ["probe::IScore"], [], ["probe::IScore::Score"]);
+            ProcessResult lower = await layout.RunModuleAsync("Lower", "Lower/Parent.h", []);
+            Verify.Equal(0, lower.ExitCode, "lower module: " + lower.StdErr);
+            string original = File.ReadAllText(layout.Descriptor("Lower"));
+
+            string UpperSource(string body) =>
+                "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\n#include <Lower/Parent.h>\nnamespace probe {\n" + body + "}\n";
+            layout.Write("Upper/Public/Upper/Value.h", UpperSource(
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION() rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n};\n"));
+            layout.Manifest("Upper", ["probe::Impl"], [], ["probe::Impl::Score"]);
+            ProcessResult upper = await layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower"]);
+            Verify.Equal(0, upper.ExitCode, "upper module: " + upper.StdErr);
+
+            // import interface 함수와 같은 이름을 Name으로 바꾼 override는 RMC3311이다.
+            layout.Write("Upper/Public/Upper/Value.h", UpperSource(
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION(Name = \"Renamed\") rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n};\n"));
+            await Reject(layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower"]), "RMC3311", "");
+
+            // descriptor schema 14: interface 항목이 functions(이름·ID)를 싣는다.
+            using JsonDocument descriptor = JsonDocument.Parse(original);
+            JsonElement score = Type(descriptor, "probe::IScore");
+            Verify.That(score.GetProperty("functions").EnumerateArray().Select(function => function.GetProperty("name").GetString()).SequenceEqual(["Score"]),
+                "interface functions in the descriptor");
+        });
+
+        // 다른 모듈의 노출 interface(IF2 — descriptor schema 15 ScriptType): 파생 모듈 클래스의 binding schema `interfaces`에 import interface의
+        // Sparks 이름이 실린다.
+        suite.Add("Meta.InterfaceSparksAcrossModules", async () =>
+        {
+            using Layout layout = new(options, environment);
+            layout.Write("Lower/Public/Lower/Parent.h", "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\nnamespace probe {\n" +
+                "ROCKS_INTERFACE(ScriptType)\nclass IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION(ScriptCallable) virtual rocks::int32 Score(rocks::int32 bonus) noexcept = 0;\nprotected:\n~IScore() = default;\n};\n}\n");
+            layout.Manifest("Lower", ["probe::IScore"], [], ["probe::IScore::Score"]);
+            ProcessResult lower = await layout.RunModuleAsync("Lower", "Lower/Parent.h", []);
+            Verify.Equal(0, lower.ExitCode, "lower module: " + lower.StdErr);
+            layout.Write("Upper/Public/Upper/Value.h", "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\n#include <Lower/Parent.h>\n" +
+                "namespace probe {\nROCKS_CLASS(ScriptType)\nclass Impl : public rocks::Object, public IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n};\n}\n");
+            layout.Manifest("Upper", ["probe::Impl"], []);
+            ProcessResult upper = await layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower"]);
+            Verify.Equal(0, upper.ExitCode, "upper module: " + upper.StdErr);
+            using JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(layout.BindingSchema("Upper")));
+            JsonElement impl = schema.RootElement.GetProperty("types").EnumerateArray().Single(type => type.GetProperty("name").GetString() == "Impl");
+            Verify.That(impl.GetProperty("interfaces").EnumerateArray().Select(item => item.GetString()).SequenceEqual(["IScore"]),
+                "imported exposed interface");
+        });
+
         // 세 모듈 사슬(IF1b — IR-D9): interface는 Lower, 구현 base 클래스는 Middle, 파생은 Upper가 새 interface를 더한다. 파생 표는 base 표를
         // 앞부분으로 잇고, base가 이미 구현한 interface를 다시 두면 RMC3308, public 클래스의 private interface는 RMC2006, import 구현 표가
         // 어긋나면 RMC1000이다.

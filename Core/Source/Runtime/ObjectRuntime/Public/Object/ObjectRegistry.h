@@ -536,6 +536,32 @@ public:
     // 사용 예(대입 묶음 Prepare가 읽어 두고 Publish가 BeginBatchPublish에 넘긴다):
     //   auto stamp = registry.MutationStamp(access, owner);
     //   if (!stamp) { return Result<void>::Failure(stamp.Error()); }
+    // 객체의 타입을 같은 TypeId의 새 revision으로 바꾼다(Docs/Design/TypeRevision.ko.md TR-D5 —
+    // Sparks 핫 리로드의 R1·R2, 객체를 다시 만들지 않는다). revision은 같은 TypeId의 **현재**
+    // revision lease이고 객체의 revision보다 새것이어야 한다. 엔진 부분이 같아야 한다(크기·정렬·
+    // native 타입·필드 표·subobject 표·interface 구현 표·WorldOnly·Abstract·Within, 기록된
+    // ObjectOffset — 다르면 R3 재생성 대상). 바꾸는 것: 슬롯의 타입 lease, GC 타입, 변경 통지
+    // 구독의 번호(대상 ID로 새 통지 표에 다시 매긴다 — 새 revision에 없는 대상의 구독은 지운다).
+    // 필드 값은 바꾸지 않고(스크립트 필드는 객체 밖 — 호출자가 FieldId migration) Changed를
+    // 발행하지 않는다. 새 revision의 ObjectOffset이 아직 없으면 객체의 값으로 기록한다.
+    //
+    // 지운 구독은 알림 없이 사라진다(파괴 정리와 같다 — ChangeNotification CN-D11). 교체 뒤에도 옛
+    // revision lease를 쥐는 것(undo·Interactive 시작 값 상자 — DetachedValue)은 호출자가 reload
+    // 경계에서 지우거나 옮긴다(TR-D5). Transient·Deprecated처럼 저장 의미만 다른 차이는 교체 뒤
+    // 저장에 반영된다.
+    //
+    // 결과: 지운 구독 목록 수.
+    // 오류: 접근(WrongThread·WrongContext), 종료 뒤 ShuttingDown, 객체가 Alive가 아님(StaleHandle·
+    // Destroyed), 그 객체의 Borrow·encode pin·backend lease·대기 통지·통지 발행 중이거나 Registry가
+    // GC cycle·처리·묶음 게시·편집·통지 묶음 중 Busy, revision이 빈 lease·클래스가 아님·현재가
+    // 아님· 다른 TypeId·옛것 InvalidArgument, 엔진 부분이 다름 TypeMismatch, 할당 실패.
+    //
+    // 사용 예(reload 경계 — GC cycle을 마친 뒤):
+    //   auto next = types.Acquire(id);
+    //   auto dropped = registry.ReplaceRevision(access, object, next.Value());
+    Result<uint32> ReplaceRevision(const ObjectAccessContext& access, ObjectHandle object,
+                                   const TypeLease& revision) noexcept;
+
     Result<uint64> MutationStamp(const ObjectAccessContext& access,
                                  ObjectHandle owner) const noexcept;
 
@@ -951,7 +977,12 @@ private:
     // 큐에서 몇 칸 앞 객체의 배열 버퍼를 미리 읽는다(참조 위치 표의 배열 칸만).
     void PrefetchArrays(uint32 index) const noexcept;
     // 잠금 밖·처리 표시 아래: 새 객체로 그 타입의 참조 위치 표를 정한다(첫 객체에서 한 번).
-    void PrepareReferenceLayout(uint16 type, const Object& object) noexcept;
+    void PrepareReferenceLayout(uint16 type, const Object& object, bool firstForRecord) noexcept;
+    // ReplaceRevision의 변경 통지 구독 재매김이다(ObjectRegistryNotify.cpp — 소유 스레드, 할당을
+    // 먼저 마치고 바꾼다). 새 revision에 없는 대상의 목록은 removed로 옮겨 지운 수를 돌려준다.
+    Result<uint32> RemapNotifyTargets(
+        uint32 slotIndex, const TypeLease& from, const TypeLease& to,
+        Array<UniquePtr<MulticastDelegate<void(ObjectHandle, Guid)>>>& removed) noexcept;
     // 작업 큐 work를 cursor부터 trace한다(최대 maxObjects개, deadline이 0이 아니면 그때까지 —
     // 시계는 일정 개수마다 본다). 잠금 없이 처리 표시 아래에서 부른다. 반환은 trace한 객체 수이고
     // 오류는 state.error다.
@@ -1288,6 +1319,9 @@ private:
     Result<void> Commit(const ObjectAccessContext&, uint64, Span<const ObjectHandle> staged,
                         Span<const ObjectHandle> roots, Span<RootRef<Object>> out) noexcept;
     void Rollback(uint64, Span<const ObjectHandle>) noexcept;
+    // 공개 전 슬롯 하나를 생성 되돌리기로 회수 목록에 옮긴다(Rollback·attach 실패 — 잠금·처리
+    // 표시 아래). 바로 회수할 수 있으면 work를 채우고 true다.
+    bool RetirePendingLocked(Slot& slot, ReclaimWork& work) noexcept;
     // transaction이 0이 아니면 그 트랜잭션의 공개 전 객체도 받는다(ConstructionContext 판).
     Result<OuterSummary> DescribeOuterChecked(const ObjectAccessContext&, ObjectHandle outer,
                                               uint64 transaction) const noexcept;

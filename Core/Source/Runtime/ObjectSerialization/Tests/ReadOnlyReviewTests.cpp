@@ -51,7 +51,7 @@ TEST(RegisteredReadOnlyPolicyRejectsWritableCallbackWithoutChangingStagedWrites)
         ConstructionContext construction(objects, objects.OwnerAccess());
         auto staged = construction.Create<PropertyNode>(schema.id);
         REQUIRE(staged);
-        REQUIRE(cache->writeStaged(construction, staged.Value(), input));
+        REQUIRE(cache->WriteStaged(construction, staged.Value(), input));
         auto root = construction.Commit();
         REQUIRE(root);
         input.signedInteger = 999;
@@ -72,7 +72,7 @@ TEST(RegisteredReadOnlyPolicyRejectsWritableCallbackWithoutChangingStagedWrites)
                   .Error() == ErrorCode::WrongContext);
         input.kind = ValueKind::Int32;
         FieldValue output(allocator);
-        REQUIRE(cache->read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
+        REQUIRE(cache->Read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
         CHECK(output.signedInteger == 123);
         CHECK(cache->write(objects, objects.OwnerAccess(), {}, input).Error() ==
               ErrorCode::StaleHandle);
@@ -186,17 +186,17 @@ TEST(RegisteredFieldWriteUsesActualObjectSchemaAcrossRegistriesAndAliases) {
         CHECK(source->write(firstObjects, firstObjects.OwnerAccess(), kind.Value().Handle(), value)
                   .Error() == ErrorCode::TypeMismatch);
         FieldValue output(allocator);
-        REQUIRE(source->read(secondObjects, secondObjects.OwnerAccess(), foreign.Value().Handle(),
+        REQUIRE(source->Read(secondObjects, secondObjects.OwnerAccess(), foreign.Value().Handle(),
                              output));
         CHECK(output.signedInteger == 73);
         REQUIRE(
-            source->read(firstObjects, firstObjects.OwnerAccess(), alias.Value().Handle(), output));
+            source->Read(firstObjects, firstObjects.OwnerAccess(), alias.Value().Handle(), output));
         CHECK(output.signedInteger == 73);
-        REQUIRE(source->read(firstObjects, firstObjects.OwnerAccess(), missing.Value().Handle(),
+        REQUIRE(source->Read(firstObjects, firstObjects.OwnerAccess(), missing.Value().Handle(),
                              output));
         CHECK(output.signedInteger == 73);
         REQUIRE(
-            source->read(firstObjects, firstObjects.OwnerAccess(), kind.Value().Handle(), output));
+            source->Read(firstObjects, firstObjects.OwnerAccess(), kind.Value().Handle(), output));
         CHECK(output.signedInteger == 73);
         value.kind = ValueKind::Bool;
         CHECK(

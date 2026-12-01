@@ -59,9 +59,12 @@ public sealed record ThirdPartySdk(string Name, string Version);
 
 /// <summary>
 /// 호스트별 파일 하나다. <see cref="Path"/>는 저장소 디렉터리(archive를 푼 위치) 기준 경로다. system 출처는 <see cref="Sha256"/>·
-/// <see cref="Size"/>가 null이고 <see cref="Path"/>는 실행 파일 이름이다. sdk 출처는 <see cref="SdkPath"/>가 SDK 루트 기준 원본 경로다.
+/// <see cref="Size"/>·<see cref="Blake3"/>가 null이고 <see cref="Path"/>는 실행 파일 이름이다. sdk 출처는 <see cref="SdkPath"/>가 SDK 루트
+/// 기준 원본 경로다. <see cref="Blake3"/>는 파일 byte의 BLAKE3-256(64자 소문자 hex)이고, 엔진 도구 적재 검사가 쓴다(ContentHash 4.1.3절 —
+/// <c>record-blake3</c>가 기록하므로 아직 기록하지 않은 manifest는 null).
 /// </summary>
-public sealed record ThirdPartyHostFile(string Path, ThirdPartyFileRole Role, string? Sha256, long? Size, string? SdkPath);
+public sealed record ThirdPartyHostFile(string Path, ThirdPartyFileRole Role, string? Sha256, long? Size, string? SdkPath,
+    string? Blake3 = null);
 
 /// <summary>호스트 하나의 파일 목록이다. build 출처만 <see cref="Archive"/>가 있다.</summary>
 public sealed record ThirdPartyHost(string Key, ThirdPartyArchive? Archive, IReadOnlyList<ThirdPartyHostFile> Files)
@@ -388,8 +391,9 @@ public sealed partial record ThirdPartyManifest
             string item = label + ".files[]";
             Dictionary<string, JsonElement> fileFields = origin switch
             {
-                ThirdPartyBinaryOrigin.Build => Object(entry, item, ["path", "sha256", "size", "role"]),
-                ThirdPartyBinaryOrigin.Sdk => Object(entry, item, ["path", "sdkPath", "sha256", "size", "role"]),
+                ThirdPartyBinaryOrigin.Build => Object(entry, item, ["path", "sha256", "size", "role"], optionalFields: ["blake3"]),
+                ThirdPartyBinaryOrigin.Sdk => Object(entry, item, ["path", "sdkPath", "sha256", "size", "role"],
+                    optionalFields: ["blake3"]),
                 _ => Object(entry, item, ["path", "role"])
             };
             string path = RelativePath(Text(fileFields["path"], item + ".path"), item + ".path");
@@ -424,10 +428,20 @@ public sealed partial record ThirdPartyManifest
                 throw new FormatException($"{item}.sha256: '{path}' must be 64 lowercase hex digits");
             }
 
+            string? blake3 = null;
+            if (fileFields.TryGetValue("blake3", out JsonElement blake3Element))
+            {
+                blake3 = Text(blake3Element, item + ".blake3");
+                if (!Sha256Text.IsMatch(blake3))
+                {
+                    throw new FormatException($"{item}.blake3: '{path}' must be 64 lowercase hex digits");
+                }
+            }
+
             string? sdkPath = origin == ThirdPartyBinaryOrigin.Sdk
                 ? RelativePath(Text(fileFields["sdkPath"], item + ".sdkPath"), item + ".sdkPath")
                 : null;
-            files.Add(new(path, role, sha256, Size(fileFields["size"], item + ".size"), sdkPath));
+            files.Add(new(path, role, sha256, Size(fileFields["size"], item + ".size"), sdkPath, blake3));
         }
 
         if (files.Count == 0)

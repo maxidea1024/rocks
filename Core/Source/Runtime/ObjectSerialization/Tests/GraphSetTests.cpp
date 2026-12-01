@@ -49,15 +49,15 @@ struct Pack final : Object {
 template <auto Member>
 RuntimeFieldOps LinkField(Guid id) noexcept {
     return {id,
-            [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-               FieldValue& value) noexcept {
+            [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+               ObjectHandle object, FieldValue& value) noexcept {
                 return detail::ReadGeneratedField<Link>(registry, access, object, Member, value);
             },
             [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
                const FieldValue& value) noexcept {
                 return detail::WriteGeneratedField<Link>(registry, access, object, Member, value);
             },
-            [](ConstructionContext& transaction, ObjectHandle object,
+            [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle object,
                const FieldValue& value) noexcept {
                 return detail::WriteGeneratedStagedField<Link>(transaction, object, Member, value);
             },

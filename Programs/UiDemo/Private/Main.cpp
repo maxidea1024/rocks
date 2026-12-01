@@ -10,6 +10,7 @@
 #include "Gallery/GallerySelfTest.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
+#include "LineSelfTest.h"
 #include "SurfaceSelfTest.h"
 
 #include <AssetDatabase/AtomicFileWrite.h>
@@ -47,6 +48,19 @@ constexpr StringView InlineLaneArgument = "--lane=inline";
 // 창마다 단계별 프레임 시간을 로그로 남긴다(Docs/Design/UiToolkit 19.5절 — 진단용).
 constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr uint32 MaxSnapshotHeight = 8192;
+
+// POSIX 종료 코드는 8비트다(256 → 0 성공으로 잘린다). 갤러리 self-test 실패 번호(Docs/Design/
+// UiToolkit 16.8절 — 250번대까지)는 로그에 그대로 남기고 종료 코드는 255로 자른다(31.2절).
+constexpr int MaxProcessExitCode = 255;
+
+int SelfTestExitCode(int code) noexcept {
+    if (code == 0) {
+        return 0;
+    }
+
+    Log::Error(LogUiDemo, "Self-test failed with code {Code}", code);
+    return code > MaxProcessExitCode ? MaxProcessExitCode : code;
+}
 
 int Run(launch::ApplicationContext& context) noexcept {
     auto& allocator = context.DefaultAllocator();
@@ -141,6 +155,11 @@ int Run(launch::ApplicationContext& context) noexcept {
         if (const int checked = RunGameHudSelfTest(allocator, renderer); checked != 0) {
             return checked;
         }
+
+        // 선·삼각형 그리기 픽셀(Docs/Design/UiToolkit 30.6절 UV6)이다.
+        if (const int lines = VerifyLinePixels(allocator, renderer); lines != 0) {
+            return lines;
+        }
     }
 
     if (surfaceTest || selfTest) {
@@ -190,7 +209,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     if (selfTest) {
-        return gallery::VerifyGallery(allocator, gallery, area.Value());
+        return SelfTestExitCode(gallery::VerifyGallery(allocator, gallery, area.Value()));
     }
 
     if (snapshot) {

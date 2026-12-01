@@ -1,6 +1,10 @@
 #include "AudioEngineTestSupport.h"
 
+#include <Audio/AudioPlatformData.h>
 #include <AudioAssets/SoundCategoryChain.h>
+#include <AudioAssets/SoundStreamData.h>
+#include <AudioTools/AudioEncoder.h>
+#include <AudioTools/AudioPlatformDataWriter.h>
 #include <Base/Endian.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Array.h>
@@ -86,6 +90,48 @@ SharedPtr<const SoundPcm> MakeWidePcm(Allocator& allocator, uint32 channels,
     }
 
     return SharedPtr<const SoundPcm>(Move(pcm.Value()));
+}
+
+// 칸 c가 levels[c]인 PCM16 스트림 데이터다(상주 — 스트림 링으로 재생, 3.40절).
+SharedPtr<const SoundStreamData> MakeWideStream(Allocator& allocator, uint32 channels,
+                                                const float* levels) noexcept {
+    Array<float> samples(allocator);
+    if (!samples.TryResize(static_cast<usize>(channels) * TestRate)) {
+        return {};
+    }
+
+    audio::PlanarConstView view;
+    view.channelCount = channels;
+    view.frameCount = TestRate;
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        float* data = samples.Data() + static_cast<usize>(channel) * TestRate;
+        for (uint32 frame = 0; frame < TestRate; ++frame) {
+            data[frame] = levels[channel];
+        }
+
+        view.channels[channel] = data;
+    }
+
+    audio::Pcm16AudioEncoder encoder;
+    audio::EncodedAudio encoded(allocator);
+    Array<uint8> bytes(allocator);
+    if (!encoder.Encode(view, TestRate, audio::DefaultAudioChannelMask(channels), {}, encoded) ||
+        !audio::WriteAudioPlatformData(encoded, audio::AudioPlatformDataOptions{}, bytes)) {
+        return {};
+    }
+
+    auto made = SoundStreamData::TryCreate(allocator, bytes.View());
+    return made ? SharedPtr<const SoundStreamData>(Move(made.Value()))
+                : SharedPtr<const SoundStreamData>{};
+}
+
+SoundSourceRef StreamSound(Allocator& allocator, const SharedPtr<const SoundStreamData>& data,
+                           bool looping) noexcept {
+    SoundPlayable playable;
+    playable.stream = data;
+    playable.looping = looping;
+    auto made = SoundSourceRef::TryCreate(allocator, playable);
+    return made ? made.Value() : SoundSourceRef{};
 }
 
 } // namespace
@@ -239,6 +285,139 @@ TEST(EngineAudio_MultichannelCaptureWav) {
     CHECK(Near(sample(6), 0.05f) && Near(sample(7), 0.06f));
     (void)platform::PhysicalFileSystem().Delete(WideCapturePath,
                                                 StringView(WideCapturePath).ByteCount());
+}
+
+// 다채널 스트림(3.50.7절 AU9a2): 6채널 PCM16 스트림은 넓은 풀 슬롯 하나로 5.1 출력에 그대로 난다.
+TEST(EngineAudio_MultichannelStreamWidePool) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(
+        context.AddAssignment(config::ConfigLayer::Session, "test", "audio.output.channels", "6"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    AudioEngine fixture(DeterministicOptions(true), &context);
+    REQUIRE(fixture.initialized);
+    const float levels[] = {0.1f, 0.2f, 0.05f, 0.03f, 0.04f, 0.06f};
+    const SharedPtr<const SoundStreamData> data =
+        MakeWideStream(fixture.allocator, Surround51Channels, levels);
+    REQUIRE(data);
+    REQUIRE(fixture.audio->Play2D(StreamSound(fixture.allocator, data, true)));
+    REQUIRE(fixture.Frames(StartFrames * 2));
+    const AudioControlStats stats = fixture.audio->ControlStats();
+    CHECK(stats.activeStreams == 1 && stats.activeWideStreams == 1);
+    float values[Surround51Channels] = {};
+    REQUIRE(CaptureFrame(fixture, Surround51Channels, values));
+    for (uint32 channel = 0; channel < Surround51Channels; ++channel) {
+        CHECK(Near(values[channel], levels[channel]));
+    }
+}
+
+// 넓은 풀이 없으면(audio.stream.widestreams 0) 다채널 스트림 one-shot은 VoiceLimit이고
+// wideStreamSlotRejects가 오른다. 좁은 풀의 정지 중 스트림 voice는 끊지 않는다(다른 풀 — 교차 검증
+// 반영, headroomCuts 0).
+TEST(EngineAudio_MultichannelStreamWidePoolEmpty) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "audio.stream.widestreams",
+                                  "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    AudioEngine fixture(DeterministicOptions(true), &context);
+    REQUIRE(fixture.initialized);
+    const float mono[] = {0.05f};
+    const SharedPtr<const SoundStreamData> narrow = MakeWideStream(fixture.allocator, 1, mono);
+    REQUIRE(narrow);
+    auto fading = fixture.audio->Play2D(StreamSound(fixture.allocator, narrow, true));
+    REQUIRE(fading);
+    REQUIRE(fixture.Frames(StartFrames));
+    REQUIRE(fixture.audio->Stop(fading.Value(), TestRate * 10));
+    REQUIRE(fixture.Frames(1));
+
+    const float levels[] = {0.1f, 0.2f, 0.05f, 0.03f, 0.04f, 0.06f};
+    const SharedPtr<const SoundStreamData> wide =
+        MakeWideStream(fixture.allocator, Surround51Channels, levels);
+    REQUIRE(wide);
+    EventLog log(fixture.allocator);
+    PlayOptions options;
+    options.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(fixture.audio->Play2D(StreamSound(fixture.allocator, wide, false), Move(options)));
+    REQUIRE(fixture.Frames(3));
+    bool limited = false;
+    for (const PlaybackEvent& event : log.events) {
+        limited = limited || (event.kind == PlaybackEventKind::Ended &&
+                              event.reason == PlaybackEndReason::VoiceLimit);
+    }
+
+    CHECK(limited);
+    const AudioControlStats stats = fixture.audio->ControlStats();
+    CHECK(stats.wideStreamSlotRejects >= 1);
+    CHECK(stats.headroomCuts == 0);
+}
+
+// 같은 풀 끊기(교차 검증 반영): 넓은 풀이 하나뿐이고 그 슬롯의 voice가 긴 정지 fade 중이면 새
+// 다채널 재생이 그 voice를 짧게 끊어(headroomCuts) 다음 묶음에 시작한다.
+TEST(EngineAudio_MultichannelStreamWidePoolCut) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "audio.stream.widestreams",
+                                  "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    AudioEngine fixture(DeterministicOptions(true), &context);
+    REQUIRE(fixture.initialized);
+    const float levels[] = {0.1f, 0.2f, 0.05f, 0.03f, 0.04f, 0.06f};
+    const SharedPtr<const SoundStreamData> wide =
+        MakeWideStream(fixture.allocator, Surround51Channels, levels);
+    REQUIRE(wide);
+    auto fading = fixture.audio->Play2D(StreamSound(fixture.allocator, wide, true));
+    REQUIRE(fading);
+    REQUIRE(fixture.Frames(StartFrames));
+    REQUIRE(fixture.audio->Stop(fading.Value(), TestRate * 10));
+    REQUIRE(fixture.Frames(1));
+    EventLog log(fixture.allocator);
+    PlayOptions options;
+    options.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(fixture.audio->Play2D(StreamSound(fixture.allocator, wide, true), Move(options)));
+    bool started = false;
+    for (uint32 frame = 0; frame < MaxTestFrames && !started; ++frame) {
+        REQUIRE(fixture.Frame());
+        started = log.Count(PlaybackEventKind::Started) == 1;
+    }
+
+    CHECK(started);
+    CHECK(fixture.audio->ControlStats().headroomCuts >= 1);
+    CHECK(log.Count(PlaybackEventKind::Ended) == 0);
+}
+
+// 빌려 쓰지 않음: 좁은 풀이 차면 넓은 풀이 비어 있어도 2채널 이하 스트림 one-shot은 VoiceLimit다.
+TEST(EngineAudio_MultichannelNarrowPoolNoBorrow) {
+    AudioEngineHostOptions options = DeterministicOptions(true);
+    options.streamSlots = 1;
+    AudioEngine fixture(options);
+    REQUIRE(fixture.initialized);
+    const float mono[] = {0.05f};
+    const SharedPtr<const SoundStreamData> narrow = MakeWideStream(fixture.allocator, 1, mono);
+    REQUIRE(narrow);
+    REQUIRE(fixture.audio->Play2D(StreamSound(fixture.allocator, narrow, true)));
+    REQUIRE(fixture.Frames(2));
+    EventLog log(fixture.allocator);
+    PlayOptions second;
+    second.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(fixture.audio->Play2D(StreamSound(fixture.allocator, narrow, false), Move(second)));
+    REQUIRE(fixture.Frames(3));
+    bool limited = false;
+    for (const PlaybackEvent& event : log.events) {
+        limited = limited || (event.kind == PlaybackEventKind::Ended &&
+                              event.reason == PlaybackEndReason::VoiceLimit);
+    }
+
+    CHECK(limited);
+    const AudioControlStats stats = fixture.audio->ControlStats();
+    CHECK(stats.activeWideStreams == 0 && stats.wideStreamSlotRejects == 0);
+    CHECK(stats.streamSlotRejects >= 1);
 }
 
 } // namespace audio_multichannel_engine_tests_file

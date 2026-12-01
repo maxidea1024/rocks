@@ -53,18 +53,21 @@
         {
           "path": "bin/spirv-cross-c-shared.dll",
           "sha256": "1ba4505f2e23a16e1c7c28951ed06e40cc98a650f36a3a9f75799cdbe439abfc",
+          "blake3": "c1f785400a0fb3ba37205bd55d77fa3e9d7c0be91f147ab32798ec75cefb227e",
           "size": 2305536,
           "role": "runtime"
         },
         {
           "path": "bin/spirv-cross-c-shared.pdb",
           "sha256": "c260176fb9fc2bdc6a48877d11208048846ef9352a6c4c111b1ae91e9a28b3dc",
+          "blake3": "d63072e046b30b05320c923b830a3fe354266c2e66d97f7538d3137a2bdbf0da",
           "size": 21942272,
           "role": "symbols"
         },
         {
           "path": "LICENSE",
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "blake3": "83cb3a2fcf829b6138e095b083016c34ddcdfa07b68d38782722c14fcf85ace6",
           "size": 11358,
           "role": "notice"
         }

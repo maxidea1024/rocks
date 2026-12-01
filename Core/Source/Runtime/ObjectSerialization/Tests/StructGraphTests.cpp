@@ -140,15 +140,15 @@ RuntimeFieldOps ClassScalarField(Guid id) noexcept {
     using O = typename detail::StructMemberPointer<decltype(Member)>::Owner;
     return {
         id,
-        [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-           FieldValue& value) noexcept {
+        [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+           ObjectHandle object, FieldValue& value) noexcept {
             return detail::ReadGeneratedField<O>(registry, access, object, Member, value);
         },
         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
            const FieldValue& value) noexcept {
             return detail::WriteGeneratedField<O>(registry, access, object, Member, value);
         },
-        [](ConstructionContext& transaction, ObjectHandle object,
+        [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle object,
            const FieldValue& value) noexcept {
             return detail::WriteGeneratedStagedField<O>(transaction, object, Member, value);
         },

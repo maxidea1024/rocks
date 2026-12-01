@@ -89,8 +89,9 @@ template <int32 NotifyNode::* Member>
 RuntimeFieldOps NodeFieldOps(Guid id) noexcept {
     RuntimeFieldOps ops;
     ops.fieldId = id;
-    ops.read = +[](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-                   FieldValue& out) noexcept -> Result<void> {
+    ops.read =
+        +[](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle object, FieldValue& out) noexcept -> Result<void> {
         auto borrowed = registry.Resolve<NotifyNode>(access, object);
         if (!borrowed) {
             return Result<void>::Failure(borrowed.Error());
@@ -121,8 +122,8 @@ RuntimeFieldOps NodeFieldOps(Guid id) noexcept {
         node.Value()->*Member = static_cast<int32>(value.signedInteger);
         return Result<void>::Success();
     };
-    ops.writeStaged =
-        +[](ConstructionContext&, ObjectHandle, const FieldValue&) noexcept -> Result<void> {
+    ops.writeStaged = +[](const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
+                          const FieldValue&) noexcept -> Result<void> {
         return Result<void>::Failure(ErrorCode::Unsupported);
     };
     return ops;

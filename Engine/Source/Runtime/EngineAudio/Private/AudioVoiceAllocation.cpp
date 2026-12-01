@@ -272,12 +272,12 @@ void AudioDeviceContext::AssignVoices(ControlBatch& batch, uint64 now) noexcept 
                });
 
     // 상한 밖을 먼저 처리한다(Deferred voice를 바로 놓아 자리 안 재생의 voice 여유를 늘린다).
-    for (usize rank = maxActiveVoices_; rank < candidates_.Size(); ++rank) {
+    for (usize rank = activeVoiceLimit_; rank < candidates_.Size(); ++rank) {
         DropVoice(candidates_[rank].slot, batch, now);
     }
 
     const usize inside =
-        candidates_.Size() < maxActiveVoices_ ? candidates_.Size() : maxActiveVoices_;
+        candidates_.Size() < activeVoiceLimit_ ? candidates_.Size() : activeVoiceLimit_;
     for (usize rank = 0; rank < inside; ++rank) {
         const uint32 slot = candidates_[rank].slot;
         // 자리를 받았는데 voice가 없으면 시작한다. 실패한 자리를 다음 순위가 받지 않는다(UE).
@@ -403,7 +403,13 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     if (!clip) {
         // Reserved voice는 바로 놓을 수 있다.
         (void)mixer_.ReleaseVoice(voice.Value());
-        return slotRejected ? StartOutcome::NoStreamSlot : StartOutcome::Failed;
+        if (!slotRejected) {
+            return StartOutcome::Failed;
+        }
+
+        return playable.ChannelCount() > audio::NarrowStreamChannels
+                   ? StartOutcome::NoWideStreamSlot
+                   : StartOutcome::NoStreamSlot;
     }
 
     record.voice = voice.Value();
@@ -471,7 +477,10 @@ void AudioDeviceContext::OnStartFailure(uint32 slot, StartOutcome outcome,
 
     // 여유 부족(UE StopOldestStoppingSource): 정지 fade 중 voice 하나를 짧게 끊어 다음 묶음에
     // 자리를 만든다.
-    if (CutStoppingVoice(outcome == StartOutcome::NoStreamSlot)) {
+    const StreamPool pool = outcome == StartOutcome::NoStreamSlot       ? StreamPool::Narrow
+                            : outcome == StartOutcome::NoWideStreamSlot ? StreamPool::Wide
+                                                                        : StreamPool::Any;
+    if (CutStoppingVoice(pool)) {
         ++stats_.headroomCuts;
     }
 
@@ -480,9 +489,13 @@ void AudioDeviceContext::OnStartFailure(uint32 slot, StartOutcome outcome,
         return;
     }
 
-    if (outcome == StartOutcome::NoStreamSlot) {
-        // 스트림 슬롯이 없다(3.40.3절 — Ignored는 장치 없음이라 따로 둔다).
+    if (outcome == StartOutcome::NoStreamSlot || outcome == StartOutcome::NoWideStreamSlot) {
+        // 스트림 슬롯이 없다(3.40.3절 — Ignored는 장치 없음이라 따로 둔다). 넓은 풀은 따로도 센다
+        // (3.50.7절).
         ++stats_.streamSlotRejects;
+        if (outcome == StartOutcome::NoWideStreamSlot) {
+            ++stats_.wideStreamSlotRejects;
+        }
     } else {
         ++stats_.voiceLimitRejects;
     }
@@ -588,14 +601,24 @@ void AudioDeviceContext::ReleaseDeferredVoice(uint32 slot, uint64 now) noexcept 
     record.cursorMixFrame = RecordNow(record, now);
 }
 
-bool AudioDeviceContext::CutStoppingVoice(bool streamOnly) noexcept {
+bool AudioDeviceContext::CutStoppingVoice(StreamPool streamPool) noexcept {
     // 정지 fade 중 voice 가운데 W가 가장 낮은 것, 동률이면 먼저 수락한 재생의 것이다(UE
     // StopOldestStoppingSource — AD 4377–4446, 동률 규칙은 Rocks — 7절). 스트림 슬롯이 모자라면
-    // 스트림 clip을 쥔 voice만 본다(다른 voice를 끊어도 슬롯이 생기지 않는다). fade가 이미 짧으면
-    // 끊지 않는다.
+    // 같은 풀의 스트림 슬롯을 쥔 voice만 본다(다른 voice·다른 풀을 끊어도 그 슬롯이 생기지 않는다 —
+    // 3.50.7절). fade가 이미 짧으면 끊지 않는다.
     constexpr usize None = NumericLimits<usize>::Max();
     const auto eligible = [&](uint32 clip, uint32 stopFade) noexcept {
-        return stopFade > MinStopFadeFrames && (!streamOnly || clips_[clip].hasStreamSlot);
+        if (stopFade <= MinStopFadeFrames) {
+            return false;
+        }
+
+        if (streamPool == StreamPool::Any) {
+            return true;
+        }
+
+        const ClipEntry& entry = clips_[clip];
+        return entry.hasStreamSlot && streams_ != nullptr &&
+               streams_->IsWideSlot(entry.streamSlot) == (streamPool == StreamPool::Wide);
     };
     usize bestDetached = None;
     usize bestRecord = None;

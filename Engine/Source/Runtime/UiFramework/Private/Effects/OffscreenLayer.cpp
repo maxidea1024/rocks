@@ -144,7 +144,7 @@ Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
             box.clip = bounds.Value();
         }
 
-        auto result = output.TryAppendRecorded({&box, 1});
+        auto result = output.TryAppendRecorded({&box, 1}, contentCache_.List().Points());
         if (!result) {
             return result;
         }

@@ -118,7 +118,7 @@ TEST(ReferenceWriteChecksBothSchemasAcrossRegistriesAndNativeAliases) {
         REQUIRE(genericWriter->write(target, target.OwnerAccess(), incompatible.Value().Handle(),
                                      value));
         FieldValue output(allocator);
-        REQUIRE(writer->read(target, target.OwnerAccess(), incompatible.Value().Handle(), output));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), incompatible.Value().Handle(), output));
         CHECK(output.reference == child.Value().Handle());
         // 대상 선언은 만족하지만 native 필드 타입(Node)이 아닌 Base 객체는 setter가 거부한다.
         value.reference = base.Value().Handle();
@@ -136,18 +136,18 @@ TEST(ReferenceWriteChecksBothSchemasAcrossRegistriesAndNativeAliases) {
         value.reference = base.Value().Handle();
         CHECK(writer->write(target, target.OwnerAccess(), compatible.Value().Handle(), value)
                   .Error() == ErrorCode::TypeMismatch);
-        REQUIRE(writer->read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
         CHECK(output.reference == ObjectHandle{});
         // 비정규 null(registry 0인 non-zero handle)은 null로 정규화해 쓴다(B5
         // 컨테이너·SetReference와 같은 규칙 — Docs/Design/ReflectionFoundations.ko.md 7.1절). 먼저
         // non-null을 쓴 뒤 덮는다.
         value.reference = child.Value().Handle();
         REQUIRE(writer->write(target, target.OwnerAccess(), compatible.Value().Handle(), value));
-        REQUIRE(writer->read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
         CHECK(output.reference == child.Value().Handle());
         value.reference = {0, 7, 1};
         REQUIRE(writer->write(target, target.OwnerAccess(), compatible.Value().Handle(), value));
-        REQUIRE(writer->read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
         CHECK(output.reference == ObjectHandle{});
     }
 
@@ -184,7 +184,7 @@ TEST(ReferenceWriteDoesNotTreatSameTypeIdAcrossRegistriesAsSameNativeType) {
         CHECK(writer->write(target, target.OwnerAccess(), owner.Value().Handle(), input).Error() ==
               ErrorCode::TypeMismatch);
         FieldValue output(allocator);
-        REQUIRE(writer->read(target, target.OwnerAccess(), owner.Value().Handle(), output));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), owner.Value().Handle(), output));
         CHECK(output.reference == ObjectHandle{});
     }
 

@@ -302,6 +302,20 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
         }
 
         movedRanges |= next_[next_.Size() - 1].count != entry.count;
+        // 선·삼각형 기록은 점 풀을 가리켜 제자리 덮어쓰기(정점만 갱신)를 할 수 없다 — 다시
+        // 조립한다(Docs/Design/UiToolkit 30.2절, topology를 다시 만든다).
+        const auto hasPoints = [](Span<const PaintBox> boxes) noexcept {
+            for (const PaintBox& box : boxes) {
+                if (box.kind != PaintBoxKind::Box) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        const Entry& replacement = next_[next_.Size() - 1];
+        movedRanges = movedRanges || hasPoints(list_.Boxes().Slice(entry.first, entry.count)) ||
+                      hasPoints(scratch_.Boxes().Slice(replacement.first, replacement.count));
         previousCount += entry.count;
     }
 
@@ -322,9 +336,11 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
         for (usize i = 0; i < entries_.Size(); ++i) {
             Entry& entry = entries_[i];
             auto commands = list_.Boxes().Slice(entry.first, entry.count);
+            Span<const PaintPoint> points = list_.Points();
             if (cursor < dirty.Size() && dirty[cursor] == i) {
                 const Entry& replacement = next_[cursor++];
                 commands = scratch_.Boxes().Slice(replacement.first, replacement.count);
+                points = scratch_.Points();
                 entry.count = replacement.count;
                 entry.opacity = replacement.opacity;
                 entry.foreground = replacement.foreground;
@@ -332,7 +348,11 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
             }
 
             entry.first = assembled_.Boxes().Size();
-            (void)assembled_.boxes_.TryAppend(commands);
+            // 선·삼각형 점은 조립 목록 풀로 옮긴다(상자 용량은 위에서 잡았다).
+            auto appended = assembled_.AppendBoxesWithPoints(commands, points);
+            if (!appended) {
+                return appended;
+            }
         }
 
         auto previous = Move(list_);

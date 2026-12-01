@@ -12,9 +12,30 @@
       { "name": "Tiny", "minimumMiB": 0 }
     ],
     "profiles": {
-      "Windows": { "platforms": ["Windows"] },
-      "Mac": { "platforms": ["Mac"] },
-      "Android": { "platforms": ["Android"] }
+      "Windows": {
+        "platforms": ["Windows"],
+        // Audio boot values for low-memory devices (Docs/Design/AudioSystem section 3.50.9): smaller wide stream pool and chunk cache.
+        "memoryValues": {
+          "Small": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768" } },
+          "Tiny": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768" } }
+        }
+      },
+      "Mac": {
+        "platforms": ["Mac"],
+        // Audio boot values for low-memory devices (Docs/Design/AudioSystem section 3.50.9): smaller wide stream pool and chunk cache.
+        "memoryValues": {
+          "Small": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768" } },
+          "Tiny": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768" } }
+        }
+      },
+      "Android": {
+        "platforms": ["Android"],
+        // Audio boot values for low-memory devices (Docs/Design/AudioSystem section 3.50.9): smaller wide stream pool and chunk cache.
+        "memoryValues": {
+          "Small": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768" } },
+          "Tiny": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768" } }
+        }
+      }
     }
   }
 }

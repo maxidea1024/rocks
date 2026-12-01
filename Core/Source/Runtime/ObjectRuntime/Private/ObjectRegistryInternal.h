@@ -89,14 +89,17 @@ struct alignas(64) ObjectRegistry::Slot {
     RetiredQueue queue = RetiredQueue::None;
     // 이름 색인에 있다·부모 고리에 있다·변경 통지 상태가 있다(notifyStates_ — Docs/Design/
     // ChangeNotification.ko.md CN-D4)·회수 관찰 표지가 있다(Docs/Design/ReclaimObserver.ko.md
-    // RO-D2). 한 byte의 bit다(hot 레코드에 빈칸이 없다). 이 byte의 모든 쓰기(이름
-    // 색인·Retire·Discard·생성 되돌리기·통지 상태·회수 관찰 표지)는 소유 스레드에서만 한다 — bit
-    // field의 read-modify-write가 다른 스레드와 겹치지 않는다(병렬 mark는 processing_ 동안에만 돌고
-    // 이 byte를 쓰지 않는다).
+    // RO-D2)·객체 밖 필드 host 저장소가 붙었다(Docs/Design/ExternalFieldStorage.ko.md XF-D6 —
+    // attach 성공 뒤 켜고 release 직전에 끈다). 한 byte의 bit다(hot 레코드에 빈칸이 없다). 이
+    // byte의 모든 쓰기(이름 색인·Retire·Discard·생성 되돌리기·통지 상태·회수 관찰 표지)는 소유
+    // 스레드에서만 한다 — bit field의 read-modify-write가 다른 스레드와 겹치지 않는다(병렬 mark는
+    // processing_ 동안에만 돌고 이 byte를 쓰지 않는다).
     bool indexed : 1 = false;
     bool linked : 1 = false;
     bool notified : 1 = false;
     bool reclaimWatched : 1 = false;
+    bool externalAttached : 1 = false;
+    // (이 byte의 남은 여유는 세 bit다.)
     // 클러스터 장부의 inCount다(ClusterCell 주석 — 클러스터를 켠 Registry만 쓴다). 같은 클러스터 안
     // 간선(가장 흔한 쓰기)은 이 계수만 바꾸고, 참조 추가는 대상 슬롯을 검증으로 이미 읽었으므로
     // 장부 칸을 따로 읽지 않는다(GcScaleExperiment.ko.md 14절). 공개 전 가입
@@ -452,9 +455,9 @@ struct ObjectRegistry::GcPage {
     ClusterChunk* clusterChunks = nullptr;
 };
 
-// GC 타입 표의 항목이다. key는 타입 레코드의 RuntimeTypeOps 주소다(레코드가 살아 있는 동안
-// 안정하다 — 레코드가 해제되어 같은 주소를 다른 타입이 쓰면 찾을 때 값을 다시 채운다. 그때는
-// 옛 타입의 객체가 남아 있지 않다).
+// GC 타입 표의 항목이다. key는 trace 함수 주소이고 항목은 trace·참조 위치 함수·병렬 trace 안전·잎이
+// 모두 같은 타입이 공유한다(같은 C++ 저장 배치의 타입 revision — Docs/Design/TypeRevision.ko.md
+// TR-D13). 참조 위치 표는 타입 레코드의 첫 객체가 다시 정한다(PrepareReferenceLayout).
 struct ObjectRegistry::GcType {
     // 참조 위치 표 상태다(M3).
     enum class Layout : uint8 {

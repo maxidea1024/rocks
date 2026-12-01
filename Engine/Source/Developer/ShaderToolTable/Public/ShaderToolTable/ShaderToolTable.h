@@ -2,7 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Text/StringView.h>
 
 // 셰이더 도구 표다(Docs/Design/ShaderSystem 9절). 빌드가 Engine 루트의 kind: binary manifest
@@ -12,8 +12,9 @@
 // manifest에서 만든 같은 표를 가진다.
 //
 // 표는 메타데이터만 가진다: 도구 이름·버전·출처, 사용자 저장소 디렉터리 이름, 빌드 대상 호스트의
-// 파일 (경로·SHA-256·크기·role). 파일을 열거나 저장소를 보지 않는다. 도구를 여는 것은 워커 쪽
-// ShaderToolLoader다.
+// 파일 (경로·BLAKE3·크기·role). 파일을 열거나 저장소를 보지 않는다. 도구를 여는 것은 워커 쪽
+// ShaderToolLoader다. 파일 해시는 manifest `blake3`(BLAKE3-256 — Docs/Design/ContentHash.ko.md
+// 4.1.3절)이고, manifest `sha256`은 bootstrap만 쓴다.
 //
 // 참조 제한: 이 헤더와 모듈은 Developer/ShaderCompiler·워커(Programs/ShaderCompileWorker)·
 // Developer/ShaderFormat*·Developer/ShaderToolLoader만 쓴다. Runtime 모듈이 참조하면 정책 검사
@@ -25,7 +26,7 @@
 //       dxc != nullptr ? shader::FindShaderToolFile(*dxc, shader::ShaderToolFileRole::Runtime) :
 //       nullptr;
 //   if (runtime == nullptr) { ... }      // 이 호스트에 DXC가 없다(manifest에 호스트 항목이 없음)
-//   hasher.Update(Span<const uint8>(runtime->sha256.bytes, Sha256Digest::Bytes));
+//   hasher.Update(Span<const uint8>(runtime->hash.bytes, ContentHash::Bytes));
 //
 // 모든 함수는 실패하지 않고, 돌려준 포인터·문자열은 정적 수명이다(스레드 안전).
 namespace rocks::shader {
@@ -50,10 +51,11 @@ enum class ShaderToolFileRole : uint8 {
 };
 
 // 빌드 대상 호스트의 파일 하나다. path는 저장소 디렉터리 기준 '/' 상대 경로(System은 실행 파일
-// 이름)다. hasDigest가 false(System)이면 sha256·size는 0이다.
+// 이름)다. hash는 파일 byte의 BLAKE3-256(manifest `blake3`)이다. hasDigest가 false(System)이면
+// hash·size는 0이다.
 struct ShaderToolFile {
     const char* path = nullptr;
-    Sha256Digest sha256;
+    ContentHash hash;
     uint64 size = 0;
     ShaderToolFileRole role = ShaderToolFileRole::Runtime;
     bool hasDigest = false;

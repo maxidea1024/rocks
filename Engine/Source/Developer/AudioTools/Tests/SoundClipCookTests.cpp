@@ -678,15 +678,14 @@ TEST(SoundClipCook_AdpcmAndOpusDecodeWithinTolerance) {
     }
 }
 
-// 다채널 임시 대체(3.50.5절 AU9a1 — AU9a2까지): 6채널 2 s PlatformDefault(Opus)는 ADPCM으로
-// 쿠킹하고 채널 수 경고를, sidecar 대상이었으므로 디코드 뒤 크기(MB) 경고를 남긴다. 런타임은 통째로
-// 디코드하고 6채널 PCM이 원본과 SNR 20 dB 이상이다. PCM16 6채널도 1 LSB 안에서 왕복한다.
-TEST(SoundClipCook_MultichannelInterim) {
+// 다채널 쿠킹(3.50.7절 AU9a2): 6채널 2 s PlatformDefault는 Opus(multistream)·sidecar로 쿠킹하고
+// 경고하지 않는다(AU9a1 임시 대체 해제). 런타임은 스트림으로 읽고 6채널 PCM이 원본과 SNR 20 dB
+// 이상이다. PCM16 6채널도 1 LSB 안에서 왕복한다.
+TEST(SoundClipCook_Multichannel) {
     CookScene scene;
     REQUIRE(scene.ready);
     constexpr uint32 Channels = 6;
     constexpr uint32 Frames = Rate48 * 2;
-    constexpr uint32 DecodedMegabytes = 3;
     REQUIRE(scene.Make(80, Channels, Frames, Rate48));
     SoundClipCookProcessor processor;
     CookOut out(scene.allocator);
@@ -696,23 +695,21 @@ TEST(SoundClipCook_MultichannelInterim) {
     const Array<uint8> bytes = scene.PlatformBytes(loaded);
     auto view = audio::AudioPlatformDataView::Parse(bytes.View());
     REQUIRE(view);
-    CHECK(view.Value().Header().codec == AudioCodecId::Adpcm);
-    CHECK(cooked->channelCount == Channels && cooked->UsesWholeDecode());
-    CHECK(cooked->streamedPayload.IsEmpty());
-    bool codecWarned = false;
-    bool sizeWarned = false;
-    for (const CookDiagnostic& warning : out.warnings) {
-        if (warning.code == AssetDiagnosticCode::UnsupportedSetting) {
-            codecWarned = codecWarned || warning.setting == Channels;
-            sizeWarned = sizeWarned || warning.setting == DecodedMegabytes;
-        }
-    }
-
-    CHECK(codecWarned && sizeWarned);
+    CHECK(view.Value().Header().codec == AudioCodecId::Opus);
+    CHECK(cooked->channelCount == Channels && !cooked->UsesWholeDecode());
+    CHECK(out.warnings.IsEmpty());
     const SharedPtr<SoundPcm> source = scene.SourcePcm(Channels, Frames, Rate48);
     REQUIRE(source && cooked->Pcm());
     REQUIRE(cooked->Pcm()->ChannelCount() == Channels);
+    // Opus surround 인코더는 LFE 칸(5.1의 칸 3)을 저역만 남긴다(RFC 7845 family 1 — UE와 같다).
+    // 시험 순음이 그 칸에 1100 Hz라 LFE 칸은 SNR을 보지 않는다. 칸 순서가 틀려 LFE가 다른 칸과
+    // 뒤바뀌면 그 칸이 LFE 저역 처리를 받아 SNR이 깨지므로 위치는 나머지 칸이 지킨다.
+    constexpr uint32 LfeChannel = 3;
     for (uint32 channel = 0; channel < Channels; ++channel) {
+        if (channel == LfeChannel) {
+            continue;
+        }
+
         CHECK(SignalToNoise(source->Channel(channel).Data(), cooked->Pcm()->Channel(channel).Data(),
                             Frames) >= MinimumSignalToNoise);
     }

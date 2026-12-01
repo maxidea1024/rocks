@@ -517,20 +517,20 @@ TEST(IntegerWidthGraph_FieldAndPathWritesCheckWidth) {
             ConstructionContext construction(objects, access);
             auto staged = construction.Create<IntegerWidthFields>(TypeIdOf<IntegerWidthFields>());
             REQUIRE(staged);
-            REQUIRE(tiny->writeStaged(construction, staged.Value(),
+            REQUIRE(tiny->WriteStaged(construction, staged.Value(),
                                       Signed(allocator, ValueKind::Int8, -5)));
-            CHECK(ErrorOf(tiny->writeStaged(
+            CHECK(ErrorOf(tiny->WriteStaged(
                       construction, staged.Value(),
                       Signed(allocator, ValueKind::Int8, int64{NumericLimits<int8>::Max()} + 1))) ==
                   ErrorCode::Overflow);
-            CHECK(ErrorOf(narrow->writeStaged(construction, staged.Value(),
+            CHECK(ErrorOf(narrow->WriteStaged(construction, staged.Value(),
                                               Signed(allocator, ValueKind::Int16,
                                                      int64{NumericLimits<int16>::Min()} - 1))) ==
                   ErrorCode::Overflow);
             auto committed = construction.Commit();
             REQUIRE(committed);
             FieldValue stagedTiny(allocator);
-            REQUIRE(tiny->read(objects, access, committed.Value().Handle(), stagedTiny));
+            REQUIRE(tiny->Read(objects, access, committed.Value().Handle(), stagedTiny));
             CHECK(stagedTiny.kind == ValueKind::Int8 && stagedTiny.signedInteger == -5);
         }
 

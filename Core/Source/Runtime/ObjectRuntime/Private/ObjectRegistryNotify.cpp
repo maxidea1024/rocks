@@ -1,5 +1,6 @@
 #include "ObjectRegistryInternal.h"
 
+#include <Core/Algorithms.h>
 #include <Object/FunctionCall.h>
 
 // 실행 중 필드 변경 통지다(Docs/Design/ChangeNotification.ko.md 3.1절 — CN1): 객체별 지연 상태
@@ -119,6 +120,63 @@ void ObjectRegistry::ReleaseNotifyState(uint32 slotIndex) noexcept {
     }
 
     EraseNotifyState(slotIndex);
+}
+
+Result<uint32> ObjectRegistry::RemapNotifyTargets(
+    uint32 slotIndex, const TypeLease& from, const TypeLease& to,
+    Array<UniquePtr<MulticastDelegate<void(ObjectHandle, Guid)>>>& removed) noexcept {
+    UniquePtr<NotifyState>* found = notifyStates_.Find(slotIndex);
+    if (found == nullptr) {
+        return Result<uint32>::Success(0);
+    }
+
+    // 할당(새 bit 배열·지울 목록 칸)을 먼저 마친다 — 실패하면 아무것도 바꾸지 않는다.
+    NotifyState& state = **found;
+    Array<uint64> bits(allocator_);
+    const usize words = (to.NotifyCount() + NotifyBitsPerWord - 1) / NotifyBitsPerWord;
+    if (auto sized = bits.TryResize(words); !sized) {
+        return Result<uint32>::Failure(sized.Error());
+    }
+
+    for (uint64& word : bits) {
+        word = 0;
+    }
+
+    if (auto reserved = removed.TryReserve(removed.Size() + state.lists.Size()); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    uint32 dropped = 0;
+    usize kept = 0;
+    for (usize index = 0; index < state.lists.Size(); ++index) {
+        NotifyState::List& list = state.lists[index];
+        const uint32 next = to.NotifyIndex(from.NotifyTarget(list.index));
+        if (next == NotifyIndexNone) {
+            if (!removed.TryPushBack(Move(list.delegate))) {
+                platform::Fatal("Reserved notify remap push failed");
+            }
+
+            ++dropped;
+            continue;
+        }
+
+        list.index = next;
+        SetNotifyBit(bits, next, true);
+        if (kept != index) {
+            state.lists[kept] = Move(list);
+        }
+
+        ++kept;
+    }
+
+    // 줄이기는 실패하지 않는다. 목록은 번호 순이어야 한다(구독 삽입이 번호로 자리를 찾는다).
+    (void)state.lists.TryResize(kept);
+    algo::Sort(state.lists.View(),
+               [](const NotifyState::List& left, const NotifyState::List& right) noexcept {
+                   return left.index < right.index;
+               });
+    state.bits = Move(bits);
+    return Result<uint32>::Success(dropped);
 }
 
 void ObjectRegistry::TidyNotifyState(uint32 slotIndex, NotifyState& state) noexcept {
@@ -314,9 +372,12 @@ bool ObjectRegistry::Unsubscribe(const ObjectAccessContext& access,
     if (handle.target == FieldNotifyHandle::AllTargets) {
         owner = handle.serial == state.allSerial ? &state.all : nullptr;
     } else {
+        // 목록 일련번호는 Registry 안에서 유일하므로 그것으로 찾는다 — 타입 revision 교체가 번호를
+        // 다시 매겨도(ReplaceRevision — Docs/Design/TypeRevision.ko.md TR-D5) 받은 handle이 그
+        // 목록을 가리킨다.
         for (NotifyState::List& list : state.lists) {
-            if (list.index == handle.target) {
-                owner = list.serial == handle.serial ? list.delegate.Get() : nullptr;
+            if (list.serial == handle.serial) {
+                owner = list.delegate.Get();
                 break;
             }
         }

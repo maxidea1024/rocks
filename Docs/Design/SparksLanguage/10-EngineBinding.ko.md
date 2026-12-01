@@ -87,6 +87,8 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 | 타입 | `functions` | 아니오 | 함수 객체 배열. `enum` 밖 |
 | 타입 | `events` | 아니오 | 이벤트 객체 배열. `object`만 |
 | 타입 | `held` | 아니오 | bool(기본 false). 이 타입의 값이 유지 자원인지(§3.14, LC3c). `object`만 |
+| 타입 | `interfaces` | 아니오 | 구현한 interface 이름 배열(CU9 — [Interface 리플렉션](../InterfaceReflection.ko.md) 10절). `object`·`asset`만. 이름은 interface 타입이어야 하고 중복·자기 이름은 S1120이다. 기반 타입(`base`)과 나열한 interface의 `base` 사슬로 닿는 interface는 다시 쓰지 않는다(생성기의 최소 집합) |
+| 타입 | `scriptImplementable` | 아니오 | bool(기본 true). Sparks class가 이 interface를 구현할 수 있는지(엔진 `NativeOnly` interface는 false — 구현하면 S0322). `interface`만 |
 | 타입 | `cases` | `enum`이면 예 | case 이름 문자열 배열(선언 순서, 하나 이상, 중복 불가, 영문 대문자로 시작). `enum`만 |
 | 필드 | `name` | 예 | §10.3 변환을 마친 스크립트 이름(영문 대문자로 시작) |
 | 필드 | `id` | `computed`가 아니면 예 | FieldId |
@@ -133,7 +135,7 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
   - 이벤트는 발행 측을 선언하고 언어 서버가 hover에 표시한다. 클라이언트에서만 실행되는 handler의 `@net` 필드 쓰기는 컴파일 오류다.
 - 편집기 버튼은 `@editorButton fn`(full), 치트 명령은 `@cheat fn`(full, CheatSet 대응 — 출시 빌드 제외, 권한 `Authority`, 이름 변환은 CVar 14.3절 규칙)으로 표시한다(SD44). EditorWorld 객체에는 편집기 문맥 함수만 Undo transaction 안에서 호출한다.
 - VM 진입은 Game lane에서만 허용하며 모든 빌드에서 같은 검사를 수행한다.
-- **CU9(규격 확정):** TypeInfo에 `Interfaces: Span<const InterfaceImpl>`를 두고 `InterfaceImpl{ TypeId Interface; Span<const FunctionId> Slots; }`로 구현한 interface와 slot 표를 기록한다. slot 순서는 interface 선언 순서이고 호환을 위해 메서드 추가는 끝에만 허용한다. 호출은 (interface TypeId → slot 번호) 조회 1회로 dispatch하며 스크립트·C++ 모두 이 표를 쓴다. C++ interface는 `ROCKS_INTERFACE` 선언과 구현 클래스의 base 목록(리플렉션 데이터 base 하나 뒤 interface base 여럿 — UiToolkit 7.3 (f))으로 등록하고 메타 컴파일러가 누락 구현을 오류로 낸다(생성 `static_assert` — [Interface 리플렉션](../InterfaceReflection.ko.md) IR-D10). 항목에는 interface 하위 객체의 this-offset과 flag도 있다(IR-D4). Sparks interface는 컴파일러가 같은 표를 `.sparkc`에 기록한다. UI 툴킷 CU1–CU8과 같은 리플렉션 확장 묶음이다.
+- **CU9(규격 확정):** TypeInfo에 `Interfaces: Span<const InterfaceImpl>`를 두고 `InterfaceImpl{ TypeId Interface; Span<const FunctionId> Slots; }`로 구현한 interface와 slot 표를 기록한다. slot 순서는 interface 선언 순서이고 호환을 위해 메서드 추가는 끝에만 허용한다. 호출은 (interface TypeId → slot 번호) 조회 1회로 dispatch하며 스크립트·C++ 모두 이 표를 쓴다. C++ interface는 `ROCKS_INTERFACE` 선언과 구현 클래스의 base 목록(리플렉션 데이터 base 하나 뒤 interface base 여럿 — UiToolkit 7.3 (f))으로 등록하고 메타 컴파일러가 누락 구현을 오류로 낸다(생성 `static_assert` — [Interface 리플렉션](../InterfaceReflection.ko.md) IR-D10). 항목에는 interface 하위 객체의 this-offset과 flag도 있다(IR-D4). Sparks interface는 컴파일러가 같은 표를 `.sparkc`에 기록한다. UI 툴킷 CU1–CU8과 같은 리플렉션 확장 묶음이다. 엔진 객체 타입은 schema `interfaces`(§10.2)로 구현 interface를 알리고, 그 객체는 구현 interface와 조상 interface 변수에 대입·인자 전달·`as?`할 수 있다(기반 엔진 클래스가 구현한 interface 포함 — [Interface 리플렉션](../InterfaceReflection.ko.md) 10절). `scriptImplementable: false` interface(엔진 `NativeOnly`)는 Sparks class가 구현할 수 없다(S0322). Sparks interface에는 base 목록이 없다(InterfaceDecl 문법) — 엔진 interface를 상속하는 Sparks interface는 없다.
 
 ### 10.4 엔진 서비스 연동
 

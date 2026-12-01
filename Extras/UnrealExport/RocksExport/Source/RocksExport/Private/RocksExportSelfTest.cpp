@@ -32,7 +32,7 @@
 #include "RocksMaterialBaker.h"
 #include "RocksMeshDescriptionWriter.h"
 #include "RocksPropertyDumper.h"
-#include "RocksSha256.h"
+#include "RocksContentHash.h"
 #include "RocksTextureExtractor.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -56,7 +56,7 @@ namespace RocksExportSelfTestPrivate
 	static constexpr uint64 LcgIncrement = 1442695040888963407ull;
 	static constexpr uint64 LcgSeed = 0x526f636b73ull;
 
-	// 백만 'a' NIST 벡터의 길이와 나눠 넣는 조각 크기(블록 경계와 어긋나게 고른 소수)다.
+	// 백만 'a' 벡터의 길이와 나눠 넣는 조각 크기(BLAKE3 블록 64 byte·청크 1024 byte 경계와 어긋나게 고른 소수)다.
 	static constexpr int32 MillionBytes = 1000000;
 	static constexpr int32 OddChunkBytes = 997;
 
@@ -144,62 +144,60 @@ namespace RocksExportSelfTestPrivate
 	}
 }
 
-void RocksExportSelfTest::RunSha256(TArray<FString>& Errors)
+void RocksExportSelfTest::RunBlake3(TArray<FString>& Errors)
 {
 	using namespace RocksExportSelfTestPrivate;
 
-	struct FShaVector
+	struct FHashVector
 	{
 		const ANSICHAR* Message;
 		const TCHAR* Digest;
 	};
 
-	// FIPS 180-4 예제(NIST CSRC Example Values)다.
-	static const FShaVector Vectors[] = {
-		{"", TEXT("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")},
-		{"abc", TEXT("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")},
-		{"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", TEXT("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")},
-		{"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
-			TEXT("cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1")},
+	// BLAKE3 참조 구현(Python blake3 1.x — 공식 Rust 구현 바인딩)의 출력이다.
+	static const FHashVector Vectors[] = {
+		{"", TEXT("af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")},
+		{"abc", TEXT("6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")},
 	};
 
-	for (const FShaVector& Vector : Vectors)
+	for (const FHashVector& Vector : Vectors)
 	{
 		const int32 Length = FCStringAnsi::Strlen(Vector.Message);
-		const FString Digest = FRocksSha256::HashHex(Vector.Message, Length);
-		Expect(Errors, Digest == Vector.Digest, FString::Printf(TEXT("SHA-256 of '%hs' is %s"), Vector.Message, *Digest));
+		const FString Digest = RocksExport::ContentHashHex(Vector.Message, Length);
+		Expect(Errors, Digest == Vector.Digest, FString::Printf(TEXT("BLAKE3 of '%hs' is %s"), Vector.Message, *Digest));
+		Expect(Errors, Digest.Len() == RocksExport::ContentHashHexChars, FString::Printf(TEXT("BLAKE3 hex of '%hs' has %d characters"), Vector.Message, Digest.Len()));
 
 		// 1 byte씩 넣어도 같아야 한다(조각 경계 무관).
-		FRocksSha256 Bytewise;
+		FBlake3 Bytewise;
 		for (int32 Index = 0; Index < Length; ++Index)
 		{
 			Bytewise.Update(Vector.Message + Index, 1);
 		}
 
-		Expect(Errors, Bytewise.FinalizeHex() == Vector.Digest, FString::Printf(TEXT("byte-wise SHA-256 of '%hs' differs"), Vector.Message));
+		Expect(Errors, RocksExport::ContentHashHex(Bytewise) == Vector.Digest, FString::Printf(TEXT("byte-wise BLAKE3 of '%hs' differs"), Vector.Message));
 	}
 
 	TArray<uint8> Million;
 	Million.Init('a', MillionBytes);
-	static const TCHAR* const MillionDigest = TEXT("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
-	Expect(Errors, FRocksSha256::HashHex(Million.GetData(), Million.Num()) == MillionDigest, TEXT("SHA-256 of one million 'a'"));
+	static const TCHAR* const MillionDigest = TEXT("616f575a1b58d4c9797d4217b9730ae5e6eb319d76edef6549b46f4efe31ff8b");
+	Expect(Errors, RocksExport::ContentHashHex(Million.GetData(), Million.Num()) == MillionDigest, TEXT("BLAKE3 of one million 'a'"));
 
-	FRocksSha256 Chunked;
+	FBlake3 Chunked;
 	for (int32 Offset = 0; Offset < Million.Num(); Offset += OddChunkBytes)
 	{
 		Chunked.Update(Million.GetData() + Offset, FMath::Min(OddChunkBytes, Million.Num() - Offset));
 	}
 
-	Expect(Errors, Chunked.FinalizeHex() == MillionDigest, TEXT("chunked SHA-256 of one million 'a'"));
+	Expect(Errors, RocksExport::ContentHashHex(Chunked) == MillionDigest, TEXT("chunked BLAKE3 of one million 'a'"));
 
-	// 경계 길이(55·56·63·64·65 byte)는 한 번에 넣은 결과와 1 byte씩 넣은 결과가 같아야 한다.
-	for (const int32 Length : {55, 56, 63, 64, 65, 119, 120})
+	// 블록(64 byte)·청크(1024 byte) 경계 길이는 한 번에 넣은 결과와 나눠 넣은 결과가 같아야 한다.
+	for (const int32 Length : {63, 64, 65, 1023, 1024, 1025, 2048, 2049})
 	{
-		const FString Whole = FRocksSha256::HashHex(Million.GetData(), Length);
-		FRocksSha256 Split;
+		const FString Whole = RocksExport::ContentHashHex(Million.GetData(), Length);
+		FBlake3 Split;
 		Split.Update(Million.GetData(), 1);
 		Split.Update(Million.GetData() + 1, Length - 1);
-		Expect(Errors, Split.FinalizeHex() == Whole, FString::Printf(TEXT("SHA-256 split at length %d"), Length));
+		Expect(Errors, RocksExport::ContentHashHex(Split) == Whole, FString::Printf(TEXT("BLAKE3 split at length %d"), Length));
 	}
 }
 
@@ -436,7 +434,7 @@ void RocksExportSelfTest::RunBundleWriter(TArray<FString>& Errors)
 	const FString Output = Root / TEXT("Out.rxbundle");
 
 	static const uint8 BlobBytes[] = {1, 2, 3};
-	static const TCHAR* const BlobHex = TEXT("039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81");
+	static const TCHAR* const BlobHex = TEXT("b177ec1bf26dfb3b7010d473e6d44713b29b765b99c6e60ecbfae742de496543");
 	static const uint8 Json[] = {'{', '}', '\n'};
 	{
 		FRocksBundleWriter Bundle;
@@ -456,7 +454,7 @@ void RocksExportSelfTest::RunBundleWriter(TArray<FString>& Errors)
 		Expect(Errors, Bundle.Commit(MakeArrayView(Json, 3), Failure), FString::Printf(TEXT("commit: %s"), *Failure));
 	}
 
-	Expect(Errors, ListFiles(Output) == TArray<FString>({FString(TEXT("assets/Game/A.json")), TEXT("blobs/03/") + FString(BlobHex) + TEXT(".bin"), TEXT("bundle.json")}),
+	Expect(Errors, ListFiles(Output) == TArray<FString>({FString(TEXT("assets/Game/A.json")), TEXT("blobs/b1/") + FString(BlobHex) + TEXT(".bin"), TEXT("bundle.json")}),
 		TEXT("bundle file layout"));
 	Expect(Errors, !Files.DirectoryExists(*(Output + TEXT(".staging"))), TEXT("staging left after commit"));
 
@@ -541,7 +539,7 @@ void RocksExportSelfTest::RunExportDeterminism(TArray<FString>& Errors)
 	Expect(Errors, Bundle.IsValid(), TEXT("bundle.json is not valid JSON"));
 	if (Bundle.IsValid())
 	{
-		Expect(Errors, Bundle->GetIntegerField(TEXT("formatVersion")) == 1, TEXT("formatVersion"));
+		Expect(Errors, Bundle->GetIntegerField(TEXT("formatVersion")) == RocksExport::BundleFormatVersion, TEXT("formatVersion"));
 		Expect(Errors, Bundle->GetObjectField(TEXT("exporter"))->GetStringField(TEXT("plugin")) == TEXT("RocksExport"), TEXT("exporter.plugin"));
 		const TArray<TSharedPtr<FJsonValue>>& Assets = Bundle->GetArrayField(TEXT("assets"));
 		bool bHasCube = false;
@@ -636,13 +634,13 @@ void RocksExportSelfTest::RunTextureExtraction(TArray<FString>& Errors)
 				Expect(Errors, Pixels.Num() == Source.GetNumLayers(), FString::Printf(TEXT("%s: layer count"), Path));
 				for (int32 Layer = 0; Layer < Pixels.Num(); ++Layer)
 				{
-					// 원본 대조: LockMip을 거치는 다른 경로로 같은 mip을 꺼내 SHA-256·크기·blob 파일 내용을 비교한다.
+					// 원본 대조: LockMip을 거치는 다른 경로로 같은 mip을 꺼내 콘텐츠 해시·크기·blob 파일 내용을 비교한다.
 					const TSharedPtr<FJsonObject> Blob = Pixels[Layer]->AsObject();
 					TArray64<uint8> Expected;
 					TArray<uint8> Written;
 					const FString Hex = Blob->GetStringField(TEXT("blob"));
 					const bool bRead = Source.GetMipData(Expected, BlockIndex, Layer, Mip) && LoadBytes(Output / FRocksBundleWriter::BlobFileForHex(Hex), Written);
-					const bool bSame = bRead && Hex == FRocksSha256::HashHex(Expected.GetData(), Expected.Num())
+					const bool bSame = bRead && Hex == RocksExport::ContentHashHex(Expected.GetData(), Expected.Num())
 						&& uint64(Blob->GetNumberField(TEXT("bytes"))) == uint64(Expected.Num()) && int64(Written.Num()) == Expected.Num()
 						&& FMemory::Memcmp(Written.GetData(), Expected.GetData(), Written.Num()) == 0
 						&& uint64(Blob->GetNumberField(TEXT("count"))) == Texels && Blob->GetStringField(TEXT("layout")) == Layout;
@@ -1683,7 +1681,7 @@ void RocksExportSelfTest::RunMeshWriterEdgeCases(TArray<FString>& Errors)
 
 bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 {
-	RunSha256(Errors);
+	RunBlake3(Errors);
 	RunNumberFormat(Errors);
 	RunJsonWriter(Errors);
 	RunPropertyDump(Errors);

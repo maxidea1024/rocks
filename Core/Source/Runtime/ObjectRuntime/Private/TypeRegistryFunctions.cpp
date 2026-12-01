@@ -70,17 +70,16 @@ Span<const char> EffectiveFunctionName(const FunctionSchema& function) noexcept 
 
 } // namespace
 
-Result<FunctionBlockLayout> ValidateFunctionList(const TypeSchema& schema,
-                                                 const RuntimeTypeOps& ops) noexcept {
+Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> functions,
+                                                 Span<const RuntimeFunctionOps> ops) noexcept {
     FunctionBlockLayout layout;
-    const Span<const FunctionSchema> functions = schema.functions;
-    if (functions.Size() > MaxTypeFunctions || ops.functions.Size() != functions.Size()) {
+    if (functions.Size() > MaxTypeFunctions || ops.Size() != functions.Size()) {
         return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
     }
 
     for (usize index = 0; index < functions.Size(); ++index) {
         const FunctionSchema& function = functions[index];
-        const RuntimeFunctionOps& functionOps = ops.functions[index];
+        const RuntimeFunctionOps& functionOps = ops[index];
         const bool isStatic = (function.flags & static_cast<uint32>(FunctionFlags::Static)) != 0;
         const bool isConst = (function.flags & static_cast<uint32>(FunctionFlags::Const)) != 0;
         const bool pure = (function.flags & static_cast<uint32>(FunctionFlags::Pure)) != 0;
@@ -191,8 +190,10 @@ bool FunctionsConflictWithBase(Span<const FunctionSchema> functions,
     return false;
 }
 
-void CopyFunctions(const FunctionBlockLayout& layout, uint8* block, const TypeSchema& schema,
-                   const RuntimeTypeOps& ops, uint8*& text, Span<const FunctionSchema>& functions,
+void CopyFunctions(const FunctionBlockLayout& layout, uint8* block,
+                   Span<const FunctionSchema> sourceFunctions,
+                   Span<const RuntimeFunctionOps> sourceOps, uint8*& text,
+                   Span<const FunctionSchema>& functions,
                    Span<const RuntimeFunctionOps>& functionOps) noexcept {
     auto* copiedFunctions = reinterpret_cast<FunctionSchema*>(block + layout.functionOffset);
     auto* copiedParameters = reinterpret_cast<ParameterSchema*>(block + layout.parameterOffset);
@@ -200,20 +201,20 @@ void CopyFunctions(const FunctionBlockLayout& layout, uint8* block, const TypeSc
     auto* copiedParameterOps =
         reinterpret_cast<RuntimeParameterOps*>(block + layout.parameterOpsOffset);
     usize next = 0;
-    for (usize index = 0; index < schema.functions.Size(); ++index) {
-        const FunctionSchema& source = schema.functions[index];
+    for (usize index = 0; index < sourceFunctions.Size(); ++index) {
+        const FunctionSchema& source = sourceFunctions[index];
         FunctionSchema* function = ::new (copiedFunctions + index) FunctionSchema(source);
         function->name = CopyBytes(source.name, text);
         function->toolName = CopyBytes(source.toolName, text);
         RuntimeFunctionOps* functionOpsCopy =
-            ::new (copiedOps + index) RuntimeFunctionOps(ops.functions[index]);
+            ::new (copiedOps + index) RuntimeFunctionOps(sourceOps[index]);
         const usize count = source.parameters.Size();
         for (usize parameter = 0; parameter < count; ++parameter) {
             ParameterSchema* slot = ::new (copiedParameters + next + parameter)
                 ParameterSchema(source.parameters[parameter]);
             slot->name = CopyBytes(source.parameters[parameter].name, text);
             ::new (copiedParameterOps + next + parameter)
-                RuntimeParameterOps(ops.functions[index].parameters[parameter]);
+                RuntimeParameterOps(sourceOps[index].parameters[parameter]);
         }
 
         function->parameters = {copiedParameters + next, count};
@@ -221,8 +222,8 @@ void CopyFunctions(const FunctionBlockLayout& layout, uint8* block, const TypeSc
         next += count;
     }
 
-    functions = {copiedFunctions, schema.functions.Size()};
-    functionOps = {copiedOps, schema.functions.Size()};
+    functions = {copiedFunctions, sourceFunctions.Size()};
+    functionOps = {copiedOps, sourceFunctions.Size()};
 }
 
 Result<EventBlockLayout> ValidateEventList(const TypeSchema& schema,

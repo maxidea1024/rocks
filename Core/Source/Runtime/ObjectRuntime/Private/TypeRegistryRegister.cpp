@@ -1,3 +1,4 @@
+#include "ExternalFields.h"
 #include "TypeRegistryFunctions.h"
 #include "TypeRegistryInternal.h"
 #include "TypeRegistryRegisterInternal.h"
@@ -333,6 +334,32 @@ bool ContainsInheritedFields(Span<const FieldSchema> base,
 
 Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                                                      RuntimeTypeOps ops) noexcept {
+    return RegisterClass(schema, Move(ops), nullptr);
+}
+
+Result<TypeRegistrationToken> TypeRegistry::RegisterRevision(TypeRegistrationToken current,
+                                                             const TypeSchema& schema,
+                                                             RuntimeTypeOps ops) noexcept {
+    if (platform::CurrentThreadId() != ownerThread_) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (current.type != schema.id) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto registered = RegisterClass(schema, Move(ops), &current);
+    if (registered) {
+        // 옛 revision이 이미 쓰이지 않으면 바로 해제한다(TR-D4).
+        static_cast<void>(CollectRetired());
+    }
+
+    return registered;
+}
+
+Result<TypeRegistrationToken>
+TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
+                            const TypeRegistrationToken* replacing) noexcept {
     if (platform::CurrentThreadId() != ownerThread_) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::WrongThread);
     }
@@ -378,7 +405,7 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
 
     // 리플렉션 함수 서술(Docs/Design/FunctionReflection.ko.md FD10)이다. 기반 체인과의 겹침은 잠금
     // 안에서 본다.
-    auto functionsChecked = detail::ValidateFunctionList(schema, ops);
+    auto functionsChecked = detail::ValidateFunctionList(schema.functions, ops.functions);
     if (!functionsChecked) {
         return Result<TypeRegistrationToken>::Failure(functionsChecked.Error());
     }
@@ -414,7 +441,9 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
             bool coded = false;
             for (usize opsIndex = 0; opsIndex < ops.fields.Size(); ++opsIndex) {
                 if (ops.fields[opsIndex].fieldId == schemaField.id) {
-                    coded = ops.fields[opsIndex].encode != nullptr;
+                    // 객체 밖 필드의 codec은 등록이 dispatcher로 채운다(XF-D4).
+                    coded = ops.fields[opsIndex].encode != nullptr ||
+                            ops.fields[opsIndex].external != nullptr;
                     break;
                 }
             }
@@ -425,6 +454,7 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
         }
     }
 
+    bool hasExternalField = false;
     for (usize index = 0; index < ops.fields.Size(); ++index) {
         const auto& field = ops.fields[index];
         const FieldSchema* matched = nullptr;
@@ -436,6 +466,23 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                 matched = &schemaField;
                 break;
             }
+        }
+
+        // 객체 밖 필드(Docs/Design/ExternalFieldStorage.ko.md XF-D4·XF-D5)는 객체 안 접근 칸이 모두
+        // 비고 host 연산이 갖춰져야 한다. 아래 객체 안 규칙(접근 칸·저장소·setter)은 보지 않는다.
+        if (field.external != nullptr) {
+            if (!matched || !detail::IsValidExternalField(*matched, field)) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            hasExternalField = true;
+            for (usize previous = 0; previous < index; ++previous) {
+                if (field.fieldId == ops.fields[previous].fieldId) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::AlreadyExists);
+                }
+            }
+
+            continue;
         }
 
         // struct·배열 필드에는 read·write·writeStaged·readStaged가 없어야 하고(FieldValue로 통째
@@ -475,6 +522,19 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::AlreadyExists);
             }
         }
+    }
+
+    // 객체 밖 필드가 있는 구체 클래스는 instance 수명 hook이 둘 다 있어야 한다(XF-D6 — 사슬의 객체
+    // 밖 필드는 한 host instance라 가장 파생된 레코드의 hook만 부른다). 기반 사슬까지 본 판정은
+    // 기반을 찾은 뒤 잠금 안에서 한다.
+    // hook은 attach·release가 함께다(host instance 수명 — 객체 밖 필드가 없는 스크립트 클래스도
+    // VM instance가 붙으므로 둘 수 있다). context만 둔 표는 거부한다.
+    const RuntimeExternalInstanceOps& instance = ops.externalInstance;
+    const bool instanceHooks = instance.attach != nullptr && instance.release != nullptr;
+    const bool partialHooks = (instance.attach == nullptr) != (instance.release == nullptr) ||
+                              (instance.attach == nullptr && instance.context != nullptr);
+    if (partialHooks || (hasExternalField && ops.construct != nullptr && !instanceHooks)) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 
     // descriptor와 함수표 자체도 한 블록에 복사한다. 입력 배열/scratch 수명을 빌리지 않는다.
@@ -518,6 +578,8 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     }
 
     Record* base = nullptr;
+    // 새 revision이 대신할 현재 레코드다(TR-D2 — 등록이 끝나면 retired가 된다).
+    Record* replaced = nullptr;
     uint32 notifyCount = 0;
     {
         platform::LockGuard lock(gate_);
@@ -527,8 +589,23 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                                                                       : ErrorCode::Overflow);
         }
 
-        // 타입 도구 이름은 클래스·struct 사이에서 대소문자 무시로 유일하다.
-        if (FindLocked(schema.id) != nullptr || FindToolNameLocked(schema.toolName) != nullptr) {
+        // 타입 도구 이름은 클래스·struct 사이에서 대소문자 무시로 유일하다. revision 등록은 같은
+        // ID의 현재 레코드를 대신하므로 그 레코드 자신과의 겹침은 보지 않는다(TR-D2).
+        if (replacing != nullptr) {
+            replaced = FindLocked(schema.id);
+            if (replacing->registry != domain_ || replaced == nullptr ||
+                replaced->generation != replacing->generation) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::StaleHandle);
+            }
+
+            if (replaced->kind != TypeKind::Class) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::Unsupported);
+            }
+        }
+
+        const Record* sameName = FindToolNameLocked(schema.toolName);
+        if ((replacing == nullptr && FindLocked(schema.id) != nullptr) ||
+            (sameName != nullptr && sameName != replaced)) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::AlreadyExists);
         }
 
@@ -550,10 +627,11 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
             return Result<TypeRegistrationToken>::Failure(resolved.Error());
         }
 
-        // setter·getter 필드의 struct 대상(필드·원소·Optional 내부)은 강한 참조를 담지 않는다
-        // (CN-D14·CN-D25 — 상자 사본을 만들 수 없다).
+        // setter·getter 필드와 객체 밖 필드의 struct 대상(필드·원소·Optional 내부)은 강한 참조를
+        // 담지 않는다(CN-D14·CN-D25 — 상자 사본을 만들 수 없다, ExternalFieldStorage XF-D5 —
+        // 스크립트 상태는 GC root가 아니다).
         for (const RuntimeFieldOps& field : ops.fields) {
-            if (!field.setter && !field.getter) {
+            if (!field.setter && !field.getter && !field.external) {
                 continue;
             }
 
@@ -572,6 +650,20 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                     return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
                 }
             }
+        }
+
+        // 사슬(이 함수표 + 기반 레코드들)에 객체 밖 필드가 있으면 구체 클래스는 hook이 둘 다 있어야
+        // 한다(XF-D6 — 기반의 객체 밖 필드도 같은 host instance다).
+        bool chainExternal = hasExternalField;
+        for (const Record* ancestor = base; ancestor != nullptr && !chainExternal;
+             ancestor = ancestor->base) {
+            for (const RuntimeFieldOps& inherited : ancestor->ops.fields) {
+                chainExternal = chainExternal || inherited.external != nullptr;
+            }
+        }
+
+        if (chainExternal && ops.construct != nullptr && !instanceHooks) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 
         if (schema.baseType != TypeId{}) {
@@ -638,6 +730,25 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
             }
 
+            // 상속 필드의 저장 모드(객체 안·밖)도 같다 — 기반의 객체 안 필드 thunk는 파생 객체
+            // 메모리를, 객체 밖 필드는 host 저장소를 본다(ExternalFieldStorage XF-D1).
+            for (const RuntimeFieldOps& inherited : base->ops.fields) {
+                for (const RuntimeFieldOps& field : ops.fields) {
+                    if (field.fieldId != inherited.fieldId) {
+                        continue;
+                    }
+
+                    // 객체 밖 필드는 host 상자 형식도 같다(같은 값 ops — 다른 형식의 상자를 같은
+                    // 필드로 주고받지 않는다).
+                    const bool external = field.external != nullptr;
+                    if (external != (inherited.external != nullptr) ||
+                        (external && field.external->slot->value->nativeType !=
+                                         inherited.external->slot->value->nativeType)) {
+                        return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+                    }
+                }
+            }
+
             // 파생 스키마는 base의 선언 subobject 표를 앞부분으로 그대로 싣고 소유 구조 지정자를
             // 이어받는다(Prefab 10.2절 — 펼친 표).
             if (!detail::InheritsSubobjects(base->schema, schema)) {
@@ -688,6 +799,26 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
             usize functions = 0;
             for (const Record* chain = target; chain; chain = chain->base) {
                 functions += chain->schema.functions.Size();
+            }
+
+            // C++ 구현 항목의 slot은 interface 사슬의 펼친 함수 목록(뿌리 interface부터 각자 선언
+            // 순서) 그대로 interface 함수 자신의 ID다(IR-D3·IR-D4 개정 8 — 호출은 thunk의 가상
+            // 호출이라 slot 내용을 쓰지 않는다).
+            bool slotsMatch = entry.slots.Size() == functions;
+            for (const Record* chain = target; chain && slotsMatch; chain = chain->base) {
+                usize first = 0;
+                for (const Record* ancestor = chain->base; ancestor; ancestor = ancestor->base) {
+                    first += ancestor->schema.functions.Size();
+                }
+
+                for (usize index = 0; index < chain->schema.functions.Size() && slotsMatch;
+                     ++index) {
+                    slotsMatch = entry.slots[first + index] == chain->schema.functions[index].id;
+                }
+            }
+
+            if (!slotsMatch) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
             }
 
             bool ancestorsListed = true;
@@ -890,17 +1021,22 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
         for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {
             if (fields[fieldIndex].id == fieldOps[index].fieldId) {
                 opsIndex[fieldIndex] = static_cast<uint32>(index);
-                // 원본 입력 함수표는 변경하지 않는다. 등록된 복사본에만 정책을 결합한다.
+                // 원본 입력 함수표는 변경하지 않는다. 등록된 복사본에만 정책을 결합한다. 객체 밖
+                // 필드는 값 단위 칸을 엔진 dispatcher로 채운다(XF-D4).
+                if (fieldOps[index].external != nullptr) {
+                    detail::BindExternalDispatch(fieldOps[index]);
+                }
+
                 fieldOps[index].write.Bind(*this, ops.nativeType, fields[fieldIndex],
-                                           fieldOps[index].setter);
+                                           fieldOps[index], fieldOps[index].setter);
                 break;
             }
         }
     }
 
     Span<const RuntimeFunctionOps> functionOps;
-    detail::CopyFunctions(functionBlock, static_cast<uint8*>(memory.Value()), schema, ops, cursor,
-                          record->schema.functions, functionOps);
+    detail::CopyFunctions(functionBlock, static_cast<uint8*>(memory.Value()), schema.functions,
+                          ops.functions, cursor, record->schema.functions, functionOps);
     Span<const RuntimeEventOps> eventOps;
     detail::CopyEvents(eventBlock, static_cast<uint8*>(memory.Value()), schema, ops, cursor, fields,
                        eventOps);
@@ -1002,6 +1138,27 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     }
 
     platform::LockGuard lock(gate_);
+    if (replaced != nullptr) {
+        // 옛 revision을 색인에서 떼고(같은 잠금 안에서 새 레코드를 넣는다 — ID·도구 이름이 비거나
+        // 둘이 되는 순간이 없다) retired로 둔다. 레코드 목록에는 남는다(TR-D1·TR-D4).
+        if (!byId_.Erase(replaced->schema.id)) {
+            platform::Fatal("TypeRegistry id index lost a record");
+        }
+
+        idErased_ = true;
+        const Span<const char> oldName = replaced->schema.toolName;
+        if (oldName.Size() != 0) {
+            if (!byToolName_.Erase(StringView(oldName.Data(), oldName.Size()))) {
+                platform::Fatal("TypeRegistry tool name index lost a record");
+            }
+
+            toolNameErased_ = true;
+        }
+
+        replaced->retired = true;
+        record->revision = replaced->revision + 1;
+    }
+
     PublishLocked(record, growth);
     if (base) {
         ++base->dependents;

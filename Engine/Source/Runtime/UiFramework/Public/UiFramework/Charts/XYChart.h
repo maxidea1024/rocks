@@ -1,0 +1,157 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Charts/ChartAxis.h>
+#include <UiFramework/Charts/ChartBar.h>
+#include <UiFramework/Charts/ChartPolyline.h>
+#include <UiFramework/Charts/ChartSeries.h>
+#include <UiFramework/Charts/ChartTick.h>
+
+namespace rocks::ui {
+
+class TextLabel;
+class TextShaper;
+class UiTimer;
+
+// 차트 배치 값이다(Docs/Design/UiToolkit 30.4절).
+inline constexpr Vec2 XYChartDefaultSize{400, 240};
+// 왼쪽 y 축 글자 칸·아래 x 축 글자 칸·위 범례 줄 높이(px)다.
+inline constexpr float XYChartLeftMargin = 52;
+inline constexpr float XYChartBottomMargin = 22;
+inline constexpr float XYChartTopMargin = 20;
+// 자동 y 범위 위아래 여백(범위 비율)이다.
+inline constexpr double XYChartAutoPadding = 0.05;
+// Ctrl+휠·키보드 가로 이동(UE 48 px 몫, 보이는 기간 5%)이다.
+inline constexpr float XYChartWheelPanPixels = 48;
+inline constexpr double XYChartKeyPanFraction = 0.05;
+// 키보드 확대 배율이다(UE ×1.25).
+inline constexpr double XYChartKeyZoom = 1.25;
+// y 축 눈금 최소 간격 배율이다(세로 글자 줄은 가로 글자보다 짧아 x 축 간격의 3/4).
+inline constexpr float XYChartYTickSpacingScale = 0.75f;
+
+// x·y 차트다(Docs/Design/UiToolkit 30.4절): 시리즈 여럿(선·영역·막대·점·계단), 아래 x 축(시간 또는
+// 값)·왼쪽 y 축(좋은 수 눈금·격자선), 범례(위 오른쪽 — 누름·Space로 숨김·보임), hover 판독(세로
+// 커서 선 + 시리즈별 값 — 오버레이 자식이 그려 hover만 바뀐 프레임은 시리즈를 다시 기록하지
+// 않는다), 휠·끌기·키보드 확대·이동(UE 타이밍 뷰 대응), 자동 y 범위. 줄이기는 배치 때(축·자료가
+// 바뀌었을 때)만 한다.
+//
+// 사용 예:
+//   auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper);
+//   (void)chart.Value()->Initialize({.xKind = ChartAxisKind::Time, .title = "Frame time"});
+//   auto index = chart.Value()->AddSeries("Game", ChartSeriesKind::Line);
+//   (void)chart.Value()->SetSeriesPoints(index.Value(), samples.View(), ++revision);
+class ROCKS_UIFRAMEWORK_API XYChart final : public Element {
+    ROCKS_UI_ELEMENT(XYChart, Element)
+
+public:
+    struct Args {
+        ChartAxisKind xKind = ChartAxisKind::Value;
+        StringView title{};
+        float fontSize = 0;
+        // 고정 y 범위다(없으면 보이는 범위의 최소·최대 + 5% — 자동).
+        Optional<double> yMin{};
+        Optional<double> yMax{};
+    };
+
+    XYChart(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
+    ~XYChart() noexcept override;
+
+    // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 양의 유한수가 아니면(0은 기본
+    // 크기), 고정 y 범위가 반쪽이거나 거꾸로면 InvalidArgument다.
+    Result<void> Initialize(Args&& args) noexcept;
+    // 시리즈를 더하고 그 번호다(색을 비우면 테마 Accent 순서). 범례 항목을 만든다.
+    Result<usize> AddSeries(StringView name, ChartSeriesKind kind,
+                            Optional<LinearColor> color = {}) noexcept;
+    usize SeriesCount() const noexcept;
+    // 모양(두께·막대 폭·기준선 등)을 바꿀 시리즈다(바꾼 뒤 Refresh).
+    ChartSeries* Series(usize index) noexcept;
+    // 점을 빌려 준다(ChartSeries::SetPoints 규칙). 성공하면 x 자료 범위를 다시 재고 줄이기를 다시
+    // 한다. 첫 자료면 전체 맞춤이다.
+    Result<void> SetSeriesPoints(usize index, Span<const ChartPoint> points,
+                                 uint64 revision) noexcept;
+    Result<void> SetSeriesVisible(usize index, bool visible) noexcept;
+    bool IsSeriesVisible(usize index) const noexcept;
+    // 축·모양이 바뀐 뒤 다시 줄이고 그린다.
+    void Refresh() noexcept;
+    // 전체 맞춤(Home)이다 — 자동 y 범위로 돌아간다.
+    void Fit() noexcept;
+
+    const ChartAxis& XAxis() const noexcept;
+    const ChartAxis& YAxis() const noexcept;
+    ChartAxis& XAxis() noexcept;
+    // 판독 커서의 x 값이다(없으면 비어 있다).
+    Optional<double> ReadoutX() const noexcept;
+    // 판독 커서를 값 x에 둔다(키보드·시험). 비우면 숨긴다.
+    void SetReadoutX(Optional<double> x) noexcept;
+    // 시험·진단: 그림 영역(로컬), 범례 항목, 시리즈의 줄인 점 수.
+    Box2<float> PlotBounds() const noexcept;
+    Element* LegendItem(usize index) const noexcept;
+    usize ReducedPointCount(usize index) const noexcept;
+
+    Vec2 ComputeDesiredSize(float) const noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
+    void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
+    bool SupportsKeyboardFocus() const noexcept override;
+    KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
+    AccessibleRole GetAccessibleRole() const noexcept override;
+    StringView DefaultAccessibleText() const noexcept override;
+
+private:
+    struct SeriesState;
+
+    Result<SharedPtr<TextLabel>> MakeLabel(StringView text) noexcept;
+    Result<void> ShapeLabel(TextLabel& label, StringView text) noexcept;
+    // 축 크기를 그림 영역에 맞추고 자동 y 범위·눈금·글자·줄이기를 다시 한다.
+    Result<void> Rebuild() noexcept;
+    Result<void> RebuildTickLabels() noexcept;
+    Result<void> ReduceSeries(SeriesState& state) noexcept;
+    void UpdateDataRange() noexcept;
+    void UpdateAutoY() noexcept;
+    void UpdateReadout() noexcept;
+    void UpdateSummary() noexcept;
+    // 보이는 범위가 바뀌었다 — 다음 배치에서 다시 줄인다. 한도 밖이면 당김 타이머를 켠다.
+    void ViewChanged(bool startPull) noexcept;
+    void PullStep() noexcept;
+    // 창 좌표 → 그림 영역 로컬(왼쪽 위 0)이다.
+    Optional<Vec2> PlotLocal(Vec2 position) const noexcept;
+    bool ModifierDown(uint32 user, bool control) const noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<TextShaper> shaper_;
+    float fontSize_ = 0;
+    bool initialized_ = false;
+    ChartAxis x_;
+    ChartAxis y_{ChartAxisKind::Value};
+    Optional<double> fixedYMin_{};
+    Optional<double> fixedYMax_{};
+    bool autoY_ = true;
+    bool fitted_ = false;
+    bool fitPending_ = false;
+    bool viewDirty_ = true;
+    Array<UniquePtr<SeriesState>> series_;
+    Array<ChartTick> xTicks_;
+    Array<ChartTick> yTicks_;
+    double yStep_ = 0;
+    Array<SharedPtr<TextLabel>> xLabels_;
+    Array<SharedPtr<TextLabel>> yLabels_;
+    SharedPtr<TextLabel> title_;
+    SharedPtr<TextLabel> empty_;
+    SharedPtr<Element> overlay_;
+    String summary_;
+    String scratch_;
+    Optional<double> readoutX_{};
+    // 끌기 이동 상태다.
+    bool dragging_ = false;
+    Vec2 dragLast_{};
+    bool dragHorizontal_ = true;
+    bool dragVertical_ = true;
+    SharedPtr<UiTimer> pull_;
+};
+
+} // namespace rocks::ui

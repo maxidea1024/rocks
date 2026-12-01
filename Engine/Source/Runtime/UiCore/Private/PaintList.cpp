@@ -1,3 +1,5 @@
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::ui {
@@ -11,7 +13,8 @@ constexpr usize NineSliceEdgeCount = NineSliceAxisCount + 1;
 
 } // namespace
 
-PaintList::PaintList(Allocator& allocator) noexcept : boxes_(allocator), clips_(allocator) {
+PaintList::PaintList(Allocator& allocator) noexcept
+    : boxes_(allocator), clips_(allocator), points_(allocator) {
 }
 
 Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
@@ -416,6 +419,121 @@ const FrameTime& PaintList::GetFrameTime() const noexcept {
     return frameTime_;
 }
 
+Span<const PaintPoint> PaintList::Points() const noexcept {
+    return points_.View();
+}
+
+Result<void> PaintList::AddPointRecord(const Geometry& geometry, Span<const Vec2> points,
+                                       Span<const LinearColor> colors, PaintBox&& record) noexcept {
+    if (points_.Size() > NumericLimits<uint32>::Max() - points.Size()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    auto reserved = points_.TryEnsureCapacity(points_.Size() + points.Size());
+    if (!reserved) {
+        return reserved;
+    }
+
+    const usize offset = points_.Size();
+    for (usize i = 0; i < points.Size(); ++i) {
+        (void)points_.TryPushBack(
+            {points[i], colors.IsEmpty() ? LinearColor{1, 1, 1, 1} : colors[i]});
+    }
+
+    record.geometry = geometry;
+    record.pointOffset = static_cast<uint32>(offset);
+    record.pointCount = static_cast<uint32>(points.Size());
+    auto added = TryAddBox(record);
+    if (!added) {
+        (void)points_.TryResize(offset);
+    }
+
+    return added;
+}
+
+Result<void> PaintList::TryAddLines(const Geometry& geometry, Span<const Vec2> points,
+                                    const LineStyle& style, int32 layer) noexcept {
+    if (!math::IsFinite(style.thickness) || style.thickness < 0 || !style.color.IsFinite() ||
+        !math::IsFinite(style.dashLength) || style.dashLength < 0 ||
+        !math::IsFinite(style.dashOffset) || points.Size() > MaxPaintLinePoints ||
+        (!style.pointColors.IsEmpty() && style.pointColors.Size() != points.Size())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize i = 0; i < points.Size(); ++i) {
+        if (!points[i].IsFinite() ||
+            (!style.pointColors.IsEmpty() && !style.pointColors[i].IsFinite())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (points.Size() < 2) {
+        return Result<void>::Success();
+    }
+
+    PaintBox record;
+    record.color = style.color;
+    record.layer = layer;
+    record.kind = PaintBoxKind::Lines;
+    record.lineThickness = style.thickness;
+    record.lineAntialias = style.antialias;
+    record.dashLength = style.dashLength;
+    record.dashOffset = style.dashOffset;
+    return AddPointRecord(geometry, points, style.pointColors, Move(record));
+}
+
+Result<void> PaintList::TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,
+                                        LinearColor color, int32 layer) noexcept {
+    if (vertices.Size() % 3 != 0 || vertices.Size() > MaxPaintLinePoints || !color.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const Vec2& vertex : vertices) {
+        if (!vertex.IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (vertices.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    PaintBox record;
+    record.color = color;
+    record.layer = layer;
+    record.kind = PaintBoxKind::Mesh;
+    return AddPointRecord(geometry, vertices, {}, Move(record));
+}
+
+Result<void> PaintList::AppendBoxesWithPoints(Span<const PaintBox> boxes,
+                                              Span<const PaintPoint> points) noexcept {
+    auto reserved = boxes_.TryEnsureCapacity(boxes_.Size() + boxes.Size());
+    if (!reserved) {
+        return reserved;
+    }
+
+    for (PaintBox box : boxes) {
+        if (box.kind != PaintBoxKind::Box) {
+            if (box.pointOffset > points.Size() ||
+                box.pointCount > points.Size() - box.pointOffset) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            const usize offset = points_.Size();
+            auto copied = points_.TryAppend(points.Slice(box.pointOffset, box.pointCount));
+            if (!copied) {
+                return copied;
+            }
+
+            box.pointOffset = static_cast<uint32>(offset);
+        }
+
+        (void)boxes_.TryPushBack(box);
+    }
+
+    return Result<void>::Success();
+}
+
 void PaintList::Clear() noexcept {
     opacity_ = 1;
     foreground_ = {1, 1, 1, 1};
@@ -423,11 +541,13 @@ void PaintList::Clear() noexcept {
     disabledExempt_ = false;
     boxes_.Clear();
     clips_.Clear();
+    points_.Clear();
 }
 
-Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes) noexcept {
+Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
+                                          Span<const PaintPoint> points) noexcept {
     if (clips_.IsEmpty() && opacity_ == 1) {
-        return boxes_.TryAppend(boxes);
+        return AppendBoxesWithPoints(boxes, points);
     }
 
     if (boxes.Size() > MaxSize - boxes_.Size()) {
@@ -447,7 +567,11 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes) noexcept {
         }
 
         if (clips_.IsEmpty()) {
-            (void)boxes_.TryPushBack(box);
+            auto appended = AppendBoxesWithPoints({&box, 1}, points);
+            if (!appended) {
+                return appended;
+            }
+
             continue;
         }
 
@@ -464,7 +588,10 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes) noexcept {
         box.hasClip = true;
         box.emptyClip = box.emptyClip || clip.empty || box.clip.min.x >= box.clip.max.x ||
                         box.clip.min.y >= box.clip.max.y;
-        (void)boxes_.TryPushBack(box);
+        auto appended = AppendBoxesWithPoints({&box, 1}, points);
+        if (!appended) {
+            return appended;
+        }
     }
 
     return Result<void>::Success();

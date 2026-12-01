@@ -46,6 +46,12 @@ inline constexpr Vec4 ButtonPadding{12.0f, 1.5f, 12.0f, 1.5f};
 inline constexpr Vec4 PressedButtonPadding{12.0f, 2.5f, 12.0f, 0.5f};
 inline constexpr Vec4 SimpleButtonPadding{2.0f, 1.0f, 2.0f, 1.0f};
 inline constexpr Vec4 PressedSimpleButtonPadding{2.0f, 2.0f, 2.0f, 0.0f};
+// 글자 + 아이콘 단순 버튼 여백(UE SimpleButtonLabelAndIcon — 1489–1491행)과 아이콘이 있는 주 동작
+// 버튼 여백(UE PrimaryButtonLabelAndIcon*Padding — 1457–1458행)이다.
+inline constexpr Vec4 SimpleLabelButtonPadding{4.0f, 1.0f, 4.0f, 1.0f};
+inline constexpr Vec4 PressedSimpleLabelButtonPadding{4.0f, 2.0f, 4.0f, 0.0f};
+inline constexpr Vec4 PrimaryIconButtonPadding{4.0f, 1.5f, 4.0f, 1.5f};
+inline constexpr Vec4 PressedPrimaryIconButtonPadding{4.0f, 2.5f, 4.0f, 0.5f};
 
 // 글꼴 크기(96 DPI 포인트)다(14장 2절 — StarshipCoreStyle.cpp 34–40행).
 inline constexpr float NormalFontSize = 10.0f;
@@ -60,6 +66,13 @@ ROCKS_UICORE_API const ButtonStyle& PrimaryButtonStyle() noexcept;
 
 // 아이콘·단순 버튼 스타일이다(UE "SimpleButton" = SimpleButtonIconOnly — 1493–1495행, 1508행).
 ROCKS_UICORE_API const ButtonStyle& SimpleButtonStyle() noexcept;
+
+// 글자 + 아이콘 단순 버튼 스타일이다(UE "SimpleButtonLabelAndIcon" — 1489–1491행, 1509행).
+ROCKS_UICORE_API const ButtonStyle& SimpleLabelButtonStyle() noexcept;
+
+// 아이콘이 있는 주 동작 버튼 스타일이다(UE PrimaryButton + PrimaryButtonLabelAndIcon 여백 —
+// ToolWidgetsStyle.cpp 140–141행).
+ROCKS_UICORE_API const ButtonStyle& PrimaryIconButtonStyle() noexcept;
 
 // 기본 체크 상자 스타일이다(UE "Checkbox" — StarshipCoreStyle.cpp 1661–1691행: 상자 RB(Input, 3,
 // Secondary, 1) 18×18, 올림·눌림 외곽선 Hover, 표시 Primary·PrimaryHover·PrimaryPress, 전경
@@ -319,5 +332,12 @@ ROCKS_UICORE_API const StyleBrush& FocusOutlineOnAccentStyle() noexcept;
 
 // 보통 텍스트 스타일이다(UE "NormalText" — 1252–1258행: Regular 10, 상속 전경색).
 ROCKS_UICORE_API const TextStyle& NormalTextStyle() noexcept;
+
+// 버튼 글자 스타일이다(UE "ButtonText"·"SmallButtonText" = NormalText + 말줄임 — 1498–1523행;
+// 말줄임은 레이블 설정이라 글자 모양은 NormalText와 같다).
+ROCKS_UICORE_API const TextStyle& ButtonTextStyle() noexcept;
+
+// 주 동작 버튼 글자 스타일이다(UE "PrimaryButtonText" — NormalBold, 1511행).
+ROCKS_UICORE_API const TextStyle& PrimaryButtonTextStyle() noexcept;
 
 } // namespace rocks::ui
