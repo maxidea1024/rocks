@@ -115,3 +115,5 @@
 | 출력 녹음 | StartRecordingOutput(ExpectedDuration, Submix) — Reserve 뒤 Stop까지 늘어남, 지정 submix, 16-bit PCM WAV | 고정 길이(초·256 MB 상한), 최종 출력만, float32 WAV(3.49.4절) | 무할당 RT 쓰기, 진단 정밀도 |
 | submix meter | envelope follower(attack·release) | 묶음 사이 최대 peak·RMS(3.49.3절) | 진단 단순형 |
 | 오디오 trace 기록 스레드 | 렌더 스레드에서도 기록 | 게임 스레드만(3.49.2절) | AudioRT 무대기 계약 |
+| 장치 교체의 채널 | 채널 수가 바뀌면 `UpdateDeviceChannelCount`로 믹서 채널 맵을 바로 다시 만듦 | 믹서 레이아웃은 엔진 시작까지 유지하고 다른 장치에는 콜백에서 AC-3 이득 행렬로 줄이거나 넓힘(3.50.8절) | 믹서·제어 상태 재전송 없이 교체 |
+| 장치 교체 스레드 | 오디오 렌더 스레드·플랫폼 스레드 | 게임 스레드는 gate만 닫고 장치 작업 스레드가 Stop·Close·Open(3.50.8절) | 게임 프레임 막힘 방지 |
