@@ -45,8 +45,13 @@ KeyReply RichTextLinkTarget::OnKeyEvent(const KeyEvent& key) noexcept {
     return KeyReply::Handled();
 }
 
-void RichTextLinkTarget::OnFocusReceived(uint32) noexcept {
+uint32 RichTextLinkTarget::FocusUser() const noexcept {
+    return focusUser_;
+}
+
+void RichTextLinkTarget::OnFocusReceived(uint32 user) noexcept {
     ++focusCount_;
+    focusUser_ = user;
     if (owner_) {
         owner_->OnLinkFocusChanged();
     }

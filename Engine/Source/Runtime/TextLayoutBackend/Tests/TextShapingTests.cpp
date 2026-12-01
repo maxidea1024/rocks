@@ -129,8 +129,11 @@ TEST(TextLayoutBackend_BidiRunsInVisualOrder) {
     }
 
     Array<text::BidiRun> runs(fixture.allocator);
+    bool rightToLeft = true;
     CHECK(static_cast<bool>(
-        fixture.backend->ResolveBidi(MixedBidi, text::TextBaseDirection::Auto, runs)));
+        fixture.backend->ResolveBidi(MixedBidi, text::TextBaseDirection::Auto, runs, rightToLeft)));
+    // 첫 강한 문자가 라틴이라 LTR 문단이다.
+    CHECK(!rightToLeft);
     CHECK(runs.Size() == 2u);
     if (runs.Size() == 2u) {
         CHECK(!runs[0].rightToLeft && runs[0].start == 0u && runs[0].length == 4u);
@@ -138,15 +141,21 @@ TEST(TextLayoutBackend_BidiRunsInVisualOrder) {
     }
 
     // RTL 문단 안의 LTR 구간은 시각적으로 왼쪽(먼저)에 온다.
-    CHECK(static_cast<bool>(
-        fixture.backend->ResolveBidi(RtlFirst, text::TextBaseDirection::RightToLeft, runs)));
+    CHECK(static_cast<bool>(fixture.backend->ResolveBidi(
+        RtlFirst, text::TextBaseDirection::RightToLeft, runs, rightToLeft)));
+    CHECK(rightToLeft);
     CHECK(runs.Size() == 2u);
     if (runs.Size() == 2u) {
         CHECK(!runs[0].rightToLeft && runs[0].start > runs[1].start && runs[1].rightToLeft);
     }
 
-    CHECK(static_cast<bool>(fixture.backend->ResolveBidi({}, text::TextBaseDirection::Auto, runs)));
-    CHECK(runs.Size() == 0u);
+    CHECK(static_cast<bool>(
+        fixture.backend->ResolveBidi(RtlFirst, text::TextBaseDirection::Auto, runs, rightToLeft)));
+    // Auto는 첫 강한 문자(아랍 문자)로 RTL 문단이다.
+    CHECK(rightToLeft);
+    CHECK(static_cast<bool>(
+        fixture.backend->ResolveBidi({}, text::TextBaseDirection::Auto, runs, rightToLeft)));
+    CHECK(runs.Size() == 0u && !rightToLeft);
 }
 
 TEST(TextLayoutBackend_ShapeLigaturesAndMethods) {

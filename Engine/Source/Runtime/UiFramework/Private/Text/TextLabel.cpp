@@ -611,8 +611,9 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
         }
     }
 
-    // 클러스터별 색·바탕이 없으면 글리프를 한 번에 그린다(지금까지의 빠른 길).
-    if (!HasClusterPaint()) {
+    // 클러스터별 색·바탕·선택이 없으면 글리프를 한 번에 그린다(지금까지의 빠른 길). 선택 바탕은
+    // 글리프 아래라 줄마다 그리는 길로 간다(27.8절).
+    if (!HasClusterPaint() && selectionBegin_ == selectionEnd_) {
         auto painted = list.TryAddGlyphRun(area, positioned_.View(), color, layer);
         if (!painted || (!underline_ && !strikeThrough_ && decorations_.IsEmpty())) {
             return painted;

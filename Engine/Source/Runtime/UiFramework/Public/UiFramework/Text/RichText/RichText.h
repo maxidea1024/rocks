@@ -18,15 +18,16 @@ class MenuAnchor;
 class RichTextLinkTarget;
 
 // 리치 텍스트다(Docs/Design/UiToolkit 27장 — UE SRichTextBlock·FRichTextLayoutMarshaller). 읽기
-// 전용 컨테이너로, 자식은 글자 레이블(TextLabel)과 인라인 Element다(앱은 자식을 직접 더하지
-// 않는다).
+// 전용 컨테이너로, 자식은 글자 레이블(TextLabel), 인라인 Element, 문맥 메뉴 자리(열린 동안), 링크
+// 초점 자식(끝 — 누름 판정에서 빠진다)이다(앱은 자식을 직접 더하지 않는다).
 //
 // 마크업(27.2절)을 번역문에서 분석하고(TextShaper::Resolve), 태그마다 앱 데코레이터 → 기본
-// 데코레이터(아이콘) → 스타일 집합 이름 순으로 판정한다. 알 수 없는 태그는 범위면 내용만 바깥
-// 스타일로, 자체 닫힘이면 아무것도 넣지 않고 경고 로그(이름마다 한 번)다. 글꼴이 바뀌는 곳에서만
-// run을 나눠 TextShaper::ShapeRuns로 셰이핑하고, 색·밑줄·취소선·바탕은 클러스터 장식으로 입힌다.
-// 인라인 객체(Element·아이콘·이미지)는 U+FFFC 클러스터 자리에 놓는다 — 아이콘·이미지는 글자 위에
-// 그리고, Element는 자식으로 입력을 받는다. 말줄임으로 숨은 객체는 크기 0으로 놓는다.
+// 데코레이터(아이콘 → 링크) → 스타일 집합 이름 순으로 판정한다. 알 수 없는 태그는 범위면 내용만
+// 바깥 스타일로, 자체 닫힘이면 아무것도 넣지 않고 경고 로그(이름마다 한 번)다. 글꼴이 바뀌는
+// 곳에서만 run을 나눠 TextShaper::ShapeRuns로 셰이핑하고, 색·밑줄·취소선·바탕은 클러스터 장식으로
+// 입힌다. 인라인 객체(Element·아이콘·이미지)는 U+FFFC 클러스터 자리에 놓는다 — 아이콘·이미지는 글자
+// 위에 그리고, Element는 자식으로 입력을 받는다. 말줄임으로 숨은 객체는 크기 0·HitTestInvisible로
+// 놓는다(Tab에서도 빠진다). 툴팁 칸은 링크 href, 링크 밖이고 잘렸으면 전체 글자다(27.7·27.9절).
 //
 // 링크(27.7절 — <a href="…" id="…">): 보통 점선, hover·초점 실선 밑줄, 커서 Hand, href 툴팁. 왼쪽
 // 누름 → 같은 링크 위 놓음(끌기 문턱 안)이면 연다. 누름은 키보드 초점을 옮기지 않는다. 링크마다
@@ -72,7 +73,8 @@ public:
     Result<void>
     SetLayoutOptions(float wrapWidth, text::TextAlignment alignment, bool autoWrap,
                      text::TextWrapPolicy policy = text::TextWrapPolicy::WordOrCluster) noexcept;
-    // 넘침 정책이다(TextLabel 규칙 — 표지 "…"는 기본 글꼴로 셰이핑한다).
+    // 넘침 정책이다(TextLabel 규칙 — 표지 "…"는 기본 글꼴로 셰이핑한다). 레이블이 없거나 Clip이
+    // 아닌데 셰이퍼가 없으면 NotReady다.
     Result<void> SetOverflow(TextOverflow overflow) noexcept;
     TextLabel* Label() const noexcept;
 
@@ -99,7 +101,7 @@ public:
     SharedPtr<Element> LinkTarget(usize index) const noexcept;
     // 링크를 연다(누름·Enter와 같은 경로). 콜백이 처리하면 성공. 아니면 href를 LinkService로 연
     // 결과다. 실패: 범위 밖 InvalidArgument, href 없는 링크를 콜백이 처리하지 않음 NotFound, 서비스
-    // 없음 NotReady(모두 경고 로그 — 서비스 실패는 서비스가 남긴다).
+    // 없음 NotReady, 서비스 실패는 그 오류(모두 원인과 함께 경고 로그).
     Result<void> ActivateLink(usize index) noexcept;
 
     // 읽기 전용 선택을 켜고 끈다(27.8절 — 기본 끔). 끄면 선택을 지운다.
@@ -184,6 +186,8 @@ private:
         Optional<ColorRef> textColor{};
         // 그리기 실패(등록되지 않은 아이콘 키 등)를 이미 경고했는지다.
         mutable bool paintWarned = false;
+        // 말줄임으로 숨겨 HitTestInvisible로 바꾸기 전의 보이기 값이다(숨긴 동안만 있다).
+        Optional<Visibility> hiddenVisibility{};
     };
 
     Result<void> Rebuild() noexcept;

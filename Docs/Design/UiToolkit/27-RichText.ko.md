@@ -1,6 +1,6 @@
 ## 27. 리치 텍스트(UW4r — 9.1절)
 
-- 상태: 설계 개정 2(2026-12-01 — 개정 1: 초안 + 교차 검증 33건 반영, 개정 2: UW4r4 구현 전 세부 — URL 열기·정책을 범용 층(Core `OpenUrl`·`UrlPolicy`, PlatformBase `LaunchUrl`)으로, 링크 데코레이션·초점 자식·툴팁·누름 초점 규칙). 이 장이 UW4r의 기준이다.
+- 상태: 설계 개정 3(2026-12-02 — 개정 3: UW4r 끝 교차 검증 반영 — 문단 방향 전달, 숨은 인라인 Element·전체 글자 툴팁·Widget 선택, 아이콘 크기·점선 두께·메뉴 키 서술 정정. 개정 1: 초안 + 교차 검증 33건 반영, 개정 2: UW4r4 구현 전 세부 — URL 열기·정책을 범용 층(Core `OpenUrl`·`UrlPolicy`, PlatformBase `LaunchUrl`)으로, 링크 데코레이션·초점 자식·툴팁·누름 초점 규칙). 이 장이 UW4r의 기준이다.
 - 지금은 UiWidget `RichTextBlockWidget`(이름 태그별 색·밑줄·취소선, 자체 닫힘 태그 이미지 데코레이터)뿐이라 에디터 부품이 쓸 수 없고 갤러리에도 없다. 글꼴(굵기·크기)을 바꿀 수 없고, 링크·인라인 Element·선택이 없다.
 - 목표: UiFramework `RichText` Element(UE `SRichTextBlock`·`FRichTextLayoutMarshaller`·`ITextDecorator`·`FSlateHyperlinkRun`·`FSlateImageRun`·`FSlateWidgetRun` 대응), 그 바탕(줄마다 기준선 배치, 여러 글꼴 셰이핑), 링크 열기. UiWidget `RichTextBlockWidget`은 이것을 감싼다.
 
@@ -58,7 +58,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
   - 인라인 객체: 종류(Element·아이콘 — SVG 벡터 brush·이미지 — 텍스처 `PaintGlyph`), 크기, 기준선 오프셋(비면 글자 상자 가운데 — 27.5), alt 글자. 범위 태그면 내용은 버리고 객체 하나다(UE `FSlateWidgetRun`).
   - 실패(오류): `RichText`가 경고 로그(태그 이름·원인)를 남기고 그 태그는 알 수 없는 태그처럼(내용은 바깥 스타일) 둔다.
 - 고르는 순서: 앱 데코레이터(등록 순서, `Supports`가 참인 첫 것) → 기본 데코레이터(링크·아이콘) → 스타일 집합 이름 → 알 수 없음(27.1). 알 수 없는 이름은 경고 로그를 이름마다 한 번(마크업을 바꿀 때까지).
-- 아이콘 `<icon src="Common/Settings" size="16" color="Primary" alt="Settings"/>`: `VectorImageKey` 경로, size는 UI 단위(배율 1의 px — UE brush `ImageSize`와 같다, 기본 = 기본 글꼴의 ascent), color는 테마 슬롯 이름 또는 `#RRGGBB`·`#RRGGBBAA`(기본 = 그 자리 글자색), alt는 복사·접근 글자. src가 비었거나 값이 잘못되면 실패다. 키의 등록 여부는 그릴 때 `PaintList`의 벡터 이미지 해석기가 판정한다(데코레이터 시점에는 아틀라스가 없다). 아이콘은 그리기만 하는 객체다(자식 Element가 아니다 — `PaintList` 벡터 brush).
+- 아이콘 `<icon src="Common/Settings" size="16" color="Primary" alt="Settings"/>`: `VectorImageKey` 경로, size는 UI 단위(배율 1의 px — UE brush `ImageSize`와 같다, 기본 = 그 자리 글꼴의 em — 96 DPI 포인트 × 4/3. 개정 3: "기본 글꼴의 ascent"에서 바꿈 — 굵은·큰 run 안 아이콘이 그 글자 크기를 따른다), color는 테마 슬롯 이름 또는 `#RRGGBB`·`#RRGGBBAA`(기본 = 그 자리 글자색), alt는 복사·접근 글자. src가 비었거나 값이 잘못되면 실패다. 키의 등록 여부는 그릴 때 `PaintList`의 벡터 이미지 해석기가 판정한다(데코레이터 시점에는 아틀라스가 없다). 아이콘은 그리기만 하는 객체다(자식 Element가 아니다 — `PaintList` 벡터 brush).
 - 인라인 Element(`<widget id="x"/>` 같은 앱 데코레이터): 데코레이터가 `SharedPtr<Element>`를 준다. `RichText`의 자식이 되고 입력(누름·초점·hover)을 받는다. 원하는 크기가 바뀌면(자식 `InvalidateLayout`) 그 객체 클러스터의 폭·ascent·descent를 고치고 다시 줄을 나눈다(다시 셰이핑하지 않음 — UE도 배치마다 `GetDesiredSize`). 마크업을 바꾸면 버리고 새로 만든다.
 
 ### 27.5 줄 배치 — 클러스터 기준선(UE `FTextLayout` 122–127·426·448–451행)
@@ -81,6 +81,8 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
   - 객체 run: U+FFFC 한 클러스터, 글리프 없음, 주어진 폭·ascent·descent, 앞뒤 줄바꿈 기회를 강제로 둔다. 객체 뒤의 결합 문자·ZWJ는 독립 클러스터다(grapheme 규칙 GB9보다 객체 경계가 먼저).
   - 출력: 클러스터(`hasMetrics`·ascent·descent·bidi level·경계), 클러스터별 글리프, 클러스터별 밑줄 값, 문단 기준선.
   - BiDi 범위: 수준은 짝·홀(0·1)만 낸다(지금 DemoText와 같다 — 중첩 수준은 UW4e 뒤 과제), 문단 기본 방향은 Auto(첫 강한 문자).
+  - 문단 방향(개정 3): 백엔드 `TextBackend::ResolveBidi`가 run과 함께 문단 기본 방향(`rightToLeft` — ICU `ubidi_getParaLevel`의 홀짝, 빈 글은 base가 RTL일 때만 참)을 돌려주고, `ShapedParagraph::rightToLeft`에 싣는다. 셰이퍼(`DemoTextShaper` `Shape`·`ShapeRuns`)는 이 값을 `TextLabel::SetShapedText`의 방향으로 넘긴다(전에는 늘 LTR이라 아랍 문단 안 LTR run의 단어 순서가 뒤집혔다).
+  - 성능(개정 3): 클러스터의 run·방향은 앞으로만 가는 커서로 찾고(방향 run은 시작 위치로 정렬), 글리프는 클러스터별 계수 정렬(안정 O(n))로 둔다.
 - `ui::TextShaper`:
   - `ShapeRuns(TextLabel&, StringView plain, Span<const TextShapeRun>, const ParagraphShapeOptions&)` — run: 끝 byte, 종류(글자·객체), 글꼴(`FontStyle` — typeface·size·letterSpacing), 객체면 폭·ascent·descent. `ParagraphShapeOptions`: culture(빈 것은 셰이퍼 기본), 기본 방향(Auto·LTR·RTL), 기본 글꼴(`FontStyle` — 문단 기준선·빈 줄 값).
   - `Resolve(const Text&, String& out)` — 지역화 해석(기본 구현: 번역 없는 원문 — 지금 위젯이 한 번 셰이핑해 번역문을 얻던 우회를 없앤다). culture는 `ShapeRuns`가 받는다.
@@ -90,7 +92,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 
 - 마크업: `<a href="https://…">글자</>`, `<a id="name">글자</>`, 둘 다 있어도 된다. 그 밖의 속성도 모두 링크에 남는다(UE는 속성 맵 전체를 `NavigateDelegate`로 넘긴다). href·id가 둘 다 없거나 빈 값이면 실패(경고). 자체 닫힘 `<a …/>`는 내용이 없어 링크도 없다(실패 — 경고).
 - 링크 데코레이터(`RichTextLinkDecorator` — 아이콘과 같은 기본 데코레이터, 아이콘 다음에 본다): 이름 `a`. 결과는 스타일 run이고 `RichTextDecoration::link`가 참이다. 앱 데코레이터도 `link`를 참으로 돌려 링크를 만들 수 있다(예: `<doc page="…">` — 링크 값은 그 태그의 속성 전체다). 링크의 스타일 = 바깥 합성 스타일 ⊕ 스타일 집합 `Hyperlink`(있으면) ⊕ `style` 속성이 가리키는 집합 스타일(없는 이름이면 경고 한 번) ⊕ 데코레이터가 준 style.
-- 모양(UE `"Hyperlink"` 534–538행 — 보통 점선 밑줄 `HyperlinkDotted`, hover 실선 `HyperlinkUnderline`): 스타일 `Hyperlink`(글자색 `Primary`), 보통 1 px 점선 밑줄, hover·초점 실선 밑줄. 점선은 편집 텍스트 조합 밑줄 그리기(22장 — 1 px 칠·빔 조각)를 공용 도우미로 옮겨 같이 쓴다. 글자 글꼴은 바깥 run 스타일 + `style` 속성(27.1). 밑줄 종류는 클러스터 장식(`LabelDecoration::underline`)으로 바꾼다 — hover·초점이 바뀌면 `SetDecorations`만 부른다(다시 셰이핑·배치하지 않는다). 링크 안의 객체 클러스터에는 밑줄을 긋지 않는다.
+- 모양(UE `"Hyperlink"` 534–538행 — 보통 점선 밑줄 `HyperlinkDotted`, hover 실선 `HyperlinkUnderline`): 스타일 `Hyperlink`(글자색 `Primary`), 보통 1 px 점선 밑줄, hover·초점 실선 밑줄. 점선은 편집 텍스트 조합 밑줄 그리기(22장 — 칠·빔 조각)를 공용 도우미로 옮겨 같이 쓴다. 점선·실선 두께는 그 클러스터 글꼴의 밑줄 두께(셰이퍼가 준 값 — 없으면 27.5절 기본, 개정 3: "1 px 점선"을 바로잡음 — 큰 글자 링크는 밑줄도 굵다). 글자 글꼴은 바깥 run 스타일 + `style` 속성(27.1). 밑줄 종류는 클러스터 장식(`LabelDecoration::underline`)으로 바꾼다 — hover·초점이 바뀌면 `SetDecorations`만 부른다(다시 셰이핑·배치하지 않는다). 링크 안의 객체 클러스터에는 밑줄을 긋지 않는다.
 - 링크 값(`RichTextLink` — 콜백 동안만 유효한 보기): 번호(문서 순서), `Href()`·`Id()`(없으면 빈 값), 속성 전체(이름·이스케이프를 푼 값). `RichText`가 태그 속성을 복사해 둔다(마크업 분석 결과는 Rebuild 뒤 버린다).
 - 툴팁: href가 있으면 href 전체를 툴팁으로 보인다(UE `SlateHyperlinkRun.cpp` 91–99행 — 보이는 글자와 실제 주소가 다른 링크를 사용자가 알아챈다). `SetLinkToolTips(false)`로 끈다(기본 켬). `RichText`의 툴팁 칸은 `RichText`가 쓴다: 처음에 factory를 달고 hover 링크가 바뀌면 다시 달아 revision을 올린다(Application이 툴팁을 닫고 새 링크로 다시 연다). href 없는 링크·링크 밖에서는 factory가 NotFound(툴팁 없음)다. 그래서 앱은 `RichText`에 `SetToolTipFactory`를 직접 쓰지 않는다(덮인다 — 전체 툴팁이 필요하면 감싸는 요소에 단다). 툴팁 글자는 `TextShaper::Shape`로 셰이핑한 `ToolTip` 글자(기본 툴팁 글꼴 크기)다.
 - 초점(UE는 링크 블록마다 focusable `SButton`): 링크마다 보이지 않는 초점 자식(`RichTextLinkTarget` — UiFramework Private 형식, 크기는 첫 보이는 조각 상자, 아무것도 그리지 않음, 초점 가능)을 둔다. 보이기 값은 Visible이다(Application Tab 수집은 `HitTestInvisible` 하위를 건너뛴다) — 대신 `RichText::HitTestChildren`이 자식 목록 끝의 초점 자식을 빼서 누름·hover·커서는 `RichText`가 받는다. 그래서 Tab·Shift+Tab은 Application 탐색 그대로 링크 사이를 돌고 밖으로 나간다(들어온 방향을 따로 알 필요가 없다). 초점 자식이 Enter·Space(확인 동작 `NavigationAction::Accept`, 반복 아닌 KeyDown)를 받아 연다. 말줄임으로 조각이 하나도 보이지 않는 링크의 초점 자식은 초점을 받지 않는다(`SupportsKeyboardFocus` 거짓). 초점 외곽선: 초점 자식은 외곽선 brush가 없고(`FocusOutlineBrush` nullptr — 첫 조각만 감싸는 상자를 그리지 않는다), `OnQueryShowFocus`는 기본(Application 규칙 — 키보드·패드 이동이면 보임)이다. 초점 자식의 외곽선이 켜져 있으면 `RichText`가 그 링크의 보이는 조각마다 `FocusOutlineStyle()`을 그린다.
@@ -105,7 +107,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - 선택은 원문(`GetPlainText`) byte 구간 `[begin, end)`이고 끝은 늘 클러스터 경계다. API: `GetSelection(begin, end)`, `Select(begin, end)`(클러스터 경계로 맞춘다), `SelectAll`, `ClearSelection`, `SelectedText(String&)`(객체 자리는 alt, 없으면 비움), `CopySelection()`.
 - 마우스(왼쪽·터치): 누름 → 끌기로 선택(클러스터 경계 — 위치는 레이블 `HitText`), Shift+누름(`Application::IsShiftDown`)은 지금 선택의 기준점에서 넓히기, 두 번 누름 단어(`TextShaper::FindWordBoundaries`, 끌면 단어 단위로 넓힘), 세 번 누름 문단(강제 줄바꿈 사이 — 줄바꿈은 넣지 않음, 끌면 문단 단위). 링크 위 누름은 링크 누름이고, 끌기 문턱을 넘으면 그 누름 자리부터 선택이 된다(링크는 열지 않는다). 링크 아닌 곳을 누르면 앞 선택을 지우고 그 자리에서 시작한다.
 - 그리기: 레이블이 바탕 highlight → 선택 → 글리프 → 밑줄 순으로 그린다(`TextLabel::SetSelectionRange(begin, end, color, opacity)` — 클러스터가 구간 안에 들면 줄 높이 상자, 배치는 바꾸지 않음). 색은 편집 텍스트 스타일 `selection`(UE SelectionBackgroundColor), 초점이 없으면 불투명도 0.5(`RichTextUnfocusedSelectionOpacity` — 초점을 잃어도 선택이 보이되 흐리다. 편집 텍스트는 초점이 없으면 선택을 그리지 않는다 — 읽기 전용 글은 복사하려고 다른 곳을 눌렀다 돌아오는 일이 잦아 남긴다).
-- 키(초점이 `RichText`일 때): Ctrl+A(macOS Cmd) 전체, Ctrl+C·Ctrl+Insert 복사, Esc는 선택이 있으면 지우고 처리, 없으면 넘긴다. Shift+F10·메뉴 키는 문맥 메뉴.
+- 키(초점이 `RichText`일 때): Ctrl+A(macOS Cmd) 전체, Ctrl+C·Ctrl+Insert 복사, Esc는 선택이 있으면 지우고 처리, 없으면 넘긴다. Shift+F10은 문맥 메뉴(메뉴 키는 `input::Key`에 아직 없다 — 입력 키를 늘릴 때 같이 받는다).
 - 오른쪽 놓기 문맥 메뉴(`MenuAnchor::MakeContextAnchor`·`MenuBuilder` — 편집 텍스트 22.7a절과 같은 방식): Copy(선택이 있을 때)·Select All. 오른쪽 누름이 선택 밖이면 선택을 지운다(UE 편집 텍스트 caret 이동과 같은 결과). 선택이 꺼져 있으면 메뉴도 없다.
 - 마크업을 바꾸면 선택·hover를 지운다.
 
@@ -115,8 +117,9 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - `LabelDecoration`: color를 `ColorRef`로(테마 슬롯은 그릴 때 푼다, 지정 색은 레이블 색 대신), highlight(`ColorRef`), underline 종류(없음·실선·점선), underlineOffset·thickness, strikeThrough. 글리프 tint는 흰색으로 두고 클러스터 색으로 그린다.
 - `TextLabel::SetDecorations(Span<const LabelDecoration>)`: 배치를 건드리지 않고 그리기만 무효화(링크 hover·초점 바꾸기).
 - `TextLabel::SetObjectMetrics(clusterIndex, advance, ascent, descent)`: 객체 클러스터 크기 바꾸기 → 다시 셰이핑 없이 줄 다시 나누기.
-- 넘침 표: 지금 `OnPaint`에서 그때그때 하던 넘침 계산(End·MultiLineEnd·Middle·Start — 오른쪽 조각을 x로 옮겨 그림)을 Arrange에서 한 번 한다. 결과 `VisibleSegments()`(줄마다 보이는 시각 클러스터 구간 + x 이동량 + 표지 자리)를 공개하고 그리기·히트·`RichText` 자식 배치가 같이 쓴다. 표지 "…"는 `line.baseline − 표지 ascent`에 둔다. 숨은 클러스터의 객체는 배치 크기 0 + `HitTestInvisible`, 링크는 판정에서 빠진다.
-- 툴팁·접근 글자: `RichText`가 전체 글자 툴팁 factory와 `DefaultAccessibleText`를 재정의한다(U+FFFC → alt로 바꾼 원문).
+- 넘침 표: 지금 `OnPaint`에서 그때그때 하던 넘침 계산(End·MultiLineEnd·Middle·Start — 오른쪽 조각을 x로 옮겨 그림)을 Arrange에서 한 번 한다. 결과 `VisibleSegments()`(줄마다 보이는 시각 클러스터 구간 + x 이동량 + 표지 자리)를 공개하고 그리기·히트·`RichText` 자식 배치가 같이 쓴다. 표지 "…"는 `line.baseline − 표지 ascent`에 둔다. 숨은 클러스터의 객체는 배치 크기 0 + `HitTestInvisible`(원래 보이기 값은 기억했다가 다시 보이면 되돌린다 — Tab 수집에서도 빠진다), 링크는 판정에서 빠지고 초점 자식도 초점을 받지 않는다.
+- 툴팁·접근 글자: `RichText`의 툴팁 칸은 하나다 — href 링크 위면 href(27.7절), 아니면 말줄임으로 잘렸을 때 전체 글자(`TextLabel::MakeFullTextToolTip` — 레이블은 hover 소유자가 아니라 `RichText`가 대신 만든다), 둘 다 아니면 없음. `SetLinkToolTips(false)`는 href 툴팁만 끈다. `DefaultAccessibleText`는 U+FFFC → alt로 바꾼 원문이다.
+- 실패 원자성: 셰이핑 뒤 단계(장식·접근 글자 배열)가 할당 실패로 멈추면 레이블은 새 글자, 원문·링크·객체 표는 앞 값으로 남는다(모든 조회가 범위를 검사해 충돌하지 않는다 — 할당 실패에서만 생기고 다음 `SetText`·`Refresh`가 바로잡는다).
 
 ### 27.10 링크 열기 — 범용 `OpenUrl`·`UrlPolicy`(Core), `platform::LaunchUrl`(PlatformBase), UI 연결 `LinkService`
 
@@ -132,7 +135,8 @@ URL 열기는 UI 전용이 아니다(게임의 상점 페이지·콘솔 명령·
 
 ### 27.11 Widget 층
 
-- `RichTextBlockWidget`은 `RichText`를 감싼다. 속성: text(마크업 `Text`), 기본 글꼴 크기·tint, styles(`RichTextStyle` — name·typeface·italic·size·color·underline·strikeThrough·highlight, 값 없음은 "바꾸지 않음"), decorators, overflow(넘침 정책), selectable. 이벤트 `linkClicked`(href·id)는 `ROCKS_PROPERTY` 이벤트 필드(Sparks 노출은 위젯 이벤트 결정과 함께 — 9.1절 후속).
+- `RichTextBlockWidget`은 `RichText`를 감싼다. 속성: text(마크업 `Text`), 기본 글꼴 크기·tint, styles(`RichTextStyle` — name·typeface·italic·size·color·underline·strikeThrough·highlight, 값 없음은 "바꾸지 않음"), decorators(`SetDecorators` — 등록 순서 목록), overflow(넘침 정책), selectable(`ROCKS_PROPERTY` — 클립보드는 WidgetTree의 `Platform`).
+- 개정 3 현황: selectable·decorators 목록은 구현했다. overflow는 아직 `ellipsis` bool(MultiLineEnd)이다 — `TextOverflow`를 리플렉션 열거(`ROCKS_ENUM`·안정 ID)로 올리는 일이 `TextLabelWidget`과 같이 걸려 있어 Widget 속성 후속(styles 글꼴 칸 Optional 지원과 같은 단계)으로 둔다. 이벤트 `linkClicked`(href·id)는 `ROCKS_PROPERTY` 이벤트 필드(Sparks 노출은 위젯 이벤트 결정과 함께 — 9.1절 후속).
 - UiWidget의 `RichTextDecorator`·`RichTextImageDecorator`·`RichTextMarkup`은 지운다(UiFramework 것과 이름이 겹치는 기간을 두지 않는다 — 같은 단계에서 교체, 하위 호환 없음). 이미지 데코레이터는 UiFramework 데코레이터로 다시 만든다(텍스처 brush 인라인 객체).
 
 ### 27.12 파일

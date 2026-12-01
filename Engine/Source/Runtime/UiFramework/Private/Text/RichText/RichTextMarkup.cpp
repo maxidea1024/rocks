@@ -13,30 +13,30 @@ struct MarkupEntity {
 constexpr MarkupEntity MarkupEntities[] = {
     {"&quot;", "\""}, {"&lt;", "<"}, {"&gt;", ">"}, {"&amp;", "&"}};
 
-bool IsNameByte(char c, bool element) noexcept {
+bool IsMarkupNameByte(char c, bool element) noexcept {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
            c == '.' || (element && c == '-');
 }
 
-bool IsSpaceByte(char c) noexcept {
+bool IsMarkupSpaceByte(char c) noexcept {
     return c == ' ' || c == '\t';
 }
 
-enum class TokenKind : uint8 {
+enum class MarkupTokenKind : uint8 {
     Text,
     Open,
     Close
 };
 
-struct RawAttribute {
+struct MarkupRawAttribute {
     usize nameBegin = 0;
     usize nameLength = 0;
     usize valueBegin = 0;
     usize valueLength = 0;
 };
 
-struct Token {
-    TokenKind kind = TokenKind::Text;
+struct MarkupToken {
+    MarkupTokenKind kind = MarkupTokenKind::Text;
     usize begin = 0;
     usize end = 0;
     usize nameBegin = 0;
@@ -49,7 +49,7 @@ struct Token {
 };
 
 // 본문을 이스케이프를 풀어 붙인다.
-Result<void> AppendUnescaped(String& out, StringView text) noexcept {
+Result<void> AppendMarkupUnescaped(String& out, StringView text) noexcept {
     usize i = 0;
     usize copied = 0;
     while (i < text.ByteCount()) {
@@ -89,7 +89,7 @@ Result<void> AppendUnescaped(String& out, StringView text) noexcept {
 }
 
 // input[at]의 '<'에서 시작하는 태그를 읽는다. 태그가 아니면 거짓이다.
-bool ReadTag(StringView input, usize at, Token& token, Array<RawAttribute>& attributes,
+bool ReadTag(StringView input, usize at, MarkupToken& token, Array<MarkupRawAttribute>& attributes,
              bool& outOfMemory) noexcept {
     const char* bytes = input.Data();
     const usize size = input.ByteCount();
@@ -100,7 +100,7 @@ bool ReadTag(StringView input, usize at, Token& token, Array<RawAttribute>& attr
         // </> 또는 </Name>.
         ++i;
         const usize name = i;
-        while (i < size && IsNameByte(bytes[i], true)) {
+        while (i < size && IsMarkupNameByte(bytes[i], true)) {
             ++i;
         }
 
@@ -108,7 +108,7 @@ bool ReadTag(StringView input, usize at, Token& token, Array<RawAttribute>& attr
             return false;
         }
 
-        token.kind = TokenKind::Close;
+        token.kind = MarkupTokenKind::Close;
         token.nameBegin = name;
         token.nameLength = i - name;
         token.end = i + 1;
@@ -116,7 +116,7 @@ bool ReadTag(StringView input, usize at, Token& token, Array<RawAttribute>& attr
     }
 
     const usize name = i;
-    while (i < size && IsNameByte(bytes[i], true)) {
+    while (i < size && IsMarkupNameByte(bytes[i], true)) {
         ++i;
     }
 
@@ -124,13 +124,13 @@ bool ReadTag(StringView input, usize at, Token& token, Array<RawAttribute>& attr
         return false;
     }
 
-    token.kind = TokenKind::Open;
+    token.kind = MarkupTokenKind::Open;
     token.nameBegin = name;
     token.nameLength = i - name;
     token.firstAttribute = attributes.Size();
     for (;;) {
         usize spaces = i;
-        while (spaces < size && IsSpaceByte(bytes[spaces])) {
+        while (spaces < size && IsMarkupSpaceByte(bytes[spaces])) {
             ++spaces;
         }
 
@@ -152,7 +152,7 @@ bool ReadTag(StringView input, usize at, Token& token, Array<RawAttribute>& attr
 
         i = spaces;
         const usize attributeName = i;
-        while (i < size && IsNameByte(bytes[i], false)) {
+        while (i < size && IsMarkupNameByte(bytes[i], false)) {
             ++i;
         }
 
@@ -194,14 +194,14 @@ Result<void> RichTextMarkup::Parse(StringView markup) noexcept {
     }
 
     // 1차: 글자·태그 토큰으로 나누고 짝을 맞춘다(짝 없는 태그는 글자로 되돌린다).
-    Array<Token> tokens(allocator_);
-    Array<RawAttribute> rawAttributes(allocator_);
+    Array<MarkupToken> tokens(allocator_);
+    Array<MarkupRawAttribute> rawAttributes(allocator_);
     Array<usize> open(allocator_);
     usize textStart = 0;
     usize i = 0;
     const auto flushText = [&](usize end) noexcept -> Result<void> {
         if (end > textStart) {
-            Token text;
+            MarkupToken text;
             text.begin = textStart;
             text.end = end;
             return tokens.TryPushBack(text);
@@ -215,7 +215,7 @@ Result<void> RichTextMarkup::Parse(StringView markup) noexcept {
             continue;
         }
 
-        Token tag;
+        MarkupToken tag;
         bool outOfMemory = false;
         if (!ReadTag(markup, i, tag, rawAttributes, outOfMemory)) {
             if (outOfMemory) {
@@ -230,12 +230,12 @@ Result<void> RichTextMarkup::Parse(StringView markup) noexcept {
             return flushed;
         }
 
-        if (tag.kind == TokenKind::Close) {
+        if (tag.kind == MarkupTokenKind::Close) {
             const StringView name = markup.SliceBytes(tag.nameBegin, tag.nameLength);
             if (open.IsEmpty()) {
                 tag.asText = true;
             } else {
-                const Token& top = tokens[open[open.Size() - 1]];
+                const MarkupToken& top = tokens[open[open.Size() - 1]];
                 if (!name.IsEmpty() && markup.SliceBytes(top.nameBegin, top.nameLength) != name) {
                     tag.asText = true;
                 } else {
@@ -248,7 +248,7 @@ Result<void> RichTextMarkup::Parse(StringView markup) noexcept {
             return added;
         }
 
-        if (tag.kind == TokenKind::Open && !tag.selfClosing) {
+        if (tag.kind == MarkupTokenKind::Open && !tag.selfClosing) {
             if (auto pushed = open.TryPushBack(tokens.Size() - 1); !pushed) {
                 return pushed;
             }
@@ -275,14 +275,14 @@ Result<void> RichTextMarkup::Parse(StringView markup) noexcept {
     const auto store = [&](StringView text, bool unescape, usize& offset,
                            usize& length) noexcept -> Result<void> {
         offset = strings.View().ByteCount();
-        auto stored = unescape ? AppendUnescaped(strings, text) : strings.TryAppend(text);
+        auto stored = unescape ? AppendMarkupUnescaped(strings, text) : strings.TryAppend(text);
         length = strings.View().ByteCount() - offset;
         return stored;
     };
-    for (const Token& token : tokens) {
-        if (token.kind == TokenKind::Text || token.asText) {
-            if (auto appended =
-                    AppendUnescaped(plain, markup.SliceBytes(token.begin, token.end - token.begin));
+    for (const MarkupToken& token : tokens) {
+        if (token.kind == MarkupTokenKind::Text || token.asText) {
+            if (auto appended = AppendMarkupUnescaped(
+                    plain, markup.SliceBytes(token.begin, token.end - token.begin));
                 !appended) {
                 return appended;
             }
@@ -290,7 +290,7 @@ Result<void> RichTextMarkup::Parse(StringView markup) noexcept {
             continue;
         }
 
-        if (token.kind == TokenKind::Close) {
+        if (token.kind == MarkupTokenKind::Close) {
             tags[stack[stack.Size() - 1]].end = plain.View().ByteCount();
             (void)stack.TryRemoveAt(stack.Size() - 1);
             continue;
@@ -310,7 +310,7 @@ Result<void> RichTextMarkup::Parse(StringView markup) noexcept {
         }
 
         for (usize a = 0; a < token.attributeCount; ++a) {
-            const RawAttribute& raw = rawAttributes[token.firstAttribute + a];
+            const MarkupRawAttribute& raw = rawAttributes[token.firstAttribute + a];
             Attribute attribute;
             auto stored = store(markup.SliceBytes(raw.nameBegin, raw.nameLength), false,
                                 attribute.nameOffset, attribute.nameLength);

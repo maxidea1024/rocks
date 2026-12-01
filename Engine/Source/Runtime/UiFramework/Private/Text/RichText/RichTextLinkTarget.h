@@ -9,7 +9,8 @@ namespace rocks::ui {
 class RichText;
 
 // 리치 텍스트 링크 하나의 키보드 초점 자리다(Docs/Design/UiToolkit 27.7절 — UE가 링크마다 두는
-// focusable SButton). RichText만 만든다. 보이지 않고 누름을 받지 않으며(HitTestInvisible), 크기는
+// focusable SButton). RichText만 만든다. 그리지 않고 누름을 받지 않으며(보이기는 Visible —
+// RichText::HitTestChildren이 뺀다), 크기는
 // 그 링크의 첫 보이는 조각이다. Tab·Shift+Tab은 Application 탐색 그대로 이 자식들 사이를 돈다.
 // 확인 동작(Enter·Space·패드 확인, 반복 아닌 KeyDown)이 링크를 연다. 외곽선은 그리지 않고(brush
 // 없음) RichText가 링크의 모든 조각을 감싸 그린다. 말줄임으로 조각이 하나도 보이지 않으면 초점을
@@ -25,6 +26,8 @@ public:
     bool IsShown() const noexcept;
     // 어느 사용자든 초점을 쥐고 있는지다.
     bool HasFocus() const noexcept;
+    // 마지막으로 초점을 준 사용자다(마크업을 바꿀 때 같은 링크로 초점을 옮긴다).
+    uint32 FocusUser() const noexcept;
     // 소유자 연결을 끊는다(RichText가 마크업을 바꾸거나 사라질 때 — 그 뒤 키·초점 통지를 보내지
     // 않고 초점을 받지 않는다).
     void Detach() noexcept;
@@ -39,7 +42,9 @@ private:
     RichText* owner_ = nullptr;
     usize index_ = 0;
     uint32 focusCount_ = 0;
-    bool shown_ = false;
+    uint32 focusUser_ = 0;
+    // 배치 전에는 보이는 것으로 둔다(마크업을 바꿀 때 초점을 옮길 수 있게 — Arrange가 바로잡는다).
+    bool shown_ = true;
 };
 
 } // namespace rocks::ui

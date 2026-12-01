@@ -14,9 +14,9 @@
 //   스레드에서 부르는 것이 좋고, 동기 호출이라 짧게 막힐 수 있다.
 // - Android·Mac·그 밖(Posix): Unsupported(Android 단계 ACTION_VIEW, Mac 확인 단계 NSWorkspace).
 //
-// 실패: 빈 URL, NUL·큰따옴표(명령줄 인용이 깨진다)는 InvalidArgument, 잘못된 UTF-8은
-// InvalidArgument(ERROR_NO_UNICODE_TRANSLATION), 연결된 앱 없음은 NotFound, 그 밖의 셸 실패는
-// SystemError다(nativeError에 GetLastError).
+// 실패: 빈 URL과 제어 문자·공백·큰따옴표·백슬래시가 든 URL(명령줄 인용이 깨지거나 인자가 나뉜다)은
+// InvalidArgument, 잘못된 UTF-8은 InvalidArgument(Win64 — ERROR_NO_UNICODE_TRANSLATION), 연결된 앱
+// 없음은 NotFound, 그 밖의 셸 실패는 SystemError다(nativeError에 GetLastError).
 //
 // 사용 예(Core OpenUrl):
 //   platform::UrlLaunchReport report;

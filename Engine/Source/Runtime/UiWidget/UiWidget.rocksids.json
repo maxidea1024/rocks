@@ -1250,6 +1250,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::RichTextBlockWidget::selectable_",
+      "id": "4250bc56bce94e4483ac329977987140",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::RichTextBlockWidget::styles_",
       "id": "b26d51cd08b14d4295fd7a052cb2fb0e",
       "aliases": [],

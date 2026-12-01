@@ -1,5 +1,7 @@
 #include <Platform/LaunchUrl.h>
 
+#include "../Common/LaunchUrlInput.h"
+
 #include <Platform/Memory.h>
 #include <Platform/Win64/WideString.h>
 
@@ -221,14 +223,8 @@ bool LaunchBrowser(const windows::WideString& url, const windows::WideString& co
 
 FileStatus LaunchUrl(const char* url, usize bytes, UrlLaunchReport& report) noexcept {
     report = {};
-    if (!url || bytes == 0) {
+    if (!detail::IsLaunchableUrl(url, bytes)) {
         return {FileCode::InvalidArgument, 0};
-    }
-
-    for (usize i = 0; i < bytes; ++i) {
-        if (url[i] == '\0' || url[i] == '"') {
-            return {FileCode::InvalidArgument, 0};
-        }
     }
 
     windows::WideString wide;

@@ -242,10 +242,25 @@ TEST(UiFramework_RichTextLinkToolTipShowsHref) {
     CHECK(tip && tip.Value());
     REQUIRE(bench.app.RoutePointer({PointerEventType::Move, LinkTestSecond}));
     CHECK(rich.MakeToolTip().Error() == ErrorCode::NotFound);
+    // href 툴팁을 끄면 링크 위에서도 툴팁이 없다(잘린 글이 아니므로 전체 글자 툴팁도 없다).
     REQUIRE(rich.SetLinkToolTips(false));
-    CHECK(!rich.HasToolTip());
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Move, LinkTestFirst}));
+    CHECK(rich.HasToolTip() && rich.MakeToolTip().Error() == ErrorCode::NotFound);
     REQUIRE(rich.SetLinkToolTips(true));
-    CHECK(rich.HasToolTip());
+    CHECK(static_cast<bool>(rich.MakeToolTip()));
+}
+
+// 말줄임으로 잘린 리치 텍스트는 링크 밖에서 전체 글자 툴팁을 보인다(27.9절).
+TEST(UiFramework_RichTextElidedTextShowsFullTextToolTip) {
+    SystemAllocator allocator;
+    RichBench bench(allocator);
+    REQUIRE(bench.Make());
+    REQUIRE(bench.rich->SetOverflow(TextOverflow::End));
+    REQUIRE(bench.Set("abcdefghij <a href=\"https://example.com\">link</>"));
+    REQUIRE(bench.Layout({30, 20}));
+    REQUIRE(bench.rich->Label()->IsElided());
+    auto tip = bench.rich->MakeToolTip();
+    CHECK(tip && tip.Value());
 }
 
 // 말줄임으로 숨은 링크는 조각이 없고 초점을 받지 않으며 누를 수 없다.
@@ -262,8 +277,9 @@ TEST(UiFramework_RichTextLinkHiddenByEllipsis) {
     CHECK(bench.rich->QueryMouseCursor({35, 5}) == input::MouseCursor::Arrow);
 }
 
-// 마크업을 바꾸면 hover를 지우고 앞 초점 자식을 뗀다(초점은 다음 갱신에서 놓인다).
-TEST(UiFramework_RichTextLinkRebuildClearsHoverAndTargets) {
+// 마크업을 바꾸면 hover를 지우고 앞 초점 자식을 뗀다. 초점을 쥔 링크가 있었으면 같은 번호의 새
+// 링크로 초점을 옮긴다(키보드로 연 링크의 콜백이 글자를 바꿔도 자리를 잃지 않는다).
+TEST(UiFramework_RichTextLinkRebuildClearsHoverAndKeepsFocus) {
     LinkTestBench bench;
     REQUIRE(bench.Build());
     REQUIRE(bench.app.RoutePointer({PointerEventType::Move, LinkTestFirst}));
@@ -272,11 +288,15 @@ TEST(UiFramework_RichTextLinkRebuildClearsHoverAndTargets) {
     REQUIRE(bench.rich.Set("plain <a id=\"n\">new</>"));
     CHECK(bench.rich.rich->HoveredLink() == MaxSize);
     CHECK(!old->Parent() && !old->SupportsKeyboardFocus());
-    CHECK(bench.rich.rich->LinkCount() == 1);
-    // Application은 떨어져 나간 초점을 다음 갱신에서 놓는다.
+    REQUIRE(bench.rich.rich->LinkCount() == 1);
     REQUIRE(bench.Update());
-    CHECK(bench.app.GetFocus(0) != old);
-    CHECK(bench.Underline(6) == LabelUnderline::Dotted);
+    CHECK(bench.app.GetFocus(0) == bench.rich.rich->LinkTarget(0));
+    CHECK(bench.app.GetFocusCause(0) == FocusCause::Navigation);
+    CHECK(bench.Underline(6) == LabelUnderline::Solid);
+    // 초점 링크가 없어지면(링크 없는 글) 초점은 다음 갱신에서 놓인다.
+    REQUIRE(bench.rich.Set("no links"));
+    REQUIRE(bench.Update());
+    CHECK(!bench.app.GetFocus(0));
 }
 
 } // namespace rocks::ui

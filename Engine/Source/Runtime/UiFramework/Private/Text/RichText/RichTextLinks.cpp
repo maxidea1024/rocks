@@ -296,24 +296,30 @@ Result<void> RichText::ActivateLink(usize index) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return service->OpenLink(href.View());
+    auto opened = service->OpenLink(href.View());
+    if (!opened) {
+        Log::Warning(LogRichTextLink, "The rich text link {Url} could not be opened: {Error}",
+                     href.View(), ErrorCodeName(opened.Error()));
+    }
+
+    return opened;
 }
 
 Result<void> RichText::InstallToolTip() noexcept {
-    return SetToolTipFactory(linkToolTips_ ? ToolTipFactory::CreateLambda(
-                                                 [this]() noexcept { return MakeLinkToolTip(); })
-                                           : ToolTipFactory{});
+    // 툴팁 칸은 늘 단다 — href 툴팁을 꺼도 잘린 글자의 전체 글자 툴팁은 남는다(27.9절).
+    return SetToolTipFactory(
+        ToolTipFactory::CreateLambda([this]() noexcept { return MakeLinkToolTip(); }));
 }
 
 Result<SharedPtr<Element>> RichText::MakeLinkToolTip() noexcept {
-    // href가 있는 링크 위에서만 툴팁이 있다(Application은 실패한 factory를 띄우지 않는다).
-    if (!linkToolTips_ || hoveredLink_ >= links_.Size() || !shaper_) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
-    }
-
-    const StringView href = Link(hoveredLink_).Href();
-    if (href.IsEmpty()) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
+    // href가 있는 링크 위면 href다(27.7절). 아니면 말줄임으로 잘렸을 때 전체 글자다(27.9절 —
+    // 레이블은 hover 소유자가 아니라 RichText가 대신 만든다). 둘 다 아니면 툴팁이
+    // 없다(Application은 실패한 factory를 띄우지 않는다).
+    const StringView href =
+        linkToolTips_ && hoveredLink_ < links_.Size() ? Link(hoveredLink_).Href() : StringView{};
+    if (href.IsEmpty() || !shaper_) {
+        return label_ ? label_->MakeFullTextToolTip()
+                      : Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
     auto text = Text::Invariant(allocator_, href);

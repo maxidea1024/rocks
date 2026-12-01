@@ -104,7 +104,10 @@ Result<void> ShapeText(TextBackend& backend, ResolvedCompositeFont& font, String
 
     Allocator& allocator = out.GetAllocator();
     Array<BidiRun> bidiRuns(allocator);
-    if (auto resolved = backend.ResolveBidi(utf8, options.direction, bidiRuns); !resolved) {
+    bool paragraphRightToLeft = false;
+    if (auto resolved =
+            backend.ResolveBidi(utf8, options.direction, bidiRuns, paragraphRightToLeft);
+        !resolved) {
         return resolved;
     }
 

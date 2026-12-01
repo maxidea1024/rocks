@@ -81,10 +81,11 @@ public:
     virtual Result<void> FindBoundaries(TextBoundaryKind kind, StringView utf8, StringView culture,
                                         Array<usize>& out) noexcept = 0;
 
-    // utf8의 방향 run을 시각 순서(왼쪽부터)로 out에 쓴다(UAX #9, ICU ubidi_getVisualRun). 빈
-    // 문자열은 run이 없다. 잘못된 UTF-8은 InvalidArgument다.
-    virtual Result<void> ResolveBidi(StringView utf8, TextBaseDirection base,
-                                     Array<BidiRun>& out) noexcept = 0;
+    // utf8의 방향 run을 시각 순서(왼쪽부터)로 out에 쓰고, 문단 기본 방향을 rightToLeft에 쓴다(UAX
+    // #9, ICU ubidi_getVisualRun·ubidi_getParaLevel — Auto면 첫 강한 문자, 없으면 LTR). 빈 문자열은
+    // run이 없고 방향은 base가 RightToLeft일 때만 참이다. 잘못된 UTF-8은 InvalidArgument다.
+    virtual Result<void> ResolveBidi(StringView utf8, TextBaseDirection base, Array<BidiRun>& out,
+                                     bool& rightToLeft) noexcept = 0;
 
     // geometry로 거리장을 만들어 out에 쓴다(UE FSlateSdfGenerator — MTSDF는 DistanceField 4채널,
     // 단일 채널은 Alpha, 첫 행이 위, bearing은 화소 경계). face를 쓰지 않으므로 여러 스레드에서

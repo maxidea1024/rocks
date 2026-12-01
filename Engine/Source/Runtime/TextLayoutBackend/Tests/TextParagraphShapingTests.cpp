@@ -6,7 +6,8 @@
 #include <TextLayout/TextShaper.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 
-using namespace rocks;
+namespace rocks::test {
+
 namespace text_paragraph_shaping_tests_file {
 
 // 글꼴이 섞인 문단 셰이핑 시험이다(Docs/Design/UiToolkit 27.6절 UW4r2): run별 글꼴 metrics,
@@ -187,4 +188,74 @@ TEST(TextLayoutBackend_ParagraphRunsRejectBadRuns) {
     CHECK(shaped.clusters.IsEmpty() && shaped.paragraph.lineHeight > 0);
 }
 
+// RTL 문단(Auto — 첫 강한 문자가 아랍 문자) 안의 LTR 굵은 run: 문단 방향은 RTL이고, 배치하면 첫
+// 아랍 단어가 오른쪽, LTR run이 그 왼쪽이다(27.6절). 라틴으로 시작하면 LTR, 옵션 RTL은 RTL이다.
+TEST(TextLayoutBackend_ParagraphRunsReportParagraphDirection) {
+    ParagraphFixture fixture;
+    REQUIRE(fixture.Create(ParagraphNaskhPath));
+    // "سلام ab سلام" — 아랍 8 byte + 공백 + "ab"(굵게 크게) + 공백 + 아랍 8 byte.
+    String text(fixture.allocator);
+    REQUIRE(text.TryAppend(ParagraphSalam));
+    REQUIRE(text.TryAppend(" ab "));
+    REQUIRE(text.TryAppend(ParagraphSalam));
+    const text::ParagraphRun runs[] = {{.byteEnd = 9, .typeface = "Regular", .size = 10},
+                                       {.byteEnd = 11, .typeface = "Regular", .size = 20},
+                                       {.byteEnd = 20, .typeface = "Regular", .size = 10}};
+    text::ShapedParagraph shaped(fixture.allocator);
+    REQUIRE(fixture.Shape(text.View(), runs, shaped));
+    CHECK(shaped.rightToLeft);
+    REQUIRE(!shaped.clusters.IsEmpty());
+    usize latin = MaxSize;
+    usize start = 0;
+    for (usize i = 0; i < shaped.clusters.Size(); ++i) {
+        if (start == 9) {
+            latin = i;
+        }
+
+        start = shaped.clusters[i].byteEnd;
+    }
+
+    REQUIRE(latin != MaxSize);
+    // RTL 문단 안의 LTR run은 수준 2다(UAX #9).
+    CHECK(shaped.clusters[0].bidiLevel == 1 && shaped.clusters[latin].bidiLevel == 2);
+    text::TextLayoutModel layout(fixture.allocator);
+    REQUIRE(layout.Layout(shaped.clusters.View(), 0, shaped.paragraph.lineHeight,
+                          text::TextAlignment::Left, shaped.rightToLeft));
+    float firstX = -1;
+    float latinX = -1;
+    for (const text::VisualCluster& visual : layout.VisualClusters()) {
+        if (visual.logicalIndex == 0) {
+            firstX = visual.x;
+        }
+
+        if (visual.logicalIndex == latin) {
+            latinX = visual.x;
+        }
+    }
+
+    CHECK(firstX > latinX && latinX >= 0);
+
+    const text::ParagraphRun latinRuns[] = {{.byteEnd = 2, .typeface = "Regular", .size = 10}};
+    REQUIRE(fixture.Shape("ab", latinRuns, shaped));
+    CHECK(!shaped.rightToLeft);
+    REQUIRE(text::ShapeParagraphRuns(*fixture.backend, *fixture.font, "ab", latinRuns,
+                                     {.direction = text::TextBaseDirection::RightToLeft,
+                                      .defaultTypeface = "Regular",
+                                      .defaultSize = 10},
+                                     shaped));
+    CHECK(shaped.rightToLeft);
+}
+
+// CRLF는 한 클러스터이고 강제 줄바꿈이다(Rocks 텍스트 규칙 — 27.1절).
+TEST(TextLayoutBackend_ParagraphRunsKeepCrLfTogether) {
+    ParagraphFixture fixture;
+    REQUIRE(fixture.Create(ParagraphRobotoPath));
+    const text::ParagraphRun runs[] = {{.byteEnd = 4, .typeface = "Regular", .size = 10}};
+    text::ShapedParagraph shaped(fixture.allocator);
+    REQUIRE(fixture.Shape("a\r\nb", runs, shaped));
+    REQUIRE(shaped.clusters.Size() == 3);
+    CHECK(shaped.clusters[1].byteEnd == 3 && shaped.clusters[1].hardBreak);
+}
+
 } // namespace text_paragraph_shaping_tests_file
+} // namespace rocks::test

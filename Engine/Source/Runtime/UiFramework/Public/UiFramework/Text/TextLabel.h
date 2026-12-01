@@ -107,6 +107,9 @@ public:
     // 방법이 없다). 이미 shaping한 결과를 복사하므로 다시 shaping하지 않는다. 끄면 이 레이블의
     // 툴팁 factory를 지운다(다른 툴팁과 함께 쓰지 않는다).
     Result<void> SetFullTextToolTip(bool enabled) noexcept;
+    // 글자 전체를 담은 툴팁(복사한 레이블 — 툴팁 줄바꿈 폭)을 만든다. 잘리지 않았으면 NotFound다.
+    // 글자를 감싼 요소(RichText)가 자기 툴팁 칸에서 쓴다(27.9절).
+    Result<SharedPtr<Element>> MakeFullTextToolTip() noexcept;
     // 글자 색이다(UE STextBlock ColorAndOpacity). 기본은 부모 전경색
     // 상속(ColorSource::Foreground)이라 버튼 안의 레이블은 버튼 상태 전경색을 따른다. LinearColor는
     // 지정 색(ColorRef::Specified)이다.
@@ -151,8 +154,6 @@ private:
     Result<void> PlanElision() noexcept;
 
     Result<void> PaintOverflow(PaintList& list, int32 layer) const noexcept;
-    // 글자 전체를 담은 툴팁(복사한 레이블)을 만든다. 잘리지 않았으면 NotFound다.
-    Result<SharedPtr<Element>> MakeFullTextToolTip() noexcept;
     // 줄의 시각 구간 [first, first + count)를 바탕 → 글리프 → 밑줄·취소선 순으로 그린다. area는
     // 이동량을 더한 레이블 영역이다.
     Result<void> PaintSpan(PaintList& list, const Geometry& area, int32 layer,

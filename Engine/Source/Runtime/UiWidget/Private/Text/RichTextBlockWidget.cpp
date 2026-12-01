@@ -4,12 +4,12 @@
 namespace rocks::ui {
 
 RichTextBlockWidget::RichTextBlockWidget(Allocator& allocator) noexcept
-    : styles_(allocator), allocator_(allocator) {
+    : styles_(allocator), allocator_(allocator), decorators_(allocator) {
 }
 
 Result<void>
 RichTextBlockWidget::Apply(RichText& rich, Span<const RichTextStyle> styles,
-                           const SharedPtr<RichTextDecorator>& decorator) const noexcept {
+                           Span<const SharedPtr<RichTextDecorator>> decorators) const noexcept {
     RichTextStyleSet& set = rich.Styles();
     set.Clear();
     auto applied = set.AddDefaults();
@@ -28,8 +28,8 @@ RichTextBlockWidget::Apply(RichText& rich, Span<const RichTextStyle> styles,
     }
 
     rich.ClearDecorators();
-    if (decorator) {
-        applied = rich.AddDecorator(decorator);
+    for (usize i = 0; applied && i < decorators.Size(); ++i) {
+        applied = rich.AddDecorator(decorators[i]);
     }
 
     return applied;
@@ -62,12 +62,16 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
     auto ready =
         element.Initialize({.font = {.size = fontSize_}, .color = ColorRef::Specified(tint_)});
     if (ready) {
-        ready = Apply(element, styles_.View(), decorator_);
+        ready = Apply(element, styles_.View(), decorators_.View());
     }
 
     if (ready) {
         ready = ApplyTextLayout(*element.Label());
     }
+
+    // 선택·복사는 WidgetTree의 클립보드를 쓴다(27.8절).
+    element.SetPlatform(tree.Value().Get().Value()->GetPlatform());
+    element.SetSelectable(selectable_);
 
     if (ready && ellipsis_) {
         // 말줄임을 켜면 여러 줄 끝 말줄임이다(Docs/Design/UiToolkit 9.1절 UW4o).
@@ -138,7 +142,7 @@ Result<void> RichTextBlockWidget::SetStyles(Span<const RichTextStyle> styles) no
 
     if (auto live = CachedElement()) {
         RichText& rich = StaticElementCast<RichText>(*live);
-        auto applied = Apply(rich, replacement.View(), decorator_);
+        auto applied = Apply(rich, replacement.View(), decorators_.View());
         if (applied) {
             applied = rich.Refresh();
         }
@@ -153,10 +157,21 @@ Result<void> RichTextBlockWidget::SetStyles(Span<const RichTextStyle> styles) no
 }
 
 Result<void>
-RichTextBlockWidget::SetDecorator(const SharedPtr<RichTextDecorator>& decorator) noexcept {
+RichTextBlockWidget::SetDecorators(Span<const SharedPtr<RichTextDecorator>> decorators) noexcept {
+    Array<SharedPtr<RichTextDecorator>> replacement(allocator_);
+    for (const auto& decorator : decorators) {
+        if (!decorator) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto added = replacement.TryPushBack(decorator); !added) {
+            return added;
+        }
+    }
+
     if (auto live = CachedElement()) {
         RichText& rich = StaticElementCast<RichText>(*live);
-        auto applied = Apply(rich, styles_.View(), decorator);
+        auto applied = Apply(rich, styles_.View(), replacement.View());
         if (applied) {
             applied = rich.Refresh();
         }
@@ -166,8 +181,26 @@ RichTextBlockWidget::SetDecorator(const SharedPtr<RichTextDecorator>& decorator)
         }
     }
 
-    decorator_ = decorator;
+    decorators_ = Move(replacement);
     return Result<void>::Success();
+}
+
+Result<void> RichTextBlockWidget::SetSelectable(bool selectable) noexcept {
+    if (selectable == selectable_) {
+        return Result<void>::Success();
+    }
+
+    if (auto live = CachedElement()) {
+        StaticElementCast<RichText>(*live).SetSelectable(selectable);
+    }
+
+    selectable_ = selectable;
+    NotifyPropertyChanged("selectable");
+    return Result<void>::Success();
+}
+
+bool RichTextBlockWidget::IsSelectable() const noexcept {
+    return selectable_;
 }
 
 Result<void> RichTextBlockWidget::SetFontSize(float size) noexcept {
@@ -219,7 +252,7 @@ Result<void> RichTextBlockWidget::SetTint(LinearColor tint) noexcept {
 
     // 스타일 색은 tint를 곱해 두었으므로 스타일 집합도 다시 만든다.
     RichText& rich = StaticElementCast<RichText>(*live);
-    auto applied = Apply(rich, styles_.View(), decorator_);
+    auto applied = Apply(rich, styles_.View(), decorators_.View());
     if (applied) {
         applied =
             rich.SetTextStyle({.font = {.size = fontSize_}, .color = ColorRef::Specified(tint)});

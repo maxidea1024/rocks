@@ -11,6 +11,9 @@ namespace {
 // 인라인 객체 자리 문자(U+FFFC)와 그 UTF-8 길이다.
 constexpr char32_t ParagraphObjectCodePoint = 0xFFFC;
 constexpr usize ParagraphObjectBytes = 3;
+// 짝·홀 두 수준만 쓰는 BiDi 수준이다(27.6절): RTL 글자, RTL 문단 안의 LTR 글자.
+constexpr uint8 RightToLeftLevel = 1;
+constexpr uint8 LeftToRightInRightToLeftLevel = 2;
 // 글꼴 metrics를 고를 때 쓰는 글자다(라틴 대문자 — DemoText와 같다).
 constexpr uint32 ParagraphMetricsCodePoint = 'A';
 constexpr char ParagraphLineFeed = '\n';
@@ -148,7 +151,8 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
         return found;
     }
 
-    if (auto resolved = backend.ResolveBidi(utf8, options.direction, bidiRuns); !resolved) {
+    if (auto resolved = backend.ResolveBidi(utf8, options.direction, bidiRuns, out.rightToLeft);
+        !resolved) {
         return resolved;
     }
 
@@ -204,24 +208,44 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
     }
 
     // 클러스터마다 run(첫 byte의 run — 글자 run 경계를 grapheme 시작으로 옮긴 것과 같다)과
-    // 방향이다.
-    const auto runAt = [&](usize offset) noexcept {
-        usize index = 0;
-        while (index + 1 < runs.Size() && runs[index].byteEnd <= offset) {
-            ++index;
+    // 방향이다. 클러스터는 원문 순서라 위치가 늘기만 한다 — run·방향 구간은 앞으로만 가는 커서로
+    // 찾는다(긴 문단에서 클러스터 × run 탐색을 피한다). 방향 run은 시각 순서로 오므로 시작 위치로
+    // 정렬해 둔다.
+    const auto runAtFrom = [&](usize& cursor, usize offset) noexcept {
+        while (cursor + 1 < runs.Size() && runs[cursor].byteEnd <= offset) {
+            ++cursor;
         }
 
-        return index;
+        return cursor;
     };
+    Array<BidiRun> logicalBidi(allocator);
+    if (auto copied = logicalBidi.TryAppend(bidiRuns.View()); !copied) {
+        return copied;
+    }
+
+    for (usize index = 1; index < logicalBidi.Size(); ++index) {
+        const BidiRun moving = logicalBidi[index];
+        usize slot = index;
+        while (slot > 0 && logicalBidi[slot - 1].start > moving.start) {
+            logicalBidi[slot] = logicalBidi[slot - 1];
+            --slot;
+        }
+
+        logicalBidi[slot] = moving;
+    }
+
+    usize bidiCursor = 0;
     const auto rightToLeftAt = [&](usize offset) noexcept {
-        for (const BidiRun& bidi : bidiRuns) {
-            if (offset >= bidi.start && offset < bidi.start + bidi.length) {
-                return bidi.rightToLeft;
-            }
+        while (bidiCursor < logicalBidi.Size() &&
+               logicalBidi[bidiCursor].start + logicalBidi[bidiCursor].length <= offset) {
+            ++bidiCursor;
         }
 
-        return false;
+        return bidiCursor < logicalBidi.Size() && offset >= logicalBidi[bidiCursor].start &&
+               logicalBidi[bidiCursor].rightToLeft;
     };
+    usize runCursor = 0;
+    usize nextRunCursor = 0;
     if (auto reserved = out.clusters.TryReserve(ends.Size()); !reserved) {
         return reserved;
     }
@@ -232,12 +256,15 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
 
     usize start = 0;
     for (const usize end : ends) {
-        const usize runIndex = runAt(start);
+        const usize runIndex = runAtFrom(runCursor, start);
         const ParagraphRun& run = runs[runIndex];
         const FontMetrics& metrics = out.runMetrics[runIndex];
         TextCluster cluster;
         cluster.byteEnd = end;
-        cluster.bidiLevel = rightToLeftAt(start) ? 1 : 0;
+        // 수준은 RTL 1, LTR은 LTR 문단이면 0·RTL 문단이면 2다(UAX #9 — 문단 수준보다 낮을 수 없다).
+        cluster.bidiLevel = rightToLeftAt(start) ? RightToLeftLevel
+                            : out.rightToLeft    ? LeftToRightInRightToLeftLevel
+                                                 : 0;
         cluster.hardBreak = utf8.Data()[end - 1] == ParagraphLineFeed;
         cluster.hasMetrics = true;
         if (run.object) {
@@ -250,7 +277,8 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
         }
 
         // 객체 앞뒤는 늘 줄바꿈 기회다(Docs/Design/UiToolkit 27.6절).
-        const bool beforeObject = end < utf8.ByteCount() && runs[runAt(end)].object;
+        const bool beforeObject =
+            end < utf8.ByteCount() && runs[runAtFrom(nextRunCursor, end)].object;
         cluster.breakAfter = cluster.hardBreak ||
                              (end < utf8.ByteCount() &&
                               (HasBoundary(lineBreaks.View(), end) || run.object || beforeObject));
@@ -274,10 +302,10 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
     usize first = 0;
     while (first < ends.Size()) {
         const usize runIndex = out.clusterRuns[first];
-        const bool rightToLeft = out.clusters[first].bidiLevel != 0;
+        const bool rightToLeft = (out.clusters[first].bidiLevel & 1) != 0;
         usize last = first + 1;
         while (last < ends.Size() && out.clusterRuns[last] == runIndex &&
-               (out.clusters[last].bidiLevel != 0) == rightToLeft) {
+               ((out.clusters[last].bidiLevel & 1) != 0) == rightToLeft) {
             ++last;
         }
 
@@ -321,18 +349,35 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
         first = last;
     }
 
-    // 글리프를 클러스터 순으로 둔다(같은 클러스터 안 시각 순서는 유지 — 안정 삽입 정렬).
-    for (usize index = 1; index < out.glyphs.Size(); ++index) {
-        const ParagraphGlyph moving = out.glyphs[index];
-        usize slot = index;
-        while (slot > 0 && out.glyphs[slot - 1].cluster > moving.cluster) {
-            out.glyphs[slot] = out.glyphs[slot - 1];
-            --slot;
-        }
-
-        out.glyphs[slot] = moving;
+    // 글리프를 클러스터 순으로 둔다(같은 클러스터 안 시각 순서는 유지 — 클러스터별 계수 정렬,
+    // RTL 세그먼트가 거꾸로 와도 O(n)).
+    Array<usize> starts(allocator);
+    Array<ParagraphGlyph> ordered(allocator);
+    if (auto sized = starts.TryResize(ends.Size() + 1); !sized) {
+        return sized;
     }
 
+    if (auto sized = ordered.TryResize(out.glyphs.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize& slot : starts) {
+        slot = 0;
+    }
+
+    for (const ParagraphGlyph& glyph : out.glyphs) {
+        ++starts[glyph.cluster + 1];
+    }
+
+    for (usize index = 1; index < starts.Size(); ++index) {
+        starts[index] += starts[index - 1];
+    }
+
+    for (const ParagraphGlyph& glyph : out.glyphs) {
+        ordered[starts[glyph.cluster]++] = glyph;
+    }
+
+    out.glyphs = Move(ordered);
     return Result<void>::Success();
 }
 

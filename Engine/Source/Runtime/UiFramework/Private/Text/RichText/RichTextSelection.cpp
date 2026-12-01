@@ -10,6 +10,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 
 #include "../WordAt.h"
+#include "RichTextObjectText.h"
 
 namespace rocks::ui {
 
@@ -26,8 +27,6 @@ constexpr StringView RichTextSelectionStyleName = "NormalEditableText";
 // 문맥 메뉴 항목 글자다(UE FGenericCommands 이름).
 constexpr StringView RichTextCopyLabel = "Copy";
 constexpr StringView RichTextSelectAllLabel = "Select All";
-// 인라인 객체 자리 문자(U+FFFC)의 byte 수다.
-constexpr usize RichTextObjectBytes = 3;
 
 // 명령 단축키 표시다(Cmd인지는 호스트가 Platform으로 알린다).
 KeyChord RichTextCommandChord(input::Key key, bool super) noexcept {
@@ -101,7 +100,7 @@ Result<void> RichText::SelectedText(String& out) const noexcept {
     // 객체 자리(U+FFFC)는 그 객체의 alt로 바꾼다(원문의 진짜 U+FFFC는 객체가 아니라 글자다).
     usize copied = begin;
     for (const ObjectRecord& object : objects_) {
-        if (object.byte < begin || object.byte + RichTextObjectBytes > end) {
+        if (object.byte < begin || object.byte + RichTextObjectText.ByteCount() > end) {
             continue;
         }
 
@@ -115,7 +114,7 @@ Result<void> RichText::SelectedText(String& out) const noexcept {
             return appended;
         }
 
-        copied = object.byte + RichTextObjectBytes;
+        copied = object.byte + RichTextObjectText.ByteCount();
     }
 
     if (auto appended = text.TryAppend(plain_.View().SliceBytes(copied, end - copied)); !appended) {

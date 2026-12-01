@@ -14,6 +14,11 @@ namespace rocks::ui {
 
 namespace {
 
+// 짝·홀 두 수준만 쓰는 BiDi 수준이다(RTL 글자, RTL 문단 안의 LTR 글자 —
+// Docs/Design/UiToolkit 27.6절).
+constexpr uint8 DemoRightToLeftLevel = 1;
+constexpr uint8 DemoLeftToRightInRightToLeftLevel = 2;
+
 // 엔진 폴더 기준 ICU 데이터·시험 글꼴 경로다(Engine/Source/ThirdParty).
 constexpr char IcuDataPath[] = "Source/ThirdParty/IcuData/icudata-79.1-rocks/icudt79l.dat";
 // UE 기본 합성 글꼴의 typeface다(LegacySlateFontInfoCache.cpp 111–122행과 같은 이름). VeryLight는
@@ -267,7 +272,9 @@ Result<void> DemoText::Shape(TextLabel& label, StringView value, float size, Str
         return found;
     }
 
-    if (auto resolved = backend_->ResolveBidi(value, text::TextBaseDirection::Auto, runs);
+    bool rightToLeft = false;
+    if (auto resolved =
+            backend_->ResolveBidi(value, text::TextBaseDirection::Auto, runs, rightToLeft);
         !resolved) {
         return resolved;
     }
@@ -286,12 +293,15 @@ Result<void> DemoText::Shape(TextLabel& label, StringView value, float size, Str
         return reserved;
     }
 
+    // LTR 글자의 수준이다(RTL 문단 안이면 2 — UAX #9).
+    const uint8 baseLevel = rightToLeft ? DemoLeftToRightInRightToLeftLevel : 0;
     usize start = 0;
     for (const usize end : graphemes) {
-        uint8 level = 0;
+        uint8 level = baseLevel;
         for (const text::BidiRun& run : runs) {
             if (start >= run.start && start < run.start + run.length) {
-                level = run.rightToLeft ? 1 : 0;
+                // RTL 문단 안의 LTR 글자는 수준 2다(UAX #9 — 문단 수준보다 낮을 수 없다).
+                level = run.rightToLeft ? DemoRightToLeftLevel : baseLevel;
             }
         }
 
@@ -347,8 +357,9 @@ Result<void> DemoText::Shape(TextLabel& label, StringView value, float size, Str
         return published;
     }
 
+    // 문단 기본 방향은 첫 강한 문자다(Auto — 아랍·히브리 문단은 오른쪽부터 흐른다).
     return label.SetShapedText(value, clusters.View(), glyphs.View(), metrics.Value().lineHeight,
-                               false);
+                               rightToLeft);
 }
 
 Result<bool> DemoText::RasterGlyph(const text::ShapedGlyph& glyph, float size, float penX,
@@ -492,7 +503,7 @@ Result<void> DemoText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
 
     const text::FontMetrics& paragraph = shaped.paragraph;
     return label.SetShapedText(plain, shaped.clusters.View(), glyphs.View(), paragraph.lineHeight,
-                               false, decorations.View(),
+                               shaped.rightToLeft, decorations.View(),
                                math::Min(paragraph.ascender, paragraph.lineHeight));
 }
 

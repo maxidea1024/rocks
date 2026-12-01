@@ -106,7 +106,8 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     const LinearColor gold{1, 0.5f, 0, 1};
     style.tint = gold;
     REQUIRE(widget->SetStyles({&style, 1}));
-    REQUIRE(widget->SetDecorator(decorator.Value()));
+    const SharedPtr<RichTextDecorator> decorators[] = {decorator.Value()};
+    REQUIRE(widget->SetDecorators(decorators));
     REQUIRE(widget->SetFontSize(8));
     REQUIRE(widget->SetWrapWidth(8));
     auto markup = Text::Invariant(allocator, "A<rare>B</><img id=\"coin\"/>");
@@ -150,6 +151,13 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     REQUIRE(unknown);
     REQUIRE(widget->SetText(unknown.Value()));
     CHECK(StaticElementCast<RichText>(*native.Value()).GetPlainText() == "A");
+
+    // selectable은 살아 있는 RichText에 바로 반영된다(27.11절).
+    CHECK(!widget->IsSelectable());
+    REQUIRE(widget->SetSelectable(true));
+    CHECK(widget->IsSelectable() && StaticElementCast<RichText>(*native.Value()).IsSelectable());
+    const SharedPtr<RichTextDecorator> empty[] = {SharedPtr<RichTextDecorator>{}};
+    CHECK(widget->SetDecorators(empty).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks::ui

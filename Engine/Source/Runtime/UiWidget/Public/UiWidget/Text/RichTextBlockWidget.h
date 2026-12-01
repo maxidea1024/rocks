@@ -11,8 +11,10 @@ namespace rocks::ui {
 // 27.11절 — UE URichTextBlock). UiFramework RichText를 감싼다: 마크업 문법·데코레이터·기본 스타일
 // 집합(Bold·Italic·Code 등)은 RichText 규칙 그대로다. SetStyles에 등록한 이름은 <rarity>…</> 또는
 // <rarity>…</rarity>로 참조한다(스타일 색은 위젯 tint를 곱한 색이 레이블 색 대신이다).
-// <img id="coin"/> 같은 객체 태그는 SetDecorator에 연결한 데코레이터(RichTextImageDecorator)가
-// 해석한다. 글자가 있으면 WidgetTree의 셰이퍼가 필요하다.
+// <img id="coin"/> 같은 객체 태그는 SetDecorators에 연결한 데코레이터(RichTextImageDecorator 등 —
+// 등록 순서로 본다)가 해석한다. 링크 <a href=…>는 RichText 기본 규칙이다. selectable을 켜면 읽기
+// 전용 선택·복사가 되고 클립보드는 WidgetTree의 Platform이다. 글자가 있으면 WidgetTree의 셰이퍼가
+// 필요하다.
 ROCKS_CLASS()
 class ROCKS_UIWIDGET_API RichTextBlockWidget final : public TextLayoutWidget {
     ROCKS_GENERATED_BODY()
@@ -23,7 +25,12 @@ public:
     const Text& GetText() const noexcept;
     Result<void> SetText(const Text& markup) noexcept;
     Result<void> SetStyles(Span<const RichTextStyle> styles) noexcept;
-    Result<void> SetDecorator(const SharedPtr<RichTextDecorator>& decorator) noexcept;
+    // 앱 데코레이터 목록을 바꾼다(RichText 기본 데코레이터보다 먼저, 등록 순서로 본다). 빈
+    // 포인터는 InvalidArgument다.
+    Result<void> SetDecorators(Span<const SharedPtr<RichTextDecorator>> decorators) noexcept;
+    // 읽기 전용 선택·복사를 켜고 끈다(Docs/Design/UiToolkit 27.8절).
+    Result<void> SetSelectable(bool selectable) noexcept;
+    bool IsSelectable() const noexcept;
     Result<void> SetFontSize(float size) noexcept;
     // 보이는 마지막 줄의 끝에 같은 글꼴의 말줄임표를 표시한다(여러 줄 끝 — TextOverflow
     // MultiLineEnd). 접근성에는 원문을 제공한다.
@@ -41,15 +48,16 @@ protected:
 private:
     // 위젯 스타일을 RichText 스타일 집합(기본 집합 + 위젯 스타일)과 데코레이터로 옮긴다.
     Result<void> Apply(RichText& rich, Span<const RichTextStyle> styles,
-                       const SharedPtr<RichTextDecorator>& decorator) const noexcept;
+                       Span<const SharedPtr<RichTextDecorator>> decorators) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "text") Text text_;
     ROCKS_PROPERTY(ReadOnly, Name = "fontSize") float fontSize_ = 16;
     ROCKS_PROPERTY(Name = "tint") LinearColor tint_ { 1, 1, 1, 1 };
     ROCKS_PROPERTY(ReadOnly, Name = "styles") Array<RichTextStyle> styles_;
     ROCKS_PROPERTY(ReadOnly, Name = "ellipsis") bool ellipsis_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectable") bool selectable_ = false;
     ROCKS_NATIVE() Allocator& allocator_;
-    ROCKS_NATIVE() SharedPtr<RichTextDecorator> decorator_;
+    ROCKS_NATIVE() Array<SharedPtr<RichTextDecorator>> decorators_;
     ROCKS_NATIVE() SharedPtr<TextShaper> shaper_;
 };
 

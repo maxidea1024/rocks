@@ -1,18 +1,18 @@
 #include <UiFramework/Text/RichText/RichText.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/RichText/RichTextMarkup.h>
 
 #include "RichTextLinkTarget.h"
+#include "RichTextObjectText.h"
 
 namespace rocks::ui {
 
 namespace {
 
 constexpr LogCategory LogRichText{"UiFramework.RichText"};
-// 인라인 객체 자리 문자(U+FFFC)다.
-constexpr StringView RichTextObjectText = "\xEF\xBF\xBC";
 // 링크 글자에 덮는 스타일 집합 이름과 링크 태그의 스타일 속성 이름이다(27.7절).
 constexpr StringView HyperlinkStyleName = "Hyperlink";
 constexpr StringView LinkStyleAttribute = "style";
@@ -161,7 +161,12 @@ Result<void> RichText::SetOverflow(TextOverflow overflow) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (overflow != TextOverflow::Clip && shaper_) {
+    // 표지 "…"는 셰이퍼로 만든다 — 셰이퍼가 없으면 조용히 Clip이 되지 않게 거절한다.
+    if (overflow != TextOverflow::Clip && !shaper_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (overflow != TextOverflow::Clip) {
         auto marker = shaper_->ShapeEllipsis(allocator_, style_.font.size);
         if (!marker) {
             return Result<void>::Failure(marker.Error());
@@ -393,7 +398,9 @@ Result<void> RichText::Rebuild() noexcept {
         }
 
         const RichTextRunStyle merged = parent.Overlaid(own);
-        if (merged.italic && *merged.italic) {
+        // 짝 없는 기울임 경고는 기울임이나 굵기를 정한 태그에서만 한다(자손 태그 이름으로 다시
+        // 남기지 않는다).
+        if ((own.italic || own.typeface) && merged.italic && *merged.italic) {
             const Typeface weight = merged.typeface ? *merged.typeface : style_.font.typeface;
             if (!ItalicTypeface(weight)) {
                 WarnOnce(view.Name(), "italic has no pair for this typeface, kept upright");
@@ -709,6 +716,21 @@ Result<void> RichText::Rebuild() noexcept {
 
     // 자식 교체: 앞 인라인 Element·링크 초점 자식을 떼고 새 것을 붙인다(순서: 레이블 → 인라인
     // Element → 초점 자식 — HitTestChildren이 끝의 초점 자식을 뺀다).
+    // 키보드로 연 링크의 콜백이 글자를 바꿔도 자리를 잃지 않게, 초점을 쥔 링크 번호를 기억했다가
+    // 같은 번호의 새 초점 자식으로 옮긴다.
+    usize focusedLink = MaxSize;
+    uint32 focusedUser = 0;
+    for (usize i = 0; i < links_.Size(); ++i) {
+        if (links_[i].target && links_[i].target->HasFocus()) {
+            focusedLink = i;
+            focusedUser = links_[i].target->FocusUser();
+            break;
+        }
+    }
+
+    Application* application = focusedLink != MaxSize ? Application::Find(*this) : nullptr;
+    const FocusCause focusedCause =
+        application ? application->GetFocusCause(focusedUser) : FocusCause::Direct;
     DetachLinkTargets();
     for (const ObjectRecord& object : objects_) {
         if (object.element) {
@@ -754,6 +776,16 @@ Result<void> RichText::Rebuild() noexcept {
     if (auto tip = InstallToolTip(); !tip) {
         Log::Warning(LogRichText, "The rich text link tooltip could not be reset: {Error}",
                      ErrorCodeName(tip.Error()));
+    }
+
+    // 장식 표를 바꾼 뒤에 옮긴다(초점 링크의 실선 밑줄이 새 표에 입혀진다).
+    if (application && focusedLink < links_.Size()) {
+        if (auto moved =
+                application->SetFocus(focusedUser, links_[focusedLink].target, focusedCause);
+            !moved) {
+            Log::Warning(LogRichText, "The rich text link focus could not be kept: {Error}",
+                         ErrorCodeName(moved.Error()));
+        }
     }
 
     InvalidateLayout();
@@ -851,13 +883,22 @@ Result<void> RichText::Arrange(const Geometry& geometry) noexcept {
     auto arranged =
         label_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
     for (usize i = 0; arranged && i < objects_.Size(); ++i) {
-        const ObjectRecord& object = objects_[i];
+        ObjectRecord& object = objects_[i];
         if (!object.element) {
             continue;
         }
 
-        // 숨은 객체(말줄임)는 크기 0으로 놓는다 — 그리지도 누르지도 않는다.
+        // 숨은 객체(말줄임)는 크기 0으로 놓고 HitTestInvisible로 둔다 — 그리지도 누르지도 않고
+        // Tab 수집에서도 빠진다(27.9절). 다시 보이면 원래 보이기 값으로 되돌린다.
         const Optional<Box2<float>> bounds = ObjectBounds(i);
+        if (!bounds && !object.hiddenVisibility) {
+            object.hiddenVisibility = object.element->GetVisibility();
+            object.element->SetVisibility(Visibility::HitTestInvisible);
+        } else if (bounds && object.hiddenVisibility) {
+            object.element->SetVisibility(*object.hiddenVisibility);
+            object.hiddenVisibility = Optional<Visibility>{};
+        }
+
         const Vec2 origin = bounds ? bounds->min : Vec2{};
         const Vec2 size = bounds ? bounds->max - bounds->min : Vec2{};
         arranged = object.element->ArrangeIfNeeded(

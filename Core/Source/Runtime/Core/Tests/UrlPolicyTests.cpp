@@ -84,7 +84,10 @@ TEST(UrlPolicy_OpenUrlRefusesWithoutLaunching) {
     SystemAllocator allocator;
     const UrlPolicy policy(allocator);
     // 정책 거부는 플랫폼에 가지 않는다(브라우저·셸을 띄우지 않는다).
-    CHECK(OpenUrl(policy, "file:///C:/Windows/notepad.exe").Error() == ErrorCode::InvalidArgument);
+    // 정책이 잘못 통과시켜도 아무것도 실행되지 않는 주소를 쓴다.
+    CHECK(OpenUrl(policy, "file:///rocks-url-policy-test-missing").Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(OpenUrl(policy, "rocks-test-scheme:nothing").Error() == ErrorCode::InvalidArgument);
     CHECK(OpenUrl(policy, "").Error() == ErrorCode::InvalidArgument);
 }
 
@@ -99,6 +102,19 @@ TEST(UrlPolicy_LaunchUrlRejectsUnsafeInputBeforeTheShell) {
     const char nul[] = {'h', 't', 't', 'p', ':', '/', '/', 'a', '\0', 'b'};
     CHECK(platform::LaunchUrl(nul, sizeof(nul), report).code ==
           platform::FileCode::InvalidArgument);
+    // 공백·백슬래시·제어 문자는 명령줄 인자를 나누거나 따옴표를 escape하므로 거부한다.
+    const char* const unsafe[] = {"https://a.example/b c", "https://a.example/b\\",
+                                  "https://a.example/\t"};
+    for (const char* text : unsafe) {
+        usize length = 0;
+        while (text[length] != '\0') {
+            ++length;
+        }
+
+        CHECK(platform::LaunchUrl(text, length, report).code ==
+              platform::FileCode::InvalidArgument);
+    }
+
     CHECK(report.browserStep == platform::UrlLaunchReport::BrowserStep::None);
 }
 
