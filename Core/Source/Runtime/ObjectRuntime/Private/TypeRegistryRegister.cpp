@@ -333,6 +333,32 @@ bool ContainsInheritedFields(Span<const FieldSchema> base,
 
 Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                                                      RuntimeTypeOps ops) noexcept {
+    return RegisterClass(schema, Move(ops), nullptr);
+}
+
+Result<TypeRegistrationToken> TypeRegistry::RegisterRevision(TypeRegistrationToken current,
+                                                             const TypeSchema& schema,
+                                                             RuntimeTypeOps ops) noexcept {
+    if (platform::CurrentThreadId() != ownerThread_) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (current.type != schema.id) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto registered = RegisterClass(schema, Move(ops), &current);
+    if (registered) {
+        // 옛 revision이 이미 쓰이지 않으면 바로 해제한다(TR-D4).
+        static_cast<void>(CollectRetired());
+    }
+
+    return registered;
+}
+
+Result<TypeRegistrationToken>
+TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
+                            const TypeRegistrationToken* replacing) noexcept {
     if (platform::CurrentThreadId() != ownerThread_) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::WrongThread);
     }
@@ -518,6 +544,8 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     }
 
     Record* base = nullptr;
+    // 새 revision이 대신할 현재 레코드다(TR-D2 — 등록이 끝나면 retired가 된다).
+    Record* replaced = nullptr;
     uint32 notifyCount = 0;
     {
         platform::LockGuard lock(gate_);
@@ -527,8 +555,23 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                                                                       : ErrorCode::Overflow);
         }
 
-        // 타입 도구 이름은 클래스·struct 사이에서 대소문자 무시로 유일하다.
-        if (FindLocked(schema.id) != nullptr || FindToolNameLocked(schema.toolName) != nullptr) {
+        // 타입 도구 이름은 클래스·struct 사이에서 대소문자 무시로 유일하다. revision 등록은 같은
+        // ID의 현재 레코드를 대신하므로 그 레코드 자신과의 겹침은 보지 않는다(TR-D2).
+        if (replacing != nullptr) {
+            replaced = FindLocked(schema.id);
+            if (replacing->registry != domain_ || replaced == nullptr ||
+                replaced->generation != replacing->generation) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::StaleHandle);
+            }
+
+            if (replaced->kind != TypeKind::Class) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::Unsupported);
+            }
+        }
+
+        const Record* sameName = FindToolNameLocked(schema.toolName);
+        if ((replacing == nullptr && FindLocked(schema.id) != nullptr) ||
+            (sameName != nullptr && sameName != replaced)) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::AlreadyExists);
         }
 
@@ -1022,6 +1065,27 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     }
 
     platform::LockGuard lock(gate_);
+    if (replaced != nullptr) {
+        // 옛 revision을 색인에서 떼고(같은 잠금 안에서 새 레코드를 넣는다 — ID·도구 이름이 비거나
+        // 둘이 되는 순간이 없다) retired로 둔다. 레코드 목록에는 남는다(TR-D1·TR-D4).
+        if (!byId_.Erase(replaced->schema.id)) {
+            platform::Fatal("TypeRegistry id index lost a record");
+        }
+
+        idErased_ = true;
+        const Span<const char> oldName = replaced->schema.toolName;
+        if (oldName.Size() != 0) {
+            if (!byToolName_.Erase(StringView(oldName.Data(), oldName.Size()))) {
+                platform::Fatal("TypeRegistry tool name index lost a record");
+            }
+
+            toolNameErased_ = true;
+        }
+
+        replaced->retired = true;
+        record->revision = replaced->revision + 1;
+    }
+
     PublishLocked(record, growth);
     if (base) {
         ++base->dependents;

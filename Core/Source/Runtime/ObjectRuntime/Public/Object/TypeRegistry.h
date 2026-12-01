@@ -19,9 +19,15 @@ struct TypeRegistrationToken {
     TypeId type = {};
 };
 
+// registeredTypes·leases는 현재 revision 레코드만 센다. retiredTypes·retiredLeases는 옛 revision
+// 레코드(Docs/Design/TypeRevision.ko.md TR-D4)와 그 lease이고, boundToRetired는 base나 선언
+// subobject 타입이 옛 revision인 현재 클래스 수다(TR-D7 — 핫 리로드 묶음 뒤 0이어야 한다).
 struct TypeStats {
     uint32 registeredTypes = 0;
     uint32 leases = 0;
+    uint32 retiredTypes = 0;
+    uint32 retiredLeases = 0;
+    uint32 boundToRetired = 0;
 };
 
 // 등록된 타입 하나의 정체성과 스키마 버전이다(TypeRegistry::ListTypeVersions). enum은 스키마
@@ -70,6 +76,33 @@ public:
     // 않는다 — 강한 참조의 기대 타입처럼 쓰기·저장·복원 때 조회하므로 자기 자신·아직 등록되지 않은
     // 파생 클래스를 Base로 둘 수 있다(Docs/Design/ReflectionExtensions.ko.md 5.2절).
     Result<TypeRegistrationToken> Register(const TypeSchema&, RuntimeTypeOps) noexcept;
+
+    // 같은 TypeId 클래스의 새 revision을 등록한다(Docs/Design/TypeRevision.ko.md TR-D2 — Sparks
+    // 핫 리로드). current는 그 ID의 현재 revision token이고, schema는 같은 ID이며 Register의 모든
+    // 검사를 거친다(base·필드·함수·subobject·구현 표·도구 이름이 달라도 된다 — 도구 이름 충돌은 옛
+    // revision 자신을 빼고 본다). 성공하면 색인(ID·도구 이름)이 새 레코드를 가리키고 옛 레코드는
+    // retired가 된다: 조회(Acquire·FindFunction·base 해석)는 새 revision만 보고, 옛 lease는 schema·
+    // ops·기본값을 계속 쓰며, 옛 token은 무효다(Unregister는 StaleHandle). 옛 레코드는 lease·의존이
+    // 0이 되면 CollectRetired가 해제한다(이 호출도 끝에 회수한다). 새 객체는 현재 revision으로만
+    // 만든다(생성은 TypeId로 현재 revision을 얻는다).
+    //
+    // 오류: 소유 스레드 WrongThread, current가 이 Registry의 그 ID 현재 revision token이 아님
+    // StaleHandle(schema.id와 다르면 InvalidArgument), 클래스가 아닌 레코드 Unsupported, 그 밖은
+    // Register와 같다.
+    //
+    // 사용 예(핫 리로드가 스크립트 클래스를 다시 등록한다):
+    //   auto next = types.RegisterRevision(token, newSchema, Move(newOps));
+    //   if (next) { token = next.Value(); }
+    Result<TypeRegistrationToken> RegisterRevision(TypeRegistrationToken current,
+                                                   const TypeSchema& schema,
+                                                   RuntimeTypeOps ops) noexcept;
+
+    // lease와 의존이 모두 반환된 옛 revision 레코드를 해제하고 그 수를 돌려준다(TR-D4 — 해제가
+    // 다른 옛 레코드의 의존을 0으로 만들면 이어서 해제한다). lease는 어느 스레드에서나 반환되므로
+    // 해제는 소유 스레드의 이 호출이 결정적으로 한다. RegisterRevision·Unregister도 끝에 부른다.
+    //
+    // 오류: 소유 스레드 WrongThread, 등록·해제 진행 중 Busy.
+    Result<usize> CollectRetired() noexcept;
 
     // 리플렉션 enum을 등록한다(생성 코드는 GeneratedType<E>::Register). 입력 버퍼는 호출 동안
     // 유효해야 하며 이름·열거자 바이트를 깊게 복사한다. 실패하면 기존 등록 상태를 유지하고 ops의
@@ -267,6 +300,10 @@ private:
     using NativeIndex = HashMap<NativeIndexKey, Record*, NativeIndexKeyHash>;
     using ToolNameIndex = HashMap<StringView, Record*, ToolNameHash, ToolNameEqual>;
 
+    // Register·RegisterRevision의 본문이다(replacing이 있으면 그 현재 revision을 대신한다 — TR-D2).
+    Result<TypeRegistrationToken> RegisterClass(const TypeSchema&, RuntimeTypeOps,
+                                                const TypeRegistrationToken* replacing) noexcept;
+
     // 잠금 보유: 레코드 하나에 lease를 더해 돌려준다(계수 포화는 Overflow).
     Result<TypeLease> LeaseLocked(Record*) noexcept;
     // 잠금 보유: FindFunction·FindFunctionByName의 본문이다(match가 참인 첫 함수 — 정의는
@@ -288,6 +325,8 @@ private:
     void PublishLocked(Record* record, IndexGrowth&) noexcept;
     Result<TypeLease> Clone(void*) noexcept;
     void Release(void*) noexcept;
+    // TypeLease::IsCurrent의 본문이다(retired 표지는 잠금 안에서 바뀐다).
+    bool IsCurrentRecord(const void*) const noexcept;
     void DestroyRecord(Record*) noexcept;
     // gate_를 쥔 채 부른다. fields의 대상 형식(FieldTargetType — 배열이면 원소)이 Enum·Struct인
     // 필드가 가리키는 레코드를 찾아 종류·native 키(thunkType)·의존 계수 여유를 확인하고, targets가

@@ -44,4 +44,11 @@
 | TR1 revision 등록·retire | TR-D1–TR-D4·TR-D6–TR-D10 | 없음 |
 | TR1b GC 타입 키 | TR-D13 | 없음 |
 | TR2 instance 교체 | TR-D5 | TR1 |
-| TR3 host 연결 | EI2(스크립트 클래스 등록 — SE-O3와 함께)·EI6(reload 경계 적용 — GC cycle 완료 뒤 교체, 끝에 `CollectRetired`, Stats 단언) | TR2·SE-O3 |
+| TR3 host 연결 | EI2(스크립트 클래스 등록 — SE-O3와 함께)·EI6(reload 경계 적용 — GC cycle 완료 뒤 교체, 끝에 `CollectRetired`, Stats 단언, `ModuleRegistration`의 되돌리기 기록은 revision token으로 갱신해야 한다 — 옛 token은 StaleHandle) | TR2·SE-O3 |
+
+## 5. 구현(TR1)
+
+- **TypeRegistry:** `Record::revision`·`retired`(`TypeRegistryInternal.h`), `RegisterRevision`(`Register`와 본문 `RegisterClass`를 함께 쓴다 — 잠금 안에서 현재 token·종류 확인, 도구 이름 겹침은 옛 revision 자신을 뺀다, 게시와 같은 잠금 안에서 옛 ID·도구 이름 색인 삭제·retired·revision + 1), `CollectRetired`(소유 스레드 — retired·lease 0·의존 0을 목록에서 떼고 잠금 밖에서 해제, 의존 사슬은 다음 바퀴가 이어 해제, `RegisterRevision`·`Unregister`가 끝에 부른다), `Stats`(현재·retired·retired lease·`boundToRetired`)·`ListTypeVersions`가 retired를 거른다, `TypeLease::Revision`·`IsCurrent`(잠금 — 다른 스레드에서는 돌려받은 직후 달라질 수 있다).
+- **GC 타입 표(TR-D13):** `AcquireGcType` 키를 trace 함수 주소로 하고 일치 조건에 참조 위치 함수·병렬 trace 안전·잎을 더한다(옛 "같은 주소 재채움" 경로는 없앴다). 타입 레코드의 첫 객체가 공유 항목의 참조 위치 표를 다시 정한다(`PrepareReferenceLayout`의 `firstForRecord` — C++ 모듈을 다시 올려 같은 주소에 다른 배치의 코드가 놓여도 옛 표를 쓰지 않는다). `ObjectStats::gcTypes`.
+- **시험:** `TypeRevisionTests.cpp`(등록·retire·회수, 거부, 의존 사슬과 `boundToRetired`, revision 1000회 뒤 색인·대소문자 도구 이름, reload 8회 뒤 GC 타입 1).
+- **시험하지 않은 것:** 다른 스레드에서 lease 반환 뒤 소유 스레드 회수(회수가 반환 경로에 없다는 것은 코드 구조가 보장 — Release는 계수만 내린다), `CollectRetired` Busy(콜백 안 재진입 — Unregister와 같은 `mutating_` 경로).

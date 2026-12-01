@@ -657,6 +657,23 @@ bool TypeLease::RecordObjectOffset(usize offset) const noexcept {
     return expected == offset;
 }
 
+uint32 TypeLease::Revision() const noexcept {
+    if (!record_) {
+        platform::Fatal("TypeLease::Revision called on empty lease");
+    }
+
+    // revision 번호는 등록 뒤 바뀌지 않는다.
+    return static_cast<TypeRegistry::Record*>(record_)->revision;
+}
+
+bool TypeLease::IsCurrent() const noexcept {
+    if (!record_) {
+        platform::Fatal("TypeLease::IsCurrent called on empty lease");
+    }
+
+    return owner_->IsCurrentRecord(record_);
+}
+
 bool TypeLease::IsA(TypeId expected) const noexcept {
     if (!record_) {
         platform::Fatal("TypeLease::IsA called on empty lease");

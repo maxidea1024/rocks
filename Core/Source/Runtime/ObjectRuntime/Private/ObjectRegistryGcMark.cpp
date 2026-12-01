@@ -232,8 +232,20 @@ void ObjectRegistry::PrefetchArrays(uint32 index) const noexcept {
     }
 }
 
-void ObjectRegistry::PrepareReferenceLayout(uint16 index, const Object& object) noexcept {
+void ObjectRegistry::PrepareReferenceLayout(uint16 index, const Object& object,
+                                            bool firstForRecord) noexcept {
     GcType& type = gcTypes_[index];
+    // 항목은 같은 코드(trace·참조 위치 함수)의 타입·revision이 공유한다(Docs/Design/
+    // TypeRevision.ko.md TR-D13). 타입 레코드의 첫 객체는 표를 다시 정한다 — 같은 코드면 같은 표가
+    // 나오고, C++ 모듈을 다시 올려 같은 주소에 다른 배치의 코드가 놓였으면 옛 표를 쓰지 않는다.
+    if (firstForRecord && type.layout != GcType::Layout::Unknown) {
+        ReleaseRegistryMemory(allocator_, type.slots);
+        type.slots = nullptr;
+        type.slotCount = 0;
+        type.hasArray = false;
+        type.layout = GcType::Layout::Unknown;
+    }
+
     if (type.layout != GcType::Layout::Unknown) {
         return;
     }
