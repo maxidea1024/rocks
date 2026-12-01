@@ -11,9 +11,10 @@ StyleSet::StyleSet(Allocator& allocator) noexcept
       comboButtons_(allocator), comboBoxes_(allocator), dockTabs_(allocator),
       editableTexts_(allocator), editableTextBoxes_(allocator), menuBars_(allocator),
       menus_(allocator), progressBars_(allocator), scrollBars_(allocator), sliders_(allocator),
-      spinBoxes_(allocator), colorPickers_(allocator), tableRows_(allocator), texts_(allocator),
-      toolTips_(allocator), windows_(allocator), brushes_(allocator), colors_(allocator),
-      floats_(allocator), margins_(allocator) {
+      spinBoxes_(allocator), colorPickers_(allocator), headerRows_(allocator),
+      splitters_(allocator), tableRows_(allocator), texts_(allocator), toolTips_(allocator),
+      windows_(allocator), brushes_(allocator), colors_(allocator), floats_(allocator),
+      margins_(allocator) {
 }
 
 template <typename T>
@@ -143,6 +144,22 @@ Result<void> StyleSet::SetValue(StringView name, const ColorPickerStyle& value) 
 const ColorPickerStyle* StyleSet::FindValue(StringView name,
                                             const ColorPickerStyle*) const noexcept {
     return Lookup(colorPickers_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const HeaderRowStyle& value) noexcept {
+    return Store(headerRows_, name, value);
+}
+
+const HeaderRowStyle* StyleSet::FindValue(StringView name, const HeaderRowStyle*) const noexcept {
+    return Lookup(headerRows_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const SplitterStyle& value) noexcept {
+    return Store(splitters_, name, value);
+}
+
+const SplitterStyle* StyleSet::FindValue(StringView name, const SplitterStyle*) const noexcept {
+    return Lookup(splitters_, name);
 }
 
 Result<void> StyleSet::SetValue(StringView name, const TableRowStyle& value) noexcept {
@@ -366,6 +383,20 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
 
     if (added) {
         added = styles.Set<TableRowStyle>("ComboBox.Row", DefaultComboBoxRowStyle());
+    }
+
+    // 분할 막대(UE "Splitter"·"SplitterPanel" — 26.4절).
+    if (added) {
+        added = styles.Set<SplitterStyle>("Splitter", DefaultSplitterStyle());
+    }
+
+    if (added) {
+        added = styles.Set<SplitterStyle>("SplitterPanel", DefaultSplitterPanelStyle());
+    }
+
+    // 열 머리(UE "TableView.Header" — 26.5절).
+    if (added) {
+        added = styles.Set<HeaderRowStyle>("TableView.Header", DefaultHeaderRowStyle());
     }
 
     if (added) {

@@ -7,11 +7,13 @@
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
+#include <UiCore/Styles/HeaderRowStyle.h>
 #include <UiCore/Styles/MenuBarStyle.h>
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiCore/Styles/ProgressBarStyle.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/SliderStyle.h>
+#include <UiCore/Styles/SplitterStyle.h>
 #include <UiCore/Styles/TableRowStyle.h>
 #include <UiCore/Styles/TextStyle.h>
 #include <UiCore/Styles/ToolTipStyle.h>
@@ -106,6 +108,17 @@ ROCKS_UICORE_API const ProgressBarStyle& DefaultProgressBarStyle() noexcept;
 // 기본 스크롤 막대 스타일이다(UE "Scrollbar" — 186–195행: 손잡이 RB(Hover, 4), 올림·끌기 RB(Hover2,
 // 4), 트랙 없음, 두께 8).
 ROCKS_UICORE_API const ScrollBarStyle& DefaultScrollBarStyle() noexcept;
+// 분할 막대 손잡이다(UE "Splitter" — 보통 Background·올림 Secondary, 두께 5 — 26.4절).
+ROCKS_UICORE_API const SplitterStyle& DefaultSplitterStyle() noexcept;
+// 열 머리다(UE "TableView.Header" 2284–2293행 — 바탕 Recessed, 열 Header·올림 Dropdown, 경계 1
+// Recessed, 아래 구분선 2 Recessed, 정렬 화살표 12 — 26.5절).
+ROCKS_UICORE_API const HeaderRowStyle& DefaultHeaderRowStyle() noexcept;
+// 열 경계 판정 두께다(경계 1보다 넓게 — 끌기 쉬움, UE 분할 막대 기본 판정 5).
+inline constexpr float HeaderColumnHitSize = 5.0f;
+inline constexpr float HeaderColumnBoundarySize = 1.0f;
+// 패널 사이 분할 막대다(UE "SplitterPanel" — 보통 Panel·올림 (96, 96, 96)).
+inline constexpr uint8 SplitterPanelHighlightByte = 96;
+ROCKS_UICORE_API const SplitterStyle& DefaultSplitterPanelStyle() noexcept;
 
 // 콤보 버튼 여백이다(UE ComboButtonMargin (8, 1, 8, 1)·PressedComboButtonMargin (8, 2, 8, 0) —
 // CoreStyle.cpp 58–59행)와 펼침 목록 행 여백(UE "ComboBox" (8, 3)·"SimpleComboBox" (8, 2) —

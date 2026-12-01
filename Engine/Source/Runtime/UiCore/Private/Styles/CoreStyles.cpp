@@ -464,6 +464,40 @@ const EditableTextBoxStyle& DefaultEditableTextBoxStyle() noexcept {
     return style;
 }
 
+const SplitterStyle& DefaultSplitterStyle() noexcept {
+    // UE StarshipCoreStyle 651–654행.
+    static const SplitterStyle style{StyleBrush::Color(ThemeSlot::Background),
+                                     StyleBrush::Color(ThemeSlot::Secondary)};
+    return style;
+}
+
+const HeaderRowStyle& DefaultHeaderRowStyle() noexcept {
+    static const HeaderRowStyle style = [] {
+        HeaderRowStyle header;
+        header.background = StyleBrush::Color(ThemeSlot::Recessed);
+        header.column = StyleBrush::Color(ThemeSlot::Header);
+        header.columnHovered = StyleBrush::Color(ThemeSlot::Dropdown);
+        header.sortAscending = icons::SortUp;
+        header.sortDescending = icons::SortDown;
+        header.splitter = {StyleBrush::Color(ThemeSlot::Recessed),
+                           StyleBrush::Color(ThemeSlot::Recessed), HeaderColumnBoundarySize,
+                           HeaderColumnHitSize};
+        header.separator = StyleBrush::Color(ThemeSlot::Recessed);
+        header.foreground = ColorRef::FromTheme(ThemeSlot::Foreground);
+        return header;
+    }();
+    return style;
+}
+
+const SplitterStyle& DefaultSplitterPanelStyle() noexcept {
+    // UE StarshipCoreStyle 655–658행 — 올림은 FColor(96, 96, 96)(sRGB 바이트).
+    static const SplitterStyle style{
+        StyleBrush::Color(ThemeSlot::Panel),
+        StyleBrush::Color(LinearColor::FromSRGB(Color(
+            SplitterPanelHighlightByte, SplitterPanelHighlightByte, SplitterPanelHighlightByte)))};
+    return style;
+}
+
 const ScrollBarStyle& DefaultScrollBarStyle() noexcept {
     static const ScrollBarStyle style{
         StyleBrush::None(), StyleBrush::RoundedBox(ThemeSlot::Hover, ButtonCornerRadius),
