@@ -181,6 +181,33 @@ struct StageRegistration {
     bool ok = false;
 };
 
+// 빈 엔진 필수 목록이다(Docs/Design/AssetSystem 10.4절 — EngineContent.json은 필수 파일).
+constexpr StringView NoRequiredAssets = "{\"requiredAssets\": []}\n";
+
+// 임시 엔진 디렉터리 fixture를 채운다: 저장소의 Windows 프로필 사본과 빈 EngineContent.json(문맥
+// 엔진 디렉터리 재정의 — 실제 저장소 Engine/Saved·Content를 건드리지 않는다).
+bool PrepareEngine(Allocator& allocator, CommandScene& engine) noexcept {
+    char source[1024] = {};
+    auto found = FindEngineDirectory(Span<char>(source));
+    if (!found) {
+        return false;
+    }
+
+    StringBuilder<1100> profilePath(allocator);
+    Array<uint8> profileBytes(allocator);
+    bool existed = false;
+    return profilePath.TryAppendFormat("{}/Config/TargetProfiles/Windows.json",
+                                       StringView(source, found.Value())) &&
+           ReadWholeFile(platform::PhysicalFileSystem(), profilePath.View(), 1024 * 1024,
+                         profileBytes, existed) &&
+           existed && engine.MakeDirectory("Config") &&
+           engine.MakeDirectory("Config/TargetProfiles") &&
+           engine.WriteFile("Config/TargetProfiles/Windows.json",
+                            StringView(reinterpret_cast<const char*>(profileBytes.Data()),
+                                       profileBytes.Size())) &&
+           engine.WriteFile("Config/EngineContent.json", NoRequiredAssets);
+}
+
 // 쿠킹할 프로젝트다: Rock(Hard 참조 → Rock_extra)과 Rock_extra, 쿠킹 규칙(전부).
 struct CookScene {
     CookScene(Allocator& allocator, const char* tag) noexcept
@@ -379,22 +406,7 @@ TEST(AssetCookCommand_EngineCook) {
     CookScene cook(env.allocator, "cook-command-engine");
     REQUIRE(cook.ready);
     CommandScene engine("cook-command-engine-dir");
-    REQUIRE(engine.ready);
-    char source[1024] = {};
-    auto found = FindEngineDirectory(Span<char>(source));
-    REQUIRE(found);
-    StringBuilder<1100> profilePath(env.allocator);
-    REQUIRE(profilePath.TryAppendFormat("{}/Config/TargetProfiles/Windows.json",
-                                        StringView(source, found.Value())));
-    Array<uint8> profileBytes(env.allocator);
-    bool existed = false;
-    REQUIRE(ReadWholeFile(platform::PhysicalFileSystem(), profilePath.View(), 1024 * 1024,
-                          profileBytes, existed) &&
-            existed);
-    REQUIRE(engine.MakeDirectory("Config") && engine.MakeDirectory("Config/TargetProfiles") &&
-            engine.WriteFile("Config/TargetProfiles/Windows.json",
-                             StringView(reinterpret_cast<const char*>(profileBytes.Data()),
-                                        profileBytes.Size())));
+    REQUIRE(engine.ready && PrepareEngine(env.allocator, engine));
     cook.run.context.engineDirectory = engine.root.Root();
     const StringView args[] = {"--engine", "--profile=Windows"};
     CHECK(cook.run.Cook(args) == 0);
@@ -418,6 +430,192 @@ TEST(AssetCookCommand_EngineCook) {
     const StringView json[] = {"--engine", "--profile=Windows", "--json"};
     CHECK(cook.run.Cook(json) == 0);
     CHECK(cook.run.Out("\"ShaderLibrary\"") && cook.run.Out("\"name\": \"Engine\""));
+}
+
+namespace {
+
+// 쿠킹한 Windows 매니페스트를 읽는다(정의는 아래).
+Result<CookedManifest> ReadCooked(Allocator& allocator, CookScene& cook) noexcept;
+
+// 엔진 필수 에셋 장면이다: 쿠킹 장면에 문맥 엔진 디렉터리(fixture)를 붙이고
+// `/Engine/Materials/Rock` (Hard → `/Engine/Materials/Rock_extra`)을 임포트한 뒤 그
+// AssetId(asset-list)를 잡는다.
+struct RequiredScene {
+    RequiredScene(AssetEnv& env, const char* tag, const char* engineTag) noexcept
+        : cook(env.allocator, tag), engine(engineTag), id(env.allocator), json(env.allocator) {
+        StringBuilder<512> source(env.allocator);
+        ready = cook.ready && engine.ready && PrepareEngine(env.allocator, engine) &&
+                engine.WriteFile("Rock.trock", "value=5\noutputs=extra\nreference=extra") &&
+                source.TryAppendFormat("{}/Rock.trock", engine.root.Root());
+        if (!ready) {
+            return;
+        }
+
+        cook.run.context.engineDirectory = engine.root.Root();
+        const StringView importArgs[] = {"/Engine/Materials/Rock", source.View(),
+                                         cook.project.View()};
+        const StringView listArgs[] = {"--mount=Engine", cook.project.View()};
+        ready = cook.run.Import(importArgs) == 0 &&
+                engine.Exists("Content/Materials/Rock.rasset") &&
+                cook.run.Call(&RunAssetListCommand, listArgs) == 0;
+        // 줄: `/Engine/Materials/Rock <AssetId> <타입 id>`.
+        const StringView out = cook.run.captured.out.View();
+        constexpr StringView Prefix = "/Engine/Materials/Rock ";
+        for (usize at = 0; ready && at + Prefix.ByteCount() <= out.ByteCount(); ++at) {
+            if ((at == 0 || out.Data()[at - 1] == '\n') &&
+                out.SliceBytes(at, out.ByteCount() - at).StartsWith(Prefix)) {
+                usize end = at + Prefix.ByteCount();
+                while (end < out.ByteCount() && out.Data()[end] != ' ') {
+                    ++end;
+                }
+
+                ready = static_cast<bool>(id.TryAssign(
+                    out.SliceBytes(at + Prefix.ByteCount(), end - at - Prefix.ByteCount())));
+                break;
+            }
+        }
+
+        ready = ready && !id.IsEmpty() && Require("/Engine/Materials/Rock", id.View(), "TestAsset");
+    }
+
+    // EngineContent.json을 항목 하나로 쓴다.
+    bool Require(StringView path, StringView assetId, StringView type) noexcept {
+        auto text = TryFormat(json.GetAllocator(),
+                              "{{\"requiredAssets\": [{{\"path\": \"{}\", \"id\": \"{}\", "
+                              "\"type\": \"{}\"}}]}}\n",
+                              path, assetId, type);
+        if (!text) {
+            return false;
+        }
+
+        json = Move(text.Value());
+        return engine.WriteFile("Config/EngineContent.json", json.View());
+    }
+
+    CookScene cook;
+    CommandScene engine;
+    String id;
+    String json;
+    bool ready = false;
+};
+
+} // namespace
+
+// 엔진 필수 에셋(10.4절 결정 2·4·5): 프로젝트 전체 쿠킹은 필수 에셋과 그 Hard 폐포를 더하고(targets
+// 4 — 경로 힌트 `/Engine/...`), `/Game/` NeverCook은 `/Engine`을 걸지 않는다(targets 2). 부분
+// 쿠킹에서도 필수 에셋이 남는다. 엔진 전용 쿠킹(`--engine`)은 엔진 쿠킹 루트에 필수 에셋을 담고
+// `asset-load-cooked --engine`이 그 고정 id를 연다(런타임 lease 길). 필수 에셋을 NeverCook으로 걸면
+// 오류 NeverCookReferenced다. 엔진 콘텐츠 설정이 바뀌면 부분 쿠킹은 IncompatibleCook이다.
+TEST(AssetCookCommand_EngineRequiredAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RequiredScene scene(env, "cook-required", "cook-required-engine");
+    REQUIRE(scene.ready);
+    CookScene& cook = scene.cook;
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.Out("asset-cook: Windows published targets 4 cooked 4 "));
+    auto manifest = ReadCooked(env.allocator, cook);
+    REQUIRE(manifest);
+    bool engineEntry = false;
+    for (const CookedManifestEntry& entry : manifest.Value().entries) {
+        engineEntry = engineEntry || entry.pathHint.View() == "/Engine/Materials/Rock";
+    }
+
+    CHECK(engineEntry);
+    CHECK(cook.Cook({"/Game/Rock"}) == 0);
+    CHECK(cook.run.Out("published targets 4 ") && cook.run.Out(" partial\n"));
+
+    // `/Game/` NeverCook은 엔진 필수 에셋을 막지 않는다.
+    REQUIRE(cook.Settings("{\"neverCook\": [\"/Game/\"]}"));
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.Out("published targets 2 "));
+
+    // 필수 에셋을 NeverCook으로 걸면 오류다(게시하지 않음).
+    REQUIRE(cook.Settings("{\"neverCook\": [\"/Engine/Materials/\"]}"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("NeverCookReferenced: ") && cook.run.Error(": error"));
+    REQUIRE(cook.Settings(AlwaysAll));
+
+    // 엔진 전용 쿠킹과 고정 id 로드.
+    const StringView engineArgs[] = {"--engine", "--profile=Windows"};
+    CHECK(cook.run.Cook(engineArgs) == 0);
+    CHECK(cook.run.Out("asset-cook: Windows published targets 2 ") &&
+          scene.engine.Exists("Saved/Cooked/Windows/CookedManifest.rman"));
+    const StringView loadArgs[] = {"--engine", "--profile=Windows", scene.id.View()};
+    CHECK(cook.run.Call(&RunAssetLoadCookedCommand, loadArgs) == 0);
+    CHECK(cook.run.Out(" (/Engine/Materials/Rock) packages 2\n"));
+    const StringView both[] = {"--engine", cook.project.View(), "--profile=Windows",
+                               scene.id.View()};
+    CHECK(cook.run.Call(&RunAssetLoadCookedCommand, both) == 2);
+
+    // 엔진 콘텐츠 설정이 바뀌면 부분 쿠킹은 병합할 수 없다.
+    CHECK(cook.Cook() == 0);
+    REQUIRE(scene.engine.WriteFile("Config/EngineContent.json", NoRequiredAssets));
+    CHECK(cook.Cook({"/Game/Rock"}) == 1);
+    CHECK(cook.run.Error("IncompatibleCook: "));
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.Out("published targets 2 "));
+}
+
+// 엔진 필수 에셋 거부(10.4절 결정 1·3): EngineContent.json이 없으면 설정 오류(NotFound), 항목 칸
+// 위반은 `invalid requiredAssets[<n>].<칸>`, 검사 실패(없는 경로·다른 id·다른 타입)는 오류 진단으로
+// 게시하지 않는다.
+TEST(AssetCookCommand_EngineContentRejects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RequiredScene scene(env, "cook-required-rejects", "cook-required-rejects-engine");
+    REQUIRE(scene.ready);
+    CookScene& cook = scene.cook;
+    REQUIRE(scene.engine.RemoveFile("Config/EngineContent.json"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("InvalidSetting: ") &&
+          cook.run.Error("Config/EngineContent.json: the file does not exist (NotFound)"));
+
+    struct Bad {
+        StringView path;
+        StringView id;
+        StringView type;
+        StringView expected;
+    };
+    const Bad bad[] = {
+        {"/Game/Rock", scene.id.View(), "TestAsset", "invalid requiredAssets[0].path"},
+        {"Engine/Rock", scene.id.View(), "TestAsset", "invalid requiredAssets[0].path"},
+        {"/Engine/Materials/Rock", "nope", "TestAsset", "invalid requiredAssets[0].id"},
+        {"/Engine/Materials/Rock", scene.id.View(), "Nope", "invalid requiredAssets[0].type"},
+    };
+    for (const Bad& item : bad) {
+        REQUIRE(scene.Require(item.path, item.id, item.type));
+        CHECK(cook.Cook() == 1);
+        CHECK(cook.run.Error(item.expected));
+    }
+
+    REQUIRE(scene.engine.WriteFile(
+        "Config/EngineContent.json",
+        "{\"requiredAssets\": [{\"path\": \"/Engine/A\", \"id\": "
+        "\"00000000-0000-0000-0000-000000000001\", \"type\": \"TestAsset\"}, {\"path\": "
+        "\"/engine/a\", \"id\": \"00000000-0000-0000-0000-000000000002\", \"type\": "
+        "\"TestAsset\"}]}"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("invalid requiredAssets[1].path"));
+    REQUIRE(scene.engine.WriteFile(
+        "Config/EngineContent.json",
+        "{\"requiredAssets\": [{\"path\": \"/Engine/A\", \"id\": "
+        "\"00000000-0000-0000-0000-000000000001\", \"type\": \"TestAsset\"}, {\"path\": "
+        "\"/Engine/B\", \"id\": \"00000000-0000-0000-0000-000000000001\", \"type\": "
+        "\"TestAsset\"}]}"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("invalid requiredAssets[1].id"));
+
+    const auto fails = [&](StringView path, StringView assetId, StringView type,
+                           StringView code) noexcept {
+        return scene.Require(path, assetId, type) && cook.Cook() == 1 && cook.run.Error(code) &&
+               cook.run.Out("not published");
+    };
+    CHECK(fails("/Engine/Materials/Nope", scene.id.View(), "TestAsset", "MissingDependency: "));
+    CHECK(fails("/Engine/Materials/Rock", "00000000-0000-0000-0000-0000000000aa", "TestAsset",
+                "MissingDependency: "));
+    CHECK(cook.run.Error("(related /Engine/Materials/Rock)"));
+    CHECK(fails("/Engine/Materials/Rock", scene.id.View(), "BaseGameAsset", "TypeMismatch: "));
 }
 
 // 쿠킹 함수 오류: 쿠킹 루트의 Packages 자리가 파일이면 게시가 실패한다(실패 줄 1 — 보고서 없음).

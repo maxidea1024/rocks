@@ -64,10 +64,40 @@ struct CookSettings {
     ROCKS_PROPERTY() bool cookDevelopmentShaders = false;
 };
 
+// 엔진 필수 에셋 하나다(Docs/Design/AssetSystem 10.4절 결정 1 — 엔진 코드가 고정 AssetId로 쥐는
+// `/Engine` 에셋). path는 `/Engine/...` 논리 경로, id는 AssetId 텍스트(`{8-4-4-4-12}`), type은 대표
+// 에셋 클래스의 도구 이름(그 타입 또는 파생)이다.
+ROCKS_STRUCT()
+struct EngineRequiredAsset {
+    ROCKS_GENERATED_BODY()
+
+    explicit EngineRequiredAsset(Allocator& allocator) noexcept
+        : path(allocator), id(allocator), type(allocator) {
+    }
+
+    ROCKS_PROPERTY() String path;
+    ROCKS_PROPERTY() String id;
+    ROCKS_PROPERTY() String type;
+};
+
+// 엔진 콘텐츠 설정(`Engine/Config/EngineContent.json` — 10.4절 결정 1)이다. 엔진이 정하고
+// 프로젝트가 덮지 않는다. requiredAssets는 모든 쿠킹(프로젝트·엔진 전용)의 뿌리다.
+ROCKS_STRUCT()
+struct EngineContentSettings {
+    ROCKS_GENERATED_BODY()
+
+    explicit EngineContentSettings(Allocator& allocator) noexcept : requiredAssets(allocator) {
+    }
+
+    ROCKS_PROPERTY() Array<EngineRequiredAsset> requiredAssets;
+};
+
 // 설정 파일 크기 상한이다(TargetProfiles 설정 JSON 층과 같다).
 inline constexpr usize CookConfigMaxFileBytes = ConfigJsonMaxFileBytes;
 // 프로젝트 설정 디렉터리 안의 쿠킹 규칙 파일이다.
 inline constexpr StringView CookSettingsFile = "CookSettings.json";
+// 엔진 설정 디렉터리 안의 엔진 콘텐츠 설정 파일이다(10.4절 — 필수).
+inline constexpr StringView EngineContentFile = "EngineContent.json";
 
 // 설정을 읽는 문맥이다. 모두 빌림이고 호출 동안 살아 있어야 한다. registry·access·types는 설정
 // struct의 리플렉션 타입이 등록된 곳이다(쿠커는 에디터 Registry를 쓴다).
@@ -87,7 +117,15 @@ enum class CookConfigFile : uint8 {
     None,
     EngineProfile,
     ProjectProfile,
-    CookSettings
+    CookSettings,
+    EngineContent
+};
+
+// EngineRequiredAsset의 칸 번호다(CookConfigFailure::item — RequiredAsset 거부).
+enum class EngineRequiredAssetField : uint8 {
+    Path = 0,
+    Id = 1,
+    Type = 2
 };
 
 // 실패한 칸이다.
@@ -113,7 +151,9 @@ enum class CookConfigField : uint8 {
     ShaderFormats,
     // 오디오 쿠킹 칸(Docs/Design/AudioSystem 3.39.1절 — TargetProfileField와 같은 뜻, index = 칸
     // 번호).
-    AudioCook
+    AudioCook,
+    // 엔진 필수 에셋(10.4절 — index = 항목 순번, item = EngineRequiredAssetField).
+    RequiredAsset
 };
 
 // TargetProfiles 실패 칸·파일의 대응이다(같은 이름 값 1:1 — 10.3.1절).
@@ -128,7 +168,8 @@ struct CookConfigFailure {
     CookConfigField field = CookConfigField::None;
     // 배열 칸의 원소 순번이다(그 밖은 0).
     uint32 index = 0;
-    // PrimaryAssetDirectory의 디렉터리 순번이다(그 밖은 0).
+    // PrimaryAssetDirectory의 디렉터리 순번, RequiredAsset의 칸(EngineRequiredAssetField)이다(그
+    // 밖은 0).
     uint32 item = 0;
     // Json일 때 문법 오류 위치(1부터)다.
     uint32 line = 0;
@@ -156,6 +197,29 @@ ROCKS_ASSETCOOKER_API Result<Sha256Digest> HashTargetProfile(const CookConfigCon
                                                              const TargetProfile& profile) noexcept;
 ROCKS_ASSETCOOKER_API Result<Sha256Digest> HashCookSettings(const CookConfigContext& context,
                                                             const CookSettings& settings) noexcept;
+
+// 엔진 콘텐츠 설정을 읽는다(`<engineConfigDirectory>/EngineContent.json` — 10.4절 결정 1). 파일은
+// 필수다: 없으면 NotFound(failure: code InvalidSetting, file EngineContent, field None — 조용히 빈
+// 목록으로 대체하지 않는다). 거부(InvalidSetting): JSON 문법·대입 진단(CookSettings와 같다),
+// RequiredAsset(index = 항목, item = 칸): path가 `/Engine` 논리 경로가 아님, id 문법·null id, 같은
+// 경로 키·같은 id의 뒤 항목, type이 등록된 Asset 파생 클래스 도구 이름이 아님. 그 밖 오류는
+// ReadCookSettings와 같다.
+//
+// 사용 예:
+//   EngineContentSettings content(allocator);
+//   if (auto read = ReadEngineContentSettings(context, content, diagnostics, &failure); !read) {
+//       /* failure.file == CookConfigFile::EngineContent */
+//   }
+ROCKS_ASSETCOOKER_API Result<void>
+ReadEngineContentSettings(const CookConfigContext& context, EngineContentSettings& out,
+                          reflection_text::TextDiagnostics& diagnostics,
+                          CookConfigFailure* failure) noexcept;
+
+// 엔진 콘텐츠 설정 SHA-256이다(매니페스트 헤더 engineContentSettings·부분 쿠킹 병합 조건 —
+// HashCookSettings와 같은 규칙). 오류: 타입 미등록 NotFound, 할당 실패.
+ROCKS_ASSETCOOKER_API Result<Sha256Digest>
+HashEngineContentSettings(const CookConfigContext& context,
+                          const EngineContentSettings& settings) noexcept;
 
 // 경로 항목 하나의 형식이다(alwaysCook·neverCook·PrimaryAsset 디렉터리).
 enum class CookPathKind : uint8 {

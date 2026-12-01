@@ -28,7 +28,8 @@ inline constexpr uint8 CookedManifestMagic[4] = {'R', 'M', 'A', 'N'};
 
 // 이 reader·writer가 쓰는 형식 버전이다(다른 값은 UnsupportedVersion).
 // 3: 항목의 sidecar 크기·SHA-256(AS 20.1 5 — 스트리밍 bulk).
-inline constexpr uint32 CookedManifestFormatVersion = 3;
+// 4: 헤더의 엔진 콘텐츠 설정 SHA-256(AS 10.4절 — EngineContent.json).
+inline constexpr uint32 CookedManifestFormatVersion = 4;
 
 // 파일 byte 상한이다.
 inline constexpr uint64 CookedManifestMaxFileBytes = uint64{1} * 1024 * 1024 * 1024;
@@ -137,7 +138,9 @@ enum class CookedManifestField : uint32 {
     ArtifactCookKey,
     // v3 항목의 sidecar 크기·SHA-256(reader 잘림·0 규칙·패키지 대조 — AS 20.1 5)이다.
     SidecarBytes,
-    SidecarSha256
+    SidecarSha256,
+    // v4 헤더의 엔진 콘텐츠 설정 SHA-256(AS 10.4절)이다.
+    EngineContentSettings
 };
 
 // 헤더 칸 진단의 detail 값이다(항목 번호가 없다).
@@ -257,6 +260,8 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
     String profileId;
     Sha256Digest profileSettings{};
     Sha256Digest cookSettings{};
+    // 엔진 콘텐츠 설정(`Engine/Config/EngineContent.json`)의 SHA-256이다(AS 10.4절 결정 4).
+    Sha256Digest engineContentSettings{};
     uint32 cookerVersion = 0;
     // 진단용이다(병합·로드 판정에 쓰지 않는다 — AS 10절).
     EngineVersion cookedBy{};
@@ -331,7 +336,8 @@ ROCKS_ASSETRUNTIME_API Result<void>
 CheckCookedManifestProfile(const CookedManifest& manifest, StringView runtimeProfile,
                            AssetDiagnostic* failure = nullptr) noexcept;
 
-// 부분 쿠킹 병합 대조다: profileId·profileSettings·cookSettings·cookerVersion이 모두 같아야 하고,
+// 부분 쿠킹 병합 대조다: profileId·profileSettings·cookSettings·engineContentSettings·
+// cookerVersion이 모두 같아야 하고,
 // 아니면 IncompatibleCook / Unsupported(section = 처음 다른 칸)다.
 ROCKS_ASSETRUNTIME_API Result<void>
 CheckCookedManifestMerge(const CookedManifest& existing, const CookedManifest& incoming,

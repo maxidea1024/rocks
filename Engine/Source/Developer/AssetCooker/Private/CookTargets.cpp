@@ -2,11 +2,14 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
 #include <Object/TypeRegistry.h>
 
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogCookTargets{"AssetCooker"};
 
 bool AssetIdLess(AssetId left, AssetId right) noexcept {
     return GuidLess(left.value, right.value);
@@ -114,6 +117,15 @@ public:
 
         if (auto marked = MarkPrimaryAssets(); !marked) {
             return marked;
+        }
+
+        // 엔진 필수 에셋은 전체·부분 쿠킹 모두 먼저 뿌리다(10.4절 결정 2 — 부분 쿠킹에서도 기존
+        // 매니페스트에서 빠지지 않는다).
+        const Array<EngineRequiredAsset>& required = request_.engineContent->requiredAssets;
+        for (usize index = 0; index < required.Size(); ++index) {
+            if (auto added = AddRequired(required[index], static_cast<uint32>(index)); !added) {
+                return added;
+            }
         }
 
         const bool partial = !request_.paths.IsEmpty();
@@ -250,6 +262,98 @@ private:
                    [](const AssetIndexEntry* left, const AssetIndexEntry* right) noexcept {
                        return AssetIdLess(left->id, right->id);
                    });
+        return Result<void>::Success();
+    }
+
+    // 엔진 필수 에셋 하나를 검사하고 뿌리로 더한다(10.4절 결정 3). 실패는 모두 오류 진단(setting =
+    // 항목 순번)과 영어 Log Error 한 줄이다: 없음(마운트 없음 포함)·id 다름 MissingDependency(asset
+    // = 기대 id, related = 실제 id), 같은 경로 DuplicatePath, 같은 id DuplicateAssetId, 대표 타입이
+    // type의 파생이 아님 TypeMismatch, NeverCook·EditorOnly NeverCookReferenced(alwaysCook과 달리
+    // 오류다). 항목 형식은 ReadEngineContentSettings가 검증했다(틀리면 InvalidArgument).
+    Result<void> AddRequired(const EngineRequiredAsset& required, uint32 setting) noexcept {
+        auto expected = AssetId::TryParse(required.id.View());
+        if (!expected) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto path = ParseLogicalPath(allocator_, required.path.View(), nullptr);
+        if (!path) {
+            return Result<void>::Failure(
+                path.Error() == ErrorCode::OutOfMemory ? path.Error() : ErrorCode::InvalidArgument);
+        }
+
+        // FindByPath의 오류는 NotFound·AlreadyExists뿐이다.
+        auto found = request_.index->FindByPath(path.Value());
+        if (!found) {
+            const bool duplicate = found.Error() == ErrorCode::AlreadyExists;
+            Diagnose(duplicate ? AssetDiagnosticCode::DuplicatePath
+                               : AssetDiagnosticCode::MissingDependency,
+                     false, expected.Value(), {}, setting);
+            Log::Error(LogCookTargets, "Engine required asset {Path} (expected id {Id}) {Reason}",
+                       required.path.View(), expected.Value(),
+                       duplicate ? StringView("has several package files")
+                                 : StringView("is not in the /Engine index"));
+            return Result<void>::Success();
+        }
+
+        const AssetIndexEntry& entry = *found.Value();
+        if (!(entry.id == expected.Value())) {
+            Diagnose(AssetDiagnosticCode::MissingDependency, false, expected.Value(), entry.id,
+                     setting);
+            Log::Error(LogCookTargets,
+                       "Engine required asset {Path} has id {Actual}, expected {Expected}",
+                       required.path.View(), entry.id, expected.Value());
+            return Result<void>::Success();
+        }
+
+        if (entry.duplicateId) {
+            Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry.id, {}, setting);
+            Log::Error(LogCookTargets, "Engine required asset {Path} shares its id {Id}",
+                       required.path.View(), entry.id);
+            return Result<void>::Success();
+        }
+
+        const StringView name = required.type.View();
+        auto wanted =
+            request_.types->AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()));
+        if (!wanted) {
+            return Result<void>::Failure(wanted.Error() == ErrorCode::NotFound
+                                             ? ErrorCode::InvalidArgument
+                                             : wanted.Error());
+        }
+
+        // 대표 타입이 이 프로세스에 없으면(NotFound — 로드되지 않은 모듈) 판정하지 않는다(키 단계가
+        // UnsupportedVersion 오류를 낸다 — IsNever와 같다). 대표 타입이 없는 항목은 다른 타입이다.
+        bool derived = false;
+        if (entry.type != TypeId{}) {
+            auto actual = request_.types->Acquire(entry.type);
+            if (actual) {
+                derived = actual.Value().IsA(wanted.Value().Id());
+            } else if (actual.Error() == ErrorCode::NotFound) {
+                derived = true;
+            } else {
+                return Result<void>::Failure(actual.Error());
+            }
+        }
+
+        if (!derived) {
+            Diagnose(AssetDiagnosticCode::TypeMismatch, false, entry.id, {}, setting);
+            Log::Error(LogCookTargets, "Engine required asset {Path} ({Id}) is not a {Type}",
+                       required.path.View(), entry.id, name);
+            return Result<void>::Success();
+        }
+
+        if (IsNever(entry)) {
+            // 프로젝트가 엔진 필수 에셋을 뺄 수 없다(10.4절 결정 2).
+            Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, entry.id, {}, setting);
+            Log::Error(LogCookTargets,
+                       "Engine required asset {Path} ({Id}) is excluded by neverCook or is "
+                       "editor-only",
+                       required.path.View(), entry.id);
+            return Result<void>::Success();
+        }
+
+        Enqueue(entry);
         return Result<void>::Success();
     }
 
@@ -566,7 +670,8 @@ Result<void> ComputeCookTargets(Allocator& allocator, const CookTargetRequest& r
     out.excluded.Clear();
     out.removed.Clear();
     out.diagnostics.Clear();
-    if (request.index == nullptr || request.types == nullptr || request.settings == nullptr) {
+    if (request.index == nullptr || request.types == nullptr || request.settings == nullptr ||
+        request.engineContent == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

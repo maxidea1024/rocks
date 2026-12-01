@@ -227,6 +227,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EngineContentSettings::requiredAssets",
+      "id": "daa4a91258124d0284c64290adeb9aad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineRequiredAsset::id",
+      "id": "8d90d16bedd84ee48af40d23475d096c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineRequiredAsset::path",
+      "id": "90c3937ed9bc4f37b8fd242412a372bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineRequiredAsset::type",
+      "id": "e3d4d44d0d704e089a0e530463141281",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimaryAssetRule::directories",
       "id": "b24b16575b644b7ba6420116e30eb00e",
       "aliases": [],
@@ -271,6 +299,20 @@
       "kind": "type",
       "name": "rocks::CookSettings",
       "id": "557d44693c7a4d7aa89d5a8e68e738b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EngineContentSettings",
+      "id": "5382a225c35248769fec94c70bfe4d71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EngineRequiredAsset",
+      "id": "d7296ae9eb2346efaaf146032b99e9be",
       "aliases": [],
       "retired": false
     },

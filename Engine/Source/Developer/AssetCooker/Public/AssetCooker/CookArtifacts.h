@@ -31,12 +31,9 @@ struct CookArtifactRequest {
     StringView cookedRoot{};
     // `<쿠킹 루트>/.staging`이다(파일 경로는 CookArtifactSink::NewStagingPath로 받는다).
     StringView stagingDirectory{};
-    // 너겟 캐시다. null이면 단계가 정한다 — engineOnly면 단계가 엔진 너겟 root(셰이더 쪽
-    // ResolveShaderNuggetRoot)로 연 캐시를 쓰고 Run 안에서 닫는다, 아니면 너겟 없이 만든다(10.3.1절
-    // A4f4 3번).
+    // 너겟 캐시다(null이면 너겟 없이 만든다). 엔진 전용 쿠킹도 레이아웃 root(엔진 디렉터리)의
+    // 캐시를 넘긴다(Docs/Design/AssetSystem 10.4절 "EC2 구현 세부" 4).
     NuggetCache* nuggets = nullptr;
-    // 엔진 전용 쿠킹이면 `Engine` artifact만 만든다(A4f4 `asset-cook --engine`).
-    bool engineOnly = false;
     // 참이면 너겟 적중도 다시 만들어 대조한다(CookContext::verifyNuggets와 같은 뜻).
     bool verifyNuggets = false;
     // 이전 매니페스트의 같은 종류 artifact 중 게시 파일 크기·SHA-256이 맞는 것이다(10.3절 6항).
@@ -73,7 +70,7 @@ public:
     virtual Result<void> NewStagingPath(StringBuilderBase& out) noexcept = 0;
 
     // 새 artifact를 게시 위치(`Shaders/<이름>-<형식>-<hash>.rshl`)로 옮긴다. 오류(InvalidArgument):
-    // 이름·형식 문법, 프로필 backend 표에 없는 형식, engineOnly인데 `Engine`이 아님, 이번 실행의
+    // 이름·형식 문법, 프로필 backend 표에 없는 형식, 이번 실행의
     // 같은 (이름, 형식) 두 번, NewStagingPath가 주지 않았거나 이미 쓴 경로, 파일 0 byte·
     // CookedArtifactMaxBytes 초과. 그 밖에 파일 IO 오류, 할당 실패.
     virtual Result<void> Produce(const CookArtifactOutput& output) noexcept = 0;
