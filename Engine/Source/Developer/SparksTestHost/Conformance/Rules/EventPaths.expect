@@ -1,5 +1,5 @@
 # Event paths (S0807-S0810, S0806, 3.12): own and nested Changed, object, array, Owner, this, input action,
-# World and actor physics events; Changed only on var fields and engine fields marked changed; unknown sources
+# World and actor physics events; Changed only on var fields and engine fields (computed properties too) marked changed; unknown sources
 # and events; handler arguments from the front with exact types; one handler per path in a class hierarchy;
 # widget paths are not judged yet.
 error S0809 63:14
@@ -19,3 +19,4 @@ error S0810 105:22
 error S0807 108:8
 error S0806 121:8
 error S0807 129:15
+error S0809 145:31

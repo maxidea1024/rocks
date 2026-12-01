@@ -39,6 +39,28 @@ Result<SharedPtr<UiTimer>> Application::StartFrameTimer(const SharedPtr<Element>
     return stored ? Move(timer) : Result<SharedPtr<UiTimer>>::Failure(stored.Error());
 }
 
+Result<void> Application::RescheduleTimer(UiTimer& timer, double interval) noexcept {
+    if (timer.frame_.IsBound() || !math::IsFinite(interval) || interval <= 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bool owned = false;
+    for (const auto& weak : timers_) {
+        if (auto held = weak.Lock(); held.Get() == &timer) {
+            owned = true;
+            break;
+        }
+    }
+
+    if (!owned) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    timer.interval_ = interval;
+    timer.due_ = TimerTime() + interval;
+    return Result<void>::Success();
+}
+
 double Application::SecondsUntilNextTimer() const noexcept {
     double wait = SecondsUntilNextToolTip();
     if (timers_.IsEmpty()) {

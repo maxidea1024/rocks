@@ -11,6 +11,10 @@ namespace rocks::ui::gallery {
 
 namespace {
 
+// Icons 탭 제목과 건너뛸 데모 아이콘 키 접두다(26.13 D3).
+constexpr StringView IconsPageTitle = "ICONS (SVG, Engine/Content/Ui/Icons)";
+constexpr StringView DemoIconKeyPrefix = "UiDemo/";
+
 // UE 아이콘 격자(CoreStyle Icon16x16·Icon20x20·Icon32x32 — 14장 Icon sizes)다.
 constexpr float SmallIcon = 16;
 constexpr float MediumIcon = 20;
@@ -19,7 +23,7 @@ constexpr float LargeIcon = 32;
 constexpr float CellWidth = 260;
 constexpr float CellPadding = 6;
 constexpr float IconGap = 10;
-constexpr float PagePadding = 32;
+constexpr float IconsPagePadding = 32;
 
 // 아이콘 하나를 높이 size·tint로 그리는 Image다. 폭은 원래 비율(aspect = 폭/높이)을 따른다.
 Result<SharedPtr<Element>> MakeIcon(GalleryContext& context, VectorImageKey key, float size,
@@ -93,7 +97,7 @@ Result<SharedPtr<Element>> BuildIconsPage(GalleryContext& context) noexcept {
     auto page = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
     auto wrap = SharedPtr<WrapStack>::TryMake(allocator, allocator);
-    auto title = MakeSectionTitle(context, "ICONS (SVG, Engine/Content/Ui/Icons)");
+    auto title = MakeSectionTitle(context, IconsPageTitle);
     if (const ErrorCode error = FirstError(page, scroll, wrap, title); error != ErrorCode::None) {
         return Result<SharedPtr<Element>>::Failure(error);
     }
@@ -102,6 +106,11 @@ Result<SharedPtr<Element>> BuildIconsPage(GalleryContext& context) noexcept {
     const VectorImageAtlas* icons = context.icons;
     const usize count = icons ? icons->ImageCount() : 0;
     for (usize i = 0; i < count; ++i) {
+        // 데모 아이콘은 견본 탭에서만 쓴다 — 이 탭은 엔진 아이콘만이다(26.13 D3).
+        if (icons->ImagePath(i).StartsWith(DemoIconKeyPrefix)) {
+            continue;
+        }
+
         // 정사각형이 아닌 아이콘(창 버튼 42x23)은 원래 비율로 그린다.
         const Vec2 natural = icons->ImageSize(i);
         const float aspect = natural.y > 0 ? natural.x / natural.y : 1.0f;
@@ -119,7 +128,7 @@ Result<SharedPtr<Element>> BuildIconsPage(GalleryContext& context) noexcept {
     }
 
     auto result = page.Value()->TryAddSlot(
-        title.Value(), {.after = PagePadding / 2, .alignment = StackAlignment::Start});
+        title.Value(), {.after = IconsPagePadding / 2, .alignment = StackAlignment::Start});
     if (result) {
         result = page.Value()->TryAddSlot(wrap.Value(), {});
     }
@@ -129,7 +138,8 @@ Result<SharedPtr<Element>> BuildIconsPage(GalleryContext& context) noexcept {
     }
 
     auto padded =
-        PadContent(context, page.Value(), {PagePadding, PagePadding, PagePadding, PagePadding});
+        PadContent(context, page.Value(),
+                   {IconsPagePadding, IconsPagePadding, IconsPagePadding, IconsPagePadding});
     if (!padded) {
         return padded;
     }

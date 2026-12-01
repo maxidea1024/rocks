@@ -815,4 +815,79 @@ TEST(Physics_WeldPartObjectTypeShapeQueries) {
     CHECK(overlaps[0].component == Handle(ChildComponentSlot));
 }
 
+// 운동 규칙 원소(7.1.29절 PH6d1b — ComplexAsSimple 메시): DynamicOnly 상자는 Kinematic body에서
+// 질의· 질량에 들지 않고(위 ray는 구 윗면), Dynamic으로 바꾸면 들어온다(상자 윗면, 질량은 구 + 상자
+// — updateMassWhenScaleChanges가 거짓이어도 다시 계산). 전환은 잠든 body를 깨우지 않고(wake 거짓),
+// Kinematic으로 되돌리면 원래 형상·질량이다.
+TEST(Physics_MotionRuleElementsFollowBodyMotion) {
+    WeldScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement elements[2] = {BodyShapeElement::Sphere(RootRadius),
+                                    BodyShapeElement::Box(Vec3d(ChildHalf, ChildHalf, ChildHalf))};
+    elements[0].motionRule = BodyElementMotionRule::NoSimpleWhenDynamic;
+    elements[0].simpleQuery = true;
+    elements[0].complexQuery = true;
+    elements[1].center = Vec3d(0.0, 0.0, ChildOffset);
+    elements[1].complexQuery = false;
+    elements[1].motionRule = BodyElementMotionRule::DynamicOnly;
+    BodySettings keeping(scene.allocator);
+    keeping.updateMassWhenScaleChanges = false;
+    keeping.enableGravity = false;
+    BodyCreateDesc desc;
+    desc.component = Handle(RootComponentSlot);
+    desc.actor = Handle(RootActorSlot);
+    desc.geometry = Span<const BodyShapeElement>(elements, 2);
+    desc.motion = BodyMotion::Kinematic;
+    desc.collision.collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    desc.settings = &keeping;
+    desc.startAwake = false;
+    auto created = scene.scene->CreateBody(desc);
+    REQUIRE(created);
+    const PhysicsBodyHandle body = created.Value();
+    const double sphereRaw = RawSphereMass(RootRadius);
+    const double boxRaw = RawCubeMass(ChildHalf);
+    HitResult hit;
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.elementIndex == 0 && Near(hit.impactPoint.z, RootRadius, DistanceTolerance));
+    CHECK(NearRelative(scene.Read(body).mass, UnrealMass(sphereRaw), MassTolerance));
+
+    scene.scene->SetBodyMotion(body, BodyMotion::Dynamic, false);
+    const BodyKinematics dynamic = scene.Read(body);
+    CHECK(!dynamic.awake);
+    CHECK(NearRelative(dynamic.mass, UnrealMass(sphereRaw + boxRaw), MassTolerance));
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.elementIndex == 1);
+    CHECK(Near(hit.impactPoint.z, ChildOffset + ChildHalf, DistanceTolerance));
+
+    scene.scene->SetBodyMotion(body, BodyMotion::Kinematic, false);
+    CHECK(NearRelative(scene.Read(body).mass, UnrealMass(sphereRaw), MassTolerance));
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.elementIndex == 0);
+}
+
+// weld 자식의 운동 규칙은 루트 body 운동을 따른다: Dynamic 루트에 weld한 DynamicOnly 상자는 질의에
+// 들고, 루트를 Kinematic으로 바꾸면 빠진다(같은 body — 7.1.29절 PH6d1b).
+TEST(Physics_MotionRuleWeldFollowsRoot) {
+    WeldScene scene;
+    REQUIRE(scene.scene);
+    const PhysicsBodyHandle root = scene.Root();
+    BodyShapeElement box = BodyShapeElement::Box(Vec3d(ChildHalf, ChildHalf, ChildHalf));
+    box.motionRule = BodyElementMotionRule::DynamicOnly;
+    BodyWeldDesc weld;
+    weld.component = Handle(ChildComponentSlot);
+    weld.actor = Handle(ChildActorSlot);
+    weld.geometry = Span<const BodyShapeElement>(&box, 1);
+    weld.relative.translation = Vec3d(0.0, 0.0, ChildOffset);
+    REQUIRE(scene.scene->WeldBody(root, weld));
+    HitResult hit;
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.component == Handle(ChildComponentSlot));
+    CHECK(Near(hit.impactPoint.z, ChildOffset + ChildHalf, DistanceTolerance));
+
+    scene.scene->SetBodyMotion(root, BodyMotion::Kinematic, false);
+    REQUIRE(scene.TraceDown(Vec3d::Zero(), hit));
+    CHECK(hit.component == Handle(RootComponentSlot));
+    CHECK(Near(hit.impactPoint.z, RootRadius, DistanceTolerance));
+}
+
 } // namespace physics_weld_scene_tests_file

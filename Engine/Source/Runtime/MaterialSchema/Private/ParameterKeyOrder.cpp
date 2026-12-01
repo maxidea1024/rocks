@@ -62,4 +62,28 @@ Result<void> ValidateMaterialParameterTable(Span<const MaterialParameterInfo> pa
     return Result<void>::Success();
 }
 
+Result<void> ValidateCookedMaterial(Span<const MaterialParameterInfo> parameters,
+                                    Span<const MaterialArtifact> artifacts,
+                                    Span<const MaterialFormatArtifact> formatArtifacts,
+                                    usize textures, usize collections) noexcept {
+    if (auto table = ValidateMaterialParameterTable(parameters); !table) {
+        return table;
+    }
+
+    const MaterialArtifactTables tables{parameters.Size(), textures, collections};
+    for (const MaterialArtifact& artifact : artifacts) {
+        if (auto valid = ValidateMaterialArtifact(artifact, tables); !valid) {
+            return valid;
+        }
+    }
+
+    for (const MaterialFormatArtifact& entry : formatArtifacts) {
+        if (entry.artifact >= artifacts.Size()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks::material

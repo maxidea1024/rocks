@@ -453,8 +453,8 @@ TEST(UiFramework_EditableTextCaretBlinksLikeUe) {
     REQUIRE(pointer.Start(allocator, "abc", false, false));
     auto& editor = *pointer.bench.editor;
     auto& app = pointer.app;
-    // 초점 동안 volatile이다(매 프레임 다시 기록 — 22.5절).
-    CHECK(editor.IsVolatile());
+    // 초점 동안 다시 그림은 깜박임 경계 타이머가 맡는다(매 프레임 기록하지 않는다 — 22.5절).
+    CHECK(!editor.IsVolatile());
     const auto caretVisible = [&]() noexcept {
         PaintList list(allocator);
         (void)editor.OnPaintOverlay(list, 0);
@@ -676,6 +676,34 @@ TEST(UiFramework_EditableTextBoxErrorPopupFollowsSetErrorWithoutStealingFocus) {
     bench.Click(*marker);
     CHECK(marker->IsOpen() && PopupText(*marker) == "Too long");
     // 지우면 닫히고 표지도 없어진다.
+    REQUIRE(bench.box->SetError({}));
+    CHECK(bench.box->ErrorMarker() == nullptr && bench.root->ChildCount() == 1);
+    bench.app.Shutdown();
+}
+
+TEST(UiFramework_EditableTextBoxCanShowErrorsOnMarkerClick) {
+    SystemAllocator allocator;
+    BoxBench bench(allocator);
+    REQUIRE(bench.Make(allocator, false));
+    REQUIRE(bench.box->Initialize("abc", EditFontSize));
+    auto required = Text::Invariant(allocator, "Required");
+    auto tooLong = Text::Invariant(allocator, "Too long");
+    REQUIRE(required && tooLong && bench.box->SetError(required.Value()));
+    REQUIRE(bench.Place());
+    bench.app.SetRoot(bench.root);
+
+    // 부착 때 예약한 자동 열기도 사용자가 누를 때까지 대기해야 한다.
+    bench.box->SetAutoOpenErrorPopup(false);
+    bench.app.BeginFrame(FrameTime{1, 0});
+    MenuAnchor* marker = bench.box->ErrorMarker();
+    REQUIRE(marker && !marker->IsOpen());
+    REQUIRE(bench.box->SetError(tooLong.Value()) && bench.Layout());
+    CHECK(!marker->IsOpen());
+
+    bench.Click(*marker);
+    CHECK(marker->IsOpen() && PopupText(*marker) == "Too long");
+    REQUIRE(bench.box->SetError(required.Value()));
+    CHECK(marker->IsOpen() && PopupText(*marker) == "Required");
     REQUIRE(bench.box->SetError({}));
     CHECK(bench.box->ErrorMarker() == nullptr && bench.root->ChildCount() == 1);
     bench.app.Shutdown();
@@ -1471,7 +1499,7 @@ TEST(UiFramework_HiddenAnchorsCloseMenusButKeepErrorPopups) {
     MenuAnchor* marker = bench.box->ErrorMarker();
     REQUIRE(marker != nullptr && marker->IsOpen());
     // 초점을 받는 메뉴를 연다.
-    REQUIRE(menuOwner.Value()->OpenFocused(bench.app, EditUser));
+    REQUIRE(menuOwner.Value()->OpenFocused(EditUser));
     REQUIRE(bench.Layout());
     CHECK(bench.app.GetFocus(EditUser).Get() == item.Value().Get());
     // 다른 페이지로 넘기면(ActiveChildren 밖) 메뉴는 닫히고 오류 팝업은 접힌다.

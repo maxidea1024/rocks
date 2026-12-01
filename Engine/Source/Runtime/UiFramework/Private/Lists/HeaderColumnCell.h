@@ -1,0 +1,41 @@
+#pragma once
+
+#include <Core/Optional.h>
+#include <UiCore/Styles/HeaderRowStyle.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Lists/ColumnSortMode.h>
+
+namespace rocks::ui {
+
+class HorizontalStack;
+class Image;
+class TextLabel;
+
+// 열 머리 칸 하나다(UE STableColumnHeader — 26.5절). 머리 글자와 그 오른쪽 정렬 화살표(정렬 중일
+// 때만)를 칸 높이 가운데에 두고, 누르면 정렬 요청이다(HeaderRow가 onClicked를 묶는다). 고정·수동
+// 폭 열은 원하는 폭을 그 폭으로 돌려준다(분할 막대의 내용 크기 칸).
+class HeaderColumnCell final : public Button {
+    ROCKS_UI_ELEMENT(HeaderColumnCell, Button)
+
+public:
+    explicit HeaderColumnCell(Allocator& allocator) noexcept;
+
+    // label은 비어 있을 수 있다(머리 글자 없는 열).
+    Result<void> Initialize(const SharedPtr<TextLabel>& label, StackAlignment align) noexcept;
+    void ApplyHeaderStyle(const HeaderRowStyle& style) noexcept;
+    void SetSortMode(ColumnSortMode mode) noexcept;
+    void SetFixedWidth(Optional<float> width) noexcept;
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+
+private:
+    void RefreshSortIcon() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<HorizontalStack> row_;
+    SharedPtr<Image> sortIcon_;
+    HeaderRowStyle headerStyle_;
+    ColumnSortMode sortMode_ = ColumnSortMode::None;
+    Optional<float> width_{};
+};
+
+} // namespace rocks::ui

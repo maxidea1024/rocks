@@ -35,6 +35,12 @@ public:
     Result<SharedPtr<UiTimer>> StartTimer(const SharedPtr<Element>& owner, double interval,
                                           Delegate<void()>&& callback) noexcept;
 
+    // 반복 타이머의 다음 실행을 지금 프레임 시각 + interval초로 옮기고 그 뒤 주기도 interval로
+    // 바꾼다(콜백 안에서 불러도 된다 — 편집기 caret 깜박임 경계처럼 마감이 바뀌는 예약, 22.5절).
+    // 이 Application이 발행한 간격 타이머가 아니거나(프레임 타이머 포함) interval이 양의 유한수가
+    // 아니면 InvalidArgument다.
+    Result<void> RescheduleTimer(UiTimer& timer, double interval) noexcept;
+
     // 화면 트리에 붙은 요소에만 프레임 간 경과 시간을 전달한다. 토큰을 놓으면 예약이 끝난다.
     Result<SharedPtr<UiTimer>> StartFrameTimer(const SharedPtr<Element>& owner,
                                                Delegate<void(double)>&& frame) noexcept;
@@ -46,7 +52,7 @@ public:
     // 작업은 WeakContext).
     //
     // 사용 예(Element 안에서 메뉴를 열 때):
-    //   if (Application* app = Application::Find(*this)) { (void)anchor->OpenFocused(*app); }
+    //   if (Application* app = Application::Find(*this)) { app->SetFocus(0, *this); }
     static Application* Find(const Element& element) noexcept;
     void SetRoot(const SharedPtr<Element>& root) noexcept;
     // 지금 루트다(툴팁 임시 호스트로 감쌌으면 그 호스트). 없으면 빈 포인터다.
@@ -178,6 +184,14 @@ public:
     // 여러 가상 창을 가로지르는 포인터의 다음 이벤트를 어느 창에 보낼지 결정한다.
     bool HasPointerCapture(PointerSource source, uint32 user, uint32 pointer) const noexcept;
     bool HasMouseCapture(const Element& element, uint32 user, uint32 pointer) const noexcept;
+    // 어느 사용자·포인터든 살아 있는 capture가 있는지다(UE FSlateApplication::HasAnyMouseCaptor —
+    // 끄는 중에는 제자리 편집을 시작하지 않는다, Docs/Design/UiToolkit 26.8절).
+    bool HasAnyPointerCapture() const noexcept;
+    // 이 Application으로 온 마지막 이벤트 기준으로 그 포인터의 button이 눌려 있는지다(Down에서
+    // 켜고 Up·Cancel에서 끈다 — capture가 다른 요소에 있어도 안다, Docs/Design/UiToolkit 26.8절
+    // 제자리 편집의 "누른 채 끌기"). 창 밖에서 놓아 Up이 오지 않으면 다음 Down·Up까지 남는다.
+    bool IsPointerButtonDown(PointerSource source, uint32 user, uint32 pointer,
+                             input::MouseButton button) const noexcept;
     // target이 쥔 capture를 모두 푼다(UE FReply::ReleaseMouseCapture — 끄는 중 Esc 등). 잠근 커서는
     // 되돌리고 target에 OnPointerCaptureLost를 보낸다.
     void ReleasePointerCaptures(const Element& target) noexcept;
@@ -451,6 +465,15 @@ private:
     Array<Hover> hover_;
     uint64 hoverVersion_ = 0;
     Array<Capture> captures_;
+    // 눌린 포인터 단추다(IsPointerButtonDown). 단추는 비트 묶음(1 << MouseButton)이다.
+    struct PointerButtons {
+        PointerSource source;
+        uint32 userId;
+        uint32 pointerId;
+        uint32 mask;
+    };
+    void TrackPointerButtons(const PointerEvent& event) noexcept;
+    Array<PointerButtons> pointerButtons_;
     Array<Focus> focus_;
     struct UserModifiers {
         uint32 userId;

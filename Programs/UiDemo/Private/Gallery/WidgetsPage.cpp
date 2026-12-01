@@ -8,12 +8,15 @@
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Controls/ActivityIndicator.h>
+#include <UiFramework/Controls/Breadcrumb.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/Image.h>
+#include <UiFramework/Controls/InlineEditableText.h>
 #include <UiFramework/Controls/InputKeySelector.h>
 #include <UiFramework/Controls/ProgressBar.h>
 #include <UiFramework/Controls/RadialSlider.h>
+#include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Controls/Slider.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -43,6 +46,8 @@ constexpr Vec2 ImageSize{48, 48};
 constexpr Vec2 SpacerSize{40, 1};
 // UE 체크 상자 행의 상자 사이 여백이다(1037–1041행 Padding 8).
 constexpr float CheckBoxSpacing = 8;
+// 제자리 이름 편집 견본의 이름 길이 상한이다(넘으면 상자 오류).
+constexpr usize InlineSampleMaximumLength = 16;
 constexpr float ProgressValue = 0.5f;
 constexpr float SliderValue = 0.5f;
 constexpr float ScrollThumb = 0.3f;
@@ -315,11 +320,90 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         auto box = MakeBox(context, shaper, "Untitled", false);
         auto message = Text::Invariant(allocator, "Name is already in use");
         if (status.Take(box) && status.Take(message)) {
+            box.Value()->SetAutoOpenErrorPopup(false);
             auto set = box.Value()->SetError(message.Value());
             if (status.Take(set, "Editable Text Box (error)")) {
                 one("Editable Text Box (error)", "EditableTextBox::SetError",
                     Wide(context, box.Value(), EditWidth));
                 samples.error = box.Value();
+            }
+        }
+    }
+
+    // 검색 상자(UE SSearchBox — 26.6절): 돋보기·X, 늦춘 바뀜, 결과 이동("2 / 5").
+    {
+        auto search =
+            SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper, DesktopPlatform());
+        if (status.Take(search)) {
+            auto ready = search.Value()->Initialize({.fontSize = NormalFontSize});
+            if (status.Take(ready, "Search Box")) {
+                one("Search Box", "SearchBox", Wide(context, search.Value(), EditWidth));
+            }
+        }
+
+        auto results =
+            SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper, DesktopPlatform());
+        if (status.Take(results)) {
+            auto ready =
+                results.Value()->Initialize({.text = "button", .fontSize = NormalFontSize});
+            if (status.Take(ready, "Search Box (results)")) {
+                results.Value()->SetSearchResult(SearchResultInfo{2, 5});
+                one("Search Box (results)", "SearchBox::SetSearchResult",
+                    Wide(context, results.Value(), EditWidth));
+            }
+        }
+    }
+
+    // 경로 표시(UE SBreadcrumbTrail — 26.7절): 누르면 그 뒤 조각을 버리고, 다시 채우기 버튼 대신
+    // 조각을 다시 넣는다.
+    {
+        auto trail = SharedPtr<Breadcrumb>::TryMake(allocator, allocator, shaper);
+        if (status.Take(trail)) {
+            Breadcrumb& crumbs = *trail.Value();
+            auto ready = crumbs.Initialize(NormalFontSize);
+            constexpr StringView Parts[] = {"All", "Content", "Characters", "Mannequin"};
+            for (usize i = 0; ready && i < sizeof(Parts) / sizeof(Parts[0]); ++i) {
+                ready = crumbs.PushCrumb(Parts[i], i);
+            }
+
+            // 누른 뒤 조각이 줄면 다시 채운다(견본이 늘 넷을 보이게).
+            Breadcrumb* target = trail.Value().Get();
+            crumbs.SetOnCrumbClicked(Delegate<void(uint64)>::CreateLambda([target](
+                                                                              uint64) noexcept {
+                constexpr StringView Refill[] = {"All", "Content", "Characters", "Mannequin"};
+                for (usize i = target->CrumbCount(); i < sizeof(Refill) / sizeof(Refill[0]); ++i) {
+                    if (!target->PushCrumb(Refill[i], i)) {
+                        break;
+                    }
+                }
+            }));
+            if (status.Take(ready, "Breadcrumb")) {
+                one("Breadcrumb", "Breadcrumb", Wide(context, trail.Value(), EditWidth));
+            }
+        }
+    }
+
+    // 제자리 이름 편집(UE SInlineEditableTextBlock — 26.8절): 누르면 초점, 다시 누르거나 F2면 편집,
+    // Enter 확정·Esc 취소, 16자 넘으면 오류.
+    {
+        auto rename =
+            SharedPtr<InlineEditableText>::TryMake(allocator, allocator, shaper, DesktopPlatform());
+        if (status.Take(rename)) {
+            InlineEditableText* target = rename.Value().Get();
+            auto ready = target->Initialize(
+                {.text = "PointLight",
+                 .fontSize = NormalFontSize,
+                 .maximumLength = InlineSampleMaximumLength,
+                 .onTextCommitted = Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+                     [target](StringView text, TextCommitReason reason) noexcept {
+                         // 견본 모델은 이름을 그대로 받는다(취소는 원래 이름).
+                         if (reason != TextCommitReason::Cleared) {
+                             (void)target->SetText(text);
+                         }
+                     })});
+            if (status.Take(ready, "Inline Editable Text")) {
+                one("Inline Editable Text", "InlineEditableText",
+                    Wide(context, rename.Value(), EditWidth));
             }
         }
     }
@@ -399,7 +483,8 @@ Result<SharedPtr<Element>> AsElement(Result<SharedPtr<T>>&& made) noexcept {
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     Allocator& allocator = context.allocator;
-    auto grid = UniquePtr<GalleryGrid>::TryMake(allocator, context);
+    // 인라인 색 선택기(637)가 넓어 묶음 둘이 창(1240)에 들지 않는다 — 한 묶음으로 세로로 둔다.
+    auto grid = UniquePtr<GalleryGrid>::TryMake(allocator, context, 1u);
     if (!grid) {
         return Result<WidgetsPage>::Failure(grid.Error());
     }

@@ -1,9 +1,11 @@
 #include "LayoutPage.h"
+#include "../DemoTextShaper.h"
 
 #include <Core/Text/StringBuilder.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Lists/Carousel.h>
 #include <UiFramework/Lists/CarouselPage.h>
+#include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Layout/FitBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Grid.h>
@@ -13,6 +15,7 @@
 #include <UiFramework/Layout/ScaleLayer.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Layout/Switcher.h>
 #include <UiFramework/Layout/UniformGrid.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -30,6 +33,13 @@ constexpr Vec2 GridStage{320, 120};
 constexpr Vec2 UniformStage{320, 80};
 constexpr Vec2 WrapStage{320, 110};
 constexpr Vec2 OverlayStage{200, 80};
+// 분할 막대 견본 무대와 가운데 칸 최소 길이다.
+constexpr Vec2 SplitterStage{420, 120};
+constexpr float SplitterSampleMinimum = 60.0f;
+// 열 머리 견본 폭과 고정·수동 열 폭이다.
+constexpr Vec2 HeaderStage{420, 40};
+constexpr float HeaderEyeWidth = 24.0f;
+constexpr float HeaderTypeWidth = 110.0f;
 constexpr Vec2 FitStage{110, 70};
 constexpr Vec2 CanvasStage{320, 120};
 constexpr Vec2 ScrollStage{200, 100};
@@ -40,7 +50,7 @@ constexpr float PolicyGap = 8;
 constexpr Vec2 SwitchStage{160, 60};
 constexpr Vec2 DockStage{520, 260};
 // 무대 테두리·안쪽 여백·상자 반경이다.
-constexpr float StageRadius = 4;
+constexpr float LayoutStageRadius = 4;
 constexpr float StagePadding = 6;
 // 견본 상자 크기다.
 constexpr Vec2 FitContentSize{100, 40};
@@ -88,7 +98,7 @@ Result<SharedPtr<Element>> MakeStage(GalleryContext& context, const SharedPtr<El
     const ThemeColors& theme = DefaultThemeColors();
     auto result = frame.Value()->Construct(
         {.content = content,
-         .brush = Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), StageRadius,
+         .brush = Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), LayoutStageRadius,
                                     theme.Get(ThemeSlot::Dropdown), 1.0f),
          .padding = {StagePadding, StagePadding, StagePadding, StagePadding}});
     if (!result) {
@@ -258,6 +268,103 @@ Result<SharedPtr<Element>> MakeWrap(GalleryContext& context) noexcept {
     }
 
     return MakeStage(context, wrap.Value(), WrapStage);
+}
+
+// 분할 막대 견본(UE SSplitter — 26.4절): 가로 셋(1 : 1 : 2, 가운데 최소 60)과 그 오른쪽 칸 안 세로
+// 둘(내용 크기 머리 + 비율 몸통). 손잡이를 끌면 크기가 바뀐다.
+Result<SharedPtr<Element>> MakeSplitter(GalleryContext& context) noexcept {
+    auto outer = SharedPtr<Splitter>::TryMake(context.allocator, context.allocator);
+    auto inner = SharedPtr<Splitter>::TryMake(context.allocator, context.allocator);
+    auto left = MakeBlock(context, "Fraction 1", 0);
+    auto middle = MakeBlock(context, "Min 60", 1);
+    auto top = MakeBlock(context, "Content size", 2);
+    auto bottom = MakeBlock(context, "Fraction", 3);
+    if (const ErrorCode error = FirstError(outer, inner, left, middle, top, bottom);
+        error != ErrorCode::None) {
+        return Result<SharedPtr<Element>>::Failure(error);
+    }
+
+    inner.Value()->SetOrientation(StackDirection::Vertical);
+    auto result =
+        inner.Value()->AddSlot(top.Value(), {.sizeRule = SplitterSizeRule::SizeToContent});
+    if (result) {
+        result = inner.Value()->AddSlot(bottom.Value());
+    }
+
+    if (result) {
+        result = outer.Value()->AddSlot(left.Value());
+    }
+
+    if (result) {
+        result = outer.Value()->AddSlot(middle.Value(), {.minSize = SplitterSampleMinimum});
+    }
+
+    if (result) {
+        result = outer.Value()->AddSlot(inner.Value(), {.value = 2});
+    }
+
+    if (!result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    return MakeStage(context, outer.Value(), SplitterStage);
+}
+
+// 열 머리 견본(UE SHeaderRow — 26.5절): 고정 눈 열(정렬·숨김 불가), 채움 Name, 수동 Type. 머리를
+// 누르면 정렬 상태가 오름 → 내림 ↔ 오름으로 바뀌고(다른 열은 없음), 경계를 끌면 폭이 바뀐다.
+Result<SharedPtr<Element>> MakeHeaderRow(GalleryContext& context) noexcept {
+    auto shaper =
+        SharedPtr<DemoTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+    if (!shaper) {
+        return Result<SharedPtr<Element>>::Failure(shaper.Error());
+    }
+
+    auto header =
+        SharedPtr<HeaderRow>::TryMake(context.allocator, context.allocator, shaper.Value());
+    if (!header) {
+        return Result<SharedPtr<Element>>::Failure(header.Error());
+    }
+
+    HeaderRow& row = *header.Value();
+    auto ready = row.Initialize(SmallFontSize);
+    if (ready) {
+        auto added = row.AddColumn({.id = "Visible",
+                                    .sizing = HeaderColumnSizing::Fixed,
+                                    .width = HeaderEyeWidth,
+                                    .sortable = false,
+                                    .hideable = false});
+        ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
+
+    if (ready) {
+        auto added = row.AddColumn({.id = "Name",
+                                    .label = "Name",
+                                    .toolTip = "Item name",
+                                    .sortMode = ColumnSortMode::Ascending});
+        ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
+
+    if (ready) {
+        auto added = row.AddColumn({.id = "Type",
+                                    .label = "Type",
+                                    .sizing = HeaderColumnSizing::Manual,
+                                    .width = HeaderTypeWidth});
+        ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
+
+    if (!ready) {
+        return Result<SharedPtr<Element>>::Failure(ready.Error());
+    }
+
+    // 정렬은 한 열만이다 — 요청한 열을 그 상태로, 다른 열은 없음으로 돌린다.
+    HeaderRow* target = header.Value().Get();
+    row.SetOnSort(
+        HeaderRow::SortRequest::CreateLambda([target](usize column, ColumnSortMode mode) noexcept {
+            for (usize i = 0; i < target->ColumnCount(); ++i) {
+                (void)target->SetSortMode(i, i == column ? mode : ColumnSortMode::None);
+            }
+        }));
+    return MakeStage(context, header.Value(), HeaderStage);
 }
 
 Result<SharedPtr<Element>> MakeOverlay(GalleryContext& context) noexcept {
@@ -697,6 +804,8 @@ Result<LayoutPage> BuildLayoutPage(GalleryContext& context) noexcept {
     one("Uniform Grid", "UniformGrid", MakeUniformGrid(context));
     one("Wrap Stack", "WrapStack", MakeWrap(context));
     one("Overlay", "Overlay (z order)", MakeOverlay(context));
+    one("Splitter", "Splitter (fraction, min size, content size, nested)", MakeSplitter(context));
+    one("Header Row", "HeaderRow (fixed, fill, manual, sort)", MakeHeaderRow(context));
     {
         auto fit = MakeFit(context, FitMode::Fit, "Fit");
         auto cover = MakeFit(context, FitMode::Cover, "Cover");

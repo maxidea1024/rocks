@@ -8,9 +8,8 @@ TileViewWidget::TileViewWidget(Allocator& allocator) noexcept : ListViewWidget(a
 }
 
 Result<SharedPtr<Element>>
-TileViewWidget::CreateView(Allocator& allocator, Application& app,
-                           const SharedRef<TableRowSource>& source) noexcept {
-    return MakeWidgetElement<TileView>(allocator, app, source);
+TileViewWidget::CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept {
+    return MakeWidgetElement<TileView>(allocator, source);
 }
 
 Result<void> TileViewWidget::SetTileWidth(float width) noexcept {

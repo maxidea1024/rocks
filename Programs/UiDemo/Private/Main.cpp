@@ -33,10 +33,11 @@ constexpr StringView GalleryTitle = "Rocks UI Gallery";
 constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
 // 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올린다).
-constexpr uint32 LayoutVersion = 1;
+constexpr uint32 LayoutVersion = 2;
 constexpr StringView LayoutDirectory = "Saved/UiDemo";
-constexpr StringView LayoutFile = "Gallery.v1.json";
-constexpr StringView LayoutPath = "Saved/UiDemo/Gallery.v1.json";
+// 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다.
+constexpr StringView LayoutFile = "GalleryLayout.json";
+constexpr StringView LayoutPath = "Saved/UiDemo/GalleryLayout.json";
 constexpr usize LayoutFileLimit = 1024 * 1024;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
@@ -170,10 +171,11 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 3;
     }
 
-    // SVG 아이콘 atlas다(Docs/Design/UiToolkit 17장). 엔진 아이콘 폴더를 모두 등록한다.
+    // SVG 아이콘 atlas다(Docs/Design/UiToolkit 17장). 엔진 공용 아이콘과 데모 전용 아이콘을
+    // 등록한다.
     VectorImageAtlas icons(allocator, renderer);
-    if (auto registered = RegisterEngineIcons(icons); !registered) {
-        Log::Error(LogUiDemo, "Engine icons could not be registered ({Error})", registered.Error());
+    if (auto registered = RegisterDemoIcons(icons); !registered) {
+        Log::Error(LogUiDemo, "UI icons could not be registered ({Error})", registered.Error());
         return 11;
     }
 
@@ -193,10 +195,11 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     if (snapshot) {
         const StringView tabs[] = {
-            gallery::GalleryWindow::ColorsTab,   gallery::GalleryWindow::TextTab,
-            gallery::GalleryWindow::WidgetsTab,  gallery::GalleryWindow::LayoutTab,
-            gallery::GalleryWindow::BehaviorTab, gallery::GalleryWindow::EffectsTab,
-            gallery::GalleryWindow::IconsTab};
+            gallery::GalleryWindow::ColorsTab,        gallery::GalleryWindow::TextTab,
+            gallery::GalleryWindow::WidgetsTab,       gallery::GalleryWindow::LayoutTab,
+            gallery::GalleryWindow::BehaviorTab,      gallery::GalleryWindow::EffectsTab,
+            gallery::GalleryWindow::IconsTab,         gallery::GalleryWindow::OutlinerTab,
+            gallery::GalleryWindow::ContentBrowserTab};
         return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tabs, GalleryWidth,
                                        snapshotHeight)
                    ? 0
@@ -224,6 +227,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     desc.icons = windowIcons.Images();
     desc.width = GalleryWidth;
     desc.height = GalleryHeight;
+    desc.centerInWorkArea = true;
     // 에디터처럼 OS 테두리 없이 제목 막대·창 버튼을 직접 그린다(Docs/Design/UiToolkit 9.1절 UW7b).
     desc.frame = platform::WindowFrame::Custom;
     auto window = platform::Window::Create(allocator, desc);
@@ -240,21 +244,35 @@ int Run(launch::ApplicationContext& context) noexcept {
     ApplyEyeDropperCursor(*window.Value(), eyeDropperCursor.Images());
 
     if (auto saving = colorThemes.EnableSaving(); !saving) {
-        Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})", saving.Error());
+        Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})",
+                     ErrorCodeName(saving.Error()));
     }
 
     auto& files = platform::PhysicalFileSystem();
     Array<uint8> layoutBytes(allocator);
     bool exists = false;
-    if (ReadWholeFile(files, LayoutPath, LayoutFileLimit, layoutBytes, exists) && exists) {
-        (void)area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View());
+    auto layoutRead = ReadWholeFile(files, LayoutPath, LayoutFileLimit, layoutBytes, exists);
+    if (!layoutRead) {
+        Log::Warning(LogUiDemo,
+                     "The saved tab layout could not be read ({Error}); using the "
+                     "default layout",
+                     ErrorCodeName(layoutRead.Error()));
+    } else if (exists) {
+        // 갤러리 탭 구성이 바뀌면 판을 올리고 옛 배치는 버린다(26.13 D2 — 하위 호환 없음).
+        if (auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View());
+            !restored) {
+            Log::Warning(LogUiDemo,
+                         "The saved tab layout was not restored ({Error}); using the "
+                         "default layout",
+                         ErrorCodeName(restored.Error()));
+        }
     }
 
     if (!startTab.IsEmpty()) {
-        if (auto activated = area.Value()->ActivateTab(startTab); !activated) {
+        if (auto activated = area.Value()->OpenTab(startTab); !activated) {
             Log::Warning(LogUiDemo,
                          "Unknown gallery tab '{Tab}' ({Error}); opening the default tab", startTab,
-                         activated.Error());
+                         ErrorCodeName(activated.Error()));
         }
     }
 
@@ -292,13 +310,21 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    if (!area.Value()->SaveLayout(LayoutVersion, layoutBytes)) {
+    if (auto saved = area.Value()->SaveLayout(LayoutVersion, layoutBytes); !saved) {
+        Log::Error(LogUiDemo, "The tab layout could not be serialized: {Error}",
+                   ErrorCodeName(saved.Error()));
         return 10;
     }
 
-    return WriteFileAtomically(files, allocator, LayoutDirectory, LayoutFile, layoutBytes.View())
-               ? 0
-               : 10;
+    if (auto written =
+            WriteFileAtomically(files, allocator, LayoutDirectory, LayoutFile, layoutBytes.View());
+        !written) {
+        Log::Error(LogUiDemo, "The tab layout could not be written to {Path}: {Error}", LayoutPath,
+                   ErrorCodeName(written.Error()));
+        return 10;
+    }
+
+    return 0;
 }
 
 const launch::ApplicationDescription& Describe() noexcept {

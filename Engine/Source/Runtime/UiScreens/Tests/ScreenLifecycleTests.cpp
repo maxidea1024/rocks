@@ -60,7 +60,7 @@ TEST(UiScreens_DroppedContainerDefersDeactivationAndDestruct) {
         return screen ? screen.Value().Get().Value() : nullptr;
     };
     {
-        auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, app, 0u);
+        auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, 0u);
         REQUIRE(stack);
         app.SetRoot(stack.Value());
         REQUIRE(stack.Value()->AddScreen(handle));
@@ -104,7 +104,7 @@ TEST(UiScreens_InactivePagesStillGetDeferredDestruct) {
         return screen ? screen.Value().Get().Value() : nullptr;
     };
     {
-        auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, app, 0u);
+        auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, 0u);
         REQUIRE(stack);
         app.SetRoot(stack.Value());
         // 같은 프레임에 둘을 넣는다 — 아래 화면은 한 번도 측정되지 않는다.

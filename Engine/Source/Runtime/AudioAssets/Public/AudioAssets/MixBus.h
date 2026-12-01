@@ -1,7 +1,9 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <AudioAssets/BusEffectPreset.h>
 #include <AudioAssets/MixBusData.h>
+#include <Object/ObjectRefArray.h>
 #include <AudioAssets/MixBusTypes.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRefs.h>
@@ -24,8 +26,7 @@ class ROCKS_AUDIOASSETS_API MixBus final : public Asset {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit MixBus(Allocator& allocator) noexcept {
-        (void)allocator;
+    explicit MixBus(Allocator& allocator) noexcept : effects(allocator) {
     }
 
     // 부모 버스다(UE ParentSubmix). null이면 Master에 붙는다. 순환은 MakeRef가 거부한다.
@@ -37,9 +38,15 @@ public:
     ROCKS_PROPERTY() float dryLevelDb = DefaultMixBusDryLevelDb;
     // 실효 마스터 gain이 0이면 출력을 0으로 한다(UE bMuteWhenBackgrounded — 3.45.8절).
     ROCKS_PROPERTY() bool muteWhenBackgrounded = false;
+    // 효과 체인(UE SubmixEffectChain — audio::MaxBusEffects 이하, 3.47.6절)과 자동 비활성(UE
+    // bAutoDisable·AutoDisableTime — [0, MaxBusAutoDisableTime] s)이다.
+    ROCKS_PROPERTY() ObjectRefArray<BusEffectPreset> effects;
+    ROCKS_PROPERTY() bool autoDisable = true;
+    ROCKS_PROPERTY() float autoDisableTime = DefaultBusAutoDisableTime;
 
-    // 이 버스부터 루트까지의 사슬 스냅숏이다. allocator는 스레드 안전해야 한다(제어 pipe가 마지막
-    // 참조를 놓는다). 오류: 깊이 초과 CapacityExceeded, 순환·범위 밖 값·부모를 찾지 못함
+    // 이 버스부터 루트까지의 사슬 스냅숏이다(효과 값 포함 — 효과가 있거나 autoDisable 설정이 기본이
+    // 아니면 link.effects). allocator는 스레드 안전해야 한다(제어 pipe가 마지막 참조를 놓는다).
+    // 오류: 깊이 초과·효과 9개 이상 CapacityExceeded, 순환·범위 밖 값·부모나 프리셋을 찾지 못함
     // InvalidArgument, 할당 실패.
     Result<MixBusRef> MakeRef(Allocator& allocator, ObjectRegistry& registry,
                               const ObjectAccessContext& access) const noexcept;

@@ -75,7 +75,7 @@ TEST(UiScreens_InputConfigAppliesOnlyChangesInUeOrder) {
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
     Application app(allocator);
-    auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, app, 3u);
+    auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, 3u);
     auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
     auto focused = SharedPtr<InputConfigCancelProbe>::TryMake(allocator, allocator);
     REQUIRE(stack && root && focused);

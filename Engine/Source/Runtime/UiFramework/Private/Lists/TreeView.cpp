@@ -1,15 +1,30 @@
+#include <UiFramework/Application/Application.h>
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Lists/TreeView.h>
 
 namespace rocks::ui {
 
-TreeView::TreeView(Allocator& allocator, Application& app, TableRowSource& source) noexcept
-    : ListView(allocator, app, source), expanded_(allocator), visible_(allocator) {
+namespace {
+
+constexpr LogCategory LogTreeView{"UiFramework.TreeView"};
+
+// 키 처리의 실패를 원인과 함께 경고한다(키는 처리한 것으로 둔다 — 버리지 않는다).
+void WarnTreeKeyFailure(const Result<void>& result, StringView action) noexcept {
+    if (!result) {
+        Log::Warning(LogTreeView, "The tree key could not {Action}: {Error}", action,
+                     ErrorCodeName(result.Error()));
+    }
 }
 
-TreeView::TreeView(Allocator& allocator, Application& app,
-                   const SharedRef<TableRowSource>& source) noexcept
-    : ListView(allocator, app, source), expanded_(allocator), visible_(allocator) {
+} // namespace
+
+TreeView::TreeView(Allocator& allocator, TableRowSource& source) noexcept
+    : ListView(allocator, source), expanded_(allocator), visible_(allocator) {
+}
+
+TreeView::TreeView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept
+    : ListView(allocator, source), expanded_(allocator), visible_(allocator) {
 }
 
 Result<void> TreeView::SetExpanded(uint64 key, bool expanded) noexcept {
@@ -35,7 +50,12 @@ bool TreeView::IsExpanded(uint64 key) const noexcept {
 }
 
 void TreeView::Refresh() noexcept {
-    hierarchyDirty_ = true;
+    // 배치 중이면 ListView가 배치 뒤로 미루고 그때 이 함수를 다시 부른다 — 그 사이 visible_을
+    // 다시 만들지 않는다(26.10절).
+    if (!IsArranging()) {
+        hierarchyDirty_ = true;
+    }
+
     ListView::Refresh();
 }
 
@@ -52,10 +72,22 @@ Result<void> TreeView::PrepareItems() noexcept {
         return Result<void>::Success();
     }
 
-    return RebuildHierarchy(false);
+    auto rebuilt = RebuildHierarchy(expandAllPending_);
+    if (rebuilt) {
+        expandAllPending_ = false;
+    }
+
+    return rebuilt;
 }
 
 Result<void> TreeView::ExpandAll() noexcept {
+    // 배치 중이면 다음 다시 채우기에서 모두 펼친다(visible_을 배치 도중 바꾸지 않는다 — 26.10절).
+    if (IsArranging()) {
+        expandAllPending_ = true;
+        Refresh();
+        return Result<void>::Success();
+    }
+
     auto result = RebuildHierarchy(true);
     if (result) {
         ListView::Refresh();
@@ -139,6 +171,130 @@ Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
     visible_ = Move(ordered);
     hierarchyDirty_ = false;
     return Result<void>::Success();
+}
+
+Result<void> TreeView::SetExpandedRecursive(uint64 key, bool expanded) noexcept {
+    Array<uint64> pending(allocator_);
+    HashSet<uint64> seen(allocator_);
+    if (auto pushed = pending.TryPushBack(key); !pushed) {
+        return pushed;
+    }
+
+    bool changed = false;
+    while (!pending.IsEmpty()) {
+        const uint64 current = pending[pending.Size() - 1];
+        (void)pending.TryRemoveAt(pending.Size() - 1);
+        auto inserted = seen.Add(current);
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        if (inserted.Value() != InsertOutcome::Inserted) {
+            continue;
+        }
+
+        const uint32 children = source_.ChildCount(current);
+        if (children == 0) {
+            continue;
+        }
+
+        if (expanded && !expanded_.Contains(current)) {
+            auto added = expanded_.Add(current);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            changed = true;
+        } else if (!expanded && expanded_.Contains(current)) {
+            expanded_.Erase(current);
+            changed = true;
+        }
+
+        for (uint32 child = 0; child < children; ++child) {
+            if (auto pushed = pending.TryPushBack(source_.ChildKey(current, child)); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (changed) {
+        Refresh();
+    }
+
+    return Result<void>::Success();
+}
+
+NavigationBoundary TreeView::OnNavigation(uint32 user, FocusDirection direction) noexcept {
+    if (direction == FocusDirection::Left || direction == FocusDirection::Right) {
+        const Application* app = Application::Find(*this);
+        // Alt가 섞인 키는 처리하지 않는다(UE IsAltDown 검사).
+        if (!(app && app->IsAltDown(user)) &&
+            ApplyExpansionKey(user, direction == FocusDirection::Right)) {
+            return NavigationBoundary::Handled();
+        }
+    }
+
+    return ListView::OnNavigation(user, direction);
+}
+
+bool TreeView::ApplyExpansionKey(uint32 user, bool right) noexcept {
+    if (auto prepared = PrepareItems(); !prepared) {
+        return false;
+    }
+
+    const Optional<uint32> anchor = KeyboardAnchor(user);
+    if (!anchor || *anchor >= ItemCount()) {
+        return false;
+    }
+
+    const uint32 index = *anchor;
+    const TableItem item = ItemAt(index);
+    const bool hasChildren = source_.ChildCount(item.key) > 0;
+    const Application* app = Application::Find(*this);
+    const bool shift = app && app->IsShiftDown(user);
+    // 펼치기·접기는 목록을 다시 채워 행을 다시 만든다 — 초점이 사라지지 않게 같은 항목 행으로
+    // 초점만 되돌린다(UE는 항목 행 위젯이 남아 초점이 그대로다, 선택은 바꾸지 않는다).
+    const auto keepFocus = [this, key = item.key, user]() noexcept {
+        if (auto found = FindIndex(key)) {
+            WarnTreeKeyFailure(FocusIndex(found.Value(), user), "restore focus");
+        }
+    };
+    if (right) {
+        // 오른쪽은 자식이 있는 항목에만 뜻이 있다(UE "Right only applies to items with children").
+        if (!hasChildren) {
+            return true;
+        }
+
+        if (shift) {
+            WarnTreeKeyFailure(SetExpandedRecursive(item.key, true), "expand recursively");
+            keepFocus();
+        } else if (!IsExpanded(item.key)) {
+            WarnTreeKeyFailure(SetExpanded(item.key, true), "expand");
+            keepFocus();
+        } else if (index + 1 < ItemCount()) {
+            WarnTreeKeyFailure(NavigateToIndex(index + 1, user), "move to the first child");
+        }
+
+        return true;
+    }
+
+    if (hasChildren && shift) {
+        WarnTreeKeyFailure(SetExpandedRecursive(item.key, false), "collapse recursively");
+        keepFocus();
+    } else if (hasChildren && IsExpanded(item.key)) {
+        WarnTreeKeyFailure(SetExpanded(item.key, false), "collapse");
+        keepFocus();
+    } else {
+        // 부모는 앞쪽에서 처음 만나는 더 얕은 항목이다(UE 같은 탐색).
+        for (uint32 previous = index; previous > 0; --previous) {
+            if (ItemAt(previous - 1).depth < item.depth) {
+                WarnTreeKeyFailure(NavigateToIndex(previous - 1, user), "move to the parent");
+                break;
+            }
+        }
+    }
+
+    return true;
 }
 
 } // namespace rocks::ui

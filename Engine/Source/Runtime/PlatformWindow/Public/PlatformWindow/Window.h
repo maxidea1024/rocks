@@ -56,7 +56,7 @@ struct WindowDesc {
     // UTF-8 제목이다. 창이 복사한다(UTF-16 255단위를 넘으면 글자 경계에서 자른다). 잘못된 UTF-8은
     // InvalidArgument다.
     StringView title = "Rocks";
-    // client 영역 크기(픽셀)다. 0이면 InvalidArgument다.
+    // client 영역 크기다(Windows에서는 96 DPI 기준 논리 픽셀). 0이면 InvalidArgument다.
     uint32 width = 1280;
     uint32 height = 720;
     bool resizable = true;
@@ -72,6 +72,9 @@ struct WindowDesc {
     // 크기에 맞는 것을 골라 복사하므로 생성 동안만 살아 있으면 된다. Android는 창 아이콘이 없어
     // 쓰지 않는다.
     Span<const WindowIconImage> icons{};
+    // Windows에서 OS가 고른 모니터의 작업 영역 가운데에 창 전체를 놓는다. 작업 영역보다 크면
+    // 해당 축만 줄인다. useDesktopPosition으로 좌표를 지정하면 그 좌표를 우선한다.
+    bool centerInWorkArea = false;
 };
 
 // 창 계층의 로그 카테고리다(Docs/Design/LoggingSystem.ko.md 13절). 창 생성 실패는 창을 여는

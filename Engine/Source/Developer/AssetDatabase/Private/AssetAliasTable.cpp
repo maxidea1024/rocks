@@ -113,15 +113,13 @@ struct ExpiredKey {
     usize slot = 0;
 };
 
-// 경로 텍스트로 보는 마운트 앞부분이다(ASCII 소문자 — 논리 경로는 마운트로 시작한다).
-constexpr StringView MountLower = "/game";
-
-// bytes를 한 번 훑어 마운트로 시작하는 경로 후보(뒤 경계 또는 파일 끝까지, 논리 경로 상한 안)를
-// 소문자로 만들어 keys에서 찾고, 맞으면 (항목 위치, 줄)을 hits에 붙인다. 논리 경로에는 경계 문자가
-// 없으므로 이것은 "그 경로 텍스트가 나오고 뒤가 경계"와 같은 판정이다 — 비용은 byte × log(항목
-// 수)다. 오류: 할당 실패.
-Result<void> FindUses(Span<const uint8> bytes, Span<const ExpiredKey> keys, String& scratch,
-                      Array<usize>& slots, Array<uint64>& lines) noexcept {
+// bytes를 한 번 훑어 표의 마운트 mount(`/Game`·`/Engine` — ASCII 대소문자 무시, 4.7절 "EC1b 구현
+// 세부" 8: 엔진 표는 `/Engine` 텍스트를 찾는다)로 시작하는 경로 후보(뒤 경계 또는 파일 끝까지, 논리
+// 경로 상한 안)를 소문자로 만들어 keys에서 찾고, 맞으면 (항목 위치, 줄)을 hits에 붙인다. 논리
+// 경로에는 경계 문자가 없으므로 이것은 "그 경로 텍스트가 나오고 뒤가 경계"와 같은 판정이다 — 비용은
+// byte × log(항목 수)다. 오류: 할당 실패.
+Result<void> FindUses(Span<const uint8> bytes, StringView mount, Span<const ExpiredKey> keys,
+                      String& scratch, Array<usize>& slots, Array<uint64>& lines) noexcept {
     uint64 line = 1;
     for (usize at = 0; at < bytes.Size(); ++at) {
         if (bytes[at] == '\n') {
@@ -129,16 +127,17 @@ Result<void> FindUses(Span<const uint8> bytes, Span<const ExpiredKey> keys, Stri
             continue;
         }
 
-        if (bytes[at] != '/' || bytes.Size() - at < MountLower.ByteCount()) {
+        if (bytes[at] != '/' || bytes.Size() - at < mount.ByteCount()) {
             continue;
         }
 
-        bool mount = true;
-        for (usize offset = 1; offset < MountLower.ByteCount() && mount; ++offset) {
-            mount = AsciiLower(bytes[at + offset]) == static_cast<uint8>(MountLower.Data()[offset]);
+        bool matched = true;
+        for (usize offset = 1; offset < mount.ByteCount() && matched; ++offset) {
+            matched = AsciiLower(bytes[at + offset]) ==
+                      AsciiLower(static_cast<uint8>(mount.Data()[offset]));
         }
 
-        if (!mount) {
+        if (!matched) {
             continue;
         }
 
@@ -906,7 +905,8 @@ Result<void> AssetAliasTable::Prune(platform::FileSystem& files, const AssetData
 
             hitSlots.Clear();
             lines.Clear();
-            if (auto found = FindUses(bytes.View(), keys.View(), scratch, hitSlots, lines);
+            if (auto found = FindUses(bytes.View(), AssetMountName(mount_), keys.View(), scratch,
+                                      hitSlots, lines);
                 !found) {
                 return found;
             }

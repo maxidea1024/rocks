@@ -191,29 +191,29 @@ hover 10:21-10:24 markdown
 type int
 ```
 == engine fn
-definition Engine.sparkbind.json 46:18-46:36
+definition Engine.sparkbind.json 48:18-48:36
 hover 18:18-18:34 markdown
 ```sparks
 fn Rocks.Actor.GetForwardVector(): vec3
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:47`.
+Declared in the engine schema at `Engine.sparkbind.json:49`.
 == engine enum
-definition Engine.sparkbind.json 475:14-475:32
+definition Engine.sparkbind.json 487:14-487:32
 hover 19:12-19:28 markdown
 ```sparks
 enum Rocks.CollisionChannel
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:476`.
+Declared in the engine schema at `Engine.sparkbind.json:488`.
 == engine case
-definition Engine.sparkbind.json 480:8-480:16
+definition Engine.sparkbind.json 492:8-492:16
 hover 19:29-19:35 markdown
 ```sparks
 Rocks.CollisionChannel.Camera
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:481`.
+Declared in the engine schema at `Engine.sparkbind.json:493`.
 == context name
 definition null
 hover 20:12-20:17 markdown
@@ -264,13 +264,13 @@ Second line.
 
 Declared at `Game/Main.spark:6`.
 == engine base
-definition Engine.sparkbind.json 212:14-212:35
+definition Engine.sparkbind.json 224:14-224:35
 hover 5:13-5:32 markdown
 ```sparks
 class Rocks.ScriptableComponent : Rocks.Component
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:213`.
+Declared in the engine schema at `Engine.sparkbind.json:225`.
 == field decl
 definition Game/Main.spark 7:8-7:13
 hover 7:8-7:13 markdown
@@ -366,13 +366,13 @@ hover 15:33-15:37 markdown
 Clock.Game
 ```
 == engine field
-definition Engine.sparkbind.json 184:18-184:25
+definition Engine.sparkbind.json 186:18-186:25
 hover 16:20-16:25 markdown
 ```sparks
 let Rocks.Component.Owner: Actor
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:185`.
+Declared in the engine schema at `Engine.sparkbind.json:187`.
 == prelude value
 definition null
 hover 17:8-17:11 markdown

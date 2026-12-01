@@ -218,6 +218,62 @@ TEST(TextureBuild_CompositeThroughBuildTexture) {
     CHECK(!result.alphaTransparent && result.pixelFormat == graphics::PixelFormat::BC1UnormSrgb);
 }
 
+// Cube 합성(12.18.4 보강 — UE: Cube는 합성 원본의 slice를 모두 쓴다): 같은 크기 6면 법선 사슬로
+// 면마다 Toksvig를 쓰고, 합성 없이 만든 Cube 사슬에 함수로 적용한 값과 같다.
+TEST(TextureBuild_CompositeCube) {
+    SystemAllocator allocator;
+    const pg::CompositeCase cube{"cube", 1200, 8, 8, 6, 8, 8, 6, 2, 1.0f, true};
+    Level normal(allocator);
+    REQUIRE(NormalLevel(cube, normal));
+    const Span<const uint8> normalBytes(reinterpret_cast<const uint8*>(normal.texels.Data()),
+                                        normal.texels.Size() * sizeof(float));
+    Array<Level> source(allocator);
+    REQUIRE(DestChain(allocator, cube, source));
+    const Span<const uint8> pixels(reinterpret_cast<const uint8*>(source[0].texels.Data()),
+                                   source[0].texels.Size() * sizeof(float));
+    TextureBuildSettings plain = FloatSettings(8, 8, 6);
+    plain.dimension = TextureDimension::TextureCube;
+    TextureBuildResult unmixed(allocator);
+    REQUIRE(BuildTexture(allocator, plain, pixels, unmixed));
+    TextureBuildSettings mixed = plain;
+    mixed.compositeMode = TextureCompositeMode::NormalRoughnessToGreen;
+    mixed.compositeFormat = TextureSourceFormat::RGBA32F;
+    mixed.compositeSizeX = 8;
+    mixed.compositeSizeY = 8;
+    mixed.compositeSlices = 6;
+    const TextureCompositeSource composite{normalBytes};
+    TextureBuildResult result(allocator);
+    REQUIRE(BuildTexture(allocator, mixed, pixels, result, {}, &composite));
+    REQUIRE(result.mips.Size() == unmixed.mips.Size());
+
+    Array<Level> expected(allocator);
+    REQUIRE(expected.TryReserve(unmixed.mips.Size()));
+    for (const TextureBuiltMip& mip : unmixed.mips) {
+        Level level(allocator);
+        REQUIRE(level.Allocate(mip.sizeX, mip.sizeY, 1, 6));
+        memcpy(level.texels.Data(), mip.bytes.Data(), mip.bytes.Size());
+        (void)expected.TryPushBack(rocks::Move(level));
+    }
+
+    Level copy(allocator);
+    REQUIRE(NormalLevel(cube, copy));
+    Array<Level> normals(allocator);
+    REQUIRE(BuildNormalChain(allocator, copy, mixed.useNewMipFilter, normals));
+    REQUIRE(ApplyComposite(allocator, expected, normals, mixed.compositeMode, 1.0f));
+    bool same = true;
+    bool changed = false;
+    for (usize mip = 0; mip < result.mips.Size(); ++mip) {
+        same = same && result.mips[mip].bytes.Size() == expected[mip].texels.Size() * 4 &&
+               memcmp(result.mips[mip].bytes.Data(), expected[mip].texels.Data(),
+                      result.mips[mip].bytes.Size()) == 0;
+        changed = changed || memcmp(result.mips[mip].bytes.Data(), unmixed.mips[mip].bytes.Data(),
+                                    result.mips[mip].bytes.Size()) != 0;
+    }
+
+    CHECK(same);
+    CHECK(changed);
+}
+
 // 입력 계약(12.18 TP4): 모드가 켜졌는데 합성 원본이 없거나 byte 수가 다르면 InvalidSource, slice 둘
 // 사슬에 늘림이 필요하면 InvalidSetting·Unsupported다.
 TEST(TextureBuild_CompositeContract) {

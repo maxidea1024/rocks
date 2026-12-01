@@ -196,11 +196,21 @@ struct BodyShape {
     bool mixedCollision = false;
 };
 
-// 원소 값·부분·월드 scale·장면 값으로 body 형상을 만든다(MakeJoltShape). elements는 원소 잎 형상을
-// 받는다(질량 계산이 쓴다 — null이 아니어야 한다). 오류: MakeJoltShape와 같다.
+// 원소 값·부분·월드 scale·장면 값·body 운동으로 body 형상을 만든다(MakeJoltShape). elements는 원소
+// 잎 형상을 받는다(질량 계산이 쓴다 — null이 아니어야 한다). 오류: MakeJoltShape와 같다.
 Result<BodyShape> MakeBodyShape(Span<const BodyShapeElement> geometry, Span<const ShapePart> parts,
                                 const Vec3d& scale, const BodyShapeOptions& options,
-                                Array<ElementShape>* elements) noexcept;
+                                BodyMotion motion, Array<ElementShape>* elements) noexcept;
+
+// 원소의 실효 역할이다(motionRule을 body 운동에 적용한 값 — 7.1.29절 PH6d1b).
+struct ElementRoles {
+    bool simpleQuery = true;
+    bool complexQuery = true;
+    bool contributeToMass = true;
+};
+
+// element를 motion인 body에 둘 때의 역할이다.
+ElementRoles EffectiveElementRoles(const BodyShapeElement& element, BodyMotion motion) noexcept;
 
 // body 질량 결과다: properties는 합친 질량·관성(질량 중심 기준, Jolt 축·단위), shape는 inner를 합친
 // 질량 중심으로 옮긴 형상(body에 넣는다 — 옮김이 0이면 inner), shift는 inner 질량 중심에서 옮긴
@@ -237,12 +247,13 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
 // 둘 이상은 StaticCompoundShape다. 잎 형상 user data는 PackElementUserData, 밀도는 재질 밀도
 // (contributeToMass 거짓이면 0)다. 0인 scale 축은 KindaSmallNumber로 바꾼다 — 크기 0은 거부하지
 // 않는다(UE처럼 body를 만든다). elements가 null이 아니면 잎 형상을 그 끝에 더한다. 질량에 넣는
-// 원소가 없으면 질량 중심을 원점에 둔다(UE 대체값). 오류: 원소 없음·원소 수 >
+// 원소가 없으면 질량 중심을 원점에 둔다(UE 대체값). 원소 역할·질량 참여는 motion에 따른 실효 값이다
+// (EffectiveElementRoles). 오류: 원소 없음·원소 수 >
 // BodyGeometryMaxElements·모르는 종류·비유한 값·정규화할 수 없는 회전·Jolt 형상
 // 실패(InvalidArgument), 할당 실패.
 Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geometry,
-                                                Span<const ShapePart> parts, const Vec3d& scale,
-                                                const BodyShapeOptions& options,
+                                                BodyMotion motion, Span<const ShapePart> parts,
+                                                const Vec3d& scale, const BodyShapeOptions& options,
                                                 Array<ElementShape>* elements,
                                                 bool* mixedCollision = nullptr) noexcept;
 

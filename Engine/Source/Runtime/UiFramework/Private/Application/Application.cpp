@@ -24,9 +24,10 @@ bool IsModifierKey(input::Key key) noexcept {
 
 Application::Application(Allocator& allocator) noexcept
     : allocator_(allocator), cache_(allocator), hitGrid_(allocator), timers_(allocator),
-      toolTips_(allocator), hover_(allocator), captures_(allocator), focus_(allocator),
-      modifiers_(allocator), commandScopes_(allocator), pressObservers_(allocator),
-      windowCommands_(allocator), navigationConfigs_(allocator), appStyleName_(allocator) {
+      toolTips_(allocator), hover_(allocator), captures_(allocator), pointerButtons_(allocator),
+      focus_(allocator), modifiers_(allocator), commandScopes_(allocator),
+      pressObservers_(allocator), windowCommands_(allocator), navigationConfigs_(allocator),
+      appStyleName_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -732,6 +733,73 @@ bool Application::HasAnyUserFocus(const Element& element) const noexcept {
     return false;
 }
 
+bool Application::HasAnyPointerCapture() const noexcept {
+    for (const auto& capture : captures_) {
+        auto target = capture.target.Lock();
+        if (target && root_ && target->IsInputPathActive(*root_, true)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool Application::IsPointerButtonDown(PointerSource source, uint32 user, uint32 pointer,
+                                      input::MouseButton button) const noexcept {
+    for (const auto& entry : pointerButtons_) {
+        if (entry.source == source && entry.userId == user && entry.pointerId == pointer) {
+            return (entry.mask & (1u << static_cast<uint32>(button))) != 0;
+        }
+    }
+
+    return false;
+}
+
+static_assert(static_cast<uint32>(input::MouseButton::Count) <= 32,
+              "Pointer button masks hold one bit per mouse button");
+
+void Application::TrackPointerButtons(const PointerEvent& event) noexcept {
+    if (event.type != PointerEventType::Down && event.type != PointerEventType::Up &&
+        event.type != PointerEventType::Cancel) {
+        return;
+    }
+
+    usize index = pointerButtons_.Size();
+    for (usize i = 0; i < pointerButtons_.Size(); ++i) {
+        const auto& entry = pointerButtons_[i];
+        if (entry.source == event.source && entry.userId == event.userId &&
+            entry.pointerId == event.pointerId) {
+            index = i;
+            break;
+        }
+    }
+
+    const uint32 bit = 1u << static_cast<uint32>(event.button);
+    if (event.type == PointerEventType::Down) {
+        if (index < pointerButtons_.Size()) {
+            pointerButtons_[index].mask |= bit;
+        } else if (auto added = pointerButtons_.TryPushBack(
+                       {event.source, event.userId, event.pointerId, bit});
+                   !added) {
+            Log::Warning(LogUiApplication,
+                         "The pressed pointer button could not be recorded: {Error}",
+                         ErrorCodeName(added.Error()));
+        }
+
+        return;
+    }
+
+    if (index == pointerButtons_.Size()) {
+        return;
+    }
+
+    // Cancel은 그 포인터의 모든 단추를 놓는다(터치 팬·창 비활성).
+    pointerButtons_[index].mask &= event.type == PointerEventType::Cancel ? 0u : ~bit;
+    if (pointerButtons_[index].mask == 0) {
+        (void)pointerButtons_.TryRemoveAt(index);
+    }
+}
+
 bool Application::HasPointerCapture(PointerSource source, uint32 user,
                                     uint32 pointer) const noexcept {
     for (const auto& capture : captures_) {
@@ -1215,6 +1283,7 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
     event.hasDelta = false;
     event.delta = {};
     EnsureFrame();
+    TrackPointerButtons(event);
     if (cancelling_) {
         return Result<bool>::Failure(ErrorCode::Busy);
     }

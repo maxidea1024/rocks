@@ -83,12 +83,17 @@ bool SourceMip(Allocator& allocator, const Array<float>& texels, uint32 x, uint3
     return true;
 }
 
-// 복사 mip 처리(보정 → FlipGreen — 12.18 TP-D2)다.
-void Process(const TextureBuildSettings& settings, Level& mip) noexcept {
+// 복사 mip 처리(보정 → Bokeh 알파 → FlipGreen — 12.18 TP-D2)다.
+bool Process(Allocator& allocator, const TextureBuildSettings& settings, Level& mip) noexcept {
     const auto params = texture_build_detail::build_adjust::AdjustParamsFor(settings);
     if (texture_build_detail::build_adjust::NeedAdjustColors(params)) {
         texture_build_detail::build_adjust::AdjustColors(params, mip.texels.Data(),
                                                          mip.texels.Size() / 4);
+    }
+
+    if (settings.lodGroup == TextureGroup::Bokeh &&
+        !texture_build_detail::build_adjust::ComputeBokehAlpha(allocator, mip)) {
+        return false;
     }
 
     if (settings.flipGreenChannel) {
@@ -97,6 +102,8 @@ void Process(const TextureBuildSettings& settings, Level& mip) noexcept {
                 1.0f - texture_build_detail::build_encode::Clamp01NansTo0(mip.texels[index + 1]);
         }
     }
+
+    return true;
 }
 
 // 결과 mip들이 기대 사슬과 byte까지 같은지다.
@@ -132,7 +139,10 @@ bool ExpectedChain(Allocator& allocator, const TextureBuildSettings& settings,
             return false;
         }
 
-        Process(settings, mip);
+        if (!Process(allocator, settings, mip)) {
+            return false;
+        }
+
         (void)out.TryPushBack(rocks::Move(mip));
     }
 
@@ -306,6 +316,81 @@ TEST(TextureBuild_SourceMipsCubeAndLodBias) {
 
     CHECK(TextureSourceBytes(TextureSourceFormat::RGBA32F, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 1,
                              false) == 0);
+}
+
+// alpha coverage와 원본 mip(12.18.4 보강 — UE GenerateMipChain은 복사 mip을 건드리지 않고 마지막
+// 복사 mip에서 목표를 재어 생성 mip만 늘린다): 복사 mip 둘은 원본 그대로, 생성 mip은 coverage
+// 사슬이고, coverage를 끈 빌드와 다르다.
+TEST(TextureBuild_SourceMipsAlphaCoverage) {
+    SystemAllocator allocator;
+    Array<float> texels(allocator);
+    REQUIRE(SourceChain(allocator, 32, 32, 1, 2, false, 29, texels));
+    TextureBuildSettings settings = FloatSettings(32, 32, 1, 2);
+    settings.alphaCoverage = true;
+    settings.alphaCoverageThresholds = Vec4{0.0f, 0.0f, 0.0f, 0.5f};
+    TextureBuildResult result(allocator);
+    REQUIRE(BuildTexture(allocator, settings, Bytes(texels), result));
+    Array<Level> expected(allocator);
+    REQUIRE(ExpectedChain(allocator, settings, texels, false, 0, 2, 6, expected));
+    CHECK(SameChain(result, expected));
+
+    TextureBuildSettings plain = settings;
+    plain.alphaCoverage = false;
+    plain.alphaCoverageThresholds = Vec4{};
+    TextureBuildResult uncovered(allocator);
+    REQUIRE(BuildTexture(allocator, plain, Bytes(texels), uncovered));
+    REQUIRE(uncovered.mips.Size() == result.mips.Size());
+    for (usize mip = 0; mip < 2; ++mip) {
+        CHECK(memcmp(uncovered.mips[mip].bytes.Data(), result.mips[mip].bytes.Data(),
+                     result.mips[mip].bytes.Size()) == 0);
+    }
+
+    bool scaled = false;
+    for (usize mip = 2; mip < result.mips.Size(); ++mip) {
+        scaled = scaled || memcmp(uncovered.mips[mip].bytes.Data(), result.mips[mip].bytes.Data(),
+                                  result.mips[mip].bytes.Size()) != 0;
+    }
+
+    CHECK(scaled);
+}
+
+// Volume 최대 크기(12.18.4 보강 — UE StartMip): 8×8×8 원본 mip 둘에 최대 4면 원본 mip 1(4×4×4)부터
+// 복사하고 깊이도 따라 줄어든 사슬(4·2·1)이다.
+TEST(TextureBuild_SourceMipsVolumeStartMip) {
+    SystemAllocator allocator;
+    Array<float> texels(allocator);
+    REQUIRE(SourceChain(allocator, 8, 8, 8, 2, true, 30, texels));
+    TextureBuildSettings settings = FloatSettings(8, 8, 8, 2);
+    settings.dimension = TextureDimension::Volume;
+    settings.maxTextureSize = 4;
+    TextureBuildResult result(allocator);
+    REQUIRE(BuildTexture(allocator, settings, Bytes(texels), result));
+    Array<Level> expected(allocator);
+    REQUIRE(ExpectedChain(allocator, settings, texels, true, 1, 1, 3, expected));
+    CHECK(SameChain(result, expected));
+    REQUIRE(result.mips.Size() == 3);
+    CHECK(result.mips[0].sizeX == 4 && result.mips[0].sizeZ == 4 && result.mips[1].sizeZ == 2);
+}
+
+// mip별 Bokeh 알파(12.18.4 보강 — UE TCM 4593: 복사 mip마다 ComputeBokehAlpha): 복사 mip 셋은
+// 각자의 평균 휘도로 알파를 받고, 생성 mip은 마지막 복사 mip에서 만든다.
+TEST(TextureBuild_SourceMipsBokehPerMip) {
+    SystemAllocator allocator;
+    Array<float> texels(allocator);
+    REQUIRE(SourceChain(allocator, 16, 8, 1, 3, false, 31, texels));
+    TextureBuildSettings settings = FloatSettings(16, 8, 1, 3);
+    settings.lodGroup = TextureGroup::Bokeh;
+    TextureBuildResult result(allocator);
+    REQUIRE(BuildTexture(allocator, settings, Bytes(texels), result));
+    Array<Level> expected(allocator);
+    REQUIRE(ExpectedChain(allocator, settings, texels, false, 0, 3, 5, expected));
+    CHECK(SameChain(result, expected));
+
+    // mip 1의 알파는 mip 0에서 만든 값이 아니라 원본 mip 1에서 잰 값이다.
+    Level own(allocator);
+    REQUIRE(SourceMip(allocator, texels, 16, 8, 1, false, 1, own));
+    REQUIRE(texture_build_detail::build_adjust::ComputeBokehAlpha(allocator, own));
+    CHECK(memcmp(result.mips[1].bytes.Data(), own.texels.Data(), result.mips[1].bytes.Size()) == 0);
 }
 
 // 입력 계약(12.18 TP5a): 원본 byte가 mip 사슬 합과 다르면 InvalidSource, Validate는 mip 수 0과 사슬

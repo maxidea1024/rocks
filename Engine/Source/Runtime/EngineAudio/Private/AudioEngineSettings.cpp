@@ -61,6 +61,18 @@ constinit cvar::BootCVar<int32> MixerMaxBusesVar =
         .Help("Mixer bus slots including the master bus. Fixed after startup.")
         .Range(1, int32{audio::MaxMixerBuses});
 
+constinit cvar::BootCVar<int32> MixerMaxEffectsVar =
+    cvar::Boot("audio.mixer.maxeffects", int32{audio::DefaultMaxEffects})
+        .Help("Mixer bus effect slots. Fixed after startup.")
+        .Range(1, int32{audio::MaxMixerEffects});
+
+// UE au.DisableQuadReverb·au.EnableReverbStereoFlipForQuad를 한 값으로 둔다(3.47.6절).
+constinit cvar::BootCVar<int32> ReverbQuadVar =
+    cvar::Boot("audio.reverb.quad", int32{1})
+        .Help("Bus reverb output on layouts with rear channels: 0 front stereo only, 1 quad, 2 "
+              "quad with the rear pair flipped. Fixed after startup.")
+        .Range(0, 2);
+
 constinit cvar::BootCVar<int32> MixerBufferCountVar =
     cvar::Boot("audio.mixer.buffercount", 0)
         .Help("Output ring buffer count. 0 uses the computed count (at least 2). Fixed after "
@@ -205,8 +217,8 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     using namespace engine_audio_detail;
     return context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
-        MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar, StreamRingFramesVar,
-        StreamMaxStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
+        MixerMaxEffectsVar, ReverbQuadVar, MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar,
+        StreamRingFramesVar, StreamMaxStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
         ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar, MusicVolumeVar,
         EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar, OcclusionCheckIntervalVar,
         OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,

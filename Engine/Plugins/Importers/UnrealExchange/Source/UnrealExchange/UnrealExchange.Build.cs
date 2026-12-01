@@ -20,11 +20,13 @@ public sealed class UnrealExchange : PluginModuleRules
     // Texture: the texture output classes and TextureSource (section 4.6). Mesh, MeshTools: the static mesh settings structs, collision
     // and the static mesh import service spec (section 5.5). Animation, AnimationTools: the skeleton and clip types and the skeleton and clip
     // import service specs (sections 6.4, 7.2). Curves: TangentCurve for clip curves (section 7.2). MaterialSchema, Material: the material
-    // traits, usage and preview settings the material settings translation fills (section 8.7 item 7).
+    // traits, usage and preview settings the material settings translation fills (section 8.7 item 7). NodeGraph: the material graph document
+    // the graph translation builds (section 8.7 item 14).
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "ReflectionText", "AssetRuntime", "MeshSource", "AssetDatabase", "AssetCommandlets", "Texture", "Mesh",
-         "MeshTools", "Animation", "AnimationTools", "Curves", "MaterialSchema", "Material"];
+         "MeshTools", "Animation", "AnimationTools", "Curves", "MaterialSchema", "Material", "NodeGraph"];
 
     // ImageCodec: the source size limits shared with file imports (ImageDecodeLimits defaults — section 4.6 item 2).
-    protected override string[] PrivateDependencies => ["ImageCodec"];
+    // ObjectSerialization: material graph node property records (section 8.7 item 14).
+    protected override string[] PrivateDependencies => ["ImageCodec", "ObjectSerialization"];
 }

@@ -127,6 +127,15 @@ ROCKS_NODEGRAPHTOOLS_API Result<void>
 ReadGraphDocumentJson(GraphTextContext& context, StringView text, GraphDocument& document,
                       GraphDocumentLayout& layout, GraphTextDiagnostics& diagnostics) noexcept;
 
+// 이미 파싱한 JSON 값 root를 문서와 배치로 읽는다(ReadGraphDocumentJson과 같은 규칙 — 다른 문서
+// 안에 든 그래프, 예: 머티리얼 텍스트 원본 `.rmaterial`의 "graph" 칸,
+// Docs/Design/MaterialSystem 4.7절). root는 Json5 문법으로 파싱한 값이어야 진단 위치가 원문과
+// 맞는다. 오류·수명은 ReadGraphDocumentJson과 같다(diagnostics 위치는 root가 든 원문 기준).
+ROCKS_NODEGRAPHTOOLS_API Result<void>
+ReadGraphDocumentJsonValue(GraphTextContext& context, const JsonValue& root,
+                           GraphDocument& document, GraphDocumentLayout& layout,
+                           GraphTextDiagnostics& diagnostics) noexcept;
+
 // 조각을 `rocks.graph-fragment` JSON으로 out에 덧붙인다(레코드 텍스트는 Copy 용도). 미해석 노드는
 // 쓸 수 없다(InvalidArgument).
 ROCKS_NODEGRAPHTOOLS_API Result<void> WriteGraphFragmentJson(GraphTextContext& context,

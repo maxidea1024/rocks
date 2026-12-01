@@ -14,16 +14,17 @@ enum class ListSelectionMode : uint8 {
     Multi
 };
 
-// 고정 높이 행을 사용한다. 소스와 Application은 뷰보다 오래 살아야 한다.
+// 고정 높이 행을 사용한다. 소스는 뷰보다 오래 살아야 한다. 초점·수식자(Shift·Ctrl)는 쓸 때마다
+// 붙은 트리의 Application으로 묻는다(Docs/Design/UiToolkit 26.3절 — 다른 창으로 옮겨도 그 창의
+// Application을 본다).
 class ROCKS_UIFRAMEWORK_API ListView : public Element {
     ROCKS_UI_ELEMENT(ListView, Element)
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
-    ListView(Allocator& allocator, Application& app, TableRowSource& source) noexcept;
+    ListView(Allocator& allocator, TableRowSource& source) noexcept;
     // 공유 소스를 넘기면 뷰가 마지막 행을 반납할 때까지 모델을 붙잡는다.
-    ListView(Allocator& allocator, Application& app,
-             const SharedRef<TableRowSource>& source) noexcept;
+    ListView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept;
     ~ListView() noexcept override;
     // 보이는 행을 모두 원본에 돌려준다(TableRowSource::ReleaseRow — UE HandleRowReleased). Widget의
     // 명시 해제가 부른다. 다음 배치에서 행을 다시 만든다(소멸자는 원본을 부르지 않는다 — 21.4절).
@@ -43,6 +44,9 @@ public:
     bool IsItemVisible(uint64 key) const noexcept;
     Result<uint32> FindIndex(uint64 key) noexcept;
     void SetOnItemClicked(Delegate<void(uint64)>&& callback) noexcept;
+    // 행에서 두 번 누르면(올라온 왼쪽 누름의 clickCount 2 이상) 고른 뒤 부른다(UE STableViewBase
+    // OnMouseButtonDoubleClick — Docs/Design/UiToolkit 26.11절, Outliner 폴더 펼치기·접기).
+    void SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcept;
     void SetOnSelectionChanged(Delegate<void()>&& callback) noexcept;
     void SetOnItemScrolledIntoView(Delegate<void(uint64)>&& callback) noexcept;
     void SetScrollIntoViewAlignment(ScrollIntoViewAlignment alignment) noexcept;
@@ -59,9 +63,10 @@ public:
     PointerReply OnTouchPan(const PointerEvent& move, Vec2 origin) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void OnPointerReleaseInPath(const PointerEvent& event) noexcept override;
-    PointerReply OnPreviewPointerDown(const PointerEvent& event) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
+    // 항목을 다시 읽도록 표시한다. 배치 중(행 묶기·행 배치 콜백 안)에 부르면 그 배치가 끝난 뒤로
+    // 미룬다 — 배치 도중 항목 목록이 바뀌지 않는다(Docs/Design/UiToolkit 26.10절).
     virtual void Refresh() noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
@@ -72,6 +77,15 @@ public:
     TableItem ItemAtRow(usize row) const noexcept;
 
 protected:
+    // 키보드 선택 자리다(UE SelectorItem — Docs/Design/UiToolkit 26.10절): 초점이 있는 행, 아니면
+    // 마지막 키·누름 자리, 아니면 선택한 항목. 없으면 비어 있다. 다시 채움(Refresh) 뒤에도 선택한
+    // 항목으로 이어진다.
+    Optional<uint32> KeyboardAnchor(uint32 user) noexcept;
+    // index 행으로 user 초점만 옮긴다(선택은 그대로 — 트리 펼치기·접기가 다시 채운 뒤 같은 항목으로
+    // 초점을 되돌린다, 26.10절). 범위 밖은 InvalidArgument다.
+    Result<void> FocusIndex(uint32 index, uint32 user) noexcept;
+    // Arrange 안(행 묶기·배치 콜백 포함)이면 참이다. 파생 뷰는 이때 항목 목록을 바꾸지 않는다.
+    bool IsArranging() const noexcept;
     virtual uint32 Columns(float width) const noexcept;
     virtual Result<void> PrepareItems() noexcept;
     virtual uint32 ItemCount() const noexcept;
@@ -83,16 +97,22 @@ private:
     // 키 하나로 선택·초점을 옮긴다(Up·Down·Left·Right·Home·End·Ctrl+A). 이 목록에 해당 없으면 비어
     // 있고(한 열의 Left·Right 등), 해당하면 옮겼는지다.
     Optional<bool> ApplyNavigationKey(uint32 user, input::Key pressed) noexcept;
+    // 올라온 왼쪽 누름이 놓인 행을 키보드 자리·누름 기록으로 두고 고른다(터치는 놓을 때). 행에
+    // 놓였으면 참이다.
+    bool PressRow(const PointerEvent& event) noexcept;
     Result<void> RequestIndex(uint32 index, Optional<uint32> focusUser,
                               bool updateSelection = true) noexcept;
     Result<void> ReplaceSelection(uint64 key) noexcept;
     void SelectionChanged() noexcept;
     void SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept;
+    // 붙은 트리의 Application에 묻는 수식자다(없으면 눌리지 않은 것 — 26.3절).
+    bool IsShiftDown(uint32 user) const noexcept;
+    bool IsControlDown(uint32 user) const noexcept;
     Result<void> SelectRange(uint32 first, uint32 last) noexcept;
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
+    Result<void> ArrangeRows(const Geometry& geometry) noexcept;
     void RecycleRow(usize row) noexcept;
     SharedPtr<TableRowSource> retainedSource_;
-    Application& app_;
     Array<TableItem> items_;
     Array<SharedPtr<Element>> spare_;
     uint32 first_ = 0;
@@ -100,6 +120,8 @@ private:
     double offset_ = 0;
     double maxOffset_ = 0;
     bool refresh_ = true;
+    bool arranging_ = false;
+    bool refreshDeferred_ = false;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
     float wheelMultiplier_ = 1;
@@ -120,6 +142,7 @@ private:
     double panOffset_ = 0;
     bool panning_ = false;
     Delegate<void(uint64)> itemClicked_;
+    Delegate<void(uint64)> itemDoubleClicked_;
     Delegate<void()> selectionChanged_;
     Delegate<void(uint64)> itemScrolled_;
     Optional<uint32> requestedIndex_;

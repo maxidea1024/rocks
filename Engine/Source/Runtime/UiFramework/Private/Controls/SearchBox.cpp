@@ -1,0 +1,385 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/Image.h>
+#include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogSearchBox{"UiFramework.SearchBox"};
+constexpr StringView SearchBoxStyleKey = "SearchBox";
+// 결과 표시("n / m")와 이전·다음 화살표 사이 간격이다.
+constexpr float SearchResultGap = 4.0f;
+
+Brush SearchIconBrush(VectorImageKey icon) noexcept {
+    Brush brush;
+    brush.mode = BrushMode::Image;
+    brush.vectorImage = icon;
+    brush.imageSize = {SearchBoxIconSize, SearchBoxIconSize};
+    return brush;
+}
+
+} // namespace
+
+SearchBox::SearchBox(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
+      style_(DefaultSearchBoxStyle()), pending_(allocator) {
+}
+
+SearchBox::~SearchBox() noexcept = default;
+
+Result<SharedPtr<Button>> SearchBox::MakeIconButton(VectorImageKey icon) noexcept {
+    auto image = SharedPtr<Image>::TryMake(allocator_, allocator_);
+    auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
+    if (!image || !button) {
+        return Result<SharedPtr<Button>>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto ready = image.Value()->SetBrush(SearchIconBrush(icon));
+    if (ready) {
+        // 바탕 없는 아이콘 버튼이다(UE 지우기 버튼 — 상자 안에 놓인다).
+        ready = button.Value()->Construct({.content = image.Value(),
+                                           .style = ButtonStyle{},
+                                           .horizontalAlignment = StackAlignment::Center,
+                                           .verticalAlignment = StackAlignment::Center,
+                                           .focusable = false});
+    }
+
+    if (ready) {
+        ready = TryAddChild(button.Value());
+    }
+
+    if (!ready) {
+        return Result<SharedPtr<Button>>::Failure(ready.Error());
+    }
+
+    return button;
+}
+
+Result<void> SearchBox::Initialize(Args&& args) noexcept {
+    if (initialized_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize <= 0 ||
+        !math::IsFinite(args.delaySeconds) || args.delaySeconds < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    fontSize_ = args.fontSize;
+    delayChanges_ = args.delayChanges;
+    delaySeconds_ = args.delaySeconds;
+    changed_ = Move(args.onTextChanged);
+    committed_ = Move(args.onTextCommitted);
+    search_ = Move(args.onSearch);
+    auto box =
+        SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_, platform_, false);
+    auto glass = SharedPtr<Image>::TryMake(allocator_, allocator_);
+    auto result = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+    auto hint = Text::Invariant(allocator_, args.hint);
+    if (!box || !glass || !result || !hint) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto ready = box.Value()->Initialize(args.text, fontSize_);
+    if (ready) {
+        ready = box.Value()->Editor().SetHintText(hint.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(box.Value());
+    }
+
+    if (ready) {
+        ready = glass.Value()->SetBrush(SearchIconBrush(icons::Search));
+    }
+
+    if (ready) {
+        ready = TryAddChild(glass.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(result.Value());
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    box_ = box.Value();
+    glass_ = glass.Value();
+    resultLabel_ = result.Value();
+    glass_->SetVisibility(Visibility::HitTestInvisible);
+    resultLabel_->SetVisibility(Visibility::Collapsed);
+    auto clear = MakeIconButton(icons::CloseSmall);
+    auto previous = clear ? MakeIconButton(icons::ChevronUp)
+                          : Result<SharedPtr<Button>>::Failure(clear.Error());
+    auto next = previous ? MakeIconButton(icons::ChevronDown)
+                         : Result<SharedPtr<Button>>::Failure(previous.Error());
+    if (!next) {
+        return Result<void>::Failure(next.Error());
+    }
+
+    clear_ = clear.Value();
+    previous_ = previous.Value();
+    next_ = next.Value();
+    clear_->SetOnClicked(
+        Delegate<void()>::CreateLambda([this]() noexcept { Clear(clear_->ActivatingUser()); }));
+    previous_->SetOnClicked(
+        Delegate<void()>::CreateLambda([this]() noexcept { search_.ExecuteIfBound(false); }));
+    next_->SetOnClicked(
+        Delegate<void()>::CreateLambda([this]() noexcept { search_.ExecuteIfBound(true); }));
+    previous_->SetVisibility(Visibility::Collapsed);
+    next_->SetVisibility(Visibility::Collapsed);
+    EditableText& editor = box_->Editor();
+    // 검색 칸은 Esc가 들어온 글자로 되돌린다(UE SSearchBox RevertTextOnEscape).
+    editor.SetRevertTextOnEscape(true);
+    editor.SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
+        [this](StringView text) noexcept { HandleChanged(text); }));
+    editor.SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+        [this](StringView text, TextCommitReason reason) noexcept {
+            HandleCommitted(text, reason);
+        }));
+    initialized_ = true;
+    ApplyBoxStyle();
+    RefreshIcons();
+    return Result<void>::Success();
+}
+
+EditableTextBox* SearchBox::Box() const noexcept {
+    return box_.Get();
+}
+
+StringView SearchBox::GetText() const noexcept {
+    return box_ ? box_->Editor().GetText() : StringView{};
+}
+
+Result<void> SearchBox::SetText(StringView text) noexcept {
+    if (!box_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto set = box_->Editor().SetText(text);
+    RefreshIcons();
+    return set;
+}
+
+void SearchBox::Clear(uint32 user) noexcept {
+    if (!box_) {
+        return;
+    }
+
+    // UE OnClearSearch: 비우고 바로 바뀜을 알린 뒤 초점을 상자로 돌린다(확정은 아니다).
+    hasPending_ = false;
+    timer_.Reset();
+    if (auto cleared = box_->Editor().SetText({}); !cleared) {
+        Log::Warning(LogSearchBox, "The search text could not be cleared: {Error}",
+                     ErrorCodeName(cleared.Error()));
+        return;
+    }
+
+    RefreshIcons();
+    changed_.ExecuteIfBound({});
+    Application* app = Application::Find(*this);
+    if (!app) {
+        Log::Warning(LogSearchBox, "The cleared search box is not attached; focus stays");
+        return;
+    }
+
+    if (auto focused = app->SetFocus(user, box_->Editor(), FocusCause::Direct); !focused) {
+        Log::Warning(LogSearchBox, "The search box could not take focus for user {User}: {Error}",
+                     user, ErrorCodeName(focused.Error()));
+    }
+}
+
+void SearchBox::SetSearchResult(Optional<SearchResultInfo> result) noexcept {
+    result_ = result;
+    if (result && resultLabel_ && shaper_) {
+        StringBuilder<> text(allocator_);
+        // UE "{0} / {1}" 형식이다.
+        auto formatted =
+            text.TryAppendFormat("{} / {}", result.Value().current, result.Value().total);
+        auto shaped = formatted ? Text::Invariant(allocator_, text.View())
+                                : Result<Text>::Failure(formatted.Error());
+        auto applied = shaped ? shaper_->Shape(*resultLabel_, shaped.Value(), fontSize_)
+                              : Result<void>::Failure(shaped.Error());
+        if (!applied) {
+            Log::Warning(LogSearchBox, "The search result text could not be shown: {Error}",
+                         ErrorCodeName(applied.Error()));
+        }
+    }
+
+    const Visibility shown = result ? Visibility::Visible : Visibility::Collapsed;
+    if (resultLabel_) {
+        resultLabel_->SetVisibility(result ? Visibility::HitTestInvisible : Visibility::Collapsed);
+        previous_->SetVisibility(shown);
+        next_->SetVisibility(shown);
+    }
+
+    ApplyBoxStyle();
+}
+
+bool SearchBox::HasPendingChange() const noexcept {
+    return hasPending_;
+}
+
+Button* SearchBox::ClearButton() const noexcept {
+    return clear_.Get();
+}
+
+Button* SearchBox::ResultButton(bool next) const noexcept {
+    return next ? next_.Get() : previous_.Get();
+}
+
+void SearchBox::HandleChanged(StringView text) noexcept {
+    RefreshIcons();
+    // 초점이 있는 동안은 늦춘다(UE HandleTextChanged — 초점 없는 바뀜은 바로).
+    if (!delayChanges_ || !box_->Editor().IsFocused() || delaySeconds_ <= 0) {
+        changed_.ExecuteIfBound(text);
+        return;
+    }
+
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!pending_.TryAssign(text) || !app || !self) {
+        // 늦출 수 없으면 바로 알린다(바뀜을 잃지 않는다).
+        Log::Warning(LogSearchBox, "A search text change could not be delayed; notifying now");
+        hasPending_ = false;
+        changed_.ExecuteIfBound(text);
+        return;
+    }
+
+    hasPending_ = true;
+    auto timer = app->StartTimer(
+        self, delaySeconds_, Delegate<void()>::CreateLambda([this]() noexcept { FlushPending(); }));
+    if (!timer) {
+        Log::Warning(LogSearchBox,
+                     "The search delay timer could not start ({Error}); notifying now",
+                     ErrorCodeName(timer.Error()));
+        FlushPending();
+        return;
+    }
+
+    timer_ = Move(timer.Value());
+}
+
+void SearchBox::FlushPending() noexcept {
+    if (!hasPending_) {
+        return;
+    }
+
+    hasPending_ = false;
+    timer_.Reset();
+    changed_.ExecuteIfBound(pending_.View());
+}
+
+void SearchBox::HandleCommitted(StringView text, TextCommitReason reason) noexcept {
+    // 대기 중인 바뀜을 먼저 알린다(UE HandleTextCommitted).
+    FlushPending();
+    committed_.ExecuteIfBound(text, reason);
+}
+
+void SearchBox::RefreshIcons() noexcept {
+    if (!glass_ || !clear_) {
+        return;
+    }
+
+    // 비었으면 돋보기, 글자가 있으면 지우기 X다(UE GetSearchGlassVisibility·GetXVisibility).
+    const bool empty = GetText().IsEmpty();
+    glass_->SetVisibility(empty ? Visibility::HitTestInvisible : Visibility::Collapsed);
+    clear_->SetVisibility(empty ? Visibility::Collapsed : Visibility::Visible);
+    InvalidateLayout();
+}
+
+void SearchBox::ApplyStyles(const UiHostServices& host) noexcept {
+    const EditableTextBoxStyle* style = host.FindStyle<EditableTextBoxStyle>(SearchBoxStyleKey);
+    const EditableTextBoxStyle& next = style ? *style : DefaultSearchBoxStyle();
+    if (!(next == style_)) {
+        style_ = next;
+        ApplyBoxStyle();
+    }
+}
+
+void SearchBox::ApplyBoxStyle() noexcept {
+    if (!box_) {
+        return;
+    }
+
+    // 왼쪽 아이콘 칸(여백 4 + 아이콘 14)과 결과 표시 칸(보일 때)만큼 글자 여백을 넓힌다.
+    EditableTextBoxStyle style = style_;
+    style.padding.x += SearchBoxIconPadding + SearchBoxIconSize;
+    if (result_ && resultLabel_) {
+        style.padding.z += resultLabel_->GetDesiredSize().x + SearchResultGap +
+                           2 * (SearchBoxIconSize + SearchResultGap);
+    }
+
+    if (auto applied = box_->SetStyle(style); !applied) {
+        Log::Warning(LogSearchBox, "The search box style could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+
+    InvalidateLayout();
+}
+
+Vec2 SearchBox::ComputeDesiredSize(float) const noexcept {
+    return box_ ? box_->GetDesiredSize() : Vec2{};
+}
+
+Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!box_) {
+        return Result<void>::Success();
+    }
+
+    const auto place = [&geometry](Element& child, Vec2 at, Vec2 size) noexcept {
+        if (child.GetVisibility() == Visibility::Collapsed) {
+            return Result<void>::Success();
+        }
+
+        return child.ArrangeIfNeeded(geometry.MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}));
+    };
+    Result<void> arranged = place(*box_, {}, geometry.size);
+    // 돋보기·X는 같은 자리(상자 왼쪽 여백 + 4, 세로 가운데)다.
+    const Vec2 icon{SearchBoxIconSize, SearchBoxIconSize};
+    const float top = (geometry.size.y - SearchBoxIconSize) * 0.5f;
+    const Vec2 left{style_.padding.x + SearchBoxIconPadding, top};
+    if (arranged) {
+        arranged = place(*glass_, left, icon);
+    }
+
+    if (arranged) {
+        arranged = place(*clear_, left, icon);
+    }
+
+    // 결과 표시는 오른쪽: "n / m" + 위 + 아래 화살표.
+    if (arranged && result_) {
+        float x = geometry.size.x - style_.padding.z;
+        x -= SearchBoxIconSize;
+        arranged = place(*next_, {x, top}, icon);
+        x -= SearchResultGap + SearchBoxIconSize;
+        if (arranged) {
+            arranged = place(*previous_, {x, top}, icon);
+        }
+
+        const Vec2 label = resultLabel_->GetDesiredSize();
+        x -= SearchResultGap + label.x;
+        if (arranged) {
+            arranged = place(*resultLabel_, {x, (geometry.size.y - label.y) * 0.5f}, label);
+        }
+    }
+
+    return arranged;
+}
+
+} // namespace rocks::ui

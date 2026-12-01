@@ -4,6 +4,7 @@
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -11,12 +12,15 @@
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <GraphicsTypes/IndexFormat.h>
+#include <GraphicsTypes/VertexFormat.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -56,6 +60,21 @@ constexpr uint64 MeshE = 25;
 constexpr uint64 MeshF = 26;
 constexpr uint64 MeshG = 27;
 constexpr uint64 MeshH = 28;
+// 삼각형 메시 시험 메시다(PhysicsModule 7.1.29절 PH6d1b). Tri: Default — 상자 + 렌더 LOD(충돌
+// 켠 섹션 x = TriangleX, 끈 섹션 x = HiddenX). TriWide: ComplexAsSimple — 상자 + LOD 둘(LOD 0은
+// 16비트 x = CoarseX, LOD 1은 32비트 Tri와 같은 두 섹션을 바꾼 순서, lodForCollision은 끝 너머라
+// LOD 1). TriSac: SimpleAsComplex — 상자 + 렌더 LOD(삼각형을 읽지 않는다). TriOnly: SimpleAsComplex
+// — 단순 형상 없이 렌더 LOD(삼각형을 읽는다, lodForCollision이 음수라 LOD 0). TriCorrupt: 범위 밖
+// index. TriServer: stream 없는 LOD. TriExplicit: Tri와 같고 SimpleAndComplex를 값으로 둔다.
+// TriBare: ComplexAsSimple — 단순 형상 없이 Tri의 렌더 LOD.
+constexpr uint64 MeshTri = 29;
+constexpr uint64 MeshTriWide = 30;
+constexpr uint64 MeshTriSac = 31;
+constexpr uint64 MeshTriOnly = 32;
+constexpr uint64 MeshTriCorrupt = 33;
+constexpr uint64 MeshTriServer = 34;
+constexpr uint64 MeshTriExplicit = 35;
+constexpr uint64 MeshTriBare = 36;
 // 매니페스트에 없는 id다.
 constexpr uint64 MissingMesh = 99;
 // 메시마다 다른 슬롯 수·반 크기로 어느 사본인지 가린다.
@@ -80,6 +99,24 @@ constexpr double HalfF = 10.0;
 constexpr const char* MeshGProfile = "MeshProfile";
 // 충돌 시험의 line trace 끝점 높이(메시보다 높고 낮게)와 hit 위치 허용치(Jolt float)다.
 constexpr double TraceHeight = 100.0;
+// 삼각형 메시 시험 값(cm)이다: 상자 반폭, 삼각형 평면 x(PA06 — 렌더 순서 A·B·C의 앞면은 −X), 끈
+// 섹션·LOD 0 삼각형 평면 x, 삼각형 변 길이, +X ray 시작 x(상자 밖)·y·z·길이, 끝 너머 LOD 번호, 범위
+// 밖 index.
+constexpr double HalfTri = 10.0;
+constexpr double TriangleX = 100.0;
+constexpr double HiddenX = 50.0;
+constexpr double CoarseX = 80.0;
+constexpr double TriangleEdge = 10.0;
+constexpr double RayStartX = 20.0;
+constexpr double RayInside = 2.0;
+constexpr double RayLength = 200.0;
+constexpr int32 LodBeyondLast = 7;
+constexpr int32 LodBelowFirst = -3;
+constexpr uint32 CorruptIndex = 9;
+constexpr uint32 PlaneVertices = 3;
+// 렌더 LOD가 없는 Default 메시(A–H)를 넣을 때 삼각형 미룸 Warning 수다(NoRenderLods — 7.1.29절
+// PH6d1b). 단순 형상이 있는 SimpleAsComplex가 아니면 complex 충돌이 비어 알린다.
+constexpr uint32 NoRenderLodWarnings = 1;
 constexpr double HitTolerance = 1.0e-3;
 // 변환 시험의 회전 반각(라디안 — yaw 45도, pitch 90도)과 쿼터니언 비교 허용치다.
 constexpr double YawHalfRadians = math::DegreesToRadians(22.5);
@@ -221,10 +258,16 @@ public:
             ++count;
         }
 
+        // 물리 장면 Warning(ComplexAsSimple 동적 body·메시 시뮬레이션 — 7.1.29절)은 따로 센다.
+        if (event.level == LogLevel::Warning && event.category == "Physics") {
+            ++physics;
+        }
+
         return Result<void>::Success();
     }
 
     uint32 count = 0;
+    uint32 physics = 0;
 };
 
 // Manual 모드 LogSystem에 MeshLoadWarnings를 붙인다(설치는 시험이 LogInstallScope로 한다). 앞
@@ -255,10 +298,115 @@ struct MeshLoadLogs {
         return warnings.count;
     }
 
+    // 쌓인 기록을 sink로 보낸 뒤 물리 장면 Warning 수다.
+    uint32 PhysicsWarnings() noexcept {
+        (void)logs.Pump();
+        return warnings.physics;
+    }
+
     SystemAllocator allocator;
     MeshLoadWarnings warnings;
     LogSystem logs;
 };
+
+// x 평면 위 삼각형 정점 셋이다(렌더 순서 A·B·C — 앞면 −X).
+void PlaneTriangle(double x, Vec3d* out) noexcept {
+    out[0] = Vec3d(x, 0.0, 0.0);
+    out[1] = Vec3d(x, TriangleEdge, 0.0);
+    out[2] = Vec3d(x, 0.0, TriangleEdge);
+}
+
+void PutU32(Array<uint8>& bytes, uint64 offset, uint32 value) noexcept {
+    for (uint64 index = 0; index < sizeof(uint32); ++index) {
+        bytes[offset + index] = static_cast<uint8>(value >> (index * 8));
+    }
+}
+
+uint64 AlignStream(uint64 value) noexcept {
+    return (value + MeshRenderStreamAlignment - 1) & ~(MeshRenderStreamAlignment - 1);
+}
+
+// 렌더 LOD 하나를 bulk에 쓰고 mesh에 더한다(위치 Float3, tangent Byte4Snorm 0, UV·색 없음, wide면
+// 32비트 index). 삼각형마다 섹션 하나이고 collision[t]가 그 섹션의 충돌 켬이다. 섹션 정점 범위는
+// LOD 전체다(index 값 검사는 bulk를 읽을 때).
+bool AddRenderLod(Allocator& allocator, StaticMesh& mesh, MemoryBulkSource& bulk,
+                  Span<const Vec3d> positions, Span<const uint32> indices,
+                  Span<const bool> collision, bool wide) noexcept {
+    auto added = mesh.renderData.lods.TryEmplaceBack(mesh.renderData.lods.GetAllocator());
+    if (!added) {
+        return false;
+    }
+
+    StaticMeshRenderLod& lod = *added.Value();
+    const auto vertices = static_cast<uint32>(positions.Size());
+    const graphics::IndexFormat format =
+        wide ? graphics::IndexFormat::UInt32 : graphics::IndexFormat::UInt16;
+    const uint64 width = graphics::IndexFormatSize(format);
+    constexpr uint64 PositionComponents = 3;
+    constexpr uint64 PositionBytes = PositionComponents * sizeof(float);
+    constexpr uint64 TangentElements = 2;
+    lod.vertexCount = vertices;
+    lod.positions.vertexFormat = graphics::VertexFormatNumber(graphics::VertexFormat::Float3);
+    lod.positions.offset = 0;
+    lod.positions.byteSize = uint64{vertices} * PositionBytes;
+    lod.tangentBasis.vertexFormat =
+        graphics::VertexFormatNumber(graphics::VertexFormat::Byte4Snorm);
+    lod.tangentBasis.offset = AlignStream(lod.positions.byteSize);
+    lod.tangentBasis.byteSize = uint64{vertices} *
+                                graphics::VertexFormatSize(graphics::VertexFormat::Byte4Snorm) *
+                                TangentElements;
+    lod.indexFormat = graphics::IndexFormatNumber(format);
+    lod.indices.offset = AlignStream(lod.tangentBasis.offset + lod.tangentBasis.byteSize);
+    lod.indices.byteSize = indices.Size() * width;
+    const uint64 total = lod.indices.offset + lod.indices.byteSize;
+    Array<uint8> bytes(allocator);
+    if (!bytes.TryReserve(static_cast<usize>(total))) {
+        return false;
+    }
+
+    for (uint64 index = 0; index < total; ++index) {
+        (void)bytes.TryPushBack(uint8{0});
+    }
+
+    for (uint32 vertex = 0; vertex < vertices; ++vertex) {
+        const Vec3d& point = positions[vertex];
+        const float values[PositionComponents] = {
+            static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z)};
+        for (uint64 axis = 0; axis < PositionComponents; ++axis) {
+            PutU32(bytes, vertex * PositionBytes + axis * sizeof(float),
+                   platform::BitCast<uint32>(values[axis]));
+        }
+    }
+
+    for (usize index = 0; index < indices.Size(); ++index) {
+        const uint64 at = lod.indices.offset + index * width;
+        if (wide) {
+            PutU32(bytes, at, indices[index]);
+        } else {
+            bytes[at] = static_cast<uint8>(indices[index]);
+            bytes[at + 1] = static_cast<uint8>(indices[index] >> 8);
+        }
+    }
+
+    for (usize triangle = 0; triangle < collision.Size(); ++triangle) {
+        MeshRenderSection section;
+        section.firstIndex = static_cast<uint32>(triangle * PlaneVertices);
+        section.triangleCount = 1;
+        section.maxVertex = vertices - 1;
+        section.enableCollision = collision[triangle];
+        if (!lod.sections.TryPushBack(section)) {
+            return false;
+        }
+    }
+
+    auto ref = bulk.Add(Move(bytes));
+    if (!ref) {
+        return false;
+    }
+
+    lod.data = ref.Value();
+    return true;
+}
 
 // 쿠킹 StaticMesh 장면·로더·AssetManager·World다. 파괴 순서: World(loader가 항목을 놓는다) →
 // AssetManager Shutdown(늦은 callback은 닫힌 inbox에 온다) → AssetManager → source Registry.
@@ -338,7 +486,8 @@ struct LoadRig {
                         id == MeshH ? CollisionChannel::Pawn : CollisionChannel::WorldDynamic;
                 }
 
-                if (!AddCollision(id, half, value.simpleCollision, bulk)) {
+                if (!AddCollision(id, half, value.simpleCollision, bulk) ||
+                    !AddTriangles(id, value, bulk)) {
                     return false;
                 }
 
@@ -413,7 +562,11 @@ struct LoadRig {
                    collision.taperedCapsules.TryPushBack(tapered).IsOk();
         }
 
-        if (id == MeshA || id == MeshF || id == MeshG || id == MeshH) {
+        if (id == MeshTriOnly || id == MeshTriBare) {
+            return true;
+        }
+
+        if (id == MeshA || id == MeshF || id == MeshG || id == MeshH || id >= MeshTri) {
             CollisionBox box;
             box.size = Vec3d(half, half, half) * 2.0;
             return collision.boxes.TryPushBack(box).IsOk();
@@ -428,6 +581,69 @@ struct LoadRig {
         return collision.cylinders.TryPushBack(CollisionCylinder{}).IsOk();
     }
 
+    // 삼각형 메시 시험 메시의 complexity·렌더 LOD다(MeshTri 위 — 위 상수 설명).
+    bool AddTriangles(uint64 id, StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
+        if (id < MeshTri) {
+            return true;
+        }
+
+        mesh.complexity =
+            id == MeshTriWide || id == MeshTriBare  ? CollisionComplexity::ComplexAsSimple
+            : id == MeshTriSac || id == MeshTriOnly ? CollisionComplexity::SimpleAsComplex
+            : id == MeshTriExplicit                 ? CollisionComplexity::SimpleAndComplex
+                                                    : CollisionComplexity::Default;
+        if (id == MeshTriOnly) {
+            mesh.lodForCollision = LodBelowFirst;
+        }
+        Vec3d positions[2 * PlaneVertices];
+        const uint32 sequence[2 * PlaneVertices] = {0, 1, 2, 3, 4, 5};
+        if (id == MeshTriServer) {
+            // 장치 없는 프로파일 쿠킹: stream·bulk 없이 섹션 삼각형 수만 남는다.
+            auto added = mesh.renderData.lods.TryEmplaceBack(mesh.renderData.lods.GetAllocator());
+            if (!added) {
+                return false;
+            }
+
+            MeshRenderSection section;
+            section.triangleCount = 1;
+            section.maxVertex = PlaneVertices - 1;
+            added.Value()->vertexCount = PlaneVertices;
+            return added.Value()->sections.TryPushBack(section).IsOk();
+        }
+
+        if (id == MeshTriCorrupt) {
+            PlaneTriangle(TriangleX, positions);
+            const uint32 corrupt[PlaneVertices] = {0, 1, CorruptIndex};
+            const bool on[1] = {true};
+            return AddRenderLod(allocator, mesh, bulk, Span<const Vec3d>(positions, PlaneVertices),
+                                corrupt, on, false);
+        }
+
+        if (id == MeshTriWide) {
+            PlaneTriangle(CoarseX, positions);
+            const bool coarse[1] = {true};
+            if (!AddRenderLod(allocator, mesh, bulk, Span<const Vec3d>(positions, PlaneVertices),
+                              Span<const uint32>(sequence, PlaneVertices), coarse, false)) {
+                return false;
+            }
+
+            // LOD 1: 끈 섹션(HiddenX) 다음 켠 섹션(TriangleX), 32비트 index.
+            PlaneTriangle(HiddenX, positions);
+            PlaneTriangle(TriangleX, positions + PlaneVertices);
+            const bool hiddenFirst[2] = {false, true};
+            mesh.lodForCollision = LodBeyondLast;
+            return AddRenderLod(allocator, mesh, bulk, positions, sequence, hiddenFirst, true);
+        }
+
+        PlaneTriangle(TriangleX, positions);
+        PlaneTriangle(HiddenX, positions + PlaneVertices);
+        const bool visibleFirst[2] = {true, false};
+        const uint32 count = id == MeshTriOnly ? PlaneVertices : 2 * PlaneVertices;
+        return AddRenderLod(allocator, mesh, bulk, Span<const Vec3d>(positions, count),
+                            Span<const uint32>(sequence, count),
+                            Span<const bool>(visibleFirst, count / PlaneVertices), false);
+    }
+
     // 세 메시를 쓰고 AssetManager를 시작한다.
     bool StartAssets() noexcept {
         if (!ready || !AddMesh(MeshA, SlotsA, HalfA) || !AddMesh(MeshB, SlotsB, HalfB) ||
@@ -435,6 +651,12 @@ struct LoadRig {
             !AddMesh(MeshE, SlotsE, HalfD) || !AddMesh(MeshF, SlotsF, HalfF) ||
             !AddMesh(MeshG, SlotsF, HalfF) || !AddMesh(MeshH, SlotsF, HalfF)) {
             return false;
+        }
+
+        for (uint64 id = MeshTri; id <= MeshTriBare; ++id) {
+            if (!AddMesh(id, SlotsF, HalfTri)) {
+                return false;
+            }
         }
 
         FillManifestHeader(manifest);
@@ -605,13 +827,42 @@ struct LoadRig {
         return body && body.Value();
     }
 
-    // 원점 위에서 아래로 line trace해 가장 가까운 hit를 쓴다(정적·동적 object type).
-    bool TraceDown(HitResult& hit) noexcept {
-        const QueryFilter filter =
-            QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic) |
-                                       CollisionObjectTypeBit(CollisionChannel::WorldDynamic));
+    // 원점 위에서 아래로 line trace해 가장 가까운 hit를 쓴다(정적·동적 object type, complex면
+    // traceComplex).
+    bool TraceDown(HitResult& hit, bool complex = false) noexcept {
+        QueryParams params;
+        params.traceComplex = complex;
         return LineTraceFirst(*world, Vec3d(0.0, 0.0, TraceHeight), Vec3d(0.0, 0.0, -TraceHeight),
-                              filter, QueryParams{}, hit);
+                              StaticAndDynamic(), params, hit);
+    }
+
+    // 상자 밖 (RayStartX, 2, 2)에서 +X로 line trace한다(삼각형 메시 시험).
+    bool TraceAlongX(HitResult& hit, bool complex) noexcept {
+        QueryParams params;
+        params.traceComplex = complex;
+        const Vec3d start(RayStartX, RayInside, RayInside);
+        return LineTraceFirst(*world, start, start + Vec3d(RayLength, 0.0, 0.0), StaticAndDynamic(),
+                              params, hit);
+    }
+
+    static QueryFilter StaticAndDynamic() noexcept {
+        return QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic) |
+                                          CollisionObjectTypeBit(CollisionChannel::WorldDynamic));
+    }
+
+    // 로드 사본의 삼각형 index다(없으면 빈 배열 — 비교용 사본).
+    Array<uint32> LoadedIndices(ObjectHandle component, usize& vertices) noexcept {
+        Array<uint32> indices(allocator);
+        vertices = 0;
+        (void)world->With<StaticMeshComponent>(
+            component, [&](StaticMeshComponent& target) noexcept {
+                const SharedPtr<TriangleMeshData>& triangles = target.LoadedMeshInfo().triangles;
+                if (triangles) {
+                    vertices = triangles->vertices.Size();
+                    (void)indices.TryAppend(triangles->indices.View());
+                }
+            });
+        return indices;
     }
 
     bool Playing(ObjectHandle actor) noexcept {
@@ -1038,7 +1289,7 @@ TEST(MeshCollision_LoadCreatesAndReplacesBody) {
     REQUIRE(rig.Settle());
     CHECK(rig.View(mesh).loaded && !rig.HasBody(mesh) && !rig.TraceDown(hit));
     CHECK(rig.Elements(mesh, first) == 0);
-    CHECK(logs.Warnings() == before + 1);
+    CHECK(logs.Warnings() == before + 1 + NoRenderLodWarnings);
 
     REQUIRE(rig.SetMesh(mesh, MeshB));
     REQUIRE(rig.Settle());
@@ -1049,7 +1300,8 @@ TEST(MeshCollision_LoadCreatesAndReplacesBody) {
 
 // PhysicsModule 7.1.27절: convex 메시는 패키지 bulk에서 점을 읽어 원소 transform을 구운 hull
 // body가 된다(윗면 = HalfD + ConvexLiftD). convex는 테이퍼드 캡슐 뒤 원소다(UE CreateGeometry
-// 순서). Release 구성은 실행 중 hull을 만들지 않아 테이퍼드 캡슐만 남고 미룬 형상 Warning이다.
+// 순서). Release 구성은 실행 중 hull을 만들지 않아 테이퍼드 캡슐만 남고 미룬 형상 Warning이다. 렌더
+// LOD가 없어 삼각형 미룸 Warning도 하나다.
 TEST(MeshCollision_ConvexFromPackageBulk) {
     MeshLoadLogs logs;
     LogInstallScope installed(logs.logs);
@@ -1066,7 +1318,7 @@ TEST(MeshCollision_ConvexFromPackageBulk) {
     BodyShapeElement last;
     if constexpr (ROCKS_BUILD_RELEASE != 0) {
         CHECK(rig.Elements(mesh, first) == 1 && first.kind == BodyGeometryKind::TaperedCapsule);
-        CHECK(logs.Warnings() == before + 1);
+        CHECK(logs.Warnings() == before + 1 + NoRenderLodWarnings);
         return;
     }
 
@@ -1075,7 +1327,7 @@ TEST(MeshCollision_ConvexFromPackageBulk) {
     REQUIRE(last.kind == BodyGeometryKind::Convex && last.convex);
     CHECK(last.convex->points.Size() == CubeCorners);
     CHECK(last.convex->points[CubeCorners - 1] == Vec3d(HalfD, HalfD, HalfD + ConvexLiftD));
-    CHECK(rig.HasBody(mesh) && logs.Warnings() == before);
+    CHECK(rig.HasBody(mesh) && logs.Warnings() == before + NoRenderLodWarnings);
     REQUIRE(rig.TraceDown(hit));
     CHECK(fabs(hit.location.z - (HalfD + ConvexLiftD)) <= HitTolerance);
 }
@@ -1187,6 +1439,226 @@ TEST(MeshCollision_UseDefaultCollisionCopiesMeshValues) {
         }));
     REQUIRE(resolve(meshes[2], resolved, name));
     CHECK(name.View() == StringView("Pawn"));
+}
+
+// PhysicsModule 7.1.29절 PH6d1b: Default·SimpleAndComplex 메시는 충돌 LOD의 충돌 켠 섹션
+// 삼각형만 v0·v1을 바꿔 읽는다(index 1, 0, 2 — 끈 섹션 HiddenX 없음). 상자는 단순 전용, 메시는
+// complex 전용이다: 단순 trace는 상자에, complex trace는 렌더 앞면(−X)의 메시에 맞는다(질의는
+// 뒷면을 무시하므로 교환이 틀리면 맞지 않는다). Release 구성은 삼각형을 미루고 Warning이다.
+TEST(MeshTriangles_ReadCollisionSectionsFlipped) {
+    for (const uint64 id : {MeshTri, MeshTriExplicit}) {
+        MeshLoadLogs logs;
+        LogInstallScope installed(logs.logs);
+        LoadRig rig;
+        REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+        ObjectHandle actor;
+        ObjectHandle mesh;
+        REQUIRE(rig.Spawn<RenderProbeMesh>(id, actor, mesh));
+        const uint32 before = logs.Warnings();
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.View(mesh).loaded);
+        usize vertices = 0;
+        const Array<uint32> indices = rig.LoadedIndices(mesh, vertices);
+        HitResult hit;
+        if constexpr (ROCKS_BUILD_RELEASE != 0) {
+            CHECK(indices.IsEmpty() && logs.Warnings() == before + 1);
+            continue;
+        }
+
+        CHECK(logs.Warnings() == before);
+        CHECK(vertices == 2 * PlaneVertices);
+        REQUIRE(indices.Size() == PlaneVertices);
+        CHECK(indices[0] == 1 && indices[1] == 0 && indices[2] == 2);
+        BodyShapeElement first;
+        BodyShapeElement last;
+        REQUIRE(rig.Elements(mesh, first, &last) == 2);
+        CHECK(first.kind == BodyGeometryKind::Box && first.simpleQuery && !first.complexQuery);
+        CHECK(first.motionRule == BodyElementMotionRule::None);
+        CHECK(last.kind == BodyGeometryKind::TriangleMesh && !last.simpleQuery &&
+              last.complexQuery && last.motionRule == BodyElementMotionRule::None);
+        REQUIRE(rig.TraceDown(hit));
+        CHECK(fabs(hit.location.z - HalfTri) <= HitTolerance);
+        CHECK(!rig.TraceDown(hit, true));
+        CHECK(!rig.TraceAlongX(hit, false));
+        REQUIRE(rig.TraceAlongX(hit, true));
+        CHECK(hit.component == mesh);
+        CHECK(fabs(hit.location.x - TriangleX) <= HitTolerance);
+        CHECK(hit.impactNormal.x < 0.0);
+    }
+}
+
+// PhysicsModule 7.1.29절 PH6d1b: ComplexAsSimple 메시는 끝 너머 lodForCollision을 마지막 LOD(32비트
+// index)로 자른다. 상자는 Dynamic에서만 쓰는 원소, 메시는 두 역할(Dynamic이면 단순 역할 없음)이다.
+// Kinematic이면 메시가 두 역할을 맡고 상자에는 맞지 않는다. 시뮬레이션을 켜면 물리 Warning 하나와
+// 함께 상자가 단순 형상이 되고 메시는 complex 전용이다. 끄면 되돌린다(Warning 없음).
+TEST(MeshTriangles_ComplexAsSimpleRolesFollowSimulation) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshTriWide, actor, mesh));
+    REQUIRE(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
+        target.SetMobility(ComponentMobility::Movable);
+        target.SetEnableGravity(false);
+    }));
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    usize vertices = 0;
+    const Array<uint32> indices = rig.LoadedIndices(mesh, vertices);
+    HitResult hit;
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        CHECK(indices.IsEmpty() && logs.Warnings() == before + 1);
+        return;
+    }
+
+    CHECK(vertices == 2 * PlaneVertices);
+    REQUIRE(indices.Size() == PlaneVertices);
+    CHECK(indices[0] == 4 && indices[1] == 3 && indices[2] == 5);
+    BodyShapeElement first;
+    BodyShapeElement last;
+    REQUIRE(rig.Elements(mesh, first, &last) == 2);
+    CHECK(first.kind == BodyGeometryKind::Box &&
+          first.motionRule == BodyElementMotionRule::DynamicOnly);
+    CHECK(last.kind == BodyGeometryKind::TriangleMesh && last.simpleQuery && last.complexQuery &&
+          last.motionRule == BodyElementMotionRule::NoSimpleWhenDynamic);
+    CHECK(!rig.TraceDown(hit));
+    CHECK(!rig.TraceDown(hit, true));
+    REQUIRE(rig.TraceAlongX(hit, false));
+    CHECK(fabs(hit.location.x - TriangleX) <= HitTolerance);
+    REQUIRE(rig.TraceAlongX(hit, true));
+    CHECK(fabs(hit.location.x - TriangleX) <= HitTolerance);
+    CHECK(logs.Warnings() == before && logs.PhysicsWarnings() == 0);
+
+    const auto simulate = [&](bool on) noexcept {
+        return rig.world
+            ->With<StaticMeshComponent>(
+                mesh, [on](StaticMeshComponent& target) noexcept { target.SetSimulatePhysics(on); })
+            .IsOk();
+    };
+    REQUIRE(simulate(true));
+    CHECK(logs.PhysicsWarnings() == 1);
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(fabs(hit.location.z - HalfTri) <= HitTolerance);
+    CHECK(!rig.TraceDown(hit, true));
+    CHECK(!rig.TraceAlongX(hit, false));
+    REQUIRE(rig.TraceAlongX(hit, true));
+    CHECK(fabs(hit.location.x - TriangleX) <= HitTolerance);
+
+    REQUIRE(simulate(false));
+    CHECK(!rig.TraceDown(hit));
+    REQUIRE(rig.TraceAlongX(hit, false));
+    CHECK(logs.Warnings() == before && logs.PhysicsWarnings() == 1);
+}
+
+// PhysicsModule 7.1.29절 PH6d1b: 처음부터 시뮬레이션하는 ComplexAsSimple body는 만들 때 물리
+// Warning 하나와 함께 상자가 단순 형상이다. 단순 형상이 없는 ComplexAsSimple 메시는 시뮬레이션
+// 충돌이 없다는 Warning이고 메시는 complex 전용이다.
+TEST(MeshTriangles_ComplexAsSimpleCreatedSimulating) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[2];
+    ObjectHandle withBox;
+    ObjectHandle bare;
+    const auto simulate = [&](ObjectHandle component) noexcept {
+        return rig.world
+            ->With<StaticMeshComponent>(component,
+                                        [](StaticMeshComponent& target) noexcept {
+                                            target.SetMobility(ComponentMobility::Movable);
+                                            target.SetEnableGravity(false);
+                                            target.SetSimulatePhysics(true);
+                                        })
+            .IsOk();
+    };
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshTriWide, actors[0], withBox));
+    REQUIRE(simulate(withBox));
+    REQUIRE(rig.Settle());
+    HitResult hit;
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        CHECK(logs.PhysicsWarnings() == 0);
+        return;
+    }
+
+    CHECK(logs.PhysicsWarnings() == 1);
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(hit.component == withBox && fabs(hit.location.z - HalfTri) <= HitTolerance);
+    CHECK(!rig.TraceAlongX(hit, false));
+
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshTriBare, actors[1], bare));
+    REQUIRE(simulate(bare));
+    REQUIRE(rig.Settle());
+    CHECK(logs.PhysicsWarnings() == 2);
+    REQUIRE(rig.HasBody(bare));
+    CHECK(!rig.TraceAlongX(hit, false));
+    REQUIRE(rig.TraceAlongX(hit, true));
+    CHECK(fabs(hit.location.x - TriangleX) <= HitTolerance);
+}
+
+// PhysicsModule 7.1.29절 PH6d1b(UE bMakeComplexGeometry): SimpleAsComplex 메시는 단순 형상이 있으면
+// 삼각형을 읽지 않고 상자가 두 역할을 맡는다(complex trace도 상자). 단순 형상이 없으면 삼각형을
+// 읽고(음수 lodForCollision은 LOD 0) 메시는 complex 전용이다.
+TEST(MeshTriangles_SimpleAsComplexReadsOnlyWithoutSimpleShapes) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[2];
+    ObjectHandle withBox;
+    ObjectHandle onlyMesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshTriSac, actors[0], withBox));
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshTriOnly, actors[1], onlyMesh));
+    REQUIRE(rig.Settle());
+    usize vertices = 0;
+    CHECK(rig.LoadedIndices(withBox, vertices).IsEmpty());
+    BodyShapeElement first;
+    REQUIRE(rig.Elements(withBox, first) == 1);
+    CHECK(first.kind == BodyGeometryKind::Box && first.simpleQuery && first.complexQuery);
+    HitResult hit;
+    REQUIRE(rig.TraceDown(hit, true));
+    CHECK(hit.component == withBox && fabs(hit.location.z - HalfTri) <= HitTolerance);
+    CHECK(!rig.TraceAlongX(hit, false));
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        CHECK(rig.Elements(onlyMesh, first) == 0);
+        return;
+    }
+
+    CHECK(rig.LoadedIndices(onlyMesh, vertices).Size() == PlaneVertices);
+    REQUIRE(rig.Elements(onlyMesh, first) == 1);
+    CHECK(first.kind == BodyGeometryKind::TriangleMesh && !first.simpleQuery && first.complexQuery);
+    REQUIRE(rig.TraceAlongX(hit, true));
+    CHECK(hit.component == onlyMesh && fabs(hit.location.x - TriangleX) <= HitTolerance);
+}
+
+// PhysicsModule 7.1.29절 PH6d1b: 범위 밖 index는 로드 실패다(원소·body 없음 — 손상 Warning과 로드
+// 실패 Warning). stream 없는 충돌 LOD는 삼각형을 미루고 Warning 하나, 상자는 그대로다. Release
+// 구성은 손상 메시도 bulk를 읽지 않아 미룸 Warning 하나에 상자가 남는다.
+TEST(MeshTriangles_CorruptAndStreamlessLods) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[2];
+    ObjectHandle corrupt;
+    ObjectHandle server;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshTriCorrupt, actors[0], corrupt));
+    uint32 before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    BodyShapeElement first;
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        CHECK(rig.Elements(corrupt, first) == 1 && logs.Warnings() == before + 1);
+    } else {
+        CHECK(rig.Elements(corrupt, first) == 0 && !rig.HasBody(corrupt));
+        CHECK(logs.Warnings() == before + 2);
+    }
+
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshTriServer, actors[1], server));
+    before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    usize vertices = 0;
+    CHECK(rig.LoadedIndices(server, vertices).IsEmpty());
+    CHECK(rig.Elements(server, first) == 1 && first.kind == BodyGeometryKind::Box);
+    CHECK(logs.Warnings() == before + 1);
 }
 
 } // namespace static_mesh_load_tests_file

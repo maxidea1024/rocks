@@ -2943,6 +2943,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::SceneComponent::RelativeLocation",
+      "id": "9c31f5af5ad0493e8e37338f969e6eb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SceneComponent::SetMobility",
       "id": "2c5699c2b3d942a6a4d6aae5a855cf35",
       "aliases": [],

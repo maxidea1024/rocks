@@ -1,12 +1,10 @@
 #include <Core/Diagnostics/Log.h>
-#include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Colors/EyeDropperButton.h>
 #include <UiFramework/Controls/Image.h>
-#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -17,7 +15,6 @@ namespace {
 
 constexpr LogCategory LogEyeDropper{"UiFramework.EyeDropper"};
 // 글자(영어 — UE LOCTEXT와 같은 문구)다.
-constexpr StringView EscapeCueText = "Esc";
 constexpr StringView DropperToolTipText =
     "Activates the eye-dropper for selecting a colored pixel from any window.";
 constexpr StringView DropperActiveToolTipText = "Hit Escape key to stop the eye dropper";
@@ -32,40 +29,24 @@ EyeDropperButton::EyeDropperButton(Allocator& allocator, SharedPtr<TextShaper> s
 
 EyeDropperButton::~EyeDropperButton() noexcept = default;
 
-Result<void> EyeDropperButton::Initialize(float fontSize) noexcept {
+Result<void> EyeDropperButton::Initialize() noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !math::IsFinite(fontSize) || fontSize <= 0) {
+    if (!shaper_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    fontSize_ = fontSize;
     auto icon = SharedPtr<Image>::TryMake(allocator_, allocator_);
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
-    auto text = Text::Invariant(allocator_, EscapeCueText);
-    if (!icon || !label || !row || !text) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (!icon) {
+        return Result<void>::Failure(icon.Error());
     }
 
-    // 켜진 동안 아이콘 옆에 "Esc"를 보인다(UE는 아이콘 위에 겹친다 — 48 폭에 둘이 들어간다).
-    auto ready = shaper_->Shape(*label.Value(), text.Value(), fontSize_);
-    const StackPanel::SlotArgs slots[] = {
-        {.align = StackAlignment::Center, .content = icon.Value()},
-        {.align = StackAlignment::Center, .content = label.Value()}};
-    if (ready) {
-        ready = row.Value()->Construct({.slots = slots});
-    }
-
-    if (ready) {
-        ready = Construct({.content = row.Value(),
-                           .contentPadding = EyeDropperPadding,
-                           .horizontalAlignment = StackAlignment::Center,
-                           .verticalAlignment = StackAlignment::Center});
-    }
-
+    auto ready = Construct({.content = icon.Value(),
+                            .contentPadding = EyeDropperPadding,
+                            .horizontalAlignment = StackAlignment::Center,
+                            .verticalAlignment = StackAlignment::Center});
     if (ready) {
         ready = SetToolTipFactory(
             Element::ToolTipFactory::CreateLambda([this]() noexcept { return MakeToolTip(); }));
@@ -76,7 +57,6 @@ Result<void> EyeDropperButton::Initialize(float fontSize) noexcept {
     }
 
     icon_ = icon.Value();
-    escape_ = label.Value();
     initialized_ = true;
     RefreshVisuals();
     return Result<void>::Success();
@@ -142,16 +122,12 @@ void EyeDropperButton::RefreshVisuals() noexcept {
         return;
     }
 
-    // 켜진 동안 아이콘을 어둡게 하고 "Esc"를 보인다(UE
-    // GetDropperImageColor·GetEscapeTextVisibility).
     Brush brush;
     brush.mode = BrushMode::Image;
     brush.vectorImage = icons::ColorPickerEyeDropper;
     brush.imageSize = EyeDropperIconSize;
     brush.tint = active_ ? EyeDropperActiveTint : LinearColor{1, 1, 1, 1};
     (void)icon_->SetBrush(brush);
-    escape_->SetVisibility(active_ ? Visibility::HitTestInvisible : Visibility::Collapsed);
-    InvalidateLayout();
 }
 
 void EyeDropperButton::OnActivated() noexcept {

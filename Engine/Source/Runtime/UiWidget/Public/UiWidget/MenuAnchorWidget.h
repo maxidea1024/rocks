@@ -15,7 +15,7 @@ public:
     explicit MenuAnchorWidget(Allocator& allocator) noexcept;
     void SetMenuFactory(MenuAnchor::MenuFactory&& factory) noexcept;
     Result<void> Open() noexcept;
-    Result<void> OpenFocused(Application& app, uint32 user = 0) noexcept;
+    Result<void> OpenFocused(uint32 user = 0) noexcept;
     Result<void> ToggleOpen() noexcept;
     void SetPlacement(MenuPlacement placement) noexcept;
     void SetFitInWindow(bool fit) noexcept;

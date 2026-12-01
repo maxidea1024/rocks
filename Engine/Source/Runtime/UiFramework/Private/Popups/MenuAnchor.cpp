@@ -1,5 +1,6 @@
 #include "MenuPopupLayer.h"
 #include <Core/ScopeExit.h>
+#include <Core/Math/MathUtility.h>
 #include <UiFramework/Application/Application.h>
 
 namespace rocks::ui {
@@ -116,8 +117,14 @@ Result<WeakPtr<Application*>> Application::WeakContext() noexcept {
     return Result<WeakPtr<Application*>>::Success(WeakPtr<Application*>(context_));
 }
 
-Result<void> MenuAnchor::OpenFocused(Application& app, uint32 user,
-                                     Optional<FocusCause> openCause) noexcept {
+Result<void> MenuAnchor::OpenFocused(uint32 user, Optional<FocusCause> openCause) noexcept {
+    // 붙은 트리의 Application이다(26.3절 — 다른 창으로 옮긴 anchor도 그 창의 Application).
+    Application* found = Application::Find(*this);
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Application& app = *found;
     auto context = app.WeakContext();
     if (!context) {
         return Result<void>::Failure(context.Error());
@@ -149,6 +156,41 @@ Result<void> MenuAnchor::OpenFocused(Application& app, uint32 user,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> MenuAnchor::OpenAt(Vec2 local, uint32 user, Optional<FocusCause> cause) noexcept {
+    if (!math::IsFinite(local.x) || !math::IsFinite(local.y)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 열린 메뉴는 닫고(지점도 잊는다) 새 지점으로 연다. Open 안의 Close는 닫힌 상태라 지점을 두고
+    // 간다.
+    Close();
+    summonPoint_ = local;
+    auto opened = OpenFocused(user, cause);
+    if (!opened || !IsOpen()) {
+        summonPoint_.Reset();
+    }
+
+    return opened;
+}
+
+Result<SharedPtr<MenuAnchor>> MenuAnchor::MakeContextAnchor(Allocator& allocator) noexcept {
+    auto made = SharedPtr<MenuAnchor>::TryMake(allocator, allocator);
+    if (!made) {
+        return made;
+    }
+
+    // 보이지 않는 크기 0 anchor다 — 바탕을 그리지 않고 초점·누름을 받지 않는다.
+    MenuAnchor& anchor = *made.Value();
+    if (auto styled = anchor.SetStyle(ButtonStyle{}); !styled) {
+        return Result<SharedPtr<MenuAnchor>>::Failure(styled.Error());
+    }
+
+    anchor.SetFocusable(false);
+    anchor.SetVisibility(Visibility::HitTestInvisible);
+    anchor.SetPlacement(MenuPlacement::Below);
+    return made;
 }
 
 void MenuAnchor::SetPlacement(MenuPlacement placement) noexcept {
@@ -203,6 +245,7 @@ void MenuAnchor::SetOnOpenChanged(Delegate<void(bool)>&& callback) noexcept {
 void MenuAnchor::Close() noexcept {
     auto layer = Move(layer_);
     if (layer) {
+        summonPoint_.Reset();
         auto app = app_.Lock();
         auto restore = restoreFocus_.Lock();
         app_.Reset();

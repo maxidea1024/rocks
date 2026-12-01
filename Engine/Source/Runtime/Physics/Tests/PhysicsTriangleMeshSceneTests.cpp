@@ -110,9 +110,9 @@ RayHit CastAtMesh(const Vec3d& origin, const Vec3d& worldOffset, const Vec3d& sc
     physics::ShapePart part;
     part.count = 1;
     part.relative = Transform::Identity();
-    auto shape = physics::MakeJoltShape(Span<const BodyShapeElement>(&element, 1),
-                                        Span<const physics::ShapePart>(&part, 1), scale,
-                                        physics::BodyShapeOptions{}, nullptr);
+    auto shape = physics::MakeJoltShape(
+        Span<const BodyShapeElement>(&element, 1), BodyMotion::Static,
+        Span<const physics::ShapePart>(&part, 1), scale, physics::BodyShapeOptions{}, nullptr);
     if (!shape) {
         return result;
     }
