@@ -67,7 +67,7 @@
    - 목록 기본값(`AssetIndex::ListUnder`의 빈 디렉터리·`AssetService::List`·`asset-list`)은 모든 마운트이고 `asset-list --mount=Game|Engine`(대소문자 무시, 모르는 값은 사용법 오류 2)으로 거른다. 마운트 이름만인 디렉터리(`/Engine`)는 그 마운트 전체다.
    - 한 파일·여러 이름 갱신(`Refresh`·`PrepareRefresh`·`AssetIndexRefreshPaths::mount`)과 다시 검색(`RebuildMount`)은 마운트 하나씩이다(다른 마운트의 항목·진단은 그대로). `Rebuild`는 있는 마운트를 모두 훑는다. 진단 줄은 `/Engine` 쪽 이름을 `Engine/Content/<이름>`으로 적는다(같은 id 진단의 상대도 — `relatedMount`).
    - 감시는 마운트 루트마다 연다. 루트 소실(`RootLost`)은 그 마운트 항목만 비우고 진단에 마운트를 싣는다(7.1절 개정).
-   - 색인 캐시(프로젝트 `Intermediate/`, 엔진 전용이면 엔진 디렉터리의 `Intermediate/`)의 키에 마운트별 루트 절대 경로의 SHA-256(`AssetIndexCacheKey::roots` — 헤더에 기록, `MakeAssetIndexCacheKey(options, layout)`)을 넣고 형식 버전 2·항목 스키마 5로 올린다(항목 앞 마운트 byte, 순서는 (마운트, 이름)) — `--engine-dir`·엔진 checkout이 바뀌면 다시 훑는다.
+   - 색인 캐시(프로젝트 `Intermediate/`, 엔진 전용이면 엔진 디렉터리의 `Intermediate/`)의 키에 마운트별 루트 절대 경로의 SHA-256(`AssetIndexCacheKey::roots` — 헤더에 기록, `MakeAssetIndexCacheKey(options, layout)`)을 넣고 형식 버전 2(BLAKE3 일괄 B에서 3 — 5.3절)·항목 스키마 5로 올린다(항목 앞 마운트 byte, 순서는 (마운트, 이름)) — `--engine-dir`·엔진 checkout이 바뀌면 다시 훑는다.
    - AssetId 중복은 마운트를 가리지 않고 `DuplicateAssetId`다.
 5. **편집**: `/Engine` 패키지도 저장·임포트·재임포트·이동·이름 변경·삭제를 `/Game`과 같은 규칙으로 한다(엔진 개발자가 아무 프로젝트에서나 고친다 — UE `NotReadOnly`). 다만:
    - 마운트를 넘는 이동·이름 변경(`/Game` ↔ `/Engine`)은 `InvalidArgument`다(복제는 된다 — 새 ID).
