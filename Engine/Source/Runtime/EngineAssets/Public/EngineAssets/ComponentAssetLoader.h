@@ -1,6 +1,8 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <Base/TypeTraits.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/SharedPtr.h>
@@ -32,9 +34,24 @@
 // 안에서도 부를 수 있다(33.3절 2).
 namespace rocks {
 
+class ComponentAssetLoader;
+
+// 같은 대표 에셋 객체를 읽은 통지들이 나누는 파생 값의 기반이다(33.5절 공유 값 — UE 컴포넌트들이
+// 메시의 BodySetup 하나를 쓰는 자리). 값은 넣은 뒤 바꾸지 않는다(여러 컴포넌트가 읽는다).
+//
+// 사용 예(통지 함수 안):
+//   struct SharedThing final : ComponentAssetShared { ... };
+//   SharedPtr<const SharedThing> found = ready.loader->FindShared<SharedThing>(ready);
+//   if (!found) { /* 읽어 만들고 */ (void)ready.loader->AddShared(ready, made); }
+struct ComponentAssetShared {
+    virtual ~ComponentAssetShared() = default;
+};
+
 // 준비 통지 값이다. 통지 함수 호출 동안만 유효하다.
 struct ComponentAssetReady {
     World* world = nullptr;
+    // 통지를 보낸 loader다(공유 값 FindShared·AddShared — 늘 있다).
+    ComponentAssetLoader* loader = nullptr;
     // 요청한 컴포넌트다(World::With로 연다 — 이미 사라졌으면 With가 실패한다).
     ObjectHandle component;
     uint32 slot = 0;
@@ -43,10 +60,13 @@ struct ComponentAssetReady {
     // 성공이면 묶인 manager와 lease(With로 대표 에셋·패키지를 읽는다), 실패면 nullptr이다.
     AssetManager* manager = nullptr;
     const AssetLease* lease = nullptr;
+    // 성공이면 lease의 대표 에셋 객체다(공유 값 키 — 다시 로드하면 바뀐다), 실패면 null이다.
+    ObjectHandle object;
     // 실패 코드다(성공이면 None).
     ErrorCode error = ErrorCode::None;
-    // 통지 안 임시 사본을 만들 할당기다(loader의 할당기 — 늘 있다). 컴포넌트는 사본을 자기
-    // 할당기 값으로 복사해 넣는다(임시 사본의 버퍼를 넘겨받지 않는다).
+    // 통지 안 사본·공유 값을 만들 할당기다(loader의 할당기 = World 할당기 — 늘 있고 World보다
+    // 오래 산다). 컴포넌트는 사본의 배열을 자기 할당기로 복사해 넣고, 바꾸지 않는 SharedPtr 원천은
+    // 그대로 나눠 가져도 된다(33.5절).
     Allocator* allocator = nullptr;
 };
 
@@ -66,6 +86,8 @@ struct ComponentAssetLoaderStats {
     uint64 failed = 0;
     // 버린 늦은 통지 누적 수다(교체·해제 뒤 온 옛 callback, 33.3절 3).
     uint64 staleNotices = 0;
+    // 지금 쥔 공유 값 수다(33.5절).
+    uint32 sharedValues = 0;
 };
 
 class ROCKS_ENGINEASSETS_API ComponentAssetLoader final : public WorldSubsystem {
@@ -119,6 +141,35 @@ public:
 
     ComponentAssetLoaderStats Stats() const noexcept;
 
+    // ready의 대표 에셋 객체에 붙은 T 공유 값이다(없거나 실패 통지면 빈 포인터 — 33.5절). 통지
+    // 함수 안에서 부른다. T는 ComponentAssetShared에서 파생하고 한 모듈 안에서 넣고 찾는다(키는
+    // TypeKeyOf<T>).
+    template <class T>
+    SharedPtr<const T> FindShared(const ComponentAssetReady& ready) const noexcept {
+        static_assert(IsBaseOfV<ComponentAssetShared, T>,
+                      "shared values derive from ComponentAssetShared");
+        const SharedPtr<ComponentAssetShared>* found =
+            FindSharedValue(ready.object, TypeKeyOf<T>());
+        if (found == nullptr) {
+            return SharedPtr<const T>();
+        }
+
+        return SharedPtr<const T>(*found, static_cast<const T*>(found->Get()));
+    }
+
+    // ready의 대표 에셋 객체에 T 공유 값을 넣는다. 값은 그 객체를 쥔 항목이 하나라도 있는 동안
+    // 산다(마지막 항목이 놓이면 놓는다). 오류: 실패 통지(객체 없음)·빈 값은 InvalidArgument, 같은
+    // 키가 있으면 AlreadyExists, 그 객체를 쥔 항목이 없으면(통지 함수가 자기 slot을 놓았고 같은
+    // 객체를 쥔 다른 항목도 없음, 또는 holder 등록이 할당 실패 — loader가 Warning) NotFound, 할당
+    // 실패.
+    template <class T>
+    Result<void> AddShared(const ComponentAssetReady& ready, SharedPtr<T> value) noexcept {
+        static_assert(IsBaseOfV<ComponentAssetShared, T>,
+                      "shared values derive from ComponentAssetShared");
+        return AddSharedValue(ready.object, TypeKeyOf<T>(),
+                              SharedPtr<ComponentAssetShared>(Move(value)));
+    }
+
     // 준비 callback이 잡는 공유 통지 창이다(구현 세부 — loader가 사라진 뒤 온 callback이 확인한다).
     struct Inbox {
         ComponentAssetLoader* owner = nullptr;
@@ -148,6 +199,8 @@ private:
         uint64 serial = 0;
         EntryState state = EntryState::Pending;
         AssetId asset;
+        // Held 항목이 쥔 대표 에셋 객체다(공유 값 holder — null이면 holder가 아니다).
+        ObjectHandle object;
         ComponentAssetReadyFn ready = nullptr;
         LoadTicket ticket;
         AssetLease lease;
@@ -155,14 +208,40 @@ private:
 
     // 준비 callback이다(inbox가 열려 있을 때 owner가 부른다).
     void OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept;
-    // 항목 하나를 놓는다(관측 값 갱신).
+    // 항목 하나를 놓는다(관측 값 갱신, Held면 공유 값 holder 해제).
     void Drop(const Entry& entry) noexcept;
+
+    // 공유 값 하나다.
+    struct SharedValue {
+        const void* type = nullptr;
+        SharedPtr<ComponentAssetShared> value;
+    };
+
+    // 대표 에셋 객체 하나의 공유 값들이다(타입 수는 작다 — 컴포넌트 종류마다 하나).
+    struct SharedObject {
+        explicit SharedObject(Allocator& allocator) noexcept : values(allocator) {
+        }
+
+        // 그 객체를 쥔 Held 항목 수다.
+        uint32 holders = 0;
+        Array<SharedValue> values;
+    };
+
+    const SharedPtr<ComponentAssetShared>* FindSharedValue(ObjectHandle object,
+                                                           const void* type) const noexcept;
+    Result<void> AddSharedValue(ObjectHandle object, const void* type,
+                                SharedPtr<ComponentAssetShared> value) noexcept;
+    // Held가 된 항목을 그 객체의 holder로 센다. 실패(할당)면 holder가 아니다(object를 비운다).
+    void AddHolder(Entry& entry) noexcept;
+    // holder 하나를 놓고, 마지막이면 그 객체의 공유 값을 놓는다.
+    void ReleaseHolder(ObjectHandle object) noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;
     AssetManager* manager_ = nullptr;
     SharedPtr<Inbox> inbox_;
     HashMap<Key, Entry, KeyHash> entries_;
+    HashMap<ObjectHandle, SharedObject> shared_;
     uint64 nextSerial_ = 1;
     ComponentAssetLoaderStats stats_;
     bool closed_ = false;

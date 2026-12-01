@@ -215,7 +215,7 @@ UE와 다른 점: UE는 메시가 하드 참조라 로드 대기가 없다. Rock
 - `ReadStaticMeshLoadInfo(mesh, package, info)`: convex마다 `LoadConvexGeometry(convex, package, …)`로 패키지 bulk를 읽는다(엔진 런타임 33.5절 — 통지 안 복사, 게임 lane IO 대기 없음 — 패키지는 이미 상주). 점은 UE 쿠킹처럼 원소 `transform`(이동·회전·scale)을 곱해 메시 공간으로 굽는다(UE `GetCookInfoConvex` — `BodySetup.cpp:285–296`). 원소는 상자·캡슐 뒤, 테이퍼드 캡슐 뒤에 놓는다(UE 순서 구·상자·캡슐·테이퍼드 캡슐·convex). `transform`이 유효하지 않으면 UE처럼 단위 transform과 Warning이다. bulk 손상은 그 오류로 로드 실패다(Warning, 사본 없음 — 33.4절).
 - bulk를 못 읽으면 `LoadConvexGeometry`의 진단(issue·관련 번호)을 Warning으로 남긴다(로드 실패 Warning은 통지가 따로 남긴다).
 - 통지는 에셋 범위 안에서 메시의 outermost Package를 찾아 넘긴다.
-- `ApplyLoadedMeshInfo`는 원소와 convex 점을 컴포넌트 할당기로 깊게 복사한다. 물리 장면이 원소 사본을 World 끝까지 쥐므로 loader 할당기 버퍼를 넘겨받지 않는다(33.4절 계약).
+- `ApplyLoadedMeshInfo`는 원소와 convex 점을 컴포넌트 할당기로 깊게 복사한다. 물리 장면이 원소 사본을 World 끝까지 쥐므로 loader 할당기 버퍼를 넘겨받지 않는다(33.4절 계약). (PH6e2에서 바뀜 — 원천이 컴포넌트 할당기 것이면 포인터를 나눈다, 7.1.30절.)
 - **Release 구성(UE Shipping)은 실행 중 hull을 만들지 않는다**(계획 16.4절 — 쿠킹 형상 너겟 PH6e 전까지 convex는 미룬 형상 Warning). Debug·Development는 만든다.
 
 **시험.**
@@ -274,7 +274,7 @@ UE 근거: 형상 질의 표지(`FBodyInstance::BuildBodyFilterData` — `BodyIn
 - 어디서: `lodForCollision`을 [0, LOD 수 − 1]로 자른 렌더 LOD의 bulk(UE `GetPhysicsTriMeshData`). 충돌 켠 섹션(`enableCollision`)의 삼각형만, 정점은 LOD의 Float3 위치 전부(쓰지 않는 정점은 Jolt가 버린다). 삼각형마다 v0·v1을 바꿔 기하 앞면 순서로 둔다(UE `bFlipNormals` — `StaticMesh.cpp:9343`, PA06). 충돌 켠 삼각형이 없으면 삼각형이 없다.
 - 검사: 먼저 `ValidateStaticMeshRenderData`(렌더 데이터 전체 — 충돌 LOD가 아닌 LOD의 손상도 로드 실패다, 렌더 연결이 같은 검사로 거부한다), bulk를 읽은 뒤 `ValidateStaticMeshIndices`. 손상은 그 오류와 Warning(손상 LOD·항목과 읽던 충돌 LOD) — convex bulk처럼 로드 실패. package가 없으면 `InvalidArgument`.
 - 미룸(사본에 이유 `TriangleMeshDeferral`를 남기고 넣은 컴포넌트마다 Warning — 7.1.26절 미룬 형상과 같다): Release 구성(실행 중 메시 형상 없음 — 쿠킹 형상 PH6e), 스트리밍 LOD bulk(`Package::BulkBytes`가 `Unsupported` — 메모리에 없다, 범위 읽기·쿠킹 형상은 PH6e), stream 없는 LOD(장치 없는 프로파일 쿠킹 — 전용 서버의 complex 충돌은 쿠킹 형상 PH6e), 렌더 LOD 없음(에디터 패키지 — 원본에서 쿠킹하는 것은 PH6e). 미루면 `SimpleAndComplex`·`ComplexAsSimple` 메시는 `traceComplex` 질의에 맞는 형상이 없다(Warning이 알린다).
-- 사본: `StaticMeshLoadInfo::triangles`(`SharedPtr<TriangleMeshData>`, 메시 공간 cm)와 `deferredTriangles`. 컴포넌트 사본은 convex처럼 컴포넌트 할당기로 깊게 복사한다(인스턴스 사이 공유는 PH6e).
+- 사본: `StaticMeshLoadInfo::triangles`(`SharedPtr<TriangleMeshData>`, 메시 공간 cm)와 `deferredTriangles`. 컴포넌트 사본은 convex처럼 컴포넌트 할당기로 깊게 복사한다(인스턴스 사이 공유는 PH6e — PH6e2에서 포인터 공유로 바뀜, 7.1.30절).
 - 아직 없는 UE 기능(PH6e와 함께): 다른 메시를 complex 충돌로 쓰기(`ComplexCollisionMesh` — 에디터 전용 값으로 보존), 삼각형별 물리 재질(면 `MaterialIndices`).
 
 **PH6d1b complexity 분기(`StaticMeshComponent::BuildBodyGeometry`).** 쓰임 c(`Default`는 `SimpleAndComplex`)로 원소 질의 역할을 정한다(UE `BuildBodyFilterData` — `BodyInstance.cpp:4871–4877`).
@@ -324,3 +324,15 @@ UE 근거: `ChaosInterface::CreateGeometry`(`ChaosInterfaceUtils.cpp:264–326`)
 - 같은 원천을 쓰는 body끼리 형상 교체가 서로 영향을 주지 않는다(안쪽은 불변 — 밀도는 키).
 
 **PH6e1 시험.** 같은 메시 원천 body 둘은 항목 하나, 다른 scale의 메시는 같은 항목, 한 body의 같은 원천 원소 둘도 항목 하나, 다른 scale의 hull은 radius가 같으면 하나·다르면 둘, 질량 넣음·안 넣음 hull은 항목 둘, body 하나 파괴 뒤 남음·모두 파괴 뒤 0, 크기 변경·운동 규칙 전환(`NoSimpleWhenDynamic`) 뒤 메시 항목 재사용(수 그대로), 형상 값 교체는 옛 항목을 지움, 만들기 실패(형상 거부·Jolt body 수 초과) 뒤 0, 형상 값 교체 실패는 옛 항목만 남음. 질의 역할·양면 표지가 같은 원천에서도 body별. weld 부분 응답 Ignore가 hull 바닥(단독·여러 원소 body)에서도 지켜짐. 질의: 원천을 나눈 body 둘이 원소 번호가 달라도(단독 메시 0, 상자 뒤 메시 1) hit 원소 번호·컴포넌트가 각자 값, 질의 역할·양면 표지도 body별. 질량: 공유 hull body의 질량이 같은 크기 상자 body와 같고, 질량 안 넣는 hull body는 UE 대체 질량이다.
+
+**PH6e2 인스턴스 사이 사본 공유(2026-12-02).** PH6e1 캐시는 원천 주소가 같아야 맞는데, 컴포넌트마다 메시를 따로 읽고 convex 점·삼각형을 컴포넌트 할당기로 깊게 복사해 같은 메시를 쓰는 컴포넌트끼리도 원천이 달랐다(장면 공유가 한 body 안에서만 맞음).
+
+- UE 근거: 컴포넌트의 BodySetup은 메시의 것 하나다(`UStaticMeshComponent::GetBodySetup` — `StaticMeshComponent.cpp:1314–1328`, `GetStaticMesh()->GetBodySetup()`). 같은 메시 인스턴스는 BodySetup의 convex·삼각형 implicit을 나누고(위 UE 근거) 컴포넌트 값(scale·질의 역할·충돌 값)만 body별이다.
+- Rocks: 같은 에셋 객체를 읽은 통지들이 로드 사본 하나를 나눈다(엔진 런타임 33.5절 공유 값, ERD81). 처음 통지가 `StaticMeshLoadInfo`를 읽어 loader 공유 값으로 넣고, 뒤 통지는 그것을 찾아 읽기를 건너뛴다. 컴포넌트는 사본을 넣을 때 원소 배열·기본 충돌 값만 자기 할당기로 복사하고 원천(`SharedPtr<ConvexHullPoints>`·`SharedPtr<TriangleMeshData>`)은 컴포넌트 할당기 것이면 포인터를 그대로 나눈다(원천은 만든 뒤 바꾸지 않는 계약, 7.1.30절 키). 다른 할당기 것(호출자 지역 할당기로 만든 사본 — 시험·도구)이면 지금처럼 깊게 복사한다(원천 수명이 그 할당기에 묶이지 않게). 그래서 같은 메시 컴포넌트들의 body가 PH6e1 캐시 항목 하나를 쓴다.
+- 원천 할당기: 공유 사본은 loader 할당기(World Subsystem 할당기 = World 할당기)다. World 할당기는 World보다 오래 살므로 loader가 먼저 사라져도 컴포넌트·물리 장면이 쥔 원천은 유효하다(PH6c2의 깊은 복사 이유가 사라진다).
+- 키·수명: (대표 에셋 객체 handle, 값 타입). 에셋을 다시 로드하면 객체 handle이 바뀌어 새 값이다. 값은 그 객체 lease를 쥔 loader 항목이 하나라도 있는 동안 산다(UE BodySetup이 메시와 함께 사는 것과 같은 자리 — 마지막 항목이 놓이면 값을 놓는다. 컴포넌트가 이미 가져간 원천은 컴포넌트가 쥔 동안 산다).
+- 실패 통지(로드 실패·읽기 실패)는 공유하지 않는다(통지마다 그 오류 — 읽기 실패 값을 넣지 않는다). 공유 값 넣기가 실패하면(할당 실패) Warning을 남기고 읽은 사본으로 계속한다(그 통지만 공유 못 함).
+- 미룬 형상 Warning(convex·실린더·삼각형)·로드 실패 Warning은 지금처럼 넣은 컴포넌트마다 남는다. 읽기 중 Warning(convex bulk 손상·convex transform 무효로 단위 transform)은 읽기 한 번에 하나다(공유되면 메시 객체마다 한 번).
+- 공유 사본에는 메시 객체마다 정해지는 바꾸지 않는 값만 둔다. 렌더 몫(RS0b)이 컴포넌트별 lease 복제본·바뀌는 상태를 더할 때는 공유 사본이 아니라 컴포넌트가 넣을 때 만든다(엔진 런타임 33.5절 — 렌더 세션에 알림).
+
+**PH6e2 시험.** loader 공유 값 규칙(`SlotProbe` 통지): 같은 에셋 두 slot은 값 하나(뒤 통지가 찾음), 다른 타입 키는 못 찾음, 같은 키 두 번 넣기 `AlreadyExists`, 한 slot을 놓아도 값이 남고 모두 놓으면 0, 교체(같은 slot 다른 에셋 요청)는 옛 객체 holder를 놓음(마지막이면 값도), 실패 통지는 넣기 `InvalidArgument`, 자기 slot을 놓은 통지 안의 넣기는 `NotFound`, ReleaseAll도 놓음. 메시: 같은 메시 컴포넌트 둘(convex 메시·삼각형 메시 각각)은 공유 값 하나, 원천 포인터가 같고 물리 장면 공유 형상 항목이 메시마다 하나, 공유 실패 Warning 없음(Warning 수가 컴포넌트별 미룸 Warning뿐 — Release에서도 공유 증거), 하나를 파괴해도 남고 모두 파괴하면 공유 값·공유 형상 0, 그 뒤 같은 메시를 다시 넣으면 새로 읽음(공유 값 하나·body). convex 손상 메시 둘은 공유 값 0·컴포넌트마다 손상·로드 실패 Warning. Release 구성은 convex·삼각형을 읽지 않으므로 공유 형상 0(공유 값은 그대로 메시마다 하나).

@@ -262,11 +262,19 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
     return Result<void>::Success();
 }
 
-// 삼각형을 allocator의 새 버퍼로 깊게 복사한다(source가 비면 target도 빈다).
-Result<void> CopyTriangles(const SharedPtr<TriangleMeshData>& source, Allocator& allocator,
-                           SharedPtr<TriangleMeshData>& target) noexcept {
+// 삼각형을 target에 넣는다. 원천이 allocator 것이면 포인터를 나누고(바꾸지 않는 원천 — 같은 메시
+// 컴포넌트들의 body가 물리 장면 공유 형상 하나를 쓴다, PhysicsModule 7.1.30절 PH6e2), 다른
+// 할당기 것(호출자 지역 할당기 — 시험·도구)이면 allocator의 새 버퍼로 깊게 복사한다(원천 수명이 그
+// 할당기에 묶이지 않게). source가 비면 target도 빈다.
+Result<void> ShareOrCopyTriangles(const SharedPtr<TriangleMeshData>& source, Allocator& allocator,
+                                  SharedPtr<TriangleMeshData>& target) noexcept {
     target.Reset();
     if (!source) {
+        return Result<void>::Success();
+    }
+
+    if (&source->vertices.GetAllocator() == &allocator) {
+        target = source;
         return Result<void>::Success();
     }
 
@@ -287,7 +295,8 @@ Result<void> CopyTriangles(const SharedPtr<TriangleMeshData>& source, Allocator&
     return Result<void>::Success();
 }
 
-// 원소를 target 할당기로 복사한다. convex 점은 target 할당기의 새 버퍼로 깊게 복사한다.
+// 원소 배열을 target 할당기로 복사한다. convex 점은 삼각형과 같은 규칙이다(target 할당기 것이면
+// 포인터를 나누고, 아니면 깊게 복사한다).
 Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
                                    Array<BodyShapeElement>& target) noexcept {
     if (auto reserved = target.TryReserve(source.Size()); !reserved) {
@@ -297,7 +306,7 @@ Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
     Allocator& allocator = target.GetAllocator();
     for (const BodyShapeElement& element : source) {
         BodyShapeElement copy = element;
-        if (element.convex) {
+        if (element.convex && &element.convex->points.GetAllocator() != &allocator) {
             auto points = SharedPtr<ConvexHullPoints>::TryMake(allocator, allocator);
             if (!points) {
                 return Result<void>::Failure(points.Error());
@@ -316,6 +325,81 @@ Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
     }
 
     return Result<void>::Success();
+}
+
+// 같은 메시 객체를 읽은 통지들이 나누는 로드 사본이다(33.5절 공유 값, PhysicsModule 7.1.30절
+// PH6e2 — UE 컴포넌트들이 메시의 BodySetup 하나를 쓰는 자리). 넣은 뒤 바꾸지 않는다.
+struct SharedStaticMeshLoadInfo final : ComponentAssetShared {
+    explicit SharedStaticMeshLoadInfo(Allocator& allocator) noexcept : info(allocator) {
+    }
+
+    StaticMeshLoadInfo info;
+};
+
+// 메시 객체의 로드 사본을 읽어 공유 값으로 넣는다. 에셋 범위 안에서 읽는다(33.4절). 오류: 메시·
+// 패키지 열기·읽기 오류(그 통지만 실패 — 공유하지 않는다), 할당 실패. 공유 값 넣기 실패는
+// Warning을 남기고 읽은 사본을 돌려준다(그 통지만 나누지 못한다).
+Result<SharedPtr<const SharedStaticMeshLoadInfo>>
+ReadSharedMeshLoadInfo(const ComponentAssetReady& ready) noexcept {
+    using ReadResult = Result<SharedPtr<const SharedStaticMeshLoadInfo>>;
+    auto made = SharedPtr<SharedStaticMeshLoadInfo>::TryMake(*ready.allocator, *ready.allocator);
+    if (!made) {
+        return ReadResult::Failure(made.Error());
+    }
+
+    ErrorCode error = ErrorCode::None;
+    StaticMeshLoadInfo& info = made.Value()->info;
+    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = ready.manager->Registry();
+        auto mesh = registry.Resolve<StaticMesh>(registry.OwnerAccess(), object);
+        if (!mesh) {
+            error = mesh.Error();
+            return;
+        }
+
+        auto value = mesh.Value().Get();
+        if (!value) {
+            error = value.Error();
+            return;
+        }
+
+        // convex 점 bulk를 읽을 outermost Package다(33.5절 — 패키지는 이미 상주).
+        auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
+        if (!outermost) {
+            error = outermost.Error();
+            return;
+        }
+
+        auto package = registry.Resolve<Package>(registry.OwnerAccess(), outermost.Value());
+        if (!package) {
+            error = package.Error();
+            return;
+        }
+
+        auto packageValue = package.Value().Get();
+        if (!packageValue) {
+            error = packageValue.Error();
+            return;
+        }
+
+        if (auto read = ReadStaticMeshLoadInfo(*value.Value(), packageValue.Value(), info); !read) {
+            error = read.Error();
+        }
+    });
+    if (!opened) {
+        error = opened.Error();
+    }
+
+    if (error != ErrorCode::None) {
+        return ReadResult::Failure(error);
+    }
+
+    if (auto added = ready.loader->AddShared(ready, made.Value()); !added) {
+        Log::Warning(LogStaticMeshLoad, "Static mesh {Asset} load copy is not shared: {Error}",
+                     ready.asset, ErrorCodeName(added.Error()));
+    }
+
+    return ReadResult::Success(SharedPtr<const SharedStaticMeshLoadInfo>(Move(made.Value())));
 }
 
 // 메시 단순 충돌을 원소로 바꾼다(UE CreateGeometry 순서 — ChaosInterfaceUtils.cpp:137–296).
@@ -454,9 +538,9 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         return component_checks::Invalid();
     }
 
-    // 컴포넌트 할당기 배열로 복사한다(통지의 임시 사본은 loader 할당기다). convex 점도 컴포넌트
-    // 할당기로 깊게 복사한다(물리 장면이 원소 사본을 World 끝까지 쥐므로 loader 버퍼를 넘겨받지
-    // 않는다).
+    // 배열은 컴포넌트 할당기로 복사한다. convex 점·삼각형 원천은 컴포넌트 할당기(= World 할당기 —
+    // loader 공유 사본도 같다) 것이면 포인터를 나누고, 아니면 깊게 복사한다(33.5절 공유 값,
+    // PhysicsModule 7.1.30절 PH6e2).
     loadedMesh_.Reset();
     if (auto copied = CopyCollisionElements(info.collisionElements, loadedMesh_.collisionElements);
         !copied) {
@@ -465,8 +549,8 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         return copied;
     }
 
-    if (auto copied = CopyTriangles(info.triangles, loadedMesh_.collisionElements.GetAllocator(),
-                                    loadedMesh_.triangles);
+    if (auto copied = ShareOrCopyTriangles(
+            info.triangles, loadedMesh_.collisionElements.GetAllocator(), loadedMesh_.triangles);
         !copied) {
         loadedMesh_.Reset();
         ClearLoadedMeshInfo();
@@ -645,50 +729,19 @@ void StaticMeshComponent::ReleaseMeshLoad() noexcept {
 }
 
 void StaticMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcept {
-    // 1) 에셋 범위에서 사본을 만든다(33.4절 — 에셋 객체와 World 객체는 범위가 겹치지 않게).
+    // 1) 같은 메시 객체의 공유 사본을 찾고, 없으면 에셋 범위에서 읽어 넣는다(33.4·33.5절 — 에셋
+    // 객체와 World 객체는 범위가 겹치지 않게, 읽기는 객체마다 한 번).
     ErrorCode error = ready.error;
-    StaticMeshLoadInfo info(*ready.allocator);
+    SharedPtr<const SharedStaticMeshLoadInfo> shared;
     if (error == ErrorCode::None) {
-        auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
-            ObjectRegistry& registry = ready.manager->Registry();
-            auto mesh = registry.Resolve<StaticMesh>(registry.OwnerAccess(), object);
-            if (!mesh) {
-                error = mesh.Error();
-                return;
-            }
-
-            auto value = mesh.Value().Get();
-            if (!value) {
-                error = value.Error();
-                return;
-            }
-
-            // convex 점 bulk를 읽을 outermost Package다(33.5절 — 패키지는 이미 상주).
-            auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
-            if (!outermost) {
-                error = outermost.Error();
-                return;
-            }
-
-            auto package = registry.Resolve<Package>(registry.OwnerAccess(), outermost.Value());
-            if (!package) {
-                error = package.Error();
-                return;
-            }
-
-            auto packageValue = package.Value().Get();
-            if (!packageValue) {
-                error = packageValue.Error();
-                return;
-            }
-
-            if (auto read = ReadStaticMeshLoadInfo(*value.Value(), packageValue.Value(), info);
-                !read) {
+        shared = ready.loader->FindShared<SharedStaticMeshLoadInfo>(ready);
+        if (!shared) {
+            auto read = ReadSharedMeshLoadInfo(ready);
+            if (read) {
+                shared = Move(read.Value());
+            } else {
                 error = read.Error();
             }
-        });
-        if (!opened) {
-            error = opened.Error();
         }
     }
 
@@ -702,6 +755,7 @@ void StaticMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcept
                 return;
             }
 
+            const StaticMeshLoadInfo& info = shared->info;
             if (auto applied = component.ApplyLoadedMeshInfo(ready.asset, info); !applied) {
                 // loader serial이 늦은 통지를 이미 거르므로 InvalidArgument면 계약 위반이다(ERD77).
                 Log::Error(LogStaticMeshLoad, "Static mesh {Asset} load copy was rejected: {Error}",
