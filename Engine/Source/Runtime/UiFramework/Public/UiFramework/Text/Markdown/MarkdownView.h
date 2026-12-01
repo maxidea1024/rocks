@@ -32,6 +32,9 @@ public:
     // 기본 글꼴·색이다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니면
     // InvalidArgument, 할당 실패는 OutOfMemory다.
     Result<void> Initialize(const TextStyle& style) noexcept;
+    // 기본 글꼴·색을 바꾸고 같은 원문으로 다시 만든다. 글꼴 크기가 양의 유한수가 아니면
+    // InvalidArgument, Initialize 전이면 NotReady다(실패하면 앞 글꼴·화면을 둔다).
+    Result<void> SetTextStyle(const TextStyle& style) noexcept;
     // 원문을 바꾼다(TextShaper::Resolve로 번역문을 얻는다). 분석·블록 요소를 새로 만든 뒤 바꿔
     // 끼운다 — 실패하면 앞 문서·화면을 그대로 둔다. 셰이퍼·Initialize가 없으면 NotReady,
     // MarkdownDocument::Parse의 오류(잘못된 UTF-8·크기 초과 InvalidArgument 등)는 그대로다.

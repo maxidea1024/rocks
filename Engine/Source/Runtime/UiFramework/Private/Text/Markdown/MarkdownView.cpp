@@ -106,6 +106,25 @@ Result<void> MarkdownView::SetMarkdown(const Text& markdown) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> MarkdownView::SetTextStyle(const TextStyle& style) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!math::IsFinite(style.font.size) || style.font.size <= 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const TextStyle previous = textStyle_;
+    textStyle_ = style;
+    auto refreshed = Refresh();
+    if (!refreshed) {
+        textStyle_ = previous;
+    }
+
+    return refreshed;
+}
+
 const Text& MarkdownView::GetMarkdown() const noexcept {
     return markdown_;
 }
