@@ -10,6 +10,7 @@
 #include "Gallery/GallerySelfTest.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
+#include "LineSelfTest.h"
 #include "SurfaceSelfTest.h"
 
 #include <AssetDatabase/AtomicFileWrite.h>
@@ -140,6 +141,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     if (selfTest) {
         if (const int checked = RunGameHudSelfTest(allocator, renderer); checked != 0) {
             return checked;
+        }
+
+        // 선·삼각형 그리기 픽셀(Docs/Design/UiToolkit 30.6절 UV6)이다.
+        if (const int lines = VerifyLinePixels(allocator, renderer); lines != 0) {
+            return lines;
         }
     }
 

@@ -40,7 +40,7 @@ UE와 다르게 정한 것:
 
 그리기(UiRender):
 - `DrawVertex`(pos·uv·color) 그대로다. `DrawCommand`에 `line`(선 셰이더)과 `insideFilterU`·`insideFilterV`(상수 — RoundedBox처럼 상수 구조체)를 묶음 키로 더한다. 선·삼각형 기록이 바뀌면 정점만 고치지 않고 topology를 다시 만든다.
-- 셰이더는 `UiElements.rsf`에 `UiLinePixel` 진입점을 더한다(새 파일 대신 — 셰이더 수를 늘리지 않는다). 삼각형 채움은 기존 단색 파이프라인이다. clip·layer·불투명도 규칙은 상자와 같다.
+- 셰이더는 `/Engine/Private/Ui/UiLines.rsf`(`UiLineVertex`·`UiLinePixel`, 상수 화면·params 32 byte)다 — 개정 3: 그리기 상수 모양이 `UiElements.rsf`(화면만)와 달라 둥근 상자처럼 따로 둔다. 삼각형 채움은 기존 단색 파이프라인이다. clip·layer·불투명도 규칙은 상자와 같다.
 - 실패: 기록 할당 실패는 OutOfMemory를 돌려주고, 차트는 경고 로그를 남긴다(그 프레임에 그 시리즈를 그리지 않음 — `(void)` 무시 금지).
 
 ### 30.3 축·눈금·줄이기·자료(UiFramework `Charts/`, 데이터만)
@@ -88,7 +88,7 @@ UE와 다르게 정한 것:
 ### 30.6 시험
 
 - 선(CPU): 마이터·나눔 세 조건(0.785 경계 양쪽)·캡 길이, AA uv(u·v)·InsideFilterU, 비AA 사각형, 점선 나눔, 정점 수 기준값(UE 알고리즘으로 손 계산한 값 — 근거 행을 기준값에 적는다), 점 둘 미만·비유한·한도, 회전·배율 변환에서 창 px 두께, 같은 layer 상자·선 순서, CacheRoot 부분 갱신(선 기록 바뀜 → topology 다시), 불투명도·비활성 알파, clip, 화면 밖 끝점 자르기, 나눠 기록.
-- 선(GPU, UV6): AA 선·점선·삼각형 채움 오프스크린 픽셀 비교.
+- 선(GPU, UV6): AA 선(가운데 덮임·가장자리 부분·바깥 빔)·점선 틈·삼각형 채움 오프스크린 픽셀 비교 — UiDemo `--self-test` `VerifyLinePixels`(실패 코드 248 LinePixelsFailed, WARP).
 - 축: 좌표 왕복(double), 커서 고정 확대, 배율 한도, 축 종류별 이동 한도·붙임 허용치·끌기 중 당기지 않음, Fit.
 - 눈금: 시간 눈금 간격·높이·글자 정밀도(UE 값), 좋은 수(1·2·5)·최소 간격.
 - 줄이기: 열 출력 순서(처음·최대·최소·마지막)·같은 점 버림·왼쪽 밖 기억·오른쪽 밖 한 점·상한 4W + 2, 끊김(NaN), 점 격자, 막대, 계단, 영역 삼각형, 정렬 안 됨·비유한 거부(로그), 이진 탐색 구간.
@@ -98,7 +98,7 @@ UE와 다르게 정한 것:
 ### 30.7 파일
 
 - UiCore: `PaintBoxKind.h`, `LineStyle.h`, `PaintList` `TryAddLines`·`TryAddTriangles`·점 풀, `Private/LineBuilder.cpp`, `DrawBatch` 선·삼각형 정점, `DrawCommand` 선 키.
-- UiRender: `UiElements.rsf` `UiLinePixel`, 셰이더 상수(InsideFilterU·V), `DrawBatchRenderer` 선 파이프라인.
+- UiRender: `UiLines.rsf`, 셰이더 형식 `UiLineVertex`·`UiLinePixel`, 상수(화면·InsideFilterU), `DrawBatchRenderer::CreateLinePipeline`, `UiLaneRenderer` 선 파이프라인 선택.
 - UiFramework `Charts/`: `ChartAxis`, `ChartAxisKind`, `ChartTicks`, `ChartReducer`, `ChartSeries`, `ChartPoint`, `ChartSeriesKind`, `Histogram`, `XYChart`, `Sparkline`, `FlameChart`, `FlameEvent`, `ChartOverlay`(Private).
 - UiDemo: `Gallery/Charts/` 탭.
 
@@ -110,5 +110,5 @@ UE와 다르게 정한 것:
 - **UW4h3 XYChart·Sparkline**: 요소, 오버레이, 입력, 접근성, 시험.
 - **UW4h4 FlameChart**: 요소, 시험.
 - **UW4h5 갤러리 Charts 탭**: 견본, self-test 242–247.
-- 진행(2026-12-02): UW4h1a(이 커밋 — `PaintBoxKind`·`PaintPoint`·`LineStyle`, PaintList 점 풀·`TryAddLines`·`TryAddTriangles`·점 옮기기(`TryAppendRecorded`·CacheRoot 조립, 선 기록이 있으면 다시 조립), `LineBuilder`(UE FLineBuilder 이식 — 마이터·나눔 세 조건·캡·uv, 비AA 사각형, 점선 CPU 나눔), DrawBatch 선·삼각형 정점과 `DrawCommand::line`·`insideFilterU`, 시험 `PaintLineTests.cpp` 7개 — UE 정점 수 기준값). 다음 UW4h1b.
+- 진행(2026-12-02): UW4h1a(이 커밋 — `PaintBoxKind`·`PaintPoint`·`LineStyle`, PaintList 점 풀·`TryAddLines`·`TryAddTriangles`·점 옮기기(`TryAppendRecorded`·CacheRoot 조립, 선 기록이 있으면 다시 조립), `LineBuilder`(UE FLineBuilder 이식 — 마이터·나눔 세 조건·캡·uv, 비AA 사각형, 점선 CPU 나눔), DrawBatch 선·삼각형 정점과 `DrawCommand::line`·`insideFilterU`, 시험 `PaintLineTests.cpp` 7개 — UE 정점 수 기준값). UW4h1b(이 커밋 — `UiLines.rsf`, 선 파이프라인·상수, UiDemo `VerifyLinePixels`(248), Effects 탭 Lines 견본). 다음 UW4h2.
 - 리뷰어 한 명이 UW4h 끝에 교차 검증한다(설계는 개정 2로 반영 끝). 사람 확인(선 품질·차트 모양·확대 느낌)은 끝에 모아서 묻는다.
