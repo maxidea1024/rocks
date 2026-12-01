@@ -29,10 +29,12 @@ enum class AudioChunkStatus : uint8 {
     Failed
 };
 
-// 얻기의 급함이다(3.46.4절 — 읽기 우선순위를 정한다). Playback: 디코더가 지금 필요한 청크(시작 전
+// 얻기의 급함이다(3.46.4절 — 읽기 우선순위를 정한다). Prepare: 재생 전 준비(준비 티켓 — 3.46.11절,
+// Normal 우선순위, 재생 필요 읽기라 상한을 넘어 할당). Playback: 디코더가 지금 필요한 청크(시작 전
 // 시작 수위 대기 포함). Starving: voice가 시작한 뒤 링의 읽을 frame이 시작 수위 밑인데 청크가 아직
 // 없다(UE 굶음 승격).
 enum class AudioChunkUrgency : uint8 {
+    Prepare,
     Playback,
     Starving
 };
