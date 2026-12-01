@@ -301,7 +301,7 @@ Result<int32> VerifyCookedSidecars(CommandletOutput& output, Allocator& allocato
         StringBuilder<LineBytes> packagePath(allocator);
         Result<void> built = packagePath.TryAppendFormat("{}/", root);
         if (built) {
-            built = AppendCookedPackagePath(packagePath, entry.asset, entry.packageSha256);
+            built = AppendCookedPackagePath(packagePath, entry.asset, entry.packageHash);
         }
 
         if (!built) {
@@ -348,7 +348,7 @@ Result<int32> VerifyCookedSidecars(CommandletOutput& output, Allocator& allocato
             if (path) {
                 path = AppendCookedSidecarPath(
                     sidecarPath, entry.asset,
-                    optional ? entry.optionalSidecarSha256 : entry.sidecarSha256, kind);
+                    optional ? entry.optionalSidecarHash : entry.sidecarHash, kind);
             }
 
             if (!path) {

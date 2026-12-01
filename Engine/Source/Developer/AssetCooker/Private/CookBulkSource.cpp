@@ -19,7 +19,7 @@ Result<BulkDataRef> CookChainedBulkSource::Add(Span<const uint8> bytes,
     BulkDataRef ref;
     ref.bulkId = CookBulkIdFirst - static_cast<uint32>(entries_.Size() - 1);
     ref.rawBytes = bytes.Size();
-    ref.sha256 = ContentHasher::Hash(bytes);
+    ref.hash = ContentHasher::Hash(bytes);
     return Result<BulkDataRef>::Success(ref);
 }
 

@@ -164,7 +164,7 @@ struct ROCKS_SHADERCOMPILERCOMMON_API ShaderFormatDefinition {
     ShaderFormatProducer producers[MaxShaderFormatProducers] = {};
     usize producerCount = 0;
     // 파일 byte의 SHA-256(job 키 3항).
-    ContentHash sha256;
+    ContentHash hash;
 
     StringView Id() const noexcept {
         return StringView(id);
@@ -219,7 +219,7 @@ struct [[nodiscard]] ShaderFormatStatus {
 };
 
 // 형식 정의 파일 byte를 읽고 검증한다. expectedId는 파일 이름에서 얻은 id(빈 값이면 검사하지
-// 않는다), tools는 도구 이름을 찾는 표다(기본은 생성 도구 표). 성공하면 out.sha256 =
+// 않는다), tools는 도구 이름을 찾는 표다(기본은 생성 도구 표). 성공하면 out.hash =
 // SHA-256(bytes)다. 실패하면 out은 정해지지 않은 상태다.
 ROCKS_SHADERCOMPILERCOMMON_API ShaderFormatStatus ParseShaderFormatDefinition(
     Span<const uint8> bytes, StringView expectedId, ShaderFormatDefinition& out,

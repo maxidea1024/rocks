@@ -206,7 +206,7 @@ TEST(CookProject_PartialRecooksChanged) {
     REQUIRE(CookProject(env.allocator, scene.Request(), result) && result.published);
     auto before = ReadCookedManifest(env.allocator, scene.files.Bytes(Manifest));
     REQUIRE(before);
-    const ContentHash oldLeaf = before.Value().Find(FixedId(LeafId))->packageSha256;
+    const ContentHash oldLeaf = before.Value().Find(FixedId(LeafId))->packageHash;
 
     // Leaf를 다른 값으로 다시 쓴다(같은 id — target Registry).
     RootRef<Package> package;
@@ -229,9 +229,9 @@ TEST(CookProject_PartialRecooksChanged) {
     CHECK(partial.cooked == 2 && partial.reused == 6 && partial.targets == 8);
     auto after = ReadCookedManifest(env.allocator, scene.files.Bytes(Manifest));
     REQUIRE(after && after.Value().entries.Size() == 8);
-    CHECK(!(after.Value().Find(FixedId(LeafId))->packageSha256 == oldLeaf));
-    CHECK(after.Value().Find(FixedId(HeroId))->packageSha256 ==
-          before.Value().Find(FixedId(HeroId))->packageSha256);
+    CHECK(!(after.Value().Find(FixedId(LeafId))->packageHash == oldLeaf));
+    CHECK(after.Value().Find(FixedId(HeroId))->packageHash ==
+          before.Value().Find(FixedId(HeroId))->packageHash);
 
     // 병합 호환이 아니면(CookSettings가 다름) 쿠킹하지 않고 IncompatibleCook으로 끝낸다 — 게시본
     // 그대로, 보고서는 쓴다.

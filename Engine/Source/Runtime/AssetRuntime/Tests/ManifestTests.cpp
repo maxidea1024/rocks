@@ -57,16 +57,16 @@ bool MakeBase(CookedManifest& manifest) noexcept {
 bool SameEntry(const CookedManifestEntry& left, const CookedManifestEntry& right) noexcept {
     bool same = left.asset == right.asset && left.type == right.type &&
                 left.pathHint.View() == right.pathHint.View() &&
-                SameBytes(Span<const uint8>(left.packageSha256.bytes, 32),
-                          Span<const uint8>(right.packageSha256.bytes, 32)) &&
+                SameBytes(Span<const uint8>(left.packageHash.bytes, 32),
+                          Span<const uint8>(right.packageHash.bytes, 32)) &&
                 left.packageBytes == right.packageBytes &&
                 left.bulkRawBytes == right.bulkRawBytes &&
                 left.sidecarBytes == right.sidecarBytes &&
-                SameBytes(Span<const uint8>(left.sidecarSha256.bytes, 32),
-                          Span<const uint8>(right.sidecarSha256.bytes, 32)) &&
+                SameBytes(Span<const uint8>(left.sidecarHash.bytes, 32),
+                          Span<const uint8>(right.sidecarHash.bytes, 32)) &&
                 left.optionalSidecarBytes == right.optionalSidecarBytes &&
-                SameBytes(Span<const uint8>(left.optionalSidecarSha256.bytes, 32),
-                          Span<const uint8>(right.optionalSidecarSha256.bytes, 32)) &&
+                SameBytes(Span<const uint8>(left.optionalSidecarHash.bytes, 32),
+                          Span<const uint8>(right.optionalSidecarHash.bytes, 32)) &&
                 SameBytes(Span<const uint8>(left.cookKey.bytes, 32),
                           Span<const uint8>(right.cookKey.bytes, 32)) &&
                 left.flags == right.flags && left.bundles.Size() == right.bundles.Size() &&
@@ -119,12 +119,12 @@ bool SameManifest(const CookedManifest& left, const CookedManifest& right) noexc
     for (usize index = 0; same && index < left.artifacts.Size(); ++index) {
         const CookedManifestArtifact& a = left.artifacts[index];
         const CookedManifestArtifact& b = right.artifacts[index];
-        same = a.kind == b.kind && a.name.View() == b.name.View() &&
-               a.formatId.View() == b.formatId.View() && a.bytes == b.bytes &&
-               SameBytes(Span<const uint8>(a.sha256.bytes, 32),
-                         Span<const uint8>(b.sha256.bytes, 32)) &&
-               SameBytes(Span<const uint8>(a.cookKey.bytes, 32),
-                         Span<const uint8>(b.cookKey.bytes, 32));
+        same =
+            a.kind == b.kind && a.name.View() == b.name.View() &&
+            a.formatId.View() == b.formatId.View() && a.bytes == b.bytes &&
+            SameBytes(Span<const uint8>(a.hash.bytes, 32), Span<const uint8>(b.hash.bytes, 32)) &&
+            SameBytes(Span<const uint8>(a.cookKey.bytes, 32),
+                      Span<const uint8>(b.cookKey.bytes, 32));
     }
 
     return same;
@@ -948,13 +948,13 @@ TEST(CookedManifest_EntryTruncation) {
         {F::AssetId, GuidBytes},
         {F::TypeId, GuidBytes},
         {F::PathHint, LengthBytes + entry.pathHint.View().ByteCount()},
-        {F::PackageSha256, DigestBytes},
+        {F::PackageHash, DigestBytes},
         {F::PackageBytes, sizeof(uint64)},
         {F::BulkRawBytes, sizeof(uint64)},
         {F::SidecarBytes, sizeof(uint64)},
-        {F::SidecarSha256, DigestBytes},
+        {F::SidecarHash, DigestBytes},
         {F::OptionalSidecarBytes, sizeof(uint64)},
-        {F::OptionalSidecarSha256, DigestBytes},
+        {F::OptionalSidecarHash, DigestBytes},
         {F::CookKey, DigestBytes},
         {F::Flags, sizeof(uint32)},
         {F::BundleCount, CountBytes + MinBundleBytes},
@@ -1227,7 +1227,7 @@ bool FillEntry(CookedManifestEntry& entry, Allocator& allocator, const Array<uin
     entry.asset = read.Value().header.assetId;
     entry.type = read.Value().exports[0].type;
     entry.packageBytes = file.Size();
-    entry.packageSha256 = ContentHasher::Hash(file.View());
+    entry.packageHash = ContentHasher::Hash(file.View());
     entry.bulkRawBytes = 0;
     for (const PackageBulkEntry& bulk : read.Value().bulkEntries) {
         // sidecar entry는 상주 raw 합에 들지 않는다(AS 20.1 4).
@@ -1353,7 +1353,7 @@ TEST(CookedManifest_PackageCrossCheck) {
     CHECK(expect(manifest, entry, longer.View(), contents.Value(), F::PackageBytes));
     Array<uint8> flipped = Copy(allocator, scene.a.View());
     flipped[100] ^= 1;
-    CHECK(expect(manifest, entry, flipped.View(), contents.Value(), F::PackageSha256));
+    CHECK(expect(manifest, entry, flipped.View(), contents.Value(), F::PackageHash));
 
     // 항목 쪽 칸 하나씩(file의 결과로 항목을 새로 만들어 바꾼다).
     auto changed = [&](const Array<uint8>& file, const PackageContents& c, auto&& change,
@@ -1378,8 +1378,8 @@ TEST(CookedManifest_PackageCrossCheck) {
     };
     CHECK(changedA([](CookedManifest&, CookedManifestEntry& e) { e.packageBytes += 1; },
                    F::PackageBytes));
-    CHECK(changedA([](CookedManifest&, CookedManifestEntry& e) { e.packageSha256.bytes[0] ^= 1; },
-                   F::PackageSha256));
+    CHECK(changedA([](CookedManifest&, CookedManifestEntry& e) { e.packageHash.bytes[0] ^= 1; },
+                   F::PackageHash));
     CHECK(changedA([](CookedManifest&, CookedManifestEntry& e) { e.asset = FixedId(1803); },
                    F::AssetId));
     CHECK(changedA([](CookedManifest&, CookedManifestEntry& e) { e.type = TestPartType(); },
@@ -1464,7 +1464,7 @@ TEST(CookedManifest_PackageCrossCheck) {
     editorEntry.asset = FixedId(1804);
     editorEntry.type = TestAssetType();
     editorEntry.packageBytes = editorFile.Size();
-    editorEntry.packageSha256 = ContentHasher::Hash(editorFile.View());
+    editorEntry.packageHash = ContentHasher::Hash(editorFile.View());
     CHECK(expect(manifest, editorEntry, editorFile.View(), editorContents.Value(), F::PackageKind));
 
     // export가 없는 내용(공개 API — 호출자가 다른 파일의 결과를 넘긴 경우)은 대표 에셋 타입 칸이다.
@@ -1487,7 +1487,7 @@ TEST(CookedManifest_PackageCrossCheck) {
 //   경로 caseless 중복 + 쿠킹되지 않은 Hard 대상       → PathHint/2(세 경로 모두)
 //   병합: profileId·cookerVersion 둘 다 다름          → ProfileId
 //   패키지 대조: 길이가 다른 파일 + 다른 패키지 내용  → PackageBytes
-//   패키지 대조: SHA만 다른 파일 + 다른 패키지 내용   → PackageSha256
+//   패키지 대조: SHA만 다른 파일 + 다른 패키지 내용   → PackageHash
 TEST(CookedManifest_JudgementOrder) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -1608,7 +1608,7 @@ TEST(CookedManifest_JudgementOrder) {
     CHECK(compare(longer, F::PackageBytes));
     Array<uint8> flipped = Copy(allocator, scene.a.View());
     flipped[100] ^= 1;
-    CHECK(compare(flipped, F::PackageSha256));
+    CHECK(compare(flipped, F::PackageHash));
     // 같은 파일이면 그다음 칸(B의 assetId)에서 다르다 — 위 두 줄이 내용보다 먼저임을 대조한다.
     CHECK(compare(scene.a, F::AssetId));
 }
@@ -1745,7 +1745,7 @@ TEST(CookedManifest_TableTruncation) {
     const Range artifactRanges[] = {
         {F::ArtifactKind, sizeof(uint8), 2},     {F::ArtifactName, LengthBytes + 7, 2},
         {F::ArtifactFormat, LengthBytes + 9, 2}, {F::ArtifactBytes, sizeof(uint64), 2},
-        {F::ArtifactSha256, DigestBytes, 2},     {F::ArtifactCookKey, DigestBytes, 2},
+        {F::ArtifactHash, DigestBytes, 2},       {F::ArtifactCookKey, DigestBytes, 2},
     };
     CHECK(check(artifactBytes, artifactRanges));
 }
@@ -1808,7 +1808,7 @@ TEST(CookedManifest_ArtifactPath) {
     auto refused = [&](auto&& change) {
         // 표에 더하지 않는다(engine·project 포인터가 무효가 되지 않게).
         CookedManifestArtifact bad(env.allocator);
-        bad.sha256 = ManifestDigestOf(0xAB);
+        bad.hash = ManifestDigestOf(0xAB);
         if (!bad.name.TryAssign("Engine") || !bad.formatId.TryAssign("D3D12_SM6")) {
             return false;
         }
@@ -1862,7 +1862,7 @@ TEST(CookedManifest_ArtifactFileCheck) {
     FillManifestHeader(manifest);
     CookedManifestArtifact* artifact = AddArtifact(manifest, "Engine", "D3D12_SM6", FileBytes, 0);
     REQUIRE(artifact != nullptr);
-    artifact->sha256 = ContentHasher::Hash(file.View());
+    artifact->hash = ContentHasher::Hash(file.View());
     CHECK(CheckCookedArtifactFile(*artifact, file.View()));
     auto expect = [&](const Array<uint8>& bytes, CookedManifestField field) {
         AssetDiagnostic failure;
@@ -1875,7 +1875,7 @@ TEST(CookedManifest_ArtifactFileCheck) {
     CHECK(expect(longer, F::ArtifactBytes));
     Array<uint8> flipped = Copy(allocator, file.View());
     flipped[FileBytes / 2] ^= 1;
-    CHECK(expect(flipped, F::ArtifactSha256));
+    CHECK(expect(flipped, F::ArtifactHash));
     Array<uint8> both = Copy(allocator, file.View().Slice(0, FileBytes - 1));
     both[0] ^= 1;
     CHECK(expect(both, F::ArtifactBytes));

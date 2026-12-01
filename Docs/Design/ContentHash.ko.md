@@ -1,6 +1,6 @@
 # 콘텐츠 해시 BLAKE3 전환 설계
 
-기준일: 2026-12-02, 개정 8(개정 8: B3b2 셰이더 도구 BLAKE3 세부 — 4.1.3절. 개정 7: B3b1이 교환 fixture 네 개의 blob 이름·참조를 BLAKE3로 다시 계산해 일괄 B와 CH-B3c 사이의 실패 구간을 없앰, CH-B3c는 플러그인 전환과 재내보내기 대조로 줄임, 노이즈 텍스처 대조 시험을 CH5에 더함. 개정 6: 일괄 B를 B3b1(알고리즘·형식 버전·골든)·B3b2(셰이더 도구 manifest blake3, CH11)·B3b3(필드 이름)으로 나눔, 4.1.2절 형식 버전 표. 개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
+기준일: 2026-12-02, 개정 9(개정 9: B3b3 이름 표 — 4.1.4절. 개정 8: B3b2 셰이더 도구 BLAKE3 세부 — 4.1.3절. 개정 7: B3b1이 교환 fixture 네 개의 blob 이름·참조를 BLAKE3로 다시 계산해 일괄 B와 CH-B3c 사이의 실패 구간을 없앰, CH-B3c는 플러그인 전환과 재내보내기 대조로 줄임, 노이즈 텍스처 대조 시험을 CH5에 더함. 개정 6: 일괄 B를 B3b1(알고리즘·형식 버전·골든)·B3b2(셰이더 도구 manifest blake3, CH11)·B3b3(필드 이름)으로 나눔, 4.1.2절 형식 버전 표. 개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
 
 개정 1은 같은 날 사용자 지시로 썼다: "BLAKE3 전환 스펙으로 잡아둬", "왜 Encoding이라는 폴더에 있는거지". 개정 2는 교차 리뷰(막는 문제 3, 중요 9, 경미 7)를 모두 반영했다.
 
@@ -57,8 +57,8 @@
 
 | 영역 | 모듈(참조 수) | 내용 |
 |---|---|---|
-| 에셋 | AssetRuntime(111), AssetNugget(109), AssetCooker(81), AssetDatabase(41), AssetCommandlets, AssetTestFixtures, MeshSource | 소스·쿠킹 패키지 해시와 `BulkDataRef`, 쿠킹 매니페스트(`ArtifactSha256` 등), sidecar, 너겟 키·값(`NuggetKey` `WriteDigest`는 모든 쿠커가 같이 쓴다), cookKey, 원본 해시, AssetIndex(`AssetIndex::ContentHash()` 이름 정리) |
-| 셰이더 | ShaderCore(57), ShaderCompiler(56), ShaderCompilerCommon(30), ShaderWorker, ShaderToolLoader(CH11), RenderBase(5) | job 키, 셰이더 집합 id(묶음 id = 앞 8 byte 규칙은 그대로), 라이브러리 형식, 형식 정의 digest, `TypeSetSha256`, 도구 적재 검사 |
+| 에셋 | AssetRuntime(111), AssetNugget(109), AssetCooker(81), AssetDatabase(41), AssetCommandlets, AssetTestFixtures, MeshSource | 소스·쿠킹 패키지 해시와 `BulkDataRef`, 쿠킹 매니페스트(`ArtifactHash` 등), sidecar, 너겟 키·값(`NuggetKey` `WriteDigest`는 모든 쿠커가 같이 쓴다), cookKey, 원본 해시, AssetIndex(`AssetIndex::ContentHash()` 이름 정리) |
+| 셰이더 | ShaderCore(57), ShaderCompiler(56), ShaderCompilerCommon(30), ShaderWorker, ShaderToolLoader(CH11), RenderBase(5) | job 키, 셰이더 집합 id(묶음 id = 앞 8 byte 규칙은 그대로), 라이브러리 형식, 형식 정의 digest, `TypeSetHash`, 도구 적재 검사 |
 | 머티리얼 | MaterialCompiler(13), MaterialCook | 번역 너겟 키, layout 서명(MSR14), 셰이더 집합 id 입력 |
 | 리플렉션 | ObjectRuntime(32), MetaSchema, ObjectSerialization, Rocks.MetaCompiler | CH13 |
 | 서명 | ContentSigning, ContentSignCommandlet(Programs/Commandlet) | 서명 체인의 매니페스트 패키지 해시는 BLAKE3로 바꾸고, `MakeContentScope`는 남긴다(CH5). ContentSigning 문서 버전을 올린다 |
@@ -118,7 +118,7 @@
 
 - **바꾼 것.** `Sha256Digest` → `ContentHash`, 계산기 `Sha256` → `ContentHasher`(`Sha256::Hash` → `ContentHasher::Hash`), `HashFileSha256` → `HashFileContent`, include, 계산기를 쓰는 모듈의 `ContentHashing` 의존. 리플렉션은 `ContentHash`만 반사한다(CH13 — MetaCompiler 형식 표 `rocks::ContentHash` → Digest256, 안내문). 내부는 SHA-256이라 출력 byte는 같다.
 - **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 노드·그래프 id `ContentGuid`는 CH-B3c에서 `ContentHasher`로 옮겼다), UE 플러그인 `RocksExport`(CH-B3c), 외부 모델 대조 시험 `NoiseTexturesTests`(B3b1에서 되돌림 — 4.1.2절).
-- **일괄 B로 미룬 것.** 필드·함수 이름의 `sha256`(`BulkDataRef::sha256`, `preprocessedSha256` 등 — 텍스트 형식의 이름이 바뀌어 출력 byte가 달라지므로 형식 버전을 올리는 일괄 B에서 `.rocksids.json` 이름 변경 등록과 함께 한다).
+- **일괄 B로 미룬 것.** 필드·함수 이름의 `sha256`(`BulkDataRef::sha256`, `preprocessedHash` 등 — 텍스트 형식의 이름이 바뀌어 출력 byte가 달라지므로 형식 버전을 올리는 일괄 B에서 `.rocksids.json` 이름 변경 등록과 함께 한다).
 
 ### 4.1.2 일괄 B 형식 버전(CH-B3b1)
 
@@ -162,6 +162,26 @@ CH11을 이렇게 구현한다.
 5. **적재 검사.** `ShaderToolLoader`는 파일 크기와 `ContentHasher`(BLAKE3)로 `hash`를 대조한다(불일치 `DigestMismatch`). job 키의 도구 지문(`ShaderJobKey` — 출력에 영향을 주는 파일)과 워커 머리의 도구 표 해시(`ShaderToolTableHash`, 옛 이름 `ShaderToolTableHash`)도 `hash`를 쓴다. 값만 바뀌고 형식은 같으므로 판을 올리지 않는다(job 키·표 해시는 메인과 워커가 같은 생성 표에서 계산한다 — 옛 job 키는 새 키와 맞지 않아 다시 컴파일된다).
 6. **Metal system 도구.** `MetalToolchain`의 실행 파일 정체 해시는 CH5 (5)대로 SHA-256으로 둔다.
 7. **시험.** C#: 파서(`blake3` 형식·system 거부), 표 생성(누락 시 실패, `ContentHash` 초기화식), 기록 도구(삽입·교체·다른 줄 보존·저장소 불일치 시 실패). C++: `ShaderToolLoaderTests`의 불일치 판정, `ShaderJobKeyTests`의 도구 지문 변화.
+
+### 4.1.4 이름 바꾸기(CH-B3b3)
+
+`ContentHash`(BLAKE3) 값을 담는 C++ 이름에서 `sha256`을 뺀다. 값·형식·byte는 바뀌지 않고, 이름만 바뀐다.
+
+| 옛 이름 | 새 이름 | 곳 |
+|---|---|---|
+| 멤버 `sha256`(ContentHash 타입만) | `hash` | `BulkDataRef`(리플렉션), 패키지 bulk·sidecar 항목, 쿠킹 매니페스트 artifact, ImportRecord 원본, CookRun·CookProject 결과, 셰이더 전처리 include·소스 캐시·형식 정의, 도구 표(B3b2) |
+| `packageHash`·`sidecarHash`·`optionalSidecarHash` | `packageHash`·`sidecarHash`·`optionalSidecarHash` | 쿠킹 매니페스트·PackageWriter·CookRun |
+| `preprocessedHash`·`fileHash`·`formatDefinitionHash`·`typeSetHash`(뒤 `_` 포함) | `preprocessedHash`·`fileHash`·`formatDefinitionHash`·`typeSetHash` | 셰이더 job 입력·라이브러리 쿠킹·`ShaderLibrary` |
+| `sourceBulkHash`·`optionalHash` | `sourceBulkHash`·`optionalHash` | 너겟 키 예, 시험 |
+| `FormatDefinitionHash()`·`TypeSetHash()`·`FileHash()`·`CodeHash()` | `FormatDefinitionHash()`·`TypeSetHash()`·`FileHash()`·`CodeHash()` | `ShaderLibrary` 접근자 |
+| 불일치 코드 `PackageHash`·`SidecarHash`·`OptionalSidecarHash`·`ArtifactHash` | `PackageHash`·`SidecarHash`·`OptionalSidecarHash`·`ArtifactHash` | 쿠킹 매니페스트 대조 진단(이름 문자열도) |
+| `ImportSourceHashField` | `ImportSourceHashField` | ImportRecord Record 필드 Guid(값 그대로) |
+
+- **리플렉션.** `rocks::BulkDataRef::sha256` → `rocks::BulkDataRef::hash`는 `meta ids rename --kind field`로 같은 안정 id를 지킨다(binary 패키지 그대로). 텍스트 경로·출력(`asset-info`·`asset-set`의 필드 이름)은 `hash`가 된다.
+- **남기는 이름.** `Sha256Digest` 타입의 멤버(`MetalToolchain::sha256[]` — CH5 (5)), Core `Sha256`·`Sha256Digest`·`HashFileSha256`과 그 시험, Crypto, 콘텐츠 서명 scope, C# 제3자 manifest의 `sha256` 칸(CH5 (1)).
+- **실행 메시지.** 콘텐츠 해시를 "SHA-256"이라 부르는 오류 문구(셰이더 라이브러리 검사, 도구 적재 불일치, 셰이더 집합 id 충돌)는 "hash"로 고친다.
+- **문서.** 설계 문서에 쓴 위 식별자는 새 이름으로 바꾼다. 콘텐츠 해시를 "SHA-256"이라 쓴 본문 서술은 각 문서 담당 세션이 개정 때 고친다(CH-B0 머리 예고가 이미 있다).
+- **방법.** 선언을 바꾸고 단어 경계 치환으로 쓰는 곳을 바꾼 뒤, 컴파일러가 남은 곳·지나친 곳(`Sha256Digest` 멤버)을 찾게 한다. 편집 중지를 공지한다.
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
 

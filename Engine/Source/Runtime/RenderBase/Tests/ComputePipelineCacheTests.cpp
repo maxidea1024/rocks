@@ -97,7 +97,7 @@ bool BuildComputeLibrary(const ComputeRegistry& types, Array<uint8>& out) noexce
     }
 
     desc.facts.backend = ShaderBackend::D3D12;
-    desc.typeSetSha256 = types.registry.TypeSetDigest();
+    desc.typeSetHash = types.registry.TypeSetDigest();
     desc.entries = entries;
     return static_cast<bool>(BuildShaderLibrary(desc, TestAllocator(), out));
 }

@@ -160,7 +160,7 @@ struct CacheRig {
 
         StringBuilder<128> path(allocator);
         String copy(allocator);
-        if (!LoaderPackagePath(path, root, node.id, added.Value()->packageSha256) ||
+        if (!LoaderPackagePath(path, root, node.id, added.Value()->packageHash) ||
             !copy.TryAssign(path.View()) || !paths.TryPushBack(Move(copy)) ||
             !files.TryPushBack(Move(file))) {
             return false;

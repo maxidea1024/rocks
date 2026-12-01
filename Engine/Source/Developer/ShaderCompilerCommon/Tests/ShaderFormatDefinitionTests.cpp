@@ -432,8 +432,8 @@ TEST(ShaderFormat_DefinitionDigestFollowsFileBytes) {
     ShaderFormatDefinition again;
     REQUIRE(ParseShaderFormatDefinition(original.View(), "VULKAN_SM5", first));
     REQUIRE(ParseShaderFormatDefinition(original.View(), "VULKAN_SM5", again));
-    CHECK(first.sha256 == again.sha256);
-    CHECK(first.sha256 == ContentHasher::Hash(original.View()));
+    CHECK(first.hash == again.hash);
+    CHECK(first.hash == ContentHasher::Hash(original.View()));
 
     const char* const changes[][2] = {
         {"\"storageImages\": 4,", "\"storageImages\": 3,"},
@@ -446,7 +446,7 @@ TEST(ShaderFormat_DefinitionDigestFollowsFileBytes) {
         REQUIRE(changed.Size() > 0);
         ShaderFormatDefinition definition;
         REQUIRE(ParseShaderFormatDefinition(changed.View(), "VULKAN_SM5", definition));
-        CHECK(!(definition.sha256 == first.sha256));
+        CHECK(!(definition.hash == first.hash));
     }
 }
 

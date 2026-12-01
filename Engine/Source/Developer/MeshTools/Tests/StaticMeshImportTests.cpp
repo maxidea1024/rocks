@@ -621,7 +621,7 @@ TEST(StaticMeshImport_LoadFromBulkSourceChecksRefs) {
     };
     CHECK(fails([](MeshSourceData& d) noexcept { d.topology.rawBytes += 1; },
                 ErrorCode::TypeMismatch));
-    CHECK(fails([](MeshSourceData& d) noexcept { d.topology.sha256.bytes[0] ^= 1; },
+    CHECK(fails([](MeshSourceData& d) noexcept { d.topology.hash.bytes[0] ^= 1; },
                 ErrorCode::TypeMismatch));
     CHECK(fails([](MeshSourceData& d) noexcept { d.topology = BulkDataRef{}; },
                 ErrorCode::InvalidArgument));

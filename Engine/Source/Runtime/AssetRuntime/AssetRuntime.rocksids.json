@@ -17,15 +17,17 @@
     },
     {
       "kind": "field",
-      "name": "rocks::BulkDataRef::rawBytes",
-      "id": "4b1b11986eb6461cb8bc26865e447ffc",
-      "aliases": [],
+      "name": "rocks::BulkDataRef::hash",
+      "id": "78a0a9528b6a446d9b4a751c87116704",
+      "aliases": [
+        "rocks::BulkDataRef::sha256"
+      ],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::BulkDataRef::sha256",
-      "id": "78a0a9528b6a446d9b4a751c87116704",
+      "name": "rocks::BulkDataRef::rawBytes",
+      "id": "4b1b11986eb6461cb8bc26865e447ffc",
       "aliases": [],
       "retired": false
     },

@@ -166,7 +166,7 @@ TEST(AssetPackage_PackageArgumentErrors) {
     Package* loaded = Pointer<Package>(*env.target, handles[0]);
     REQUIRE(loaded != nullptr);
     BulkDataRef wrong = Pointer<TestAsset>(registry, asset)->pixels;
-    wrong.sha256.bytes[0] ^= 1;
+    wrong.hash.bytes[0] ^= 1;
     CHECK(loaded->BulkBytes(wrong).Error() == ErrorCode::TypeMismatch);
 
     // 진단 out 인자는 선택이다(null이면 오류 코드만 돌려준다).

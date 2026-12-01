@@ -217,7 +217,7 @@ Result<ContentHash> CookLocalKey(const CookContext& context, const ClipFacts& fa
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, SoundNuggetProcessorId, context.nuggets->ProjectGeneration());
     writer.WriteGuid(TypeIdOf<SoundClip>());
-    writer.WriteDigest(facts.source.bulk.sha256);
+    writer.WriteDigest(facts.source.bulk.hash);
     writer.WriteU64(facts.source.bulk.rawBytes);
     writer.WriteU32(static_cast<uint32>(facts.source.format));
     writer.WriteU32(facts.channels);

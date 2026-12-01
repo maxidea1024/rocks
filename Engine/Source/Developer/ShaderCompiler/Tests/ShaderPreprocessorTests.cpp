@@ -44,8 +44,8 @@ TEST(ShaderPreprocessor_NormalizesBomAndLineEndings) {
     for (const ShaderIncludeFile& file : converted.shader.includes) {
         if (file.virtualPath.View() == StringView(Entry)) {
             found = true;
-            CHECK(file.sha256 == ContentHasher::Hash(Span<const uint8>(
-                                     reinterpret_cast<const uint8*>(mixed), sizeof(mixed) - 1)));
+            CHECK(file.hash == ContentHasher::Hash(Span<const uint8>(
+                                   reinterpret_cast<const uint8*>(mixed), sizeof(mixed) - 1)));
         }
     }
 
@@ -233,7 +233,7 @@ TEST(ShaderPreprocessor_ResolvesIncludesAndPragmaOnce) {
     }
 
     const StringView inner("int inner;\n");
-    CHECK(test.shader.includes[4].sha256 ==
+    CHECK(test.shader.includes[4].hash ==
           ContentHasher::Hash(
               Span<const uint8>(reinterpret_cast<const uint8*>(inner.Data()), inner.ByteCount())));
 }
@@ -457,7 +457,7 @@ TEST(ShaderPreprocessor_IsDeterministic) {
     for (usize index = 0; index < first.shader.includes.Size(); ++index) {
         CHECK(first.shader.includes[index].virtualPath.View() ==
               second.shader.includes[index].virtualPath.View());
-        CHECK(first.shader.includes[index].sha256 == second.shader.includes[index].sha256);
+        CHECK(first.shader.includes[index].hash == second.shader.includes[index].hash);
     }
 
     // 출력에 실제 디렉터리 경로가 없다.
@@ -576,7 +576,7 @@ TEST(ShaderPreprocessor_GeneratedIncludeReadsMemoryContents) {
     for (const ShaderIncludeFile& file : test.shader.includes) {
         if (file.virtualPath.View() == StringView("/Engine/Generated/Probe/Params.rsh")) {
             found = true;
-            CHECK(file.sha256 ==
+            CHECK(file.hash ==
                   ContentHasher::Hash(Span<const uint8>(
                       reinterpret_cast<const uint8*>(Contents.Data()), Contents.ByteCount())));
         }
@@ -605,7 +605,7 @@ bool SamePreprocessed(const PreprocessedShader& left, const PreprocessedShader& 
     for (usize index = 0; index < left.includes.Size(); ++index) {
         if (!(left.includes[index].virtualPath.View() ==
               right.includes[index].virtualPath.View()) ||
-            !(left.includes[index].sha256 == right.includes[index].sha256)) {
+            !(left.includes[index].hash == right.includes[index].hash)) {
             return false;
         }
     }

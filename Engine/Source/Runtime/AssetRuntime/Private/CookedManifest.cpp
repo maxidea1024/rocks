@@ -29,7 +29,7 @@ constexpr usize MinBundleBytes = LengthPrefixBytes + sizeof(uint32);
 constexpr usize DependencyBytes = GuidBytes + sizeof(uint32);
 // backend 하나의 최소 byte다(이름 길이 칸 + 형식 개수 칸 — 10.3절 4항).
 constexpr usize MinBackendBytes = LengthPrefixBytes + sizeof(uint32);
-// artifact 하나의 최소 byte다(kind + 이름·formatId 길이 칸 + bytes + sha256 + cookKey).
+// artifact 하나의 최소 byte다(kind + 이름·formatId 길이 칸 + bytes + hash + cookKey).
 constexpr usize MinArtifactBytes =
     sizeof(uint8) + 2 * LengthPrefixBytes + sizeof(uint64) + 2 * DigestBytes;
 // artifact 경로의 SHA-256 hex 앞 글자 수다(패키지 경로와 같다 — AS 4.2절).
@@ -385,14 +385,13 @@ Result<void> ValidateEntry(const CookedManifestEntry& entry, uint64 index, Alloc
     }
 
     // sidecar가 없으면(0 byte) SHA-256도 0이다(AS 20.1 5).
-    if (entry.sidecarBytes == 0 && !SameDigest(entry.sidecarSha256, ContentHash{})) {
-        return ManifestCorrupt<void>(failure, Field::SidecarSha256, index, entry.asset);
+    if (entry.sidecarBytes == 0 && !SameDigest(entry.sidecarHash, ContentHash{})) {
+        return ManifestCorrupt<void>(failure, Field::SidecarHash, index, entry.asset);
     }
 
     // 선택 sidecar도 같다(AS 21.1 4).
-    if (entry.optionalSidecarBytes == 0 &&
-        !SameDigest(entry.optionalSidecarSha256, ContentHash{})) {
-        return ManifestCorrupt<void>(failure, Field::OptionalSidecarSha256, index, entry.asset);
+    if (entry.optionalSidecarBytes == 0 && !SameDigest(entry.optionalSidecarHash, ContentHash{})) {
+        return ManifestCorrupt<void>(failure, Field::OptionalSidecarHash, index, entry.asset);
     }
 
     if ((entry.flags & ~CookedManifestFlagsMask) != 0) {
@@ -655,13 +654,13 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
         step(writer.WriteGuid(entry.asset.value));
         step(writer.WriteGuid(entry.type));
         step(writer.WriteString(entry.pathHint.View()));
-        step(writer.WriteRaw(Span<const uint8>(entry.packageSha256.bytes, DigestBytes)));
+        step(writer.WriteRaw(Span<const uint8>(entry.packageHash.bytes, DigestBytes)));
         step(writer.WriteU64(entry.packageBytes));
         step(writer.WriteU64(entry.bulkRawBytes));
         step(writer.WriteU64(entry.sidecarBytes));
-        step(writer.WriteRaw(Span<const uint8>(entry.sidecarSha256.bytes, DigestBytes)));
+        step(writer.WriteRaw(Span<const uint8>(entry.sidecarHash.bytes, DigestBytes)));
         step(writer.WriteU64(entry.optionalSidecarBytes));
-        step(writer.WriteRaw(Span<const uint8>(entry.optionalSidecarSha256.bytes, DigestBytes)));
+        step(writer.WriteRaw(Span<const uint8>(entry.optionalSidecarHash.bytes, DigestBytes)));
         step(writer.WriteRaw(Span<const uint8>(entry.cookKey.bytes, DigestBytes)));
         step(writer.WriteU32(entry.flags));
         step(writer.WriteU32(static_cast<uint32>(entry.bundles.Size())));
@@ -687,7 +686,7 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
         step(writer.WriteString(artifact.name.View()));
         step(writer.WriteString(artifact.formatId.View()));
         step(writer.WriteU64(artifact.bytes));
-        step(writer.WriteRaw(Span<const uint8>(artifact.sha256.bytes, DigestBytes)));
+        step(writer.WriteRaw(Span<const uint8>(artifact.hash.bytes, DigestBytes)));
         step(writer.WriteRaw(Span<const uint8>(artifact.cookKey.bytes, DigestBytes)));
     }
 
@@ -876,8 +875,8 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
             return ManifestResource<Out>(failure, assigned.Error(), index, entry.asset);
         }
 
-        if (!readDigest(entry.packageSha256)) {
-            return ManifestCorrupt<Out>(failure, Field::PackageSha256, index, entry.asset);
+        if (!readDigest(entry.packageHash)) {
+            return ManifestCorrupt<Out>(failure, Field::PackageHash, index, entry.asset);
         }
 
         auto packageBytes = in.ReadU64();
@@ -898,8 +897,8 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
         }
 
         entry.sidecarBytes = sidecarBytes.Value();
-        if (!readDigest(entry.sidecarSha256)) {
-            return ManifestCorrupt<Out>(failure, Field::SidecarSha256, index, entry.asset);
+        if (!readDigest(entry.sidecarHash)) {
+            return ManifestCorrupt<Out>(failure, Field::SidecarHash, index, entry.asset);
         }
 
         auto optionalBytes = in.ReadU64();
@@ -908,8 +907,8 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
         }
 
         entry.optionalSidecarBytes = optionalBytes.Value();
-        if (!readDigest(entry.optionalSidecarSha256)) {
-            return ManifestCorrupt<Out>(failure, Field::OptionalSidecarSha256, index, entry.asset);
+        if (!readDigest(entry.optionalSidecarHash)) {
+            return ManifestCorrupt<Out>(failure, Field::OptionalSidecarHash, index, entry.asset);
         }
 
         if (!readDigest(entry.cookKey)) {
@@ -1025,8 +1024,8 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
         }
 
         artifact.bytes = bytesField.Value();
-        if (!readDigest(artifact.sha256)) {
-            return ManifestCorrupt<Out>(failure, Field::ArtifactSha256, index);
+        if (!readDigest(artifact.hash)) {
+            return ManifestCorrupt<Out>(failure, Field::ArtifactHash, index);
         }
 
         if (!readDigest(artifact.cookKey)) {
@@ -1098,8 +1097,8 @@ Result<void> CheckCookedPackageFile(const CookedManifestEntry& entry, Span<const
         return ManifestCorrupt<void>(failure, Field::PackageBytes, CookedManifestNoEntry, asset);
     }
 
-    if (!SameDigest(ContentHasher::Hash(file), entry.packageSha256)) {
-        return ManifestCorrupt<void>(failure, Field::PackageSha256, CookedManifestNoEntry, asset);
+    if (!SameDigest(ContentHasher::Hash(file), entry.packageHash)) {
+        return ManifestCorrupt<void>(failure, Field::PackageHash, CookedManifestNoEntry, asset);
     }
 
     return Result<void>::Success();
@@ -1149,8 +1148,8 @@ Result<void> CheckCookedPackageContents(const CookedManifest& manifest,
         return ManifestCorrupt<void>(failure, Field::SidecarBytes, CookedManifestNoEntry, asset);
     }
 
-    if (contents.sidecarPresent && !SameDigest(contents.sidecar.sha256, entry.sidecarSha256)) {
-        return ManifestCorrupt<void>(failure, Field::SidecarSha256, CookedManifestNoEntry, asset);
+    if (contents.sidecarPresent && !SameDigest(contents.sidecar.hash, entry.sidecarHash)) {
+        return ManifestCorrupt<void>(failure, Field::SidecarHash, CookedManifestNoEntry, asset);
     }
 
     // OptionalSidecar 섹션도 같다(AS 21.1 4).
@@ -1162,8 +1161,8 @@ Result<void> CheckCookedPackageContents(const CookedManifest& manifest,
     }
 
     if (contents.optionalSidecarPresent &&
-        !SameDigest(contents.optionalSidecar.sha256, entry.optionalSidecarSha256)) {
-        return ManifestCorrupt<void>(failure, Field::OptionalSidecarSha256, CookedManifestNoEntry,
+        !SameDigest(contents.optionalSidecar.hash, entry.optionalSidecarHash)) {
+        return ManifestCorrupt<void>(failure, Field::OptionalSidecarHash, CookedManifestNoEntry,
                                      asset);
     }
 
@@ -1195,7 +1194,7 @@ Result<void> CheckCookedPackageContents(const CookedManifest& manifest,
 namespace {
 
 // 4.2절: Packages/<a>/<A>-<h><extension> — a = A의 앞 2자, h = SHA-256 앞 16자.
-Result<void> AppendShardedPath(StringBuilderBase& out, AssetId asset, const ContentHash& sha256,
+Result<void> AppendShardedPath(StringBuilderBase& out, AssetId asset, const ContentHash& hash,
                                StringView extension) noexcept {
     constexpr usize ShardChars = 2;
     constexpr usize HashChars = 16;
@@ -1205,7 +1204,7 @@ Result<void> AppendShardedPath(StringBuilderBase& out, AssetId asset, const Cont
     }
 
     char hex[ContentHash::HexBytes + 1];
-    sha256.ToHex(hex);
+    hash.ToHex(hex);
     const StringView id = text.View();
     ErrorCode error = ErrorCode::None;
     auto step = [&](Result<void> result) noexcept {
@@ -1226,26 +1225,26 @@ Result<void> AppendShardedPath(StringBuilderBase& out, AssetId asset, const Cont
 } // namespace
 
 Result<void> AppendCookedPackagePath(StringBuilderBase& out, AssetId asset,
-                                     const ContentHash& packageSha256) noexcept {
-    return AppendShardedPath(out, asset, packageSha256, ".rpkg");
+                                     const ContentHash& packageHash) noexcept {
+    return AppendShardedPath(out, asset, packageHash, ".rpkg");
 }
 
 Result<void> AppendCookedSidecarPath(StringBuilderBase& out, AssetId asset,
-                                     const ContentHash& sidecarSha256) noexcept {
+                                     const ContentHash& sidecarHash) noexcept {
     // AS 20.1 3: 패키지와 같은 디렉터리 규칙, 확장자만 다르다.
-    return AppendShardedPath(out, asset, sidecarSha256, ".rbsc");
+    return AppendShardedPath(out, asset, sidecarHash, ".rbsc");
 }
 
 Result<void> AppendCookedOptionalSidecarPath(StringBuilderBase& out, AssetId asset,
-                                             const ContentHash& optionalSidecarSha256) noexcept {
+                                             const ContentHash& optionalSidecarHash) noexcept {
     // AS 21.1 2: 같은 디렉터리 규칙, 확장자 .rbso.
-    return AppendShardedPath(out, asset, optionalSidecarSha256, ".rbso");
+    return AppendShardedPath(out, asset, optionalSidecarHash, ".rbso");
 }
 
-Result<void> AppendCookedSidecarPath(StringBuilderBase& out, AssetId asset,
-                                     const ContentHash& sha256, SidecarKind kind) noexcept {
-    return kind == SidecarKind::Optional ? AppendCookedOptionalSidecarPath(out, asset, sha256)
-                                         : AppendCookedSidecarPath(out, asset, sha256);
+Result<void> AppendCookedSidecarPath(StringBuilderBase& out, AssetId asset, const ContentHash& hash,
+                                     SidecarKind kind) noexcept {
+    return kind == SidecarKind::Optional ? AppendCookedOptionalSidecarPath(out, asset, hash)
+                                         : AppendCookedSidecarPath(out, asset, hash);
 }
 
 Result<void> AppendCookedArtifactPath(StringBuilderBase& out,
@@ -1258,7 +1257,7 @@ Result<void> AppendCookedArtifactPath(StringBuilderBase& out,
     }
 
     char hex[ContentHash::HexBytes + 1];
-    artifact.sha256.ToHex(hex);
+    artifact.hash.ToHex(hex);
     ErrorCode error = ErrorCode::None;
     auto step = [&](Result<void> result) noexcept {
         if (error == ErrorCode::None && !result) {
@@ -1282,8 +1281,8 @@ Result<void> CheckCookedArtifactFile(const CookedManifestArtifact& artifact, Spa
         return ManifestCorrupt<void>(failure, Field::ArtifactBytes, CookedManifestNoEntry);
     }
 
-    if (!SameDigest(ContentHasher::Hash(file), artifact.sha256)) {
-        return ManifestCorrupt<void>(failure, Field::ArtifactSha256, CookedManifestNoEntry);
+    if (!SameDigest(ContentHasher::Hash(file), artifact.hash)) {
+        return ManifestCorrupt<void>(failure, Field::ArtifactHash, CookedManifestNoEntry);
     }
 
     return Result<void>::Success();

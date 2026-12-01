@@ -38,7 +38,7 @@
 //   input.format = &format;                     // 형식 정의 snapshot
 //   input.stage = ShaderStagePixel;
 //   input.entry = "PSMain";
-//   input.preprocessedSha256 = ContentHasher::Hash(...preprocessed text bytes...);
+//   input.preprocessedHash = ContentHasher::Hash(...preprocessed text bytes...);
 //   input.options = &options;
 //   input.reflection = {&registry, access, &types, &allocator};
 //   auto key = BuildShaderJobKey(input);        // Result<ContentHash>
@@ -96,7 +96,7 @@ struct ShaderJobKeyInput {
     // 셰이더 타입 요구 기능(ShaderFeatureBits)이다.
     uint32 requiredFeatures = 0;
     // PreprocessShader 결과 text byte의 SHA-256이다.
-    ContentHash preprocessedSha256{};
+    ContentHash preprocessedHash{};
     const ShaderCompileOptions* options = nullptr;
     ShaderKeyReflection reflection{};
     // 파라미터 레이아웃 서명(정규 인코딩 byte SHA-256)이다. 레이아웃이 없는 job은 null(WriteNone).

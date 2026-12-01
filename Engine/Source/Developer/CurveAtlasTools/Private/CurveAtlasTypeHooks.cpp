@@ -152,7 +152,7 @@ Result<void> RebuildColorCurveAtlas(const AssetTypeHookContext& context,
     // 같으면 쓰지 않는다(낡지 않은 atlas를 열어도 dirty가 되지 않는다 — A5j2c).
     BulkDataRef baked;
     baked.rawBytes = pixels.bytes.Size();
-    baked.sha256 = ContentHasher::Hash(pixels.bytes.View());
+    baked.hash = ContentHasher::Hash(pixels.bytes.View());
     if (SameSource(current, pixels, baked)) {
         return Result<void>::Success();
     }

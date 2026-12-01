@@ -139,8 +139,8 @@ bool SidecarMatches(const Written& written, const PackageContents& contents,
     const SidecarHeaderExpectation expected = ExpectedSidecarHeader(contents);
     bool ok = contents.sidecarPresent && file.Size() == contents.sidecar.fileBytes &&
               written.result.sidecarBytes == file.Size() &&
-              written.result.sidecarSha256 == ContentHasher::Hash(file) &&
-              contents.sidecar.sha256 == written.result.sidecarSha256 &&
+              written.result.sidecarHash == ContentHasher::Hash(file) &&
+              contents.sidecar.hash == written.result.sidecarHash &&
               contents.sidecar.hashBlockBytes == SidecarHashBlockBytes &&
               expected.entryCount == raws.Size() &&
               ReadSidecarHeader(file.Slice(0, SidecarHeaderBytes), expected).IsOk();
@@ -344,7 +344,7 @@ TEST(AssetSidecar_AbsentAndDeterministic) {
     Written without = WriteScene(env, scene, CookedOptions(), false);
     REQUIRE(with.error == ErrorCode::None && without.error == ErrorCode::None);
     CHECK(with.sidecar.IsEmpty() && with.result.sidecarBytes == 0);
-    CHECK(with.result.sidecarSha256 == ContentHash{});
+    CHECK(with.result.sidecarHash == ContentHash{});
     CHECK(SameBytes(with.package.View(), without.package.View()));
     auto contents = Read(env, with.package.View());
     REQUIRE(contents);
@@ -360,7 +360,7 @@ TEST(AssetSidecar_AbsentAndDeterministic) {
     REQUIRE(first.error == ErrorCode::None && second.error == ErrorCode::None);
     CHECK(SameBytes(first.package.View(), second.package.View()));
     CHECK(SameBytes(first.sidecar.View(), second.sidecar.View()));
-    CHECK(first.result.sidecarSha256 == second.result.sidecarSha256);
+    CHECK(first.result.sidecarHash == second.result.sidecarHash);
 }
 
 // 쓰기 거부(AS 20.1 1): 에디터 패키지의 Sidecar 배치, 쿠킹인데 sidecar 출력 없음은
@@ -679,7 +679,7 @@ TEST(AssetSidecar_LoadSkipsSidecar) {
     const PackageBulkEntry& streamed = contents.Value().bulkEntries[0];
     CHECK(slots[0].streamed && slots[0].offset == streamed.offset);
     CHECK(slots[0].rawBytes == PixelBytes && slots[0].crc32 == streamed.crc32);
-    CHECK(slots[0].sha256 == ContentHasher::Hash(scene.pixels.View()));
+    CHECK(slots[0].hash == ContentHasher::Hash(scene.pixels.View()));
     CHECK(!slots[1].streamed && slots[1].offset == 0 && slots[1].rawBytes == PartBytes);
     CHECK(raw.Size() == PartBytes && SameBytes(raw.View(), scene.part.View()));
     Array<uint8> tight(env.allocator);
@@ -782,7 +782,7 @@ TEST(AssetSidecar_VerifyFile) {
 
     auto other = Read(env, written.package.View());
     REQUIRE(other);
-    other.Value().sidecar.sha256.bytes[0] ^= 1;
+    other.Value().sidecar.hash.bytes[0] ^= 1;
     CHECK(expect(written.sidecar, other.Value(), 0));
 
     // 읽기 오류: 블록 2 안에서 실패하는 reader.
@@ -827,7 +827,7 @@ TEST(AssetSidecar_VerifyFile) {
 }
 
 // 매니페스트 v3(AS 20.1 5): sidecarBytes·sidecarSha256이 왕복한다. sidecarBytes 0인데 SHA-256이 0이
-// 아니면 모델 검증·쓰기는 InvalidArgument, 읽기는 CorruptData(둘 다 SidecarSha256 칸·항목 번호)다.
+// 아니면 모델 검증·쓰기는 InvalidArgument, 읽기는 CorruptData(둘 다 SidecarHash 칸·항목 번호)다.
 // sidecarBytes가 있으면 SHA-256 값은 칸 규칙이 아니다(패키지 대조가 본다).
 TEST(AssetSidecar_ManifestFields) {
     AssetEnv env;
@@ -840,39 +840,39 @@ TEST(AssetSidecar_ManifestFields) {
     REQUIRE(first != nullptr && second != nullptr);
     constexpr uint64 StreamedBytes = 9096;
     second->sidecarBytes = StreamedBytes;
-    second->sidecarSha256 = ManifestDigestOf(0x5C);
+    second->sidecarHash = ManifestDigestOf(0x5C);
     Array<uint8> bytes(allocator);
     REQUIRE(WriteCookedManifest(allocator, manifest, bytes));
     auto read = ReadCookedManifest(allocator, bytes.View());
     REQUIRE(read);
     REQUIRE(read.Value().entries.Size() == 2);
     CHECK(read.Value().entries[0].sidecarBytes == 0);
-    CHECK(read.Value().entries[0].sidecarSha256 == ContentHash{});
+    CHECK(read.Value().entries[0].sidecarHash == ContentHash{});
     CHECK(read.Value().entries[1].sidecarBytes == StreamedBytes);
-    CHECK(read.Value().entries[1].sidecarSha256 == ManifestDigestOf(0x5C));
+    CHECK(read.Value().entries[1].sidecarHash == ManifestDigestOf(0x5C));
     // 시험 인코더(검증하지 않음)와 writer가 같은 byte다.
     CHECK(SameBytes(EncodeManifest(allocator, manifest).View(), bytes.View()));
 
-    second->sidecarSha256 = ContentHash{};
+    second->sidecarHash = ContentHash{};
     CHECK(ValidateCookedManifest(manifest, allocator));
     second->sidecarBytes = 0;
-    second->sidecarSha256 = ManifestDigestOf(1);
+    second->sidecarHash = ManifestDigestOf(1);
     AssetDiagnostic model;
     CHECK(ValidateCookedManifest(manifest, allocator, &model).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(ModelCorruptAt(model, CookedManifestField::SidecarSha256, 1));
+    CHECK(ModelCorruptAt(model, CookedManifestField::SidecarHash, 1));
     Array<uint8> rejected(allocator);
     AssetDiagnostic writeFailure;
     CHECK(!WriteCookedManifest(allocator, manifest, rejected, &writeFailure));
-    CHECK(ModelCorruptAt(writeFailure, CookedManifestField::SidecarSha256, 1));
+    CHECK(ModelCorruptAt(writeFailure, CookedManifestField::SidecarHash, 1));
     const Array<uint8> encoded = EncodeManifest(allocator, manifest);
     AssetDiagnostic readFailure;
     CHECK(ReadCookedManifest(allocator, encoded.View(), &readFailure).Error() ==
           ErrorCode::CorruptData);
-    CHECK(CorruptAt(readFailure, CookedManifestField::SidecarSha256, 1) &&
+    CHECK(CorruptAt(readFailure, CookedManifestField::SidecarHash, 1) &&
           readFailure.asset == FixedId(11));
 
-    // 칸 판정 순서: PackageBytes → SidecarSha256 → Flags.
+    // 칸 판정 순서: PackageBytes → SidecarHash → Flags.
     second->packageBytes = PackageHeaderBytes - 1;
     AssetDiagnostic earlier;
     CHECK(!ValidateCookedManifest(manifest, allocator, &earlier));
@@ -881,13 +881,13 @@ TEST(AssetSidecar_ManifestFields) {
     second->flags = 0x80000000u;
     AssetDiagnostic later;
     CHECK(!ValidateCookedManifest(manifest, allocator, &later));
-    CHECK(ModelCorruptAt(later, CookedManifestField::SidecarSha256, 1));
+    CHECK(ModelCorruptAt(later, CookedManifestField::SidecarHash, 1));
 }
 
 // 패키지 대조(AS 20.1 5 CheckCookedPackageContents): sidecar 있는 패키지는 그 결과로 만든 항목과
 // 맞고 bulkRawBytes는 패키지 안 entry만이다. sidecarBytes 다름·있는 섹션에 0·SHA-256 다름·없는
 // 섹션에 sidecarBytes가 각 칸의 CorruptPackage다. 판정 순서는 BulkRawBytes → SidecarBytes →
-// SidecarSha256 → PackageProfile이다(둘이 다르면 앞 칸).
+// SidecarHash → PackageProfile이다(둘이 다르면 앞 칸).
 TEST(AssetSidecar_PackageCrossCheck) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -904,10 +904,10 @@ TEST(AssetSidecar_PackageCrossCheck) {
     CookedManifestEntry* entry = AddEntry(manifest, SceneId, "Streamed");
     REQUIRE(entry != nullptr);
     entry->packageBytes = written.package.Size();
-    entry->packageSha256 = ContentHasher::Hash(written.package.View());
+    entry->packageHash = ContentHasher::Hash(written.package.View());
     entry->bulkRawBytes = PartBytes;
     entry->sidecarBytes = written.result.sidecarBytes;
-    entry->sidecarSha256 = written.result.sidecarSha256;
+    entry->sidecarHash = written.result.sidecarHash;
     REQUIRE(ValidateCookedManifest(manifest, allocator));
     CHECK(CheckCookedPackage(manifest, *entry, written.package.View(), contents.Value()));
 
@@ -920,10 +920,10 @@ TEST(AssetSidecar_PackageCrossCheck) {
         }
 
         e->packageBytes = entry->packageBytes;
-        e->packageSha256 = entry->packageSha256;
+        e->packageHash = entry->packageHash;
         e->bulkRawBytes = entry->bulkRawBytes;
         e->sidecarBytes = entry->sidecarBytes;
-        e->sidecarSha256 = entry->sidecarSha256;
+        e->sidecarHash = entry->sidecarHash;
         change(copy, *e);
         AssetDiagnostic failure;
         return CheckCookedPackageContents(copy, *e, contents.Value(), &failure).Error() ==
@@ -939,11 +939,11 @@ TEST(AssetSidecar_PackageCrossCheck) {
     CHECK(expect(
         [](CookedManifest&, CookedManifestEntry& e) {
             e.sidecarBytes = 0;
-            e.sidecarSha256 = ContentHash{};
+            e.sidecarHash = ContentHash{};
         },
         F::SidecarBytes));
-    CHECK(expect([](CookedManifest&, CookedManifestEntry& e) { e.sidecarSha256.bytes[31] ^= 1; },
-                 F::SidecarSha256));
+    CHECK(expect([](CookedManifest&, CookedManifestEntry& e) { e.sidecarHash.bytes[31] ^= 1; },
+                 F::SidecarHash));
     // 판정 순서.
     CHECK(expect(
         [](CookedManifest&, CookedManifestEntry& e) {
@@ -954,15 +954,15 @@ TEST(AssetSidecar_PackageCrossCheck) {
     CHECK(expect(
         [](CookedManifest&, CookedManifestEntry& e) {
             e.sidecarBytes += 1;
-            e.sidecarSha256.bytes[0] ^= 1;
+            e.sidecarHash.bytes[0] ^= 1;
         },
         F::SidecarBytes));
     CHECK(expect(
         [](CookedManifest& m, CookedManifestEntry& e) {
-            e.sidecarSha256.bytes[0] ^= 1;
+            e.sidecarHash.bytes[0] ^= 1;
             ++m.cookerVersion;
         },
-        F::SidecarSha256));
+        F::SidecarHash));
 
     // sidecar 없는 패키지에 sidecarBytes가 있으면 SidecarBytes다.
     Scene plain(allocator);
@@ -977,11 +977,11 @@ TEST(AssetSidecar_PackageCrossCheck) {
     CookedManifestEntry* plainEntry = AddEntry(other, SceneId + 1, "Plain");
     REQUIRE(plainEntry != nullptr);
     plainEntry->packageBytes = packaged.package.Size();
-    plainEntry->packageSha256 = ContentHasher::Hash(packaged.package.View());
+    plainEntry->packageHash = ContentHasher::Hash(packaged.package.View());
     plainEntry->bulkRawBytes = PixelBytes + PartBytes;
     CHECK(CheckCookedPackage(other, *plainEntry, packaged.package.View(), plainContents.Value()));
     plainEntry->sidecarBytes = written.result.sidecarBytes;
-    plainEntry->sidecarSha256 = written.result.sidecarSha256;
+    plainEntry->sidecarHash = written.result.sidecarHash;
     AssetDiagnostic failure;
     CHECK(!CheckCookedPackageContents(other, *plainEntry, plainContents.Value(), &failure));
     CHECK(CorruptAt(failure, F::SidecarBytes, CookedManifestNoEntry));

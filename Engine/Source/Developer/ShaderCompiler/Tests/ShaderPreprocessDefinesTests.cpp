@@ -326,7 +326,7 @@ TEST(ShaderPreprocessDefines_PlatformHeaderExpandsFormatMacros) {
     bool listed = false;
     for (const ShaderIncludeFile& file : vulkan.shader.includes) {
         if (file.virtualPath.View() == StringView(ShaderPlatformHeaderPath)) {
-            listed = file.sha256 == ContentHasher::Hash(bytes.View());
+            listed = file.hash == ContentHasher::Hash(bytes.View());
         }
     }
 

@@ -913,7 +913,7 @@ TEST(AssetLoadCookedCommand_LoadsAndRejects) {
     // 패키지 손상: Rock 패키지 파일의 한 byte를 바꾸면 CorruptPackage다.
     StringBuilder<256> package(env.allocator);
     REQUIRE(package.TryAppend("Saved/Cooked/Windows/") &&
-            AppendCookedPackagePath(package, rock->asset, rock->packageSha256));
+            AppendCookedPackagePath(package, rock->asset, rock->packageHash));
     StringBuilder<512> packagePath(env.allocator);
     REQUIRE(packagePath.TryAppendFormat("{}/{}", cook.scene.root.Root(), package.View()));
     Array<uint8> packageBytes(env.allocator);
@@ -994,9 +994,9 @@ TEST(AssetLoadCookedCommand_VerifySidecars) {
     entry.type = TestAssetType();
     REQUIRE(entry.pathHint.TryAssign("/Game/Streamed"));
     entry.packageBytes = packageSink.Bytes().Size();
-    entry.packageSha256 = ContentHasher::Hash(packageSink.Bytes());
+    entry.packageHash = ContentHasher::Hash(packageSink.Bytes());
     entry.sidecarBytes = written.Value().sidecarBytes;
-    entry.sidecarSha256 = written.Value().sidecarSha256;
+    entry.sidecarHash = written.Value().sidecarHash;
     entry.cookKey = ContentHasher::Hash(pixels.View().Slice(16, 16));
     Array<uint8> manifestBytes(env.allocator);
     REQUIRE(WriteCookedManifest(env.allocator, manifest, manifestBytes));
@@ -1004,9 +1004,9 @@ TEST(AssetLoadCookedCommand_VerifySidecars) {
     StringBuilder<256> packageName(env.allocator);
     StringBuilder<256> sidecarName(env.allocator);
     REQUIRE(packageName.TryAppend("Saved/Cooked/Windows/") &&
-            AppendCookedPackagePath(packageName, entry.asset, entry.packageSha256));
+            AppendCookedPackagePath(packageName, entry.asset, entry.packageHash));
     REQUIRE(sidecarName.TryAppend("Saved/Cooked/Windows/") &&
-            AppendCookedSidecarPath(sidecarName, entry.asset, entry.sidecarSha256));
+            AppendCookedSidecarPath(sidecarName, entry.asset, entry.sidecarHash));
     StringBuilder<512> directory(env.allocator);
     const StringView packageView = packageName.View();
     usize slash = packageView.ByteCount();
@@ -1119,9 +1119,9 @@ TEST(AssetLoadCookedCommand_VerifyOptionalSidecar) {
     entry.type = TestAssetType();
     REQUIRE(entry.pathHint.TryAssign("/Game/Optional"));
     entry.packageBytes = packageSink.Bytes().Size();
-    entry.packageSha256 = ContentHasher::Hash(packageSink.Bytes());
+    entry.packageHash = ContentHasher::Hash(packageSink.Bytes());
     entry.optionalSidecarBytes = written.Value().optionalSidecarBytes;
-    entry.optionalSidecarSha256 = written.Value().optionalSidecarSha256;
+    entry.optionalSidecarHash = written.Value().optionalSidecarHash;
     entry.cookKey = ContentHasher::Hash(pixels.View().Slice(16, 16));
     Array<uint8> manifestBytes(env.allocator);
     REQUIRE(WriteCookedManifest(env.allocator, manifest, manifestBytes));
@@ -1129,10 +1129,9 @@ TEST(AssetLoadCookedCommand_VerifyOptionalSidecar) {
     StringBuilder<256> packageName(env.allocator);
     StringBuilder<256> optionalName(env.allocator);
     REQUIRE(packageName.TryAppend("Saved/Cooked/Windows/") &&
-            AppendCookedPackagePath(packageName, entry.asset, entry.packageSha256));
-    REQUIRE(
-        optionalName.TryAppend("Saved/Cooked/Windows/") &&
-        AppendCookedOptionalSidecarPath(optionalName, entry.asset, entry.optionalSidecarSha256));
+            AppendCookedPackagePath(packageName, entry.asset, entry.packageHash));
+    REQUIRE(optionalName.TryAppend("Saved/Cooked/Windows/") &&
+            AppendCookedOptionalSidecarPath(optionalName, entry.asset, entry.optionalSidecarHash));
     StringBuilder<512> directory(env.allocator);
     const StringView packageView = packageName.View();
     usize slash = packageView.ByteCount();

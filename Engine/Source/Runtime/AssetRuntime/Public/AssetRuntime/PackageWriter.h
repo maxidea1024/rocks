@@ -85,7 +85,7 @@ struct PackageStoredBulk {
     BulkCodec codec = BulkCodec::None;
     uint32 crc32 = 0;
     uint64 rawBytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
     Span<const uint8> stored{};
 };
 
@@ -196,10 +196,10 @@ struct PackageWriteResult {
     Array<BulkRemapEntry> bulkRemap;
     // 쓴 sidecar 파일의 크기·SHA-256이다(Sidecar bulk가 없으면 0 — 매니페스트 sidecar 칸).
     uint64 sidecarBytes = 0;
-    ContentHash sidecarSha256{};
+    ContentHash sidecarHash{};
     // 쓴 선택 sidecar 파일의 크기·SHA-256이다(Optional bulk가 없으면 0 — AS 21.1 4).
     uint64 optionalSidecarBytes = 0;
-    ContentHash optionalSidecarSha256{};
+    ContentHash optionalSidecarHash{};
 };
 
 // package(패키지 정책 Registry의 Package)와 소속 객체를 패키지 포맷 v1로 sink에

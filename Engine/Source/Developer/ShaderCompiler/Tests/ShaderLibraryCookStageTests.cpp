@@ -375,7 +375,7 @@ bool ToCandidates(const RecordingSink& sink, Array<CookedManifestArtifact>& out)
         CookedManifestArtifact& artifact = out[out.Size() - 1];
         artifact.kind = CookArtifactKind::ShaderLibrary;
         artifact.bytes = line.bytes.Size();
-        artifact.sha256 = ContentHasher::Hash(line.bytes.View());
+        artifact.hash = ContentHasher::Hash(line.bytes.View());
         artifact.cookKey = line.cookKey;
         if (!artifact.name.TryAssign(line.name.View()) ||
             !artifact.formatId.TryAssign(line.formatId.View())) {
@@ -451,7 +451,7 @@ TEST(ShaderLibraryCookStage_ProducesReusesAndRekeys) {
         REQUIRE(view.Open(line.bytes.View()));
         CHECK(view.Kind() == ShaderLibraryKind::Engine &&
               view.Facts().FormatId() == line.formatId.View() &&
-              view.TypeSetSha256() == registry.TypeSetDigest() && view.EntryCount() == 1);
+              view.TypeSetHash() == registry.TypeSetDigest() && view.EntryCount() == 1);
     }
 
     CHECK(!(first.produced[0].cookKey == first.produced[1].cookKey));

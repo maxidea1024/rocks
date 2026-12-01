@@ -171,7 +171,7 @@ Result<ContentHash> CookLocalKey(const CookContext& context, TypeId type,
     writer.WriteGuid(type);
     writer.WriteU32(TextureBuildVersion);
     const TextureSource& source = facts.source;
-    writer.WriteDigest(source.bulk.sha256);
+    writer.WriteDigest(source.bulk.hash);
     writer.WriteU64(source.bulk.rawBytes);
     writer.WriteI64(static_cast<int64>(source.format));
     writer.WriteU32(source.sizeX);
@@ -181,7 +181,7 @@ Result<ContentHash> CookLocalKey(const CookContext& context, TypeId type,
     writer.WriteU32(source.numLayers);
     // 합성 참조 원본(12.18 TP4 — 원본 기술·감마는 설정 칸으로 들어간다).
     if (settings.compositeMode != TextureCompositeMode::Disabled) {
-        writer.WriteDigest(facts.compositeBulk.sha256);
+        writer.WriteDigest(facts.compositeBulk.hash);
         writer.WriteU64(facts.compositeBulk.rawBytes);
     }
     // 결과를 바꾸지 않는 칸은 사본에서 고정한다(12.14절 5번 — 경고는 너겟 밖에서 계산한다). 주소는

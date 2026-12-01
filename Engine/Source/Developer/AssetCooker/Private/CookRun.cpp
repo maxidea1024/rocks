@@ -280,20 +280,20 @@ private:
 
         // 만든 항목을 로더 대조로 확인한다(처리기가 다른 프로파일 값·대표 타입을 썼으면 게시 뒤
         // 로드가 거부할 것을 지금 잡는다).
-        const ContentHash sha256 = ContentHasher::Hash(sink.Bytes());
+        const ContentHash hash = ContentHasher::Hash(sink.Bytes());
         checkEntry_.asset = target.id;
         checkEntry_.type = entry.type;
-        checkEntry_.packageSha256 = sha256;
+        checkEntry_.packageHash = hash;
         checkEntry_.packageBytes = sink.Bytes().Size();
         checkEntry_.bulkRawBytes = bulkRawBytes;
         // sidecar 칸은 처리기가 쓴 sidecar byte에서 잰다(AssetSystem 20.5 3).
         const Span<const uint8> sidecarBytes = sidecar.Bytes();
         checkEntry_.sidecarBytes = sidecarBytes.Size();
-        checkEntry_.sidecarSha256 =
+        checkEntry_.sidecarHash =
             sidecarBytes.IsEmpty() ? ContentHash{} : ContentHasher::Hash(sidecarBytes);
         const Span<const uint8> optionalBytes = optionalSidecar.Bytes();
         checkEntry_.optionalSidecarBytes = optionalBytes.Size();
-        checkEntry_.optionalSidecarSha256 =
+        checkEntry_.optionalSidecarHash =
             optionalBytes.IsEmpty() ? ContentHash{} : ContentHasher::Hash(optionalBytes);
         AssetDiagnostic mismatch;
         if (auto checked =
@@ -313,12 +313,12 @@ private:
         package.bundles = target.bundles.View();
         package.dependencies = checkEntry_.dependencies.View();
         package.bytes = sink.Bytes();
-        package.sha256 = sha256;
+        package.hash = hash;
         package.bulkRawBytes = bulkRawBytes;
         package.sidecar = sidecarBytes;
-        package.sidecarSha256 = checkEntry_.sidecarSha256;
+        package.sidecarHash = checkEntry_.sidecarHash;
         package.optionalSidecar = optionalBytes;
-        package.optionalSidecarSha256 = checkEntry_.optionalSidecarSha256;
+        package.optionalSidecarHash = checkEntry_.optionalSidecarHash;
         package.cookKey = key.cookKey;
         if (auto put = request_.output->Put(package); !put) {
             return put;

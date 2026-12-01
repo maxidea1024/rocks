@@ -27,7 +27,7 @@ struct PackageSidecarState {
     }
 
     uint64 fileBytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
     uint32 hashBlockBytes = 0;
     SidecarHeaderExpectation header{};
     Array<ContentHash> blockHashes;

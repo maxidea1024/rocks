@@ -236,7 +236,7 @@ TEST(AssetImport_NewAsset) {
     CHECK(owned.sources[0].role.View() == DefaultImportSourceRole &&
           owned.sources[0].root.View() == ProjectSourceRootName &&
           owned.sources[0].relativePath.View() == RockSource &&
-          owned.sources[0].sha256 == ContentHasher::Hash(Bytes(Text)) &&
+          owned.sources[0].hash == ContentHasher::Hash(Bytes(Text)) &&
           owned.sources[0].bytes == Text.ByteCount());
     REQUIRE(owned.outputs.Size() == 1);
     CHECK(owned.outputs[0].outputKey.IsEmpty() && owned.outputs[0].asset == result.id &&
@@ -2644,7 +2644,7 @@ TEST(AssetReimport_InPlace) {
     REQUIRE(read);
     auto record = ReadImportRecord(env.allocator, imported.id, read.Value().importRecord);
     REQUIRE(record);
-    CHECK(record.Value().sources[0].sha256 == ContentHasher::Hash(Bytes(Changed)) &&
+    CHECK(record.Value().sources[0].hash == ContentHasher::Hash(Bytes(Changed)) &&
           record.Value().sources[0].bytes == Changed.ByteCount() &&
           record.Value().outputs.Size() == 3);
     // 다른 패키지의 참조는 그대로 같은 에셋이다.

@@ -296,7 +296,7 @@ bool UncancelledOutcome(const AssetLoadStatus& status, uint64 base,
                status.diagnostic.code == AssetDiagnosticCode::None;
     case StagedFault::Worker:
         return status.diagnostic.code == AssetDiagnosticCode::CorruptPackage &&
-               status.diagnostic.section == static_cast<uint32>(CookedManifestField::PackageSha256);
+               status.diagnostic.section == static_cast<uint32>(CookedManifestField::PackageHash);
     case StagedFault::Instantiate:
         return status.error == ErrorCode::TypeMismatch &&
                status.diagnostic.related == FixedId(base + StagedStaleOffset);

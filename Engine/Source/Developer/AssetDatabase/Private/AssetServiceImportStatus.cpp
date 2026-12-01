@@ -234,7 +234,7 @@ Result<void> AssetService::ImportStatus(StringView target, AssetImportStatus& ou
                                : AssetDiagnosticCode::InvalidSource;
             status.error = resolved.Error();
         } else {
-            status.state = CheckImportSource(*files_, path.View(), source.bytes, source.sha256,
+            status.state = CheckImportSource(*files_, path.View(), source.bytes, source.hash,
                                              buffer.View(), status.error);
         }
 

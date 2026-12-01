@@ -290,13 +290,13 @@ void Patch(LoaderRig& rig, uint64 id, usize at, uint8 value) noexcept {
 
 } // namespace
 
-// 손상(11.6절 3·4, AS 10.1절 8): SHA-256만 다름 → PackageSha256, 크기 다름(짧은 파일) →
+// 손상(11.6절 3·4, AS 10.1절 8): SHA-256만 다름 → PackageHash, 크기 다름(짧은 파일) →
 // PackageBytes, 내용 손상(매니페스트 SHA를 맞춤) → 패키지 reader의 CorruptPackage, 매니페스트
 // bulkRawBytes가 실제보다 작음 → maxBulkRawBytes 상한 CapacityExceeded, 큼 → BulkRawBytes,
 // 매니페스트 의존·대표 타입이 다름 → PackageDependencies·TypeId.
 TEST(AssetLoader_CorruptionIsDiagnosed) {
     CHECK(CorruptOn(LoadChanged(1, [](LoaderRig& rig) { Patch(rig, 1, 70, 0x5A); }), 1,
-                    CookedManifestField::PackageSha256));
+                    CookedManifestField::PackageHash));
     CHECK(CorruptOn(LoadChanged(1,
                                 [](LoaderRig& rig) {
                                     TestPackageIo::File* file =
@@ -378,10 +378,10 @@ TEST(AssetLoader_HardFailurePropagates) {
     // 80이 실패하면 81·82가 함께 실패 목록에 오르고, 81을 정리할 때 82에 다시 닿는다(원인 80 유지).
     const AssetLoadHandle eightyTwo = rig.Request(82);
     REQUIRE(rig.PumpUntilSettled());
-    CHECK(CorruptOn(rig.StatusOf(three), 3, CookedManifestField::PackageSha256));
+    CHECK(CorruptOn(rig.StatusOf(three), 3, CookedManifestField::PackageHash));
     CHECK(DependencyFailedOn(rig.StatusOf(two), 2, 3));
     CHECK(DependencyFailedOn(rig.StatusOf(one), 1, 3));
-    CHECK(CorruptOn(rig.StatusOf(eleven), 11, CookedManifestField::PackageSha256));
+    CHECK(CorruptOn(rig.StatusOf(eleven), 11, CookedManifestField::PackageHash));
     CHECK(DependencyFailedOn(rig.StatusOf(ten), 10, 11));
     CHECK(rig.StateOf(twenty) == AssetLoadState::Succeeded && !Begun(rig, 21));
     CHECK(DependencyFailedOn(rig.StatusOf(thirty), 30, 32));
@@ -502,7 +502,7 @@ TEST(AssetLoader_StaleDependencyTypeFailsInstantiate) {
         auto added = manifest.entries.TryEmplaceBack(env.allocator);
         REQUIRE(added && FillLoaderEntry(env.allocator, *added.Value(), *files[id - 1], id));
         StringBuilder<128> path(env.allocator);
-        REQUIRE(LoaderPackagePath(path, "cooked", id, added.Value()->packageSha256));
+        REQUIRE(LoaderPackagePath(path, "cooked", id, added.Value()->packageHash));
         REQUIRE(io.Add(path.View(), files[id - 1]->View()));
     }
 

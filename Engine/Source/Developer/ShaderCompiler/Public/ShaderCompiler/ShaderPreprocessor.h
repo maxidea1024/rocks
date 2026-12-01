@@ -103,7 +103,7 @@ struct ShaderIncludeFile {
     }
 
     String virtualPath;
-    ContentHash sha256;
+    ContentHash hash;
 };
 
 // 전처리 결과다. includes는 이번 전처리가 읽은 모든 파일(엔트리·Platform.rsh 포함, 비활성 구역의
