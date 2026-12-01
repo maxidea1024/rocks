@@ -211,6 +211,9 @@ public:
     void UpdateReverbZoneShape(uint64 zone, const VolumeShape& shape) noexcept;
     Result<void> UpdateReverbZone(uint64 zone, const ReverbZoneValue& value) noexcept;
     void UnregisterReverbZone(uint64 zone) noexcept;
+    // 영역 밖의 안팎 설정이다(UE World DefaultAmbientZoneSettings — 장치 하나, 3.48.5절 AU7h2b).
+    // 오류: 범위 밖 InvalidArgument.
+    Result<void> SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept;
 
     // 엔진 기본 분류다(UE UAudioSettings::DefaultSoundClass — 3.43.1절). 분류가 없는 사운드의 다음
     // Play부터 쓴다. 빈 ref면 분류 없음이다. 오류: 사슬 검사 실패(ValidateSoundCategoryChain).
@@ -551,6 +554,7 @@ private:
     bool zonesFullSync_ = true;
     bool zoneFullWarned_ = false;
     bool zoneShapeWarned_ = false;
+    ZoneInteriorSettings defaultInterior_;
     Array<GameActiveReverb> activeReverbs_;
     uint64 nextReverbOrder_ = 0;
     ReverbSettingsValue defaultReverb_;

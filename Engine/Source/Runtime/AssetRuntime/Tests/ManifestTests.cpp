@@ -63,6 +63,9 @@ bool SameEntry(const CookedManifestEntry& left, const CookedManifestEntry& right
                 left.sidecarBytes == right.sidecarBytes &&
                 SameBytes(Span<const uint8>(left.sidecarSha256.bytes, 32),
                           Span<const uint8>(right.sidecarSha256.bytes, 32)) &&
+                left.optionalSidecarBytes == right.optionalSidecarBytes &&
+                SameBytes(Span<const uint8>(left.optionalSidecarSha256.bytes, 32),
+                          Span<const uint8>(right.optionalSidecarSha256.bytes, 32)) &&
                 SameBytes(Span<const uint8>(left.cookKey.bytes, 32),
                           Span<const uint8>(right.cookKey.bytes, 32)) &&
                 left.flags == right.flags && left.bundles.Size() == right.bundles.Size() &&
@@ -674,9 +677,9 @@ TEST(CookedManifest_StructureTampering) {
         CHECK(expect(withRaw([&](ManifestRaw& raw) { raw.magic[index] ^= 1; }), F::Magic, Head));
     }
 
-    // v1·v2·v3(10.3절 4항·20.1 5·10.4절 — reader를 두지 않는다)도 UnsupportedVersion이다.
+    // v1–v4(10.3절 4항·20.1 5·10.4절·21.1 4 — reader를 두지 않는다)도 UnsupportedVersion이다.
     const uint32 versions[] = {
-        0, 1, 2, 3, CookedManifestFormatVersion + 1, NumericLimits<uint32>::Max()};
+        0, 1, 2, 3, 4, CookedManifestFormatVersion + 1, NumericLimits<uint32>::Max()};
     for (uint32 version : versions) {
         AssetDiagnostic failure;
         CHECK(ReadCookedManifest(
@@ -949,6 +952,8 @@ TEST(CookedManifest_EntryTruncation) {
         {F::BulkRawBytes, sizeof(uint64)},
         {F::SidecarBytes, sizeof(uint64)},
         {F::SidecarSha256, DigestBytes},
+        {F::OptionalSidecarBytes, sizeof(uint64)},
+        {F::OptionalSidecarSha256, DigestBytes},
         {F::CookKey, DigestBytes},
         {F::Flags, sizeof(uint32)},
         {F::BundleCount, CountBytes + MinBundleBytes},

@@ -106,3 +106,4 @@
 | 영역 효과 교체 대상 | 마스터 리버브 submix 포함 모든 submix | 에셋 버스만(ReverbReturn은 키가 없음) | 엔진 버스 보호 |
 | 2D 재생의 영역 send | 재생 transform 위치 영역의 Inside send가 붙음 | 붙이지 않음(위치 재생만 — 3.48.5절) | 2D 재생은 위치가 의미 없음 |
 | 영역 안팎 bIsWorldSettings 분기 | 코드는 있으나 값이 늘 거짓이라 실행되지 않음 | 실행되는 동작만 따름 | 같은 결과 |
+| 안팎 감쇠와 voice 판단 | InteriorVolumeMultiplier가 VolumeMultiplier에 들어가 가청·볼륨 가중 priority에 반영 | 재생 gain에만 곱함 — 가상화·동시 발음 추정(UpdateEstimates)은 보지 않음(3.48.5절) | 단순화, 필요하면 추정에 넣는다 |

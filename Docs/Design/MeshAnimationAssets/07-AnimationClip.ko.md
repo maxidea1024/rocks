@@ -13,7 +13,7 @@ AnimationClip : AnimationAsset
   저장:
     events           : Array<ClipEvent { time float, duration float, track int32, name Name, type Name,
                                          triggerChance float, triggerOnDedicatedServer bool, triggerOnFollower bool }>
-    syncMarkers      : Array<ClipSyncMarker { name Name, time float, track int32 }>
+    syncMarkers      : Array<ClipSyncMarker { name Name, time float, track int32(EditorOnly) }>
     interpolation    : ClipInterpolation { Linear, Step }
     rateScale        : float
     loop             : bool
@@ -27,7 +27,7 @@ AnimationClip : AnimationAsset
     playback         : ClipPlaybackData
 ```
 
-UE 대응: AnimSequence.h:285-336(additive·root motion·interpolation), AnimSequenceBase.h:61-68(RateScale·bLoop), AnimSequence.h:731-735(PlatformTargetFrameRate). notify·sync marker 필드는 AnimTypes.h:276-356, 479-506이다.
+UE 대응: AnimSequence.h:285-336(additive·root motion·interpolation), AnimSequenceBase.h:61-68(RateScale·bLoop), AnimSequence.h:731-735(PlatformTargetFrameRate). notify·sync marker 필드는 AnimTypes.h:276-356, 479-506이다. 이벤트 `track`은 저장 필드다(UE `FAnimNotifyEvent::TrackIndex`는 런타임에도 정렬 우선순위로 쓴다 — :353-355). 동기 마커 `track`은 EditorOnly다(UE `FAnimSyncMarker::TrackIndex`는 `WITH_EDITORONLY_DATA` 안 — :499-503). 그래서 쿠킹 패키지의 동기 마커는 이름·시간만 담는다.
 
 `basePoseClip`이 Hard인 이유: 쿠킹 v1은 additive 차이를 미리 계산하지 않고 런타임에 기준 클립을 함께 평가한다. 쿠킹에서 미리 계산하게 되면 Build + EditorOnly로 바꾼다.
 
@@ -90,7 +90,7 @@ MA6a 구현(`Animation` 모듈의 클립 클래스·원본·쿠킹 데이터, Co
 8. **샘플링 규칙(UE `UAnimDataModel::Evaluate`).** 시간 t(초, double)가 0 이하이거나 키가 하나면 키 0, `FrameRate::AsFrameTime(t)`가 마지막 키 이상이면 마지막 키, 아니면 키 = 프레임, α = subframe이다. Step이면 α = 0이고, α < `ClipKeySnapThreshold`(1e-4, UE `KINDA_SMALL_NUMBER`)면 앞 키, α > 1 − 그 값이면 다음 키, 그 밖은 UE `FTransform::Blend`처럼 이동·크기는 선형, 회전은 `FastLerp`(내적 부호로 최단 경로를 고른 nlerp) 뒤 정규화(제곱합 < 1e-8이면 단위)다. 성분이 1키면 그 값이다. **7.4절의 slerp 대신 UE와 같은 nlerp를 쓴다** — UE 평가·재샘플링이 nlerp이고 초월 함수가 없어 결정성도 쉽다.
 9. **쿠킹 변환(`BuildClipPlayback`).** 목표 비율이 원본과 같으면(`FrameRate` ==) 키를 그대로 옮긴다. 다르면 표본 수 N = frameCount × 목표/원본이 정수여야 한다(정수 연산으로 확인 — 아니면 `InvalidClipData`·`IncompatibleTargetFrameRate`. UE는 `ensure`만 하고 내림해 끝 프레임을 잃는다), N ≤ `ClipMaxFrames`이다. 키 k는 목표 비율의 k 프레임 시간(초)에서 8의 규칙(클립 보간 방식)으로 원본을 평가한 값이다(UE도 시간으로 평가한다). 그다음 성분마다 상수 접기를 한다. 트랙은 원본 순서대로 스켈레톤 원본 본 이름(`FindBoneIndex`)과 맞추고 없는 트랙은 뺀다. 원본 본도 가상 본도 아닌 이름은 `UnknownBoneTrack` 경고(index = 원본 트랙), 가상 본 트랙은 경고 없이 뺀다(가상 본은 평가가 계산한다). 커브는 그대로 복사하고, 변환 커브는 쿠킹 v1에 들어가지 않는다(UE는 본 트랙에 bake한다 — bake는 후속) — 사용 중(disabled 아님)인 수를 결과 `skippedTransformCurves`로 돌려준다. 전체를 `RunWithDeterministicFloatingPoint` 안에서 한다.
 10. **쿠킹 bulk 배치.** `tracks` bulk 하나에 트랙마다 원소 수 `uint32` 셋(이동·회전·크기, 각 1 또는 `sampleCount`)과 그 값들을 잇는다(6과 같은 원소 배치). `trackToBone` 길이 = 트랙 수, `sampleCount` = 표본 수(키 수)다. 로드는 배치·길이·값 유한을 보고 어기면 `CorruptPackage`다. 쿠킹 데이터 샘플링은 8과 같은 규칙에 `sampleRate`·`sampleCount`를 쓴다. 로드 머리 판정의 진단은 규칙마다 다르다: `sampleCount` 0은 `NoSamples`, 프레임 상한 초과는 `TooManyFrames`, 비율 상한 초과는 `FrameRateTooHigh`, `trackToBone` 길이 불일치는 `TrackBoneLength`다(리뷰 반영 개정 13 — 처음엔 모두 `TrackBoneLength`였다). `trackToBone`의 본 번호와 회전 정규화는 스켈레톤을 알아야 하므로 이 로드는 보지 않는다 — 쿠킹 로드(MA6b)가 스켈레톤과 대조하기 전에는 믿을 수 없다(헤더 계약에 적었다).
-11. **클립 검증(`ValidateAnimationClip`).** 에디터 데이터가 있는 클립을 본다(원본 머리·커브 이름(None·중복)·변환 커브 채널 수 + 설정 + 이벤트). 길이 = frameCount / 원본 비율(UE `GetPlayLength`). 이벤트: 시간 유한·[0, 길이], duration 유한·0 이상·끝 ≤ 길이, `triggerChance` ∈ [0, 1], track ≥ 0이고 `eventTracks`가 있으면 그 범위, 정렬(시간 오름차순, 같으면 track 오름차순 — UE `operator<`의 근사 비교 대신 정확 비교). 동기 마커: 이름 None 아님, 시간 [0, 길이], track 규칙 같음, 시간 오름차순(UE `SortSyncMarkers`. UE는 범위 밖을 잘라 넣지만 Rocks는 거부한다). `rateScale` 유한, `basePoseFrame` ≥ 0, 목표 비율(기본·덮어쓰기)이 `ClipMaxFrameRate` 이하. 정렬 도우미 `SortClipEvents`·`SortClipSyncMarkers`(안정 정렬)를 둔다. 쿠킹 클립의 검증은 쿠킹 로드(MA6b)가 한다.
+11. **클립 검증(`ValidateAnimationClip`).** 에디터 데이터 빌드(`ROCKS_WITH_EDITOR_DATA`)에만 있는 함수다. 부르는 곳은 임포트·쿠킹(Developer)뿐이다. 에디터 데이터 없는 빌드에 원본 검사를 빼고 길이 상한도 없는 약한 검사를 두지 않는다(조용한 대체 금지 — 개정 27). 에디터 데이터가 있는 클립을 본다(원본 머리·커브 이름(None·중복)·변환 커브 채널 수 + 설정 + 이벤트). 길이 = frameCount / 원본 비율(UE `GetPlayLength`). 이벤트: 시간 유한·[0, 길이], duration 유한·0 이상·끝 ≤ 길이, `triggerChance` ∈ [0, 1], track ≥ 0이고 `eventTracks`가 있으면 그 범위, 정렬(시간 오름차순, 같으면 track 오름차순 — UE `operator<`의 근사 비교 대신 정확 비교). 동기 마커: 이름 None 아님, 시간 [0, 길이], track 규칙 같음, 시간 오름차순(UE `SortSyncMarkers`. UE는 범위 밖을 잘라 넣지만 Rocks는 거부한다). `rateScale` 유한, `basePoseFrame` ≥ 0, 목표 비율(기본·덮어쓰기)이 `ClipMaxFrameRate` 이하. 정렬 도우미 `SortClipEvents`·`SortClipSyncMarkers`(안정 정렬)를 둔다. 쿠킹 클립의 검증은 쿠킹 로드(MA6b)가 한다.
 12. **진단 등록.** `AssetDiagnosticCode`에 `InvalidClipData`·`UnknownBoneTrack`·`EventPropertiesDropped`(임포터가 내는 경고 — MA6b·UX 임포터가 쓴다)를 더했다.
 13. **결정성.** 정렬은 원문 byte·정확 비교로 입력만으로 정해지고, 부동소수점은 √(정확 반올림)와 사칙연산뿐이다. 스레드를 쓰지 않는다.
 

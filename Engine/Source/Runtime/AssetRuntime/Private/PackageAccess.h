@@ -22,6 +22,12 @@ struct PackageAccess {
         package.sidecar_ = Move(sidecar);
     }
 
+    static void SetOptionalSidecar(Package& package, UniquePtr<PackageSidecarState>&& sidecar,
+                                   OptionalPayloadState state) noexcept {
+        package.optionalSidecar_ = Move(sidecar);
+        package.optionalPayload_ = state;
+    }
+
     static void SetAssetId(Asset& asset, AssetId id) noexcept {
         asset.assetId_ = id;
     }

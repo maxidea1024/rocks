@@ -18,7 +18,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
     private readonly Dictionary<string, ClassModel> classes = new(StringComparer.Ordinal);
 
     // Struct이면 ROCKS_STRUCT 마커, 아니면 ROCKS_CLASS 마커의 결합이다.
-    private sealed record PrefixBinding(object?[] Arguments, SourceSite Site, bool Struct = false);
+    private sealed record PrefixBinding(object?[] Arguments, SourceSite Site, bool Struct = false, bool Interface = false);
 
     // ROCKS_CLASS·ROCKS_STRUCT 마커가 결합한 레코드 정의(AST id → 지정자)다. 필드 annotation의 소유자 판정은 둘을
     // 같이 본다.
@@ -81,14 +81,14 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
 
         if (classes.Count == 0)
         {
-            throw new MetadataException("no ROCKS_CLASS, ROCKS_STRUCT or ROCKS_ENUM definitions found in the module's reflected headers");
+            throw new MetadataException("no ROCKS_CLASS, ROCKS_STRUCT, ROCKS_ENUM or ROCKS_INTERFACE definitions found in the module's reflected headers");
         }
 
         foreach (ModuleInput input in inputs)
         {
             if (!classes.Values.Any(model => model.Header == input.Include))
             {
-                throw new MetadataException($"reflected header declares no ROCKS_CLASS, ROCKS_STRUCT or ROCKS_ENUM: {input.Include}", "RMC2000",
+                throw new MetadataException($"reflected header declares no ROCKS_CLASS, ROCKS_STRUCT, ROCKS_ENUM or ROCKS_INTERFACE: {input.Include}", "RMC2000",
                     "The build found ROCKS_CLASS/ROCKS_STRUCT/ROCKS_ENUM markup in this header (a markup line inside #if 0 or a disabled branch still counts); " +
                     "remove the markup line or make the declaration compile.").At(new(input.Path, 1));
             }
@@ -856,7 +856,8 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
             {
                 object?[] mark = prefix.Arguments;
                 bool isStruct = prefix.Struct;
-                string label = isStruct ? "STRUCT" : "CLASS";
+                bool isInterface = prefix.Interface;
+                string label = isStruct ? "STRUCT" : isInterface ? "INTERFACE" : "CLASS";
                 UpdateSite(node);
                 SourceSite classSite = currentSite;
                 currentSite = prefix.Site;
@@ -875,7 +876,8 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                 ModuleInput? owner = OwningInput(physical);
                 if (owner is null)
                 {
-                    if (!imported.TryGetValue(qualified, out ClassModel? external) || external.IsEnum || external.IsStruct != isStruct || physical is null ||
+                    if (!imported.TryGetValue(qualified, out ClassModel? external) || external.IsEnum || external.IsStruct != isStruct ||
+                        external.IsInterface != isInterface || physical is null ||
                         resolveHeader(external.Header) is not string externalFile || !CanonicalPath.Equals(externalFile, physical))
                     {
                         throw new MetadataException($"{qualified}: reflected declaration is neither in this module's reflection headers nor in an imported descriptor (same name and header)",
@@ -891,6 +893,12 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                         }
                     }
 
+                    return;
+                }
+
+                if (isInterface)
+                {
+                    VisitInterface(node, qualified, owner, classSpecifiers, classSite);
                     return;
                 }
 

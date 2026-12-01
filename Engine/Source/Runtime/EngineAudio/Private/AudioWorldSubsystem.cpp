@@ -215,6 +215,12 @@ Result<void> AudioWorldSubsystem::UpdateReverbZone(uint64 zone,
     return engine_ != nullptr ? engine_->UpdateReverbZone(zone, value) : Result<void>::Success();
 }
 
+Result<void>
+AudioWorldSubsystem::SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept {
+    return engine_ != nullptr ? engine_->SetDefaultInteriorSettings(settings)
+                              : Result<void>::Success();
+}
+
 void AudioWorldSubsystem::UnregisterReverbZone(uint64 zone) noexcept {
     if (engine_ != nullptr) {
         engine_->UnregisterReverbZone(zone);

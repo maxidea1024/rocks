@@ -210,6 +210,12 @@ internal static partial class CppEmitter
                 continue;
             }
 
+            if (type.IsInterface)
+            {
+                line($"if (auto added = registration.RegisterInterfaceIfAbsent(::rocks::GeneratedType<::{type.Name}>::Schema(), ::rocks::GeneratedType<::{type.Name}>::Ops(module)); !added) return fail(added.Error());");
+                continue;
+            }
+
             line($"if (auto added = registration.RegisterIfAbsent(::rocks::GeneratedType<::{type.Name}>::Schema(), ::rocks::GeneratedType<::{type.Name}>::Ops(module)); !added) return fail(added.Error());");
         }
     }
@@ -305,7 +311,7 @@ internal static partial class CppEmitter
             .Concat(valueSlots.Where(field => field.KeyKind == "Enum" && field.KeyReference is not null)
                 .Select(field => field.KeyReference!))
             .Concat(own.SelectMany(type => type.NativeMembers).Where(native => native.Struct is not null).Select(native => native.Struct!))
-            .Concat(own.Where(type => type.IsStruct && type.Base.Length != 0).Select(type => type.Base))
+            .Concat(own.Where(type => (type.IsStruct || type.IsInterface) && type.Base.Length != 0).Select(type => type.Base))
             // 상속 bitfield bool 필드(리플렉션 B9m)는 선언 타입의 생성 접근자를 쓴다.
             .Concat(own.SelectMany(type => type.Fields).Where(field => field.Bitfield).Select(field => field.Owner))
             .Select(name => schema.Find(name).Header)
@@ -401,6 +407,12 @@ internal static partial class CppEmitter
                 continue;
             }
 
+            if (type.IsInterface)
+            {
+                EmitInterface(schema, type, module, Line, Body);
+                continue;
+            }
+
             EmitClass(schema, type, module, Line, Body);
         }
 
@@ -408,7 +420,7 @@ internal static partial class CppEmitter
         Body("} // namespace rocks");
         // 생성 setter 정의는 사용자 클래스의 멤버 정의라 클래스를 감싸는 이름공간 안이어야 한다 — rocks 밖 이름공간의 클래스도 받도록
         // 전역 범위에서 한정 이름으로 정의한다.
-        foreach (ClassModel type in own.Where(type => !type.IsEnum && !type.IsStruct))
+        foreach (ClassModel type in own.Where(type => type.IsClass))
         {
             EmitSetters(type, Body);
         }
@@ -1992,6 +2004,47 @@ internal static partial class CppEmitter
         Line("static Result<TypeRegistrationToken> Register(TypeRegistry& registry, ModuleLease module = {}) noexcept;");
         Body($"Result<TypeRegistrationToken> {self}::Register(TypeRegistry& registry, ModuleLease module) noexcept {{");
         Body($"return registry.RegisterEnum(Schema(), RuntimeEnumOps{{NativeTypeKey<{native}>(), Move(module)}});");
+        Body("}");
+        EmitVerifyGenerated(self, checks, Line, Body);
+        Line("};");
+    }
+
+    // ROCKS_INTERFACE의 GeneratedType이다(Docs/Design/InterfaceReflection.ko.md IR-D3 — IF1a): ID·스키마(필드·함수 없음, base interface,
+    // EditorOnly·NativeOnly)·native 키·등록. 데이터 멤버 없음은 C++ 의미라 생성 static_assert가 본다(IR-D10·IR-D13 — RMC3302): 가상
+    // 함수가 있으면 vptr 하나, 없으면 빈 타입(크기 1)이다. base interface는 실제 C++ base인지도 본다.
+    private static void EmitInterface(SchemaModel schema, ClassModel type, string module, Action<string> Line, Action<string> Body)
+    {
+        Line = ExportingLine(module, Line);
+        string native = "::" + type.Name;
+        string self = $"GeneratedType<{native}>";
+        List<string> checks =
+        [
+            $"static_assert(sizeof({native}) == (::rocks::IsPolymorphicV<{native}> ? sizeof(void*) : 1), \"ROCKS_INTERFACE {type.Name} cannot have data members (RMC3302)\");"
+        ];
+        string baseId = "TypeId{}";
+        string baseKey = "nullptr";
+        if (type.Base.Length != 0)
+        {
+            baseId = GuidValue(schema.Find(type.Base).Id);
+            baseKey = $"NativeTypeKey<::{type.Base}>()";
+            checks.Add($"static_assert(::rocks::IsBaseOfV<::{type.Base}, {native}>, \"ROCKS_INTERFACE {type.Name} base changed; regenerate metadata\");");
+        }
+
+        Line($"template <> struct GeneratedType<{native}> {{");
+        Line($"static constexpr TypeId Id() noexcept {{ return {GuidValue(type.Id)}; }}");
+        Line("static const TypeSchema& Schema() noexcept;");
+        EmitNativeKey(module, self, Line, Body);
+        Body($"const TypeSchema& {self}::Schema() noexcept {{");
+        Body($"static const TypeSchema schema{{Id(), 1, {{}}, {View(type.Name)}, {baseId}, {type.Flags}u, {View(type.EffectiveToolName)}}};");
+        Body("return schema;");
+        Body("}");
+        Line("static RuntimeInterfaceOps Ops(ModuleLease module = {}) noexcept;");
+        Body($"RuntimeInterfaceOps {self}::Ops(ModuleLease module) noexcept {{");
+        Body($"return RuntimeInterfaceOps{{NativeTypeKey<{native}>(), {baseKey}, Move(module)}};");
+        Body("}");
+        Line("static Result<TypeRegistrationToken> Register(TypeRegistry& registry, ModuleLease module = {}) noexcept;");
+        Body($"Result<TypeRegistrationToken> {self}::Register(TypeRegistry& registry, ModuleLease module) noexcept {{");
+        Body("return registry.RegisterInterface(Schema(), Ops(Move(module)));");
         Body("}");
         EmitVerifyGenerated(self, checks, Line, Body);
         Line("};");

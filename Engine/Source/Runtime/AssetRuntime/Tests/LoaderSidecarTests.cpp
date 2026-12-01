@@ -167,6 +167,62 @@ TEST(AssetLoader_SidecarSizeIsChecked) {
     }
 }
 
+// 선택 payload 가용 상태(AS 21.1 5): 선택 sidecar는 읽지 않고 Stat만 한다(패키지마다 한 번). 있고
+// 크기가 같으면 Available, 없으면 Absent, 크기가 다르면 Corrupt(로드는 성공 — 오류 로그), Stat의
+// 다른 IO 오류는 그 오류로 실패한다. 선택 bulk는 bulkRawBytes·sidecarBytes에 들지 않는다.
+TEST(AssetLoader_OptionalPayloadStates) {
+    // 0 있음, 1 없음, 2 크기 다름, 3 IO 오류.
+    const OptionalPayloadState expected[] = {OptionalPayloadState::Available,
+                                             OptionalPayloadState::Absent,
+                                             OptionalPayloadState::Corrupt};
+    for (int kind = 0; kind < 4; ++kind) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        LoaderRig rig(env);
+        rig.scene.Add(1, StreamedBytes).optional = true;
+        rig.scene.Add(2, ResidentBytes);
+        rig.scene.Hard(1, 2);
+        REQUIRE(rig.Cook());
+        const CookedManifestEntry& one = rig.scene.EntryOf(1);
+        CHECK(one.optionalSidecarBytes == rig.scene.OptionalOf(1).Size() &&
+              one.optionalSidecarBytes > StreamedBytes && one.sidecarBytes == 0 &&
+              one.bulkRawBytes == 0);
+        TestPackageIo::File* optional = rig.io.FindFile(rig.scene.OptionalPathOf(1));
+        REQUIRE(optional != nullptr);
+        if (kind == 1) {
+            optional->path.Clear();
+            REQUIRE(optional->path.TryAssign("moved-away"));
+        } else if (kind == 2) {
+            optional->bytes = optional->bytes.Slice(0, optional->bytes.Size() - 1);
+        } else if (kind == 3) {
+            optional->completeError = ErrorCode::IoError;
+        }
+
+        const AssetLoadStatus status = LoadOne(rig, 1);
+        CHECK(rig.io.optionalSidecarStats == 1 && rig.io.sidecarStats == 0);
+        if (kind == 3) {
+            CHECK(status.state == AssetLoadState::Failed && status.error == ErrorCode::IoError &&
+                  status.diagnostic.asset == FixedId(1));
+        } else {
+            CHECK(status.state == AssetLoadState::Succeeded);
+            CHECK(rig.io.bytesRead == one.packageBytes + rig.scene.EntryOf(2).packageBytes);
+            auto package = rig.loader->FindPackage(FixedId(1));
+            REQUIRE(package);
+            Package* pointer = Pointer<Package>(*env.target, package.Value());
+            REQUIRE(pointer != nullptr);
+            CHECK(pointer->OptionalPayload() == expected[kind] &&
+                  pointer->Sidecar(SidecarKind::Optional) != nullptr);
+            auto resident = rig.loader->FindPackage(FixedId(2));
+            REQUIRE(resident);
+            Package* residentPointer = Pointer<Package>(*env.target, resident.Value());
+            REQUIRE(residentPointer != nullptr);
+            CHECK(residentPointer->OptionalPayload() == OptionalPayloadState::None);
+        }
+
+        REQUIRE(rig.loader->Shutdown());
+    }
+}
+
 // 디스크 IO(AsyncCookedPackageIo — 마지막 조각 완료 스레드에서 Stat): 1·2·3을 임시 디렉터리에 쓰되
 // 3의 sidecar는 한 byte 짧게 쓰면 1은 성공, 3은 SidecarBytes 손상이다. 3의 sidecar를 지우면 다시
 // 손상이고, 맞는 크기로 다시 쓰면 성공한다.

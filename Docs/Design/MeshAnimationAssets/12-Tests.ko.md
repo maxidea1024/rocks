@@ -188,7 +188,7 @@ Coverage(2026-11-21, clang source-based — `Build/MeasureCoverage.ps1`, 필터 
 
 | 요구 | 시험 |
 |---|---|
-| 7.1 `AnimationAsset`·`AnimationClip` 저장 → 로드 → 재저장 byte 일치(에디터·쿠킹), 두 번 쓴 byte 일치, 쿠킹 패키지의 EditorOnly 제외 | `Clip_PackageRoundTripResaveIdentical` |
+| 7.1 `AnimationAsset`·`AnimationClip` 저장 → 로드 → 재저장 byte 일치(에디터·쿠킹), 두 번 쓴 byte 일치, 쿠킹 패키지의 EditorOnly 제외(원본·이벤트 트랙 이름·동기 마커 track) | `Clip_PackageRoundTripResaveIdentical` |
 | 7.2 원본 상한(비율·프레임·트랙 수)·트랙 규칙(이름·원소 수·유한·회전 정규화 경계·대소문자만 다른 중복) | `Clip_ValidateSourceRules` |
 | 7.2·7.5절 6 상수 트랙 접기의 bit 보존·이름 순 정렬(접은 byte, 접두·숫자)·본 트랙 bulk 왕복 | `Clip_PackageRoundTripResaveIdentical`, `Clip_StoreOrdersAndFolds` |
 | 7.5절 6 원본 bulk 변조(원소 크기·개수, 순서·중복, 비유한·정규화 안 된 키, 빈 ref 셋, 프레임·트랙 수 상한, 다른 pool 이름) | `Clip_LoadRejectsSourceBytes`, `Clip_StoreRejectsInvalidSource` |

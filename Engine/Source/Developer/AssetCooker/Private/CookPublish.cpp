@@ -71,6 +71,8 @@ Result<void> CopyEntry(const CookedManifestEntry& source, CookedManifestEntry& o
     out.bulkRawBytes = source.bulkRawBytes;
     out.sidecarBytes = source.sidecarBytes;
     out.sidecarSha256 = source.sidecarSha256;
+    out.optionalSidecarBytes = source.optionalSidecarBytes;
+    out.optionalSidecarSha256 = source.optionalSidecarSha256;
     out.cookKey = source.cookKey;
     out.flags = source.flags;
     if (auto assigned = out.pathHint.TryAssign(source.pathHint.View()); !assigned) {
@@ -373,6 +375,8 @@ Result<void> CookPublisher::AddEntry(const CookedPackage& package) noexcept {
     entry.bulkRawBytes = package.bulkRawBytes;
     entry.sidecarBytes = package.sidecar.Size();
     entry.sidecarSha256 = package.sidecarSha256;
+    entry.optionalSidecarBytes = package.optionalSidecar.Size();
+    entry.optionalSidecarSha256 = package.optionalSidecarSha256;
     entry.cookKey = package.cookKey;
     entry.flags = package.flags;
     if (auto assigned = entry.pathHint.TryAssign(package.pathHint); !assigned) {
@@ -408,8 +412,23 @@ Result<void> CookPublisher::Put(const CookedPackage& package) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // sidecar를 먼저 둔다(AS 20.5 4 — 패키지가 가리키기 전에 있어야 한다, 매니페스트는 Finish에서
-    // 마지막에 바뀐다).
+    // 선택 sidecar → sidecar → 패키지 순으로 둔다(AS 20.5 4·21.1 6 — 패키지가 가리키기 전에 있어야
+    // 한다, 매니페스트는 Finish에서 마지막에 바뀐다).
+    if (!package.optionalSidecar.IsEmpty()) {
+        PathBuilder optional(*allocator_);
+        if (auto built = AppendCookedOptionalSidecarPath(optional, package.asset,
+                                                         package.optionalSidecarSha256);
+            !built) {
+            return built;
+        }
+
+        if (auto put = PutFile(optional.View(), package.optionalSidecar,
+                               package.optionalSidecarSha256, package.asset);
+            !put) {
+            return put;
+        }
+    }
+
     if (!package.sidecar.IsEmpty()) {
         PathBuilder sidecar(*allocator_);
         if (auto built = AppendCookedSidecarPath(sidecar, package.asset, package.sidecarSha256);
@@ -696,6 +715,8 @@ Result<void> CookPublisher::Reuse(const CookedManifestEntry& existing, const Coo
     entry.bulkRawBytes = existing.bulkRawBytes;
     entry.sidecarBytes = existing.sidecarBytes;
     entry.sidecarSha256 = existing.sidecarSha256;
+    entry.optionalSidecarBytes = existing.optionalSidecarBytes;
+    entry.optionalSidecarSha256 = existing.optionalSidecarSha256;
     entry.cookKey = existing.cookKey;
     entry.flags = target.primary ? static_cast<uint32>(CookedManifestFlags::PrimaryAsset) : 0u;
     if (auto assigned = entry.pathHint.TryAssign(pathHint); !assigned) {
@@ -783,24 +804,30 @@ Result<void> CookPublisher::RemoveUnreferenced(const CookedManifest& manifest) n
             return pushed;
         }
 
-        // sidecar도 남긴다(AS 20.5 6 — 낡은 `.rbsc`만 지운다).
-        if (entry.sidecarBytes == 0) {
-            continue;
-        }
+        // sidecar·선택 sidecar도 남긴다(AS 20.5 6·21.1 6 — 낡은 `.rbsc`·`.rbso`만 지운다).
+        for (uint32 file = 0; file < SidecarKindCount; ++file) {
+            const SidecarKind kind = static_cast<SidecarKind>(file);
+            const bool optional = kind == SidecarKind::Optional;
+            if ((optional ? entry.optionalSidecarBytes : entry.sidecarBytes) == 0) {
+                continue;
+            }
 
-        PathBuilder sidecar(*allocator_);
-        if (auto built = AppendCookedSidecarPath(sidecar, entry.asset, entry.sidecarSha256);
-            !built) {
-            return built;
-        }
+            PathBuilder sidecar(*allocator_);
+            if (auto built = AppendCookedSidecarPath(
+                    sidecar, entry.asset,
+                    optional ? entry.optionalSidecarSha256 : entry.sidecarSha256, kind);
+                !built) {
+                return built;
+            }
 
-        String sidecarCopy(*allocator_);
-        if (auto assigned = sidecarCopy.TryAssign(sidecar.View()); !assigned) {
-            return assigned;
-        }
+            String sidecarCopy(*allocator_);
+            if (auto assigned = sidecarCopy.TryAssign(sidecar.View()); !assigned) {
+                return assigned;
+            }
 
-        if (auto pushed = referenced.TryPushBack(Move(sidecarCopy)); !pushed) {
-            return pushed;
+            if (auto pushed = referenced.TryPushBack(Move(sidecarCopy)); !pushed) {
+                return pushed;
+            }
         }
     }
 
@@ -1095,12 +1122,23 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
 
         // 없거나 읽을 수 없거나 다르면 다시 쿠킹한다(시나리오 27).
         bool same = hashed && bytes == entry->packageBytes && digest == entry->packageSha256;
-        // sidecar도 같아야 한다(AS 20.5 5 — sidecar만 지워지거나 바뀌어도 다시 쿠킹).
-        if (same && entry->sidecarBytes != 0) {
+        // sidecar·선택 sidecar도 같아야 한다(AS 20.5 5·21.1 6 — 그 파일만 지워지거나 바뀌어도 다시
+        // 쿠킹, 쿠킹 루트는 만드는 쪽이라 선택 파일도 있어야 한다).
+        for (uint32 file = 0; same && file < SidecarKindCount; ++file) {
+            const SidecarKind kind = static_cast<SidecarKind>(file);
+            const bool optional = kind == SidecarKind::Optional;
+            const uint64 expectedBytes =
+                optional ? entry->optionalSidecarBytes : entry->sidecarBytes;
+            const Sha256Digest& expectedSha =
+                optional ? entry->optionalSidecarSha256 : entry->sidecarSha256;
+            if (expectedBytes == 0) {
+                continue;
+            }
+
             PathBuilder sidecar(allocator);
             Result<void> sidecarBuilt = AppendAll(sidecar, pieces);
             if (sidecarBuilt) {
-                sidecarBuilt = AppendCookedSidecarPath(sidecar, entry->asset, entry->sidecarSha256);
+                sidecarBuilt = AppendCookedSidecarPath(sidecar, entry->asset, expectedSha, kind);
             }
 
             if (!sidecarBuilt) {
@@ -1115,8 +1153,7 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
                 return sidecarHashed;
             }
 
-            same = sidecarHashed && sidecarBytes == entry->sidecarBytes &&
-                   sidecarDigest == entry->sidecarSha256;
+            same = sidecarHashed && sidecarBytes == expectedBytes && sidecarDigest == expectedSha;
         }
 
         if (same) {

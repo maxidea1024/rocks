@@ -248,6 +248,7 @@ struct ControlBatch {
     ReverbSettingsValue reverbActivated;
     float reverbActivatedPriority = 0.0f;
     ReverbSettingsValue reverbDefault;
+    ZoneInteriorSettings interiorDefault;
     bool zonesReset = false;
     Array<ReverbZoneUpdate> zoneUpdates;
     bool reverbMultichannel = true;

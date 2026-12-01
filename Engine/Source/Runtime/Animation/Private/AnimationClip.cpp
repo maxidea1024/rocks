@@ -13,6 +13,8 @@ bool EventBefore(const ClipEvent& a, const ClipEvent& b) noexcept {
     return a.time < b.time || (a.time == b.time && a.track < b.track);
 }
 
+// 아래 검사 도우미는 ValidateAnimationClip(에디터 데이터 빌드에만 있다 — 7.5절 11)이 쓴다.
+#if ROCKS_WITH_EDITOR_DATA
 // 유한하고 [0, length] 안인지다(float 시간을 double 길이와 비교한다).
 bool InClip(float time, double length) noexcept {
     return math::IsFinite(time) && time >= 0.0f && static_cast<double>(time) <= length;
@@ -22,6 +24,7 @@ bool InClip(float time, double length) noexcept {
 bool ValidTrack(int32 track, usize tracks) noexcept {
     return track >= 0 && (tracks == 0 || static_cast<usize>(track) < tracks);
 }
+#endif
 
 // 짧은 배열의 안정 삽입 정렬이다.
 template <class T, class Before>
@@ -35,6 +38,7 @@ void StableSort(Array<T>& values, Before&& before) noexcept {
     }
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 // 커브 이름(None·중복)을 본다(진단 번호는 그 배열의 번호다). 커브 키(시간 순·유한)는 TangentCurve
 // API와 리플렉션 검증 hook이 이미 지킨다.
 template <class Curve>
@@ -64,8 +68,8 @@ Result<void> CheckCurveNames(Span<const Curve> curves, Allocator& scratch,
     return Result<void>::Success();
 }
 
-[[maybe_unused]] Result<void> ValidateClipCurves(const ClipSourceData& source, Allocator& scratch,
-                                                 ClipDiagnostic* failure) noexcept {
+Result<void> ValidateClipCurves(const ClipSourceData& source, Allocator& scratch,
+                                ClipDiagnostic* failure) noexcept {
     if (auto checked = CheckCurveNames(source.curves.View(), scratch, failure); !checked) {
         return checked;
     }
@@ -87,13 +91,8 @@ Result<void> CheckCurveNames(Span<const Curve> curves, Allocator& scratch,
 
 Result<void> ValidateEvents(const AnimationClip& clip, double length,
                             ClipDiagnostic* failure) noexcept {
-    // 트랙 이름(eventTracks)은 에디터 데이터다(Docs/Design/BuildTargets 3.4절 BS2c). 없는 빌드는
-    // 트랙 범위를 보지 않는다(ValidTrack — 트랙 목록이 비면 0 이상만 본다).
-#if ROCKS_WITH_EDITOR_DATA
+    // 트랙 목록이 비면 track은 0 이상만 본다(ValidTrack).
     const usize tracks = clip.eventTracks.Size();
-#else
-    const usize tracks = 0;
-#endif
     for (uint32 index = 0; index < clip.events.Size(); ++index) {
         const ClipEvent& event = clip.events[index];
         if (!InClip(event.time, length)) {
@@ -140,6 +139,7 @@ Result<void> ValidateEvents(const AnimationClip& clip, double length,
 
     return Result<void>::Success();
 }
+#endif
 
 } // namespace
 
@@ -148,11 +148,9 @@ FrameRate PlatformFrameRate::Resolve(Name platform) const noexcept {
     return found != nullptr ? *found : defaultRate;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 Result<void> ValidateAnimationClip(const AnimationClip& clip, Allocator& scratch,
                                    ClipDiagnostic* failure) noexcept {
-    // 원본(source — EditorOnly)이 없는 빌드(Docs/Design/BuildTargets 3.4절 BS2c)는 원본 검사를 하지
-    // 않고 이벤트 시간은 길이 상한 없이 본다. 원본 검사는 임포트·쿠킹(에디터 데이터 빌드)이 한다.
-#if ROCKS_WITH_EDITOR_DATA
     const ClipSourceData& source = clip.source;
     if (source.frameRate.AsDecimal() > ClipMaxFrameRate) {
         return animation_detail::ClipInvalid(failure, ClipIssue::FrameRateTooHigh);
@@ -169,10 +167,6 @@ Result<void> ValidateAnimationClip(const AnimationClip& clip, Allocator& scratch
 
     const double length =
         source.frameRate.AsSeconds(FrameTime(FrameNumber(static_cast<int32>(source.frameCount))));
-#else
-    (void)scratch;
-    const double length = NumericLimits<double>::Max();
-#endif
     if (auto valid = ValidateEvents(clip, length, failure); !valid) {
         return valid;
     }
@@ -200,6 +194,7 @@ Result<void> ValidateAnimationClip(const AnimationClip& clip, Allocator& scratch
 
     return Result<void>::Success();
 }
+#endif
 
 void SortClipEvents(AnimationClip& clip) noexcept {
     StableSort(clip.events, EventBefore);

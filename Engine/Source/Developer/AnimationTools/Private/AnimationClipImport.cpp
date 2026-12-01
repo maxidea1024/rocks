@@ -4,6 +4,7 @@
 #include <Animation/ClipSource.h>
 #include <Animation/Skeleton.generated.h>
 #include <AssetDatabase/AssetImportBulk.h>
+#include <Base/Compiler.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
 
@@ -226,7 +227,9 @@ Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
         ClipSyncMarker marker;
         marker.name = name.Value();
         marker.time = spec.syncMarkers[index].time;
+#if ROCKS_WITH_EDITOR_DATA
         marker.track = spec.syncMarkers[index].track;
+#endif
         if (!out.markers.TryPushBack(marker)) {
             return OutOfMemory(context);
         }
