@@ -805,6 +805,8 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
     stats.namedObjects = nameLive_;
     stats.notifiedObjects = notifiedObjects_;
     stats.reclaimWatchedObjects = reclaimWatched_;
+    // 0번 항목은 비어 있다(hot 레코드의 타입 없음).
+    stats.gcTypes = gcTypeCount_ == 0 ? 0 : gcTypeCount_ - 1;
     stats.droppedNotifications = droppedNotifications_;
     if constexpr (IsDebugBuild) {
         // Debug 회계: 슬롯 전체를 다시 세어 갱신 누락을 바로 잡아내고, 빈 슬롯·회수 대상 목록이 그

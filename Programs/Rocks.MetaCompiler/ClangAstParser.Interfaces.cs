@@ -61,13 +61,22 @@ internal sealed partial class ClangAstParser
                 throw new MetadataException($"{qualified}::{Text(member, "name")}: a ROCKS_INTERFACE cannot have data members", "RMC3302", InterfaceHint);
             }
 
-            if (Annotation(member, "rocks.function") is not null)
+            // interface의 ROCKS_FUNCTION은 public virtual 멤버 함수다(IF1c — 토큰 규칙: `virtual` 키워드, 접근 지정자). 형식 규칙은 클래스 함수와
+            // 같다(ParseFunctions).
+            bool reflected = Annotation(member, "rocks.function") is not null;
+            if (reflected && (memberKind != "CXXMethodDecl" || !Flag(member, "virtual")))
             {
-                throw new MetadataException($"{qualified}::{Text(member, "name")}: ROCKS_FUNCTION in a ROCKS_INTERFACE comes with the interface function stage (IF1c)",
-                    "RMC3303", "Keep interface functions unreflected for now (they are called through C++), and mark the interface NativeOnly if it has pure virtual functions.");
+                throw new MetadataException($"{qualified}::{Text(member, "name")}: a ROCKS_FUNCTION of a ROCKS_INTERFACE must be a virtual member function",
+                    "RMC3303", "Declare it `virtual` (pure or with a default body); implementers override it and calls dispatch virtually.");
             }
 
-            if (memberKind == "CXXMethodDecl" && Flag(member, "pure"))
+            if (reflected && access != "public")
+            {
+                throw new MetadataException($"{qualified}::{Text(member, "name")}: a ROCKS_FUNCTION of a ROCKS_INTERFACE must be public", "RMC3303",
+                    "Interface functions are called through the interface; declare them under public:.");
+            }
+
+            if (!reflected && memberKind == "CXXMethodDecl" && Flag(member, "pure"))
             {
                 unreflectedPure = true;
             }
@@ -89,7 +98,7 @@ internal sealed partial class ClangAstParser
                 "Add NativeOnly (Sparks classes cannot implement functions that are not reflected), or reflect every pure virtual function.");
         }
 
-        classes.Add(qualified, new ClassModel
+        ClassModel model = new()
         {
             Name = qualified,
             Id = id,
@@ -104,7 +113,23 @@ internal sealed partial class ClangAstParser
             Private = owner.Private,
             // 기본 도구 이름(한정하지 않은 C++ 이름)과 같은 Name은 지정하지 않은 것과 같다.
             ToolName = spec.ToolName != TypeToolName.Default(qualified) ? spec.ToolName : "",
-            HasGeneratedBody = generatedBody
-        });
+            HasGeneratedBody = generatedBody,
+            Script = spec.Script
+        };
+
+        // interface 함수(IF1c — IR-D3)는 클래스 함수와 같은 해석기로 읽는다. 통지 대상(Notify — 번호는 클래스마다)과 계산 속성 접근자
+        // (ScriptGetter·ScriptSetter)는 interface 함수가 될 수 없다(RMC3303).
+        ParseFunctions(model, members, qualified, false, Text(node, "tagUsed") == "class" ? "private" : "public", generatedBody);
+        foreach (FunctionModel function in model.Functions)
+        {
+            if (function.Spec.Notify || function.Spec.ScriptProperty.Length != 0)
+            {
+                throw new MetadataException($"{qualified}::{function.Name}: {(function.Spec.Notify ? "Notify" : "ScriptGetter/ScriptSetter")} does not apply to interface functions",
+                    "RMC3303", "Interface functions are plain virtual calls; keep change notification and computed properties on classes.").At(function.Site);
+            }
+        }
+
+        currentSite = site;
+        classes.Add(qualified, model);
     }
 }

@@ -452,9 +452,9 @@ struct ObjectRegistry::GcPage {
     ClusterChunk* clusterChunks = nullptr;
 };
 
-// GC 타입 표의 항목이다. key는 타입 레코드의 RuntimeTypeOps 주소다(레코드가 살아 있는 동안
-// 안정하다 — 레코드가 해제되어 같은 주소를 다른 타입이 쓰면 찾을 때 값을 다시 채운다. 그때는
-// 옛 타입의 객체가 남아 있지 않다).
+// GC 타입 표의 항목이다. key는 trace 함수 주소이고 항목은 trace·참조 위치 함수·병렬 trace 안전·잎이
+// 모두 같은 타입이 공유한다(같은 C++ 저장 배치의 타입 revision — Docs/Design/TypeRevision.ko.md
+// TR-D13). 참조 위치 표는 타입 레코드의 첫 객체가 다시 정한다(PrepareReferenceLayout).
 struct ObjectRegistry::GcType {
     // 참조 위치 표 상태다(M3).
     enum class Layout : uint8 {

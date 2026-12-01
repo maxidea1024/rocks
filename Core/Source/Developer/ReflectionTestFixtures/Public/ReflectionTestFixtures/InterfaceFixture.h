@@ -87,6 +87,81 @@ public:
     ROCKS_PROPERTY() int32 value = 0;
 };
 
+// 리플렉션 함수를 가진 interface다(IF1c): 순수 가상·기본 본문 Pure const·Result 반환.
+ROCKS_INTERFACE()
+class IFixtureScored {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_FUNCTION() virtual int32 Score(int32 bonus) noexcept = 0;
+
+    ROCKS_FUNCTION(Pure) virtual int32 Peek() const noexcept {
+        return -1;
+    }
+
+    ROCKS_FUNCTION() virtual Result<int32> Spend(int32 amount) noexcept = 0;
+
+protected:
+    ~IFixtureScored() = default;
+};
+
+// base interface의 slot 뒤에 자기 함수를 더한다.
+ROCKS_INTERFACE()
+class IFixtureRanked : public IFixtureScored {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_FUNCTION(Pure) virtual int32 Rank() const noexcept = 0;
+
+protected:
+    ~IFixtureRanked() = default;
+};
+
+// interface 함수를 구현한다: Score는 리플렉션 override(이름 조회가 클래스 함수를 먼저 잡는다),
+// Spend·Rank는 리플렉션하지 않은 override, Peek은 interface 기본 본문이다.
+ROCKS_CLASS()
+class ScoreKeeper : public Object, public IFixtureRanked {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_PROPERTY() int32 score = 0;
+
+    ROCKS_FUNCTION() int32 Score(int32 bonus) noexcept override {
+        score += bonus;
+        return score;
+    }
+
+    Result<int32> Spend(int32 amount) noexcept override {
+        if (amount > score) {
+            return Result<int32>::Failure(ErrorCode::Overflow);
+        }
+
+        score -= amount;
+        return Result<int32>::Success(score);
+    }
+
+    int32 Rank() const noexcept override {
+        return 1;
+    }
+};
+
+// base 클래스의 구현 표를 물려받고 Rank를 다시 구현하며 Spend override를 리플렉션한다(slot은 그대로
+// interface 함수 ID — 앞부분 규칙).
+ROCKS_CLASS()
+class ScoreKeeperChild : public ScoreKeeper {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_FUNCTION() Result<int32> Spend(int32 amount) noexcept override {
+        score -= amount * 2;
+        return Result<int32>::Success(score);
+    }
+
+    int32 Rank() const noexcept override {
+        return 99;
+    }
+};
+
 // interface를 구현하지 않는다(ObjectCast가 Success(nullptr)).
 ROCKS_CLASS()
 class InterfaceFree : public Object {

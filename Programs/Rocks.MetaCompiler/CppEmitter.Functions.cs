@@ -128,6 +128,41 @@ internal static partial class CppEmitter
                     Body("}");
                     call = $"{native}::{function.Name}({arguments})";
                 }
+                else if (type.IsInterface)
+                {
+                    // interface 함수는 대상을 Object로 열고 실제 타입의 구현 표에서 interface 포인터를 찾아 가상 호출한다(Docs/Design/
+                    // InterfaceReflection.ko.md IR-D7 — C++ 구현·리플렉션 override 모두 닿는다). 미구현·스크립트 구현(IF3 전)은 TypeMismatch다.
+                    // 쓰기 함수는 읽기 Borrow로 구현 여부를 먼저 본다(미구현 객체의 쓰기 Borrow가 변경 표지를 올리지 않게).
+                    if (!function.IsConst)
+                    {
+                        Body("{");
+                        Body("auto probe = registry.Resolve<::rocks::Object>(access, self);");
+                        Body("if (!probe) {");
+                        Body("return Result<void>::Failure(probe.Error());");
+                        Body("}");
+                        Body($"auto implemented = ObjectCast<{native}>(probe.Value());");
+                        Body("if (!implemented) {");
+                        Body("return Result<void>::Failure(implemented.Error());");
+                        Body("}");
+                        Body("if (implemented.Value() == nullptr) {");
+                        Body("return Result<void>::Failure(ErrorCode::TypeMismatch);");
+                        Body("}");
+                        Body("}");
+                    }
+
+                    Body($"auto borrow = registry.{(function.IsConst ? "Resolve" : "ResolveForWrite")}<::rocks::Object>(access, self);");
+                    Body("if (!borrow) {");
+                    Body("return Result<void>::Failure(borrow.Error());");
+                    Body("}");
+                    Body($"auto target = ObjectCast<{native}>(borrow.Value());");
+                    Body("if (!target) {");
+                    Body("return Result<void>::Failure(target.Error());");
+                    Body("}");
+                    Body("if (target.Value() == nullptr) {");
+                    Body("return Result<void>::Failure(ErrorCode::TypeMismatch);");
+                    Body("}");
+                    call = $"target.Value()->{function.Name}({arguments})";
+                }
                 else
                 {
                     // const 함수는 대상을 읽기로, 그 밖은 쓰기로 해석한다(FD8 — encode 고정 중이면 Busy, MutationStamp가 오른다).

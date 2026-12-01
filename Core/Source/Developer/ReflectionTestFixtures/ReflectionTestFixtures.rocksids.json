@@ -3961,6 +3961,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ScoreKeeper::score",
+      "id": "a43985974c0c40b2a6e50716914df1ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::StructHolder::flag",
       "id": "6665b13a74cc43e1bd16b68cd5b33698",
       "aliases": [],
@@ -4815,6 +4822,34 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::IFixtureRanked::Rank",
+      "id": "5aa03c1c1f2b4f86af638be10f5b6f15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::IFixtureScored::Peek",
+      "id": "a59bb17db5734c67936ab2c9f772778b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::IFixtureScored::Score",
+      "id": "b70ad1f8b815410b9dac3b123d11ad26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::IFixtureScored::Spend",
+      "id": "e94d49f6adc1413d9be11a2e18bd6741",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::NotifyModel::Doubled",
       "id": "b2e75184efd44acc9e9d5f4b18008680",
       "aliases": [],
@@ -4838,6 +4873,20 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::NotifyWidget::Total",
       "id": "0efa1158e3584580906eafe14d25a975",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScoreKeeper::Score",
+      "id": "b53e597f6c9248b6a772d9a714eb78cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScoreKeeperChild::Spend",
+      "id": "1c84f6488256487287e49f8345077b79",
       "aliases": [],
       "retired": false
     },
@@ -5566,8 +5615,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureRanked",
+      "id": "0ab66f8a2f0649e2b3500b27e34ed37d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::IFixtureReusable",
       "id": "1f747b6de40c42dabb696058e086a2b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureScored",
+      "id": "031ac118e39a462c8ff4d4b3190256c1",
       "aliases": [],
       "retired": false
     },
@@ -6296,6 +6359,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::SceneFixture",
       "id": "8b12e84f72fd456ab92aecdf51a66685",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScoreKeeper",
+      "id": "83de1b55276e4ac58d236f1804f5b778",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScoreKeeperChild",
+      "id": "fd9fde404bf24b9388719f7c94f29c49",
       "aliases": [],
       "retired": false
     },

@@ -21,10 +21,12 @@ struct FunctionBlockLayout {
     usize Place(usize offset) noexcept;
 };
 
-// 함수 서술을 검사한다(같은 타입 안의 ID·실효 이름 유일성 포함 — 겹치면 AlreadyExists, 그 밖의
-// 위반은 InvalidArgument, 크기 넘침은 Overflow). 기반 체인과의 겹침은 FunctionsConflictWithBase다.
-Result<FunctionBlockLayout> ValidateFunctionList(const TypeSchema& schema,
-                                                 const RuntimeTypeOps& ops) noexcept;
+// 함수 서술(functions)과 연산(ops — 같은 수·순서)을 검사한다(같은 타입 안의 ID·실효 이름 유일성
+// 포함 — 겹치면 AlreadyExists, 그 밖의 위반은 InvalidArgument, 크기 넘침은 Overflow). 클래스
+// 등록과 interface 등록(Docs/Design/InterfaceReflection.ko.md IF1c)이 함께 쓴다. 기반 체인과의
+// 겹침은 FunctionsConflictWithBase다.
+Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> functions,
+                                                 Span<const RuntimeFunctionOps> ops) noexcept;
 
 // functions의 ID·실효 이름(대소문자 무시)이 기반 타입의 함수와 겹치는지다.
 bool FunctionsConflictWithBase(Span<const FunctionSchema> functions,
@@ -32,8 +34,10 @@ bool FunctionsConflictWithBase(Span<const FunctionSchema> functions,
 
 // 검사를 마친 함수 서술·연산을 block(layout으로 배치한 레코드 블록)에 깊게 복사하고 이름을 text
 // 위치에 이어 쓴다. 복사본의 span을 functions·functionOps에 둔다.
-void CopyFunctions(const FunctionBlockLayout& layout, uint8* block, const TypeSchema& schema,
-                   const RuntimeTypeOps& ops, uint8*& text, Span<const FunctionSchema>& functions,
+void CopyFunctions(const FunctionBlockLayout& layout, uint8* block,
+                   Span<const FunctionSchema> sourceFunctions,
+                   Span<const RuntimeFunctionOps> sourceOps, uint8*& text,
+                   Span<const FunctionSchema>& functions,
                    Span<const RuntimeFunctionOps>& functionOps) noexcept;
 
 // 레코드 블록 안 이벤트 필드 배열의 배치다(ED15). ValidateEventList가 수·문자열 크기를 세고,

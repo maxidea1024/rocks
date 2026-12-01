@@ -43,8 +43,12 @@ internal sealed record ScriptTypeSpec(bool Type, bool NotType, bool Extensible, 
 // 정한다(문자열로 비교하지 않는다). Atomic은 TypeFlags::Atomic(값이 통째 단위 — Docs/Design/ReflectionExtensions.ko.md
 // 3.1절)이고 struct 전용이다(CLASS 지정자 표에는 없으므로 ROCKS_CLASS(Atomic)은 모르는 지정자다). ToolName은 Name="…"의
 // 타입 도구 이름(없으면 "")이다.
-// INTERFACE 지정자 결과다(Docs/Design/InterfaceReflection.ko.md IR-D2). ToolName은 Name="…"의 값(없으면 "")이다.
-internal sealed record InterfaceSpec(string ToolName, bool NativeOnly, bool EditorOnly);
+// INTERFACE 지정자 결과다(Docs/Design/InterfaceReflection.ko.md IR-D2). ToolName은 Name="…"의 값(없으면 "")이다. Script는 Sparks 노출
+// 지정자(ScriptType·NotScriptType — 클래스와 같이 base interface에서 상속하고 NotScriptType이 끊는다, IF2 10절)다.
+internal sealed record InterfaceSpec(string ToolName, bool NativeOnly, bool EditorOnly)
+{
+    public ScriptTypeSpec Script { get; init; } = ScriptTypeSpec.None;
+}
 
 internal sealed record StructSpec(uint Version, string Binds, bool Atomic, string ToolName = "")
 {
@@ -252,16 +256,19 @@ internal static class Specifiers
         Dictionary<string, Value?> values = Parse(text, symbol);
         foreach ((string key, Value? value) in values)
         {
-            bool flag = key is "NativeOnly" or "EditorOnly";
+            bool flag = key is "NativeOnly" or "EditorOnly" or "ScriptType" or "NotScriptType";
             bool label = key is "Name";
             if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
             {
                 throw new MetadataException($"{symbol}: unsupported INTERFACE specifier/value {key}",
-                    hint: "ROCKS_INTERFACE takes Name=\"<type tool name>\", NativeOnly and EditorOnly (Sparks exposure comes with a later stage).");
+                    hint: "ROCKS_INTERFACE takes Name=\"<type tool name>\", NativeOnly, EditorOnly, ScriptType and NotScriptType.");
             }
         }
 
-        return new(TypeName(values, symbol), values.ContainsKey("NativeOnly"), values.ContainsKey("EditorOnly"));
+        return new(TypeName(values, symbol), values.ContainsKey("NativeOnly"), values.ContainsKey("EditorOnly"))
+        {
+            Script = new(values.ContainsKey("ScriptType"), values.ContainsKey("NotScriptType"), false, false)
+        };
     }
 
     public static StructSpec Struct(string text, string symbol)

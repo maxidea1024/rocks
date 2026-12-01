@@ -430,6 +430,82 @@ TEST(SparksTypes_EngineStructBase) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 엔진 object가 구현한 interface(schema `interfaces` — Docs/Design/InterfaceReflection.ko.md 10절):
+// 엔진 객체를 구현 interface·그 조상 interface 변수에 대입하고 인자로 넘긴다(기반 클래스가 구현한
+// interface 포함). 구현하지 않은 interface로는 대입할 수 없다. scriptImplementable false
+// interface는 Sparks class가 구현할 수 없고(S0322), `interfaces`의 이름은 interface여야
+// 한다(S1120).
+TEST(SparksTypes_EngineInterfaces) {
+    SystemAllocator allocator;
+    constexpr StringView Schema =
+        R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "Usable", "id": "5a7e0000000000000000000000000002", "kind": "interface", "functions": [ { "name": "Use", "id": "5a7e0000000000000000000000000201" } ] },
+{ "name": "Rankable", "id": "5a7e0000000000000000000000000003", "kind": "interface", "base": "Usable" },
+{ "name": "Sealed", "id": "5a7e0000000000000000000000000004", "kind": "interface", "scriptImplementable": false },
+{ "name": "Gadget", "id": "5a7e0000000000000000000000000005", "kind": "object", "base": "Actor", "scriptExtensible": true, "interfaces": [ "Rankable", "Sealed" ] },
+{ "name": "Widget", "id": "5a7e0000000000000000000000000006", "kind": "object", "base": "Gadget" },
+{ "name": "Plain", "id": "5a7e0000000000000000000000000007", "kind": "object" }
+] })";
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(Schema));
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "Main.spark",
+                       "fn Take(u: Usable) { _ = u; }\n"              // 1
+                       "fn Check(g: Gadget, w: Widget, p: Plain) {\n" // 2
+                       "    let a: Usable = g;\n"                     // 3
+                       "    let b: Rankable = w;\n"                   // 4
+                       "    let s: Sealed = w;\n"                     // 5
+                       "    Take(w);\n"                               // 6
+                       "    let c: Usable = p;\n"                     // 7
+                       "    _ = a; _ = b; _ = s; _ = c;\n"            // 8
+                       "}\n"                                          // 9
+                       "class Mine : Gadget { }\n"                    // 10
+                       "fn Inherit(m: Mine) {\n"                      // 11
+                       "    let u: Usable = m;\n"                     // 12
+                       "    _ = u;\n"                                 // 13
+                       "}\n"                                          // 14
+                       "fn Cast(p: Plain, u: Usable) {\n"             // 15
+                       "    _ = p as? Usable;\n"                      // 16
+                       "    _ = u as? Gadget;\n"                      // 17
+                       "}\n");                                        // 18
+        REQUIRE(fixture.Check());
+        REQUIRE(fixture.diagnostics.Count() == 1);
+        CHECK(fixture.Says(0, C::TypeMismatch, 7, 21,
+                           "A value of type 'Plain' cannot be used as 'Usable'.",
+                           "Use a value of that type."));
+    }
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(Schema));
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "Main.spark", "class Bad : Actor, Sealed { }\n");
+        REQUIRE(fixture.Check());
+        REQUIRE(fixture.diagnostics.Count() == 1);
+        CHECK(fixture.Says(0, C::InvalidBase, 1, 20,
+                           "Interface 'Sealed' is implemented only by engine (C++) classes.",
+                           "Fix the base list, as in 'class Door : ScriptableComponent'."));
+    }
+    {
+        constexpr StringView Broken =
+            R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Broken", "id": "5a7e0000000000000000000000000009", "kind": "object", "interfaces": [ "Plain" ] },
+{ "name": "Plain", "id": "5a7e0000000000000000000000000007", "kind": "object" }
+] })";
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(Broken));
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "Main.spark", "fn F() { }\n");
+        REQUIRE(fixture.Check());
+        REQUIRE(fixture.diagnostics.Count() == 1);
+        CHECK(fixture.Says(0, C::InvalidBindingSchema, 2, 97,
+                           "Implemented type 'Plain' is not an interface of the binding schemas.",
+                           "Regenerate the binding schema; do not edit it by hand."));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 두 번째 시험 프로그램은 진단이 없다(퍼즈의 출발점이 올바른 프로그램이다).
 TEST(SparksTypes_LiteralProgramIsClean) {
     SystemAllocator allocator;
