@@ -1,17 +1,32 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/ErrorHint.h>
+#include <UiFramework/Controls/Hyperlink.h>
+#include <UiFramework/Controls/InlineErrorText.h>
+#include <UiFramework/Controls/NoticeBox.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/RolloutBox.h>
+#include <UiFramework/Layout/SectionHeader.h>
+#include <UiFramework/Layout/Separator.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Text/TextLabel.h>
+
+#include "RichTextTestSupport.h"
 
 // 에디터 기본 부품 시험이다(Docs/Design/UiToolkit 31장 UW4c). c0 기반: RolloutBox 배율 애니메이션
 // (주입 시계·루트 끝값·비유한 무시), 접근성 상태(체크·펼침), 버튼 글자·단순 글자 버튼 스타일 값.
+// c1 표시 부품: 구분선 크기·두께 검사, 머리글 선 배치(정렬 셋), 링크(누름 콜백·LinkService·밑줄
+// 상태·Hand 커서·역할), 오류 글자(접힘·펼침 애니메이션·EditableTextBox 주입), 오류 아이콘(Hidden
+// 자리 유지·툴팁), 알림 상자(크기·종류·오른쪽 내용).
 
 namespace rocks::ui {
 
@@ -23,6 +38,63 @@ constexpr double RolloutSeconds = 0.1;
 constexpr double RolloutHalfStep = 0.05;
 // CubicOut 절반 = 1 − 0.5³이다.
 constexpr float CubicOutHalf = 0.875f;
+constexpr float HeaderWidth = 200;
+constexpr float TestFontSize = 8;
+
+// 연 URL을 기록하는 가짜 링크 서비스다.
+class EditorBasicsLinks final : public LinkService {
+public:
+    explicit EditorBasicsLinks(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    Result<void> OpenLink(StringView url) noexcept override {
+        ++calls;
+        return last.TryAssign(url);
+    }
+
+    String last;
+    uint32 calls = 0;
+};
+
+// 루트 Overlay에 요소 하나를 두고 주입 시계로 프레임을 돌리는 시험대다.
+struct BasicsBench {
+    SystemAllocator allocator;
+    ManualClock clock;
+    Application app{allocator};
+    SharedPtr<Overlay> host;
+    SharedPtr<RichTestShaper> shaper;
+
+    bool Make(const SharedPtr<Element>& child) noexcept {
+        app.SetClock(clock.Function());
+        auto made = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        if (!made || !made.Value()->TryAddChild(child)) {
+            return false;
+        }
+
+        host = made.Value();
+        app.SetRoot(host);
+        return Frame();
+    }
+
+    bool Frame(double seconds = 0) noexcept {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(EditorBasicsViewport, {}), 1));
+    }
+
+    bool Pointer(PointerEventType type, Vec2 at) noexcept {
+        return static_cast<bool>(app.RoutePointer({type, at}));
+    }
+
+    static Vec2 Center(const Element& element) noexcept {
+        return element.GetGeometry().render.Apply(element.GetGeometry().size * 0.5f);
+    }
+};
+
+SharedPtr<RichTestShaper> MakeShaper(Allocator& allocator) noexcept {
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    return shaper ? shaper.Value() : SharedPtr<RichTestShaper>{};
+}
 
 } // namespace
 
@@ -100,6 +172,171 @@ TEST(UiFramework_ActionButtonBaseStyles) {
     CHECK(PrimaryIconButtonStyle().normal == PrimaryButtonStyle().normal);
     CHECK(PrimaryButtonTextStyle().font.typeface == Typeface::Bold);
     CHECK(ButtonTextStyle() == NormalTextStyle());
+}
+
+// 구분선: 원하는 크기는 (16, 두께)/(두께, 16)이고 음수·비유한 두께는 거부한다.
+TEST(UiFramework_SeparatorSizesAndValidates) {
+    SystemAllocator allocator;
+    auto line = SharedPtr<Separator>::TryMake(allocator, allocator);
+    auto column = SharedPtr<Separator>::TryMake(allocator, allocator, Orientation::Vertical);
+    REQUIRE(line && column);
+    CHECK(line.Value()->ComputeDesiredSize(1) == Vec2(SeparatorDefaultLength, 3));
+    CHECK(column.Value()->ComputeDesiredSize(1) == Vec2(3, SeparatorDefaultLength));
+    CHECK(line.Value()->SetThickness(-1).Error() == ErrorCode::InvalidArgument);
+    CHECK(line.Value()->SetThickness(platform::PlatformMath::QuietNaN<float>()).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(line.Value()->SetThickness(1));
+    CHECK(line.Value()->ComputeDesiredSize(1).y == 1);
+    CHECK(line.Value()->GetVisibility() == Visibility::HitTestInvisible);
+}
+
+// 머리글: Left는 왼쪽 선 0·오른쪽 선이 남은 폭, Right는 반대, Center는 반씩이다(내용 좌우 여백 5).
+TEST(UiFramework_SectionHeaderPlacesLines) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    REQUIRE(shaper);
+    auto header = SharedPtr<SectionHeader>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(header && label);
+    auto text = Text::Invariant(allocator, "Title");
+    REQUIRE(text && shaper->Shape(*label.Value(), text.Value(), TestFontSize));
+    CHECK(header.Value()->Initialize({}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(header.Value()->Initialize(label.Value()));
+    CHECK(header.Value()->Initialize(label.Value()).Error() == ErrorCode::AlreadyExists);
+    const Vec2 size = header.Value()->ComputeDesiredSize(1);
+    const float content = label.Value()->SlotDesiredSize().x;
+    CHECK(size.x == content + SectionHeaderContentPadding * 2);
+    const auto arrange = [&](SectionHeaderAlignment alignment) noexcept {
+        header.Value()->SetAlignment(alignment);
+        return static_cast<bool>(
+            header.Value()->Arrange(Geometry::Root({HeaderWidth, size.y}, {})));
+    };
+    const float free = HeaderWidth - content - SectionHeaderContentPadding * 2;
+    REQUIRE(arrange(SectionHeaderAlignment::Left));
+    CHECK(header.Value()->LeadingLine()->GetGeometry().size.x == 0);
+    CHECK(header.Value()->TrailingLine()->GetGeometry().size.x == free);
+    REQUIRE(arrange(SectionHeaderAlignment::Right));
+    CHECK(header.Value()->LeadingLine()->GetGeometry().size.x == free);
+    CHECK(header.Value()->TrailingLine()->GetGeometry().size.x == 0);
+    REQUIRE(arrange(SectionHeaderAlignment::Center));
+    CHECK(header.Value()->LeadingLine()->GetGeometry().size.x == free * 0.5f);
+    CHECK(header.Value()->LeadingLine()->Color().Resolve(DefaultThemeColors(), {}).a ==
+          SectionHeaderLineAlpha);
+}
+
+// 링크: 누르면 OnNavigate, 콜백이 없으면 LinkService로 url을 연다. 밑줄은 평소 점선·올림 실선·눌림
+// 없음이고 커서는 Hand, 역할은 Link다.
+TEST(UiFramework_HyperlinkNavigatesAndUnderlines) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto link = SharedPtr<Hyperlink>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(link);
+    uint32 navigated = 0;
+    REQUIRE(link.Value()->Initialize(
+        {.text = "Docs",
+         .fontSize = TestFontSize,
+         .onNavigate = Delegate<void()>::CreateLambda([&navigated]() noexcept { ++navigated; })}));
+    REQUIRE(bench.Make(link.Value()));
+    const Vec2 at = BasicsBench::Center(*link.Value());
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::Dotted);
+    REQUIRE(bench.Pointer(PointerEventType::Move, at));
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::Solid);
+    CHECK(bench.app.QueryMouseCursor(at) == input::MouseCursor::Hand);
+    REQUIRE(bench.Pointer(PointerEventType::Down, at));
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::None);
+    REQUIRE(bench.Pointer(PointerEventType::Up, at));
+    CHECK(navigated == 1);
+    CHECK(link.Value()->GetAccessibleRole() == AccessibleRole::Link);
+    CHECK(link.Value()->DefaultAccessibleText() == "Docs");
+
+    auto links = SharedPtr<EditorBasicsLinks>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(links && bench.app.SetLinkService(links.Value()));
+    link.Value()->SetOnNavigate({});
+    REQUIRE(link.Value()->SetUrl("https://example.com/docs"));
+    REQUIRE(bench.Pointer(PointerEventType::Down, at));
+    REQUIRE(bench.Pointer(PointerEventType::Up, at));
+    CHECK(links.Value()->calls == 1 && links.Value()->last.View() == "https://example.com/docs");
+}
+
+// 오류 글자: 처음엔 접힘, 오류가 생기면 보이고 0.15초 펼친다(주입 시계), 지우면 접힌다.
+// EditableTextBox에 주입하면 상자 오류가 이것으로 온다.
+TEST(UiFramework_InlineErrorTextCollapsesAndRollsOut) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto error =
+        SharedPtr<InlineErrorText>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(error);
+    CHECK(error.Value()->SetErrorText("x").Error() == ErrorCode::NotReady);
+    REQUIRE(error.Value()->Initialize(TestFontSize));
+    REQUIRE(bench.Make(error.Value()));
+    CHECK(error.Value()->GetVisibility() == Visibility::Collapsed && !error.Value()->HasError());
+    REQUIRE(error.Value()->SetErrorText("Name is required"));
+    CHECK(error.Value()->GetVisibility() == Visibility::Visible);
+    REQUIRE(error.Value()->Rollout()->IsAnimating());
+    CHECK(error.Value()->Rollout()->Scale() == 0);
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame(ErrorRolloutSeconds * 0.5));
+    CHECK(math::Abs(error.Value()->Rollout()->Scale() - 0.5f) < 1e-4f);
+    REQUIRE(bench.Frame(ErrorRolloutSeconds * 0.5));
+    CHECK(error.Value()->Rollout()->Scale() == 1);
+    // 글자만 바뀌면 다시 펼치지 않는다.
+    REQUIRE(error.Value()->SetErrorText("Still required"));
+    CHECK(!error.Value()->Rollout()->IsAnimating() && error.Value()->Error() == "Still required");
+    REQUIRE(error.Value()->SetError({}));
+    CHECK(error.Value()->GetVisibility() == Visibility::Collapsed);
+
+    auto box = SharedPtr<EditableTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                   Platform{}, false);
+    REQUIRE(box && box.Value()->Initialize("", TestFontSize));
+    REQUIRE(box.Value()->SetErrorReporter(error.Value()));
+    auto message = Text::Invariant(bench.allocator, "Too long");
+    REQUIRE(message && box.Value()->SetError(message.Value()));
+    CHECK(error.Value()->Error() == "Too long" && box.Value()->ErrorMarker() == nullptr);
+}
+
+// 오류 아이콘: 빈 오류면 Hidden(자리 유지), 오류가 있으면 보이고 툴팁이 오류 글자다.
+TEST(UiFramework_ErrorHintKeepsSpaceAndShowsToolTip) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto hint = SharedPtr<ErrorHint>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(hint && hint.Value()->Initialize());
+    REQUIRE(bench.Make(hint.Value()));
+    CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
+    const Vec2 empty = hint.Value()->ComputeDesiredSize(1);
+    CHECK(empty.x == icons::Icon16.x + ErrorHintPadding.x + ErrorHintPadding.z);
+    CHECK(!hint.Value()->MakeToolTip());
+    REQUIRE(hint.Value()->SetErrorText("Invalid"));
+    CHECK(hint.Value()->GetVisibility() == Visibility::Visible && hint.Value()->HasError());
+    CHECK(static_cast<bool>(hint.Value()->MakeToolTip()));
+    REQUIRE(hint.Value()->SetErrorText({}));
+    CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
+}
+
+// 알림 상자: 크기는 여백 16·아이콘 24·간격 16·글자·내용이고, 내용은 오른쪽 끝, 종류는 바꿀 수 있다.
+TEST(UiFramework_NoticeBoxLaysOutIconTextAndContent) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto notice = SharedPtr<NoticeBox>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto content = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(bench.shaper && notice && content);
+    REQUIRE(content.Value()->SetWidthOverride(30));
+    REQUIRE(content.Value()->SetHeightOverride(20));
+    REQUIRE(notice.Value()->Initialize({.kind = NoticeKind::Error,
+                                        .message = "Failed",
+                                        .content = content.Value(),
+                                        .autoWrap = false,
+                                        .fontSize = TestFontSize}));
+    REQUIRE(bench.Make(notice.Value()));
+    const Geometry& box = notice.Value()->GetGeometry();
+    const Geometry& placed = content.Value()->GetGeometry();
+    CHECK(box.size.y >= NoticeBoxPadding * 2 + icons::Icon24.y);
+    CHECK(placed.render.tx - box.render.tx == box.size.x - NoticeBoxPadding - 30);
+    CHECK(notice.Value()->Kind() == NoticeKind::Error && notice.Value()->Message() == "Failed");
+    REQUIRE(notice.Value()->SetKind(NoticeKind::Info));
+    CHECK(notice.Value()->Kind() == NoticeKind::Info);
 }
 
 } // namespace rocks::ui
