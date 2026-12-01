@@ -843,6 +843,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::sourceMips",
+      "id": "f68833f0f00d4821b4439b2dbb138c2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::srgb",
       "id": "fc10ea8694164736999704c9a0d458a5",
       "aliases": [],

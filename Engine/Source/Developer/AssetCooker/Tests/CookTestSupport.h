@@ -155,7 +155,7 @@ struct CookScene {
     explicit CookScene(AssetEnv& sceneEnv, bool withEngine = false) noexcept
         : env(sceneEnv), layout(env.allocator),
           files(env.allocator, withEngine ? InitializedWithEngine(layout) : Initialized(layout)),
-          index(env.allocator, layout), settings(env.allocator) {
+          index(env.allocator, layout), settings(env.allocator), engineContent(env.allocator) {
     }
 
     static StringView Initialized(ProjectLayout& layout) noexcept {
@@ -229,6 +229,7 @@ struct CookScene {
         request.index = &index;
         request.types = &env.types;
         request.settings = &settings;
+        request.engineContent = &engineContent;
         request.paths = paths;
         request.existing = existing;
         return request;
@@ -246,6 +247,8 @@ struct CookScene {
     MemoryFileSystem files;
     AssetIndex index;
     CookSettings settings;
+    // 엔진 필수 에셋(Docs/Design/AssetSystem 10.4절 — 기본 빈 목록)이다.
+    EngineContentSettings engineContent;
 };
 
 inline bool Push(Array<String>& list, StringView text) noexcept {

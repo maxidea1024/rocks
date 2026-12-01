@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Object/EditChange.h>
 #include <Object/Object.h>
 #include <Object/ValueSame.h>
 

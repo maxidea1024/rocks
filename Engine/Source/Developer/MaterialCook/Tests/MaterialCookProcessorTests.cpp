@@ -22,6 +22,7 @@
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MaterialCook/MaterialShaderBundles.h>
@@ -745,6 +746,52 @@ TEST(MaterialCook_ProcessorParameterNameAndEmptyFormats) {
         REQUIRE(scene.Cook(out));
         CHECK(!out.sink.Bytes().IsEmpty());
     }
+}
+
+// 다시 만들기(12.8절 MS3d4b): BuildBundles는 Cook이 실행 안 표에 넣는 Record와 같은 묶음을 패키지
+// 쓰기 없이 만든다. hook 구현은 단계 요청에 에디터 패키지 집합이 없으면 false다.
+TEST(MaterialCook_ProcessorBuildBundlesMatchesCook) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    MaterialShaderBundleTable table(scene.env.allocator);
+    CookOut cooked(scene.env.allocator);
+    REQUIRE(scene.Cook(cooked, nullptr, false, &table));
+    const MaterialShaderBundleRecord* stored =
+        table.Find(asset_test::FixedId(MaterialIdValue), Sha256::Hash(Span<const uint8>()));
+    REQUIRE(stored != nullptr);
+
+    MaterialCookProcessor processor(scene.env.allocator,
+                                    Span<const shader::ShaderFormatFacts>(scene.formats), nullptr);
+    CookOut out(scene.env.allocator);
+    CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+    MaterialShaderBundleRecord rebuilt(scene.env.allocator);
+    REQUIRE(processor.BuildBundles(context, rebuilt));
+    CHECK(out.sink.Bytes().IsEmpty());
+    Array<NuggetValue> left(scene.env.allocator);
+    Array<NuggetValue> right(scene.env.allocator);
+    REQUIRE(WriteMaterialShaderBundleRecord(*stored, left));
+    REQUIRE(WriteMaterialShaderBundleRecord(rebuilt, right));
+    REQUIRE(left.Size() == right.Size());
+    for (usize index = 0; index < left.Size(); ++index) {
+        CHECK(left[index].id == right[index].id);
+        const Span<const uint8> a = left[index].bytes.View();
+        const Span<const uint8> b = right[index].bytes.View();
+        REQUIRE(a.Size() == b.Size());
+        for (usize at = 0; at < a.Size(); ++at) {
+            CHECK(a[at] == b[at]);
+        }
+    }
+
+    MaterialEditorShaderSetRebuilder rebuilder(processor);
+    CookedManifestEntry entry(scene.env.allocator);
+    entry.asset = asset_test::FixedId(MaterialIdValue);
+    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    CookArtifactRequest request;
+    request.allocator = &scene.env.allocator;
+    request.profile = &scene.profile;
+    auto missing = rebuilder.Rebuild(request, entry, rebuilt);
+    REQUIRE(missing);
+    CHECK(!missing.Value());
 }
 
 // cookKey가 0이면 InvalidArgument다(서로 다른 쿠킹이 같은 셰이더 묶음 Record 키를 쓰지 않게).

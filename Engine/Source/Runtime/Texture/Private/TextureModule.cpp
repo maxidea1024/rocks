@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Module/ModuleEntry.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <Texture/Texture.h>
@@ -51,7 +52,52 @@ Result<void> TextureSource::Validate(const TextureSource& source) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // mip 수는 긴 축(Volume이면 깊이 포함 — 여기서는 차원을 모르므로 slice도 본다)의 사슬 길이
+    // 이하다(12.18 TP5a).
+    uint32 longest = source.sizeX > source.sizeY ? source.sizeX : source.sizeY;
+    longest = source.numSlices > longest ? source.numSlices : longest;
+    uint32 chain = 1;
+    while (longest > 1) {
+        longest >>= 1;
+        ++chain;
+    }
+
+    if (source.numMips == 0 || source.numMips > chain) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Result<void>::Success();
+}
+
+uint64 TextureSourceBytes(TextureSourceFormat format, uint32 sizeX, uint32 sizeY, uint32 slices,
+                          uint32 mips, bool volume) noexcept {
+    // 넘치면 0이다(UE FGuardedInt64 — 각 축 32비트라 mip 하나의 곱은 texel 16 byte까지 넘치지 않을
+    // 수 있지만 합과 큰 slice 수는 넘칠 수 있다).
+    constexpr uint32 SizeBits = 32;
+    const uint64 texel = TextureSourceTexelBytes(format);
+    const uint64 limit = NumericLimits<uint64>::Max();
+    uint64 total = 0;
+    for (uint32 mip = 0; mip < mips; ++mip) {
+        const uint64 shiftedX = mip < SizeBits ? sizeX >> mip : 0;
+        const uint64 shiftedY = mip < SizeBits ? sizeY >> mip : 0;
+        const uint64 shiftedZ = mip < SizeBits ? slices >> mip : 0;
+        const uint64 x = shiftedX == 0 ? 1 : shiftedX;
+        const uint64 y = shiftedY == 0 ? 1 : shiftedY;
+        const uint64 z = !volume ? slices : (shiftedZ == 0 ? 1 : shiftedZ);
+        const uint64 plane = x * y;
+        if (texel != 0 && z != 0 && plane > limit / z / texel) {
+            return 0;
+        }
+
+        const uint64 bytes = plane * z * texel;
+        if (bytes > limit - total) {
+            return 0;
+        }
+
+        total += bytes;
+    }
+
+    return total;
 }
 
 Result<void> TexturePlatformData::Validate(const TexturePlatformData& data) noexcept {

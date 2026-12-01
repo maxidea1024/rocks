@@ -303,6 +303,105 @@ TEST(CookTargets_MountScopedAll) {
     CHECK(TargetOf(out, MaterialId)->primary && TargetOf(out, FontId)->primary);
 }
 
+namespace {
+
+// 엔진 필수 항목 하나를 engineContent에 더한다(id는 FixedId 텍스트).
+bool AddRequired(CookScene& scene, StringView path, uint64 id, StringView type) noexcept {
+    EngineRequiredAsset entry(scene.env.allocator);
+    auto text = TryFormat(scene.env.allocator, "{}", FixedId(id));
+    return text && entry.path.TryAssign(path) && entry.id.TryAssign(text.Value().View()) &&
+           entry.type.TryAssign(type) &&
+           static_cast<bool>(scene.engineContent.requiredAssets.TryPushBack(Move(entry)));
+}
+
+} // namespace
+
+// 엔진 필수 에셋(Docs/Design/AssetSystem 10.4절 결정 2·3): 설정이 비어도 뿌리이고 Hard 폐포를
+// 따른다. alwaysCook·부분 쿠킹 인자와 함께 늘 들어간다. 검사 실패는 오류(setting = 항목 순번):
+// NeverCook NeverCookReferenced, 다른 id MissingDependency(related = 실제 id), 없는 경로
+// MissingDependency(asset = 기대 id), 다른 타입 TypeMismatch, `/Engine` 마운트 없음
+// MissingDependency. engineContent가 null이면 InvalidArgument다.
+TEST(CookTargets_EngineRequiredAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene scene(env, true);
+    constexpr uint64 MapId = 310;
+    constexpr uint64 MaterialId = 320;
+    constexpr uint64 TextureId = 321;
+    constexpr uint64 WrongId = 399;
+    const Dep materialDeps[] = {{TextureId, K::Hard}};
+    const Node nodes[] = {
+        {"Project/Content/Maps/L.rasset", MapId},
+        {"Engine/Content/Materials/M.rasset", MaterialId, NodeType::Test, materialDeps},
+        {"Engine/Content/Textures/T.rasset", TextureId}};
+    REQUIRE(scene.Build(nodes));
+    REQUIRE(AddRequired(scene, "/Engine/Materials/M", MaterialId, "TestAsset"));
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 required[] = {MaterialId, TextureId};
+    CHECK(SameTargets(out, required) && out.diagnostics.IsEmpty());
+
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 all[] = {MapId, MaterialId, TextureId};
+    CHECK(SameTargets(out, all) && out.diagnostics.IsEmpty());
+    const StringView paths[] = {"/Game/Maps/L"};
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(paths), out));
+    CHECK(SameTargets(out, all));
+
+    // NeverCook은 오류다(경고 아님).
+    scene.ResetSettings();
+    REQUIRE(Push(scene.settings.neverCook, "/Engine/Materials/"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const ExpectedDiagnostic never[] = {{C::NeverCookReferenced, false, MaterialId, 0, 0}};
+    CHECK(out.targets.IsEmpty() && SameDiagnostics(out.diagnostics, never) && out.HasErrors());
+    scene.ResetSettings();
+
+    // 다른 id·없는 경로·다른 타입(두 번째 항목 — setting 1).
+    scene.engineContent.requiredAssets.Clear();
+    REQUIRE(AddRequired(scene, "/Engine/Textures/T", TextureId, "TestAsset"));
+    REQUIRE(AddRequired(scene, "/Engine/Materials/M", WrongId, "TestAsset"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const ExpectedDiagnostic wrong[] = {{C::MissingDependency, false, WrongId, MaterialId, 1}};
+    CHECK(SameDiagnostics(out.diagnostics, wrong));
+    scene.engineContent.requiredAssets.Clear();
+    REQUIRE(AddRequired(scene, "/Engine/Materials/Nope", MaterialId, "TestAsset"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const ExpectedDiagnostic missing[] = {{C::MissingDependency, false, MaterialId, 0, 0}};
+    CHECK(SameDiagnostics(out.diagnostics, missing));
+    scene.engineContent.requiredAssets.Clear();
+    REQUIRE(AddRequired(scene, "/Engine/Materials/M", MaterialId, "BaseGameAsset"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const ExpectedDiagnostic mismatch[] = {{C::TypeMismatch, false, MaterialId, 0, 0}};
+    CHECK(SameDiagnostics(out.diagnostics, mismatch) && out.targets.IsEmpty());
+
+    // 같은 경로 키 파일 둘(DuplicatePath)·같은 id 파일 둘(DuplicateAssetId).
+    CookScene duplicates(env, true);
+    const Node duplicateNodes[] = {{"Engine/Content/Materials/M.rasset", MaterialId},
+                                   {"Engine/Content/Materials/m.RASSET", MaterialId},
+                                   {"Engine/Content/Textures/T.rasset", TextureId},
+                                   {"Engine/Content/Textures/T2.rasset", TextureId}};
+    REQUIRE(duplicates.Build(duplicateNodes));
+    REQUIRE(AddRequired(duplicates, "/Engine/Materials/M", MaterialId, "TestAsset"));
+    REQUIRE(AddRequired(duplicates, "/Engine/Textures/T", TextureId, "TestAsset"));
+    REQUIRE(ComputeCookTargets(env.allocator, duplicates.Request(), out));
+    const ExpectedDiagnostic duplicated[] = {{C::DuplicatePath, false, MaterialId, 0, 0},
+                                             {C::DuplicateAssetId, false, TextureId, 0, 1}};
+    CHECK(SameDiagnostics(out.diagnostics, duplicated) && out.targets.IsEmpty());
+
+    // `/Engine` 마운트가 없는 배치.
+    CookScene gameOnly(env);
+    const Node gameNodes[] = {{"Maps/L.rasset", MapId}};
+    REQUIRE(gameOnly.Build(gameNodes));
+    REQUIRE(AddRequired(gameOnly, "/Engine/Materials/M", MaterialId, "TestAsset"));
+    REQUIRE(ComputeCookTargets(env.allocator, gameOnly.Request(), out));
+    CHECK(SameDiagnostics(out.diagnostics, missing));
+
+    CookTargetRequest unset = scene.Request();
+    unset.engineContent = nullptr;
+    CHECK(ComputeCookTargets(env.allocator, unset, out).Error() == ErrorCode::InvalidArgument);
+}
+
 // EditorOnly 에셋(대표 타입이 EditorOnly 클래스 — 결정 4, A4e2b)은 NeverCook과 같은 규칙이다:
 // alwaysCook이 직접 가리키면 경고 NeverCookReferenced(디렉터리 아래 둘 모두), Hard·bundle 참조는
 // 오류, Soft 설정에서 Soft로만 닿으면 제외 목록, PrimaryAsset 규칙으로만 닿으면 진단 없이 뺀다.

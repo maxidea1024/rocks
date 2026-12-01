@@ -18,10 +18,18 @@ namespace rocks {
 // RGBA16·RGBA16F 8, RGBA32F 16). 원본 디코더·빌드·검사가 같이 쓴다.
 ROCKS_TEXTURE_API uint32 TextureSourceTexelBytes(TextureSourceFormat format) noexcept;
 
+// 원본 mip 사슬 앞 mips개의 byte 수다(AssetSystem 12.18 TP5a — bulk는 mip 0부터 차례로 잇고, mip
+// m의 크기는 max(1, n >> m), Volume이면 깊이(slices)도 줄고 그 밖 slice 수는 그대로다 — UE
+// FTextureSource CalcMipOffset). mips 0이거나 uint64를 넘치면 0이다.
+ROCKS_TEXTURE_API uint64 TextureSourceBytes(TextureSourceFormat format, uint32 sizeX, uint32 sizeY,
+                                            uint32 slices, uint32 mips, bool volume) noexcept;
+
 // 원본 픽셀이다(UE FTextureSource 대응 — 12.4.4절). 원본 파일 byte가 아니라 디코딩한 정규 픽셀을
-// Bulk(Zstd, raw SHA-256 = 원본 정체성)로 담는다. Texture가 EditorOnly 필드로 가진다. NumMips·
-// NumLayers는 1만 구현이다(다른 값은 계약 — CheckTextureSettings). 검증 hook은 Format이 Invalid가
-// 아니면 크기 > 0·NumSlices ≥ 1을 본다(차원별 slice 규칙은 빌드 판정 — A5i).
+// Bulk(Zstd, raw SHA-256 = 원본 정체성)로 담는다. Texture가 EditorOnly 필드로 가진다. NumMips는
+// 원본 mip 사슬이다(12.18 TP5a — bulk 배치는 TextureSourceBytes), NumLayers는 1만 구현이다(다른
+// 값은 계약 — CheckTextureSettings). 검증 hook은 Format이 Invalid가 아니면 크기 > 0·NumSlices ≥ 1·
+// 1 ≤ NumMips ≤ 전체 사슬 길이(긴 축 — Volume 깊이 포함)를 본다(차원별 slice 규칙과 bulk byte 수는
+// 빌드 판정 — A5i).
 ROCKS_STRUCT()
 struct TextureSource {
     ROCKS_GENERATED_BODY()

@@ -811,7 +811,8 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
         // 물려받는다(Docs/Design/ChangeNotification.ko.md CN-D14·CN-D25 — 생성 코드는 자기 필드의
         // 칸만 채운다. 기반 thunk는 파생 객체에도 맞다). 상자 경유가 path thunk로 분리·연산하므로
         // path가 있는 항목만 받는다.
-        if ((!fieldOps[index].setter || !fieldOps[index].getter) && fieldOps[index].path && base) {
+        if ((!fieldOps[index].setter || !fieldOps[index].getter || !fieldOps[index].apply) &&
+            fieldOps[index].path && base) {
             for (const RuntimeFieldOps& inherited : base->ops.fields) {
                 if (inherited.fieldId == fieldOps[index].fieldId) {
                     if (!fieldOps[index].setter) {
@@ -820,6 +821,10 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
 
                     if (!fieldOps[index].getter) {
                         fieldOps[index].getter = inherited.getter;
+                    }
+
+                    if (!fieldOps[index].apply) {
+                        fieldOps[index].apply = inherited.apply;
                     }
 
                     break;
@@ -852,6 +857,18 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     record->ops.functions = functionOps;
     record->ops.events = eventOps;
     record->ops.subobjects = subobjectOps;
+    // 편집 hook의 빈 칸은 기반 레코드에서 물려받는다(Docs/Design/ChangeNotification.ko.md CN-D17 —
+    // 기반의 private hook·파생의 이름 가림·수동 함수표). mutating_이 등록·해제를 막으므로 기반
+    // 레코드가 그대로다.
+    if (base) {
+        RuntimeTypeOps::EditHookOps& hooks = record->ops.editHooks;
+        const RuntimeTypeOps::EditHookOps& inherited = base->ops.editHooks;
+        hooks.beforeEdit = hooks.beforeEdit ? hooks.beforeEdit : inherited.beforeEdit;
+        hooks.afterEdit = hooks.afterEdit ? hooks.afterEdit : inherited.afterEdit;
+        hooks.afterUndo = hooks.afterUndo ? hooks.afterUndo : inherited.afterUndo;
+        hooks.canEdit = hooks.canEdit ? hooks.canEdit : inherited.canEdit;
+    }
+
     if (subobjectBlock.count != 0) {
         // mutating_이 등록·해제를 막으므로 위에서 확인한 subobject 타입 레코드가 그대로 있다.
         platform::LockGuard lock(gate_);

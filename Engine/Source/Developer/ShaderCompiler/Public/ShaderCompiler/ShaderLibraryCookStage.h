@@ -15,13 +15,13 @@
 //
 // Run 흐름(SSD45): 형식 목록(graphicsBackends 순서) → 형식 정의 대조(위반 InvalidSetting) → 등록부
 // 원천에서 Freeze된 등록부(프로젝트 소속 타입이 있으면 Unsupported — ModuleLoader ML5b 전) → 원문
-// /Engine·관리자·너겟(request.nuggets, null이면 engineOnly일 때 엔진 너겟 root) → 형식마다 메모리
+// /Engine·관리자·너겟(request.nuggets — null이면 없이) → 형식마다 메모리
 // 라이브러리와 cookKey(SSD46) → 같은 cookKey의 재사용 후보면 Reuse, 아니면 staging 파일 + Produce.
 // job 실패는 형식마다 진단 하나(UnsupportedCapability 또는 DependencyFailed — 상세는 Log)이고
 // 게시하지 않는다. verify 쿠킹은 캐시 없이 다시 만든 byte와 대조한다(다르면 NuggetMismatch).
 //
-// Project 라이브러리(16.5절 SSD87·SSD88): 엔진 전용이 아니고 머티리얼 셰이더 묶음
-// 원천(config.bundles, 없으면 MaterialShaderBundleSources()의 원천)이 있으면, 원천에서
+// Project 라이브러리(16.5절 SSD87·SSD88 — 엔진 전용 쿠킹 포함, AssetSystem 10.4절): 머티리얼 셰이더
+// 묶음 원천(config.bundles, 없으면 MaterialShaderBundleSources()의 원천)이 있으면, 원천에서
 // request.packages의 묶음을 받아 Engine 라이브러리 뒤에 형식마다 Project 라이브러리(묶음이 없으면
 // 빈 라이브러리)를 만든다. 원천이 없으면 Log Info를 남기고 Project 라이브러리를 만들지 않는다. 묶음
 // 문제는 문제마다 진단 하나 (Collision은 code None·error AlreadyExists·asset·related, 그 밖은

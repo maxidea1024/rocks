@@ -26,6 +26,9 @@ class FieldEncodeContext;
 class FieldDecodeContext;
 struct RuntimeFieldOps;
 struct RuntimeStructFieldOps;
+struct EditChange;
+struct EditQuery;
+struct UndoEvent;
 
 namespace detail {
 // 경로 접근 cursor다(선언·인터페이스는 공개 detail 헤더 Object/PathCursor.h, 구현은
@@ -476,6 +479,10 @@ struct RuntimeFieldOps {
     //       return Result<void>::Success();
     //   };
     FieldGetterFunction getter = nullptr;
+    // 이 필드의 `Apply` 함수를 부르는 thunk다(Docs/Design/ChangeNotification.ko.md CN-D13·CN-D19 —
+    // 생성 코드는 `ROCKS_PROPERTY(Apply = "Method")` 필드마다, 없으면 nullptr). setter 없는
+    // 되쓰기(Interactive 취소·undo)가 값을 놓은 뒤 부른다(setter 경유 쓰기는 setter가 부른다).
+    void (*apply)(Object& object) noexcept = nullptr;
 };
 
 // 리플렉션 enum 등록의 실행 정보다(TypeRegistry::RegisterEnum). nativeType은 NativeTypeKey<E>()이며
@@ -868,6 +875,16 @@ struct RuntimeTypeOps {
     void* (*subobjectListAccess)(Object& owner) noexcept = nullptr;
     void* (*subobjectRootAccess)(Object& owner) noexcept = nullptr;
     void* (*subobjectAttachAccess)(Object& owner) noexcept = nullptr;
+    // 편집 hook이다(Docs/Design/ChangeNotification.ko.md CN-D17 — 에디터 데이터 빌드의 생성 코드가
+    // 채운다, 게임 빌드는 비어 있다). 빈 칸은 등록이 기반 레코드에서 물려받는다.
+    struct EditHookOps {
+        Result<void> (*beforeEdit)(Object&, const EditChange&) noexcept = nullptr;
+        void (*afterEdit)(Object&, const EditChange&) noexcept = nullptr;
+        void (*afterUndo)(Object&, const UndoEvent&) noexcept = nullptr;
+        bool (*canEdit)(const Object&, const EditQuery&) noexcept = nullptr;
+    };
+
+    EditHookOps editHooks{};
 };
 
 // noexcept T(Allocator&)가 있으면 registry allocator를 주입하고, 없으면 noexcept T()를 사용한다.

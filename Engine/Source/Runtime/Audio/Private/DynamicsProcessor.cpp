@@ -25,6 +25,8 @@ constexpr float KneeDenominatorFloor = 1.0e-8f;
 
 // 이득 dB가 이보다 크면 선형 1로 둔다(UE −SMALL_NUMBER 판정).
 constexpr float UnityGainThresholdDb = -1.0e-8f;
+// key shelf biquad의 대역폭(옥타브)이다(UE FBiquadFilter::Init 기본 — shelf 식은 쓰지 않는다).
+constexpr float KeyShelfBandwidthOctaves = 2.0f;
 
 bool IsFiniteAtLeast(float value, float minimum) noexcept {
     return math::IsFinite(value) && value >= minimum;
@@ -33,6 +35,10 @@ bool IsFiniteAtLeast(float value, float minimum) noexcept {
 bool IsGainInRange(float decibels) noexcept {
     return math::IsFinite(decibels) && decibels >= -MaxDynamicsGainDb &&
            decibels <= MaxDynamicsGainDb;
+}
+
+bool IsValidShelf(const DynamicsKeyShelf& shelf) noexcept {
+    return math::IsFinite(shelf.cutoffHz) && shelf.cutoffHz > 0.0f && IsGainInRange(shelf.gainDb);
 }
 
 bool IsValidSettings(const DynamicsSettings& settings) noexcept {
@@ -48,7 +54,8 @@ bool IsValidSettings(const DynamicsSettings& settings) noexcept {
            math::IsFinite(settings.ratio) && settings.ratio >= MinDynamicsRatio &&
            IsFiniteAtLeast(settings.kneeBandwidthDb, 0.0f) && IsGainInRange(settings.inputGainDb) &&
            IsGainInRange(settings.outputGainDb) && math::IsFinite(settings.analysisWindowMs) &&
-           settings.analysisWindowMs > 0.0f;
+           settings.analysisWindowMs > 0.0f && IsGainInRange(settings.keyGainDb) &&
+           IsValidShelf(settings.keyLowShelf) && IsValidShelf(settings.keyHighShelf);
 }
 
 // 지연 frame 수 ceil(ms·fs/1000)이다(UE GetNumDelayFrames).
@@ -100,7 +107,8 @@ Result<DynamicsProcessor> DynamicsProcessor::TryCreate(uint32 sampleRate, uint32
     // 192 kHz에서도 링은 19,201칸이고 채널 8개의 링 + scratch가 20만 float 아래라 곱이 넘치지
     // 않는다.
     const uint32 ringCapacity = DelayFramesFor(MaxLookaheadMs, sampleRate) + 1;
-    const usize floats = static_cast<usize>(ringCapacity + MaxBlockFrames) * channels;
+    // 링 + 엔벌로프 scratch + key shelf scratch다.
+    const usize floats = static_cast<usize>(ringCapacity + 2 * MaxBlockFrames) * channels;
     auto allocated = allocator.Allocate(floats * sizeof(float), AudioBufferAlignment);
     if (!allocated) {
         return Result<DynamicsProcessor>::Failure(allocated.Error());
@@ -147,6 +155,9 @@ DynamicsProcessor& DynamicsProcessor::operator=(DynamicsProcessor&& other) noexc
     denominatorHighMinusLow_ = other.denominatorHighMinusLow_;
     inputGain_ = other.inputGain_;
     outputGain_ = other.outputGain_;
+    keyGain_ = other.keyGain_;
+    keyLowShelf_ = other.keyLowShelf_;
+    keyHighShelf_ = other.keyHighShelf_;
     for (uint32 channel = 0; channel < MaxOutputChannels; ++channel) {
         envelope_[channel] = other.envelope_[channel];
         meanSquare_[channel] = other.meanSquare_[channel];
@@ -181,6 +192,11 @@ float* DynamicsProcessor::ScratchOf(uint32 channel) const noexcept {
            static_cast<usize>(channel) * MaxBlockFrames;
 }
 
+float* DynamicsProcessor::KeyScratchOf(uint32 channel) const noexcept {
+    return memory_ + static_cast<usize>(channelCount_) * (ringCapacity_ + MaxBlockFrames) +
+           static_cast<usize>(channel) * MaxBlockFrames;
+}
+
 Result<void> DynamicsProcessor::SetSettings(const DynamicsSettings& settings) noexcept {
     if (!IsValidSettings(settings)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -201,6 +217,11 @@ void DynamicsProcessor::ApplySettings(const DynamicsSettings& settings) noexcept
     windowBeta_ = 1.0f - windowAlpha_;
     inputGain_ = DecibelsToLinear(settings.inputGainDb);
     outputGain_ = DecibelsToLinear(settings.outputGainDb);
+    keyGain_ = DecibelsToLinear(settings.keyGainDb);
+    keyLowShelf_.SetParameters(BiquadType::LowShelf, sampleRate_, settings.keyLowShelf.cutoffHz,
+                               KeyShelfBandwidthOctaves, settings.keyLowShelf.gainDb);
+    keyHighShelf_.SetParameters(BiquadType::HighShelf, sampleRate_, settings.keyHighShelf.cutoffHz,
+                                KeyShelfBandwidthOctaves, settings.keyHighShelf.gainDb);
 
     // UE CalculateSlope·CalculateKnee: knee 위 점은 0 dB를 넘지 않는다.
     slope_ = SlopeFor(settings.mode, settings.ratio);
@@ -230,6 +251,8 @@ void DynamicsProcessor::Reset() noexcept {
     }
 
     writeIndex_ = 0;
+    keyLowShelf_.Reset();
+    keyHighShelf_.Reset();
 }
 
 float DynamicsProcessor::GainForLevelDb(float levelDb) const noexcept {
@@ -256,7 +279,12 @@ float DynamicsProcessor::GainForLevelDb(float levelDb) const noexcept {
 }
 
 void DynamicsProcessor::Process(const PlanarView& view) noexcept {
+    Process(view, nullptr);
+}
+
+void DynamicsProcessor::Process(const PlanarView& view, const PlanarConstView* key) noexcept {
     ROCKS_ASSERT(view.channelCount == channelCount_);
+    ROCKS_ASSERT(key == nullptr || (key->frameCount == view.frameCount && key->channelCount > 0));
     // 기본 생성·이동된 빈 처리기는 아무것도 하지 않는다.
     if (memory_ == nullptr) {
         return;
@@ -266,16 +294,71 @@ void DynamicsProcessor::Process(const PlanarView& view) noexcept {
     // 같다).
     for (uint32 offset = 0; offset < view.frameCount; offset += MaxBlockFrames) {
         const uint32 remaining = view.frameCount - offset;
-        ProcessBlock(view.Slice(offset, remaining < MaxBlockFrames ? remaining : MaxBlockFrames));
+        const uint32 frames = remaining < MaxBlockFrames ? remaining : MaxBlockFrames;
+        if (key == nullptr) {
+            ProcessBlock(view.Slice(offset, frames), nullptr);
+        } else {
+            const PlanarConstView keySlice = key->Slice(offset, frames);
+            ProcessBlock(view.Slice(offset, frames), &keySlice);
+        }
     }
 }
 
-void DynamicsProcessor::ProcessBlock(const PlanarView& view) noexcept {
+void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstView* key) noexcept {
     const uint32 frames = view.frameCount;
-    // 1. key(입력 × input gain)의 채널별 엔벌로프를 scratch에 쓴다.
+    // 0. key 원천(3.47.4절 — UE 순서): 외부 key는 입력 채널 수까지만 쓴다. shelf가 켜졌으면 key를
+    // scratch에 옮겨 low shelf → high shelf를 건다.
+    const bool external = key != nullptr;
+    const uint32 keyChannels =
+        external ? (key->channelCount < channelCount_ ? key->channelCount : channelCount_)
+                 : channelCount_;
+    const float* keySources[MaxOutputChannels] = {};
+    for (uint32 channel = 0; channel < keyChannels; ++channel) {
+        keySources[channel] = external ? key->channels[channel] : view.channels[channel];
+    }
+
+    if (settings_.keyLowShelf.enabled || settings_.keyHighShelf.enabled) {
+        PlanarView shelved;
+        shelved.channelCount = keyChannels;
+        shelved.frameCount = frames;
+        for (uint32 channel = 0; channel < keyChannels; ++channel) {
+            float* work = KeyScratchOf(channel);
+            for (uint32 frame = 0; frame < frames; ++frame) {
+                work[frame] = keySources[channel][frame];
+            }
+
+            shelved.channels[channel] = work;
+            keySources[channel] = work;
+        }
+
+        if (settings_.keyLowShelf.enabled) {
+            keyLowShelf_.Process(shelved);
+        }
+
+        if (settings_.keyHighShelf.enabled) {
+            keyHighShelf_.Process(shelved);
+        }
+    }
+
+    // audition: 엔벌로프·이득 없이 key를 출력하고 key 채널 밖은 0이다(UE — 지연·엔벌로프는 진행하지
+    // 않는다).
+    if (settings_.keyAudition) {
+        for (uint32 channel = 0; channel < channelCount_; ++channel) {
+            float* output = view.channels[channel];
+            const float* source = channel < keyChannels ? keySources[channel] : nullptr;
+            for (uint32 frame = 0; frame < frames; ++frame) {
+                output[frame] = source != nullptr ? source[frame] : 0.0f;
+            }
+        }
+
+        return;
+    }
+
+    // 1. key × detector gain(input gain, 외부 key면 × key gain)의 채널별 엔벌로프를 scratch에 쓴다.
+    const float detectorGain = external ? inputGain_ * keyGain_ : inputGain_;
     const EnvelopePeakMode peakMode = settings_.peakMode;
-    for (uint32 channel = 0; channel < channelCount_; ++channel) {
-        const float* input = view.channels[channel];
+    for (uint32 channel = 0; channel < keyChannels; ++channel) {
+        const float* input = keySources[channel];
         float* envelopeOut = ScratchOf(channel);
         float value = envelope_[channel];
         float meanSquare = meanSquare_[channel];
@@ -283,7 +366,7 @@ void DynamicsProcessor::ProcessBlock(const PlanarView& view) noexcept {
             // 비유한 표본 하나가 엔벌로프를 영구히 NaN으로 만들지 않게 0으로 본다(UE는 거르지
             // 않는다).
             const float sample = input[frame];
-            const float key = math::IsFinite(sample) ? sample * inputGain_ : 0.0f;
+            const float key = math::IsFinite(sample) ? sample * detectorGain : 0.0f;
             float normalized = 0.0f;
             if (peakMode == EnvelopePeakMode::Peak) {
                 normalized = math::Abs(key);
@@ -304,11 +387,11 @@ void DynamicsProcessor::ProcessBlock(const PlanarView& view) noexcept {
     }
 
     // 2. link: 이득 채널 수를 정하고 묶은 엔벌로프를 scratch 0에 둔다.
-    uint32 gainChannels = channelCount_;
-    if (settings_.linkMode != DynamicsLinkMode::Disabled && channelCount_ > 1) {
+    uint32 gainChannels = keyChannels;
+    if (settings_.linkMode != DynamicsLinkMode::Disabled && keyChannels > 1) {
         float* linked = ScratchOf(0);
         const bool average = settings_.linkMode == DynamicsLinkMode::Average;
-        for (uint32 channel = 1; channel < channelCount_; ++channel) {
+        for (uint32 channel = 1; channel < keyChannels; ++channel) {
             const float* other = ScratchOf(channel);
             for (uint32 frame = 0; frame < frames; ++frame) {
                 linked[frame] =
@@ -317,7 +400,7 @@ void DynamicsProcessor::ProcessBlock(const PlanarView& view) noexcept {
         }
 
         if (average) {
-            const float inverse = 1.0f / static_cast<float>(channelCount_);
+            const float inverse = 1.0f / static_cast<float>(keyChannels);
             for (uint32 frame = 0; frame < frames; ++frame) {
                 linked[frame] *= inverse;
             }

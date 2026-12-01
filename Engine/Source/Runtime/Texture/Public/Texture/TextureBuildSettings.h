@@ -21,6 +21,9 @@ struct TextureBuildSettings {
     ROCKS_PROPERTY() uint32 sizeX = 0;
     ROCKS_PROPERTY() uint32 sizeY = 0;
     ROCKS_PROPERTY() uint32 numSlices = 0;
+    // 원본 mip 수다(12.18 TP5a — 원본 byte는 TextureSourceBytes 배치, LeaveExistingMips만 mip 1
+    // 이상을 쓴다).
+    ROCKS_PROPERTY() uint32 sourceMips = 1;
     ROCKS_PROPERTY()
     TextureCompressionSettings compression = TextureCompressionSettings::Default;
     ROCKS_PROPERTY() bool srgb = true;

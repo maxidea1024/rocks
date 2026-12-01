@@ -54,6 +54,12 @@ struct PathRunner {
         cursor.validateHooks_ = validateHooks;
     }
 
+    // box를 기록한 값의 되쓰기 상자로 표시한다(Attach가 ReadOnly 자리를 막지 않는다 — CN-D19,
+    // Interactive 취소·undo). 상자를 비우면 풀린다.
+    static void MarkRestore(DetachedValue& box) noexcept {
+        box.restore_ = true;
+    }
+
     // 최상위 필드의 분리가 getter 대신 메모리를 복사하게 한다(CN-D25 — 최상위 값 전체를 setter로
     // 쓰는 상자는 기준 값을 곧 덮는다).
     static void SkipGetter(PathCursor& cursor) noexcept {

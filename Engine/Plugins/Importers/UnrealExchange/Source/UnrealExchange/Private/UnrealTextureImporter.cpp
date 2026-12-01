@@ -41,8 +41,8 @@ constexpr ImporterEntry Importers[] = {
      Guid{0xbabb45b27cbe49c3ull, 0xac8a9bad95195d23ull}},
 };
 
-// 임포터 버전이다(4.6절 1번).
-constexpr uint32 ImporterVersion = 1;
+// 임포터 버전이다(4.6절 1번 — 2는 원본 mip 사슬, 개정 33).
+constexpr uint32 ImporterVersion = 2;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 
@@ -202,6 +202,7 @@ Result<void> WriteSource(AssetImportContext& context, ObjectHandle output,
     const uint32 sizeX = converted.sizeX;
     const uint32 sizeY = converted.sizeY;
     const uint32 slices = converted.numSlices;
+    const uint32 mips = converted.numMips;
     auto bulk = context.AddBulk(output, rocks::Move(converted.pixels));
     if (!bulk) {
         return Result<void>::Failure(bulk.Error());
@@ -222,7 +223,7 @@ Result<void> WriteSource(AssetImportContext& context, ObjectHandle output,
     texture.source.sizeX = sizeX;
     texture.source.sizeY = sizeY;
     texture.source.numSlices = slices;
-    texture.source.numMips = 1;
+    texture.source.numMips = mips;
     texture.source.numLayers = 1;
     texture.source.bulk = bulk.Value();
     if (!GammaMatches(converted.gamma, texture)) {

@@ -1300,6 +1300,59 @@ TEST(TextureCook_CompositeBuildDependency) {
     first.Reset();
 }
 
+// 원본 mip 쿠킹(12.18 TP5a): mip 둘 원본을 LeaveExistingMips로 쿠킹하면 원본 mip 1개와 다른 키·다른
+// 출력이고, 정규화 hook은 LeaveExistingMips에서 PowerOfTwoMode를 끈다.
+TEST(TextureCook_SourceMips) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "texture-cook-source-mips");
+    REQUIRE(nuggets.ready);
+    TextureCookProcessor processor;
+    REQUIRE(scene.MakeGray(1, 16, 16));
+    REQUIRE(scene.Edit([](Texture& texture) noexcept {
+        texture.mipGenSettings = TextureMipGenSettings::LeaveExistingMips;
+        return true;
+    }));
+    CookOut single(scene.allocator);
+    REQUIRE(scene.Cook(processor, single, nuggets.cache.Get()));
+    const Sha256Digest singleKey = processor.LastNuggetKey();
+
+    // mip 1은 255 − mip 0의 2×2 표본(원본 mip은 생성 결과와 달라야 한다).
+    Array<uint8> pixels(scene.allocator);
+    REQUIRE(pixels.TryResize(256 + 64));
+    for (usize index = 0; index < pixels.Size(); ++index) {
+        pixels[index] = static_cast<uint8>(index < 256 ? index : 255 - (index - 256) * 3);
+    }
+
+    auto ref = scene.sourceBulk.AddCopy(pixels.View());
+    REQUIRE(ref);
+    REQUIRE(scene.Edit([&](Texture& texture) noexcept {
+        texture.source.numMips = 2;
+        texture.source.bulk = ref.Value();
+        return true;
+    }));
+    CookOut mipped(scene.allocator);
+    REQUIRE(scene.Cook(processor, mipped, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() != singleKey);
+    CHECK(!(mipped.sink.Bytes().Size() == single.sink.Bytes().Size() &&
+            platform::MemoryEquals(mipped.sink.Bytes().Data(), single.sink.Bytes().Data(),
+                                   single.sink.Bytes().Size())));
+
+    // 정규화 hook(UE ValidateSettingsAfterImportOrEdit).
+    AssetTypeHookTable hooks(scene.allocator, scene.types);
+    Array<AssetTypeHookRegistration> tokens(scene.allocator);
+    REQUIRE(RegisterTextureTypeHooks(nullptr, hooks, tokens));
+    REQUIRE(scene.Edit([](Texture& texture) noexcept {
+        texture.powerOfTwoMode = TexturePowerOfTwoSetting::PadToPowerOfTwo;
+        return true;
+    }));
+    REQUIRE(hooks.NormalizeSettings(*scene.editor, scene.EditorAccess(), scene.texture,
+                                    TypeIdOf<Texture2D>(), scene.asset, {}));
+    CHECK(scene.Edit([](Texture& texture) noexcept {
+        return texture.powerOfTwoMode == TexturePowerOfTwoSetting::None;
+    }));
+}
+
 // 너겟(12.14절 5·6번): 미적중 → Put(SCC meta 구성원 0·ValueId 0..N) → 같은 키 적중(빌드 없음·같은
 // byte), 키 밖 입력(샘플러 filter·neverStream·같은 값의 그룹·프로파일 id·주소·8비트 원본의 norm16 —
 // 적중), 키 변이(LODBias·압축 기록·원본·16비트 원본의 norm16 — 미적중), verify 일치(빌드하고 Put

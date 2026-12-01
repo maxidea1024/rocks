@@ -69,7 +69,6 @@ constexpr ContractField ContractFields[] = {
     {"virtualTextureStreamingPriority", nullptr, ContractCondition::VirtualTexture},
     {"useVirtualTextureStreamingPriority", nullptr, ContractCondition::VirtualTexture},
     {"virtualTexturePrefetchMips", nullptr, ContractCondition::VirtualTexture},
-    {"source", "numMips", ContractCondition::Always},
     {"source", "numLayers", ContractCondition::Always},
 };
 
@@ -169,8 +168,7 @@ Result<void> AddValueIssues(Array<KeyedIssue>& out, const TypeLease& lease,
 
     Result<void> added = Result<void>::Success();
     // Sharpen·Blur는 구현(12.18 TP1)이고, Cube가 아닌 Angular는 빌드가 SimpleAverage로 바꾼다.
-    if (facts.mipGen == TextureMipGenSettings::LeaveExistingMips ||
-        (facts.mipGen == TextureMipGenSettings::Angular && facts.cube)) {
+    if (facts.mipGen == TextureMipGenSettings::Angular && facts.cube) {
         added = top("mipGenSettings", AssetDiagnosticCode::UnsupportedSetting);
     }
 
