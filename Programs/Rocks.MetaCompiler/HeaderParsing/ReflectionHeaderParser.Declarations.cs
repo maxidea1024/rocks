@@ -6,7 +6,12 @@ internal sealed partial class ReflectionHeaderParser
     // 읽은 선언이다. Tokens는 ';'·본문 전까지의 토큰(본문·초기화 목록 제외 — 함수면 매개변수 괄호까지와 그 뒤 한정자), FunctionLike는 초기화식('=') 전에
     // 매개변수 괄호가 왔는가, DeclaratorParen은 그 괄호가 선언자 괄호인가((*fp)(…) 함수 포인터 데이터 멤버), ParameterOpen·ParameterClose는 Tokens 안
     // 매개변수 괄호 자리, HasBody는 함수 본문이 있었는가다.
-    private sealed record Declaration(List<CppToken> Tokens, bool FunctionLike, bool DeclaratorParen, int ParameterOpen, int ParameterClose, bool HasBody);
+    // NameIndex는 함수 이름 토큰 자리다(보통 ParameterOpen - 1, 배열 참조·함수 포인터를 돌려주는 함수 `T (&Name(…) …)[N]`는 괄호 안).
+    private sealed record Declaration(List<CppToken> Tokens, bool FunctionLike, bool DeclaratorParen, int ParameterOpen, int ParameterClose, bool HasBody,
+        int NameIndex = -1)
+    {
+        public int FunctionNameIndex => NameIndex >= 0 ? NameIndex : ParameterOpen - 1;
+    }
 
     // 데이터 멤버 선언자다. Specifiers는 첫 선언자 이름 앞 토큰(형식), Names는 선언자 이름들(쉼표로 여럿), Extents·BitfieldWidth는 첫 선언자 것이다.
     private sealed record Declarator(List<CppToken> Specifiers, CppToken Name, List<CppToken> Names, List<string> Extents, string? BitfieldWidth);
@@ -29,6 +34,7 @@ internal sealed partial class ReflectionHeaderParser
         bool sawEquals = false;
         bool declaratorParen = false;
         bool initializerList = false;
+        int nameIndex = -1;
         int depth = 0;
         // 초기화식·매개변수 전 꺾쇠 깊이다(Delegate<void()>의 괄호는 함수 괄호가 아니다). operator<·operator>의 철자는 세지 않는다.
         int angle = 0;
@@ -53,7 +59,7 @@ internal sealed partial class ReflectionHeaderParser
                 if (token.IsPunctuator(";"))
                 {
                     ++index;
-                    return new(collected, open >= 0 && !sawEquals, declaratorParen, open, close, false);
+                    return new(collected, open >= 0 && !sawEquals, declaratorParen, open, close, false, nameIndex);
                 }
 
                 if (token.IsPunctuator("}"))
@@ -67,7 +73,8 @@ internal sealed partial class ReflectionHeaderParser
                     return new(collected, open >= 0 && !sawEquals, declaratorParen, open, close, false);
                 }
 
-                if (token.IsPunctuator("=") && open < 0)
+                // operator= 의 '='는 초기화식이 아니다.
+                if (token.IsPunctuator("=") && open < 0 && !(collected.Count != 0 && collected[^1].IsIdentifier("operator")))
                 {
                     sawEquals = true;
                 }
@@ -76,6 +83,12 @@ internal sealed partial class ReflectionHeaderParser
                 {
                     open = collected.Count;
                     declaratorParen = At(1).IsPunctuator("*") || At(1).IsPunctuator("&") || At(1).IsPunctuator("^");
+                    // `T (&Name(…) …)[N]`·`T (*Name(…))(…)`: 선언자 괄호 안 이름 뒤에 '('가 오면 함수를 돌려주는 함수 선언이다.
+                    if (declaratorParen && At(2).Kind == CppTokenKind.Identifier && At(3).IsPunctuator("("))
+                    {
+                        declaratorParen = false;
+                        nameIndex = collected.Count + 2;
+                    }
                 }
 
                 if (token.IsPunctuator(":") && open >= 0 && close >= 0 && !sawEquals && !initializerList)
@@ -92,7 +105,7 @@ internal sealed partial class ReflectionHeaderParser
                             ++index;
                         }
 
-                        return new(collected, true, false, open, close, true);
+                        return new(collected, true, false, open, close, true, nameIndex);
                     }
 
                     continue;
@@ -109,7 +122,7 @@ internal sealed partial class ReflectionHeaderParser
                             ++index;
                         }
 
-                        return new(collected, true, false, open, close, true);
+                        return new(collected, true, false, open, close, true, nameIndex);
                     }
 
                     // 중괄호 초기화·람다 본문·클래스 정의 뒤: ';'면 끝, 그 밖은 계속(쉼표 선언자·뒤 토큰).

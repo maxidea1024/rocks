@@ -127,6 +127,9 @@ internal sealed partial class ReflectionHeaderParser
                     continue;
                 case "ROCKS_PROPERTY" or "ROCKS_NATIVE" or "ROCKS_FUNCTION" or "ROCKS_SETTER" or "ROCKS_GETTER" or "ROCKS_GENERATED_BODY" or "ROCKS_ENUMERATOR":
                     throw Error(token.Line, $"{token.Text} outside a reflected class or struct body");
+                case "template" when owner is not null && classScope:
+                    ParseMemberTemplate(owner, access);
+                    continue;
                 case "template":
                     SkipTemplate();
                     continue;
@@ -140,7 +143,7 @@ internal sealed partial class ReflectionHeaderParser
 
             if (owner is not null && classScope)
             {
-                ParseOtherMember(owner);
+                ParseOtherMember(owner, access);
                 continue;
             }
 
@@ -490,7 +493,7 @@ internal sealed partial class ReflectionHeaderParser
         List<CppToken> all = declaration.Tokens;
         int open = declaration.ParameterOpen;
         int close = declaration.ParameterClose;
-        CppToken name = all[open - 1];
+        CppToken name = all[declaration.FunctionNameIndex];
         List<CppToken> prefix = [.. all.Take(open - 1)];
         bool isStatic = prefix.Any(token => token.IsIdentifier("static"));
         bool isVirtual = prefix.Any(token => token.IsIdentifier("virtual"));
@@ -542,18 +545,50 @@ internal sealed partial class ReflectionHeaderParser
         owner.Accessors.Add(new(marker.Text == "ROCKS_SETTER", parts[0], parts[1], marker.Line, access, editorData));
     }
 
-    // 리플렉션 본문의 표지 없는 선언: 함수·생성자·using·friend·static_assert·정적 멤버는 건너뛰고, 비정적 데이터 멤버는 이름을 모은다.
-    private void ParseOtherMember(ParsedType owner)
+    // 리플렉션 본문의 표지 없는 선언: 멤버 함수(생성자·연산자 포함)·friend 함수·using 선언은 이름을 모으고, typedef·static_assert·정적 멤버는
+    // 건너뛰며, 비정적 데이터 멤버는 이름을 모은다.
+    private void ParseOtherMember(ParsedType owner, string access)
     {
         CppToken first = Current;
-        if (first.Kind == CppTokenKind.Identifier && first.Text is "using" or "typedef" or "friend" or "static_assert" or "enum")
+        if (first.Kind == CppTokenKind.Identifier && first.Text is "typedef" or "static_assert" or "enum")
         {
             SkipDeclaration();
             return;
         }
 
+        if (first.IsIdentifier("using"))
+        {
+            Declaration usingDeclaration = ReadDeclaration();
+            List<CppToken> words = usingDeclaration.Tokens;
+            if (!words.Any(token => token.IsPunctuator("=")) && words.Count >= 2 && words[^1].Kind == CppTokenKind.Identifier &&
+                words.Any(token => token.IsPunctuator("::")))
+            {
+                owner.UsingDeclarations.Add((words[^1].Text, words[^1].Line));
+            }
+
+            return;
+        }
+
+        if (first.IsIdentifier("friend"))
+        {
+            Declaration friend = ReadDeclaration();
+            if (friend.FunctionLike && !friend.DeclaratorParen)
+            {
+                CppToken name = friend.Tokens[friend.FunctionNameIndex];
+                owner.FriendFunctions.Add((name.Text, name.Line));
+            }
+
+            return;
+        }
+
         Declaration declaration = ReadDeclaration();
-        if ((declaration.FunctionLike && !declaration.DeclaratorParen) || declaration.Tokens.Count == 0)
+        if (declaration.FunctionLike && !declaration.DeclaratorParen)
+        {
+            AddMemberFunction(owner, declaration, template: false, access);
+            return;
+        }
+
+        if (declaration.Tokens.Count == 0)
         {
             return;
         }
@@ -567,6 +602,59 @@ internal sealed partial class ReflectionHeaderParser
         foreach (CppToken name in declarator.Names)
         {
             owner.UnannotatedDataMembers.Add((name.Text, name.Line));
+        }
+    }
+
+    // 멤버 함수 선언 하나를 OtherFunctions에 더한다(이름은 매개변수 괄호 앞 토큰 — 연산자는 'operator' 다음 철자, 소멸자는 '~' 다음 이름).
+    private static void AddMemberFunction(ParsedType owner, Declaration declaration, bool template, string access)
+    {
+        List<CppToken> tokens = declaration.Tokens;
+        CppToken name = tokens[declaration.FunctionNameIndex];
+        List<CppToken> prefix = [.. tokens.Take(declaration.ParameterOpen - 1)];
+        bool deleted = tokens.Skip(declaration.ParameterClose + 1).Select(token => token.Text).SequenceEqual(["=", "delete"]) ||
+            tokens.Skip(declaration.ParameterClose + 1).SkipWhile(token => !token.IsPunctuator("=")).Skip(1).FirstOrDefault().IsIdentifier("delete");
+        owner.OtherFunctions.Add(new(name.Text, name.Line, prefix.Any(token => token.IsIdentifier("static")), template,
+            prefix.Any(token => token.IsIdentifier("consteval")), deleted, access, tokens));
+    }
+
+    // 리플렉션 본문의 멤버 템플릿: template<…> 뒤 선언이 함수면 이름을 모은다(오버로드·hook 검사 — 함수 템플릿 Validate는 RMC2309).
+    private void ParseMemberTemplate(ParsedType owner, string access)
+    {
+        ++index;
+        if (!AtEnd && Current.IsPunctuator("<"))
+        {
+            int angle = 0;
+            int paren = 0;
+            do
+            {
+                CppToken token = Current;
+                paren += token.IsPunctuator("(") ? 1 : token.IsPunctuator(")") ? -1 : 0;
+                if (paren == 0)
+                {
+                    angle += token.IsPunctuator("<") ? 1 : token.IsPunctuator(">") ? -1 : 0;
+                }
+
+                ++index;
+            }
+            while (!AtEnd && angle > 0);
+        }
+
+        if (!AtEnd && Current.Kind == CppTokenKind.Identifier && Current.Text is "class" or "struct" or "union" && IsDefinitionAhead())
+        {
+            while (!AtEnd && !Current.IsPunctuator("{"))
+            {
+                ++index;
+            }
+
+            SkipBalanced();
+            SkipDeclaration();
+            return;
+        }
+
+        Declaration declaration = ReadDeclaration();
+        if (declaration.FunctionLike && !declaration.DeclaratorParen)
+        {
+            AddMemberFunction(owner, declaration, template: true, access);
         }
     }
 

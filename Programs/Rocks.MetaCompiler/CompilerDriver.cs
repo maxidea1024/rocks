@@ -679,7 +679,7 @@ internal static class CompilerDriver
     // 두 descriptor에 있으면 RMC2004, 클래스·struct의 타입 도구 이름이 두 import 모듈 사이에서 대소문자 무시로 겹치면
     // RMC2203이다(그 둘을 함께 쓰는 프로그램의 TypeRegistry 등록이 AlreadyExists가 되기 전에 막는다 — Docs/Design/
     // ReflectionExtensions.ko.md 5.2절).
-    private static (Dictionary<string, ClassModel> Types, List<string> PublicModules) LoadImports(IEnumerable<string> descriptors, string self)
+    internal static (Dictionary<string, ClassModel> Types, List<string> PublicModules) LoadImports(IEnumerable<string> descriptors, string self)
     {
         Dictionary<string, ClassModel> types = new(StringComparer.Ordinal);
         Dictionary<string, ClassModel> toolNames = new(StringComparer.OrdinalIgnoreCase);

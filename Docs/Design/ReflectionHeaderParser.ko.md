@@ -301,7 +301,11 @@ NATIVE 멤버의 직접 형식과 템플릿 인자에서 값으로 만나는 레
 | | - 비리플렉션 NATIVE 값 레코드의 집합체 여부, NATIVE raw pointer 대상 | |
 | | - 리플렉션이 아닌 Object 파생 클래스 | |
 | HP1 | 토큰화·전처리·선언 파서(7절)와 위치 | **끝(2026-12-01)**: 모든 리플렉션 헤더를 읽고, 타입·필드(subobject 포함)·함수의 한정 이름·파일·줄이 지금 identity inventory와 같다 — EngineModular 37개 모듈(저장소의 모든 리플렉션 모듈), 타입 1,127개 차이 0. 필드·함수의 inventory 줄은 표지 줄이 아니라 이름 줄이다(표지가 따로 한 줄이면 다르다). 대조는 세션 탐침(inventory 파일 집합을 입력으로)으로 했고, 빌드 연결 대조는 HP5다 |
-| HP2 | **HP2a 끝**(앞단 모델 덤프 `--frontend-dump` — Cli 환경 변수 `ROCKS_META_FRONTEND_DUMP`가 켠다, 진단 자료). **HP2b 끝**(형식 해석 — 5절 구현·검증). 남은 것: HP2c 새 앞단의 모델 구성(덤프 비교 차이 0), HP2d 진단 동일성. 타입 이름 표·Core 키워드 표·해석(5절)과 키워드 표 생성 검사. 새 앞단이 SchemaModel(ClassModel)을 만들고 2.1·2.2절 규칙을 돈다. ConditionalScan을 파서에 합친다 | 모든 슬롯의 값 종류·대상·정규 철자가 지금과 같다(플랫폼별). **모든 메타 진단 시험의 RMC 코드·위치가 지금과 같다**(HP1에서 옮김 — 모델을 만들어야 규칙을 돌 수 있다) |
+| HP2 | **HP2a 끝**(앞단 모델 덤프 `--frontend-dump` — Cli 환경 변수 `ROCKS_META_FRONTEND_DUMP`가 켠다, 진단 자료). **HP2b 끝**(형식 해석 — 5절 구현·검증). **HP2c 진행(2026-12-01)**: 새 앞단 모델 구성 `HeaderFrontEnd`와 진단 명령 `frontend-replay <clang 덤프> <출력>`(clang 없이 새 앞단만 다시 돌려 덤프를 씀). EngineModular 37개 모듈 중 31개가 clang 덤프와 같다. 남은 차이는 셋이다.
+  - NATIVE 비리플렉션 형식 철자 79건 — 5절대로 해석하지 않음, 생성물 무관.
+  - WorldOnly NATIVE 1건 — HP4 `ROCKS_NATIVE(WorldOnly)`.
+  - 나머지 6개 모듈은 이름 있는 상수 배열 크기 — HP3 `ROCKS_CONSTANT`.
+  남은 것: HP2d 진단 동일성. 타입 이름 표·Core 키워드 표·해석(5절)과 키워드 표 생성 검사. 새 앞단이 SchemaModel(ClassModel)을 만들고 2.1·2.2절 규칙을 돈다. ConditionalScan을 파서에 합친다 | 모든 슬롯의 값 종류·대상·정규 철자가 지금과 같다(플랫폼별). **모든 메타 진단 시험의 RMC 코드·위치가 지금과 같다**(HP1에서 옮김 — 모델을 만들어야 규칙을 돌 수 있다) |
 | HP3 | 메타 때 값(6.1·6.2절), `Abstract` 필수, 4절 헤더 변경 | 열거자 값·배열 크기·추상성이 지금과 같다 |
 | HP4 | 생성 검사: 2절 C 항목 전부, 6.3·6.4절의 Core 템플릿·매크로(`NativeContainsStrongReferenceV`·집합체 멤버 열거·`ROCKS_NATIVE_MEMBERS`·`ROCKS_NATIVE_OPAQUE`·`ROCKS_NATIVE_POINTEE`·`ROCKS_NATIVE(WorldOnly)`)와 기존 헤더 선언 추가. 이 단계부터 지금 clang 앞단도 새 emitter를 쓴다 | 음성 시험마다 본 컴파일이 RMC 코드가 든 메시지로 실패한다. 기존 빌드가 모두 통과한다 |
 | HP5 | **shadow 비교**: 두 앞단을 함께 돌려 SchemaModel·descriptor·생성 텍스트를 비교한다(`ROCKS_META_FRONTEND=shadow`) | EngineModular·Sandbox·Commandlet·UIDemo·시험 fixture 전부 차이 0 |

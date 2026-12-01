@@ -26,24 +26,25 @@ internal static class FrontEndModelDump
         }
 
         Directory.CreateDirectory(directory);
-        Write(Path.Combine(directory, options.Module + "." + frontEnd + ".json"), options, declared);
+        Write(Path.Combine(directory, options.Module + "." + frontEnd + ".json"), options.Module, options.Inputs, options.Imports, options.IdentityManifest, declared);
     }
 
     /// <summary>덤프를 path에 쓴다(UTF-8, LF).</summary>
-    public static void Write(string path, CompilerOptions options, IReadOnlyDictionary<string, ClassModel> declared)
+    public static void Write(string path, string module, IReadOnlyList<ModuleInput> inputs, IReadOnlyList<string> imports, string? identityManifest,
+        IReadOnlyDictionary<string, ClassModel> declared)
     {
         var root = new JsonObject
         {
             ["format"] = Format,
-            ["module"] = options.Module,
-            ["inputs"] = new JsonArray([.. options.Inputs.Select(input => (JsonNode)new JsonObject
+            ["module"] = module,
+            ["inputs"] = new JsonArray([.. inputs.Select(input => (JsonNode)new JsonObject
             {
                 ["path"] = Normalize(input.Path),
                 ["include"] = input.Include,
                 ["private"] = input.Private
             })]),
-            ["imports"] = new JsonArray([.. options.Imports.Select(item => (JsonNode)JsonValue.Create(Normalize(item))!)]),
-            ["manifest"] = options.IdentityManifest is null ? null : Normalize(options.IdentityManifest),
+            ["imports"] = new JsonArray([.. imports.Select(item => (JsonNode)JsonValue.Create(Normalize(item))!)]),
+            ["manifest"] = identityManifest is null ? null : Normalize(identityManifest),
             ["types"] = new JsonArray([.. declared.Values.OrderBy(type => type.Name, StringComparer.Ordinal).Select(Type)])
         };
         string text = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
