@@ -36,7 +36,7 @@ UD12 (2)는 UE 고유 합성어를 서술형 이름으로 바꾸라고 한다. (
   - UiFramework `Controls/EditableText`가 글자·선택·조합·이력을 스스로 든다. 생성자는 셰이퍼, 클립보드(`Platform`), 여러 줄, 상자 모양을 받는다. `Initialize(글자, 글꼴 크기)`가 레이블을 만든다. 힌트·오류·비밀번호·읽기 전용·초점 때 전체 선택·확정 때 전체 선택·Esc 되돌리기는 setter다(그 전에 정해도 된다). 최대 길이는 UE에 없는 기능이라 두지 않는다.
   - 사건은 delegate다:
     - `onTextChanged(StringView)` — UE `OnTextChanged`. 사용자 편집만 부르고, 조합 중에는 부르지 않는다.
-    - `onTextCommitted(StringView, TextCommitReason)` — UE `OnTextCommitted`. 사유는 지금의 Enter·FocusLost 둘이다(UE `ETextCommit` OnEnter·OnUserMovedFocus). Default·OnCleared는 부르는 곳이 생길 때 더한다.
+    - `onTextCommitted(StringView, TextCommitReason)` — UE `OnTextCommitted`. 사유는 Enter·FocusLost·Cleared 셋이다(UE `ETextCommit` OnEnter·OnUserMovedFocus·OnCleared — Cleared는 제자리 편집의 Esc 취소, 26.8절). Default는 부르는 곳이 생길 때 더한다.
   - 글자 셰이핑은 UiFramework `TextShaper` 인터페이스로 받는다. 지금의 `WidgetTextShaper`가 이 이름으로 내려온다. 셰이핑이 화면 언어·글꼴·아틀라스에 묶이는 것은 Widget 층의 일이 아니라 호스트의 일이기 때문이다. 이름의 `Widget` 접두도 뺀다.
   - Widget 층 `EditableTextWidget`·`MultiLineEditableTextWidget`·`…BoxWidget`은 UE `UEditableText`처럼 Element를 만들고 속성을 내린다. Element 사건을 받아 자기 속성(`text`)을 바꾸고 통지한다. `BindLiveWidgetEvent`로 수명을 확인하는 방식은 지금의 다른 Widget과 같다.
 - **동작 불변.** 이동 뒤에도 19.2절 IME 계약, undo 묶음, 비밀번호 마스킹, 오류 캡션이 같아야 한다. 지금의 `EditableTextWidgetTests` 전부가 그대로 통과해야 한다. Element 층 시험(Widget 없이 같은 장면)을 더한다.

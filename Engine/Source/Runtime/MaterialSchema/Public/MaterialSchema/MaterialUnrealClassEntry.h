@@ -11,8 +11,8 @@
 // 본다(플러그인 노드는 플러그인이 등록했을 때만 있다).
 //
 // 임포터 규칙: CommonGraph인데 node가 비었으면(Comment) 노드를 만들지 않고 layout 주석으로 옮긴다.
-// PinBase는 Composite와 node(Graph.CollapsedGraph)가 같지만 독립 노드가 아니라 하위 그래프의 경계
-// 핀이다 — unrealClass로 갈라 따로 만들지 않는다.
+// Composite는 Graph.Collapsed(하위 그래프)이고, 그 안의 PinBase는 하위 그래프 경계 노드다 — 표의
+// node는 Graph.Input이고 UE PinDirection이 Output이면 Graph.Output으로 바꾼다.
 //
 // 사용 예(교환 — 내보낸 class "MaterialExpressionAdd" 앞에 U를 붙인다):
 // clang-format off

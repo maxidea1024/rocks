@@ -13,8 +13,9 @@ class ROCKS_UIWIDGET_API ListViewBaseWidget : public Widget {
 public:
     // 이벤트 필드가 allocator를 받는다(EventReflection ED14).
     explicit ListViewBaseWidget(Allocator& allocator) noexcept;
-    // 화면 트리에서 분리하고 ReleaseElements를 호출한 뒤 소스를 교체할 수 있다.
-    Result<void> SetSource(Application& app, const SharedRef<TableRowSource>& source) noexcept;
+    // 화면 트리에서 분리하고 ReleaseElements를 호출한 뒤 소스를 교체할 수 있다. 초점·수식자는
+    // 목록이 붙은 트리의 Application에 묻는다(Docs/Design/UiToolkit 26.3절).
+    Result<void> SetSource(const SharedRef<TableRowSource>& source) noexcept;
     void Refresh() noexcept;
     Result<void> SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
@@ -50,8 +51,7 @@ protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
     void ApplyProperties(Element& element) noexcept override;
     virtual Result<SharedPtr<Element>>
-    CreateView(Allocator& allocator, Application& app,
-               const SharedRef<TableRowSource>& source) noexcept = 0;
+    CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept = 0;
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "pointerScrolling") bool pointerScrolling_ = true;
@@ -65,7 +65,6 @@ private:
     ROCKS_PROPERTY(Transient, Name = "selectionChanged") Event<> selectionChanged_;
     ROCKS_PROPERTY(Transient, Name = "itemScrolledIntoView", Params = "key")
     Event<uint64> itemScrolled_;
-    ROCKS_NATIVE() Application* app_ = nullptr;
     ROCKS_NATIVE() SharedPtr<TableRowSource> source_;
 };
 

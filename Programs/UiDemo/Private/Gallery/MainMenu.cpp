@@ -235,16 +235,18 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
                 // 탭 항목은 그 탭을 앞으로 가져온다(라디오 — 지금 앞에 있는 탭).
                 menu.BeginSection("Tabs");
                 constexpr StringView Tabs[] = {
-                    GalleryWindow::ColorsTab, GalleryWindow::TextTab,     GalleryWindow::WidgetsTab,
-                    GalleryWindow::LayoutTab, GalleryWindow::BehaviorTab, GalleryWindow::EffectsTab,
-                    GalleryWindow::IconsTab};
+                    GalleryWindow::ColorsTab,        GalleryWindow::TextTab,
+                    GalleryWindow::WidgetsTab,       GalleryWindow::LayoutTab,
+                    GalleryWindow::BehaviorTab,      GalleryWindow::EffectsTab,
+                    GalleryWindow::IconsTab,         GalleryWindow::OutlinerTab,
+                    GalleryWindow::ContentBrowserTab};
                 for (StringView id : Tabs) {
-                    menu.AddEntry(
-                        id, {.execute = Delegate<void()>::CreateLambda(
-                                 [activate, id]() noexcept { (void)activate->ActivateTab(id); }),
-                             .isChecked = Delegate<bool()>::CreateLambda(
-                                 [tabs, id]() noexcept { return tabs->IsActive(id); }),
-                             .check = MenuCheckKind::Radio});
+                    menu.AddEntry(id,
+                                  {.execute = Delegate<void()>::CreateLambda(
+                                       [activate, id]() noexcept { (void)activate->OpenTab(id); }),
+                                   .isChecked = Delegate<bool()>::CreateLambda(
+                                       [tabs, id]() noexcept { return tabs->IsActive(id); }),
+                                   .check = MenuCheckKind::Radio});
                 }
 
                 menu.BeginSection("Window");

@@ -662,10 +662,12 @@ public:
         // 창이 놓인 모니터의 DPI로 크기를 다시 맞춘다(프로세스가 DPI를 인식할 때만 96이 아니다 —
         // WindowDesc 크기는 논리 크기, desktopPosition은 물리 픽셀이다). 아직 보이지 않으므로
         // 깜빡이지 않는다.
-        const UINT dpi = GetDpiForWindow(window_);
+        const UINT windowDpi = GetDpiForWindow(window_);
+        const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
         dpiScale_ = static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
-        ApplyIcons(desc.icons, dpi != 0 ? dpi : USER_DEFAULT_SCREEN_DPI);
-        if (dpi != USER_DEFAULT_SCREEN_DPI && dpi != 0) {
+        ApplyIcons(desc.icons, dpi);
+        const bool center = desc.centerInWorkArea && !desc.useDesktopPosition;
+        if (center || dpi != USER_DEFAULT_SCREEN_DPI) {
             RECT scaled = {0, 0, MulDiv(static_cast<int>(desc.width), dpi, USER_DEFAULT_SCREEN_DPI),
                            MulDiv(static_cast<int>(desc.height), dpi, USER_DEFAULT_SCREEN_DPI)};
             if (!customFrame_) {
@@ -675,7 +677,24 @@ public:
             UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
             int left = 0;
             int top = 0;
-            if (desc.useDesktopPosition && desc.positionClientOrigin) {
+            LONG width = scaled.right - scaled.left;
+            LONG height = scaled.bottom - scaled.top;
+            if (center) {
+                MONITORINFO monitor{};
+                monitor.cbSize = sizeof(monitor);
+                if (!GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST),
+                                     &monitor)) {
+                    return Fail("GetMonitorInfoW", GetLastError());
+                }
+
+                const RECT& work = monitor.rcWork;
+                const LONG workWidth = work.right - work.left;
+                const LONG workHeight = work.bottom - work.top;
+                width = width < workWidth ? width : workWidth;
+                height = height < workHeight ? height : workHeight;
+                left = work.left + (workWidth - width) / 2;
+                top = work.top + (workHeight - height) / 2;
+            } else if (desc.useDesktopPosition && desc.positionClientOrigin) {
                 // client 원점이 desktopPosition에 오도록 비client 두께만큼 옮긴다.
                 left = desc.desktopPosition.x + scaled.left;
                 top = desc.desktopPosition.y + scaled.top;
@@ -683,8 +702,10 @@ public:
                 flags |= SWP_NOMOVE;
             }
 
-            SetWindowPos(window_, nullptr, left, top, scaled.right - scaled.left,
-                         scaled.bottom - scaled.top, flags);
+            if (!SetWindowPos(window_, nullptr, left, top, width, height, flags)) {
+                return Fail("SetWindowPos", GetLastError());
+            }
+
             RECT client{};
             if (GetClientRect(window_, &client)) {
                 width_ = static_cast<uint32>(client.right - client.left);
@@ -2081,7 +2102,12 @@ private:
                 lParam &= ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW);
             }
             break;
+        case WM_IME_REQUEST:
+            // 진단(문서 질의 — 재변환·한자 변환이 묻는다). 기본 처리다(UE와 같다).
+            Log::Debug(LogWin64Window, "IMM request {Request}", static_cast<uint64>(wParam));
+            break;
         case WM_IME_STARTCOMPOSITION:
+            Log::Debug(LogWin64Window, "IMM composition starts");
             // 새 조합이 시작되면 앞 문맥의 늦은 확정 배출은 끝났다.
             inputMethodDraining_ = false;
             if (RecordsInputMethodMessages()) {
@@ -2089,6 +2115,8 @@ private:
             }
             break;
         case WM_IME_COMPOSITION:
+            Log::Debug(LogWin64Window, "IMM composition flags {Flags}",
+                       static_cast<uint64>(lParam));
             if (inputMethodDraining_) {
                 return 0;
             }
@@ -2099,6 +2127,7 @@ private:
             }
             break;
         case WM_IME_ENDCOMPOSITION:
+            Log::Debug(LogWin64Window, "IMM composition ends");
             if (inputMethodDraining_) {
                 inputMethodDraining_ = false;
                 return 0;

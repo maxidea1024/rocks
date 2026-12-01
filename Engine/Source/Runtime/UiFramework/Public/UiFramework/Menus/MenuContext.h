@@ -8,8 +8,10 @@
 namespace rocks::ui {
 
 class Application;
+class Element;
 class MenuAnchor;
 class MenuRow;
+class TextShaper;
 
 // 메뉴의 글자 레이블 factory다(글자를 그 글꼴로 shaping한 레이블 — UiFramework에는 글꼴 서비스가
 // 없어 호출자가 준다).
@@ -23,6 +25,19 @@ class ROCKS_UIFRAMEWORK_API MenuContext final {
 public:
     MenuContext(Allocator& allocator, Application& application, MenuLabelFactory&& makeLabel,
                 const MenuStyle& style = DefaultMenuStyle()) noexcept;
+
+    // element가 붙은 트리의 Application과 앱 스타일 "Menu"(없으면 DefaultMenuStyle)로 문맥을
+    // 만들고, 항목 글자는 shaper로 셰이핑한다(메뉴 스타일 글꼴 크기). root는 이 메뉴를 연 anchor다
+    // (SetRoot). 요소 안 메뉴(편집기 문맥 메뉴·열 머리 열 선택·경로 표시 넘침·테마 막대 —
+    // Docs/Design/UiToolkit 26.9절)가 쓴다. 트리에 붙지 않았거나 shaper가 없으면 NotReady, 할당
+    // 실패는 그 오류다. allocator와 shaper는 메뉴보다 오래 살아야 한다(레이블 factory가 쥔다).
+    //
+    // 사용 예:
+    //   auto context = MenuContext::ForElement(allocator_, *this, shaper_, *contextAnchor_);
+    //   MenuBuilder menu(context.Value(), contextAnchor_.Get());
+    static Result<SharedPtr<MenuContext>> ForElement(Allocator& allocator, const Element& element,
+                                                     const SharedPtr<TextShaper>& shaper,
+                                                     MenuAnchor& root) noexcept;
 
     Allocator& GetAllocator() const noexcept;
     Application& GetApplication() const noexcept;

@@ -1,9 +1,55 @@
+#include <UiFramework/Text/TextShaper.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
+
+namespace {
+
+// 요소 안 메뉴가 찾는 앱 스타일 키다(UE "Menu").
+constexpr StringView ElementMenuStyleKey = "Menu";
+
+} // namespace
+
+Result<SharedPtr<MenuContext>> MenuContext::ForElement(Allocator& allocator, const Element& element,
+                                                       const SharedPtr<TextShaper>& shaper,
+                                                       MenuAnchor& root) noexcept {
+    Application* app = Application::Find(element);
+    if (!app || !shaper) {
+        return Result<SharedPtr<MenuContext>>::Failure(ErrorCode::NotReady);
+    }
+
+    const UiHostServices* host = element.FindUiHostServices();
+    const MenuStyle* style = host ? host->FindStyle<MenuStyle>(ElementMenuStyleKey) : nullptr;
+    auto context = SharedPtr<MenuContext>::TryMake(
+        allocator, allocator, *app,
+        MenuLabelFactory::CreateLambda(
+            [labels = &allocator, shaper](
+                StringView value, const FontStyle& font) noexcept -> Result<SharedPtr<TextLabel>> {
+                auto label = SharedPtr<TextLabel>::TryMake(*labels, *labels);
+                auto text = Text::Invariant(*labels, value);
+                if (!label || !text) {
+                    return Result<SharedPtr<TextLabel>>::Failure(!label ? label.Error()
+                                                                        : text.Error());
+                }
+
+                auto shaped = shaper->Shape(*label.Value(), text.Value(), font.size);
+                if (!shaped) {
+                    return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
+                }
+
+                return label;
+            }),
+        style ? *style : DefaultMenuStyle());
+    if (context) {
+        context.Value()->SetRoot(&root);
+    }
+
+    return context;
+}
 
 MenuContext::MenuContext(Allocator& allocator, Application& application,
                          MenuLabelFactory&& makeLabel, const MenuStyle& style) noexcept

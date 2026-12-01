@@ -6,23 +6,21 @@ ListViewBaseWidget::ListViewBaseWidget(Allocator& allocator) noexcept
     : itemClicked_(allocator), selectionChanged_(allocator), itemScrolled_(allocator) {
 }
 
-Result<void> ListViewBaseWidget::SetSource(Application& app,
-                                           const SharedRef<TableRowSource>& source) noexcept {
+Result<void> ListViewBaseWidget::SetSource(const SharedRef<TableRowSource>& source) noexcept {
     if (CachedElement()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    app_ = &app;
     source_ = source.AsSharedPtr();
     return Result<void>::Success();
 }
 
 Result<SharedPtr<Element>> ListViewBaseWidget::BuildElement(ObjectRegistry& objects) noexcept {
-    if (!app_ || !source_) {
+    if (!source_) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
     }
 
-    auto built = CreateView(objects.ObjectAllocator(), *app_, source_.ToSharedRef());
+    auto built = CreateView(objects.ObjectAllocator(), source_.ToSharedRef());
     if (built) {
         auto& view = StaticElementCast<ListView>(*built.Value());
         view.SetOnItemClicked(

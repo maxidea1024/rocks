@@ -1,7 +1,9 @@
 #include "MaterialCookLog.h"
 
 #include <AssetCooker/CookTargets.h>
+#include <AssetCooker/CookConfig.h>
 #include <AssetNugget/NuggetCache.h>
+#include <Core/Algorithms.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -104,6 +106,187 @@ Result<bool> DefaultMaterialComplete(Allocator& allocator,
     return Result<bool>::Success(complete);
 }
 
+// u64 목록의 서로 다른 값 수다(정렬해 센다 — 목록을 바꾼다).
+uint32 CountDistinct(Array<uint64>& values) noexcept {
+    algo::Sort(values.View(), [](uint64 left, uint64 right) noexcept { return left < right; });
+    uint32 distinct = 0;
+    for (usize index = 0; index < values.Size(); ++index) {
+        distinct += index == 0 || values[index] != values[index - 1] ? 1u : 0u;
+    }
+
+    return distinct;
+}
+
+// 머티리얼 하나의 job 세기다(12.8절 MS3e). (형식, 집합)마다 한 번 열거해 조합을 모은다.
+class JobCounter {
+public:
+    explicit JobCounter(Allocator& allocator) noexcept
+        : allocator_(allocator), plans_(allocator), inputs_(allocator), counted_(allocator),
+          sets_(allocator) {
+    }
+
+    void Begin(AssetId asset) noexcept {
+        plans_.Clear();
+        counted_.Clear();
+        sets_.Clear();
+        counts_ = MaterialShaderJobCounts{};
+        counts_.asset = asset;
+        qualityMask_ = 0;
+        formatCounted_ = false;
+    }
+
+    void BeginFormat() noexcept {
+        formatCounted_ = false;
+    }
+
+    // bundle의 조합을 센다(같은 형식의 같은 집합은 한 번). registry 정점 입력 가운데 bundle의
+    // 정점 입력에 있는 것만 곱한다(없는 id는 라이브러리 단계가 UnknownVertexInput으로 보고한다).
+    Result<void> Add(const shader::ShaderTypeRegistry& registry,
+                     const shader::ShaderFormatFacts& facts,
+                     const shader::MaterialShaderBundle& bundle, uint32 formatIndex, uint32 set,
+                     material::MaterialQualityLevel quality, bool includeDevelopment) noexcept {
+        qualityMask_ |= 1u << static_cast<uint32>(quality);
+        if (!formatCounted_) {
+            formatCounted_ = true;
+            ++counts_.formats;
+        }
+
+        const uint64 key = (static_cast<uint64>(formatIndex) << 32) | set;
+        for (uint64 earlier : counted_) {
+            if (earlier == key) {
+                return Result<void>::Success();
+            }
+        }
+
+        if (auto pushed = counted_.TryPushBack(key); !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = sets_.TryPushBack(set); !pushed) {
+            return pushed;
+        }
+
+        inputs_.Clear();
+        for (const shader::ShaderVertexInputType& input : registry.VertexInputTypes()) {
+            bool used = false;
+            for (shader::VertexInputTypeId id : bundle.vertexInputTypes) {
+                used = used || id == input.id;
+            }
+
+            if (used) {
+                if (auto pushed = inputs_.TryPushBack(input); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        return shader::EnumerateMaterialShaderCombinations(
+            registry.Types(), inputs_.View(), facts, bundle.traits,
+            shader::MaterialShaderBundleId(bundle.shaderSetId), includeDevelopment, plans_);
+    }
+
+    Result<MaterialShaderJobCounts> Finish() noexcept {
+        Array<uint64> types(allocator_);
+        Array<uint64> permutations(allocator_);
+        Array<uint64> inputs(allocator_);
+        if (!types.TryReserve(plans_.Size()) || !permutations.TryReserve(plans_.Size()) ||
+            !inputs.TryReserve(plans_.Size())) {
+            return Result<MaterialShaderJobCounts>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const shader::ShaderLibraryCombination& plan : plans_) {
+            const uint64 type = plan.type->nameHash;
+            (void)types.TryPushBack(type);
+            // 타입 id(이름 해시)와 퍼뮤테이션 ID를 한 값으로 섞는다(서로 다른 쌍 세기 — 같은 타입
+            // 안의 퍼뮤테이션 ID는 겹치지 않는다).
+            (void)permutations.TryPushBack(type * PermutationMixPrime + plan.permutationId);
+            if (plan.vertexInputType != shader::NoVertexInputType) {
+                (void)inputs.TryPushBack(plan.vertexInputType);
+            }
+        }
+
+        Array<uint64> sets(allocator_);
+        if (!sets.TryReserve(sets_.Size())) {
+            return Result<MaterialShaderJobCounts>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (uint32 set : sets_) {
+            (void)sets.TryPushBack(set);
+        }
+
+        counts_.jobs = plans_.Size();
+        counts_.shaderTypes = CountDistinct(types);
+        counts_.permutations = CountDistinct(permutations);
+        counts_.vertexInputs = CountDistinct(inputs);
+        counts_.shaderSets = CountDistinct(sets);
+        for (uint32 bit = qualityMask_; bit != 0; bit &= bit - 1) {
+            ++counts_.qualities;
+        }
+
+        return Result<MaterialShaderJobCounts>::Success(counts_);
+    }
+
+private:
+    // (타입, 퍼뮤테이션) 쌍을 한 u64로 섞는 홀수 곱수다.
+    static constexpr uint64 PermutationMixPrime = 0x9e3779b97f4a7c15ull;
+
+    Allocator& allocator_;
+    Array<shader::ShaderLibraryCombination> plans_;
+    Array<shader::ShaderVertexInputType> inputs_;
+    Array<uint64> counted_;
+    Array<uint32> sets_;
+    MaterialShaderJobCounts counts_{};
+    uint32 qualityMask_ = 0;
+    bool formatCounted_ = false;
+};
+
+// 머티리얼 job 수를 Log로 남기고 프로필 상한을 대조한다(12.8절 MS3e — 0이면 끔). 오류 상한을
+// 넘었으면 true다(부른 쪽이 묶음을 넘기지 않는다 — 컴파일 비용을 쓰지 않는다).
+Result<bool> ReportJobs(const TargetProfile& profile, const MaterialShaderJobCounts& counts,
+                        shader::MaterialShaderBundleSink& sink) noexcept {
+    Log::Info(LogMaterialCook,
+              "Material {Asset} shader jobs: {Jobs} (formats {Formats}, qualities {Qualities}, "
+              "shader sets {Sets}, shader types {Types}, permutations {Permutations}, vertex "
+              "inputs {Inputs}, static variants 1)",
+              counts.asset, counts.jobs, counts.formats, counts.qualities, counts.shaderSets,
+              counts.shaderTypes, counts.permutations, counts.vertexInputs);
+    const bool overError =
+        profile.materialShaderJobError != 0 && counts.jobs > profile.materialShaderJobError;
+    const bool overWarning =
+        profile.materialShaderJobWarning != 0 && counts.jobs > profile.materialShaderJobWarning;
+    if (!overError && !overWarning) {
+        return Result<bool>::Success(false);
+    }
+
+    const uint32 limit =
+        overError ? profile.materialShaderJobError : profile.materialShaderJobWarning;
+    constexpr uint64 SettingMax = NumericLimits<uint32>::Max();
+    const uint32 setting = static_cast<uint32>(counts.jobs < SettingMax ? counts.jobs : SettingMax);
+    if (overError) {
+        Log::Error(LogMaterialCook,
+                   "Material {Asset} has {Jobs} shader jobs, over the profile error limit {Limit}",
+                   counts.asset, counts.jobs, limit);
+    } else {
+        Log::Warning(LogMaterialCook,
+                     "Material {Asset} has {Jobs} shader jobs, over the profile warning limit "
+                     "{Limit}",
+                     counts.asset, counts.jobs, limit);
+    }
+
+    if (auto reported =
+            sink.Report(CookDiagnostic{AssetDiagnosticCode::MaterialShaderJobsOverLimit,
+                                       !overError,
+                                       counts.asset,
+                                       {},
+                                       setting,
+                                       overError ? ErrorCode::CapacityExceeded : ErrorCode::None});
+        !reported) {
+        return Result<bool>::Failure(reported.Error());
+    }
+
+    return Result<bool>::Success(overError);
+}
+
 } // namespace
 
 MaterialShaderBundles& MaterialCookShaderBundles() noexcept {
@@ -113,14 +296,23 @@ MaterialShaderBundles& MaterialCookShaderBundles() noexcept {
 
 Result<void> MaterialShaderBundles::Bind(MaterialShaderBundleTable* table,
                                          MaterialShaderSetRebuilder* rebuilder,
-                                         Span<const shader::ShaderFormatFacts> formats) noexcept {
+                                         Span<const shader::ShaderFormatFacts> formats,
+                                         Array<MaterialShaderJobCounts>* jobs) noexcept {
     if (bound_) {
         return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 형식 사실 없이는 job을 셀 수 없다(모든 머티리얼이 Missing이 되는 실수를 여기서 막는다).
+    if (formats.IsEmpty()) {
+        Log::Error(LogMaterialCook,
+                   "The material shader bundle source was bound without format definition facts");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     table_ = table;
     rebuilder_ = rebuilder;
     formats_ = formats;
+    jobs_ = jobs;
     bound_ = true;
     return Result<void>::Success();
 }
@@ -129,6 +321,7 @@ void MaterialShaderBundles::Unbind() noexcept {
     table_ = nullptr;
     rebuilder_ = nullptr;
     formats_ = {};
+    jobs_ = nullptr;
     bound_ = false;
 }
 
@@ -136,6 +329,10 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
                                             const shader::ShaderTypeRegistry& shaderTypes,
                                             shader::MaterialShaderBundleSink& sink) noexcept {
     rebuilt_ = 0;
+    if (jobs_ != nullptr) {
+        jobs_->Clear();
+    }
+
     if (request.allocator == nullptr || request.profile == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -151,6 +348,14 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
         }
     }
 
+    const bool includeDevelopment =
+        request.settings != nullptr && request.settings->cookDevelopmentShaders;
+    JobCounter counter(allocator);
+    // 머티리얼 하나의 넘길 묶음이다(셈과 상한 대조 뒤에 넘긴다 — 값은 Record·allInputs가 쥔다).
+    Array<shader::MaterialShaderBundle> pending(allocator);
+    uint64 totalJobs = 0;
+    uint64 materials = 0;
+    MaterialShaderJobCounts largest;
     for (const CookedManifestEntry* package : request.packages) {
         if (package == nullptr || !(package->type == materialType)) {
             continue;
@@ -288,7 +493,9 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
             continue;
         }
 
-        // 프로필 형식마다 그 형식의 (형식, 품질) 항목을 묶음으로 넘긴다.
+        // 프로필 형식마다 그 형식의 (형식, 품질) 항목을 묶음으로 넘기고 job을 센다.
+        counter.Begin(package->asset);
+        pending.Clear();
         uint32 formatIndex = 0;
         for (const String& backend : profile.graphicsBackends) {
             const ShaderFormatList* list = profile.shaderFormats.Find(backend);
@@ -297,6 +504,8 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
             }
 
             for (const String& format : list->formats) {
+                counter.BeginFormat();
+                const shader::ShaderFormatFacts* facts = FormatFacts(formats_, format.View());
                 bool found = false;
                 for (const MaterialShaderBundleEntry& entry : record->entries) {
                     if (!(entry.formatId.View() == format.View())) {
@@ -304,6 +513,10 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
                     }
 
                     found = true;
+                    if (facts == nullptr) {
+                        break;
+                    }
+
                     const MaterialShaderSetData& set = record->sets[entry.set];
                     shader::MaterialShaderBundle bundle;
                     bundle.formatId = format.View();
@@ -322,21 +535,6 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
 
                     if (traits.engineDefaultMaterial) {
                         bundle.vertexInputTypes = allInputs.View();
-                        const shader::ShaderFormatFacts* facts =
-                            FormatFacts(formats_, format.View());
-                        if (facts == nullptr) {
-                            Log::Error(LogMaterialCook,
-                                       "Engine default material {Asset} cannot be checked: format "
-                                       "{Format} has no format definition facts",
-                                       package->asset, format.View());
-                            if (auto reported = ReportMissing(sink, package->asset, formatIndex);
-                                !reported) {
-                                return reported;
-                            }
-
-                            continue;
-                        }
-
                         auto complete =
                             DefaultMaterialComplete(allocator, shaderTypes, *facts, bundle);
                         if (!complete) {
@@ -359,8 +557,27 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
                         }
                     }
 
-                    if (auto added = sink.Add(bundle); !added) {
-                        return added;
+                    if (auto counted = counter.Add(shaderTypes, *facts, bundle, formatIndex,
+                                                   entry.set, entry.quality, includeDevelopment);
+                        !counted) {
+                        return counted;
+                    }
+
+                    if (auto pushed = pending.TryPushBack(bundle); !pushed) {
+                        return pushed;
+                    }
+                }
+
+                if (found && facts == nullptr) {
+                    // 형식 사실 없이는 job을 셀 수 없어 상한을 지킬 수 없다(조용히 넘기지 않는다).
+                    Log::Error(
+                        LogMaterialCook,
+                        "Material {Asset} shader jobs cannot be counted: format {Format} has "
+                        "no format definition facts",
+                        package->asset, format.View());
+                    if (auto reported = ReportMissing(sink, package->asset, formatIndex);
+                        !reported) {
+                        return reported;
                     }
                 }
 
@@ -377,8 +594,40 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
                 ++formatIndex;
             }
         }
+
+        auto counts = counter.Finish();
+        if (!counts) {
+            return Result<void>::Failure(counts.Error());
+        }
+
+        auto overError = ReportJobs(profile, counts.Value(), sink);
+        if (!overError) {
+            return Result<void>::Failure(overError.Error());
+        }
+
+        if (!overError.Value()) {
+            for (const shader::MaterialShaderBundle& bundle : pending) {
+                if (auto added = sink.Add(bundle); !added) {
+                    return added;
+                }
+            }
+        }
+
+        ++materials;
+        totalJobs += counts.Value().jobs;
+        largest = counts.Value().jobs > largest.jobs ? counts.Value() : largest;
+        if (jobs_ != nullptr) {
+            if (auto pushed = jobs_->TryPushBack(counts.Value()); !pushed) {
+                return pushed;
+            }
+        }
     }
 
+    Log::Info(LogMaterialCook,
+              "Material shader jobs for profile {Profile}: per-material sum {Jobs} over "
+              "{Materials} materials (largest {Asset} with {Largest}; shader sets shared between "
+              "materials compile once)",
+              profile.id.View(), totalJobs, materials, largest.asset, largest.jobs);
     return Result<void>::Success();
 }
 

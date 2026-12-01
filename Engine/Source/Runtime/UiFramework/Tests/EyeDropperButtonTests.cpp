@@ -100,7 +100,7 @@ struct DropperBench {
 
         dropper = made.Value();
         probe = service.Value();
-        auto ready = dropper->Initialize(DropperFontSize);
+        auto ready = dropper->Initialize();
         if (ready) {
             ready =
                 canvas.Value()->TryAddSlot(dropper, {.offset = {10, 10, 48, 28}, .alignment = {}});
@@ -215,9 +215,12 @@ TEST(UiFramework_EyeDropperEndsOnEscapeAndCaptureLoss) {
     {
         DropperBench bench(allocator);
         REQUIRE(bench.Build(allocator, true));
+        const Vec2 idleSize = bench.dropper->GetDesiredSize();
         bench.Pointer(PointerEventType::Down, DropperCenter);
         bench.Pointer(PointerEventType::Up, DropperCenter);
         REQUIRE(bench.dropper->IsActive());
+        bench.Frame();
+        CHECK(bench.dropper->GetDesiredSize() == idleSize);
         REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
         CHECK(!bench.dropper->IsActive() && bench.completes == 1 && bench.lastCancelled);
         bench.app.Shutdown();

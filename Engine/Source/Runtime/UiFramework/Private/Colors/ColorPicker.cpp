@@ -405,7 +405,7 @@ Result<void> ColorPicker::BuildTools() noexcept {
                                                    : dropper.Error());
     }
 
-    auto dropperReady = dropper.Value()->Initialize(fontSize_);
+    auto dropperReady = dropper.Value()->Initialize();
     if (!dropperReady) {
         return dropperReady;
     }

@@ -2,19 +2,19 @@
 
 namespace rocks::ui {
 
-Result<void> ScreenContainerWidget::BindPlayer(Application& app, uint32 user) noexcept {
-    if (auto view = CachedElement(); view && (app_ != &app || user_ != user)) {
+Result<void> ScreenContainerWidget::BindPlayer(uint32 user) noexcept {
+    if (auto view = CachedElement(); view && (!bound_ || user_ != user)) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    app_ = &app;
+    bound_ = true;
     user_ = user;
     return Result<void>::Success();
 }
 
 Result<SharedPtr<Element>> ScreenContainerWidget::BuildElement(ObjectRegistry& objects) noexcept {
-    return app_ ? CreateContainer(objects, *app_, user_)
-                : Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
+    return bound_ ? CreateContainer(objects, user_)
+                  : Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
 }
 
 SharedPtr<ScreenContainer> ScreenContainerWidget::NativeContainer() const noexcept {

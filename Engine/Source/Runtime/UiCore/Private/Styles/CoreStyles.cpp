@@ -464,6 +464,65 @@ const EditableTextBoxStyle& DefaultEditableTextBoxStyle() noexcept {
     return style;
 }
 
+const EditableTextBoxStyle& DefaultSearchBoxStyle() noexcept {
+    static const EditableTextBoxStyle style = [] {
+        EditableTextBoxStyle box = DefaultEditableTextBoxStyle();
+        box.normal = StyleBrush::RoundedBox(ThemeSlot::Input, EditableTextBoxCornerRadius,
+                                            ThemeSlot::Secondary, ControlOutlineThickness);
+        return box;
+    }();
+    return style;
+}
+
+const ButtonStyle& DefaultBreadcrumbButtonStyle() noexcept {
+    static const ButtonStyle style = [] {
+        ButtonStyle button;
+        button.normal = StyleBrush::None();
+        button.hovered = StyleBrush::RoundedBox(
+            LinearColor::FromSRGB(Color::FromPackedRGBA(BreadcrumbSelectionRgba)),
+            BreadcrumbCornerRadius, LinearColor{0, 0, 0, 0}, 0.0f);
+        button.pressed = StyleBrush::RoundedBox(BreadcrumbPressedColor, BreadcrumbCornerRadius,
+                                                LinearColor{0, 0, 0, 0}, 0.0f);
+        button.disabled = StyleBrush::None();
+        return button;
+    }();
+    return style;
+}
+
+const SplitterStyle& DefaultSplitterStyle() noexcept {
+    // UE StarshipCoreStyle 651–654행.
+    static const SplitterStyle style{StyleBrush::Color(ThemeSlot::Background),
+                                     StyleBrush::Color(ThemeSlot::Secondary)};
+    return style;
+}
+
+const HeaderRowStyle& DefaultHeaderRowStyle() noexcept {
+    static const HeaderRowStyle style = [] {
+        HeaderRowStyle header;
+        header.background = StyleBrush::Color(ThemeSlot::Recessed);
+        header.column = StyleBrush::Color(ThemeSlot::Header);
+        header.columnHovered = StyleBrush::Color(ThemeSlot::Dropdown);
+        header.sortAscending = icons::SortUp;
+        header.sortDescending = icons::SortDown;
+        header.splitter = {StyleBrush::Color(ThemeSlot::Recessed),
+                           StyleBrush::Color(ThemeSlot::Recessed), HeaderColumnBoundarySize,
+                           HeaderColumnHitSize};
+        header.separator = StyleBrush::Color(ThemeSlot::Recessed);
+        header.foreground = ColorRef::FromTheme(ThemeSlot::Foreground);
+        return header;
+    }();
+    return style;
+}
+
+const SplitterStyle& DefaultSplitterPanelStyle() noexcept {
+    // UE StarshipCoreStyle 655–658행 — 올림은 FColor(96, 96, 96)(sRGB 바이트).
+    static const SplitterStyle style{
+        StyleBrush::Color(ThemeSlot::Panel),
+        StyleBrush::Color(LinearColor::FromSRGB(Color(
+            SplitterPanelHighlightByte, SplitterPanelHighlightByte, SplitterPanelHighlightByte)))};
+    return style;
+}
+
 const ScrollBarStyle& DefaultScrollBarStyle() noexcept {
     static const ScrollBarStyle style{
         StyleBrush::None(), StyleBrush::RoundedBox(ThemeSlot::Hover, ButtonCornerRadius),

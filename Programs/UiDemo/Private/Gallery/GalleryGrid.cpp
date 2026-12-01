@@ -1,5 +1,6 @@
 #include "GalleryGrid.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Scrolling/ScrollView.h>
@@ -13,6 +14,7 @@ namespace {
 constexpr Vec4 TogglePadding{12, 12, 12, 12};
 constexpr Vec4 NamePadding{24, 16, 12, 16};
 constexpr Vec4 WidgetPadding{12, 16, 12, 16};
+constexpr LogCategory LogGalleryGrid{"UiDemo.GalleryGrid"};
 
 } // namespace
 
@@ -108,17 +110,76 @@ Result<void> GalleryGrid::TryAddRow(StringView name, StringView usage,
     return Result<void>::Success();
 }
 
+float GalleryGrid::BandWidth(uint32 begin, uint32 end) const noexcept {
+    float toggle = 0;
+    float name = 0;
+    float content = 0;
+    for (uint32 i = begin; i < end; ++i) {
+        const float t = toggles_[i]->GetDesiredSize().x;
+        const float n = names_[i]->GetDesiredSize().x;
+        const float c = contents_[i]->GetDesiredSize().x;
+        toggle = t > toggle ? t : toggle;
+        name = n > name ? n : name;
+        content = c > content ? c : content;
+    }
+
+    return toggle + TogglePadding.x + TogglePadding.z + name + NamePadding.x + NamePadding.z +
+           content + WidgetPadding.x + WidgetPadding.z;
+}
+
+uint32 GalleryGrid::ChooseSplit() noexcept {
+    // 묶음마다 행 수를 늘리되(최소 RowsPerColumn) 가장 고른 경계다.
+    const uint32 balanced =
+        count_ > RowsPerColumn * bands_ ? (count_ + bands_ - 1) / bands_ : RowsPerColumn;
+    if (bands_ < 2 || balanced >= count_) {
+        return count_;
+    }
+
+    // 원하는 크기를 잰다(트리에 붙기 전이라 기본 스타일 값이다 — 경계 고르기에는 충분하다).
+    for (uint32 i = 0; i < count_; ++i) {
+        if (!toggles_[i]->Prepass(1) || !names_[i]->Prepass(1) || !contents_[i]->Prepass(1)) {
+            Log::Warning(LogGalleryGrid, "Row {Row} could not be measured; using one band", i);
+            return count_;
+        }
+    }
+
+    // 고른 자리에서 가까운 순으로(첫 묶음이 더 긴 쪽 먼저) 창에 드는 경계를 찾는다.
+    for (uint32 offset = 0; offset < count_; ++offset) {
+        const uint32 candidates[] = {balanced + offset, balanced - offset};
+        for (uint32 split : candidates) {
+            if (split == 0 || split >= count_ || split > balanced + offset) {
+                continue;
+            }
+
+            if (BandWidth(0, split) + BandWidth(split, count_) <= MaxContentWidth) {
+                return split;
+            }
+        }
+
+        if (offset >= balanced) {
+            break;
+        }
+    }
+
+    // 가장 고른 경계의 폭을 남긴다(어느 행이 넓은지 찾는 단서).
+    Log::Info(LogGalleryGrid,
+              "No two-band split of {Rows} rows fits {Width} px (balanced split: {Left} + {Right} "
+              "px); using one band",
+              count_, MaxContentWidth, BandWidth(0, balanced), BandWidth(balanced, count_));
+    return count_;
+}
+
 Result<SharedPtr<Element>> GalleryGrid::Finish() noexcept {
     if (!status_) {
         return Result<SharedPtr<Element>>::Failure(status_.Error());
     }
 
-    // 묶음은 bands_개까지다 — 행이 많으면 묶음마다 행 수를 늘린다(최소 RowsPerColumn).
-    const uint32 perBand =
-        count_ > RowsPerColumn * bands_ ? (count_ + bands_ - 1) / bands_ : RowsPerColumn;
+    // 묶음은 bands_개까지다 — 첫 묶음 행 수(split)는 창 폭에 드는 가장 고른 경계다.
+    const uint32 split = ChooseSplit();
     for (uint32 i = 0; i < count_; ++i) {
-        const uint32 column = (i / perBand) * ColumnsPerRow;
-        const uint32 line = i % perBand;
+        const bool second = i >= split;
+        const uint32 column = second ? ColumnsPerRow : 0;
+        const uint32 line = second ? i - split : i;
         auto placed = grid_->TryAddSlot(toggles_[i], {.column = column,
                                                       .row = line,
                                                       .padding = TogglePadding,

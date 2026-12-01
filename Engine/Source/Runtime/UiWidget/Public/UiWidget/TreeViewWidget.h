@@ -17,8 +17,7 @@ public:
 
 protected:
     Result<SharedPtr<Element>>
-    CreateView(Allocator& allocator, Application& app,
-               const SharedRef<TableRowSource>& source) noexcept override;
+    CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept override;
 };
 
 } // namespace rocks::ui

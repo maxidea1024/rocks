@@ -4,10 +4,24 @@
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TileView.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::ui {
 
 namespace {
+
+// 초점은 받지만 누름은 처리하지 않는 행이다(목록이 올라온 누름으로 고른다 — 26.10절).
+class ListTestRow final : public Element {
+    ROCKS_UI_ELEMENT(ListTestRow, Element)
+
+public:
+    explicit ListTestRow(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+};
 
 class RowSource final : public TableRowSource {
 public:
@@ -28,7 +42,7 @@ public:
     }
 
     Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
-        auto row = SharedPtr<Button>::TryMake(allocator, allocator);
+        auto row = SharedPtr<ListTestRow>::TryMake(allocator, allocator);
         if (!row) {
             return Result<SharedPtr<Element>>::Failure(row.Error());
         }
@@ -61,7 +75,7 @@ TEST(UiFramework_ListRecyclesVisibleRowsAndReleasesFocus) {
     SystemAllocator allocator;
     RowSource source;
     Application app(allocator);
-    auto view = SharedPtr<ListView>::TryMake(allocator, allocator, app, source);
+    auto view = SharedPtr<ListView>::TryMake(allocator, allocator, source);
     REQUIRE(view);
     auto& list = *view.Value();
     REQUIRE(list.SetRowHeight(20));
@@ -84,11 +98,39 @@ TEST(UiFramework_ListRecyclesVisibleRowsAndReleasesFocus) {
     app.SetRoot({});
 }
 
+// 목록·메뉴는 생성자에서 Application을 받지 않고 붙은 트리의 Application을 쓴다(Docs/Design/
+// UiToolkit 26.3절 — 탭을 다른 창으로 옮겨도 그 창의 Application이 초점을 받는다).
+TEST(UiFramework_ListAndMenuUseTheApplicationOfTheirCurrentTree) {
+    SystemAllocator allocator;
+    RowSource source;
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    auto anchor = SharedPtr<MenuAnchor>::TryMake(allocator, allocator);
+    REQUIRE(made && anchor);
+    // 붙지 않은 anchor는 초점 줄 Application이 없다.
+    CHECK(anchor.Value()->OpenFocused().Error() == ErrorCode::NotReady);
+    ListView& list = *made.Value();
+    REQUIRE(list.SetRowHeight(10));
+    const auto area = Geometry::Root({100, 30}, {});
+    Application first(allocator);
+    first.SetRoot(made.Value());
+    REQUIRE(first.UpdatePaintCache(area, 1));
+    first.SetRoot({});
+    // 다른 Application으로 옮기면 그쪽이 이동 초점을 받는다.
+    Application second(allocator);
+    second.SetRoot(made.Value());
+    REQUIRE(second.UpdatePaintCache(area, 1));
+    REQUIRE(list.NavigateToIndex(1, 0));
+    REQUIRE(second.UpdatePaintCache(area, 1));
+    CHECK(second.GetFocus(0).Get() == list.ChildAt(1));
+    CHECK(!first.GetFocus(0));
+    second.SetRoot({});
+}
+
 TEST(UiFramework_ListNavigationRealizesOnlyRequestedRowsAndKeepsSelectionByKey) {
     SystemAllocator allocator;
     RowSource source;
     Application app(allocator);
-    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, app, source);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
     REQUIRE(made);
     auto& list = *made.Value();
     app.SetRoot(made.Value());
@@ -123,7 +165,7 @@ TEST(UiFramework_MultiSelectionSurvivesRecyclingAndReportsAlignedScroll) {
     RowSource source;
     source.roots = 100;
     Application app(allocator);
-    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, app, source);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
     REQUIRE(list);
     auto& view = *list.Value();
     app.SetRoot(list.Value());
@@ -169,7 +211,7 @@ TEST(UiFramework_TouchListSelectsOnTapAndLeavesSelectionAloneWhenPanning) {
     RowSource source;
     source.roots = 80;
     Application app(allocator);
-    auto widget = SharedPtr<ListView>::TryMake(allocator, allocator, app, source);
+    auto widget = SharedPtr<ListView>::TryMake(allocator, allocator, source);
     REQUIRE(widget);
     auto& list = *widget.Value();
     REQUIRE(list.SetRowHeight(30));
@@ -192,7 +234,7 @@ TEST(UiFramework_TilesReflowAndTreeFlattensOnlyExpandedNodes) {
     SystemAllocator allocator;
     RowSource source;
     Application app(allocator);
-    auto tiles = SharedPtr<TileView>::TryMake(allocator, allocator, app, source);
+    auto tiles = SharedPtr<TileView>::TryMake(allocator, allocator, source);
     REQUIRE(tiles);
     REQUIRE(tiles.Value()->SetTileWidth(50));
     REQUIRE(tiles.Value()->SetRowHeight(20));
@@ -202,7 +244,7 @@ TEST(UiFramework_TilesReflowAndTreeFlattensOnlyExpandedNodes) {
     REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 40}, {}), 1));
     CHECK(tiles.Value()->ChildCount() == 4);
     source.roots = 2;
-    auto tree = SharedPtr<TreeView>::TryMake(allocator, allocator, app, source);
+    auto tree = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
     REQUIRE(tree);
     app.SetRoot(tree.Value());
     auto bounds = Geometry::Root({80, 120}, {});

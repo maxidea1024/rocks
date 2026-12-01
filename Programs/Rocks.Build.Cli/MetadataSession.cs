@@ -13,7 +13,10 @@ public enum MetadataIncrementalMode
     Off,
 
     /// <summary>판정하고 기록하지만 늘 생성한다. would-hit인데 생성물이 다르면 알린다.</summary>
-    Shadow
+    Shadow,
+
+    /// <summary>판정해 hit인 action을 건너뛴다(기본 — BR25, shadow 불일치 0 확인 뒤 2026-12-01).</summary>
+    On
 }
 
 /// <summary>
@@ -53,10 +56,11 @@ public sealed class MetadataSession
 
     private readonly Lock gate = new();
 
-    private MetadataSession(MetadataIncrementalMode mode, string root, string output, NativeToolchain toolchain, string clangFormat)
+    private MetadataSession(MetadataIncrementalMode mode, string root, string output, string? sdk, NativeToolchain toolchain, string clangFormat)
     {
         Mode = mode;
         Root = Path.GetFullPath(root);
+        SdkRoot = sdk is null ? null : Path.GetFullPath(sdk);
         OutputDirectory = Path.GetFullPath(output);
         this.toolchain = toolchain;
         ClangFormat = clangFormat;
@@ -73,6 +77,9 @@ public sealed class MetadataSession
 
     /// <summary>작업 사본 루트다.</summary>
     public string Root { get; }
+
+    /// <summary>설치 SDK 루트다(설치 SDK 게임 빌드만 — 엔진 저장소 빌드는 null). 그 아래 헤더는 정당한 의존 경로다.</summary>
+    public string? SdkRoot { get; }
 
     /// <summary>빌드 출력 폴더다.</summary>
     public string OutputDirectory { get; }
@@ -93,27 +100,26 @@ public sealed class MetadataSession
     public int ShadowMismatches { get; private set; }
 
     /// <summary>
-    /// 모드(<see cref="ModeVariable"/>: 없음·<c>shadow</c>·<c>off</c>)와 clang-format(<c>ROCKS_CLANG_FORMAT</c>, 없으면 툴체인 환경 PATH의
-    /// <c>clang-format</c>)을 정해 세션을 만든다.
+    /// 모드(<see cref="ModeVariable"/>: 없음·<c>on</c>·<c>shadow</c>·<c>off</c> — 기본 on)와 clang-format(<c>ROCKS_CLANG_FORMAT</c>, 없으면
+    /// 툴체인 환경 PATH의 <c>clang-format</c>)을 정해 세션을 만든다.
     /// </summary>
-    /// <exception cref="ArgumentException">모드 값이 틀렸거나 아직 쓸 수 없다(<c>on</c>).</exception>
+    /// <exception cref="ArgumentException">모드 값이 틀렸다.</exception>
     /// <exception cref="FileNotFoundException">clang-format을 찾지 못했다.</exception>
     public static MetadataSession Create(BuildContext context, NativeToolchain toolchain)
     {
         string? value = Environment.GetEnvironmentVariable(ModeVariable);
         MetadataIncrementalMode mode = value switch
         {
-            null or "" or "shadow" => MetadataIncrementalMode.Shadow,
+            null or "" or "on" => MetadataIncrementalMode.On,
+            "shadow" => MetadataIncrementalMode.Shadow,
             "off" => MetadataIncrementalMode.Off,
-            "on" => throw new ArgumentException($"{ModeVariable}=on is not available yet: shadow mode must first show zero mismatches on real builds " +
-                "(Docs/Design/BuildReuse section 2.7)."),
-            _ => throw new ArgumentException($"{ModeVariable} must be shadow or off (got '{value}').")
+            _ => throw new ArgumentException($"{ModeVariable} must be on, shadow or off (got '{value}').")
         };
         string formatterName = toolchain.Environment.FirstOrDefault(pair => string.Equals(pair.Key, "ROCKS_CLANG_FORMAT",
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).Value is { Length: > 0 } configured
             ? configured : "clang-format";
         string formatter = NativeEnvironment.FindExecutable(formatterName, toolchain.Environment);
-        return new MetadataSession(mode, context.RootDirectory, context.OutputDirectory, toolchain, formatter);
+        return new MetadataSession(mode, context.RootDirectory, context.OutputDirectory, context.SdkDirectory, toolchain, formatter);
     }
 
     /// <summary>툴체인 key다(처음 값을 메모하고 끝에 다시 대조한다).</summary>
@@ -136,6 +142,21 @@ public sealed class MetadataSession
 
     /// <summary>판정·기록 대상인가(Off가 아니다).</summary>
     public bool Records => Mode != MetadataIncrementalMode.Off;
+
+    /// <summary>hit인 action을 건너뛰는가(On).</summary>
+    public bool Skips => Mode == MetadataIncrementalMode.On;
+
+    /// <summary>건너뛴 action 수다(On).</summary>
+    public int Skipped { get; private set; }
+
+    /// <summary>건너뛴 action 하나를 센다.</summary>
+    public void NoteSkipped()
+    {
+        lock (gate)
+        {
+            ++Skipped;
+        }
+    }
 
     /// <summary>action의 새 기록을 끝의 저장 대기에 둔다.</summary>
     public void Pend(string id, StepRecord record)
@@ -200,13 +221,14 @@ public sealed class MetadataSession
             ["modules"] = new JsonArray([.. modules.Select(entry => (JsonNode)entry.DeepClone())]),
             ["steps"] = stepMilliseconds is null ? null : new JsonObject(stepMilliseconds.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value))),
             ["shadowMismatches"] = ShadowMismatches,
+            ["skipped"] = Skipped,
             ["stabilityChange"] = change,
             ["recordsSaved"] = saved ? pending.Count : 0
         };
         System.IO.Directory.CreateDirectory(Directory);
         AtomicFile.WriteIfChanged(Path.Combine(Directory, ReportFileName),
             new UTF8Encoding(false).GetBytes(report.ToJsonString(new JsonSerializerOptions { WriteIndented = true }).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n"));
-        string judged = Records ? $"; {hits} would be up to date; {ShadowMismatches} shadow mismatches" : "";
+        string judged = !Records ? "" : Skips ? $"; {Skipped} up to date (skipped)" : $"; {hits} would be up to date; {ShadowMismatches} shadow mismatches";
         Console.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"  Rocks metadata: {modules.Count} actions{judged}; {total.Elapsed.TotalSeconds:F1} s (mode {Mode.ToString().ToLowerInvariant()})"));
     }

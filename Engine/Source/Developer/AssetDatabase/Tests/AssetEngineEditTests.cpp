@@ -267,6 +267,16 @@ TEST(AssetAlias_EngineTableAndPrune) {
     AssetAliasPruneReport report(env.allocator);
     REQUIRE(service.AliasPrune(scene.lock, report));
     CHECK(report.removed == 0 && engineTable.Value()->Count() == 1);
+    // 엔진 Config 텍스트가 옛 `/Engine` 경로를 쓰면(대소문자 무시) 남는다(4.7절 "EC1b 구현 세부"
+    // 8).
+    REQUIRE(scene.files.AddFile("Engine/Config/Engine.ini",
+                                BytesOf("[Startup]\nMap=\"/ENGINE/leaf\"\n")));
+    AssetAliasPruneReport inUse(env.allocator);
+    REQUIRE(service.AliasPrune(scene.lock, inUse, nullptr, AssetMount::Engine));
+    CHECK(inUse.removed == 0 && inUse.inUse == 1 && inUse.uses.Size() == 1 &&
+          inUse.uses[0].file.View() == "Config/Engine.ini" && inUse.uses[0].line == 2 &&
+          engineTable.Value()->Count() == 1);
+    scene.files.Remove("Engine/Config/Engine.ini");
     AssetAliasPruneReport engineReport(env.allocator);
     REQUIRE(service.AliasPrune(scene.lock, engineReport, nullptr, AssetMount::Engine));
     CHECK(engineReport.removed == 1 && engineTable.Value()->Count() == 0);
@@ -339,6 +349,41 @@ TEST(AssetSources_EngineRootReserved) {
     auto reserved = roots.Load(scene.files, &failure);
     CHECK(!reserved && reserved.Error() == ErrorCode::InvalidArgument &&
           failure.code == AssetDiagnosticCode::InvalidSource && failure.detail == 2);
+
+    // 겹침(4.7절 "EC1b 구현 세부" 8): 엔진 디렉터리와 같거나 그 아래인 항목은 거부한다(대소문자
+    // 무시), 이름만 비슷한 형제 디렉터리는 받는다.
+    const char* const overlapping[] = {
+        "{\"roots\": {\"Art\": \"Art\", \"Core\": \"ENGINE\"}}",
+        "{\"roots\": {\"Art\": \"Art\", \"Core\": \"Engine/SourceArt\"}}",
+    };
+    for (const char* text : overlapping) {
+        scene.files.Remove("Config/AssetSources.json");
+        REQUIRE(scene.files.AddFile("Config/AssetSources.json", BytesOf(text)));
+        AssetDiagnostic overlap;
+        auto rejected = roots.Load(scene.files, &overlap);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument &&
+              overlap.code == AssetDiagnosticCode::InvalidSource && overlap.detail == 2);
+    }
+
+    scene.files.Remove("Config/AssetSources.json");
+    REQUIRE(scene.files.AddFile("Config/AssetSources.json",
+                                BytesOf("{\"roots\": {\"Sibling\": \"EngineArt\"}}")));
+    REQUIRE(roots.Load(scene.files));
+    CHECK(roots.Roots().Size() == 3);
+
+    // 엔진 안 프로젝트의 기본 Project 루트: 그 아래 원본도 `Engine` 루트다.
+    String inner(env.allocator);
+    REQUIRE(inner.TryAssign(scene.layout.EngineDirectory()) && inner.TryAppend("/Inner"));
+    ProjectLayout nested(env.allocator);
+    REQUIRE(nested.Initialize(inner.View(), scene.layout.EngineDirectory()));
+    AssetSourceRoots nestedRoots(env.allocator, nested);
+    REQUIRE(nestedRoots.Load(scene.files));
+    String nestedSource(env.allocator);
+    REQUIRE(nestedSource.TryAssign(inner.View()) && nestedSource.TryAppend("/Art/Leaf.png"));
+    AssetSourceLocation nestedLocation(env.allocator);
+    REQUIRE(nestedRoots.Locate(nestedSource.View(), nestedLocation));
+    CHECK(nestedLocation.root.View() == EngineSourceRootName &&
+          nestedLocation.relative.View() == "Inner/Art/Leaf.png");
 
     ProjectLayout plain(env.allocator);
     REQUIRE(plain.Initialize(scene.root.Root(), StringView()));

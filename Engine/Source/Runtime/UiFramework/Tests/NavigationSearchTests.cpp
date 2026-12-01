@@ -12,11 +12,11 @@ namespace {
 
 constexpr Vec2 SearchViewport{400, 200};
 
-class SearchBox final : public Element {
-    ROCKS_UI_ELEMENT(SearchBox, Element)
+class SearchCell final : public Element {
+    ROCKS_UI_ELEMENT(SearchCell, Element)
 
 public:
-    explicit SearchBox(Allocator& allocator) noexcept : Element(allocator) {
+    explicit SearchCell(Allocator& allocator) noexcept : Element(allocator) {
     }
 
     bool SupportsKeyboardFocus() const noexcept override {
@@ -24,14 +24,14 @@ public:
     }
 };
 
-Result<SharedPtr<SearchBox>> Place(Allocator& allocator, Element& parent, Vec2 origin) noexcept {
-    auto box = SharedPtr<SearchBox>::TryMake(allocator, allocator);
+Result<SharedPtr<SearchCell>> Place(Allocator& allocator, Element& parent, Vec2 origin) noexcept {
+    auto box = SharedPtr<SearchCell>::TryMake(allocator, allocator);
     if (!box) {
         return box;
     }
 
     if (auto added = parent.TryAddChild(box.Value()); !added) {
-        return Result<SharedPtr<SearchBox>>::Failure(added.Error());
+        return Result<SharedPtr<SearchCell>>::Failure(added.Error());
     }
 
     box.Value()->SetGeometry(Geometry::Root({20, 20}, {1, 0, 0, 1, origin.x, origin.y}));
