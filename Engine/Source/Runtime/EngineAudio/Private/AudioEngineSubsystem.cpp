@@ -294,7 +294,12 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     }
 
     UniquePtr<audio::AudioOutputBackend> backend;
-    if (options_.useBackend && engine.Modules() != nullptr) {
+    if (options_.useBackend && options_.backendFactory != nullptr) {
+        auto made = options_.backendFactory(allocator_);
+        if (made) {
+            backend = Move(made.Value());
+        }
+    } else if (options_.useBackend && engine.Modules() != nullptr) {
         const auto* registry =
             engine.Modules()->Services().Find<audio::AudioOutputBackendRegistry>();
         if (registry != nullptr && registry->Factory() != nullptr) {
@@ -420,8 +425,8 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
 }
 
 void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
-    (void)engine;
     delivering_.Clear();
+    UpdateDeviceSwap(engine);
     if (control_ != nullptr && !drained_) {
         ControlBatch* batch = nullptr;
         while (returned_.TryPop(batch)) {
@@ -477,7 +482,7 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
     current_->busMetering = busMetering_;
     if (device_ != nullptr) {
         UpdateAudioTraceCounters(lastControlStats_, device_->Mixer().CountersSnapshot(),
-                                 device_->RingCountersSnapshot());
+                                 device_->RingCountersSnapshot(), device_->Info().swaps);
     }
 
     // 리버브 입력·영역 표(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
@@ -1862,7 +1867,9 @@ void AudioEngineSubsystem::Drain() noexcept {
             const audio::AudioOutputDeviceInfo& info = device_->Info();
             const bool manualNull =
                 info.usingNull && options_.nullMode == audio::NullAudioOutputMode::Manual;
-            if (options_.renderMode == audio::AudioRenderMode::Thread && !manualNull) {
+            // 장치 교체 중에는 소비자가 없어 꼬리가 닿지 않으므로 기다리지 않는다(3.50.8절).
+            if (options_.renderMode == audio::AudioRenderMode::Thread && !manualNull &&
+                !device_->IsSwapping()) {
                 // 꼬리 대기(3.35.9절 4단계): voice가 모두 놓이고, 출력 링이 렌더한 frame을 다 낼
                 // 때까지. 상한을 넘어도 아래 Close가 수명 장벽이다.
                 const uint64 deadline = platform::MonotonicNanoseconds() +

@@ -9,6 +9,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
+#include <Platform/Clock.h>
 #include <Platform/File.h>
 
 // 오디오 진단(Docs/Design/AudioSystem 3.49절 AU8a): 콘솔 명령 audio.stats·playbacks·playback·
@@ -261,6 +262,66 @@ Result<void> RunStopCapture(cvar::CommandContext& context) noexcept {
     return Report(context, text);
 }
 
+// 장치 목록 줄 수 상한이다(콘솔 audio.devices).
+constexpr usize ConsoleDeviceListLimit = 32;
+
+Result<void> RunDevices(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    audio::AudioDeviceInfo devices[ConsoleDeviceListLimit];
+    auto listed = audio->EnumerateOutputDevices(Span<audio::AudioDeviceInfo>(devices));
+    if (!listed) {
+        return Result<void>::Failure(listed.Error());
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    const uint32 shown = listed.Value() < ConsoleDeviceListLimit
+                             ? listed.Value()
+                             : static_cast<uint32>(ConsoleDeviceListLimit);
+    for (uint32 index = 0; index < shown; ++index) {
+        (void)text.TryAppendFormat("device {} {}{}\n", index, StringView(devices[index].name),
+                                   devices[index].isDefault ? " (default)" : "");
+    }
+
+    (void)text.TryAppendFormat("{} devices\n", listed.Value());
+    return Report(context, text);
+}
+
+Result<void> RunDevice(cvar::CommandContext& context, int32 index) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    audio::AudioDeviceId target;
+    if (index >= 0) {
+        audio::AudioDeviceInfo devices[ConsoleDeviceListLimit];
+        auto listed = audio->EnumerateOutputDevices(Span<audio::AudioDeviceInfo>(devices));
+        if (!listed) {
+            return Result<void>::Failure(listed.Error());
+        }
+
+        if (static_cast<uint32>(index) >= listed.Value() ||
+            static_cast<usize>(index) >= ConsoleDeviceListLimit) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        target = devices[index].id;
+    }
+
+    if (auto swapped = audio->SwapDevice(target); !swapped) {
+        return swapped;
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppendFormat("Swapping audio output device to {}\n",
+                               index < 0 ? StringView("the default device") : StringView("device"));
+    return Report(context, text);
+}
+
 } // namespace
 
 namespace engine_audio_detail {
@@ -281,10 +342,16 @@ constinit cvar::ConsoleCommand AudioStopCaptureCommand =
     cvar::Command<&RunStopCapture>("audio.stopcapture")
         .Help("Stop the running output capture early and write what was captured");
 
+constinit cvar::ConsoleCommand AudioDevicesCommand =
+    cvar::Command<&RunDevices>("audio.devices").Help("List the audio output devices");
+constinit cvar::ConsoleCommand AudioDeviceCommand =
+    cvar::Command<&RunDevice>("audio.device")
+        .Help("Swap the audio output device: audio.device 2, or -1 for the default device");
+
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
     static cvar::ConsoleCommand* const Commands[] = {
-        &AudioStatsCommand, &AudioPlaybacksCommand, &AudioPlaybackCommand,
-        &AudioBusesCommand, &AudioCaptureCommand,   &AudioStopCaptureCommand};
+        &AudioStatsCommand,   &AudioPlaybacksCommand,   &AudioPlaybackCommand, &AudioBusesCommand,
+        &AudioCaptureCommand, &AudioStopCaptureCommand, &AudioDevicesCommand,  &AudioDeviceCommand};
     return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
 }
 
@@ -313,6 +380,11 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         "audio mixer clipped={} nonFinite={} starvedFrames={} lateCommands={} activeBuses={}\n",
         mixer.clippedSamples, mixer.nonFiniteSamples, mixer.streamStarvedFrames, mixer.lateCommands,
         mixer.activeBuses);
+    const audio::AudioOutputDeviceInfo& device = device_->Info();
+    (void)out.TryAppendFormat("audio device {} null={} swaps={} swapFailures={} lastSwap={}\n",
+                              StringView(device.backendName != nullptr ? device.backendName : ""),
+                              device.usingNull, device.swaps, device.swapFailures,
+                              audio::AudioDeviceSwapReasonName(device.lastSwapReason));
     return out.TryAppendFormat("audio output underrunCallbacks={} underrunFrames={}\n",
                                ring.underrunCallbacks, ring.underrunFrames);
 }
@@ -557,6 +629,105 @@ void AudioDeviceContext::FillDiagnostics(ControlBatch& batch) noexcept {
         batch.captureCompleted = true;
         batch.captureSamples = captureBuffer_->samples.Size();
         captureBuffer_ = SharedPtr<AudioCaptureBuffer>{};
+    }
+}
+
+// --- 장치 교체(3.50.8절 AU9b) ---
+
+Result<void> AudioEngineSubsystem::SwapDevice(const audio::AudioDeviceId& device) noexcept {
+    if (device_ == nullptr || drained_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return device_->RequestSwap(device, audio::AudioDeviceSwapReason::Requested);
+}
+
+Result<uint32>
+AudioEngineSubsystem::EnumerateOutputDevices(Span<audio::AudioDeviceInfo> out) noexcept {
+    if (device_ == nullptr) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    return device_->EnumerateDevices(out);
+}
+
+const audio::AudioOutputDeviceInfo* AudioEngineSubsystem::OutputDeviceInfo() const noexcept {
+    return device_ != nullptr ? &device_->Info() : nullptr;
+}
+
+void AudioEngineSubsystem::UpdateDeviceSwap(Engine& engine) noexcept {
+    if (device_ == nullptr || drained_ || !device_->HasBackend()) {
+        return;
+    }
+
+    // 끝난 교체를 거둔다(장치 정보 갱신 — 로그는 장치가 남겼다). Null 재시도가 실패하면 간격을
+    // 두 배로(상한 1분), 실 장치로 돌아가면 처음 간격으로 되돌린다(장치 없는 기계에서 열기를
+    // 되풀이하는 비용 — 3.50.8절).
+    constexpr uint32 MaxDeviceRetryMs = 60000;
+    const audio::AudioDeviceSwapStatus finished = device_->PollSwap();
+    if (finished == audio::AudioDeviceSwapStatus::FellBackToNull &&
+        device_->Info().lastSwapReason == audio::AudioDeviceSwapReason::Retry) {
+        deviceRetryMs_ =
+            deviceRetryMs_ * 2 < MaxDeviceRetryMs ? deviceRetryMs_ * 2 : MaxDeviceRetryMs;
+    } else if (finished == audio::AudioDeviceSwapStatus::Succeeded) {
+        deviceRetryMs_ = 0;
+    }
+
+    if (finished != audio::AudioDeviceSwapStatus::Idle || device_->IsSwapping()) {
+        return;
+    }
+
+    const uint64 now = platform::MonotonicNanoseconds();
+    int32 stallMs = 5000;
+    int32 retryMs = 2000;
+    if (engine.Settings() != nullptr) {
+        stallMs = engine_audio_detail::DeviceStallMsVar.Get();
+        retryMs = engine_audio_detail::DeviceRetryMsVar.Get();
+    }
+
+    constexpr uint64 NanosecondsPerMillisecondSwap = 1000000;
+    audio::AudioDeviceSwapReason reason = audio::AudioDeviceSwapReason::None;
+    if (device_->Info().usingNull) {
+        // Null로 열렸거나 간 뒤에는 간격마다 실 장치를 다시 열어 본다(장치가 다시 생겼는지).
+        if (deviceRetryNanoseconds_ == 0) {
+            deviceRetryNanoseconds_ = now;
+        }
+
+        if (deviceRetryMs_ == 0) {
+            deviceRetryMs_ = static_cast<uint32>(retryMs);
+        }
+
+        if (now - deviceRetryNanoseconds_ >=
+            static_cast<uint64>(deviceRetryMs_) * NanosecondsPerMillisecondSwap) {
+            deviceRetryNanoseconds_ = now;
+            reason = audio::AudioDeviceSwapReason::Retry;
+        }
+    } else {
+        deviceRetryNanoseconds_ = 0;
+        const uint32 events = device_->PollDeviceEvents();
+        if ((events & audio::AudioDeviceEventLost) != 0) {
+            reason = audio::AudioDeviceSwapReason::DeviceLost;
+        } else if ((events & audio::AudioDeviceEventDefaultChanged) != 0) {
+            reason = audio::AudioDeviceSwapReason::DefaultChanged;
+        } else if ((events & audio::AudioDeviceEventRerouted) != 0) {
+            reason = audio::AudioDeviceSwapReason::Rerouted;
+        } else if (device_->CheckStall(now, static_cast<uint64>(stallMs) *
+                                                NanosecondsPerMillisecondSwap)) {
+            reason = audio::AudioDeviceSwapReason::Stalled;
+            Log::Warning(LogAudioDiagnostics,
+                         "Audio output callbacks stopped for {Ms} ms; swapping the device",
+                         stallMs);
+        }
+    }
+
+    if (reason == audio::AudioDeviceSwapReason::None) {
+        return;
+    }
+
+    // 잃은 특정 장치·기본 변경·멈춤·재시도는 기본 장치로 간다(UE와 같다 — 3.50.8절 정책).
+    if (auto requested = device_->RequestSwap(audio::AudioDeviceId{}, reason); !requested) {
+        Log::Warning(LogAudioDiagnostics, "Audio output swap ({Reason}) could not start ({Error})",
+                     audio::AudioDeviceSwapReasonName(reason), ErrorCodeName(requested.Error()));
     }
 }
 

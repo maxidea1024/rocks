@@ -73,6 +73,19 @@ constinit cvar::BootCVar<int32> ReverbQuadVar =
               "quad with the rear pair flipped. Fixed after startup.")
         .Range(0, 2);
 
+// 장치 교체(3.50.8절): 멈춘 콜백 기준(UE au.OverrunTimeoutMSec)과 Null로 간 뒤 실 장치를 다시
+// 열어 보는 간격이다.
+constinit cvar::CVar<int32> DeviceStallMsVar =
+    cvar::Var("audio.device.stallms", int32{5000})
+        .Help("Swap the output device when its callbacks stop for this many milliseconds.")
+        .Range(500, 5000);
+
+constinit cvar::CVar<int32> DeviceRetryMsVar =
+    cvar::Var("audio.device.retryms", int32{2000})
+        .Help("While on the Null output, retry opening a real output device every this many "
+              "milliseconds.")
+        .Range(500, 60000);
+
 // 출력 채널 수다(3.50.3절 — 0이면 장치 기본 채널·위치로 레이아웃을 고른다). 장치를 열 때 읽는다.
 constinit cvar::BootCVar<int32> OutputChannelsVar =
     cvar::Boot("audio.output.channels", int32{0})
@@ -238,6 +251,7 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     return context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
         MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, OutputChannelsVar,
+        DeviceStallMsVar, DeviceRetryMsVar, AudioDevicesCommand, AudioDeviceCommand,
         AudioStatsCommand, AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand,
         AudioCaptureCommand, AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar,
         MaxVoicesVar, StreamRingFramesVar, StreamMaxStreamsVar, StreamWideStreamsVar,

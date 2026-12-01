@@ -74,6 +74,12 @@ public:
     // 링 칸 밖 대응 InvalidArgument.
     Result<void> SetDeviceMap(uint32 deviceChannels, Span<const uint8> map) noexcept;
 
+    // 장치 칸을 링 칸의 이득 합으로 정한다(3.50.8절 — 장치 레이아웃이 믹서와 다를 때의 AC-3 줄이기·
+    // 넓히기). gains는 [min(deviceChannels, MaxDeviceChannels)][링 채널] 행 우선이다. 그 뒤 장치
+    // 칸은 0이다. SetDeviceMap과 같은 때(Start 전) 부른다. 오류: 초기화 전·deviceChannels 0·크기
+    // 불일치· 비유한 이득 InvalidArgument.
+    Result<void> SetDeviceMatrix(uint32 deviceChannels, Span<const float> gains) noexcept;
+
     uint32 BufferCount() const noexcept {
         return bufferCount_;
     }
@@ -103,6 +109,9 @@ public:
 
     AudioOutputRingCounters CountersSnapshot() const noexcept;
 
+    // 다시 만든 링에 옛 링의 누계 계수를 이어 준다(장치 교체 — 3.50.8절, 소비자가 없을 때만).
+    void SeedCounters(const AudioOutputRingCounters& counters) noexcept;
+
     // 공개된 블록 누계·다 읽은 블록 누계다(진단·시험).
     uint64 WrittenBlocks() const noexcept {
         return written_.Load<platform::MemoryOrder::Acquire>();
@@ -127,6 +136,9 @@ private:
     uint32 deviceChannels_ = 0;
     uint8 deviceMap_[MaxDeviceChannels] = {};
     bool identityMap_ = true;
+    // 이득 행렬 방식이다(SetDeviceMatrix — [장치 칸][링 칸]).
+    bool matrixMap_ = false;
+    float deviceGains_[MaxDeviceChannels][MaxOutputChannels] = {};
     // 소비자 지역: 지금 읽는 칸 안의 frame 위치다.
     uint32 readOffset_ = 0;
     alignas(CacheLineSize) platform::Atomic<uint64> written_;

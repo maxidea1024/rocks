@@ -1,5 +1,7 @@
 #include <Audio/AudioOutputRing.h>
 
+#include <Core/Math/MathUtility.h>
+
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 
@@ -73,6 +75,7 @@ Result<void> AudioOutputRing::Initialize(Allocator& allocator, uint32 bufferCoun
     channels_ = channels;
     deviceChannels_ = channels;
     identityMap_ = true;
+    matrixMap_ = false;
     readOffset_ = 0;
     written_.Store<MemoryOrder::Relaxed>(0);
     read_.Store<MemoryOrder::Relaxed>(0);
@@ -143,6 +146,33 @@ Result<void> AudioOutputRing::SetDeviceMap(uint32 deviceChannels, Span<const uin
 
     deviceChannels_ = deviceChannels;
     identityMap_ = identity;
+    matrixMap_ = false;
+    return Result<void>::Success();
+}
+
+Result<void> AudioOutputRing::SetDeviceMatrix(uint32 deviceChannels,
+                                              Span<const float> gains) noexcept {
+    const usize mapped = deviceChannels < MaxDeviceChannels ? deviceChannels : MaxDeviceChannels;
+    if (samples_ == nullptr || deviceChannels == 0 || gains.Size() != mapped * channels_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const float gain : gains) {
+        if (!math::IsFinite(gain)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (usize device = 0; device < MaxDeviceChannels; ++device) {
+        for (uint32 channel = 0; channel < MaxOutputChannels; ++channel) {
+            deviceGains_[device][channel] =
+                device < mapped && channel < channels_ ? gains[device * channels_ + channel] : 0.0f;
+        }
+    }
+
+    deviceChannels_ = deviceChannels;
+    identityMap_ = false;
+    matrixMap_ = true;
     return Result<void>::Success();
 }
 
@@ -170,9 +200,19 @@ void AudioOutputRing::CopyFrames(const AudioOutputView& view, const float* sourc
         const float* in = source + static_cast<usize>(step) * channels_;
         const usize base = static_cast<usize>(frame + step) * device;
         for (uint32 channel = 0; channel < device; ++channel) {
-            const uint8 from =
-                channel < MaxDeviceChannels ? deviceMap_[channel] : SilentDeviceChannel;
-            const float value = from == SilentDeviceChannel ? 0.0f : in[from];
+            float value = 0.0f;
+            if (matrixMap_) {
+                if (channel < MaxDeviceChannels) {
+                    for (uint32 input = 0; input < channels_; ++input) {
+                        value += deviceGains_[channel][input] * in[input];
+                    }
+                }
+            } else {
+                const uint8 from =
+                    channel < MaxDeviceChannels ? deviceMap_[channel] : SilentDeviceChannel;
+                value = from == SilentDeviceChannel ? 0.0f : in[from];
+            }
+
             if (view.format == AudioSampleFormat::Float32) {
                 static_cast<float*>(view.data)[base + channel] = value;
             } else {
@@ -228,6 +268,12 @@ void AudioOutputRing::Read(const AudioOutputView& view) noexcept {
     if (freedBlock && wake_ != nullptr) {
         wake_->Signal();
     }
+}
+
+void AudioOutputRing::SeedCounters(const AudioOutputRingCounters& counters) noexcept {
+    underrunFrames_.Store<MemoryOrder::Relaxed>(counters.underrunFrames);
+    underrunCallbacks_.Store<MemoryOrder::Relaxed>(counters.underrunCallbacks);
+    consumedFrames_.Store<MemoryOrder::Relaxed>(counters.consumedFrames);
 }
 
 AudioOutputRingCounters AudioOutputRing::CountersSnapshot() const noexcept {

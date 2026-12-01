@@ -13,6 +13,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Platform/Atomics.h>
+#include <Platform/Sync.h>
 #include <Platform/Thread.h>
 
 namespace rocks::audio {
@@ -40,6 +42,36 @@ struct AudioOutputDeviceOptions {
     AudioChannel nullDevicePositions[MaxDeviceChannels] = {};
 };
 
+// 장치 교체 사유다(3.50.8절).
+enum class AudioDeviceSwapReason : uint8 {
+    None,
+    // 게임·콘솔 요청(UE SwapAudioOutputDevice).
+    Requested,
+    // 열린 장치를 잃었다.
+    DeviceLost,
+    // 기본 재생 장치가 바뀌었다.
+    DefaultChanged,
+    // 플랫폼 reroute(AAudio).
+    Rerouted,
+    // 콜백이 멈췄다(UE au.OverrunTimeoutMSec).
+    Stalled,
+    // Null로 간 뒤 실 장치를 다시 열어 본다.
+    Retry
+};
+
+// 장치 교체 진행 상태다(AudioOutputDevice::PollSwap).
+enum class AudioDeviceSwapStatus : uint8 {
+    Idle,
+    InProgress,
+    // 끝났다(실 장치로 열었다).
+    Succeeded,
+    // 끝났지만 실 장치를 열지 못해 Null로 갔다.
+    FellBackToNull
+};
+
+// 장치 교체 사유의 이름이다(로그).
+ROCKS_AUDIO_API const char* AudioDeviceSwapReasonName(AudioDeviceSwapReason reason) noexcept;
+
 // 열린 장치 정보다(로그·진단).
 struct AudioOutputDeviceInfo {
     AudioOutputFormat format;
@@ -54,13 +86,20 @@ struct AudioOutputDeviceInfo {
     // AudioRT에 실제로 적용된 우선순위다(스레드 방식에서 조회했을 때만).
     bool priorityKnown = false;
     platform::ThreadPriority priority = platform::ThreadPriority::Normal;
+    // 장치 교체(3.50.8절): 끝난 교체 수·실 장치를 열지 못한 수, 마지막 사유와 걸린 ns, 장치 위치로
+    // 고른 장치 레이아웃(믹서 레이아웃과 다르면 콜백이 AC-3 이득 행렬로 바꾼다).
+    uint32 swaps = 0;
+    uint32 swapFailures = 0;
+    AudioDeviceSwapReason lastSwapReason = AudioDeviceSwapReason::None;
+    uint64 lastSwapNanoseconds = 0;
+    ChannelLayout deviceLayout = ChannelLayout::Stereo;
 };
 
 // 출력 장치 하나다(Docs/Design/AudioSystem 3.33.4절): backend(없으면 Null) + 믹서 + 출력 링 +
 // AudioRT.
 //
 // 열기: backend Open → 협상 rate로 믹서 생성(장치가 rate를 정한다) → 출력 링·AudioRT → 링을 채운 뒤
-// backend Start. backend가 없거나 Open·Start가 실패하거나 layout이 Mono·Stereo가 아니면 Null로
+// backend Start. backend가 없거나 Open·Start가 실패하면 Null로
 // 연다(원래 오류는 Info에 남긴다). 닫기: backend Stop(콜백 종료 장벽) → AudioRT 정지 → backend
 // Close.
 //
@@ -126,6 +165,35 @@ public:
         return ring_;
     }
 
+    // --- 장치 교체(3.50.8절 — 장치를 연 스레드 하나에서 부른다) ---
+    //
+    // RequestSwap: 믹서·AudioRT를 그대로 두고 backend만 바꾸는 교체를 시작한다(device가 비면 기본
+    // 장치). 스레드 방식 렌더는 장치 작업 스레드가 옛 backend Stop·Close → 새 backend Open·Start를
+    // 하므로 부른 스레드는 막히지 않는다. 수동 렌더는 이 호출 안에서 끝낸다(시험 결정성). 새 장치는
+    // 믹서 rate와 장치 기본 채널로 열고, 장치 레이아웃이 믹서와 다르면 AC-3 이득 행렬로 바꾼다. 링
+    // 칸 수가 달라지면 AudioRT를 멈춘 사이에 링을 다시 만든다. 실 장치를 열지 못하면 Null로 간다
+    // (Warning). 오류: 교체 중 Busy, 실 backend 없음(Null로만 연 장치) NotReady, 장치 작업 스레드를
+    // 만들지 못함 Unsupported.
+    // PollSwap: 진행 상태다. 끝난 교체는 한 번 Succeeded·FellBackToNull을 돌려주고 Info를 갱신한 뒤
+    // Idle이다.
+    // PollDeviceEvents: 실 backend가 돌 때 그 장치 이벤트(AudioDeviceEvent* bit)다(교체 중·Null은
+    // 0). CheckStall: 실 backend가 스레드 렌더로 돌고 있는데 출력 링 소비 frame이 stallNanoseconds
+    // 동안 늘지 않고 그 뒤 확인에서도 그대로면 true다(UE au.OverrunTimeoutMSec). 두 확인 사이
+    // 경과가 stallNanoseconds보다 크면(중단·절전 복귀) 기준을 다시 잡는다.
+    Result<void> RequestSwap(const AudioDeviceId& device, AudioDeviceSwapReason reason) noexcept;
+    AudioDeviceSwapStatus PollSwap() noexcept;
+    bool IsSwapping() const noexcept;
+    uint32 PollDeviceEvents() noexcept;
+    bool CheckStall(uint64 nowNanoseconds, uint64 stallNanoseconds) noexcept;
+    // 실 backend가 있는지(Null로만 연 장치가 아닌지)다.
+    bool HasBackend() const noexcept {
+        return static_cast<bool>(backend_);
+    }
+
+    // 실 backend의 장치 목록이다(게임 스레드 — 열거는 ms 단위일 수 있다, 콘솔용). 교체 중이면 Busy,
+    // 실 backend가 없으면 NotReady다.
+    Result<uint32> EnumerateDevices(Span<AudioDeviceInfo> out) noexcept;
+
 private:
     // 장치 콜백이 부르는 링 읽기다.
     class RingCallback final : public AudioOutputCallback {
@@ -145,6 +213,24 @@ private:
                           const AudioOutputRequest& request) noexcept;
     void CloseActive() noexcept;
 
+    // 교체(AudioDeviceSwap.cpp).
+    static void SwapThreadMain(void* context) noexcept;
+    void RunSwap() noexcept;
+    Result<void> AttachBackend(AudioOutputBackend& backend, const AudioOutputRequest& request,
+                               AudioOutputFormat& negotiated) noexcept;
+    Result<void> ApplyDeviceTable(const AudioOutputFormat& negotiated) noexcept;
+    void StopSwapThread() noexcept;
+    Result<void> StartSwapThread() noexcept;
+    // 스레드 렌더에서 backend Open·Close를 장치 작업 스레드에서 한다(COM 초기화·해제가 한 스레드에
+    // 모이게 — 3.50.8절). 스레드가 없으면 부른 스레드에서 한다. 끝날 때까지 기다린다.
+    void RunOnDeviceThread(void (*call)(void* context) noexcept, void* context) noexcept;
+
+    // 교체 상태(swapState_)다.
+    static constexpr uint32 SwapIdle = 0;
+    static constexpr uint32 SwapRunning = 1;
+    static constexpr uint32 SwapSucceeded = 2;
+    static constexpr uint32 SwapFellBack = 3;
+
     Allocator& allocator_;
     AudioOutputDeviceOptions options_;
     UniquePtr<AudioOutputBackend> backend_;
@@ -156,6 +242,29 @@ private:
     RingCallback callback_;
     AudioOutputDeviceInfo info_;
     bool started_ = false;
+    // 교체 요청(부른 스레드가 쓰고 작업 스레드가 읽는다 — swapWake_가 순서를 잇는다)과 결과(작업
+    // 스레드가 쓰고 swapState_ release 뒤 부른 스레드가 읽는다).
+    AudioDeviceId swapTarget_;
+    AudioDeviceSwapReason swapReason_ = AudioDeviceSwapReason::None;
+    uint64 swapStartNanoseconds_ = 0;
+    AudioOutputDeviceInfo swapInfo_;
+    platform::Atomic<uint32> swapState_;
+    platform::Atomic<uint32> swapStop_;
+    platform::Semaphore swapWake_{0, 4};
+    // 장치 작업 스레드에 넘긴 동기 호출이다(RunOnDeviceThread).
+    void (*deviceCall_)(void* context) noexcept = nullptr;
+    void* deviceCallContext_ = nullptr;
+    platform::Atomic<uint32> deviceCallPending_;
+    platform::ManualResetEvent deviceCallDone_;
+    // Null 재시도가 연달아 실패한 수다(첫 실패만 Info — 3.50.8절).
+    uint32 retryFailures_ = 0;
+    platform::Thread swapThread_;
+    bool swapThreadStarted_ = false;
+    // 멈춘 콜백 감지 기준이다(CheckStall).
+    uint64 stallConsumed_ = 0;
+    uint64 stallSince_ = 0;
+    uint64 stallLastCheck_ = 0;
+    bool stallSuspected_ = false;
 };
 
 } // namespace rocks::audio

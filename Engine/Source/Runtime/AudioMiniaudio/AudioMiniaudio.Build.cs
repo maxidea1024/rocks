@@ -22,9 +22,20 @@ public sealed class AudioMiniaudio : EngineModuleRules
     protected override string[] PrivateDependencies => ["Miniaudio", "ModuleLoader", "PlatformBase"];
 
     // macOS builds miniaudio with MA_NO_RUNTIME_LINKING (run-time dlopen of the frameworks fails notarization), so the frameworks are linked here.
-    public override NativeModuleInput Configure(BuildContext context) =>
-        base.Configure(context) with
+    // The device watcher (Docs/Design/AudioSystem section 3.50.8) is Private/Win64 on Windows (IMMNotificationClient, ole32) and
+    // Private/Generic elsewhere.
+    public override NativeModuleInput Configure(BuildContext context)
+    {
+        bool windows = context.Platform == NativePlatform.Windows;
+        string excluded = windows ? "Generic" : "Win64";
+        NativeModuleInput input = base.Configure(context);
+        return input with
         {
-            Frameworks = context.Platform == NativePlatform.MacOS ? ["CoreFoundation", "CoreAudio", "AudioToolbox"] : []
+            Sources = input.Sources
+                .Where(source => !source.Replace('\\', '/').Contains($"/Private/{excluded}/", StringComparison.Ordinal))
+                .ToArray(),
+            Frameworks = context.Platform == NativePlatform.MacOS ? ["CoreFoundation", "CoreAudio", "AudioToolbox"] : [],
+            SystemLibraries = windows ? ["ole32"] : []
         };
+    }
 }
