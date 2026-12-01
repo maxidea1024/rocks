@@ -1,5 +1,7 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetScc.h>
@@ -73,15 +75,18 @@ public:
 
 // 쿠킹 한 번의 출력이다.
 struct CookOut {
-    explicit CookOut(Allocator& allocator) noexcept : sink(allocator), warnings(allocator) {
+    explicit CookOut(Allocator& allocator) noexcept
+        : sink(allocator), optional(allocator), warnings(allocator) {
     }
 
     // 경고 모음만 다른 Allocator로 둔다(경고 기록 실패 시험).
     CookOut(Allocator& allocator, Allocator& warningAllocator) noexcept
-        : sink(allocator), warnings(warningAllocator) {
+        : sink(allocator), optional(allocator), warnings(warningAllocator) {
     }
 
     MemoryPackageSink sink;
+    // 선택 sidecar 출력이다(CookScene::optionalOutput일 때만 준다 — AssetSystem 21.1 6).
+    MemoryPackageSink optional;
     AssetDiagnostic failure;
     Array<CookDiagnostic> warnings;
 };
@@ -216,10 +221,14 @@ struct CookScene {
         context.scheduler = scheduler;
         context.scratch = scheduler != nullptr ? &allocator : nullptr;
         context.sink = sink != nullptr ? sink : &out.sink;
+        context.optionalSidecar = optionalOutput ? &out.optional : nullptr;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
         return processor.Cook(context);
     }
+
+    // 참이면 쿠킹에 선택 sidecar 출력을 준다(AssetSystem 21.1 7 — 기본은 서버처럼 없음).
+    bool optionalOutput = false;
 
     // 쿠킹 패키지 byte를 쿠킹 Registry에 로드한다.
     bool Load(Span<const uint8> bytes, Loaded& out) noexcept {
@@ -915,6 +924,202 @@ TEST(TextureCook_StreamingRules) {
         CHECK(data->sizeX == 32);
         scene.profile.textureLodGroups.Clear();
     }
+}
+
+// 선택 mip(AssetSystem 21.1 7 OP3): 품질 등급 상한 표(UE ComputeMaxSizesForQualityLevels), 선택 mip
+// 수 표(UE CalculateNumOptionalMips — 기본 8K 1개, 상한·bias·0·2의 거듭제곱 아님·품질
+// 등급·NoMipmaps· 비스트리밍·스트리밍 수로 자름). 쿠킹: 256 회색·그룹 optionalMaxLodSize 128이면
+// mip 0이 Optional entry(선택 sidecar)이고 numOptionalMips 1, 로드한 mip 0은 BulkBytes
+// Unsupported·mip 1은 패키지 안. 선택 출력이 없거나 비스트리밍이면 0. duplicateNonOptionalMips는
+// 사본 없이 경고(나머지 스트리밍 mip이 있을 때만).
+TEST(TextureCook_OptionalMips) {
+    TextureLodGroup group;
+    int32 sizes[4];
+    TextureQualityMaxSizes(group, sizes);
+    CHECK(sizes[0] == -1 && sizes[1] == -1 && sizes[2] == -1 && sizes[3] == -1);
+    group.maxLodSizeEpic = 2048;
+    TextureQualityMaxSizes(group, sizes);
+    CHECK(sizes[0] == 2048 && sizes[1] == 2048 && sizes[2] == 2048 && sizes[3] == 2048);
+    group.maxLodSizeEpic = -1;
+    group.optionalMaxLodSize = -1;
+    group.maxLodSizeHigh = 1000;
+    TextureQualityMaxSizes(group, sizes);
+    CHECK(sizes[0] == 128 && sizes[1] == 256 && sizes[2] == 1000 &&
+          sizes[3] == TextureLodGroup{}.maxLodSize);
+    // 큰 Low 값의 2배 사슬은 넘치지 않고 Epic(그룹 maxLodSize)으로 잘린다.
+    group.maxLodSizeHigh = -1;
+    group.maxLodSizeLow = NumericLimits<int32>::Max() / 2 + 1;
+    TextureQualityMaxSizes(group, sizes);
+    CHECK(sizes[1] == sizes[3] && sizes[2] == sizes[3] && sizes[3] == TextureLodGroup{}.maxLodSize);
+
+    struct Row {
+        uint32 numMips;
+        uint32 streaming;
+        int32 maxSize;
+        int32 bias;
+        int32 quality;
+        int32 epic;
+        bool noMipmaps;
+        uint32 expected;
+    };
+    const Row rows[] = {
+        {14, 7, 4096, 0, -1, -1, false, 1}, // 8K 기본
+        {13, 6, 4096, 0, -1, -1, false, 0}, // 4K 기본
+        {12, 5, 1024, 0, -1, -1, false, 1},
+        {12, 5, 1000, 0, -1, -1, false, 1}, // 2의 거듭제곱 아님 — 올림
+        {12, 5, 1024, 2, -1, -1, false, 3},
+        {12, 5, 1024, 10, -1, -1, false, 5}, // 스트리밍 수로 자름
+        {12, 5, 0, 0, -1, -1, false, 5},     // 상한 0 — 스트리밍 전부
+        {12, 0, 0, 0, -1, -1, false, 0},     // 비스트리밍
+        {12, 5, 0, 0, -1, -1, true, 0},      // NoMipmaps
+        {13, 6, 4096, 0, 0, 2048, false, 1}, // 품질 등급 Low = 2048
+        {13, 6, 4096, 0, 5, 2048, false, 0}, // 범위 밖 등급은 쓰지 않음
+        {13, 6, 4096, 0, 2, -1, false, 0},   // 등급 상한이 모두 -1이면 쓰지 않음
+    };
+    for (const Row& row : rows) {
+        TextureLodGroup rowGroup;
+        rowGroup.optionalMaxLodSize = row.maxSize;
+        rowGroup.optionalLodBias = row.bias;
+        rowGroup.maxLodSizeEpic = row.epic;
+        CHECK(TextureOptionalMipCount(row.numMips, row.streaming, row.noMipmaps, rowGroup,
+                                      row.quality) == row.expected);
+    }
+
+    CookScene scene;
+    REQUIRE(scene.ready);
+    TextureCookProcessor processor;
+    TextureLodGroup world;
+    world.optionalMaxLodSize = 128;
+    REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+    scene.optionalOutput = true;
+    uint64 id = 1;
+    {
+        REQUIRE(scene.MakeGray(id++, 256, 256));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->numMips == 9 && data->residentTailMips == 7 &&
+              data->streaming.numOptionalMips == 1 && out.warnings.IsEmpty());
+        PackageReadOptions read;
+        auto contents = ReadPackage(scene.allocator, out.sink.Bytes(), read);
+        REQUIRE(contents);
+        CHECK(contents.Value().optionalSidecarPresent &&
+              contents.Value().optionalSidecar.fileBytes == out.optional.Bytes().Size());
+        const Texture* texture = scene.LoadedTexture(loaded);
+        REQUIRE(texture != nullptr);
+        auto package = scene.cooked->Resolve<Package>(scene.cooked->OwnerAccess(), loaded.package);
+        REQUIRE(package);
+        auto value = package.Value().Get();
+        REQUIRE(value);
+        CHECK(value.Value()->BulkBytes(data->mips[0].bulk).Error() == ErrorCode::Unsupported);
+        auto second = value.Value()->BulkBytes(data->mips[1].bulk);
+        REQUIRE(second);
+        CHECK(second.Value().Size() == 128 * 128);
+        CHECK(value.Value()->OptionalPayload() == OptionalPayloadState::Unchecked);
+    }
+
+    // 선택 출력 없음 → 0.
+    {
+        scene.optionalOutput = false;
+        REQUIRE(scene.MakeGray(id++, 256, 256));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->streaming.numOptionalMips == 0 && out.optional.Bytes().IsEmpty());
+        scene.optionalOutput = true;
+    }
+
+    // 비스트리밍(NeverStream) → 0.
+    {
+        REQUIRE(scene.MakeGray(id++, 256, 256));
+        REQUIRE(scene.Edit([](Texture& texture) noexcept {
+            texture.neverStream = 1;
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->streaming.numOptionalMips == 0 && data->residentTailMips == data->numMips);
+    }
+
+    // OnlyFirstMip(단일 mip·비스트리밍) → 0.
+    {
+        world.optionalMaxLodSize = 0;
+        REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+        REQUIRE(scene.MakeGray(id++, 256, 256));
+        REQUIRE(scene.Edit([](Texture& texture) noexcept {
+            texture.mipLoadOptions = TextureMipLoadOptions::OnlyFirstMip;
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->numMips == 1 && data->streaming.numOptionalMips == 0 &&
+              out.optional.Bytes().IsEmpty());
+    }
+
+    // BC 2048×16·상한 0: 스트리밍 mip 전부(N − R = 2)가 선택이고 mip O(512×4)는 블록 정렬이다
+    // (렌더 계약 — 상주 꼬리 규칙, 로드 검증 통과).
+    {
+        const Array<uint8> pixels = Pattern(scene.allocator, usize{2048} * 16 * 4, 7);
+        REQUIRE(scene.Make(id++, TypeIdOf<Texture2D>(), TextureSourceFormat::RGBA8, 2048, 16, 1,
+                           pixels.View()));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr && data->numMips == 12);
+        const auto format = static_cast<graphics::PixelFormat>(data->pixelFormat);
+        CHECK(graphics::GetPixelFormatInfo(format).topLevelBlockAligned);
+        const uint32 optional = data->streaming.numOptionalMips;
+        REQUIRE(optional == 2 && data->residentTailMips == 10);
+        CHECK(data->mips[optional].sizeX == 512 && data->mips[optional].sizeY == 4 &&
+              data->mips[optional].sizeX % 4 == 0 && data->mips[optional].sizeY % 4 == 0);
+        CHECK(!out.optional.Bytes().IsEmpty());
+    }
+
+    // 너겟 적중: 프로필 선택 칸만 바꾸면 빌드 없이 O만 바뀐다(배치는 너겟 키 밖 — 21.1 6).
+    {
+        NuggetScene nuggets(scene.allocator, "texture-cook-optional");
+        REQUIRE(nuggets.ready);
+        TextureCookProcessor cached;
+        REQUIRE(scene.MakeGray(id++, 256, 256));
+        uint32 counts[2] = {};
+        const int32 maxSizes[2] = {4096, 0};
+        for (int round = 0; round < 2; ++round) {
+            world.optionalMaxLodSize = maxSizes[round];
+            REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+            CookOut out(scene.allocator);
+            REQUIRE(scene.Cook(cached, out, nuggets.cache.Get()));
+            Loaded loaded;
+            REQUIRE(scene.Load(out.sink.Bytes(), loaded));
+            const Texture* texture = scene.LoadedTexture(loaded);
+            REQUIRE(texture != nullptr);
+            counts[round] = texture->platformData.streaming.numOptionalMips;
+        }
+
+        CHECK(cached.Builds() == 1 && counts[0] == 0 && counts[1] == 2);
+    }
+
+    // duplicateNonOptionalMips: 나머지 스트리밍 mip이 있으면 경고, 모두 선택이면 경고 없음.
+    for (const int32 maxSize : {128, 0}) {
+        world.duplicateNonOptionalMips = true;
+        world.optionalMaxLodSize = maxSize;
+        REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+        REQUIRE(scene.MakeGray(id++, 256, 256));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->streaming.numOptionalMips == (maxSize == 0 ? 2u : 1u));
+        CHECK(HasWarning(out.warnings, AssetDiagnosticCode::NonOptionalMipsNotDuplicated) ==
+              (maxSize != 0));
+    }
+
+    scene.profile.textureLodGroups.Clear();
 }
 
 // 샘플러(12.14절 8번): Texture2D 주소 X·Y·W Wrap·Border, 그룹 필터 조합·maxAniso, 텍스처 filter,

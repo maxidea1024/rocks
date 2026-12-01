@@ -429,9 +429,11 @@ uint32 CookOnlyFirstMipIndex(uint32 topX, uint32 topY, uint32 numMips, int32 cin
 
 // platformData를 채운다(12.14절 7번). 스트리밍 mip은 mip마다 bulk, 상주 꼬리는 큰 mip부터 이은
 // tail 하나다. tail은 bulk가 빌리므로 쓰기가 끝날 때까지 산다.
+// 위 optional개 스트리밍 mip은 선택 sidecar 배치다(AssetSystem 21.1 7).
 Result<void> CookFillPlatformData(TexturePlatformData& data, TextureDimension dimension,
                                   const CookOutput& output, Span<const TextureCookMip> mips,
-                                  uint32 resident, const TextureSamplerSettings& sampler,
+                                  uint32 resident, uint32 optional,
+                                  const TextureSamplerSettings& sampler,
                                   CookChainedBulkSource& bulk, Array<uint8>& tail) noexcept {
     const uint32 count = static_cast<uint32>(mips.Size());
     const uint32 streamed = count - resident;
@@ -477,7 +479,9 @@ Result<void> CookFillPlatformData(TexturePlatformData& data, TextureDimension di
         mip.sizeZ = mips[index].sizeZ;
         mip.byteSize = mips[index].bytes.Size();
         if (index < streamed) {
-            auto added = bulk.Add(mips[index].bytes);
+            auto added =
+                bulk.Add(mips[index].bytes, index < optional ? PackageBulkPlacement::Optional
+                                                             : PackageBulkPlacement::Package);
             if (!added) {
                 return Result<void>::Failure(added.Error());
             }
@@ -595,6 +599,59 @@ Result<void> ReadTextureNuggetHeader(Span<const uint8> bytes, TextureNuggetHeade
 
     return reader.Failed() ? Result<void>::Failure(ErrorCode::InvalidArgument)
                            : Result<void>::Success();
+}
+
+void TextureQualityMaxSizes(const TextureLodGroup& group, int32 (&out)[4]) noexcept {
+    if (group.maxLodSizeLow == -1 && group.maxLodSizeMedium == -1 && group.maxLodSizeHigh == -1 &&
+        group.maxLodSizeEpic == -1) {
+        out[0] = out[1] = out[2] = out[3] = -1;
+        return;
+    }
+
+    // UE 대체값(Low 없음 → OptionalMaxLODSize, 그것도 없으면 128).
+    constexpr int32 FallbackLow = 128;
+    const auto least = [](int32 a, int32 b) noexcept { return a < b ? a : b; };
+    // 앞 등급의 2배다(int32를 넘으면 최댓값 — UE는 넘치지만 뒤에서 Epic으로 자르므로 같다).
+    const auto twice = [](int32 size) noexcept {
+        const int64 doubled = int64{size} * 2;
+        return doubled > NumericLimits<int32>::Max() ? NumericLimits<int32>::Max()
+                                                     : static_cast<int32>(doubled);
+    };
+    out[0] = group.maxLodSizeLow == -1 ? group.optionalMaxLodSize : group.maxLodSizeLow;
+    if (out[0] == -1) {
+        out[0] = FallbackLow;
+    }
+
+    out[1] = group.maxLodSizeMedium == -1 ? twice(out[0]) : group.maxLodSizeMedium;
+    out[2] = group.maxLodSizeHigh == -1 ? twice(out[1]) : group.maxLodSizeHigh;
+    out[3] = group.maxLodSizeEpic == -1 ? group.maxLodSize
+                                        : least(group.maxLodSizeEpic, group.maxLodSize);
+    out[2] = least(out[2], out[3]);
+    out[1] = least(out[1], out[2]);
+    out[0] = least(out[0], out[1]);
+}
+
+uint32 TextureOptionalMipCount(uint32 numMips, uint32 streamingMips, bool noMipmaps,
+                               const TextureLodGroup& group, int32 qualityLevel) noexcept {
+    if (noMipmaps || numMips == 0) {
+        return 0;
+    }
+
+    int32 maxSize = group.optionalMaxLodSize;
+    constexpr int32 QualityLevels = 4;
+    if (qualityLevel >= 0 && qualityLevel < QualityLevels) {
+        int32 sizes[QualityLevels];
+        TextureQualityMaxSizes(group, sizes);
+        if (sizes[qualityLevel] != -1) {
+            maxSize = sizes[qualityLevel];
+        }
+    }
+
+    const int64 ceilLog = CookCeilLog2(maxSize > 0 ? static_cast<uint32>(maxSize) : 0);
+    const int64 optionalLod = ceilLog + 1 < int64{numMips} ? ceilLog + 1 : int64{numMips};
+    int64 optional = int64{numMips} - (optionalLod - group.optionalLodBias);
+    optional = optional < 0 ? 0 : optional;
+    return optional < int64{streamingMips} ? static_cast<uint32>(optional) : streamingMips;
 }
 
 uint32 TextureResidentTailMips(uint32 numMips, bool streaming, graphics::PixelFormat pixelFormat,
@@ -1035,6 +1092,23 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         facts.availability != TextureAvailability::CPU;
     const uint32 resident = TextureResidentTailMips(count, streaming, output.info.pixelFormat,
                                                     kept[0].sizeX, kept[0].sizeY);
+    // 선택 mip(AssetSystem 21.1 7 OP3): 위 스트리밍 mip 가운데 O개다. 선택 출력이 없으면(서버·대체)
+    // 0이다(메타가 늘 읽을 수 있는 mip을 선택으로 알리지 않게).
+    const uint32 streamingMips = count - resident;
+    const uint32 optional =
+        context.optionalSidecar == nullptr
+            ? 0
+            : TextureOptionalMipCount(count, streamingMips,
+                                      settings.mipGenSettings == TextureMipGenSettings::NoMipmaps,
+                                      group, context.profile->textureGroupOptionalQualityLevel);
+    // DuplicateNonOptionalMips: 나머지 스트리밍 mip이 패키지 안이라 사본을 아무도 읽지 않는다 —
+    // 만들지 않고 알린다.
+    if (group.duplicateNonOptionalMips && streamingMips > optional) {
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::NonOptionalMipsNotDuplicated, 0);
+            !warned) {
+            return warned;
+        }
+    }
 
     // 9. 쿠킹 패키지 — platformData를 채우고 쓰고, 성공·실패 모두 되돌린다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
@@ -1052,7 +1126,7 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         }
 
         filled = CookFillPlatformData(value.Value()->platformData, dimension, output, kept,
-                                      resident, facts.sampler, bulk, tail);
+                                      resident, optional, facts.sampler, bulk, tail);
         // 스트리밍 그룹 메타(12.5.1절 7 SC3 — 그룹 값 그대로).
         TextureStreamingMeta& meta = value.Value()->platformData.streaming;
         meta.numStreamedMips = group.numStreamedMips;
@@ -1067,6 +1141,7 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         meta.maxLodSizeMedium = group.maxLodSizeMedium;
         meta.maxLodSizeHigh = group.maxLodSizeHigh;
         meta.maxLodSizeEpic = group.maxLodSizeEpic;
+        meta.numOptionalMips = optional;
     }
 
     CookContext write = context;

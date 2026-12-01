@@ -80,7 +80,8 @@ struct TextureLodGroup {
     TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
     // 런타임 스트리밍 칸(쿠킹이 플랫폼 데이터 스트리밍 메타로 옮긴다 — AssetSystem 12.5.1절 7 SC3):
     // 스트리밍 mip 수(-1 = 전부), 장치 메모리 등급 Smaller·Smallest 값(0 이하 = 없음 — UE 기본 -1),
-    // UE 5.8 품질 등급별 상한(-1 = 없음).
+    // UE 5.8 품질 등급별 상한(-1 = 없음, 다른 음수는 프로필 검증이 거부 — 프로필
+    // textureGroupOptionalQualityLevel이 0–3이면 선택 mip 수에도 쓴다, AssetSystem 21.1 7).
     ROCKS_PROPERTY() int32 numStreamedMips = -1;
     ROCKS_PROPERTY() int32 lodBiasSmaller = -1;
     ROCKS_PROPERTY() int32 lodBiasSmallest = -1;
@@ -90,6 +91,14 @@ struct TextureLodGroup {
     ROCKS_PROPERTY() int32 maxLodSizeMedium = -1;
     ROCKS_PROPERTY() int32 maxLodSizeHigh = -1;
     ROCKS_PROPERTY() int32 maxLodSizeEpic = -1;
+    // 선택 mip 패키지 칸(UE FTextureLODGroup OptionalLODBias·OptionalMaxLODSize·
+    // DuplicateNonOptionalMips 기본값 — AssetSystem 21.1 7): 쿠킹 상위 mip 가운데 선택 payload에 둘
+    // mip을 정한다. 음수는 프로필 검증이 거부한다. duplicateNonOptionalMips는 저장만 하고, 켜져
+    // 있고 선택 mip 아래 남는 스트리밍 mip이 있으면 쿠킹 경고다(사본은 스트리밍 mip이 sidecar로
+    // 옮길 때까지 만들지 않는다).
+    ROCKS_PROPERTY() int32 optionalLodBias = 0;
+    ROCKS_PROPERTY() int32 optionalMaxLodSize = 4096;
+    ROCKS_PROPERTY() bool duplicateNonOptionalMips = false;
 };
 
 // backend 하나의 셰이더 형식 목록이다(선호 순서 — 10.3절 1항). 리플렉션 Map 값은 컨테이너를 담지
@@ -168,6 +177,10 @@ struct TargetProfile {
     OrderedMap<TextureGroup, TextureLodGroup> textureLodGroups;
     // R16·RG16·RGBA16 Unorm 텍스처를 표본할 수 있는지다(false면 같은 채널 수의 16F — Android).
     ROCKS_PROPERTY() bool textureNorm16Supported = true;
+    // 선택 mip 쿠킹에 그룹 OptionalMaxLODSize 대신 쓸 품질 등급이다(UE
+    // UTextureLODSettings::TextureGroupOptionalQualityLevel — 0–3이면 그 등급 상한, 그 밖은 쓰지
+    // 않는다, AssetSystem 21.1 7).
+    ROCKS_PROPERTY() int32 textureGroupOptionalQualityLevel = -1;
     // 오디오 쿠킹 재정의다(JSON은 칸별 병합 — 프로젝트 파일이 칸 하나만 덮는다).
     ROCKS_PROPERTY() AudioCookOverrides audioCook;
     // 머티리얼 하나의 셰이더 job 수 경고·오류 상한이다(Docs/Design/MaterialSystem 8.5절·12.8절

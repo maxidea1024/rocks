@@ -623,6 +623,12 @@ TEST(CookConfig_TextureProfile) {
         {"{\"textureLodGroups\": {\"Skybox\": {\"maxAniso\": -2}}}", TextureGroup::Skybox},
         {"{\"textureLodGroups\": {\"Pixels2D\": {\"mipGenSettings\": \"FromTextureGroup\"}}}",
          TextureGroup::Pixels2D},
+        // 선택 mip 칸은 음수가 아니다(AssetSystem 21.1 7).
+        {"{\"textureLodGroups\": {\"World\": {\"optionalLodBias\": -1}}}", TextureGroup::World},
+        {"{\"textureLodGroups\": {\"UI\": {\"optionalMaxLodSize\": -1}}}", TextureGroup::UI},
+        // 품질 등급 상한은 -1(없음) 또는 0 이상이다.
+        {"{\"textureLodGroups\": {\"World\": {\"maxLodSizeLow\": -2}}}", TextureGroup::World},
+        {"{\"textureLodGroups\": {\"UI\": {\"maxLodSizeEpic\": -5}}}", TextureGroup::UI},
     };
     for (const Case& item : rejects) {
         REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", item.text));
@@ -645,6 +651,9 @@ TEST(CookConfig_TextureProfile) {
         // LeaveExistingMips(12.18 TP5a)·Sharpen·Blur·Angular(TP1·TP6)·OnlyFirstMip(12.5.1절 7)은
         // 받는다.
         "{\"textureLodGroups\": {\"Bokeh\": {\"mipLoadOptions\": \"OnlyFirstMip\"}}}",
+        // 선택 mip 칸(AssetSystem 21.1 7)과 프로필 품질 등급(0–3 밖은 쓰지 않음 — UE처럼 받는다).
+        "{\"textureLodGroups\": {\"World\": {\"optionalLodBias\": 1, \"optionalMaxLodSize\": 1024, "
+        "\"duplicateNonOptionalMips\": true}}, \"textureGroupOptionalQualityLevel\": 7}",
         // 메모리 등급 칸(12.5.1절 7 SC3).
         "{\"textureLodGroups\": {\"World\": {\"lodBiasSmaller\": 1, \"lodBiasSmallest\": 2, "
         "\"maxLodSizeSmaller\": 1024, \"maxLodSizeSmallest\": 512}}}",
