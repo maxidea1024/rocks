@@ -4,8 +4,12 @@
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -15,6 +19,10 @@ namespace rocks::ui {
 namespace {
 
 constexpr StringView HeaderRowStyleKey = "TableView.Header";
+// 열 메뉴 첫 항목이다(UE SHeaderRow GetToggleAllColumnsText — 모두 보이면 None).
+constexpr StringView SelectAllColumnsLabel = "Select: All";
+constexpr StringView SelectNoColumnsLabel = "Select: None";
+constexpr LogCategory LogHeaderRow{"UiFramework.HeaderRow"};
 
 bool IsValidHeaderLength(float value) noexcept {
     return math::IsFinite(value) && value >= 0.0f;
@@ -54,10 +62,21 @@ Result<void> HeaderRow::Initialize(float fontSize) noexcept {
         ready = TryAddChild(split.Value());
     }
 
+    auto menu = ready ? MenuAnchor::MakeContextAnchor(allocator_)
+                      : Result<SharedPtr<MenuAnchor>>::Failure(ready.Error());
+    if (menu) {
+        ready = TryAddChild(menu.Value());
+    } else {
+        ready = Result<void>::Failure(menu.Error());
+    }
+
     if (!ready) {
         return ready;
     }
 
+    menu.Value()->SetMenuFactory(
+        MenuAnchor::MenuFactory::CreateRaw(this, &HeaderRow::MakeColumnMenu));
+    columnMenu_ = menu.Value();
     fontSize_ = fontSize;
     splitter_ = split.Value();
     initialized_ = true;
@@ -76,7 +95,8 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
 
     Column column(allocator_);
     auto cell = SharedPtr<HeaderColumnCell>::TryMake(allocator_, allocator_);
-    if (!cell || !column.id.TryAssign(args.id) || !column.toolTip.TryAssign(args.toolTip)) {
+    if (!cell || !column.id.TryAssign(args.id) || !column.label.TryAssign(args.label) ||
+        !column.toolTip.TryAssign(args.toolTip)) {
         return Result<usize>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -312,8 +332,14 @@ Result<void> HeaderRow::Arrange(const Geometry& geometry) noexcept {
 
     // 칸 줄 아래에 구분선 두께만큼 비운다(UE HorizontalSeparatorThickness).
     const float height = math::Max(0.0f, geometry.size.y - style_.separatorThickness);
-    return splitter_->ArrangeIfNeeded(
+    auto arranged = splitter_->ArrangeIfNeeded(
         geometry.MakeChild({geometry.size.x, height}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    // 열 메뉴 자리 anchor는 원점에 크기 0이다(지점은 OpenAt이 준다 — 26.9절).
+    if (arranged && columnMenu_) {
+        arranged = columnMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    }
+
+    return arranged;
 }
 
 Result<void> HeaderRow::OnPaint(PaintList& list, int32 layer) const noexcept {
@@ -336,6 +362,116 @@ Result<void> HeaderRow::OnPaint(PaintList& list, int32 layer) const noexcept {
         whole.MakeChild({whole.size.x, style_.separatorThickness}, {1, 0, 0, 1, 0, top}, {}, {}),
         style_.separator.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1},
         layer);
+}
+
+void HeaderRow::SetCanSelectColumns(bool enabled) noexcept {
+    canSelectColumns_ = enabled;
+    if (!enabled && columnMenu_) {
+        columnMenu_->Close();
+    }
+}
+
+MenuAnchor* HeaderRow::ColumnMenu() const noexcept {
+    return columnMenu_.Get();
+}
+
+Result<void> HeaderRow::OpenColumnMenu(Vec2 local, uint32 user) noexcept {
+    if (!canSelectColumns_ || !columnMenu_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return columnMenu_->OpenAt(local, user, FocusCause::Pointer);
+}
+
+PointerReply HeaderRow::OnPointerEvent(const PointerEvent& event) noexcept {
+    // 오른쪽 버튼을 놓은 자리에 열 메뉴를 연다(UE SHeaderRow::OnMouseButtonUp). 누름도 받아 둔다 —
+    // 머리 칸(버튼)은 오른쪽 버튼을 쓰지 않아 여기로 올라온다.
+    if (!canSelectColumns_ || event.source != PointerSource::Mouse ||
+        event.button != input::MouseButton::Right ||
+        (event.type != PointerEventType::Down && event.type != PointerEventType::Up)) {
+        return Element::OnPointerEvent(event);
+    }
+
+    if (event.type == PointerEventType::Up) {
+        AffineTransform2D inverse;
+        if (!GetGeometry().render.TryInverse(inverse)) {
+            return Element::OnPointerEvent(event);
+        }
+
+        if (auto opened = OpenColumnMenu(inverse.Apply(event.position), event.userId); !opened) {
+            Log::Warning(LogHeaderRow, "The column menu could not open: {Error}",
+                         ErrorCodeName(opened.Error()));
+        }
+    }
+
+    return {.handled = true};
+}
+
+bool HeaderRow::AreAllColumnsVisible() const noexcept {
+    for (const Column& column : columns_) {
+        if (!column.visible) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool HeaderRow::HasHideableColumn() const noexcept {
+    for (const Column& column : columns_) {
+        if (column.hideable) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void HeaderRow::ToggleAllColumns() noexcept {
+    const bool show = !AreAllColumnsVisible();
+    for (usize i = 0; i < columns_.Size(); ++i) {
+        if (columns_[i].hideable && columns_[i].visible != show) {
+            (void)SetColumnVisible(i, show);
+        }
+    }
+}
+
+Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
+    auto context = MenuContext::ForElement(allocator_, *this, shaper_, *columnMenu_);
+    if (!context) {
+        return Result<SharedPtr<Element>>::Failure(context.Error());
+    }
+
+    // 항목은 UE OnGenerateSelectColumnsSubMenu(1181–1209행)와 같다: 모두 켜기·끄기 토글, 그 뒤
+    // 열마다 보이기 체크(숨길 수 없는 열은 쓸 수 없음).
+    MenuBuilder menu(context.Value(), columnMenu_.Get());
+    menu.AddEntry(
+        AreAllColumnsVisible() ? SelectNoColumnsLabel : SelectAllColumnsLabel,
+        {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ToggleAllColumns(); }),
+         .canExecute =
+             Delegate<bool()>::CreateLambda([this]() noexcept { return HasHideableColumn(); }),
+         .isChecked =
+             Delegate<bool()>::CreateLambda([this]() noexcept { return AreAllColumnsVisible(); }),
+         .check = MenuCheckKind::Check});
+    for (usize i = 0; i < columns_.Size(); ++i) {
+        const Column& column = columns_[i];
+        menu.AddEntry(column.label.IsEmpty() ? column.id.View() : column.label.View(),
+                      {.execute = Delegate<void()>::CreateLambda([this, i]() noexcept {
+                           (void)SetColumnVisible(i, !IsColumnVisible(i));
+                       }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [this, i]() noexcept { return IsColumnHideable(i); }),
+                       .isChecked = Delegate<bool()>::CreateLambda(
+                           [this, i]() noexcept { return IsColumnVisible(i); }),
+                       .check = MenuCheckKind::Check});
+    }
+
+    auto panel = menu.MakePanel();
+    if (!panel) {
+        return Result<SharedPtr<Element>>::Failure(panel.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(panel.Value());
 }
 
 } // namespace rocks::ui

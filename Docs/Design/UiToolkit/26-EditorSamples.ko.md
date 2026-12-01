@@ -81,7 +81,11 @@
 
 - `MenuAnchor::OpenAt(Vec2 local, user, cause)`: anchor 로컬 지점에 메뉴를 연다(UE `FSlateApplication::PushMenu(..., SummonLocation)` — 오른쪽 클릭 문맥 메뉴). 지금 세 곳이 따로 만든 "보이지 않는 크기 0 anchor를 그 자리로 옮겨 연다"(EditableText 문맥 메뉴, 테마 막대 견본 메뉴, 견본 페이지들)를 이것으로 바꾼다.
 - 보이지 않는 anchor 만들기도 부품으로 둔다: `MenuAnchor::MakeContextAnchor(allocator)`(바탕 없음·초점 없음·HitTestInvisible·크기 0). 부모가 자식으로 들고 `OpenAt`을 부른다.
-- 시험: 지점 배치(창 밖 밀어 넣기 포함)·초점 이동·닫힘 뒤 초점 복원.
+- 배치(구현): 지점을 크기 0 anchor로 보고 anchor의 지금 배치 규칙을 쓴다(기본 Below — 메뉴 왼쪽 위가 지점, 아래가 좁으면 위로 뒤집고 창·작업 영역 안으로 밀어 넣는다). 지점은 열린 동안만 있고 닫히면 잊는다 — 그 뒤 일반 `Open`은 anchor 자리다. 열려 있으면 닫고 새 지점으로 연다. 지점이 유한하지 않으면 InvalidArgument.
+- 바꾼 곳(UW4w8): `EditableText` 문맥 메뉴, `ColorThemeBar`의 견본 메뉴·이름 입력 팝업. 데모 페이지(Outliner·Content Browser)는 UW4w10·w11에서 다시 만들 때 바꾼다. 자리 anchor는 부모가 원점에 크기 0으로 배치한다(지점은 `OpenAt`이 준다 — 부모가 따로 지점을 들지 않는다).
+- 요소 안 메뉴의 문맥 만들기도 부품으로 둔다: `MenuContext::ForElement(allocator, element, shaper, rootAnchor)`(트리의 Application, 앱 스타일 "Menu", shaper로 셰이핑하는 레이블 factory, `SetRoot`). 편집기·테마 막대 둘·경로 표시가 따로 쓰던 같은 코드를 바꾼다(중복 공용 기능 금지).
+- 열 머리 열 선택 메뉴(UE `SHeaderRow` `bCanSelectGeneratedColumn`·`OnGenerateSelectColumnsSubMenu` 1181–1209행): `HeaderRow::SetCanSelectColumns(true)`이면 머리에서 오른쪽 버튼을 놓은 자리에 연다(누름도 받는다 — 머리 칸 버튼은 오른쪽 버튼을 쓰지 않는다). 첫 항목은 모두 보이면 "Select: None", 아니면 "Select: All" 체크 토글(숨길 수 있는 열이 없으면 쓸 수 없음 — UE `CanToggleAllColumns`), 그 뒤 열마다 이름(머리 글자, 없으면 id) 보이기 체크(숨길 수 없는 열은 쓸 수 없음). `ToggleAllColumns`는 모두 보이면 숨길 수 있는 열을 모두 숨기고 아니면 모두 보인다. `OpenColumnMenu(local, user)`는 오른쪽 놓기와 같다(꺼져 있으면 NotReady). 끄면 열린 메뉴를 닫는다.
+- 시험: 지점 배치(창 밖 밀어 넣기·위로 뒤집기 포함)·초점 이동·닫힘 뒤 초점 복원·닫힌 뒤 지점 잊음·비유한 지점 거부, 열 머리 오른쪽 놓기 메뉴(꺼짐·켜짐·자리)·모두 토글·끄면 닫힘.
 
 ### 26.10 트리 키·펼침(UW4w9)
 

@@ -572,7 +572,7 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
     if (arranged && contextAnchor_ && contextAnchor_->Parent() == this) {
         // 메뉴 왼쪽 위가 연 자리다(UE PushMenu 커서 자리 — 22.7a절).
         arranged = contextAnchor_->ArrangeIfNeeded(
-            GetGeometry().MakeChild({}, {1, 0, 0, 1, contextPoint_.x, contextPoint_.y}, {}, {}));
+            GetGeometry().MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
     }
 
     if (arranged && textInput_) {

@@ -296,7 +296,6 @@ private:
     float emptyLineSize_ = 0;
     // 문맥 메뉴 자리 anchor(열린 동안만 자식)와 그 local 자리, 열 때 읽은 붙여 넣기 가능 여부다.
     SharedPtr<MenuAnchor> contextAnchor_;
-    Vec2 contextPoint_{};
     bool contextMenuOpen_ = false;
     bool canPaste_ = false;
     // 오른쪽 단추 누름 상태다: 끈 양(세로 절댓값 누적)과 마지막 local 세로 위치, 스크롤 중인지.

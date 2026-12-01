@@ -56,6 +56,19 @@ public:
     // 초점의 원인을 쓴다.
     // 트리에 붙지 않았거나 Application이 없으면 NotReady다(Docs/Design/UiToolkit 26.3절).
     Result<void> OpenFocused(uint32 user = 0, Optional<FocusCause> cause = {}) noexcept;
+    // anchor 로컬 지점에 메뉴를 연다(UE FSlateApplication::PushMenu의 SummonLocation — 오른쪽 클릭
+    // 문맥 메뉴, Docs/Design/UiToolkit 26.9절). 배치는 그 지점을 크기 0 anchor로 본 지금 배치
+    // 규칙이다(기본 Below면 메뉴 왼쪽 위가 지점이고, 창·작업 영역 밖이면 위로 뒤집거나 밀어
+    // 넣는다). 초점은 OpenFocused와 같이 메뉴로 옮기고 닫히면 되돌린다. 열려 있으면 닫고 다시 연다.
+    // 닫히면 지점을 잊는다. 실패는 OpenFocused와 같다.
+    //
+    // 사용 예(요소 안 문맥 메뉴 — MakeContextAnchor로 만든 자식 anchor를 원점에 배치해 둔다):
+    //   (void)contextAnchor_->OpenAt(localPoint, event.userId, FocusCause::Pointer);
+    Result<void> OpenAt(Vec2 local, uint32 user = 0, Optional<FocusCause> cause = {}) noexcept;
+    // 보이지 않는 문맥 메뉴 자리 anchor를 만든다(바탕 없음·초점 없음·HitTestInvisible·Below —
+    // 26.9절). 부모가 자식으로 들고 원점에 크기 0으로 배치한 뒤 OpenAt을 부른다. 메뉴 생성기는
+    // 부모가 정한다.
+    static Result<SharedPtr<MenuAnchor>> MakeContextAnchor(Allocator& allocator) noexcept;
     void SetPlacement(MenuPlacement placement) noexcept;
     // 메뉴 층이 메뉴 밖 누름을 받아 닫을지다(기본 켬). 하위 메뉴·메뉴 막대 버튼은 끈다 — 층이 창
     // 전체를 덮으면 부모 메뉴나 막대의 hover·누름을 가로챈다. 끄면 층은 메뉴 영역만 받고, 바깥
@@ -94,6 +107,8 @@ private:
     bool catchOutside_ = true;
     bool keepWhileHidden_ = false;
     Vec2 menuOffset_{};
+    // OpenAt 지점(anchor 로컬)이다. 열린 동안만 있다.
+    Optional<Vec2> summonPoint_{};
     WeakPtr<Application*> app_;
     WeakPtr<Element> restoreFocus_;
     uint32 focusUser_ = 0;

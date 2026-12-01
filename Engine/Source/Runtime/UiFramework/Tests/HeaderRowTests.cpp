@@ -1,3 +1,5 @@
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -129,6 +131,61 @@ TEST(UiFramework_HeaderRowLaysOutSortsHidesAndResizesColumns) {
     CHECK(!header.ColumnLayout(2).visible && changes == before + 1);
     CHECK(HeaderNear(header.ColumnLayout(1).width, HeaderTestWidth - 1 - 24));
     CHECK(header.SetColumnVisible(0, false).Error() == ErrorCode::InvalidArgument);
+    app.SetRoot({});
+}
+
+TEST(UiFramework_HeaderRowOpensColumnMenuOnRightReleaseAndTogglesAll) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Visible",
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = 24,
+                              .sortable = false,
+                              .hideable = false}));
+    REQUIRE(header.AddColumn({.id = "Label", .label = "Item Label"}));
+    REQUIRE(header.AddColumn({.id = "Type", .label = "Type"}));
+    REQUIRE(root.Value()->TryAddChild(made.Value()));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(
+            app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 200}, {}), 1));
+    };
+    REQUIRE(layout());
+    // 열 선택이 꺼져 있으면 오른쪽 놓기에 메뉴가 없다.
+    PointerEvent press{
+        .type = PointerEventType::Down, .position = {100, 10}, .button = input::MouseButton::Right};
+    PointerEvent release = press;
+    release.type = PointerEventType::Up;
+    (void)app.RoutePointer(press);
+    (void)app.RoutePointer(release);
+    REQUIRE(header.ColumnMenu());
+    CHECK(!header.ColumnMenu()->IsOpen());
+    CHECK(header.OpenColumnMenu({100, 10}).Error() == ErrorCode::NotReady);
+    // 켜면 놓은 자리에 연다(UE OnMouseButtonUp — 왼쪽 위가 그 지점).
+    header.SetCanSelectColumns(true);
+    (void)app.RoutePointer(press);
+    (void)app.RoutePointer(release);
+    REQUIRE(header.ColumnMenu()->IsOpen());
+    REQUIRE(layout());
+    CHECK(header.ColumnMenu()->MenuPosition().Value() == Vec2(100, 10));
+    CHECK(header.ColumnMenu()->MenuContent() != nullptr);
+    header.ColumnMenu()->Close();
+    // 모두 보이면 숨길 수 있는 열을 모두 숨기고(숨길 수 없는 열은 남는다), 다시 부르면 모두 보인다.
+    header.ToggleAllColumns();
+    CHECK(header.IsColumnVisible(0) && !header.IsColumnVisible(1) && !header.IsColumnVisible(2));
+    header.ToggleAllColumns();
+    CHECK(header.IsColumnVisible(1) && header.IsColumnVisible(2));
+    // 끄면 열린 메뉴도 닫는다.
+    REQUIRE(header.OpenColumnMenu({50, 5}));
+    header.SetCanSelectColumns(false);
+    CHECK(!header.ColumnMenu()->IsOpen());
     app.SetRoot({});
 }
 

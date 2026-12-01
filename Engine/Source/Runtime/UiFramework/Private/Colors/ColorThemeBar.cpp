@@ -28,7 +28,6 @@ namespace {
 
 constexpr LogCategory LogColorThemeBar{"UiFramework.ColorThemes"};
 constexpr StringView ThemeBarPickerStyleKey = "ColorPicker";
-constexpr StringView ThemeBarMenuStyleKey = "Menu";
 // 견본 모서리 반경이다(UE SThemeColorBlock CornerRadius 4).
 constexpr Vec4 ThemeSwatchRadius{4, 4, 4, 4};
 // "+" 버튼 안 여백이다(UE ContentPadding 4 — 4 + 16 + 4 = 칸 24).
@@ -151,25 +150,16 @@ Result<SharedPtr<Image>> ColorThemeBar::MakeIcon(VectorImageKey icon) noexcept {
 }
 
 Result<SharedPtr<MenuAnchor>> ColorThemeBar::MakeHiddenAnchor() noexcept {
-    auto made = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
+    // 보이지 않는 자리 anchor다(26.9절 — 원점에 배치하고 OpenAt으로 연다).
+    auto made = MenuAnchor::MakeContextAnchor(allocator_);
     if (!made) {
         return made;
     }
 
-    // 보이지 않는 크기 0 anchor다 — 바탕을 그리지 않고 초점·누름을 받지 않는다.
-    MenuAnchor& anchor = *made.Value();
-    auto styled = anchor.SetStyle(ButtonStyle{});
-    if (styled) {
-        styled = TryAddChild(made.Value());
+    if (auto added = TryAddChild(made.Value()); !added) {
+        return Result<SharedPtr<MenuAnchor>>::Failure(added.Error());
     }
 
-    if (!styled) {
-        return Result<SharedPtr<MenuAnchor>>::Failure(styled.Error());
-    }
-
-    anchor.SetFocusable(false);
-    anchor.SetVisibility(Visibility::HitTestInvisible);
-    anchor.SetPlacement(MenuPlacement::Below);
     return made;
 }
 
@@ -554,11 +544,11 @@ Result<void> ColorThemeBar::Arrange(const Geometry& geometry) noexcept {
     }
 
     if (arranged) {
-        arranged = place(*contextAnchor_, contextPoint_, {});
+        arranged = place(*contextAnchor_, {}, {});
     }
 
     if (arranged) {
-        arranged = place(*entryAnchor_, entryPoint_, {});
+        arranged = place(*entryAnchor_, {}, {});
     }
 
     return arranged;
@@ -759,20 +749,12 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeThemeMenu() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
     }
 
-    const UiHostServices* host = FindUiHostServices();
-    const MenuStyle* style = host ? host->FindStyle<MenuStyle>(ThemeBarMenuStyleKey) : nullptr;
-    auto context = SharedPtr<MenuContext>::TryMake(
-        allocator_, allocator_, *app,
-        MenuLabelFactory::CreateLambda([this](StringView value, const FontStyle& font) noexcept {
-            return MakeLabel(value, font.size);
-        }),
-        style ? *style : DefaultMenuStyle());
+    auto context = MenuContext::ForElement(allocator_, *this, shaper_, *combo_);
     if (!context) {
         return Result<SharedPtr<Element>>::Failure(context.Error());
     }
 
     // 항목은 UE SColorThemesViewer::BuildMenu(985–1098행)와 같다.
-    context.Value()->SetRoot(combo_.Get());
     MenuBuilder menu(context.Value(), combo_.Get());
     const Optional<usize> current = store_->CurrentTheme();
     menu.BeginSection();
@@ -831,15 +813,8 @@ Result<void> ColorThemeBar::OpenSwatchMenu(usize index, Vec2 local) noexcept {
 
     contextAnchor_->Close();
     menuSwatch_ = index;
-    contextPoint_ = local;
-    // 팝업 층이 anchor 배치를 읽으므로 열기 전에 자리를 정한다.
-    auto placed = contextAnchor_->ArrangeIfNeeded(
-        GetGeometry().MakeChild({}, {1, 0, 0, 1, local.x, local.y}, {}, {}));
-    if (!placed) {
-        return placed;
-    }
-
-    return contextAnchor_->OpenFocused();
+    // 견본 자리에 연다(26.9절 — anchor는 원점에 있다).
+    return contextAnchor_->OpenAt(local);
 }
 
 Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchMenu() noexcept {
@@ -849,20 +824,12 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchMenu() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
     }
 
-    const UiHostServices* host = FindUiHostServices();
-    const MenuStyle* style = host ? host->FindStyle<MenuStyle>(ThemeBarMenuStyleKey) : nullptr;
-    auto context = SharedPtr<MenuContext>::TryMake(
-        allocator_, allocator_, *app,
-        MenuLabelFactory::CreateLambda([this](StringView value, const FontStyle& font) noexcept {
-            return MakeLabel(value, font.size);
-        }),
-        style ? *style : DefaultMenuStyle());
+    auto context = MenuContext::ForElement(allocator_, *this, shaper_, *contextAnchor_);
     if (!context) {
         return Result<SharedPtr<Element>>::Failure(context.Error());
     }
 
     // UE는 레이블 입력 팝업뿐이고 삭제는 끌어서 휴지통이다(25.7절 — Rocks는 메뉴로 둔다).
-    context.Value()->SetRoot(contextAnchor_.Get());
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     const usize index = menuSwatch_;
     const usize themeIndex = theme.Value();
@@ -925,15 +892,8 @@ Result<void> ColorThemeBar::OpenEntry(ColorThemeEntryKind kind, usize index, Vec
     entryAnchor_->Close();
     entryKind_ = kind;
     entryIndex_ = index;
-    entryPoint_ = local;
-    auto placed = entryAnchor_->ArrangeIfNeeded(
-        GetGeometry().MakeChild({}, {1, 0, 0, 1, local.x, local.y}, {}, {}));
-    if (!placed) {
-        return placed;
-    }
-
     // 상자가 초점을 받아 전체 선택된다(UE SelectAllTextWhenFocused).
-    return entryAnchor_->OpenFocused();
+    return entryAnchor_->OpenAt(local);
 }
 
 Result<SharedPtr<Element>> ColorThemeBar::MakeEntryPopup() noexcept {

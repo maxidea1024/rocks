@@ -19,7 +19,6 @@ namespace {
 
 constexpr LogCategory LogBreadcrumb{"UiFramework.Breadcrumb"};
 constexpr StringView BreadcrumbButtonStyleKey = "BreadcrumbButton";
-constexpr StringView BreadcrumbMenuStyleKey = "Menu";
 
 Brush BreadcrumbIcon(VectorImageKey icon) noexcept {
     Brush brush;
@@ -301,19 +300,11 @@ Result<SharedPtr<Element>> Breadcrumb::MakeOverflowMenu() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
     }
 
-    const UiHostServices* host = FindUiHostServices();
-    const MenuStyle* style = host ? host->FindStyle<MenuStyle>(BreadcrumbMenuStyleKey) : nullptr;
-    auto context = SharedPtr<MenuContext>::TryMake(
-        allocator_, allocator_, *app,
-        MenuLabelFactory::CreateLambda([this](StringView value, const FontStyle& font) noexcept {
-            return MakeLabel(value, font.size);
-        }),
-        style ? *style : DefaultMenuStyle());
+    auto context = MenuContext::ForElement(allocator_, *this, shaper_, *overflow_);
     if (!context) {
         return Result<SharedPtr<Element>>::Failure(context.Error());
     }
 
-    context.Value()->SetRoot(overflow_.Get());
     MenuBuilder menu(context.Value(), overflow_.Get());
     for (usize i = 0; i < collapsed_; ++i) {
         menu.AddEntry(crumbs_[i].text.View(), {.execute = Delegate<void()>::CreateLambda(
