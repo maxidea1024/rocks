@@ -12,6 +12,7 @@
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/Image.h>
+#include <UiFramework/Controls/InlineEditableText.h>
 #include <UiFramework/Controls/InputKeySelector.h>
 #include <UiFramework/Controls/ProgressBar.h>
 #include <UiFramework/Controls/RadialSlider.h>
@@ -45,6 +46,8 @@ constexpr Vec2 ImageSize{48, 48};
 constexpr Vec2 SpacerSize{40, 1};
 // UE 체크 상자 행의 상자 사이 여백이다(1037–1041행 Padding 8).
 constexpr float CheckBoxSpacing = 8;
+// 제자리 이름 편집 견본의 이름 길이 상한이다(넘으면 상자 오류).
+constexpr usize InlineSampleMaximumLength = 16;
 constexpr float ProgressValue = 0.5f;
 constexpr float SliderValue = 0.5f;
 constexpr float ScrollThumb = 0.3f;
@@ -376,6 +379,31 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
             }));
             if (status.Take(ready, "Breadcrumb")) {
                 one("Breadcrumb", "Breadcrumb", Wide(context, trail.Value(), EditWidth));
+            }
+        }
+    }
+
+    // 제자리 이름 편집(UE SInlineEditableTextBlock — 26.8절): 누르면 초점, 다시 누르거나 F2면 편집,
+    // Enter 확정·Esc 취소, 16자 넘으면 오류.
+    {
+        auto rename =
+            SharedPtr<InlineEditableText>::TryMake(allocator, allocator, shaper, DesktopPlatform());
+        if (status.Take(rename)) {
+            InlineEditableText* target = rename.Value().Get();
+            auto ready = target->Initialize(
+                {.text = "PointLight",
+                 .fontSize = NormalFontSize,
+                 .maximumLength = InlineSampleMaximumLength,
+                 .onTextCommitted = Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+                     [target](StringView text, TextCommitReason reason) noexcept {
+                         // 견본 모델은 이름을 그대로 받는다(취소는 원래 이름).
+                         if (reason != TextCommitReason::Cleared) {
+                             (void)target->SetText(text);
+                         }
+                     })});
+            if (status.Take(ready, "Inline Editable Text")) {
+                one("Inline Editable Text", "InlineEditableText",
+                    Wide(context, rename.Value(), EditWidth));
             }
         }
     }

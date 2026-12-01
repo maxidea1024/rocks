@@ -178,6 +178,9 @@ public:
     // 여러 가상 창을 가로지르는 포인터의 다음 이벤트를 어느 창에 보낼지 결정한다.
     bool HasPointerCapture(PointerSource source, uint32 user, uint32 pointer) const noexcept;
     bool HasMouseCapture(const Element& element, uint32 user, uint32 pointer) const noexcept;
+    // 어느 사용자·포인터든 살아 있는 capture가 있는지다(UE FSlateApplication::HasAnyMouseCaptor —
+    // 끄는 중에는 제자리 편집을 시작하지 않는다, Docs/Design/UiToolkit 26.8절).
+    bool HasAnyPointerCapture() const noexcept;
     // target이 쥔 capture를 모두 푼다(UE FReply::ReleaseMouseCapture — 끄는 중 Esc 등). 잠근 커서는
     // 되돌리고 target에 OnPointerCaptureLost를 보낸다.
     void ReleasePointerCaptures(const Element& target) noexcept;

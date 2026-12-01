@@ -1,0 +1,464 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
+#include <UiCore/InputMetrics.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/UiTimer.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/InlineEditableText.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogInlineEditableText{"UiFramework.InlineEditableText"};
+
+} // namespace
+
+InlineEditableText::InlineEditableText(Allocator& allocator, SharedPtr<TextShaper> shaper,
+                                       Platform platform) noexcept
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
+      text_(allocator) {
+}
+
+InlineEditableText::~InlineEditableText() noexcept = default;
+
+Result<void> InlineEditableText::Initialize(Args&& args) noexcept {
+    if (initialized_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize <= 0 ||
+        !math::IsFinite(args.doubleSelectDelay) || args.doubleSelectDelay < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+    auto box =
+        SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_, platform_, false);
+    if (!label || !box || !text_.TryAssign(args.text)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    fontSize_ = args.fontSize;
+    auto ready = box.Value()->Initialize(args.text, fontSize_);
+    if (ready && !args.hint.IsEmpty()) {
+        auto hint = Text::Invariant(allocator_, args.hint);
+        ready = hint ? box.Value()->Editor().SetHintText(hint.Value())
+                     : Result<void>::Failure(hint.Error());
+    }
+
+    if (ready) {
+        ready = TryAddChild(label.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(box.Value());
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    label_ = label.Value();
+    box_ = box.Value();
+    readOnly_ = args.readOnly;
+    maximumLength_ = args.maximumLength;
+    doubleSelectDelay_ = args.doubleSelectDelay;
+    delayedLeftClick_ = args.delayedLeftClickEntersEditMode;
+    isSelected_ = Move(args.isSelected);
+    verify_ = Move(args.onVerifyTextChanged);
+    committed_ = Move(args.onTextCommitted);
+    entered_ = Move(args.onEnterEditingMode);
+    exited_ = Move(args.onExitEditingMode);
+    label_->SetVisibility(Visibility::HitTestInvisible);
+    box_->SetVisibility(Visibility::Collapsed);
+    EditableText& editor = box_->Editor();
+    // Esc는 이 요소가 받아 취소한다(되돌림을 끄면 편집기가 처리하지 않고 올려 보낸다).
+    editor.SetRevertTextOnEscape(false);
+    editor.SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
+        [this](StringView text) noexcept { Revalidate(text); }));
+    editor.SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+        [this](StringView text, TextCommitReason reason) noexcept {
+            HandleCommitted(text, reason);
+        }));
+    initialized_ = true;
+    return ShapeLabel();
+}
+
+StringView InlineEditableText::GetText() const noexcept {
+    return text_.View();
+}
+
+Result<void> InlineEditableText::SetText(StringView text) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!text_.TryAssign(text)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto shaped = ShapeLabel();
+    if (shaped) {
+        shaped = box_->Editor().SetText(text);
+    }
+
+    return shaped;
+}
+
+Result<void> InlineEditableText::ShapeLabel() noexcept {
+    auto text = Text::Invariant(allocator_, text_.View());
+    if (!text) {
+        return Result<void>::Failure(text.Error());
+    }
+
+    auto shaped = shaper_->Shape(*label_, text.Value(), fontSize_);
+    InvalidateLayout();
+    return shaped;
+}
+
+void InlineEditableText::SetReadOnly(bool readOnly) noexcept {
+    readOnly_ = readOnly;
+    if (readOnly_) {
+        CancelDelayedEnter();
+    }
+}
+
+bool InlineEditableText::IsReadOnly() const noexcept {
+    return readOnly_;
+}
+
+bool InlineEditableText::IsInEditMode() const noexcept {
+    return editing_;
+}
+
+bool InlineEditableText::HasPendingEnter() const noexcept {
+    return static_cast<bool>(timer_);
+}
+
+TextLabel* InlineEditableText::Label() const noexcept {
+    return label_.Get();
+}
+
+EditableTextBox* InlineEditableText::Box() const noexcept {
+    return box_.Get();
+}
+
+bool InlineEditableText::IsSelectedNow() const noexcept {
+    return isSelected_.IsBound() && isSelected_.Execute();
+}
+
+bool InlineEditableText::HasFocus(uint32 user) const noexcept {
+    const Application* app = Application::Find(*this);
+    return app && app->GetFocus(user).Get() == this;
+}
+
+void InlineEditableText::EnterEditingMode(uint32 user) noexcept {
+    CancelDelayedEnter();
+    if (!initialized_ || editing_ || readOnly_) {
+        return;
+    }
+
+    Application* app = Application::Find(*this);
+    if (!app) {
+        Log::Warning(LogInlineEditableText,
+                     "Inline editing could not start: the text is not in an application tree");
+        return;
+    }
+
+    // 끌기 등 포인터를 쥔 요소가 있으면 시작하지 않는다(UE HasAnyMouseCaptor).
+    if (app->HasAnyPointerCapture()) {
+        return;
+    }
+
+    if (auto set = box_->Editor().SetText(text_.View()); !set) {
+        Log::Warning(LogInlineEditableText, "Inline editing could not start: {Error}",
+                     ErrorCodeName(set.Error()));
+        return;
+    }
+
+    entered_.ExecuteIfBound();
+    editing_ = true;
+    editUser_ = user;
+    focusBefore_ = WeakPtr<Element>(app->GetFocus(user));
+    label_->SetVisibility(Visibility::Collapsed);
+    box_->SetVisibility(Visibility::Visible);
+    InvalidateLayout();
+    if (auto focused = app->SetFocus(user, box_->Editor(), FocusCause::Direct); !focused) {
+        Log::Warning(LogInlineEditableText, "The inline edit box could not take focus: {Error}",
+                     ErrorCodeName(focused.Error()));
+    }
+
+    // 시작 글자도 검사한다(UE가 OnTextChanged를 다시 부른다 — 이미 너무 긴 이름 등).
+    Revalidate(text_.View());
+}
+
+void InlineEditableText::ExitEditingMode() noexcept {
+    Finish(true);
+}
+
+void InlineEditableText::CancelEditMode() noexcept {
+    Finish(true);
+    if (box_) {
+        (void)box_->Editor().SetText(text_.View());
+    }
+}
+
+void InlineEditableText::Finish(bool restoreFocus) noexcept {
+    if (!editing_) {
+        return;
+    }
+
+    // 먼저 편집 상태를 끈다 — 초점을 되돌리면 편집기가 FocusLost 확정을 보내는데 무시해야 한다.
+    editing_ = false;
+    exited_.ExecuteIfBound();
+    box_->SetVisibility(Visibility::Collapsed);
+    label_->SetVisibility(Visibility::HitTestInvisible);
+    if (auto cleared = box_->SetError(Text{}); !cleared) {
+        Log::Warning(LogInlineEditableText, "The inline edit error could not be cleared: {Error}",
+                     ErrorCodeName(cleared.Error()));
+    }
+
+    InvalidateLayout();
+    SharedPtr<Element> before = focusBefore_.Lock();
+    focusBefore_ = {};
+    Application* app = Application::Find(*this);
+    // 초점이 아직 편집기에 있을 때만 되돌린다(UE ExitEditingMode). 초점 잃음으로 끝나면 이미 다른
+    // 곳으로 옮겨 가는 중이다.
+    if (!restoreFocus || !app || app->GetFocus(editUser_).Get() != &box_->Editor()) {
+        return;
+    }
+
+    const auto restored = before ? app->SetFocus(editUser_, before, FocusCause::Direct)
+                                 : app->SetFocus(editUser_, SharedPtr<Element>{});
+    if (!restored) {
+        // 앞 초점이 사라졌거나 받을 수 없으면 초점을 비운다(보이지 않는 상자에 남기지 않는다).
+        Log::Warning(LogInlineEditableText,
+                     "The focus before inline editing could not be restored ({Error}); clearing",
+                     ErrorCodeName(restored.Error()));
+        (void)app->SetFocus(editUser_, SharedPtr<Element>{});
+    }
+}
+
+bool InlineEditableText::IsTextAllowed(StringView text, Text& error) const noexcept {
+    if (maximumLength_ > 0) {
+        auto count = text.TryCountCodePoints();
+        if (!count || count.Value() > maximumLength_) {
+            const usize length = count ? count.Value() : text.ByteCount();
+            StringBuilder<> message(allocator_);
+            // UE FTextEditHelper::VerifyTextLength 문구다.
+            if (message
+                    .TryAppendFormat("This text is too long. It uses {} characters of {} allowed.",
+                                     length, maximumLength_)
+                    .IsOk()) {
+                if (auto made = Text::Invariant(allocator_, message.View())) {
+                    error = Move(made.Value());
+                }
+            }
+
+            return false;
+        }
+    }
+
+    return !verify_.IsBound() || verify_.Execute(text, error);
+}
+
+void InlineEditableText::Revalidate(StringView text) noexcept {
+    if (!editing_) {
+        return;
+    }
+
+    Text error;
+    const bool allowed = IsTextAllowed(text, error);
+    if (auto shown = box_->SetError(allowed ? Text{} : Move(error)); !shown) {
+        Log::Warning(LogInlineEditableText, "The inline edit error could not be shown: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+void InlineEditableText::HandleCommitted(StringView text, TextCommitReason reason) noexcept {
+    if (!editing_) {
+        return;
+    }
+
+    Text error;
+    if (!IsTextAllowed(text, error)) {
+        if (reason == TextCommitReason::Enter) {
+            // 오류를 보이고 편집에 머문다(UE OnTextBoxCommitted OnEnter).
+            if (auto shown = box_->SetError(Move(error)); !shown) {
+                Log::Warning(LogInlineEditableText,
+                             "The inline edit error could not be shown: {Error}",
+                             ErrorCodeName(shown.Error()));
+            }
+
+            return;
+        }
+
+        // 초점 잃음은 취소하고 원래 글자로 알린다(UE OnUserMovedFocus).
+        CancelEditMode();
+        committed_.ExecuteIfBound(text_.View(), reason);
+        return;
+    }
+
+    // 확정 콜백이 SetText를 부를 수 있으니 글자를 따로 쥔다.
+    String committed(allocator_);
+    if (!committed.TryAssign(text)) {
+        Log::Warning(LogInlineEditableText,
+                     "The committed inline text could not be copied; cancelling the edit");
+        CancelEditMode();
+        committed_.ExecuteIfBound(text_.View(), reason);
+        return;
+    }
+
+    Finish(reason == TextCommitReason::Enter);
+    committed_.ExecuteIfBound(committed.View(), reason);
+}
+
+void InlineEditableText::StartDelayedEnter(uint32 user, Vec2 position) noexcept {
+    if (timer_) {
+        return;
+    }
+
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!app || !self) {
+        Log::Warning(LogInlineEditableText,
+                     "The delayed inline edit could not be scheduled: no application tree");
+        return;
+    }
+
+    auto timer =
+        app->StartTimer(self, doubleSelectDelay_, Delegate<void()>::CreateLambda([this]() noexcept {
+                            const uint32 user = timerUser_;
+                            timer_.Reset();
+                            EnterEditingMode(user);
+                        }));
+    if (!timer) {
+        Log::Warning(LogInlineEditableText,
+                     "The delayed inline edit timer could not start: {Error}",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    timer_ = Move(timer.Value());
+    timerUser_ = user;
+    pressPosition_ = position;
+}
+
+void InlineEditableText::CancelDelayedEnter() noexcept {
+    timer_.Reset();
+}
+
+bool InlineEditableText::SupportsKeyboardFocus() const noexcept {
+    // 선택을 다른 요소가 관리하면 초점을 받지 않는다(UE SupportsKeyboardFocus).
+    return initialized_ && !isSelected_.IsBound();
+}
+
+KeyReply InlineEditableText::OnKeyEvent(const KeyEvent& key) noexcept {
+    if (key.input.type == input::InputEventType::KeyDown) {
+        if (editing_ && key.input.key == input::Key::Escape) {
+            // 원래 글자로 되돌리고 알린다(UE OnCleared — 편집기는 되돌림을 꺼 두어 올려 보낸다).
+            CancelEditMode();
+            committed_.ExecuteIfBound(text_.View(), TextCommitReason::Cleared);
+            return KeyReply::Handled();
+        }
+
+        if (!editing_ && key.input.key == input::Key::F2) {
+            EnterEditingMode(key.user);
+            return KeyReply::Handled();
+        }
+    }
+
+    return Element::OnKeyEvent(key);
+}
+
+PointerReply InlineEditableText::OnPointerEvent(const PointerEvent& event) noexcept {
+    if (editing_ || event.source != PointerSource::Mouse ||
+        event.button != input::MouseButton::Left) {
+        return Element::OnPointerEvent(event);
+    }
+
+    if (event.type == PointerEventType::Move) {
+        // 끌기가 시작되면 예약을 취소한다(UE OnDragOver).
+        const Vec2 moved = event.position - pressPosition_;
+        if (timer_ &&
+            moved.x * moved.x + moved.y * moved.y > PointerDragThreshold * PointerDragThreshold) {
+            CancelDelayedEnter();
+        }
+
+        return Element::OnPointerEvent(event);
+    }
+
+    if (event.type != PointerEventType::Down) {
+        return Element::OnPointerEvent(event);
+    }
+
+    if (event.clickCount >= 2) {
+        // 두 번 누르기: 지연이 없을 때만 시작하고, 지연 예약은 취소한다(UE
+        // OnMouseButtonDoubleClick).
+        if (doubleSelectDelay_ > 0) {
+            CancelDelayedEnter();
+            return Element::OnPointerEvent(event);
+        }
+
+        if (!readOnly_ && (isSelected_.IsBound() ? IsSelectedNow() : HasFocus(event.userId))) {
+            EnterEditingMode(event.userId);
+        }
+
+        return PointerReply{.handled = true};
+    }
+
+    const Application* app = Application::Find(*this);
+    if (!delayedLeftClick_ || doubleSelectDelay_ <= 0 ||
+        (app && (app->IsControlDown(event.userId) || app->IsShiftDown(event.userId)))) {
+        return Element::OnPointerEvent(event);
+    }
+
+    if (isSelected_.IsBound()) {
+        // 누름 전에 이미 선택돼 있었으면 예약한다 — 자식이 먼저 받으므로 행 선택 전 상태다.
+        if (IsSelectedNow() && !readOnly_) {
+            StartDelayedEnter(event.userId, event.position);
+        }
+
+        // 처리하지 않아 행 선택·끌기가 이어진다.
+        return Element::OnPointerEvent(event);
+    }
+
+    if (HasFocus(event.userId) && !readOnly_) {
+        EnterEditingMode(event.userId);
+        return PointerReply{.handled = true};
+    }
+
+    return Element::OnPointerEvent(event);
+}
+
+Vec2 InlineEditableText::ComputeDesiredSize(float) const noexcept {
+    if (editing_) {
+        return box_ ? box_->GetDesiredSize() : Vec2{};
+    }
+
+    return label_ ? label_->GetDesiredSize() : Vec2{};
+}
+
+Result<void> InlineEditableText::Arrange(const Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!initialized_) {
+        return Result<void>::Success();
+    }
+
+    if (editing_) {
+        return box_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    }
+
+    // 레이블은 세로 가운데다(UE STextBlock이 행 높이 안에 VAlign Center로 놓인다).
+    const Vec2 label = label_->GetDesiredSize();
+    const float top = (geometry.size.y - label.y) * 0.5f;
+    return label_->ArrangeIfNeeded(
+        geometry.MakeChild({geometry.size.x, label.y}, {1, 0, 0, 1, 0, top}, {}, {}));
+}
+
+} // namespace rocks::ui
