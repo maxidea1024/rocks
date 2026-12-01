@@ -19,7 +19,8 @@ class Package;
 //   if (ReadStaticMeshLoadInfo(mesh, &package, info)) { ... }  // 다음에 World::With 안에서
 //   // ApplyLoadedMeshInfo로 넣는다.
 struct StaticMeshLoadInfo {
-    explicit StaticMeshLoadInfo(Allocator& allocator) noexcept : collisionElements(allocator) {
+    explicit StaticMeshLoadInfo(Allocator& allocator) noexcept
+        : collisionElements(allocator), defaultCollision(allocator) {
     }
 
     // 값을 비운다(할당기는 그대로).
@@ -30,6 +31,7 @@ struct StaticMeshLoadInfo {
         complexity = CollisionComplexity::Default;
         deferredConvexes = 0;
         deferredCylinders = 0;
+        defaultCollision.Reset();
     }
 
     // 메시 지역 공간의 확장 bounds다(UE GetBounds = ExtendedBounds — 원점·extent·반지름, cm).
@@ -47,6 +49,8 @@ struct StaticMeshLoadInfo {
     // CY2). 넣은 뒤 Warning을 남긴다.
     usize deferredConvexes = 0;
     usize deferredCylinders = 0;
+    // 메시 기본 충돌 값이다(PhysicsModule 7.1.28절 — useDefaultCollision 컴포넌트가 쓴다).
+    BodyCollisionDefaults defaultCollision;
 };
 
 // mesh에서 사본을 채운다(30.3절 — StaticMeshExtendedBounds와 슬롯 수, PhysicsModule 7.1.26·7.1.27절
