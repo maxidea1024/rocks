@@ -2,9 +2,9 @@
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Popups/ToolTip.h>
-#include <UiWidget/BorderWidget.generated.h>
-#include <UiWidget/TextLabelWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Layout/BorderWidget.generated.h>
+#include <UiWidget/Text/TextLabelWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {

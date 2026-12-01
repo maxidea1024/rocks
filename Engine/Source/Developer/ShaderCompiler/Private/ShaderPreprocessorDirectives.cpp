@@ -1,7 +1,7 @@
 #include "ShaderPreprocessorInternal.h"
 #include <ShaderCompiler/ShaderSourceCache.h>
 
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Platform/Memory.h>
 
 // 전처리 진행이다: 파일 읽기·include 폐포, 지시문, 조건 상태, 출력(#line). 규칙은 공개 헤더
@@ -191,7 +191,7 @@ private:
 struct SourceFile {
     StringView path;
     StringView text;
-    Sha256Digest sha256;
+    ContentHash sha256;
     bool once = false;
 };
 
@@ -369,7 +369,7 @@ private:
             file.sha256 = cached->sha256;
             file.text = cached->text;
         } else {
-            file.sha256 = Sha256::Hash(bytes.View());
+            file.sha256 = ContentHasher::Hash(bytes.View());
             if (const ShaderSourceStatus normalized =
                     NormalizeSource(bytes.View(), file.path, context_.persistent, file.text);
                 !normalized) {

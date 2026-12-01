@@ -1,7 +1,8 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Build/BuildFingerprint.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Guid.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -18,7 +19,7 @@
 //   writer.WriteGuid(typeId.value);
 //   writer.WriteDigest(sourceBulkSha256);
 //   auto settings = WriteReflected(writer, settingsTarget);   // NuggetReflected.h
-//   auto key = writer.Finish();                // Result<Sha256Digest>
+//   auto key = writer.Finish();                // Result<ContentHash>
 namespace rocks {
 
 // 기록 태그다(9.1절 결정 2 — 값은 고정된다, 바꾸면 키 형식 버전을 올린다).
@@ -81,7 +82,10 @@ public:
     void WriteF32(float value) noexcept;
     void WriteF64(double value) noexcept;
     void WriteGuid(Guid value) noexcept;
-    void WriteDigest(const Sha256Digest& value) noexcept;
+    void WriteDigest(const ContentHash& value) noexcept;
+    // 빌드 지문(build::ToolchainFingerprint — Docs/Design/ContentHash.ko.md CH9)이다. byte·추적
+    // 표기는 WriteDigest와 같다(Digest 표지 + 32 byte).
+    void WriteBuildFingerprint(const BuildFingerprint& value) noexcept;
     // u64 길이 + UTF-8. 유효하지 않은 UTF-8은 InvalidArgument 상태가 된다.
     void WriteString(StringView value) noexcept;
     void WriteBytes(Span<const uint8> value) noexcept;
@@ -114,14 +118,16 @@ public:
 
     // 키(SHA-256)를 돌려준다. 오류 상태면 그 오류, buffer 기록기면 InvalidArgument다. 한 번만
     // 부른다(다시 부르면 InvalidArgument).
-    Result<Sha256Digest> Finish() noexcept;
+    Result<ContentHash> Finish() noexcept;
 
 private:
+    // Digest 표지 + 32 byte와 추적 줄 "digest <16진수>"다(WriteDigest·WriteBuildFingerprint 공용).
+    void WriteDigestBytes(const uint8 (&bytes)[32]) noexcept;
     void Emit(Span<const uint8> bytes) noexcept;
     void Tag(NuggetKeyTag tag) noexcept;
     void Note(StringView text) noexcept;
 
-    Sha256 hasher_;
+    ContentHasher hasher_;
     Array<uint8>* buffer_ = nullptr;
     NuggetKeyTrace* trace_ = nullptr;
     ErrorCode error_ = ErrorCode::None;
@@ -157,7 +163,7 @@ ROCKS_ASSETNUGGET_API void WriteNuggetEncoder(NuggetKeyWriter& writer, StringVie
 // SCC 구성원이다(9.1절 결정 3): AssetId와 지역 입력 키(의존을 뺀 입력의 키).
 struct NuggetSccMember {
     AssetId asset{};
-    Sha256Digest localKey{};
+    ContentHash localKey{};
 };
 
 // SCC 밖 의존 튜플이다: 구성원 AssetId, 역할(UTF-8), 의존 AssetId, 그 의존의 구성원 key.
@@ -165,20 +171,20 @@ struct NuggetSccDependency {
     AssetId member{};
     StringView role{};
     AssetId dependency{};
-    Sha256Digest dependencyKey{};
+    ContentHash dependencyKey{};
 };
 
 // SCC key다(9절·9.1절 결정 3). 구성원·튜플을 정규 인코딩 byte 사전순으로 정렬한다(입력 순서와
 // 무관). 빈 구성원 목록·구성원 AssetId 중복·null AssetId·유효하지 않은 UTF-8 역할, 튜플의 구성원이
 // 구성원이 아님·의존이 구성원임(SCC 안 간선)은 InvalidArgument, 튜플의 완전 중복은 하나로 합친다.
 // 정렬 자리 할당 실패는 OutOfMemory다.
-ROCKS_ASSETNUGGET_API Result<Sha256Digest>
+ROCKS_ASSETNUGGET_API Result<ContentHash>
 NuggetSccKey(Allocator& allocator, Span<const NuggetSccMember> members,
              Span<const NuggetSccDependency> external) noexcept;
 
 // 구성원 key = SHA-256(태그, SCC key, AssetId)다(Merkle 입력·구성원 조회용 — Record는 SCC key로
 // 저장한다).
-ROCKS_ASSETNUGGET_API Sha256Digest NuggetMemberKey(const Sha256Digest& sccKey,
-                                                   AssetId asset) noexcept;
+ROCKS_ASSETNUGGET_API ContentHash NuggetMemberKey(const ContentHash& sccKey,
+                                                  AssetId asset) noexcept;
 
 } // namespace rocks

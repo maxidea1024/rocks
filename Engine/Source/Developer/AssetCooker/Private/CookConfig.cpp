@@ -75,10 +75,10 @@ Result<void> ApplyJsonFile(const CookConfigContext& context, StringView path,
 }
 
 template <class T>
-Result<Sha256Digest> HashReflected(const CookConfigContext& context, const T& value) noexcept {
+Result<ContentHash> HashReflected(const CookConfigContext& context, const T& value) noexcept {
     auto lease = context.types->AcquireValueType(GeneratedType<T>::Id(), TypeKind::Struct);
     if (!lease) {
-        return Result<Sha256Digest>::Failure(lease.Error());
+        return Result<ContentHash>::Failure(lease.Error());
     }
 
     NuggetKeyWriter writer;
@@ -86,7 +86,7 @@ Result<Sha256Digest> HashReflected(const CookConfigContext& context, const T& va
         AssignmentTarget::Value(*context.registry, context.access, lease.Value(),
                                 const_cast<T*>(&value), *context.allocator);
     if (auto written = WriteReflected(writer, target); !written) {
-        return Result<Sha256Digest>::Failure(written.Error());
+        return Result<ContentHash>::Failure(written.Error());
     }
 
     return writer.Finish();
@@ -276,13 +276,13 @@ Result<void> ReadCookSettings(const CookConfigContext& context, CookSettings& ou
     return Result<void>::Success();
 }
 
-Result<Sha256Digest> HashTargetProfile(const CookConfigContext& context,
-                                       const TargetProfile& profile) noexcept {
+Result<ContentHash> HashTargetProfile(const CookConfigContext& context,
+                                      const TargetProfile& profile) noexcept {
     return HashReflected(context, profile);
 }
 
-Result<Sha256Digest> HashCookSettings(const CookConfigContext& context,
-                                      const CookSettings& settings) noexcept {
+Result<ContentHash> HashCookSettings(const CookConfigContext& context,
+                                     const CookSettings& settings) noexcept {
     return HashReflected(context, settings);
 }
 
@@ -402,8 +402,8 @@ Result<void> ReadEngineContentSettings(const CookConfigContext& context, EngineC
     return Result<void>::Success();
 }
 
-Result<Sha256Digest> HashEngineContentSettings(const CookConfigContext& context,
-                                               const EngineContentSettings& settings) noexcept {
+Result<ContentHash> HashEngineContentSettings(const CookConfigContext& context,
+                                              const EngineContentSettings& settings) noexcept {
     return HashReflected(context, settings);
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
@@ -57,7 +57,7 @@ public:
 
 private:
     platform::FileLock lock_;
-    Sha256Digest root_{};
+    ContentHash root_{};
 };
 
 } // namespace rocks

@@ -2,6 +2,7 @@
 
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // Unreal 교환 임포트 순서 시험이다(Docs/Design/UnrealExchange 9.1·9.3절, 10.4절 13–15번):
 // fixture 순서(깊이·SCC·redirect·누락 경고·이름 바꿈), Build 순환, Hard 순환 허용, 누락 의존 분류와
@@ -40,9 +41,9 @@ bool HasDiagnostic(const ExchangeDiagnostics& diagnostics, AssetDiagnosticCode c
 }
 
 void AppendSuffix(StringView prefix, StringBuilderBase& out) noexcept {
-    const Sha256Digest digest = Sha256::Hash(
+    const ContentHash digest = ContentHasher::Hash(
         Span<const uint8>(reinterpret_cast<const uint8*>(prefix.Data()), prefix.ByteCount()));
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
     (void)out.TryAppendAscii('-');
     (void)out.TryAppend(StringView(hex, UnrealPathHashChars));

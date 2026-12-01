@@ -11,6 +11,7 @@
 #include <Platform/Memory.h>
 #include <Base/Compiler.h>
 #include <Platform/PlatformMath.h>
+#include <ContentHashing/ContentHasher.h>
 
 // SoundClip 필드·임포터·에디터 재생 PCM 시험이다(Docs/Design/AudioSystem 3.36.5절 —
 // AU4b·AU4c·AU4d).
@@ -56,7 +57,7 @@ float StoredFloat(Span<const uint8> bulk, usize index) noexcept {
 
 // 디코더 결과의 planar float byte다(손실 원본 bulk가 이것과 같아야 한다 — 디코드 SHA 고정값은
 // 디코더 시험이 이미 단언한다).
-Sha256Digest DecodedFloatDigest(SoundEnv& env, StringView path, Span<const uint8> bytes) noexcept {
+ContentHash DecodedFloatDigest(SoundEnv& env, StringView path, Span<const uint8> bytes) noexcept {
     audio::DecodedSourceAudio decoded(env.allocator);
     Result<void> result = Result<void>::Failure(ErrorCode::Unsupported);
     if (path.ByteCount() >= 4 && path.SliceBytes(path.ByteCount() - 4, 4) == StringView("flac")) {
@@ -67,7 +68,7 @@ Sha256Digest DecodedFloatDigest(SoundEnv& env, StringView path, Span<const uint8
     }
 
     CHECK(result);
-    Sha256 hasher;
+    ContentHasher hasher;
     for (uint32 channel = 0; channel < decoded.ChannelCount(); ++channel) {
         hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(decoded.Channel(channel)),
                                         static_cast<usize>(decoded.FrameCount()) * sizeof(float)));
@@ -596,10 +597,10 @@ TEST(SoundClipImport_LossySourcesMatchDecoderReference) {
     CHECK(mp3.context.Imported()->frameCount == reference::Mp3MonoLameFrames);
 #if ROCKS_ARCH_X64
     // 손실 원본 bulk(Float32 planar LE)의 SHA가 디코더 고정 SHA와 같다(디코드 SHA 고정값 기준).
-    const auto hex = [](ImportRun& run, char (&out)[Sha256Digest::HexBytes + 1]) {
+    const auto hex = [](ImportRun& run, char (&out)[ContentHash::HexBytes + 1]) {
         run.context.Imported()->source.bulk.sha256.ToHex(out);
     };
-    char digest[Sha256Digest::HexBytes + 1];
+    char digest[ContentHash::HexBytes + 1];
     hex(vorbis, digest);
     CHECK(StringView(digest) == StringView(reference::VorbisStereoDigestX64));
     hex(opus, digest);

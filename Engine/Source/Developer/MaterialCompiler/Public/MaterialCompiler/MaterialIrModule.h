@@ -2,7 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -22,7 +22,7 @@
 //   const IrResult results[] = {{IrEntry::Opacity, "Opacity", opacity}};
 //   IrModule module(allocator);
 //   if (auto built = BuildIrModule(builder, results, module); !built) { ... }
-//   const Sha256Digest hash = module.Hash();
+//   const ContentHash hash = module.Hash();
 namespace rocks::material {
 
 // 진입점이다(7.3절 함수 표 순서).
@@ -73,7 +73,7 @@ public:
     }
 
     // 최적화를 마친 IR의 SHA-256이다(6.5절 IR hash — 값과 결과를 고정 형식으로 쓴 바이트).
-    Sha256Digest Hash() const noexcept {
+    ContentHash Hash() const noexcept {
         return hash_;
     }
 
@@ -182,7 +182,7 @@ public:
         origins_.Clear();
         defines_.Clear();
         customs_.Clear();
-        hash_ = Sha256Digest{};
+        hash_ = ContentHash{};
         shadingModels_ = 0;
         for (MaterialContextFeatureMask& features : entryFeatures_) {
             features = NoMaterialContextFeatures;
@@ -204,7 +204,7 @@ private:
     Array<IrParameterOrigin> origins_;
     Array<IrDefine> defines_;
     IrCustomTable customs_;
-    Sha256Digest hash_{};
+    ContentHash hash_{};
     uint32 shadingModels_ = 0;
     MaterialContextFeatureMask entryFeatures_[IrEntryCount] = {};
     MaterialCapabilityTier requiredTier_ = MaterialCapabilityTier::Mobile;

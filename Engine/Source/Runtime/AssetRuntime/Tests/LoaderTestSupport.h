@@ -5,6 +5,7 @@
 #include <AssetRuntime/AssetLoader.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 로더 시험 도구다(Docs/Design/AssetSystem 11.6절): 쿠킹 패키지 장면(A1a writer로 쓴 패키지와
 // 그 결과로 만든 매니페스트), 완료를 명시 gate로 내보내는 IO, 손으로 돌리는 worker, 단계마다 정해진
@@ -22,7 +23,7 @@ inline bool FillLoaderEntry(Allocator& allocator, CookedManifestEntry& entry,
     entry.asset = read.Value().header.assetId;
     entry.type = read.Value().exports[0].type;
     entry.packageBytes = file.Size();
-    entry.packageSha256 = Sha256::Hash(file.View());
+    entry.packageSha256 = ContentHasher::Hash(file.View());
     entry.cookKey = ManifestDigestOf(static_cast<uint8>(id));
     entry.bulkRawBytes = 0;
     for (const PackageBulkEntry& bulk : read.Value().bulkEntries) {
@@ -60,7 +61,7 @@ inline bool FillLoaderEntry(Allocator& allocator, CookedManifestEntry& entry,
 
 // root + "/" + 쿠킹 패키지 경로를 out에 쓴다.
 inline bool LoaderPackagePath(StringBuilderBase& out, StringView root, uint64 id,
-                              const Sha256Digest& sha) noexcept {
+                              const ContentHash& sha) noexcept {
     return out.TryAppend(root).IsOk() && out.TryAppendAscii('/').IsOk() &&
            AppendCookedPackagePath(out, FixedId(id), sha).IsOk();
 }
@@ -244,7 +245,7 @@ public:
             String streamedPath(env_.allocator);
             if (!streamed.IsEmpty()) {
                 added.Value()->sidecarBytes = streamed.Size();
-                added.Value()->sidecarSha256 = Sha256::Hash(streamed.View());
+                added.Value()->sidecarSha256 = ContentHasher::Hash(streamed.View());
                 StringBuilder<128> path(env_.allocator);
                 if (!path.TryAppend(root) || !path.TryAppendAscii('/') ||
                     !AppendCookedSidecarPath(path, FixedId(node.id),
@@ -264,7 +265,7 @@ public:
             String optionalPath(env_.allocator);
             if (!optionalBytes.IsEmpty()) {
                 added.Value()->optionalSidecarBytes = optionalBytes.Size();
-                added.Value()->optionalSidecarSha256 = Sha256::Hash(optionalBytes.View());
+                added.Value()->optionalSidecarSha256 = ContentHasher::Hash(optionalBytes.View());
                 StringBuilder<128> path(env_.allocator);
                 if (!path.TryAppend(root) || !path.TryAppendAscii('/') ||
                     !AppendCookedOptionalSidecarPath(path, FixedId(node.id),
@@ -857,7 +858,7 @@ struct LoaderRig {
     bool Republish(uint64 id) noexcept {
         Array<uint8>& file = scene.FileOf(id);
         CookedManifestEntry& entry = scene.EntryOf(id);
-        entry.packageSha256 = Sha256::Hash(file.View());
+        entry.packageSha256 = ContentHasher::Hash(file.View());
         StringBuilder<128> path(env.allocator);
         return LoaderPackagePath(path, scene.root, id, entry.packageSha256) &&
                io.Add(path.View(), file.View());

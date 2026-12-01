@@ -85,7 +85,7 @@ struct PackageStoredBulk {
     BulkCodec codec = BulkCodec::None;
     uint32 crc32 = 0;
     uint64 rawBytes = 0;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     Span<const uint8> stored{};
 };
 
@@ -149,7 +149,7 @@ struct PackageWriteOptions {
     EngineVersion engineVersion{};
     // 쿠킹 패키지 Summary 값이다(프로파일 id 1–4096 byte, 프로파일 출력 설정 SHA-256, 쿠커 버전).
     StringView profileId{};
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     uint32 cookerVersion = 0;
     // 커스텀 버전 표다(id 오름차순·중복 없음이 아니면 InvalidArgument).
     Span<const PackageCustomVersion> customVersions{};
@@ -196,10 +196,10 @@ struct PackageWriteResult {
     Array<BulkRemapEntry> bulkRemap;
     // 쓴 sidecar 파일의 크기·SHA-256이다(Sidecar bulk가 없으면 0 — 매니페스트 sidecar 칸).
     uint64 sidecarBytes = 0;
-    Sha256Digest sidecarSha256{};
+    ContentHash sidecarSha256{};
     // 쓴 선택 sidecar 파일의 크기·SHA-256이다(Optional bulk가 없으면 0 — AS 21.1 4).
     uint64 optionalSidecarBytes = 0;
-    Sha256Digest optionalSidecarSha256{};
+    ContentHash optionalSidecarSha256{};
 };
 
 // package(패키지 정책 Registry의 Package)와 소속 객체를 패키지 포맷 v1로 sink에

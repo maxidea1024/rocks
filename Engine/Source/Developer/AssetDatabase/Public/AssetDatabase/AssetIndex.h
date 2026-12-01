@@ -106,7 +106,7 @@ struct AssetIndexEntry {
     bool readOnly = false;
     // 파일 전체 SHA-256과 그것을 계산할 때의 크기·수정 시각이다(ContentHash가 지연 계산 —
     // 10.2절 A4b, 색인 캐시가 보존한다).
-    Sha256Digest contentHash{};
+    ContentHash contentHash{};
     uint64 contentHashBytes = 0;
     int64 contentHashTicks = 0;
     bool hasContentHash = false;
@@ -348,9 +348,9 @@ public:
     // 할당 실패. 색인 소유 스레드 전용이다.
     //
     // 사용 예:
-    //   auto hash = index.ContentHash(files, asset);
+    //   auto hash = index.ContentDigest(files, asset);
     //   if (hash) { writer.WriteDigest(hash.Value()); }
-    Result<Sha256Digest> ContentHash(platform::FileSystem& files, AssetId id) noexcept;
+    Result<ContentHash> ContentDigest(platform::FileSystem& files, AssetId id) noexcept;
 
     // directory(마운트 "/Game"·"/Engine" 또는 논리 경로) 아래 항목을 out에 붙인다(경로 키 순).
     // 빈 directory는 모든 마운트다(4.7절 4). recursive가 거짓이면 바로 아래만이다(빈 directory는

@@ -9,6 +9,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/Unicode.h>
 #include <Platform/File.h>
+#include <ContentHashing/ContentHasher.h>
 
 namespace rocks {
 
@@ -412,7 +413,7 @@ Result<void> AssetSourceRoots::Resolve(StringView root, StringView relative,
 }
 
 Result<void> ReadImportSource(platform::FileSystem& files, StringView path, Array<uint8>& bytes,
-                              Sha256Digest& digest, uint64 limit,
+                              ContentHash& digest, uint64 limit,
                               AssetDiagnostic* failure) noexcept {
     bool existed = false;
     bool tooLarge = false;
@@ -430,12 +431,12 @@ Result<void> ReadImportSource(platform::FileSystem& files, StringView path, Arra
         return FailSource<void>(failure, ErrorCode::CapacityExceeded);
     }
 
-    digest = Sha256::Hash(bytes.View());
+    digest = ContentHasher::Hash(bytes.View());
     return Result<void>::Success();
 }
 
 AssetDiagnosticCode CheckImportSource(platform::FileSystem& files, StringView path, uint64 bytes,
-                                      const Sha256Digest& digest, Span<uint8> buffer,
+                                      const ContentHash& digest, Span<uint8> buffer,
                                       ErrorCode& error) noexcept {
     error = ErrorCode::None;
     if (buffer.IsEmpty()) {
@@ -466,7 +467,7 @@ AssetDiagnosticCode CheckImportSource(platform::FileSystem& files, StringView pa
     }
 
     // 크기를 잰 뒤 줄었으면 EndOfFile — 쓰는 중인 파일이라 IO 오류로 보고한다(ReadWhole과 같다).
-    Sha256 hasher;
+    ContentHasher hasher;
     uint64 remaining = bytes;
     while (remaining != 0) {
         const usize chunk =

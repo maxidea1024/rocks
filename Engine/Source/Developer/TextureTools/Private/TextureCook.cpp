@@ -8,7 +8,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Text/NamePool.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 #include <GraphicsTypes/GraphicsPlatform.h>
@@ -157,13 +157,13 @@ void CookSamplerAddress(const Texture& texture, TextureDimension dimension,
 }
 
 // 너겟 지역 키다(12.14절 5번 — 머리, TypeId, 빌드 버전, 원본 정체성, 유효 설정, 압축 기록 칸).
-Result<Sha256Digest> CookLocalKey(const CookContext& context, TypeId type,
-                                  const CookTextureFacts& facts,
-                                  const TextureBuildSettings& settings) noexcept {
+Result<ContentHash> CookLocalKey(const CookContext& context, TypeId type,
+                                 const CookTextureFacts& facts,
+                                 const TextureBuildSettings& settings) noexcept {
     auto lease = context.registry->Types().AcquireValueType(
         GeneratedType<TextureBuildSettings>::Id(), TypeKind::Struct);
     if (!lease) {
-        return Result<Sha256Digest>::Failure(lease.Error());
+        return Result<ContentHash>::Failure(lease.Error());
     }
 
     NuggetKeyWriter writer;
@@ -247,7 +247,7 @@ Result<Sha256Digest> CookLocalKey(const CookContext& context, TypeId type,
     const AssignmentTarget target = AssignmentTarget::Value(
         *context.registry, context.access, lease.Value(), &keyed, *context.allocator);
     if (auto written = WriteReflected(writer, target); !written) {
-        return Result<Sha256Digest>::Failure(written.Error());
+        return Result<ContentHash>::Failure(written.Error());
     }
 
     for (const bool alpha : {false, true}) {
@@ -901,7 +901,7 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
 
     // 5–6. 너겟 조회.
     NuggetCache* nuggets = context.nuggets;
-    Sha256Digest sccKey{};
+    ContentHash sccKey{};
     NuggetCacheGetResult got(allocator);
     Array<TextureCookMip> hitMips(allocator);
     bool hit = false;

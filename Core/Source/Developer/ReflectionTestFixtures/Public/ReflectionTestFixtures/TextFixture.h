@@ -3,7 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Containers/OrderedSet.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
@@ -88,7 +88,7 @@ struct TextHolder final : Object {
     ROCKS_PROPERTY() double precise = 0;
     ROCKS_PROPERTY() Guid id {};
     ROCKS_PROPERTY() AssetId asset;
-    ROCKS_PROPERTY() Sha256Digest digest {};
+    ROCKS_PROPERTY() ContentHash digest {};
     ROCKS_PROPERTY() String label;
     ROCKS_PROPERTY() Name tag;
     ROCKS_PROPERTY() TextQuality quality = TextQuality::Low;

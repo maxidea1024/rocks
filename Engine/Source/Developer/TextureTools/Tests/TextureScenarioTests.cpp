@@ -30,6 +30,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 텍스처 시나리오다(Docs/Design/AssetSystem 12.15절 A5k — 14절 1·2·10·11·13·21·24번의 텍스처 경로):
 // 제품 부품(AssetService·TextureTools 임포터·타입 hook·AssetCooker
@@ -343,17 +344,17 @@ struct ScenarioScene {
         request.processors = &processors;
         request.profile = &profile;
         request.profileSettings =
-            Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("W"), 1));
+            ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("W"), 1));
         request.settings = &settings;
         request.cookSettings =
-            Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("S"), 1));
+            ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("S"), 1));
         request.engineContent = &engineContent;
         request.cookedBy = asset_test::TestEngineVersion;
         return request;
     }
 
     // 쿠킹 패키지 하나를 쿠킹 Registry에 로드하고 대표 텍스처를 준다(null이면 실패).
-    const Texture* Load(AssetId asset, const Sha256Digest& sha256) noexcept {
+    const Texture* Load(AssetId asset, const ContentHash& sha256) noexcept {
         StringBuilder<256> path(allocator);
         if (!path.TryAppend(CookedRoot) || !path.TryAppend("/") ||
             !AppendCookedPackagePath(path, asset, sha256)) {

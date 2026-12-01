@@ -563,8 +563,8 @@ TEST(ShaderWorkerChannel_CompilesRemainingFormats) {
         if (tool.name.View() == StringView(MetalToolName)) {
             metalFound = tool.found;
             CHECK(!tool.found ||
-                  (!tool.version.IsEmpty() && !(tool.executables[0] == Sha256Digest{}) &&
-                   !(tool.executables[1] == Sha256Digest{})));
+                  (!tool.version.IsEmpty() && !(tool.executables[0] == ContentHash{}) &&
+                   !(tool.executables[1] == ContentHash{})));
         }
     }
 

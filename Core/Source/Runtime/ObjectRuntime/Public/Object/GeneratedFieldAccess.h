@@ -258,7 +258,7 @@ constexpr ValueKind ScalarValueKind() noexcept {
         return ValueKind::ClassReference;
     } else if constexpr (IsSameV<T, AssetId>) {
         return ValueKind::AssetId;
-    } else if constexpr (IsSameV<T, Sha256Digest>) {
+    } else if constexpr (IsSameV<T, ContentHash>) {
         return ValueKind::Digest256;
     } else if constexpr (SoftReferenceField<T>::Supported) {
         return ValueKind::SoftObjectReference;

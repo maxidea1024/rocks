@@ -1,6 +1,7 @@
 #include "NodeGraphTestSupport.h"
 
 #include <stdio.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 의미 바이트·semantic hash 시험이다(Docs/Design/NodeGraph 8.4절, 13절 GT9 바이트 부분):
 // 결정성, 재경유 접기 (사슬·원천 없는 재경유·순번 출력 핀을 거친 순번), 배치·표시 대소문자와
@@ -69,7 +70,7 @@ TEST(NodeGraph_SemanticDeterministicAndHash) {
     CHECK(SameBytes(bytes, Bytes(env, second.document)));
     auto hash = ComputeSemanticHash(first.document, env.registry, env.allocator);
     REQUIRE(hash);
-    CHECK(hash.Value() == Sha256::Hash(bytes.View()));
+    CHECK(hash.Value() == ContentHasher::Hash(bytes.View()));
 
     // 머리: "RNGS", 형식 번호 1(little-endian u32).
     REQUIRE(bytes.Size() > 8);
@@ -96,7 +97,7 @@ TEST(NodeGraph_SemanticGoldenHash) {
     REQUIRE(sample.ok);
     auto hash = ComputeSemanticHash(sample.document, env.registry, env.allocator);
     REQUIRE(hash);
-    char hex[Sha256Digest::HexBytes + 1] = {};
+    char hex[ContentHash::HexBytes + 1] = {};
     hash.Value().ToHex(hex);
     const bool matches = StringView(hex) == StringView(NodeGraphSampleGoldenHash);
     if (!matches) {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
@@ -168,7 +168,7 @@ struct AssetFields final : Object {
     }
 
     ROCKS_PROPERTY() AssetId source;
-    ROCKS_PROPERTY() Sha256Digest hash;
+    ROCKS_PROPERTY() ContentHash hash;
     ROCKS_PROPERTY(Required) SoftObjectRef<Node> icon;
     ROCKS_PROPERTY() SoftObjectRef<> anyAsset;
 };

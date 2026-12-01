@@ -274,7 +274,7 @@ TEST(ShaderLibraryCook_WritesSymbolFilesOutsideTheLibrary) {
     ShaderCompileJobResult direct(TestAllocator());
     REQUIRE(manager.CompileNow(job, direct));
     REQUIRE(direct.status == ShaderCompileStatus::Success);
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     direct.key.ToHex(hex);
     char file[ManagerPathBytes];
     snprintf(file, sizeof(file), "%s/VULKAN_SM5/%s.spv", symbols, hex);

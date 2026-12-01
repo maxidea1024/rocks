@@ -7,7 +7,7 @@
 #include <Compression/CompressionDictionary.h>
 #include <Compression/CompressionStream.h>
 #include <Core/Hash/Crc32.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <TestSupport/NFailAllocator.h>
@@ -56,7 +56,7 @@ TEST(CompressionDictionary_CreateContracts) {
         CHECK(formatted.IsValid());
         CHECK(formatted.Id() == DictionaryIdA);
         CHECK(formatted.Size() == sizeof(FormattedDictionaryA));
-        CHECK(formatted.Digest() == Sha256::Hash(DictionaryA()));
+        CHECK(formatted.Digest() == ContentHasher::Hash(DictionaryA()));
         CHECK(formatted.Settings().Format() == CompressionFormat::Zstd);
         CHECK(formatted.Settings().Level() == 7);
         CHECK(formatted.MemoryBytes() > formatted.Size());

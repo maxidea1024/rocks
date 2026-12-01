@@ -1,8 +1,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/RadialSlider.h>
-#include <UiWidget/RadialSliderWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Controls/RadialSliderWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

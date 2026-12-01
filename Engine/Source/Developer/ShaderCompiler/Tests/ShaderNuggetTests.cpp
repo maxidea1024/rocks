@@ -42,9 +42,9 @@ bool SameBytes(const Array<uint8>& bytes, std::initializer_list<uint8> values) n
     return true;
 }
 
-Sha256Digest KeyOf(uint8 seed) noexcept {
-    Sha256Digest key;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash KeyOf(uint8 seed) noexcept {
+    ContentHash key;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         key.bytes[index] = static_cast<uint8>(seed ^ index);
     }
 

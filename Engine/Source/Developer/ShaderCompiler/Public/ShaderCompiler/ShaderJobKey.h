@@ -3,7 +3,7 @@
 #include <AssetNugget/NuggetKey.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Guid.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -38,10 +38,10 @@
 //   input.format = &format;                     // 형식 정의 snapshot
 //   input.stage = ShaderStagePixel;
 //   input.entry = "PSMain";
-//   input.preprocessedSha256 = Sha256::Hash(...preprocessed text bytes...);
+//   input.preprocessedSha256 = ContentHasher::Hash(...preprocessed text bytes...);
 //   input.options = &options;
 //   input.reflection = {&registry, access, &types, &allocator};
-//   auto key = BuildShaderJobKey(input);        // Result<Sha256Digest>
+//   auto key = BuildShaderJobKey(input);        // Result<ContentHash>
 //
 // 스레드: 재진입 가능하다. 리플렉션 문맥(registry·types)의 스레드 계약을 따른다.
 namespace rocks {
@@ -70,7 +70,7 @@ struct ShaderSystemToolFingerprint {
     // `metal -v`의 버전 줄과 `Target:` 줄(경로가 든 줄은 뺀다)이다.
     StringView version;
     // xcrun --find로 고정한 metal·metallib 실행 파일의 SHA-256이다.
-    Sha256Digest executables[ShaderSystemToolExecutables] = {};
+    ContentHash executables[ShaderSystemToolExecutables] = {};
 };
 
 // 옵션을 리플렉션으로 기록할 문맥이다. types에는 RegisterShaderCompilerTypes가 등록되어 있어야
@@ -96,11 +96,11 @@ struct ShaderJobKeyInput {
     // 셰이더 타입 요구 기능(ShaderFeatureBits)이다.
     uint32 requiredFeatures = 0;
     // PreprocessShader 결과 text byte의 SHA-256이다.
-    Sha256Digest preprocessedSha256{};
+    ContentHash preprocessedSha256{};
     const ShaderCompileOptions* options = nullptr;
     ShaderKeyReflection reflection{};
     // 파라미터 레이아웃 서명(정규 인코딩 byte SHA-256)이다. 레이아웃이 없는 job은 null(WriteNone).
-    const Sha256Digest* layoutSignature = nullptr;
+    const ContentHash* layoutSignature = nullptr;
 };
 
 // 키 2–7행을 writer에 쓴다(공통 머리 뒤). 시험이 공통 머리를 고정값으로 쓰는 기록 경로에도 쓴다.
@@ -113,7 +113,7 @@ WriteShaderJobKeyBody(NuggetKeyWriter& writer, const ShaderJobKeyInput& input) n
 
 // 키(공통 머리 + 2–7행의 SHA-256)다. trace가 있으면 기록 줄을 받는다(미적중 원인 추적·golden).
 // 오류는 WriteShaderJobKeyBody와 같다.
-ROCKS_SHADERCOMPILER_API Result<Sha256Digest>
+ROCKS_SHADERCOMPILER_API Result<ContentHash>
 BuildShaderJobKey(const ShaderJobKeyInput& input, NuggetKeyTrace* trace = nullptr) noexcept;
 
 } // namespace rocks::shader

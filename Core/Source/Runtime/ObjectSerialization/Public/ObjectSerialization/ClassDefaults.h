@@ -105,7 +105,7 @@ AcquireSubobjectDefaults(const TypeLease& lease, Allocator& scratch,
 //   auto status = ClassifyClassDefaults(lease, allocator);
 //   if (!status) { return status.Error(); }
 //   if (status.Value().availability == ClassDefaultsAvailability::Present) {
-//       const Sha256Digest digest =
+//       const ContentHash digest =
 //           status.Value().defaults->Fingerprint(ClassDefaultsConfiguration::Cooked);
 //   }
 [[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<ClassDefaultsStatus>

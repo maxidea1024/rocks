@@ -822,6 +822,7 @@ void AudioMixer::ProcessBuses() noexcept {
 
             bus.silentFrames += frames;
             disabled += hasEffects ? 1u : 0u;
+            PublishBusMeter(slot, bus, nullptr);
             PublishBusTail(slot, plan, bus);
             continue;
         }
@@ -859,6 +860,7 @@ void AudioMixer::ProcessBuses() noexcept {
         }
 
         bus.silentFrames = !received && IsBusOutputSilent(input) ? bus.silentFrames + frames : 0;
+        PublishBusMeter(slot, bus, &input);
         PublishBusTail(slot, plan, bus);
         if (slot != MasterBusIndex) {
             const uint32 parent = plan.parent[slot];

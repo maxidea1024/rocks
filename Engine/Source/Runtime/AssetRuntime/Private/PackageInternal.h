@@ -88,7 +88,7 @@ MergeDependencyUses(Allocator& scratch, Span<const DependencyUse> uses, AssetId 
 // 빈 BulkDataRef(bulkId 0)는 rawBytes 0·SHA-256 0이어야 한다(AS 5.7절 14 — writer는 저장을,
 // 로드는 Objects 손상으로 거부한다).
 // 호출자는 빈 ref(bulkId 0)에만 부른다.
-inline bool IsMalformedEmptyBulkRef(uint64 rawBytes, const Sha256Digest& sha256) noexcept {
+inline bool IsMalformedEmptyBulkRef(uint64 rawBytes, const ContentHash& sha256) noexcept {
     if (rawBytes != 0) {
         return true;
     }

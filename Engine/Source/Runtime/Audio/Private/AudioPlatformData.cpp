@@ -3,7 +3,7 @@
 #include <Base/Endian.h>
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Platform/Memory.h>
 
 namespace rocks::audio {
@@ -319,7 +319,7 @@ Result<void> VerifyAudioChunk(const AudioChunkEntry& chunk, Span<const uint8> pa
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    const Sha256Digest digest = Sha256::Hash(payload);
+    const ContentHash digest = ContentHasher::Hash(payload);
     for (usize index = 0; index < AudioChunkHashBytes; ++index) {
         if (digest.bytes[index] != chunk.sha256[index]) {
             return Result<void>::Failure(ErrorCode::CorruptData);

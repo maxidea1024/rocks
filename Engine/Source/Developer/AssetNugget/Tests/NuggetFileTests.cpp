@@ -5,6 +5,7 @@
 #include <Serialization/Record.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // `.rnug` v2 파일 시험이다(Docs/Design/AssetSystem 9.1절 결정 6): 쓰기 계획·붙이기·열기
 // 왕복(작은 값·1 MiB 이상 값의 조각 해시 표·Rcbk 값), 머리·Record byte 변조 위치마다 거부, 값·표
@@ -15,9 +16,9 @@ namespace nugget_file_tests_file {
 
 namespace {
 
-Sha256Digest Digest(uint8 seed) noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Digest(uint8 seed) noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index);
     }
 
@@ -39,7 +40,7 @@ NuggetStoredValue IdentityValue(uint32 id, Span<const uint8> raw) noexcept {
     NuggetStoredValue value;
     value.id = id;
     value.rawSize = raw.Size();
-    value.rawHash = Sha256::Hash(raw);
+    value.rawHash = ContentHasher::Hash(raw);
     value.stored = raw;
     return value;
 }
@@ -58,9 +59,9 @@ NuggetStoredValue RcbkValue(Allocator& allocator, uint32 id, Span<const uint8> r
     value.id = id;
     value.encoding = NuggetEncoding::Rcbk;
     value.rawSize = raw.Size();
-    value.rawHash = Sha256::Hash(raw);
+    value.rawHash = ContentHasher::Hash(raw);
     value.indexLength = reader.Value().IndexBytes();
-    value.indexHash = Sha256::Hash(stored.View().Slice(0, reader.Value().IndexBytes()));
+    value.indexHash = ContentHasher::Hash(stored.View().Slice(0, reader.Value().IndexBytes()));
     value.stored = stored.View();
     return value;
 }
@@ -122,9 +123,9 @@ TEST(NuggetFile_RoundTrip) {
     CHECK(file[0] == 'R' && file[1] == 'N' && file[2] == 'U' && file[3] == 'G' &&
           LoadLittleEndian<uint32>(file.Data() + 4) == NuggetFileVersion &&
           LoadLittleEndian<uint64>(file.Data() + 8) == built.recordBytes);
-    const Sha256Digest recordHash =
-        Sha256::Hash(file.Slice(NuggetFileHeadBytes, built.recordBytes));
-    CHECK(Same(file.Slice(16, Sha256Digest::Bytes), recordHash.bytes));
+    const ContentHash recordHash =
+        ContentHasher::Hash(file.Slice(NuggetFileHeadBytes, built.recordBytes));
+    CHECK(Same(file.Slice(16, ContentHash::Bytes), recordHash.bytes));
 
     NuggetMemoryReader reader(file);
     auto view = OpenNuggetFile(allocator, reader);
@@ -134,9 +135,9 @@ TEST(NuggetFile_RoundTrip) {
     CHECK(record.bucket.View() == NuggetBucketTexture && record.key == Digest(1) &&
           record.inputs.Size() == 1 && record.meta.Size() == 2);
     CHECK(view.Value().digest == NuggetRecordDigest(record));
-    CHECK(record.values[0].chunkTableHash == Sha256Digest{} &&
-          !(record.values[1].chunkTableHash == Sha256Digest{}) &&
-          view.Value().tables[1].Size() == 2 * Sha256Digest::Bytes &&
+    CHECK(record.values[0].chunkTableHash == ContentHash{} &&
+          !(record.values[1].chunkTableHash == ContentHash{}) &&
+          view.Value().tables[1].Size() == 2 * ContentHash::Bytes &&
           view.Value().tables[0].IsEmpty());
     const Span<const uint8> raws[] = {built.small.View(), built.large.View(),
                                       built.packedRaw.View()};
@@ -212,7 +213,7 @@ TEST(NuggetFile_ValueTableAndSizeTampering) {
     }
 
     // 조각 해시 표(파일 끝 64 byte).
-    const usize tableAt = built.file.Size() - 2 * Sha256Digest::Bytes;
+    const usize tableAt = built.file.Size() - 2 * ContentHash::Bytes;
     for (usize at = tableAt; at < built.file.Size(); at += 13) {
         Array<uint8> copy(allocator);
         REQUIRE(copy.TryAppend(built.file.View()));
@@ -286,7 +287,7 @@ TEST(NuggetFile_DecodeChecks) {
     NuggetValueRow shorterIndex = rcbk;
     shorterIndex.indexLength = rcbk.indexLength - 8;
     shorterIndex.indexHash =
-        Sha256::Hash(packed.Slice(0, static_cast<usize>(shorterIndex.indexLength)));
+        ContentHasher::Hash(packed.Slice(0, static_cast<usize>(shorterIndex.indexLength)));
     CHECK(DecodeNuggetValue(allocator, shorterIndex, packed, out).Error() ==
           ErrorCode::CorruptData);
     NuggetValueRow wrongRaw = rcbk;
@@ -307,7 +308,7 @@ TEST(NuggetFile_DecodeChecks) {
     badHeader[0] ^= 0xff;
     NuggetValueRow headerRow = rcbk;
     headerRow.indexHash =
-        Sha256::Hash(badHeader.View().Slice(0, static_cast<usize>(rcbk.indexLength)));
+        ContentHasher::Hash(badHeader.View().Slice(0, static_cast<usize>(rcbk.indexLength)));
     CHECK(DecodeNuggetValue(allocator, headerRow, badHeader.View(), out).Error() ==
           ErrorCode::CorruptData);
     CHECK(out.Size() == 1);
@@ -541,7 +542,7 @@ TEST(NuggetFile_ReadErrorsAndHashedGarbage) {
         RecordBuilder newer(allocator, NuggetRecordSchema, NuggetRecordSchemaVersion + 1);
         auto newerBytes = newer.Build();
         REQUIRE(newerBytes);
-        const Sha256Digest newerHash = Sha256::Hash(newerBytes.Value().View());
+        const ContentHash newerHash = ContentHasher::Hash(newerBytes.Value().View());
         Array<uint8> newerFile(allocator);
         REQUIRE(newerFile.TryAppend(built.file.View().Slice(0, 8)));
         uint8 newerSize[8];
@@ -554,7 +555,7 @@ TEST(NuggetFile_ReadErrorsAndHashedGarbage) {
 
     // 머리의 SHA-256은 맞지만 Record가 아닌 byte.
     const uint8 garbage[] = {9, 9, 9, 9};
-    const Sha256Digest hash = Sha256::Hash(garbage);
+    const ContentHash hash = ContentHasher::Hash(garbage);
     Array<uint8> file(allocator);
     REQUIRE(file.TryAppend(built.file.View().Slice(0, 8)));
     uint8 size[8];

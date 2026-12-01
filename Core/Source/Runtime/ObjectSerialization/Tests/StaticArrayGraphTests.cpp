@@ -56,9 +56,9 @@ struct Fixture {
     ModuleRegistration registration;
 };
 
-Sha256Digest Digest(uint8 first) noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Digest(uint8 first) noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(first + index);
     }
 
@@ -163,7 +163,7 @@ bool CheckFilled(ObjectRegistry& objects, NamePool& names, ObjectHandle self,
            value.assets[0] == AssetId{Guid{5, 6}} && value.assets[1] == AssetId{} &&
            value.softs[0].asset == AssetId{Guid{7, 7}} &&
            value.softs[0].objectPath.View() == "Mesh.A" && value.softs[1].IsNull() &&
-           value.digests[0] == Sha256Digest{} && value.digests[1] == Digest(3) &&
+           value.digests[0] == ContentHash{} && value.digests[1] == Digest(3) &&
            objects.Resolve<FixedOwner>(access, first).IsOk() &&
            objects.Resolve<FixedOwner>(access, second).IsOk();
 }

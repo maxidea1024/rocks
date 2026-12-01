@@ -1,7 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/ButtonWidget.generated.h>
-#include <UiWidget/ListViewWidget.generated.h>
+#include <UiWidget/Controls/ButtonWidget.generated.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {

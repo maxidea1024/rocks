@@ -129,8 +129,7 @@ CollisionEnabled LayerCollisionEnabled(JPH::ObjectLayer layer) noexcept {
 // 접촉한 하위 형상의 부분 번호다(표지가 없으면 루트 0).
 uint32 ContactPart(const JPH::Body& body, const JPH::SubShapeID& subShape) noexcept {
     ElementTag tag;
-    return UnpackElementUserData(body.GetShape()->GetSubShapeUserData(subShape), tag) ? tag.part
-                                                                                      : 0;
+    return UnpackElementUserData(ElementUserDataAt(*body.GetShape(), subShape), tag) ? tag.part : 0;
 }
 
 // 접촉 정렬 순서다(7.1.12절): 칸 번호가 작은 쪽·큰 쪽, 하위 형상 ID 둘, 깊이, 접촉점 좌표, 법선,
@@ -197,10 +196,11 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
       temp_(settings.tempAllocatorBytes),
       jobs_(scheduler, JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers), activations_(allocator),
       contacts_(*this, allocator), slots_(allocator), freeSlots_(allocator),
-      pendingResults_(allocator), kinematicTargets_(allocator), kinematicMoving_(allocator),
-      wakeEventBodies_(allocator), wakeEvents_(allocator), transitionData_(allocator),
-      transitionAwake_(allocator), pendingImpulses_(allocator), frameForces_(allocator),
-      slept_(allocator), moved_(allocator), contactHits_(allocator), takenContactHits_(allocator),
+      sharedShapes_(allocator), pendingResults_(allocator), kinematicTargets_(allocator),
+      kinematicMoving_(allocator), wakeEventBodies_(allocator), wakeEvents_(allocator),
+      transitionData_(allocator), transitionAwake_(allocator), pendingImpulses_(allocator),
+      frameForces_(allocator), slept_(allocator), moved_(allocator), contactHits_(allocator),
+      takenContactHits_(allocator),
       minDeltaVelocityForHitEvents_(static_cast<double>(settings.minDeltaVelocityForHitEvents)),
       maxAngularVelocityDegrees_(static_cast<double>(settings.maxAngularVelocity)),
       maxAngularVelocityRadians_(
@@ -252,6 +252,7 @@ PhysicsSceneStats JoltPhysicsScene::Stats() const noexcept {
     stats.activeBodies = system_.GetNumActiveBodies(JPH::EBodyType::RigidBody);
     stats.steps = steps_;
     stats.responseSets = responseSets_.Count();
+    stats.sharedShapes = static_cast<uint32>(sharedShapes_.Count());
     return stats;
 }
 
@@ -284,6 +285,8 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     // 않게). 부분은 루트 자신 하나다(7.1.22절).
     Array<BodyShapeElement> geometry(slots_.GetAllocator());
     Array<ElementShape> elementShapes(slots_.GetAllocator());
+    // 실패하면 새로 나눈 형상 항목을 놓는다(형상을 쥔 지역 값보다 나중에 소멸 — 7.1.30절).
+    const ElementShapeReleaser releaser(sharedShapes_, elementShapes);
     Array<BodyPart> parts(slots_.GetAllocator());
     if (auto reserved = geometry.TryReserve(desc.geometry.Size()); !reserved) {
         return Result<PhysicsBodyHandle>::Failure(reserved.Error());
@@ -306,7 +309,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     }
 
     auto shape = MakeBodyShape(desc.geometry, parts.View(), desc.worldTransform.scale,
-                               shapeOptions_, desc.motion, &elementShapes);
+                               shapeOptions_, desc.motion, &elementShapes, &sharedShapes_);
     if (!shape) {
         return Result<PhysicsBodyHandle>::Failure(shape.Error());
     }
@@ -496,7 +499,8 @@ void JoltPhysicsScene::DestroyBody(PhysicsBodyHandle body) noexcept {
 
     slot.notifyContacts = false;
     slot.inner = nullptr;
-    slot.elementShapes.Clear();
+    // body·묶음 형상을 놓은 뒤라 쓰는 body가 없는 공유 항목이 지워진다(7.1.30절).
+    ReleaseElementShapes(&sharedShapes_, slot.elementShapes);
     slot.geometry.Clear();
     slot.parts.Clear();
     slot.hasTarget = false;
@@ -906,9 +910,11 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
                                           Array<BodyPart>&& parts, const Vec3d& scale,
                                           ShapeChange change) noexcept {
     Array<ElementShape> elementShapes(slots_.GetAllocator());
+    // 실패하면 새로 나눈 형상 항목을 놓는다(형상을 쥔 지역 값보다 나중에 소멸 — 7.1.30절).
+    const ElementShapeReleaser releaser(sharedShapes_, elementShapes);
     parts[0].mass = slot.mass;
     auto shape = MakeBodyShape(values.View(), parts.View(), scale, shapeOptions_, slot.motion,
-                               &elementShapes);
+                               &elementShapes, &sharedShapes_);
     if (!shape) {
         return Result<void>::Failure(shape.Error());
     }
@@ -952,8 +958,12 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
 
     slot.geometry = Move(values);
     slot.parts = Move(parts);
+    // 옛 원소 형상은 옛 묶음 형상(slot.inner)을 바꾼 뒤 놓는다 — 그래야 쓰지 않게 된 공유 항목이
+    // 지워진다(같은 원천은 새 형상이 이미 다시 쥐어 남는다, 7.1.30절).
+    Array<ElementShape> previous = Move(slot.elementShapes);
     slot.elementShapes = Move(elementShapes);
     slot.inner = shape.Value().inner;
+    ReleaseElementShapes(&sharedShapes_, previous);
     slot.massShift = bodyMass.shift;
     slot.scale = scale;
     // 운동 전환의 교체는 전환이 알린다.
@@ -1253,9 +1263,30 @@ bool JoltPhysicsScene::ElementQueryFilter::ShouldCollide(const JPH::Shape*, cons
     return ShouldCollide(shape2, subShape2);
 }
 
+namespace {
+
+// 시뮬레이션 필터 단계 형상의 원소 표지다(7.1.30절). 표지가 있으면 그것, 표지 없는 잎(공유
+// hull·메시 안쪽 — 감싸기가 먼저 벗겨진 dispatch 단계)이면 body 루트에서 하위 형상 경로로 찾은
+// 감싸기 표지다. compound·감싸기 단계(아직 잎이 아님)는 거짓이다(다음 단계로 미룬다).
+bool SimStageTag(const JPH::Body& body, const JPH::Shape& shape, const JPH::SubShapeID& subShape,
+                 ElementTag& tag) noexcept {
+    if (UnpackElementUserData(shape.GetUserData(), tag)) {
+        return true;
+    }
+
+    const JPH::EShapeType type = shape.GetType();
+    if (type == JPH::EShapeType::Compound || type == JPH::EShapeType::Decorated) {
+        return false;
+    }
+
+    return UnpackElementUserData(ElementUserDataAt(*body.GetShape(), subShape), tag);
+}
+
+} // namespace
+
 bool JoltPhysicsScene::ElementSimFilter::ShouldCollide(
-    const JPH::Body& body1, const JPH::Shape* shape1, const JPH::SubShapeID&,
-    const JPH::Body& body2, const JPH::Shape* shape2, const JPH::SubShapeID&) const {
+    const JPH::Body& body1, const JPH::Shape* shape1, const JPH::SubShapeID& subShape1,
+    const JPH::Body& body2, const JPH::Shape* shape2, const JPH::SubShapeID& subShape2) const {
     if (!scene_.ElementSimulates(body1, shape1) || !scene_.ElementSimulates(body2, shape2)) {
         return false;
     }
@@ -1268,15 +1299,17 @@ bool JoltPhysicsScene::ElementSimFilter::ShouldCollide(
     }
 
     // compound body(weld)는 두 잎의 부분 층 응답 쌍을 본다(UE 형상 filter data — 7.1.24절).
-    // 아직 잎이 아닌 단계(compound 형상 자체)는 다음 단계로 미룬다.
+    // 아직 잎이 아닌 단계(compound 형상 자체)는 다음 단계로 미룬다. Jolt dispatch는 상대가 표지
+    // 없는 단계일 때 감싸기를 먼저 벗기므로 두 표지가 한 호출에 같이 오지 않을 수 있다 — 표지 없는
+    // 잎은 루트 경로로 감싸기 표지를 찾는다(7.1.30절).
     if (!IsCompoundLayer(body1.GetObjectLayer()) && !IsCompoundLayer(body2.GetObjectLayer())) {
         return true;
     }
 
     ElementTag tag1;
     ElementTag tag2;
-    if (!UnpackElementUserData(shape1->GetUserData(), tag1) ||
-        !UnpackElementUserData(shape2->GetUserData(), tag2)) {
+    if (!SimStageTag(body1, *shape1, subShape1, tag1) ||
+        !SimStageTag(body2, *shape2, subShape2, tag2)) {
         return true;
     }
 
@@ -1310,7 +1343,7 @@ bool JoltPhysicsScene::ElementEffective(const JPH::Body& body, JPH::uint64 shape
 bool JoltPhysicsScene::IsProbeElement(const JPH::Body& body,
                                       const JPH::SubShapeID& subShape) const noexcept {
     CollisionEnabled effective = CollisionEnabled::NoCollision;
-    return ElementEffective(body, body.GetShape()->GetSubShapeUserData(subShape), effective) &&
+    return ElementEffective(body, ElementUserDataAt(*body.GetShape(), subShape), effective) &&
            CollisionEnabledHasProbe(effective);
 }
 

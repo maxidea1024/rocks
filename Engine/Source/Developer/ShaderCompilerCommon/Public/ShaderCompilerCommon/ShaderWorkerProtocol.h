@@ -3,7 +3,8 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Build/BuildFingerprint.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
@@ -116,8 +117,8 @@ struct ShaderWorkerHeader {
     explicit ShaderWorkerHeader(Allocator& allocator) noexcept : processors(allocator) {
     }
 
-    Sha256Digest toolTable;
-    Sha256Digest toolchain;
+    ContentHash toolTable;
+    BuildFingerprint toolchain;
     uint32 mathVersion = 0;
     Array<ShaderWorkerProcessorVersion> processors;
 };
@@ -150,7 +151,7 @@ struct ShaderWorkerJob {
     }
 
     ShaderWorkerJobKind kind = ShaderWorkerJobKind::Compile;
-    Sha256Digest key;
+    ContentHash key;
     String formatId;
     // ShaderStageBits 한 비트(SC8).
     uint32 stage = 0;
@@ -216,7 +217,7 @@ struct ShaderWorkerSystemTool {
     String name;
     bool found = false;
     String version;
-    Sha256Digest executables[ShaderWorkerSystemToolExecutables] = {};
+    ContentHash executables[ShaderWorkerSystemToolExecutables] = {};
 };
 
 struct ShaderWorkerResponse {
@@ -233,7 +234,7 @@ struct ShaderWorkerResponse {
 
 // tools(도구 표)의 정규 인코딩 SHA-256이다(이름·버전·출처·저장소 키·이 호스트 파일의 경로·SHA·크기·
 // role — 길이 접두 UTF-8, little-endian). 워커와 메인 프로세스가 같은 생성 표에서 같은 값을 낸다.
-ROCKS_SHADERCOMPILERCOMMON_API Sha256Digest
+ROCKS_SHADERCOMPILERCOMMON_API ContentHash
 ShaderToolTableSha256(Span<const ShaderTool> tools = ShaderTools()) noexcept;
 
 // 이 빌드의 요청 머리를 out에 채운다: 도구 표 SHA, build::ToolchainFingerprint(),

@@ -1,10 +1,10 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/CheckBoxWidget.generated.h>
-#include <UiWidget/EditableTextWidget.generated.h>
-#include <UiWidget/WidgetFieldBindings.h>
-#include <UiWidget/WidgetTree.generated.h>
-#include <UiWidget/Widget.generated.h>
+#include <UiWidget/Controls/CheckBoxWidget.generated.h>
+#include <UiWidget/Text/EditableTextWidget.generated.h>
+#include <UiWidget/Binding/WidgetFieldBindings.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
 
 namespace rocks::ui {
 

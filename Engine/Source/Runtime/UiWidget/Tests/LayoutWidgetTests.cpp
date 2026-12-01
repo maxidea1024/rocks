@@ -1,10 +1,10 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/BorderWidget.generated.h>
-#include <UiWidget/CheckBoxWidget.generated.h>
-#include <UiWidget/SpacerWidget.generated.h>
-#include <UiWidget/VerticalBoxWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Layout/BorderWidget.generated.h>
+#include <UiWidget/Controls/CheckBoxWidget.generated.h>
+#include <UiWidget/Layout/SpacerWidget.generated.h>
+#include <UiWidget/Layout/VerticalBoxWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

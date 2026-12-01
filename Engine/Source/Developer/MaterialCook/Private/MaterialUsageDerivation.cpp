@@ -1,0 +1,88 @@
+#include <Core/Algorithms.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <MaterialCook/MaterialUsageDerivation.h>
+#include <MaterialSchema/VertexInputUsage.h>
+
+// 머티리얼 사용 대상 유도다(Docs/Design/MaterialSystem 12.8절 MS3g).
+namespace rocks {
+
+Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId material,
+                                        Array<String>& out) noexcept {
+    out.Clear();
+    Allocator& allocator = out.GetAllocator();
+    const TypeId instanceType = GeneratedType<MaterialInstance>::Id();
+    const uint32 hard = DependencyKindBit(PackageDependencyKind::Hard);
+    Array<AssetId> pending(allocator);
+    Array<AssetId> visited(allocator);
+    if (auto pushed = pending.TryPushBack(material); !pushed) {
+        return pushed;
+    }
+
+    while (!pending.IsEmpty()) {
+        auto popped = pending.TryPopBack();
+        if (!popped) {
+            return Result<void>::Failure(popped.Error());
+        }
+
+        const AssetId current = popped.Value();
+        bool seen = false;
+        for (const AssetId& earlier : visited) {
+            seen = seen || earlier == current;
+        }
+
+        if (seen) {
+            continue;
+        }
+
+        if (auto pushed = visited.TryPushBack(current); !pushed) {
+            return pushed;
+        }
+
+        Array<const AssetIndexEntry*> referencers(allocator);
+        if (auto listed = index.Referencers(current, hard, referencers); !listed) {
+            return listed;
+        }
+
+        for (const AssetIndexEntry* referencer : referencers) {
+            if (referencer->type == instanceType) {
+                if (auto pushed = pending.TryPushBack(referencer->id); !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
+            for (const PackageTag& tag : referencer->tags) {
+                if (!(tag.key.View() == material::VertexInputTypeTagKey) || tag.value.IsEmpty()) {
+                    continue;
+                }
+
+                bool known = false;
+                for (const String& name : out) {
+                    known = known || name.View() == tag.value.View();
+                }
+
+                if (known) {
+                    continue;
+                }
+
+                String name(allocator);
+                if (auto assigned = name.TryAssign(tag.value.View()); !assigned) {
+                    return assigned;
+                }
+
+                if (auto pushed = out.TryPushBack(Move(name)); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    algo::Sort(out.View(), [](const String& left, const String& right) noexcept {
+        return StringView::CompareBytes(left.View(), right.View()) < 0;
+    });
+    return Result<void>::Success();
+}
+
+} // namespace rocks

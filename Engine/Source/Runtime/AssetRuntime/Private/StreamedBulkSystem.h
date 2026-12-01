@@ -41,7 +41,7 @@ struct StreamedBulkFileRecord {
     uint64 fileBytes = 0;
     uint32 hashBlockBytes = 0;
     SidecarHeaderExpectation header{};
-    Array<Sha256Digest> blockHashes;
+    Array<ContentHash> blockHashes;
     uint32 refs = 0;
     StreamedFilePhase phase = StreamedFilePhase::Closed;
     ErrorCode failure = ErrorCode::None;

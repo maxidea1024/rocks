@@ -6,6 +6,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <ShaderCore/ShaderVirtualPath.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 셰이더 타입 등록부(Docs/Design/ShaderSystem 12.2.1절 SSD3)다. 규칙은 공개 헤더 주석을 따른다.
 namespace rocks::shader {
@@ -402,9 +403,9 @@ const ShaderTypeDesc* ShaderTypeRegistry::Find(uint64 nameHash) const noexcept {
     return low < types_.Size() && types_[low]->nameHash == nameHash ? types_[low] : nullptr;
 }
 
-Sha256Digest ShaderTypeRegistry::TypeSetDigest() const noexcept {
+ContentHash ShaderTypeRegistry::TypeSetDigest() const noexcept {
     // 해시를 little-endian 8 byte로 정렬 순서대로 잇는다(Freeze 전이면 등록 순서 — 의미 없음).
-    Sha256 hasher;
+    ContentHasher hasher;
     for (const ShaderTypeDesc* desc : types_) {
         uint8 bytes[sizeof(uint64)];
         for (usize index = 0; index < sizeof(uint64); ++index) {

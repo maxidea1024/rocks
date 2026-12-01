@@ -16,6 +16,7 @@
 #include <Core/Text/Unicode.h>
 #include <TestSupport/NFailAllocator.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 색인 캐시 시험이다(Docs/Design/AssetSystem 7.1절 16 A2d1): 쓰기 → 읽기 왕복과 캐시를 쓴
 // 검색의 같은 결과, 지문이 같으면 다시 읽지 않음(바꾼 캐시 값이 보인다)·다르면 다시 읽음, 진단이
@@ -89,7 +90,7 @@ struct CacheScene {
         }
 
         auto tags = WritePackageTags(env.allocator, TaggedTags);
-        const ImportSourceInput sourcesIn[] = {{"source", "Raw", "Tagged.png", Sha256Digest{}, 1}};
+        const ImportSourceInput sourcesIn[] = {{"source", "Raw", "Tagged.png", ContentHash{}, 1}};
         const ImportOutputInput outputs[] = {{"", FixedId(TaggedId), IdOf<TestAsset>()}};
         ImportRecordInput input;
         input.owner = FixedId(TaggedId);
@@ -134,8 +135,8 @@ PackageReadOptions ReadOptions() noexcept {
 void Resign(Array<uint8>& bytes) noexcept {
     const uint64 body = bytes.Size() - HeaderBytes;
     StoreLittleEndian<uint64>(bytes.Data() + BodyBytesAt, body);
-    const Sha256Digest digest =
-        Sha256::Hash(Span<const uint8>(bytes.Data() + HeaderBytes, bytes.Size() - HeaderBytes));
+    const ContentHash digest = ContentHasher::Hash(
+        Span<const uint8>(bytes.Data() + HeaderBytes, bytes.Size() - HeaderBytes));
     memcpy(bytes.Data() + BodyDigestAt, digest.bytes, DigestBytes);
 }
 
@@ -177,7 +178,7 @@ struct EntrySpec {
     bool rawName = false;
     uint8 rawNameByte = 0;
     // 지문·id·타입(색인 재사용 시험이 실제 파일과 맞춘다 — null id·0 타입은 거부된다).
-    Sha256Digest fingerprint{};
+    ContentHash fingerprint{};
     Guid id{1, 1};
     Guid type{2, 2};
 };
@@ -208,7 +209,7 @@ void WriteEntry(ByteWriter& writer, const EntrySpec& spec) noexcept {
     writer.WriteU64LE(spec.type.low);
     writer.WriteU8(spec.readOnly);
     writer.WriteU8(spec.hasContentHash);
-    Sha256Digest contentHash{};
+    ContentHash contentHash{};
     for (uint8& byte : contentHash.bytes) {
         byte = spec.contentHashByte;
     }
@@ -393,8 +394,8 @@ TEST(AssetIndexCache_KeyAxes) {
     const AssetIndexCacheKey base = MakeAssetIndexCacheKey(options);
     const StringView unicode = UnicodeVersionText();
     CHECK(base.unicode ==
-          Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>(unicode.Data()),
-                                         unicode.ByteCount())));
+          ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>(unicode.Data()),
+                                                unicode.ByteCount())));
     CHECK(base.formatVersion == AssetIndexCacheFormatVersion &&
           base.schemaVersion == AssetIndexCacheSchemaVersion &&
           base.semanticVersion == AssetIndexCacheSemanticVersion &&

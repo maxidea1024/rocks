@@ -59,6 +59,9 @@ public:
     // 속성 표, 형식 사실 전부, 계약·형식 버전 — 12.8절 MS3d3 "정체·cookKey").
     void WriteSettingsKey(NuggetKeyWriter& writer,
                           const AssetIndexEntry& entry) const noexcept override;
+    // 사용 대상 유도(12.8절 MS3g — DeriveMaterialVertexInputs)를 cookKey에 쓴다(수 + 이름).
+    Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
+                                 const AssetIndex& index) const noexcept override;
 
     // 오류: 대표 에셋이 Material이 아님 TypeMismatch, 의존 열기 없음·형식 사실 없음
     // InvalidArgument, 참조 동기화 누락 MaterialReferencesOutOfSync, 번역 오류·파라미터 충돌

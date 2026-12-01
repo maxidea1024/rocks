@@ -197,12 +197,12 @@ inline bool MakeSourceArgs(Allocator& allocator, StringView directory, StringVie
                 continue;
             }
 
-            char hex[Sha256Digest::HexBytes + 1];
+            char hex[ContentHash::HexBytes + 1];
             blob.digest.ToHex(hex);
             StringBuilder<1024> argument(allocator);
             String copy(allocator);
             if (!argument.TryAppendFormat("--source.blob:{}=",
-                                          StringView(hex, Sha256Digest::HexBytes)) ||
+                                          StringView(hex, ContentHash::HexBytes)) ||
                 !AppendExchangeBlobPath(directory, blob.digest, argument) ||
                 !copy.TryAssign(argument.View()) || !out.texts.TryPushBack(Move(copy))) {
                 return false;

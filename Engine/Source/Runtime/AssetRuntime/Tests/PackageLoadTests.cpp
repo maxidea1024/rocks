@@ -1,4 +1,5 @@
 #include "PackageEditing.h"
+#include <ContentHashing/ContentHasher.h>
 
 // 로드 단계 시험이다(Docs/Design/AssetSystem 5.7절 8–10, 11.2절): Prepare의 대조(대표 에셋
 // 타입· 저장 버전·BulkDataRef ↔ BulkIndex·Dependencies ↔ 디코딩 결과·읽기 전용 부분집합·import
@@ -184,7 +185,7 @@ TEST(AssetPackage_PrepareCrossChecks) {
         entries[1].storedBytes = replacement.Size();
         entries[1].codec = BulkCodec::None;
         entries[1].crc32 = Crc32(replacement.View());
-        entries[1].sha256 = Sha256::Hash(replacement.View());
+        entries[1].sha256 = ContentHasher::Hash(replacement.View());
         EditablePackage edit(allocator);
         REQUIRE(edit.Parse(loaded.cooked.View()));
         EditableSection* bulk = edit.Find(PackageSectionKind::Bulk);
@@ -200,7 +201,7 @@ TEST(AssetPackage_PrepareCrossChecks) {
         REQUIRE(bulk->bytes.TryResize(static_cast<usize>(entries[1].offset + entries[1].rawBytes)));
         entries[1].crc32 = Crc32(bulk->bytes.View().Slice(static_cast<usize>(entries[1].offset),
                                                           static_cast<usize>(entries[1].rawBytes)));
-        entries[1].sha256 = Sha256::Hash(bulk->bytes.View().Slice(
+        entries[1].sha256 = ContentHasher::Hash(bulk->bytes.View().Slice(
             static_cast<usize>(entries[1].offset), static_cast<usize>(entries[1].rawBytes)));
         Array<uint8> sameSize = BulkIndexBytes(allocator, entries.View(), 2);
         REQUIRE(edit.Replace(PackageSectionKind::BulkIndex, sameSize.View()));

@@ -2,6 +2,7 @@
 
 #include <Core/Assert.h>
 #include <Core/Move.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 압축 사전 handle과 사전을 쓰는 공개 함수다(Docs/Design/Compression.ko.md 11절).
 namespace rocks {
@@ -43,7 +44,7 @@ Result<DictionaryHandle> TryMakeState(CompressionFormat format, bool compressing
     state.compressing = compressing;
     state.level = level;
     state.bytes = bytes.Size();
-    state.digest = Sha256::Hash(bytes);
+    state.digest = ContentHasher::Hash(bytes);
     state.memory.allocator = &allocator;
     return made;
 }
@@ -95,7 +96,7 @@ uint32 CompressDictionary::Id() const noexcept {
     return state_->id;
 }
 
-const Sha256Digest& CompressDictionary::Digest() const noexcept {
+const ContentHash& CompressDictionary::Digest() const noexcept {
     return state_->digest;
 }
 
@@ -146,7 +147,7 @@ uint32 DecompressDictionary::Id() const noexcept {
     return state_->id;
 }
 
-const Sha256Digest& DecompressDictionary::Digest() const noexcept {
+const ContentHash& DecompressDictionary::Digest() const noexcept {
     return state_->digest;
 }
 

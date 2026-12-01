@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Localization/Text.h>
+#include <UiFramework/Text/ParagraphShapeOptions.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShapeRun.h>
 
 namespace rocks::ui {
 
@@ -17,6 +19,20 @@ class ROCKS_UIFRAMEWORK_API TextShaper {
 public:
     virtual ~TextShaper() noexcept = default;
     virtual Result<void> Shape(TextLabel& label, const Text& text, float fontSize) noexcept = 0;
+    // 글꼴이 섞인 문단(plain — 태그 없는 원문, 인라인 객체 자리는 U+FFFC)을 run대로 셰이핑해
+    // label에 넘긴다(Docs/Design/UiToolkit 27.6절 — 공용 text::ShapeParagraphRuns). 클러스터는 모두
+    // 글꼴 기준선 값(hasMetrics)을 싣고, 문단 기준선은 options.defaultFont다.
+    //
+    // 기본 구현: run이 하나이고 글꼴이 셰이퍼 기본(Regular·자간 0)이고 객체가 없으면 Shape로
+    // 처리한다. 그 밖은 Unsupported다(조용히 한 글꼴로 바꾸지 않는다 — 글꼴 백엔드가 있는 셰이퍼가
+    // 재정의한다). run이 원문을 덮지 않으면 InvalidArgument다.
+    virtual Result<void> ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
+                                   Span<const TextShapeRun> runs,
+                                   const ParagraphShapeOptions& options) noexcept;
+    // 지역화 Text를 지금 culture의 글자로 푼다(27.2절 — 리치 텍스트는 번역문에서 마크업을
+    // 분석한다). 기본 구현은 번역 없는 원문이다(카탈로그를 가진 호스트가 재정의한다). 해석 오류는
+    // 그 오류다.
+    virtual Result<void> Resolve(const Text& text, String& out) noexcept;
     // 말줄임표도 본문과 같은 글꼴·크기·아틀라스에서 얻는다. 한 줄·폭 있는 "…"가 아니면
     // InvalidArgument다.
     Result<SharedPtr<TextLabel>> ShapeEllipsis(Allocator& allocator, float fontSize) noexcept;

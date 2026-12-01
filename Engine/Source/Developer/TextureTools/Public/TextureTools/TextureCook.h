@@ -144,13 +144,13 @@ public:
     }
 
     // 마지막 Cook이 만든 SCC key다(시험 — 너겟 캐시가 없었으면 앞 값 그대로).
-    const Sha256Digest& LastNuggetKey() const noexcept {
+    const ContentHash& LastNuggetKey() const noexcept {
         return lastKey_;
     }
 
 private:
     mutable uint64 builds_ = 0;
-    mutable Sha256Digest lastKey_{};
+    mutable ContentHash lastKey_{};
 };
 
 // 쿠킹 처리기 등록이다(AssetCookProcessorSetup — state = TextureCookProcessor*, 명령 동안 산다).

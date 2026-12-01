@@ -1,7 +1,7 @@
 #pragma once
 
 #include <AssetNugget/NuggetKey.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <MaterialCook/MaterialTranslationKeyDesc.h>
 
@@ -50,7 +50,7 @@ ROCKS_MATERIALCOOK_API Result<void>
 WriteMaterialAttributeSignature(NuggetKeyWriter& writer,
                                 const material::MaterialAttributeTable* table) noexcept;
 
-ROCKS_MATERIALCOOK_API Result<Sha256Digest>
+ROCKS_MATERIALCOOK_API Result<ContentHash>
 ComputeMaterialTranslationKey(const MaterialTranslationKeyDesc& desc) noexcept;
 
 } // namespace rocks

@@ -6,6 +6,7 @@
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <Serialization/Archive.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 의미 바이트와 semantic hash다(Docs/Design/NodeGraph 8.4절).
 namespace rocks::nodegraph {
@@ -531,16 +532,16 @@ Result<void> WriteSemanticBytes(const GraphDocument& document, const NodeTypeReg
     return Result<void>::Success();
 }
 
-Result<Sha256Digest> ComputeSemanticHash(const GraphDocument& document,
-                                         const NodeTypeRegistry& registry,
-                                         Allocator& scratch) noexcept {
+Result<ContentHash> ComputeSemanticHash(const GraphDocument& document,
+                                        const NodeTypeRegistry& registry,
+                                        Allocator& scratch) noexcept {
     detail::SemanticEncoder encoder(document, registry, scratch, scratch);
     if (auto encoded = encoder.Run(); !encoded) {
-        return Result<Sha256Digest>::Failure(encoded.Error());
+        return Result<ContentHash>::Failure(encoded.Error());
     }
 
     const Array<uint8> bytes = encoder.TakeBytes();
-    return Result<Sha256Digest>::Success(Sha256::Hash(bytes.View()));
+    return Result<ContentHash>::Success(ContentHasher::Hash(bytes.View()));
 }
 
 } // namespace rocks::nodegraph

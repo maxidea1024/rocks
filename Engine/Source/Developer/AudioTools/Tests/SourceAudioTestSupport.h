@@ -1,7 +1,7 @@
 #pragma once
 
 #include <AudioTools/SourceAudio.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Math/MathUtility.h>
 
 // 원본 디코더 시험이 함께 쓰는 도구다(Docs/Design/AudioSystem 3.26–3.29절): 채널별 주파수
@@ -83,8 +83,8 @@ inline usize OggPageBodyOffset(const uint8* page) noexcept {
 
 // 모든 채널 표본(planar float32 byte)의 SHA-256 16진수다.
 inline void DecodedDigest(const DecodedSourceAudio& audio,
-                          char (&hex)[Sha256Digest::HexBytes + 1]) noexcept {
-    Sha256 hasher;
+                          char (&hex)[ContentHash::HexBytes + 1]) noexcept {
+    ContentHasher hasher;
     for (uint32 channel = 0; channel < audio.ChannelCount(); ++channel) {
         hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(audio.Channel(channel)),
                                         static_cast<usize>(audio.FrameCount()) * sizeof(float)));

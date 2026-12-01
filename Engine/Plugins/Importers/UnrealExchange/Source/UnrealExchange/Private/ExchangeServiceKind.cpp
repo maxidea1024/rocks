@@ -240,7 +240,7 @@ Result<AssetId> ExchangeServiceKind::Import(const ExchangeKindRequest& request) 
             continue;
         }
 
-        char hex[Sha256Digest::HexBytes + 1];
+        char hex[ContentHash::HexBytes + 1];
         blob.digest.ToHex(hex);
         String role(allocator);
         StringBuilder<512> path(allocator);
@@ -248,7 +248,7 @@ Result<AssetId> ExchangeServiceKind::Import(const ExchangeKindRequest& request) 
             return fail(built.Error());
         }
 
-        if (auto built = role.TryAppend(StringView(hex, Sha256Digest::HexBytes)); !built) {
+        if (auto built = role.TryAppend(StringView(hex, ContentHash::HexBytes)); !built) {
             return fail(built.Error());
         }
 

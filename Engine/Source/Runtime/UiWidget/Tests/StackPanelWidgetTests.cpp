@@ -1,13 +1,13 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/HorizontalBoxWidget.generated.h>
-#include <UiWidget/HorizontalBoxWidgetSlot.generated.h>
-#include <UiWidget/BorderWidget.generated.h>
-#include <UiWidget/BorderWidgetSlot.generated.h>
-#include <UiWidget/SpacerWidget.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/WidgetAsset.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Layout/HorizontalBoxWidget.generated.h>
+#include <UiWidget/Layout/HorizontalBoxWidgetSlot.generated.h>
+#include <UiWidget/Layout/BorderWidget.generated.h>
+#include <UiWidget/Layout/BorderWidgetSlot.generated.h>
+#include <UiWidget/Layout/SpacerWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetAsset.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

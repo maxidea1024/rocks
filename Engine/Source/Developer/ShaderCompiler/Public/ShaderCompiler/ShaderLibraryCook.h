@@ -3,7 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Guid.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -148,10 +148,10 @@ struct ShaderLibraryBundleProblem {
     ShaderLibraryBundleProblemKind kind = ShaderLibraryBundleProblemKind::Collision;
     uint64 bundleId = EngineShaderBundleId;
     // 문제의 셰이더 집합과 그 머티리얼이다(Collision이면 먼저 정렬된 쪽).
-    Sha256Digest shaderSetId{};
+    ContentHash shaderSetId{};
     AssetId asset{};
     // Collision의 다른 쪽이다(그 밖은 0·null).
-    Sha256Digest otherShaderSetId{};
+    ContentHash otherShaderSetId{};
     AssetId otherAsset{};
     // UnknownVertexInput의 정점 입력 타입 id다.
     VertexInputTypeId vertexInputType = NoVertexInputType;
@@ -166,7 +166,7 @@ struct ShaderLibraryCookFormat {
     ShaderLibraryCookOutcome outcome = ShaderLibraryCookOutcome::BuildFailed;
     // 라이브러리 파일 경로(Written·Unchanged·CorruptEntry)다.
     String path;
-    Sha256Digest fileSha256{};
+    ContentHash fileSha256{};
     uint32 jobs = 0;
     uint32 failedJobs = 0;
     uint32 entries = 0;
@@ -175,7 +175,7 @@ struct ShaderLibraryCookFormat {
     uint32 cacheHits = 0;
     // 라이브러리 재사용 키다(SSD46 — 라이브러리 byte를 만든 줄만, hasCookKey). 입력(형식 정의·
     // 타입 집합·항목 표·job 키·includeDevelopment)이 같으면 같다.
-    Sha256Digest cookKey{};
+    ContentHash cookKey{};
     bool hasCookKey = false;
     // 심볼 파일(SSD74): 새로 쓴 수, 같은 byte라 둔 수, 쓰기·읽기 실패 수다.
     uint32 symbolFiles = 0;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
 #include <MaterialCompiler/MaterialConstantMember.h>
@@ -46,7 +46,7 @@ struct MaterialTranslationValue {
     // part 8 — 통계(IR 값 수).
     uint32 irValues = 0;
     // part 9 — IR hash.
-    Sha256Digest irHash{};
+    ContentHash irHash{};
     // part 10 — 진단 전체(경고·정보).
     Array<MaterialTranslationDiagnostic> diagnostics;
     // part 11 — UserSceneTexture 이름(처음 참조 순).

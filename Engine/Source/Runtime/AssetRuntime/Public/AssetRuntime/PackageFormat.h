@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
@@ -214,10 +214,10 @@ struct SidecarHeaderExpectation {
 // 패키지 Sidecar 섹션 값이다(검증을 지난 것 — sidecar 파일 크기·SHA-256과 블록 해시 표).
 struct PackageSidecarInfo {
     uint64 fileBytes = 0;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     uint32 hashBlockBytes = SidecarHashBlockBytes;
     // 블록 SHA-256 표다(ceil(fileBytes / hashBlockBytes)개 — 소유자의 저장소를 가리킨다).
-    Span<const Sha256Digest> blockHashes{};
+    Span<const ContentHash> blockHashes{};
 };
 
 // 헤더 값이다(검증을 지난 것 — PackageReader가 만든다).
@@ -276,7 +276,7 @@ constexpr bool IsKnownPackageSection(uint32 kind) noexcept {
 struct PackageBulkSlot {
     uint64 offset = 0;
     uint64 rawBytes = 0;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     bool streamed = false;
     uint32 crc32 = 0;
     SidecarKind file = SidecarKind::Streaming;
@@ -285,7 +285,7 @@ struct PackageBulkSlot {
 // 패키지 지문이다(AS 5.5절 — 헤더 + 섹션 표 byte의 SHA-256). 저장의 외부 변경 검출과 AssetIndex
 // 캐시가 쓴다. 섹션 CRC가 표에 있으므로 표의 SHA-256이 내용 변화를 대표한다(CRC32 충돌 수준).
 struct PackageFingerprint {
-    Sha256Digest digest{};
+    ContentHash digest{};
 
     friend constexpr bool operator==(const PackageFingerprint&,
                                      const PackageFingerprint&) noexcept = default;

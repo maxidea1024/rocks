@@ -11,10 +11,10 @@ public static partial class PolicyChecks
     /// NodeGraph 모듈 소스(Public·Private, 시험 제외)가 include할 수 있는 헤더 접두다. Object 층 헤더(Object/...)는 넣지 않는다 —
     /// 생성 codec이 쓰는 ObjectRuntime 헤더는 생성 헤더(&lt;NodeGraph/*.generated.h&gt;)가 include하므로 손으로 쓴 소스에는 필요 없다.
     /// </summary>
-    public static readonly IReadOnlyList<string> NodeGraphIncludePrefixes = ["Base/", "Core/", "Meta/", "Serialization/", "NodeGraph/"];
+    public static readonly IReadOnlyList<string> NodeGraphIncludePrefixes = ["Base/", "Core/", "ContentHashing/", "Meta/", "Serialization/", "NodeGraph/"];
 
     /// <summary>NodeGraph.Build.cs가 둘 수 있는 의존 모듈이다(Docs/Design/NodeGraph 11.1절).</summary>
-    public static readonly IReadOnlyList<string> NodeGraphAllowedDependencies = ["ObjectRuntime", "CoreTypeBindings"];
+    public static readonly IReadOnlyList<string> NodeGraphAllowedDependencies = ["ObjectRuntime", "CoreTypeBindings", "ContentHashing"];
 
     // Object 층의 객체·lease 타입 이름이다(원칙 1 — 객체를 만들거나 쥐지 않고 TypeLease를 잡지 않는다).
     private static readonly Regex NodeGraphObjectToken = Pattern("\\b(InstancedStruct|TypeLease|ObjectHandle|ObjectRegistry|ObjectRef|RootRef)\\b");

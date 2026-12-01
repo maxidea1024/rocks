@@ -1,6 +1,6 @@
 #include <UnrealExchange/ExchangePaths.h>
 
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/Unicode.h>
 #include <Platform/Memory.h>
@@ -123,9 +123,9 @@ Result<void> AppendCleanComponent(StringView original, StringView prefix, String
 
     // 4. 잘라서 원래 경로 접두의 해시를 붙인다(남긴 앞부분 ≤ 55 byte + '-' + 8자 = 64 byte 이하).
     renamed = true;
-    const Sha256Digest digest = Sha256::Hash(
+    const ContentHash digest = ContentHasher::Hash(
         Span<const uint8>(reinterpret_cast<const uint8*>(prefix.Data()), prefix.ByteCount()));
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
     const StringView head = composed.View().LeftBytesAtCodePoint(UnrealPathKeptBytes);
     char suffixed[UnrealPathComponentMaxBytes];

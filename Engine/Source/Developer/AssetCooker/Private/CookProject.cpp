@@ -57,7 +57,7 @@ Result<void> FillArtifactReport(Allocator& allocator, const CookProjectResult& r
         CookReportArtifact line(allocator);
         line.bytes = row.bytes;
         line.reused = row.reused;
-        char hex[Sha256Digest::HexBytes + 1];
+        char hex[ContentHash::HexBytes + 1];
         row.sha256.ToHex(hex);
         Result<void> filled = line.kind.TryAssign(ArtifactKindName(row.kind));
         if (filled) {
@@ -342,7 +342,7 @@ struct ArtifactStageInputs {
     platform::FileSystem* files = nullptr;
     const TargetProfile* profile = nullptr;
     const CookSettings* settings = nullptr;
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     uint32 cookerVersion = CookerVersion;
     NuggetCache* nuggets = nullptr;
     bool verifyNuggets = false;
@@ -350,6 +350,8 @@ struct ArtifactStageInputs {
     // 이번 쿠킹의 에디터 패키지 집합이다(MaterialSystem 16절 MAS12 — 엔진 전용 쿠킹도 그 배치의
     // 집합).
     EditorPackageSet* editorPackages = nullptr;
+    // 이번 쿠킹의 색인이다(MaterialSystem 12.8절 MS3g — 다시 만들기의 유도 입력).
+    const AssetIndex* index = nullptr;
     // 부분 쿠킹의 병합 대상(이전 매니페스트)과 지운 에셋(AssetId 오름차순)이다. 쿠킹 패키지 목록에
     // 이전 항목을 더하는 데 쓴다(전체 쿠킹은 null·빈다).
     const CookedManifest* merge = nullptr;
@@ -472,6 +474,7 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     artifactRequest.packages = packages.View();
     artifactRequest.mergedPackages = merged.View();
     artifactRequest.editorPackages = request.editorPackages;
+    artifactRequest.index = request.index;
     ArtifactStageSink sink(allocator, publisher, artifactRequest, *stage, result);
     Result<void> ran = Result<void>::Success();
     {
@@ -508,7 +511,7 @@ CookReportInputs ReportInputsOf(const CookProjectRequest& request) noexcept {
 Result<void> WriteReport(Allocator& allocator, const CookReportInputs& request,
                          const CookProjectResult& result, StringView root) noexcept {
     CookReport report(allocator);
-    char buildId[Sha256Digest::HexBytes + 1];
+    char buildId[ContentHash::HexBytes + 1];
     build::ToolBuildId().ToHex(buildId);
     char version[EngineVersion::TextBytes];
     request.cookedBy.ToChars(version);
@@ -666,6 +669,7 @@ ArtifactStageInputs StageInputsOf(const CookProjectRequest& request) noexcept {
     inputs.verifyNuggets = request.verifyNuggets;
     inputs.stages = request.stages;
     inputs.editorPackages = request.packages;
+    inputs.index = request.index;
     return inputs;
 }
 

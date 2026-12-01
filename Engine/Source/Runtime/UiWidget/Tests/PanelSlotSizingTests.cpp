@@ -1,12 +1,12 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/GridPanelWidget.generated.h>
-#include <UiWidget/ScrollBoxWidget.generated.h>
-#include <UiWidget/ScrollBoxWidgetSlot.generated.h>
-#include <UiWidget/SpacerWidget.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/WidgetAsset.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Layout/GridPanelWidget.generated.h>
+#include <UiWidget/Scrolling/ScrollBoxWidget.generated.h>
+#include <UiWidget/Scrolling/ScrollBoxWidgetSlot.generated.h>
+#include <UiWidget/Layout/SpacerWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetAsset.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

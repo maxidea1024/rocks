@@ -27,10 +27,10 @@ struct PackageSidecarState {
     }
 
     uint64 fileBytes = 0;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     uint32 hashBlockBytes = 0;
     SidecarHeaderExpectation header{};
-    Array<Sha256Digest> blockHashes;
+    Array<ContentHash> blockHashes;
 };
 
 // 선택 payload(선택 sidecar)의 가용 상태다(AS 21.1 5).

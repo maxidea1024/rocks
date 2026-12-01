@@ -8,6 +8,7 @@
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 실행 시험이다(Docs/Design/AssetSystem 10.2절 결정 6·7, "A4c 구현 세부" — A4c2): 기본
 // 처리기로 전체 쿠킹(의존 먼저 순서·Hard 순환·검증된 쿠킹 byte·SHA-256·cookKey·경로 힌트·bulk 크기·
@@ -47,13 +48,13 @@ struct OutputRecord {
     AssetId asset{};
     TypeId type{};
     Array<uint8> bytes;
-    Sha256Digest sha256{};
-    Sha256Digest cookKey{};
+    ContentHash sha256{};
+    ContentHash cookKey{};
     uint64 bulkRawBytes = 0;
     Array<uint8> sidecar;
-    Sha256Digest sidecarSha256{};
+    ContentHash sidecarSha256{};
     Array<uint8> optional;
-    Sha256Digest optionalSha256{};
+    ContentHash optionalSha256{};
     uint32 flags = 0;
     String path;
     Array<CookedManifestDependency> dependencies;
@@ -368,8 +369,8 @@ struct RunScene {
         return static_cast<bool>(ComputeCookKeys(env.allocator, keyRequest, keys));
     }
 
-    static Sha256Digest ProfileHash() noexcept {
-        return Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("Windows"), 7));
+    static ContentHash ProfileHash() noexcept {
+        return ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("Windows"), 7));
     }
 
     CookRunRequest Request(CookOutputSink& output) noexcept {
@@ -467,7 +468,7 @@ TEST(CookRun_CooksAllTargets) {
         REQUIRE(contents);
         CHECK(contents.Value().summary.profileId.View() == "Windows");
         CHECK(contents.Value().summary.cookerVersion == CookerVersion);
-        CHECK(record.sha256 == Sha256::Hash(record.bytes.View()));
+        CHECK(record.sha256 == ContentHasher::Hash(record.bytes.View()));
         bool keyed = false;
         for (const CookKey& key : scene.keys.keys) {
             keyed = keyed || (key.asset == record.asset && key.cookKey == record.cookKey);
@@ -846,7 +847,7 @@ TEST(CookRun_SidecarPlacement) {
     const OutputRecord* hero = output.Of(HeroId);
     REQUIRE(hero != nullptr);
     CHECK(hero->bulkRawBytes == 0 && !hero->sidecar.IsEmpty());
-    CHECK(hero->sidecarSha256 == Sha256::Hash(hero->sidecar.View()));
+    CHECK(hero->sidecarSha256 == ContentHasher::Hash(hero->sidecar.View()));
     PackageReadOptions read;
     auto contents = ReadPackage(env.allocator, hero->bytes.View(), read);
     REQUIRE(contents);
@@ -864,7 +865,7 @@ TEST(CookRun_SidecarPlacement) {
     // bulk 없는 대상은 sidecar도 없다.
     const OutputRecord* leaf = output.Of(LeafId);
     REQUIRE(leaf != nullptr);
-    CHECK(leaf->sidecar.IsEmpty() && leaf->sidecarSha256 == Sha256Digest{});
+    CHECK(leaf->sidecar.IsEmpty() && leaf->sidecarSha256 == ContentHash{});
 
     // 두 번째 쿠킹은 같은 byte다.
     RunScene again(env, false, &streamed);
@@ -906,7 +907,7 @@ TEST(CookRun_OptionalPlacement) {
     const OutputRecord* hero = output.Of(HeroId);
     REQUIRE(hero != nullptr);
     CHECK(hero->bulkRawBytes == 0 && hero->sidecar.IsEmpty() && !hero->optional.IsEmpty());
-    CHECK(hero->optionalSha256 == Sha256::Hash(hero->optional.View()));
+    CHECK(hero->optionalSha256 == ContentHasher::Hash(hero->optional.View()));
     PackageReadOptions read;
     auto contents = ReadPackage(env.allocator, hero->bytes.View(), read);
     REQUIRE(contents);

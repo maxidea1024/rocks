@@ -55,6 +55,10 @@ BrowserView* GalleryWindow::ContentBrowser() const noexcept {
     return contentBrowser_.Get();
 }
 
+GalleryRichTextSamples& GalleryWindow::RichText() noexcept {
+    return richText_;
+}
+
 OutlinerView* GalleryWindow::Outliner() const noexcept {
     return outliner_.Get();
 }
@@ -117,7 +121,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
         return Fail("colors page", colors);
     }
 
-    auto text = BuildTextPage(context_);
+    auto text = BuildTextPage(context_, richText_);
     if (!text) {
         return Fail("text page", text);
     }

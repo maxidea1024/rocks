@@ -2,7 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <NodeGraph/GraphDocument.h>
@@ -83,8 +83,8 @@ ROCKS_NODEGRAPH_API Result<void> WriteSemanticBytes(const GraphDocument& documen
 
 // 의미 바이트의 SHA-256이다(도메인 semantic hash — 머티리얼 시스템 5.5절). 오류는
 // WriteSemanticBytes와 같다.
-ROCKS_NODEGRAPH_API Result<Sha256Digest> ComputeSemanticHash(const GraphDocument& document,
-                                                             const NodeTypeRegistry& registry,
-                                                             Allocator& scratch) noexcept;
+ROCKS_NODEGRAPH_API Result<ContentHash> ComputeSemanticHash(const GraphDocument& document,
+                                                            const NodeTypeRegistry& registry,
+                                                            Allocator& scratch) noexcept;
 
 } // namespace rocks::nodegraph

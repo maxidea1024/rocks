@@ -132,6 +132,14 @@ const SharedPtr<ScreenColorService>& UiHostServices::ScreenColor() const noexcep
     return screenColor_;
 }
 
+void UiHostServices::SetLinkService(SharedPtr<LinkService> service) noexcept {
+    link_ = Move(service);
+}
+
+const SharedPtr<LinkService>& UiHostServices::Link() const noexcept {
+    return link_;
+}
+
 void UiHostServices::SetFrameTime(const FrameTime& time) noexcept {
     time_ = time;
 }

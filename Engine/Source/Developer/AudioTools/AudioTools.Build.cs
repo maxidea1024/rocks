@@ -23,5 +23,5 @@ public sealed class AudioTools : EngineModuleRules
     // opusfile and libopus for Ogg Opus (libopus also encodes Opus platform data, section 3.32), libogg for both Ogg formats, and
     // libsamplerate for the cook-time resampler (section 3.31). Their headers stay private to this module. The Ogg users come
     // before Ogg (and OpusFile before Opus) so that a left-to-right static linker resolves their references.
-    protected override string[] PrivateDependencies => ["Minimp3", "Flac", "Vorbis", "OpusFile", "Opus", "Ogg", "SampleRate"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "Minimp3", "Flac", "Vorbis", "OpusFile", "Opus", "Ogg", "SampleRate"];
 }

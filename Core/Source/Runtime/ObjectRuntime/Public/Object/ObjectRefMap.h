@@ -313,7 +313,7 @@ private:
 // Docs/Design/ReflectionExtensions.ko.md 7.4절, UE TMap<K, TObjectPtr<T>>). 값은 T 또는 T의 파생
 // 객체 handle이거나 null이다(null은 정규 값 ObjectHandle{}로 저장하며 간선이 아니다). 순서는 삽입
 // 순서다(Core OrderedMap — 같은 키 교체는 자리를 지키고, 지운 뒤 다시 넣으면 끝에 붙는다). 키는
-// 리플렉션 Map 키 종류(정수·bool·enum·Guid·AssetId·Sha256Digest·String·Name·SoftObjectRef·
+// 리플렉션 Map 키 종류(정수·bool·enum·Guid·AssetId·ContentHash·String·Name·SoftObjectRef·
 // ClassRef)다.
 //
 // 사용 예:

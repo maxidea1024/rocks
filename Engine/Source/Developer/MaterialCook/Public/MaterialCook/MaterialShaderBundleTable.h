@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -23,12 +23,12 @@ public:
     MaterialShaderBundleTable& operator=(const MaterialShaderBundleTable&) = delete;
 
     // (asset, cookKey)의 Record를 둔다(있으면 바꾼다 — record는 옮긴다). 오류: 할당 실패.
-    Result<void> Put(AssetId asset, const Sha256Digest& cookKey,
+    Result<void> Put(AssetId asset, const ContentHash& cookKey,
                      MaterialShaderBundleRecord&& record) noexcept;
 
     // (asset, cookKey)의 Record다(없으면 null — 표가 살아 있고 Put하지 않는 동안 유효하다).
     const MaterialShaderBundleRecord* Find(AssetId asset,
-                                           const Sha256Digest& cookKey) const noexcept;
+                                           const ContentHash& cookKey) const noexcept;
 
     usize Size() const noexcept {
         return entries_.Size();
@@ -37,7 +37,7 @@ public:
 private:
     struct Entry {
         AssetId asset{};
-        Sha256Digest cookKey{};
+        ContentHash cookKey{};
         UniquePtr<MaterialShaderBundleRecord> record;
     };
 

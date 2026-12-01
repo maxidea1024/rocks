@@ -3,7 +3,7 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Fatal.h>
@@ -352,10 +352,10 @@ TEST(Audio_CookResampler_DeterministicGolden) {
                                        static_cast<usize>(first.FrameCount()) * sizeof(float));
     const Span<const uint8> secondBytes(reinterpret_cast<const uint8*>(second.Channel(0)),
                                         static_cast<usize>(second.FrameCount()) * sizeof(float));
-    CHECK(Sha256::Hash(firstBytes) == Sha256::Hash(secondBytes));
+    CHECK(ContentHasher::Hash(firstBytes) == ContentHasher::Hash(secondBytes));
 #if ROCKS_ARCH_X64
-    char hex[Sha256Digest::HexBytes + 1];
-    Sha256::Hash(firstBytes).ToHex(hex);
+    char hex[ContentHash::HexBytes + 1];
+    ContentHasher::Hash(firstBytes).ToHex(hex);
     CHECK(StringView(hex) ==
           StringView("d9c916815ba2d2b92c54b9417c6f8c6462d79dbef9540953629306fc84660073"));
 #endif

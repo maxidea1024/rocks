@@ -14,6 +14,7 @@
 #include <Object/ConstructionContext.h>
 #include <Object/ModuleRegistration.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // AssetRuntime 시험 공용 환경이다: 타입 등록(AssetRuntime + AssetTestFixtures)과 패키지 정책
 // Registry, 객체 만들기·쓰기·읽기 도우미.
@@ -146,7 +147,7 @@ struct TestBulkSource final : PackageBulkSource {
         BulkDataRef ref;
         ref.bulkId = id;
         ref.rawBytes = bytes.Size();
-        ref.sha256 = Sha256::Hash(bytes);
+        ref.sha256 = ContentHasher::Hash(bytes);
         entries[count++] = Entry{ref, bytes, placement};
         return ref;
     }
@@ -203,8 +204,8 @@ inline PackageWriteOptions CookedOptions() noexcept {
     options.kind = PackageKind::Cooked;
     options.profileId = "Windows";
     options.cookerVersion = 7;
-    options.profileSettings =
-        Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("windows-profile"), 15));
+    options.profileSettings = ContentHasher::Hash(
+        Span<const uint8>(reinterpret_cast<const uint8*>("windows-profile"), 15));
     return options;
 }
 

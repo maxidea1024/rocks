@@ -5,6 +5,7 @@
 #include <UiCore/CacheRoot.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/HitGrid.h>
+#include <UiCore/LinkService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/AccessibleNode.h>
@@ -77,6 +78,9 @@ public:
     // 창의 화면 색 서비스다(Docs/Design/UiToolkit 25.8절 — 스포이드). 빈 포인터면 뗀다. 있고 없음이
     // 바뀌면 스타일 revision이 올라 다음 측정에서 스포이드 버튼이 활성·비활성을 다시 맞춘다.
     Result<void> SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept;
+    // 링크 열기 서비스를 단다(Docs/Design/UiToolkit 27.10절 — 빈 포인터면 뗀다). 리치 텍스트 링크가
+    // 클릭 콜백이 처리하지 않은 href를 연다.
+    Result<void> SetLinkService(SharedPtr<LinkService> service) noexcept;
     // 그 포인터의 capture가 커서를 잠갔는지다(시험·진단).
     bool IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept;
 
