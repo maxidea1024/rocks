@@ -35,7 +35,11 @@ void ObjectRegistry::ClearMarksLocked() noexcept {
 }
 
 Result<uint16> ObjectRegistry::AcquireGcType(const RuntimeTypeOps& ops) noexcept {
-    const void* key = &ops;
+    // 키는 함수표 주소가 아니라 내용이다(trace·참조 위치 함수·병렬 trace 안전·잎 — Docs/Design/
+    // TypeRevision.ko.md TR-D13): 같은 C++ 저장 배치의 레코드(타입 revision·같은 대리 타입을 쓰는
+    // 스크립트 클래스)가 항목 하나를 공유해 표가 자라지 않는다. 함수 코드가 같으면 동작도 같으므로
+    // 링커가 같은 코드를 합쳐도 공유가 맞다.
+    const void* key = reinterpret_cast<const void*>(ops.trace);
     const bool leaf = !ops.hasStrongReferences && options_.policy.packageNativeType == nullptr;
     uint32 bucket = gcTypeIndexCapacity_ == 0 ? 0 : GcTypeBucket(key, gcTypeIndexCapacity_);
     for (uint32 probe = 0; probe < gcTypeIndexCapacity_; ++probe) {
@@ -44,24 +48,11 @@ Result<uint16> ObjectRegistry::AcquireGcType(const RuntimeTypeOps& ops) noexcept
             break;
         }
 
-        GcType& type = gcTypes_[index];
-        if (type.key != key) {
+        const GcType& type = gcTypes_[index];
+        if (type.key != key || type.referenceLayout != ops.referenceLayout ||
+            type.parallelTraceSafe != ops.parallelTraceSafe || type.leaf != leaf) {
             bucket = (bucket + 1) & (gcTypeIndexCapacity_ - 1);
             continue;
-        }
-
-        // 같은 주소를 새 레코드가 쓰는 경우(옛 레코드 해제 뒤)를 위해 값을 다시 채운다. 참조
-        // 위치 표는 함수가 바뀌었으면 다시 정한다(그때는 옛 타입의 객체가 남아 있지 않다).
-        type.trace = ops.trace;
-        type.parallelTraceSafe = ops.parallelTraceSafe;
-        type.leaf = leaf;
-        if (type.referenceLayout != ops.referenceLayout) {
-            ReleaseRegistryMemory(allocator_, type.slots);
-            type.slots = nullptr;
-            type.slotCount = 0;
-            type.hasArray = false;
-            type.layout = GcType::Layout::Unknown;
-            type.referenceLayout = ops.referenceLayout;
         }
 
         return Result<uint16>::Success(static_cast<uint16>(index));

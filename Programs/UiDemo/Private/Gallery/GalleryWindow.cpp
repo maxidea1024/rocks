@@ -55,6 +55,10 @@ const DragDropPage& GalleryWindow::DragDrop() const noexcept {
     return dragDrop_;
 }
 
+const ChartsPage& GalleryWindow::Charts() const noexcept {
+    return charts_;
+}
+
 BrowserView* GalleryWindow::ContentBrowser() const noexcept {
     return contentBrowser_.Get();
 }
@@ -193,6 +197,16 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
 
         dragDrop_ = Move(dragDrop.Value());
         result = AddTab(dock, DragDropTab, dragDrop_.root);
+    }
+
+    if (result) {
+        auto charts = BuildChartsPage(context_);
+        if (!charts) {
+            return Fail("charts page", charts);
+        }
+
+        charts_ = Move(charts.Value());
+        result = AddTab(dock, ChartsTab, charts_.root);
     }
 
     if (result) {

@@ -182,7 +182,7 @@ TEST(UnrealExchange_FixtureBlobTampering) {
         REQUIRE(FixtureFile("assets/Game/Meshes/SM_Rock.json", path));
         REQUIRE(files.ReplaceOnce(
             path.View(), "67963a6ab09b18f2b4b5b88c20074d272f0a3001c2c40820db2cb22488a07b3a",
-            "4fb8f2852abd9d09d75860b1581d665ce9d289117aa4da99bc4e27a237467769"));
+            "405dd74323b1f86fb4b5b88c20074d272f0a3001c2c40820db2cb22488a07b3a"));
         ExchangeReadOptions options;
         options.verifyBlobs = false;
         ExchangeBundle bundle(allocator);

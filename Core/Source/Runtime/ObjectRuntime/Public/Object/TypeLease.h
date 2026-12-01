@@ -315,6 +315,20 @@ public:
     // 타입을 다른 TypeId로 등록한 별칭은 구분된다.
     bool IsA(TypeId expected) const noexcept;
 
+    // 두 클래스 레코드의 엔진 부분이 같은지다(Docs/Design/TypeRevision.ko.md TR-D5 — 같은 객체
+    // 저장소를 두 schema로 읽어도 되는가): 크기·정렬·native 타입, 필드 표(ID·종류·값 형식·flag),
+    // 선언 subobject 표, interface 구현 표, WorldOnly·Abstract flag와 Within. 빈 lease는 Fatal이다.
+    bool HasSameObjectLayout(const TypeLease& other) const noexcept;
+
+    // 이 레코드의 revision 번호다(첫 등록 1 — Docs/Design/TypeRevision.ko.md TR-D1). 빈 lease는
+    // Fatal이다.
+    uint32 Revision() const noexcept;
+
+    // 이 레코드가 그 TypeId의 현재 revision인지다(RegisterRevision 뒤의 옛 레코드는 거짓 — TR-D3).
+    // 소유 스레드의 RegisterRevision이 바꿀 수 있으므로 다른 스레드에서는 돌려받은 직후 달라질 수
+    // 있다. 빈 lease는 Fatal이다.
+    bool IsCurrent() const noexcept;
+
     // 이 클래스가 구현한 interface의 구현 항목이다(Docs/Design/InterfaceReflection.ko.md IR-D6 —
     // 펼친 표를 한 번 훑는다, base 클래스가 구현한 것과 조상 interface 포함). 구현하지 않았거나
     // 클래스가 아닌 lease(interface·struct·enum)면 null이다. 반환 항목은 이 lease(또는 같은

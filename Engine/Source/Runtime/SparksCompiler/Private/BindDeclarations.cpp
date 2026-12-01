@@ -773,10 +773,17 @@ void NameBinder::ResolveBases(uint32 module, uint32 classSymbol, uint32 list) no
                 repeated = repeated || c.symbolBases_[at] == base;
             }
 
+            // C++ 클래스만 구현하는 엔진 interface(NativeOnly — scriptImplementable false)는 Sparks
+            // class가 구현할 수 없다(Docs/Design/InterfaceReflection.ko.md 10절).
+            const bool nativeOnly =
+                isInterface && entry.kind == SymbolKind::EngineType &&
+                !c.schemas_[entry.index].schema.Types()[entry.item].scriptImplementable;
             if (!isInterface) {
                 problem = StringView("'{}' is not an interface; only the first base is a class.");
             } else if (repeated) {
                 problem = StringView("Interface '{}' is listed twice.");
+            } else if (nativeOnly) {
+                problem = StringView("Interface '{}' is implemented only by engine (C++) classes.");
             }
         }
 

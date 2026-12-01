@@ -1,6 +1,7 @@
 #include "EffectsPage.h"
 
 #include "GalleryTextures.h"
+#include "LineSample.h"
 
 #include <UiFramework/Effects/BackgroundBlur.h>
 #include <UiFramework/Effects/CachePanel.h>
@@ -215,6 +216,14 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context) noexcept {
             if (status.Take(stage)) {
                 rows.AddRow("Viewport", "Viewport (scene texture + UI)", stage.Value());
             }
+        }
+    }
+
+    // 선·삼각형 그리기(Docs/Design/UiToolkit 30.5절 UW4h1b)다.
+    {
+        auto lines = SharedPtr<LineSample>::TryMake(context.allocator, context.allocator);
+        if (status.Take(lines)) {
+            rows.AddRow("Lines", "PaintList::TryAddLines / TryAddTriangles", lines.Value());
         }
     }
 
