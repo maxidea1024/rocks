@@ -188,11 +188,11 @@ TEST(ValueKinds_RegisteredWritesValidateAndReadBack) {
                       .Error() == ErrorCode::TypeMismatch);
 
             FieldValue read(allocator);
-            REQUIRE(FieldOps(lease.Value(), "source").read(objects, access, handle, read));
+            REQUIRE(FieldOps(lease.Value(), "source").Read(objects, access, handle, read));
             CHECK(read.kind == ValueKind::AssetId && read.guid == SourceAsset.value);
-            REQUIRE(FieldOps(lease.Value(), "hash").read(objects, access, handle, read));
+            REQUIRE(FieldOps(lease.Value(), "hash").Read(objects, access, handle, read));
             CHECK(read.kind == ValueKind::Digest256 && read.digest == SampleDigest());
-            REQUIRE(FieldOps(lease.Value(), "icon").read(objects, access, handle, read));
+            REQUIRE(FieldOps(lease.Value(), "icon").Read(objects, access, handle, read));
             CHECK(read.kind == ValueKind::SoftObjectReference && read.guid == IconAsset.value);
             CHECK(read.string.View() == StringView("Body.Socket"));
 
@@ -200,7 +200,7 @@ TEST(ValueKinds_RegisteredWritesValidateAndReadBack) {
             FieldValue null(allocator);
             null.kind = ValueKind::SoftObjectReference;
             REQUIRE(FieldOps(lease.Value(), "icon").write(objects, access, handle, null));
-            REQUIRE(FieldOps(lease.Value(), "icon").read(objects, access, handle, read));
+            REQUIRE(FieldOps(lease.Value(), "icon").Read(objects, access, handle, read));
             CHECK(read.guid == Guid{} && read.string.ByteCount() == 0);
         }
 

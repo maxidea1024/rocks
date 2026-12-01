@@ -310,8 +310,8 @@ TEST(StructRegistry_ClassStructFields) {
     };
     RuntimeFieldOps structField{InnerId, nullptr, {}, nullptr, &ClassEncode, &ClassDecode, Key(0)};
     RuntimeFieldOps withRead = structField;
-    withRead.read = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-                       FieldValue&) noexcept { return Result<void>::Success(); };
+    withRead.read = [](const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&,
+                       ObjectHandle, FieldValue&) noexcept { return Result<void>::Success(); };
     CHECK(registerOwner(withRead).Error() == ErrorCode::InvalidArgument);
     RuntimeFieldOps noCodec = structField;
     noCodec.encode = nullptr;
@@ -517,9 +517,8 @@ TEST(StructRegistry_CrossValidatedRules) {
                               Move(ops));
     };
     RuntimeFieldOps withStaged{InnerId, nullptr, {}, nullptr, &ClassEncode, &ClassDecode, Key(2)};
-    withStaged.writeStaged = [](ConstructionContext&, ObjectHandle, const FieldValue&) noexcept {
-        return Result<void>::Success();
-    };
+    withStaged.writeStaged = [](const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
+                                const FieldValue&) noexcept { return Result<void>::Success(); };
     CHECK(registerOwner(withStaged, 0).Error() == ErrorCode::InvalidArgument);
     RuntimeFieldOps cache{InnerId, nullptr, {}, nullptr, nullptr, nullptr, Key(2)};
     CHECK(registerOwner(cache, 0).Error() == ErrorCode::InvalidArgument);

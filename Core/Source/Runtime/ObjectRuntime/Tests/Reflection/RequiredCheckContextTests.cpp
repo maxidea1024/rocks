@@ -173,7 +173,8 @@ template <auto Member>
 RuntimeFieldOps ScalarField(Guid id) noexcept {
     using O = typename detail::StructMemberPointer<decltype(Member)>::Owner;
     RuntimeFieldOps ops = CodecField<Member>(id);
-    ops.read = [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
+    ops.read = [](const RuntimeFieldOps&, ObjectRegistry& registry,
+                  const ObjectAccessContext& access, ObjectHandle object,
                   FieldValue& value) noexcept {
         return detail::ReadGeneratedField<O>(registry, access, object, Member, value);
     };
@@ -181,15 +182,15 @@ RuntimeFieldOps ScalarField(Guid id) noexcept {
                    const FieldValue& value) noexcept {
         return detail::WriteGeneratedField<O>(registry, access, object, Member, value);
     };
-    ops.writeStaged = [](ConstructionContext& transaction, ObjectHandle object,
-                         const FieldValue& value) noexcept {
+    ops.writeStaged = [](const RuntimeFieldOps&, ConstructionContext& transaction,
+                         ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedStagedField<O>(transaction, object, Member, value);
     };
     return ops;
 }
 
-Result<void> ReadLinkStaged(ConstructionContext& transaction, ObjectHandle object,
-                            FieldValue& out) noexcept {
+Result<void> ReadLinkStaged(const RuntimeFieldOps&, ConstructionContext& transaction,
+                            ObjectHandle object, FieldValue& out) noexcept {
     auto owner = transaction.Get<Linked>(object);
     if (!owner) {
         return Result<void>::Failure(owner.Error());
@@ -631,7 +632,7 @@ TEST(RequiredCheck_MarkMakesStagedWritesBusyUntilTheCheckEnds) {
                 FieldValue seven(allocator);
                 seven.kind = ValueKind::UInt32;
                 seven.unsignedInteger = 7;
-                CHECK(count->writeStaged(transaction, first.Value(), seven).Error() ==
+                CHECK(count->WriteStaged(transaction, first.Value(), seven).Error() ==
                       ErrorCode::Busy);
                 CHECK(owner.Value()->count == 0);
                 CHECK(transaction.Commit().Error() == ErrorCode::Busy);

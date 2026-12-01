@@ -56,6 +56,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSetterSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCompoundSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsContactSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsCookedShapeTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsDofSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsForceSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp",
@@ -176,7 +177,8 @@ public abstract class TestsModule : ModuleRules
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
         ["ObjectSerialization"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
-        ["Physics"] = ["ConfigTestFixtures"],
+        // The cooked shape tests (PhysicsModule 7.1.30 PH6e3a) recompute cooked byte hashes to reach the restore checks behind the hash check.
+        ["Physics"] = ["ConfigTestFixtures", "ContentHashing"],
         ["PlatformBase"] = ["Core"],
         ["ReflectionText"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
         // The RenderBase tests also cover its integration with the engine (render settings through Config, GPU trace through TraceAnalysis, the

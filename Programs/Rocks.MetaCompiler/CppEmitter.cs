@@ -792,7 +792,7 @@ internal static partial class CppEmitter
                     return;
                 }
 
-                Body("+[](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object, FieldValue& out) noexcept -> Result<void> {");
+                Body("+[](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object, FieldValue& out) noexcept -> Result<void> {");
                 Body($"return detail::ReadGeneratedField<{native}>(registry, access, object, {member}, out); }},");
                 Body("+[](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object, const FieldValue& value) noexcept -> Result<void> {");
                 if (field.Spec.ReadOnly)
@@ -810,7 +810,7 @@ internal static partial class CppEmitter
                 }
 
                 Body("},");
-                Body("+[](ConstructionContext& construction, ObjectHandle object, const FieldValue& value) noexcept -> Result<void> {");
+                Body("+[](const RuntimeFieldOps&, ConstructionContext& construction, ObjectHandle object, const FieldValue& value) noexcept -> Result<void> {");
                 Body($"return detail::WriteGeneratedStagedField<{native}>(construction, object, {member}, value); }},");
                 // Enum 필드(Optional<enum> 포함)는 정적 thunk의 enum native 키를 싣는다(등록이 대상 enum 레코드와 대조한다). 단일 값
                 // 필드도 경로 접근 thunk를 싣는다(리플렉션 B9i3c0 — staged 객체의 경로 연산과 Detach·Attach가 쓴다. 게시된 객체의

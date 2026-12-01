@@ -116,7 +116,7 @@ TEST(ClassRefField_WritesCheckRegistrationClassAndBase) {
             REQUIRE(anyOps->write(objects, access, handle,
                                   ClassValueOf(allocator, TypeIdOf<ClassLeaf>())));
             FieldValue read(allocator);
-            REQUIRE(anyOps->read(objects, access, handle, read));
+            REQUIRE(anyOps->Read(objects, access, handle, read));
             CHECK(read.kind == ValueKind::ClassReference && read.guid == TypeIdOf<ClassLeaf>());
             With(objects, handle, [](ClassHolder& value) noexcept {
                 CHECK(value.any.Id() == TypeIdOf<ClassLeaf>());
@@ -153,17 +153,17 @@ TEST(ClassRefField_StagedWritesCheckClasses) {
             auto owner = construction.Create<ClassHolder>(TypeIdOf<ClassHolder>());
             REQUIRE(owner);
             CHECK(
-                ErrorOf(derivedOps->writeStaged(construction, owner.Value(),
+                ErrorOf(derivedOps->WriteStaged(construction, owner.Value(),
                                                 ClassValueOf(allocator, TypeIdOf<ClassBase>()))) ==
                 ErrorCode::InvalidArgument);
             CHECK(
-                ErrorOf(derivedOps->writeStaged(construction, owner.Value(),
+                ErrorOf(derivedOps->WriteStaged(construction, owner.Value(),
                                                 ClassValueOf(allocator, TypeIdOf<ClassValue>()))) ==
                 ErrorCode::InvalidArgument);
-            CHECK(ErrorOf(derivedOps->writeStaged(
+            CHECK(ErrorOf(derivedOps->WriteStaged(
                       construction, owner.Value(),
                       ClassValueOf(allocator, TypeId{0x435246, 0x79}))) == ErrorCode::NotFound);
-            REQUIRE(derivedOps->writeStaged(construction, owner.Value(),
+            REQUIRE(derivedOps->WriteStaged(construction, owner.Value(),
                                             ClassValueOf(allocator, TypeIdOf<ClassLeaf>())));
             const ObjectHandle roots[] = {owner.Value()};
             RootRef<Object> held[1];

@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 2 · 상태: 설계
+기준일: 2026-12-02 · 개정 3 · 상태: XF1 구현
 
 ## 개정 이력
 
+- 개정 3(2026-12-02): XF1 구현과 리뷰 반영(6절) — EditorOnly 거부, bitfield는 path가 비어 자연히 막힘, instance hook 판정은 기반 사슬까지, 상속 객체 밖 필드는 상자 형식(값 ops native 타입)도 같아야, 쓰기 dispatch는 대상 객체 실제 타입의 함수표, XF3 완료 조건에 Required 검사의 staged load.
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — 값 단위 칸만 dispatcher로 채우고 경로·상자·게시는 경로 실행기의 명시 분기(XF-D4·XF-D7), store를 준비·확정 두 단계로(CN3b 원자 교환 — XF-D13), attach 표지 bit·staged 생성 attach·host 문맥 수명(XF-D6), 스레드 규칙(XF-D14), ReflectionText를 XF3에, revision 비교는 FieldId 기준·교체는 attach를 다시 부르지 않음(XF-D9), 재컴파일과 레코드 지문(XF-D10), 객체 필드는 약한 참조(XF-D5), 복제 경로 확인(XF3).
 - 개정 1(2026-12-02): 첫 설계 — 연동 요구 SE-O3(Docs/Design/SparksEngineIntegration.ko.md 2.2절)의 엔진 몫.
 
@@ -76,7 +77,8 @@ Sparks 클래스의 필드는 C++ 멤버가 아니라 VM instance 저장소에 �
 - **XF-D5 허용 형식.** 객체 밖 필드에 다음은 둘 수 없다(InvalidArgument).
   - Registry 참조를 담는 형식: 강한 `ObjectReference`, ObjectRefArray·ObjectRefMap, 강한 참조를 품은 struct. 스크립트 상태는 GC root가 아니고 객체 참조는 약한 handle이다(SL 00 KeyDecisions, 4.1절). 그래서 trace·참조 위치 표·클러스터 장부는 객체 밖 필드를 보지 않는다.
   - `FieldKind::Event`.
-  - bitfield.
+  - EditorOnly — 에디터 데이터 빌드와 게임 빌드의 host 필드 집합이 갈린다. SL이 편집 전용 스크립트 필드를 정할 때까지 거부한다.
+  - bitfield — FieldSchema에 표지가 없는 C++ 멤버 성질이다. 객체 밖 필드는 path 등 객체 안 칸이 비어야 하므로 자연히 막힌다.
 
   약한·Soft 참조, ClassRef, 값 struct, 배열·Map·Set, Optional은 허용한다. 단 host가 그 형식의 `MakeExternalFieldOps<T>`를 줄 수 있어야 한다.
 
@@ -164,7 +166,7 @@ Sparks 클래스의 필드는 C++ 멤버가 아니라 VM instance 저장소에 �
 |---|---|---|
 | XF1 등록 | `RuntimeExternalFieldOps`·`PreparedExternalStore`, `RuntimeTypeOps::externalInstance`, `read`·`readStaged`·`writeStaged` self 인자(생성 템플릿·수동 함수표·시험 함께), 등록 검증(XF-D4·D5·D6), 값 단위 dispatcher 채우기(본체는 Unsupported 자리), `TypeLease::IsExternalField`, `HasSameObjectLayout` 개정(XF-D9), `detail::MakeExternalFieldOps<T>` | 등록 수락·거부 시험, 기존 시험 전부 통과 |
 | XF2 수명 | `externalAttached` bit, 슬롯 생성 helper의 attach(공개·staged), `DestroyReclaimed`의 release, 관찰자 순서 | attach 실패 rollback(release 없음)·staged 생성 attach·Rollback release 1회·GC 회수·종료 release·관찰자 → release 순서 시험 |
-| XF3 접근 | dispatcher 본체(read·write·encode·decode·변경 비교), 경로 실행기 분기(`DetachExternal`·`CommitExternal` — 게시·staged·Detach·Attach·`PathCommitThroughSetter`), 두 단계 store와 CN3b 교환, ReflectionText 대입·export, Changed·변경 표지·같음 비교, 스레드 규칙(XF-D14), 복제 경로(spawn·prefab 인스턴스·Duplicate)가 그래프 encode·decode를 지나는지 확인(메모리 복사 경로가 있으면 같은 분기 추가) | 가짜 host로 읽기·쓰기, 게시 하위 경로(struct 멤버·배열 원소), staged 로드·prefab override, undo·Interactive Cancel, 텍스트 대입·export, 그래프 왕복, 통지·같은 값 쓰기 무통지, prepare 실패 시 아무것도 안 바뀜, WrongThread, revision 교체 뒤 객체 밖 필드 추가·삭제와 통지 재매김 시험 |
+| XF3 접근 | dispatcher 본체(read·write·encode·decode·변경 비교), 경로 실행기 분기(`DetachExternal`·`CommitExternal` — 게시·staged·Detach·Attach·`PathCommitThroughSetter`), 두 단계 store와 CN3b 교환, ReflectionText 대입·export, Changed·변경 표지·같음 비교, 스레드 규칙(XF-D14), 복제 경로(spawn·prefab 인스턴스·Duplicate)가 그래프 encode·decode를 지나는지 확인(메모리 복사 경로가 있으면 같은 분기 추가) | 가짜 host로 읽기·쓰기, 게시 하위 경로(struct 멤버·배열 원소), staged 로드·prefab override, undo·Interactive Cancel, 텍스트 대입·export, 그래프 왕복, 통지·같은 값 쓰기 무통지, prepare 실패 시 아무것도 안 바뀜, Required 객체 밖 필드의 생성 끝 검사(staged load), WrongThread, revision 교체 뒤 객체 밖 필드 추가·삭제와 통지 재매김 시험 |
 | XF4 레코드 | raw 대상 load, 분류의 객체 밖 필드 취급, `ExternalDefaults` 이유(기억되는 실패), A5b 차이 쓰기, Debug 대조(XF-D11) | 레코드·차이 저장·기억 시험 |
 
 host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·migration은 EI6(TypeRevision TR3)이다.
@@ -174,3 +176,12 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - 스크립트 이벤트의 엔진 노출: 객체 밖 Event 필드. VM 이벤트 표를 엔진 `MulticastDelegate` 형태로 보이게 할지는 EI3 연결 규칙과 함께 정한다.
 - 소유 component 필드: default subobject 도입(RuntimeClassMetadata L2)과 함께 객체 안 선언 subobject로 다룬다.
 - Sparks struct·enum 런타임 등록(스크립트 선언 형식의 객체 밖 필드).
+
+## 6. 구현(XF1)
+
+- **RuntimeTypeOps.h:** `ExternalFieldTarget`·`PreparedExternalStore`(64 byte, 16 정렬 — `PreparedExternalStoreBytes`)·`RuntimeExternalFieldOps`·`RuntimeExternalInstanceOps`, `RuntimeFieldOps::external`(끝 칸 — 생성 코드의 위치 초기화가 그대로다), `read`·`writeStaged`·`readStaged`의 self 인자와 편의 멤버 `Read`·`WriteStaged`·`ReadStaged`, `FieldWriteOperation::Bind`의 self, `RuntimeTypeOps::externalInstance`.
+- **등록(TypeRegistryRegister.cpp·새 ExternalFields.cpp):** `IsValidExternalField`(객체 안 칸 전부 비어 있음 — apply 포함, host 연산 갖춤, 단일 값은 slot 변환·aggregate는 변환 없음과 enter, 강한 참조·Event·EditorOnly 거부), struct 대상 강한 참조 검사를 객체 밖 필드에도, completeFieldLayout codec 판정에 객체 밖 필드 포함, instance hook 규칙(자기 함수표 + 기반 사슬, Abstract는 hook 없이 허용, 사슬에 객체 밖 필드가 없으면 hook·context 금지), 상속 필드의 저장 모드와 상자 형식 동일(TypeMismatch), 등록된 복사본의 값 단위 칸을 dispatcher로(`BindExternalDispatch` — 본체는 XF3까지 Unsupported).
+- **쓰기(RuntimeTypeOps.cpp):** `FieldWriteOperation`이 객체 밖 필드면 검증·통지 비교는 그대로 하고 callback 자리에서 대상 객체 실제 타입 함수표의 dispatcher(`detail::ExternalWrite`)를 부른다.
+- **TypeLease:** `IsExternalField`, `HasSameObjectLayout`이 객체 안 필드만 FieldId로 짝지어 비교(`SameInObjectFields` — 서술이 하나라도 다르면 교체 거부, R3).
+- **생성 코드:** 메타 컴파일러 read·writeStaged lambda와 bitfield 템플릿에 self 인자. 시험 수동 함수표·UiWidget `WidgetTemplate.cpp` 호출을 편의 멤버로.
+- **시험:** `ExternalFieldRegistrationTests.cpp` — 등록·dispatcher 채움·IsExternalField·지금은 Unsupported인 읽기·쓰기, 거부 사례, 파생의 저장 모드·상자 형식, hook 사슬 규칙, 쓰기 검증 순서, revision 비교.

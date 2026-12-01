@@ -105,7 +105,7 @@ struct Fixture {
                     return Result<void>::Failure(ErrorCode::Unsupported);
                 }
 
-                return ops->read(registry, access, object, out);
+                return ops->Read(registry, access, object, out);
             }
         }
 
