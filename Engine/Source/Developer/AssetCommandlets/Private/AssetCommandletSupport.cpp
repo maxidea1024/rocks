@@ -27,10 +27,13 @@ bool FailOnOutOfMemory(ErrorCode error, Result<int32>& failure) noexcept {
 
 bool OpenProject(CommandletOutput& output, Allocator& allocator, StringView command,
                  StringView project, StringView engineDirectory, ProjectLayout& layout,
-                 Result<int32>& failure) noexcept {
+                 Result<int32>& failure, AssetSessionScope scope) noexcept {
     String directory(allocator);
     String name(allocator);
-    if (project.IsEmpty()) {
+    const bool engineOnly = scope == AssetSessionScope::EngineOnly;
+    if (engineOnly) {
+        project = StringView();
+    } else if (project.IsEmpty()) {
         // 현재 디렉터리를 절대 경로로 만든 뒤(layout이 작업 디렉터리 기준으로 푼다) 위로 찾는다.
         ProjectLayout working(allocator);
         if (auto initialized = working.Initialize(".", StringView()); !initialized) {
@@ -89,10 +92,15 @@ bool OpenProject(CommandletOutput& output, Allocator& allocator, StringView comm
         if (!FailOnOutOfMemory(initialized.Error(), failure)) {
             failure =
                 Fail(output, allocator, command, 1, "'{}' is not a usable project directory ({})",
-                     project, ErrorCodeName(initialized.Error()));
+                     engineOnly ? engine : project, ErrorCodeName(initialized.Error()));
         }
 
         return false;
+    }
+
+    // 엔진 전용 배치에는 프로젝트 기술자가 없다.
+    if (engineOnly) {
+        return true;
     }
 
     // --project로 준 디렉터리에도 프로젝트 기술자가 있어야 한다(오타로 빈 색인을 내지 않게).
@@ -265,9 +273,9 @@ uint32 RemainingWaitMilliseconds(uint32 waitMilliseconds, uint64 startNanosecond
 
 bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView command,
                  StringView project, StringView engineDirectory, StringView wait, bool write,
-                 EditSession& session, Result<int32>& failure) noexcept {
-    if (!OpenProject(output, allocator, command, project, engineDirectory, session.layout,
-                     failure)) {
+                 EditSession& session, Result<int32>& failure, AssetSessionScope scope) noexcept {
+    if (!OpenProject(output, allocator, command, project, engineDirectory, session.layout, failure,
+                     scope)) {
         return false;
     }
 
@@ -276,13 +284,15 @@ bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView comm
         uint32 milliseconds = 0;
         (void)ParseWaitMilliseconds(wait, milliseconds);
         if (auto held = session.lock.Acquire(session.layout, milliseconds); !held) {
+            const StringView what = scope == AssetSessionScope::EngineOnly ? StringView("engine")
+                                                                           : StringView("project");
             failure = held.Error() == ErrorCode::Busy
                           ? Fail(output, allocator, command, 1,
-                                 "Busy: {}: the project is locked by another process; use "
+                                 "Busy: {}: the {} is locked by another process; use "
                                  "--wait=<seconds>",
-                                 session.layout.Root())
-                          : Fail(output, allocator, command, 1, "{}: {}: cannot lock the project",
-                                 ErrorCodeName(held.Error()), session.layout.Root());
+                                 session.layout.Root(), what)
+                          : Fail(output, allocator, command, 1, "{}: {}: cannot lock the {}",
+                                 ErrorCodeName(held.Error()), session.layout.Root(), what);
             return false;
         }
     }

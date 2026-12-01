@@ -90,6 +90,8 @@ bool SameManifest(const CookedManifest& left, const CookedManifest& right) noexc
                           Span<const uint8>(right.profileSettings.bytes, 32)) &&
                 SameBytes(Span<const uint8>(left.cookSettings.bytes, 32),
                           Span<const uint8>(right.cookSettings.bytes, 32)) &&
+                SameBytes(Span<const uint8>(left.engineContentSettings.bytes, 32),
+                          Span<const uint8>(right.engineContentSettings.bytes, 32)) &&
                 left.cookerVersion == right.cookerVersion &&
                 left.cookedBy.majorVersion == right.cookedBy.majorVersion &&
                 left.cookedBy.minorVersion == right.cookedBy.minorVersion &&
@@ -672,9 +674,9 @@ TEST(CookedManifest_StructureTampering) {
         CHECK(expect(withRaw([&](ManifestRaw& raw) { raw.magic[index] ^= 1; }), F::Magic, Head));
     }
 
-    // v1·v2(10.3절 4항·20.1 5 — reader를 두지 않는다)도 UnsupportedVersion이다.
-    const uint32 versions[] = {0, 1, 2, CookedManifestFormatVersion + 1,
-                               NumericLimits<uint32>::Max()};
+    // v1·v2·v3(10.3절 4항·20.1 5·10.4절 — reader를 두지 않는다)도 UnsupportedVersion이다.
+    const uint32 versions[] = {
+        0, 1, 2, 3, CookedManifestFormatVersion + 1, NumericLimits<uint32>::Max()};
     for (uint32 version : versions) {
         AssetDiagnostic failure;
         CHECK(ReadCookedManifest(
@@ -865,10 +867,10 @@ TEST(CookedManifest_StructureTampering) {
     CookedManifest empty(allocator);
     FillManifestHeader(empty);
     const Array<uint8> emptyBytes = EncodeManifest(allocator, empty);
-    constexpr usize HeaderFieldCount = 7;
+    constexpr usize HeaderFieldCount = 8;
     const CookedManifestField headerFields[HeaderFieldCount] = {
-        F::ProfileId,     F::ProfileSettings, F::CookSettings, F::CookerVersion,
-        F::EngineVersion, F::BackendCount,    F::ArtifactCount};
+        F::ProfileId,     F::ProfileSettings, F::CookSettings, F::EngineContentSettings,
+        F::CookerVersion, F::EngineVersion,   F::BackendCount, F::ArtifactCount};
     bool seen[HeaderFieldCount] = {};
     for (usize length = 16; length < emptyBytes.Size(); ++length) {
         Array<uint8> cut = Copy(allocator, emptyBytes.View().Slice(0, length));
@@ -1172,6 +1174,9 @@ TEST(CookedManifest_ProfileAndMergeChecks) {
         } else if (change == 4) {
             // 엔진 버전은 병합 판정에 쓰지 않는다.
             ++incoming.cookedBy.majorVersion;
+        } else if (change == 5) {
+            incoming.engineContentSettings.bytes[7] ^= 1;
+            expected = F::EngineContentSettings;
         }
 
         AssetDiagnostic merge;

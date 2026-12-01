@@ -58,6 +58,8 @@ struct ControlCommand {
     // 실효 우선순위(옵션 재정의 또는 사운드 값)와 voice를 잃어도 남을지다(3.41.1절).
     float priority = DefaultSoundPriority;
     bool remainActiveIfDropped = false;
+    // SkipToNow(3.46.11절 — 스트림 시작 대기 없이 시작)다.
+    bool startNow = false;
     // Play: 분류 사슬과 재생 옵션(3.43.1절 — 사슬은 옵션 > 사운드 > 엔진 기본).
     SoundCategoryChainRef category;
     bool alwaysPlay = false;

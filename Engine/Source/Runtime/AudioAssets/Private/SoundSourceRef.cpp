@@ -124,7 +124,9 @@ Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,
         !IsFiniteWithin(playable.pitch, audio::MinPitch, audio::MaxPitch) ||
         !IsFiniteWithin(playable.priority, MinSoundPriority, MaxSoundPriority) ||
         static_cast<uint8>(playable.virtualizationMode) >
-            static_cast<uint8>(SoundVirtualizationMode::SeekRestart)) {
+            static_cast<uint8>(SoundVirtualizationMode::SeekRestart) ||
+        static_cast<uint8>(playable.starvationPolicy) >
+            static_cast<uint8>(SoundStarvationPolicy::Skip)) {
         return Created::Failure(ErrorCode::InvalidArgument);
     }
 

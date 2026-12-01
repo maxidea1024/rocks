@@ -14,8 +14,16 @@ using CacheLock = platform::LockOwner<platform::Mutex>;
 constexpr usize ChunkBufferAlignment = 16;
 
 SoundReadPriority PriorityOf(audio::AudioChunkUrgency urgency) noexcept {
-    return urgency == audio::AudioChunkUrgency::Starving ? SoundReadPriority::Critical
-                                                         : SoundReadPriority::High;
+    switch (urgency) {
+    case audio::AudioChunkUrgency::Prepare:
+        return SoundReadPriority::Normal;
+    case audio::AudioChunkUrgency::Playback:
+        return SoundReadPriority::High;
+    case audio::AudioChunkUrgency::Starving:
+        return SoundReadPriority::Critical;
+    }
+
+    return SoundReadPriority::High;
 }
 
 audio::AudioChunkAcquire FailedAcquire(ErrorCode error) noexcept {
@@ -740,6 +748,21 @@ void AudioChunkCache::Trim() noexcept {
     }
 
     Bury(allocator_, graveyard);
+}
+
+bool AudioChunkCache::IsReady(const SoundStreamData& data, uint32 index) const noexcept {
+    if (index == 0) {
+        return true;
+    }
+
+    CacheLock lock(mutex_);
+    for (const Entry* entry = head_; entry != nullptr; entry = entry->next) {
+        if (entry->serial == data.Serial() && entry->index == index) {
+            return entry->state == EntryState::Ready;
+        }
+    }
+
+    return false;
 }
 
 AudioChunkCacheStats AudioChunkCache::Stats() const noexcept {

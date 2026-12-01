@@ -214,6 +214,9 @@ private:
         AudioStreamRing* stream = nullptr;
         uint32 streamStartFrame = 0;
         bool streamLoop = false;
+        // 굶음 정책(AudioStreamClipDesc의 skipStarvation·startNow — 3.46.11절)이다.
+        bool streamSkip = false;
+        bool streamStartNow = false;
     };
 
     // 제어 스레드만 쓴다.
@@ -271,6 +274,10 @@ private:
         bool awaitingStream = false;
         // 일시정지된 Play라 시작을 미뤘다(시작 시각·원본 소비 없음 — 3.44.5절).
         bool startDeferred = false;
+        // 굶음 Skip의 원본 frame 빚(소수부 누적)과, SkipToNow라 처음 PCM이 올 때까지 건너뛰는지다
+        // (3.46.11절).
+        double skipDebt = 0.0;
+        bool skipUntilFed = false;
         // 일시정지 상태·전용 gain ramp(slot.gain과 따로 — 공간 재생은 묶음마다 gain을 다시 낸다)와
         // 읽지 않은 누적 mix frame, 이번 구간에 게시할 변화가 있는지다.
         PauseState pauseState = PauseState::Running;
@@ -412,6 +419,10 @@ private:
     void RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint32 frames) noexcept;
     uint32 FillInput(VoiceSlot& slot, uint32 frames) noexcept;
     void AdvanceCursor(VoiceSlot& slot, uint32 consumed) noexcept;
+    // 굶음 Skip 빚을 링에 있는 만큼 갚는다(cursor·링을 같이 넘기고 리샘플러를 Reset — 3.46.11절).
+    void PayStreamSkip(VoiceSlot& slot) noexcept;
+    // 이 voice가 지금 굶은 시간을 건너뛰는지다(clip Skip 정책 또는 SkipToNow 첫 PCM 전).
+    bool SkipsStarvation(const VoiceSlot& slot) const noexcept;
     void PublishStart(uint32 index, VoiceSlot& slot, uint64 frame) noexcept;
     bool StreamReadyToStart(const VoiceSlot& slot) const noexcept;
     uint32 StreamRenderableFrames(VoiceSlot& slot, uint32 chunk, uint32 available) const noexcept;

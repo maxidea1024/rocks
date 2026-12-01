@@ -16,6 +16,8 @@ inline void FillManifestHeader(CookedManifest& manifest) noexcept {
     manifest.profileSettings = cooked.profileSettings;
     manifest.cookSettings =
         Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("cook-settings"), 13));
+    manifest.engineContentSettings =
+        Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("engine-content"), 14));
     manifest.cookerVersion = cooked.cookerVersion;
     manifest.cookedBy = TestEngineVersion;
 }
@@ -170,6 +172,7 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
 
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.profileSettings.bytes, 32)).IsOk();
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.cookSettings.bytes, 32)).IsOk();
+    ok = ok && out.WriteRaw(Span<const uint8>(manifest.engineContentSettings.bytes, 32)).IsOk();
     ok = ok && out.WriteU32(manifest.cookerVersion).IsOk();
     const uint32 parts[3] = {manifest.cookedBy.majorVersion, manifest.cookedBy.minorVersion,
                              manifest.cookedBy.patchVersion};

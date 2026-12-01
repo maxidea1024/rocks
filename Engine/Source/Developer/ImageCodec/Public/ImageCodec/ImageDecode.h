@@ -46,10 +46,12 @@ enum class ImageColorEncoding : uint8 {
 // 디코딩한 이미지다. pixels는 width × height × numSlices × (형식의 texel byte)이고 행 순서는 위에서
 // 아래, 행 사이 패딩 없음, 채널은 형식 순서(G·GA·RGBA), 16비트 정수와 float는 little-endian이다.
 // slice는 차례로 이어 붙인다: Cube는 면 6개(+X −X +Y −Y +Z −Z), CubeArray는 cube마다 면 6개,
-// 2DArray는 배열 순서, Volume은 깊이 순서(DDS — 다른 형식은 늘 Texture2D·1). 원본 mip은 0번만
-// 담는다(sourceMips는 slice당 원본 mip 수 — 정보, 버린 mip은 IgnoredSourceMips 경고).
+// 2DArray는 배열 순서, Volume은 깊이 순서(DDS — 다른 형식은 늘 Texture2D·1). pixels는 원본 mip
+// 0이다. DDS는 나머지 mip을 lowerMips에 담는다(mip 1부터 차례로, mip마다 모든 slice — TextureSource
+// 배치, Volume은 깊이도 줄어든다, AssetSystem 12.18 TP5b). storedMips는 담은 mip 수(pixels 포함),
+// sourceMips는 slice당 원본 mip 수(정보 — 담지 않은 mip은 IgnoredSourceMips 경고)다.
 struct DecodedImage {
-    explicit DecodedImage(Allocator& allocator) noexcept : pixels(allocator) {
+    explicit DecodedImage(Allocator& allocator) noexcept : pixels(allocator), lowerMips(allocator) {
     }
 
     TextureSourceFormat format = TextureSourceFormat::Invalid;
@@ -59,10 +61,13 @@ struct DecodedImage {
     uint32 height = 0;
     uint32 numSlices = 1;
     uint32 sourceMips = 1;
+    uint32 storedMips = 1;
     Array<uint8> pixels;
+    Array<uint8> lowerMips;
 };
 
-// 디코딩 한도다. 한 변(깊이 포함)·slice 수·결과 byte(slice 전부)가 넘으면
+// 디코딩 한도다. 한 변(깊이 포함)·slice 수·결과 byte(mip 0의 slice 전부 — DDS 나머지 mip은 합이
+// mip 0 이하라 따로 세지 않는다)가 넘으면
 // InvalidSource/CapacityExceeded다(할당 전에 판정). 16384² RGBA32F가 정확히 4 GiB다. slice 2048은
 // D3D11 배열 크기·Volume 깊이 상한이다. 임포트 원본 파일 합 한도(2 GiB)는 입력 byte라 따로 본다.
 struct ImageDecodeLimits {

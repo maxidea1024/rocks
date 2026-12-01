@@ -11,6 +11,8 @@
 // 데이터 빌드(ROCKS_WITH_EDITOR_DATA — CN-D26, Object/EditObjects.h)만이다.
 namespace rocks {
 
+class DetachedValue;
+
 // 변경 종류다(UE EPropertyChangeType 대응 — 비트, 조합 허용).
 enum class EditChangeKind : uint32 {
     // 종류 미정(UE Unspecified)이다.
@@ -96,11 +98,14 @@ struct EditQuery {
     PropertyPath path{};
 };
 
-// undo·redo가 객체 하나에 되쓴 필드들이다(AfterUndo — UE PostEditUndo, CN3b). fields는 hook 동안만
-// 유효하다.
+// undo·redo가 객체 하나에 되쓴 필드들이다(AfterUndo — UE PostEditUndo, 관찰자 OnUndoApplied —
+// Docs/Design/ChangeNotification.ko.md CN-D28). fields는 되쓴 최상위 FieldId, previous는 fields와
+// 같은 순서의 상자 주소로 되돌리기 전 값을 담는다(교환 뒤 — UE PreEditUndo에서 기억하던 옛 상태를
+// 비교할 때 쓴다). 모든 view는 hook·관찰자 콜백 동안만 유효하다.
 struct UndoEvent {
     ObjectHandle object{};
     Span<const Guid> fields{};
+    Span<const DetachedValue* const> previous{};
 };
 
 } // namespace rocks

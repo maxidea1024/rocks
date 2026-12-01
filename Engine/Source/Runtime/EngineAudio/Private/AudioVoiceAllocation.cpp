@@ -399,7 +399,7 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     }
 
     bool slotRejected = false;
-    auto clip = AcquireClip(playable, start, slotRejected);
+    auto clip = AcquireClip(playable, start, record.startNow, slotRejected);
     if (!clip) {
         // Reserved voice는 바로 놓을 수 있다.
         (void)mixer_.ReleaseVoice(voice.Value());

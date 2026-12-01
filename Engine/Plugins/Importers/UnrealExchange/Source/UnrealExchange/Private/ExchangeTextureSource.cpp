@@ -1,5 +1,8 @@
+#include <Base/NumericLimits.h>
+
 #include <ImageCodec/ImageDecode.h>
 #include <Platform/Memory.h>
+#include <Texture/TextureSource.h>
 #include <UnrealExchange/ExchangeTextureSource.h>
 
 // 교환 텍스처 원본 변환이다(Docs/Design/UnrealExchange 4.6절 2번, 4.2절 형식 대응).
@@ -45,6 +48,9 @@ constexpr StringView GammaNames[] = {"Linear", "Pow22", "sRGB"};
 constexpr uint64 SupportedLayers = 1;
 constexpr uint64 SupportedBlocks = 1;
 constexpr uint32 CubeFaces = 6;
+// uint64 비트 수다(이만큼 밀면 0 — 원본 mip 사슬 길이의 상한, 4번 판정 뒤 mip 수는 이 안이다).
+constexpr uint64 UInt64Bits = 64;
+constexpr usize MaxSourceMips = UInt64Bits;
 
 // RGBE 해제 상수다(UE FColor::FromRGBE — 2^(e − (128 + 8)), 성분 + 0.5).
 constexpr int32 RgbeExponentBias = 136;
@@ -119,7 +125,26 @@ bool SlicesMatchClass(ExchangeClass type, uint64 slices) noexcept {
     }
 }
 
-// mip 0 층 0의 blob 참조를 asset.blobs 번호로 찾는다(배치·성분·count가 형식과 맞아야 한다).
+// mip index의 한 축 크기다(max(1, extent >> index) — UE FTextureSource 원본 mip 규칙).
+uint64 MipExtent(uint64 extent, uint64 index) noexcept {
+    const uint64 shifted = index < UInt64Bits ? extent >> index : 0;
+    return shifted > 0 ? shifted : 1;
+}
+
+// 긴 축이 1이 될 때까지의 전체 mip 사슬 길이다(볼륨이면 깊이도 축에 넣는다).
+uint64 FullChainLength(uint64 sizeX, uint64 sizeY, uint64 depth) noexcept {
+    uint64 longest = sizeX > sizeY ? sizeX : sizeY;
+    longest = longest > depth ? longest : depth;
+    uint64 length = 1;
+    while (longest > 1) {
+        longest >>= 1;
+        ++length;
+    }
+
+    return length;
+}
+
+// 층 0 mip의 blob 참조를 asset.blobs 번호로 찾는다(배치·성분·count가 형식과 맞아야 한다).
 bool FindPixelBlob(const ExchangeAsset& asset, JsonValue reference, const FormatEntry& format,
                    uint64 texels, usize& index) noexcept {
     StringView hex;
@@ -239,7 +264,7 @@ Result<void> ConvertInto(const ExchangeAsset& asset, Span<const Span<const uint8
         return Corrupt(failure);
     }
 
-    // 4. 블록 0과 첫 mip.
+    // 4. 블록 0과 mip 사슬(mip m의 크기는 max(1, n >> m), 볼륨은 깊이도 준다).
     const JsonValue blockList = source.Find("blocks");
     if (!blockList.IsArray() || blockList.Size() != blocks) {
         return Corrupt(failure);
@@ -260,22 +285,28 @@ Result<void> ConvertInto(const ExchangeAsset& asset, Span<const Span<const uint8
         return Corrupt(failure);
     }
 
+    const bool volume = asset.exchangeClass == ExchangeClass::VolumeTexture;
     const JsonValue mips = block.Find("mips");
-    if (!mips.IsArray() || mips.Size() != mipCount) {
+    if (!mips.IsArray() || mips.Size() != mipCount ||
+        mipCount > FullChainLength(sizeX, sizeY, volume ? slices : 1)) {
         return Corrupt(failure);
     }
 
-    const JsonValue mip = mips.At(0);
-    uint64 mipX = 0;
-    uint64 mipY = 0;
-    uint64 mipSlices = 0;
-    if (!mip.IsObject() || !ReadUnsigned(mip, "sizeX", mipX) || !ReadUnsigned(mip, "sizeY", mipY) ||
-        !ReadUnsigned(mip, "numSlices", mipSlices) || mipX != sizeX || mipY != sizeY ||
-        mipSlices != slices) {
-        return Corrupt(failure);
+    for (uint64 index = 0; index < mipCount; ++index) {
+        const JsonValue mip = mips.At(static_cast<usize>(index));
+        uint64 mipX = 0;
+        uint64 mipY = 0;
+        uint64 mipSlices = 0;
+        if (!mip.IsObject() || !ReadUnsigned(mip, "sizeX", mipX) ||
+            !ReadUnsigned(mip, "sizeY", mipY) || !ReadUnsigned(mip, "numSlices", mipSlices) ||
+            mipX != MipExtent(sizeX, index) || mipY != MipExtent(sizeY, index) ||
+            mipSlices != (volume ? MipExtent(slices, index) : slices)) {
+            return Corrupt(failure);
+        }
     }
 
-    // 5. 클래스 slice 규칙과 크기 상한(파일 임포트와 같다).
+    // 5. 클래스 slice 규칙과 크기 상한(파일 임포트와 같다 — mip 0으로 보고 사슬 전체 byte 수가
+    // 넘치면 거부한다).
     if (!SlicesMatchClass(asset.exchangeClass, slices)) {
         return Reject(failure, AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData);
     }
@@ -288,47 +319,70 @@ Result<void> ConvertInto(const ExchangeAsset& asset, Span<const Span<const uint8
         return Reject(failure, AssetDiagnosticCode::InvalidSource, ErrorCode::CapacityExceeded);
     }
 
-    // 6. 첫 mip 층 0의 blob.
-    const uint64 texels = sizeX * sizeY * slices;
-    const JsonValue pixels = mip.Find("pixels");
-    usize blob = 0;
-    if (!pixels.IsArray() || pixels.Size() != layers ||
-        !FindPixelBlob(asset, pixels.At(0), *format, texels, blob)) {
-        return Corrupt(failure);
+    const uint64 totalBytes =
+        TextureSourceBytes(format->format, static_cast<uint32>(sizeX), static_cast<uint32>(sizeY),
+                           static_cast<uint32>(slices), static_cast<uint32>(mipCount), volume);
+    if (totalBytes == 0 || totalBytes > static_cast<uint64>(NumericLimits<usize>::Max())) {
+        return Reject(failure, AssetDiagnosticCode::InvalidSource, ErrorCode::CapacityExceeded);
     }
 
-    // blobBytes는 asset.blobs와 같은 순서·수여야 한다(호출 계약).
-    if (blob >= blobBytes.Size()) {
-        return Reject(failure, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument);
+    // 6. mip마다 층 0의 blob(배치·byte 수).
+    usize blobIndices[MaxSourceMips] = {};
+    for (uint64 index = 0; index < mipCount; ++index) {
+        const uint64 texels = MipExtent(sizeX, index) * MipExtent(sizeY, index) *
+                              (volume ? MipExtent(slices, index) : slices);
+        const JsonValue pixels = mips.At(static_cast<usize>(index)).Find("pixels");
+        usize blob = 0;
+        if (!pixels.IsArray() || pixels.Size() != layers ||
+            !FindPixelBlob(asset, pixels.At(0), *format, texels, blob)) {
+            return Corrupt(failure);
+        }
+
+        // blobBytes는 asset.blobs와 같은 순서·수여야 한다(호출 계약).
+        if (blob >= blobBytes.Size()) {
+            return Reject(failure, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument);
+        }
+
+        const uint64 expected =
+            texels * format->components * ExchangeBlobElementBytes(format->layout);
+        if (static_cast<uint64>(blobBytes[blob].Size()) != expected) {
+            return Corrupt(failure);
+        }
+
+        blobIndices[index] = blob;
     }
 
-    const Span<const uint8> bytes = blobBytes[blob];
-    const uint64 expected = texels * format->components * ExchangeBlobElementBytes(format->layout);
-    if (static_cast<uint64>(bytes.Size()) != expected) {
-        return Corrupt(failure);
-    }
-
-    // 7. 형식 대응.
-    if (auto resized = out.pixels.TryResize(static_cast<usize>(texels * texelBytes)); !resized) {
+    // 7. 형식 대응(mip 0부터 차례로 잇는다 — TextureSource bulk 배치).
+    if (auto resized = out.pixels.TryResize(static_cast<usize>(totalBytes)); !resized) {
         return resized;
     }
 
-    switch (format->conversion) {
-    case Conversion::Copy:
-        platform::MemoryCopy(out.pixels.Data(), bytes.Data(), bytes.Size());
-        break;
-    case Conversion::SwapBlueRed:
-        SwapBlueRed(bytes, out.pixels.Data());
-        break;
-    case Conversion::DecodeRgbe:
-        DecodeRgbe(bytes, out.pixels.Data());
-        break;
+    usize offset = 0;
+    for (uint64 index = 0; index < mipCount; ++index) {
+        const Span<const uint8> bytes = blobBytes[blobIndices[index]];
+        uint8* target = out.pixels.Data() + offset;
+        switch (format->conversion) {
+        case Conversion::Copy:
+            platform::MemoryCopy(target, bytes.Data(), bytes.Size());
+            break;
+        case Conversion::SwapBlueRed:
+            SwapBlueRed(bytes, target);
+            break;
+        case Conversion::DecodeRgbe:
+            DecodeRgbe(bytes, target);
+            break;
+        }
+
+        const uint64 texels = MipExtent(sizeX, index) * MipExtent(sizeY, index) *
+                              (volume ? MipExtent(slices, index) : slices);
+        offset += static_cast<usize>(texels * texelBytes);
     }
 
     out.format = format->format;
     out.sizeX = static_cast<uint32>(sizeX);
     out.sizeY = static_cast<uint32>(sizeY);
     out.numSlices = static_cast<uint32>(slices);
+    out.numMips = static_cast<uint32>(mipCount);
     return Result<void>::Success();
 }
 
@@ -343,6 +397,7 @@ Result<void> ConvertExchangeTextureSource(const ExchangeAsset& asset,
     out.sizeX = 0;
     out.sizeY = 0;
     out.numSlices = 0;
+    out.numMips = 0;
     out.gamma = ExchangeGammaSpace::Linear;
     out.pixels.Clear();
     failure = ExchangeTextureFailure();
@@ -352,6 +407,7 @@ Result<void> ConvertExchangeTextureSource(const ExchangeAsset& asset,
         out.sizeX = 0;
         out.sizeY = 0;
         out.numSlices = 0;
+        out.numMips = 0;
         out.gamma = ExchangeGammaSpace::Linear;
         out.pixels.Clear();
     }

@@ -2,10 +2,10 @@
 
 // DDS 디코더다(Docs/Design/AssetSystem 12.10절 — UE ImageCore
 // DDSFile.cpp·UTextureFactory::ImportDDS와 같은 받는 범위): DX10 헤더와 레거시 헤더(FourCC·비트
-// 마스크), 1D·2D·Cube·2DArray·CubeArray·Volume, 비압축 형식 중 값의 의미가 보존되는 것. mip은 0번만
-// 쓰고(slice마다 나머지 mip 사슬을 건너뛴다) 나머지는 IgnoredSourceMips 경고다. 블록 압축은
-// LossySource, SNORM·SINT 등은 UnsupportedSourceFormat이다. 헤더의 pitch·linear size는 믿지 않고
-// 형식에서 계산한다.
+// 마스크), 1D·2D·Cube·2DArray·CubeArray·Volume, 비압축 형식 중 값의 의미가 보존되는 것. mip 사슬은
+// UE처럼 담는다(mip 0은 pixels, 나머지는 lowerMips — mip 우선 배치, 15개를 넘는 mip은
+// IgnoredSourceMips 경고 — AssetSystem 12.18 TP5b). 블록 압축은 LossySource, SNORM·SINT 등은
+// UnsupportedSourceFormat이다. 헤더의 pitch·linear size는 믿지 않고 형식에서 계산한다.
 namespace rocks::image::detail {
 namespace {
 
@@ -51,6 +51,8 @@ constexpr uint32 DdsCubeFaces = 6;
 
 // UE FDDSFile::MAX_MIPS_SUPPORTED(20)와 그에서 나오는 한 변 상한 2^20 − 1이다.
 constexpr uint32 DdsMaxMips = 20;
+// 담는 mip 수 상한이다(UE MAX_TEXTURE_MIP_COUNT — RHIDefinitions.h 261, ImportDDS 3378–3383).
+constexpr uint32 DdsKeptMips = 15;
 constexpr uint32 DdsMaxDimension = (1u << DdsMaxMips) - 1u;
 
 constexpr uint32 MakeFourCc(char a, char b, char c, char d) noexcept {
@@ -604,8 +606,41 @@ Result<void> DecodeDds(Allocator& allocator, Span<const uint8> file,
     // 8비트 형식만 sRGB 표시가 뜻이 있다(UE GetFormatNeedsGammaSpace) — 16비트·float는 선형이다.
     out.image.encoding = DdsIsEightBit(format.kind) ? format.encoding : ImageColorEncoding::Linear;
     out.image.sourceMips = mipCount;
-    if (mipCount > 1) {
-        return Warn(out, AssetDiagnosticCode::IgnoredSourceMips, mipCount - 1);
+
+    // 나머지 mip(UE ImportDDS 3385–3428): DDS는 원소마다 mip 사슬 전체이고 원본은 mip마다 모든
+    // slice라 mip 우선으로 바꿔 담는다. 결과 byte 한도는 mip 0에 적용한다 — 나머지 합은 mip 0
+    // 이하다(UE도 mip 0 크기로 판정한다).
+    const uint32 kept = mipCount < DdsKeptMips ? mipCount : DdsKeptMips;
+    uint64 lowerBytes = 0;
+    for (uint32 level = 1; level < kept; ++level) {
+        lowerBytes += uint64{DdsMipDimension(width, level)} * DdsMipDimension(height, level) *
+                      DdsMipDimension(depth, level) * outputBytes * arraySize;
+    }
+
+    if (auto sized = out.image.lowerMips.TryResize(static_cast<usize>(lowerBytes)); !sized) {
+        return Fail(out, AssetDiagnosticCode::None, sized.Error(), 0);
+    }
+
+    uint8* lower = out.image.lowerMips.Data();
+    uint64 levelOffset = 0;
+    for (uint32 level = 1; level < kept; ++level) {
+        levelOffset += uint64{DdsMipDimension(width, level - 1)} *
+                       DdsMipDimension(height, level - 1) * DdsMipDimension(depth, level - 1) *
+                       texelBytes;
+        const uint64 levelTexels = uint64{DdsMipDimension(width, level)} *
+                                   DdsMipDimension(height, level) * DdsMipDimension(depth, level);
+        for (uint32 element = 0; element < arraySize; ++element) {
+            const uint8* source = file.Data() + dataOffset + element * chainBytes + levelOffset;
+            for (uint64 texel = 0; texel < levelTexels; ++texel) {
+                DdsConvertTexel(format.kind, source + texel * texelBytes, lower);
+                lower += outputBytes;
+            }
+        }
+    }
+
+    out.image.storedMips = kept;
+    if (mipCount > kept) {
+        return Warn(out, AssetDiagnosticCode::IgnoredSourceMips, mipCount - kept);
     }
 
     return Result<void>::Success();

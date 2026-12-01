@@ -56,7 +56,7 @@ TEST(TextureImport_ImporterInfo) {
         const TextureImporter importer(static_cast<TextureImportKind>(index));
         const AssetImporterInfo& info = importer.Info();
         CHECK(info.name == TextureImporterNames[index] && info.outputType == outputs[index] &&
-              info.version == 1 && !(info.id == Guid{}));
+              info.version == 2 && !(info.id == Guid{}));
         const bool variable = index == 3 || index == 5 || index == 7;
         CHECK(info.variableSourcesOnly == variable &&
               info.rolePrefixes.Size() == (variable ? 1u : 0u));
@@ -156,6 +156,50 @@ TEST(TextureImport_GrayDetection) {
     Imported run(env, sources, nullptr);
     REQUIRE(Run(TextureImportKind::Texture2D, run));
     CHECK(run.context.Imported()->source.format == TextureSourceFormat::RGBA8);
+}
+
+// DDS 원본 mip(12.18 TP5b — UE ImportDDS): mip 사슬을 원본에 담고(mip 0 뒤 mip 1)
+// LeaveExistingMips로 둔다. 2의 거듭제곱이 아닌 원본도 LeaveExistingMips를 유지한다.
+TEST(TextureImport_DdsSourceMips) {
+    TextureEnv env;
+    REQUIRE(env.ready);
+    // 2×2 RGBA8 + 1×1 mip.
+    uint8 texels[(4 + 1) * 4];
+    for (uint32 index = 0; index < sizeof(texels); ++index) {
+        texels[index] = static_cast<uint8>(index * 9);
+    }
+
+    Array<uint8> dds = MakeDds(env.allocator, 2, 2, 1, DxgiRgba8, DdsTexture2D, 0, 1, texels);
+    // mip 수 2와 caps MIPMAP을 쓴다(DDS 머리 28·108).
+    dds[28] = 2;
+    dds[108 + 2] = static_cast<uint8>(dds[108 + 2] | 0x40);
+    const AssetImportSource sources[] = {Source(DefaultImportSourceRole, dds, "a.dds")};
+    Imported run(env, sources, nullptr);
+    REQUIRE(Run(TextureImportKind::Texture2D, run));
+    const Texture* texture = run.context.Imported();
+    REQUIRE(texture != nullptr);
+    CHECK(texture->source.numMips == 2 && texture->source.bulk.rawBytes == 20 &&
+          texture->mipGenSettings == TextureMipGenSettings::LeaveExistingMips);
+
+    // 다시 임포트는 기존 mipGen을 둔다(UE ExistingMipGenSettings).
+    Texture* existing = run.context.Imported();
+    existing->mipGenSettings = TextureMipGenSettings::Sharpen4;
+    Imported again(env, sources, nullptr, run.context.output);
+    REQUIRE(Run(TextureImportKind::Texture2D, again));
+    CHECK(again.context.Imported() == existing && existing->source.numMips == 2 &&
+          existing->mipGenSettings == TextureMipGenSettings::Sharpen4);
+
+    // 2의 거듭제곱이 아닌 3×2 + 1×1도 LeaveExistingMips다(NoMipmaps 규칙은 FromTextureGroup만
+    // 본다).
+    uint8 odd[(6 + 1) * 4] = {};
+    Array<uint8> oddDds = MakeDds(env.allocator, 3, 2, 1, DxgiRgba8, DdsTexture2D, 0, 1, odd);
+    oddDds[28] = 2;
+    oddDds[108 + 2] = static_cast<uint8>(oddDds[108 + 2] | 0x40);
+    const AssetImportSource oddSources[] = {Source(DefaultImportSourceRole, oddDds, "b.dds")};
+    Imported oddRun(env, oddSources, nullptr);
+    REQUIRE(Run(TextureImportKind::Texture2D, oddRun));
+    CHECK(oddRun.context.Imported()->source.numMips == 2 &&
+          oddRun.context.Imported()->mipGenSettings == TextureMipGenSettings::LeaveExistingMips);
 }
 
 // 2의 거듭제곱이 아닌 원본(7번): 3×5는 NoMipmaps·EditorIcon(4의 배수 아님), 12×4는

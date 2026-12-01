@@ -65,6 +65,13 @@ public:
     Result<PlaybackHandle> PlayAttached(AudioEmitterId emitter, const SoundSourceRef& sound,
                                         PlayOptions options = {}) noexcept;
 
+    // 이 World 소유 준비 티켓이다(AudioEngineSubsystem::PreparePlayback — World가 사라지면 해제되고
+    // Query는 Cancelled다, 3.46.11절). 엔진 오디오가 없으면 빈 티켓(IsValid() 거짓 — 호출자가 먼저
+    // 본다)을 성공으로 준다. Query·ReleaseReadyTicket은 AudioEngineSubsystem에서 부른다.
+    Result<AudioReadyTicket>
+    PreparePlayback(const SoundSourceRef& sound, uint32 startFrame, uint32 preRollFrames,
+                    uint64 deadlineMixFrame = audio::UnsetMixFrame) noexcept;
+
     // AudioEngineSubsystem의 같은 이름 함수와 같되 이 World 소유 재생만 다룬다(다른 World·엔진 소유
     // handle은 낡은 handle처럼 아무 일도 하지 않고 Status는 Finished). 엔진 오디오가 없으면 성공(할
     // 일 없음)이다.
