@@ -371,8 +371,8 @@ TEST(DdsDecode_LegacyFormats) {
     }
 }
 
-// 차원과 mip: slice마다 mip 사슬을 건너뛰고 mip 0만 쓴다(UE 3418–3421), Volume mip은 깊이도
-// 절반이다.
+// 차원과 mip: pixels는 mip 0, 나머지 mip은 lowerMips에 mip 우선으로 담는다(UE ImportDDS 3413–3428 —
+// DDS 원소별 사슬을 mip마다 모든 slice로), Volume mip은 깊이도 절반이다(12.18 TP5b).
 TEST(DdsDecode_DimensionsAndMips) {
     SystemAllocator allocator;
     // 2DArray 2 × (2×2 mip 0 + 1×1 mip 1), R8_UNORM: slice 0 = 1 2 3 4 | 5, slice 1 = 6 7 8 9 | 10.
@@ -390,7 +390,9 @@ TEST(DdsDecode_DimensionsAndMips) {
     CHECK(decoded.ok && decoded.result.image.dimension == TextureDimension::Texture2DArray &&
           decoded.result.image.numSlices == 2 && decoded.result.image.sourceMips == 2);
     CHECK(SamePixels(decoded, arrayOut));
-    CHECK(HasWarning(decoded, AssetDiagnosticCode::IgnoredSourceMips, 1));
+    CHECK(decoded.result.image.storedMips == 2 && decoded.result.image.lowerMips.Size() == 2 &&
+          decoded.result.image.lowerMips[0] == 5 && decoded.result.image.lowerMips[1] == 10);
+    CHECK(!HasWarning(decoded, AssetDiagnosticCode::IgnoredSourceMips, 1));
 
     // DX10 cube(arraySize 1 → 면 6), cube array(arraySize 2 → 12).
     uint8 faces[12] = {};
@@ -442,7 +444,8 @@ TEST(DdsDecode_DimensionsAndMips) {
     CHECK(decoded.ok && decoded.result.image.dimension == TextureDimension::Volume &&
           decoded.result.image.numSlices == 2);
     CHECK(SamePixels(decoded, Span<const uint8>(volume, 8)));
-    CHECK(HasWarning(decoded, AssetDiagnosticCode::IgnoredSourceMips, 1));
+    CHECK(decoded.result.image.storedMips == 2 && decoded.result.image.lowerMips.Size() == 1 &&
+          decoded.result.image.lowerMips[0] == 9);
     // 레거시 Volume(caps2 VOLUME).
     spec.dxgi = 0;
     spec.pixelFlags = DdpfLuminance;

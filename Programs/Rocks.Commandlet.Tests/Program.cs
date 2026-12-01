@@ -415,8 +415,9 @@ try
     await Check("content-sign sign missing password file", ["content-sign", "sign", manifest, envelope, "--key",
         keyBlob, "--password-file", Path.Combine(signDirectory, "none.txt"), "--version", "9", .. scope], 1, "",
         "cannot open");
+    // 매니페스트 v4(엔진 콘텐츠 설정 digest — AssetSystem 10.4절)는 봉투 최소 길이를 넘어 magic에서 거부된다.
     await Check("content-sign verify not an envelope", ["content-sign", "verify", manifest, "--trust", publicLine,
-        .. scope], 1, "", "rejected at File");
+        .. scope], 1, "", "rejected at Magic");
 }
 finally
 {
@@ -1985,9 +1986,10 @@ finally
     Directory.Delete(cookDirectory, true);
 }
 
-// asset-cook --engine(ShaderSystem 16.1절 SSD44–SSD46, AssetSystem 10.3.1절 A4f4): 제품 실행 파일이 ShaderCompiler 모듈을 시작해
+// asset-cook --engine(ShaderSystem 16.1절 SSD44–SSD46, AssetSystem 10.3.1절 A4f4·10.4절 EC2): 제품 실행 파일이 ShaderCompiler 모듈을 시작해
 // 셰이더 라이브러리 단계를 등록하고, 단계가 엔진 묶음(RenderBase 엔진 셰이더 타입)을 시작해 Windows 프로필의 형식마다 Engine 라이브러리를
-// 엔진 쿠킹 루트에 게시한다. 두 번째 쿠킹은 같은 cookKey라 라이브러리를 재사용한다. 저장소 Engine/Saved를 건드리지 않게 실행 파일·워커와
+// 엔진 쿠킹 루트에 게시한다. 제품 호스트는 MaterialCook(머티리얼 묶음 원천)을 늘 시작하므로 엔진 전용 쿠킹도 형식마다 Project 라이브러리를
+// 만든다(엔진 필수 에셋이 없으면 빈 라이브러리 — EC2). 두 번째 쿠킹은 같은 cookKey라 라이브러리를 재사용한다. 저장소 Engine/Saved를 건드리지 않게 실행 파일·워커와
 // Engine/Config·Engine/Shaders를 임시 배치에 복사한다(엔진 너겟 root도 그 배치다). DXIL·DXBC를 만드는 호스트(Windows)에서만 돈다.
 if (OperatingSystem.IsWindows())
 {
@@ -2015,17 +2017,18 @@ if (OperatingSystem.IsWindows())
             ? [.. Directory.EnumerateFiles(shaders, "*.rshl").Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal)]
             : [];
 
-        bool HasLibrary(string[] files, string format) => files.Any(file => file.StartsWith($"Engine-{format}-", StringComparison.Ordinal));
+        bool HasLibrary(string[] files, string name, string format) => files.Any(file => file.StartsWith($"{name}-{format}-", StringComparison.Ordinal));
+        bool HasBoth(string[] files, string format) => HasLibrary(files, "Engine", format) && HasLibrary(files, "Project", format);
 
         ProcessResult first = await RunEngineCook("asset-cook", "--engine", "--profile=Windows");
         string[] published = Libraries();
         ReportEngineCook("asset-cook --engine publishes the engine shader libraries", first.ExitCode == 0 &&
-            first.StdOut.StartsWith("asset-cook: Windows published targets 0 ", StringComparison.Ordinal) && published.Length == 3 &&
-            HasLibrary(published, "D3D12_SM6") && HasLibrary(published, "D3D11_SM5") && HasLibrary(published, "VULKAN_SM5") &&
+            first.StdOut.StartsWith("asset-cook: Windows published targets 0 ", StringComparison.Ordinal) && published.Length == 6 &&
+            HasBoth(published, "D3D12_SM6") && HasBoth(published, "D3D11_SM5") && HasBoth(published, "VULKAN_SM5") &&
             File.Exists(Path.Combine(engineCookDirectory, "Engine", "Saved", "Cooked", "Windows", "CookedManifest.rman")), first);
         ProcessResult second = await RunEngineCook("asset-cook", "--engine", "--profile=Windows", "--json");
         int reused = second.StdOut.Split("\"reused\": true", StringSplitOptions.None).Length - 1;
-        ReportEngineCook("asset-cook --engine reuses unchanged libraries", second.ExitCode == 0 && reused == 3 &&
+        ReportEngineCook("asset-cook --engine reuses unchanged libraries", second.ExitCode == 0 && reused == 6 &&
             second.StdOut.Contains("\"kind\": \"ShaderLibrary\"", StringComparison.Ordinal) && Libraries().SequenceEqual(published), second);
     }
     finally
@@ -2374,8 +2377,8 @@ static string ShaderlessEngineLayout(string executable, string root)
     return copied;
 }
 
-// 항목이 없는 쿠킹 매니페스트 byte다(AssetSystem 10.3절 4항 형식 v2): magic, 형식 버전, 항목 수, 프로파일 id(LE64 길이 +
-// byte), 프로파일·쿠킹 설정 digest, 쿠커 버전, 쿠킹한 엔진 버전 셋, backend 수(0 — 셰이더 없는 프로필), artifact 수(0),
+// 항목이 없는 쿠킹 매니페스트 byte다(AssetSystem 10.3절 4항·10.4절 형식 v4): magic, 형식 버전, 항목 수, 프로파일 id(LE64 길이 +
+// byte), 프로파일·쿠킹 설정·엔진 콘텐츠 설정 digest, 쿠커 버전, 쿠킹한 엔진 버전 셋, backend 수(0 — 셰이더 없는 프로필), artifact 수(0),
 // 앞 모든 byte의 CRC32.
 static byte[] EmptyCookedManifest(string profile)
 {
@@ -2383,12 +2386,12 @@ static byte[] EmptyCookedManifest(string profile)
     using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, true))
     {
         writer.Write("RMAN"u8);
-        writer.Write(2u);
+        writer.Write(4u);
         writer.Write(0u);
         byte[] profileBytes = System.Text.Encoding.UTF8.GetBytes(profile);
         writer.Write((ulong)profileBytes.Length);
         writer.Write(profileBytes);
-        writer.Write(new byte[64]);
+        writer.Write(new byte[96]);
         writer.Write(1u);
         writer.Write(0u);
         writer.Write(1u);

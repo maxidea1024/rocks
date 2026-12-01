@@ -19,6 +19,7 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
 constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
+constexpr char HzbBuildSource[] = "/Engine/Private/Scene/BuildHzb.rsf";
 constexpr char StaticMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh";
 
@@ -123,10 +124,39 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc =
     MakeEngineMeshPass(VelocityPositionOnlyPixelType, VelocitySource, "VelocityPositionOnlyPixel",
                        shader::ShaderStagePixel);
 
+// HZB 형식 퍼뮤테이션 이름이다(HzbFormat 순서).
+constexpr StringView HzbFormatNames[] = {"R16f", "R32f"};
+static_assert(sizeof(HzbFormatNames) / sizeof(HzbFormatNames[0]) == HzbFormatCount,
+              "HzbFormatNames must list every HzbFormat");
+constexpr shader::ShaderPermutationDimension HzbBuildDimensions[] = {
+    shader::ShaderPermutationDimension::Enum("HZB_FORMAT", HzbFormatNames)};
+
+// HzbBuildCompute 거르기다: GLES 3.2 core image 형식에 r16f가 없어 GLES는 R32f만(22.9.1절).
+bool HzbBuildShouldCompile(shader::VertexInputTypeId, uint32 permutation,
+                           const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL ||
+           permutation == static_cast<uint32>(HzbFormat::R32f);
+}
+
+constexpr shader::ShaderParameterLayout HzbBuildLayouts[] = {
+    shader::ShaderParameterLayoutOf<HzbBuildConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeHzbBuildCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(HzbBuildComputeType, HzbBuildSource, "HzbBuildCompute",
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.permutation.dimensions = HzbBuildDimensions;
+    desc.shouldCompile = &HzbBuildShouldCompile;
+    desc.parameterLayouts = HzbBuildLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HzbBuildComputeDesc = MakeHzbBuildCompute();
+
 constexpr const shader::ShaderTypeDesc* Types[] = {
-    &DepthPassVertexDesc,          &DepthPassPixelDesc,          &ForwardOpaqueVertexDesc,
-    &ForwardOpaquePixelDesc,       &DepthPositionOnlyVertexDesc, &VelocityPositionOnlyVertexDesc,
-    &VelocityPositionOnlyPixelDesc};
+    &DepthPassVertexDesc,           &DepthPassPixelDesc,          &ForwardOpaqueVertexDesc,
+    &ForwardOpaquePixelDesc,        &DepthPositionOnlyVertexDesc, &VelocityPositionOnlyVertexDesc,
+    &VelocityPositionOnlyPixelDesc, &HzbBuildComputeDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeShaderVertexInputType(
     StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};

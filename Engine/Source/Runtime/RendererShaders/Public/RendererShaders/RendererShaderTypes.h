@@ -30,6 +30,25 @@ ROCKS_SHADER_TYPE_NAME(ForwardOpaquePixelType, "ForwardOpaquePixel");
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel");
+// HZB 생성 CS다(22.9.1절 개정 30, 원문 /Engine/Private/Scene/BuildHzb.rsf). 퍼뮤테이션
+// HZB_FORMAT(HzbFormat — GLES는 R32f만). 자원은 원문 선언 + 아래 이름(쓰기 slot 0 furthest, 1
+// closest), dispatch별 상수는 HzbBuildConstants다.
+ROCKS_SHADER_TYPE_NAME(HzbBuildComputeType, "HzbBuildCompute");
+
+inline constexpr char HzbFurthestSourceName[] = "HzbFurthestSource";
+inline constexpr char HzbClosestSourceName[] = "HzbClosestSource";
+inline constexpr char HzbFurthestTargetName[] = "HzbFurthestTarget";
+inline constexpr char HzbClosestTargetName[] = "HzbClosestTarget";
+// HZB 생성 CS의 group 한 변이다([numthreads(8, 8, 1)]).
+inline constexpr uint32 HzbBuildGroupSide = 8;
+
+// HZB 텍스처 형식 퍼뮤테이션 값이다(HZB_FORMAT — 결정 RA6).
+enum class HzbFormat : uint8 {
+    R16f,
+    R32f
+};
+
+inline constexpr uint32 HzbFormatCount = 2;
 
 // 정적 메시 정점 입력 타입이다(21.5절). 이름은 머티리얼 사용 대상 이름(MaterialSchema
 // VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.

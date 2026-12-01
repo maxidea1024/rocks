@@ -43,6 +43,8 @@ struct CookPublishConfig {
     StringView profileId{};
     Sha256Digest profileSettings{};
     Sha256Digest cookSettings{};
+    // 엔진 콘텐츠 설정 SHA-256이다(매니페스트 v4 헤더 — 10.4절 결정 4).
+    Sha256Digest engineContentSettings{};
     uint32 cookerVersion = CookerVersion;
     EngineVersion cookedBy{};
     // 매니페스트 backend 표다(TargetProfiles MakeCookedManifestBackends — 10.3.1절 A4f2 8번).

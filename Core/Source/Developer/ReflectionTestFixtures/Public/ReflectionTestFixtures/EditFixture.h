@@ -7,13 +7,14 @@
 #include <Object/Object.h>
 #include <Object/ObjectRefs.h>
 
-// 편집 통지 시험 대상이다(Docs/Design/ChangeNotification.ko.md CN-D16–CN-D19·CN-D27 — CN3a).
+// 편집 통지 시험 대상이다(Docs/Design/ChangeNotification.ko.md CN-D16–CN-D19·CN-D27·CN-D28 —
+// CN3a·CN3b).
 //   level   — Notify·setter·Apply(SyncLevel이 shownLevel을 맞추고 센다)
 //   title   — Notify 문자열, getter(shownTitle — 메모리와 다른 출처), setter·Apply 없음
 //   locked  — ReadOnly(Interactive 취소의 되쓰기는 ReadOnly를 허용한다), 참이면 CanEdit이 모든
 //             항목을 거부한다
 //   partner — 강한 참조(Interactive 시작 값을 상자에 담을 수 없다 — Unsupported)
-// hook(BeforeEdit·AfterEdit·CanEdit)은 private이다: 생성 EditHooks는
+// hook(BeforeEdit·AfterEdit·CanEdit·AfterUndo)은 private이다: 생성 EditHooks는
 // GeneratedType<EditTarget>(friend) 안에서 부르고, 파생(EditTargetChild)의 생성 코드는 기반 private
 // hook을 부를 수 없어 칸이 비므로 등록이 기반 레코드에서 물려받는다. log가 있으면 hook마다
 // 기록한다(hook 때의 level 메모리 값 포함). 다른 모듈에서 부르므로 클래스를 export한다.
@@ -22,7 +23,8 @@ namespace rocks::reflection_fixture {
 enum class EditHookName : uint8 {
     Before,
     After,
-    CanEdit
+    CanEdit,
+    Undo
 };
 
 // hook 호출 하나의 기록이다.
@@ -41,6 +43,11 @@ struct EditHookCall {
     ErrorCode result = ErrorCode::None;
     // hook 때의 level 메모리 값이다(Before는 쓰기 전, After는 쓰기 뒤).
     int32 levelSeen = 0;
+    // hook 때의 shownLevel이다(Undo — Apply가 AfterUndo보다 먼저인지).
+    int32 shownSeen = 0;
+    // Undo의 되쓴 필드 수와 previous 상자 수다.
+    uint32 undoFields = 0;
+    uint32 undoPrevious = 0;
 };
 
 inline constexpr usize EditHookCapacity = 64;
@@ -98,6 +105,10 @@ public:
     ROCKS_NATIVE() int32 shownLevel = 0;
     ROCKS_NATIVE() uint32 syncs = 0;
     ROCKS_NATIVE() String shownTitle;
+    // SyncLevel이 peerLevel(다른 객체의 level 자리)을 peerSeen에 적는다(undo의 Apply가 모든 대상
+    // 교환 뒤인지 — CN-D28).
+    ROCKS_NATIVE() const int32* peerLevel = nullptr;
+    ROCKS_NATIVE() int32 peerSeen = 0;
 
     const String& ShownTitle() const noexcept {
         return shownTitle;
@@ -116,6 +127,23 @@ private:
 
     void AfterEdit(const EditChange& change) noexcept {
         Record(EditHookName::After, change);
+    }
+
+    void AfterUndo(const UndoEvent& event) noexcept {
+        if (!log) {
+            return;
+        }
+
+        EditHookCall call;
+        call.hook = EditHookName::Undo;
+        call.object = event.object;
+        call.memberField = event.fields.IsEmpty() ? Guid{} : event.fields[0];
+        call.origin = EditOrigin::Undo;
+        call.levelSeen = level;
+        call.shownSeen = shownLevel;
+        call.undoFields = static_cast<uint32>(event.fields.Size());
+        call.undoPrevious = static_cast<uint32>(event.previous.Size());
+        log->Push(call);
     }
 
     bool CanEdit(const EditQuery& query) const noexcept {
@@ -155,6 +183,7 @@ private:
 
     void SyncLevel() noexcept {
         shownLevel = level;
+        peerSeen = peerLevel ? *peerLevel : 0;
         ++syncs;
     }
 };

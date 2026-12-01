@@ -13,6 +13,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSharedSlots.h>
 #include <Renderer/SceneVisibility.h>
 #include <Task/WorkerScheduler.h>
@@ -716,6 +717,21 @@ TEST(Renderer_VelocityBatchBoundaries) {
     }
 
     CHECK(resumed == 1);
+}
+
+// 시험 10(22.9.1절 개정 30): HZB 크기는 renderSize를 2의 거듭제곱으로 올린 절반(최소 1), mip 수는
+// max(floor(log2(max)), 1)이다(UE SceneTextureReductions.cpp:136–140).
+TEST(Renderer_HzbSizeFollowsUe) {
+    CHECK(render::HzbSizeFor(IntVec2(1920, 1080)) == IntVec2(1024, 1024));
+    CHECK(render::HzbMipCountFor(IntVec2(1024, 1024)) == 10);
+    CHECK(render::HzbSizeFor(IntVec2(61, 50)) == IntVec2(32, 32));
+    CHECK(render::HzbMipCountFor(IntVec2(32, 32)) == 5);
+    CHECK(render::HzbSizeFor(IntVec2(64, 16)) == IntVec2(32, 8));
+    CHECK(render::HzbMipCountFor(IntVec2(32, 8)) == 5);
+    CHECK(render::HzbSizeFor(IntVec2(3, 2)) == IntVec2(2, 1));
+    CHECK(render::HzbMipCountFor(IntVec2(2, 1)) == 1);
+    CHECK(render::HzbSizeFor(IntVec2(1, 1)) == IntVec2(1, 1));
+    CHECK(render::HzbMipCountFor(IntVec2(1, 1)) == 1);
 }
 
 } // namespace render_view_tests_file

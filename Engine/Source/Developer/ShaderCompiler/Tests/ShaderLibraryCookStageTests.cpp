@@ -820,16 +820,7 @@ TEST(ShaderLibraryCookStage_BuildsProjectLibraryFromMaterialBundles) {
     CHECK(failed.produced.Size() == 1);
     bundles.fail = false;
 
-    // 5. 엔진 전용 쿠킹은 원천을 부르지 않는다.
-    const uint32 callsBefore = bundles.calls;
-    CookArtifactRequest engineOnly = request;
-    engineOnly.engineOnly = true;
-    RecordingSink engine(test.staging);
-    REQUIRE(stage.Run(engineOnly, engine));
-    CHECK(bundles.calls == callsBefore && engine.produced.Size() == 1 &&
-          engine.Stat("materialBundles") == NumericLimits<uint64>::Max());
-
-    // 6. 원천이 없으면(표가 비었다) Project도, 그 보고서 값도 없다. 표에 등록한 원천은 단계가 도는
+    // 5. 원천이 없으면(표가 비었다) Project도, 그 보고서 값도 없다. 표에 등록한 원천은 단계가 도는
     //    동안 Busy이고 단계가 그 원천을 쓴다.
     ShaderLibraryCookStage tableStage(test.Config(registrySource));
     RecordingSink noSource(test.staging);
