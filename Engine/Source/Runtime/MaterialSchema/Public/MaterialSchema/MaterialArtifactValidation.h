@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/MaterialFormatArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 
 // 쿠킹 artifact의 구조 검증이다(Docs/Design/MaterialSystem 12.8절 MS3d2 — 리플렉션 해석은 필드
@@ -36,5 +37,20 @@ ValidateMaterialArtifact(const MaterialArtifact& artifact,
 // 본다(12.8절 MS3d3 — 조회가 이진 탐색이고 artifact가 번호로 가리킨다). 오류: 위반 CorruptData.
 ROCKS_MATERIALSCHEMA_API Result<void>
 ValidateMaterialParameterTable(Span<const MaterialParameterInfo> parameters) noexcept;
+
+// 쿠킹 머티리얼 하나의 쿠킹 데이터 전체를 한 번 검증한다(11.3절 EC4c — 쿠킹 데이터를 처음 쓰는 쪽,
+// 렌더러의 머티리얼 렌더 데이터 만들기가 부른다. 실패면 그 머티리얼은 자원 Failed로 기본 머티리얼
+// 대체 — Renderer 23.6절): 파라미터 표(ValidateMaterialParameterTable), artifact마다
+// ValidateMaterialArtifact(tables.parameters는 parameters 크기), (형식, 품질) 표의 artifact 번호가
+// artifacts 안. 오류: 위반 CorruptData.
+//
+// 사용 예:
+//   if (!ValidateCookedMaterial(material.parameters.View(), material.artifacts.View(),
+//                               material.formatArtifacts.View(),
+//                               material.referencedTextures.Size(),
+//                               material.parameterCollections.Size())) { /* 기본 머티리얼 */ }
+ROCKS_MATERIALSCHEMA_API Result<void> ValidateCookedMaterial(
+    Span<const MaterialParameterInfo> parameters, Span<const MaterialArtifact> artifacts,
+    Span<const MaterialFormatArtifact> formatArtifacts, usize textures, usize collections) noexcept;
 
 } // namespace rocks::material

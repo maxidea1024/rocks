@@ -63,7 +63,9 @@ bool AudioDeviceContext::IsBusLive(uint32 entry) const noexcept {
 
 void AudioDeviceContext::RetainBus(uint32 entry) noexcept {
     if (entry != MasterBusEntry) {
+        // 꼬리를 기다리던 버스가 다시 쓰이면 그대로 쓴다(3.47.6절).
         ++busEntries_[entry].refs;
+        busEntries_[entry].draining = false;
     }
 }
 
@@ -86,6 +88,18 @@ void AudioDeviceContext::RetireBus(uint32 entry) noexcept {
     if (bus.retiring) {
         return;
     }
+
+    // 효과 꼬리(3.47.6절): plan에 든 효과 버스는 출력이 무음으로 autoDisableTime 이어질 때까지
+    // 남긴다(부모 참조·배수·send 그대로 — UpdateBuses가 묶음마다 다시 본다).
+    if (bus.inPlan && HasBusEffects(bus.effects) && !mixer_.IsBusTailSilent(bus.handle)) {
+        bus.draining = true;
+        return;
+    }
+
+    bus.draining = false;
+    ReleaseBusEffects(bus.effects);
+    DropEffectKeysOn(entry);
+    effectsSyncNeeded_ = true;
 
     // 게시된 plan에 든 적이 없으면 plan을 다시 낼 필요 없이 바로 놓는다(쓸데없는 게시로 미채택
     // 칸을 쓰지 않게).
@@ -188,8 +202,10 @@ uint32 AudioDeviceContext::RegisterBus(const MixBusRef& ref, bool& fallback) noe
             created.value = link;
             created.handle = acquired.Value();
             created.parent = parent;
+            created.effectsDirty = true;
             attach = true;
             busPlanDirty_ = true;
+            effectsSyncNeeded_ = true;
         } else {
             BusEntry& existing = busEntries_[entry];
             // 부모를 옮길 때: 더 새 스냅숏이 에셋 부모를 바꿨거나, 에셋 부모는 같은데 칸 대응이
@@ -201,15 +217,18 @@ uint32 AudioDeviceContext::RegisterBus(const MixBusRef& ref, bool& fallback) noe
                 existing.retiring = false;
                 existing.parent = parent;
                 existing.parentKey = newer ? parentKey : existing.parentKey;
+                // 효과는 빼면서 놓았다(다시 만든다).
+                existing.effectsDirty = true;
                 attach = true;
                 busPlanDirty_ = true;
+                effectsSyncNeeded_ = true;
             } else if (existing.parent != parent && (newer || remapped)) {
-                // 순환이 되면 옛 부모를 둔다.
-                if (parent != MasterBusEntry && BusHasAncestor(parent, entry)) {
+                // 순환(부모 사슬·효과 key 간선 — 3.47.6절)이 되면 옛 부모를 둔다.
+                if (ProcessingPathExists(parent, entry)) {
                     ++stats_.busParentCycles;
                     Log::Warning(LogAudioBuses,
-                                 "Mixer bus {Key} would form a parent cycle; keeping its "
-                                 "previous parent",
+                                 "Mixer bus {Key} would form a parent or effect key cycle; keeping "
+                                 "its previous parent",
                                  link.key);
                 } else {
                     RetainBus(parent);
@@ -218,12 +237,17 @@ uint32 AudioDeviceContext::RegisterBus(const MixBusRef& ref, bool& fallback) noe
                     existing.parentKey = newer ? parentKey : existing.parentKey;
                     ReleaseBusRef(previous);
                     busPlanDirty_ = true;
+                    // 자손 관계가 바뀌어 key 참조를 다시 맞춘다.
+                    keyHoldDirty_ = true;
+                    effectsSyncNeeded_ = true;
                 }
             }
 
             if (chain.serial > existing.serial) {
                 existing.serial = chain.serial;
                 existing.value = link;
+                existing.effectsDirty = true;
+                effectsSyncNeeded_ = true;
             }
         }
 
@@ -272,6 +296,8 @@ MixBusLinkValue AudioDeviceContext::MasterBusValue() const noexcept {
 }
 
 bool AudioDeviceContext::PublishPlan() noexcept {
+    // 효과 체인(3.47.6절)을 먼저 맞춘다(구조가 바뀌면 plan을 다시 낸다).
+    SyncBusEffects();
     if (!busPlanDirty_) {
         return true;
     }
@@ -286,18 +312,25 @@ bool AudioDeviceContext::PublishPlan() noexcept {
         link.bus = entry.handle;
         link.parent = BusHandleOf(entry.parent);
         link.initialParams = BusParamsFor(entry.value);
+        link.effects = EffectsLinkOf(entry.effects);
         (void)busLinks_.TryPushBack(link);
     }
 
     auto published =
-        mixer_.PublishBusPlan(Span<const audio::AudioBusLink>(busLinks_.Data(), busLinks_.Size()));
+        mixer_.PublishBusPlan(Span<const audio::AudioBusLink>(busLinks_.Data(), busLinks_.Size()),
+                              EffectsLinkOf(masterEffects_));
     if (!published) {
         // 미채택 plan이 둘이면 다음 묶음에 다시 낸다. 그 밖은 표가 어긋난 것이다(계약 위반).
         if (published.Error() == ErrorCode::Busy) {
             ++stats_.busPlanRetries;
-        } else {
-            Log::Error(LogAudioBuses, "Mixer bus plan was rejected ({Error})",
-                       static_cast<uint32>(published.Error()));
+            return false;
+        }
+
+        Log::Error(LogAudioBuses, "Mixer bus plan was rejected ({Error})",
+                   static_cast<uint32>(published.Error()));
+        // 같은 plan을 계속 내 버스 구조가 멈추지 않게, 효과 key가 있으면 모두 풀고 한 번 더 낸다.
+        if (DisableEffectKeys()) {
+            return PublishPlan();
         }
 
         return false;
@@ -305,10 +338,15 @@ bool AudioDeviceContext::PublishPlan() noexcept {
 
     ++stats_.busPlanPublishes;
     busPlanDirty_ = false;
+    const uint64 serial = mixer_.PublishedPlanSerial();
     for (BusEntry& entry : busEntries_) {
         entry.inPlan = entry.key != 0 && !entry.retiring;
+        if (entry.inPlan) {
+            MarkEffectsPublished(entry.effects, serial);
+        }
     }
 
+    MarkEffectsPublished(masterEffects_, serial);
     return true;
 }
 
@@ -316,6 +354,9 @@ void AudioDeviceContext::ApplyBusSettings(const ControlBatch& batch) noexcept {
     if (batch.busSettingsChanged) {
         masterBus_ = batch.masterBus;
         baseDefaultBus_ = batch.baseDefaultBus;
+        // Master 효과도 새 설정으로 맞춘다(3.47.6절).
+        masterEffectsDirty_ = true;
+        effectsSyncNeeded_ = true;
         const uint64 key = masterBus_ ? masterBus_.Get()->Key() : 0;
         if (key != masterBusKey_) {
             // Master 키가 바뀌면 그 키가 칸 0이 된다(3.45.8절): 부모가 그 키인 칸은 바로 Master
@@ -332,6 +373,8 @@ void AudioDeviceContext::ApplyBusSettings(const ControlBatch& batch) noexcept {
                 const uint32 previous = entry.parent;
                 entry.parent = MasterBusEntry;
                 busPlanDirty_ = true;
+                keyHoldDirty_ = true;
+                effectsSyncNeeded_ = true;
                 ReleaseBusRef(previous);
             }
 
@@ -624,8 +667,8 @@ void AudioDeviceContext::ApplySetBusSend(const ControlCommand& command) noexcept
 }
 
 void AudioDeviceContext::UpdateBuses() noexcept {
-    // 참조 없는 버스(등록만 하고 voice가 쓰지 않음)를 빼고, plan을 게시하고, 빠진 칸을 놓고, 값을
-    // 게시한다.
+    // 참조 없는 버스(등록만 하고 voice가 쓰지 않음 — 효과 버스는 꼬리가 끝난 뒤)를 빼고, 다 줄어든
+    // 재정의 체인을 빼고, plan을 게시하고, 빠진 칸·효과를 놓고, 값을 게시한다.
     for (uint32 index = 0; index < busEntries_.Size(); ++index) {
         const BusEntry& entry = busEntries_[index];
         if (entry.key != 0 && !entry.retiring && entry.refs == 0) {
@@ -633,6 +676,13 @@ void AudioDeviceContext::UpdateBuses() noexcept {
         }
     }
 
+    for (BusEntry& entry : busEntries_) {
+        if (entry.key != 0 && !entry.retiring) {
+            RetireFadedChains(entry.effects);
+        }
+    }
+
+    RetireFadedChains(masterEffects_);
     (void)PublishPlan();
     for (BusEntry& entry : busEntries_) {
         if (entry.key != 0 && entry.retiring && !entry.inPlan && mixer_.ReleaseBus(entry.handle)) {
@@ -640,13 +690,16 @@ void AudioDeviceContext::UpdateBuses() noexcept {
         }
     }
 
+    ReleasePendingEffects();
     uint32 live = 0;
+    uint32 draining = 0;
     for (BusEntry& entry : busEntries_) {
         if (entry.key == 0 || entry.retiring) {
             continue;
         }
 
         live += entry.inPlan ? 1u : 0u;
+        draining += entry.draining ? 1u : 0u;
         const audio::AudioBusParams params = BusParamsFor(entry.value);
         if ((!entry.sentValid || !SameBusParams(params, entry.sent)) &&
             mixer_.PublishBusParams(entry.handle, params)) {
@@ -656,6 +709,8 @@ void AudioDeviceContext::UpdateBuses() noexcept {
     }
 
     stats_.liveBuses = live;
+    stats_.drainingBuses = draining;
+    stats_.liveEffects = liveEffects_;
     const audio::AudioBusParams master = BusParamsFor(MasterBusValue());
     if ((!masterBusSentValid_ || !SameBusParams(master, masterBusSent_)) &&
         mixer_.PublishBusParams(audio::AudioMixer::MasterBus(), master)) {

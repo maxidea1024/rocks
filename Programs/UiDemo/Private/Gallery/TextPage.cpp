@@ -12,7 +12,7 @@ namespace rocks::ui::gallery {
 namespace {
 
 // UE 페이지 여백 48, 열 좌우 여백 64, 설명 위 64·아래 4, 견본 위아래 4다(ConstructTextGallery).
-constexpr float PagePadding = 48;
+constexpr float TextPagePadding = 48;
 // UE는 열 좌우 64이지만 Rocks는 넷째 열(문자 체계)을 더해 1280 폭에 맞게 줄인다.
 constexpr float ColumnPadding = 24;
 constexpr float DescriptionBefore = 64;
@@ -470,8 +470,8 @@ Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context) noexcept {
         return Result<SharedPtr<Element>>::Failure(result.Error());
     }
 
-    auto padded =
-        PadContent(context, page.Value(), {PagePadding, PagePadding, PagePadding, PagePadding});
+    auto padded = PadContent(context, page.Value(),
+                             {TextPagePadding, TextPagePadding, TextPagePadding, TextPagePadding});
     if (!padded) {
         return padded;
     }

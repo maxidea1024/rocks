@@ -287,7 +287,7 @@ public:
         selection[0].style.ase = document_.CaretAtStart() ? TS_AE_START : TS_AE_END;
         selection[0].style.fInterimChar = FALSE;
         *fetched = 1;
-        Log::Debug(LogWin64TextServices, "TSF GetSelection [{Start}, {End}) of {Length}",
+        Log::Trace(LogWin64TextServices, "TSF GetSelection [{Start}, {End}) of {Length}",
                    selection[0].acpStart, selection[0].acpEnd, document_.Length());
         return S_OK;
     }
@@ -302,7 +302,7 @@ public:
             return E_INVALIDARG;
         }
 
-        Log::Debug(LogWin64TextServices, "TSF SetSelection [{Start}, {End})", selection[0].acpStart,
+        Log::Trace(LogWin64TextServices, "TSF SetSelection [{Start}, {End})", selection[0].acpStart,
                    selection[0].acpEnd);
         if (selection[0].acpStart < 0 || selection[0].acpEnd < selection[0].acpStart ||
             !document_.SetSelection(static_cast<uint32>(selection[0].acpStart),
@@ -334,7 +334,7 @@ public:
             return TF_E_INVALIDPOS;
         }
 
-        Log::Debug(LogWin64TextServices, "TSF GetText [{Start}, {End}) of {Length}", start, end,
+        Log::Trace(LogWin64TextServices, "TSF GetText [{Start}, {End}) of {Length}", start, end,
                    length);
         // 평문 버퍼만큼 내준다. 평문을 청하지 않으면 run만으로 나아간다(UE 같은 처리).
         const Span<const char16_t> text = document_.Text();
@@ -368,8 +368,9 @@ public:
             return E_INVALIDARG;
         }
 
-        // 진단(Debug): TSF가 문서에 한 편집이다 — 실제 TIP·이모지 패널 순서를 재는 데 쓴다.
-        Log::Debug(LogWin64TextServices, "TSF SetText [{Start}, {End}) with {Count} units", start,
+        // 진단(Trace — 호출마다라 Debug보다 아래): TSF가 문서에 한 편집이다 — 실제 TIP·이모지 패널
+        // 순서를 재는 데 쓴다.
+        Log::Trace(LogWin64TextServices, "TSF SetText [{Start}, {End}) with {Count} units", start,
                    end, count);
         TextInputChange changed;
         if (start < 0 || end < start ||
@@ -410,7 +411,7 @@ public:
         }
 
         TextInputChange changed;
-        Log::Debug(LogWin64TextServices,
+        Log::Trace(LogWin64TextServices,
                    "TSF InsertTextAtSelection {Count} units at [{Start}, {End}), flags {Flags}",
                    count, document_.SelectionStart(), document_.SelectionEnd(), flags);
         if (!document_.InsertAtSelection({reinterpret_cast<const char16_t*>(text), count},
@@ -637,7 +638,7 @@ public:
             (void)RangeExtent(range.Get(), start, end);
         }
 
-        Log::Debug(LogWin64TextServices, "TSF composition starts at [{Start}, {End})", start, end);
+        Log::Trace(LogWin64TextServices, "TSF composition starts at [{Start}, {End})", start, end);
         document_.StartComposition(start, end);
         *accepted = TRUE;
         FlushOutsideLock();
@@ -653,7 +654,7 @@ public:
         uint32 start = 0;
         uint32 end = 0;
         if (RangeExtent(range, start, end)) {
-            Log::Debug(LogWin64TextServices, "TSF composition range [{Start}, {End})", start, end);
+            Log::Trace(LogWin64TextServices, "TSF composition range [{Start}, {End})", start, end);
             document_.UpdateComposition(start, end);
         }
 
@@ -666,7 +667,7 @@ public:
             return E_UNEXPECTED;
         }
 
-        Log::Debug(LogWin64TextServices, "TSF composition ends");
+        Log::Trace(LogWin64TextServices, "TSF composition ends");
         composition_.Reset();
         document_.EndComposition();
         FlushNow();

@@ -431,7 +431,10 @@ void HeaderRow::ToggleAllColumns() noexcept {
     const bool show = !AreAllColumnsVisible();
     for (usize i = 0; i < columns_.Size(); ++i) {
         if (columns_[i].hideable && columns_[i].visible != show) {
-            (void)SetColumnVisible(i, show);
+            if (auto set = SetColumnVisible(i, show); !set) {
+                Log::Warning(LogHeaderRow, "Column {Column} visibility could not change: {Error}",
+                             i, ErrorCodeName(set.Error()));
+            }
         }
     }
 }
@@ -457,7 +460,11 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
         const Column& column = columns_[i];
         menu.AddEntry(column.label.IsEmpty() ? column.id.View() : column.label.View(),
                       {.execute = Delegate<void()>::CreateLambda([this, i]() noexcept {
-                           (void)SetColumnVisible(i, !IsColumnVisible(i));
+                           if (auto set = SetColumnVisible(i, !IsColumnVisible(i)); !set) {
+                               Log::Warning(LogHeaderRow,
+                                            "Column {Column} visibility could not change: {Error}",
+                                            i, ErrorCodeName(set.Error()));
+                           }
                        }),
                        .canExecute = Delegate<bool()>::CreateLambda(
                            [this, i]() noexcept { return IsColumnHideable(i); }),

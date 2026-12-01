@@ -133,6 +133,11 @@ TEST(UiFramework_TreeViewArrowKeysExpandCollapseAndMoveAndRowButtonsKeepSelectio
     CHECK(!tree.IsExpanded(1) && !tree.IsExpanded(10));
     (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift));
 
+    // 접힌 맨 위 항목의 왼쪽은 갈 부모가 없다 — 선택·펼침·초점이 그대로다(처리는 한다).
+    REQUIRE(press(input::Key::Left));
+    CHECK(selected() == 1 && !tree.IsExpanded(1));
+    CHECK(app.GetFocus(0) && app.GetFocus(0)->IsWithin(tree));
+
     // Alt가 눌려 있으면 트리가 처리하지 않는다.
     (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt));
     REQUIRE(press(input::Key::Right));
@@ -149,6 +154,17 @@ TEST(UiFramework_TreeViewArrowKeysExpandCollapseAndMoveAndRowButtonsKeepSelectio
     (void)app.RoutePointer({.type = PointerEventType::Down, .position = {50, 5}});
     (void)app.RoutePointer({.type = PointerEventType::Up, .position = {50, 5}});
     CHECK(selected() == 1);
+
+    // 행에서 두 번 누르면 고른 뒤 두 번 누르기 콜백이다(UE OnMouseButtonDoubleClick — 26.11절).
+    uint64 doubleClicked = 0;
+    tree.SetOnItemDoubleClicked(
+        Delegate<void(uint64)>::CreateLambda([&](uint64 key) noexcept { doubleClicked = key; }));
+    (void)app.RoutePointer({.type = PointerEventType::Down, .position = {50, 5}});
+    (void)app.RoutePointer({.type = PointerEventType::Up, .position = {50, 5}});
+    CHECK(doubleClicked == 0);
+    (void)app.RoutePointer({.type = PointerEventType::Down, .position = {50, 5}, .clickCount = 2});
+    (void)app.RoutePointer({.type = PointerEventType::Up, .position = {50, 5}});
+    CHECK(doubleClicked == 1 && selected() == 1);
     app.SetRoot({});
 }
 

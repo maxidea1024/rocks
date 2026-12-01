@@ -33,10 +33,11 @@ constexpr StringView GalleryTitle = "Rocks UI Gallery";
 constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
 // 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올린다).
-constexpr uint32 LayoutVersion = 1;
+constexpr uint32 LayoutVersion = 2;
 constexpr StringView LayoutDirectory = "Saved/UiDemo";
-constexpr StringView LayoutFile = "Gallery.v1.json";
-constexpr StringView LayoutPath = "Saved/UiDemo/Gallery.v1.json";
+// 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다.
+constexpr StringView LayoutFile = "GalleryLayout.json";
+constexpr StringView LayoutPath = "Saved/UiDemo/GalleryLayout.json";
 constexpr usize LayoutFileLimit = 1024 * 1024;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
@@ -243,21 +244,27 @@ int Run(launch::ApplicationContext& context) noexcept {
     ApplyEyeDropperCursor(*window.Value(), eyeDropperCursor.Images());
 
     if (auto saving = colorThemes.EnableSaving(); !saving) {
-        Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})", saving.Error());
+        Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})",
+                     ErrorCodeName(saving.Error()));
     }
 
     auto& files = platform::PhysicalFileSystem();
     Array<uint8> layoutBytes(allocator);
     bool exists = false;
-    if (ReadWholeFile(files, LayoutPath, LayoutFileLimit, layoutBytes, exists) && exists) {
-        if (area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View())) {
-            constexpr StringView sampleTabs[] = {gallery::GalleryWindow::OutlinerTab,
-                                                 gallery::GalleryWindow::ContentBrowserTab};
-            for (StringView id : sampleTabs) {
-                if (!area.Value()->IsOpen(id) && !area.Value()->OpenTab(id)) {
-                    return 6;
-                }
-            }
+    auto layoutRead = ReadWholeFile(files, LayoutPath, LayoutFileLimit, layoutBytes, exists);
+    if (!layoutRead) {
+        Log::Warning(LogUiDemo,
+                     "The saved tab layout could not be read ({Error}); using the "
+                     "default layout",
+                     ErrorCodeName(layoutRead.Error()));
+    } else if (exists) {
+        // 갤러리 탭 구성이 바뀌면 판을 올리고 옛 배치는 버린다(26.13 D2 — 하위 호환 없음).
+        if (auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View());
+            !restored) {
+            Log::Warning(LogUiDemo,
+                         "The saved tab layout was not restored ({Error}); using the "
+                         "default layout",
+                         ErrorCodeName(restored.Error()));
         }
     }
 
@@ -265,7 +272,7 @@ int Run(launch::ApplicationContext& context) noexcept {
         if (auto activated = area.Value()->OpenTab(startTab); !activated) {
             Log::Warning(LogUiDemo,
                          "Unknown gallery tab '{Tab}' ({Error}); opening the default tab", startTab,
-                         activated.Error());
+                         ErrorCodeName(activated.Error()));
         }
     }
 
@@ -303,13 +310,21 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    if (!area.Value()->SaveLayout(LayoutVersion, layoutBytes)) {
+    if (auto saved = area.Value()->SaveLayout(LayoutVersion, layoutBytes); !saved) {
+        Log::Error(LogUiDemo, "The tab layout could not be serialized: {Error}",
+                   ErrorCodeName(saved.Error()));
         return 10;
     }
 
-    return WriteFileAtomically(files, allocator, LayoutDirectory, LayoutFile, layoutBytes.View())
-               ? 0
-               : 10;
+    if (auto written =
+            WriteFileAtomically(files, allocator, LayoutDirectory, LayoutFile, layoutBytes.View());
+        !written) {
+        Log::Error(LogUiDemo, "The tab layout could not be written to {Path}: {Error}", LayoutPath,
+                   ErrorCodeName(written.Error()));
+        return 10;
+    }
+
+    return 0;
 }
 
 const launch::ApplicationDescription& Describe() noexcept {

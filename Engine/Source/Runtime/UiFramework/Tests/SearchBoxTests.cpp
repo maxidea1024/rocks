@@ -137,6 +137,22 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     (void)app.RoutePointer({.type = PointerEventType::Down, .position = nextAt});
     (void)app.RoutePointer({.type = PointerEventType::Up, .position = nextAt});
     CHECK(searchedNext);
+    // Esc는 초점을 받을 때의 글자로 되돌린다(UE RevertTextOnEscape).
+    REQUIRE(app.SetFocus(0, search.Box()->Editor(), FocusCause::Pointer));
+    search.Box()->Editor().SelectAllText();
+    REQUIRE(app.RouteKey(0, input::InputEvent::Text('y')));
+    CHECK(search.Box()->Editor().GetText() == "y");
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    CHECK(search.GetText() == "x");
+    REQUIRE(app.SetFocus(0, {}));
+    // X는 누른 사용자에게 초점을 준다(Button::ActivatingUser — 다른 사용자 초점은 그대로).
+    frame(0);
+    const Geometry& clearAgain = search.ClearButton()->GetGeometry();
+    const Vec2 clearAt = clearAgain.render.Apply(clearAgain.size * 0.5f);
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Down, .position = clearAt, .userId = 1}));
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Up, .position = clearAt, .userId = 1}));
+    CHECK(search.GetText().IsEmpty() && search.ClearButton()->ActivatingUser() == 1);
+    CHECK(app.GetFocus(1).Get() == &search.Box()->Editor() && !app.GetFocus(0));
     app.Shutdown();
 }
 

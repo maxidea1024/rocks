@@ -16,7 +16,7 @@ namespace {
 
 constexpr StringView CaptureDirectory = "Saved/UiDemo";
 // RGBA 한 화소의 byte 수와 PPM이 쓰는 RGB byte 수다.
-constexpr usize RgbaBytes = 4;
+constexpr usize CaptureRgbaBytes = 4;
 constexpr usize RgbBytes = 3;
 // 캡처 바탕색이다(내용이 덮지 않는 틈 — 이전 직접 읽기 경로와 같은 색).
 constexpr LinearColor GalleryCaptureClear{0.025f, 0.03f, 0.04f, 1};
@@ -82,7 +82,7 @@ Result<void> WritePpm(Allocator& allocator, StringView name, Span<const uint8> r
         ppm[out++] = static_cast<uint8>(byte);
     }
 
-    for (usize i = 0; i + RgbaBytes <= rgba.Size(); i += RgbaBytes) {
+    for (usize i = 0; i + CaptureRgbaBytes <= rgba.Size(); i += CaptureRgbaBytes) {
         ppm[out++] = rgba[i];
         ppm[out++] = rgba[i + 1];
         ppm[out++] = rgba[i + 2];

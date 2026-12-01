@@ -126,3 +126,15 @@ MS3b 재리뷰(필수 1·권장 4·참고 1)를 다음과 같이 반영한다.
 - **시험(권장 3·4).** 함수 인스턴스 왕복, 컬렉션 `base`·`parameterCollections`의 Hard 의존과 로드 연결, `vectorBaseOverrides`, 레이어 스택의 참조 아닌 칸 왕복, 쿠킹 패키지에 함수·함수 인스턴스 참조 항목이 없음, hook의 Outer 2단·null·자기 패키지·복제 id·패키지 없는 대상, 함수 인스턴스 TODO 검사 양성·음성, 선행 ID 16개 전수(enum 순서 = 19.4.1절 표 순서)를 더한다.
 - **19.4.1절 표 순서(참고).** `MPQ-LightBake` 행을 끝으로 옮겨 enum 순서와 맞춘다.
 - **RenderData 의존(앞 리뷰 12).** `RenderData` 모듈이 ObjectRuntime에 의존하는 것(리플렉션 열거)은 Renderer 스펙이 정할 일이다. 16절 MRD15로 렌더 세션에 요청하는 일로 남긴다(요청 대상 세션이 정해지면 보낸다).
+
+### 4.7 텍스트 원본 `.rmaterial`(EC4a, 개정 55)
+
+UE 머티리얼은 uasset 안에만 있고 텍스트 원본이 없다. Rocks는 엔진 콘텐츠(엔진 기본 머티리얼 — 11.3절)와 시험 콘텐츠(Renderer RS0b3 시험 머티리얼)를 저장소에서 diff로 읽고 고칠 수 있게 텍스트 원본을 둔다. 에디터에서 만든 머티리얼은 그대로 에디터 패키지이고, 텍스트 원본은 임포트 원천일 뿐이다(재임포트가 덮는다).
+
+- **형식**(JSON5, UTF-8): 최상위 객체의 키는 넷뿐이다(다른 키는 InvalidSource).
+  - `"format": "rocks.material-source"`, `"formatVersion": 1`.
+  - `"properties"`: 객체 — 키는 Material 도구 이름 경로, 값은 `asset-set` 값 텍스트와 같은 표기(문자열·수·불, 리플렉션 텍스트 대입 — AssetSystem 13절). 예: `"traits.shadingModel": "Unlit"`. 그래프·배치·쿠킹 칸(`graph`·`layout`·`parameters`·`artifacts`·`formatArtifacts`·참조 동기화 필드)은 여기서 쓸 수 없다(InvalidSource — 그래프는 아래 칸, 참조 필드는 임포터가 동기화한다).
+  - `"graph"`: `rocks.graph-document` 객체(NodeGraph 9.2절 텍스트 codec — `graph-dump` 출력과 같다, 배치 포함 가능). domain은 `Material`이다.
+- **임포터** `MaterialSourceImporter`(MaterialCook 모듈 — 참조 동기화가 이 모듈에 있다, 이름 `material_source`, 확장자 `.rmaterial`, 출력 Material, 옵션 없음, 버전 1): 원본을 읽어 JSON을 파싱하고, 키·형식·버전을 검사하고, 대표 에셋 Material을 만들어 속성 대입을 적용하고(리플렉션 텍스트 대입 — 실패는 InvalidSource, detail = 키 번호 1부터), 그래프를 NodeGraphTools `ReadGraphDocumentJsonValue`(파싱한 값에서 읽기 — 16절 NG 요청)로 읽어 `graph`·`layout`에 넣고, 머티리얼 그래프 스키마로 검증하고(오류 진단이 있으면 InvalidSource — 영어 Log에 노드·사유), 참조 필드를 동기화한다(`SyncMaterialReferences` — 그래프가 가리키는 텍스처·컬렉션은 `AssetImportContext::OpenAsset`로 연다, 없으면 MissingDependency). 재임포트는 같은 순서로 대표 에셋을 제자리 갱신한다(그래프·배치는 새로 읽은 것으로 바뀌고, properties에 없는 칸은 지금 값을 둔다 — 임포터 공통 계약 "임포터가 쓰지 않는 칸은 그대로", 리뷰 반영). 속성 대입 실패는 첫 진단의 경로·사유를 영어 Log로 남긴다.
+- **시험.** 왕복(에셋 그래프 → `graph-dump` 텍스트를 `"graph"`에 넣은 원본 → 임포트 → 같은 semantic hash), 속성 대입(traits), 키·형식·버전 오류, 금지 칸 대입, 공통 불변식 위반 그래프(없는 노드를 잇는 간선), 없는 텍스처 참조(MissingDependency), 참조 동기화(텍스처 샘플 그래프 → `referencedTextures`). 저장소 `.rasset`의 id·그래프가 원본·상수와 맞는지는 쿠킹의 EngineContent 대조(AssetSystem 10.4 EC2 — id·타입 불일치는 쿠킹 오류)와 C# 명령 시험의 엔진 전용 쿠킹이 본다.
+

@@ -50,7 +50,7 @@ constexpr float PolicyGap = 8;
 constexpr Vec2 SwitchStage{160, 60};
 constexpr Vec2 DockStage{520, 260};
 // 무대 테두리·안쪽 여백·상자 반경이다.
-constexpr float StageRadius = 4;
+constexpr float LayoutStageRadius = 4;
 constexpr float StagePadding = 6;
 // 견본 상자 크기다.
 constexpr Vec2 FitContentSize{100, 40};
@@ -98,7 +98,7 @@ Result<SharedPtr<Element>> MakeStage(GalleryContext& context, const SharedPtr<El
     const ThemeColors& theme = DefaultThemeColors();
     auto result = frame.Value()->Construct(
         {.content = content,
-         .brush = Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), StageRadius,
+         .brush = Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), LayoutStageRadius,
                                     theme.Get(ThemeSlot::Dropdown), 1.0f),
          .padding = {StagePadding, StagePadding, StagePadding, StagePadding}});
     if (!result) {

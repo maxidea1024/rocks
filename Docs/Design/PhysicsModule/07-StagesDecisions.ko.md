@@ -68,6 +68,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 28(2026-12-01): PH6d1a 완료(eeb336927), PH6d1b 구현 세부(7.1.29절 — 렌더 LOD bulk의 충돌 켠 섹션 삼각형을 v0·v1 교환으로 읽기, `TriangleMeshDeferral` 미룸(Release·스트리밍·stream 없는 LOD·렌더 LOD 없음), complexity별 원소 질의 역할, `ComplexAsSimple`은 원소 운동 규칙 `BodyElementMotionRule` — Dynamic body에서만 단순 형상, 장면이 운동 전환·weld 때 적용)와 리뷰 반영.
 - 개정 27(2026-12-01): PH6c4 완료(383ca7b31), PH6d 하위 단계와 PH6d1a 구현 세부(7.1.29절 — `TriangleMeshData`·`BodyShapeElement` 질의 역할(UE SimpleCollision·ComplexCollision 표지), Jolt `MeshShape`+`ScaledShape`, `traceComplex` 잎 필터, complex 전용 잎은 시뮬레이션 안 함, 메시끼리 쌍 버림·동적 body 메시 Warning)와 리뷰 반영.
 - 개정 26(2026-12-01): PH6c3 완료(fb254c10a), PH6c4 구현 세부(7.1.28절 — Collision `BodyCollisionDefaults`·StaticMesh `defaultCollision`·`PrimitiveComponent::UseExternalCollision`(UE처럼 자기 값으로 복사, 표에 없는 이름은 Rocks 등록 규칙), 교환 세션 rocks-43이 UE 값 채우기 맡음)와 리뷰 반영. 메시 인스턴스 hull 공유는 PH6e로 옮김.
 - 개정 25(2026-12-01): PH6c2 완료(b63bc36ce), PH6c3 구현 세부(7.1.27절 — convex 원소: 점 → Jolt hull, 크기 scale은 ScaledShape, Release는 실행 중 hull 거부, 메시 convex 점은 패키지 bulk에서 읽어 컴포넌트 할당기로 깊게 복사)와 리뷰 반영. 메시 인스턴스 hull 공유는 PH6c4로.

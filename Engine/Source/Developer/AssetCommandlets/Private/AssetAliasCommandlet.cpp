@@ -110,6 +110,17 @@ struct AliasOptions {
     }
 };
 
+// 엔진 표 출력 줄의 엔진 디렉터리 표기다(원본 루트 기록 `{Engine}/...`과 같다 — 4.7절 "EC1b
+// 구현 세부" 8).
+constexpr StringView EngineDirectoryLabel = "{Engine}/";
+constexpr StringView EngineConfigLabel = "{Engine}/Config";
+constexpr StringView GameConfigLabel = "Config";
+
+// 출력 줄의 표 디렉터리 이름이다: `/Game` 표는 `Config`, `/Engine` 표는 `{Engine}/Config`.
+StringView TableConfigLabel(AssetMount mount) noexcept {
+    return mount == AssetMount::Engine ? EngineConfigLabel : GameConfigLabel;
+}
+
 // 별칭 표 칸 이름이다(CorruptAliasTable 진단 줄 — AssetAliasField 순서, 모르는 값은 "unknown").
 const char* FieldName(uint32 field) noexcept {
     constexpr const char* Names[] = {"file size", "JSON syntax", "top-level keys", "version",
@@ -135,24 +146,25 @@ bool LoadAliases(CommandletOutput& output, Allocator& allocator, StringView comm
         return false;
     }
 
+    const StringView config = TableConfigLabel(aliases.Mount());
     if (diagnostic.code != AssetDiagnosticCode::CorruptAliasTable) {
-        failure = Fail(output, allocator, command, 1, "{}: Config/{}: cannot read the alias table",
-                       ErrorCodeName(loaded.Error()), AssetAliasFileName);
+        failure = Fail(output, allocator, command, 1, "{}: {}/{}: cannot read the alias table",
+                       ErrorCodeName(loaded.Error()), config, AssetAliasFileName);
         return false;
     }
 
     if (diagnostic.section == static_cast<uint32>(AssetAliasField::Json)) {
         failure =
             Fail(output, allocator, command, 1,
-                 "CorruptAliasTable: Config/{}: JSON syntax at line {} column {}",
+                 "CorruptAliasTable: {}/{}: JSON syntax at line {} column {}", config,
                  AssetAliasFileName, diagnostic.detail >> 32, diagnostic.detail & 0xffffffffull);
     } else if (diagnostic.detail == AssetAliasNoEntry) {
-        failure = Fail(output, allocator, command, 1, "CorruptAliasTable: Config/{}: invalid {}",
-                       AssetAliasFileName, FieldName(diagnostic.section));
+        failure = Fail(output, allocator, command, 1, "CorruptAliasTable: {}/{}: invalid {}",
+                       config, AssetAliasFileName, FieldName(diagnostic.section));
     } else {
-        failure = Fail(output, allocator, command, 1,
-                       "CorruptAliasTable: Config/{}: invalid {} (entry {})", AssetAliasFileName,
-                       FieldName(diagnostic.section), diagnostic.detail);
+        failure =
+            Fail(output, allocator, command, 1, "CorruptAliasTable: {}/{}: invalid {} (entry {})",
+                 config, AssetAliasFileName, FieldName(diagnostic.section), diagnostic.detail);
     }
 
     return false;
@@ -192,13 +204,20 @@ bool LockEngine(CommandletOutput& output, Allocator& allocator, StringView comma
 
 // 쓰기 실패 줄이다.
 Result<int32> WriteFailed(CommandletOutput& output, Allocator& allocator, StringView command,
-                          ErrorCode error) noexcept {
+                          AssetMount mount, ErrorCode error) noexcept {
     if (error == ErrorCode::OutOfMemory) {
         return Result<int32>::Failure(error);
     }
 
-    return Fail(output, allocator, command, 1, "{}: Config/{}: cannot write the alias table",
-                ErrorCodeName(error), AssetAliasFileName);
+    return Fail(output, allocator, command, 1, "{}: {}/{}: cannot write the alias table",
+                ErrorCodeName(error), TableConfigLabel(mount), AssetAliasFileName);
+}
+
+// 쓰기가 영속하지 않았다는 경고 줄이다(종료 코드 0).
+Result<int32> WarnNotDurable(CommandletOutput& output, Allocator& allocator, StringView command,
+                             AssetMount mount) noexcept {
+    return Fail(output, allocator, command, 0, "NotDurable: {}/{}: warning NotDurable",
+                TableConfigLabel(mount), AssetAliasFileName);
 }
 
 } // namespace
@@ -346,13 +365,11 @@ Result<int32> RunAssetAliasRemoveCommand(void* context, Span<const StringView> a
     if (auto written =
             aliases.Write(platform::PhysicalFileSystem(), lock, keys, {}, notDurable, nullptr);
         !written) {
-        return WriteFailed(output, allocator, AliasRemoveName, written.Error());
+        return WriteFailed(output, allocator, AliasRemoveName, mount, written.Error());
     }
 
     if (notDurable) {
-        if (auto warned = Fail(output, allocator, AliasRemoveName, 0,
-                               "NotDurable: Config/{}: warning NotDurable", AssetAliasFileName);
-            !warned) {
+        if (auto warned = WarnNotDurable(output, allocator, AliasRemoveName, mount); !warned) {
             return warned;
         }
     }
@@ -417,13 +434,15 @@ Result<int32> RunAssetAliasPruneCommand(void* context, Span<const StringView> ar
         }
 
         return Fail(output, allocator, AliasPruneName, 1, "{}: {}: cannot search or write ({})",
-                    ErrorCodeName(pruned.Error()), layout.ConfigDirectory(), AssetAliasFileName);
+                    ErrorCodeName(pruned.Error()), aliases.ConfigDirectory(), AssetAliasFileName);
     }
 
+    // 쓰임 파일은 표 Config의 부모 기준 상대(`Config/...`)다 — 엔진 표는 `{Engine}/`를 붙인다.
+    const StringView usePrefix = mount == AssetMount::Engine ? EngineDirectoryLabel : StringView();
     for (const AssetAliasUse& use : report.uses) {
         if (auto warned = Fail(output, allocator, AliasPruneName, 0,
-                               "AliasInUse: {}:{}: warning {} is still named", use.file.View(),
-                               use.line, use.alias.View());
+                               "AliasInUse: {}{}:{}: warning {} is still named", usePrefix,
+                               use.file.View(), use.line, use.alias.View());
             !warned) {
             return warned;
         }
@@ -433,16 +452,14 @@ Result<int32> RunAssetAliasPruneCommand(void* context, Span<const StringView> ar
         if (auto warned = Fail(output, allocator, AliasPruneName, 0,
                                "AliasSearchTruncated: {}: warning the search hit its limit; "
                                "nothing was removed",
-                               layout.ConfigDirectory());
+                               aliases.ConfigDirectory());
             !warned) {
             return warned;
         }
     }
 
     if (report.notDurable) {
-        if (auto warned = Fail(output, allocator, AliasPruneName, 0,
-                               "NotDurable: Config/{}: warning NotDurable", AssetAliasFileName);
-            !warned) {
+        if (auto warned = WarnNotDurable(output, allocator, AliasPruneName, mount); !warned) {
             return warned;
         }
     }
