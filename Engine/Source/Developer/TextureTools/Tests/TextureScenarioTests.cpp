@@ -147,7 +147,7 @@ struct ScenarioScene {
     }
 
     static StringView Initialized(ProjectLayout& layout, const TempProject& project) noexcept {
-        return layout.Initialize(project.Root()) ? layout.Root() : project.Root();
+        return layout.Initialize(project.Root(), StringView()) ? layout.Root() : project.Root();
     }
 
     AssetServiceConfig Config() noexcept {

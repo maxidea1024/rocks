@@ -806,7 +806,7 @@ TEST(EditorPackageSet_Disk) {
     TempProject project("editor-set");
     REQUIRE(project.made);
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     const struct {
         StringView name;
         Span<const uint8> bytes;

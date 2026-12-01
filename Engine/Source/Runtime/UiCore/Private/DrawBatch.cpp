@@ -12,9 +12,14 @@ constexpr uint32 QuadIndexCount = 6;
 Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) noexcept {
     const Vec2 size = box.geometry.size;
     if (!size.IsFinite() || size.x < 0 || size.y < 0 || !box.color.IsFinite() ||
-        !box.uvStart.IsFinite() || !box.uvEnd.IsFinite()) {
+        !box.uvStart.IsFinite() || !box.uvEnd.IsFinite() ||
+        (box.gradientAxis != GradientAxis::None && !box.endColor.IsFinite())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    // 모서리 순서(왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래)마다 끝 색인지다(25.2절 그라데이션).
+    const bool horizontalEnd[QuadVertexCount] = {false, true, true, false};
+    const bool verticalEnd[QuadVertexCount] = {false, false, true, true};
 
     const Vec2 corners[] = {{0, 0}, {size.x, 0}, {size.x, size.y}, {0, size.y}};
     Vec2 uvs[] = {
@@ -38,10 +43,13 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        const bool end = (box.gradientAxis == GradientAxis::Horizontal && horizontalEnd[i]) ||
+                         (box.gradientAxis == GradientAxis::Vertical && verticalEnd[i]);
         const auto color = (box.operation == PaintOperation::BlurBackdrop ||
                             box.operation == PaintOperation::BlurToBuffer)
                                ? LinearColor{corners[i].x, corners[i].y, size.x, size.y}
-                               : box.color;
+                           : end ? box.endColor
+                                 : box.color;
         auto added = vertices.TryPushBack({position, uvs[i], color});
         if (!added) {
             return added;

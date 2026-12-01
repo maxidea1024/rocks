@@ -42,7 +42,7 @@ struct WatchScene {
     }
 
     static StringView Initialized(ProjectLayout& layout, const TempProject& project) noexcept {
-        return layout.Initialize(project.Root()) ? layout.Root() : project.Root();
+        return layout.Initialize(project.Root(), StringView()) ? layout.Root() : project.Root();
     }
 
     // relative(메모리 루트 상대) 파일을 bytes로 바꾼다(없으면 만든다).
@@ -255,7 +255,7 @@ TEST(AssetIndexRefreshPaths_FilesMatchRebuild) {
     // Refresh는 TypeRegistry를 쓰지 않는다(RefreshPaths·Rebuild와 같다).
     PackageReadOptions typed = ReadOptions();
     typed.types = &env.types;
-    REQUIRE(index.Refresh(scene.files, "Hero.rasset", typed));
+    REQUIRE(index.Refresh(scene.files, AssetMount::Game, "Hero.rasset", typed));
     CHECK(MatchesRebuild(env, scene, index));
 }
 
@@ -678,7 +678,7 @@ TEST(AssetIndexRefreshPaths_AllocationFailures) {
     REQUIRE(lost.Rebuild(scene.files, ReadOptions()));
     const usize count = lost.Count();
     failing.FailOnAttempt(1);
-    auto marked = lost.MarkRootLost();
+    auto marked = lost.MarkRootLost(AssetMount::Game);
     failing.DisableFailure();
     CHECK(!marked && marked.Error() == ErrorCode::OutOfMemory && lost.Count() == count);
 }
@@ -694,7 +694,7 @@ TEST(AssetIndex_MarkRootLost) {
     AssetIndex index(env.allocator, scene.layout);
     REQUIRE(index.Rebuild(scene.files, ReadOptions()));
     REQUIRE(index.Count() == 3);
-    REQUIRE(index.MarkRootLost());
+    REQUIRE(index.MarkRootLost(AssetMount::Game));
     CHECK(index.Count() == 0 && index.Diagnostics().Size() == 1);
     const AssetIndexDiagnostic& lost = index.Diagnostics()[0];
     CHECK(lost.code == AssetDiagnosticCode::RootLost && lost.error == ErrorCode::NotFound &&
@@ -722,7 +722,8 @@ TEST(AssetIndexWatch_StartsAndStops) {
     FakeChangeSource source(env.allocator);
     ManualAssetClock clock(StartTicks);
     {
-        AssetIndexWatch watch(env.allocator, index, scene.files, ReadOptions(), source, clock);
+        AssetIndexWatch watch(env.allocator, index, AssetMount::Game, scene.files, ReadOptions(),
+                              source, clock);
         auto early = watch.Pump();
         CHECK(!early && early.Error() == ErrorCode::InvalidArgument);
         source.openError = ErrorCode::NotFound;
@@ -747,7 +748,7 @@ TEST(AssetIndexWatch_StartsAndStops) {
         REQUIRE(cache.Parse(bytes.View(), MakeAssetIndexCacheKey(ReadOptions())));
         REQUIRE(watch.Start(&cache));
         CHECK(watch.IsStarted() && source.isOpen &&
-              source.root.View() == scene.layout.ContentDirectory());
+              source.root.View() == scene.layout.ContentDirectory(AssetMount::Game));
         CHECK(MatchesRebuild(env, scene, index));
         auto twice = watch.Start();
         CHECK(!twice && twice.Error() == ErrorCode::InvalidArgument);
@@ -776,7 +777,8 @@ TEST(AssetIndexWatch_MapsEvents) {
     AssetIndex index(env.allocator, scene.layout);
     FakeChangeSource source(env.allocator);
     ManualAssetClock clock(StartTicks);
-    AssetIndexWatch watch(env.allocator, index, scene.files, ReadOptions(), source, clock);
+    AssetIndexWatch watch(env.allocator, index, AssetMount::Game, scene.files, ReadOptions(),
+                          source, clock);
     REQUIRE(watch.Start());
     const DirectoryChangeKind kinds[] = {DirectoryChangeKind::Added, DirectoryChangeKind::Removed,
                                          DirectoryChangeKind::Modified};
@@ -877,7 +879,8 @@ TEST(AssetIndexWatch_RescansOnOverflow) {
     AssetIndex index(env.allocator, scene.layout);
     FakeChangeSource source(env.allocator);
     ManualAssetClock clock(StartTicks);
-    AssetIndexWatch watch(env.allocator, index, scene.files, ReadOptions(), source, clock);
+    AssetIndexWatch watch(env.allocator, index, AssetMount::Game, scene.files, ReadOptions(),
+                          source, clock);
     REQUIRE(watch.Start());
 
     // 하위 트리: Sub 아래 변경은 보이고 다른 곳(Silent)은 보이지 않는다.
@@ -961,7 +964,8 @@ TEST(AssetIndexWatch_RecoversLostRoot) {
     AssetIndex index(failing, scene.layout);
     FakeChangeSource source(env.allocator);
     ManualAssetClock clock(StartTicks);
-    AssetIndexWatch watch(env.allocator, index, scene.files, ReadOptions(), source, clock);
+    AssetIndexWatch watch(env.allocator, index, AssetMount::Game, scene.files, ReadOptions(),
+                          source, clock);
     REQUIRE(watch.Start());
 
     // 할당 실패한 소실 적용은 다음 Pump가 Poll 없이 다시 한다.
@@ -1043,7 +1047,8 @@ TEST(AssetIndexWatch_WaitsForWritingFiles) {
     AssetIndex index(env.allocator, scene.layout);
     FakeChangeSource source(env.allocator);
     ManualAssetClock clock(StartTicks);
-    AssetIndexWatch watch(env.allocator, index, scene.files, ReadOptions(), source, clock);
+    AssetIndexWatch watch(env.allocator, index, AssetMount::Game, scene.files, ReadOptions(),
+                          source, clock);
     REQUIRE(watch.Start());
     AssetIndex original(env.allocator, scene.layout);
     REQUIRE(Snapshot(scene, original));
@@ -1258,7 +1263,8 @@ TEST(AssetIndexWatch_AllocationFailures) {
 
         FakeChangeSource source(env.allocator);
         ManualAssetClock clock(StartTicks);
-        AssetIndexWatch watch(allocator, index, scene.files, ReadOptions(), source, clock);
+        AssetIndexWatch watch(allocator, index, AssetMount::Game, scene.files, ReadOptions(),
+                              source, clock);
         REQUIRE(watch.Start());
         REQUIRE(scene.Put("Content/Hero.rasset", Half(sources.hero)));
         REQUIRE(scene.files.AddFile("Content/Writing.rasset", Half(sources.villain)));
@@ -1346,7 +1352,8 @@ TEST(AssetIndexWatch_AllocationFailures) {
         AssetIndex index(failing, scene.layout);
         FakeChangeSource source(env.allocator);
         ManualAssetClock clock(StartTicks);
-        AssetIndexWatch watch(failing, index, scene.files, ReadOptions(), source, clock);
+        AssetIndexWatch watch(failing, index, AssetMount::Game, scene.files, ReadOptions(), source,
+                              clock);
         REQUIRE(watch.Start());
         AssetIndex before(env.allocator, scene.layout);
         REQUIRE(Snapshot(scene, before));
@@ -1388,12 +1395,13 @@ TEST(AssetIndexWatch_RealWatcher) {
     REQUIRE(project.made);
     REQUIRE(MakeContentDirectory(env.allocator, project, "Sub"));
     ProjectLayout layout(env.allocator);
-    REQUIRE(layout.Initialize(project.Root()));
+    REQUIRE(layout.Initialize(project.Root(), StringView()));
     AssetIndex index(env.allocator, layout);
     PlatformAssetChangeSource source;
     SystemAssetClock clock;
     platform::FileSystem& files = platform::PhysicalFileSystem();
-    AssetIndexWatch watch(env.allocator, index, files, ReadOptions(), source, clock);
+    AssetIndexWatch watch(env.allocator, index, AssetMount::Game, files, ReadOptions(), source,
+                          clock);
     REQUIRE(watch.Start());
     CHECK(index.Count() == 0);
     constexpr uint32 MaxRounds = 200;

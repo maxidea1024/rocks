@@ -137,6 +137,23 @@ Result<void> ObjectRegistry::CheckAccess(const ObjectAccessContext& access) cons
     return Result<void>::Success();
 }
 
+Result<void> ObjectRegistry::CheckEditEntry(const ObjectAccessContext& access,
+                                            bool allowInteractive) const noexcept {
+    if (auto checked = CheckAccess(access); !checked) {
+        return checked;
+    }
+
+    if (closed_) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (processing_ || batchActive_ || (!allowInteractive && interactiveEdits_ != 0)) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ObjectRegistry::CheckLive(Slot* slot, const void* nativeType) const noexcept {
     if (!slot || slot->state == SlotState::Free || slot->state == SlotState::Exhausted ||
         slot->state == SlotState::Reserved) {

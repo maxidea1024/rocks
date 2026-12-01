@@ -20,7 +20,8 @@ namespace class_defaults_golden_tests_file {
 namespace {
 
 // 기대 줄이다(TypeId 순 — 2026-11-25 첫 빌드 출력으로 채웠고, 2026-11-28 graph 형식 3으로 지문을
-// 다시 고정했다, 2026-11-29 GetterWidget·GetterWidgetChild 추가).
+// 다시 고정했다, 2026-11-29 GetterWidget·GetterWidgetChild 추가, 2026-12-01 EditTarget·
+// EditTargetChild·EditHider 추가).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "0ad998d020a27c551183a0bfeab0c7f72ddd58b8fe61b6abd1f40d5efc6d9dcd "
@@ -159,6 +160,9 @@ constexpr const char* GoldenLines[] = {
     "8fe9a370-f66a-41af-b79a-7f43450fcd13 present "
     "fc5af2537e0826a39eeaf3623a455031f783b09505b871da4144cc4a84708b5e "
     "02c8831eb4da90e6a37adcb2694476ac593606a691711b53acada698a99d5a06",
+    "91ac9c4e-7fe3-4dbf-8c51-71daad6370e6 present "
+    "49b00c2ccadba2d9632cee88294d7f45d9ec55d3e6320445e58d133c79551b8e "
+    "a53dfd38a7f48c446d6b0e17d10564b2b980014d54f583d630e2c7ed1e06df38",
     "92302da4-449f-4981-a015-fab6958fe0a4 present "
     "86af4d554ddf6ff15690c11f8dd8b9415bb050fde22ebb4581fb1bfb8bfd710f "
     "f13115dce4f758b78477c493e3cece7585dfa116b633ce9b6fc04c62188298c6",
@@ -222,10 +226,16 @@ constexpr const char* GoldenLines[] = {
     "b2a7a554-9504-4596-a9e8-b7e037245f2e present "
     "8e69666d3c1b5961e1ddaf6d0ea2aa27356667034cbec71b595c7a95ed3354ff "
     "3ce743293edf24dca6179e596b5d455cbf55bd1a2a0ef286389a89e77d972398",
+    "b2c1154b-ea50-48a5-a178-91f750dd452d present "
+    "54224bc460067466d5f1aaa1936112bfc1bdab1f3a6aedaf729b5b42862b32a4 "
+    "332706b6630c651715845ade3558f58d714bd106d023b1bcdc7dc7927dcb4dbe",
     "b31e77f6-21d3-48f2-a666-32c78778676a present "
     "ca344ba15757ca62061807bda31b3686441ae631649bfab3cf5d60334a24ae9c "
     "ca38eb3d15ffbd7a5daa6739f31bb1e28c6b7bd54d92d98cbf54eb537d3dd2bc",
     "b38ae976-5a58-4241-b314-c6c626ecf2dd failed NonNullReference",
+    "b766a47b-31f5-4861-a420-1d157186e0e6 present "
+    "6df9c2216ca772423b25db9912f3897978c2b80597098e57a069b6a29c2db288 "
+    "c0ed5e4b592f59a11df9b94d558d69279d39287e4925304aff5aea4c0262ef8d",
     "b8b2f3ce-679c-4cdc-8c93-33796caca19e present "
     "f7a767b92f5837494db77240736c0c81e20eb942c5349231932d8663348b7d78 "
     "049b58d0242630f378d1a1c59ad705a3dccbdb04dc85273a595e2107ad966595",

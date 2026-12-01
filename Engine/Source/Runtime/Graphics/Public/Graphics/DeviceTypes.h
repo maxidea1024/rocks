@@ -852,6 +852,8 @@ struct ColorAttachment {
     bool acquire = false;
 };
 
+enum class ResourceAccess : uint32;
+
 // 패스의 깊이·스텐실 attachment다(DepthStencil 텍스처). readOnly면 깊이·스텐실을 읽기 전용으로
 // 붙인다(접근 DepthRead, 같은 패스에서 SRV로 함께 읽기는 RQ6의 GX5 단계). 그때 깊이·스텐실을 쓰는
 // 파이프라인의 그리기는 무시된다(IgnoredDraws). clearDepth 기본 0은 UE reverse-Z의 먼 평면이다.
@@ -864,6 +866,14 @@ struct DepthAttachment {
     StoreAction stencilStore = StoreAction::Store;
     uint8 clearStencil = 0;
     bool readOnly = false;
+    // 패스 동안 장치가 추적할 attachment 상태다(RenderBase 8절 RG1 A부 개정 73). {}(Unknown)면
+    // readOnly로 정한다(DepthRead·DepthWrite). 렌더 그래프는 깊이 쓰기 구간에 합친 읽기 전용
+    // 사용에 그 구간 상태 DepthRead|DepthWrite를, SRV 읽기와 합친 읽기 전용 사용에
+    // DepthRead|Srv…를 넣는다(UE DSVRead|DSVWrite·SRVMask|DSVRead 병합). 값은 깊이 비트를 포함한 한
+    // 상태이고 readOnly가 아니면 DepthWrite를 포함해야 한다(아니면 BeginPass InvalidArgument —
+    // 해석은 DepthAttachmentState, ResourceAccess.h). D3D11·OpenGL ES는 상태를 추적하지 않아 읽지
+    // 않는다.
+    ResourceAccess stateAccess{};
     // 붙일 mip과 slice(배열 층·cube 면)다(ColorAttachment와 같은 규칙, 3D 깊이는 없다).
     uint32 mipLevel = 0;
     uint32 slice = 0;

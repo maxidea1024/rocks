@@ -124,6 +124,9 @@ public:
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    // 글자는 여백 안쪽 영역으로 자른다(UE는 여백을 바깥 테두리가 갖고 편집 텍스트가 제 영역에서
+    // 자른다 — 스크롤한 글자가 상자 테두리 위로 나오지 않게).
+    Geometry ClipGeometry() const noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
     void ApplyStyles(const UiHostServices& host) noexcept override;
 

@@ -114,11 +114,13 @@ protected:
 
     // 입력 방식과 무관하게 활성화될 때 호출한다.
     virtual void OnActivated() noexcept;
+    // 앱 스타일 "Button"을 적용한다(명시 스타일이면 그대로 둔다). 파생 버튼이 재정의하면 먼저
+    // 부른다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
     // 스타일을 바꾼다(명시 표시는 건드리지 않는다).
     Result<void> ApplyStyle(const ButtonStyle& style) noexcept;
-    void ApplyStyles(const UiHostServices& host) noexcept override;
     bool styleExplicit_ = false;
     void ReleasePointer() noexcept;
     // 눌림 상태가 바뀌면 스타일 여백 + 내용 여백을 다시 정한다(UE UpdatePadding).

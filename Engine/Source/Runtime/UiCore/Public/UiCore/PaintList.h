@@ -8,6 +8,8 @@
 #include <UiCore/Brush.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/FrameTime.h>
+#include <UiCore/GradientAxis.h>
+#include <UiCore/GradientStop.h>
 
 namespace rocks::ui {
 
@@ -40,6 +42,10 @@ struct PaintBox {
     Vec2 roundedSize{};
     float outlineWidth = 0.0f;
     LinearColor outlineColor{0, 0, 0, 0};
+    // 그라데이션이다(25.2절 — UE MakeGradient). None이면 color 단색이고, 아니면 축을 따라 color →
+    // endColor로 정점 색을 보간한다(정점 수는 그대로 넷이다).
+    GradientAxis gradientAxis = GradientAxis::None;
+    LinearColor endColor{1, 1, 1, 1};
     bool operator==(const PaintBox&) const noexcept = default;
 };
 
@@ -73,6 +79,17 @@ public:
                                    int32 layer, Box2<float> localRegion) noexcept;
     Result<void> TryAddBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
                              int32 layer) noexcept;
+    // 그라데이션을 기록한다(25.2절 — UE FSlateDrawElement::MakeGradient). 스톱 N개를 N − 1칸으로
+    // 나눠 칸마다 앞 색 → 뒤 색이다. cornerRadius가 0이 아니면 모든 칸이 그라데이션 전체 크기의
+    // 둥근 상자이고 UV는 칸의 부분 구간이다(칸 경계에 이음새가 없고 명령이 하나로 묶인다). 스톱이
+    // 둘보다 적거나, 위치가 0..1 밖이거나 줄어들거나, 축이 None이거나, 색·크기가 유한하지 않으면
+    // InvalidArgument다. 길이 0인 칸은 기록하지 않는다.
+    //
+    // 사용 예:
+    //   const GradientStop stops[] = {{0, LinearColor::Black()}, {1, LinearColor::White()}};
+    //   (void)list.TryAddGradient(geometry, stops, GradientAxis::Horizontal, {4, 4, 4, 4}, layer);
+    Result<void> TryAddGradient(const Geometry& geometry, Span<const GradientStop> stops,
+                                GradientAxis axis, Vec4 cornerRadius, int32 layer) noexcept;
 
     // 창 축에 평행한 clip만 지원한다. 회전된 clip은 Unsupported다.
     Result<void> PushClip(const Geometry& geometry) noexcept;

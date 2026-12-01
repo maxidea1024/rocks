@@ -142,14 +142,31 @@ struct IdTexts {
     bool ready = false;
 };
 
+// 두 루트 장면(withEngine)의 메모리 루트(프로젝트·엔진의 공통 조상 — 노드 파일 이름은
+// "Project/Content/…"·"Engine/Content/…")와 그 아래 프로젝트·엔진 디렉터리다.
+constexpr const char* MountRoots = IsWindows ? "C:/MemoryMounts" : "/MemoryMounts";
+constexpr const char* MountProjectRoot =
+    IsWindows ? "C:/MemoryMounts/Project" : "/MemoryMounts/Project";
+constexpr const char* MountEngineRoot =
+    IsWindows ? "C:/MemoryMounts/Engine" : "/MemoryMounts/Engine";
+
 struct CookScene {
-    explicit CookScene(AssetEnv& sceneEnv) noexcept
-        : env(sceneEnv), layout(env.allocator), files(env.allocator, Initialized(layout)),
+    // withEngine이면 두 루트(`/Game`·`/Engine`) 장면이다(노드 파일 이름이 메모리 루트 상대).
+    explicit CookScene(AssetEnv& sceneEnv, bool withEngine = false) noexcept
+        : env(sceneEnv), layout(env.allocator),
+          files(env.allocator, withEngine ? InitializedWithEngine(layout) : Initialized(layout)),
           index(env.allocator, layout), settings(env.allocator) {
     }
 
     static StringView Initialized(ProjectLayout& layout) noexcept {
-        return layout.Initialize(MemoryRoot) ? layout.ContentDirectory() : StringView(MemoryRoot);
+        return layout.Initialize(MemoryRoot, StringView())
+                   ? layout.ContentDirectory(AssetMount::Game)
+                   : StringView(MemoryRoot);
+    }
+
+    static StringView InitializedWithEngine(ProjectLayout& layout) noexcept {
+        (void)layout.Initialize(MountProjectRoot, MountEngineRoot);
+        return MountRoots;
     }
 
     // 노드를 파일로 쓰고(부모 디렉터리를 만든다) 색인을 만든다.

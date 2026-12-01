@@ -33,7 +33,7 @@ constexpr StringView SourcesFile = "Config/AssetSources.json";
 struct RootsScene {
     explicit RootsScene(Allocator& allocator) noexcept
         : layout(allocator), files(allocator, MemoryRoot), roots(allocator, layout) {
-        ready = static_cast<bool>(layout.Initialize(MemoryRoot)) && files.Ready() &&
+        ready = static_cast<bool>(layout.Initialize(MemoryRoot, StringView())) && files.Ready() &&
                 files.AddDirectory("Config") && files.AddDirectory("Content");
     }
 

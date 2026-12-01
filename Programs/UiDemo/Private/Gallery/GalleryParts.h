@@ -13,6 +13,7 @@
 // shaping하고, 색은 지정하지 않으면 부모 전경색을 따른다(UE STextBlock 기본 UseForeground).
 namespace rocks::ui {
 
+class ColorThemeStore;
 class VectorImageAtlas;
 
 } // namespace rocks::ui
@@ -29,6 +30,8 @@ struct GalleryContext {
     const GalleryTextures& textures;
     // 등록한 SVG 아이콘이다(Icons 탭 목록 — 없으면 빈 탭).
     const VectorImageAtlas* icons = nullptr;
+    // 색 테마 저장소다(선택기 테마 막대 — 없으면 막대 없음). 갤러리보다 오래 산다.
+    ColorThemeStore* colorThemes = nullptr;
 };
 
 // UE 갤러리 이름표 색(AppStyle "Colors.White50" — 흰색 50%)이다.

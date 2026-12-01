@@ -708,7 +708,9 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::StaticTypeMismatch);
         }
 
-        if (HasFlag(end.effectiveFlags, FieldFlags::ReadOnly)) {
+        // 기록한 값의 되쓰기 상자(PathRunner::MarkRestore — Interactive 취소·undo,
+        // Docs/Design/ChangeNotification.ko.md CN-D19)는 ReadOnly 자리에도 놓는다.
+        if (HasFlag(end.effectiveFlags, FieldFlags::ReadOnly) && !cursor.box_->restore_) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::ReadOnly);
         }
 

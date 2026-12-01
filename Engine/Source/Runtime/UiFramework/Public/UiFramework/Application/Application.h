@@ -5,6 +5,7 @@
 #include <UiCore/CacheRoot.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/HitGrid.h>
+#include <UiCore/ScreenColorService.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/AccessibleNode.h>
 #include <UiCore/FocusCause.h>
@@ -67,6 +68,9 @@ public:
     // LockPointer, 풀릴 때 UnlockPointer를 부른다. 빈 포인터면 뗀다(잠금은 capture만 하고 delta는
     // 위치 차이다). 이미 잠근 capture는 잠글 때의 서비스로 푼다.
     Result<void> SetCursorService(SharedPtr<CursorService> service) noexcept;
+    // 창의 화면 색 서비스다(Docs/Design/UiToolkit 25.8절 — 스포이드). 빈 포인터면 뗀다. 있고 없음이
+    // 바뀌면 스타일 revision이 올라 다음 측정에서 스포이드 버튼이 활성·비활성을 다시 맞춘다.
+    Result<void> SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept;
     // 그 포인터의 capture가 커서를 잠갔는지다(시험·진단).
     bool IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept;
 
@@ -117,6 +121,9 @@ public:
     // 본다). 비우면 단조 시계다. 시험·snapshot은 ManualClock을 준다. 바꾸면 열린 툴팁을 닫고 다음
     // BeginFrame을 첫 프레임(간격 0)으로 본다.
     void SetClock(ClockFunction&& clock) noexcept;
+    // 지금 UI 시각(초)이다(원천 + 교체 차이 — 20.3절). 프레임 시각과 달리 부를 때마다 시계를 읽어
+    // 콜백 실행 시간을 잴 수 있다(색 선택기 성능 판정 — 25.6절).
+    double ReadClock() const noexcept;
     // 사용자의 키 → navigation 대응이다(Docs/Design/UiToolkit 20.7절 — UE 사용자별
     // FNavigationConfig). 정하지 않은 사용자는 기본값(NavigationConfig::Default)이다.
     Result<void> SetNavigationConfig(uint32 userId, const NavigationConfig& config) noexcept;
@@ -389,8 +396,6 @@ private:
     void ApplyHostServices() noexcept;
     // 시계 원천 값이다(교체 이어 붙이기 차이를 더하기 전).
     double ReadSourceClock() const noexcept;
-    // UI 시각이다(원천 + 교체 차이 — 20.3절).
-    double ReadClock() const noexcept;
     // 대기 계산 기준 시각이다(바깥 시각 프레임 뒤에는 그 프레임 시각).
     double WaitClock() const noexcept;
     // 암묵 시작 호스트에서 프레임이 열려 있지 않으면 연다(20.3절).

@@ -175,6 +175,31 @@ constexpr bool CanCombineAccess(ResourceAccess value) noexcept {
     return true;
 }
 
+// 깊이 attachment가 패스 동안 둘 상태다(DepthAttachment::stateAccess, RenderBase 8절 개정 73).
+// stateAccess가 Unknown이면 readOnly로 정한다(DepthRead·DepthWrite). 아니면 그래프 구간 상태
+// 그대로다: 깊이 비트(DepthRead·DepthWrite)를 포함하고 CanCombineAccess가 성립해야 하며(읽기 전용
+// 깊이 + SRV 읽기, 쓰기 + 읽기 전용 깊이 — UE SRVMask|DSVRead·DSVRead|DSVWrite 병합), readOnly가
+// 아니면 DepthWrite를 포함해야 한다. 어기면 Unknown이다(장치 BeginPass가 InvalidArgument로
+// 거부한다).
+//
+// 사용 예(장치 BeginPass):
+//   const ResourceAccess state = DepthAttachmentState(pass.depth);
+//   if (state == ResourceAccess::Unknown) { return InvalidArgument; }
+constexpr ResourceAccess DepthAttachmentState(const DepthAttachment& depth) noexcept {
+    const ResourceAccess state = depth.stateAccess;
+    if (state == ResourceAccess::Unknown) {
+        return depth.readOnly ? ResourceAccess::DepthRead : ResourceAccess::DepthWrite;
+    }
+
+    if (!HasAnyAccess(state, ResourceAccess::DepthRead | ResourceAccess::DepthWrite) ||
+        !CanCombineAccess(state) ||
+        (!depth.readOnly && !HasAnyAccess(state, ResourceAccess::DepthWrite))) {
+        return ResourceAccess::Unknown;
+    }
+
+    return state;
+}
+
 // subresource 개수 "끝까지"를 뜻하는 값이다(SubresourceRange::mipCount·sliceCount).
 inline constexpr uint32 RemainingSubresources = NumericLimits<uint32>::Max();
 

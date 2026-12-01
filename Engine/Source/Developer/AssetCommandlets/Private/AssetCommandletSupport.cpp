@@ -26,13 +26,14 @@ bool FailOnOutOfMemory(ErrorCode error, Result<int32>& failure) noexcept {
 } // namespace
 
 bool OpenProject(CommandletOutput& output, Allocator& allocator, StringView command,
-                 StringView project, ProjectLayout& layout, Result<int32>& failure) noexcept {
+                 StringView project, StringView engineDirectory, ProjectLayout& layout,
+                 Result<int32>& failure) noexcept {
     String directory(allocator);
     String name(allocator);
     if (project.IsEmpty()) {
         // 현재 디렉터리를 절대 경로로 만든 뒤(layout이 작업 디렉터리 기준으로 푼다) 위로 찾는다.
         ProjectLayout working(allocator);
-        if (auto initialized = working.Initialize("."); !initialized) {
+        if (auto initialized = working.Initialize(".", StringView()); !initialized) {
             if (!FailOnOutOfMemory(initialized.Error(), failure)) {
                 failure =
                     Fail(output, allocator, command, 1, "cannot resolve the current directory ({})",
@@ -61,7 +62,30 @@ bool OpenProject(CommandletOutput& output, Allocator& allocator, StringView comm
         project = directory.View();
     }
 
-    if (auto initialized = layout.Initialize(project); !initialized) {
+    // 엔진 디렉터리(4.7절 1)다.
+    Array<char> engineStorage(allocator);
+    StringView engine = engineDirectory;
+    if (engine.IsEmpty()) {
+        if (auto sized = engineStorage.TryResize(MaxNativePathBytes() + 1); !sized) {
+            failure = Result<int32>::Failure(sized.Error());
+            return false;
+        }
+
+        auto found = FindEngineDirectory(Span<char>(engineStorage.Data(), engineStorage.Size()));
+        if (!found) {
+            if (!FailOnOutOfMemory(found.Error(), failure)) {
+                failure = Fail(output, allocator, command, 1,
+                               "{}: Engine/Config: cannot find the engine (use --engine-dir=<dir>)",
+                               ErrorCodeName(found.Error()));
+            }
+
+            return false;
+        }
+
+        engine = StringView(engineStorage.Data(), found.Value());
+    }
+
+    if (auto initialized = layout.Initialize(project, engine); !initialized) {
         if (!FailOnOutOfMemory(initialized.Error(), failure)) {
             failure =
                 Fail(output, allocator, command, 1, "'{}' is not a usable project directory ({})",
@@ -240,9 +264,10 @@ uint32 RemainingWaitMilliseconds(uint32 waitMilliseconds, uint64 startNanosecond
 }
 
 bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView command,
-                 StringView project, StringView wait, bool write, EditSession& session,
-                 Result<int32>& failure) noexcept {
-    if (!OpenProject(output, allocator, command, project, session.layout, failure)) {
+                 StringView project, StringView engineDirectory, StringView wait, bool write,
+                 EditSession& session, Result<int32>& failure) noexcept {
+    if (!OpenProject(output, allocator, command, project, engineDirectory, session.layout,
+                     failure)) {
         return false;
     }
 
@@ -320,7 +345,7 @@ bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView comm
             initialized.Error() == ErrorCode::OutOfMemory
                 ? Result<int32>::Failure(initialized.Error())
                 : Fail(output, allocator, command, 1, "{}: {}: cannot scan the content directory",
-                       ErrorCodeName(initialized.Error()), session.layout.ContentDirectory());
+                       ErrorCodeName(initialized.Error()), session.layout.Root());
         return false;
     }
 

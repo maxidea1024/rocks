@@ -105,7 +105,7 @@ inline bool MakeContentDirectory(Allocator& allocator, const TempProject& projec
 inline bool MakeDeepRoot(const TempProject& project, usize rootBytes, String& out) noexcept {
     constexpr usize DirectoryBytes = 200;
     ProjectLayout outer(out.GetAllocator());
-    if (!outer.Initialize(project.Root()) || !out.TryAssign(outer.Root())) {
+    if (!outer.Initialize(project.Root(), StringView()) || !out.TryAssign(outer.Root())) {
         return false;
     }
 

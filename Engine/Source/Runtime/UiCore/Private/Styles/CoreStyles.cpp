@@ -322,6 +322,19 @@ const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept {
     return style;
 }
 
+namespace {
+
+// 숫자 칸 채움 brush다(UE FSlateRoundedBoxBrush(색, 4, Transparent, 1) — 투명 외곽선 띠가 채움을
+// 1 px 안으로 줄여, InsetPadding 1과 함께 바탕 테두리에서 띄운다).
+StyleBrush SpinFillBrush(ThemeSlot fill) noexcept {
+    StyleBrush brush = StyleBrush::RoundedBox(fill, ComboCornerRadius);
+    brush.outlineColor = ColorRef::Specified({0, 0, 0, 0});
+    brush.outlineWidth = ComboOutlineThickness;
+    return brush;
+}
+
+} // namespace
+
 const SpinBoxStyle& DefaultSpinBoxStyle() noexcept {
     static const SpinBoxStyle style = [] {
         SpinBoxStyle spin;
@@ -331,10 +344,10 @@ const SpinBoxStyle& DefaultSpinBoxStyle() noexcept {
                                                         ThemeSlot::Hover, ComboOutlineThickness);
         spin.activeBackground = StyleBrush::RoundedBox(ThemeSlot::Input, ComboCornerRadius,
                                                        ThemeSlot::Primary, ComboOutlineThickness);
-        // 채움은 투명 외곽선이다(UE FLinearColor::Transparent, 1 — 외곽선 없이 그린다).
-        spin.activeFill = StyleBrush::RoundedBox(ThemeSlot::Primary, ComboCornerRadius);
-        spin.hoveredFill = StyleBrush::RoundedBox(ThemeSlot::Hover, ComboCornerRadius);
-        spin.inactiveFill = StyleBrush::RoundedBox(ThemeSlot::Dropdown, ComboCornerRadius);
+        // 채움은 투명 1 px 외곽선의 둥근 상자다(UE FLinearColor::Transparent, 1 — 24.5절).
+        spin.activeFill = SpinFillBrush(ThemeSlot::Primary);
+        spin.hoveredFill = SpinFillBrush(ThemeSlot::Hover);
+        spin.inactiveFill = SpinFillBrush(ThemeSlot::Dropdown);
         spin.arrowsImage = StyleBrush::None();
         spin.foreground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
         spin.textPadding = SpinBoxTextPadding;
@@ -344,13 +357,62 @@ const SpinBoxStyle& DefaultSpinBoxStyle() noexcept {
     return style;
 }
 
+const ColorPickerStyle& DefaultColorPickerStyle() noexcept {
+    static const ColorPickerStyle style = [] {
+        const ColorRef transparent = ColorRef::Specified({0, 0, 0, 0});
+        // 채움이 투명한 테두리 상자다.
+        const auto border = [&transparent](ThemeSlot outline) noexcept {
+            StyleBrush brush = StyleBrush::RoundedBox(ThemeSlot::Input, ColorPickerCornerRadius,
+                                                      outline, ColorPickerOutlineThickness);
+            brush.fill = transparent;
+            return brush;
+        };
+        ColorPickerStyle picker;
+        picker.background = StyleBrush::Color(ThemeSlot::Panel);
+        picker.inputBorder = border(ThemeSlot::InputOutline);
+        picker.inputBorderActive = border(ThemeSlot::Primary);
+        picker.inputBorderHovered = border(ThemeSlot::Hover);
+        picker.multipleValuesBackground =
+            StyleBrush::RoundedBox(ThemeSlot::Input, ColorPickerCornerRadius);
+        picker.recessedBackground =
+            StyleBrush::RoundedBox(ThemeSlot::Recessed, ColorPickerRecessedRadius);
+        picker.previewButtonOverlay = StyleBrush::RoundedBox(
+            ColorPreviewOverlay, ColorPickerCornerRadius, LinearColor{0, 0, 0, 0}, 0.0f);
+        picker.addButton = border(ThemeSlot::DropdownOutline);
+        picker.addButtonHovered = border(ThemeSlot::Hover2);
+        picker.deleteButton = StyleBrush::None();
+        picker.deleteButtonHovered = border(ThemeSlot::DropdownOutline);
+        picker.themesComboButton =
+            StyleBrush::RoundedBox(ThemeSlot::Dropdown, ColorPickerCornerRadius, ThemeSlot::Input,
+                                   ColorPickerOutlineThickness);
+        picker.hexModeButton =
+            StyleBrush::RoundedBox(ThemeSlot::Panel, ColorPickerCornerRadius, ThemeSlot::Panel,
+                                   ColorPickerOutlineThickness);
+        picker.selector = StyleBrush::RoundedBox(ThemeSlot::White, ColorPickerSelectorSize.x * 0.5f,
+                                                 ThemeSlot::Black, ColorPickerOutlineThickness);
+        picker.selectorSize = ColorPickerSelectorSize;
+        picker.sliderSelector = StyleBrush::Color(ThemeSlot::White);
+        SpinBoxStyle spin = DefaultSpinBoxStyle();
+        const StyleBrush input = StyleBrush::RoundedBox(ThemeSlot::Input, ColorPickerCornerRadius);
+        spin.background = input;
+        spin.hoveredBackground = input;
+        spin.activeBackground = input;
+        spin.activeFill = StyleBrush::None();
+        spin.hoveredFill = StyleBrush::None();
+        spin.inactiveFill = StyleBrush::None();
+        picker.sliderSpinBox = spin;
+        return picker;
+    }();
+    return style;
+}
+
 const SpinBoxStyle& DefaultDarkNumericEntrySpinBoxStyle() noexcept {
     static const SpinBoxStyle style = [] {
         SpinBoxStyle spin = DefaultSpinBoxStyle();
         spin.activeBackground = StyleBrush::None();
-        spin.activeFill = StyleBrush::RoundedBox(ThemeSlot::Hover, ComboCornerRadius);
+        spin.activeFill = SpinFillBrush(ThemeSlot::Hover);
         spin.hoveredFill = StyleBrush::None();
-        spin.inactiveFill = StyleBrush::RoundedBox(ThemeSlot::Secondary, ComboCornerRadius);
+        spin.inactiveFill = SpinFillBrush(ThemeSlot::Secondary);
         spin.textPadding = {};
         spin.insetPadding = {};
         return spin;

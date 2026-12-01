@@ -200,6 +200,17 @@ public:
     using LiveResizeHandler = Delegate<void()>;
     virtual void SetLiveResizeHandler(LiveResizeHandler&& handler) noexcept;
     virtual void SetMouseCursor(input::MouseCursor cursor) noexcept;
+    // 표준 OS 커서가 없는 모양(MouseCursor::EyeDropper 등)의 그림을 이 창에 등록한다(Docs/Design/
+    // UiToolkit 25.2절). images는 크기가 다른 straight alpha RGBA 그림들이고(복사한다), 창 DPI의
+    // 커서 크기에 맞는 것을 고른다. hotspotFraction은 그림 안 0..1 위치다(왼쪽 위 0). 잘못된
+    // 그림·빈 목록·범위 밖 hotspot은 InvalidArgument, 커서를 만들지 못하면 DependencyFailed, 그림
+    // 커서가 없는 플랫폼(Android·Mac)은 Unsupported다. 다시 부르면 바꾼다.
+    //
+    // 사용 예:
+    //   (void)window.SetCursorImages(input::MouseCursor::EyeDropper, images, {0.1f, 0.9f});
+    virtual Result<void> SetCursorImages(input::MouseCursor cursor,
+                                         Span<const WindowIconImage> images,
+                                         Vec2 hotspotFraction) noexcept;
     // 이 창 client 영역 위의 커서를 보이거나 숨긴다(UE SetShowMouseCursor — Docs/Design/UiToolkit
     // 21.3절). 창마다의 값이라 다른 창·OS 전체의 커서 계수를 바꾸지 않는다. 지원하지 않으면
     // Unsupported다.

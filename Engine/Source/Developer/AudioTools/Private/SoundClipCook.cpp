@@ -3,6 +3,7 @@
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetScc.h>
+#include <Audio/AudioMixerTypes.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioTools/AudioEncoder.h>
 #include <AudioTools/AudioPlatformDataWriter.h>
@@ -134,6 +135,14 @@ struct ClipFacts {
     bool sidecar = false;
 };
 
+// sidecar 가능 clip의 첫 청크가 덮을 출력 frame이다(3.46.10절 — 시작 수위. 청크 0이 늘 상주하므로
+// 첫 음에 IO가 없다. UE Stream Caching의 길이로 자르는 첫 오디오 청크에 해당한다).
+constexpr uint32 SidecarFirstChunkFrames = audio::StreamStartFrames;
+
+uint32 SidecarFirstChunkFramesOf(const ClipFacts& facts) noexcept {
+    return facts.sidecar ? SidecarFirstChunkFrames : 0;
+}
+
 // 코덱의 인코더다(Opus는 allocator로 libopus 상태를 잡는다).
 struct Encoders {
     explicit Encoders(Allocator& allocator) noexcept : opus(allocator) {
@@ -219,10 +228,12 @@ Result<Sha256Digest> CookLocalKey(const CookContext& context, const ClipFacts& f
     // 너겟 값에 들지 않는다(layout이 매번 다시 계산한다).
     writer.WriteU32(facts.sourceLoopBegin);
     writer.WriteU32(facts.sourceLoopEnd);
-    // 청크 배치(쓰기 상수 — 바뀌면 출력 byte가 바뀐다).
+    // 청크 배치(쓰기 상수 — 바뀌면 출력 byte가 바뀐다). 첫 청크 frame은 sidecar 가능 여부로
+    // 정한다(3.46.10절).
     const audio::AudioPlatformDataOptions chunking;
     writer.WriteU32(chunking.targetChunkBytes);
     writer.WriteU32(chunking.firstChunkBytes);
+    writer.WriteU32(SidecarFirstChunkFramesOf(facts));
     char version[EncoderVersionTextBytes];
     usize versionLength = 0;
     FormatEncoderVersion(info, version, versionLength);
@@ -356,6 +367,7 @@ Result<void> BuildPlatformData(const CookContext& context, const ClipFacts& fact
     audio::AudioPlatformDataOptions options;
     options.loopStart = layout.playLoopBegin;
     options.loopEnd = layout.playLoopEnd;
+    options.firstChunkFrames = SidecarFirstChunkFramesOf(facts);
     if (auto done = audio::WriteAudioPlatformData(encoded, options, out); !done) {
         return CookFail(context, AssetDiagnosticCode::None, done.Error());
     }

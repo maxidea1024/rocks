@@ -118,6 +118,20 @@ const SharedPtr<CursorService>& UiHostServices::Cursor() const noexcept {
     return cursor_;
 }
 
+void UiHostServices::SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept {
+    // 있고 없음이 바뀌면 스타일 revision을 올린다 — 스포이드 버튼처럼 서비스 유무로 활성이 바뀌는
+    // 부품이 다음 측정에서 ApplyStyles로 다시 맞춘다(25.8절).
+    const bool had = static_cast<bool>(screenColor_);
+    screenColor_ = Move(service);
+    if (had != static_cast<bool>(screenColor_)) {
+        ++styleChanges_;
+    }
+}
+
+const SharedPtr<ScreenColorService>& UiHostServices::ScreenColor() const noexcept {
+    return screenColor_;
+}
+
 void UiHostServices::SetFrameTime(const FrameTime& time) noexcept {
     time_ = time;
 }

@@ -205,8 +205,8 @@ struct Project {
     // root는 프로젝트 루트다(기본은 디스크에 없는 메모리 루트 — 저장 시험은 잠금 파일을 둘 디스크
     // 임시 디렉터리를 준다, Content 파일은 언제나 메모리다).
     explicit Project(Allocator& allocator, StringView root = MemoryRoot) noexcept
-        : layout(allocator), ready(static_cast<bool>(layout.Initialize(root))),
-          files(allocator, layout.ContentDirectory()), index(allocator, layout) {
+        : layout(allocator), ready(static_cast<bool>(layout.Initialize(root, StringView()))),
+          files(allocator, layout.ContentDirectory(AssetMount::Game)), index(allocator, layout) {
     }
 
     bool Rebuild() noexcept {

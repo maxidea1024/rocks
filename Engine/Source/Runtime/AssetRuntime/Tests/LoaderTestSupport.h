@@ -76,6 +76,10 @@ struct LoaderNode {
     uint32 bulkBytes = 0;
     // 참이면 그 bulk를 sidecar(스트리밍 bulk — AS 20.1)에 둔다(bulkBytes가 0이 아닐 때).
     bool sidecar = false;
+    // 비어 있지 않으면 압축 잘 되는 채움 대신 이 byte를 bulk 내용으로 쓴다(bulkBytes는 그 크기여야
+    // 한다 — 다른 모듈 시험이 실제 데이터를 sidecar에 두는 데 쓴다). 쿠킹이 끝날 때까지 살아야
+    // 한다.
+    Span<const uint8> bulkContent{};
     // 참이면 이 패키지는 다른 Registry에서 대표 에셋을 TestRequiredAsset(target → 자기)으로 다시 쓴
     // 쿠킹 결과로 바꾼다 — 이 패키지를 Hard로 가리키는 패키지는 TestAsset을 기대하고 쓰였으므로
     // 공개 단계에서 TypeMismatch다(오래된 의존 쿠킹 결과).
@@ -201,7 +205,13 @@ public:
             PackageWriteOptions options = CookedOptions();
             MemoryPackageSink sidecar(env_.allocator);
             if (node.bulkBytes != 0) {
-                FillCompressible(data, node.bulkBytes, static_cast<uint32>(node.id));
+                if (node.bulkContent.IsEmpty()) {
+                    FillCompressible(data, node.bulkBytes, static_cast<uint32>(node.id));
+                } else if (node.bulkContent.Size() != node.bulkBytes ||
+                           !data.TryAppend(node.bulkContent)) {
+                    return false;
+                }
+
                 TestAsset* pointer = Pointer<TestAsset>(source, assets[index]);
                 pointer->pixels = bulk.Add(1, data.View(),
                                            node.sidecar ? PackageBulkPlacement::Sidecar

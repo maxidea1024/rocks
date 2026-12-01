@@ -63,10 +63,10 @@ bool PlatformAssetChangeSource::Wait(uint32 timeoutMilliseconds) noexcept {
     return watcher_.Wait(timeoutMilliseconds);
 }
 
-AssetIndexWatch::AssetIndexWatch(Allocator& allocator, AssetIndex& index,
+AssetIndexWatch::AssetIndexWatch(Allocator& allocator, AssetIndex& index, AssetMount mount,
                                  platform::FileSystem& files, const PackageReadOptions& options,
                                  AssetChangeSource& source, AssetClock& clock) noexcept
-    : allocator_(&allocator), index_(&index), fileSystem_(&files), options_(options),
+    : allocator_(&allocator), index_(&index), mount_(mount), fileSystem_(&files), options_(options),
       source_(&source), clock_(&clock), files_(allocator), subtrees_(allocator),
       waiting_(allocator) {
 }
@@ -80,11 +80,15 @@ Result<void> AssetIndexWatch::Start(const AssetIndexCache* cache) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto opened = source_->Open(index_->Layout().ContentDirectory()); !opened) {
+    if (!index_->Layout().HasMount(mount_)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto opened = source_->Open(index_->Layout().ContentDirectory(mount_)); !opened) {
         return opened;
     }
 
-    if (auto built = index_->Rebuild(*fileSystem_, options_, cache); !built) {
+    if (auto built = index_->RebuildMount(*fileSystem_, options_, mount_, cache); !built) {
         source_->Close();
         return built;
     }
@@ -217,7 +221,7 @@ Result<void> AssetIndexWatch::LoseRoot(int64 now) noexcept {
         sourceOpen_ = false;
     }
 
-    if (auto marked = index_->MarkRootLost(); !marked) {
+    if (auto marked = index_->MarkRootLost(mount_); !marked) {
         return marked;
     }
 
@@ -235,7 +239,7 @@ Result<void> AssetIndexWatch::Reopen(int64 now) noexcept {
 
     lastReopen_ = now;
     if (!sourceOpen_) {
-        if (auto opened = source_->Open(index_->Layout().ContentDirectory()); !opened) {
+        if (auto opened = source_->Open(index_->Layout().ContentDirectory(mount_)); !opened) {
             return opened.Error() == ErrorCode::NotFound ? Result<void>::Success()
                                                          : Result<void>::Failure(opened.Error());
         }
@@ -248,6 +252,7 @@ Result<void> AssetIndexWatch::Reopen(int64 now) noexcept {
     const StringView all[] = {StringView()};
     AssetIndexRefreshPaths paths;
     paths.subtrees = all;
+    paths.mount = mount_;
     if (auto refreshed = index_->RefreshPaths(*fileSystem_, paths, options_); !refreshed) {
         return refreshed;
     }
@@ -263,7 +268,8 @@ Result<bool> AssetIndexWatch::Observe(Waiting& waiting, int64 now) noexcept {
     }
 
     String full(*allocator_);
-    const StringView pieces[] = {index_->Layout().ContentDirectory(), "/", waiting.name.View()};
+    const StringView pieces[] = {index_->Layout().ContentDirectory(mount_), "/",
+                                 waiting.name.View()};
     for (StringView piece : pieces) {
         if (auto appended = full.TryAppend(piece); !appended) {
             return Result<bool>::Failure(appended.Error());
@@ -370,6 +376,7 @@ Result<void> AssetIndexWatch::Apply(int64 now) noexcept {
     paths.subtrees = trees.View();
     paths.mayDefer = mayDefer.View();
     paths.deferred = &deferred;
+    paths.mount = mount_;
     AssetIndexRefresh plan(*allocator_);
     if (auto prepared = index_->PrepareRefreshPaths(*fileSystem_, paths, options_, plan);
         !prepared) {
