@@ -345,7 +345,8 @@ bool TypeChecker::IsVector(uint32 type) const noexcept {
     return false;
 }
 
-// type이 base의 파생(자기 포함 — class 기반 체인·Sparks interface·schema `base`)인지다.
+// type이 base의 파생(자기 포함 — class 기반 체인·Sparks interface·schema `base`·엔진 타입의 구현
+// interface `interfaces`)인지다.
 bool TypeChecker::IsDerived(uint32 type, uint32 base) const noexcept {
     const uint32 target = SymbolOf(base);
     uint32 at = SymbolOf(type);
@@ -355,7 +356,7 @@ bool TypeChecker::IsDerived(uint32 type, uint32 base) const noexcept {
         }
 
         const Symbol& entry = compilation_.symbols_[at];
-        if (entry.kind == SymbolKind::Class) {
+        if (entry.kind == SymbolKind::Class || entry.kind == SymbolKind::EngineType) {
             for (uint32 index = 1; index < entry.baseCount; ++index) {
                 uint32 face = compilation_.symbolBases_[entry.firstBase + index];
                 for (uint32 inner = 0; face != NoSymbol && inner < compilation_.symbols_.Size();

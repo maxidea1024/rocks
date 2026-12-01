@@ -134,7 +134,7 @@ public:
 	// 기록을 5.2절 JSON 객체로 쓰고 위상·속성을 blob으로 저장한다. blob 쓰기 실패만 false다.
 	static bool Write(const FRocksMeshSourceRecord& Record, FRocksBundleWriter& Bundle, FRocksJsonWriter& Writer, FString& OutError);
 
-	// 기록 전체(수·위상·속성)의 SHA-256 hex다(자기 시험의 원본 불변 확인용).
+	// 기록 전체(수·위상·속성)의 콘텐츠 해시(BLAKE3) hex다(자기 시험의 원본 불변 확인용).
 	static FString Digest(const FRocksMeshSourceRecord& Record);
 
 	// 메시 설명을 제자리에서 압축한다(번호를 0부터 잇는다).

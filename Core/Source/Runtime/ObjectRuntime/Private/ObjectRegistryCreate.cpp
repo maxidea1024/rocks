@@ -391,6 +391,8 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
     }
 
     // 소유자 범위 검사가 hot의 object에서 저장소 시작을 유도할 수 있게 타입의 기반 위치를 기록한다.
+    // 기록 전이면 이 타입 레코드의 첫 객체다(공유 GC 타입 항목의 참조 위치 표를 다시 정한다).
+    const bool firstForRecord = freeSlot->type.ObjectOffset() == TypeLease::NoObjectOffset;
     const uptr base = reinterpret_cast<uptr>(object);
     const uptr start = reinterpret_cast<uptr>(memory.Value());
     if (base < start || base - start >= freeSlot->type.Ops().size ||
@@ -401,7 +403,7 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
     object->registry_ = this;
     object->handle_ = handle;
     // 그 타입의 첫 객체면 참조 위치 표를 정한다(M3 — 처리 표시 아래라 marker와 겹치지 않는다).
-    PrepareReferenceLayout(gcType.Value(), *object);
+    PrepareReferenceLayout(gcType.Value(), *object, firstForRecord);
     {
         platform::LockGuard lock(gate_);
         freeSlot->object = object;

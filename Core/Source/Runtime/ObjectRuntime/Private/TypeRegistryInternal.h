@@ -64,6 +64,11 @@ struct TypeRegistry::Record {
     Record** fieldTypes = nullptr;
     Record** fieldKeyTypes = nullptr;
     uint32 generation = 0;
+    // 같은 TypeId 아래 revision 번호(첫 등록 1 — Docs/Design/TypeRevision.ko.md TR-D1)와 옛
+    // revision 표지다. retired 레코드는 색인에 없고 lease·의존이 0이 되면 CollectRetired가
+    // 해제한다.
+    uint32 revision = 1;
+    bool retired = false;
     uint32 leases = 0;
     uint32 dependents = 0;
     Record* base = nullptr;

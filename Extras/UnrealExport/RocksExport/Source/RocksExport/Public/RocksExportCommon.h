@@ -13,8 +13,8 @@ ROCKSEXPORT_API DECLARE_LOG_CATEGORY_EXTERN(LogRocksExport, Log, All);
 
 namespace RocksExport
 {
-	// 묶음 형식 버전이다(3.4절 formatVersion). Rocks 리더는 이 값만 받는다.
-	inline constexpr int32 BundleFormatVersion = 1;
+	// 묶음 형식 버전이다(3.4절 formatVersion — v2는 BLAKE3 blob 이름). Rocks 리더는 이 값만 받는다.
+	inline constexpr int32 BundleFormatVersion = 2;
 
 	// 플러그인 이름이다(bundle.json exporter.plugin, 플러그인 관리자 조회 이름).
 	inline constexpr const TCHAR* PluginName = TEXT("RocksExport");

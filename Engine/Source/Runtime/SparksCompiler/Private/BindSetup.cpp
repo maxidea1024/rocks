@@ -562,6 +562,55 @@ void NameBinder::ResolveEngine() noexcept {
         }
     }
 
+    // 구현 interface(`interfaces` — Docs/Design/InterfaceReflection.ko.md 10절): object·asset
+    // 심볼의 base 목록을 Sparks class와 같이 [0] = 기반, [1..] = interface로
+    // 채운다(TypeChecker::IsDerived가 걷는다).
+    for (uint32 id = 0; id < symbolCount && error_ == ErrorCode::None; ++id) {
+        if (c.symbols_[id].kind != SymbolKind::EngineType) {
+            continue;
+        }
+
+        const BindingSchema& schema = c.schemas_[c.symbols_[id].index].schema;
+        const SchemaType& type = schema.Types()[c.symbols_[id].item];
+        if (type.interfaceCount == 0) {
+            continue;
+        }
+
+        const uint32 firstBase = static_cast<uint32>(c.symbolBases_.Size());
+        if (auto pushed = c.symbolBases_.TryPushBack(c.symbols_[id].base); !pushed) {
+            error_ = pushed.Error();
+            return;
+        }
+
+        for (uint32 index = 0; index < type.interfaceCount; ++index) {
+            const SchemaImplemented& implemented =
+                schema.Implemented()[type.firstInterface + index];
+            const StringView name = schema.Text(implemented.name);
+            const uint32 face = FindName(engine, name);
+            if (face == NoSymbol || c.symbols_[face].kind != SymbolKind::EngineType ||
+                c.schemas_[c.symbols_[face].index].schema.Types()[c.symbols_[face].item].kind !=
+                    SchemaTypeKind::Interface) {
+                StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+                message.AppendFormat("Implemented type '{}' is not an interface of the binding "
+                                     "schemas.",
+                                     name);
+                if (Succeeded(message)) {
+                    ReportSchema(c.symbols_[id].index, implemented.span, message.View());
+                }
+
+                continue;
+            }
+
+            if (auto pushed = c.symbolBases_.TryPushBack(face); !pushed) {
+                error_ = pushed.Error();
+                return;
+            }
+        }
+
+        c.symbols_[id].firstBase = firstBase;
+        c.symbols_[id].baseCount = static_cast<uint32>(c.symbolBases_.Size()) - firstBase;
+    }
+
     // 제약·타입 표기.
     for (uint32 id = 0; id < symbolCount && error_ == ErrorCode::None; ++id) {
         Symbol& symbol = c.symbols_[id];

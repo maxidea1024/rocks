@@ -24,8 +24,8 @@ constexpr StringView SchemaFix = "Regenerate the binding schema; do not edit it 
 
 constexpr StringView RootKeys[] = {"format", "package", "module", "types"};
 constexpr StringView TypeKeys[] = {
-    "name",      "id",     "kind",  "base", "scriptExtensible", "constructible", "fields",
-    "functions", "events", "cases", "held"};
+    "name",      "id",     "kind",  "base", "scriptExtensible", "constructible",      "fields",
+    "functions", "events", "cases", "held", "interfaces",       "scriptImplementable"};
 constexpr StringView FieldKeys[] = {"name",     "id",     "type",   "access",
                                     "computed", "getter", "setter", "changed"};
 constexpr StringView FunctionKeys[] = {
@@ -52,7 +52,8 @@ struct NameUse {
 
 BindingSchema::BindingSchema(Allocator& allocator) noexcept
     : text_(allocator), types_(allocator), fields_(allocator), functions_(allocator),
-      parameters_(allocator), typeParameters_(allocator), events_(allocator), cases_(allocator) {
+      parameters_(allocator), typeParameters_(allocator), events_(allocator), cases_(allocator),
+      implemented_(allocator) {
 }
 
 bool IsStableIdText(StringView text) noexcept {
@@ -461,6 +462,8 @@ private:
         bool allowEvents = true;
         bool allowCases = true;
         bool allowHeld = true;
+        bool allowInterfaces = true;
+        bool allowImplementable = true;
         const bool isEnum = knownKind && type.kind == SchemaTypeKind::Enum;
         if (knownKind) {
             const SchemaTypeKind k = type.kind;
@@ -474,8 +477,18 @@ private:
             allowEvents = k == SchemaTypeKind::Object;
             allowCases = isEnum;
             allowHeld = k == SchemaTypeKind::Object;
+            allowInterfaces = objectLike;
+            allowImplementable = k == SchemaTypeKind::Interface;
             if (!allowHeld) {
                 RejectKey(object, "held", "object");
+            }
+
+            if (!allowInterfaces) {
+                RejectKey(object, "interfaces", "object and asset");
+            }
+
+            if (!allowImplementable) {
+                RejectKey(object, "scriptImplementable", "interface");
             }
 
             if (!allowBase) {
@@ -517,6 +530,14 @@ private:
         type.scriptExtensible = allowExtensible && ReadBool(object, "scriptExtensible", false);
         type.constructible = !allowConstructible || ReadBool(object, "constructible", true);
         type.held = allowHeld && ReadBool(object, "held", false);
+        type.scriptImplementable =
+            !allowImplementable || ReadBool(object, "scriptImplementable", true);
+        type.firstInterface = static_cast<uint32>(out_.implemented_.Size());
+        if (allowInterfaces) {
+            ReadImplemented(object);
+        }
+
+        type.interfaceCount = static_cast<uint32>(out_.implemented_.Size()) - type.firstInterface;
         if (type.held && type.scriptExtensible) {
             ReportAt(object.Find("held"), "A held resource type is not script extensible.");
         }
@@ -558,6 +579,45 @@ private:
     }
 
     // isEnum이면 case가 하나 이상이어야 한다(kind를 모르면 요소만 검사한다).
+    // `interfaces`: 구현한 interface 이름 배열이다(PascalCase, 중복·자기 이름 불가 — 해석은
+    // Compilation, 생성기가 만들지 않는 조합은 S1120).
+    void ReadImplemented(JsonValue object) noexcept {
+        const JsonValue self = object.Find("name");
+        const JsonValue names = ArrayOf(object, "interfaces");
+        const uint32 first = static_cast<uint32>(out_.implemented_.Size());
+        for (usize index = 0; index < names.Size() && error_ == ErrorCode::None; ++index) {
+            const JsonValue element = names.At(index);
+            if (!element.IsString() || !detail::IsPascalName(element.GetString())) {
+                ReportAt(element, "Each implemented interface must be a PascalCase type name.");
+                continue;
+            }
+
+            bool duplicate = false;
+            for (uint32 existing = first; existing < out_.implemented_.Size() && !duplicate;
+                 ++existing) {
+                duplicate = out_.Text(out_.implemented_[existing].name) == element.GetString();
+            }
+
+            if (duplicate) {
+                ReportNamed(SpanOf(element), "Interface", element.GetString(), " is listed twice.");
+                continue;
+            }
+
+            if (self.IsString() && self.GetString() == element.GetString()) {
+                ReportAt(element, "A type cannot implement itself.");
+                continue;
+            }
+
+            SchemaImplemented item;
+            item.span = SpanOf(element);
+            if (Store(element.GetString(), item.name)) {
+                if (auto pushed = out_.implemented_.TryPushBack(item); !pushed) {
+                    error_ = pushed.Error();
+                }
+            }
+        }
+    }
+
     void ReadCases(JsonValue object, bool isEnum) noexcept {
         const JsonValue cases = ArrayOf(object, "cases");
         if (!cases.IsValid()) {

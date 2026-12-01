@@ -539,6 +539,8 @@ internal static partial class SchemaValidator
                     model.Base = resolved;
                 }
 
+                // interface 함수(IF1c)는 클래스 함수와 같은 칸 해석·이름 규칙을 거친다(base interface 사슬 이름 겹침은 RMC2703).
+                ValidateFunctions(model);
                 continue;
             }
 
@@ -912,155 +914,161 @@ internal static partial class SchemaValidator
                 }
             }
 
-            // 리플렉션 함수의 매개변수·반환 칸(Docs/Design/FunctionReflection.ko.md FD4·FD5·FD14)이다. 정규 철자의 cv·참조를 벗기고 값 종류를
-            // 정한 뒤, 호출 frame에 값으로 둘 수 없는 형식(강한 참조와 그것을 담는 컨테이너·InstancedStruct·정적 배열)과 출력·참조 반환을
-            // 거부한다. 강한 참조를 담는 struct는 생성 static_assert가 막는다(struct 형질은 아직 계산 전이다).
-            foreach (FunctionModel function in model.Functions)
+            ValidateFunctions(model);
+
+            // 리플렉션 함수(클래스·interface — interface 분기도 부른다, Docs/Design/InterfaceReflection.ko.md IF1c)의 칸 해석과 이름 규칙이다.
+            void ValidateFunctions(ClassModel model)
             {
-                for (int index = 0; index < function.Parameters.Count; ++index)
+                // 리플렉션 함수의 매개변수·반환 칸(Docs/Design/FunctionReflection.ko.md FD4·FD5·FD14)이다. 정규 철자의 cv·참조를 벗기고 값 종류를
+                // 정한 뒤, 호출 frame에 값으로 둘 수 없는 형식(강한 참조와 그것을 담는 컨테이너·InstancedStruct·정적 배열)과 출력·참조 반환을
+                // 거부한다. 강한 참조를 담는 struct는 생성 static_assert가 막는다(struct 형질은 아직 계산 전이다).
+                foreach (FunctionModel function in model.Functions)
                 {
-                    FieldModel slot = function.Parameters[index];
-                    bool byReference = slot.NativeSpelling.TrimEnd().EndsWith('&');
-                    ResolveFunctionSlot(function, slot, false);
-                    if (!byReference && slot.NativeSpelling != FunctionRules.StringViewSpelling)
+                    for (int index = 0; index < function.Parameters.Count; ++index)
                     {
-                        function.ByValueParameters.Add(index);
+                        FieldModel slot = function.Parameters[index];
+                        bool byReference = slot.NativeSpelling.TrimEnd().EndsWith('&');
+                        ResolveFunctionSlot(function, slot, false);
+                        if (!byReference && slot.NativeSpelling != FunctionRules.StringViewSpelling)
+                        {
+                            function.ByValueParameters.Add(index);
+                        }
+                    }
+
+                    if (function.Result is FieldModel result)
+                    {
+                        ResolveFunctionSlot(function, result, true);
+                    }
+
+                    if (function.Spec.Pure && function.Result is null)
+                    {
+                        throw new MetadataException($"{function.Owner}::{function.Name}: a Pure function must return a value", "RMC2705",
+                            "Remove Pure or return the computed value (Pure functions only read state and produce a result).").At(function.Site);
+                    }
+
+                    // 계산 값의 변경 통지 대상은 매개변수 없이 값을 돌려주는 Pure const 멤버다(Docs/Design/ChangeNotification.ko.md CN-D1 —
+                    // UE FieldNotify 함수 조건).
+                    if (function.Spec.Notify && (!function.Spec.Pure || !function.IsConst || function.IsStatic || function.Spec.EditorOnly ||
+                        function.Result is null || function.Parameters.Count != 0))
+                    {
+                        throw new MetadataException($"{function.Owner}::{function.Name}: Notify needs a Pure const member function without parameters that " +
+                            "returns a value and is not EditorOnly", "RMC2902",
+                            "Notify on a function marks a computed value; declare it as ROCKS_FUNCTION(Pure, Notify) T Name() const noexcept.").At(function.Site);
                     }
                 }
 
-                if (function.Result is FieldModel result)
+                // 함수 이름(실효 도구 이름)은 클래스와 기반 체인(import 포함 — descriptor)의 함수 사이에서 대소문자 무시로 유일하다(FD2). 필드와는
+                // 이름 공간이 다르다.
+                Dictionary<string, FunctionModel> functionNames = new(StringComparer.OrdinalIgnoreCase);
+                foreach (FunctionModel function in model.Functions)
                 {
-                    ResolveFunctionSlot(function, result, true);
-                }
-
-                if (function.Spec.Pure && function.Result is null)
-                {
-                    throw new MetadataException($"{function.Owner}::{function.Name}: a Pure function must return a value", "RMC2705",
-                        "Remove Pure or return the computed value (Pure functions only read state and produce a result).").At(function.Site);
-                }
-
-                // 계산 값의 변경 통지 대상은 매개변수 없이 값을 돌려주는 Pure const 멤버다(Docs/Design/ChangeNotification.ko.md CN-D1 —
-                // UE FieldNotify 함수 조건).
-                if (function.Spec.Notify && (!function.Spec.Pure || !function.IsConst || function.IsStatic || function.Spec.EditorOnly ||
-                    function.Result is null || function.Parameters.Count != 0))
-                {
-                    throw new MetadataException($"{function.Owner}::{function.Name}: Notify needs a Pure const member function without parameters that " +
-                        "returns a value and is not EditorOnly", "RMC2902",
-                        "Notify on a function marks a computed value; declare it as ROCKS_FUNCTION(Pure, Notify) T Name() const noexcept.").At(function.Site);
-                }
-            }
-
-            // 함수 이름(실효 도구 이름)은 클래스와 기반 체인(import 포함 — descriptor)의 함수 사이에서 대소문자 무시로 유일하다(FD2). 필드와는
-            // 이름 공간이 다르다.
-            Dictionary<string, FunctionModel> functionNames = new(StringComparer.OrdinalIgnoreCase);
-            foreach (FunctionModel function in model.Functions)
-            {
-                if (!functionNames.TryAdd(function.EffectiveToolName, function))
-                {
-                    throw new MetadataException($"{function.Owner}::{function.Name}: function name '{function.EffectiveToolName}' is also used by {functionNames[function.EffectiveToolName].Name}", "RMC2703",
-                        "Give one of the functions a different name or tool name (Name = \"...\"); names compare without case.").At(function.Site);
-                }
-            }
-
-            for (string ancestor = model.IsStruct ? "" : model.Base; functionNames.Count != 0 && ancestor.Length != 0 && ancestor != "rocks::Object";
-                 ancestor = Find(ancestor).Base)
-            {
-                foreach (FunctionModel inherited in Find(ancestor).Functions)
-                {
-                    if (functionNames.TryGetValue(inherited.EffectiveToolName, out FunctionModel? own))
+                    if (!functionNames.TryAdd(function.EffectiveToolName, function))
                     {
-                        throw new MetadataException($"{own.Owner}::{own.Name}: function name '{own.EffectiveToolName}' is already a reflected function of the base {ancestor}", "RMC2703",
-                            "Override the base function in C++ without ROCKS_FUNCTION (the base declaration is reflected once), or give this function another name.").At(own.Site);
+                        throw new MetadataException($"{function.Owner}::{function.Name}: function name '{function.EffectiveToolName}' is also used by {functionNames[function.EffectiveToolName].Name}", "RMC2703",
+                            "Give one of the functions a different name or tool name (Name = \"...\"); names compare without case.").At(function.Site);
                     }
                 }
-            }
 
-            void ResolveFunctionSlot(FunctionModel function, FieldModel slot, bool isResult)
-            {
-                string what = isResult ? "return type" : $"parameter '{slot.Name}'";
-                MetadataException Unsupported(string reason) => new MetadataException(
-                    $"{function.Owner}::{function.Name}: {what} '{slot.NativeSpelling}' {reason}", "RMC2704",
-                    "Use a value or const& input of a reflected value type (no ObjectRef or containers of it, InstancedStruct, C arrays, pointers or output references); " +
-                    "pass objects as ObjectHandle, WeakObjectRef<T> or SoftObjectRef<T>.").At(function.Site);
-                string spelling = slot.NativeSpelling.Trim();
-                // void를 typedef로 쓴 반환이다(정규 철자 void — 결과 칸이 없다).
-                if (isResult && spelling == "void")
+                for (string ancestor = model.IsStruct ? "" : model.Base; functionNames.Count != 0 && ancestor.Length != 0 && ancestor != "rocks::Object";
+                     ancestor = Find(ancestor).Base)
                 {
-                    function.Result = null;
-                    return;
+                    foreach (FunctionModel inherited in Find(ancestor).Functions)
+                    {
+                        if (functionNames.TryGetValue(inherited.EffectiveToolName, out FunctionModel? own))
+                        {
+                            throw new MetadataException($"{own.Owner}::{own.Name}: function name '{own.EffectiveToolName}' is already a reflected function of the base {ancestor}", "RMC2703",
+                                "Override the base function in C++ without ROCKS_FUNCTION (the base declaration is reflected once), or give this function another name.").At(own.Site);
+                        }
+                    }
                 }
 
-                if (isResult && FunctionRules.ResultInner(spelling) is string inner)
+                void ResolveFunctionSlot(FunctionModel function, FieldModel slot, bool isResult)
                 {
-                    function.ReturnsResult = true;
-                    if (inner == "void")
+                    string what = isResult ? "return type" : $"parameter '{slot.Name}'";
+                    MetadataException Unsupported(string reason) => new MetadataException(
+                        $"{function.Owner}::{function.Name}: {what} '{slot.NativeSpelling}' {reason}", "RMC2704",
+                        "Use a value or const& input of a reflected value type (no ObjectRef or containers of it, InstancedStruct, C arrays, pointers or output references); " +
+                        "pass objects as ObjectHandle, WeakObjectRef<T> or SoftObjectRef<T>.").At(function.Site);
+                    string spelling = slot.NativeSpelling.Trim();
+                    // void를 typedef로 쓴 반환이다(정규 철자 void — 결과 칸이 없다).
+                    if (isResult && spelling == "void")
                     {
                         function.Result = null;
                         return;
                     }
 
-                    spelling = inner;
-                }
-
-                if (spelling.EndsWith("&&", StringComparison.Ordinal) || spelling.EndsWith('*'))
-                {
-                    throw Unsupported("is a pointer or rvalue reference");
-                }
-
-                if (spelling.EndsWith('&'))
-                {
-                    if (isResult || !spelling.StartsWith("const ", StringComparison.Ordinal))
+                    if (isResult && FunctionRules.ResultInner(spelling) is string inner)
                     {
-                        throw Unsupported(isResult ? "is a reference" : "is a non-const reference (an output parameter)");
+                        function.ReturnsResult = true;
+                        if (inner == "void")
+                        {
+                            function.Result = null;
+                            return;
+                        }
+
+                        spelling = inner;
                     }
 
-                    spelling = spelling["const ".Length..^1].Trim();
-                }
-                else if (spelling.StartsWith("const ", StringComparison.Ordinal))
-                {
-                    spelling = spelling["const ".Length..].Trim();
-                }
-
-                slot.NativeSpelling = spelling;
-                if (spelling == FunctionRules.StringViewSpelling)
-                {
-                    // 반환 view는 호출이 소유하지 않는 저장소를 가리킨다(frame이 담는 동안 대상이 바뀌거나 사라질 수 있다).
-                    if (isResult)
+                    if (spelling.EndsWith("&&", StringComparison.Ordinal) || spelling.EndsWith('*'))
                     {
-                        throw Unsupported("is a string view; return rocks::String (a view would point into storage the call does not own)");
+                        throw Unsupported("is a pointer or rvalue reference");
                     }
 
-                    slot.Kind = "Utf8String";
-                    return;
-                }
+                    if (spelling.EndsWith('&'))
+                    {
+                        if (isResult || !spelling.StartsWith("const ", StringComparison.Ordinal))
+                        {
+                            throw Unsupported(isResult ? "is a reference" : "is a non-const reference (an output parameter)");
+                        }
 
-                if (spelling == FunctionRules.ObjectHandleSpelling)
-                {
-                    // 대상 타입 없는 객체 참조다(rocks::Object — 호출 frame은 handle을 그대로 담는다).
-                    slot.Kind = "WeakObjectReference";
-                    slot.Reference = "rocks::Object";
-                    return;
-                }
+                        spelling = spelling["const ".Length..^1].Trim();
+                    }
+                    else if (spelling.StartsWith("const ", StringComparison.Ordinal))
+                    {
+                        spelling = spelling["const ".Length..].Trim();
+                    }
 
-                // 값 종류 판정의 실패(지원하지 않는 형식·컨테이너 안 ObjectHandle 등)는 필드 진단이 아니라 함수 칸 진단이다.
-                try
-                {
-                    ResolveKind(slot);
-                }
-                catch (MetadataException error) when (error.Code is not ("RMC2704" or "RMC2802"))
-                {
-                    throw Unsupported("is not a reflected value type a call frame can hold (" + error.Message + ")");
-                }
+                    slot.NativeSpelling = spelling;
+                    if (spelling == FunctionRules.StringViewSpelling)
+                    {
+                        // 반환 view는 호출이 소유하지 않는 저장소를 가리킨다(frame이 담는 동안 대상이 바뀌거나 사라질 수 있다).
+                        if (isResult)
+                        {
+                            throw Unsupported("is a string view; return rocks::String (a view would point into storage the call does not own)");
+                        }
 
-                if (slot.IsStaticArray || slot.IsInstancedStruct || slot.TargetKind == "InstancedStruct" || slot.IsObjectReferenceFieldKind ||
-                    slot.Kind == "ObjectReference" || slot.KeyKind == "ObjectReference")
-                {
-                    throw Unsupported("cannot live in a call frame");
-                }
+                        slot.Kind = "Utf8String";
+                        return;
+                    }
 
-                if (slot.IsCounted)
-                {
-                    slot.MaxElements = ArrayRules.DefaultMaxElements;
+                    if (spelling == FunctionRules.ObjectHandleSpelling)
+                    {
+                        // 대상 타입 없는 객체 참조다(rocks::Object — 호출 frame은 handle을 그대로 담는다).
+                        slot.Kind = "WeakObjectReference";
+                        slot.Reference = "rocks::Object";
+                        return;
+                    }
+
+                    // 값 종류 판정의 실패(지원하지 않는 형식·컨테이너 안 ObjectHandle 등)는 필드 진단이 아니라 함수 칸 진단이다.
+                    try
+                    {
+                        ResolveKind(slot);
+                    }
+                    catch (MetadataException error) when (error.Code is not ("RMC2704" or "RMC2802"))
+                    {
+                        throw Unsupported("is not a reflected value type a call frame can hold (" + error.Message + ")");
+                    }
+
+                    if (slot.IsStaticArray || slot.IsInstancedStruct || slot.TargetKind == "InstancedStruct" || slot.IsObjectReferenceFieldKind ||
+                        slot.Kind == "ObjectReference" || slot.KeyKind == "ObjectReference")
+                    {
+                        throw Unsupported("cannot live in a call frame");
+                    }
+
+                    if (slot.IsCounted)
+                    {
+                        slot.MaxElements = ArrayRules.DefaultMaxElements;
+                    }
                 }
             }
 
@@ -1544,6 +1552,13 @@ internal static partial class SchemaValidator
                 model.NativeOnly |= parent.NativeOnly;
             }
 
+            // EditorOnly가 아닌 interface의 EditorOnly 함수는 게임·에디터 빌드의 slot 번호를 다르게 만든다(IF1c — RMC3303).
+            if (!model.EditorOnly && model.Functions.FirstOrDefault(function => function.Spec.EditorOnly) is FunctionModel editorOnly)
+            {
+                throw new MetadataException($"{model.Name}::{editorOnly.Name}: an EditorOnly function needs an EditorOnly interface", "RMC3303",
+                    "Interface slots must match in every build; make the whole interface EditorOnly or drop EditorOnly from the function.").At(editorOnly.Site);
+            }
+
             ordered.Add(model);
         }
 
@@ -1607,6 +1622,43 @@ internal static partial class SchemaValidator
             }
 
             model.Interfaces = table;
+
+            // 구현 interface 함수(IF1c — Docs/Design/InterfaceReflection.ko.md 8절): 구현한 interface들의 함수 실효 이름은 서로 겹치지 않고
+            // (RMC3312 — 이름 조회가 모호하다), 그 이름과 같은 클래스(기반 사슬 포함) 리플렉션 함수는 같은 C++ 이름의 override이고 실효
+            // 이름을 바꾸지 않는다(RMC3311 — 시그니처는 생성 static_assert가 본다).
+            Dictionary<string, (string Interface, FunctionModel Function)> provided = new(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in table)
+            {
+                foreach (FunctionModel function in Find(name).Functions)
+                {
+                    if (!provided.TryAdd(function.EffectiveToolName, (name, function)))
+                    {
+                        throw new MetadataException($"{model.Name}: the interfaces {provided[function.EffectiveToolName].Interface} and {name} both declare the function " +
+                            $"'{function.EffectiveToolName}'", "RMC3312",
+                            "Implement interfaces whose reflected functions have distinct names (Name = \"...\" renames one), so name lookups stay unambiguous.").At(model.Site);
+                    }
+                }
+            }
+
+            for (ClassModel? link = provided.Count == 0 ? null : model; link is not null;
+                 link = link.Base == "rocks::Object" ? null : Find(link.Base))
+            {
+                foreach (FunctionModel function in link.Functions)
+                {
+                    (string Interface, FunctionModel Function)? match = provided.TryGetValue(function.EffectiveToolName, out var byToolName) ? byToolName
+                        : provided.Values.Where(entry => entry.Function.Name == function.Name).Select(entry => ((string, FunctionModel)?)entry).FirstOrDefault();
+                    // 기반 클래스의 함수는 그 기반이 같은 interface를 구현할 때만 override다(구현하지 않는 기반의 같은 이름 함수는 이름
+                    // 조회에서 interface 함수를 가로챈다).
+                    if (match is { } found && (found.Function.Name != function.Name ||
+                        !string.Equals(found.Function.EffectiveToolName, function.EffectiveToolName, StringComparison.OrdinalIgnoreCase) ||
+                        (link != model && !link.Interfaces.Contains(found.Interface, StringComparer.Ordinal))))
+                    {
+                        throw new MetadataException($"{function.Owner}::{function.Name}: reflected function '{function.EffectiveToolName}' clashes with the interface function " +
+                            $"{found.Interface}::{found.Function.Name} ('{found.Function.EffectiveToolName}')", "RMC3311",
+                            "A class function that shares a name with an implemented interface function must be its override: same C++ name, same Name and same signature.").At(function.Site);
+                    }
+                }
+            }
         }
 
         // Deprecated가 아닌 타입의 PROPERTY는 Deprecated 클래스를 가리키지 않는다(RMC2209 — UE도 막는다, 리플렉션 B9h2): 강한·weak·소프트

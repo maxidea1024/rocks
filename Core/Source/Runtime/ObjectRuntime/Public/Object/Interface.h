@@ -44,6 +44,48 @@ int32 InterfaceThisOffset() noexcept {
     return static_cast<int32>(static_cast<int64>(target) - static_cast<int64>(origin));
 }
 
+// 멤버 함수 포인터 형식에서 클래스를 뺀 모양(함수 형식 — noexcept 포함)과 const 여부다(구현
+// override의 시그니처 대조 — SameMemberSignatureV).
+template <class T>
+struct MemberSignature;
+
+template <class R, class C, class... A>
+struct MemberSignature<R (C::*)(A...)> {
+    using Type = R(A...);
+    static constexpr bool Const = false;
+};
+
+template <class R, class C, class... A>
+struct MemberSignature<R (C::*)(A...) const> {
+    using Type = R(A...);
+    static constexpr bool Const = true;
+};
+
+template <class R, class C, class... A>
+struct MemberSignature<R (C::*)(A...) noexcept> {
+    using Type = R(A...) noexcept;
+    static constexpr bool Const = false;
+};
+
+template <class R, class C, class... A>
+struct MemberSignature<R (C::*)(A...) const noexcept> {
+    using Type = R(A...) noexcept;
+    static constexpr bool Const = true;
+};
+
+// 두 멤버 함수가 클래스만 다르고 반환·매개변수·const·noexcept가 같은지다(Docs/Design/
+// InterfaceReflection.ko.md IF1c — 구현 클래스의 리플렉션 override와 interface 함수의 대조, 생성
+// static_assert RMC3311).
+//
+// 사용 예:
+//   static_assert(detail::SameMemberSignatureV<&IUsable::Use, &User::Use>);
+template <auto InterfaceFunction, auto ImplementationFunction>
+inline constexpr bool SameMemberSignatureV =
+    IsSameV<typename MemberSignature<decltype(InterfaceFunction)>::Type,
+            typename MemberSignature<decltype(ImplementationFunction)>::Type> &&
+    MemberSignature<decltype(InterfaceFunction)>::Const ==
+        MemberSignature<decltype(ImplementationFunction)>::Const;
+
 // object의 I 하위 객체다(내부 경로 — 실제 타입 lease를 이미 쥔 호출 thunk가 쓴다, IF1c). type은
 // object의 **실제** 타입 lease여야 한다(기반 lease를 넘기면 파생이 더한 interface를 찾지 못해
 // null이 된다 — 그래서 공개하지 않는다, 공개 경로는 ObjectCast). null object·미구현·스크립트

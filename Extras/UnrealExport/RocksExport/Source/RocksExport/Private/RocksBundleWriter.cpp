@@ -5,7 +5,7 @@
 #include "Misc/Paths.h"
 #include "RocksExportCommon.h"
 #include "RocksJsonWriter.h"
-#include "RocksSha256.h"
+#include "RocksContentHash.h"
 
 namespace RocksBundleWriterPrivate
 {
@@ -227,7 +227,7 @@ bool FRocksBundleWriter::WriteBlob(TConstArrayView64<uint8> Bytes, const FString
 		}
 	}
 
-	OutRef.Hex = FRocksSha256::HashHex(Bytes.GetData(), Size);
+	OutRef.Hex = RocksExport::ContentHashHex(Bytes.GetData(), Size);
 	OutRef.Bytes = Size;
 	OutRef.Layout = Layout;
 	OutRef.Components = Components;

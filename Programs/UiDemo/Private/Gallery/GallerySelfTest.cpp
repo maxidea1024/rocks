@@ -7,6 +7,7 @@
 #include "Outliner/OutlinerView.h"
 #include "RichText/GalleryRichTextSamples.h"
 
+#include <Platform/Clock.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
@@ -118,7 +119,13 @@ enum Failure : int {
     DragDropResultFailed = 238,
     DragRejectFailed = 239,
     DragCancelFailed = 240,
-    ThemeBarDragFailed = 241
+    ThemeBarDragFailed = 241,
+    ChartLineFailed = 242,
+    ChartZoomFailed = 243,
+    ChartPanFailed = 244,
+    ChartLegendFailed = 245,
+    FlameHoverFailed = 246,
+    FlameMergeFailed = 247
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -126,6 +133,16 @@ constexpr float DragDropStep = 10.0f;
 constexpr float DragDropSmallStep = 3.0f;
 // 테마 막대에서 옮길 자리다(맨 앞 견본을 넷째 자리로).
 constexpr usize ThemeBarDragTarget = 3;
+
+// 차트 시험 값이다(self-test 242–247): 휠·끌기 지점(그림 영역 로컬), 당김 프레임 간격(초)과 최대
+// 프레임 수, 커서 고정 허용 오차(값 크기 비율), 시간 재기 단위.
+constexpr Vec2 ChartWheelPoint{100, 50};
+constexpr float ChartPanInset = 20;
+constexpr float ChartPanY = 60;
+constexpr double ChartFrameStepSeconds = 1.0 / 60.0;
+constexpr int ChartPullFrames = 64;
+constexpr double ChartCursorTolerance = 1e-9;
+constexpr double MillisecondsPerNanosecond = 1e-6;
 
 // 줄바꿈 없는 높이를 잴 때의 폭이다(self-test 235).
 constexpr float MarkdownSelfTestUnboundedWidth = 1.0e6f;
@@ -1219,6 +1236,172 @@ int VerifyDragDrop(Application& app, DockManager& area, const DragDropPage& page
     return paint() ? 0 : ThemeBarDragFailed;
 }
 
+// 차트 탭(Docs/Design/UiToolkit 30.5절): 줄이기(10만 점 → 4W + 2 이하 — 시간을 로그로 남긴다), 휠
+// 확대 커서 고정, 끌기 이동 뒤 주입 시계 프레임으로 한도 당김, 범례 누름·Space, flame hover 툴팁·
+// 누름 고름(상태 글자)·→ 이웃 고름, 작은 구간 병합.
+int VerifyCharts(Application& app, DockManager& area, const ChartsPage& page, ManualClock& clock,
+                 const Geometry& viewport) noexcept {
+    if (!page.line || !page.flame || !page.status || !page.data ||
+        !area.ActivateTab(GalleryWindow::ChartsTab) || !app.UpdatePaintCache(viewport, 1) ||
+        !Reveal(app, *page.line, viewport)) {
+        return ChartLineFailed;
+    }
+
+    const auto paint = [&app, &viewport]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto pointer = [&app](PointerEventType type, Vec2 at, float wheel = 0) noexcept {
+        PointerEvent event{type, at};
+        event.wheel = wheel;
+        return static_cast<bool>(app.RoutePointer(event));
+    };
+
+    // 242: 다시 줄이고 그리는 시간을 재고(단언하지 않는다 — 진단 로그), 줄인 점 수를 단언한다.
+    XYChart& line = *page.line;
+    const uint64 started = platform::MonotonicNanoseconds();
+    line.Refresh();
+    if (!paint()) {
+        return ChartLineFailed;
+    }
+
+    const double elapsed =
+        static_cast<double>(platform::MonotonicNanoseconds() - started) * MillisecondsPerNanosecond;
+    const Box2<float> plot = line.PlotBounds();
+    const float width = plot.max.x - plot.min.x;
+    const usize reduced = line.ReducedPointCount(0);
+    Log::Info(LogGallerySelfTest,
+              "Chart reduction: {Points} points to {Reduced} in {Width} px took {Milliseconds} ms",
+              page.data->wave.Size(), reduced, width, elapsed);
+    if (width <= 0 || reduced == 0 || static_cast<float>(reduced) > 4 * width + 2) {
+        return ChartLineFailed;
+    }
+
+    // 243: 휠 한 칸은 커서 아래 값을 고정한다.
+    const auto plotPoint = [&line](Vec2 local) noexcept {
+        return line.GetGeometry().render.Apply(line.PlotBounds().min + local);
+    };
+    const double under = line.XAxis().FromPixel(ChartWheelPoint.x);
+    const double scale = line.XAxis().Scale();
+    if (!pointer(PointerEventType::Wheel, plotPoint(ChartWheelPoint), 1) || !paint() ||
+        !(line.XAxis().Scale() > scale) ||
+        math::Abs(line.XAxis().FromPixel(ChartWheelPoint.x) - under) >
+            ChartCursorTolerance * math::Max(1.0, math::Abs(under))) {
+        return ChartZoomFailed;
+    }
+
+    // 244: 오른쪽 끝 가까이에서 왼쪽 밖까지 끌면 한도 밖으로 나가고, 놓은 뒤 주입 시계 프레임마다
+    // 당겨 한도에 붙는다.
+    line.Fit();
+    if (!paint()) {
+        return ChartPanFailed;
+    }
+
+    const Vec2 panFrom = plotPoint({width - ChartPanInset, ChartPanY});
+    const Vec2 panTo = plotPoint({ChartPanInset - width, ChartPanY});
+    const double before = line.XAxis().Start();
+    if (!pointer(PointerEventType::Down, panFrom) || !pointer(PointerEventType::Move, panTo) ||
+        !(line.XAxis().Start() > before) || !pointer(PointerEventType::Up, panTo)) {
+        return ChartPanFailed;
+    }
+
+    double low = 0;
+    double high = 0;
+    line.XAxis().ScrollLimits(low, high);
+    if (!(line.XAxis().Start() > high)) {
+        return ChartPanFailed;
+    }
+
+    for (int i = 0; i < ChartPullFrames && line.XAxis().Start() != high; ++i) {
+        clock.Advance(ChartFrameStepSeconds);
+        app.BeginFrame();
+        if (!paint()) {
+            return ChartPanFailed;
+        }
+    }
+
+    if (line.XAxis().Start() != high) {
+        return ChartPanFailed;
+    }
+
+    line.Fit();
+    if (!paint()) {
+        return ChartPanFailed;
+    }
+
+    // 245: 범례 항목 누름은 숨기고, 초점을 받아 Space로 다시 보인다.
+    Element* legend = line.LegendItem(0);
+    const Optional<Vec2> legendAt = Center(legend);
+    // 범례 항목은 누름(Down)에서 바꾼다 — 올림은 처리하지 않으니 경로 성공만 본다.
+    if (!legendAt || !pointer(PointerEventType::Down, *legendAt) ||
+        !pointer(PointerEventType::Up, *legendAt) || line.IsSeriesVisible(0) ||
+        !app.SetFocus(0, *legend) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Space)) ||
+        !line.IsSeriesVisible(0) || !paint()) {
+        return ChartLegendFailed;
+    }
+
+    // 246: 첫 트랙 깊이 0의 둘째 구간(프레임) 위 — hover 툴팁, 누름 고름(상태 글자), → 다음 프레임.
+    FlameChart& flame = *page.flame;
+    if (!Reveal(app, flame, viewport) || !paint()) {
+        return FlameHoverFailed;
+    }
+
+    const FlameSelection second{0, 0, 1};
+    const FlameSelection third{0, 0, 2};
+    const FlameEvent* frame = flame.Event(second);
+    if (!frame) {
+        return FlameHoverFailed;
+    }
+
+    const double middle = (frame->start + frame->end) * 0.5;
+    const Vec2 frameAt = flame.GetGeometry().render.Apply(
+        {flame.PlotBounds().min.x + static_cast<float>(flame.TimeAxis().ToPixel(middle)),
+         flame.RowTop(0, 0) + flame.RowHeight() * 0.5f});
+    const Optional<FlameSelection> hit = flame.HitTest(frameAt);
+    const uint64 revision = flame.ToolTipRevision();
+    if (!hit || !(hit.Value() == second) || !pointer(PointerEventType::Move, frameAt) ||
+        flame.ToolTipRevision() == revision || !Click(app, frameAt) || !flame.Selected() ||
+        !(flame.Selected().Value() == second) ||
+        !page.status->Text().StartsWith("Selected Frame", StringComparison::CaseSensitive) ||
+        !app.SetFocus(0, flame) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Right)) || !flame.Selected() ||
+        !(flame.Selected().Value() == third)) {
+        return FlameHoverFailed;
+    }
+
+    // 247: 맞춤 상태에서 아래 깊이는 화소보다 작은 구간이 많다 — 같은 색 작은 구간을 이은 병합
+    // 상자가 있고 그린 상자가 구간 수보다 적다. 다시 계산하고 그리는 시간은 진단 로그다(30.4절
+    // 프레임 예산 — 단언하지 않는다).
+    const uint64 flameStarted = platform::MonotonicNanoseconds();
+    flame.Fit();
+    if (!paint()) {
+        return FlameMergeFailed;
+    }
+
+    const double flameElapsed =
+        static_cast<double>(platform::MonotonicNanoseconds() - flameStarted) *
+        MillisecondsPerNanosecond;
+    usize merged = 0;
+    for (const FlameDrawBox& drawn : flame.DrawnBoxes()) {
+        merged += drawn.kind == FlameBoxKind::Merged ? 1 : 0;
+    }
+
+    Log::Info(LogGallerySelfTest,
+              "Flame chart: {Events} events drew {Boxes} boxes ({Merged} merged, {Visited} "
+              "visited) in {Milliseconds} ms",
+              flame.EventCount(), flame.DrawnBoxes().Size(), merged, flame.VisitedEventCount(),
+              flameElapsed);
+    if (merged == 0 || flame.DrawnBoxes().Size() >= flame.EventCount()) {
+        return FlameMergeFailed;
+    }
+
+    if (!flame.SetSelected({})) {
+        return FlameMergeFailed;
+    }
+
+    return paint() ? 0 : FlameMergeFailed;
+}
+
 int VerifyRichText(Allocator& allocator, Application& app, DockManager& area,
                    GalleryRichTextSamples& samples, const Geometry& viewport) noexcept {
     if (!area.ActivateTab(GalleryWindow::TextTab) || !app.UpdatePaintCache(viewport, 1) ||
@@ -1335,6 +1518,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     }
 
     if (int checked = VerifyDragDrop(app, *area, gallery.DragDrop(), viewport); checked != 0) {
+        return checked;
+    }
+
+    if (int checked = VerifyCharts(app, *area, gallery.Charts(), clock, viewport); checked != 0) {
         return checked;
     }
 
