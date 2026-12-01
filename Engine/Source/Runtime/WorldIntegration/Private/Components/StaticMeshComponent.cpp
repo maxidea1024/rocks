@@ -195,6 +195,10 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
     out.bounds.sphereRadius = bounds.sphereRadius;
     out.materialSlotCount = mesh.materialSlots.Size();
     out.complexity = mesh.complexity;
+    if (auto copied = CopyBodyCollisionDefaults(mesh.defaultCollision, out.defaultCollision);
+        !copied) {
+        return copied;
+    }
     return ReadCollisionElements(mesh.simpleCollision, package, out);
 }
 
@@ -253,7 +257,25 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredCylinders = info.deferredCylinders;
+    if (auto copied =
+            CopyBodyCollisionDefaults(info.defaultCollision, loadedMesh_.defaultCollision);
+        !copied) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
     loadedMeshInfo_ = true;
+    // 메시 기본 충돌을 자기 값으로 들인다(UE UpdateCollisionFromStaticMesh — Rocks는 사본이
+    // 들어올 때가 그 자리다). 아래 물리 재생성이 새 값으로 body를 만든다.
+    if (useDefaultCollision_) {
+        if (auto used = UseExternalCollision(loadedMesh_.defaultCollision); !used) {
+            Log::Warning(LogStaticMeshLoad,
+                         "Static mesh {Asset} default collision was not applied: {Error}",
+                         requested, ErrorCodeName(used.Error()));
+        }
+    }
+
     OnLoadedMeshChanged();
     return Result<void>::Success();
 }

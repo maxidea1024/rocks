@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Collision/BodyCollisionDefaults.h>
 #include <Collision/BodySettings.h>
 #include <Collision/CollisionResponses.h>
 #include <Collision/CollisionSettings.h>
@@ -182,6 +183,11 @@ struct ResolvedCollision {
 ROCKS_COLLISION_API ResolvedCollision ResolveCollision(const CollisionProfileTable& table,
                                                        StringView profileName,
                                                        const BodySettings& body) noexcept;
+
+// 에셋 기본 충돌 값의 실효 값이다(PhysicsModule 7.1.28절 — UE LoadProfileData의 외부 profile).
+// 이름은 EffectiveProfileName이고 규칙은 위 판과 같다(표에 없으면 defaults의 세 값).
+ROCKS_COLLISION_API ResolvedCollision ResolveCollision(
+    const CollisionProfileTable& table, const BodyCollisionDefaults& defaults) noexcept;
 
 // 실효 값을 body의 사용자 지정 필드에 옮긴다(profile에서 "Custom"으로 바꾸는 setter가 쓴다).
 // customResponses는 기본 묶음과 다른 칸만, 채널 번호 순으로 채운다. 실패(할당)하면 body는 그대로다.

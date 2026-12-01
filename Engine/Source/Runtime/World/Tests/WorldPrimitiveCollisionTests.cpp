@@ -1,4 +1,5 @@
 #include <Base/InitializerList.h>
+#include <Collision/BodyCollisionDefaults.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionSettings.h>
@@ -7,6 +8,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <Core/Memory/UniquePtr.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -329,6 +331,72 @@ TEST(PrimitiveCollision_MissingProfileWarnsOnce) {
         CHECK(resolved.Value().collisionEnabled == CollisionEnabled::QueryAndPhysics);
         CHECK(resolved.Value().objectType == CollisionChannel::WorldStatic);
     }));
+    REQUIRE(world.Shutdown());
+}
+
+// 에셋 기본 충돌 값 들이기(PhysicsModule 7.1.28절 — UE UseExternalCollisionProfile →
+// LoadProfileData): 표의 profile은 이름·값을 옮기고, "Custom"은 세 값을 옮기고, 표에 없는 이름은
+// 그 이름과 자기 값이다(Warning 하나 — 등록 규칙). 빈 이름은 "BlockAll"이다.
+TEST(PrimitiveCollision_UseExternalCollision) {
+    MissingProfileCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    CollisionWorldFixture fixture(true);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle sphere = fixture.Add<SphereComponent>(fixture.Spawn());
+    REQUIRE(!sphere.IsNull());
+    (void)logs.Pump();
+    const uint32 before = counter.missing;
+    BodyCollisionDefaults defaults(fixture.allocator);
+    CHECK(world.With<SphereComponent>(sphere, [&](SphereComponent& shape) noexcept {
+        REQUIRE(defaults.profileName.TryAssign("pawnlike"));
+        REQUIRE(shape.UseExternalCollision(defaults));
+        CHECK(shape.CollisionProfileName() == StringView("Pawnlike"));
+        CHECK(shape.GetBodySettings().objectType == CollisionChannel::Pawn);
+        auto profile = shape.TryResolveCollision();
+        REQUIRE(profile);
+        CHECK(profile.Value().fromProfile && profile.Value().objectType == CollisionChannel::Pawn);
+
+        REQUIRE(defaults.profileName.TryAssign(CustomCollisionProfileName));
+        defaults.collisionEnabled = CollisionEnabled::QueryOnly;
+        defaults.objectType = CollisionChannel::PhysicsBody;
+        ChannelResponse cameraIgnore(fixture.allocator);
+        REQUIRE(cameraIgnore.channel.TryAssign("Camera"));
+        cameraIgnore.response = CollisionResponse::Ignore;
+        REQUIRE(defaults.customResponses.TryPushBack(Move(cameraIgnore)));
+        REQUIRE(shape.UseExternalCollision(defaults));
+        CHECK(shape.CollisionProfileName() == CustomCollisionProfileName);
+        auto custom = shape.TryResolveCollision();
+        REQUIRE(custom);
+        CHECK(!custom.Value().fromProfile);
+        CHECK(custom.Value().collisionEnabled == CollisionEnabled::QueryOnly);
+        CHECK(custom.Value().objectType == CollisionChannel::PhysicsBody);
+        CHECK(custom.Value().responses.Get(CollisionChannel::Camera) == CollisionResponse::Ignore);
+
+        // 표에 없는 이름: 그 이름, 바로 앞의 자기 값 그대로.
+        REQUIRE(defaults.profileName.TryAssign("NoSuchProfile"));
+        defaults.objectType = CollisionChannel::Vehicle;
+        REQUIRE(shape.UseExternalCollision(defaults));
+        CHECK(shape.CollisionProfileName() == StringView("NoSuchProfile"));
+        auto kept = shape.TryResolveCollision();
+        REQUIRE(kept);
+        CHECK(kept.Value().objectType == CollisionChannel::PhysicsBody);
+        CHECK(kept.Value().collisionEnabled == CollisionEnabled::QueryOnly);
+
+        defaults.Reset();
+        REQUIRE(shape.UseExternalCollision(defaults));
+        CHECK(shape.CollisionProfileName() == StringView("BlockAll"));
+        CHECK(shape.GetBodySettings().objectType == CollisionChannel::WorldStatic);
+    }));
+    (void)logs.Pump();
+    CHECK(counter.missing == before + 1u);
     REQUIRE(world.Shutdown());
 }
 

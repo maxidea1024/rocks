@@ -77,8 +77,6 @@ struct TextureFacts {
     bool alphaCoverage = false;
     bool virtualTexture = false;
     bool alphaThresholdsValid = true;
-    bool cube = false;
-    TextureMipGenSettings mipGen = TextureMipGenSettings::FromTextureGroup;
     TextureSourceEncoding encoding = TextureSourceEncoding::None;
     TextureColorSpace colorSpace = TextureColorSpace::None;
     TextureMipLoadOptions mipLoad = TextureMipLoadOptions::Default;
@@ -166,13 +164,10 @@ Result<void> AddValueIssues(Array<KeyedIssue>& out, const TypeLease& lease,
                                           index, view, at);
     };
 
+    // mipGenSettings는 모두 구현이다(12.18 TP1 Sharpen·Blur, TP5a LeaveExistingMips, TP6 Cube
+    // Angular — Cube가 아닌 Angular는 빌드가 SimpleAverage로 바꾼다).
     Result<void> added = Result<void>::Success();
-    // Sharpen·Blur는 구현(12.18 TP1)이고, Cube가 아닌 Angular는 빌드가 SimpleAverage로 바꾼다.
-    if (facts.mipGen == TextureMipGenSettings::Angular && facts.cube) {
-        added = top("mipGenSettings", AssetDiagnosticCode::UnsupportedSetting);
-    }
-
-    if (added && facts.alphaCoverage && !facts.alphaThresholdsValid) {
+    if (facts.alphaCoverage && !facts.alphaThresholdsValid) {
         added = top("alphaCoverageThresholds", AssetDiagnosticCode::InvalidSetting);
     }
 
@@ -269,12 +264,10 @@ Result<void> CheckTextureSettings(ObjectRegistry& registry, const ObjectAccessCo
         facts.alphaCoverage = read.doScaleMipsForAlphaCoverage;
         facts.alphaThresholdsValid =
             TextureAlphaCoverageThresholdsValid(read.alphaCoverageThresholds);
-        facts.mipGen = read.mipGenSettings;
         facts.encoding = read.sourceColorSettings.encodingOverride;
         facts.colorSpace = read.sourceColorSettings.colorSpace;
 #endif
         facts.virtualTexture = read.virtualTextureStreaming != 0;
-        facts.cube = lease.Value().IsA(TypeIdOf<TextureCube>());
         facts.mipLoad = read.mipLoadOptions;
         facts.compression = read.compressionSettings;
     }

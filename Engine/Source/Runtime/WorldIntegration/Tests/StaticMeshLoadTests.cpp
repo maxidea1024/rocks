@@ -51,6 +51,11 @@ constexpr uint64 MeshC = 23;
 constexpr uint64 MeshD = 24;
 // convex bulk 참조(점·index)를 바꿔 넣은 손상 메시다(로드 실패).
 constexpr uint64 MeshE = 25;
+// 메시 기본 충돌 값 메시다(7.1.28절 — 시험 World 표는 비어 있다): F는 "Custom"·QueryOnly·
+// WorldDynamic, G는 표에 없는 이름, H는 "Custom"·Pawn. 모두 ±HalfF 상자 충돌이다.
+constexpr uint64 MeshF = 26;
+constexpr uint64 MeshG = 27;
+constexpr uint64 MeshH = 28;
 // 매니페스트에 없는 id다.
 constexpr uint64 MissingMesh = 99;
 // 메시마다 다른 슬롯 수·반 크기로 어느 사본인지 가린다.
@@ -69,6 +74,10 @@ constexpr double TaperedSideX = 200.0;
 constexpr float TaperedRadiusD = 5.0f;
 constexpr float TaperedLengthD = 10.0f;
 constexpr usize SlotsE = 1;
+constexpr usize SlotsF = 1;
+constexpr double HalfF = 10.0;
+// MeshG 기본 충돌 profile 이름이다(시험 World 표에 없다).
+constexpr const char* MeshGProfile = "MeshProfile";
 // 충돌 시험의 line trace 끝점 높이(메시보다 높고 낮게)와 hit 위치 허용치(Jolt float)다.
 constexpr double TraceHeight = 100.0;
 constexpr double HitTolerance = 1.0e-3;
@@ -315,6 +324,20 @@ struct LoadRig {
                 value.renderData.box.min = Vec3d(-half, -half, -half);
                 value.renderData.box.max = Vec3d(half, half, half);
                 value.renderData.sphereRadius = half;
+                if (id == MeshF || id == MeshG || id == MeshH) {
+                    BodyCollisionDefaults& defaults = value.defaultCollision;
+                    const StringView name =
+                        id == MeshG ? StringView(MeshGProfile) : CustomCollisionProfileName;
+                    if (!defaults.profileName.TryAssign(name)) {
+                        return false;
+                    }
+
+                    defaults.collisionEnabled = id == MeshF ? CollisionEnabled::QueryOnly
+                                                            : CollisionEnabled::QueryAndPhysics;
+                    defaults.objectType =
+                        id == MeshH ? CollisionChannel::Pawn : CollisionChannel::WorldDynamic;
+                }
+
                 if (!AddCollision(id, half, value.simpleCollision, bulk)) {
                     return false;
                 }
@@ -390,7 +413,7 @@ struct LoadRig {
                    collision.taperedCapsules.TryPushBack(tapered).IsOk();
         }
 
-        if (id == MeshA) {
+        if (id == MeshA || id == MeshF || id == MeshG || id == MeshH) {
             CollisionBox box;
             box.size = Vec3d(half, half, half) * 2.0;
             return collision.boxes.TryPushBack(box).IsOk();
@@ -409,7 +432,8 @@ struct LoadRig {
     bool StartAssets() noexcept {
         if (!ready || !AddMesh(MeshA, SlotsA, HalfA) || !AddMesh(MeshB, SlotsB, HalfB) ||
             !AddMesh(MeshC, SlotsC, HalfC) || !AddMesh(MeshD, SlotsD, HalfD) ||
-            !AddMesh(MeshE, SlotsE, HalfD)) {
+            !AddMesh(MeshE, SlotsE, HalfD) || !AddMesh(MeshF, SlotsF, HalfF) ||
+            !AddMesh(MeshG, SlotsF, HalfF) || !AddMesh(MeshH, SlotsF, HalfF)) {
             return false;
         }
 
@@ -1073,6 +1097,96 @@ TEST(MeshCollision_ConvexCorruptBulkFails) {
     CHECK(rig.Elements(mesh, first) == 0 && !rig.HasBody(mesh));
     constexpr uint32 ExpectedWarnings = ROCKS_BUILD_RELEASE != 0 ? 1 : 2;
     CHECK(logs.Warnings() == before + ExpectedWarnings);
+}
+
+// PhysicsModule 7.1.28절(UE UpdateCollisionFromStaticMesh): useDefaultCollision 컴포넌트는 사본이
+// 들어오면 메시 기본 충돌 값을 자기 값으로 들인다(body object type이 바뀌어 질의 필터가 가른다).
+// 끈 컴포넌트는 자기 값이다. 들인 값은 자기 값이라 사용자 지정 setter가 그 값에서 출발한다(표지는
+// 그대로). 표에 없는 메시 이름은 그 이름과 자기 값이다. 로드 뒤 켠 표지는 다음 사본
+// 때 적용한다. profile 이름 setter는 표지를 끈다.
+TEST(MeshCollision_UseDefaultCollisionCopiesMeshValues) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[3];
+    ObjectHandle meshes[3];
+    for (uint32 index = 0; index < 3; ++index) {
+        REQUIRE(rig.Spawn<RenderProbeMesh>(MeshF, actors[index], meshes[index]));
+        const bool use = index != 1;
+        REQUIRE(rig.world->With<StaticMeshComponent>(
+            meshes[index],
+            [&](StaticMeshComponent& target) noexcept { target.SetUseDefaultCollision(use); }));
+    }
+
+    REQUIRE(rig.Settle());
+    const auto resolve = [&](ObjectHandle component, ResolvedCollision& out,
+                             String& name) noexcept {
+        auto done = rig.world->With<StaticMeshComponent>(
+            component, [&](StaticMeshComponent& target) noexcept {
+                auto resolved = target.TryResolveCollision();
+                if (!resolved || !name.TryAssign(target.CollisionProfileName())) {
+                    return false;
+                }
+
+                out = resolved.Value();
+                return true;
+            });
+        return done && done.Value();
+    };
+    const auto traceOnly = [&](CollisionChannel channel, HitResult& hit) noexcept {
+        return LineTraceFirst(*rig.world, Vec3d(0.0, 0.0, TraceHeight),
+                              Vec3d(0.0, 0.0, -TraceHeight),
+                              QueryFilter::ByObjectTypes(CollisionObjectTypeBit(channel)), {}, hit);
+    };
+
+    ResolvedCollision resolved;
+    String name(rig.allocator);
+    REQUIRE(resolve(meshes[0], resolved, name));
+    CHECK(name.View() == StringView(CustomCollisionProfileName));
+    CHECK(resolved.objectType == CollisionChannel::WorldDynamic);
+    CHECK(resolved.collisionEnabled == CollisionEnabled::QueryOnly);
+    REQUIRE(resolve(meshes[1], resolved, name));
+    CHECK(resolved.objectType == CollisionChannel::WorldStatic);
+    CHECK(resolved.collisionEnabled == CollisionEnabled::QueryAndPhysics);
+    HitResult hit;
+    REQUIRE(traceOnly(CollisionChannel::WorldDynamic, hit));
+    CHECK(hit.component == meshes[0] || hit.component == meshes[2]);
+    REQUIRE(traceOnly(CollisionChannel::WorldStatic, hit));
+    CHECK(hit.component == meshes[1]);
+
+    // 들인 값에서 출발하는 사용자 지정 setter(UE: 인스턴스 값을 바꾼다).
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(meshes[0], [](StaticMeshComponent& target) noexcept {
+            return target.SetCollisionObjectType(CollisionChannel::PhysicsBody).IsOk() &&
+                   target.UsesDefaultCollision();
+        }));
+    REQUIRE(resolve(meshes[0], resolved, name));
+    CHECK(resolved.objectType == CollisionChannel::PhysicsBody);
+    CHECK(resolved.collisionEnabled == CollisionEnabled::QueryOnly);
+
+    // 표에 없는 메시 이름: 그 이름, 자기 값(PhysicsBody·QueryOnly) 그대로.
+    REQUIRE(rig.SetMesh(meshes[0], MeshG) && rig.Settle());
+    REQUIRE(resolve(meshes[0], resolved, name));
+    CHECK(name.View() == StringView(MeshGProfile));
+    CHECK(resolved.objectType == CollisionChannel::PhysicsBody);
+    CHECK(resolved.collisionEnabled == CollisionEnabled::QueryOnly);
+
+    // 로드 뒤 켠 표지는 다음 사본 때 적용한다.
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(meshes[1], [](StaticMeshComponent& target) noexcept {
+            target.SetUseDefaultCollision(true);
+        }));
+    REQUIRE(resolve(meshes[1], resolved, name));
+    CHECK(resolved.objectType == CollisionChannel::WorldStatic);
+    REQUIRE(rig.SetMesh(meshes[1], MeshH) && rig.Settle());
+    REQUIRE(resolve(meshes[1], resolved, name));
+    CHECK(resolved.objectType == CollisionChannel::Pawn);
+
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(meshes[2], [](StaticMeshComponent& target) noexcept {
+            return target.SetCollisionProfileName("Pawn").IsOk() && !target.UsesDefaultCollision();
+        }));
+    REQUIRE(resolve(meshes[2], resolved, name));
+    CHECK(name.View() == StringView("Pawn"));
 }
 
 } // namespace static_mesh_load_tests_file

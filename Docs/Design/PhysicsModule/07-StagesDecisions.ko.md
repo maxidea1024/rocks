@@ -68,6 +68,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 26(2026-12-01): PH6c3 완료(fb254c10a), PH6c4 구현 세부(7.1.28절 — Collision `BodyCollisionDefaults`·StaticMesh `defaultCollision`·`PrimitiveComponent::UseExternalCollision`(UE처럼 자기 값으로 복사, 표에 없는 이름은 Rocks 등록 규칙), 교환 세션 rocks-43이 UE 값 채우기 맡음)와 리뷰 반영. 메시 인스턴스 hull 공유는 PH6e로 옮김.
 - 개정 25(2026-12-01): PH6c2 완료(b63bc36ce), PH6c3 구현 세부(7.1.27절 — convex 원소: 점 → Jolt hull, 크기 scale은 ScaledShape, Release는 실행 중 hull 거부, 메시 convex 점은 패키지 bulk에서 읽어 컴포넌트 할당기로 깊게 복사)와 리뷰 반영. 메시 인스턴스 hull 공유는 PH6c4로.
 - 개정 24(2026-11-29): PH6c1 완료(cd7cbb2a3), PH6c4(메시 기본 충돌 값·`useDefaultCollision`)를 나누고 PH6c2 구현 세부(7.1.26절 — 메시 단순 충돌 원소).
 - 개정 23(2026-11-28): PH6b 완료(PH6b3 1b14568c8), PH6c 하위 단계 PH6c1–PH6c3과 PH6c1 구현 세부(7.1.25절 — 메시 로드 시스템은 렌더 세션 동의로 공용 `ComponentAssetLoader`, 엔진 런타임 33장).

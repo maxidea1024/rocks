@@ -480,8 +480,13 @@ Result<CollisionProfileTable> BuildCollisionProfileTable(const CollisionSettings
     return CollisionProfileTableBuilder::Build(settings, allocator);
 }
 
-ResolvedCollision ResolveCollision(const CollisionProfileTable& table, StringView profileName,
-                                   const BodySettings& body) noexcept {
+namespace {
+
+// 이름·사용자 지정 값에서 실효 값을 계산한다(두 ResolveCollision 판의 공통 몸체).
+ResolvedCollision ResolveCollisionValues(const CollisionProfileTable& table, StringView profileName,
+                                         CollisionEnabled collisionEnabled,
+                                         CollisionChannel objectType,
+                                         Span<const ChannelResponse> customResponses) noexcept {
     ResolvedCollision resolved;
     if (!profileName.IsEmpty() && !SameName(profileName, CustomCollisionProfileName)) {
         if (const CollisionProfile* profile = table.FindProfile(profileName)) {
@@ -496,10 +501,10 @@ ResolvedCollision ResolveCollision(const CollisionProfileTable& table, StringVie
         resolved.profileMissing = true;
     }
 
-    resolved.collisionEnabled = body.collisionEnabled;
-    resolved.objectType = body.objectType;
+    resolved.collisionEnabled = collisionEnabled;
+    resolved.objectType = objectType;
     resolved.responses = table.DefaultResponses();
-    for (const ChannelResponse& response : body.customResponses.View()) {
+    for (const ChannelResponse& response : customResponses) {
         if (const Optional<CollisionChannel> channel = table.FindChannel(response.channel.View());
             channel.HasValue()) {
             (void)resolved.responses.Set(*channel, response.response);
@@ -507,6 +512,20 @@ ResolvedCollision ResolveCollision(const CollisionProfileTable& table, StringVie
     }
 
     return resolved;
+}
+
+} // namespace
+
+ResolvedCollision ResolveCollision(const CollisionProfileTable& table, StringView profileName,
+                                   const BodySettings& body) noexcept {
+    return ResolveCollisionValues(table, profileName, body.collisionEnabled, body.objectType,
+                                  body.customResponses.View());
+}
+
+ResolvedCollision ResolveCollision(const CollisionProfileTable& table,
+                                   const BodyCollisionDefaults& defaults) noexcept {
+    return ResolveCollisionValues(table, EffectiveProfileName(defaults), defaults.collisionEnabled,
+                                  defaults.objectType, defaults.customResponses.View());
 }
 
 Result<void> MakeCustomCollision(const CollisionProfileTable& table,

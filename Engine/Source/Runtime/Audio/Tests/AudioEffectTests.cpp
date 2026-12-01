@@ -475,8 +475,8 @@ TEST(Audio_DelayEffect_DelaysAndInterpolates) {
     }
 }
 
-// 공통(3.47.3절): 생성 뒤 SetParameters·Process는 할당하지 않는다. 값 검사는 InvalidArgument,
-// 리버브는 AU7g1b 전까지 Unsupported다.
+// 공통(3.47.3절): 생성 뒤 SetParameters·Process는 할당하지 않는다(리버브 포함). 값 검사는
+// InvalidArgument다.
 TEST(Audio_AudioEffect_NoAllocationAndValidation) {
     SystemAllocator system;
     CountingAllocator allocator(system);
@@ -487,8 +487,8 @@ TEST(Audio_AudioEffect_NoAllocationAndValidation) {
     PlanarBuffer key = MakeBuffer(1, MaxBlockFrames, system);
     FillRandom(key.View(MaxBlockFrames), random);
     const PlanarConstView keyView = key.View(MaxBlockFrames);
-    for (const AudioEffectKind kind :
-         {AudioEffectKind::Eq, AudioEffectKind::Dynamics, AudioEffectKind::Delay}) {
+    for (const AudioEffectKind kind : {AudioEffectKind::Eq, AudioEffectKind::Dynamics,
+                                       AudioEffectKind::Delay, AudioEffectKind::Reverb}) {
         AudioEffectParams params = MakeAudioEffectParams(kind);
         params.eq.bandCount = MaxEqBands;
         for (EqBand& band : params.eq.bands) {
@@ -503,6 +503,8 @@ TEST(Audio_AudioEffect_NoAllocationAndValidation) {
         params.dynamics.settings.thresholdDb = -12.0f;
         params.dynamics.settings.lookaheadMs = 20.0f;
         params.delay.delayMs = 50.0f;
+        params.reverb.decayTime = 3.0f;
+        params.reverb.wetLevel = 0.8f;
         effect->SetParameters(params);
         effect->Process(input.View(MaxBlockFrames), &keyView, output.View(MaxBlockFrames));
         effect->Reset();
@@ -528,9 +530,6 @@ TEST(Audio_AudioEffect_NoAllocationAndValidation) {
     CHECK(ValidateAudioEffectParams(delay).Error() == ErrorCode::InvalidArgument);
     CHECK(CreateAudioEffect(delay, Rate, 2, MaxBlockFrames, system).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(CreateAudioEffect(MakeAudioEffectParams(AudioEffectKind::Reverb), Rate, 2, MaxBlockFrames,
-                            system)
-              .Error() == ErrorCode::Unsupported);
     CHECK(CreateAudioEffect(MakeAudioEffectParams(AudioEffectKind::Eq), Rate, 0, MaxBlockFrames,
                             system)
               .Error() == ErrorCode::InvalidArgument);
