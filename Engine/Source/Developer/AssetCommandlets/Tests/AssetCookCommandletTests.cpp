@@ -616,6 +616,15 @@ TEST(AssetCookCommand_EngineContentRejects) {
                 "MissingDependency: "));
     CHECK(cook.run.Error("(related /Engine/Materials/Rock)"));
     CHECK(fails("/Engine/Materials/Rock", scene.id.View(), "BaseGameAsset", "TypeMismatch: "));
+
+    // `/Engine` 대상 임포트의 원본은 Engine 원본 루트 아래여야 한다(AssetSystem 4.7절 6 — 프로젝트
+    // 디렉터리의 원본은 InvalidSource).
+    const StringView outside[] = {"/Engine/Materials/Outside", cook.source.View(),
+                                  cook.project.View()};
+    cook.run.captured.error.Clear();
+    CHECK(cook.run.Import(outside) == 1);
+    CHECK(cook.run.Error("InvalidSource") &&
+          !scene.engine.Exists("Content/Materials/Outside.rasset"));
 }
 
 // 쿠킹 함수 오류: 쿠킹 루트의 Packages 자리가 파일이면 게시가 실패한다(실패 줄 1 — 보고서 없음).

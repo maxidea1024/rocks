@@ -816,7 +816,7 @@ TEST(AssetAliasTable_ServiceResolves) {
     config.packages.registryOptions.names = &env.names;
     config.clock = &clock;
     AssetService service(env.allocator, scene.layout, config);
-    CHECK(!service.Aliases());
+    CHECK(!service.Aliases(AssetMount::Game));
     REQUIRE(service.Initialize());
 
     // 깨진 별칭 파일: 색인에 있는 경로는 열린다, 없는 경로·새 패키지는 별칭 오류.
@@ -873,7 +873,7 @@ TEST(AssetAliasTable_ServiceResolves) {
 
     // 올바른 별칭 표(서비스는 실패한 적재를 다음 호출에 다시 읽는다).
     scene.files.Remove(AliasFile);
-    auto aliases = service.Aliases();
+    auto aliases = service.Aliases(AssetMount::Game);
     REQUIRE(aliases);
     const AssetAliasInput adds[] = {{"/Game/Old/Hero", FixedId(HeroId), At(clock.now), 90},
                                     {"/Game/Hero", FixedId(BaseId), At(clock.now), 90},

@@ -34,6 +34,7 @@
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MaterialCook/MaterialShaderBundles.h>
+#include <MaterialCook/MaterialShaderJobCounts.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
@@ -491,7 +492,7 @@ struct NuggetScene {
 class TestBundleSink final : public shader::MaterialShaderBundleSink {
 public:
     explicit TestBundleSink(Allocator& allocator) noexcept
-        : formats(allocator), sets(allocator), reports(allocator) {
+        : formats(allocator), sets(allocator), reports(allocator), warnings(allocator) {
     }
 
     Result<void> Add(const shader::MaterialShaderBundle& bundle) noexcept override {
@@ -508,12 +509,17 @@ public:
     }
 
     Result<void> Report(const CookDiagnostic& diagnostic) noexcept override {
+        if (auto pushed = warnings.TryPushBack(diagnostic.warning); !pushed) {
+            return pushed;
+        }
+
         return reports.TryPushBack(diagnostic.code);
     }
 
     Array<String> formats;
     Array<Sha256Digest> sets;
     Array<AssetDiagnosticCode> reports;
+    Array<bool> warnings;
 };
 
 // 넘긴 묶음을 그대로 모은다(가리키는 값은 실행 안 표·프로필이 쥔다).
@@ -999,7 +1005,7 @@ TEST(MaterialCook_ShaderBundlesCollect) {
 
     // 실행 안 표다(너겟 없이).
     MaterialShaderBundles source;
-    REQUIRE(source.Bind(&table, nullptr));
+    REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats)));
     {
         TestBundleSink sink(scene.env.allocator);
         REQUIRE(source.Collect(request, emptyTypes, sink));
@@ -1010,10 +1016,12 @@ TEST(MaterialCook_ShaderBundlesCollect) {
         CHECK(sink.reports.IsEmpty());
     }
 
-    CHECK(source.Bind(&table, nullptr).Error() == ErrorCode::Busy);
+    CHECK(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats))
+              .Error() == ErrorCode::Busy);
     source.Unbind();
 
-    // 너겟 Record다(표 없이).
+    // 너겟 Record다(표 없이 — 형식 사실은 job 세기에 늘 필요하다).
+    REQUIRE(source.Bind(nullptr, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats)));
     request.nuggets = nuggets.cache.Get();
     {
         TestBundleSink sink(scene.env.allocator);
@@ -1040,8 +1048,9 @@ TEST(MaterialCook_ShaderBundlesCollect) {
           shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
 
     // verify: 다시 만든 Record가 같으면 통과, 집합 id가 다르면 NuggetMismatch다.
+    source.Unbind();
     TestRebuilder rebuilder(*stored);
-    REQUIRE(source.Bind(&table, &rebuilder));
+    REQUIRE(source.Bind(&table, &rebuilder, Span<const shader::ShaderFormatFacts>(scene.formats)));
     request.verifyNuggets = true;
     {
         TestBundleSink sink(scene.env.allocator);
@@ -1258,7 +1267,7 @@ TEST(MaterialCook_ShaderBundlesRebuildFromEditorPackages) {
     request.editorPackages = &set;
     MaterialEditorShaderSetRebuilder rebuilder(processor);
     MaterialShaderBundles source;
-    REQUIRE(source.Bind(nullptr, &rebuilder));
+    REQUIRE(source.Bind(nullptr, &rebuilder, Span<const shader::ShaderFormatFacts>(scene.formats)));
     {
         TestBundleSink sink(allocator);
         REQUIRE(source.Collect(request, emptyTypes, sink));
@@ -1368,7 +1377,7 @@ TEST(MaterialCook_ShaderBundlesEdges) {
     // hook이 있으면 손상 Record를 치우고(적중 → Reject) 다시 만든다.
     MaterialShaderBundles source;
     TestRebuilder rebuilder(*stored);
-    REQUIRE(source.Bind(nullptr, &rebuilder));
+    REQUIRE(source.Bind(nullptr, &rebuilder, Span<const shader::ShaderFormatFacts>(scene.formats)));
     {
         TestBundleSink sink(allocator);
         REQUIRE(source.Collect(request, emptyTypes, sink));
@@ -1382,7 +1391,7 @@ TEST(MaterialCook_ShaderBundlesEdges) {
     source.Unbind();
     // hook이 없으면 손상 Record를 치우고 Report다.
     REQUIRE(putBroken());
-    REQUIRE(source.Bind(nullptr, nullptr));
+    REQUIRE(source.Bind(nullptr, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats)));
     {
         TestBundleSink sink(allocator);
         REQUIRE(source.Collect(request, emptyTypes, sink));
@@ -1405,7 +1414,7 @@ TEST(MaterialCook_ShaderBundlesEdges) {
         REQUIRE(list->formats.TryPushBack(Move(gone)));
     }
 
-    REQUIRE(source.Bind(&table, nullptr));
+    REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats)));
     {
         TestBundleSink sink(allocator);
         REQUIRE(source.Collect(request, emptyTypes, sink));
@@ -1479,12 +1488,15 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
     REQUIRE(registry.Freeze());
     MaterialShaderBundles source;
-    REQUIRE(source.Bind(&table, nullptr));
+    Array<MaterialShaderJobCounts> jobs(scene.env.allocator);
+    REQUIRE(
+        source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats), &jobs));
     KeepBundleSink sink(scene.env.allocator);
     REQUIRE(source.Collect(request, registry, sink));
     source.Unbind();
     REQUIRE(sink.bundles.Size() == 1);
     CHECK(sink.reports == 0);
+    REQUIRE(jobs.Size() == 1);
 
     // 3. RendererShaders 타입으로 Project 라이브러리를 컴파일한다.
     char engine[manager_test::ManagerPathBytes];
@@ -1539,6 +1551,8 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     REQUIRE(view.Open(library.View()));
     CHECK(view.Kind() == shader::ShaderLibraryKind::Project);
     CHECK(view.EntryCount() == 4);
+    // MS3e: 묶음 원천이 센 job 수가 라이브러리 단계가 컴파일한 항목 수와 같다.
+    CHECK(jobs[0].jobs == view.EntryCount());
     const uint64 bundleId = shader::MaterialShaderBundleId(sink.bundles[0].shaderSetId);
     const StringView passTypes[] = {"DepthPassVertex", "DepthPassPixel", "ForwardOpaqueVertex",
                                     "ForwardOpaquePixel"};
@@ -1552,6 +1566,144 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
 #endif
 
 #if ROCKS_WITH_EDITOR_DATA
+// MS3e(12.8절): 묶음 원천이 (형식, 셰이더 집합)마다 라이브러리 단계와 같은 열거로 job을 센다.
+// 사실이 같은 형식 둘·번역 공유 → 형식 2·집합 1·job = 형식마다 열거 수의 합, 사용 대상 StaticMesh →
+// 정점 입력 1. 상한: 경고 상한만 넘으면 MaterialShaderJobsOverLimit 경고, 오류 상한을 넘으면 오류,
+// 0이면 끔. 형식 사실이 없는 형식은 MaterialShaderSetMissing이고 세지 않는다.
+TEST(MaterialCook_ShaderBundlesCountJobs) {
+    Allocator& allocator = manager_test::TestAllocator();
+    shader::ShaderFormatSnapshot snapshot(allocator);
+    REQUIRE(shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, "D3D12_SM6", snapshot));
+    const shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot.definition);
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.UseFormat(facts, "D3D12"));
+    constexpr StringView AltFormat = "D3D12_SM6_ALT";
+    REQUIRE(shader::SetShaderFormatFactsId(scene.formats[1], AltFormat));
+    {
+        ShaderFormatList* list =
+            scene.profile.shaderFormats.Find(scene.profile.graphicsBackends[0]);
+        REQUIRE(list != nullptr);
+        String alt(scene.env.allocator);
+        REQUIRE(alt.TryAssign(AltFormat));
+        REQUIRE(list->formats.TryPushBack(Move(alt)));
+    }
+
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto name = scene.env.source->Names()->TryIntern(material::StaticMeshVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    MaterialShaderBundleTable table(scene.env.allocator);
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out, nullptr, false, &table));
+    const MaterialShaderBundleRecord* stored =
+        table.Find(asset_test::FixedId(MaterialIdValue), Sha256::Hash(Span<const uint8>()));
+    REQUIRE(stored != nullptr);
+    REQUIRE(stored->sets.Size() == 1);
+
+    shader::ShaderTypeRegistry registry(allocator);
+    REQUIRE(registry.Register(render::RendererShaderTypes()));
+    REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+    REQUIRE(registry.Freeze());
+    // 라이브러리 단계와 같은 열거로 센 형식 하나의 기대 조합 수다.
+    Array<shader::ShaderVertexInputType> inputs(scene.env.allocator);
+    for (const shader::ShaderVertexInputType& input : registry.VertexInputTypes()) {
+        if (input.id == render::StaticMeshVertexInputName.hash) {
+            REQUIRE(inputs.TryPushBack(input));
+        }
+    }
+
+    Array<shader::ShaderLibraryCombination> plans(scene.env.allocator);
+    REQUIRE(shader::EnumerateMaterialShaderCombinations(
+        registry.Types(), inputs.View(), facts, stored->sets[0].traits.View(),
+        shader::MaterialShaderBundleId(stored->sets[0].shaderSetId), false, plans));
+    REQUIRE(!plans.IsEmpty());
+
+    CookedManifestEntry entry(scene.env.allocator);
+    entry.asset = asset_test::FixedId(MaterialIdValue);
+    entry.type = GeneratedType<Material>::Id();
+    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    const CookedManifestEntry* packages[] = {&entry};
+    CookArtifactRequest request;
+    request.allocator = &scene.env.allocator;
+    request.profile = &scene.profile;
+    request.packages = Span<const CookedManifestEntry* const>(packages);
+    Array<MaterialShaderJobCounts> jobs(scene.env.allocator);
+    const auto collect = [&](Span<const shader::ShaderFormatFacts> formats,
+                             TestBundleSink& sink) noexcept {
+        MaterialShaderBundles source;
+        if (!source.Bind(&table, nullptr, formats, &jobs)) {
+            return false;
+        }
+
+        const bool collected = static_cast<bool>(source.Collect(request, registry, sink));
+        source.Unbind();
+        return collected;
+    };
+
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(collect(Span<const shader::ShaderFormatFacts>(scene.formats), sink));
+        CHECK(sink.reports.IsEmpty());
+        CHECK(sink.formats.Size() == TestFormats);
+        REQUIRE(jobs.Size() == 1);
+        CHECK(jobs[0].asset == entry.asset);
+        CHECK(jobs[0].formats == TestFormats);
+        CHECK(jobs[0].qualities == 1);
+        CHECK(jobs[0].shaderSets == 1);
+        CHECK(jobs[0].vertexInputs == 1);
+        CHECK(jobs[0].shaderTypes > 0);
+        CHECK(jobs[0].permutations >= jobs[0].shaderTypes);
+        CHECK(jobs[0].jobs == TestFormats * plans.Size());
+    }
+
+    const uint64 counted = jobs[0].jobs;
+    // 경고 상한만 넘음 → 경고, 오류 상한도 넘음 → 오류 하나(경고는 겹쳐 내지 않는다).
+    scene.profile.materialShaderJobWarning = static_cast<uint32>(counted - 1);
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(collect(Span<const shader::ShaderFormatFacts>(scene.formats), sink));
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderJobsOverLimit);
+        CHECK(sink.warnings[0]);
+    }
+
+    scene.profile.materialShaderJobError = static_cast<uint32>(counted - 1);
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(collect(Span<const shader::ShaderFormatFacts>(scene.formats), sink));
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderJobsOverLimit);
+        CHECK(!sink.warnings[0]);
+        // 오류 상한을 넘은 머티리얼의 묶음은 넘기지 않는다(컴파일하지 않는다).
+        CHECK(sink.formats.IsEmpty());
+    }
+
+    // 상한과 같으면 넘지 않는다.
+    scene.profile.materialShaderJobWarning = static_cast<uint32>(counted);
+    scene.profile.materialShaderJobError = static_cast<uint32>(counted);
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(collect(Span<const shader::ShaderFormatFacts>(scene.formats), sink));
+        CHECK(sink.reports.IsEmpty());
+    }
+
+    // 둘째 형식의 사실이 없으면 그 형식은 Missing이고 세지 않는다.
+    scene.profile.materialShaderJobWarning = 0;
+    scene.profile.materialShaderJobError = 0;
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(collect(Span<const shader::ShaderFormatFacts>(scene.formats, 1), sink));
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
+        CHECK(sink.formats.Size() == 1);
+        REQUIRE(jobs.Size() == 1);
+        CHECK(jobs[0].formats == 1);
+        CHECK(jobs[0].jobs == plans.Size());
+    }
+}
+
 ROCKS_SHADER_TYPE_NAME(NeverMaterialName, "MaterialCookNeverMaterial");
 
 // 늘 거르는 머티리얼 타입이다(엔진 기본 머티리얼 완결 검사의 음성 — 이 타입 조합이 없다).
@@ -1609,12 +1761,17 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
         REQUIRE(registry.Freeze());
         MaterialShaderBundles source;
-        REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(formats)));
+        Array<MaterialShaderJobCounts> jobs(scene.env.allocator);
+        REQUIRE(
+            source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(formats), &jobs));
         KeepBundleSink sink(scene.env.allocator);
         REQUIRE(source.Collect(request, registry, sink));
         source.Unbind();
         CHECK(sink.reports == 0);
         REQUIRE(sink.bundles.Size() == 1);
+        // MS3e: 기본 머티리얼의 job은 사용 대상이 비어도 등록부 정점 입력 전부로 센다.
+        REQUIRE(jobs.Size() == 1);
+        CHECK(jobs[0].vertexInputs == registry.VertexInputTypes().Size());
         REQUIRE(sink.inputs.Size() == 1);
         CHECK(sink.inputs[0] == render::StaticMeshVertexInputName.hash);
     }
@@ -1637,12 +1794,16 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialDefaultIncomplete);
     }
 
-    // 형식 사실이 없으면 검사할 수 없다 — MaterialShaderSetMissing.
+    // 형식 사실이 없으면 검사할 수 없다 — MaterialShaderSetMissing. 빈 사실로 걸 수는 없다.
     {
         shader::ShaderTypeRegistry registry(allocator);
         REQUIRE(registry.Freeze());
         MaterialShaderBundles source;
-        REQUIRE(source.Bind(&table, nullptr));
+        CHECK(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>()).Error() ==
+              ErrorCode::InvalidArgument);
+        const shader::ShaderFormatFacts other[] = {
+            Facts("TEST_OTHER", shader::ShaderPlatformClassPc)};
+        REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(other)));
         TestBundleSink sink(scene.env.allocator);
         REQUIRE(source.Collect(request, registry, sink));
         source.Unbind();

@@ -590,6 +590,12 @@ internal static partial class SparksBinding
                         json.WriteString("access", "readWrite");
                     }
 
+                    // `X.Changed`를 받을 수 있는 필드다(SL 10.2 — Docs/Design/ChangeNotification.ko.md CN-D22, CN4). 기본 false라 생략한다.
+                    if (field.Spec.Notify)
+                    {
+                        json.WriteBoolean("changed", true);
+                    }
+
                     json.WriteEndObject();
                 }
 

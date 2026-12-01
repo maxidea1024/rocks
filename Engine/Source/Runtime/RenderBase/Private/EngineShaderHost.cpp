@@ -210,10 +210,11 @@ StringView EngineShaderFormat(graphics::Backend backend) noexcept {
 }
 
 EngineRenderResources::EngineRenderResources(Allocator& allocator) noexcept
-    : allocator_(allocator), slot_(allocator) {
+    : allocator_(allocator), slot_(allocator), projectSlot_(allocator) {
 }
 
 EngineRenderResources::~EngineRenderResources() noexcept {
+    projectSlot_.Abandon();
     slot_.Abandon();
 }
 
@@ -234,6 +235,7 @@ Result<void> EngineRenderResources::Open(graphics::Device& device,
 
     // 앞서 Retire한 집합 가운데 lease가 풀린 것은 여기서 부순다.
     (void)slot_.CollectRetired();
+    (void)projectSlot_.CollectRetired();
     problem_[0] = '\0';
     format_[0] = '\0';
     cooked_ = false;
@@ -305,7 +307,56 @@ Result<void> EngineRenderResources::Open(graphics::Device& device,
         return Fail(error, format, "engine shader set", StringView(detail));
     }
 
+    // Project 라이브러리(머티리얼 셰이더 묶음 — Renderer 23.3절 RS0b1): 쿠킹으로 열었을 때만,
+    // 없으면 집합 없음.
+    if (opened) {
+        Array<uint8> projectBytes(allocator_);
+        auto read = host.CookedLibraries()->ReadLibrary(format, shader::ShaderLibraryKind::Project,
+                                                        projectBytes);
+        if (!read && read.Error() != ErrorCode::NotFound) {
+            set.Retire();
+            return Fail(read.Error(), format, "project shader library",
+                        host.CookedLibraries()->Problem());
+        }
+
+        if (!read) {
+            Log::Warning(LogEngineShaderHost,
+                         "The cooked content has no Project shader library for {Format}; every "
+                         "material falls back to the engine default material",
+                         format);
+        } else {
+            ShaderSetDesc projectDesc = desc;
+            projectDesc.library = shader::ShaderLibraryKind::Project;
+            auto project = UniquePtr<ShaderSet>::TryMake(allocator_, projectDesc);
+            if (!project) {
+                set.Retire();
+                return Fail(project.Error(), format, "project shader set", "out of memory");
+            }
+
+            (void)project.Value()->OpenCooked(Move(projectBytes));
+            if (project.Value()->WaitUntilSettled() != ShaderSetState::Ready) {
+                char detail[384];
+                const StringView problemDetail = project.Value()->ProblemDetail();
+                snprintf(detail, sizeof(detail), "%s (%.*s)",
+                         ShaderSetProblemName(project.Value()->Problem()),
+                         static_cast<int>(problemDetail.ByteCount()), problemDetail.Data());
+                project.Value()->Retire();
+                set.Retire();
+                return Fail(ErrorCode::DependencyFailed, format, "project shader set",
+                            StringView(detail));
+            }
+
+            if (auto installed = projectSlot_.Install(Move(project.Value())); !installed) {
+                set.Retire();
+                return Fail(installed.Error(), format, "project shader set",
+                            "the project shader set slot is busy");
+            }
+        }
+    }
+
     if (auto built = builtins_.Create(device, set); !built) {
+        (void)projectSlot_.Shutdown(nullptr);
+
         set.Retire();
         return Fail(built.Error(), format, "builtin resources",
                     StringView(builtins_.LastFailure()));
@@ -313,6 +364,7 @@ Result<void> EngineRenderResources::Open(graphics::Device& device,
 
     if (auto installed = slot_.Install(Move(owned)); !installed) {
         builtins_.Retire(device);
+        (void)projectSlot_.Shutdown(nullptr);
         set.Retire();
         return Fail(installed.Error(), format, "engine shader set", "the shader set slot is busy");
     }
@@ -396,6 +448,8 @@ void EngineRenderResources::Retire(graphics::Device& device) noexcept {
     }
 
     builtins_.Retire(device);
+    // Project 집합도 같은 규칙이다(lease가 남으면 다음 Open·파괴자에 맡긴다).
+    (void)projectSlot_.Shutdown(nullptr);
     ready_ = false;
     host_ = nullptr;
     device_ = nullptr;

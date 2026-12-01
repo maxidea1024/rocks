@@ -101,6 +101,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TargetProfile::materialShaderJobError",
+      "id": "e579775dde9d43ccafd01d086724495e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::materialShaderJobWarning",
+      "id": "4fd9e5cb30fe4333966d0742d2d21e3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::shaderFormats",
       "id": "4cc75ee1df054a4ba34a9ce734282f2c",
       "aliases": [],

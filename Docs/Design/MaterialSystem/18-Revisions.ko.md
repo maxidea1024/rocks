@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 54(초안) | 2026-12-01 | MS3e(12.8절·8.5절): 묶음 원천이 (형식, 셰이더 집합)마다 조합을 세어 머티리얼별 축 수·job 수(`MaterialShaderJobCounts`·`Jobs()`), 영어 Log 보고, TargetProfile 경고·오류 상한과 `MaterialShaderJobsOverLimit`(MAS13), 형식 사실 없으면 Missing. 이전 쿠킹 대비 증감은 보고서 stat 비교로. 공통 노드 이름 정정: Composite → `Graph.Collapsed`(NodeGraph 상수 — 전에 `Graph.CollapsedGraph`로 잘못 적었다), PinBase → `Graph.Input`(PinDirection Output이면 `Graph.Output`) |
+| 53(초안) | 2026-12-01 | 19.2.2절 (c) UE 클래스 → 노드 실행 표(UnrealExchange UXR12): `FindMaterialNodeForUnrealClass`·`MaterialUnrealClassEntries`·`MaterialUnrealClassStatus`. 목록 파일·19.6.30절 표의 PinBase node 값 정정(`Graph.Collapsed` — 경계 핀은 하위 그래프가 유도, 교환 8.7절 5번과 같다) |
 | 52(초안) | 2026-12-01 | MS3d5(12.8절): 진단 재생·형식마다 갈리는 번역(artifact 둘·대상 사이 중복 제거)·함수 안 파라미터 적중·에디터 패키지 집합 다시 만들기 통합·묶음 원천 경계 시험, 묶음 원천의 손상 Record Reject와 읽기 실패 Warning, 넘긴 시험의 근거 |
 | 51(초안) | 2026-12-01 | MS3d4b(12.8절): 다시 만들기 hook 구현 `MaterialEditorShaderSetRebuilder`·처리기 `BuildBundles`, AssetCooker MAS12(`CookArtifactRequest::editorPackages`, 공개 `EditorDependencyOpener`) |
 | 50(초안) | 2026-11-30 | MS3d3 리뷰 반영 구현(12.8절): 파라미터 표 문서별 훑기·키 순 삽입·`CompareParameterKeyParts`, `ValidateMaterialParameterTable`, `WriteMaterialTranslationTarget` 공개(설정 키), `HasStaticPermutationOverrides`, 미적중 해석본, artifact 정규 byte 비교, verify Put Conflict = NuggetMismatch, cookKey 0 거부, CookRun setting 포화 |

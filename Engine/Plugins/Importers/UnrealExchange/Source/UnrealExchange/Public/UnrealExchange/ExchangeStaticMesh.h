@@ -69,8 +69,9 @@ public:
     // 오류(failure.code·detail): 호출 계약(asset·registry 없음, 정적 메시가 아님, blobs 수)
     // InvalidSource / InvalidArgument, 덤프 형식(SourceModels 수와 data.lods 수가 다름 — detail =
     // 0, 원본이 있다는 LOD의 기록·preparedBuild 없음, 값 종류, 섹션 키 중복, 공유 소켓, 충돌 형상
-    // 형식·CollisionEnabled·CollisionTraceFlag 이름) CorruptBundle / CorruptData(LOD 문제는 detail
-    // = LOD, 충돌 형상은 그 종류 배열의 번호(BodySetup 자체는 0), 그 밖은 표 행 번호), 기록 적재
+    // 형식·CollisionEnabled·CollisionTraceFlag 이름, DefaultInstance의 값 종류·enum 이름)
+    // CorruptBundle / CorruptData(LOD 문제는 detail = LOD, 충돌 형상은 그 종류 배열의
+    // 번호(BodySetup 자체는 0), DefaultInstance 응답은 그 번호, 그 밖은 표 행 번호), 기록 적재
     // 실패는 LoadExchangeMeshSource의 코드(detail = LOD), 설정 번역의 값 종류 위반과 ImportJson
     // 진단 거부 InvalidSource / CorruptData(detail = LOD 또는 행), 행 표 결함·진단 없는 ImportJson
     // 실패· 타입 표·이름 pool·writer·할당 오류는 그 오류(코드 None). 실패하면 결과를 버린다.
@@ -108,6 +109,8 @@ private:
     Array<StaticMeshImportSocket> sockets_;
     SimpleCollision collision_;
     Array<ConvexGeometry> convexes_;
+    // 메시 기본 충돌 값이다(BodySetup DefaultInstance — 없으면 기본값).
+    BodyCollisionDefaults defaultCollision_;
     Array<ExchangeSettingWarning> warnings_;
     StaticMeshImportSpec spec_;
 };

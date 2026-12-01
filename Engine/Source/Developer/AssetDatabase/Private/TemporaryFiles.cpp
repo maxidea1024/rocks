@@ -16,6 +16,11 @@ using asset_database_detail::EditorTempStem;
 constexpr StringView ContentPrefix = "Content";
 constexpr StringView IntermediatePrefix = "Intermediate";
 constexpr StringView ConfigPrefix = "Config";
+// 엔진 루트 실패 이름의 접두다(4.7절 5 — `/Game` 이름과 겹치지 않게).
+constexpr StringView EngineContentPrefix = "Engine/Content";
+constexpr StringView EngineConfigPrefix = "Engine/Config";
+// 엔진 잠금을 잡지 못한 정리 건너뛰기의 실패 이름이다.
+constexpr StringView EngineLockFailureName = "Engine/Intermediate/AssetDatabase.lock";
 
 // 열거한 항목 하나다(유효한 UTF-8 이름만 — 임시 파일 이름은 ASCII다).
 struct TemporaryChild {
@@ -193,8 +198,6 @@ Result<void> DeleteTemporaryOrphans(platform::FileSystem& files, const ProjectLa
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 엔진 Content는 다른 프로젝트 편집기가 함께 쓰므로 여기서 정리하지 않는다(4.7절 5 — 엔진 쓰기
-    // 잠금을 얻었을 때만, EC1b).
     if (layout.HasMount(AssetMount::Game)) {
         if (auto content = DeleteTemporaryUnder(files, layout.ContentDirectory(AssetMount::Game),
                                                 ContentPrefix, true, &EditorIsOrphanTempName,
@@ -210,7 +213,59 @@ Result<void> DeleteTemporaryOrphans(platform::FileSystem& files, const ProjectLa
         return swept;
     }
 
-    return DeleteTemporaryUnder(files, layout.ConfigDirectory(), ConfigPrefix, false,
+    if (auto swept = DeleteTemporaryUnder(files, layout.ConfigDirectory(), ConfigPrefix, false,
+                                          &IsAliasTemporaryName, removed, failures);
+        !swept) {
+        return swept;
+    }
+
+    // 엔진 루트는 다른 프로젝트 편집기가 함께 쓰므로 엔진 쓰기 잠금을 기다리지 않고 잡았을 때만
+    // 정리한다(4.7절 5 "EC1b 구현 세부" 2 — 못 잡으면 쓰는 중일 수 있는 임시 파일을 남긴다). 엔진
+    // 전용 배치는 lock이 엔진 잠금이고 Config가 엔진 Config다(위에서 정리했다).
+    if (!layout.HasMount(AssetMount::Engine)) {
+        return Result<void>::Success();
+    }
+
+    const bool engineOnly = layout.Root() == layout.EngineDirectory();
+    AssetDatabaseLock engineLock;
+    if (!engineOnly) {
+        if (auto held = engineLock.AcquireEngine(layout, 0); !held) {
+            if (held.Error() == ErrorCode::Busy) {
+                return Result<void>::Success();
+            }
+
+            // 읽기 전용 엔진 등 — 엔진 정리만 건너뛰고 원인을 실패 항목으로 남긴다.
+            TemporaryFileFailure skipped(failures.GetAllocator());
+            skipped.error = held.Error();
+            if (auto named = skipped.path.TryAssign(EngineLockFailureName); !named) {
+                return named;
+            }
+
+            return failures.TryPushBack(rocks::Move(skipped));
+        }
+    }
+
+    if (auto content = DeleteTemporaryUnder(files, layout.ContentDirectory(AssetMount::Engine),
+                                            EngineContentPrefix, true, &EditorIsOrphanTempName,
+                                            removed, failures);
+        !content) {
+        return content;
+    }
+
+    if (engineOnly) {
+        return Result<void>::Success();
+    }
+
+    String engineConfig(failures.GetAllocator());
+    const StringView pieces[] = {layout.EngineDirectory(), "/",
+                                 asset_database_detail::EngineConfigName};
+    for (StringView piece : pieces) {
+        if (auto appended = engineConfig.TryAppend(piece); !appended) {
+            return appended;
+        }
+    }
+
+    return DeleteTemporaryUnder(files, engineConfig.View(), EngineConfigPrefix, false,
                                 &IsAliasTemporaryName, removed, failures);
 }
 

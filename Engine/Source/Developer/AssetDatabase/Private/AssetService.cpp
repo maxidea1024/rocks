@@ -8,6 +8,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
@@ -21,6 +22,8 @@
 namespace rocks {
 
 namespace {
+
+inline constexpr LogCategory LogAssetEdit{"Asset.Edit"};
 
 using asset_database_detail::AfterComponents;
 using asset_database_detail::IsSameOrUnder;
@@ -203,7 +206,8 @@ AssetService::AssetService(Allocator& allocator, const ProjectLayout& layout,
       set_(allocator, MakeSetConfig(config, layout, index_)), read_(config.packages.read),
       types_(config.packages.types), files_(config.packages.files),
       cacheFiles_(config.cacheFiles != nullptr ? config.cacheFiles : config.packages.files),
-      useCache_(config.useCache), aliases_(allocator, layout), aliasLookup_(*this),
+      useCache_(config.useCache), aliases_(allocator, layout),
+      engineAliases_(allocator, layout, MaxAssetAliases, AssetMount::Engine), aliasLookup_(*this),
       clock_(config.clock), aliasDays_(config.aliasDays), aliasSearch_(config.aliasSearch),
       importers_(config.importers) {
     read_.expectedKind = PackageKind::Editor;
@@ -284,6 +288,12 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
     const AssetMount mount = from.Value().GetMount();
     if (to.Value().GetMount() != mount || !layout_->HasMount(mount)) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    // `/Engine` 이동은 엔진 쓰기 잠금 아래에서 한다(4.7절 5 "EC1b 구현 세부" 1).
+    EditorEngineWrite engineWrite(set_);
+    if (auto begun = engineWrite.Begin(mount); !begun) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, begun.Error());
     }
 
     const StringView content = layout_->ContentDirectory(mount);
@@ -480,7 +490,7 @@ Result<void> AssetService::Move(const AssetDatabaseLock& lock, StringView source
 
     // 별칭: 옮긴 패키지마다 옛 경로 → id(대소문자만이면 없음), 새 경로의 별칭이 같은 에셋이면
     // 지우고(되돌아오기 — UE TryMoveRedirector), 다른 에셋이면 점유.
-    auto aliases = Aliases(failure);
+    auto aliases = Aliases(mount, failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -760,6 +770,19 @@ Result<void> AssetService::Delete(const AssetDatabaseLock& lock, StringView targ
     }
 
     const AssetId id = entry != nullptr ? entry->id : unsaved->id;
+    const AssetMount mount = entry != nullptr ? entry->mount : unsaved->mount;
+    // `/Engine` 패키지는 다른 프로젝트의 참조자를 볼 수 없으므로 늘 force가 있어야 한다(4.7절 5 —
+    // related null).
+    if (mount == AssetMount::Engine && !force) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::ReferencedBy,
+                               ErrorCode::InvalidArgument, id);
+    }
+
+    EditorEngineWrite engineWrite(set_);
+    if (auto begun = engineWrite.Begin(mount); !begun) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, begun.Error(), id);
+    }
+
     result.id = id;
     if (auto assigned = result.path.TryAssign(entry != nullptr ? entry->path.View()
                                                                : unsaved->logicalPath.View());
@@ -809,7 +832,7 @@ Result<void> AssetService::Delete(const AssetDatabaseLock& lock, StringView targ
     }
 
     // 대상을 가리키는 별칭(갈 곳이 없어진다 — 지운다).
-    auto aliases = Aliases(failure);
+    auto aliases = Aliases(mount, failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -1015,6 +1038,11 @@ Result<void> AssetService::FixDuplicateId(const AssetDatabaseLock& lock, StringV
                                parsed.Error());
     }
 
+    // 엔진 패키지의 ID는 바꾸지 않는다(다른 프로젝트·엔진 코드 상수가 그 ID로 가리킨다 — 4.7절 5).
+    if (parsed.Value().GetMount() == AssetMount::Engine) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
     auto entry = index_.FindByPath(parsed.Value());
     if (!entry) {
         return FailAsset<void>(failure,
@@ -1090,8 +1118,8 @@ Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock, StringView s
                                to.Error());
     }
 
-    // 별칭 점유(어느 에셋의 별칭이든 — 사본은 새 에셋이다).
-    auto aliases = Aliases(failure);
+    // 별칭 점유(어느 에셋의 별칭이든 — 사본은 새 에셋이다, 대상 마운트의 표).
+    auto aliases = Aliases(to.Value().GetMount(), failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -1126,19 +1154,28 @@ Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock, StringView s
     return Result<void>::Success();
 }
 
-Result<AssetAliasTable*> AssetService::Aliases(AssetDiagnostic* failure) noexcept {
+Result<AssetAliasTable*> AssetService::Aliases(AssetMount mount,
+                                               AssetDiagnostic* failure) noexcept {
     if (!initialized_) {
         return FailAsset<AssetAliasTable*>(failure, AssetDiagnosticCode::None,
                                            ErrorCode::InvalidArgument);
     }
 
-    if (!aliases_.IsLoaded()) {
-        if (auto loaded = aliases_.Load(*files_, failure); !loaded) {
+    // 엔진 표는 여러 프로젝트가 함께 쓰므로 파일이 바뀌었으면 다시 읽는다(4.7절 5). 쓰기는 엔진
+    // 쓰기 구간의 잠금으로 확인한다.
+    AssetAliasTable& table = mount == AssetMount::Engine ? engineAliases_ : aliases_;
+    if (mount == AssetMount::Engine) {
+        engineAliases_.SetEngineLock(&set_.EngineWriteLock());
+        if (auto refreshed = table.Refresh(*files_, failure); !refreshed) {
+            return Result<AssetAliasTable*>::Failure(refreshed.Error());
+        }
+    } else if (!table.IsLoaded()) {
+        if (auto loaded = table.Load(*files_, failure); !loaded) {
             return Result<AssetAliasTable*>::Failure(loaded.Error());
         }
     }
 
-    return Result<AssetAliasTable*>::Success(&aliases_);
+    return Result<AssetAliasTable*>::Success(&table);
 }
 
 Result<AssetId> AssetService::AliasLookup::ResolveAlias(const LogicalPath& path,
@@ -1150,7 +1187,7 @@ Result<AssetId> AssetService::ResolveAliasPath(const LogicalPath& path,
                                                Array<EditorWarning>* warnings,
                                                AssetDiagnostic* failure) noexcept {
     AssetDiagnostic unreadable;
-    auto aliases = Aliases(&unreadable);
+    auto aliases = Aliases(path.GetMount(), &unreadable);
     if (!aliases) {
         if (failure != nullptr) {
             *failure = unreadable;
@@ -1198,11 +1235,6 @@ Result<AssetId> AssetService::ResolveAliasPath(const LogicalPath& path,
 Result<void> AssetService::AliasRemove(const AssetDatabaseLock& lock, StringView path,
                                        bool& notDurable, AssetDiagnostic* failure) noexcept {
     notDurable = false;
-    auto aliases = Aliases(failure);
-    if (!aliases) {
-        return Result<void>::Failure(aliases.Error());
-    }
-
     auto parsed = ParseLogicalPath(*allocator_, path);
     if (!parsed) {
         return FailAsset<void>(failure,
@@ -1210,6 +1242,16 @@ Result<void> AssetService::AliasRemove(const AssetDatabaseLock& lock, StringView
                                    ? AssetDiagnosticCode::InvalidPath
                                    : AssetDiagnosticCode::None,
                                parsed.Error());
+    }
+
+    EditorEngineWrite engineWrite(set_);
+    if (auto begun = engineWrite.Begin(parsed.Value().GetMount()); !begun) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, begun.Error());
+    }
+
+    auto aliases = Aliases(parsed.Value().GetMount(), failure);
+    if (!aliases) {
+        return Result<void>::Failure(aliases.Error());
     }
 
     if (aliases.Value()->Find(parsed.Value().Key()) == AssetAliasNone) {
@@ -1221,8 +1263,13 @@ Result<void> AssetService::AliasRemove(const AssetDatabaseLock& lock, StringView
 }
 
 Result<void> AssetService::AliasPrune(const AssetDatabaseLock& lock, AssetAliasPruneReport& report,
-                                      AssetDiagnostic* failure) noexcept {
-    auto aliases = Aliases(failure);
+                                      AssetDiagnostic* failure, AssetMount mount) noexcept {
+    EditorEngineWrite engineWrite(set_);
+    if (auto begun = engineWrite.Begin(mount); !begun) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, begun.Error());
+    }
+
+    auto aliases = Aliases(mount, failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -1357,7 +1404,7 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
     }
 
     // 별칭이 있는 경로는 점유된 것이다(7.1절 12·17 — 별칭을 지운 뒤 쓴다).
-    auto aliases = Aliases(failure);
+    auto aliases = Aliases(parsed.Value().GetMount(), failure);
     if (!aliases) {
         return Result<AssetId>::Failure(aliases.Error());
     }
@@ -1467,6 +1514,54 @@ struct AssetSetRun {
     Result<void> result = Result<void>::Success();
     bool changed = false;
 };
+
+// 텍스트 대입 하나의 편집 종류다(Docs/Design/ChangeNotification.ko.md CN-D29): Erase는
+// ElementRemoved, key 단계로 끝나는 Set 대입(Map 항목·Set 원소 자리)은 명령 시작 때 그 key가
+// 없었으면 ElementAdded(UE ArrayAdd 계열 — 새 항목·원소 넣기), 그 밖은 Committed다. key 유무는 경로
+// 텍스트를 다시 풀어(ResolveTextPath — 사전 준비가 검증한 대입이다) PathContains로 본다.
+// 풀이·판정이 실패하면 원인 로그를 남기고 Committed다(종류는 관찰자 표시용 분류다 — 쓰기와 결과는
+// 바뀌지 않는다).
+EditChangeKind AssignmentEditKind(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle asset, const TypeLease& lease,
+                                  const TextCodecOptions& options, Allocator& allocator,
+                                  const TextAssignment& text) noexcept {
+    if (text.kind == reflection_text::AssignmentKind::Erase) {
+        return EditChangeKind::ElementRemoved;
+    }
+
+    if (text.kind != reflection_text::AssignmentKind::Set || text.path.ByteCount() == 0 ||
+        text.path.Data()[text.path.ByteCount() - 1] != ']') {
+        return EditChangeKind::Committed;
+    }
+
+    TextDiagnostics diagnostics(allocator);
+    reflection_text::TextCodecContext context(registry.Types(), options, diagnostics, allocator);
+    reflection_text::TextPath resolved;
+    auto parsed = reflection_text::ResolveTextPath(
+        context, lease, text.path, reflection_text::TextSource::Assignment(text.sourceIndex),
+        resolved);
+    if (!parsed || !parsed.Value()) {
+        // 사전 준비가 검증한 대입이 풀리지 않는다 — 준비와 어긋났다(분류만 Committed로 둔다).
+        Log::Warning(LogAssetEdit,
+                     "asset-set could not resolve a validated path for its edit kind: {Path}",
+                     text.path);
+        return EditChangeKind::Committed;
+    }
+
+    if (resolved.path.count == 0 ||
+        resolved.path.steps[resolved.path.count - 1].selector != PathSelector::Key) {
+        return EditChangeKind::Committed;
+    }
+
+    auto present = PathContains(registry, access, asset, resolved.path.View());
+    if (!present) {
+        Log::Warning(LogAssetEdit, "asset-set could not check the key of {Path}: {Error}",
+                     text.path, StringView(ErrorCodeName(present.Error())));
+        return EditChangeKind::Committed;
+    }
+
+    return present.Value() ? EditChangeKind::Committed : EditChangeKind::ElementAdded;
+}
 
 // 실패를 보관하고 쓰기 결과로 바꾼다(바뀐 뒤면 Partial).
 EditWrite FailSetRun(AssetSetRun& run, Result<void> failed) noexcept {
@@ -1677,9 +1772,9 @@ Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
                                        ErrorCode::InvalidArgument);
             }
 
-            const EditChangeKind kind = text.kind == reflection_text::AssignmentKind::Erase
-                                            ? EditChangeKind::ElementRemoved
-                                            : EditChangeKind::Committed;
+            const EditChangeKind kind =
+                AssignmentEditKind(set_.Registry(), set_.Access(), asset.Value(), lease.Value(),
+                                   options, *allocator_, text);
             (void)items.TryPushBack(EditItem{path.View(), kind});
         }
     }

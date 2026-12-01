@@ -119,7 +119,7 @@ Result<ObjectHandle> CreateUnsaved(AssetEnv& env, EditorPackageSet& set, StringV
 
 // 별칭 둘(Leaf ← /Game/Old/Leaf, Base ← /Game/Old/Base)을 쓴다.
 bool WriteAliases(DeleteScene& scene, AssetService& service) noexcept {
-    auto aliases = service.Aliases();
+    auto aliases = service.Aliases(AssetMount::Game);
     auto created = DateTime::TryFromTicks(scene.clock.now);
     if (!aliases || !created) {
         return false;
@@ -533,7 +533,7 @@ TEST(AssetDelete_DeletesPackages) {
           warnings[0].diagnostic.asset == FixedId(LeafId));
     CHECK(!scene.files.Has("Content/Leaf.rasset") && Matches(env, scene, service.Index()));
     {
-        auto aliases = service.Aliases();
+        auto aliases = service.Aliases(AssetMount::Game);
         REQUIRE(aliases);
         CHECK(aliases.Value()->Count() == 1 && aliases.Value()->At(0).asset == FixedId(BaseId));
     }
@@ -849,7 +849,7 @@ TEST(AssetDelete_RejectsAndRestores) {
         CHECK(scene.files.Has("Content/Leaf.rasset") && scene.AliasText() != aliasText.View());
         // 별칭 파일을 되돌리고 서비스 표를 다시 읽힌다(외부 변경 판정 — 다음 쓰기 전에 읽는다).
         REQUIRE(scene.Put(AliasFile, BytesOf(aliasText.View())));
-        auto aliases = service.Aliases();
+        auto aliases = service.Aliases(AssetMount::Game);
         REQUIRE(aliases && aliases.Value()->Load(scene.files));
     }
 

@@ -39,6 +39,15 @@ public:
 
     void Reset() noexcept override;
 
+    uint32 Channels() const noexcept override {
+        return channels_;
+    }
+
+    // scratch 크기(생성 때 maxFrames)다.
+    uint32 MaxFrames() const noexcept override {
+        return maxFrames_;
+    }
+
     // 효과 하나가 쓰는 float 수다(지연선 + scratch 넷).
     static usize FloatsFor(uint32 sampleRate, uint32 maxFrames) noexcept;
 

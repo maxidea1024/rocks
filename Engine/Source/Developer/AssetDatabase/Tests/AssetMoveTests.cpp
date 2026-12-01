@@ -140,12 +140,12 @@ bool Matches(AssetEnv& env, MoveScene& scene, const AssetIndex& index) noexcept 
 }
 
 usize AliasCount(AssetService& service) noexcept {
-    auto aliases = service.Aliases();
+    auto aliases = service.Aliases(AssetMount::Game);
     return aliases ? aliases.Value()->Count() : 0;
 }
 
 AssetId AliasTarget(AssetEnv& env, AssetService& service, StringView path) noexcept {
-    auto aliases = service.Aliases();
+    auto aliases = service.Aliases(AssetMount::Game);
     auto parsed = ParseLogicalPath(env.allocator, path);
     if (!aliases || !parsed) {
         return AssetId{};
@@ -461,7 +461,7 @@ TEST(AssetMove_RejectsAndRestores) {
     REQUIRE(service.Initialize());
     // 다른 에셋의 별칭(/Game/Aliased → Villain).
     {
-        auto aliases = service.Aliases();
+        auto aliases = service.Aliases(AssetMount::Game);
         auto created = DateTime::TryFromTicks(scene.clock.now);
         REQUIRE(aliases && created);
         const AssetAliasInput add[] = {{"/Game/Aliased", FixedId(VillainId), created.Value(), 1}};

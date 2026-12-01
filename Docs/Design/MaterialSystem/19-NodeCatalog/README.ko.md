@@ -82,6 +82,7 @@
     - 문서 표의 (UE 클래스, 노드, 상태, 단계, 공급·선행) 열이 목록 파일과 같다.
     - 코드의 TODO 표기(주석 첫머리의 TODO, 괄호·쌍점이 붙은 `TODO(`·`TODO (`·`TODO:`)가 `TODO(MPQ-<이름>)` 형식이고, 이름이 19.4.1절 표에 있다. 문장 가운데의 낱말 TODO("상태가 TODO 노드")는 산문이라 보지 않는다.
     - 19.4.1절의 MPQ ID마다 코드 표기나 노드가 하나 이상 있다.
+  - (c) 실행 표(UnrealExchange 요구 UXR12, 개정 53): MaterialSchema `MaterialUnrealClassEntries()`(목록 파일의 (unrealClass, node, status)를 unrealClass byte 순으로 옮긴 정적 표 — `Private/MaterialUnrealClassTable.cpp`)와 `FindMaterialNodeForUnrealClass(unrealClass)`(목록 키 그대로 — 대소문자 구분·U 접두 필요, 없으면 null). 상태 `MaterialUnrealClassStatus`는 목록 status 이름과 같다(Implemented·PrerequisiteMissing·Plugin·CommonGraph·Abstract·Excluded). 번역 가능 판정(스키마 등록)은 부른 쪽이 `MaterialNodeCatalog::Find`로 한다. 임포터 규칙: CommonGraph인데 node가 빈 행(Comment)은 노드를 만들지 않고 layout 주석으로 옮기고, Composite는 `Graph.Collapsed`(NodeGraph 하위 그래프)이고 그 안의 PinBase는 경계 노드다 — 표의 node는 `Graph.Input`이고 UE PinDirection이 Output이면 `Graph.Output`이다(NodeGraph GD25 — 개정 54에서 `Graph.CollapsedGraph`를 NodeGraph 상수 이름으로 고쳤다). 실행 중 json을 읽지 않는 까닭: 패키지 경로·파일 오류가 없는 정적 표가 교환 임포터에 맞다. 목록 파일을 고치면 표도 함께 고치고, 시험 `MaterialSchema_UnrealClassTableMatchesCatalogFile`가 행 수·행마다·순서를 대조한다.
 
 ### 19.3 문맥 공급
 

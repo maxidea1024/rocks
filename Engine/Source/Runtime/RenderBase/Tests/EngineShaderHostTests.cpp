@@ -83,12 +83,33 @@ public:
             return Result<void>::Failure(error);
         }
 
-        if (!hasFormat || formatId != StringView("D3D12_SM6") ||
-            library != shader::ShaderLibraryKind::Engine) {
+        if (!hasFormat || formatId != StringView("D3D12_SM6")) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        return RegistryShaderSet::BuildLibrary(Allocator_(), registry_, out)
+        // Project 라이브러리(머티리얼 묶음 — Renderer 23.3절): 없음·있음·손상.
+        if (library == shader::ShaderLibraryKind::Project) {
+            if (project == ProjectLibrary::Missing) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            if (project == ProjectLibrary::Bundle || project == ProjectLibrary::WrongTypeSet) {
+                return RegistryShaderSet::BuildLibrary(Allocator_(), registry_, out, library,
+                                                       BundleId,
+                                                       project == ProjectLibrary::WrongTypeSet)
+                           ? Result<void>::Success()
+                           : Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (project == ProjectLibrary::Corrupt) {
+                const uint8 garbage[] = {1, 2, 3};
+                return out.TryAppend(Span<const uint8>(garbage, sizeof(garbage)))
+                           ? Result<void>::Success()
+                           : Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return RegistryShaderSet::BuildLibrary(Allocator_(), registry_, out, library)
                    ? Result<void>::Success()
                    : Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -97,7 +118,19 @@ public:
         return error != ErrorCode::None ? StringView("fake read failure") : StringView();
     }
 
+    enum class ProjectLibrary : uint8 {
+        Missing,
+        Present,
+        // 엔진 조합을 머티리얼 묶음 BundleId로 다시 붙인 항목을 담는다.
+        Bundle,
+        WrongTypeSet,
+        Corrupt
+    };
+
+    static constexpr uint64 BundleId = 5;
+
     uint32 reads = 0;
+    ProjectLibrary project = ProjectLibrary::Missing;
     bool hasFormat = true;
     bool cookedBackend = true;
     ErrorCode error = ErrorCode::None;
@@ -306,8 +339,10 @@ TEST(RenderBase_EngineRenderResourcesPreferCookedLibraries) {
     {
         EngineRenderResources resources(Allocator_());
         REQUIRE(resources.Open(device, host));
-        CHECK(resources.OpenedFromCookedLibrary() && cooked.reads == 1 && provider.requests == 0);
+        // 엔진·Project 라이브러리를 읽는다(Project는 없음 — 집합 없음, 오류 아님).
+        CHECK(resources.OpenedFromCookedLibrary() && cooked.reads == 2 && provider.requests == 0);
         CHECK(resources.Builtins().IsReady());
+        CHECK(resources.ProjectShaders() == nullptr);
         resources.Retire(device);
     }
 
@@ -316,8 +351,9 @@ TEST(RenderBase_EngineRenderResourcesPreferCookedLibraries) {
     {
         EngineRenderResources resources(Allocator_());
         REQUIRE(resources.Open(device, host));
-        CHECK(!resources.OpenedFromCookedLibrary() && cooked.reads == 1 && provider.requests == 1);
+        CHECK(!resources.OpenedFromCookedLibrary() && cooked.reads == 2 && provider.requests == 1);
         CHECK(resources.FormatId() == StringView("D3D12_SM6"));
+        CHECK(resources.ProjectShaders() == nullptr);
         resources.Retire(device);
     }
 
@@ -328,7 +364,7 @@ TEST(RenderBase_EngineRenderResourcesPreferCookedLibraries) {
         EngineRenderResources resources(Allocator_());
         CHECK(resources.Open(device, host).Error() == ErrorCode::Unsupported);
         CHECK(resources.Problem().Contains(StringView("no library of this kind")));
-        CHECK(cooked.reads == 2 && provider.requests == 1);
+        CHECK(cooked.reads == 3 && provider.requests == 1);
     }
 
     cooked.hasFormat = true;
@@ -346,6 +382,71 @@ TEST(RenderBase_EngineRenderResourcesPreferCookedLibraries) {
     host.DetachCookedLibraries(cooked);
     CHECK(host.CookedLibraries() == nullptr);
     host.DetachProvider(provider);
+    CHECK(device.WaitIdle());
+    CHECK(device.PendingRetireCount() == 0);
+}
+
+// 쿠킹 Project 라이브러리(머티리얼 셰이더 묶음 — Docs/Design/Renderer 23.3절 RS0b1): 있으면 Project
+// 집합을 함께 열고(엔진 타입만 등록한 등록부는 빈 집합), 없으면 집합 없음, 손상이면 Open 실패이고
+// 엔진 집합도 놓는다.
+TEST(RenderBase_EngineRenderResourcesOpenProjectLibrary) {
+    RecordingDevice device(Allocator_());
+    EngineShaderHost host(Allocator_());
+    REQUIRE(RegisterEngine(host.Registry()));
+    REQUIRE(host.Freeze());
+    FakeCookedSource cooked(host.Registry());
+    REQUIRE(host.AttachCookedLibraries(cooked));
+    cooked.project = FakeCookedSource::ProjectLibrary::Present;
+    {
+        EngineRenderResources resources(Allocator_());
+        REQUIRE(resources.Open(device, host));
+        ShaderSet* project = resources.ProjectShaders();
+        REQUIRE(project != nullptr);
+        CHECK(project != resources.Shaders());
+        CHECK(project->State() == ShaderSetState::Ready && project->EntryCount() == 0);
+        resources.Retire(device);
+        CHECK(resources.ProjectShaders() == nullptr);
+    }
+
+    // 머티리얼 묶음 항목이 든 Project 집합: 묶음 id로 찾고 엔진 집합 조회(묶음 0)와 섞이지 않는다.
+    // lease가 남은 채 Retire한 뒤 다시 열어도 옛 집합은 lease가 풀릴 때까지 산다.
+    cooked.project = FakeCookedSource::ProjectLibrary::Bundle;
+    {
+        EngineRenderResources resources(Allocator_());
+        REQUIRE(resources.Open(device, host));
+        ShaderSet* project = resources.ProjectShaders();
+        REQUIRE(project != nullptr && project->EntryCount() > 0);
+        const shader::ShaderLibraryKey first = project->Library().Entry(0).key;
+        CHECK(first.bundleId == FakeCookedSource::BundleId);
+        CHECK(project->FindMaterialEntry(FakeCookedSource::BundleId, first.nameHash,
+                                         first.vertexInputType, first.permutationId));
+        CHECK(project->FindEntry(first.nameHash, first.vertexInputType, first.permutationId)
+                  .Error() == ErrorCode::NotFound);
+        REQUIRE(project->TryAcquireLease());
+        resources.Retire(device);
+        REQUIRE(resources.Open(device, host));
+        CHECK(resources.ProjectShaders() != nullptr && resources.ProjectShaders() != project);
+        CHECK(project->LeaseCount() == 1);
+        project->ReleaseLease();
+        resources.Retire(device);
+    }
+
+    cooked.project = FakeCookedSource::ProjectLibrary::WrongTypeSet;
+    {
+        EngineRenderResources resources(Allocator_());
+        CHECK(resources.Open(device, host).Error() == ErrorCode::DependencyFailed);
+        CHECK(resources.Problem().Contains(StringView("TypeSetMismatch")));
+    }
+
+    cooked.project = FakeCookedSource::ProjectLibrary::Corrupt;
+    {
+        EngineRenderResources resources(Allocator_());
+        CHECK(resources.Open(device, host).Error() == ErrorCode::DependencyFailed);
+        CHECK(resources.Problem().Contains(StringView("project shader set")));
+        CHECK(!resources.IsReady() && resources.ProjectShaders() == nullptr);
+    }
+
+    host.DetachCookedLibraries(cooked);
     CHECK(device.WaitIdle());
     CHECK(device.PendingRetireCount() == 0);
 }

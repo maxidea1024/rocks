@@ -870,7 +870,8 @@ TEST(UnrealExchange_StaticMeshSlotsSectionsSockets) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 충돌(5.5절 9번): 형상 다섯, 받지 않는 형상·값 경고, CollisionTraceFlag, 형식 거부.
+// 충돌(5.5절 9번): 형상 다섯, 받지 않는 형상·값 경고, CollisionTraceFlag, 기본 충돌
+// 값(DefaultInstance — golden 기본값, 바꾼 값, 칸 없음·null, 채널 이름 경계), 형식 거부.
 TEST(UnrealExchange_StaticMeshCollision) {
     SystemAllocator allocator;
     {
@@ -947,6 +948,81 @@ TEST(UnrealExchange_StaticMeshCollision) {
         REQUIRE(empty.error == ErrorCode::None);
         CHECK(empty.mesh.Spec().collision == nullptr &&
               empty.mesh.Spec().complexity == CollisionComplexity::Default);
+        // BodySetup이 없으면 기본 충돌 값은 기본값(빈 profile = BlockAll)이다.
+        REQUIRE(empty.mesh.Spec().defaultCollision != nullptr);
+        CHECK(empty.mesh.Spec().defaultCollision->profileName.IsEmpty() &&
+              empty.mesh.Spec().defaultCollision->collisionEnabled ==
+                  CollisionEnabled::QueryAndPhysics &&
+              empty.mesh.Spec().defaultCollision->objectType == CollisionChannel::WorldStatic);
+
+        // golden Cube의 DefaultInstance(UStaticMesh 새 BodySetup 기본 — 이름은 읽은 그대로 적는다).
+        REQUIRE(spec.defaultCollision != nullptr);
+        CHECK(spec.defaultCollision->profileName.View() == "BlockAll" &&
+              spec.defaultCollision->collisionEnabled == CollisionEnabled::QueryAndPhysics &&
+              spec.defaultCollision->objectType == CollisionChannel::WorldStatic &&
+              spec.defaultCollision->customResponses.IsEmpty());
+
+        // 바꾼 값: Custom 프로필, 충돌 켬·object type, 채널 응답(엔진 채널·사용자 채널 이름
+        // 그대로).
+        const JsonEdit custom[] = {
+            {"data.collision.DefaultInstance.CollisionProfileName", R"("Custom")"},
+            {"data.collision.DefaultInstance.CollisionEnabled", R"("QueryOnly")"},
+            {"data.collision.DefaultInstance.ObjectType", R"("ECC_GameTraceChannel50")"},
+            {"data.collision.DefaultInstance.CollisionResponses",
+             R"({"ResponseArray": [{"Channel": "Pawn", "Response": "ECR_Overlap"},)"
+             R"( {"Channel": "MyTrace", "Response": "ECR_Ignore"}]})"}};
+        Attempt customized(allocator);
+        Run(env, allocator, cube, blobs, custom, customized);
+        REQUIRE(customized.error == ErrorCode::None);
+        const BodyCollisionDefaults* defaults = customized.mesh.Spec().defaultCollision;
+        REQUIRE(defaults != nullptr && defaults->customResponses.Size() == 2);
+        CHECK(defaults->profileName.View() == "Custom" &&
+              defaults->collisionEnabled == CollisionEnabled::QueryOnly &&
+              defaults->objectType == CollisionChannel::GameTraceChannel50);
+        CHECK(defaults->customResponses[0].channel.View() == "Pawn" &&
+              defaults->customResponses[0].response == CollisionResponse::Overlap &&
+              defaults->customResponses[1].channel.View() == "MyTrace" &&
+              defaults->customResponses[1].response == CollisionResponse::Ignore);
+        // 기본 충돌 값은 경고를 더하지 않는다(golden 설정 경고만 — 충돌이 없는 결과와 같다).
+        CHECK(customized.mesh.Warnings().Size() == empty.mesh.Warnings().Size());
+
+        // UE NAME_None profile은 Custom이다.
+        const JsonEdit noneProfile[] = {
+            {"data.collision.DefaultInstance.CollisionProfileName", R"("None")"}};
+        Attempt nameless(allocator);
+        Run(env, allocator, cube, blobs, noneProfile, nameless);
+        REQUIRE(nameless.error == ErrorCode::None);
+        CHECK(nameless.mesh.Spec().defaultCollision->profileName.View() == "Custom");
+
+        // 채널 이름 경계: 기본·엔진 끝·게임 처음, DefaultInstance null·칸 없음은 기본값.
+        const struct {
+            StringView name;
+            CollisionChannel channel;
+        } channels[] = {{R"("ECC_Destructible")", CollisionChannel::Destructible},
+                        {R"("ECC_EngineTraceChannel6")", CollisionChannel::EngineTraceChannel6},
+                        {R"("ECC_GameTraceChannel1")", CollisionChannel::GameTraceChannel1}};
+        for (const auto& item : channels) {
+            const JsonEdit channel[] = {{"data.collision.DefaultInstance.ObjectType", item.name}};
+            Attempt named(allocator);
+            Run(env, allocator, cube, blobs, channel, named);
+            REQUIRE(named.error == ErrorCode::None);
+            CHECK(named.mesh.Spec().defaultCollision->objectType == item.channel);
+        }
+
+        const JsonEdit defaultsOnly[][1] = {{{"data.collision.DefaultInstance", "null"}},
+                                            {{"data.collision.DefaultInstance", "{}"}}};
+        for (usize index = 0; index < 2; ++index) {
+            Attempt plain(allocator);
+            Run(env, allocator, cube, blobs, defaultsOnly[index], plain);
+            REQUIRE(plain.error == ErrorCode::None);
+            const BodyCollisionDefaults* value = plain.mesh.Spec().defaultCollision;
+            // null은 Rocks 기본값(빈 profile), 칸 없는 객체는 BlockAll을 적는다.
+            CHECK(value->profileName.View() ==
+                  (index == 0 ? StringView() : StringView("BlockAll")));
+            CHECK(value->collisionEnabled == CollisionEnabled::QueryAndPhysics &&
+                  value->objectType == CollisionChannel::WorldStatic &&
+                  value->customResponses.IsEmpty());
+        }
 
         const struct {
             JsonEdit edit;
@@ -973,6 +1049,34 @@ TEST(UnrealExchange_StaticMeshCollision) {
             {{"data.collision.AggGeom.SphylElems", R"([{"Length": "x"}])"}, 0},
             {{"data.collision.AggGeom.SphereElems", R"([{}, {"Radius": "x"}])"}, 1},
             {{"data.collision.AggGeom.TaperedCapsuleElems", R"([{"Width": "x"}])"}, 0},
+            {{"data.collision.DefaultInstance", "1"}, 0},
+            {{"data.collision.DefaultInstance.CollisionProfileName", "1"}, 0},
+            {{"data.collision.DefaultInstance.CollisionEnabled", R"("Sometimes")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_OverlapAll_Deprecated")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_MAX")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("WorldStatic")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_EngineTraceChannel7")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_GameTraceChannel51")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_GameTraceChannel0")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_GameTraceChannel01")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_GameTraceChannel+1")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_GameTraceChannel500")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("ECC_GameTraceChannel4294967297")"},
+             0},
+            {{"data.collision.DefaultInstance.ObjectType", R"("")"}, 0},
+            {{"data.collision.DefaultInstance.ObjectType", "null"}, 0},
+            {{"data.collision.DefaultInstance.CollisionResponses", "null"}, 0},
+            {{"data.collision.DefaultInstance.CollisionResponses.ResponseArray",
+              R"([{"Channel": "Pawn", "Response": 1}])"},
+             0},
+            {{"data.collision.DefaultInstance.CollisionResponses", "1"}, 0},
+            {{"data.collision.DefaultInstance.CollisionResponses.ResponseArray", "{}"}, 0},
+            {{"data.collision.DefaultInstance.CollisionResponses.ResponseArray",
+              R"([{"Channel": "Pawn", "Response": "ECR_Block"}, {"Response": "ECR_Block"}])"},
+             1},
+            {{"data.collision.DefaultInstance.CollisionResponses.ResponseArray",
+              R"([{"Channel": "Pawn", "Response": "ECR_MAX"}])"},
+             0},
         };
         for (const auto& item : rejects) {
             CHECK(Rejects(env, allocator, cube, blobs, Span<const JsonEdit>(&item.edit, 1),
