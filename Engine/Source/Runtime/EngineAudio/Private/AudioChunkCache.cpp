@@ -30,7 +30,35 @@ bool IsCachedChunk(const SoundStreamData& data, uint32 index) noexcept {
     return data.Streamed() && index >= 1 && index < data.View().Header().chunkCount;
 }
 
+bool IsCachedChunk(const SharedPtr<const SoundStreamData>& data, uint32 index) noexcept {
+    return data && IsCachedChunk(*data, index);
+}
+
 } // namespace
+
+// Retain 토큰이다(3.46.10절). 소멸이 고정 하나를 내린다. armed가 거짓이면(고정 전 실패) 아무것도
+// 하지 않는다.
+class AudioChunkCache::Retention final : public SoundStreamRetention {
+public:
+    Retention(SharedPtr<AudioChunkCache> cache, uint64 serial, uint32 index) noexcept
+        : cache_(Move(cache)), serial_(serial), index_(index) {
+    }
+
+    ~Retention() override {
+        if (armed) {
+            cache_->Unretain(serial_, index_, generation);
+        }
+    }
+
+    // 고정에 성공하면 참이다. generation은 고정한 항목의 생성 번호다(Retain이 잠금 안에서 둔다).
+    bool armed = false;
+    uint64 generation = 0;
+
+private:
+    SharedPtr<AudioChunkCache> cache_;
+    uint64 serial_ = 0;
+    uint32 index_ = 0;
+};
 
 Result<SharedPtr<AudioChunkCache>>
 AudioChunkCache::TryCreate(Allocator& allocator, uint64 limitBytes,
@@ -40,7 +68,12 @@ AudioChunkCache::TryCreate(Allocator& allocator, uint64 limitBytes,
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
-    return SharedPtr<AudioChunkCache>::TryMake(allocator, allocator, limitBytes, wake);
+    auto made = SharedPtr<AudioChunkCache>::TryMake(allocator, allocator, limitBytes, wake);
+    if (made) {
+        made.Value()->self_ = WeakPtr<AudioChunkCache>(made.Value());
+    }
+
+    return made;
 }
 
 AudioChunkCache::AudioChunkCache(Allocator& allocator, uint64 limitBytes,
@@ -66,6 +99,10 @@ AudioChunkCache::Entry* AudioChunkCache::Find(uint64 serial, uint32 index) noexc
 bool AudioChunkCache::IsRemovable(const Entry& entry) const noexcept {
     return !entry.submitting && entry.completed && entry.ioPins == 0 && entry.usePins == 0 &&
            entry.prefetchPins == 0;
+}
+
+bool AudioChunkCache::IsEvictable(const Entry& entry) const noexcept {
+    return entry.state == EntryState::Ready && entry.retains == 0 && IsRemovable(entry);
 }
 
 void AudioChunkCache::Unlink(Entry& entry) noexcept {
@@ -97,6 +134,12 @@ void AudioChunkCache::Discharge(Entry& entry) noexcept {
 void AudioChunkCache::Remove(Entry& entry, Graveyard& graveyard) noexcept {
     Unlink(entry);
     Discharge(entry);
+    // 고정한 채 지우는 것은 실패 항목뿐이다(토큰 소멸은 항목을 찾지 못해 아무 일도 하지 않는다).
+    if (entry.retains != 0) {
+        entry.retains = 0;
+        --stats_.retainedEntries;
+    }
+
     entry.next = graveyard.entries;
     graveyard.entries = &entry;
 }
@@ -113,8 +156,7 @@ void AudioChunkCache::Evict(uint64 needed, Graveyard& graveyard) noexcept {
     while (stats_.usedBytes + needed > stats_.limitBytes) {
         Entry* oldest = nullptr;
         for (Entry* entry = head_; entry != nullptr; entry = entry->next) {
-            if (entry->state == EntryState::Ready && IsRemovable(*entry) &&
-                (oldest == nullptr || entry->lastUse < oldest->lastUse)) {
+            if (IsEvictable(*entry) && (oldest == nullptr || entry->lastUse < oldest->lastUse)) {
                 oldest = entry;
             }
         }
@@ -128,9 +170,10 @@ void AudioChunkCache::Evict(uint64 needed, Graveyard& graveyard) noexcept {
     }
 }
 
-AudioChunkCache::Entry* AudioChunkCache::Insert(const SoundStreamData& data, uint32 index,
-                                                bool overcommit, ErrorCode& failure,
+AudioChunkCache::Entry* AudioChunkCache::Insert(const SharedPtr<const SoundStreamData>& source,
+                                                uint32 index, bool overcommit, ErrorCode& failure,
                                                 Graveyard& graveyard) noexcept {
+    const SoundStreamData& data = *source;
     const audio::AudioChunkEntry chunk = data.View().Chunk(index);
     Evict(chunk.payloadBytes, graveyard);
     if (stats_.usedBytes + chunk.payloadBytes > stats_.limitBytes && !overcommit) {
@@ -149,11 +192,13 @@ AudioChunkCache::Entry* AudioChunkCache::Insert(const SoundStreamData& data, uin
     entry->serial = data.Serial();
     entry->index = index;
     entry->payload = data.Streamed();
+    entry->source = WeakPtr<const SoundStreamData>(source);
     entry->offset = chunk.payloadOffset;
     entry->bytes = chunk.payloadBytes;
     entry->submitting = true;
     entry->charged = true;
     entry->owner = this;
+    entry->generation = ++generations_;
     entry->lastUse = ++tick_;
     entry->next = head_;
     head_ = entry;
@@ -331,12 +376,14 @@ void AudioChunkCache::Bury(Allocator& allocator, Graveyard& graveyard) noexcept 
     }
 }
 
-audio::AudioChunkAcquire AudioChunkCache::Acquire(const SoundStreamData& data, uint32 index,
+audio::AudioChunkAcquire AudioChunkCache::Acquire(const SharedPtr<const SoundStreamData>& source,
+                                                  uint32 index,
                                                   audio::AudioChunkUrgency urgency) noexcept {
-    if (!IsCachedChunk(data, index)) {
+    if (!IsCachedChunk(source, index)) {
         return FailedAcquire(ErrorCode::InvalidArgument);
     }
 
+    const SoundStreamData& data = *source;
     Graveyard graveyard;
     audio::AudioChunkAcquire got;
     {
@@ -361,7 +408,7 @@ audio::AudioChunkAcquire AudioChunkCache::Acquire(const SoundStreamData& data, u
         } else {
             // 재생에 필요한 얻기는 상한을 넘어 할당한다(3.46.4절 — 영구 Pending이 없다).
             ErrorCode failure = ErrorCode::None;
-            entry = Insert(data, index, true, failure, graveyard);
+            entry = Insert(source, index, true, failure, graveyard);
             if (entry == nullptr) {
                 got = FailedAcquire(failure);
             } else {
@@ -429,11 +476,13 @@ void AudioChunkCache::Release(const SoundStreamData& data, uint32 index) noexcep
     Bury(allocator_, graveyard);
 }
 
-bool AudioChunkCache::Prefetch(const SoundStreamData& data, uint32 index, bool pin) noexcept {
-    if (!IsCachedChunk(data, index)) {
+bool AudioChunkCache::Prefetch(const SharedPtr<const SoundStreamData>& source, uint32 index,
+                               bool pin) noexcept {
+    if (!IsCachedChunk(source, index)) {
         return false;
     }
 
+    const SoundStreamData& data = *source;
     Graveyard graveyard;
     bool pinned = false;
     {
@@ -454,7 +503,7 @@ bool AudioChunkCache::Prefetch(const SoundStreamData& data, uint32 index, bool p
         } else {
             // 미리 읽기는 상한을 넘지 않는다(denials).
             ErrorCode failure = ErrorCode::None;
-            entry = Insert(data, index, false, failure, graveyard);
+            entry = Insert(source, index, false, failure, graveyard);
             if (entry != nullptr) {
                 entry->prefetchPins += pin ? 1u : 0u;
                 lock.Unlock();
@@ -530,6 +579,8 @@ void AudioChunkCache::Shutdown() noexcept {
     Graveyard graveyard;
     CacheLock lock(mutex_);
     shutDown_ = true;
+    // 이 뒤로 완료가 없다(아래에서 모두 기다린다) — 서비스가 먼저 사라져도 신호를 울리지 않는다.
+    wake_ = nullptr;
     // 진행 읽기를 하나씩 취소한다(Cancel은 callback을 그 자리에서 줄 수 있어 잠금 밖에서 부른다).
     bool cancelled = true;
     while (cancelled) {
@@ -578,6 +629,114 @@ void AudioChunkCache::Shutdown() noexcept {
         stats_.entries = 0;
         stats_.usedBytes = 0;
         stats_.overcommitBytes = 0;
+        stats_.retainedEntries = 0;
+    }
+
+    Bury(allocator_, graveyard);
+}
+
+Result<SharedPtr<SoundStreamRetention>>
+AudioChunkCache::Retain(const SharedPtr<const SoundStreamData>& source, uint32 index) noexcept {
+    using Made = Result<SharedPtr<SoundStreamRetention>>;
+    if (!IsCachedChunk(source, index)) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SharedPtr<AudioChunkCache> self = self_.Lock();
+    if (!self) {
+        // TryCreate로 만들지 않은 캐시다(공유 참조가 없다).
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 토큰을 먼저 만든다(잠금 안에서 할당 실패를 되돌리지 않게). 고정에 성공해야 무장한다.
+    auto token = SharedPtr<Retention>::TryMake(allocator_, Move(self), source->Serial(), index);
+    if (!token) {
+        return Made::Failure(token.Error());
+    }
+
+    Graveyard graveyard;
+    ErrorCode error = ErrorCode::None;
+    {
+        CacheLock lock(mutex_);
+        Entry* entry = shutDown_ ? nullptr : Find(source->Serial(), index);
+        if (shutDown_) {
+            error = ErrorCode::ShuttingDown;
+        } else if (entry != nullptr) {
+            if (entry->state == EntryState::Failed) {
+                error = entry->error;
+            } else {
+                if (entry->retains++ == 0) {
+                    ++stats_.retainedEntries;
+                }
+
+                token.Value()->generation = entry->generation;
+                entry->lastUse = ++tick_;
+            }
+        } else {
+            // 고정은 에셋이 요구한 상주라 상한을 넘어 할당한다(3.46.5절).
+            entry = Insert(source, index, true, error, graveyard);
+            if (entry != nullptr) {
+                ++entry->retains;
+                ++stats_.retainedEntries;
+                token.Value()->generation = entry->generation;
+                // 제출하는 동안 사용 pin이 항목을 지킨다(비동기 실패가 지우지 못하게).
+                ++entry->usePins;
+                lock.Unlock();
+                Bury(allocator_, graveyard);
+                Submit(*entry);
+                lock.Lock();
+                --entry->usePins;
+                if (entry->state == EntryState::Failed) {
+                    error = entry->error;
+                    Collect(*entry, graveyard);
+                }
+            }
+        }
+    }
+
+    Bury(allocator_, graveyard);
+    if (error != ErrorCode::None) {
+        return Made::Failure(error);
+    }
+
+    token.Value()->armed = true;
+    return Made::Success(SharedPtr<SoundStreamRetention>(Move(token.Value())));
+}
+
+void AudioChunkCache::Unretain(uint64 serial, uint32 index, uint64 generation) noexcept {
+    Graveyard graveyard;
+    {
+        CacheLock lock(mutex_);
+        Entry* entry = Find(serial, index);
+        if (entry == nullptr || entry->generation != generation || entry->retains == 0) {
+            return;
+        }
+
+        if (--entry->retains == 0) {
+            --stats_.retainedEntries;
+        }
+
+        // 고정이 풀려 상한을 넘은 채면 내보낸다.
+        Evict(0, graveyard);
+    }
+
+    Bury(allocator_, graveyard);
+}
+
+void AudioChunkCache::Trim() noexcept {
+    Graveyard graveyard;
+    {
+        CacheLock lock(mutex_);
+        Entry* entry = head_;
+        while (entry != nullptr) {
+            Entry* next = entry->next;
+            if (IsEvictable(*entry) && entry->source.IsExpired()) {
+                ++stats_.trimmed;
+                Remove(*entry, graveyard);
+            }
+
+            entry = next;
+        }
     }
 
     Bury(allocator_, graveyard);
@@ -668,7 +827,7 @@ CachedAudioChunkSource::TryAcquire(uint32 index, audio::AudioChunkUrgency urgenc
         return got;
     }
 
-    const audio::AudioChunkAcquire got = cache_->Acquire(data, index, urgency);
+    const audio::AudioChunkAcquire got = cache_->Acquire(data_, index, urgency);
     if (got.status != audio::AudioChunkStatus::Failed && !AddHeld(index, false)) {
         // 기록 칸이 모자라다(디코더가 동시에 쥐는 청크는 MaxHeldPins보다 적다 — 계약 위반이라 크게
         // 알린다).
@@ -705,7 +864,7 @@ void CachedAudioChunkSource::Prefetch(uint32 index) noexcept {
         }
     }
 
-    if (cache_->Prefetch(*data_, index, true) && !AddHeld(index, true)) {
+    if (cache_->Prefetch(data_, index, true) && !AddHeld(index, true)) {
         cache_->ReleasePrefetch(*data_, index);
     }
 }

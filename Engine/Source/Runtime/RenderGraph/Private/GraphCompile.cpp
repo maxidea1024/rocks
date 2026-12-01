@@ -646,7 +646,7 @@ Result<void> TrackPassTransitions(FrameArena& arena, GraphState& state, uint32 p
                                   bool allowMerge) noexcept {
     const PassRecord& record = state.passes[pass];
     for (uint32 index = record.firstUse; index < record.firstUse + record.useCount; ++index) {
-        const SubresourceUse& use = state.uses[index];
+        SubresourceUse& use = state.uses[index];
         const ResourceRecord& resource = state.resources[use.resource];
         SubresourceTrack& track = state.tracks[resource.firstTrack + use.subresource];
 
@@ -658,6 +658,7 @@ Result<void> TrackPassTransitions(FrameArena& arena, GraphState& state, uint32 p
             CanMergeAcrossPasses(track.access, track.flags, use.access, use.flags)) {
             track.access |= use.access;
             state.chains[track.chain].after = track.access;
+            use.chain = track.chain;
             continue;
         }
 
@@ -682,6 +683,7 @@ Result<void> TrackPassTransitions(FrameArena& arena, GraphState& state, uint32 p
         track.chain = static_cast<uint32>(state.chains.Size() - 1);
         track.access = use.access;
         track.flags = use.flags;
+        use.chain = track.chain;
     }
 
     return Result<void>::Success();

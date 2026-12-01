@@ -415,6 +415,19 @@ TEST(Audio_OpusCodec_ChunksAndMidChunkStart) {
         CHECK(chunk.preRollFrames == expectedPreRoll && chunk.frameCount % OpusPacketFrames == 0);
     }
 
+    // 첫 청크 frame 목표는 encoderDelay를 더해 센다(3.46.10절 — 시작 수위를 출력 frame으로 덮는다).
+    {
+        constexpr uint32 FirstFrames = 4096;
+        AudioPlatformDataOptions firstOptions;
+        firstOptions.firstChunkFrames = FirstFrames;
+        const Array<uint8> firstBytes = WriteOrDie(allocator, encoded, firstOptions);
+        auto first = AudioPlatformDataView::Parse(firstBytes.View());
+        REQUIRE(first);
+        const uint64 wanted = uint64{delay} + FirstFrames;
+        CHECK(first.Value().Chunk(0).frameCount >= wanted);
+        CHECK(first.Value().Chunk(0).frameCount < wanted + OpusPacketFrames);
+    }
+
     // 전체 디코드(청크 0 BeginChunk, 그 뒤 ContinueChunk) = 청크 하나로 쓴 같은 인코드의
     // 디코드(연속 디코드). 청크로 나눠도 순차 재생 결과는 bit까지 같다.
     DecodedAudioPcm full(allocator);

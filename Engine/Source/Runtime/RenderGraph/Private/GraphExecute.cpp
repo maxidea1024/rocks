@@ -923,6 +923,19 @@ Result<void> ExecutePass(RenderGraph& graph, FrameArena& arena, GraphState& stat
                 desc.depth.readOnly = depth.readOnly;
                 desc.depth.mipLevel = depth.mipLevel;
                 desc.depth.slice = depth.slice;
+                // 장치가 둘 상태는 이 사용이 속한 구간의 최종 접근이다(쓰기 구간에 합친 읽기 전용
+                // 사용은 DepthRead|DepthWrite — UE DSVRead|DSVWrite 병합, RenderBase 8절 개정 73).
+                const ResourceRecord& depthResource = state.resources[depth.texture.index];
+                const uint32 depthSubresource =
+                    SubresourceIndex(depthResource, depth.mipLevel, depth.slice);
+                for (uint32 index = record.firstUse; index < record.firstUse + record.useCount;
+                     ++index) {
+                    const SubresourceUse& use = state.uses[index];
+                    if (use.attachment && use.resource == depth.texture.index &&
+                        use.subresource == depthSubresource && use.chain != GraphIndexNone) {
+                        desc.depth.stateAccess = state.chains[use.chain].after;
+                    }
+                }
             }
 
             // transient attachment의 첫 사용은 BeginPass가 aliasing 획득을 한다(RG5).

@@ -22,12 +22,25 @@
 // 스레드: 만든 뒤에는 바뀌지 않으므로 여러 스레드가 읽어도 된다.
 namespace rocks {
 
+// 로딩 동작 고정 토큰이다(Docs/Design/AudioSystem 3.46.5·3.46.10절 — 엔진 청크 캐시가 만든다).
+// SoundClip이 쥐고, 소멸이 청크 고정을 푼다(캐시가 이미 종료했으면 아무 일도 하지 않는다).
+class ROCKS_AUDIOASSETS_API SoundStreamRetention {
+public:
+    virtual ~SoundStreamRetention() = default;
+};
+
 class ROCKS_AUDIOASSETS_API SoundStreamData {
 public:
     // bytes를 복사하고 해석·검증한다. 형식 위반·청크 손상·payload 모자람(잘림)은 CorruptData,
     // 모르는 형식 판·codec id는 Unsupported(Parse 그대로), 할당 실패는 OutOfMemory다.
     [[nodiscard]] static Result<SharedPtr<SoundStreamData>>
     TryCreate(Allocator& allocator, Span<const uint8> bytes) noexcept;
+
+    // 플랫폼 데이터 전체 byte(allocator의 배열)를 복사 없이 넘겨받는다(상주 이어 읽기 — 3.46.10절).
+    // bytes는 allocator로 잡은 배열이어야 하고 allocator는 데이터보다 오래 살아야 한다. 오류는
+    // TryCreate와 같다. 성공이든 실패든 bytes는 비워진다.
+    [[nodiscard]] static Result<SharedPtr<SoundStreamData>> TryAdopt(Allocator& allocator,
+                                                                     Array<uint8>&& bytes) noexcept;
 
     // sidecar 형태를 만든다. prefix = 쿠킹이 나눈 패키지 bulk(정확히 메타 + 청크 0 끝 — 3.46.2절),
     // streamed = payload 영역 전체 읽기 경계다. 형식 위반·청크 0 손상·청크가 하나뿐·prefix가 그
@@ -86,6 +99,10 @@ public:
     }
 
 private:
+    // bytes_를 해석·검증하고 번호를 준다(TryCreate·TryAdopt).
+    [[nodiscard]] static Result<SharedPtr<SoundStreamData>>
+    FinishResident(Result<SharedPtr<SoundStreamData>> made) noexcept;
+
     Array<uint8> bytes_;
     audio::AudioPlatformDataView view_;
     SharedPtr<SoundStreamedPayload> streamed_;

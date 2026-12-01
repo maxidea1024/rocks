@@ -66,8 +66,10 @@ internal static partial class MetaTests
             Verify.That(header.Contains("staticconstexprFieldSetterFunctionSetterOf()noexcept{", StringComparison.Ordinal) &&
                 header.Contains("Access::templateAssignOwned<&::probe::Value::label>(object,*static_cast<decltype(::probe::Value::label)*>(value))", StringComparison.Ordinal),
                 "SetterOf thunk swaps the boxed value in:\n" + header);
-            Verify.That(compact.Contains("GeneratedType<::probe::Value>::templateSetterOf<&::probe::Value::label>()}", StringComparison.Ordinal),
-                "the ops table carries the setter thunk");
+            // Apply 필드는 getter 칸(nullptr) 뒤 끝 칸에 ApplyOf thunk를 싣는다(CN-D19 — setter 없는 되쓰기가 부른다).
+            Verify.That(compact.Contains("GeneratedType<::probe::Value>::templateSetterOf<&::probe::Value::label>(),nullptr," +
+                "GeneratedType<::probe::Value>::templateApplyOf<&::probe::Value::label>()}", StringComparison.Ordinal),
+                "the ops table carries the setter and apply thunks");
             Verify.That(!compact.Contains("SetterOf<&::probe::Value::partner>", StringComparison.Ordinal), "a field without a setter has no setter slot");
             ProcessResult compiled = await probe.CompileGeneratedAsync();
             Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);

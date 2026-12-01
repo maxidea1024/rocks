@@ -76,12 +76,16 @@ struct AudioChunkCacheStats {
     uint64 usedBytes = 0;
     uint64 overcommitBytes = 0;
     uint32 entries = 0;
-    // 낸 읽기 수, Ready 항목을 바로 준 수, 미리 읽기 거부 수, 읽기 실패 수, 내보낸 항목 수다(누계).
+    // Retain 고정이 있는 항목 수다(현재값 — 3.46.10절).
+    uint32 retainedEntries = 0;
+    // 낸 읽기 수, Ready 항목을 바로 준 수, 미리 읽기 거부 수, 읽기 실패 수(종료 취소 제외), 내보낸
+    // 항목 수, Trim이 지운 주인 없는 항목 수다(누계).
     uint64 reads = 0;
     uint64 hits = 0;
     uint64 denials = 0;
     uint64 readFailures = 0;
     uint64 evictions = 0;
+    uint64 trimmed = 0;
 };
 
 } // namespace rocks

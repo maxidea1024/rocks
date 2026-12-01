@@ -1,7 +1,8 @@
 // 위치 전용 velocity pass다(엔진 셰이더 타입 VelocityPositionOnlyVertex·VelocityPositionOnlyPixel —
-// Docs/Design/Renderer 21.3절, UE VelocityShader.usf의 기본 머티리얼 경로). WPO·PDO·마스크가 없는 이동
-// 물체의 velocity를 현재·이전 변환으로 쓴다. depth prepass 뒤 깊이 Equal로 그리므로 위치는 depth와 같은
-// 함수이고 SV_Position은 precise다(21.3절 위치 불변).
+// Docs/Design/Renderer 21.3절, UE VelocityShader.usf의 기본 머티리얼 경로). WPO·PDO·마스크가 없는
+// 이동 물체의 velocity를 현재·이전 변환으로 쓴다. depth prepass 깊이를 GreaterEqual로 읽고(쓰기
+// 없음 — UE CF_DepthNearOrEqual) 위치는 depth와 같은 함수이며 SV_Position은 precise다(21.3절 위치
+// 불변).
 
 #define VERTEX_INPUT_POSITION_ONLY 1
 #define VERTEX_INPUT_MATERIAL_PASS 0
@@ -16,15 +17,17 @@ struct VelocityVaryings {
     float4 previousClip : TEXCOORD1;
 };
 
-VelocityVaryings VelocityPositionOnlyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+VelocityVaryings VelocityPositionOnlyVertex(VertexInputAttributes input,
+                                            uint instanceId : SV_InstanceID) {
     VelocityVaryings varyings;
     const GpuSceneInstance instance = LoadGpuSceneInstance(GpuSceneInstanceIndex(instanceId));
     const float3 localPosition = GetVertexInputLocalPosition(input);
     const float3 translated = GpuSceneTranslatedWorldPosition(instance, localPosition);
     varyings.position = GpuSceneClipPosition(translated);
     varyings.currentClip = mul(float4(translated, 1.0), translatedWorldToClipNoJitter);
-    varyings.previousClip = mul(float4(GpuScenePreviousTranslatedWorldPosition(instance, localPosition), 1.0),
-                                prevTranslatedWorldToClipNoJitter);
+    varyings.previousClip =
+        mul(float4(GpuScenePreviousTranslatedWorldPosition(instance, localPosition), 1.0),
+            prevTranslatedWorldToClipNoJitter);
     return varyings;
 }
 

@@ -28,6 +28,7 @@ void DetachedValue::Reset() noexcept {
     field_ = nullptr;
     effectiveFlags_ = 0;
     acceptsReadOnly_ = false;
+    restore_ = false;
     enumeration_ = nullptr;
     keyEnumeration_ = nullptr;
     target_ = StructView{};

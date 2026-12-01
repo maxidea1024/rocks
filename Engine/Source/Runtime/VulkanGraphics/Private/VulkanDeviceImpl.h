@@ -291,6 +291,9 @@ struct RenderPassKey {
     VkAttachmentStoreOp depthStore = VK_ATTACHMENT_STORE_OP_STORE;
     VkAttachmentLoadOp stencilLoad = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     VkAttachmentStoreOp stencilStore = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    // 깊이 layout이 DEPTH_STENCIL_READ_ONLY_OPTIMAL인가다(패스 상태에 DepthWrite가 없을 때 —
+    // DepthRead와 SRV 합침 포함. 쓰기 구간에 합친 읽기 전용 사용은
+    // DEPTH_STENCIL_ATTACHMENT_OPTIMAL, RenderBase 8절 개정 73, LayoutFor와 같은 기준).
     bool depthReadOnly = false;
     // 모든 attachment의 표본 수다(render pass 호환 조건).
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
@@ -650,6 +653,8 @@ private:
         TextureHandle colors[MaxColorTargets];
         TextureHandle depth;
         bool depthReadOnly = false;
+        // 패스 동안 깊이 attachment의 추적 상태다(DepthAttachmentState).
+        ResourceAccess depthState = ResourceAccess::Unknown;
         RenderPassKey key;
         VkClearValue clears[MaxPassAttachments] = {};
         // 색 attachment마다 패스 끝에 resolve할 대상이다(ColorAttachment::resolveTarget).
