@@ -182,7 +182,7 @@ interface 리플렉션(CU9)은 지금 clang 앞단에 먼저 들어가고(IF1a·
 - **Core 키워드 표**
   - MetaCompiler 안의 표 하나이고, 항목은 **namespace에 속한 이름**이다(예: `rocks::int32`, `rocks::Vec3d`, `rocks::String`, `rocks::Array`).
   - 항목은 전역 키워드가 아니라 일반 탐색에 참여한다. 그래서 모듈 namespace의 같은 이름이 먼저 찾아지면 그것이 이긴다(C++와 같다).
-  - 항목은 `(값 종류, 플랫폼별 정규 철자)`다. 예: `rocks::int64` → Int64, Windows `long long`, Linux·Android·Mac `long`. 정규 철자는 지금 clang desugar 결과와 같아야 한다(원칙 1).
+  - 항목은 `(값 종류, 정규 철자)`다. 정규 철자는 지금 clang desugar 결과와 같아야 한다(원칙 1). 정수 별칭은 Core가 모든 대상에서 고정 철자로 정의하므로(`int64 = long long`, `uint64 = unsigned long long` — `Core/Types.h`) 대상과 무관하고, 대상에 따라 다른 것은 `usize`·`isize`(`decltype(sizeof(0))`)뿐이다 — Windows(LLP64) `unsigned long long`, 그 밖 64비트 대상(LP64) `unsigned long`. 구현은 `CoreKeywordTable`(별칭·Core 값·템플릿 기본 인자)이다.
   - 템플릿 키워드는 인자를 재귀로 해석한다(UE `UhtArrayProperty.cs:238-285`와 같은 구조). 대상: `Array`·`Optional`·`OrderedMap`·`OrderedSet`·`ObjectRef`·`WeakObjectRef`·`SoftObjectRef`·`ClassRef`·`ObjectRefArray`·`StructRefArray`·`ObjectRefMap`·`InstancedStruct`·`Event`·`SharedPtr`·`WeakPtr`·`UniquePtr` 등.
   - 항목마다 강한 참조 여부와 비소유 여부를 함께 둔다. 지금 `StrongReferenceTemplates`·`NonOwningTemplates`(`ClangAstParser.Canonical.cs:1144-1149`)를 옮긴 것이다.
   - CoreTypeBindings 모듈의 생성 소스가 항목마다 `static_assert(IsSameV<rocks::Vec3d, rocks::Vector3<double>>)`로 확인한다. 그래서 Core가 별칭을 바꾸면 그 빌드에서 바로 깨진다.
@@ -198,7 +198,12 @@ interface 리플렉션(CU9)은 지금 clang 앞단에 먼저 들어가고(IF1a·
 - **해석의 한계와 안전망**
   - 파서는 일반 헤더의 비리플렉션 선언을 보지 못한다. 그래서 그 선언이 리플렉션 이름을 가리는지 알 수 없다.
   - 이것은 모든 슬롯의 생성 `IsSameV` 검사(2.4절)가 본 컴파일에서 잡는다.
-- **해석 실패는 RMC2001이다.** 메시지는 철자, 위치, 찾은 범위다.
+- **해석 실패는 RMC2001이다.** 메시지는 철자, 위치, 찾은 범위다. 단 NATIVE 멤버의 비리플렉션 형식은 해석하지 않아도 된다 — 그 철자는 생성물·descriptor에 들어가지 않고(리플렉션 struct 판정과 Event 언급 판정에만 쓴다 — `CppEmitter`·`ModuleDescriptor` 조사 2026-12-01), 형질은 본 컴파일이 판정한다(6.3절). 그런 멤버의 철자는 쓴 철자 그대로 둔다.
+- **구현·검증(HP2b, 2026-12-01).** `TypeSpellingResolver`가 clang 앞단 덤프(`--frontend-dump` — EngineModular 37개 모듈)와 비교해 필드·base·함수 매개변수·반환 형식 4,624개가 정규 철자까지 모두 같다. NATIVE는 해석되는 171개가 같고 100개는 비리플렉션 형식이다. 정규 철자 규칙은 다음과 같다.
+  - 한정 이름은 앞 `::` 없이 쓴다.
+  - 기본값과 같은 끝 템플릿 인자는 뺀다(`ObjectRef<Object>` → `rocks::ObjectRef<>`).
+  - 중첩 닫기는 `>>`로 붙인다.
+  - 수식자는 `const T &`·`const T *` 형식이다.
 
 ## 6. 메타 때 값과 형질
 
@@ -296,7 +301,7 @@ NATIVE 멤버의 직접 형식과 템플릿 인자에서 값으로 만나는 레
 | | - 비리플렉션 NATIVE 값 레코드의 집합체 여부, NATIVE raw pointer 대상 | |
 | | - 리플렉션이 아닌 Object 파생 클래스 | |
 | HP1 | 토큰화·전처리·선언 파서(7절)와 위치 | **끝(2026-12-01)**: 모든 리플렉션 헤더를 읽고, 타입·필드(subobject 포함)·함수의 한정 이름·파일·줄이 지금 identity inventory와 같다 — EngineModular 37개 모듈(저장소의 모든 리플렉션 모듈), 타입 1,127개 차이 0. 필드·함수의 inventory 줄은 표지 줄이 아니라 이름 줄이다(표지가 따로 한 줄이면 다르다). 대조는 세션 탐침(inventory 파일 집합을 입력으로)으로 했고, 빌드 연결 대조는 HP5다 |
-| HP2 | 타입 이름 표·Core 키워드 표·해석(5절)과 키워드 표 생성 검사. 새 앞단이 SchemaModel(ClassModel)을 만들고 2.1·2.2절 규칙을 돈다. ConditionalScan을 파서에 합친다 | 모든 슬롯의 값 종류·대상·정규 철자가 지금과 같다(플랫폼별). **모든 메타 진단 시험의 RMC 코드·위치가 지금과 같다**(HP1에서 옮김 — 모델을 만들어야 규칙을 돌 수 있다) |
+| HP2 | **HP2a 끝**(앞단 모델 덤프 `--frontend-dump` — Cli 환경 변수 `ROCKS_META_FRONTEND_DUMP`가 켠다, 진단 자료). **HP2b 끝**(형식 해석 — 5절 구현·검증). 남은 것: HP2c 새 앞단의 모델 구성(덤프 비교 차이 0), HP2d 진단 동일성. 타입 이름 표·Core 키워드 표·해석(5절)과 키워드 표 생성 검사. 새 앞단이 SchemaModel(ClassModel)을 만들고 2.1·2.2절 규칙을 돈다. ConditionalScan을 파서에 합친다 | 모든 슬롯의 값 종류·대상·정규 철자가 지금과 같다(플랫폼별). **모든 메타 진단 시험의 RMC 코드·위치가 지금과 같다**(HP1에서 옮김 — 모델을 만들어야 규칙을 돌 수 있다) |
 | HP3 | 메타 때 값(6.1·6.2절), `Abstract` 필수, 4절 헤더 변경 | 열거자 값·배열 크기·추상성이 지금과 같다 |
 | HP4 | 생성 검사: 2절 C 항목 전부, 6.3·6.4절의 Core 템플릿·매크로(`NativeContainsStrongReferenceV`·집합체 멤버 열거·`ROCKS_NATIVE_MEMBERS`·`ROCKS_NATIVE_OPAQUE`·`ROCKS_NATIVE_POINTEE`·`ROCKS_NATIVE(WorldOnly)`)와 기존 헤더 선언 추가. 이 단계부터 지금 clang 앞단도 새 emitter를 쓴다 | 음성 시험마다 본 컴파일이 RMC 코드가 든 메시지로 실패한다. 기존 빌드가 모두 통과한다 |
 | HP5 | **shadow 비교**: 두 앞단을 함께 돌려 SchemaModel·descriptor·생성 텍스트를 비교한다(`ROCKS_META_FRONTEND=shadow`) | EngineModular·Sandbox·Commandlet·UIDemo·시험 fixture 전부 차이 0 |

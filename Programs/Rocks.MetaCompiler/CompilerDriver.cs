@@ -196,6 +196,8 @@ internal static class CompilerDriver
             withinArguments.Add("-");
             await ResolveWithinAsync(declared,
                 extra => ClangInvocation.RunAsync(new(compiler, withinArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+            // 앞단 비교 자료(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 환경 변수가 있을 때만, 결과에 영향 없음).
+            FrontEndModelDump.WriteIfRequested("clang", options, declared);
             schema = SchemaValidator.Validate(declared, imported);
             CheckEditorOnlyStructMembers(schema);
         }
