@@ -6,6 +6,7 @@
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <Serialization/RecordList.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 셰이더 워커 메시지(Docs/Design/ShaderSystem 11.1절 SC5) 인코딩이다. 최상위는 Record 하나,
 // job·형식·결과 목록은 RecordList, 작은 튜플 목록(처리기 버전·hook 인자·값·도구 확인)은 Bytes 값
@@ -142,8 +143,8 @@ public:
                    [value](ArchiveWriter& w) noexcept { return w.WriteBytes(value); });
     }
 
-    Result<void> Digest(Guid id, const Sha256Digest& value) noexcept {
-        return Bytes(id, Span<const uint8>(value.bytes, Sha256Digest::Bytes));
+    Result<void> Digest(Guid id, const ContentHash& value) noexcept {
+        return Bytes(id, Span<const uint8>(value.bytes, ContentHash::Bytes));
     }
 
     Result<void> Fingerprint(Guid id, const BuildFingerprint& value) noexcept {
@@ -257,21 +258,21 @@ Result<void> ReadFixedBytes(RecordReader& record, Guid id, uint8* out, usize siz
     return Result<void>::Success();
 }
 
-Result<void> ReadDigest(RecordReader& record, Guid id, Sha256Digest& out) noexcept {
-    return ReadFixedBytes(record, id, out.bytes, Sha256Digest::Bytes);
+Result<void> ReadDigest(RecordReader& record, Guid id, ContentHash& out) noexcept {
+    return ReadFixedBytes(record, id, out.bytes, ContentHash::Bytes);
 }
 
 Result<void> ReadFingerprint(RecordReader& record, Guid id, BuildFingerprint& out) noexcept {
     return ReadFixedBytes(record, id, out.bytes, BuildFingerprint::Bytes);
 }
 
-Result<void> ReadDigestFrom(ArchiveReader& reader, Sha256Digest& out) noexcept {
+Result<void> ReadDigestFrom(ArchiveReader& reader, ContentHash& out) noexcept {
     auto bytes = reader.ReadBytes();
-    if (!bytes || bytes.Value().Size() != Sha256Digest::Bytes) {
+    if (!bytes || bytes.Value().Size() != ContentHash::Bytes) {
         return Failure(ErrorCode::CorruptData);
     }
 
-    platform::MemoryCopy(out.bytes, bytes.Value().Data(), Sha256Digest::Bytes);
+    platform::MemoryCopy(out.bytes, bytes.Value().Data(), ContentHash::Bytes);
     return Result<void>::Success();
 }
 
@@ -311,7 +312,7 @@ Result<T*> Append(Array<T>& items) noexcept {
     return items.TryEmplaceBack(items.GetAllocator());
 }
 
-void WriteU32Le(Sha256& hasher, uint32 value) noexcept {
+void WriteU32Le(ContentHasher& hasher, uint32 value) noexcept {
     uint8 bytes[sizeof(uint32)];
     for (usize index = 0; index < sizeof(bytes); ++index) {
         bytes[index] = static_cast<uint8>(value >> (index * 8));
@@ -320,7 +321,7 @@ void WriteU32Le(Sha256& hasher, uint32 value) noexcept {
     hasher.Update(bytes);
 }
 
-void WriteU64Le(Sha256& hasher, uint64 value) noexcept {
+void WriteU64Le(ContentHasher& hasher, uint64 value) noexcept {
     uint8 bytes[sizeof(uint64)];
     for (usize index = 0; index < sizeof(bytes); ++index) {
         bytes[index] = static_cast<uint8>(value >> (index * 8));
@@ -329,7 +330,7 @@ void WriteU64Le(Sha256& hasher, uint64 value) noexcept {
     hasher.Update(bytes);
 }
 
-void WriteText(Sha256& hasher, const char* text) noexcept {
+void WriteText(ContentHasher& hasher, const char* text) noexcept {
     const StringView view = text != nullptr ? StringView(text) : StringView();
     WriteU64Le(hasher, view.ByteCount());
     hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(view.Data()), view.ByteCount()));
@@ -637,9 +638,9 @@ const char* ShaderWorkerExitDiagnostic(int32 code) noexcept {
     return "ShaderCompileWorker ended unexpectedly";
 }
 
-Sha256Digest ShaderToolTableSha256(Span<const ShaderTool> tools) noexcept {
+ContentHash ShaderToolTableSha256(Span<const ShaderTool> tools) noexcept {
     using namespace worker_protocol_detail;
-    Sha256 hasher;
+    ContentHasher hasher;
     WriteU64Le(hasher, tools.Size());
     for (const ShaderTool& tool : tools) {
         WriteText(hasher, tool.name);
@@ -650,7 +651,7 @@ Sha256Digest ShaderToolTableSha256(Span<const ShaderTool> tools) noexcept {
         for (usize index = 0; index < tool.fileCount; ++index) {
             const ShaderToolFile& file = tool.files[index];
             WriteText(hasher, file.path);
-            hasher.Update(Span<const uint8>(file.sha256.bytes, Sha256Digest::Bytes));
+            hasher.Update(Span<const uint8>(file.sha256.bytes, ContentHash::Bytes));
             WriteU64Le(hasher, file.size);
             WriteU32Le(hasher, static_cast<uint32>(file.role));
             WriteU32Le(hasher, file.hasDigest ? 1u : 0u);
@@ -927,9 +928,9 @@ Result<void> EncodeShaderWorkerResponse(const ShaderWorkerResponse& response,
                 step = inner.WriteString(tool.version.View());
             }
 
-            for (const Sha256Digest& digest : tool.executables) {
+            for (const ContentHash& digest : tool.executables) {
                 if (step) {
-                    step = inner.WriteBytes(Span<const uint8>(digest.bytes, Sha256Digest::Bytes));
+                    step = inner.WriteBytes(Span<const uint8>(digest.bytes, ContentHash::Bytes));
                 }
             }
         }
@@ -1019,7 +1020,7 @@ Result<void> DecodeShaderWorkerResponse(Span<const uint8> file,
                     return Failure(ErrorCode::OutOfMemory);
                 }
 
-                for (Sha256Digest& digest : tool.Value()->executables) {
+                for (ContentHash& digest : tool.Value()->executables) {
                     if (auto read = ReadDigestFrom(r, digest); !read) {
                         return read;
                     }

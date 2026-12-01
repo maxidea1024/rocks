@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageRangeReader.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 선택 payload(선택 sidecar) 형식 시험이다(Docs/Design/AssetSystem 21.1 1–5, 21.4 형식·머리·
 // 매니페스트·로드): Optional 항목만·Sidecar와 섞임, 세 공간의 정렬, RBSO 머리·종류 바꿔 끼움,
@@ -172,7 +173,8 @@ TEST(AssetOptional_LayoutAndHeaders) {
         CHECK(c.optionalSidecar.fileBytes == written.optional.Size() &&
               optional.offset + optional.rawBytes == c.optionalSidecar.fileBytes);
         CHECK(written.result.optionalSidecarBytes == written.optional.Size() &&
-              written.result.optionalSidecarSha256 == Sha256::Hash(written.optional.View()) &&
+              written.result.optionalSidecarSha256 ==
+                  ContentHasher::Hash(written.optional.View()) &&
               c.optionalSidecar.sha256 == written.result.optionalSidecarSha256);
         CHECK(written.optional[0] == 'R' && written.optional[1] == 'B' &&
               written.optional[2] == 'S' && written.optional[3] == 'O');
@@ -340,7 +342,7 @@ TEST(AssetOptional_ManifestFields) {
     CookedManifestEntry& entry = *added;
     entry.packageBytes = written.package.Size();
     entry.optionalSidecarBytes = 1234;
-    entry.optionalSidecarSha256 = Sha256::Hash(written.optional.View());
+    entry.optionalSidecarSha256 = ContentHasher::Hash(written.optional.View());
     Array<uint8> bytes(env.allocator);
     REQUIRE(WriteCookedManifest(env.allocator, manifest, bytes));
     auto read = ReadCookedManifest(env.allocator, bytes.View());
@@ -358,7 +360,7 @@ TEST(AssetOptional_ManifestFields) {
     CookedManifestEntry* base = AddEntry(owner, SceneId, "Optional");
     REQUIRE(base != nullptr);
     base->packageBytes = written.package.Size();
-    base->packageSha256 = Sha256::Hash(written.package.View());
+    base->packageSha256 = ContentHasher::Hash(written.package.View());
     base->bulkRawBytes = PartBytes;
     base->optionalSidecarBytes = written.result.optionalSidecarBytes;
     base->optionalSidecarSha256 = written.result.optionalSidecarSha256;
@@ -387,7 +389,9 @@ TEST(AssetOptional_ManifestFields) {
     CHECK(expect([](CookedManifestEntry& e) { e.optionalSidecarBytes += 1; },
                  F::OptionalSidecarBytes));
     CHECK(expect(
-        [](CookedManifestEntry& e) { e.optionalSidecarSha256 = Sha256::Hash(Span<const uint8>()); },
+        [](CookedManifestEntry& e) {
+            e.optionalSidecarSha256 = ContentHasher::Hash(Span<const uint8>());
+        },
         F::OptionalSidecarSha256));
     // 선택 payload는 bulkRawBytes에 들지 않는다.
     CHECK(expect([](CookedManifestEntry& e) { e.bulkRawBytes += PixelBytes; }, F::BulkRawBytes));

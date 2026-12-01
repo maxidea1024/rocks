@@ -3,6 +3,7 @@
 #include <AssetCooker/AssetCooker.module.generated.h>
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 전체 흐름 시험이다(Docs/Design/AssetSystem 10.2절 결정 8·10·11, "A4d 구현 세부" —
 // A4d2): 전체 쿠킹 두 번(두 번째는 전부 재사용·같은 매니페스트 byte — 시나리오 13), 부분 쿠킹(바뀐
@@ -149,7 +150,7 @@ TEST(CookProject_PartialRecooksChanged) {
     REQUIRE(CookProject(env.allocator, scene.Request(), result) && result.published);
     auto before = ReadCookedManifest(env.allocator, scene.files.Bytes(Manifest));
     REQUIRE(before);
-    const Sha256Digest oldLeaf = before.Value().Find(FixedId(LeafId))->packageSha256;
+    const ContentHash oldLeaf = before.Value().Find(FixedId(LeafId))->packageSha256;
 
     // Leaf를 다른 값으로 다시 쓴다(같은 id — target Registry).
     RootRef<Package> package;
@@ -180,7 +181,8 @@ TEST(CookProject_PartialRecooksChanged) {
     // 그대로, 보고서는 쓴다.
     const Array<uint8> mergedBytes = scene.Copy(Manifest);
     CookProjectRequest other = scene.Request(hero);
-    other.cookSettings = Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("X"), 1));
+    other.cookSettings =
+        ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("X"), 1));
     CookProjectResult incompatible(env.allocator);
     REQUIRE(CookProject(env.allocator, other, incompatible));
     CHECK(!incompatible.published && incompatible.partial && incompatible.cooked == 0 &&
@@ -368,7 +370,7 @@ TEST(CookProject_AllocationFailures) {
             if (pass == IncompatiblePass) {
                 request = scene.Request(heroPath);
                 request.cookSettings =
-                    Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("X"), 1));
+                    ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("X"), 1));
             }
 
             failing.FailOnAttempt(attempt);

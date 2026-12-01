@@ -3,6 +3,7 @@
 #include <AssetCooker/CookPublish.h>
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 루트 쓰기 잠금이다(Docs/Design/AssetSystem 10.3.1절 A4f4 1번).
 namespace rocks {
@@ -13,8 +14,8 @@ namespace {
 constexpr usize CookLockPathBytes = 256;
 
 // 쿠킹 루트(`<saved>/Cooked/<profile>`)의 SHA-256이다(조각을 차례로 넣는다 — 할당 없이).
-Sha256Digest CookRootDigest(StringView savedDirectory, StringView profileId) noexcept {
-    Sha256 hash;
+ContentHash CookRootDigest(StringView savedDirectory, StringView profileId) noexcept {
+    ContentHasher hash;
     const StringView pieces[] = {savedDirectory, "/", CookedDirectoryName, "/", profileId};
     for (StringView piece : pieces) {
         hash.Update(

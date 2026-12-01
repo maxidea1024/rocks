@@ -1,7 +1,7 @@
 #include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Base/Compiler.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/GeneratedFieldAccess.h>
 #include <Object/GeneratedFieldCodec.h>
@@ -82,9 +82,9 @@ Array<uint8> SaveOne(Allocator& allocator, ObjectRegistry& objects, ObjectHandle
 }
 
 // 명세의 지문 공식을 시험 쪽에서 따로 계산한다.
-Sha256Digest ExpectedFingerprint(uint8 configuration, Span<const uint8> record) noexcept {
+ContentHash ExpectedFingerprint(uint8 configuration, Span<const uint8> record) noexcept {
     static constexpr char Domain[] = "RocksClassDefaults";
-    Sha256 hasher;
+    ContentHasher hasher;
     hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(Domain), sizeof(Domain) - 1));
     hasher.Update(Span<const uint8>(&configuration, 1));
     const uint8 version[] = {static_cast<uint8>(ObjectGraphFormatVersion), 0, 0, 0};

@@ -1,7 +1,7 @@
 #include "ShaderSourceTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Platform/Thread.h>
 #include <ShaderCompiler/ShaderSourceCache.h>
 #include <TestSupport/Test.h>
@@ -44,7 +44,7 @@ TEST(ShaderPreprocessor_NormalizesBomAndLineEndings) {
     for (const ShaderIncludeFile& file : converted.shader.includes) {
         if (file.virtualPath.View() == StringView(Entry)) {
             found = true;
-            CHECK(file.sha256 == Sha256::Hash(Span<const uint8>(
+            CHECK(file.sha256 == ContentHasher::Hash(Span<const uint8>(
                                      reinterpret_cast<const uint8*>(mixed), sizeof(mixed) - 1)));
         }
     }
@@ -234,7 +234,7 @@ TEST(ShaderPreprocessor_ResolvesIncludesAndPragmaOnce) {
 
     const StringView inner("int inner;\n");
     CHECK(test.shader.includes[4].sha256 ==
-          Sha256::Hash(
+          ContentHasher::Hash(
               Span<const uint8>(reinterpret_cast<const uint8*>(inner.Data()), inner.ByteCount())));
 }
 
@@ -577,8 +577,8 @@ TEST(ShaderPreprocessor_GeneratedIncludeReadsMemoryContents) {
         if (file.virtualPath.View() == StringView("/Engine/Generated/Probe/Params.rsh")) {
             found = true;
             CHECK(file.sha256 ==
-                  Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>(Contents.Data()),
-                                                 Contents.ByteCount())));
+                  ContentHasher::Hash(Span<const uint8>(
+                      reinterpret_cast<const uint8*>(Contents.Data()), Contents.ByteCount())));
         }
     }
 

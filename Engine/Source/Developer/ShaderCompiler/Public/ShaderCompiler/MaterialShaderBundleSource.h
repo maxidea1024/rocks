@@ -4,7 +4,7 @@
 #include <AssetCooker/CookArtifacts.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <ShaderCore/ShaderType.h>
@@ -43,7 +43,7 @@ struct MaterialShaderBundle {
     StringView formatId{};
     // 셰이더 집합 id(MaterialSystem 8.6절 — 생성 원문·layout 서명·traits의 SHA-256)다. 묶음 id는
     // MaterialShaderBundleId(shaderSetId)다.
-    Sha256Digest shaderSetId{};
+    ContentHash shaderSetId{};
     // 생성 원문(/Engine/Generated/Material.rsh 텍스트)이다.
     StringView materialSource{};
     // MaterialShaderTraits 정규 바이트(머티리얼 거르기 입력 — SSD86)다. 원천이 읽기로 검사한

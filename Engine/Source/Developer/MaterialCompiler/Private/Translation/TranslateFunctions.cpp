@@ -5,7 +5,7 @@
 #include "FunctionNodeNames.h"
 
 #include <Base/NumericLimits.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
@@ -84,7 +84,7 @@ void SortSignaturePins(Array<FunctionSignaturePin>& pins) noexcept {
 
 // 펼친 그래프 id hash다(ExpandedGuid.h).
 Guid DeriveExpandedGuid(Span<const Guid> parts) noexcept {
-    Sha256 hasher;
+    ContentHasher hasher;
     for (const Guid& part : parts) {
         uint8 bytes[ExpandedGuidBytes];
         for (usize at = 0; at < ExpandedGuidHalfBytes; ++at) {
@@ -96,7 +96,7 @@ Guid DeriveExpandedGuid(Span<const Guid> parts) noexcept {
         hasher.Update(Span<const uint8>(bytes));
     }
 
-    const Sha256Digest digest = hasher.Finish();
+    const ContentHash digest = hasher.Finish();
     Guid out;
     for (usize at = 0; at < ExpandedGuidHalfBytes; ++at) {
         out.high = (out.high << ExpandedByteBits) | digest.bytes[at];

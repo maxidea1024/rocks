@@ -8,7 +8,7 @@
 //
 // 사용 예(쓰기 — 메모리):
 //   const NuggetStoredValue values[] = {{0, NuggetEncoding::Identity, raw.Size(),
-//                                        Sha256::Hash(raw), 0, {}, raw}};
+//                                        ContentHasher::Hash(raw), 0, {}, raw}};
 //   auto plan = PlanNuggetFile(allocator, NuggetBucketTexture, key, values, {}, {});
 //   Array<uint8> file(allocator);
 //   auto written = AppendNuggetFile(plan.Value(), values, file);
@@ -57,9 +57,9 @@ struct NuggetStoredValue {
     uint32 id = 0;
     NuggetEncoding encoding = NuggetEncoding::Identity;
     uint64 rawSize = 0;
-    Sha256Digest rawHash{};
+    ContentHash rawHash{};
     uint64 indexLength = 0;
-    Sha256Digest indexHash{};
+    ContentHash indexHash{};
     Span<const uint8> stored{};
 };
 
@@ -81,7 +81,7 @@ struct NuggetFilePlan {
 // values는 ValueId 오름차순이어야 한다. 오류: 정규 형식 위반(bucket·순서·한도·Identity의 크기
 // 불일치 등) InvalidArgument, Record 1 MiB 초과 CapacityExceeded, 할당 실패.
 ROCKS_ASSETNUGGET_API Result<NuggetFilePlan> PlanNuggetFile(Allocator& allocator, StringView bucket,
-                                                            const Sha256Digest& key,
+                                                            const ContentHash& key,
                                                             Span<const NuggetStoredValue> values,
                                                             Span<const NuggetInput> inputs,
                                                             Span<const uint8> meta) noexcept;
@@ -99,7 +99,7 @@ struct NuggetFileView {
     }
 
     NuggetRecord record;
-    Sha256Digest digest{};
+    ContentHash digest{};
     Array<uint64> offsets;
     Array<Array<uint8>> tables;
 };

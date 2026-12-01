@@ -2,6 +2,7 @@
 
 #include <Platform/File.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 비에셋 산출물 단계 시험이다(Docs/Design/AssetSystem 10.3.1절 A4f3): 단계 표(등록·중복·모르는
 // 종류·해제·사용 중 Busy·프로세스 표), 가짜 셰이더 라이브러리 단계로 쿠킹 흐름(게시·크기·SHA를
@@ -132,12 +133,12 @@ public:
     ErrorCode registerDuring = ErrorCode::None;
 
 private:
-    Sha256Digest Key(Allocator& allocator, StringView name, StringView format,
-                     bool development) const noexcept {
+    ContentHash Key(Allocator& allocator, StringView name, StringView format,
+                    bool development) const noexcept {
         StringBuilder<StagingInlineBytes> text(allocator);
         (void)text.TryAppendFormat("{}|{}|{}|{}", name, format, seed, development ? 1 : 0);
-        return Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>(text.View().Data()),
-                                              text.View().ByteCount()));
+        return ContentHasher::Hash(Span<const uint8>(
+            reinterpret_cast<const uint8*>(text.View().Data()), text.View().ByteCount()));
     }
 
     Result<void> Write(const CookArtifactRequest& request, CookArtifactSink& sink, StringView name,
@@ -158,7 +159,7 @@ private:
 
     Result<void> Make(const CookArtifactRequest& request, CookArtifactSink& sink, StringView name,
                       StringView format) noexcept {
-        const Sha256Digest key =
+        const ContentHash key =
             Key(*request.allocator, name, format, request.settings->cookDevelopmentShaders);
         for (const CookedManifestArtifact& candidate : request.reusable) {
             if (candidate.name.View() == name && candidate.formatId.View() == format &&
@@ -182,7 +183,7 @@ private:
         Allocator& allocator = *request.allocator;
         const StringView engine = CookedArtifactEngineName;
         const StringView project = CookedArtifactProjectName;
-        const Sha256Digest key = Key(allocator, engine, "D3D12_SM6", false);
+        const ContentHash key = Key(allocator, engine, "D3D12_SM6", false);
         StringBuilder<StagingInlineBytes> path(allocator);
         auto produce = [&](StringView name, StringView format) noexcept {
             return sink.Produce(CookArtifactOutput{name, format, key, path.View()});
@@ -517,7 +518,8 @@ TEST(CookArtifact_PartialAndVerify) {
     CHECK(verified.published && scene.stage.offered == 0);
 
     CookProjectRequest other = scene.Request();
-    other.profileSettings = Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("Z"), 1));
+    other.profileSettings =
+        ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("Z"), 1));
     CookProjectResult changed(env.allocator);
     REQUIRE(CookProject(env.allocator, other, changed));
     CHECK(changed.published && scene.stage.offered == 0);

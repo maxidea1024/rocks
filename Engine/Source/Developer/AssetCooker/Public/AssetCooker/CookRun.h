@@ -44,15 +44,15 @@ struct CookedPackage {
     Span<const CookedManifestDependency> dependencies{};
     // 쿠킹 패키지 byte와 SHA-256, 패키지 안 BulkIndex rawBytes 합이다(Sidecar 항목 제외).
     Span<const uint8> bytes{};
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     uint64 bulkRawBytes = 0;
     // sidecar 파일 byte와 SHA-256이다(AssetSystem 20.5 3 — 없으면 비어 있고 SHA는 0).
     Span<const uint8> sidecar{};
-    Sha256Digest sidecarSha256{};
+    ContentHash sidecarSha256{};
     // 선택 sidecar 파일 byte와 SHA-256이다(AssetSystem 21.1 6 — 없으면 비어 있고 SHA는 0).
     Span<const uint8> optionalSidecar{};
-    Sha256Digest optionalSidecarSha256{};
-    Sha256Digest cookKey{};
+    ContentHash optionalSidecarSha256{};
+    ContentHash cookKey{};
 };
 
 // 쿠킹 결과를 받는 곳이다(A4d 게시 — 시험은 메모리). Put의 오류는 실행을 멈추고 그대로 돌아온다.
@@ -74,7 +74,7 @@ struct CookRunRequest {
     // 대상과 같은 순서의 키다(ComputeCookKeys).
     const CookKeySet* keys = nullptr;
     const TargetProfile* profile = nullptr;
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     uint32 cookerVersion = CookerVersion;
     // 이번 쿠킹이 열어 둘 패키지 수 상한이다(0이면 InvalidArgument).
     usize maxOpenPackages = CookMaxOpenPackages;

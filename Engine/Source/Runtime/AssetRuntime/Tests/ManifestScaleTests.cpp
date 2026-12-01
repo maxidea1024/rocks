@@ -1,4 +1,5 @@
 #include "ManifestTestSupport.h"
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 매니페스트 v1의 규모·조합·결정성·퍼징 시험이다(Docs/Design/AssetSystem 10.1절 A1b):
 // 고정 byte(golden SHA-256과 체크인 v3 byte), 칸 종류·플래그·의존 특성 부분집합·경로 모양의 모든
@@ -499,8 +500,8 @@ TEST(CookedManifest_GoldenBytes) {
     REQUIRE(MakeGolden(manifest));
     Array<uint8> bytes(allocator);
     REQUIRE(WriteCookedManifest(allocator, manifest, bytes));
-    const Sha256Digest digest = Sha256::Hash(bytes.View());
-    String actual = HexOf(allocator, Span<const uint8>(digest.bytes, Sha256Digest::Bytes));
+    const ContentHash digest = ContentHasher::Hash(bytes.View());
+    String actual = HexOf(allocator, Span<const uint8>(digest.bytes, ContentHash::Bytes));
     if (!(actual.View() == GoldenDigest)) {
         test::RecordFailure(actual.CStr(), __FILE__, __LINE__);
     }

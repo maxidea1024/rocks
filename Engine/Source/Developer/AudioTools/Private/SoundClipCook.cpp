@@ -209,9 +209,9 @@ void FormatEncoderVersion(const audio::AudioCodecInfo& info, char (&out)[Encoder
 }
 
 // 너겟 지역 키다(3.37.3절 5번).
-Result<Sha256Digest> CookLocalKey(const CookContext& context, const ClipFacts& facts,
-                                  const SoundCookedLayout& layout,
-                                  const audio::AudioCodecInfo& info) noexcept {
+Result<ContentHash> CookLocalKey(const CookContext& context, const ClipFacts& facts,
+                                 const SoundCookedLayout& layout,
+                                 const audio::AudioCodecInfo& info) noexcept {
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, SoundNuggetProcessorId, context.nuggets->ProjectGeneration());
     writer.WriteGuid(TypeIdOf<SoundClip>());
@@ -785,7 +785,7 @@ Result<void> SoundClipCookProcessor::Cook(CookContext& context) const noexcept {
 
     // 5–6. 너겟 조회와 적중 수용 검사.
     NuggetCache* nuggets = context.nuggets;
-    Sha256Digest sccKey{};
+    ContentHash sccKey{};
     NuggetCacheGetResult got(allocator);
     bool hit = false;
     if (nuggets != nullptr) {

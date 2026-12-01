@@ -6,6 +6,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 손으로 쓴 파라미터 레이아웃 표(Docs/Design/ShaderSystem 7.2절 5항, 12.2.1절 SSD27)다. 규칙은 공개
 // 헤더 주석을 따른다.
@@ -57,17 +58,17 @@ bool IsName(StringView name) noexcept {
 }
 
 // 정규 byte를 hasher에 더한다(공개 헤더의 서명 byte 순서).
-void HashU8(Sha256& hasher, uint8 value) noexcept {
+void HashU8(ContentHasher& hasher, uint8 value) noexcept {
     hasher.Update(Span<const uint8>(&value, 1));
 }
 
-void HashU32(Sha256& hasher, uint32 value) noexcept {
+void HashU32(ContentHasher& hasher, uint32 value) noexcept {
     uint8 bytes[sizeof(uint32)];
     StoreLittleEndian<uint32>(bytes, value);
     hasher.Update(Span<const uint8>(bytes, sizeof(bytes)));
 }
 
-void HashName(Sha256& hasher, StringView name) noexcept {
+void HashName(ContentHasher& hasher, StringView name) noexcept {
     HashU8(hasher, static_cast<uint8>(name.ByteCount()));
     hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(name.Data()), name.ByteCount()));
 }
@@ -145,7 +146,7 @@ bool IsReservedName(StringView name) noexcept {
     return false;
 }
 
-void HashResource(Sha256& hasher, const ShaderParameterResource& resource) noexcept {
+void HashResource(ContentHasher& hasher, const ShaderParameterResource& resource) noexcept {
     HashName(hasher, resource.name);
     HashName(hasher, resource.samplerName);
     HashU8(hasher, static_cast<uint8>(resource.kind));
@@ -157,7 +158,7 @@ void HashResource(Sha256& hasher, const ShaderParameterResource& resource) noexc
 }
 
 // 표 하나의 정규 byte(공개 헤더의 "표 byte")를 hasher에 더한다.
-void HashLayout(Sha256& hasher, const ShaderParameterLayout& layout) noexcept {
+void HashLayout(ContentHasher& hasher, const ShaderParameterLayout& layout) noexcept {
     HashName(hasher, layout.name);
     HashName(hasher, layout.structName);
     HashU8(hasher, layout.rootConstants ? 1 : 0);
@@ -617,13 +618,13 @@ Result<void> ValidateShaderParameterLayouts(Span<const ShaderParameterLayout> la
     return Result<void>::Success();
 }
 
-Sha256Digest ShaderParameterLayoutSignature(Span<const ShaderParameterLayout> layouts) noexcept {
+ContentHash ShaderParameterLayoutSignature(Span<const ShaderParameterLayout> layouts) noexcept {
     using namespace parameter_layout_detail;
     if (layouts.IsEmpty()) {
-        return Sha256Digest{};
+        return ContentHash{};
     }
 
-    Sha256 hasher;
+    ContentHasher hasher;
     HashU32(hasher, static_cast<uint32>(layouts.Size()));
     for (const ShaderParameterLayout& layout : layouts) {
         HashLayout(hasher, layout);

@@ -56,6 +56,9 @@ struct CookArtifactRequest {
     // 단계가 CloseOpened로 닫는다(엔진 전용 쿠킹은 엔진 전용 배치의 집합 — AssetSystem 10.4절).
     // 시험은 null일 수 있다.
     EditorPackageSet* editorPackages = nullptr;
+    // 이번 쿠킹의 색인이다(처리기 유도 입력 — 다시 만들기가 Cook과 같은 유도를 한다, MaterialSystem
+    // 12.8절 MS3g). 시험은 null일 수 있다.
+    const AssetIndex* index = nullptr;
 };
 
 // 새로 만든 artifact 하나다.
@@ -65,7 +68,7 @@ struct CookArtifactOutput {
     StringView formatId{};
     // 단계가 정의하는 재사용 키다(셰이더 결과를 바꾸는 입력 전부 — CookSettings 칸 포함, 10.3.1절
     // A4f3 1번).
-    Sha256Digest cookKey{};
+    ContentHash cookKey{};
     // NewStagingPath가 준 경로에 다 쓰고 닫은 파일이다.
     StringView stagingFile{};
 };

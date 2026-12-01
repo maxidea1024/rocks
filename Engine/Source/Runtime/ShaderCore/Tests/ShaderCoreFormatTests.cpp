@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // ShaderCore 형식 시험이다(Docs/Design/ShaderSystem 12.2.1절 SSD7·SSD25–SSD27, SH2a2): 형식 사실
 // id, 손으로 쓴 파라미터 레이아웃 규칙(규칙마다 양성·음성)과 서명(정규 byte를 손으로 만들어 대조),
@@ -217,8 +218,8 @@ ShaderFormatFacts SampleFacts() noexcept {
     return facts;
 }
 
-Sha256Digest Digest(uint8 fill) noexcept {
-    Sha256Digest digest;
+ContentHash Digest(uint8 fill) noexcept {
+    ContentHash digest;
     memset(digest.bytes, fill, sizeof(digest.bytes));
     return digest;
 }
@@ -268,9 +269,9 @@ bool BuildSample(Array<uint8>& bytes) noexcept {
 
 // 파일 SHA-256을 다시 계산해 넣는다(표적 손상이 SHA 검사 뒤 규칙에 걸리게).
 void Reseal(Array<uint8>& bytes) noexcept {
-    memset(bytes.Data() + FileShaAt, 0, Sha256Digest::Bytes);
-    const Sha256Digest sha = Sha256::Hash(bytes.View());
-    memcpy(bytes.Data() + FileShaAt, sha.bytes, Sha256Digest::Bytes);
+    memset(bytes.Data() + FileShaAt, 0, ContentHash::Bytes);
+    const ContentHash sha = ContentHasher::Hash(bytes.View());
+    memcpy(bytes.Data() + FileShaAt, sha.bytes, ContentHash::Bytes);
 }
 
 // 한 번 바꾸고 다시 봉인한 byte가 CorruptPackage인가(이유에 part가 있어야 한다).
@@ -396,7 +397,7 @@ TEST(ShaderCore_ParameterLayoutRules) {
 }
 
 TEST(ShaderCore_ParameterLayoutSignatureIsCanonicalBytes) {
-    CHECK(ShaderParameterLayoutSignature({}) == Sha256Digest{});
+    CHECK(ShaderParameterLayoutSignature({}) == ContentHash{});
     const ShaderParameterMember passMembers[] = {{"tint", ShaderParameterType::Float4, 0, 0},
                                                  {"count", ShaderParameterType::Uint, 16, 0}};
     const ShaderParameterLayout layouts[] = {SampleLayout, {"Pass", false, 32, passMembers}};
@@ -420,8 +421,8 @@ TEST(ShaderCore_ParameterLayoutSignatureIsCanonicalBytes) {
         AppendU32(canonical, 0);
     }
 
-    const Sha256Digest signature = ShaderParameterLayoutSignature(layouts);
-    CHECK(signature == Sha256::Hash(canonical.View()));
+    const ContentHash signature = ShaderParameterLayoutSignature(layouts);
+    CHECK(signature == ContentHasher::Hash(canonical.View()));
     // 순서·칸 하나가 바뀌면 서명이 바뀐다.
     const ShaderParameterLayout swapped[] = {layouts[1], layouts[0]};
     CHECK(!(ShaderParameterLayoutSignature(swapped) == signature));
@@ -444,7 +445,7 @@ TEST(ShaderCore_ParameterLayoutBytesRoundTrip) {
     Array<uint8> bytes(TestAllocator());
     REQUIRE(EncodeShaderParameterLayouts(layouts, bytes));
     // 정규 byte의 SHA-256이 서명이다(SSD31 — 키 8행과 워커가 같은 byte를 본다).
-    CHECK(Sha256::Hash(bytes.View()) == ShaderParameterLayoutSignature(layouts));
+    CHECK(ContentHasher::Hash(bytes.View()) == ShaderParameterLayoutSignature(layouts));
     ShaderParameterLayoutSet decoded(TestAllocator());
     REQUIRE(DecodeShaderParameterLayouts(bytes.View(), decoded));
     REQUIRE(decoded.View().Size() == 2);
@@ -822,8 +823,8 @@ TEST(ShaderCore_LibraryRoundTrip) {
     // 파일 SHA는 자기 칸을 0으로 둔 byte의 SHA다.
     Array<uint8> zeroed(TestAllocator());
     REQUIRE(zeroed.TryAppend(bytes.View()));
-    memset(zeroed.Data() + FileShaAt, 0, Sha256Digest::Bytes);
-    CHECK(view.FileSha256() == Sha256::Hash(zeroed.View()));
+    memset(zeroed.Data() + FileShaAt, 0, ContentHash::Bytes);
+    CHECK(view.FileSha256() == ContentHasher::Hash(zeroed.View()));
     // 머리 golden 몇 칸.
     CHECK(memcmp(bytes.Data(), "RSHL", 4) == 0 &&
           LoadLittleEndian<uint32>(bytes.Data() + 4) == ShaderLibraryVersion);
@@ -893,18 +894,18 @@ TEST(ShaderCore_LibraryRoundTrip) {
 
 TEST(ShaderCore_MaterialShaderBundleIdIsLittleEndianPrefix) {
     // 묶음 id = 셰이더 집합 id 앞 8 byte(little-endian), 0이면 1(16.5절 SSD85).
-    Sha256Digest set = Digest(0xee);
+    ContentHash set = Digest(0xee);
     for (usize index = 0; index < sizeof(uint64); ++index) {
         set.bytes[index] = static_cast<uint8>(index + 1);
     }
 
     CHECK(MaterialShaderBundleId(set) == 0x0807060504030201ull);
-    CHECK(MaterialShaderBundleId(Sha256Digest{}) == EngineShaderBundleId + 1);
-    Sha256Digest zeroPrefix = Digest(0xab);
+    CHECK(MaterialShaderBundleId(ContentHash{}) == EngineShaderBundleId + 1);
+    ContentHash zeroPrefix = Digest(0xab);
     memset(zeroPrefix.bytes, 0, sizeof(uint64));
     CHECK(MaterialShaderBundleId(zeroPrefix) == 1u);
     // 앞 8 byte 밖은 묶음 id에 닿지 않는다(충돌은 쿠커가 진단한다 — SSD88).
-    Sha256Digest tail = set;
+    ContentHash tail = set;
     tail.bytes[sizeof(uint64)] ^= 0xff;
     CHECK(MaterialShaderBundleId(tail) == MaterialShaderBundleId(set));
 }
@@ -1167,7 +1168,7 @@ TEST(ShaderCore_ParameterLayoutNestedAndIdentityRules) {
     const ShaderParameterLayout list[] = {good};
     Array<uint8> bytes(TestAllocator());
     REQUIRE(EncodeShaderParameterLayouts(list, bytes));
-    CHECK(Sha256::Hash(bytes.View()) == ShaderParameterLayoutSignature(list));
+    CHECK(ContentHasher::Hash(bytes.View()) == ShaderParameterLayoutSignature(list));
     ShaderParameterLayoutSet decoded(TestAllocator());
     REQUIRE(DecodeShaderParameterLayouts(bytes.View(), decoded));
     REQUIRE(decoded.View().Size() == 1);
@@ -1388,7 +1389,7 @@ TEST(ShaderCore_ParameterLayoutResourceRules) {
     // 정규 byte 왕복·서명·모든 잘린 길이.
     Array<uint8> bytes(TestAllocator());
     REQUIRE(EncodeShaderParameterLayouts(list, bytes));
-    CHECK(Sha256::Hash(bytes.View()) == ShaderParameterLayoutSignature(list));
+    CHECK(ContentHasher::Hash(bytes.View()) == ShaderParameterLayoutSignature(list));
     ShaderParameterLayoutSet decoded(TestAllocator());
     REQUIRE(DecodeShaderParameterLayouts(bytes.View(), decoded));
     REQUIRE(decoded.View().Size() == 2);

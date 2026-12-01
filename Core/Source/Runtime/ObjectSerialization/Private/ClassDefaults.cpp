@@ -1,6 +1,6 @@
 #include "GraphSaveInternal.h"
 
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Object/ClassRef.h>
 #include <Object/SubobjectDefaultsContext.h>
 #include <Object/TypeRegistry.h>
@@ -287,9 +287,9 @@ bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     return true;
 }
 
-Sha256Digest Fingerprint(ClassDefaultsConfiguration configuration,
-                         Span<const uint8> record) noexcept {
-    Sha256 hasher;
+ContentHash Fingerprint(ClassDefaultsConfiguration configuration,
+                        Span<const uint8> record) noexcept {
+    ContentHasher hasher;
     hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(FingerprintDomain),
                                     sizeof(FingerprintDomain)));
     const uint8 configurationByte = static_cast<uint8>(configuration);

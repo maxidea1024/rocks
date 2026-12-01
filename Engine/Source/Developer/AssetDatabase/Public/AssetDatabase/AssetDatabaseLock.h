@@ -1,7 +1,7 @@
 #pragma once
 
 #include <AssetDatabase/ProjectLayout.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Platform/File.h>
 
 // 프로젝트 쓰기 잠금이다(Docs/Design/AssetSystem 8절, 7.1절 4 — A2a). 이 잠금을 쥔 프로세스만
@@ -72,7 +72,7 @@ private:
 private:
     platform::FileLock lock_;
     // 잡은 프로젝트 루트의 SHA-256이다.
-    Sha256Digest root_{};
+    ContentHash root_{};
 };
 
 } // namespace rocks

@@ -213,7 +213,7 @@ Result<PathKeyValue> ParseScalarText(const ValueType& type, const EnumSchema* en
             }
         }
 
-        auto parsed = Sha256Digest::ParseHex(text);
+        auto parsed = ContentHash::ParseHex(text);
         if (!parsed) {
             return invalid();
         }
@@ -234,7 +234,7 @@ Result<PathKeyValue> ParseScalarText(const ValueType& type, const EnumSchema* en
 
 Result<void> AppendScalarText(const ValueType& type, const EnumSchema* enumSchema,
                               const PathKeyValue& value, StringBuilderBase& out) noexcept {
-    char buffer[Sha256Digest::HexBytes + 1];
+    char buffer[ContentHash::HexBytes + 1];
     switch (type.kind) {
     case ValueKind::Bool:
         return out.TryAppend(value.boolean ? "true" : "false");
@@ -294,7 +294,7 @@ Result<void> AppendScalarText(const ValueType& type, const EnumSchema* enumSchem
     }
     case ValueKind::Digest256:
         value.digest.ToHex(buffer);
-        return out.TryAppend(StringView(buffer, Sha256Digest::HexBytes));
+        return out.TryAppend(StringView(buffer, ContentHash::HexBytes));
     case ValueKind::Utf8String:
     case ValueKind::Name:
         return out.TryAppend(value.text);

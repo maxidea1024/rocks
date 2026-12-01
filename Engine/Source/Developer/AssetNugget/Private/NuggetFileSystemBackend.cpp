@@ -8,6 +8,7 @@
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/DateTime.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 파일 시스템 에셋 너겟 backend다(Docs/Design/AssetSystem 9.1절 결정 7–9 —
 // NuggetFileSystemBackend.h).
@@ -15,7 +16,7 @@ namespace rocks {
 
 namespace {
 
-constexpr usize KeyHexBytes = Sha256Digest::HexBytes;
+constexpr usize KeyHexBytes = ContentHash::HexBytes;
 constexpr usize DirectoryHexBytes = 2;
 // Guid 표준 문자열 길이다(36자).
 constexpr usize GuidTextBytes = 36;
@@ -150,7 +151,7 @@ Result<void> ChooseStorage(Allocator& allocator, const NuggetPutValue& value, Ar
     out = NuggetStoredValue{};
     out.id = value.id;
     out.rawSize = value.bytes.Size();
-    out.rawHash = Sha256::Hash(value.bytes);
+    out.rawHash = ContentHasher::Hash(value.bytes);
     out.stored = value.bytes;
     if (value.bytes.Size() < NuggetStoreCompressBytes) {
         return Result<void>::Success();
@@ -181,7 +182,7 @@ Result<void> ChooseStorage(Allocator& allocator, const NuggetPutValue& value, Ar
 
     out.encoding = NuggetEncoding::Rcbk;
     out.indexLength = reader.Value().IndexBytes();
-    out.indexHash = Sha256::Hash(packed.View().Slice(0, reader.Value().IndexBytes()));
+    out.indexHash = ContentHasher::Hash(packed.View().Slice(0, reader.Value().IndexBytes()));
     out.stored = packed.View();
     return Result<void>::Success();
 }
@@ -198,10 +199,10 @@ NuggetFileSystemBackend::NuggetFileSystemBackend(Allocator& allocator, platform:
     rootStored_ = static_cast<bool>(root_.TryAssign(root));
 }
 
-Result<void> NuggetFileSystemBackend::EntryPath(const Sha256Digest& key,
+Result<void> NuggetFileSystemBackend::EntryPath(const ContentHash& key,
                                                 String& out) const noexcept {
     out.Clear();
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     key.ToHex(hex);
     Result<void> step = out.TryAppend(root_.View());
     if (step) {
@@ -698,7 +699,7 @@ NuggetPutResult NuggetFileSystemBackend::Put(const NuggetBackendPut& request) no
 // 대상이 이미 있을 때의 판정이다(9절 쓰기 — Rockpile 6.9절): 같은 digest Exists, 다른 digest
 // Conflict, 손상이면 shard 잠금 안에서 다시 보고 여전히 손상일 때만 교체, 다른 버전은 손대지
 // 않는다.
-NuggetPutResult NuggetFileSystemBackend::Settle(const Sha256Digest& key, StringView temporary,
+NuggetPutResult NuggetFileSystemBackend::Settle(const ContentHash& key, StringView temporary,
                                                 StringView entry, NuggetPutResult result) noexcept {
     // 결과를 정하고 임시 파일을 지운다(결과는 result에 남는다 — Record를 옮기지 않는다).
     auto finish = [&](NuggetStatus status, ErrorCode error) noexcept {
@@ -768,7 +769,7 @@ NuggetPutResult NuggetFileSystemBackend::Settle(const Sha256Digest& key, StringV
 
     // 손상 항목 교체: shard 잠금(키 첫 byte — 256개, 지우지 않는다) 안에서 다시 보고 여전히 손상일
     // 때만 바꾼다(조건부 갱신).
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     key.ToHex(hex);
     String lockPath(*allocator_);
     Result<void> step = lockPath.TryAppend(root_.View());
@@ -822,7 +823,7 @@ NuggetPutResult NuggetFileSystemBackend::Settle(const Sha256Digest& key, StringV
     return Move(result);
 }
 
-Result<void> NuggetFileSystemBackend::Touch(const Sha256Digest& key) noexcept {
+Result<void> NuggetFileSystemBackend::Touch(const ContentHash& key) noexcept {
     String path(*allocator_);
     if (auto built = EntryPath(key, path); !built) {
         return built;
@@ -837,7 +838,7 @@ Result<void> NuggetFileSystemBackend::Touch(const Sha256Digest& key) noexcept {
     return Result<void>::Success();
 }
 
-Result<bool> NuggetFileSystemBackend::Remove(const Sha256Digest& key) noexcept {
+Result<bool> NuggetFileSystemBackend::Remove(const ContentHash& key) noexcept {
     String path(*allocator_);
     if (auto built = EntryPath(key, path); !built) {
         return Result<bool>::Failure(built.Error());

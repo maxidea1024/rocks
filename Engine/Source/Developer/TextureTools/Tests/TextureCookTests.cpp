@@ -8,7 +8,7 @@
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
@@ -361,19 +361,19 @@ struct NuggetScene {
     }
 
     // key 항목 파일을 지운다.
-    bool Remove(const Sha256Digest& key) noexcept {
-        char hex[Sha256Digest::HexBytes + 1];
+    bool Remove(const ContentHash& key) noexcept {
+        char hex[ContentHash::HexBytes + 1];
         key.ToHex(hex);
         String path(allocator);
         return path.TryAppend(root.View()) && path.TryAppend("/") &&
                path.TryAppend(StringView(hex, 2)) && path.TryAppend("/") &&
-               path.TryAppend(StringView(hex, Sha256Digest::HexBytes)) && path.TryAppend(".rnug") &&
+               path.TryAppend(StringView(hex, ContentHash::HexBytes)) && path.TryAppend(".rnug") &&
                static_cast<bool>(platform::PhysicalFileSystem().Delete(path.View().Data(),
                                                                        path.View().ByteCount()));
     }
 
     // 항목을 values로 바꿔 쓴다(지우고 새 캐시로 Put — 같은 키 다른 값의 적중을 만든다).
-    bool Replace(const Sha256Digest& key, AssetId member, Array<NuggetValue>& values) noexcept {
+    bool Replace(const ContentHash& key, AssetId member, Array<NuggetValue>& values) noexcept {
         if (!Remove(key) || !Reopen()) {
             return false;
         }
@@ -627,7 +627,7 @@ TEST(TextureCook_Streaming) {
         for (uint32 index = 0; index < 2; ++index) {
             const Span<const uint8> bytes = scene.LoadedBulk(loaded, data->mips[index].bulk);
             CHECK(bytes.Size() == data->mips[index].byteSize &&
-                  Sha256::Hash(bytes) == data->mips[index].bulk.sha256);
+                  ContentHasher::Hash(bytes) == data->mips[index].bulk.sha256);
         }
 
         uint64 offset = 0;
@@ -1281,7 +1281,7 @@ TEST(TextureCook_AdjustNuggetKeys) {
     REQUIRE(nuggets.ready);
     TextureCookProcessor processor;
     REQUIRE(scene.MakeGray(1, 16, 16));
-    const auto keyAfter = [&](auto edit, Sha256Digest& out) noexcept {
+    const auto keyAfter = [&](auto edit, ContentHash& out) noexcept {
         if (!scene.Edit([&](Texture& texture) noexcept {
                 edit(texture);
                 return true;
@@ -1297,9 +1297,9 @@ TEST(TextureCook_AdjustNuggetKeys) {
         out = processor.LastNuggetKey();
         return true;
     };
-    Sha256Digest base{};
+    ContentHash base{};
     REQUIRE(keyAfter([](Texture&) noexcept {}, base));
-    Sha256Digest same{};
+    ContentHash same{};
     REQUIRE(keyAfter(
         [](Texture& texture) noexcept {
             texture.chromaKeyColor = Color{1, 2, 3, 4};
@@ -1309,10 +1309,10 @@ TEST(TextureCook_AdjustNuggetKeys) {
         },
         same));
     CHECK(same == base);
-    Sha256Digest brighter{};
+    ContentHash brighter{};
     REQUIRE(keyAfter([](Texture& texture) noexcept { texture.adjustBrightness = 1.3f; }, brighter));
     CHECK(brighter != base);
-    Sha256Digest keyed{};
+    ContentHash keyed{};
     REQUIRE(keyAfter(
         [](Texture& texture) noexcept {
             texture.adjustBrightness = 1.0f;
@@ -1321,11 +1321,11 @@ TEST(TextureCook_AdjustNuggetKeys) {
         },
         keyed));
     CHECK(keyed != base && keyed != brighter);
-    Sha256Digest recolored{};
+    ContentHash recolored{};
     REQUIRE(keyAfter([](Texture& texture) noexcept { texture.chromaKeyColor = Color{9, 9, 9, 9}; },
                      recolored));
     CHECK(recolored != keyed);
-    Sha256Digest nearOne{};
+    ContentHash nearOne{};
     REQUIRE(
         keyAfter([](Texture& texture) noexcept { texture.adjustBrightness = 1.00005f; }, nearOne));
     CHECK(nearOne != recolored);
@@ -1340,7 +1340,7 @@ TEST(TextureCook_DownscaleNuggetKeys) {
     REQUIRE(nuggets.ready);
     TextureCookProcessor processor;
     REQUIRE(scene.MakeGray(1, 16, 16));
-    const auto keyAfter = [&](auto edit, Sha256Digest& out) noexcept {
+    const auto keyAfter = [&](auto edit, ContentHash& out) noexcept {
         if (!scene.Edit([&](Texture& texture) noexcept {
                 edit(texture);
                 return true;
@@ -1356,35 +1356,35 @@ TEST(TextureCook_DownscaleNuggetKeys) {
         out = processor.LastNuggetKey();
         return true;
     };
-    Sha256Digest base{};
+    ContentHash base{};
     REQUIRE(keyAfter(
         [](Texture& texture) noexcept {
             texture.mipGenSettings = TextureMipGenSettings::SimpleAverage;
         },
         base));
-    Sha256Digest ignored{};
+    ContentHash ignored{};
     REQUIRE(keyAfter([](Texture& texture) noexcept { texture.downscale.defaultValue = 2.0f; },
                      ignored));
     CHECK(ignored == base);
-    Sha256Digest flat{};
+    ContentHash flat{};
     REQUIRE(keyAfter(
         [](Texture& texture) noexcept {
             texture.mipGenSettings = TextureMipGenSettings::NoMipmaps;
             texture.downscale.defaultValue = 1.0f;
         },
         flat));
-    Sha256Digest scaled{};
+    ContentHash scaled{};
     REQUIRE(
         keyAfter([](Texture& texture) noexcept { texture.downscale.defaultValue = 2.0f; }, scaled));
     CHECK(scaled != flat);
-    Sha256Digest sharpened{};
+    ContentHash sharpened{};
     REQUIRE(keyAfter(
         [](Texture& texture) noexcept {
             texture.downscaleOptions = TextureDownscaleOptions::Sharpen3;
         },
         sharpened));
     CHECK(sharpened != scaled);
-    Sha256Digest unscaled{};
+    ContentHash unscaled{};
     REQUIRE(keyAfter([](Texture& texture) noexcept { texture.downscale.defaultValue = 1.0f; },
                      unscaled));
     CHECK(unscaled == flat);
@@ -1399,7 +1399,7 @@ TEST(TextureCook_CompositeNuggetKeys) {
     REQUIRE(nuggets.ready);
     TextureCookProcessor processor;
     REQUIRE(scene.MakeGray(1, 16, 16));
-    const auto cookWith = [&](auto edit, Sha256Digest& key, CookOut& out) noexcept {
+    const auto cookWith = [&](auto edit, ContentHash& key, CookOut& out) noexcept {
         if (!scene.Edit([&](Texture& texture) noexcept {
                 edit(texture);
                 return true;
@@ -1414,10 +1414,10 @@ TEST(TextureCook_CompositeNuggetKeys) {
         key = processor.LastNuggetKey();
         return true;
     };
-    Sha256Digest base{};
+    ContentHash base{};
     CookOut plain(scene.allocator);
     REQUIRE(cookWith([](Texture&) noexcept {}, base, plain));
-    Sha256Digest disabled{};
+    ContentHash disabled{};
     CookOut off(scene.allocator);
     REQUIRE(cookWith(
         [&](Texture& texture) noexcept {
@@ -1428,7 +1428,7 @@ TEST(TextureCook_CompositeNuggetKeys) {
         },
         disabled, off));
     CHECK(disabled == base);
-    Sha256Digest red{};
+    ContentHash red{};
     CookOut mixed(scene.allocator);
     const uint64 before = processor.Builds();
     REQUIRE(cookWith(
@@ -1440,7 +1440,7 @@ TEST(TextureCook_CompositeNuggetKeys) {
     CHECK(!(mixed.sink.Bytes().Size() == plain.sink.Bytes().Size() &&
             platform::MemoryEquals(mixed.sink.Bytes().Data(), plain.sink.Bytes().Data(),
                                    plain.sink.Bytes().Size())));
-    Sha256Digest stronger{};
+    ContentHash stronger{};
     CookOut strong(scene.allocator);
     REQUIRE(cookWith([](Texture& texture) noexcept { texture.compositePower = 2.0f; }, stronger,
                      strong));
@@ -1504,7 +1504,7 @@ TEST(TextureCook_SourceMips) {
     }));
     CookOut single(scene.allocator);
     REQUIRE(scene.Cook(processor, single, nuggets.cache.Get()));
-    const Sha256Digest singleKey = processor.LastNuggetKey();
+    const ContentHash singleKey = processor.LastNuggetKey();
 
     // mip 1은 255 − mip 0의 2×2 표본(원본 mip은 생성 결과와 달라야 한다).
     Array<uint8> pixels(scene.allocator);
@@ -1557,7 +1557,7 @@ TEST(TextureCook_Nuggets) {
     CookOut first(scene.allocator);
     REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
     CHECK(processor.Builds() == 1 && nuggets.cache->Stats().stored == 1);
-    const Sha256Digest key = processor.LastNuggetKey();
+    const ContentHash key = processor.LastNuggetKey();
     {
         NuggetCacheGetResult record = nuggets.cache->Get(NuggetCacheGet{NuggetBucketTexture, key});
         REQUIRE(record.status == NuggetStatus::Hit);
@@ -1617,7 +1617,7 @@ TEST(TextureCook_Nuggets) {
     }
 
     // 키 변이는 미적중이다(서로 다른 키).
-    Array<Sha256Digest> seen(scene.allocator);
+    Array<ContentHash> seen(scene.allocator);
     REQUIRE(seen.TryPushBack(key));
     enum class Inside {
         LodBias,
@@ -1661,7 +1661,7 @@ TEST(TextureCook_Nuggets) {
         REQUIRE(scene.Cook(processor, out, nuggets.cache.Get()));
         CHECK(processor.Builds() == ++builds);
         bool distinct = true;
-        for (const Sha256Digest& other : seen) {
+        for (const ContentHash& other : seen) {
             distinct = distinct && !(other == processor.LastNuggetKey());
         }
 
@@ -1681,7 +1681,7 @@ TEST(TextureCook_Nuggets) {
         scene.profile.textureNorm16Supported = true;
         CookOut supported(scene.allocator);
         REQUIRE(scene.Cook(processor, supported, nuggets.cache.Get()));
-        const Sha256Digest unorm = processor.LastNuggetKey();
+        const ContentHash unorm = processor.LastNuggetKey();
         scene.profile.textureNorm16Supported = false;
         CookOut fallback(scene.allocator);
         REQUIRE(scene.Cook(processor, fallback, nuggets.cache.Get()));
@@ -1697,7 +1697,7 @@ TEST(TextureCook_Nuggets) {
     CookOut base(scene.allocator);
     REQUIRE(scene.Cook(processor, base, nuggets.cache.Get()));
     builds = processor.Builds();
-    const Sha256Digest baseKey = processor.LastNuggetKey();
+    const ContentHash baseKey = processor.LastNuggetKey();
     const uint64 stored = nuggets.cache->Stats().stored;
     {
         CookOut verified(scene.allocator);
@@ -1820,7 +1820,7 @@ TEST(TextureCook_FormatTargets) {
     }
 
     CHECK(processor.Builds() == 1);
-    const Sha256Digest windows = processor.LastNuggetKey();
+    const ContentHash windows = processor.LastNuggetKey();
     // Android OpenGL.
     REQUIRE(scene.profile.id.TryAssign("Android"));
     String gl(scene.allocator);
@@ -1922,7 +1922,7 @@ TEST(TextureCook_IspcFormats) {
     CHECK(first.sink.Bytes().Size() == second.sink.Bytes().Size() &&
           memcmp(first.sink.Bytes().Data(), second.sink.Bytes().Data(),
                  first.sink.Bytes().Size()) == 0);
-    const Sha256Digest bc7 = processor.LastNuggetKey();
+    const ContentHash bc7 = processor.LastNuggetKey();
     REQUIRE(scene.Edit([](Texture& texture) noexcept {
         texture.compressionForceAlpha = 1;
         return true;
@@ -1980,7 +1980,7 @@ TEST(TextureCook_AndroidAstcAndEac) {
     CookOut windows(scene.allocator);
     REQUIRE(cooked(windows, format));
     CHECK(format == graphics::PixelFormat::BC1UnormSrgb && processor.Builds() == 1);
-    const Sha256Digest windowsKey = processor.LastNuggetKey();
+    const ContentHash windowsKey = processor.LastNuggetKey();
     REQUIRE(scene.Edit([](Texture& texture) noexcept {
         texture.compressionQuality = TextureCompressionQuality::Highest;
         return true;
@@ -1995,7 +1995,7 @@ TEST(TextureCook_AndroidAstcAndEac) {
     REQUIRE(cooked(highest, format));
     CHECK(format == graphics::PixelFormat::ASTC4x4UnormSrgb && highest.warnings.IsEmpty());
     CHECK(processor.Builds() == 2);
-    const Sha256Digest highestKey = processor.LastNuggetKey();
+    const ContentHash highestKey = processor.LastNuggetKey();
     REQUIRE(scene.Edit([](Texture& texture) noexcept {
         texture.compressionQuality = TextureCompressionQuality::Default;
         return true;
@@ -2058,7 +2058,7 @@ TEST(TextureCook_ParallelMatchesSerial) {
         scene.scheduler = nullptr;
         CookOut serial(scene.allocator);
         REQUIRE(scene.Cook(processor, serial, nuggets.cache.Get()));
-        const Sha256Digest serialKey = processor.LastNuggetKey();
+        const ContentHash serialKey = processor.LastNuggetKey();
         const uint64 builds = processor.Builds();
         // 새 캐시에서 병렬로 다시 만든다(같은 키·같은 byte).
         char freshTag[48];

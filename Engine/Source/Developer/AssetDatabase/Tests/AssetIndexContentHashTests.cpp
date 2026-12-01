@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetIndexCache.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/FileError.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 색인 콘텐츠 해시 시험이다(Docs/Design/AssetSystem 10.2절 "A4b 구현 세부"): 처음 계산은 파일
 // 전체 SHA-256(조각 경계를 넘는 큰 파일·빈 파일 포함)이고 Stat(크기·수정 시각)이 같으면 열지 않고
@@ -177,8 +178,8 @@ struct HashScene {
     bool ready = false;
 };
 
-Sha256Digest HashOf(Span<const uint8> bytes) noexcept {
-    return Sha256::Hash(bytes);
+ContentHash HashOf(Span<const uint8> bytes) noexcept {
+    return ContentHasher::Hash(bytes);
 }
 
 } // namespace
@@ -194,7 +195,7 @@ TEST(AssetIndex_ContentHashComputesAndReuses) {
     CHECK(!scene.Entry(HeroId).hasContentHash);
 
     const uint32 opens = scene.files.opens;
-    auto hero = scene.index.ContentHash(scene.files, FixedId(HeroId));
+    auto hero = scene.index.ContentDigest(scene.files, FixedId(HeroId));
     REQUIRE(hero);
     CHECK(hero.Value() == HashOf(scene.sources.hero.View()));
     CHECK(scene.files.opens == opens + 1);
@@ -204,25 +205,25 @@ TEST(AssetIndex_ContentHashComputesAndReuses) {
     CHECK(scene.Entry(HeroId).contentHashTicks == info.modifiedTicks);
 
     // Stat이 같으면 열지 않는다.
-    auto again = scene.index.ContentHash(scene.files, FixedId(HeroId));
+    auto again = scene.index.ContentDigest(scene.files, FixedId(HeroId));
     REQUIRE(again);
     CHECK(again.Value() == hero.Value() && scene.files.opens == opens + 1);
 
     // 시각만 바뀌면 다시 읽는다(같은 값, 새 시각).
     scene.files.modifiedShift = 5;
-    auto shifted = scene.index.ContentHash(scene.files, FixedId(HeroId));
+    auto shifted = scene.index.ContentDigest(scene.files, FixedId(HeroId));
     REQUIRE(shifted);
     CHECK(shifted.Value() == hero.Value() && scene.files.opens == opens + 2);
     CHECK(scene.Entry(HeroId).contentHashTicks == info.modifiedTicks + 5);
 
     // 크기만 바뀌어 보여도(시각 같음) 다시 읽고 그 Stat 크기를 둔다. 돌아오면 또 다시 읽는다.
     scene.hook.alwaysSize = 1;
-    auto sized = scene.index.ContentHash(scene.hook, FixedId(HeroId));
+    auto sized = scene.index.ContentDigest(scene.hook, FixedId(HeroId));
     REQUIRE(sized);
     CHECK(sized.Value() == hero.Value() && scene.files.opens == opens + 3);
     CHECK(scene.Entry(HeroId).contentHashBytes == scene.sources.hero.Size() + 1);
     scene.hook.Reset();
-    auto restored = scene.index.ContentHash(scene.hook, FixedId(HeroId));
+    auto restored = scene.index.ContentDigest(scene.hook, FixedId(HeroId));
     REQUIRE(restored);
     CHECK(scene.files.opens == opens + 4);
     CHECK(scene.Entry(HeroId).contentHashBytes == scene.sources.hero.Size());
@@ -230,7 +231,7 @@ TEST(AssetIndex_ContentHashComputesAndReuses) {
     // 내용이 바뀌면 새 해시다.
     const uint8 small[] = {1, 2, 3};
     REQUIRE(scene.ReplaceFile("Hero.rasset", Span<const uint8>(small, sizeof(small))));
-    auto replaced = scene.index.ContentHash(scene.files, FixedId(HeroId));
+    auto replaced = scene.index.ContentDigest(scene.files, FixedId(HeroId));
     REQUIRE(replaced);
     CHECK(replaced.Value() == HashOf(Span<const uint8>(small, sizeof(small))));
     CHECK(scene.Entry(HeroId).contentHashBytes == sizeof(small));
@@ -243,14 +244,14 @@ TEST(AssetIndex_ContentHashComputesAndReuses) {
     }
 
     REQUIRE(scene.ReplaceFile("Villain.rasset", large.View()));
-    auto big = scene.index.ContentHash(scene.files, FixedId(VillainId));
+    auto big = scene.index.ContentDigest(scene.files, FixedId(VillainId));
     REQUIRE(big);
     CHECK(big.Value() == HashOf(large.View()));
     CHECK(scene.Entry(VillainId).contentHashBytes == LargeBytes);
 
     // 빈 파일.
     REQUIRE(scene.ReplaceFile("Villain.rasset", Span<const uint8>()));
-    auto empty = scene.index.ContentHash(scene.files, FixedId(VillainId));
+    auto empty = scene.index.ContentDigest(scene.files, FixedId(VillainId));
     REQUIRE(empty);
     CHECK(empty.Value() == HashOf(Span<const uint8>()));
     CHECK(scene.Entry(VillainId).contentHashBytes == 0);
@@ -263,9 +264,10 @@ TEST(AssetIndex_ContentHashRejects) {
     REQUIRE(env.Ready());
     HashScene scene(env, env.allocator);
     REQUIRE(scene.ready);
-    CHECK(scene.index.ContentHash(scene.files, FixedId(NowhereId)).Error() == ErrorCode::NotFound);
-    CHECK(scene.index.ContentHash(scene.files, AssetId{}).Error() == ErrorCode::NotFound);
-    CHECK(scene.index.ContentHash(scene.files, FixedId(LeafId)).Error() ==
+    CHECK(scene.index.ContentDigest(scene.files, FixedId(NowhereId)).Error() ==
+          ErrorCode::NotFound);
+    CHECK(scene.index.ContentDigest(scene.files, AssetId{}).Error() == ErrorCode::NotFound);
+    CHECK(scene.index.ContentDigest(scene.files, FixedId(LeafId)).Error() ==
           ErrorCode::AlreadyExists);
 
     const ErrorCode systemError = FileErrorCode(MemoryError);
@@ -286,25 +288,25 @@ TEST(AssetIndex_ContentHashRejects) {
         scene.hook.changeCall = item.changeCall;
         scene.hook.changeSize = item.changeSize;
         scene.hook.changeTicks = item.changeTicks;
-        CHECK(scene.index.ContentHash(scene.hook, FixedId(VillainId)).Error() == item.expected);
+        CHECK(scene.index.ContentDigest(scene.hook, FixedId(VillainId)).Error() == item.expected);
         CHECK(!scene.Entry(VillainId).hasContentHash);
     }
 
     scene.hook.Reset();
     REQUIRE(scene.ReplaceFile("Villain.rasset", scene.sources.villain.View(),
                               MemoryFault::OpenMissing));
-    CHECK(scene.index.ContentHash(scene.files, FixedId(VillainId)).Error() ==
+    CHECK(scene.index.ContentDigest(scene.files, FixedId(VillainId)).Error() ==
           FileErrorCode(MemoryMissing));
     REQUIRE(scene.ReplaceFile("Villain.rasset", scene.sources.villain.View(), MemoryFault::Read));
-    CHECK(scene.index.ContentHash(scene.files, FixedId(VillainId)).Error() == systemError);
+    CHECK(scene.index.ContentDigest(scene.files, FixedId(VillainId)).Error() == systemError);
     scene.files.Remove("Villain.rasset");
-    CHECK(scene.index.ContentHash(scene.files, FixedId(VillainId)).Error() ==
+    CHECK(scene.index.ContentDigest(scene.files, FixedId(VillainId)).Error() ==
           FileErrorCode(MemoryMissing));
     CHECK(!scene.Entry(VillainId).hasContentHash);
 
     // 고장을 걷으면 계산한다.
     REQUIRE(scene.files.AddFile("Villain.rasset", scene.sources.villain.View()));
-    auto computed = scene.index.ContentHash(scene.hook, FixedId(VillainId));
+    auto computed = scene.index.ContentDigest(scene.hook, FixedId(VillainId));
     REQUIRE(computed);
     CHECK(computed.Value() == HashOf(scene.sources.villain.View()));
 }
@@ -316,8 +318,8 @@ TEST(AssetIndex_ContentHashCachePersists) {
     REQUIRE(env.Ready());
     HashScene scene(env, env.allocator);
     REQUIRE(scene.ready);
-    auto hero = scene.index.ContentHash(scene.files, FixedId(HeroId));
-    auto villain = scene.index.ContentHash(scene.files, FixedId(VillainId));
+    auto hero = scene.index.ContentDigest(scene.files, FixedId(HeroId));
+    auto villain = scene.index.ContentDigest(scene.files, FixedId(VillainId));
     REQUIRE(hero && villain);
     const AssetIndexCacheKey key = MakeAssetIndexCacheKey(HashScene::ReadOptions());
     Array<uint8> bytes(env.allocator);
@@ -337,7 +339,7 @@ TEST(AssetIndex_ContentHashCachePersists) {
     CHECK(!leafEntry.Value()->hasContentHash);
 
     const uint32 opens = scene.files.opens;
-    auto cached = reused.ContentHash(scene.files, FixedId(HeroId));
+    auto cached = reused.ContentDigest(scene.files, FixedId(HeroId));
     REQUIRE(cached);
     CHECK(cached.Value() == hero.Value() && scene.files.opens == opens);
 
@@ -350,7 +352,7 @@ TEST(AssetIndex_ContentHashCachePersists) {
     CHECK(staleEntry.Value()->hasContentHash &&
           staleEntry.Value()->contentHashTicks != staleEntry.Value()->modifiedTicks);
     const uint32 before = scene.files.opens;
-    auto reread = stale.ContentHash(scene.files, FixedId(VillainId));
+    auto reread = stale.ContentDigest(scene.files, FixedId(VillainId));
     REQUIRE(reread);
     CHECK(reread.Value() == villain.Value() && scene.files.opens == before + 1);
 }
@@ -366,7 +368,7 @@ TEST(AssetIndex_ContentHashAllocationFailures) {
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         failing.FailOnAttempt(attempt);
-        auto hashed = scene.index.ContentHash(scene.files, FixedId(HeroId));
+        auto hashed = scene.index.ContentDigest(scene.files, FixedId(HeroId));
         const bool failed = failing.Failed();
         failing.DisableFailure();
         if (!failed) {

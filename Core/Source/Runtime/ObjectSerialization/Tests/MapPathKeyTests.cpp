@@ -101,7 +101,7 @@ TEST(PathKey_WireMatchesElementBytesAndRejectsNonCanonical) {
     PathKeyValue guid = KeyOf(ValueKind::AssetId);
     guid.guid = Guid{0x0102030405060708, 0x1112131415161718};
     PathKeyValue digest = KeyOf(ValueKind::Digest256);
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.digest.bytes[index] = static_cast<uint8>(index * 7);
     }
 
@@ -126,7 +126,7 @@ TEST(PathKey_WireMatchesElementBytesAndRejectsNonCanonical) {
         {&guid,
          archive([&](ArchiveWriter& out) noexcept { return out.WriteGuid(guid.guid).IsOk(); })},
         {&digest, archive([&](ArchiveWriter& out) noexcept {
-             return out.WriteBytes(Span<const uint8>(digest.digest.bytes, Sha256Digest::Bytes))
+             return out.WriteBytes(Span<const uint8>(digest.digest.bytes, ContentHash::Bytes))
                  .IsOk();
          })},
         {&text,

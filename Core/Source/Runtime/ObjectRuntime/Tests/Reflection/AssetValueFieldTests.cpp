@@ -5,7 +5,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// B3a 값 종류(AssetId·Sha256Digest·SoftObjectRef)의 필드 접근 시험이다(Docs/Design/
+// B3a 값 종류(AssetId·ContentHash·SoftObjectRef)의 필드 접근 시험이다(Docs/Design/
 // ReflectionFoundations.ko.md 3.1–3.3·3.5–3.6절): 수동 등록 규칙, AssetId 문자열 표기,
 // SoftObjectRef의 이동·복사 의미, 소프트 참조 쓰기의 staged·미등록 callback 검증, OOM·논리 파괴
 // 원자성, 읽기 전용과 값 검사의 순서.

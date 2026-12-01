@@ -127,14 +127,14 @@ TEST(Audio_Opus_DecodeHashFixed) {
     SystemAllocator allocator;
     DecodedSourceAudio audio(allocator);
     REQUIRE(DecodeOpus(Bytes(OpusStereo), audio));
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     DecodedDigest(audio, hex);
 #if ROCKS_ARCH_X64
     CHECK(StringView(hex) == StringView(StereoDigestX64));
 #else
     DecodedSourceAudio again(allocator);
     REQUIRE(DecodeOpus(Bytes(OpusStereo), again));
-    char repeated[Sha256Digest::HexBytes + 1];
+    char repeated[ContentHash::HexBytes + 1];
     DecodedDigest(again, repeated);
     CHECK(StringView(hex) == StringView(repeated));
 #endif

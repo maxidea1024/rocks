@@ -6,7 +6,7 @@
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Build/EngineVersion.h>
 #include <Core/Build/BuildFingerprint.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Platform/File.h>
 
 // 색인 캐시다(Docs/Design/AssetSystem 7절 캐시, 7.1절 16 A2d1).
@@ -45,18 +45,18 @@ struct AssetIndexCacheKey {
     uint32 schemaVersion = AssetIndexCacheSchemaVersion;
     uint32 semanticVersion = AssetIndexCacheSemanticVersion;
     // NFC·caseless 키 표의 Unicode 버전 텍스트의 SHA-256이다.
-    Sha256Digest unicode{};
+    ContentHash unicode{};
     // 호환 엔진 버전(주·부 — NewerVersion 판정이 보는 것)이다. 엔진 축을 끈 실행(빈 엔진 버전)은
     // 정의상 주·부가 0이라(EngineVersion::IsEmpty) 켠 실행과 키가 다르다 — 따로 칸을 두지 않는다.
     uint16 compatibleMajor = 0;
     uint16 compatibleMinor = 0;
     // 읽기 옵션 customVersions 목록(id·버전)의 SHA-256이다.
-    Sha256Digest customVersions{};
+    ContentHash customVersions{};
     // 이름 정규화 파일 시스템인지다(FileSystemNormalizesNames — 비 NFC 이름 판정이 기댄다).
     bool normalizesNames = FileSystemNormalizesNames;
     // 마운트별 콘텐츠 루트 절대 경로의 SHA-256이다(4.7절 4 — `--engine-dir`·엔진 checkout이
     // 바뀌면 같은 상대 이름·크기·시각이어도 다시 읽는다). 레이아웃 없는 키는 0이다.
-    Sha256Digest roots{};
+    ContentHash roots{};
 
     friend bool operator==(const AssetIndexCacheKey&, const AssetIndexCacheKey&) noexcept = default;
 };
@@ -87,7 +87,7 @@ struct AssetIndexCacheEntry {
     TypeId type{};
     bool readOnly = false;
     // 콘텐츠 해시와 그 Stat 값이다(AssetIndexEntry와 같은 뜻 — 쓰는 쪽이 Stat 대조로만 믿는다).
-    Sha256Digest contentHash{};
+    ContentHash contentHash{};
     uint64 contentHashBytes = 0;
     int64 contentHashTicks = 0;
     bool hasContentHash = false;

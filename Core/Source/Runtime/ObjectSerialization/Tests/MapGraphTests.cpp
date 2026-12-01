@@ -11,9 +11,9 @@ using namespace rocks::test::map;
 
 namespace {
 
-Sha256Digest DigestOf(uint8 seed) noexcept {
-    Sha256Digest digest{};
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash DigestOf(uint8 seed) noexcept {
+    ContentHash digest{};
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index);
     }
 
@@ -226,10 +226,10 @@ TEST(MapGraph_DuplicateKeysAreRejected) {
             return out.WriteString("Tag_7").IsOk() && out.WriteString("tag_7").IsOk();
         });
         CHECK(load("tags", SetWireTag, tags) == ErrorCode::CorruptData);
-        const Sha256Digest digest = DigestOf(1);
+        const ContentHash digest = DigestOf(1);
         auto flags = MapPayload(
             allocator, WireType::Bytes, WireType::Bool, 2, [&](ArchiveWriter& out) noexcept {
-                const Span<const uint8> bytes(digest.bytes, Sha256Digest::Bytes);
+                const Span<const uint8> bytes(digest.bytes, ContentHash::Bytes);
                 return out.WriteBytes(bytes).IsOk() && out.WriteBool(true).IsOk() &&
                        out.WriteBytes(bytes).IsOk() && out.WriteBool(false).IsOk();
             });

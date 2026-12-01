@@ -366,10 +366,10 @@ TEST(CookConfig_Hashes) {
     TargetProfile again(scene.env.allocator);
     REQUIRE(scene.Profile("Windows", again, nullptr));
     CHECK(HashTargetProfile(context, again).Value() == baseHash.Value());
-    Array<Sha256Digest> seen(scene.env.allocator);
+    Array<ContentHash> seen(scene.env.allocator);
     REQUIRE(seen.TryPushBack(baseHash.Value()));
-    auto distinct = [&](const Sha256Digest& digest) noexcept {
-        for (const Sha256Digest& other : seen) {
+    auto distinct = [&](const ContentHash& digest) noexcept {
+        for (const ContentHash& other : seen) {
             if (other == digest) {
                 return false;
             }
@@ -528,9 +528,9 @@ TEST(CookConfig_AllocationFailures) {
         auto readSettings = ReadCookSettings(context, settings, diagnostics, nullptr);
         // 앞 읽기가 실패하면 SHA-256은 건너뛴다(성공으로 둔다 — 단언은 실패한 호출만 본다).
         auto profileHash = readProfile ? HashTargetProfile(context, profile)
-                                       : Result<Sha256Digest>::Success(Sha256Digest{});
+                                       : Result<ContentHash>::Success(ContentHash{});
         auto settingsHash = readSettings ? HashCookSettings(context, settings)
-                                         : Result<Sha256Digest>::Success(Sha256Digest{});
+                                         : Result<ContentHash>::Success(ContentHash{});
         const bool failed = failing.Attempts() >= attempt;
         failing.DisableFailure();
         if (!failed) {

@@ -4,6 +4,7 @@
 #include <Object/ConstructionContext.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 빈틈 리뷰가 찾은 경로의 시험이다(Docs/Design/AssetSystem 5.3절, 5.7절 13·14, 14.1.2절):
 // 헤더 크기 상한의 두 칸, 엔진·컨테이너 버전 경계, writer의 섹션 크기·null id 패키지·Package 객체
@@ -675,7 +676,7 @@ TEST(AssetPackage_BulkValueRules) {
         extra.rawBytes = 3;
         const uint8 bytes[3] = {7, 8, 9};
         extra.crc32 = Crc32(Span<const uint8>(bytes, 3));
-        extra.sha256 = Sha256::Hash(Span<const uint8>(bytes, 3));
+        extra.sha256 = ContentHasher::Hash(Span<const uint8>(bytes, 3));
         (void)section->bytes.TryResize(static_cast<usize>(extra.offset));
         (void)section->bytes.TryAppend(Span<const uint8>(bytes, 3));
         (void)rows.TryPushBack(extra);

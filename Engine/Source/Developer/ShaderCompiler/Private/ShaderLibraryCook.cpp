@@ -10,6 +10,7 @@
 #include <ShaderCore/ShaderPermutation.h>
 #include <stdio.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 셰이더 라이브러리 쿠킹(Docs/Design/ShaderSystem 12.2.1절 SSD28)이다. 규칙은 공개 헤더 주석을
 // 따른다.
@@ -33,7 +34,7 @@ struct JobStorage {
     ShaderDefine defines[MaxShaderPermutationDimensions] = {};
     char values[MaxShaderPermutationDimensions][DefineValueBytes] = {};
     usize defineCount = 0;
-    Sha256Digest signature{};
+    ContentHash signature{};
 };
 
 // 항목 하나의 값 목록이다.
@@ -132,7 +133,7 @@ ShaderLibraryCookOutcome PublishFile(platform::FileSystem& files, Allocator& all
         }
 
         if (!read || !existed || existing.Size() != bytes.Size() ||
-            !(Sha256::Hash(existing.View()) == Sha256::Hash(bytes))) {
+            !(ContentHasher::Hash(existing.View()) == ContentHasher::Hash(bytes))) {
             return ShaderLibraryCookOutcome::CorruptEntry;
         }
 
@@ -264,7 +265,7 @@ SymbolWrite WriteSymbolFile(platform::FileSystem& files, Allocator& allocator, S
     }
 
     if (symbols.name.IsEmpty()) {
-        char hex[Sha256Digest::HexBytes + 1];
+        char hex[ContentHash::HexBytes + 1];
         result.key.ToHex(hex);
         if (!path.TryAppend(StringView(hex)) ||
             !path.TryAppend(StringView(ShaderDebugSymbolExtension(symbols.kind)))) {
@@ -367,24 +368,23 @@ public:
         U32(static_cast<uint32>(value >> 32));
     }
 
-    void Digest(const Sha256Digest& digest) noexcept {
-        hasher_.Update(Span<const uint8>(digest.bytes, Sha256Digest::Bytes));
+    void Digest(const ContentHash& digest) noexcept {
+        hasher_.Update(Span<const uint8>(digest.bytes, ContentHash::Bytes));
     }
 
-    Sha256Digest Finish() noexcept {
+    ContentHash Finish() noexcept {
         return hasher_.Finish();
     }
 
 private:
-    Sha256 hasher_;
+    ContentHasher hasher_;
 };
 
 // 라이브러리 cookKey다(Docs/Design/ShaderSystem 16.1절 SSD46). entries는 BuildShaderLibrary에 넘긴
 // 항목 표(조합 순서), jobKeys는 정렬할 job 키 사본이다.
-Sha256Digest LibraryCookKey(const ShaderLibraryCookDesc& desc, const ShaderFormatSnapshot& format,
-                            const Sha256Digest& typeSet,
-                            Span<const ShaderLibraryBuildEntry> entries,
-                            Span<Sha256Digest> jobKeys) noexcept {
+ContentHash LibraryCookKey(const ShaderLibraryCookDesc& desc, const ShaderFormatSnapshot& format,
+                           const ContentHash& typeSet, Span<const ShaderLibraryBuildEntry> entries,
+                           Span<ContentHash> jobKeys) noexcept {
     CookKeyWriter writer;
     writer.U64(ShaderLibraryCookerGuid.high);
     writer.U64(ShaderLibraryCookerGuid.low);
@@ -406,11 +406,11 @@ Sha256Digest LibraryCookKey(const ShaderLibraryCookDesc& desc, const ShaderForma
         writer.U8(entry.developmentOnly ? 1 : 0);
     }
 
-    algo::Sort(jobKeys, [](const Sha256Digest& left, const Sha256Digest& right) noexcept {
-        return memcmp(left.bytes, right.bytes, Sha256Digest::Bytes) < 0;
+    algo::Sort(jobKeys, [](const ContentHash& left, const ContentHash& right) noexcept {
+        return memcmp(left.bytes, right.bytes, ContentHash::Bytes) < 0;
     });
     writer.U32(static_cast<uint32>(jobKeys.Size()));
-    for (const Sha256Digest& key : jobKeys) {
+    for (const ContentHash& key : jobKeys) {
         writer.Digest(key);
     }
 
@@ -438,7 +438,7 @@ bool BundleLess(const MaterialShaderBundle* left, const MaterialShaderBundle* ri
         return leftId < rightId;
     }
 
-    const int set = memcmp(left->shaderSetId.bytes, right->shaderSetId.bytes, Sha256Digest::Bytes);
+    const int set = memcmp(left->shaderSetId.bytes, right->shaderSetId.bytes, ContentHash::Bytes);
     if (set != 0) {
         return set < 0;
     }
@@ -460,8 +460,8 @@ Result<void> AddBundleProblem(ShaderLibraryCookReport& report, StringView format
 
     ShaderLibraryBundleProblem& stored = report.bundleProblems[report.bundleProblems.Size() - 1];
     CopyText(stored.formatId, sizeof(stored.formatId), formatId);
-    char set[Sha256Digest::HexBytes + 1];
-    char other[Sha256Digest::HexBytes + 1];
+    char set[ContentHash::HexBytes + 1];
+    char other[ContentHash::HexBytes + 1];
     char bundle[BundleIdHexBytes];
     problem.shaderSetId.ToHex(set);
     problem.otherShaderSetId.ToHex(other);
@@ -610,8 +610,8 @@ Result<void> NormalizeBundles(const ShaderLibraryCookDesc& desc, StringView form
 
 // 라이브러리 파일 경로다.
 Result<void> BuildPath(const ShaderLibraryCookDesc& desc, StringView formatId,
-                       const Sha256Digest& fileSha, String& out) noexcept {
-    char hex[Sha256Digest::HexBytes + 1];
+                       const ContentHash& fileSha, String& out) noexcept {
+    char hex[ContentHash::HexBytes + 1];
     fileSha.ToHex(hex);
     const StringView pieces[] = {desc.outputDirectory,
                                  "/",
@@ -701,7 +701,7 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
         return Fail(ErrorCode::OutOfMemory);
     }
 
-    const Sha256Digest typeSet = desc.registry->TypeSetDigest();
+    const ContentHash typeSet = desc.registry->TypeSetDigest();
     ErrorCode firstError = ErrorCode::None;
     Array<ShaderLibraryCombination> plans(allocator);
     for (const ShaderFormatSnapshot* snapshot : desc.formats) {
@@ -898,7 +898,7 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
         }
 
         // job 키 사본(정렬용)이다. 성공한 job은 키가 있다(키 계산이 컴파일 앞이다).
-        Array<Sha256Digest> jobKeys(allocator);
+        Array<ContentHash> jobKeys(allocator);
         if (!jobKeys.TryReserve(results.Size())) {
             return Fail(ErrorCode::OutOfMemory);
         }
@@ -908,7 +908,7 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
         }
 
         line.cookKey = LibraryCookKey(desc, *snapshot, typeSet, entries.View(),
-                                      Span<Sha256Digest>(jobKeys.Data(), jobKeys.Size()));
+                                      Span<ContentHash>(jobKeys.Data(), jobKeys.Size()));
         line.hasCookKey = true;
         ShaderLibraryBuildDesc build;
         build.kind = desc.library;

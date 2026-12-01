@@ -8,7 +8,7 @@
 #include <TestSupport/Test.h>
 #include "GraphTestSupport.h"
 
-// B3a 값 종류(AssetId·Sha256Digest·SoftObjectRef)의 스키마·등록된 쓰기 검증·그래프 왕복·잘못된
+// B3a 값 종류(AssetId·ContentHash·SoftObjectRef)의 스키마·등록된 쓰기 검증·그래프 왕복·잘못된
 // 저장값 거부 시험이다(Docs/Design/ReflectionFoundations.ko.md 3.1–3.3절). 필드 접근의 원자성과
 // SoftObjectRef 자체 의미는 ObjectRuntime의 AssetValueFieldTests가 본다.
 using namespace rocks;
@@ -44,9 +44,9 @@ constexpr AssetId SourceAsset{Guid{0x0123456789abcdefull, 0xfedcba9876543210ull}
 constexpr AssetId IconAsset{Guid{0x1111222233334444ull, 0x5555666677778888ull}};
 constexpr AssetId AnyAsset{Guid{0x9999aaaabbbbccccull, 0xddddeeeeffff0000ull}};
 
-Sha256Digest SampleDigest() noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash SampleDigest() noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(index * 7 + 1);
     }
 

@@ -4,7 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <ShaderCore/ShaderBindingLayout.h>
@@ -312,12 +312,12 @@ ValidateShaderParameterLayouts(Span<const ShaderParameterLayout> layouts,
 //   little-endian, 목록 순서 그대로. identity는 이름에서 다시 계산되므로 넣지 않고, 생성 원문과 그
 //   경로도 넣지 않는다 (원문은 include 폐포로 job 키에 들어간다).
 // 목록은 ValidateShaderParameterLayouts를 통과해야 한다(이름 byte 수가 u8 안이다).
-ROCKS_SHADERCORE_API Sha256Digest
+ROCKS_SHADERCORE_API ContentHash
 ShaderParameterLayoutSignature(Span<const ShaderParameterLayout> layouts) noexcept;
 
-// 표 목록의 정규 byte(위 서명의 입력과 같다 — Sha256(byte) = 서명)를 out 끝에 붙인다. 관리자가 워커
-// job에 담아 보낸다(SSD31). 오류: 목록이 ValidateShaderParameterLayouts를 통과하지 못하면
-// InvalidArgument(out은 바뀌지 않는다), 할당 실패.
+// 표 목록의 정규 byte(위 서명의 입력과 같다 — ContentHasher(byte) = 서명)를 out 끝에 붙인다.
+// 관리자가 워커 job에 담아 보낸다(SSD31). 오류: 목록이 ValidateShaderParameterLayouts를 통과하지
+// 못하면 InvalidArgument(out은 바뀌지 않는다), 할당 실패.
 ROCKS_SHADERCORE_API Result<void>
 EncodeShaderParameterLayouts(Span<const ShaderParameterLayout> layouts, Array<uint8>& out) noexcept;
 

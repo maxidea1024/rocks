@@ -1,5 +1,5 @@
 #include <AssetDatabase/AssetIndex.h>
-#include <Core/Hash/Sha256File.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/FileError.h>
 
 namespace rocks {
@@ -11,8 +11,8 @@ constexpr usize ContentHashChunkBytes = 64 * 1024;
 
 } // namespace
 
-Result<Sha256Digest> AssetIndex::ContentHash(platform::FileSystem& files, AssetId id) noexcept {
-    using Out = Sha256Digest;
+Result<ContentHash> AssetIndex::ContentDigest(platform::FileSystem& files, AssetId id) noexcept {
+    using Out = ContentHash;
     // 없음 NotFound·같은 id 둘 이상 AlreadyExists는 FindById와 같다.
     auto found = FindById(id);
     if (!found) {
@@ -56,9 +56,9 @@ Result<Sha256Digest> AssetIndex::ContentHash(platform::FileSystem& files, AssetI
         return Result<Out>::Failure(FileErrorCode(opened));
     }
 
-    Sha256Digest digest;
+    ContentHash digest;
     uint64 hashed = 0;
-    if (auto read = HashFileSha256(file, buffer.View(), digest, hashed); !read) {
+    if (auto read = HashFileContent(file, buffer.View(), digest, hashed); !read) {
         return Result<Out>::Failure(read.Error());
     }
 

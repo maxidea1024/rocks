@@ -2,6 +2,7 @@
 
 #include <Base/Endian.h>
 #include <Compression/CompressedBlocks.h>
+#include <ContentHashing/ContentHasher.h>
 
 // `.rnug` v2 파일이다(Docs/Design/AssetSystem 9.1절 결정 6 — NuggetFile.h).
 namespace rocks {
@@ -13,7 +14,7 @@ constexpr usize MagicBytes = 4;
 constexpr usize VersionAt = 4;
 constexpr usize RecordBytesAt = 8;
 constexpr usize RecordHashAt = 16;
-static_assert(RecordHashAt + Sha256Digest::Bytes == NuggetFileHeadBytes,
+static_assert(RecordHashAt + ContentHash::Bytes == NuggetFileHeadBytes,
               "nugget file head layout must be 48 bytes");
 
 // 조각 해시 표의 byte 수다(⌈storedSize / 1 MiB⌉ × 32 — 1 MiB 미만이면 표가 없다).
@@ -22,7 +23,7 @@ uint64 ChunkTableBytes(uint64 storedSize) noexcept {
         return 0;
     }
 
-    return ((storedSize + NuggetChunkBytes - 1) / NuggetChunkBytes) * Sha256Digest::Bytes;
+    return ((storedSize + NuggetChunkBytes - 1) / NuggetChunkBytes) * ContentHash::Bytes;
 }
 
 // stored의 조각 해시 표를 out에 쓴다(1 MiB 미만이면 비운다).
@@ -40,7 +41,7 @@ Result<void> MakeChunkTable(Span<const uint8> stored, Array<uint8>& out) noexcep
     for (uint64 at = 0; at < stored.Size(); at += NuggetChunkBytes) {
         const uint64 left = stored.Size() - at;
         const usize chunk = static_cast<usize>(left < NuggetChunkBytes ? left : NuggetChunkBytes);
-        const Sha256Digest digest = Sha256::Hash(stored.Slice(static_cast<usize>(at), chunk));
+        const ContentHash digest = ContentHasher::Hash(stored.Slice(static_cast<usize>(at), chunk));
         (void)out.TryAppend(digest.bytes);
     }
 
@@ -62,7 +63,7 @@ Result<void> NuggetMemoryReader::ReadAt(uint64 offset, Span<uint8> out) noexcept
 }
 
 Result<NuggetFilePlan> PlanNuggetFile(Allocator& allocator, StringView bucket,
-                                      const Sha256Digest& key, Span<const NuggetStoredValue> values,
+                                      const ContentHash& key, Span<const NuggetStoredValue> values,
                                       Span<const NuggetInput> inputs,
                                       Span<const uint8> meta) noexcept {
     using Out = NuggetFilePlan;
@@ -115,14 +116,14 @@ Result<NuggetFilePlan> PlanNuggetFile(Allocator& allocator, StringView bucket,
         row.indexLength = value.indexLength;
         row.rawHash = value.rawHash;
         row.indexHash = value.indexHash;
-        row.contentHash = Sha256::Hash(value.stored);
+        row.contentHash = ContentHasher::Hash(value.stored);
         Array<uint8> table(allocator);
         if (auto made = MakeChunkTable(value.stored, table); !made) {
             return Result<Out>::Failure(made.Error());
         }
 
         if (!table.IsEmpty()) {
-            row.chunkTableHash = Sha256::Hash(table.View());
+            row.chunkTableHash = ContentHasher::Hash(table.View());
         }
 
         total += row.storedSize + table.Size();
@@ -145,8 +146,8 @@ Result<NuggetFilePlan> PlanNuggetFile(Allocator& allocator, StringView bucket,
 
     StoreLittleEndian<uint32>(plan.head.Data() + VersionAt, NuggetFileVersion);
     StoreLittleEndian<uint64>(plan.head.Data() + RecordBytesAt, bytes.Value().Size());
-    const Sha256Digest recordHash = Sha256::Hash(bytes.Value().View());
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+    const ContentHash recordHash = ContentHasher::Hash(bytes.Value().View());
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         plan.head[RecordHashAt + index] = recordHash.bytes[index];
     }
 
@@ -224,12 +225,12 @@ Result<NuggetFileView> OpenNuggetFile(Allocator& allocator, NuggetRangeReader& r
         return Result<Out>::Failure(read.Error());
     }
 
-    Sha256Digest expected;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+    ContentHash expected;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         expected.bytes[index] = head[RecordHashAt + index];
     }
 
-    if (!(Sha256::Hash(bytes.View()) == expected)) {
+    if (!(ContentHasher::Hash(bytes.View()) == expected)) {
         return corrupt();
     }
 
@@ -285,7 +286,7 @@ Result<NuggetFileView> OpenNuggetFile(Allocator& allocator, NuggetRangeReader& r
                 return Result<Out>::Failure(read.Error());
             }
 
-            if (!(Sha256::Hash(table.View()) == row.chunkTableHash)) {
+            if (!(ContentHasher::Hash(table.View()) == row.chunkTableHash)) {
                 return corrupt();
             }
         }
@@ -314,7 +315,8 @@ Result<void> ReadNuggetValue(const NuggetFileView& view, NuggetRangeReader& read
         return read;
     }
 
-    if (!(Sha256::Hash(Span<const uint8>(target.Data(), target.Size())) == row.contentHash)) {
+    if (!(ContentHasher::Hash(Span<const uint8>(target.Data(), target.Size())) ==
+          row.contentHash)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -328,7 +330,7 @@ Result<void> VerifyNuggetValue(const NuggetFileView& view, NuggetRangeReader& re
     }
 
     const NuggetValueRow& row = view.record.values[index];
-    Sha256 hasher;
+    ContentHasher hasher;
     uint64 done = 0;
     while (done < row.storedSize) {
         const uint64 left = row.storedSize - done;
@@ -367,7 +369,7 @@ Result<void> DecodeNuggetValue(Allocator& allocator, const NuggetValueRow& row,
         break;
     case NuggetEncoding::Rcbk: {
         // 색인 길이 ≤ storedSize = stored 크기는 행 검사가 보장한다.
-        if (!(Sha256::Hash(stored.Slice(0, static_cast<usize>(row.indexLength))) ==
+        if (!(ContentHasher::Hash(stored.Slice(0, static_cast<usize>(row.indexLength))) ==
               row.indexHash)) {
             return corrupt();
         }
@@ -410,7 +412,7 @@ Result<void> DecodeNuggetValue(Allocator& allocator, const NuggetValueRow& row,
 
     const Span<const uint8> raw(out.Data() + start, out.Size() - start);
     // 크기는 맞다(Identity는 행 검사가 storedSize = rawSize를, Rcbk는 RawSize 대조가 보장한다).
-    if (!(Sha256::Hash(raw) == row.rawHash)) {
+    if (!(ContentHasher::Hash(raw) == row.rawHash)) {
         (void)out.TryResize(start);
         return corrupt();
     }

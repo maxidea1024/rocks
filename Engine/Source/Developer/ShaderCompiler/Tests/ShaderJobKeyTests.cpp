@@ -13,6 +13,8 @@
 #include <TestSupport/Test.h>
 #include <stdio.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
+#include <Core/Hash/Sha256.h>
 
 using namespace rocks;
 namespace shader_job_key_tests_file {
@@ -70,9 +72,20 @@ constexpr char GoldenKey[] = "0b9747dbdd5acb5ee4e8b371953e89ebe0ecfd768b4796934e
 constexpr uint32 GoldenMathVersion = 7;
 constexpr uint8 GoldenToolchainByte = 0x5a;
 
-Sha256Digest Digest(uint8 seed) noexcept {
+// 셰이더 도구 파일 SHA-256 시험 값이다(제3자 manifest 대조 값이라 SHA-256으로 남는다 —
+// ContentHash.ko.md CH5).
+Sha256Digest ToolDigest(uint8 seed) noexcept {
     Sha256Digest digest;
     for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+        digest.bytes[index] = static_cast<uint8>(seed + index);
+    }
+
+    return digest;
+}
+
+ContentHash Digest(uint8 seed) noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index);
     }
 
@@ -82,13 +95,15 @@ Sha256Digest Digest(uint8 seed) noexcept {
 // fixture 도구 표다(파일 SHA·role 고정). Symbols·Notice 파일은 키에 들어가지 않는다.
 struct FixtureTools {
     FixtureTools() noexcept {
-        dxcFiles[0] = {"bin/dxcompiler.dll", Digest(0x10), 100, ShaderToolFileRole::Runtime, true};
-        dxcFiles[1] = {"bin/dxcompiler.pdb", Digest(0x20), 200, ShaderToolFileRole::Symbols, true};
-        dxcFiles[2] = {"LICENSE.TXT", Digest(0x30), 10, ShaderToolFileRole::Notice, true};
-        spirvFiles[0] = {"bin/SPIRV-Tools-c.dll", Digest(0x40), 300, ShaderToolFileRole::Runtime,
-                         true};
-        spirvFiles[1] = {"bin/spirv-val.exe", Digest(0x50), 50, ShaderToolFileRole::Tool, true};
-        spirvFiles[2] = {"bin/vcruntime140.dll", Digest(0x60), 60, ShaderToolFileRole::Redist,
+        dxcFiles[0] = {"bin/dxcompiler.dll", ToolDigest(0x10), 100, ShaderToolFileRole::Runtime,
+                       true};
+        dxcFiles[1] = {"bin/dxcompiler.pdb", ToolDigest(0x20), 200, ShaderToolFileRole::Symbols,
+                       true};
+        dxcFiles[2] = {"LICENSE.TXT", ToolDigest(0x30), 10, ShaderToolFileRole::Notice, true};
+        spirvFiles[0] = {"bin/SPIRV-Tools-c.dll", ToolDigest(0x40), 300,
+                         ShaderToolFileRole::Runtime, true};
+        spirvFiles[1] = {"bin/spirv-val.exe", ToolDigest(0x50), 50, ShaderToolFileRole::Tool, true};
+        spirvFiles[2] = {"bin/vcruntime140.dll", ToolDigest(0x60), 60, ShaderToolFileRole::Redist,
                          true};
         tools[0] = {
             "DirectXShaderCompiler", "1.9.2609", ShaderToolOrigin::Build, "dxc", dxcFiles, 3};
@@ -159,10 +174,10 @@ struct KeyCase {
         return parsed && env.registered;
     }
 
-    Sha256Digest Key(NuggetKeyTrace* trace = nullptr) noexcept {
+    ContentHash Key(NuggetKeyTrace* trace = nullptr) noexcept {
         auto key = BuildShaderJobKey(input, trace);
         CHECK(key);
-        return key ? key.Value() : Sha256Digest{};
+        return key ? key.Value() : ContentHash{};
     }
 
     KeyEnv env;
@@ -188,19 +203,19 @@ void Header(NuggetKeyWriter& writer, Guid project, uint32 mathVersion,
     writer.WriteBuildFingerprint(toolchain);
 }
 
-Sha256Digest ManualKey(const ShaderJobKeyInput& input, uint32 mathVersion,
-                       const BuildFingerprint& toolchain,
-                       const NuggetProcessorId& processor = ShaderJobProcessor,
-                       Guid engine = EngineNuggetGeneration) noexcept {
+ContentHash ManualKey(const ShaderJobKeyInput& input, uint32 mathVersion,
+                      const BuildFingerprint& toolchain,
+                      const NuggetProcessorId& processor = ShaderJobProcessor,
+                      Guid engine = EngineNuggetGeneration) noexcept {
     NuggetKeyWriter writer;
     Header(writer, input.projectGeneration, mathVersion, toolchain, processor, engine);
     CHECK(WriteShaderJobKeyBody(writer, input));
     auto key = writer.Finish();
     CHECK(key);
-    return key ? key.Value() : Sha256Digest{};
+    return key ? key.Value() : ContentHash{};
 }
 
-void Hex(const Sha256Digest& digest, char (&out)[Sha256Digest::HexBytes + 1]) noexcept {
+void Hex(const ContentHash& digest, char (&out)[ContentHash::HexBytes + 1]) noexcept {
     digest.ToHex(out);
 }
 
@@ -234,7 +249,7 @@ TEST(ShaderJobKey_HeaderIsTheCommonNuggetHeader) {
     // 같은 입력을 다시 계산해도 같다.
     CHECK(test.Key() == test.Key());
     // 머리의 바꿀 수 없는 항목(툴체인 지문·결정적 수학 버전·엔진 세대·처리기 버전)도 키를 바꾼다.
-    const Sha256Digest real =
+    const ContentHash real =
         ManualKey(test.input, deterministic::Version, build::ToolchainFingerprint());
     CHECK(!(real ==
             ManualKey(test.input, deterministic::Version + 1, build::ToolchainFingerprint())));
@@ -250,11 +265,11 @@ TEST(ShaderJobKey_HeaderIsTheCommonNuggetHeader) {
 TEST(ShaderJobKey_EveryInputChangesTheKey) {
     KeyCase test;
     REQUIRE(test.Ready());
-    const Sha256Digest base = test.Key();
+    const ContentHash base = test.Key();
     // 입력 하나를 바꾸고 키를 본 뒤 되돌린다.
     auto changes = [&test, &base](auto&& mutate, auto&& restore) noexcept {
         mutate(test);
-        const Sha256Digest changed = test.Key();
+        const ContentHash changed = test.Key();
         restore(test);
         CHECK(test.Key() == base);
         return !(changed == base);
@@ -274,7 +289,7 @@ TEST(ShaderJobKey_EveryInputChangesTheKey) {
     // 형식 정의(byte SHA, id).
     CHECK(changes([](KeyCase& c) noexcept { c.format.sha256 = Digest(0x01); },
                   [](KeyCase& c) noexcept {
-                      c.format.sha256 = Sha256::Hash(
+                      c.format.sha256 = ContentHasher::Hash(
                           Span<const uint8>(reinterpret_cast<const uint8*>(FixtureVulkan),
                                             sizeof(FixtureVulkan) - 1));
                   }));
@@ -282,18 +297,18 @@ TEST(ShaderJobKey_EveryInputChangesTheKey) {
                   [](KeyCase& c) noexcept { c.format.id[0] = 'V'; }));
     // 도구: 출력에 관여하는 파일(Runtime·Tool·Redist) SHA·도구 버전은 키를 바꾸고, Symbols·Notice는
     // 바꾸지 않는다.
-    CHECK(changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[0].sha256 = Digest(0x11); },
-                  [](KeyCase& c) noexcept { c.fixture.dxcFiles[0].sha256 = Digest(0x10); }));
-    CHECK(changes([](KeyCase& c) noexcept { c.fixture.spirvFiles[1].sha256 = Digest(0x51); },
-                  [](KeyCase& c) noexcept { c.fixture.spirvFiles[1].sha256 = Digest(0x50); }));
-    CHECK(changes([](KeyCase& c) noexcept { c.fixture.spirvFiles[2].sha256 = Digest(0x61); },
-                  [](KeyCase& c) noexcept { c.fixture.spirvFiles[2].sha256 = Digest(0x60); }));
+    CHECK(changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[0].sha256 = ToolDigest(0x11); },
+                  [](KeyCase& c) noexcept { c.fixture.dxcFiles[0].sha256 = ToolDigest(0x10); }));
+    CHECK(changes([](KeyCase& c) noexcept { c.fixture.spirvFiles[1].sha256 = ToolDigest(0x51); },
+                  [](KeyCase& c) noexcept { c.fixture.spirvFiles[1].sha256 = ToolDigest(0x50); }));
+    CHECK(changes([](KeyCase& c) noexcept { c.fixture.spirvFiles[2].sha256 = ToolDigest(0x61); },
+                  [](KeyCase& c) noexcept { c.fixture.spirvFiles[2].sha256 = ToolDigest(0x60); }));
     CHECK(changes([](KeyCase& c) noexcept { c.fixture.tools[0].version = "1.9.2610"; },
                   [](KeyCase& c) noexcept { c.fixture.tools[0].version = "1.9.2609"; }));
-    CHECK(!changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[1].sha256 = Digest(0x21); },
-                   [](KeyCase& c) noexcept { c.fixture.dxcFiles[1].sha256 = Digest(0x20); }));
-    CHECK(!changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[2].sha256 = Digest(0x31); },
-                   [](KeyCase& c) noexcept { c.fixture.dxcFiles[2].sha256 = Digest(0x30); }));
+    CHECK(!changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[1].sha256 = ToolDigest(0x21); },
+                   [](KeyCase& c) noexcept { c.fixture.dxcFiles[1].sha256 = ToolDigest(0x20); }));
+    CHECK(!changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[2].sha256 = ToolDigest(0x31); },
+                   [](KeyCase& c) noexcept { c.fixture.dxcFiles[2].sha256 = ToolDigest(0x30); }));
     // 프로젝트 세대.
     CHECK(changes([](KeyCase& c) noexcept { c.input.projectGeneration = Guid{}; },
                   [](KeyCase& c) noexcept { c.input.projectGeneration = Guid{0x70726f6a, 0x1}; }));
@@ -312,13 +327,13 @@ TEST(ShaderJobKey_EveryInputChangesTheKey) {
     CHECK(changes([](KeyCase& c) noexcept { c.input.preprocessedSha256 = Digest(0x81); },
                   [](KeyCase& c) noexcept { c.input.preprocessedSha256 = Digest(0x80); }));
     // 레이아웃 서명: 없음 → 있음, 값.
-    static const Sha256Digest layoutA = Digest(0xa0);
-    static const Sha256Digest layoutB = Digest(0xa1);
+    static const ContentHash layoutA = Digest(0xa0);
+    static const ContentHash layoutB = Digest(0xa1);
     CHECK(changes([](KeyCase& c) noexcept { c.input.layoutSignature = &layoutA; },
                   [](KeyCase& c) noexcept { c.input.layoutSignature = nullptr; }));
     {
         test.input.layoutSignature = &layoutA;
-        const Sha256Digest withA = test.Key();
+        const ContentHash withA = test.Key();
         test.input.layoutSignature = &layoutB;
         CHECK(!(withA == test.Key()));
         test.input.layoutSignature = nullptr;
@@ -380,7 +395,7 @@ TEST(ShaderJobKey_SystemToolFingerprintIsAnInput) {
     fingerprint.executables[0] = Digest(0x01);
     fingerprint.executables[1] = Digest(0x02);
     input.systemTools = Span<const ShaderSystemToolFingerprint>(&fingerprint, 1);
-    const Result<Sha256Digest> base = BuildShaderJobKey(input);
+    const Result<ContentHash> base = BuildShaderJobKey(input);
     if (!base && base.Error() == ErrorCode::UnsupportedCapability) {
         // 이 호스트 도구 표에 METAL_SM5의 저장소 도구 파일이 없다(개발 호스트가 아님).
         printf("[SKIP] ShaderJobKey_SystemToolFingerprintIsAnInput: no host tool files\n");
@@ -406,7 +421,7 @@ TEST(ShaderJobKey_TraceGolden) {
     KeyCase test;
     REQUIRE(test.Ready());
     LineTrace trace(test.env.system);
-    const Sha256Digest traced = test.Key(&trace);
+    const ContentHash traced = test.Key(&trace);
     CHECK(traced == test.Key());
 
     // 호스트·빌드마다 다른 줄(결정적 수학 버전·툴체인 지문)은 실행 중 값이다.
@@ -420,8 +435,8 @@ TEST(ShaderJobKey_TraceGolden) {
     GuidText(test.input.projectGeneration, project);
     GuidText(ShaderJobProcessor.processor, processor);
     GuidText(ShaderJobProcessor.version, version);
-    char formatSha[Sha256Digest::HexBytes + 1];
-    char preprocessed[Sha256Digest::HexBytes + 1];
+    char formatSha[ContentHash::HexBytes + 1];
+    char preprocessed[ContentHash::HexBytes + 1];
     Hex(test.format.sha256, formatSha);
     Hex(test.input.preprocessedSha256, preprocessed);
     char expected[4096];
@@ -455,7 +470,7 @@ TEST(ShaderJobKey_LiteralGolden) {
     REQUIRE(test.Ready());
     BuildFingerprint toolchain;
     memset(toolchain.bytes, GoldenToolchainByte, sizeof(toolchain.bytes));
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     Hex(ManualKey(test.input, GoldenMathVersion, toolchain), hex);
     if (strcmp(hex, GoldenKey) != 0) {
         fprintf(stderr, "shader job literal key: %s\n", hex);

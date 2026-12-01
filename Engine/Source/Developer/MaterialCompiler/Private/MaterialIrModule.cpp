@@ -1,6 +1,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <MaterialCompiler/MaterialIrModule.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 머티리얼 IR 모듈 만들기다(Docs/Design/MaterialSystem 6.5·6.6·6.8절).
 namespace rocks::material {
@@ -19,7 +20,7 @@ struct Visit {
     uint8 nextOperand;
 };
 
-void WriteU32(Sha256& hasher, uint32 value) noexcept {
+void WriteU32(ContentHasher& hasher, uint32 value) noexcept {
     uint8 bytes[4];
     for (uint32 index = 0; index < 4; ++index) {
         bytes[index] = static_cast<uint8>(value >> (index * 8));
@@ -28,12 +29,12 @@ void WriteU32(Sha256& hasher, uint32 value) noexcept {
     hasher.Update(Span<const uint8>(bytes, 4));
 }
 
-void WriteU64(Sha256& hasher, uint64 value) noexcept {
+void WriteU64(ContentHasher& hasher, uint64 value) noexcept {
     WriteU32(hasher, static_cast<uint32>(value));
     WriteU32(hasher, static_cast<uint32>(value >> 32));
 }
 
-void WriteText(Sha256& hasher, StringView text) noexcept {
+void WriteText(ContentHasher& hasher, StringView text) noexcept {
     WriteU32(hasher, static_cast<uint32>(text.ByteCount()));
     hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
 }
@@ -449,7 +450,7 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
         value.immediate[0] = customRemap[index];
     }
 
-    Sha256 hasher;
+    ContentHasher hasher;
     WriteU32(hasher, IrHashFormatVersion);
     WriteU32(hasher, static_cast<uint32>(out.values_.Size()));
     for (const IrValue& value : out.values_) {
@@ -517,7 +518,7 @@ Result<void> IrModule::AddDefines(Span<const IrDefine> defines) noexcept {
     }
 
     // 정의는 값·결과 hash 뒤에 섞는다(정의가 없는 모듈의 hash는 그대로다).
-    Sha256 hasher;
+    ContentHasher hasher;
     WriteU32(hasher, IrHashFormatVersion);
     hasher.Update(Span<const uint8>(hash_.bytes, sizeof(hash_.bytes)));
     for (const IrDefine& define : defines) {

@@ -107,9 +107,9 @@ Result<void> Push(Array<String>& target, const char* text) noexcept {
 }
 
 // 시험 digest다(byte i = 3i).
-Sha256Digest TestDigest() noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash TestDigest() noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(index * 3);
     }
 
@@ -260,7 +260,7 @@ Result<Array<uint8>> SaveGraph(Allocator& allocator, ObjectRegistry& objects,
 // 로드한 A의 값이 MakeGraph가 넣은 그대로인지 본다(self = A). 배열 원소로만 닿는 객체의 handle을
 // reached에 돌려준다(B·C·D·E·F 순 — 서로 다르고 A가 아니다).
 bool CheckFilled(const ArrayChild& value, ObjectHandle self, ObjectHandle (&reached)[5]) noexcept {
-    const Sha256Digest digest = TestDigest();
+    const ContentHash digest = TestDigest();
     bool ok = value.flags.Size() == 2 && value.flags[0] && !value.flags[1] &&
               value.longs.Size() == 2 && value.longs[0] == NumericLimits<uint64>::Max() &&
               value.longs[1] == 0 && value.doubles.Size() == 1 && value.doubles[0] == -0.5 &&
@@ -269,7 +269,7 @@ bool CheckFilled(const ArrayChild& value, ObjectHandle self, ObjectHandle (&reac
               value.assets[0] == AssetId{Guid{9, 9}} && value.digests.Size() == 1 &&
               value.anySofts.Size() == 1 && value.anySofts[0].asset == AssetId{Guid{6, 6}} &&
               value.anySofts[0].objectPath.ByteCount() == 0;
-    for (usize index = 0; ok && index < Sha256Digest::Bytes; ++index) {
+    for (usize index = 0; ok && index < ContentHash::Bytes; ++index) {
         ok = value.digests[0].bytes[index] == digest.bytes[index];
     }
 

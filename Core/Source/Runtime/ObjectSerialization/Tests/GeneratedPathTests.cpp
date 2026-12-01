@@ -218,9 +218,9 @@ FieldValue Identifier(Allocator& allocator, ValueKind kind, Guid value) noexcept
 }
 
 // 시험 digest다(byte i = seed + 3i).
-Sha256Digest TestDigest(uint8 seed) noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash TestDigest(uint8 seed) noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index * 3);
     }
 

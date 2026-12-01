@@ -465,7 +465,7 @@ inline Result<void> WriteValueWire(ArchiveWriter& out, FieldEncodeContext& conte
         return out.WriteString(display.Value().View());
     }
     case ValueKind::Digest256:
-        return out.WriteBytes(Span<const uint8>(value.digest.bytes, Sha256Digest::Bytes));
+        return out.WriteBytes(Span<const uint8>(value.digest.bytes, ContentHash::Bytes));
     case ValueKind::Text:
         return WriteTextValue(out, value.text);
     case ValueKind::SoftObjectReference: {

@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 프로젝트 쓰기 잠금이다(Docs/Design/AssetSystem 8절, 7.1절 4 — A2a).
 namespace rocks {
@@ -14,8 +15,8 @@ constexpr usize LockPathBytes = 512;
 // 엔진 디렉터리 아래 Intermediate 이름이다(ProjectLayout의 Intermediate와 같은 이름).
 constexpr StringView EngineIntermediateName = "Intermediate";
 
-Sha256Digest RootDigest(StringView root) noexcept {
-    return Sha256::Hash(
+ContentHash RootDigest(StringView root) noexcept {
+    return ContentHasher::Hash(
         Span<const uint8>(reinterpret_cast<const uint8*>(root.Data()), root.ByteCount()));
 }
 

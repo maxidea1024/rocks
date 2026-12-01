@@ -6,6 +6,7 @@
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 게시·재사용 판정 시험이다(Docs/Design/AssetSystem 10절 1–3, 10.2절 결정 8·10, "A4d
 // 구현 세부" — A4d1): 전체 게시(staging → no-replace 이동·매니페스트 원자 교체·디렉터리 동기화
@@ -31,8 +32,9 @@ constexpr StringView CookedPrefix = "Saved/Cooked/Windows/";
 // 합성 패키지 byte 길이의 기준이다(매니페스트 최소 크기 PackageHeaderBytes보다 길다).
 constexpr usize FakeBytes = 96;
 
-Sha256Digest DigestOf(const char* text) noexcept {
-    return Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>(text), strlen(text)));
+ContentHash DigestOf(const char* text) noexcept {
+    return ContentHasher::Hash(
+        Span<const uint8>(reinterpret_cast<const uint8*>(text), strlen(text)));
 }
 
 // 합성 쿠킹 패키지다(byte는 id·revision으로 만든 무늬 — 게시기는 내용을 해석하지 않는다).
@@ -46,8 +48,8 @@ struct FakePackage {
             bytes[index] = static_cast<uint8>(id * 31 + revision * 7 + index);
         }
 
-        sha256 = Sha256::Hash(bytes.View());
-        cookKey = Sha256::Hash(Span<const uint8>(bytes.Data(), 8));
+        sha256 = ContentHasher::Hash(bytes.View());
+        cookKey = ContentHasher::Hash(Span<const uint8>(bytes.Data(), 8));
     }
 
     // revision 무늬의 sidecar byte를 붙인다(크기 SidecarHeaderBytes보다 크다 — 게시기는 내용을
@@ -62,7 +64,7 @@ struct FakePackage {
             sidecar[index] = static_cast<uint8>(asset.value.low * 13 + revision * 5 + index);
         }
 
-        sidecarSha256 = Sha256::Hash(sidecar.View());
+        sidecarSha256 = ContentHasher::Hash(sidecar.View());
         return true;
     }
 
@@ -77,7 +79,7 @@ struct FakePackage {
             optional[index] = static_cast<uint8>(asset.value.low * 17 + revision * 3 + index + 1);
         }
 
-        optionalSha256 = Sha256::Hash(optional.View());
+        optionalSha256 = ContentHasher::Hash(optional.View());
         return true;
     }
 
@@ -103,14 +105,14 @@ struct FakePackage {
     AssetId asset{};
     Array<uint8> bytes;
     Array<uint8> sidecar;
-    Sha256Digest sidecarSha256{};
+    ContentHash sidecarSha256{};
     Array<uint8> optional;
-    Sha256Digest optionalSha256{};
+    ContentHash optionalSha256{};
     String path;
     Array<CookedManifestDependency> dependencies;
     Array<CookTargetBundle> bundles;
-    Sha256Digest sha256{};
-    Sha256Digest cookKey{};
+    ContentHash sha256{};
+    ContentHash cookKey{};
     uint32 flags = 0;
     bool ready = false;
 };
@@ -986,7 +988,7 @@ TEST(CookPublish_Sidecar) {
     const CookedManifestEntry* plainEntry = manifest.Value().Find(plain.asset);
     REQUIRE(aEntry != nullptr && plainEntry != nullptr);
     CHECK(aEntry->sidecarBytes == a.sidecar.Size() && aEntry->sidecarSha256 == a.sidecarSha256);
-    CHECK(plainEntry->sidecarBytes == 0 && plainEntry->sidecarSha256 == Sha256Digest{});
+    CHECK(plainEntry->sidecarBytes == 0 && plainEntry->sidecarSha256 == ContentHash{});
 
     // 같은 내용은 쓰지 않는다. 같은 이름의 손상 sidecar는 경고 뒤 교체한다.
     {

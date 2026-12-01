@@ -330,7 +330,7 @@ Result<void> ShaderSet::Validate() noexcept {
             return FailWith(ShaderSetProblem::MissingEntry, detail);
         }
 
-        const Sha256Digest signature =
+        const ContentHash signature =
             shader::ShaderParameterLayoutSignature(combination.type->parameterLayouts);
         if (!(entry.layoutSignature == signature) || entry.stage != combination.type->stage) {
             snprintf(detail, sizeof(detail),

@@ -8,6 +8,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 교환 메시 계열 변환 시험 공용 도구다(Docs/Design/UnrealExchange 5.5절 12번·6.4절 10번): 메시 값
 // struct 타입을 가진 Registry 환경, golden 묶음 blob 읽기, 문서 경로 편집(변형 입력 — golden 문서를
@@ -287,18 +288,18 @@ inline bool AddBlob(EditedAsset& edited, Span<const uint8> bytes, ExchangeBlobLa
     }
 
     ExchangeBlobRef blob;
-    blob.digest = Sha256::Hash(bytes);
+    blob.digest = ContentHasher::Hash(bytes);
     blob.bytes = bytes.Size();
     blob.count = count;
     blob.components = components;
     blob.layout = layout;
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     blob.digest.ToHex(hex);
     reference.Clear();
     return edited.asset.blobs.TryPushBack(blob) && edited.blobs.TryPushBack(copy.Value()->View()) &&
            reference.TryAppendFormat(
                R"({{"blob": "{}", "bytes": {}, "layout": "{}", "components": {}, "count": {}}})",
-               StringView(hex, Sha256Digest::HexBytes), bytes.Size(),
+               StringView(hex, ContentHash::HexBytes), bytes.Size(),
                StringView(ExchangeBlobLayoutName(layout)), components, count);
 }
 

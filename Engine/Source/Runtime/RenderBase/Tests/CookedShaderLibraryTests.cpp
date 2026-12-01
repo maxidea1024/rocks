@@ -17,6 +17,7 @@
 #include <TestSupport/Test.h>
 #include <stdio.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 라이브러리 런타임 열기 시험이다(Docs/Design/ShaderSystem 12.3.1절 SSD14·SSD15, 16.1절
 // SSD47): 매니페스트 원천(backend·형식 순서 사본, 정상 읽기, 항목 없음 NotFound, 크기·SHA-256
@@ -150,7 +151,7 @@ bool AddLibrary(CookedManifest& manifest, const CookedRoot& root, StringView for
     CookedManifestArtifact& artifact = manifest.artifacts[manifest.artifacts.Size() - 1];
     artifact.kind = CookArtifactKind::ShaderLibrary;
     artifact.bytes = bytes.Size();
-    artifact.sha256 = Sha256::Hash(bytes);
+    artifact.sha256 = ContentHasher::Hash(bytes);
     return artifact.name.TryAssign(CookedArtifactEngineName) &&
            artifact.formatId.TryAssign(formatId) && root.Write(artifact, bytes);
 }

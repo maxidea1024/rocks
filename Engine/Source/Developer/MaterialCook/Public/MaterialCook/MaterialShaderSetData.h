@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
 
@@ -20,8 +20,8 @@ struct MaterialShaderSetData {
     MaterialShaderSetData(const MaterialShaderSetData&) = delete;
     MaterialShaderSetData& operator=(const MaterialShaderSetData&) = delete;
 
-    Sha256Digest shaderSetId{};
-    Sha256Digest layoutSignature{};
+    ContentHash shaderSetId{};
+    ContentHash layoutSignature{};
     // 생성 원문(/Engine/Generated/Material.rsh 텍스트)이다.
     String source;
     // MaterialShaderTraits 정규 바이트다.

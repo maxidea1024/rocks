@@ -380,7 +380,7 @@ struct NuggetScene {
     }
 
     // key 항목을 bytes 하나로 바꿔 쓴다(Reject 뒤 Put — 같은 키 다른 값의 적중을 만든다).
-    bool Replace(const Sha256Digest& key, AssetId member, Span<const uint8> bytes) noexcept {
+    bool Replace(const ContentHash& key, AssetId member, Span<const uint8> bytes) noexcept {
         NuggetCacheGetResult got = cache->GetSccMember(NuggetBucketAudio, key, member);
         if (got.status == NuggetStatus::Hit) {
             auto rejected = cache->Reject(NuggetBucketAudio, key, got.digest);
@@ -783,7 +783,7 @@ TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
     CookOut first(scene.allocator);
     REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
     CHECK(processor.Builds() == 1 && nuggets.cache->Stats().stored == 1);
-    const Sha256Digest firstKey = processor.LastNuggetKey();
+    const ContentHash firstKey = processor.LastNuggetKey();
 
     REQUIRE(nuggets.Reopen());
     CookOut second(scene.allocator);
@@ -850,7 +850,7 @@ TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
     CookOut sixth(scene.allocator);
     REQUIRE(scene.Cook(processor, sixth, nuggets.cache.Get()));
     CHECK(processor.Builds() == 5);
-    const Sha256Digest pcmKey = processor.LastNuggetKey();
+    const ContentHash pcmKey = processor.LastNuggetKey();
 
     // PCM16은 품질만 바꾸면 같은 키다.
     REQUIRE(scene.Edit([](SoundClip& clip) noexcept {
@@ -883,7 +883,7 @@ TEST(SoundClipCook_NuggetRejectAndVerify) {
     SoundClipCookProcessor processor;
     CookOut first(scene.allocator);
     REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
-    const Sha256Digest key = processor.LastNuggetKey();
+    const ContentHash key = processor.LastNuggetKey();
 
     // 손상 값(형식이 아니다).
     const uint8 junk[] = {1, 2, 3, 4};
@@ -1909,7 +1909,7 @@ TEST(SoundClipCook_PlatformOverridesApply) {
     SoundClipCookProcessor processor;
     CookOut off(scene.allocator);
     REQUIRE(scene.Cook(processor, off, nuggets.cache.Get()));
-    const Sha256Digest offKey = processor.LastNuggetKey();
+    const ContentHash offKey = processor.LastNuggetKey();
 
     scene.profile.audioCook.resampleForDevice = true;
     CookOut on(scene.allocator);
@@ -1965,7 +1965,7 @@ TEST(SoundClipCook_PlatformOverridesApply) {
     }));
     CookOut quality40(scene.allocator);
     REQUIRE(scene.Cook(processor, quality40, nuggets.cache.Get()));
-    const Sha256Digest quality40Key = processor.LastNuggetKey();
+    const ContentHash quality40Key = processor.LastNuggetKey();
     const uint64 builds = processor.Builds();
     scene.profile.audioCook.compressionQualityModifier = 0.5f;
     REQUIRE(scene.Edit([](SoundClip& clip) noexcept {

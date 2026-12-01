@@ -6,7 +6,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Containers/OrderedSet.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -367,13 +367,13 @@ struct ComboDigest {
         : array(allocator), keyed(allocator), mapped(allocator), set(allocator) {
     }
 
-    ROCKS_PROPERTY() Sha256Digest value {};
-    ROCKS_PROPERTY() Array<Sha256Digest> array;
-    ROCKS_PROPERTY() Sha256Digest fixed[2] = {};
-    ROCKS_PROPERTY() OrderedMap<Sha256Digest, int32> keyed;
-    ROCKS_PROPERTY() OrderedMap<int32, Sha256Digest> mapped;
-    ROCKS_PROPERTY() OrderedSet<Sha256Digest> set;
-    ROCKS_PROPERTY() Optional<Sha256Digest> maybe;
+    ROCKS_PROPERTY() ContentHash value {};
+    ROCKS_PROPERTY() Array<ContentHash> array;
+    ROCKS_PROPERTY() ContentHash fixed[2] = {};
+    ROCKS_PROPERTY() OrderedMap<ContentHash, int32> keyed;
+    ROCKS_PROPERTY() OrderedMap<int32, ContentHash> mapped;
+    ROCKS_PROPERTY() OrderedSet<ContentHash> set;
+    ROCKS_PROPERTY() Optional<ContentHash> maybe;
 };
 
 ROCKS_STRUCT()
@@ -666,7 +666,7 @@ struct ComboAsset final : Asset {
     ROCKS_PROPERTY() String fString;
     ROCKS_PROPERTY() Name fName;
     ROCKS_PROPERTY() AssetId fAssetId {};
-    ROCKS_PROPERTY() Sha256Digest fDigest {};
+    ROCKS_PROPERTY() ContentHash fDigest {};
     ROCKS_PROPERTY() ComboTone fEnum = ComboTone::None;
     ROCKS_PROPERTY() ComboMask fFlags {};
     ROCKS_PROPERTY() ClassRef<Asset> fClassRef;
@@ -728,7 +728,7 @@ struct ComboEditorAsset final : Asset {
     ROCKS_PROPERTY(EditorOnly) String fString;
     ROCKS_PROPERTY(EditorOnly) Name fName;
     ROCKS_PROPERTY(EditorOnly) AssetId fAssetId {};
-    ROCKS_PROPERTY(EditorOnly) Sha256Digest fDigest {};
+    ROCKS_PROPERTY(EditorOnly) ContentHash fDigest {};
     ROCKS_PROPERTY(EditorOnly) ComboTone fEnum = ComboTone::None;
     ROCKS_PROPERTY(EditorOnly) ComboMask fFlags {};
     ROCKS_PROPERTY(EditorOnly) ClassRef<Asset> fClassRef;

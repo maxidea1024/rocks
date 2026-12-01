@@ -8,6 +8,7 @@
 #include <Platform/Fatal.h>
 
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 스트리밍 bulk 범위 읽기다(Docs/Design/AssetSystem 20.6 — PR12c).
 namespace rocks {
@@ -240,7 +241,7 @@ void VerifyJob(void* context) noexcept {
         const uint64 piece =
             op->scratch.Size() - at < blockBytes ? op->scratch.Size() - at : blockBytes;
         const Span<const uint8> chunk(op->scratch.Data() + at, static_cast<usize>(piece));
-        if (!(Sha256::Hash(chunk) ==
+        if (!(ContentHasher::Hash(chunk) ==
               file.blockHashes[static_cast<usize>(firstBlock + at / blockBytes)])) {
             error = ErrorCode::CorruptData;
         }

@@ -3,7 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -112,7 +112,7 @@ constexpr ShaderLibraryKind ShaderLibraryKindOf(uint64 bundleId, ShaderTypeOwner
 // 사용 예:
 //   const uint64 bundle = MaterialShaderBundleId(artifact.shaderSetId);
 //   library.Find(ShaderLibraryKey{bundle, BasePassPS.hash, vertexInput, permutation}, entry);
-constexpr uint64 MaterialShaderBundleId(const Sha256Digest& shaderSetId) noexcept {
+constexpr uint64 MaterialShaderBundleId(const ContentHash& shaderSetId) noexcept {
     uint64 value = 0;
     for (usize index = 0; index < sizeof(uint64); ++index) {
         value |= static_cast<uint64>(shaderSetId.bytes[index]) << (index * 8);
@@ -165,15 +165,15 @@ struct ShaderLibraryBuildEntry {
     bool developmentOnly = false;
     // 요구 기능 가운데 런타임 확인 기능(RuntimeCheckedShaderFeatures)만이다.
     uint32 runtimeFeatures = 0;
-    Sha256Digest layoutSignature{};
+    ContentHash layoutSignature{};
     Span<const ShaderLibraryValue> values;
 };
 
 struct ShaderLibraryBuildDesc {
     ShaderLibraryKind kind = ShaderLibraryKind::Engine;
     ShaderFormatFacts facts;
-    Sha256Digest formatDefinitionSha256{};
-    Sha256Digest typeSetSha256{};
+    ContentHash formatDefinitionSha256{};
+    ContentHash typeSetSha256{};
     // 순서는 상관없다(만들기가 정렬한다).
     Span<const ShaderLibraryBuildEntry> entries;
 };
@@ -194,7 +194,7 @@ struct ShaderLibraryEntry {
     uint32 stage = 0;
     bool developmentOnly = false;
     uint32 runtimeFeatures = 0;
-    Sha256Digest layoutSignature{};
+    ContentHash layoutSignature{};
     uint32 codeIndex = 0;
 };
 
@@ -232,15 +232,15 @@ public:
         return facts_;
     }
 
-    const Sha256Digest& FormatDefinitionSha256() const noexcept {
+    const ContentHash& FormatDefinitionSha256() const noexcept {
         return formatDefinitionSha256_;
     }
 
-    const Sha256Digest& TypeSetSha256() const noexcept {
+    const ContentHash& TypeSetSha256() const noexcept {
         return typeSetSha256_;
     }
 
-    const Sha256Digest& FileSha256() const noexcept {
+    const ContentHash& FileSha256() const noexcept {
         return fileSha256_;
     }
 
@@ -266,7 +266,7 @@ public:
     Span<const uint8> Value(const ShaderLibraryEntry& entry, uint32 valueId) const noexcept;
 
     // 코드의 SHA-256(코드 표)이다. codeIndex < CodeCount()여야 한다.
-    Sha256Digest CodeSha256(uint32 codeIndex) const noexcept;
+    ContentHash CodeSha256(uint32 codeIndex) const noexcept;
 
     // nameHash의 타입 이름이다(원본을 가리킨다). 없으면 빈 문자열이다.
     StringView TypeName(uint64 nameHash) const noexcept;
@@ -277,9 +277,9 @@ private:
     Span<const uint8> bytes_;
     ShaderLibraryKind kind_ = ShaderLibraryKind::Engine;
     ShaderFormatFacts facts_;
-    Sha256Digest formatDefinitionSha256_{};
-    Sha256Digest typeSetSha256_{};
-    Sha256Digest fileSha256_{};
+    ContentHash formatDefinitionSha256_{};
+    ContentHash typeSetSha256_{};
+    ContentHash fileSha256_{};
     uint32 entryCount_ = 0;
     uint32 codeCount_ = 0;
     uint32 nameCount_ = 0;

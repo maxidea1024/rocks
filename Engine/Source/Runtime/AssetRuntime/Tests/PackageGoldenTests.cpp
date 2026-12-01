@@ -1,6 +1,7 @@
 #include "AssetFixtureValues.h"
 
 #include <Serialization/Record.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 고정 byte(golden) 시험이다(Docs/Design/AssetSystem 5.3절 옛 fixture, 14절). 시험 인코더가
 // writer·reader와 스키마·Guid를 공유하므로 둘을 함께 바꾸거나 Zstd를 올려도 왕복 시험은 통과한다 —
@@ -125,8 +126,8 @@ String HexOf(Allocator& allocator, Span<const uint8> bytes) noexcept {
 
 // 출력 SHA-256이 기대와 같은지 본다(다르면 실제 값을 실패 문구로 남긴다).
 bool SameDigest(Allocator& allocator, Span<const uint8> file, StringView expected) noexcept {
-    const Sha256Digest digest = Sha256::Hash(file);
-    String actual = HexOf(allocator, Span<const uint8>(digest.bytes, Sha256Digest::Bytes));
+    const ContentHash digest = ContentHasher::Hash(file);
+    String actual = HexOf(allocator, Span<const uint8>(digest.bytes, ContentHash::Bytes));
     if (actual.View() == expected) {
         return true;
     }

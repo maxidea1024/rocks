@@ -4,7 +4,7 @@
 #include <Object/ReferenceLayout.h>
 #include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
@@ -99,7 +99,7 @@ struct FieldValue {
     // Utf8String 값, SoftObjectReference의 객체 경로다.
     String string;
     // Digest256 값이다.
-    Sha256Digest digest{};
+    ContentHash digest{};
     // Name 값(실행 중 pool 토큰 — 리플렉션 B9c2)이다. 쓰기는 토큰이 대상 Registry의
     // pool(RegistryOptions::names) 것인지 확인하고(다르면 WrongContext, pool이 없으면 None 말고는
     // Unsupported) 표시 문자열의 내용 규칙(Object/NameField.h)을 본다. 읽기는 토큰을 복사할 뿐
