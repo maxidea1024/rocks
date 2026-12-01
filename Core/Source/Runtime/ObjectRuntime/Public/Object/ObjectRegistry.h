@@ -13,6 +13,7 @@
 #include <Object/ObjectIdentity.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <Object/ReclaimObserver.h>
 #include <Object/ReferenceObserver.h>
 #include <Object/StructRefArray.h>
 #include <Object/TypeRegistry.h>
@@ -707,6 +708,38 @@ public:
         return editObservers_;
     }
 
+    // --- 회수 관찰자(Docs/Design/ReclaimObserver.ko.md — SE-O1) ---
+
+    // 회수 관찰자를 건다(observer가 nullptr이면 뗀다). 관찰자는 WatchReclaim으로 표지한 객체를
+    // 회수하기 직전에 한 번씩 불린다(ReclaimObserver.h). 오류: 접근(WrongThread·WrongContext),
+    // 표지한 객체가 남아 있는데 관찰자를 바꾸거나 떼면 Busy(표지가 가리킬 관찰자가 없어진다 —
+    // RO-D3), 다른 Registry에 붙은 관찰자면 InvalidArgument. 같은 관찰자를 다시 걸면 성공이다.
+    // 관찰자는 붙어 있는 동안 살아야 한다(붙은 채 소멸하면 Fatal).
+    Result<void> SetReclaimObserver(const ObjectAccessContext& access,
+                                    ReclaimObserver* observer) noexcept;
+
+    // 객체를 회수 관찰 대상으로 표지한다(RO-D2 — 회수 직전 관찰자를 정확히 한 번 부른다). 대상은
+    // Alive 또는 DestroyRequested다. 오류: 접근(WrongThread·WrongContext), 관찰자가 없으면
+    // InvalidArgument, 종료가 시작됐으면 ShuttingDown, 재사용·Free·공개 전(Reserved) handle은
+    // StaleHandle, Retired·회수 중·GC cutoff로 하얗게 된 객체는 Destroyed. 이미 표지했으면
+    // 성공이다. 관찰자 안에서도 부를 수 있다(다른 살아 있는 객체).
+    //
+    // 사용 예(host가 엔진 객체에 스크립트 instance를 붙일 때):
+    //   if (auto watched = registry.WatchReclaim(access, actor); !watched) {
+    //       return watched;
+    //   }
+    Result<void> WatchReclaim(const ObjectAccessContext& access, ObjectHandle object) noexcept;
+
+    // 표지를 뗀다(정상 Detach가 끝난 뒤). 관찰자가 없어도, 종료 중이어도 되고 표지가 없으면
+    // 성공이다. 세대가 맞으면 회수 대기(Retired)·회수 중(같은 회수 묶음의 다른 객체 — 관찰자 안)인
+    // 객체도 받으며 그 객체의 콜백은 오지 않는다(이중 정리 없음). 재사용·Free·공개 전 handle은
+    // StaleHandle이다.
+    Result<void> UnwatchReclaim(const ObjectAccessContext& access, ObjectHandle object) noexcept;
+
+    // 객체가 지금 표지돼 있는지다(진단·시험 — 소유 스레드 전용, 다른 스레드에서 부르지 않는다:
+    // 잠금 없이 bit를 읽는다. 죽은 handle은 false).
+    bool IsReclaimWatched(ObjectHandle object) const noexcept;
+
     // 편집 진입점(EditObjects·InteractiveEdit — CN-D27)이 들어갈 수 있는지다: 접근(WrongThread·
     // WrongContext), 종료 뒤 ShuttingDown, 처리 표시·묶음 게시 구간 안 Busy, 진행 중인 Interactive
     // 편집이 있으면 Busy(allowInteractive면 그 검사를 뺀다 — Interactive 편집 자신의 갱신).
@@ -1299,6 +1332,9 @@ private:
     void FinishReclaim(ReclaimWork&) noexcept;
     // 잠금 밖: work의 객체 소멸자를 부르고 저장소·이름 기록을 반환한다.
     void DestroyReclaimed(ReclaimWork&) noexcept;
+    // 잠금 밖: 회수 관찰 표지를 끄고 관찰자를 부른다(Docs/Design/ReclaimObserver.ko.md RO-D4 —
+    // 표지한 work만, DestroyReclaimed가 통지 상태 반환·소멸 전에 부른다).
+    void NotifyReclaimed(ReclaimWork&) noexcept;
     // 잠금 보유: 소멸을 마친 work의 슬롯을 비우고 빈 슬롯 목록에 넣는다(세대 한도면 Exhausted).
     void ResetReclaimedLocked(ReclaimWork&) noexcept;
     // 잠금 보유: 떼어 냈지만 소멸하지 않은 work를 Retired(풀린 목록)로 되돌린다(시간 한도).
@@ -1535,9 +1571,13 @@ private:
     Array<PendingNotify> notifyPending_;
     // (슬롯 index << 32 | 통지 번호) → 모은 handle이다(중복 판정).
     HashMap<uint64, ObjectHandle> notifyPendingIndex_;
-    // 아래 둘은 Stats가 읽으므로 잠금(gate_) 안에서 바꾼다.
+    // 아래 셋은 Stats가 읽으므로 잠금(gate_) 안에서 바꾼다.
     uint32 notifiedObjects_ = 0;
     uint32 droppedNotifications_ = 0;
+    // 회수 관찰 표지(슬롯 reclaimWatched bit)가 켜진 객체 수다(RO-D2).
+    uint32 reclaimWatched_ = 0;
+    // 회수 관찰자다(RO-D1 — 소유 스레드에서만 바꾸고 읽는다).
+    ReclaimObserver* reclaimObserver_ = nullptr;
 };
 
 } // namespace rocks
