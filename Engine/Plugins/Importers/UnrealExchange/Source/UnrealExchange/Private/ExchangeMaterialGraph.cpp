@@ -10,6 +10,8 @@
 #include <MaterialSchema/MaterialPinValue.generated.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/MaterialPinValue.h>
+#include <MaterialSchema/MaterialTraitEnums.generated.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <NodeGraph/GraphValidation.h>
 #include <ObjectSerialization/StructRecord.h>
@@ -390,6 +392,23 @@ usize ReadComponents(JsonValue value, float (&out)[MaskComponents]) noexcept {
 } // namespace exchange_material_graph
 
 // 변환 하나의 상태다.
+namespace exchange_material_graph {
+
+// ShadingModelPreset의 리플렉션 이름(도구 이름이 있으면 그것)이다. 없는 값이면 빈 view다.
+StringView ShadingPresetName(material::ShadingModelPreset preset) noexcept {
+    const EnumSchema& schema = GeneratedType<material::ShadingModelPreset>::Schema();
+    for (const EnumeratorSchema& value : schema.values) {
+        if (value.value == static_cast<int64>(preset)) {
+            const Span<const char> name = value.toolName.Size() != 0 ? value.toolName : value.name;
+            return StringView(name.Data(), name.Size());
+        }
+    }
+
+    return StringView();
+}
+
+} // namespace exchange_material_graph
+
 struct ExchangeMaterialGraphBuilder {
     const ExchangeMaterialGraphInput& input;
     nodegraph::GraphDocument& document;
@@ -401,7 +420,6 @@ struct ExchangeMaterialGraphBuilder {
     StringView owner;
     Array<exchange_material_graph::SourceNode> nodes;
     OrderedMap<String, usize> nodeIndex;
-    StringView shading;
 
     Result<void> Fail(AssetDiagnosticCode code, ErrorCode error, uint64 detail) noexcept {
         failure.code = code;
@@ -1567,23 +1585,6 @@ struct ExchangeMaterialGraphBuilder {
         return node.inputDefaults.TryPushBack(Move(entry));
     }
 
-    // 임포터 노드 하나를 속성과 함께 넣되, 속성이 받지 못한 값이면 경고(key) 뒤 속성 없이 넣는다.
-    Result<Guid> AddGeneratedOrPlain(StringView role, StringView type, Vec2 position,
-                                     StringView properties, StringView key) noexcept {
-        auto added = AddGeneratedNode(role, type, position, properties);
-        if (added || added.Error() != ErrorCode::CorruptData) {
-            return added;
-        }
-
-        if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting,
-                               ExchangeMaterialGraphOutputDetail, key);
-            !warned) {
-            return Result<Guid>::Failure(warned.Error());
-        }
-
-        return AddGeneratedNode(role, type, position, StringView());
-    }
-
     static Result<void> WriteSingle(JsonWriter& writer, StringView key, StringView value) noexcept {
         if (auto begun = writer.BeginObject(); !begun) {
             return begun;
@@ -1624,24 +1625,30 @@ struct ExchangeMaterialGraphBuilder {
 
         const Guid outputId = output.Value();
         // UE는 Decal을 DefaultLit으로 강제한다(Material.cpp:4085-4100).
-        const StringView effectiveShading =
-            domain == MaterialDomain::DeferredDecal ? DefaultLitShading : shading;
+        // shading model은 설정 번역의 traits 값이다(8.7절 7번 — 개정 38).
+        const material::ShadingModelPreset effectiveShading =
+            domain == MaterialDomain::DeferredDecal ? material::ShadingModelPreset::DefaultLit
+                                                    : input.traits->shadingModel;
         const bool surface =
             !attributes && (conversion == nullptr || !conversion->surfacePin.IsEmpty());
         Guid surfaceId;
         Guid domainId;
         if (surface) {
             StringBuilder<128> properties(allocator);
-            if (effectiveShading != FromExpressionShading) {
+            if (effectiveShading != material::ShadingModelPreset::FromMaterialExpression) {
+                const StringView name = ShadingPresetName(effectiveShading);
+                if (name.IsEmpty()) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 JsonWriter writer(properties);
-                if (auto written = WriteSingle(writer, ShadingOverrideKey, effectiveShading);
-                    !written) {
+                if (auto written = WriteSingle(writer, ShadingOverrideKey, name); !written) {
                     return written;
                 }
             }
 
-            auto added = AddGeneratedOrPlain(SurfaceRole, SurfaceType, Vec2(SurfaceColumn, 0.0f),
-                                             properties.View(), ShadingModelKey);
+            auto added = AddGeneratedNode(SurfaceRole, SurfaceType, Vec2(SurfaceColumn, 0.0f),
+                                          properties.View());
             if (!added) {
                 return Result<void>::Failure(added.Error());
             }
@@ -1651,7 +1658,8 @@ struct ExchangeMaterialGraphBuilder {
 
         if (conversion != nullptr && !attributes) {
             const StringView properties =
-                domain == MaterialDomain::Volume && effectiveShading == UnlitShading
+                domain == MaterialDomain::Volume &&
+                        effectiveShading == material::ShadingModelPreset::Unlit
                     ? EmissiveOnlyProperties
                     : StringView();
             auto added = AddGeneratedNode(DomainRole, conversion->type, Vec2(DomainColumn, 0.0f),
@@ -1702,7 +1710,8 @@ struct ExchangeMaterialGraphBuilder {
 
             // ShadingModel 핀은 설정이 FromMaterialExpression일 때만 쓴다(UE
             // Material.cpp:3984-4000).
-            if (slot->ueName == ShadingModelSlot && effectiveShading != FromExpressionShading) {
+            if (slot->ueName == ShadingModelSlot &&
+                effectiveShading != material::ShadingModelPreset::FromMaterialExpression) {
                 continue;
             }
 
@@ -2189,18 +2198,6 @@ struct ExchangeMaterialGraphBuilder {
         return folded;
     }
 
-    // 설정 표의 ShadingModel 행 번호다.
-    static uint64 ShadingRow() noexcept {
-        const Span<const ExchangeSettingRow> rows = ExchangeMaterialSettingRows();
-        for (usize index = 0; index < rows.Size(); ++index) {
-            if (rows[index].ueKey == exchange_material_graph::ShadingModelKey) {
-                return index;
-            }
-        }
-
-        return rows.Size();
-    }
-
     // 전체 흐름이다.
     Result<void> Run() noexcept {
         using namespace exchange_material_graph;
@@ -2211,12 +2208,7 @@ struct ExchangeMaterialGraphBuilder {
             return Corrupt(ExchangeMaterialGraphOutputDetail);
         }
 
-        const JsonValue shadingValue =
-            exchange_detail::Member(input.asset->settings, ShadingModelKey);
-        shading = shadingValue.IsString() ? exchange_settings::EnumName(shadingValue.GetString())
-                                          : DefaultLitShading;
-
-        // FrontMaterial 연결(UX5b 전)과 DefaultLit이 아닌 속성 집합(UXR18 전)은 받지 않는다.
+        // FrontMaterial 연결(UX5b 전)은 받지 않는다.
         for (usize index = 0; index < outputs.Size(); ++index) {
             const JsonValue name = exchange_detail::Member(outputs.At(index), "name");
             const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
@@ -2225,11 +2217,6 @@ struct ExchangeMaterialGraphBuilder {
                 return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
                             ExchangeMaterialGraphOutputDetail);
             }
-        }
-
-        if (input.traits->useMaterialAttributes && shading != DefaultLitShading) {
-            return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
-                        ShadingRow());
         }
 
         if (auto read = ReadNodes(list); !read) {
@@ -2366,8 +2353,7 @@ Result<void> TranslateExchangeMaterialGraph(const ExchangeMaterialGraphInput& in
         input.nodeTypes->Names(),
         input.asset->objectPath,
         Array<exchange_material_graph::SourceNode>(*input.allocator),
-        OrderedMap<String, usize>(*input.allocator),
-        StringView()};
+        OrderedMap<String, usize>(*input.allocator)};
     return builder.Run();
 }
 

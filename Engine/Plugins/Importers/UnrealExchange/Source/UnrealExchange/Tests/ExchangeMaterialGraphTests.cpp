@@ -203,18 +203,6 @@ bool LoadScalar(GraphEnv& env, Allocator& allocator, const nodegraph::GraphNode&
                                      node.properties.bytes.View(), lease.Value(), &out);
 }
 
-// 설정 표의 ShadingModel 행 번호다.
-uint64 ShadingRow() noexcept {
-    const Span<const ExchangeSettingRow> rows = ExchangeMaterialSettingRows();
-    for (usize index = 0; index < rows.Size(); ++index) {
-        if (rows[index].ueKey == "ShadingModel") {
-            return index;
-        }
-    }
-
-    return rows.Size();
-}
-
 bool Rejected(const Attempt& attempt, AssetDiagnosticCode code, ErrorCode error,
               uint64 detail) noexcept {
     return attempt.prepared && attempt.error == error && attempt.failure.code == code &&
@@ -614,13 +602,15 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         CHECK(HasEdge(env, decal, toDecal, "Result", FindType(env, decal, "Material.Output"),
                       "Surface"));
 
-        // 속성 집합 + DefaultLit 아닌 ShadingModel은 UXR18 전이라 실패.
+        // 속성 집합 + DefaultLit 아닌 ShadingModel은 traits.shadingModel이다(UXR18 — 숨은 변환이
+        // 읽는다, 표면 노드 없음).
         const JsonEdit attributes[] = {{"settings.bUseMaterialAttributes", "true"},
                                        {"settings.ShadingModel", R"("MSM_Unlit")"}};
         Attempt unlit(allocator);
         Run(env, allocator, bundle.Assets()[golden], attributes, unlit);
-        CHECK(Rejected(unlit, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
-                       ShadingRow()));
+        REQUIRE(unlit.error == ErrorCode::None);
+        CHECK(unlit.traits.shadingModel == material::ShadingModelPreset::Unlit);
+        CHECK(CountType(env, unlit, "Material.SurfaceFromShadingModel") == 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
