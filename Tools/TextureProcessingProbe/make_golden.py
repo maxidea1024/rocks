@@ -2,8 +2,8 @@
 
 Usage: python make_golden.py <Unreal Engine 5.8 clone> [--clang <clang++>] [--work <directory>]
 
-The script cuts function ranges out of TextureCompressorModule.cpp, TextureLODSettings.cpp, Color.cpp and
-ImageParallelFor.cpp (UE 5.8.4, commit f45729c0b6f0 - every range is checked by its first and last line), compiles them with ProbeShim.h
+The script cuts function ranges out of TextureCompressorModule.cpp, TextureLODSettings.cpp, Color.cpp,
+UnrealMath.cpp and ImageParallelFor.cpp (UE 5.8.4, commit f45729c0b6f0 - every range is checked by its first and last line), compiles them with ProbeShim.h
 twice and writes the reference build output to Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden.
 The reference build computes transcendental functions with Rocks DeterministicMath and rounds to float (the Rocks
 build values); the UE build calls the host
@@ -29,10 +29,12 @@ COLOR_CPP_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Private/Math/Color
 IMAGE_PARALLEL_RELATIVE = pathlib.Path('Engine/Source/Runtime/ImageCore/Private/ImageParallelFor.cpp')
 IMAGE_CORE_RELATIVE = pathlib.Path('Engine/Source/Runtime/ImageCore/Private/ImageCore.cpp')
 STB_RESIZE_RELATIVE = pathlib.Path('Engine/Source/ThirdParty/stb_image_resize')
+UNREAL_MATH_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Private/Math/UnrealMath.cpp')
 OUTPUT = ROOT / 'Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden'
 EXPECTED_COMMIT = 'f45729c0b6f097038e72b52d366a62baeca3275b'
 OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin', 'DecodeGolden.bin', 'AdjustGolden.bin',
-                'DownscaleGolden.bin', 'CompositeGolden.bin']
+                'DownscaleGolden.bin', 'CompositeGolden.bin', 'AngularGolden.bin',
+                'YCoCgGolden.bin']
 DETERMINISTIC_MATH = ROOT / 'Core/Source/Runtime/DeterministicMath'
 
 # 잘라 올 구간이다: (원본, 첫 줄, 마지막 줄, 마지막 줄 뒤 더 가져올 줄 수) — 양 끝을 포함하고
@@ -52,12 +54,26 @@ RANGES = [
     (TCM_RELATIVE, 'static float GetDownscaleFinalSizeAndClampedDownscale(int32 SrcImageWidth, int32 SrcImageHeight,  const FTextureDownscaleSettings& Settings, int32& OutWidth, int32& OutHeight)', None, 0),
     (TCM_RELATIVE, 'static void DownscaleImage(const FImage& SrcImage, FImage& DstImage, const FTextureDownscaleSettings& Settings)', None, 0),
     (TCM_RELATIVE, 'void ITextureCompressorModule::GenerateMipChain(', '\t\t\tLowLevelTasks::ETaskPriority::BackgroundNormal);', 2),
+    # Angular(12.18 TP6): 면 방향·원뿔·사분 래스터·적분·넓이(계산만)·mip·사슬.
+    (TCM_RELATIVE, 'static inline FVector TransformSideToWorldSpace(uint32 CubemapFace, const FVector & InDirection)', None, 0),
+    (TCM_RELATIVE, 'static inline FVector TransformWorldToSideSpace(uint32 CubemapFace, const FVector & InDirection)', None, 0),
+    (TCM_RELATIVE, 'static inline FVector ComputeSSCubeDirectionAtTexelCenter(uint32 x, uint32 y, float InvSideExtent)', None, 0),
+    (TCM_RELATIVE, 'static inline FVector ComputeWSCubeDirectionAtTexelCenter(uint32 CubemapFace, uint32 x, uint32 y, float InvSideExtent)', None, 0),
+    (TCM_RELATIVE, 'class FTexelProcessor', '};', 0),
+    (TCM_RELATIVE, 'template <class TVisitor>', None, 0),
+    (TCM_RELATIVE, 'static FLinearColor IntegrateAngularArea(FImage& Image, FVector FilterDirectionWS, float ConeAngle, const float* TexelAreaArray)', None, 0),
+    (TCM_RELATIVE, 'static inline float TriangleArea2_3D(FVector A, FVector B, FVector C)', None, 0),
+    (TCM_RELATIVE, 'static inline float ComputeTexelArea(uint32 x, uint32 y, float InvSideExtentMul2)', None, 0),
+    (TCM_RELATIVE, 'static void GenerateAngularFilteredMip(FImage* DestMip, FImage& SrcMip, float ConeAngle)', None, 0),
+    (TCM_RELATIVE, 'void ITextureCompressorModule::GenerateAngularFilteredMips(TArray<FImage>& InOutMipChain, int32 NumMips, uint32 DiffuseConvolveMipLevel)', None, 0),
     # 색 보정·알파 판정·Bokeh(12.18 TP2b).
     (TCM_RELATIVE, 'static bool NeedAdjustImageColors(const FTextureBuildSettings& InBuildSettings)', None, 0),
     (TCM_RELATIVE, 'static inline void AdjustColorsOld(FLinearColor * Colors,int64 Count, const FTextureBuildSettings& InBuildSettings)', None, 0),
     (TCM_RELATIVE, 'static inline void AdjustColorsNew(FLinearColor* Colors, int64 Count, const FTextureBuildSettings& InBuildSettings)', None, 0),
     (TCM_RELATIVE, 'bool ITextureCompressorModule::DetermineAlphaChannelTransparency(const FTextureBuildSettings& InBuildSettings, const FLinearColor& InChannelMin, const FLinearColor& InChannelMax, bool& bOutAlphaIsTransparent)', None, 0),
     (TCM_RELATIVE, 'static void ComputeBokehAlpha(FImage& Image)', None, 0),
+    # YCoCg 블록 스케일(12.18 TP7).
+    (TCM_RELATIVE, 'static void ApplyYCoCgBlockScale(TArray<FImage>& InOutMipChain)', None, 0),
     # 합성(12.18 TP4): Toksvig·적용·법선 정규화.
     (TCM_RELATIVE, 'static float CompositeNormalLengthToRoughness(const float LengthN, float Roughness, float CompositePower)', None, 0),
     (TCM_RELATIVE, 'static float CompositeNormalToRoughness(const FLinearColor & NormalColor, float Roughness, float CompositePower)', None, 0),
@@ -72,6 +88,7 @@ RANGES = [
     (IMAGE_PARALLEL_RELATIVE, 'static void ComputeChannelLinearMinMax_Generic(const FImageView & Image, FLinearColor & OutMin, FLinearColor & OutMax)', None, 0),
     # stb_image_resize2 필터 대응(UE FilterIsNopWhenSameSize·pulse_cubic_mitchell_B·MapFilterToStb).
     (IMAGE_CORE_RELATIVE, 'static bool FilterIsNopWhenSameSize(EResizeImageFilter FilterWithFlags)', '\t\t\treturn STBIR_FILTER_DEFAULT;', 2),
+    (UNREAL_MATH_RELATIVE, 'bool FMath::SphereConeIntersection(const FVector& SphereCenter, float SphereRadius, const FVector& ConeAxis, float ConeAngleSin, float ConeAngleCos)', None, 0),
     (LOD_RELATIVE, 'void UTextureLODSettings::GetMipGenSettings(const UTexture& Texture, TextureMipGenSettings& OutMipGenSettings, float& OutSharpen, uint32& OutKernelSize, bool& bOutDownsampleWithAverage, bool& bOutSharpenWithoutColorShift, bool &bOutBorderColorBlack) const', None, 0),
 ]
 
@@ -188,7 +205,7 @@ def main() -> int:
 
     unreal = pathlib.Path(args.unreal)
     for relative in (TCM_RELATIVE, LOD_RELATIVE, COLOR_H_RELATIVE, COLOR_CPP_RELATIVE, IMAGE_PARALLEL_RELATIVE,
-                     IMAGE_CORE_RELATIVE, STB_RESIZE_RELATIVE / 'stb_image_resize2.h'):
+                     IMAGE_CORE_RELATIVE, UNREAL_MATH_RELATIVE, STB_RESIZE_RELATIVE / 'stb_image_resize2.h'):
         if not (unreal / relative).is_file():
             sys.exit(str(relative) + ' not found under ' + str(unreal))
 

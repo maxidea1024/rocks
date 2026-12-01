@@ -5,6 +5,7 @@
 #include <AssetRuntime/StreamableRenderAsset.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
+#include <Collision/BodyCollisionDefaults.h>
 #include <Core/Text/Name.h>
 #include <Mesh/Common/MeshMaterialSlot.h>
 #include <Mesh/Common/MeshSectionInfoEntry.h>
@@ -53,7 +54,8 @@ public:
           sourceLods(allocator), sectionInfo(allocator),
 #endif
           materialSlots(allocator), sockets(allocator), simpleCollision(allocator),
-          minLod(allocator), numStreamedLods(allocator), renderData(allocator) {
+          defaultCollision(allocator), minLod(allocator), numStreamedLods(allocator),
+          renderData(allocator) {
         numStreamedLods.defaultValue = StaticMeshGroupStreamedLods;
     }
 
@@ -78,6 +80,9 @@ public:
     ROCKS_PROPERTY() Array<MeshSocket> sockets;
     ROCKS_PROPERTY() SimpleCollision simpleCollision;
     ROCKS_PROPERTY() CollisionComplexity complexity = CollisionComplexity::Default;
+    // 메시 기본 충돌 값이다(UE BodySetup DefaultInstance의 profile·충돌 켬·object type·응답 —
+    // useDefaultCollision 컴포넌트가 쓴다, PhysicsModule 7.1.28절).
+    ROCKS_PROPERTY() BodyCollisionDefaults defaultCollision;
     // 충돌에 쓸 LOD 번호다(쓰는 쪽이 [0, LOD 수 − 1]로 자른다 — UE와 같다).
     ROCKS_PROPERTY() int32 lodForCollision = 0;
     // 충돌을 양면으로 다룬다(UE BodySetup bDoubleSidedGeometry).
