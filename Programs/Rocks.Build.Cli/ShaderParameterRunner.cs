@@ -93,6 +93,21 @@ public static class ShaderParameterRunner
                 }
             }
 
+            // on이고 hit면 건너뛴다(출력 루트의 지난 생성물이 그대로 맞다 — 판정이 출력 파일도 대조한다, Docs/Design/BuildReuse 2.7절 7항).
+            if (session is { Skips: true } && judgement is { Hit: true })
+            {
+                session.NoteSkipped();
+                session.Report(new()
+                {
+                    ["action"] = actionId,
+                    ["kind"] = "shader-parameters",
+                    ["milliseconds"] = 0L,
+                    ["decision"] = MetadataRunner.Decision(judgement),
+                    ["skipped"] = true
+                });
+                continue;
+            }
+
             // shadow 대조용으로 지난 출력 기록을 생성 전에 잡아 둔다(MetaCompiler가 출력 루트에 직접 쓴다).
             StepRecord? previous = judgement is { Hit: true } ? session!.Store!.Get(actionId) : null;
             long moduleStart = System.Diagnostics.Stopwatch.GetTimestamp();

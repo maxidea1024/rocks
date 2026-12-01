@@ -943,6 +943,19 @@ try
     // 19는 주입한 엔진 버전이 SDK manifest의 EngineVersion과 다르다는 뜻이다.
     Require(reflectionRun.ExitCode == 0, $"SDK descriptor import runtime check failed with exit code {reflectionRun.ExitCode}");
 
+    // 메타 증분 on(기본 — Docs/Design/BuildReuse 2.7절 BR25): 바뀐 것 없는 다시 빌드는 메타 action을 모두 건너뛰고 게시본을 다시 쓰지 않는다.
+    // 요약의 action 수에는 판정 대상이 아닌 게시 보고(`meta-publish` — 건너뛴 모듈은 게시하지 않지만 보고 줄은 늘 있다)가 하나 들어
+    // 있어 건너뛴 수가 하나 적다. 아래 시험들(헤더를 바꾼 뒤 다시 빌드)이 바뀐 모듈만 다시 생성하는 경로를 덮는다.
+    string skipProbe = Path.Combine(reflectionOutput, "Generated/GameCore/Source/Public/GameCore/CoreThing.generated.cpp");
+    DateTime skipProbeTime = File.GetLastWriteTimeUtc(skipProbe);
+    var unchanged = await ReflectionGame();
+    var skipSummary = System.Text.RegularExpressions.Regex.Match(unchanged.StdOut, @"Rocks metadata: (\d+) actions; (\d+) up to date \(skipped\)");
+    Require(unchanged.ExitCode == 0 && skipSummary.Success &&
+        int.Parse(skipSummary.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) ==
+        int.Parse(skipSummary.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) - 1,
+        "An unchanged rebuild did not skip every metadata action: " + unchanged.StdOut);
+    Require(File.GetLastWriteTimeUtc(skipProbe) == skipProbeTime, "A skipped metadata module republished its generated source");
+
     // 상위 모듈(SampleGame)이 실패하면 하위 모듈(GameCore)의 새 생성물도 게시하지 않는다.
     var coreGenerated = Path.Combine(reflectionOutput, "Generated/GameCore/Public/GameCore/CoreThing.generated.h");
     var coreDescriptor = Path.Combine(reflectionOutput, "Metadata/GameCore.rocksmeta.json");
