@@ -59,6 +59,9 @@ public:
     HeaderColumnLayout ColumnLayout(usize column) const noexcept;
 
     void SetOnSort(SortRequest&& callback) noexcept;
+    // 열 너비·보이기가 바뀌면 부른다(끌기·열 선택 메뉴·SetColumnVisible). 콜백 안에서
+    // ColumnLayout은 아직 앞 배치 값이다 — 새 값은 다음 배치 뒤에 유효하므로 행은 다시 배치만
+    // 요청한다(InvalidateArrangement).
     void SetOnColumnsChanged(Delegate<void()>&& callback) noexcept;
     // 머리 칸 누름과 같은 정렬 요청이다(시험·키보드).
     void RequestSort(usize column) noexcept;

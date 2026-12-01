@@ -58,9 +58,10 @@ public:
     void SetCrumbMenu(CrumbMenu&& factory) noexcept;
     // 조각 누름과 같다(시험·키보드): 콜백 뒤 영구가 아니면 그 뒤 조각을 버린다.
     void ClickCrumb(usize index) noexcept;
-    // 시험: 접힌(… 메뉴로 간) 앞 조각 수, 조각 버튼.
+    // 시험: 접힌(… 메뉴로 간) 앞 조각 수, 조각 버튼, 조각 뒤 구분 화살표.
     usize CollapsedCount() const noexcept;
     Button* CrumbButton(usize index) const noexcept;
+    MenuAnchor* DelimiterButton(usize index) const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;

@@ -41,19 +41,38 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
     private string? serializedParent;
 
     // 이 모듈 입력의 리플렉션 선언을 모은다. 해석·검증(SchemaValidator.Validate)은 호출자가 Binds 정규 철자를 채운
-    // 뒤에 한다(필드 형식이 Binds 실제 타입으로 미러를 찾으므로).
-    public Dictionary<string, ClassModel> Parse(string json)
+    // 뒤에 한다(필드 형식이 Binds 실제 타입으로 미러를 찾으므로). measure는 계측 이름의 앞부분이다(본 AST "parse", 게임 조합 "game-parse" —
+    // 순회별 시간과 JSON 크기·노드 수를 실행 기록기에 남긴다, Docs/Design/MetaCompilerSpeed.ko.md MCS0).
+    public Dictionary<string, ClassModel> Parse(string json, string measure = "parse")
     {
+        MetaRunRecorder? recorder = MetaRunRecorder.Current;
+        long mark = System.Diagnostics.Stopwatch.GetTimestamp();
+        void Lap(string name)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            recorder?.AddTime(measure + "." + name, now - mark);
+            mark = now;
+        }
+
         using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 2048 });
+        Lap("json");
         IndexLocations(document.RootElement);
+        Lap("indexLocations");
+        CountNodes(recorder, measure, json.Length);
+        mark = System.Diagnostics.Stopwatch.GetTimestamp();
         IndexRecords(document.RootElement, []);
+        Lap("indexRecords");
         IndexClosure(document.RootElement);
+        Lap("indexClosure");
         try
         {
             BindPrefixMarkers(document.RootElement);
+            Lap("bindPrefixMarkers");
             ValidateAnnotationPlacement(document.RootElement, false);
+            Lap("validateAnnotationPlacement");
             currentSite = UnknownSite();
             Visit(document.RootElement, [], false, false);
+            Lap("visit");
         }
         catch (MetadataException error)
         {
@@ -379,6 +398,44 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
     // 템플릿 인자 밖(꺾쇠 깊이 0, 리터럴 밖)에서 token이 나오면 참이다(포인터·참조·함수 포인터 판정용).
     private static bool TopLevelContains(string type, string token) =>
         CodeCharacters(type).Any(entry => entry.Angle == 0 && string.CompareOrdinal(type, entry.Index, token, 0, token.Length) == 0);
+
+    // JSON 크기와 위치가 있는 노드 수, 그중 이 모듈 입력 파일에 있는 노드 수를 남긴다(MCS0 — 해석 범위를 모듈 자기 선언으로 좁힐 때의 이득을
+    // 잰다). 파일 철자는 몇백 개라 철자마다 한 번만 정규화한다(심볼릭 링크는 풀지 않는다 — 계측용 근사).
+    private void CountNodes(MetaRunRecorder? recorder, string measure, long characters)
+    {
+        if (recorder is null)
+        {
+            return;
+        }
+
+        StringComparer comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var inputFiles = new HashSet<string>(inputs.Select(input => Path.GetFullPath(input.Path)), comparer);
+        var spellings = new Dictionary<string, bool>(StringComparer.Ordinal);
+        long moduleNodes = 0;
+        foreach ((string? file, int _) in locations.Values)
+        {
+            if (file is null)
+            {
+                continue;
+            }
+
+            if (!spellings.TryGetValue(file, out bool input))
+            {
+                input = inputFiles.Contains(Path.GetFullPath(file));
+                spellings.Add(file, input);
+            }
+
+            if (input)
+            {
+                ++moduleNodes;
+            }
+        }
+
+        recorder.AddCount(measure + ".characters", characters);
+        recorder.AddCount(measure + ".locatedNodes", locations.Count);
+        recorder.AddCount(measure + ".moduleNodes", moduleNodes);
+        recorder.AddCount(measure + ".files", spellings.Count);
+    }
 
     // 선언의 물리 파일이 이 모듈 입력이면 그 입력을, 아니면 null을 돌려준다.
     private ModuleInput? OwningInput(string? file) =>

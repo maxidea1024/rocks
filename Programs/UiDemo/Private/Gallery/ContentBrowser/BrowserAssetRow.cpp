@@ -7,6 +7,7 @@
 #include <UiCore/PaintList.h>
 #include <UiFramework/Controls/InlineEditableText.h>
 #include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Lists/ListView.h>
 
 namespace rocks::ui::gallery {
 
@@ -100,7 +101,14 @@ Result<void> BrowserAssetRow::Bind(TableItem item) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 다른 항목에 다시 묶이면 앞 항목의 편집·다시 누르기 예약을 버린다(26.8절).
+    if (item_.key != item.key) {
+        label_->CancelPendingEnter();
+        label_->CancelEditMode();
+    }
+
     item_ = item;
+    label_->SetReadOnly(view_.Model().IsFixed(entry->id));
     const Vec2 iconSize = mode_ == BrowserViewMode::Tiles ? TileIconSize : ListIconSize;
     auto bound =
         icon_->SetStyleBrush(StyleBrush::Svg(entry->type->icon, iconSize, entry->type->tint));
@@ -139,7 +147,8 @@ void BrowserAssetRow::SetSelected(bool selected) noexcept {
 }
 
 bool BrowserAssetRow::IsRowSelected() const noexcept {
-    return selected_;
+    const ListView* view = view_.AssetView();
+    return selected_ && view && view->SelectedKeys().Size() == 1;
 }
 
 uint64 BrowserAssetRow::Key() const noexcept {

@@ -124,7 +124,7 @@ Result<void> InlineEditableText::ShapeLabel() noexcept {
 void InlineEditableText::SetReadOnly(bool readOnly) noexcept {
     readOnly_ = readOnly;
     if (readOnly_) {
-        CancelDelayedEnter();
+        CancelPendingEnter();
     }
 }
 
@@ -158,7 +158,7 @@ bool InlineEditableText::HasFocus(uint32 user) const noexcept {
 }
 
 void InlineEditableText::EnterEditingMode(uint32 user) noexcept {
-    CancelDelayedEnter();
+    CancelPendingEnter();
     if (!initialized_ || editing_ || readOnly_) {
         return;
     }
@@ -202,9 +202,18 @@ void InlineEditableText::ExitEditingMode() noexcept {
 }
 
 void InlineEditableText::CancelEditMode() noexcept {
-    Finish(true);
-    if (box_) {
-        (void)box_->Editor().SetText(text_.View());
+    Revert(true);
+}
+
+void InlineEditableText::Revert(bool restoreFocus) noexcept {
+    Finish(restoreFocus);
+    if (!box_) {
+        return;
+    }
+
+    if (auto reverted = box_->Editor().SetText(text_.View()); !reverted) {
+        Log::Warning(LogInlineEditableText, "The inline edit box could not be reverted: {Error}",
+                     ErrorCodeName(reverted.Error()));
     }
 }
 
@@ -298,8 +307,9 @@ void InlineEditableText::HandleCommitted(StringView text, TextCommitReason reaso
             return;
         }
 
-        // 초점 잃음은 취소하고 원래 글자로 알린다(UE OnUserMovedFocus).
-        CancelEditMode();
+        // 초점 잃음은 취소하고 원래 글자로 알린다(UE OnUserMovedFocus). 초점은 이미 다른 곳으로
+        // 옮겨 가는 중이라 되돌리지 않는다.
+        Revert(false);
         committed_.ExecuteIfBound(text_.View(), reason);
         return;
     }
@@ -309,7 +319,7 @@ void InlineEditableText::HandleCommitted(StringView text, TextCommitReason reaso
     if (!committed.TryAssign(text)) {
         Log::Warning(LogInlineEditableText,
                      "The committed inline text could not be copied; cancelling the edit");
-        CancelEditMode();
+        Revert(reason == TextCommitReason::Enter);
         committed_.ExecuteIfBound(text_.View(), reason);
         return;
     }
@@ -318,7 +328,7 @@ void InlineEditableText::HandleCommitted(StringView text, TextCommitReason reaso
     committed_.ExecuteIfBound(committed.View(), reason);
 }
 
-void InlineEditableText::StartDelayedEnter(uint32 user, Vec2 position) noexcept {
+void InlineEditableText::StartDelayedEnter(const PointerEvent& press) noexcept {
     if (timer_) {
         return;
     }
@@ -345,11 +355,12 @@ void InlineEditableText::StartDelayedEnter(uint32 user, Vec2 position) noexcept 
     }
 
     timer_ = Move(timer.Value());
-    timerUser_ = user;
-    pressPosition_ = position;
+    timerUser_ = press.userId;
+    pressPointer_ = press.pointerId;
+    pressPosition_ = press.position;
 }
 
-void InlineEditableText::CancelDelayedEnter() noexcept {
+void InlineEditableText::CancelPendingEnter() noexcept {
     timer_.Reset();
 }
 
@@ -383,11 +394,15 @@ PointerReply InlineEditableText::OnPointerEvent(const PointerEvent& event) noexc
     }
 
     if (event.type == PointerEventType::Move) {
-        // 끌기가 시작되면 예약을 취소한다(UE OnDragOver).
+        // 누른 채 끌기가 시작되면 예약을 취소한다(UE OnDragOver). 놓은 뒤 지나가는 이동은 예약을
+        // 그대로 둔다(행이 capture해 Up이 여기 오지 않아도 Application이 단추 상태를 안다).
         const Vec2 moved = event.position - pressPosition_;
-        if (timer_ &&
+        const Application* app = timer_ ? Application::Find(*this) : nullptr;
+        if (app && event.pointerId == pressPointer_ && event.userId == timerUser_ &&
+            app->IsPointerButtonDown(PointerSource::Mouse, timerUser_, pressPointer_,
+                                     input::MouseButton::Left) &&
             moved.x * moved.x + moved.y * moved.y > PointerDragThreshold * PointerDragThreshold) {
-            CancelDelayedEnter();
+            CancelPendingEnter();
         }
 
         return Element::OnPointerEvent(event);
@@ -401,7 +416,7 @@ PointerReply InlineEditableText::OnPointerEvent(const PointerEvent& event) noexc
         // 두 번 누르기: 지연이 없을 때만 시작하고, 지연 예약은 취소한다(UE
         // OnMouseButtonDoubleClick).
         if (doubleSelectDelay_ > 0) {
-            CancelDelayedEnter();
+            CancelPendingEnter();
             return Element::OnPointerEvent(event);
         }
 
@@ -421,7 +436,7 @@ PointerReply InlineEditableText::OnPointerEvent(const PointerEvent& event) noexc
     if (isSelected_.IsBound()) {
         // 누름 전에 이미 선택돼 있었으면 예약한다 — 자식이 먼저 받으므로 행 선택 전 상태다.
         if (IsSelectedNow() && !readOnly_) {
-            StartDelayedEnter(event.userId, event.position);
+            StartDelayedEnter(event);
         }
 
         // 처리하지 않아 행 선택·끌기가 이어진다.

@@ -21,7 +21,8 @@ internal static class MetaProbeIdentity
             "probe::Thing::onStart", "probe::Thing::update", "probe::Thing::note", "probe::Child::level", "probe::Child::other",
             "probe::Value::where", "probe::Vec3d::x", "probe::Vec3d::y", "probe::Vec3d::z", "probe::Thing::tiny", "probe::Thing::small",
             "probe::Thing::wide", "probe::Thing::big", "probe::Thing::huge", "probe::Thing::byMood", "probe::Thing::sounds", "probe::Thing::maybeMood",
-            "probe::Thing::leaves", "probe::Thing::key", "probe::Thing::grid", "probe::Tool::count", "probe::Thing::health", "probe::Thing::speed", "probe::Thing::flag"];
+            "probe::Thing::leaves", "probe::Thing::key", "probe::Thing::grid", "probe::Tool::count", "probe::Thing::health", "probe::Thing::speed", "probe::Thing::flag",
+            "probe::Thing::level"];
 
     // 리플렉션 함수 시험(MetaTests.Functions)의 함수다.
     private static readonly string[] FunctionNames =
@@ -55,6 +56,12 @@ internal static class MetaProbeIdentity
             "probe::Value::total", "probe::Value::words"];
 
     private static readonly string[] SetterFunctions = ["probe::Value::Total"];
+
+    // Sparks 계산 속성 시험(MetaTests.SparksComputed — SparksBinding B30–B38)의 접근자 함수다.
+    private static readonly string[] ComputedFunctions =
+        ["probe::Thing::GetLevel", "probe::Thing::SetLevel", "probe::Thing::GetTitle", "probe::Thing::SetTitle", "probe::Thing::GetOwner",
+            "probe::Thing::Peek", "probe::Thing::Poke", "probe::Thing::TryLevel", "probe::Child::Peek", "probe::Child::GetLevel", "probe::Child::SetLevel",
+            "probe::Plain::GetLevel"];
 
     // 선언 subobject 시험(MetaTests.Subobjects)의 타입·필드·subobject다. legacy는 field로 등록해 kind 변경 거부를 본다.
     private static readonly string[] SubobjectTypes = ["probe::Part", "probe::ScenePart", "probe::Owner", "probe::Sub", "probe::EdPart", "probe::AbsPart", "probe::OtherPart", "probe::ListBase", "probe::ListHolder"];
@@ -146,7 +153,7 @@ internal static class MetaProbeIdentity
                 manifest.Register("field", name);
             }
 
-            foreach (string name in FunctionNames.Concat(SetterFunctions))
+            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions))
             {
                 manifest.Register("function", name);
             }

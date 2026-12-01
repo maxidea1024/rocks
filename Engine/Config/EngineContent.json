@@ -1,3 +1,9 @@
 {
-  "requiredAssets": []
+  "requiredAssets": [
+    {
+      "path": "/Engine/Materials/M_DefaultSurface",
+      "id": "4d1fee80-428d-460a-83e6-3fc9d6fc8202",
+      "type": "Material"
+    }
+  ]
 }

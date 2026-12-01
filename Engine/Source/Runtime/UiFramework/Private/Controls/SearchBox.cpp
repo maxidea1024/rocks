@@ -134,7 +134,8 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
     clear_ = clear.Value();
     previous_ = previous.Value();
     next_ = next.Value();
-    clear_->SetOnClicked(Delegate<void()>::CreateLambda([this]() noexcept { Clear(); }));
+    clear_->SetOnClicked(
+        Delegate<void()>::CreateLambda([this]() noexcept { Clear(clear_->ActivatingUser()); }));
     previous_->SetOnClicked(
         Delegate<void()>::CreateLambda([this]() noexcept { search_.ExecuteIfBound(false); }));
     next_->SetOnClicked(
@@ -174,7 +175,7 @@ Result<void> SearchBox::SetText(StringView text) noexcept {
     return set;
 }
 
-void SearchBox::Clear() noexcept {
+void SearchBox::Clear(uint32 user) noexcept {
     if (!box_) {
         return;
     }
@@ -190,8 +191,15 @@ void SearchBox::Clear() noexcept {
 
     RefreshIcons();
     changed_.ExecuteIfBound({});
-    if (Application* app = Application::Find(*this)) {
-        (void)app->SetFocus(0, box_->Editor(), FocusCause::Direct);
+    Application* app = Application::Find(*this);
+    if (!app) {
+        Log::Warning(LogSearchBox, "The cleared search box is not attached; focus stays");
+        return;
+    }
+
+    if (auto focused = app->SetFocus(user, box_->Editor(), FocusCause::Direct); !focused) {
+        Log::Warning(LogSearchBox, "The search box could not take focus for user {User}: {Error}",
+                     user, ErrorCodeName(focused.Error()));
     }
 }
 

@@ -65,6 +65,8 @@ public:
     void OnPointerReleaseInPath(const PointerEvent& event) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
+    // 항목을 다시 읽도록 표시한다. 배치 중(행 묶기·행 배치 콜백 안)에 부르면 그 배치가 끝난 뒤로
+    // 미룬다 — 배치 도중 항목 목록이 바뀌지 않는다(Docs/Design/UiToolkit 26.10절).
     virtual void Refresh() noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
@@ -82,6 +84,8 @@ protected:
     // index 행으로 user 초점만 옮긴다(선택은 그대로 — 트리 펼치기·접기가 다시 채운 뒤 같은 항목으로
     // 초점을 되돌린다, 26.10절). 범위 밖은 InvalidArgument다.
     Result<void> FocusIndex(uint32 index, uint32 user) noexcept;
+    // Arrange 안(행 묶기·배치 콜백 포함)이면 참이다. 파생 뷰는 이때 항목 목록을 바꾸지 않는다.
+    bool IsArranging() const noexcept;
     virtual uint32 Columns(float width) const noexcept;
     virtual Result<void> PrepareItems() noexcept;
     virtual uint32 ItemCount() const noexcept;
@@ -106,6 +110,7 @@ private:
     bool IsControlDown(uint32 user) const noexcept;
     Result<void> SelectRange(uint32 first, uint32 last) noexcept;
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
+    Result<void> ArrangeRows(const Geometry& geometry) noexcept;
     void RecycleRow(usize row) noexcept;
     SharedPtr<TableRowSource> retainedSource_;
     Array<TableItem> items_;
@@ -115,6 +120,8 @@ private:
     double offset_ = 0;
     double maxOffset_ = 0;
     bool refresh_ = true;
+    bool arranging_ = false;
+    bool refreshDeferred_ = false;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
     float wheelMultiplier_ = 1;

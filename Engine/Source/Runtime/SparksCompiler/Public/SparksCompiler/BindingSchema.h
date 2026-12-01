@@ -79,12 +79,18 @@ struct SchemaField {
     SchemaText name;
     SchemaText id; // computed면 길이 0
     SchemaText type;
+    // 계산 속성의 접근자 FunctionId다(SparksBinding B34 — 실행 host가 GETF·SETF에서 부른다).
+    // computed가 아니면 길이 0, setter는 쓰기 가능한 계산 속성만 있다.
+    SchemaText getter;
+    SchemaText setter;
     bool readWrite = false;
     bool computed = false;
     bool changed = false;
     SourceSpan span;
-    SourceSpan idSpan;   // computed면 빈 범위
-    SourceSpan typeSpan; // `type` 값
+    SourceSpan idSpan;     // computed면 빈 범위
+    SourceSpan typeSpan;   // `type` 값
+    SourceSpan getterSpan; // `getter` 값(없으면 빈 범위)
+    SourceSpan setterSpan; // `setter` 값(없으면 빈 범위)
 };
 
 struct SchemaParameter {

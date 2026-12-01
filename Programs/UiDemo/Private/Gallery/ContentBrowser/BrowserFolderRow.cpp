@@ -11,7 +11,6 @@ namespace rocks::ui::gallery {
 namespace {
 
 constexpr LogCategory LogBrowserFolderRow{"UiDemo.ContentBrowser"};
-constexpr float FolderRowHeight = 22.0f;
 constexpr float FolderIndentPerDepth = 12.0f;
 constexpr float FolderRowGap = 4.0f;
 constexpr Vec2 FolderExpanderSize{14, 14};
@@ -139,7 +138,7 @@ Button* BrowserFolderRow::ExpanderButton() const noexcept {
 }
 
 Vec2 BrowserFolderRow::ComputeDesiredSize(float) const noexcept {
-    return {0, FolderRowHeight};
+    return {0, BrowserFolderRowHeight};
 }
 
 Result<void> BrowserFolderRow::Arrange(const Geometry& geometry) noexcept {

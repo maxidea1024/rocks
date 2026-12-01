@@ -13,7 +13,9 @@
           "name": "Location",
           "type": "vec3",
           "access": "readWrite",
-          "computed": true
+          "computed": true,
+          "getter": "5a7e00000000000000000000000c0001",
+          "setter": "5a7e00000000000000000000000c0002"
         },
         {
           "name": "HasAuthority",
@@ -199,13 +201,23 @@
           "type": "vec3",
           "access": "readWrite",
           "computed": true,
+          "getter": "5a7e00000000000000000000000c0003",
+          "setter": "5a7e00000000000000000000000c0004",
           "changed": true
         },
         {
           "name": "RelativeRotation",
           "type": "Rotator",
           "access": "readWrite",
-          "computed": true
+          "computed": true,
+          "getter": "5a7e00000000000000000000000c0005",
+          "setter": "5a7e00000000000000000000000c0006"
+        },
+        {
+          "name": "PivotOffset",
+          "type": "vec3",
+          "computed": true,
+          "getter": "5a7e00000000000000000000000c0007"
         }
       ]
     },

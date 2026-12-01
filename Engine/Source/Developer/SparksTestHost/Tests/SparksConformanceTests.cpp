@@ -862,7 +862,8 @@ TEST(SparksConformance_RunGoldenAllocationFailureWithHost) {
   "format": 1, "package": "Rocks", "module": "Engine",
   "types": [
     {"name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object",
-     "fields": [{"name": "Location", "type": "vec3", "access": "readWrite", "computed": true}],
+     "fields": [{"name": "Location", "type": "vec3", "access": "readWrite", "computed": true,
+                 "getter": "5a7e00000000000000000000000c0001", "setter": "5a7e00000000000000000000000c0002"}],
      "functions": [
        {"name": "GetForwardVector", "id": "5a7e0000000000000000000000000203", "returns": "vec3"},
        {"name": "CountAll", "id": "5a7e0000000000000000000000000206", "returns": "int", "static": true}]},

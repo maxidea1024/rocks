@@ -40,7 +40,7 @@ public sealed class MetadataSession
     public const string KeyFormat = "rocks-meta-v1";
 
     /// <summary>보고 파일 형식 판이다.</summary>
-    public const int ReportFormat = 1;
+    public const int ReportFormat = 2;
 
     private const string RecordFileName = "meta-cache.json";
 
@@ -119,6 +119,15 @@ public sealed class MetadataSession
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).Value is { Length: > 0 } configured
             ? configured : "clang-format";
         string formatter = NativeEnvironment.FindExecutable(formatterName, toolchain.Environment);
+        // 고정 판 확인은 세션마다 한 번이다(MetaCompiler는 --clang-format을 받으면 다시 확인하지 않는다 — Docs/Design/MetaCompilerSpeed.ko.md MCD6).
+        ProcessResult version = ProcessRunner.RunAsync(new(formatter, ["--version"], context.RootDirectory, toolchain.Environment,
+            Timeout: TimeSpan.FromSeconds(20))).GetAwaiter().GetResult();
+        if (version.ExitCode != 0 || !ToolchainTable.IsClangFormatVersion(version.StdOut))
+        {
+            throw new InvalidOperationException($"Rocks requires clang-format {ToolchainTable.ClangFormatVersion}; {formatter} reported: " +
+                (version.StdOut + version.StdErr).Trim());
+        }
+
         return new MetadataSession(mode, context.RootDirectory, context.OutputDirectory, context.SdkDirectory, toolchain, formatter);
     }
 
@@ -148,6 +157,18 @@ public sealed class MetadataSession
 
     /// <summary>건너뛴 action 수다(On).</summary>
     public int Skipped { get; private set; }
+
+    /// <summary>모듈 DAG 임계 경로다(<see cref="NoteCriticalPath"/> — 없으면 null).</summary>
+    public (long Milliseconds, IReadOnlyList<string> Modules)? CriticalPath { get; private set; }
+
+    /// <summary>리플렉션 모듈 DAG의 임계 경로를 적는다(보고 <c>criticalPath</c> — Docs/Design/MetaCompilerSpeed.ko.md MCS0).</summary>
+    public void NoteCriticalPath((long Milliseconds, IReadOnlyList<string> Modules) path)
+    {
+        lock (gate)
+        {
+            CriticalPath = path;
+        }
+    }
 
     /// <summary>건너뛴 action 하나를 센다.</summary>
     public void NoteSkipped()
@@ -222,6 +243,11 @@ public sealed class MetadataSession
             ["steps"] = stepMilliseconds is null ? null : new JsonObject(stepMilliseconds.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value))),
             ["shadowMismatches"] = ShadowMismatches,
             ["skipped"] = Skipped,
+            ["criticalPath"] = CriticalPath is not { } path ? null : new JsonObject
+            {
+                ["milliseconds"] = path.Milliseconds,
+                ["modules"] = new JsonArray([.. path.Modules.Select(module => (JsonNode)JsonValue.Create(module))])
+            },
             ["stabilityChange"] = change,
             ["recordsSaved"] = saved ? pending.Count : 0
         };

@@ -227,10 +227,11 @@ bool PressOutlinerRow(Application& app, const OutlinerView& view, uint64 key,
 
     PointerEvent event{PointerEventType::Down, *point};
     event.button = button;
-    (void)app.RoutePointer(event);
+    // 배달 실패(Result 오류)는 확인 실패다 — 처리 여부는 호출한 쪽이 결과로 본다(26.14절).
+    auto down = app.RoutePointer(event);
     event.type = PointerEventType::Up;
-    (void)app.RoutePointer(event);
-    return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    auto up = app.RoutePointer(event);
+    return down && up && static_cast<bool>(app.UpdatePaintCache(viewport, 1));
 }
 
 // 문맥 메뉴(26.11절): World·액터·폴더 항목, 메뉴 Collapse All·Expand All.
@@ -402,10 +403,11 @@ bool PressBrowserItem(Application& app, BrowserView& view, uint64 key, const Geo
     PointerEvent event{PointerEventType::Down, *point};
     event.button = button;
     event.clickCount = clicks;
-    (void)app.RoutePointer(event);
+    // 배달 실패(Result 오류)는 확인 실패다 — 처리 여부는 호출한 쪽이 결과로 본다(26.14절).
+    auto down = app.RoutePointer(event);
     event.type = PointerEventType::Up;
-    (void)app.RoutePointer(event);
-    return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    auto up = app.RoutePointer(event);
+    return down && up && static_cast<bool>(app.UpdatePaintCache(viewport, 1));
 }
 
 int VerifyContentBrowser(Application& app, DockManager& dock, BrowserView* view, ManualClock& clock,
@@ -462,11 +464,11 @@ int VerifyContentBrowser(Application& app, DockManager& dock, BrowserView* view,
     // 선택: 누르기 하나, Ctrl 누르기로 더하기(바닥 줄에 선택 수).
     const uint64 brick = BrowserKey(*view, "M_Brick");
     const uint64 marble = BrowserKey(*view, "M_Marble");
-    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
-    const bool added = PressBrowserItem(app, *view, brick, viewport) &&
+    auto controlDown = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
+    const bool added = controlDown && PressBrowserItem(app, *view, brick, viewport) &&
                        PressBrowserItem(app, *view, marble, viewport);
-    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
-    if (!added || view->FooterText() != "3 items (2 selected)") {
+    auto controlUp = app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
+    if (!added || !controlUp || view->FooterText() != "3 items (2 selected)") {
         return BrowserSelectionFailed;
     }
 

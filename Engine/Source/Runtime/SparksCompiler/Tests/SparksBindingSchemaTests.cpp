@@ -192,7 +192,9 @@ TEST(SparksBindingSchema_ReadsEveryKind) {
     { "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object",
       "scriptExtensible": true,
       "fields": [
-        { "name": "Location", "type": "vec3", "access": "readWrite", "computed": true },
+        { "name": "Location", "type": "vec3", "access": "readWrite", "computed": true,
+          "getter": "5a7e0000000000000000000000000a01",
+          "setter": "5a7e0000000000000000000000000a02" },
         { "name": "Tags", "id": "5a7e0000000000000000000000000002", "type": "TagSet",
           "changed": true },
         { "name": "Health", "id": "5a7e0000000000000000000000000003", "type": "int32",
@@ -247,6 +249,8 @@ TEST(SparksBindingSchema_ReadsEveryKind) {
         CHECK(schema.Text(location.name) == StringView("Location"));
         CHECK(location.computed && location.readWrite && !location.changed);
         CHECK(location.id.length == 0);
+        CHECK(schema.Text(location.getter) == StringView("5a7e0000000000000000000000000a01"));
+        CHECK(schema.Text(location.setter) == StringView("5a7e0000000000000000000000000a02"));
         CHECK(schema.Text(location.type) == StringView("vec3"));
         const SchemaField& tags = schema.Fields()[actor.firstField + 1];
         CHECK(tags.changed && !tags.readWrite && !tags.computed);
@@ -465,6 +469,8 @@ TEST(SparksBindingSchema_FieldS1120) {
     SystemAllocator allocator;
     {
         constexpr StringView Id = "\"id\": \"5a7e0000000000000000000000000002\"";
+        constexpr StringView Getter = ",\n\"getter\": \"5a7e0000000000000000000000000a01\"";
+        constexpr StringView Setter = ",\n\"setter\": \"5a7e0000000000000000000000000a02\"";
         CHECK(Accepts(
             MemberSchema(allocator, "fields",
                          Join(allocator, "\"name\": \"X\",\n\"type\": \"int\",\n", Id).View())
@@ -490,13 +496,73 @@ TEST(SparksBindingSchema_FieldS1120) {
                     11, 1));
         CHECK(Rejects(MemberSchema(allocator, "fields",
                                    Join(allocator, "\"name\": \"X\",\n\"type\": \"int\",\n", Id,
-                                        ",\n\"computed\": true")
+                                        ",\n\"computed\": true", Getter)
                                        .View())
                           .View(),
                       14, 7));
         CHECK(Accepts(MemberSchema(allocator, "fields",
-                                   "\"name\": \"X\",\n\"type\": \"int\",\n\"computed\": true")
+                                   Join(allocator, "\"name\": \"X\",\n\"type\": \"int\",\n",
+                                        "\"computed\": true", Getter)
+                                       .View())
                           .View()));
+        // 계산 속성의 접근자(SparksBinding B34): getter는 필수, setter는 readWrite일 때만 필수이고
+        // 그 밖에는 금지, 계산 속성이 아니면 둘 다 금지, ID 형식이고 schema의 ID 공간에 든다.
+        CHECK(Accepts(MemberSchema(allocator, "fields",
+                                   Join(allocator,
+                                        "\"name\": \"X\",\n\"type\": \"int\",\n\"access\": "
+                                        "\"readWrite\",\n\"computed\": true",
+                                        Getter, Setter)
+                                       .View())
+                          .View()));
+        // getter 없음(원소 '{' 11줄).
+        CHECK(Rejects(MemberSchema(allocator, "fields",
+                                   "\"name\": \"X\",\n\"type\": \"int\",\n\"computed\": true")
+                          .View(),
+                      11, 1));
+        // readWrite인데 setter 없음.
+        CHECK(Rejects(MemberSchema(allocator, "fields",
+                                   Join(allocator,
+                                        "\"name\": \"X\",\n\"type\": \"int\",\n\"access\": "
+                                        "\"readWrite\",\n\"computed\": true",
+                                        Getter)
+                                       .View())
+                          .View(),
+                      11, 1));
+        // 읽기 전용에 setter(17줄 값).
+        CHECK(Rejects(MemberSchema(allocator, "fields",
+                                   Join(allocator, "\"name\": \"X\",\n\"type\": \"int\",\n",
+                                        "\"computed\": true", Getter, Setter)
+                                       .View())
+                          .View(),
+                      16, 11));
+        // 계산 속성이 아닌 필드의 getter(16줄 값).
+        CHECK(Rejects(
+            MemberSchema(
+                allocator, "fields",
+                Join(allocator, "\"name\": \"X\",\n\"type\": \"int\",\n", Id, Getter).View())
+                .View(),
+            15, 11));
+        // ID 형식이 아님(15줄 값).
+        CHECK(Rejects(MemberSchema(allocator, "fields",
+                                   "\"name\": \"X\",\n\"type\": \"int\",\n\"computed\": true,\n"
+                                   "\"getter\": \"0\"")
+                          .View(),
+                      15, 11));
+        // 계산 속성은 object·asset 타입만이다(10줄 `computed` 값).
+        CHECK(Rejects(ObjectType(allocator, "struct",
+                                 "\"fields\": [{\"name\": \"X\", \"type\": \"int\", \"computed\": "
+                                 "true, \"getter\": \"5a7e0000000000000000000000000a01\"}]")
+                          .View(),
+                      10, 53));
+        // 타입 ID와 겹치는 getter(15줄 값 — 뒤에 나온 것).
+        CHECK(Rejects(MemberSchema(allocator, "fields",
+                                   Join(allocator,
+                                        "\"name\": \"X\",\n\"type\": \"int\",\n\"computed\": "
+                                        "true,\n\"getter\": \"",
+                                        TypeId, "\"")
+                                       .View())
+                          .View(),
+                      15, 11));
         CHECK(Rejects(
             MemberSchema(allocator, "fields",
                          Join(allocator, "\"name\": \"x\",\n\"type\": \"int\",\n", Id).View())

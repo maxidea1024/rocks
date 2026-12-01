@@ -108,6 +108,8 @@ private:
     SplitterStyle style_;
     bool styleExplicit_ = false;
     Optional<usize> hovered_{};
+    // 끌기를 끝낸다(놓기·취소·capture 잃음 공통 — 끝 콜백을 한 번 부른다, 26.4절).
+    void EndResize() noexcept;
     bool resizing_ = false;
     PointerSource resizeSource_ = PointerSource::Mouse;
     uint32 resizeUser_ = 0;

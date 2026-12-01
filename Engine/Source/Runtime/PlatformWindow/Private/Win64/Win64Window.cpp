@@ -2104,10 +2104,10 @@ private:
             break;
         case WM_IME_REQUEST:
             // 진단(문서 질의 — 재변환·한자 변환이 묻는다). 기본 처리다(UE와 같다).
-            Log::Debug(LogWin64Window, "IMM request {Request}", static_cast<uint64>(wParam));
+            Log::Trace(LogWin64Window, "IMM request {Request}", static_cast<uint64>(wParam));
             break;
         case WM_IME_STARTCOMPOSITION:
-            Log::Debug(LogWin64Window, "IMM composition starts");
+            Log::Trace(LogWin64Window, "IMM composition starts");
             // 새 조합이 시작되면 앞 문맥의 늦은 확정 배출은 끝났다.
             inputMethodDraining_ = false;
             if (RecordsInputMethodMessages()) {
@@ -2115,7 +2115,7 @@ private:
             }
             break;
         case WM_IME_COMPOSITION:
-            Log::Debug(LogWin64Window, "IMM composition flags {Flags}",
+            Log::Trace(LogWin64Window, "IMM composition flags {Flags}",
                        static_cast<uint64>(lParam));
             if (inputMethodDraining_) {
                 return 0;
@@ -2127,7 +2127,7 @@ private:
             }
             break;
         case WM_IME_ENDCOMPOSITION:
-            Log::Debug(LogWin64Window, "IMM composition ends");
+            Log::Trace(LogWin64Window, "IMM composition ends");
             if (inputMethodDraining_) {
                 inputMethodDraining_ = false;
                 return 0;

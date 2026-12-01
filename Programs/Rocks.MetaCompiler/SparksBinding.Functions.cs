@@ -101,9 +101,9 @@ internal static partial class SparksBinding
         return Specifiers.IsScriptName(name) && !StartsWithTry(name) ? name : null;
     }
 
-    // 노출 함수의 최종 Sparks 이름이다(descriptor scriptName — B15). 노출하지 않은 함수는 ""다.
+    // 노출 함수의 최종 Sparks 이름이다(descriptor scriptName — B15). 계산 속성 접근자는 속성 이름(B36), 노출하지 않은 함수는 ""다.
     public static string ScriptFunctionName(FunctionModel function) =>
-        function.Spec.ScriptCallable ? FunctionName(function) ?? "" : "";
+        function.Spec.ScriptCallable ? FunctionName(function) ?? "" : function.Spec.ScriptProperty;
 
     public static bool StartsWithTry(string name) =>
         name.Length > TryPrefix.Length && name.StartsWith(TryPrefix, StringComparison.Ordinal) && char.IsAsciiLetterUpper(name[TryPrefix.Length]);

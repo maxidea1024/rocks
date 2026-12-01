@@ -135,6 +135,8 @@ internal static partial class SparksBinding
                 CheckEvent(schema, type, field, names);
             }
 
+            CheckComputed(schema, type, names);
+
             if (type.ScriptType)
             {
                 CheckMemberNames(schema, type);
@@ -330,6 +332,9 @@ internal static partial class SparksBinding
             }
         }
 
+        // 계산 속성도 같은 이름 공간이다(B32 — 접근자는 선언한 타입에만 있다).
+        Dictionary<string, FunctionModel> properties = CheckComputedNames(schema, type, chain, seen);
+
         // 함수는 선언한 타입에만 있으므로 사슬의 타입마다 자기 함수를 본다(기반부터 — 겹침은 파생 쪽 함수 위치로 알린다).
         Dictionary<string, FunctionModel> functions = new(StringComparer.Ordinal);
         foreach (ClassModel owner in Enumerable.Reverse(chain).Select(schema.Find))
@@ -343,6 +348,7 @@ internal static partial class SparksBinding
                 }
 
                 string? clash = seen.TryGetValue(name, out FieldModel? field) ? Member(field)
+                    : properties.TryGetValue(name, out FunctionModel? getter) ? $"the property of {getter.Owner}::{getter.Name}"
                     : functions.TryGetValue(name, out FunctionModel? other) ? $"the function {other.Owner}::{other.Name}" : null;
                 if (clash is not null)
                 {
@@ -354,14 +360,24 @@ internal static partial class SparksBinding
             }
         }
 
-        // 쓰기 가능한 속성 X가 있으면 같은 값을 쓰는 SetX는 노출하지 않는다(SL 10.3절).
+        // 쓰기 가능한 속성 X(필드·계산 속성)가 있으면 같은 값을 쓰는 SetX는 노출하지 않는다(SL 10.3절).
         foreach ((string name, FunctionModel function) in functions)
         {
-            if (name.Length > SetterPrefix.Length && name.StartsWith(SetterPrefix, StringComparison.Ordinal) &&
-                seen.TryGetValue(name[SetterPrefix.Length..], out FieldModel? property) && property.Spec.ScriptWritable)
+            if (name.Length <= SetterPrefix.Length || !name.StartsWith(SetterPrefix, StringComparison.Ordinal))
             {
-                throw new MetadataException($"{type.Name}: {function.Owner}::{function.Name} ({name}) writes the Sparks-writable field {property.Owner}::{property.Name}", "RMC2605",
-                    "Remove ScriptCallable from the setter; scripts assign the writable field directly (SL 10.3).").At(function.Owner == type.Name ? function.Site : type.Site);
+                continue;
+            }
+
+            string target = name[SetterPrefix.Length..];
+            string? writable = seen.TryGetValue(target, out FieldModel? property) && property.Spec.ScriptWritable
+                ? $"the Sparks-writable field {property.Owner}::{property.Name}"
+                : properties.TryGetValue(target, out FunctionModel? getter) &&
+                  schema.Find(getter.Owner).Functions.Any(setter => setter.Spec.ScriptSetter == target)
+                    ? $"the Sparks-writable property {target} of {getter.Owner}" : null;
+            if (writable is not null)
+            {
+                throw new MetadataException($"{type.Name}: {function.Owner}::{function.Name} ({name}) writes {writable}", "RMC2605",
+                    "Remove ScriptCallable from the setter; scripts assign the writable property directly (SL 10.3).").At(function.Owner == type.Name ? function.Site : type.Site);
             }
         }
     }
@@ -576,7 +592,8 @@ internal static partial class SparksBinding
         else
         {
             List<FieldModel> fields = type.OwnFields.Where(field => field.Spec.ScriptVisible).ToList();
-            if (fields.Count != 0)
+            List<ComputedProperty> computed = ComputedOf(type);
+            if (fields.Count != 0 || computed.Count != 0)
             {
                 json.WriteStartArray("fields");
                 foreach (FieldModel field in fields)
@@ -597,6 +614,12 @@ internal static partial class SparksBinding
                     }
 
                     json.WriteEndObject();
+                }
+
+                // 계산 속성은 리플렉션 필드 뒤에 getter 선언 순서로 쓴다(B34).
+                foreach (ComputedProperty property in computed)
+                {
+                    WriteComputed(json, schema, type, property);
                 }
 
                 json.WriteEndArray();

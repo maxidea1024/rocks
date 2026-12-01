@@ -230,7 +230,7 @@ KeyReply Button::OnKeyEvent(const KeyEvent& key) noexcept {
             activePress_ = pressMethod_;
             onPressed_.ExecuteIfBound();
             if (keyPressed_ && activePress_ == ButtonPressMethod::Down) {
-                Activate();
+                Activate(userId);
             }
         }
 
@@ -245,7 +245,7 @@ KeyReply Button::OnKeyEvent(const KeyEvent& key) noexcept {
         const bool activate = activePress_ != ButtonPressMethod::Down;
         onReleased_.ExecuteIfBound();
         if (activate) {
-            Activate();
+            Activate(userId);
         }
 
         return KeyReply::Handled();
@@ -253,7 +253,7 @@ KeyReply Button::OnKeyEvent(const KeyEvent& key) noexcept {
 
     if (event.type == input::InputEventType::KeyUp && !keyPressed_ &&
         pressMethod_ == ButtonPressMethod::Up) {
-        Activate();
+        Activate(userId);
         return KeyReply::Handled();
     }
 
@@ -290,7 +290,7 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
         activeMethod_ = event.source == PointerSource::Mouse ? clickMethod_ : touchMethod_;
         onPressed_.ExecuteIfBound();
         if (pressed_ && activeMethod_ == ButtonClickMethod::Down) {
-            Activate();
+            Activate(event.userId);
         }
 
         return {.handled = true,
@@ -302,7 +302,7 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
     if (!pressed_ && event.type == PointerEventType::Up && GetGeometry().Contains(event.position) &&
         (event.source == PointerSource::Mouse ? clickMethod_ : touchMethod_) ==
             ButtonClickMethod::Up) {
-        Activate();
+        Activate(event.userId);
         return {.handled = true};
     }
 
@@ -322,7 +322,7 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
             activeMethod_ != ButtonClickMethod::Down && GetGeometry().Contains(event.position);
         ReleasePointer();
         if (activate) {
-            Activate();
+            Activate(event.userId);
         }
 
         return {.handled = true, .releaseCapture = true};
@@ -399,7 +399,12 @@ ColorRef Button::GetForegroundColor() const noexcept {
 void Button::OnActivated() noexcept {
 }
 
-void Button::Activate() noexcept {
+uint32 Button::ActivatingUser() const noexcept {
+    return activatingUser_;
+}
+
+void Button::Activate(uint32 user) noexcept {
+    activatingUser_ = user;
     OnActivated();
     onClicked_.ExecuteIfBound();
 }

@@ -333,9 +333,10 @@ TEST(Texture_CheckSettings) {
             texture.compressionSettings = TextureCompressionSettings::LQ;
         });
         REQUIRE(CheckTextureSettings(objects, access, values.Value().Handle(), allocator, issues));
-        // 스키마 필드 순이다. compressionSettings(LQ)만 InvalidSetting이다.
+        // 스키마 필드 순이다. compressionSettings(LQ)만 InvalidSetting이다. OnlyFirstMip은 쿠킹이
+        // 단일 mip으로 만든다(AssetSystem 12.5.1절 7 SC2 — 이슈 아님).
         const StringView valued[] = {"compressionSettings", "sourceColorSettings.encodingOverride",
-                                     "sourceColorSettings.colorSpace", "mipLoadOptions"};
+                                     "sourceColorSettings.colorSpace"};
         REQUIRE(issues.Size() == sizeof(valued) / sizeof(valued[0]));
         for (usize index = 0; index < issues.Size(); ++index) {
             CHECK(PathIs(lease.Value(), issues[index].path, valued[index]));

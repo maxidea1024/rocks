@@ -138,6 +138,7 @@ public:
 | `ScriptEffects="spawn, io"` | FUNCTION | schema `effects`(`spawn`·`acquire`·`readiness`·`io`·`wallClock` — 정규 순서로 쓴다, `Pure`와 함께 쓸 수 없다) |
 | `ScriptOneShot` | FUNCTION | schema `oneShot`(handle 없는 일회성 효과, `Pure`와 함께 쓸 수 없다) |
 | `ScriptPerSecond="speed"` | FUNCTION | 그 매개변수의 `perSecond`(초당 값 — `float32`·`float64`·`vec2`–`vec4`·`Rotator`) |
+| `ScriptGetter="X"`·`ScriptSetter="X"` | FUNCTION | Sparks 계산 속성 `X`의 getter·setter(UE `BlueprintGetter`·`BlueprintSetter` — [SparksBinding](../Design/SparksBinding.ko.md) B30–B37). getter는 `Pure` `const` 매개변수 없는 값 함수, setter는 비 `const`·비 `Pure` 매개변수 하나(getter 반환 표기와 같은 형식)이고 `void`·`Result<void>` 반환, 같은 클래스에 getter 하나·setter 많아야 하나. `ScriptCallable`·부속 지정자와 함께 쓸 수 없고 접근자는 schema `functions`에 나오지 않는다. schema `fields`의 `computed` 항목(`getter`·`setter` FunctionId, getter가 `Notify`면 `changed`) |
 
 필드 타입 대응(스칼라·`string`·`Text`·enum·struct·수학 미러 → `vec3` 등·객체 참조 `T?`·`Soft<T>?`·`Optional` → `T?`·`Array`·`Map`·`Set` — 타입 인자 안에는 `?`가 없다)과 노출할 수 없는 값 종류는 설계 B4 표다. 진단(메시지는 영어, 위치는 그 선언):
 
@@ -150,7 +151,8 @@ public:
 | RMC2605 | 보이는 사슬(import 기반 포함) 안의 Sparks 필드 이름 겹침, 이 모듈과 import 모듈 사이 타입 이름 겹침(대소문자 무시) |
 | RMC2606 | 언어 이름 충돌 — 타입 이름이 언어 소유 이름(`Text`·`Asset` 등), object 종류(asset 아님) 필드 이름이 hook·`On`+hook·Unity hook 이름. 표는 `Programs/Rocks.MetaCompiler/SparksNames.json`(시험 `SparksBinding_NamesMatchCompiler`가 컴파일러와 대조) |
 | RMC2607 | 노출할 수 없는 타입·필드(`EditorOnly` 타입·필드와 EditorOnly 타입의 노출 필드, Binds 미러, Flags enum, 보이는 case가 없는 enum) |
-| RMC2608 | 노출하지 않은 타입의 노출 필드·함수·이벤트 |
+| RMC2608 | 노출하지 않은 타입의 노출 필드·함수·이벤트·계산 속성 접근자 |
+| RMC2609 | 계산 속성 접근자의 모양·짝(getter가 `Pure` `const` 매개변수 없는 값 함수가 아님, setter가 `const`·`Pure`·static이거나 매개변수가 하나가 아니거나 값을 돌려줌, setter 형식이 getter 반환과 다름, setter만 있음, 같은 이름 getter·setter 둘, 기반 클래스 속성에 파생이 setter를 더함) |
 
 이벤트(EI1c — SparksBinding B21–B23)는 같은 코드를 쓴다: 표기할 수 없는 인자 RMC2601, `ObjectHandle`·노출하지 않은 인자 대상 RMC2602, 이름 형식 RMC2604, 필드·함수·이벤트 한 이름 공간의 겹침 RMC2605, `Changed`·hook·예약 이름·키워드 인자 RMC2606, `EditorOnly` 이벤트·asset 종류 타입의 이벤트 RMC2607.
 

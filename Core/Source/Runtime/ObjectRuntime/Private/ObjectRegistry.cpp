@@ -62,6 +62,17 @@ ObjectRegistry::~ObjectRegistry() {
             "ObjectRegistry destroyed before roots/readers/backend leases/encode pins drained");
     }
 
+    // 종료 회수가 표지한 객체를 모두 회수하며 관찰자를 불렀어야
+    // 한다(Docs/Design/ReclaimObserver.ko.md RO-D6). 그 뒤 회수 관찰자를 뗀다.
+    if (reclaimWatched_ != 0) {
+        platform::Fatal("ObjectRegistry destroyed with reclaim-watched objects left");
+    }
+
+    if (reclaimObserver_ != nullptr) {
+        reclaimObserver_->registry_ = nullptr;
+        reclaimObserver_ = nullptr;
+    }
+
     // 관찰자를 떼어 낸다(남은 변화는 관찰자가 계속 갖는다).
     if (ReferenceObserver* observer = options_.referenceObserver) {
         observer->registry_ = nullptr;
@@ -742,6 +753,7 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
     stats.chunks = chunkCount_;
     stats.namedObjects = nameLive_;
     stats.notifiedObjects = notifiedObjects_;
+    stats.reclaimWatchedObjects = reclaimWatched_;
     stats.droppedNotifications = droppedNotifications_;
     if constexpr (IsDebugBuild) {
         // Debug 회계: 슬롯 전체를 다시 세어 갱신 누락을 바로 잡아내고, 빈 슬롯·회수 대상 목록이 그
@@ -772,6 +784,7 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
                 counted.borrows += slot.borrows;
                 counted.backendHolds += ColdOf(slot).backendHolds;
                 counted.encodePins += slot.encodePins;
+                counted.reclaimWatchedObjects += slot.reclaimWatched ? 1u : 0u;
             }
         }
 
@@ -780,7 +793,8 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
             counted.destroyRequested != stats.destroyRequested ||
             counted.retiredObjects != stats.retiredObjects || counted.roots != stats.roots ||
             counted.borrows != stats.borrows || counted.backendHolds != stats.backendHolds ||
-            counted.encodePins != stats.encodePins) {
+            counted.encodePins != stats.encodePins ||
+            counted.reclaimWatchedObjects != stats.reclaimWatchedObjects) {
             platform::Fatal("Object registry statistics diverged from its slots");
         }
 

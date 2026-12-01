@@ -1233,6 +1233,16 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "DownscaleIgnored";
     case AssetDiagnosticCode::CrossMountReference:
         return "CrossMountReference";
+    case AssetDiagnosticCode::UntranslatedMaterialNode:
+        return "UntranslatedMaterialNode";
+    case AssetDiagnosticCode::ParameterDefaultConflict:
+        return "ParameterDefaultConflict";
+    case AssetDiagnosticCode::ParameterKindConflict:
+        return "ParameterKindConflict";
+    case AssetDiagnosticCode::ParameterIdCollision:
+        return "ParameterIdCollision";
+    case AssetDiagnosticCode::OnlyFirstMipIgnored:
+        return "OnlyFirstMipIgnored";
     }
 
     return "Unknown";
@@ -1256,6 +1266,10 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::MaterialTranslationWarning:
     case AssetDiagnosticCode::MaterialStaticVariantPending:
     case AssetDiagnosticCode::DownscaleIgnored:
+    case AssetDiagnosticCode::UntranslatedMaterialNode:
+    case AssetDiagnosticCode::ParameterDefaultConflict:
+    case AssetDiagnosticCode::ParameterIdCollision:
+    case AssetDiagnosticCode::OnlyFirstMipIgnored:
     case AssetDiagnosticCode::NotDurable:
     case AssetDiagnosticCode::NonFiniteAttribute:
     case AssetDiagnosticCode::UvOutOfRange:

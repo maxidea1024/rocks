@@ -133,6 +133,11 @@ TEST(UiFramework_TreeViewArrowKeysExpandCollapseAndMoveAndRowButtonsKeepSelectio
     CHECK(!tree.IsExpanded(1) && !tree.IsExpanded(10));
     (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift));
 
+    // 접힌 맨 위 항목의 왼쪽은 갈 부모가 없다 — 선택·펼침·초점이 그대로다(처리는 한다).
+    REQUIRE(press(input::Key::Left));
+    CHECK(selected() == 1 && !tree.IsExpanded(1));
+    CHECK(app.GetFocus(0) && app.GetFocus(0)->IsWithin(tree));
+
     // Alt가 눌려 있으면 트리가 처리하지 않는다.
     (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt));
     REQUIRE(press(input::Key::Right));

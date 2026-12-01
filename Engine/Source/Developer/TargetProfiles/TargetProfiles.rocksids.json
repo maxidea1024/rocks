@@ -171,6 +171,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureLodGroup::lodBiasSmaller",
+      "id": "27a502214b98446e978fd55ab3c8854c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::lodBiasSmallest",
+      "id": "048bb7923b3a44adb15a238a74eb4a1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureLodGroup::maxAniso",
       "id": "4492b8f79c624e5d921c2465d94f3b2b",
       "aliases": [],
@@ -208,6 +222,20 @@
       "kind": "field",
       "name": "rocks::TextureLodGroup::maxLodSizeMedium",
       "id": "8c7a4057351848549910d69680d9bc15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSizeSmaller",
+      "id": "5250738af3cb418991ca4073e6b1c96c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSizeSmallest",
+      "id": "99e93c0858874857af7ab33b8d179aa4",
       "aliases": [],
       "retired": false
     },

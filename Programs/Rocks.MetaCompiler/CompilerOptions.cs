@@ -50,7 +50,8 @@ internal sealed class CompilerOptions
     // include해 정의가 갈라지지 않는다. 없으면 강제 include하지 않는다.
     public string? DefinitionsHeader { get; init; }
 
-    // clang-format 실행 파일이다(--clang-format). 빌드가 한 번 풀어 넘기고 그 파일이 메타 key에 든다(Docs/Design/BuildReuse 2.3절). 없으면
+    // clang-format 실행 파일이다(--clang-format). 빌드가 한 번 풀고 고정 판을 확인해 넘기므로 MetaCompiler는 판을 다시 확인하지 않는다(그 파일이
+    // 메타 key에 든다 — Docs/Design/BuildReuse 2.3절, Docs/Design/MetaCompilerSpeed.ko.md MCD6). 없으면
     // ROCKS_CLANG_FORMAT·PATH에서 찾는다(단독 실행).
     public string? ClangFormat { get; init; }
 
