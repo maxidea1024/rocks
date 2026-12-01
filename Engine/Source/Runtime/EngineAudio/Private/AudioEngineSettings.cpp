@@ -73,6 +73,13 @@ constinit cvar::BootCVar<int32> ReverbQuadVar =
               "quad with the rear pair flipped. Fixed after startup.")
         .Range(0, 2);
 
+// 출력 채널 수다(3.50.3절 — 0이면 장치 기본 채널·위치로 레이아웃을 고른다). 장치를 열 때 읽는다.
+constinit cvar::BootCVar<int32> OutputChannelsVar =
+    cvar::Boot("audio.output.channels", int32{0})
+        .Help("Output channels: 0 device default, or 1, 2, 4, 6 or 8 to force mono, stereo, quad, "
+              "5.1 or 7.1. Fixed after startup.")
+        .Range(0, int32{audio::MaxOutputChannels});
+
 // UE au.AllowReverbForMultichannelSources(3.48.3절)다.
 constinit cvar::CVar<int32> ReverbMultichannelVar =
     cvar::Var("audio.reverb.multichannel", int32{1})
@@ -223,13 +230,13 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     using namespace engine_audio_detail;
     return context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
-        MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, AudioStatsCommand,
-        AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand,
-        AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar,
-        StreamRingFramesVar, StreamMaxStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
-        ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar, MusicVolumeVar,
-        EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar, OcclusionCheckIntervalVar,
-        OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
+        MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, OutputChannelsVar,
+        AudioStatsCommand, AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand,
+        AudioCaptureCommand, AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar,
+        MaxVoicesVar, StreamRingFramesVar, StreamMaxStreamsVar, StreamCacheKilobytesVar,
+        StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar,
+        MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar,
+        OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
         VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar);
 }

@@ -1109,6 +1109,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundCategory::centerChannelOnly",
+      "id": "9296d3edbad84accb41b762f57705b14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundCategory::default2DReverbSendAmount",
       "id": "5db21a5563f246458acba91a90a1b664",
       "aliases": [],

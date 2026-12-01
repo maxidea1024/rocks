@@ -7,6 +7,7 @@
 namespace rocks::audio {
 
 void DecodedSourceAudio::Reset() noexcept {
+    channelMask_ = 0;
     pcm_.Clear();
     loops_.Clear();
     cues_.Clear();

@@ -315,6 +315,22 @@ public:
     // 타입을 다른 TypeId로 등록한 별칭은 구분된다.
     bool IsA(TypeId expected) const noexcept;
 
+    // 이 클래스가 구현한 interface의 구현 항목이다(Docs/Design/InterfaceReflection.ko.md IR-D6 —
+    // 펼친 표를 한 번 훑는다, base 클래스가 구현한 것과 조상 interface 포함). 구현하지 않았거나
+    // 클래스가 아닌 lease(interface·struct·enum)면 null이다. 반환 항목은 이 lease(또는 같은
+    // 레코드를 지키는 다른 lease)가 사는 동안 유효하다. 객체 포인터 cast는
+    // ObjectCast(Object/Interface.h)다. 빈 lease는 Fatal이다.
+    //
+    // 사용 예:
+    //   if (const InterfaceImplSchema* entry = lease.FindInterface(GeneratedType<IUsable>::Id())) {
+    //       int32 offset = entry->thisOffset;
+    //   }
+    const InterfaceImplSchema* FindInterface(TypeId interfaceType) const& noexcept;
+    const InterfaceImplSchema* FindInterface(TypeId) const&& = delete;
+
+    // FindInterface가 항목을 찾는지다. 빈 lease는 Fatal이다.
+    bool Implements(TypeId interfaceType) const noexcept;
+
     // 이 타입이 nativeType(NativeTypeKey<T>())의 C++ 타입이거나 그 파생인지다. nullptr(Object)는
     // 항상 참이다. Resolve<T>·SetReference·NewObject<T>가 이 규칙으로 기반 타입 접근을 허용한다.
     // 단일 비가상 상속만 등록되므로 참이면 Object*에서 T*로의 static_cast가 안전하다. 빈 lease는

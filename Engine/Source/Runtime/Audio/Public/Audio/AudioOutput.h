@@ -44,7 +44,11 @@ struct AudioDeviceInfo {
 struct AudioOutputRequest {
     // 0이면 장치 기본 rate다.
     uint32 sampleRate = 0;
+    // deviceChannels가 거짓이면 이 레이아웃 칸 수로 연다(backend가 장치 칸으로 변환한다).
     ChannelLayout layout = ChannelLayout::Stereo;
+    // 참이면 layout 대신 장치 기본 채널 수·맵 그대로(변환 없이) 열고 협상 결과에 장치 칸 수와
+    // 위치를 돌려준다(3.50.3절 — audio.output.channels 0). 레이아웃은 AudioOutputDevice가 고른다.
+    bool deviceChannels = false;
     // 믹서 블록 frame 수(Q)를 넣는다. backend가 다른 주기를 고르면 협상 결과로 알린다.
     uint32 callbackFrames = 0;
     AudioDeviceId device;
@@ -54,10 +58,34 @@ struct AudioOutputRequest {
 // 있다.
 struct AudioOutputFormat {
     uint32 sampleRate = 0;
+    // 믹서 출력 레이아웃이다. deviceChannels 요청이면 AudioOutputDevice가 장치 위치로 고른 값으로
+    // 덮는다.
     ChannelLayout layout = ChannelLayout::Stereo;
     uint32 callbackFrames = 0;
     AudioSampleFormat sampleFormat = AudioSampleFormat::Float32;
+    // 장치 칸 수다(콜백 view.channels). 0이면 layout 칸 수와 같고 위치도 layout 순서다. 앞
+    // MaxDeviceChannels 칸의 위치를 devicePositions에 둔다(모르는 칸은 AudioChannel::None, 그 뒤
+    // 칸은 늘 0 — 3.50.3절).
+    uint32 deviceChannels = 0;
+    AudioChannel devicePositions[MaxDeviceChannels] = {};
 };
+
+// 장치 칸 → 레이아웃 칸 표에서 0을 쓰는 장치 칸이다.
+inline constexpr uint8 SilentDeviceChannel = 0xFF;
+
+// 장치 칸 수·위치로 믹서 출력 레이아웃을 고른다(3.50.3절). 위치는 앞 MaxDeviceChannels 칸까지
+// 본다. 앞 쌍(FL·FR)이 있으면 옆·뒤 쌍과 FC·LFE로 7.1·5.1·Quad·Stereo를, 칸이 하나면 Mono를
+// 고른다. 아는 위치가 없으면 칸 수로 고른다(1 Mono, 2·3 Stereo, 4·5 Quad, 6·7 5.1, 8 이상 7.1).
+ROCKS_AUDIO_API ChannelLayout ChooseDeviceLayout(uint32 deviceChannels,
+                                                 Span<const AudioChannel> positions) noexcept;
+
+// 장치 칸마다 보낼 레이아웃 칸(없으면 SilentDeviceChannel)을 out에 채운다(out 크기 =
+// min(deviceChannels, MaxDeviceChannels)). 같은 위치를 먼저 잇고, 레이아웃의 SL·SR이 장치에 없고
+// 장치의 BL·BR이 비어 있으면 SL → BL, SR → BR로 잇는다(Windows 5.1 back 마스크). 아는 위치가 없는
+// 장치는 칸 번호 그대로 잇는다. 잇지 못한 레이아웃 칸의 bit(칸 번호)를 돌려준다.
+ROCKS_AUDIO_API uint32 MapDeviceChannels(ChannelLayout layout, uint32 deviceChannels,
+                                         Span<const AudioChannel> positions,
+                                         Span<uint8> out) noexcept;
 
 // 장치 콜백이 채울 교차(interleaved) 버퍼다. data는 frames × channels 표본이다.
 struct AudioOutputView {

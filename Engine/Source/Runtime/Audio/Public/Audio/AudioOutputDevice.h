@@ -35,6 +35,9 @@ struct AudioOutputDeviceOptions {
     // AudioRT 명령 링 칸 수다(2의 거듭제곱, 기본 AudioRtCommandCapacity). 시험이 링 포화를 재현할
     // 때만 줄인다.
     uint32 commandCapacity = AudioRtCommandCapacity;
+    // Null이 장치 기본 채널 요청에 돌려줄 장치 칸 수·위치다(시험 — 3.50.3절, 0이면 요청 레이아웃).
+    uint32 nullDeviceChannels = 0;
+    AudioChannel nullDevicePositions[MaxDeviceChannels] = {};
 };
 
 // 열린 장치 정보다(로그·진단).

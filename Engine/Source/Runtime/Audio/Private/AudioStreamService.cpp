@@ -62,7 +62,7 @@ AudioStreamService::TryCreate(Allocator& allocator,
     }
 
     for (uint32 slot = 0; slot < count; ++slot) {
-        auto ring = AudioStreamRing::TryCreate(allocator, MaxClipChannels, config.ringFrames);
+        auto ring = AudioStreamRing::TryCreate(allocator, MaxStreamChannels, config.ringFrames);
         if (!ring) {
             return Made::Failure(ring.Error());
         }
@@ -136,7 +136,7 @@ void AudioStreamService::Shutdown() noexcept {
 }
 
 Result<uint32> AudioStreamService::AcquireSlot(uint32 channels) noexcept {
-    if (channels == 0 || channels > MaxClipChannels) {
+    if (channels == 0 || channels > MaxStreamChannels) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 

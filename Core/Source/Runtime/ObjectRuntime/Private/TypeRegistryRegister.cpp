@@ -1,6 +1,7 @@
 #include "TypeRegistryFunctions.h"
 #include "TypeRegistryInternal.h"
 #include "TypeRegistryRegisterInternal.h"
+#include "TypeRegistryInterfaces.h"
 #include "TypeRegistrySubobjects.h"
 
 #include <Base/PlacementNew.h>
@@ -392,6 +393,15 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
 
     detail::SubobjectBlockLayout subobjectBlock = subobjectsChecked.Value();
 
+    // interface 구현 표(Docs/Design/InterfaceReflection.ko.md IR-D5)다. interface 레코드·base
+    // 표와의 대조는 잠금 안에서 본다.
+    auto interfacesChecked = detail::ValidateInterfaceList(schema, ops);
+    if (!interfacesChecked) {
+        return Result<TypeRegistrationToken>::Failure(interfacesChecked.Error());
+    }
+
+    detail::InterfaceBlockLayout interfaceBlock = interfacesChecked.Value();
+
     // 완전한 필드 배치를 선언한 타입은 그래프에 저장할 수 있어야 하므로 Transient가 아닌 모든
     // 필드에 codec(encode·decode)이 있어야 한다(Docs/Design/ReflectionFoundations.ko.md 6.4절).
     if (ops.completeFieldLayout) {
@@ -487,8 +497,10 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     const usize eventsEnd = eventBlock.Place(functionsEnd);
     // 선언 subobject 표·연산(Prefab 10.2절)을 이벤트 배열 뒤에 둔다.
     const usize subobjectsEnd = subobjectBlock.Place(eventsEnd);
+    // interface 구현 표·slot·interface 레코드 포인터(IR-D4)를 subobject 배열 뒤에 둔다.
+    const usize interfacesEnd = interfaceBlock.Place(subobjectsEnd);
     // EditorOnly 필드 ID 목록(Guid 정렬)을 문자열보다 먼저 둔다.
-    const usize idsOffset = (subobjectsEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
+    const usize idsOffset = (interfacesEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
     usize bytes = idsOffset + schema.editorOnlyFieldIds.Size() * sizeof(Guid);
     if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolName.Size()) ||
         !AddBytes(bytes, functionBlock.textBytes) || !AddBytes(bytes, eventBlock.textBytes)) {
@@ -631,6 +643,12 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
             if (!detail::InheritsSubobjects(base->schema, schema)) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
             }
+
+            // interface 구현 표도 base 표를 앞부분으로 그대로 싣는다(IR-D4 — Object와 interface
+            // 하위 객체가 모두 base 하위 객체 안이라 offset도 같다).
+            if (!detail::InheritsInterfaces(base->schema, schema)) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+            }
         } else if (ops.nativeBaseType != nullptr) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
@@ -648,6 +666,43 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                 return Result<TypeRegistrationToken>::Failure(target->kind != TypeKind::Class
                                                                   ? ErrorCode::TypeMismatch
                                                                   : ErrorCode::Overflow);
+            }
+        }
+
+        // 구현 표의 interface는 먼저 등록된 interface이고(모듈 의존 순서), slot 수가 그 interface
+        // 사슬의 함수 수이며, 조상 interface 항목이 표에 있고, EditorOnly interface는 EditorOnly
+        // 클래스만 구현한다(IR-D5).
+        for (const InterfaceImplSchema& entry : schema.interfaces) {
+            const Record* target = FindLocked(entry.interfaceType);
+            if (target == nullptr) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
+            }
+
+            if (target->kind != TypeKind::Interface ||
+                target->dependents == NumericLimits<uint32>::Max()) {
+                return Result<TypeRegistrationToken>::Failure(target->kind != TypeKind::Interface
+                                                                  ? ErrorCode::TypeMismatch
+                                                                  : ErrorCode::Overflow);
+            }
+
+            usize functions = 0;
+            for (const Record* chain = target; chain; chain = chain->base) {
+                functions += chain->schema.functions.Size();
+            }
+
+            bool ancestorsListed = true;
+            for (const Record* ancestor = target->base; ancestor && ancestorsListed;
+                 ancestor = ancestor->base) {
+                ancestorsListed = false;
+                for (const InterfaceImplSchema& other : schema.interfaces) {
+                    ancestorsListed = ancestorsListed || other.interfaceType == ancestor->schema.id;
+                }
+            }
+
+            if (entry.slots.Size() != functions || !ancestorsListed ||
+                (HasFlag(target->schema.flags, TypeFlags::EditorOnly) &&
+                 !HasFlag(schema.flags, TypeFlags::EditorOnly))) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
             }
         }
 
@@ -884,6 +939,23 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
 
         record->subobjectTypes = types;
     }
+
+    detail::CopyInterfaces(interfaceBlock, static_cast<uint8*>(memory.Value()), schema,
+                           record->schema.interfaces);
+    if (interfaceBlock.count != 0) {
+        // mutating_이 등록·해제를 막으므로 위에서 확인한 interface 레코드가 그대로 있다.
+        platform::LockGuard lock(gate_);
+        auto** types = reinterpret_cast<Record**>(static_cast<uint8*>(memory.Value()) +
+                                                  interfaceBlock.typesOffset);
+        for (usize index = 0; index < interfaceBlock.count; ++index) {
+            types[index] = FindLocked(schema.interfaces[index].interfaceType);
+            if (types[index] == nullptr) {
+                platform::Fatal("TypeRegistry interface dependency vanished during registration");
+            }
+        }
+
+        record->interfaceTypes = types;
+    }
     record->base = base;
     if (notifyCount != 0) {
         record->notifyIds =
@@ -938,6 +1010,11 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     for (usize index = 0; record->subobjectTypes != nullptr && index < subobjectBlock.count;
          ++index) {
         ++record->subobjectTypes[index]->dependents;
+    }
+
+    for (usize index = 0; record->interfaceTypes != nullptr && index < interfaceBlock.count;
+         ++index) {
+        ++record->interfaceTypes[index]->dependents;
     }
 
     for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {

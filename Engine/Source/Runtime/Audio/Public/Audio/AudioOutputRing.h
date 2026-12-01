@@ -66,6 +66,14 @@ public:
 
     void Shutdown() noexcept;
 
+    // 장치 칸 대응을 정한다(3.50.3절 — Initialize 뒤, backend Start 전에 한 번. 표는 원자값이
+    // 아니라 콜백이 돌기 시작한 뒤에는 바꾸지 않는다). deviceChannels는
+    // 콜백 view.channels이고 map[d]는 장치 칸 d에 보낼 링 칸(SilentDeviceChannel이면 0)이다. 앞
+    // MaxDeviceChannels 칸만 쓰고 그 뒤 장치 칸은 0이다. 정하지 않으면 장치 칸 = 링 칸 그대로다.
+    // 오류: 초기화 전·deviceChannels 0·map 크기가 min(deviceChannels, MaxDeviceChannels)와 다름·
+    // 링 칸 밖 대응 InvalidArgument.
+    Result<void> SetDeviceMap(uint32 deviceChannels, Span<const uint8> map) noexcept;
+
     uint32 BufferCount() const noexcept {
         return bufferCount_;
     }
@@ -88,8 +96,9 @@ public:
     void CommitWrite() noexcept;
 
     // 소비자: view를 채운다. 칸이 모자라면 나머지를 무음으로 채우고 underrun을 센다. 블록을 하나
-    // 이상 비웠으면 끝에서 깨우기 신호를 한 번 보낸다. view.channels는 링 채널 수와 같아야
-    // 한다(다르면 전부 무음·underrun). Int16은 [-1, 1]로 자른 뒤 32767을 곱해 반올림한다.
+    // 이상 비웠으면 끝에서 깨우기 신호를 한 번 보낸다. view.channels는 장치 칸 수(SetDeviceMap —
+    // 정하지 않으면 링 채널 수)와 같아야 한다(다르면 전부 무음·underrun). Int16은 [-1, 1]로 자른
+    // 뒤 32767을 곱해 반올림한다.
     void Read(const AudioOutputView& view) noexcept;
 
     AudioOutputRingCounters CountersSnapshot() const noexcept;
@@ -105,6 +114,8 @@ public:
 
 private:
     void WriteSilence(const AudioOutputView& view, uint32 firstFrame) noexcept;
+    void CopyFrames(const AudioOutputView& view, const float* source, uint32 frame,
+                    uint32 frames) noexcept;
 
     float* samples_ = nullptr;
     Allocator* allocator_ = nullptr;
@@ -112,6 +123,10 @@ private:
     uint32 bufferCount_ = 0;
     uint32 blockFrames_ = 0;
     uint32 channels_ = 0;
+    // 장치 칸 수와 장치 칸 → 링 칸 표다(identity면 그대로 복사).
+    uint32 deviceChannels_ = 0;
+    uint8 deviceMap_[MaxDeviceChannels] = {};
+    bool identityMap_ = true;
     // 소비자 지역: 지금 읽는 칸 안의 frame 위치다.
     uint32 readOffset_ = 0;
     alignas(CacheLineSize) platform::Atomic<uint64> written_;

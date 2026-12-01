@@ -312,6 +312,8 @@ internal static partial class CppEmitter
                 .Select(field => field.KeyReference!))
             .Concat(own.SelectMany(type => type.NativeMembers).Where(native => native.Struct is not null).Select(native => native.Struct!))
             .Concat(own.Where(type => (type.IsStruct || type.IsInterface) && type.Base.Length != 0).Select(type => type.Base))
+            // 구현 표의 interface(Docs/Design/InterfaceReflection.ko.md IR-D4 — Schema()가 GeneratedType<I>::Id()와 I로의 static_cast를 쓴다).
+            .Concat(own.Where(type => type.IsClass).SelectMany(type => type.Interfaces))
             // 상속 bitfield bool 필드(리플렉션 B9m)는 선언 타입의 생성 접근자를 쓴다.
             .Concat(own.SelectMany(type => type.Fields).Where(field => field.Bitfield).Select(field => field.Owner))
             .Select(name => schema.Find(name).Header)
@@ -321,6 +323,12 @@ internal static partial class CppEmitter
         foreach (string valueHeader in valueHeaders)
         {
             Line($"#include <{CompilerOptions.GeneratedSpelling(valueHeader)}>");
+        }
+
+        // interface 구현 표의 offset 계산(detail::InterfaceThisOffset)과 ObjectCast다(IR-D4·IR-D6).
+        if (own.Any(type => type.IsClass && type.Interfaces.Count != 0))
+        {
+            Line("#include <Object/Interface.h>");
         }
 
         // bitfield bool 필드(리플렉션 B9m)의 접근자 판 함수표 템플릿이다.
@@ -560,6 +568,13 @@ internal static partial class CppEmitter
             checks.Add($"static_assert(::rocks::IsBaseOfV<::{type.Base}, {native}>, \"reflected base must be a C++ base\");");
         }
 
+        // interface를 구현하는 클래스는 Abstract 지정이 없으면 구체 타입이어야 한다(Docs/Design/InterfaceReflection.ko.md IR-D10 — 누락 구현을
+        // clang 앞단의 isAbstract 추론에 맡기지 않는다, IR-D13). VerifyGenerated는 함수표(construct thunk)보다 앞에 정의되어 첫 진단이 된다.
+        if (type.Interfaces.Count != 0 && !type.DeclaredAbstract)
+        {
+            checks.Add($"static_assert(!::rocks::IsAbstractV<{native}>, \"{type.Name} is abstract: implement every interface function and remaining pure virtual, or declare ROCKS_CLASS(Abstract) (RMC3310)\");");
+        }
+
         Line($"static constexpr TypeId Id() noexcept {{ return {GuidValue(type.Id)}; }}");
         Line("static const TypeSchema& Schema() noexcept;");
         // 리플렉션 함수의 thunk 선언·frame·정의다(Docs/Design/FunctionReflection.ko.md FD7).
@@ -575,9 +590,25 @@ internal static partial class CppEmitter
         // 선언 subobject 표와 소유 구조 지정자(Docs/Design/Prefab 10.2절)는 TypeSchema의 마지막 칸들이라, 있으면 앞 칸(EditorOnly ID·함수)을
         // 빈 값으로라도 채운다.
         string subobjectTail = SubobjectSchemaTail(type, Body);
+        // interface 구현 표(IR-D4)는 subobject 칸 뒤라, 있으면 subobject 칸을 빈 값으로라도 채운다. offset은 상수식이 아니므로 함수 지역
+        // 정적 배열이 Schema() 첫 호출(등록) 때 계산한다.
+        string interfaceTail = "";
+        if (type.Interfaces.Count != 0)
+        {
+            Body("static const InterfaceImplSchema interfaces[] = {");
+            foreach (string implemented in type.Interfaces)
+            {
+                Body($"{{GeneratedType<::{implemented}>::Id(), detail::InterfaceThisOffset<{native}, ::{implemented}>(), Span<const Guid>{{}}, 0u}},");
+            }
+
+            Body("};");
+            subobjectTail = subobjectTail.Length != 0 ? subobjectTail : ", Span<const SubobjectSchema>{}, Guid{}, Guid{}, Guid{}";
+            interfaceTail = $", Span<const InterfaceImplSchema>(interfaces, {type.Interfaces.Count})";
+        }
+
         string functionsTail = functionSpan.Length == 0 && subobjectTail.Length == 0 ? ""
             : $"{(editorOnlyIds.Length == 0 ? ", Span<const Guid>{}" : "")}, {(functionSpan.Length == 0 ? "Span<const FunctionSchema>{}" : functionSpan)}";
-        Body($"static const TypeSchema schema{{Id(), {type.Version}, {fieldSpan}, {View(type.Name)}, {GuidValue(baseId)}, {type.Flags}u, {View(type.EffectiveToolName)}, {GuidValue(type.WithinId)}{editorOnlyIds}{functionsTail}{subobjectTail}}};");
+        Body($"static const TypeSchema schema{{Id(), {type.Version}, {fieldSpan}, {View(type.Name)}, {GuidValue(baseId)}, {type.Flags}u, {View(type.EffectiveToolName)}, {GuidValue(type.WithinId)}{editorOnlyIds}{functionsTail}{subobjectTail}{interfaceTail}}};");
         Body("return schema;");
         Body("}");
         // 클래스 생성 Trace다(Docs/Design/ReflectionFoundations.ko.md 9.1절 B8a). 상속 필드를 포함한 모든 참조·struct·배열
@@ -2032,6 +2063,8 @@ internal static partial class CppEmitter
 
         Line($"template <> struct GeneratedType<{native}> {{");
         Line($"static constexpr TypeId Id() noexcept {{ return {GuidValue(type.Id)}; }}");
+        // ObjectCast·InterfaceCast가 interface 타입만 받는 표지다(IR-D6).
+        Line("static constexpr bool Interface = true;");
         Line("static const TypeSchema& Schema() noexcept;");
         EmitNativeKey(module, self, Line, Body);
         Body($"const TypeSchema& {self}::Schema() noexcept {{");

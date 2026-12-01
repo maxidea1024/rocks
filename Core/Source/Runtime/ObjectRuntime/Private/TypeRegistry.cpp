@@ -281,6 +281,17 @@ void TypeRegistry::DestroyRecord(Record* record) noexcept {
         }
     }
 
+    if (record->interfaceTypes) {
+        platform::LockGuard lock(gate_);
+        for (usize index = 0; index < record->schema.interfaces.Size(); ++index) {
+            if (record->interfaceTypes[index]->dependents == 0) {
+                platform::Fatal("TypeRegistry interface dependency underflow");
+            }
+
+            --record->interfaceTypes[index]->dependents;
+        }
+    }
+
     if (record->fieldTypes) {
         platform::LockGuard lock(gate_);
         for (usize index = 0; index < record->schema.fields.Size(); ++index) {

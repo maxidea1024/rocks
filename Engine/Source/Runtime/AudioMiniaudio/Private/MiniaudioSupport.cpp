@@ -14,6 +14,14 @@ static_assert(MaSuccess == MA_SUCCESS && MaOutOfMemory == MA_OUT_OF_MEMORY &&
                   MaDoesNotExist == MA_DOES_NOT_EXIST && MaBusy == MA_BUSY &&
                   MaNoBackend == MA_NO_BACKEND && MaNoDevice == MA_NO_DEVICE,
               "MiniaudioSupport.h ma_result values must match miniaudio.h");
+static_assert(MaChannelMono == MA_CHANNEL_MONO && MaChannelFrontLeft == MA_CHANNEL_FRONT_LEFT &&
+                  MaChannelFrontRight == MA_CHANNEL_FRONT_RIGHT &&
+                  MaChannelFrontCenter == MA_CHANNEL_FRONT_CENTER &&
+                  MaChannelLfe == MA_CHANNEL_LFE && MaChannelBackLeft == MA_CHANNEL_BACK_LEFT &&
+                  MaChannelBackRight == MA_CHANNEL_BACK_RIGHT &&
+                  MaChannelSideLeft == MA_CHANNEL_SIDE_LEFT &&
+                  MaChannelSideRight == MA_CHANNEL_SIDE_RIGHT,
+              "MiniaudioSupport.h ma_channel values must match miniaudio.h");
 
 namespace {
 
@@ -258,6 +266,55 @@ void FreeForMiniaudio(void* address, void* allocator) noexcept {
     if (!static_cast<Allocator*>(allocator)->Deallocate(BlockOf(address))) {
         platform::Fatal("miniaudio allocation could not be returned to its allocator");
     }
+}
+
+AudioChannel AudioChannelFromMaChannel(uint8 channel) noexcept {
+    switch (channel) {
+    case MaChannelMono:
+    case MaChannelFrontCenter:
+        return AudioChannel::FrontCenter;
+    case MaChannelFrontLeft:
+        return AudioChannel::FrontLeft;
+    case MaChannelFrontRight:
+        return AudioChannel::FrontRight;
+    case MaChannelLfe:
+        return AudioChannel::LowFrequency;
+    case MaChannelBackLeft:
+        return AudioChannel::BackLeft;
+    case MaChannelBackRight:
+        return AudioChannel::BackRight;
+    case MaChannelSideLeft:
+        return AudioChannel::SideLeft;
+    case MaChannelSideRight:
+        return AudioChannel::SideRight;
+    default:
+        return AudioChannel::None;
+    }
+}
+
+uint8 MaChannelFromAudioChannel(AudioChannel channel) noexcept {
+    switch (channel) {
+    case AudioChannel::FrontLeft:
+        return MaChannelFrontLeft;
+    case AudioChannel::FrontRight:
+        return MaChannelFrontRight;
+    case AudioChannel::FrontCenter:
+        return MaChannelFrontCenter;
+    case AudioChannel::LowFrequency:
+        return MaChannelLfe;
+    case AudioChannel::SideLeft:
+        return MaChannelSideLeft;
+    case AudioChannel::SideRight:
+        return MaChannelSideRight;
+    case AudioChannel::BackLeft:
+        return MaChannelBackLeft;
+    case AudioChannel::BackRight:
+        return MaChannelBackRight;
+    case AudioChannel::None:
+        break;
+    }
+
+    return 0;
 }
 
 } // namespace rocks::audio::miniaudio_support

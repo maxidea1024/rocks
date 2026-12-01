@@ -14,6 +14,20 @@ internal static partial class MetaTests
     private const string UseInterface =
         "ROCKS_INTERFACE(NativeOnly)\nclass IUse {\nROCKS_GENERATED_BODY()\npublic:\nvirtual void Use() noexcept = 0;\nprotected:\n~IUse() = default;\n};\n";
 
+    // IUse를 물려받는 IReuse다.
+    private const string ReuseSource =
+        "ROCKS_INTERFACE(NativeOnly)\nclass IReuse : public IUse {\nROCKS_GENERATED_BODY()\npublic:\nvirtual int Count() const noexcept { return 0; }\n" +
+        "protected:\n~IReuse() = default;\n};\n";
+
+    // 구현 표 양성 원본(IUse 뒤): 조상 interface를 가진 IReuse와 표지 IMark를 구현하는 Impl, Impl을 물려받고 ITag를 더하는 Impl2, 순수 가상이
+    // 남은 Abstract 지정 Partial이다.
+    private const string ImplementationSource = ReuseSource +
+        "ROCKS_INTERFACE()\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+        "ROCKS_INTERFACE()\nstruct ITag {\nROCKS_GENERATED_BODY()\n};\n" +
+        "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IReuse, public IMark {\nROCKS_GENERATED_BODY()\npublic:\nvoid Use() noexcept override {}\n};\n" +
+        "ROCKS_CLASS()\nclass Impl2 : public Impl, public ITag {\nROCKS_GENERATED_BODY()\n};\n" +
+        "ROCKS_CLASS(Abstract)\nclass Partial : public rocks::Object, public IUse {\nROCKS_GENERATED_BODY()\n};\n";
+
     // IUse 뒤에 body를 둔 원본이다.
     private static string InterfaceSource(string body) => InterfacePreamble + UseInterface + body + "}\n";
 
@@ -96,6 +110,59 @@ internal static partial class MetaTests
             await probe.GenerateAsync(InterfacePreamble + "ROCKS_INTERFACE()\nstruct IMark {\n};\n}\n", extra: ["--require-generated-body"],
                 expectedCode: "RMC2211", reason: "ROCKS_GENERATED_BODY");
         });
+        // 클래스의 interface 구현 표(IF1b — IR-D4·IR-D9): 펼친 표(조상 interface를 뿌리부터, base 클래스 표 뒤에 자기 항목), Abstract 지정
+        // 클래스의 남은 순수 가상, 생성 코드 컴파일(InterfaceThisOffset·RMC3310 static_assert 포함).
+        suite.Add("Meta.InterfaceImplementations", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(InterfaceSource(ImplementationSource));
+            using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor)))
+            {
+                Verify.That(Strings(DescriptorType(descriptor, "probe::Impl").GetProperty("interfaces")).SequenceEqual(["probe::IUse", "probe::IReuse", "probe::IMark"]),
+                    "flattened table with the ancestor interface first");
+                Verify.That(Strings(DescriptorType(descriptor, "probe::Impl2").GetProperty("interfaces")).SequenceEqual(["probe::IUse", "probe::IReuse", "probe::IMark", "probe::ITag"]),
+                    "base class table first");
+                Verify.That(Strings(DescriptorType(descriptor, "probe::Partial").GetProperty("interfaces")).SequenceEqual(["probe::IUse"]), "Abstract implementer");
+                Verify.That(!DescriptorType(descriptor, "probe::IMark").TryGetProperty("interfaces", out _), "interfaces is a class key");
+            }
+
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+        // 구현 base 모양(RMC3307): 리플렉션 interface가 아닌 뒤 base(struct), private·virtual 구현 base.
+        AddRejectGroup(context, "Meta.InterfaceImplementationBases", [
+            InterfaceSource("ROCKS_STRUCT()\nstruct Point {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public Point {\nROCKS_GENERATED_BODY()\n};\n"),
+            InterfaceSource("ROCKS_INTERFACE()\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, private IMark {\nROCKS_GENERATED_BODY()\n};\n"),
+            InterfaceSource("ROCKS_INTERFACE()\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public virtual IMark {\nROCKS_GENERATED_BODY()\n};\n")],
+            "RMC3307", "");
+        // 같은 interface 두 번: interface 상속으로 이미 포함, base 클래스가 이미 구현. C++에서 하위 객체가 둘이라 clang 앞단은
+        // -Werror,-Winaccessible-base로 먼저 거부한다(RMC3000). RMC3308은 clang 진단이 없는 앞단(헤더 파서 — IR-D13)의 같은 판정이다.
+        AddRejectGroup(context, "Meta.InterfaceImplementedTwice", [
+            InterfaceSource(ReuseSource + "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IReuse, public IUse {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "void Use() noexcept override {}\n};\n"),
+            InterfaceSource("ROCKS_INTERFACE()\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl2 : public Impl, public IMark {\nROCKS_GENERATED_BODY()\n};\n")],
+            "RMC3000", "ambiguity");
+        // EditorOnly가 아닌 클래스가 EditorOnly interface를 구현(RMC3309).
+        AddRejectGroup(context, "Meta.InterfaceEditorOnlyImplementation", [
+            InterfaceSource("ROCKS_INTERFACE(EditorOnly)\nstruct IEd {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IEd {\nROCKS_GENERATED_BODY()\n};\n")],
+            "RMC3309", "EditorOnly");
+        // 누락 구현(RMC3310 — 생성 static_assert): interface 함수를 구현하지 않음, 자기 순수 가상이 남음(Abstract 지정 없음), base 클래스가
+        // 구현한 표만 물려받은 파생에 자기 순수 가상이 남음. 모두 해석
+        // 단계는 통과하고(clang 앞단은 Abstract를 추론한다) 메타 컴파일러의 생성 코드 검증 컴파일이 RMC3310 문구로 거부한다(RMC3000 진단 안).
+        AddRejectGroup(context, "Meta.InterfaceMissingImplementation", [
+            InterfaceSource("ROCKS_CLASS()\nclass Impl : public rocks::Object, public IUse {\nROCKS_GENERATED_BODY()\n};\n"),
+            InterfaceSource("ROCKS_INTERFACE()\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IMark {\nROCKS_GENERATED_BODY()\npublic:\nvirtual void Tick() noexcept = 0;\n};\n"),
+            InterfaceSource("ROCKS_INTERFACE()\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl2 : public Impl {\nROCKS_GENERATED_BODY()\npublic:\nvirtual void Tick() noexcept = 0;\n};\n")],
+            "RMC3000", "RMC3310");
         // 지정자·마커: 모르는 지정자, ROCKS_CLASS와 겹친 마커.
         AddRejectGroup(context, "Meta.InterfaceSpecifiers", [
             InterfacePreamble + "ROCKS_INTERFACE(Abstract)\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n}\n",

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Audio/AudioFormat.h>
 #include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
@@ -17,6 +18,23 @@ inline constexpr int32 MaDoesNotExist = -7;
 inline constexpr int32 MaBusy = -19;
 inline constexpr int32 MaNoBackend = -203;
 inline constexpr int32 MaNoDevice = -204;
+
+// ma_channel 위치 값이다(miniaudio.h와 같다 — static_assert).
+inline constexpr uint8 MaChannelMono = 1;
+inline constexpr uint8 MaChannelFrontLeft = 2;
+inline constexpr uint8 MaChannelFrontRight = 3;
+inline constexpr uint8 MaChannelFrontCenter = 4;
+inline constexpr uint8 MaChannelLfe = 5;
+inline constexpr uint8 MaChannelBackLeft = 6;
+inline constexpr uint8 MaChannelBackRight = 7;
+inline constexpr uint8 MaChannelSideLeft = 11;
+inline constexpr uint8 MaChannelSideRight = 12;
+
+// ma_channel 위치를 AudioChannel로 바꾼다(3.50.3절). MONO는 FC, 그 밖(앞 중앙 옆·뒤 중앙·높이 등)은
+// None이다.
+ROCKS_AUDIOMINIAUDIO_API AudioChannel AudioChannelFromMaChannel(uint8 channel) noexcept;
+// AudioChannel을 ma_channel 위치로 바꾼다(None은 0 — MA_CHANNEL_NONE).
+ROCKS_AUDIOMINIAUDIO_API uint8 MaChannelFromAudioChannel(AudioChannel channel) noexcept;
 
 // ma_result를 ErrorCode로 바꾼다(3.34.2절 표). MaSuccess는 None이다.
 ROCKS_AUDIOMINIAUDIO_API ErrorCode ErrorCodeFromMaResult(int32 result) noexcept;

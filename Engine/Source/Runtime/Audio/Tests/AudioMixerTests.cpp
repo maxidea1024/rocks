@@ -730,7 +730,8 @@ TEST(Audio_Mixer_LifetimeAndValidation) {
     config.blockFrames = 100;
     CHECK(AudioMixer::TryCreate(config, allocator).Error() == ErrorCode::InvalidArgument);
     config = AudioMixerConfig{};
-    config.layout = ChannelLayout::Surround51;
+    // 레이아웃은 Mono·Stereo·Quad·5.1·7.1이다(3.50.2절 — 그 밖의 값은 거부).
+    config.layout = static_cast<ChannelLayout>(0xFF);
     CHECK(AudioMixer::TryCreate(config, allocator).Error() == ErrorCode::InvalidArgument);
     config = AudioMixerConfig{};
     config.maxVoices = MaxMixerVoices + 1;

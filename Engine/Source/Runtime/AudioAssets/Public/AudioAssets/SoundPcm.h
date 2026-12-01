@@ -24,7 +24,7 @@ public:
     // channelCount·frameCount·sampleRate를 검사하지 않은 빈 객체다. TryAllocate를 쓴다.
     explicit SoundPcm(Allocator& allocator) noexcept;
 
-    // 0으로 채운 planar PCM을 만든다. 채널 1–MaxClipChannels, frame 1 이상, rate
+    // 0으로 채운 planar PCM을 만든다. 채널 1·2·4·6·8(3.50.2절), frame 1 이상, rate
     // [MinClipSampleRate, MaxClipSampleRate] 밖이면 InvalidArgument, 할당 실패는 OutOfMemory다.
     // 돌려준 쓰기 가능 참조로 표본을 채운 뒤 const 참조로 바꿔 넘긴다(넘긴 뒤 바꾸면 재생 중인
     // AudioRT가 읽는 메모리를 바꾸는 것이다).

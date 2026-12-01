@@ -61,13 +61,25 @@ bool IsValidProfileBulkAlignment(uint32 alignment) noexcept {
             (alignment & (alignment - 1)) == 0);
 }
 
+// 그룹 품질 등급 상한의 "없음" 값이다(UE MaxLODSize_Low…Epic 기본 -1).
+constexpr int32 QualityMaxSizeUnset = -1;
+
 // 텍스처 LOD 그룹 검증이다(12.14절).
 Result<void> CheckLodGroups(const TargetProfile& profile, TargetProfileFailure* failure) noexcept {
     for (const auto& entry : profile.textureLodGroups) {
         const TextureLodGroup& group = entry.value;
+        // 품질 등급 상한은 없음(-1) 또는 0 이상이다(AssetSystem 21.1 7 — UE는 다른 음수를
+        // uint32로 읽어 뜻 없는 상한이 되므로 거부한다).
+        const bool qualityValid = group.maxLodSizeLow >= QualityMaxSizeUnset &&
+                                  group.maxLodSizeMedium >= QualityMaxSizeUnset &&
+                                  group.maxLodSizeHigh >= QualityMaxSizeUnset &&
+                                  group.maxLodSizeEpic >= QualityMaxSizeUnset;
         const TextureMipGenSettings mipGen = group.mipGenSettings;
         const bool valid = group.minLodSize >= 0 && group.maxLodSize >= 0 && group.maxAniso >= 0 &&
                            group.minLodSize <= group.maxLodSize &&
+                           // 선택 mip 칸(AssetSystem 21.1 7)은 음수가 아니다.
+                           group.optionalLodBias >= 0 && group.optionalMaxLodSize >= 0 &&
+                           qualityValid &&
                            // 그룹 값은 FromTextureGroup이 될 수 없다. LeaveExistingMips는
                            // 구현이다(12.18 TP5a). Sharpen·Blur는 구현, Angular는 Cube가 아니면
                            // 빌드가 SimpleAverage로 바꾸고 Cube는 Angular 필터다(12.18 TP1·TP6 —

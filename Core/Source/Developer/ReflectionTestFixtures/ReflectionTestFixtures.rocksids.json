@@ -2715,6 +2715,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::InterfaceFree::value",
+      "id": "647779a1b4514a83866fef4b1b436bcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::InterfaceUser::uses",
+      "id": "1bff6ace22b346e8bc727a22bb8aeb90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::MapBag::points",
       "id": "9d7ad406e976494f999c968a9011a534",
       "aliases": [],
@@ -3039,6 +3053,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::MapVersioned::value",
       "id": "a134a87b839240209612926914c75365",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MarkedOnly::value",
+      "id": "8706661e3cd14e63a5100a20a308ae7f",
       "aliases": [],
       "retired": false
     },
@@ -5531,6 +5552,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureCounted",
+      "id": "c4cfe003bcb44322bb057956b14f3a9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureMarked",
+      "id": "d03730171c9f4d03839765d3d4452d6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureReusable",
+      "id": "1f747b6de40c42dabb696058e086a2b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureUsable",
+      "id": "7157f3a22f54498ea61241eb4a2b0380",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::InheritAtomicBase",
       "id": "3a41dffe56e1429c99c0a476f59846fd",
       "aliases": [],
@@ -5860,6 +5909,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::InterfaceFree",
+      "id": "21620c66be0f42dc88b1a744cc1242ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::InterfaceUser",
+      "id": "8f85ae9583c949bf8bf98c3f8dd4119b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::InterfaceUserChild",
+      "id": "f55c10448eab443da8e33de191e3e24f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::KindBase",
       "id": "fa56cb138bff42e3a21cd940aa268446",
       "aliases": [],
@@ -5960,6 +6030,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::MapVersioned",
       "id": "6b60e62b2a2d40fe83c18144679cdb4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::MarkedOnly",
+      "id": "ca8762320e154ad6a5f37267d3a903fe",
       "aliases": [],
       "retired": false
     },
