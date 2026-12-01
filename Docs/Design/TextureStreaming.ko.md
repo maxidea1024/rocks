@@ -1,6 +1,6 @@
 # 텍스처 스트리밍 설계
 
-기준일: 2026-11-20, 개정 7. [엔진 구현 계획](EngineImplementationPlan.ko.md) 9.5절 "필수 Texture Streaming"을 구현 스펙으로 정한다. 계획 9.5절은 요구와 수용 시험(TX01–TX08)을 정하고, 이 문서는 구조·계산식·실행 단계·Graphics 요구·단계를 정한다. 사용자 분담 결정(2026-11-16 "이것도 니가해")에 따라 렌더 세션이 맡는다. 압축·색 보정은 에셋 세션 몫이다.
+기준일: 2026-12-02, 개정 8. [엔진 구현 계획](EngineImplementationPlan.ko.md) 9.5절 "필수 Texture Streaming"을 구현 스펙으로 정한다. 계획 9.5절은 요구와 수용 시험(TX01–TX08)을 정하고, 이 문서는 구조·계산식·실행 단계·Graphics 요구·단계를 정한다. 사용자 분담 결정(2026-11-16 "이것도 니가해")에 따라 렌더 세션이 맡는다. 압축·색 보정은 에셋 세션 몫이다.
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론)의 현재 기본 경로다. 경로는 `Engine/Source/Runtime/` 기준이며 다음 약어를 쓴다.
 - `ES/` = `Engine/Private/Streaming/`
@@ -174,6 +174,13 @@ UE가 하위 호환으로 남긴 옛 지표 경로와 deprecated 경로는 보�
 
 **최소.** `minMips` = max(상주 꼬리 mip 수(메타), 그룹 스트리밍 mip 수에서 정한 하한)이다.
 
+**선택 mip(AssetSystem 21.1절 7–9).** 쿠킹 mip 수 N 중 위 mip O개(`TextureStreamingMeta::numOptionalMips`)는 패키지의 선택 payload(선택 sidecar `.rbso`)에 있다.
+- 패키지 선택 payload 가용 상태(`Package::OptionalPayload()`)가 Available이 아니면(None·Unchecked·Absent·Corrupt) `maxMips` ≤ N − O다. 필수 mip(N − O개)이 아직 다 상주하지 않았을 때도 N − O를 넘겨 요청하지 않는다(UE `Streaming/StreamingTexture.cpp:222–232`, 필수 mip 수는 `TextureDerivedData.cpp:2702–2727` `GetNumNonOptionalMips`). Available이고 필수 mip이 다 상주한 뒤에만 선택 mip을 요청한다.
+- 처음 업로드(상주 상태를 만드는 변환 `MakePlatformTextureSource`)는 위 mip O개를 늘 건너뛴다. 물리 텍스처의 맨 위는 mip O이고, 크기는 mip O 크기다. 선택 entry는 읽지 않는다(Optional entry의 `Package::BulkBytes`는 Unsupported다).
+- 논리 크기(5.3절 `logicalExtent`·`logicalMipCount`)는 mip 0 크기와 N이다(메타 `sizeX`·`numMips` — 처음 업로드 결과의 크기가 아니다). 설치 상태에 따라 셰이더 크기 질의가 바뀌지 않는다. 그래서 선택 mip이 없는 텍스처의 `residentBaseMip`은 O 이상이다. `TextureRenderInfo`는 논리 크기·mip 수와 물리 맨 위 mip(`baseMip` = O)을 따로 둔다.
+- 선택 mip은 스트리밍 텍스처에만 있다(이 절 아래 비스트리밍 조건 — 2의 거듭제곱 아님 등 — 이면 O = 0). 그래서 mip O는 2의 거듭제곱이고, 블록 압축이면 아래 상주 꼬리 규칙(스트리밍 mip ≥ 블록 4×4)으로 블록 배수다. 쿠킹(AssetSystem OP3)이 이를 보장하고, 어기면 RenderBase `CheckCookedTexture`가 `CorruptData`(`BlockAlignment`)로 거부한다.
+- 검증: O > 스트리밍 mip 수(N − 상주 꼬리 수)면 쿠킹 데이터 손상(`CorruptData`)이다. O = 스트리밍 mip 수는 정상이다(`optionalMaxLodSize` 0 — 스트리밍 mip 전부가 선택). 그때 처음 업로드는 상주 꼬리만 만든다. UE `GetNumNonOptionalMips`는 전부 선택이면 1을 돌려준다(하나는 필수). Rocks는 상주 꼬리 ≥ 1이 그 몫이라 결과가 같다.
+
 **상주 꼬리 기본값.** RenderBase 6.5절이 이 문서로 넘긴 결정이다.
 - max(1, 형식 mip tail 수, 최소 상주 mip 수 7)다.
 - 블록 압축 형식은 스트리밍 mip의 가장 작은 것이 블록 4×4 이상이 되도록 늘린다(UE와 같다).
@@ -342,6 +349,9 @@ Rocks 규칙:
 - 회수는 업로드 fence 완료 뒤다. 크기 상한은 4.5절 IO·decode staging 예산이다.
 - IO 우선순위는 로드 우선순위(4.7절)로 정한다. 비동기 파일 읽기는 Core `Platform/AsyncFile.h`와 `Task/AsyncIoEvent.h`를 쓴다(중복 구현 금지). 덩어리가 패키지 안인지 별도 파일인지는 AssetSystem A1이 정한다.
 - IO·hash 실패는 그 전송을 오류로 끝낸다. 그 텍스처는 현재 상주 상태를 유지하고 실패 상한(4.7절)에 기록한다. 상주 꼬리 실패는 4.6절 fallback이다.
+- 선택 mip 읽기(`AssetManager::OpenStreamedBulk`의 Optional entry)의 오류는 둘로 나눈다(AssetSystem 21.1절 5).
+  - `NotFound`(가용 상태 Absent — IO 없음)는 "선택 mip 없음"이다. 오류로 세지 않고 실패 상한에도 넣지 않는다. 4.3절 규칙으로 `maxMips`가 N − O로 내려가 다시 요청하지 않는다.
+  - `CorruptData`(가용 상태 Corrupt, 또는 열기 검증 실패)는 실패 상한(4.7절)에 그 구간을 기록한다. 진단에 `(optional mip)`을 붙인다.
 
 ### 5.5 종류별
 
@@ -411,7 +421,8 @@ Rocks 규칙:
 | TS3 | 예산 항목 분리, 임시 peak 승인·상한 검증, 전환 여유분, pin 승인·철회, 포화 시 builtin 교체, 장치 할당 실패, fallback·`TargetReady` 구분, 장치 손실 복구 | TS2 | TX03(pin·요청 포화에서 상주·임시 peak 준수, 예산 강제 감소 뒤 진척·pin 철회 통지), TX06(cold·누락·폭주에서 fallback 유지, `TargetReady` 오표시 0), TX08(이동·언로드 누수 0, mip 진동·IO·CPU·GPU 비용 계측) |
 | TS4 | 시네마틱 look-ahead·기한 pin·준비 gate·job residency 기록, capture·split-screen·World 가중, 보이는 mip 먼저 분할 요청, 텍스처별 예산 bias, 진단 보기 | TS3 | TX07(Forward+·Deferred·upscale·컷씬·offscreen 준비 gate 회귀) |
 | TS5 | 메시 LOD 스트리밍(4.9절): LOD 덩어리 메타·상주 LOD·요청 LOD·LOD별 버퍼 생성·반납·메시 전용 풀 설정 | TS3, 메시 에셋 MA2(정적)·MA5(skinned), Renderer RS0 | 텍스처와 같은 시험 틀: IO 완료 gate, 상주 하한보다 자세한 LOD를 그리지 않음, 풀 공유·분리 두 경우의 예산 회계, 결정성 |
-| 후속 | copy queue 비동기 생성, Cube·CubeArray 스트리밍, optional mip, 레벨 정적 빌드 데이터, bindless descriptor 버전, 부분 상주, 가상 텍스처 | — | — |
+| TS-OP | 선택 mip(4.3절): 처음 업로드가 위 mip O개를 건너뜀(완료 2026-12-02), 가용 상태에 따른 `maxMips` 상한과 선택 mip 올림·`NotFound`/`CorruptData` 구분(5.4절)은 TS2 때 | AssetSystem OP1·OP2 | 처음 업로드: O = 0은 그대로, O = 1은 mip 1 크기로 바뀌고 선택 entry를 읽지 않음, O > 스트리밍 수는 `CorruptData`(PlatformTextureSourceTests). TS2 때: Absent에서 `maxMips` = N − O·재요청 0, Corrupt에서 실패 상한 기록 |
+| 후속 | copy queue 비동기 생성, Cube·CubeArray 스트리밍, 레벨 정적 빌드 데이터, bindless descriptor 버전, 부분 상주, 가상 텍스처 | — | — |
 
 ## 11. 결정 사항
 
@@ -482,4 +493,5 @@ Rocks 규칙:
 - 개정 4(2026-11-19): 11절 결정 T1–T8을 권장안대로 확정했다(T9는 보류). 12절 다른 문서 개정에 상태 열을 두고 계획 9.5절(표본 해상도, 개정 1.14)·렌더 기반 5.2절(보임 신호·전송 완료 통지)·셰이더 시스템 5.2절(명시 LOD·`Load` helper와 진단)을 반영했다. 렌더 기반 6.5절은 이미 반영돼 있었고, AssetSystem A5 메타 요구는 에셋 세션에 전달한다.
 - 개정 5(2026-11-20): 메시 에셋 스펙(MeshAnimationAssets 개정 2)의 요구 MR3을 11절 T9에 적었다(메시 LOD를 스트리밍 단위로, 정할 것 세 가지, MA2 전에 정함). 12절 AssetSystem 행의 메시 UV 밀도를 메시 스펙 4.3절로 연결했다.
 - 개정 7(2026-11-20): 4.3절 시네마틱 mip 규칙을 UE 5.8과 맞췄다. 쿠킹 편향에 시네마틱 mip을 넣지 않고(쿠킹 상위 mip이 시네마틱 mip), 시네마틱 pin이 아닐 때 런타임 bias로 `NumCinematicMipLevels`만큼 뺀다. 에셋 세션이 AssetSystem 개정 12에 A5 요구를 반영하면서 지적했다. 12절 AssetSystem 행을 반영 완료로 바꿨다.
+- 개정 8(2026-12-02): 선택 mip을 넣었다(AssetSystem 21.1절 9번 렌더 개정 요청). 4.3절 선택 mip 규칙(가용 상태가 Available이 아니면 `maxMips` ≤ N − O, 처음 업로드는 위 mip O개를 건너뜀, 논리 크기는 mip 0, O > 스트리밍 수는 손상), 5.4절 `NotFound`·`CorruptData` 구분, 10절 TS-OP 행을 더하고 후속에서 optional mip을 뺐다.
 - 개정 6(2026-11-20): T9를 권장안으로 확정했다(사용자 지시 "MA2 전 결정 사항들도 권장안대로"). 4.9절 메시 LOD(UE 5.8 근거, 같은 상주 계획·LOD 덩어리·상주 LOD·요청 LOD·예산 공유와 메시 전용 풀 설정·LOD별 버퍼 전송), 10절 TS5를 더했다.
