@@ -2,9 +2,11 @@
 
 #include "EditableTextErrorPopup.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/ErrorReporter.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 
@@ -12,6 +14,7 @@ namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogEditableTextBox{"UiFramework.EditableTextBox"};
 // 오류 표지 글자다(UE SPopupErrorText의 HasErrorSymbol "!").
 constexpr StringView ErrorMarkerGlyph = "!";
 // Initialize 전 오류 표지를 셰이핑할 글꼴 크기다(편집기 기본과 같다).
@@ -253,6 +256,17 @@ Result<void> EditableTextBox::SetError(const Text& message) noexcept {
     }
 
     const bool hasError = copy.Value().IsValid();
+    // 외부 reporter가 있으면 그것에 알리고 내장 표지·팝업은 쓰지 않는다.
+    if (reporter_) {
+        auto reported = reporter_->SetError(copy.Value());
+        if (!reported) {
+            return reported;
+        }
+
+        errorText_ = Move(copy.Value());
+        return Result<void>::Success();
+    }
+
     if (hasError && editor_ && !shaper_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -286,6 +300,46 @@ Result<void> EditableTextBox::SetError(const Text& message) noexcept {
     errorText_ = Move(copy.Value());
     InvalidateLayout();
     SyncErrorPopup();
+    return Result<void>::Success();
+}
+
+Result<void> EditableTextBox::SetErrorReporter(SharedPtr<ErrorReporter> reporter) noexcept {
+    if (reporter.Get() == reporter_.Get()) {
+        return Result<void>::Success();
+    }
+
+    // 지금 오류를 새 쪽으로 옮긴다: 새 reporter에 먼저 알리고(실패하면 아무것도 바꾸지 않는다), 옛
+    // reporter는 지우고, 내장 표지는 뗀다.
+    if (reporter && errorText_.IsValid()) {
+        auto reported = reporter->SetError(errorText_);
+        if (!reported) {
+            return reported;
+        }
+    }
+
+    if (reporter_ && reporter_->HasError()) {
+        if (auto cleared = reporter_->SetError({}); !cleared) {
+            Log::Warning(LogEditableTextBox,
+                         "The previous error reporter could not be cleared: {Error}",
+                         ErrorCodeName(cleared.Error()));
+        }
+    }
+
+    if (reporter && marker_) {
+        marker_->DisconnectMenu();
+        (void)RemoveChild(*marker_);
+        marker_ = {};
+        InvalidateLayout();
+    }
+
+    reporter_ = Move(reporter);
+    if (!reporter_ && errorText_.IsValid()) {
+        // 내장 팝업으로 돌아간다 — 지금 오류로 표지를 다시 만든다.
+        Text current = Move(errorText_);
+        errorText_ = {};
+        return SetError(current);
+    }
+
     return Result<void>::Success();
 }
 

@@ -104,6 +104,10 @@ public:
     void SetOnStateChanged(Delegate<void()>&& callback) noexcept;
     void SetOnTextChanged(Delegate<void(StringView)>&& callback) noexcept;
     void SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>&& callback) noexcept;
+    // 편집기가 키를 보기 전에 부른다(UE SEditableText OnKeyDownHandler — 31.2절). Handled를
+    // 돌려주면 편집기는 그 키를 무시한다(제안 상자가 ↑·↓·Tab·Enter·Escape를 먼저 받는다). 초점을
+    // 가진 사용자의 키만 온다.
+    void SetOnKeyPreview(Delegate<KeyReply(const KeyEvent&)>&& preview) noexcept;
 
     // 글자 레이블이다(배치 설정 — 줄바꿈·정렬 — 을 바꿀 때 쓴다). Initialize 뒤에만 부른다(전에는
     // assert). Initialize 전의 측정·배치·그리기는 빈 편집기로 다룬다.
@@ -246,6 +250,7 @@ private:
     Delegate<void(StringView)> changed_;
     Delegate<void(StringView, TextCommitReason)> committed_;
     Delegate<void()> stateChanged_;
+    Delegate<KeyReply(const KeyEvent&)> keyPreview_;
     EditableTextStyle style_ = DefaultEditableTextStyle();
     bool styleExplicit_ = false;
     bool canRevert_ = false;

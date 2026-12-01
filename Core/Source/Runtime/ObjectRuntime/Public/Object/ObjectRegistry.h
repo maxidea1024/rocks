@@ -1319,6 +1319,9 @@ private:
     Result<void> Commit(const ObjectAccessContext&, uint64, Span<const ObjectHandle> staged,
                         Span<const ObjectHandle> roots, Span<RootRef<Object>> out) noexcept;
     void Rollback(uint64, Span<const ObjectHandle>) noexcept;
+    // 공개 전 슬롯 하나를 생성 되돌리기로 회수 목록에 옮긴다(Rollback·attach 실패 — 잠금·처리
+    // 표시 아래). 바로 회수할 수 있으면 work를 채우고 true다.
+    bool RetirePendingLocked(Slot& slot, ReclaimWork& work) noexcept;
     // transaction이 0이 아니면 그 트랜잭션의 공개 전 객체도 받는다(ConstructionContext 판).
     Result<OuterSummary> DescribeOuterChecked(const ObjectAccessContext&, ObjectHandle outer,
                                               uint64 transaction) const noexcept;

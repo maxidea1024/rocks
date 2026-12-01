@@ -49,6 +49,18 @@ Result<T> FailImport(AssetDiagnostic* failure, AssetDiagnosticCode code, ErrorCo
     return Result<T>::Failure(error);
 }
 
+// 지정 id 점유 실패다(7.1절 22 A2g — related = 그 id).
+template <class T>
+Result<T> FailTakenId(AssetDiagnostic* failure, AssetId id, AssetId asset = {}) noexcept {
+    auto failed = FailImport<T>(failure, AssetDiagnosticCode::DuplicateAssetId,
+                                ErrorCode::AlreadyExists, asset);
+    if (failure != nullptr) {
+        failure->related = id;
+    }
+
+    return failed;
+}
+
 // 옵션 struct 값 하나다(타입 lease의 함수표로 만들고 소멸한다 — lease는 임포터 표가 쥔다).
 class OptionsValue {
 public:
@@ -398,12 +410,22 @@ public:
 
         made.id = mainId_;
         if (!main) {
-            auto fresh = AssetId::TryNew();
-            if (!fresh) {
-                return invalid(AssetDiagnosticCode::None, fresh.Error());
+            // 지정 id(7.1절 22 A2g — 판정이 이미 점유를 봤다), 없으면 새 id.
+            AssetId chosen{};
+            for (const AssetImportOutputId& requested : requested_) {
+                chosen = requested.key == key ? requested.id : chosen;
             }
 
-            made.id = fresh.Value();
+            if (chosen.IsNull()) {
+                auto fresh = AssetId::TryNew();
+                if (!fresh) {
+                    return invalid(AssetDiagnosticCode::None, fresh.Error());
+                }
+
+                chosen = fresh.Value();
+            }
+
+            made.id = chosen;
         }
 
         if (auto reserved = outputs_.TryReserve(outputs_.Size() + 1); !reserved) {
@@ -661,6 +683,11 @@ public:
         groupOwned_ = owned;
     }
 
+    // 추가 출력 키의 지정 id다(7.1절 22 A2g — 호출 동안 산다).
+    void SetRequestedOutputs(Span<const AssetImportOutputId> requested) noexcept {
+        requested_ = requested;
+    }
+
     // EditAsset으로 연 다른 에셋(부른 순서, id마다 하나)이다.
     Span<const EditedAsset> Edited() const noexcept {
         return edited_.View();
@@ -698,6 +725,7 @@ private:
     usize groupIndex_ = 0;
     Span<const AssetId> before_{};
     Span<const AssetId> groupOwned_{};
+    Span<const AssetImportOutputId> requested_{};
     ObjectAccessContext access_;
     Array<MadeOutput> outputs_;
     Array<ImportTag> tags_;
@@ -818,13 +846,14 @@ Result<void> AssetService::Import(const AssetDatabaseLock& lock, StringView path
                                   Span<const AssetImportSourceInput> sources, StringView importer,
                                   Span<const TextAssignment> assignments,
                                   TextDiagnostics& diagnostics, AssetImportResult& result,
-                                  Array<EditorWarning>* warnings,
-                                  AssetDiagnostic* failure) noexcept {
+                                  Array<EditorWarning>* warnings, AssetDiagnostic* failure,
+                                  const AssetImportIds& ids) noexcept {
     AssetImportGroupMember member;
     member.path = path;
     member.sources = sources;
     member.importer = importer;
     member.assignments = assignments;
+    member.ids = ids;
     return RunImportGroup(lock, Span<const AssetImportGroupMember>(&member, 1), diagnostics,
                           Span<AssetImportResult>(&result, 1), warnings, failure, false);
 }
@@ -953,6 +982,13 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         run.member = &members[current];
         run.result = &results[current];
         (void)runs.TryPushBack(rocks::Move(made.Value()));
+        // 재임포트는 id를 이미 지킨다(7.1절 22 A2g).
+        const AssetImportIds& ids = members[current].ids;
+        if (members[current].reimport && (!ids.main.IsNull() || !ids.outputs.IsEmpty())) {
+            return abandon(FailImport<void>(failure, AssetDiagnosticCode::InvalidImportOption,
+                                            ErrorCode::InvalidArgument));
+        }
+
         auto prepared = members[current].reimport
                             ? PrepareReimport(run, before.View(), warnings, failure)
                             : PrepareImport(run, failure);
@@ -967,6 +1003,41 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
             if (runs[other]->path->Key() == runs[current]->path->Key()) {
                 return abandon(FailImport<void>(failure, AssetDiagnosticCode::None,
                                                 ErrorCode::InvalidArgument, runs[current]->mainId));
+            }
+        }
+    }
+
+    // 구성원 사이 id(7.1절 22 A2g): 주 id와 지정 출력 id가 다른 구성원의 것과 겹치지 않는다(한
+    // 구성원 안은 PrepareImport가 봤다 — 새 id끼리는 사실상 겹치지 않지만 같은 규칙으로 본다).
+    const auto sharesId = [](const ImportRun& left, const ImportRun& right,
+                             AssetId& shared) noexcept {
+        const auto has = [](const ImportRun& run, AssetId id) noexcept {
+            bool found = run.mainId == id;
+            for (const AssetImportOutputId& requested : run.member->ids.outputs) {
+                found = found || requested.id == id;
+            }
+
+            return found;
+        };
+        shared = left.mainId;
+        if (has(right, shared)) {
+            return true;
+        }
+
+        for (const AssetImportOutputId& requested : left.member->ids.outputs) {
+            shared = requested.id;
+            if (has(right, shared)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (current = 1; current < runs.Size(); ++current) {
+        for (usize other = 0; other < current; ++other) {
+            AssetId shared{};
+            if (sharesId(*runs[current], *runs[other], shared)) {
+                return abandon(FailTakenId<void>(failure, shared, runs[current]->mainId));
             }
         }
     }
@@ -1499,6 +1570,163 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     return Result<void>::Success();
 }
 
+Result<void> AssetService::DiskPathFree(const LogicalPath& path, uint64 detail,
+                                        AssetDiagnostic* failure) noexcept {
+    String file(*allocator_);
+    if (auto made = layout_->TryMakeFilePath(path, file); !made) {
+        return FailImport<void>(failure,
+                                made.Error() == ErrorCode::OutOfMemory
+                                    ? AssetDiagnosticCode::None
+                                    : AssetDiagnosticCode::InvalidPath,
+                                made.Error(), {}, detail);
+    }
+
+    platform::FileInfo existing;
+    const platform::FileStatus stat =
+        files_->Stat(file.View().Data(), file.View().ByteCount(), existing);
+    if (stat) {
+        return FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                                ErrorCode::AlreadyExists, {}, detail);
+    }
+
+    if (stat.code != platform::FileCode::NotFound) {
+        return FailImport<void>(failure, AssetDiagnosticCode::None, FileErrorCode(stat), {},
+                                detail);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetService::CheckRequestedIds(const ImportRun& run, const LogicalPath& path,
+                                             const AssetAliasTable& aliases,
+                                             AssetDiagnostic* failure) noexcept {
+    Allocator& allocator = *allocator_;
+    const AssetImportIds& ids = run.member->ids;
+    // 출력 항목 규칙: 상한(MaxImportOutputs는 주 출력을 포함한다), 키 규칙, 0 id, 대소문자만 다른
+    // 키(출력 경로가 겹친다).
+    constexpr usize MaxRequestedOutputs = MaxImportOutputs - 1;
+    if (ids.outputs.Size() > MaxRequestedOutputs) {
+        return FailImport<void>(failure, AssetDiagnosticCode::InvalidImportOption,
+                                ErrorCode::InvalidArgument, {}, MaxRequestedOutputs);
+    }
+
+    for (usize index = 0; index < ids.outputs.Size(); ++index) {
+        const AssetImportOutputId& requested = ids.outputs[index];
+        bool valid = IsOutputKey(requested.key) && !requested.id.IsNull();
+        for (usize other = 0; other < index && valid; ++other) {
+            valid = !EqualsIgnoringAsciiCase(ids.outputs[other].key, requested.key);
+        }
+
+        if (!valid) {
+            return FailImport<void>(failure, AssetDiagnosticCode::InvalidImportOption,
+                                    ErrorCode::InvalidArgument, {}, index);
+        }
+    }
+
+    // 점유: 색인 항목(중복 id 포함), 열린 패키지, 색인 진단(읽지 못하는 옛 파일 등), 같은 요청의
+    // 다른 지정 id.
+    const auto taken = [&](AssetId id) noexcept {
+        auto indexed = index_.FindById(id);
+        if (indexed || indexed.Error() == ErrorCode::AlreadyExists || set_.Find(id) != nullptr) {
+            return true;
+        }
+
+        for (const AssetIndexDiagnostic& diagnostic : index_.Diagnostics()) {
+            if (diagnostic.asset == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    if (!ids.main.IsNull() && taken(ids.main)) {
+        return FailTakenId<void>(failure, ids.main);
+    }
+
+    for (usize index = 0; index < ids.outputs.Size(); ++index) {
+        const AssetId id = ids.outputs[index].id;
+        bool repeated = id == ids.main;
+        for (usize other = 0; other < index; ++other) {
+            repeated = repeated || ids.outputs[other].id == id;
+        }
+
+        if (repeated || taken(id)) {
+            return FailTakenId<void>(failure, id);
+        }
+    }
+
+    // 지정 출력 경로 `<path>_<key>`의 점유(별칭·색인·저장하지 않은 새 패키지·디스크 — 지정 키는
+    // 반드시 만들어야 하므로 원본 전에 본다).
+    for (usize index = 0; index < ids.outputs.Size(); ++index) {
+        String text(allocator);
+        Result<void> step = text.TryAppend(path.Text());
+        if (step) {
+            step = text.TryAppend("_");
+        }
+
+        if (step) {
+            step = text.TryAppend(ids.outputs[index].key);
+        }
+
+        if (!step) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, step.Error());
+        }
+
+        auto output = ParseLogicalPath(allocator, text.View());
+        if (!output) {
+            return FailImport<void>(failure,
+                                    output.Error() == ErrorCode::InvalidArgument
+                                        ? AssetDiagnosticCode::InvalidPath
+                                        : AssetDiagnosticCode::None,
+                                    output.Error(), {}, index);
+        }
+
+        const LogicalPath& outputPath = output.Value();
+        bool occupied = false;
+        // 별칭이면 related = 별칭 대상(주 경로 판정과 같다).
+        AssetId aliasTarget{};
+        if (const usize alias = aliases.Find(outputPath.Key()); alias != AssetAliasNone) {
+            occupied = true;
+            aliasTarget = aliases.At(alias).asset;
+        }
+
+        if (auto indexed = index_.FindByPath(outputPath);
+            indexed || indexed.Error() == ErrorCode::AlreadyExists) {
+            occupied = true;
+        }
+
+        for (usize at = 0; at < set_.Count() && !occupied; ++at) {
+            const EditorPackageInfo& open = set_.At(at);
+            if (!open.unsaved) {
+                continue;
+            }
+
+            auto other = ParseLogicalPath(allocator, open.logicalPath.View());
+            if (!other) {
+                return FailImport<void>(failure, AssetDiagnosticCode::None, other.Error());
+            }
+
+            occupied = other.Value().Key() == outputPath.Key();
+        }
+
+        if (occupied) {
+            auto failed = FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                                           ErrorCode::AlreadyExists, {}, index);
+            if (failure != nullptr) {
+                failure->related = aliasTarget;
+            }
+
+            return failed;
+        }
+
+        if (auto free = DiskPathFree(outputPath, index, failure); !free) {
+            return free;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;
     const AssetImportGroupMember& member = *run.member;
@@ -1521,8 +1749,8 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
         return Result<void>::Failure(aliases.Error());
     }
 
-    // 주 경로의 별칭·색인·저장하지 않은 새 패키지 점유를 원본을 읽기 전에 본다(큰 원본을 헛되이
-    // 읽지 않게 — 디스크에만 있는 파일은 주 출력 단계의 Create가 본다).
+    // 주 경로의 별칭·색인·저장하지 않은 새 패키지·디스크 점유를 원본을 읽기 전에 본다(큰 원본을
+    // 헛되이 읽지 않게 — 디스크에만 있는 파일은 아래 DiskPathFree, 7.1절 22 A2g).
     if (const usize alias = aliases.Value()->Find(parsed.Value().Key()); alias != AssetAliasNone) {
         if (failure != nullptr) {
             *failure = AssetDiagnostic{};
@@ -1555,6 +1783,17 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
             return FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath,
                                     ErrorCode::AlreadyExists, {}, 0);
         }
+    }
+
+    // 색인 밖 디스크 파일(읽지 못하는 옛 판 등)도 원본을 읽기 전에 거부한다(7.1절 22 A2g — 저장
+    // 단계 PlanNewTarget도 경쟁 대비로 다시 본다).
+    if (auto free = DiskPathFree(parsed.Value(), 0, failure); !free) {
+        return free;
+    }
+
+    if (auto checked = CheckRequestedIds(run, parsed.Value(), *aliases.Value(), failure);
+        !checked) {
+        return checked;
     }
 
     // 임포터: 이름 또는 원본 확장자의 기본(원본이 여럿이면 모두 같아야 한다).
@@ -1599,7 +1838,9 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
                                 ErrorCode::InvalidArgument, {}, badRole);
     }
 
-    auto mainId = AssetId::TryNew();
+    // 지정 id(7.1절 22 A2g — 판정은 CheckRequestedIds가 했다), 없으면 새 id.
+    auto mainId =
+        member.ids.main.IsNull() ? AssetId::TryNew() : Result<AssetId>::Success(member.ids.main);
     if (!mainId) {
         return FailImport<void>(failure, AssetDiagnosticCode::None, mainId.Error());
     }
@@ -1807,6 +2048,7 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
     context.SetGroup(members, memberIndex);
     context.SetOpenBefore(before);
     context.SetGroupOwned(groupOwned);
+    context.SetRequestedOutputs(run.member->ids.outputs);
     for (const ImportRun::Existing& existing : run.existing) {
         if (auto added = context.AddExisting(existing.key.View(), existing.path.View(), existing.id,
                                              existing.type, existing.asset, existing.created);
@@ -1838,6 +2080,22 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
     if (main == nullptr) {
         return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                                 run.mainId);
+    }
+
+    // 지정 출력 키는 모두 그 id로 새로 만들어졌어야 한다(7.1절 22 A2g — 조용히 무시하지 않는다,
+    // 저장·전파 전이라 아무것도 쓰지 않는다).
+    const Span<const AssetImportOutputId> requested = run.member->ids.outputs;
+    for (usize index = 0; index < requested.Size(); ++index) {
+        bool made = false;
+        for (const MadeOutput& output : context.Outputs()) {
+            made = made || (output.used && output.key.View() == requested[index].key &&
+                            output.id == requested[index].id);
+        }
+
+        if (!made) {
+            return FailImport<void>(failure, AssetDiagnosticCode::InvalidImportOption,
+                                    ErrorCode::InvalidArgument, run.mainId, index);
+        }
     }
 
     // 재임포트: 기록에 있는데 이번에 청하지 않은 기존 출력은 고아다(그 패키지는 그대로 — 16.1절).

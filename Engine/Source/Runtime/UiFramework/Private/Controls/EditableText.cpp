@@ -293,6 +293,10 @@ void EditableText::SetOnTextChanged(Delegate<void(StringView)>&& callback) noexc
     changed_ = Move(callback);
 }
 
+void EditableText::SetOnKeyPreview(Delegate<KeyReply(const KeyEvent&)>&& preview) noexcept {
+    keyPreview_ = Move(preview);
+}
+
 void EditableText::SetOnTextCommitted(
     Delegate<void(StringView, TextCommitReason)>&& callback) noexcept {
     committed_ = Move(callback);
@@ -1093,6 +1097,13 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
     if (composing_) {
         // 조합 중의 방향키·삭제·Enter는 IME가 처리한다. 확정은 텍스트 입력 문맥으로 온다.
         return KeyReply::Handled();
+    }
+
+    // 키 가로채기는 조합 밖에서만 본다(조합 키는 IME 몫이다).
+    if (keyPreview_) {
+        if (const KeyReply previewed = keyPreview_.Execute(key); previewed.IsHandled()) {
+            return previewed;
+        }
     }
 
     if (event.type == input::InputEventType::Text) {

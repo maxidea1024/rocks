@@ -19,6 +19,7 @@ struct AccessibleNode {
     WeakPtr<Element> native;
     usize parent = IndexNone;
     AccessibleRole role = AccessibleRole::Group;
+    AccessibleState state{};
     bool enabled = true;
     bool focusable = false;
     bool focused = false;

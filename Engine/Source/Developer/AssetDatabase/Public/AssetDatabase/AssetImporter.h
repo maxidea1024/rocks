@@ -29,10 +29,12 @@ inline constexpr usize MaxImporterExtensions = 32;
 // 있는 다른 에셋 수 상한이다(7.1절 20 A2f4).
 inline constexpr usize MaxImportEditedAssets = 64;
 
-// 명령 예약 이름이다(13절 — 옵션 필드 이름이 될 수 없다, 대소문자 무시).
+// 명령 예약 이름이다(13절 — 옵션 필드 이름이 될 수 없다, 대소문자 무시). asset-id·output-asset-id는
+// id 지정 임포트(7.1절 22 A2g)다.
 inline constexpr StringView ImportReservedNames[] = {
-    "source", "importer", "project", "wait",       "unset",  "erase",       "force",
-    "help",   "cube",     "array",   "cube-array", "volume", "cube-layout", "volume-tile"};
+    "source",      "importer",    "project",  "wait",           "unset",      "erase",
+    "force",       "help",        "cube",     "array",          "cube-array", "volume",
+    "cube-layout", "volume-tile", "asset-id", "output-asset-id"};
 
 // 임포터의 고정 정보다(Info()가 돌려주는 값은 등록부터 해제까지 바뀌지 않는다).
 struct AssetImporterInfo {

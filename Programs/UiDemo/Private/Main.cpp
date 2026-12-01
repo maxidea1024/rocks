@@ -49,6 +49,19 @@ constexpr StringView InlineLaneArgument = "--lane=inline";
 constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr uint32 MaxSnapshotHeight = 8192;
 
+// POSIX 종료 코드는 8비트다(256 → 0 성공으로 잘린다). 갤러리 self-test 실패 번호(Docs/Design/
+// UiToolkit 16.8절 — 250번대까지)는 로그에 그대로 남기고 종료 코드는 255로 자른다(31.2절).
+constexpr int MaxProcessExitCode = 255;
+
+int SelfTestExitCode(int code) noexcept {
+    if (code == 0) {
+        return 0;
+    }
+
+    Log::Error(LogUiDemo, "Self-test failed with code {Code}", code);
+    return code > MaxProcessExitCode ? MaxProcessExitCode : code;
+}
+
 int Run(launch::ApplicationContext& context) noexcept {
     auto& allocator = context.DefaultAllocator();
     bool snapshot = false;
@@ -196,7 +209,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     if (selfTest) {
-        return gallery::VerifyGallery(allocator, gallery, area.Value());
+        return SelfTestExitCode(gallery::VerifyGallery(allocator, gallery, area.Value()));
     }
 
     if (snapshot) {

@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 3 · 상태: XF1 구현
+기준일: 2026-12-02 · 개정 4 · 상태: XF1·XF2 구현
 
 ## 개정 이력
 
+- 개정 4(2026-12-02): XF2 구현과 리뷰 반영(7절) — hook은 host instance 수명이라 객체 밖 필드가 없는 클래스도 둘 수 있다(attach·release 함께, context만 금지), 붙음 여부와 새 revision의 hook 유무가 다르면 ReplaceRevision TypeMismatch, attach·release 안의 Registry 호출은 Busy(헤더 명시).
 - 개정 3(2026-12-02): XF1 구현과 리뷰 반영(6절) — EditorOnly 거부, bitfield는 path가 비어 자연히 막힘, instance hook 판정은 기반 사슬까지, 상속 객체 밖 필드는 상자 형식(값 ops native 타입)도 같아야, 쓰기 dispatch는 대상 객체 실제 타입의 함수표, XF3 완료 조건에 Required 검사의 staged load.
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — 값 단위 칸만 dispatcher로 채우고 경로·상자·게시는 경로 실행기의 명시 분기(XF-D4·XF-D7), store를 준비·확정 두 단계로(CN3b 원자 교환 — XF-D13), attach 표지 bit·staged 생성 attach·host 문맥 수명(XF-D6), 스레드 규칙(XF-D14), ReflectionText를 XF3에, revision 비교는 FieldId 기준·교체는 attach를 다시 부르지 않음(XF-D9), 재컴파일과 레코드 지문(XF-D10), 객체 필드는 약한 참조(XF-D5), 복제 경로 확인(XF3).
 - 개정 1(2026-12-02): 첫 설계 — 연동 요구 SE-O3(Docs/Design/SparksEngineIntegration.ko.md 2.2절)의 엔진 몫.
@@ -84,7 +85,7 @@ Sparks 클래스의 필드는 C++ 멤버가 아니라 VM instance 저장소에 �
 
   Sparks의 객체 필드(`@edit var Target: Actor?`)는 엔진 schema에서 WeakObjectReference다. SL 4.1절 표와 같다. 같은 prefab 안 참조는 prefab 저장 단위 안의 약한 참조로 보존되고(Prefab D12), non-null 검사는 Sparks 쿡·spawn 검증이 한다. 소유 component 필드(`let PickupRange = SphereCollider(...)`)는 엔진 표현이 소유 subobject `ObjectRef`라 객체 밖 필드가 될 수 없다. default subobject 도입(L2) 때 객체 안 선언 subobject로 다룬다(5절).
 
-- **XF-D6 인스턴스 수명 hook.** `RuntimeTypeOps::externalInstance`(새 칸 — `context`·`attach`·`release`)를 둔다. 사슬에 객체 밖 필드가 있는 구체 클래스는 attach와 release가 둘 다 필수다(없으면 InvalidArgument). 사슬의 객체 밖 필드는 모두 한 VM instance에 있으므로, 가장 파생된 레코드의 hook 하나만 부른다.
+- **XF-D6 인스턴스 수명 hook.** `RuntimeTypeOps::externalInstance`(새 칸 — `context`·`attach`·`release`)를 둔다. hook은 host instance의 수명이다 — attach·release는 함께 두고(한쪽만·context만은 InvalidArgument), 사슬에 객체 밖 필드가 있는 구체 클래스는 둘 다 필수다. 객체 밖 필드가 없는 클래스도 둘 수 있다(필드 없는 스크립트 클래스에도 VM instance가 붙는다 — 개정 4). 사슬의 객체 밖 필드는 모두 한 VM instance에 있으므로, 가장 파생된 레코드의 hook 하나만 부른다.
   - **attach(self, handle, Object&):**
     - 부르는 곳: 슬롯 생성 helper의 native 생성자 직후. 공개 Create와 staged 생성(ConstructionContext)이 함께 지나는 자리이고, 선언 subobject·기본값·decode보다 먼저다.
     - host가 할 일: instance 저장소를 만들고 필드 초기값을 채운다.
@@ -123,7 +124,7 @@ Sparks 클래스의 필드는 C++ 멤버가 아니라 VM instance 저장소에 �
 
 - **XF-D9 revision 교체.**
   - **비교 범위:** `TypeLease::HasSameObjectLayout`은 객체 안 필드만 비교한다. schema 색인이 아니라 FieldId 순으로 짝지어 flag·값 형식·값 ops를 대조한다. 객체 밖 필드가 사이에 끼면 색인이 revision마다 밀리기 때문이다. 객체 밖 필드 집합은 revision 사이에 달라도 된다. 그래서 TypeRevision TR-D5의 "필드 표가 같아야 교체"가 "객체 안 필드가 같아야 교체"가 된다(TypeRevision 개정 4).
-  - **attach는 다시 부르지 않는다:** 교체는 attach를 다시 부르지 않는다. 새 revision에 추가된 객체 밖 필드의 값은 host migration(SparksReload R2)이 채운다. 통지 재매김은 대상 ID 기준이라 객체 밖 Notify 필드의 추가·삭제도 맞게 처리된다.
+  - **attach는 다시 부르지 않는다:** 교체는 attach를 다시 부르지 않는다. 그래서 붙은 객체(`externalAttached`)는 release hook이 있는 revision으로만, 붙지 않은 객체는 hook 없는 revision으로만 바꾼다(다르면 TypeMismatch — 개정 4). 새 revision에 추가된 객체 밖 필드의 값은 host migration(SparksReload R2)이 채운다. 통지 재매김은 대상 ID 기준이라 객체 밖 Notify 필드의 추가·삭제도 맞게 처리된다.
   - **교체 뒤 release·문맥:** 교체 뒤 release는 그때의 revision의 hook을 부른다. 옛 revision의 `context`는 그 revision이 retire될 때까지 산다. lease가 함수표를 쥐고 host는 그 동안 문맥을 유지한다.
   - **undo·Interactive 상자:** 옛 revision lease를 쥔 undo·Interactive 상자는 TR2와 같다. host가 reload 경계에서 지우거나 옮긴다.
 
@@ -185,3 +186,12 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **TypeLease:** `IsExternalField`, `HasSameObjectLayout`이 객체 안 필드만 FieldId로 짝지어 비교(`SameInObjectFields` — 서술이 하나라도 다르면 교체 거부, R3).
 - **생성 코드:** 메타 컴파일러 read·writeStaged lambda와 bitfield 템플릿에 self 인자. 시험 수동 함수표·UiWidget `WidgetTemplate.cpp` 호출을 편의 멤버로.
 - **시험:** `ExternalFieldRegistrationTests.cpp` — 등록·dispatcher 채움·IsExternalField·지금은 Unsupported인 읽기·쓰기, 거부 사례, 파생의 저장 모드·상자 형식, hook 사슬 규칙, 쓰기 검증 순서, revision 비교.
+
+## 7. 구현(XF2)
+
+- **슬롯 표지:** `externalAttached`(hot byte의 bit — 소유 스레드만 쓴다, 남은 여유 세 bit).
+- **attach(ObjectRegistryCreate.cpp `CreatePending`):** native 생성자·기반 위치 기록·참조 위치 표 뒤, 처리 표시 아래·잠금 밖에서 부른다. 성공하면 표지를 켠다. 실패하면 `RetirePendingLocked`(Rollback 본문에서 뺀 helper — 클러스터 지정·Retired·이름 색인·부모 고리)로 그 슬롯을 되돌리고 `FinishReclaim`한 뒤 실패를 돌려준다(새 객체가 회수 불가면 Fatal). ConstructionContext는 그 실패로 트랜잭션을 실패로 고정한다.
+- **release(ObjectRegistryGcReclaim.cpp `DestroyReclaimed`):** 회수 관찰자 → 통지 상태 반환 뒤, destroy 직전에 표지가 켜진 객체만 부르고 표지를 끈다. hook은 회수 lease(그때의 revision)의 것이다. GC·Discard·Rollback·Shutdown·Registry 소멸이 모두 이 함수를 지난다. 시간 한도로 미뤄진 회수는 다음 회수에서 한 번 부른다.
+- **ReplaceRevision:** 붙음 여부와 새 revision의 release 유무가 다르면 TypeMismatch.
+- **시험:** `ExternalInstanceLifecycleTests.cpp` — 회수 순서(관찰자 → release → 소멸자), 다시 수집해도 한 번, attach 실패(release 없음·소멸자 돎·슬롯 재사용), 같은 부모·이름 재생성과 상태 계수, 트랜잭션 안 둘째 attach 실패(첫 객체만 release), attach 안 Registry 호출 Busy, Rollback·Shutdown·Registry 소멸 release, revision 교체 두 방향.
+- **시험하지 않은 것:** 클러스터를 켠 Registry의 attach 실패(가입 지정 해제 — Rollback과 같은 helper), 시간 한도로 미뤄진 회수의 release(같은 함수 경로).

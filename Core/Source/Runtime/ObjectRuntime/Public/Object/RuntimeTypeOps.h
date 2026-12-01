@@ -792,11 +792,14 @@ struct RuntimeExternalFieldOps {
                          PreparedExternalStore& prepared) noexcept = nullptr;
 };
 
-// 객체 밖 필드를 가진 클래스의 instance 수명 hook이다(Docs/Design/ExternalFieldStorage.ko.md
-// XF-D6). attach는 native 생성자 직후(선언 subobject·기본값·decode보다 먼저) host 저장소를 만들고
-// 초기값을 채운다 — 실패하면 그 생성이 실패한다. release는 attach가 성공한 객체의 소멸 직전에
-// 정확히 1회 불린다. context(host 문맥)는 그 Registry보다 오래 산다(종료의 회수가 release를
-// 부른다).
+// host instance(객체 밖 필드 저장소·VM instance) 수명
+// hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). attach는 native 생성자 직후(선언
+// subobject·기본값·decode보다 먼저) host 저장소를 만들고 초기값을 채운다 — 실패하면 그 생성이
+// 실패한다. release는 attach가 성공한 객체의 소멸 직전에 정확히 1회 불린다(회수 관찰자 뒤). 둘 다
+// Registry 처리 표시 아래·잠금 밖에서 소유 스레드로 불린다 — 할 수 있는 것은 넘겨받은 객체의 C++
+// 멤버 읽기와 host 자료 할당·초기화·반환이고, Registry 호출(생성·쓰기·경로 읽기)은 Busy다(그런
+// 초기화는 host의 시작 단계로 미룬다). context(host 문맥)는 그 Registry보다 오래 산다(종료·소멸의
+// 회수가 release를 부른다).
 struct RuntimeExternalInstanceOps {
     const void* context = nullptr;
     Result<void> (*attach)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
@@ -1007,9 +1010,10 @@ struct RuntimeTypeOps {
     };
 
     EditHookOps editHooks{};
-    // 객체 밖 필드의 instance 수명 hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). 필드
-    // 표에 객체 밖 필드가 있는 구체 클래스는 attach·release가 둘 다 있어야 하고, 없는 클래스는 비어
-    // 있어야 한다(등록 InvalidArgument).
+    // host instance 수명 hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). attach·release는
+    // 함께 두고(context만은 안 된다), 사슬에 객체 밖 필드가 있는 구체 클래스는 필수다 — 객체 밖
+    // 필드가 없는 클래스도 둘 수 있다(필드 없는 스크립트 클래스의 VM instance). 위반은 등록
+    // InvalidArgument다.
     RuntimeExternalInstanceOps externalInstance{};
 };
 
