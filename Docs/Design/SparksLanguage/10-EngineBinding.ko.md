@@ -61,7 +61,7 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 |---|---|
 | 타입 | TypeId, 기반 타입, `ScriptExtensible`, 수명 종류(엔진 객체·에셋·값), 외형 전용 여부(준비 mask), 구현한 interface 표(CU9) |
 | 필드 | FieldId, 값 형식, 단위, nullability, 편집·저장·복제·ReadOnly·`ScriptWritable`, 변경 통지 지원(CU5) |
-| 계산 속성 | getter·setter 함수 쌍으로 만든 쓰기 가능한 속성(예: `RelativeLocation` ← `SceneComponent`의 `relativeTransform`과 `SetRelativeLocation`). 손실이 생길 수 있는 왕복(quat 저장값 ↔ `RelativeRotation` Rotator)은 binding이 정규화 규칙을 선언한다. CU5 setter 통지와 함께 정한다 |
+| 계산 속성 | getter·setter 함수 쌍으로 만든 쓰기 가능한 속성(예: `RelativeLocation` ← `SceneComponent`의 `relativeTransform`과 `SetRelativeLocation`). 손실이 생길 수 있는 왕복(quat 저장값 ↔ `RelativeRotation` Rotator)은 binding이 정규화 규칙을 선언한다. C++ 선언은 접근자 함수의 `ScriptGetter`·`ScriptSetter`, 경로 대입은 §4.4대로 getter 읽기 → 수정 → setter 쓰기, setter가 거부하면(예: Static 컴포넌트 이동) host가 원인을 경고 로그로 남기고 값은 그대로 두며 실행을 이어 간다(fault 아님 — SparksBinding B30–B35) |
 | 함수 | FunctionId, 시그니처와 nullability, 초당 값 인자, lane, `ThreadSafe`, `Deterministic`, 부수 효과, 최대 작업량, 취소 가능 여부, `MaySafepoint`, 권한, 편집기·출시 가용성, 오류 타입, `NoFatalOnInput`(입력 오류로 Fatal하지 않음 — 선언이 없으면 노출 불가, §8.4), PendingDestroy 대상에서의 동작(읽기 허용·쓰기는 효과 없음 또는 `ContractViolation`). 노출 지정자 `ScriptCallable`이 `NoFatalOnInput`·Game lane을 함께 약속하고, PendingDestroy 대상에서는 실행 host가 `Const` 함수만 부르고 그 밖은 효과 없이 건너뛴다(EI1b — SparksBinding B12) |
 | 자원 정책 | 반환하는 것의 종류: 유지 자원(로드 요청 `LoadRequest<T>` 포함) / 일회성 효과 / 값. 기다리는 API는 고립 완료 해제 경로를 선언. 선언이 없으면 노출 불가 |
 | 파괴 지연 | 엔진 객체를 파괴하는 함수는 스크립트 단계 끝 deferred command로 처리함을 선언(SD3) |
@@ -92,7 +92,9 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 | 필드 | `id` | `computed`가 아니면 예 | FieldId |
 | 필드 | `type` | 예 | 타입 표기(아래) |
 | 필드 | `access` | 아니오 | `"read"`(기본) 또는 `"readWrite"`. 엔진 객체 필드의 `readWrite`는 `ScriptWritable`이고, struct 필드의 `readWrite`는 대입할 수 있는 경로(§4.4)로 쓸 수 있다는 뜻이다 |
-| 필드 | `computed` | 아니오 | bool(기본 false). getter·setter로 만든 계산 속성(§10.2) |
+| 필드 | `computed` | 아니오 | bool(기본 false). getter·setter로 만든 계산 속성(§10.2). `object`·`asset` 타입만 |
+| 필드 | `getter` | `computed`면 예 | getter 함수의 FunctionId(계산 속성만 — 실행 host가 `GETF`에서 부른다, SparksBinding B34) |
+| 필드 | `setter` | `computed`이고 `access`가 `readWrite`면 예 | setter 함수의 FunctionId(그 밖에는 쓸 수 없다 — `SETF`에서 부른다) |
 | 필드 | `changed` | 아니오 | bool(기본 false). `X.Changed`를 받을 수 있는지(CU5) |
 | 함수 | `name` | 예 | 스크립트 이름(영문 대문자로 시작, `TryX` → `X` 변환을 마친 것) |
 | 함수 | `id` | 예 | FunctionId |
