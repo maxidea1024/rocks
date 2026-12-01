@@ -35,6 +35,7 @@ AudioDeviceContext::ComputeCategory(const SoundCategoryChain* chain, uint64 now)
     const SoundCategoryLink& leaf = chain->links[0];
     values.lowPassFrequency = leaf.properties.lowPassFrequency;
     values.alwaysPlay = leaf.properties.alwaysPlay;
+    values.centerChannelOnly = leaf.properties.centerChannelOnly;
     values.distanceScale = CategoryDistanceScale(leaf.key, leaf.properties, now);
 
     // 2) 믹스 조정(이번 묶음 보간·override 반영 값): 잎이 키이거나, applyToChildren이고 키가 사슬
@@ -89,7 +90,8 @@ void AudioDeviceContext::UpdateCategories(uint64 now) noexcept {
         if (ramping || values.volume != record.categoryValues.volume ||
             values.pitch != record.categoryValues.pitch ||
             values.lowPassFrequency != record.categoryValues.lowPassFrequency ||
-            values.distanceScale != record.categoryValues.distanceScale) {
+            values.distanceScale != record.categoryValues.distanceScale ||
+            values.centerChannelOnly != record.categoryValues.centerChannelOnly) {
             record.paramsDirty = record.paramsDirty || record.category.Get() != nullptr;
         }
 

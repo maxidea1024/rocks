@@ -27,7 +27,9 @@ internal static class ModuleDescriptor
     // 사슬의 속성 이름 겹침을 본다.
     // 12: interface 타입 항목(kind "interface" — 키 InterfaceKeys, flags EditorOnly·NativeOnly, base는 base interface 또는 "" —
     // Docs/Design/InterfaceReflection.ko.md IR-D9). 파생 모듈이 import interface를 base interface로 쓰고 데이터 base·참조 대상 금지(RMC3305)를 본다.
-    private const int DescriptorSchema = 12;
+    // 13: 클래스 항목 interfaces(interface 구현 표의 interface 정규 이름 — 펼친 표, offset은 싣지 않는다, Docs/Design/InterfaceReflection.ko.md
+    // IR-D9). 다른 모듈의 파생 클래스가 base 표를 이어받고 같은 interface 두 번(RMC3308)을 모듈 경계 너머까지 본다.
+    private const int DescriptorSchema = 13;
 
     // 클래스의 선언 subobject 소유 구조(Docs/Design/Prefab 10.2절)를 쓴다.
     private static void WriteSubobjects(Utf8JsonWriter json, ClassModel type)
@@ -117,7 +119,7 @@ internal static class ModuleDescriptor
     // 클래스 항목이다. toolName은 실효 타입 도구 이름(Docs/Design/ReflectionExtensions.ko.md 1.8·5.2절 — 지정하지 않았으면 한정하지
     // 않은 C++ 이름)이다.
     private static readonly string[] TypeKeys =
-        ["kind", "name", "id", "version", "flags", "within", "base", "header", "visibility", "toolName", "fields", "functions", "subobjects"];
+        ["kind", "name", "id", "version", "flags", "within", "base", "header", "visibility", "toolName", "fields", "functions", "subobjects", "interfaces"];
 
     // 클래스 항목 subobjects의 키다(Docs/Design/Prefab 10.2절). list·root·attach는 실효 소유 구조 지정자의 필드 ID(없으면 null), entries는
     // 펼친 표다.
@@ -251,6 +253,13 @@ internal static class ModuleDescriptor
                 if (!type.IsStruct)
                 {
                     WriteSubobjects(json, type);
+                    json.WriteStartArray("interfaces");
+                    foreach (string implemented in type.Interfaces)
+                    {
+                        json.WriteStringValue(implemented);
+                    }
+
+                    json.WriteEndArray();
                 }
 
                 WriteFields(json, type);
@@ -815,6 +824,13 @@ internal static class ModuleDescriptor
             if (!isStruct)
             {
                 ReadSubobjects(type.GetProperty("subobjects"), model, Invalid);
+                JsonElement implemented = type.GetProperty("interfaces");
+                if (implemented.ValueKind != JsonValueKind.Array)
+                {
+                    throw Invalid("interfaces of " + name);
+                }
+
+                model.Interfaces = [.. implemented.EnumerateArray().Select(entry => entry.ValueKind == JsonValueKind.String ? Name(entry, QualifiedName, "interface of " + name) : throw Invalid("interface of " + name))];
             }
 
             List<FieldModel> fields = [];

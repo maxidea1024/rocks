@@ -19,6 +19,7 @@ constexpr uint32 FmtRateOffset = 4;
 constexpr uint32 FmtBlockAlignOffset = 12;
 constexpr uint32 FmtBitsOffset = 14;
 constexpr uint32 FmtValidBitsOffset = 18;
+constexpr uint32 FmtChannelMaskOffset = 20;
 constexpr uint32 FmtSubFormatOffset = 24;
 
 // 부호화 tag다(mmreg.h).
@@ -224,6 +225,7 @@ Result<void> DecodeWavInto(Span<const uint8> file, DecodedSourceAudio& out) noex
 
     const uint8* fmt = bytes + format.offset;
     uint32 tag = ReadU16(fmt, bigEndian);
+    uint32 channelMask = 0;
     const uint32 channels = ReadU16(fmt + FmtChannelsOffset, bigEndian);
     const uint32 sampleRate = ReadU32(fmt + FmtRateOffset, bigEndian);
     const uint32 blockAlign = ReadU16(fmt + FmtBlockAlignOffset, bigEndian);
@@ -252,6 +254,7 @@ Result<void> DecodeWavInto(Span<const uint8> file, DecodedSourceAudio& out) noex
         }
 
         tag = data1 & GuidTagMask;
+        channelMask = ReadU32(fmt + FmtChannelMaskOffset, bigEndian);
     }
 
     SampleEncoding encoding = SampleEncoding::SignedInt;
@@ -297,6 +300,7 @@ Result<void> DecodeWavInto(Span<const uint8> file, DecodedSourceAudio& out) noex
         return Result<void>::Failure(pcm.Error());
     }
 
+    out.SetChannelMask(channelMask);
     if (!DeinterleaveToFloat(bytes + data.offset, channels, frames, bytesPerSample, encoding,
                              bigEndian, pcm.Value())) {
         return Result<void>::Failure(ErrorCode::CorruptData);

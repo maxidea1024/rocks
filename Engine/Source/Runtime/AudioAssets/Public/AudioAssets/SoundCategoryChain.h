@@ -22,6 +22,8 @@ struct SoundCategoryProperties {
     bool alwaysPlay = false;
     bool isUiSound = false;
     bool isMusic = false;
+    // mono 2D 재생을 center 칸에만 낸다(잎만 — 3.50.4절).
+    bool centerChannelOnly = false;
     // 리버브 send를 켤지(UE bReverb 참)·감쇠 없는 재생의 send 양(UE Default2DReverbSendAmount)이다
     // (잎만 — 3.48.2절).
     bool reverb = true;

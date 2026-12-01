@@ -2,9 +2,13 @@
 
 #include <UiFramework/Text/TextLabel.h>
 
+#include <Core/Diagnostics/Log.h>
+
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogTextLabel{"UiFramework.TextLabel"};
 
 // 밑줄·취소선 굵기는 줄 높이의 1/16(최소 1 px)이다.
 constexpr float DecorationThicknessDivisor = 16.0f;
@@ -575,6 +579,33 @@ Vec2 TextLabel::MeasureForWidth(float width) noexcept {
     // 그 폭으로 줄을 다시 나눈 결과의 크기다. 실패하면(폭이 유한하지 않음 등) 지금 크기다.
     (void)ArrangeForWidth(math::Max(0.0f, width));
     return ComputeDesiredSize(1);
+}
+
+Vec2 TextLabel::MeasureText(float width, Optional<text::TextWrapPolicy> policy) const noexcept {
+    if (lineHeight_ <= 0 || !math::IsFinite(width) || width < 0) {
+        return ComputeDesiredSize(1);
+    }
+
+    auto paragraph = metrics_;
+    const Vec2 shadow = ShadowExtent(shadowOffset_, shadowColor_);
+    if (!glyphs_.IsEmpty()) {
+        paragraph.margin =
+            paragraph.margin + Vec4(math::Max(0.0f, -shadow.x), math::Max(0.0f, -shadow.y),
+                                    math::Max(0.0f, shadow.x), math::Max(0.0f, shadow.y));
+    }
+
+    text::TextLayoutModel layout(allocator_);
+    auto measured = layout.Layout(clusters_.View(), WrapLimit(wrapWidth_, autoWrap_, width),
+                                  lineHeight_, alignment_, rightToLeft_, width,
+                                  policy ? *policy : policy_, paragraph, baseline_);
+    if (!measured) {
+        Log::Warning(LogTextLabel, "A text label could not be measured at width {Width}: {Error}",
+                     width, ErrorCodeName(measured.Error()));
+        return ComputeDesiredSize(1);
+    }
+
+    const Vec2 desired = layout.DesiredSize();
+    return {math::Max(minDesiredWidth_, desired.x), desired.y};
 }
 
 Vec2 TextLabel::ComputeDesiredSize(float) const noexcept {

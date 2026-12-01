@@ -40,6 +40,10 @@ struct AudioEngineHostOptions {
     // 시험: 스트림 디코드 슬롯 수다(0이면 audio.stream.maxstreams·기본). 슬롯 부족(VoiceLimit)을
     // 재현할 때만 줄인다.
     uint32 streamSlots = 0;
+    // 시험: Null 출력이 장치 기본 채널 요청에 돌려줄 장치 칸 수·위치다(장치 마스크 흉내 — 3.50.3절,
+    // 0이면 믹서 기본 레이아웃).
+    uint32 nullDeviceChannels = 0;
+    audio::AudioChannel nullDevicePositions[audio::MaxDeviceChannels] = {};
     // 시험: 제어 쪽이 묶음을 처리하기 직전에 부른다(제어 스레드). 이벤트 gate로 제어 쪽을 멈춰 묶음
     // 부족(deferredFrames)을 재현한다. 보통은 nullptr이다.
     void (*beforeControlBatch)(void* context) noexcept = nullptr;

@@ -1,0 +1,150 @@
+#pragma once
+
+#include <Core/Memory/UniquePtr.h>
+#include <UiCore/Styles/MarkdownStyle.h>
+#include <UiFramework/Text/Markdown/MarkdownDocument.h>
+#include <UiFramework/Text/RichText/RichText.h>
+
+namespace rocks::ui {
+
+// 마크다운 뷰다(Docs/Design/UiToolkit 28장 — UE에 없음, GitHub 모양). 원문(CommonMark + GFM 표·
+// 취소선·작업 목록·자동 링크)을 MarkdownDocument로 분석해 글자 블록마다 RichText 하나를 자식으로
+// 만들고 세로로 쌓는다. 코드 바탕·인용 막대·구분선·표 선·목록 표지 도형·작업 체크 상자는 이 요소가
+// 그린다. 앱은 자식을 직접 더하지 않는다.
+//
+// - 링크: 블록 RichText의 클릭은 SetOnLinkClicked 콜백이 먼저, "#조각"은 같은 문서 제목으로 조상
+//   ScrollView를 옮긴다, 그 밖은 LinkService(27.10절).
+// - 원하는 크기: 마지막으로 배치한 폭으로 줄바꿈한 높이다(처음엔 줄바꿈 없는 크기 — TextLabel
+//   규칙). 그래서 세로 ScrollView 안에서 다음 배치부터 스크롤 범위가 줄바꿈 높이다.
+// - 스타일: SetStyle을 부르지 않으면 앱 스타일 키 "Markdown"(없으면 DefaultMarkdownStyle)이다.
+//
+// 사용 예:
+//   auto view = SharedPtr<MarkdownView>::TryMake(allocator, allocator, shaper);
+//   (void)view.Value()->Initialize({.font = {.size = 10}});
+//   (void)view.Value()->SetMarkdown(Text::Invariant(allocator, "# Notes\n\n- item").Value());
+class ROCKS_UIFRAMEWORK_API MarkdownView final : public Element {
+    ROCKS_UI_ELEMENT(MarkdownView, Element)
+
+public:
+    MarkdownView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
+    ~MarkdownView() noexcept override;
+
+    // 기본 글꼴·색이다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니면
+    // InvalidArgument, 할당 실패는 OutOfMemory다.
+    Result<void> Initialize(const TextStyle& style) noexcept;
+    // 기본 글꼴·색을 바꾸고 같은 원문으로 다시 만든다. 글꼴 크기가 양의 유한수가 아니면
+    // InvalidArgument, Initialize 전이면 NotReady다(실패하면 앞 글꼴·화면을 둔다).
+    Result<void> SetTextStyle(const TextStyle& style) noexcept;
+    // 원문을 바꾼다(TextShaper::Resolve로 번역문을 얻는다). 분석·블록 요소를 새로 만든 뒤 바꿔
+    // 끼운다 — 실패하면 앞 문서·화면을 그대로 둔다. 셰이퍼·Initialize가 없으면 NotReady,
+    // MarkdownDocument::Parse의 오류(잘못된 UTF-8·크기 초과 InvalidArgument 등)는 그대로다.
+    Result<void> SetMarkdown(const Text& markdown) noexcept;
+    const Text& GetMarkdown() const noexcept;
+    // 같은 원문으로 다시 만든다(로캘·데코레이터·선택 설정이 바뀐 뒤).
+    Result<void> Refresh() noexcept;
+    // 마지막으로 그린 문서다(시험·진단). Initialize 전에는 null이다.
+    const MarkdownDocument* Document() const noexcept;
+
+    // 스타일을 정한다(앱 스타일 "Markdown"보다 우선). 다음 배치부터 쓴다 — 글꼴 비율이 바뀌면
+    // Refresh를 부른다.
+    void SetStyle(const MarkdownStyle& style) noexcept;
+    const MarkdownStyle& Style() const noexcept;
+    // 블록 RichText마다 다는 앱 데코레이터다(다음 Refresh·SetMarkdown부터). 빈 포인터는
+    // InvalidArgument, 할당 실패는 OutOfMemory다.
+    Result<void> AddDecorator(const SharedPtr<RichTextDecorator>& decorator) noexcept;
+    // 아이콘이 아닌 그림의 해석기다(MarkdownDocument::ImageResolver — 다음
+    // Refresh·SetMarkdown부터).
+    void SetImageResolver(MarkdownDocument::ImageResolver&& resolver) noexcept;
+    // 링크 클릭 콜백이다(참이면 처리 — "#조각"·LinkService보다 먼저).
+    void SetOnLinkClicked(RichText::LinkClickedHandler&& handler) noexcept;
+    // 블록마다 읽기 전용 선택을 켠다(블록 RichText는 Tab 정지가 아니다 — 28.6절). 클립보드는
+    // platform이다.
+    void SetSelectable(bool selectable) noexcept;
+    void SetPlatform(const Platform& platform) noexcept;
+
+    // 시험 접근: 블록 수·종류, 그 블록의 RichText(글자 블록만), 지금 상자(이 요소 로컬), 제목 slug.
+    usize BlockCount() const noexcept;
+    MarkdownBlockKind BlockKind(usize index) const noexcept;
+    SharedPtr<RichText> BlockElement(usize index) const noexcept;
+    Optional<Box2<float>> BlockBounds(usize index) const noexcept;
+    StringView HeadingSlug(usize index) const noexcept;
+    // 목록 항목 표지 자리(이 요소 로컬)다. 표지가 없으면 비어 있다.
+    Optional<Box2<float>> MarkerBounds(usize index) const noexcept;
+    // "#조각" 링크와 같다: 그 slug의 제목을 조상 ScrollView에서 보이게 한다. 없으면 NotFound(경고).
+    Result<void> ScrollToHeading(StringView slug) noexcept;
+
+    StringView DefaultAccessibleText() const noexcept override;
+    Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Vec2 MeasureForWidth(float width) noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
+private:
+    // 문서 블록 하나의 화면 자료다(문서 블록과 같은 번호).
+    struct BlockRecord {
+        SharedPtr<RichText> text{};
+        // 순서 목록 항목의 번호("N.")다.
+        SharedPtr<RichText> marker{};
+        Box2<float> bounds{};
+        Box2<float> markerBounds{};
+        // 글 블록 RichText를 놓은 로컬 원점이다(표지 기준선 — 배율과 무관).
+        Vec2 textOrigin{};
+        float indent = 0;
+        // List 블록의 표지 열 폭이다.
+        float markerColumn = 0;
+        // 이 블록 하위 트리 끝 다음 블록 번호다.
+        usize subtreeEnd = 0;
+        bool placed = false;
+        bool markerPlaced = false;
+    };
+
+    Result<void> Rebuild(StringView markdown) noexcept;
+    // 스타일을 바꾼다. 블록에 구운 값(제목 비율·인용 글자색)이 바뀌면 블록을 다시 만든다.
+    void ChangeStyle(const MarkdownStyle& style) noexcept;
+    Result<void> BuildRecords(const MarkdownDocument& document,
+                              Array<BlockRecord>& records) noexcept;
+    Result<SharedPtr<RichText>> MakeBlockText(const MarkdownDocument& document,
+                                              const MarkdownBlock& block) noexcept;
+    // 블록을 폭 width로 쌓는다. apply면 상자를 기록하고 자식을 배치한다. 크기(오른쪽 끝·높이)다.
+    Vec2 LayoutBlocks(float width, bool apply) noexcept;
+    float LayoutTable(usize table, float x, float y, float width, bool apply,
+                      float& tableWidth) noexcept;
+    void PlaceMarkers(bool apply) noexcept;
+    // 글 블록 RichText를 로컬 원점·크기로 놓는다(원점 기록, 실패는 경고 로그).
+    void ArrangeBlockText(usize index, Vec2 origin, Vec2 size) noexcept;
+    float SpacingBefore(usize index, usize& lastItem) const noexcept;
+    usize NearestListItem(usize index) const noexcept;
+    Result<void> PaintMarker(PaintList& list, int32 layer, usize index) const noexcept;
+    bool HandleLink(const RichTextLink& link) noexcept;
+    bool ResolveImage(StringView source, StringView alt, String& markup) noexcept;
+    void DetachRecords() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<TextShaper> shaper_;
+    Text markdown_;
+    TextStyle textStyle_{};
+    MarkdownStyle style_{};
+    bool explicitStyle_ = false;
+    UniquePtr<MarkdownDocument> document_;
+    UniquePtr<MarkdownDocument> staging_;
+    Array<BlockRecord> records_;
+    Array<SharedPtr<RichTextDecorator>> decorators_;
+    MarkdownDocument::ImageResolver imageResolver_;
+    RichText::LinkClickedHandler onLinkClicked_;
+    Platform platform_{};
+    // 표 열 폭 계산 작업 배열이다(배치마다 다시 쓴다).
+    Array<float> columnMin_;
+    Array<float> columnMax_;
+    Array<float> columnWidth_;
+    // 마지막 배치 폭과 그 크기다(원하는 크기 — 28.3절).
+    float arrangedWidth_ = 0;
+    Vec2 arrangedSize_{};
+    bool selectable_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::ui

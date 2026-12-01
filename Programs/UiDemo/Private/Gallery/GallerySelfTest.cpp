@@ -9,6 +9,7 @@
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
 #include <UiCore/Styles/CoreStyles.h>
 
@@ -34,6 +35,7 @@ namespace rocks::ui::gallery {
 namespace {
 
 // self-test 창 크기다(갤러리 기본 창과 같다).
+constexpr LogCategory LogGallerySelfTest{"UiDemo.SelfTest"};
 constexpr Vec2 Viewport{1280, 800};
 // 탭 끌기 판정 거리(5)를 넘기는 중간 이동 거리다.
 constexpr float DragStep = 12;
@@ -102,8 +104,17 @@ enum Failure : int {
     RichTextLinkFocusFailed = 226,
     RichTextSelectionDragFailed = 227,
     RichTextSelectionCopyFailed = 228,
-    RichTextSelectionEscapeFailed = 229
+    RichTextSelectionEscapeFailed = 229,
+    MarkdownBlocksFailed = 230,
+    MarkdownTableFailed = 231,
+    MarkdownAnchorFailed = 232,
+    MarkdownCodeBackgroundFailed = 233,
+    MarkdownTaskFailed = 234,
+    MarkdownScrollHeightFailed = 235
 };
+
+// 줄바꿈 없는 높이를 잴 때의 폭이다(self-test 235).
+constexpr float MarkdownSelfTestUnboundedWidth = 1.0e6f;
 
 // 선택 견본 복사를 받는 가짜 클립보드다(self-test는 OS 클립보드를 건드리지 않는다 — 함수 포인터라
 // 캡처가 없다).
@@ -781,6 +792,9 @@ bool HasOutline(const CacheRoot& cache, const Element& within, LinearColor outli
     return false;
 }
 
+int VerifyMarkdown(Application& app, GalleryRichTextSamples& samples,
+                   const Geometry& viewport) noexcept;
+
 // 리치 텍스트 선택(27.13절 — 227–229): 첫 단어를 끌어 고르고, Ctrl+A·C가 전체(아이콘은 alt)를
 // 가짜 클립보드에 쓰고, Esc가 선택을 지운다.
 int VerifyRichTextSelection(Allocator& allocator, Application& app, GalleryRichTextSamples& samples,
@@ -848,7 +862,116 @@ int VerifyRichTextSelection(Allocator& allocator, Application& app, GalleryRichT
     usize begin = 0;
     usize end = 0;
     rich->GetSelection(begin, end);
-    return begin == end ? 0 : RichTextSelectionEscapeFailed;
+    if (begin != end) {
+        return RichTextSelectionEscapeFailed;
+    }
+
+    return VerifyMarkdown(app, samples, viewport);
+}
+
+// 마크다운 견본(28.8절 — 230–235): 블록 종류, 표 열 정렬·머리 줄, "#조각" 링크 스크롤, 코드 바탕
+// 상자, 작업 목록 체크 상자 자리, ScrollView 안 줄바꿈 높이.
+int VerifyMarkdown(Application& app, GalleryRichTextSamples& samples,
+                   const Geometry& viewport) noexcept {
+    MarkdownView* view = samples.markdown.Get();
+    ScrollView* scroll = samples.markdownScroll.Get();
+    if (!view || !view->Document() || !scroll || !Reveal(app, *scroll, viewport) ||
+        !app.UpdatePaintCache(viewport, 1)) {
+        return MarkdownBlocksFailed;
+    }
+
+    // 230: 견본의 블록 종류가 모두 있다.
+    const MarkdownBlockKind kinds[] = {
+        MarkdownBlockKind::Heading,      MarkdownBlockKind::Paragraph, MarkdownBlockKind::List,
+        MarkdownBlockKind::CodeBlock,    MarkdownBlockKind::Quote,     MarkdownBlockKind::Table,
+        MarkdownBlockKind::ThematicBreak};
+    for (const MarkdownBlockKind kind : kinds) {
+        bool found = false;
+        for (usize i = 0; i < view->BlockCount(); ++i) {
+            found = found || view->BlockKind(i) == kind;
+        }
+
+        if (!found) {
+            return MarkdownBlocksFailed;
+        }
+    }
+
+    // 231: 머리 줄 셀 정렬이 왼쪽·가운데·오른쪽이다.
+    const MarkdownAlignment alignments[] = {MarkdownAlignment::Left, MarkdownAlignment::Center,
+                                            MarkdownAlignment::Right};
+    usize header = 0;
+    for (const MarkdownBlock& block : view->Document()->Blocks()) {
+        if (block.kind == MarkdownBlockKind::TableCell && block.header) {
+            if (header >= 3 || block.alignment != alignments[header]) {
+                return MarkdownTableFailed;
+            }
+
+            ++header;
+        }
+    }
+
+    if (header != 3) {
+        return MarkdownTableFailed;
+    }
+
+    // 233: 코드 블록 바탕(Input 슬롯) 상자가 그려졌다(위로 맞춘 상태).
+    auto cache = app.UpdatePaintCache(viewport, 1);
+    if (!cache || !HasBox(*cache.Value(), *scroll, app.Theme().Get(ThemeSlot::Input))) {
+        return MarkdownCodeBackgroundFailed;
+    }
+
+    // 234: 작업 항목 둘은 체크 상자 크기의 표지 자리다.
+    usize tasks = 0;
+    for (usize i = 0; i < view->BlockCount(); ++i) {
+        if (view->BlockKind(i) == MarkdownBlockKind::ListItem &&
+            view->Document()->Blocks()[i].task) {
+            const Optional<Box2<float>> box = view->MarkerBounds(i);
+            if (!box || box->max.x - box->min.x != view->Style().taskBoxSize) {
+                return MarkdownTaskFailed;
+            }
+
+            ++tasks;
+        }
+    }
+
+    if (tasks != 2) {
+        return MarkdownTaskFailed;
+    }
+
+    // 235: 원하는 높이가 배치 폭의 줄바꿈 높이이고(줄바꿈 없는 높이보다 크다), 그것이 스크롤 범위를
+    // 만든다(28.3절 — ScrollView는 GetDesiredSize만 본다).
+    const float wrapped = view->MeasureForWidth(view->GetGeometry().size.x).y;
+    const float unwrapped = view->MeasureForWidth(MarkdownSelfTestUnboundedWidth).y;
+    if (scroll->GetMaxScrollOffset() <= 0 || view->ComputeDesiredSize(1).y != wrapped ||
+        wrapped <= unwrapped) {
+        Log::Error(LogGallerySelfTest,
+                   "Markdown scroll height check failed: max offset {Offset}, desired {Desired}, "
+                   "wrapped {Wrapped} at width {Width}, unwrapped {Unwrapped}",
+                   scroll->GetMaxScrollOffset(), view->ComputeDesiredSize(1).y, wrapped,
+                   view->GetGeometry().size.x, unwrapped);
+        return MarkdownScrollHeightFailed;
+    }
+
+    // 232: "#table" 링크가 표 제목으로 스크롤한다.
+    if (!scroll->SetScrollOffset(0) || !app.UpdatePaintCache(viewport, 1)) {
+        return MarkdownAnchorFailed;
+    }
+
+    bool clicked = false;
+    for (usize i = 0; i < view->BlockCount() && !clicked; ++i) {
+        const SharedPtr<RichText> text = view->BlockElement(i);
+        for (usize link = 0; text && link < text->LinkCount() && !clicked; ++link) {
+            if (text->Link(link).Href() == "#table") {
+                clicked = static_cast<bool>(text->ActivateLink(link));
+            }
+        }
+    }
+
+    if (!clicked || scroll->GetScrollOffset() <= 0) {
+        return MarkdownAnchorFailed;
+    }
+
+    return 0;
 }
 
 // 링크 견본의 index번 링크 첫 조각 가운데(창 좌표)다.

@@ -55,7 +55,7 @@ Result<uint32> CollectStreamChunks(const AudioPlatformDataView& view,
     const bool wholeLoop = range.loopBegin == 0 && range.loopEnd == 0;
     const uint64 loopBegin = wholeLoop ? 0 : range.loopBegin;
     const uint64 loopEnd = wholeLoop ? frames : range.loopEnd;
-    if (header.channels == 0 || header.channels > MaxClipChannels || range.startFrame >= frames ||
+    if (header.channels == 0 || header.channels > MaxStreamChannels || range.startFrame >= frames ||
         (!wholeLoop && !(range.loopBegin < range.loopEnd && range.loopEnd <= frames)) ||
         (range.loop && range.startFrame >= loopEnd)) {
         return Collected::Failure(ErrorCode::InvalidArgument);
@@ -136,7 +136,7 @@ AudioStreamDecoder::TryCreate(Allocator& allocator, UniquePtr<AudioDecoder> deco
     const uint64 frames = header.frames;
     const bool wholeLoop = desc.loopBegin == 0 && desc.loopEnd == 0;
     const uint64 loopEnd = wholeLoop ? frames : desc.loopEnd;
-    if (header.channels == 0 || header.channels > MaxClipChannels || desc.startFrame >= frames ||
+    if (header.channels == 0 || header.channels > MaxStreamChannels || desc.startFrame >= frames ||
         (!wholeLoop && !(desc.loopBegin < desc.loopEnd && desc.loopEnd <= frames)) ||
         (desc.loop && desc.startFrame >= loopEnd)) {
         return Made::Failure(ErrorCode::InvalidArgument);

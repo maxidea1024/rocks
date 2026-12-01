@@ -15,6 +15,10 @@ ROCKS_OBJECTRUNTIME_API Result<void> RetainRoot(ObjectRegistry*, ObjectHandle) n
 ROCKS_OBJECTRUNTIME_API void ReleaseRoot(ObjectRegistry*, ObjectHandle) noexcept;
 ROCKS_OBJECTRUNTIME_API Result<void*> AccessBorrow(ObjectRegistry*, ObjectHandle,
                                                    const void*) noexcept;
+// ObjectCast의 본문이다(설명은 Object/Interface.h).
+ROCKS_OBJECTRUNTIME_API Result<void*> AccessBorrowInterface(ObjectRegistry*, ObjectHandle,
+                                                            const void* nativeType,
+                                                            TypeId interfaceType) noexcept;
 ROCKS_OBJECTRUNTIME_API Result<ObjectLifecycle> InspectBorrow(ObjectRegistry*,
                                                               ObjectHandle) noexcept;
 ROCKS_OBJECTRUNTIME_API void ReleaseBorrow(ObjectRegistry*, ObjectHandle) noexcept;
@@ -22,6 +26,13 @@ ROCKS_OBJECTRUNTIME_API void ReleaseBackend(ObjectRegistry*, ObjectHandle) noexc
 ROCKS_OBJECTRUNTIME_API void ReleaseEncodePin(ObjectRegistry*, ObjectHandle) noexcept;
 class PathCursor;
 } // namespace detail
+
+template <class T>
+class Borrow;
+
+// Borrow가 가리키는 객체를 interface 포인터로 본다(정의·설명은 Object/Interface.h).
+template <class I, class T>
+Result<I*> ObjectCast(const Borrow<T>& borrow) noexcept;
 
 // GC의 외부 루트. 포인터 접근권과 구분하며 실제 접근은 Borrow를 사용한다.
 // Registry가 모든 RootRef보다 오래 살아야 한다. Reset은 계수만 낮추고 즉시 파괴하지 않는다.
@@ -163,6 +174,8 @@ public:
 
 private:
     friend class ObjectRegistry;
+    template <class I, class U>
+    friend Result<I*> ObjectCast(const Borrow<U>& borrow) noexcept;
 
     Borrow(ObjectRegistry* registry, ObjectHandle handle) noexcept
         : registry_(registry), handle_(handle) {

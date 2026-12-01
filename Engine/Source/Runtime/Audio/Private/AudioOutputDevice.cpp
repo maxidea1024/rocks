@@ -28,9 +28,34 @@ const char* PriorityName(platform::ThreadPriority priority) noexcept {
     return "Unknown";
 }
 
-// AU2 믹서가 받는 출력 레이아웃이다(3.22.2절 — 다채널은 AU9).
+// 믹서가 받는 출력 레이아웃이다(Mono·Stereo·Quad·5.1·7.1 — 3.50.2절).
 bool IsSupportedOutputLayout(ChannelLayout layout) noexcept {
-    return layout == ChannelLayout::Mono || layout == ChannelLayout::Stereo;
+    return static_cast<uint32>(layout) <= static_cast<uint32>(ChannelLayout::Surround71);
+}
+
+const char* ChannelName(AudioChannel channel) noexcept {
+    switch (channel) {
+    case AudioChannel::FrontLeft:
+        return "FL";
+    case AudioChannel::FrontRight:
+        return "FR";
+    case AudioChannel::FrontCenter:
+        return "FC";
+    case AudioChannel::LowFrequency:
+        return "LFE";
+    case AudioChannel::SideLeft:
+        return "SL";
+    case AudioChannel::SideRight:
+        return "SR";
+    case AudioChannel::BackLeft:
+        return "BL";
+    case AudioChannel::BackRight:
+        return "BR";
+    case AudioChannel::None:
+        break;
+    }
+
+    return "None";
 }
 
 } // namespace
@@ -39,6 +64,8 @@ AudioOutputDevice::AudioOutputDevice(Allocator& allocator,
                                      const AudioOutputDeviceOptions& options) noexcept
     : allocator_(allocator), options_(options), null_(allocator, options.nullMode),
       callback_(ring_) {
+    null_.SetDeviceChannels(options.nullDeviceChannels,
+                            Span<const AudioChannel>(options.nullDevicePositions));
 }
 
 AudioOutputDevice::~AudioOutputDevice() noexcept {
@@ -123,17 +150,50 @@ Result<void> AudioOutputDevice::OpenWith(AudioOutputBackend& backend,
             format.Error() == ErrorCode::InvalidArgument ? ErrorCode::Unsupported : format.Error());
     }
 
-    if (!IsSupportedOutputLayout(format.Value().layout) ||
-        !IsValidMixSampleRate(format.Value().sampleRate) || format.Value().callbackFrames == 0) {
+    AudioOutputFormat negotiated = format.Value();
+    if (!IsSupportedOutputLayout(negotiated.layout) ||
+        !IsValidMixSampleRate(negotiated.sampleRate) || negotiated.callbackFrames == 0) {
         backend.Close();
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 장치 칸 수·위치(3.50.3절): 장치 기본 채널로 열었으면 위치로 레이아웃을 고른다. 칸 수가 없으면
+    // 레이아웃 칸 그대로다.
+    if (negotiated.deviceChannels == 0) {
+        negotiated.deviceChannels = ChannelCount(negotiated.layout);
+        for (uint32 index = 0; index < MaxDeviceChannels; ++index) {
+            negotiated.devicePositions[index] = ChannelAt(negotiated.layout, index);
+        }
+    } else if (request.deviceChannels) {
+        negotiated.layout = ChooseDeviceLayout(
+            negotiated.deviceChannels, Span<const AudioChannel>(negotiated.devicePositions));
+    }
+
+    uint8 deviceMap[MaxDeviceChannels] = {};
+    const uint32 mapped = negotiated.deviceChannels < MaxDeviceChannels ? negotiated.deviceChannels
+                                                                        : MaxDeviceChannels;
+    const uint32 unmatched = MapDeviceChannels(negotiated.layout, negotiated.deviceChannels,
+                                               Span<const AudioChannel>(negotiated.devicePositions),
+                                               Span<uint8>(deviceMap, mapped));
+    if (negotiated.deviceChannels > MaxDeviceChannels) {
+        Log::Info(LogAudio,
+                  "Audio output device has {Channels} channels; channels after {Limit} are silent",
+                  negotiated.deviceChannels, MaxDeviceChannels);
+    }
+
+    for (uint32 index = 0; index < ChannelCount(negotiated.layout); ++index) {
+        if ((unmatched >> index) & 1u) {
+            Log::Warning(LogAudio,
+                         "Audio output channel {Channel} has no device speaker and is not played",
+                         ChannelName(ChannelAt(negotiated.layout, index)));
+        }
     }
 
     // 장치가 rate와 layout(출력 채널 수)을 정한다(UE FMixerDevice와 같다). 믹서 설정의 나머지는
     // 그대로다.
     AudioMixerConfig config = mixerConfig;
-    config.sampleRate = format.Value().sampleRate;
-    config.layout = format.Value().layout;
+    config.sampleRate = negotiated.sampleRate;
+    config.layout = negotiated.layout;
     auto mixer = AudioMixer::TryCreate(config, allocator_);
     if (!mixer) {
         backend.Close();
@@ -150,6 +210,15 @@ Result<void> AudioOutputDevice::OpenWith(AudioOutputBackend& backend,
         mixer_ = NullOpt;
         backend.Close();
         return ring;
+    }
+
+    if (auto map =
+            ring_.SetDeviceMap(negotiated.deviceChannels, Span<const uint8>(deviceMap, mapped));
+        !map) {
+        ring_.Shutdown();
+        mixer_ = NullOpt;
+        backend.Close();
+        return map;
     }
 
     if (auto render = render_.Initialize(allocator_, *mixer_, ring_, options_.commandCapacity);
@@ -188,7 +257,7 @@ Result<void> AudioOutputDevice::OpenWith(AudioOutputBackend& backend,
 
     active_ = &backend;
     started_ = true;
-    info_.format = format.Value();
+    info_.format = negotiated;
     info_.bufferCount = bufferCount;
     info_.backendName = backend.Name();
     info_.priorityKnown = render_.AppliedPriority(info_.priority);

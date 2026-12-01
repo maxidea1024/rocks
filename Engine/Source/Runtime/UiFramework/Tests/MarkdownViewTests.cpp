@@ -1,0 +1,364 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <UiCore/LinkService.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/Markdown/MarkdownView.h>
+
+#include "RichTextTestSupport.h"
+
+// MarkdownView 시험이다(Docs/Design/UiToolkit 28.3–28.6·28.9절 UW4m2): 블록
+// 간격·들여쓰기(인용·목록), 표 열 폭(최대·최소), 코드 바탕·구분선 그리기, 목록 표지 자리,
+// MeasureForWidth·배치 폭 원하는 크기,
+// "#조각" 링크 스크롤·콜백 우선, 선택 켜도 문단이 Tab 정지가 아님, 실패 때 앞 화면 유지.
+//
+// 셰이퍼는 RichText 시험 셰이퍼다(글자 한 byte = 폭 크기/2, 줄 높이 크기 × 1.25).
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr float MarkdownTestFontSize = 10.0f;
+// 할당 실패 지점을 옮겨 보는 최대 횟수다(뷰 한 번 다시 만들기의 할당 수보다 넉넉히).
+constexpr uint64 MarkdownViewMaxFailAttempts = 4000;
+
+struct MarkdownTestBench {
+    SystemAllocator allocator;
+    // 뷰 할당은 실패를 주입할 수 있다(기본은 실패 없음).
+    test::NFailAllocator failing{allocator};
+    SharedPtr<RichTestShaper> shaper;
+    SharedPtr<MarkdownView> view;
+
+    bool Make() noexcept {
+        auto madeShaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+        if (!madeShaper) {
+            return false;
+        }
+
+        shaper = madeShaper.Value();
+        auto made = SharedPtr<MarkdownView>::TryMake(allocator, failing, shaper);
+        if (!made || !made.Value()->Initialize({.font = {.size = MarkdownTestFontSize}})) {
+            return false;
+        }
+
+        view = made.Value();
+        return true;
+    }
+
+    bool Set(StringView markdown) noexcept {
+        auto text = Text::Invariant(allocator, markdown);
+        return text && view->SetMarkdown(text.Value());
+    }
+
+    bool Layout(float width, float scale = 1) noexcept {
+        return view->Prepass(scale) &&
+               view->Arrange(Geometry::Root({width, 2000}, {scale, 0, 0, scale, 0, 0}));
+    }
+
+    usize Find(MarkdownBlockKind kind, usize nth = 0) const noexcept {
+        for (usize i = 0; i < view->BlockCount(); ++i) {
+            if (view->BlockKind(i) == kind && nth-- == 0) {
+                return i;
+            }
+        }
+
+        return MaxSize;
+    }
+
+    Box2<float> Bounds(usize index) const noexcept {
+        const Optional<Box2<float>> bounds = view->BlockBounds(index);
+        return bounds ? *bounds : Box2<float>{};
+    }
+};
+
+// 연 주소를 기록하는 링크 서비스다.
+class MarkdownTestLinks final : public LinkService {
+public:
+    explicit MarkdownTestLinks(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    Result<void> OpenLink(StringView url) noexcept override {
+        ++calls;
+        (void)last.TryAssign(url);
+        return Result<void>::Success();
+    }
+
+    String last;
+    uint32 calls = 0;
+};
+
+} // namespace
+
+// 블록은 위에서 아래로 쌓이고(블록 간격·제목 위 간격), 코드 바탕·구분선은 줄 끝까지다.
+TEST(UiFramework_MarkdownViewStacksBlocks) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("para\n\n## Head\n\n```\ncode\n```\n\n---\n"));
+    REQUIRE(bench.Layout(200));
+    const MarkdownStyle& style = DefaultMarkdownStyle();
+    const usize para = bench.Find(MarkdownBlockKind::Paragraph);
+    const usize head = bench.Find(MarkdownBlockKind::Heading);
+    const usize code = bench.Find(MarkdownBlockKind::CodeBlock);
+    const usize rule = bench.Find(MarkdownBlockKind::ThematicBreak);
+    REQUIRE(para != MaxSize && head != MaxSize && code != MaxSize && rule != MaxSize);
+    CHECK(bench.Bounds(para).min.y == 0);
+    CHECK(bench.Bounds(head).min.y == bench.Bounds(para).max.y + style.headingSpacing);
+    CHECK(bench.Bounds(code).min.y == bench.Bounds(head).max.y + style.blockSpacing);
+    CHECK(bench.Bounds(code).max.x == 200 && bench.Bounds(rule).max.x == 200);
+    CHECK(bench.Bounds(rule).max.y - bench.Bounds(rule).min.y == style.ruleThickness);
+    // 코드 글은 안쪽 여백만큼 들어간다.
+    const Vec2 codeText = bench.view->BlockElement(code)->GetGeometry().layout.Apply({});
+    CHECK(codeText.x == style.codePadding);
+    CHECK(codeText.y == bench.Bounds(code).min.y + style.codePadding);
+    // H2는 아래 선 자리만큼 높다.
+    CHECK(bench.Bounds(head).max.y - bench.Bounds(head).min.y >
+          bench.view->BlockElement(head)->GetDesiredSize().y);
+}
+
+// 인용은 들여쓰기, 목록 항목 글은 표지 열만큼 들어가고 중첩은 쌓인다. 표지는 첫 줄에 놓인다.
+TEST(UiFramework_MarkdownViewIndentsQuotesAndLists) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("> quoted\n\n- a\n  - b\n\n1. one\n- [x] task\n"));
+    REQUIRE(bench.Layout(300));
+    const MarkdownStyle& style = DefaultMarkdownStyle();
+    const usize quoted = bench.Find(MarkdownBlockKind::Paragraph);
+    CHECK(bench.Bounds(quoted).min.x == style.quoteIndent);
+    const usize a = bench.Find(MarkdownBlockKind::Paragraph, 1);
+    const usize b = bench.Find(MarkdownBlockKind::Paragraph, 2);
+    const float column = style.listMinMarkerWidth + style.listMarkerGap;
+    CHECK(bench.Bounds(a).min.x == column);
+    CHECK(bench.Bounds(b).min.x == column * 2);
+    const usize item = bench.Find(MarkdownBlockKind::ListItem);
+    const Optional<Box2<float>> bullet = bench.view->MarkerBounds(item);
+    REQUIRE(bullet);
+    CHECK(bullet->min.x == 0 && bullet->max.x - bullet->min.x == style.bulletSize);
+    CHECK(bullet->min.y >= bench.Bounds(a).min.y && bullet->max.y <= bench.Bounds(a).max.y);
+    const usize ordered = bench.Find(MarkdownBlockKind::ListItem, 2);
+    CHECK(bench.view->MarkerBounds(ordered).HasValue());
+    const usize task = bench.Find(MarkdownBlockKind::ListItem, 3);
+    const Optional<Box2<float>> box = bench.view->MarkerBounds(task);
+    REQUIRE(box);
+    CHECK(box->max.x - box->min.x == style.taskBoxSize);
+}
+
+// 표 열 폭: 넉넉하면 최대(줄바꿈 없음), 좁으면 최소(가장 긴 단어)까지 줄인다.
+TEST(UiFramework_MarkdownViewTableColumns) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("| a | long words here |\n|---|--:|\n| 1 | 2 |\n"));
+    REQUIRE(bench.Layout(400));
+    const MarkdownStyle& style = DefaultMarkdownStyle();
+    const float pad = style.cellPadding.x + style.cellPadding.z;
+    const usize first = bench.Find(MarkdownBlockKind::TableCell);
+    const usize second = bench.Find(MarkdownBlockKind::TableCell, 1);
+    CHECK(bench.Bounds(first).max.x - bench.Bounds(first).min.x == 5 + pad);
+    CHECK(bench.Bounds(second).max.x - bench.Bounds(second).min.x == 15 * 5 + pad);
+    CHECK(bench.Bounds(second).min.x == bench.Bounds(first).max.x);
+    // 최소 합과 최대 합 사이면 남는 폭을 나눠 표가 꼭 맞는다.
+    const float between = 50 + pad * 2;
+    REQUIRE(bench.Layout(between));
+    const float firstWidth = bench.Bounds(first).max.x - bench.Bounds(first).min.x;
+    CHECK(firstWidth >= 5 + pad && firstWidth <= 5 + pad + 0.01f);
+    CHECK(math::Abs(bench.Bounds(second).max.x - between) < 0.01f);
+    // 최소 합보다 좁으면 열마다 최소 폭(가장 긴 단어 — 시험 셰이퍼는 byte마다 줄바꿈 기회라 한
+    // 글자)이고 표는 넘친다.
+    REQUIRE(bench.Layout(5));
+    CHECK(bench.Bounds(second).max.x - bench.Bounds(second).min.x == 5 + pad);
+    CHECK(bench.Bounds(second).max.x > 5);
+}
+
+// 빈 셀과 이스케이프한 \|는 표 셀이 된다.
+TEST(UiFramework_MarkdownViewTableEdgeCells) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("| a | b \\| c |\n|---|---|\n| | x |\n"));
+    REQUIRE(bench.Layout(300));
+    const usize escaped = bench.Find(MarkdownBlockKind::TableCell, 1);
+    const usize empty = bench.Find(MarkdownBlockKind::TableCell, 2);
+    REQUIRE(escaped != MaxSize && empty != MaxSize);
+    CHECK(bench.view->BlockElement(escaped)->Label()->GetText() == "b | c");
+    CHECK(bench.view->BlockElement(empty)->Label()->GetText().IsEmpty());
+}
+
+// 깊이 상한을 넘은 인용은 더 들여 쓰지 않는다. 쪼갤 수 없는 긴 낱말은 폭 안에서 꺾인다.
+TEST(UiFramework_MarkdownViewDepthCapAndLongToken) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    StringBuilder<> deep(bench.allocator);
+    REQUIRE(deep.TryAppendRepeated('>', 30));
+    REQUIRE(deep.TryAppend(" x\n\nabcdefghijklmnopqrstuvwxyz\n"));
+    REQUIRE(bench.Set(deep.View()));
+    REQUIRE(bench.Layout(50));
+    const usize quoted = bench.Find(MarkdownBlockKind::Paragraph);
+    REQUIRE(quoted != MaxSize);
+    CHECK(bench.Bounds(quoted).min.x ==
+          DefaultMarkdownStyle().quoteIndent * MarkdownDocument::MaxMarkdownDepth);
+    const usize token = bench.Find(MarkdownBlockKind::Paragraph, 1);
+    REQUIRE(token != MaxSize);
+    CHECK(bench.Bounds(token).max.x <= 50);
+    CHECK(bench.view->BlockElement(token)->Label()->Layout().Lines().Size() > 1);
+}
+
+// 창 배율이 1이 아니어도 표지는 첫 줄 기준선에 놓인다(로컬 좌표 — 배율이 곱해지지 않는다).
+TEST(UiFramework_MarkdownViewMarkerIgnoresScale) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("- a\n- b\n"));
+    REQUIRE(bench.Layout(300));
+    const usize item = bench.Find(MarkdownBlockKind::ListItem, 1);
+    REQUIRE(item != MaxSize);
+    const Optional<Box2<float>> unscaled = bench.view->MarkerBounds(item);
+    REQUIRE(unscaled);
+    REQUIRE(bench.Layout(300, 2));
+    const Optional<Box2<float>> scaled = bench.view->MarkerBounds(item);
+    REQUIRE(scaled);
+    CHECK(scaled->min == unscaled->min && scaled->max == unscaled->max);
+}
+
+// 측정(MeasureForWidth·원하는 크기)은 블록 레이블을 다시 나누지 않는다 — 두 번째 배치 뒤에도 줄은
+// 그대로다.
+TEST(UiFramework_MarkdownViewMeasureKeepsLabels) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("a long paragraph that wraps when the view is narrow\n\n"
+                      "| a | long words here |\n|---|---|\n| 1 | 2 |\n"));
+    // 첫 배치가 원하는 크기를 배치 폭 기준으로 바꾸고(무효화 한 번), 두 번째부터는 같다.
+    REQUIRE(bench.Layout(60));
+    REQUIRE(bench.Layout(60));
+    const SharedPtr<RichText> para = bench.view->BlockElement(0);
+    REQUIRE(para);
+    const usize lines = para->Label()->Layout().Lines().Size();
+    REQUIRE(lines > 1);
+    const Vec2 desired = bench.view->GetDesiredSize();
+    (void)bench.view->MeasureForWidth(1000);
+    CHECK(para->Label()->Layout().Lines().Size() == lines);
+    REQUIRE(bench.Layout(60));
+    CHECK(para->Label()->Layout().Lines().Size() == lines);
+    CHECK(bench.view->GetDesiredSize() == desired);
+}
+
+// MeasureForWidth는 그 폭의 줄바꿈 높이이고, 배치한 뒤 원하는 크기는 그 배치 폭 기준이다.
+TEST(UiFramework_MarkdownViewDesiredSizeFollowsArrangedWidth) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("a long paragraph that wraps when the view is narrow"));
+    const float wide = bench.view->MeasureForWidth(1000).y;
+    const float narrow = bench.view->MeasureForWidth(60).y;
+    CHECK(narrow > wide);
+    REQUIRE(bench.Layout(60));
+    CHECK(bench.view->ComputeDesiredSize(1).y == narrow);
+}
+
+// "#조각" 링크는 조상 ScrollView를 그 제목으로 옮기고, 콜백이 처리하면 옮기지 않는다.
+TEST(UiFramework_MarkdownViewAnchorLinkScrolls) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("[jump](#far-away)\n\n"
+                      "p\n\np\n\np\n\np\n\np\n\np\n\np\n\np\n\n# Far Away\n"));
+    auto scroll = SharedPtr<ScrollView>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(scroll && scroll.Value()->TryAddChild(bench.view));
+    Application app(bench.allocator);
+    app.SetRoot(scroll.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 60}, {}), 1));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 60}, {}), 1));
+    CHECK(scroll.Value()->GetScrollOffset() == 0);
+    const SharedPtr<RichText> link = bench.view->BlockElement(0);
+    REQUIRE(link && link->LinkCount() == 1);
+    REQUIRE(link->ActivateLink(0));
+    CHECK(scroll.Value()->GetScrollOffset() > 0);
+
+    REQUIRE(scroll.Value()->SetScrollOffset(0));
+    uint32 handled = 0;
+    bench.view->SetOnLinkClicked(
+        RichText::LinkClickedHandler::CreateLambda([&](const RichTextLink&) noexcept {
+            ++handled;
+            return true;
+        }));
+    REQUIRE(link->ActivateLink(0));
+    CHECK(handled == 1 && scroll.Value()->GetScrollOffset() == 0);
+    CHECK(bench.view->ScrollToHeading("missing").Error() == ErrorCode::NotFound);
+}
+
+// percent-encoding한 "#조각"도 제목을 찾고, 다른 링크는 앱 LinkService로 간다.
+TEST(UiFramework_MarkdownViewLinksReachService) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("[go](#\xC3\xBCn\xC3\xAF) [web](https://example.com/)\n\n"
+                      "p\n\np\n\np\n\np\n\np\n\np\n\np\n\np\n\n# \xC3\x9Cn\xC3\xAF\n"));
+    auto scroll = SharedPtr<ScrollView>::TryMake(bench.allocator, bench.allocator);
+    auto links = SharedPtr<MarkdownTestLinks>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(scroll && links && scroll.Value()->TryAddChild(bench.view));
+    Application app(bench.allocator);
+    app.SetRoot(scroll.Value());
+    REQUIRE(app.SetLinkService(links.Value()));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 60}, {}), 1));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({200, 60}, {}), 1));
+    const SharedPtr<RichText> first = bench.view->BlockElement(0);
+    REQUIRE(first && first->LinkCount() == 2);
+    CHECK(first->Link(0).Href() == "#%C3%BCn%C3%AF");
+    REQUIRE(first->ActivateLink(0));
+    CHECK(scroll.Value()->GetScrollOffset() > 0 && links.Value()->calls == 0);
+    REQUIRE(first->ActivateLink(1));
+    CHECK(links.Value()->calls == 1 && links.Value()->last.View() == "https://example.com/");
+}
+
+// 선택을 켜도 문단 RichText는 Tab 정지가 아니다(누르면 초점을 얻는다). 링크 초점 자식은 Tab 정지다.
+TEST(UiFramework_MarkdownViewSelectionIsNotATabStop) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    bench.view->SetSelectable(true);
+    REQUIRE(bench.Set("one\n\ntwo [link](https://example.com/)\n"));
+    const SharedPtr<RichText> first = bench.view->BlockElement(0);
+    REQUIRE(first && first->IsSelectable() && first->SupportsKeyboardFocus());
+    CHECK(!first->IsTabStop());
+    Application app(bench.allocator);
+    app.SetRoot(bench.view);
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({300, 100}, {}), 1));
+    REQUIRE(app.MoveFocus(0, true, false, FocusCause::Navigation).Value());
+    CHECK(app.GetFocus(0) == bench.view->BlockElement(1)->LinkTarget(0));
+}
+
+// 실패하면(원문 크기 초과·할당 실패) 앞 문서·블록을 그대로 둔다. 자식을 직접 더할 수 없다.
+TEST(UiFramework_MarkdownViewKeepsPreviousOnFailure) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("# Kept\n\ntext"));
+    const usize count = bench.view->BlockCount();
+    StringBuilder<> huge(bench.allocator);
+    REQUIRE(huge.TryAppendRepeated('a', MarkdownDocument::MaxMarkdownBytes + 1));
+    auto big = Text::Invariant(bench.allocator, huge.View(),
+                               {.maxSourceBytes = MarkdownDocument::MaxMarkdownBytes * 2});
+    REQUIRE(big);
+    // Text 풀이 상한(1 MiB)이 먼저 막는다 — 오류 코드는 풀이 쪽이다.
+    CHECK(!bench.view->SetMarkdown(big.Value()));
+    CHECK(bench.view->BlockCount() == count);
+
+    // 할당이 어디서 실패해도 앞 블록이 남는다(실패 지점을 하나씩 옮긴다).
+    auto next = Text::Invariant(bench.allocator, "# New\n\n- a\n- b\n\n| x |\n|---|\n| 1 |\n");
+    REQUIRE(next);
+    bool replaced = false;
+    for (uint64 attempt = 1; attempt <= MarkdownViewMaxFailAttempts && !replaced; ++attempt) {
+        bench.failing.FailOnAttempt(attempt);
+        const auto set = bench.view->SetMarkdown(next.Value());
+        bench.failing.DisableFailure();
+        replaced = static_cast<bool>(set);
+        if (!replaced) {
+            CHECK(set.Error() == ErrorCode::OutOfMemory);
+            CHECK(bench.view->BlockCount() == count && bench.view->HeadingSlug(0) == "kept");
+        }
+    }
+
+    CHECK(replaced && bench.view->HeadingSlug(0) == "new");
+    REQUIRE(bench.Set("# Kept\n\ntext"));
+    CHECK(bench.view->BlockCount() == count);
+    CHECK(bench.view->HeadingSlug(0) == "kept");
+    CHECK(bench.view->TryAddChild(SharedPtr<Element>{}).Error() == ErrorCode::Unsupported);
+    CHECK(bench.view->DefaultAccessibleText() == "Kept\ntext");
+}
+
+} // namespace rocks::ui

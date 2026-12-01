@@ -40,7 +40,16 @@ Result<AudioOutputFormat> NullAudioOutput::Open(const AudioOutputRequest& reques
     format.callbackFrames =
         request.callbackFrames != 0 ? request.callbackFrames : DefaultMixBlockFrames;
     format.sampleFormat = AudioSampleFormat::Float32;
-    const usize samples = static_cast<usize>(format.callbackFrames) * ChannelCount(format.layout);
+    if (request.deviceChannels && deviceChannels_ != 0) {
+        format.deviceChannels = deviceChannels_;
+        for (uint32 index = 0; index < MaxDeviceChannels; ++index) {
+            format.devicePositions[index] = devicePositions_[index];
+        }
+    }
+
+    const uint32 viewChannels =
+        format.deviceChannels != 0 ? format.deviceChannels : ChannelCount(format.layout);
+    const usize samples = static_cast<usize>(format.callbackFrames) * viewChannels;
     auto memory = allocator_.Allocate(samples * sizeof(float), alignof(float));
     if (!memory) {
         return Result<AudioOutputFormat>::Failure(memory.Error());
@@ -121,13 +130,22 @@ void NullAudioOutput::Pump(uint32 frames) noexcept {
     Deliver(frames);
 }
 
+void NullAudioOutput::SetDeviceChannels(uint32 channels,
+                                        Span<const AudioChannel> positions) noexcept {
+    deviceChannels_ = channels;
+    for (uint32 index = 0; index < MaxDeviceChannels; ++index) {
+        devicePositions_[index] = index < positions.Size() ? positions[index] : AudioChannel::None;
+    }
+}
+
 void NullAudioOutput::CaptureTo(Span<float> capture) noexcept {
     capture_ = capture;
     captured_ = 0;
 }
 
 void NullAudioOutput::Deliver(uint32 frames) noexcept {
-    const uint32 channels = ChannelCount(format_.layout);
+    const uint32 channels =
+        format_.deviceChannels != 0 ? format_.deviceChannels : ChannelCount(format_.layout);
     AudioOutputView view;
     view.data = buffer_;
     view.frames = frames;

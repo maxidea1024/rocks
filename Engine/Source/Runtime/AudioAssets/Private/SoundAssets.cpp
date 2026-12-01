@@ -427,7 +427,8 @@ Result<SharedPtr<SoundPcm>> DecodeSoundClipSource(Allocator& allocator, SoundSou
                                                   uint32 channels, uint32 sampleRate, uint32 frames,
                                                   Span<const uint8> bytes) noexcept {
     using Made = Result<SharedPtr<SoundPcm>>;
-    if (channels > audio::MaxClipChannels) {
+    // clip 채널 수는 1·2·4·6·8이다(3.50.2절).
+    if (channels != 0 && !audio::IsSupportedClipChannelCount(channels)) {
         return Made::Failure(ErrorCode::Unsupported);
     }
 
@@ -470,7 +471,7 @@ Result<void> SoundClip::LoadEditorPcm(Allocator& allocator, PackageBulkSource& b
         return Result<void>::Success();
     }
 
-    if (channelCount > audio::MaxClipChannels) {
+    if (channelCount != 0 && !audio::IsSupportedClipChannelCount(channelCount)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -507,7 +508,7 @@ Result<void> SoundClip::LoadCookedPcm(Allocator& allocator, SoundBulkReader read
         return Result<void>::Success();
     }
 
-    if (channelCount > audio::MaxClipChannels) {
+    if (channelCount != 0 && !audio::IsSupportedClipChannelCount(channelCount)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -590,7 +591,9 @@ Result<void> SoundClip::LoadCookedStream(Allocator& allocator, SoundBulkReader r
         return Result<void>::Success();
     }
 
-    if (channelCount > audio::MaxClipChannels) {
+    // 스트림 링은 AU9a2까지 2채널이다(3.50.5절).
+    if (channelCount != 0 && (!audio::IsSupportedClipChannelCount(channelCount) ||
+                              channelCount > audio::MaxStreamChannels)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -673,7 +676,9 @@ bool SoundClip::UsesWholeDecode() const noexcept {
     uint32 loopBegin = 0;
     uint32 loopEnd = 0;
     EffectiveLoop(loopBegin, loopEnd);
-    return IsWholeDecodeLoop(looping, loopBegin, loopEnd, frameCount, sampleRate);
+    // 2채널 초과는 스트림 링(2채널)에 담을 수 없어 통째로 푼다(AU9a2까지 — 3.50.5절).
+    return channelCount > audio::MaxStreamChannels ||
+           IsWholeDecodeLoop(looping, loopBegin, loopEnd, frameCount, sampleRate);
 }
 
 bool SoundClip::IsWholeDecodeLoop(bool looping, uint32 loopBegin, uint32 loopEnd, uint32 frames,
@@ -719,7 +724,9 @@ Result<void> SoundClip::LoadCooked(Allocator& allocator, SoundBulkReader reader,
         return Result<void>::Success();
     }
 
-    if (channelCount > audio::MaxClipChannels) {
+    // 스트림 링은 AU9a2까지 2채널이다(3.50.5절).
+    if (channelCount != 0 && (!audio::IsSupportedClipChannelCount(channelCount) ||
+                              channelCount > audio::MaxStreamChannels)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

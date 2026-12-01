@@ -678,6 +678,69 @@ TEST(SoundClipCook_AdpcmAndOpusDecodeWithinTolerance) {
     }
 }
 
+// 다채널 임시 대체(3.50.5절 AU9a1 — AU9a2까지): 6채널 2 s PlatformDefault(Opus)는 ADPCM으로
+// 쿠킹하고 채널 수 경고를, sidecar 대상이었으므로 디코드 뒤 크기(MB) 경고를 남긴다. 런타임은 통째로
+// 디코드하고 6채널 PCM이 원본과 SNR 20 dB 이상이다. PCM16 6채널도 1 LSB 안에서 왕복한다.
+TEST(SoundClipCook_MultichannelInterim) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    constexpr uint32 Channels = 6;
+    constexpr uint32 Frames = Rate48 * 2;
+    constexpr uint32 DecodedMegabytes = 3;
+    REQUIRE(scene.Make(80, Channels, Frames, Rate48));
+    SoundClipCookProcessor processor;
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    SoundClip* cooked = scene.CookAndLoad(processor, out, loaded);
+    REQUIRE(cooked != nullptr);
+    const Array<uint8> bytes = scene.PlatformBytes(loaded);
+    auto view = audio::AudioPlatformDataView::Parse(bytes.View());
+    REQUIRE(view);
+    CHECK(view.Value().Header().codec == AudioCodecId::Adpcm);
+    CHECK(cooked->channelCount == Channels && cooked->UsesWholeDecode());
+    CHECK(cooked->streamedPayload.IsEmpty());
+    bool codecWarned = false;
+    bool sizeWarned = false;
+    for (const CookDiagnostic& warning : out.warnings) {
+        if (warning.code == AssetDiagnosticCode::UnsupportedSetting) {
+            codecWarned = codecWarned || warning.setting == Channels;
+            sizeWarned = sizeWarned || warning.setting == DecodedMegabytes;
+        }
+    }
+
+    CHECK(codecWarned && sizeWarned);
+    const SharedPtr<SoundPcm> source = scene.SourcePcm(Channels, Frames, Rate48);
+    REQUIRE(source && cooked->Pcm());
+    REQUIRE(cooked->Pcm()->ChannelCount() == Channels);
+    for (uint32 channel = 0; channel < Channels; ++channel) {
+        CHECK(SignalToNoise(source->Channel(channel).Data(), cooked->Pcm()->Channel(channel).Data(),
+                            Frames) >= MinimumSignalToNoise);
+    }
+
+    constexpr uint32 PcmFrames = 3000;
+    REQUIRE(scene.Make(81, Channels, PcmFrames, Rate48));
+    REQUIRE(scene.Edit([](SoundClip& clip) noexcept {
+        clip.compression = SoundCompression::Pcm;
+        return true;
+    }));
+    CookOut pcmOut(scene.allocator);
+    Loaded pcmLoaded;
+    SoundClip* pcm = scene.CookAndLoad(processor, pcmOut, pcmLoaded);
+    REQUIRE(pcm != nullptr && pcm->Pcm());
+    const SharedPtr<SoundPcm> pcmSource = scene.SourcePcm(Channels, PcmFrames, Rate48);
+    REQUIRE(pcmSource);
+    float worst = 0.0f;
+    for (uint32 channel = 0; channel < Channels; ++channel) {
+        const Span<const float> expected = pcmSource->Channel(channel);
+        const Span<const float> actual = pcm->Pcm()->Channel(channel);
+        for (uint32 frame = 0; frame < PcmFrames; ++frame) {
+            worst = math::Max(worst, math::Abs(expected[frame] - actual[frame]));
+        }
+    }
+
+    CHECK(worst <= Pcm16Lsb);
+}
+
 // 44.1 kHz Opus(3.37.3절 4·7번): 쿠킹 필드는 48 kHz 위치(파일 loop·override·cue)이고 머리 loop는
 // 재생 loop 환산과 같다. 디코드 결과는 같은 쿠킹 리샘플러로 바꾼 원본과 SNR 20 dB 이상이다. 같은
 // 입력의 두 번 쿠킹은 같은 패키지 byte다. 에디터 객체(44.1 kHz 위치·cue 이름)는 그대로다.

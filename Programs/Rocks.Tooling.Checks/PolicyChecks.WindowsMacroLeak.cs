@@ -65,7 +65,10 @@ public static partial class PolicyChecks
         "Engine/Source/ThirdParty/LibTiff/tiff-4.7.2/libtiff/tiffio.h",
         // MINIAUDIO_IMPLEMENTATION일 때만 <windows.h>를 연다(구현 구간). 그 매크로는 Miniaudio 모듈의 MiniaudioGlue.c만 정의하고
         // 소비자(AudioMiniaudio)는 선언 구간만 본다(Docs/Design/AudioSystem 3.34.1절).
-        "Engine/Source/ThirdParty/Miniaudio/miniaudio-0.11.26/miniaudio.h"
+        "Engine/Source/ThirdParty/Miniaudio/miniaudio-0.11.26/miniaudio.h",
+        // MD4C_USE_UTF16일 때만 <windows.h>를 연다. Md4c 모듈과 소비자(UiFramework)는 UTF-8(MD4C_USE_UTF8)이다
+        // (Docs/Design/UiToolkit 28.1절).
+        "Engine/Source/ThirdParty/Md4c/md4c-release-0.5.2/md4c.h"
     };
 
     // 이 접두로 시작하는 이름도 같은 계열이다(Direct3D·DXGI·Direct2D·DirectWrite·WRL).

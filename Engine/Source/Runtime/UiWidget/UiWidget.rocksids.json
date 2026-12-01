@@ -771,6 +771,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::MarkdownWidget::fontSize_",
+      "id": "515e8932f508400785384e8650107379",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::MarkdownWidget::selectable_",
+      "id": "4529bd264a1d4c628537b761e7b54097",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::MarkdownWidget::text_",
+      "id": "f64a2f18303e4598a4b95428c1491c6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::MenuAnchorWidget::fitInWindow_",
       "id": "a058101523f947ffbc29a3db4499d036",
       "aliases": [],
@@ -3070,6 +3091,13 @@
       "kind": "type",
       "name": "rocks::ui::ListViewWidget",
       "id": "c6db6809870841b5b3763d967f901dea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::MarkdownWidget",
+      "id": "19ca39e60ba944778eb4af1ff3880e77",
       "aliases": [],
       "retired": false
     },
