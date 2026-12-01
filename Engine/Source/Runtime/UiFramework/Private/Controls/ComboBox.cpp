@@ -452,4 +452,14 @@ KeyReply ComboBox::OnKeyEvent(const KeyEvent& key) noexcept {
     return MenuAnchor::OnKeyEvent(key);
 }
 
+AccessibleRole ComboBox::GetAccessibleRole() const noexcept {
+    return AccessibleRole::ComboBox;
+}
+
+AccessibleState ComboBox::GetAccessibleState() const noexcept {
+    AccessibleState state;
+    state.expanded = IsOpen();
+    return state;
+}
+
 } // namespace rocks::ui

@@ -88,3 +88,4 @@
 
 - 순서: UW4c0 기반 → c1 → c2 → c3 → c4 → c5 → c6(갤러리 행·self-test·16장 표 갱신). 단계마다 빌드·시험, 리뷰어 한 명은 UW4c 끝에.
 - 사람 확인(끝에 모아서): 링크 밑줄 모양·Hand 커서, 펼침 애니메이션 느낌, 세그먼트 모양, 제안 팝업 위치·키 느낌, 새 아이콘 모양.
+- 진행(2026-12-02): UW4c0(이 커밋 — `AccessibleRole` Link·RadioButton·RadioGroup·ComboBox·TreeItem, `AccessibleState`(펼침·체크)와 `Element::GetAccessibleState`·`AccessibleNode::state`, CheckBox·ComboBox 상태, easing은 Core `EaseInAlpha`·`EaseOutAlpha`(지수 3)를 쓴다, `RolloutBox`·`RolloutEasing`(타이머는 배치 때 진행 — 시험은 프레임마다 배치), CoreIcons `Warning`·`Error`·`Info`·`Icon12`·`Icon24`(아이콘 SVG는 이미 있어 키만 — 색은 tint), `SimpleLabelButtonStyle`·`PrimaryIconButtonStyle`·`ButtonTextStyle`·`PrimaryButtonTextStyle`, `EditableText::SetOnKeyPreview`(IME 조합 밖에서만), `ErrorReporter`·`EditableTextBox::SetErrorReporter`, UiDemo self-test 종료 코드 255 자르기 + "Self-test failed with code" 로그(번호 이름은 로그에 없다), 시험 `EditorBasicsTests.cpp` 3개·`EditableTextTests` 2개). 다음 UW4c1.
