@@ -13,6 +13,7 @@
 #include <Physics/PhysicsSettings.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
+#include <World/Physics/ConvexHullPoints.h>
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyWeldDesc.h>
 #include <World/Physics/QueryFilter.h>
@@ -686,6 +687,57 @@ TEST(Physics_WeldPartSimulationPair) {
     // 자식이 바닥에 막혔다면 루트 중심은 ChildOffset + ChildHalf 위에 멈춘다.
     CHECK(z < ChildOffset);
     CHECK(z > 0.0);
+}
+
+// 바닥이 공유 hull(안쪽 형상에 표지가 없다 — 7.1.30절)이어도 부분 응답 쌍이 지켜진다: 단독 hull
+// 바닥(감싸기 대 compound)과 여러 원소 바닥(compound 대 compound) 둘 다 자식은 지나고 루트가
+// 놓인다.
+TEST(Physics_WeldPartSimulationPairHullFloor) {
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        return;
+    }
+
+    const bool floors[] = {false, true};
+    for (const bool compoundFloor : floors) {
+        WeldScene scene;
+        REQUIRE(scene.scene);
+        auto points = SharedPtr<ConvexHullPoints>::TryMake(scene.allocator, scene.allocator);
+        REQUIRE(points);
+        for (int corner = 0; corner < 8; ++corner) {
+            const Vec3d point((corner & 1) != 0 ? FloorHalf : -FloorHalf,
+                              (corner & 2) != 0 ? FloorHalf : -FloorHalf,
+                              (corner & 4) != 0 ? FloorHalfThickness : -FloorHalfThickness);
+            REQUIRE(points.Value()->points.TryPushBack(point));
+        }
+
+        BodyShapeElement aside = BodyShapeElement::Sphere(RootRadius);
+        aside.center = Vec3d(0.0, 0.0, -FloorHalf);
+        const BodyShapeElement floor[] = {BodyShapeElement::Convex(points.Value()), aside};
+        BodyCreateDesc desc;
+        desc.component = Handle(OtherComponentSlot);
+        desc.actor = Handle(OtherActorSlot);
+        desc.geometry = Span<const BodyShapeElement>(floor, compoundFloor ? 2 : 1);
+        desc.worldTransform.translation = Vec3d(0.0, 0.0, -FloorHalfThickness);
+        desc.motion = BodyMotion::Static;
+        desc.collision.collisionEnabled = CollisionEnabled::QueryAndPhysics;
+        desc.settings = &scene.settings;
+        REQUIRE(scene.scene->CreateBody(desc));
+
+        Transform high;
+        high.translation = Vec3d(0.0, 0.0, DropHeight);
+        const PhysicsBodyHandle root =
+            scene.Add(BodyShapeElement::Sphere(RootRadius), Handle(RootComponentSlot),
+                      Handle(RootActorSlot), high, BodyMotion::Dynamic, true);
+        REQUIRE(scene.WeldChildWith(root, Vec3d(0.0, 0.0, -ChildOffset), ChildComponentSlot,
+                                    nullptr, [](BodyWeldDesc& weld) noexcept {
+                                        (void)weld.responses.Set(CollisionChannel::WorldStatic,
+                                                                 CollisionResponse::Ignore);
+                                    }));
+        scene.Steps(FallSteps);
+        const double z = scene.Read(root).location.z;
+        CHECK(z < ChildOffset);
+        CHECK(z > 0.0);
+    }
 }
 
 // 접촉 hit는 받는 쪽 부분의 알림 표지를 본다: 루트만 알리면 자식 원소 접촉은 hit가 없다.

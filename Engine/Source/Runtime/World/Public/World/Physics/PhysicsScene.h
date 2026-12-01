@@ -33,6 +33,9 @@ struct PhysicsSceneStats {
     // 쓰는 충돌 응답 묶음 수다(같은 응답의 body가 공유 — 늘 있는 모두 Block 묶음 포함,
     // PhysicsModule 7.1.6절).
     uint32 responseSets = 0;
+    // 장면이 나누는 hull·삼각형 메시 안쪽 형상 수다(쓰는 body가 있는 항목 — PhysicsModule
+    // 7.1.30절).
+    uint32 sharedShapes = 0;
 };
 
 // World가 부르는 물리 장면 접점이다(Docs/Design/PhysicsModule 2.2절 — UE UWorld::GetPhysicsScene이
