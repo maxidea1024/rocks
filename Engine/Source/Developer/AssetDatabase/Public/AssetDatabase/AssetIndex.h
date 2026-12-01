@@ -497,7 +497,8 @@ private:
 // 진단 한 줄 `<진단 코드>: Content/<파일>: <설명>\n`을 line에 붙인다(13절 명령 출력 —
 // asset-index-verify, 영어). 코드 None(파일 IO 실패)은 코드 자리에 원본 오류 이름(ErrorCodeName)을
 // 쓴다. 설명: InvalidPath는 LogicalPathError 이름, 같은 id·경로는 상대 파일, 의존 진단은 대상
-// AssetId, 패키지 판정은 칸·위치·원본 오류다. 이름은 진단의 표시 이름 그대로 쓴다. 오류: line의
+// AssetId, 패키지 판정은 칸·위치·원본 오류다(헤더 id가 있으면 끝에 ` asset <AssetId>` — 옛 판
+// 파일도, 7.1절 22 A2g). 이름은 진단의 표시 이름 그대로 쓴다. 오류: line의
 // 할당 실패(그때 line에 붙인 일부가 남을 수 있다).
 //   StringBuilder<512> line(allocator);
 //   if (auto appended = AppendAssetIndexDiagnosticLine(line, diagnostic); !appended) { ... }

@@ -4,6 +4,8 @@
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetCommandlets/AssetEditCommandlet.h>
+#include <AssetCommandlets/AssetIndexCommandlet.h>
+#include <AssetRuntime/PackageFormat.h>
 #include <Core/Commandlet/Commandlet.h>
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
@@ -52,9 +54,66 @@ struct Run {
         return ran ? ran.Value() : -1;
     }
 
+    int32 Verify(Span<const StringView> args) noexcept {
+        CommandletOutput output = captured.Output();
+        // asset-index-verify의 문맥은 Allocator다(색인 명령).
+        auto ran = RunAssetIndexVerifyCommand(context.allocator, args, output);
+        return ran ? ran.Value() : -1;
+    }
+
     AssetCommandContext context;
     Captured captured;
 };
+
+// 결과 줄 `<prefix><AssetId>`의 id 글자다(없으면 빈 값).
+StringView IdAfter(StringView text, StringView prefix) noexcept {
+    for (usize at = 0; at + prefix.ByteCount() <= text.ByteCount(); ++at) {
+        if (text.SliceBytes(at, prefix.ByteCount()) != prefix) {
+            continue;
+        }
+
+        const usize start = at + prefix.ByteCount();
+        usize end = start;
+        while (end < text.ByteCount() && text.Data()[end] != '\n' && text.Data()[end] != ' ') {
+            ++end;
+        }
+
+        return text.SliceBytes(start, end - start);
+    }
+
+    return {};
+}
+
+// 디스크 패키지를 한 판 낮춘 옛 판 파일로 바꾼다(헤더 판·CRC — 7.1절 22 A2g 시험).
+bool MakeOldVersion(Allocator& allocator, CommandScene& scene, StringView relative) noexcept {
+    char path[1024] = {};
+    FixedStringBuilder builder{Span<char>(path)};
+    if (!builder.TryAppendFormat("{}/{}", scene.root.Root(), relative)) {
+        return false;
+    }
+
+    Array<uint8> bytes(allocator);
+    {
+        platform::File file;
+        uint64 size = 0;
+        if (!file.Open(platform::PhysicalFileSystem(), builder.View().Data(),
+                       builder.View().ByteCount(), platform::FileOpenMode::ReadExisting) ||
+            !file.Size(size) || size < PackageHeaderBytes ||
+            !bytes.TryResize(static_cast<usize>(size)) ||
+            !file.ReadExact(bytes.Data(), bytes.Size()).status) {
+            return false;
+        }
+    }
+
+    StoreLittleEndian<uint16>(bytes.Data() + 4, static_cast<uint16>(PackageFormatVersion - 1));
+    FixHeaderCrc(bytes);
+    platform::File file;
+    return static_cast<bool>(file.Open(platform::PhysicalFileSystem(), builder.View().Data(),
+                                       builder.View().ByteCount(),
+                                       platform::FileOpenMode::CreateAlways)) &&
+           static_cast<bool>(file.WriteAll(bytes.Data(), bytes.Size()).status) &&
+           static_cast<bool>(file.Close());
+}
 
 } // namespace
 
@@ -578,6 +637,129 @@ TEST(AssetInfoImportCommand_Reports) {
         Run run(env.allocator, &state);
         CHECK(run.Info(args) == 2);
         CHECK(run.captured.error.View().StartsWith("usage: asset-info"));
+    }
+}
+
+// id 지정(7.1절 22 A2g): `--asset-id`·`--output-asset-id.<key>`로 만든 결과 줄의 id, 이름은
+// 대소문자 무시. 사용법 오류(2): 재임포트에 줌, 0 id·형식 오류·같은 인자 둘·빈 키·`=` 없음·같은 키
+// 둘(대소문자 무시)·키 없는 `--output-asset-id=`. 점유는 실행 실패(1). CH-B5 흐름: 옛 판 파일 →
+// asset-index-verify 진단 줄의 id → 파일 지움 → 같은 id로 임포트.
+TEST(AssetImportCommand_FixedId) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene("import-command-fixed-id");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.WriteFile("Rock.trock", "value=2\noutputs=extra") &&
+            scene.WriteFile("Old.trock", "value=1"));
+    ImporterState state;
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    char source[512] = {};
+    FixedStringBuilder sourcePath{Span<char>(source)};
+    REQUIRE(sourcePath.TryAppendFormat("{}/Rock.trock", scene.root.Root()));
+    constexpr StringView MainId = "0a2b0000-0000-4000-8000-0000000000a1";
+    constexpr StringView ExtraId = "0a2b0000-0000-4000-8000-0000000000a2";
+    {
+        Run run(env.allocator, &state);
+        const StringView args[] = {
+            "/Game/Rock", sourcePath.View(), "--asset-id=0a2b0000-0000-4000-8000-0000000000a1",
+            "--output-asset-id.extra=0a2b0000-0000-4000-8000-0000000000a2", projectOption.View()};
+        CHECK(run.Call(args) == 0);
+        const StringView out = run.captured.out.View();
+        CHECK(IdAfter(out, "asset-import: /Game/Rock ") == MainId &&
+              IdAfter(out, "asset-import: output extra /Game/Rock_extra ") == ExtraId);
+    }
+
+    // 이름은 대소문자 무시.
+    {
+        Run run(env.allocator, &state);
+        const StringView args[] = {"/Game/Upper", sourcePath.View(),
+                                   "--ASSET-ID=0a2b0000-0000-4000-8000-0000000000b1",
+                                   projectOption.View()};
+        CHECK(run.Call(args) == 0);
+        CHECK(IdAfter(run.captured.out.View(), "asset-import: /Game/Upper ") ==
+              "0a2b0000-0000-4000-8000-0000000000b1");
+    }
+
+    // 점유는 실행 실패다.
+    {
+        Run run(env.allocator, &state);
+        const StringView args[] = {"/Game/Other", sourcePath.View(),
+                                   "--asset-id=0a2b0000-0000-4000-8000-0000000000a1",
+                                   projectOption.View()};
+        CHECK(run.Call(args) == 1);
+        CHECK(StringView(run.captured.error.View()).Contains("asset-import: DuplicateAssetId"));
+    }
+
+    const StringView id = "--asset-id=0a2b0000-0000-4000-8000-0000000000c1";
+    const StringView nullId[] = {"/Game/A", "a.trock",
+                                 "--asset-id=00000000-0000-0000-0000-000000000000"};
+    const StringView badId[] = {"/Game/A", "a.trock", "--asset-id=nope"};
+    const StringView idTwice[] = {"/Game/A", "a.trock", id, id};
+    const StringView emptyKey[] = {"/Game/A", "a.trock",
+                                   "--output-asset-id.=0a2b0000-0000-4000-8000-0000000000c2"};
+    const StringView noEquals[] = {"/Game/A", "a.trock", "--output-asset-id.extra"};
+    const StringView keyTwice[] = {"/Game/A", "a.trock",
+                                   "--output-asset-id.extra=0a2b0000-0000-4000-8000-0000000000c2",
+                                   "--output-asset-id.EXTRA=0a2b0000-0000-4000-8000-0000000000c3"};
+    const StringView noKey[] = {"/Game/A", "a.trock",
+                                "--output-asset-id=0a2b0000-0000-4000-8000-0000000000c2"};
+    const Span<const StringView> usage[] = {nullId,   badId,    idTwice, emptyKey,
+                                            noEquals, keyTwice, noKey};
+    for (Span<const StringView> args : usage) {
+        Run run(env.allocator, &state);
+        CHECK(run.Call(args) == 2);
+        CHECK(run.captured.error.View().StartsWith("usage: asset-import"));
+    }
+
+    const StringView reimportId[] = {"/Game/Rock", id};
+    const StringView reimportOutput[] = {
+        "/Game/Rock", "--output-asset-id.extra=0a2b0000-0000-4000-8000-0000000000c2"};
+    const Span<const StringView> reimportCases[] = {reimportId, reimportOutput};
+    for (Span<const StringView> args : reimportCases) {
+        Run run(env.allocator, &state);
+        CHECK(run.Reimport(args) == 2);
+        CHECK(run.captured.error.View().StartsWith("usage: asset-reimport"));
+    }
+
+    // CH-B5 흐름: 옛 판 파일의 id를 verify 진단 줄에서 얻고, 지운 뒤 같은 id로 다시 만든다.
+    char oldSource[512] = {};
+    FixedStringBuilder oldPath{Span<char>(oldSource)};
+    REQUIRE(oldPath.TryAppendFormat("{}/Old.trock", scene.root.Root()));
+    String oldId(env.allocator);
+    {
+        Run run(env.allocator, &state);
+        const StringView args[] = {"/Game/Old", oldPath.View(), projectOption.View()};
+        REQUIRE(run.Call(args) == 0);
+        REQUIRE(oldId.TryAppend(IdAfter(run.captured.out.View(), "asset-import: /Game/Old ")));
+        REQUIRE(!oldId.IsEmpty());
+    }
+
+    REQUIRE(MakeOldVersion(env.allocator, scene, "Content/Old.rasset"));
+    String reported(env.allocator);
+    {
+        Run run(env.allocator, &state);
+        const StringView args[] = {projectOption.View()};
+        CHECK(run.Verify(args) == 1);
+        String all(env.allocator);
+        REQUIRE(all.TryAppend(run.captured.out.View()) && all.TryAppend(run.captured.error.View()));
+        CHECK(StringView(all.View())
+                  .Contains("UnsupportedVersion: Content/Old.rasset: package "
+                            "check failed"));
+        REQUIRE(reported.TryAppend(IdAfter(all.View(), ") asset ")));
+        CHECK(reported.View() == oldId.View());
+    }
+
+    REQUIRE(scene.RemoveFile("Content/Old.rasset"));
+    {
+        String option(env.allocator);
+        REQUIRE(option.TryAppend("--asset-id=") && option.TryAppend(reported.View()));
+        Run run(env.allocator, &state);
+        const StringView args[] = {"/Game/Old", oldPath.View(), option.View(),
+                                   projectOption.View()};
+        CHECK(run.Call(args) == 0);
+        CHECK(IdAfter(run.captured.out.View(), "asset-import: /Game/Old ") == oldId.View());
     }
 }
 
