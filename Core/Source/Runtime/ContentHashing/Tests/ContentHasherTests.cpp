@@ -5,7 +5,7 @@
 #include <TestSupport/Test.h>
 
 // 엔진 콘텐츠 해시 계산기 시험이다(Docs/Design/ContentHash.ko.md CH1·CH2):
-// - ContentHasher는 BLAKE3-256(Blake3Hasher)과 byte가 같다(CH1).
+// - ContentHasher는 BLAKE3-256(Blake3Hasher)과 byte가 같고, 공식 값(빈 입력·"abc")과 같다(CH1).
 // - 조각 입력·Finish 뒤 재시작·Reset.
 // - HashFileContent: 여러 조각 + 끝 조각·읽던 위치부터·빈 파일은 한 번에 구한 값·크기와 같고, 빈
 //   buffer는 InvalidArgument다.
@@ -22,6 +22,17 @@ void FillInput(uint8 (&bytes)[InputBytes]) noexcept {
     for (usize index = 0; index < InputBytes; ++index) {
         bytes[index] = static_cast<uint8>(index * 13 + 5);
     }
+}
+
+// BLAKE3 공식 구현(b3sum)의 빈 입력과 "abc" 값이다.
+constexpr StringView EmptyBlake3 =
+    "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+constexpr StringView AbcBlake3 = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+
+bool HexIs(const ContentHash& hash, StringView expected) noexcept {
+    char hex[ContentHash::HexBytes + 1];
+    hash.ToHex(hex);
+    return StringView(hex, ContentHash::HexBytes) == expected;
 }
 
 bool SameAsBlake3(const ContentHash& hash, Span<const uint8> data) noexcept {
@@ -69,6 +80,9 @@ TEST(ContentHashing_ContentHasherIsBlake3) {
     const ContentHash whole = ContentHasher::Hash(data);
     CHECK(SameAsBlake3(whole, data));
     CHECK(SameAsBlake3(ContentHasher::Hash(Span<const uint8>()), Span<const uint8>()));
+    const uint8 abc[] = {'a', 'b', 'c'};
+    CHECK(HexIs(ContentHasher::Hash(Span<const uint8>()), EmptyBlake3));
+    CHECK(HexIs(ContentHasher::Hash(Span<const uint8>(abc)), AbcBlake3));
 
     ContentHasher hasher;
     for (usize offset = 0; offset < InputBytes; offset += ChunkBytes) {
