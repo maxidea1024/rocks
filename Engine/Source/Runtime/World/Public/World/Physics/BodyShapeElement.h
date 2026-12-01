@@ -3,6 +3,10 @@
 #include <Collision/CollisionTypes.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
+#include <World/Physics/ConvexHullPoints.h>
+#include <World/Physics/TriangleMeshData.h>
 #include <World/Physics/BodyGeometryKind.h>
 
 namespace rocks {
@@ -18,6 +22,14 @@ inline constexpr usize BodyGeometryMaxElements = 65535;
 //   Radius), 축은 원소 +Z.
 // - TaperedCapsule: radius(+Z 끝 — UE Radius0), radius1(−Z 끝 — UE Radius1), halfHeight((Length +
 //   Radius0 + Radius1)/2 — 반구 포함), 축은 원소 +Z.
+// - Convex: convex(원소 공간 점 — 7.1.27절). center·rotation은 점에 먼저 적용한다(메시 경로는
+//   0·단위 — 점이 이미 메시 공간이다).
+// - TriangleMesh: triangles(원소 공간 정점·삼각형 — 7.1.29절). center·rotation은 점에 먼저
+//   적용한다.
+//
+// 질의 역할(simpleQuery·complexQuery — 7.1.29절, UE 형상 SimpleCollision·ComplexCollision 표지):
+// 단순 질의(traceComplex 거짓)는 simpleQuery, complex 질의는 complexQuery인 원소만 맞는다. 기본은
+// 둘 다 참이다(UE Shape 컴포넌트의 SimpleAsComplex). 메시 컴포넌트가 complexity로 정한다.
 //
 // 사용 예:
 //   BodyShapeElement box = BodyShapeElement::Box(Vec3d(50.0, 50.0, 10.0));
@@ -35,6 +47,13 @@ struct BodyShapeElement {
     CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
     // 질량에 넣을지다(UE FKShapeElem::bContributeToMass).
     bool contributeToMass = true;
+    // Convex의 점이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
+    SharedPtr<ConvexHullPoints> convex;
+    // TriangleMesh의 정점·삼각형이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
+    SharedPtr<TriangleMeshData> triangles;
+    // 질의 역할이다(위 설명).
+    bool simpleQuery = true;
+    bool complexQuery = true;
 
     static BodyShapeElement Box(const Vec3d& halfExtent) noexcept {
         BodyShapeElement element;
@@ -65,6 +84,20 @@ struct BodyShapeElement {
         element.radius = radius0;
         element.radius1 = radius1;
         element.halfHeight = halfHeight;
+        return element;
+    }
+
+    static BodyShapeElement Convex(SharedPtr<ConvexHullPoints> points) noexcept {
+        BodyShapeElement element;
+        element.kind = BodyGeometryKind::Convex;
+        element.convex = Move(points);
+        return element;
+    }
+
+    static BodyShapeElement TriangleMesh(SharedPtr<TriangleMeshData> mesh) noexcept {
+        BodyShapeElement element;
+        element.kind = BodyGeometryKind::TriangleMesh;
+        element.triangles = Move(mesh);
         return element;
     }
 };

@@ -526,6 +526,12 @@ bool D3D11Device::PrepareDraw(bool indexed) noexcept {
         return false;
     }
 
+    // dispatch가 OM attachment를 풀었으면 다시 묶는다(clear 없이 — 내용은 그대로다).
+    if (targetsUnbound_) {
+        deferred_->OMSetRenderTargets(target_.colorCount, target_.rtvs, target_.dsv);
+        targetsUnbound_ = false;
+    }
+
     // dispatch가 같은 버퍼를 UAV로 묶었다면 런타임이 입력 binding을 풀었으므로 다시 묶는다.
     if (inputsDirty_) {
         for (uint32 stream = 0; stream < MaxVertexStreams; ++stream) {
@@ -589,6 +595,14 @@ bool D3D11Device::PrepareDispatch() noexcept {
     deferred_->VSSetShaderResources(0, MaxBoundShaderResources, none);
     deferred_->PSSetShaderResources(0, MaxBoundShaderResources, none);
     inputsDirty_ = true;
+    // 같은 기록의 OM attachment(앞 raster pass의 깊이·색)를 compute가 SRV·UAV로 읽으면 런타임이 그
+    // view를 null로 바꾼다(RenderBase 8절 개정 73 — 렌더 그래프는 compute pass를 열린 기록에 이어
+    // 쓴다). OM을 풀고 다음 그리기가 다시 묶는다(targetsUnbound_).
+    if (target_.colorCount != 0 || !target_.depth.IsNull()) {
+        deferred_->OMSetRenderTargets(0, nullptr, nullptr);
+        targetsUnbound_ = true;
+    }
+
     return ApplySlots(*pipeline);
 }
 

@@ -59,7 +59,7 @@ struct RendererDesc {
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
-        : visibleRows(allocator), batches(allocator) {
+        : visibleRows(allocator), batches(allocator), velocityBatches(allocator) {
     }
 
     RenderView view;
@@ -70,6 +70,8 @@ struct RenderViewResult {
     Array<uint32> visibleRows;
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
     Array<InstanceBatch> batches;
+    // velocity 묶음(움직인 행만 — historyReset view는 비었다, 22.9절)이다.
+    Array<InstanceBatch> velocityBatches;
 };
 
 class ROCKS_RENDERER_API Renderer {

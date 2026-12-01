@@ -1,6 +1,7 @@
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 
 #include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -45,6 +46,16 @@ constexpr double FrameSeconds = 1.0 / 60.0;
 constexpr uint64 MeshA = 21;
 constexpr uint64 MeshB = 22;
 constexpr uint64 MeshC = 23;
+// convex 정육면체 하나와 옆의 테이퍼드 캡슐을 가진 메시다(PhysicsModule 7.1.27절 — 원소
+// transform이 convex를 위로 올린다).
+constexpr uint64 MeshD = 24;
+// convex bulk 참조(점·index)를 바꿔 넣은 손상 메시다(로드 실패).
+constexpr uint64 MeshE = 25;
+// 메시 기본 충돌 값 메시다(7.1.28절 — 시험 World 표는 비어 있다): F는 "Custom"·QueryOnly·
+// WorldDynamic, G는 표에 없는 이름, H는 "Custom"·Pawn. 모두 ±HalfF 상자 충돌이다.
+constexpr uint64 MeshF = 26;
+constexpr uint64 MeshG = 27;
+constexpr uint64 MeshH = 28;
 // 매니페스트에 없는 id다.
 constexpr uint64 MissingMesh = 99;
 // 메시마다 다른 슬롯 수·반 크기로 어느 사본인지 가린다.
@@ -54,6 +65,19 @@ constexpr usize SlotsC = 1;
 constexpr double HalfA = 10.0;
 constexpr double HalfB = 20.0;
 constexpr double HalfC = 30.0;
+constexpr usize SlotsD = 1;
+constexpr double HalfD = 15.0;
+// MeshD convex 원소 transform의 위 이동(cm)이다. 굽힌 점의 윗면은 HalfD + ConvexLiftD다.
+constexpr double ConvexLiftD = 5.0;
+// MeshD 테이퍼드 캡슐 중심 x(원점 trace에 닿지 않는 옆)와 크기다.
+constexpr double TaperedSideX = 200.0;
+constexpr float TaperedRadiusD = 5.0f;
+constexpr float TaperedLengthD = 10.0f;
+constexpr usize SlotsE = 1;
+constexpr usize SlotsF = 1;
+constexpr double HalfF = 10.0;
+// MeshG 기본 충돌 profile 이름이다(시험 World 표에 없다).
+constexpr const char* MeshGProfile = "MeshProfile";
 // 충돌 시험의 line trace 끝점 높이(메시보다 높고 낮게)와 hit 위치 허용치(Jolt float)다.
 constexpr double TraceHeight = 100.0;
 constexpr double HitTolerance = 1.0e-3;
@@ -68,6 +92,8 @@ bool Near(const Quatd& value, const Quatd& expected) noexcept {
            fabs(value.z - expected.z) <= QuatTolerance &&
            fabs(value.w - expected.w) <= QuatTolerance;
 }
+// 정육면체 꼭짓점 수다.
+constexpr uint32 CubeCorners = 8;
 // 재진입 시험이 통지 안에서 더 요청하는 slot 수다(표 rehash를 일으킬 만큼).
 constexpr uint32 ReentrantSlots = 16;
 
@@ -101,7 +127,7 @@ public:
     uint32 renderCreates = 0;
 
     // 물리가 받을 형상 원소 수다(BuildBodyGeometry 그대로). 원소가 있으면 첫 원소를 first에 쓴다.
-    usize GeometryElements(BodyShapeElement& first) const noexcept {
+    usize GeometryElements(BodyShapeElement& first, BodyShapeElement* last) const noexcept {
         SystemAllocator allocator;
         BodyGeometry geometry(allocator);
         if (!BuildBodyGeometry(geometry)) {
@@ -110,6 +136,9 @@ public:
 
         if (!geometry.IsEmpty()) {
             first = geometry.View()[0];
+            if (last != nullptr) {
+                *last = geometry.View()[geometry.Size() - 1];
+            }
         }
 
         return geometry.Size();
@@ -281,6 +310,7 @@ struct LoadRig {
     // slots개). id 오름차순으로 부른다.
     bool AddMesh(uint64 id, usize slots, double half) noexcept {
         ObjectRegistry& registry = *source;
+        MemoryBulkSource bulk(allocator);
         auto package =
             NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
         if (!package) {
@@ -294,7 +324,21 @@ struct LoadRig {
                 value.renderData.box.min = Vec3d(-half, -half, -half);
                 value.renderData.box.max = Vec3d(half, half, half);
                 value.renderData.sphereRadius = half;
-                if (!AddCollision(id, half, value.simpleCollision)) {
+                if (id == MeshF || id == MeshG || id == MeshH) {
+                    BodyCollisionDefaults& defaults = value.defaultCollision;
+                    const StringView name =
+                        id == MeshG ? StringView(MeshGProfile) : CustomCollisionProfileName;
+                    if (!defaults.profileName.TryAssign(name)) {
+                        return false;
+                    }
+
+                    defaults.collisionEnabled = id == MeshF ? CollisionEnabled::QueryOnly
+                                                            : CollisionEnabled::QueryAndPhysics;
+                    defaults.objectType =
+                        id == MeshH ? CollisionChannel::Pawn : CollisionChannel::WorldDynamic;
+                }
+
+                if (!AddCollision(id, half, value.simpleCollision, bulk)) {
                     return false;
                 }
 
@@ -310,7 +354,9 @@ struct LoadRig {
             return false;
         }
 
-        Array<uint8> file = Write(allocator, registry, package.Value().Handle(), CookedOptions());
+        PackageWriteOptions options = CookedOptions();
+        options.bulkSource = &bulk;
+        Array<uint8> file = Write(allocator, registry, package.Value().Handle(), options);
         if (file.IsEmpty()) {
             return false;
         }
@@ -327,10 +373,47 @@ struct LoadRig {
                files.TryPushBack(Move(file)).IsOk();
     }
 
-    // 메시 단순 충돌이다(PhysicsModule 7.1.26절 시험): A는 ±half 상자, B는 반경 half 구, C는
-    // 실린더 하나(아직 원소로 만들지 않는다 — body 없음·Warning).
-    static bool AddCollision(uint64 id, double half, SimpleCollision& collision) noexcept {
-        if (id == MeshA) {
+    // 메시 단순 충돌이다(PhysicsModule 7.1.26·7.1.27절 시험): A는 ±half 상자, B는 반경 half 구, C는
+    // 실린더 하나(아직 원소로 만들지 않는다 — body 없음·Warning), D는 ±half 정육면체 convex(bulk —
+    // 원소 transform이 ConvexLiftD 올린다).
+    bool AddCollision(uint64 id, double half, SimpleCollision& collision,
+                      MemoryBulkSource& bulk) noexcept {
+        if (id == MeshD || id == MeshE) {
+            ConvexGeometry cube(allocator);
+            for (uint32 corner = 0; corner < CubeCorners; ++corner) {
+                const Vec3d point((corner & 1) != 0 ? half : -half,
+                                  (corner & 2) != 0 ? half : -half,
+                                  (corner & 4) != 0 ? half : -half);
+                if (!cube.vertices.TryPushBack(point)) {
+                    return false;
+                }
+            }
+
+            CollisionConvex convex;
+            convex.transform =
+                Transform(Quatd::Identity(), Vec3d(0.0, 0.0, ConvexLiftD), Vec3d(1.0, 1.0, 1.0));
+            if (!StoreConvexGeometry(cube, bulk, convex)) {
+                return false;
+            }
+
+            if (id == MeshE) {
+                // 점 참조와 index 참조를 바꿔 bulk 배치·검증이 실패하게 한다.
+                const BulkDataRef vertices = convex.vertices;
+                convex.vertices = convex.indices;
+                convex.indices = vertices;
+                return collision.convexes.TryPushBack(convex).IsOk();
+            }
+
+            CollisionTaperedCapsule tapered;
+            tapered.center = Vec3d(TaperedSideX, 0.0, 0.0);
+            tapered.radius0 = TaperedRadiusD;
+            tapered.radius1 = TaperedRadiusD;
+            tapered.length = TaperedLengthD;
+            return collision.convexes.TryPushBack(convex).IsOk() &&
+                   collision.taperedCapsules.TryPushBack(tapered).IsOk();
+        }
+
+        if (id == MeshA || id == MeshF || id == MeshG || id == MeshH) {
             CollisionBox box;
             box.size = Vec3d(half, half, half) * 2.0;
             return collision.boxes.TryPushBack(box).IsOk();
@@ -348,7 +431,9 @@ struct LoadRig {
     // 세 메시를 쓰고 AssetManager를 시작한다.
     bool StartAssets() noexcept {
         if (!ready || !AddMesh(MeshA, SlotsA, HalfA) || !AddMesh(MeshB, SlotsB, HalfB) ||
-            !AddMesh(MeshC, SlotsC, HalfC)) {
+            !AddMesh(MeshC, SlotsC, HalfC) || !AddMesh(MeshD, SlotsD, HalfD) ||
+            !AddMesh(MeshE, SlotsE, HalfD) || !AddMesh(MeshF, SlotsF, HalfF) ||
+            !AddMesh(MeshG, SlotsF, HalfF) || !AddMesh(MeshH, SlotsF, HalfF)) {
             return false;
         }
 
@@ -502,10 +587,11 @@ struct LoadRig {
     }
 
     // 컴포넌트가 물리에 줄 형상 원소 수다(RenderProbeMesh만 — 첫 원소를 first에).
-    usize Elements(ObjectHandle component, BodyShapeElement& first) noexcept {
+    usize Elements(ObjectHandle component, BodyShapeElement& first,
+                   BodyShapeElement* last = nullptr) noexcept {
         auto counted =
             world->With<RenderProbeMesh>(component, [&](RenderProbeMesh& target) noexcept {
-                return target.GeometryElements(first);
+                return target.GeometryElements(first, last);
             });
         return counted ? counted.Value() : 0;
     }
@@ -876,7 +962,7 @@ TEST(MeshCollision_ReadConvertsSimpleShapes) {
     REQUIRE(mesh.simpleCollision.cylinders.TryPushBack(CollisionCylinder{}));
 
     StaticMeshLoadInfo info(allocator);
-    REQUIRE(ReadStaticMeshLoadInfo(mesh, info));
+    REQUIRE(ReadStaticMeshLoadInfo(mesh, nullptr, info));
     REQUIRE(info.collisionElements.Size() == 4);
     const BodyShapeElement& first = info.collisionElements[0];
     CHECK(first.kind == BodyGeometryKind::Sphere && first.radius == 5.0 &&
@@ -901,8 +987,18 @@ TEST(MeshCollision_ReadConvertsSimpleShapes) {
     CHECK(info.deferredConvexes == 0 && info.deferredCylinders == 1);
     CHECK(info.complexity == CollisionComplexity::SimpleAsComplex);
 
+    // convex가 있는데 package가 없으면 거부한다(Release는 convex를 읽지 않아 미룬 형상이다).
+    StaticMesh convexMesh(allocator);
+    REQUIRE(convexMesh.simpleCollision.convexes.TryPushBack(CollisionConvex{}));
+    auto withoutPackage = ReadStaticMeshLoadInfo(convexMesh, nullptr, info);
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        CHECK(withoutPackage && info.deferredConvexes == 1);
+    } else {
+        CHECK(!withoutPackage && withoutPackage.Error() == ErrorCode::InvalidArgument);
+    }
+
     StaticMesh empty(allocator);
-    REQUIRE(ReadStaticMeshLoadInfo(empty, info));
+    REQUIRE(ReadStaticMeshLoadInfo(empty, nullptr, info));
     CHECK(info.collisionElements.IsEmpty() && info.deferredCylinders == 0);
     CHECK(info.complexity == CollisionComplexity::Default);
 }
@@ -949,6 +1045,148 @@ TEST(MeshCollision_LoadCreatesAndReplacesBody) {
     REQUIRE(rig.HasBody(mesh));
     REQUIRE(rig.SetMesh(mesh, 0));
     CHECK(rig.Elements(mesh, first) == 0 && !rig.HasBody(mesh) && !rig.TraceDown(hit));
+}
+
+// PhysicsModule 7.1.27절: convex 메시는 패키지 bulk에서 점을 읽어 원소 transform을 구운 hull
+// body가 된다(윗면 = HalfD + ConvexLiftD). convex는 테이퍼드 캡슐 뒤 원소다(UE CreateGeometry
+// 순서). Release 구성은 실행 중 hull을 만들지 않아 테이퍼드 캡슐만 남고 미룬 형상 Warning이다.
+TEST(MeshCollision_ConvexFromPackageBulk) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshD, actor, mesh));
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.View(mesh).loaded);
+    HitResult hit;
+    BodyShapeElement first;
+    BodyShapeElement last;
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        CHECK(rig.Elements(mesh, first) == 1 && first.kind == BodyGeometryKind::TaperedCapsule);
+        CHECK(logs.Warnings() == before + 1);
+        return;
+    }
+
+    REQUIRE(rig.Elements(mesh, first, &last) == 2);
+    CHECK(first.kind == BodyGeometryKind::TaperedCapsule);
+    REQUIRE(last.kind == BodyGeometryKind::Convex && last.convex);
+    CHECK(last.convex->points.Size() == CubeCorners);
+    CHECK(last.convex->points[CubeCorners - 1] == Vec3d(HalfD, HalfD, HalfD + ConvexLiftD));
+    CHECK(rig.HasBody(mesh) && logs.Warnings() == before);
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(fabs(hit.location.z - (HalfD + ConvexLiftD)) <= HitTolerance);
+}
+
+// PhysicsModule 7.1.27절: convex bulk가 손상된 메시는 로드 실패다(원소·body 없음). 손상 원인
+// Warning과 로드 실패 Warning이 하나씩이다. Release 구성은 convex를 읽지 않아 미룬 형상 Warning
+// 하나다.
+TEST(MeshCollision_ConvexCorruptBulkFails) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshE, actor, mesh));
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    BodyShapeElement first;
+    CHECK(rig.Elements(mesh, first) == 0 && !rig.HasBody(mesh));
+    constexpr uint32 ExpectedWarnings = ROCKS_BUILD_RELEASE != 0 ? 1 : 2;
+    CHECK(logs.Warnings() == before + ExpectedWarnings);
+}
+
+// PhysicsModule 7.1.28절(UE UpdateCollisionFromStaticMesh): useDefaultCollision 컴포넌트는 사본이
+// 들어오면 메시 기본 충돌 값을 자기 값으로 들인다(body object type이 바뀌어 질의 필터가 가른다).
+// 끈 컴포넌트는 자기 값이다. 들인 값은 자기 값이라 사용자 지정 setter가 그 값에서 출발한다(표지는
+// 그대로). 표에 없는 메시 이름은 그 이름과 자기 값이다. 로드 뒤 켠 표지는 다음 사본
+// 때 적용한다. profile 이름 setter는 표지를 끈다.
+TEST(MeshCollision_UseDefaultCollisionCopiesMeshValues) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[3];
+    ObjectHandle meshes[3];
+    for (uint32 index = 0; index < 3; ++index) {
+        REQUIRE(rig.Spawn<RenderProbeMesh>(MeshF, actors[index], meshes[index]));
+        const bool use = index != 1;
+        REQUIRE(rig.world->With<StaticMeshComponent>(
+            meshes[index],
+            [&](StaticMeshComponent& target) noexcept { target.SetUseDefaultCollision(use); }));
+    }
+
+    REQUIRE(rig.Settle());
+    const auto resolve = [&](ObjectHandle component, ResolvedCollision& out,
+                             String& name) noexcept {
+        auto done = rig.world->With<StaticMeshComponent>(
+            component, [&](StaticMeshComponent& target) noexcept {
+                auto resolved = target.TryResolveCollision();
+                if (!resolved || !name.TryAssign(target.CollisionProfileName())) {
+                    return false;
+                }
+
+                out = resolved.Value();
+                return true;
+            });
+        return done && done.Value();
+    };
+    const auto traceOnly = [&](CollisionChannel channel, HitResult& hit) noexcept {
+        return LineTraceFirst(*rig.world, Vec3d(0.0, 0.0, TraceHeight),
+                              Vec3d(0.0, 0.0, -TraceHeight),
+                              QueryFilter::ByObjectTypes(CollisionObjectTypeBit(channel)), {}, hit);
+    };
+
+    ResolvedCollision resolved;
+    String name(rig.allocator);
+    REQUIRE(resolve(meshes[0], resolved, name));
+    CHECK(name.View() == StringView(CustomCollisionProfileName));
+    CHECK(resolved.objectType == CollisionChannel::WorldDynamic);
+    CHECK(resolved.collisionEnabled == CollisionEnabled::QueryOnly);
+    REQUIRE(resolve(meshes[1], resolved, name));
+    CHECK(resolved.objectType == CollisionChannel::WorldStatic);
+    CHECK(resolved.collisionEnabled == CollisionEnabled::QueryAndPhysics);
+    HitResult hit;
+    REQUIRE(traceOnly(CollisionChannel::WorldDynamic, hit));
+    CHECK(hit.component == meshes[0] || hit.component == meshes[2]);
+    REQUIRE(traceOnly(CollisionChannel::WorldStatic, hit));
+    CHECK(hit.component == meshes[1]);
+
+    // 들인 값에서 출발하는 사용자 지정 setter(UE: 인스턴스 값을 바꾼다).
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(meshes[0], [](StaticMeshComponent& target) noexcept {
+            return target.SetCollisionObjectType(CollisionChannel::PhysicsBody).IsOk() &&
+                   target.UsesDefaultCollision();
+        }));
+    REQUIRE(resolve(meshes[0], resolved, name));
+    CHECK(resolved.objectType == CollisionChannel::PhysicsBody);
+    CHECK(resolved.collisionEnabled == CollisionEnabled::QueryOnly);
+
+    // 표에 없는 메시 이름: 그 이름, 자기 값(PhysicsBody·QueryOnly) 그대로.
+    REQUIRE(rig.SetMesh(meshes[0], MeshG) && rig.Settle());
+    REQUIRE(resolve(meshes[0], resolved, name));
+    CHECK(name.View() == StringView(MeshGProfile));
+    CHECK(resolved.objectType == CollisionChannel::PhysicsBody);
+    CHECK(resolved.collisionEnabled == CollisionEnabled::QueryOnly);
+
+    // 로드 뒤 켠 표지는 다음 사본 때 적용한다.
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(meshes[1], [](StaticMeshComponent& target) noexcept {
+            target.SetUseDefaultCollision(true);
+        }));
+    REQUIRE(resolve(meshes[1], resolved, name));
+    CHECK(resolved.objectType == CollisionChannel::WorldStatic);
+    REQUIRE(rig.SetMesh(meshes[1], MeshH) && rig.Settle());
+    REQUIRE(resolve(meshes[1], resolved, name));
+    CHECK(resolved.objectType == CollisionChannel::Pawn);
+
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(meshes[2], [](StaticMeshComponent& target) noexcept {
+            return target.SetCollisionProfileName("Pawn").IsOk() && !target.UsesDefaultCollision();
+        }));
+    REQUIRE(resolve(meshes[2], resolved, name));
+    CHECK(name.View() == StringView("Pawn"));
 }
 
 } // namespace static_mesh_load_tests_file

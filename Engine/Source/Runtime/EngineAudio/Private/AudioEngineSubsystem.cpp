@@ -6,6 +6,7 @@
 #include "ValueRange.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Object/ObjectAccessContext.h>
 #include <AssetRuntime/Package.h>
 #include <AudioAssets/AudioObjectKey.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
@@ -47,6 +48,8 @@ constexpr usize DeliveringCapacity = 3 * MaxPlaybacks;
 constexpr uint64 ShutdownDrainTimeoutMs = 500;
 constexpr uint32 ShutdownDrainPollMs = 1;
 constexpr uint64 NanosecondsPerMillisecond = 1000 * 1000;
+// 로딩 동작(Retain·Prime)이 다루는 청크다(3.46.5절 — 청크 0 다음, UE 청크 1).
+constexpr uint32 LoadingBehaviorChunk = 1;
 
 // 믹서 블록 크기 허용값이다(3.22.2절).
 constexpr uint32 AllowedBlockFrames[] = {64, 128, 256, 512, 1024};
@@ -82,7 +85,8 @@ struct AudioEngineSubsystem::Control {
 AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), playbacks_(allocator), freeSlots_(allocator), ignored_(allocator),
       delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator),
-      busModifiers_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
+      readyTickets_(allocator), freeReadyTickets_(allocator), busModifiers_(allocator),
+      deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
       pendingSceneRemovals_(allocator), freeBatches_(allocator) {
 }
 
@@ -116,7 +120,9 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
         !deferredOcclusionAnswers_.TryReserve(OcclusionRequestsPerBatch * ControlBatchCount) ||
         !sceneEpochs_.TryResize(MaxAudioScenes) || !emitters_.TryResize(MaxAudioEmitters) ||
         !freeEmitters_.TryReserve(MaxAudioEmitters) ||
-        !pendingSceneRemovals_.TryReserve(MaxAudioScenes)) {
+        !pendingSceneRemovals_.TryReserve(MaxAudioScenes) ||
+        !readyTickets_.TryResize(MaxReadyTickets) ||
+        !freeReadyTickets_.TryReserve(MaxReadyTickets)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -134,6 +140,10 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
     // 낮은 슬롯부터 쓴다(시험 재현성).
     for (uint32 slot = MaxPlaybacks; slot > 0; --slot) {
         (void)freeSlots_.TryPushBack(slot - 1);
+    }
+
+    for (uint32 slot = MaxReadyTickets; slot > 0; --slot) {
+        (void)freeReadyTickets_.TryPushBack(slot - 1);
     }
 
     drained_ = false;
@@ -392,6 +402,9 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
 }
 
 void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
+    // 준비 티켓을 갱신한다(읽기 실패 pin 놓기·기한 판정 — 3.46.11절).
+    RefreshReadyTickets();
+
     if (control_ == nullptr || drained_) {
         return;
     }
@@ -546,6 +559,8 @@ void AudioEngineSubsystem::UnregisterScene(AudioSceneId scene) noexcept {
         return;
     }
 
+    // 그 scene의 준비 티켓을 해제한다(Query는 Cancelled — 3.46.11절).
+    ReleaseReadyTickets(&scene);
     scenes_[scene.index] = GameScene{};
     // 콜백을 이 자리에서 끊는다. 슬롯은 제어 쪽 Ended(또는 Ignored 끝)가 온 뒤 놓는다.
     for (GamePlayback& playback : playbacks_) {
@@ -1353,6 +1368,12 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
         return Accepted::Failure(valid.Error());
     }
 
+    if (options.notReady == PlayNotReadyPolicy::FailIfNotReady) {
+        if (auto ready = CheckStartReady(sound, options.startFrame); !ready) {
+            return Accepted::Failure(ready.Error());
+        }
+    }
+
     if (freeSlots_.IsEmpty()) {
         return Accepted::Failure(ErrorCode::CapacityExceeded);
     }
@@ -1404,6 +1425,7 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
         command.priority =
             options.priority.HasValue() ? options.priority.Value() : sound.Get()->priority;
         command.remainActiveIfDropped = options.remainActiveIfDropped;
+        command.startNow = options.notReady == PlayNotReadyPolicy::SkipToNow;
         command.owner = options.owner;
         const SoundPlayable& playable = *sound.Get();
         const SoundConcurrencyEntry* entries =
@@ -1553,6 +1575,11 @@ void AudioEngineSubsystem::ProcessBatch(ControlBatch* batch) noexcept {
     }
 
     context_->Process(*batch);
+    // 주인 없는 청크 캐시 항목을 지운다(3.46.10절 — clip·재생이 모두 놓은 sidecar를 닫는다).
+    if (chunkCache_ != nullptr) {
+        chunkCache_->Trim();
+    }
+
     const bool pushed = returned_.TryPush(batch);
     ROCKS_ASSERT(pushed);
     (void)pushed;
@@ -1629,8 +1656,9 @@ void AudioEngineSubsystem::Drain() noexcept {
         context_->Abandon();
     }
 
-    // 5단계(3.46.6절): 청크 캐시 — 진행 읽기를 취소·회수하고 버퍼와 sidecar 참조를 놓는다. 이 뒤로
-    // 오디오가 쥔 StreamedBulk가 없다.
+    // 5단계(3.46.6절): 준비 티켓을 해제하고(3.46.11절) 청크 캐시 — 진행 읽기를 취소·회수하고 버퍼와
+    // sidecar 참조를 놓는다. 이 뒤로 오디오가 쥔 StreamedBulk가 없다.
+    ReleaseReadyTickets(nullptr);
     if (chunkCache_ != nullptr) {
         chunkCache_->Shutdown();
     }
@@ -1653,15 +1681,13 @@ Result<void> AudioEngineSubsystem::CreateChunkCache(Engine& engine, uint32 maxSt
     }
 
     // 재생마다 현재 + 다음 청크를 둘 수 있어야 한다(3.46.4절 Boot 검사).
-    uint64 limitBytes = static_cast<uint64>(limitSetting) * BytesPerKilobyte;
-    const uint64 minimumBytes =
-        static_cast<uint64>(maxStreams) * ChunksPerStream * audio::AudioTargetChunkBytes;
-    if (limitBytes < minimumBytes) {
+    bool raised = false;
+    const uint64 limitBytes = ChunkCacheLimitBytes(limitSetting, maxStreams, raised);
+    if (raised) {
         Log::Warning(LogEngineAudio,
                      "audio.stream.cachekb {Requested} KB cannot hold two chunks for {Streams} "
                      "streams; using {Used} KB",
-                     limitSetting, maxStreams, minimumBytes / BytesPerKilobyte);
-        limitBytes = minimumBytes;
+                     limitSetting, maxStreams, limitBytes / BytesPerKilobyte);
     }
 
     auto cache = AudioChunkCache::TryCreate(allocator_, limitBytes, &streams_->WakeSignal());
@@ -1689,12 +1715,63 @@ SoundCookedLoadOptions AudioEngineSubsystem::CookedLoadOptions() const noexcept 
     return options;
 }
 
+namespace {
+
+// 로딩 동작 후크가 할 일이 있는지다(캐시·sidecar 형태·청크 둘 이상·토큰 없음 — 3.46.10절).
+bool NeedsStreamLoadingHook(const AudioChunkCache* cache, const SoundClip& clip) noexcept {
+    const SharedPtr<const SoundStreamData>& data = clip.Stream();
+    return cache != nullptr && data && data->Streamed() &&
+           data->View().Header().chunkCount > LoadingBehaviorChunk && !clip.HasStreamRetention();
+}
+
+} // namespace
+
 Result<void> AudioEngineSubsystem::LoadCookedClip(SoundClip& clip, const Package& package,
                                                   AssetManager& assets,
                                                   const AssetLease& lease) noexcept {
-    if (clip.HasCookedData()) {
+    if (!clip.HasCookedData()) {
+        if (auto loaded = LoadCookedData(clip, package, assets, lease); !loaded) {
+            return loaded;
+        }
+    }
+
+    // 같은 쿠킹 데이터라 올리기를 건너뛰어도 후크는 다시 본다(앞 후크가 실패했으면 다시 건다).
+    if (!NeedsStreamLoadingHook(chunkCache_.Get(), clip)) {
         return Result<void>::Success();
     }
+
+    // 분류 사슬의 로딩 동작(3.12.1절 clip → 분류 → CVar)을 lease의 접근 범위 안에서 구한다.
+    SoundLoadingBehavior category = SoundLoadingBehavior::Inherited;
+    Result<void> resolved = Result<void>::Success();
+    auto opened = assets.With(lease, [&](ObjectHandle) noexcept {
+        auto access = ObjectAccessScope::Current();
+        if (!access) {
+            resolved = Result<void>::Failure(access.Error());
+            return;
+        }
+
+        auto value = clip.CategoryLoadingBehavior(assets.Registry(), access.Value());
+        if (!value) {
+            resolved = Result<void>::Failure(value.Error());
+            return;
+        }
+
+        category = value.Value();
+    });
+    if (!opened) {
+        return opened;
+    }
+
+    if (!resolved) {
+        return resolved;
+    }
+
+    return ApplyStreamLoadingBehavior(clip, category);
+}
+
+Result<void> AudioEngineSubsystem::LoadCookedData(SoundClip& clip, const Package& package,
+                                                  AssetManager& assets,
+                                                  const AssetLease& lease) noexcept {
 
     SharedPtr<SoundStreamedPayload> streamed;
     if (!clip.streamedPayload.IsEmpty()) {
@@ -1721,6 +1798,41 @@ Result<void> AudioEngineSubsystem::LoadCookedClip(SoundClip& clip, const Package
     };
     return clip.LoadCooked(allocator_, readBulk, const_cast<Package*>(&package), decoders_,
                            CookedLoadOptions(), Move(streamed));
+}
+
+Result<void>
+AudioEngineSubsystem::ApplyStreamLoadingBehavior(SoundClip& clip,
+                                                 SoundLoadingBehavior categoryLoading) noexcept {
+    if (!NeedsStreamLoadingHook(chunkCache_.Get(), clip)) {
+        return Result<void>::Success();
+    }
+
+    const SharedPtr<const SoundStreamData>& data = clip.Stream();
+    SoundCookedLoadOptions options = CookedLoadOptions();
+    options.categoryLoading = categoryLoading;
+    switch (clip.EffectiveLoadingBehavior(options)) {
+    case SoundLoadingBehavior::RetainOnLoad: {
+        auto token = chunkCache_->Retain(data, LoadingBehaviorChunk);
+        if (!token) {
+            Log::Warning(LogEngineAudio,
+                         "Sound clip RetainOnLoad could not retain its first streamed chunk "
+                         "({Error})",
+                         ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        clip.SetStreamRetention(Move(token.Value()));
+        break;
+    }
+    case SoundLoadingBehavior::PrimeOnLoad:
+        // 고정 없이 캐시에 청한다(상한이면 거부 — LRU를 따르는 설계, denials로 센다).
+        (void)chunkCache_->Prefetch(data, LoadingBehaviorChunk, false);
+        break;
+    default:
+        break;
+    }
+
+    return Result<void>::Success();
 }
 
 bool IsOutputTailPlayed(const audio::AudioOutputRingCounters& counters,

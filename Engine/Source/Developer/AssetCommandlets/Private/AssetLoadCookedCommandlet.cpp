@@ -16,16 +16,18 @@
 
 // asset-load-cooked 명령이다(Docs/Design/AssetSystem 13.1절 A6): 쿠킹 루트의 매니페스트로 에셋
 // 하나를 단발 로드해 확인한다. 로더 구성은 EngineAssets(11.8절 4)와 같고, 잠금·서명 봉투는 보지
-// 않는다. `--verify-sidecars`는 매니페스트의 모든 sidecar를 전체 대조한다(20.5 7).
+// 않는다. `--verify-sidecars`는 매니페스트의 모든 sidecar를 전체 대조한다(20.5 7). `--engine`은
+// 엔진 쿠킹 루트(`<Engine>/Saved/Cooked/<프로필>` — 10.4절, 엔진 필수 에셋의 고정 id 확인)를 본다.
 namespace rocks::commandlet_host {
 
 namespace {
 
 constexpr StringView LoadCookedName = "asset-load-cooked";
 constexpr StringView LoadCookedUsage =
-    "usage: asset-load-cooked --profile=<id> [<AssetId|path hint>] [--project=<dir>] "
+    "usage: asset-load-cooked --profile=<id> [<AssetId|path hint>] [--project=<dir> | --engine] "
     "[--verify-sidecars]\n"
-    "  the target is required unless --verify-sidecars is given\n";
+    "  the target is required unless --verify-sidecars is given; --engine reads the engine cook\n"
+    "  root (<engine>/Saved/Cooked/<id>)\n";
 // sidecar 검증의 읽기 조각 크기다(sidecar 블록 해시 단위와 같다).
 constexpr usize VerifySidecarScratchBytes = SidecarHashBlockBytes;
 // 도구라 로더 worker·IO worker 수를 고정한다.
@@ -41,6 +43,8 @@ struct LoadCookedArgs {
     StringView profile;
     StringView target;
     bool verifySidecars = false;
+    // 엔진 쿠킹 루트를 본다(--project와 함께 쓰지 않는다).
+    bool engine = false;
     bool help = false;
 };
 
@@ -70,12 +74,13 @@ bool ParseLoadCooked(Span<const StringView> args, LoadCookedArgs& out) noexcept 
     }
 
     for (StringView argument : args) {
-        if (argument == "--verify-sidecars") {
-            if (out.verifySidecars) {
+        if (argument == "--verify-sidecars" || argument == "--engine") {
+            bool& flag = argument == "--engine" ? out.engine : out.verifySidecars;
+            if (flag) {
                 return false;
             }
 
-            out.verifySidecars = true;
+            flag = true;
             continue;
         }
 
@@ -111,7 +116,8 @@ bool ParseLoadCooked(Span<const StringView> args, LoadCookedArgs& out) noexcept 
 
     // 경로 힌트가 아니면 36자 소문자 AssetId여야 한다(다른 명령과 같은 AssetId::TryParse — 문법
     // 위반은 사용법 오류).
-    if (!IsProfileIdText(out.profile) || (out.target.IsEmpty() && !out.verifySidecars)) {
+    if (!IsProfileIdText(out.profile) || (out.target.IsEmpty() && !out.verifySidecars) ||
+        (out.engine && !out.project.IsEmpty())) {
         return false;
     }
 
@@ -373,7 +379,8 @@ Result<int32> RunAssetLoadCookedCommand(void* context, Span<const StringView> ar
     ProjectLayout layout(allocator);
     Result<int32> failure = Result<int32>::Success(1);
     if (!OpenProject(output, allocator, LoadCookedName, parsed.project, command.engineDirectory,
-                     layout, failure)) {
+                     layout, failure,
+                     parsed.engine ? AssetSessionScope::EngineOnly : AssetSessionScope::Project)) {
         return failure;
     }
 

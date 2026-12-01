@@ -230,6 +230,37 @@ TEST(DeterministicMath_AcosSpecialValuesAndDigest) {
     CHECK(hash == AcosDigestValue);
 }
 
+// Sin(12.18 TP6): 특수값·홀함수·큰 |x|(SinPi 경로)·sin² + cos² = 1·알려진 값(2 ulp).
+TEST(DeterministicMath_Sin) {
+    const double payload = BitCast<double>(uint64{0xFFF8000000000ABC});
+    const double infinity = 1e300 * 1e300;
+    CHECK(Bits(Sin(0.0)) == Bits(0.0) && Bits(Sin(-0.0)) == (Bits(0.0) | SignBit));
+    CHECK(Bits(Sin(payload)) == CanonicalNaN && Bits(Sin(infinity)) == CanonicalNaN &&
+          Bits(Sin(-infinity)) == CanonicalNaN);
+    const double samples[] = {1e-300,   0.002,
+                              0.1,      0.5235987755982988,
+                              1.0,      1.5707963267948966,
+                              2.5,      3.141592653589793,
+                              4.0,      100.0,
+                              12345.678};
+    for (double x : samples) {
+        CHECK(Bits(Sin(-x)) == (Bits(Sin(x)) ^ SignBit));
+        const double sine = Sin(x);
+        const double cosine = Cos(x);
+        const double unit = sine * sine + cosine * cosine;
+        CHECK(unit > 1.0 - 4e-16 && unit < 1.0 + 4e-16);
+    }
+
+    // sin(π/6) = 0.5(π/6의 double 오차만큼 — 2 ulp 안), sin(1e-300) = 1e-300.
+    const double half = Sin(0.5235987755982988);
+    CHECK(half > 0.5 - 2.3e-16 && half < 0.5 + 2.3e-16);
+    CHECK(Bits(Sin(1e-300)) == Bits(1e-300));
+    const double bigs[] = {1647101.0, 1e7, 1e300};
+    for (double big : bigs) {
+        CHECK(Bits(Sin(big)) == Bits(SinPi(big / 3.141592653589793)));
+    }
+}
+
 // Cos·Atan의 특수값·대칭·단조성과 결과 비트 고정(Docs/Design/CoreDataFoundations.ko.md 2.2절 —
 // 커브 쿠킹 평가, CurveData D22). 기존 digest와 따로 고정한다(기존 함수의 비트는 그대로다).
 TEST(DeterministicMath_CosAtanSpecialValuesAndDigest) {

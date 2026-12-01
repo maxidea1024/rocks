@@ -81,7 +81,8 @@ internal static class MetadataActions
     /// <list type="bullet">
     /// <item>툴체인 소유 파일은 뺀다.</item>
     /// <item>이번 stage의 다른 모듈 출력은 게시 경로로 적고 해시는 stage 파일로 잰다.</item>
-    /// <item>규칙으로 설명되지 않는 경로(다른 stage, 검증 임시 디렉터리, 시스템 임시 디렉터리)가 있으면 Problem이다.</item>
+    /// <item>규칙으로 설명되지 않는 경로(다른 stage, 검증 임시 디렉터리, 시스템 임시 디렉터리 — 작업 사본과 설치 SDK 아래는 뺀다)가 있으면
+    /// Problem이다.</item>
     /// <item>열거·존재 확인은 MetaCompiler가 본 결과와 입력 메모의 값이 같아야 한다(다르면 실행 중 바뀐 것 — Problem).</item>
     /// </list>
     /// </summary>
@@ -129,7 +130,9 @@ internal static class MetadataActions
                 return "another metadata stage";
             }
 
-            if (DirectoryPath.IsAtOrUnder(path, temporary) && !DirectoryPath.IsAtOrUnder(path, session.Root))
+            // 작업 사본·설치 SDK가 임시 디렉터리 아래에 있을 수 있다(통합 시험 fixture) — 그 아래는 정당한 입력이다.
+            if (DirectoryPath.IsAtOrUnder(path, temporary) && !DirectoryPath.IsAtOrUnder(path, session.Root)
+                && (session.SdkRoot is null || !DirectoryPath.IsAtOrUnder(path, session.SdkRoot)))
             {
                 return "temporary directory";
             }

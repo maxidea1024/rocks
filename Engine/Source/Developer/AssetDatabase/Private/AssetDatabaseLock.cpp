@@ -11,6 +11,8 @@ namespace {
 
 // 잠금 파일 경로의 인라인 byte 수다(넘으면 allocator로 자란다).
 constexpr usize LockPathBytes = 512;
+// 엔진 디렉터리 아래 Intermediate 이름이다(ProjectLayout의 Intermediate와 같은 이름).
+constexpr StringView EngineIntermediateName = "Intermediate";
 
 Sha256Digest RootDigest(StringView root) noexcept {
     return Sha256::Hash(
@@ -21,16 +23,36 @@ Sha256Digest RootDigest(StringView root) noexcept {
 
 Result<void> AssetDatabaseLock::Acquire(const ProjectLayout& layout,
                                         uint32 waitMilliseconds) noexcept {
+    return AcquireIn(layout, layout.Root(), layout.IntermediateDirectory(), waitMilliseconds);
+}
+
+Result<void> AssetDatabaseLock::AcquireEngine(const ProjectLayout& layout,
+                                              uint32 waitMilliseconds) noexcept {
+    const StringView engine = layout.EngineDirectory();
+    if (engine.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    StringBuilder<LockPathBytes> directory(layout.GetAllocator());
+    const StringView pieces[] = {engine, "/", EngineIntermediateName};
+    if (auto appended = asset_database_detail::AppendAll(directory, pieces); !appended) {
+        return appended;
+    }
+
+    return AcquireIn(layout, engine, directory.View(), waitMilliseconds);
+}
+
+Result<void> AssetDatabaseLock::AcquireIn(const ProjectLayout& layout, StringView root,
+                                          StringView directory, uint32 waitMilliseconds) noexcept {
     if (lock_.IsHeld()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
     // Initialize 전 배치는 파일 시스템 루트 아래 경로를 만들 수 있으므로 거부한다.
-    if (layout.Root().IsEmpty()) {
+    if (root.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const StringView directory = layout.IntermediateDirectory();
     if (directory.ByteCount() + 1 + AssetDatabaseLockFileName.ByteCount() > MaxNativePathBytes()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -53,12 +75,17 @@ Result<void> AssetDatabaseLock::Acquire(const ProjectLayout& layout,
         return Result<void>::Failure(FileErrorCode(acquired));
     }
 
-    root_ = RootDigest(layout.Root());
+    root_ = RootDigest(root);
     return Result<void>::Success();
 }
 
 bool AssetDatabaseLock::IsHeldFor(const ProjectLayout& layout) const noexcept {
     return lock_.IsHeld() && !layout.Root().IsEmpty() && root_ == RootDigest(layout.Root());
+}
+
+bool AssetDatabaseLock::IsHeldForEngine(const ProjectLayout& layout) const noexcept {
+    return lock_.IsHeld() && !layout.EngineDirectory().IsEmpty() &&
+           root_ == RootDigest(layout.EngineDirectory());
 }
 
 } // namespace rocks

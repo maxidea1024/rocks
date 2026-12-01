@@ -822,6 +822,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundClip::starvationPolicy",
+      "id": "04c6641086b64f1c9f70aaec1a007663",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundClip::streamedPayload",
       "id": "71bb558ade8f44c38680632eceb3743b",
       "aliases": [],
@@ -1300,6 +1307,13 @@
       "kind": "type",
       "name": "rocks::SoundSourceStorage",
       "id": "dd302658307b44c19c998c5a33ae19b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundStarvationPolicy",
+      "id": "13cdf0cda1b6493b8d301d8e9a20eeee",
       "aliases": [],
       "retired": false
     },

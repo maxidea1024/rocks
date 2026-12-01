@@ -106,6 +106,17 @@ struct PlayBusSend {
     float level = 1.0f;
 };
 
+// 스트림 재생의 시작 청크가 아직 없을 때의 정책이다(3.12.4·3.46.11절).
+enum class PlayNotReadyPolicy : uint8 {
+    // 시작 수위를 채울 때까지 기다렸다가 시작한다(기본 — 기다린 frame은 streamStartDelayFrames).
+    StartWhenReady,
+    // 수락 때 시작 청크가 캐시에 없으면 Play가 NotReady 오류다(handle·결과 이벤트 없음).
+    FailIfNotReady,
+    // 기다리지 않고 바로 시작하고, 처음 PCM이 올 때까지 굶은 시간만큼 원본 위치를 건너뛴다(음악
+    // transport 유지).
+    SkipToNow
+};
+
 // 재생 옵션이다(AU3, 우선순위 AU7a, 동시 발음 AU7b, 버스 AU7f). 시작 시각 지정은 AU10.
 struct PlayOptions {
     // 사운드 값에 곱하는 배수다. volume [0, MaxVoiceGain], pitch [MinPitch, MaxPitch](곱한 결과도
@@ -150,6 +161,9 @@ struct PlayOptions {
     // 음수·비유한은 InvalidArgument, 수 초과는 CapacityExceeded다.
     uint32 busSendCount = 0;
     PlayBusSend busSends[audio::MaxVoiceSends];
+    // 시작 청크가 아직 없을 때의 정책이다(스트림 재생만 — 3.46.11절). FailIfNotReady는 수락 때만
+    // 보고, 가상화 실현·재시작은 StartWhenReady처럼 기다린다.
+    PlayNotReadyPolicy notReady = PlayNotReadyPolicy::StartWhenReady;
     // 결과 콜백이다(게임 스레드의 OnFrameBegin — 비어도 된다). 잡은 대상의 수명은 호출자 책임이다.
     // 엔진 종료 뒤에는 부르지 않는다.
     PlaybackEventCallback onEvent;
@@ -196,6 +210,37 @@ struct AudioSceneId {
     }
 };
 
+// 준비 티켓 표 용량과 티켓 하나가 pin하는 청크 수 상한이다(3.46.11절 — 넘으면 CapacityExceeded).
+inline constexpr uint32 MaxReadyTickets = 256;
+inline constexpr uint32 MaxReadyTicketChunks = 8;
+
+// 재생 준비 티켓이다(PreparePlayback — 3.12.4·3.46.11절). generation 0은 무효다. 해제된 뒤에는
+// 낡아서 Query가 Cancelled다.
+struct AudioReadyTicket {
+    uint32 slot = 0;
+    uint32 generation = 0;
+
+    bool IsValid() const noexcept {
+        return generation != 0;
+    }
+};
+
+// 준비 상태다(계획 AAA10의 결과 집합).
+enum class AudioReadyState : uint8 {
+    // 아직 읽는 중이다.
+    Pending,
+    // 범위의 청크가 모두 캐시에 있고 티켓이 쥐고 있다(바로 시작할 수 있다).
+    Ready,
+    // 기한(deadlineMixFrame)까지 준비하지 못했다(끝 상태 — pin은 해제까지 쥔다).
+    MissedDeadline,
+    // 장치 없음·죽은 scene이라 준비할 것이 없다(재생은 Ignored다).
+    Unavailable,
+    // 해제됐거나(ReleaseReadyTicket) World가 사라졌다(scene 해제).
+    Cancelled,
+    // 청크 읽기 오류다(IO·검증).
+    Failed
+};
+
 // 부착 재생의 위치 원천(AudioComponent 하나)이다. generation 0은 무효다.
 struct AudioEmitterId {
     uint32 slot = 0;
@@ -204,6 +249,15 @@ struct AudioEmitterId {
     bool IsValid() const noexcept {
         return generation != 0;
     }
+};
+
+// 준비 티켓 옵션이다(3.46.11절).
+struct AudioReadyOptions {
+    // 이 mix frame(AudioEngineSubsystem::CompletedMixFrame 기준)까지 Ready가 아니면
+    // MissedDeadline이다. UnsetMixFrame이면 기한이 없다.
+    uint64 deadlineMixFrame = audio::UnsetMixFrame;
+    // 무효면 엔진 소유(World 제거와 무관)다. 있으면 그 scene 해제가 티켓을 해제한다.
+    AudioSceneId scene;
 };
 
 } // namespace rocks

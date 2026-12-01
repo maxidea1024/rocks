@@ -81,6 +81,15 @@
 | 버스가 null인 send | 건너뜀(`AudioMixerSource.cpp` `SendInfo.SoundSubmix != nullptr`) | 에셋 검사에서 `MakePlayable` InvalidArgument(3.45.7절) | 잘못된 에셋을 검사에서 막는다 |
 | background mute 조건의 장치 mute | `PrimaryVolume`만 봄(장치 mute는 따로) | 마스터 gain에 장치 mute도 들어가 함께 본다(3.45.8절) | 마스터 gain 한 값으로 판정 |
 | 스트리밍 읽기 우선순위 올리기 | `UpdatePriority`가 진행 중 요청에도 효과(ASC 845–856) | `SetPriority`는 아직 제출하지 않은 요청에만 효과(AssetSystem 20.6 7 — 진행 상한 8) (3.46.4절) | 에셋 범위 읽기 제출 큐 구조 |
+| 스트리밍 첫 음의 IO | 기본 zeroth chunk = 머리뿐(`AudioDerivedData.cpp` 831–832), 첫 오디오 청크 인라인은 플랫폼 옵션 `bInlineFirstAudioChunk`(기본 꺼짐) — 첫 음이 청크 1 IO(또는 Retain·Prime)를 기다림 | 청크 0 = 시작 수위(4096 frame)를 덮는 첫 오디오 청크, 늘 상주(3.46.10절) | 첫 음에 IO가 없다(clip마다 수 KB 상주) |
+| 재생 준비 | `PrimeSoundForPlayback`(청크 1만 청하고 완료 callback — `AudioMixerBlueprintLibrary.cpp` 600–625)·`PrimeSound`, 고정·기한·시작 위치 없음 | 준비 티켓: 시작 위치·pre-roll 범위 청크를 pin, `Query` 상태 여섯(기한 `MissedDeadline` 포함), `PlayOptions::notReady`(3.46.11절) | 박자 맞춘 음악 전환·예약 시작(AU10)의 전제 |
+| 스트림 굶음 정책 | 없음(렌더 스레드가 디코드를 기다림) | clip 설정 `starvationPolicy` Resume(이어 재생)·Skip(굶은 만큼 원본 위치를 건너뜀), 시작 정책 `SkipToNow`(3.46.11절) | transport가 mix clock을 따라가야 하는 음악 |
+| submix EQ 밴드 | 배열 길이 제한 없음, 끈 밴드도 그 값으로 거름(`ProcessAudioFrame`이 `bEnabled`를 안 봄), 밴드 수가 줄어도 지운 밴드를 옛 값으로 계속 거름(`SetEnabled(false)`만 하고 처리는 전체 밴드), 채널 쌍만 처리(mono·홀수 채널 미처리) | 밴드 8개 상한, 켠 밴드만, 모든 채널(3.47.4절) | 고정 크기 POD 파라미터, UE 결함 고침 |
+| biquad 상태 회복·계수 이름 | 비유한 상태는 회복 안 됨, a = 분자·b = 분모 | 비유한 상태는 0으로 되돌림, 관례 이름(b = 분자)(3.47.2절) | AudioRT가 NaN 하나로 영구히 막히지 않게 |
+| submix delay 길이 옮김 | ease가 채널마다 진행(옮김 시간이 채널 수로 나뉘고 같은 frame의 채널마다 지연이 다름), `FLinearEase`는 마지막 tick에도 목표에 닿지 않음(start + Δ·(D−1)/D에 머묾), 목표가 바뀐 첫 표본은 옛 지연(처리 뒤 세팅) | frame마다 한 번(모든 채널 같은 지연), 처리 전에 다음 값을 써 옮김이 2 frame 이르고 마지막 frame에서 목표에 닿음(3.47.4절) | 설정한 시간·값 그대로 |
+| 리버브 효과 Gain 기본·출력 배치 | 구조체 기본 0(새 에셋만 1 — `PostInitProperties`), 출력 2채널 미만은 처리 안 함, 5채널부터 quad(5채널이면 frame 밖에 씀), quad 뒤 짝은 4·5번 칸 = 7.1 장치의 Back | 기본 1, mono 출력 = ½(L + R), 6채널부터 quad, 4·5번 칸 = Rocks 5.1·7.1의 Side(3.47.5절) | 옛 에셋이 없음, mono 버스에서도 리버브가 들림, 결함 고침(7.1에서 리버브 뒤가 Back 대신 Side) |
+| submix 자동 비활성 | 무음 판정은 부모 누적 버퍼(형제 소리면 안 꺼짐), 비활성 중 fade·wet·dry 멈춤 | 무음 판정은 그 버스 출력, 비활성 중에도 ramp·체인 fade 진행(3.47.6절) | 결함 고침, 비활성 중 시작한 교차 페이드도 끝난다 |
+| 효과 설정 범위 | 범위 밖은 자른다 | 범위 밖은 InvalidArgument(3.47.3절) | 3.45.7절과 같은 방침 |
 | 스트리밍 캐시 상한 초과 | 모두 쓰는 중이면 새 청크를 못 얻음 | 재생에 필요한 읽기는 상한을 넘어 할당(`cacheOvercommitBytes`), 미리 읽기만 거부(3.46.4절) | 재생이 영구히 기다리지 않게 |
 | send 변화 | `SetSubmixSendInfo`의 level을 다음 버퍼에 바로 씀 | `DefaultParamRampFrames` ramp, 새 send는 0에서, 빠진 send는 0으로(3.45.5절) | 클릭 방지 |
 | pause 중 가상 loop의 재생 시간 | device delta로 진행(`AudioVirtualLoop.cpp:302–337`) | 멈춤(3.44.3절) | voice 있는 재생과 같은 시계, 풀린 뒤 이어 듣는다 |

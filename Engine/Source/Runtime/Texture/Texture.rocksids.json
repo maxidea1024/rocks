@@ -542,6 +542,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::applyYCoCgBlockScale",
+      "id": "754ef4137012459ab065644f8a15dad8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::chromaKey",
       "id": "5b8e3a683bd046808a55a500c837c6dd",
       "aliases": [],
@@ -838,6 +845,13 @@
       "kind": "field",
       "name": "rocks::TextureBuildSettings::sizeY",
       "id": "616bd567296a45c98f38ef0dad317e47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::sourceMips",
+      "id": "f68833f0f00d4821b4439b2dbb138c2a",
       "aliases": [],
       "retired": false
     },

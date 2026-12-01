@@ -1,3 +1,5 @@
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -30,11 +32,95 @@ BodyShapeElement WithShapeFlags(BodyShapeElement element, const Shape& shape) no
     return element;
 }
 
-// 메시 단순 충돌을 원소로 바꾼다(UE CreateGeometry 순서 — ChaosInterfaceUtils.cpp:137–229).
-Result<void> ReadCollisionElements(const SimpleCollision& collision,
+// Release 구성(UE Shipping)은 실행 중 convex hull을 만들지 않는다(계획 16.4절 — 쿠킹 형상 PH6e
+// 전까지 미룬다, 7.1.27절).
+constexpr bool RuntimeConvexHulls = !ROCKS_BUILD_RELEASE;
+
+// convex 하나를 원소로 바꾼다. 점은 bulk에서 읽고 UE 쿠킹처럼 원소 transform을 구워 메시 공간으로
+// 둔다(UE GetCookInfoConvex — BodySetup.cpp:285-296). transform이 유효하지 않으면 UE처럼 단위
+// transform이고 Warning이다.
+Result<void> ReadConvexElement(const CollisionConvex& convex, usize index, const Package& package,
+                               StaticMeshLoadInfo& out) noexcept {
+    Allocator& allocator = out.collisionElements.GetAllocator();
+    ConvexGeometry geometry(allocator);
+    CollisionDiagnostic failure;
+    if (auto loaded = LoadConvexGeometry(convex, package, geometry, &failure); !loaded) {
+        // 손상 원인(issue·관련 번호)을 남긴다. 로드 실패 Warning은 통지가 따로 남긴다.
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh convex element {Index} bulk could not be read: {Error} "
+                     "({Issue}, related {Related})",
+                     static_cast<uint64>(index), ErrorCodeName(loaded.Error()),
+                     CollisionIssueName(failure.issue), failure.related);
+        return loaded;
+    }
+
+    Transform transform = convex.transform;
+    if (!transform.IsValid()) {
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh convex element has an invalid transform; using identity");
+        transform = Transform::Identity();
+    }
+
+    auto points = SharedPtr<ConvexHullPoints>::TryMake(allocator, allocator);
+    if (!points) {
+        return Result<void>::Failure(points.Error());
+    }
+
+    Array<Vec3d>& target = points.Value()->points;
+    if (auto reserved = target.TryReserve(geometry.vertices.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const Vec3d& vertex : geometry.vertices) {
+        // 용량을 앞에서 잡았으므로 실패하지 않는다.
+        (void)target.TryPushBack(transform.TransformPoint(vertex));
+    }
+
+    return out.collisionElements.TryPushBack(
+        WithShapeFlags(BodyShapeElement::Convex(Move(points.Value())), convex));
+}
+
+// 원소를 target 할당기로 복사한다. convex 점은 target 할당기의 새 버퍼로 깊게 복사한다.
+Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
+                                   Array<BodyShapeElement>& target) noexcept {
+    if (auto reserved = target.TryReserve(source.Size()); !reserved) {
+        return reserved;
+    }
+
+    Allocator& allocator = target.GetAllocator();
+    for (const BodyShapeElement& element : source) {
+        BodyShapeElement copy = element;
+        if (element.convex) {
+            auto points = SharedPtr<ConvexHullPoints>::TryMake(allocator, allocator);
+            if (!points) {
+                return Result<void>::Failure(points.Error());
+            }
+
+            if (auto appended = points.Value()->points.TryAppend(element.convex->points.View());
+                !appended) {
+                return appended;
+            }
+
+            copy.convex = Move(points.Value());
+        }
+
+        // 용량을 앞에서 잡았으므로 실패하지 않는다.
+        (void)target.TryPushBack(Move(copy));
+    }
+
+    return Result<void>::Success();
+}
+
+// 메시 단순 충돌을 원소로 바꾼다(UE CreateGeometry 순서 — ChaosInterfaceUtils.cpp:137–296).
+Result<void> ReadCollisionElements(const SimpleCollision& collision, const Package* package,
                                    StaticMeshLoadInfo& out) noexcept {
+    const usize convexes = RuntimeConvexHulls ? collision.convexes.Size() : 0;
+    if (convexes != 0 && package == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const usize elements = collision.spheres.Size() + collision.boxes.Size() +
-                           collision.capsules.Size() + collision.taperedCapsules.Size();
+                           collision.capsules.Size() + collision.taperedCapsules.Size() + convexes;
     if (auto reserved = out.collisionElements.TryReserve(elements); !reserved) {
         return reserved;
     }
@@ -84,7 +170,13 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision,
         }
     }
 
-    out.deferredConvexes = collision.convexes.Size();
+    for (usize index = 0; index < convexes; ++index) {
+        if (auto read = ReadConvexElement(collision.convexes[index], index, *package, out); !read) {
+            return read;
+        }
+    }
+
+    out.deferredConvexes = collision.convexes.Size() - convexes;
     out.deferredCylinders = collision.cylinders.Size();
     return Result<void>::Success();
 }
@@ -94,7 +186,8 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision,
 static_assert(MeshComponent::MaxMaterialSlots == static_cast<int32>(StaticMeshMaxMaterialSlots),
               "MeshComponent slot limit must match the static mesh material slot limit");
 
-Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, StaticMeshLoadInfo& out) noexcept {
+Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* package,
+                                    StaticMeshLoadInfo& out) noexcept {
     out.Reset();
     const MeshBounds bounds = StaticMeshExtendedBounds(mesh);
     out.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
@@ -102,7 +195,11 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, StaticMeshLoadInfo& 
     out.bounds.sphereRadius = bounds.sphereRadius;
     out.materialSlotCount = mesh.materialSlots.Size();
     out.complexity = mesh.complexity;
-    return ReadCollisionElements(mesh.simpleCollision, out);
+    if (auto copied = CopyBodyCollisionDefaults(mesh.defaultCollision, out.defaultCollision);
+        !copied) {
+        return copied;
+    }
+    return ReadCollisionElements(mesh.simpleCollision, package, out);
 }
 
 Result<void> StaticMeshComponent::SetStaticMesh(const SoftObjectRef<StaticMesh>& mesh) noexcept {
@@ -144,10 +241,13 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         return component_checks::Invalid();
     }
 
-    // 컴포넌트 할당기 배열로 복사한다(통지의 임시 사본은 loader 할당기다).
+    // 컴포넌트 할당기 배열로 복사한다(통지의 임시 사본은 loader 할당기다). convex 점도 컴포넌트
+    // 할당기로 깊게 복사한다(물리 장면이 원소 사본을 World 끝까지 쥐므로 loader 버퍼를 넘겨받지
+    // 않는다).
     loadedMesh_.Reset();
-    if (auto copied = loadedMesh_.collisionElements.TryAppend(info.collisionElements.View());
+    if (auto copied = CopyCollisionElements(info.collisionElements, loadedMesh_.collisionElements);
         !copied) {
+        loadedMesh_.Reset();
         ClearLoadedMeshInfo();
         return copied;
     }
@@ -157,7 +257,25 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredCylinders = info.deferredCylinders;
+    if (auto copied =
+            CopyBodyCollisionDefaults(info.defaultCollision, loadedMesh_.defaultCollision);
+        !copied) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
     loadedMeshInfo_ = true;
+    // 메시 기본 충돌을 자기 값으로 들인다(UE UpdateCollisionFromStaticMesh — Rocks는 사본이
+    // 들어올 때가 그 자리다). 아래 물리 재생성이 새 값으로 body를 만든다.
+    if (useDefaultCollision_) {
+        if (auto used = UseExternalCollision(loadedMesh_.defaultCollision); !used) {
+            Log::Warning(LogStaticMeshLoad,
+                         "Static mesh {Asset} default collision was not applied: {Error}",
+                         requested, ErrorCodeName(used.Error()));
+        }
+    }
+
     OnLoadedMeshChanged();
     return Result<void>::Success();
 }
@@ -297,7 +415,27 @@ void StaticMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcept
                 return;
             }
 
-            if (auto read = ReadStaticMeshLoadInfo(*value.Value(), info); !read) {
+            // convex 점 bulk를 읽을 outermost Package다(33.5절 — 패키지는 이미 상주).
+            auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
+            if (!outermost) {
+                error = outermost.Error();
+                return;
+            }
+
+            auto package = registry.Resolve<Package>(registry.OwnerAccess(), outermost.Value());
+            if (!package) {
+                error = package.Error();
+                return;
+            }
+
+            auto packageValue = package.Value().Get();
+            if (!packageValue) {
+                error = packageValue.Error();
+                return;
+            }
+
+            if (auto read = ReadStaticMeshLoadInfo(*value.Value(), packageValue.Value(), info);
+                !read) {
                 error = read.Error();
             }
         });

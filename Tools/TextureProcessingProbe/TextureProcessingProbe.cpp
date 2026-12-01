@@ -21,7 +21,11 @@
 //   (GetDownscaleFinalSizeAndClampedDownscale), 그림 경우 수, 경우마다 { X u32, Y u32, RGBA f32
 //   전부 } (DownscaleImage — 새 경로는 stb_image_resize2, 옛 경로는 TCM 원본). CompositeGolden.bin
 //   — "RTPC", 판 1, 경우 수, 경우마다 { 성공 u32, 법선 mip 수 u32, 법선 mip마다 FNV-1a 64 u64, 대상
-//   mip 수 u32, 대상 mip마다 RGBA f32 전부(성공일 때) }.
+//   mip 수 u32, 대상 mip마다 RGBA f32 전부(성공일 때) }. AngularGolden.bin — "RTPG", 판 1, 경우
+//   수, 경우마다(AngularGoldenImages.h 순서) { mip 수 u32, mip마다 { 한 변 u32, FNV-1a 64 u64 },
+//   전체 float 수가 FullDataFloats 이하면 mip마다 RGBA f32 전부 } (GenerateAngularFilteredMips).
+//   YCoCgGolden.bin — "RTPY", 판 1, 경우 수, 경우마다(YCoCgGoldenImages.h 순서) { mip 수 u32,
+//   mip마다 RGBA f32 전부 } (ApplyYCoCgBlockScale).
 //
 // 사용: TextureProcessingProbe <출력 디렉터리>
 
@@ -34,7 +38,14 @@
 #define STBIR_DONT_CHANGE_FP_CONTRACT
 #include <stb_image_resize2.h>
 
+// 기준 판은 Angular 구간의 C sinf·cosf를 DeterministicMath 판으로 바꾼다(12.18 TP6).
+#if !ROCKS_PROBE_UE_LIBM
+#define sinf ProbeSinf
+#define cosf ProbeCosf
+#endif
 #include "TcmExtract.inc"
+#undef sinf
+#undef cosf
 
 // FTextureCompressorModule 멤버(ApplyCompositeTextureToMips)를 감싼다.
 struct FTextureCompressorProbe {
@@ -44,6 +55,8 @@ struct FTextureCompressorProbe {
 #include "../../Engine/Source/Developer/TextureTools/Tests/AdjustGoldenImages.h"
 #include "../../Engine/Source/Developer/TextureTools/Tests/DownscaleGoldenImages.h"
 #include "../../Engine/Source/Developer/TextureTools/Tests/CompositeGoldenImages.h"
+#include "../../Engine/Source/Developer/TextureTools/Tests/AngularGoldenImages.h"
+#include "../../Engine/Source/Developer/TextureTools/Tests/YCoCgGoldenImages.h"
 
 #include <cfloat>
 #include <cstring>
@@ -396,6 +409,82 @@ std::vector<uint8> CompositeGolden() {
     return out;
 }
 
+constexpr uint32 AngularGoldenVersion = 1;
+
+// UE GenerateAngularFilteredMips(복사한 원본 mip 하나 → 사슬 전체, 분모 GDiffuseConvolveMipLevel
+// 4)다. 원본 사슬 배열은 UE처럼 출력 mip 수만큼 자리를 잡는다(평균 mip을 그 안에 더한다).
+std::vector<uint8> AngularGolden() {
+    std::vector<uint8> out = {'R', 'T', 'P', 'G'};
+    PutU32(out, AngularGoldenVersion);
+    PutU32(out, pg::AngularCaseCount);
+    for (const pg::AngularCase& one : pg::AngularCases) {
+        const uint32 numMips = pg::AngularMipCount(one.extent);
+        TArray<FImage> chain;
+        chain.Empty(numMips);
+        FImage& top = chain.Emplace_GetRef(one.extent, one.extent, 6, ERawImageFormat::RGBA32F);
+        pg::GenerateAngularFaces(one, &top.AsRGBA32F()->R);
+        ITextureCompressorModule::GenerateAngularFilteredMips(chain, static_cast<int32>(numMips),
+                                                              pg::AngularDiffuseConvolveMipLevel);
+        check(chain.Num() == numMips);
+        PutU32(out, numMips);
+        uint64 floats = 0;
+        for (const FImage& mip : chain.Items) {
+            PutU32(out, static_cast<uint32>(mip.SizeX));
+            PutU64(out,
+                   pg::Fnv1a64(mip.RawData.Items.data(),
+                               static_cast<uint64>(mip.GetNumPixels()) * sizeof(FLinearColor)));
+            floats += static_cast<uint64>(mip.GetNumPixels()) * 4;
+        }
+
+        if (floats <= pg::FullDataFloats) {
+            for (const FImage& mip : chain.Items) {
+                const FLinearColor* colors = mip.AsRGBA32F();
+                for (int64 texel = 0; texel < mip.GetNumPixels(); ++texel) {
+                    PutF32(out, colors[texel].R);
+                    PutF32(out, colors[texel].G);
+                    PutF32(out, colors[texel].B);
+                    PutF32(out, colors[texel].A);
+                }
+            }
+        }
+    }
+
+    return out;
+}
+
+constexpr uint32 YCoCgGoldenVersion = 1;
+
+// UE ApplyYCoCgBlockScale(사슬 전체)다.
+std::vector<uint8> YCoCgGolden() {
+    std::vector<uint8> out = {'R', 'T', 'P', 'Y'};
+    PutU32(out, YCoCgGoldenVersion);
+    PutU32(out, pg::YCoCgCaseCount);
+    for (const pg::YCoCgCase& one : pg::YCoCgCases) {
+        TArray<FImage> chain;
+        chain.Empty(one.levels);
+        for (uint32 level = 0; level < one.levels; ++level) {
+            FImage& mip =
+                chain.Emplace_GetRef(pg::YCoCgSize(one.x, level), pg::YCoCgSize(one.y, level),
+                                     one.slices, ERawImageFormat::RGBA32F);
+            pg::GenerateYCoCgLevel(one, level, &mip.AsRGBA32F()->R);
+        }
+
+        ApplyYCoCgBlockScale(chain);
+        PutU32(out, one.levels);
+        for (const FImage& mip : chain.Items) {
+            const FLinearColor* colors = mip.AsRGBA32F();
+            for (int64 texel = 0; texel < mip.GetNumPixels(); ++texel) {
+                PutF32(out, colors[texel].R);
+                PutF32(out, colors[texel].G);
+                PutF32(out, colors[texel].B);
+                PutF32(out, colors[texel].A);
+            }
+        }
+    }
+
+    return out;
+}
+
 std::vector<uint8> DownscaleGolden() {
     std::vector<uint8> out = {'R', 'T', 'P', 'S'};
     PutU32(out, DownscaleGoldenVersion);
@@ -552,7 +641,9 @@ int main(int argc, char** argv) {
         !WriteFile(directory + "/DecodeGolden.bin", DecodeGolden()) ||
         !WriteFile(directory + "/AdjustGolden.bin", AdjustGolden()) ||
         !WriteFile(directory + "/DownscaleGolden.bin", DownscaleGolden()) ||
-        !WriteFile(directory + "/CompositeGolden.bin", CompositeGolden())) {
+        !WriteFile(directory + "/CompositeGolden.bin", CompositeGolden()) ||
+        !WriteFile(directory + "/AngularGolden.bin", AngularGolden()) ||
+        !WriteFile(directory + "/YCoCgGolden.bin", YCoCgGolden())) {
         std::fprintf(stderr, "cannot write golden files under %s\n", directory.c_str());
         return 1;
     }

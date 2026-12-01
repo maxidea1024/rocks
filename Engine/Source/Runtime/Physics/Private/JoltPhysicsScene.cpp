@@ -431,6 +431,10 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     slot.elementShapes = Move(elementShapes);
     slot.parts = Move(parts);
     slot.parts[0].responseSet = slot.responseSet;
+    if (slot.motion == BodyMotion::Dynamic) {
+        WarnSimulatedTriangleMesh(slot);
+    }
+
     slot.parts[0].layer = settings.mObjectLayer;
     slot.inner = shape.Value().inner;
     slot.massShift = bodyMass.shift;
@@ -626,11 +630,25 @@ void JoltPhysicsScene::SetBodyMotion(PhysicsBodyHandle body, BodyMotion motion,
 
     // 전환의 깨움은 이벤트가 아니고 쌓인 이벤트를 지운다(UE SetInstanceSimulatePhysics →
     // WakeInstance — 7.1.19절).
+    WarnSimulatedTriangleMesh(slot);
     WithoutWakeEvents(slot, wake, [&]() noexcept {
         bodies.SetMotionType(slot.body, JPH::EMotionType::Dynamic,
                              wake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
     });
     ApplyDegreesOfFreedom(slot);
+}
+
+void JoltPhysicsScene::WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept {
+    for (const ElementShape& element : slot.elementShapes) {
+        if (element.kind == BodyGeometryKind::TriangleMesh && element.simpleQuery) {
+            Log::Warning(LogPhysics,
+                         "Physics body #{Slot} simulates a triangle mesh element; triangle meshes "
+                         "are meant for static or kinematic bodies and do not collide with other "
+                         "triangle meshes",
+                         static_cast<uint64>(&slot - slots_.Data()));
+            return;
+        }
+    }
 }
 
 void JoltPhysicsScene::ApplyDegreesOfFreedom(BodySlot& slot) noexcept {
@@ -873,6 +891,10 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
     slot.inner = shape.Value().inner;
     slot.massShift = bodyMass.shift;
     slot.scale = scale;
+    if (slot.motion == BodyMotion::Dynamic) {
+        WarnSimulatedTriangleMesh(slot);
+    }
+
     // 부분이 바뀌면 부분 층·body 층(compound)·알림 표지를 다시 만든다(7.1.24절).
     RefreshPartLayers(slot);
     return Result<void>::Success();
@@ -1136,6 +1158,12 @@ bool JoltPhysicsScene::ElementQueryFilter::ShouldCollide(const JPH::Shape* shape
         return false;
     }
 
+    // 질의 역할(UE 형상 SimpleCollision·ComplexCollision 표지 — 7.1.29절): complex 질의는 complex
+    // 역할, 단순 질의는 단순 역할 잎만 맞는다.
+    if (params_.traceComplex ? !tag.complexQuery : !tag.simpleQuery) {
+        return false;
+    }
+
     // 부분이 둘 이상인 body는 무시 목록·제외를 부분마다 본다(body 필터가 미룬다 — 7.1.22절).
     const JPH::uint64 userData = scene_.system_.GetBodyInterfaceNoLock().GetUserData(mBodyID2);
     const BodySlot* slot = scene_.FindSlot({UserDataIndex(userData), UserDataGeneration(userData)});
@@ -1162,6 +1190,13 @@ bool JoltPhysicsScene::ElementSimFilter::ShouldCollide(
     const JPH::Body& body1, const JPH::Shape* shape1, const JPH::SubShapeID&,
     const JPH::Body& body2, const JPH::Shape* shape2, const JPH::SubShapeID&) const {
     if (!scene_.ElementSimulates(body1, shape1) || !scene_.ElementSimulates(body2, shape2)) {
+        return false;
+    }
+
+    // Jolt는 메시끼리 충돌을 만들지 않는다(CollisionDispatch 미지원 쌍 — UE Chaos도 trimesh끼리
+    // 없다, 7.1.29절). 동적 body의 메시는 만들 때 Warning을 남겼다.
+    if (shape1->GetSubType() == JPH::EShapeSubType::Mesh &&
+        shape2->GetSubType() == JPH::EShapeSubType::Mesh) {
         return false;
     }
 
@@ -1214,6 +1249,13 @@ bool JoltPhysicsScene::IsProbeElement(const JPH::Body& body,
 
 bool JoltPhysicsScene::ElementSimulates(const JPH::Body& body,
                                         const JPH::Shape* shape) const noexcept {
+    // 단순 역할이 없는 원소(complex 전용 삼각형 메시)는 시뮬레이션하지 않는다(UE trimesh는
+    // ComplexAsSimple일 때만 시뮬레이션 — 7.1.29절).
+    ElementTag tag;
+    if (UnpackElementUserData(shape->GetUserData(), tag) && !tag.simpleQuery) {
+        return false;
+    }
+
     CollisionEnabled effective = CollisionEnabled::NoCollision;
     if (!ElementEffective(body, shape->GetUserData(), effective)) {
         return true;

@@ -805,6 +805,10 @@ CollisionShapeKind QueryKindOf(BodyGeometryKind kind) noexcept {
     // 테이퍼드 캡슐은 캡슐 규칙이다(UE Chaos가 캡슐로 만든다 — 7.1.21절).
     case BodyGeometryKind::TaperedCapsule:
         return CollisionShapeKind::Capsule;
+    // convex·삼각형 메시는 다면체라 상자 규칙이다(7.1.27·7.1.29절).
+    case BodyGeometryKind::Convex:
+    case BodyGeometryKind::TriangleMesh:
+        return CollisionShapeKind::Box;
     case BodyGeometryKind::None:
         break;
     }
@@ -848,6 +852,12 @@ Result<bool> JoltPhysicsScene::TraceBody(PhysicsBodyHandle body, const Vec3d& st
     const usize first = all.Size();
     bool blocking = false;
     for (const ElementShape& element : slot->elementShapes) {
+        // 단순 역할이 없는 원소와 삼각형 메시는 쓰지 않는다(UE GeomSweepMulti가 trimesh를 건너뛴다
+        // — 7.1.29절).
+        if (!element.simpleQuery || element.kind == BodyGeometryKind::TriangleMesh) {
+            continue;
+        }
+
         const JPH::RefConst<JPH::Shape> shape = element.shape;
         const JPH::Mat44 local = JPH::Mat44::sRotationTranslation(
             ToJoltRotation(element.rotation), ToJoltDisplacement(element.position));
@@ -1145,7 +1155,10 @@ Result<bool> JoltPhysicsScene::OverlapBody(PhysicsBodyHandle body, ObjectHandle 
     exclusion.component = slot->parts[partIndex].component;
     queryHits_.Clear();
     for (const ElementShape& element : slot->elementShapes) {
-        if (element.part != partIndex) {
+        // 단순 역할이 없는 원소와 삼각형 메시는 질의 형상이 될 수 없다(UE 컴포넌트 overlap도
+        // trimesh를 건너뛴다 — 7.1.29절).
+        if (element.part != partIndex || !element.simpleQuery ||
+            element.kind == BodyGeometryKind::TriangleMesh) {
             continue;
         }
 

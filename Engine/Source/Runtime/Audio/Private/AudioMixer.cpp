@@ -123,9 +123,11 @@ static_assert(sizeof(AudioMixerCounters) % sizeof(uint64) == 0,
 
 AudioMixer::AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noexcept
     : config_(config), controlVoices_(allocator), clips_(allocator), controlBuses_(allocator),
-      planLinkOf_(allocator), planDepth_(allocator), sharedVoices_(allocator),
-      sharedBuses_(allocator), plans_(allocator), voices_(allocator), busInputs_(allocator),
-      rtBuses_(allocator) {
+      controlEffects_(allocator), planLinkOf_(allocator), planOrder_(allocator),
+      planIndegree_(allocator), planDone_(allocator), planEffectStamp_(allocator),
+      planKeyBufferOf_(allocator), sharedVoices_(allocator), sharedBuses_(allocator),
+      sharedEffects_(allocator), busTailWords_(allocator), plans_(allocator), voices_(allocator),
+      busInputs_(allocator), rtBuses_(allocator), rtEffects_(allocator), keyBuffers_(allocator) {
 }
 
 Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
@@ -135,7 +137,8 @@ Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
         !IsValidBlockFrames(config.blockFrames) || config.maxVoices == 0 ||
         config.maxVoices > MaxMixerVoices || config.maxClips == 0 ||
         config.maxClips > MaxMixerClips || config.maxBuses == 0 ||
-        config.maxBuses > MaxMixerBuses) {
+        config.maxBuses > MaxMixerBuses || config.maxEffects == 0 ||
+        config.maxEffects > MaxMixerEffects) {
         return Result<AudioMixer>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -186,6 +189,10 @@ Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
         return Result<AudioMixer>::Failure(buses.Error());
     }
 
+    if (auto effects = mixer.CreateEffects(allocator); !effects) {
+        return Result<AudioMixer>::Failure(effects.Error());
+    }
+
     return Result<AudioMixer>::Success(Move(mixer));
 }
 
@@ -202,7 +209,7 @@ Result<void> AudioMixer::CreateBuses(Allocator& allocator) noexcept {
         return resized;
     }
 
-    if (auto resized = planDepth_.TryResize(buses); !resized) {
+    if (auto resized = planOrder_.TryResize(buses); !resized) {
         return resized;
     }
 
@@ -363,6 +370,8 @@ Result<AudioClipId> AudioMixer::RegisterStreamClip(const AudioStreamClipDesc& de
             slot.stream = desc.ring;
             slot.streamStartFrame = desc.startFrame;
             slot.streamLoop = desc.loop;
+            slot.streamSkip = desc.skipStarvation;
+            slot.streamStartNow = desc.startNow;
             return Result<AudioClipId>::Success(AudioClipId{index, slot.generation});
         }
     }
@@ -386,6 +395,8 @@ Result<void> AudioMixer::UnregisterClip(AudioClipId clip) noexcept {
     slot.stream = nullptr;
     slot.streamStartFrame = 0;
     slot.streamLoop = false;
+    slot.streamSkip = false;
+    slot.streamStartNow = false;
     slot.generation = NextGeneration(slot.generation);
     return Result<void>::Success();
 }
@@ -786,10 +797,14 @@ AudioMixerCounters AudioMixer::CountersSnapshot() const noexcept {
     counters.skippedSeqlockReads = words[next++];
     counters.streamStarvedFrames = words[next++];
     counters.streamStartDelayFrames = words[next++];
+    counters.streamSkippedFrames = words[next++];
     counters.pausedVoices = words[next++];
     counters.staleBusSends = words[next++];
     counters.cutBusSends = words[next++];
     counters.activeBuses = words[next++];
+    counters.effectsProcessed = words[next++];
+    counters.disabledBuses = words[next++];
+    counters.activeEffects = words[next++];
     return counters;
 }
 
@@ -804,6 +819,8 @@ void AudioMixer::AdoptLifetime(VoiceSlot& slot, uint32 generation) noexcept {
     slot.stopReason = AudioVoiceEndReason::Stopped;
     slot.awaitingStream = false;
     slot.startDeferred = false;
+    slot.skipDebt = 0.0;
+    slot.skipUntilFed = false;
     slot.pauseState = PauseState::Running;
     slot.pauseGain.Reset(1.0f);
     slot.unreadFrames = 0;
@@ -1132,6 +1149,8 @@ void AudioMixer::StartVoice(uint32 index, VoiceSlot& slot, const AudioRtCommand&
     slot.pauseGain.Reset(1.0f);
     slot.pauseState = PauseState::Running;
     slot.sourceCursor = command.startFrame;
+    slot.skipDebt = 0.0;
+    slot.skipUntilFed = clips_[slot.clipIndex].streamStartNow;
     ApplyParams(slot, initial, 0, true);
     slot.hasPendingParams = false;
     slot.state = AudioVoiceState::Playing;
@@ -1146,8 +1165,10 @@ void AudioMixer::StartVoice(uint32 index, VoiceSlot& slot, const AudioRtCommand&
 }
 
 void AudioMixer::BeginPlayback(uint32 index, VoiceSlot& slot, uint64 frame) noexcept {
-    // 스트림 원본은 시작 수위를 채운 블록에서 시작 시각을 출판한다(3.40.1절).
-    slot.awaitingStream = clips_[slot.clipIndex].stream != nullptr;
+    // 스트림 원본은 시작 수위를 채운 블록에서 시작 시각을 출판한다(3.40.1절). SkipToNow는 기다리지
+    // 않고 이 블록에서 시작한다(3.46.11절).
+    const ClipSlot& clip = clips_[slot.clipIndex];
+    slot.awaitingStream = clip.stream != nullptr && !clip.streamStartNow;
     if (!slot.awaitingStream) {
         PublishStart(index, slot, frame);
     }
@@ -1366,6 +1387,7 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     ProcessSeqlocks();
     AdoptPlan();
     ProcessBusSeqlocks();
+    ProcessEffectSeqlocks();
 
     uint32 segmentStart = 0;
     uint32 segmentCount = 1;
@@ -1528,6 +1550,40 @@ void AudioMixer::AdvanceCursor(VoiceSlot& slot, uint32 consumed) noexcept {
     }
 }
 
+bool AudioMixer::SkipsStarvation(const VoiceSlot& slot) const noexcept {
+    return clips_[slot.clipIndex].streamSkip || slot.skipUntilFed;
+}
+
+void AudioMixer::PayStreamSkip(VoiceSlot& slot) noexcept {
+    const ClipSlot& clip = clips_[slot.clipIndex];
+    uint64 wanted = static_cast<uint64>(slot.skipDebt);
+    bool reachesEnd = false;
+    if (!slot.loop) {
+        // non-loop는 끝까지만 건너뛴다. 빚이 끝을 넘으면 남은 빚은 버린다.
+        const uint64 frameCount = clip.desc.frameCount;
+        const uint64 remaining =
+            slot.sourceCursor < frameCount ? frameCount - slot.sourceCursor : 0;
+        if (wanted >= remaining) {
+            wanted = remaining;
+            reachesEnd = true;
+        }
+    }
+
+    const uint64 readable = clip.stream->Snapshot().readable;
+    const uint64 skipped = wanted < readable ? wanted : readable;
+    if (skipped > 0) {
+        AdvanceCursor(slot, static_cast<uint32>(skipped));
+        counters_.streamSkippedFrames += skipped;
+        // 건너뛴 자리라 이전 frame 보간을 잇지 않는다.
+        slot.resampler.Reset();
+    }
+
+    slot.skipDebt -= static_cast<double>(skipped);
+    if (reachesEnd && skipped == wanted) {
+        slot.skipDebt = 0.0;
+    }
+}
+
 void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint32 frames) noexcept {
     const AudioClipDesc& desc = clips_[slot.clipIndex].desc;
     AudioStreamRing* stream = clips_[slot.clipIndex].stream;
@@ -1587,6 +1643,11 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
             break;
         }
 
+        // 굶음 Skip 빚은 끝 판정 전에 갚는다(갚으면 cursor가 움직인다 — 3.46.11절).
+        if (stream != nullptr && slot.skipDebt >= 1.0) {
+            PayStreamSkip(slot);
+        }
+
         uint32 chunk = frames - produced;
         // 요구 입력이 scratch를 넘으면 출력을 줄인다(pitch·rate 비율이 크면).
         uint32 needed = slot.resampler.InputFramesNeeded(chunk).Value();
@@ -1636,6 +1697,8 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
             const uint32 rendered =
                 stream != nullptr ? StreamRenderableFrames(slot, chunk, snapshot.readable) : chunk;
             if (rendered > 0) {
+                // SkipToNow는 처음 PCM이 오면 끝난다(그 뒤 굶음은 clip 정책 — 3.46.11절).
+                slot.skipUntilFed = false;
                 needed = slot.resampler.InputFramesNeeded(rendered).Value();
                 FillInput(slot, needed);
                 const PlanarView input = WithChannels(inputScratch_.View(needed), sourceChannels);
@@ -1697,6 +1760,11 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                 // 올 때까지 미룬다. 끝 상태(Failed, 또는 Ended인데 모자람)면 스트림 실패로 끝낸다.
                 const uint32 silent = chunk - rendered;
                 counters_.streamStarvedFrames += silent;
+                // Skip 정책은 굶은 mix frame만큼 원본 frame 빚을 쌓는다(PCM이 오면 갚는다).
+                if (SkipsStarvation(slot)) {
+                    slot.skipDebt += static_cast<double>(silent) * slot.resampler.FrameRatio();
+                }
+
                 if (slot.state == AudioVoiceState::Stopping) {
                     slot.fade.Advance(silent);
                 }
@@ -1790,6 +1858,7 @@ void AudioMixer::PublishBlockEnd() noexcept {
     words[next++] = counters_.skippedSeqlockReads;
     words[next++] = counters_.streamStarvedFrames;
     words[next++] = counters_.streamStartDelayFrames;
+    words[next++] = counters_.streamSkippedFrames;
     // 일시정지 voice 수는 블록 끝의 현재값이다(3.44.5절).
     uint64 paused = 0;
     for (const VoiceSlot& slot : voices_) {
@@ -1805,6 +1874,9 @@ void AudioMixer::PublishBlockEnd() noexcept {
     words[next++] = counters_.staleBusSends;
     words[next++] = counters_.cutBusSends;
     words[next++] = counters_.activeBuses;
+    words[next++] = counters_.effectsProcessed;
+    words[next++] = counters_.disabledBuses;
+    words[next++] = counters_.activeEffects;
     for (uint32 word = 0; word < CounterSnapshotWords; ++word) {
         AtomicStore<MemoryOrder::Relaxed>(&counterSnapshot_[word], words[word]);
     }

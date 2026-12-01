@@ -57,14 +57,17 @@ inline constexpr double FallbackBodyInertiaKilogramSquareCentimeters = 5.24e5;
 // MassProperties.cpp:24-38).
 inline constexpr double InertiaDiagonalTolerance = 1.0e-8;
 
-// 원소 잎 형상 user data 배치다(7.1.21·7.1.22절): 표지 bit | 부분 번호(bit 40–55) | 원소 충돌
-// 켬(bit 32–39) | 원소 번호(bit 0–31). compound·감싸기 형상은 0이다(표지 없음 — 필터 통과).
+// 원소 잎 형상 user data 배치다(7.1.21·7.1.22·7.1.29절): 표지 bit | 질의 역할(bit 56 단순, bit
+// 57 complex) | 부분 번호(bit 40–55) | 원소 충돌 켬(bit 32–39) | 원소 번호(bit 0–31).
+// compound·감싸기 형상은 0이다(표지 없음 — 필터 통과).
 inline constexpr JPH::uint64 ElementUserDataTag = JPH::uint64(1) << 63;
 inline constexpr uint32 ElementEnabledShift = 32;
 inline constexpr JPH::uint64 ElementEnabledMask = 0xff;
 inline constexpr uint32 ElementPartShift = 40;
 inline constexpr JPH::uint64 ElementPartMask = NumericLimits<uint16>::Max();
 inline constexpr JPH::uint64 ElementIndexMask = NumericLimits<uint32>::Max();
+inline constexpr JPH::uint64 ElementSimpleQueryBit = JPH::uint64(1) << 56;
+inline constexpr JPH::uint64 ElementComplexQueryBit = JPH::uint64(1) << 57;
 
 // 잎 형상 user data가 가리키는 원소다: 원소 번호(부분 순서로 이은 번호 — UE ShapeIndex), 부분
 // 번호(0 = 루트), 원소의 충돌 켬(weld 부분은 자식 값과 교집합한 값).
@@ -72,10 +75,15 @@ struct ElementTag {
     uint32 index = 0;
     uint32 part = 0;
     CollisionEnabled enabled = CollisionEnabled::NoCollision;
+    // 질의 역할이다(BodyShapeElement::simpleQuery·complexQuery — 7.1.29절).
+    bool simpleQuery = true;
+    bool complexQuery = true;
 };
 
 inline JPH::uint64 PackElementUserData(const ElementTag& tag) noexcept {
-    return ElementUserDataTag | (static_cast<JPH::uint64>(tag.part) << ElementPartShift) |
+    return ElementUserDataTag | (tag.simpleQuery ? ElementSimpleQueryBit : 0) |
+           (tag.complexQuery ? ElementComplexQueryBit : 0) |
+           (static_cast<JPH::uint64>(tag.part) << ElementPartShift) |
            (static_cast<JPH::uint64>(static_cast<uint8>(tag.enabled)) << ElementEnabledShift) |
            static_cast<JPH::uint64>(tag.index);
 }
@@ -89,6 +97,8 @@ inline bool UnpackElementUserData(JPH::uint64 data, ElementTag& tag) noexcept {
     tag.index = static_cast<uint32>(data & ElementIndexMask);
     tag.part = static_cast<uint32>((data >> ElementPartShift) & ElementPartMask);
     tag.enabled = static_cast<CollisionEnabled>((data >> ElementEnabledShift) & ElementEnabledMask);
+    tag.simpleQuery = (data & ElementSimpleQueryBit) != 0;
+    tag.complexQuery = (data & ElementComplexQueryBit) != 0;
     return true;
 }
 
@@ -151,6 +161,8 @@ struct ElementShape {
     Vec3d partPosition = Vec3d::Zero();
     Quatd partRotation = Quatd::Identity();
     BodyGeometryKind kind = BodyGeometryKind::None;
+    // 원소의 단순 질의 역할이다(컴포넌트 자기 형상 질의는 단순 역할만 쓴다 — 7.1.29절).
+    bool simpleQuery = true;
     uint32 index = 0;
     uint32 part = 0;
 };

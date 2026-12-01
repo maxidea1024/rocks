@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <ShaderCore/ShaderFormatFacts.h>
@@ -66,7 +67,19 @@ public:
     // None).
     Result<void> Cook(CookContext& context) const noexcept override;
 
+    // Cook의 1–9단계와 같은 길로 셰이더 묶음 Record만 out에 만든다(12.8절 MS3d4b 다시 만들기 —
+    // 너겟 Put·실행 안 표·패키지 쓰기를 하지 않는다, 늘 새로 번역하려면 context.nuggets를 null로
+    // 둔다). context.sink는 쓰지 않는다. 오류: Cook과 같다(context.failure).
+    //
+    // 사용 예:
+    //   MaterialShaderBundleRecord record(allocator);
+    //   if (auto built = processor.BuildBundles(context, record); !built) { /* failure */ }
+    Result<void> BuildBundles(CookContext& context, MaterialShaderBundleRecord& out) const noexcept;
+
 private:
+    // Cook·BuildBundles의 공용 길이다(bundlesOut이 있으면 묶음만 넘기고 끝낸다).
+    Result<void> Run(CookContext& context, MaterialShaderBundleRecord* bundlesOut) const noexcept;
+
     // Registry NamePool의 노드 카탈로그다(처음 Cook 때 만든다 — 키·모으기·번역이 같은 풀을 쓴다).
     Result<const MaterialCookCatalog*> CatalogFor(NamePool& names) const noexcept;
 

@@ -1227,8 +1227,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MaterialStaticVariantPending";
     case AssetDiagnosticCode::MaterialDefaultIncomplete:
         return "MaterialDefaultIncomplete";
+    case AssetDiagnosticCode::MaterialShaderJobsOverLimit:
+        return "MaterialShaderJobsOverLimit";
     case AssetDiagnosticCode::DownscaleIgnored:
         return "DownscaleIgnored";
+    case AssetDiagnosticCode::CrossMountReference:
+        return "CrossMountReference";
     }
 
     return "Unknown";

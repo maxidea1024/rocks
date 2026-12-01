@@ -1372,16 +1372,30 @@ TEST(TextureBuild_DiagnosticsAndResolve) {
                                           result) &&
               settings.mipGenSettings == TextureMipGenSettings::Sharpen5);
         group.mipGenSettings = TextureMipGenSettings::LeaveExistingMips;
-        CHECK(
-            ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings, result)
-                    .Error() == ErrorCode::Unsupported &&
-            result.failure.code == AssetDiagnosticCode::UnsupportedSetting);
+        CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
+                                          result) &&
+              settings.mipGenSettings == TextureMipGenSettings::LeaveExistingMips);
         // Cube가 아닌 Angular는 SimpleAverage다(UE GetMipGenSettings — 12.18 TP1).
         group.mipGenSettings = TextureMipGenSettings::Angular;
         CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
                                           result) &&
               settings.mipGenSettings == TextureMipGenSettings::SimpleAverage);
+        // Cube의 Angular는 그대로다(Angular 필터 — 12.18 TP6).
+        texture.source.numSlices = 6;
+        CHECK(ResolveTextureBuildSettings(texture, TextureDimension::TextureCube, group, settings,
+                                          result) &&
+              settings.mipGenSettings == TextureMipGenSettings::Angular);
+        texture.source.numSlices = 2;
         group.mipGenSettings = TextureMipGenSettings::SimpleAverage;
+        // compressionYCoCg는 YCoCg 블록 스케일 칸으로 옮긴다(12.18 TP7).
+        CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
+                                          result) &&
+              !settings.applyYCoCgBlockScale);
+        texture.compressionYCoCg = 1;
+        CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
+                                          result) &&
+              settings.applyYCoCgBlockScale);
+        texture.compressionYCoCg = 0;
         // alpha coverage는 칸과 임계값이 모두 있어야 켜지고, 잘못된 임계값은 InvalidSetting이다.
         texture.alphaCoverageThresholds = Vec4d{0.0, 0.0, 0.0, 0.5};
         texture.useNewMipFilter = true;
@@ -1598,14 +1612,13 @@ TEST(TextureBuild_CubeAndChecks) {
     uint8 fiveFaces[5 * 4] = {};
     CHECK(!Build(allocator, five, fiveFaces, built) &&
           built.result.failure.code == AssetDiagnosticCode::InvalidSource);
-    // Sharpen은 빌드한다(12.18 TP1). LeaveExistingMips는 계약이다(TP5).
+    // Sharpen은 빌드한다(12.18 TP1). LeaveExistingMips도 빌드한다(TP5a — 원본 mip 1개면 출력 1개).
     TextureBuildSettings sharpen = Gray(2, 2);
     sharpen.mipGenSettings = TextureMipGenSettings::Sharpen3;
     const uint8 plain[4] = {};
     CHECK(Build(allocator, sharpen, plain, built) && built.result.mips.Size() == 2);
     sharpen.mipGenSettings = TextureMipGenSettings::LeaveExistingMips;
-    CHECK(!Build(allocator, sharpen, plain, built) &&
-          built.result.failure.code == AssetDiagnosticCode::UnsupportedSetting);
+    CHECK(Build(allocator, sharpen, plain, built) && built.result.mips.Size() == 1);
 
     const uint8 voxels[8] = {1, 2, 3, 4, 50, 60, 70, 80};
     TextureBuildSettings volume = Gray(2, 2, 2);

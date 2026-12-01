@@ -158,7 +158,7 @@
     },
     {
       "unrealClass": "UMaterialExpressionComposite",
-      "node": "Graph.CollapsedGraph",
+      "node": "Graph.Collapsed",
       "status": "CommonGraph",
       "stage": "MS1",
       "category": "",
@@ -169,7 +169,7 @@
     },
     {
       "unrealClass": "UMaterialExpressionPinBase",
-      "node": "Graph.CollapsedGraph 경계",
+      "node": "Graph.Input",
       "status": "CommonGraph",
       "stage": "MS1",
       "category": "",

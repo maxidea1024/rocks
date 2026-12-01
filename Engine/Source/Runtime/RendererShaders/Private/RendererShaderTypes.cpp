@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
+#include <RenderBase/ShaderSet.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatTypes.h>
@@ -19,6 +20,7 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
 constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
+constexpr char HzbBuildSource[] = "/Engine/Private/Scene/BuildHzb.rsf";
 constexpr char StaticMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh";
 
@@ -123,10 +125,39 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc =
     MakeEngineMeshPass(VelocityPositionOnlyPixelType, VelocitySource, "VelocityPositionOnlyPixel",
                        shader::ShaderStagePixel);
 
+// HZB 형식 퍼뮤테이션 이름이다(HzbFormat 순서).
+constexpr StringView HzbFormatNames[] = {"R16f", "R32f"};
+static_assert(sizeof(HzbFormatNames) / sizeof(HzbFormatNames[0]) == HzbFormatCount,
+              "HzbFormatNames must list every HzbFormat");
+constexpr shader::ShaderPermutationDimension HzbBuildDimensions[] = {
+    shader::ShaderPermutationDimension::Enum("HZB_FORMAT", HzbFormatNames)};
+
+// HzbBuildCompute 거르기다: GLES 3.2 core image 형식에 r16f가 없어 GLES는 R32f만(22.9.1절).
+bool HzbBuildShouldCompile(shader::VertexInputTypeId, uint32 permutation,
+                           const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL ||
+           permutation == static_cast<uint32>(HzbFormat::R32f);
+}
+
+constexpr shader::ShaderParameterLayout HzbBuildLayouts[] = {
+    shader::ShaderParameterLayoutOf<HzbBuildConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeHzbBuildCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(HzbBuildComputeType, HzbBuildSource, "HzbBuildCompute",
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.permutation.dimensions = HzbBuildDimensions;
+    desc.shouldCompile = &HzbBuildShouldCompile;
+    desc.parameterLayouts = HzbBuildLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HzbBuildComputeDesc = MakeHzbBuildCompute();
+
 constexpr const shader::ShaderTypeDesc* Types[] = {
-    &DepthPassVertexDesc,          &DepthPassPixelDesc,          &ForwardOpaqueVertexDesc,
-    &ForwardOpaquePixelDesc,       &DepthPositionOnlyVertexDesc, &VelocityPositionOnlyVertexDesc,
-    &VelocityPositionOnlyPixelDesc};
+    &DepthPassVertexDesc,           &DepthPassPixelDesc,          &ForwardOpaqueVertexDesc,
+    &ForwardOpaquePixelDesc,        &DepthPositionOnlyVertexDesc, &VelocityPositionOnlyVertexDesc,
+    &VelocityPositionOnlyPixelDesc, &HzbBuildComputeDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeShaderVertexInputType(
     StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};
@@ -172,6 +203,21 @@ bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) no
 
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.usesOpacityMask || traits.usesPdo;
+}
+
+MaterialBundleState
+MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
+                     shader::VertexInputTypeId vertexInputType,
+                     const material::MaterialShaderTraitsFixed& traits) noexcept {
+    const auto has = [&](const shader::ShaderTypeName& type) noexcept {
+        return set.FindMaterialEntry(bundleId, type.hash, vertexInputType).IsOk();
+    };
+
+    const bool all = traits.engineDefaultMaterial;
+    const bool complete = has(ForwardOpaqueVertexType) && has(ForwardOpaquePixelType) &&
+                          (!(all || DepthPassVertexNeeded(traits)) || has(DepthPassVertexType)) &&
+                          (!(all || DepthPassPixelNeeded(traits)) || has(DepthPassPixelType));
+    return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
 }
 
 Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept {

@@ -16,6 +16,7 @@
 //   request.index = &index; request.packages = &set; request.types = &types;
 //   request.processors = &processors; request.profile = &profile; request.settings = &settings;
 //   request.profileSettings = profileHash; request.cookSettings = settingsHash;
+//   request.engineContent = &engineContent; request.engineContentSettings = engineContentHash;
 //   CookProjectResult result(allocator);
 //   if (auto cooked = CookProject(allocator, request, result); !cooked) { ... }
 //   if (!result.published) { /* result.diagnostics 보고 */ }
@@ -118,6 +119,11 @@ struct CookProjectRequest {
     Sha256Digest profileSettings{};
     const CookSettings* settings = nullptr;
     Sha256Digest cookSettings{};
+    // 엔진 콘텐츠 설정과 그 SHA-256이다(필수 — Docs/Design/AssetSystem 10.4절: 필수 에셋 뿌리·검사,
+    // 매니페스트 헤더·병합 조건). 엔진 전용 쿠킹도 이 함수를 엔진 전용 레이아웃으로 부른다(10.4절
+    // "EC2 구현 세부" 4).
+    const EngineContentSettings* engineContent = nullptr;
+    Sha256Digest engineContentSettings{};
     // 부분 쿠킹의 인자 경로다(비면 전체 쿠킹). 기존 매니페스트가 없으면 부분 쿠킹은 전체 쿠킹과
     // 같다 (결정 10 — 인자를 무시한다).
     Span<const StringView> paths{};
@@ -207,38 +213,5 @@ struct CookProjectResult {
 ROCKS_ASSETCOOKER_API Result<void> CookProject(Allocator& allocator,
                                                const CookProjectRequest& request,
                                                CookProjectResult& result) noexcept;
-
-// 엔진 전용 쿠킹 요청이다(10.3절 7항, 10.3.1절 A4f4 3번 — 에셋 대상·색인·패키지 집합이 없다).
-struct CookEngineRequest {
-    platform::FileSystem* files = nullptr;
-    // `Engine/Saved`다(쿠킹 루트 `Engine/Saved/Cooked/<프로필>`).
-    StringView savedDirectory{};
-    // 그 쿠킹 루트의 잡은 잠금이다.
-    const CookRootLock* cookLock = nullptr;
-    // 설정·보고서 struct가 등록된 TypeRegistry와 보고서 내보내기의 Registry다.
-    TypeRegistry* types = nullptr;
-    ObjectRegistry* registry = nullptr;
-    ObjectAccessContext access{};
-    const TargetProfile* profile = nullptr;
-    Sha256Digest profileSettings{};
-    const CookSettings* settings = nullptr;
-    Sha256Digest cookSettings{};
-    uint32 cookerVersion = CookerVersion;
-    EngineVersion cookedBy{};
-    // 단계가 너겟 적중을 다시 만들어 대조한다(재사용 후보도 없다).
-    bool verifyNuggets = false;
-    CookArtifactStageTable* stages = nullptr;
-    uint64 manifestLimitBytes = CookedManifestMaxFileBytes;
-};
-
-// 엔진 전용 쿠킹이다(result를 비우고 채운다): 기존 엔진 매니페스트 읽기(깨졌으면 경고 뒤 없음) →
-// 게시기 Begin → 비에셋 산출물 단계(engineOnly — `Engine` artifact만, 너겟은 단계가 연다) → 오류
-// 진단이 없으면 전체 쿠킹 게시(entryCount 0 — `Shaders/` 정리 포함) → 보고서. 셰이더 없는 프로필은
-// 빈 매니페스트를 게시한다. 오류: 요청 인자 null·빈 savedDirectory·잠금이 그 쿠킹 루트의 잡은
-// 잠금이 아님 InvalidArgument, 단계 계약 위반·단계 오류(원인은 result.stageFailure), IO 오류, 할당
-// 실패.
-ROCKS_ASSETCOOKER_API Result<void> CookEngine(Allocator& allocator,
-                                              const CookEngineRequest& request,
-                                              CookProjectResult& result) noexcept;
 
 } // namespace rocks

@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Audio/AudioBuffer.h>
+#include <Audio/AudioEffect.h>
 #include <Audio/AudioMixerTypes.h>
 #include <Audio/DynamicsProcessor.h>
 #include <Audio/GainRamp.h>
 #include <Audio/LinearResampler.h>
 #include <Audio/OnePoleFilter.h>
+#include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 
@@ -138,10 +140,35 @@ public:
     // 비유한이면 InvalidArgument, 잡지 않은 칸·이전 generation은 StaleHandle.
     Result<void> PublishBusParams(AudioBusHandle bus, const AudioBusParams& params) noexcept;
 
-    // 버스 graph plan을 게시한다(3.45.4절). links는 Master를 뺀 모든 버스다. 버스 중복·없는 부모·
-    // 순환·Master·범위 밖 첫 값은 InvalidArgument, 잡지 않은 칸·이전 generation은 StaleHandle,
-    // 채택되지 않은 plan이 MaxPendingPlans개면 Busy(다음에 다시 낸다).
-    Result<void> PublishBusPlan(Span<const AudioBusLink> links) noexcept;
+    // 버스 graph plan을 게시한다(3.45.4·3.47.6절). links는 Master를 뺀 모든 버스이고
+    // masterEffects는 Master의 효과다(생략하면 Master 체인이 비고 그 fade 상태도 사라진다 — Master
+    // 효과를 쓰는 호출자는 늘 넘긴다). 처리 순서는 자식 → 부모와 key 버스 → 그 key를 쓰는 버스
+    // 간선의 위상 정렬이다. 버스 중복·없는 부모·순환(key 간선 포함)·Master·범위 밖 첫 값·체인 수
+    // 초과·효과 중복·plan에 없거나 자기 자신인 key·dynamics가 아닌 효과의 key·key 버스 수 초과·fade
+    // 범위 밖은 InvalidArgument, 잡지 않은 칸·이전 generation(버스·효과)은 StaleHandle, 채택되지
+    // 않은 plan이 MaxPendingPlans개면 Busy(다음에 다시 낸다).
+    Result<void> PublishBusPlan(Span<const AudioBusLink> links,
+                                const AudioBusEffects& masterEffects = {}) noexcept;
+
+    // --- 제어 쪽: 버스 효과(3.47.6절) ---
+
+    // 만든 효과를 빈 효과 칸에 둔다. null, Channels() ≠ OutputChannelCount, MaxFrames() < 블록
+    // frame, InputChannelOverride가 0·출력 채널·2가 아니면 InvalidArgument, 칸이 없으면
+    // CapacityExceeded다 (실패하면 효과는 놓인다).
+    Result<AudioEffectHandle> AcquireEffect(UniquePtr<AudioEffect> effect) noexcept;
+
+    // 효과 값을 효과 seqlock에 출판한다. RT가 다음 블록 시작에 읽어 SetParameters를 부른다. kind가
+    // 효과와 다르거나 값 검사 실패는 InvalidArgument, 잡지 않은 칸·이전 generation은 StaleHandle.
+    Result<void> PublishEffectParams(AudioEffectHandle effect,
+                                     const AudioEffectParams& params) noexcept;
+
+    // 효과 칸을 놓고 효과를 돌려준다(generation을 올린다). 가장 최근 plan에 있거나 RT가 그 효과가
+    // 빠진 plan을 아직 채택하지 않았으면 Busy, 잡지 않은 칸·이전 generation은 StaleHandle.
+    Result<UniquePtr<AudioEffect>> ReleaseEffect(AudioEffectHandle effect) noexcept;
+
+    // 그 버스 칸의 출력이 무음(|y| ≤ 1e−8)으로 그 칸의 autoDisableFrames 이상 이어졌는지다(RT가
+    // 블록 끝에 게시한다 — 버스 꼬리 수명, 3.47.6절). 다른 generation이면 false다.
+    bool IsBusTailSilent(AudioBusHandle bus) const noexcept;
 
     // RT가 마지막으로 채택한 plan 일련번호다(ACK). 처음 plan(Master 하나)은 1이다.
     uint64 AdoptedPlanSerial() const noexcept;
@@ -214,6 +241,9 @@ private:
         AudioStreamRing* stream = nullptr;
         uint32 streamStartFrame = 0;
         bool streamLoop = false;
+        // 굶음 정책(AudioStreamClipDesc의 skipStarvation·startNow — 3.46.11절)이다.
+        bool streamSkip = false;
+        bool streamStartNow = false;
     };
 
     // 제어 스레드만 쓴다.
@@ -271,6 +301,10 @@ private:
         bool awaitingStream = false;
         // 일시정지된 Play라 시작을 미뤘다(시작 시각·원본 소비 없음 — 3.44.5절).
         bool startDeferred = false;
+        // 굶음 Skip의 원본 frame 빚(소수부 누적)과, SkipToNow라 처음 PCM이 올 때까지 건너뛰는지다
+        // (3.46.11절).
+        double skipDebt = 0.0;
+        bool skipUntilFed = false;
         // 일시정지 상태·전용 gain ramp(slot.gain과 따로 — 공간 재생은 묶음마다 gain을 다시 낸다)와
         // 읽지 않은 누적 mix frame, 이번 구간에 게시할 변화가 있는지다.
         PauseState pauseState = PauseState::Running;
@@ -352,11 +386,26 @@ private:
         uint32 contents[BusSeqlockWords] = {};
     };
 
+    // plan의 효과 체인 하나다(RT가 읽는다 — 효과 포인터는 plan 게시가 출판한다).
+    struct PlanChain {
+        uint32 id = 0;
+        uint32 effectCount = 0;
+        float fadeTarget = 1.0f;
+        uint32 fadeFrames = 0;
+        uint32 effectSlots[MaxBusEffects] = {};
+        uint32 effectGenerations[MaxBusEffects] = {};
+        AudioEffect* effects[MaxBusEffects] = {};
+        // key 버스 칸(NoKeyBus면 입력이 key)이다.
+        uint32 keySlots[MaxBusEffects] = {};
+    };
+
     // 미리 잡은 plan 버퍼다(3.45.4절). 게시 뒤에는 다시 쓸 때까지 바꾸지 않는다. 칸 색인 배열은
     // maxBuses 크기이고 generation 0은 plan에 없다는 뜻이다.
     struct BusPlan {
         explicit BusPlan(Allocator& allocator) noexcept
-            : order(allocator), parent(allocator), generation(allocator), initial(allocator) {
+            : order(allocator), parent(allocator), generation(allocator), initial(allocator),
+              chainCount(allocator), chains(allocator), autoDisable(allocator),
+              autoDisableFrames(allocator), keyBuffer(allocator) {
         }
 
         uint64 serial = 0;
@@ -365,6 +414,54 @@ private:
         Array<uint32> parent;
         Array<uint32> generation;
         Array<AudioBusParams> initial;
+        // 효과(3.47.6절): 칸마다 체인 수·체인(칸 × MaxBusEffectChains)·자동 비활성, key 버퍼 색인
+        // (NoKeyBuffer면 key로 쓰이지 않음)과 효과 수다.
+        Array<uint32> chainCount;
+        Array<PlanChain> chains;
+        Array<uint8> autoDisable;
+        Array<uint32> autoDisableFrames;
+        Array<uint32> keyBuffer;
+        uint32 keyBufferCount = 0;
+        uint32 effectCount = 0;
+    };
+
+    // 제어 쪽 효과 칸이다(3.47.6절).
+    struct ControlEffect {
+        uint32 generation = 1;
+        bool acquired = false;
+        bool inLatestPlan = false;
+        uint64 removedAtSerial = 0;
+        AudioEffectKind kind = AudioEffectKind::Eq;
+        UniquePtr<AudioEffect> effect;
+    };
+
+    // 효과 seqlock 값 word 수다(AudioEffectParams를 byte째 word로 옮긴다 — trivially copyable이어야
+    // 하고, RT 복사 비용이 커지지 않게 상한을 둔다).
+    static_assert(IsTriviallyCopyableV<AudioEffectParams>,
+                  "AudioEffectParams must stay trivially copyable for the effect seqlock");
+    static constexpr uint32 EffectParamWords =
+        static_cast<uint32>((sizeof(AudioEffectParams) + sizeof(uint32) - 1) / sizeof(uint32));
+    static constexpr uint32 MaxEffectParamWords = 256;
+    static_assert(EffectParamWords <= MaxEffectParamWords,
+                  "AudioEffectParams grew past the effect seqlock word budget");
+
+    struct SharedEffect {
+        uint32 version = 0;
+        uint32 generation = 0;
+        uint32 contents[EffectParamWords] = {};
+    };
+
+    // RT 쪽 효과 칸(seqlock 진행)이다.
+    struct RtEffect {
+        uint32 generation = 0;
+        uint32 lastVersion = 0;
+    };
+
+    // RT 쪽 체인 fade 상태다(id로 plan 체인과 잇는다).
+    struct RtChain {
+        uint32 id = 0;
+        bool live = false;
+        GainRamp fade{0.0f};
     };
 
     // RT 쪽 버스 칸이다.
@@ -377,6 +474,13 @@ private:
         // 이 generation이 이번 블록에 처음 들어왔다(버스 seqlock 값을 ramp 없이 쓴다).
         bool fresh = false;
         uint32 lastVersion = 0;
+        // 이번 plan 채택에서 generation이 바뀌었다(체인 fade를 잇지 않는다 — fresh는 seqlock용이라
+        // 찢어진 읽기 동안 남을 수 있어 따로 둔다).
+        bool adoptedFresh = false;
+        // 효과 체인 fade(plan 체인 순서)와 연속 무음 frame, 마지막으로 게시한 꼬리 word다.
+        RtChain chains[MaxBusEffectChains];
+        uint64 silentFrames = 0;
+        uint32 tailWord = 0;
     };
 
     AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noexcept;
@@ -412,6 +516,10 @@ private:
     void RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint32 frames) noexcept;
     uint32 FillInput(VoiceSlot& slot, uint32 frames) noexcept;
     void AdvanceCursor(VoiceSlot& slot, uint32 consumed) noexcept;
+    // 굶음 Skip 빚을 링에 있는 만큼 갚는다(cursor·링을 같이 넘기고 리샘플러를 Reset — 3.46.11절).
+    void PayStreamSkip(VoiceSlot& slot) noexcept;
+    // 이 voice가 지금 굶은 시간을 건너뛰는지다(clip Skip 정책 또는 SkipToNow 첫 PCM 전).
+    bool SkipsStarvation(const VoiceSlot& slot) const noexcept;
     void PublishStart(uint32 index, VoiceSlot& slot, uint64 frame) noexcept;
     bool StreamReadyToStart(const VoiceSlot& slot) const noexcept;
     uint32 StreamRenderableFrames(VoiceSlot& slot, uint32 chunk, uint32 available) const noexcept;
@@ -439,15 +547,40 @@ private:
     void ProcessBusSeqlocks() noexcept;
     void ProcessBuses() noexcept;
     PlanarView BusInput(uint32 index) noexcept;
+    // 버스 효과(AudioMixerEffects.cpp — 3.47.6절).
+    Result<void> CreateEffects(Allocator& allocator) noexcept;
+    // plan 검사·위상 정렬·효과 칸 기록이다(PublishBusPlan이 부른다 — 성공하면 plan 버퍼에 쓴다).
+    Result<void> ValidatePlanEffects(Span<const AudioBusLink> links,
+                                     const AudioBusEffects& masterEffects) noexcept;
+    Result<uint32> SortPlan(Span<const AudioBusLink> links, const AudioBusEffects& masterEffects,
+                            uint32* order) noexcept;
+    void WritePlanEffects(BusPlan& plan, Span<const AudioBusLink> links,
+                          const AudioBusEffects& masterEffects) noexcept;
+    void MarkPlanEffects(Span<const AudioBusLink> links, const AudioBusEffects& masterEffects,
+                         uint64 serial) noexcept;
+    void AdoptPlanEffects(const BusPlan& plan) noexcept;
+    void ProcessEffectSeqlocks() noexcept;
+    // 체인을 돌려 x를 체인 출력으로 바꾸고 wet을 건다.
+    void RunBusEffects(uint32 slot, const BusPlan& plan, RtBus& bus, const PlanarView& x) noexcept;
+    PlanarConstView RunChain(const PlanChain& chain, const BusPlan& plan, const PlanarView& x,
+                             bool& processed) noexcept;
+    void PublishBusTail(uint32 slot, const BusPlan& plan, RtBus& bus) noexcept;
 
     AudioMixerConfig config_;
     // 제어 스레드 상태.
     Array<ControlVoice> controlVoices_;
     Array<ClipSlot> clips_;
     Array<ControlBus> controlBuses_;
-    // plan 게시용 scratch(칸 → links 색인, 깊이)다.
+    Array<ControlEffect> controlEffects_;
+    // plan 게시용 scratch(칸 → links 색인, 깊이, 위상 정렬 진입 수·처리 표지, 효과 사용 표지, key
+    // 버퍼 배정)다.
     Array<uint32> planLinkOf_;
-    Array<uint32> planDepth_;
+    Array<uint32> planOrder_;
+    Array<uint32> planIndegree_;
+    Array<uint8> planDone_;
+    Array<uint64> planEffectStamp_;
+    Array<uint32> planKeyBufferOf_;
+    uint64 planStamp_ = 0;
     uint64 publishedPlanSerial_ = 0;
     uint64 nextSequence_ = 0;
     uint32 nextVoiceSearch_ = 0;
@@ -455,6 +588,9 @@ private:
     // 공유 원자값.
     Array<SharedVoice> sharedVoices_;
     Array<SharedBus> sharedBuses_;
+    Array<SharedEffect> sharedEffects_;
+    // 칸마다 꼬리 word {generation:31, 무음:1}이다(RT → 제어).
+    Array<uint32> busTailWords_;
     Array<BusPlan> plans_;
     // 게시한 plan {일련번호:56, 버퍼 색인:8}이다(제어 → RT).
     uint64 planWord_ = 0;
@@ -476,7 +612,15 @@ private:
     // 버스 입력 버퍼(칸 0은 master_)와 RT 버스 칸, 채택한 plan 버퍼 색인이다.
     Array<PlanarBuffer> busInputs_;
     Array<RtBus> rtBuses_;
+    Array<RtEffect> rtEffects_;
     uint32 rtPlan_ = 0;
+    // 효과 scratch(모든 버스가 차례로 같이 쓴다 — 체인 합·ping-pong 둘·stereo 다운믹스)와 key
+    // 버퍼다.
+    PlanarBuffer chainMix_;
+    PlanarBuffer effectWorkA_;
+    PlanarBuffer effectWorkB_;
+    PlanarBuffer effectDownmix_;
+    Array<PlanarBuffer> keyBuffers_;
     // voice send scratch(pre 사본, pre·post pan 출력, send 필터 사본)와 dry 사본, 마스터 gain 곡선.
     PlanarBuffer preScratch_;
     PlanarBuffer prePan_;

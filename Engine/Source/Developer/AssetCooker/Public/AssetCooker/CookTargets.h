@@ -86,6 +86,10 @@ struct CookTargetRequest {
     const AssetIndex* index = nullptr;
     TypeRegistry* types = nullptr;
     const CookSettings* settings = nullptr;
+    // 엔진 콘텐츠 설정이다(필수 — Docs/Design/AssetSystem 10.4절 결정 2·3). requiredAssets는
+    // 전체·부분 쿠킹 모두 alwaysCook·인자 경로보다 먼저 뿌리가 되고, 검사 실패(없음·id 다름·타입
+    // 다름·같은 경로·같은 id·NeverCook)는 오류 진단(setting = 항목 순번)이다.
+    const EngineContentSettings* engineContent = nullptr;
     // 부분 쿠킹의 인자 경로(에셋·디렉터리 — ClassifyCookPath 형식)다. 비면 전체 쿠킹이다.
     Span<const StringView> paths{};
     // 부분 쿠킹의 기존 매니페스트다(없으면 null).
@@ -118,9 +122,9 @@ struct CookTargetSet {
     Array<CookDiagnostic> diagnostics;
 };
 
-// 대상을 계산한다(out을 비우고 채운다). 오류: 요청 인자 null InvalidArgument, 색인·TypeRegistry
-// 조회 오류(ListByType의 ShuttingDown 등), 할당 실패. 설정 경로는 ReadCookSettings가 검증했다고
-// 본다(형식이 틀린 항목은 InvalidArgument).
+// 대상을 계산한다(out을 비우고 채운다). 오류: 요청 인자(engineContent 포함) null InvalidArgument,
+// 색인·TypeRegistry 조회 오류(ListByType의 ShuttingDown 등), 할당 실패. 설정 경로는
+// ReadCookSettings가 검증했다고 본다(형식이 틀린 항목은 InvalidArgument).
 ROCKS_ASSETCOOKER_API Result<void> ComputeCookTargets(Allocator& allocator,
                                                       const CookTargetRequest& request,
                                                       CookTargetSet& out) noexcept;
