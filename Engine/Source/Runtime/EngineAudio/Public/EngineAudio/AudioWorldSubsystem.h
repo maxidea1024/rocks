@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AudioAssets/ReverbPreset.h>
 #include <Core/TypeKey.h>
 #include <EngineAudio/AudioOcclusionQuery.h>
 #include <EngineAudio/AudioPlayback.h>
@@ -103,6 +104,11 @@ public:
     // World가 끝나면 엔진 기본 base 믹스로 돌아간다. 오류는 AudioEngineSubsystem::SetBaseMix와
     // 같다.
     Result<void> SetBaseMix(const MixSnapshotRef& mix) noexcept;
+
+    // 이 World의 기본 리버브다(UE WorldSettings::DefaultReverbSettings — 3.48.3절). 켠 리버브가
+    // 없을 때 쓰인다(AU7h2부터 리스너가 영역 밖일 때). 오류는
+    // AudioEngineSubsystem::SetDefaultReverb와 같다.
+    Result<void> SetDefaultReverb(const ReverbSettingsValue& settings) noexcept;
 
     // 이 World scene의 코드 일시정지다(AudioEngineSubsystem::SetScenePaused와 같다 — World pause와
     // OR). 엔진 오디오가 없으면 성공(할 일 없음)이다.

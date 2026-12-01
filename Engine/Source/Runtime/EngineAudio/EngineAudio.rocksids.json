@@ -87,6 +87,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::reverb",
+      "id": "7fcc2923c32247c79b98bb4f773d98c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::stopOnDisable",
       "id": "3054b55a5dfa420fbdee35fd692e78e4",
       "aliases": [],

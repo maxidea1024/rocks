@@ -150,6 +150,8 @@ struct PlayOptions {
     // 분류 값과 OR한다(UE bAlwaysPlay·bIsUISound — 3.43.4절).
     bool alwaysPlay = false;
     bool isUiSound = false;
+    // 리버브 send를 켠다(UE UAudioComponent::bReverb — 분류 reverb와 OR, 3.48.3절).
+    bool reverb = false;
     // 재생 LPF·HPF(Hz, [0, 20000] — UE bEnableLowPassFilter·LowPassFilterFrequency,
     // bEnableHighPassFilter·HighPassFilterFrequency, 3.43.1절)다. 범위 밖은 InvalidArgument다.
     Optional<float> lowPassFrequency;

@@ -126,6 +126,13 @@ AttenuationSettings::ToSnapshot(Allocator& allocator, ObjectRegistry& registry,
     snapshot.occlusionLowPassFrequency = occlusionLowPassFrequency;
     snapshot.occlusionVolumeAttenuation = occlusionVolumeAttenuation;
     snapshot.occlusionInterpolationSeconds = occlusionInterpolationSeconds;
+    snapshot.enableReverbSend = enableReverbSend;
+    snapshot.reverbSendMethod = reverbSendMethod;
+    snapshot.reverbWetLevelMin = reverbWetLevelMin;
+    snapshot.reverbWetLevelMax = reverbWetLevelMax;
+    snapshot.reverbDistanceMin = reverbDistanceMin;
+    snapshot.reverbDistanceMax = reverbDistanceMax;
+    snapshot.manualReverbSendLevel = manualReverbSendLevel;
 
     // 쓰이는 곡선만 평탄화한다.
     const bool absorptionCurves =
@@ -141,6 +148,8 @@ AttenuationSettings::ToSnapshot(Allocator& allocator, ObjectRegistry& registry,
         {enablePriorityAttenuation &&
              priorityAttenuationMethod == SoundPriorityAttenuationMethod::CustomCurve,
          &customPriorityAttenuationCurve, &snapshot.customPriorityAttenuationCurve},
+        {enableReverbSend && reverbSendMethod == ReverbSendMethod::CustomCurve,
+         &customReverbSendCurve, &snapshot.customReverbSendCurve},
     };
 
     for (const auto& curve : curves) {

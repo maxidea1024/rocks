@@ -194,6 +194,10 @@ void AudioWorldSubsystem::UpdateEmitter(AudioEmitterId emitter, const Vec3d& pos
     }
 }
 
+Result<void> AudioWorldSubsystem::SetDefaultReverb(const ReverbSettingsValue& settings) noexcept {
+    return engine_ != nullptr ? engine_->SetDefaultReverb(settings) : Result<void>::Success();
+}
+
 Result<void> AudioWorldSubsystem::SetBaseMix(const MixSnapshotRef& mix) noexcept {
     if (engine_ == nullptr) {
         return Result<void>::Success();

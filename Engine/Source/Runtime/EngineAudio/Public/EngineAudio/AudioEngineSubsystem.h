@@ -8,6 +8,7 @@
 #include <EngineAudio/AudioOcclusionQuery.h>
 #include <AudioAssets/MixBusData.h>
 #include <AudioAssets/MixSnapshotData.h>
+#include <AudioAssets/ReverbPreset.h>
 #include <AudioAssets/SoundCategory.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/BoundedSpscQueue.h>
@@ -181,6 +182,21 @@ public:
                                            float fadeSeconds) noexcept;
     Result<void> ClearBusEffectChainOverride(const MixBusRef& bus, float fadeSeconds) noexcept;
     Result<void> UpdateBusEffectPreset(const BusEffectValue& value) noexcept;
+
+    // 장치 리버브(Docs/Design/AudioSystem 3.48.3절)다. 다음 프레임 끝 묶음에 실린다.
+    // - ActivateReverb: 태그(0 아님, 호출자가 정한 값)로 리버브를 켠다(UE ActivateReverbEffect).
+    //   priority가 가장 높은 것(동률은 먼저 켠 것)이 기본 리버브보다 앞선다. 같은 태그를 다시 켜면
+    //   값만 바꾼다. volume [0, 1]은 리버브 wet, fadeSeconds는 전환 시간이다.
+    // - DeactivateReverb: 그 태그를 끈다(없으면 아무 일도 하지 않는다).
+    // - SetDefaultReverb: 켠 리버브가 없을 때의 리버브다(UE World DefaultReverbSettings — preset이
+    //   없거나 apply가 거짓이면 리버브 없음).
+    // 오류: 태그 0·범위 밖·비유한·프리셋 검사 실패 InvalidArgument, 표(MaxActiveReverbs)가 차면
+    // CapacityExceeded.
+    Result<void> ActivateReverb(uint64 tag, const ReverbPresetValue& preset, float priority,
+                                float volume, float fadeSeconds) noexcept;
+    Result<void> DeactivateReverb(uint64 tag) noexcept;
+    Result<void> SetDefaultReverb(const ReverbSettingsValue& settings) noexcept;
+    static constexpr uint32 MaxActiveReverbs = 32;
 
     // 엔진 기본 분류다(UE UAudioSettings::DefaultSoundClass — 3.43.1절). 분류가 없는 사운드의 다음
     // Play부터 쓴다. 빈 ref면 분류 없음이다. 오류: 사슬 검사 실패(ValidateSoundCategoryChain).
@@ -493,6 +509,21 @@ private:
     MixBusRef baseDefaultBus_;
     bool busSettingsDirty_ = false;
     Array<GameBusModifier> busModifiers_;
+    // 장치 리버브(3.48.3절): 켠 리버브 표(켠 순서 order), 기본 리버브, 다음 묶음에 목표를 실을지다.
+    struct GameActiveReverb {
+        uint64 tag = 0;
+        uint64 order = 0;
+        ReverbPresetValue preset;
+        float priority = 0.0f;
+        float volume = 0.0f;
+        float fadeSeconds = 0.0f;
+    };
+
+    ReverbSettingsValue SelectReverbTarget() const noexcept;
+    Array<GameActiveReverb> activeReverbs_;
+    uint64 nextReverbOrder_ = 0;
+    ReverbSettingsValue defaultReverb_;
+    bool reverbDirty_ = true;
     // audio.reverb.quad(시작 때 읽음 — 3.47.6절)다.
     audio::ReverbQuadBehavior reverbQuad_ = audio::ReverbQuadBehavior::QuadMatched;
     // 이번 프레임 끝에 정한 차폐 허용(mute·audio.occlusion.disable이 아님)이다. 다음 프레임의 Play
