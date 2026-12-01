@@ -241,7 +241,7 @@ struct Scene {
                      Span<const RedirectSpec> redirects = {}) noexcept {
         StringBuilder<1024> manifest(allocator);
         bool ok = static_cast<bool>(manifest.TryAppend(
-            "{\"formatVersion\": 1, \"exporter\": {\"plugin\": \"RocksExport\", \"pluginVersion\": "
+            "{\"formatVersion\": 2, \"exporter\": {\"plugin\": \"RocksExport\", \"pluginVersion\": "
             "\"1.0.0\", \"engineVersion\": \"5.8.4\", \"engineCommit\": \"0\"}, "
             "\"projectSettings\": {\"substrate\": false, \"retainJpegFormat\": true}, "
             "\"assets\": ["));

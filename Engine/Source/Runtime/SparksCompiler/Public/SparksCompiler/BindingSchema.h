@@ -62,6 +62,9 @@ struct SchemaType {
     bool scriptExtensible = false;
     bool constructible = true;
     bool held = false; // 값이 유지 자원이다(LC3c)
+    // Sparks class가 구현할 수 있는 interface다(`interface`만 — 엔진 NativeOnly interface는 false,
+    // Docs/Design/InterfaceReflection.ko.md 10절).
+    bool scriptImplementable = true;
     uint32 firstField = 0;
     uint32 fieldCount = 0;
     uint32 firstFunction = 0;
@@ -70,6 +73,9 @@ struct SchemaType {
     uint32 eventCount = 0;
     uint32 firstCase = 0;
     uint32 caseCount = 0;
+    // 구현한 노출 interface 이름(`interfaces` — `object`·`asset`만, Implemented()의 구간)이다.
+    uint32 firstInterface = 0;
+    uint32 interfaceCount = 0;
     SourceSpan span;     // `name` 값
     SourceSpan idSpan;   // `id` 값
     SourceSpan baseSpan; // `base` 값(없으면 빈 범위)
@@ -146,6 +152,13 @@ struct SchemaEvent {
     SourceSpan idSpan;
 };
 
+// object·asset 타입이 구현한 interface 이름 하나다(`interfaces` 원소 — 이름 해석은 Compilation이
+// 모든 schema를 읽은 뒤 한다).
+struct SchemaImplemented {
+    SchemaText name;
+    SourceSpan span;
+};
+
 struct SchemaCase {
     SchemaText name;
     SourceSpan span;
@@ -211,6 +224,11 @@ public:
         return cases_.View();
     }
 
+    // object·asset 타입의 구현 interface 이름이다(타입마다 firstInterface·interfaceCount 구간).
+    Span<const SchemaImplemented> Implemented() const noexcept {
+        return implemented_.View();
+    }
+
     StringView Text(SchemaText text) const noexcept {
         return StringView(text_.Data() + text.offset, text.length);
     }
@@ -226,6 +244,7 @@ private:
     Array<SchemaTypeParameter> typeParameters_;
     Array<SchemaEvent> events_;
     Array<SchemaCase> cases_;
+    Array<SchemaImplemented> implemented_;
     SchemaText package_;
     SchemaText module_;
     SourceSpan moduleSpan_;

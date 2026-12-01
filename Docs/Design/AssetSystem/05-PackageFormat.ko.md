@@ -65,6 +65,20 @@ offset size 필드
 
 버전을 올릴 때 옛 fixture 3개 이상을 읽고 다시 저장하는 시험을 둔다(계획 §7).
 
+**콘텐츠 해시 BLAKE3 전환(일괄 B — CH-B3b1, 2026-12-02).** 콘텐츠 해시(`ContentHash`, 계산기 `ContentHasher`)가 SHA-256에서 BLAKE3-256으로 바뀌어, 해시를 기록하는 형식은 모두 판을 올렸다. 옛 판은 에디터 패키지도 `UnsupportedVersion`이다. 옛 해시를 새 알고리즘으로 옮길 수 없고 하위 호환을 두지 않으므로, 위 표의 "낮으면 마이그레이션"과 옛 fixture 재저장 시험은 이 판 올림에 적용하지 않는다. 옛 에셋은 원본에서 다시 임포트한다(고정 id를 지키는 경로는 7절 후속). 지금 판은 아래와 같다(전체 표는 [ContentHash](../ContentHash.ko.md) 4.1.2절).
+
+| 형식 | 상수 | 판 |
+|---|---|---|
+| 패키지(에디터·쿠킹) | `PackageFormatVersion` | 4 |
+| sidecar(.rbsc·.rbso) | `SidecarFormatVersion` | 2 |
+| 쿠킹 매니페스트 | `CookedManifestFormatVersion` | 6 |
+| 쿠커 cookKey | `CookerVersion` | 2 |
+| AssetIndex 캐시 | `AssetIndexCacheFormatVersion` | 3 |
+| import 기록 | `ImportRecordVersion` | 3 |
+| 너겟 키·파일·기록 | `NuggetKeyFormatVersion`·`NuggetFileVersion`·`NuggetRecordSchemaVersion` | 2, 3, 2 |
+
+이 설계의 다른 장에 남은 "SHA-256"은, 콘텐츠·digest 칸을 뜻하는 곳이면 이제 `ContentHash`(BLAKE3-256)다. 칸 이름 `sha256` → `hash`는 CH-B3b3에서 바꾼다. 콘텐츠 서명 scope처럼 SHA-256으로 남긴 곳(ContentHash CH5)은 그대로다. 각 장에 적힌 옛 판 숫자는 그 단계의 이력이다.
+
 타입 축 판정은 등록 저장소 조회 결과로 한다. 미등록(NotFound)과 클래스가 아닌 타입(TypeMismatch)은 "현재 버전 없음"(쿠킹 `UnsupportedVersion`, 에디터 읽기 전용 — `AssetPackage_NonClassTypeHasNoCurrentVersion`)이고, 그 밖의 조회 실패(종료된 저장소의 ShuttingDown 등)는 파일 판정이 아니므로 그 오류를 그대로 돌려준다(진단 코드 None — `AssetPackage_ClosedTypeRegistryIsNotVersionVerdict`). 처음 구현은 OutOfMemory만 전달하고 나머지를 미등록으로 보았는데, 조회는 할당하지 않아 그 분기는 닿지 않았고 ShuttingDown이 버전 판정으로 바뀌었다.
 
 엔진 버전 축(A1): writer는 엔진 버전을 인자로 받는다(호출자는 `build::CurrentEngineVersion()`을 넘기고, 시험은 고정 값을 넘겨 golden이 버전 올림에 흔들리지 않게 한다). savedByEngineVersion은 그 값, compatibleWithEngineVersion은 `CompatibleBaseline()`(주·부·0 — 패치는 데이터 축과 공개 API를 바꾸지 않는다)이다. 쿠킹 패키지 Summary에는 둘 다 기록하지 않는다(UE도 쿠킹·procedural 저장에서 SavedBy·CompatibleWith를 비운다 — 쿠킹 byte·내용 주소 이름의 결정성, 도구 빌드 ID를 뺀 이유와 같다).

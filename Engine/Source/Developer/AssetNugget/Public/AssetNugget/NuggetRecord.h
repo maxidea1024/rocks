@@ -22,7 +22,7 @@ namespace rocks {
 // Record schema(Record TLV)와 필드다(9.1절 결정 5 — Rockpile 명세 파일이 생기면 같은 값을 옮긴다).
 inline constexpr Guid NuggetRecordSchema{0x524f434b50494c45ull, 0x0000000000000001ull};
 inline constexpr Guid NuggetInputSchema{0x524f434b50494c45ull, 0x0000000000000002ull};
-inline constexpr uint32 NuggetRecordSchemaVersion = 1;
+inline constexpr uint32 NuggetRecordSchemaVersion = 2;
 inline constexpr Guid NuggetRecordNamespaceField{0, 1};
 inline constexpr Guid NuggetRecordBucketField{0, 2};
 inline constexpr Guid NuggetRecordKeyField{0, 3};

@@ -1,6 +1,6 @@
 # 콘텐츠 해시 BLAKE3 전환 설계
 
-기준일: 2026-12-02, 개정 5(개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
+기준일: 2026-12-02, 개정 7(개정 7: B3b1이 교환 fixture 네 개의 blob 이름·참조를 BLAKE3로 다시 계산해 일괄 B와 CH-B3c 사이의 실패 구간을 없앰, CH-B3c는 플러그인 전환과 재내보내기 대조로 줄임, 노이즈 텍스처 대조 시험을 CH5에 더함. 개정 6: 일괄 B를 B3b1(알고리즘·형식 버전·골든)·B3b2(셰이더 도구 manifest blake3, CH11)·B3b3(필드 이름)으로 나눔, 4.1.2절 형식 버전 표. 개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
 
 개정 1은 같은 날 사용자 지시로 썼다: "BLAKE3 전환 스펙으로 잡아둬", "왜 Encoding이라는 폴더에 있는거지". 개정 2는 교차 리뷰(막는 문제 3, 중요 9, 경미 7)를 모두 반영했다.
 
@@ -42,7 +42,7 @@
 | CH2 | 값 타입은 목적 이름 **`ContentHash`**다(32 byte, `ToHex`·`ParseHex`·`==`·`SeededHash<ContentHash>`). Core `Core/Hash/ContentHash.h`에 둔다. 계산기는 **`ContentHasher`**다(증분 `Update`·`Finish`, `Hash(bytes)`, 파일 해시 `HashFileContent`) | 값 타입에 알고리즘 이름(`Blake3Digest`)을 넣지 않는다. 알고리즘을 바꿀 때마다 형식·리플렉션 이름이 흔들리기 때문이다. UE `FIoHash`도 목적 이름이다 |
 | CH3 | 계산기는 새 Runtime 모듈 **`ContentHashing`**(Core/Source/Runtime/ContentHashing)이 제공한다. 이 모듈은 제3자 모듈 **`Blake3`**(Core/Source/ThirdParty/Blake3, 공식 C 구현)를 감싼다. 값 타입만 Core에 있다 | Core는 외부 의존 없이 유지한다(Crypto D7). 리플렉션(ObjectRuntime)은 값 타입만 알면 된다. UE와 다른 점: UE Core는 BLAKE3에 직접 의존한다. 버린 대안: BLAKE3 자체 구현(SIMD 커널 넷과 트리라 [어려우면 외부 lib] 기준에 해당), Core 의존 예외 |
 | CH4 | 제3자 모듈은 항상 최적화로 빌드된다(`ThirdPartyModuleRules` `CodeOptimization.Always`). SIMD 커널(SSE2·SSE4.1·AVX2·AVX-512, NEON)은 원본의 **intrinsics 판**을 쓴다. ISA별 target은 **libsodium 선례**대로 건다: `Rocks.patch`와 manifest `modifications`로 upstream 커널 파일(`blake3_sse2.c`·`_sse41.c`·`_avx2.c`·`_avx512.c`) 머리에 `#pragma clang attribute push(__attribute__((target("..."))), apply_to = function)`과 pop을 넣고, manifest `pragmaDirectives`에 기록한다 | upstream 디렉터리는 `NativeSources` 검사에서 빠지고 pragma는 manifest가 기록하므로, 정책 개정 없이 기존 기반으로 된다(Sodium/ThirdParty.json). 버린 대안 둘: 글루 TU에 pragma(글루는 라이브러리 폴더 바로 아래에만 둘 수 있고 외부 원본 검사에서 빠지지 않아 `target-attribute`에 걸림, PolicyChecks.ThirdParty.cs:225-228·PolicyChecks.cs:521-547), 파일별 `-m*` 인자(InputValidation.cs:765-766 결정 7·manifest `compileArguments` 허용 목록 ThirdPartyManifest.cs:220이 막음). 어셈블리 판은 MASM·GAS로 갈라져 버린다 |
-| CH5 | **SHA-256을 남기는 곳**: (1) 제3자 manifest의 upstream 대조(`files`·archive·`licenseSource`의 `sha256`)와 bootstrap 검사. (2) Crypto(HMAC·HKDF 등 프로토콜 알고리즘)와 ContentSigning `MakeContentScope`(ContentSignature.h:82, 프로토콜 값). (3) C# 도구끼리의 무결성(SDK manifest 파일 해시 SdkAssembly.cs:152·InstalledSdk.cs:643, 메타 캐시, BuildReuse 저장소 키). (4) 빌드 지문(CH9). (5) Metal system 도구의 정체 해시(MetalToolchain.h:44 — 셰이더 도구 지문의 일부이며, upstream 대조가 아니다) | (1)은 upstream이 공개한 값과 대조한다. (2)는 표준·프로토콜이다. (3)은 엔진 형식에 들어가지 않고, .NET `SHA256`이 OS 구현이라 하드웨어 가속이 된다. (5)는 셰이더 도구 표 지문과 같은 범주로 두되, 엔진 콘텐츠가 아니라 도구 정체다 |
+| CH5 | **SHA-256을 남기는 곳**: (1) 제3자 manifest의 upstream 대조(`files`·archive·`licenseSource`의 `sha256`)와 bootstrap 검사. (2) Crypto(HMAC·HKDF 등 프로토콜 알고리즘)와 ContentSigning `MakeContentScope`(ContentSignature.h:82, 프로토콜 값). (3) C# 도구끼리의 무결성(SDK manifest 파일 해시 SdkAssembly.cs:152·InstalledSdk.cs:643, 메타 캐시, BuildReuse 저장소 키). (4) 빌드 지문(CH9). (5) Metal system 도구의 정체 해시(MetalToolchain.h:44 — 셰이더 도구 지문의 일부이며, upstream 대조가 아니다). (6) 외부 모델이 SHA-256으로 계산한 기준과 대조하는 시험(`NoiseTexturesTests` — UE 알고리즘을 옮긴 Python 모델). (7) UE 교환 머티리얼 그래프의 노드·파라미터 id 유도(`ExchangeMaterialGraph.cpp` `Sha256Guid` — 인스턴스 override 키라 해시 일괄과 따로 정한다, `ContentGuid` 분리는 교환 세션) | (1)은 upstream이 공개한 값과 대조한다. (2)는 표준·프로토콜이다. (3)은 엔진 형식에 들어가지 않고, .NET `SHA256`이 OS 구현이라 하드웨어 가속이 된다. (5)는 셰이더 도구 표 지문과 같은 범주로 두되, 엔진 콘텐츠가 아니라 도구 정체다 |
 | CH6 | **BLAKE3로 바꾸는 곳**은 엔진이 기록하는 콘텐츠 주소와 동일성 판정 전부다(3절 표). 표에 없는 새 콘텐츠 해시도 `ContentHash`를 쓴다 | 같은 목적에 두 해시를 섞지 않는다 |
 | CH7 | 하위 호환은 두지 않는다. 바뀌는 형식은 모두 버전을 올리고, 옛 너겟·쿠킹 결과·패키지는 `UnsupportedVersion`이다. **소스 패키지도 무효**다(`BulkDataRef` 해시가 소스 패키지에 기록되고 읽을 때 대조한다 — BulkData.h:13-30, MeshSourceStorage.cpp:32). 원본 파일에서 다시 import한다. TestContent `.rasset` 20개도 다시 import한다 | [하위호환 없음] 규칙이다. 옛 패키지를 읽어 새 해시로 다시 쓰는 변환 도구는 만들지 않는다. CH-B0에서 에셋 세션이 "원본 파일 없이 Bulk에만 있는 데이터"가 있는지 확인한다. 있으면 그 원본을 먼저 저장소에 넣는다. 확인 결과(에셋 세션, 2026-11-28): 그런 데이터는 없다. TestContent `.rasset` 20개는 모두 `Programs/Sandbox/TestContent/Sources/`의 추적 원본(png 26개, Radiance.hdr)을 가리키고, 그 밖에 추적하는 패키지는 없다 |
 | CH8 | Rockpile C# 서버와 Rocks.Build(프로토콜 구현을 같이 씀, Rockpile 407행)는 BLAKE3를 NuGet 패키지로 계산한다(후보 `Blake3`, xoofx — Rust `blake3` crate 바인딩, 네이티브 의존). 토큰·설치 경로 SHA-256(Rockpile 478·543행)은 CH5 (3)으로 남긴다 | C#은 패키지를 허용한다([C++ 편의 lib 금지, C# 허용]). .NET 10에는 BLAKE3가 없다. Rockpile 891행의 "공유 프레임워크만으로 SHA-256 해결" 결정은 바뀐다(네이티브 NuGet 의존이 생긴다). Rockpile 코드는 아직 없으므로, 지금 할 일은 Rockpile 문서 개정이다 |
@@ -83,8 +83,10 @@
 | CH-B2b(완료 2026-12-02) | Core `BuildFingerprint`(CH9) — `ToolchainFingerprint`·`ToolBuildId`와 Rocks.Build 생성 코드, 그 값을 기록하는 곳의 타입 | 빌드 정보 시험, 생성 코드 |
 | CH-B2c(일괄 A로 합침 2026-12-02) | 리플렉션 타입 교체(CH13)는 일괄 A에서 한다. 두 타입을 함께 반사하는 중간 단계를 두면 같은 분기를 두 번 고치므로, 일괄 A의 기계적 이름 교체에 넣는다 | — |
 | CH-B3a | 일괄 A: 3절 모든 영역의 타입·이름 교체(출력 byte 동일), 리플렉션 타입 교체(CH13 — `Sha256Digest` 반사 제거·`ContentHash` 반사, MetaCompiler 형식 표·안내문), UE 플러그인 포함 | 전체 빌드·영역 시험(골든 변화 없음) |
-| CH-B3b | 일괄 B: `ContentHasher`를 BLAKE3로 바꾸고, 형식 버전·골든·manifest `blake3`(CH11) 갱신 | 영역 시험, 형식 버전 시험(옛 버전 `UnsupportedVersion`) |
-| CH-B3c | UE 교환(rocks-10 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환, `Tests/Bundles`의 Golden·GoldenSubstrate·GoldenBaked `.rxbundle`을 UE 5.8 플러그인으로 다시 내보냄(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요), Basic(손으로 만든 fixture)은 해시만 다시 계산 | UnrealExchange 시험. 일괄 B와 이 커밋 사이에는 교환 fixture 시험이 실패한다(공지에 적는다) |
+| CH-B3b1 | 일괄 B: `ContentHasher`를 BLAKE3로 바꾸고, 4.1.2절 형식 버전과 골든을 갱신한다(편집 중지 공지) | 영역 시험, 형식 버전 시험(옛 버전 `UnsupportedVersion`) |
+| CH-B3b2 | 셰이더 도구 적재 검사를 BLAKE3로(CH11): 제3자 manifest tool 파일의 `blake3` 칸, refresh 도구 기록(C# BLAKE3 패키지 — CH8), ShaderToolTable·ShaderToolLoader 대조 | 도구 표 시험, 적재 시험 |
+| CH-B3b3 | 필드·함수 이름의 `sha256`을 목적 이름(`hash`·`contentHash`)으로 바꾸고 `.rocksids.json`에 이름 변경을 등록한다(CH13). stable id라 binary 형식은 그대로다 | 리플렉션 왕복, ids 검사 |
+| CH-B3c | UE 교환(rocks-43 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환과 묶음 형식 v2 쓰기, 플러그인 자기 시험, Golden·GoldenSubstrate·GoldenBaked를 UE 5.8 플러그인으로 다시 내보내 B3b1이 다시 계산한 fixture와 같은지 대조(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요). Basic(손으로 만든 fixture)과 Rocks 리더는 B3b1에서 끝냈다 | UnrealExchange 시험, 플러그인 자기 시험. fixture는 B3b1에서 v2라 그 사이 실패 구간이 없다 |
 | CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage` | 여덟 장치 self-test, 정책 통과 |
 | CH-L1 | 큰 입력 병렬 해시(Task subtree) | 측정 뒤 |
 | CH-L2 | Rockpile C#·Rocks.Build BLAKE3 구현(Rockpile R0 코드 단계에 포함) | C++ ↔ C# 골든 byte 일치(RT01) |
@@ -115,8 +117,39 @@
 ### 4.1.1 일괄 A 경계(CH-B3a, 2026-12-02)
 
 - **바꾼 것.** `Sha256Digest` → `ContentHash`, 계산기 `Sha256` → `ContentHasher`(`Sha256::Hash` → `ContentHasher::Hash`), `HashFileSha256` → `HashFileContent`, include, 계산기를 쓰는 모듈의 `ContentHashing` 의존. 리플렉션은 `ContentHash`만 반사한다(CH13 — MetaCompiler 형식 표 `rocks::ContentHash` → Digest256, 안내문). 내부는 SHA-256이라 출력 byte는 같다.
-- **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 `ContentGuid` 분리는 일괄 B 뒤 교환 세션이 한다), UE 플러그인 `RocksExport`(CH-B3c).
+- **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 `ContentGuid` 분리는 일괄 B 뒤 교환 세션이 한다), UE 플러그인 `RocksExport`(CH-B3c), 외부 모델 대조 시험 `NoiseTexturesTests`(B3b1에서 되돌림 — 4.1.2절).
 - **일괄 B로 미룬 것.** 필드·함수 이름의 `sha256`(`BulkDataRef::sha256`, `preprocessedSha256` 등 — 텍스트 형식의 이름이 바뀌어 출력 byte가 달라지므로 형식 버전을 올리는 일괄 B에서 `.rocksids.json` 이름 변경 등록과 함께 한다).
+
+### 4.1.2 일괄 B 형식 버전(CH-B3b1)
+
+콘텐츠 해시를 기록하는 형식은 모두 버전을 올린다(CH7). 옛 판은 `UnsupportedVersion`이다.
+
+| 형식 | 상수 | 판 |
+|---|---|---|
+| 패키지(소스·쿠킹, `BulkDataRef` 해시) | `PackageFormatVersion` | 3 → 4 |
+| sidecar(.rbsb·.rbso) | `SidecarFormatVersion` | 1 → 2 |
+| 쿠킹 매니페스트 | `CookedManifestFormatVersion` | 5 → 6 |
+| 쿠커 cookKey | `CookerVersion` | 1 → 2 |
+| AssetIndex 캐시 | `AssetIndexCacheFormatVersion` | 2 → 3 |
+| import 기록 | `ImportRecordVersion` | 2 → 3 |
+| 너겟 키(모든 쿠커 공통 머리) | `NuggetKeyFormatVersion` | 1 → 2 |
+| 너겟 파일·기록 | `NuggetFileVersion`·`NuggetRecordSchemaVersion` | 2 → 3, 1 → 2 |
+| 셰이더 라이브러리 | `ShaderLibraryVersion` | 3 → 4 |
+| 셰이더 워커 메시지 | `ShaderWorkerMessageVersion` | 4 → 5 |
+| 머티리얼 셰이더 집합·묶음 기록·IR 해시 | `MaterialShaderSetFormatVersion`·`MaterialShaderBundleRecordVersion`·`IrHashFormatVersion` | 2 → 3, 2 → 3, 3 → 4 |
+| 오디오 플랫폼 데이터 | `AudioPlatformDataVersion` | 1 → 2 |
+| UE 교환 번들 | `UnrealExchangeBundleFormatVersion` | 1 → 2(플러그인 쪽은 CH-B3c) |
+| Sparks bytecode(`.sparkc` — 원문 content·interface 해시) | `BytecodeFormatVersion` | 6 → 7(B3b1 리뷰 반영) |
+
+시험이 드러내는 나머지(골든·해시를 담는 값 형식)는 같은 커밋에서 올리고 이 표에 더한다. 전체 시험에서 더 드러난 형식은 없었고, 리뷰가 Sparks bytecode를 찾았다(위 표). 압축 사전 지문(사전 해시 앞 8 byte)은 블록 컨테이너 안에만 있고 컨테이너는 패키지·너겟 안에 있으므로 위 판으로 덮인다.
+
+B3b1에서 함께 한 것:
+
+- **골든.** 고정 값은 시험이 실패 문구로 남긴 실제 값으로 바꿨다: 패키지·sidecar·매니페스트 digest와 byte 배열, AssetIndex 명령 fixture(`AssetIndexCommandletFixtures.h`), ClassDefaults 지문 표(origin에서 빠져 있던 IF1b fixture 클래스 4줄 포함), 압축 사전 컨테이너 CRC, NodeGraph 의미 해시, 셰이더 작업 리터럴 키, 오디오 형식·디코드 digest(x64 값 — ARM64 값은 원래대로 그 기기 측정 뒤), Sparks 코퍼스 `.bc`의 content 줄. 다음 판을 거부하는 시험은 리터럴 판 대신 `버전 + 1`을 쓴다.
+- **교환 fixture.** `Tests/Bundles`의 네 묶음은 blob byte를 그대로 두고 이름(`blobs/<2자>/<hex>.bin`)과 JSON의 `"blob"` 참조를 BLAKE3로 다시 계산했고 `formatVersion`을 2로 올렸다(시험 소스의 같은 hex도 바꿈). byte가 같으므로 플러그인이 다시 내보내도 이름이 같아야 한다 — CH-B3c가 그것을 대조한다.
+- **실패 주입 루프.** 교환 시험의 `for (attempt = 1;; ++attempt)` 루프 11곳은 실패가 `OutOfMemory`가 아니면 `REQUIRE`로 멈춘다. 전에는 `CHECK` 뒤 `continue`라, 할당과 상관없는 오류(옛 판 fixture)에서 끝나지 않고 실패 문구를 계속 썼다.
+- **엔진 기본 머티리얼.** 저장소의 `Engine/Content/Materials/M_DefaultSurface.rasset`은 패키지 v3라 읽히지 않으므로(하위 호환 없음 — v3의 해시는 SHA-256이라 옮길 수도 없다) 원본 `Engine/SourceArt/Materials/M_DefaultSurface.rmaterial`에서 `asset-import`로 새로 만들었다. 새 임포트는 새 id를 받으므로 고정 id `EngineDefaultSurfaceMaterialId`와 `Engine/Config/EngineContent.json` 항목을 새 id(740a1bef-3301-4c55-bd57-1e11ac78a5f3)로 함께 바꿨다. Sandbox TestContent 패키지는 CH-B5에서 같은 방식으로 다시 만든다.
+- **SHA-256으로 남긴 시험(CH5).** `RenderBase_NoiseTexturesMatchUeData`는 UE 알고리즘을 따로 옮긴 Python 모델이 계산한 SHA-256과 대조하는 외부 기준이라 Core `Sha256`으로 되돌렸다.
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
 

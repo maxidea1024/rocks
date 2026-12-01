@@ -20,7 +20,7 @@
 //   auto raw = DecodeNuggetValue(allocator, view.Value().record.values[0], stored.View(), out);
 namespace rocks {
 
-inline constexpr uint32 NuggetFileVersion = 2;
+inline constexpr uint32 NuggetFileVersion = 3;
 // 머리 크기다(magic 4 + 버전 4 + Record byte 수 8 + Record SHA-256 32).
 inline constexpr usize NuggetFileHeadBytes = 48;
 

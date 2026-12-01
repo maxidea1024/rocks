@@ -52,7 +52,8 @@ public:
         return *ops_;
     }
 
-    // 함수를 선언한 클래스의 lease다(호출 대상은 그 클래스이거나 파생이다).
+    // 함수를 선언한 클래스·interface의 lease다(호출 대상은 그 클래스이거나 파생, interface 함수면
+    // 그 interface를 구현한 클래스의 객체다 — Docs/Design/InterfaceReflection.ko.md IR-D7).
     const TypeLease& Owner() const noexcept {
         return owner_;
     }

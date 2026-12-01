@@ -357,7 +357,7 @@ TEST(Audio_CookResampler_DeterministicGolden) {
     char hex[ContentHash::HexBytes + 1];
     ContentHasher::Hash(firstBytes).ToHex(hex);
     CHECK(StringView(hex) ==
-          StringView("d9c916815ba2d2b92c54b9417c6f8c6462d79dbef9540953629306fc84660073"));
+          StringView("dbc11e66c0b02435bcf88a127b23f6cd293b287736b2d7565d94c5fb0b4fa3c1"));
 #endif
 }
 

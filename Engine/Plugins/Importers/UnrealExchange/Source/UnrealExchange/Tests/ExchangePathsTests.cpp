@@ -18,7 +18,7 @@ constexpr uint64 PathFuzzSeed = 0x5558316150415448ull;
 constexpr uint32 PathFuzzCount = 2000;
 constexpr StringView DefaultRoot = "/Game/Unreal";
 
-// 원래 경로 접두의 해시 접미("-" + SHA-256 앞 8자)다.
+// 원래 경로 접두의 해시 접미("-" + BLAKE3 앞 8자)다.
 void AppendHashSuffix(StringView prefix, StringBuilderBase& out) noexcept {
     const ContentHash digest = ContentHasher::Hash(
         Span<const uint8>(reinterpret_cast<const uint8*>(prefix.Data()), prefix.ByteCount()));
@@ -296,7 +296,7 @@ TEST(UnrealExchange_MapPathFailures) {
                 ExchangePathOutcome result;
                 auto made = MapUnrealObjectPath(paths[which], roots[which], small, result);
                 if (!made) {
-                    CHECK(made.Error() == ErrorCode::OutOfMemory && small.IsEmpty());
+                    REQUIRE(made.Error() == ErrorCode::OutOfMemory && small.IsEmpty());
                     CHECK(result.failure == ExchangePathOutcome::Failure::None);
                     ++failures;
                     continue;

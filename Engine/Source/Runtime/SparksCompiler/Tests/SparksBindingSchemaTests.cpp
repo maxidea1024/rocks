@@ -800,6 +800,28 @@ TEST(SparksBindingSchema_EventS1120) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// `interfaces` 원소(Docs/Design/InterfaceReflection.ko.md 10절): PascalCase 이름, 중복·자기 이름
+// 불가(생성기가 만들지 않는 조합 — S1120). 이름이 interface인지는 Compilation이 본다.
+TEST(SparksBindingSchema_ImplementedInterfaces) {
+    SystemAllocator allocator;
+    {
+        CHECK(Accepts(
+            ObjectType(allocator, "object", "\"interfaces\": [\"Usable\", \"Rankable\"]").View()));
+        CHECK(Rejects(
+            ObjectType(allocator, "object", "\"interfaces\": [\"Usable\", \"Usable\"]").View(), 10,
+            26));
+        CHECK(FirstSays(
+            ObjectType(allocator, "object", "\"interfaces\": [\"Usable\", \"Usable\"]").View(),
+            "Interface 'Usable' is listed twice."));
+        CHECK(Rejects(ObjectType(allocator, "object", "\"interfaces\": [\"T\"]").View(), 10, 16));
+        CHECK(FirstSays(ObjectType(allocator, "object", "\"interfaces\": [\"T\"]").View(),
+                        "A type cannot implement itself."));
+        CHECK(
+            Rejects(ObjectType(allocator, "asset", "\"interfaces\": [\"lower\"]").View(), 10, 16));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 오류가 여럿이면 모두 알린다.
 // kind × kind가 제한하는 key 전체다. 허용하지 않으면 그 key의 진단 하나로 끝나고 값(틀린 값 5)은
 // 검사하지 않는다. 허용하면 틀린 값의 진단 하나다.
@@ -834,6 +856,15 @@ TEST(SparksBindingSchema_KindRestrictedKeys) {
          {"object", "asset", "struct", "interface"}},
         {"events", "object", "'events' must be an array.", {"object", "", "", ""}},
         {"cases", "enum", "'cases' must be an array.", {"enum", "", "", ""}},
+        // 구현 interface와 Sparks 구현 가능 여부(Docs/Design/InterfaceReflection.ko.md 10절).
+        {"interfaces",
+         "object and asset",
+         "'interfaces' must be an array.",
+         {"object", "asset", "", ""}},
+        {"scriptImplementable",
+         "interface",
+         "'scriptImplementable' must be true or false.",
+         {"interface", "", "", ""}},
     };
     constexpr StringView Kinds[] = {"object", "asset", "struct", "enum", "interface"};
     SystemAllocator allocator;

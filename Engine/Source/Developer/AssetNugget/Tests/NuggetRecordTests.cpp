@@ -266,7 +266,9 @@ TEST(NuggetRecord_FormatTampering) {
 
     CHECK(ReadNuggetRecord(allocator, RawRecord(allocator, Guid{1, 1}, 1, good).View()).Error() ==
           ErrorCode::CorruptData);
-    CHECK(ReadNuggetRecord(allocator, RawRecord(allocator, NuggetRecordSchema, 2, good).View())
+    CHECK(ReadNuggetRecord(
+              allocator,
+              RawRecord(allocator, NuggetRecordSchema, NuggetRecordSchemaVersion + 1, good).View())
               .Error() == ErrorCode::Unsupported);
     const uint8 garbage[] = {1, 2, 3};
     CHECK(ReadNuggetRecord(allocator, garbage).Error() == ErrorCode::CorruptData);

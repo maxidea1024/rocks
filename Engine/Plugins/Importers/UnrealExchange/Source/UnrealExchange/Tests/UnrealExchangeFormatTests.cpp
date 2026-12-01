@@ -12,7 +12,7 @@ using namespace rocks;
 namespace unreal_exchange_format_tests_file {
 
 TEST(UnrealExchange_BundleFormatVersion) {
-    REQUIRE(UnrealExchangeBundleFormatVersion == 1);
+    REQUIRE(UnrealExchangeBundleFormatVersion == 2);
     CHECK(UnrealPathComponentMaxBytes == 64);
     CHECK(UnrealPathHashChars == 8);
     CHECK(UnrealPathMaxBytes == 256);

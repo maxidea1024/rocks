@@ -38,8 +38,8 @@ TEST(UnrealExchange_ReadAllocationFailures) {
             failing.FailOnAttempt(attempt);
             auto read = ReadExchangeBundle(files, FixtureDirectory, {}, bundle, diagnostics);
             if (!read) {
-                CHECK(read.Error() == ErrorCode::OutOfMemory && bundle.Assets().IsEmpty() &&
-                      bundle.Directory().IsEmpty());
+                REQUIRE(read.Error() == ErrorCode::OutOfMemory && bundle.Assets().IsEmpty() &&
+                        bundle.Directory().IsEmpty());
                 CHECK(diagnostics.Count(ExchangeSeverity::Error) == 0);
                 CHECK(files.OpenHandles() == 0);
                 ++failures;
@@ -81,7 +81,7 @@ TEST(UnrealExchange_ReadDiagnosticAllocationFailures) {
         REQUIRE(LoadFixture(allocator, files));
         StringBuilder<256> path(allocator);
         REQUIRE(FixtureFile("bundle.json", path));
-        REQUIRE(files.ReplaceOnce(path.View(), "\"formatVersion\": 1,", "\"formatVersion\": 3,"));
+        REQUIRE(files.ReplaceOnce(path.View(), "\"formatVersion\": 2,", "\"formatVersion\": 3,"));
         test::NFailAllocator failing(allocator);
         ExchangeBundle bundle(allocator);
         ExchangeDiagnostics diagnostics(failing);
@@ -99,8 +99,8 @@ TEST(UnrealExchange_ReadDiagnosticAllocationFailures) {
         REQUIRE(files.ReplaceOnce(path.View(), "\"class\": \"Material\",",
                                   "\"class\": \"Texture2D\","));
         StringBuilder<256> blob(allocator);
-        REQUIRE(FixtureFile("blobs/03/"
-                            "0334fbb141542de36bbfbced8364565fcdbdb4cbf754b7ac48badeebd9eebba8.bin",
+        REQUIRE(FixtureFile("blobs/b7/"
+                            "b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369.bin",
                             blob));
         REQUIRE(files.Remove(blob.View()));
         uint32 failures = 0;

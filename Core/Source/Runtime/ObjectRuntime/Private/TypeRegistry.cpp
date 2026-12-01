@@ -244,6 +244,11 @@ Result<TypeLease> TypeRegistry::Clone(void* pointer) noexcept {
     return Result<TypeLease>::Success(TypeLease(this, record));
 }
 
+bool TypeRegistry::IsCurrentRecord(const void* pointer) const noexcept {
+    platform::LockGuard lock(gate_);
+    return !static_cast<const Record*>(pointer)->retired;
+}
+
 void TypeRegistry::Release(void* pointer) noexcept {
     platform::LockGuard lock(gate_);
     auto* record = static_cast<Record*>(pointer);
@@ -409,7 +414,61 @@ Result<void> TypeRegistry::Unregister(TypeRegistrationToken token) noexcept {
         mutating_ = false;
     }
 
+    // 이 레코드가 붙잡던 옛 revision이 풀렸을 수 있다(Docs/Design/TypeRevision.ko.md TR-D4).
+    static_cast<void>(CollectRetired());
     return Result<void>::Success();
+}
+
+Result<usize> TypeRegistry::CollectRetired() noexcept {
+    if (platform::CurrentThreadId() != ownerThread_) {
+        return Result<usize>::Failure(ErrorCode::WrongThread);
+    }
+
+    usize collected = 0;
+    for (;;) {
+        Record* removed = nullptr;
+        {
+            platform::LockGuard lock(gate_);
+            if (mutating_) {
+                return Result<usize>::Failure(ErrorCode::Busy);
+            }
+
+            for (Record* record = records_; record; record = record->next) {
+                if (record->retired && record->leases == 0 && record->dependents == 0) {
+                    removed = record;
+                    break;
+                }
+            }
+
+            if (removed == nullptr) {
+                return Result<usize>::Success(collected);
+            }
+
+            // 목록에서 뗀다(색인에는 이미 없다 — RegisterRevision이 뗐다).
+            if (removed->previous != nullptr) {
+                removed->previous->next = removed->next;
+            } else {
+                records_ = removed->next;
+            }
+
+            if (removed->next != nullptr) {
+                removed->next->previous = removed->previous;
+            }
+
+            removed->next = nullptr;
+            removed->previous = nullptr;
+            mutating_ = true;
+        }
+
+        // 해제가 의존 대상(옛 base 등)의 계수를 내리면 다음 바퀴가 이어서 해제한다.
+        DestroyRecord(removed);
+        {
+            platform::LockGuard lock(gate_);
+            mutating_ = false;
+        }
+
+        ++collected;
+    }
 }
 
 Result<void> TypeRegistry::Shutdown() noexcept {
@@ -466,9 +525,25 @@ Result<void> TypeRegistry::Shutdown() noexcept {
 TypeStats TypeRegistry::Stats() const noexcept {
     platform::LockGuard lock(gate_);
     TypeStats stats;
+    const auto isRetired = [](const Record* target) noexcept {
+        return target != nullptr && target->retired;
+    };
     for (Record* record = records_; record; record = record->next) {
+        if (record->retired) {
+            ++stats.retiredTypes;
+            stats.retiredLeases += record->leases;
+            continue;
+        }
+
         ++stats.registeredTypes;
         stats.leases += record->leases;
+        bool bound = isRetired(record->base);
+        for (usize index = 0; record->subobjectTypes && index < record->schema.subobjects.Size();
+             ++index) {
+            bound = bound || isRetired(record->subobjectTypes[index]);
+        }
+
+        stats.boundToRetired += bound ? 1 : 0;
     }
 
     return stats;
@@ -488,7 +563,7 @@ Result<void> TypeRegistry::ListTypeVersions(Array<TypeVersionEntry>& out) const 
         }
 
         for (Record* record = records_; record; record = record->next) {
-            ++count;
+            count += record->retired ? 0 : 1;
         }
     }
 
@@ -500,6 +575,12 @@ Result<void> TypeRegistry::ListTypeVersions(Array<TypeVersionEntry>& out) const 
     {
         platform::LockGuard lock(gate_);
         for (Record* record = records_; record; record = record->next) {
+            // 옛 revision은 cook key의 타입 집합에 들지 않는다(Docs/Design/TypeRevision.ko.md
+            // TR-D1).
+            if (record->retired) {
+                continue;
+            }
+
             // enum 레코드도 schema.id를 채운다(RegisterEnum). enum은 스키마 버전이 없다.
             const uint32 version = record->kind == TypeKind::Enum ? 0u : record->schema.version;
             (void)out.TryPushBack(TypeVersionEntry{record->schema.id, record->kind, version});

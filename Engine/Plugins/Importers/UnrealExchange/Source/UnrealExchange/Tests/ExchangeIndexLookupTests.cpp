@@ -161,7 +161,7 @@ TEST(UnrealExchange_IndexLookup) {
             ExchangeIndexLookup failingLookup(index, failing);
             auto found = failingLookup.Find(query.objectPath, query.former);
             if (!found) {
-                CHECK(found.Error() == ErrorCode::OutOfMemory);
+                REQUIRE(found.Error() == ErrorCode::OutOfMemory);
                 ++failures;
                 continue;
             }
@@ -177,7 +177,7 @@ TEST(UnrealExchange_IndexLookup) {
         ExchangeIndexLookup failingLookup(index, failing);
         auto pathTaken = failingLookup.PathTaken("/Game/A");
         if (!pathTaken) {
-            CHECK(pathTaken.Error() == ErrorCode::OutOfMemory);
+            REQUIRE(pathTaken.Error() == ErrorCode::OutOfMemory);
             ++failures;
             continue;
         }

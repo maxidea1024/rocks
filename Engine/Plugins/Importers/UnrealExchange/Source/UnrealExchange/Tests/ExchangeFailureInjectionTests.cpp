@@ -15,9 +15,9 @@ namespace exchange_failure_injection_tests_file {
 constexpr usize LongDirectoryBytes = 600;
 constexpr uint32 LargeLayoutCount = 20000;
 
-constexpr StringView PixelsHex = "0334fbb141542de36bbfbced8364565fcdbdb4cbf754b7ac48badeebd9eebba8";
+constexpr StringView PixelsHex = "b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369";
 constexpr StringView SlotNamesHex =
-    "0f88646c73f1452bd75860b1581d665ce9d289117aa4da99bc4e27a237467769";
+    "67963a6ab09b18f2b4b5b88c20074d272f0a3001c2c40820db2cb22488a07b3a";
 
 // fixture 편집 하나다(from이 비어 있으면 file을 지운다).
 struct FixtureEdit {
@@ -91,15 +91,15 @@ TEST(UnrealExchange_ReadDiagnosticExhaustion) {
         };
         const FixtureEdit conflict[] = {
             {"assets/Game/Textures/T_Rock.json", PixelsHex,
-             "4fb8f2852abd9d09c1bffa387cb002163d2be61141df31898e80fe15aa"
-             "f76148"}};
+             "405dd74323b1f86fc4f7dd910534638a304221c21785b4b32f433d3fc5"
+             "d52aee"}};
         const FixtureEdit mismatch[] = {{"assets/Game/Materials/MI_Rock.json",
                                          "\"class\": \"Material\",", "\"class\": \"Texture2D\","}};
         const FixtureEdit missingBlob[] = {
-            {"blobs/03/0334fbb141542de36bbfbced8364565fcdbdb4cbf754b7ac48badeebd9eebba8.bin", "",
+            {"blobs/b7/b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369.bin", "",
              ""}};
         const FixtureEdit version[] = {
-            {"bundle.json", "\"formatVersion\": 1,", "\"formatVersion\": 2,"}};
+            {"bundle.json", "\"formatVersion\": 2,", "\"formatVersion\": 3,"}};
         struct Scenario {
             Span<const FixtureEdit> edits;
             usize diagnostics;
@@ -128,7 +128,7 @@ TEST(UnrealExchange_ReadDiagnosticExhaustion) {
         REQUIRE(ReadExchangeBundle(files, FixtureDirectory, {}, bundle, diagnostics));
         StringBuilder<256> blob(allocator);
         REQUIRE(FixtureFile(
-            "blobs/03/0334fbb141542de36bbfbced8364565fcdbdb4cbf754b7ac48badeebd9eebba8.bin", blob));
+            "blobs/b7/b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369.bin", blob));
         REQUIRE(files.Remove(blob.View()));
         test::NFailAllocator failing(allocator);
         ExchangeDiagnostics noisy(failing);
@@ -244,7 +244,7 @@ TEST(UnrealExchange_DirectoryPathForms) {
             failing.FailOnAttempt(attempt);
             auto read = ReadExchangeBundle(files, directory.View(), {}, bundle, diagnostics);
             if (!read) {
-                CHECK(read.Error() == ErrorCode::OutOfMemory && bundle.Assets().IsEmpty());
+                REQUIRE(read.Error() == ErrorCode::OutOfMemory && bundle.Assets().IsEmpty());
                 ++failures;
                 continue;
             }
@@ -374,9 +374,9 @@ TEST(UnrealExchange_BlobUseCombinations) {
         const FixtureEdit reuse[] = {
             {"assets/Game/Textures/T_Rock.json", "\"source\": {",
              "\"source\": {\"extra\": [{\"blob\": "
-             "\"0334fbb141542de36bbfbced8364565fcdbdb4cbf754b7ac48badeebd9eebba8\", \"bytes\": 16, "
+             "\"b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369\", \"bytes\": 16, "
              "\"layout\": \"u8\", \"components\": 4, \"count\": 4}, {\"blob\": "
-             "\"0334fbb141542de36bbfbced8364565fcdbdb4cbf754b7ac48badeebd9eebba8\", \"bytes\": 16, "
+             "\"b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369\", \"bytes\": 16, "
              "\"layout\": \"u8\", \"components\": 2, \"count\": 8}], "}};
         MemoryFiles files(allocator);
         REQUIRE(LoadFixture(allocator, files));
@@ -394,7 +394,7 @@ TEST(UnrealExchange_BlobUseCombinations) {
         const FixtureEdit recount[] = {
             {"assets/Game/Meshes/SM_Rock.json", "\"data\": {",
              "\"data\": {\"again\": {\"blob\": "
-             "\"0f88646c73f1452bd75860b1581d665ce9d289117aa4da99bc4e27a237467769\", \"bytes\": 16, "
+             "\"67963a6ab09b18f2b4b5b88c20074d272f0a3001c2c40820db2cb22488a07b3a\", \"bytes\": 16, "
              "\"layout\": \"names\", \"components\": 1, \"count\": 1}, "}};
         MemoryFiles files(allocator);
         REQUIRE(LoadFixture(allocator, files));
@@ -412,9 +412,9 @@ TEST(UnrealExchange_BlobUseCombinations) {
         const FixtureEdit doubled[] = {
             {"assets/Game/Textures/T_Rock.json", "\"source\": {",
              "\"source\": {\"extra\": {\"blob\": "
-             "\"4fb8f2852abd9d09c1bffa387cb002163d2be61141df31898e80fe15aaf76148\", \"bytes\": 16, "
+             "\"405dd74323b1f86fc4f7dd910534638a304221c21785b4b32f433d3fc5d52aee\", \"bytes\": 16, "
              "\"layout\": \"u8\", \"components\": 4, \"count\": 4}, "},
-            {"blobs/03/0334fbb141542de36bbfbced8364565fcdbdb4cbf754b7ac48badeebd9eebba8.bin", "",
+            {"blobs/b7/b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369.bin", "",
              ""}};
         MemoryFiles files(allocator);
         REQUIRE(LoadFixture(allocator, files));
@@ -548,7 +548,7 @@ TEST(UnrealExchange_PlanAllocationEdges) {
             failing.FailOnAttempt(attempt);
             auto planned = PlanExchangeImport(bundle, options, plan, diagnostics);
             if (!planned) {
-                CHECK(planned.Error() == ErrorCode::OutOfMemory && plan.Units().IsEmpty());
+                REQUIRE(planned.Error() == ErrorCode::OutOfMemory && plan.Units().IsEmpty());
                 CHECK(diagnostics.Find(AssetDiagnosticCode::InvalidPath) == nullptr);
                 ++failures;
                 continue;
@@ -622,7 +622,7 @@ TEST(UnrealExchange_WideDataAllocationFailures) {
             failing.FailOnAttempt(attempt);
             auto read = ReadExchangeBundle(files, SyntheticDirectory, {}, bundle, diagnostics);
             if (!read) {
-                CHECK(read.Error() == ErrorCode::OutOfMemory && bundle.Assets().IsEmpty());
+                REQUIRE(read.Error() == ErrorCode::OutOfMemory && bundle.Assets().IsEmpty());
                 ++failures;
                 continue;
             }

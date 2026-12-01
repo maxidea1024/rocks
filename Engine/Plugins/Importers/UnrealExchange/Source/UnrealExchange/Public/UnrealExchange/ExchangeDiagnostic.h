@@ -51,7 +51,7 @@ enum class ExchangeIssue : uint8 {
     RedirectConflict,  // redirect from이 에셋 경로와 겹치거나 to가 다른 from(text = from)
     BlobConflict,      // 같은 blob hex를 다른 bytes로 적음(text = hex)
     BlobSize,          // blob 파일 크기·참조 크기 불일치(text = hex)
-    BlobHash,          // blob SHA-256 불일치(text = hex)
+    BlobHash,          // blob BLAKE3 불일치(text = hex)
     BlobLayout,        // 가변 배치 파싱 실패(text = hex)
     LimitExceeded,     // 상한 초과(10.4절 16번, text = 키)
     Version,           // 모르는 formatVersion(UnsupportedBundleVersion)

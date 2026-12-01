@@ -40,8 +40,8 @@ bool detail::SlotDescriptionMatches(const ParameterSchema& parameter, const Runt
            value->size == expected.size && value->alignment == expected.alignment;
 }
 
-Result<FunctionHandle> TypeRegistry::FindFunction(TypeId type, Guid functionId) noexcept {
-    platform::LockGuard lock(gate_);
+template <class Match>
+Result<FunctionHandle> TypeRegistry::FindFunctionLocked(TypeId type, Match match) noexcept {
     if (closed_) {
         return Result<FunctionHandle>::Failure(ErrorCode::ShuttingDown);
     }
@@ -51,20 +51,38 @@ Result<FunctionHandle> TypeRegistry::FindFunction(TypeId type, Guid functionId) 
         return Result<FunctionHandle>::Failure(ErrorCode::NotFound);
     }
 
-    if (record->kind != TypeKind::Class) {
+    if (record->kind != TypeKind::Class && record->kind != TypeKind::Interface) {
         return Result<FunctionHandle>::Failure(ErrorCode::TypeMismatch);
     }
 
+    // 찾은 함수의 handle은 선언한 타입(클래스·interface)의 lease를 쥔다.
+    const auto found = [&](Record* owner, usize index) noexcept -> Result<FunctionHandle> {
+        auto lease = LeaseLocked(owner);
+        if (!lease) {
+            return Result<FunctionHandle>::Failure(lease.Error());
+        }
+
+        return Result<FunctionHandle>::Success(FunctionHandle(
+            Move(lease.Value()), owner->schema.functions[index], owner->ops.functions[index]));
+    };
+
+    // 기반 사슬(클래스 함수 — 리플렉션 override가 interface 함수를 가린다, interface면 interface
+    // 사슬)을 먼저 보고, 클래스는 그 뒤 구현 표 순서로 각 interface의 자기 함수를 본다(Docs/Design/
+    // InterfaceReflection.ko.md IR-D7·IF1c — 펼친 표가 조상 interface 항목도 싣는다).
     for (Record* at = record; at; at = at->base) {
         for (usize index = 0; index < at->schema.functions.Size(); ++index) {
-            if (at->schema.functions[index].id == functionId) {
-                auto lease = LeaseLocked(at);
-                if (!lease) {
-                    return Result<FunctionHandle>::Failure(lease.Error());
-                }
+            if (match(at->schema.functions[index])) {
+                return found(at, index);
+            }
+        }
+    }
 
-                return Result<FunctionHandle>::Success(FunctionHandle(
-                    Move(lease.Value()), at->schema.functions[index], at->ops.functions[index]));
+    for (usize entry = 0; record->interfaceTypes && entry < record->schema.interfaces.Size();
+         ++entry) {
+        Record* owner = record->interfaceTypes[entry];
+        for (usize index = 0; index < owner->schema.functions.Size(); ++index) {
+            if (match(owner->schema.functions[index])) {
+                return found(owner, index);
             }
         }
     }
@@ -72,37 +90,19 @@ Result<FunctionHandle> TypeRegistry::FindFunction(TypeId type, Guid functionId) 
     return Result<FunctionHandle>::Failure(ErrorCode::NotFound);
 }
 
+Result<FunctionHandle> TypeRegistry::FindFunction(TypeId type, Guid functionId) noexcept {
+    platform::LockGuard lock(gate_);
+    return FindFunctionLocked(type, [functionId](const FunctionSchema& function) noexcept {
+        return function.id == functionId;
+    });
+}
+
 Result<FunctionHandle> TypeRegistry::FindFunctionByName(TypeId type, StringView text) noexcept {
     const Span<const char> name(text.Data(), text.ByteCount());
     platform::LockGuard lock(gate_);
-    if (closed_) {
-        return Result<FunctionHandle>::Failure(ErrorCode::ShuttingDown);
-    }
-
-    Record* record = FindLocked(type);
-    if (record == nullptr) {
-        return Result<FunctionHandle>::Failure(ErrorCode::NotFound);
-    }
-
-    if (record->kind != TypeKind::Class) {
-        return Result<FunctionHandle>::Failure(ErrorCode::TypeMismatch);
-    }
-
-    for (Record* at = record; at; at = at->base) {
-        for (usize index = 0; index < at->schema.functions.Size(); ++index) {
-            if (EqualsIgnoringAsciiCase(EffectiveFunctionName(at->schema.functions[index]), name)) {
-                auto lease = LeaseLocked(at);
-                if (!lease) {
-                    return Result<FunctionHandle>::Failure(lease.Error());
-                }
-
-                return Result<FunctionHandle>::Success(FunctionHandle(
-                    Move(lease.Value()), at->schema.functions[index], at->ops.functions[index]));
-            }
-        }
-    }
-
-    return Result<FunctionHandle>::Failure(ErrorCode::NotFound);
+    return FindFunctionLocked(type, [name](const FunctionSchema& function) noexcept {
+        return EqualsIgnoringAsciiCase(EffectiveFunctionName(function), name);
+    });
 }
 
 FunctionCall::~FunctionCall() noexcept {
