@@ -24,7 +24,8 @@ public:
     // 모든 mip을 강제로 상주시킨다(전역 강제 — 저장 설정).
     ROCKS_PROPERTY()
     uint8 globalForceMipLevelsToBeResident : 1 = 0;
-    // 시네마틱 mip 수다(계약 — 0이 아니면 UnsupportedSetting, 12.5.1절).
+    // 시네마틱 mip 수다(쿠킹 편향에 넣지 않고 런타임이 비시네마틱일 때 뺀다 — AssetSystem 12.5.1절
+    // 4·7번, OnlyFirstMip이 남길 mip도 정한다).
     ROCKS_PROPERTY() int32 numCinematicMipLevels = 0;
 
     // TextureStreaming 표 handle이다(게임 lane 전용, 저장하지 않음).

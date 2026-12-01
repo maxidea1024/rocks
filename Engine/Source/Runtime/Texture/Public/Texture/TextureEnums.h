@@ -147,7 +147,8 @@ enum class TextureSamplerFilter : uint8 {
     AnisotropicLinear = 4,
 };
 
-// mip 로드 방식이다(UE ETextureMipLoadOptions — OnlyFirstMip은 계약).
+// mip 로드 방식이다(UE ETextureMipLoadOptions — OnlyFirstMip은 쿠킹이 단일 mip으로 만든다,
+// AssetSystem 12.5.1절 7).
 ROCKS_ENUM()
 enum class TextureMipLoadOptions : uint8 {
     Default = 0,

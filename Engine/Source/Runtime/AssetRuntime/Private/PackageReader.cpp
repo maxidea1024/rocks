@@ -1241,6 +1241,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ParameterKindConflict";
     case AssetDiagnosticCode::ParameterIdCollision:
         return "ParameterIdCollision";
+    case AssetDiagnosticCode::OnlyFirstMipIgnored:
+        return "OnlyFirstMipIgnored";
     }
 
     return "Unknown";
@@ -1267,6 +1269,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::UntranslatedMaterialNode:
     case AssetDiagnosticCode::ParameterDefaultConflict:
     case AssetDiagnosticCode::ParameterIdCollision:
+    case AssetDiagnosticCode::OnlyFirstMipIgnored:
     case AssetDiagnosticCode::NotDurable:
     case AssetDiagnosticCode::NonFiniteAttribute:
     case AssetDiagnosticCode::UvOutOfRange:

@@ -481,20 +481,38 @@ TEST(TextureCook_NuggetHeader) {
     CHECK(ReadTextureNuggetHeader(broken.View(), read).Error() == ErrorCode::InvalidArgument);
 }
 
-// 상주 꼬리 R(12.5.1절 2번 — 1×1·4×4·8×8·256×256·2048×2048·2048×64의 N)과 샘플러 필터 표(UE
-// SetupGroup 조합·텍스처 filter).
+// 상주 꼬리 R(12.5.1절 2번·6번 — 비압축·ASTC·BC1·BC7 × 1×1·4×4·8×8·256×256·2048×2048·2048×64·
+// 2048×16, BC는 가장 작은 스트리밍 mip이 4×4 이상, 2의 거듭제곱이 아닌 BC는 전부 상주 — UE
+// GetNumNonStreamingMipsDirect)과 샘플러 필터 표(UE SetupGroup 조합·텍스처 filter).
 TEST(TextureCook_ResidentTailAndFilter) {
     struct Row {
+        uint32 x;
+        uint32 y;
         uint32 numMips;
-        uint32 streaming;
-        uint32 nonStreaming;
+        uint32 plain;
+        uint32 block;
     };
-    const Row rows[] = {{0, 0, 0}, {1, 1, 1}, {3, 3, 3}, {4, 4, 4},
-                        {7, 7, 7}, {8, 7, 8}, {9, 7, 9}, {12, 7, 12}};
+    const Row rows[] = {{1, 1, 1, 1, 1},       {4, 4, 3, 3, 3},        {8, 8, 4, 4, 4},
+                        {256, 256, 9, 7, 7},   {2048, 2048, 12, 7, 7}, {2048, 64, 12, 7, 8},
+                        {2048, 16, 12, 7, 10}, {16, 2048, 12, 7, 10},  {0, 0, 0, 0, 0}};
+    const graphics::PixelFormat plainFormats[] = {graphics::PixelFormat::BGRA8Unorm,
+                                                  graphics::PixelFormat::ASTC4x4Unorm};
+    const graphics::PixelFormat blockFormats[] = {graphics::PixelFormat::BC1Unorm,
+                                                  graphics::PixelFormat::BC7Unorm};
     for (const Row& row : rows) {
-        CHECK(TextureResidentTailMips(row.numMips, true) == row.streaming);
-        CHECK(TextureResidentTailMips(row.numMips, false) == row.nonStreaming);
+        for (const graphics::PixelFormat format : plainFormats) {
+            CHECK(TextureResidentTailMips(row.numMips, true, format, row.x, row.y) == row.plain);
+            CHECK(TextureResidentTailMips(row.numMips, false, format, row.x, row.y) == row.numMips);
+        }
+
+        for (const graphics::PixelFormat format : blockFormats) {
+            CHECK(TextureResidentTailMips(row.numMips, true, format, row.x, row.y) == row.block);
+        }
     }
+
+    // 2의 거듭제곱이 아닌 BC(쿠킹이 스트리밍하지 않지만 함수 계약 — UE와 같이 전부).
+    CHECK(TextureResidentTailMips(11, true, graphics::PixelFormat::BC1Unorm, 1536, 1024) == 11);
+    CHECK(TextureResidentTailMips(11, true, graphics::PixelFormat::BGRA8Unorm, 1536, 1024) == 7);
 
     struct FilterRow {
         TextureLodMinMagFilter minMag;
@@ -729,6 +747,176 @@ TEST(TextureCook_Streaming) {
     }
 }
 
+// 스트리밍 규칙(12.5.1절 7 SC1·SC2): BC 2048×16은 가장 작은 스트리밍 mip이 4×4 이상이라 R = 10,
+// OnlyFirstMip(텍스처·그룹)은 2의 거듭제곱 Texture2D를 UE 쿠킹 플랫폼 LOD bias(시네마틱 mip을 그룹
+// MinLODSize·MaxLODSize로 자름)의 mip 하나로 만들고(비스트리밍 — BC는 블록 4×4 이상), 2의
+// 거듭제곱이 아니면 그대로 두고 OnlyFirstMipIgnored 경고, Cube는 효과 없음. 시네마틱 mip은 쿠킹
+// 편향에 넣지 않는다(1024·LODBias 2·시네마틱 1 → 상위 256). 스트리밍 그룹 메타(SC3)는 그룹 값
+// 그대로다(기본 그룹이면 기본값).
+TEST(TextureCook_StreamingRules) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    TextureCookProcessor processor;
+    uint64 id = 1;
+    {
+        const Array<uint8> pixels = Pattern(scene.allocator, usize{2048} * 16 * 4, 5);
+        REQUIRE(scene.Make(id++, TypeIdOf<Texture2D>(), TextureSourceFormat::RGBA8, 2048, 16, 1,
+                           pixels.View()));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr && data->numMips == 12);
+        const auto format = static_cast<graphics::PixelFormat>(data->pixelFormat);
+        CHECK(graphics::GetPixelFormatInfo(format).topLevelBlockAligned);
+        CHECK(data->residentTailMips == 10 && data->mips[1].sizeY == 8 &&
+              BulkEntryCount(scene.allocator, out.sink.Bytes()) == 3);
+    }
+
+    struct OnlyFirst {
+        int32 cinematic;
+        bool group;
+        uint32 sizeX;
+    };
+    const OnlyFirst onlyFirst[] = {{0, false, 256}, {2, false, 64}, {20, false, 1}, {1, true, 128}};
+    for (const OnlyFirst& one : onlyFirst) {
+        TextureLodGroup world;
+        world.mipLoadOptions =
+            one.group ? TextureMipLoadOptions::OnlyFirstMip : TextureMipLoadOptions::Default;
+        REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+        REQUIRE(scene.MakeGray(id++, 256, 256));
+        REQUIRE(scene.Edit([&](Texture& texture) noexcept {
+            texture.mipLoadOptions =
+                one.group ? TextureMipLoadOptions::Default : TextureMipLoadOptions::OnlyFirstMip;
+            texture.numCinematicMipLevels = one.cinematic;
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->numMips == 1 && data->residentTailMips == 1 && data->sizeX == one.sizeX &&
+              data->mips[0].sizeX == one.sizeX && out.warnings.IsEmpty() &&
+              BulkEntryCount(scene.allocator, out.sink.Bytes()) == 1);
+    }
+
+    // 그룹 MinLODSize가 bias를 막는다(UE CalculateLODBias — 256·시네마틱 4·MinLODSize 64 → 64).
+    {
+        TextureLodGroup world;
+        world.minLodSize = 64;
+        REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+        REQUIRE(scene.MakeGray(id++, 256, 256));
+        REQUIRE(scene.Edit([](Texture& texture) noexcept {
+            texture.mipLoadOptions = TextureMipLoadOptions::OnlyFirstMip;
+            texture.numCinematicMipLevels = 4;
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->numMips == 1 && data->sizeX == 64);
+    }
+
+    scene.profile.textureLodGroups.Clear();
+    // BC는 남긴 mip이 블록 4×4 이상이다(256·시네마틱 7 → 2×2 대신 4×4 — 렌더 계약).
+    {
+        const Array<uint8> pixels = Pattern(scene.allocator, usize{256} * 256 * 4, 6);
+        REQUIRE(scene.Make(id++, TypeIdOf<Texture2D>(), TextureSourceFormat::RGBA8, 256, 256, 1,
+                           pixels.View()));
+        REQUIRE(scene.Edit([](Texture& texture) noexcept {
+            texture.mipLoadOptions = TextureMipLoadOptions::OnlyFirstMip;
+            texture.numCinematicMipLevels = 7;
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(graphics::GetPixelFormatInfo(static_cast<graphics::PixelFormat>(data->pixelFormat))
+                  .topLevelBlockAligned);
+        CHECK(data->numMips == 1 && data->sizeX == 4 && data->sizeY == 4);
+    }
+
+    {
+        REQUIRE(scene.MakeGray(id++, 192, 256));
+        REQUIRE(scene.Edit([](Texture& texture) noexcept {
+            texture.mipLoadOptions = TextureMipLoadOptions::OnlyFirstMip;
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->numMips == 9 && data->residentTailMips == 9 && out.warnings.Size() == 1 &&
+              HasWarning(out.warnings, AssetDiagnosticCode::OnlyFirstMipIgnored));
+    }
+
+    {
+        const Array<uint8> pixels = Pattern(scene.allocator, usize{16} * 16 * 6, 3);
+        REQUIRE(scene.Make(id++, TypeIdOf<TextureCube>(), TextureSourceFormat::G8, 16, 16, 6,
+                           pixels.View()));
+        REQUIRE(scene.Edit([](Texture& texture) noexcept {
+            texture.mipLoadOptions = TextureMipLoadOptions::OnlyFirstMip;
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->numMips == 5 && data->residentTailMips == 5 && out.warnings.IsEmpty());
+    }
+
+    {
+        REQUIRE(scene.MakeGray(id++, 1024, 1024));
+        REQUIRE(scene.Edit([](Texture& texture) noexcept {
+            texture.lodBias = 2;
+            texture.numCinematicMipLevels = 1;
+            return true;
+        }));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->sizeX == 256 && data->numMips == 9 && data->residentTailMips == 7);
+        const TextureStreamingMeta defaults;
+        CHECK(data->streaming.numStreamedMips == defaults.numStreamedMips &&
+              data->streaming.lodBiasSmaller == defaults.lodBiasSmaller &&
+              data->streaming.maxLodSizeEpic == defaults.maxLodSizeEpic &&
+              data->streaming.maxLodSize == TextureLodGroup{}.maxLodSize);
+    }
+
+    {
+        TextureLodGroup world;
+        world.numStreamedMips = 3;
+        world.highPriorityLoad = true;
+        world.lodBias = 1;
+        world.maxLodSize = 2048;
+        world.lodBiasSmaller = 2;
+        world.lodBiasSmallest = 3;
+        world.maxLodSizeSmaller = 1024;
+        world.maxLodSizeSmallest = 512;
+        world.maxLodSizeLow = 256;
+        world.maxLodSizeMedium = 512;
+        world.maxLodSizeHigh = 1024;
+        world.maxLodSizeEpic = 2048;
+        REQUIRE(scene.profile.textureLodGroups.InsertOrAssign(TextureGroup::World, world));
+        REQUIRE(scene.MakeGray(id++, 64, 64));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        const TextureStreamingMeta& meta = data->streaming;
+        CHECK(meta.numStreamedMips == 3 && meta.highPriorityLoad && meta.lodBias == 1 &&
+              meta.maxLodSize == 2048 && meta.lodBiasSmaller == 2 && meta.lodBiasSmallest == 3 &&
+              meta.maxLodSizeSmaller == 1024 && meta.maxLodSizeSmallest == 512 &&
+              meta.maxLodSizeLow == 256 && meta.maxLodSizeMedium == 512 &&
+              meta.maxLodSizeHigh == 1024 && meta.maxLodSizeEpic == 2048);
+        // 쿠킹 편향(그룹 LODBias 1)은 이미 mip에 반영됐다.
+        CHECK(data->sizeX == 32);
+        scene.profile.textureLodGroups.Clear();
+    }
+}
+
 // 샘플러(12.14절 8번): Texture2D 주소 X·Y·W Wrap·Border, 그룹 필터 조합·maxAniso, 텍스처 filter,
 // 2DArray Z, Volume addressMode, Cube Clamp·TransparentBlack. norm16 대체: R16·RG16·RGBA16 Unorm →
 // 16F, 확대 재표본의 넘침값을 [0, 1]로 자른다.
@@ -878,16 +1066,17 @@ TEST(TextureCook_SamplerAndNorm16) {
     scene.profile.textureNorm16Supported = true;
 }
 
-// 실패(12.14절 2·4·9번): 계약 설정(OnlyFirstMip — UnsupportedSetting·Unsupported·detail = 이슈 수),
-// 빈 원본 InvalidSource, 쓰기 실패(sink 오류 그대로) — 모두 에디터 객체 불변. 두 프로파일 연속
-// 쿠킹(norm16 다름)이 서로 값을 남기지 않는다. 대표 에셋이 텍스처가 아니면 TypeMismatch.
+// 실패(12.14절 2·4·9번): 계약 설정(virtualTextureStreaming — UnsupportedSetting·Unsupported·detail
+// = 이슈 수), 빈 원본 InvalidSource, 쓰기 실패(sink 오류 그대로) — 모두 에디터 객체 불변. 두
+// 프로파일 연속 쿠킹(norm16 다름)이 서로 값을 남기지 않는다. 대표 에셋이 텍스처가 아니면
+// TypeMismatch.
 TEST(TextureCook_FailuresKeepEditorObject) {
     CookScene scene;
     REQUIRE(scene.ready);
     TextureCookProcessor processor;
     REQUIRE(scene.MakeGray(1, 4, 4));
     REQUIRE(scene.Edit([](Texture& texture) noexcept {
-        texture.mipLoadOptions = TextureMipLoadOptions::OnlyFirstMip;
+        texture.virtualTextureStreaming = 1;
         return true;
     }));
     {
