@@ -1380,7 +1380,22 @@ TEST(TextureBuild_DiagnosticsAndResolve) {
         CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
                                           result) &&
               settings.mipGenSettings == TextureMipGenSettings::SimpleAverage);
+        // Cube의 Angular는 그대로다(Angular 필터 — 12.18 TP6).
+        texture.source.numSlices = 6;
+        CHECK(ResolveTextureBuildSettings(texture, TextureDimension::TextureCube, group, settings,
+                                          result) &&
+              settings.mipGenSettings == TextureMipGenSettings::Angular);
+        texture.source.numSlices = 2;
         group.mipGenSettings = TextureMipGenSettings::SimpleAverage;
+        // compressionYCoCg는 YCoCg 블록 스케일 칸으로 옮긴다(12.18 TP7).
+        CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
+                                          result) &&
+              !settings.applyYCoCgBlockScale);
+        texture.compressionYCoCg = 1;
+        CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
+                                          result) &&
+              settings.applyYCoCgBlockScale);
+        texture.compressionYCoCg = 0;
         // alpha coverage는 칸과 임계값이 모두 있어야 켜지고, 잘못된 임계값은 InvalidSetting이다.
         texture.alphaCoverageThresholds = Vec4d{0.0, 0.0, 0.0, 0.5};
         texture.useNewMipFilter = true;

@@ -84,8 +84,9 @@ struct MipFilter {
     bool borderColorBlack = false;
 };
 
-// mipGen(해석 뒤 — FromTextureGroup·Angular는 이미 바뀐 값)과 compression에서 필터 값을 낸다(12.18
-// TP1 2).
+// mipGen(해석 뒤 — FromTextureGroup·Cube가 아닌 Angular는 이미 바뀐 값, Cube Angular는 최대 크기
+// 단계 경로에서 기본 2×2 필터 — UE GetMipGenSettings)과 compression에서 필터 값을 낸다(12.18 TP1
+// 2).
 ROCKS_TEXTURETOOLS_API MipFilter MipFilterFor(TextureMipGenSettings mipGen,
                                               TextureCompressionSettings compression) noexcept;
 
@@ -216,6 +217,11 @@ ROCKS_TEXTURETOOLS_API AlphaRange SourceAlphaRange(const Level& level) noexcept;
 ROCKS_TEXTURETOOLS_API bool AlphaTransparent(const AdjustParams& params, bool bokeh,
                                              AlphaRange range) noexcept;
 
+// YCoCg 블록 스케일이다(UE ApplyYCoCgBlockScale TCM 3181–3236 — 12.18 TP7): 평면마다 완전한 4×4
+// 블록의 |R − 128/255|·|G − 128/255| 최댓값(NaN 무시)으로 배율 4·2·1을 골라 R·G를 128/255 둘레로
+// 늘리고 B = (배율 − 1)·8/255, A는 그대로다. 남는 행·열과 한 변 < 4는 그대로다.
+ROCKS_TEXTURETOOLS_API void ApplyYCoCgBlockScale(Level& level) noexcept;
+
 } // namespace build_adjust
 
 namespace build_downscale {
@@ -256,6 +262,26 @@ ROCKS_TEXTURETOOLS_API Result<void> ApplyComposite(Allocator& allocator, Array<L
                                                    TextureCompositeMode mode, float power) noexcept;
 
 } // namespace build_composite
+
+namespace build_angular {
+
+// Angular 사슬 mip mip의 원뿔 각(라디안)이다(UE GenerateAngularFilteredMips — 분모 numMips − 4의
+// 부호 없는 감김 그대로, numMips = 4면 π/2, [0.002, π/2]로 자름 — 12.18 TP6). numMips가 1–32
+// 밖이면 π/2다.
+ROCKS_TEXTURETOOLS_API float AngularConeAngle(uint32 mip, uint32 numMips) noexcept;
+// 원뿔 각 coneAngle을 적분할 원본 mip 번호다(UE — 구 조각 넓이의 log2, 품질 편향 3, [0, numMips −
+// 1]로 자름).
+ROCKS_TEXTURETOOLS_API uint32 AngularInputMip(float coneAngle, uint32 numMips) noexcept;
+// TextureCube 사슬 chain(복사한 원본 mip — 면 6, 정사각형)을 Angular 필터 사슬 numMips개로 바꾼다
+// (UE GenerateAngularFilteredMips: 모자란 원본 mip은 2×2 평균, 출력 크기 1 << (numMips − 1)부터
+// 반씩, 출력 알파 0). 병렬 단위는 대상 (면, 행)이다. 오류: 빈 사슬, mip k가 한 변 max(1, mip 0 >>
+// k)인 면 6장(깊이 1)이 아님, numMips가 0·mip 0 사슬 길이(floor(log2) + 1) 초과·받은 사슬보다
+// 작음은 InvalidArgument, 할당 실패, 병렬 실행 오류(chain은 비어 있을 수 있다).
+ROCKS_TEXTURETOOLS_API Result<void>
+GenerateAngularMips(Allocator& allocator, Array<Level>& chain, uint32 numMips,
+                    const TextureBuildExecution& execution = {}) noexcept;
+
+} // namespace build_angular
 
 namespace build_encode {
 

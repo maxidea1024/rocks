@@ -21,7 +21,7 @@ internal static class MetaProbeIdentity
             "probe::Thing::onStart", "probe::Thing::update", "probe::Thing::note", "probe::Child::level", "probe::Child::other",
             "probe::Value::where", "probe::Vec3d::x", "probe::Vec3d::y", "probe::Vec3d::z", "probe::Thing::tiny", "probe::Thing::small",
             "probe::Thing::wide", "probe::Thing::big", "probe::Thing::huge", "probe::Thing::byMood", "probe::Thing::sounds", "probe::Thing::maybeMood",
-            "probe::Thing::leaves", "probe::Thing::key", "probe::Thing::grid", "probe::Tool::count"];
+            "probe::Thing::leaves", "probe::Thing::key", "probe::Thing::grid", "probe::Tool::count", "probe::Thing::health", "probe::Thing::speed", "probe::Thing::flag"];
 
     // 리플렉션 함수 시험(MetaTests.Functions)의 함수다.
     private static readonly string[] FunctionNames =

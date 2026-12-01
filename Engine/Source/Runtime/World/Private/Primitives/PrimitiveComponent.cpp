@@ -351,6 +351,42 @@ Result<void> PrimitiveComponent::SetCollisionProfileName(StringView name) noexce
     return Result<void>::Success();
 }
 
+Result<void>
+PrimitiveComponent::UseExternalCollision(const BodyCollisionDefaults& defaults) noexcept {
+    if (!HasWorld()) {
+        return component_checks::Invalid();
+    }
+
+    const CollisionProfileTable& table = GetWorld().CollisionProfiles();
+    const ResolvedCollision resolved = ResolveCollision(table, defaults);
+    // 이름을 먼저 준비해 할당 실패 때 아무것도 바꾸지 않는다.
+    String name(collisionProfileName_.GetAllocator());
+    // 표에 없는 이름은 등록 규칙처럼 이름을 두고 자기 값을 쓴다(UE는 Custom으로 바꾼다 —
+    // CollisionData 5절의 Rocks 규칙).
+    const StringView chosen = resolved.fromProfile      ? resolved.profileName
+                              : resolved.profileMissing ? EffectiveProfileName(defaults)
+                                                        : StringView(CustomCollisionProfileName);
+    if (!EqualsIgnoringAsciiCase(chosen, DefaultCollisionProfileName())) {
+        if (auto assigned = name.TryAssign(chosen); !assigned) {
+            return assigned;
+        }
+    }
+
+    if (resolved.profileMissing) {
+        LogContextScope context("World", GetWorld().Name());
+        Log::Warning(LogWorld,
+                     "Primitive component #{Slot} default collision profile '{Profile}' is not in "
+                     "the profile table; keeping the name with its own collision values ({Code})",
+                     Handle().slot, EffectiveProfileName(defaults), DiagCollisionProfileMissing);
+    } else if (auto made = MakeCustomCollision(table, resolved, bodySettings_); !made) {
+        return made;
+    }
+
+    collisionProfileName_ = Move(name);
+    UpdateBodyCollision();
+    return Result<void>::Success();
+}
+
 Result<ResolvedCollision> PrimitiveComponent::TryResolveCollision() const noexcept {
     if (!HasWorld()) {
         return Result<ResolvedCollision>::Failure(ErrorCode::InvalidArgument);
