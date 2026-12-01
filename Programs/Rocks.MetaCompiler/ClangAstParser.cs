@@ -931,9 +931,17 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                     }
                 }
 
-                if (!isStruct && (bases.Length != 1 || Text(bases[0], "access") != "public" || Flag(bases[0], "isVirtual")))
+                if (!isStruct && (bases.Length == 0 || Text(bases[0], "access") != "public" || Flag(bases[0], "isVirtual")))
                 {
                     throw new MetadataException($"{qualified}: exactly one public nonvirtual Object/reflected base is required");
+                }
+
+                // 데이터 base 뒤 base는 구현 interface다(Docs/Design/InterfaceReflection.ko.md IR-D4 — 원문 모양만, interface인지는
+                // SchemaValidator가 이름으로 본다). 모두 public 비가상이어야 한다(하위 객체 하나·static_cast offset — RMC3307).
+                if (!isStruct && bases.Skip(1).Any(item => Text(item, "access") != "public" || Flag(item, "isVirtual")))
+                {
+                    throw new MetadataException($"{qualified}: an interface base after the reflected data base must be public and nonvirtual", "RMC3307",
+                        "List implemented interfaces after the data base: class C : public Base, public IFoo, public IBar { ... }.");
                 }
 
                 bool abstractType = !isStruct && node.TryGetProperty("definitionData", out JsonElement definition) && Flag(definition, "isAbstract");
@@ -946,6 +954,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                     Version = classSpec?.Version ?? structSpec!.Version,
                     Base = isStruct ? "" : TypeSpelling(bases[0]),
                     Abstract = abstractType || (classSpec?.Abstract ?? false),
+                    DeclaredAbstract = classSpec?.Abstract ?? false,
                     Exported = !isStruct && DeclaresClassExport(node, qualified),
                     WorldOnly = classSpec?.WorldOnly ?? false,
                     Transient = classSpec?.Transient ?? false,
@@ -970,6 +979,10 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                 if (isStruct)
                 {
                     model.StructBaseSpellings.AddRange(bases.Select(TypeSpelling));
+                }
+                else
+                {
+                    model.InterfaceBaseSpellings.AddRange(bases.Skip(1).Select(TypeSpelling));
                 }
 
                 JsonElement[] members = Children(node).ToArray();

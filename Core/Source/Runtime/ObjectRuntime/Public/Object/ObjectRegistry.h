@@ -875,6 +875,8 @@ private:
     friend ROCKS_OBJECTRUNTIME_API void detail::ReleaseRoot(ObjectRegistry*, ObjectHandle) noexcept;
     friend ROCKS_OBJECTRUNTIME_API Result<void*> detail::AccessBorrow(ObjectRegistry*, ObjectHandle,
                                                                       const void*) noexcept;
+    friend ROCKS_OBJECTRUNTIME_API Result<void*>
+    detail::AccessBorrowInterface(ObjectRegistry*, ObjectHandle, const void*, TypeId) noexcept;
     friend Result<ObjectLifecycle> detail::InspectBorrow(ObjectRegistry*, ObjectHandle) noexcept;
     friend ROCKS_OBJECTRUNTIME_API void detail::ReleaseBorrow(ObjectRegistry*,
                                                               ObjectHandle) noexcept;
@@ -1105,6 +1107,11 @@ private:
     void ReleaseGcGrowth(GcGrowth& growth) noexcept;
     Result<void> CheckAccess(const ObjectAccessContext&) const noexcept;
     Result<void> CheckLive(Slot*, const void*) const noexcept;
+    // Borrow 접근(AccessBorrow·AccessBorrowInterface)의 공통 검사다. 잠금 밖에서 소유 스레드
+    // WrongThread·명시 문맥 WrongContext를 보는 CheckBorrowCaller와, gate_ 안에서 생존·타입·접근
+    // 계수 (StaleHandle)를 보고 슬롯을 돌려주는 BorrowSlotLocked다.
+    Result<void> CheckBorrowCaller() const noexcept;
+    Result<Slot*> BorrowSlotLocked(ObjectHandle, const void* nativeType) const noexcept;
 
     // 변경 통지 상태(ObjectRegistryNotify.cpp — Docs/Design/ChangeNotification.ko.md CN1). 모두
     // 소유 스레드에서 부른다. Release는 진행 중인 통지가 있으면 비우기만 하고 반환을 미룬다.

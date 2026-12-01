@@ -798,6 +798,34 @@ struct SubobjectSchema {
     uint32 flags = 0;
 };
 
+// 클래스 interface 구현 항목의 플래그다(Docs/Design/InterfaceReflection.ko.md IR-D4).
+//   ScriptImplemented — Sparks 클래스가 구현한 항목이다(C++ 하위 객체가 없다 — IF3이 받는다,
+//                       그 전 등록은 InvalidArgument).
+enum class InterfaceImplFlags : uint32 {
+    None = 0,
+    ScriptImplemented = 1u << 0
+};
+
+// 클래스 하나(base 포함)의 interface 구현 표 크기 상한이다(펼친 표 — MetaCompiler RMC3307·등록
+// CapacityExceeded).
+inline constexpr usize MaxClassInterfaces = 64;
+
+// 클래스가 구현한 interface 하나다(UE FImplementedInterface 대응 — Docs/Design/
+// InterfaceReflection.ko.md IR-D4). interfaceType은 ROCKS_INTERFACE 타입 ID, thisOffset은 객체의
+// Object 하위 객체 주소에서 그 interface 하위 객체까지의 byte 차(음수 가능 — vptr을 가진 interface
+// base가 Object보다 앞에 놓일 수 있다), slots는 interface 함수 slot마다 그 slot을 구현하는
+// FunctionId(IF1c — 함수가 없는 interface는 비어 있다), flags는 InterfaceImplFlags다.
+//
+// 사용 예(생성 코드가 Schema() 안에서 등록 때 계산한다):
+//   static const InterfaceImplSchema interfaces[] = {
+//       {GeneratedType<IUsable>::Id(), detail::InterfaceThisOffset<User, IUsable>(), {}, 0u}};
+struct InterfaceImplSchema {
+    TypeId interfaceType;
+    int32 thisOffset = 0;
+    Span<const Guid> slots{};
+    uint32 flags = 0;
+};
+
 struct TypeSchema {
     TypeId id;
     uint32 version = 1;
@@ -848,6 +876,11 @@ struct TypeSchema {
     Guid subobjectListField{};
     Guid subobjectRootField{};
     Guid subobjectAttachField{};
+    // interface 구현 표다(Docs/Design/InterfaceReflection.ko.md IR-D4 — 클래스만). 펼친 표: base
+    // 클래스 표를 앞부분으로 그대로 싣고, 자기 base 목록의 interface마다 조상 interface를 뿌리부터
+    // 그 interface까지 싣는다. 같은 interface는 한 번만 나온다. 크기는 MaxClassInterfaces 이하다.
+    // 등록이 깊게 복사한다(slots 포함).
+    Span<const InterfaceImplSchema> interfaces{};
 };
 
 // schema가 id를 EditorOnly 필드 ID로 싣는지다(editorOnlyFieldIds — 선형 탐색, 목록은 작다).

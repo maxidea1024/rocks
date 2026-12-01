@@ -96,6 +96,45 @@ internal static partial class SchemaValidator
             }
         }
 
+        // import 클래스의 interface 구현 표(IR-D9): 항목은 import interface이고 한 번씩이며 조상 interface가 앞에 있고, import base 클래스의
+        // 표가 앞부분이며, EditorOnly interface는 EditorOnly 클래스만 구현한다(어긋나면 생성기가 만들지 않는 descriptor — RMC1000). 다른
+        // 모듈의 private interface나 public 클래스의 private interface는 RMC2006이다.
+        foreach (ClassModel external in imported.Values.Where(model => model.IsClass))
+        {
+            if (external.Interfaces.Count > MaxClassInterfaces)
+            {
+                throw InvalidDescriptor(external, $"class {external.Name} lists {external.Interfaces.Count} interfaces");
+            }
+
+            if (external.Base != "rocks::Object" && imported.TryGetValue(external.Base, out ClassModel? baseClass) &&
+                !external.Interfaces.Take(baseClass.Interfaces.Count).SequenceEqual(baseClass.Interfaces, StringComparer.Ordinal))
+            {
+                throw InvalidDescriptor(external, $"the interfaces of class {external.Name} do not start with those of its base {baseClass.Name}");
+            }
+
+            for (int index = 0; index < external.Interfaces.Count; ++index)
+            {
+                string name = external.Interfaces[index];
+                if (!imported.TryGetValue(name, out ClassModel? target) || !target.IsInterface)
+                {
+                    throw InvalidDescriptor(external, $"class {external.Name} implements {name}, which is not an imported interface");
+                }
+
+                if (external.Interfaces.Take(index).Contains(name, StringComparer.Ordinal) ||
+                    (target.Base.Length != 0 && !external.Interfaces.Take(index).Contains(target.Base, StringComparer.Ordinal)) ||
+                    (target.EditorOnly && !external.EditorOnly))
+                {
+                    throw InvalidDescriptor(external, $"class {external.Name} lists the interface {name} out of order, twice or against EditorOnly");
+                }
+
+                if (target.Private && (!external.Private || !string.Equals(target.Module, external.Module, StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new MetadataException($"{external.Name}: imported type of module {external.Module} implements private interface {target.Name} of module {target.Module}", "RMC2006",
+                        "Regenerate the dependency metadata; only private classes of the same module can implement private interfaces.").At(external.Site);
+                }
+            }
+        }
+
         foreach (ClassModel external in imported.Values.Where(model => !model.IsEnum))
         {
             // 대상은 배열이면 원소의 대상이다(원소 enum·struct·참조 대상도 같은 규칙으로 잇고 대조한다).

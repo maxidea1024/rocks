@@ -80,7 +80,7 @@ internal static partial class SchemaValidator
             if (resolved != "rocks::Object" && Find(resolved).IsInterface)
             {
                 throw new MetadataException($"{owner}: base/reference type '{resolved}' is a reflected interface, not a class", "RMC3305",
-                    "An interface cannot be the reflected data base or a reference target; derive from a reflected class (implementing interfaces in the base list comes with IF1b).").At(site);
+                    "An interface cannot be the reflected data base or a reference target; derive from a reflected class and list interfaces after it: class C : public Base, public IFoo.").At(site);
             }
 
             if (resolved != "rocks::Object" && (Find(resolved).IsEnum || Find(resolved).IsStruct))
@@ -1559,6 +1559,56 @@ internal static partial class SchemaValidator
 
         ResolveSubobjects(ordered, Find, DerivesFrom);
 
+        // interface 구현 표(Docs/Design/InterfaceReflection.ko.md IR-D4·IR-D10): base 클래스 표 뒤에 자기 base 목록의 interface마다 조상
+        // interface를 뿌리부터 그 interface까지 싣는다. 같은 interface가 두 번이면 C++ 하위 객체가 둘이라 static_cast가 모호하다(RMC3308).
+        // base 클래스가 먼저 배치되므로(ordered) 그 표가 이미 정해져 있다(import base는 descriptor가 준다).
+        foreach (ClassModel model in ordered.Where(type => type.IsClass))
+        {
+            List<string> table = model.Base == "rocks::Object" ? [] : [.. Find(model.Base).Interfaces];
+            foreach (string spelling in model.InterfaceBaseSpellings)
+            {
+                string resolved = ResolveType(spelling, model.Name, model.Site);
+                ClassModel? target = resolved == "rocks::Object" ? null : Find(resolved);
+                if (target is not { IsInterface: true })
+                {
+                    throw new MetadataException($"{model.Name}: base '{resolved}' after the reflected data base is not a ROCKS_INTERFACE", "RMC3307",
+                        "Only the first base is the data base; every later base must be a reflected interface: class C : public Base, public IFoo.").At(model.Site);
+                }
+
+                if (target.EditorOnly && !model.EditorOnly)
+                {
+                    throw new MetadataException($"{model.Name}: implements the EditorOnly interface {target.Name} but is not EditorOnly", "RMC3309",
+                        "Builds without editor data drop EditorOnly interfaces; mark the class ROCKS_CLASS(EditorOnly) or implement a non-EditorOnly interface.").At(model.Site);
+                }
+
+                List<string> chain = [];
+                for (ClassModel? link = target; link is not null; link = link.Base.Length == 0 ? null : Find(link.Base))
+                {
+                    chain.Insert(0, link.Name);
+                }
+
+                foreach (string name in chain)
+                {
+                    if (table.Contains(name, StringComparer.Ordinal))
+                    {
+                        string via = name != target.Name ? $" (through the base interface chain of {target.Name})" : "";
+                        throw new MetadataException($"{model.Name}: implements the interface {name} twice{via}", "RMC3308",
+                            "Each interface is implemented once per class: drop the repeated base (a base class or a derived interface already brings it).").At(model.Site);
+                    }
+
+                    table.Add(name);
+                }
+            }
+
+            if (table.Count > MaxClassInterfaces)
+            {
+                throw new MetadataException($"{model.Name}: implements {table.Count} interfaces including inherited ones; the limit is {MaxClassInterfaces}", "RMC3307",
+                    "Implement fewer interfaces (TypeRegistry MaxClassInterfaces).").At(model.Site);
+            }
+
+            model.Interfaces = table;
+        }
+
         // Deprecated가 아닌 타입의 PROPERTY는 Deprecated 클래스를 가리키지 않는다(RMC2209 — UE도 막는다, 리플렉션 B9h2): 강한·weak·소프트
         // 참조와 ClassRef(그 컨테이너 원소·Map 값 포함)의 대상, Map 키의 Soft·ClassRef 대상. Deprecated 타입 자신의 필드와 NATIVE 멤버는
         // 보지 않는다. 상속 플래그가 정해진 뒤에 본다.
@@ -1757,6 +1807,9 @@ internal static partial class SchemaValidator
     // 선언 subobject 객체 이름의 byte 상한(Core MaxNameComponentBytes)과 클래스 하나의 펼친 표 상한(MetaSchema MaxClassSubobjects)이다.
     private const int SubobjectNameMaxBytes = 64;
     private const int MaxClassSubobjects = 256;
+
+    // 클래스 하나의 interface 구현 표(펼친 표) 상한이다(MetaSchema MaxClassInterfaces — Docs/Design/InterfaceReflection.ko.md IR-D4).
+    internal const int MaxClassInterfaces = 64;
 
     // 콘솔 설정·설정 snapshot이 담을 수 있는 필드 종류다(Docs/Design/ConfigSystem.ko.md 5.1절 — bool·int32·int64·float·double·String·Name·
     // 리플렉션 enum). Optional·컨테이너·struct는 받지 않는다.
