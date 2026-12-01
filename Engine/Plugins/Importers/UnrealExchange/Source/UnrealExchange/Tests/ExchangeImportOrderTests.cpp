@@ -251,8 +251,9 @@ private:
     Span<const StringView> paths_;
 };
 
-// 묶음에 없는 Hard 대상: 텍스처·머티리얼·인스턴스는 경고, 그 밖(스켈레톤·함수 등)은 오류(단위
-// 실패와 전파), 범위 밖 클래스·Soft는 무시, 기존 에셋 조회에 있으면(redirect를 푼 경로) 진단 없음.
+// 묶음에 없는 Hard 대상: 텍스처·머티리얼 계열(인스턴스·함수 포함 — UnrealExchange 개정 36)은 경고,
+// 그 밖(스켈레톤 등)은 오류(단위 실패와 전파), 범위 밖 클래스·Soft는 무시, 기존 에셋 조회에
+// 있으면(redirect를 푼 경로) 진단 없음.
 TEST(UnrealExchange_PlanMissingDependencies) {
     SystemAllocator allocator;
     const SyntheticDependency meshDependencies[] = {
@@ -275,9 +276,9 @@ TEST(UnrealExchange_PlanMissingDependencies) {
         ExchangeDiagnostics diagnostics(allocator);
         REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
                               diagnostics, Span<const SyntheticRedirect>(redirects)));
-        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 2);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 3);
         CHECK(CountIssues(diagnostics, AssetDiagnosticCode::MissingDependency,
-                          ExchangeIssue::MissingTarget) == 2);
+                          ExchangeIssue::MissingTarget) == 1);
         // 함수 의존은 redirect를 푼 경로로 보고한다.
         bool redirected = false;
         for (const ExchangeDiagnostic& item : diagnostics.Items()) {
