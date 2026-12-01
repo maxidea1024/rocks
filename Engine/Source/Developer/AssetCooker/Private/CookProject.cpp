@@ -347,7 +347,8 @@ struct ArtifactStageInputs {
     NuggetCache* nuggets = nullptr;
     bool verifyNuggets = false;
     CookArtifactStageTable* stages = nullptr;
-    // 이번 쿠킹의 에디터 패키지 집합이다(MaterialSystem 16절 MAS12 — 엔진 전용은 null).
+    // 이번 쿠킹의 에디터 패키지 집합이다(MaterialSystem 16절 MAS12 — 엔진 전용 쿠킹도 그 배치의
+    // 집합).
     EditorPackageSet* editorPackages = nullptr;
     // 부분 쿠킹의 병합 대상(이전 매니페스트)과 지운 에셋(AssetId 오름차순)이다. 쿠킹 패키지 목록에
     // 이전 항목을 더하는 데 쓴다(전체 쿠킹은 null·빈다).

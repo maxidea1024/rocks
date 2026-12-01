@@ -42,9 +42,10 @@ struct CookArtifactRequest {
     Span<const CookedManifestArtifact> reusable{};
     // 이번 게시가 담을 패키지 항목이다(Docs/Design/ShaderSystem 16.5절 SSD87): 이번에 쿠킹한 것,
     // 재사용한 것, 부분 쿠킹이면 이전 매니페스트에서 바뀌지도 지워지지도 않은 것. AssetId 엄격
-    // 오름차순이고 엔진 전용 쿠킹은 빈다. 단계가 도는 때 패키지 파일은 이미 게시 위치에 있다 —
-    // cookedRoot + "/" + AppendCookedPackagePath(asset, packageSha256). 머티리얼 셰이더 묶음 원천이
-    // 쿠킹 머티리얼 패키지를 읽는 데 쓴다(재사용 대상도 같은 길).
+    // 오름차순이다(엔진 전용 쿠킹은 엔진 필수 에셋 — AssetSystem 10.4절). 단계가 도는 때 패키지
+    // 파일은 이미 게시 위치에 있다 — cookedRoot + "/" + AppendCookedPackagePath(asset,
+    // packageSha256). 머티리얼 셰이더 묶음 원천이 쿠킹 머티리얼 패키지를 읽는 데 쓴다(재사용 대상도
+    // 같은 길).
     Span<const CookedManifestEntry* const> packages{};
     // packages 중 부분 쿠킹이 이전 매니페스트에서 그대로 옮긴 항목의 AssetId다(엄격 오름차순 —
     // cookKey를 이번에 다시 계산하지 않았으므로 에디터 원천과 맞는지 모른다, MaterialSystem 16절
@@ -52,7 +53,8 @@ struct CookArtifactRequest {
     Span<const AssetId> mergedPackages{};
     // 이번 쿠킹의 에디터 패키지 집합이다(MaterialSystem 16절 MAS12 — 머티리얼 셰이더 묶음 다시
     // 만들기가 에디터 머티리얼을 연다, EditorDependencyOpener). dirty 없음이고 단계가 연 패키지는
-    // 단계가 CloseOpened로 닫는다. 엔진 전용 쿠킹·시험은 null일 수 있다.
+    // 단계가 CloseOpened로 닫는다(엔진 전용 쿠킹은 엔진 전용 배치의 집합 — AssetSystem 10.4절).
+    // 시험은 null일 수 있다.
     EditorPackageSet* editorPackages = nullptr;
 };
 
