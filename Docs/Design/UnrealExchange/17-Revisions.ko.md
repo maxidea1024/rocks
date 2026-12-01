@@ -33,3 +33,4 @@
 - 개정 31(2026-11-28): 16장의 정적 메시 임계값 항목을 뺐다(MeshAnimationAssets 5.5절 4번이 UE 원본으로 확정 — 남아 있던 낡은 행). 16장 미확인 항목 없음.
 - 개정 32(2026-11-28): UX4b1을 UX4b1a(설정 번역 — MS3b 필드로 지금 가능)와 UX4b1b(그래프 — UXR·MS6 대기)로 나눴다. 8.7절 7번 "구현에서 정함"(표는 MaterialSystem 19.9–19.11절 대응, TODO 칸은 Unsupported, enum 대응을 UE 5.8 원본으로 확인, 사용 대상·미리보기는 변환이 옮김), 10.6절 8번에 행 묶음·`Flatten`·`EnumMap`의 Rocks에 없는 값을 더했다.
 - 개정 33(2026-12-01): AssetSystem 12.18 TP5a(원본 mip 사슬)에 맞춰 텍스처 임포트(4.6절 1·2·5·6번)가 첫 mip만 쓰던 것을 mip 사슬 전체로 바꿨다 — mip별 크기·slice 규칙(볼륨은 깊이도 줄어든다)·사슬 길이 상한·blob 배치, `source.numMips` = UE 원본 mip 수(TP5b의 교환 몫), 임포터 버전 2. 원본 묶음 재구성(A5j2 — 원소 mip 1만 받음)의 UE 규칙(원소마다 mip 0만 복사 — Texture2DArray.cpp 449–464)은 에셋 세션에 알렸다.
+- 개정 34(2026-12-01): PhysicsModule PH6c4(`StaticMesh.defaultCollision` — 물리 세션과 분담 합의)에 맞춰 정적 메시 충돌(5.5절 9번)이 BodySetup `DefaultInstance`의 profile·충돌 켬·object type·채널 응답을 `defaultCollision`으로 옮긴다(UE 재내보내기 없음 — 덤프에 이미 있다). `unreal_static_mesh` 임포터 버전 2.

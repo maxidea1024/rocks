@@ -426,6 +426,14 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
         }
 
         mesh.complexity = spec.complexity;
+        if (step) {
+            if (spec.defaultCollision != nullptr) {
+                step = CopyBodyCollisionDefaults(*spec.defaultCollision, mesh.defaultCollision);
+            } else {
+                mesh.defaultCollision.Reset();
+            }
+        }
+
         mesh.lodForCollision = spec.lodForCollision;
         mesh.doubleSidedGeometry = spec.doubleSidedGeometry;
         mesh.lightMapResolution = spec.lightMapResolution;

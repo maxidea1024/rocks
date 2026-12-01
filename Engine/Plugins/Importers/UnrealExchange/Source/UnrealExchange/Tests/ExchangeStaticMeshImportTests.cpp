@@ -60,7 +60,7 @@ TEST(UnrealExchangeStaticMesh_ImportCommand) {
               scene.FileContains(CubePackage, CubePath));
         const StringView importInfo[] = {CubeAsset, "--import", scene.project.View()};
         CHECK(tool.Info(importInfo) == 0);
-        CHECK(tool.Out("import.importer=unreal_static_mesh 1 current") &&
+        CHECK(tool.Out("import.importer=unreal_static_mesh 2 current") &&
               tool.Out("import.source.asset=") && tool.Out("import.source.blob:"));
         const StringView degenerateInfo[] = {DegenerateAsset, scene.project.View()};
         CHECK(tool.Info(degenerateInfo) == 0);

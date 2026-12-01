@@ -27,6 +27,79 @@ constexpr uint64 SectionKeyMask = 0xffff;
 // UE ECollisionEnabled 값 이름(CollisionEnabled 순서 — MeshAnimationAssets 4.8절 1)이다.
 constexpr StringView CollisionEnabledNames[] = {"NoCollision",     "QueryOnly", "PhysicsOnly",
                                                 "QueryAndPhysics", "ProbeOnly", "QueryAndProbe"};
+// UE ECollisionResponse 값 이름(CollisionResponse 순서)이다.
+constexpr StringView CollisionResponseNames[] = {"ECR_Ignore", "ECR_Overlap", "ECR_Block"};
+// UE ECollisionChannel 값 이름의 접두와, 접두를 뗀 이름이 Rocks 열거자 이름인 기본 채널(0–7)이다.
+// 그 뒤는 EngineTraceChannel1–6(8–13)과 GameTraceChannel1–(14–)다.
+constexpr StringView CollisionChannelPrefix = "ECC_";
+constexpr StringView BaseCollisionChannelNames[] = {"WorldStatic", "WorldDynamic", "Pawn",
+                                                    "Visibility",  "Camera",       "PhysicsBody",
+                                                    "Vehicle",     "Destructible"};
+constexpr StringView EngineTraceChannelName = "EngineTraceChannel";
+// UE profile 이름 NAME_None과 그것이 뜻하는 Custom이다.
+constexpr StringView NoneProfileName = "None";
+constexpr StringView CustomProfileName = "Custom";
+constexpr StringView GameTraceChannelName = "GameTraceChannel";
+constexpr uint32 EngineTraceChannelCount = 6;
+constexpr uint32 FirstEngineTraceChannel = 8;
+constexpr uint32 FirstGameTraceChannel = FirstEngineTraceChannel + EngineTraceChannelCount;
+static_assert(static_cast<uint32>(CollisionChannel::EngineTraceChannel1) ==
+                      FirstEngineTraceChannel &&
+                  static_cast<uint32>(CollisionChannel::GameTraceChannel1) == FirstGameTraceChannel,
+              "CollisionChannel must follow UE ECollisionChannel order");
+
+// name 뒤의 1부터 시작하는 번호(숫자만, 앞 0 없음)가 [1, count]면 그 번호다(아니면 0).
+uint32 ChannelNumber(StringView text, StringView name, uint32 count) noexcept {
+    if (text.ByteCount() <= name.ByteCount() ||
+        !text.StartsWith(name, StringComparison::CaseSensitive)) {
+        return 0;
+    }
+
+    const StringView digits =
+        text.SliceBytes(name.ByteCount(), text.ByteCount() - name.ByteCount());
+    uint32 number = 0;
+    for (usize index = 0; index < digits.ByteCount(); ++index) {
+        const char digit = digits.Data()[index];
+        if (digit < '0' || digit > '9' || (index == 0 && digit == '0') || number > count) {
+            return 0;
+        }
+
+        number = number * 10 + static_cast<uint32>(digit - '0');
+    }
+
+    return number <= count ? number : 0;
+}
+
+// UE ECollisionChannel 값 이름(ECC_ 접두 — 접두를 뗀 이름이 Rocks 열거자 이름)을 옮긴다. Rocks에
+// 없는 값(ECC_OverlapAll_Deprecated·ECC_MAX)·모르는 이름은 거짓이다.
+bool ParseCollisionChannel(StringView text, CollisionChannel& out) noexcept {
+    if (!text.StartsWith(CollisionChannelPrefix, StringComparison::CaseSensitive)) {
+        return false;
+    }
+
+    const StringView name = text.SliceBytes(CollisionChannelPrefix.ByteCount(),
+                                            text.ByteCount() - CollisionChannelPrefix.ByteCount());
+    const usize base = FindName(BaseCollisionChannelNames, name);
+    if (base < sizeof(BaseCollisionChannelNames) / sizeof(BaseCollisionChannelNames[0])) {
+        out = static_cast<CollisionChannel>(base);
+        return true;
+    }
+
+    if (const uint32 engine = ChannelNumber(name, EngineTraceChannelName, EngineTraceChannelCount);
+        engine != 0) {
+        out = static_cast<CollisionChannel>(FirstEngineTraceChannel + engine - 1);
+        return true;
+    }
+
+    const uint32 gameCount = CollisionChannelCount - FirstGameTraceChannel;
+    if (const uint32 game = ChannelNumber(name, GameTraceChannelName, gameCount); game != 0) {
+        out = static_cast<CollisionChannel>(FirstGameTraceChannel + game - 1);
+        return true;
+    }
+
+    return false;
+}
+
 // UE ECollisionTraceFlag 값 이름(CollisionComplexity 순서)이다.
 constexpr StringView TraceFlagNames[] = {"CTF_UseDefault", "CTF_UseSimpleAndComplex",
                                          "CTF_UseSimpleAsComplex", "CTF_UseComplexAsSimple"};
@@ -548,6 +621,78 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         }
 
         mesh.spec_.collision = &mesh.collision_;
+        return ReadDefaultInstance(Member(body, "DefaultInstance"));
+    }
+
+    // 메시 기본 충돌 값이다(5.5절 9번 — DefaultInstance의 CollisionProfileName·CollisionEnabled·
+    // ObjectType·CollisionResponses.ResponseArray, PhysicsModule 7.1.28절). 칸이 없으면 UStaticMesh
+    // 새 BodySetup의 기본값(BlockAll·QueryAndPhysics·WorldStatic·응답 없음 — StaticMesh.cpp
+    // 9541)이고, profile 이름은 읽은 그대로 적는다(UE NAME_None은 Custom과 같아 "Custom"으로 —
+    // BodyInstance.cpp IsValidCollisionProfileName).
+    Result<void> ReadDefaultInstance(JsonValue instance) noexcept {
+        using namespace exchange_static_mesh;
+        if (!instance.IsValid() || instance.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        StringView profile = DefaultBodyCollisionProfileName;
+        StringView enabled =
+            CollisionEnabledNames[static_cast<usize>(CollisionEnabled::QueryAndPhysics)];
+        StringView objectType = BaseCollisionChannelNames[0];
+        const JsonValue objectTypeValue = Member(instance, "ObjectType");
+        const JsonValue responseSet = Member(instance, "CollisionResponses");
+        const JsonValue responses = Member(responseSet, "ResponseArray");
+        if (!instance.IsObject() || !OptString(Member(instance, "CollisionProfileName"), profile) ||
+            !OptString(Member(instance, "CollisionEnabled"), enabled) ||
+            !OptString(objectTypeValue, objectType) ||
+            (responseSet.IsValid() && !responseSet.IsObject()) || !OptArray(responses)) {
+            return Corrupt(0);
+        }
+
+        BodyCollisionDefaults& defaults = mesh.defaultCollision_;
+        const usize enabledIndex = FindName(CollisionEnabledNames, enabled);
+        if (enabledIndex == sizeof(CollisionEnabledNames) / sizeof(CollisionEnabledNames[0]) ||
+            (objectTypeValue.IsValid() &&
+             !ParseCollisionChannel(objectType, defaults.objectType))) {
+            return Corrupt(0);
+        }
+
+        defaults.collisionEnabled = static_cast<CollisionEnabled>(enabledIndex);
+        if (profile == NoneProfileName) {
+            profile = CustomProfileName;
+        }
+
+        if (auto assigned = defaults.profileName.TryAssign(profile); !assigned) {
+            return assigned;
+        }
+
+        const usize count = responses.IsValid() ? responses.Size() : 0;
+        for (usize index = 0; index < count; ++index) {
+            const JsonValue item = responses.At(index);
+            StringView channel;
+            StringView response;
+            if (!item.IsObject() || !OptString(Member(item, "Channel"), channel) ||
+                !OptString(Member(item, "Response"), response) || channel.IsEmpty()) {
+                return Corrupt(index);
+            }
+
+            const usize responseIndex = FindName(CollisionResponseNames, response);
+            if (responseIndex ==
+                sizeof(CollisionResponseNames) / sizeof(CollisionResponseNames[0])) {
+                return Corrupt(index);
+            }
+
+            ChannelResponse entry(*mesh.allocator_);
+            entry.response = static_cast<CollisionResponse>(responseIndex);
+            if (auto assigned = entry.channel.TryAssign(channel); !assigned) {
+                return assigned;
+            }
+
+            if (auto pushed = defaults.customResponses.TryPushBack(Move(entry)); !pushed) {
+                return pushed;
+            }
+        }
+
         return Result<void>::Success();
     }
 
@@ -610,6 +755,7 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         spec.sectionInfo = mesh.sections_.View();
         spec.sockets = mesh.sockets_.View();
         spec.convexes = mesh.convexes_.View();
+        spec.defaultCollision = &mesh.defaultCollision_;
         spec.replaceSettingsOnReimport = true;
     }
 };
@@ -617,7 +763,8 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
 ExchangeStaticMesh::ExchangeStaticMesh(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), meshes_(allocator), lodMeshes_(allocator),
       lods_(allocator), slots_(allocator), sections_(allocator), sockets_(allocator),
-      collision_(allocator), convexes_(allocator), warnings_(allocator) {
+      collision_(allocator), convexes_(allocator), defaultCollision_(allocator),
+      warnings_(allocator) {
 }
 
 const MeshSource* ExchangeStaticMesh::LodSource(usize lod) const noexcept {
