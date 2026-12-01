@@ -99,6 +99,22 @@ DockWindows::Surface::Surface(Allocator& allocator, UiRenderer& uiRenderer,
                          ErrorCodeName(attached.Error()));
         }
     }
+
+    // 리치 텍스트 링크가 href를 OS 기본 처리기로 연다(27.10절). 없으면 링크가 경고만 남긴다.
+    auto linkService = SharedPtr<DemoLinkService>::TryMake(allocator, allocator);
+    Result<void> linked =
+        linkService ? Result<void>::Success() : Result<void>::Failure(linkService.Error());
+    if (linked) {
+        links = Move(linkService.Value());
+        linked = app.SetLinkService(links);
+    }
+
+    if (!linked) {
+        Log::Warning(LogUiDemo,
+                     "The link service could not be attached ({Error}); rich text links do not "
+                     "open",
+                     ErrorCodeName(linked.Error()));
+    }
 }
 
 DockWindows::Surface::~Surface() noexcept {

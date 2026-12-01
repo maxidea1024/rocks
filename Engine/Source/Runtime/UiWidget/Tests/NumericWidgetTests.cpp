@@ -7,10 +7,10 @@
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 #include <UiFramework/Text/TextShaper.h>
-#include <UiWidget/NumericEntryBoxWidget.generated.h>
-#include <UiWidget/SpinBoxWidget.generated.h>
-#include <UiWidget/VectorInputBoxWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Numeric/NumericEntryBoxWidget.generated.h>
+#include <UiWidget/Numeric/SpinBoxWidget.generated.h>
+#include <UiWidget/Numeric/VectorInputBoxWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 // 숫자 Widget 시험이다(Docs/Design/UiToolkit 24.8절): SpinBoxWidget 새 계약(범위 쌍·Delta·단위),
 // NumericEntryBoxWidget 미정·확정·미정 글자 사건, VectorInputBoxWidget 성분 미정·성분 사건.

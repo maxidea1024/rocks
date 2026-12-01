@@ -4,12 +4,12 @@
 #include <Object/PropertyPath.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
-#include <UiWidget/BorderWidget.generated.h>
-#include <UiWidget/CheckBoxWidget.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/Widget.generated.h>
-#include <UiWidget/WidgetAsset.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Layout/BorderWidget.generated.h>
+#include <UiWidget/Controls/CheckBoxWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/Core/WidgetAsset.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 // UV7 Widget 층 수명·진단 시험이다(Docs/Design/UiToolkit 8장 UV7, 21.4·21.5절).
 //   - 명시 해제: OnConstruct·OnDestruct가 짝, 두 번 해제해도 통지 한 번

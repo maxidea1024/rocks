@@ -356,6 +356,35 @@ TEST(NuggetKey_TraceLines) {
 // 공통 머리: "RocksAssetNugget"·키 형식 버전·엔진 세대·프로젝트 세대·처리기·처리기 버전·결정적
 // 수학 버전·툴체인 지문 순서(golden), 바꿀 수 있는 항목(프로젝트 세대·처리기·버전)은 하나씩 바꾸면
 // 키가 바뀐다. 인코더 기록.
+// 빌드 지문은 같은 32 byte의 해시와 키 byte·추적 줄이 같다(CH9 — 타입만 나눴다).
+TEST(NuggetKey_BuildFingerprintMatchesDigest) {
+    Sha256Digest digest;
+    BuildFingerprint fingerprint;
+    for (usize index = 0; index < 32; ++index) {
+        digest.bytes[index] = static_cast<uint8>(index * 7 + 3);
+        fingerprint.bytes[index] = digest.bytes[index];
+    }
+
+    SystemAllocator allocator;
+    LineTrace digestTrace(allocator);
+    LineTrace fingerprintTrace(allocator);
+    NuggetKeyWriter digestWriter;
+    NuggetKeyWriter fingerprintWriter;
+    digestWriter.SetTrace(&digestTrace);
+    fingerprintWriter.SetTrace(&fingerprintTrace);
+    digestWriter.WriteDigest(digest);
+    fingerprintWriter.WriteBuildFingerprint(fingerprint);
+    auto digestKey = digestWriter.Finish();
+    auto fingerprintKey = fingerprintWriter.Finish();
+    REQUIRE(digestKey && fingerprintKey);
+    CHECK(digestKey.Value() == fingerprintKey.Value());
+    CHECK(digestTrace.text.View() == fingerprintTrace.text.View());
+    char hex[Sha256Digest::HexBytes + 1];
+    digest.ToHex(hex);
+    CHECK(digestTrace.text.View().StartsWith("digest ") &&
+          digestTrace.text.View().Contains(StringView(hex, Sha256Digest::HexBytes)));
+}
+
 TEST(NuggetKey_HeaderAndEncoder) {
     SystemAllocator allocator;
     const NuggetProcessorId processor{Guid{0x11, 0x22}, Guid{0x33, 0x44}};
@@ -371,7 +400,7 @@ TEST(NuggetKey_HeaderAndEncoder) {
         writer.WriteGuid(processor.processor);
         writer.WriteGuid(processor.version);
         writer.WriteU32(deterministic::Version);
-        writer.WriteDigest(build::ToolchainFingerprint());
+        writer.WriteBuildFingerprint(build::ToolchainFingerprint());
     });
     CHECK(Same(header.View(), manual.View()) && NuggetKeyFormatVersion == 1);
 

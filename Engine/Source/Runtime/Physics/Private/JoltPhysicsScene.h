@@ -616,6 +616,8 @@ private:
     Vec3d origin_ = Vec3d::Zero();
     Array<BodySlot> slots_;
     Array<uint32> freeSlots_;
+    // hull·삼각형 메시 안쪽 형상 공유(7.1.30절 — body 칸의 원소 형상이 키를 쥔다).
+    SharedShapeCache sharedShapes_;
     // 결과 목록(handle — 칸 재사용을 세대로 거른다)·Kinematic 목표가 있는 칸·지난 step에 움직인
     // Kinematic 칸이다.
     Array<PhysicsBodyHandle> pendingResults_;

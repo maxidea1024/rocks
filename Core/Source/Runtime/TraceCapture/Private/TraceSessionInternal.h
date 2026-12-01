@@ -608,7 +608,7 @@ struct TraceSessionState {
     uint64 tickFrequency = 0;
     int64 startUtcTicks = 0;
     Guid guid;
-    Sha256Digest buildId;
+    BuildFingerprint buildId;
 
     TraceBlockPool pool;
     TraceDefinitionBuffer definitions;

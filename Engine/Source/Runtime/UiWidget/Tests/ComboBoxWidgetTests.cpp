@@ -2,9 +2,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Layout/Overlay.h>
-#include <UiWidget/ComboBoxStringWidget.generated.h>
-#include <UiWidget/ComboBoxWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Controls/ComboBoxStringWidget.generated.h>
+#include <UiWidget/Controls/ComboBoxWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

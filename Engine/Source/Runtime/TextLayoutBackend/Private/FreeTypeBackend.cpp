@@ -320,9 +320,9 @@ public:
         return detail::FindBoundaries(kind, utf8, culture, out);
     }
 
-    Result<void> ResolveBidi(StringView utf8, TextBaseDirection base,
-                             Array<BidiRun>& out) noexcept override {
-        return detail::ResolveBidi(utf8, base, out);
+    Result<void> ResolveBidi(StringView utf8, TextBaseDirection base, Array<BidiRun>& out,
+                             bool& rightToLeft) noexcept override {
+        return detail::ResolveBidi(utf8, base, out, rightToLeft);
     }
 
     Result<void> GenerateDistanceField(const GlyphGeometry& geometry,

@@ -1,8 +1,8 @@
 #pragma once
 
 #include <UiCore/Rendering/UiRenderer.h>
-#include <UiWidget/UserWidget.h>
-#include <UiWidget/Widget.h>
+#include <UiWidget/Core/UserWidget.h>
+#include <UiWidget/Core/Widget.h>
 
 namespace rocks::ui {
 

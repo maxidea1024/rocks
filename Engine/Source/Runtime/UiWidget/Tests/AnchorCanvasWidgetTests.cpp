@@ -1,13 +1,13 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/HitGrid.h>
-#include <UiWidget/ButtonWidget.generated.h>
-#include <UiWidget/AnchorCanvasWidget.generated.h>
-#include <UiWidget/AnchorCanvasWidgetSlot.generated.h>
-#include <UiWidget/SpacerWidget.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/WidgetAsset.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Controls/ButtonWidget.generated.h>
+#include <UiWidget/Layout/AnchorCanvasWidget.generated.h>
+#include <UiWidget/Layout/AnchorCanvasWidgetSlot.generated.h>
+#include <UiWidget/Layout/SpacerWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetAsset.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

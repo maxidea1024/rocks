@@ -78,3 +78,4 @@
 
 **임포터 공용 의존 열기(개정 56, 교환 요청).** `.rmaterial` 임포터(4.7절)의 의존 열기를 MaterialCook 공개 `MaterialImportDependencyOpener`(`AssetImportContext::OpenAsset`의 대표 객체 → 패키지, 처음 못 연 참조 `missing`)로 올려 교환 머티리얼 임포터가 같은 클래스를 쓴다(공용 유틸 중복 금지).
 
+**속성 집합 숨은 변환의 shading model(개정 58, 교환 UXR18).** `useMaterialAttributes` 머티리얼의 숨은 변환(`ClassicSurfaceFromAttributes`)은 ShadingModel 속성 칸이 없으면 머티리얼 설정 `traits.shadingModel`(새 칸 `MaterialTraitsDesc::shadingModel`, `ShadingModelPreset` 기본 DefaultLit — UE `UMaterial::ShadingModel`, `ConvertMaterialAttributes.ShadingModelOverride` — `Material.cpp:3882–3890`)을 쓴다. FromMaterialExpression이면 DefaultLit이다(UE와 같다 — 칸 없는 FromMaterialExpression). 지원하지 않는 preset은 `InvalidProperty`다(SurfaceFromShadingModel과 같은 규칙). 함수 입력 미리보기의 기본 slab(UE CompileDefaultSlab)은 그대로 DefaultLit다. 이 칸은 일반 그래프에는 뜻이 없다(Surface 그래프가 shading model을 정한다 — MD1). traits가 번역 키에 리플렉션 Record로 들어가므로 키가 바뀐다.

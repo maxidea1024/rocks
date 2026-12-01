@@ -39,7 +39,7 @@ UE는 모든 body가 `FKAggregateGeom` 원소들의 형상 묶음이다(shape �
 
 **Jolt 형상.**
 - 원소 하나이고 중심 0·회전 없음 → 그 형상 그대로(지금 경로와 같은 Jolt 형상). 원소 하나에 이동·회전 → `RotatedTranslatedShape`. 둘 이상 → `StaticCompoundShape`(Jolt `StaticCompoundShapeSettings::Create`와 같은 선택 — `StaticCompoundShape.cpp:28–60`). 자식 위치는 A·(cm → m), 회전은 (A·v, w)(어댑터 경계 4절 compound 규칙).
-- 원소 형상(잎)마다 user data = 표지 bit | 원소 충돌 켬 | 원소 번호다(질의·시뮬레이션 필터와 hit 원소 번호가 읽는다). compound·감싸기 형상은 user data 0(표지 없음 — 필터 통과)이다. 형상을 body끼리 공유하지 않으므로(PH6e 전) 잎 user data가 body마다 독립이다.
+- 원소 형상(잎)마다 user data = 표지 bit | 원소 충돌 켬 | 원소 번호다(질의·시뮬레이션 필터와 hit 원소 번호가 읽는다). compound·감싸기 형상은 user data 0(표지 없음 — 필터 통과)이다. hull·삼각형 메시는 PH6e1부터 body끼리 공유하므로 표지를 공유 형상이 아니라 body마다 만드는 감싸기에 둔다(7.1.30절).
 - 질량: 잎 밀도 = 재질 밀도, `contributeToMass` 거짓이면 0(Jolt compound 질량·질량 중심은 자식 질량 가중 — 어댑터 경계 4절 J21). 원시 질량이 0이면(모든 원소가 빠짐) UE 대체값(지름 50 cm 구·1 g/cm³: 질량 523 kg, 관성 대각 5.24e5 kg·cm², 질량 중심 0 — `CH/Private/Chaos/MassProperties.cpp:474–483`)에 7.1.15절 2–5를 그대로 적용한다. 질량 중심 이동 감싸기(`OffsetCenterOfMassShape`)는 compound 바깥이다.
 - 비유한 원소 값·원소 수 > `BodyGeometryMaxElements`(65535 — 메시 `CollisionMaxElements`와 같은 값)는 body를 만들지 않는다(`InvalidArgument`). Jolt 형상 생성 실패(compound 깊이·테이퍼드 캡슐 결과 오류)도 그 오류로 같다. scale 변경의 다시 만들기가 실패하면 이전 형상을 두고 Warning `BodyShapeRebuildFailed`다.
 - 질량에 넣는 원소가 없으면 질량 중심을 body 원점에 둔다(원소 하나·compound 아닌 형상은 Jolt가 그 원소의 질량 중심을 두므로 `OffsetCenterOfMassShape`로 되돌린다).
@@ -299,3 +299,28 @@ UE 근거: 형상 질의 표지(`FBodyInstance::BuildBodyFilterData` — `BodyIn
 - 한계: UE sweep은 앞면 법선과 거의 나란한(|N̂·D| < 1e-4) 삼각형도 시작 겹침이 아니면 건너뛰지만(`TriangleMeshImplicitObject.cpp:1427–1491`) Jolt는 N·D > 0만 뒷면으로 본다. 구·캡슐 sweep이 메시에 맞을 때 UE `FindGeomOpposingNormal`은 삼각형 면 법선을 주지만(`:2027`) Rocks `MakeShapeHit`는 상자 규칙만 면 법선이고 메시는 −축이다(질의 normal 규칙 — 필요할 때 고친다).
 
 **PH6d2 시험.** MTD(메시 앞쪽 — 뒷면 모드와 섞이지 않게): complex 전용 메시와 겹친 구는 MTD 없음, 단순 역할 메시와 겹친 구는 MTD 있음. 뒷면(단면·양면 × 거울 scale): 단면 메시는 뒤에서 쏜 ray(First·All)·sweep이 맞지 않고 그 뒤 다른 형상에 맞는다(가려지지 않음), 양면 메시는 뒤에서 맞고 ray 법선이 ray를 마주 본다(All도), 뒷면에 겹쳐 시작한 sweep은 단면이면 지나가고 양면이면 시작 겹침, 길이 0 sweep·overlap·MTD는 단면 메시 뒤쪽에서도 겹친다. StaticMesh `doubleSidedGeometry`가 원소로 옮겨진다.
+
+### 7.1.30 PH6e 구현 세부(2026-12-01)
+
+**하위 단계.** PH6e도 크기로 나눈다(앞 단계와 같은 이유 — "순서대로").
+
+| 단계 | 내용 |
+|---|---|
+| PH6e1 | 장면 공유 형상(hull·삼각형 메시 — 원천 동일성 키, body별 감싸기 표지), 공유 형상 캐시 수명 |
+| PH6e2 | StaticMesh 인스턴스 사이 충돌 사본 공유(UE BodySetup 공유 — 같은 에셋 객체를 읽은 컴포넌트가 원천 하나를 나눈다, 엔진 런타임 33장) |
+| PH6e3 | 쿠킹 형상 너겟(계획 16.4절 cook — PC05: Jolt 판·commit·cook parameter·adapter schema·축 사상·단위 변환 판 불일치 거부), Release의 hull·메시 |
+| PH6e4 | 미룬 삼각형: 스트리밍 LOD(범위 읽기), stream 없는 LOD(전용 서버), 렌더 LOD 없는 에디터 패키지 |
+| PH6e5 | 다른 메시를 complex 충돌로 쓰기(`ComplexCollisionMesh`), 삼각형별 물리 재질 |
+
+UE 근거: `ChaosInterface::CreateGeometry`(`ChaosInterfaceUtils.cpp:264–326`)는 단순 형상(구·상자·캡슐)을 body마다 새로 만들고, convex(`GetChaosConvexMesh`)·삼각형 메시(`TriMeshGeometries`)는 BodySetup이 쥔 공유 implicit을 scale 1이면 `TImplicitObjectInstanced`, 아니면 `TImplicitObjectScaled`로 감싸 body마다 쓴다(margin은 감싸기에 — "inner convex는 공유한다").
+
+**PH6e1 공유 형상.**
+
+- 공유 대상: hull과 삼각형 메시의 안쪽 Jolt 형상(만들기 비용이 큰 것 — UE와 같다). 구·상자·캡슐·테이퍼드 캡슐은 body마다 만든다(2.4절 개정 — 크기가 값에 들어 있어 공유 이득이 없고 표지를 잎에 둔다).
+- 키: 원천 객체 동일성(원소의 `SharedPtr<ConvexHullPoints>`·`SharedPtr<TriangleMeshData>` 주소 — 캐시 항목이 그 `SharedPtr`를 쥐어 주소가 재사용되지 않는다), 원소 center·rotation(bit 값 — 점에 굽는다), hull은 Jolt convex radius(bit 값 — scale에 따른 UE margin을 scale 전 공간으로 나눈 값, 7.1.27절)와 밀도(질량에 넣는지 — Jolt 밀도가 안쪽 hull에 있다). 메시는 scale이 키에 없다(scale은 감싸기). 원천 값은 physics에 넘긴 뒤 바꾸지 않는다(계약 — 같은 주소면 같은 내용).
+- 감싸기: 공유 안쪽 형상은 늘 body마다 `ScaledShape`로 감싼다(scale 1도 — UE `TImplicitObjectInstanced`). 원소 표지(원소 번호·부분·충돌 켬·질의 역할·삼각형·양면 — 7.1.21·7.1.29절)는 감싸기 user data에만 두고 공유 안쪽은 0이다. Jolt는 감싸기와 compound 자식 수준에서 형상 필터를 부르므로(`ScaledShape.cpp:124–150`, `CollisionDispatch.h:38·58`) 필터는 감싸기 표지를 본다(안쪽 0은 통과). hit의 하위 형상 표지는 Jolt `GetSubShapeUserData`(잎 값)가 아니라 Rocks `ElementUserDataAt`이 루트에서 compound(`GetSubShapeIndexFromID`)·감싸기(`GetInnerShape`)를 따라 내려가며 처음 만나는 표지 bit가 있는 user data다. 시뮬레이션 필터의 weld 부분 층 쌍 판정(7.1.24절)은 두 쪽 표지가 한 호출에 필요한데, Jolt dispatch는 상대가 표지 없는 단계(compound·감싸기)일 때 감싸기를 먼저 벗기므로(`RegisterTypes.cpp:107–131` — `ScaledShape` 등록이 나중이라 `(Scaled, *)` 칸을 덮는다) 표지 없는 잎은 body 루트에서 하위 형상 경로로 감싸기 표지를 찾는다(compound·감싸기 단계는 다음 단계로 미룬다).
+- 캐시: 장면마다 하나(`SharedShapeCache` — 게임 스레드 전용, 장면과 같다). 항목은 원천 `SharedPtr`와 안쪽 형상 `RefConst`다. body 형상을 만들 때 찾고 없으면 만들어 넣는다(만들기 실패는 넣지 않는다).
+- 수명(7.1.1절 PH6 재검토 결정): 항목은 쓰는 body가 있는 동안 산다. body 파괴·형상 교체(크기·운동 규칙·weld·형상 값)·만들기 실패 뒤 그 body가 쓰던 키마다 안쪽 형상의 참조가 캐시 하나뿐이면 지운다(전체 순회 없음 — body 원소 수만큼). 장면을 해제하면 남은 항목도 놓는다(계획 16.4절 순서: 장면 해제 → 공유 형상 해제 → 프로세스 공유 자원 해제). 장면 사이(Tryout 둘)는 공유하지 않는다(쿠킹 형상 PH6e3도 장면마다 복원).
+- 같은 원천을 쓰는 body끼리 형상 교체가 서로 영향을 주지 않는다(안쪽은 불변 — 밀도는 키).
+
+**PH6e1 시험.** 같은 메시 원천 body 둘은 항목 하나, 다른 scale의 메시는 같은 항목, 한 body의 같은 원천 원소 둘도 항목 하나, 다른 scale의 hull은 radius가 같으면 하나·다르면 둘, 질량 넣음·안 넣음 hull은 항목 둘, body 하나 파괴 뒤 남음·모두 파괴 뒤 0, 크기 변경·운동 규칙 전환(`NoSimpleWhenDynamic`) 뒤 메시 항목 재사용(수 그대로), 형상 값 교체는 옛 항목을 지움, 만들기 실패(형상 거부·Jolt body 수 초과) 뒤 0, 형상 값 교체 실패는 옛 항목만 남음. 질의 역할·양면 표지가 같은 원천에서도 body별. weld 부분 응답 Ignore가 hull 바닥(단독·여러 원소 body)에서도 지켜짐. 질의: 원천을 나눈 body 둘이 원소 번호가 달라도(단독 메시 0, 상자 뒤 메시 1) hit 원소 번호·컴포넌트가 각자 값, 질의 역할·양면 표지도 body별. 질량: 공유 hull body의 질량이 같은 크기 상자 body와 같고, 질량 안 넣는 hull body는 UE 대체 질량이다.

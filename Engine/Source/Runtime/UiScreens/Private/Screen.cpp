@@ -1,4 +1,4 @@
-#include <UiWidget/Widget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
 #include <UiScreens/ScreenContainer.h>
 #include <UiScreens/UiScreens.module.generated.h>
 

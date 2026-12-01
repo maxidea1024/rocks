@@ -102,6 +102,14 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, Font
         return ShapeKerningOnly(face, owner, flags, request, out);
     }
 
+    // 문맥은 text를 그 위치에 품어야 한다.
+    if (request.context.ByteCount() != 0 &&
+        (request.contextOffset > request.context.ByteCount() ||
+         request.context.ByteCount() - request.contextOffset < request.text.ByteCount() ||
+         request.context.Data() + request.contextOffset != request.text.Data())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (hbFont == nullptr) {
         hbFont = hb_ft_font_create_referenced(face);
         if (hbFont == nullptr) {
@@ -118,8 +126,19 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, Font
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 문맥이 있으면 문단 원문 전체를 넣고 그 안의 run만 shaping한다(HarfBuzz item offset —
+    // cluster는 문단 위치라 run 시작을 빼서 돌려준다).
     const int textLength = static_cast<int>(request.text.ByteCount());
-    hb_buffer_add_utf8(buffer, request.text.Data(), textLength, 0, textLength);
+    const bool context = request.context.ByteCount() != 0;
+    const uint32 itemOffset = context ? request.contextOffset : 0;
+    if (context) {
+        hb_buffer_add_utf8(buffer, request.context.Data(),
+                           static_cast<int>(request.context.ByteCount()),
+                           static_cast<unsigned int>(itemOffset), textLength);
+    } else {
+        hb_buffer_add_utf8(buffer, request.text.Data(), textLength, 0, textLength);
+    }
+
     hb_buffer_guess_segment_properties(buffer);
     hb_buffer_set_direction(buffer, request.rightToLeft ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     if (request.language.ByteCount() != 0) {
@@ -140,7 +159,7 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, Font
         ShapedGlyph shaped;
         shaped.face = owner;
         shaped.glyphIndex = infos[index].codepoint;
-        shaped.cluster = request.clusterBase + infos[index].cluster;
+        shaped.cluster = request.clusterBase + (infos[index].cluster - itemOffset);
         shaped.advance = static_cast<float>(positions[index].x_advance) / Fixed26Dot6Scale;
         shaped.offsetX = static_cast<float>(positions[index].x_offset) / Fixed26Dot6Scale;
         shaped.offsetY = static_cast<float>(positions[index].y_offset) / Fixed26Dot6Scale;

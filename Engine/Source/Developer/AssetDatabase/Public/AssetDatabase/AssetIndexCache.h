@@ -5,6 +5,7 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Build/EngineVersion.h>
+#include <Core/Build/BuildFingerprint.h>
 #include <Core/Hash/Sha256.h>
 #include <Platform/File.h>
 
@@ -127,7 +128,7 @@ public:
     }
 
     // 적재한 캐시의 도구 빌드 ID(진단용)다.
-    const Sha256Digest& ToolBuildId() const noexcept {
+    const BuildFingerprint& ToolBuildId() const noexcept {
         return toolBuildId_;
     }
 
@@ -135,7 +136,7 @@ private:
     Allocator* allocator_;
     // (마운트, 파일 이름 byte) 순(엄격 증가 — Find 이진 검색)이다.
     Array<AssetIndexCacheEntry> entries_;
-    Sha256Digest toolBuildId_{};
+    BuildFingerprint toolBuildId_{};
 };
 
 // index의 항목 가운데 파일 자신의 진단(같은 id·경로 진단 밖)이 없는 것을 key의 캐시 byte로 out에

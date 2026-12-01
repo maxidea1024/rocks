@@ -146,6 +146,10 @@ public:
         return Bytes(id, Span<const uint8>(value.bytes, Sha256Digest::Bytes));
     }
 
+    Result<void> Fingerprint(Guid id, const BuildFingerprint& value) noexcept {
+        return Bytes(id, Span<const uint8>(value.bytes, BuildFingerprint::Bytes));
+    }
+
     RecordBuilder& Builder() noexcept {
         return builder_;
     }
@@ -238,18 +242,27 @@ Result<void> ReadBytes(RecordReader& record, Guid id, Array<uint8>& out) noexcep
     return out.TryAppend(bytes.Value()) ? Result<void>::Success() : Failure(ErrorCode::OutOfMemory);
 }
 
-Result<void> ReadDigest(RecordReader& record, Guid id, Sha256Digest& out) noexcept {
+// 고정 길이 byte 칸(해시·빌드 지문)을 읽는다. 길이가 다르면 CorruptData다.
+Result<void> ReadFixedBytes(RecordReader& record, Guid id, uint8* out, usize size) noexcept {
     auto bytes = ReadBytesView(record, id);
     if (!bytes) {
         return Failure(bytes.Error());
     }
 
-    if (bytes.Value().Size() != Sha256Digest::Bytes) {
+    if (bytes.Value().Size() != size) {
         return Failure(ErrorCode::CorruptData);
     }
 
-    platform::MemoryCopy(out.bytes, bytes.Value().Data(), Sha256Digest::Bytes);
+    platform::MemoryCopy(out, bytes.Value().Data(), size);
     return Result<void>::Success();
+}
+
+Result<void> ReadDigest(RecordReader& record, Guid id, Sha256Digest& out) noexcept {
+    return ReadFixedBytes(record, id, out.bytes, Sha256Digest::Bytes);
+}
+
+Result<void> ReadFingerprint(RecordReader& record, Guid id, BuildFingerprint& out) noexcept {
+    return ReadFixedBytes(record, id, out.bytes, BuildFingerprint::Bytes);
 }
 
 Result<void> ReadDigestFrom(ArchiveReader& reader, Sha256Digest& out) noexcept {
@@ -717,7 +730,7 @@ Result<void> EncodeShaderWorkerRequest(const ShaderWorkerRequest& request,
     }
 
     if (step) {
-        step = fields.Digest(ToolchainField, header.toolchain);
+        step = fields.Fingerprint(ToolchainField, header.toolchain);
     }
 
     if (step) {
@@ -798,7 +811,7 @@ Result<void> DecodeShaderWorkerRequest(Span<const uint8> file, ShaderWorkerReque
     out.header.mathVersion = math.Value();
     Result<void> step = ReadDigest(record, ToolTableField, out.header.toolTable);
     if (step) {
-        step = ReadDigest(record, ToolchainField, out.header.toolchain);
+        step = ReadFingerprint(record, ToolchainField, out.header.toolchain);
     }
 
     if (!step) {
