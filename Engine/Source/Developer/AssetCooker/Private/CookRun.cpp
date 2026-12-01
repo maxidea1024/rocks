@@ -193,6 +193,7 @@ private:
 
         MemoryPackageSink sink(allocator_);
         MemoryPackageSink sidecar(allocator_);
+        MemoryPackageSink optionalSidecar(allocator_);
         AssetDiagnostic failure;
         warnings_.Clear();
         CookContext context;
@@ -212,6 +213,7 @@ private:
         context.scratch = request_.scratch;
         context.sink = &sink;
         context.sidecar = &sidecar;
+        context.optionalSidecar = &optionalSidecar;
         context.failure = &failure;
         context.warnings = &warnings_;
         EditorDependencyOpener dependencies(packages, result_.opens);
@@ -268,8 +270,8 @@ private:
 
         uint64 bulkRawBytes = 0;
         for (const PackageBulkEntry& bulk : contents.Value().bulkEntries) {
-            // sidecar entry는 상주 raw 합에 들지 않는다(AssetSystem 20.1 4).
-            if ((bulk.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) == 0) {
+            // 패키지 밖 entry는 상주 raw 합에 들지 않는다(AssetSystem 20.1 4·21.1 5).
+            if (!IsBulkOutsidePackage(bulk.flags)) {
                 bulkRawBytes += bulk.rawBytes;
             }
         }
@@ -287,6 +289,10 @@ private:
         checkEntry_.sidecarBytes = sidecarBytes.Size();
         checkEntry_.sidecarSha256 =
             sidecarBytes.IsEmpty() ? Sha256Digest{} : Sha256::Hash(sidecarBytes);
+        const Span<const uint8> optionalBytes = optionalSidecar.Bytes();
+        checkEntry_.optionalSidecarBytes = optionalBytes.Size();
+        checkEntry_.optionalSidecarSha256 =
+            optionalBytes.IsEmpty() ? Sha256Digest{} : Sha256::Hash(optionalBytes);
         AssetDiagnostic mismatch;
         if (auto checked =
                 CheckCookedPackage(check_, checkEntry_, sink.Bytes(), contents.Value(), &mismatch);
@@ -309,6 +315,8 @@ private:
         package.bulkRawBytes = bulkRawBytes;
         package.sidecar = sidecarBytes;
         package.sidecarSha256 = checkEntry_.sidecarSha256;
+        package.optionalSidecar = optionalBytes;
+        package.optionalSidecarSha256 = checkEntry_.optionalSidecarSha256;
         package.cookKey = key.cookKey;
         if (auto put = request_.output->Put(package); !put) {
             return put;

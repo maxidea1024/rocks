@@ -24,7 +24,7 @@
 4. **매니페스트 판 5.** 항목에 `optionalSidecarBytes u64 | optionalSidecarSha256 (32)`를 sidecar 칸 뒤에 더한다(0 byte면 SHA도 0 — 아니면 `CorruptPackage`). 진단 칸 `OptionalSidecarBytes`·`OptionalSidecarSha256`. 패키지 `OptionalSidecar` 섹션의 fileBytes·sha256이 매니페스트와 다르면 `CorruptPackage`다(`CheckCookedPackageContents`). 판 4 reader는 두지 않는다 — 쿠킹 루트는 모두 다시 쿠킹된다.
 5. **런타임 로드 — 가용 상태 셋.**
    - `Prepare`·`DecodePackageBulk`·로더 예산·`bulkRawBytes`·`EstimatePrimaryAsset`은 Optional entry를 Sidecar처럼 뺀다(`EstimatePrimaryAsset`은 `optionalSidecarBytes`를 따로 낸다). 패키지 밖 판정은 helper 하나(`IsBulkOutsidePackage(flags)`)로 모은다.
-   - `CookedPackageRead`에 선택 sidecar 경로를 더하고 IO 스레드에서 Stat한다(결과 `optionalSidecarError`·`optionalSidecarFileBytes`). 로더가 패키지에 **가용 상태**를 적는다(`OptionalPayloadState`): `Available`(크기 = 매니페스트), `Absent`(파일 없음 — 정상), `Corrupt`(크기 다름 — Error 로그 `Asset.Load`, 패키지 로드는 성공). 그 밖의 Stat IO 오류는 패키지 로드 실패다(지금 sidecar와 같다). 상태는 로더 job → `PackageLoadState` → `Package`로 옮긴다(`Package::OptionalPayload()`).
+   - `CookedPackageRead`에 선택 sidecar 경로를 더하고 IO 스레드에서 Stat한다(결과 `optionalSidecarError`·`optionalSidecarFileBytes`). 로더가 패키지에 **가용 상태**를 적는다(`OptionalPayloadState`): `Available`(크기 = 매니페스트), `Absent`(파일 없음 — 정상), `Corrupt`(크기 다름 — Error 로그 범주 `AssetLoader`, 패키지 로드는 성공). 그 밖의 Stat IO 오류는 패키지 로드 실패다(지금 sidecar와 같다). 상태는 로더 job → `PackageLoadState` → `Package`로 옮긴다(`Package::OptionalPayload()`).
    - 따로 설치하는 파일이 깨졌다고 기본 에셋을 실패시키지 않는다(UE도 그 청크만 없다). 조용한 대체가 아니라 상태를 드러낸다: Absent는 "선택 mip 없음", Corrupt는 오류다.
    - `Package` bulk 조회는 Optional entry에 `Streamed`를 알린다(`BulkBytes`는 Unsupported — Sidecar와 같다).
    - 범위 읽기(`AssetManager::OpenStreamedBulk`·`StreamedBulk`): Optional entry면 선택 sidecar를 연다. 패키지 상태가 Absent면 IO 없이 `NotFound`, Corrupt면 `CorruptData`다. Available이면 sidecar와 같은 검증(머리 magic `RBSO`·크기·블록 해시)이다. `StreamedBulkIo` 인터페이스는 그대로다.
@@ -49,14 +49,15 @@
 
 ### 21.2 바꿀 위치(교차 검증 M4 — 함수를 복제하지 않고 파일 종류 인자로 일반화)
 
-- 형식·reader(AssetRuntime): `PackageFormat.h`(섹션 종류·알려진 수·flag mask·Required 표·`PackageBulkSlot`에 파일 종류 칸), `PackageReader.cpp`(`ValidateBulkLayout`·`ValidateBulk`·`DecodePackageBulk`·검증 스트림·`ExpectedSidecarHeader`(파일마다 entryCount)·`ReadSidecarHeader`(magic 종류)·`VerifySidecarFile`(파일 종류 인자)·섹션 존재 규칙·dispatch). `PackageContents`의 sidecar 칸을 `sidecars[2]`(Required·Optional)로 바꾼다.
+- 형식·reader(AssetRuntime): `PackageFormat.h`(섹션 종류·알려진 수·flag mask·Required 표·`PackageBulkSlot`에 파일 종류 칸), `PackageReader.cpp`(`ValidateBulkLayout`·`ValidateBulk`·`DecodePackageBulk`·검증 스트림·`ExpectedSidecarHeader`(파일마다 entryCount)·`ReadSidecarHeader`(magic 종류)·`VerifySidecarFile`(파일 종류 인자)·섹션 존재 규칙·dispatch). `PackageContents`에 선택 sidecar 칸을 따로 두고 `SidecarPresent`·`SidecarInfo(contents, kind)` helper로 고른다(구현에서 정함 — 배열로 바꾸면 sidecar 시험 전부를 고쳐야 해서).
 - writer: `PackageWriter.cpp`(SidecarWriter 둘·배치 0/1/2·섹션 쓰기·결과), `PackageWriter.h`(`optionalSidecar` 쓰기 옵션·결과 칸).
 - 로드: `PackageLoad.cpp`·`Package.h`(가용 상태), `AssetLoaderInternal.h`·`AssetLoaderStages.cpp`(경로·두 번째 Stat·판정), `CookedPackageIo.h`·`CookedPackageIo.cpp`(요청·결과 칸)와 시험 `TestPackageIo`(LoaderTestSupport.h).
 - 범위 읽기: `AssetManager.cpp` `OpenStreamedBulk`(슬롯의 파일 종류로 경로·상태 선택), `StreamedBulk.cpp` `Acquire`(머리 기대값의 magic 종류).
 - 매니페스트: `CookedManifest.cpp`(0이면 SHA 0·쓰기·읽기·bulkRawBytes 제외·섹션 대조·`AppendCookedOptionalSidecarPath`), `CookedManifest.h`(칸·Field enum), `AssetManagerPrimary.cpp`·`AssetManager.h`(footprint 칸).
 - 쿠킹: `CookRun.cpp`·`CookRun.h`(선택 sink·bulkRawBytes·칸 측정), `CookPublish.cpp`(병합 복사·게시 순서·Reuse·`RemoveUnreferenced` 보존·`PlanCookReuse`·staging 고아 정리), `CookProcessor.cpp`(배치 대체 표), 시험 `MemoryOutput`(CookRunTests.cpp).
 - 명령: `AssetLoadCookedCommandlet.cpp`(검증 루프).
-- 바꾸지 않음(확인): C# 도구, ContentSign 명령(매니페스트 파싱만 — 판 5를 읽는다), EngineAssets, MaterialCook, Sandbox, AudioTools(Sidecar만), EngineAudio `GateStreamedIo`.
+- C# 시험 `Rocks.Commandlet.Tests`의 빈 매니페스트 byte(판 4 → 5 — 리뷰 반영, 처음엔 바꾸지 않는다고 적었다).
+- 바꾸지 않음(확인): 그 밖의 C# 도구, ContentSign 명령(매니페스트 파싱만 — 판 5를 읽는다), EngineAssets, MaterialCook, Sandbox, AudioTools(Sidecar만), EngineAudio `GateStreamedIo`.
 - 문서: 05-PackageFormat 섹션 표, 10절 정리·패키징, 11.6절 4 Stat, 13절 명령, 12.4절(선택 mip 행), 12.5.1절 7번("이 단계 밖" 문장).
 
 ### 21.3 단계
@@ -66,6 +67,8 @@
 | OP1 | 형식(BulkIndex `Optional`·`OptionalSidecar` 섹션·`RBSO` 머리), writer·reader·검증, 매니페스트 판 5·`CheckCookedPackageContents`, 로더 Stat·가용 상태 셋, Prepare·예산·Decode 제외, 범위 읽기의 선택 sidecar 열기(Absent `NotFound`·Corrupt `CorruptData`), 시험 | AssetRuntime |
 | OP2 | 쿠킹: Optional 배치·`CookContext` 선택 sink·대체 표, 게시 순서·재사용·정리, `--verify-sidecars`, 시험 | AssetCooker·AssetCommandlets |
 | OP3 | 텍스처: 프로필 칸·검증·품질 등급 상한, 선택 mip 수·배치·`numOptionalMips`, `NonOptionalMipsNotDuplicated` 경고, 쿠킹 처리기 버전, 시험 — **렌더 8번 처리 뒤 병합** | TargetProfiles·TextureTools·Texture |
+
+**진행**: OP1·OP2 구현 완료(2026-12-01 — 대조표 [14.1.147](14-Verification/14.1-TestFixtures/14.1.147-OP12OptionalPayload.ko.md)). 렌더 요청(rocks-23)에 따라 `TextureStreamingMeta::numOptionalMips` 칸(기본 0 — OP3가 채운다)을 OP1·OP2와 함께 넣었다. 구현에서 정한 점: 로더 밖 직접 로드(PackageLoadState를 바로 쓰는 경로)는 가용 상태가 `Unchecked`이고 범위 읽기가 열 때 머리·크기·블록 해시로 검증한다(상태 다섯 — None·Unchecked·Available·Absent·Corrupt). 매니페스트 최소 항목 byte가 선택 칸만큼 늘었다(개수 칸 묶음). OP3는 렌더 처리 뒤다.
 
 ### 21.4 시험(완료 조건 — 과하게)
 

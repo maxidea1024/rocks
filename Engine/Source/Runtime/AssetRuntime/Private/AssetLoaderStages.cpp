@@ -1,7 +1,16 @@
 #include "AssetLoaderInternal.h"
 
+#include <Core/Diagnostics/Log.h>
+
 // 로더 정리(실패·버림)·허가·완료 처리다(11.6절 6·7·9·3).
 namespace rocks {
+
+namespace {
+
+// 로더 로그 범주다(선택 payload 상태 — AS 21.1 5).
+constexpr LogCategory LogAssetLoader{"AssetLoader"};
+
+} // namespace
 
 void AssetLoader::Impl::QueueRetire(uint32 unit, LoaderRetire kind) noexcept {
     // 이미 정리 중인(Failed·Abandoned) 단위는 어느 목록에도 남지 않아 여기 오지 않는다. 공개된
@@ -209,6 +218,14 @@ Result<void> AssetLoader::Impl::BeginPackage(uint32 unit, uint32 member,
             built, AppendCookedSidecarPath(job->sidecarPath, entry.asset, entry.sidecarSha256));
     }
 
+    if (entry.optionalSidecarBytes != 0) {
+        LoaderKeepFirst(built, job->optionalSidecarPath.TryAppend(root.View()));
+        LoaderKeepFirst(built, job->optionalSidecarPath.TryAppendAscii('/'));
+        LoaderKeepFirst(built,
+                        AppendCookedOptionalSidecarPath(job->optionalSidecarPath, entry.asset,
+                                                        entry.optionalSidecarSha256));
+    }
+
     if (built != ErrorCode::None) {
         return Result<void>::Failure(built);
     }
@@ -220,6 +237,9 @@ Result<void> AssetLoader::Impl::BeginPackage(uint32 unit, uint32 member,
     read.destination = job->file.Data();
     read.sidecarPath = entry.sidecarBytes != 0 ? job->sidecarPath.CString() : nullptr;
     read.sidecarPathBytes = entry.sidecarBytes != 0 ? job->sidecarPath.View().ByteCount() : 0;
+    const bool optional = entry.optionalSidecarBytes != 0;
+    read.optionalSidecarPath = optional ? job->optionalSidecarPath.CString() : nullptr;
+    read.optionalSidecarPathBytes = optional ? job->optionalSidecarPath.View().ByteCount() : 0;
     read.complete = OnLoaderReadComplete;
     read.owner = job;
     read.backendState = nullptr;
@@ -384,6 +404,31 @@ void AssetLoader::Impl::HandleCompletion(LoaderPackageJob* job) noexcept {
                 FailUnit(unit, job->entry, ErrorCode::CorruptData, diagnostic);
                 return;
             }
+        }
+
+        // 선택 sidecar는 없어도 된다(AS 21.1 5): 없음 Absent, 크기가 다르면 Corrupt(로드는 계속
+        // — 오류 로그), 같으면 Available, 그 밖 IO 오류는 그 오류로 실패한다.
+        if (entry.optionalSidecarBytes != 0) {
+            const ErrorCode optional = result.optionalSidecarError;
+            if (optional != ErrorCode::None && optional != ErrorCode::NotFound) {
+                diagnostic.error = optional;
+                FailUnit(unit, job->entry, optional, diagnostic);
+                return;
+            }
+
+            OptionalPayloadState payload = OptionalPayloadState::Available;
+            if (optional == ErrorCode::NotFound) {
+                payload = OptionalPayloadState::Absent;
+            } else if (result.optionalSidecarFileBytes != entry.optionalSidecarBytes) {
+                payload = OptionalPayloadState::Corrupt;
+                Log::Error(LogAssetLoader,
+                           "Optional payload file {Path} has {Actual} bytes, the manifest expects "
+                           "{Expected}; optional data is unavailable",
+                           job->optionalSidecarPath.View(), result.optionalSidecarFileBytes,
+                           entry.optionalSidecarBytes);
+            }
+
+            job->state->SetOptionalPayload(payload);
         }
 
         SetPhase(*job, AssetLoaderPackagePhase::Preparing);

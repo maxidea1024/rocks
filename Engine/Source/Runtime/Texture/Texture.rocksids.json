@@ -1340,6 +1340,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureStreamingMeta::numOptionalMips",
+      "id": "52985e1fe0de4ef69fbdb4b5f0ba98d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureStreamingMeta::numStreamedMips",
       "id": "b0df4b60961348989f00b4bada355d1f",
       "aliases": [],

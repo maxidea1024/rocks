@@ -49,6 +49,9 @@ struct CookedPackage {
     // sidecar 파일 byte와 SHA-256이다(AssetSystem 20.5 3 — 없으면 비어 있고 SHA는 0).
     Span<const uint8> sidecar{};
     Sha256Digest sidecarSha256{};
+    // 선택 sidecar 파일 byte와 SHA-256이다(AssetSystem 21.1 6 — 없으면 비어 있고 SHA는 0).
+    Span<const uint8> optionalSidecar{};
+    Sha256Digest optionalSidecarSha256{};
     Sha256Digest cookKey{};
 };
 

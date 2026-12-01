@@ -245,6 +245,10 @@ TEST(AssetManager_EstimatePrimaryAsset) {
     rig.scene.EntryOf(1).sidecarSha256 = ManifestDigestOf(0x71);
     rig.scene.EntryOf(3).sidecarBytes = ThreeSidecar;
     rig.scene.EntryOf(3).sidecarSha256 = ManifestDigestOf(0x73);
+    // 선택 sidecar는 optionalSidecarBytes로 따로 센다(AS 21.1 5).
+    constexpr uint64 ThreeOptional = 900;
+    rig.scene.EntryOf(3).optionalSidecarBytes = ThreeOptional;
+    rig.scene.EntryOf(3).optionalSidecarSha256 = ManifestDigestOf(0x74);
     REQUIRE(rig.Start());
     const CookedManifestEntry& one = rig.scene.EntryOf(1);
     const CookedManifestEntry& two = rig.scene.EntryOf(2);
@@ -254,7 +258,8 @@ TEST(AssetManager_EstimatePrimaryAsset) {
     CHECK(bare.Value().packages == 2 &&
           bare.Value().packageBytes == one.packageBytes + three.packageBytes &&
           bare.Value().bulkRawBytes == one.bulkRawBytes + three.bulkRawBytes &&
-          bare.Value().sidecarBytes == OneSidecar + ThreeSidecar);
+          bare.Value().sidecarBytes == OneSidecar + ThreeSidecar &&
+          bare.Value().optionalSidecarBytes == ThreeOptional);
     const StringView names[] = {"Visual", "Gameplay"};
     auto all = rig.manager->EstimatePrimaryAsset(FixedId(1), names);
     REQUIRE(all);
