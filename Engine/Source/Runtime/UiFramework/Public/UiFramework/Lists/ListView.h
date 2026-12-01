@@ -44,6 +44,9 @@ public:
     bool IsItemVisible(uint64 key) const noexcept;
     Result<uint32> FindIndex(uint64 key) noexcept;
     void SetOnItemClicked(Delegate<void(uint64)>&& callback) noexcept;
+    // 행에서 두 번 누르면(올라온 왼쪽 누름의 clickCount 2 이상) 고른 뒤 부른다(UE STableViewBase
+    // OnMouseButtonDoubleClick — Docs/Design/UiToolkit 26.11절, Outliner 폴더 펼치기·접기).
+    void SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcept;
     void SetOnSelectionChanged(Delegate<void()>&& callback) noexcept;
     void SetOnItemScrolledIntoView(Delegate<void(uint64)>&& callback) noexcept;
     void SetScrollIntoViewAlignment(ScrollIntoViewAlignment alignment) noexcept;
@@ -132,6 +135,7 @@ private:
     double panOffset_ = 0;
     bool panning_ = false;
     Delegate<void(uint64)> itemClicked_;
+    Delegate<void(uint64)> itemDoubleClicked_;
     Delegate<void()> selectionChanged_;
     Delegate<void(uint64)> itemScrolled_;
     Optional<uint32> requestedIndex_;

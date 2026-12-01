@@ -1,5 +1,8 @@
 #include "GallerySelfTest.h"
 
+#include "Outliner/OutlinerRow.h"
+#include "Outliner/OutlinerView.h"
+
 #include <UiCore/ManualClock.h>
 #include <Core/ScopeExit.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -7,6 +10,8 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/InlineEditableText.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuPanel.h>
@@ -26,8 +31,6 @@ constexpr float DragStep = 12;
 constexpr float SpinDragDistance = 40;
 constexpr double SpinExpressionResult = 20;
 constexpr StringView SpinExpression = "10+5*2";
-// 목록 행 오른쪽 끝에서 안쪽으로 들어가 누르는 거리다(단추가 없는 종류 칸 — 26.10절).
-constexpr float OutlinerRowEdgeInset = 6;
 
 enum Failure : int {
     LayoutFailed = 40,
@@ -159,16 +162,6 @@ TextLabel* FindLabel(Element& root, StringView text) noexcept {
     return nullptr;
 }
 
-usize OutlinerIndex(TreeView& tree, StringView name) noexcept {
-    for (usize i = 0; i < tree.ChildCount(); ++i) {
-        if (FindLabel(*tree.ChildAt(i), name)) {
-            return i;
-        }
-    }
-
-    return tree.ChildCount();
-}
-
 template <typename T>
 T* Ancestor(Element* node) noexcept {
     for (; node; node = node->Parent()) {
@@ -205,171 +198,178 @@ bool ExerciseRename(Application& app, const Geometry& viewport, StringView exist
     return editor->GetText() == replacement && run(cancel ? input::Key::Escape : input::Key::Enter);
 }
 
-bool VerifyOutlinerMenus(Application& app, TreeView& tree, const Geometry& viewport) noexcept {
-    const auto open = [&](usize index) noexcept -> MenuPanel* {
-        const auto point = Center(tree.ChildAt(index));
-        if (!point) {
-            return nullptr;
+uint64 OutlinerKey(OutlinerView& view, StringView label) noexcept {
+    for (const OutlinerItem& item : view.Model().Items()) {
+        if (item.label.View() == label) {
+            return item.id;
         }
-
-        PointerEvent event{PointerEventType::Down, *point};
-        event.button = input::MouseButton::Right;
-        auto down = app.RoutePointer(event);
-        event.type = PointerEventType::Up;
-        auto up = app.RoutePointer(event);
-        if (!down || !down.Value() || !up || !up.Value() || !app.UpdatePaintCache(viewport, 1) ||
-            !tree.IsSelected(tree.ItemAtRow(index).key)) {
-            return nullptr;
-        }
-
-        return FindActive<MenuPanel>(*app.GetRoot());
-    };
-    const auto close = [&]() noexcept {
-        return app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)) &&
-               app.UpdatePaintCache(viewport, 1);
-    };
-
-    auto* world = open(0);
-    if (!world || !FindLabel(*world, "Collapse All") || !close()) {
-        return false;
     }
 
-    auto* actor = open(OutlinerIndex(tree, "Lighthouse"));
-    if (!actor || !FindLabel(*actor, "Copy Actor Type") || !FindLabel(*actor, "Show Actor") ||
-        FindLabel(*actor, "Copy Folder Name") || !close()) {
-        return false;
-    }
-
-    const usize folderIndex = OutlinerIndex(tree, "Environment");
-    auto* folder = open(folderIndex);
-    if (!folder || !FindLabel(*folder, "Hide Actors in Folder") ||
-        FindLabel(*folder, "Copy Actor Type")) {
-        return false;
-    }
-
-    auto collapse = Center(FindLabel(*folder, "Collapse Folder"));
-    return collapse && Click(app, *collapse) && app.UpdatePaintCache(viewport, 1) &&
-           !tree.IsExpanded(tree.ItemAtRow(folderIndex).key) &&
-           !FindActive<MenuPanel>(*app.GetRoot());
+    return OutlinerNoItem;
 }
 
-int VerifyOutliner(Application& app, DockManager& area, const Geometry& viewport) noexcept {
-    if (!area.ActivateTab(GalleryWindow::OutlinerTab) || !app.UpdatePaintCache(viewport, 1)) {
+// 행 이름 칸 가운데다(단추가 아닌 자리 — 누르면 목록이 고른다).
+Optional<Vec2> OutlinerLabelPoint(const OutlinerView& view, uint64 key) noexcept {
+    OutlinerRow* row = view.RowFor(key);
+    return row ? Center(row->Label()) : Optional<Vec2>{};
+}
+
+bool PressOutlinerRow(Application& app, const OutlinerView& view, uint64 key,
+                      const Geometry& viewport,
+                      input::MouseButton button = input::MouseButton::Left) noexcept {
+    const auto point = OutlinerLabelPoint(view, key);
+    if (!point) {
+        return false;
+    }
+
+    PointerEvent event{PointerEventType::Down, *point};
+    event.button = button;
+    (void)app.RoutePointer(event);
+    event.type = PointerEventType::Up;
+    (void)app.RoutePointer(event);
+    return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+}
+
+// 문맥 메뉴(26.11절): World·액터·폴더 항목, 메뉴 Collapse All·Expand All.
+bool VerifyOutlinerMenus(Application& app, OutlinerView& view, const Geometry& viewport) noexcept {
+    MenuAnchor& menu = *view.ContextMenu();
+    const auto open = [&](uint64 key) noexcept -> Element* {
+        if (!PressOutlinerRow(app, view, key, viewport, input::MouseButton::Right) ||
+            !view.Tree()->IsSelected(key) || !menu.IsOpen()) {
+            return nullptr;
+        }
+
+        return menu.MenuContent();
+    };
+    const auto close = [&]() noexcept {
+        auto closed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+        return closed && closed.Value() && app.UpdatePaintCache(viewport, 1) && !menu.IsOpen();
+    };
+    const auto choose = [&](Element& content, StringView entry) noexcept {
+        const auto point = Center(FindLabel(content, entry));
+        return point && Click(app, *point) && app.UpdatePaintCache(viewport, 1) && !menu.IsOpen();
+    };
+
+    const uint64 world = view.Model().WorldId();
+    Element* worldMenu = open(world);
+    if (!worldMenu || !FindLabel(*worldMenu, "Create Folder") ||
+        !FindLabel(*worldMenu, "Collapse All") || FindLabel(*worldMenu, "Rename") || !close()) {
+        return false;
+    }
+
+    Element* actorMenu = open(OutlinerKey(view, "SkyLight"));
+    if (!actorMenu || !FindLabel(*actorMenu, "Rename") || !FindLabel(*actorMenu, "Delete") ||
+        !FindLabel(*actorMenu, "Hide") || FindLabel(*actorMenu, "Create Sub Folder") || !close()) {
+        return false;
+    }
+
+    Element* folderMenu = open(OutlinerKey(view, "Lighting"));
+    if (!folderMenu || !FindLabel(*folderMenu, "Create Sub Folder") ||
+        !choose(*folderMenu, "Collapse All") || view.Tree()->IsExpanded(world) ||
+        view.Tree()->ChildCount() != 1) {
+        return false;
+    }
+
+    // 모두 접으면 World만 보인다 — World 메뉴로 다시 모두 펼친다.
+    worldMenu = open(world);
+    return worldMenu && choose(*worldMenu, "Expand All") &&
+           view.Tree()->IsExpanded(OutlinerKey(view, "Lighting"));
+}
+
+int VerifyOutliner(Application& app, DockManager& area, OutlinerView* view,
+                   const Geometry& viewport) noexcept {
+    if (!view || !area.ActivateTab(GalleryWindow::OutlinerTab) ||
+        !app.UpdatePaintCache(viewport, 1)) {
         return OutlinerHierarchyFailed;
     }
 
-    auto* tree = FindActive<TreeView>(area);
-    auto* search = FindActive<EditableTextBox>(area);
-    if (!tree || !search || tree->ChildCount() < 3 || tree->ItemAtRow(2).depth != 2) {
+    TreeView& tree = *view->Tree();
+    const uint64 world = view->Model().WorldId();
+    const uint64 geometry = OutlinerKey(*view, "Geometry");
+    const uint64 lighthouse = OutlinerKey(*view, "Lighthouse");
+    const uint64 cube = OutlinerKey(*view, "Cube");
+    // 처음은 모두 펼침·이름 순(폴더 먼저)이고 바닥 줄은 액터 수다(26.11절).
+    if (tree.ChildCount() < 3 || tree.ItemAtRow(0).key != world || tree.ItemAtRow(1).depth != 1 ||
+        view->FooterText() != "11 actors" || !view->RowFor(lighthouse) || !view->RowFor(geometry)) {
         return OutlinerHierarchyFailed;
     }
 
-    const usize expandedCount = tree->ChildCount();
-    const usize folderIndex = OutlinerIndex(*tree, "Environment");
-    const usize actorIndex = OutlinerIndex(*tree, "Lighthouse");
-    if (folderIndex >= tree->ChildCount() || actorIndex >= tree->ChildCount()) {
-        return OutlinerHierarchyFailed;
-    }
-
-    const uint64 folder = tree->ItemAtRow(folderIndex).key;
-    const uint64 actor = tree->ItemAtRow(actorIndex).key;
-    auto* actorRow = tree->ChildAt(actorIndex);
-    usize eyeIndex = 1;
-    // 보이기 눈 누름은 선택을 바꾸지 않는다(UE Outliner 보이기 열 — 단추가 누름을 먹는다, 26.10절).
-    const bool selectedBefore = tree->IsSelected(actor);
-    auto point = Center(FindButton(*actorRow, eyeIndex));
-    if (!point || !Click(app, *point) || !app.UpdatePaintCache(viewport, 1) ||
-        tree->IsSelected(actor) != selectedBefore) {
+    // 보이기 눈 누름은 선택을 바꾸지 않고 숨긴다(26.10·26.11절).
+    const bool selectedBefore = tree.IsSelected(lighthouse);
+    auto eye = Center(view->RowFor(lighthouse)->EyeButton());
+    if (!eye || !Click(app, *eye) || !app.UpdatePaintCache(viewport, 1) ||
+        tree.IsSelected(lighthouse) != selectedBefore || !view->Model().IsHidden(lighthouse) ||
+        !view->RowFor(lighthouse)) {
         return OutlinerVisibilityFailed;
     }
 
-    eyeIndex = 1;
-    auto* eye = FindButton(*tree->ChildAt(actorIndex), eyeIndex);
-    auto* image = eye ? ElementCast<Frame>(eye->ChildAt(0)) : nullptr;
-    if (!image || !image->GetStyleBrush() || image->GetGeometry().size != Vec2{16, 16} ||
-        image->GetStyleBrush()->vectorImage != VectorImageKey::FromPath("Outliner/Hidden")) {
-        return OutlinerVisibilityFailed;
-    }
-
-    usize arrowIndex = 0;
-    auto* expander = FindButton(*tree->ChildAt(folderIndex), arrowIndex);
-    if (!expander || !expander->ChildAt(0) ||
-        expander->ChildAt(0)->GetGeometry().size != Vec2{14, 14}) {
-        return OutlinerHierarchyFailed;
-    }
-
-    // 펼침 화살표 누름은 접기만 하고 선택은 바꾸지 않는다(UE SExpanderArrow — 26.10절).
-    const bool folderSelectedBefore = tree->IsSelected(folder);
-    auto arrow = Center(expander);
+    // 펼침 화살표 누름은 접기만 하고 선택은 바꾸지 않는다.
+    const bool folderSelectedBefore = tree.IsSelected(geometry);
+    auto arrow = Center(view->RowFor(geometry)->ExpanderButton());
     if (!arrow || !Click(app, *arrow) || !app.UpdatePaintCache(viewport, 1) ||
-        tree->IsExpanded(folder) || tree->IsSelected(folder) != folderSelectedBefore ||
-        tree->FindIndex(actor)) {
+        tree.IsExpanded(geometry) || tree.IsSelected(geometry) != folderSelectedBefore ||
+        tree.FindIndex(lighthouse)) {
         return OutlinerHierarchyFailed;
     }
 
-    // 키는 마지막으로 고른 항목(UE SelectorItem)에 적용된다 — 폴더 행의 단추가 아닌 자리(오른쪽 끝
-    // 종류 칸)를 눌러 폴더를 고른 뒤 키를 본다.
-    auto folderBounds = tree->ChildAt(folderIndex)->GetGeometry().WindowBounds();
-    if (!folderBounds) {
-        return OutlinerHierarchyFailed;
-    }
-
-    const Vec2 folderPoint{folderBounds.Value().max.x - OutlinerRowEdgeInset,
-                           (folderBounds.Value().min.y + folderBounds.Value().max.y) * 0.5f};
-    // 목록은 행 누름만 처리하고 놓음은 처리하지 않는다(UE STableRow) — Click 대신 직접 보낸다.
-    (void)app.RoutePointer({PointerEventType::Down, folderPoint});
-    (void)app.RoutePointer({PointerEventType::Up, folderPoint});
-    if (!app.UpdatePaintCache(viewport, 1) || !tree->IsSelected(folder)) {
-        return OutlinerHierarchyFailed;
-    }
-
+    // 폴더를 고르고 키: 오른쪽 = 펼침 → 첫 자식(이름 순 Cube), 왼쪽 = 부모 → 접기.
     const auto navigate = [&](input::Key key) noexcept {
         auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
         return handled && handled.Value() && app.UpdatePaintCache(viewport, 1);
     };
-    if (!navigate(input::Key::Right) || !tree->IsExpanded(folder) || !navigate(input::Key::Right) ||
-        !tree->IsSelected(actor) || !navigate(input::Key::Left) || tree->IsExpanded(actor) ||
-        !navigate(input::Key::Left) || !tree->IsSelected(folder) || !navigate(input::Key::Left) ||
-        tree->IsExpanded(folder)) {
+    if (!PressOutlinerRow(app, *view, geometry, viewport) || !tree.IsSelected(geometry) ||
+        !navigate(input::Key::Right) || !tree.IsExpanded(geometry) ||
+        !navigate(input::Key::Right) || !tree.IsSelected(cube) || !navigate(input::Key::Left) ||
+        !tree.IsSelected(geometry) || !navigate(input::Key::Left) || tree.IsExpanded(geometry)) {
         return OutlinerHierarchyFailed;
     }
 
-    auto searchPoint = Center(search);
+    // 검색: "light"를 넣고 Enter(늦춘 바뀜을 바로 알린다) — 맞는 액터 넷(DirectionalLight·
+    // SkyLight·PointLight·Lighthouse)과 조상만, 모두 펼친다.
+    SearchBox& search = *view->Search();
+    auto searchPoint = Center(search.Box());
     if (!searchPoint || !Click(app, *searchPoint)) {
         return OutlinerFilterFailed;
     }
 
-    constexpr StringView query = "BEACON";
+    constexpr StringView query = "light";
     for (char letter : query) {
         if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
             return OutlinerFilterFailed;
         }
     }
 
-    // Main / Environment / Lighthouse / Beacon Light.
-    if (!app.UpdatePaintCache(viewport, 1) || tree->ChildCount() != 4 ||
-        tree->ItemAtRow(3).depth != 3 || !tree->IsExpanded(folder)) {
+    auto entered = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter));
+    if (!entered || !entered.Value() || !app.UpdatePaintCache(viewport, 1) ||
+        view->FooterText() != "Showing 4 of 11 actors" || !tree.IsExpanded(geometry) ||
+        !tree.FindIndex(lighthouse) || tree.FindIndex(cube)) {
         return OutlinerFilterFailed;
     }
 
-    const auto& field = search->GetGeometry();
-    const auto clear = field.render.Apply({field.size.x - 12, field.size.y * 0.5f});
-    if (!Click(app, clear) || !app.UpdatePaintCache(viewport, 1) ||
-        !search->Editor().GetText().IsEmpty() || app.GetFocus(0).Get() != &search->Editor() ||
-        tree->IsExpanded(folder) || tree->FindIndex(actor) || !Click(app, *arrow) ||
-        !app.UpdatePaintCache(viewport, 1) || tree->ChildCount() + 1 != expandedCount) {
+    // 지우기(X): 바로 알리고 검색 전 펼침(접힌 Geometry)으로 돌아간다.
+    auto clear = Center(search.ClearButton());
+    if (!clear || !Click(app, *clear) || !app.UpdatePaintCache(viewport, 1) ||
+        !search.GetText().IsEmpty() || view->FooterText() != "11 actors" ||
+        tree.IsExpanded(geometry) || tree.FindIndex(lighthouse)) {
         return OutlinerFilterFailed;
     }
 
-    if (!VerifyOutlinerMenus(app, *tree, viewport)) {
+    if (!VerifyOutlinerMenus(app, *view, viewport)) {
         return OutlinerMenuFailed;
     }
 
-    auto pointToFolder = Center(FindLabel(*tree, "Environment"));
-    if (!pointToFolder || !app.RoutePointer({PointerEventType::Down, *pointToFolder}) ||
-        !app.RoutePointer({PointerEventType::Up, *pointToFolder}) || !tree->IsSelected(folder) ||
-        !ExerciseRename(app, viewport, "Environment", "Exterior") ||
-        !FindLabel(*tree, "Exterior")) {
+    // F2 이름 편집: 폴더 Gameplay → Spawn(폴더 먼저·이름 순으로 Lighting 뒤에 놓인다).
+    const uint64 gameplay = OutlinerKey(*view, "Gameplay");
+    const uint64 lighting = OutlinerKey(*view, "Lighting");
+    if (!PressOutlinerRow(app, *view, gameplay, viewport) || !tree.IsSelected(gameplay) ||
+        !ExerciseRename(app, viewport, "Gameplay", "Spawn") ||
+        OutlinerKey(*view, "Spawn") != gameplay) {
+        return OutlinerRenameFailed;
+    }
+
+    auto spawnIndex = tree.FindIndex(gameplay);
+    auto lightingIndex = tree.FindIndex(lighting);
+    if (!spawnIndex || !lightingIndex || spawnIndex.Value() < lightingIndex.Value()) {
         return OutlinerRenameFailed;
     }
 
@@ -788,7 +788,7 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return ErrorPopupMissing;
     }
 
-    if (int checked = VerifyOutliner(app, *area, viewport); checked != 0) {
+    if (int checked = VerifyOutliner(app, *area, gallery.Outliner(), viewport); checked != 0) {
         return checked;
     }
 

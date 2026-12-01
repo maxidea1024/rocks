@@ -5,7 +5,7 @@
 #include "ColorsPage.h"
 #include "ContentBrowserPage.h"
 #include "IconsPage.h"
-#include "OutlinerPage.h"
+#include "Outliner/OutlinerPage.h"
 #include "TextPage.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -49,6 +49,10 @@ const SharedPtr<CommandList>& GalleryWindow::Commands() const noexcept {
 
 const GalleryGrid* GalleryWindow::Widgets() const noexcept {
     return widgets_.grid.Get();
+}
+
+OutlinerView* GalleryWindow::Outliner() const noexcept {
+    return outliner_.Get();
 }
 
 const TextInputSamples& GalleryWindow::TextInput() const noexcept {
@@ -175,7 +179,8 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
             return Fail("outliner page", outliner);
         }
 
-        result = AddTab(dock, OutlinerTab, outliner.Value());
+        outliner_ = outliner.Value();
+        result = AddTab(dock, OutlinerTab, outliner_);
     }
 
     if (result) {

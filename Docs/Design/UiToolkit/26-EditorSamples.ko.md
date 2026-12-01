@@ -96,9 +96,20 @@
 
 ### 26.11 견본 Outliner(UW4w10 — UE `SSceneOutliner` 액터 보기)
 
-- 구조: 위 줄 = 검색 상자(힌트 "Search...") + 설정 버튼(⚙ — 메뉴: 이름 순 정렬·형식 열 보이기), 열 머리 = [보이기 눈 열(고정 24)] [Item Label(채움)] [Type(고정 120)], `TreeView` 행, 바닥 줄 = "N actors" / "N actors (M selected)" / "Showing N of T actors (M selected)" / "No matching actors (T total)"(UE `ActorBrowsingMode.cpp` 361–379행 문구).
-- 견본 데이터는 UE·Rocks 액터 이름이다(Rocks 클래스 이름 — EngineRuntime 19장·컴포넌트 카탈로그): World(루트) 아래 폴더 "Lighting"(DirectionalLight·SkyLight·ExponentialHeightFog), "Gameplay"(PlayerStart·CameraActor), "Geometry"(StaticMeshActor 여럿), Landscape. 형식 열은 클래스 이름이다. 아이콘은 엔진 공용 아이콘을 쓰고 없는 것만 데모 아이콘(UiDemo/ 접두)이다.
-- 동작: 검색은 이름 부분 일치(대소문자 무시)이고 맞는 항목의 조상은 펼쳐 보인다(UE). 보이기 눈은 액터면 그 액터, 폴더면 아래 모든 액터를 켜고 끈다(빈 폴더는 눈이 없다 — D10). 눈·화살표 누름은 선택을 바꾸지 않는다. F2·두 번 누르기·선택 후 다시 누르기로 제자리 이름 편집(26.8절), 문맥 메뉴(26.9절 — Rename·Delete·Create Folder), Delete 키 삭제. 이름 바꾸기·추가는 스크롤을 지키고 새 항목은 보이게 스크롤한다(D5). 바뀐 이름은 정렬 규칙에 따라 다시 놓인다.
+- **구조**(UE `SSceneOutliner` 위에서 아래로): 위 줄 = 검색 상자(`SearchBox`, 힌트 "Search...") + 설정 버튼(⚙ `Common/Settings` — 메뉴: "Sort by Name" 체크·"Show Type Column" 체크), 열 머리(`HeaderRow` — [보이기 눈(고정 24, 글자 없음, 정렬·숨기기 불가)] [Item Label(채움, 정렬)] [Type(고정 120, 정렬, 숨기기)], 열 선택 메뉴 켬), `TreeView`(여러 선택), 바닥 줄. 바닥 줄 문구는 UE `ActorBrowsingMode.cpp` 354–383행 다섯 가지 그대로다: "N actors", "N actors (M selected)", "No matching actors (T total)", "Showing N of T actors (M selected)", "Showing N of T actors". 수는 액터만 센다(World·폴더 제외).
+- **견본 데이터**(Rocks 클래스 이름 — 엔진에 있는 액터 클래스만): World "Untitled" 아래 폴더 "Lighting"(DirectionalLight·SkyLight·HeightFog·PointLight), "Gameplay"(PlayerStart·DecalActor), "Geometry"(StaticMeshActor "Floor"·"Cube"·"Sphere"·"Lighthouse"), 빈 폴더 "Empty", World 바로 아래 StaticMeshActor "SM_Rock". 형식 열은 클래스 이름("Folder"·"World" 포함 — UE와 같다). 아이콘: 폴더·펼침·눈·설정은 엔진 공용(`Common/Folder`·`FolderOpen`·`CaretRight`·`CaretDown`·`Visible`·`Hidden`·`Settings`), 액터 종류는 데모 아이콘(26.13 D3 — `UiDemo/` 접두로 옮기는 것은 UW4w12).
+- **정렬**: 폴더가 먼저, 그다음 이름(또는 형식) 순(대소문자 무시 — UE `FSortHelper` 기본 Item Label 오름차순). 열 머리를 누르면 그 열·방향으로 바꾸고 다른 열의 표시는 지운다. "Sort by Name"을 끄면 넣은 순서다(열 머리 표시 없음).
+- **동작**:
+  - 검색: 이름 부분 일치(대소문자 무시, 0.25초 늦춤 — `SearchBox`). 맞는 항목과 그 조상만 보이고 모두 펼친다. 검색을 지우면 검색 전 펼침 상태로 돌아간다(UE와 같다). 검색 결과가 바뀌면 맨 위로 스크롤한다.
+  - 보이기 눈: 액터면 그 액터, 폴더·World면 아래 모든 액터를 켜고 끈다. 아래에 액터가 없으면 눈이 없다(D10). 숨은 액터는 이름을 흐리게(불투명도 0.5) 그린다. 눈·화살표 누름은 선택을 바꾸지 않는다(26.10절).
+  - 이름 편집(26.8절): F2, 선택된 항목 다시 누르기(0.5초), 문맥 메뉴 Rename. 두 번 누르기는 UE처럼 이름 편집이 아니다 — 폴더면 펼치기·접기, 액터면 아무것도 하지 않는다(UE는 뷰포트 초점 — 견본에 뷰포트가 없다). 그래서 `ListView::SetOnItemDoubleClicked`(UE `STableViewBase` `OnMouseButtonDoubleClick`)를 더한다(올라온 두 번째 누름이 행에 놓이면 고른 뒤 부른다). 검사(UE `FSceneOutlinerHelpers::ValidateFolderName`·`FActorEditorUtils::ValidateActorName`, 앞뒤 공백을 자른 이름): 빈 이름 "Names cannot be left blank", 폴더 이름의 `/`·`\` "Folder names cannot contain / or \.", 형제 폴더와 겹침 "A folder with this name already exists at this level"(자기 이름은 통과). 실패하면 상자 오류로 머문다. 액터 이름은 겹쳐도 된다(UE 액터 레이블).
+  - 이름이 바뀌거나 항목이 더해지면 정렬 규칙에 따라 다시 놓이고, 스크롤은 그대로이며 그 항목이 보이게 스크롤한다(D5). 선택은 키로 지킨다.
+  - 문맥 메뉴(오른쪽 버튼을 놓은 자리 — `MenuAnchor::OpenAt`, 누른 항목이 선택돼 있지 않으면 그것만 고른다): World = "Create Folder"·"Expand All"·"Collapse All", 폴더 = "Rename"(F2)·"Delete"(Delete)·"Create Sub Folder"·"Expand All"·"Collapse All", 액터 = "Rename"(F2)·"Delete"(Delete)·"Hide"/"Show". 빈 자리 = "Create Folder". 단축키는 표시만 한다(실행은 키 처리).
+  - Delete 키·메뉴 Delete: 고른 항목을 지운다(World 제외). 폴더를 지우면 아래 항목은 그 폴더의 부모로 올라간다(UE 폴더 삭제). 지운 뒤 선택은 비운다.
+  - Create Folder: 이름 "NewFolder1"(겹치면 "NewFolder2"… — UE `FActorFolders::GetDefaultFolderName`), 고른 항목이 폴더면 그 아래, 아니면 World 아래, 고른 뒤 보이게 스크롤하고 바로 이름 편집을 시작한다(UE `FCreateFolder`).
+  - 키: F2·Delete는 Outliner 본체(트리의 조상)가 받는다. 왼쪽·오른쪽은 `TreeView`(26.10절).
+- **파일**(D17): `Gallery/Outliner/` — `OutlinerItemKind.h`·`OutlinerActorClass.h`(클래스 이름·아이콘·색 표)·`OutlinerItem.h`·`OutlinerModel.h/.cpp`(항목·부모·이름·숨김·거르기·정렬·셈)·`OutlinerRowSource.h/.cpp`(`TableRowSource`)·`OutlinerRow.h/.cpp`(행 — 열 머리 배치를 따라 칸을 놓는다)·`OutlinerView.h/.cpp`(본체 — 위 줄·머리·트리·바닥 줄·문맥 메뉴·키)·`OutlinerPage.h/.cpp`(진입 — `BuildOutlinerPage`). 옛 `Gallery/OutlinerPage.cpp`는 지운다.
+- **self-test 접근자**(D22): `OutlinerView::Tree()`·`Search()`·`Header()`·`FooterText()`·`Model()`·`RowFor(key)`(지금 보이는 행 — 없으면 nullptr)·`ContextMenu()`, `OutlinerRow::EyeButton()`·`ExpanderButton()`·`Label()`. 갤러리 창은 `GalleryWindow::Outliner()`로 본체를 준다.
 - Godot 흉내(노드 형식·자식 더하기 버튼·장면 인스턴스 링크·Scene/Import 안쪽 탭·이름으로 고른 링크 아이콘 D11)는 모두 없앤다.
 
 ### 26.12 견본 Content Browser(UW4w11 — UE `SContentBrowser`)

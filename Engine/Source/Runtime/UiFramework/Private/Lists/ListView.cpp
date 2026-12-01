@@ -6,6 +6,13 @@
 
 namespace rocks::ui {
 
+namespace {
+
+// 두 번 누르기 횟수다(PointerEvent::clickCount).
+constexpr uint8 DoubleClickCount = 2;
+
+} // namespace
+
 ListView::ListView(Allocator& allocator, TableRowSource& source) noexcept
     : Element(allocator), source_(source), allocator_(allocator), items_(allocator),
       spare_(allocator), selected_(allocator), presses_(allocator) {
@@ -142,6 +149,10 @@ void ListView::SetOnItemClicked(Delegate<void(uint64)>&& callback) noexcept {
     } else {
         itemClicked_ = Move(callback);
     }
+}
+
+void ListView::SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcept {
+    itemDoubleClicked_ = Move(callback);
 }
 
 void ListView::SetOnSelectionChanged(Delegate<void()>&& callback) noexcept {
@@ -812,6 +823,11 @@ bool ListView::PressRow(const PointerEvent& event) noexcept {
         // 터치는 놓을 때(팬이 아니었으면) 고른다.
         if (event.source != PointerSource::Touch) {
             SelectFromPointer(index, key, event.userId);
+        }
+
+        // 두 번 누르기는 고른 뒤 알린다(UE OnMouseButtonDoubleClick).
+        if (event.clickCount >= DoubleClickCount) {
+            itemDoubleClicked_.ExecuteIfBound(key);
         }
 
         return true;
