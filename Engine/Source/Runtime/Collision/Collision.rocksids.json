@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::BodyCollisionDefaults::collisionEnabled",
+      "id": "b028869dc871450facdee51d77be2234",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyCollisionDefaults::customResponses",
+      "id": "30bb77be410448f09df3ce20d6103ba7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyCollisionDefaults::objectType",
+      "id": "7838e5b8e83c4bf6adaac78fad7c24b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BodyCollisionDefaults::profileName",
+      "id": "f320f4a19f1d4fcca6f8e8043a98d589",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BodySettings::angularDamping",
       "id": "d77d845f961e411f803cd289792d57fa",
       "aliases": [],
@@ -425,6 +453,13 @@
       "kind": "field",
       "name": "rocks::WalkableSlope::behavior",
       "id": "3f1d1c793ab149e1a2c08938f58c5758",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BodyCollisionDefaults",
+      "id": "158db9d8f9414602ad1ac71f3de01dca",
       "aliases": [],
       "retired": false
     },

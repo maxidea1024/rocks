@@ -159,6 +159,31 @@ internal static partial class MetaTests
             Verify.Equal("stale\n", File.ReadAllText(probe.BindingSchema), "stale check overwrote the binding schema");
         });
 
+        // Notify인 스크립트 노출 필드만 `changed: true`다(SL 10.2 — Docs/Design/ChangeNotification.ko.md CN-D22, CN4): 읽기·쓰기 노출 둘 다(bitfield 포함 — 경로 쓰기 통지),
+        // Notify 아닌 노출 필드는 생략(기본 false), 노출 안 된 Notify 필드는 schema에 없다. 파생은 자기 필드만 싣는다.
+        suite.Add("Meta.SparksBindingChangedFields", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(BindingPreamble +
+                "ROCKS_CLASS(ScriptExtensible)\nclass Thing : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly, Notify) rocks::int32 health = 0;\n" +
+                "ROCKS_PROPERTY(ScriptWritable, Notify) float speed = 0;\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::int32 plain = 0;\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly, Notify) rocks::uint8 flag : 1 = 0;\n" +
+                "ROCKS_PROPERTY(Notify) rocks::int32 hidden = 0;\n};\n" +
+                "ROCKS_CLASS()\nclass Child : public Thing {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly, Notify) rocks::int32 level = 0;\n};\n}\n");
+            using JsonDocument schema = JsonDocument.Parse(File.ReadAllText(probe.BindingSchema));
+            static (string Name, bool Changed)[] Changed(JsonElement type) =>
+                type.GetProperty("fields").EnumerateArray().Select(field => (field.GetProperty("name").GetString() ?? "",
+                    field.TryGetProperty("changed", out JsonElement changed) && changed.GetBoolean())).ToArray();
+            (string, bool)[] thing = Changed(BindingType(schema, "Thing"));
+            Verify.That(thing.SequenceEqual([("Health", true), ("Speed", true), ("Plain", false), ("Flag", true)]), "Thing changed flags: " + string.Join(",", thing));
+            (string, bool)[] child = Changed(BindingType(schema, "Child"));
+            Verify.That(child.SequenceEqual([("Level", true)]), "Child changed flags: " + string.Join(",", child));
+            Verify.That(!File.ReadAllText(probe.BindingSchema).Contains("\"changed\": false", StringComparison.Ordinal), "false is omitted");
+        });
+
         // 노출 타입이 없는 모듈도 빈 types를 쓴다(빌드 출력 목록이 지정자에 따라 바뀌지 않게 — B2).
         suite.Add("Meta.SparksBindingSchemaForModuleWithoutExposedTypes", async () =>
         {

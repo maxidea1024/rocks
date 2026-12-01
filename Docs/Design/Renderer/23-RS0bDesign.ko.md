@@ -1,0 +1,124 @@
+## 23. RS0b 설계 — 머티리얼 base pass·화면 연결
+
+17.2절 RS0b의 구현 설계다. RS0a(21·22장 — 셰이더 타입·정점 입력·공급 함수, 장면·view·GPU Scene·depth·velocity·HZB)는 끝났다. RS0b는 머티리얼로 Unlit·emissive base pass를 그리고 Sandbox `--engine` 화면을 Renderer로 바꾼다. 결정은 권장안으로 확정했다(23.9절). 개정 31은 교차 리뷰(중요 9·사소 7)를 반영했다.
+
+### 23.1 지금 상태와 빈칸(2026-12-01 조사)
+
+| 구성 | 상태 | 근거 |
+|---|---|---|
+| pass 셰이더(`ForwardOpaquePass.rsf`·`DepthPasses.rsf`)와 공급 VIEW·VERTEX·PRIMITIVE | 있음 | 21장 RS0a1 |
+| MaterialRuntime(`MakeMaterialRenderState`·`EvaluateMaterialConstants`·`MaterialTextureReference`) | 있음(순수 계산) | 머티리얼 MS4a |
+| 머티리얼 묶음 쿠킹(Project 라이브러리) | 있음 | 머티리얼 MS3f |
+| 런타임 Project 라이브러리 열기(RR9)·묶음 id 조회 | 없음 — `EngineRenderResources`는 Engine 라이브러리만, `ShaderSet::FindEntry`는 묶음 id 0 고정 | RenderBase 9장 |
+| 변경 목록의 머티리얼(인스턴스·section 머티리얼, 머티리얼 추가·갱신) | 없음 | 22.2절 |
+| base pass(`MeshPass` 셋째 값)·머티리얼 GPU 자원·공용 기본 정점 stream | 없음 | 22.9절, 21.5절 |
+| 엔진 기본 머티리얼 에셋·상수 id·렌더러 lease | 없음(쿠킹 검사 EC2·EC3만) | AssetSystem 10.4 EC4 |
+| 게임 lane → 변경 목록(StaticMeshComponent, CR12)·메시 GPU 업로드(`MakeStaticMeshRenderDesc`) | 없음 | 22.2절 RA7 |
+| Renderer 화면 처리기(lane)·tone map·UI 덧그리기 | 없음 — Sandbox `ScreenRenderer`가 자체 장면을 그린다 | 22장 RA1 |
+| 시험 머티리얼·메시(TestContent) | 없음(텍스처만) | — |
+
+### 23.2 하위 단계
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| RS0b1 | 런타임 Project 셰이더 라이브러리(RR9)와 머티리얼 묶음 조회 | 단위 시험(묶음 조회·완결 판정·없는 묶음·빈 Project 라이브러리) |
+| RS0b2 | 머티리얼 렌더 데이터: `RenderData` 머티리얼 id·desc·변경, 인스턴스 section 머티리얼, Renderer 머티리얼 표(렌더 lane 상수 평가), section 단위 판정과 그리기 항목, `MeshPass::BasePass` | 단위 시험(적용 순서·판정·항목·계약 위반) |
+| RS0b3 | base pass GPU: 머티리얼 상수 블록·텍스처·샘플러(공유 포함), 공용 기본 정점 stream, `ForwardOpaque` 파이프라인, 머티리얼 depth pass(마스크·WPO·PDO), 렌더러 설정 `depthPrepass`, 장면 색 | self-test 4부(TestContent 시험 머티리얼, 8장치), 깊이 bit 일치 |
+| RS0b4 | 화면 연결: Renderer lane 처리기, 게임 lane 변경 목록 송신(CR12 최소 — StaticMeshComponent), 메시 GPU 업로드, tone map·UI 덧그리기, Sandbox `--engine` 교체 | 기준 영상 (d)(D3D12·Vulkan·GLES 미리보기, 채널 ±8·2%) |
+| RS0b5 | 엔진 기본 머티리얼 대체: EC4(기본 머티리얼 원본·상수 id·`EngineContent.json` 항목·렌더러 lease — 렌더 세션이 머티리얼 세션과 함께, 에셋 EC1b 뒤)와 대체 경로 | 대체 판정 시험, 대체가 필요한데 기본 머티리얼이 없으면 Fatal |
+
+다른 세션을 기다리는 것은 RS0b5의 선행(에셋 EC1b)뿐이다. RS0b4까지 그리지 못하는 section(머티리얼 없음·미지원·자원 Failed)은 **모든 pass에서 빼고**(23.4절) Warning 한 번이다(대체 자리만 둔다 — 조용한 대체 없음).
+
+### 23.3 RS0b1 — 런타임 Project 셰이더 라이브러리
+
+- `EngineRenderResources`(RenderBase)가 Engine 라이브러리와 함께 **Project 라이브러리**를 연다(같은 쿠킹 매니페스트의 `ShaderLibraryKind::Project` — `CookedManifestShaderLibraries::ReadLibrary`). 머티리얼이 없는 쿠킹 결과의 Project 라이브러리는 빈 집합이고 오류가 아니다(엔진 전용 쿠킹도 형식마다 Project 라이브러리를 가진다 — EC2). 쿠킹 원천에 Project 라이브러리가 아예 없으면 매니페스트 어긋남이라 Warning 한 줄을 남기고 Project 집합 없이 연다(머티리얼은 모두 대체). 손상·타입 집합 불일치는 엔진 라이브러리와 같이 Open 실패다(손상 쿠킹으로 실행하지 않는다). Project 집합도 `ShaderSetSlot`으로 두어 파이프라인 캐시 lease가 풀린 뒤에만 파괴한다(구현 리뷰 반영).
+- 셰이더 집합은 라이브러리 종류마다 하나다: `EngineShaders()`(지금 것)와 `ProjectShaders()`. 머티리얼 셰이더는 Project 집합에서만 찾는다. Open 때 완결성 검사(`EnumerateShaderLibraryCombinations`)는 라이브러리 종류마다 그 소유의 비머티리얼 타입만 본다(Engine 집합은 엔진 타입, Project 집합은 Project 소유 타입 — 머티리얼 타입은 건너뛴다). 머티리얼 묶음 완결은 머티리얼 판정이 본다(아래).
+- 조회: `ShaderSet::FindMaterialEntry(bundleId, typeNameHash, vertexInputType, permutationId = 0)` — 키 `ShaderLibraryKey{bundleId, …}`. 기존 `FindEntry`는 묶음 0(엔진 타입)이다.
+- 묶음 완결 판정: `MaterialBundlePasses(set, bundleId, vertexInputType, traits)` — `ForwardOpaqueVertex`·`ForwardOpaquePixel`이 있어야 하고, `DepthPassVertex`·`DepthPassPixel`은 traits가 요구할 때(21.4절 `DepthPassVertexNeeded`·`DepthPassPixelNeeded`)만 있어야 한다. 엔진 기본 머티리얼은 넷 모두를 요구한다. 요구하는데 없으면 "불완전"(머티리얼 단위 — 23.6절). 퍼뮤테이션 0만 본다(머티리얼 퍼뮤테이션 차원은 RS1 — 14.3절).
+- 런타임 머티리얼 컴파일은 없다(Project 라이브러리는 쿠킹 결과만 — `DevelopmentShaderProvider`는 엔진 셰이더만 공급한다). 그래서 머티리얼 셰이더에는 Pending 상태가 없다. 개발 실행 머티리얼 재컴파일이 생기면 UE처럼 컴파일 중 머티리얼을 기본 머티리얼로 대체한다(그 단계에서 연다).
+- 시험: `ShaderSet_FindsMaterialBundleEntries`(묶음 id로 찾기, 묶음 0과 섞이지 않음), `RendererShaders_MaterialBundleCompleteness`(traits 요구 pass 빠짐 = 불완전, WPO·PDO·기본 머티리얼·다른 정점 입력), `RenderBase_EngineRenderResourcesOpenProjectLibrary`(없음·빈 집합·묶음 항목·lease 남은 Retire 뒤 다시 열기·타입 집합 불일치·손상). 쿠킹 Project 라이브러리의 실제 묶음 확인은 시험 머티리얼이 생기는 RS0b3에서 한다.
+
+### 23.4 RS0b2 — 머티리얼 렌더 데이터
+
+- **id·desc(RenderData).** `RenderMaterialId`(`SlotHandle` — 22.2절 id 규칙, 할당은 게임 lane `RenderIdAllocator`). `RenderMaterialDesc`:
+  - `artifact` — 쿠킹 `MaterialArtifact`(불변 에셋 데이터)의 참조. 게임 lane이 머티리얼 에셋 lease로 `materialRemoves`가 렌더 lane에 적용되고 그 프레임 GPU가 끝날 때까지 살려 둔다(메시 bulk와 같은 수명 규칙 — 22.2절). 묶음 id(`MaterialShaderBundleId(artifact.shaderSetId)`)·렌더 상태(`MakeMaterialRenderState`)는 렌더 lane이 이 artifact에서 얻는다.
+  - `parameters` — 머티리얼 파라미터 값(인스턴스 재정의가 없는 RS0b는 기본값 — MS6에서 재정의). 상수 식 실행은 **렌더 lane**이 한다(MaterialSystem 9장 9.3절과 같다 — 결정 RB1).
+  - `textures` — 머티리얼 텍스처 slot마다 `RenderTextureRef`(텍스처 handle slot — `RenderBufferRef`와 같은 규칙). 텍스처 크기 입력(`MaterialTextureExtent`)은 렌더 lane이 handle 표의 텍스처 desc에서 얻는다.
+  - 파라미터 컬렉션(MPC — `MaterialCollection<k>`)을 쓰는 머티리얼은 RS0b 미지원(판정 `Unsupported`)이다.
+- **변경 목록.** `SceneChangeList`에 `materialAdds`·`materialUpdates`(파라미터·텍스처 교체 — artifact가 바뀌면 제거 + 추가)·`materialRemoves`·`materialAssignments`(인스턴스·section·머티리얼). 머티리얼은 장면이 아니라 Renderer 전역 표(메시 표와 같다 — 장면 여럿이 공유, 사용자 수)다. 적용 순서(22.3절 표를 대체):
+
+  | 순서 | 변경 |
+  |---|---|
+  | 1 | `materialAdds` |
+  | 2 | `materialUpdates` |
+  | 3 | 메시 추가 |
+  | 4 | 인스턴스 제거 |
+  | 5 | 인스턴스 추가 |
+  | 6 | 변환 |
+  | 7 | 플래그 |
+  | 8 | `materialAssignments` |
+  | 9 | 메시 제거 |
+  | 10 | `materialRemoves` |
+
+  그래서 같은 packet에서 인스턴스를 지우거나 다른 머티리얼로 다시 묶은 뒤 옛 머티리얼을 지울 수 있다. 사용 중인 머티리얼 제거는 계약 위반(Log Error, 무시)이다.
+- **인스턴스 머티리얼.** `RenderInstanceDesc::sectionMaterials`(`RenderMaterialId` span, 메시 section 수와 같음 — 다르면 계약 위반 Log Error, 그 인스턴스 추가 거부). 메시 section은 머티리얼 slot 번호를 갖지 않는다(인스턴스가 section 순서로 준다 — UE `GetMaterial(sectionIndex)`). 장면이 span을 복사해 갖는다(packet arena 수명 — 메시 desc 복사와 같다).
+- **section 판정(모든 pass 앞).** section마다 상태를 하나로 정한다: `Draw`(지원·묶음 완결·자원 Ready), `Skip`(머티리얼 없음·미지원·불완전·자원 Failed — RS0b5부터는 기본 머티리얼로 대체), `Wait`(자원 Pending — 그리지 않음, 대체하지 않음). `Draw`가 아닌 section은 **depth prepass·velocity·base pass 모두에서 뺀다**(보이지 않는 occluder·HZB·velocity 오염 방지 — 21.4절 "모든 pass를 머티리얼 단위로"). 상태가 바뀔 때 Warning(Skip)·Info(Wait) 한 번.
+- **그리기 항목.**
+  - base pass·머티리얼 depth pass: section마다 항목, 키 `{pass, mesh, cull, material, section}`(section마다 머티리얼이 다르다).
+  - 위치 전용 depth·velocity: (mesh, cull)마다 항목이고 그 컬의 `Draw` section 목록을 갖는다. 컬은 section 머티리얼의 양면 여부(양면이면 None)와 행렬식 부호로 정한다(21.3절 — UE `DepthRendering.cpp:1016–1017`). 같은 메시에 컬이 둘이면 항목이 둘이다.
+  - 저장 구조: `RenderScene`의 그리기 항목 캐시는 행 × 고정 pass 수 배열에서 행마다 가변 목록(section 수에 비례)으로 바뀐다(인스턴스 추가·메시 교체·머티리얼 배정·행렬식 부호가 바뀔 때만 다시 만든다 — 22.3절).
+- **pass 분류(21.4절, UE `FDepthPassMeshProcessor`·`DepthRendering.h:93–98, 136`).** `Draw` section마다: 머티리얼이 WPO·PDO·마스크 가운데 하나를 쓰면 머티리얼 depth pass(`DepthPassVertex`·마스크·PDO면 `DepthPassPixel`), 아니면 위치 전용 depth. base pass는 모든 `Draw` section(`ForwardOpaque*`).
+- **velocity(RS0b — 결정 RB7).** 위치 전용 velocity 그대로다. 마스크·WPO·PDO section은 velocity 묶음에서 뺀다(위치 전용 VS·PS는 clip·변위가 없어 틀린 값을 쓴다 — 표지로 남아 소비자가 카메라 이동분을 쓴다). 그런 section이 있으면 렌더러마다 Info 한 번. 머티리얼 velocity 타입은 RS1 뒤(17장 표에 이 조건을 적는다).
+- **Renderer 머티리얼 표.** `RenderMaterialTable`(id → desc·렌더 상태·묶음 판정·상수 바이트·사용자 수). 판정 = `RendererSupportsMaterial`(21.4절) ∧ 컬렉션 미사용 ∧ RS0b1 묶음 완결. 상수는 추가·갱신 때 `EvaluateMaterialConstants`로 채운다(렌더 lane, 결정적).
+- 시험: 적용 순서(위 표 — 다시 묶은 뒤 옛 머티리얼 제거 성공, 사용 중 제거 거부), section 판정 셋, section 수 불일치 거부, `Skip` section이 depth·velocity·base 모두에서 빠짐, 컬 분리(양면 section + 단면 section 메시 → 위치 전용 항목 둘), 마스크 section의 velocity 제외, 항목 정렬 결정성, 렌더 lane 상수 = 게임 lane 없이 같은 입력의 `EvaluateMaterialConstants`.
+
+### 23.5 RS0b3 — base pass GPU
+
+- **머티리얼 GPU 자원(`RendererGpu`).** 머티리얼마다 상수 블록(`ConstantBlock`, 수명 `Persistent` — 갱신 때만 commit, 생성 HLSL `cbuffer MaterialConstants { float4 materialFloats[N]; }`)과 텍스처 묶기. 바인딩 이름은 MaterialCompiler 생성 원문(`MaterialSourceWriter.cpp`)을 따른다: 텍스처 `MaterialTexture<k>`, 자기 샘플러(Own) slot의 짝 샘플러 `MaterialTexture<k>Sampler`(텍스처 desc 샘플러), 공유 샘플러 slot은 `SharedWrapSampler`·`SharedClampSampler` — 렌더러가 고정 desc(Wrap·Clamp, 선형·이방성 없음 — 머티리얼 시스템 샘플러 표)로 `SetSampler` 값을 묶는다(값이 없으면 그리기가 무시된다 — `Device.h` 공유 샘플러 규칙). 텍스처 handle이 Pending이면 section `Wait`, Failed면 `Skip`(23.4절). 바인딩 지도는 묶음 항목의 binding layout으로 머티리얼마다 만든다(`ShaderResourceMap`).
+- **공용 기본 정점 stream(21.5절, 22.1절 RA1).** 메시에 없는 선택 정점 칸은 렌더러의 공용 기본 stream(stride 0 — 정점마다 같은 값)으로 채운다: 색 흰색(`UByte4Unorm` 255), UV 0. 법선·tangent는 머티리얼 pass에 **필수**다(VERTEX 공급의 tangent 기저 — UE `FLocalVertexFactory`도 tangent stream을 요구한다): 없는 메시는 머티리얼 pass에서 `Skip`이고 Warning 한 번(위치 전용 depth·velocity는 위치만 쓰므로 그리지만, section 판정이 `Skip`이면 모든 pass에서 빠진다 — 23.4절 규칙이 우선). 정점 배치는 StaticMesh 정점 입력 표(21.5절)의 location·형식 그대로다.
+- **파이프라인.** 키 = (pass, 묶음 항목 VS·PS, 컬, 정점 stream 배치, 블렌드·깊이 상태).
+- **깊이 상태(UE `BasePassRendering.cpp:383–436`).** `depthPrepass` 켬: base pass는 깊이 쓰기 없이 `GreaterEqual`(reversed-Z의 UE `CF_DepthNearOrEqual`)이고, prepass에서 마스크한 머티리얼(머티리얼 depth pass의 마스크)만 `Equal`이다(UE `MaskedInEarlyPass` — `SetDepthStencilStateForBasePass`). 끔: 쓰기와 함께 `GreaterEqual`. 마스크 머티리얼의 PS는 늘 clip한다(21.3절 — 셰이더 하나).
+- **렌더러 설정 `depthPrepass`**(Boot CVar `render.depth_prepass`, 기본 1 — 21.12절). 끄면 depth prepass를 만들지 않고 base pass가 깊이를 쓴다. 그 뒤 velocity pass와 HZB를 base pass 깊이에서 만든다(21.12절 — 순서: base pass → velocity → HZB). 모바일 프로필에서 velocity·HZB를 없앨지는 21.12절대로 RS1·SH6에서 정한다.
+- **장면 색.** `RGBA16Float`(bufferSize, clear (0, 0, 0, 0)) — base pass가 `emissive × preExposure`를 쓴다(Unlit만 — 21.4절). 출력 `RendererSceneOutput::sceneColor`. tone map은 `oneOverPreExposure`로 되돌린 뒤 화면 마일스톤 `TonemapPixel`을 쓴다(RS0b는 노출 1).
+- **순서.** prepass 켬: depth prepass(위치 전용 + 머티리얼 depth) → velocity → base pass → HZB. 끔: base pass → velocity → HZB.
+- **self-test 4부(RS0b3).**
+  - TestContent에 시험 머티리얼을 더한다: `M_UnlitConstant`(emissive 상수 색), `M_UnlitTexture`(emissive = 비압축 RGBA8 sRGB 시험 텍스처, mip 1개·point 샘플러 — CPU가 같은 표본을 고른다), `M_Masked`(opacity mask = 비압축 마스크 텍스처 — 머티리얼 depth pass·base pass `Equal`), `M_TwoSided`(양면), `M_Wpo`(상수 WPO — 머티리얼 depth VS), `M_Pdo`(상수 PDO — `SV_Depth`), `M_SharedSampler`(공유 Wrap 샘플러 slot). 머티리얼 원본 작성은 머티리얼 세션 도구 형식을 따르고 TestContent 재쿠킹 항목(라이브러리 v3·그래프 형식 3·TextureBuildVersion 9·매니페스트 v4)과 함께 한다.
+  - 메시는 self-test가 만든 정점 버퍼(cube·plane — 위치·법선·tangent·UV·색 전체 StaticMesh 배치)다(TestContent 메시 에셋은 RS0b4 선행).
+  - Sandbox가 쿠킹 TestContent(Project 라이브러리)를 열어 장면 D를 그리고, 장면 색을 CPU 참조(광선 교차 + 머티리얼 식 — 상수·텍스처 point 표본, 경계 제외 내부 픽셀)와 대조한다(채널 허용 오차는 RenderBase 8절 기준). 묶음 조회(RS0b1)를 쿠킹 결과로 여기서 확인한다.
+  - **깊이 bit 일치(위치 불변 — 21.3절 최종 확인):** 같은 장면을 `depthPrepass` 켬·끔으로 그려 prepass 깊이와 base pass 깊이가 bit 단위로 같다(위치 전용 VS·머티리얼 VS의 clip 위치 불변), 장면 색도 같다(마스크 `Equal` 포함).
+
+### 23.6 RS0b5 — 엔진 기본 머티리얼 대체(21.4절)
+
+- 대체 대상(머티리얼 단위 — section 판정 `Skip`): section 머티리얼 없음(null id), 미지원(`RendererSupportsMaterial` 거짓·컬렉션 사용), 묶음 불완전, 머티리얼 텍스처·상수 자원 Failed. `Wait`(자원 Pending)는 대체하지 않고 그리지 않는다. RS0b5부터 `Skip` section은 모든 pass를 기본 머티리얼로 그린다(위치 전용 depth·velocity는 기본 머티리얼의 양면 여부로 컬을 정한다).
+- 기본 머티리얼은 고정 AssetId `EngineDefaultSurfaceMaterialId`(AssetSystem 10.4 EC4 — 상수와 `EngineContent.json` 항목 대조 시험)이고 게임 lane이 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 `engineDefaultMaterial` 머티리얼로 보낸다(렌더러 lease — 표에서 지우지 않는다). 대체가 필요한 그리기가 생겼는데 기본 머티리얼이 표에 없거나 base pass 묶음이 불완전하면 Fatal이다(EC3의 쿠킹 완결 검사를 통과한 결과와 시작 gate를 지킨 게임 쪽에서는 일어나지 않는다 — 21.4절).
+- 시험: 대체 넷과 `Wait` 비대체(판정 함수 단위 시험), 기본 머티리얼 없음의 Fatal 판정(판정 함수 — death test·probe 대화상자 금지).
+
+### 23.7 RS0b4 — 화면 연결
+
+- **Renderer lane 처리기.** `RendererLaneProcessor`(Renderer 모듈, `RenderLaneProcessor` 구현): `OnLaneStart`에서 `EngineRenderResources`(Engine·Project)·`PipelineCache`·`GraphResourcePool`·`RendererGpu::Open`, 프레임마다 `RenderFrameFunction`으로 `ApplyFrame`(장면마다)·`UploadScene`·`AddScenePasses`·tone map·UI 덧그리기(`LaneUiRenderer`, Load)·present, `OnLaneStop`에서 `Close`(handle은 lane Retire). 직전 HZB 등 `retired`는 그래프 실행 뒤 lane Retire.
+- **게임 lane 송신(CR12 최소).** `WorldIntegration`의 `RenderSceneSender`: 월드마다 `RenderSceneId`, 프레임 끝에 `StaticMeshComponent`의 등록·이동·해제·머티리얼 바뀜을 `SceneChangeList`로 모아 `RendererFramePacket`(view는 플레이어 카메라)으로 보낸다. 컴포넌트 렌더 상태 dirty(`MarkRenderStateDirty`)를 쓴다. 머티리얼은 머티리얼 에셋마다 `RenderMaterialId` 하나(로드된 에셋 표 — 사용자 수로 제거, 제거 뒤 GPU 완료까지 artifact lease 유지), 파라미터 값과 artifact 참조를 보낸다(상수 평가는 렌더 lane — 결정 RB1).
+- **메시 GPU 업로드.** `MakeStaticMeshRenderDesc(lod, bulkBuffer)`(22.2절)와 게임 lane `PostResource` 업로드(`TextureRenderCache`와 같은 방식 — 결정 RA7): 메시 에셋마다 bulk 버퍼 handle 하나, LOD 0만(LOD 선택은 RS 후속).
+- **TestContent 메시(선행).** TestContent에 StaticMesh 에셋(cube·plane — 법선·tangent 포함, 메시 임포트 경로로 쿠킹)을 더한다. 임포트 도구가 없으면 메시 세션에 요청한다.
+- **Sandbox.** `--engine`의 `ScreenRenderer` 장면을 Renderer 처리기로 바꾼다(UI 덧그리기·capture는 유지). 시작 레벨에 TestContent 메시·머티리얼을 둔다.
+- **기준 영상 (d).** D3D12·Vulkan·GLES 미리보기 Unlit 장면을 기준 PNG와 대조(채널 ±8, 2% — RenderBase 8절). 기준 영상은 D3D12로 만들고 사람 확인 뒤 커밋한다(사람 확인 항목은 마지막에 한꺼번에).
+
+### 23.8 시험 요약
+
+- RS0b1: `ShaderSet_FindsMaterialBundleEntries`·`RendererShaders_MaterialBundleCompleteness`·`RenderBase_EngineRenderResourcesOpenProjectLibrary`.
+- RS0b2: Renderer 단위 시험(적용 순서 표·section 판정·모든 pass 제외·컬 분리·velocity 제외·결정성·렌더 lane 상수).
+- RS0b3: self-test 4부(8장치, 장면 색 CPU 참조, 쿠킹 묶음 조회), 깊이 bit 일치(`depthPrepass` 켬·끔).
+- RS0b4: 기준 영상 (d), lane·인라인 결과 동일(17장 공통).
+- RS0b5: 대체 판정·Fatal 판정 시험.
+
+### 23.9 결정(권장안 확정)
+
+| 번호 | 결정 | 이유 |
+|---|---|---|
+| RB1 | 머티리얼 상수 식은 렌더 lane이 실행한다(게임 lane은 artifact 참조와 파라미터 값만) | MaterialSystem 9.3절과 같다, 텍스처 크기는 렌더 lane이 안다, 컬렉션(뒤)이 렌더 lane 블록이다 |
+| RB2 | 머티리얼은 Renderer 전역 표(메시와 같다), 인스턴스가 section 순서로 머티리얼을 준다 | 장면 여럿이 공유, UE `GetMaterial(section)` |
+| RB3 | base pass 깊이: prepass 켬 쓰기 없이 `GreaterEqual`(early pass 마스크 머티리얼만 `Equal`), 끔 쓰기와 함께 `GreaterEqual` | UE `CF_DepthNearOrEqual`·`MaskedInEarlyPass`(reversed-Z) |
+| RB4 | section 단위 판정을 모든 pass 앞에 두고 머티리얼 단위로 대체한다(21.4절), RS0b5 전에는 모든 pass에서 빼고 Warning 한 번 | 보이지 않는 occluder 방지, 조용한 대체 없음 |
+| RB5 | 장면 색 `RGBA16Float`, tone map은 화면 마일스톤 엔진 `TonemapPixel` | 후처리(RS6) 전 최소 |
+| RB6 | Renderer lane 처리기는 Renderer 모듈, 게임 lane 송신은 WorldIntegration | 엔진 층 최소(렌더 쪽·월드 쪽 분리) |
+| RB7 | RS0b의 velocity는 위치 전용 그대로, 마스크·WPO·PDO section은 velocity에서 뺀다(머티리얼 velocity 타입은 뒤) | Unlit 단계, 틀린 velocity 대신 표지 |
+| RB8 | 법선·tangent는 머티리얼 pass 필수, 색·UV는 공용 기본 stream | VERTEX 공급 tangent 기저, UE `FLocalVertexFactory` |

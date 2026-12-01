@@ -1,4 +1,5 @@
 #include "AssetDatabaseInternal.h"
+#include <Base/Compiler.h>
 
 #include <AssetDatabase/AssetIndexCache.h>
 #include <AssetDatabase/AssetService.h>
@@ -7,6 +8,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
@@ -20,6 +22,8 @@
 namespace rocks {
 
 namespace {
+
+inline constexpr LogCategory LogAssetEdit{"Asset.Edit"};
 
 using asset_database_detail::AfterComponents;
 using asset_database_detail::IsSameOrUnder;
@@ -118,36 +122,40 @@ bool UnitsOverlap(const OverrideSet& left, const OverrideSet& right) noexcept {
     return false;
 }
 
+bool ParseAssignmentPrefix(const TypeLease& lease, StringView text,
+                           PropertyPathBuffer& path) noexcept {
+    usize end = text.ByteCount();
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        if (text.Data()[index] == '[') {
+            end = index;
+            break;
+        }
+    }
+
+    // 해석되는 가장 긴 앞부분을 찾는다(`.`마다 한 단계씩 줄인다).
+    bool parsed = false;
+    while (end > 0 && !parsed) {
+        parsed = static_cast<bool>(ParsePropertyPath(lease, text.SliceBytes(0, end), path));
+        if (!parsed) {
+            usize dot = end;
+            while (dot > 0 && text.Data()[dot - 1] != '.') {
+                --dot;
+            }
+
+            end = dot > 0 ? dot - 1 : 0;
+        }
+    }
+
+    return parsed;
+}
+
 Result<void> PlanAssignmentOverrides(const TypeLease& lease,
                                      Span<const reflection_text::TextAssignment> assignments,
                                      OverrideSet& pending) noexcept {
     for (const reflection_text::TextAssignment& assignment : assignments) {
-        const StringView text = assignment.path;
-        usize end = text.ByteCount();
-        for (usize index = 0; index < text.ByteCount(); ++index) {
-            if (text.Data()[index] == '[') {
-                end = index;
-                break;
-            }
-        }
-
-        // 해석되는 가장 긴 앞부분을 찾는다(검증된 대입이라 첫 필드는 늘 해석된다).
+        // PrepareAssignments가 검증한 대입이라 첫 필드는 늘 해석된다(해석되지 않으면 건너뛴다).
         PropertyPathBuffer path;
-        bool parsed = false;
-        while (end > 0 && !parsed) {
-            parsed = static_cast<bool>(ParsePropertyPath(lease, text.SliceBytes(0, end), path));
-            if (!parsed) {
-                usize dot = end;
-                while (dot > 0 && text.Data()[dot - 1] != '.') {
-                    --dot;
-                }
-
-                end = dot > 0 ? dot - 1 : 0;
-            }
-        }
-
-        // PrepareAssignments가 검증한 대입이라 첫 필드는 늘 해석된다(여기 오지 않는다).
-        if (!parsed) {
+        if (!ParseAssignmentPrefix(lease, assignment.path, path)) {
             continue;
         }
 
@@ -1478,6 +1486,174 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
     return Result<AssetId>::Success(id);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+
+namespace {
+
+// asset-set 쓰기 하나의 문맥이다(Docs/Design/ChangeNotification.ko.md CN-D29 — 편집 콜백과 대입
+// 없는 명령이 같이 쓴다). 사전 단계가 계획·검증·override 예약을 끝냈다. result는 Set이 돌려줄
+// 실패(진단을 채운 그대로)이고 changed는 객체가 바뀌었는지(dirty 표시)다.
+struct AssetSetRun {
+    EditorPackageSet& set;
+    Allocator& allocator;
+    ObjectHandle asset;
+    AssetId id;
+    Span<const RevertPlan> plans;
+    Span<const TextAssignment> texts;
+    Span<const TextAssignment> resets;
+    const reflection_text::AssignmentTarget& live;
+    const TextCodecOptions& options;
+    Result<reflection_text::PreparedAssignments>& prepared;
+    const OverrideSet& pending;
+    const OverrideSet& resetUnits;
+    // 사전 준비 때의 변경 표지다(다르면 BeforeEdit·관찰자의 재진입 편집이 객체를 바꿨다 — 다시
+    // 준비한다).
+    uint64 stamp = 0;
+    Array<EditorWarning>* warnings = nullptr;
+    AssetDiagnostic* failure = nullptr;
+    Result<void> result = Result<void>::Success();
+    bool changed = false;
+};
+
+// 텍스트 대입 하나의 편집 종류다(Docs/Design/ChangeNotification.ko.md CN-D29): Erase는
+// ElementRemoved, key 단계로 끝나는 Set 대입(Map 항목·Set 원소 자리)은 명령 시작 때 그 key가
+// 없었으면 ElementAdded(UE ArrayAdd 계열 — 새 항목·원소 넣기), 그 밖은 Committed다. key 유무는 경로
+// 텍스트를 다시 풀어(ResolveTextPath — 사전 준비가 검증한 대입이다) PathContains로 본다.
+// 풀이·판정이 실패하면 원인 로그를 남기고 Committed다(종류는 관찰자 표시용 분류다 — 쓰기와 결과는
+// 바뀌지 않는다).
+EditChangeKind AssignmentEditKind(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle asset, const TypeLease& lease,
+                                  const TextCodecOptions& options, Allocator& allocator,
+                                  const TextAssignment& text) noexcept {
+    if (text.kind == reflection_text::AssignmentKind::Erase) {
+        return EditChangeKind::ElementRemoved;
+    }
+
+    if (text.kind != reflection_text::AssignmentKind::Set || text.path.ByteCount() == 0 ||
+        text.path.Data()[text.path.ByteCount() - 1] != ']') {
+        return EditChangeKind::Committed;
+    }
+
+    TextDiagnostics diagnostics(allocator);
+    reflection_text::TextCodecContext context(registry.Types(), options, diagnostics, allocator);
+    reflection_text::TextPath resolved;
+    auto parsed = reflection_text::ResolveTextPath(
+        context, lease, text.path, reflection_text::TextSource::Assignment(text.sourceIndex),
+        resolved);
+    if (!parsed || !parsed.Value()) {
+        // 사전 준비가 검증한 대입이 풀리지 않는다 — 준비와 어긋났다(분류만 Committed로 둔다).
+        Log::Warning(LogAssetEdit,
+                     "asset-set could not resolve a validated path for its edit kind: {Path}",
+                     text.path);
+        return EditChangeKind::Committed;
+    }
+
+    if (resolved.path.count == 0 ||
+        resolved.path.steps[resolved.path.count - 1].selector != PathSelector::Key) {
+        return EditChangeKind::Committed;
+    }
+
+    auto present = PathContains(registry, access, asset, resolved.path.View());
+    if (!present) {
+        Log::Warning(LogAssetEdit, "asset-set could not check the key of {Path}: {Error}",
+                     text.path, StringView(ErrorCodeName(present.Error())));
+        return EditChangeKind::Committed;
+    }
+
+    return present.Value() ? EditChangeKind::Committed : EditChangeKind::ElementAdded;
+}
+
+// 실패를 보관하고 쓰기 결과로 바꾼다(바뀐 뒤면 Partial).
+EditWrite FailSetRun(AssetSetRun& run, Result<void> failed) noexcept {
+    const ErrorCode error = failed.Error();
+    run.result = Move(failed);
+    return EditWrite{run.changed ? EditWriteState::Partial : EditWriteState::NotWritten,
+                     run.changed, error};
+}
+
+// 되돌리기 → (필요하면) 대입 다시 준비 → 게시 → override → 원본 재구성 → 설정 정규화다(CN-D29 쓰기
+// 콜백 — 정규화까지 편집 안이라 AfterEdit·관찰자 After가 정규화 뒤 값을 본다).
+EditWrite WriteAssetSet(void* user, ObjectHandle, uint32) noexcept {
+    AssetSetRun& run = *static_cast<AssetSetRun*>(user);
+    bool reprepare = !run.plans.IsEmpty();
+    if (!reprepare) {
+        auto stamp = run.set.Registry().MutationStamp(run.set.Access(), run.asset);
+        reprepare = !stamp || stamp.Value() != run.stamp;
+    }
+
+    // 되돌리기는 묶음 맨 앞이다. 첫 연산부터 객체를 바꿀 수 있으므로 실패는 바뀐 것으로 본다(dirty
+    // — RuntimeClassMetadata 'A5b2 decode 명세' 원자성).
+    if (!run.plans.IsEmpty()) {
+        run.changed = true;
+    }
+
+    for (const RevertPlan& plan : run.plans) {
+        if (auto applied = ApplyRevert(run.set.Registry(), run.set.Access(), plan); !applied) {
+            return FailSetRun(
+                run, FailAsset<void>(run.failure, AssetDiagnosticCode::None, applied.Error()));
+        }
+    }
+
+    // 되돌리기 쓰기 뒤나 재진입 편집 뒤면 사전 준비의 게시는 Busy다 — 다시 준비한다. 진단은 사전
+    // 준비가 이미 모았으므로 버리는 버퍼에 받는다(같은 경고를 두 번 내지 않게).
+    if (reprepare) {
+        TextDiagnostics again(run.allocator);
+        run.prepared = reflection_text::PrepareAssignments(run.live, run.texts, run.options, again);
+        if (!run.prepared) {
+            return FailSetRun(
+                run, FailAsset<void>(run.failure, AssetDiagnosticCode::None, run.prepared.Error()));
+        }
+    }
+
+    if (auto published = run.prepared.Value().Publish(); !published) {
+        return FailSetRun(
+            run, FailAsset<void>(run.failure, AssetDiagnosticCode::None, published.Error()));
+    }
+
+    run.changed = true;
+    run.set.MergeOverrides(run.asset, run.pending);
+    run.set.RemoveOverridesUnder(run.asset, run.resetUnits);
+
+    // 원본 재구성(12.14절 A5j2 — UE UpdateSourceFromSourceTextures) → 설정 정규화(12.12절 — UE
+    // ValidateSettingsAfterImportOrEdit): 대입·되돌린 최상위 필드를 넘긴다. 재구성 실패의 진단은
+    // hook이 남긴 것 그대로다.
+    Array<StringView> assigned(run.allocator);
+    Result<void> collected = asset_database_detail::CollectAssignedFields(run.texts, assigned);
+    if (collected) {
+        collected = asset_database_detail::CollectAssignedFields(run.resets, assigned);
+    }
+
+    if (!collected) {
+        return FailSetRun(
+            run, FailAsset<void>(run.failure, AssetDiagnosticCode::None, collected.Error()));
+    }
+
+    if (run.failure != nullptr) {
+        *run.failure = AssetDiagnostic{};
+    }
+
+    if (auto rebuilt =
+            run.set.RebuildSource(run.asset, run.id, assigned.View(), AssetSourceRebuildCause::Edit,
+                                  ObjectHandle{}, run.warnings, run.failure);
+        !rebuilt) {
+        if (run.failure != nullptr && run.failure->code == AssetDiagnosticCode::None) {
+            return FailSetRun(
+                run, FailAsset<void>(run.failure, AssetDiagnosticCode::None, rebuilt.Error()));
+        }
+
+        return FailSetRun(run, Move(rebuilt));
+    }
+
+    if (auto done = run.set.NormalizeSettings(run.asset, run.id, assigned.View()); !done) {
+        return FailSetRun(run,
+                          FailAsset<void>(run.failure, AssetDiagnosticCode::None, done.Error()));
+    }
+
+    return EditWrite{EditWriteState::Written, true, ErrorCode::None};
+}
+
+} // namespace
+
 Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
                                Span<const TextAssignment> assignments, bool force,
                                TextDiagnostics& diagnostics, Array<EditorWarning>* warnings,
@@ -1503,6 +1679,14 @@ Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
         }
     }
 
+    // 편집 항목이다(CN-D29 — 대입마다 하나, 쓰기 순서: Reset 먼저). 경로 버퍼는 사전 단계에서
+    // 확보한다.
+    Array<PropertyPathBuffer> itemPaths(*allocator_);
+    Array<EditItem> items(*allocator_);
+    if (!itemPaths.TryResize(assignments.Size()) || !items.TryReserve(assignments.Size())) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+    }
+
     // 사전 단계: Reset 경로를 해석해 모두 계획한다(어떤 쓰기보다 먼저 — ReadOnly·범위·값 판정).
     // 지울 override는 그 경로로 시작하는 단위 전부다(경로는 필드 단계만이라 단위 접두로 쓴다).
     Array<RevertPlan> plans(*allocator_);
@@ -1519,7 +1703,7 @@ Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
         }
 
         for (const TextAssignment& reset : resets) {
-            PropertyPathBuffer path;
+            PropertyPathBuffer& path = itemPaths[items.Size()];
             if (auto parsed = ParsePropertyPath(lease.Value(), reset.path, path); !parsed) {
                 return FailAsset<void>(failure, AssetDiagnosticCode::None, parsed.Error());
             }
@@ -1541,6 +1725,8 @@ Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
             }
 
             (void)plans.TryPushBack(rocks::Move(plan));
+            (void)items.TryPushBack(
+                EditItem{path.View(), EditChangeKind::Committed | EditChangeKind::ResetToDefault});
         }
     }
 
@@ -1550,16 +1736,23 @@ Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
     const TextCodecOptions options = asset_database_detail::CodecOptions(set_, resolver);
     const AssignmentTarget live =
         AssignmentTarget::Live(set_.Registry(), set_.Access(), asset.Value());
-    // 텍스트 대입을 검증한다(Reset이 있으면 검증만 하고 버린다 — 되돌리기 쓰기 뒤 Publish는 Busy라
-    // 되돌리기 뒤에 다시 준비한다).
+    // 텍스트 대입을 검증한다(되돌리기가 있거나 편집 hook이 객체를 바꾸면 쓰기 콜백이 다시 준비한다
+    // — 그때 이 준비는 검증·진단용이다).
     auto prepared = reflection_text::PrepareAssignments(live, texts.View(), options, diagnostics);
     if (!prepared) {
         return FailAsset<void>(failure, AssetDiagnosticCode::None, prepared.Error());
     }
 
+    // 사전 준비 때의 변경 표지다(쓰기 콜백이 다르면 다시 준비한다).
+    auto stamp = set_.Registry().MutationStamp(set_.Access(), asset.Value());
+    if (!stamp) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, stamp.Error());
+    }
+
     // 경로 쓰기는 override 집합에 기록한다(A5b — 기준과 같은 값을 넣어도 저장되어 기본값 변경
     // 뒤에도 남는다). 단위 계산과 자리 예약은 게시 전에 하고 게시 뒤에는 실패 없이 합친다. 최종
-    // 집합 = 지금 집합 − Reset 단위 ∪ 대입 단위다.
+    // 집합 = 지금 집합 − Reset 단위 ∪ 대입 단위다. 텍스트 대입의 편집 항목도 여기서 만든다(경로는
+    // 해석되는 가장 긴 앞부분 — override 단위와 같은 규칙).
     {
         auto lease = set_.Registry().AcquireType(set_.Access(), asset.Value());
         if (!lease) {
@@ -1570,6 +1763,19 @@ Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
                                                                           texts.View(), pending);
             !planned) {
             return FailAsset<void>(failure, AssetDiagnosticCode::None, planned.Error());
+        }
+
+        for (const TextAssignment& text : texts) {
+            PropertyPathBuffer& path = itemPaths[items.Size()];
+            if (!asset_database_detail::ParseAssignmentPrefix(lease.Value(), text.path, path)) {
+                return FailAsset<void>(failure, AssetDiagnosticCode::None,
+                                       ErrorCode::InvalidArgument);
+            }
+
+            const EditChangeKind kind =
+                AssignmentEditKind(set_.Registry(), set_.Access(), asset.Value(), lease.Value(),
+                                   options, *allocator_, text);
+            (void)items.TryPushBack(EditItem{path.View(), kind});
         }
     }
 
@@ -1583,78 +1789,40 @@ Result<void> AssetService::Set(const AssetDatabaseLock& lock, StringView target,
         return FailAsset<void>(failure, AssetDiagnosticCode::None, reserved.Error());
     }
 
-    // 되돌리기를 적용한 뒤의 실패는 일부만 바뀐 객체를 남기므로 패키지를 dirty로 표시하고 저장하지
-    // 않는다(다음 저장·닫기가 정리한다 — RuntimeClassMetadata 'A5b2 decode 명세' 원자성).
-    // MarkDirty는 열린 패키지에 실패하지 않는다.
-    const auto failApplied = [&](ErrorCode error) noexcept {
-        (void)set_.MarkDirty(id);
-        return FailAsset<void>(failure, AssetDiagnosticCode::None, error);
-    };
-    if (!plans.IsEmpty()) {
-        // 되돌리기는 묶음 맨 앞이다. 남는 실패는 자원·상태 오류뿐이다.
-        for (const RevertPlan& plan : plans) {
-            if (auto applied = ApplyRevert(set_.Registry(), set_.Access(), plan); !applied) {
-                return failApplied(applied.Error());
-            }
-        }
-
-        prepared = reflection_text::PrepareAssignments(live, texts.View(), options, diagnostics);
-        if (!prepared) {
-            return failApplied(prepared.Error());
+    AssetSetRun run{set_,         *allocator_,   asset.Value(), id,       plans.View(),
+                    texts.View(), resets.View(), live,          options,  prepared,
+                    pending,      resetUnits,    stamp.Value(), warnings, failure};
+    if (items.IsEmpty()) {
+        // 대입이 없는 명령은 편집이 아니다(바뀌는 필드가 없다) — 재구성·정규화·저장만 한다.
+        (void)WriteAssetSet(&run, asset.Value(), 0);
+    } else {
+        // 편집 하나(origin Tool — CN-D29): 같은 값 제외 없음 → CanEdit → Before → 쓰기 → After.
+        const ObjectHandle objects[] = {asset.Value()};
+        auto edited = EditObjects(set_.Registry(), set_.Access(),
+                                  {objects, items.View(), EditOrigin::Tool}, &WriteAssetSet, &run);
+        if (!edited) {
+            // CanEdit 거부·BeforeEdit 오류·Busy — 아무것도 쓰지 않았다.
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, edited.Error());
         }
     }
 
-    if (auto published = prepared.Value().Publish(); !published) {
-        return plans.IsEmpty()
-                   ? FailAsset<void>(failure, AssetDiagnosticCode::None, published.Error())
-                   : failApplied(published.Error());
-    }
-
-    set_.MergeOverrides(asset.Value(), pending);
-    set_.RemoveOverridesUnder(asset.Value(), resetUnits);
-
-    // 원본 재구성(12.14절 A5j2 — UE UpdateSourceFromSourceTextures) → 설정 정규화(12.12절 — UE
-    // ValidateSettingsAfterImportOrEdit): 대입·되돌린 최상위 필드를 넘긴다. 실패는 바뀐 객체를
-    // 남기므로 dirty로 두고 저장하지 않는다(재구성 실패의 진단은 hook이 남긴 것 그대로).
-    {
-        Array<StringView> assigned(*allocator_);
-        Result<void> normalized =
-            asset_database_detail::CollectAssignedFields(texts.View(), assigned);
-        if (normalized) {
-            normalized = asset_database_detail::CollectAssignedFields(resets.View(), assigned);
-        }
-
-        if (!normalized) {
-            return failApplied(normalized.Error());
-        }
-
-        if (failure != nullptr) {
-            *failure = AssetDiagnostic{};
-        }
-
-        if (auto rebuilt = set_.RebuildSource(asset.Value(), id, assigned.View(),
-                                              AssetSourceRebuildCause::Edit, ObjectHandle{},
-                                              warnings, failure);
-            !rebuilt) {
+    // 쓰기 뒤 실패는 일부만 바뀐 객체를 남기므로 dirty로 두고 저장하지 않는다(다음 저장·닫기가
+    // 정리한다). MarkDirty는 열린 패키지에 실패하지 않는다.
+    if (!run.result) {
+        if (run.changed) {
             (void)set_.MarkDirty(id);
-            if (failure != nullptr && failure->code == AssetDiagnosticCode::None) {
-                return FailAsset<void>(failure, AssetDiagnosticCode::None, rebuilt.Error());
-            }
-
-            return rebuilt;
         }
 
-        if (auto done = set_.NormalizeSettings(asset.Value(), id, assigned.View()); !done) {
-            return failApplied(done.Error());
-        }
+        return rocks::Move(run.result);
     }
 
-    // 열린 패키지다(MarkDirty는 실패하지 않는다).
     (void)set_.MarkDirty(id);
     EditorSaveOptions save;
     save.dropUnresolved = force;
     return set_.Save(id, lock, save, warnings, failure);
 }
+
+#endif
 
 Result<void> AssetService::Info(StringView target, const AssetInfoOptions& options, String& out,
                                 Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept {

@@ -17,7 +17,7 @@ PH6은 열로 나눈다(크기 — "순서대로", PH6b는 셋, PH6c는 넷 — 
 | PH6c1 | 공용 컴포넌트 에셋 로드(7.1.25절 — 엔진 런타임 33장 `ComponentAssetLoader`, 렌더 세션 동의 2026-11-28): StaticMeshComponent 메시 요청·로드 사본 `StaticMeshLoadInfo`·시작 준비 대기 | PH6b3 |
 | PH6c2 | `StaticMeshComponent` 단순 충돌(7.1.26절): 로드 사본의 충돌 몫(`SimpleCollision` 구·상자·캡슐·테이퍼드 캡슐 → 원소, UE 생성 순서), `complexity` 사본, 사본이 들어오면 body 생성·다시 만들기 | PH6c1 |
 | PH6c3 | convex 원소(7.1.27절 — 점 → Jolt hull, 실행 중 만들기는 Debug·Development만 — 계획 16.4절, 패키지 bulk 복사 — 엔진 런타임 33.5절) | PH6c2 |
-| PH6c4 | 메시 기본 충돌 값과 `useDefaultCollision`(UE `UseExternalCollisionProfile` — 메시 BodySetup `DefaultInstance`의 profile·충돌 켬·object type·응답): StaticMesh 형식 필드(Mesh 세션과 협의), UnrealExchange 읽기, 컴포넌트 실효 충돌 값, 메시 인스턴스 사이 convex hull 공유(7.1.27절) | PH6c3, Mesh 형식 |
+| PH6c4 | 메시 기본 충돌 값과 `useDefaultCollision`(7.1.28절 — UE `UseExternalCollisionProfile` — 메시 BodySetup `DefaultInstance`의 profile·충돌 켬·object type·응답): StaticMesh 형식 필드(Mesh 세션과 협의), UnrealExchange 읽기, 컴포넌트 실효 충돌 값 | PH6c3, Mesh 형식 |
 | PH6d | complex-as-simple·`traceComplex` 삼각형 메시(Jolt `MeshShape` — 정적·Kinematic만, 어댑터 경계 4절), MTD의 complex 하위 형상 거르기(7.1.14절 한계), 뒷면 모드(7.1.7절 한계), PA06·PA09(메시)·PA11 | PH6c |
 | PH6e | 쿠킹 형상 너겟(계획 16.4절 cook — PC05: Jolt 판·schema·축 사상·단위 변환 판 불일치 거부), 장면 형상 공유(에셋 lease와 같은 수명 — 2.4절), 공유 형상 캐시 수명(7.1.1절 PH6 재검토) | PH6c·PH6d, 에셋 쿠킹 |
 
@@ -209,7 +209,7 @@ UE와 다른 점: UE는 메시가 하드 참조라 로드 대기가 없다. Rock
 - 거부: 점 4개 미만·비유한 점·회전 정규화 실패·hull 생성 실패는 `InvalidArgument`이고(한 평면 점은 Jolt가 납작한 hull을 만든다 — 거부하지 않는다), Release 구성은 `Unsupported`다(아래 실행 중 hull 금지 — 컴포넌트가 직접 준 convex도 같다). 거부마다 `LogPhysics` Warning(`Convex collision element with {Points} points was rejected: {Reason}`)을 남긴다. 원인이 body 생성 실패 경로에서 사라지지 않게 한다.
 - 질량은 Jolt hull 질량·관성(밀도 규칙은 다른 원소와 같다 — `contributeToMass` 거짓이면 밀도 0). 질의 normal 규칙은 다면체라 상자와 같다(`QueryKindOf`).
 - 점 유한성은 hull을 만들 때 본다(거부 Warning). convex는 원소 회전·scale 회전 계산을 하지 않는다(점이 이미 담는다).
-- hull은 body를 만들 때마다(크기 변경·인스턴스마다) 새로 만든다. 메시 인스턴스 사이 hull 공유(UE BodySetup 공유 convex)는 메시가 충돌 묶음을 소유하는 PH6c4에서 메시 쪽 캐시로 한다.
+- hull은 body를 만들 때마다(크기 변경·인스턴스마다) 새로 만든다. 메시 인스턴스 사이 hull 공유(UE BodySetup 공유 convex)는 쿠킹 형상 너겟과 함께 PH6e에서 한다(7.1.28절).
 
 **WorldIntegration.**
 - `ReadStaticMeshLoadInfo(mesh, package, info)`: convex마다 `LoadConvexGeometry(convex, package, …)`로 패키지 bulk를 읽는다(엔진 런타임 33.5절 — 통지 안 복사, 게임 lane IO 대기 없음 — 패키지는 이미 상주). 점은 UE 쿠킹처럼 원소 `transform`(이동·회전·scale)을 곱해 메시 공간으로 굽는다(UE `GetCookInfoConvex` — `BodySetup.cpp:285–296`). 원소는 상자·캡슐 뒤, 테이퍼드 캡슐 뒤에 놓는다(UE 순서 구·상자·캡슐·테이퍼드 캡슐·convex). `transform`이 유효하지 않으면 UE처럼 단위 transform과 Warning이다. bulk 손상은 그 오류로 로드 실패다(Warning, 사본 없음 — 33.4절).
@@ -221,3 +221,22 @@ UE와 다른 점: UE는 메시가 하드 참조라 로드 대기가 없다. Rock
 **시험.**
 - Physics: convex body(정육면체 점 8개)의 line trace·질량(밀도 × 부피), 음수 scale 거울, 비균일 scale, 0 축 scale(납작한 body), weld 부분의 convex 자리(0이 아닌 center·루트 비균일 scale·relative 회전 — 이중 적용을 가린다), 점 3개·비유한 점 거부와 거부 Warning 수, 한 평면 점의 납작한 body. Release는 body 없음.
 - WorldIntegration: 사본 변환(점 수·transform 굽기·테이퍼드 캡슐 뒤 순서), convex가 있는데 package 없음 거부, 로드 뒤 convex body trace hit, bulk 손상 로드 실패(Warning 둘).
+
+### 7.1.28 PH6c4 구현 세부(2026-12-01)
+
+UE 근거: `UStaticMeshComponent::UpdateCollisionFromStaticMesh`(`StaticMeshComponent.cpp:2175–2190` — `OnRegister`·메시 컴파일 끝에서 부른다), `FBodyInstance::UseExternalCollisionProfile`·`GetCollisionProfileName`·`LoadProfileData`(`BodyInstance.cpp:718–727, 835–841, 4512–4531`), `InvalidateCollisionProfileName`(`:555–568` — 사용자 지정 setter가 외부 참조를 지운다), 새 메시 기본 profile "BlockAll"(`StaticMesh.cpp:9541`).
+
+**Collision.** `BodyCollisionDefaults`(`Collision/BodyCollisionDefaults.h` — UE BodySetup `DefaultInstance` 가운데 외부 profile이 쓰는 넷): `profileName`(String, 기본 "BlockAll"), `collisionEnabled`(QueryAndPhysics), `objectType`(WorldStatic), `customResponses`(`Array<ChannelResponse>` — BodySettings와 같은 차이 칸). `ResolveCollision(table, defaults)` 오버로드는 이름이 표에 있으면 그 profile, 아니면 세 값이다(BodySettings 판과 같은 규칙 — 표에 없는 이름의 UE 처리는 World `UseExternalCollision`이 한다). 기존 BodySettings 판과 같은 내부 함수를 쓴다.
+
+**Mesh.** `StaticMesh::defaultCollision`(`BodyCollisionDefaults`, 쿠킹 데이터 — UE BodySetup은 쿠킹에 남는다). 새 필드는 stable ID 등록(`ids add --field`)과 TestContent 재쿠킹이 필요하다(Mesh 세션 협의). UnrealExchange는 UE `BodySetup.DefaultInstance`의 `CollisionProfileName`·`CollisionEnabled`·`ObjectType`·`CollisionResponses`를 읽어 채운다(교환 세션 몫 — 없으면 기본값). 값 이름은 UE에서 접두만 뗀 Rocks enum 이름이다(`ECC_WorldStatic` → `WorldStatic`, `ECC_GameTraceChannel1` → `GameTraceChannel1`, `ECR_Block` → `Block`, `CollisionEnabled`는 UE 덤프 이름 그대로). 응답 배열(UE `FResponseChannel` {Channel FName, Response})은 채널 이름을 문자열 그대로 `customResponses`에 옮긴다. 사용자 채널은 프로젝트 Collision 설정이 붙인 표시 이름으로 해석된다(`CollisionProfileTable::FindChannel` — enum 이름도 받는다). 해석 때 표에 없는 이름은 건너뛰므로 교환은 이름을 거르지 않는다. 빈 profile 이름은 Rocks에서 만든 에셋의 기본값 "BlockAll"이다. UE `FBodyInstance` 기본 이름은 "Custom"이므로 교환은 덤프의 이름을 늘 적는다(BodySetup이 없으면 기본값 "BlockAll" — UBodySetup 생성자).
+
+**World.** `PrimitiveComponent::UseExternalCollision(defaults)`(공개 — UE `UseExternalCollisionProfile` → `LoadProfileData`). UE는 외부 값을 인스턴스 필드에 복사하므로 Rocks도 자기 값으로 들인다(참조를 쥐지 않는다): 이름이 표의 profile이면 이름(redirect 뒤)과 profile 값(bodySettings 사용자 지정 칸 — UE `ReadConfig`), "Custom"이면 이름 "Custom"과 세 값, 표에 없는 이름이면 그 이름과 자기 값이다(Warning `CollisionProfileMissing`). UE는 `InvalidateCollisionProfileName`으로 이름을 "Custom"으로 바꾸지만 Rocks는 등록 때의 없는 profile 규칙(이름을 두고 알린다 — CollisionData 5절)을 따른다. 그래야 설정 문맥이 없는 World(빈 표)에서도 이름이 바뀌어 저장되지 않는다. 바뀐 값은 `UpdateBodyCollision`으로 body에 반영한다. 할당 실패면 값 유지. 들인 값은 자기 값이라 사용자 지정 setter·`GetBodySettings`·profile 이름 setter가 따로 처리할 것이 없다.
+
+**WorldIntegration.** `StaticMeshLoadInfo::defaultCollision` 사본(컴포넌트 할당기로 복사, `BodyCollisionDefaults::Reset`으로 비운다). `ApplyLoadedMeshInfo`가 `useDefaultCollision_`이면 `UseExternalCollision`을 부른다(UE `UpdateCollisionFromStaticMesh` — UE는 `OnRegister`·메시 컴파일 끝, Rocks는 메시가 비동기로 들어오므로 사본 넣기가 그 자리다. 다시 등록하면 다시 요청·넣기라 UE처럼 다시 들인다). 실패하면 Warning이다. 표지 setter만으로는 바로 적용하지 않는다(다음 사본 넣기 때 — UE도 등록 때만). 사용자 지정 setter는 표지를 그대로 두고(UE와 같다) profile 이름 setter가 표지를 끈다. `SupportsDefaultCollision`(컴포넌트 BodySetup = 메시 BodySetup)은 Rocks에서 늘 참이다(컴포넌트 BodySetup 대체가 없다).
+
+**메시 인스턴스 hull 공유는 PH6e로 옮긴다**(쿠킹 형상 너겟이 메시 쪽 공유 형상을 들고 온다 — 실행 중 hull은 Debug·Development 편의라 인스턴스마다 만든다).
+
+**시험.**
+- Collision: 오버로드 — 빈 이름("BlockAll"), 표의 이름, 없는 이름(세 값·profileMissing), "Custom". 복사는 target 할당기.
+- World: `UseExternalCollision` — 표의 profile(이름·값 복사), "Custom"(세 값), 없는 이름(그 이름·자기 값·Warning 하나), 빈 이름.
+- WorldIntegration: 켠 컴포넌트가 메시 값을 들이고 body object type이 바뀐다(질의 필터로 가름), 끈 컴포넌트는 자기 값, 사용자 지정 setter는 들인 값에서 출발(표지 유지), 표에 없는 메시 이름은 자기 값, 로드 뒤 켠 표지는 다음 사본 때, profile 이름 setter가 표지를 끈다.

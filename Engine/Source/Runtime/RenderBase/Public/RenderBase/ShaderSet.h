@@ -210,11 +210,22 @@ public:
         return view_;
     }
 
-    // (타입 이름 해시, 정점 입력 타입, 퍼뮤테이션)의 항목 번호다. 없으면 NotFound, Ready가 아니면
-    // NotReady다.
+    // (타입 이름 해시, 정점 입력 타입, 퍼뮤테이션)의 항목 번호다(묶음 0 — 엔진·Project 셰이더
+    // 타입). 없으면 NotFound, Ready가 아니면 NotReady다.
     Result<uint32> FindEntry(uint64 typeNameHash,
                              shader::VertexInputTypeId vertexInputType = shader::NoVertexInputType,
                              uint32 permutationId = 0) const noexcept;
+
+    // 머티리얼 묶음(bundleId — shader::MaterialShaderBundleId)의 항목 번호다(Project 라이브러리 —
+    // Docs/Design/Renderer 23.3절 RS0b1). bundleId 0은 FindEntry와 같다. 없으면 NotFound, Ready가
+    // 아니면 NotReady다.
+    //
+    // 사용 예(머티리얼 base pass PS):
+    //   auto pixel = projectSet.FindMaterialEntry(bundle, ForwardOpaquePixelType.hash,
+    //                                             StaticMeshVertexInputName.hash);
+    Result<uint32> FindMaterialEntry(uint64 bundleId, uint64 typeNameHash,
+                                     shader::VertexInputTypeId vertexInputType,
+                                     uint32 permutationId = 0) const noexcept;
 
     uint32 EntryCount() const noexcept {
         return static_cast<uint32>(entries_.Size());

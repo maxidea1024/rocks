@@ -625,9 +625,6 @@ TEST(CookConfig_TextureProfile) {
          TextureGroup::Bokeh},
         {"{\"textureLodGroups\": {\"Pixels2D\": {\"mipGenSettings\": \"FromTextureGroup\"}}}",
          TextureGroup::Pixels2D},
-        // LeaveExistingMips는 계약이다(12.18 TP5 — Sharpen·Blur·Angular는 TP1부터 받는다).
-        {"{\"textureLodGroups\": {\"8BitData\": {\"mipGenSettings\": \"LeaveExistingMips\"}}}",
-         TextureGroup::EightBitData},
     };
     for (const Case& item : rejects) {
         REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", item.text));
@@ -647,6 +644,8 @@ TEST(CookConfig_TextureProfile) {
         "{\"textureLodGroups\": {\"8BitData\": {\"mipGenSettings\": \"Sharpen0\"}, "
         "\"16BitData\": {\"mipGenSettings\": \"Blur5\"}, \"Skybox\": {\"mipGenSettings\": "
         "\"Angular\"}}}",
+        // LeaveExistingMips(12.18 TP5a)·Sharpen·Blur·Angular(TP1·TP6)는 받는다.
+        "{\"textureLodGroups\": {\"8BitData\": {\"mipGenSettings\": \"LeaveExistingMips\"}}}",
         "{\"textureLodGroups\": {\"Project01\": {\"numStreamedMips\": 3, \"maxLodSizeLow\": 512, "
         "\"maxLodSizeEpic\": 8192, \"highPriorityLoad\": true, "
         "\"cookPlatformTilingDisabled\": true}}}",

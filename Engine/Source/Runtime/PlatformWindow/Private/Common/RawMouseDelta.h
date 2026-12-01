@@ -11,7 +11,7 @@ namespace rocks::platform {
 // 사용 예(WM_INPUT):
 //   float dx = 0, dy = 0;
 //   if (delta.Feed(absolute, x, y, dx, dy)) { Push(MouseMoveRelative(anchor, dx, dy)); }
-class RawMouseDelta {
+class ROCKS_PLATFORMWINDOW_API RawMouseDelta {
 public:
     // 절대 좌표 범위(0..65535)다(Win32 RAWMOUSE MOUSE_MOVE_ABSOLUTE).
     static constexpr int32 AbsoluteRange = 65535;

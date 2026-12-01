@@ -1,11 +1,15 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Object/ClassDefaults.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#if ROCKS_WITH_EDITOR_DATA
+#include <Object/EditObjects.h>
+#endif
 
 // 클래스 기본값 레코드를 만들고 읽는다(Docs/Design/RuntimeClassMetadata.ko.md '클래스 기본값 구현
 // 명세 — A5a 레코드'). 레코드 자료와 등록 레코드 슬롯은 ObjectRuntime Object/ClassDefaults.h에
@@ -217,11 +221,63 @@ PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHa
 ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access, const RevertPlan& plan,
             PropertyPathFailure* failure = nullptr) noexcept;
 
+// plan을 object에 재생한다(계획의 object 대신 — 계획 값은 타입 레코드에서만 나오므로 같은 타입
+// 객체마다 계획 하나를 다시 쓴다, Docs/Design/ChangeNotification.ko.md CN-D29). object는 계획을
+// 만든 객체와 같은 타입이어야 한다(아니면 경로 API의 오류). 그 밖은 위 ApplyRevert와 같다.
+[[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<void>
+ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
+            const RevertPlan& plan, PropertyPathFailure* failure = nullptr) noexcept;
+
+// 구현·시험 전용이다(편집 진입점 EditRevertToClassDefault가 쓴다).
+namespace detail {
+
+// ApplyRevert(object)이고 applied에 적용한 연산 수를 둔다(편집 결과의 Partial 판정 — throughSetter
+// 계획은 setter가 넣을 때 전부라 0 또는 전부다).
+ROCKS_OBJECTSERIALIZATION_API Result<void>
+ApplyRevertCounted(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
+                   const RevertPlan& plan, PropertyPathFailure* failure, usize& applied) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+// plan을 object에 재생하면 값이 바뀌는지다(계획 연산과 지금 값 비교 — Write는
+// EditValueDiffers(getter 필드는 getter 값과 메모리 값 둘 다), ResetOptional은 지금 set,
+// EmplaceOptional은 지금 unset, ClearInstanced는 지금 비어 있지 않음). 읽기 실패는 참이다(판정할 수
+// 없으면 바뀐다고 본다).
+ROCKS_OBJECTSERIALIZATION_API bool RevertWouldChange(ObjectRegistry& registry,
+                                                     const ObjectAccessContext& access,
+                                                     ObjectHandle object,
+                                                     const RevertPlan& plan) noexcept;
+#endif
+
+} // namespace detail
+
 // PlanRevert 뒤 ApplyRevert다(경로 하나를 바로 되돌릴 때).
 [[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<void>
 RevertToDefault(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
                 const PropertyPathBuffer& path, Allocator& scratch,
                 PropertyPathFailure* failure = nullptr,
                 ClassDefaultsDiagnostic* diagnostic = nullptr) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 다중 선택 객체의 path를 클래스 기본값(Editor 레코드)으로 되돌리는 편집이다(Inspector "클래스
+// 기본값으로" — Docs/Design/ChangeNotification.ko.md CN-D29, UE
+// FPropertyValueImpl::ResetToDefault와 달리 기준은 archetype이 아니라 클래스 기본값이다 — Prefab
+// 인스턴스 되돌리기는 Prefab 경로). 사전 단계로 서로 다른 타입마다 PlanRevert를 한 번 하고(실패하면
+// hook·관찰자 없이 그 오류 — diagnostic에 이유), EditObjects(항목 하나 — path, Committed |
+// ResetToDefault, origin)로 쓴다: 되돌려도 값이 같은 객체는 뺀다(RevertWouldChange — UE도 기본값과
+// 다른 객체만 쓴다), 쓰기는 그 타입 계획의 ApplyRevert(object)이고 연산 일부만 적용된 실패는
+// Partial이다. 오류: 빈 objects·빈 path InvalidArgument, 객체 타입 조회 오류, PlanRevert의 오류,
+// 할당 실패, 그 밖은 EditObjects와 같다. scratch는 계획에 쓴다(호출 동안).
+//
+// 사용 예(선택한 컴포넌트들의 mobility를 기본값으로):
+//   auto reverted = EditRevertToClassDefault(registry, access, selected, mobilityPath, allocator,
+//                                            EditOrigin::User);
+[[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<EditOutcome>
+EditRevertToClassDefault(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         Span<const ObjectHandle> objects, const PropertyPathBuffer& path,
+                         Allocator& scratch, EditOrigin origin,
+                         ClassDefaultsDiagnostic* diagnostic = nullptr) noexcept;
+
+#endif
 
 } // namespace rocks

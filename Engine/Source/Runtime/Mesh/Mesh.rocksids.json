@@ -1494,6 +1494,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::defaultCollision",
+      "id": "3034d00ef31943d8b9dbcc0634a0b31e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::distanceFieldReplacementMesh",
       "id": "b065af9e184b455eb1471a30a7b45047",
       "aliases": [],

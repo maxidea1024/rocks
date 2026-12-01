@@ -226,6 +226,68 @@ TEST(ShaderSet_CookedLibraryOpensAndCreatesDeviceShadersOnFirstUse) {
     CHECK(device.RetiredShaders() == 1);
 }
 
+// Project 라이브러리의 머티리얼 묶음 항목은 묶음 id로 찾고 묶음 0(엔진 타입) 조회와 섞이지 않는다
+// (Docs/Design/Renderer 23.3절 RS0b1). 엔진 소유 타입은 Project 라이브러리 완결성에 들지 않는다.
+TEST(ShaderSet_FindsMaterialBundleEntries) {
+    Registry types;
+    REQUIRE(types.registered);
+    Array<uint8> vertexLayout(Allocator_());
+    Array<uint8> pixelLayout(Allocator_());
+    REQUIRE(EncodeLayout(ShaderStageVertex, 1, 0, vertexLayout));
+    REQUIRE(EncodeLayout(ShaderStagePixel, 1, 16, pixelLayout));
+    const ShaderLibraryValue vertexValues[] = {
+        {ShaderLibraryValueCode, Span<const uint8>(VertexCode, sizeof(VertexCode))},
+        {ShaderLibraryValueBindingLayout, vertexLayout.View()}};
+    const ShaderLibraryValue pixelValues[] = {
+        {ShaderLibraryValueCode, Span<const uint8>(PixelCode, sizeof(PixelCode))},
+        {ShaderLibraryValueBindingLayout, pixelLayout.View()}};
+    constexpr uint64 FirstBundle = 7;
+    constexpr uint64 SecondBundle = 9;
+    constexpr VertexInputTypeId Input = 42;
+    ShaderLibraryBuildEntry entries[3];
+    const uint64 bundles[3] = {FirstBundle, FirstBundle, SecondBundle};
+    for (uint32 index = 0; index < 3; ++index) {
+        const bool vertex = index == 0;
+        entries[index].key = ShaderLibraryKey{
+            bundles[index], vertex ? SetVertexName.hash : SetPixelName.hash, Input, 0};
+        entries[index].typeName = vertex ? SetVertexName.name : SetPixelName.name;
+        entries[index].stage = vertex ? ShaderStageVertex : ShaderStagePixel;
+        entries[index].layoutSignature =
+            ShaderParameterLayoutSignature(vertex ? Span<const ShaderParameterLayout>()
+                                                  : Span<const ShaderParameterLayout>(TintLayouts));
+        entries[index].values = vertex ? Span<const ShaderLibraryValue>(vertexValues)
+                                       : Span<const ShaderLibraryValue>(pixelValues);
+    }
+
+    ShaderLibraryBuildDesc library;
+    library.kind = ShaderLibraryKind::Project;
+    REQUIRE(SetShaderFormatFactsId(library.facts, "D3D12_SM6"));
+    library.facts.backend = ShaderBackend::D3D12;
+    library.typeSetSha256 = types.registry.TypeSetDigest();
+    library.entries = entries;
+    Array<uint8> bytes(Allocator_());
+    REQUIRE(BuildShaderLibrary(library, Allocator_(), bytes));
+    RecordingDevice device(Allocator_());
+    ShaderSetDesc desc = SetDesc(device, types);
+    desc.library = ShaderLibraryKind::Project;
+    ShaderSet set(desc);
+    REQUIRE(set.OpenCooked(Move(bytes)));
+    CHECK(set.State() == ShaderSetState::Ready);
+    auto vertex = set.FindMaterialEntry(FirstBundle, SetVertexName.hash, Input);
+    auto pixel = set.FindMaterialEntry(FirstBundle, SetPixelName.hash, Input);
+    auto other = set.FindMaterialEntry(SecondBundle, SetPixelName.hash, Input);
+    REQUIRE(vertex && pixel && other);
+    CHECK(vertex.Value() != pixel.Value() && pixel.Value() != other.Value());
+    CHECK(set.BindingLayout(pixel.Value())->rootConstantBytes == 16);
+    // 다른 묶음·묶음 0·다른 정점 입력은 찾지 않는다.
+    CHECK(set.FindMaterialEntry(SecondBundle, SetVertexName.hash, Input).Error() ==
+          ErrorCode::NotFound);
+    CHECK(set.FindEntry(SetPixelName.hash, Input).Error() == ErrorCode::NotFound);
+    CHECK(set.FindMaterialEntry(FirstBundle, SetPixelName.hash, Input + 1).Error() ==
+          ErrorCode::NotFound);
+    set.Retire();
+}
+
 TEST(ShaderSet_IncompatibleLibrariesFailWithTheirProblem) {
     Registry types;
     REQUIRE(types.registered);

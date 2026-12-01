@@ -306,6 +306,12 @@ inline reflection_text::TextCodecOptions CodecOptions(EditorPackageSet& set,
 Result<void> ReadWhole(platform::FileSystem& files, StringView path, uint64 limit,
                        Array<uint8>& bytes, bool& existed, bool& tooLarge) noexcept;
 
+// 대입 경로 text에서 ParsePropertyPath로 해석되는 가장 긴 앞부분(원소·key 단계 `[` 앞, 그 안에서
+// `.`마다 한 단계씩 줄여)을 path에 둔다. 하나도 해석되지 않으면 거짓이다(override 단위 계획과
+// asset-set 편집 항목 경로 — Docs/Design/ChangeNotification.ko.md CN-D29 — 가 같이 쓴다).
+bool ParseAssignmentPrefix(const TypeLease& lease, StringView text,
+                           PropertyPathBuffer& path) noexcept;
+
 // 대입들의 경로를 override 단위로 정규화해 pending에 더한다(Docs/Design/RuntimeClassMetadata.ko.md
 // 'A5b' — asset-set·asset-new·임포트 설정 대입). 값 게시 전에 부른다(게시 뒤에는 예약한 자리로
 // 합치기만 한다). 경로는 lease 스키마로 해석한다: 첫 `[` 앞까지(원소·key는 필드 단위), 해석이

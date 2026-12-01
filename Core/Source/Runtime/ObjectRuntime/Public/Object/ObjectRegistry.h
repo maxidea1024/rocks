@@ -718,6 +718,17 @@ public:
         interactiveEdits_ = static_cast<uint32>(static_cast<int32>(interactiveEdits_) + delta);
     }
 
+    // undo·redo 적용(ApplyUndo — CN-D28) 중인지다(UE GIsTransacting 대응: Transaction은 그동안의
+    // 편집을 새 기록으로 잡지 않는다). 소유 스레드에서 읽는다.
+    bool IsApplyingUndo() const noexcept {
+        return applyingUndo_;
+    }
+
+    // 적용 중 표시를 바꾼다(ApplyUndo만 부른다 — 소유 스레드).
+    void SetApplyingUndo(bool applying) noexcept {
+        applyingUndo_ = applying;
+    }
+
     // 객체가 지금 클러스터 소속인지다(진단·시험용 — 장기 smoke가 경계 비율 안전장치의 해체를 모델에
     // 맞춘다). 클러스터를 켜지 않은 Registry는 언제나 false다. handle·접근 규칙과 오류는
     // InspectLifecycle과 같다(cutoff white는 false). 결과는 반환 후에도 바뀔 수 있다.
@@ -1516,9 +1527,11 @@ private:
     };
 
     uint32 notifyGroupDepth_ = 0;
-    // 편집 관찰자 목록과 진행 중인 Interactive 편집 수다(CN-D18·CN-D27 — 소유 스레드만).
+    // 편집 관찰자 목록, 진행 중인 Interactive 편집 수, undo 적용 중 표시다(CN-D18·CN-D27·CN-D28 —
+    // 소유 스레드만).
     EditObservers* editObservers_ = nullptr;
     uint32 interactiveEdits_ = 0;
+    bool applyingUndo_ = false;
     Array<PendingNotify> notifyPending_;
     // (슬롯 index << 32 | 통지 번호) → 모은 handle이다(중복 판정).
     HashMap<uint64, ObjectHandle> notifyPendingIndex_;

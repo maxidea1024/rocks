@@ -182,6 +182,8 @@ Result<void> DecodeImage(Allocator& allocator, Span<const uint8> file, ImageFile
     out.image.height = 0;
     out.image.numSlices = 1;
     out.image.sourceMips = 1;
+    out.image.storedMips = 1;
+    out.image.lowerMips.Clear();
     if (format == ImageFileFormat::Unknown) {
         format = DetectImageFileFormat(file, pathHint);
     }
@@ -232,6 +234,8 @@ Result<void> DecodeImage(Allocator& allocator, Span<const uint8> file, ImageFile
         out.image.height = 0;
         out.image.numSlices = 1;
         out.image.sourceMips = 1;
+        out.image.storedMips = 1;
+        out.image.lowerMips.Clear();
     }
 
     return decoded;
