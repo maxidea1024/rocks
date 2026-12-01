@@ -9,10 +9,14 @@ if (args.Length != 2 || args[0] != "--executable" || !File.Exists(args[1]))
 string executable = Path.GetFullPath(args[1]);
 string workingDirectory = Path.GetDirectoryName(executable)!;
 int failures = 0;
+// 명령은 격리한 엔진 배치에서 돈다: 저장소 Engine/Config·Engine/Shaders 사본과 빈 EngineContent.json, Content 없음(저장소
+// Engine/Content의 엔진 기본 머티리얼을 색인·쿠킹하지 않는다 — AssetSystem 10.4절 EC2 세부 5, MaterialSystem 11.3절 EC4b).
+string toolRoot = Path.Combine(Path.GetTempPath(), $"rocks-commandlet-engine-{Environment.ProcessId}");
+string toolExecutable = EngineCookLayout(executable, toolRoot);
 
 async Task Check(string label, string[] arguments, int exit, string stdout, string stderr, string? directory = null)
 {
-    ProcessResult result = await ProcessRunner.RunAsync(new(executable, arguments, directory ?? workingDirectory,
+    ProcessResult result = await ProcessRunner.RunAsync(new(toolExecutable, arguments, directory ?? workingDirectory,
         Timeout: TimeSpan.FromSeconds(15)));
     bool passed = result.ExitCode == exit && result.StdOut.Contains(stdout, StringComparison.Ordinal) &&
                   result.StdErr.Contains(stderr, StringComparison.Ordinal) &&
@@ -148,7 +152,7 @@ try
     async Task CheckView(string label, string[] filters, params string[] lines)
     {
         string[] arguments = ["log", "view", viewDirectory, .. filters];
-        ProcessResult result = await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory,
+        ProcessResult result = await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory,
             Timeout: TimeSpan.FromSeconds(15)));
         string expected = string.Concat(lines.Select(line => line + "\n"));
         bool passed = result.ExitCode == 0 && result.StdOut == expected && result.StdErr.Length == 0;
@@ -188,7 +192,7 @@ try
     File.WriteAllBytes(truncatedPack, packedBytes[..^10]);
     await Check("log view truncated frame", ["log", "view", truncatedPack, "--grep", "packed 0\n"], 0, "",
         "truncated or damaged");
-    ProcessResult truncatedView = await ProcessRunner.RunAsync(new(executable, ["log", "view", truncatedPack],
+    ProcessResult truncatedView = await ProcessRunner.RunAsync(new(toolExecutable, ["log", "view", truncatedPack],
         workingDirectory, Timeout: TimeSpan.FromSeconds(15)));
     bool keptFrames = truncatedView.StdOut.Contains("packed 0\n", StringComparison.Ordinal) &&
                       !truncatedView.StdOut.Contains("packed 399", StringComparison.Ordinal);
@@ -468,7 +472,7 @@ try
     const string missingId = "5e570000-a55e-7000-0000-000000000905";
 
     // 목록: 경로 키 순 한 줄씩(논리 경로·AssetId·대표 타입 id), 정확한 줄 수와 순서.
-    ProcessResult listed = await ProcessRunner.RunAsync(new(executable, ["asset-list", $"--project={project}"],
+    ProcessResult listed = await ProcessRunner.RunAsync(new(toolExecutable, ["asset-list", $"--project={project}"],
         workingDirectory, Timeout: TimeSpan.FromSeconds(15)));
     string[] lines = listed.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
     bool listShape = listed.ExitCode == 0 && listed.StdErr.Length == 0 && lines.Length == 2 &&
@@ -549,7 +553,7 @@ try
         $"MissingDependency: Content/Copy/Hero2.rasset: dependency {missingId} is not in the index",
         $"MissingDependency: Content/Hero.rasset: dependency {missingId} is not in the index",
     ];
-    ProcessResult verified = await ProcessRunner.RunAsync(new(executable, ["asset-index-verify", $"--project={problems}"],
+    ProcessResult verified = await ProcessRunner.RunAsync(new(toolExecutable, ["asset-index-verify", $"--project={problems}"],
         workingDirectory, Timeout: TimeSpan.FromSeconds(15)));
     string[] problemLines = verified.StdErr.Split('\n', StringSplitOptions.RemoveEmptyEntries);
     bool problemsShape = verified.ExitCode == 1 &&
@@ -588,7 +592,7 @@ try
         ];
         foreach (string arguments in invalidOutputs)
         {
-            uint code = WindowsInvalidStandardHandles.Run(executable, arguments, workingDirectory);
+            uint code = WindowsInvalidStandardHandles.Run(toolExecutable, arguments, workingDirectory);
             bool failed = code == 1;
             Console.WriteLine($"invalid output handles ({arguments.Split(' ')[0]}): {(failed ? "PASS" : "FAIL")}");
             if (!failed)
@@ -618,7 +622,7 @@ try
     string projectOption = $"--project={project}";
 
     async Task<ProcessResult> RunEdit(string directory, params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, directory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, directory, Timeout: TimeSpan.FromSeconds(30)));
 
     void Report(string label, bool passed, ProcessResult result)
     {
@@ -905,7 +909,7 @@ try
         ];
         foreach (string arguments in invalidOutputs)
         {
-            uint code = WindowsInvalidStandardHandles.Run(executable, arguments, workingDirectory);
+            uint code = WindowsInvalidStandardHandles.Run(toolExecutable, arguments, workingDirectory);
             bool failed = code == 1;
             Console.WriteLine($"invalid output handles ({arguments.Split(' ')[0]} edit): {(failed ? "PASS" : "FAIL")}");
             if (!failed)
@@ -934,7 +938,7 @@ try
     string cacheFile = Path.Combine(project, "Intermediate", "AssetIndex.cache");
 
     async Task<ProcessResult> RunCache(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportCache(string label, bool passed, ProcessResult result)
     {
@@ -1029,7 +1033,7 @@ try
             locked.Unlock(0, 1);
         }
 
-        uint code = WindowsInvalidStandardHandles.Run(executable, $"asset-index-rebuild \"--project={project}\"", workingDirectory);
+        uint code = WindowsInvalidStandardHandles.Run(toolExecutable, $"asset-index-rebuild \"--project={project}\"", workingDirectory);
         Console.WriteLine($"invalid output handles (asset-index-rebuild): {(code == 1 ? "PASS" : "FAIL")}");
         if (code != 1)
         {
@@ -1095,7 +1099,7 @@ try
     string aliasFile = Path.Combine(configDirectory, "AssetAliases.json");
 
     async Task<ProcessResult> RunAlias(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportAlias(string label, bool passed, ProcessResult result)
     {
@@ -1258,7 +1262,7 @@ try
         File.WriteAllText(Path.Combine(configDirectory, "Uses.ini"), "/Game/Al/Y\n");
         foreach (string command in new[] { "asset-alias-list", "asset-alias-prune" })
         {
-            uint code = WindowsInvalidStandardHandles.Run(executable, $"{command} \"--project={project}\"", workingDirectory);
+            uint code = WindowsInvalidStandardHandles.Run(toolExecutable, $"{command} \"--project={project}\"", workingDirectory);
             Console.WriteLine($"invalid output handles ({command}): {(code == 1 ? "PASS" : "FAIL")}");
             if (code != 1)
             {
@@ -1275,7 +1279,7 @@ try
             huge.SetLength((64L << 20) + 1);
         }
 
-        uint truncatedCode = WindowsInvalidStandardHandles.Run(executable, $"asset-alias-prune \"--project={project}\"", workingDirectory);
+        uint truncatedCode = WindowsInvalidStandardHandles.Run(toolExecutable, $"asset-alias-prune \"--project={project}\"", workingDirectory);
         Console.WriteLine($"invalid output handles (asset-alias-prune truncated): {(truncatedCode == 1 ? "PASS" : "FAIL")}");
         if (truncatedCode != 1)
         {
@@ -1350,7 +1354,7 @@ try
     string content = Path.Combine(project, "Content");
 
     async Task<ProcessResult> RunMove(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportMove(string label, bool passed, ProcessResult result)
     {
@@ -1465,7 +1469,7 @@ try
     string content = Path.Combine(project, "Content");
 
     async Task<ProcessResult> RunDelete(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportDelete(string label, bool passed, ProcessResult result)
     {
@@ -1576,7 +1580,7 @@ try
     string content = Path.Combine(project, "Content");
 
     async Task<ProcessResult> RunDuplicate(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportDuplicate(string label, bool passed, ProcessResult result)
     {
@@ -1678,7 +1682,7 @@ try
     string content = Path.Combine(project, "Content");
 
     async Task<ProcessResult> RunFix(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportFix(string label, bool passed, ProcessResult result)
     {
@@ -1788,7 +1792,7 @@ try
     File.WriteAllBytes(source, [1, 2, 3]);
 
     async Task<ProcessResult> RunImport(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportImport(string label, bool passed, ProcessResult result)
     {
@@ -2055,7 +2059,7 @@ try
     const string textureOnly = "--only=/Game/Textures/T_Rock.T_Rock";
 
     async Task<ProcessResult> RunUnreal(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportUnreal(string label, bool passed, ProcessResult result)
     {
@@ -2175,7 +2179,7 @@ try
     WriteOrphanContent(warningsOnly, "Outputs/Orphan.rasset", fixtures["CommandletOrphanPackage"]);
 
     async Task<ProcessResult> RunOrphans(params string[] arguments) =>
-        await ProcessRunner.RunAsync(new(executable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
+        await ProcessRunner.RunAsync(new(toolExecutable, arguments, workingDirectory, Timeout: TimeSpan.FromSeconds(30)));
 
     void ReportOrphans(string label, bool passed, ProcessResult result)
     {
@@ -2284,7 +2288,7 @@ finally
 if (OperatingSystem.IsWindows())
 {
     // 무효 stderr 핸들을 child의 표준 오류로 직접 설정해 출력 실패를 재현한다.
-    uint exitCode = WindowsInvalidStandardHandles.Run(executable, new string('a', 4097), workingDirectory);
+    uint exitCode = WindowsInvalidStandardHandles.Run(toolExecutable, new string('a', 4097), workingDirectory);
     bool passed = exitCode == 1;
     Console.WriteLine($"invalid stderr on invalid argument: {(passed ? "PASS" : "FAIL")}");
     if (!passed)
@@ -2332,6 +2336,14 @@ if (OperatingSystem.IsMacOS())
     }
 }
 
+try
+{
+    Directory.Delete(toolRoot, true);
+}
+catch (IOException)
+{
+}
+
 return failures == 0 ? 0 : 1;
 
 // 실행 파일을 root/bin에 복사하고, 실행 파일 위쪽의 엔진 Config(저장소 Engine/Config)를 root/Engine/Config로 복사한 뒤 Windows
@@ -2365,6 +2377,8 @@ static string ShaderlessEngineLayout(string executable, string root)
         File.Copy(file, destination, true);
     }
 
+    // 빈 엔진 필수 목록이다(저장소 목록의 엔진 기본 머티리얼은 Content 없는 배치에서 찾을 수 없다).
+    File.WriteAllText(Path.Combine(targetConfig, "EngineContent.json"), "{\"requiredAssets\": []}\n");
     string profile = Path.Combine(targetConfig, "TargetProfiles", "Windows.json");
     var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(profile))!.AsObject();
     json["graphicsBackends"] = new System.Text.Json.Nodes.JsonArray();
@@ -2453,6 +2467,8 @@ static string EngineCookLayout(string executable, string root)
         }
     }
 
+    // 빈 엔진 필수 목록이다(저장소 목록의 엔진 기본 머티리얼은 Content 없는 배치에서 찾을 수 없다).
+    File.WriteAllText(Path.Combine(root, "Engine", "Config", "EngineContent.json"), "{\"requiredAssets\": []}\n");
     string bin = Path.Combine(root, "bin");
     Directory.CreateDirectory(bin);
     string directory = Path.GetDirectoryName(Path.GetFullPath(executable))!;

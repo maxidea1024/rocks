@@ -36,13 +36,22 @@ using namespace rocks::commandlet_test;
 
 namespace {
 
+bool PrepareEngine(Allocator& allocator, CommandScene& engine) noexcept;
+
 struct Run {
-    Run(Allocator& allocator, ImporterState& state) noexcept : captured(allocator) {
+    // 기본 엔진 디렉터리는 빈 fixture다(빈 EngineContent.json — Docs/Design/AssetSystem 10.4절 EC2
+    // 세부 5: 저장소 목록의 엔진 기본 머티리얼을 쿠킹하지 않는다). 시험이 엔진 칸을 바꾸면
+    // 그것이다.
+    Run(Allocator& allocator, ImporterState& state) noexcept
+        : emptyEngine("cook-empty-engine"), captured(allocator) {
         context.allocator = &allocator;
         context.modules = &test::ProcessModules();
         context.typeModule = "AssetTestFixtures";
         context.importers.registerImporters = &RegisterTestImporters;
         context.importers.state = &state;
+        const bool prepared = emptyEngine.ready && PrepareEngine(allocator, emptyEngine);
+        CHECK(prepared);
+        context.engineDirectory = emptyEngine.root.Root();
     }
 
     int32 Cook(Span<const StringView> args) noexcept {
@@ -79,6 +88,7 @@ struct Run {
         return StringView(captured.error.View()).Contains(part);
     }
 
+    CommandScene emptyEngine;
     AssetCommandContext context;
     Captured captured;
     // 마지막 명령 함수 오류다(종료 코드를 돌려줬으면 None).
