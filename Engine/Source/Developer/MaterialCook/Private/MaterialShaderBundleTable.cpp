@@ -8,7 +8,7 @@ MaterialShaderBundleTable::MaterialShaderBundleTable(Allocator& allocator) noexc
     : allocator_(&allocator), entries_(allocator) {
 }
 
-Result<void> MaterialShaderBundleTable::Put(AssetId asset, const Sha256Digest& cookKey,
+Result<void> MaterialShaderBundleTable::Put(AssetId asset, const ContentHash& cookKey,
                                             MaterialShaderBundleRecord&& record) noexcept {
     auto made = UniquePtr<MaterialShaderBundleRecord>::TryMake(*allocator_, *allocator_);
     if (!made) {
@@ -30,7 +30,7 @@ Result<void> MaterialShaderBundleTable::Put(AssetId asset, const Sha256Digest& c
 }
 
 const MaterialShaderBundleRecord*
-MaterialShaderBundleTable::Find(AssetId asset, const Sha256Digest& cookKey) const noexcept {
+MaterialShaderBundleTable::Find(AssetId asset, const ContentHash& cookKey) const noexcept {
     for (const Entry& entry : entries_) {
         if (entry.asset == asset && entry.cookKey == cookKey) {
             return entry.record.Get();

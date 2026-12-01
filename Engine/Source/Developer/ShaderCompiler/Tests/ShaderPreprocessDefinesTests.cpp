@@ -1,6 +1,6 @@
 #include "ShaderSourceTestSupport.h"
 
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
 #include <ShaderCompiler/ShaderPreprocessDefines.h>
 #include <Base/InitializerList.h>
@@ -326,7 +326,7 @@ TEST(ShaderPreprocessDefines_PlatformHeaderExpandsFormatMacros) {
     bool listed = false;
     for (const ShaderIncludeFile& file : vulkan.shader.includes) {
         if (file.virtualPath.View() == StringView(ShaderPlatformHeaderPath)) {
-            listed = file.sha256 == Sha256::Hash(bytes.View());
+            listed = file.sha256 == ContentHasher::Hash(bytes.View());
         }
     }
 

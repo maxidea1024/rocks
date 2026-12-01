@@ -6,6 +6,7 @@
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 #include <UnrealExchange/ExchangeTextureSource.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 교환 텍스처 원본 변환 시험이다(Docs/Design/UnrealExchange 4.6절 2번, 4.2절): 형식 9종(그대로
 // 옮기기, BGRA 교환, BGRE 해제의 UE FromRGBE 식과 지수 0), 감마 이름, 다층·UDIM·위도경도 거부,
@@ -131,8 +132,8 @@ void Convert(Allocator& allocator, const SourceSpec& spec, Span<const Span<const
             }
 
             const usize last = mipPixels.Size() - 1;
-            const Sha256Digest digest = Sha256::Hash(mipPixels[mip < last ? mip : last]);
-            char hex[Sha256Digest::HexBytes + 1];
+            const ContentHash digest = ContentHasher::Hash(mipPixels[mip < last ? mip : last]);
+            char hex[ContentHash::HexBytes + 1];
             digest.ToHex(hex);
             const uint64 referenced = count * spec.components * ElementBytes(spec.layout);
             REQUIRE(text.TryAppendFormat(
@@ -142,7 +143,7 @@ void Convert(Allocator& allocator, const SourceSpec& spec, Span<const Span<const
                 REQUIRE(text.TryAppendFormat(
                     "{}{{\"blob\": \"{}\", \"bytes\": {}, \"layout\": \"{}\", \"components\": {}, "
                     "\"count\": {}}}",
-                    pixel == 0 ? "" : ", ", StringView(hex, Sha256Digest::HexBytes), referenced,
+                    pixel == 0 ? "" : ", ", StringView(hex, ContentHash::HexBytes), referenced,
                     spec.layout, spec.components, count));
             }
 
@@ -160,7 +161,7 @@ void Convert(Allocator& allocator, const SourceSpec& spec, Span<const Span<const
     Array<Span<const uint8>> blobs(allocator);
     for (const ExchangeBlobRef& blob : out.asset.blobs) {
         for (const Span<const uint8>& pixels : mipPixels) {
-            if (Sha256::Hash(pixels) == blob.digest) {
+            if (ContentHasher::Hash(pixels) == blob.digest) {
                 REQUIRE(blobs.TryPushBack(pixels));
                 break;
             }

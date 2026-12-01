@@ -3,7 +3,7 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRegistry.h>
@@ -193,10 +193,10 @@ ROCKS_ASSETCOOKER_API Result<void> ReadCookSettings(const CookConfigContext& con
 
 // 프로파일 출력 설정 SHA-256·쿠킹 규칙 SHA-256이다(WriteReflected — 칸 이름·타입·값, 칸을 더하면
 // 바뀐다). 오류: 타입 미등록 NotFound, 할당 실패.
-ROCKS_ASSETCOOKER_API Result<Sha256Digest> HashTargetProfile(const CookConfigContext& context,
-                                                             const TargetProfile& profile) noexcept;
-ROCKS_ASSETCOOKER_API Result<Sha256Digest> HashCookSettings(const CookConfigContext& context,
-                                                            const CookSettings& settings) noexcept;
+ROCKS_ASSETCOOKER_API Result<ContentHash> HashTargetProfile(const CookConfigContext& context,
+                                                            const TargetProfile& profile) noexcept;
+ROCKS_ASSETCOOKER_API Result<ContentHash> HashCookSettings(const CookConfigContext& context,
+                                                           const CookSettings& settings) noexcept;
 
 // 엔진 콘텐츠 설정을 읽는다(`<engineConfigDirectory>/EngineContent.json` — 10.4절 결정 1). 파일은
 // 필수다: 없으면 NotFound(failure: code InvalidSetting, file EngineContent, field None — 조용히 빈
@@ -217,7 +217,7 @@ ReadEngineContentSettings(const CookConfigContext& context, EngineContentSetting
 
 // 엔진 콘텐츠 설정 SHA-256이다(매니페스트 헤더 engineContentSettings·부분 쿠킹 병합 조건 —
 // HashCookSettings와 같은 규칙). 오류: 타입 미등록 NotFound, 할당 실패.
-ROCKS_ASSETCOOKER_API Result<Sha256Digest>
+ROCKS_ASSETCOOKER_API Result<ContentHash>
 HashEngineContentSettings(const CookConfigContext& context,
                           const EngineContentSettings& settings) noexcept;
 

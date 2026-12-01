@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Compression/Compression.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/SharedPtr.h>
 
 // 압축 사전이다(Docs/Design/Compression.ko.md 11절). 작은 입력(수십 byte–수십 KiB)이 많을 때 공통
@@ -70,7 +70,7 @@ public:
 
     CompressionSettings Settings() const noexcept;
     uint32 Id() const noexcept;
-    const Sha256Digest& Digest() const noexcept;
+    const ContentHash& Digest() const noexcept;
     usize Size() const noexcept;
 
     // 준비된 사전(CDict)과 상태가 차지하는 byte 수다(사전 byte 복사본 포함).
@@ -100,7 +100,7 @@ public:
 
     CompressionFormat Format() const noexcept;
     uint32 Id() const noexcept;
-    const Sha256Digest& Digest() const noexcept;
+    const ContentHash& Digest() const noexcept;
     usize Size() const noexcept;
     usize MemoryBytes() const noexcept;
 

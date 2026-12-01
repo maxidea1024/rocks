@@ -33,7 +33,7 @@ Result<void> ElementWireValue(const Element& element, FieldValue& value,
 // 크기).
 inline WireValueShape ElementArrayShape(ValueKind kind) noexcept {
     if (kind == ValueKind::Digest256) {
-        return {8 + Sha256Digest::Bytes, true};
+        return {8 + ContentHash::Bytes, true};
     }
 
     return {};
@@ -287,7 +287,7 @@ Element ParsedScalarValue(const ParsedValue& parsed) noexcept {
         return parsed.guid;
     } else if constexpr (IsSameV<Element, AssetId>) {
         return AssetId{parsed.guid};
-    } else if constexpr (IsSameV<Element, Sha256Digest>) {
+    } else if constexpr (IsSameV<Element, ContentHash>) {
         return parsed.digest;
     } else if constexpr (IsSameV<Element, Name>) {
         return parsed.name;

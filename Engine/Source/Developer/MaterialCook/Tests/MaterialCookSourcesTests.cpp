@@ -470,7 +470,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
     MaterialCookCatalog catalog(env.allocator, *source.Names());
     REQUIRE(catalog.Initialize());
     const material::MaterialTraitsDesc traits{};
-    auto keyNow = [&](Sha256Digest& out) noexcept {
+    auto keyNow = [&](ContentHash& out) noexcept {
         return asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
             MaterialCookSources current(env.allocator);
             if (!current.Gather(gather, value.graph)) {
@@ -494,9 +494,9 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
         });
     };
 
-    Sha256Digest base;
+    ContentHash base;
     REQUIRE(keyNow(base));
-    Sha256Digest again;
+    ContentHash again;
     REQUIRE(keyNow(again));
     CHECK(again == base);
 
@@ -504,7 +504,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
     REQUIRE(asset_test::WithBorrow<ColorCurveAsset>(
         source, curve,
         [&](ColorCurveAsset& value) noexcept { return value.r.TryAddKey(1.0f, 0.5f).IsOk(); }));
-    Sha256Digest curveChanged;
+    ContentHash curveChanged;
     REQUIRE(keyNow(curveChanged));
     CHECK(!(curveChanged == base));
 
@@ -513,7 +513,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
         value.addressX = TextureAddress::Mirror;
         return true;
     }));
-    Sha256Digest factsChanged;
+    ContentHash factsChanged;
     REQUIRE(keyNow(factsChanged));
     CHECK(!(factsChanged == curveChanged));
 
@@ -524,7 +524,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
             scalar.id = Guid{0x75, 1};
             return value.scalars.TryPushBack(scalar).IsOk();
         }));
-    Sha256Digest layoutChanged;
+    ContentHash layoutChanged;
     REQUIRE(keyNow(layoutChanged));
     CHECK(!(layoutChanged == factsChanged));
 
@@ -535,7 +535,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
             object.texture.assetId = asset_test::FixedId(SkyIdValue);
             return AddNode(env, value.graph, Guid{0x42, 2}, "Material.TextureObject", object);
         }));
-    Sha256Digest functionChanged;
+    ContentHash functionChanged;
     REQUIRE(keyNow(functionChanged));
     CHECK(!(functionChanged == layoutChanged));
 
@@ -548,13 +548,13 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
         return SetNode(env, value.graph, TextureParameterNodeId,
                        TextureParameter(env, BrickTwinIdValue));
     }));
-    Sha256Digest twinDefault;
+    ContentHash twinDefault;
     REQUIRE(keyNow(twinDefault));
     CHECK(twinDefault == functionChanged);
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return SetNode(env, value.graph, TextureParameterNodeId, TextureParameter(env, SkyIdValue));
     }));
-    Sha256Digest cubeDefault;
+    ContentHash cubeDefault;
     REQUIRE(keyNow(cubeDefault));
     CHECK(!(cubeDefault == twinDefault));
 
@@ -568,10 +568,10 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
         });
     };
     REQUIRE(sampleOf(BrickIdValue));
-    Sha256Digest brickSample;
+    ContentHash brickSample;
     REQUIRE(keyNow(brickSample));
     REQUIRE(sampleOf(BrickTwinIdValue));
-    Sha256Digest twinSample;
+    ContentHash twinSample;
     REQUIRE(keyNow(twinSample));
     CHECK(!(twinSample == brickSample));
 
@@ -598,17 +598,17 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
         });
     };
     REQUIRE(parameterSampleOf(BrickIdValue, ""));
-    Sha256Digest unnamedBrick;
+    ContentHash unnamedBrick;
     REQUIRE(keyNow(unnamedBrick));
     REQUIRE(parameterSampleOf(BrickTwinIdValue, ""));
-    Sha256Digest unnamedTwin;
+    ContentHash unnamedTwin;
     REQUIRE(keyNow(unnamedTwin));
     CHECK(!(unnamedTwin == unnamedBrick));
     REQUIRE(parameterSampleOf(BrickIdValue, "Albedo"));
-    Sha256Digest namedBrick;
+    ContentHash namedBrick;
     REQUIRE(keyNow(namedBrick));
     REQUIRE(parameterSampleOf(BrickTwinIdValue, "Albedo"));
-    Sha256Digest namedTwin;
+    ContentHash namedTwin;
     REQUIRE(keyNow(namedTwin));
     CHECK(namedTwin == namedBrick);
 }

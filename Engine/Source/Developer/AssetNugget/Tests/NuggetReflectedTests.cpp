@@ -26,11 +26,11 @@ namespace {
 
 // struct 값 T의 키다(Value 대상).
 template <class T>
-Result<Sha256Digest> KeyOf(AssetEnv& env, T& value, Allocator& allocator,
-                           NuggetKeyTrace* trace = nullptr) noexcept {
+Result<ContentHash> KeyOf(AssetEnv& env, T& value, Allocator& allocator,
+                          NuggetKeyTrace* trace = nullptr) noexcept {
     auto lease = env.types.AcquireValueType(GeneratedType<T>::Id(), TypeKind::Struct);
     if (!lease) {
-        return Result<Sha256Digest>::Failure(lease.Error());
+        return Result<ContentHash>::Failure(lease.Error());
     }
 
     NuggetKeyWriter writer;
@@ -39,7 +39,7 @@ Result<Sha256Digest> KeyOf(AssetEnv& env, T& value, Allocator& allocator,
                                                             lease.Value(), &value, allocator);
     if (auto written = WriteReflected(writer, target); !written) {
         CHECK(writer.Finish().Error() == written.Error());
-        return Result<Sha256Digest>::Failure(written.Error());
+        return Result<ContentHash>::Failure(written.Error());
     }
 
     return writer.Finish();
@@ -117,7 +117,7 @@ TEST(NuggetReflected_EveryFieldChangesTheKey) {
         [](AssetEnv& e, KeyedSettings& s) noexcept {
             CHECK(s.boxed.Emplace<KeyedPoint>(e.types, e.allocator));
         }};
-    Array<Sha256Digest> seen(env.allocator);
+    Array<ContentHash> seen(env.allocator);
     REQUIRE(seen.TryPushBack(baseKey.Value()));
     for (Mutation mutate : mutations) {
         KeyedSettings changed(env.allocator);
@@ -125,7 +125,7 @@ TEST(NuggetReflected_EveryFieldChangesTheKey) {
         auto key = KeyOf(env, changed, env.allocator);
         REQUIRE(key);
         // 모든 변이의 키가 서로·기준과 다르다.
-        for (const Sha256Digest& other : seen) {
+        for (const ContentHash& other : seen) {
             CHECK(!(key.Value() == other));
         }
 
@@ -153,7 +153,7 @@ TEST(NuggetReflected_CanonicalOrderAndValues) {
         auto key = KeyOf(env, settings, env.allocator);
         CHECK(key);
         settings.boxed.Reset();
-        return key ? key.Value() : Sha256Digest{};
+        return key ? key.Value() : ContentHash{};
     };
     auto scores = [&](KeyedSettings& s, StringView first, StringView second) noexcept {
         String a(env.allocator);

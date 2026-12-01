@@ -3,6 +3,7 @@
 #include <Compression/CompressedBlocks.h>
 #include <Compression/Compression.h>
 #include <Core/Text/NameComponent.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 섹션 내용 시험이다(Docs/Design/AssetSystem 5.2절 표, 5.3절 타입·커스텀 버전 축, 5.7절
 // 구현에서 정한 점): Summary Record의 모든 필드, Exports·ObjectImports·Dependencies·BulkIndex 고정
@@ -717,11 +718,11 @@ TEST(AssetPackage_BulkIndexFields) {
         rows[0].storedBytes = 5;
         rows[0].rawBytes = 5;
         rows[0].crc32 = Crc32(Span<const uint8>(five, 5));
-        rows[0].sha256 = Sha256::Hash(Span<const uint8>(five, 5));
+        rows[0].sha256 = ContentHasher::Hash(Span<const uint8>(five, 5));
         rows[1].bulkId = 2;
         rows[1].offset = AlignUp(5, PackageEditorBulkAlignment);
         rows[1].crc32 = Crc32(Span<const uint8>());
-        rows[1].sha256 = Sha256::Hash(Span<const uint8>());
+        rows[1].sha256 = ContentHasher::Hash(Span<const uint8>());
         Array<uint8> index = BulkIndexBytes(allocator, rows, 2);
         EditablePackage edit(allocator);
         REQUIRE(edit.Parse(base.editor.View()));

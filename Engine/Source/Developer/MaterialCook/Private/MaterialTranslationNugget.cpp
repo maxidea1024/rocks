@@ -5,6 +5,7 @@
 #include <MaterialCompiler/MaterialConstants.h>
 #include <MaterialCompiler/MaterialIrOp.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 번역 너겟 값의 부호화다(Docs/Design/MaterialSystem 12.8절 MS3c "값").
 namespace rocks {
@@ -204,7 +205,7 @@ Result<void> WriteParts(const MaterialTranslationValue& value, uint32 index,
         writer.WriteLittleEndian<uint32>(value.irValues);
         break;
     case 9:
-        writer.WriteBytes(Span<const uint8>(value.irHash.bytes, Sha256Digest::Bytes));
+        writer.WriteBytes(Span<const uint8>(value.irHash.bytes, ContentHash::Bytes));
         break;
     case 10:
         for (const MaterialTranslationDiagnostic& diagnostic : value.diagnostics) {
@@ -456,7 +457,7 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
         out.irValues = reader.ReadLittleEndian<uint32>();
         break;
     case 9:
-        if (!reader.ReadInto(Span<uint8>(out.irHash.bytes, Sha256Digest::Bytes))) {
+        if (!reader.ReadInto(Span<uint8>(out.irHash.bytes, ContentHash::Bytes))) {
             return false;
         }
 
@@ -915,17 +916,17 @@ Result<void> ReadMaterialTranslationNugget(Span<const NuggetValue> parts,
                            : Result<void>::Failure(ErrorCode::CorruptData);
 }
 
-Result<Sha256Digest> MaterialLayoutSignature(const MaterialTranslationValue& value) noexcept {
+Result<ContentHash> MaterialLayoutSignature(const MaterialTranslationValue& value) noexcept {
     Array<uint8> layout(value.members.GetAllocator());
     if (auto written = WriteLayoutSignature(value, layout); !written) {
-        return Result<Sha256Digest>::Failure(written.Error());
+        return Result<ContentHash>::Failure(written.Error());
     }
 
-    return Result<Sha256Digest>::Success(Sha256::Hash(layout.View()));
+    return Result<ContentHash>::Success(ContentHasher::Hash(layout.View()));
 }
 
-Sha256Digest MaterialShaderSetIdOf(StringView source, const Sha256Digest& layoutSignature,
-                                   Span<const uint8> traits) noexcept {
+ContentHash MaterialShaderSetIdOf(StringView source, const ContentHash& layoutSignature,
+                                  Span<const uint8> traits) noexcept {
     // 형식 버전과 생성 원문 길이(앞붙임 — 경계를 모호하지 않게)다(little-endian 고정 폭).
     uint8 head[sizeof(uint32) + sizeof(uint64)] = {};
     for (usize at = 0; at < sizeof(uint32); ++at) {
@@ -937,16 +938,16 @@ Sha256Digest MaterialShaderSetIdOf(StringView source, const Sha256Digest& layout
         head[sizeof(uint32) + at] = static_cast<uint8>(length >> (at * 8));
     }
 
-    Sha256 hasher;
+    ContentHasher hasher;
     hasher.Update(Span<const uint8>(head, sizeof(head)));
     hasher.Update(
         Span<const uint8>(reinterpret_cast<const uint8*>(source.Data()), source.ByteCount()));
-    hasher.Update(Span<const uint8>(layoutSignature.bytes, Sha256Digest::Bytes));
+    hasher.Update(Span<const uint8>(layoutSignature.bytes, ContentHash::Bytes));
     hasher.Update(traits);
     return hasher.Finish();
 }
 
-Result<Sha256Digest> MaterialShaderSetId(const MaterialTranslationValue& value) noexcept {
+Result<ContentHash> MaterialShaderSetId(const MaterialTranslationValue& value) noexcept {
     auto signature = MaterialLayoutSignature(value);
     if (!signature) {
         return signature;
@@ -954,10 +955,10 @@ Result<Sha256Digest> MaterialShaderSetId(const MaterialTranslationValue& value) 
 
     Array<uint8> traits(value.members.GetAllocator());
     if (auto written = material::WriteMaterialShaderTraits(value.traits, traits); !written) {
-        return Result<Sha256Digest>::Failure(written.Error());
+        return Result<ContentHash>::Failure(written.Error());
     }
 
-    return Result<Sha256Digest>::Success(
+    return Result<ContentHash>::Success(
         MaterialShaderSetIdOf(value.source.View(), signature.Value(), traits.View()));
 }
 

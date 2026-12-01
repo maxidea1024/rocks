@@ -112,7 +112,7 @@ public abstract class TestsModule : ModuleRules
     // public areas of their public environment). Keep each list to what the tests include.
     private static readonly Dictionary<string, string[]> TestGroupModules = new(StringComparer.Ordinal)
     {
-        ["Animation"] = ["AssetTestFixtures"],
+        ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         ["AssetCommandlets"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         ["AssetCooker"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
@@ -142,20 +142,20 @@ public abstract class TestsModule : ModuleRules
         ["Renderer"] = ["ConfigTestFixtures"],
         // Gameplay diagnostics tests drive the console commands through the Config test fixture context; the input asset tests
         // (InputActions IA6b) cook input context packages with the asset test scene support.
-        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures"],
-        ["EngineAssets"] = ["AssetTestFixtures", "ConfigTestFixtures", "Curves"],
+        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        ["EngineAssets"] = ["AssetTestFixtures", "ConfigTestFixtures", "Curves", "ContentHashing"],
         // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars); the sidecar tests (AudioSystem 3.46 AU6b)
         // open a streamed bulk of an AssetManager test scene (AssetRuntime ManagerTestSupport.h uses the asset fixture types).
         ["EngineAudio"] = ["ConfigTestFixtures", "AudioTools", "AudioOpus", "AssetTestFixtures"],
-        ["ImageCodec"] = ["Compression"],
+        ["ImageCodec"] = ["Compression", "ContentHashing"],
         // Input asset tests (InputActions IA6a) cook input asset packages with the asset test scene support; the function binding tests
         // (IA7) bind to the reflected handlers of InputActionsTestFixtures.
-        ["InputActions"] = ["AssetTestFixtures", "InputActionsTestFixtures"],
+        ["InputActions"] = ["AssetTestFixtures", "InputActionsTestFixtures", "ContentHashing"],
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.
         ["TargetProfiles"] = ["AssetDatabase"],
         ["Texture"] = ["ObjectSerialization"],
         ["TextureTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves"],
-        ["Material"] = ["AssetTestFixtures"],
+        ["Material"] = ["AssetTestFixtures", "ContentHashing"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
         ["MaterialSchema"] = ["ObjectSerialization"],
         // The translator tests build material graphs whose node properties and pin values are written with the reflection codec; the MS2 completion
@@ -164,7 +164,7 @@ public abstract class TestsModule : ModuleRules
         // The material cook tests build editor packages with the asset test support and write node properties with the reflection codec
         // (Docs/Design/MaterialSystem section 12.8 MS3c).
         ["MaterialCook"] = ["AssetTestFixtures", "MaterialCompiler", "ShaderCompiler", "RendererShaders", "ShaderCompilerCommon", "ObjectSerialization", "CurveAssets", "CurveAtlas", "Curves", "Texture", "NodeGraph"],
-        ["Mesh"] = ["AssetTestFixtures", "MeshSource"],
+        ["Mesh"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         ["MeshSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Mesh"],
         ["MeshTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves"],
         // The lane transfer tests check the reflected fixture structs (Object references, weak references) against the schema rule.

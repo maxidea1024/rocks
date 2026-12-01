@@ -986,7 +986,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
     }
 
     // 서로 다른 쿠킹이 같은 셰이더 묶음 Record 키를 쓰지 않게 cookKey가 있어야 한다.
-    if (context.cookKey == Sha256Digest{}) {
+    if (context.cookKey == ContentHash{}) {
         Log::Error(LogMaterialCook, "Material cook was called without a package cook key");
         return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }

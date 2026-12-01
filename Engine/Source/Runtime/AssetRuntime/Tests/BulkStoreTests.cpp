@@ -3,6 +3,7 @@
 #include <AssetRuntime/PackageLoad.h>
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 파일 bulk 저장소·핸들 캐시 시험이다(Docs/Design/AssetSystem 6.1절, 7.1절 15 — A2c1): 지연
 // 읽기(처음 읽을 때만 열기·같은 span), ref 판정, 지연 읽기의 손상·외부 변경·IO·할당 실패, 캐시
@@ -365,7 +366,7 @@ TEST(FilePackageBulkStore_UnsavedAndCopy) {
     REQUIRE(first && second);
     CHECK(first.Value().bulkId == (UnsavedBulkIdBit | 1u));
     CHECK(second.Value().bulkId == (UnsavedBulkIdBit | 2u));
-    CHECK(first.Value().sha256 == Sha256::Hash(scene.data.View()));
+    CHECK(first.Value().sha256 == ContentHasher::Hash(scene.data.View()));
     CHECK(first.Value().rawBytes == scene.data.Size());
     auto bytes = fresh.Read(second.Value());
     CHECK(bytes && bytes.Value().Size() == scene.pixels.Size());

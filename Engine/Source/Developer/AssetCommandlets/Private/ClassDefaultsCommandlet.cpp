@@ -32,7 +32,7 @@ Result<void> AppendDumpLine(void* user, TypeId type, const ClassDefaults* defaul
                             const ClassDefaultsDiagnostic& diagnostic) noexcept {
     auto& state = *static_cast<DumpState*>(user);
     if (defaults != nullptr) {
-        char hex[Sha256Digest::HexBytes + 1];
+        char hex[ContentHash::HexBytes + 1];
         defaults->Fingerprint(ClassDefaultsConfiguration::Cooked).ToHex(hex);
         return state.text.TryAppendFormat("{} present {}\n", type, StringView(hex));
     }

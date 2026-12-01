@@ -4,6 +4,7 @@
 #include <MeshSource/MeshSourceTypes.h>
 #include <Object/NameField.h>
 #include <Platform/Memory.h>
+#include <ContentHashing/ContentHasher.h>
 
 // blob 파일 검사와 읽기다(Docs/Design/UnrealExchange 3.3절, 10.4절 12번). 크기를 먼저 보고,
 // 읽는 모든 byte를 SHA-256에 넣으면서 가변 배치(MeshAnimationAssets 3.4.1절)를 함께 파싱한다.
@@ -22,7 +23,7 @@ constexpr StringView BlobDirectoryPrefix = "blobs/";
 constexpr StringView BlobFileSuffix = ".bin";
 // `blobs/<앞 2자>/<64자>.bin`의 byte 수다.
 constexpr usize BlobRelativePathBytes = BlobDirectoryPrefix.ByteCount() + BlobHexPrefixChars + 1 +
-                                        Sha256Digest::HexBytes + BlobFileSuffix.ByteCount();
+                                        ContentHash::HexBytes + BlobFileSuffix.ByteCount();
 
 // 검사할 byte를 차례로 내주는 원천이다. 내준 모든 byte는 SHA-256에 들어간다. 할당하지 않으므로
 // 실패는 "끝·읽기 실패"(false) 하나다.
@@ -38,7 +39,7 @@ public:
     virtual uint64 Remaining() const noexcept = 0;
 
     // 남은 byte를 모두 해시에 넣고 digest를 쓴다. 읽지 못하면 false이고 error에 파일 오류를 쓴다.
-    virtual bool Finish(Sha256Digest& digest, ErrorCode& error) noexcept = 0;
+    virtual bool Finish(ContentHash& digest, ErrorCode& error) noexcept = 0;
 
 protected:
     ~BlobSource() = default;
@@ -78,9 +79,9 @@ public:
         return bytes_.Size() - at_;
     }
 
-    bool Finish(Sha256Digest& digest, ErrorCode&) noexcept override {
+    bool Finish(ContentHash& digest, ErrorCode&) noexcept override {
         at_ = bytes_.Size();
-        digest = Sha256::Hash(bytes_);
+        digest = ContentHasher::Hash(bytes_);
         return true;
     }
 
@@ -135,7 +136,7 @@ public:
         return remaining_;
     }
 
-    bool Finish(Sha256Digest& digest, ErrorCode& error) noexcept override {
+    bool Finish(ContentHash& digest, ErrorCode& error) noexcept override {
         if (!Skip(remaining_)) {
             error = FileErrorCode(status_);
             return false;
@@ -172,7 +173,7 @@ private:
 
     platform::File& file_;
     Array<uint8>& chunk_;
-    Sha256 hasher_;
+    ContentHasher hasher_;
     uint64 remaining_;
     usize at_ = 0;
     usize filled_ = 0;
@@ -265,7 +266,7 @@ bool FailBlobFile(exchange_detail::BlobCheckFailure& failure, ExchangeIssue issu
 bool FinishBlobCheck(BlobSource& source, const ExchangeBlobRef& blob,
                      exchange_detail::BlobCheckFailure& failure) noexcept {
     const bool parsed = ParseBlobLayout(source, blob);
-    Sha256Digest digest;
+    ContentHash digest;
     ErrorCode error = ErrorCode::None;
     if (!source.Finish(digest, error)) {
         return FailBlobFile(failure, ExchangeIssue::ReadFailed, error);
@@ -442,10 +443,10 @@ Result<void> VerifyExchangeBlob(const ExchangeBlobRef& blob, Span<const uint8> b
     return Result<void>::Failure(failure.error);
 }
 
-Result<void> AppendExchangeBlobPath(StringView directory, const Sha256Digest& digest,
+Result<void> AppendExchangeBlobPath(StringView directory, const ContentHash& digest,
                                     StringBuilderBase& out) noexcept {
     // 묶음 안 상대 경로 `blobs/<앞 2자>/<64자>.bin`이다.
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
     char relative[BlobRelativePathBytes];
     platform::MemoryCopy(relative, BlobDirectoryPrefix.Data(), BlobDirectoryPrefix.ByteCount());
@@ -453,8 +454,8 @@ Result<void> AppendExchangeBlobPath(StringView directory, const Sha256Digest& di
     platform::MemoryCopy(relative + at, hex, BlobHexPrefixChars);
     at += BlobHexPrefixChars;
     relative[at++] = '/';
-    platform::MemoryCopy(relative + at, hex, Sha256Digest::HexBytes);
-    at += Sha256Digest::HexBytes;
+    platform::MemoryCopy(relative + at, hex, ContentHash::HexBytes);
+    at += ContentHash::HexBytes;
     platform::MemoryCopy(relative + at, BlobFileSuffix.Data(), BlobFileSuffix.ByteCount());
     return exchange_detail::AppendBundlePath(directory, StringView(relative, BlobRelativePathBytes),
                                              out);
@@ -482,7 +483,7 @@ Result<void> LoadExchangeBlob(const ExchangeBundle& bundle, uint32 asset,
         return Result<void>::Success();
     }
 
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     blob.digest.ToHex(hex);
     ExchangeDiagnosticInput input;
     input.code = AssetDiagnosticCode::CorruptBundle;
@@ -490,7 +491,7 @@ Result<void> LoadExchangeBlob(const ExchangeBundle& bundle, uint32 asset,
     input.issue = failure.issue;
     input.file = ExchangeFile::Blob;
     input.asset = asset;
-    input.text = StringView(hex, Sha256Digest::HexBytes);
+    input.text = StringView(hex, ContentHash::HexBytes);
     if (auto added = diagnostics.TryAdd(input); !added) {
         return added;
     }

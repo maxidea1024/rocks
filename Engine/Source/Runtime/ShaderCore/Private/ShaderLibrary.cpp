@@ -7,6 +7,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 셰이더 라이브러리 v2(Docs/Design/ShaderSystem 12.2.1절 SSD7·SSD8, 16.5절 SSD90)다. byte 형식과
 // 규칙은 공개 헤더 주석을 따른다.
@@ -42,7 +43,7 @@ constexpr usize BlobBytesAt = 224;
 constexpr usize FileShaAt = 232;
 
 static_assert(LimitsAt + LimitCount * sizeof(uint32) == EntryCountAt);
-static_assert(FileShaAt + Sha256Digest::Bytes == ShaderLibraryHeaderBytes);
+static_assert(FileShaAt + ContentHash::Bytes == ShaderLibraryHeaderBytes);
 
 // 항목 칸 오프셋이다.
 constexpr usize EntryBundleAt = 0;
@@ -56,7 +57,7 @@ constexpr usize EntryFeaturesAt = 32;
 constexpr usize EntryCodeAt = 36;
 constexpr usize EntrySignatureAt = 40;
 
-static_assert(EntrySignatureAt + Sha256Digest::Bytes == ShaderLibraryEntryStride);
+static_assert(EntrySignatureAt + ContentHash::Bytes == ShaderLibraryEntryStride);
 
 // 코드 칸 오프셋이다.
 constexpr usize CodeShaAt = 0;
@@ -84,13 +85,13 @@ constexpr uint64 AlignUp(uint64 value) noexcept {
     return (value + ShaderLibraryAlignment - 1) & ~static_cast<uint64>(ShaderLibraryAlignment - 1);
 }
 
-bool DigestLess(const Sha256Digest& a, const Sha256Digest& b) noexcept {
-    return memcmp(a.bytes, b.bytes, Sha256Digest::Bytes) < 0;
+bool DigestLess(const ContentHash& a, const ContentHash& b) noexcept {
+    return memcmp(a.bytes, b.bytes, ContentHash::Bytes) < 0;
 }
 
-Sha256Digest LoadDigest(const uint8* at) noexcept {
-    Sha256Digest digest;
-    memcpy(digest.bytes, at, Sha256Digest::Bytes);
+ContentHash LoadDigest(const uint8* at) noexcept {
+    ContentHash digest;
+    memcpy(digest.bytes, at, ContentHash::Bytes);
     return digest;
 }
 
@@ -132,15 +133,15 @@ uint64 FramedBytes(const ShaderLibraryBuildEntry& entry) noexcept {
     return bytes;
 }
 
-void HashU32(Sha256& hasher, uint32 value) noexcept {
+void HashU32(ContentHasher& hasher, uint32 value) noexcept {
     uint8 bytes[sizeof(uint32)];
     StoreLittleEndian<uint32>(bytes, value);
     hasher.Update(Span<const uint8>(bytes, sizeof(bytes)));
 }
 
 // 코드 틀 byte의 SHA-256이다(틀을 만들지 않고 계산한다).
-Sha256Digest FramedSha(const ShaderLibraryBuildEntry& entry) noexcept {
-    Sha256 hasher;
+ContentHash FramedSha(const ShaderLibraryBuildEntry& entry) noexcept {
+    ContentHasher hasher;
     HashU32(hasher, static_cast<uint32>(entry.values.Size()));
     for (const ShaderLibraryValue& value : entry.values) {
         HashU32(hasher, value.id);
@@ -187,7 +188,7 @@ const char* CheckBuildEntry(const ShaderLibraryBuildEntry& entry) noexcept {
 }
 
 struct CodeRef {
-    Sha256Digest sha;
+    ContentHash sha;
     // 이 코드를 담은 첫 입력 항목이다.
     uint32 entry = 0;
     uint64 bytes = 0;
@@ -286,7 +287,7 @@ Result<void> BuildShaderLibrary(const ShaderLibraryBuildDesc& desc, Allocator& a
 
     const uint32 entryCount = static_cast<uint32>(entries.Size());
     Array<uint32> order(allocator);
-    Array<Sha256Digest> entryShas(allocator);
+    Array<ContentHash> entryShas(allocator);
     Array<CodeRef> codes(allocator);
     Array<NameRef> names(allocator);
     if (!order.TryReserve(entryCount) || !entryShas.TryReserve(entryCount) ||
@@ -305,7 +306,7 @@ Result<void> BuildShaderLibrary(const ShaderLibraryBuildDesc& desc, Allocator& a
             return Reject(reason, "an engine shader library entry has a material bundle id");
         }
 
-        const Sha256Digest sha = FramedSha(entry);
+        const ContentHash sha = FramedSha(entry);
         (void)order.TryPushBack(index);
         (void)entryShas.TryPushBack(sha);
         (void)codes.TryPushBack(CodeRef{sha, index, FramedBytes(entry), 0});
@@ -411,14 +412,14 @@ Result<void> BuildShaderLibrary(const ShaderLibraryBuildDesc& desc, Allocator& a
     writer.WriteU64LE(blobOffset);
     writer.WriteU64LE(blobBytes);
     // 파일 SHA-256 자리(0으로 두고 마지막에 채운다)다.
-    writer.WriteZeros(Sha256Digest::Bytes);
+    writer.WriteZeros(ContentHash::Bytes);
 
     const Span<const CodeRef> codeView = codes.View();
     for (const uint32 index : order) {
         const ShaderLibraryBuildEntry& entry = entries[index];
         const usize code = algo::LowerBound(
             codeView, entryShas[index],
-            [](const CodeRef& a, const Sha256Digest& b) noexcept { return DigestLess(a.sha, b); });
+            [](const CodeRef& a, const ContentHash& b) noexcept { return DigestLess(a.sha, b); });
         writer.WriteU64LE(entry.key.bundleId);
         writer.WriteU64LE(entry.key.nameHash);
         writer.WriteU64LE(entry.key.vertexInputType);
@@ -463,8 +464,8 @@ Result<void> BuildShaderLibrary(const ShaderLibraryBuildDesc& desc, Allocator& a
         return Reject(reason, "out of memory", written.Error());
     }
 
-    const Sha256Digest fileSha = Sha256::Hash(out.View());
-    memcpy(out.Data() + FileShaAt, fileSha.bytes, Sha256Digest::Bytes);
+    const ContentHash fileSha = ContentHasher::Hash(out.View());
+    memcpy(out.Data() + FileShaAt, fileSha.bytes, ContentHash::Bytes);
     return Result<void>::Success();
 }
 
@@ -490,8 +491,8 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
 
     // 파일 SHA-256(자기 칸은 0으로 본다)이다.
     {
-        const uint8 zeros[Sha256Digest::Bytes] = {};
-        Sha256 hasher;
+        const uint8 zeros[ContentHash::Bytes] = {};
+        ContentHasher hasher;
         hasher.Update(bytes.Left(FileShaAt));
         hasher.Update(Span<const uint8>(zeros));
         hasher.Update(bytes.RightChop(ShaderLibraryHeaderBytes));
@@ -563,7 +564,7 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
         }
 
         const Span<const uint8> code(blob + offset, static_cast<usize>(size));
-        if (!(Sha256::Hash(code) == LoadDigest(row + CodeShaAt)) || !IsValidFrame(code) ||
+        if (!(ContentHasher::Hash(code) == LoadDigest(row + CodeShaAt)) || !IsValidFrame(code) ||
             !IsZero(blob + offset + size, static_cast<usize>(AlignUp(size) - size))) {
             return ShaderReadStatus::Corrupt("shader library code bytes do not match their SHA-256 "
                                              "or value framing");
@@ -752,7 +753,7 @@ Span<const uint8> ShaderLibraryView::Value(const ShaderLibraryEntry& entry,
     return {};
 }
 
-Sha256Digest ShaderLibraryView::CodeSha256(uint32 codeIndex) const noexcept {
+ContentHash ShaderLibraryView::CodeSha256(uint32 codeIndex) const noexcept {
     using namespace library_detail;
     return LoadDigest(bytes_.Data() + codeOffset_ +
                       static_cast<usize>(codeIndex) * ShaderLibraryCodeStride + CodeShaAt);

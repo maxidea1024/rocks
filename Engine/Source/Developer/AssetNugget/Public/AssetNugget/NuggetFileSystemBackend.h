@@ -64,7 +64,7 @@ struct NuggetValue {
 // 갱신한다.
 struct NuggetBackendGet {
     StringView bucket{};
-    Sha256Digest key{};
+    ContentHash key{};
     Span<const uint32> values{};
     bool partial = false;
     bool skipData = false;
@@ -80,7 +80,7 @@ struct NuggetGetResult {
     // 원인 오류다(Miss의 IO 오류·다른 버전 Unsupported·bucket 불일치 CorruptData, Corrupt의
     // 손상 종류, 할당 실패 OutOfMemory). 정상 미적중·적중은 None이다.
     ErrorCode error = ErrorCode::None;
-    Sha256Digest digest{};
+    ContentHash digest{};
     NuggetRecord record;
     Array<NuggetValue> values;
 };
@@ -94,7 +94,7 @@ struct NuggetPutValue {
 // Put 요청이다(values는 ValueId 오름차순, inputs는 정규 순서 — 정규 형식 위반은 Dropped).
 struct NuggetBackendPut {
     StringView bucket{};
-    Sha256Digest key{};
+    ContentHash key{};
     Span<const NuggetPutValue> values{};
     Span<const NuggetInput> inputs{};
     Span<const uint8> meta{};
@@ -107,8 +107,8 @@ struct NuggetPutResult {
     NuggetStatus status = NuggetStatus::Dropped;
     ErrorCode error = ErrorCode::None;
     // 이 Put의 Record digest와 기존 항목의 digest(Exists·Conflict)다.
-    Sha256Digest digest{};
-    Sha256Digest existing{};
+    ContentHash digest{};
+    ContentHash existing{};
     // 계획한 Record다(저장 표현 포함 — 계획이 성공했을 때만, 아니면 빈 Record). NuggetCache가
     // Memory 계층 항목으로 쓴다.
     NuggetRecord record;
@@ -145,7 +145,7 @@ enum class NuggetBackendStep : uint8 {
 // 시험 hook이다: 경합 순서(다른 쓰기·지우기가 끼어드는 자리)를 결정적으로 만든다.
 struct NuggetBackendHooks {
     void (*callback)(void* context, NuggetBackendStep step,
-                     const Sha256Digest& key) noexcept = nullptr;
+                     const ContentHash& key) noexcept = nullptr;
     void* context = nullptr;
 };
 
@@ -178,9 +178,9 @@ public:
     NuggetPutResult Put(const NuggetBackendPut& request) noexcept;
 
     // 사용 시각을 지금으로 갱신한다. 오류: 없음 NotFound, 그 밖 IO 오류.
-    Result<void> Touch(const Sha256Digest& key) noexcept;
+    Result<void> Touch(const ContentHash& key) noexcept;
     // 항목을 지운다(관리·ReportCorrupt). 없었으면 false다. 오류: IO 오류.
-    Result<bool> Remove(const Sha256Digest& key) noexcept;
+    Result<bool> Remove(const ContentHash& key) noexcept;
 
     // GC다(지난 임시 파일 정리 포함). unusedDays가 tick으로 넘치는 값(약 1천만 일 초과)이면 나이
     // 제한 없음이다. 오류: Open 전 InvalidArgument, 읽기 전용 Unsupported(Put과 대칭), 루트 열거
@@ -198,15 +198,15 @@ public:
     }
 
 private:
-    void Notify(NuggetBackendStep step, const Sha256Digest& key) noexcept {
+    void Notify(NuggetBackendStep step, const ContentHash& key) noexcept {
         if (hooks_.callback != nullptr) {
             hooks_.callback(hooks_.context, step, key);
         }
     }
 
-    Result<void> EntryPath(const Sha256Digest& key, String& out) const noexcept;
+    Result<void> EntryPath(const ContentHash& key, String& out) const noexcept;
     Result<void> CleanTemporaries(usize& removed) noexcept;
-    NuggetPutResult Settle(const Sha256Digest& key, StringView temporary, StringView entry,
+    NuggetPutResult Settle(const ContentHash& key, StringView temporary, StringView entry,
                            NuggetPutResult result) noexcept;
 
     Allocator* allocator_;

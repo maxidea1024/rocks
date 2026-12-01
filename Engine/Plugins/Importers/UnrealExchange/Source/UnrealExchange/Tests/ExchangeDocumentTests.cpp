@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 에셋 JSON byte 읽기·blob byte 검사·blob 경로 시험이다(Docs/Design/UnrealExchange 10.6절 5번 —
 // A2f 임포터가 원본을 다시 볼 때). 묶음 리더와 같은 검사는 기존 묶음 시험이 그대로 통과하는 것으로
@@ -183,7 +184,7 @@ TEST(UnrealExchange_DocumentFromBytesAllocationFailure) {
 TEST(UnrealExchange_VerifyBlob) {
     const uint8 raw[] = {1, 2, 3, 4};
     ExchangeBlobRef blob;
-    blob.digest = Sha256::Hash(Span<const uint8>(raw));
+    blob.digest = ContentHasher::Hash(Span<const uint8>(raw));
     blob.bytes = sizeof(raw);
     blob.count = sizeof(raw);
     blob.components = 1;
@@ -203,7 +204,7 @@ TEST(UnrealExchange_VerifyBlob) {
     // names 배치: 길이 word(4) 하나가 남은 byte보다 길다.
     const uint8 names[] = {9, 0, 0, 0};
     ExchangeBlobRef nameBlob = blob;
-    nameBlob.digest = Sha256::Hash(Span<const uint8>(names));
+    nameBlob.digest = ContentHasher::Hash(Span<const uint8>(names));
     nameBlob.layout = ExchangeBlobLayout::Names;
     nameBlob.count = 1;
     CHECK(!VerifyExchangeBlob(nameBlob, Span<const uint8>(names), &issue) &&
@@ -215,13 +216,13 @@ TEST(UnrealExchange_BlobPath) {
     SystemAllocator allocator;
     {
         const uint8 raw[] = {7};
-        const Sha256Digest digest = Sha256::Hash(Span<const uint8>(raw));
-        char hex[Sha256Digest::HexBytes + 1];
+        const ContentHash digest = ContentHasher::Hash(Span<const uint8>(raw));
+        char hex[ContentHash::HexBytes + 1];
         digest.ToHex(hex);
         StringBuilder<256> expected(allocator);
         REQUIRE(expected.TryAppend("D:/Out/A.rxbundle/blobs/") &&
                 expected.TryAppend(StringView(hex, 2)) && expected.TryAppendAscii('/') &&
-                expected.TryAppend(StringView(hex, Sha256Digest::HexBytes)) &&
+                expected.TryAppend(StringView(hex, ContentHash::HexBytes)) &&
                 expected.TryAppend(".bin"));
         StringBuilder<256> path(allocator);
         REQUIRE(AppendExchangeBlobPath("D:/Out/A.rxbundle", digest, path));

@@ -3,7 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Module/HostServiceKey.h>
@@ -101,7 +101,7 @@ public:
     // 등록된 타입 해시 목록(정렬)의 SHA-256이다(SSD3 — 쿠킹한 모듈 집합과 런타임 모듈 집합의 대조).
     // Freeze 뒤에만 의미가 있다. 정점 입력 타입은 넣지 않는다(완결성 검사가 잡는다 — RenderBase
     // 10.6절 1항).
-    Sha256Digest TypeSetDigest() const noexcept;
+    ContentHash TypeSetDigest() const noexcept;
 
     // 정점 입력 타입을 등록한다(위 검사). 문자열은 등록한 동안 살아 있어야 한다(보통 정적 수명).
     // 오류: 검사 위반 InvalidArgument, Freeze 뒤 ScopeClosed, 표 할당 실패.

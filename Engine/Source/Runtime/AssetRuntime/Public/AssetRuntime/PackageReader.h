@@ -48,7 +48,7 @@ struct PackageBulkEntry {
     uint64 rawBytes = 0;
     BulkCodec codec = BulkCodec::None;
     uint32 crc32 = 0;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
 };
 
 // Summary 타입 스키마 버전 표 항목이다(TypeId 오름차순 — Guid (high, low) 부호 없는 수치 순).
@@ -67,7 +67,7 @@ struct PackageCustomVersion {
 // 오름차순). 지문 구성은 패키지 종류를 따른다(에디터 Editor, 쿠킹 Cooked).
 struct PackageClassDefaults {
     TypeId type{};
-    Sha256Digest fingerprint{};
+    ContentHash fingerprint{};
 };
 
 // 에디터 로드에서 지금 레코드를 만들 수 없는 export 클래스다(A5c — 레코드 실패, 이 패키지는 그
@@ -92,7 +92,7 @@ struct PackageSummary {
     EngineVersion savedBy{};
     EngineVersion compatibleWith{};
     String profileId;
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     uint32 cookerVersion = 0;
 };
 
@@ -149,11 +149,11 @@ struct PackageContents {
     bool sidecarPresent = false;
     // Sidecar 섹션 값이다(sidecarPresent일 때 — blockHashes는 sidecarBlocks를 가리킨다).
     PackageSidecarInfo sidecar{};
-    Array<Sha256Digest> sidecarBlocks;
+    Array<ContentHash> sidecarBlocks;
     // OptionalSidecar 섹션이 있는지와 그 값이다(AS 21.1 3 — 선택 sidecar).
     bool optionalSidecarPresent = false;
     PackageSidecarInfo optionalSidecar{};
-    Array<Sha256Digest> optionalSidecarBlocks;
+    Array<ContentHash> optionalSidecarBlocks;
     // 에디터 패키지를 읽기 전용으로 열어야 하는지다(더 새 타입·커스텀 버전, 건너뛴 Required가 아닌
     // 모르는 섹션·더 새 섹션 — AS 5.3절). 쿠킹 패키지는 언제나 거짓이다.
     bool readOnly = false;

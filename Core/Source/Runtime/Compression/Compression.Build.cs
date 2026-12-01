@@ -18,5 +18,5 @@ public sealed class CompressionModule : CoreModuleRules
     protected override string[] PublicDependencies => ["Core"];
 
     // The codec libraries are visible only to this module's sources (Docs/Design/BuildTargets section 3.5 BS3a).
-    protected override string[] PrivateDependencies => Codecs;
+    protected override string[] PrivateDependencies => [.. Codecs, "ContentHashing"];
 }

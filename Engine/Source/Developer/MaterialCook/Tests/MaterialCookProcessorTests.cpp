@@ -73,6 +73,7 @@
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <ContentHashing/ContentHasher.h>
 
 // Material 쿠킹 처리기 시험이다(Docs/Design/MaterialSystem 12.8절 MS3d3): 파라미터 하나·텍스처
 // 샘플 하나인 머티리얼을 사실이 같은 형식 둘로 쿠킹해 쿠킹 로드로 파라미터 표·artifact(두 형식이 한
@@ -413,7 +414,7 @@ struct ProcessorScene {
         context.access = env.source->OwnerAccess();
         context.package = package;
         context.entry = &entry;
-        context.cookKey = Sha256::Hash(Span<const uint8>());
+        context.cookKey = ContentHasher::Hash(Span<const uint8>());
         context.profile = &profile;
         context.cookerVersion = 1;
         context.bulkSource = &bulk;
@@ -524,7 +525,7 @@ public:
     }
 
     Array<String> formats;
-    Array<Sha256Digest> sets;
+    Array<ContentHash> sets;
     Array<AssetDiagnosticCode> reports;
     Array<bool> warnings;
 };
@@ -798,7 +799,7 @@ TEST(MaterialCook_ProcessorNuggetHitMatchesMiss) {
 
     auto key = MaterialShaderBundleKey(nuggets.cache->ProjectGeneration(),
                                        asset_test::FixedId(MaterialIdValue),
-                                       Sha256::Hash(Span<const uint8>()));
+                                       ContentHasher::Hash(Span<const uint8>()));
     REQUIRE(key);
     NuggetCacheGetResult got =
         nuggets.cache->Get(NuggetCacheGet{MaterialShaderBundleBucket, key.Value()});
@@ -1024,7 +1025,7 @@ TEST(MaterialCook_ProcessorBuildBundlesMatchesCook) {
     CookOut cooked(scene.env.allocator);
     REQUIRE(scene.Cook(cooked, nullptr, false, &table));
     const MaterialShaderBundleRecord* stored =
-        table.Find(asset_test::FixedId(MaterialIdValue), Sha256::Hash(Span<const uint8>()));
+        table.Find(asset_test::FixedId(MaterialIdValue), ContentHasher::Hash(Span<const uint8>()));
     REQUIRE(stored != nullptr);
 
     MaterialCookProcessor processor(scene.env.allocator,
@@ -1052,7 +1053,7 @@ TEST(MaterialCook_ProcessorBuildBundlesMatchesCook) {
     MaterialEditorShaderSetRebuilder rebuilder(processor);
     CookedManifestEntry entry(scene.env.allocator);
     entry.asset = asset_test::FixedId(MaterialIdValue);
-    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    entry.cookKey = ContentHasher::Hash(Span<const uint8>());
     CookArtifactRequest request;
     request.allocator = &scene.env.allocator;
     request.profile = &scene.profile;
@@ -1069,7 +1070,7 @@ TEST(MaterialCook_ProcessorRejectsZeroCookKey) {
                                     Span<const shader::ShaderFormatFacts>(scene.formats), nullptr);
     CookOut out(scene.env.allocator);
     CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
-    context.cookKey = Sha256Digest{};
+    context.cookKey = ContentHash{};
     CHECK(processor.Cook(context).Error() == ErrorCode::InvalidArgument);
     CHECK(out.sink.Bytes().IsEmpty());
 }
@@ -1120,7 +1121,7 @@ TEST(MaterialCook_ShaderBundlesCollect) {
     CookedManifestEntry entry(scene.env.allocator);
     entry.asset = asset_test::FixedId(MaterialIdValue);
     entry.type = GeneratedType<Material>::Id();
-    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    entry.cookKey = ContentHasher::Hash(Span<const uint8>());
     const CookedManifestEntry* packages[] = {&entry};
     CookArtifactRequest request;
     request.allocator = &scene.env.allocator;
@@ -1351,7 +1352,7 @@ TEST(MaterialCook_ShaderBundlesRebuildFromEditorPackages) {
     REQUIRE(set.Save(id, lock, EditorSaveOptions{}));
 
     // 같은 집합에서 쿠킹한 실행 안 표 Record다(기준값).
-    const Sha256Digest cookKey = Sha256::Hash(Span<const uint8>());
+    const ContentHash cookKey = ContentHasher::Hash(Span<const uint8>());
     MaterialCookProcessor processor(allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
                                     nullptr);
     MaterialShaderBundleTable table(allocator);
@@ -1445,7 +1446,7 @@ TEST(MaterialCook_ShaderBundlesEdges) {
     CookOut out(allocator);
     REQUIRE(scene.Cook(out, nullptr, false, &table));
     const AssetId id = asset_test::FixedId(MaterialIdValue);
-    const Sha256Digest cookKey = Sha256::Hash(Span<const uint8>());
+    const ContentHash cookKey = ContentHasher::Hash(Span<const uint8>());
     const MaterialShaderBundleRecord* stored = table.Find(id, cookKey);
     REQUIRE(stored != nullptr);
 
@@ -1601,7 +1602,7 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     CookedManifestEntry entry(scene.env.allocator);
     entry.asset = asset_test::FixedId(MaterialIdValue);
     entry.type = GeneratedType<Material>::Id();
-    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    entry.cookKey = ContentHasher::Hash(Span<const uint8>());
     const CookedManifestEntry* packages[] = {&entry};
     CookArtifactRequest request;
     request.allocator = &scene.env.allocator;
@@ -1857,7 +1858,7 @@ TEST(MaterialCook_ShaderBundlesCountJobs) {
     CookOut out(scene.env.allocator);
     REQUIRE(scene.Cook(out, nullptr, false, &table));
     const MaterialShaderBundleRecord* stored =
-        table.Find(asset_test::FixedId(MaterialIdValue), Sha256::Hash(Span<const uint8>()));
+        table.Find(asset_test::FixedId(MaterialIdValue), ContentHasher::Hash(Span<const uint8>()));
     REQUIRE(stored != nullptr);
     REQUIRE(stored->sets.Size() == 1);
 
@@ -1882,7 +1883,7 @@ TEST(MaterialCook_ShaderBundlesCountJobs) {
     CookedManifestEntry entry(scene.env.allocator);
     entry.asset = asset_test::FixedId(MaterialIdValue);
     entry.type = GeneratedType<Material>::Id();
-    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    entry.cookKey = ContentHasher::Hash(Span<const uint8>());
     const CookedManifestEntry* packages[] = {&entry};
     CookArtifactRequest request;
     request.allocator = &scene.env.allocator;
@@ -2032,7 +2033,7 @@ TEST(MaterialCook_EngineDefaultMaterialAsset) {
     CookedManifestEntry entry(scene.env.allocator);
     entry.asset = asset_test::FixedId(DefaultIdValue);
     entry.type = GeneratedType<Material>::Id();
-    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    entry.cookKey = ContentHasher::Hash(Span<const uint8>());
     const CookedManifestEntry* packages[] = {&entry};
     CookArtifactRequest request;
     request.allocator = &scene.env.allocator;
@@ -2111,7 +2112,7 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
     CookedManifestEntry entry(scene.env.allocator);
     entry.asset = asset_test::FixedId(MaterialIdValue);
     entry.type = GeneratedType<Material>::Id();
-    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    entry.cookKey = ContentHasher::Hash(Span<const uint8>());
     const CookedManifestEntry* packages[] = {&entry};
     CookArtifactRequest request;
     request.allocator = &scene.env.allocator;

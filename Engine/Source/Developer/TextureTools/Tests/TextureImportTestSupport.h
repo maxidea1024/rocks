@@ -4,7 +4,7 @@
 
 #include <Compression/Compression.h>
 #include <Core/Hash/Crc32.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
@@ -109,7 +109,7 @@ public:
         BulkDataRef ref;
         ref.bulkId = 1;
         ref.rawBytes = raw.Size();
-        ref.sha256 = Sha256::Hash(raw.View());
+        ref.sha256 = ContentHasher::Hash(raw.View());
         bulk = rocks::Move(raw);
         return Result<BulkDataRef>::Success(ref);
     }

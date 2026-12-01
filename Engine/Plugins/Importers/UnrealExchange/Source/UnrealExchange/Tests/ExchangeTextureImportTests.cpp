@@ -9,6 +9,7 @@
 #include <UnrealExchange/ExchangePaths.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
 #include <UnrealExchange/UnrealExchangeImporterSet.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 교환 텍스처 임포트 시험이다(Docs/Design/UnrealExchange 4.6절 7번, 10.6절): 디스크 프로젝트에 합성
 // 묶음을 쓰고 명령 함수를 이 프로세스에서 부른다. asset-import-unreal의 새 임포트(원본·설정·참조·
@@ -156,7 +157,7 @@ struct RedirectSpec {
 struct Scene {
     explicit Scene(Allocator& allocator, const char* tag) noexcept
         : allocator(allocator), root(tag), project(allocator) {
-        const Sha256Digest digest = Sha256::Hash(Span<const uint8>(PixelBytes));
+        const ContentHash digest = ContentHasher::Hash(Span<const uint8>(PixelBytes));
         digest.ToHex(hex);
         ready = root.made && project.TryAppendFormat("--project={}", root.Root()) &&
                 WriteText("Scene.rocksproject", "{}\n");
@@ -197,23 +198,23 @@ struct Scene {
             return false;
         }
 
-        char digest[Sha256Digest::HexBytes + 1];
-        Sha256::Hash(pixels.View()).ToHex(digest);
+        char digest[ContentHash::HexBytes + 1];
+        ContentHasher::Hash(pixels.View()).ToHex(digest);
         // mip 1 원소(두 mip일 때 — mip 0 뒤에 잇는다).
         StringBuilder<256> mip1(allocator);
         if (spec.mips == 2) {
             Array<uint8> mip1Pixels(allocator);
-            char mip1Digest[Sha256Digest::HexBytes + 1];
+            char mip1Digest[ContentHash::HexBytes + 1];
             if (!Mip1PixelsOf(spec, mip1Pixels)) {
                 return false;
             }
 
-            Sha256::Hash(mip1Pixels.View()).ToHex(mip1Digest);
+            ContentHasher::Hash(mip1Pixels.View()).ToHex(mip1Digest);
             if (!mip1.TryAppendFormat(
                     ", {{\"sizeX\": 1, \"sizeY\": 1, \"numSlices\": {}, \"pixels\": [{{\"blob\": "
                     "\"{}\", \"bytes\": {}, \"layout\": \"u8\", \"components\": 4, \"count\": "
                     "{}}}]}}",
-                    spec.slices, StringView(mip1Digest, Sha256Digest::HexBytes), mip1Pixels.Size(),
+                    spec.slices, StringView(mip1Digest, ContentHash::HexBytes), mip1Pixels.Size(),
                     spec.slices)) {
                 return false;
             }
@@ -231,7 +232,7 @@ struct Scene {
             "\"layout\": \"u8\", \"components\": 4, \"count\": {}}}]}}{}]}}]}}}}}}\n",
             spec.objectPath, spec.className, spec.className, spec.dependencies, spec.diagnostics,
             spec.settings, spec.gamma, spec.slices, spec.mips, spec.slices,
-            StringView(digest, Sha256Digest::HexBytes), pixels.Size(), pixels.Size() / 4,
+            StringView(digest, ContentHash::HexBytes), pixels.Size(), pixels.Size() / 4,
             mip1.View()));
     }
 
@@ -278,11 +279,11 @@ struct Scene {
             return false;
         }
 
-        char digest[Sha256Digest::HexBytes + 1];
-        Sha256::Hash(pixels.View()).ToHex(digest);
+        char digest[ContentHash::HexBytes + 1];
+        ContentHasher::Hash(pixels.View()).ToHex(digest);
         StringBuilder<256> blobFile(allocator);
         if (!blobFile.TryAppendFormat("{}/blobs/{}/{}.bin", directory, StringView(digest, 2),
-                                      StringView(digest, Sha256Digest::HexBytes)) ||
+                                      StringView(digest, ContentHash::HexBytes)) ||
             !WriteBytes(blobFile.View(), pixels.View())) {
             return false;
         }
@@ -296,10 +297,10 @@ struct Scene {
             return false;
         }
 
-        Sha256::Hash(mip1.View()).ToHex(digest);
+        ContentHasher::Hash(mip1.View()).ToHex(digest);
         StringBuilder<256> mip1File(allocator);
         return mip1File.TryAppendFormat("{}/blobs/{}/{}.bin", directory, StringView(digest, 2),
-                                        StringView(digest, Sha256Digest::HexBytes)) &&
+                                        StringView(digest, ContentHash::HexBytes)) &&
                WriteBytes(mip1File.View(), mip1.View());
     }
 
@@ -316,7 +317,7 @@ struct Scene {
     Allocator& allocator;
     TempProject root;
     StringBuilder<512> project;
-    char hex[Sha256Digest::HexBytes + 1] = {};
+    char hex[ContentHash::HexBytes + 1] = {};
     bool ready = false;
 };
 
@@ -499,14 +500,14 @@ TEST(UnrealExchangeTexture_ImportVariants) {
               tool.Error("GammaMismatch"));
         Array<uint8> pixels(allocator);
         REQUIRE(PixelsOf(changed[0], pixels));
-        char newHex[Sha256Digest::HexBytes + 1];
-        Sha256::Hash(pixels.View()).ToHex(newHex);
+        char newHex[ContentHash::HexBytes + 1];
+        ContentHasher::Hash(pixels.View()).ToHex(newHex);
         StringBuilder<128> newRole(allocator);
         StringBuilder<128> oldRole(allocator);
         REQUIRE(newRole.TryAppendFormat("import.source.blob:{}=",
-                                        StringView(newHex, Sha256Digest::HexBytes)) &&
+                                        StringView(newHex, ContentHash::HexBytes)) &&
                 oldRole.TryAppendFormat("import.source.blob:{}=",
-                                        StringView(scene.hex, Sha256Digest::HexBytes)));
+                                        StringView(scene.hex, ContentHash::HexBytes)));
         const StringView importInfo[] = {"/Game/Unreal/Game/T/Rock", "--import",
                                          scene.project.View()};
         CHECK(tool.Info(importInfo) == 0 && tool.Out(newRole.View()) && !tool.Out(oldRole.View()));
@@ -528,8 +529,8 @@ TEST(UnrealExchangeTexture_ImporterRejects) {
         REQUIRE(scene.WriteBytes("Src/blob.bin", Span<const uint8>(PixelBytes)));
         const uint8 other[] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9};
         REQUIRE(scene.WriteBytes("Src/other.bin", Span<const uint8>(other)));
-        const Sha256Digest otherDigest = Sha256::Hash(Span<const uint8>(other));
-        char otherHex[Sha256Digest::HexBytes + 1];
+        const ContentHash otherDigest = ContentHasher::Hash(Span<const uint8>(other));
+        char otherHex[ContentHash::HexBytes + 1];
         otherDigest.ToHex(otherHex);
 
         StringBuilder<1024> asset(allocator);
@@ -538,13 +539,13 @@ TEST(UnrealExchangeTexture_ImporterRejects) {
         StringBuilder<1024> extraBlob(allocator);
         REQUIRE(asset.TryAppendFormat("--source.asset={}/Src/rock.json", scene.root.Root()) &&
                 blob.TryAppendFormat("--source.blob:{}={}/Src/blob.bin",
-                                     StringView(scene.hex, Sha256Digest::HexBytes),
+                                     StringView(scene.hex, ContentHash::HexBytes),
                                      scene.root.Root()) &&
                 wrongBlob.TryAppendFormat("--source.blob:{}={}/Src/other.bin",
-                                          StringView(scene.hex, Sha256Digest::HexBytes),
+                                          StringView(scene.hex, ContentHash::HexBytes),
                                           scene.root.Root()) &&
                 extraBlob.TryAppendFormat("--source.blob:{}={}/Src/other.bin",
-                                          StringView(otherHex, Sha256Digest::HexBytes),
+                                          StringView(otherHex, ContentHash::HexBytes),
                                           scene.root.Root()));
         constexpr StringView Importer2D = "--importer=unreal_texture_2d";
         constexpr StringView RockPath = "--objectPath=/Game/T/Rock.Rock";

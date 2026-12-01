@@ -1,4 +1,4 @@
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NameComponent.h>
@@ -20,9 +20,9 @@ constexpr StringView DefaultRoot = "/Game/Unreal";
 
 // 원래 경로 접두의 해시 접미("-" + SHA-256 앞 8자)다.
 void AppendHashSuffix(StringView prefix, StringBuilderBase& out) noexcept {
-    const Sha256Digest digest = Sha256::Hash(
+    const ContentHash digest = ContentHasher::Hash(
         Span<const uint8>(reinterpret_cast<const uint8*>(prefix.Data()), prefix.ByteCount()));
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     digest.ToHex(hex);
     (void)out.TryAppendAscii('-');
     (void)out.TryAppend(StringView(hex, UnrealPathHashChars));

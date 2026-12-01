@@ -561,7 +561,7 @@ Result<bool> ReadRedirects(ReadScope& scope, JsonValue root, Span<const Exchange
 }
 
 bool IsLowerHex(StringView text) noexcept {
-    if (text.ByteCount() != Sha256Digest::HexBytes) {
+    if (text.ByteCount() != ContentHash::HexBytes) {
         return false;
     }
 
@@ -593,7 +593,7 @@ Result<bool> ParseBlobRef(ReadScope& scope, JsonValue object, ExchangeBlobRef& o
                        BlobKey);
     }
 
-    out.digest = Sha256Digest::ParseHex(hex).Value();
+    out.digest = ContentHash::ParseHex(hex).Value();
     read = RequireUnsigned(scope, object, "bytes", UnrealExchangeMaxBlobBytes, out.bytes);
     if (Stopped(read)) {
         return read;
@@ -658,7 +658,7 @@ bool SameBlobUse(const ExchangeBlobRef& left, const ExchangeBlobRef& right) noex
 // settings·data 안의 blob 참조를 모은다(깊이 우선, 문서 순서). 같은 hex를 다른 bytes로 적으면
 // BlobConflict다.
 // digest 앞 8 byte(little-endian)다. 같은 digest의 blob 사용을 묶는 해시 키다.
-uint64 DigestKey(const Sha256Digest& digest) noexcept {
+uint64 DigestKey(const ContentHash& digest) noexcept {
     uint64 key = 0;
     for (usize index = 0; index < sizeof(key); ++index) {
         key |= static_cast<uint64>(digest.bytes[index]) << (index * BitsPerByte);
@@ -695,10 +695,10 @@ Result<bool> CollectBlobRefs(ReadScope& scope, JsonValue root, Allocator& alloca
             for (uint32 at = head != nullptr ? *head : NoBlob; at != NoBlob; at = next[at]) {
                 const ExchangeBlobRef& previous = blobs[at];
                 if (previous.digest == blob.digest && previous.bytes != blob.bytes) {
-                    char hex[Sha256Digest::HexBytes + 1];
+                    char hex[ContentHash::HexBytes + 1];
                     blob.digest.ToHex(hex);
                     return Corrupt(scope, ExchangeIssue::BlobConflict, value.Position(),
-                                   StringView(hex, Sha256Digest::HexBytes));
+                                   StringView(hex, ContentHash::HexBytes));
                 }
 
                 seen = seen || SameBlobUse(previous, blob);
@@ -988,8 +988,8 @@ struct BlobUse {
     uint32 asset;
 };
 
-int CompareDigests(const Sha256Digest& left, const Sha256Digest& right) noexcept {
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+int CompareDigests(const ContentHash& left, const ContentHash& right) noexcept {
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         if (left.bytes[index] != right.bytes[index]) {
             return left.bytes[index] < right.bytes[index] ? -1 : 1;
         }
@@ -1027,7 +1027,7 @@ Result<void> FailBlobAsset(ExchangeDiagnostics& diagnostics, ExchangeAsset& asse
         return Result<void>::Success();
     }
 
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     blob.digest.ToHex(hex);
     ExchangeDiagnosticInput input;
     input.code = AssetDiagnosticCode::CorruptBundle;
@@ -1035,7 +1035,7 @@ Result<void> FailBlobAsset(ExchangeDiagnostics& diagnostics, ExchangeAsset& asse
     input.issue = issue;
     input.file = ExchangeFile::Blob;
     input.asset = index;
-    input.text = StringView(hex, Sha256Digest::HexBytes);
+    input.text = StringView(hex, ContentHash::HexBytes);
     if (auto added = diagnostics.TryAdd(input); !added) {
         return added;
     }

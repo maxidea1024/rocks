@@ -62,7 +62,7 @@ struct NameKeyViewHash : SeededHashBase {
 
 // 키 C++ 형식 K의 1단계 판정 키다: Type은 입력을 빌리는 비교 형식, Make는 검증을 마친
 // ParsedValue에서 그 값을 만든다(할당 없음). 기본은 K 값 그대로(정수·bool·enum·Guid·AssetId·
-// Sha256Digest·ClassRef — 값 같음 = wire byte 같음)와 그 seed 해시다.
+// ContentHash·ClassRef — 값 같음 = wire byte 같음)와 그 seed 해시다.
 template <class K>
 struct KeyProbe {
     using Type = K;

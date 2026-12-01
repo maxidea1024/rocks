@@ -6,6 +6,7 @@
 #include <DeterministicMath/DeterministicMath.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <ShaderCompilerCommon/ShaderFormatBackend.h>
@@ -552,8 +553,13 @@ private:
             return;
         }
 
+        // Metal 도구 정체는 시스템 도구 파일의 SHA-256이다(Docs/Design/ContentHash.ko.md CH5 (5)).
+        // 워커 메시지·job 키는 32 byte 불투명 칸으로 나른다.
+        static_assert(Sha256Digest::Bytes == ContentHash::Bytes,
+                      "tool identity cells are 32 bytes");
         for (usize index = 0; index < MetalToolExecutables; ++index) {
-            system.executables[index] = metal.sha256[index];
+            platform::MemoryCopy(system.executables[index].bytes, metal.sha256[index].bytes,
+                                 ContentHash::Bytes);
         }
 
         system.found = true;

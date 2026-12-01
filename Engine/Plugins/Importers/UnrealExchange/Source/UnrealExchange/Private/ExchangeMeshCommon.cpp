@@ -19,7 +19,7 @@ usize FindAssetBlob(const ExchangeAsset& asset, JsonValue reference) noexcept {
         return asset.blobs.Size();
     }
 
-    auto digest = Sha256Digest::ParseHex(hex);
+    auto digest = ContentHash::ParseHex(hex);
     if (!digest) {
         return asset.blobs.Size();
     }

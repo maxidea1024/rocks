@@ -8,6 +8,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 파일 시스템 에셋 너겟 backend 시험이다(Docs/Design/AssetSystem 9.1절 결정 7–9, "A3b 구현
 // 세부"): 왕복(저장 압축 판단·값 선택·partial·skipData·skipMeta), Exists·Conflict, 손상(위치마다)
@@ -42,9 +43,9 @@ public:
     int64 now = BaseTicks;
 };
 
-Sha256Digest Key(uint8 seed) noexcept {
-    Sha256Digest key;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Key(uint8 seed) noexcept {
+    ContentHash key;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         key.bytes[index] = static_cast<uint8>(seed * 7 + index);
     }
 
@@ -83,8 +84,8 @@ bool Same(Span<const uint8> left, Span<const uint8> right) noexcept {
 }
 
 // 루트 아래 key의 항목 경로다.
-String EntryPath(Allocator& allocator, StringView root, const Sha256Digest& key) noexcept {
-    char hex[Sha256Digest::HexBytes + 1];
+String EntryPath(Allocator& allocator, StringView root, const ContentHash& key) noexcept {
+    char hex[ContentHash::HexBytes + 1];
     key.ToHex(hex);
     String path(allocator);
     CHECK(path.TryAppend(root) && path.TryAppend("/") && path.TryAppend(StringView(hex, 2)) &&
@@ -252,7 +253,7 @@ TEST(NuggetBackend_RoundTrip) {
     NuggetGetResult bigHit = backend.Get(NuggetBackendGet{NuggetBucketShader, Key(3)});
     REQUIRE(bigHit.status == NuggetStatus::Hit);
     CHECK(Same(bigHit.values[0].bytes.View(), large.View()) &&
-          !(bigHit.record.values[0].chunkTableHash == Sha256Digest{}));
+          !(bigHit.record.values[0].chunkTableHash == ContentHash{}));
 
     // 정규 형식 위반 Put은 Dropped(InvalidArgument).
     const NuggetPutValue backwards[] = {{2, values.small.View()}, {1, values.small.View()}};
@@ -572,7 +573,7 @@ TEST(NuggetBackend_SystemClockAndWrongRawHash) {
     NuggetStoredValue value;
     value.id = 0;
     value.rawSize = raw.Size();
-    value.rawHash = Sha256::Hash(raw.View());
+    value.rawHash = ContentHasher::Hash(raw.View());
     value.stored = raw.View();
     // Identity는 ContentHash = RawHash라 행 검사가 막는다 — Rcbk로 RawHash만 틀리게 만든다.
     const Array<uint8> big = Bytes(allocator, 300000, 2, true);
@@ -592,7 +593,7 @@ TEST(NuggetBackend_SystemClockAndWrongRawHash) {
     wrong.id = 0;
     wrong.encoding = NuggetEncoding::Rcbk;
     wrong.rawSize = big.Size();
-    wrong.rawHash = Sha256::Hash(raw.View());
+    wrong.rawHash = ContentHasher::Hash(raw.View());
     wrong.indexLength = view.Value().record.values[0].indexLength;
     wrong.indexHash = view.Value().record.values[0].indexHash;
     wrong.stored = stored.View();

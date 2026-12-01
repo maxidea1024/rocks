@@ -1,4 +1,4 @@
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Text/StringBuilder.h>
 
 #include "CompilationChecker.h"

@@ -165,9 +165,9 @@ bool FindPixelBlob(const ExchangeAsset& asset, JsonValue reference, const Format
 
     for (index = 0; index < asset.blobs.Size(); ++index) {
         const ExchangeBlobRef& blob = asset.blobs[index];
-        char text[Sha256Digest::HexBytes + 1];
+        char text[ContentHash::HexBytes + 1];
         blob.digest.ToHex(text);
-        if (StringView(text, Sha256Digest::HexBytes) == hex && blob.layout == format.layout &&
+        if (StringView(text, ContentHash::HexBytes) == hex && blob.layout == format.layout &&
             blob.components == format.components && blob.count == texels) {
             return true;
         }

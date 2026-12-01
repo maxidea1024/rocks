@@ -116,14 +116,14 @@ struct CookProjectRequest {
     TypeRegistry* types = nullptr;
     const CookProcessorTable* processors = nullptr;
     const TargetProfile* profile = nullptr;
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     const CookSettings* settings = nullptr;
-    Sha256Digest cookSettings{};
+    ContentHash cookSettings{};
     // 엔진 콘텐츠 설정과 그 SHA-256이다(필수 — Docs/Design/AssetSystem 10.4절: 필수 에셋 뿌리·검사,
     // 매니페스트 헤더·병합 조건). 엔진 전용 쿠킹도 이 함수를 엔진 전용 레이아웃으로 부른다(10.4절
     // "EC2 구현 세부" 4).
     const EngineContentSettings* engineContent = nullptr;
-    Sha256Digest engineContentSettings{};
+    ContentHash engineContentSettings{};
     // 부분 쿠킹의 인자 경로다(비면 전체 쿠킹). 기존 매니페스트가 없으면 부분 쿠킹은 전체 쿠킹과
     // 같다 (결정 10 — 인자를 무시한다).
     Span<const StringView> paths{};
@@ -156,7 +156,7 @@ struct CookArtifactRow {
     String name;
     String formatId;
     uint64 bytes = 0;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     bool reused = false;
 };
 

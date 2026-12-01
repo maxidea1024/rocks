@@ -43,7 +43,7 @@ struct OwnedBundle {
     String source;
     Array<uint8> traits;
     Array<VertexInputTypeId> inputs;
-    Sha256Digest shaderSetId{};
+    ContentHash shaderSetId{};
     AssetId asset{};
 };
 

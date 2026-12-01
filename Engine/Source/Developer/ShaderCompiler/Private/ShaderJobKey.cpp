@@ -59,8 +59,8 @@ Result<void> WriteTools(NuggetKeyWriter& writer, const ShaderJobKeyInput& input)
             }
 
             version = fingerprint->version;
-            for (const Sha256Digest& digest : fingerprint->executables) {
-                if (!settings.TryAppend(Span<const uint8>(digest.bytes, Sha256Digest::Bytes))) {
+            for (const ContentHash& digest : fingerprint->executables) {
+                if (!settings.TryAppend(Span<const uint8>(digest.bytes, ContentHash::Bytes))) {
                     return Fail(writer, ErrorCode::OutOfMemory);
                 }
             }
@@ -77,7 +77,7 @@ Result<void> WriteTools(NuggetKeyWriter& writer, const ShaderJobKeyInput& input)
                 }
 
                 if (!settings.TryAppend(
-                        Span<const uint8>(entry.sha256.bytes, Sha256Digest::Bytes))) {
+                        Span<const uint8>(entry.sha256.bytes, ContentHash::Bytes))) {
                     return Fail(writer, ErrorCode::OutOfMemory);
                 }
             }
@@ -143,13 +143,13 @@ Result<void> WriteShaderJobKeyBody(NuggetKeyWriter& writer,
     return writer.Error();
 }
 
-Result<Sha256Digest> BuildShaderJobKey(const ShaderJobKeyInput& input,
-                                       NuggetKeyTrace* trace) noexcept {
+Result<ContentHash> BuildShaderJobKey(const ShaderJobKeyInput& input,
+                                      NuggetKeyTrace* trace) noexcept {
     NuggetKeyWriter writer;
     writer.SetTrace(trace);
     WriteNuggetKeyHeader(writer, ShaderJobProcessor, input.projectGeneration);
     if (auto body = WriteShaderJobKeyBody(writer, input); !body) {
-        return Result<Sha256Digest>::Failure(body.Error());
+        return Result<ContentHash>::Failure(body.Error());
     }
 
     return writer.Finish();

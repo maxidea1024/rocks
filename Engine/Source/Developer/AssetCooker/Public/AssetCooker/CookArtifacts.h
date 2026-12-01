@@ -65,7 +65,7 @@ struct CookArtifactOutput {
     StringView formatId{};
     // 단계가 정의하는 재사용 키다(셰이더 결과를 바꾸는 입력 전부 — CookSettings 칸 포함, 10.3.1절
     // A4f3 1번).
-    Sha256Digest cookKey{};
+    ContentHash cookKey{};
     // NewStagingPath가 준 경로에 다 쓰고 닫은 파일이다.
     StringView stagingFile{};
 };

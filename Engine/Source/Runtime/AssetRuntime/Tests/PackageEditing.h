@@ -6,6 +6,7 @@
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <Serialization/RecordList.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 패키지 byte를 섹션 단위로 고쳐 다시 배치하는 시험 도우미다(포맷 필드 변조 시험). 유효한 패키지를
 // 섹션 목록으로 풀고(Parse), 섹션 내용·flags·schemaVersion을 바꾸거나 섹션을 더하고 빼서, writer와
@@ -237,7 +238,7 @@ inline Array<uint8> BulkIndexBytes(Allocator& allocator, Span<const PackageBulkE
         (void)out.WriteU64(entry.rawBytes);
         (void)out.WriteU32(codecOverride != 0 ? codecOverride : static_cast<uint32>(entry.codec));
         (void)out.WriteU32(entry.crc32);
-        (void)out.WriteRaw(Span<const uint8>(entry.sha256.bytes, Sha256Digest::Bytes));
+        (void)out.WriteRaw(Span<const uint8>(entry.sha256.bytes, ContentHash::Bytes));
     }
 
     return Copy(allocator, out.View());
@@ -333,8 +334,8 @@ inline Result<void> AddClassDefaultsItem(Allocator& allocator, RecordListBuilder
         added = item.AddField(
             package_detail::ClassDefaultsItemFingerprintField, WireType::Bytes,
             Span<const uint8>(row.fingerprint.bytes, fault == SummaryFault::DefaultsDigestSize
-                                                         ? Sha256Digest::Bytes - 1
-                                                         : Sha256Digest::Bytes));
+                                                         ? ContentHash::Bytes - 1
+                                                         : ContentHash::Bytes));
     }
 
     if (added && fault == SummaryFault::DefaultsItemFieldCount) {
@@ -546,8 +547,8 @@ inline Array<uint8> SummaryBytes(Allocator& allocator, const SummaryInput& input
             profile = Span<const uint8>(invalid, 2);
         }
 
-        const Sha256Digest settings =
-            Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("windows-profile"), 15));
+        const ContentHash settings = ContentHasher::Hash(
+            Span<const uint8>(reinterpret_cast<const uint8*>("windows-profile"), 15));
         uint8 cooker[4];
         StoreLittleEndian<uint32>(cooker, 7);
         ok = ok &&
@@ -564,8 +565,8 @@ inline Array<uint8> SummaryBytes(Allocator& allocator, const SummaryInput& input
                                : package_detail::SummaryProfileSettingsField,
                            fault == SummaryFault::SettingsWire ? WireType::String : WireType::Bytes,
                            Span<const uint8>(settings.bytes, fault == SummaryFault::SettingsSize
-                                                                 ? Sha256Digest::Bytes - 1
-                                                                 : Sha256Digest::Bytes))
+                                                                 ? ContentHash::Bytes - 1
+                                                                 : ContentHash::Bytes))
                  .IsOk();
         ok = ok && summary
                        .AddField(fault == SummaryFault::NoCooker

@@ -2,7 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Meta/PropertyPathSchema.h>
@@ -36,7 +36,7 @@ struct PathKeyValue {
     uint64 unsignedInteger = 0;
     int64 signedInteger = 0;
     Guid guid{};
-    Sha256Digest digest{};
+    ContentHash digest{};
     StringView text;
 };
 

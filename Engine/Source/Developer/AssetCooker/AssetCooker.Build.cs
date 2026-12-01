@@ -12,4 +12,7 @@ public sealed class AssetCooker : EngineModuleRules
 
     // TargetProfiles: the target profile struct, layering and checks (section 10.3.1 A4f1 — it also brings the Texture enums).
     protected override string[] PublicDependencies => ["AssetDatabase", "AssetRuntime", "AssetNugget", "ObjectSerialization", "ReflectionText", "TargetProfiles"];
+
+    // ContentHashing: content hashes of the module's own outputs (Docs/Design/ContentHash.ko.md CH6).
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

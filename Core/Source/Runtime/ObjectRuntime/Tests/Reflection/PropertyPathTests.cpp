@@ -58,7 +58,7 @@ struct Leaf {
     String text;
     AssetId asset{};
     SoftObjectRef<Node> soft;
-    Sha256Digest digest{};
+    ContentHash digest{};
     TextureGroup group = TextureGroup::World;
     Channels channels = Channels::None;
     Inner inner;

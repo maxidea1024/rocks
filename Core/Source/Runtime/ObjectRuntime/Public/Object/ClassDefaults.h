@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Error.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
@@ -71,7 +71,7 @@ public:
         return configuration == ClassDefaultsConfiguration::Editor ? editor_ : cooked_;
     }
 
-    const Sha256Digest& Fingerprint(ClassDefaultsConfiguration configuration) const noexcept {
+    const ContentHash& Fingerprint(ClassDefaultsConfiguration configuration) const noexcept {
         return configuration == ClassDefaultsConfiguration::Editor ? editorFingerprint_
                                                                    : cookedFingerprint_;
     }
@@ -81,8 +81,8 @@ private:
 
     Span<const uint8> editor_{};
     Span<const uint8> cooked_{};
-    Sha256Digest editorFingerprint_{};
-    Sha256Digest cookedFingerprint_{};
+    ContentHash editorFingerprint_{};
+    ContentHash cookedFingerprint_{};
 };
 
 // 만드는 쪽(builder)이 채우는 초안이다. byte는 builder의 작업 allocator에 있고 게시가 TypeRegistry
@@ -90,8 +90,8 @@ private:
 struct ClassDefaultsDraft {
     Span<const uint8> editorRecord{};
     Span<const uint8> cookedRecord{};
-    Sha256Digest editorFingerprint{};
-    Sha256Digest cookedFingerprint{};
+    ContentHash editorFingerprint{};
+    ContentHash cookedFingerprint{};
 };
 
 // 생성 잠금 안에서 부르는 builder다. 성공이면 draft를 채운다. 실패면 그 오류를 돌려주고

@@ -4,6 +4,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 
 #include <AssetCooker/CookProject.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 전체 흐름 시험 장면이다(CookProjectTests·CookArtifactTests가 함께 쓴다).
 namespace rocks::cook_project_test {
@@ -79,13 +80,13 @@ struct ProjectScene {
         request.processors = &processors;
         request.profile = &profile;
         request.profileSettings =
-            Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("W"), 1));
+            ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("W"), 1));
         request.settings = &settings;
         request.cookSettings =
-            Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("S"), 1));
+            ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("S"), 1));
         request.engineContent = &engineContent;
         request.engineContentSettings =
-            Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("C"), 1));
+            ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("C"), 1));
         request.cookedBy = TestEngineVersion;
         request.paths = paths;
         return request;

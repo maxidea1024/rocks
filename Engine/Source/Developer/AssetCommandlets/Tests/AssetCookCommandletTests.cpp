@@ -19,6 +19,7 @@
 #include <Platform/File.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // asset-cook 명령 시험이다(Docs/Design/AssetSystem 13절, 10.2절 "A4e 구현 세부" — A4e1):
 // 명령 함수를 이 프로세스에서 부른다 — 문맥이 시험 타입 모듈(AssetTestFixtures)과 시험 임포터를
@@ -123,7 +124,7 @@ public:
 
             for (const String& format : list->formats) {
                 const StringView id = format.View();
-                const Sha256Digest key = Sha256::Hash(
+                const ContentHash key = ContentHasher::Hash(
                     Span<const uint8>(reinterpret_cast<const uint8*>(id.Data()), id.ByteCount()));
                 bool reused = false;
                 for (const CookedManifestArtifact& candidate : request.reusable) {
@@ -983,7 +984,7 @@ TEST(AssetLoadCookedCommand_VerifySidecars) {
     CookedManifest manifest(env.allocator);
     REQUIRE(manifest.profileId.TryAssign("Windows"));
     manifest.profileSettings = options.profileSettings;
-    manifest.cookSettings = Sha256::Hash(pixels.View().Slice(0, 16));
+    manifest.cookSettings = ContentHasher::Hash(pixels.View().Slice(0, 16));
     manifest.cookerVersion = options.cookerVersion;
     manifest.cookedBy = TestEngineVersion;
     auto added = manifest.entries.TryEmplaceBack(env.allocator);
@@ -993,10 +994,10 @@ TEST(AssetLoadCookedCommand_VerifySidecars) {
     entry.type = TestAssetType();
     REQUIRE(entry.pathHint.TryAssign("/Game/Streamed"));
     entry.packageBytes = packageSink.Bytes().Size();
-    entry.packageSha256 = Sha256::Hash(packageSink.Bytes());
+    entry.packageSha256 = ContentHasher::Hash(packageSink.Bytes());
     entry.sidecarBytes = written.Value().sidecarBytes;
     entry.sidecarSha256 = written.Value().sidecarSha256;
-    entry.cookKey = Sha256::Hash(pixels.View().Slice(16, 16));
+    entry.cookKey = ContentHasher::Hash(pixels.View().Slice(16, 16));
     Array<uint8> manifestBytes(env.allocator);
     REQUIRE(WriteCookedManifest(env.allocator, manifest, manifestBytes));
 
@@ -1108,7 +1109,7 @@ TEST(AssetLoadCookedCommand_VerifyOptionalSidecar) {
     CookedManifest manifest(env.allocator);
     REQUIRE(manifest.profileId.TryAssign("Windows"));
     manifest.profileSettings = options.profileSettings;
-    manifest.cookSettings = Sha256::Hash(pixels.View().Slice(0, 16));
+    manifest.cookSettings = ContentHasher::Hash(pixels.View().Slice(0, 16));
     manifest.cookerVersion = options.cookerVersion;
     manifest.cookedBy = TestEngineVersion;
     auto added = manifest.entries.TryEmplaceBack(env.allocator);
@@ -1118,10 +1119,10 @@ TEST(AssetLoadCookedCommand_VerifyOptionalSidecar) {
     entry.type = TestAssetType();
     REQUIRE(entry.pathHint.TryAssign("/Game/Optional"));
     entry.packageBytes = packageSink.Bytes().Size();
-    entry.packageSha256 = Sha256::Hash(packageSink.Bytes());
+    entry.packageSha256 = ContentHasher::Hash(packageSink.Bytes());
     entry.optionalSidecarBytes = written.Value().optionalSidecarBytes;
     entry.optionalSidecarSha256 = written.Value().optionalSidecarSha256;
-    entry.cookKey = Sha256::Hash(pixels.View().Slice(16, 16));
+    entry.cookKey = ContentHasher::Hash(pixels.View().Slice(16, 16));
     Array<uint8> manifestBytes(env.allocator);
     REQUIRE(WriteCookedManifest(env.allocator, manifest, manifestBytes));
 
@@ -1191,8 +1192,8 @@ TEST(NuggetGcCommand_CollectsAndRejects) {
         REQUIRE(backend.Open());
         const uint8 value[] = {1, 2, 3, 4};
         const NuggetPutValue values[] = {{0, value}};
-        Sha256Digest key;
-        for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+        ContentHash key;
+        for (usize index = 0; index < ContentHash::Bytes; ++index) {
             key.bytes[index] = static_cast<uint8>(index + 1);
         }
 

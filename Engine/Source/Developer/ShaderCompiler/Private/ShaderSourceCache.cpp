@@ -6,6 +6,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Text/String.h>
 #include <Platform/Sync.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 셰이더 원문 캐시(Docs/Design/ShaderSystem 16.6절 SSD98)다. 규칙은 공개 헤더 주석을 따른다.
 namespace rocks::shader {
@@ -101,7 +102,7 @@ const ShaderSourceCacheEntry* ShaderSourceCache::Get(StringView virtualPath) noe
     Array<uint8> bytes(allocator_);
     entry->value.loadStatus = tree_.Load(entry->path.View(), bytes, fileBytes_);
     if (entry->value.loadStatus) {
-        entry->value.sha256 = Sha256::Hash(bytes.View());
+        entry->value.sha256 = ContentHasher::Hash(bytes.View());
         entry->value.normalizeStatus = preprocess_detail::NormalizeSource(
             bytes.View(), entry->path.View(), entry->arena, entry->value.text);
     }

@@ -182,7 +182,7 @@ void NuggetKeyWriter::WriteGuid(Guid value) noexcept {
     Emit(bytes);
 }
 
-static_assert(Sha256Digest::Bytes == 32 && BuildFingerprint::Bytes == 32,
+static_assert(ContentHash::Bytes == 32 && BuildFingerprint::Bytes == 32,
               "nugget key digest fields are 32 bytes");
 
 void NuggetKeyWriter::WriteDigestBytes(const uint8 (&bytes)[32]) noexcept {
@@ -202,7 +202,7 @@ void NuggetKeyWriter::WriteDigestBytes(const uint8 (&bytes)[32]) noexcept {
     Emit(bytes);
 }
 
-void NuggetKeyWriter::WriteDigest(const Sha256Digest& value) noexcept {
+void NuggetKeyWriter::WriteDigest(const ContentHash& value) noexcept {
     WriteDigestBytes(value.bytes);
 }
 
@@ -351,17 +351,17 @@ void NuggetKeyWriter::WriteRaw(Span<const uint8> encoded) noexcept {
     Emit(encoded);
 }
 
-Result<Sha256Digest> NuggetKeyWriter::Finish() noexcept {
+Result<ContentHash> NuggetKeyWriter::Finish() noexcept {
     if (error_ != ErrorCode::None) {
-        return Result<Sha256Digest>::Failure(error_);
+        return Result<ContentHash>::Failure(error_);
     }
 
     if (buffer_ != nullptr || finished_) {
-        return Result<Sha256Digest>::Failure(ErrorCode::InvalidArgument);
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
     }
 
     finished_ = true;
-    return Result<Sha256Digest>::Success(hasher_.Finish());
+    return Result<ContentHash>::Success(hasher_.Finish());
 }
 
 void WriteNuggetKeyHeader(NuggetKeyWriter& writer, const NuggetProcessorId& processor,
@@ -412,9 +412,9 @@ Result<void> EncodeDependency(const NuggetSccDependency& tuple, Array<uint8>& ou
 
 } // namespace
 
-Result<Sha256Digest> NuggetSccKey(Allocator& allocator, Span<const NuggetSccMember> members,
-                                  Span<const NuggetSccDependency> external) noexcept {
-    using Out = Sha256Digest;
+Result<ContentHash> NuggetSccKey(Allocator& allocator, Span<const NuggetSccMember> members,
+                                 Span<const NuggetSccDependency> external) noexcept {
+    using Out = ContentHash;
     Array<NuggetSccMember> sorted(allocator);
     if (auto copied = sorted.TryAppend(members); !copied) {
         return Result<Out>::Failure(copied.Error());
@@ -494,7 +494,7 @@ Result<Sha256Digest> NuggetSccKey(Allocator& allocator, Span<const NuggetSccMemb
     return writer.Finish();
 }
 
-Sha256Digest NuggetMemberKey(const Sha256Digest& sccKey, AssetId asset) noexcept {
+ContentHash NuggetMemberKey(const ContentHash& sccKey, AssetId asset) noexcept {
     NuggetKeyWriter writer;
     writer.WriteString(MemberDomain);
     writer.WriteDigest(sccKey);

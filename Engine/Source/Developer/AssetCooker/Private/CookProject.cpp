@@ -57,7 +57,7 @@ Result<void> FillArtifactReport(Allocator& allocator, const CookProjectResult& r
         CookReportArtifact line(allocator);
         line.bytes = row.bytes;
         line.reused = row.reused;
-        char hex[Sha256Digest::HexBytes + 1];
+        char hex[ContentHash::HexBytes + 1];
         row.sha256.ToHex(hex);
         Result<void> filled = line.kind.TryAssign(ArtifactKindName(row.kind));
         if (filled) {
@@ -342,7 +342,7 @@ struct ArtifactStageInputs {
     platform::FileSystem* files = nullptr;
     const TargetProfile* profile = nullptr;
     const CookSettings* settings = nullptr;
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     uint32 cookerVersion = CookerVersion;
     NuggetCache* nuggets = nullptr;
     bool verifyNuggets = false;
@@ -508,7 +508,7 @@ CookReportInputs ReportInputsOf(const CookProjectRequest& request) noexcept {
 Result<void> WriteReport(Allocator& allocator, const CookReportInputs& request,
                          const CookProjectResult& result, StringView root) noexcept {
     CookReport report(allocator);
-    char buildId[Sha256Digest::HexBytes + 1];
+    char buildId[ContentHash::HexBytes + 1];
     build::ToolBuildId().ToHex(buildId);
     char version[EngineVersion::TextBytes];
     request.cookedBy.ToChars(version);

@@ -72,7 +72,7 @@ void MakeMiss(NuggetCacheGetResult& out, ErrorCode error, bool failed) noexcept 
     out.record.values.Clear();
     out.record.inputs.Clear();
     out.record.meta.Clear();
-    out.digest = Sha256Digest{};
+    out.digest = ContentHash{};
 }
 
 } // namespace
@@ -330,7 +330,7 @@ void NuggetCache::Evict(SlotHandle handle) noexcept {
     (void)entries_.TryRemove(handle);
 }
 
-void NuggetCache::EvictKey(const Sha256Digest& key) noexcept {
+void NuggetCache::EvictKey(const ContentHash& key) noexcept {
     if (const SlotHandle* found = index_.Find(key); found != nullptr && !entries_[*found].pinned) {
         Evict(*found);
     }
@@ -426,7 +426,7 @@ bool NuggetCache::LookupMemory(const NuggetCacheGet& request, MemoryView& view) 
     return true;
 }
 
-NuggetCache::Verdict NuggetCache::Judge(const Sha256Digest& key, const Sha256Digest& digest,
+NuggetCache::Verdict NuggetCache::Judge(const ContentHash& key, const ContentHash& digest,
                                         Span<const NuggetInput> inputs) noexcept {
     Pin* pin = pins_.Find(key);
     if (pin != nullptr && pin->state == PinState::Uncached) {
@@ -502,7 +502,7 @@ void NuggetCache::Insert(MemoryEntry&& candidate) noexcept {
         return;
     }
 
-    const Sha256Digest key = candidate.key;
+    const ContentHash key = candidate.key;
     auto added = entries_.TryAdd(Move(candidate));
     if (!added) {
         return;
@@ -695,7 +695,7 @@ NuggetCacheGetResult NuggetCache::Fetch(const NuggetCacheGet& request, bool forR
     return result;
 }
 
-void NuggetCache::Settle(const NuggetCachePut& request, const Sha256Digest& digest, bool planned,
+void NuggetCache::Settle(const NuggetCachePut& request, const ContentHash& digest, bool planned,
                          bool regenerated, MemoryEntry&& prepared, bool preparedAll) noexcept {
     // 계획한 Record가 없으면(정규 형식 위반 등) Memory·고정에 남길 것이 없다.
     if (!planned) {
@@ -910,7 +910,7 @@ NuggetCachePutResult NuggetCache::PutScc(Span<const AssetId> members,
     return Put(put);
 }
 
-NuggetCacheGetResult NuggetCache::GetSccMember(StringView bucket, const Sha256Digest& sccKey,
+NuggetCacheGetResult NuggetCache::GetSccMember(StringView bucket, const ContentHash& sccKey,
                                                AssetId asset, NuggetPolicy policy) noexcept {
     // meta로 순번을 찾는다(값 없이).
     const NuggetPolicy first = (policy & ~(NuggetPolicy::SkipData | NuggetPolicy::SkipMeta |
@@ -952,8 +952,8 @@ NuggetCacheGetResult NuggetCache::GetSccMember(StringView bucket, const Sha256Di
     return Get(NuggetCacheGet{bucket, sccKey, ids.View(), policy});
 }
 
-Result<bool> NuggetCache::Reject(StringView bucket, const Sha256Digest& key,
-                                 const Sha256Digest& digest) noexcept {
+Result<bool> NuggetCache::Reject(StringView bucket, const ContentHash& key,
+                                 const ContentHash& digest) noexcept {
     if (!opened_ || !IsEnabled()) {
         return Result<bool>::Success(false);
     }

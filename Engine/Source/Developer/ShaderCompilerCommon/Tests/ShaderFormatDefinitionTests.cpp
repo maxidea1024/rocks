@@ -6,6 +6,7 @@
 #include <TestSupport/Test.h>
 #include <stdio.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 using namespace rocks;
 namespace shader_format_definition_tests_file {
@@ -432,7 +433,7 @@ TEST(ShaderFormat_DefinitionDigestFollowsFileBytes) {
     REQUIRE(ParseShaderFormatDefinition(original.View(), "VULKAN_SM5", first));
     REQUIRE(ParseShaderFormatDefinition(original.View(), "VULKAN_SM5", again));
     CHECK(first.sha256 == again.sha256);
-    CHECK(first.sha256 == Sha256::Hash(original.View()));
+    CHECK(first.sha256 == ContentHasher::Hash(original.View()));
 
     const char* const changes[][2] = {
         {"\"storageImages\": 4,", "\"storageImages\": 3,"},

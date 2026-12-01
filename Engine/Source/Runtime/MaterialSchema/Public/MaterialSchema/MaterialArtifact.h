@@ -2,7 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <MaterialSchema/MaterialConstantInstruction.h>
@@ -31,9 +31,9 @@ struct MaterialArtifact {
     }
 
     // 셰이더 집합 id다(8.6절 — 라이브러리 묶음 id는 앞 8 byte).
-    ROCKS_PROPERTY() Sha256Digest shaderSetId {};
+    ROCKS_PROPERTY() ContentHash shaderSetId {};
     // 상수 블록 layout 서명이다(인스턴스 패키지의 부모 layout 대조 — 12.4절).
-    ROCKS_PROPERTY() Sha256Digest layoutSignature {};
+    ROCKS_PROPERTY() ContentHash layoutSignature {};
     // MaterialShaderTraits 정규 바이트다(8.3절).
     ROCKS_PROPERTY() Array<uint8> traits;
     // 상수 블록 float4 수다(0이면 상수 블록이 없다).

@@ -35,7 +35,7 @@ inline constexpr StringView CookHardRole = "Hard";
 struct CookClassDefaults {
     TypeId type{};
     ClassDefaultsAvailability availability = ClassDefaultsAvailability::Failed;
-    Sha256Digest cooked{};
+    ContentHash cooked{};
     ClassDefaultsDiagnostic diagnostic{};
 };
 
@@ -65,7 +65,7 @@ struct CookKeyRequest {
     // A4b 결과다(대상·제외 목록).
     const CookTargetSet* targets = nullptr;
     // 프로파일 출력 설정 SHA-256이다(HashTargetProfile).
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     // 프로젝트 세대 Guid다(9.1절 결정 4 — 없으면 null).
     Guid projectGeneration{};
     uint32 cookerVersion = CookerVersion;
@@ -75,9 +75,9 @@ struct CookKeyRequest {
 
 struct CookKey {
     AssetId asset{};
-    Sha256Digest contentHash{};
-    Sha256Digest buildKey{};
-    Sha256Digest cookKey{};
+    ContentHash contentHash{};
+    ContentHash buildKey{};
+    ContentHash cookKey{};
     // 키를 구했는지다(거짓이면 원인 진단이 있거나 기대는 에셋이 키가 없다).
     bool hasKey = false;
 };
@@ -96,7 +96,7 @@ struct CookKeySet {
     // 진단(CookDiagnosticBefore 순)이다.
     Array<CookDiagnostic> diagnostics;
     // 타입 표 지문이다(등록 타입 전체의 (TypeId, 종류, 버전) — 진단·보고서용).
-    Sha256Digest typeTable{};
+    ContentHash typeTable{};
 };
 
 // 키를 계산한다(out을 비우고 채운다). 진단: 콘텐츠 해시 실패(파일 없음 MissingFile, 그 밖 None —
@@ -112,7 +112,7 @@ ComputeCookKeys(Allocator& allocator, const CookKeyRequest& request, CookKeySet&
 
 // 등록 타입 전체 목록의 지문이다(ListTypeVersions — 개수, 칸마다 TypeId·종류·버전). 오류:
 // ListTypeVersions의 오류, 할당 실패.
-ROCKS_ASSETCOOKER_API Result<Sha256Digest> HashTypeTable(Allocator& allocator,
-                                                         const TypeRegistry& types) noexcept;
+ROCKS_ASSETCOOKER_API Result<ContentHash> HashTypeTable(Allocator& allocator,
+                                                        const TypeRegistry& types) noexcept;
 
 } // namespace rocks

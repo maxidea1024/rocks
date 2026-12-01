@@ -29,7 +29,7 @@ internal static class CoreKeywordTable
     /// <summary>별칭이 아닌 Core 이름이다(정규 철자 = 그 이름).</summary>
     public static readonly IReadOnlySet<string> Values = new HashSet<string>(StringComparer.Ordinal)
     {
-        "rocks::String", "rocks::Name", "rocks::Guid", "rocks::Text", "rocks::AssetId", "rocks::Sha256Digest", "rocks::Object", "rocks::ObjectHandle",
+        "rocks::String", "rocks::Name", "rocks::Guid", "rocks::Text", "rocks::AssetId", "rocks::ContentHash", "rocks::Object", "rocks::ObjectHandle",
         "rocks::StringView", "rocks::Allocator"
     };
 

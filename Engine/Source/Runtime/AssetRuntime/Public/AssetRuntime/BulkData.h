@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
@@ -27,7 +27,7 @@ struct BulkDataRef {
 
     ROCKS_PROPERTY() uint32 bulkId = 0;
     ROCKS_PROPERTY() uint64 rawBytes = 0;
-    ROCKS_PROPERTY() Sha256Digest sha256 {};
+    ROCKS_PROPERTY() ContentHash sha256 {};
 
     bool IsEmpty() const noexcept {
         return bulkId == 0;

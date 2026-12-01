@@ -12,6 +12,7 @@
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Text/Unicode.h>
 #include <Object/AssetId.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 색인 캐시의 형식·검사·읽기·쓰기다(Docs/Design/AssetSystem 7.1절 16 A2d1).
 namespace rocks {
@@ -45,11 +46,11 @@ Guid ReadGuid(ByteReader& reader) noexcept {
     return value;
 }
 
-void WriteDigest(ByteWriter& writer, const Sha256Digest& digest) noexcept {
+void WriteDigest(ByteWriter& writer, const ContentHash& digest) noexcept {
     writer.WriteBytes(Span<const uint8>(digest.bytes, DigestBytes));
 }
 
-bool ReadDigest(ByteReader& reader, Sha256Digest& out) noexcept {
+bool ReadDigest(ByteReader& reader, ContentHash& out) noexcept {
     return reader.ReadInto(Span<uint8>(out.bytes, DigestBytes));
 }
 
@@ -272,12 +273,12 @@ Result<bool> ReadEntry(ByteReader& reader, AssetIndexCacheEntry& entry) noexcept
 AssetIndexCacheKey MakeAssetIndexCacheKey(const PackageReadOptions& options) noexcept {
     AssetIndexCacheKey key;
     const StringView unicode = UnicodeVersionText();
-    key.unicode = Sha256::Hash(
+    key.unicode = ContentHasher::Hash(
         Span<const uint8>(reinterpret_cast<const uint8*>(unicode.Data()), unicode.ByteCount()));
     const EngineVersion compatible = options.engineVersion.CompatibleBaseline();
     key.compatibleMajor = compatible.majorVersion;
     key.compatibleMinor = compatible.minorVersion;
-    Sha256 customs;
+    ContentHasher customs;
     for (const PackageCustomVersion& custom : options.customVersions) {
         uint8 bytes[GuidBytes + 4];
         StoreLittleEndian<uint64>(bytes, custom.id.high);
@@ -295,7 +296,7 @@ AssetIndexCacheKey MakeAssetIndexCacheKey(const PackageReadOptions& options,
     AssetIndexCacheKey key = MakeAssetIndexCacheKey(options);
     // 마운트마다 (번호 1 byte, 루트 byte 수 8 byte, 루트 byte)를 넣는다(없는 마운트는 길이 0).
     constexpr usize RootHeadBytes = sizeof(uint8) + sizeof(uint64);
-    Sha256 roots;
+    ContentHasher roots;
     for (usize index = 0; index < AssetMountCount; ++index) {
         const StringView root = layout.ContentDirectory(static_cast<AssetMount>(index));
         uint8 head[RootHeadBytes];
@@ -347,7 +348,7 @@ Result<bool> AssetIndexCache::Parse(Span<const uint8> bytes,
     (void)ReadFingerprint(reader, toolBuildId_);
     const uint32 count = reader.ReadU32LE();
     const uint64 bodyBytes = reader.ReadU64LE();
-    Sha256Digest bodyDigest;
+    ContentHash bodyDigest;
     (void)ReadDigest(reader, bodyDigest);
     // 헤더 칸은 위 크기 검사로 모두 읽힌다(reader가 실패하지 않는다).
     if (magic != CacheMagic || normalizes > 1 || !reservedZero || !(stored == key) ||
@@ -356,7 +357,7 @@ Result<bool> AssetIndexCache::Parse(Span<const uint8> bytes,
     }
 
     const Span<const uint8> body(bytes.Data() + HeaderBytes, bytes.Size() - HeaderBytes);
-    if (!(Sha256::Hash(body) == bodyDigest)) {
+    if (!(ContentHasher::Hash(body) == bodyDigest)) {
         return empty();
     }
 
@@ -568,7 +569,7 @@ Result<void> EncodeAssetIndexCache(const AssetIndex& index, const AssetIndexCach
     }
 
     const Span<const uint8> body(out.Data() + bodyStart, out.Size() - bodyStart);
-    const Sha256Digest digest = Sha256::Hash(body);
+    const ContentHash digest = ContentHasher::Hash(body);
     writer.PatchLittleEndian<uint64>(bodyBytesAt, static_cast<uint64>(body.Size()));
     for (usize index = 0; index < DigestBytes; ++index) {
         out[digestAt + index] = digest.bytes[index];

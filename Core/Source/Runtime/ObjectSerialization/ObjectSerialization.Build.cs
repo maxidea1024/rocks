@@ -10,4 +10,9 @@ public sealed class ObjectSerialization : CoreModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["ObjectRuntime", "Serialization"];
+
+
+    // ContentHashing: content hashes of the module's own outputs (Docs/Design/ContentHash.ko.md CH6).
+
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

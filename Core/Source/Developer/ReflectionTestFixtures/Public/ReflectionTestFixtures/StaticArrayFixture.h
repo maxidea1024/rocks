@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
@@ -17,7 +17,7 @@ struct FixedOwner;
 // 리플렉션 B9g 정적 배열 PROPERTY fixture다(Docs/Design/ReflectionExtensions.ko.md 8절).
 // FixedOwner는 성질 표의 정적 배열 원소 종류마다 필드 하나(정수 8종·Bool·실수 둘·Guid·String·
 // Name·ObjectRef·WeakObjectRef·ClassRef·enum·값 struct·참조
-// struct·AssetId·SoftObjectRef·Sha256Digest)를 담고 그래프 왕복·Trace(ObjectRef 원소·참조 struct
+// struct·AssetId·SoftObjectRef·ContentHash)를 담고 그래프 왕복·Trace(ObjectRef 원소·참조 struct
 // 원소로만 닿는 객체)·순환·경로 연산으로 시험한다(StaticArrayGraphTests·StaticArrayPathTests).
 // FixedPoint는 정적 배열 멤버를 담은 값 struct, FixedLink는 참조 struct 원소, FixedRequired는
 // Required 원소(원소마다 non-null)와 Required 멤버 struct(FixedNeed) 원소다.
@@ -77,7 +77,7 @@ struct FixedOwner final : Object {
     ROCKS_PROPERTY() FixedLink links[2];
     ROCKS_PROPERTY() AssetId assets[2] = {};
     ROCKS_PROPERTY() SoftObjectRef<> softs[2];
-    ROCKS_PROPERTY() Sha256Digest digests[2] = {};
+    ROCKS_PROPERTY() ContentHash digests[2] = {};
     // 원소 크기만 다르고 wire(U32)·원소 수가 같은 긴 정적 배열 둘이다(2단계 몫이 원소 메모리를 세지
     // 않는지 — StaticArrayGraph_ApplyChargeIgnoresElementSize).
     ROCKS_PROPERTY() uint8 octets[256] = {};

@@ -7,7 +7,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Hash/Crc32.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Text/NameComponent.h>
 #include <Object/ObjectIdentity.h>
 #include <Object/TypeRegistry.h>
@@ -185,7 +185,7 @@ Result<void> ReadClassDefaultsList(const RecordReader& parent, const FieldView& 
         auto id = FieldGuid(idField.Value());
         const FieldView& digest = digestField.Value();
         if (!id || digest.wireType != static_cast<uint32>(WireType::Bytes) ||
-            digest.payload.Size() != Sha256Digest::Bytes) {
+            digest.payload.Size() != ContentHash::Bytes) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
@@ -195,7 +195,7 @@ Result<void> ReadClassDefaultsList(const RecordReader& parent, const FieldView& 
 
         PackageClassDefaults row;
         row.type = id.Value();
-        for (usize at = 0; at < Sha256Digest::Bytes; ++at) {
+        for (usize at = 0; at < ContentHash::Bytes; ++at) {
             row.fingerprint.bytes[at] = digest.payload[at];
         }
 
@@ -343,11 +343,11 @@ Result<void> ReadSummary(Allocator& allocator, Span<const uint8> bytes, PackageK
 
     const FieldView& settingsField = settings.Value();
     if (settingsField.wireType != static_cast<uint32>(WireType::Bytes) ||
-        settingsField.payload.Size() != Sha256Digest::Bytes) {
+        settingsField.payload.Size() != ContentHash::Bytes) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         summary.profileSettings.bytes[index] = settingsField.payload[index];
     }
 
@@ -393,7 +393,7 @@ Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, const Ty
     ClassDefaultsJudgement judgement;
     switch (status.Value().availability) {
     case ClassDefaultsAvailability::Present: {
-        const Sha256Digest now = status.Value().defaults->Fingerprint(
+        const ContentHash now = status.Value().defaults->Fingerprint(
             cooked ? ClassDefaultsConfiguration::Cooked : ClassDefaultsConfiguration::Editor);
         judgement.same = stored != nullptr && stored->fingerprint == now;
         break;
@@ -640,8 +640,7 @@ Result<uint64> ValidateImports(Allocator& allocator, const PackageContents& cont
 // Dependencies 항목 하나({assetId Guid, kind u32, expectedType Guid, flags u32})와 BulkIndex 항목
 // 하나({bulkId, flags, offset u64, storedBytes u64, rawBytes u64, codec, crc32, sha256})의 byte다.
 constexpr uint64 DependencyEntryBytes = 2 * sizeof(Guid) + 2 * sizeof(uint32);
-constexpr uint64 BulkIndexEntryBytes =
-    4 * sizeof(uint32) + 3 * sizeof(uint64) + Sha256Digest::Bytes;
+constexpr uint64 BulkIndexEntryBytes = 4 * sizeof(uint32) + 3 * sizeof(uint64) + ContentHash::Bytes;
 static_assert(DependencyEntryBytes == 40, "Dependencies entry layout changed");
 static_assert(BulkIndexEntryBytes == 72, "BulkIndex entry layout changed");
 
@@ -735,7 +734,7 @@ Result<void> ReadBulkIndex(Span<const uint8> bytes, PackageContents& contents) n
         auto raw = in.ReadU64();
         auto codec = in.ReadU32();
         auto crc = in.ReadU32();
-        auto sha = in.ReadRaw(Sha256Digest::Bytes);
+        auto sha = in.ReadRaw(ContentHash::Bytes);
         ROCKS_ASSERT(id && flags && offset && stored && raw && codec && crc && sha);
 
         PackageBulkEntry entry;
@@ -750,7 +749,7 @@ Result<void> ReadBulkIndex(Span<const uint8> bytes, PackageContents& contents) n
 
         entry.codec = static_cast<BulkCodec>(codec.Value());
         entry.crc32 = crc.Value();
-        for (usize byte = 0; byte < Sha256Digest::Bytes; ++byte) {
+        for (usize byte = 0; byte < ContentHash::Bytes; ++byte) {
             entry.sha256.bytes[byte] = sha.Value()[byte];
         }
 
@@ -767,7 +766,7 @@ Result<void> ReadBulkIndex(Span<const uint8> bytes, PackageContents& contents) n
 // KiB–1 MiB의 2의 거듭제곱, hashCount = ceil(fileBytes / hashBlockBytes), fileBytes는 머리보다
 // 크다.
 Result<void> ReadSidecarSection(Span<const uint8> bytes, PackageSidecarInfo& info,
-                                Array<Sha256Digest>& blocks) noexcept {
+                                Array<ContentHash>& blocks) noexcept {
     if (bytes.Size() < SidecarSectionFixedBytes) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -779,7 +778,7 @@ Result<void> ReadSidecarSection(Span<const uint8> bytes, PackageSidecarInfo& inf
     if (!power || blockBytes < SidecarMinHashBlockBytes || blockBytes > SidecarMaxHashBlockBytes ||
         fileBytes <= SidecarHeaderBytes ||
         uint64{count} != fileBytes / blockBytes + (fileBytes % blockBytes != 0 ? 1 : 0) ||
-        bytes.Size() != SidecarSectionFixedBytes + uint64{Sha256Digest::Bytes} * count) {
+        bytes.Size() != SidecarSectionFixedBytes + uint64{ContentHash::Bytes} * count) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -787,14 +786,14 @@ Result<void> ReadSidecarSection(Span<const uint8> bytes, PackageSidecarInfo& inf
         return sized;
     }
 
-    for (usize byte = 0; byte < Sha256Digest::Bytes; ++byte) {
+    for (usize byte = 0; byte < ContentHash::Bytes; ++byte) {
         info.sha256.bytes[byte] = bytes[8 + byte];
     }
 
     for (uint32 block = 0; block < count; ++block) {
         const uint8* digest =
-            bytes.Data() + SidecarSectionFixedBytes + usize{Sha256Digest::Bytes} * block;
-        for (usize byte = 0; byte < Sha256Digest::Bytes; ++byte) {
+            bytes.Data() + SidecarSectionFixedBytes + usize{ContentHash::Bytes} * block;
+        for (usize byte = 0; byte < ContentHash::Bytes; ++byte) {
             blocks[block].bytes[byte] = digest[byte];
         }
     }
@@ -1854,7 +1853,7 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
     }
 
     // 지문: 헤더 + 섹션 표(+ tableCrc).
-    Sha256 hash;
+    ContentHasher hash;
     hash.Update(headerBytes.Value());
     hash.Update(tableRead.Value());
     contents.fingerprint.digest = hash.Finish();
@@ -1912,7 +1911,7 @@ Result<void> DecodePackageBulkEntry(const PackageBulkEntry& entry, Span<const ui
         return decoded;
     }
 
-    if (!(Sha256::Hash(Span<const uint8>(raw.Data(), raw.Size())) == entry.sha256)) {
+    if (!(ContentHasher::Hash(Span<const uint8>(raw.Data(), raw.Size())) == entry.sha256)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -2080,7 +2079,7 @@ Result<PackageFingerprint> ReadPackageFingerprint(Allocator& allocator, PackageR
         return Result<Out>::Failure(ErrorCode::CorruptData);
     }
 
-    Sha256 hash;
+    ContentHasher hash;
     hash.Update(Span<const uint8>(header, headerBytes));
     hash.Update(table.View());
     PackageFingerprint fingerprint;
@@ -2229,8 +2228,8 @@ Result<void> VerifySidecarFile(PackageRangeReader& reader, const PackageContents
     }
 
     // 전체와 블록 SHA-256을 함께 흘려 잰다(조각은 블록 경계를 넘지 않는다).
-    Sha256 whole;
-    Sha256 block;
+    ContentHasher whole;
+    ContentHasher block;
     uint64 offset = 0;
     uint64 blockIndex = 0;
     uint64 blockFill = 0;

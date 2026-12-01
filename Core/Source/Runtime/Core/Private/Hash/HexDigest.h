@@ -3,8 +3,8 @@
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
 
-// 고정 길이 digest의 16진 변환이다(Sha256Digest·ContentHash가 함께 쓴다 — 같은 규칙을 두 곳에 두지
-// 않는다).
+// 고정 길이 digest의 16진 변환이다(Sha256Digest·ContentHash·BuildFingerprint가 함께 쓴다 — 같은
+// 규칙을 두 곳에 두지 않는다).
 namespace rocks::detail {
 
 // bytes의 count byte를 소문자 16진수 2 × count자로 out에 쓰고 NUL을 붙인다(out은 2 × count + 1자).

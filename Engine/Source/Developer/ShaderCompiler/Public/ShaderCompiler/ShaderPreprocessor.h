@@ -3,7 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <ShaderCompiler/ShaderSourceTree.h>
@@ -103,7 +103,7 @@ struct ShaderIncludeFile {
     }
 
     String virtualPath;
-    Sha256Digest sha256;
+    ContentHash sha256;
 };
 
 // 전처리 결과다. includes는 이번 전처리가 읽은 모든 파일(엔트리·Platform.rsh 포함, 비활성 구역의

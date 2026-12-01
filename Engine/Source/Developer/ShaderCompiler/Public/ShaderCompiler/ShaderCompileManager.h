@@ -222,7 +222,7 @@ struct ShaderCompileJobResult {
 
     ShaderCompileStatus status = ShaderCompileStatus::InvalidJob;
     // 키(계산했으면)다.
-    Sha256Digest key{};
+    ContentHash key{};
     bool hasKey = false;
     // 너겟에서 온 결과다.
     bool cacheHit = false;
