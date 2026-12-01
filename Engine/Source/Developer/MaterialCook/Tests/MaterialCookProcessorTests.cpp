@@ -36,6 +36,8 @@
 #include <MaterialCook/MaterialShaderBundles.h>
 #include <MaterialCook/MaterialShaderJobCounts.h>
 #include <MaterialCook/MaterialSourceImporter.h>
+#include <MaterialCook/MaterialUsageDerivation.h>
+#include <AssetTestFixtures/TestAssets.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <Material/EngineMaterialIds.h>
@@ -2067,6 +2069,150 @@ TEST(MaterialCook_EngineDefaultMaterialAsset) {
     CHECK(first.Find("path").GetString() == StringView("/Engine/Materials/M_DefaultSurface"));
     CHECK(first.Find("id").GetString() == id.View());
     CHECK(first.Find("type").GetString() == StringView("Material"));
+}
+
+// 시험 메시의 정점 입력 태그다(메시 타입 대신 TestAsset — 12.8절 MS3g).
+constexpr StringView TestVertexInputName = "TestSkinnedMesh";
+
+Result<void> TestVertexInputTags(const AssetTypeHookContext&, AssetTagSink& sink) noexcept {
+    return sink.Add(material::VertexInputTypeTagKey, TestVertexInputName);
+}
+
+// MS3g(12.8절, MS-T11): 색인 역방향 Hard 참조자의 VertexInputType 태그로 사용 대상을 유도한다.
+// 메시(태그를 내는 시험 에셋)가 인스턴스를 거쳐 머티리얼을 쓰면 목록에 들고, 같은 태그는 한 번이며,
+// 메시를 더하면 WriteDerivedKey 키가 바뀌고, 처리기 Record의 정점 입력은 선언 + 유도다.
+TEST(MaterialCook_UsageDerivation) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.allocator;
+    asset_database_test::TempProject root("material-cook-usage");
+    editor_set_test::Project project(allocator, root.Root());
+    AssetDatabaseLock lock;
+    REQUIRE(root.made && project.ready && project.files.Ready() && project.Rebuild());
+    REQUIRE(lock.Acquire(project.layout, 0));
+    AssetTypeHookTable hooks(allocator, scene.env.types);
+    auto token = hooks.Register(GeneratedType<asset_fixture::TestAsset>::Id(),
+                                AssetTypeHooks{&TestVertexInputTags, nullptr, nullptr, nullptr});
+    REQUIRE(token);
+    EditorPackageSetConfig config = editor_set_test::Config(scene.env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(allocator, config);
+    REQUIRE(set.Initialize());
+    scene.editing = &set.Registry();
+
+    constexpr uint64 UsageMaterialIdValue = 0x9d0;
+    constexpr uint64 UsageInstanceIdValue = 0x9d1;
+    constexpr uint64 UsageMeshIdValue = 0x9d2;
+    constexpr uint64 UsageOtherMeshIdValue = 0x9d3;
+    const AssetId materialId = asset_test::FixedId(UsageMaterialIdValue);
+    const auto create = [&](StringView path, TypeId type, uint64 id) noexcept {
+        auto logical = ParseLogicalPath(allocator, path);
+        return logical && set.Create(logical.Value(), type, asset_test::FixedId(id)).IsOk()
+                   ? editor_set_test::RepresentativeOf(set, id)
+                   : ObjectHandle{};
+    };
+
+    const ObjectHandle material =
+        create("/Game/UsageMaterial", GeneratedType<Material>::Id(), UsageMaterialIdValue);
+    REQUIRE(!material.IsNull());
+    REQUIRE(scene.BuildGraph(material, false));
+    REQUIRE(set.Save(materialId, lock, EditorSaveOptions{}));
+    const ObjectHandle instance =
+        create("/Game/UsageInstance", GeneratedType<MaterialInstance>::Id(), UsageInstanceIdValue);
+    REQUIRE(!instance.IsNull());
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        set.Registry(), instance, [&](MaterialInstance& value) noexcept {
+            return set.Registry()
+                .SetReference(set.Access(), instance, value.parent, material)
+                .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(UsageInstanceIdValue), lock, EditorSaveOptions{}));
+
+    MaterialCookProcessor processor(allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
+                                    nullptr);
+    const auto derivedKey = [&]() noexcept {
+        auto entry = project.index.FindById(materialId);
+        NuggetKeyWriter writer;
+        auto wrote = entry ? processor.WriteDerivedKey(writer, *entry.Value(), project.index)
+                           : Result<bool>::Failure(ErrorCode::NotFound);
+        if (!wrote || !wrote.Value()) {
+            return Sha256Digest{};
+        }
+
+        auto key = writer.Finish();
+        return key ? key.Value() : Sha256Digest{};
+    };
+
+    // 태그 없는 참조자(인스턴스가 아닌 머티리얼 사용자)는 유도에 들지 않는다 — 유도가 없으면 키도
+    // 쓰지 않는다.
+    constexpr uint64 UsageUntaggedIdValue = 0x9d4;
+    const ObjectHandle untagged =
+        create("/Game/UsageUntagged", GeneratedType<asset_fixture::TestRequiredAsset>::Id(),
+               UsageUntaggedIdValue);
+    REQUIRE(!untagged.IsNull());
+    REQUIRE(asset_test::WithBorrow<asset_fixture::TestRequiredAsset>(
+        set.Registry(), untagged, [&](asset_fixture::TestRequiredAsset& value) noexcept {
+            return set.Registry()
+                .SetReference(set.Access(), untagged, value.target, material)
+                .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(UsageUntaggedIdValue), lock, EditorSaveOptions{}));
+    Array<String> derived(allocator);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
+    CHECK(derived.IsEmpty());
+    CHECK(derivedKey() == Sha256Digest{});
+    const Sha256Digest before = derivedKey();
+
+    // 메시 하나는 인스턴스를, 다른 하나는 머티리얼을 직접 쓴다(같은 태그 — 목록에 한 번).
+    const ObjectHandle mesh =
+        create("/Game/UsageMesh", GeneratedType<asset_fixture::TestAsset>::Id(), UsageMeshIdValue);
+    const ObjectHandle other =
+        create("/Game/UsageOtherMesh", GeneratedType<asset_fixture::TestAsset>::Id(),
+               UsageOtherMeshIdValue);
+    REQUIRE(!mesh.IsNull() && !other.IsNull());
+    REQUIRE(asset_test::WithBorrow<asset_fixture::TestAsset>(
+        set.Registry(), mesh, [&](asset_fixture::TestAsset& value) noexcept {
+            return set.Registry().AddReference(set.Access(), mesh, value.hardList, instance).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<asset_fixture::TestAsset>(
+        set.Registry(), other, [&](asset_fixture::TestAsset& value) noexcept {
+            return set.Registry()
+                .AddReference(set.Access(), other, value.hardList, material)
+                .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(UsageMeshIdValue), lock, EditorSaveOptions{}));
+    REQUIRE(set.Save(asset_test::FixedId(UsageOtherMeshIdValue), lock, EditorSaveOptions{}));
+
+    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
+    REQUIRE(derived.Size() == 1);
+    CHECK(derived[0].View() == TestVertexInputName);
+    const Sha256Digest after = derivedKey();
+    CHECK(!(after == Sha256Digest{}));
+    CHECK(!(before == after));
+
+    // Record 정점 입력 = 선언(없음) + 유도다.
+    const EditorPackageInfo* info = set.Find(materialId);
+    REQUIRE(info != nullptr);
+    uint64 opens = 0;
+    EditorDependencyOpener dependencies(set, opens);
+    CookOut out(allocator);
+    CookContext context = scene.Context(info->package, UsageMaterialIdValue, out);
+    context.registry = &set.Registry();
+    context.access = set.Access();
+    context.bulkSource = info->store;
+    context.dependencies = &dependencies;
+    context.index = &project.index;
+    MaterialShaderBundleRecord record(allocator);
+    REQUIRE(processor.BuildBundles(context, record));
+    // 선언(StaticMesh)이 먼저, 유도가 그 뒤이고 같은 id는 한 번이다.
+    REQUIRE(record.vertexInputTypes.Size() >= 1);
+    CHECK(record.vertexInputTypes[record.vertexInputTypes.Size() - 1] ==
+          shader::ShaderTypeNameHash(TestVertexInputName));
+    for (usize at = 0; at < record.vertexInputTypes.Size(); ++at) {
+        for (usize other = at + 1; other < record.vertexInputTypes.Size(); ++other) {
+            CHECK(record.vertexInputTypes[at] != record.vertexInputTypes[other]);
+        }
+    }
 }
 
 ROCKS_SHADER_TYPE_NAME(NeverMaterialName, "MaterialCookNeverMaterial");

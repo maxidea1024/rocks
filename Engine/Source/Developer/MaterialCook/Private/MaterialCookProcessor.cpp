@@ -20,6 +20,7 @@
 #include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookProcessor.h>
+#include <MaterialCook/MaterialUsageDerivation.h>
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialReferenceSync.h>
@@ -356,6 +357,33 @@ private:
             }
 
             const uint64 id = shader::ShaderTypeNameHash(lease.Value().View());
+            if (auto pushed = bundles.vertexInputTypes.TryPushBack(id); !pushed) {
+                return pushed;
+            }
+        }
+
+        // 색인 역방향 Hard 참조자의 정점 입력 태그를 더한다(12.8절 MS3g — 선언 다음, 같은 id는 한
+        // 번).
+        if (context_.index == nullptr) {
+            return Result<void>::Success();
+        }
+
+        Array<String> derived(allocator_);
+        if (auto listed = DeriveMaterialVertexInputs(*context_.index, assetId_, derived); !listed) {
+            return listed;
+        }
+
+        for (const String& name : derived) {
+            const uint64 id = shader::ShaderTypeNameHash(name.View());
+            bool known = false;
+            for (const uint64 existing : bundles.vertexInputTypes) {
+                known = known || existing == id;
+            }
+
+            if (known) {
+                continue;
+            }
+
             if (auto pushed = bundles.vertexInputTypes.TryPushBack(id); !pushed) {
                 return pushed;
             }
@@ -918,6 +946,27 @@ MaterialCookProcessor::CatalogFor(NamePool& names) const noexcept {
     catalog_ = Move(made.Value());
     catalogNames_ = &names;
     return Result<const MaterialCookCatalog*>::Success(catalog_.Get());
+}
+
+Result<bool> MaterialCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
+                                                    const AssetIndexEntry& entry,
+                                                    const AssetIndex& index) const noexcept {
+    Array<String> inputs(*allocator_);
+    if (auto derived = DeriveMaterialVertexInputs(index, entry.id, inputs); !derived) {
+        return Result<bool>::Failure(derived.Error());
+    }
+
+    // 유도가 없으면 쓰지 않는다(cookKey가 사용 대상 없는 머티리얼에서 바뀌지 않는다).
+    if (inputs.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
+    writer.WriteList(inputs.Size());
+    for (const String& name : inputs) {
+        writer.WriteString(name.View());
+    }
+
+    return Result<bool>::Success(true);
 }
 
 void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,

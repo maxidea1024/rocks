@@ -205,6 +205,14 @@ MS3(15.2절)은 다섯 묶음으로 나눈다. 묶음마다 교차 리뷰(두 �
     - 묶음 원천 경계: 너겟 Record 손상(집합 id 불일치)은 Reject로 치우고(남기면 실행마다 다시 만들고 처리기의 다음 Put이 Conflict다) 다시 만들기, hook 없으면 Report. 너겟 읽기 I/O 실패는 영어 Warning(필수 캐시면 오류). 프로필 형식이 Record에 없음 → Report. verify인데 hook 없음 → Report(있는 Record로 조용히 통과하지 않는다).
     - 넘긴 시험(근거): 레이어 안·함수 인스턴스 경유 기본값은 MS6(함수 인스턴스·레이어 fixture)과 함께, MaterialSample 안·atlas 행 기본값은 MS3g 부분 쿠킹 fixture(다른 머티리얼·커브 에셋 의존)와 함께 둔다. lowering 버전은 설정 키가 엔진 노드 정의 전부를 정의 순으로 쓰는 것으로 담고(정의 표가 정적이라 시험에서 바꿀 수 없다), 의존 대조 실패(`MaterialDependencyUndeclared`)는 엔진 노드의 참조 선언으로는 닿지 않는다 — 플러그인 카탈로그 연결(ModuleLoader 단계) 때 시험 노드로 둔다.
 
+**MS3g 사용 대상 유도(개정 59 — 8.4절, AssetSystem 개정 요청 MAS5 반영).**
+- **AssetCooker(MAS5).** 처리기 hook `CookProcessor::WriteDerivedKey(writer, entry, index)`(기본 없음 — 오류: 색인 조회 실패)를 cookKey 지역 입력에 더한다(`WriteSettingsKey` 다음, 콘텐츠 해시 앞). 쿠킹 문맥에 `CookContext::index`(쿠킹 색인 — 처리기가 Cook에서 같은 유도를 한다, 문맥 없는 호스트는 null).
+- **태그.** 메시 에셋은 쓰는 정점 입력 타입마다 패키지 태그 `VertexInputType` = 정점 입력 타입 이름(RenderBase 10.2절 — 예 `StaticMesh`, morph 있는 skinned는 그 이름)을 낸다(MaterialSchema `VertexInputTypeTagKey` — 메시 세션 요청, 태그 hook은 메시 타입 소유). 색인이 태그를 들고 있으므로 유도는 패키지를 열지 않는다.
+- **유도.** MaterialCook `DeriveMaterialVertexInputs(index, material, out)`: 머티리얼을 Hard로 참조하는 항목을 따라가며(MaterialInstance면 그 인스턴스를 Hard로 참조하는 항목으로 계속 — 방문 집합으로 한 번씩) 참조자의 `VertexInputType` 태그 값을 모은다(byte 순·중복 없음). 같은 id가 둘인 항목도 태그를 읽는다(쿠커가 DuplicateAssetId로 따로 진단한다).
+- **cookKey와 Record.** Material 처리기 `WriteDerivedKey`가 유도 목록(수 + 이름)을 쓴다 — 메시가 생기거나 태그가 바뀌면 cookKey가 바뀌어 부분 쿠킹 대상에 든다(색인은 프로젝트 전체라 부분·전체 쿠킹이 같은 목록이다). Cook은 `context.index`가 있으면 같은 유도를 해 선언 `usage`와 합친 정점 입력을 Record에 담는다(선언 순 다음 유도 순, 같은 id는 한 번). 번역 키·결과에는 넣지 않는다(8.4절).
+- **시험(MS-T11).** 에디터 패키지 집합(디스크 임시 프로젝트)에 머티리얼과 태그 hook을 건 시험 에셋(메시 대신 — Hard 참조), 인스턴스 경유 참조자를 저장해 색인으로: 유도 목록(직접·인스턴스 경유·중복 없음·태그 없는 참조자 무시), 메시 추가 전후 `WriteDerivedKey` 키가 다름, Cook Record 정점 입력 = 선언 + 유도. 부분·전체 쿠킹 결과 동일은 색인이 프로젝트 전체라 같은 목록에서 따른다(쿠커 부분 쿠킹 시험은 cookKey 변화로 대상에 드는 것을 이미 본다).
+- MaterialSample 안·atlas 행 기본값의 적중·미적중 시험(MS3d5에서 넘김)은 MS6 함수 인스턴스·레이어 fixture와 함께 둔다 — 다른 머티리얼·커브 에셋 의존 fixture가 그때 같이 생긴다.
+
 **MS3f 머티리얼 셰이더 컴파일(Renderer RS0a1 뒤, 개정 46).** 라이브러리 단계(셰이더 시스템 SSD85–SSD92 — 묶음 원천 Collect, 조합 열거, 머티리얼 job `warningsAsErrors = false`, Project 항목 키 = 묶음 id, Collision·Inconsistent·UnknownVertexInput)는 이미 있으므로 MS3f의 머티리얼 쪽 일은 실제 사슬의 확인이다.
 - 완료 기준 시험(MaterialCook): 처리기가 실제 형식 정의(`D3D12_SM6` — 호스트가 못 만들면 SKIP)의 사실로 쿠킹한 머티리얼(사용 대상 StaticMesh)의 묶음을 `MaterialShaderBundles::Collect`로 받아, RendererShaders 타입·정점 입력 타입을 등록한 등록부로 `CompileShaderLibrary`(Project)를 돌린다. job 실패·묶음 문제가 없고, 라이브러리에 (묶음 id, pass 타입, StaticMesh, 퍼뮤테이션 0) 항목이 거르기 표(Renderer 21.4절)대로 있다 — 시험 머티리얼은 Unlit·Opaque·PDO라 머티리얼 pass 타입 넷 모두다.
 - 생성 원문의 `[branch] if (상수 조건)`이 FXC에서 X3554 경고를 낸다(rocks-80 보고). UE `HLSLMaterialTranslator`도 동적 분기에 같은 `[branch]`를 쓰고 머티리얼 job은 경고를 오류로 하지 않으므로 바꾸지 않는다.

@@ -56,6 +56,9 @@ struct CookArtifactRequest {
     // 단계가 CloseOpened로 닫는다(엔진 전용 쿠킹은 엔진 전용 배치의 집합 — AssetSystem 10.4절).
     // 시험은 null일 수 있다.
     EditorPackageSet* editorPackages = nullptr;
+    // 이번 쿠킹의 색인이다(처리기 유도 입력 — 다시 만들기가 Cook과 같은 유도를 한다, MaterialSystem
+    // 12.8절 MS3g). 시험은 null일 수 있다.
+    const AssetIndex* index = nullptr;
 };
 
 // 새로 만든 artifact 하나다.

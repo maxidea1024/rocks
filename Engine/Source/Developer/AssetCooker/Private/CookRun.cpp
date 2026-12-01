@@ -202,6 +202,7 @@ private:
         context.access = packages.Access();
         context.package = info.package;
         context.entry = &entry;
+        context.index = request_.index;
         context.cookKey = key.cookKey;
         context.profile = request_.profile;
         context.profileSettings = request_.profileSettings;
