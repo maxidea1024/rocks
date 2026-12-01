@@ -27,7 +27,7 @@ namespace RocksExportAutomationPrivate
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportSha256Test, "RocksExport.Sha256", RocksExportAutomationPrivate::Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportBlake3Test, "RocksExport.Blake3", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportNumberFormatTest, "RocksExport.NumberFormat", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportJsonWriterTest, "RocksExport.JsonWriter", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportPropertyDumpTest, "RocksExport.PropertyDump", RocksExportAutomationPrivate::Flags)
@@ -42,9 +42,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportSubstrateTest, "RocksExport.Substra
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportBakingTest, "RocksExport.MaterialBaking", RocksExportAutomationPrivate::Flags)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRocksExportMeshWriterTest, "RocksExport.MeshWriterEdgeCases", RocksExportAutomationPrivate::Flags)
 
-bool FRocksExportSha256Test::RunTest(const FString&)
+bool FRocksExportBlake3Test::RunTest(const FString&)
 {
-	return RocksExportAutomationPrivate::Report(*this, &RocksExportSelfTest::RunSha256);
+	return RocksExportAutomationPrivate::Report(*this, &RocksExportSelfTest::RunBlake3);
 }
 
 bool FRocksExportNumberFormatTest::RunTest(const FString&)
