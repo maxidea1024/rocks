@@ -7,6 +7,7 @@
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/NodePropertyReader.h>
 #include <Meta/TypeSchema.h>
@@ -1244,6 +1245,95 @@ TEST(MaterialSchema_DefinitionsMatchCatalogFile) {
 
     CHECK(rows > 0);
     CHECK(definitions == rows + 1);
+}
+
+// UXR12(19.2.2절 (c)): 실행 표가 목록 파일의 (unrealClass, node, status)와 같고(행 수·각 행), 표는
+// unrealClass byte 순 엄격 오름차순이다. 찾기는 목록 키 그대로이고(U 없는 이름·대소문자 다름은
+// 없음), 구현 행의 node는 등록 정의가 있다.
+TEST(MaterialSchema_UnrealClassTableMatchesCatalogFile) {
+    SystemAllocator allocator;
+    String path(allocator);
+    REQUIRE(CatalogPath(path));
+    Array<uint8> bytes(allocator);
+    bool existed = false;
+    REQUIRE(ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxCatalogFileBytes, bytes,
+                          existed));
+    REQUIRE(existed);
+    JsonDocument document(allocator);
+    REQUIRE(document.Parse(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()))
+                .code == JsonErrorCode::None);
+    const JsonValue entries = document.Root().Find("entries");
+    REQUIRE(entries.IsArray());
+
+    struct StatusName {
+        MaterialUnrealClassStatus status;
+        StringView name;
+    };
+
+    static constexpr StatusName names[] = {
+        {MaterialUnrealClassStatus::Implemented, "Implemented"},
+        {MaterialUnrealClassStatus::PrerequisiteMissing, "PrerequisiteMissing"},
+        {MaterialUnrealClassStatus::Plugin, "Plugin"},
+        {MaterialUnrealClassStatus::CommonGraph, "CommonGraph"},
+        {MaterialUnrealClassStatus::Abstract, "Abstract"},
+        {MaterialUnrealClassStatus::Excluded, "Excluded"},
+    };
+
+    const Span<const MaterialUnrealClassEntry> table = MaterialUnrealClassEntries();
+    CHECK(table.Size() == entries.Size());
+    for (usize index = 1; index < table.Size(); ++index) {
+        CHECK(StringView::CompareBytes(table[index - 1].unrealClass, table[index].unrealClass) < 0);
+    }
+
+    for (usize index = 0; index < entries.Size(); ++index) {
+        const JsonValue entry = entries.At(index);
+        const StringView unrealClass = entry.Find("unrealClass").GetString();
+        const MaterialUnrealClassEntry* found = FindMaterialNodeForUnrealClass(unrealClass);
+        if (found == nullptr) {
+            test::RecordFailure("unreal class table row missing", __FILE__, __LINE__);
+            continue;
+        }
+
+        StringView status;
+        for (const StatusName& name : names) {
+            status = name.status == found->status ? name.name : status;
+        }
+
+        if (found->node != entry.Find("node").GetString() ||
+            status != entry.Find("status").GetString()) {
+            test::RecordFailure("unreal class table row differs", __FILE__, __LINE__);
+        }
+    }
+
+    const MaterialUnrealClassEntry* add = FindMaterialNodeForUnrealClass("UMaterialExpressionAdd");
+    REQUIRE(add != nullptr);
+    CHECK(add->node == StringView("Material.Add"));
+    CHECK(add->status == MaterialUnrealClassStatus::Implemented);
+    CHECK(FindMaterialNodeForUnrealClass("MaterialExpressionAdd") == nullptr);
+    CHECK(FindMaterialNodeForUnrealClass("umaterialexpressionadd") == nullptr);
+    CHECK(FindMaterialNodeForUnrealClass("") == nullptr);
+    const MaterialUnrealClassEntry* custom =
+        FindMaterialNodeForUnrealClass("UMaterialExpressionCustom");
+    REQUIRE(custom != nullptr);
+    CHECK(custom->node == StringView("Material.CustomHlsl"));
+
+    // 구현·TODO 행의 node는 엔진 정의가 있다(표 기준 대조 — DefinitionsMatchCatalogFile는 목록 파일
+    // 기준이라, 표만 잘못 고친 경우를 여기서 잡는다).
+    for (const MaterialUnrealClassEntry& row : table) {
+        if (row.status != MaterialUnrealClassStatus::Implemented &&
+            row.status != MaterialUnrealClassStatus::PrerequisiteMissing) {
+            continue;
+        }
+
+        bool defined = false;
+        for (Span<const MaterialNodeDefinition> group : BuiltinMaterialNodeGroups()) {
+            for (const MaterialNodeDefinition& definition : group) {
+                defined = defined || definition.type == row.node;
+            }
+        }
+
+        CHECK(defined);
+    }
 }
 
 } // namespace material_schema_tests_file
