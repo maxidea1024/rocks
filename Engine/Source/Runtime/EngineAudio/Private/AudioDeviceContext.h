@@ -619,7 +619,9 @@ private:
         Started,
         // 믹서 voice·스트림 슬롯이 없다(다음 묶음에 다시 — 3.41.1절 여유 부족).
         NoRoom,
+        // 스트림 슬롯이 없다(좁은 풀·넓은 풀 — 3.50.7절).
         NoStreamSlot,
+        NoWideStreamSlot,
         // 기본 버스 plan을 아직 게시하지 못했다(미채택 plan이 둘 — 다음 묶음에 다시, 3.45.8절).
         BusPending,
         // clip 등록 실패 등 시작할 수 없다.
@@ -704,7 +706,14 @@ private:
     void DetachVoice(uint32 slot, ControlBatch& batch, uint64 now,
                      uint32 stealFadeFrames = 0) noexcept;
     void ReleaseDeferredVoice(uint32 slot, uint64 now) noexcept;
-    bool CutStoppingVoice(bool streamOnly) noexcept;
+    // 끊을 정지 voice의 범위다(3.50.7절): 아무 voice, 좁은 풀·넓은 풀 스트림 슬롯을 쥔 voice.
+    enum class StreamPool : uint8 {
+        Any,
+        Narrow,
+        Wide
+    };
+
+    bool CutStoppingVoice(StreamPool streamPool) noexcept;
     void EndVoiceless(uint32 slot, PlaybackEndReason reason, ControlBatch& batch) noexcept;
     // shortSound면 짧은 one-shot 판정(UE SoundIsAudible — AD 6355–6380)이다: PlayWhenSilent는
     // 허용값과 상관없이, focus 거리 배수(에셋·전역)가 1이 아니면 늘 들린다. 아니면 가상화
@@ -889,6 +898,8 @@ private:
     const audio::AudioDecoderTable* decoders_ = nullptr;
     SharedPtr<AudioChunkCache> chunkCache_;
     uint32 maxActiveVoices_ = 0;
+    // 지금 실효 상한이다(묶음의 voiceLimit — maxActiveVoices_ 이하, 3.50.9절).
+    uint32 activeVoiceLimit_ = 0;
     // 게임 재생 슬롯과 같은 색인이다(MaxPlaybacks).
     Array<Record> records_;
     // voice 색인 → 재생 슬롯 + 1(0 = 없음 — 분리 voice도 0이다).

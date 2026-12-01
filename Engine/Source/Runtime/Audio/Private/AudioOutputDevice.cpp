@@ -96,7 +96,30 @@ AudioOutputDevice::TryOpen(const AudioMixerConfig& mixerConfig,
 
     device.backend_ = Move(backend);
     if (device.backend_) {
-        if (auto opened = device.OpenWith(*device.backend_, mixerConfig, effective); !opened) {
+        // 스레드 렌더는 backend Open·Close를 장치 작업 스레드에서 한다(3.50.8절 — COM 스레드
+        // 일관성). 스레드를 만들지 못하면 이 스레드에서 연다(교체는 그 뒤 Unsupported).
+        if (options.renderMode == AudioRenderMode::Thread) {
+            if (auto thread = device.StartSwapThread(); !thread) {
+                Log::Warning(LogAudio, "Audio device thread could not start ({Error})",
+                             ErrorCodeName(thread.Error()));
+            }
+        }
+
+        struct OpenCall {
+            AudioOutputDevice* device;
+            const AudioMixerConfig* config;
+            const AudioOutputRequest* request;
+            Result<void> result = Result<void>::Success();
+        };
+        OpenCall call{&device, &mixerConfig, &effective};
+        device.RunOnDeviceThread(
+            [](void* context) noexcept {
+                auto& open = *static_cast<OpenCall*>(context);
+                open.result =
+                    open.device->OpenWith(*open.device->backend_, *open.config, *open.request);
+            },
+            &call);
+        if (Result<void>& opened = call.result; !opened) {
             // 실 backend 실패는 Null로 진행하고 원래 오류를 남긴다(3.33.4절). 설정 오류와 메모리
             // 부족은 Null로도 같으므로 그대로 돌려준다.
             if (opened.Error() == ErrorCode::InvalidArgument ||
@@ -292,7 +315,11 @@ void AudioOutputDevice::Close() noexcept {
         Log::Info(LogAudio, "Audio output closed: {Backend}", info_.backendName);
     }
 
-    CloseActive();
+    // 진행 중인 교체가 끝난 뒤 장치 작업 스레드에서 닫는다(3.50.8절 — 연 스레드에서 닫는다).
+    RunOnDeviceThread(
+        [](void* context) noexcept { static_cast<AudioOutputDevice*>(context)->CloseActive(); },
+        this);
+    StopSwapThread();
     backend_.Reset();
 }
 

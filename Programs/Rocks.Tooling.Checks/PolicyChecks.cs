@@ -286,6 +286,7 @@ public static partial class PolicyChecks
     /// 내용 전체를 <c>#if ROCKS_PLATFORM_WINDOWS</c>로 감싸 다른 플랫폼에서는 비고(공개 헤더 단독 컴파일 검사), native backend 소스만
     /// 포함한다. PlatformBoundary가 감쌈·위치·포함 범위를 검사한다.</item>
     /// <item>Programs/Commandlet/Private/Win64/</item>
+    /// <item>Programs/AudioBench/Private/{Win64,Mac}/: 오디오 부하 측정 도구의 기기 설명(CPU 이름·OS·주파수·전원).</item>
     /// <item>Programs/LaunchTests/Private/{Win64,Posix}/: Launch 내장 모드 시험 호스트(호스트 진입점·처리되지 않은 예외 처리).</item>
     /// <item>Engine/Source/{Runtime,Developer}/&lt;Module&gt;/Private/{Win64,Mac,Posix,Apple,Android}/: 창·그래픽
     /// backend처럼 OS SDK를 직접 쓰는 엔진 모듈 구현. 공개 헤더(Public/)와 공통 구현은 여전히 금지다.</item>
@@ -297,6 +298,12 @@ public static partial class PolicyChecks
         if (parts.Length >= 5 && parts[0] == "Programs" && parts[1] == "Commandlet" && parts[2] == "Private")
         {
             return parts[3] == "Win64";
+        }
+
+        // 오디오 부하 측정 도구의 기기 설명(CPU 이름·OS·주파수·전원 — Docs/Design/AudioSystem 3.50.10절)이다.
+        if (parts.Length >= 5 && parts[0] == "Programs" && parts[1] == "AudioBench" && parts[2] == "Private")
+        {
+            return parts[3] is "Win64" or "Mac";
         }
 
         // Launch 시험 실행 파일의 내장 호스트(자기 진입점과 OS 크래시 처리를 가진 호스트, CrashHandlingAndLaunch.ko.md 8.8절).

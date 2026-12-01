@@ -54,6 +54,11 @@ struct AudioControlStats {
     // (3.40.3절).
     uint32 activeStreams = 0;
     uint64 streamSlotRejects = 0;
+    // 그 가운데 8채널 넓은 풀(2채널 초과 재생 — 3.50.7절)의 잡은 수와 거부 수(누계)다.
+    uint32 activeWideStreams = 0;
+    // 지금 실효 voice 상한이다(audio.voices.count·scale을 반영한 값 — 3.50.9절).
+    uint32 effectiveVoiceLimit = 0;
+    uint64 wideStreamSlotRejects = 0;
     // 지금 일시정지된 재생 수다(3.44.2절 — 현재값).
     uint32 pausedPlaybacks = 0;
     // 믹서의 읽지 않은 누적을 읽지 못해 커서 진행을 다음 묶음으로 미룬 수다(누계 — 3.44.6절).

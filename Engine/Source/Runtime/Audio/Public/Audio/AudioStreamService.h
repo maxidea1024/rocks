@@ -37,21 +37,26 @@ enum class AudioStreamServiceMode : uint8 {
 
 // 슬롯 수·링 용량의 기본값과 상한이다(3.40.3절 CVar 기본: 슬롯은 voice 상한의 여유 배수).
 inline constexpr uint32 DefaultMaxStreams = 64;
+// 8채널 링 넓은 풀 슬롯 수의 기본값이다(3.50.7절 — 2채널 초과 재생 전용).
+inline constexpr uint32 DefaultWideStreams = 16;
 inline constexpr uint32 MaxStreamSlots = 1024;
 // 활성 슬롯이 있을 때 깨우기 대기 시한이다(refill 신호를 놓친 경우의 안전망).
 inline constexpr uint32 StreamPumpTimeoutMs = 10;
 
 struct AudioStreamServiceConfig {
+    // 2채널 링 좁은 풀 슬롯 수와 8채널 링 넓은 풀 슬롯 수다(합 ≤ MaxStreamSlots — 3.50.7절).
     uint32 maxStreams = DefaultMaxStreams;
+    uint32 wideStreams = DefaultWideStreams;
     uint32 ringFrames = StreamRingMinFrames;
     AudioStreamServiceMode mode = AudioStreamServiceMode::Thread;
 };
 
 class ROCKS_AUDIO_API AudioStreamService {
 public:
-    // 서비스와 슬롯 링을 만든다(Thread 방식도 스레드는 Start가 띄운다). maxStreams가 0이거나
-    // MaxStreamSlots를 넘거나 ringFrames가 링 범위 밖이면 InvalidArgument, 깨우기 신호 초기화
-    // 실패는 Unsupported, 할당 실패는 OutOfMemory다.
+    // 서비스와 슬롯 링을 만든다(Thread 방식도 스레드는 Start가 띄운다). 좁은 풀 슬롯(앞 maxStreams
+    // 개)은 NarrowStreamChannels 링, 넓은 풀 슬롯(뒤 wideStreams개)은 MaxStreamChannels 링이다.
+    // maxStreams가 0이거나 두 풀의 합이 MaxStreamSlots를 넘거나 ringFrames가 링 범위 밖이면
+    // InvalidArgument, 깨우기 신호 초기화 실패는 Unsupported, 할당 실패는 OutOfMemory다.
     [[nodiscard]] static Result<UniquePtr<AudioStreamService>>
     TryCreate(Allocator& allocator, const AudioStreamServiceConfig& config) noexcept;
 
@@ -80,9 +85,14 @@ public:
 
     // --- 제어 쪽 ---
 
-    // 빈 슬롯을 잡고 그 링을 channels(1–2) 채널로 비운다. 빈 슬롯이 없으면 CapacityExceeded,
-    // channels가 범위 밖이면 InvalidArgument다.
+    // 빈 슬롯을 잡고 그 링을 channels 채널로 비운다. channels ≤ NarrowStreamChannels면 좁은 풀,
+    // 그 위는 넓은 풀에서만 잡는다(서로 빌려 쓰지 않는다 — 3.50.7절). 그 풀에 빈 슬롯이 없으면
+    // CapacityExceeded, channels가 1–MaxStreamChannels 밖이면 InvalidArgument다.
     Result<uint32> AcquireSlot(uint32 channels) noexcept;
+    // slot이 넓은 풀 슬롯인지다.
+    bool IsWideSlot(uint32 slot) const noexcept {
+        return slot >= config_.maxStreams;
+    }
 
     // 잡은 슬롯의 링이다.
     AudioStreamRing& Ring(uint32 slot) noexcept;
@@ -102,8 +112,9 @@ public:
     // 슬롯을 돌려준다. IsReturned가 true여야 한다(아니면 Busy).
     Result<void> ReleaseSlot(uint32 slot) noexcept;
 
-    // 잡은 슬롯 수다(진단).
+    // 잡은 슬롯 수와 그 가운데 넓은 풀 슬롯 수다(진단).
     uint32 AcquiredSlots() const noexcept;
+    uint32 AcquiredWideSlots() const noexcept;
 
     // --- 실행 ---
 

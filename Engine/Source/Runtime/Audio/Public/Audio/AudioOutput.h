@@ -70,6 +70,14 @@ struct AudioOutputFormat {
     AudioChannel devicePositions[MaxDeviceChannels] = {};
 };
 
+// 장치 이벤트 bit다(AudioOutputBackend::PollDeviceEvents — 3.50.8절 장치 교체 계기).
+// - Lost: 열린 장치를 잃었다(OS 알림 또는 Rocks가 멈추지 않았는데 장치가 돌지 않음).
+// - DefaultChanged: 기본 장치로 열었는데 기본 재생 장치가 바뀌었다.
+// - Rerouted: 플랫폼이 경로를 바꾸고 장치를 멈춘 채 두었다(AAudio).
+inline constexpr uint32 AudioDeviceEventLost = 1u << 0;
+inline constexpr uint32 AudioDeviceEventDefaultChanged = 1u << 1;
+inline constexpr uint32 AudioDeviceEventRerouted = 1u << 2;
+
 // 장치 칸 → 레이아웃 칸 표에서 0을 쓰는 장치 칸이다.
 inline constexpr uint8 SilentDeviceChannel = 0xFF;
 
@@ -135,6 +143,12 @@ public:
     virtual Result<uint32> EnumerateDevices(Span<AudioDeviceInfo> out) noexcept = 0;
     virtual const char* Name() const noexcept = 0;
     virtual int32 LastNativeError() const noexcept = 0;
+
+    // 장치 이벤트(AudioDeviceEvent* bit — OS·라이브러리 알림과 상태 확인)를 읽고 지운다(아무
+    // 스레드 — 원자값만, 3.50.8절). 알림을 내지 않는 backend는 0이다.
+    virtual uint32 PollDeviceEvents() noexcept {
+        return 0;
+    }
 };
 
 // backend 하나를 만드는 함수다. ClientOnly 모듈(AudioMiniaudio)이 등록한다(3.33.6절).

@@ -865,6 +865,64 @@ TEST(Audio_Output_TimerNullDeliversThenStops) {
     CHECK(output->CallbackCount() == stopped);
 }
 
+// 렌더 시간 계측(3.50.10절): 수동 렌더는 렌더한 블록마다 표본 하나이고 깨움 지연은 재지 않는다.
+// 스레드 렌더는 장치 콜백(여기서는 Null Manual Pump)이 칸을 비운 뒤 AudioRT가 깨어날 때 깨움 지연
+// 표본을 남긴다. 기간은 blockFrames / rate다.
+TEST(Audio_Output_RenderTimingCounts) {
+    SystemAllocator allocator;
+    {
+        FakeBackendLog log;
+        auto device = OpenOrDie(ConfigOf(), MakeFake(allocator, log), RequestOf(Block),
+                                ManualOptions(), allocator);
+        AudioRenderTiming timing = device->RenderTimingSnapshot();
+        CHECK(timing.periodNanoseconds == uint64{Block} * 1000000000ull / Rate);
+        CHECK(timing.render.samples == device->RenderCountersSnapshot().renderedBlocks);
+        CHECK(timing.render.samples > 0 && timing.wake.samples == 0);
+        float buffer[Block * 2] = {};
+        AudioOutputView view;
+        view.data = buffer;
+        view.frames = Block;
+        view.channels = 2;
+        log.callback->Fill(view);
+        device->RenderAvailable();
+        timing = device->RenderTimingSnapshot();
+        CHECK(timing.render.samples == device->RenderCountersSnapshot().renderedBlocks);
+        CHECK(HistogramCount(timing.render) == timing.render.samples);
+        CHECK(timing.wake.samples == 0);
+        device->Close();
+    }
+
+    FakeBackendLog log;
+    FakeBackendConfig config;
+    config.startError = ErrorCode::Unsupported;
+    AudioOutputDeviceOptions options;
+    options.nullMode = NullAudioOutputMode::Manual;
+    auto device = OpenOrDie(ConfigOf(), MakeFake(allocator, log, config), RequestOf(Block), options,
+                            allocator);
+    REQUIRE(device->NullOutput() != nullptr);
+    // AudioRT가 링을 채우고 기다릴 때마다 한 블록을 비운다(대기 중 신호 — 렌더 중 신호는 버린다).
+    NullAudioOutput* output = device->NullOutput();
+    uint64 written = device->Ring().WrittenBlocks();
+    output->Pump(Block);
+    CHECK(WaitForProgress([&device, output, &written]() noexcept {
+        if (device->RenderTimingSnapshot().wake.samples >= 1) {
+            return true;
+        }
+
+        const uint64 now = device->Ring().WrittenBlocks();
+        if (now != written) {
+            written = now;
+            output->Pump(Block);
+        }
+
+        return false;
+    }));
+    device->Close();
+    const AudioRenderTiming timing = device->RenderTimingSnapshot();
+    CHECK(timing.render.samples == device->RenderCountersSnapshot().renderedBlocks);
+    CHECK(HistogramCount(timing.wake) == timing.wake.samples);
+}
+
 TEST(Audio_Output_ThreadModeStartFailureRestartsForNull) {
     // 스레드 방식에서 실 backend Start가 실패하면 AudioRT를 멈추고 Null로 다시 시작한다. 계수·링은
     // 앞 시도 것을 남기지 않는다.

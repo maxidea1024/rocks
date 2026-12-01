@@ -333,6 +333,10 @@ TEST(EngineAudio_DiagnosticsDescribe) {
     CHECK(Contains(stats.View(), "audio voices active=1 "));
     CHECK(Contains(stats.View(), "audio mixer clipped=0 "));
     CHECK(Contains(stats.View(), "audio output underrunCallbacks="));
+    // 렌더 시간 줄(3.50.10절): 수동 렌더라 깨움 지연 표본은 없다.
+    CHECK(Contains(stats.View(), "audio render blocks="));
+    CHECK(Contains(stats.View(), "% maxUs="));
+    CHECK(Contains(stats.View(), " wakes=0 wakeP99.9<=0% wakeMaxUs=0"));
 }
 
 // 콘솔 명령: 서브시스템에 묶여 다음 Sync(엔진 프레임)에 돌고 sink에 줄을 쓴다. 인자 오류는

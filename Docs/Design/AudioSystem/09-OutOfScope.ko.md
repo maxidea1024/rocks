@@ -17,3 +17,7 @@
 - Interchange 오디오 번역기.
 - 형상 기반 자동 음향(레이 트레이싱 울림 계산). 필요하면 AU10 공간화 확장 위 후속 항목.
 - 오디오 분석(AudioSynesthesia) 기능.
+
+### 9.3 후속 설계로 둔 것
+
+- Android에서 AudioBench 측정을 돌리는 실행 형태(콘솔 Program 실행 경로가 없다 — Sandbox 앱 모드 등, 3.50.10절). 정해지면 Android 실시간 등급 판단(AU9d2)을 그 결과로 한다.
