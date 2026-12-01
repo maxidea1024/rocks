@@ -1,5 +1,6 @@
 #include <Audio/AudioRenderThread.h>
 
+#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
@@ -9,6 +10,9 @@ namespace rocks::audio {
 namespace {
 
 using platform::MemoryOrder;
+
+// 블록 기간 환산 배수다.
+constexpr uint64 NanosecondsPerSecondTiming = 1000000000;
 
 // pending 정렬 키(3.22.1절): (mixFrame, sequence) 오름차순.
 bool Before(const AudioRtCommand& left, const AudioRtCommand& right) noexcept {
@@ -50,6 +54,12 @@ Result<void> AudioRenderThread::Initialize(Allocator& allocator, AudioMixer& mix
     // 다시 초기화하면(장치가 Null로 다시 열 때) 앞 시도의 계수·우선순위를 남기지 않는다.
     priorityKnown_.Store<MemoryOrder::Relaxed>(0);
     appliedPriority_.Store<MemoryOrder::Relaxed>(0);
+    renderTiming_.Reset();
+    wakeTiming_.Reset();
+    periodNanoseconds_ = mixer.Config().sampleRate != 0
+                             ? uint64{mixer.Config().blockFrames} * NanosecondsPerSecondTiming /
+                                   mixer.Config().sampleRate
+                             : 0;
     renderedBlocks_.Store<MemoryOrder::Relaxed>(0);
     pendingFullStalls_.Store<MemoryOrder::Relaxed>(0);
     stalledWaits_.Store<MemoryOrder::Relaxed>(0);
@@ -140,9 +150,23 @@ void AudioRenderThread::Loop(void* context) noexcept {
     self.RenderAvailable();
     self.started_.Signal();
     while (self.stopRequested_.Load<MemoryOrder::Acquire>() == 0) {
-        if (self.wake_.Wait(RenderWaitTimeoutMs) == platform::WaitResult::TimedOut &&
-            !self.ring_->HasFreeSlot()) {
+        // 렌더하는 동안 생긴 신호의 칸은 방금 루프가 채웠다: 그 시각은 깨움 지연이 아니라 렌더
+        // 시간이 섞인 값이라 버린다(3.50.10절).
+        (void)self.ring_->TakeWakeSignalNanoseconds();
+        const platform::WaitResult waited = self.wake_.Wait(RenderWaitTimeoutMs);
+        if (waited == platform::WaitResult::TimedOut && !self.ring_->HasFreeSlot()) {
             self.stalledWaits_.FetchAdd<MemoryOrder::Relaxed>(1);
+        }
+
+        // 깨움 지연: 대기 중 장치 콜백의 첫 신호부터 여기까지다. 시간 초과로 깬 대기는 시각을
+        // 가져가지 않는다(그 뒤 신호를 다음 Signaled 대기가 가져간다).
+        if (waited == platform::WaitResult::Signaled) {
+            const uint64 signaled = self.ring_->TakeWakeSignalNanoseconds();
+            if (signaled != 0) {
+                const uint64 now = platform::MonotonicNanoseconds();
+                self.wakeTiming_.Record(now > signaled ? now - signaled : 0,
+                                        self.periodNanoseconds_);
+            }
         }
 
         if (self.stopRequested_.Load<MemoryOrder::Acquire>() != 0) {
@@ -200,6 +224,8 @@ void AudioRenderThread::DrainCommands() noexcept {
 
 void AudioRenderThread::RenderAvailable() noexcept {
     while (ring_->HasFreeSlot()) {
+        // 렌더 시간: 명령 꺼내기 + RenderBlock(3.50.10절 — 시계 두 번).
+        const uint64 begin = platform::MonotonicNanoseconds();
         DrainCommands();
         const RenderBlockResult result = mixer_->RenderBlock(
             Span<const AudioRtCommand>(pending_, pendingCount_), ring_->BeginWrite());
@@ -213,6 +239,8 @@ void AudioRenderThread::RenderAvailable() noexcept {
 
         ring_->CommitWrite();
         renderedBlocks_.FetchAdd<MemoryOrder::Relaxed>(1);
+        const uint64 end = platform::MonotonicNanoseconds();
+        renderTiming_.Record(end > begin ? end - begin : 0, periodNanoseconds_);
     }
 }
 
@@ -223,6 +251,14 @@ bool AudioRenderThread::AppliedPriority(platform::ThreadPriority& priority) cons
 
     priority = static_cast<platform::ThreadPriority>(appliedPriority_.Load<MemoryOrder::Relaxed>());
     return true;
+}
+
+AudioRenderTiming AudioRenderThread::TimingSnapshot() const noexcept {
+    AudioRenderTiming timing;
+    timing.periodNanoseconds = periodNanoseconds_;
+    timing.render = renderTiming_.Snapshot();
+    timing.wake = wakeTiming_.Snapshot();
+    return timing;
 }
 
 AudioRenderCounters AudioRenderThread::CountersSnapshot() const noexcept {

@@ -58,6 +58,26 @@ const ButtonStyle& SimpleButtonStyle() noexcept {
     return style;
 }
 
+const ButtonStyle& SimpleLabelButtonStyle() noexcept {
+    static const ButtonStyle style = [] {
+        ButtonStyle simple = SimpleButtonStyle();
+        simple.normalPadding = SimpleLabelButtonPadding;
+        simple.pressedPadding = PressedSimpleLabelButtonPadding;
+        return simple;
+    }();
+    return style;
+}
+
+const ButtonStyle& PrimaryIconButtonStyle() noexcept {
+    static const ButtonStyle style = [] {
+        ButtonStyle primary = PrimaryButtonStyle();
+        primary.normalPadding = PrimaryIconButtonPadding;
+        primary.pressedPadding = PressedPrimaryIconButtonPadding;
+        return primary;
+    }();
+    return style;
+}
+
 const CheckBoxStyle& DefaultCheckBoxStyle() noexcept {
     static const CheckBoxStyle style = [] {
         const ColorRef hover = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
@@ -720,6 +740,15 @@ const StyleBrush& FocusOutlineOnAccentStyle() noexcept {
 
 const TextStyle& NormalTextStyle() noexcept {
     static const TextStyle style{{Typeface::Regular, NormalFontSize}, {ColorSource::Foreground}};
+    return style;
+}
+
+const TextStyle& ButtonTextStyle() noexcept {
+    return NormalTextStyle();
+}
+
+const TextStyle& PrimaryButtonTextStyle() noexcept {
+    static const TextStyle style{{Typeface::Bold, NormalFontSize}, {ColorSource::Foreground}};
     return style;
 }
 

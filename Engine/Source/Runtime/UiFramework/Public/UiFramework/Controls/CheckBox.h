@@ -27,6 +27,7 @@ class ROCKS_UIFRAMEWORK_API CheckBox : public Button {
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
+    AccessibleState GetAccessibleState() const noexcept override;
     explicit CheckBox(Allocator& allocator) noexcept;
 
     // 상자 크기·여백이 음수·비유한이거나 색이 잘못되면 InvalidArgument다. 명시 스타일이다 —

@@ -4,6 +4,7 @@
 
 namespace rocks::ui {
 
+class ErrorReporter;
 class MenuAnchor;
 class ScrollBar;
 
@@ -46,6 +47,10 @@ public:
     // 프레임 시작에 연다. 실패: shaper 없음 NotReady, 셰이핑·할당 실패는 그 오류(실패하면 이전
     // 오류를 그대로 둔다).
     Result<void> SetError(const Text& message) noexcept;
+    // 오류를 내장 팝업 대신 reporter에 알린다(UE SEditableTextBox ErrorReporting — 31.2절). 빈
+    // 포인터면 내장 팝업으로 돌아간다. 바꿀 때 지금 오류를 새 reporter로 옮기고(옛 표지·팝업은
+    // 뗀다) 옛 reporter는 지운다. reporter의 요소 배치는 호출자 몫이다.
+    Result<void> SetErrorReporter(SharedPtr<ErrorReporter> reporter) noexcept;
     // 끄면 오류를 설정하거나 트리에 붙여도 표지만 보인다. 이미 열린 팝업은 새 오류 문구를 따라간다.
     void SetAutoOpenErrorPopup(bool enabled) noexcept;
     bool HasError() const noexcept;
@@ -104,6 +109,7 @@ private:
     Platform platform_;
     SharedPtr<EditableText> editor_;
     SharedPtr<MenuAnchor> marker_;
+    SharedPtr<ErrorReporter> reporter_;
     SharedPtr<ScrollBar> bar_;
     Text errorText_;
     EditableTextBoxStyle style_ = DefaultEditableTextBoxStyle();

@@ -66,6 +66,8 @@ TraceCounter StoppingVoicesCounter{"audio.voices.stopping", TraceCounterKind::In
 TraceCounter VoicelessCounter{"audio.playbacks.voiceless", TraceCounterKind::Integer};
 TraceCounter VirtualCounter{"audio.playbacks.virtual", TraceCounterKind::Integer};
 TraceCounter StreamsCounter{"audio.streams.active", TraceCounterKind::Integer};
+TraceCounter WideStreamsCounter{"audio.streams.wide", TraceCounterKind::Integer};
+TraceCounter DeviceSwapsCounter{"audio.device.swaps", TraceCounterKind::Integer};
 TraceCounter BusesCounter{"audio.buses.live", TraceCounterKind::Integer};
 TraceCounter EffectsCounter{"audio.effects.live", TraceCounterKind::Integer};
 TraceCounter ReverbWetCounter{"audio.reverb.wet", TraceCounterKind::Float};
@@ -73,6 +75,8 @@ TraceCounter ClippedCounter{"audio.mixer.clipped", TraceCounterKind::Integer};
 TraceCounter NonFiniteCounter{"audio.mixer.nonfinite", TraceCounterKind::Integer};
 TraceCounter StarvedCounter{"audio.mixer.starvedframes", TraceCounterKind::Integer};
 TraceCounter UnderrunCounter{"audio.output.underruns", TraceCounterKind::Integer};
+// 지난 프레임 이후 블록 렌더 시간의 구간 최대(블록 기간 %, 칸 위 끝 — 넘침은 201)다(3.50.10절).
+TraceCounter RenderMaxPercentCounter{"audio.render.maxpercent", TraceCounterKind::Integer};
 
 } // namespace
 
@@ -139,12 +143,15 @@ void TraceAudioPlaybackEvent(const PlaybackEvent& event) noexcept {
 
 void UpdateAudioTraceCounters(const AudioControlStats& stats,
                               const audio::AudioMixerCounters& mixer,
-                              const audio::AudioOutputRingCounters& ring) noexcept {
+                              const audio::AudioOutputRingCounters& ring, uint32 deviceSwaps,
+                              uint32 renderMaxPercent) noexcept {
     ActiveVoicesCounter.Set(static_cast<int64>(stats.activeVoices));
     StoppingVoicesCounter.Set(static_cast<int64>(stats.stoppingVoices));
     VoicelessCounter.Set(static_cast<int64>(stats.voicelessPlaybacks));
     VirtualCounter.Set(static_cast<int64>(stats.virtualPlaybacks));
     StreamsCounter.Set(static_cast<int64>(stats.activeStreams));
+    WideStreamsCounter.Set(static_cast<int64>(stats.activeWideStreams));
+    DeviceSwapsCounter.Set(static_cast<int64>(deviceSwaps));
     BusesCounter.Set(static_cast<int64>(stats.liveBuses));
     EffectsCounter.Set(static_cast<int64>(stats.liveEffects));
     ReverbWetCounter.SetFloat(static_cast<double>(stats.reverbWet));
@@ -152,6 +159,7 @@ void UpdateAudioTraceCounters(const AudioControlStats& stats,
     NonFiniteCounter.Set(static_cast<int64>(mixer.nonFiniteSamples));
     StarvedCounter.Set(static_cast<int64>(mixer.streamStarvedFrames));
     UnderrunCounter.Set(static_cast<int64>(ring.underrunCallbacks));
+    RenderMaxPercentCounter.Set(static_cast<int64>(renderMaxPercent));
 }
 
 } // namespace rocks

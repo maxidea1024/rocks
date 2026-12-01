@@ -638,7 +638,7 @@ const char* ShaderWorkerExitDiagnostic(int32 code) noexcept {
     return "ShaderCompileWorker ended unexpectedly";
 }
 
-ContentHash ShaderToolTableSha256(Span<const ShaderTool> tools) noexcept {
+ContentHash ShaderToolTableHash(Span<const ShaderTool> tools) noexcept {
     using namespace worker_protocol_detail;
     ContentHasher hasher;
     WriteU64Le(hasher, tools.Size());
@@ -651,7 +651,7 @@ ContentHash ShaderToolTableSha256(Span<const ShaderTool> tools) noexcept {
         for (usize index = 0; index < tool.fileCount; ++index) {
             const ShaderToolFile& file = tool.files[index];
             WriteText(hasher, file.path);
-            hasher.Update(Span<const uint8>(file.sha256.bytes, ContentHash::Bytes));
+            hasher.Update(Span<const uint8>(file.hash.bytes, ContentHash::Bytes));
             WriteU64Le(hasher, file.size);
             WriteU32Le(hasher, static_cast<uint32>(file.role));
             WriteU32Le(hasher, file.hasDigest ? 1u : 0u);
@@ -663,7 +663,7 @@ ContentHash ShaderToolTableSha256(Span<const ShaderTool> tools) noexcept {
 
 Result<void> MakeShaderWorkerHeader(Span<const ShaderFormatDefinition* const> formats,
                                     ShaderWorkerHeader& out) noexcept {
-    out.toolTable = ShaderToolTableSha256();
+    out.toolTable = ShaderToolTableHash();
     out.toolchain = build::ToolchainFingerprint();
     out.mathVersion = deterministic::Version;
     out.processors.Clear();

@@ -14,7 +14,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <ContentHashing/ContentHasher.h>
-#include <Core/Hash/Sha256.h>
 
 using namespace rocks;
 namespace shader_job_key_tests_file {
@@ -72,17 +71,6 @@ constexpr char GoldenKey[] = "2bacf6ad6bf36942a817bd08429cffcd21c8fc29ed2ee9e659
 constexpr uint32 GoldenMathVersion = 7;
 constexpr uint8 GoldenToolchainByte = 0x5a;
 
-// 셰이더 도구 파일 SHA-256 시험 값이다(제3자 manifest 대조 값이라 SHA-256으로 남는다 —
-// ContentHash.ko.md CH5).
-Sha256Digest ToolDigest(uint8 seed) noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
-        digest.bytes[index] = static_cast<uint8>(seed + index);
-    }
-
-    return digest;
-}
-
 ContentHash Digest(uint8 seed) noexcept {
     ContentHash digest;
     for (usize index = 0; index < ContentHash::Bytes; ++index) {
@@ -95,15 +83,13 @@ ContentHash Digest(uint8 seed) noexcept {
 // fixture 도구 표다(파일 SHA·role 고정). Symbols·Notice 파일은 키에 들어가지 않는다.
 struct FixtureTools {
     FixtureTools() noexcept {
-        dxcFiles[0] = {"bin/dxcompiler.dll", ToolDigest(0x10), 100, ShaderToolFileRole::Runtime,
-                       true};
-        dxcFiles[1] = {"bin/dxcompiler.pdb", ToolDigest(0x20), 200, ShaderToolFileRole::Symbols,
-                       true};
-        dxcFiles[2] = {"LICENSE.TXT", ToolDigest(0x30), 10, ShaderToolFileRole::Notice, true};
-        spirvFiles[0] = {"bin/SPIRV-Tools-c.dll", ToolDigest(0x40), 300,
-                         ShaderToolFileRole::Runtime, true};
-        spirvFiles[1] = {"bin/spirv-val.exe", ToolDigest(0x50), 50, ShaderToolFileRole::Tool, true};
-        spirvFiles[2] = {"bin/vcruntime140.dll", ToolDigest(0x60), 60, ShaderToolFileRole::Redist,
+        dxcFiles[0] = {"bin/dxcompiler.dll", Digest(0x10), 100, ShaderToolFileRole::Runtime, true};
+        dxcFiles[1] = {"bin/dxcompiler.pdb", Digest(0x20), 200, ShaderToolFileRole::Symbols, true};
+        dxcFiles[2] = {"LICENSE.TXT", Digest(0x30), 10, ShaderToolFileRole::Notice, true};
+        spirvFiles[0] = {"bin/SPIRV-Tools-c.dll", Digest(0x40), 300, ShaderToolFileRole::Runtime,
+                         true};
+        spirvFiles[1] = {"bin/spirv-val.exe", Digest(0x50), 50, ShaderToolFileRole::Tool, true};
+        spirvFiles[2] = {"bin/vcruntime140.dll", Digest(0x60), 60, ShaderToolFileRole::Redist,
                          true};
         tools[0] = {
             "DirectXShaderCompiler", "1.9.2609", ShaderToolOrigin::Build, "dxc", dxcFiles, 3};
@@ -297,18 +283,18 @@ TEST(ShaderJobKey_EveryInputChangesTheKey) {
                   [](KeyCase& c) noexcept { c.format.id[0] = 'V'; }));
     // 도구: 출력에 관여하는 파일(Runtime·Tool·Redist) SHA·도구 버전은 키를 바꾸고, Symbols·Notice는
     // 바꾸지 않는다.
-    CHECK(changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[0].sha256 = ToolDigest(0x11); },
-                  [](KeyCase& c) noexcept { c.fixture.dxcFiles[0].sha256 = ToolDigest(0x10); }));
-    CHECK(changes([](KeyCase& c) noexcept { c.fixture.spirvFiles[1].sha256 = ToolDigest(0x51); },
-                  [](KeyCase& c) noexcept { c.fixture.spirvFiles[1].sha256 = ToolDigest(0x50); }));
-    CHECK(changes([](KeyCase& c) noexcept { c.fixture.spirvFiles[2].sha256 = ToolDigest(0x61); },
-                  [](KeyCase& c) noexcept { c.fixture.spirvFiles[2].sha256 = ToolDigest(0x60); }));
+    CHECK(changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[0].hash = Digest(0x11); },
+                  [](KeyCase& c) noexcept { c.fixture.dxcFiles[0].hash = Digest(0x10); }));
+    CHECK(changes([](KeyCase& c) noexcept { c.fixture.spirvFiles[1].hash = Digest(0x51); },
+                  [](KeyCase& c) noexcept { c.fixture.spirvFiles[1].hash = Digest(0x50); }));
+    CHECK(changes([](KeyCase& c) noexcept { c.fixture.spirvFiles[2].hash = Digest(0x61); },
+                  [](KeyCase& c) noexcept { c.fixture.spirvFiles[2].hash = Digest(0x60); }));
     CHECK(changes([](KeyCase& c) noexcept { c.fixture.tools[0].version = "1.9.2610"; },
                   [](KeyCase& c) noexcept { c.fixture.tools[0].version = "1.9.2609"; }));
-    CHECK(!changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[1].sha256 = ToolDigest(0x21); },
-                   [](KeyCase& c) noexcept { c.fixture.dxcFiles[1].sha256 = ToolDigest(0x20); }));
-    CHECK(!changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[2].sha256 = ToolDigest(0x31); },
-                   [](KeyCase& c) noexcept { c.fixture.dxcFiles[2].sha256 = ToolDigest(0x30); }));
+    CHECK(!changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[1].hash = Digest(0x21); },
+                   [](KeyCase& c) noexcept { c.fixture.dxcFiles[1].hash = Digest(0x20); }));
+    CHECK(!changes([](KeyCase& c) noexcept { c.fixture.dxcFiles[2].hash = Digest(0x31); },
+                   [](KeyCase& c) noexcept { c.fixture.dxcFiles[2].hash = Digest(0x30); }));
     // 프로젝트 세대.
     CHECK(changes([](KeyCase& c) noexcept { c.input.projectGeneration = Guid{}; },
                   [](KeyCase& c) noexcept { c.input.projectGeneration = Guid{0x70726f6a, 0x1}; }));

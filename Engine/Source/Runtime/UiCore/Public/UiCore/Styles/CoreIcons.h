@@ -10,6 +10,9 @@ namespace rocks::ui::icons {
 // 크기 격자다(UE CoreStyle Icon16x16·Icon20x20 — 14장 Icon sizes).
 inline constexpr Vec2 Icon16{16.0f, 16.0f};
 inline constexpr Vec2 Icon20{20.0f, 20.0f};
+// 콤보 보조 버튼(12)과 알림 상자(24) 크기다(UE Icon12x12·Icon24x24 — 31장).
+inline constexpr Vec2 Icon12{12.0f, 12.0f};
+inline constexpr Vec2 Icon24{24.0f, 24.0f};
 
 inline constexpr VectorImageKey Check = VectorImageKey::FromPath("CoreWidgets/CheckBox/Check");
 inline constexpr VectorImageKey Indeterminate =
@@ -50,6 +53,11 @@ inline constexpr VectorImageKey RocksLogo = VectorImageKey::FromPath("Common/Roc
 inline constexpr VectorImageKey Plus = VectorImageKey::FromPath("Common/Plus");
 inline constexpr VectorImageKey Delete = VectorImageKey::FromPath("Common/Delete");
 inline constexpr VectorImageKey Recent = VectorImageKey::FromPath("Common/Recent");
+// 알림 아이콘이다(UE "Icons.Warning"·"Icons.Error"·"Icons.Info" — 흰 판, 색은 brush tint로 입힌다:
+// UE *WithColor 판 대응, Docs/Design/UiToolkit 31.2절).
+inline constexpr VectorImageKey Warning = VectorImageKey::FromPath("Common/Warning");
+inline constexpr VectorImageKey Error = VectorImageKey::FromPath("Common/Error");
+inline constexpr VectorImageKey Info = VectorImageKey::FromPath("Common/Info");
 // 색 선택 아이콘이다(Docs/Design/UiToolkit 25.2절 — UE ColorPicker.EyeDropperLarge·ModeWheel·
 // ModeSpectrum·ColorThemes·ColorThemesSmall·ColorThemesOff, 사각형 모드는 Rocks 추가).
 inline constexpr VectorImageKey ColorPickerEyeDropper =

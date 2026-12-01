@@ -10,10 +10,13 @@
   <ItemGroup>
     <!-- Writes Rocks.slnx (Docs/Design/ProjectFiles.ko.md section 6.1; the same package UnrealBuildTool uses). -->
     <PackageReference Include="Microsoft.VisualStudio.SolutionPersistence" Version="1.0.52" />
+    <!-- Managed BLAKE3 for record-blake3 (Docs/Design/ContentHash.ko.md CH8, section 4.1.3; xoofx Blake3.NET, BSD-2-Clause). -->
+    <PackageReference Include="Blake3" Version="3.0.2" />
   </ItemGroup>
   <ItemGroup>
     <!-- The installed SDK copies this output folder (Tools/Rocks.Build.Cli), so the package license and notices ship with it. -->
     <None Include="Licenses/Microsoft.VisualStudio.SolutionPersistence/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Licenses/Blake3/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(NuGetPackageRoot)microsoft.visualstudio.solutionpersistence/1.0.52/NOTICE" Link="Licenses/Microsoft.VisualStudio.SolutionPersistence/NOTICE"
           CopyToOutputDirectory="PreserveNewest" Condition="'$(NuGetPackageRoot)' != ''" />
   </ItemGroup>

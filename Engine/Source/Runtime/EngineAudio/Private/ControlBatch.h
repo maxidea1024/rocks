@@ -268,6 +268,9 @@ struct ControlBatch {
     bool reverbMultichannel = true;
     // 진단(3.49절): 버스 meter 켜기(게임 → 제어), meter·캡처 결과(제어 → 게임)다.
     bool busMetering = false;
+    // 실효 voice 상한(3.50.9절 — OnFrameEnd가 묶음마다 정한다). 0이면 제어 쪽이 이전 상한을 둔다
+    // (OnFrameEnd를 거치지 않는 Drain 묶음 — Recycle이 0으로 되돌린다).
+    uint32 voiceLimit = 0;
     Array<AudioBusMeterSample> busMeters;
     bool captureCompleted = false;
     // 완료한 캡처에서 쓴 표본 수다(다 차면 버퍼 크기, 중단이면 그때까지 쓴 수).
@@ -298,6 +301,7 @@ struct ControlBatch {
         masterBus = MixBusRef{};
         baseDefaultBus = MixBusRef{};
         events.Clear();
+        voiceLimit = 0;
         occlusionRequests.Clear();
     }
 };

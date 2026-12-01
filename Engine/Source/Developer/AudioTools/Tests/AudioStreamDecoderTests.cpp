@@ -1,3 +1,4 @@
+#include <Audio/AudioMixerTypes.h>
 #include <Audio/AudioChunkSource.h>
 #include <Audio/AudioDecoder.h>
 #include <Audio/AudioPlatformData.h>
@@ -616,6 +617,7 @@ TEST(AudioStream_ServiceInline) {
     Encode(allocator, AudioCodecId::Opus, 2, Rate * 2, encoded);
     AudioStreamServiceConfig config;
     config.maxStreams = 2;
+    config.wideStreams = 0;
     config.mode = AudioStreamServiceMode::Inline;
     auto made = AudioStreamService::TryCreate(allocator, config);
     REQUIRE(made);
@@ -645,10 +647,83 @@ TEST(AudioStream_ServiceInline) {
           service.Ring(again.Value()).ChannelCount() == 1);
     REQUIRE(service.AcquireSlot(2));
     CHECK(service.AcquireSlot(2).Error() == ErrorCode::CapacityExceeded);
-    CHECK(service.AcquireSlot(3).Error() == ErrorCode::InvalidArgument);
+    // 넓은 풀이 0이면 2채널 초과는 좁은 풀이 남아도 받지 않는다(3.50.7절).
+    CHECK(service.AcquireSlot(6).Error() == ErrorCode::CapacityExceeded);
+    CHECK(service.AcquireSlot(audio::MaxStreamChannels + 1).Error() == ErrorCode::InvalidArgument);
     // 작업 없이 잡은 슬롯은 바로 돌려줄 수 있다.
     CHECK(service.IsReturned(again.Value()));
     REQUIRE(service.ReleaseSlot(again.Value()));
+}
+
+// 서비스 두 풀(3.50.7절): 2채널 이하는 좁은 풀(2채널 링), 그 위는 넓은 풀(8채널 링)에서만 잡고
+// 서로 빌려 쓰지 않는다. 합계 상한을 넘는 설정은 InvalidArgument다. 6채널 Opus 스트림이 넓은
+// 슬롯에서 채워진다.
+TEST(AudioStream_ServiceWidePool) {
+    SystemAllocator allocator;
+    AudioStreamServiceConfig config;
+    config.maxStreams = 1;
+    config.wideStreams = 1;
+    config.mode = AudioStreamServiceMode::Inline;
+    auto made = AudioStreamService::TryCreate(allocator, config);
+    REQUIRE(made);
+    AudioStreamService& service = *made.Value();
+    auto narrow = service.AcquireSlot(2);
+    REQUIRE(narrow);
+    CHECK(!service.IsWideSlot(narrow.Value()));
+    CHECK(service.AcquireSlot(1).Error() == ErrorCode::CapacityExceeded);
+    auto wide = service.AcquireSlot(6);
+    REQUIRE(wide);
+    CHECK(service.IsWideSlot(wide.Value()));
+    CHECK(service.Ring(wide.Value()).ChannelCount() == 6);
+    CHECK(service.AcquireSlot(8).Error() == ErrorCode::CapacityExceeded);
+    CHECK(service.AcquiredSlots() == 2 && service.AcquiredWideSlots() == 1);
+
+    // 좁은 슬롯을 놓아도 넓은 풀은 비지 않는다.
+    REQUIRE(service.ReleaseSlot(narrow.Value()));
+    CHECK(service.AcquireSlot(4).Error() == ErrorCode::CapacityExceeded);
+
+    // 넓은 슬롯에서 6채널 Opus를 채운다.
+    const AudioDecoderTable table = MakeTable();
+    Encoded encoded(allocator);
+    Encode(allocator, AudioCodecId::Opus, 6, Rate, encoded);
+    ResidentAudioChunkSource chunks(encoded.view);
+    UniquePtr<AudioStreamDecoder> stream = MakeStream(allocator, table, encoded.view, chunks);
+    REQUIRE(stream);
+    REQUIRE(service.StartJob(wide.Value(), stream.Get()));
+    service.PumpAll();
+    CHECK(service.Ring(wide.Value()).ReadableFrames() > 0);
+    service.CancelJob(wide.Value());
+    service.PumpAll();
+    REQUIRE(service.IsReturned(wide.Value()));
+    REQUIRE(service.ReleaseSlot(wide.Value()));
+    CHECK(service.AcquiredSlots() == 0);
+
+    // 8채널 ADPCM(채널 블록 교차)도 넓은 슬롯에서 채우고, Quad는 같은 링을 4채널로 쓴다.
+    Encoded adpcm(allocator);
+    Encode(allocator, AudioCodecId::Adpcm, 8, Rate, adpcm);
+    ResidentAudioChunkSource adpcmChunks(adpcm.view);
+    auto eight = service.AcquireSlot(8);
+    REQUIRE(eight);
+    UniquePtr<AudioStreamDecoder> eightStream =
+        MakeStream(allocator, table, adpcm.view, adpcmChunks);
+    REQUIRE(eightStream);
+    REQUIRE(service.StartJob(eight.Value(), eightStream.Get()));
+    service.PumpAll();
+    CHECK(service.Ring(eight.Value()).ChannelCount() == 8);
+    CHECK(service.Ring(eight.Value()).ReadableFrames() > 0);
+    service.CancelJob(eight.Value());
+    service.PumpAll();
+    REQUIRE(service.IsReturned(eight.Value()));
+    REQUIRE(service.ReleaseSlot(eight.Value()));
+    auto quad = service.AcquireSlot(4);
+    REQUIRE(quad);
+    CHECK(service.IsWideSlot(quad.Value()) && service.Ring(quad.Value()).ChannelCount() == 4);
+    REQUIRE(service.ReleaseSlot(quad.Value()));
+
+    AudioStreamServiceConfig overflow;
+    overflow.maxStreams = audio::MaxStreamSlots;
+    overflow.wideStreams = 1;
+    CHECK(AudioStreamService::TryCreate(allocator, overflow).Error() == ErrorCode::InvalidArgument);
 }
 
 // 서비스: 끝까지 써서 반납된 작업의 Cancel은 큐에 넣지 않는다 — 슬롯 하나(큐 용량 4)에서 "끝난

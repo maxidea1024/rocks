@@ -52,7 +52,25 @@ enum class AccessibleRole : uint8 {
     SpinBox,
     Image,
     Progress,
-    List
+    List,
+    // Docs/Design/UiToolkit 31.2절(UW4c0)에서 더한 역할이다.
+    Link,
+    RadioButton,
+    RadioGroup,
+    ComboBox,
+    TreeItem
+};
+// 접근성 체크 상태다(체크 상자·라디오·토글 세그먼트).
+enum class AccessibleCheck : uint8 {
+    Unchecked,
+    Checked,
+    Mixed
+};
+// 역할 밖의 접근성 상태다(Docs/Design/UiToolkit 31.2절): 펼침(콤보·트리 항목·펼침 영역)과 체크.
+// 비어 있으면 그 상태가 없는 요소다.
+struct AccessibleState {
+    Optional<bool> expanded{};
+    Optional<AccessibleCheck> checked{};
 };
 enum class AccessibleBehavior : uint8 {
     Auto,
@@ -188,6 +206,8 @@ public:
     bool IsAccessible() const noexcept;
     bool AllowsAccessibleChildren() const noexcept;
     virtual AccessibleRole GetAccessibleRole() const noexcept;
+    // 펼침·체크 상태다(기본은 둘 다 없음). 상태가 바뀌면 요소가 다시 그리기를 요청한다.
+    virtual AccessibleState GetAccessibleState() const noexcept;
     virtual StringView DefaultAccessibleText() const noexcept;
 
     // 창 호스트 서비스 묶음이다(Docs/Design/UiToolkit 20.2절 — 팝업 허용 영역·텍스트 입력·프레임

@@ -324,6 +324,10 @@ AccessibleRole Element::GetAccessibleRole() const noexcept {
     return AccessibleRole::Group;
 }
 
+AccessibleState Element::GetAccessibleState() const noexcept {
+    return {};
+}
+
 StringView Element::DefaultAccessibleText() const noexcept {
     return {};
 }
