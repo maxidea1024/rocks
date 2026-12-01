@@ -68,11 +68,21 @@ public:
             deviceId = &selected;
         }
 
-        const uint32 channels = ChannelCount(request.layout);
+        // 장치 기본 채널(3.50.3절)이면 채널 0·맵 NULL로 한 번 열어 장치 칸 수·위치를 그대로
+        // 받는다(변환 없음). 강제 레이아웃이면 그 칸 수와 Rocks 위치 맵으로 열고 miniaudio가 장치
+        // 칸으로 변환한다.
+        const uint32 layoutChannels = ChannelCount(request.layout);
+        ma_channel layoutMap[MaxOutputChannels] = {};
+        for (uint32 index = 0; index < layoutChannels; ++index) {
+            layoutMap[index] = static_cast<ma_channel>(
+                MaChannelFromAudioChannel(ChannelAt(request.layout, index)));
+        }
+
         ma_device_config config = ma_device_config_init(ma_device_type_playback);
         config.playback.pDeviceID = deviceId;
         config.playback.format = ma_format_f32;
-        config.playback.channels = channels;
+        config.playback.channels = request.deviceChannels ? 0u : layoutChannels;
+        config.playback.pChannelMap = request.deviceChannels ? nullptr : layoutMap;
         config.sampleRate = request.sampleRate;
         config.periodSizeInFrames = request.callbackFrames;
         config.performanceProfile = ma_performance_profile_low_latency;
@@ -104,7 +114,16 @@ public:
             CallbackFramesUpperBound(device_.playback.internalPeriodSizeInFrames,
                                      device_.sampleRate, device_.playback.internalSampleRate);
         format.sampleFormat = AudioSampleFormat::Float32;
-        channels_ = channels;
+        if (request.deviceChannels) {
+            format.deviceChannels = device_.playback.channels;
+            for (uint32 index = 0; index < MaxDeviceChannels && index < format.deviceChannels;
+                 ++index) {
+                format.devicePositions[index] = AudioChannelFromMaChannel(
+                    static_cast<uint8>(device_.playback.channelMap[index]));
+            }
+        }
+
+        channels_ = request.deviceChannels ? device_.playback.channels : layoutChannels;
         return Result<AudioOutputFormat>::Success(format);
     }
 

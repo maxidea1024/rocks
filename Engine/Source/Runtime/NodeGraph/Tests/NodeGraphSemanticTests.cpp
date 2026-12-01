@@ -88,7 +88,7 @@ TEST(NodeGraph_SemanticDeterministicAndHash) {
 // 표본 문서(NodeGraphTestSupport.h Sample)의 semantic hash golden이다. 형식(8.4절)이나 표본을
 // 바꾸면 SemanticBytesFormatVersion을 올리고(형식일 때) 이 값을 함께 고친다.
 constexpr const char* NodeGraphSampleGoldenHash =
-    "2166cfa861196d0b598873409150a11ed18accb369aa666c7dbcbef59e27a4f4";
+    "7e23566be3c1858cfcb004bd583164b92146b032070b89d70c4cc7b978252e29";
 
 TEST(NodeGraph_SemanticGoldenHash) {
     TestEnv env;

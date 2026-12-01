@@ -43,6 +43,8 @@ private:
         // 층을 붙일 때의 보이기다(anchor가 다시 보이면 되돌린다 — 22.6절).
         Visibility shown;
         bool keepWhileHidden;
+        // DismissHostedPopups가 닫는지다(끌기 장식 층은 닫지 않는다).
+        bool dismissible;
     };
     Array<OpenPopup> popups_;
     bool dismissingPopups_ = false;

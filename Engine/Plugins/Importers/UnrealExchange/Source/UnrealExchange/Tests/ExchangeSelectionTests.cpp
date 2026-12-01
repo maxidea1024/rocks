@@ -424,7 +424,7 @@ TEST(UnrealExchange_SelectionAllocationFailure) {
             auto selected =
                 SelectExchangeClosure(bundle, Span<const StringView>(oldMesh), selection);
             if (!selected) {
-                CHECK(selected.Error() == ErrorCode::OutOfMemory && selection.IsEmpty());
+                REQUIRE(selected.Error() == ErrorCode::OutOfMemory && selection.IsEmpty());
                 ++failures;
                 continue;
             }
@@ -564,7 +564,7 @@ TEST(UnrealExchange_PlanExistingConflicts) {
             ExchangeImportPlan again(allocator);
             auto planned = PlanExchangeImport(bundle, options, again, noisy);
             if (!planned) {
-                CHECK(planned.Error() == ErrorCode::OutOfMemory);
+                REQUIRE(planned.Error() == ErrorCode::OutOfMemory);
                 ++failures;
                 continue;
             }

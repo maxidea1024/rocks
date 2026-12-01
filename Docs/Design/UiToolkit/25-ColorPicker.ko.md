@@ -16,7 +16,7 @@
 - 그리기 목록(`PaintList`)은 단색 사각형·둥근 상자·글리프·brush만 기록한다. 그라데이션(UE `MakeGradient`)과 체크무늬 타일 brush가 없다. 둥근 상자 셰이더는 이미 정점 색을 보간한다(UiRoundedBox.rsf fill = 정점 색).
 - Core `LinearColor`·`Color`에 sRGB 구간식(`FromSRGB`·`ToSRGB`), HSV(`LinearRGBToHSV`·`HSVToLinearRGB`), 16진(`Color::TryParseHex` 3·4·6·8자리, `WriteHex`)이 있다 — 이 장은 그것을 쓴다(공용 기능 중복 금지).
 - 숫자 입력(24장 — 동적 슬라이더 범위 포함)·편집 텍스트(22장)·커서 잠금(23.5절)·메뉴 팝업·벡터 아이콘(17장)·`RasterizeVectorImage`(19.6절)가 있다.
-- 드래그·드롭 틀(UW4g)은 이 단계 뒤라, 테마 색 끌어 옮기기는 UW4g에서 붙인다(25.7절).
+- 드래그·드롭 틀(UW4g)은 이 단계 뒤라, 테마 색 끌어 옮기기는 UW4g2에서 붙인다(25.7절·29.6절 — 막대 안은 옮기기, 막대 밖 놓기는 지우기).
 
 ### 25.2 기반(UW4p0)
 

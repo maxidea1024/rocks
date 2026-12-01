@@ -620,7 +620,7 @@ TEST(UnrealExchange_PlanAllocationFailures) {
             failing.FailOnAttempt(attempt);
             auto planned = PlanExchangeImport(bundle, {}, plan, quiet);
             if (!planned) {
-                CHECK(planned.Error() == ErrorCode::OutOfMemory && plan.Units().IsEmpty());
+                REQUIRE(planned.Error() == ErrorCode::OutOfMemory && plan.Units().IsEmpty());
                 ++failures;
                 continue;
             }

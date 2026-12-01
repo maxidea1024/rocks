@@ -9,7 +9,7 @@ namespace rocks::material {
 namespace {
 
 // IR hash 바이트의 형식 표지다(형식을 바꾸면 올린다).
-constexpr uint32 IrHashFormatVersion = 3;
+constexpr uint32 IrHashFormatVersion = 4;
 
 // 아직 옮기지 않은 Custom 함수 표지다.
 constexpr uint32 NoCustomFunction = NumericLimits<uint32>::Max();

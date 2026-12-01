@@ -23,11 +23,11 @@ bool IsModifierKey(input::Key key) noexcept {
 } // namespace
 
 Application::Application(Allocator& allocator) noexcept
-    : allocator_(allocator), cache_(allocator), hitGrid_(allocator), timers_(allocator),
-      toolTips_(allocator), hover_(allocator), captures_(allocator), pointerButtons_(allocator),
-      focus_(allocator), modifiers_(allocator), commandScopes_(allocator),
-      pressObservers_(allocator), windowCommands_(allocator), navigationConfigs_(allocator),
-      appStyleName_(allocator) {
+    : dragDetects_(allocator), drags_(allocator), allocator_(allocator), cache_(allocator),
+      hitGrid_(allocator), timers_(allocator), toolTips_(allocator), hover_(allocator),
+      captures_(allocator), pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
+      commandScopes_(allocator), pressObservers_(allocator), windowCommands_(allocator),
+      navigationConfigs_(allocator), appStyleName_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -643,6 +643,23 @@ input::MouseCursor Application::QueryMouseCursor(Vec2 position, uint32 userId) c
         return input::MouseCursor::Arrow;
     }
 
+    // 끌기 중이면 연산 커서, 없으면 Accept는 놓을 곳 커서·그 밖은 Unavailable이다(29.1절).
+    for (const DragState& drag : drags_) {
+        if (drag.source != PointerSource::Mouse || drag.user != userId) {
+            continue;
+        }
+
+        if (auto cursor = drag.operation->QueryCursor(drag.over)) {
+            return *cursor;
+        }
+
+        if (drag.over != DragOverReply::Accept) {
+            return input::MouseCursor::Unavailable;
+        }
+
+        break;
+    }
+
     for (const auto& capture : captures_) {
         if (capture.source == PointerSource::Mouse && capture.userId == userId &&
             capture.pointerId == 0) {
@@ -715,6 +732,7 @@ Result<void> Application::PrepareLayout(const Geometry& geometry, float layoutSc
     AdvanceTimers();
     AdvanceToolTips();
     AdvanceAnalogRepeats();
+    AdvanceDrags();
     SharedPtr<Element> root = root_;
     if (!root) {
         ReleaseInactiveTargets();
@@ -1176,6 +1194,14 @@ Result<bool> Application::RouteKeyWithin(uint32 userId, const input::InputEvent&
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 끌기 중 Escape는 다른 키 처리보다 먼저 끌기를 취소하고 소비한다(UE SlateApplication.cpp
+    // 4992행).
+    if (event.type == input::InputEventType::KeyDown && event.key == input::Key::Escape &&
+        IsDragging(userId)) {
+        CancelDrag(userId);
+        return Result<bool>::Success(true);
+    }
+
     // 보조 키만 누를 때는 닫지 않는다(Shift·Ctrl을 누른 채 툴팁을 읽을 수 있게 — UE는 닫는다).
     if (event.type == input::InputEventType::KeyDown && !IsModifierKey(event.key)) {
         CloseToolTip(userId);
@@ -1184,6 +1210,13 @@ Result<bool> Application::RouteKeyWithin(uint32 userId, const input::InputEvent&
     auto chord = UpdateChord(userId, event);
     if (!chord) {
         return Result<bool>::Failure(chord.Error());
+    }
+
+    // 끌기 중 수정키가 바뀌면 지금 위치로 Over·커서를 다시 평가한다(Ctrl 복사 전환 — 29.3절). 키는
+    // 평소대로도 간다.
+    if (event.type != input::InputEventType::Text && IsModifierKey(event.key) &&
+        IsDragging(userId)) {
+        RefreshDragOver(userId);
     }
 
     // 키마다 navigation 방향·동작을 사용자의 대응으로 미리 계산한다(Element는 Application을
@@ -1257,6 +1290,8 @@ void Application::CancelAllPointers() noexcept {
         return;
     }
 
+    // 입력이 끊기면 끌기·감지도 취소한다(29.3절).
+    CancelDrags({});
     cancelling_ = true;
     while (captures_.Size() != 0) {
         ReleaseCapture(captures_[0].source, captures_[0].userId, captures_[0].pointerId);
@@ -1270,6 +1305,7 @@ void Application::CancelPointers(PointerSource source) noexcept {
         return;
     }
 
+    CancelDrags(source);
     cancelling_ = true;
     usize index = 0;
     while (index < captures_.Size()) {
@@ -1302,6 +1338,29 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
     SharedPtr<Element> root = scope ? scope : root_;
     if (!root || (scope && !IsFocusablePath(scope.Get()))) {
         return Result<bool>::Success(false);
+    }
+
+    // 끄는 포인터의 이동·시작 버튼 놓음·취소는 끌기 라우팅이다(Docs/Design/UiToolkit 29.3절). 누름·
+    // 휠·다른 버튼의 놓음은 평소대로 간다(그 버튼으로 잡은 capture가 놓음을 받는다).
+    if (IsDragPointerEvent(event)) {
+        return RouteDragPointer(event);
+    }
+
+    // 감지는 라우팅보다 먼저다(UE SlateApplication.cpp 5705–5728행). 시작하지 않으면 그 이동은
+    // 평소대로 captor에 간다.
+    if (event.type == PointerEventType::Move) {
+        auto detected = DetectDrag(event, root);
+        if (!detected) {
+            return Result<bool>::Failure(detected.Error());
+        }
+
+        if (detected.Value()) {
+            return Result<bool>::Success(true);
+        }
+    } else if (event.type == PointerEventType::Up) {
+        ClearDragDetect(event.source, event.userId, event.pointerId, event.button);
+    } else if (event.type == PointerEventType::Cancel) {
+        ClearDragDetect(event.source, event.userId, event.pointerId);
     }
 
     SharedPtr<Element> captured;
@@ -1356,8 +1415,10 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
         }
     }
 
-    // 끄는 동안 잠갔으면 hover·툴팁을 멈춘다(커서가 보이지 않는다 — 23.5절).
-    if (event.source == PointerSource::Mouse && !cursorLocked) {
+    // 끄는 동안 잠갔으면 hover·툴팁을 멈춘다(커서가 보이지 않는다 — 23.5절). 끌어 놓기 중인
+    // 사용자도 멈춘다(29.3절 — 끝나면 다시 구한다).
+    const bool dragging = IsDragging(event.userId);
+    if (event.source == PointerSource::Mouse && !cursorLocked && !dragging) {
         const uint64 previousHoverVersion = hoverVersion_;
         auto hovered =
             UpdateHover(event.userId, event.type == PointerEventType::Cancel ? nullptr : hit, root);
@@ -1380,7 +1441,7 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
         }
     }
 
-    if (event.source == PointerSource::Mouse && !cursorLocked) {
+    if (event.source == PointerSource::Mouse && !cursorLocked && !dragging) {
         // 툴팁은 비활성 요소도 띄운다 — 활성을 무시한 대상으로 본다(UE SlateUser.cpp 1351행).
         SharedPtr<Element> tipRecorded;
         Element* tipHit = hit;
@@ -1460,6 +1521,16 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
 
         if (reply.lockCursor && !reply.releaseCapture) {
             LockCaptureCursor(event, target);
+        }
+
+        // 끌기는 OnDragDetected reply만 시작한다(29.2절).
+        if (reply.beginDrag) {
+            DiscardDrag(SharedPtr<DragOperation>(reply.beginDrag),
+                        "only an OnDragDetected reply can begin a drag");
+        }
+
+        if (reply.detectDrag && reply.handled && event.type == PointerEventType::Down) {
+            RecordDragDetect(event, target);
         }
 
         return Result<void>::Success();
@@ -1724,6 +1795,18 @@ void Application::ReleaseCapture(PointerSource source, uint32 userId, uint32 poi
 
 Result<void> Application::SetCapture(const PointerEvent& event, const SharedPtr<Element>& target,
                                      bool allowTouchPan) noexcept {
+    // 다른 요소가 그 포인터 capture를 가져가면 감지를 지운다(터치 팬이 이긴다 — 29.3절). 감지 요소
+    // 자신의 capture는 감지를 두고 간다.
+    for (usize i = 0; i < dragDetects_.Size();) {
+        const DragDetect& detect = dragDetects_[i];
+        if (detect.source == event.source && detect.user == event.userId &&
+            detect.pointer == event.pointerId && detect.target.Lock().Get() != target.Get()) {
+            (void)dragDetects_.TryRemoveAt(i);
+        } else {
+            ++i;
+        }
+    }
+
     for (usize i = 0; i < captures_.Size(); ++i) {
         if (captures_[i].source == event.source && captures_[i].userId == event.userId &&
             captures_[i].pointerId == event.pointerId &&
@@ -1810,7 +1893,8 @@ Result<void> Application::CollectFocusTargets(const SharedPtr<Element>& element,
         return Result<void>::Success();
     }
 
-    if (element->SupportsKeyboardFocus() && visibility != Visibility::SelfHitTestInvisible) {
+    if (element->SupportsKeyboardFocus() && element->IsTabStop() &&
+        visibility != Visibility::SelfHitTestInvisible) {
         auto added = targets.TryPushBack(element);
         if (!added) {
             return added;

@@ -190,7 +190,9 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     int32 busesSetting = int32{audio::DefaultMaxBuses};
     int32 effectsSetting = int32{audio::DefaultMaxEffects};
     int32 reverbQuadSetting = static_cast<int32>(audio::ReverbQuadBehavior::QuadMatched);
+    int32 channelsSetting = 0;
     if (engine.Settings() != nullptr) {
+        channelsSetting = OutputChannelsVar.Get();
         effectsSetting = MixerMaxEffectsVar.Get();
         reverbQuadSetting = ReverbQuadVar.Get();
         blockSetting = MixerBlockFramesVar.Get();
@@ -230,6 +232,20 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     mixerConfig.maxEffects = static_cast<uint32>(effectsSetting < 1 ? 1 : effectsSetting) + 1;
     mixerConfig.maxBuses += 1;
     reverbQuad_ = static_cast<audio::ReverbQuadBehavior>(reverbQuadSetting);
+    // 출력 채널(3.50.3절): 0이면 장치 기본 채널·위치로 장치가 레이아웃을 고르고(Null이면 Stereo),
+    // 1·2·4·6·8이면 그 레이아웃으로 강제한다.
+    audio::ChannelLayout forcedLayout = audio::ChannelLayout::Stereo;
+    bool deviceChannels = channelsSetting == 0;
+    if (!deviceChannels &&
+        !audio::ClipLayoutForChannels(static_cast<uint32>(channelsSetting), forcedLayout)) {
+        Log::Warning(LogEngineAudio,
+                     "audio.output.channels {Requested} is not 0, 1, 2, 4, 6 or 8; using the "
+                     "device default",
+                     channelsSetting);
+        deviceChannels = true;
+    }
+
+    mixerConfig.layout = deviceChannels ? audio::ChannelLayout::Stereo : forcedLayout;
 
     // 스트림 디코드 서비스(3.40.2절): 제어가 Inline이면 서비스도 Inline이다(제어 묶음이 펌프한다).
     int32 ringSetting = int32{audio::StreamRingMinFrames};
@@ -286,7 +302,14 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     audio::AudioOutputRequest request;
     request.sampleRate = sampleRate;
     request.callbackFrames = blockFrames;
+    request.layout = mixerConfig.layout;
+    request.deviceChannels = deviceChannels;
     audio::AudioOutputDeviceOptions deviceOptions;
+    deviceOptions.nullDeviceChannels = options_.nullDeviceChannels;
+    for (uint32 index = 0; index < audio::MaxDeviceChannels; ++index) {
+        deviceOptions.nullDevicePositions[index] = options_.nullDevicePositions[index];
+    }
+
     deviceOptions.renderMode = options_.renderMode;
     deviceOptions.nullMode = options_.nullMode;
     deviceOptions.requestedBufferCount = static_cast<uint32>(bufferSetting < 0 ? 0 : bufferSetting);

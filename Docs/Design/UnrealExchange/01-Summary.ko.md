@@ -10,5 +10,5 @@
 | 머티리얼 | 그래프 전체를 노드 단위로 추출하고 Rocks 노드로 번역한다. 번역하지 못하면 플러그인이 구운 텍스처로 "구운 표면" 대체를, 그것도 없으면 엔진 기본 머티리얼 인스턴스로 대체한다 | 그래프만으로는 번역 표가 덜 찬 동안 쓸 수 없고, 굽기만으로는 파라미터·인스턴스 구조가 사라진다. Epic GLTFExporter도 "단순하면 직접, 아니면 굽기" 순서다(8.4절) |
 | 애니메이션 | 프레임별 평가 Transform(float) + 커브 키 + 이벤트 | UE 5.8 데이터 모델이 회전을 Euler 채널로 저장한다(MeshAnimationAssets 7.2절) |
 | 식별 | Rocks AssetId는 새로 발급(무작위 v4). 재임포트는 ImportRecord·태그의 UE 객체 경로(옛 경로 포함)로 기존 에셋을 찾는다 | AssetSystem 4.1절 규칙을 바꾸지 않는다(결정 UX-D4) |
-| 해시 | blob은 SHA-256. 플러그인이 자체 SHA-256 구현을 갖는다 | Rocks `BulkDataRef`가 SHA-256이다. UE에는 공개 SHA-256 API가 Experimental 플러그인에만 있다(11.3절) |
+| 해시 | blob은 BLAKE3-256(`ContentHash`, 형식 v2). 플러그인은 UE `FBlake3`를 쓴다(CH-B3c) | Rocks 콘텐츠 해시가 BLAKE3다([ContentHash](../ContentHash.ko.md)). v1(SHA-256, 플러그인 자체 구현)은 2026-12-02에 폐기 |
 | 플러그인 위치 | UE 플러그인은 저장소 최상위 `Extras/UnrealExport/RocksExport/`, Rocks 임포터는 Rocks 엔진 플러그인 `Engine/Plugins/Importers/UnrealExchange/` | UE 플러그인의 `*.Build.cs`는 UE `ModuleRules`라 Rocks 규칙 glob·정책 검사 루트 밖이어야 한다(11.1절). Rocks 임포터는 선택 기능이라 엔진 핵심 계층이 아니라 플러그인에 둔다(10.1절) |

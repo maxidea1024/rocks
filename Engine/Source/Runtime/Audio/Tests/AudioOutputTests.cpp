@@ -767,7 +767,7 @@ TEST(Audio_Output_UnsupportedLayoutFallsBackToNull) {
     FakeBackendLog log;
     FakeBackendConfig config;
     config.overrideLayout = true;
-    config.layout = ChannelLayout::Surround51;
+    config.layout = static_cast<ChannelLayout>(0xFF);
     auto device = OpenOrDie(ConfigOf(), MakeFake(allocator, log, config), RequestOf(480),
                             ManualOptions(), allocator);
     CHECK(device->Info().usingNull && device->Info().backendError == ErrorCode::Unsupported);
@@ -941,11 +941,11 @@ TEST(Audio_Output_Int16BackendReadsRing) {
     CHECK(device->RingCountersSnapshot().underrunFrames == 0);
 }
 
-TEST(Audio_Output_MultichannelMixerConfigRejected) {
-    // AU2 믹서는 Mono·Stereo만 낸다. 다채널 설정은 Null로도 열 수 없어 InvalidArgument다.
+TEST(Audio_Output_InvalidMixerLayoutRejected) {
+    // 믹서 레이아웃이 아닌 값은 Null로도 열 수 없어 InvalidArgument다(3.50.2절).
     SystemAllocator allocator;
     FakeBackendLog log;
-    auto opened = AudioOutputDevice::TryOpen(ConfigOf(Block, ChannelLayout::Surround51),
+    auto opened = AudioOutputDevice::TryOpen(ConfigOf(Block, static_cast<ChannelLayout>(0xFF)),
                                              MakeFake(allocator, log), RequestOf(Block),
                                              ManualOptions(), allocator);
     CHECK(!opened && opened.Error() == ErrorCode::InvalidArgument);

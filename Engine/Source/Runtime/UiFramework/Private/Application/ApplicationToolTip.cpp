@@ -171,6 +171,11 @@ void Application::CloseToolTip(uint32 user) noexcept {
         }
     }
 
+    ReleaseIdleRootHost();
+}
+
+void Application::ReleaseIdleRootHost() noexcept {
+    // 툴팁·끌기 장식이 모두 떨어져 원래 루트만 남았으면 감싸기를 푼다.
     if (auto host = toolTipHost_.Lock(); host && host == root_ && host->ChildCount() == 1) {
         auto original = host->ChildRefAt(0);
         (void)host->RemoveChild(*original);
@@ -342,6 +347,14 @@ Result<void> Application::AttachToolTip(const PopupRequest& popup) noexcept {
         return added;
     }
 
+    return WrapRootForPopup(popup);
+}
+
+Result<void> Application::WrapRootForPopup(const PopupRequest& popup) noexcept {
+    if (!root_ || root_->Parent()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
     // 캔버스나 단일 컨트롤 자체가 창의 루트여도 팝업은 측정과 클리핑을 벗어나야 한다.
     // 첫 팝업에서만 투명 호스트를 만들고 기존 루트와 그 자식의 주소는 그대로 둔다.
     auto host = SharedPtr<Overlay>::TryMake(allocator_, allocator_);
@@ -355,7 +368,7 @@ Result<void> Application::AttachToolTip(const PopupRequest& popup) noexcept {
         return attached;
     }
 
-    added = host.Value()->AttachPopupLayer(popup);
+    auto added = host.Value()->AttachPopupLayer(popup);
     if (!added) {
         (void)host.Value()->RemoveChild(*root_);
         return added;

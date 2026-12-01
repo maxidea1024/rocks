@@ -18,6 +18,7 @@
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/TableRowStyle.h>
 #include <UiCore/Styles/TextStyle.h>
+#include <UiCore/Styles/MarkdownStyle.h>
 #include <UiCore/Styles/ToolTipStyle.h>
 #include <UiCore/Styles/WindowStyle.h>
 #include <UiCore/Styles/StyleBrush.h>
@@ -103,6 +104,8 @@ public:
     const TableRowStyle* FindValue(StringView name, const TableRowStyle*) const noexcept;
     Result<void> SetValue(StringView name, const TextStyle& value) noexcept;
     const TextStyle* FindValue(StringView name, const TextStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const MarkdownStyle& value) noexcept;
+    const MarkdownStyle* FindValue(StringView name, const MarkdownStyle*) const noexcept;
     Result<void> SetValue(StringView name, const ToolTipStyle& value) noexcept;
     const ToolTipStyle* FindValue(StringView name, const ToolTipStyle*) const noexcept;
     Result<void> SetValue(StringView name, const WindowStyle& value) noexcept;
@@ -149,6 +152,7 @@ private:
     Array<Entry<SplitterStyle>> splitters_;
     Array<Entry<TableRowStyle>> tableRows_;
     Array<Entry<TextStyle>> texts_;
+    Array<Entry<MarkdownStyle>> markdowns_;
     Array<Entry<ToolTipStyle>> toolTips_;
     Array<Entry<WindowStyle>> windows_;
     Array<Entry<StyleBrush>> brushes_;

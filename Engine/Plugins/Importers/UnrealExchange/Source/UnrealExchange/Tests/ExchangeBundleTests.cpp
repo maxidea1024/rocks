@@ -49,7 +49,7 @@ bool PrependBom(Allocator& allocator, MemoryFiles& files, StringView path) noexc
 
 // 정상 fixture 읽기 결과를 확인한다(실제·메모리 파일 시스템 공용).
 void CheckFixtureBundle(const ExchangeBundle& bundle, const ExchangeDiagnostics& diagnostics) {
-    CHECK(bundle.formatVersion == 1);
+    CHECK(bundle.formatVersion == UnrealExchangeBundleFormatVersion);
     CHECK(bundle.exporter.plugin == StringView("RocksExport"));
     CHECK(bundle.exporter.pluginVersion == StringView("1.0.0"));
     CHECK(bundle.exporter.engineVersion == StringView("5.8.4"));
@@ -175,9 +175,9 @@ struct ManifestCase {
 TEST(UnrealExchange_ManifestTampering) {
     SystemAllocator allocator;
     const ManifestCase cases[] = {
-        {"\"formatVersion\": 1,", "\"formatVersion\": 2,", ErrorCode::Unsupported,
+        {"\"formatVersion\": 2,", "\"formatVersion\": 3,", ErrorCode::Unsupported,
          AssetDiagnosticCode::UnsupportedBundleVersion, ExchangeIssue::Version},
-        {"\"formatVersion\": 1,", "\"formatVersion\": 18446744073709551615,",
+        {"\"formatVersion\": 2,", "\"formatVersion\": 18446744073709551615,",
          ErrorCode::Unsupported, AssetDiagnosticCode::UnsupportedBundleVersion,
          ExchangeIssue::Version},
         {"\"projectSettings\": {", "\"settings\": {", ErrorCode::CorruptData,
@@ -187,13 +187,13 @@ TEST(UnrealExchange_ManifestTampering) {
          AssetDiagnosticCode::CorruptBundle, ExchangeIssue::MissingKey},
         {"\"from\": \"/Game/Old/MI_Old.MI_Old\",", "\"source\": \"/Game/Old/MI_Old.MI_Old\",",
          ErrorCode::CorruptData, AssetDiagnosticCode::CorruptBundle, ExchangeIssue::MissingKey},
-        {"\"formatVersion\": 1,", "\"formatVersion\": -1,", ErrorCode::Unsupported,
+        {"\"formatVersion\": 2,", "\"formatVersion\": -1,", ErrorCode::Unsupported,
          AssetDiagnosticCode::UnsupportedBundleVersion, ExchangeIssue::Version},
-        {"\"formatVersion\": 1,", "\"formatVersion\": \"1\",", ErrorCode::CorruptData,
+        {"\"formatVersion\": 2,", "\"formatVersion\": \"2\",", ErrorCode::CorruptData,
          AssetDiagnosticCode::CorruptBundle, ExchangeIssue::WrongType},
-        {"\"formatVersion\": 1,", "\"formatVersion\": 1.0,", ErrorCode::CorruptData,
+        {"\"formatVersion\": 2,", "\"formatVersion\": 2.0,", ErrorCode::CorruptData,
          AssetDiagnosticCode::CorruptBundle, ExchangeIssue::WrongType},
-        {"\"formatVersion\": 1,", "\"version\": 1,", ErrorCode::CorruptData,
+        {"\"formatVersion\": 2,", "\"version\": 1,", ErrorCode::CorruptData,
          AssetDiagnosticCode::CorruptBundle, ExchangeIssue::MissingKey},
         {"\"plugin\": \"RocksExport\",", "\"plugin\": 5,", ErrorCode::CorruptData,
          AssetDiagnosticCode::CorruptBundle, ExchangeIssue::WrongType},
@@ -292,7 +292,7 @@ TEST(UnrealExchange_ManifestVersionFirst) {
     {
         MemoryFiles files(allocator);
         REQUIRE(LoadFixture(allocator, files));
-        REQUIRE(EditFixture(allocator, files, "bundle.json", "\"formatVersion\": 1,",
+        REQUIRE(EditFixture(allocator, files, "bundle.json", "\"formatVersion\": 2,",
                             "\"formatVersion\": 7, \"newKey\": {},"));
         REQUIRE(EditFixture(allocator, files, "bundle.json", "\"exporter\": {", "\"tool\": {"));
         ExchangeBundle bundle(allocator);
@@ -445,17 +445,17 @@ TEST(UnrealExchange_AssetTampering) {
          ExchangeIssue::MissingKey},
         {"assets/Game/Textures/T_Rock.json", "\"count\": 4", "\"count\": 18446744073709551615",
          RockTextureAsset, ExchangeIssue::InvalidValue},
-        {"assets/Game/Textures/T_Rock.json", "\"blob\": \"0334fbb1", "\"blob\": \"+334fbb1",
+        {"assets/Game/Textures/T_Rock.json", "\"blob\": \"b762d2c5", "\"blob\": \"+762d2c5",
          RockTextureAsset, ExchangeIssue::InvalidValue},
         {"assets/Game/Textures/T_Rock.json", "\"count\": 4", "\"count\": -4", RockTextureAsset,
          ExchangeIssue::InvalidValue},
         {"assets/Game/Textures/T_Rock.json", "\"count\": 4", "\"count\": 4.0", RockTextureAsset,
          ExchangeIssue::WrongType},
-        {"assets/Game/Textures/T_Rock.json", "\"blob\": \"0334fbb1", "\"blob\": \"0334FBB1",
+        {"assets/Game/Textures/T_Rock.json", "\"blob\": \"b762d2c5", "\"blob\": \"B762D2C5",
          RockTextureAsset, ExchangeIssue::InvalidValue},
-        {"assets/Game/Textures/T_Rock.json", "\"blob\": \"0334fbb1", "\"blob\": \"0334fbb",
+        {"assets/Game/Textures/T_Rock.json", "\"blob\": \"b762d2c5", "\"blob\": \"b762d2c",
          RockTextureAsset, ExchangeIssue::InvalidValue},
-        {"assets/Game/Textures/T_Rock.json", "\"blob\": \"0334fbb1", "\"blob\": 1, \"x\": \"",
+        {"assets/Game/Textures/T_Rock.json", "\"blob\": \"b762d2c5", "\"blob\": 1, \"x\": \"",
          RockTextureAsset, ExchangeIssue::WrongType},
         {"assets/Game/Textures/T_Rock.json", "\"layout\": \"u8\",", "\"layout\": \"u128\",",
          RockTextureAsset, ExchangeIssue::InvalidValue},
@@ -480,8 +480,8 @@ TEST(UnrealExchange_AssetTampering) {
          ExchangeIssue::InvalidValue},
         // 한 에셋 안에서 같은 hex를 다른 bytes로 적음.
         {"assets/Game/Meshes/SM_Rock.json",
-         "0f88646c73f1452bd75860b1581d665ce9d289117aa4da99bc4e27a237467769",
-         "4fb8f2852abd9d09c1bffa387cb002163d2be61141df31898e80fe15aaf76148", RockMeshAsset,
+         "67963a6ab09b18f2b4b5b88c20074d272f0a3001c2c40820db2cb22488a07b3a",
+         "405dd74323b1f86fc4f7dd910534638a304221c21785b4b32f433d3fc5d52aee", RockMeshAsset,
          ExchangeIssue::BlobConflict},
     };
     for (const AssetCase& one : cases) {

@@ -37,6 +37,10 @@
 #include <MaterialCook/MaterialShaderJobCounts.h>
 #include <MaterialCook/MaterialSourceImporter.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
+#include <Mesh/MeshBuildSettings.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <MeshTools/MeshTypeHooks.h>
 #include <AssetTestFixtures/TestAssets.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <NodeGraph/GraphSemantic.h>
@@ -2214,6 +2218,137 @@ TEST(MaterialCook_UsageDerivation) {
             CHECK(record.vertexInputTypes[at] != record.vertexInputTypes[other]);
         }
     }
+}
+
+// MS3g 끝까지(12.8절, 메시 MA8 hook): 실제 StaticMesh(머티리얼 직접)·SkeletalMesh(Morph- 속성 원본
+// LOD, 인스턴스 경유)의 VertexInputType 태그가 색인을 거쳐 머티리얼 유도 목록과 Record 정점 입력에
+// 든다 — 목록은 byte 순 SkinnedMesh·SkinnedMeshMorph·StaticMesh다.
+TEST(MaterialCook_UsageDerivationRealMeshes) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(RegisterMeshTypes(scene.env.modules));
+    Allocator& allocator = scene.env.allocator;
+    asset_database_test::TempProject root("material-cook-usage-mesh");
+    editor_set_test::Project project(allocator, root.Root());
+    AssetDatabaseLock lock;
+    REQUIRE(root.made && project.ready && project.files.Ready() && project.Rebuild());
+    REQUIRE(lock.Acquire(project.layout, 0));
+    AssetTypeHookTable hooks(allocator, scene.env.types);
+    Array<AssetTypeHookRegistration> tokens(allocator);
+    REQUIRE(RegisterMeshTypeHooks(nullptr, hooks, tokens));
+    EditorPackageSetConfig config = editor_set_test::Config(scene.env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(allocator, config);
+    REQUIRE(set.Initialize());
+    scene.editing = &set.Registry();
+
+    constexpr uint64 MeshMaterialIdValue = 0x9e0;
+    constexpr uint64 MeshInstanceIdValue = 0x9e1;
+    constexpr uint64 StaticMeshIdValue = 0x9e2;
+    constexpr uint64 SkinnedMeshIdValue = 0x9e3;
+    const AssetId materialId = asset_test::FixedId(MeshMaterialIdValue);
+    const auto create = [&](StringView path, TypeId type, uint64 id) noexcept {
+        auto logical = ParseLogicalPath(allocator, path);
+        return logical && set.Create(logical.Value(), type, asset_test::FixedId(id)).IsOk()
+                   ? editor_set_test::RepresentativeOf(set, id)
+                   : ObjectHandle{};
+    };
+
+    const ObjectHandle material =
+        create("/Game/MeshMaterial", GeneratedType<Material>::Id(), MeshMaterialIdValue);
+    REQUIRE(!material.IsNull());
+    REQUIRE(scene.BuildGraph(material, false));
+    REQUIRE(set.Save(materialId, lock, EditorSaveOptions{}));
+    const ObjectHandle instance =
+        create("/Game/MeshInstance", GeneratedType<MaterialInstance>::Id(), MeshInstanceIdValue);
+    REQUIRE(!instance.IsNull());
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        set.Registry(), instance, [&](MaterialInstance& value) noexcept {
+            return set.Registry()
+                .SetReference(set.Access(), instance, value.parent, material)
+                .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(MeshInstanceIdValue), lock, EditorSaveOptions{}));
+
+    // 정적 메시는 머티리얼을 슬롯에 직접 쓴다.
+    const ObjectHandle staticMesh =
+        create("/Game/StaticUser", GeneratedType<StaticMesh>::Id(), StaticMeshIdValue);
+    REQUIRE(!staticMesh.IsNull());
+    REQUIRE(asset_test::WithBorrow<StaticMesh>(
+        set.Registry(), staticMesh, [&](StaticMesh& value) noexcept {
+            auto added = set.Registry().AddElement(set.Access(), staticMesh, value.materialSlots);
+            return added && set.Registry()
+                                .SetElementReference(
+                                    set.Access(), staticMesh, value.materialSlots, added.Value(),
+                                    value.materialSlots[added.Value()].material, material)
+                                .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(StaticMeshIdValue), lock, EditorSaveOptions{}));
+
+    // skinned 메시는 morph 속성이 있는 원본 LOD를 두고 인스턴스를 쓴다.
+    const ObjectHandle skinnedMesh =
+        create("/Game/SkinnedUser", GeneratedType<SkeletalMesh>::Id(), SkinnedMeshIdValue);
+    REQUIRE(!skinnedMesh.IsNull());
+    auto morphName = scene.env.names.TryIntern("Morph-Smile");
+    REQUIRE(morphName);
+    REQUIRE(asset_test::WithBorrow<SkeletalMesh>(
+        set.Registry(), skinnedMesh, [&](SkeletalMesh& value) noexcept {
+            SkeletalMeshSourceLod lod(allocator);
+            lod.hasSource = true;
+            MeshAttributeRecord morph;
+            morph.name = morphName.Value();
+            morph.element = MeshElement::Vertex;
+            morph.type = MeshValueType::SparseVec3;
+            if (!lod.source.attributes.TryPushBack(morph) ||
+                !value.sourceLods.TryPushBack(Move(lod))) {
+                return false;
+            }
+
+            auto added = set.Registry().AddElement(set.Access(), skinnedMesh, value.materialSlots);
+            return added && set.Registry()
+                                .SetElementReference(
+                                    set.Access(), skinnedMesh, value.materialSlots, added.Value(),
+                                    value.materialSlots[added.Value()].material, instance)
+                                .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(SkinnedMeshIdValue), lock, EditorSaveOptions{}));
+
+    const StringView expected[] = {material::SkinnedMeshVertexInputName,
+                                   material::SkinnedMeshMorphVertexInputName,
+                                   material::StaticMeshVertexInputName};
+    Array<String> derived(allocator);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
+    REQUIRE(derived.Size() == 3);
+    for (usize at = 0; at < derived.Size(); ++at) {
+        CHECK(derived[at].View() == expected[at]);
+    }
+
+    const EditorPackageInfo* info = set.Find(materialId);
+    REQUIRE(info != nullptr);
+    uint64 opens = 0;
+    EditorDependencyOpener dependencies(set, opens);
+    CookOut out(allocator);
+    CookContext context = scene.Context(info->package, MeshMaterialIdValue, out);
+    context.registry = &set.Registry();
+    context.access = set.Access();
+    context.bulkSource = info->store;
+    context.dependencies = &dependencies;
+    context.index = &project.index;
+    MaterialCookProcessor processor(allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
+                                    nullptr);
+    MaterialShaderBundleRecord record(allocator);
+    REQUIRE(processor.BuildBundles(context, record));
+    REQUIRE(record.vertexInputTypes.Size() == 3);
+    for (const StringView name : expected) {
+        bool found = false;
+        for (const shader::VertexInputTypeId id : record.vertexInputTypes) {
+            found = found || id == shader::ShaderTypeNameHash(name);
+        }
+
+        CHECK(found);
+    }
+
+    tokens.Clear();
 }
 
 ROCKS_SHADER_TYPE_NAME(NeverMaterialName, "MaterialCookNeverMaterial");

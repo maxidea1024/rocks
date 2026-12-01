@@ -32,9 +32,10 @@ inline constexpr uint32 TextureNuggetMaxMips = 32;
 // 처리기 정체성이다(출력 배치 — 값·머리 형식·플랫폼 데이터 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
 // 버전 2: 상주 꼬리 mip 16 byte 정렬(2026-11-25 A5k — RenderBase 6.5절).
 // 버전 4: BC 상주 꼬리 규칙·OnlyFirstMip 단일 mip(AssetSystem 12.5.1절 7 SC1·SC2).
+// 버전 5: 선택 mip(선택 sidecar — AssetSystem 21.1 7 OP3).
 inline constexpr NuggetProcessorId TextureCookProcessorId{
     Guid{0x524f434b54455843ull, 0x0000000000000001ull},
-    Guid{0x524f434b54455856ull, 0x0000000000000004ull}};
+    Guid{0x524f434b54455856ull, 0x0000000000000005ull}};
 
 // 텍스처 쿠킹 패키지 bulk 정렬의 하한이다(스트리밍 mip bulk·tailBulk 시작 4 KiB — 렌더 요구,
 // RenderBase 6.5절, AssetSystem 12.14절 A5j3). 프로파일 정렬이 더 크면 그것을 쓴다.
@@ -98,6 +99,25 @@ ROCKS_TEXTURETOOLS_API Result<void> ReadTextureNuggetHeader(Span<const uint8> by
 ROCKS_TEXTURETOOLS_API uint32 TextureResidentTailMips(uint32 numMips, bool streaming,
                                                       graphics::PixelFormat pixelFormat,
                                                       uint32 topX, uint32 topY) noexcept;
+
+// 그룹의 품질 등급 Low·Medium·High·Epic 상한이다(UE
+// FTextureLODGroup::ComputeMaxSizesForQualityLevels — 넷 다 -1이면 넷 다 -1, Low 없음 →
+// optionalMaxLodSize(그것도 -1이면 128), Medium·High 없음 → 앞의 두 배, Epic 없음 →
+// maxLodSize(있으면 min(Epic, maxLodSize)), 그 뒤 위 등급으로 아래 등급을 자른다).
+ROCKS_TEXTURETOOLS_API void TextureQualityMaxSizes(const TextureLodGroup& group,
+                                                   int32 (&out)[4]) noexcept;
+
+// 선택 mip 수 O다(AssetSystem 21.1 7 — UE UTextureLODSettings::CalculateNumOptionalMips):
+// NoMipmaps면 0, 상한 = 그룹 optionalMaxLodSize(qualityLevel이 0–3이고 그 등급 상한이 -1이 아니면
+// 그 값), OptionalLOD = min(CeilLog2(상한) + 1, numMips), O = clamp(numMips − (OptionalLOD −
+// optionalLodBias), 0, streamingMips). 선택 mip은 늘 스트리밍 mip이다(비스트리밍이면 streamingMips
+// = 0이라 0).
+//
+// 사용 예:
+//   const uint32 optional = TextureOptionalMipCount(14, 7, false, group, -1); // 8K, 기본 → 1
+ROCKS_TEXTURETOOLS_API uint32 TextureOptionalMipCount(uint32 numMips, uint32 streamingMips,
+                                                      bool noMipmaps, const TextureLodGroup& group,
+                                                      int32 qualityLevel) noexcept;
 
 // 쿠킹 샘플러 필터다(12.14절 8번): 텍스처 filter가 Default면 그룹 MinMagFilter·MipFilter 조합(UE
 // SetupGroup), 아니면 Nearest → Point, Bilinear → Bilinear, Trilinear → Trilinear.

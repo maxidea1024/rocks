@@ -29,9 +29,9 @@ constexpr usize SectionCountOffset = 44;
 
 // 고정 장면(섞임 — 쿠킹 Zstd) 출력의 SHA-256이다(AssetSidecar_GoldenBytes).
 constexpr StringView GoldenPackageDigest =
-    "2816a807ddf1593a6f25fc0e904e7a76a24d2e4c6b33345c4a572f5037ee93d7";
+    "626f8402cb6f006816a27a563ce2c501e946c3168be2cc4c5657a206670c0f7c";
 constexpr StringView GoldenSidecarDigest =
-    "d7a79cdf683f7177c6b075f1ffc9c1e51f09d9f1604c309b63aaa598f2bbd2b1";
+    "071bb753cf805e283bb6c5ed445abb94b8e8cf297509e4538a6bd2bf54aef8e8";
 
 // 대표 에셋(pixels bulk)과 하위 객체 Body(data bulk) 하나의 패키지다.
 struct Scene {

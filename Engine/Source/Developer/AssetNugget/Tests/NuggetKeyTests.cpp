@@ -403,7 +403,7 @@ TEST(NuggetKey_HeaderAndEncoder) {
         writer.WriteU32(deterministic::Version);
         writer.WriteBuildFingerprint(build::ToolchainFingerprint());
     });
-    CHECK(Same(header.View(), manual.View()) && NuggetKeyFormatVersion == 1);
+    CHECK(Same(header.View(), manual.View()) && NuggetKeyFormatVersion == 2);
 
     auto keyWith = [](const NuggetProcessorId& id, Guid generation) noexcept {
         return KeyOf([&](NuggetKeyWriter& writer) noexcept {

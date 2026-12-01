@@ -54,6 +54,7 @@ SoundCategoryProperties PropertiesOf(const SoundCategory& category) noexcept {
     properties.alwaysPlay = category.alwaysPlay;
     properties.isUiSound = category.isUiSound;
     properties.isMusic = category.isMusic;
+    properties.centerChannelOnly = category.centerChannelOnly;
     properties.reverb = category.reverb;
     properties.default2DReverbSendAmount = category.default2DReverbSendAmount;
     properties.applyAmbientVolumes = category.applyAmbientVolumes;

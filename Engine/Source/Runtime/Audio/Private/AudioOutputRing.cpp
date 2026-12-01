@@ -71,6 +71,8 @@ Result<void> AudioOutputRing::Initialize(Allocator& allocator, uint32 bufferCoun
     bufferCount_ = bufferCount;
     blockFrames_ = blockFrames;
     channels_ = channels;
+    deviceChannels_ = channels;
+    identityMap_ = true;
     readOffset_ = 0;
     written_.Store<MemoryOrder::Relaxed>(0);
     read_.Store<MemoryOrder::Relaxed>(0);
@@ -91,6 +93,8 @@ void AudioOutputRing::Shutdown() noexcept {
 
     samples_ = nullptr;
     bufferCount_ = 0;
+    deviceChannels_ = 0;
+    identityMap_ = true;
 }
 
 bool AudioOutputRing::HasFreeSlot() const noexcept {
@@ -118,12 +122,72 @@ void AudioOutputRing::WriteSilence(const AudioOutputView& view, uint32 firstFram
     }
 }
 
+Result<void> AudioOutputRing::SetDeviceMap(uint32 deviceChannels, Span<const uint8> map) noexcept {
+    const usize mapped = deviceChannels < MaxDeviceChannels ? deviceChannels : MaxDeviceChannels;
+    if (samples_ == nullptr || deviceChannels == 0 || map.Size() != mapped) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bool identity = deviceChannels == channels_;
+    for (usize index = 0; index < mapped; ++index) {
+        if (map[index] != SilentDeviceChannel && map[index] >= channels_) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        identity = identity && map[index] == index;
+    }
+
+    for (usize index = 0; index < mapped; ++index) {
+        deviceMap_[index] = map[index];
+    }
+
+    deviceChannels_ = deviceChannels;
+    identityMap_ = identity;
+    return Result<void>::Success();
+}
+
+// 링 칸 frames frame을 view의 frame 위치부터 장치 칸 순서로 쓴다.
+void AudioOutputRing::CopyFrames(const AudioOutputView& view, const float* source, uint32 frame,
+                                 uint32 frames) noexcept {
+    const usize count = static_cast<usize>(frames) * channels_;
+    if (identityMap_) {
+        const usize offset = static_cast<usize>(frame) * channels_;
+        if (view.format == AudioSampleFormat::Float32) {
+            platform::MemoryCopy(static_cast<float*>(view.data) + offset, source,
+                                 count * sizeof(float));
+        } else {
+            int16* target = static_cast<int16*>(view.data) + offset;
+            for (usize index = 0; index < count; ++index) {
+                target[index] = ToInt16(source[index]);
+            }
+        }
+
+        return;
+    }
+
+    const uint32 device = deviceChannels_;
+    for (uint32 step = 0; step < frames; ++step) {
+        const float* in = source + static_cast<usize>(step) * channels_;
+        const usize base = static_cast<usize>(frame + step) * device;
+        for (uint32 channel = 0; channel < device; ++channel) {
+            const uint8 from =
+                channel < MaxDeviceChannels ? deviceMap_[channel] : SilentDeviceChannel;
+            const float value = from == SilentDeviceChannel ? 0.0f : in[from];
+            if (view.format == AudioSampleFormat::Float32) {
+                static_cast<float*>(view.data)[base + channel] = value;
+            } else {
+                static_cast<int16*>(view.data)[base + channel] = ToInt16(value);
+            }
+        }
+    }
+}
+
 void AudioOutputRing::Read(const AudioOutputView& view) noexcept {
     if (view.frames == 0) {
         return;
     }
 
-    if (samples_ == nullptr || view.channels != channels_) {
+    if (samples_ == nullptr || view.channels != deviceChannels_) {
         WriteSilence(view, 0);
         underrunFrames_.FetchAdd<MemoryOrder::Relaxed>(view.frames);
         underrunCallbacks_.FetchAdd<MemoryOrder::Relaxed>(1);
@@ -141,17 +205,7 @@ void AudioOutputRing::Read(const AudioOutputView& view) noexcept {
                                 ? view.frames - frame
                                 : blockFrames_ - readOffset_;
         const float* source = block + static_cast<usize>(readOffset_) * channels_;
-        const usize count = static_cast<usize>(take) * channels_;
-        const usize offset = static_cast<usize>(frame) * channels_;
-        if (view.format == AudioSampleFormat::Float32) {
-            platform::MemoryCopy(static_cast<float*>(view.data) + offset, source,
-                                 count * sizeof(float));
-        } else {
-            int16* target = static_cast<int16*>(view.data) + offset;
-            for (usize index = 0; index < count; ++index) {
-                target[index] = ToInt16(source[index]);
-            }
-        }
+        CopyFrames(view, source, frame, take);
 
         frame += take;
         readOffset_ += take;

@@ -58,7 +58,7 @@
 namespace rocks::shader {
 
 inline constexpr char ShaderLibraryMagic[4] = {'R', 'S', 'H', 'L'};
-inline constexpr uint32 ShaderLibraryVersion = 3;
+inline constexpr uint32 ShaderLibraryVersion = 4;
 // 파일 확장자다(점 없이).
 inline constexpr char ShaderLibraryExtension[] = "rshl";
 

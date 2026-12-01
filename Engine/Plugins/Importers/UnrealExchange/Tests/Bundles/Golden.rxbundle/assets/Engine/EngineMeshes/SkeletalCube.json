@@ -330,49 +330,49 @@
           },
           "topology": [
             {
-              "blob": "1b58df36a97fc60caed796fedf1c8a92d757a79f63ce1d25ef6c1e8f467a5617",
+              "blob": "de0f6c8670f24cf0d4e0fa7ef79b518214a2ba717a63be92b21dc223956688a8",
               "bytes": 144,
               "layout": "u32",
               "components": 1,
               "count": 36
             },
             {
-              "blob": "f5401ac2db69add1b812510f1c687526130784e6755e78e982e97ae82d33a488",
+              "blob": "03b735a90cfbfa3524de5778fa2da1811729ce2630c72200601d085cc596ac1b",
               "bytes": 240,
               "layout": "u32",
               "components": 2,
               "count": 30
             },
             {
-              "blob": "eda2d91d8966dc41879d41cb7030aa00ee33f6883939f0400d1ac9537ca452ee",
+              "blob": "d18117505f837a468ea080d67c95317f448384b0ce72369e9dd79e9067280588",
               "bytes": 52,
               "layout": "u32",
               "components": 1,
               "count": 13
             },
             {
-              "blob": "44e5f14bc176ba6aa948af11a83772328b3298a0a937c9cc7c01560940074811",
+              "blob": "ca450122c65f010e7a993cdfbe29b249f1ebd6186ab0b85f08aad381efd74570",
               "bytes": 144,
               "layout": "u32",
               "components": 1,
               "count": 36
             },
             {
-              "blob": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+              "blob": "01e67c8e323e7c19b4bedddac050e0e47914c01f7bf1a8ca4dc8a59ddf8ae8a0",
               "bytes": 48,
               "layout": "u32",
               "components": 1,
               "count": 12
             },
             {
-              "blob": "44e5f14bc176ba6aa948af11a83772328b3298a0a937c9cc7c01560940074811",
+              "blob": "ca450122c65f010e7a993cdfbe29b249f1ebd6186ab0b85f08aad381efd74570",
               "bytes": 144,
               "layout": "u32",
               "components": 3,
               "count": 12
             },
             {
-              "blob": "a4886fc88eadb553f0300776411b64c557a02e7a09f9df7da871fb2f9f4c8278",
+              "blob": "e50a443174bbf4db16000a376ba6145934965b4f05f3009b1b1e4766d78c0bcd",
               "bytes": 48,
               "layout": "u32",
               "components": 1,
@@ -386,7 +386,7 @@
               "type": "Vec3",
               "channels": 1,
               "data": {
-                "blob": "7ed7a8aea91217e19a122c03278c60939b4fd8f45712bc529989af877ec3b3b5",
+                "blob": "ec3b737a89e9b6069cde41065f8b4ee9d7b5b79964cfe88db1edcbdbe132003d",
                 "bytes": 288,
                 "layout": "f32",
                 "components": 3,
@@ -399,7 +399,7 @@
               "type": "BoneInfluences",
               "channels": 1,
               "data": {
-                "blob": "02289f71a40d96366e3053e0203240953a7dcf4b33c71f222a59164e8381cf48",
+                "blob": "5e08754b136cfe7c9fa69051f956bc7d48fe5880598131c3d4a34a69157c9841",
                 "bytes": 196,
                 "layout": "boneInfluences",
                 "components": 1,
@@ -412,7 +412,7 @@
               "type": "Float",
               "channels": 1,
               "data": {
-                "blob": "a7942a89cf64580e599b37094919a9f0379c99dece7f1be35fdf2ac8bc58993e",
+                "blob": "020fe46be50aab79e7f296abd091ff9dfa45f818ca18e6c2b167c50ce4a96c89",
                 "bytes": 144,
                 "layout": "f32",
                 "components": 1,
@@ -425,7 +425,7 @@
               "type": "Vec4",
               "channels": 1,
               "data": {
-                "blob": "20e5ffaa4b145114cc781bef5b6de28aa3fdb5d639b9d387963443307a382c08",
+                "blob": "b91652ae32f1496438db45b80b0d4835c7a9e0f7df3d35f0533026147dd2aec7",
                 "bytes": 576,
                 "layout": "f32",
                 "components": 4,
@@ -438,7 +438,7 @@
               "type": "Vec3",
               "channels": 1,
               "data": {
-                "blob": "02a6872080d928ba35362162d5c7731ea1abb970a01d62d15aedb49a5ea7b085",
+                "blob": "9b8849b063e6311f7322bb4ad3980cc17058e16475fcb840d11515cdd4b46fd8",
                 "bytes": 432,
                 "layout": "f32",
                 "components": 3,
@@ -451,7 +451,7 @@
               "type": "Vec3",
               "channels": 1,
               "data": {
-                "blob": "1f9020f0c3946e49e79b34ed22f41f81ecf5ef35b49cfecf70db8ae80fb5eaa6",
+                "blob": "5a75909b010bab5bfc8845a3210f778e7faacc2705af8ccd69f288ff6fe40c74",
                 "bytes": 432,
                 "layout": "f32",
                 "components": 3,
@@ -464,7 +464,7 @@
               "type": "Vec2",
               "channels": 1,
               "data": {
-                "blob": "ea296a382d737b6cde23975fcbf3d861f9853ceaa4d26af5ab73b6d858a499cf",
+                "blob": "cf61a1eeef316b8898c50c002b8610fdecbdd820e732881383322dbf5a52a6ef",
                 "bytes": 288,
                 "layout": "f32",
                 "components": 2,
@@ -477,7 +477,7 @@
               "type": "Bool",
               "channels": 1,
               "data": {
-                "blob": "0679246d6c4216de0daa08e5523fb2674db2b6599c3b72ff946b488a15290b62",
+                "blob": "392d892c704d816f31d3eb63e991061d4ca4464ae9c12b7570c10f1145ae4d8c",
                 "bytes": 30,
                 "layout": "u8",
                 "components": 1,
@@ -490,7 +490,7 @@
               "type": "Name",
               "channels": 1,
               "data": {
-                "blob": "a0bdad6875387404f68a33a3117939f82983bb16de017228addb2e4cb355e222",
+                "blob": "7075f5629329b8492596e484d52f2dabc978f06cb39f90f1d36165dfa75fb6b6",
                 "bytes": 16,
                 "layout": "names",
                 "components": 1,

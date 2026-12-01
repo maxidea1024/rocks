@@ -4,9 +4,8 @@
 #include <Platform/Process.h>
 #include <TestSupport/Test.h>
 
-// 엔진 콘텐츠 해시 계산기 시험이다(Docs/Design/ContentHash.ko.md CH2, 일괄 A 동안의 계약):
-// - ContentHasher는 지금 SHA-256과 byte가 같다(일괄 A는 출력 byte를 바꾸지 않는다 — CH-B3a).
-//   일괄 B(CH-B3b)에서 BLAKE3로 바뀌면 이 기대값을 Blake3Hasher로 바꾼다.
+// 엔진 콘텐츠 해시 계산기 시험이다(Docs/Design/ContentHash.ko.md CH1·CH2):
+// - ContentHasher는 BLAKE3-256(Blake3Hasher)과 byte가 같다(CH1).
 // - 조각 입력·Finish 뒤 재시작·Reset.
 // - HashFileContent: 여러 조각 + 끝 조각·읽던 위치부터·빈 파일은 한 번에 구한 값·크기와 같고, 빈
 //   buffer는 InvalidArgument다.
@@ -25,9 +24,8 @@ void FillInput(uint8 (&bytes)[InputBytes]) noexcept {
     }
 }
 
-bool SameAsSha256(const ContentHash& hash, Span<const uint8> data) noexcept {
-    const Sha256Digest digest = Sha256::Hash(data);
-    return platform::MemoryEquals(hash.bytes, digest.bytes, ContentHash::Bytes);
+bool SameAsBlake3(const ContentHash& hash, Span<const uint8> data) noexcept {
+    return hash == Blake3Hasher::Hash(data);
 }
 
 // 작업 디렉터리의 시험 파일이다(소멸 때 지운다).
@@ -62,15 +60,15 @@ struct ScratchFile {
     usize length = 0;
 };
 
-// 일괄 A 동안 ContentHasher는 SHA-256과 byte가 같고, 조각 입력·재시작·Reset이 한 번에 넣은 값과
+// ContentHasher는 BLAKE3와 byte가 같고, 조각 입력·재시작·Reset이 한 번에 넣은 값과
 // 같다.
-TEST(ContentHashing_ContentHasherMatchesBatchAAlgorithm) {
+TEST(ContentHashing_ContentHasherIsBlake3) {
     uint8 bytes[InputBytes];
     FillInput(bytes);
     const Span<const uint8> data(bytes, InputBytes);
     const ContentHash whole = ContentHasher::Hash(data);
-    CHECK(SameAsSha256(whole, data));
-    CHECK(SameAsSha256(ContentHasher::Hash(Span<const uint8>()), Span<const uint8>()));
+    CHECK(SameAsBlake3(whole, data));
+    CHECK(SameAsBlake3(ContentHasher::Hash(Span<const uint8>()), Span<const uint8>()));
 
     ContentHasher hasher;
     for (usize offset = 0; offset < InputBytes; offset += ChunkBytes) {

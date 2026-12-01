@@ -12,7 +12,7 @@ namespace rocks {
 
 // 이 리더가 받는 bundle.json의 formatVersion이다(3.4절). 다른 값은 UnsupportedBundleVersion
 // 오류다(하위호환 읽기 없음).
-inline constexpr uint32 UnrealExchangeBundleFormatVersion = 1;
+inline constexpr uint32 UnrealExchangeBundleFormatVersion = 2;
 
 // 경로 대응(9.1절): Rocks 논리 경로 구성 요소의 byte 상한(AssetSystem 4.2절과 같다), 정리한 이름에
 // 붙이는 해시 접미의 hex 글자 수, 대응 결과 논리 경로 전체의 byte 상한.

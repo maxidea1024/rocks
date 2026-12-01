@@ -1038,6 +1038,7 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
     params.highPassCutoffHz = math::Max(record.spatial.highPassHz, record.playbackHighPass);
     params.pitch = EffectivePitch(record, at);
     params.paused = record.paused;
+    params.centerChannelOnly = record.categoryValues.centerChannelOnly;
     params.panMode = audio::AudioPanMode::Direct;
     if (record.spatial.azimuthPan) {
         params.panMode = audio::AudioPanMode::Azimuth;

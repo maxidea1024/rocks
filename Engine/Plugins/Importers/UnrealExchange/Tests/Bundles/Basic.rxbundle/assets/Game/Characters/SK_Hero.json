@@ -28,14 +28,14 @@
   },
   "data": {
     "positions": {
-      "blob": "4fb8f2852abd9d09c1bffa387cb002163d2be61141df31898e80fe15aaf76148",
+      "blob": "405dd74323b1f86fc4f7dd910534638a304221c21785b4b32f433d3fc5d52aee",
       "bytes": 36,
       "layout": "f32",
       "components": 3,
       "count": 3
     },
     "weights": {
-      "blob": "1b078469a70f9e779ea345e02680569039df190587576cf015d8982f000083ad",
+      "blob": "94915209b40db356bbe873bd6ed0a9058bd1c79ef0362f236ae1cef7a5ec806f",
       "bytes": 24,
       "layout": "boneInfluences",
       "components": 1,
@@ -45,7 +45,7 @@
       {
         "name": "Smile",
         "deltas": {
-          "blob": "c294a05b48d2de3f1d3b6458ce3357fb7189ce3b728c07308eb6e0cbaa30f68a",
+          "blob": "7bdfa6a64f780fcfa15d3ea453836b3048ede86258dd1680c00cfd3c6152ff83",
           "bytes": 20,
           "layout": "sparseVec3",
           "components": 1,

@@ -1,8 +1,8 @@
 module "Main"
 compiler "sparks 0.4.0"
 profile full
-content 952fed61677bb6cec0ed21413bf3aaa036a47b49596564be633cd0e1f15ccc73
-interface 3b8905df816ecd5eaed1c5f53e0505dc9bc42e18c57e5f0e2961768a812a5125
+content 96d448765379452a17aedccf64c1d3438d3a8de29f858c800b84ae0cd8b60e8d
+interface b9d0c2b2c62248c13aa278299d8daad01b45500c57337982c102d7d15b1f04f8
 k0 = 0x3ff8000000000000
 k1 = 0x4024000000000000
 t0 = "Door.on Enable"
@@ -112,7 +112,7 @@ class0 = Door : ScriptableComponent s2 r2 b3 init Door.$init
   event Opened args "x"
 
 function Door.on Enable  scalar=4/4 ref=3/5 buf=2/2 params=0/1/0 returns sx0
-  body 2671c374163979eebdbcfe80ec6e1529d02ba76792b4ab1bddce7f0220cfce7c
+  body e213c7b502b75d72b3cc5d2ba1728ede765a2737b94a879a7a4ac31ee9b68a62
   0000  GETCTX  r1, ref0    ; 24:15
   0001  GETF.R  r1, r1, ref1    ; 24:15
   0003  GETF.R  r2, r0, ref2    ; 24:37
@@ -144,7 +144,7 @@ function Door.on Enable  scalar=4/4 ref=3/5 buf=2/2 params=0/1/0 returns sx0
   0044  RET  -    ; 29:5
 
 function Door.on Disable  scalar=1/1 ref=2/3 buf=0/0 params=0/1/0 returns sx0
-  body c1375cd765a330f131368a68f4e491ad361ef9500b6dc55b3eb98cf701cffe64
+  body 81cbadcfbf42a34ce663c91a05c46feba2ca987e8840127591a48acf3d4495c9
   0000  GETF.R  r1, r0, ref4    ; 32:9
   0002  ISSOME.R  s0, r1    ; 32:9
   0003  BRF  s0, 0007    ; 32:9
@@ -156,7 +156,7 @@ function Door.on Disable  scalar=1/1 ref=2/3 buf=0/0 params=0/1/0 returns sx0
   0010  RET  -    ; 34:5
 
 function Door.Toggle  scalar=1/1 ref=2/4 buf=0/0 params=0/2/0 returns sx0
-  body 63308118eaed101c833437bcc25ae543cc640341761faf22a5ee111682d7a90d
+  body 50be221f7a36b94cf0e482428f009b6bd68d2b5fba5ed94efbacc4d4be3051de
   0000  GETF.S  s0, r0, ref11    ; 37:17
   0002  NOT  s0, s0    ; 37:16
   0003  SETF.S  r0, s0, ref11    ; 37:9
@@ -168,7 +168,7 @@ function Door.Toggle  scalar=1/1 ref=2/4 buf=0/0 params=0/2/0 returns sx0
   0011  RET  -    ; 41:5
 
 function Door.Describe  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns bx1
-  body f3b87e1abfc93f8c9b1df8bab52bb17c37e4e1ee1509a02ffb740a106857c9df
+  body 5d9fa3d515afd3db91bf414c73112101ab0f3b96f1b858c273cee753066c66f0
   switch0 [0: 0004, 1: 0006, 2: 0006] else 0003
   0000  GETF.S  s0, r0, ref13    ; 44:17
   0002  SWITCH  s0, switch0    ; 44:9
@@ -179,7 +179,7 @@ function Door.Describe  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns bx1
   0007  RET  b0 x1    ; 49:17
 
 function Door.Total  scalar=5/5 ref=1/1 buf=3/3 params=0/1/0 returns sx1
-  body 04d4bdf3b8ebfa0953353c96a80f452528fa2c484997788b69ae2d6d7e400b31
+  body f4e5ece407759bae6451a190143f4d7e213edb99b24450cd3a479eb9516d1fd8
   0000  LOADI  s0, 0    ; 55:19
   0001  GETF.B  b0, r0, ref9    ; 56:29
   0003  LOADI  s1, 0    ; 56:9
@@ -214,7 +214,7 @@ function Door.Total  scalar=5/5 ref=1/1 buf=3/3 params=0/1/0 returns sx1
   0036  JMP  0029    ; 61:9
 
 function Door.on Owner.Damaged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns sx0
-  body 0e51f140e9e5f00ff0d63d45805b678476feea5a6635fcb07c6d6b90671771cb
+  body 8371bb211d95a59605c4cc07ae0cef306ce245aaab61ad459e0e4b3d0af545e1
   held r1 x1
   await 0017  live r1
   0000  GETCTX  r2, ref0    ; 74:21
@@ -243,7 +243,7 @@ function Door.on Owner.Damaged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns 
   0026  RET  -    ; 81:5
 
 function Door.Find  scalar=1/1 ref=2/2 buf=0/0 params=0/1/0 returns rx1
-  body 5a11da282c1509b2985915b7280c5915d67f20778e632c589d701337ea5e4f44
+  body c92e26e0d78850f80bbf4d813b26dfd9ec6a942f539bfbca679e8772abe268f2
   0000  GETF.R  r1, r0, ref15    ; 84:20
   0002  CAST  r1, r1, ref16    ; 84:20
   0004  ISSOME.R  s0, r1    ; 85:9
@@ -253,7 +253,7 @@ function Door.Find  scalar=1/1 ref=2/2 buf=0/0 params=0/1/0 returns rx1
   0008  RET  r1 x1    ; 85:26
 
 function Door.$init  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns sx0
-  body 599a7a9b546c117da59a2923351bc5e72d546e0add8b377deab2015b0adda03c
+  body 60aade490e4097abd913d9887910267a4e986d56960fc3d8475d85f0c6a1551d
   0000  LOADI  s0, 0    ; 14:5
   0001  SETF.S  r0, s0, ref11    ; 14:5
   0003  LOADI  s0, 1    ; 15:5

@@ -6,7 +6,7 @@
 <이름>.rxbundle/
   bundle.json                         목록·내보낸 환경
   assets/Game/Props/SM_Rock.json      에셋 하나 = JSON 하나. 경로는 UE 패키지 경로를 그대로 쓴다
-  blobs/3f/3fa1…e9.bin                SHA-256(64자 소문자 hex) 이름의 원시 바이트, 앞 2자 하위 디렉터리
+  blobs/3f/3fa1…e9.bin                BLAKE3-256(64자 소문자 hex) 이름의 원시 바이트, 앞 2자 하위 디렉터리
 ```
 
 ### 3.2 JSON 규칙
@@ -27,14 +27,14 @@
   - 고정 크기 원소: `u8`·`u16`·`u32`·`i32`·`f16`·`f32`·`f64`. `bytes` = 원소 크기 × components × count여야 한다.
   - 가변 길이 배치: `names`·`boneInfluences`·`sparseVec3`. 배치는 MeshAnimationAssets 3.4.1절 표와 같다. `count`는 요소 수다. 리더가 배치를 끝까지 파싱해 `bytes`와 정확히 맞는지 확인한다.
 - 모두 little-endian, 패딩 없음. blob은 압축하지 않는다(v1, 결정 UX-D6).
-- 리더는 blob을 열 때 크기와 SHA-256을 확인한다. 다르면 `CorruptBundle` 오류다.
+- 리더는 blob을 열 때 크기와 BLAKE3 해시를 확인한다. 다르면 `CorruptBundle` 오류다.
 - **예약 키**(개정 15): `settings`·`data` 안에서 `blob`은 blob 참조, `objectPath`·`subobject`는 객체 참조(11.5절)의 키다. 리더는 `blob` 키가 있는 객체를 모두 blob 참조로 읽는다. 그래서 플러그인 덤프는 이 셋과 같은 이름(대소문자 구분)의 UE 프로퍼티를 앞에 `@`를 붙여 쓴다(`@blob` — UE 이름에는 `@`를 쓸 수 없다, 11.7절 23번).
 
 ### 3.4 `bundle.json`
 
 | 키 | 내용 |
 |---|---|
-| `formatVersion` | 정수. v1 = 1. Rocks 리더는 자기가 아는 버전만 받는다(하위호환 읽기 없음 — 초기 단계 원칙) |
+| `formatVersion` | 정수. v2 = 2(v1 = SHA-256 blob 이름, 2026-12-02 폐기). Rocks 리더는 자기가 아는 버전만 받는다(하위호환 읽기 없음 — 초기 단계 원칙) |
 | `exporter` | `{ "plugin": "RocksExport", "pluginVersion": "1.0.0", "engineVersion": "5.8.4", "engineCommit": "…" }` |
 | `projectSettings` | 결과를 바꾸는 UE 프로젝트 설정: `substrate`(bool, 8.3절), `retainJpegFormat`(bool) |
 | `environment` | 정보용: 굽기에 쓴 RHI·GPU·드라이버 이름(굽기를 했을 때만) |

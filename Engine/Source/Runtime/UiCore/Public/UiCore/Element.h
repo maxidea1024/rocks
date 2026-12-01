@@ -13,6 +13,8 @@
 #include <Core/Text/String.h>
 #include <Core/Optional.h>
 #include <UiCore/ColorRef.h>
+#include <UiCore/DragOperation.h>
+#include <UiCore/DragOverReply.h>
 #include <UiCore/ElementType.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/PaintList.h>
@@ -31,6 +33,9 @@ struct PopupRequest {
     // anchor가 숨어도(고르지 않은 탭 등) 닫지 않고 층만 접는다(Docs/Design/UiToolkit 22.6절 —
     // 초점을 받지 않는 오류 팝업). 거짓이면 호스트가 닫는다.
     bool keepWhileHidden = false;
+    // 호스트의 팝업 모두 닫기(DismissHostedPopups — 창 테두리 누름 등)가 이 층을 닫는지다. 끌기
+    // 장식 층은 닫지 않는다(Docs/Design/UiToolkit 29.4절 — 닫으면 끌기가 장식 없이 남는다).
+    bool dismissible = true;
 };
 
 // 요소가 커서를 정하지 않았다는 표지다(cursorOverride_ — 부모나 기본 커서를 쓴다).
@@ -59,6 +64,7 @@ enum class AccessibleBehavior : uint8 {
 class ElementSemantics;
 class WidgetSurface;
 class CacheRoot;
+struct DragEvent;
 class AttributeBinding;
 
 enum class Visibility : uint8 {
@@ -115,6 +121,13 @@ struct PointerReply {
     // capture가 풀릴 때 커서를 둘 창 좌표다(UE FReply::SetMousePos). capture 중 어느 reply든 정하면
     // 기억한다.
     Optional<Vec2> releaseCursorAt{};
+    // 누른 버튼으로 끌기 감지를 원한다(Docs/Design/UiToolkit 29.3절 — UE FReply::DetectDrag).
+    // 처리한 누름(Down) reply에만 뜻이 있다. 문턱을 넘게 움직이면 이 요소의 OnDragDetected가
+    // 불린다.
+    bool detectDrag = false;
+    // 끌기를 시작한다(UE FReply::BeginDragDrop). 처리한 OnDragDetected reply에만 뜻이 있다 — 다른
+    // reply의 연산은 버리고 경고 로그를 남긴다.
+    SharedPtr<DragOperation> beginDrag{};
 };
 
 // Game lane에서만 사용하는 트리다. 부모가 자식을 소유하며 부모 포인터는 소유하지 않는다.
@@ -256,8 +269,25 @@ public:
     // capture가 해제되거나 루트에서 분리된 뒤 다음 입력이 들어오면 호출한다.
     virtual void OnPointerCaptureLost(PointerSource, uint32, uint32) noexcept;
 
+    // 끌어 놓기(Docs/Design/UiToolkit 29장 — UE SWidget과 같은 뜻). 기본은 아무것도 하지 않고
+    // 처리하지 않는다. 누름 reply의 detectDrag 뒤 포인터가 문턱을 넘으면 부른다. reply의
+    // beginDrag로 끌기를 시작한다.
+    virtual PointerReply OnDragDetected(const PointerEvent& event) noexcept;
+    // 끄는 포인터가 이 요소(또는 자손) 위로 들어왔다·나갔다. 바깥 요소부터 Enter, 안쪽부터 Leave다.
+    // 놓은 뒤·취소 때도 Leave가 온다(강조를 지울 자리).
+    virtual void OnDragEnter(const DragEvent& event) noexcept;
+    virtual void OnDragLeave(const DragEvent& event) noexcept;
+    // 끄는 포인터가 위에서 움직인다. 안쪽부터 bubble하고 Unhandled가 아닌 응답에서 멈춘다.
+    virtual DragOverReply OnDragOver(const DragEvent& event) noexcept;
+    // 여기에 놓았다. 처리하면 true(bubble이 멈추고 연산은 Dropped로 끝난다).
+    virtual bool OnDrop(const DragEvent& event) noexcept;
+
     // 키보드 focus를 받을 수 있는 Element만 재정의한다.
     virtual bool SupportsKeyboardFocus() const noexcept;
+    // Tab·방향(키·게임패드) 탐색의 정지인지다(SupportsKeyboardFocus가 참일 때만 뜻이 있다 — 기본
+    // 참). 거짓이면 누름·SetFocus로만 초점을 얻는다(예: 문단마다 선택을 켠 마크다운 뷰 — 문단 수백
+    // 개가 Tab에 걸리지 않게, Docs/Design/UiToolkit 28.6절).
+    virtual bool IsTabStop() const noexcept;
     // 초점을 직접 받지 않는 요소에 SetFocus하면 대신 초점을 받을 자손이다(UE SEditableTextBox가
     // OnFocusReceived에서 안쪽 편집기로 넘기는 것과 같은 결과 — Docs/Design/UiToolkit 22.2절). 이
     // 요소는 Tab·방향 탐색의 정지가 아니다(SupportsKeyboardFocus가 거짓 — 정지가 하나로 남는다).

@@ -197,6 +197,7 @@ private:
         bool alwaysPlay = false;
         bool isUiSound = false;
         bool isMusic = false;
+        bool centerChannelOnly = false;
     };
 
     enum class MixPhase : uint8 {

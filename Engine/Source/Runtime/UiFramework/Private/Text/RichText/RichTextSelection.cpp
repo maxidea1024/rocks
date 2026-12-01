@@ -280,6 +280,14 @@ bool RichText::SupportsKeyboardFocus() const noexcept {
     return selectable_;
 }
 
+bool RichText::IsTabStop() const noexcept {
+    return selectionTabStop_;
+}
+
+void RichText::SetSelectionTabStop(bool stop) noexcept {
+    selectionTabStop_ = stop;
+}
+
 KeyReply RichText::OnKeyEvent(const KeyEvent& key) noexcept {
     const input::InputEvent& event = key.input;
     if (!selectable_ || event.type != input::InputEventType::KeyDown) {

@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -8,8 +9,14 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ComponentAssetLoader)
 // 컴포넌트 에셋 로드다(Docs/Design/EngineRuntime 33장).
 namespace rocks {
 
+namespace {
+
+constexpr LogCategory LogComponentAssetLoader{"EngineAssets.ComponentAssetLoader"};
+
+} // namespace
+
 ComponentAssetLoader::ComponentAssetLoader(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator) {
+    : allocator_(allocator), entries_(allocator), shared_(allocator) {
 }
 
 ComponentAssetLoader::~ComponentAssetLoader() {
@@ -21,6 +28,7 @@ ComponentAssetLoader::~ComponentAssetLoader() {
         }
 
         entries_.Clear();
+        shared_.Clear();
     }
 }
 
@@ -65,8 +73,10 @@ void ComponentAssetLoader::Deinitialize(World& world) noexcept {
 
     // 티켓을 놓으면 AssetManager가 다음 Pump에 Cancelled를 보내지만 inbox가 닫혀 무동작이다.
     entries_.Clear();
+    shared_.Clear();
     stats_.pending = 0;
     stats_.held = 0;
+    stats_.sharedValues = 0;
 }
 
 Result<void> ComponentAssetLoader::BindManager(AssetManager& manager) noexcept {
@@ -150,7 +160,78 @@ void ComponentAssetLoader::Drop(const Entry& entry) noexcept {
         --stats_.pending;
     } else if (entry.state == EntryState::Held) {
         --stats_.held;
+        ReleaseHolder(entry.object);
     }
+}
+
+const SharedPtr<ComponentAssetShared>*
+ComponentAssetLoader::FindSharedValue(ObjectHandle object, const void* type) const noexcept {
+    const SharedObject* found = object.IsNull() ? nullptr : shared_.Find(object);
+    if (found == nullptr) {
+        return nullptr;
+    }
+
+    for (const SharedValue& value : found->values) {
+        if (value.type == type) {
+            return &value.value;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> ComponentAssetLoader::AddSharedValue(ObjectHandle object, const void* type,
+                                                  SharedPtr<ComponentAssetShared> value) noexcept {
+    if (object.IsNull() || !value) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // holder가 없는 객체에 넣으면 놓을 자리가 없다(33.5절 — 수명은 그 객체를 쥔 항목).
+    SharedObject* found = shared_.Find(object);
+    if (found == nullptr || found->holders == 0) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (FindSharedValue(object, type) != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (auto pushed = found->values.TryPushBack(SharedValue{type, Move(value)}); !pushed) {
+        return pushed;
+    }
+
+    ++stats_.sharedValues;
+    return Result<void>::Success();
+}
+
+void ComponentAssetLoader::AddHolder(Entry& entry) noexcept {
+    if (entry.object.IsNull()) {
+        return;
+    }
+
+    auto added = shared_.FindOrAddWith(entry.object, [this]() noexcept {
+        return Result<SharedObject>::Success(SharedObject(allocator_));
+    });
+    if (!added) {
+        // holder가 아니면 그 통지의 공유 값 넣기가 NotFound다. 원인을 여기서 남긴다.
+        Log::Warning(LogComponentAssetLoader, "Asset {Asset} cannot hold shared values: {Error}",
+                     entry.asset, ErrorCodeName(added.Error()));
+        entry.object = ObjectHandle();
+        return;
+    }
+
+    ++added.Value().value->holders;
+}
+
+void ComponentAssetLoader::ReleaseHolder(ObjectHandle object) noexcept {
+    SharedObject* found = object.IsNull() ? nullptr : shared_.Find(object);
+    if (found == nullptr || --found->holders != 0) {
+        return;
+    }
+
+    // 그 객체를 쥔 항목이 더 없다 — 공유 값을 놓는다(컴포넌트가 가져간 원천은 컴포넌트가 쥔다).
+    stats_.sharedValues -= static_cast<uint32>(found->values.Size());
+    (void)shared_.Erase(object);
 }
 
 void ComponentAssetLoader::Release(ObjectHandle component, uint32 slot) noexcept {
@@ -210,6 +291,7 @@ void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> le
 
     ComponentAssetReady ready;
     ready.world = world_;
+    ready.loader = this;
     ready.allocator = &allocator_;
     ready.component = key.component;
     ready.slot = key.slot;
@@ -221,9 +303,12 @@ void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> le
     if (lease) {
         local = Move(lease.Value());
         entry->state = EntryState::Held;
+        entry->object = local.Object();
+        AddHolder(*entry);
         ++stats_.held;
         ready.manager = manager_;
         ready.lease = &local;
+        ready.object = local.Object();
     } else {
         entry->state = EntryState::Failed;
         ++stats_.failed;

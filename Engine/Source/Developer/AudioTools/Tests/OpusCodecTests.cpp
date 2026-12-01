@@ -988,10 +988,10 @@ TEST(Audio_OpusCodec_DeterministicGolden) {
     char hex[ContentHash::HexBytes + 1];
     ContentHasher::Hash(firstBytes.View()).ToHex(hex);
     CHECK(StringView(hex) ==
-          StringView("2931817da339a38230fdeae25999e3b65daffd3f159aa4d209936ec55c07fba5"));
+          StringView("6ae8f821d0469bbb7f0fe67e0900132f7a78b42d5cdac4d053ad1ad5689ecc8d"));
     ContentHasher::Hash(pcmBytes).ToHex(hex);
     CHECK(StringView(hex) ==
-          StringView("bb3fd574075772d698ec312d5d781de8cc372486b97f074be6e9afc87ba9d234"));
+          StringView("b29c662699d9ecae9a4ea791e5a6c4ec1bf3711e1a75cba2f014d0dfd106bd66"));
 #else
     DecodedAudioPcm again(allocator);
     REQUIRE(DecodeAudioPlatformData(view.Value(), table, allocator, again));

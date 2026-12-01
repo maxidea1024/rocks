@@ -14,7 +14,6 @@ public sealed class SparksCompiler : EngineModuleRules
 
     protected override string[] PublicDependencies => ["Core", "SparksVm"];
 
-
     // ContentHashing: content hashes of the module's own outputs (Docs/Design/ContentHash.ko.md CH6).
 
     protected override string[] PrivateDependencies => ["ContentHashing"];
