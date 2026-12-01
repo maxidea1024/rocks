@@ -244,6 +244,7 @@ struct RunScene {
                       const CookProcessor* fallback = nullptr, bool withSoft = false) noexcept
         : env(sceneEnv), sources(env.allocator), project(env.allocator),
           set(env.allocator, Config(env, project)), settings(env.allocator),
+          engineContent(env.allocator),
           table(env.allocator, env.types, fallback != nullptr ? *fallback : defaultProcessor),
           targets(env.allocator), keys(env.allocator), profile(env.allocator) {
         ready = MakeSources(env, sources) && project.ready && project.files.Ready() &&
@@ -318,6 +319,7 @@ struct RunScene {
         targetRequest.index = &project.index;
         targetRequest.types = &env.types;
         targetRequest.settings = &settings;
+        targetRequest.engineContent = &engineContent;
         if (!ComputeCookTargets(env.allocator, targetRequest, targets)) {
             return false;
         }
@@ -354,6 +356,7 @@ struct RunScene {
     Project project;
     EditorPackageSet set;
     CookSettings settings;
+    EngineContentSettings engineContent;
     DefaultCookProcessor defaultProcessor;
     CookProcessorTable table;
     CookTargetSet targets;

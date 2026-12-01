@@ -24,8 +24,6 @@ constexpr StringView CookUsage =
     "usage: asset-cook --profile=<id> [<path>...] [--verify-nuggets] "
     "[--verify-nuggets-source=local|remote] [--json] [--project=<dir>] [--wait=<seconds>]\n"
     "       asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<seconds>]\n";
-// 엔진 전용 쿠킹의 Registry 문맥 id다(프로젝트 세션 없이 설정·보고서 struct를 읽고 쓴다).
-constexpr ContextId EngineCookContext{0x454e47434f4f4b31ull, 1};
 // 쿠킹 설정·보고서 struct를 등록하는 모듈이다.
 constexpr StringView CookerModule = "AssetCooker";
 constexpr StringView VerifySourceLocal = "local";
@@ -162,6 +160,8 @@ Result<void> AppendConfigFile(StringBuilderBase& out, const CookConfigContext& c
                                    TargetProfileDirectory, profile);
     case CookConfigFile::CookSettings:
         return out.TryAppendFormat("{}/{}", context.projectConfigDirectory, CookSettingsFile);
+    case CookConfigFile::EngineContent:
+        return out.TryAppendFormat("{}/{}", context.engineConfigDirectory, EngineContentFile);
     case CookConfigFile::None:
         break;
     }
@@ -213,6 +213,15 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
         return failure.index < AudioCookFieldCount
                    ? out.TryAppendFormat("invalid audioCook.{}", AudioCookFieldNames[failure.index])
                    : out.TryAppend("invalid audioCook");
+    }
+    case CookConfigField::RequiredAsset: {
+        // item은 EngineRequiredAssetField다(10.4절 결정 1).
+        constexpr const char* RequiredAssetFieldNames[] = {"path", "id", "type"};
+        constexpr uint32 RequiredAssetFieldCount =
+            sizeof(RequiredAssetFieldNames) / sizeof(RequiredAssetFieldNames[0]);
+        return out.TryAppendFormat(
+            "invalid requiredAssets[{}].{}", failure.index,
+            failure.item < RequiredAssetFieldCount ? RequiredAssetFieldNames[failure.item] : "?");
     }
     case CookConfigField::None:
         break;
@@ -434,141 +443,6 @@ struct NuggetShutdown {
     NuggetCache& cache;
 };
 
-// 엔진 디렉터리다(문맥 재정의가 있으면 그것 — 명령 시험, 없으면 FindEngineDirectory). 못 찾으면
-// 줄을 쓰고 failure에 종료 코드를 둔다. storage는 찾은 경로의 저장소다.
-bool ResolveEngineDirectory(const AssetCommandContext& command, CommandletOutput& output,
-                            Allocator& allocator, Array<char>& storage, StringView& out,
-                            Result<int32>& failure) noexcept {
-    if (!command.engineDirectory.IsEmpty()) {
-        out = command.engineDirectory;
-        return true;
-    }
-
-    if (auto sized = storage.TryResize(MaxNativePathBytes() + 1); !sized) {
-        failure = Result<int32>::Failure(sized.Error());
-        return false;
-    }
-
-    auto found = FindEngineDirectory(Span<char>(storage.Data(), storage.Size()));
-    if (!found) {
-        failure = Fail(output, allocator, CookName, 1,
-                       "{}: Engine/Config: cannot find the engine (use --engine-dir=<dir>)",
-                       ErrorCodeName(found.Error()));
-        return false;
-    }
-
-    out = StringView(storage.Data(), found.Value());
-    return true;
-}
-
-// 엔진 전용 쿠킹이다(10.3.1절 A4f4 4번): 프로젝트 세션 없이 에셋 타입·쿠커 모듈을 시작하고 자기
-// ObjectRegistry로 엔진 프로필(프로젝트 재정의 없음)·엔진 CookSettings를 읽어 엔진 쿠킹 루트
-// (`Engine/Saved/Cooked/<프로필>`)에 게시한다.
-Result<int32> RunEngineCook(const AssetCommandContext& command, const CookArgs& parsed,
-                            uint32 waitMilliseconds, uint64 waitStart,
-                            CommandletOutput& output) noexcept {
-    Allocator& allocator = *command.allocator;
-    AssetCommandTypes types(allocator, *command.modules, command.typeModule);
-    if (auto started = types.Start(); !started) {
-        return started.Error() == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(started.Error())
-                   : Fail(output, allocator, CookName, 1, "{}: {}: cannot register the asset types",
-                          ErrorCodeName(started.Error()), types.Module());
-    }
-
-    if (auto loaded = command.modules->Load(CookerModule); !loaded.IsOk()) {
-        const ErrorCode error =
-            loaded.error != ErrorCode::None ? loaded.error : ErrorCode::Unsupported;
-        return error == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(error)
-                   : Fail(output, allocator, CookName, 1, "{}: {}: cannot start the cooker module",
-                          ErrorCodeName(error), CookerModule);
-    }
-
-    Result<int32> failure = Result<int32>::Success(1);
-    Array<char> engine(allocator);
-    StringView engineDirectory;
-    if (!ResolveEngineDirectory(command, output, allocator, engine, engineDirectory, failure)) {
-        return failure;
-    }
-
-    StringBuilder<LineBytes> engineConfig(allocator);
-    StringBuilder<LineBytes> saved(allocator);
-    if (auto made = engineConfig.TryAppendFormat("{}/Config", engineDirectory); !made) {
-        return Result<int32>::Failure(made.Error());
-    }
-
-    if (auto made = saved.TryAppendFormat("{}/Saved", engineDirectory); !made) {
-        return Result<int32>::Failure(made.Error());
-    }
-
-    platform::FileSystem& files = platform::PhysicalFileSystem();
-    ObjectRegistry registry(allocator, types.Types(), EngineCookContext);
-    // 프로필은 엔진 파일만, CookSettings는 엔진 Config의 파일(있으면)이다.
-    const CookConfigContext profileContext{
-        &allocator,          &files,      &registry, registry.OwnerAccess(), &types.Types(),
-        engineConfig.View(), StringView()};
-    CookConfigContext settingsContext = profileContext;
-    settingsContext.projectConfigDirectory = engineConfig.View();
-    reflection_text::TextDiagnostics diagnostics(allocator);
-    TargetProfile profile(allocator);
-    CookSettings settings(allocator);
-    CookConfigFailure configFailure;
-    if (auto read =
-            ReadTargetProfile(profileContext, parsed.profile, profile, diagnostics, &configFailure);
-        !read) {
-        return WriteConfigFailure(output, allocator, profileContext, parsed.profile, diagnostics,
-                                  configFailure, read.Error());
-    }
-
-    if (auto read = ReadCookSettings(settingsContext, settings, diagnostics, &configFailure);
-        !read) {
-        return WriteConfigFailure(output, allocator, settingsContext, parsed.profile, diagnostics,
-                                  configFailure, read.Error());
-    }
-
-    // 두 struct는 위에서 읽혔으므로 등록되어 있다 — 해시 실패는 할당 실패뿐이다.
-    auto profileHash = HashTargetProfile(profileContext, profile);
-    if (!profileHash) {
-        return Result<int32>::Failure(profileHash.Error());
-    }
-
-    auto settingsHash = HashCookSettings(settingsContext, settings);
-    if (!settingsHash) {
-        return Result<int32>::Failure(settingsHash.Error());
-    }
-
-    StringBuilder<LineBytes> root(allocator);
-    if (auto made = AppendCookedRoot(root, saved.View(), profile.id.View()); !made) {
-        return Result<int32>::Failure(made.Error());
-    }
-
-    CookRootLock cookLock;
-    if (!LockCookRoot(output, allocator, cookLock, saved.View(), profile.id.View(), root.View(),
-                      RemainingWait(waitMilliseconds, waitStart), failure)) {
-        return failure;
-    }
-
-    CookEngineRequest request;
-    request.files = &files;
-    request.savedDirectory = saved.View();
-    request.cookLock = &cookLock;
-    request.types = &types.Types();
-    request.registry = &registry;
-    request.access = registry.OwnerAccess();
-    request.profile = &profile;
-    request.profileSettings = profileHash.Value();
-    request.settings = &settings;
-    request.cookSettings = settingsHash.Value();
-    request.cookedBy = build::CurrentEngineVersion();
-    request.verifyNuggets = parsed.verify;
-    request.stages = &CookArtifactStages();
-    CookProjectResult result(allocator);
-    const Result<void> cooked = CookEngine(allocator, request, result);
-    return WriteCookOutcome(output, allocator, files, nullptr, Span<const StringView>(),
-                            root.View(), profile.id.View(), parsed.json, cooked, result);
-}
-
 } // namespace
 
 Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
@@ -599,14 +473,14 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     uint32 waitMilliseconds = 0;
     (void)ParseWaitMilliseconds(parsed.wait, waitMilliseconds);
     const uint64 waitStart = platform::MonotonicNanoseconds();
-    if (parsed.engine) {
-        return RunEngineCook(command, parsed, waitMilliseconds, waitStart, output);
-    }
-
+    // 엔진 전용 쿠킹은 엔진 전용 배치 세션의 같은 흐름이다(10.4절 "EC2 구현 세부" 4 — 잠금·색인·
+    // 쿠킹 루트·CookSettings·너겟이 모두 엔진 디렉터리의 것).
+    const AssetSessionScope scope =
+        parsed.engine ? AssetSessionScope::EngineOnly : AssetSessionScope::Project;
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
     if (!OpenSession(output, allocator, CookName, parsed.project, command.engineDirectory,
-                     parsed.wait, true, session, failure)) {
+                     parsed.wait, true, session, failure, scope)) {
         return failure;
     }
 
@@ -620,19 +494,17 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
                           ErrorCodeName(error), CookerModule);
     }
 
-    Array<char> engine(allocator);
-    StringView engineDirectory;
-    if (!ResolveEngineDirectory(command, output, allocator, engine, engineDirectory, failure)) {
-        return failure;
-    }
-
+    // 엔진 설정은 세션 배치의 엔진 디렉터리다(문맥 재정의 — 명령 시험, 없으면 FindEngineDirectory).
     StringBuilder<LineBytes> engineConfig(allocator);
-    if (auto made = engineConfig.TryAppendFormat("{}/Config", engineDirectory); !made) {
+    if (auto made = engineConfig.TryAppendFormat("{}/Config", session.layout.EngineDirectory());
+        !made) {
         return Result<int32>::Failure(made.Error());
     }
 
     platform::FileSystem& files = platform::PhysicalFileSystem();
     EditorPackageSet& packages = session.service->Packages();
+    // 엔진 전용 배치의 Config는 엔진 Config다: CookSettings는 그 파일(10.3절 7항)이고, 프로필은
+    // 엔진 파일만 읽는다(프로젝트 층 없음).
     CookConfigContext config{&allocator,
                              &files,
                              &packages.Registry(),
@@ -640,14 +512,20 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
                              &session.types.Types(),
                              engineConfig.View(),
                              session.layout.ConfigDirectory()};
+    CookConfigContext profileConfig = config;
+    if (parsed.engine) {
+        profileConfig.projectConfigDirectory = StringView();
+    }
+
     TargetProfile profile(allocator);
     CookSettings settings(allocator);
+    EngineContentSettings engineContent(allocator);
     CookConfigFailure configFailure;
-    if (auto read =
-            ReadTargetProfile(config, parsed.profile, profile, session.diagnostics, &configFailure);
+    if (auto read = ReadTargetProfile(profileConfig, parsed.profile, profile, session.diagnostics,
+                                      &configFailure);
         !read) {
-        return WriteConfigFailure(output, allocator, config, parsed.profile, session.diagnostics,
-                                  configFailure, read.Error());
+        return WriteConfigFailure(output, allocator, profileConfig, parsed.profile,
+                                  session.diagnostics, configFailure, read.Error());
     }
 
     if (auto read = ReadCookSettings(config, settings, session.diagnostics, &configFailure);
@@ -656,7 +534,15 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
                                   configFailure, read.Error());
     }
 
-    // 두 struct는 위에서 읽혔으므로 등록되어 있다 — 해시 실패는 할당 실패뿐이다.
+    // 엔진 콘텐츠 설정은 필수다(10.4절 결정 1).
+    if (auto read =
+            ReadEngineContentSettings(config, engineContent, session.diagnostics, &configFailure);
+        !read) {
+        return WriteConfigFailure(output, allocator, config, parsed.profile, session.diagnostics,
+                                  configFailure, read.Error());
+    }
+
+    // 세 struct는 위에서 읽혔으므로 등록되어 있다 — 해시 실패는 할당 실패뿐이다.
     auto profileHash = HashTargetProfile(config, profile);
     if (!profileHash) {
         return Result<int32>::Failure(profileHash.Error());
@@ -665,6 +551,11 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     auto settingsHash = HashCookSettings(config, settings);
     if (!settingsHash) {
         return Result<int32>::Failure(settingsHash.Error());
+    }
+
+    auto engineContentHash = HashEngineContentSettings(config, engineContent);
+    if (!engineContentHash) {
+        return Result<int32>::Failure(engineContentHash.Error());
     }
 
     NuggetSettingsFailure nuggetFailure;
@@ -744,6 +635,8 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     request.profileSettings = profileHash.Value();
     request.settings = &settings;
     request.cookSettings = settingsHash.Value();
+    request.engineContent = &engineContent;
+    request.engineContentSettings = engineContentHash.Value();
     request.paths = parsed.paths.View();
     request.projectGeneration = nuggets.ProjectGeneration();
     request.cookedBy = build::CurrentEngineVersion();

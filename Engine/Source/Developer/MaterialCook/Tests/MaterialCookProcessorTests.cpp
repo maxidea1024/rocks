@@ -1,9 +1,15 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+#include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "../../ShaderCompiler/Tests/ShaderManagerTestSupport.h"
 
+#include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
+#include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageWriter.h>
@@ -13,6 +19,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Material/Material.generated.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunction.h>
 #include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
@@ -22,6 +30,7 @@
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MaterialCook/MaterialShaderBundles.h>
@@ -36,7 +45,16 @@
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialGuidPinKey.h>
+#include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
+#include <MaterialSchema/Nodes/Constants/ConstantProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Switches/SamplerBudgetSwitchProperties.generated.h>
+#include <MaterialSchema/Nodes/Switches/SamplerBudgetSwitchProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.h>
@@ -53,7 +71,8 @@
 // artifact를 공유)·(형식, 품질) 표·구조 검증을 보고, 에디터 객체가 그대로인지, 너겟 적중·미적중이
 // 같은 패키지 byte인지(MS-T1), 셰이더 묶음 Record가 (AssetId, cookKey)로 적중하는지, 참조 동기화
 // 누락·적중 때 파라미터 충돌·형 불일치가 실패하는지, static 변형 인스턴스가 경고하는지, 설정 키가
-// 형식 사실을 담는지 본다.
+// 형식 사실을 담는지 본다. MS3d5: 진단 재생(대상 사이 한 번), 함수 안 파라미터의 적중·미적중,
+// 에디터 패키지 집합 위 다시 만들기 통합, 묶음 원천 경계(Record 손상·형식 누락·hook 없는 verify).
 using namespace rocks;
 namespace material_cook_processor_tests_file {
 
@@ -64,16 +83,32 @@ namespace {
 constexpr uint64 MaterialIdValue = 0x9c0;
 constexpr uint64 BrickIdValue = 0x9c1;
 constexpr uint64 InstanceIdValue = 0x9c2;
+constexpr uint64 FunctionIdValue = 0x9c3;
+constexpr uint64 RebuiltIdValue = 0x9c4;
 constexpr Guid MainGraphId{0x10, 1};
 constexpr Guid OutputNodeId{0x11, 1};
 constexpr Guid ParameterNodeId{0x11, 2};
 constexpr Guid SampleNodeId{0x11, 3};
 constexpr Guid DuplicateNodeId{0x11, 4};
 constexpr Guid UnlitNodeId{0x11, 5};
+constexpr Guid CallNodeId{0x11, 6};
+constexpr Guid SwitchNodeId{0x11, 7};
+constexpr Guid DoubleNodeId{0x11, 8};
+constexpr Guid TripleNodeId{0x11, 9};
+constexpr Guid TwoNodeId{0x11, 10};
+constexpr Guid ThreeNodeId{0x11, 11};
+constexpr Guid FunctionGraphId{0x12, 1};
+constexpr Guid InnerNodeId{0x12, 2};
+constexpr Guid FunctionOutputNodeId{0x12, 3};
+constexpr Guid FunctionOutputId{0x68, 1};
 constexpr Guid GlossId{0x67, 1};
+constexpr Guid InnerId{0x67, 2};
 constexpr float GlossDefault = 0.25f;
+constexpr float InnerDefault = 0.5f;
 constexpr float OtherDefault = 0.75f;
 constexpr uint32 TestSamplers = 16;
+// 두 번째 형식만 sampler 상한을 낮춰 Sampler Budget Switch가 형식마다 갈리게 한다.
+constexpr uint32 LowSamplers = 8;
 // 시험 형식 수(사실이 같은 PC 형식 둘 — 번역 결과를 공유한다)다.
 constexpr usize TestFormats = 2;
 
@@ -127,7 +162,13 @@ struct ProcessorScene {
         ready = env.Ready() && RegisterMaterialTypes(env.modules).IsOk() && BuildProfile();
         material = ready ? MakeAsset<Material>(MaterialIdValue, 0) : ObjectHandle{};
         brick = ready ? MakeAsset<Texture2D>(BrickIdValue, 1) : ObjectHandle{};
-        ready = ready && !material.IsNull() && !brick.IsNull() && BuildGraph() && Sync();
+        ready =
+            ready && !material.IsNull() && !brick.IsNull() && BuildGraph(material, true) && Sync();
+    }
+
+    // 그래프를 만드는 Registry다(기본 원본 — 에디터 패키지 집합 시험은 집합의 Registry를 준다).
+    ObjectRegistry& Editing() noexcept {
+        return editing != nullptr ? *editing : *env.source;
     }
 
     bool BuildProfile() noexcept {
@@ -168,7 +209,7 @@ struct ProcessorScene {
 
     template <typename Properties>
     bool Save(const Properties& properties, Array<uint8>& out) noexcept {
-        ObjectRegistry& registry = *env.source;
+        ObjectRegistry& registry = Editing();
         auto lease = env.types.AcquireValueType(GeneratedType<Properties>::Id(), TypeKind::Struct);
         if (!lease) {
             return false;
@@ -182,7 +223,7 @@ struct ProcessorScene {
     template <typename Properties>
     bool AddNode(nodegraph::GraphDocument& document, Guid id, StringView type,
                  const Properties* properties) noexcept {
-        ObjectRegistry& registry = *env.source;
+        ObjectRegistry& registry = Editing();
         nodegraph::GraphNode node(registry.ObjectAllocator());
         node.id = id;
         auto name = registry.Names()->TryIntern(type);
@@ -201,7 +242,7 @@ struct ProcessorScene {
 
     bool Connect(nodegraph::GraphDocument& document, Guid from, StringView fromPin, Guid to,
                  StringView toPin) noexcept {
-        NamePool& names = *env.source->Names();
+        NamePool& names = *Editing().Names();
         auto fromName = names.TryIntern(fromPin);
         auto toName = names.TryIntern(toPin);
         if (!fromName || !toName) {
@@ -216,41 +257,137 @@ struct ProcessorScene {
         return document.graphs[0].edges.TryPushBack(edge).IsOk();
     }
 
-    material::ScalarParameterProperties Gloss(float value) noexcept {
+    material::ScalarParameterProperties Parameter(StringView name, Guid id, float value) noexcept {
         material::ScalarParameterProperties properties;
-        properties.parameterName = env.source->Names()->TryIntern("Gloss").Value();
-        properties.parameterId = GlossId;
+        properties.parameterName = Editing().Names()->TryIntern(name).Value();
+        properties.parameterId = id;
         properties.defaultValue = value;
         return properties;
     }
 
-    // 출력 노드 하나, Gloss → PixelDepthOffset, 벽돌 샘플 RGB → Unlit 표면 Emissive → Surface다.
-    bool BuildGraph() noexcept {
-        return asset_test::WithBorrow<Material>(
-            *env.source, material, [&](Material& value) noexcept {
-                ObjectRegistry& registry = *env.source;
-                value.graph.domain = registry.Names()->TryIntern("Material").Value();
-                value.graph.mainGraph = MainGraphId;
+    material::ScalarParameterProperties Gloss(float value) noexcept {
+        return Parameter("Gloss", GlossId, value);
+    }
+
+    // 출력 노드 하나, Gloss → PixelDepthOffset(첫 간선), Unlit 표면 → Surface다. texture면 벽돌
+    // 샘플 RGB → Unlit Emissive다.
+    bool BuildGraph(ObjectHandle target, bool texture) noexcept {
+        return asset_test::WithBorrow<Material>(Editing(), target, [&](Material& value) noexcept {
+            ObjectRegistry& registry = Editing();
+            value.graph.domain = registry.Names()->TryIntern("Material").Value();
+            value.graph.mainGraph = MainGraphId;
+            nodegraph::Graph main(registry.ObjectAllocator());
+            main.id = MainGraphId;
+            if (!value.graph.graphs.TryPushBack(Move(main))) {
+                return false;
+            }
+
+            const material::ScalarParameterProperties gloss = Gloss(GlossDefault);
+            material::TextureSampleProperties sample(registry.ObjectAllocator());
+            sample.texture.assetId = asset_test::FixedId(BrickIdValue);
+            if (!AddNode<material::ScalarParameterProperties>(value.graph, OutputNodeId,
+                                                              "Material.Output", nullptr) ||
+                !AddNode(value.graph, ParameterNodeId, "Material.ScalarParameter", &gloss) ||
+                !Connect(value.graph, ParameterNodeId, "Result", OutputNodeId,
+                         "PixelDepthOffset") ||
+                !AddNode<material::ScalarParameterProperties>(value.graph, UnlitNodeId,
+                                                              "Material.SurfaceUnlit", nullptr) ||
+                !Connect(value.graph, UnlitNodeId, "Result", OutputNodeId, "Surface")) {
+                return false;
+            }
+
+            return !texture ||
+                   (AddNode(value.graph, SampleNodeId, "Material.TextureSample", &sample) &&
+                    Connect(value.graph, SampleNodeId, "RGB", UnlitNodeId, "EmissiveColor"));
+        });
+    }
+
+    // 첫 간선(Gloss → PixelDepthOffset)을 Sampler Budget Switch(필요 sampler TestSamplers) →
+    // PixelDepthOffset으로 바꾼다. 상한 안이면 Gloss × 2, 넘으면 Gloss × 3이다.
+    bool SwitchOnSamplers() noexcept {
+        ObjectRegistry& registry = *env.source;
+        return asset_test::WithBorrow<Material>(registry, material, [&](Material& value) noexcept {
+            material::SamplerBudgetSwitchProperties budget;
+            budget.requiredSamplers = TestSamplers;
+            material::ConstantProperties two;
+            two.r = 2.0f;
+            material::ConstantProperties three;
+            three.r = 3.0f;
+            auto result = registry.Names()->TryIntern("Result");
+            if (!result ||
+                !AddNode(value.graph, SwitchNodeId, "Material.SamplerBudgetSwitch", &budget) ||
+                !AddNode(value.graph, TwoNodeId, "Material.Constant", &two) ||
+                !AddNode(value.graph, ThreeNodeId, "Material.Constant", &three) ||
+                !AddNode<material::ConstantProperties>(value.graph, DoubleNodeId,
+                                                       "Material.Multiply", nullptr) ||
+                !AddNode<material::ConstantProperties>(value.graph, TripleNodeId,
+                                                       "Material.Multiply", nullptr) ||
+                !Connect(value.graph, ParameterNodeId, "Result", DoubleNodeId, "A") ||
+                !Connect(value.graph, TwoNodeId, "Result", DoubleNodeId, "B") ||
+                !Connect(value.graph, ParameterNodeId, "Result", TripleNodeId, "A") ||
+                !Connect(value.graph, ThreeNodeId, "Result", TripleNodeId, "B") ||
+                !Connect(value.graph, DoubleNodeId, "Result", SwitchNodeId, "InputTrue") ||
+                !Connect(value.graph, TripleNodeId, "Result", SwitchNodeId, "InputFalse")) {
+                return false;
+            }
+
+            nodegraph::GraphEdge& edge = value.graph.graphs[0].edges[0];
+            edge.fromNode = SwitchNodeId;
+            edge.fromPin = result.Value();
+            return true;
+        });
+    }
+
+    // 함수 그래프 Inner(ScalarParameter) → FunctionOutput(출력 id FunctionOutputId)을 만들고,
+    // 머티리얼의 첫 간선(Gloss → PixelDepthOffset)을 호출 출력 → PixelDepthOffset으로
+    // 바꾼다(Gloss는 연결 없이 남는다).
+    bool CallFunction(ObjectHandle function) noexcept {
+        ObjectRegistry& registry = *env.source;
+        NamePool& names = *registry.Names();
+        const bool built = asset_test::WithBorrow<MaterialFunction>(
+            registry, function, [&](MaterialFunction& value) noexcept {
+                value.graph.domain = names.TryIntern("MaterialFunction").Value();
+                value.graph.mainGraph = FunctionGraphId;
                 nodegraph::Graph main(registry.ObjectAllocator());
-                main.id = MainGraphId;
+                main.id = FunctionGraphId;
                 if (!value.graph.graphs.TryPushBack(Move(main))) {
                     return false;
                 }
 
-                const material::ScalarParameterProperties gloss = Gloss(GlossDefault);
-                material::TextureSampleProperties sample(registry.ObjectAllocator());
-                sample.texture.assetId = asset_test::FixedId(BrickIdValue);
-                return AddNode<material::ScalarParameterProperties>(value.graph, OutputNodeId,
-                                                                    "Material.Output", nullptr) &&
-                       AddNode(value.graph, ParameterNodeId, "Material.ScalarParameter", &gloss) &&
-                       AddNode(value.graph, SampleNodeId, "Material.TextureSample", &sample) &&
-                       Connect(value.graph, ParameterNodeId, "Result", OutputNodeId,
-                               "PixelDepthOffset") &&
-                       AddNode<material::ScalarParameterProperties>(
-                           value.graph, UnlitNodeId, "Material.SurfaceUnlit", nullptr) &&
-                       Connect(value.graph, SampleNodeId, "RGB", UnlitNodeId, "EmissiveColor") &&
-                       Connect(value.graph, UnlitNodeId, "Result", OutputNodeId, "Surface");
+                const material::ScalarParameterProperties inner =
+                    Parameter("Inner", InnerId, InnerDefault);
+                material::FunctionOutputProperties output(registry.ObjectAllocator());
+                output.outputName = names.TryIntern("Result").Value();
+                output.id = FunctionOutputId;
+                return AddNode(value.graph, InnerNodeId, "Material.ScalarParameter", &inner) &&
+                       AddNode(value.graph, FunctionOutputNodeId, "Material.FunctionOutput",
+                               &output) &&
+                       Connect(value.graph, InnerNodeId, "Result", FunctionOutputNodeId, "A");
             });
+        auto pin = material::MaterialGuidPinKey(names, "P_", FunctionOutputId);
+        if (!built || !pin) {
+            return false;
+        }
+
+        return asset_test::WithBorrow<Material>(
+                   registry, material,
+                   [&](Material& value) noexcept {
+                       material::FunctionCallProperties call(registry.ObjectAllocator());
+                       call.materialFunction.assetId = asset_test::FixedId(FunctionIdValue);
+                       material::FunctionCallOutput output;
+                       output.id = FunctionOutputId;
+                       output.outputName = names.TryIntern("Result").Value();
+                       if (!call.outputs.TryPushBack(output) ||
+                           !AddNode(value.graph, CallNodeId, "Material.FunctionCall", &call)) {
+                           return false;
+                       }
+
+                       nodegraph::GraphEdge& edge = value.graph.graphs[0].edges[0];
+                       edge.fromNode = CallNodeId;
+                       edge.fromPin = pin.Value();
+                       return true;
+                   }) &&
+               Sync();
     }
 
     bool Sync() noexcept {
@@ -315,7 +452,8 @@ struct ProcessorScene {
     TargetProfile profile;
     AssetIndexEntry entry;
     shader::ShaderFormatFacts formats[TestFormats];
-    RootRef<Package> packages[3];
+    RootRef<Package> packages[4];
+    ObjectRegistry* editing = nullptr;
     ObjectHandle material{};
     ObjectHandle brick{};
     bool ready = false;
@@ -747,6 +885,52 @@ TEST(MaterialCook_ProcessorParameterNameAndEmptyFormats) {
     }
 }
 
+// 다시 만들기(12.8절 MS3d4b): BuildBundles는 Cook이 실행 안 표에 넣는 Record와 같은 묶음을 패키지
+// 쓰기 없이 만든다. hook 구현은 단계 요청에 에디터 패키지 집합이 없으면 false다.
+TEST(MaterialCook_ProcessorBuildBundlesMatchesCook) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    MaterialShaderBundleTable table(scene.env.allocator);
+    CookOut cooked(scene.env.allocator);
+    REQUIRE(scene.Cook(cooked, nullptr, false, &table));
+    const MaterialShaderBundleRecord* stored =
+        table.Find(asset_test::FixedId(MaterialIdValue), Sha256::Hash(Span<const uint8>()));
+    REQUIRE(stored != nullptr);
+
+    MaterialCookProcessor processor(scene.env.allocator,
+                                    Span<const shader::ShaderFormatFacts>(scene.formats), nullptr);
+    CookOut out(scene.env.allocator);
+    CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+    MaterialShaderBundleRecord rebuilt(scene.env.allocator);
+    REQUIRE(processor.BuildBundles(context, rebuilt));
+    CHECK(out.sink.Bytes().IsEmpty());
+    Array<NuggetValue> left(scene.env.allocator);
+    Array<NuggetValue> right(scene.env.allocator);
+    REQUIRE(WriteMaterialShaderBundleRecord(*stored, left));
+    REQUIRE(WriteMaterialShaderBundleRecord(rebuilt, right));
+    REQUIRE(left.Size() == right.Size());
+    for (usize index = 0; index < left.Size(); ++index) {
+        CHECK(left[index].id == right[index].id);
+        const Span<const uint8> a = left[index].bytes.View();
+        const Span<const uint8> b = right[index].bytes.View();
+        REQUIRE(a.Size() == b.Size());
+        for (usize at = 0; at < a.Size(); ++at) {
+            CHECK(a[at] == b[at]);
+        }
+    }
+
+    MaterialEditorShaderSetRebuilder rebuilder(processor);
+    CookedManifestEntry entry(scene.env.allocator);
+    entry.asset = asset_test::FixedId(MaterialIdValue);
+    entry.cookKey = Sha256::Hash(Span<const uint8>());
+    CookArtifactRequest request;
+    request.allocator = &scene.env.allocator;
+    request.profile = &scene.profile;
+    auto missing = rebuilder.Rebuild(request, entry, rebuilt);
+    REQUIRE(missing);
+    CHECK(!missing.Value());
+}
+
 // cookKey가 0이면 InvalidArgument다(서로 다른 쿠킹이 같은 셰이더 묶음 Record 키를 쓰지 않게).
 TEST(MaterialCook_ProcessorRejectsZeroCookKey) {
     ProcessorScene scene;
@@ -875,6 +1059,369 @@ TEST(MaterialCook_ShaderBundlesCollect) {
         CHECK(sink.formats.IsEmpty());
         REQUIRE(sink.reports.Size() == 1);
         CHECK(sink.reports[0] == AssetDiagnosticCode::NuggetMismatch);
+    }
+
+    source.Unbind();
+}
+
+// 진단 재생(12.8절 MS3d5): Customized UV 수(0)를 넘는 CustomizedUv0 연결의 InactiveOutput 경고는
+// 두 형식이 번역을 공유해도 한 번이고, 너겟 적중 쿠킹도 같은 경고 하나·같은 패키지 byte다.
+TEST(MaterialCook_ProcessorReplaysWarnings) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return scene.Connect(value.graph, ParameterNodeId, "Result", OutputNodeId,
+                                 "CustomizedUv0");
+        }));
+    NuggetScene nuggets(scene.env.allocator);
+    REQUIRE(nuggets.ready);
+    const auto inactive = static_cast<uint32>(material::MaterialDiagnosticCode::InactiveOutput);
+    CookOut miss(scene.env.allocator);
+    REQUIRE(scene.Cook(miss, nuggets.cache.Get()));
+    REQUIRE(miss.warnings.Size() == 1);
+    CHECK(miss.warnings[0].code == AssetDiagnosticCode::MaterialTranslationWarning);
+    CHECK(miss.warnings[0].warning);
+    CHECK(miss.warnings[0].related == asset_test::FixedId(MaterialIdValue));
+    CHECK(miss.warnings[0].setting == inactive);
+
+    REQUIRE(nuggets.Reopen());
+    CookOut hit(scene.env.allocator);
+    REQUIRE(scene.Cook(hit, nuggets.cache.Get()));
+    CHECK(nuggets.cache->Stats().localHits > 0);
+    CHECK(nuggets.cache->Stats().misses == 0);
+    REQUIRE(hit.warnings.Size() == 1);
+    CHECK(hit.warnings[0].setting == inactive);
+    CHECK(SameBytes(miss.sink.Bytes(), hit.sink.Bytes()));
+}
+
+// 형식마다 갈리는 번역(12.8절 MS3d5): 두 번째 형식만 sampler 상한이 낮아 Sampler Budget Switch가
+// Gloss × 3 쪽을 고른다. 원문은 같고 상수 프로그램만 달라 artifact가 둘이고 셰이더 집합 id는 같다.
+// 번역을 따로 해도 같은 경고(CustomizedUv0)는 한 번이다(대상 사이 중복 제거).
+TEST(MaterialCook_ProcessorSeparateTargets) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    scene.formats[1].limits.samplers = LowSamplers;
+    REQUIRE(scene.SwitchOnSamplers());
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return scene.Connect(value.graph, ParameterNodeId, "Result", OutputNodeId,
+                                 "CustomizedUv0");
+        }));
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out));
+    REQUIRE(out.warnings.Size() == 1);
+    CHECK(out.warnings[0].setting ==
+          static_cast<uint32>(material::MaterialDiagnosticCode::InactiveOutput));
+
+    DefaultCookProcessor textures;
+    CookOut brick(scene.env.allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(textures.Cook(brickContext));
+    Array<uint8> files[2] = {asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, brick.sink.Bytes())};
+    RootRef<Object> loaded[2];
+    ObjectHandle handles[2];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, handles));
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    REQUIRE(cooked->artifacts.Size() == 2);
+    REQUIRE(cooked->formatArtifacts.Size() == TestFormats);
+    CHECK(cooked->formatArtifacts[0].artifact != cooked->formatArtifacts[1].artifact);
+    CHECK(cooked->artifacts[0].shaderSetId == cooked->artifacts[1].shaderSetId);
+}
+
+// 함수 안 파라미터(12.8절 MS3d5): 함수의 ScalarParameter를 호출 출력으로 PDO에 이은 머티리얼의
+// 미적중·적중 패키지 byte가 같고, 쿠킹 로드 파라미터 표에 함수 파라미터가 기본값과 함께 있다.
+TEST(MaterialCook_ProcessorFunctionParameterHitMatchesMiss) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle function = scene.MakeAsset<MaterialFunction>(FunctionIdValue, 3);
+    REQUIRE(!function.IsNull());
+    REQUIRE(scene.CallFunction(function));
+    NuggetScene nuggets(scene.env.allocator);
+    REQUIRE(nuggets.ready);
+    CookOut miss(scene.env.allocator);
+    REQUIRE(scene.Cook(miss, nuggets.cache.Get()));
+    REQUIRE(nuggets.Reopen());
+    CookOut hit(scene.env.allocator);
+    REQUIRE(scene.Cook(hit, nuggets.cache.Get()));
+    CHECK(nuggets.cache->Stats().localHits > 0);
+    CHECK(nuggets.cache->Stats().misses == 0);
+    CHECK(SameBytes(miss.sink.Bytes(), hit.sink.Bytes()));
+
+    DefaultCookProcessor others;
+    CookOut brick(scene.env.allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(others.Cook(brickContext));
+    CookOut functionOut(scene.env.allocator);
+    CookContext functionContext =
+        scene.Context(scene.packages[3].Handle(), FunctionIdValue, functionOut);
+    REQUIRE(others.Cook(functionContext));
+    Array<uint8> files[3] = {asset_test::Copy(scene.env.allocator, hit.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, brick.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, functionOut.sink.Bytes())};
+    RootRef<Object> loaded[3];
+    ObjectHandle handles[3];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, handles));
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    CHECK(material::ValidateMaterialParameterTable(cooked->parameters.View()));
+    const material::MaterialParameterInfo* inner = nullptr;
+    for (const material::MaterialParameterInfo& info : cooked->parameters) {
+        inner = info.key.parameterId == InnerId ? &info : inner;
+    }
+
+    REQUIRE(inner != nullptr);
+    // 출처는 파라미터 노드가 있는 함수 에셋이다(9.2절 ownerAssetId).
+    CHECK(inner->key.ownerAssetId == asset_test::FixedId(FunctionIdValue));
+    CHECK(inner->type == material::MaterialParameterType::Scalar);
+    CHECK(inner->defaults[0] == static_cast<double>(InnerDefault));
+}
+
+// 다시 만들기 통합(12.8절 MS3d5): 디스크 임시 프로젝트의 에디터 패키지 집합에 머티리얼을 만들어
+// 저장하고 닫은 뒤, 표·너겟 없이 hook 구현을 묶은 원천이 묶음을 넘긴다(축출 → 다시 만들기). 끝나면
+// 패키지는 닫혀 있고, 다시 만든 Record는 같은 집합에서 쿠킹한 실행 안 표 Record와 byte로 같다.
+// 부분 쿠킹이 옮긴 패키지(mergedPackages)는 다시 만들지 않고 Report다.
+TEST(MaterialCook_ShaderBundlesRebuildFromEditorPackages) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.allocator;
+    asset_database_test::TempProject root("material-cook-rebuild");
+    editor_set_test::Project project(allocator, root.Root());
+    AssetDatabaseLock lock;
+    REQUIRE(root.made && project.ready && project.files.Ready() && project.Rebuild());
+    REQUIRE(lock.Acquire(project.layout, 0));
+    // 저장은 hook 표를 요구한다(Material은 hook이 없어 빈 표다).
+    AssetTypeHookTable hooks(allocator, scene.env.types);
+    EditorPackageSetConfig config = editor_set_test::Config(scene.env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(allocator, config);
+    REQUIRE(set.Initialize());
+
+    const AssetId id = asset_test::FixedId(RebuiltIdValue);
+    auto path = ParseLogicalPath(allocator, "/Game/RebuiltMaterial");
+    REQUIRE(path);
+    REQUIRE(set.Create(path.Value(), GeneratedType<Material>::Id(), id));
+    const ObjectHandle asset = editor_set_test::RepresentativeOf(set, RebuiltIdValue);
+    REQUIRE(!asset.IsNull());
+    scene.editing = &set.Registry();
+    REQUIRE(scene.BuildGraph(asset, false));
+    REQUIRE(set.Save(id, lock, EditorSaveOptions{}));
+
+    // 같은 집합에서 쿠킹한 실행 안 표 Record다(기준값).
+    const Sha256Digest cookKey = Sha256::Hash(Span<const uint8>());
+    MaterialCookProcessor processor(allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
+                                    nullptr);
+    MaterialShaderBundleTable table(allocator);
+    processor.SetBundleTable(&table);
+    {
+        const EditorPackageInfo* info = set.Find(id);
+        REQUIRE(info != nullptr);
+        uint64 opens = 0;
+        EditorDependencyOpener dependencies(set, opens);
+        CookOut out(allocator);
+        CookContext context = scene.Context(info->package, RebuiltIdValue, out);
+        context.registry = &set.Registry();
+        context.access = set.Access();
+        context.bulkSource = info->store;
+        context.cookKey = cookKey;
+        context.dependencies = &dependencies;
+        REQUIRE(processor.Cook(context));
+    }
+
+    processor.SetBundleTable(nullptr);
+    const MaterialShaderBundleRecord* stored = table.Find(id, cookKey);
+    REQUIRE(stored != nullptr);
+    REQUIRE(set.Close(id));
+    CHECK(set.Find(id) == nullptr);
+
+    shader::ShaderTypeRegistry emptyTypes(allocator);
+    REQUIRE(emptyTypes.Freeze());
+    CookedManifestEntry entry(allocator);
+    entry.asset = id;
+    entry.type = GeneratedType<Material>::Id();
+    entry.cookKey = cookKey;
+    const CookedManifestEntry* packages[] = {&entry};
+    CookArtifactRequest request;
+    request.allocator = &allocator;
+    request.profile = &scene.profile;
+    request.packages = Span<const CookedManifestEntry* const>(packages);
+    request.editorPackages = &set;
+    MaterialEditorShaderSetRebuilder rebuilder(processor);
+    MaterialShaderBundles source;
+    REQUIRE(source.Bind(nullptr, &rebuilder));
+    {
+        TestBundleSink sink(allocator);
+        REQUIRE(source.Collect(request, emptyTypes, sink));
+        CHECK(source.Rebuilt() == 1);
+        REQUIRE(sink.formats.Size() == TestFormats);
+        CHECK(sink.sets[0] == stored->sets[0].shaderSetId);
+        CHECK(sink.reports.IsEmpty());
+        CHECK(set.Find(id) == nullptr);
+    }
+
+    MaterialShaderBundleRecord rebuilt(allocator);
+    auto made = rebuilder.Rebuild(request, entry, rebuilt);
+    REQUIRE(made);
+    REQUIRE(made.Value());
+    CHECK(set.Find(id) == nullptr);
+    Array<NuggetValue> left(allocator);
+    Array<NuggetValue> right(allocator);
+    REQUIRE(WriteMaterialShaderBundleRecord(*stored, left));
+    REQUIRE(WriteMaterialShaderBundleRecord(rebuilt, right));
+    REQUIRE(left.Size() == right.Size());
+    for (usize index = 0; index < left.Size(); ++index) {
+        CHECK(left[index].id == right[index].id);
+        CHECK(SameBytes(left[index].bytes.View(), right[index].bytes.View()));
+    }
+
+    // 부분 쿠킹이 이전 매니페스트에서 옮긴 패키지는 다시 만들지 않는다.
+    const AssetId merged[] = {id};
+    request.mergedPackages = Span<const AssetId>(merged);
+    {
+        TestBundleSink sink(allocator);
+        REQUIRE(source.Collect(request, emptyTypes, sink));
+        CHECK(source.Rebuilt() == 0);
+        CHECK(sink.formats.IsEmpty());
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
+    }
+
+    source.Unbind();
+}
+
+// 묶음 원천 경계(12.8절 MS3d5): 너겟 Record가 손상(집합 id 불일치)이면 치우고(Reject), hook이
+// 있으면 다시 만들고 없으면 Report다. 프로필 형식이 Record에 없으면 그 형식만 Report, verify인데
+// hook이 없으면 있는 Record로 통과하지 않고 Report다.
+TEST(MaterialCook_ShaderBundlesEdges) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.allocator;
+    shader::ShaderTypeRegistry emptyTypes(allocator);
+    REQUIRE(emptyTypes.Freeze());
+    MaterialShaderBundleTable table(allocator);
+    CookOut out(allocator);
+    REQUIRE(scene.Cook(out, nullptr, false, &table));
+    const AssetId id = asset_test::FixedId(MaterialIdValue);
+    const Sha256Digest cookKey = Sha256::Hash(Span<const uint8>());
+    const MaterialShaderBundleRecord* stored = table.Find(id, cookKey);
+    REQUIRE(stored != nullptr);
+
+    // 집합 id를 바꾼 Record를 너겟에 둔다(읽기가 CorruptData).
+    NuggetScene nuggets(allocator);
+    REQUIRE(nuggets.ready);
+    Array<NuggetValue> brokenParts(allocator);
+    {
+        Array<NuggetValue> copied(allocator);
+        REQUIRE(WriteMaterialShaderBundleRecord(*stored, copied));
+        MaterialShaderBundleRecord broken(allocator);
+        REQUIRE(ReadMaterialShaderBundleRecord(copied.View(), broken));
+        broken.sets[0].shaderSetId.bytes[0] ^= 0xffu;
+        REQUIRE(WriteMaterialShaderBundleRecord(broken, brokenParts));
+        MaterialShaderBundleRecord probe(allocator);
+        CHECK(ReadMaterialShaderBundleRecord(brokenParts.View(), probe).Error() ==
+              ErrorCode::CorruptData);
+    }
+
+    const auto putBroken = [&]() noexcept {
+        auto key = MaterialShaderBundleKey(nuggets.cache->ProjectGeneration(), id, cookKey);
+        if (!key) {
+            return false;
+        }
+
+        // Put은 part byte를 가져가므로 복사본을 넘긴다.
+        Array<NuggetValue> parts(allocator);
+        for (const NuggetValue& part : brokenParts) {
+            NuggetValue copy(allocator);
+            copy.id = part.id;
+            if (!copy.bytes.TryAppend(part.bytes.View()) || !parts.TryPushBack(Move(copy))) {
+                return false;
+            }
+        }
+
+        const NuggetCachePutResult put =
+            nuggets.cache->Put(NuggetCachePut{MaterialShaderBundleBucket, key.Value(),
+                                              Span<NuggetValue>(parts.Data(), parts.Size())});
+        return !put.failed && put.status == NuggetStatus::Stored;
+    };
+    REQUIRE(putBroken());
+
+    CookedManifestEntry entry(allocator);
+    entry.asset = id;
+    entry.type = GeneratedType<Material>::Id();
+    entry.cookKey = cookKey;
+    const CookedManifestEntry* packages[] = {&entry};
+    CookArtifactRequest request;
+    request.allocator = &allocator;
+    request.profile = &scene.profile;
+    request.packages = Span<const CookedManifestEntry* const>(packages);
+    request.nuggets = nuggets.cache.Get();
+    // hook이 있으면 손상 Record를 치우고(적중 → Reject) 다시 만든다.
+    MaterialShaderBundles source;
+    TestRebuilder rebuilder(*stored);
+    REQUIRE(source.Bind(nullptr, &rebuilder));
+    {
+        TestBundleSink sink(allocator);
+        REQUIRE(source.Collect(request, emptyTypes, sink));
+        CHECK(nuggets.cache->Stats().rejected == 1);
+        CHECK(rebuilder.calls == 1);
+        CHECK(source.Rebuilt() == 1);
+        CHECK(sink.formats.Size() == TestFormats);
+        CHECK(sink.reports.IsEmpty());
+    }
+
+    source.Unbind();
+    // hook이 없으면 손상 Record를 치우고 Report다.
+    REQUIRE(putBroken());
+    REQUIRE(source.Bind(nullptr, nullptr));
+    {
+        TestBundleSink sink(allocator);
+        REQUIRE(source.Collect(request, emptyTypes, sink));
+        CHECK(nuggets.cache->Stats().rejected == 2);
+        CHECK(sink.formats.IsEmpty());
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
+    }
+
+    source.Unbind();
+    request.nuggets = nullptr;
+
+    // 프로필에 Record에 없는 형식을 더하면 그 형식만 Report다.
+    {
+        ShaderFormatList* list =
+            scene.profile.shaderFormats.Find(scene.profile.graphicsBackends[0]);
+        REQUIRE(list != nullptr);
+        String gone(allocator);
+        REQUIRE(gone.TryAssign("TEST_PC_GONE"));
+        REQUIRE(list->formats.TryPushBack(Move(gone)));
+    }
+
+    REQUIRE(source.Bind(&table, nullptr));
+    {
+        TestBundleSink sink(allocator);
+        REQUIRE(source.Collect(request, emptyTypes, sink));
+        CHECK(sink.formats.Size() == TestFormats);
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
+    }
+
+    // verify인데 hook이 없으면 Report다.
+    request.verifyNuggets = true;
+    {
+        TestBundleSink sink(allocator);
+        REQUIRE(source.Collect(request, emptyTypes, sink));
+        CHECK(sink.formats.IsEmpty());
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
     }
 
     source.Unbind();

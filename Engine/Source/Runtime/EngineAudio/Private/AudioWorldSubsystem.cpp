@@ -86,6 +86,20 @@ Result<PlaybackHandle> AudioWorldSubsystem::Play2D(const SoundSourceRef& sound,
     return engine_->Play2DInScene(scene_, sound, Move(options));
 }
 
+Result<AudioReadyTicket> AudioWorldSubsystem::PreparePlayback(const SoundSourceRef& sound,
+                                                              uint32 startFrame,
+                                                              uint32 preRollFrames,
+                                                              uint64 deadlineMixFrame) noexcept {
+    if (engine_ == nullptr) {
+        return Result<AudioReadyTicket>::Success(AudioReadyTicket{});
+    }
+
+    AudioReadyOptions options;
+    options.deadlineMixFrame = deadlineMixFrame;
+    options.scene = scene_;
+    return engine_->PreparePlayback(sound, startFrame, preRollFrames, options);
+}
+
 Result<PlaybackHandle> AudioWorldSubsystem::PlayAt(const SoundSourceRef& sound,
                                                    const Vec3d& position,
                                                    PlayOptions options) noexcept {

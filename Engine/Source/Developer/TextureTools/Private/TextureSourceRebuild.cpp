@@ -124,8 +124,11 @@ Result<void> AppendMip0(AssetSourceRebuildSink& sink, ObjectHandle element,
         return sink.Fail(AssetDiagnosticCode::InvalidSource, read.Error(), index);
     }
 
-    // numMips 1(판정에서 거른다)이므로 bulk는 정확히 mip 0이다.
-    if (read.Value().Size() != bytes) {
+    // bulk는 원소의 mip 사슬이고(12.18 TP5a — mip 0부터 차례로) 그 앞 mip 0만 쓴다(UE
+    // Texture2DArray.cpp 449–464 "only the first mip is copied from each element source").
+    if (read.Value().Size() != TextureSourceBytes(source.format, source.sizeX, source.sizeY,
+                                                  source.numSlices, source.numMips, false) ||
+        read.Value().Size() < bytes) {
         return sink.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, index);
     }
 
@@ -258,7 +261,8 @@ Result<void> RebuildArray(const AssetTypeHookContext& context,
             return sink.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, index);
         }
 
-        if (element.source.numLayers != 1 || element.source.numMips != 1) {
+        // 원소 mip은 mip 0만 쓴다(UE — 원소 원본 mip 수와 무관, 12.18 TP5a).
+        if (element.source.numLayers != 1) {
             return sink.Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
                              index);
         }
@@ -562,7 +566,8 @@ Result<void> RebuildVolumeTexture(const AssetTypeHookContext& context,
         return sink.Warn(AssetDiagnosticCode::SourceCleared, 0);
     }
 
-    if (element.source.numLayers != 1 || element.source.numMips != 1) {
+    // 원본 2D는 mip 0만 쓴다(UE VolumeTexture.cpp UpdateSourceFromSourceTexture — 12.18 TP5a).
+    if (element.source.numLayers != 1) {
         return sink.Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported, 0);
     }
 
@@ -581,9 +586,11 @@ Result<void> RebuildVolumeTexture(const AssetTypeHookContext& context,
         return sink.Fail(AssetDiagnosticCode::InvalidSource, read.Error(), 0);
     }
 
-    // 원본 2D는 mip 하나·slice 하나다(Texture2D — bulk가 정확히 그 byte다).
+    // 원본 2D는 slice 하나다(Texture2D — bulk는 mip 사슬이고 앞 mip 0만 쓴다).
     const uint64 rowBytes = uint64{element.source.sizeX} * texel;
-    if (read.Value().Size() != plane) {
+    if (read.Value().Size() != TextureSourceBytes(element.source.format, element.source.sizeX,
+                                                  element.source.sizeY, element.source.numSlices,
+                                                  element.source.numMips, false)) {
         return sink.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, 0);
     }
 

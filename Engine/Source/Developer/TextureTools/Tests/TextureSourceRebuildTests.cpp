@@ -352,8 +352,47 @@ TEST(TextureSourceRebuild_CubeArray) {
           sink.failCode == AssetDiagnosticCode::InvalidSetting && sink.failDetail == 42);
 }
 
-// 원소 판정: null·원본 없음·numLayers·numMips·byte 한도(할당 전), 빈 목록 → 빈 원본, 임포트한 배열
-// 보호. 크기·형식·감마가 다른 원소는 거부하지 않고 A5j2b 변환을
+// 원소 mip(12.18 TP5a — UE Texture2DArray.cpp 449–464): mip 사슬을 가진 원소는 mip 0만 복사한다.
+TEST(TextureSourceRebuild_ElementMipsUseMip0) {
+    RebuildScene scene;
+    REQUIRE(scene.ready);
+    FakeSink sink(scene.env.allocator);
+    const TypeId plane = TypeIdOf<Texture2D>();
+    const ObjectHandle first = scene.Element(sink, plane, TextureSourceFormat::G8, 4, 4, 1, 3);
+    const ObjectHandle mipped = scene.Make(plane);
+    Array<uint8> chain(scene.env.allocator);
+    REQUIRE(chain.TryResize(16 + 4 + 1));
+    for (usize index = 0; index < chain.Size(); ++index) {
+        chain[index] = static_cast<uint8>(100 + index);
+    }
+
+    auto ref = sink.bulk.Add(Move(chain));
+    REQUIRE(ref);
+    REQUIRE(scene.Edit(mipped, [&](Texture& texture) noexcept {
+        texture.source.format = TextureSourceFormat::G8;
+        texture.source.sizeX = 4;
+        texture.source.sizeY = 4;
+        texture.source.numSlices = 1;
+        texture.source.numMips = 3;
+        texture.source.bulk = ref.Value();
+        // 첫 원소와 같은 감마(다르면 A5j2b 변환을 탄다).
+        texture.srgb = 0;
+        return true;
+    }));
+    const ObjectHandle array = scene.Make(TypeIdOf<Texture2DArray>());
+    const ObjectHandle list[] = {first, mipped};
+    REQUIRE(scene.SetList(array, false, list));
+    REQUIRE(scene.Rebuild(array, SourceTextures, sink));
+    const Texture* made = scene.Read(array);
+    REQUIRE(made != nullptr);
+    CHECK(made->source.numSlices == 2 && made->source.numMips == 1);
+    auto bytes = sink.bulk.ReadBulk(made->source.bulk);
+    REQUIRE(bytes && bytes.Value().Size() == 32);
+    CHECK(bytes.Value()[16] == 100 && bytes.Value()[31] == 115);
+}
+
+// 원소 판정: null·원본 없음·numLayers·mip 사슬과 맞지 않는 bulk·byte 한도(할당 전), 빈 목록 → 빈
+// 원본, 임포트한 배열 보호. 크기·형식·감마가 다른 원소는 거부하지 않고 A5j2b 변환을
 // 탄다(TextureSourceRebuild_ArrayConversion).
 TEST(TextureSourceRebuild_ArrayChecks) {
     RebuildScene scene;
@@ -383,7 +422,9 @@ TEST(TextureSourceRebuild_ArrayChecks) {
         {ObjectHandle{}, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument},
         {empty, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument},
         {layered, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported},
-        {mipped, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported},
+        // numMips 3인데 bulk가 mip 0뿐이다(원소 mip은 받지만 bulk는 mip 사슬이어야 한다 — 12.18
+        // TP5a).
+        {mipped, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument},
     };
     for (const Case& item : cases) {
         const ObjectHandle array = scene.Make(TypeIdOf<Texture2DArray>());

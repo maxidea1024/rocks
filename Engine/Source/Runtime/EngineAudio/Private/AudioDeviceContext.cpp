@@ -452,6 +452,7 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.resumePending = false;
     record.sequence = ++nextSequence_;
     record.remainActive = command.remainActiveIfDropped;
+    record.startNow = command.startNow;
     record.startFrame = command.startFrame;
     record.voiceStartFrame = command.startFrame;
     record.cursor = static_cast<double>(command.startFrame);
@@ -984,10 +985,10 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
 }
 
 Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, uint32 startFrame,
-                                               bool& slotRejected) noexcept {
+                                               bool startNow, bool& slotRejected) noexcept {
     slotRejected = false;
     if (playable.stream) {
-        return AcquireStreamClip(playable, startFrame, slotRejected);
+        return AcquireStreamClip(playable, startFrame, startNow, slotRejected);
     }
 
     const SoundPcm* pcm = playable.pcm.Get();
@@ -1049,7 +1050,7 @@ Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, ui
 }
 
 Result<uint32> AudioDeviceContext::AcquireStreamClip(const SoundPlayable& playable,
-                                                     uint32 startFrame,
+                                                     uint32 startFrame, bool startNow,
                                                      bool& slotRejected) noexcept {
     using Acquired = Result<uint32>;
     if (streams_ == nullptr || decoders_ == nullptr) {
@@ -1138,6 +1139,9 @@ Result<uint32> AudioDeviceContext::AcquireStreamClip(const SoundPlayable& playab
     clip.loopEnd = playable.loopEnd;
     clip.startFrame = startFrame;
     clip.loop = playable.looping;
+    // 굶음 정책과 SkipToNow(3.46.11절)다.
+    clip.skipStarvation = playable.starvationPolicy == SoundStarvationPolicy::Skip;
+    clip.startNow = startNow;
     auto registered = mixer_.RegisterStreamClip(clip);
     if (!registered) {
         return fail(registered.Error());

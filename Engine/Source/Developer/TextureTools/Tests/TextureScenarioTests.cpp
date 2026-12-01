@@ -100,7 +100,8 @@ struct ScenarioScene {
           root("texture-scenario"), layout(allocator), files(allocator, Initialized(layout, root)),
           hooks(allocator, types), hookTokens(allocator), importers(allocator, types),
           importerTokens(allocator), clock(ScenarioStartTicks),
-          processors(allocator, types, fallback), profile(allocator), settings(allocator) {
+          processors(allocator, types, fallback), profile(allocator), settings(allocator),
+          engineContent(allocator) {
         ready =
             static_cast<bool>(generated::AssetCooker::RegisterModuleTypes(registration)) &&
             static_cast<bool>(names.Initialize()) && root.made && files.Ready() &&
@@ -204,6 +205,7 @@ struct ScenarioScene {
         request.settings = &settings;
         request.cookSettings =
             Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("S"), 1));
+        request.engineContent = &engineContent;
         request.cookedBy = asset_test::TestEngineVersion;
         return request;
     }
@@ -299,6 +301,7 @@ struct ScenarioScene {
     CookProcessorTable processors;
     TargetProfile profile;
     CookSettings settings;
+    EngineContentSettings engineContent;
     UniquePtr<ObjectRegistry> cooked;
     UniquePtr<AssetService> service;
     Array<RootRef<Object>> loaded{allocator};

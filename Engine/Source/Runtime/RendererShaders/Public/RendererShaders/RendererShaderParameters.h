@@ -135,6 +135,22 @@ struct alignas(16) MeshDrawConstants {
     uint32 reserved1 = 0;
 };
 
+// HZB 생성 CS의 dispatch별 상수다(32 byte, Renderer 22.9.1절 개정 30 — 생성 HLSL
+// /Engine/Generated/RendererShaders/HzbBuildConstants.rsh, 셰이더는 HzbBuild.<멤버>로 읽는다).
+//
+// 사용 예(mip 0 — view 사각형에서):
+//   render::HzbBuildConstants constants;
+//   constants.sourceRect = {minX, minY, minX + width, minY + height};
+//   constants.destination = {hzbWidth, hzbHeight, baseMip, 1};
+ROCKS_SHADER_PARAMETERS(Name = "HzbBuild", RootConstants)
+struct alignas(16) HzbBuildConstants {
+    // 원본 사각형 min x·y와 끝 x·y(끝은 제외)다(mip 0은 view 사각형, mip k는 앞 mip 전체).
+    shader::ShaderInt4 sourceRect;
+    // 대상 mip 폭·높이, 원본 view 기준 mip(TextureViewBaseMip), fp16 맞춤 여부(mip 0만 — furthest
+    // 내림·closest 올림 1)다.
+    shader::ShaderUint4 destination;
+};
+
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {

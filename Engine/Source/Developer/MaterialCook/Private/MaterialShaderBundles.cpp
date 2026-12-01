@@ -169,21 +169,67 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
 
             NuggetCacheGetResult got =
                 request.nuggets->Get(NuggetCacheGet{MaterialShaderBundleBucket, key.Value()});
+            if (got.failed) {
+                const ErrorCode error =
+                    got.error != ErrorCode::None ? got.error : ErrorCode::IoError;
+                if (request.nuggets->IsRequired()) {
+                    return Result<void>::Failure(error);
+                }
+
+                Log::Warning(LogMaterialCook,
+                             "Material {Asset}: reading the shader bundle nugget failed ({Error}); "
+                             "it is rebuilt or reported missing",
+                             package->asset, error);
+            }
+
             if (got.status == NuggetStatus::Hit) {
                 auto read = ReadMaterialShaderBundleRecord(got.values.View(), loaded);
                 if (read) {
                     record = &loaded;
-                } else if (read.Error() == ErrorCode::OutOfMemory) {
+                } else if (read.Error() == ErrorCode::CorruptData) {
+                    // 손상은 치운다(남겨 두면 실행마다 다시 만들고, 처리기의 다음 Put이
+                    // Conflict다).
+                    Log::Warning(LogMaterialCook,
+                                 "Material {Asset} shader bundle record in the nugget cache is "
+                                 "corrupt; it is rejected and rebuilt or reported missing",
+                                 package->asset);
+                    auto rejected = request.nuggets->Reject(MaterialShaderBundleBucket, key.Value(),
+                                                            got.digest);
+                    if (!rejected) {
+                        if (request.nuggets->IsRequired()) {
+                            return Result<void>::Failure(rejected.Error());
+                        }
+
+                        Log::Warning(LogMaterialCook,
+                                     "Material {Asset}: rejecting a corrupt shader bundle nugget "
+                                     "failed ({Error})",
+                                     package->asset, rejected.Error());
+                    }
+                } else {
                     return read;
                 }
             }
         }
 
         MaterialShaderBundleRecord rebuilt(allocator);
+        bool attempted = false;
         if ((record == nullptr || request.verifyNuggets) && rebuilder_ != nullptr) {
+            attempted = true;
             auto made = rebuilder_->Rebuild(request, *package, rebuilt);
             if (!made) {
                 return Result<void>::Failure(made.Error());
+            }
+
+            if (!made.Value() && record != nullptr) {
+                // verify인데 대조할 기준을 만들지 못했다 — 조용히 통과시키지 않는다.
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} shader bundle cannot be verified: the rebuild failed",
+                           package->asset);
+                if (auto reported = ReportMissing(sink, package->asset, 0); !reported) {
+                    return reported;
+                }
+
+                continue;
             }
 
             if (made.Value()) {
@@ -210,11 +256,31 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
             }
         }
 
+        if (record != nullptr && request.verifyNuggets && rebuilder_ == nullptr) {
+            Log::Error(
+                LogMaterialCook,
+                "Material {Asset} shader bundle cannot be verified: no rebuild hook is bound",
+                package->asset);
+            if (auto reported = ReportMissing(sink, package->asset, 0); !reported) {
+                return reported;
+            }
+
+            continue;
+        }
+
         if (record == nullptr) {
-            Log::Error(LogMaterialCook,
-                       "Material {Asset} has no shader bundle record for its cook key; the nugget "
-                       "cache dropped it — cook the material again",
-                       package->asset);
+            if (attempted) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} has no shader bundle record for its cook key and the "
+                           "rebuild failed — cook the material again",
+                           package->asset);
+            } else {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} has no shader bundle record for its cook key and no "
+                           "rebuild hook is bound — cook the material again",
+                           package->asset);
+            }
+
             if (auto reported = ReportMissing(sink, package->asset, 0); !reported) {
                 return reported;
             }

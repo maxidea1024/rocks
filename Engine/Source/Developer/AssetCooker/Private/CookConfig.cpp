@@ -5,6 +5,7 @@
 #include <AssetNugget/NuggetReflected.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/FileError.h>
+#include <Object/AssetId.h>
 #include <Object/TypeRegistry.h>
 #include <TargetProfiles/TargetProfile.generated.h>
 
@@ -282,6 +283,127 @@ Result<Sha256Digest> HashTargetProfile(const CookConfigContext& context,
 
 Result<Sha256Digest> HashCookSettings(const CookConfigContext& context,
                                       const CookSettings& settings) noexcept {
+    return HashReflected(context, settings);
+}
+
+Result<void> ReadEngineContentSettings(const CookConfigContext& context, EngineContentSettings& out,
+                                       TextDiagnostics& diagnostics,
+                                       CookConfigFailure* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = CookConfigFailure{};
+    }
+
+    Allocator& allocator = *context.allocator;
+    out = EngineContentSettings(allocator);
+    auto lease = context.types->AcquireValueType(GeneratedType<EngineContentSettings>::Id(),
+                                                 TypeKind::Struct);
+    if (!lease) {
+        return Fail(failure, CookConfigFile::None, CookConfigField::None, lease.Error());
+    }
+
+    const AssignmentTarget target =
+        AssignmentTarget::Value(*context.registry, context.access, lease.Value(), &out, allocator);
+    String path(allocator);
+    if (auto joined = JoinPath(context.engineConfigDirectory, "", EngineContentFile, "", path);
+        !joined) {
+        return Fail(failure, CookConfigFile::EngineContent, CookConfigField::None, joined.Error());
+    }
+
+    bool existed = false;
+    if (auto applied = ApplyJsonFile(context, path.View(), target, diagnostics,
+                                     CookConfigFile::EngineContent, failure, existed);
+        !applied) {
+        return applied;
+    }
+
+    // 파일은 필수다(10.4절 결정 1 — 조용한 대체 금지).
+    if (!existed) {
+        (void)Fail(failure, CookConfigFile::EngineContent, CookConfigField::None,
+                   ErrorCode::NotFound);
+        if (failure != nullptr) {
+            failure->code = AssetDiagnosticCode::InvalidSetting;
+        }
+
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const auto reject = [&](usize index, EngineRequiredAssetField field) noexcept {
+        if (failure != nullptr) {
+            failure->item = static_cast<uint32>(field);
+        }
+
+        return Fail(failure, CookConfigFile::EngineContent, CookConfigField::RequiredAsset,
+                    ErrorCode::InvalidArgument, static_cast<uint32>(index));
+    };
+    Array<String> keys(allocator);
+    Array<AssetId> ids(allocator);
+    if (auto reserved = keys.TryReserve(out.requiredAssets.Size()); !reserved) {
+        return Fail(failure, CookConfigFile::EngineContent, CookConfigField::None,
+                    reserved.Error());
+    }
+
+    if (auto reserved = ids.TryReserve(out.requiredAssets.Size()); !reserved) {
+        return Fail(failure, CookConfigFile::EngineContent, CookConfigField::None,
+                    reserved.Error());
+    }
+
+    for (usize index = 0; index < out.requiredAssets.Size(); ++index) {
+        const EngineRequiredAsset& entry = out.requiredAssets[index];
+        auto parsed = ParseLogicalPath(allocator, entry.path.View(), nullptr);
+        if (!parsed) {
+            if (parsed.Error() == ErrorCode::OutOfMemory) {
+                return Fail(failure, CookConfigFile::EngineContent, CookConfigField::None,
+                            parsed.Error());
+            }
+
+            return reject(index, EngineRequiredAssetField::Path);
+        }
+
+        if (parsed.Value().GetMount() != AssetMount::Engine) {
+            return reject(index, EngineRequiredAssetField::Path);
+        }
+
+        for (const String& key : keys) {
+            if (key.View() == parsed.Value().Key()) {
+                return reject(index, EngineRequiredAssetField::Path);
+            }
+        }
+
+        auto id = AssetId::TryParse(entry.id.View());
+        if (!id || id.Value().IsNull()) {
+            return reject(index, EngineRequiredAssetField::Id);
+        }
+
+        for (const AssetId& seen : ids) {
+            if (seen == id.Value()) {
+                return reject(index, EngineRequiredAssetField::Id);
+            }
+        }
+
+        const StringView name = entry.type.View();
+        auto type =
+            context.types->AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()));
+        const bool asset = type && type.Value().Kind() == TypeKind::Class &&
+                           type.Value().IsA(GeneratedType<Asset>::Id());
+        if (!asset) {
+            return reject(index, EngineRequiredAssetField::Type);
+        }
+
+        String key(allocator);
+        if (auto assigned = key.TryAssign(parsed.Value().Key()); !assigned) {
+            return Fail(failure, CookConfigFile::EngineContent, CookConfigField::None,
+                        assigned.Error());
+        }
+
+        (void)keys.TryPushBack(Move(key));
+        (void)ids.TryPushBack(id.Value());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<Sha256Digest> HashEngineContentSettings(const CookConfigContext& context,
+                                               const EngineContentSettings& settings) noexcept {
     return HashReflected(context, settings);
 }
 

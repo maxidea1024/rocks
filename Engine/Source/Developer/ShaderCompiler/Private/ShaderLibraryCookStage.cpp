@@ -180,16 +180,12 @@ public:
              CookArtifactSink& sink) noexcept
         : config_(config), request_(request), sink_(sink), allocator_(*config.allocator),
           backends_(allocator_), slots_(allocator_), snapshots_(allocator_), tree_(allocator_),
-          owned_(allocator_), bundles_(allocator_), nuggetRoot_(allocator_) {
+          owned_(allocator_), bundles_(allocator_) {
     }
 
     ~StageRun() noexcept {
         if (bundleTable_ != nullptr) {
             bundleTable_->EndUse();
-        }
-
-        if (ownCache_) {
-            ownCache_->Shutdown(0);
         }
 
         if (registry_ != nullptr) {
@@ -402,28 +398,6 @@ private:
         }
 
         cache_ = request_.nuggets;
-        if (cache_ == nullptr && request_.engineOnly) {
-            // 엔진 전용 쿠킹: 엔진 너겟 root의 캐시를 이 Run 동안 연다(A4f4 3번).
-            if (auto resolved = ResolveShaderNuggetRoot(StringView(), nuggetRoot_); !resolved) {
-                return ReportEnvironment(resolved.Error(), "the engine nugget root was not found");
-            }
-
-            auto created =
-                UniquePtr<NuggetCache>::TryMake(allocator_, allocator_, *request_.files, clock_);
-            if (!created) {
-                return Result<void>::Failure(created.Error());
-            }
-
-            NuggetSettingsFailure failure;
-            if (auto opened = OpenShaderNuggetCache(*created.Value(), allocator_, *request_.files,
-                                                    nuggetRoot_.View(), &failure);
-                !opened) {
-                return ReportEnvironment(opened.Error(), "the engine nugget cache could not open");
-            }
-
-            ownCache_ = Move(created.Value());
-            cache_ = ownCache_.Get();
-        }
 
         if (!reflection_.registered) {
             return ReportEnvironment(ErrorCode::InvalidArgument,
@@ -434,14 +408,11 @@ private:
         return Result<void>::Success();
     }
 
-    // 4b. 머티리얼 셰이더 묶음(16.5절 SSD87)이다. 엔진 전용이거나 원천이 없으면 Project
-    // 라이브러리를 만들지 않는다. 원천 실패(쿠커 sink 오류·할당 실패 밖)는 진단 하나와 Log Error다.
+    // 4b. 머티리얼 셰이더 묶음(16.5절 SSD87)이다. 원천이 없으면 Project 라이브러리를 만들지
+    // 않는다(엔진 전용 쿠킹도 묶음을 모은다 — AssetSystem 10.4절 결정 2). 원천 실패(쿠커 sink
+    // 오류·할당 실패 밖)는 진단 하나와 Log Error다.
     Result<void> CollectBundles() noexcept {
         project_ = false;
-        if (request_.engineOnly) {
-            return Result<void>::Success();
-        }
-
         MaterialShaderBundleSource* source = config_.bundles;
         if (source == nullptr) {
             MaterialShaderBundleSourceTable& table = MaterialShaderBundleSources();
@@ -803,9 +774,6 @@ private:
     Array<MaterialShaderBundle> bundles_;
     MaterialShaderBundleSourceTable* bundleTable_ = nullptr;
     bool project_ = false;
-    NuggetSystemClock clock_;
-    String nuggetRoot_;
-    UniquePtr<NuggetCache> ownCache_;
     NuggetCache* cache_ = nullptr;
     char engine_[StagePathBytes] = {};
     char formats_[StagePathBytes] = {};

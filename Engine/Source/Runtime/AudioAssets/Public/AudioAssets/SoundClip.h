@@ -112,6 +112,8 @@ public:
     // 로딩 동작이다(UE LoadingBehavior — 3.40.3절). 쿠킹된 실행의 LoadCooked가 디코드 방식을 고를
     // 때 쓴다.
     ROCKS_PROPERTY() SoundLoadingBehavior loadingBehavior = SoundLoadingBehavior::Inherited;
+    // 스트림 재생이 굶을 때의 정책이다(3.46.11절 — Skip은 박자 음악). 쿠킹 데이터와 무관하다.
+    ROCKS_PROPERTY() SoundStarvationPolicy starvationPolicy = SoundStarvationPolicy::Resume;
 
     // --- 임포트 결과 ---
 

@@ -629,6 +629,7 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
     step(writer.WriteString(manifest.profileId.View()));
     step(writer.WriteRaw(Span<const uint8>(manifest.profileSettings.bytes, DigestBytes)));
     step(writer.WriteRaw(Span<const uint8>(manifest.cookSettings.bytes, DigestBytes)));
+    step(writer.WriteRaw(Span<const uint8>(manifest.engineContentSettings.bytes, DigestBytes)));
     step(writer.WriteU32(manifest.cookerVersion));
     step(writer.WriteU32(manifest.cookedBy.majorVersion));
     step(writer.WriteU32(manifest.cookedBy.minorVersion));
@@ -767,6 +768,10 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
 
     if (!readDigest(manifest.cookSettings)) {
         return ManifestCorrupt<Out>(failure, Field::CookSettings, CookedManifestNoEntry);
+    }
+
+    if (!readDigest(manifest.engineContentSettings)) {
+        return ManifestCorrupt<Out>(failure, Field::EngineContentSettings, CookedManifestNoEntry);
     }
 
     auto cooker = in.ReadU32();
@@ -1043,6 +1048,10 @@ Result<void> CheckCookedManifestMerge(const CookedManifest& existing,
 
     if (!SameDigest(existing.cookSettings, incoming.cookSettings)) {
         return Incompatible<void>(failure, Field::CookSettings);
+    }
+
+    if (!SameDigest(existing.engineContentSettings, incoming.engineContentSettings)) {
+        return Incompatible<void>(failure, Field::EngineContentSettings);
     }
 
     if (existing.cookerVersion != incoming.cookerVersion) {
