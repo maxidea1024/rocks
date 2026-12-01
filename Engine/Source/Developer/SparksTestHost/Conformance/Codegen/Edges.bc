@@ -1,8 +1,8 @@
 module "Main"
 compiler "sparks 0.4.0"
 profile full
-content f4175ff9c5ebf2e60049a5f5346a134e72835518ad771efb3168c69869f9995f
-interface b9243e655944193be6f8f4bf962b477e1d9e113a28c203af967c075bc7483c8d
+content 64c1552319af65d64411b04031c5870bc2dcdc72c09c9616cc710f68b0a38448
+interface 8796365100043798e411229e1e56ddc12cc6142ad5e5b9b539ff89904bf24733
 k0 = 0x0000000000000000
 k1 = 0x3ff0000000000000
 k2 = 0x4000000000000000
@@ -60,7 +60,7 @@ class0 = Beacon : Actor s0 r2 b0
   handler this.Pinged Beacon.on this.Pinged await skipWhileBusy -> ref8
 
 function Widths  scalar=8/8 ref=0/0 buf=0/0 params=7/0/0 returns sx1
-  body 37cae9a4c071a3e2d18c904112dfc67b024e0e9b344be0fe427ec7d7709b34e0
+  body 84b091cd10145ba90f06b0b1d9a705b759b0d1b51846a136ca7cee86bdcdb024
   0000  ADD.I16  s7, s0, s0    ; 6:15
   0001  MUL.I32  s7, s1, s1    ; 7:16
   0002  SUB.U8  s7, s2, s2    ; 8:16
@@ -71,7 +71,7 @@ function Widths  scalar=8/8 ref=0/0 buf=0/0 params=7/0/0 returns sx1
   0007  RET  s7 x1    ; 18:5
 
 function Compare  scalar=10/10 ref=0/0 buf=0/0 params=8/0/0 returns sx1
-  body b426f87bf5d0d3bcfca45ec0c78de18933271c9576b9a61e6be9e7043801096b
+  body 1b88fa8830f8d62276c4d0adeb4d92b833b38ad6c3c3192bd9ec6d7bf58a6aff
   0000  LE.I  s8, s0, s1    ; 22:11
   0001  BRT  s8, 0010    ; 22:11
   0002  MOV.S  s8, s2    ; 23:16
@@ -87,7 +87,7 @@ function Compare  scalar=10/10 ref=0/0 buf=0/0 params=8/0/0 returns sx1
   0012  JMP  0006    ; 22:22
 
 function Label  scalar=2/2 ref=0/0 buf=2/3 params=1/0/1 returns bx1
-  body 409cb4e8e2e006a9b3fd6428239d68b7892c5be81e1a8faaa4eedcdc4658face
+  body 9d47ecc3bc506d9637f0bc51bb5c2df66c3608c2977cceeeb9a0cd8e2473d3e4
   switch0 [-1: 0006, 7: 0008] else 0005
   0000  SWITCH  s0, switch0    ; 30:5
   0001  LOADSTR  b1, t3    ; 42:14
@@ -111,7 +111,7 @@ function Label  scalar=2/2 ref=0/0 buf=2/3 params=1/0/1 returns bx1
   0020  JMP  0010    ; 41:5
 
 function Validate  scalar=1/1 ref=0/0 buf=2/2 params=0/0/1 returns bx1
-  body 7ee6d7b6defaa4b4075805b0393a1c25f4981385c658dca2c66f2ae9fcba644d
+  body 45d9ccb1ecb23e85167b59929ed29c3e1d29251aec9ab0168f5b35214701af2c
   0000  LOADSTR  b1, t9    ; 52:17
   0001  EQ.STR  s0, b0, b1    ; 52:9
   0002  BRF  s0, 0006    ; 52:9
@@ -122,7 +122,7 @@ function Validate  scalar=1/1 ref=0/0 buf=2/2 params=0/0/1 returns bx1
   0008  RET  b1 x1    ; 56:5
 
 function Sum  scalar=10/10 ref=0/0 buf=3/3 params=0/0/2 returns sx1
-  body 39202e9497d954e1910aa88f6647c1ab687a8dcb7c1fe01edf73cae4ccd1663d
+  body 642f4f3e4199e5332e343d7e322ee4e3034c13c5327a390e013da88b8619dc39
   0000  LOADI  s0, 0    ; 60:17
   0001  MOV.B  b2, b0    ; 61:5
   0002  LOADI  s1, 0    ; 61:5
@@ -176,7 +176,7 @@ function Sum  scalar=10/10 ref=0/0 buf=3/3 params=0/0/2 returns sx1
   0052  RET  s0 x1    ; 74:5
 
 function Beacon.on this.Pinged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns sx0
-  body e0c1666837e60881d607f5287a9e4c9ce33723a47db194efb4362d49fe38f71d
+  body b3541c00097b043875059b970b0e1c2de8e0350e10724a29b96f0622b4f0d60a
   held r1 x1
   await 0023  live r0..r1
   await 0031  live r1
@@ -218,7 +218,7 @@ function Beacon.on this.Pinged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns 
   0043  RET  -    ; 92:5
 
 function Beacon.Ping  scalar=1/2 ref=2/3 buf=0/0 params=0/2/0 returns sx0
-  body 12404951a9deb3d23cdff23082da7cbdc4ddbb5aaf1f4cedc6867c515b88e216
+  body 1c2d6ae82d0821ed19294fabd59851a7811b5798136da7eda42b7687806bba89
   0000  LOADI  s0, 1    ; 95:26
   0001  MOV.R  r2, r0    ; 95:9
   0002  MOV.S  s1, s0    ; 95:9

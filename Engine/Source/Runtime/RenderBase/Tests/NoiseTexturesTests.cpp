@@ -1,4 +1,4 @@
-#include <ContentHashing/ContentHasher.h>
+#include <Core/Hash/Sha256.h>
 #include <RenderBase/NoiseTextures.h>
 #include <TestSupport/Test.h>
 
@@ -16,10 +16,11 @@ constexpr char Gradient2DSha256[] =
 constexpr char Gradient3DSha256[] =
     "fd01a19cf42c9e66bb281833ddb0620b77375d9c12f22c9fecdfe621146b8006";
 
-bool DigestIs(Span<const uint8> bytes, const char (&expected)[ContentHash::HexBytes + 1]) noexcept {
-    char hex[ContentHash::HexBytes + 1] = {};
-    ContentHasher::Hash(bytes).ToHex(hex);
-    for (usize index = 0; index < ContentHash::HexBytes; ++index) {
+bool DigestIs(Span<const uint8> bytes,
+              const char (&expected)[Sha256Digest::HexBytes + 1]) noexcept {
+    char hex[Sha256Digest::HexBytes + 1] = {};
+    Sha256::Hash(bytes).ToHex(hex);
+    for (usize index = 0; index < Sha256Digest::HexBytes; ++index) {
         if (hex[index] != expected[index]) {
             return false;
         }

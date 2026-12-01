@@ -466,7 +466,7 @@ inline bool WriteSyntheticBundle(Allocator& allocator, MemoryFiles& files,
                                  Span<const SyntheticRedirect> redirects = {}) noexcept {
     StringBuilder<256> manifest(allocator);
     bool ok = static_cast<bool>(manifest.TryAppend(
-        "{\"formatVersion\": 1, \"exporter\": {\"plugin\": \"RocksExport\", \"pluginVersion\": "
+        "{\"formatVersion\": 2, \"exporter\": {\"plugin\": \"RocksExport\", \"pluginVersion\": "
         "\"1.0.0\", \"engineVersion\": \"5.8.4\", \"engineCommit\": \"0\"}, \"projectSettings\": "
         "{\"substrate\": false, \"retainJpegFormat\": false}, \"assets\": ["));
     for (usize index = 0; ok && index < assets.Size(); ++index) {

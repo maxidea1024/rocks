@@ -8,7 +8,7 @@ UE 객체 경로 `/<Mount>/<경로>/<이름>.<이름>` → Rocks 논리 경로 `
 1. 받지 않는 문자(공백·`.`·기호 등)를 `_`로 바꾼다.
 2. 첫 문자가 L*·N*가 아니면(예: `_Shared`) 앞에 `U`를 붙인다.
 3. Windows 예약 이름이면 앞에 `U`를 붙인다.
-4. 1–3에서 하나라도 바뀌었거나 구성 요소가 `UnrealPathComponentMaxBytes`(= 64 byte)를 넘으면, 정리한 이름을 잘라 `-` + 원래 UE 경로(그 구성 요소까지)의 SHA-256 앞 `UnrealPathHashChars`(= 8)자를 붙여 64 byte에 맞춘다.
+4. 1–3에서 하나라도 바뀌었거나 구성 요소가 `UnrealPathComponentMaxBytes`(= 64 byte)를 넘으면, 정리한 이름을 잘라 `-` + 원래 UE 경로(그 구성 요소까지)의 BLAKE3(`ContentHash`) 앞 `UnrealPathHashChars`(= 8)자를 붙여 64 byte에 맞춘다.
 5. 전체 경로가 256 byte를 넘으면 `UnrealPathTooLong` 오류(사용자가 `--root`를 줄이거나 UE에서 이름을 줄인다).
 
 이 규칙은 원래 경로만으로 결과가 정해지므로 함께 가져오는 에셋 집합(`--only` 포함)과 무관하게 결정적이다. 정리 뒤에도 경로가 겹치면(비ASCII 대소문자 차이 등 드문 경우) `UnrealPathCollision` 오류다. 바뀐 경우 `UnrealPathRenamed` 정보 진단을 내고 원래 경로를 태그에 남긴다(9.2절).

@@ -25,7 +25,7 @@ inline constexpr uint8 PackageMagic[4] = {'R', 'P', 'K', 'G'};
 
 // 이 엔진이 쓰고 읽는 컨테이너 버전이다(AS 5.3절 컨테이너 축).
 // 3: 스트리밍 bulk(sidecar — BulkIndex Sidecar flag·Sidecar 섹션, AS 20절 PR12a).
-inline constexpr uint16 PackageFormatVersion = 3;
+inline constexpr uint16 PackageFormatVersion = 4;
 
 // 헤더 크기다(모든 포맷 버전에서 고정 — 버전 판정 전에 headerCrc 위치를 알아야 한다).
 inline constexpr uint32 PackageHeaderBytes = 64;
@@ -184,7 +184,7 @@ inline constexpr uint8 SidecarMagic[4] = {'R', 'B', 'S', 'C'};
 // 선택 sidecar 파일(AS 21.1 2)의 첫 4 byte다("RBSO" — 나머지 형식은 sidecar와 같다).
 inline constexpr uint8 OptionalSidecarMagic[4] = {'R', 'B', 'S', 'O'};
 // sidecar 파일 형식 판이다.
-inline constexpr uint16 SidecarFormatVersion = 1;
+inline constexpr uint16 SidecarFormatVersion = 2;
 // sidecar 머리 크기다: 0 magic, 4 formatVersion(u16), 6 headerBytes(u16 = 64), 8
 // bulkAlignment(u32), 12 entryCount(u32), 16 fileBytes(u64), 24 assetId(Guid), 40 reserved(20 byte,
 // 0), 60 headerCrc(u32 = CRC32(byte 0–59)). entry 본문은 머리 뒤 bulkAlignment 정렬로 BulkIndex

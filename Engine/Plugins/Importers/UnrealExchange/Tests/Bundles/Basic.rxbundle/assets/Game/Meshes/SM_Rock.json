@@ -26,14 +26,14 @@
   },
   "data": {
     "positions": {
-      "blob": "4fb8f2852abd9d09c1bffa387cb002163d2be61141df31898e80fe15aaf76148",
+      "blob": "405dd74323b1f86fc4f7dd910534638a304221c21785b4b32f433d3fc5d52aee",
       "bytes": 36,
       "layout": "f32",
       "components": 3,
       "count": 3
     },
     "slotNames": {
-      "blob": "0f88646c73f1452bd75860b1581d665ce9d289117aa4da99bc4e27a237467769",
+      "blob": "67963a6ab09b18f2b4b5b88c20074d272f0a3001c2c40820db2cb22488a07b3a",
       "bytes": 16,
       "layout": "names",
       "components": 1,

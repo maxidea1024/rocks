@@ -510,7 +510,7 @@ TEST(UnrealExchangeCommand_DroppedDiagnostics) {
     constexpr uint32 Count = UnrealExchangeMaxDiagnostics + 1;
     String manifest(env.allocator);
     REQUIRE(manifest.TryAppend(
-        "{\"formatVersion\": 1, \"exporter\": {\"plugin\": \"RocksExport\", \"pluginVersion\": "
+        "{\"formatVersion\": 2, \"exporter\": {\"plugin\": \"RocksExport\", \"pluginVersion\": "
         "\"1.0.0\", \"engineVersion\": \"5.8.4\", \"engineCommit\": \"0\"}, \"projectSettings\": "
         "{\"substrate\": false, \"retainJpegFormat\": false}, \"assets\": ["));
     for (uint32 index = 0; index < Count; ++index) {

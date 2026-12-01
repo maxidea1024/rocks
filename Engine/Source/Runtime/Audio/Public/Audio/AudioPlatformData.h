@@ -28,7 +28,7 @@ enum class AudioCodecId : uint8 {
 inline constexpr uint32 MaxAudioCodecs = 8;
 
 // 형식 상수다.
-inline constexpr uint16 AudioPlatformDataVersion = 1;
+inline constexpr uint16 AudioPlatformDataVersion = 2;
 inline constexpr usize AudioPlatformDataHeaderBytes = 80;
 inline constexpr usize AudioChunkEntryBytes = 64;
 inline constexpr usize AudioChunkAlignment = 16;

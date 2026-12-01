@@ -456,7 +456,7 @@ TEST(Audio_Codec_AdpcmRoundTripAndGolden) {
     char hex[ContentHash::HexBytes + 1];
     ContentHasher::Hash(bytes.View()).ToHex(hex);
     CHECK(StringView(hex) ==
-          StringView("658c1e545aa1fcf71659d350dbc38080aab315f53cde765145a12bb5e4c7c297"));
+          StringView("b82c7be6fc38157dc84d10ebb8809a7086d7dcc17c9fb0dd0d4e001320276cd5"));
 }
 
 // 첫 청크 frame 목표(3.46.10절): 첫 청크는 codec frame이 encoderDelay + firstChunkFrames 이상이
@@ -728,12 +728,12 @@ TEST(Audio_Codec_ParseRejects) {
     };
 
     const Change changes[] = {
-        {0, 'X', 1, ErrorCode::CorruptData},                      // magic
-        {4, 2, 2, ErrorCode::Unsupported},                        // 형식 판(새 판 — 3.38절)
-        {CodecOffset, MaxAudioCodecs, 1, ErrorCode::Unsupported}, // 모르는 codec
-        {CodecOffset, 0, 1, ErrorCode::CorruptData},              // codec None
-        {ChannelsOffset, 0, 1, ErrorCode::CorruptData},           // 채널 0
-        {ChannelsOffset, 9, 1, ErrorCode::CorruptData},           // 채널 9
+        {0, 'X', 1, ErrorCode::CorruptData},                          // magic
+        {4, AudioPlatformDataVersion + 1, 2, ErrorCode::Unsupported}, // 형식 판(새 판 — 3.38절)
+        {CodecOffset, MaxAudioCodecs, 1, ErrorCode::Unsupported},     // 모르는 codec
+        {CodecOffset, 0, 1, ErrorCode::CorruptData},                  // codec None
+        {ChannelsOffset, 0, 1, ErrorCode::CorruptData},               // 채널 0
+        {ChannelsOffset, 9, 1, ErrorCode::CorruptData},               // 채널 9
         {ChannelMaskOffset, AudioChannelFrontCenter, 4, ErrorCode::CorruptData}, // bit 수 불일치
         {ChannelMaskOffset, 0x203, 4, ErrorCode::CorruptData},                   // bit 9
         {RateOffset, 4000, 4, ErrorCode::CorruptData},                           // rate 범위 밖
@@ -1311,7 +1311,7 @@ TEST(Audio_Codec_Pcm16GoldenAndEncoderEdges) {
     char hex[ContentHash::HexBytes + 1];
     ContentHasher::Hash(bytes.View()).ToHex(hex);
     CHECK(StringView(hex) ==
-          StringView("4b46b0feec6cf31c03b70ffeac57f130dde8ce61aa9aef231ac7471b61dfae0e"));
+          StringView("b612738d6927ad6c09b704072ce60914babdf2a7f8432d22f815c15990213a76"));
 
     // 채널 9와 무한대 입력은 거부한다.
     PlanarConstView nine = signal.View();

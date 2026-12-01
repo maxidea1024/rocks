@@ -56,7 +56,7 @@ platform::FileStatus CheckRegularFile(platform::FileSystem& files, const char* p
 Result<void> AppendBundlePath(StringView directory, StringView relative,
                               StringBuilderBase& out) noexcept;
 
-// blob 파일 하나의 크기·SHA-256·가변 배치를 확인한다. keep이 있으면 파일 내용을 거기 읽고(먼저
+// blob 파일 하나의 크기·BLAKE3·가변 배치를 확인한다. keep이 있으면 파일 내용을 거기 읽고(먼저
 // 비운다), 없으면 UnrealExchangeBlobChunkBytes 조각으로 흘려 읽는다. 반환: 통과 true, 검사 실패
 // false(failure에 이유), 할당 실패는 Failure다.
 Result<bool> CheckBlobFile(platform::FileSystem& files, StringView directory,

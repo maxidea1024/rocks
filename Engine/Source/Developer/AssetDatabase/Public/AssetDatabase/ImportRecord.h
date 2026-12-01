@@ -51,7 +51,7 @@ inline constexpr Guid ImportSourceSchema{0x52494d5052454344ull, 0x00000000000000
 inline constexpr Guid ImportOutputSchema{0x52494d5052454344ull, 0x0000000000000003ull};
 inline constexpr Guid ImportTagSchema{0x52494d5052454344ull, 0x0000000000000004ull};
 // 기록 스키마 버전이다(2: 필드 8 tags — Docs/Design/AssetSystem 7.1절 19 A2f3a, 하위호환 없음).
-inline constexpr uint32 ImportRecordVersion = 2;
+inline constexpr uint32 ImportRecordVersion = 3;
 
 inline constexpr Guid ImportRecordImporterIdField{0, 1};
 inline constexpr Guid ImportRecordImporterNameField{0, 2};
