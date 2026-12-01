@@ -441,12 +441,60 @@ private:
             return built;
         }
 
-        return algo::ForEachStrongComponent(
-            allocator_, static_cast<uint32>(count), first.View(), targets.View(),
-            [&](Span<const uint32> members, bool) noexcept {
-                return ComponentKeys(members, first.View(), targets.View(), CookHardRole,
-                                     cookLocal_, cookKeys_, cookFailed_, stamp_++);
-            });
+        if (auto components = algo::ForEachStrongComponent(
+                allocator_, static_cast<uint32>(count), first.View(), targets.View(),
+                [&](Span<const uint32> members, bool) noexcept {
+                    return ComponentKeys(members, first.View(), targets.View(), CookHardRole,
+                                         cookLocal_, cookKeys_, cookFailed_, stamp_++);
+                });
+            !components) {
+            return components;
+        }
+
+        return MixDerivedKeys(count);
+    }
+
+    // 처리기가 색인에서 유도한 입력(WriteDerivedKey — MaterialSystem 16절 MAS5)을 대상 자신의
+    // cookKey에만 섞는다(Hard 전파 뒤 — 참조자는 바뀌지 않는다).
+    Result<void> MixDerivedKeys(usize count) noexcept {
+        for (usize at = 0; at < count; ++at) {
+            if (cookFailed_[at] != 0) {
+                continue;
+            }
+
+            const AssetIndexEntry& entry = *nodes_[at];
+            auto processor = request_.processors->Find(entry.type);
+            if (!processor) {
+                continue;
+            }
+
+            NuggetKeyWriter derived;
+            auto wrote = processor.Value()->WriteDerivedKey(derived, entry, *request_.index);
+            if (!wrote) {
+                return Result<void>::Failure(wrote.Error());
+            }
+
+            if (!wrote.Value()) {
+                continue;
+            }
+
+            auto derivedKey = derived.Finish();
+            if (!derivedKey) {
+                return Result<void>::Failure(derivedKey.Error());
+            }
+
+            NuggetKeyWriter mixed;
+            mixed.WriteDigest(cookKeys_[at]);
+            mixed.WriteDigest(derivedKey.Value());
+            auto key = mixed.Finish();
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            cookKeys_[at] = key.Value();
+        }
+
+        return Result<void>::Success();
     }
 
     Allocator& allocator_;

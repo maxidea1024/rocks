@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 59(초안) | 2026-12-02 | MS3g(12.8절): 사용 대상 유도 — AssetCooker `WriteDerivedKey`·`CookContext::index`(MAS5 반영), 태그 `VertexInputType`(메시 요청), `DeriveMaterialVertexInputs`, cookKey·Record 반영, MS-T11 시험 |
 | 58(초안) | 2026-12-01 | 교환 UXR16 보강·UXR18: V8 종류 = 파라미터 종류(5.4절), 9.2절 외부 그래프 번역 = 같은 parameterId·값 맞추기(노드 보존), 6.12절 속성 집합 숨은 변환이 `traits.shadingModel`(새 칸) |
 | 57(초안) | 2026-12-01 | 19.2.2절 (c)·19.6.30절 PinBase 방향 정정: EGPD_Output → `Graph.Input`, EGPD_Input → `Graph.Output`(UE GetOutputs·GetCaption — 교환 rocks-43 지적) |
 | 56(초안) | 2026-12-01 | 6.12절: 하위 그래프 `Graph.Collapsed` 평탄화(UE Composite — 교환 요청), 공개 `MaterialImportDependencyOpener` |

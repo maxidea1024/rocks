@@ -191,6 +191,12 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::UpdateBusEffectPreset:
             ApplyUpdateBusEffectPreset(command);
             break;
+        case ControlCommandType::StartCapture:
+            ApplyStartCapture(command, batch);
+            break;
+        case ControlCommandType::StopCapture:
+            ApplyStopCapture();
+            break;
         }
     }
 
@@ -225,6 +231,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     UpdateBuses();
     // 리버브 값을 게시하고, send 활성이 바뀌면 라우팅을 다시 내게 한다(3.48.3절).
     UpdateReverb(mixer_.CompletedMixFrame());
+    // 진단 meter·캡처(3.49절).
+    mixer_.SetBusMetering(batch.busMetering);
+    FillDiagnostics(batch);
     PublishRoutes();
     PublishParams(now);
     // Inline 서비스는 묶음마다 이 자리에서 링을 채운다(엔진 Inline 시험이 훅 없이 결정적
@@ -307,6 +316,10 @@ void AudioDeviceContext::Abandon() noexcept {
     // 리버브 목표는 게임 의도라 남기고, 다시 열면 새 ReverbReturn에 적용한다(3.48.3절).
     reverbReturnRef_ = MixBusRef{};
     reverbEntry_ = NoBusEntry;
+    // 장치가 멈춘 뒤라 RT가 캡처 버퍼를 보지 않는다(3.49.4절).
+    captureBuffer_ = SharedPtr<AudioCaptureBuffer>{};
+    captureStopping_ = false;
+    captureStopSamples_ = 0;
     reverbPublishedValid_ = false;
     reverbActive_ = false;
 

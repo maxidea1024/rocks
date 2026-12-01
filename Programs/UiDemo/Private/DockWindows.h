@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DemoCursor.h"
+#include "DemoLinkService.h"
 #include "DemoScreenColor.h"
 #include "DemoTextInput.h"
 #include "FrameStats.h"
@@ -73,6 +74,8 @@ private:
         // 창의 커서 서비스다(23.5절 — 끄는 동안 커서 숨김·되돌림).
         SharedPtr<DemoCursor> cursor;
         SharedPtr<DemoScreenColor> screenColor;
+        // 리치 텍스트 링크의 href를 연다(27.10절).
+        SharedPtr<DemoLinkService> links;
         // --frame-stats 단계별 시간이다(제출은 모든 창을 한 번에 하므로 DockWindows가 센다).
         FrameStats stats;
         // 로그에서 창을 가르는 번호다(만든 순서 — 0은 주 창).

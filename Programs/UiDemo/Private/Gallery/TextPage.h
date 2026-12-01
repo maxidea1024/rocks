@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GalleryParts.h"
+#include "RichText/GalleryRichTextSamples.h"
 
 // 텍스트 탭이다(Docs/Design/UiToolkit 16.3절). 위쪽은 UE SStarshipGallery::ConstructTextGallery
 // (519–640행)의 세 열과 Rocks 데모 글꼴의 문자 체계 열이고, 그 아래로 UE 에디터 글꼴 지정 전부
@@ -8,6 +9,8 @@
 // [typeface·크기][견본]이다.
 namespace rocks::ui::gallery {
 
-Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context) noexcept;
+// richText는 RICH TEXT 묶음 견본을 받는다(self-test 접근자 — 27.13절).
+Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context,
+                                         GalleryRichTextSamples& richText) noexcept;
 
 } // namespace rocks::ui::gallery

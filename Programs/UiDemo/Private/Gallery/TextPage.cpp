@@ -1,5 +1,7 @@
 #include "TextPage.h"
 
+#include "RichText/RichTextSection.h"
+
 #include <Core/Text/StringBuilder.h>
 #include <UiFramework/Layout/Grid.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -405,7 +407,8 @@ Result<SharedPtr<Element>> MakeParagraphTable(GalleryContext& context) noexcept 
 
 } // namespace
 
-Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context) noexcept {
+Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context,
+                                         GalleryRichTextSamples& richText) noexcept {
     Allocator& allocator = context.allocator;
     auto page = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     auto columns = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
@@ -467,6 +470,10 @@ Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context) noexcept {
     }
 
     if (auto result = section("PARAGRAPH", MakeParagraphTable(context)); !result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    if (auto result = section("RICH TEXT", MakeRichTextTable(context, richText)); !result) {
         return Result<SharedPtr<Element>>::Failure(result.Error());
     }
 

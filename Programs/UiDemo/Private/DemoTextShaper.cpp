@@ -20,6 +20,12 @@ Result<void> DemoTextShaper::Shape(TextLabel& label, const Text& text, float fon
                          FontStyle{Typeface::Regular, fontSize});
 }
 
+Result<void> DemoTextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plain,
+                                       Span<const TextShapeRun> runs,
+                                       const ParagraphShapeOptions& options) noexcept {
+    return text_.ShapeRuns(label, plain, runs, options);
+}
+
 Result<void> DemoTextShaper::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {
     return text_.FindWordBoundaries(utf8, out);
 }

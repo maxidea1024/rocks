@@ -126,8 +126,10 @@ AudioMixer::AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noe
       controlEffects_(allocator), planLinkOf_(allocator), planOrder_(allocator),
       planIndegree_(allocator), planDone_(allocator), planEffectStamp_(allocator),
       planKeyBufferOf_(allocator), sharedVoices_(allocator), sharedBuses_(allocator),
-      sharedEffects_(allocator), busTailWords_(allocator), plans_(allocator), voices_(allocator),
-      busInputs_(allocator), rtBuses_(allocator), rtEffects_(allocator), keyBuffers_(allocator) {
+      sharedEffects_(allocator), busTailWords_(allocator), busMeterWords_(allocator),
+      rtMeterPeak_(allocator), rtMeterSquares_(allocator), rtMeterFrames_(allocator),
+      plans_(allocator), voices_(allocator), busInputs_(allocator), rtBuses_(allocator),
+      rtEffects_(allocator), keyBuffers_(allocator) {
 }
 
 Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
@@ -1839,6 +1841,120 @@ void AudioMixer::FinishMaster(Span<float> interleavedOut) noexcept {
             interleavedOut[static_cast<usize>(frame) * channels + channel] = value;
         }
     }
+
+    WriteCapture(Span<const float>(interleavedOut.Data(), interleavedOut.Size()));
+}
+
+void AudioMixer::WriteCapture(Span<const float> interleaved) noexcept {
+    // 새 캡처를 채택한다(쓴 수 0을 ack보다 먼저 게시 — 제어 쪽이 ack를 보면 0부터 본다).
+    const uint64 serial = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&captureSerial_);
+    if (serial != rtCaptureSerial_) {
+        rtCaptureSerial_ = serial;
+        rtCaptureData_ = reinterpret_cast<float*>(static_cast<uptr>(
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&captureAddress_)));
+        rtCaptureCapacity_ = static_cast<usize>(
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&captureCapacity_));
+        rtCaptureWritten_ = 0;
+        platform::AtomicStore<platform::MemoryOrder::Release>(&captureWritten_, uint64{0});
+        platform::AtomicStore<platform::MemoryOrder::Release>(&captureAck_, serial);
+    }
+
+    if (rtCaptureData_ == nullptr || rtCaptureWritten_ >= rtCaptureCapacity_) {
+        return;
+    }
+
+    const usize room = rtCaptureCapacity_ - rtCaptureWritten_;
+    const usize count = interleaved.Size() < room ? interleaved.Size() : room;
+    for (usize index = 0; index < count; ++index) {
+        rtCaptureData_[rtCaptureWritten_ + index] = interleaved[index];
+    }
+
+    rtCaptureWritten_ += count;
+    platform::AtomicStore<platform::MemoryOrder::Release>(&captureWritten_,
+                                                          static_cast<uint64>(rtCaptureWritten_));
+    // 다 차면 이 캡처를 놓는다(그 뒤 RT는 버퍼를 보지 않는다).
+    if (rtCaptureWritten_ >= rtCaptureCapacity_) {
+        rtCaptureData_ = nullptr;
+    }
+}
+
+Result<void> AudioMixer::StartCapture(float* samples, usize sampleCount) noexcept {
+    if (samples == nullptr || sampleCount == 0 || sampleCount % OutputChannelCount() != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsCaptureActive()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(
+        &captureAddress_, static_cast<uint64>(reinterpret_cast<uptr>(samples)));
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&captureCapacity_,
+                                                          static_cast<uint64>(sampleCount));
+    controlCaptureSerial_ = captureSerial_ + 1;
+    controlCaptureCapacity_ = sampleCount;
+    platform::AtomicStore<platform::MemoryOrder::Release>(&captureSerial_, controlCaptureSerial_);
+    return Result<void>::Success();
+}
+
+usize AudioMixer::CaptureSamplesWritten() const noexcept {
+    if (controlCaptureSerial_ == 0 || platform::AtomicLoad<platform::MemoryOrder::Acquire>(
+                                          &captureAck_) != controlCaptureSerial_) {
+        return 0;
+    }
+
+    return static_cast<usize>(
+        platform::AtomicLoad<platform::MemoryOrder::Acquire>(&captureWritten_));
+}
+
+bool AudioMixer::IsCaptureActive() const noexcept {
+    return controlCaptureSerial_ != 0 && CaptureSamplesWritten() < controlCaptureCapacity_;
+}
+
+Result<usize> AudioMixer::StopCapture() noexcept {
+    if (!IsCaptureActive()) {
+        return Result<usize>::Failure(ErrorCode::NotFound);
+    }
+
+    // 쓴 수를 먼저 읽는다(그만큼은 완성된 표본이다). 빈 캡처 serial을 RT가 채택하기 전까지 RT가 더
+    // 쓸 수 있지만 그 표본은 돌려주지 않는다.
+    const usize written = CaptureSamplesWritten();
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&captureAddress_, uint64{0});
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&captureCapacity_, uint64{0});
+    controlCaptureSerial_ = captureSerial_ + 1;
+    controlCaptureCapacity_ = 0;
+    platform::AtomicStore<platform::MemoryOrder::Release>(&captureSerial_, controlCaptureSerial_);
+    return Result<usize>::Success(written);
+}
+
+bool AudioMixer::IsCaptureReleased() const noexcept {
+    return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&captureAck_) ==
+           controlCaptureSerial_;
+}
+
+void AudioMixer::SetBusMetering(bool enabled) noexcept {
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&busMetering_, enabled ? 1u : 0u);
+}
+
+void AudioMixer::ResetBusMeters() noexcept {
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(
+        &busMeterEpoch_, platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMeterEpoch_) + 1);
+}
+
+AudioBusMeter AudioMixer::BusMeter(AudioBusHandle bus) const noexcept {
+    const usize base = static_cast<usize>(bus.index) * BusMeterWordCount;
+    if (base + BusMeterWordCount > busMeterWords_.Size() ||
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMeterWords_[base]) !=
+            bus.generation) {
+        return {};
+    }
+
+    AudioBusMeter meter;
+    meter.peak = platform::BitCast<float>(
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMeterWords_[base + 1]));
+    meter.rms = platform::BitCast<float>(
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMeterWords_[base + 2]));
+    return meter;
 }
 
 void AudioMixer::PublishBlockEnd() noexcept {

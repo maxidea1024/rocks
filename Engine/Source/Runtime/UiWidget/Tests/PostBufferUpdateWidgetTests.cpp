@@ -1,6 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/PostBufferUpdateWidget.generated.h>
+#include <UiWidget/Effects/PostBufferUpdateWidget.generated.h>
 
 namespace rocks::ui {
 

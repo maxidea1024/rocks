@@ -223,12 +223,14 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     using namespace engine_audio_detail;
     return context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
-        MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, MixerBufferCountVar,
-        MixerSampleRateVar, MaxVoicesVar, StreamRingFramesVar, StreamMaxStreamsVar,
-        StreamCacheKilobytesVar, StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar,
-        FocusInitializeOnFirstUpdateVar, MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar,
-        InterfaceVolumeVar, OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar,
-        VirtualEnabledVar, VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
+        MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, AudioStatsCommand,
+        AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand,
+        AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar,
+        StreamRingFramesVar, StreamMaxStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
+        ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar, MusicVolumeVar,
+        EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar, OcclusionCheckIntervalVar,
+        OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
+        VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar);
 }
 

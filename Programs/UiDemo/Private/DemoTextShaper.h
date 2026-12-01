@@ -21,6 +21,10 @@ public:
     DemoTextShaper(Allocator& allocator, DemoText& text) noexcept;
 
     Result<void> Shape(TextLabel& label, const Text& text, float fontSize) noexcept override;
+    // 글꼴이 섞인 문단이다(Docs/Design/UiToolkit 27.6절 — DemoText::ShapeRuns).
+    Result<void> ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
+                           Span<const TextShapeRun> runs,
+                           const ParagraphShapeOptions& options) noexcept override;
     Result<void> FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept override;
 
 private:

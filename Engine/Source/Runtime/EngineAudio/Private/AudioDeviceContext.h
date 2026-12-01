@@ -850,6 +850,10 @@ private:
     void SetZoneChainOverride(uint64 busKey, const BusEffectChainRef& chain,
                               float seconds) noexcept;
     void UpdateReverbZones(uint64 now) noexcept;
+    // 진단(AudioDiagnostics.cpp — 3.49절).
+    void ApplyStartCapture(const ControlCommand& command, ControlBatch& batch) noexcept;
+    void ApplyStopCapture() noexcept;
+    void FillDiagnostics(ControlBatch& batch) noexcept;
     void ApplyListenerInterior(ControlScene& scene, const ZoneInteriorSettings& settings,
                                uint64 now) noexcept;
     void UpdateInterior(uint64 now) noexcept;
@@ -994,6 +998,11 @@ private:
     ReverbZoneRef deviceZoneValue_;
     ZoneInteriorSettings defaultInterior_;
     bool zonesMoved_ = false;
+    // 진행 중 출력 캡처 버퍼다(다 차거나, 중단을 RT가 채택하거나, 장치가 멈춘 뒤에만 놓는다 —
+    // 3.49.4절). 중단 대기 중이면 captureStopping_이고 돌려줄 표본 수를 둔다.
+    SharedPtr<AudioCaptureBuffer> captureBuffer_;
+    bool captureStopping_ = false;
+    usize captureStopSamples_ = 0;
     AudioControlStats stats_;
 };
 

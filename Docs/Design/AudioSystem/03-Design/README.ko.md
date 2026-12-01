@@ -50,3 +50,4 @@
 - [3.46 AU6b — sidecar 스트리밍·청크 캐시·준비 티켓(개정 54–55)](03.46-Au6bSidecarStreaming.ko.md)
 - [3.47 AU7g — 버스 효과 DSP·효과 체인(개정 60)](03.47-Au7gEffects.ko.md)
 - [3.48 AU7h — 리버브(개정 66)](03.48-Au7hReverb.ko.md)
+- [3.49 AU8a — 진단(개정 71)](03.49-Au8Diagnostics.ko.md)

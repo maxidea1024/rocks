@@ -1,0 +1,494 @@
+#include "AudioDeviceContext.h"
+#include "AudioEngineSettingsInternal.h"
+#include "ControlBatch.h"
+
+#include <Audio/Decibels.h>
+#include <AudioAssets/AudioObjectKey.h>
+#include <Base/Endian.h>
+#include <Config/CVarCommand.h>
+#include <Core/Text/StringBuilder.h>
+#include <Core/Diagnostics/Log.h>
+#include <EngineAudio/AudioEngineSubsystem.h>
+#include <Platform/File.h>
+
+// 오디오 진단(Docs/Design/AudioSystem 3.49절 AU8a): 콘솔 명령 audio.stats·playbacks·playback·
+// buses·capture, 출력 WAV 캡처, 버스 meter 묶음 채우기다(UE au.Debug·stat Sounds·
+// StartRecordingOutput 대응).
+namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogAudioDiagnostics{"AudioDiagnostics"};
+
+// meter가 0일 때 쓰는 dBFS 바닥이다.
+constexpr float MeterFloorDb = -144.0f;
+
+float MeterDb(float linear) noexcept {
+    constexpr float FloorLinear = 1.0e-7f;
+    return math::Max(audio::LinearToDecibels(linear, FloorLinear), MeterFloorDb);
+}
+
+const char* StatusName(PlaybackStatus status) noexcept {
+    switch (status) {
+    case PlaybackStatus::Pending:
+        return "Pending";
+    case PlaybackStatus::Playing:
+        return "Playing";
+    case PlaybackStatus::Ignored:
+        return "Ignored";
+    case PlaybackStatus::Finished:
+        return "Finished";
+    }
+
+    return "Unknown";
+}
+
+// WAV(RIFF/WAVE, fmt 18 byte type 3 IEEE float 32·cbSize 0, fact frame 수 — PCM이 아닌 형식의
+// 규격대로, 3.49.4절)로 쓴다.
+Result<void> WriteWavFloat(const char* path, Span<const float> samples, uint32 channels,
+                           uint32 sampleRate) noexcept {
+    constexpr usize HeaderBytes = 58;
+    constexpr uint16 FloatFormat = 3;
+    constexpr uint16 BitsPerSample = 32;
+    constexpr uint32 FmtChunkBytes = 18;
+    constexpr uint32 FactChunkBytes = 4;
+    constexpr uint32 RiffSizeWithoutData = 50;
+    const uint32 dataBytes = static_cast<uint32>(samples.Size() * sizeof(float));
+    const uint32 frames = static_cast<uint32>(samples.Size() / channels);
+    uint8 header[HeaderBytes] = {};
+    const auto tag = [&](usize at, const char* text) noexcept {
+        for (usize index = 0; index < 4; ++index) {
+            header[at + index] = static_cast<uint8>(text[index]);
+        }
+    };
+    tag(0, "RIFF");
+    StoreLittleEndian<uint32>(header + 4, RiffSizeWithoutData + dataBytes);
+    tag(8, "WAVE");
+    tag(12, "fmt ");
+    StoreLittleEndian<uint32>(header + 16, FmtChunkBytes);
+    StoreLittleEndian<uint16>(header + 20, FloatFormat);
+    StoreLittleEndian<uint16>(header + 22, static_cast<uint16>(channels));
+    StoreLittleEndian<uint32>(header + 24, sampleRate);
+    StoreLittleEndian<uint32>(header + 28, sampleRate * channels * sizeof(float));
+    StoreLittleEndian<uint16>(header + 32, static_cast<uint16>(channels * sizeof(float)));
+    StoreLittleEndian<uint16>(header + 34, BitsPerSample);
+    StoreLittleEndian<uint16>(header + 36, 0);
+    tag(38, "fact");
+    StoreLittleEndian<uint32>(header + 42, FactChunkBytes);
+    StoreLittleEndian<uint32>(header + 46, frames);
+    tag(50, "data");
+    StoreLittleEndian<uint32>(header + 54, dataBytes);
+
+    platform::File file;
+    if (const platform::FileStatus opened = file.Open(path, platform::FileOpenMode::CreateAlways);
+        !opened) {
+        return Result<void>::Failure(ErrorCode::IoError);
+    }
+
+    const platform::FileTransfer head = file.WriteAll(header, HeaderBytes);
+    const bool headWritten = static_cast<bool>(head.status);
+    const bool bodyWritten =
+        headWritten && static_cast<bool>(file.WriteAll(samples.Data(), dataBytes).status);
+    const bool closed = static_cast<bool>(file.Close());
+    if (!headWritten || !bodyWritten || !closed) {
+        return Result<void>::Failure(ErrorCode::IoError);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Report(cvar::CommandContext& context, const StringBuilderBase& text) noexcept {
+    Log::Info(LogAudioDiagnostics, "{Dump}", text.View());
+    return context.Write(text.View());
+}
+
+AudioEngineSubsystem* TargetOf(cvar::CommandContext& context) noexcept {
+    return context.Target<AudioEngineSubsystem>();
+}
+
+Result<void> RunStats(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    if (auto described = audio->DescribeStats(text); !described) {
+        return described;
+    }
+
+    return Report(context, text);
+}
+
+Result<void> RunPlaybacks(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    if (auto described = audio->DescribePlaybacks(text); !described) {
+        return described;
+    }
+
+    return Report(context, text);
+}
+
+Result<void> RunPlayback(cvar::CommandContext& context, int32 slot) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    if (slot < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto described = audio->DescribePlayback(static_cast<uint32>(slot), text); !described) {
+        return described;
+    }
+
+    return Report(context, text);
+}
+
+Result<void> RunBuses(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 처음 부르면 meter를 켠다(다음 프레임부터 값 — 기본 꺼짐).
+    audio->SetBusMetering(true);
+
+    StringBuilder<> text(context.GetAllocator());
+    if (auto described = audio->DescribeBuses(text); !described) {
+        return described;
+    }
+
+    return Report(context, text);
+}
+
+Result<void> RunCapture(cvar::CommandContext& context, float seconds, StringView path) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto started = audio->StartOutputCapture(seconds, path); !started) {
+        return started;
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppendFormat("Capturing {} s of audio output to {}\n", seconds, path);
+    return Report(context, text);
+}
+
+Result<void> RunStopCapture(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto stopped = audio->StopOutputCapture(); !stopped) {
+        return stopped;
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppend("Stopping audio output capture\n");
+    return Report(context, text);
+}
+
+} // namespace
+
+namespace engine_audio_detail {
+
+constinit cvar::ConsoleCommand AudioStatsCommand =
+    cvar::Command<&RunStats>("audio.stats").Help("Print audio control, mixer and output counters");
+constinit cvar::ConsoleCommand AudioPlaybacksCommand =
+    cvar::Command<&RunPlaybacks>("audio.playbacks").Help("Print the live playback table");
+constinit cvar::ConsoleCommand AudioPlaybackCommand =
+    cvar::Command<&RunPlayback>("audio.playback").Help("Print one playback slot: audio.playback 3");
+constinit cvar::ConsoleCommand AudioBusesCommand =
+    cvar::Command<&RunBuses>("audio.buses").Help("Print bus peak and RMS meters (dBFS)");
+constinit cvar::ConsoleCommand AudioCaptureCommand =
+    cvar::Command<&RunCapture>("audio.capture")
+        .Help("Capture the final output to a float WAV file: audio.capture 5 out.wav")
+        .Cheat();
+constinit cvar::ConsoleCommand AudioStopCaptureCommand =
+    cvar::Command<&RunStopCapture>("audio.stopcapture")
+        .Help("Stop the running output capture early and write what was captured");
+
+Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
+    static cvar::ConsoleCommand* const Commands[] = {
+        &AudioStatsCommand, &AudioPlaybacksCommand, &AudioPlaybackCommand,
+        &AudioBusesCommand, &AudioCaptureCommand,   &AudioStopCaptureCommand};
+    return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
+}
+
+} // namespace engine_audio_detail
+
+// --- 게임 쪽 ---
+
+Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const noexcept {
+    const AudioControlStats& stats = lastControlStats_;
+    (void)out.TryAppendFormat(
+        "audio voices active={} stopping={} voiceless={} virtual={} releasing={} clips={}\n",
+        stats.activeVoices, stats.stoppingVoices, stats.voicelessPlaybacks, stats.virtualPlaybacks,
+        stats.releasingVoices, stats.registeredClips);
+    (void)out.TryAppendFormat(
+        "audio streams={} buses={} effects={} draining={} reverbSends={} reverbWet={} zone={}\n",
+        stats.activeStreams, stats.liveBuses, stats.liveEffects, stats.drainingBuses,
+        stats.reverbSends, stats.reverbWet, stats.reverbZoneId);
+    if (device_ == nullptr) {
+        return out.TryAppend("audio device none\n");
+    }
+
+    const audio::AudioMixerCounters mixer = device_->Mixer().CountersSnapshot();
+    const audio::AudioOutputRingCounters ring = device_->RingCountersSnapshot();
+    (void)out.TryAppendFormat(
+        "audio mixer clipped={} nonFinite={} starvedFrames={} lateCommands={} activeBuses={}\n",
+        mixer.clippedSamples, mixer.nonFiniteSamples, mixer.streamStarvedFrames, mixer.lateCommands,
+        mixer.activeBuses);
+    return out.TryAppendFormat("audio output underrunCallbacks={} underrunFrames={}\n",
+                               ring.underrunCallbacks, ring.underrunFrames);
+}
+
+Result<void> AudioEngineSubsystem::DescribePlaybacks(StringBuilderBase& out) const noexcept {
+    uint32 live = 0;
+    for (uint32 slot = 0; slot < playbacks_.Size(); ++slot) {
+        const GamePlayback& playback = playbacks_[slot];
+        if (!playback.live) {
+            continue;
+        }
+
+        ++live;
+        (void)out.TryAppendFormat("playback {}:{} {} scene={} asset={} revision={}\n", slot,
+                                  playback.generation, StatusName(playback.status), playback.scene,
+                                  playback.asset, playback.revision);
+    }
+
+    return out.TryAppendFormat("{} live playbacks\n", live);
+}
+
+Result<void> AudioEngineSubsystem::DescribePlayback(uint32 slot,
+                                                    StringBuilderBase& out) const noexcept {
+    if (slot >= playbacks_.Size() || !playbacks_[slot].live) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const GamePlayback& playback = playbacks_[slot];
+    (void)out.TryAppendFormat("playback {}:{} status={} scene={}:{} asset={} revision={}\n", slot,
+                              playback.generation, StatusName(playback.status), playback.scene,
+                              playback.sceneEpoch, playback.asset, playback.revision);
+    if (!playback.hasEvent) {
+        return out.TryAppend("last event none\n");
+    }
+
+    return out.TryAppendFormat("last event kind={} reason={} mixFrame={}\n",
+                               static_cast<uint32>(playback.lastKind),
+                               static_cast<uint32>(playback.lastReason), playback.lastMixFrame);
+}
+
+Result<void> AudioEngineSubsystem::DescribeBuses(StringBuilderBase& out) const noexcept {
+    for (const AudioBusMeterSample& meter : busMeters_) {
+        const char* name =
+            meter.key == 0 ? "Master" : (meter.key == ReverbReturnBusKey ? "ReverbReturn" : "");
+        (void)out.TryAppendFormat("bus {} {} peak={} dBFS rms={} dBFS\n", meter.key, name,
+                                  MeterDb(meter.peak), MeterDb(meter.rms));
+    }
+
+    return out.TryAppendFormat("{} buses\n", busMeters_.Size());
+}
+
+Result<void> AudioEngineSubsystem::StartOutputCapture(float seconds, StringView path) noexcept {
+    if (!math::IsFinite(seconds) || seconds <= 0.0f || seconds > MaxCaptureSeconds ||
+        path.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (device_ == nullptr || control_ == nullptr || current_ == nullptr || drained_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (capture_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const uint32 channels = device_->Mixer().OutputChannelCount();
+    const uint32 rate = device_->Mixer().Config().sampleRate;
+    const usize frames = static_cast<usize>(math::Ceil(static_cast<double>(seconds) * rate));
+    // byte 상한(3.49.4절 — WAV 크기 칸과 메모리 보호)이다.
+    if (static_cast<uint64>(frames) * channels * sizeof(float) > MaxCaptureBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // TryResize가 0으로 채워 RT의 첫 쓰기에 page fault가 나지 않는다(pre-touch).
+    auto made = SharedPtr<AudioCaptureBuffer>::TryMake(allocator_, allocator_);
+    if (!made || !made.Value()->samples.TryResize(frames * channels) ||
+        !capturePath_.TryAssign(path)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::StartCapture;
+    command.capture = made.Value();
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    capture_ = made.Value();
+    captureChannels_ = channels;
+    captureRate_ = rate;
+    return Result<void>::Success();
+}
+
+bool AudioEngineSubsystem::IsOutputCaptureActive() const noexcept {
+    return static_cast<bool>(capture_);
+}
+
+Result<void> AudioEngineSubsystem::StopOutputCapture() noexcept {
+    if (!capture_) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (captureStopRequested_) {
+        return Result<void>::Success();
+    }
+
+    if (current_ == nullptr || drained_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::StopCapture;
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    captureStopRequested_ = true;
+    return Result<void>::Success();
+}
+
+void AudioEngineSubsystem::DiscardOutputCapture() noexcept {
+    if (!capture_) {
+        return;
+    }
+
+    Log::Warning(LogAudioDiagnostics,
+                 "Audio output capture to {Path} was discarded because the device stopped",
+                 capturePath_.View());
+    capture_ = SharedPtr<AudioCaptureBuffer>{};
+    captureStopRequested_ = false;
+}
+
+void AudioEngineSubsystem::CollectDiagnostics(const ControlBatch& batch) noexcept {
+    // 버스 meter는 마지막 묶음 것을 둔다(3.49.3절).
+    busMeters_.Clear();
+    for (const AudioBusMeterSample& meter : batch.busMeters) {
+        (void)busMeters_.TryPushBack(meter);
+    }
+
+    if (!capture_ || !(batch.captureCompleted || batch.captureRejected)) {
+        return;
+    }
+
+    if (batch.captureRejected) {
+        Log::Warning(LogAudioDiagnostics, "Audio output capture could not start ({Error})",
+                     ErrorCodeName(batch.captureError));
+    } else if (auto written =
+                   WriteWavFloat(capturePath_.CStr(), CapturedSamples(batch.captureSamples),
+                                 captureChannels_, captureRate_);
+               written) {
+        Log::Info(LogAudioDiagnostics, "Audio output capture written to {Path} ({Samples} samples)",
+                  capturePath_.View(), CapturedSamples(batch.captureSamples).Size());
+    } else {
+        Log::Error(LogAudioDiagnostics,
+                   "Audio output capture could not be written to {Path} ({Error})",
+                   capturePath_.View(), ErrorCodeName(written.Error()));
+    }
+
+    capture_ = SharedPtr<AudioCaptureBuffer>{};
+    captureStopRequested_ = false;
+}
+
+Span<const float> AudioEngineSubsystem::CapturedSamples(usize count) const noexcept {
+    // 쓴 표본은 블록 단위라 채널의 배수다. 버퍼 크기와 frame 경계로 한 번 더 자른다.
+    usize samples = count < capture_->samples.Size() ? count : capture_->samples.Size();
+    samples -= captureChannels_ != 0 ? samples % captureChannels_ : 0;
+    return Span<const float>(capture_->samples.Data(), samples);
+}
+
+// --- 제어 쪽 ---
+
+void AudioDeviceContext::ApplyStartCapture(const ControlCommand& command,
+                                           ControlBatch& batch) noexcept {
+    if (captureBuffer_ || !command.capture) {
+        batch.captureRejected = true;
+        batch.captureError = ErrorCode::Busy;
+        return;
+    }
+
+    Array<float>& samples = command.capture->samples;
+    if (auto started = mixer_.StartCapture(samples.Data(), samples.Size()); !started) {
+        batch.captureRejected = true;
+        batch.captureError = started.Error();
+        return;
+    }
+
+    captureBuffer_ = command.capture;
+}
+
+void AudioDeviceContext::ApplyStopCapture() noexcept {
+    // 시작이 거부됐거나 이미 다 찬 캡처는 결과가 따로 간다(중단할 것이 없다).
+    if (!captureBuffer_ || captureStopping_) {
+        return;
+    }
+
+    if (auto stopped = mixer_.StopCapture(); stopped) {
+        captureStopping_ = true;
+        captureStopSamples_ = stopped.Value();
+    }
+}
+
+void AudioDeviceContext::FillDiagnostics(ControlBatch& batch) noexcept {
+    // 버스 meter(켰을 때만 — Master 먼저, 키 0, 그 뒤 plan에 든 버스). 읽은 뒤 누적을 새로
+    // 시작한다.
+    batch.busMeters.Clear();
+    if (batch.busMetering) {
+        const audio::AudioBusMeter master = mixer_.BusMeter(audio::AudioMixer::MasterBus());
+        (void)batch.busMeters.TryPushBack(AudioBusMeterSample{0, master.peak, master.rms});
+        for (const BusEntry& entry : busEntries_) {
+            if (entry.key == 0 || !entry.inPlan) {
+                continue;
+            }
+
+            const audio::AudioBusMeter meter = mixer_.BusMeter(entry.handle);
+            (void)batch.busMeters.TryPushBack(
+                AudioBusMeterSample{entry.key, meter.peak, meter.rms});
+        }
+
+        mixer_.ResetBusMeters();
+    }
+
+    // 다 찬 캡처, RT가 중단을 채택한 캡처를 돌려준다(RT는 그 뒤 버퍼를 보지 않는다).
+    if (!captureBuffer_) {
+        return;
+    }
+
+    if (captureStopping_) {
+        if (mixer_.IsCaptureReleased()) {
+            batch.captureCompleted = true;
+            batch.captureSamples = captureStopSamples_;
+            captureBuffer_ = SharedPtr<AudioCaptureBuffer>{};
+            captureStopping_ = false;
+            captureStopSamples_ = 0;
+        }
+    } else if (mixer_.CaptureSamplesWritten() >= captureBuffer_->samples.Size()) {
+        batch.captureCompleted = true;
+        batch.captureSamples = captureBuffer_->samples.Size();
+        captureBuffer_ = SharedPtr<AudioCaptureBuffer>{};
+    }
+}
+
+} // namespace rocks

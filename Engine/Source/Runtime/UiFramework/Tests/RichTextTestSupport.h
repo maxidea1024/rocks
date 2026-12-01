@@ -1,0 +1,126 @@
+#pragma once
+
+#include <TestSupport/Test.h>
+#include <UiFramework/Text/RichText/RichText.h>
+
+// RichText 시험 공용 셰이퍼·작업대다(RichTextTests·RichTextLinkTests — 유니티 묶음에서 이름이
+// 겹치지 않게 한 곳에 둔다).
+
+namespace rocks::ui {
+
+// 셰이퍼는 받은 run을 기록하고, 글자는 byte마다 폭 = 글꼴 크기 / 2인 클러스터(글리프 없음, 글꼴
+// ascent = 크기, descent = 크기 / 4)다.
+class RichTestShaper final : public TextShaper {
+public:
+    explicit RichTestShaper(Allocator& allocator) noexcept
+        : runs(allocator), allocator_(allocator) {
+    }
+
+    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        auto form = text.TryGetPersistentForm(view);
+        if (!form) {
+            return form;
+        }
+
+        const TextShapeRun run[] = {{.byteEnd = view.source.ByteCount(), .font = {.size = size}}};
+        return ShapeRuns(allocator_, label, view.source, run, {.defaultFont = {.size = size}});
+    }
+
+    Result<void> ShapeRuns(Allocator&, TextLabel& label, StringView plain,
+                           Span<const TextShapeRun> shapeRuns,
+                           const ParagraphShapeOptions& options) noexcept override {
+        runs.Clear();
+        if (!runs.TryAppend(shapeRuns)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        Array<text::TextCluster> clusters(allocator_);
+        usize start = 0;
+        for (const TextShapeRun& run : shapeRuns) {
+            if (run.object) {
+                auto added = clusters.TryPushBack({.byteEnd = run.byteEnd,
+                                                   .advance = run.objectAdvance,
+                                                   .breakAfter = true,
+                                                   .hasMetrics = true,
+                                                   .ascent = run.objectAscent,
+                                                   .descent = run.objectDescent});
+                if (!added) {
+                    return added;
+                }
+
+                start = run.byteEnd;
+                continue;
+            }
+
+            // 코드 포인트마다 한 클러스터다(이어지는 byte 10xxxxxx는 앞 클러스터에 붙인다).
+            for (usize byte = start; byte < run.byteEnd; ++byte) {
+                usize end = byte + 1;
+                while (end < run.byteEnd &&
+                       (static_cast<uint8>(plain.Data()[end]) & 0xC0) == 0x80) {
+                    ++end;
+                }
+
+                const usize clusterEnd = end;
+                byte = end - 1;
+                auto added = clusters.TryPushBack({.byteEnd = clusterEnd,
+                                                   .advance = run.font.size * 0.5f,
+                                                   .breakAfter = true,
+                                                   .hasMetrics = true,
+                                                   .ascent = run.font.size,
+                                                   .descent = run.font.size * 0.25f});
+                if (!added) {
+                    return added;
+                }
+            }
+
+            start = run.byteEnd;
+        }
+
+        const float size = options.defaultFont.size;
+        return label.SetShapedText(plain, clusters.View(), {}, size * 1.25f, false, {}, size);
+    }
+
+    Array<TextShapeRun> runs;
+
+private:
+    Allocator& allocator_;
+};
+
+inline constexpr float RichTestFontSize = 10.0f;
+
+struct RichBench {
+    explicit RichBench(Allocator& allocator) noexcept : allocator(allocator) {
+    }
+
+    bool Make() noexcept {
+        auto madeShaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+        if (!madeShaper) {
+            return false;
+        }
+
+        shaper = madeShaper.Value();
+        auto made = SharedPtr<RichText>::TryMake(allocator, allocator, shaper);
+        if (!made || !made.Value()->Initialize({.font = {.size = RichTestFontSize}})) {
+            return false;
+        }
+
+        rich = made.Value();
+        return true;
+    }
+
+    bool Set(StringView markup) noexcept {
+        auto text = Text::Invariant(allocator, markup);
+        return text && rich->SetText(text.Value());
+    }
+
+    bool Layout(Vec2 size) noexcept {
+        return rich->Prepass(1) && rich->Arrange(Geometry::Root(size, {}));
+    }
+
+    Allocator& allocator;
+    SharedPtr<RichTestShaper> shaper;
+    SharedPtr<RichText> rich;
+};
+
+} // namespace rocks::ui

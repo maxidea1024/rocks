@@ -1,6 +1,6 @@
 #pragma once
 
-#include <UiWidget/UserWidget.h>
+#include <UiWidget/Core/UserWidget.h>
 #include <UiFramework/Application/Application.h>
 #include <World/SceneComponent.h>
 

@@ -68,6 +68,11 @@ struct ShapeRunRequest {
     bool disableLigatures = false;
     // HarfBuzz 언어 태그(culture, 예 "ko-KR")다. 비면 추정한다.
     StringView language = {};
+    // 비어 있지 않으면 text를 품은 문단 원문이고 contextOffset이 그 안의 text 시작이다. HarfBuzz가
+    // 앞뒤 글자를 문맥으로 본다(글꼴 경계 양쪽의 아랍 연결형 — Docs/Design/UiToolkit 27.6절).
+    // 글리프 cluster는 그대로 clusterBase + text 안 위치다.
+    StringView context = {};
+    uint32 contextOffset = 0;
 };
 
 // UE Auto 판정의 문자 구간 표다: LTR이어도 결합 문자·ZWJ·복합 문자 script·BMP 밖 code point가

@@ -73,6 +73,8 @@ Result<bool> MaterialEditorShaderSetRebuilder::Rebuild(const CookArtifactRequest
         context.access = packages.Access();
         context.package = opened.Value();
         context.entry = &entry;
+        // Cook과 같은 사용 대상 유도다(12.8절 MS3g — 없으면 선언만이라 다른 Record가 된다).
+        context.index = request.index;
         context.cookKey = package.cookKey;
         context.profile = request.profile;
         context.bulkSource = dependencies.BulkSource(package.asset);

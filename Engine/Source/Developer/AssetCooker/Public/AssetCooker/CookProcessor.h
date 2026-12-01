@@ -55,6 +55,9 @@ struct CookContext {
     ObjectAccessContext access{};
     ObjectHandle package{};
     const AssetIndexEntry* entry = nullptr;
+    // 쿠킹 색인이다(처리기가 WriteDerivedKey와 같은 유도를 Cook에서 한다 —
+    // Docs/Design/MaterialSystem 16절 MAS5). 색인 없는 호스트·시험은 null이다.
+    const AssetIndex* index = nullptr;
     // 이 대상의 패키지 cookKey다(실행기가 Cook 전에 계산한 재사용 키 — 처리기가 쿠킹 패키지와
     // 짝짓는 부가 Record의 키로 쓴다, Docs/Design/MaterialSystem 16절 MAS9).
     ContentHash cookKey{};
@@ -108,6 +111,18 @@ public:
                                   const AssetIndexEntry& entry) const noexcept {
         (void)writer;
         (void)entry;
+    }
+
+    // 색인에서 유도한 입력을 writer에 쓰고 썼으면 true다(Docs/Design/MaterialSystem 16절 MAS5 — 예:
+    // 머티리얼 사용 대상, 역방향 Hard 참조자의 태그). 쿠커는 이 값을 그 대상 자신의 cookKey에만
+    // 섞는다(Hard 전파 뒤 — 대상을 참조하는 에셋의 cookKey는 바뀌지 않는다). 색인은 프로젝트 전체라
+    // 부분·전체 쿠킹이 같은 값이다. 기본은 쓰지 않고 false다. 오류: 색인 조회 실패(할당 실패).
+    virtual Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
+                                         const AssetIndex& index) const noexcept {
+        (void)writer;
+        (void)entry;
+        (void)index;
+        return Result<bool>::Success(false);
     }
 
     // 쿠킹 패키지를 context.sink에 쓴다. 기본: WritePackage(kind Cooked, profileId·profileSettings·

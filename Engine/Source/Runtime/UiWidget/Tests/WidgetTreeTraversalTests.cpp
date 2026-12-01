@@ -1,10 +1,10 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/OverlayWidget.generated.h>
-#include <UiWidget/ProgressBarWidget.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Layout/OverlayWidget.generated.h>
+#include <UiWidget/Controls/ProgressBarWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

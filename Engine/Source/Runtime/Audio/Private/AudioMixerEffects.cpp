@@ -75,7 +75,10 @@ Result<void> AudioMixer::CreateEffects(Allocator& allocator) noexcept {
     const uint32 frames = config_.blockFrames;
     if (!controlEffects_.TryResize(effects) || !sharedEffects_.TryResize(effects) ||
         !rtEffects_.TryResize(effects) || !planEffectStamp_.TryResize(effects) ||
-        !busTailWords_.TryResize(buses) || !planIndegree_.TryResize(buses) ||
+        !busTailWords_.TryResize(buses) ||
+        !busMeterWords_.TryResize(static_cast<usize>(buses) * BusMeterWordCount) ||
+        !rtMeterPeak_.TryResize(buses) || !rtMeterSquares_.TryResize(buses) ||
+        !rtMeterFrames_.TryResize(buses) || !planIndegree_.TryResize(buses) ||
         !planDone_.TryResize(buses) || !planKeyBufferOf_.TryResize(buses) ||
         !keyBuffers_.TryResize(MaxKeyBuses)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -666,6 +669,52 @@ void AudioMixer::RunBusEffects(uint32 slot, const BusPlan& plan, RtBus& bus,
 
     // 체인이 있으면 wet을 건다(UE — 효과를 돌리지 않았어도).
     bus.wet.Apply(x);
+}
+
+void AudioMixer::PublishBusMeter(uint32 slot, const RtBus& bus, const PlanarView* output) noexcept {
+    // meter(3.49.3절): 켜졌을 때만, 지난 ResetBusMeters 이후 처리한 블록을 칸마다 누적한다(묶음
+    // 사이 transient peak를 잃지 않게). 건너뛴 칸은 누적을 그대로 둔다(relaxed — 진단용).
+    if (platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMetering_) == 0) {
+        return;
+    }
+
+    const uint64 epoch = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busMeterEpoch_);
+    if (epoch != rtMeterEpoch_) {
+        rtMeterEpoch_ = epoch;
+        for (usize index = 0; index < rtMeterPeak_.Size(); ++index) {
+            rtMeterPeak_[index] = 0.0f;
+            rtMeterSquares_[index] = 0.0;
+            rtMeterFrames_[index] = 0;
+            const usize at = index * BusMeterWordCount;
+            platform::AtomicStore<platform::MemoryOrder::Relaxed>(&busMeterWords_[at + 1], 0u);
+            platform::AtomicStore<platform::MemoryOrder::Relaxed>(&busMeterWords_[at + 2], 0u);
+        }
+    }
+
+    if (output != nullptr) {
+        for (uint32 channel = 0; channel < output->channelCount; ++channel) {
+            const float* samples = output->channels[channel];
+            for (uint32 frame = 0; frame < output->frameCount; ++frame) {
+                const float value = samples[frame];
+                rtMeterPeak_[slot] = math::Max(rtMeterPeak_[slot], math::Abs(value));
+                rtMeterSquares_[slot] += static_cast<double>(value) * static_cast<double>(value);
+            }
+
+            rtMeterFrames_[slot] += output->frameCount;
+        }
+    }
+
+    const float peak = rtMeterPeak_[slot];
+    const float rms = rtMeterFrames_[slot] != 0
+                          ? static_cast<float>(math::Sqrt(
+                                rtMeterSquares_[slot] / static_cast<double>(rtMeterFrames_[slot])))
+                          : 0.0f;
+    const usize base = static_cast<usize>(slot) * BusMeterWordCount;
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&busMeterWords_[base + 1],
+                                                          platform::BitCast<uint32>(peak));
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&busMeterWords_[base + 2],
+                                                          platform::BitCast<uint32>(rms));
+    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&busMeterWords_[base], bus.generation);
 }
 
 void AudioMixer::PublishBusTail(uint32 slot, const BusPlan& plan, RtBus& bus) noexcept {
