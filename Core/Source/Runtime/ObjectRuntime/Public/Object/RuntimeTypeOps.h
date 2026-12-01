@@ -613,6 +613,16 @@ private:
 // WorldOnly 요구)이다. fields는 스키마 필드와 1:1이며 등록이 스키마 순서로 깊게 복사한다. 동적
 // 모듈이면 module로 코드 수명을 유지한다. 등록된 레코드의 StructOps()에서 module은 비어 있고(수명은
 // lease의 Ops().module이 쥔다) requiresWorldOnlyOwner는 멤버 struct에서 전파된 값이다.
+// 리플렉션 interface 등록의 실행 정보다(TypeRegistry::RegisterInterface — Docs/Design/
+// InterfaceReflection.ko.md IR-D3). nativeType은 interface C++ 타입의 키(NativeTypeKey<I>()),
+// nativeBaseType은 base interface의 키(base가 없으면 null)다. interface는 객체를 만들지 않으므로
+// 생성·소멸·trace가 없다. 동적 모듈이면 module로 코드 수명을 유지한다.
+struct RuntimeInterfaceOps {
+    const void* nativeType = nullptr;
+    const void* nativeBaseType = nullptr;
+    ModuleLease module;
+};
+
 struct RuntimeStructOps {
     usize size = 0;
     usize alignment = 0;

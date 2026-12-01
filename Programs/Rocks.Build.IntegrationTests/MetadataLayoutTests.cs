@@ -38,7 +38,7 @@ internal static class MetadataLayoutTests
         Require(plan.Modules.Single().PublicIncludeDirectories.Contains(a.GeneratedPublic), "IDE layout keeps the generated include directory");
     }
 
-    // 표지 헤더만 찾는다(Docs/Design/ReflectionFoundations.ko.md 1.10절): 줄 첫머리 ROCKS_CLASS·ROCKS_STRUCT·ROCKS_ENUM(공백·탭 뒤 포함, 괄호
+    // 표지 헤더만 찾는다(Docs/Design/ReflectionFoundations.ko.md 1.10절): 줄 첫머리 ROCKS_CLASS·ROCKS_STRUCT·ROCKS_ENUM·ROCKS_INTERFACE(공백·탭 뒤 포함, 괄호
     // 앞 공백 허용, 자릿수 구분자 뒤 줄 포함), 하위 폴더 철자, 철자 순서. 주석(// 끝 역슬래시 이음 포함)·#define(이어진 줄 포함)·문자열
     // (역슬래시 이음·raw string 포함)·줄 중간의 철자, 표지 없는 헤더, .h가 아닌 파일(.cpp·대문자 .H), 모듈 폴더 밖 include 디렉터리(서드파티)는
     // 아니다. 모듈 폴더 안의 include 디렉터리 밖 표지 헤더(include가 아닌 Private/·모듈 루트·다른 폴더)는 거부하고(RMC2003), 모듈 시험
@@ -50,6 +50,7 @@ internal static class MetadataLayoutTests
         fixture.Write("A/Public/Zeta.h", "#pragma once\nROCKS_CLASS()\nstruct Zeta {};\n");
         fixture.Write("A/Public/Deep/Inner/Struct.h", "#pragma once\n\tROCKS_STRUCT ()\nstruct S {};\n");
         fixture.Write("A/Public/Alpha.h", "#pragma once\n  ROCKS_ENUM()\nenum class E { A };\n");
+        fixture.Write("A/Public/Iface.h", "#pragma once\nROCKS_INTERFACE()\nstruct I {};\n");
         fixture.Write("A/Private/Beta.h", "#pragma once\nROCKS_CLASS()\nstruct P {};\n");
         fixture.Write("A/Public/Digits.h", "#pragma once\nconstexpr int Big = 1'000'000;\nROCKS_CLASS()\nstruct D {};\n");
         foreach ((string file, string text) in new[]
@@ -79,14 +80,14 @@ internal static class MetadataLayoutTests
         };
         MetadataModule found = MetadataLayout.Apply(fixture.Context, [module], ["A"]).Generated.Single();
         Require(found.Headers.Select(header => (header.Include, header.Private)).SequenceEqual(
-            [("Alpha.h", false), ("Beta.h", true), ("Deep/Inner/Struct.h", false), ("Digits.h", false), ("Zeta.h", false)]),
+            [("Alpha.h", false), ("Beta.h", true), ("Deep/Inner/Struct.h", false), ("Digits.h", false), ("Iface.h", false), ("Zeta.h", false)]),
             "discovered headers: " + string.Join(", ", found.Headers.Select(header => header.Include + (header.Private ? " (private)" : ""))));
 
         // include 디렉터리가 아닌 모듈 소스 폴더 Private/의 표지 헤더는 거부한다(표지 없는 헤더는 상관없다).
         NativeModuleInput sourceOnly = module with { PrivateIncludeDirectories = [] };
         Expect("RMC2003", () => MetadataLayout.Apply(fixture.Context, [sourceOnly], ["A"]));
         File.WriteAllText(fixture.Path("A/Private/Beta.h"), "#pragma once\nstruct P {};\n");
-        Require(MetadataLayout.Apply(fixture.Context, [sourceOnly], ["A"]).Generated.Single().Headers.Count == 4,
+        Require(MetadataLayout.Apply(fixture.Context, [sourceOnly], ["A"]).Generated.Single().Headers.Count == 5,
             "an unmarked Private/ header was rejected or scanned");
 
         // 모듈 폴더의 다른 자리(모듈 루트·Internal/)에 둔 표지 헤더도 빌드가 찾지 않으므로 거부한다.
@@ -100,7 +101,7 @@ internal static class MetadataLayoutTests
         // 모듈 폴더 안의 다른 모듈 폴더는 그 모듈 몫이다(A가 거부하지 않는다).
         fixture.Reflected("A/Nested/Public/Nested.h");
         NativeModuleInput nested = fixture.Module("Nested") with { ModuleDirectory = "A/Nested", PublicIncludeDirectories = [fixture.Path("A/Nested/Public")] };
-        Require(MetadataLayout.Apply(fixture.Context, [sourceOnly, nested], ["A"]).Generated.Single().Headers.Count == 4,
+        Require(MetadataLayout.Apply(fixture.Context, [sourceOnly, nested], ["A"]).Generated.Single().Headers.Count == 5,
             "a nested module's header was claimed by the enclosing module");
         Directory.Delete(fixture.Path("A/Nested"), recursive: true);
 

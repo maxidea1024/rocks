@@ -100,6 +100,7 @@ internal static partial class ModuleMetaTests
         RegisterBitfields(suite, options, environment);
         RegisterSparksBinding(suite, options, environment);
         RegisterFunctions(suite, options, environment);
+        RegisterInterfaces(suite, options, environment);
         RegisterEvents(suite, options, environment);
         RegisterNotify(suite, options, environment);
     }

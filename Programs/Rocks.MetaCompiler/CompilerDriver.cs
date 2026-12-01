@@ -1068,7 +1068,7 @@ internal static class CompilerDriver
                 throw Differs(type, "the reflected type set");
             }
 
-            if (type.IsEnum != other.IsEnum || type.IsStruct != other.IsStruct || type.Base != other.Base)
+            if (type.IsEnum != other.IsEnum || type.IsStruct != other.IsStruct || type.IsInterface != other.IsInterface || type.Base != other.Base)
             {
                 throw Differs(type, "the kind or base");
             }
@@ -1300,7 +1300,7 @@ internal static class CompilerDriver
                 continue;
             }
 
-            string label = type.IsEnum ? "ENUM" : type.IsStruct ? "STRUCT" : "CLASS";
+            string label = type.IsEnum ? "ENUM" : type.IsStruct ? "STRUCT" : type.IsInterface ? "INTERFACE" : "CLASS";
             string description = qualified ? "diagnostic references " + label : "candidate " + label;
             notes.AppendLine($"{type.Site.File}:{type.Site.Line}: note: {description} {type.Name}");
             foreach (FieldModel field in type.Fields)
