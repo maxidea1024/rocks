@@ -1,6 +1,9 @@
 #include <ReflectionTestFixtures/EditFixture.generated.h>
+#include <ReflectionTestFixtures/NotifyFixture.generated.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/EditObjects.h>
 #include <Object/FieldNotifications.h>
@@ -17,7 +20,8 @@
 // 추가·제거, hook 칸의 등록 상속(기반 private hook·이름 가림), EditField의 setter
 // 경유(Apply·통지)와 같은 값 제외, Interactive(Begin의 Before 한 번·갱신·Commit·Cancel의 setter
 // 없는 되쓰기·끝내지 않은 소멸·강한 참조 Unsupported·Discard된 객체 건너뛰기·진행 중 다른 편집
-// Busy).
+// Busy). CN3b(CN-D28): undo 기록·적용(교환 — 같은 기록 재적용이 redo, 교환 → Apply → AfterUndo →
+// 관찰자 OnUndoApplied → 필드 통지, 대상별 원자 실패, 인자 거부, 적용 중 표시·중첩 Busy).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -27,6 +31,10 @@ using reflection_fixture::EditHookLog;
 using reflection_fixture::EditHookName;
 using reflection_fixture::EditTarget;
 using reflection_fixture::EditTargetChild;
+using reflection_fixture::NotifyCached;
+using reflection_fixture::NotifyStyle;
+using reflection_fixture::NotifyWidget;
+using reflection_fixture::ValidRange;
 
 namespace edit_objects_tests_file {
 
@@ -34,6 +42,8 @@ namespace {
 
 constexpr usize MaxObserved = 16;
 constexpr usize MaxObservedObjects = 4;
+// NotifyWidget::grid의 마지막 칸이다(heap 상자 필드 시험).
+constexpr usize GridLast = reflection_fixture::GridCells - 1;
 
 template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
@@ -58,7 +68,8 @@ Guid IdOf(TypeRegistry& types, TypeId type, const char* name) noexcept {
 enum class ObservedCall : uint8 {
     Before,
     After,
-    Cancelled
+    Cancelled,
+    Undo
 };
 
 // 관찰자 발행 하나의 기록이다(결과는 앞 MaxObservedObjects개).
@@ -70,9 +81,14 @@ struct Observed {
     usize items = 0;
     usize results = 0;
     EditObjectResult result[MaxObservedObjects] = {};
+    // OnUndoApplied의 undo 수와 객체마다 되쓴 필드 수·previous 수다.
+    usize undo = 0;
+    usize undoFields[MaxObservedObjects] = {};
+    usize undoPrevious[MaxObservedObjects] = {};
 };
 
-// 관찰자다. onBefore가 있으면 OnBeforeEdit 안에서 부른다(발행 중 추가·제거).
+// 관찰자다. onBefore·onUndo가 있으면 OnBeforeEdit·OnUndoApplied 안에서 부른다(발행 중 추가·제거·
+// 재진입).
 class Recorder final : public EditObserver {
 public:
     void OnBeforeEdit(const EditBatch& batch) noexcept override {
@@ -90,6 +106,13 @@ public:
         Push(ObservedCall::Cancelled, batch);
     }
 
+    void OnUndoApplied(const EditBatch& batch) noexcept override {
+        Push(ObservedCall::Undo, batch);
+        if (onUndo) {
+            onUndo(onUndoUser, batch);
+        }
+    }
+
     usize Count(ObservedCall call) const noexcept {
         usize found = 0;
         for (usize index = 0; index < count; ++index) {
@@ -103,6 +126,8 @@ public:
     usize count = 0;
     void (*onBefore)(void* user) noexcept = nullptr;
     void* onBeforeUser = nullptr;
+    void (*onUndo)(void* user, const EditBatch& batch) noexcept = nullptr;
+    void* onUndoUser = nullptr;
 
 private:
     void Push(ObservedCall call, const EditBatch& batch) noexcept {
@@ -120,6 +145,12 @@ private:
         for (usize index = 0; index < batch.results.Size() && index < MaxObservedObjects; ++index) {
             observed.result[index] = batch.results[index];
         }
+
+        observed.undo = batch.undo.Size();
+        for (usize index = 0; index < batch.undo.Size() && index < MaxObservedObjects; ++index) {
+            observed.undoFields[index] = batch.undo[index].fields.Size();
+            observed.undoPrevious[index] = batch.undo[index].previous.Size();
+        }
     }
 };
 
@@ -136,7 +167,11 @@ struct Fixture {
     bool Start() noexcept {
         if (!GeneratedType<EditTarget>::Register(types) ||
             !GeneratedType<EditTargetChild>::Register(types) ||
-            !GeneratedType<EditHider>::Register(types)) {
+            !GeneratedType<EditHider>::Register(types) ||
+            !GeneratedType<ValidRange>::Register(types) ||
+            !GeneratedType<NotifyStyle>::Register(types) ||
+            !GeneratedType<NotifyCached>::Register(types) ||
+            !GeneratedType<NotifyWidget>::Register(types)) {
             return false;
         }
 
@@ -943,6 +978,449 @@ TEST(InteractiveEdit_RestoresReadOnlyAndMemoryValues) {
     CHECK(target->title.View() == StringView("start"));
     // locked는 이 편집의 항목이 아니라 되돌리지 않는다.
     CHECK(target->locked);
+}
+
+namespace {
+
+// 적용 안에서 본 것이다(관찰자 OnUndoApplied).
+struct UndoProbe {
+    Fixture* fixture = nullptr;
+    Span<const UndoTarget> targets{};
+    bool applying = false;
+    ErrorCode nested = ErrorCode::None;
+    ErrorCode edit = ErrorCode::None;
+    // 있으면 발행 중 그 관찰자를 뗀다(제거는 즉시 — 이번 발행의 뒤 관찰자도 받지 않는다).
+    EditObserver* removeMe = nullptr;
+};
+
+void InsideUndo(void* user, const EditBatch&) noexcept {
+    auto& probe = *static_cast<UndoProbe*>(user);
+    Fixture& fixture = *probe.fixture;
+    if (probe.removeMe) {
+        fixture.observers.Remove(*probe.removeMe);
+    }
+
+    probe.applying = fixture.registry.IsApplyingUndo();
+    probe.nested = ErrorOf(ApplyUndo(fixture.registry, fixture.access, probe.targets));
+    const ObjectHandle objects[] = {probe.targets[0].object};
+    const EditItem items[] = {{fixture.levelPath.View(), EditChangeKind::Committed}};
+    LevelWrite write{fixture, 77};
+    probe.edit = ErrorOf(EditObjects(fixture.registry, fixture.access,
+                                     {objects, items, EditOrigin::User}, &WriteLevel, &write));
+}
+
+// OnUndoApplied 안에서 첫 대상의 previous(교환 뒤 상자 — 적용 전 값) level을 읽는다.
+struct PreviousProbe {
+    Fixture* fixture = nullptr;
+    int64 level = -1;
+};
+
+void ReadPrevious(void* user, const EditBatch& batch) noexcept {
+    auto& probe = *static_cast<PreviousProbe*>(user);
+    if (batch.undo.IsEmpty() || batch.undo[0].previous.IsEmpty()) {
+        return;
+    }
+
+    // 읽기만 한다(PathTarget::Value는 상자 대상 하나로 읽기·쓰기를 함께 받는다).
+    auto& box = const_cast<DetachedValue&>(*batch.undo[0].previous[0]);
+    FieldValue value(probe.fixture->allocator);
+    if (PathRead(probe.fixture->registry, probe.fixture->access, PathTarget::Value(box),
+                 probe.fixture->levelPath.View(), value)) {
+        probe.level = value.signedInteger;
+    }
+}
+
+} // namespace
+
+// undo 기록·적용(CN-D28): 대상 둘(기반 — level·title·ReadOnly locked, 파생 — level, 파생은 기반의
+// private AfterUndo를 물려받는다)의 기록을 적용하면 setter 없이 교환한다(ReadOnly 포함). 순서는
+// 교환 → Apply(SyncLevel 한 번 — 모든 대상 교환 뒤라 peer의 되돌린 값을 본다) → AfterUndo(대상
+// 순서, Apply 뒤 값·되쓴 필드·previous) → 관찰자 OnUndoApplied(origin Undo, previous는 적용 전 값)
+// → 필드 통지(관찰자 뒤, 한 번)다. BeforeEdit·AfterEdit·CanEdit은 없다. 같은 기록을 다시 적용하면
+// redo이고 한 번 더면 다시 undo다(넓은 대상 뒤 좁은 대상 — 준비 자리 재사용).
+TEST(ApplyUndo_SwapsInOrderAndRedoes) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Recorder recorder;
+    REQUIRE(fixture.observers.Add(recorder));
+    auto a = fixture.Make<EditTarget>(1);
+    auto b = fixture.Make<EditTargetChild>(2);
+    EditTarget* first = fixture.Get(a.Handle());
+    EditTarget* second = fixture.Get(b.Handle());
+    REQUIRE(first && second);
+    first->peerLevel = &second->level;
+    REQUIRE(first->title.TryAssign("start"));
+    PropertyPathBuffer lockedPath;
+    REQUIRE(fixture.Parse("locked", lockedPath));
+    const Guid locked = lockedPath.View().steps[0].fieldId;
+
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const Guid firstFields[] = {fixture.level, fixture.title, locked};
+    DetachedValue firstValues[] = {DetachedValue(objects), DetachedValue(objects),
+                                   DetachedValue(objects)};
+    DetachedValue* const firstBoxes[] = {&firstValues[0], &firstValues[1], &firstValues[2]};
+    for (usize index = 0; index < 3; ++index) {
+        REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, a.Handle(), firstFields[index],
+                                 firstValues[index]));
+    }
+
+    const Guid secondFields[] = {fixture.level};
+    DetachedValue secondValue(objects);
+    DetachedValue* const secondBoxes[] = {&secondValue};
+    REQUIRE(
+        CaptureUndoValue(fixture.registry, fixture.access, b.Handle(), fixture.level, secondValue));
+
+    // 기록 뒤의 편집(직접 쓰기 — 기록 값과 다르게).
+    first->level = 10;
+    REQUIRE(first->title.TryAssign("edited"));
+    first->locked = true;
+    second->level = 20;
+    const UndoTarget targets[] = {{a.Handle(), firstFields, firstBoxes},
+                                  {b.Handle(), secondFields, secondBoxes}};
+
+    uint32 notified = 0;
+    usize observedWhenNotified = 0;
+    auto subscribed = fixture.registry.TrySubscribe(
+        fixture.access, a.Handle(), {fixture.level},
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+            ++notified;
+            observedWhenNotified = recorder.Count(ObservedCall::Undo);
+        }));
+    REQUIRE(subscribed);
+    PreviousProbe previous{&fixture};
+    recorder.onUndo = &ReadPrevious;
+    recorder.onUndoUser = &previous;
+    fixture.log.Clear();
+    const uint32 syncs = first->syncs;
+
+    auto undone = ApplyUndo(fixture.registry, fixture.access, targets);
+    REQUIRE(undone);
+    CHECK(undone.Value().written == 2 && undone.Value().failed == 0);
+    CHECK(undone.Value().partial == 0 && undone.Value().firstError == ErrorCode::None);
+    CHECK(first->level == 1 && first->title.View() == StringView("start") && !first->locked);
+    CHECK(second->level == 2);
+    CHECK(first->syncs == syncs + 1 && first->shownLevel == 1 && second->shownLevel == 2);
+    // 앞 대상의 Apply가 뒤 대상의 되돌린 값을 본다(Apply는 모든 교환 뒤).
+    CHECK(first->peerSeen == 2);
+    CHECK(previous.level == 10);
+    CHECK(!fixture.registry.IsApplyingUndo());
+
+    REQUIRE(fixture.log.count == 2);
+    const EditHookCall& firstUndo = fixture.log.calls[0];
+    CHECK(firstUndo.hook == EditHookName::Undo && firstUndo.object == a.Handle());
+    CHECK(firstUndo.levelSeen == 1 && firstUndo.shownSeen == 1);
+    CHECK(firstUndo.undoFields == 3 && firstUndo.undoPrevious == 3);
+    CHECK(firstUndo.memberField == fixture.level);
+    const EditHookCall& secondUndo = fixture.log.calls[1];
+    CHECK(secondUndo.hook == EditHookName::Undo && secondUndo.object == b.Handle());
+    CHECK(secondUndo.levelSeen == 2 && secondUndo.shownSeen == 2 && secondUndo.undoFields == 1);
+
+    REQUIRE(recorder.count == 1);
+    const Observed& observed = recorder.calls[0];
+    CHECK(observed.call == ObservedCall::Undo && observed.origin == EditOrigin::Undo);
+    CHECK(observed.kind == EditChangeKind::General);
+    CHECK(observed.objects == 2 && observed.items == 0 && observed.results == 2);
+    CHECK(observed.undo == 2 && observed.undoFields[0] == 3 && observed.undoPrevious[0] == 3);
+    CHECK(observed.undoFields[1] == 1);
+    CHECK(observed.result[0].write == EditWriteState::Written && observed.result[0].changed);
+    CHECK(observed.result[1].object == b.Handle());
+    CHECK(notified == 1 && observedWhenNotified == 1);
+
+    // 같은 기록 재적용 = redo, 한 번 더 = undo(상자는 매번 같은 필드의 상자로 남는다).
+    auto redone = ApplyUndo(fixture.registry, fixture.access, targets);
+    REQUIRE(redone);
+    CHECK(redone.Value().written == 2);
+    CHECK(first->level == 10 && first->title.View() == StringView("edited") && first->locked);
+    CHECK(second->level == 20 && first->shownLevel == 10 && first->peerSeen == 20);
+    CHECK(previous.level == 1);
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    CHECK(first->level == 1 && first->title.View() == StringView("start") && !first->locked);
+    CHECK(second->level == 2);
+    CHECK(fixture.log.Count(EditHookName::Before) == 0);
+    CHECK(fixture.log.Count(EditHookName::After) == 0);
+    CHECK(fixture.log.Count(EditHookName::CanEdit) == 0);
+    CHECK(notified == 3);
+}
+
+// 컨테이너·Optional·heap 상자(정적 배열 — 인라인 64B보다 크다) 필드도 undo → redo → undo로 교환된다
+// (값은 객체 allocator째 오간다).
+TEST(ApplyUndo_ContainerFieldsRoundTrip) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto created =
+        fixture.registry.NewObject<NotifyWidget>(fixture.access, TypeIdOf<NotifyWidget>(), {}, {});
+    REQUIRE(created);
+    const ObjectHandle object = created.Value().Handle();
+    auto borrowed = fixture.registry.Resolve<NotifyWidget>(fixture.access, object);
+    REQUIRE(borrowed);
+    auto resolved = borrowed.Value().Get();
+    REQUIRE(resolved);
+    NotifyWidget* widget = resolved.Value();
+    REQUIRE(widget->values.TryPushBack(1));
+    REQUIRE(widget->values.TryPushBack(2));
+    REQUIRE(widget->scores.Insert(1, 10));
+    widget->grid[GridLast] = 5;
+    // 생성자가 maybeSpan을 set으로 둔다(high 3), nickname은 unset이다.
+
+    const TypeId type = TypeIdOf<NotifyWidget>();
+    const Guid fields[] = {
+        IdOf(fixture.types, type, "values"), IdOf(fixture.types, type, "nickname"),
+        IdOf(fixture.types, type, "scores"), IdOf(fixture.types, type, "maybeSpan"),
+        IdOf(fixture.types, type, "grid")};
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    DetachedValue values[] = {DetachedValue(objects), DetachedValue(objects),
+                              DetachedValue(objects), DetachedValue(objects),
+                              DetachedValue(objects)};
+    DetachedValue* const boxes[] = {&values[0], &values[1], &values[2], &values[3], &values[4]};
+    for (usize index = 0; index < 5; ++index) {
+        REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, object, fields[index],
+                                 values[index]));
+    }
+
+    REQUIRE(widget->values.TryPushBack(3));
+    REQUIRE(widget->nickname.Emplace(objects).TryAssign("nick"));
+    REQUIRE(widget->scores.Insert(2, 20));
+    widget->maybeSpan.Reset();
+    widget->grid[GridLast] = 9;
+    const UndoTarget targets[] = {{object, fields, boxes}};
+
+    const auto checkStart = [&]() noexcept {
+        CHECK(widget->values.Size() == 2 && widget->values[1] == 2);
+        CHECK(!widget->nickname.HasValue());
+        CHECK(widget->scores.Contains(1) && !widget->scores.Contains(2));
+        CHECK(widget->maybeSpan.HasValue() && widget->maybeSpan.Value().high == 3);
+        CHECK(widget->grid[GridLast] == 5);
+    };
+    const auto checkEdited = [&]() noexcept {
+        CHECK(widget->values.Size() == 3 && widget->values[2] == 3);
+        CHECK(widget->nickname.HasValue() && widget->nickname.Value().View() == StringView("nick"));
+        CHECK(widget->scores.Contains(2));
+        CHECK(!widget->maybeSpan.HasValue());
+        CHECK(widget->grid[GridLast] == 9);
+    };
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    checkStart();
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    checkEdited();
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    checkStart();
+}
+
+// 대상 하나의 되쓰기는 원자다: 둘째 필드 준비가 실패한 대상(다른 필드의 상자)은 첫 필드도 바꾸지
+// 않고, Discard된 대상은 StaleHandle로 건너뛴다. 나머지 대상은 되쓰고 AfterUndo·관찰자 결과는
+// 객체별 이다(실패한 대상은 AfterUndo가 없고 undo 필드가 비어 있다).
+TEST(ApplyUndo_PerTargetFailureIsAtomic) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Recorder recorder;
+    REQUIRE(fixture.observers.Add(recorder));
+    auto a = fixture.Make<EditTarget>(1);
+    auto b = fixture.Make<EditTarget>(2);
+    auto c = fixture.Make<EditTarget>(3);
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const Guid levelOnly[] = {fixture.level};
+    const Guid levelAndTitle[] = {fixture.level, fixture.title};
+    DetachedValue aValue(objects);
+    DetachedValue bLevel(objects);
+    DetachedValue bWrong(objects);
+    DetachedValue cValue(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, a.Handle(), fixture.level, aValue));
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, b.Handle(), fixture.level, bLevel));
+    // title 자리에 level 상자 — 준비가 거부한다.
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, b.Handle(), fixture.level, bWrong));
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, c.Handle(), fixture.level, cValue));
+    fixture.Get(a.Handle())->level = 11;
+    fixture.Get(b.Handle())->level = 12;
+    const ObjectHandle discarded = c.Handle();
+    REQUIRE(fixture.registry.Discard(fixture.access, discarded));
+    DetachedValue* const aBoxes[] = {&aValue};
+    DetachedValue* const bBoxes[] = {&bLevel, &bWrong};
+    DetachedValue* const cBoxes[] = {&cValue};
+    const UndoTarget targets[] = {{a.Handle(), levelOnly, aBoxes},
+                                  {b.Handle(), levelAndTitle, bBoxes},
+                                  {discarded, levelOnly, cBoxes}};
+    fixture.log.Clear();
+    auto applied = ApplyUndo(fixture.registry, fixture.access, targets);
+    REQUIRE(applied);
+    CHECK(applied.Value().written == 1 && applied.Value().failed == 2);
+    CHECK(applied.Value().partial == 0 && applied.Value().firstError != ErrorCode::None);
+    CHECK(fixture.Get(a.Handle())->level == 1);
+    CHECK(fixture.Get(b.Handle())->level == 12);
+    REQUIRE(fixture.log.count == 1);
+    CHECK(fixture.log.calls[0].object == a.Handle());
+    REQUIRE(recorder.count == 1);
+    const Observed& observed = recorder.calls[0];
+    CHECK(observed.results == 3 && observed.undo == 3);
+    CHECK(observed.result[0].write == EditWriteState::Written);
+    CHECK(observed.result[1].write == EditWriteState::NotWritten);
+    CHECK(observed.result[1].result != ErrorCode::None);
+    CHECK(observed.result[2].write == EditWriteState::NotWritten);
+    CHECK(observed.result[2].result == ErrorCode::StaleHandle ||
+          observed.result[2].result == ErrorCode::Destroyed);
+    CHECK(observed.undoFields[0] == 1 && observed.undoFields[1] == 0 &&
+          observed.undoFields[2] == 0);
+
+    // 실패한 대상의 상자는 기록 값 그대로다 — 고친 기록으로 다시 적용하면 된다.
+    DetachedValue* const retryBoxes[] = {&bLevel};
+    const UndoTarget retry[] = {{b.Handle(), levelOnly, retryBoxes}};
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, retry));
+    CHECK(fixture.Get(b.Handle())->level == 2);
+}
+
+// 인자·문맥 거부는 아무것도 쓰지 않는다: 빈 targets·빈 fields·길이 다름·한 대상 안의 같은 필드·같은
+// 객체가 두 대상 InvalidArgument, 진행 중 Interactive Busy. 기록: 비어 있지 않은 상자(앞 기록 —
+// 그대로 둔다)·다른 allocator 상자 InvalidArgument, 강한 참조 필드 Unsupported(상자는 빈 채),
+// Discard된 객체 오류.
+TEST(ApplyUndo_RejectsInvalidTargetsAndCaptures) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Recorder recorder;
+    REQUIRE(fixture.observers.Add(recorder));
+    auto a = fixture.Make<EditTarget>(1);
+    auto b = fixture.Make<EditTarget>(2);
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const Guid level[] = {fixture.level};
+    const Guid twice[] = {fixture.level, fixture.level};
+    DetachedValue first(objects);
+    DetachedValue second(objects);
+    DetachedValue other(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, a.Handle(), fixture.level, first));
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, a.Handle(), fixture.level, second));
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, b.Handle(), fixture.level, other));
+    fixture.Get(a.Handle())->level = 9;
+    fixture.Get(b.Handle())->level = 8;
+    DetachedValue* const both[] = {&first, &second};
+    DetachedValue* const firstOnly[] = {&first};
+    DetachedValue* const secondOnly[] = {&second};
+    DetachedValue* const otherOnly[] = {&other};
+
+    const auto rejected = [&](Span<const UndoTarget> targets) noexcept {
+        return ErrorOf(ApplyUndo(fixture.registry, fixture.access, targets));
+    };
+    CHECK(rejected({}) == ErrorCode::InvalidArgument);
+    const UndoTarget noFields[] = {{a.Handle(), {}, {}}};
+    CHECK(rejected(noFields) == ErrorCode::InvalidArgument);
+    const UndoTarget mismatch[] = {{a.Handle(), level, both}};
+    CHECK(rejected(mismatch) == ErrorCode::InvalidArgument);
+    const UndoTarget sameField[] = {{a.Handle(), twice, both}};
+    CHECK(rejected(sameField) == ErrorCode::InvalidArgument);
+    // 앞 대상은 유효하지만 같은 객체가 두 번이다 — 앞 대상도 쓰지 않는다.
+    const UndoTarget sameObject[] = {{a.Handle(), level, firstOnly},
+                                     {b.Handle(), level, otherOnly},
+                                     {a.Handle(), level, secondOnly}};
+    CHECK(rejected(sameObject) == ErrorCode::InvalidArgument);
+    CHECK(fixture.Get(a.Handle())->level == 9 && fixture.Get(b.Handle())->level == 8);
+
+    const ObjectHandle editing[] = {b.Handle()};
+    const EditItem items[] = {{fixture.levelPath.View(), EditChangeKind::Committed}};
+    {
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                            {editing, items, EditOrigin::User});
+        REQUIRE(begun);
+        const UndoTarget valid[] = {{a.Handle(), level, firstOnly}};
+        CHECK(rejected(valid) == ErrorCode::Busy);
+        REQUIRE(begun.Value().Cancel());
+    }
+
+    CHECK(fixture.Get(a.Handle())->level == 9);
+    CHECK(recorder.Count(ObservedCall::Undo) == 0);
+
+    // 비어 있지 않은 상자에 다시 기록하면 거부하고 앞 기록(level 1)을 지킨다.
+    CHECK(ErrorOf(CaptureUndoValue(fixture.registry, fixture.access, a.Handle(), fixture.level,
+                                   first)) == ErrorCode::InvalidArgument);
+    const UndoTarget kept[] = {{a.Handle(), level, firstOnly}};
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, kept));
+    CHECK(fixture.Get(a.Handle())->level == 1);
+
+    SystemAllocator foreign;
+    DetachedValue foreignBox(foreign);
+    CHECK(ErrorOf(CaptureUndoValue(fixture.registry, fixture.access, a.Handle(), fixture.level,
+                                   foreignBox)) == ErrorCode::InvalidArgument);
+    DetachedValue partnerBox(objects);
+    CHECK(ErrorOf(CaptureUndoValue(fixture.registry, fixture.access, a.Handle(), fixture.partner,
+                                   partnerBox)) == ErrorCode::Unsupported);
+    CHECK(partnerBox.IsEmpty());
+    auto c = fixture.Make<EditTarget>(3);
+    const ObjectHandle gone = c.Handle();
+    REQUIRE(fixture.registry.Discard(fixture.access, gone));
+    DetachedValue goneBox(objects);
+    CHECK(!CaptureUndoValue(fixture.registry, fixture.access, gone, fixture.level, goneBox));
+    CHECK(goneBox.IsEmpty());
+}
+
+// 적용 중: IsApplyingUndo가 참이고(필드 통지까지), 관찰자 안의 중첩 ApplyUndo는 Busy, 일반 편집은
+// 된다(재진입 허용 — 그 편집의 Before·After도 정상). 발행 중 뗀 관찰자는 이번 발행을 받지 않는다.
+// 기록은 진행 중 Interactive의 관찰자 Before 안에서도 된다(Transaction이 기록하는 자리).
+TEST(ApplyUndo_ReentrancyAndCaptureDuringEdit) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Recorder recorder;
+    Recorder removed;
+    REQUIRE(fixture.observers.Add(recorder));
+    REQUIRE(fixture.observers.Add(removed));
+    auto a = fixture.Make<EditTarget>(1);
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const Guid level[] = {fixture.level};
+    DetachedValue value(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, a.Handle(), fixture.level, value));
+    fixture.Get(a.Handle())->level = 5;
+    DetachedValue* const boxes[] = {&value};
+    const UndoTarget targets[] = {{a.Handle(), level, boxes}};
+    UndoProbe probe{&fixture, targets};
+    probe.removeMe = &removed;
+    recorder.onUndo = &InsideUndo;
+    recorder.onUndoUser = &probe;
+    bool applyingWhenNotified = false;
+    auto subscribed = fixture.registry.TrySubscribe(
+        fixture.access, a.Handle(), {fixture.level},
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+            applyingWhenNotified = applyingWhenNotified || fixture.registry.IsApplyingUndo();
+        }));
+    REQUIRE(subscribed);
+    auto applied = ApplyUndo(fixture.registry, fixture.access, targets);
+    REQUIRE(applied);
+    CHECK(probe.applying && probe.nested == ErrorCode::Busy && probe.edit == ErrorCode::None);
+    // 관찰자 안의 편집이 마지막 쓰기다.
+    CHECK(fixture.Get(a.Handle())->level == 77);
+    CHECK(applyingWhenNotified && !fixture.registry.IsApplyingUndo());
+    CHECK(recorder.Count(ObservedCall::Before) == 1 && recorder.Count(ObservedCall::After) == 1);
+    CHECK(removed.Count(ObservedCall::Undo) == 0);
+    recorder.onUndo = nullptr;
+
+    // 진행 중 Interactive의 관찰자 Before 안의 기록.
+    struct Capture {
+        Fixture* fixture = nullptr;
+        ObjectHandle object{};
+        DetachedValue* box = nullptr;
+        ErrorCode result = ErrorCode::Unsupported;
+    };
+    DetachedValue captured(objects);
+    Capture capture{&fixture, a.Handle(), &captured};
+    recorder.onBefore = [](void* user) noexcept {
+        auto& state = *static_cast<Capture*>(user);
+        state.result = ErrorOf(CaptureUndoValue(state.fixture->registry, state.fixture->access,
+                                                state.object, state.fixture->level, *state.box));
+    };
+    recorder.onBeforeUser = &capture;
+    const ObjectHandle editing[] = {a.Handle()};
+    const EditItem items[] = {{fixture.levelPath.View(), EditChangeKind::Committed}};
+    auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                        {editing, items, EditOrigin::User});
+    REQUIRE(begun);
+    CHECK(capture.result == ErrorCode::None && !captured.IsEmpty());
+    LevelWrite write{fixture, 40};
+    REQUIRE(begun.Value().Commit(&WriteLevel, &write));
+    CHECK(fixture.Get(a.Handle())->level == 40);
+    // 그 기록으로 undo하면 Begin 전 값이다.
+    DetachedValue* const recorded[] = {&captured};
+    const UndoTarget undo[] = {{a.Handle(), level, recorded}};
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, undo));
+    CHECK(fixture.Get(a.Handle())->level == 77);
 }
 
 } // namespace edit_objects_tests_file
