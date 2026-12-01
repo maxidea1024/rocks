@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 61(초안) | 2026-12-02 | 12.8절 MS3g 한계 1(부분 쿠킹에 이전 Record) 해소 확인 — 기존 매니페스트 뿌리로 유도 키 재계산, 확인 시험 둘 |
 | 60(초안) | 2026-12-02 | 8.4절 정점 입력 이름 `SkinnedMesh`·`SkinnedMeshMorph`(메시 세션과 정함 — VertexInputType 태그 값) |
 | 59(초안) | 2026-12-02 | MS3g(12.8절): 사용 대상 유도 — AssetCooker `WriteDerivedKey`·`CookContext::index`(MAS5 반영), 태그 `VertexInputType`(메시 요청), `DeriveMaterialVertexInputs`, cookKey·Record 반영, MS-T11 시험 |
 | 58(초안) | 2026-12-01 | 교환 UXR16 보강·UXR18: V8 종류 = 파라미터 종류(5.4절), 9.2절 외부 그래프 번역 = 같은 parameterId·값 맞추기(노드 보존), 6.12절 속성 집합 숨은 변환이 `traits.shadingModel`(새 칸) |
