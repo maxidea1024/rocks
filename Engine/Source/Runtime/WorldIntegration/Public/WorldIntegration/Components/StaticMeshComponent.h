@@ -351,8 +351,9 @@ protected:
     // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).
     void OnUnregister() noexcept override;
 
-    // 로드 사본의 단순 충돌 원소를 더한다(PhysicsModule 7.1.26절 — 사본이 없으면 원소 없음, body
-    // 없음). 오류: 할당 실패.
+    // 로드 사본의 충돌 원소를 더한다(PhysicsModule 7.1.26절 — 사본이 없으면 원소 없음, body 없음).
+    // 메시 complexity로 단순 원소와 삼각형 메시 원소의 질의 역할을 정한다(7.1.29절 PH6d1b —
+    // ComplexAsSimple은 운동 규칙: Dynamic body에서는 단순 형상이 시뮬레이션한다). 오류: 할당 실패.
     Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
 
     // profile을 바꾸면 메시 기본 충돌을 끈다(UE SetCollisionProfileName — :2621).

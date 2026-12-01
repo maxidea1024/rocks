@@ -439,9 +439,26 @@ bool ArePartsValid(Span<const BodyShapeElement> geometry, Span<const ShapePart> 
 
 } // namespace
 
+ElementRoles EffectiveElementRoles(const BodyShapeElement& element, BodyMotion motion) noexcept {
+    ElementRoles roles;
+    roles.simpleQuery = element.simpleQuery;
+    roles.complexQuery = element.complexQuery;
+    roles.contributeToMass = element.contributeToMass;
+    const bool dynamic = motion == BodyMotion::Dynamic;
+    if (element.motionRule == BodyElementMotionRule::DynamicOnly && !dynamic) {
+        roles.simpleQuery = false;
+        roles.complexQuery = false;
+        roles.contributeToMass = false;
+    } else if (element.motionRule == BodyElementMotionRule::NoSimpleWhenDynamic && dynamic) {
+        roles.simpleQuery = false;
+    }
+
+    return roles;
+}
+
 Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geometry,
-                                                Span<const ShapePart> parts, const Vec3d& scale,
-                                                const BodyShapeOptions& options,
+                                                BodyMotion motion, Span<const ShapePart> parts,
+                                                const Vec3d& scale, const BodyShapeOptions& options,
                                                 Array<ElementShape>* elements,
                                                 bool* mixedCollision) noexcept {
     if (geometry.IsEmpty() || geometry.Size() > BodyGeometryMaxElements ||
@@ -531,8 +548,9 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             tag.enabled = part.welded ? CollisionEnabledIntersection(part.collisionEnabled,
                                                                      element.collisionEnabled)
                                       : element.collisionEnabled;
-            tag.simpleQuery = element.simpleQuery;
-            tag.complexQuery = element.complexQuery;
+            const ElementRoles roles = EffectiveElementRoles(element, motion);
+            tag.simpleQuery = roles.simpleQuery;
+            tag.complexQuery = roles.complexQuery;
             if (index == 0) {
                 firstEnabled = tag.enabled;
             }
@@ -544,9 +562,9 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             // 4절 J21). 밀도는 볼록 형상(convex는 ScaledShape 안 hull)에 둔다. 삼각형 메시는 부피가
             // 없어 질량에 들지 않는다(Jolt MeshShape 질량 0 — 7.1.29절).
             if (massShape.GetType() == JPH::EShapeType::Convex) {
-                contributes = contributes || element.contributeToMass;
+                contributes = contributes || roles.contributeToMass;
                 static_cast<JPH::ConvexShape&>(massShape).SetDensity(
-                    element.contributeToMass ? MaterialDensity() : 0.0f);
+                    roles.contributeToMass ? MaterialDensity() : 0.0f);
             }
 
             shape.SetUserData(PackElementUserData(tag));
@@ -569,7 +587,7 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
                 placed.partPosition = toPart.RotateVector(position - partOrigin);
                 placed.partRotation = toPart * placedRotation;
                 placed.kind = element.kind;
-                placed.simpleQuery = element.simpleQuery;
+                placed.simpleQuery = roles.simpleQuery;
                 placed.index = static_cast<uint32>(index);
                 placed.part = static_cast<uint32>(partIndex);
                 // 용량을 앞에서 잡았으므로 실패하지 않는다.
@@ -792,9 +810,10 @@ bool AreMassValuesValid(const BodyMassValues& mass) noexcept {
 
 Result<BodyShape> MakeBodyShape(Span<const BodyShapeElement> geometry, Span<const ShapePart> parts,
                                 const Vec3d& scale, const BodyShapeOptions& options,
-                                Array<ElementShape>* elements) noexcept {
+                                BodyMotion motion, Array<ElementShape>* elements) noexcept {
     BodyShape built;
-    auto inner = MakeJoltShape(geometry, parts, scale, options, elements, &built.mixedCollision);
+    auto inner =
+        MakeJoltShape(geometry, motion, parts, scale, options, elements, &built.mixedCollision);
     if (!inner) {
         return Result<BodyShape>::Failure(inner.Error());
     }
