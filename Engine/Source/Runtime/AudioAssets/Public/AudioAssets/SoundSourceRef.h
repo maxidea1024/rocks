@@ -115,6 +115,8 @@ struct SoundPlayable {
     bool bypassVolumeScaleForPriority = false;
     // loop 재생의 가상화 모드다(3.41.3절). voice를 잃었다 되찾을 때의 시작 위치도 정한다.
     SoundVirtualizationMode virtualizationMode = SoundVirtualizationMode::Restart;
+    // 스트림 재생의 굶음 정책이다(3.46.11절 — stream일 때만 의미가 있다).
+    SoundStarvationPolicy starvationPolicy = SoundStarvationPolicy::Resume;
     // 분류 사슬이다(3.43.1절 — 없으면 엔진 기본 분류나 분류 없음)와 2채널 볼륨 ×0.5 여부다.
     SoundCategoryChainRef category;
     bool normalizeStereo = false;

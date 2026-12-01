@@ -965,7 +965,18 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
 }
 
 Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
+    return Run(context, nullptr);
+}
+
+Result<void> MaterialCookProcessor::BuildBundles(CookContext& context,
+                                                 MaterialShaderBundleRecord& out) const noexcept {
+    return Run(context, &out);
+}
+
+Result<void> MaterialCookProcessor::Run(CookContext& context,
+                                        MaterialShaderBundleRecord* bundlesOut) const noexcept {
 #if !ROCKS_WITH_EDITOR_DATA
+    (void)bundlesOut;
     return CookFail(context, AssetDiagnosticCode::None, ErrorCode::Unsupported);
 #else
     if (context.allocator == nullptr || context.registry == nullptr ||
@@ -1078,6 +1089,12 @@ Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
                 return assembled;
             }
         }
+    }
+
+    // 묶음만 만드는 길(다시 만들기 hook — 너겟·실행 안 표·패키지 쓰기 없음, 12.8절 MS3d4b)이다.
+    if (bundlesOut != nullptr) {
+        *bundlesOut = Move(run.bundles);
+        return Result<void>::Success();
     }
 
     // 9. 셰이더 묶음 Record다(너겟과 실행 안 표 — 표는 너겟이 꺼졌거나 밀려도 이번 실행의 묶음을

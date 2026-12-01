@@ -7,6 +7,123 @@
 // 스트림 생산자다(Docs/Design/AudioSystem 3.40.2절).
 namespace rocks::audio {
 
+namespace {
+
+// 유효 frame을 담은 청크 번호다(없으면 chunkCount).
+uint32 FindChunkOfFrame(const AudioPlatformDataView& view, uint64 effectiveFrame) noexcept {
+    const AudioPlatformDataHeader& header = view.Header();
+    const uint64 codecFrame = effectiveFrame + header.encoderDelay;
+    for (uint32 index = 0; index < header.chunkCount; ++index) {
+        const AudioChunkEntry chunk = view.Chunk(index);
+        if (codecFrame >= chunk.firstFrame && codecFrame - chunk.firstFrame < chunk.frameCount) {
+            return index;
+        }
+    }
+
+    return header.chunkCount;
+}
+
+// 청크 index의 끝 유효 frame(다음 청크의 첫 유효 frame)이다.
+uint64 ChunkEndFrame(const AudioPlatformDataView& view, uint32 index) noexcept {
+    const AudioChunkEntry chunk = view.Chunk(index);
+    return chunk.firstFrame + chunk.frameCount - view.Header().encoderDelay;
+}
+
+// out 앞 count개에 없으면 덧붙인다. 넘치면 false다.
+bool AppendChunk(Span<uint32> out, uint32& count, uint32 index) noexcept {
+    for (uint32 at = 0; at < count; ++at) {
+        if (out[at] == index) {
+            return true;
+        }
+    }
+
+    if (count == out.Size()) {
+        return false;
+    }
+
+    out[count++] = index;
+    return true;
+}
+
+} // namespace
+
+Result<uint32> CollectStreamChunks(const AudioPlatformDataView& view,
+                                   const AudioStreamChunkRange& range, Span<uint32> out) noexcept {
+    using Collected = Result<uint32>;
+    const AudioPlatformDataHeader& header = view.Header();
+    const uint64 frames = header.frames;
+    const bool wholeLoop = range.loopBegin == 0 && range.loopEnd == 0;
+    const uint64 loopBegin = wholeLoop ? 0 : range.loopBegin;
+    const uint64 loopEnd = wholeLoop ? frames : range.loopEnd;
+    if (header.channels == 0 || header.channels > MaxClipChannels || range.startFrame >= frames ||
+        (!wholeLoop && !(range.loopBegin < range.loopEnd && range.loopEnd <= frames)) ||
+        (range.loop && range.startFrame >= loopEnd)) {
+        return Collected::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 segmentEnd = range.loop ? loopEnd : frames;
+    uint64 cursor = range.startFrame;
+    uint64 left = range.frames;
+    // loop 구간을 한 바퀴 넘게 보면 같은 청크만 되풀이한다 — 한 바퀴로 자른다.
+    if (range.loop) {
+        const uint64 lap = (segmentEnd - cursor) + (loopEnd - loopBegin);
+        left = left < lap ? left : lap;
+    }
+
+    uint32 count = 0;
+    uint64 lastEnd = cursor;
+    bool visited = false;
+    while (left > 0) {
+        const uint32 index = FindChunkOfFrame(view, cursor);
+        if (index == header.chunkCount) {
+            return Collected::Failure(ErrorCode::CorruptData);
+        }
+
+        if (!AppendChunk(out, count, index)) {
+            return Collected::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        visited = true;
+        lastEnd = ChunkEndFrame(view, index);
+        const uint64 stop = lastEnd < segmentEnd ? lastEnd : segmentEnd;
+        const uint64 step = stop - cursor < left ? stop - cursor : left;
+        left -= step;
+        cursor += step;
+        if (cursor >= segmentEnd) {
+            if (!range.loop) {
+                break;
+            }
+
+            cursor = loopBegin;
+        }
+    }
+
+    if (!range.includeNext || !visited) {
+        return Collected::Success(count);
+    }
+
+    // 마지막 청크 다음 청크다(loop면 구간 끝에서 감고, non-loop 끝이면 없다).
+    uint64 next = lastEnd < segmentEnd ? lastEnd : segmentEnd;
+    if (next >= segmentEnd) {
+        if (!range.loop) {
+            return Collected::Success(count);
+        }
+
+        next = loopBegin;
+    }
+
+    const uint32 index = FindChunkOfFrame(view, next);
+    if (index == header.chunkCount) {
+        return Collected::Failure(ErrorCode::CorruptData);
+    }
+
+    if (!AppendChunk(out, count, index)) {
+        return Collected::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Collected::Success(count);
+}
+
 Result<UniquePtr<AudioStreamDecoder>>
 AudioStreamDecoder::TryCreate(Allocator& allocator, UniquePtr<AudioDecoder> decoder,
                               const AudioStreamDecoderDesc& desc) noexcept {

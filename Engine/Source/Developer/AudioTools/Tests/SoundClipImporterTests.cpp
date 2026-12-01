@@ -110,7 +110,14 @@ TEST(SoundClip_EffectiveLoopAndDimensionCheck) {
     REQUIRE(pcm);
     REQUIRE(sound.SetPcm(SharedPtr<const SoundPcm>(Move(pcm.Value()))));
     CHECK(sound.frameCount == 40);
-    CHECK(sound.MakePlayable(env.allocator, env.objects, env.objects.OwnerAccess()));
+    auto playable = sound.MakePlayable(env.allocator, env.objects, env.objects.OwnerAccess());
+    REQUIRE(playable);
+    // 굶음 정책은 기본 Resume이고 스냅숏에 그대로 실린다(3.46.11절).
+    CHECK(playable.Value().Get()->starvationPolicy == SoundStarvationPolicy::Resume);
+    sound.starvationPolicy = SoundStarvationPolicy::Skip;
+    auto skipping = sound.MakePlayable(env.allocator, env.objects, env.objects.OwnerAccess());
+    REQUIRE(skipping);
+    CHECK(skipping.Value().Get()->starvationPolicy == SoundStarvationPolicy::Skip);
     // 재임포트로 형식 필드만 바뀐 상태(재생 PCM은 옛 것)는 준비되지 않은 것이다.
     sound.frameCount = 80;
     CHECK(sound.MakePlayable(env.allocator, env.objects, env.objects.OwnerAccess()).Error() ==

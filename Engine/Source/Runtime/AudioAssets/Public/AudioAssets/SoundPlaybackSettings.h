@@ -7,6 +7,16 @@
 // 필드와 재생 스냅숏(SoundPlayable)이 함께 쓴다.
 namespace rocks {
 
+// 스트림 재생이 굶을 때(링에 PCM이 없음)의 정책이다(3.46.11절 — UE에 없는 Rocks 확장). 상주 PCM
+// 재생은 굶지 않아 상관없다.
+ROCKS_ENUM()
+enum class SoundStarvationPolicy : uint8 {
+    // 굶은 동안 원본 위치를 멈추고 PCM이 오면 이어 재생한다(기본 — 효과음·대사).
+    Resume = 0,
+    // 굶은 시간만큼 원본 위치를 건너뛰어 transport가 mix clock을 따라가게 한다(박자 음악).
+    Skip = 1
+};
+
 // 가상화 모드다(3.41.3절, UE EVirtualizationMode — SoundBase.h:57). loop 재생에만 쓰인다.
 ROCKS_ENUM()
 enum class SoundVirtualizationMode : uint8 {

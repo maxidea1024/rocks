@@ -361,6 +361,7 @@ Result<void> SoundClip::FillPlayable(SoundPlayable& playable) const noexcept {
 
     playable.looping = looping;
     EffectiveLoop(playable.loopBegin, playable.loopEnd);
+    playable.starvationPolicy = starvationPolicy;
     playable.revision = pcmRevision_;
     return Result<void>::Success();
 }

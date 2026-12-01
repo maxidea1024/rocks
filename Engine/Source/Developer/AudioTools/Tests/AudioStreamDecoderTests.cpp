@@ -747,4 +747,149 @@ TEST(AudioStream_ServiceThread) {
     CHECK(service.Flush().Error() == ErrorCode::NotReady);
 }
 
+namespace {
+
+// 청크 범위의 기준 답이다: frame마다 청크를 찾아 재생 순서로 중복 없이 모은다(loop는 감는다).
+uint32 ReferenceChunks(const AudioPlatformDataView& view, const AudioStreamChunkRange& range,
+                       uint32 (&out)[32]) noexcept {
+    const AudioPlatformDataHeader& header = view.Header();
+    const bool whole = range.loopBegin == 0 && range.loopEnd == 0;
+    const uint64 loopBegin = whole ? 0 : range.loopBegin;
+    const uint64 end = range.loop ? (whole ? header.frames : range.loopEnd) : header.frames;
+    uint32 count = 0;
+    uint64 cursor = range.startFrame;
+    for (uint32 step = 0; step < range.frames; ++step) {
+        if (cursor >= end) {
+            if (!range.loop) {
+                break;
+            }
+
+            cursor = loopBegin;
+        }
+
+        const uint64 codec = cursor + header.encoderDelay;
+        uint32 index = 0;
+        while (index < header.chunkCount) {
+            const AudioChunkEntry chunk = view.Chunk(index);
+            if (codec >= chunk.firstFrame && codec - chunk.firstFrame < chunk.frameCount) {
+                break;
+            }
+
+            ++index;
+        }
+
+        bool seen = false;
+        for (uint32 at = 0; at < count; ++at) {
+            seen = seen || out[at] == index;
+        }
+
+        if (!seen) {
+            out[count++] = index;
+        }
+
+        ++cursor;
+    }
+
+    return count;
+}
+
+// 청크 index의 첫 유효 frame이다.
+uint32 FirstFrameOf(const AudioPlatformDataView& view, uint32 index) noexcept {
+    return static_cast<uint32>(view.Chunk(index).firstFrame - view.Header().encoderDelay);
+}
+
+} // namespace
+
+// 청크 범위 도움(3.46.11절): 청크 안·경계 걸침·loop 감기·non-loop 끝이 frame마다 찾은 기준 답과
+// 같다. includeNext는 마지막 청크 다음(loop면 loop 시작 청크, non-loop 끝이면 없음)을 더한다. out
+// 부족은 CapacityExceeded, 범위 밖은 InvalidArgument다.
+TEST(AudioStream_CollectChunks) {
+    SystemAllocator allocator;
+    Encoded encoded(allocator);
+    Encode(allocator, AudioCodecId::Pcm16, 1, Rate, encoded);
+    const AudioPlatformDataView& view = encoded.view;
+    const uint32 chunks = view.Header().chunkCount;
+    REQUIRE(chunks > 3);
+    const uint32 frames = static_cast<uint32>(view.Header().frames);
+    const uint32 second = FirstFrameOf(view, 1);
+    const uint32 third = FirstFrameOf(view, 2);
+    const auto check = [&](const AudioStreamChunkRange& range) noexcept {
+        uint32 actual[32] = {};
+        uint32 expected[32] = {};
+        auto collected = CollectStreamChunks(view, range, Span<uint32>(actual, 32));
+        REQUIRE(collected);
+        const uint32 count = ReferenceChunks(view, range, expected);
+        CHECK(collected.Value() == count);
+        bool same = collected.Value() == count;
+        for (uint32 at = 0; same && at < count; ++at) {
+            same = actual[at] == expected[at];
+        }
+
+        CHECK(same);
+    };
+
+    AudioStreamChunkRange range;
+    // 청크 0 안.
+    range.frames = 10;
+    check(range);
+    // 경계 걸침(청크 1 끝 전 → 청크 2·3).
+    range.startFrame = third - 5;
+    range.frames = FirstFrameOf(view, 3) - range.startFrame + 5;
+    check(range);
+    // non-loop 끝: 길이가 남은 frame보다 커도 끝에서 멈춘다.
+    range.startFrame = frames - 10;
+    range.frames = 100000;
+    check(range);
+    // loop 감기(구간 [second, third + 100), 끝 근처에서 시작).
+    range.loop = true;
+    range.loopBegin = second;
+    range.loopEnd = third + 100;
+    range.startFrame = third + 50;
+    range.frames = 200;
+    check(range);
+    // loop를 여러 바퀴 넘는 길이는 한 바퀴로 잘라도 같은 답이다.
+    range.frames = 10 * (range.loopEnd - range.loopBegin);
+    check(range);
+
+    // includeNext: 청크 0 안 → 청크 0, 1.
+    uint32 out[8] = {};
+    AudioStreamChunkRange next;
+    next.frames = 10;
+    next.includeNext = true;
+    auto collected = CollectStreamChunks(view, next, Span<uint32>(out, 8));
+    REQUIRE(collected);
+    CHECK(collected.Value() == 2 && out[0] == 0 && out[1] == 1);
+    // non-loop 끝 청크면 더할 것이 없다.
+    next.startFrame = frames - 10;
+    collected = CollectStreamChunks(view, next, Span<uint32>(out, 8));
+    REQUIRE(collected);
+    CHECK(collected.Value() == 1 && out[0] == chunks - 1);
+    // loop 끝 청크면 loop 시작 청크를 더한다.
+    next.loop = true;
+    next.loopBegin = second;
+    next.loopEnd = frames;
+    collected = CollectStreamChunks(view, next, Span<uint32>(out, 8));
+    REQUIRE(collected);
+    CHECK(collected.Value() == 2 && out[0] == chunks - 1 && out[1] == 1);
+
+    // 거부.
+    AudioStreamChunkRange bad;
+    bad.frames = frames;
+    CHECK(CollectStreamChunks(view, bad, Span<uint32>(out, 1)).Error() ==
+          ErrorCode::CapacityExceeded);
+    bad.startFrame = frames;
+    CHECK(CollectStreamChunks(view, bad, Span<uint32>(out, 8)).Error() ==
+          ErrorCode::InvalidArgument);
+    bad.startFrame = 0;
+    bad.loop = true;
+    bad.loopBegin = 10;
+    bad.loopEnd = 10;
+    CHECK(CollectStreamChunks(view, bad, Span<uint32>(out, 8)).Error() ==
+          ErrorCode::InvalidArgument);
+    bad.loopEnd = 100;
+    bad.startFrame = 100;
+    CHECK(CollectStreamChunks(view, bad, Span<uint32>(out, 8)).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 } // namespace audio_stream_decoder_tests_file

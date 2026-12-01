@@ -180,10 +180,24 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
         }
 
         MaterialShaderBundleRecord rebuilt(allocator);
+        bool attempted = false;
         if ((record == nullptr || request.verifyNuggets) && rebuilder_ != nullptr) {
+            attempted = true;
             auto made = rebuilder_->Rebuild(request, *package, rebuilt);
             if (!made) {
                 return Result<void>::Failure(made.Error());
+            }
+
+            if (!made.Value() && record != nullptr) {
+                // verify인데 대조할 기준을 만들지 못했다 — 조용히 통과시키지 않는다.
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} shader bundle cannot be verified: the rebuild failed",
+                           package->asset);
+                if (auto reported = ReportMissing(sink, package->asset, 0); !reported) {
+                    return reported;
+                }
+
+                continue;
             }
 
             if (made.Value()) {
@@ -210,11 +224,31 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
             }
         }
 
+        if (record != nullptr && request.verifyNuggets && rebuilder_ == nullptr) {
+            Log::Error(
+                LogMaterialCook,
+                "Material {Asset} shader bundle cannot be verified: no rebuild hook is bound",
+                package->asset);
+            if (auto reported = ReportMissing(sink, package->asset, 0); !reported) {
+                return reported;
+            }
+
+            continue;
+        }
+
         if (record == nullptr) {
-            Log::Error(LogMaterialCook,
-                       "Material {Asset} has no shader bundle record for its cook key; the nugget "
-                       "cache dropped it — cook the material again",
-                       package->asset);
+            if (attempted) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} has no shader bundle record for its cook key and the "
+                           "rebuild failed — cook the material again",
+                           package->asset);
+            } else {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} has no shader bundle record for its cook key and no "
+                           "rebuild hook is bound — cook the material again",
+                           package->asset);
+            }
+
             if (auto reported = ReportMissing(sink, package->asset, 0); !reported) {
                 return reported;
             }

@@ -82,6 +82,8 @@
 | background mute 조건의 장치 mute | `PrimaryVolume`만 봄(장치 mute는 따로) | 마스터 gain에 장치 mute도 들어가 함께 본다(3.45.8절) | 마스터 gain 한 값으로 판정 |
 | 스트리밍 읽기 우선순위 올리기 | `UpdatePriority`가 진행 중 요청에도 효과(ASC 845–856) | `SetPriority`는 아직 제출하지 않은 요청에만 효과(AssetSystem 20.6 7 — 진행 상한 8) (3.46.4절) | 에셋 범위 읽기 제출 큐 구조 |
 | 스트리밍 첫 음의 IO | 기본 zeroth chunk = 머리뿐(`AudioDerivedData.cpp` 831–832), 첫 오디오 청크 인라인은 플랫폼 옵션 `bInlineFirstAudioChunk`(기본 꺼짐) — 첫 음이 청크 1 IO(또는 Retain·Prime)를 기다림 | 청크 0 = 시작 수위(4096 frame)를 덮는 첫 오디오 청크, 늘 상주(3.46.10절) | 첫 음에 IO가 없다(clip마다 수 KB 상주) |
+| 재생 준비 | `PrimeSoundForPlayback`(청크 1만 청하고 완료 callback — `AudioMixerBlueprintLibrary.cpp` 600–625)·`PrimeSound`, 고정·기한·시작 위치 없음 | 준비 티켓: 시작 위치·pre-roll 범위 청크를 pin, `Query` 상태 여섯(기한 `MissedDeadline` 포함), `PlayOptions::notReady`(3.46.11절) | 박자 맞춘 음악 전환·예약 시작(AU10)의 전제 |
+| 스트림 굶음 정책 | 없음(렌더 스레드가 디코드를 기다림) | clip 설정 `starvationPolicy` Resume(이어 재생)·Skip(굶은 만큼 원본 위치를 건너뜀), 시작 정책 `SkipToNow`(3.46.11절) | transport가 mix clock을 따라가야 하는 음악 |
 | 스트리밍 캐시 상한 초과 | 모두 쓰는 중이면 새 청크를 못 얻음 | 재생에 필요한 읽기는 상한을 넘어 할당(`cacheOvercommitBytes`), 미리 읽기만 거부(3.46.4절) | 재생이 영구히 기다리지 않게 |
 | send 변화 | `SetSubmixSendInfo`의 level을 다음 버퍼에 바로 씀 | `DefaultParamRampFrames` ramp, 새 send는 0에서, 빠진 send는 0으로(3.45.5절) | 클릭 방지 |
 | pause 중 가상 loop의 재생 시간 | device delta로 진행(`AudioVirtualLoop.cpp:302–337`) | 멈춤(3.44.3절) | voice 있는 재생과 같은 시계, 풀린 뒤 이어 듣는다 |
