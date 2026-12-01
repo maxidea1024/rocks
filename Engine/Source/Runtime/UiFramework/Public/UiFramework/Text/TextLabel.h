@@ -53,6 +53,9 @@ public:
     // 클러스터 장식만 바꾼다(배치는 그대로 — 링크 hover·초점 표시). 비우면 장식이 없다. 개수가
     // 클러스터 수와 다르거나 색이 그릴 수 없는 값이면 InvalidArgument다.
     Result<void> SetDecorations(Span<const LabelDecoration> decorations) noexcept;
+    // 지금 클러스터 장식이다(비었으면 없음). 셰이퍼가 채운 밑줄 자리·두께를 읽어 색·밑줄을 더할 때
+    // 쓴다(27.9절). 다음 SetShapedText·SetDecorations까지 유효하다.
+    Span<const LabelDecoration> Decorations() const noexcept;
     // 인라인 객체 클러스터의 폭·기준선 위·아래 높이를 바꾸고 다시 셰이핑하지 않은 채 줄을 다시
     // 나눈다(인라인 Element의 원하는 크기가 바뀔 때 — 27.4절). 범위 밖·비유한·음수 폭·ascent +
     // descent < 0은 InvalidArgument다.

@@ -153,6 +153,10 @@ Result<void> TextLabel::SetDecorations(Span<const LabelDecoration> decorations) 
     return Result<void>::Success();
 }
 
+Span<const LabelDecoration> TextLabel::Decorations() const noexcept {
+    return decorations_.View();
+}
+
 Result<void> TextLabel::SetObjectMetrics(usize clusterIndex, float advance, float ascent,
                                          float descent) noexcept {
     if (clusterIndex >= clusters_.Size() || !math::IsFinite(advance) || advance < 0 ||

@@ -1,5 +1,7 @@
 // 조합 글꼴 shaping이다(Docs/Design/Font 6.4·6.8절). 규칙은 UE
 // FSlateTextShaper(SlateTextShaper.cpp)와 같다.
+#include "ShapeDirectionalRun.h"
+
 #include <Core/Text/Unicode.h>
 #include <TextLayout/TextShaper.h>
 #include <TextLayout/Utf8.h>
@@ -7,9 +9,6 @@
 namespace rocks::text {
 
 namespace {
-
-// 1/1000 em 단위(UE LetterSpacing)다.
-constexpr float LetterSpacingUnitsPerEm = 1000.0f;
 
 // UE CharRequiresFullShaping의 구간 표다(SlateTextShaper.cpp 166–231행).
 struct ShapingRange {
@@ -61,19 +60,6 @@ bool CharRequiresFullShaping(char32_t codePoint) noexcept {
 
     return false;
 }
-
-// 공백류(Zs)·탭은 face를 고르지 않고 앞 face를 이어 쓴다(UE SlateTextShaper 26–32행).
-bool IsWhitespace(char32_t codePoint) noexcept {
-    return codePoint == '\t' || GetGeneralCategory(codePoint) == GeneralCategory::Zs;
-}
-
-// face 하나로 shaping할 묶음이다.
-struct FaceRun {
-    usize start = 0;
-    usize length = 0;
-    BackendFace* face = nullptr;
-    float scalingFactor = 1.0f;
-};
 
 } // namespace
 
@@ -129,100 +115,12 @@ Result<void> ShapeText(TextBackend& backend, ResolvedCompositeFont& font, String
         return found;
     }
 
-    Array<FaceRun> faceRuns(allocator);
-    Array<ShapedGlyph> runGlyphs(allocator);
     for (const BidiRun& bidi : bidiRuns.View()) {
-        // 시각 순서 run은 start가 오름차순이 아니므로 run마다 grapheme 위치를 처음부터 찾는다.
-        usize graphemeIndex = 0;
-        faceRuns.Clear();
-        const usize runEnd = bidi.start + bidi.length;
-        bool multiCodePointGrapheme = false;
-        usize graphemeStart = bidi.start;
-        while (graphemeIndex < graphemeEnds.Size() && graphemeEnds[graphemeIndex] <= bidi.start) {
-            ++graphemeIndex;
-        }
-
-        while (graphemeStart < runEnd) {
-            usize graphemeEnd =
-                graphemeIndex < graphemeEnds.Size() ? graphemeEnds[graphemeIndex] : runEnd;
-            if (graphemeEnd > runEnd) {
-                graphemeEnd = runEnd;
-            } else {
-                ++graphemeIndex;
-            }
-
-            char32_t first = 0;
-            const usize firstLength = DecodeUtf8(utf8, graphemeStart, first);
-            if (firstLength == 0) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            multiCodePointGrapheme =
-                multiCodePointGrapheme || graphemeEnd - graphemeStart > firstLength;
-            FontSelection selection;
-            if (IsWhitespace(first) && faceRuns.Size() != 0) {
-                selection.face = faceRuns[faceRuns.Size() - 1].face;
-                selection.scalingFactor = faceRuns[faceRuns.Size() - 1].scalingFactor;
-            } else {
-                selection = font.Select(first, options.typeface, options.style, options.fallback);
-            }
-
-            if (faceRuns.Size() != 0 && faceRuns[faceRuns.Size() - 1].face == selection.face &&
-                faceRuns[faceRuns.Size() - 1].scalingFactor == selection.scalingFactor) {
-                faceRuns[faceRuns.Size() - 1].length += graphemeEnd - graphemeStart;
-            } else if (auto added =
-                           faceRuns.TryPushBack({graphemeStart, graphemeEnd - graphemeStart,
-                                                 selection.face, selection.scalingFactor});
-                       !added) {
-                return added;
-            }
-
-            graphemeStart = graphemeEnd;
-        }
-
-        const bool spacing =
-            options.letterSpacing != 0 && !bidi.rightToLeft && !multiCodePointGrapheme;
-        const usize glyphStart = out.Size();
-        // RTL run은 face 묶음을 시각 순서(뒤에서 앞으로)로 잇는다. 묶음 안 글리프는 backend가 시각
-        // 순서로 낸다.
-        for (usize step = 0; step < faceRuns.Size(); ++step) {
-            const FaceRun& run = faceRuns[bidi.rightToLeft ? faceRuns.Size() - 1 - step : step];
-            const StringView text(utf8.Data() + run.start, run.length);
-            const bool full = options.method == TextShapingMethod::FullShaping ||
-                              (options.method == TextShapingMethod::Auto &&
-                               (bidi.rightToLeft || RequiresFullShaping(text)));
-            ShapeRunRequest request;
-            request.text = text;
-            request.clusterBase = static_cast<uint32>(run.start);
-            request.size = options.size * run.scalingFactor;
-            request.scale = options.scale;
-            request.rightToLeft = bidi.rightToLeft;
-            request.fullShaping = full;
-            request.disableLigatures = options.letterSpacing != 0;
-            request.language = font.Culture();
-            runGlyphs.Clear();
-            if (auto shaped = run.face->Shape(request, runGlyphs); !shaped) {
-                return shaped;
-            }
-
-            if (auto appended =
-                    out.TryAppend(Span<const ShapedGlyph>(runGlyphs.Data(), runGlyphs.Size()));
-                !appended) {
-                return appended;
-            }
-        }
-
-        const float letterAdvance = static_cast<float>(options.letterSpacing) * options.scale *
-                                    options.size / LetterSpacingUnitsPerEm;
-        const float monoAdvance = options.monospacedWidth * options.size * options.scale;
-        for (usize index = glyphStart; index < out.Size(); ++index) {
-            if (options.monospaced) {
-                out[index].advance = monoAdvance;
-            }
-
-            if (spacing) {
-                out[index].advance += letterAdvance;
-            }
+        if (auto shaped = detail::ShapeDirectionalRun(
+                backend, font, utf8, bidi.start, bidi.start + bidi.length, bidi.rightToLeft,
+                graphemeEnds.View(), options, font.Culture(), false, out);
+            !shaped) {
+            return shaped;
         }
     }
 
