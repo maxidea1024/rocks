@@ -26,6 +26,17 @@ enum class SoundAbsorptionMethod : uint8 {
     CustomCurve = 1
 };
 
+// 리버브 send 양을 정하는 방법이다(UE EReverbSendMethod — 3.48.1절).
+ROCKS_ENUM()
+enum class ReverbSendMethod : uint8 {
+    // 거리 구간에서 wet min → max 선형.
+    Linear = 0,
+    // 정규화 거리 → 곡선 값.
+    CustomCurve = 1,
+    // 고정 값.
+    Manual = 2
+};
+
 // 우선순위 거리 감쇠 방법이다(UE EPriorityAttenuationMethod).
 ROCKS_ENUM()
 enum class SoundPriorityAttenuationMethod : uint8 {
@@ -57,6 +68,13 @@ inline constexpr float MaxAttenuationFilterFrequency = 20000.0f;
 // 우선순위 감쇠 거리 구간 기본값(cm — UE Ext.X 400, Ext.X + FalloffDistance 4000)이다.
 inline constexpr float DefaultPriorityAttenuationDistanceMin = 400.0f;
 inline constexpr float DefaultPriorityAttenuationDistanceMax = 4000.0f;
+// 리버브 send 기본값(UE ReverbWetLevelMin 0.3·Max 0.95, 거리 Ext.X 400·Ext.X + falloff 4000)이다.
+inline constexpr float DefaultReverbWetLevelMin = 0.3f;
+inline constexpr float DefaultReverbWetLevelMax = 0.95f;
+inline constexpr float DefaultReverbDistanceMin = 400.0f;
+inline constexpr float DefaultReverbDistanceMax = 4000.0f;
+// 리버브 send 거리 구간 분모의 하한(cm — UE FMath::Max(Max − Min, 1))이다.
+inline constexpr float MinReverbSendDistanceRange = 1.0f;
 // focus·nonFocus 방위각 기본값(도 — UE FocusAzimuth 30, NonFocusAzimuth 60)과 상한이다.
 inline constexpr float DefaultFocusAzimuth = 30.0f;
 inline constexpr float DefaultNonFocusAzimuth = 60.0f;

@@ -89,11 +89,26 @@ struct SoundAttenuation {
     float occlusionLowPassFrequency = MaxAttenuationFilterFrequency;
     float occlusionVolumeAttenuation = 1.0f;
     float occlusionInterpolationSeconds = DefaultOcclusionInterpolationSeconds;
+    // 리버브 send(3.48.2절)다. CustomCurve면 곡선이 있어야 한다.
+    bool enableReverbSend = true;
+    ReverbSendMethod reverbSendMethod = ReverbSendMethod::Linear;
+    float reverbWetLevelMin = DefaultReverbWetLevelMin;
+    float reverbWetLevelMax = DefaultReverbWetLevelMax;
+    float reverbDistanceMin = DefaultReverbDistanceMin;
+    float reverbDistanceMax = DefaultReverbDistanceMax;
+    float manualReverbSendLevel = 0.0f;
+    SharedPtr<const TangentCurve> customReverbSendCurve;
     // 버스 send(3.45.7절 — 켰을 때 앞 busSendCount개, 모두 post)다.
     bool enableBusSends = false;
     uint32 busSendCount = 0;
     MixBusSendValue busSends[MaxMixBusSends];
 };
+
+// 재생의 리버브 send 양(3.48.1절 — UE SoundWave.cpp 3897–3921)이다. attenuation이 있으면 그
+// 방법(enableReverbSend 거짓이면 0), 없으면 Manual = default2DAmount. distance는 리스너 거리(cm)다.
+// 결과는 [0, 1]이다.
+ROCKS_AUDIOASSETS_API float EvaluateReverbSendLevel(const SoundAttenuation* attenuation,
+                                                    float default2DAmount, float distance) noexcept;
 
 // pcm(통째 PCM)과 stream(실시간 디코드할 압축 데이터 — 3.40.3절) 중 하나만 쓴다. 채널·rate·frame
 // 수는 있는 쪽에서 읽는다(ChannelCount 등 — 스트림 재생에서 pcm을 역참조하지 않게).
@@ -117,6 +132,8 @@ struct SoundPlayable {
     SoundVirtualizationMode virtualizationMode = SoundVirtualizationMode::Restart;
     // 스트림 재생의 굶음 정책이다(3.46.11절 — stream일 때만 의미가 있다).
     SoundStarvationPolicy starvationPolicy = SoundStarvationPolicy::Resume;
+    // 리버브 send를 켤지다(UE UAudioComponent::bReverb — 분류 reverb와 OR, 3.48.3절).
+    bool reverb = false;
     // 분류 사슬이다(3.43.1절 — 없으면 엔진 기본 분류나 분류 없음)와 2채널 볼륨 ×0.5 여부다.
     SoundCategoryChainRef category;
     bool normalizeStereo = false;

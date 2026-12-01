@@ -78,7 +78,9 @@ Result<void> ValidateMixBusChain(const MixBusChain& chain) noexcept {
 
     for (uint32 index = 0; index < chain.depth; ++index) {
         const MixBusLinkValue& link = chain.links[index];
-        if (link.key == 0 || !IsMixBusLinear(link.outputVolume) || !IsMixBusLinear(link.wetLevel) ||
+        // 예약 키(엔진 버스 — 3.48.3절)는 에셋 사슬에 올 수 없다.
+        if (link.key == 0 || IsReservedAudioObjectKey(link.key) ||
+            !IsMixBusLinear(link.outputVolume) || !IsMixBusLinear(link.wetLevel) ||
             !IsMixBusLinear(link.dryLevel)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }

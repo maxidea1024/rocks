@@ -402,6 +402,7 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
     out.bounds.sphereRadius = bounds.sphereRadius;
     out.materialSlotCount = mesh.materialSlots.Size();
     out.complexity = mesh.complexity;
+    out.doubleSidedGeometry = mesh.doubleSidedGeometry;
     if (auto copied = CopyBodyCollisionDefaults(mesh.defaultCollision, out.defaultCollision);
         !copied) {
         return copied;
@@ -478,6 +479,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredCylinders = info.deferredCylinders;
     loadedMesh_.deferredTriangles = info.deferredTriangles;
+    loadedMesh_.doubleSidedGeometry = info.doubleSidedGeometry;
     if (auto copied =
             CopyBodyCollisionDefaults(info.defaultCollision, loadedMesh_.defaultCollision);
         !copied) {
@@ -585,6 +587,7 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
         BodyShapeElement mesh = BodyShapeElement::TriangleMesh(loadedMesh_.triangles);
         mesh.simpleQuery = complexAsSimple;
         mesh.complexQuery = true;
+        mesh.doubleSided = loadedMesh_.doubleSidedGeometry;
         mesh.motionRule = complexAsSimple ? BodyElementMotionRule::NoSimpleWhenDynamic
                                           : BodyElementMotionRule::None;
         if (auto added = geometry.Add(mesh); !added) {

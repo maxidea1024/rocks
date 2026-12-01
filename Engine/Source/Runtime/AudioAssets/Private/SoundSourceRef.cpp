@@ -94,6 +94,17 @@ Result<void> ValidateSoundAttenuation(const SoundAttenuation& value) noexcept {
         return fail();
     }
 
+    // 리버브 send(3.48.2절 — UE는 wet 범위 검사 없이 결과만 자른다, 07장).
+    if (static_cast<uint8>(value.reverbSendMethod) > static_cast<uint8>(ReverbSendMethod::Manual) ||
+        !IsFiniteWithin(value.reverbWetLevelMin, 0.0f, 1.0f) ||
+        !IsFiniteWithin(value.reverbWetLevelMax, 0.0f, 1.0f) ||
+        !NonNegative(value.reverbDistanceMin) || !NonNegative(value.reverbDistanceMax) ||
+        !IsFiniteWithin(value.manualReverbSendLevel, 0.0f, 1.0f) ||
+        (value.enableReverbSend && value.reverbSendMethod == ReverbSendMethod::CustomCurve &&
+         !value.customReverbSendCurve)) {
+        return fail();
+    }
+
     if (value.busSendCount > MaxMixBusSends) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -109,6 +120,35 @@ Result<void> ValidateSoundAttenuation(const SoundAttenuation& value) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+float EvaluateReverbSendLevel(const SoundAttenuation* attenuation, float default2DAmount,
+                              float distance) noexcept {
+    if (attenuation == nullptr) {
+        return math::Clamp(default2DAmount, 0.0f, 1.0f);
+    }
+
+    if (!attenuation->enableReverbSend) {
+        return 0.0f;
+    }
+
+    if (attenuation->reverbSendMethod == ReverbSendMethod::Manual) {
+        return math::Clamp(attenuation->manualReverbSendLevel, 0.0f, 1.0f);
+    }
+
+    const float range = math::Max(attenuation->reverbDistanceMax - attenuation->reverbDistanceMin,
+                                  MinReverbSendDistanceRange);
+    const float alpha =
+        math::Clamp((distance - attenuation->reverbDistanceMin) / range, 0.0f, 1.0f);
+    if (attenuation->reverbSendMethod == ReverbSendMethod::Linear) {
+        return math::Clamp(attenuation->reverbWetLevelMin +
+                               (attenuation->reverbWetLevelMax - attenuation->reverbWetLevelMin) *
+                                   alpha,
+                           0.0f, 1.0f);
+    }
+
+    const TangentCurve* curve = attenuation->customReverbSendCurve.Get();
+    return curve != nullptr ? math::Clamp(curve->Evaluate(alpha), 0.0f, 1.0f) : 0.0f;
 }
 
 Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,

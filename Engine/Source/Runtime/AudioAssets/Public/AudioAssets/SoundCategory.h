@@ -49,6 +49,10 @@ public:
     ROCKS_PROPERTY() bool isUiSound = false;
     // 음악이다(UE bIsMusic — 계층 OR, 리버브 끔은 AU7h).
     ROCKS_PROPERTY() bool isMusic = false;
+    // 리버브 send를 켤지(UE bReverb)와 감쇠 없는 재생의 send 양([0, 1] — UE
+    // Default2DReverbSendAmount)이다(3.48.2절).
+    ROCKS_PROPERTY() bool reverb = true;
+    ROCKS_PROPERTY() float default2DReverbSendAmount = 0.0f;
     // 곱할 사용자 볼륨 CVar다(Rocks — 3.43.3절).
     ROCKS_PROPERTY() SoundUserVolume userVolume = SoundUserVolume::None;
     // 이 분류의 clip 로딩 동작이다(UE LoadingBehavior — Inherited면 부모 쪽으로 찾는다, 3.12절).

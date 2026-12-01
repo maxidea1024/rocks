@@ -49,6 +49,7 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
 
     options.alwaysPlay = alwaysPlay;
     options.isUiSound = isUiSound;
+    options.reverb = reverb;
     if (enableLowPassFilter) {
         options.lowPassFrequency = lowPassFilterFrequency;
     }

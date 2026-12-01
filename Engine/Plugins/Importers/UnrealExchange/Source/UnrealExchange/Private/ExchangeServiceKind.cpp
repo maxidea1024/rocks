@@ -9,6 +9,7 @@
 #include <UnrealExchange/UnrealAnimSequenceImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
+#include <UnrealExchange/UnrealMaterialImporter.h>
 #include <UnrealExchange/UnrealStaticMeshImporter.h>
 #include <UnrealExchange/UnrealTextureImporter.h>
 
@@ -23,10 +24,13 @@ constexpr StringView ObjectPathOption = "objectPath";
 constexpr StringView FormerPathsOption = "formerPaths";
 constexpr StringView ReferencesOption = "references";
 constexpr StringView MeshNormalsOption = "meshNormals";
+constexpr StringView SubstrateOption = "substrate";
+constexpr StringView TrueText = "true";
+constexpr StringView FalseText = "false";
 constexpr char EscapeCharacter = '\\';
 constexpr char ListSeparator = ',';
 constexpr char MapSeparator = ':';
-// 대입 수다(공통 셋 + 메시의 meshNormals).
+// 대입 수다(공통 셋 + 클래스 하나 — 정적 메시의 meshNormals, 머티리얼의 substrate).
 constexpr usize CommonOptionCount = 3;
 constexpr usize MaxOptionCount = CommonOptionCount + 1;
 
@@ -38,6 +42,11 @@ constexpr StringView MeshNormalsRocksText = "Rocks";
 
 StringView MeshNormalsText(ExchangeMeshNormals normals) noexcept {
     return normals == ExchangeMeshNormals::Rocks ? MeshNormalsRocksText : MeshNormalsUnrealText;
+}
+
+// 묶음 substrate 설정을 받는 클래스다(8.7절 14번 UX4b1b2 2).
+bool UsesSubstrate(ExchangeClass type) noexcept {
+    return type == ExchangeClass::Material;
 }
 
 // 메시 원본 모드(5.3절)를 받는 클래스다.
@@ -164,6 +173,8 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealSkeletalMeshImporterName;
     case ExchangeClass::AnimSequence:
         return UnrealAnimSequenceImporterName;
+    case ExchangeClass::Material:
+        return UnrealMaterialImporterName;
     default:
         break;
     }
@@ -269,14 +280,20 @@ Result<AssetId> ExchangeServiceKind::Import(const ExchangeKindRequest& request) 
         {reflection_text::AssignmentKind::Set, ObjectPathOption, asset.objectPath, 0},
         {reflection_text::AssignmentKind::Set, FormerPathsOption, texts.formerPaths.View(), 1},
         {reflection_text::AssignmentKind::Set, ReferencesOption, texts.references.View(), 2},
-        {reflection_text::AssignmentKind::Set, MeshNormalsOption, MeshNormalsText(normals), 3},
+        UsesSubstrate(asset.exchangeClass)
+            ? reflection_text::TextAssignment{reflection_text::AssignmentKind::Set, SubstrateOption,
+                                              request.bundle->substrate ? TrueText : FalseText, 3}
+            : reflection_text::TextAssignment{reflection_text::AssignmentKind::Set,
+                                              MeshNormalsOption, MeshNormalsText(normals), 3},
     };
 
     reflection_text::TextDiagnostics diagnostics(allocator);
     AssetImportResult result(allocator);
     AssetDiagnostic failure;
     const Span<const reflection_text::TextAssignment> options(
-        assignments, UsesMeshNormals(asset.exchangeClass) ? MaxOptionCount : CommonOptionCount);
+        assignments, UsesMeshNormals(asset.exchangeClass) || UsesSubstrate(asset.exchangeClass)
+                         ? MaxOptionCount
+                         : CommonOptionCount);
     auto imported =
         request.existing.IsNull()
             ? request.service->Import(*request.lock, request.path, sources.View(), importer,

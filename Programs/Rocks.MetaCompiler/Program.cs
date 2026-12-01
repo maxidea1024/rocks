@@ -16,6 +16,12 @@ internal static class Program
                 return IdentityCommands.Run(arguments[1..]);
             }
 
+            // 새 앞단 재실행 진단 명령이다(Docs/Design/ReflectionHeaderParser.ko.md HP2c).
+            if (arguments.Length != 0 && arguments[0] == "frontend-replay")
+            {
+                return FrontEndReplay.Run(arguments[1..]);
+            }
+
             // 셰이더 파라미터 구조체 생성 모드다(Docs/Design/ShaderSystem 16.2절 SSD49).
             if (arguments.Length != 0 && arguments[0] == "shader-parameters")
             {

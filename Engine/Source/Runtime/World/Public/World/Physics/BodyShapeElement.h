@@ -70,6 +70,9 @@ struct BodyShapeElement {
     bool complexQuery = true;
     // 운동에 따른 역할 규칙이다(위 설명).
     BodyElementMotionRule motionRule = BodyElementMotionRule::None;
+    // 삼각형 메시를 양면으로 다룬다(UE BodySetup bDoubleSidedGeometry — 7.1.29절 PH6d2). 거짓이면
+    // ray와 길이 있는 sweep이 뒷면 삼각형을 건너뛴다. 다른 종류는 뜻이 없다.
+    bool doubleSided = false;
 
     static BodyShapeElement Box(const Vec3d& halfExtent) noexcept {
         BodyShapeElement element;

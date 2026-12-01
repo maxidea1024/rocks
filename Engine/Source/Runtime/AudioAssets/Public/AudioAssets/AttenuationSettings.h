@@ -45,7 +45,7 @@ public:
     explicit AttenuationSettings(Allocator& allocator) noexcept
         : customDistanceCurve(allocator), customLowPassAbsorptionCurve(allocator),
           customHighPassAbsorptionCurve(allocator), customPriorityAttenuationCurve(allocator),
-          busSends(allocator) {
+          customReverbSendCurve(allocator), busSends(allocator) {
     }
 
     // 거리 감쇠를 한다(UE bAttenuate).
@@ -125,6 +125,16 @@ public:
     ROCKS_PROPERTY() float occlusionLowPassFrequency = MaxAttenuationFilterFrequency;
     ROCKS_PROPERTY() float occlusionVolumeAttenuation = 1.0f;
     ROCKS_PROPERTY() float occlusionInterpolationSeconds = DefaultOcclusionInterpolationSeconds;
+    // 리버브 send(UE bEnableReverbSend 외 — 3.48.2절)다. wet 값은 [0, 1], 거리는 cm다.
+    // CustomCurve는 X = 정규화 거리, 값 [0, 1]로 자름.
+    ROCKS_PROPERTY() bool enableReverbSend = true;
+    ROCKS_PROPERTY() ReverbSendMethod reverbSendMethod = ReverbSendMethod::Linear;
+    ROCKS_PROPERTY() float reverbWetLevelMin = DefaultReverbWetLevelMin;
+    ROCKS_PROPERTY() float reverbWetLevelMax = DefaultReverbWetLevelMax;
+    ROCKS_PROPERTY() float reverbDistanceMin = DefaultReverbDistanceMin;
+    ROCKS_PROPERTY() float reverbDistanceMax = DefaultReverbDistanceMax;
+    ROCKS_PROPERTY() float manualReverbSendLevel = 0.0f;
+    ROCKS_PROPERTY() FloatCurveSource customReverbSendCurve;
     // 버스 send(UE bEnableSubmixSends·SubmixSendSettings — 3.45.7절, 최대 MaxMixBusSends)다. 단계는
     // 보지 않고 늘 post다(Pre면 스냅숏이 Warning을 내고 post로 쓴다).
     ROCKS_PROPERTY() bool enableBusSends = false;

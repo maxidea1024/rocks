@@ -92,6 +92,9 @@ internal static partial class MetaTests
         RegisterFieldFlags(context);
         RegisterEditorOnlyBlocks(context);
         RegisterGeneratedFormatter(context);
+        RegisterHeaderTokenizer(context);
+        RegisterHeaderParser(context);
+        RegisterTypeSpelling(context);
         RegisterClassFlags(context);
         RegisterStructs(context);
         RegisterShaderParameters(context);
