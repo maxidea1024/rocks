@@ -1,6 +1,6 @@
 ## 27. 리치 텍스트(UW4r — 9.1절)
 
-- 상태: 설계 개정 1(2026-12-01 — 초안 + 교차 검증 33건 반영). 이 장이 UW4r의 기준이다.
+- 상태: 설계 개정 2(2026-12-01 — 개정 1: 초안 + 교차 검증 33건 반영, 개정 2: UW4r4 구현 전 세부 — URL 열기·정책을 범용 층(Core `OpenUrl`·`UrlPolicy`, PlatformBase `LaunchUrl`)으로, 링크 데코레이션·초점 자식·툴팁·누름 초점 규칙). 이 장이 UW4r의 기준이다.
 - 지금은 UiWidget `RichTextBlockWidget`(이름 태그별 색·밑줄·취소선, 자체 닫힘 태그 이미지 데코레이터)뿐이라 에디터 부품이 쓸 수 없고 갤러리에도 없다. 글꼴(굵기·크기)을 바꿀 수 없고, 링크·인라인 Element·선택이 없다.
 - 목표: UiFramework `RichText` Element(UE `SRichTextBlock`·`FRichTextLayoutMarshaller`·`ITextDecorator`·`FSlateHyperlinkRun`·`FSlateImageRun`·`FSlateWidgetRun` 대응), 그 바탕(줄마다 기준선 배치, 여러 글꼴 셰이핑), 링크 열기. UiWidget `RichTextBlockWidget`은 이것을 감싼다.
 
@@ -16,7 +16,7 @@
 | `FSlateImageRun` | 아이콘 데코레이터 `<icon>` | SVG 벡터 brush |
 | `FSlateWidgetRun` | 인라인 Element | 앱 데코레이터 |
 | `FTextLayout` 줄 높이(run별 `GetMaxHeight`·`GetBaseLine`) | `TextLayoutModel` 클러스터 기준선 | 27.5 |
-| `FPlatformProcess::LaunchURL` | `platform::LaunchUrl`(PlatformBase) + `LinkService` | 27.10 |
+| `FPlatformProcess::LaunchURL` | Core `OpenUrl`·`UrlPolicy` + `platform::LaunchUrl`(PlatformBase) + UI `LinkService` | 27.10 |
 
 UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 
@@ -88,12 +88,14 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 
 ### 27.7 링크
 
-- 마크업: `<a href="https://…">글자</>`, `<a id="name">글자</>`, 둘 다 있어도 된다. 그 밖의 속성도 모두 링크에 남는다(UE는 속성 맵 전체를 `NavigateDelegate`로 넘긴다). href·id가 둘 다 없으면 실패(경고).
-- 모양(UE `"Hyperlink"` 534–538행 — 보통 점선 밑줄 `HyperlinkDotted`, hover 실선 `HyperlinkUnderline`): 스타일 `Hyperlink`(글자색 `Primary`), 보통 1 px 점선 밑줄, hover·초점 실선 밑줄. 점선은 편집 텍스트 조합 밑줄 그리기(22장 — 1 px 칠·빔 조각)를 공용 도우미로 옮겨 같이 쓴다. 글자 글꼴은 바깥 run 스타일 + `style` 속성(27.1).
-- 툴팁: href가 있으면 href 전체를 툴팁으로 보인다(UE `SlateHyperlinkRun.cpp` 91–99행 — 보이는 글자와 실제 주소가 다른 링크를 사용자가 알아챈다). 앱이 툴팁을 끌 수 있다.
-- 초점(UE는 링크 블록마다 focusable `SButton`): 링크마다 보이지 않는 초점 자식(`RichTextLinkTarget` — 크기는 첫 보이는 조각 상자, `HitTestInvisible`, 초점 가능)을 둔다. 그래서 Tab·Shift+Tab은 Application 탐색 그대로 링크 사이를 돌고 밖으로 나간다(들어온 방향을 따로 알 필요가 없다). 초점 자식이 Enter·Space(확인 동작)를 받아 연다. 초점 외곽선은 `RichText`가 그 링크의 모든 조각을 감싸 그린다(자식은 `OnQueryShowFocus` 거짓).
-- 마우스: 포인터 아래 클러스터가 링크면 그 링크(모든 줄 조각) hover, 커서 Hand. 왼쪽 누름 → 같은 링크 위 놓음(끌기 문턱 안)이면 연다. 문턱을 넘으면 선택(27.8 — 선택이 꺼져 있으면 아무것도 안 함). 링크 안 아이콘을 눌러도 링크다. 링크 안 링크는 안쪽이 이긴다.
-- 열기: `SetOnLinkClicked(Delegate<bool(const RichTextLink&)>)`(href·id·속성)가 참을 돌려주면 끝이다. 거짓이거나 묶이지 않았으면 href를 `LinkService`(27.10)로 연다. href 없이 처리되지 않은 id 링크는 경고 로그.
+- 마크업: `<a href="https://…">글자</>`, `<a id="name">글자</>`, 둘 다 있어도 된다. 그 밖의 속성도 모두 링크에 남는다(UE는 속성 맵 전체를 `NavigateDelegate`로 넘긴다). href·id가 둘 다 없거나 빈 값이면 실패(경고). 자체 닫힘 `<a …/>`는 내용이 없어 링크도 없다(실패 — 경고).
+- 링크 데코레이터(`RichTextLinkDecorator` — 아이콘과 같은 기본 데코레이터, 아이콘 다음에 본다): 이름 `a`. 결과는 스타일 run이고 `RichTextDecoration::link`가 참이다. 앱 데코레이터도 `link`를 참으로 돌려 링크를 만들 수 있다(예: `<doc page="…">` — 링크 값은 그 태그의 속성 전체다). 링크의 스타일 = 바깥 합성 스타일 ⊕ 스타일 집합 `Hyperlink`(있으면) ⊕ `style` 속성이 가리키는 집합 스타일(없는 이름이면 경고 한 번) ⊕ 데코레이터가 준 style.
+- 모양(UE `"Hyperlink"` 534–538행 — 보통 점선 밑줄 `HyperlinkDotted`, hover 실선 `HyperlinkUnderline`): 스타일 `Hyperlink`(글자색 `Primary`), 보통 1 px 점선 밑줄, hover·초점 실선 밑줄. 점선은 편집 텍스트 조합 밑줄 그리기(22장 — 1 px 칠·빔 조각)를 공용 도우미로 옮겨 같이 쓴다. 글자 글꼴은 바깥 run 스타일 + `style` 속성(27.1). 밑줄 종류는 클러스터 장식(`LabelDecoration::underline`)으로 바꾼다 — hover·초점이 바뀌면 `SetDecorations`만 부른다(다시 셰이핑·배치하지 않는다). 링크 안의 객체 클러스터에는 밑줄을 긋지 않는다.
+- 링크 값(`RichTextLink` — 콜백 동안만 유효한 보기): 번호(문서 순서), `Href()`·`Id()`(없으면 빈 값), 속성 전체(이름·이스케이프를 푼 값). `RichText`가 태그 속성을 복사해 둔다(마크업 분석 결과는 Rebuild 뒤 버린다).
+- 툴팁: href가 있으면 href 전체를 툴팁으로 보인다(UE `SlateHyperlinkRun.cpp` 91–99행 — 보이는 글자와 실제 주소가 다른 링크를 사용자가 알아챈다). `SetLinkToolTips(false)`로 끈다(기본 켬). `RichText`의 툴팁 칸은 `RichText`가 쓴다: 처음에 factory를 달고 hover 링크가 바뀌면 다시 달아 revision을 올린다(Application이 툴팁을 닫고 새 링크로 다시 연다). href 없는 링크·링크 밖에서는 factory가 NotFound(툴팁 없음)다. 그래서 앱은 `RichText`에 `SetToolTipFactory`를 직접 쓰지 않는다(덮인다 — 전체 툴팁이 필요하면 감싸는 요소에 단다). 툴팁 글자는 `TextShaper::Shape`로 셰이핑한 `ToolTip` 글자(기본 툴팁 글꼴 크기)다.
+- 초점(UE는 링크 블록마다 focusable `SButton`): 링크마다 보이지 않는 초점 자식(`RichTextLinkTarget` — UiFramework Private 형식, 크기는 첫 보이는 조각 상자, 아무것도 그리지 않음, 초점 가능)을 둔다. 보이기 값은 Visible이다(Application Tab 수집은 `HitTestInvisible` 하위를 건너뛴다) — 대신 `RichText::HitTestChildren`이 자식 목록 끝의 초점 자식을 빼서 누름·hover·커서는 `RichText`가 받는다. 그래서 Tab·Shift+Tab은 Application 탐색 그대로 링크 사이를 돌고 밖으로 나간다(들어온 방향을 따로 알 필요가 없다). 초점 자식이 Enter·Space(확인 동작 `NavigationAction::Accept`, 반복 아닌 KeyDown)를 받아 연다. 말줄임으로 조각이 하나도 보이지 않는 링크의 초점 자식은 초점을 받지 않는다(`SupportsKeyboardFocus` 거짓). 초점 외곽선: 초점 자식은 외곽선 brush가 없고(`FocusOutlineBrush` nullptr — 첫 조각만 감싸는 상자를 그리지 않는다), `OnQueryShowFocus`는 기본(Application 규칙 — 키보드·패드 이동이면 보임)이다. 초점 자식의 외곽선이 켜져 있으면 `RichText`가 그 링크의 보이는 조각마다 `FocusOutlineStyle()`을 그린다.
+- 마우스: 포인터 아래 클러스터가 링크면 그 링크(모든 줄 조각) hover, 커서 Hand. 판정은 보이는 클러스터(말줄임 이동 반영)의 줄 높이 상자다. 왼쪽 누름(터치 포함) → capture, 같은 링크 위 놓음(끌기 문턱 `PointerDragThreshold` 안)이면 연다. 문턱을 넘으면 선택(27.8 — 선택이 꺼져 있으면 아무것도 안 함). 누름은 키보드 초점을 옮기지 않는다(UE `SButton`은 누른 링크로 초점을 옮긴다 — 편집 중인 칸의 초점을 빼앗지 않게 Rocks는 옮기지 않는다). 취소·capture 잃음은 누름을 버린다. 링크 안 아이콘을 눌러도 링크다. 링크 안 링크는 안쪽이 이긴다. 인라인 Element는 자기 입력이 먼저다(그 자리는 링크 판정을 하지 않는다).
+- 열기: `SetOnLinkClicked(Delegate<bool(const RichTextLink&)>)`(href·id·속성)가 참을 돌려주면 끝이다. 거짓이거나 묶이지 않았으면 href를 `LinkService`(27.10)로 연다. href 없이 처리되지 않은 id 링크는 경고 로그. 콜백 안에서 앱이 `SetText`로 링크를 바꿀 수 있어, 서비스로 넘길 href는 콜백 전에 복사해 둔다. 서비스 실패는 `RichText`가 오류 이름과 함께 경고 로그를 남긴다.
 - 접근성: 링크마다 `AccessibleRole::Link` 노드는 UW4e 범위다. `RichText` 접근 글자는 원문(태그 없음, 객체는 alt — 27.9).
 
 ### 27.8 읽기 전용 선택·복사(Rocks 추가)
@@ -114,13 +116,16 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - 넘침 표: 지금 `OnPaint`에서 그때그때 하던 넘침 계산(End·MultiLineEnd·Middle·Start — 오른쪽 조각을 x로 옮겨 그림)을 Arrange에서 한 번 한다. 결과 `VisibleSegments()`(줄마다 보이는 시각 클러스터 구간 + x 이동량 + 표지 자리)를 공개하고 그리기·히트·`RichText` 자식 배치가 같이 쓴다. 표지 "…"는 `line.baseline − 표지 ascent`에 둔다. 숨은 클러스터의 객체는 배치 크기 0 + `HitTestInvisible`, 링크는 판정에서 빠진다.
 - 툴팁·접근 글자: `RichText`가 전체 글자 툴팁 factory와 `DefaultAccessibleText`를 재정의한다(U+FFFC → alt로 바꾼 원문).
 
-### 27.10 링크 열기 — `platform::LaunchUrl`·`LinkPolicy`·`LinkService`
+### 27.10 링크 열기 — 범용 `OpenUrl`·`UrlPolicy`(Core), `platform::LaunchUrl`(PlatformBase), UI 연결 `LinkService`
 
-- 플랫폼(PlatformBase `Platform/LaunchUrl.h` — UE `FPlatformProcess::LaunchURL`, 프로세스·셸 기능이 있는 곳이다): `Result<void> LaunchUrl(StringView url)`. 정책은 거르지 않는다(호출자가 거른다 — 아래).
-  - Win64(UE `WindowsPlatformProcess.cpp` 350–509행): http·https는 `AssocQueryStringW(ASSOCSTR_COMMAND, "http", "open")`로 기본 브라우저 명령을 얻어 `%1`에 URL을 넣고 `CreateProcessW`로 직접 실행한다(UE — `ShellExecute`를 피한다). 명령을 얻지 못하면 원인을 경고 로그로 남기고 `ShellExecuteExW`로 연다(UE 마지막 대체 경로와 같다). 그 밖의 허용 스킴(mailto 등)은 `ShellExecuteExW(SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI)`, 실패는 `GetLastError` → 오류·경고 로그. 셸 호출은 COM STA 스레드(게임·UI lane — TSF가 이미 STA로 초기화)에서 부르고, 동기 호출이라 짧게 막힐 수 있다(UE와 같다).
-  - Android·Mac·그 밖: 이 단계에서는 `Unsupported`(Android는 PlatformBase에 JNI 다리가 없다 — Android 단계 AP에서 `ACTION_VIEW` Intent, Mac은 Mac 확인 단계에서 `NSWorkspace`/`LSOpenCFURLRef` — 둘 다 그때 기록에 남긴다). 호출자가 경고 로그를 남긴다(동작하는 척하지 않는다).
-- 정책(UiCore `LinkPolicy` — 플랫폼 무관, 시험 가능): 앞뒤 공백은 실패(자르지 않는다), 제어 문자(0x00–0x1F·0x7F)와 유니코드 방향 제어(U+202A–202E·U+2066–2069 — 표시 위조)는 거부, 길이 상한 2048 byte(브라우저·셸 한도 — 이름 있는 상수). 스킴 = RFC 3986 `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"`, 대소문자 무시. 기본 허용 `http`·`https`·`mailto`. 스킴 없음(상대 경로)·한 글자(`C:\…`)·목록 밖(`file:`·`javascript:` 등)은 거부. 앱이 허용 스킴을 더하거나 뺀다.
-- 서비스(UiCore `LinkService` — 커서·스크린 색 서비스와 같은 방식): `Result<void> OpenLink(StringView url)`, `UiHostServices::SetLinkService`. 클립보드처럼 `ui::Platform` 함수 포인터가 아니라 서비스인 이유: 앱 전체에서 정책·가로채기를 한 곳에서 바꾼다(UE `ShouldLaunchUrl`·`LaunchURLOverrideDelegate`는 전역). 호스트 구현(UiDemo `DemoLinkService`): 정책 판정 → `platform::LaunchUrl`. 거부·실패는 원인과 함께 경고 로그. 서비스가 없으면 `RichText`가 경고 로그.
+URL 열기는 UI 전용이 아니다(게임의 상점 페이지·콘솔 명령·에디터 도움말도 같다 — 사용자 지적 2026-12-01). 그래서 정책과 열기는 범용 층에 두고, UI는 연결점(`LinkService`)만 가진다. 개정 1·2 초안의 UiCore `LinkPolicy`와 PlatformWindow `LaunchUrl`은 쓰지 않는다(PlatformWindow는 창·입력 backend라 URL 열기와 상관이 없다).
+
+- 플랫폼(PlatformBase `Platform/LaunchUrl.h` — UE `FPlatformProcess::LaunchURL`과 같은 프로세스 층): `FileStatus LaunchUrl(const char* url, usize bytes, UrlLaunchReport& report)`. 정책은 거르지 않는다. PlatformBase는 로그를 남기지 못하므로 실제 경로(`DefaultBrowser`·`Shell`·`ShellAfterBrowserFailure`)와 브라우저 직접 실행이 멈춘 단계(`QueryCommand`·`CommandShape`·`BuildCommandLine`·`StartProcess`)·OS 오류를 `report`에 돌려준다 — 호출자(`OpenUrl`)가 로그로 남긴다(조용한 대체가 아니다). 빈 URL·NUL·큰따옴표(명령줄 인용이 깨진다)는 InvalidArgument, 잘못된 UTF-8은 InvalidArgument.
+  - Win64(UE `WindowsPlatformProcess.cpp` 350–509행): 스킴이 http·https면 `AssocQueryStringW(ASSOCF_NOTRUNCATE | ASSOCF_IS_PROTOCOL, ASSOCSTR_COMMAND, "http", "open")`로 기본 브라우저 명령을 얻고(버퍼가 모자라면 한 번 다시), 첫 따옴표 쌍을 실행 파일, 나머지를 인자로 나눠 `%1`을 모두 URL로 바꾸고(없으면 끝에 `"URL"` — UE와 같다) `CreateProcessW`로 직접 실행한다(핸들 상속 없음, `DETACHED_PROCESS`, 핸들은 바로 닫는다 — UE `CreateProc` detached). 어느 단계든 실패하면 `ShellExecuteExW`로 연다(UE 마지막 대체 경로). 그 밖의 스킴(mailto 등)은 `ShellExecuteExW("open", SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI)`. 셸 실패: 연결된 앱 없음(`ERROR_NO_ASSOCIATION`·`ERROR_FILE_NOT_FOUND`)은 NotFound, 그 밖은 SystemError(nativeError = GetLastError). 셸 호출은 COM STA 스레드(게임·UI lane — TSF가 이미 STA로 초기화)에서 부르고, 동기 호출이라 짧게 막힐 수 있다(UE와 같다). PlatformBase가 Windows에서 shell32·shlwapi를 링크한다.
+  - Android·Mac(Posix 판): 입력 검사 뒤 Unsupported(Android 단계 AP에서 `ACTION_VIEW` Intent, Mac 확인 단계에서 `NSWorkspace`/`LSOpenCFURLRef` — 둘 다 그때 기록에 남긴다).
+- 정책(Core `Core/Text/UrlPolicy.h`·`UrlVerdict.h` — 플랫폼 무관, 시험 가능): `UrlVerdict Check(StringView url) const`가 판정 하나를 돌려준다(`UrlVerdictName`으로 로그). 순서: 빈 값 `Empty` → 길이 상한 2048 byte(`UrlPolicy::MaxUrlBytes`, 브라우저·셸 한도) `TooLong` → RFC 3986 문법(Core `TryParseUri` 재사용 — 공백·제어 문자·큰따옴표·비ASCII·잘못된 %HH, 앞뒤 공백도 문법 오류다) `Malformed` → 스킴 없음(상대 참조) `NoScheme` → 한 글자 스킴(`C:/…`) `DriveLetter` → 허용 목록 밖(`file:`·`javascript:` 등) `SchemeNotAllowed`. 비ASCII는 문법 오류라 유니코드 방향 제어(표시 위조)도 걸린다 — 국제화 주소는 percent-encoding해서 쓴다(개정 2 초안의 "비ASCII IRI 허용"을 바꾼다: 문법 검사를 하나로 두고, 위조 문자를 따로 나열하지 않는다). 허용 스킴은 대소문자 무시, 기본 `http`·`https`·`mailto`(생성 때 단다 — `AllowScheme`·`DisallowScheme`·`IsSchemeAllowed`, 스킴 문법이 틀리거나 한 글자면 InvalidArgument).
+- 범용 진입점(Core `Core/App/OpenUrl.h`): `Result<void> OpenUrl(const UrlPolicy&, StringView url)` — 정책 판정(거부는 판정 이름과 경고 로그, InvalidArgument) → `platform::LaunchUrl` → 셸 대체가 있었으면 멈춘 단계·OS 오류 경고 로그 → 실패는 `FileErrorCode`로 바꾼 오류와 경고 로그. UI 밖 코드는 이것을 직접 부른다.
+- UI 연결(UiCore `LinkService` — 커서·화면 색 서비스와 같은 방식): `Result<void> OpenLink(StringView url)`, `UiHostServices::SetLinkService`·`Link()`, `Application::SetLinkService`. 클립보드처럼 `ui::Platform` 함수 포인터가 아니라 서비스인 이유: 앱이 UI 링크의 정책·가로채기를 한 곳에서 바꾼다(UE `ShouldLaunchUrl`·`LaunchURLOverrideDelegate`는 전역). 호스트 구현(UiDemo `DemoLinkService`)은 자기 `UrlPolicy`로 `OpenUrl`을 부른다. 서비스가 없으면 `RichText`가 경고 로그(헤드리스·self-test — self-test는 가짜 서비스를 달아 실제 브라우저를 띄우지 않는다). UiDemo는 창마다 단다.
 - `Hyperlink`(UW4c)·마크다운 링크(UW4m)도 같은 서비스로 연다.
 
 ### 27.11 Widget 층
@@ -130,9 +135,9 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 
 ### 27.12 파일
 
-- UiFramework `Public/UiFramework/Text/RichText/`: `RichText.h`, `RichTextRunStyle.h`, `RichTextStyleSet.h`, `RichTextDecorator.h`, `RichTextDecoration.h`, `RichTextInlineObject.h`, `RichTextLink.h`, `RichTextMarkup.h`(파서 결과·`ParseRichTextMarkup`), `RichTextIconDecorator.h`, `RichTextLinkDecorator.h`, `RichTextLinkTarget.h`. `Private/Text/RichText/`에 같은 이름 cpp.
+- UiFramework `Public/UiFramework/Text/RichText/`: `RichText.h`, `RichTextRunStyle.h`, `RichTextStyleSet.h`, `RichTextDecorator.h`, `RichTextDecoration.h`, `RichTextObjectKind.h`, `RichTextTagView.h`, `RichTextLink.h`, `RichTextMarkup.h`, `RichTextIconDecorator.h`, `RichTextLinkDecorator.h`. `Private/Text/RichText/`에 같은 이름 cpp와 `RichTextLinkTarget.h/.cpp`(초점 자식 — 앱이 쓰지 않는 형식이라 Private), `RichTextLinks.cpp`(`RichText`의 링크 판정·입력·그리기 — 본체 파일을 나눈다).
 - UiFramework `Text/TextShapeRun.h`·`ParagraphShapeOptions.h`, TextLayout `ShapeParagraphRuns`(`TextLayout/TextParagraphShaper.h`).
-- UiCore `LinkPolicy.h`·`LinkService.h`, PlatformBase `Platform/LaunchUrl.h`(+ `Private/Win64/LaunchUrl.cpp`, `Private/Common/UnsupportedLaunchUrl.cpp` 등 백엔드 배치는 그 모듈 규칙).
+- Core `Core/Text/UrlPolicy.h`·`UrlVerdict.h`(+ `Private/Text/UrlPolicy.cpp`), `Core/App/OpenUrl.h`(+ `Private/App/OpenUrl.cpp`), 시험 `Core/Tests/UrlPolicyTests.cpp`. PlatformBase `Platform/LaunchUrl.h`(+ `Private/Win64/LaunchUrl.cpp`, `Private/Posix/LaunchUrl.cpp`). UiCore `LinkService.h`. UiDemo `DemoLinkService.h/.cpp`.
 
 ### 27.13 갤러리·self-test
 
@@ -148,7 +153,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - 레이블: `SetDecorations`가 배치를 바꾸지 않음, `SetObjectMetrics` 다시 줄 나누기, 넘침 표(End·Middle·Start 오른쪽 조각 x·표지 기준선), 숨은 객체.
 - 링크: hover·커서·점선/실선, 누름·끌기 문턱, 링크 안 아이콘, 링크 안 링크, 여러 줄·RTL 조각 전체 강조, Tab·Shift+Tab·Enter(초점 자식), 콜백 참·거짓 → 서비스, 서비스 없음 경고, href 툴팁.
 - 선택: 끌기(링크 위 시작 포함)·Shift·두 번·세 번, Ctrl+A·C(가짜 클립보드), 객체 alt, Esc, 마크업 바꾸면 선택·hover 지움, 초점 잃으면 흐린 색, 선택 꺼짐이면 초점 빼앗지 않음.
-- 정책: 허용·거부·대소문자·빈 스킴·드라이브 경로·`file:`·`javascript:`·앞뒤 공백·제어 문자·방향 제어 문자·길이 상한·앱 추가 스킴.
+- 정책(Core `UrlPolicy_`): 허용·거부·대소문자·빈 값·스킴 없음·드라이브 경로(`C:/`·`C:\`)·`file:`·`javascript:`·앞뒤 공백·공백·큰따옴표·제어 문자·NUL·방향 제어·비ASCII·잘못된 %HH·길이 상한 경계·앱 추가·제거 스킴·잘못된 스킴 이름, `OpenUrl` 거부는 플랫폼에 가지 않음, `LaunchUrl` 입력 거부(null·큰따옴표·NUL).
 - 데코레이터: 등록 순서·`Supports`, 실패 경고와 바깥 스타일 내용, 알 수 없는 이름 경고 한 번, 인라인 Element 자식·입력·원하는 크기 변경 재배치, 아이콘 키 없음 실패, 배율 변경.
 
 ### 27.15 단계
@@ -156,7 +161,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - **UW4r1 레이블 바탕**: `TextCluster` `hasMetrics`·ascent·descent, `TextLine` baseline, `TextLayoutModel` 줄 누적·HitTest, `TextLabel` baseline 인자·글리프 세로 위치·`LabelDecoration`(ColorRef·highlight·점선·밑줄 값)·`SetDecorations`·`SetObjectMetrics`·넘침 표(Arrange)·표지 기준선, 점선 공용 도우미(편집 텍스트도 사용). 시험.
 - **UW4r2 셰이핑**: `text::ShapeParagraphRuns`(세그먼트·HarfBuzz 문맥·객체), `ShapeRunRequest` 문맥 필드, `TextShaper::ShapeRuns`·`Resolve`·기본 구현, `DemoTextShaper`, 시험 셰이퍼. 시험.
 - **UW4r3 RichText 본체**: 마크업 파서 이동·확장, 스타일·합성·기본 집합, 데코레이터·아이콘, `RichText`(run 만들기·스타일 입히기·객체 배치·넘침 연동·툴팁·접근 글자·경고), `RichTextBlockWidget` 교체(UiWidget 옛 형식 삭제), 갤러리 행, self-test 220–222.
-- **UW4r4 링크**: 링크 데코레이터·초점 자식·hover·커서·누름·키보드·툴팁·콜백, `LinkPolicy`·`LinkService`·`UiHostServices`, `platform::LaunchUrl`(Win64·나머지 Unsupported), `DemoLinkService`, 갤러리 행, self-test 223–226.
+- **UW4r4 링크**: 링크 데코레이터·초점 자식·hover·커서·누름·키보드·툴팁·콜백, Core `UrlPolicy`·`OpenUrl`, PlatformBase `platform::LaunchUrl`(Win64·나머지 Unsupported), UiCore `LinkService`·`UiHostServices`, `DemoLinkService`, 갤러리 행, self-test 223–226.
 - **UW4r5 선택·복사**: 선택·복사·문맥 메뉴·초점 규칙, 갤러리 행, self-test 227–229.
 - 리뷰어 한 명이 UW4r 끝에 교차 검증한다. 사람 확인(링크로 브라우저 열기, 기준선·점선 밑줄 모양)은 끝에 모아서 묻는다.
-- 진행(2026-12-01): UW4r1 3330ed293, UW4r2 9f7083725, UW4r3(이 커밋 — 마크업 파서·스타일 합성·아이콘 데코레이터·RichText·위젯 교체·Text 탭 RICH TEXT·self-test 220–222. Widget `RichTextStyle`은 이름·밑줄·취소선·tint만 — 글꼴 칸은 Widget 속성 Optional 지원 뒤). 다음 UW4r4.
+- 진행(2026-12-01): UW4r1 3330ed293, UW4r2 9f7083725, UW4r3 215efc1d7(마크업 파서·스타일 합성·아이콘 데코레이터·RichText·위젯 교체·Text 탭 RICH TEXT·self-test 220–222. Widget `RichTextStyle`은 이름·밑줄·취소선·tint만 — 글꼴 칸은 Widget 속성 Optional 지원 뒤). UW4r4(이 커밋 — 링크 데코레이터·초점 자식·hover·커서·누름·Tab·Enter·href 툴팁·콜백, 범용 Core `UrlPolicy`·`OpenUrl` + PlatformBase `LaunchUrl`, UiCore `LinkService`, UiDemo `DemoLinkService`, 갤러리 Links 행, self-test 223–226). 다음 UW4r5. Widget `linkClicked` 이벤트 필드는 위젯 이벤트 결정(9.1절 후속)과 함께 한다 — UW4r4는 Element 층까지.

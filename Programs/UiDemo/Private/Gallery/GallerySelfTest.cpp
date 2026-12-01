@@ -6,6 +6,7 @@
 #include "Outliner/OutlinerView.h"
 #include "RichText/GalleryRichTextSamples.h"
 
+#include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
 #include <Core/ScopeExit.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -93,7 +94,27 @@ enum Failure : int {
     BrowserFolderRowFailed = 215,
     RichTextBaselineFailed = 220,
     RichTextElementFailed = 221,
-    RichTextIconFailed = 222
+    RichTextIconFailed = 222,
+    RichTextLinkHoverFailed = 223,
+    RichTextLinkCallbackFailed = 224,
+    RichTextLinkServiceFailed = 225,
+    RichTextLinkFocusFailed = 226
+};
+
+// 링크 견본이 연 URL을 기록하는 가짜 서비스다(self-test는 실제 브라우저를 띄우지 않는다).
+class SelfTestLinkService final : public LinkService {
+public:
+    explicit SelfTestLinkService(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    Result<void> OpenLink(StringView url) noexcept override {
+        ++calls;
+        (void)last.TryAssign(url);
+        return Result<void>::Success();
+    }
+
+    String last;
+    uint32 calls = 0;
 };
 
 Optional<Vec2> Center(const Element* element) noexcept {
@@ -737,11 +758,95 @@ bool HasOutline(const CacheRoot& cache, const Element& within, LinearColor outli
     return false;
 }
 
+// 링크 견본의 index번 링크 첫 조각 가운데(창 좌표)다.
+Optional<Vec2> LinkPoint(const RichText& rich, usize index) noexcept {
+    const Optional<Box2<float>> bounds = rich.LinkBounds(index);
+    if (!bounds) {
+        return {};
+    }
+
+    return rich.GetGeometry().render.Apply((bounds->min + bounds->max) * 0.5f);
+}
+
+// 레이블 장식 중 실선 밑줄 수다(링크 hover·초점 표시).
+usize SolidUnderlines(const RichText& rich) noexcept {
+    usize count = 0;
+    for (const LabelDecoration& decoration : rich.Label()->Decorations()) {
+        count += decoration.underline == LabelUnderline::Solid ? 1 : 0;
+    }
+
+    return count;
+}
+
+// 리치 텍스트 링크(27.13절 — 223–226): hover면 커서 Hand·실선 밑줄, id 링크는 콜백(누른 횟수),
+// href 링크는 LinkService(가짜 — 브라우저를 띄우지 않는다), Tab이 첫 링크 초점 자식으로 간다.
+int VerifyRichTextLinks(Allocator& allocator, Application& app, GalleryRichTextSamples& samples,
+                        const Geometry& viewport) noexcept {
+    if (!samples.links || samples.links->LinkCount() != 2 ||
+        !Reveal(app, *samples.links, viewport)) {
+        return RichTextLinkHoverFailed;
+    }
+
+    auto made = SharedPtr<SelfTestLinkService>::TryMake(allocator, allocator);
+    if (!made || !app.SetLinkService(made.Value())) {
+        return RichTextLinkServiceFailed;
+    }
+
+    const SharedPtr<SelfTestLinkService> service = made.Value();
+    ROCKS_ON_SCOPE_EXIT {
+        (void)app.SetLinkService({});
+    };
+    const Optional<Vec2> href = LinkPoint(*samples.links, 0);
+    if (!href || !app.RoutePointer({PointerEventType::Move, *href}) ||
+        samples.links->HoveredLink() != 0 ||
+        app.QueryMouseCursor(*href, 0) != input::MouseCursor::Hand ||
+        SolidUnderlines(*samples.links) == 0) {
+        return RichTextLinkHoverFailed;
+    }
+
+    // 링크 밖으로 나가면 점선으로 돌아온다.
+    const Vec2 outside =
+        samples.links->GetGeometry().render.Apply({samples.links->GetGeometry().size.x + 1, 1});
+    if (!app.RoutePointer({PointerEventType::Move, outside}) ||
+        SolidUnderlines(*samples.links) != 0) {
+        return RichTextLinkHoverFailed;
+    }
+
+    // 224: id 링크는 콜백이 처리한다(서비스로 가지 않는다).
+    const Optional<Vec2> counter = LinkPoint(*samples.links, 1);
+    const uint32 before = samples.linkClicks;
+    if (!counter || !Click(app, *counter) || samples.linkClicks != before + 1 ||
+        service->calls != 0) {
+        return RichTextLinkCallbackFailed;
+    }
+
+    // 225: href 링크는 LinkService로 연다(콜백 안 SetText로 링크가 새로 만들어졌다 — 다시 잰다).
+    if (!app.UpdatePaintCache(viewport, 1)) {
+        return RichTextLinkServiceFailed;
+    }
+
+    const Optional<Vec2> again = LinkPoint(*samples.links, 0);
+    if (!again || !Click(app, *again) || service->calls != 1 ||
+        service->last.View() != samples.links->Link(0).Href()) {
+        return RichTextLinkServiceFailed;
+    }
+
+    // 226: 견본 안 Tab은 첫 링크 초점 자식으로 간다(외곽선이 켜진다).
+    auto moved = app.MoveFocusWithin(0, samples.links, true, false, FocusCause::Navigation);
+    const SharedPtr<Element> target = samples.links->LinkTarget(0);
+    if (!moved || !moved.Value() || app.GetFocus(0) != target || !target->IsFocusOutlineVisible() ||
+        SolidUnderlines(*samples.links) == 0) {
+        return RichTextLinkFocusFailed;
+    }
+
+    return 0;
+}
+
 // 리치 텍스트(Docs/Design/UiToolkit 27.13절): 한 줄의 크기가 다른 글자는 같은 기준선(배치 데이터 —
 // 줄 기준선 − 클러스터 ascent + ascent), 인라인 버튼은 자식으로 누름을 받고, 아이콘은 글자 사이
 // 자리에 놓인다.
-int VerifyRichText(Application& app, DockManager& area, GalleryRichTextSamples& samples,
-                   const Geometry& viewport) noexcept {
+int VerifyRichText(Allocator& allocator, Application& app, DockManager& area,
+                   GalleryRichTextSamples& samples, const Geometry& viewport) noexcept {
     if (!area.ActivateTab(GalleryWindow::TextTab) || !app.UpdatePaintCache(viewport, 1) ||
         !samples.styles || !samples.icons || !samples.element || !samples.button) {
         return RichTextBaselineFailed;
@@ -798,7 +903,7 @@ int VerifyRichText(Application& app, DockManager& area, GalleryRichTextSamples& 
         return RichTextIconFailed;
     }
 
-    return 0;
+    return VerifyRichTextLinks(allocator, app, samples, viewport);
 }
 
 } // namespace
@@ -850,7 +955,8 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return checked;
     }
 
-    if (int checked = VerifyRichText(app, *area, gallery.RichText(), viewport); checked != 0) {
+    if (int checked = VerifyRichText(allocator, app, *area, gallery.RichText(), viewport);
+        checked != 0) {
         return checked;
     }
 

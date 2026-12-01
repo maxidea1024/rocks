@@ -16,6 +16,10 @@ struct GalleryRichTextSamples {
     SharedPtr<RichText> element{};
     SharedPtr<Button> button{};
     uint32 clicks = 0;
+    // 링크(27.7절): 0번 href(https — 누르면 브라우저), 1번 id(누르면 linkClicks가 오르고 글자의
+    // 횟수가 바뀐다 — 콜백 안에서 SetText).
+    SharedPtr<RichText> links{};
+    uint32 linkClicks = 0;
 };
 
 } // namespace rocks::ui::gallery

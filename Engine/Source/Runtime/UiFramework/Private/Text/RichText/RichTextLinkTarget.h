@@ -1,0 +1,45 @@
+#pragma once
+
+#include <UiCore/Element.h>
+#include <UiCore/KeyEvent.h>
+#include <UiCore/KeyReply.h>
+
+namespace rocks::ui {
+
+class RichText;
+
+// 리치 텍스트 링크 하나의 키보드 초점 자리다(Docs/Design/UiToolkit 27.7절 — UE가 링크마다 두는
+// focusable SButton). RichText만 만든다. 보이지 않고 누름을 받지 않으며(HitTestInvisible), 크기는
+// 그 링크의 첫 보이는 조각이다. Tab·Shift+Tab은 Application 탐색 그대로 이 자식들 사이를 돈다.
+// 확인 동작(Enter·Space·패드 확인, 반복 아닌 KeyDown)이 링크를 연다. 외곽선은 그리지 않고(brush
+// 없음) RichText가 링크의 모든 조각을 감싸 그린다. 말줄임으로 조각이 하나도 보이지 않으면 초점을
+// 받지 않는다.
+class RichTextLinkTarget final : public Element {
+    ROCKS_UI_ELEMENT(RichTextLinkTarget, Element)
+
+public:
+    RichTextLinkTarget(Allocator& allocator, RichText& owner, usize index) noexcept;
+
+    usize Index() const noexcept;
+    void SetShown(bool shown) noexcept;
+    bool IsShown() const noexcept;
+    // 어느 사용자든 초점을 쥐고 있는지다.
+    bool HasFocus() const noexcept;
+    // 소유자 연결을 끊는다(RichText가 마크업을 바꾸거나 사라질 때 — 그 뒤 키·초점 통지를 보내지
+    // 않고 초점을 받지 않는다).
+    void Detach() noexcept;
+
+    bool SupportsKeyboardFocus() const noexcept override;
+    KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
+    void OnFocusReceived(uint32 user) noexcept override;
+    void OnFocusLost(uint32 user) noexcept override;
+    const StyleBrush* FocusOutlineBrush() const noexcept override;
+
+private:
+    RichText* owner_ = nullptr;
+    usize index_ = 0;
+    uint32 focusCount_ = 0;
+    bool shown_ = false;
+};
+
+} // namespace rocks::ui

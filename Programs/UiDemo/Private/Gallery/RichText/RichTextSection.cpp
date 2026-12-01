@@ -2,8 +2,11 @@
 
 #include "GalleryButtonDecorator.h"
 
+#include "../../DemoLog.h"
 #include "../../DemoTextShaper.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
 #include <UiFramework/Layout/Grid.h>
 #include <UiFramework/Layout/SizeBox.h>
 
@@ -31,6 +34,11 @@ constexpr StringView ElementMarkup = "Press <button label=\"OK\"/> to <Bold>cont
 constexpr StringView ParagraphMarkup =
     "A <Bold>wrapped</> paragraph keeps <Big>mixed</> sizes on each line's own baseline and "
     "breaks before and after inline <icon src=\"Common/Info\" alt=\"info\"/> objects.";
+// 링크 견본이다: href(브라우저 — 사람 확인)와 누른 횟수를 세는 id 링크(27.13절).
+constexpr StringView LinksMarkupFormat =
+    "Open <a href=\"https://example.com/\">example.com</> in the browser, or <a id=\"count\" "
+    "style=\"Bold\">count this click</> (clicked {} times)";
+constexpr StringView CountLinkId = "count";
 constexpr StringView EllipsisMarkup =
     "<Bold>Long</> rich text with <Code>code</> and an <icon src=\"Common/Settings\"/> icon that "
     "does not fit";
@@ -42,7 +50,20 @@ struct RichRowSpec {
     float width = 0;
     bool wrap = false;
     TextOverflow overflow = TextOverflow::Clip;
+    // 견본을 둘 자리(self-test 접근자)다.
+    SharedPtr<RichText>* sample = nullptr;
 };
+
+// 링크 견본 글자(누른 횟수 포함)를 만든다.
+Result<void> SetLinksText(Allocator& allocator, RichText& rich, uint32 clicks) noexcept {
+    StringBuilder<> markup(allocator);
+    if (auto formatted = markup.TryAppendFormat(LinksMarkupFormat, clicks); !formatted) {
+        return formatted;
+    }
+
+    auto text = Text::Invariant(allocator, markup.View());
+    return text ? rich.SetText(text.Value()) : Result<void>::Failure(text.Error());
+}
 
 } // namespace
 
@@ -57,9 +78,19 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
     }
 
     const RichRowSpec rows[] = {
-        {"Styles", "RichText — styles, nested Italic + Bold, sizes", StylesMarkup},
-        {"Inline icon", "<icon src=… color=… alt=…/>", IconsMarkup},
-        {"Inline element", "app decorator — Button child", ElementMarkup},
+        {"Styles", "RichText — styles, nested Italic + Bold, sizes", StylesMarkup, 0, false,
+         TextOverflow::Clip, &samples.styles},
+        {"Inline icon", "<icon src=… color=… alt=…/>", IconsMarkup, 0, false, TextOverflow::Clip,
+         &samples.icons},
+        {"Inline element", "app decorator — Button child", ElementMarkup, 0, false,
+         TextOverflow::Clip, &samples.element},
+        {"Links",
+         "<a href=…> opens the browser, <a id=…> runs the callback, Tab focuses",
+         {},
+         0,
+         false,
+         TextOverflow::Clip,
+         &samples.links},
         {"Wrapped", "auto wrap 320", ParagraphMarkup, RichParagraphWidth, true},
         {"Ellipsis - end", "overflow End", EllipsisMarkup, RichEllipsisWidth, false,
          TextOverflow::End},
@@ -104,8 +135,25 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
             ready = element.SetOverflow(spec.overflow);
         }
 
-        auto markup = Text::Invariant(allocator, spec.markup);
-        if (ready) {
+        // 링크 견본: id 링크를 누르면 횟수를 올리고 글자를 다시 만든다(콜백 안 SetText).
+        if (ready && spec.sample == &samples.links) {
+            element.SetOnLinkClicked(RichText::LinkClickedHandler::CreateLambda(
+                [&allocator, &samples, &element](const RichTextLink& link) noexcept {
+                    if (link.Id() != CountLinkId) {
+                        return false;
+                    }
+
+                    ++samples.linkClicks;
+                    if (auto set = SetLinksText(allocator, element, samples.linkClicks); !set) {
+                        Log::Warning(LogUiDemo, "The link sample could not be updated: {Error}",
+                                     ErrorCodeName(set.Error()));
+                    }
+
+                    return true;
+                }));
+            ready = SetLinksText(allocator, element, samples.linkClicks);
+        } else if (ready) {
+            auto markup = Text::Invariant(allocator, spec.markup);
             ready =
                 markup ? element.SetText(markup.Value()) : Result<void>::Failure(markup.Error());
         }
@@ -148,12 +196,8 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
             }
         }
 
-        if (row == 0) {
-            samples.styles = rich.Value();
-        } else if (row == 1) {
-            samples.icons = rich.Value();
-        } else if (row == 2) {
-            samples.element = rich.Value();
+        if (spec.sample) {
+            *spec.sample = rich.Value();
         }
     }
 

@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/FrameTime.h>
+#include <UiCore/LinkService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/TextInputService.h>
@@ -21,6 +22,7 @@ namespace rocks::ui {
 // - 텍스트 입력 서비스(19.2절): 편집 요소가 초점 때 Activate한다.
 // - 커서 서비스(23.5절): Application이 끄는 동안 커서를 잠그고 되돌린다.
 // - 화면 색 서비스(25.8절): 스포이드가 OS 커서 아래 화소를 읽는다. 없으면 스포이드가 비활성이다.
+// - 링크 서비스(27.10절): 리치 텍스트 링크 등이 href를 연다. 없으면 열지 않고 경고 로그다.
 // - 프레임 시각(20.3절): Application::BeginFrame이 정한다. 그리기 밖(속성 갱신·배치·입력)에서도
 //   같은 값을 읽는다.
 //
@@ -43,6 +45,9 @@ public:
     // 있고 없음이 바뀌면 StyleRevision이 오른다(서비스 유무로 활성이 바뀌는 부품이 다시 맞춘다).
     void SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept;
     const SharedPtr<ScreenColorService>& ScreenColor() const noexcept;
+
+    void SetLinkService(SharedPtr<LinkService> service) noexcept;
+    const SharedPtr<LinkService>& Link() const noexcept;
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
@@ -108,6 +113,7 @@ private:
     SharedPtr<TextInputService> textInput_;
     SharedPtr<CursorService> cursor_;
     SharedPtr<ScreenColorService> screenColor_;
+    SharedPtr<LinkService> link_;
     FrameTime time_{};
     SharedPtr<StyleRegistry> registry_;
     String appStyle_;

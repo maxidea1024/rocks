@@ -1,14 +1,19 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <Core/Math/Rect.h>
 #include <Localization/Text.h>
 #include <UiCore/Styles/TextStyle.h>
 #include <UiFramework/Text/RichText/RichTextDecorator.h>
 #include <UiFramework/Text/RichText/RichTextIconDecorator.h>
+#include <UiFramework/Text/RichText/RichTextLink.h>
+#include <UiFramework/Text/RichText/RichTextLinkDecorator.h>
 #include <UiFramework/Text/RichText/RichTextStyleSet.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
+
+class RichTextLinkTarget;
 
 // 리치 텍스트다(Docs/Design/UiToolkit 27장 — UE SRichTextBlock·FRichTextLayoutMarshaller). 읽기
 // 전용 컨테이너로, 자식은 글자 레이블(TextLabel)과 인라인 Element다(앱은 자식을 직접 더하지
@@ -21,11 +26,19 @@ namespace rocks::ui {
 // 인라인 객체(Element·아이콘·이미지)는 U+FFFC 클러스터 자리에 놓는다 — 아이콘·이미지는 글자 위에
 // 그리고, Element는 자식으로 입력을 받는다. 말줄임으로 숨은 객체는 크기 0으로 놓는다.
 //
+// 링크(27.7절 — <a href="…" id="…">): 보통 점선, hover·초점 실선 밑줄, 커서 Hand, href 툴팁. 왼쪽
+// 누름 → 같은 링크 위 놓음(끌기 문턱 안)이면 연다. 누름은 키보드 초점을 옮기지 않는다. 링크마다
+// 보이지 않는 초점 자식이 있어 Tab·Shift+Tab이 링크 사이를 돌고 Enter·Space로 연다. 열기는 클릭
+// 콜백(SetOnLinkClicked)이 먼저, 처리하지 않으면 href를 UiHostServices의 LinkService로 연다. 툴팁
+// 칸은 RichText가 쓴다 — 앱은 이 요소에 SetToolTipFactory를 쓰지 않는다(감싸는 요소에 단다).
+//
 // 사용 예:
 //   auto rich = SharedPtr<RichText>::TryMake(allocator, allocator, shaper);
 //   (void)rich.Value()->Initialize({.font = {.size = 10}});
 //   (void)rich.Value()->SetText(Text::Invariant(allocator, "Press <Bold>Save</> <icon
-//   src=\"Common/Save\"/>"));
+//   src=\"Common/Save\"/> or <a href=\"https://example.com\">read more</>"));
+//   rich.Value()->SetOnLinkClicked(RichText::LinkClickedHandler::CreateLambda(
+//       [](const RichTextLink& link) noexcept { return link.Id() == "settings"; }));
 class ROCKS_UIFRAMEWORK_API RichText final : public Element {
     ROCKS_UI_ELEMENT(RichText, Element)
 
@@ -62,14 +75,44 @@ public:
     RichTextObjectKind ObjectKind(usize index) const noexcept;
     Optional<Box2<float>> ObjectBounds(usize index) const noexcept;
 
+    // 링크 클릭 콜백이다(27.7절). 참이면 처리한 것이고, 거짓이거나 없으면 href를 LinkService로
+    // 연다. 콜백 안에서 SetText·Refresh를 불러도 된다(넘긴 link는 그 뒤 읽지 않는다). 콜백 안에서
+    // 이 함수를 다시 부르지 않는다.
+    using LinkClickedHandler = Delegate<bool(const RichTextLink&)>;
+    void SetOnLinkClicked(LinkClickedHandler&& handler) noexcept;
+    // href 툴팁을 켜고 끈다(기본 켬). 툴팁 칸을 다시 달지 못하면(할당 실패) 그 오류다.
+    Result<void> SetLinkToolTips(bool enabled) noexcept;
+    usize LinkCount() const noexcept;
+    // index번 링크 값이다(다음 SetText·Refresh까지 유효). 범위 밖이면 빈 링크다.
+    RichTextLink Link(usize index) const noexcept;
+    // 링크의 첫 보이는 조각 상자다(이 요소 로컬, 줄 높이). 말줄임으로 숨었으면 비어 있다.
+    Optional<Box2<float>> LinkBounds(usize index) const noexcept;
+    // 마우스가 올라간 링크 번호다. 없으면 MaxSize다.
+    usize HoveredLink() const noexcept;
+    // 링크의 키보드 초점 자식이다(Tab 대상 — 시험·초점 지정). 범위 밖이면 빈 포인터다.
+    SharedPtr<Element> LinkTarget(usize index) const noexcept;
+    // 링크를 연다(누름·Enter와 같은 경로). 콜백이 처리하면 성공. 아니면 href를 LinkService로 연
+    // 결과다. 실패: 범위 밖 InvalidArgument, href 없는 링크를 콜백이 처리하지 않음 NotFound, 서비스
+    // 없음 NotReady(모두 경고 로그 — 서비스 실패는 서비스가 남긴다).
+    Result<void> ActivateLink(usize index) noexcept;
+
     // 원문에서 객체 자리를 alt 글자로 바꾼 것이다(27.9절).
     StringView DefaultAccessibleText() const noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
+    input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
+    PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
+    void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
+
+protected:
+    // 링크 초점 자식은 누름을 받지 않는다(자식 끝에 둔다 — 레이블·인라인 Element만 hit 대상).
+    Span<const SharedPtr<Element>> HitTestChildren() const noexcept override;
 
 private:
+    friend class RichTextLinkTarget;
     // 해석한 run 스타일이다(기본 스타일에 합성한 결과).
     struct ResolvedStyle {
         FontStyle font{};
@@ -80,10 +123,21 @@ private:
     };
 
     // 원문 구간 하나다: 글자(style 번호) 또는 객체(object 번호).
+    // link는 그 구간이 속한 가장 안쪽 링크 번호(없으면 MaxSize)다.
     struct Segment {
         usize end = 0;
         bool object = false;
         usize index = 0;
+        usize link = MaxSize;
+    };
+
+    // 링크 하나다: 태그 속성 사본(data — 이름·값을 이어 둔다)과 초점 자식.
+    struct LinkRecord {
+        explicit LinkRecord(Allocator& allocator) noexcept;
+
+        String data;
+        Array<RichTextLink::Field> fields;
+        SharedPtr<RichTextLinkTarget> target{};
     };
 
     struct ObjectRecord {
@@ -110,6 +164,24 @@ private:
     void ObjectExtent(const ObjectRecord& object, Vec2 size, float& ascent,
                       float& descent) const noexcept;
     void WarnOnce(StringView name, StringView message) noexcept;
+    // 링크 태그의 속성을 복사하고 초점 자식을 만들어 links에 더한다.
+    Result<void> AddLink(const RichTextTagView& tag, Array<LinkRecord>& links) noexcept;
+    // 창 좌표 아래 링크 번호다(보이는 클러스터의 줄 높이 상자). 없으면 MaxSize다.
+    usize LinkAt(Vec2 window) const noexcept;
+    void SetHoveredLink(usize link) noexcept;
+    // 기본 장식에 hover·초점 링크의 실선 밑줄을 입혀 레이블에 준다(배치는 그대로).
+    void UpdateLinkDecorations() noexcept;
+    // 초점 자식이 초점을 얻거나 잃었다.
+    void OnLinkFocusChanged() noexcept;
+    Result<void> InstallToolTip() noexcept;
+    Result<SharedPtr<Element>> MakeLinkToolTip() noexcept;
+    // 보이는 클러스터를 시각 순서로 돈다: visit(클러스터 번호, 줄 높이 상자) — 거짓이면 멈춘다.
+    template <typename Visit>
+    void ForEachVisibleCluster(Visit&& visit) const noexcept;
+    // 초점 외곽선이 켜진 링크의 조각마다 외곽선을 그린다.
+    Result<void> PaintLinkFocus(PaintList& list, int32 layer) const noexcept;
+    // 앞 마크업의 초점 자식을 떼고 소유자 연결을 끊는다.
+    void DetachLinkTargets() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -118,6 +190,7 @@ private:
     RichTextStyleSet styles_;
     Array<SharedPtr<RichTextDecorator>> decorators_;
     SharedPtr<RichTextIconDecorator> iconDecorator_;
+    SharedPtr<RichTextLinkDecorator> linkDecorator_;
     SharedPtr<TextLabel> label_;
     String plain_;
     String accessible_;
@@ -125,6 +198,21 @@ private:
     Array<ResolvedStyle> resolved_;
     Array<Segment> segments_;
     Array<ObjectRecord> objects_;
+    Array<LinkRecord> links_;
+    // 클러스터마다 링크 번호(없으면 MaxSize)다.
+    Array<usize> clusterLinks_;
+    // hover·초점을 입히기 전 클러스터 장식이다(링크는 점선).
+    Array<LabelDecoration> baseDecorations_;
+    LinkClickedHandler onLinkClicked_;
+    usize hoveredLink_ = MaxSize;
+    // 누른 링크와 그 포인터다(놓을 때 같은 링크 위이고 끌지 않았으면 연다).
+    usize pressedLink_ = MaxSize;
+    Vec2 pressPosition_{};
+    PointerSource pressSource_ = PointerSource::Mouse;
+    uint32 pressUser_ = 0;
+    uint32 pressPointer_ = 0;
+    bool pressDragged_ = false;
+    bool linkToolTips_ = true;
     // 이번 마크업에서 이미 경고한 태그 이름이다.
     Array<String> warned_;
     TextOverflow overflow_ = TextOverflow::Clip;

@@ -3,6 +3,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Text/RichText/RichTextMarkup.h>
 
+#include "RichTextLinkTarget.h"
+
 namespace rocks::ui {
 
 namespace {
@@ -10,6 +12,9 @@ namespace {
 constexpr LogCategory LogRichText{"UiFramework.RichText"};
 // 인라인 객체 자리 문자(U+FFFC)다.
 constexpr StringView RichTextObjectText = "\xEF\xBF\xBC";
+// 링크 글자에 덮는 스타일 집합 이름과 링크 태그의 스타일 속성 이름이다(27.7절).
+constexpr StringView HyperlinkStyleName = "Hyperlink";
+constexpr StringView LinkStyleAttribute = "style";
 
 // 태그 판정이다.
 enum class RichTagMode : uint8 {
@@ -23,10 +28,23 @@ enum class RichTagMode : uint8 {
 RichText::RichText(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), styles_(allocator),
       decorators_(allocator), plain_(allocator), accessible_(allocator), altText_(allocator),
-      resolved_(allocator), segments_(allocator), objects_(allocator), warned_(allocator) {
+      resolved_(allocator), segments_(allocator), objects_(allocator), links_(allocator),
+      clusterLinks_(allocator), baseDecorations_(allocator), warned_(allocator) {
 }
 
-RichText::~RichText() noexcept = default;
+RichText::~RichText() noexcept {
+    // 초점 자식이 이 요소보다 오래 남아도(밖에서 쥔 참조) 이 요소를 부르지 않게 끊는다. 자식
+    // 목록 정리는 Element가 한다.
+    for (LinkRecord& link : links_) {
+        if (link.target) {
+            link.target->Detach();
+        }
+    }
+}
+
+RichText::LinkRecord::LinkRecord(Allocator& allocator) noexcept
+    : data(allocator), fields(allocator) {
+}
 
 Result<void> RichText::Initialize(const TextStyle& style) noexcept {
     if (initialized_) {
@@ -39,7 +57,8 @@ Result<void> RichText::Initialize(const TextStyle& style) noexcept {
 
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     auto icons = SharedPtr<RichTextIconDecorator>::TryMake(allocator_);
-    if (!label || !icons) {
+    auto links = SharedPtr<RichTextLinkDecorator>::TryMake(allocator_);
+    if (!label || !icons || !links) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -54,9 +73,14 @@ Result<void> RichText::Initialize(const TextStyle& style) noexcept {
 
     label_ = label.Value();
     iconDecorator_ = icons.Value();
+    linkDecorator_ = links.Value();
     style_ = style;
     label_->SetColor(style.color);
     initialized_ = true;
+    if (auto tip = InstallToolTip(); !tip) {
+        return tip;
+    }
+
     return Rebuild();
 }
 
@@ -255,7 +279,10 @@ Result<void> RichText::Rebuild() noexcept {
     Array<RichTextRunStyle> composed(allocator_);
     Array<bool> insideObject(allocator_);
     Array<usize> tagObjects(allocator_);
+    // 태그마다 자신이나 가장 가까운 조상 링크 번호다(없으면 MaxSize).
+    Array<usize> tagLinks(allocator_);
     Array<ObjectRecord> objects(allocator_);
+    Array<LinkRecord> links(allocator_);
     String altText(allocator_);
     for (usize i = 0; i < tags.Size(); ++i) {
         const RichTextMarkup::Tag& tag = tags[i];
@@ -266,6 +293,7 @@ Result<void> RichText::Rebuild() noexcept {
         RichTagMode mode = RichTagMode::Unknown;
         RichTextRunStyle own{};
         usize objectIndex = 0;
+        usize linkIndex = hasParent ? tagLinks[tag.parent] : MaxSize;
         const RichTextTagView view(markup, tag);
         if (!hidden) {
             RichTextDecorator* decorator = nullptr;
@@ -278,6 +306,10 @@ Result<void> RichText::Rebuild() noexcept {
 
             if (!decorator && iconDecorator_->Supports(view)) {
                 decorator = iconDecorator_.Get();
+            }
+
+            if (!decorator && linkDecorator_->Supports(view)) {
+                decorator = linkDecorator_.Get();
             }
 
             if (decorator) {
@@ -295,6 +327,27 @@ Result<void> RichText::Rebuild() noexcept {
                 } else if (!decoration.Value().object) {
                     mode = RichTagMode::Style;
                     own = decoration.Value().style;
+                    // 링크: 바깥 + Hyperlink + style 속성의 집합 스타일 + 데코레이터 style(27.7절).
+                    if (decoration.Value().link) {
+                        RichTextRunStyle linkStyle{};
+                        if (const RichTextRunStyle* hyperlink = styles_.Find(HyperlinkStyleName)) {
+                            linkStyle = *hyperlink;
+                        }
+
+                        if (const Optional<StringView> named = view.Attribute(LinkStyleAttribute)) {
+                            if (const RichTextRunStyle* found = styles_.Find(*named)) {
+                                linkStyle = linkStyle.Overlaid(*found);
+                            } else {
+                                WarnOnce(*named, "unknown link style, link kept without it");
+                            }
+                        }
+
+                        own = linkStyle.Overlaid(own);
+                        linkIndex = links.Size();
+                        if (auto added = AddLink(view, links); !added) {
+                            return added;
+                        }
+                    }
                 } else if (!validObject) {
                     Log::Warning(LogRichText,
                                  "Rich text tag <{Name}> gave an inline object without content",
@@ -353,6 +406,10 @@ Result<void> RichText::Rebuild() noexcept {
 
         if (stored) {
             stored = tagObjects.TryPushBack(objectIndex);
+        }
+
+        if (stored) {
+            stored = tagLinks.TryPushBack(linkIndex);
         }
 
         if (!stored) {
@@ -427,15 +484,16 @@ Result<void> RichText::Rebuild() noexcept {
 
         return Result<usize>::Success(tagResolved[tag]);
     };
-    const auto pushSegment = [&](bool object, usize index) noexcept -> Result<void> {
+    const auto pushSegment = [&](bool object, usize index, usize link) noexcept -> Result<void> {
         const usize end = plain.View().ByteCount();
         if (!object && !segments.IsEmpty() && !segments[segments.Size() - 1].object &&
-            segments[segments.Size() - 1].index == index) {
+            segments[segments.Size() - 1].index == index &&
+            segments[segments.Size() - 1].link == link) {
             segments[segments.Size() - 1].end = end;
             return Result<void>::Success();
         }
 
-        return segments.TryPushBack({end, object, index});
+        return segments.TryPushBack({end, object, index, link});
     };
     for (usize b = 0; b < bounds.Size(); ++b) {
         const usize at = bounds[b];
@@ -448,7 +506,7 @@ Result<void> RichText::Rebuild() noexcept {
             object.byte = plain.View().ByteCount();
             auto appended = plain.TryAppend(RichTextObjectText);
             if (appended) {
-                appended = pushSegment(true, tagObjects[i]);
+                appended = pushSegment(true, tagObjects[i], tagLinks[i]);
             }
 
             if (!appended) {
@@ -483,7 +541,8 @@ Result<void> RichText::Rebuild() noexcept {
 
         auto appended = plain.TryAppend(markupPlain.SliceBytes(at, next - at));
         if (appended) {
-            appended = pushSegment(false, index.Value());
+            appended = pushSegment(false, index.Value(),
+                                   innermost == tags.Size() ? MaxSize : tagLinks[innermost]);
         }
 
         if (!appended) {
@@ -580,6 +639,13 @@ Result<void> RichText::Rebuild() noexcept {
         }
     }
 
+    // 링크 글자는 점선 밑줄이다(hover·초점이면 UpdateLinkDecorations가 실선으로 바꾼다). 링크 안
+    // 객체에는 긋지 않는다.
+    Array<usize> clusterLinks(allocator_);
+    if (auto sized = clusterLinks.TryResize(clusters.Size()); !sized) {
+        return sized;
+    }
+
     usize segment = 0;
     usize clusterStart = 0;
     for (usize c = 0; c < clusters.Size(); ++c) {
@@ -587,16 +653,26 @@ Result<void> RichText::Rebuild() noexcept {
             ++segment;
         }
 
+        clusterLinks[c] = segments.IsEmpty() ? MaxSize : segments[segment].link;
         if (!segments.IsEmpty() && !segments[segment].object) {
             const ResolvedStyle& style = resolved[segments[segment].index];
             LabelDecoration& decor = decorations[c];
             decor.color = style.color;
             decor.highlight = style.highlight;
             decor.underline = style.underline ? LabelUnderline::Solid : LabelUnderline::None;
+            if (clusterLinks[c] != MaxSize) {
+                decor.underline = LabelUnderline::Dotted;
+            }
+
             decor.strikeThrough = style.strikeThrough;
         }
 
         clusterStart = clusters[c].byteEnd;
+    }
+
+    Array<LabelDecoration> baseDecorations(allocator_);
+    if (auto copied = baseDecorations.TryAppend(decorations.View()); !copied) {
+        return copied;
     }
 
     if (auto decorated = label_->SetDecorations(decorations.View()); !decorated) {
@@ -626,7 +702,9 @@ Result<void> RichText::Rebuild() noexcept {
         return appended;
     }
 
-    // 자식 교체: 앞 인라인 Element를 떼고 새 것을 붙인다.
+    // 자식 교체: 앞 인라인 Element·링크 초점 자식을 떼고 새 것을 붙인다(순서: 레이블 → 인라인
+    // Element → 초점 자식 — HitTestChildren이 끝의 초점 자식을 뺀다).
+    DetachLinkTargets();
     for (const ObjectRecord& object : objects_) {
         if (object.element) {
             (void)Element::RemoveChild(*object.element);
@@ -643,12 +721,31 @@ Result<void> RichText::Rebuild() noexcept {
         }
     }
 
+    for (const LinkRecord& link : links) {
+        if (auto added = Element::TryAddChild(link.target); !added) {
+            Log::Warning(LogRichText,
+                         "A rich text link focus target could not be attached: {Error}",
+                         ErrorCodeName(added.Error()));
+        }
+    }
+
     plain_ = Move(plain);
     accessible_ = Move(accessible);
     altText_ = Move(altText);
     resolved_ = Move(resolved);
     segments_ = Move(segments);
     objects_ = Move(objects);
+    links_ = Move(links);
+    clusterLinks_ = Move(clusterLinks);
+    baseDecorations_ = Move(baseDecorations);
+    // 마크업을 바꾸면 hover·누름을 지운다(툴팁도 다시 단다 — 앞 링크의 툴팁이 남지 않게).
+    hoveredLink_ = MaxSize;
+    pressedLink_ = MaxSize;
+    if (auto tip = InstallToolTip(); !tip) {
+        Log::Warning(LogRichText, "The rich text link tooltip could not be reset: {Error}",
+                     ErrorCodeName(tip.Error()));
+    }
+
     InvalidateLayout();
     return Result<void>::Success();
 }
@@ -757,6 +854,16 @@ Result<void> RichText::Arrange(const Geometry& geometry) noexcept {
             geometry.MakeChild(size, {1, 0, 0, 1, origin.x, origin.y}, {}, {}));
     }
 
+    // 링크 초점 자식은 첫 보이는 조각 자리다(숨은 링크는 크기 0이고 초점을 받지 않는다).
+    for (usize i = 0; arranged && i < links_.Size(); ++i) {
+        const Optional<Box2<float>> bounds = LinkBounds(i);
+        const Vec2 origin = bounds ? bounds->min : Vec2{};
+        const Vec2 size = bounds ? bounds->max - bounds->min : Vec2{};
+        links_[i].target->SetShown(static_cast<bool>(bounds));
+        arranged = links_[i].target->ArrangeIfNeeded(
+            geometry.MakeChild(size, {1, 0, 0, 1, origin.x, origin.y}, {}, {}));
+    }
+
     return arranged;
 }
 
@@ -799,7 +906,7 @@ Result<void> RichText::OnPaintOverlay(PaintList& list, int32 layer) const noexce
         }
     }
 
-    return Result<void>::Success();
+    return PaintLinkFocus(list, layer);
 }
 
 } // namespace rocks::ui
