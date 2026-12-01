@@ -33,7 +33,7 @@ constexpr StringView GalleryTitle = "Rocks UI Gallery";
 constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
 // 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올린다).
-constexpr uint32 LayoutVersion = 1;
+constexpr uint32 LayoutVersion = 2;
 constexpr StringView LayoutDirectory = "Saved/UiDemo";
 constexpr StringView LayoutFile = "Gallery.v1.json";
 constexpr StringView LayoutPath = "Saved/UiDemo/Gallery.v1.json";
@@ -250,14 +250,13 @@ int Run(launch::ApplicationContext& context) noexcept {
     Array<uint8> layoutBytes(allocator);
     bool exists = false;
     if (ReadWholeFile(files, LayoutPath, LayoutFileLimit, layoutBytes, exists) && exists) {
-        if (area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View())) {
-            constexpr StringView sampleTabs[] = {gallery::GalleryWindow::OutlinerTab,
-                                                 gallery::GalleryWindow::ContentBrowserTab};
-            for (StringView id : sampleTabs) {
-                if (!area.Value()->IsOpen(id) && !area.Value()->OpenTab(id)) {
-                    return 6;
-                }
-            }
+        // 갤러리 탭 구성이 바뀌면 판을 올리고 옛 배치는 버린다(26.13 D2 — 하위 호환 없음).
+        if (auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View());
+            !restored) {
+            Log::Warning(LogUiDemo,
+                         "The saved tab layout was not restored ({Error}); using the "
+                         "default layout",
+                         restored.Error());
         }
     }
 

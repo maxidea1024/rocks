@@ -157,3 +157,4 @@
 - 부품마다 갤러리 행(Widgets 탭 — 분할 막대·검색 상자·경로 표시·제자리 편집은 Widgets, 열 머리는 Lists 자리가 없으므로 Widgets "Lists" 묶음)과 시험을 같은 단계에 둔다.
 - **UW4w10**: 견본 Outliner 다시 짓기. **UW4w11**: 견본 Content Browser 다시 짓기. **UW4w12**: 견본 공통·아이콘·배치 판·self-test·16장.
 - 리뷰어 한 명이 UW4w 끝에 교차 검증한다. 그 뒤 원래 순서(UW4r → …)로 돌아간다.
+- 진행(2026-12-01): UW4w0–UW4w12 구현·빌드·self-test 통과. UW4w10 0cb7f8662, UW4w11 a24b00615, UW4w12(이 커밋 — 데모 아이콘 `UiDemo/`, 등록 경로 저장소 루트 기준, Icons 탭 엔진 아이콘만, `LayoutVersion` 2, 16.2·16.7·16.8절 표). policy 위반 0. 다음: UW4w 리뷰어 한 명 → 반영.

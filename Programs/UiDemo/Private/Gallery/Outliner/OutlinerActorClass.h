@@ -17,24 +17,24 @@ struct OutlinerActorClass {
 namespace outliner_classes {
 
 // 폴더·World는 엔진 공용 아이콘, 액터 종류는 데모 아이콘이다(26.13 D3).
-inline constexpr OutlinerActorClass World{"World", VectorImageKey::FromPath("Outliner/World"),
-                                          ThemeSlot::AccentBlue};
+inline constexpr OutlinerActorClass World{
+    "World", VectorImageKey::FromPath("UiDemo/Outliner/World"), ThemeSlot::AccentBlue};
 inline constexpr OutlinerActorClass Folder{"Folder", VectorImageKey::FromPath("Common/Folder"),
                                            ThemeSlot::AccentFolder};
 inline constexpr OutlinerActorClass StaticMeshActor{
-    "StaticMeshActor", VectorImageKey::FromPath("Outliner/Mesh"), ThemeSlot::AccentBlue};
+    "StaticMeshActor", VectorImageKey::FromPath("UiDemo/Outliner/Mesh"), ThemeSlot::AccentBlue};
 inline constexpr OutlinerActorClass DirectionalLight{
-    "DirectionalLight", VectorImageKey::FromPath("Outliner/Light"), ThemeSlot::AccentYellow};
-inline constexpr OutlinerActorClass SkyLight{"SkyLight", VectorImageKey::FromPath("Outliner/Light"),
-                                             ThemeSlot::AccentYellow};
+    "DirectionalLight", VectorImageKey::FromPath("UiDemo/Outliner/Light"), ThemeSlot::AccentYellow};
+inline constexpr OutlinerActorClass SkyLight{
+    "SkyLight", VectorImageKey::FromPath("UiDemo/Outliner/Light"), ThemeSlot::AccentYellow};
 inline constexpr OutlinerActorClass PointLight{
-    "PointLight", VectorImageKey::FromPath("Outliner/Light"), ThemeSlot::AccentYellow};
+    "PointLight", VectorImageKey::FromPath("UiDemo/Outliner/Light"), ThemeSlot::AccentYellow};
 inline constexpr OutlinerActorClass HeightFog{
-    "HeightFog", VectorImageKey::FromPath("Outliner/Light"), ThemeSlot::AccentPurple};
+    "HeightFog", VectorImageKey::FromPath("UiDemo/Outliner/Light"), ThemeSlot::AccentPurple};
 inline constexpr OutlinerActorClass PlayerStart{
-    "PlayerStart", VectorImageKey::FromPath("Outliner/PlayerStart"), ThemeSlot::AccentGreen};
+    "PlayerStart", VectorImageKey::FromPath("UiDemo/Outliner/PlayerStart"), ThemeSlot::AccentGreen};
 inline constexpr OutlinerActorClass DecalActor{
-    "DecalActor", VectorImageKey::FromPath("Outliner/Mesh"), ThemeSlot::AccentPurple};
+    "DecalActor", VectorImageKey::FromPath("UiDemo/Outliner/Mesh"), ThemeSlot::AccentPurple};
 
 } // namespace outliner_classes
 

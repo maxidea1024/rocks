@@ -20,7 +20,8 @@ namespace browser_types {
 // 데모 아이콘이 없는 형식은 엔진 공용 Common/File이다(26.13 D3).
 inline constexpr BrowserAssetType Folder{"Folder", VectorImageKey::FromPath("Common/Folder"),
                                          ThemeSlot::AccentFolder, "NewFolder"};
-inline constexpr BrowserAssetType Material{"Material", VectorImageKey::FromPath("Browser/Material"),
+inline constexpr BrowserAssetType Material{"Material",
+                                           VectorImageKey::FromPath("UiDemo/Browser/Material"),
                                            ThemeSlot::AccentGreen, "NewMaterial"};
 inline constexpr BrowserAssetType Texture{"Texture", VectorImageKey::FromPath("Common/File"),
                                           ThemeSlot::AccentRed, "NewTexture"};
@@ -29,7 +30,7 @@ inline constexpr BrowserAssetType StaticMesh{"StaticMesh", VectorImageKey::FromP
 inline constexpr BrowserAssetType SkeletalMesh{"SkeletalMesh",
                                                VectorImageKey::FromPath("Common/File"),
                                                ThemeSlot::AccentPink, "NewSkeletalMesh"};
-inline constexpr BrowserAssetType Level{"Level", VectorImageKey::FromPath("Browser/Level"),
+inline constexpr BrowserAssetType Level{"Level", VectorImageKey::FromPath("UiDemo/Browser/Level"),
                                         ThemeSlot::AccentOrange, "NewLevel"};
 inline constexpr BrowserAssetType Prefab{"Prefab", VectorImageKey::FromPath("Common/File"),
                                          ThemeSlot::AccentBlue, "NewPrefab"};

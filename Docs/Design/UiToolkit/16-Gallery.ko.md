@@ -31,6 +31,8 @@ UiDemo가 보여 주는 UI 갤러리의 페이지 구성이다(9.1절 UW4의 상
 | Behavior | (없음 — Rocks 추가) | Element 공통 기능과 앱 기능(16.9.2): 렌더 변환·불투명도·자르기·가시성 5종·전경색 상속·커서 11종·초점 이동 규칙·접근성 트리·타이머·속성 바인딩 | UW4a(초점 표시가 필요한 행은 UW4b) |
 | Effects | (없음 — Rocks 추가) | 표면·캐시·흐림: CachePanel(캐시 통계 레이블), OffscreenLayer(phase·tint), BackgroundBlur(강도·반경·저품질 대체), PostBufferUpdate(채널), Viewport(절차 생성 장면 텍스처) | UW4a |
 | Icons | "Icons" | 등록한 SVG 아이콘 전부를 16·20·32 px로 키 문자열과 함께 보이고 tint(Foreground·Primary·Warning)를 바꿔 본다(17.4절). UE 탭은 엔진 아이콘 폴더 PNG 목록이지만 Rocks는 자체 제작 SVG 세트를 보인다 | UW4s |
+| Outliner | (UE 에디터 "Outliner" 탭 — 갤러리에는 없음) | 견본 UE `SSceneOutliner` 액터 보기(26.11절): 검색·설정·열 머리(눈·Item Label·Type)·트리·바닥 줄, 제자리 이름 편집, 문맥 메뉴, F2·Delete | UW4w10 |
+| Content Browser | (UE 에디터 "Content Browser" — 갤러리에는 없음) | 견본 UE `SContentBrowser`(26.12절): 도구 막대(Add·Import·Save All·뒤로·앞으로·경로·Settings), 폴더 트리 | 자산 보기(타일·목록 + 열 머리, Filters·검색, 바닥 줄), 이름 편집·문맥 메뉴 | UW4w11 |
 | Drag & Drop | (없음 — Rocks 추가) | 드래그·드롭 틀(9.1절 UW4g)의 견본: 목록 행 → drop 칸(형식이 맞으면 받음·안 맞으면 거부 표시), 같은 목록 안 순서 바꾸기(끼워 넣을 자리 표시), 커서 옆 장식(아이콘 + "Move"/"Copy" 문구, Ctrl로 복사 전환), 문턱(5 px) 전 놓기 = 클릭, Escape 취소, 창 밖 놓기 취소, 받은 결과 레이블 | UW4g |
 | Editor Parts | (없음 — Rocks 추가) | 16.7절 | UW4d1–UW4d3, 그 뒤 |
 | Game UI | (없음 — Rocks 추가) | Widget 층 전용 부품과 UiScreens(16.10절): 화면 스택·대기열·전환·탭 목록, 입력 장치별 보이기, safe zone, 캐러셀 점 막대, 동적 항목 상자(원형 배치), UserWidget 애니메이션, MVVM 바인딩. 에디터 우선이라 맨 뒤에 두되 무엇이 있는지 알 수 있게 한다. 월드 위젯은 3D 장면이 필요해 갤러리에서 빼고 WorldWidgetSelfTest를 가리킨다 | UW4a2 |
@@ -133,9 +135,24 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 - **컬러 피커**(UE `SColorPicker`): 색 바퀴·색 스펙트럼, 명도·알파 막대, RGB·HSV 숫자 입력, sRGB 16진 입력, 이전·새 색 견본, 확인·취소. 스포이트는 화면 캡처가 필요해 빈칸으로 둔다.
 - **메뉴·툴바**: 메뉴 막대(펼침 메뉴, 하위 메뉴, 단축키 표시, 체크 항목, 구분선, 머리글), 툴바(아이콘·레이블 단추, 토글, 콤보 단추, 구분선), 오른쪽 클릭 문맥 메뉴.
 - **명령·단축키(지금 가능)**: `CommandSet`·`BindingManager`·`CommandList`로 명령 표(주·보조 chord, 실행 횟수), `InputKeySelector`로 다시 지정, 기본값 되돌리기, 저장·불러오기 — UE `SInputChord`·단축키 편집기의 앞 단계다.
-- **예약 행(부품이 생기면 이 자리)**: Output Log(Mono, 수준별 색, 필터, 자동 완성 콘솔 입력), 알림 toast(진행·성공·실패, 버튼·하이퍼링크 — ProgressReporting 설계), 모달 대화상자(`SCustomDialog`·`SMessageDialog`), Content Browser 조각(썸네일 타일, 경로 트리, breadcrumb, 필터 칩 `SBasicFilterBar`), 열 있는 Outliner 트리, Transform 행(`SAdvancedTransformInputBox` — 잠금·기본값 되돌리기), 객체·클래스 고르기(`SObjectPropertyEntryBox` — 썸네일·드롭다운 picker), 단축키 편집(`SInputChord` — 충돌 표시), 창 틀(제목 표시줄, 상태 표시줄·drawer `SStatusBar`·`SWidgetDrawer`, 탭 sidebar `STabDrawer`, Major 탭 스타일 `Docking.MajorTab` 1902–1923행·탭 문맥 메뉴), viewport 위 도구 모음, 커브 편집기·NodeGraph `GraphView`(NG5–NG7)·시간 막대(각 설계 문서를 가리킨다).
+- Content Browser 조각과 열 있는 Outliner 트리는 견본 탭(Outliner·Content Browser — 26.11·26.12절)으로 옮겼다(UW4w).
+- **예약 행(부품이 생기면 이 자리)**: Output Log(Mono, 수준별 색, 필터, 자동 완성 콘솔 입력), 알림 toast(진행·성공·실패, 버튼·하이퍼링크 — ProgressReporting 설계), 모달 대화상자(`SCustomDialog`·`SMessageDialog`), Transform 행(`SAdvancedTransformInputBox` — 잠금·기본값 되돌리기), 객체·클래스 고르기(`SObjectPropertyEntryBox` — 썸네일·드롭다운 picker), 단축키 편집(`SInputChord` — 충돌 표시), 창 틀(제목 표시줄, 상태 표시줄·drawer `SStatusBar`·`SWidgetDrawer`, 탭 sidebar `STabDrawer`, Major 탭 스타일 `Docking.MajorTab` 1902–1923행·탭 문맥 메뉴), viewport 위 도구 모음, 커브 편집기·NodeGraph `GraphView`(NG5–NG7)·시간 막대(각 설계 문서를 가리킨다).
 
 ### 16.8 확인
+
+- self-test 실패 번호(종료 코드)다. 실행 방식마다 따로이고, 번호는 다시 쓰지 않는다(은퇴한 번호는 비워 둔다).
+
+| 실행 | 번호 | 뜻 |
+|---|---|---|
+| 시작(모든 실행) | 1–11 | 창·렌더러·글꼴·아이콘·배치 등 시작 실패(`Main.cpp`) |
+| `--self-test`(갤러리) | 40 LayoutFailed, 41 WidgetsNotForeground, 42 RowNotDisabled, 43 DisabledBrushMissing, 44 RowNotRestored, 45 HoverForegroundMissing, 46 TabSwitchFailed, 47 DockingMissing, 48 TabDragFailed, 49 FocusOutlineMissing, 50 FocusOutlineNotCleared, 51 ToolTipMissing, 52 TabHeaderMissing, 53 TabClickIgnored, 54 TextInputMissing, 55 ErrorPopupMissing, 56 TextScrollBarMissing, 57 TextBoxNotFocused, 58 TextBoxFocusMissing, 59 TextTypingFailed, 60 TextCommitFailed, 61 CheckSamplesMissing, 62 ToggleBackgroundMissing, 63 RadioGroupBroken, 64 NumericSamplesMissing, 65 SpinDragFailed, 66 SpinExpressionFailed, 67 ComboRowHoverMissing | 갤러리 탭·행·편집·숫자 입력(`GallerySelfTest.cpp`) |
+| `--self-test`(견본 탭 — 26.14절) | 190 OutlinerHierarchyFailed, 191 OutlinerFilterFailed, 192 OutlinerVisibilityFailed, 193 OutlinerMenuFailed, 194 BrowserTabFailed, 195 BrowserSelectionFailed, 196 BrowserFilterFailed, 197 BrowserNavigationFailed, 198 BrowserCreateFailed, 199 BrowserImportFailed, 200 BrowserSearchFailed, 201 BrowserViewFailed, 202 BrowserContextActionFailed, 204 OutlinerRenameFailed, 207 BrowserSplitterFailed, 208 BrowserTileRenameFailed, 210 BrowserHeaderFailed, 212 BrowserContextPositionFailed, 215 BrowserFolderRowFailed. 은퇴(UW4w11 — 새 구조에 없는 기능): 203 컬렉션, 205 타일 크기, 206 체크 상태, 209 트리 이름 편집, 211 목록 이름 편집(208로 합침), 213 폼 간격, 214 도구 막대 정렬 | Outliner·Content Browser |
+| 뷰포트 self-test | 121–128 | `ViewportSelfTest.cpp` |
+| 월드 위젯 self-test | 141–152, 156, 159–161 | `WorldWidgetSelfTest.cpp` |
+| 셰이더 다시 읽기 self-test | 170 | `ShaderReloadSelfTest.cpp` |
+| 창 표시 self-test | 180–184 | `WindowPresentSelfTest.cpp` |
+
+- 견본 탭 self-test는 구조(자식 순서·개수)가 아니라 부품 접근자(`GalleryWindow::Outliner()`·`ContentBrowser()`)로 확인한다(26.14절 D22).
 
 - `--self-test`: 탭 전환(탭 머리를 실제 좌표로 누름), 행 비활성(활성 체크 상자를 누르면 행이 비활성 brush·전경색으로 그려짐), 올림 상태 전경색(단순 버튼 레이블), 도킹 분할선 끌기·탭 이동을 단언한다.
 - `--snapshot`: 탭마다 `Saved/UiDemo/Gallery-<탭>.ppm`을 쓴다.
