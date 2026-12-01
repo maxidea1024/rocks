@@ -8,6 +8,7 @@
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 실행 시험이다(Docs/Design/AssetSystem 10.2절 결정 6·7, "A4c 구현 세부" — A4c2): 기본
 // 처리기로 전체 쿠킹(의존 먼저 순서·Hard 순환·검증된 쿠킹 byte·SHA-256·cookKey·경로 힌트·bulk 크기·
@@ -40,17 +41,20 @@ const uint64 AllIds[] = {BaseId, DerivedId, HeroId, VillainId, LeafId, CycleAId,
 // 출력 하나의 사본이다.
 struct OutputRecord {
     explicit OutputRecord(Allocator& allocator) noexcept
-        : bytes(allocator), sidecar(allocator), path(allocator), dependencies(allocator) {
+        : bytes(allocator), sidecar(allocator), optional(allocator), path(allocator),
+          dependencies(allocator) {
     }
 
     AssetId asset{};
     TypeId type{};
     Array<uint8> bytes;
-    Sha256Digest sha256{};
-    Sha256Digest cookKey{};
+    ContentHash sha256{};
+    ContentHash cookKey{};
     uint64 bulkRawBytes = 0;
     Array<uint8> sidecar;
-    Sha256Digest sidecarSha256{};
+    ContentHash sidecarSha256{};
+    Array<uint8> optional;
+    ContentHash optionalSha256{};
     uint32 flags = 0;
     String path;
     Array<CookedManifestDependency> dependencies;
@@ -76,9 +80,11 @@ public:
         record.cookKey = package.cookKey;
         record.bulkRawBytes = package.bulkRawBytes;
         record.sidecarSha256 = package.sidecarSha256;
+        record.optionalSha256 = package.optionalSidecarSha256;
         record.flags = package.flags;
         record.bundles = package.bundles.Size();
         if (!record.bytes.TryAppend(package.bytes) || !record.sidecar.TryAppend(package.sidecar) ||
+            !record.optional.TryAppend(package.optionalSidecar) ||
             !record.path.TryAssign(package.pathHint) ||
             !record.dependencies.TryAppend(package.dependencies)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -190,10 +196,12 @@ private:
     bool fail_;
 };
 
-// 모든 bulk의 배치를 Sidecar로 바꾸는 bulk 원본이다(읽기는 next).
+// 모든 bulk의 배치를 placement(기본 Sidecar)로 바꾸는 bulk 원본이다(읽기는 next).
 class AllSidecarSource final : public PackageBulkSource {
 public:
-    explicit AllSidecarSource(PackageBulkSource* next) noexcept : next_(next) {
+    explicit AllSidecarSource(PackageBulkSource* next, PackageBulkPlacement placement =
+                                                           PackageBulkPlacement::Sidecar) noexcept
+        : next_(next), placement_(placement) {
     }
 
     Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override {
@@ -207,11 +215,38 @@ public:
     }
 
     PackageBulkPlacement Placement(const BulkDataRef&) const noexcept override {
-        return PackageBulkPlacement::Sidecar;
+        return placement_;
     }
 
 private:
     PackageBulkSource* next_;
+    PackageBulkPlacement placement_;
+};
+
+// 모든 bulk를 선택 sidecar에 두는 처리기다(AS 21.1 6 — 출력을 지우면 실행기 기본 쓰기가 Sidecar·
+// 패키지로 돌린다).
+class OptionalProcessor final : public CookProcessor {
+public:
+    OptionalProcessor(bool optionalOutput, bool sidecarOutput) noexcept
+        : optional_(optionalOutput), sidecar_(sidecarOutput) {
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0x0B70, 1}, Guid{0x0B70, 2}};
+    }
+
+    Result<void> Cook(CookContext& context) const noexcept override {
+        AllSidecarSource source(context.bulkSource, PackageBulkPlacement::Optional);
+        CookContext write = context;
+        write.bulkSource = &source;
+        write.optionalSidecar = optional_ ? context.optionalSidecar : nullptr;
+        write.sidecar = sidecar_ ? context.sidecar : nullptr;
+        return CookProcessor::Cook(write);
+    }
+
+private:
+    bool optional_;
+    bool sidecar_;
 };
 
 // 모든 bulk를 sidecar에 두는 처리기다(withOutput이 거짓이면 sidecar 출력을 지운다 — 서버 프로필
@@ -334,8 +369,8 @@ struct RunScene {
         return static_cast<bool>(ComputeCookKeys(env.allocator, keyRequest, keys));
     }
 
-    static Sha256Digest ProfileHash() noexcept {
-        return Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("Windows"), 7));
+    static ContentHash ProfileHash() noexcept {
+        return ContentHasher::Hash(Span<const uint8>(reinterpret_cast<const uint8*>("Windows"), 7));
     }
 
     CookRunRequest Request(CookOutputSink& output) noexcept {
@@ -433,7 +468,7 @@ TEST(CookRun_CooksAllTargets) {
         REQUIRE(contents);
         CHECK(contents.Value().summary.profileId.View() == "Windows");
         CHECK(contents.Value().summary.cookerVersion == CookerVersion);
-        CHECK(record.sha256 == Sha256::Hash(record.bytes.View()));
+        CHECK(record.sha256 == ContentHasher::Hash(record.bytes.View()));
         bool keyed = false;
         for (const CookKey& key : scene.keys.keys) {
             keyed = keyed || (key.asset == record.asset && key.cookKey == record.cookKey);
@@ -812,7 +847,7 @@ TEST(CookRun_SidecarPlacement) {
     const OutputRecord* hero = output.Of(HeroId);
     REQUIRE(hero != nullptr);
     CHECK(hero->bulkRawBytes == 0 && !hero->sidecar.IsEmpty());
-    CHECK(hero->sidecarSha256 == Sha256::Hash(hero->sidecar.View()));
+    CHECK(hero->sidecarSha256 == ContentHasher::Hash(hero->sidecar.View()));
     PackageReadOptions read;
     auto contents = ReadPackage(env.allocator, hero->bytes.View(), read);
     REQUIRE(contents);
@@ -830,7 +865,7 @@ TEST(CookRun_SidecarPlacement) {
     // bulk 없는 대상은 sidecar도 없다.
     const OutputRecord* leaf = output.Of(LeafId);
     REQUIRE(leaf != nullptr);
-    CHECK(leaf->sidecar.IsEmpty() && leaf->sidecarSha256 == Sha256Digest{});
+    CHECK(leaf->sidecar.IsEmpty() && leaf->sidecarSha256 == ContentHash{});
 
     // 두 번째 쿠킹은 같은 byte다.
     RunScene again(env, false, &streamed);
@@ -853,6 +888,59 @@ TEST(CookRun_SidecarPlacement) {
     const OutputRecord* serverHero = serverOutput.Of(HeroId);
     REQUIRE(serverHero != nullptr);
     CHECK(serverHero->sidecar.IsEmpty() && serverHero->bulkRawBytes == PixelBytes);
+}
+
+// 선택 sidecar 배치(AS 21.1 6): 처리기가 Optional을 고르면 실행기가 선택 sidecar byte를 받아 출력에
+// 싣고(크기·SHA-256), bulkRawBytes는 패키지 안만 센다(Hero 0). 쿠킹 패키지의 OptionalSidecar 섹션이
+// 출력과 같고 로더 대조를 지나며 파일 검증이 통과한다. 선택 출력이 없으면 Sidecar로, sidecar
+// 출력도 없으면 패키지 안으로 돌린다.
+TEST(CookRun_OptionalPlacement) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const OptionalProcessor optional(true, true);
+    RunScene scene(env, false, &optional);
+    REQUIRE(scene.ready && scene.Prepare());
+    MemoryOutput output(env.allocator);
+    CookRunResult result(env.allocator);
+    REQUIRE(CookPackages(env.allocator, scene.Request(output), result));
+    CHECK(result.diagnostics.IsEmpty());
+    const OutputRecord* hero = output.Of(HeroId);
+    REQUIRE(hero != nullptr);
+    CHECK(hero->bulkRawBytes == 0 && hero->sidecar.IsEmpty() && !hero->optional.IsEmpty());
+    CHECK(hero->optionalSha256 == ContentHasher::Hash(hero->optional.View()));
+    PackageReadOptions read;
+    auto contents = ReadPackage(env.allocator, hero->bytes.View(), read);
+    REQUIRE(contents);
+    CHECK(contents.Value().optionalSidecarPresent && !contents.Value().sidecarPresent);
+    CHECK(contents.Value().optionalSidecar.fileBytes == hero->optional.Size() &&
+          contents.Value().optionalSidecar.sha256 == hero->optionalSha256);
+    for (const PackageBulkEntry& entry : contents.Value().bulkEntries) {
+        CHECK(entry.flags == static_cast<uint32>(BulkEntryFlags::Optional));
+    }
+
+    MemoryPackageRangeReader reader(hero->optional.View());
+    uint8 scratch[4096];
+    CHECK(VerifySidecarFile(reader, contents.Value(), Span<uint8>(scratch, sizeof(scratch)),
+                            nullptr, SidecarKind::Optional));
+
+    // 선택 출력 없음 → Sidecar, 둘 다 없음 → 패키지 안.
+    for (int fallback = 0; fallback < 2; ++fallback) {
+        const OptionalProcessor processor(false, fallback == 0);
+        RunScene other(env, false, &processor);
+        REQUIRE(other.ready && other.Prepare());
+        MemoryOutput otherOutput(env.allocator);
+        CookRunResult otherResult(env.allocator);
+        REQUIRE(CookPackages(env.allocator, other.Request(otherOutput), otherResult));
+        CHECK(otherResult.diagnostics.IsEmpty());
+        const OutputRecord* otherHero = otherOutput.Of(HeroId);
+        REQUIRE(otherHero != nullptr);
+        CHECK(otherHero->optional.IsEmpty());
+        if (fallback == 0) {
+            CHECK(!otherHero->sidecar.IsEmpty() && otherHero->bulkRawBytes == 0);
+        } else {
+            CHECK(otherHero->sidecar.IsEmpty() && otherHero->bulkRawBytes == PixelBytes);
+        }
+    }
 }
 
 // 쿠킹 bulk 원본의 배치(AS 20.5 1): 새 bulk는 Add가 받은 배치(기본 Package), 그 밖 ref는 next의

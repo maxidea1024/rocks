@@ -106,3 +106,7 @@
 | 영역 효과 교체 대상 | 마스터 리버브 submix 포함 모든 submix | 에셋 버스만(ReverbReturn은 키가 없음) | 엔진 버스 보호 |
 | 2D 재생의 영역 send | 재생 transform 위치 영역의 Inside send가 붙음 | 붙이지 않음(위치 재생만 — 3.48.5절) | 2D 재생은 위치가 의미 없음 |
 | 영역 안팎 bIsWorldSettings 분기 | 코드는 있으나 값이 늘 거짓이라 실행되지 않음 | 실행되는 동작만 따름 | 같은 결과 |
+| 안팎 감쇠와 voice 판단 | InteriorVolumeMultiplier가 VolumeMultiplier에 들어가 가청·볼륨 가중 priority에 반영 | 재생 gain에만 곱함 — 가상화·동시 발음 추정(UpdateEstimates)은 보지 않음(3.48.5절) | 단순화, 필요하면 추정에 넣는다 |
+| 출력 녹음 | StartRecordingOutput(ExpectedDuration, Submix) — Reserve 뒤 Stop까지 늘어남, 지정 submix, 16-bit PCM WAV | 고정 길이(초·256 MB 상한), 최종 출력만, float32 WAV(3.49.4절) | 무할당 RT 쓰기, 진단 정밀도 |
+| submix meter | envelope follower(attack·release) | 묶음 사이 최대 peak·RMS(3.49.3절) | 진단 단순형 |
+| 오디오 trace 기록 스레드 | 렌더 스레드에서도 기록 | 게임 스레드만(3.49.2절) | AudioRT 무대기 계약 |

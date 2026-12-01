@@ -76,7 +76,8 @@ LineCut CutLine(Span<const text::VisualCluster> visual, float available, CutSide
 void TextLabel::SetOverflow(TextOverflow overflow) noexcept {
     if (overflow_ != overflow) {
         overflow_ = overflow;
-        InvalidatePaint();
+        // 말줄임 표는 배치에서 만든다(Docs/Design/UiToolkit 27.9절).
+        InvalidateArrangement();
     }
 }
 
@@ -88,6 +89,14 @@ bool TextLabel::IsTruncated() const noexcept {
     const Vec2 desired = layout_.DesiredSize();
     const Vec2 size = GetGeometry().size;
     return desired.x > size.x + OverflowTolerance || desired.y > size.y + OverflowTolerance;
+}
+
+bool TextLabel::IsElided() const noexcept {
+    return elided_;
+}
+
+Span<const LabelVisibleRun> TextLabel::VisibleRuns() const noexcept {
+    return visibleRuns_.View();
 }
 
 Result<void> TextLabel::SetFullTextToolTip(bool enabled) noexcept {
@@ -118,8 +127,9 @@ Result<SharedPtr<Element>> TextLabel::MakeFullTextToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(!copy ? copy.Error() : tip.Error());
     }
 
-    auto made = copy.Value()->SetShapedText(source_.View(), clusters_.View(), glyphs_.View(),
-                                            lineHeight_, rightToLeft_, decorations_.View());
+    auto made =
+        copy.Value()->SetShapedText(source_.View(), clusters_.View(), glyphs_.View(), lineHeight_,
+                                    rightToLeft_, decorations_.View(), baseline_);
     if (made) {
         made = copy.Value()->SetLayoutOptions(0, alignment_, true, policy_);
     }
@@ -135,7 +145,16 @@ Result<SharedPtr<Element>> TextLabel::MakeFullTextToolTip() noexcept {
     return Result<SharedPtr<Element>>::Success(Move(tip.Value()));
 }
 
-Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexcept {
+Result<void> TextLabel::PlanElision() noexcept {
+    visibleRuns_.Clear();
+    markers_.Clear();
+    elided_ = false;
+    // 표지를 쓰는 넘침 정책이고 영역을 넘쳤을 때만 자른다(Clip은 그대로 — UE Clip).
+    if (!ellipsisMarker_ || overflow_ == TextOverflow::Clip || !IsTruncated()) {
+        return Result<void>::Success();
+    }
+
+    elided_ = true;
     const auto& area = GetGeometry();
     const Vec2 shadow = shadowColor_.a > 0 && !glyphs_.IsEmpty() ? shadowOffset_ : Vec2{};
     const float left = metrics_.margin.x + math::Max(0.0f, -shadow.x);
@@ -154,7 +173,6 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
 
     const auto visual = layout_.VisualClusters();
     const float markerWidth = ellipsisMarker_->layout_.DesiredSize().x;
-    const LinearColor color = color_.Resolve(list.Theme(), list.ColorContext());
     // 폭을 넘는 줄의 자르는 쪽이다(시각 순서). 논리 끝은 LTR이면 오른쪽, RTL이면 왼쪽이다.
     const CutSide wideSide = overflow_ == TextOverflow::Middle                    ? CutSide::Both
                              : (overflow_ == TextOverflow::Start) != rightToLeft_ ? CutSide::Right
@@ -162,79 +180,111 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
     // 높이를 넘을 때 마지막 줄은 늘 논리 끝(숨은 글자가 이어지는 쪽)에 표지를 둔다.
     const CutSide lastSide = rightToLeft_ ? CutSide::Right : CutSide::Left;
     const bool markHidden = overflow_ != TextOverflow::End && visible < lines.Size();
+    for (usize row = 0; row < visible; ++row) {
+        const auto& line = lines[row];
+        const bool wide = line.width > width;
+        const bool hiddenAfter = markHidden && row + 1 == visible;
+        if (!wide && !hiddenAfter) {
+            auto added = visibleRuns_.TryPushBack({row, 0, line.visualCount, 0});
+            if (!added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        if (markerWidth > width) {
+            continue;
+        }
+
+        const Span<const text::VisualCluster> clusters{visual.Data() + line.firstVisual,
+                                                       line.visualCount};
+        const LineCut cut =
+            CutLine(clusters, width - markerWidth, hiddenAfter ? lastSide : wideSide);
+        const float total = cut.leftWidth + markerWidth + cut.rightWidth;
+        const float spare = math::Max(0.0f, width - total);
+        float anchor = left;
+        if (alignment_ == text::TextAlignment::Right) {
+            anchor += spare;
+        } else if (alignment_ == text::TextAlignment::Center) {
+            anchor += spare * 0.5f;
+        }
+
+        if (cut.leftCount != 0) {
+            auto added = visibleRuns_.TryPushBack({row, 0, cut.leftCount, anchor - clusters[0].x});
+            if (!added) {
+                return added;
+            }
+        }
+
+        const float markerX = anchor + cut.leftWidth;
+        if (cut.rightCount != 0) {
+            const usize first = line.visualCount - cut.rightCount;
+            auto added = visibleRuns_.TryPushBack(
+                {row, first, cut.rightCount, markerX + markerWidth - clusters[first].x});
+            if (!added) {
+                return added;
+            }
+        }
+
+        auto marked = markers_.TryPushBack({row, markerX});
+        if (!marked) {
+            return marked;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexcept {
+    const auto& area = GetGeometry();
+    const Vec2 shadow = shadowColor_.a > 0 && !glyphs_.IsEmpty() ? shadowOffset_ : Vec2{};
+    const auto lines = layout_.Lines();
+    const LinearColor color = color_.Resolve(list.Theme(), list.ColorContext());
+    // 표지는 그 줄 기준선에 맞춘다(표지 글꼴 기준선 — 27.9절).
+    const auto markerLines = ellipsisMarker_->layout_.Lines();
+    const float markerBaseline = markerLines.IsEmpty() ? 0.0f : markerLines[0].baseline;
     const auto pass = [&](bool isShadow) noexcept -> Result<void> {
         const Vec2 offset = isShadow ? shadowOffset_ : Vec2{};
         const LinearColor tint = isShadow ? LinearColor(shadowColor_.r, shadowColor_.g,
                                                         shadowColor_.b, shadowColor_.a * color.a)
                                           : color;
-        // 시각 구간 [first, first + count)를 x에서 시작하게 옮겨 그린다.
-        const auto drawRun = [&](const text::TextLine& line, usize first, usize count,
-                                 float shift) noexcept -> Result<void> {
-            if (count == 0 || visualGlyphStarts_.IsEmpty()) {
-                return Result<void>::Success();
+        for (const LabelVisibleRun& run : visibleRuns_) {
+            const auto& line = lines[run.line];
+            if (run.count == 0) {
+                continue;
             }
 
             auto content =
-                area.MakeChild(area.size, {1, 0, 0, 1, shift + offset.x, offset.y}, {}, {});
-            const usize begin = visualGlyphStarts_[line.firstVisual + first];
-            const usize end = visualGlyphStarts_[line.firstVisual + first + count];
+                area.MakeChild(area.size, {1, 0, 0, 1, run.shift + offset.x, offset.y}, {}, {});
+            if (!isShadow) {
+                auto drawn = PaintSpan(list, content, layer, line, run.first, run.count, color);
+                if (!drawn) {
+                    return drawn;
+                }
+
+                continue;
+            }
+
+            if (visualGlyphStarts_.IsEmpty()) {
+                continue;
+            }
+
+            const usize begin = visualGlyphStarts_[line.firstVisual + run.first];
+            const usize end = visualGlyphStarts_[line.firstVisual + run.first + run.count];
             auto drawn = list.TryAddGlyphRun(content, {positioned_.Data() + begin, end - begin},
-                                             tint, layer, !isShadow);
-            if (drawn && !isShadow) {
-                drawn = PaintDecorations(list, content, layer, line, first, count);
+                                             tint, layer, false);
+            if (!drawn) {
+                return drawn;
             }
+        }
 
-            return drawn;
-        };
-        for (usize row = 0; row < visible; ++row) {
-            const auto& line = lines[row];
-            const bool wide = line.width > width;
-            const bool hiddenAfter = markHidden && row + 1 == visible;
-            if (!wide && !hiddenAfter) {
-                auto drawn = drawRun(line, 0, line.visualCount, 0);
-                if (!drawn) {
-                    return drawn;
-                }
-
-                continue;
-            }
-
-            if (markerWidth > width) {
-                continue;
-            }
-
-            const Span<const text::VisualCluster> clusters{visual.Data() + line.firstVisual,
-                                                           line.visualCount};
-            const LineCut cut =
-                CutLine(clusters, width - markerWidth, hiddenAfter ? lastSide : wideSide);
-            const float total = cut.leftWidth + markerWidth + cut.rightWidth;
-            const float spare = math::Max(0.0f, width - total);
-            float anchor = left;
-            if (alignment_ == text::TextAlignment::Right) {
-                anchor += spare;
-            } else if (alignment_ == text::TextAlignment::Center) {
-                anchor += spare * 0.5f;
-            }
-
-            if (cut.leftCount != 0) {
-                auto drawn = drawRun(line, 0, cut.leftCount, anchor - clusters[0].x);
-                if (!drawn) {
-                    return drawn;
-                }
-            }
-
-            const float markerX = anchor + cut.leftWidth;
-            if (cut.rightCount != 0) {
-                const usize first = line.visualCount - cut.rightCount;
-                auto drawn =
-                    drawRun(line, first, cut.rightCount, markerX + markerWidth - clusters[first].x);
-                if (!drawn) {
-                    return drawn;
-                }
-            }
-
-            auto marker = area.MakeChild(
-                area.size, {1, 0, 0, 1, markerX + offset.x, line.y + offset.y}, {}, {});
+        for (const MarkerPlace& place : markers_) {
+            const auto& line = lines[place.line];
+            auto marker = area.MakeChild(area.size,
+                                         {1, 0, 0, 1, place.x + offset.x,
+                                          line.y + line.baseline - markerBaseline + offset.y},
+                                         {}, {});
             auto drawn = list.TryAddGlyphRun(marker, ellipsisMarker_->positioned_.View(), tint,
                                              layer, !isShadow);
             if (!drawn) {

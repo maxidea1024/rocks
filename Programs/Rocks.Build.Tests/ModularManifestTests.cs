@@ -92,7 +92,7 @@ internal static class ModularManifestTests
 
         namespace rocks {
 
-        struct Sha256Digest {
+        struct BuildFingerprint {
             static constexpr unsigned Bytes = 32;
             unsigned char bytes[Bytes] = {};
         };
@@ -105,8 +105,8 @@ internal static class ModularManifestTests
 
         namespace build {
 
-        ROCKS_CORE_API Sha256Digest ToolchainFingerprint() noexcept;
-        ROCKS_CORE_API Sha256Digest ToolBuildId() noexcept;
+        ROCKS_CORE_API BuildFingerprint ToolchainFingerprint() noexcept;
+        ROCKS_CORE_API BuildFingerprint ToolBuildId() noexcept;
         ROCKS_CORE_API EngineVersion CurrentEngineVersion() noexcept;
 
         enum class TargetType : unsigned char { Game, Editor, Client, Server, Program };
@@ -156,9 +156,9 @@ internal static class ModularManifestTests
             ROCKS_IMPLEMENT_MODULE(Unused, App)
 
             static int Check() noexcept {
-                const rocks::Sha256Digest id = rocks::build::ToolBuildId();
+                const rocks::BuildFingerprint id = rocks::build::ToolBuildId();
                 int nonZero = 0;
-                for (unsigned index = 0; index < rocks::Sha256Digest::Bytes; ++index) {
+                for (unsigned index = 0; index < rocks::BuildFingerprint::Bytes; ++index) {
                     nonZero |= id.bytes[index];
                 }
 

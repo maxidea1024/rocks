@@ -8,6 +8,7 @@
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Core/Text/Path.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 임포트 기반 시험이다(Docs/Design/AssetSystem 4.5절, 7.1절 18 A2f1a): 원본 루트 표(없음·
 // 기본 Project·덮어쓰기·상대·절대·`..`·정렬, 칸마다 위반·JSON 문법·크기·수 상한·IO·할당 실패), 기록
@@ -440,14 +441,14 @@ TEST(AssetImportSource_Read) {
     REQUIRE(scene.files.AddFile("Content/Empty.png", Span<const uint8>()));
     const String rock = Under(env.allocator, "Content/Rock.png");
     Array<uint8> bytes(env.allocator);
-    Sha256Digest digest;
+    ContentHash digest;
     AssetDiagnostic failure;
     REQUIRE(ReadImportSource(scene.files, rock.View(), bytes, digest));
-    CHECK(bytes.Size() == 4 && digest == Sha256::Hash(Span<const uint8>(content, 4)));
+    CHECK(bytes.Size() == 4 && digest == ContentHasher::Hash(Span<const uint8>(content, 4)));
     REQUIRE(ReadImportSource(scene.files, rock.View(), bytes, digest, 4));
     const String empty = Under(env.allocator, "Content/Empty.png");
     REQUIRE(ReadImportSource(scene.files, empty.View(), bytes, digest));
-    CHECK(bytes.IsEmpty() && digest == Sha256::Hash(Span<const uint8>()));
+    CHECK(bytes.IsEmpty() && digest == ContentHasher::Hash(Span<const uint8>()));
     auto tooLarge = ReadImportSource(scene.files, rock.View(), bytes, digest, 3, &failure);
     CHECK(!tooLarge && tooLarge.Error() == ErrorCode::CapacityExceeded &&
           failure.code == AssetDiagnosticCode::InvalidSource);

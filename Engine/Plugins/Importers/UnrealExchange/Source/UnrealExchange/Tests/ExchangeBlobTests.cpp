@@ -6,6 +6,7 @@
 #include <Object/NameField.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <ContentHashing/ContentHasher.h>
 
 // Unreal 교환 blob 시험이다(Docs/Design/UnrealExchange 3.3절, 10.4절 11·12번): fixture blob
 // 파일 변조(없음·잘림·SHA 불일치·같은 hex 다른 bytes·파일 실패), 가변 배치(names·boneInfluences·
@@ -226,7 +227,7 @@ TEST(UnrealExchange_LoadBlob) {
             for (const ExchangeBlobRef& blob : bundle.Assets()[index].blobs) {
                 Array<uint8> out(allocator);
                 REQUIRE(LoadExchangeBlob(bundle, index, blob, out, diagnostics));
-                CHECK(out.Size() == blob.bytes && Sha256::Hash(out.View()) == blob.digest);
+                CHECK(out.Size() == blob.bytes && ContentHasher::Hash(out.View()) == blob.digest);
                 ++loaded;
             }
         }

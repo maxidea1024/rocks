@@ -20,5 +20,5 @@ public sealed class MaterialCompiler : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "Curves", "CurveAssets", "MaterialSchema", "Texture"];
 
     // DeterministicMath gives constant folding the same bytes on every host (floor, truncation and rounding — section 6.5).
-    protected override string[] PrivateDependencies => ["DeterministicMath"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "DeterministicMath"];
 }

@@ -1,6 +1,6 @@
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/UiWorld.module.generated.h>
-#include <UiWidget/UserWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
 #include <World/World.h>
 
 namespace rocks::ui {

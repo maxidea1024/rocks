@@ -14,9 +14,9 @@ namespace nugget_record_tests_file {
 
 namespace {
 
-Sha256Digest Digest(uint8 seed) noexcept {
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Digest(uint8 seed) noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index);
     }
 
@@ -175,10 +175,10 @@ TEST(NuggetRecord_CanonicalRules) {
         [](NuggetRecord& r) noexcept { r.values[1].indexLength = 81; },
         [](NuggetRecord& r) noexcept { r.values[1].indexLength = 40; },
         [](NuggetRecord& r) noexcept { r.values[1].indexLength = 52; },
-        [](NuggetRecord& r) noexcept { r.values[1].indexHash = Sha256Digest{}; },
+        [](NuggetRecord& r) noexcept { r.values[1].indexHash = ContentHash{}; },
         // 조각 해시 표: 1 MiB 미만에 표 해시, 1 MiB 이상에 없음.
         [](NuggetRecord& r) noexcept { r.values[0].chunkTableHash.bytes[0] = 1; },
-        [](NuggetRecord& r) noexcept { r.values[2].chunkTableHash = Sha256Digest{}; },
+        [](NuggetRecord& r) noexcept { r.values[2].chunkTableHash = ContentHash{}; },
         // 입력 bucket·순서·중복.
         [](NuggetRecord& r) noexcept { CHECK(r.inputs[0].bucket.TryAssign("Bad")); },
         [](NuggetRecord& r) noexcept { CHECK(r.inputs[1].bucket.TryAssign("a")); },
@@ -237,7 +237,7 @@ Span<const uint8> Text(StringView text) noexcept {
 // wire·추가 필드·key 크기·행 길이·reserved·입력 항목 형식, 1 MiB 넘는 입력 CapacityExceeded.
 TEST(NuggetRecord_FormatTampering) {
     SystemAllocator allocator;
-    const uint8 key[Sha256Digest::Bytes] = {};
+    const uint8 key[ContentHash::Bytes] = {};
     Array<uint8> emptyList(allocator);
     {
         RecordBuilder holder(allocator, Guid{9, 9}, 1);
@@ -357,7 +357,7 @@ TEST(NuggetRecord_FormatTampering) {
         auto field = reader.Value().Find(Guid{0, 1});
         CHECK(field && out.TryAppend(field.Value().payload));
     };
-    const uint8 digest[Sha256Digest::Bytes] = {};
+    const uint8 digest[ContentHash::Bytes] = {};
     const RawField inputGood[] = {{Guid{0, 1}, WireType::String, Text("scc")},
                                   {Guid{0, 2}, WireType::Bytes, digest},
                                   {Guid{0, 3}, WireType::Bytes, digest}};
@@ -402,7 +402,7 @@ TEST(NuggetRecord_FormatTampering) {
 // 바뀐다.
 TEST(NuggetRecord_LogicalDigest) {
     SystemAllocator allocator;
-    const Sha256Digest base = NuggetRecordDigest(Sample(allocator));
+    const ContentHash base = NuggetRecordDigest(Sample(allocator));
     using Edit = void (*)(NuggetRecord&) noexcept;
     const Edit representation[] = {
         [](NuggetRecord& r) noexcept { r.values[1].encoding = NuggetEncoding::Codec; },

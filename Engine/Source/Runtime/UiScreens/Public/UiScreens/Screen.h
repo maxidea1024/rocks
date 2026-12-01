@@ -1,7 +1,7 @@
 #pragma once
 
-#include <UiWidget/Widget.h>
-#include <UiWidget/UserWidget.h>
+#include <UiWidget/Core/Widget.h>
+#include <UiWidget/Core/UserWidget.h>
 
 namespace rocks::ui {
 

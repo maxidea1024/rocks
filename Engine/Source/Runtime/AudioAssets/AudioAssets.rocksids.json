@@ -1095,6 +1095,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundCategory::applyAmbientVolumes",
+      "id": "fb6c6436a48d41269cd0e978edda5c1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundCategory::attenuationDistanceScale",
       "id": "7f1be2976a9a4c51ae0828ebc5a1a0b5",
       "aliases": [],

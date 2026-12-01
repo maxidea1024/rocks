@@ -1,6 +1,6 @@
 #include "ImageFuzz.h"
 
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
@@ -153,7 +153,7 @@ TEST(PngDecode_PngSuite) {
         TextureSourceFormat formats[MaxGroups] = {};
         uint32 widths[MaxGroups] = {};
         uint32 heights[MaxGroups] = {};
-        Sha256Digest pixels[MaxGroups] = {};
+        ContentHash pixels[MaxGroups] = {};
         uint32 failures = 0;
         uint32 decoded = 0;
         for (const SuiteFile& file : SuiteFiles) {
@@ -181,7 +181,7 @@ TEST(PngDecode_PngSuite) {
                     CHECK(ok && ConsistentImage(image, limits) && image.width == file.width &&
                           image.height == file.height);
                     if (ok && file.group != 0) {
-                        const Sha256Digest digest = Sha256::Hash(image.pixels.View());
+                        const ContentHash digest = ContentHasher::Hash(image.pixels.View());
                         if (!seen[file.group]) {
                             seen[file.group] = true;
                             formats[file.group] = image.format;

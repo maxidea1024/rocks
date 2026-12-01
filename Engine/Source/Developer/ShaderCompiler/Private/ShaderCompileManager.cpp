@@ -4,7 +4,7 @@
 #include <AssetNugget/NuggetRequest.h>
 #include <Base/PlacementNew.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/FileError.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
@@ -782,12 +782,12 @@ private:
         input.stage = job.stage;
         input.entry = job.entryPoint;
         input.requiredFeatures = job.requiredFeatures;
-        input.preprocessedSha256 = Sha256::Hash(
+        input.preprocessedSha256 = ContentHasher::Hash(
             Span<const uint8>(reinterpret_cast<const uint8*>(result.preprocessed.text.Data()),
                               result.preprocessed.text.ByteCount()));
         input.options = &job.options;
         input.reflection = config_.reflection;
-        const Sha256Digest layoutSignature = ShaderParameterLayoutSignature(job.parameterLayouts);
+        const ContentHash layoutSignature = ShaderParameterLayoutSignature(job.parameterLayouts);
         input.layoutSignature = job.parameterLayouts.IsEmpty() ? nullptr : &layoutSignature;
         auto key = BuildShaderJobKey(input);
         if (!key) {

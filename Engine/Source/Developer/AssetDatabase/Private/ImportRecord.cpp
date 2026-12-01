@@ -479,7 +479,7 @@ Result<void> ImportReadSources(Allocator& allocator, const RecordReader& record,
             !ImportFieldIs(role.Value(), WireType::String, 0) ||
             !ImportFieldIs(root.Value(), WireType::String, 0) ||
             !ImportFieldIs(path.Value(), WireType::String, 0) ||
-            !ImportFieldIs(sha.Value(), WireType::Bytes, Sha256Digest::Bytes) ||
+            !ImportFieldIs(sha.Value(), WireType::Bytes, ContentHash::Bytes) ||
             !ImportFieldIs(size.Value(), WireType::U64, ImportU64Bytes) ||
             !ImportValidSource(ImportTextOf(role.Value()), ImportTextOf(root.Value()),
                                ImportTextOf(path.Value()))) {
@@ -500,7 +500,7 @@ Result<void> ImportReadSources(Allocator& allocator, const RecordReader& record,
             return step;
         }
 
-        for (usize at = 0; at < Sha256Digest::Bytes; ++at) {
+        for (usize at = 0; at < ContentHash::Bytes; ++at) {
             source.sha256.bytes[at] = sha.Value().payload[at];
         }
 

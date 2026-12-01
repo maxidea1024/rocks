@@ -667,13 +667,27 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
         return Result<Out>::Failure(bulkSlot.Error());
     }
 
-    const PackageSidecarState* sidecar = package.Value()->Sidecar();
+    const SidecarKind kind = bulkSlot.Value().file;
+    const PackageSidecarState* sidecar = package.Value()->Sidecar(kind);
     const CookedManifestEntry* entry = config_.loader.manifest->Find(slot.asset);
     if (!bulkSlot.Value().streamed || sidecar == nullptr || entry == nullptr) {
         return Result<Out>::Failure(ErrorCode::Unsupported);
     }
 
-    // sidecar 경로 = 쿠킹 루트 + "/" + 내용 주소 이름(AS 20.1 3).
+    // 선택 payload는 로드 때 정한 가용 상태를 따른다(AS 21.1 5 — 없음은 IO 없이 NotFound, 크기가
+    // 달랐으면 CorruptData).
+    if (kind == SidecarKind::Optional) {
+        const OptionalPayloadState payload = package.Value()->OptionalPayload();
+        if (payload == OptionalPayloadState::Absent) {
+            return Result<Out>::Failure(ErrorCode::NotFound);
+        }
+
+        if (payload == OptionalPayloadState::Corrupt) {
+            return Result<Out>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    // sidecar 경로 = 쿠킹 루트 + "/" + 내용 주소 이름(AS 20.1 3·21.1 2).
     StringBuilder<256> path(impl.allocator);
     Result<void> built = path.TryAppend(impl.loaderConfig.cookedRoot);
     if (built) {
@@ -681,7 +695,10 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
     }
 
     if (built) {
-        built = AppendCookedSidecarPath(path, entry->asset, entry->sidecarSha256);
+        built = AppendCookedSidecarPath(path, entry->asset,
+                                        kind == SidecarKind::Optional ? entry->optionalSidecarSha256
+                                                                      : entry->sidecarSha256,
+                                        kind);
     }
 
     if (!built) {

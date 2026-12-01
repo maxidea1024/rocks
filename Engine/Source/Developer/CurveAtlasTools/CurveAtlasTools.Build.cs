@@ -18,5 +18,5 @@ public sealed class CurveAtlasTools : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "CurveAtlas", "CurveAssets", "AssetRuntime"];
 
     // Texture: the source format and the Texture base fields the hooks write. ObjectRuntime: Registry access in the hooks.
-    protected override string[] PrivateDependencies => ["Texture", "ObjectRuntime"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "Texture", "ObjectRuntime"];
 }

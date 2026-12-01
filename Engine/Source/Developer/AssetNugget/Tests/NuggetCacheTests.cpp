@@ -36,9 +36,9 @@ public:
     int64 now = BaseTicks;
 };
 
-Sha256Digest Key(uint8 seed) noexcept {
-    Sha256Digest key;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Key(uint8 seed) noexcept {
+    ContentHash key;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         key.bytes[index] = static_cast<uint8>(seed * 11 + index);
     }
 
@@ -109,7 +109,7 @@ struct CacheScene {
                 static_cast<bool>(ResolveNuggetLocalPath(settings, project.Root(), root));
     }
 
-    NuggetCachePutResult Put(const Sha256Digest& key, Span<const ValueSpec> specs,
+    NuggetCachePutResult Put(const ContentHash& key, Span<const ValueSpec> specs,
                              Span<const NuggetInput> inputs = {},
                              NuggetPolicy policy = NuggetPolicy::Default) noexcept {
         Array<NuggetValue> values = Values(allocator, specs);
@@ -117,14 +117,14 @@ struct CacheScene {
             NuggetCachePut{NuggetBucketTexture, key, values.View(), inputs, {}, policy});
     }
 
-    NuggetCacheGetResult Get(const Sha256Digest& key, Span<const uint32> ids = {},
+    NuggetCacheGetResult Get(const ContentHash& key, Span<const uint32> ids = {},
                              NuggetPolicy policy = NuggetPolicy::Default) noexcept {
         return cache.Get(NuggetCacheGet{NuggetBucketTexture, key, ids, policy});
     }
 
     // 디스크 항목 경로다.
-    String Entry(const Sha256Digest& key) noexcept {
-        char hex[Sha256Digest::HexBytes + 1];
+    String Entry(const ContentHash& key) noexcept {
+        char hex[ContentHash::HexBytes + 1];
         key.ToHex(hex);
         String path(allocator);
         CHECK(path.TryAppend(root.View()) && path.TryAppend("/") &&
@@ -133,13 +133,13 @@ struct CacheScene {
         return path;
     }
 
-    bool RemoveEntry(const Sha256Digest& key) noexcept {
+    bool RemoveEntry(const ContentHash& key) noexcept {
         const String path = Entry(key);
         return static_cast<bool>(
             platform::PhysicalFileSystem().Delete(path.View().Data(), path.View().ByteCount()));
     }
 
-    bool HasEntry(const Sha256Digest& key) noexcept {
+    bool HasEntry(const ContentHash& key) noexcept {
         const String path = Entry(key);
         bool found = false;
         return platform::PhysicalFileSystem().FileExists(path.View().Data(),
@@ -148,7 +148,7 @@ struct CacheScene {
     }
 
     // 캐시를 거치지 않고 디스크에 쓴다(다른 세션의 게시).
-    NuggetStatus Publish(const Sha256Digest& key, Span<const ValueSpec> specs,
+    NuggetStatus Publish(const ContentHash& key, Span<const ValueSpec> specs,
                          Span<const NuggetInput> inputs = {},
                          Span<const uint8> meta = {}) noexcept {
         NuggetFileSystemBackend other(allocator, platform::PhysicalFileSystem(), root.View(),
@@ -173,8 +173,8 @@ struct CacheScene {
     bool ready = false;
 };
 
-NuggetInput Input(Allocator& allocator, const Sha256Digest& key,
-                  const Sha256Digest& digest) noexcept {
+NuggetInput Input(Allocator& allocator, const ContentHash& key,
+                  const ContentHash& digest) noexcept {
     NuggetInput input(allocator);
     CHECK(input.bucket.TryAssign(NuggetBucketTexture));
     input.key = key;
@@ -767,7 +767,7 @@ TEST(NuggetCache_FailureFlags) {
     CHECK(dropped.status == NuggetStatus::Dropped && dropped.failed);
     memory.faults.create = {};
     // 읽기 실패(새 캐시 — Memory 없음).
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     Key(1).ToHex(hex);
     String relative(allocator);
     REQUIRE(relative.TryAppend("Nuggets/") && relative.TryAppend(StringView(hex, 2)) &&
@@ -862,17 +862,17 @@ TEST(NuggetCache_Windows) {
             return limits;
         }
 
-        NuggetCachePutResult Put(const Sha256Digest& key, const ValueSpec& spec) noexcept {
+        NuggetCachePutResult Put(const ContentHash& key, const ValueSpec& spec) noexcept {
             Array<NuggetValue> values = Values(allocator, Span<const ValueSpec>(&spec, 1));
             return cache.Put(NuggetCachePut{NuggetBucketTexture, key, values.View()});
         }
 
-        NuggetCacheGetResult Get(const Sha256Digest& key) noexcept {
+        NuggetCacheGetResult Get(const ContentHash& key) noexcept {
             return cache.Get(NuggetCacheGet{NuggetBucketTexture, key});
         }
 
         // 디스크 판을 spec으로 바꾼다(다른 세션).
-        void Replace(const Sha256Digest& key, const ValueSpec& spec) noexcept {
+        void Replace(const ContentHash& key, const ValueSpec& spec) noexcept {
             NuggetFileSystemBackend other(allocator, platform::PhysicalFileSystem(), root.View(),
                                           clock);
             CHECK(other.Open());
@@ -1208,7 +1208,7 @@ TEST(NuggetCache_AllocationFailures) {
     for (uint64 attempt = 1;; ++attempt) {
         NuggetCache cache(failing, platform::PhysicalFileSystem(), clock);
         REQUIRE(cache.Open(settings, project.Root()));
-        const Sha256Digest key = Key(static_cast<uint8>(attempt % 200 + 1));
+        const ContentHash key = Key(static_cast<uint8>(attempt % 200 + 1));
         Array<NuggetValue> values = Values(system, spec);
         NuggetCachePut put{NuggetBucketScc, key, values.View()};
         // 이전 시도의 디스크 항목은 지운다(Stored 기준).
@@ -1243,7 +1243,7 @@ TEST(NuggetCache_AllocationFailures) {
         limits.memoryBytes = 0;
         NuggetCache cache(failing, platform::PhysicalFileSystem(), clock, limits);
         REQUIRE(cache.Open(settings, project.Root()));
-        const Sha256Digest key = Key(static_cast<uint8>(attempt % 200 + 1));
+        const ContentHash key = Key(static_cast<uint8>(attempt % 200 + 1));
         NuggetFileSystemBackend direct(system, platform::PhysicalFileSystem(), root.View(), clock);
         REQUIRE(direct.Open());
         (void)direct.Remove(key);
@@ -1304,8 +1304,7 @@ TEST(NuggetCache_Concurrency) {
         const ValueSpec shared[] = {{0, 400, 7}};
         for (uint32 round = 0; round < Rounds; ++round) {
             const ValueSpec own[] = {{0, 300, static_cast<uint8>(worker->seed + round)}};
-            const Sha256Digest ownKey =
-                Key(static_cast<uint8>(100 + worker->seed * Rounds + round));
+            const ContentHash ownKey = Key(static_cast<uint8>(100 + worker->seed * Rounds + round));
             NuggetCachePutResult mine = worker->scene->Put(ownKey, own);
             worker->bad += mine.status == NuggetStatus::Stored ? 0 : 1;
             NuggetCachePutResult common = worker->scene->Put(Key(1), shared);

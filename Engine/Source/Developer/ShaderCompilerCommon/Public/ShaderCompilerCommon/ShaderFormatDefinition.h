@@ -2,7 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Text/StringView.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <ShaderCore/ShaderFormatTypes.h>
@@ -164,7 +164,7 @@ struct ROCKS_SHADERCOMPILERCOMMON_API ShaderFormatDefinition {
     ShaderFormatProducer producers[MaxShaderFormatProducers] = {};
     usize producerCount = 0;
     // 파일 byte의 SHA-256(job 키 3항).
-    Sha256Digest sha256;
+    ContentHash sha256;
 
     StringView Id() const noexcept {
         return StringView(id);

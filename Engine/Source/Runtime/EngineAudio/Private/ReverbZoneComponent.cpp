@@ -41,6 +41,19 @@ ReverbZoneComponent::SetBusOverrides(Span<const ZoneBusOverrideValue> overrides)
     return Result<void>::Success();
 }
 
+Result<void> ReverbZoneComponent::SetBusSends(Span<const ZoneBusSendValue> sends) noexcept {
+    if (sends.Size() > MaxZoneBusSends) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (uint32 index = 0; index < MaxZoneBusSends; ++index) {
+        sends_[index] = index < sends.Size() ? sends[index] : ZoneBusSendValue{};
+    }
+
+    sendCount_ = static_cast<uint32>(sends.Size());
+    return Result<void>::Success();
+}
+
 Result<ReverbZoneValue> ReverbZoneComponent::MakeValue() const noexcept {
     ReverbZoneValue value;
     value.priority = priority;
@@ -52,6 +65,11 @@ Result<ReverbZoneValue> ReverbZoneComponent::MakeValue() const noexcept {
     value.overrideCount = overrideCount_;
     for (uint32 index = 0; index < overrideCount_; ++index) {
         value.overrides[index] = overrides_[index];
+    }
+
+    value.sendCount = sendCount_;
+    for (uint32 index = 0; index < sendCount_; ++index) {
+        value.sends[index] = sends_[index];
     }
 
     if (auto valid = ValidateReverbZoneValue(value); !valid) {

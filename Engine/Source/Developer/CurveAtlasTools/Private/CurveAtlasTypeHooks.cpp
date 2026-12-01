@@ -1,5 +1,5 @@
 #include <AssetRuntime/Package.generated.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <CurveAssets/ColorCurveAsset.generated.h>
 #include <CurveAtlas/ColorCurveAtlas.generated.h>
 #include <CurveAtlasTools/ColorCurveAtlasBake.h>
@@ -152,7 +152,7 @@ Result<void> RebuildColorCurveAtlas(const AssetTypeHookContext& context,
     // 같으면 쓰지 않는다(낡지 않은 atlas를 열어도 dirty가 되지 않는다 — A5j2c).
     BulkDataRef baked;
     baked.rawBytes = pixels.bytes.Size();
-    baked.sha256 = Sha256::Hash(pixels.bytes.View());
+    baked.sha256 = ContentHasher::Hash(pixels.bytes.View());
     if (SameSource(current, pixels, baked)) {
         return Result<void>::Success();
     }

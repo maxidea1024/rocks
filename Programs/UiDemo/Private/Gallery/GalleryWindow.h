@@ -3,6 +3,7 @@
 #include "BehaviorPage.h"
 #include "EffectsPage.h"
 #include "LayoutPage.h"
+#include "RichText/GalleryRichTextSamples.h"
 #include "WidgetsPage.h"
 
 #include <UiFramework/Application/Commands.h>
@@ -58,6 +59,8 @@ public:
     OutlinerView* Outliner() const noexcept;
     // 견본 Content Browser 본체다(26.14절 — self-test 접근자).
     BrowserView* ContentBrowser() const noexcept;
+    // Text 탭 리치 텍스트 견본이다(Docs/Design/UiToolkit 27.13절 — self-test 접근자).
+    GalleryRichTextSamples& RichText() noexcept;
     const TextInputSamples& TextInput() const noexcept;
     const CheckSamples& Checks() const noexcept;
     const NumericInputSamples& NumericInput() const noexcept;
@@ -81,6 +84,7 @@ private:
     EffectsPage effects_{};
     SharedPtr<OutlinerView> outliner_;
     SharedPtr<BrowserView> contentBrowser_;
+    GalleryRichTextSamples richText_;
 };
 
 } // namespace rocks::ui::gallery

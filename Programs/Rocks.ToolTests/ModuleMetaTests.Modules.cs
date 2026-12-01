@@ -384,16 +384,16 @@ internal static partial class ModuleMetaTests
             await Reject(layout.RunArrayModuleAsync("Upper", [layout.Descriptor("Lower"), mutated]), "RMC1000", "toolName of probe::Plain");
         });
 
-        // B3a: AssetId·Sha256Digest·SoftObjectRef 필드가 descriptor에 담기고, import한 base의 소프트 참조 기대 타입이 파생
+        // B3a: AssetId·ContentHash·SoftObjectRef 필드가 descriptor에 담기고, import한 base의 소프트 참조 기대 타입이 파생
         // 모듈로 전해진다(Docs/Design/ReflectionFoundations.ko.md 3.1–3.3절).
         suite.Add("Meta.AssetValueKindsRoundTripThroughImportedDescriptors", async () =>
         {
             using Layout layout = new(options, environment);
             layout.Write("Lower/Public/Lower/Parent.h", "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\n" +
-                "#include <Object/AssetId.h>\n#include <Object/SoftObjectRef.h>\n#include <Core/Hash/Sha256.h>\nnamespace probe {\n" +
+                "#include <Object/AssetId.h>\n#include <Object/SoftObjectRef.h>\n#include <Core/Hash/ContentHash.h>\nnamespace probe {\n" +
                 "ROCKS_CLASS()\nstruct ROCKS_LOWER_API Parent : public rocks::Object {\nROCKS_GENERATED_BODY()\n" +
                 "explicit Parent(rocks::Allocator& allocator) noexcept : icon(allocator), any(allocator) {}\n" +
-                "ROCKS_PROPERTY() rocks::int32 value = 0;\nROCKS_PROPERTY() rocks::AssetId source;\nROCKS_PROPERTY() rocks::Sha256Digest hash;\n" +
+                "ROCKS_PROPERTY() rocks::int32 value = 0;\nROCKS_PROPERTY() rocks::AssetId source;\nROCKS_PROPERTY() rocks::ContentHash hash;\n" +
                 "ROCKS_PROPERTY(Required) rocks::SoftObjectRef<Parent> icon;\nROCKS_PROPERTY() rocks::SoftObjectRef<> any;\n};\n}\n");
             layout.Manifest("Lower", [], ["probe::Parent::source", "probe::Parent::hash", "probe::Parent::icon", "probe::Parent::any"]);
             layout.Write("Upper/Public/Upper/Value.h", Value.Replace("struct Value : public Parent {\n",

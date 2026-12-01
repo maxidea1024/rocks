@@ -3,6 +3,7 @@
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Core/Text/NameComponent.h>
 #include <TestSupport/NFailAllocator.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 매니페스트 v3 시험이다(Docs/Design/AssetSystem 10절, 10.1절 A1b·10.3절 4항 A4f2): 왕복·
 // 결정성·Find·FindArtifact, 칸마다 규칙 위반(검증·writer·reader가 같은 진단 — backend·artifact 표
@@ -63,6 +64,9 @@ bool SameEntry(const CookedManifestEntry& left, const CookedManifestEntry& right
                 left.sidecarBytes == right.sidecarBytes &&
                 SameBytes(Span<const uint8>(left.sidecarSha256.bytes, 32),
                           Span<const uint8>(right.sidecarSha256.bytes, 32)) &&
+                left.optionalSidecarBytes == right.optionalSidecarBytes &&
+                SameBytes(Span<const uint8>(left.optionalSidecarSha256.bytes, 32),
+                          Span<const uint8>(right.optionalSidecarSha256.bytes, 32)) &&
                 SameBytes(Span<const uint8>(left.cookKey.bytes, 32),
                           Span<const uint8>(right.cookKey.bytes, 32)) &&
                 left.flags == right.flags && left.bundles.Size() == right.bundles.Size() &&
@@ -674,9 +678,9 @@ TEST(CookedManifest_StructureTampering) {
         CHECK(expect(withRaw([&](ManifestRaw& raw) { raw.magic[index] ^= 1; }), F::Magic, Head));
     }
 
-    // v1·v2·v3(10.3절 4항·20.1 5·10.4절 — reader를 두지 않는다)도 UnsupportedVersion이다.
+    // v1–v4(10.3절 4항·20.1 5·10.4절·21.1 4 — reader를 두지 않는다)도 UnsupportedVersion이다.
     const uint32 versions[] = {
-        0, 1, 2, 3, CookedManifestFormatVersion + 1, NumericLimits<uint32>::Max()};
+        0, 1, 2, 3, 4, CookedManifestFormatVersion + 1, NumericLimits<uint32>::Max()};
     for (uint32 version : versions) {
         AssetDiagnostic failure;
         CHECK(ReadCookedManifest(
@@ -930,7 +934,7 @@ TEST(CookedManifest_EntryTruncation) {
     REQUIRE(WriteCookedManifest(allocator, manifest, valid));
 
     constexpr usize GuidBytes = 16;
-    constexpr usize DigestBytes = Sha256Digest::Bytes;
+    constexpr usize DigestBytes = ContentHash::Bytes;
     constexpr usize LengthBytes = sizeof(uint64);
     constexpr usize CountBytes = sizeof(uint32);
     constexpr usize DependencyBytes = GuidBytes + sizeof(uint32);
@@ -949,6 +953,8 @@ TEST(CookedManifest_EntryTruncation) {
         {F::BulkRawBytes, sizeof(uint64)},
         {F::SidecarBytes, sizeof(uint64)},
         {F::SidecarSha256, DigestBytes},
+        {F::OptionalSidecarBytes, sizeof(uint64)},
+        {F::OptionalSidecarSha256, DigestBytes},
         {F::CookKey, DigestBytes},
         {F::Flags, sizeof(uint32)},
         {F::BundleCount, CountBytes + MinBundleBytes},
@@ -1221,7 +1227,7 @@ bool FillEntry(CookedManifestEntry& entry, Allocator& allocator, const Array<uin
     entry.asset = read.Value().header.assetId;
     entry.type = read.Value().exports[0].type;
     entry.packageBytes = file.Size();
-    entry.packageSha256 = Sha256::Hash(file.View());
+    entry.packageSha256 = ContentHasher::Hash(file.View());
     entry.bulkRawBytes = 0;
     for (const PackageBulkEntry& bulk : read.Value().bulkEntries) {
         // sidecar entry는 상주 raw 합에 들지 않는다(AS 20.1 4).
@@ -1458,7 +1464,7 @@ TEST(CookedManifest_PackageCrossCheck) {
     editorEntry.asset = FixedId(1804);
     editorEntry.type = TestAssetType();
     editorEntry.packageBytes = editorFile.Size();
-    editorEntry.packageSha256 = Sha256::Hash(editorFile.View());
+    editorEntry.packageSha256 = ContentHasher::Hash(editorFile.View());
     CHECK(expect(manifest, editorEntry, editorFile.View(), editorContents.Value(), F::PackageKind));
 
     // export가 없는 내용(공개 API — 호출자가 다른 파일의 결과를 넘긴 경우)은 대표 에셋 타입 칸이다.
@@ -1677,7 +1683,7 @@ TEST(CookedManifest_TableTruncation) {
 
     constexpr usize LengthBytes = sizeof(uint64);
     constexpr usize CountBytes = sizeof(uint32);
-    constexpr usize DigestBytes = Sha256Digest::Bytes;
+    constexpr usize DigestBytes = ContentHash::Bytes;
     struct Range {
         CookedManifestField field;
         usize bytes;
@@ -1856,7 +1862,7 @@ TEST(CookedManifest_ArtifactFileCheck) {
     FillManifestHeader(manifest);
     CookedManifestArtifact* artifact = AddArtifact(manifest, "Engine", "D3D12_SM6", FileBytes, 0);
     REQUIRE(artifact != nullptr);
-    artifact->sha256 = Sha256::Hash(file.View());
+    artifact->sha256 = ContentHasher::Hash(file.View());
     CHECK(CheckCookedArtifactFile(*artifact, file.View()));
     auto expect = [&](const Array<uint8>& bytes, CookedManifestField field) {
         AssetDiagnostic failure;

@@ -3,12 +3,12 @@
 #include <TestSupport/Test.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/Screen.generated.h>
-#include <UiWidget/WidgetAsset.h>
-#include <UiWidget/WidgetAsset.generated.h>
+#include <UiWidget/Core/WidgetAsset.h>
+#include <UiWidget/Core/WidgetAsset.generated.h>
 
-#include <UiWidget/WidgetTree.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/SliderWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Controls/SliderWidget.generated.h>
 
 namespace rocks::ui {
 

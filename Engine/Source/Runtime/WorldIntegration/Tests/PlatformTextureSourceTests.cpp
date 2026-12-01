@@ -4,8 +4,9 @@
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 
 // 쿠킹 텍스처 데이터 변환 시험이다(Docs/Design/RenderBase 18.5절 7항 "변환"·8항): 다섯 차원 대응,
-// volume depth·slice 규칙, 샘플러·swizzle 값, 스트리밍 mip·꼬리 bulk 읽기, 음성(모르는 차원·형식
-// 번호·샘플러 enum·swizzle, mip 수 불일치, 빈 bulk ref, reader 오류 전달).
+// volume depth·slice 규칙, 샘플러·swizzle 값, 스트리밍 mip·꼬리 bulk 읽기, 선택 mip 건너뛰기
+// (TextureStreaming 4.3절), 음성(모르는 차원·형식 번호·샘플러 enum·swizzle, mip 수 불일치, 빈 bulk
+// ref, 선택 mip 수 초과, reader 오류 전달).
 using namespace rocks;
 
 namespace platform_texture_source_tests_file {
@@ -15,10 +16,12 @@ SystemAllocator& Allocator_() noexcept {
     return allocator;
 }
 
-// 메모리 bulk 표다(bulk id 1 = 스트리밍 mip 0, 2 = 꼬리). failId의 읽기는 failError로 실패한다.
+// 메모리 bulk 표다(bulk id 1 = 스트리밍 mip 0, 2 = 꼬리, 3 = 스트리밍 mip 1 — 선택 mip 시험).
+// failId의 읽기는 failError로 실패한다.
 struct MemoryBulk {
     uint8 mip0[16] = {};
     uint8 tail[48] = {};
+    uint8 mip1[16] = {};
     uint32 failId = 0;
     ErrorCode failError = ErrorCode::IoError;
     uint32 reads = 0;
@@ -36,6 +39,10 @@ struct MemoryBulk {
 
         if (ref.bulkId == 2) {
             return Result<Span<const uint8>>::Success(Span<const uint8>(self.tail));
+        }
+
+        if (ref.bulkId == 3) {
+            return Result<Span<const uint8>>::Success(Span<const uint8>(self.mip1));
         }
 
         return Result<Span<const uint8>>::Failure(ErrorCode::NotFound);
@@ -57,6 +64,7 @@ void FillTwoDimensional(TexturePlatformData& data) noexcept {
     data.numSlices = 1;
     data.numMips = MipCount;
     data.residentTailMips = ResidentTailMips;
+    data.streaming = TextureStreamingMeta{};
     data.mips.Clear();
     const uint32 sides[MipCount] = {4, 2, 1};
     const uint64 offsets[MipCount] = {0, 0, 16};
@@ -158,7 +166,57 @@ TEST(WorldIntegration_PlatformTextureSourceDimensions) {
     CHECK(out.source.depth == 1 && out.source.slices == 12 && out.source.mips[0].depth == 1);
 }
 
-// 음성: 번호·enum 범위 밖, mip 수 불일치, 빈 bulk ref는 CorruptData이고 reader 오류는 그대로다.
+// 선택 mip: 위 mip O개는 건너뛰고(그 bulk를 읽지 않는다 — 선택 entry는 BulkBytes가 Unsupported)
+// 맨 위 물리 mip이 mip O가 된다. O = 0은 그대로다. 스트리밍 mip 둘(mip 0·1)·꼬리 하나로 바꿔 본다.
+TEST(WorldIntegration_PlatformTextureSourceSkipsOptionalMips) {
+    TexturePlatformData data(Allocator_());
+    FillTwoDimensional(data);
+    data.residentTailMips = 1;
+    data.mips[1].bulk.bulkId = 3;
+    data.mips[1].bulk.rawBytes = 16;
+    MemoryBulk bulk;
+    PlatformTextureSource out(Allocator_());
+    REQUIRE(MakePlatformTextureSource(data, &MemoryBulk::Read, &bulk, out));
+    CHECK(out.source.width == 4 && out.source.height == 4 && out.source.mips.Size() == MipCount);
+    CHECK(out.source.mips[0].bulk.Data() == bulk.mip0 && bulk.reads == 3);
+
+    // O = 1: mip 0의 읽기를 실패로 두어 건너뜀을 확인한다.
+    data.streaming.numOptionalMips = 1;
+    bulk.failId = 1;
+    bulk.reads = 0;
+    REQUIRE(MakePlatformTextureSource(data, &MemoryBulk::Read, &bulk, out));
+    const render::CookedTextureSource& source = out.source;
+    CHECK(source.width == 2 && source.height == 2 && source.depth == 1);
+    CHECK(source.residentTailMips == 1);
+    REQUIRE(source.mips.Size() == MipCount - 1);
+    CHECK(source.mips[0].width == 2 && source.mips[0].bulk.Data() == bulk.mip1);
+    CHECK(source.mips[1].width == 1 && source.mips[1].bulk.IsEmpty());
+    CHECK(source.mips[1].tailOffset == 16 && source.tail.Data() == bulk.tail);
+    CHECK(bulk.reads == 2);
+
+    // O = 스트리밍 mip 수(2): 꼬리만 남는다.
+    data.streaming.numOptionalMips = 2;
+    bulk.failId = 3;
+    bulk.reads = 0;
+    REQUIRE(MakePlatformTextureSource(data, &MemoryBulk::Read, &bulk, out));
+    CHECK(out.source.width == 1 && out.source.height == 1 && out.source.mips.Size() == 1);
+    CHECK(out.source.mips[0].bulk.IsEmpty() && bulk.reads == 1);
+
+    // volume은 깊이도 mip O 크기다.
+    data.dimension = TextureDimension::Volume;
+    data.sizeZ = 4;
+    for (TextureMipData& mip : data.mips) {
+        mip.sizeZ = mip.sizeX;
+    }
+
+    data.streaming.numOptionalMips = 1;
+    bulk.failId = 1;
+    REQUIRE(MakePlatformTextureSource(data, &MemoryBulk::Read, &bulk, out));
+    CHECK(out.source.depth == 2 && out.source.mips[0].depth == 2);
+}
+
+// 음성: 번호·enum 범위 밖, mip 수 불일치, 빈 bulk ref, 선택 mip 수 > 스트리밍 mip 수(꼬리나
+// 비스트리밍 mip은 선택일 수 없다)는 CorruptData이고 reader 오류는 그대로다.
 TEST(WorldIntegration_PlatformTextureSourceRejectsCorruptData) {
     TexturePlatformData data(Allocator_());
     MemoryBulk bulk;
@@ -188,6 +246,11 @@ TEST(WorldIntegration_PlatformTextureSourceRejectsCorruptData) {
     data.mips[0].bulk = BulkDataRef{};
     expect(ErrorCode::CorruptData);
     data.tailBulk = BulkDataRef{};
+    expect(ErrorCode::CorruptData);
+    data.streaming.numOptionalMips = MipCount - ResidentTailMips + 1;
+    expect(ErrorCode::CorruptData);
+    data.residentTailMips = 0;
+    data.streaming.numOptionalMips = MipCount;
     expect(ErrorCode::CorruptData);
     bulk.failId = 1;
     bulk.failError = ErrorCode::IoError;

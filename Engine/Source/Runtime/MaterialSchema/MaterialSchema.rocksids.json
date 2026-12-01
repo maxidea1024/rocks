@@ -2285,6 +2285,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialTraitsDesc::shadingModel",
+      "id": "bf63a394fc134f2b85eb134025539705",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialTraitsDesc::shadingRate",
       "id": "e56c1c7f2e6e42848cb3854867596410",
       "aliases": [],

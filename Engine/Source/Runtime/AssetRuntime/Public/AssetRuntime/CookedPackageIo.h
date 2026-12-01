@@ -22,6 +22,10 @@ struct CookedPackageReadResult {
     uint64 fileBytes = 0;
     ErrorCode sidecarError = ErrorCode::None;
     uint64 sidecarFileBytes = 0;
+    // 선택 sidecar 파일 Stat 결과다(요청에 선택 sidecar 경로가 있고 패키지를 다 읽었을 때만 —
+    // AS 21.1 5, 없으면 NotFound).
+    ErrorCode optionalSidecarError = ErrorCode::None;
+    uint64 optionalSidecarFileBytes = 0;
 };
 
 // 파일 하나를 읽는 요청이다. 로더가 채우고 완료(complete 호출)와 Release까지 살려 둔다.
@@ -37,6 +41,9 @@ struct CookedPackageRead {
     // 스레드 동기 IO 없음 — 크기 대조는 로더가 한다).
     const char* sidecarPath = nullptr;
     usize sidecarPathBytes = 0;
+    // 선택 sidecar 파일 경로다(AS 21.1 5 — 없으면 nullptr). sidecar처럼 IO 스레드에서 Stat한다.
+    const char* optionalSidecarPath = nullptr;
+    usize optionalSidecarPathBytes = 0;
     // 완료 통지다. 아무 스레드에서 요청마다 정확히 한 번 부른다(Begin이 성공한 요청만). Begin이
     // 반환하기 전에 불러도 된다. 할당하지 않고 막히지 않아야 한다(로더는 큐에 넣기만 한다).
     void (*complete)(CookedPackageRead& read,

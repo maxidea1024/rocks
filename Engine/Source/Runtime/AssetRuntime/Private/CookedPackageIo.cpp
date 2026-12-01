@@ -35,6 +35,17 @@ void FinishAsyncPackageRead(AsyncPackageReadState& state, ErrorCode error,
         result.sidecarFileBytes = stat && info.type == platform::FileType::File ? info.size : 0;
     }
 
+    // 선택 sidecar도 같은 자리에서 잰다(AS 21.1 5 — 없음은 로더가 정상으로 본다).
+    if (error == ErrorCode::None && fileBytes == read.expectedBytes &&
+        read.optionalSidecarPath != nullptr) {
+        platform::FileInfo info;
+        const platform::FileStatus stat = platform::PhysicalFileSystem().Stat(
+            read.optionalSidecarPath, read.optionalSidecarPathBytes, info);
+        result.optionalSidecarError = stat ? ErrorCode::None : FileErrorCode(stat);
+        result.optionalSidecarFileBytes =
+            stat && info.type == platform::FileType::File ? info.size : 0;
+    }
+
     // complete가 마지막 접근이다(그 뒤 로더가 Release로 이 상태를 지울 수 있다).
     read.complete(read, result);
 }

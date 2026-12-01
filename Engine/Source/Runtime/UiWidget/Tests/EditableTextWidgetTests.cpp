@@ -3,12 +3,12 @@
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Application/InputAdapter.h>
-#include <UiWidget/EditableTextBoxWidget.generated.h>
-#include <UiWidget/EditableTextWidget.generated.h>
-#include <UiWidget/MultiLineEditableTextBoxWidget.generated.h>
-#include <UiWidget/MultiLineEditableTextWidget.generated.h>
+#include <UiWidget/Text/EditableTextBoxWidget.generated.h>
+#include <UiWidget/Text/EditableTextWidget.generated.h>
+#include <UiWidget/Text/MultiLineEditableTextBoxWidget.generated.h>
+#include <UiWidget/Text/MultiLineEditableTextWidget.generated.h>
 #include <UiFramework/Text/TextShaper.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

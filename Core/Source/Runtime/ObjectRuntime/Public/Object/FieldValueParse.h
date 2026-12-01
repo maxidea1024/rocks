@@ -26,7 +26,7 @@ struct ParsedValue {
     Guid guid{};
     StringView text;
     Name name{};
-    Sha256Digest digest{};
+    ContentHash digest{};
     DecodedReference reference;
     bool undeclared = false;
     int64 stored = 0;
@@ -267,11 +267,11 @@ inline Result<void> ReadValueWire(ArchiveReader& reader, FieldDecodeContext& con
             return Result<void>::Failure(decoded.Error());
         }
 
-        if (decoded.Value().Size() != Sha256Digest::Bytes) {
+        if (decoded.Value().Size() != ContentHash::Bytes) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
-        for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+        for (usize index = 0; index < ContentHash::Bytes; ++index) {
             out.digest.bytes[index] = decoded.Value()[index];
         }
 

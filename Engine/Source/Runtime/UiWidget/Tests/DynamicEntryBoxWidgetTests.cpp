@@ -1,12 +1,12 @@
 #include "WarningCapture.h"
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/DynamicEntryBoxWidget.generated.h>
-#include <UiWidget/SafeZoneWidget.generated.h>
-#include <UiWidget/SafeZoneWidgetSlot.generated.h>
-#include <UiWidget/SpacerWidget.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Lists/DynamicEntryBoxWidget.generated.h>
+#include <UiWidget/Layout/SafeZoneWidget.generated.h>
+#include <UiWidget/Layout/SafeZoneWidgetSlot.generated.h>
+#include <UiWidget/Layout/SpacerWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

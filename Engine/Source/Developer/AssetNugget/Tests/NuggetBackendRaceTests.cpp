@@ -42,9 +42,9 @@ public:
     int64 now = BaseTicks;
 };
 
-Sha256Digest Key(uint8 seed) noexcept {
-    Sha256Digest key;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+ContentHash Key(uint8 seed) noexcept {
+    ContentHash key;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         key.bytes[index] = static_cast<uint8>(seed * 7 + index);
     }
 
@@ -62,8 +62,8 @@ Array<uint8> Bytes(Allocator& allocator, usize size, uint32 seed) noexcept {
 }
 
 // key의 Content 상대 경로(메모리 파일 시스템 노드 이름)다.
-String Relative(Allocator& allocator, const Sha256Digest& key) noexcept {
-    char hex[Sha256Digest::HexBytes + 1];
+String Relative(Allocator& allocator, const ContentHash& key) noexcept {
+    char hex[ContentHash::HexBytes + 1];
     key.ToHex(hex);
     String path(allocator);
     CHECK(path.TryAppend(StringView(hex, 2)) && path.TryAppend("/") &&
@@ -93,11 +93,11 @@ struct MemoryScene {
         ready = project.made && memory.Ready() && static_cast<bool>(backend.Open());
     }
 
-    NuggetPutResult Put(const Sha256Digest& key) noexcept {
+    NuggetPutResult Put(const ContentHash& key) noexcept {
         return backend.Put(NuggetBackendPut{NuggetBucketTexture, key, value});
     }
 
-    NuggetGetResult Get(const Sha256Digest& key) noexcept {
+    NuggetGetResult Get(const ContentHash& key) noexcept {
         return backend.Get(NuggetBackendGet{NuggetBucketTexture, key});
     }
 
@@ -242,7 +242,7 @@ TEST(NuggetBackendRace_ManagementFailures) {
     CHECK(collected.Value().removed == 0 && collected.Value().skipped == 2);
     scene.memory.faults.remove = {};
     // 하위 디렉터리 열거 실패는 건너뛴다, 루트 열거 실패는 오류.
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     Key(1).ToHex(hex);
     const StringView directory(hex, 2);
     scene.memory.Remove(directory);
@@ -286,7 +286,7 @@ struct Interleave {
     RaceScene* scene = nullptr;
     bool done = false;
 
-    static void Run(void* context, NuggetBackendStep step, const Sha256Digest&) noexcept {
+    static void Run(void* context, NuggetBackendStep step, const ContentHash&) noexcept {
         Interleave& self = *static_cast<Interleave*>(context);
         if (!self.done && step == self.step) {
             self.done = true;
@@ -366,7 +366,7 @@ TEST(NuggetBackendRace_ConditionalReplace) {
             scene.second.Put(NuggetBackendPut{NuggetBucketTexture, Key(3), scene.valueA}).status ==
                 NuggetStatus::Stored ||
             round > 0);
-        char hex[Sha256Digest::HexBytes + 1];
+        char hex[ContentHash::HexBytes + 1];
         Key(3).ToHex(hex);
         String path(scene.allocator);
         REQUIRE(path.TryAppend(scene.project.Root()) && path.TryAppend("/") &&
@@ -452,7 +452,7 @@ int PutProbe(int argc, const char* const* argv) noexcept {
     }
 
     struct Gate {
-        static void Run(void*, NuggetBackendStep step, const Sha256Digest&) noexcept {
+        static void Run(void*, NuggetBackendStep step, const ContentHash&) noexcept {
             if (step == NuggetBackendStep::BeforePublish) {
                 (void)Signal(ReadySignal, sizeof(ReadySignal) - 1);
                 char gate = 0;
@@ -596,7 +596,7 @@ TEST(NuggetBackendRace_HeldShardLock) {
     const NuggetPutValue values[] = {{0, value.View()}};
     REQUIRE(backend.Put(NuggetBackendPut{NuggetBucketTexture, Key(4), values}).status ==
             NuggetStatus::Stored);
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     Key(4).ToHex(hex);
     String entry(allocator);
     String lock(allocator);
@@ -647,7 +647,7 @@ TEST(NuggetBackendRace_AllocationFailures) {
     test::NFailAllocator failing(system);
     NuggetFileSystemBackend backend(failing, platform::PhysicalFileSystem(), project.Root(), clock);
     REQUIRE(backend.Open());
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     Key(1).ToHex(hex);
     String entry(system);
     REQUIRE(entry.TryAppend(project.Root()) && entry.TryAppend("/") &&
@@ -778,7 +778,7 @@ TEST(NuggetBackendRace_MoreAllocationFailures) {
     }
 
     // 손상 항목 교체 경로: 시도마다 손상 항목을 다시 둔다.
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     Key(1).ToHex(hex);
     String entry(system);
     REQUIRE(entry.TryAppend(project.Root()) && entry.TryAppend("/") &&
@@ -852,7 +852,7 @@ TEST(NuggetBackendRace_CollectFilterAndAllocations) {
     const NuggetPutValue values[] = {{0, payload.View()}};
     REQUIRE(backend.Put(NuggetBackendPut{NuggetBucketTexture, Key(1), values}).status ==
             NuggetStatus::Stored);
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     Key(1).ToHex(hex);
     String directory(system);
     REQUIRE(directory.TryAppend(project.Root()) && directory.TryAppend("/") &&
@@ -869,7 +869,7 @@ TEST(NuggetBackendRace_CollectFilterAndAllocations) {
         return path;
     };
     // 64자 이름 변형들.
-    char other[Sha256Digest::HexBytes + 1];
+    char other[ContentHash::HexBytes + 1];
     Key(2).ToHex(other);
     String wrongPrefix(system);
     REQUIRE(wrongPrefix.TryAppend(StringView(other, 64)) && wrongPrefix.TryAppend(".rnug"));
@@ -965,7 +965,7 @@ TEST(NuggetBackendRace_LinksAndDurability) {
     const String relative = Relative(scene.allocator, Key(1));
     // link인 디렉터리(16진 두 글자)와 항목 디렉터리 안 link인 항목 파일.
     REQUIRE(scene.memory.AddDirectory("ab", true));
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     Key(2).ToHex(hex);
     String linked(scene.allocator);
     REQUIRE(linked.TryAppend(StringView(relative.View().Data(), 3)) &&

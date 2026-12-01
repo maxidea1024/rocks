@@ -624,7 +624,7 @@ private:
     Result<bool> Report(usize formatIndex, const JobSpec& spec,
                         const ShaderCompileJobResult& result) noexcept {
         const ShaderFormatDefinition& format = snapshots_[formatIndex]->definition;
-        char key[Sha256Digest::HexBytes + 1] = "-";
+        char key[ContentHash::HexBytes + 1] = "-";
         if (result.hasKey) {
             result.key.ToHex(key);
         }

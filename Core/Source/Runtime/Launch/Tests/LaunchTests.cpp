@@ -181,14 +181,14 @@ TEST(Launch_BuildIdentityFragment) {
     CHECK(bytes == strlen(identity));
     char version[EngineVersion::TextBytes];
     build::CurrentEngineVersion().ToChars(version);
-    char toolBuildId[Sha256Digest::HexBytes + 1];
+    char toolBuildId[ContentHash::HexBytes + 1];
     build::ToolBuildId().ToHex(toolBuildId);
     char expected[launch::detail::BuildIdentityBytes];
     FixedStringBuilder text{Span<char>(expected)};
     REQUIRE(text.TryAppendFormat("\"engineVersion\": \"{}\", \"toolBuildId\": \"{}\"",
                                  StringView(version), StringView(toolBuildId)));
     CHECK(strcmp(identity, expected) == 0);
-    CHECK(strlen(toolBuildId) == Sha256Digest::HexBytes);
+    CHECK(strlen(toolBuildId) == ContentHash::HexBytes);
     char small[16] = {'x'};
     CHECK(launch::detail::FormatBuildIdentity(small, sizeof(small)) == 0);
     CHECK(small[0] == '\0');

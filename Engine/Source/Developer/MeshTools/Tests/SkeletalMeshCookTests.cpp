@@ -365,13 +365,13 @@ struct NuggetScene {
     }
 
     // key 항목을 values로 바꿔 쓴다(지우고 새 캐시로 Put — 같은 키 다른 값의 적중).
-    bool Replace(const Sha256Digest& key, AssetId member, Array<NuggetValue>& values) noexcept {
-        char hex[Sha256Digest::HexBytes + 1];
+    bool Replace(const ContentHash& key, AssetId member, Array<NuggetValue>& values) noexcept {
+        char hex[ContentHash::HexBytes + 1];
         key.ToHex(hex);
         String path(allocator);
         if (!path.TryAppend(root.View()) || !path.TryAppend("/") ||
             !path.TryAppend(StringView(hex, 2)) || !path.TryAppend("/") ||
-            !path.TryAppend(StringView(hex, Sha256Digest::HexBytes)) || !path.TryAppend(".rnug") ||
+            !path.TryAppend(StringView(hex, ContentHash::HexBytes)) || !path.TryAppend(".rnug") ||
             !platform::PhysicalFileSystem().Delete(path.View().Data(), path.View().ByteCount()) ||
             !Reopen()) {
             return false;
@@ -568,7 +568,7 @@ TEST(SkeletalMeshCook_Nuggets) {
     CookOut first(scene.allocator);
     REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
     CHECK(processor.Builds() == 2);
-    const Sha256Digest key = processor.LastNuggetKey();
+    const ContentHash key = processor.LastNuggetKey();
     CookOut second(scene.allocator);
     REQUIRE(scene.Cook(processor, second, nuggets.cache.Get()));
     CHECK(processor.Builds() == 2);
@@ -658,7 +658,7 @@ TEST(SkeletalMeshCook_HitRejections) {
     REQUIRE(scene.Make(12, 1));
     CookOut first(scene.allocator);
     REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
-    const Sha256Digest key = processor.LastNuggetKey();
+    const ContentHash key = processor.LastNuggetKey();
     Loaded loaded;
     REQUIRE(scene.Load(first.sink.Bytes(), loaded));
     const SkeletalMesh* mesh = scene.LoadedMesh(loaded);
@@ -726,7 +726,7 @@ TEST(SkeletalMeshCook_NuggetKeys) {
         CHECK(scene.Cook(processor, out, nuggets.cache.Get()));
         return processor.LastNuggetKey();
     };
-    const Sha256Digest base = keyAfter([](SkeletalMesh&) noexcept { return true; });
+    const ContentHash base = keyAfter([](SkeletalMesh&) noexcept { return true; });
     CHECK(keyAfter([](SkeletalMesh& value) noexcept {
               value.sourceLods[0].screenSize.defaultValue = 0.5f;
               value.sourceLods[0].lodHysteresis = 0.1f;
@@ -734,16 +734,16 @@ TEST(SkeletalMeshCook_NuggetKeys) {
               value.positiveBoundsExtension = Vec3d(1.0, 2.0, 3.0);
               return true;
           }) == base);
-    const Sha256Digest poseKey = keyAfter([](SkeletalMesh& value) noexcept {
+    const ContentHash poseKey = keyAfter([](SkeletalMesh& value) noexcept {
         value.bones.referencePose[1].translation.x += 1.0;
         return true;
     });
     CHECK(poseKey != base);
-    const Sha256Digest mapKey = keyAfter([](SkeletalMesh& value) noexcept {
+    const ContentHash mapKey = keyAfter([](SkeletalMesh& value) noexcept {
         return value.sourceLods[0].lodMaterialMap.TryPushBack(SkeletalMeshNoMaterialRemap).IsOk();
     });
     CHECK(mapKey != poseKey);
-    const Sha256Digest skinKey = keyAfter([](SkeletalMesh& value) noexcept {
+    const ContentHash skinKey = keyAfter([](SkeletalMesh& value) noexcept {
         value.sourceLods[0].build.useHighPrecisionSkinWeights = true;
         return true;
     });

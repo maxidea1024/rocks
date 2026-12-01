@@ -12,6 +12,8 @@
 #include <EngineAudio/ReverbZone.h>
 #include <AudioAssets/SoundCategory.h>
 #include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Containers/BoundedSpscQueue.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
@@ -39,11 +41,16 @@
 // 스레드: 공개 함수는 모두 게임 스레드에서 부른다.
 namespace rocks {
 
+namespace config {
+class ConfigContext;
+} // namespace config
+
 class AssetLease;
 class AssetManager;
 class AudioChunkCache;
 class AudioDeviceContext;
 class Package;
+struct AudioCaptureBuffer;
 struct ControlBatch;
 struct ControlCommand;
 struct OcclusionRequest;
@@ -211,6 +218,40 @@ public:
     void UpdateReverbZoneShape(uint64 zone, const VolumeShape& shape) noexcept;
     Result<void> UpdateReverbZone(uint64 zone, const ReverbZoneValue& value) noexcept;
     void UnregisterReverbZone(uint64 zone) noexcept;
+    // 영역 밖의 안팎 설정이다(UE World DefaultAmbientZoneSettings — 장치 하나, 3.48.5절 AU7h2b).
+    // 오류: 범위 밖 InvalidArgument.
+    Result<void> SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept;
+
+    // 진단(3.49절 AU8a — 콘솔 명령 audio.stats·playbacks·playback·buses·capture도 이것을 쓴다).
+    // 게임 스레드 전용이고 값은 마지막으로 돌아온 묶음 기준이다(한 프레임 늦다).
+    // - Describe*: 줄 단위 텍스트를 out에 붙인다. DescribePlayback은 빈 칸이면 NotFound.
+    // - SetBusMetering: 버스 meter를 켠다(기본 꺼짐 — 켜면 RT가 처리 칸마다 한 번 더 훑는다).
+    // - StartOutputCapture: 최종 출력 seconds초를 float WAV로 path(그대로 — 상대 경로는 작업
+    //   디렉터리 기준)에 쓴다. 다 차면 게임 스레드가 파일을 쓰고 결과는 로그로 나간다. 오류: 범위
+    //   밖 (seconds ∈ (0, MaxCaptureSeconds], byte ≤ MaxCaptureBytes)·빈 경로 InvalidArgument,
+    //   장치· 제어 없음 NotReady, 진행 중 캡처 Busy, 할당 실패 OutOfMemory.
+    // - StopOutputCapture: 진행 중 캡처를 일찍 끝내고 그때까지의 출력을 파일로 쓴다(RT가 중단을
+    //   받은 다음 묶음에 — 렌더가 돌지 않는 장치에서는 오지 않는다). 다시 부르면 아무 일도 하지
+    //   않는다. 오류: 진행 중 캡처 없음 NotFound, 장치 종료 뒤 NotReady, 할당 실패.
+    // - BusMeters: 마지막 묶음의 버스 meter(Master 키 0 먼저 — meter가 꺼져 있으면 빈 목록).
+    // - IsOutputCaptureActive: 시작한 캡처의 파일을 아직 쓰지 않았으면 참이다.
+    Result<void> DescribeStats(StringBuilderBase& out) const noexcept;
+    Result<void> DescribePlaybacks(StringBuilderBase& out) const noexcept;
+    Result<void> DescribePlayback(uint32 slot, StringBuilderBase& out) const noexcept;
+    Result<void> DescribeBuses(StringBuilderBase& out) const noexcept;
+    void SetBusMetering(bool enabled) noexcept {
+        busMetering_ = enabled;
+    }
+
+    Result<void> StartOutputCapture(float seconds, StringView path) noexcept;
+    Span<const AudioBusMeterSample> BusMeters() const noexcept {
+        return busMeters_.View();
+    }
+
+    Result<void> StopOutputCapture() noexcept;
+    bool IsOutputCaptureActive() const noexcept;
+    static constexpr float MaxCaptureSeconds = 600.0f;
+    static constexpr uint64 MaxCaptureBytes = 256ull * 1024 * 1024;
 
     // 엔진 기본 분류다(UE UAudioSettings::DefaultSoundClass — 3.43.1절). 분류가 없는 사운드의 다음
     // Play부터 쓴다. 빈 ref면 분류 없음이다. 오류: 사슬 검사 실패(ValidateSoundCategoryChain).
@@ -376,6 +417,13 @@ private:
         uint32 parameterCommand[PlaybackParameterCount] = {};
         uint32 scene = 0;
         uint32 sceneEpoch = 0;
+        // 진단(3.49절): 원본 에셋·revision과 마지막 결과 이벤트다.
+        AssetId asset;
+        uint64 revision = 0;
+        bool hasEvent = false;
+        PlaybackEventKind lastKind = PlaybackEventKind::Started;
+        PlaybackEndReason lastReason = PlaybackEndReason::None;
+        uint64 lastMixFrame = 0;
     };
 
     struct GameReadyTicket {
@@ -551,6 +599,22 @@ private:
     bool zonesFullSync_ = true;
     bool zoneFullWarned_ = false;
     bool zoneShapeWarned_ = false;
+    ZoneInteriorSettings defaultInterior_;
+    // 진단(3.49절): 마지막 버스 meter, meter 켜기, 진행 중 캡처(버퍼·경로·형식), 묶인 설정
+    // 문맥이다.
+    void CollectDiagnostics(const ControlBatch& batch) noexcept;
+    // 장치가 멈춰 끝나지 않을 캡처를 버리고 Warning을 남긴다(Drain).
+    void DiscardOutputCapture() noexcept;
+    // 완료한 캡처에서 파일로 쓸 표본이다(쓴 수를 버퍼·frame 경계로 자른다).
+    Span<const float> CapturedSamples(usize count) const noexcept;
+    Array<AudioBusMeterSample> busMeters_;
+    bool busMetering_ = false;
+    SharedPtr<AudioCaptureBuffer> capture_;
+    bool captureStopRequested_ = false;
+    String capturePath_;
+    uint32 captureChannels_ = 0;
+    uint32 captureRate_ = 0;
+    config::ConfigContext* boundSettings_ = nullptr;
     Array<GameActiveReverb> activeReverbs_;
     uint64 nextReverbOrder_ = 0;
     ReverbSettingsValue defaultReverb_;

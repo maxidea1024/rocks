@@ -69,15 +69,15 @@ Result<void> CollectImportBlobs(AssetImportContext& context, const ExchangeAsset
     }
 
     for (usize index = 0; index < asset.blobs.Size(); ++index) {
-        char hex[Sha256Digest::HexBytes + 1];
+        char hex[ContentHash::HexBytes + 1];
         asset.blobs[index].digest.ToHex(hex);
-        StringBuilder<UnrealExchangeBlobRolePrefix.ByteCount() + Sha256Digest::HexBytes + 1> role(
+        StringBuilder<UnrealExchangeBlobRolePrefix.ByteCount() + ContentHash::HexBytes + 1> role(
             allocator);
         if (auto built = role.TryAppend(UnrealExchangeBlobRolePrefix); !built) {
             return built;
         }
 
-        if (auto built = role.TryAppend(StringView(hex, Sha256Digest::HexBytes)); !built) {
+        if (auto built = role.TryAppend(StringView(hex, ContentHash::HexBytes)); !built) {
             return built;
         }
 

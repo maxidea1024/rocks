@@ -2,7 +2,7 @@
 #include <Platform/Fatal.h>
 
 #include "CompilationChecker.h"
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <SparksVm/BytecodeFile.h>
 
 #include "BcEncoder.h"
@@ -693,7 +693,7 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
 
         // body hash: 이 함수 IR 덤프에서 위치 주석(`    ; 줄:열`)을 뺀 글자의 SHA-256(6.2절 — 줄만
         // 옮긴 본문은 같은 hash).
-        Sha256 hasher;
+        ContentHasher hasher;
         const StringView functionText(out.View().Data() + headerStart,
                                       out.View().ByteCount() - headerStart);
         usize lineStart = 0;
@@ -739,7 +739,7 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
             lineStart = at + 1;
         }
 
-        const Sha256Digest body = hasher.Finish();
+        const ContentHash body = hasher.Finish();
         BytecodeFunction& encoded = c.bytecode_[module].functions[index];
         for (usize at = 0; at < BytecodeHashBytes; ++at) {
             encoded.bodyHash[at] = body.bytes[at];
@@ -760,7 +760,7 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
     bytecode.compiler = encoder.String(SparksCompilerVersion);
     bytecode.path = encoder.String(c.Text(c.modules_[module].importPath));
     const SourceFile& source = c.sources_->Get(c.modules_[module].source);
-    const Sha256Digest digest = Sha256::Hash(Span<const uint8>(
+    const ContentHash digest = ContentHasher::Hash(Span<const uint8>(
         reinterpret_cast<const uint8*>(source.Text().Data()), source.Text().ByteCount()));
     for (usize index = 0; index < BytecodeHashBytes; ++index) {
         bytecode.contentHash[index] = digest.bytes[index];
@@ -773,7 +773,7 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
         return;
     }
 
-    const Sha256Digest interfaceDigest = Sha256::Hash(Span<const uint8>(
+    const ContentHash interfaceDigest = ContentHasher::Hash(Span<const uint8>(
         reinterpret_cast<const uint8*>(surface.View().Data()), surface.View().ByteCount()));
     for (usize index = 0; index < BytecodeHashBytes; ++index) {
         bytecode.interfaceHash[index] = interfaceDigest.bytes[index];

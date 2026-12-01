@@ -44,7 +44,7 @@ public:
     struct BulkUse {
         uint32 bulkId = 0;
         uint64 rawBytes = 0;
-        Sha256Digest sha256{};
+        ContentHash sha256{};
     };
 
     Array<SoftUse> softUses;
@@ -166,6 +166,12 @@ public:
         return prepared_;
     }
 
+    // 로더가 잰 선택 sidecar 가용 상태를 적는다(AS 21.1 5 — Available·Absent·Corrupt). 패키지에
+    // 선택 payload가 없으면 InstantiatePackages가 None으로 둔다. 적지 않으면 Unchecked다.
+    void SetOptionalPayload(OptionalPayloadState state) noexcept {
+        optionalPayload_ = state;
+    }
+
     // Prepare가 성공한 뒤에만 유효하다.
     AssetId Id() const noexcept {
         return contents_.header.assetId;
@@ -262,6 +268,9 @@ private:
     UniquePtr<PackageBulkStore> bulkStore_;
     // Sidecar 섹션 값의 사본이다(Prepare가 만들고 Package가 이어받는다 — AS 20.6 2).
     UniquePtr<PackageSidecarState> sidecar_;
+    // OptionalSidecar 섹션 값의 사본과 로더가 적은 가용 상태다(AS 21.1 5).
+    UniquePtr<PackageSidecarState> optionalSidecar_;
+    OptionalPayloadState optionalPayload_ = OptionalPayloadState::Unchecked;
     bool prepared_ = false;
     bool attempted_ = false;
     bool readOnly_ = false;

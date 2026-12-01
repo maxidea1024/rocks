@@ -3,7 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Containers/OrderedSet.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
@@ -128,8 +128,8 @@ struct MapHolder final : Object {
     ROCKS_PROPERTY() OrderedMap<Name, float> perPlatform;
     ROCKS_PROPERTY() OrderedMap<MapColor, String> colorNames;
     ROCKS_PROPERTY() OrderedMap<Guid, MapColor> guidColors;
-    ROCKS_PROPERTY() OrderedMap<AssetId, Sha256Digest> digests;
-    ROCKS_PROPERTY() OrderedMap<Sha256Digest, bool> digestFlags;
+    ROCKS_PROPERTY() OrderedMap<AssetId, ContentHash> digests;
+    ROCKS_PROPERTY() OrderedMap<ContentHash, bool> digestFlags;
     ROCKS_PROPERTY() OrderedMap<int8, int16> small;
     ROCKS_PROPERTY() OrderedMap<SoftObjectRef<>, uint64> softKeys;
     ROCKS_PROPERTY() OrderedMap<ClassRef<MapKeyBase>, Name> classNames;

@@ -30,8 +30,16 @@ Result<void> ReportMissing(shader::MaterialShaderBundleSink& sink, AssetId asset
 // 두 Record가 같은 (형식, 품질) → 집합 id인가(verify 대조).
 bool SameSets(const MaterialShaderBundleRecord& left,
               const MaterialShaderBundleRecord& right) noexcept {
-    if (left.entries.Size() != right.entries.Size()) {
+    if (left.entries.Size() != right.entries.Size() ||
+        left.vertexInputTypes.Size() != right.vertexInputTypes.Size()) {
         return false;
+    }
+
+    // 정점 입력(선언 + 유도 — 12.8절 MS3g)도 같아야 한다.
+    for (usize index = 0; index < left.vertexInputTypes.Size(); ++index) {
+        if (left.vertexInputTypes[index] != right.vertexInputTypes[index]) {
+            return false;
+        }
     }
 
     for (usize index = 0; index < left.entries.Size(); ++index) {

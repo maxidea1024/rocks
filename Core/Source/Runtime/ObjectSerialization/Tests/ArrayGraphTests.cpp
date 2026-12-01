@@ -86,7 +86,7 @@ struct Node final : Object {
     Array<Guid> guids;
     Array<String> names;
     Array<AssetId> assets;
-    Array<Sha256Digest> digests;
+    Array<ContentHash> digests;
     Array<SoftObjectRef<Node>> softs;
     Array<Channels> channels;
     Array<TextureGroup> groups;
@@ -774,8 +774,8 @@ Result<void> FillValues(Node& node, bool small) noexcept {
     }
 
     node.single.id = 7;
-    Sha256Digest digest;
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(index * 3);
     }
 

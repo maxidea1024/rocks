@@ -28,6 +28,13 @@ namespace rocks::physics {
 
 namespace {
 
+// collector 문맥(맞은 body의 TransformedShape)에서 하위 형상 ID의 원소 표지다(7.1.30절 —
+// 공유 안쪽 형상은 표지가 없어 감싸기까지 찾는다).
+JPH::uint64 ContextUserData(const JPH::TransformedShape& shape,
+                            const JPH::SubShapeID& subShape) noexcept {
+    return ElementUserDataAt(*shape.mShape, shape.MakeSubShapeIDRelativeToShape(subShape));
+}
+
 // 질의 hit 한 건의 분류다(4.4절).
 struct QueryHitKind {
     // 결과에 남는다.
@@ -246,7 +253,7 @@ public:
         bool backFace = false;
         if (const JPH::TransformedShape* shape = GetContext(); shape != nullptr) {
             ElementTag tag;
-            if (UnpackElementUserData(shape->GetSubShapeUserData(result.mSubShapeID2), tag) &&
+            if (UnpackElementUserData(ContextUserData(*shape, result.mSubShapeID2), tag) &&
                 tag.triangleMesh) {
                 const JPH::Vec3 normal = shape->GetWorldSpaceSurfaceNormal(
                     result.mSubShapeID2, ray_.GetPointOnRay(result.mFraction));
@@ -350,7 +357,7 @@ public:
             const JPH::TransformedShape* shape = this->GetContext();
             ElementTag tag;
             if (result.mIsBackFaceHit && shape != nullptr &&
-                UnpackElementUserData(shape->GetSubShapeUserData(result.mSubShapeID2), tag) &&
+                UnpackElementUserData(ContextUserData(*shape, result.mSubShapeID2), tag) &&
                 tag.CullsBackFaces()) {
                 return;
             }
@@ -542,7 +549,7 @@ int32 JoltPhysicsScene::HitElementIndex(const QueryHitRecord& record) const noex
     }
 
     ElementTag tag;
-    const JPH::uint64 data = lock.GetBody().GetShape()->GetSubShapeUserData(record.subShape);
+    const JPH::uint64 data = ElementUserDataAt(*lock.GetBody().GetShape(), record.subShape);
     return UnpackElementUserData(data, tag) ? static_cast<int32>(tag.index) : 0;
 }
 
@@ -563,7 +570,7 @@ uint32 JoltPhysicsScene::PartOfHit(const JPH::BodyID& body,
                                    const JPH::SubShapeID& subShape) const noexcept {
     const JPH::RefConst<JPH::Shape> shape = system_.GetBodyInterfaceNoLock().GetShape(body);
     ElementTag tag;
-    return shape != nullptr && UnpackElementUserData(shape->GetSubShapeUserData(subShape), tag)
+    return shape != nullptr && UnpackElementUserData(ElementUserDataAt(*shape, subShape), tag)
                ? tag.part
                : 0;
 }

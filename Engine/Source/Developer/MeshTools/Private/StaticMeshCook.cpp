@@ -41,13 +41,13 @@ const MeshSourceData& InputData(const StaticMesh& mesh, const LodInput& input) n
 
 // 지역 키다(5.5.2절 10 — 머리, TypeId, 버전들, 색 형식·장치, 쿠킹 LOD마다 원본 정체성·유효 설정·
 // 슬롯 이름·섹션 정보). mesh는 읽기 Borrow 안의 객체다.
-Result<Sha256Digest> LocalKey(const CookContext& context, NamePool& names, const StaticMesh& mesh,
-                              Span<const LodInput> inputs, Span<const StringView> slots,
-                              MeshColorFormat color, bool device) noexcept {
+Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const StaticMesh& mesh,
+                             Span<const LodInput> inputs, Span<const StringView> slots,
+                             MeshColorFormat color, bool device) noexcept {
     auto lease = context.registry->Types().AcquireValueType(GeneratedType<MeshBuildSettings>::Id(),
                                                             TypeKind::Struct);
     if (!lease) {
-        return Result<Sha256Digest>::Failure(lease.Error());
+        return Result<ContentHash>::Failure(lease.Error());
     }
 
     NuggetKeyWriter writer;
@@ -68,14 +68,14 @@ Result<Sha256Digest> LocalKey(const CookContext& context, NamePool& names, const
         const MeshSourceData& data = InputData(mesh, input);
         writer.WriteBool(input.baked);
         if (auto written = mesh_cook::WriteSourceKey(writer, names, data); !written) {
-            return Result<Sha256Digest>::Failure(written.Error());
+            return Result<ContentHash>::Failure(written.Error());
         }
 
         MeshBuildSettings keyed = input.build;
         const AssignmentTarget target = AssignmentTarget::Value(
             *context.registry, context.access, lease.Value(), &keyed, *context.allocator);
         if (auto written = WriteReflected(writer, target); !written) {
-            return Result<Sha256Digest>::Failure(written.Error());
+            return Result<ContentHash>::Failure(written.Error());
         }
 
         mesh_cook::WriteSectionKey(writer, mesh.sectionInfo.View(), input.sourceLod,
@@ -408,7 +408,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     int32 numStreamed = 0;
     int32 lodForCollision = 0;
     NuggetCache* nuggets = context.nuggets;
-    Sha256Digest sccKey{};
+    ContentHash sccKey{};
     NuggetCacheGetResult got(allocator);
     CookedMesh hitMesh(allocator);
     bool hit = false;

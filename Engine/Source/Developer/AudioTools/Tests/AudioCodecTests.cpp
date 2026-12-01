@@ -8,7 +8,7 @@
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -415,7 +415,7 @@ TEST(Audio_Codec_Pcm16RoundTrip) {
     REQUIRE(encoder.Encode(signal.View(), Rate, DefaultAudioChannelMask(2), {}, again));
     const Array<uint8> bytesAgain = WriteOrDie(allocator, again, options);
     CHECK(bytesAgain.Size() == bytes.Size() &&
-          Sha256::Hash(bytes.View()) == Sha256::Hash(bytesAgain.View()));
+          ContentHasher::Hash(bytes.View()) == ContentHasher::Hash(bytesAgain.View()));
 }
 
 TEST(Audio_Codec_AdpcmRoundTripAndGolden) {
@@ -453,8 +453,8 @@ TEST(Audio_Codec_AdpcmRoundTripAndGolden) {
     CHECK(same);
 
     // 형식 고정: 고정 입력의 전체 byte SHA-256(형식·인코더가 우연히 바뀌면 실패한다).
-    char hex[Sha256Digest::HexBytes + 1];
-    Sha256::Hash(bytes.View()).ToHex(hex);
+    char hex[ContentHash::HexBytes + 1];
+    ContentHasher::Hash(bytes.View()).ToHex(hex);
     CHECK(StringView(hex) ==
           StringView("658c1e545aa1fcf71659d350dbc38080aab315f53cde765145a12bb5e4c7c297"));
 }
@@ -1212,7 +1212,8 @@ TEST(Audio_Codec_HugeFrameCountRejectedBeforeAllocation) {
     chunk.payloadBytes = PayloadBytes;
     chunk.flags = AudioChunkFlagIndependent;
     chunk.frameCount = 0xFFFFFFFFu;
-    const Sha256Digest digest = Sha256::Hash(Span<const uint8>(bytes.Data() + meta, PayloadBytes));
+    const ContentHash digest =
+        ContentHasher::Hash(Span<const uint8>(bytes.Data() + meta, PayloadBytes));
     platform::MemoryCopy(chunk.sha256, digest.bytes, AudioChunkHashBytes);
     StoreAudioChunkEntry(chunk, bytes.Data() + AudioPlatformDataHeaderBytes);
     auto view = AudioPlatformDataView::Parse(bytes.View());
@@ -1307,8 +1308,8 @@ TEST(Audio_Codec_Pcm16GoldenAndEncoderEdges) {
     EncodedAudio encoded(allocator);
     REQUIRE(encoder.Encode(signal.View(), Rate, DefaultAudioChannelMask(2), {}, encoded));
     const Array<uint8> bytes = WriteOrDie(allocator, encoded, {});
-    char hex[Sha256Digest::HexBytes + 1];
-    Sha256::Hash(bytes.View()).ToHex(hex);
+    char hex[ContentHash::HexBytes + 1];
+    ContentHasher::Hash(bytes.View()).ToHex(hex);
     CHECK(StringView(hex) ==
           StringView("4b46b0feec6cf31c03b70ffeac57f130dde8ce61aa9aef231ac7471b61dfae0e"));
 

@@ -220,7 +220,7 @@ struct ReadSource {
     String path;
     AssetSourceLocation location;
     Array<uint8> bytes;
-    Sha256Digest digest{};
+    ContentHash digest{};
 };
 
 // 만든 출력 하나다.

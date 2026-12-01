@@ -112,7 +112,7 @@
 //       ROCKS_GENERATED_BODY()
 //       ROCKS_PROPERTY() uint32 bulkId = 0;
 //       ROCKS_PROPERTY() uint64 rawBytes = 0;
-//       ROCKS_PROPERTY() Sha256Digest digest;
+//       ROCKS_PROPERTY() ContentHash digest;
 //   };
 //
 //   ROCKS_STRUCT(Atomic)      // 두 끝을 한 단위로 기준과 비교·저장·덮어쓴다

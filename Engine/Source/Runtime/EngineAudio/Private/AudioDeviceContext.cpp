@@ -191,6 +191,12 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::UpdateBusEffectPreset:
             ApplyUpdateBusEffectPreset(command);
             break;
+        case ControlCommandType::StartCapture:
+            ApplyStartCapture(command, batch);
+            break;
+        case ControlCommandType::StopCapture:
+            ApplyStopCapture();
+            break;
         }
     }
 
@@ -202,6 +208,11 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
             UpdateSpatial(record, now, false);
         }
     }
+
+    // 리스너 영역·장치 리버브 선택·영역 효과 교체와 재생 안팎(3.48.5절 — 게임 명령 뒤, voice
+    // 배정 앞이라 첫 라우팅·파라미터부터 영역 send·안팎 값이 맞다).
+    UpdateReverbZones(now);
+    UpdateInterior(now);
 
     if (!shuttingDown_) {
         UpdateOcclusion(batch, now);
@@ -216,12 +227,13 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     }
 
     ApplyMasterGain(batch.masterGain);
-    // 리스너 영역·장치 리버브 선택·영역 효과 교체(3.48.5절 — 게임 명령 뒤).
-    UpdateReverbZones(mixer_.CompletedMixFrame());
     // 버스 표(참조 없는 버스 빼기·plan·칸 놓기·값)와 바뀐 라우팅을 낸다(3.45.8절).
     UpdateBuses();
     // 리버브 값을 게시하고, send 활성이 바뀌면 라우팅을 다시 내게 한다(3.48.3절).
     UpdateReverb(mixer_.CompletedMixFrame());
+    // 진단 meter·캡처(3.49절).
+    mixer_.SetBusMetering(batch.busMetering);
+    FillDiagnostics(batch);
     PublishRoutes();
     PublishParams(now);
     // Inline 서비스는 묶음마다 이 자리에서 링을 채운다(엔진 Inline 시험이 훅 없이 결정적
@@ -304,6 +316,10 @@ void AudioDeviceContext::Abandon() noexcept {
     // 리버브 목표는 게임 의도라 남기고, 다시 열면 새 ReverbReturn에 적용한다(3.48.3절).
     reverbReturnRef_ = MixBusRef{};
     reverbEntry_ = NoBusEntry;
+    // 장치가 멈춘 뒤라 RT가 캡처 버퍼를 보지 않는다(3.49.4절).
+    captureBuffer_ = SharedPtr<AudioCaptureBuffer>{};
+    captureStopping_ = false;
+    captureStopSamples_ = 0;
     reverbPublishedValid_ = false;
     reverbActive_ = false;
 
@@ -1007,16 +1023,18 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
     params.gain =
         ClampGain(record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
                   record.focus.volume * record.resume.At(at) * record.concurrencyScale *
-                  record.stealFader.At(frame));
+                  record.stealFader.At(frame) * record.interiorVolume);
     // 거리 감쇠 × 차폐 볼륨은 필터 뒤에 건다(UE GetDistanceAndOcclusionAttenuation — 3.45.5절).
     params.attenuationGain =
         math::Clamp(record.spatial.attenuationGain * record.occlusionVolume.At(at), 0.0f,
                     audio::MaxAttenuationGain);
     // LPF는 공기 흡수·차폐·분류·재생 값의 최솟값, HPF는 최댓값이다(UE
     // FSoundSource::SetFilterFrequency — Audio.cpp:555–623).
-    params.lowPassCutoffHz =
+    // 리버브 존 안팎 LPF도 min으로 합친다(UE AmbientZoneFilterFrequency — Audio.cpp:589).
+    params.lowPassCutoffHz = math::Min(
         math::Min(math::Min(record.spatial.lowPassHz, OcclusionFilterAt(record, at)),
-                  math::Min(record.categoryValues.lowPassFrequency, record.playbackLowPass));
+                  math::Min(record.categoryValues.lowPassFrequency, record.playbackLowPass)),
+        record.interiorLowPass);
     params.highPassCutoffHz = math::Max(record.spatial.highPassHz, record.playbackHighPass);
     params.pitch = EffectivePitch(record, at);
     params.paused = record.paused;

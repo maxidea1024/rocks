@@ -8,6 +8,7 @@
 #include <Core/Build/BuildInfo.h>
 #include <Core/Text/StringBuilder.h>
 #include <DeterministicMath/DeterministicMath.h>
+#include <Platform/Memory.h>
 #include <Platform/Math/GenericPlatformMath.h>
 
 // 에셋 너겟 키 기록이다(Docs/Design/AssetSystem 9.1절 결정 2–4).
@@ -181,18 +182,32 @@ void NuggetKeyWriter::WriteGuid(Guid value) noexcept {
     Emit(bytes);
 }
 
-void NuggetKeyWriter::WriteDigest(const Sha256Digest& value) noexcept {
+static_assert(ContentHash::Bytes == 32 && BuildFingerprint::Bytes == 32,
+              "nugget key digest fields are 32 bytes");
+
+void NuggetKeyWriter::WriteDigestBytes(const uint8 (&bytes)[32]) noexcept {
     if (trace_ != nullptr) {
-        char hex[Sha256Digest::HexBytes + 1];
+        // 16진수 표기는 32 byte 값 타입의 ToHex를 그대로 쓴다(해시·지문 표기가 같다).
+        BuildFingerprint value;
+        platform::MemoryCopy(value.bytes, bytes, BuildFingerprint::Bytes);
+        char hex[BuildFingerprint::HexBytes + 1];
         value.ToHex(hex);
-        char text[Sha256Digest::HexBytes + 8] = {};
+        char text[BuildFingerprint::HexBytes + 8] = {};
         FixedStringBuilder line{Span<char>(text)};
-        (void)line.TryAppendFormat("digest {}", StringView(hex, Sha256Digest::HexBytes));
+        (void)line.TryAppendFormat("digest {}", StringView(hex, BuildFingerprint::HexBytes));
         Note(line.View());
     }
 
     Tag(NuggetKeyTag::Digest);
-    Emit(value.bytes);
+    Emit(bytes);
+}
+
+void NuggetKeyWriter::WriteDigest(const ContentHash& value) noexcept {
+    WriteDigestBytes(value.bytes);
+}
+
+void NuggetKeyWriter::WriteBuildFingerprint(const BuildFingerprint& value) noexcept {
+    WriteDigestBytes(value.bytes);
 }
 
 void NuggetKeyWriter::WriteString(StringView value) noexcept {
@@ -336,17 +351,17 @@ void NuggetKeyWriter::WriteRaw(Span<const uint8> encoded) noexcept {
     Emit(encoded);
 }
 
-Result<Sha256Digest> NuggetKeyWriter::Finish() noexcept {
+Result<ContentHash> NuggetKeyWriter::Finish() noexcept {
     if (error_ != ErrorCode::None) {
-        return Result<Sha256Digest>::Failure(error_);
+        return Result<ContentHash>::Failure(error_);
     }
 
     if (buffer_ != nullptr || finished_) {
-        return Result<Sha256Digest>::Failure(ErrorCode::InvalidArgument);
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
     }
 
     finished_ = true;
-    return Result<Sha256Digest>::Success(hasher_.Finish());
+    return Result<ContentHash>::Success(hasher_.Finish());
 }
 
 void WriteNuggetKeyHeader(NuggetKeyWriter& writer, const NuggetProcessorId& processor,
@@ -358,7 +373,7 @@ void WriteNuggetKeyHeader(NuggetKeyWriter& writer, const NuggetProcessorId& proc
     writer.WriteGuid(processor.processor);
     writer.WriteGuid(processor.version);
     writer.WriteU32(deterministic::Version);
-    writer.WriteDigest(build::ToolchainFingerprint());
+    writer.WriteBuildFingerprint(build::ToolchainFingerprint());
 }
 
 void WriteNuggetEncoder(NuggetKeyWriter& writer, StringView name, StringView version,
@@ -397,9 +412,9 @@ Result<void> EncodeDependency(const NuggetSccDependency& tuple, Array<uint8>& ou
 
 } // namespace
 
-Result<Sha256Digest> NuggetSccKey(Allocator& allocator, Span<const NuggetSccMember> members,
-                                  Span<const NuggetSccDependency> external) noexcept {
-    using Out = Sha256Digest;
+Result<ContentHash> NuggetSccKey(Allocator& allocator, Span<const NuggetSccMember> members,
+                                 Span<const NuggetSccDependency> external) noexcept {
+    using Out = ContentHash;
     Array<NuggetSccMember> sorted(allocator);
     if (auto copied = sorted.TryAppend(members); !copied) {
         return Result<Out>::Failure(copied.Error());
@@ -479,7 +494,7 @@ Result<Sha256Digest> NuggetSccKey(Allocator& allocator, Span<const NuggetSccMemb
     return writer.Finish();
 }
 
-Sha256Digest NuggetMemberKey(const Sha256Digest& sccKey, AssetId asset) noexcept {
+ContentHash NuggetMemberKey(const ContentHash& sccKey, AssetId asset) noexcept {
     NuggetKeyWriter writer;
     writer.WriteString(MemberDomain);
     writer.WriteDigest(sccKey);

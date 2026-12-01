@@ -13,7 +13,7 @@ struct ArrayOwner;
 // B5 리플렉션 배열 필드 fixture다(Docs/Design/ReflectionFoundations.ko.md 5.6절). MetaCompiler 생성
 // 코드로 ArrayGraphTests(손으로 쓴 특수화)와 같은 모양의 그래프를 만든다: 모든 컨테이너(Array·
 // ObjectRefArray·StructRefArray)와 원소 종류(bool·uint8·int32·uint64·double·Guid·String·AssetId·
-// Sha256Digest·일반·Flags enum·SoftObjectRef<T>·SoftObjectRef<>·Binds Vec3·참조 없는 struct),
+// ContentHash·일반·Flags enum·SoftObjectRef<T>·SoftObjectRef<>·Binds Vec3·참조 없는 struct),
 // 인라인 struct 안 Registry 컨테이너, Required 참조 배열, MaxElements 지정, 다른 헤더의 원소
 // enum(ReflectionFixture.h)과 상속한 배열 필드(ArrayChild).
 
@@ -76,7 +76,7 @@ struct ArrayOwner : Object {
     ROCKS_PROPERTY() Array<double> doubles;
     ROCKS_PROPERTY() Array<Guid> guids;
     ROCKS_PROPERTY() Array<AssetId> assets;
-    ROCKS_PROPERTY() Array<Sha256Digest> digests;
+    ROCKS_PROPERTY() Array<ContentHash> digests;
     ROCKS_PROPERTY() Array<int32> ints;
     ROCKS_PROPERTY(MaxElements = 4) Array<String> names;
     ROCKS_PROPERTY() Array<TextureGroup> groups;

@@ -338,7 +338,7 @@ internal static class StaticArrayRules
 
     // RMC2307 진단의 공통 안내다.
     public const string Hint =
-        "A reflected static array T name[N] holds N (1..65535) scalars, Guid, String, Name, AssetId, Sha256Digest, ROCKS_ENUM enums, ROCKS_STRUCT structs or " +
+        "A reflected static array T name[N] holds N (1..65535) scalars, Guid, String, Name, AssetId, ContentHash, ROCKS_ENUM enums, ROCKS_STRUCT structs or " +
         "ObjectRef/WeakObjectRef/SoftObjectRef/ClassRef elements; multi-dimensional arrays, containers, Optional and cv-qualified elements are not reflected " +
         "(wrap an inner array in a ROCKS_STRUCT element, or use rocks::Array<T> for a variable count).";
 }
@@ -377,7 +377,7 @@ internal static class OptionalRules
 
     // RMC2306 진단의 공통 안내다.
     public const string InnerHint =
-        "rocks::Optional<T> holds a scalar, Guid, String, Name, AssetId, Sha256Digest, ROCKS_ENUM enum or a ROCKS_STRUCT without strong references; " +
+        "rocks::Optional<T> holds a scalar, Guid, String, Name, AssetId, ContentHash, ROCKS_ENUM enum or a ROCKS_STRUCT without strong references; " +
         "references already use null for 'none', and containers or nested Optionals cannot be wrapped.";
 }
 
@@ -465,7 +465,7 @@ internal static class MapRules
 
     // RMC2305 진단의 공통 안내다.
     public const string Hint =
-        "rocks::OrderedMap<K, V> keys and rocks::OrderedSet<T> elements are integers, bool, ROCKS_ENUM enums, Guid, AssetId, Sha256Digest, String, Name, " +
+        "rocks::OrderedMap<K, V> keys and rocks::OrderedSet<T> elements are integers, bool, ROCKS_ENUM enums, Guid, AssetId, ContentHash, String, Name, " +
         "SoftObjectRef or ClassRef (no floats, object/weak references, structs, Optionals or containers); map values are any single value or a ROCKS_STRUCT " +
         "without strong references (object references go in rocks::ObjectRefMap<K, T>). Containers do not nest; wrap an inner container in a ROCKS_STRUCT value.";
 

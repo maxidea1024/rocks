@@ -9,7 +9,7 @@
 #include <Base/Endian.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -975,7 +975,7 @@ TEST(Audio_OpusCodec_DeterministicGolden) {
     EncodeOrDie(allocator, in, DefaultAudioCompressionQuality, second);
     const Array<uint8> firstBytes = WriteOrDie(allocator, first, {});
     const Array<uint8> secondBytes = WriteOrDie(allocator, second, {});
-    CHECK(Sha256::Hash(firstBytes.View()) == Sha256::Hash(secondBytes.View()));
+    CHECK(ContentHasher::Hash(firstBytes.View()) == ContentHasher::Hash(secondBytes.View()));
 
     auto view = AudioPlatformDataView::Parse(firstBytes.View());
     REQUIRE(view);
@@ -985,11 +985,11 @@ TEST(Audio_OpusCodec_DeterministicGolden) {
     const Span<const uint8> pcmBytes(reinterpret_cast<const uint8*>(decoded.Channel(0)),
                                      static_cast<usize>(decoded.FrameCount()) * 2 * sizeof(float));
 #if ROCKS_ARCH_X64
-    char hex[Sha256Digest::HexBytes + 1];
-    Sha256::Hash(firstBytes.View()).ToHex(hex);
+    char hex[ContentHash::HexBytes + 1];
+    ContentHasher::Hash(firstBytes.View()).ToHex(hex);
     CHECK(StringView(hex) ==
           StringView("2931817da339a38230fdeae25999e3b65daffd3f159aa4d209936ec55c07fba5"));
-    Sha256::Hash(pcmBytes).ToHex(hex);
+    ContentHasher::Hash(pcmBytes).ToHex(hex);
     CHECK(StringView(hex) ==
           StringView("bb3fd574075772d698ec312d5d781de8cc372486b97f074be6e9afc87ba9d234"));
 #else
@@ -997,7 +997,7 @@ TEST(Audio_OpusCodec_DeterministicGolden) {
     REQUIRE(DecodeAudioPlatformData(view.Value(), table, allocator, again));
     const Span<const uint8> againBytes(reinterpret_cast<const uint8*>(again.Channel(0)),
                                        static_cast<usize>(again.FrameCount()) * 2 * sizeof(float));
-    CHECK(Sha256::Hash(pcmBytes) == Sha256::Hash(againBytes));
+    CHECK(ContentHasher::Hash(pcmBytes) == ContentHasher::Hash(againBytes));
 #endif
 }
 

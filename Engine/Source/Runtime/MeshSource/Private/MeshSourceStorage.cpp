@@ -1,4 +1,4 @@
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include "MeshSourceInternal.h"
 
 #include <Base/Endian.h>
@@ -28,8 +28,8 @@ struct MeshSourceBulkReader {
         }
 
         auto bytes = source->ReadBulk(ref);
-        if (bytes &&
-            (bytes.Value().Size() != ref.rawBytes || Sha256::Hash(bytes.Value()) != ref.sha256)) {
+        if (bytes && (bytes.Value().Size() != ref.rawBytes ||
+                      ContentHasher::Hash(bytes.Value()) != ref.sha256)) {
             return Result<Span<const uint8>>::Failure(ErrorCode::TypeMismatch);
         }
 

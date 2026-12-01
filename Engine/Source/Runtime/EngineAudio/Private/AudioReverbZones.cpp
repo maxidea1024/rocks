@@ -93,6 +93,16 @@ Result<void> ValidateReverbZoneValue(const ReverbZoneValue& value) noexcept {
         }
     }
 
+    if (value.sendCount > MaxZoneBusSends) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 index = 0; index < value.sendCount; ++index) {
+        if (auto valid = ValidateMixBusSendValue(value.sends[index].send); !valid) {
+            return valid;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -127,6 +137,19 @@ bool SameReverbZoneValue(const ReverbZoneValue& a, const ReverbZoneValue& b) noe
     }
 
     // 버스·체인은 같은 스냅숏(공유 참조)일 때만 같다.
+    if (a.sendCount != b.sendCount) {
+        return false;
+    }
+
+    for (uint32 index = 0; index < a.sendCount; ++index) {
+        const ZoneBusSendValue& x = a.sends[index];
+        const ZoneBusSendValue& y = b.sends[index];
+        if (x.listenerInside != y.listenerInside || x.send.bus.Get() != y.send.bus.Get() ||
+            x.send.level != y.send.level || x.send.levelMethod != y.send.levelMethod) {
+            return false;
+        }
+    }
+
     for (uint32 index = 0; index < a.overrideCount; ++index) {
         const ZoneBusOverrideValue& x = a.overrides[index];
         const ZoneBusOverrideValue& y = b.overrides[index];
@@ -245,6 +268,17 @@ void AudioEngineSubsystem::UnregisterReverbZone(uint64 zone) noexcept {
     }
 }
 
+Result<void>
+AudioEngineSubsystem::SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept {
+    if (auto valid = ValidateZoneInteriorSettings(settings); !valid) {
+        return valid;
+    }
+
+    defaultInterior_ = settings;
+    reverbDirty_ = true;
+    return Result<void>::Success();
+}
+
 void AudioEngineSubsystem::FillReverbBatch(ControlBatch& batch) noexcept {
     // 리버브 입력(켠 리버브 최상위·기본 리버브)과 영역 표(첫 묶음은 전체)다(3.48.5절).
     if (reverbDirty_) {
@@ -260,6 +294,7 @@ void AudioEngineSubsystem::FillReverbBatch(ControlBatch& batch) noexcept {
         }
 
         batch.reverbDefault = defaultReverb_;
+        batch.interiorDefault = defaultInterior_;
         reverbDirty_ = false;
     }
 
@@ -324,10 +359,13 @@ void AudioDeviceContext::ApplyReverbZoneUpdates(const ControlBatch& batch) noexc
         reverbActivated_ = batch.reverbActivated;
         reverbActivatedPriority_ = batch.reverbActivatedPriority;
         reverbDefault_ = batch.reverbDefault;
+        defaultInterior_ = batch.interiorDefault;
     }
 
+    // 추가·형상·빼기는 재생 영역을 다시 질의하게 한다(값만 바뀐 갱신은 아니다 — UE와 같음).
     if (batch.zonesReset) {
         reverbZones_.Clear();
+        zonesMoved_ = true;
     }
 
     for (const ReverbZoneUpdate& update : batch.zoneUpdates) {
@@ -340,6 +378,7 @@ void AudioDeviceContext::ApplyReverbZoneUpdates(const ControlBatch& batch) noexc
             }
         }
 
+        zonesMoved_ = zonesMoved_ || update.kind != ReverbZoneUpdateKind::Value;
         if (update.kind == ReverbZoneUpdateKind::Remove) {
             if (found != nullptr) {
                 (void)reverbZones_.TryRemoveAt(at);
@@ -418,6 +457,146 @@ void AudioDeviceContext::SetZoneChainOverride(uint64 busKey, const BusEffectChai
     ApplyBusEffectChainOverride(command);
 }
 
+namespace {
+
+bool SameInterior(const ZoneInteriorSettings& a, const ZoneInteriorSettings& b) noexcept {
+    return a.exteriorVolume == b.exteriorVolume && a.exteriorTime == b.exteriorTime &&
+           a.exteriorLowPassFrequency == b.exteriorLowPassFrequency &&
+           a.exteriorLowPassTime == b.exteriorLowPassTime && a.interiorVolume == b.interiorVolume &&
+           a.interiorTime == b.interiorTime &&
+           a.interiorLowPassFrequency == b.interiorLowPassFrequency &&
+           a.interiorLowPassTime == b.interiorLowPassTime;
+}
+
+float InteriorProgress(uint64 now, uint64 start, uint64 end) noexcept {
+    // UE FListener::Interpolate(3315): 시작 전 0, 끝 이후 1, 사이는 선형이다(mix frame).
+    if (now < start) {
+        return 0.0f;
+    }
+
+    if (now >= end) {
+        return 1.0f;
+    }
+
+    return math::Clamp(static_cast<float>(now - start) / static_cast<float>(end - start), 0.0f,
+                       1.0f);
+}
+
+float LerpTo(float from, float to, float t) noexcept {
+    return from + (to - from) * t;
+}
+
+} // namespace
+
+void AudioDeviceContext::ApplyListenerInterior(ControlScene& scene,
+                                               const ZoneInteriorSettings& settings,
+                                               uint64 now) noexcept {
+    // UE FListener::ApplyInteriorSettings(3350): 영역이나 설정이 바뀌면 지금부터 각 시간으로 다시
+    // 보간한다(늘 새 설정의 시간 — bIsWorldSettings는 UE 5.8에서 늘 거짓).
+    if (!scene.interiorStarted || scene.interiorZone != scene.reverbZone ||
+        !SameInterior(scene.interiorSettings, settings)) {
+        scene.interiorStarted = true;
+        scene.interiorZone = scene.reverbZone;
+        scene.interiorSettings = settings;
+        scene.interiorStart = now;
+        scene.interiorVolumeEnd = now + SecondsToMixFrames(settings.interiorTime);
+        scene.exteriorVolumeEnd = now + SecondsToMixFrames(settings.exteriorTime);
+        scene.interiorLowPassEnd = now + SecondsToMixFrames(settings.interiorLowPassTime);
+        scene.exteriorLowPassEnd = now + SecondsToMixFrames(settings.exteriorLowPassTime);
+    }
+
+    scene.interiorVolumeProgress =
+        InteriorProgress(now, scene.interiorStart, scene.interiorVolumeEnd);
+    scene.exteriorVolumeProgress =
+        InteriorProgress(now, scene.interiorStart, scene.exteriorVolumeEnd);
+    scene.interiorLowPassProgress =
+        InteriorProgress(now, scene.interiorStart, scene.interiorLowPassEnd);
+    scene.exteriorLowPassProgress =
+        InteriorProgress(now, scene.interiorStart, scene.exteriorLowPassEnd);
+}
+
+void AudioDeviceContext::UpdateInterior(uint64 now) noexcept {
+    // 재생 안팎(UE HandleInteriorVolumes 1686–1750 — 분류 applyAmbientVolumes인 위치 재생, 감쇠
+    // 유무와 무관). 위치 변화 문턱은 UE KINDA_SMALL_NUMBER(1e-4 cm²)다.
+    constexpr double MovedDistanceSquared = 1.0e-4;
+    for (Record& record : records_) {
+        if (record.state == RecordState::Inactive) {
+            continue;
+        }
+
+        const SoundCategoryChain* category = record.category.Get();
+        const bool ambient = category != nullptr && category->depth != 0 &&
+                             category->links[0].properties.applyAmbientVolumes;
+        if (!ambient || record.placement == PlayPlacement::NonSpatial ||
+            record.scene >= scenes_.Size()) {
+            record.interiorVolume = 1.0f;
+            record.interiorLowPass = MaxAttenuationFilterFrequency;
+            continue;
+        }
+
+        const float lastVolume = record.interiorVolume;
+        const float lastLowPass = record.interiorLowPass;
+        const ControlScene& scene = scenes_[record.scene];
+        if (!record.interiorQueried || zonesMoved_ ||
+            (record.position - record.interiorPosition).LengthSquared() > MovedDistanceSquared) {
+            const uint64 previousZone = record.interiorZone;
+            const bool first = !record.interiorQueried;
+            record.interiorQueried = true;
+            record.interiorPosition = record.position;
+            record.interiorZone = QueryReverbZone(record.scene, record.position, 0);
+            const ControlReverbZone* zone = FindReverbZone(record.interiorZone);
+            record.interiorSettings = zone != nullptr ? zone->value->interior : defaultInterior_;
+            // 첫 질의와 재생 영역이 바뀐 때는 영역 send 목록이 바뀌므로 라우팅을 다시 낸다.
+            if (first || previousZone != record.interiorZone) {
+                record.routeDirty = record.routeDirty || record.state == RecordState::Submitted;
+            }
+        }
+
+        // 리스너 전환이 이 재생의 마지막 갱신 뒤에 시작했으면 지금 값에서 출발한다.
+        if (!record.interiorStarted || record.interiorUpdate < scene.interiorStart) {
+            record.interiorStarted = true;
+            record.interiorSourceVolume = record.interiorVolume;
+            record.interiorSourceLowPass = record.interiorLowPass;
+            record.interiorUpdate = now;
+        }
+
+        const bool inside = scene.interiorZone == record.interiorZone;
+        if (inside != record.interiorInside) {
+            // 영역 send의 안팎 판정이 바뀌었다.
+            record.interiorInside = inside;
+            record.routeDirty = record.routeDirty || record.state == RecordState::Submitted;
+        }
+
+        if (inside) {
+            record.interiorVolume =
+                LerpTo(record.interiorSourceVolume, 1.0f, scene.interiorVolumeProgress);
+            record.interiorLowPass =
+                LerpTo(record.interiorSourceLowPass, MaxAttenuationFilterFrequency,
+                       scene.interiorLowPassProgress);
+        } else {
+            record.interiorVolume =
+                LerpTo(record.interiorSourceVolume, record.interiorSettings.interiorVolume,
+                       scene.interiorVolumeProgress) *
+                LerpTo(record.interiorSourceVolume, scene.interiorSettings.exteriorVolume,
+                       scene.exteriorVolumeProgress);
+            record.interiorLowPass =
+                math::Min(LerpTo(record.interiorSourceLowPass,
+                                 record.interiorSettings.interiorLowPassFrequency,
+                                 scene.interiorLowPassProgress),
+                          LerpTo(record.interiorSourceLowPass,
+                                 scene.interiorSettings.exteriorLowPassFrequency,
+                                 scene.exteriorLowPassProgress));
+        }
+
+        // 감쇠 없는 위치 재생은 묶음마다 다시 내지 않으므로 값이 바뀌면 직접 표지한다.
+        if (record.interiorVolume != lastVolume || record.interiorLowPass != lastLowPass) {
+            record.paramsDirty = true;
+        }
+    }
+
+    zonesMoved_ = false;
+}
+
 void AudioDeviceContext::UpdateReverbZones(uint64 now) noexcept {
     // 리스너 영역(scene마다) → 장치 리버브 선택(UE UpdateAudioVolumeEffects) → 효과 교체.
     bool has = false;
@@ -434,6 +613,8 @@ void AudioDeviceContext::UpdateReverbZones(uint64 now) noexcept {
 
         state.reverbZone = QueryReverbZone(scene, state.listenerPosition, state.reverbZone);
         const ControlReverbZone* zone = FindReverbZone(state.reverbZone);
+        ApplyListenerInterior(state, zone != nullptr ? zone->value->interior : defaultInterior_,
+                              now);
         if (has && (zone == nullptr || (!usingDefault && zone->value->priority <= bestPriority))) {
             continue;
         }

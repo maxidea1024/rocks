@@ -1113,4 +1113,35 @@ TEST(MaterialTexture_OutOfRangeEnum) {
     }
 }
 
+// V8 종류 = 파라미터 종류(5.4절 개정 58 — UXR16): 같은 이름의 TextureObjectParameter와
+// TextureSampleParameter2D는 둘 다 Texture 종류라 충돌이 아니고, 같은 이름의 ScalarParameter는
+// 충돌이다.
+TEST(MaterialTexture_ParameterKindConflict) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    TextureSampleParameter2DProperties albedo(env.allocator);
+    albedo.parameterName = env.Intern("Albedo");
+    albedo.parameterId = ParameterId;
+    albedo.texture.assetId = AssetId{BrickId};
+    TextureObjectParameterProperties object(env.allocator);
+    object.parameterName = env.Intern("Albedo");
+    object.parameterId = ParameterId;
+    object.texture.assetId = AssetId{BrickId};
+    GraphFixture fixture(env);
+    const Guid sample = fixture.Add("Material.TextureSampleParameter2D", env.Save(albedo));
+    fixture.Connect(sample, "R", OutputNodeId, "AmbientOcclusion");
+    (void)fixture.Add("Material.TextureObjectParameter", env.Save(object));
+    MaterialTranslation same(env.allocator);
+    REQUIRE(TranslateTextures(fixture, same));
+    CHECK(!HasError(same, MaterialDiagnosticCode::ParameterConflict));
+
+    ScalarParameterProperties scalar;
+    scalar.parameterName = env.Intern("Albedo");
+    scalar.parameterId = Guid{ParameterId.high, ParameterId.low + 1};
+    (void)fixture.Add("Material.ScalarParameter", env.Save(scalar));
+    MaterialTranslation conflict(env.allocator);
+    REQUIRE(TranslateTextures(fixture, conflict));
+    CHECK(HasError(conflict, MaterialDiagnosticCode::ParameterConflict));
+}
+
 } // namespace material_texture_lowering_tests_file

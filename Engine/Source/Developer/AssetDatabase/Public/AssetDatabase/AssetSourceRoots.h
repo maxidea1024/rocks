@@ -3,7 +3,7 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
@@ -112,7 +112,7 @@ private:
 // limit 초과 InvalidSource / CapacityExceeded, 읽기 IO 오류 InvalidSource / 그 오류, 할당 실패(진단
 // None).
 ROCKS_ASSETDATABASE_API Result<void> ReadImportSource(platform::FileSystem& files, StringView path,
-                                                      Array<uint8>& bytes, Sha256Digest& digest,
+                                                      Array<uint8>& bytes, ContentHash& digest,
                                                       uint64 limit = MaxImportSourceBytes,
                                                       AssetDiagnostic* failure = nullptr) noexcept;
 
@@ -132,7 +132,7 @@ inline constexpr usize ImportStatusReadBytes = 64 * 1024;
 //       CheckImportSource(files, path, source.bytes, source.sha256, buffer.View(), error);
 ROCKS_ASSETDATABASE_API AssetDiagnosticCode CheckImportSource(platform::FileSystem& files,
                                                               StringView path, uint64 bytes,
-                                                              const Sha256Digest& digest,
+                                                              const ContentHash& digest,
                                                               Span<uint8> buffer,
                                                               ErrorCode& error) noexcept;
 

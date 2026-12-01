@@ -5,6 +5,7 @@
 #include <Base/Endian.h>
 #include <Serialization/Record.h>
 #include <Serialization/RecordList.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 에셋 너겟 Record다(Docs/Design/AssetSystem 9.1절 결정 5 — NuggetRecord.h).
 namespace rocks {
@@ -13,7 +14,7 @@ namespace {
 
 constexpr usize U32Bytes = 4;
 constexpr usize U64Bytes = 8;
-constexpr usize DigestBytes = Sha256Digest::Bytes;
+constexpr usize DigestBytes = ContentHash::Bytes;
 // 행 안 칸 위치다(Rockpile 5.2절 — ValueId u32, encoding u8, reserved u8×3, 크기 셋, 해시 넷).
 constexpr usize RowEncodingAt = 4;
 constexpr usize RowReservedAt = 5;
@@ -32,8 +33,8 @@ static_assert(RowChunkTableHashAt + DigestBytes == NuggetValueRowBytes,
 constexpr uint32 RecordFieldCount = 6;
 constexpr uint32 InputFieldCount = 3;
 
-bool IsZero(const Sha256Digest& digest) noexcept {
-    return digest == Sha256Digest{};
+bool IsZero(const ContentHash& digest) noexcept {
+    return digest == ContentHash{};
 }
 
 Span<const uint8> BytesOf(StringView text) noexcept {
@@ -58,8 +59,8 @@ void EncodeRow(const NuggetValueRow& row, uint8 (&out)[NuggetValueRowBytes]) noe
     StoreLittleEndian<uint64>(out + RowRawSizeAt, row.rawSize);
     StoreLittleEndian<uint64>(out + RowStoredSizeAt, row.storedSize);
     StoreLittleEndian<uint64>(out + RowIndexLengthAt, row.indexLength);
-    const Sha256Digest* hashes[] = {&row.rawHash, &row.contentHash, &row.indexHash,
-                                    &row.chunkTableHash};
+    const ContentHash* hashes[] = {&row.rawHash, &row.contentHash, &row.indexHash,
+                                   &row.chunkTableHash};
     const usize offsets[] = {RowRawHashAt, RowContentHashAt, RowIndexHashAt, RowChunkTableHashAt};
     for (usize index = 0; index < 4; ++index) {
         for (usize at = 0; at < DigestBytes; ++at) {
@@ -81,7 +82,7 @@ bool DecodeRow(Span<const uint8> bytes, NuggetValueRow& row) noexcept {
     row.rawSize = LoadLittleEndian<uint64>(bytes.Data() + RowRawSizeAt);
     row.storedSize = LoadLittleEndian<uint64>(bytes.Data() + RowStoredSizeAt);
     row.indexLength = LoadLittleEndian<uint64>(bytes.Data() + RowIndexLengthAt);
-    Sha256Digest* hashes[] = {&row.rawHash, &row.contentHash, &row.indexHash, &row.chunkTableHash};
+    ContentHash* hashes[] = {&row.rawHash, &row.contentHash, &row.indexHash, &row.chunkTableHash};
     const usize offsets[] = {RowRawHashAt, RowContentHashAt, RowIndexHashAt, RowChunkTableHashAt};
     for (usize index = 0; index < 4; ++index) {
         for (usize at = 0; at < DigestBytes; ++at) {
@@ -444,8 +445,8 @@ Result<NuggetRecord> ReadNuggetRecord(Allocator& allocator, Span<const uint8> by
     return Result<Out>::Success(Move(record));
 }
 
-Sha256Digest NuggetRecordDigest(const NuggetRecord& record) noexcept {
-    Sha256 hasher;
+ContentHash NuggetRecordDigest(const NuggetRecord& record) noexcept {
+    ContentHasher hasher;
     auto text = [&hasher](StringView value) noexcept {
         uint8 length[U64Bytes];
         StoreLittleEndian<uint64>(length, value.ByteCount());
@@ -474,7 +475,7 @@ Sha256Digest NuggetRecordDigest(const NuggetRecord& record) noexcept {
         hasher.Update(input.digest.bytes);
     }
 
-    hasher.Update(Sha256::Hash(record.meta.View()).bytes);
+    hasher.Update(ContentHasher::Hash(record.meta.View()).bytes);
     return hasher.Finish();
 }
 

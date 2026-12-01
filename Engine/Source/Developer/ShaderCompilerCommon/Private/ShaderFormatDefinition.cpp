@@ -7,6 +7,7 @@
 #include <Platform/Memory.h>
 #include <stdio.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 형식 정의 읽기(Docs/Design/ShaderSystem 12.1절)다. 모든 속성은 이름 표로
 // 허용 목록을 두고, 표 밖 속성·어휘는 오류로 보고한다(첫 오류에서 멈춘다).
@@ -976,7 +977,7 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
     if (out.state == ShaderFormatState::Placeholder) {
         static const char* const PlaceholderKeys[] = {"schema", "id", "status", "backend"};
         (void)reader.CheckKeys(root, Span<const char* const>(PlaceholderKeys), "");
-        out.sha256 = Sha256::Hash(bytes);
+        out.sha256 = ContentHasher::Hash(bytes);
         return status;
     }
 
@@ -1046,7 +1047,7 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
         return status;
     }
 
-    out.sha256 = Sha256::Hash(bytes);
+    out.sha256 = ContentHasher::Hash(bytes);
     return status;
 }
 

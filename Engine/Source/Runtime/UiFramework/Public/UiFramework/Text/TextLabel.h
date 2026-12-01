@@ -1,9 +1,12 @@
 #pragma once
 
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Text/LabelUnderline.h>
+#include <UiFramework/Text/LabelVisibleRun.h>
 #include <UiFramework/Text/TextOverflow.h>
 
 namespace rocks::ui {
@@ -15,11 +18,20 @@ struct LabelGlyph {
     PaintGlyph glyph;
 };
 
-// 논리 클러스터에 연결된 장식이다. 글리프가 없는 공백도 선의 길이에 포함한다.
+// 논리 클러스터에 연결된 장식이다(Docs/Design/UiToolkit 27.9절). 글리프가 없는 공백도 선·바탕
+// 길이에 포함한다.
 struct LabelDecoration {
-    LinearColor color{1, 1, 1, 1};
-    bool underline = false;
+    // 글자색이다. 비어 있으면 레이블 색, 있으면 레이블 색 대신이다(곱하지 않는다 — 테마 슬롯은
+    // 그릴 때 활성 테마로 푼다).
+    Optional<ColorRef> color{};
+    // 글자 뒤 바탕(그 줄 높이 상자)이다. 비어 있으면 없다.
+    Optional<ColorRef> highlight{};
+    LabelUnderline underline = LabelUnderline::None;
     bool strikeThrough = false;
+    // 밑줄 위 끝의 기준선 아래 거리와 선 두께(px)다. 두께가 0이면 문단 규칙(문단 줄 아래 끝, 두께는
+    // 줄 높이의 1/16 — 최소 1 px)이다.
+    float underlineOffset = 0;
+    float lineThickness = 0;
     bool operator==(const LabelDecoration&) const noexcept = default;
 };
 
@@ -31,10 +43,31 @@ public:
     explicit TextLabel(Allocator& allocator) noexcept;
 
     // clusters와 glyphs는 같은 문자열을 셰이핑한 결과다. glyphs는 논리 클러스터 순이어야 한다.
-    // 원문과 결과를 함께 교체하므로 중간에 할당에 실패해도 이전 텍스트를 계속 그린다.
+    // 원문과 결과를 함께 교체하므로 중간에 할당에 실패해도 이전 텍스트를 계속 그린다. baseline은
+    // 문단 기준선(줄 위에서, 0이면 lineHeight — 글리프 위치가 클러스터 위 기준)이다. 클러스터
+    // ascent가 있는(hasMetrics) 문단은 글리프를 그 줄 기준선 − 클러스터 ascent에 놓는다(27.5절).
     Result<void> SetShapedText(StringView source, Span<const text::TextCluster> clusters,
                                Span<const LabelGlyph> glyphs, float lineHeight, bool rightToLeft,
-                               Span<const LabelDecoration> decorations = {}) noexcept;
+                               Span<const LabelDecoration> decorations = {},
+                               float baseline = 0) noexcept;
+    // 클러스터 장식만 바꾼다(배치는 그대로 — 링크 hover·초점 표시). 비우면 장식이 없다. 개수가
+    // 클러스터 수와 다르거나 색이 그릴 수 없는 값이면 InvalidArgument다.
+    Result<void> SetDecorations(Span<const LabelDecoration> decorations) noexcept;
+    // 지금 클러스터 장식이다(비었으면 없음). 셰이퍼가 채운 밑줄 자리·두께를 읽어 색·밑줄을 더할 때
+    // 쓴다(27.9절). 다음 SetShapedText·SetDecorations까지 유효하다.
+    Span<const LabelDecoration> Decorations() const noexcept;
+    // 선택 바탕이다(Docs/Design/UiToolkit 27.8절 — 읽기 전용 리치 텍스트의 선택). 원문 byte 구간
+    // [begin, end)에 든 클러스터(시작이 begin 이상이고 끝이 end 이하)마다 줄 높이 상자를 바탕
+    // highlight 위·글리프 아래에 그린다. begin == end면 선택이 없다. opacity(0–1)는 색 알파에
+    // 곱한다(초점 없는 선택을 흐리게). 배치는 바꾸지 않는다. SetShapedText는 선택을 지운다.
+    // begin > end, 원문 밖, 0–1 밖·비유한 opacity, 그릴 수 없는 색은 InvalidArgument다.
+    Result<void> SetSelectionRange(usize begin, usize end, ColorRef color,
+                                   float opacity = 1) noexcept;
+    // 인라인 객체 클러스터의 폭·기준선 위·아래 높이를 바꾸고 다시 셰이핑하지 않은 채 줄을 다시
+    // 나눈다(인라인 Element의 원하는 크기가 바뀔 때 — 27.4절). 범위 밖·비유한·음수 폭·ascent +
+    // descent < 0은 InvalidArgument다.
+    Result<void> SetObjectMetrics(usize clusterIndex, float advance, float ascent,
+                                  float descent) noexcept;
     Result<void> SetWrapping(float width, text::TextAlignment alignment) noexcept;
     // 자동 줄바꿈을 켜면 부모가 할당한 너비와 지정 너비 중 작은 값에서 줄을 나눈다.
     // 지정 너비가 0이면 할당된 너비만 사용한다. 바뀐 줄에 기존 셰이핑 결과를 재사용한다.
@@ -66,10 +99,17 @@ public:
     TextOverflow GetOverflow() const noexcept;
     // 마지막 배치에서 글자가 받은 영역을 넘쳤는지다(정책과 상관없이 — Clip도 참이다).
     bool IsTruncated() const noexcept;
+    // 마지막 배치가 표지로 말줄임했는지와 그때 그리는 시각 구간이다(27.9절). 말줄임 중이 아니면
+    // 비어 있다 — 모든 클러스터가 레이아웃 자리 그대로다. 표에 없는 클러스터는 숨었다.
+    bool IsElided() const noexcept;
+    Span<const LabelVisibleRun> VisibleRuns() const noexcept;
     // 켜면 잘렸을 때만 글자 전체를 담은 글자 툴팁을 띄운다(UE보다 개선 — UE는 잘린 글자를 볼
     // 방법이 없다). 이미 shaping한 결과를 복사하므로 다시 shaping하지 않는다. 끄면 이 레이블의
     // 툴팁 factory를 지운다(다른 툴팁과 함께 쓰지 않는다).
     Result<void> SetFullTextToolTip(bool enabled) noexcept;
+    // 글자 전체를 담은 툴팁(복사한 레이블 — 툴팁 줄바꿈 폭)을 만든다. 잘리지 않았으면 NotFound다.
+    // 글자를 감싼 요소(RichText)가 자기 툴팁 칸에서 쓴다(27.9절).
+    Result<SharedPtr<Element>> MakeFullTextToolTip() noexcept;
     // 글자 색이다(UE STextBlock ColorAndOpacity). 기본은 부모 전경색
     // 상속(ColorSource::Foreground)이라 버튼 안의 레이블은 버튼 상태 전경색을 따른다. LinearColor는
     // 지정 색(ColorRef::Specified)이다.
@@ -85,8 +125,11 @@ public:
     Span<const text::TextCluster> ShapedClusters() const noexcept;
     Span<const LabelGlyph> ShapedGlyphs() const noexcept;
     float LineHeight() const noexcept;
+    // 문단 기준선이다(SetShapedText의 baseline — 0이면 LineHeight).
+    float Baseline() const noexcept;
     bool IsRightToLeft() const noexcept;
 
+    // 말줄임 중이면 그리는 자리(VisibleRuns의 이동량)로 판정한다.
     usize HitText(Vec2 localPosition) const noexcept;
     Result<Vec2> CaretPosition(usize byteOffset, bool trailing) const noexcept;
 
@@ -95,17 +138,43 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 private:
+    // 말줄임 표지 하나의 자리다(줄 번호와 x).
+    struct MarkerPlace {
+        usize line = 0;
+        float x = 0;
+    };
+
     Result<void> Reflow(Span<const text::TextCluster> clusters, Span<const LabelGlyph> glyphs,
                         float width, float lineHeight, text::TextAlignment alignment,
                         bool rightToLeft, float alignmentWidth, text::TextWrapPolicy policy,
-                        const text::ParagraphMetrics& metrics, Vec2 shadowExtent) noexcept;
+                        const text::ParagraphMetrics& metrics, Vec2 shadowExtent,
+                        float baseline) noexcept;
+    Result<void> ReflowCurrent() noexcept;
+    // 지금 배치 영역으로 말줄임 표(visibleRuns_·markers_)를 다시 만든다(Arrange — 27.9절).
+    Result<void> PlanElision() noexcept;
 
     Result<void> PaintOverflow(PaintList& list, int32 layer) const noexcept;
-    // 글자 전체를 담은 툴팁(복사한 레이블)을 만든다. 잘리지 않았으면 NotFound다.
-    Result<SharedPtr<Element>> MakeFullTextToolTip() noexcept;
+    // 줄의 시각 구간 [first, first + count)를 바탕 → 글리프 → 밑줄·취소선 순으로 그린다. area는
+    // 이동량을 더한 레이블 영역이다.
+    Result<void> PaintSpan(PaintList& list, const Geometry& area, int32 layer,
+                           const text::TextLine& line, usize first, usize count,
+                           LinearColor color) const noexcept;
+    // 선택 바탕을 그린다(바탕 highlight 다음, 글리프 앞 — 27.8절).
+    Result<void> PaintSelection(PaintList& list, const Geometry& area, int32 layer,
+                                const text::TextLine& line, usize firstIndex,
+                                usize count) const noexcept;
+    Result<void> PaintHighlights(PaintList& list, const Geometry& area, int32 layer,
+                                 const text::TextLine& line, usize first,
+                                 usize count) const noexcept;
+    Result<void> PaintGlyphSpans(PaintList& list, const Geometry& area, int32 layer,
+                                 const text::TextLine& line, usize first, usize count,
+                                 LinearColor color) const noexcept;
     Result<void> PaintDecorations(PaintList& list, const Geometry& area, int32 layer,
                                   const text::TextLine& line, usize first,
                                   usize count) const noexcept;
+    // 클러스터별 색·바탕이 있어 구간마다 나눠 그려야 하는지다.
+    bool HasClusterPaint() const noexcept;
+    float ParagraphBaseline() const noexcept;
 
     Allocator& allocator_;
     String source_;
@@ -118,6 +187,11 @@ private:
     TextOverflow overflow_ = TextOverflow::Clip;
     bool fullTextToolTip_ = false;
     Array<LabelDecoration> decorations_;
+    // 선택 바탕 구간·색·불투명도다(27.8절).
+    usize selectionBegin_ = 0;
+    usize selectionEnd_ = 0;
+    ColorRef selectionColor_{ColorSource::Foreground};
+    float selectionOpacity_ = 1;
     text::ParagraphMetrics metrics_{};
     Vec2 shadowOffset_{};
     LinearColor shadowColor_{0, 0, 0, 0};
@@ -130,8 +204,12 @@ private:
     float allottedWidth_ = 0;
     bool autoWrap_ = false;
     float lineHeight_ = 0;
+    float baseline_ = 0;
     text::TextAlignment alignment_ = text::TextAlignment::Left;
     bool rightToLeft_ = false;
+    Array<LabelVisibleRun> visibleRuns_;
+    Array<MarkerPlace> markers_;
+    bool elided_ = false;
 };
 
 } // namespace rocks::ui

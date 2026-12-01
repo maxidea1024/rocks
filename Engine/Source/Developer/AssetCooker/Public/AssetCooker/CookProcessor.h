@@ -55,12 +55,15 @@ struct CookContext {
     ObjectAccessContext access{};
     ObjectHandle package{};
     const AssetIndexEntry* entry = nullptr;
+    // 쿠킹 색인이다(처리기가 WriteDerivedKey와 같은 유도를 Cook에서 한다 —
+    // Docs/Design/MaterialSystem 16절 MAS5). 색인 없는 호스트·시험은 null이다.
+    const AssetIndex* index = nullptr;
     // 이 대상의 패키지 cookKey다(실행기가 Cook 전에 계산한 재사용 키 — 처리기가 쿠킹 패키지와
     // 짝짓는 부가 Record의 키로 쓴다, Docs/Design/MaterialSystem 16절 MAS9).
-    Sha256Digest cookKey{};
+    ContentHash cookKey{};
     // 대상 프로파일과 그 출력 설정 SHA-256, 쿠커 버전이다(쿠킹 Summary 값).
     const TargetProfile* profile = nullptr;
-    Sha256Digest profileSettings{};
+    ContentHash profileSettings{};
     uint32 cookerVersion = 0;
     // 에디터 패키지의 bulk 원본이다(열린 패키지의 파일 bulk 저장소).
     PackageBulkSource* bulkSource = nullptr;
@@ -74,6 +77,10 @@ struct CookContext {
     // sidecar 파일 byte를 받는 곳이다(AssetSystem 20.5 2 — 빈 출력). null이면 Sidecar 배치를 패키지
     // 안으로 돌린다(서버 프로필은 sidecar를 만들지 않는다).
     PackageSink* sidecar = nullptr;
+    // 선택 sidecar 파일 byte를 받는 곳이다(AssetSystem 21.1 6 — 빈 출력). null이면 Optional 배치를
+    // Sidecar로(sidecar도 null이면 패키지 안으로) 돌린다. 처리기는 null이면 선택 payload가 없는
+    // 것으로 메타를 쓴다(텍스처 선택 mip 수 0 — 21.1 7).
+    PackageSink* optionalSidecar = nullptr;
     AssetDiagnostic* failure = nullptr;
     // 처리기 안 병렬 실행이다(AssetSystem 12.17.9 4 — 텍스처 블록 압축). scheduler가 있으면
     // scratch는 동시 Allocate·Deallocate가 안전한 allocator여야 한다. 결과 byte와 무관하다(너겟
@@ -106,9 +113,22 @@ public:
         (void)entry;
     }
 
+    // 색인에서 유도한 입력을 writer에 쓰고 썼으면 true다(Docs/Design/MaterialSystem 16절 MAS5 — 예:
+    // 머티리얼 사용 대상, 역방향 Hard 참조자의 태그). 쿠커는 이 값을 그 대상 자신의 cookKey에만
+    // 섞는다(Hard 전파 뒤 — 대상을 참조하는 에셋의 cookKey는 바뀌지 않는다). 색인은 프로젝트 전체라
+    // 부분·전체 쿠킹이 같은 값이다. 기본은 쓰지 않고 false다. 오류: 색인 조회 실패(할당 실패).
+    virtual Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
+                                         const AssetIndex& index) const noexcept {
+        (void)writer;
+        (void)entry;
+        (void)index;
+        return Result<bool>::Success(false);
+    }
+
     // 쿠킹 패키지를 context.sink에 쓴다. 기본: WritePackage(kind Cooked, profileId·profileSettings·
     // cookerVersion, 프로파일 bulkCodec·bulkAlignment(0이면 PackageDefaultCookedBulkAlignment),
-    // bulkSource, sidecar — null이면 bulkSource의 Sidecar 배치를 Package로 바꿔 쓴다). 오류:
+    // bulkSource, sidecar·optionalSidecar — 출력이 null이면 Optional → Sidecar → Package로 배치를
+    // 바꿔 쓴다, AssetSystem 21.1 6). 오류:
     // WritePackage의 오류(진단은 context.failure).
     virtual Result<void> Cook(CookContext& context) const noexcept;
 

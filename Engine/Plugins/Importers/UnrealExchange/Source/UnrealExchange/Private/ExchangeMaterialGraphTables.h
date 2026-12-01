@@ -40,15 +40,11 @@ constexpr StringView CommentHeightKey = "SizeY";
 constexpr StringView CommentTextKey = "Text";
 constexpr StringView CommentColorKey = "CommentColor";
 constexpr StringView CommentFontKey = "FontSize";
-constexpr StringView ShadingModelKey = "ShadingModel";
 constexpr StringView NoneName = "None";
 constexpr StringView ObjectPathKey = "objectPath";
 constexpr StringView SubobjectKey = "subobject";
 constexpr StringView PositionKey = "position";
 // UE EMaterialShadingModel 값(접두를 뗀 이름)이다.
-constexpr StringView DefaultLitShading = "DefaultLit";
-constexpr StringView UnlitShading = "Unlit";
-constexpr StringView FromExpressionShading = "FromMaterialExpression";
 
 // UMaterialExpression의 공용 칸이다(버림 — Desc·bCollapsed·bCommentBubbleVisible은 layout으로
 // 옮기고 버린다).

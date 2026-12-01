@@ -959,7 +959,7 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     // 같은 원문·정의는 같은 코드다: Wave = Compute SCALE 1, Pixel A = Pixel B.
     CHECK(d3d12.codes == 4 && vulkan.codes == 3);
 
-    char hex[Sha256Digest::HexBytes + 1];
+    char hex[ContentHash::HexBytes + 1];
     d3d12.fileSha256.ToHex(hex);
     char expectedName[ManagerPathBytes];
     snprintf(expectedName, sizeof(expectedName), "%s/Project-D3D12_SM6-%.16s.rshl", output, hex);
@@ -978,7 +978,7 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     for (uint32 permutation = 0; permutation < 3; ++permutation) {
         CHECK(HasEntry(view, CookComputeName, NoVertexInputType, permutation, entry));
         CHECK(entry.stage == ShaderStageCompute && !entry.developmentOnly &&
-              entry.layoutSignature == Sha256Digest{} && entry.runtimeFeatures == 0);
+              entry.layoutSignature == ContentHash{} && entry.runtimeFeatures == 0);
         CHECK(!view.Value(entry, ShaderLibraryValueCode).IsEmpty());
     }
 
@@ -1205,10 +1205,10 @@ constexpr ShaderTypeDesc MaterialPass = MakeMaterialPass();
 constexpr ShaderTypeDesc MaterialFullscreen = MakeMaterialFullscreen();
 
 // fill로 채우고 앞 8 byte 뒤의 한 byte만 tail로 바꾼 셰이더 집합 id다(같은 fill = 같은 묶음 id).
-Sha256Digest MaterialSetId(uint8 fill, uint8 tail = 0) noexcept {
-    Sha256Digest digest;
+ContentHash MaterialSetId(uint8 fill, uint8 tail = 0) noexcept {
+    ContentHash digest;
     memset(digest.bytes, fill, sizeof(digest.bytes));
-    digest.bytes[Sha256Digest::Bytes - 1] ^= tail;
+    digest.bytes[ContentHash::Bytes - 1] ^= tail;
     return digest;
 }
 
@@ -1217,7 +1217,7 @@ AssetId MaterialAsset(uint64 low) noexcept {
     return AssetId{Guid{0, low}};
 }
 
-MaterialShaderBundle MakeBundle(StringView format, const Sha256Digest& set, const char* source,
+MaterialShaderBundle MakeBundle(StringView format, const ContentHash& set, const char* source,
                                 Span<const uint8> traits, Span<const VertexInputTypeId> inputs,
                                 uint64 asset) noexcept {
     MaterialShaderBundle bundle;
@@ -1260,8 +1260,8 @@ TEST(ShaderLibraryCook_MaterialBundlesFillTheProjectLibrary) {
     const uint8 firstPermutation[] = {0};
     const VertexInputTypeId onlyA[] = {VertexInputAName.hash};
     const VertexInputTypeId bothReversed[] = {VertexInputBName.hash, VertexInputAName.hash};
-    const Sha256Digest red = MaterialSetId(0x21);
-    const Sha256Digest green = MaterialSetId(0x42);
+    const ContentHash red = MaterialSetId(0x21);
+    const ContentHash green = MaterialSetId(0x42);
     // 같은 집합 red를 두 머티리얼이 쓴다(asset 7이 작다), 다른 형식의 묶음은 무시된다.
     const MaterialShaderBundle bundles[] = {
         MakeBundle("D3D12_SM6", red, MaterialRed, allPermutations, onlyA, 9),
@@ -1328,7 +1328,7 @@ TEST(ShaderLibraryCook_MaterialBundlesFillTheProjectLibrary) {
           ErrorCode::InvalidArgument);
 
     // green의 집합 id만 바꾸면(원문 같음) 코드는 같고 묶음 id 열과 cookKey가 다르다.
-    const Sha256Digest greenRenamed = MaterialSetId(0x43);
+    const ContentHash greenRenamed = MaterialSetId(0x43);
     const MaterialShaderBundle renamed[] = {
         bundles[0],
         MakeBundle("D3D12_SM6", greenRenamed, MaterialGreen, firstPermutation, onlyA, 3),
@@ -1346,7 +1346,7 @@ TEST(ShaderLibraryCook_MaterialBundlesFillTheProjectLibrary) {
 
     // 정규화 문제: 앞 8 byte가 같은 두 집합(Collision), 같은 집합의 다른 원문(Inconsistent),
     // 등록되지 않은 정점 입력 타입(UnknownVertexInput). 정렬 순으로 남고 그 형식은 만들지 않는다.
-    const Sha256Digest redTwin = MaterialSetId(0x21, 0x01);
+    const ContentHash redTwin = MaterialSetId(0x21, 0x01);
     const VertexInputTypeId unknownInput[] = {ShaderTypeNameHash("NoSuchVertexInput")};
     const MaterialShaderBundle broken[] = {
         MakeBundle("D3D12_SM6", redTwin, MaterialRed, allPermutations, onlyA, 5),

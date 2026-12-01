@@ -4,7 +4,7 @@
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Guid.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -95,7 +95,7 @@ struct ImportSourceInput {
     StringView role;
     StringView root;
     StringView relativePath;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     uint64 bytes = 0;
 };
 
@@ -139,7 +139,7 @@ struct ImportSource {
     String role;
     String root;
     String relativePath;
-    Sha256Digest sha256{};
+    ContentHash sha256{};
     uint64 bytes = 0;
 };
 

@@ -3,6 +3,7 @@
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <MaterialCook/MaterialCookFormats.h>
+#include <MeshTools/MeshTypeHooks.h>
 #include <TextureTools/TextureImport.h>
 
 // 제품 명령 실행 파일의 에셋 처리기·타입 hook 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).
@@ -81,6 +82,10 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     if (auto registered = RegisterAnimationTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterMeshTypeHooks(state, table, tokens); !registered) {
         return registered;
     }
 

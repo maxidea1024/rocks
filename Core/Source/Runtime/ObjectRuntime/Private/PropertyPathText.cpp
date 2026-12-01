@@ -273,13 +273,13 @@ Result<void> FormatKeyText(const ValueType& keyType, const EnumSchema* keyEnum, 
         piece.text = detail::FormatGuidText(value.guid, buffer);
         break;
     case ValueKind::Digest256: {
-        char hex[Sha256Digest::HexBytes + 1];
+        char hex[ContentHash::HexBytes + 1];
         value.digest.ToHex(hex);
-        for (usize index = 0; index < Sha256Digest::HexBytes; ++index) {
+        for (usize index = 0; index < ContentHash::HexBytes; ++index) {
             buffer[index] = hex[index];
         }
 
-        piece.text = Span<const char>(buffer, Sha256Digest::HexBytes);
+        piece.text = Span<const char>(buffer, ContentHash::HexBytes);
         break;
     }
     case ValueKind::Utf8String:

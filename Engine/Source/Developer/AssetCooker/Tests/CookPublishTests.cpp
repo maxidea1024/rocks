@@ -6,6 +6,7 @@
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
 #include <string.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 게시·재사용 판정 시험이다(Docs/Design/AssetSystem 10절 1–3, 10.2절 결정 8·10, "A4d
 // 구현 세부" — A4d1): 전체 게시(staging → no-replace 이동·매니페스트 원자 교체·디렉터리 동기화
@@ -31,23 +32,24 @@ constexpr StringView CookedPrefix = "Saved/Cooked/Windows/";
 // 합성 패키지 byte 길이의 기준이다(매니페스트 최소 크기 PackageHeaderBytes보다 길다).
 constexpr usize FakeBytes = 96;
 
-Sha256Digest DigestOf(const char* text) noexcept {
-    return Sha256::Hash(Span<const uint8>(reinterpret_cast<const uint8*>(text), strlen(text)));
+ContentHash DigestOf(const char* text) noexcept {
+    return ContentHasher::Hash(
+        Span<const uint8>(reinterpret_cast<const uint8*>(text), strlen(text)));
 }
 
 // 합성 쿠킹 패키지다(byte는 id·revision으로 만든 무늬 — 게시기는 내용을 해석하지 않는다).
 struct FakePackage {
     FakePackage(Allocator& allocator, uint64 id, uint32 revision, StringView pathText) noexcept
-        : bytes(allocator), sidecar(allocator), path(allocator), dependencies(allocator),
-          bundles(allocator) {
+        : bytes(allocator), sidecar(allocator), optional(allocator), path(allocator),
+          dependencies(allocator), bundles(allocator) {
         asset = FixedId(id);
         ready = bytes.TryResize(FakeBytes + id % 7) && path.TryAssign(pathText);
         for (usize index = 0; index < bytes.Size(); ++index) {
             bytes[index] = static_cast<uint8>(id * 31 + revision * 7 + index);
         }
 
-        sha256 = Sha256::Hash(bytes.View());
-        cookKey = Sha256::Hash(Span<const uint8>(bytes.Data(), 8));
+        sha256 = ContentHasher::Hash(bytes.View());
+        cookKey = ContentHasher::Hash(Span<const uint8>(bytes.Data(), 8));
     }
 
     // revision 무늬의 sidecar byte를 붙인다(크기 SidecarHeaderBytes보다 크다 — 게시기는 내용을
@@ -62,7 +64,22 @@ struct FakePackage {
             sidecar[index] = static_cast<uint8>(asset.value.low * 13 + revision * 5 + index);
         }
 
-        sidecarSha256 = Sha256::Hash(sidecar.View());
+        sidecarSha256 = ContentHasher::Hash(sidecar.View());
+        return true;
+    }
+
+    // revision 무늬의 선택 sidecar byte를 붙인다(AS 21.1 6 — sidecar와 다른 무늬).
+    bool AddOptional(uint32 revision) noexcept {
+        constexpr usize OptionalFakeBytes = 400;
+        if (!optional.TryResize(OptionalFakeBytes)) {
+            return false;
+        }
+
+        for (usize index = 0; index < optional.Size(); ++index) {
+            optional[index] = static_cast<uint8>(asset.value.low * 17 + revision * 3 + index + 1);
+        }
+
+        optionalSha256 = ContentHasher::Hash(optional.View());
         return true;
     }
 
@@ -79,6 +96,8 @@ struct FakePackage {
         package.bulkRawBytes = 3;
         package.sidecar = sidecar.View();
         package.sidecarSha256 = sidecarSha256;
+        package.optionalSidecar = optional.View();
+        package.optionalSidecarSha256 = optionalSha256;
         package.cookKey = cookKey;
         return package;
     }
@@ -86,12 +105,14 @@ struct FakePackage {
     AssetId asset{};
     Array<uint8> bytes;
     Array<uint8> sidecar;
-    Sha256Digest sidecarSha256{};
+    ContentHash sidecarSha256{};
+    Array<uint8> optional;
+    ContentHash optionalSha256{};
     String path;
     Array<CookedManifestDependency> dependencies;
     Array<CookTargetBundle> bundles;
-    Sha256Digest sha256{};
-    Sha256Digest cookKey{};
+    ContentHash sha256{};
+    ContentHash cookKey{};
     uint32 flags = 0;
     bool ready = false;
 };
@@ -162,6 +183,12 @@ struct PublishScene {
     String SidecarName(const FakePackage& package) noexcept {
         StringBuilder<256> path(env.allocator);
         CHECK(AppendCookedSidecarPath(path, package.asset, package.sidecarSha256));
+        return Relative(path.View());
+    }
+
+    String OptionalName(const FakePackage& package) noexcept {
+        StringBuilder<256> path(env.allocator);
+        CHECK(AppendCookedOptionalSidecarPath(path, package.asset, package.optionalSha256));
         return Relative(path.View());
     }
 
@@ -961,7 +988,7 @@ TEST(CookPublish_Sidecar) {
     const CookedManifestEntry* plainEntry = manifest.Value().Find(plain.asset);
     REQUIRE(aEntry != nullptr && plainEntry != nullptr);
     CHECK(aEntry->sidecarBytes == a.sidecar.Size() && aEntry->sidecarSha256 == a.sidecarSha256);
-    CHECK(plainEntry->sidecarBytes == 0 && plainEntry->sidecarSha256 == Sha256Digest{});
+    CHECK(plainEntry->sidecarBytes == 0 && plainEntry->sidecarSha256 == ContentHash{});
 
     // 같은 내용은 쓰지 않는다. 같은 이름의 손상 sidecar는 경고 뒤 교체한다.
     {
@@ -1117,6 +1144,79 @@ TEST(CookPublish_PlanReuseSidecar) {
     REQUIRE(PlanCookReuse(env.allocator, request, plan));
     CHECK(plan.count == 2 && plan.reuse[0] == 1 && plan.reuse[1] == 0 && plan.reuse[2] == 0 &&
           plan.reuse[3] == 1);
+}
+
+// 선택 sidecar 게시·재사용(AS 21.1 6): 선택 sidecar는 내용 주소 `.rbso`로 sidecar·패키지보다 먼저
+// 두고 매니페스트 칸·쓴 byte에 들어간다. 새 revision의 전체 쿠킹은 낡은 `.rbso`를 지운다. 재사용은
+// 선택 파일이 지워지거나 바뀌면 다시 쿠킹이다.
+TEST(CookPublish_OptionalSidecar) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-optional");
+    REQUIRE(scene.ready);
+    FakePackage a(env.allocator, 10, 1, "/Game/A");
+    REQUIRE(a.ready && a.AddSidecar(1) && a.AddOptional(1));
+    {
+        CookPublisher first(env.allocator, scene.Config());
+        REQUIRE(first.Begin(scene.lock) && first.Put(a.View()));
+        REQUIRE(first.Finish(nullptr, {}));
+        CHECK(first.Published() && first.Diagnostics().IsEmpty());
+        CHECK(first.BytesWritten() == a.bytes.Size() + a.sidecar.Size() + a.optional.Size());
+    }
+
+    CHECK(Same(scene.files.Bytes(scene.OptionalName(a).View()), a.optional.View()));
+    auto manifest = scene.Manifest();
+    REQUIRE(manifest);
+    const CookedManifestEntry* entry = manifest.Value().Find(a.asset);
+    REQUIRE(entry != nullptr);
+    CHECK(entry->optionalSidecarBytes == a.optional.Size() &&
+          entry->optionalSidecarSha256 == a.optionalSha256);
+
+    // 재사용 판정: 그대로면 재사용, 선택 파일을 지우거나 바꾸면 다시 쿠킹.
+    auto plan = [&](const CookedManifest& existing) noexcept {
+        CookTargetSet targets(env.allocator);
+        CookKeySet keys(env.allocator);
+        (void)targets.targets.TryEmplaceBack(env.allocator);
+        targets.targets[0].id = a.asset;
+        CookKey key;
+        key.asset = a.asset;
+        key.cookKey = a.cookKey;
+        key.hasKey = true;
+        (void)keys.keys.TryPushBack(key);
+        StringBuilder<256> root(env.allocator);
+        (void)AppendCookedRoot(root, scene.layout.SavedDirectory(), Profile);
+        CookReuseRequest request;
+        request.files = &scene.files;
+        request.cookedRoot = root.View();
+        request.existing = &existing;
+        request.targets = &targets;
+        request.keys = &keys;
+        request.profileId = Profile;
+        request.profileSettings = DigestOf("profile");
+        CookReusePlan out(env.allocator);
+        return PlanCookReuse(env.allocator, request, out) ? out.count : ~usize{0};
+    };
+    CHECK(plan(manifest.Value()) == 1);
+    Array<uint8> damaged(env.allocator);
+    REQUIRE(damaged.TryAppend(a.optional.View()));
+    damaged[0] ^= 1;
+    REQUIRE(scene.Place(scene.OptionalName(a).View(), damaged.View()));
+    CHECK(plan(manifest.Value()) == 0);
+    scene.files.Remove(scene.OptionalName(a).View());
+    CHECK(plan(manifest.Value()) == 0);
+    REQUIRE(scene.Place(scene.OptionalName(a).View(), a.optional.View()));
+
+    // 새 revision의 전체 쿠킹: 낡은 `.rbso`를 지운다.
+    const String oldName = scene.OptionalName(a);
+    REQUIRE(a.AddOptional(2));
+    {
+        CookPublisher second(env.allocator, scene.Config());
+        REQUIRE(second.Begin(scene.lock) && second.Put(a.View()));
+        REQUIRE(second.Finish(nullptr, {}));
+    }
+
+    CHECK(!scene.files.Has(oldName.View()));
+    CHECK(Same(scene.files.Bytes(scene.OptionalName(a).View()), a.optional.View()));
 }
 
 // 할당 실패: 게시 흐름(Begin·Put·Reuse·Finish 전체·부분 병합·정리)의 모든 지점에서 OutOfMemory이고

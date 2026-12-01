@@ -1,6 +1,8 @@
 #include <Core/Build/BuildInfo.h>
+#include <Core/Hash/Sha256.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <DeterministicMath/DeterministicMath.h>
+#include <Platform/Memory.h>
 #include <ShaderCompilerCommon/ShaderFormatBackend.h>
 #include <ShaderCompilerCommon/ShaderWorkerProtocol.h>
 #include <TestSupport/Test.h>
@@ -21,9 +23,20 @@ SystemAllocator& ProtocolAllocator() noexcept {
     return allocator;
 }
 
-Sha256Digest Seeded(uint8 seed) noexcept {
+// 셰이더 도구 파일 SHA-256 시험 값이다(제3자 manifest 대조 값이라 SHA-256으로 남는다 —
+// ContentHash.ko.md CH5).
+Sha256Digest ToolSeeded(uint8 seed) noexcept {
     Sha256Digest digest;
     for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+        digest.bytes[index] = static_cast<uint8>(seed + index);
+    }
+
+    return digest;
+}
+
+ContentHash Seeded(uint8 seed) noexcept {
+    ContentHash digest;
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] = static_cast<uint8>(seed + index);
     }
 
@@ -34,7 +47,7 @@ void FillRequest(ShaderWorkerRequest& request) noexcept {
     Allocator& allocator = ProtocolAllocator();
     request.kind = ShaderWorkerRequestKind::Compile;
     request.header.toolTable = Seeded(1);
-    request.header.toolchain = Seeded(2);
+    platform::MemoryCopy(request.header.toolchain.bytes, Seeded(2).bytes, BuildFingerprint::Bytes);
     request.header.mathVersion = 7;
     ShaderWorkerProcessorVersion processor;
     memcpy(processor.formatId, "D3D12_SM6", 10);
@@ -84,7 +97,9 @@ TEST(ShaderWorkerProtocol_RequestRoundTrips) {
     ShaderWorkerRequest back(ProtocolAllocator());
     REQUIRE(DecodeShaderWorkerRequest(bytes.View(), back));
     CHECK(back.kind == ShaderWorkerRequestKind::Compile);
-    CHECK(back.header.toolTable == Seeded(1) && back.header.toolchain == Seeded(2) &&
+    CHECK(back.header.toolTable == Seeded(1) &&
+          platform::MemoryEquals(back.header.toolchain.bytes, Seeded(2).bytes,
+                                 BuildFingerprint::Bytes) &&
           back.header.mathVersion == 7);
     REQUIRE(back.header.processors.Size() == 1);
     CHECK(strcmp(back.header.processors[0].formatId, "D3D12_SM6") == 0 &&
@@ -216,13 +231,13 @@ TEST(ShaderWorkerProtocol_HeaderAndToolTable) {
           header.processors[0].version == format.moduleVersion);
 
     // 도구 표 SHA는 항목 내용을 따른다(빈 표·파일 SHA 하나 다름).
-    ShaderToolFile file{"bin/a.dll", Seeded(1), 10, ShaderToolFileRole::Runtime, true};
+    ShaderToolFile file{"bin/a.dll", ToolSeeded(1), 10, ShaderToolFileRole::Runtime, true};
     ShaderTool tool{"Tool", "1.0", ShaderToolOrigin::Build, "key", &file, 1};
-    const Sha256Digest one = ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1));
+    const ContentHash one = ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1));
     CHECK(!(one == ShaderToolTableSha256(Span<const ShaderTool>())));
-    file.sha256 = Seeded(2);
+    file.sha256 = ToolSeeded(2);
     CHECK(!(one == ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1))));
-    file.sha256 = Seeded(1);
+    file.sha256 = ToolSeeded(1);
     CHECK(one == ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1)));
     tool.version = "1.1";
     CHECK(!(one == ShaderToolTableSha256(Span<const ShaderTool>(&tool, 1))));

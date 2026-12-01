@@ -144,9 +144,9 @@ inline bool Same(const ComboContext& context, const AssetId& value, uint32 seed)
     return value == (context.expectDefault ? AssetId{} : AssetId{GuidOf(seed + 0x20000)});
 }
 
-inline Sha256Digest DigestOf(uint32 seed) noexcept {
-    Sha256Digest digest{};
-    for (usize index = 0; index < Sha256Digest::Bytes; ++index) {
+inline ContentHash DigestOf(uint32 seed) noexcept {
+    ContentHash digest{};
+    for (usize index = 0; index < ContentHash::Bytes; ++index) {
         digest.bytes[index] =
             static_cast<uint8>(Mix(seed) >> (index % 8 * 8)) ^ static_cast<uint8>(index);
     }
@@ -154,13 +154,13 @@ inline Sha256Digest DigestOf(uint32 seed) noexcept {
     return digest;
 }
 
-inline bool Put(ComboContext&, Sha256Digest& out, uint32 seed, ComboSlot) noexcept {
+inline bool Put(ComboContext&, ContentHash& out, uint32 seed, ComboSlot) noexcept {
     out = DigestOf(seed);
     return true;
 }
 
-inline bool Same(const ComboContext& context, const Sha256Digest& value, uint32 seed) noexcept {
-    return value == (context.expectDefault ? Sha256Digest{} : DigestOf(seed));
+inline bool Same(const ComboContext& context, const ContentHash& value, uint32 seed) noexcept {
+    return value == (context.expectDefault ? ContentHash{} : DigestOf(seed));
 }
 
 inline ComboTone ToneOf(uint32 seed) noexcept {

@@ -38,7 +38,15 @@ struct ZoneBusOverrideValue {
     float crossfadeSeconds = 0.0f;
 };
 
+// 영역 안 재생에 더하는 버스 send다(UE FAudioVolumeSubmixSendSettings — listenerInside면 리스너가
+// 같은 영역에 있을 때, 아니면 리스너가 다른 곳에 있을 때 쓴다, 3.48.5절 AU7h2b).
+struct ZoneBusSendValue {
+    bool listenerInside = true;
+    MixBusSendValue send;
+};
+
 inline constexpr uint32 MaxZoneBusOverrides = 8;
+inline constexpr uint32 MaxZoneBusSends = 8;
 // 장치에 등록할 수 있는 영역 수다(3.48.5절 — 게임 쪽에서 판정).
 inline constexpr uint32 MaxReverbZones = 256;
 // 리스너가 지금 영역을 떠나는 거리(cm — 경계 hysteresis, Rocks)다.
@@ -55,6 +63,8 @@ struct ReverbZoneValue {
     ZoneInteriorSettings interior;
     uint32 overrideCount = 0;
     ZoneBusOverrideValue overrides[MaxZoneBusOverrides];
+    uint32 sendCount = 0;
+    ZoneBusSendValue sends[MaxZoneBusSends];
 };
 
 using ReverbZoneRef = SharedPtr<const ReverbZoneValue>;

@@ -118,6 +118,8 @@ public:
     void UpdateReverbZoneShape(uint64 zone, const VolumeShape& shape) noexcept;
     Result<void> UpdateReverbZone(uint64 zone, const ReverbZoneValue& value) noexcept;
     void UnregisterReverbZone(uint64 zone) noexcept;
+    // 이 World의 영역 밖 안팎 설정이다(UE WorldSettings::DefaultAmbientZoneSettings — 장치 하나).
+    Result<void> SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept;
 
     // 이 World scene의 코드 일시정지다(AudioEngineSubsystem::SetScenePaused와 같다 — World pause와
     // OR). 엔진 오디오가 없으면 성공(할 일 없음)이다.

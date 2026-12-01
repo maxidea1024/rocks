@@ -4,7 +4,7 @@
 #include <AudioAssets/AudioAssetsTypes.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClipImportOptions.generated.h>
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -99,7 +99,7 @@ public:
         BulkDataRef ref;
         ref.bulkId = 1;
         ref.rawBytes = raw.Size();
-        ref.sha256 = Sha256::Hash(raw.View());
+        ref.sha256 = ContentHasher::Hash(raw.View());
         bulk = Move(raw);
         return Result<BulkDataRef>::Success(ref);
     }

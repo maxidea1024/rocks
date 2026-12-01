@@ -6,7 +6,7 @@
 #include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Effects/Viewport.h>
-#include <UiWidget/ViewportWidget.generated.h>
+#include <UiWidget/Viewport/ViewportWidget.generated.h>
 #include <World/Actor.generated.h>
 
 namespace rocks::ui {

@@ -11,9 +11,19 @@
 // 없는 정점 입력 타입 이름도 담을 수 있다: 그 타입이 등록되기 전에는 쿠킹 진단(정보)이다.
 namespace rocks::material {
 
+// 메시 에셋이 쓰는 정점 입력 타입마다 내는 패키지 태그 키다(값 = 정점 입력 타입 이름 — 쿠커가 색인
+// 역방향 Hard 참조로 머티리얼 사용 대상을 유도한다, Docs/Design/MaterialSystem 8.4절·12.8절 MS3g).
+inline constexpr StringView VertexInputTypeTagKey = "VertexInputType";
+
 // UE bUsedWithStaticMesh 기본값(true)에 대응하는 기본 정점 입력 타입 이름이다(MeshAnimationAssets
 // MR4).
 inline constexpr StringView StaticMeshVertexInputName = "StaticMesh";
+// skinned 메시 정점 입력 타입 이름이다(UE GPU skin vertex factory — 8.4절 개정 60). morph target이
+// 있는 skinned 메시는 morph 혼합 정점 입력(UE morph 쪽 GPU skin factory)도 함께 쓴다 — 메시는 두
+// 이름 모두 VertexInputType 태그로 낸다. 렌더러(RenderBase)가 같은 이름으로 정점 입력 타입을
+// 등록한다.
+inline constexpr StringView SkinnedMeshVertexInputName = "SkinnedMesh";
+inline constexpr StringView SkinnedMeshMorphVertexInputName = "SkinnedMeshMorph";
 
 ROCKS_STRUCT()
 struct VertexInputUsage {

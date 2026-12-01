@@ -1,7 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/TextLabelWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Text/TextLabelWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

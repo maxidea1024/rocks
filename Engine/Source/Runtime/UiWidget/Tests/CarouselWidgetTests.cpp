@@ -2,10 +2,10 @@
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
-#include <UiWidget/ButtonWidget.generated.h>
-#include <UiWidget/CarouselNavBarWidget.generated.h>
-#include <UiWidget/CarouselWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Controls/ButtonWidget.generated.h>
+#include <UiWidget/Lists/CarouselNavBarWidget.generated.h>
+#include <UiWidget/Lists/CarouselWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

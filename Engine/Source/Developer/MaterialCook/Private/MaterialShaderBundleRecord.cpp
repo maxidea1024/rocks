@@ -14,7 +14,7 @@ constexpr uint8 RecordLastQuality = static_cast<uint8>(material::MaterialQuality
 // 부호화한 원소의 최소 byte다(상한 — 손상된 수가 큰 할당을 일으키지 않게).
 constexpr usize RecordCountBytes = sizeof(uint32);
 constexpr usize RecordEntryBytes = RecordCountBytes + 1 + RecordCountBytes;
-constexpr usize RecordSetBytes = Sha256Digest::Bytes * 2 + RecordCountBytes + RecordCountBytes;
+constexpr usize RecordSetBytes = ContentHash::Bytes * 2 + RecordCountBytes + RecordCountBytes;
 
 Result<void> RecordWriteCount(ByteWriter& writer, usize count) noexcept {
     if (count > NumericLimits<uint32>::Max()) {
@@ -45,8 +45,8 @@ Span<const uint8> RecordTextBytes(const String& text) noexcept {
 
 } // namespace
 
-Result<Sha256Digest> MaterialShaderBundleKey(Guid projectGeneration, AssetId asset,
-                                             const Sha256Digest& cookKey) noexcept {
+Result<ContentHash> MaterialShaderBundleKey(Guid projectGeneration, AssetId asset,
+                                            const ContentHash& cookKey) noexcept {
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, MaterialShaderBundleNuggetId, projectGeneration);
     writer.WriteU32(MaterialShaderBundleRecordVersion);
@@ -90,9 +90,8 @@ Result<void> WriteMaterialShaderBundleRecord(const MaterialShaderBundleRecord& r
             }
 
             for (const MaterialShaderSetData& set : record.sets) {
-                writer.WriteBytes(Span<const uint8>(set.shaderSetId.bytes, Sha256Digest::Bytes));
-                writer.WriteBytes(
-                    Span<const uint8>(set.layoutSignature.bytes, Sha256Digest::Bytes));
+                writer.WriteBytes(Span<const uint8>(set.shaderSetId.bytes, ContentHash::Bytes));
+                writer.WriteBytes(Span<const uint8>(set.layoutSignature.bytes, ContentHash::Bytes));
                 if (auto text = RecordWriteText(writer, RecordTextBytes(set.source)); !text) {
                     return text;
                 }
@@ -135,8 +134,8 @@ Result<void> ReadMaterialShaderBundleRecord(Span<const NuggetValue> parts,
 
         for (uint32 at = 0; at < count; ++at) {
             MaterialShaderSetData set(out.sets.GetAllocator());
-            if (!reader.ReadInto(Span<uint8>(set.shaderSetId.bytes, Sha256Digest::Bytes)) ||
-                !reader.ReadInto(Span<uint8>(set.layoutSignature.bytes, Sha256Digest::Bytes))) {
+            if (!reader.ReadInto(Span<uint8>(set.shaderSetId.bytes, ContentHash::Bytes)) ||
+                !reader.ReadInto(Span<uint8>(set.layoutSignature.bytes, ContentHash::Bytes))) {
                 return corrupt();
             }
 

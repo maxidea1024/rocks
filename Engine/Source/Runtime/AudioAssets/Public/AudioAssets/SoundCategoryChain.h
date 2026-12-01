@@ -26,6 +26,8 @@ struct SoundCategoryProperties {
     // (잎만 — 3.48.2절).
     bool reverb = true;
     float default2DReverbSendAmount = 0.0f;
+    // 리버브 존 안팎 설정을 받는지다(UE bApplyAmbientVolumes — 잎만, 3.48.5절).
+    bool applyAmbientVolumes = false;
     SoundUserVolume userVolume = SoundUserVolume::None;
     SoundLoadingBehavior loadingBehavior = SoundLoadingBehavior::Inherited;
 };

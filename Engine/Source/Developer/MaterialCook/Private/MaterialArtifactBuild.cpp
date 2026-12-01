@@ -243,8 +243,8 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
         }
     }
 
-    out.shaderSetId = Sha256Digest{};
-    out.layoutSignature = Sha256Digest{};
+    out.shaderSetId = ContentHash{};
+    out.layoutSignature = ContentHash{};
     out.floatVectors = 0;
     out.traits.Clear();
     out.constants.Clear();

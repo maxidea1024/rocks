@@ -72,13 +72,13 @@ Result<void> CopyBones(const BoneHierarchy& source, BoneHierarchy& out) noexcept
 
 // 지역 키다(6.7.2절 7 — 정적 키 항목 + 스킨 빌드 버전, 메시 본, LOD마다 머티리얼 맵). 스켈레톤은
 // 넣지 않는다(6.7.2절 3).
-Result<Sha256Digest> LocalKey(const CookContext& context, NamePool& names, const SkeletalMesh& mesh,
-                              Span<const LodInput> inputs, Span<const StringView> slots,
-                              MeshColorFormat color, bool device) noexcept {
+Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const SkeletalMesh& mesh,
+                             Span<const LodInput> inputs, Span<const StringView> slots,
+                             MeshColorFormat color, bool device) noexcept {
     auto lease = context.registry->Types().AcquireValueType(
         GeneratedType<SkinnedMeshBuildSettings>::Id(), TypeKind::Struct);
     if (!lease) {
-        return Result<Sha256Digest>::Failure(lease.Error());
+        return Result<ContentHash>::Failure(lease.Error());
     }
 
     NuggetKeyWriter writer;
@@ -103,7 +103,7 @@ Result<Sha256Digest> LocalKey(const CookContext& context, NamePool& names, const
         const BoneInfo& bone = mesh.bones.bones[index];
         auto name = names.Acquire(bone.name);
         if (!name) {
-            return Result<Sha256Digest>::Failure(name.Error());
+            return Result<ContentHash>::Failure(name.Error());
         }
 
         writer.WriteString(name.Value().View());
@@ -123,14 +123,14 @@ Result<Sha256Digest> LocalKey(const CookContext& context, NamePool& names, const
         const MeshSourceData& data = InputData(mesh, input);
         writer.WriteBool(input.baked);
         if (auto written = mesh_cook::WriteSourceKey(writer, names, data); !written) {
-            return Result<Sha256Digest>::Failure(written.Error());
+            return Result<ContentHash>::Failure(written.Error());
         }
 
         SkinnedMeshBuildSettings keyed = input.build;
         const AssignmentTarget target = AssignmentTarget::Value(
             *context.registry, context.access, lease.Value(), &keyed, *context.allocator);
         if (auto written = WriteReflected(writer, target); !written) {
-            return Result<Sha256Digest>::Failure(written.Error());
+            return Result<ContentHash>::Failure(written.Error());
         }
 
         mesh_cook::WriteSectionKey(writer, mesh.sectionInfo.View(), input.sourceLod,
@@ -466,7 +466,7 @@ Result<void> SkeletalMeshCookProcessor::Cook(CookContext& context) const noexcep
     int32 savedMinLod = 0;
     int32 minLod = 0;
     NuggetCache* nuggets = context.nuggets;
-    Sha256Digest sccKey{};
+    ContentHash sccKey{};
     NuggetCacheGetResult got(allocator);
     CookedMesh hitMesh(allocator);
     bool hit = false;

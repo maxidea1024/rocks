@@ -1,5 +1,7 @@
 #include <UiFramework/Text/TextShaper.h>
 
+#include <Localization/Catalog.h>
+
 namespace rocks::ui {
 
 namespace {
@@ -42,6 +44,43 @@ WordClass ClassOf(char32_t point) noexcept {
 }
 
 } // namespace
+
+Result<void> TextShaper::ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
+                                   Span<const TextShapeRun> runs,
+                                   const ParagraphShapeOptions& options) noexcept {
+    if (runs.IsEmpty() || runs[runs.Size() - 1].byteEnd != plain.ByteCount()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (runs.Size() != 1) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const TextShapeRun& run = runs[0];
+    if (run.object || run.font.typeface != Typeface::Regular || run.font.letterSpacing != 0 ||
+        options.defaultFont.typeface != Typeface::Regular) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto text = Text::Invariant(allocator, plain);
+    if (!text) {
+        return Result<void>::Failure(text.Error());
+    }
+
+    return Shape(label, text.Value(), run.font.size);
+}
+
+Result<void> TextShaper::Resolve(const Text& text, String& out) noexcept {
+    // 번역 없는 원문이다(빈 스냅샷 — 지역화 Text는 원문으로 풀린다).
+    const CatalogSnapshot catalog;
+    auto resolved = ResolveText(out.GetAllocator(), text, catalog);
+    if (!resolved) {
+        return Result<void>::Failure(resolved.Error());
+    }
+
+    out = Move(resolved.Value().value);
+    return Result<void>::Success();
+}
 
 Result<SharedPtr<TextLabel>> TextShaper::ShapeEllipsis(Allocator& allocator,
                                                        float fontSize) noexcept {

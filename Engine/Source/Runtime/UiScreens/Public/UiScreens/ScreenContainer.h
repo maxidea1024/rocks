@@ -5,7 +5,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Switcher.h>
 #include <UiScreens/Screen.h>
-#include <UiWidget/WidgetPool.h>
+#include <UiWidget/Core/WidgetPool.h>
 
 namespace rocks::ui {
 

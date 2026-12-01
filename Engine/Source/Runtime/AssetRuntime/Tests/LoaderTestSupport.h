@@ -5,6 +5,7 @@
 #include <AssetRuntime/AssetLoader.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 로더 시험 도구다(Docs/Design/AssetSystem 11.6절): 쿠킹 패키지 장면(A1a writer로 쓴 패키지와
 // 그 결과로 만든 매니페스트), 완료를 명시 gate로 내보내는 IO, 손으로 돌리는 worker, 단계마다 정해진
@@ -22,12 +23,12 @@ inline bool FillLoaderEntry(Allocator& allocator, CookedManifestEntry& entry,
     entry.asset = read.Value().header.assetId;
     entry.type = read.Value().exports[0].type;
     entry.packageBytes = file.Size();
-    entry.packageSha256 = Sha256::Hash(file.View());
+    entry.packageSha256 = ContentHasher::Hash(file.View());
     entry.cookKey = ManifestDigestOf(static_cast<uint8>(id));
     entry.bulkRawBytes = 0;
     for (const PackageBulkEntry& bulk : read.Value().bulkEntries) {
-        // sidecar entry는 상주 raw 합에 들지 않는다(AS 20.1 4).
-        if ((bulk.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) == 0) {
+        // 패키지 밖 entry는 상주 raw 합에 들지 않는다(AS 20.1 4·21.1 5).
+        if (!IsBulkOutsidePackage(bulk.flags)) {
             entry.bulkRawBytes += bulk.rawBytes;
         }
     }
@@ -60,7 +61,7 @@ inline bool FillLoaderEntry(Allocator& allocator, CookedManifestEntry& entry,
 
 // root + "/" + 쿠킹 패키지 경로를 out에 쓴다.
 inline bool LoaderPackagePath(StringBuilderBase& out, StringView root, uint64 id,
-                              const Sha256Digest& sha) noexcept {
+                              const ContentHash& sha) noexcept {
     return out.TryAppend(root).IsOk() && out.TryAppendAscii('/').IsOk() &&
            AppendCookedPackagePath(out, FixedId(id), sha).IsOk();
 }
@@ -76,6 +77,8 @@ struct LoaderNode {
     uint32 bulkBytes = 0;
     // 참이면 그 bulk를 sidecar(스트리밍 bulk — AS 20.1)에 둔다(bulkBytes가 0이 아닐 때).
     bool sidecar = false;
+    // 참이면 그 bulk를 선택 sidecar(선택 payload — AS 21.1)에 둔다(sidecar보다 앞선다).
+    bool optional = false;
     // 비어 있지 않으면 압축 잘 되는 채움 대신 이 byte를 bulk 내용으로 쓴다(bulkBytes는 그 크기여야
     // 한다 — 다른 모듈 시험이 실제 데이터를 sidecar에 두는 데 쓴다). 쿠킹이 끝날 때까지 살아야
     // 한다.
@@ -94,7 +97,8 @@ class LoaderScene {
 public:
     explicit LoaderScene(AssetEnv& env) noexcept
         : manifest(env.allocator), env_(env), nodes_(env.allocator), files_(env.allocator),
-          paths_(env.allocator), sidecars_(env.allocator), sidecarPaths_(env.allocator) {
+          paths_(env.allocator), sidecars_(env.allocator), sidecarPaths_(env.allocator),
+          optionals_(env.allocator), optionalPaths_(env.allocator) {
     }
 
     // 노드를 더한다(id 오름차순일 필요는 없다).
@@ -204,6 +208,7 @@ public:
             Array<uint8> data(env_.allocator);
             PackageWriteOptions options = CookedOptions();
             MemoryPackageSink sidecar(env_.allocator);
+            MemoryPackageSink optional(env_.allocator);
             if (node.bulkBytes != 0) {
                 if (node.bulkContent.IsEmpty()) {
                     FillCompressible(data, node.bulkBytes, static_cast<uint32>(node.id));
@@ -214,11 +219,13 @@ public:
 
                 TestAsset* pointer = Pointer<TestAsset>(source, assets[index]);
                 pointer->pixels = bulk.Add(1, data.View(),
-                                           node.sidecar ? PackageBulkPlacement::Sidecar
-                                                        : PackageBulkPlacement::Package);
+                                           node.optional  ? PackageBulkPlacement::Optional
+                                           : node.sidecar ? PackageBulkPlacement::Sidecar
+                                                          : PackageBulkPlacement::Package);
                 options.bulkSource = &bulk;
                 options.bulkCodec = BulkCodec::Zstd;
                 options.sidecar = &sidecar;
+                options.optionalSidecar = &optional;
             }
 
             Array<uint8> file =
@@ -238,7 +245,7 @@ public:
             String streamedPath(env_.allocator);
             if (!streamed.IsEmpty()) {
                 added.Value()->sidecarBytes = streamed.Size();
-                added.Value()->sidecarSha256 = Sha256::Hash(streamed.View());
+                added.Value()->sidecarSha256 = ContentHasher::Hash(streamed.View());
                 StringBuilder<128> path(env_.allocator);
                 if (!path.TryAppend(root) || !path.TryAppendAscii('/') ||
                     !AppendCookedSidecarPath(path, FixedId(node.id),
@@ -250,6 +257,26 @@ public:
 
             if (!sidecars_.TryPushBack(Move(streamed)) ||
                 !sidecarPaths_.TryPushBack(Move(streamedPath))) {
+                return false;
+            }
+
+            // 선택 sidecar 칸·경로(AS 21.1 2·4)다.
+            Array<uint8> optionalBytes = optional.Take();
+            String optionalPath(env_.allocator);
+            if (!optionalBytes.IsEmpty()) {
+                added.Value()->optionalSidecarBytes = optionalBytes.Size();
+                added.Value()->optionalSidecarSha256 = ContentHasher::Hash(optionalBytes.View());
+                StringBuilder<128> path(env_.allocator);
+                if (!path.TryAppend(root) || !path.TryAppendAscii('/') ||
+                    !AppendCookedOptionalSidecarPath(path, FixedId(node.id),
+                                                     added.Value()->optionalSidecarSha256) ||
+                    !optionalPath.TryAssign(path.View())) {
+                    return false;
+                }
+            }
+
+            if (!optionals_.TryPushBack(Move(optionalBytes)) ||
+                !optionalPaths_.TryPushBack(Move(optionalPath))) {
                 return false;
             }
 
@@ -318,6 +345,23 @@ public:
         return sidecarPaths_[index].View();
     }
 
+    // id 패키지의 선택 sidecar byte와 경로다(없는 패키지는 비어 있다).
+    Array<uint8>& OptionalOf(uint64 id) noexcept {
+        return optionals_[EntryIndexOf(id)];
+    }
+
+    StringView OptionalPathOf(uint64 id) const noexcept {
+        return optionalPaths_[EntryIndexOf(id)].View();
+    }
+
+    Array<uint8>& OptionalAt(usize index) noexcept {
+        return optionals_[index];
+    }
+
+    StringView OptionalPathAt(usize index) const noexcept {
+        return optionalPaths_[index].View();
+    }
+
     CookedManifest manifest;
     // 쿠킹 루트다(패키지 경로 앞부분 — 실제 파일 시험은 임시 디렉터리로 바꾼다). 가리키는 문자열은
     // 장면보다 오래 살아야 한다.
@@ -380,6 +424,8 @@ private:
     Array<String> paths_;
     Array<Array<uint8>> sidecars_;
     Array<String> sidecarPaths_;
+    Array<Array<uint8>> optionals_;
+    Array<String> optionalPaths_;
 };
 
 // 완료를 시험이 내보내는 IO다. 파일은 경로 → byte 표이고, 경로마다 오류를 끼울 수 있다. hold면
@@ -403,8 +449,8 @@ public:
         : files(allocator), held(allocator), begun(allocator) {
     }
 
-    // scene의 모든 파일(패키지와 sidecar)을 등록한다.
-    bool AddScene(LoaderScene& scene) noexcept {
+    // scene의 모든 파일(패키지와 sidecar, withOptional이면 선택 sidecar)을 등록한다.
+    bool AddScene(LoaderScene& scene, bool withOptional = true) noexcept {
         for (usize index = 0; index < scene.FileCount(); ++index) {
             if (!Add(scene.PathAt(index), scene.FileAt(index).View())) {
                 return false;
@@ -412,6 +458,11 @@ public:
 
             if (!scene.SidecarAt(index).IsEmpty() &&
                 !Add(scene.SidecarPathAt(index), scene.SidecarAt(index).View())) {
+                return false;
+            }
+
+            if (withOptional && !scene.OptionalAt(index).IsEmpty() &&
+                !Add(scene.OptionalPathAt(index), scene.OptionalAt(index).View())) {
                 return false;
             }
         }
@@ -474,6 +525,20 @@ public:
                         entry.result.sidecarError = sidecar->completeError;
                     } else {
                         entry.result.sidecarFileBytes = sidecar->bytes.Size();
+                    }
+                }
+
+                // 선택 sidecar도 같다(AS 21.1 5 — 없음은 로더가 Absent로 본다).
+                if (read.optionalSidecarPath != nullptr) {
+                    ++optionalSidecarStats;
+                    const File* optional = FindFile(
+                        StringView(read.optionalSidecarPath, read.optionalSidecarPathBytes));
+                    if (optional == nullptr) {
+                        entry.result.optionalSidecarError = ErrorCode::NotFound;
+                    } else if (optional->completeError != ErrorCode::None) {
+                        entry.result.optionalSidecarError = optional->completeError;
+                    } else {
+                        entry.result.optionalSidecarFileBytes = optional->bytes.Size();
                     }
                 }
             }
@@ -545,6 +610,7 @@ public:
     // 대상에 복사한 패키지 byte 합과 sidecar Stat 횟수다(sidecar byte는 읽지 않는다).
     uint64 bytesRead = 0;
     uint32 sidecarStats = 0;
+    uint32 optionalSidecarStats = 0;
 };
 
 // 손으로 돌리는 worker다. hold면 작업을 쌓아 두고 RunAll·RunFirst가 실행한다(아니면 Run 안에서
@@ -792,7 +858,7 @@ struct LoaderRig {
     bool Republish(uint64 id) noexcept {
         Array<uint8>& file = scene.FileOf(id);
         CookedManifestEntry& entry = scene.EntryOf(id);
-        entry.packageSha256 = Sha256::Hash(file.View());
+        entry.packageSha256 = ContentHasher::Hash(file.View());
         StringBuilder<128> path(env.allocator);
         return LoaderPackagePath(path, scene.root, id, entry.packageSha256) &&
                io.Add(path.View(), file.View());

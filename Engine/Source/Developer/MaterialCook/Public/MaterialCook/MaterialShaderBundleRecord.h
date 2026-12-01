@@ -4,7 +4,7 @@
 #include <AssetNugget/NuggetKey.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Hash/Sha256.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <MaterialCook/MaterialShaderBundleEntry.h>
 #include <MaterialCook/MaterialShaderSetData.h>
@@ -49,9 +49,8 @@ struct MaterialShaderBundleRecord {
 
 // Record 키다(머리 — 정체·결정적 수학 버전·툴체인 지문·projectGeneration, 쿠킹 대상, cookKey).
 // 오류: 할당 실패.
-ROCKS_MATERIALCOOK_API Result<Sha256Digest>
-MaterialShaderBundleKey(Guid projectGeneration, AssetId asset,
-                        const Sha256Digest& cookKey) noexcept;
+ROCKS_MATERIALCOOK_API Result<ContentHash>
+MaterialShaderBundleKey(Guid projectGeneration, AssetId asset, const ContentHash& cookKey) noexcept;
 
 // record를 값 part로 쓴다(out을 비우고 채운다 — part 0 머리·대상·정점 입력, part 1 집합). 오류:
 // 할당 실패, 길이 상한 초과 CapacityExceeded.

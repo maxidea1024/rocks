@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Graph/StrongComponents.h>
+#include <ContentHashing/ContentHasher.h>
 
 namespace rocks {
 
@@ -193,6 +194,7 @@ private:
 
         MemoryPackageSink sink(allocator_);
         MemoryPackageSink sidecar(allocator_);
+        MemoryPackageSink optionalSidecar(allocator_);
         AssetDiagnostic failure;
         warnings_.Clear();
         CookContext context;
@@ -201,6 +203,7 @@ private:
         context.access = packages.Access();
         context.package = info.package;
         context.entry = &entry;
+        context.index = request_.index;
         context.cookKey = key.cookKey;
         context.profile = request_.profile;
         context.profileSettings = request_.profileSettings;
@@ -212,6 +215,7 @@ private:
         context.scratch = request_.scratch;
         context.sink = &sink;
         context.sidecar = &sidecar;
+        context.optionalSidecar = &optionalSidecar;
         context.failure = &failure;
         context.warnings = &warnings_;
         EditorDependencyOpener dependencies(packages, result_.opens);
@@ -268,15 +272,15 @@ private:
 
         uint64 bulkRawBytes = 0;
         for (const PackageBulkEntry& bulk : contents.Value().bulkEntries) {
-            // sidecar entry는 상주 raw 합에 들지 않는다(AssetSystem 20.1 4).
-            if ((bulk.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) == 0) {
+            // 패키지 밖 entry는 상주 raw 합에 들지 않는다(AssetSystem 20.1 4·21.1 5).
+            if (!IsBulkOutsidePackage(bulk.flags)) {
                 bulkRawBytes += bulk.rawBytes;
             }
         }
 
         // 만든 항목을 로더 대조로 확인한다(처리기가 다른 프로파일 값·대표 타입을 썼으면 게시 뒤
         // 로드가 거부할 것을 지금 잡는다).
-        const Sha256Digest sha256 = Sha256::Hash(sink.Bytes());
+        const ContentHash sha256 = ContentHasher::Hash(sink.Bytes());
         checkEntry_.asset = target.id;
         checkEntry_.type = entry.type;
         checkEntry_.packageSha256 = sha256;
@@ -286,7 +290,11 @@ private:
         const Span<const uint8> sidecarBytes = sidecar.Bytes();
         checkEntry_.sidecarBytes = sidecarBytes.Size();
         checkEntry_.sidecarSha256 =
-            sidecarBytes.IsEmpty() ? Sha256Digest{} : Sha256::Hash(sidecarBytes);
+            sidecarBytes.IsEmpty() ? ContentHash{} : ContentHasher::Hash(sidecarBytes);
+        const Span<const uint8> optionalBytes = optionalSidecar.Bytes();
+        checkEntry_.optionalSidecarBytes = optionalBytes.Size();
+        checkEntry_.optionalSidecarSha256 =
+            optionalBytes.IsEmpty() ? ContentHash{} : ContentHasher::Hash(optionalBytes);
         AssetDiagnostic mismatch;
         if (auto checked =
                 CheckCookedPackage(check_, checkEntry_, sink.Bytes(), contents.Value(), &mismatch);
@@ -309,6 +317,8 @@ private:
         package.bulkRawBytes = bulkRawBytes;
         package.sidecar = sidecarBytes;
         package.sidecarSha256 = checkEntry_.sidecarSha256;
+        package.optionalSidecar = optionalBytes;
+        package.optionalSidecarSha256 = checkEntry_.optionalSidecarSha256;
         package.cookKey = key.cookKey;
         if (auto put = request_.output->Put(package); !put) {
             return put;

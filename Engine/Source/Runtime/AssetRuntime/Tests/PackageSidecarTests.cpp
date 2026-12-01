@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageRangeReader.h>
+#include <ContentHashing/ContentHasher.h>
 
 // 스트리밍 bulk(sidecar) 형식 시험이다(Docs/Design/AssetSystem 20.1 3·4·7, 20.4 형식): Sidecar
 // 항목만(Bulk 섹션 없음)·섞임·없음, 두 공간의 정렬·증가(4096·64), sidecar 머리·여백·본문·블록 해시,
@@ -138,7 +139,7 @@ bool SidecarMatches(const Written& written, const PackageContents& contents,
     const SidecarHeaderExpectation expected = ExpectedSidecarHeader(contents);
     bool ok = contents.sidecarPresent && file.Size() == contents.sidecar.fileBytes &&
               written.result.sidecarBytes == file.Size() &&
-              written.result.sidecarSha256 == Sha256::Hash(file) &&
+              written.result.sidecarSha256 == ContentHasher::Hash(file) &&
               contents.sidecar.sha256 == written.result.sidecarSha256 &&
               contents.sidecar.hashBlockBytes == SidecarHashBlockBytes &&
               expected.entryCount == raws.Size() &&
@@ -152,7 +153,8 @@ bool SidecarMatches(const Written& written, const PackageContents& contents,
                                ? start + SidecarHashBlockBytes
                                : file.Size();
         ok = contents.sidecar.blockHashes[static_cast<usize>(block)] ==
-             Sha256::Hash(file.Slice(static_cast<usize>(start), static_cast<usize>(end - start)));
+             ContentHasher::Hash(
+                 file.Slice(static_cast<usize>(start), static_cast<usize>(end - start)));
     }
 
     // entry 본문은 raw 그대로, 그 사이(머리 뒤 포함)는 0이다.
@@ -317,9 +319,9 @@ TEST(AssetSidecar_GoldenBytes) {
     Written written = WriteScene(env, scene, zstd);
     REQUIRE(written.error == ErrorCode::None);
     auto same = [](Span<const uint8> bytes, StringView expected) noexcept {
-        char hex[Sha256Digest::HexBytes + 1];
-        Sha256::Hash(bytes).ToHex(hex);
-        if (StringView(hex, Sha256Digest::HexBytes) == expected) {
+        char hex[ContentHash::HexBytes + 1];
+        ContentHasher::Hash(bytes).ToHex(hex);
+        if (StringView(hex, ContentHash::HexBytes) == expected) {
             return true;
         }
 
@@ -342,7 +344,7 @@ TEST(AssetSidecar_AbsentAndDeterministic) {
     Written without = WriteScene(env, scene, CookedOptions(), false);
     REQUIRE(with.error == ErrorCode::None && without.error == ErrorCode::None);
     CHECK(with.sidecar.IsEmpty() && with.result.sidecarBytes == 0);
-    CHECK(with.result.sidecarSha256 == Sha256Digest{});
+    CHECK(with.result.sidecarSha256 == ContentHash{});
     CHECK(SameBytes(with.package.View(), without.package.View()));
     auto contents = Read(env, with.package.View());
     REQUIRE(contents);
@@ -411,7 +413,7 @@ TEST(AssetSidecar_ReaderRejections) {
     Written mixed = WriteScene(env, scene, CookedOptions());
     REQUIRE(mixed.error == ErrorCode::None);
     REQUIRE(Read(env, mixed.package.View()));
-    const usize sectionBytes = SidecarSectionFixedBytes + Sha256Digest::Bytes;
+    const usize sectionBytes = SidecarSectionFixedBytes + ContentHash::Bytes;
 
     // 섹션 존재.
     {
@@ -505,7 +507,7 @@ TEST(AssetSidecar_ReaderRejections) {
         Array<uint8> rehashed = withSection([&](Array<uint8>& bytes) {
             StoreLittleEndian<uint32>(bytes.Data() + SectionBlockBytesOffset, blockBytes);
             StoreLittleEndian<uint32>(bytes.Data() + SectionCountOffset, count);
-            (void)bytes.TryResize(SidecarSectionFixedBytes + Sha256Digest::Bytes * count);
+            (void)bytes.TryResize(SidecarSectionFixedBytes + ContentHash::Bytes * count);
         });
         CHECK(Read(env, rehashed.View()));
         CHECK(Rejected(env, withSection([&](Array<uint8>& bytes) {
@@ -677,7 +679,7 @@ TEST(AssetSidecar_LoadSkipsSidecar) {
     const PackageBulkEntry& streamed = contents.Value().bulkEntries[0];
     CHECK(slots[0].streamed && slots[0].offset == streamed.offset);
     CHECK(slots[0].rawBytes == PixelBytes && slots[0].crc32 == streamed.crc32);
-    CHECK(slots[0].sha256 == Sha256::Hash(scene.pixels.View()));
+    CHECK(slots[0].sha256 == ContentHasher::Hash(scene.pixels.View()));
     CHECK(!slots[1].streamed && slots[1].offset == 0 && slots[1].rawBytes == PartBytes);
     CHECK(raw.Size() == PartBytes && SameBytes(raw.View(), scene.part.View()));
     Array<uint8> tight(env.allocator);
@@ -845,13 +847,13 @@ TEST(AssetSidecar_ManifestFields) {
     REQUIRE(read);
     REQUIRE(read.Value().entries.Size() == 2);
     CHECK(read.Value().entries[0].sidecarBytes == 0);
-    CHECK(read.Value().entries[0].sidecarSha256 == Sha256Digest{});
+    CHECK(read.Value().entries[0].sidecarSha256 == ContentHash{});
     CHECK(read.Value().entries[1].sidecarBytes == StreamedBytes);
     CHECK(read.Value().entries[1].sidecarSha256 == ManifestDigestOf(0x5C));
     // 시험 인코더(검증하지 않음)와 writer가 같은 byte다.
     CHECK(SameBytes(EncodeManifest(allocator, manifest).View(), bytes.View()));
 
-    second->sidecarSha256 = Sha256Digest{};
+    second->sidecarSha256 = ContentHash{};
     CHECK(ValidateCookedManifest(manifest, allocator));
     second->sidecarBytes = 0;
     second->sidecarSha256 = ManifestDigestOf(1);
@@ -902,7 +904,7 @@ TEST(AssetSidecar_PackageCrossCheck) {
     CookedManifestEntry* entry = AddEntry(manifest, SceneId, "Streamed");
     REQUIRE(entry != nullptr);
     entry->packageBytes = written.package.Size();
-    entry->packageSha256 = Sha256::Hash(written.package.View());
+    entry->packageSha256 = ContentHasher::Hash(written.package.View());
     entry->bulkRawBytes = PartBytes;
     entry->sidecarBytes = written.result.sidecarBytes;
     entry->sidecarSha256 = written.result.sidecarSha256;
@@ -937,7 +939,7 @@ TEST(AssetSidecar_PackageCrossCheck) {
     CHECK(expect(
         [](CookedManifest&, CookedManifestEntry& e) {
             e.sidecarBytes = 0;
-            e.sidecarSha256 = Sha256Digest{};
+            e.sidecarSha256 = ContentHash{};
         },
         F::SidecarBytes));
     CHECK(expect([](CookedManifest&, CookedManifestEntry& e) { e.sidecarSha256.bytes[31] ^= 1; },
@@ -975,7 +977,7 @@ TEST(AssetSidecar_PackageCrossCheck) {
     CookedManifestEntry* plainEntry = AddEntry(other, SceneId + 1, "Plain");
     REQUIRE(plainEntry != nullptr);
     plainEntry->packageBytes = packaged.package.Size();
-    plainEntry->packageSha256 = Sha256::Hash(packaged.package.View());
+    plainEntry->packageSha256 = ContentHasher::Hash(packaged.package.View());
     plainEntry->bulkRawBytes = PixelBytes + PartBytes;
     CHECK(CheckCookedPackage(other, *plainEntry, packaged.package.View(), plainContents.Value()));
     plainEntry->sidecarBytes = written.result.sidecarBytes;
