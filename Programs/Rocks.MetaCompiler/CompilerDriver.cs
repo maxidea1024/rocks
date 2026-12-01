@@ -142,12 +142,16 @@ internal static class CompilerDriver
         SchemaModel schema;
         try
         {
-            Dictionary<string, ClassModel> declared = parser.Parse(compiled.StdOut);
+            Dictionary<string, ClassModel> declared = parser.Parse(compiled.StdOut, "parse");
+            long placementStart = System.Diagnostics.Stopwatch.GetTimestamp();
             // EditorOnly 필드와 #if ROCKS_WITH_EDITOR_DATA 블록의 양방향 일치(RMC2502)와 두 변형 비교(RMC2503 — 어휘 스캔을 빠져나간 조건을 잡는다).
             CheckEditorOnlyPlacement(declared, scan);
+            recorder?.AddTime("parse.editorOnlyPlacement", System.Diagnostics.Stopwatch.GetTimestamp() - placementStart);
             List<string> gameArguments = [.. arguments.Select(argument => GameVariantArgument(argument, clangCl))];
             recorder?.Mark("game-ast");
+            long gameClangStart = System.Diagnostics.Stopwatch.GetTimestamp();
             ProcessResult gameCompiled = await ClangInvocation.RunAsync(new(compiler, gameArguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
+            recorder?.AddTime("game.clang", System.Diagnostics.Stopwatch.GetTimestamp() - gameClangStart);
             if (gameCompiled.ExitCode != 0 || gameCompiled.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
             {
                 throw new MetadataException("Clang rejected reflection input without editor data (ROCKS_WITH_EDITOR=0, ROCKS_WITH_EDITOR_DATA=0):\n" +
@@ -155,8 +159,11 @@ internal static class CompilerDriver
                     "Put every use of an EditorOnly member in '#if ROCKS_WITH_EDITOR_DATA' (Docs/Design/BuildTargets section 3.4).");
             }
 
-            CompareVariants(declared, new ClangAstParser(options.Inputs, manifest, imported, ResolveHeader, options.RequireGeneratedBody, options.Module)
-                .Parse(gameCompiled.StdOut));
+            Dictionary<string, ClassModel> gameDeclared = new ClangAstParser(options.Inputs, manifest, imported, ResolveHeader, options.RequireGeneratedBody,
+                options.Module).Parse(gameCompiled.StdOut, "game-parse");
+            long compareStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            CompareVariants(declared, gameDeclared);
+            recorder?.AddTime("game.compareVariants", System.Diagnostics.Stopwatch.GetTimestamp() - compareStart);
             // 형식 철자는 첫 실행 JSON의 qualType·desugaredQualType이 아니라 정규 형식 탐침이 돌려준 Clang 정규 철자로 판단한다
             // (Docs/Design/ClangVersionSupport.ko.md 4절 — Clang 22는 한정 없이 쓴 비템플릿 레코드의 desugar 철자를 내지 않는다). 1단계는
             // PROPERTY·NATIVE 형식, C 배열 원소·크기, base이고, 레코드 닫힘은 NATIVE 멤버가 값으로 닿는 레코드를 따라가 강한 참조·WorldOnly
@@ -276,30 +283,40 @@ internal static class CompilerDriver
         outputs.Add((options.ModuleSourcePath, CppEmitter.EmitModuleSource(options.Module, schema, options.Inputs, importedModules), GeneratedRoot.Source));
 
         recorder?.Mark("format");
-        // 빌드는 clang-format 경로를 한 번 풀어 --clang-format으로 넘긴다(Docs/Design/BuildReuse 2.3절 — 그 실행 파일이 메타 key에 든다).
-        // 넘기지 않은 단독 실행만 스스로 찾는다.
-        string formatter = options.ClangFormat ?? NativeEnvironment.FindExecutable(Environment.GetEnvironmentVariable("ROCKS_CLANG_FORMAT") ?? "clang-format", environment);
-        ProcessResult version = await ProcessRunner.RunAsync(new(formatter, ["--version"], root, environment, Timeout: TimeSpan.FromSeconds(20)));
-        if (version.ExitCode != 0 || !ToolchainTable.IsClangFormatVersion(version.StdOut))
+        // 빌드는 clang-format 경로를 한 번 풀고 고정 판을 확인해 --clang-format으로 넘긴다(Docs/Design/BuildReuse 2.3절 — 그 실행 파일이 메타
+        // key에 든다, Docs/Design/MetaCompilerSpeed.ko.md MCD6). 넘기지 않은 단독 실행만 스스로 찾고 판을 확인한다.
+        string formatter;
+        if (options.ClangFormat is string given)
         {
-            throw new MetadataException("Rocks requires clang-format " + ToolchainTable.ClangFormatVersion, "RMC3100", "Set ROCKS_CLANG_FORMAT to the pinned formatter executable.");
+            formatter = given;
+        }
+        else
+        {
+            formatter = NativeEnvironment.FindExecutable(Environment.GetEnvironmentVariable("ROCKS_CLANG_FORMAT") ?? "clang-format", environment);
+            long versionStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            ProcessResult version = await ProcessRunner.RunAsync(new(formatter, ["--version"], root, environment, Timeout: TimeSpan.FromSeconds(20)));
+            recorder?.AddTime("format.version", System.Diagnostics.Stopwatch.GetTimestamp() - versionStart);
+            if (version.ExitCode != 0 || !ToolchainTable.IsClangFormatVersion(version.StdOut))
+            {
+                throw new MetadataException("Rocks requires clang-format " + ToolchainTable.ClangFormatVersion, "RMC3100", "Set ROCKS_CLANG_FORMAT to the pinned formatter executable.");
+            }
         }
 
-        UTF8Encoding utf8 = new(false, true);
-        List<(string Path, byte[] Bytes, GeneratedRoot Root)> formattedOutputs = [];
-        foreach ((string path, string text, GeneratedRoot outputRoot) in outputs)
+        foreach ((string _, string text, GeneratedRoot _) in outputs)
         {
             ValidateGeneratedCode(text);
-            // 서식 도구가 언어를 파일 이름으로 정하므로 생성 소스는 .cpp 이름으로 넘긴다.
-            string assumed = outputRoot == GeneratedRoot.Source ? "Metadata.cpp" : "Metadata.h";
-            ProcessResult formatted = await ProcessRunner.RunAsync(new(formatter,
-                ["--style=file:" + Path.Combine(AppContext.BaseDirectory, ".clang-format"), "--assume-filename=" + assumed], root, environment, text, TimeSpan.FromSeconds(30)));
-            if (formatted.ExitCode != 0 || formatted.StdErr.Contains("warning:", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new MetadataException("clang-format failed: " + formatted.StdErr, "RMC3100", "Fix the formatter/style error without suppressing diagnostics.");
-            }
+        }
 
-            formattedOutputs.Add((path, utf8.GetBytes(formatted.StdOut.Replace("\r\n", "\n", StringComparison.Ordinal)), outputRoot));
+        // 묶음 실행(MCS1): 서식 전 생성물을 시스템 임시 디렉터리 아래 짧은 경로에 쓰고 묶음마다 clang-format 하나를 동시에 띄운다(긴 경로는
+        // clang-format이 읽지 못한다 — GeneratedFormatter). 서식 도구가 언어를 파일 이름으로 정하므로 생성 소스는 .cpp 이름이다.
+        string[] formattedTexts = await GeneratedFormatter.FormatAsync(formatter, Path.Combine(AppContext.BaseDirectory, ".clang-format"),
+            [.. outputs.Select(output => new GeneratedFormatter.Item(output.Path, output.Text, output.Root == GeneratedRoot.Source))],
+            Path.GetTempPath(), options.VerifyJobs, root, environment);
+        UTF8Encoding utf8 = new(false, true);
+        List<(string Path, byte[] Bytes, GeneratedRoot Root)> formattedOutputs = [];
+        for (int index = 0; index < outputs.Count; ++index)
+        {
+            formattedOutputs.Add((outputs[index].Path, utf8.GetBytes(formattedTexts[index]), outputs[index].Root));
         }
 
         // C++ 생성/소멸·noexcept·private friend·typed accessor의 실제 제약을 출력 게시 전에 검사한다. 소비자가

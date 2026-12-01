@@ -103,6 +103,31 @@ internal static partial class MetaTests
             }
 
             Verify.Equal(runs, report["clangRuns"]!.GetValue<int>(), "phase report clang runs");
+            // MCS0 세부 계측(Docs/Design/MetaCompilerSpeed.ko.md 3절): 형식 판 2, 두 해석의 순회별 시간, JSON 크기·노드 수, 경로 정규화,
+            // clang-format 프로세스 수. 빌드처럼 --clang-format을 넘기지 않은 단독 실행이라 판 확인(format.version)도 있다.
+            Verify.Equal(2, report["format"]!.GetValue<int>(), "phase report format");
+            JsonObject timings = report["timings"]!.AsObject();
+            foreach (string measure in new[] { "parse", "game-parse" })
+            {
+                foreach (string pass in new[] { "json", "indexLocations", "indexRecords", "indexClosure", "bindPrefixMarkers", "validateAnnotationPlacement", "visit" })
+                {
+                    Verify.That(timings.ContainsKey(measure + "." + pass), "phase report misses timing " + measure + "." + pass);
+                }
+            }
+
+            foreach (string timing in new[] { "parse.editorOnlyPlacement", "game.clang", "game.compareVariants", "format.version", "format.processes", "canonicalPath" })
+            {
+                Verify.That(timings.ContainsKey(timing), "phase report misses timing " + timing);
+            }
+
+            JsonObject counts = report["counts"]!.AsObject();
+            long located = counts["parse.locatedNodes"]!.GetValue<long>();
+            long own = counts["parse.moduleNodes"]!.GetValue<long>();
+            Verify.That(counts["parse.characters"]!.GetValue<long>() > 0 && own > 0 && own < located,
+                $"the module's own nodes must be a nonempty part of the located nodes ({own} of {located})");
+            // 묶음 서식(MCS1): 생성 파일이 MinimumFilesPerBatch보다 적은 모듈은 clang-format 프로세스 하나다.
+            Verify.Equal(1L, counts["format.processes"]!.GetValue<long>(), "a small module formats every generated file in one clang-format process");
+            Verify.That(counts["canonicalPath.resolves"]!.GetValue<long>() > 0, "canonical path resolutions are counted");
         });
     }
 }
