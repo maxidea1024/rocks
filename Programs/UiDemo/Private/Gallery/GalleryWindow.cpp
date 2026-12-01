@@ -51,6 +51,10 @@ const GalleryGrid* GalleryWindow::Widgets() const noexcept {
     return widgets_.grid.Get();
 }
 
+const DragDropPage& GalleryWindow::DragDrop() const noexcept {
+    return dragDrop_;
+}
+
 BrowserView* GalleryWindow::ContentBrowser() const noexcept {
     return contentBrowser_.Get();
 }
@@ -179,6 +183,16 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
 
     if (result) {
         result = AddTab(dock, IconsTab, iconsPage.Value());
+    }
+
+    if (result) {
+        auto dragDrop = BuildDragDropPage(context_);
+        if (!dragDrop) {
+            return Fail("drag and drop page", dragDrop);
+        }
+
+        dragDrop_ = Move(dragDrop.Value());
+        result = AddTab(dock, DragDropTab, dragDrop_.root);
     }
 
     if (result) {

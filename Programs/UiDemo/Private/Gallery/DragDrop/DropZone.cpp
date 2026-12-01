@@ -1,0 +1,175 @@
+#include "DropZone.h"
+
+#include "ChipDragOperation.h"
+#include "DragDropReport.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <UiCore/DragEvent.h>
+#include <UiCore/PaintList.h>
+
+namespace rocks::ui::gallery {
+
+namespace {
+
+constexpr LogCategory LogDropZone{"UiDemo.DragDrop"};
+constexpr float DropZoneRadius = 4;
+constexpr float DropZoneOutline = 1;
+// 판정 테두리 두께다(끄는 것이 위에 있을 때).
+constexpr float DropZoneVerdictOutline = 2;
+constexpr Vec2 DropZoneTitleAt{8, 6};
+constexpr Vec2 DropZoneContentsAt{8, 30};
+constexpr StringView EmptyContents = "(empty)";
+constexpr StringView ContentsSeparator = ", ";
+
+} // namespace
+
+DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status,
+                   bool colorsOnly) noexcept
+    : Element(context.allocator), context_(context), status_(Move(status)), colorsOnly_(colorsOnly),
+      title_(context.allocator), contents_(context.allocator) {
+}
+
+Result<void> DropZone::Initialize(StringView title) noexcept {
+    auto titleLabel = MakeText(context_, title, NormalBoldFont);
+    auto contentsLabel =
+        MakeText(context_, EmptyContents, SmallFont, ColorRef::FromTheme(ThemeSlot::Foreground));
+    if (!titleLabel || !contentsLabel) {
+        return Result<void>::Failure(!titleLabel ? titleLabel.Error() : contentsLabel.Error());
+    }
+
+    auto added = TryAddChild(titleLabel.Value());
+    if (added) {
+        added = TryAddChild(contentsLabel.Value());
+    }
+
+    if (added) {
+        added = title_.TryAssign(title);
+    }
+
+    if (!added) {
+        return added;
+    }
+
+    titleLabel_ = titleLabel.Value();
+    contentsLabel_ = contentsLabel.Value();
+    return Result<void>::Success();
+}
+
+void DropZone::Clear() noexcept {
+    contents_.Clear();
+    drops_ = 0;
+    ShowContents();
+}
+
+usize DropZone::DropCount() const noexcept {
+    return drops_;
+}
+
+Optional<bool> DropZone::Verdict() const noexcept {
+    return verdict_;
+}
+
+Vec2 DropZone::ComputeDesiredSize(float) const noexcept {
+    return DropZoneSize;
+}
+
+Result<void> DropZone::Arrange(const Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    const auto place = [&geometry](Element* child, Vec2 at) noexcept {
+        return child ? child->ArrangeIfNeeded(geometry.MakeChild(child->GetDesiredSize(),
+                                                                 {1, 0, 0, 1, at.x, at.y}, {}, {}))
+                     : Result<void>::Success();
+    };
+    auto arranged = place(titleLabel_.Get(), DropZoneTitleAt);
+    if (arranged) {
+        arranged = place(contentsLabel_.Get(), DropZoneContentsAt);
+    }
+
+    return arranged;
+}
+
+Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
+    // 바탕은 Recessed, 테두리는 평소 DropdownOutline·판정이면 Primary(받음)·Error(거부)다.
+    const ThemeColors& theme = list.Theme();
+    LinearColor outline = theme.Get(ThemeSlot::DropdownOutline);
+    float width = DropZoneOutline;
+    if (verdict_) {
+        outline = theme.Get(verdict_.Value() ? ThemeSlot::Primary : ThemeSlot::Error);
+        width = DropZoneVerdictOutline;
+    }
+
+    const Brush box =
+        Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), DropZoneRadius, outline, width);
+    return list.TryAddBrush(GetGeometry(), box, LinearColor{1, 1, 1, 1}, layer);
+}
+
+bool DropZone::Accepts(const DragOperation* operation) const noexcept {
+    return colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
+                       : DragOperationCast<GalleryDragOperation>(operation) != nullptr;
+}
+
+void DropZone::OnDragEnter(const DragEvent& event) noexcept {
+    verdict_ = Accepts(event.operation.Get());
+    InvalidatePaint();
+}
+
+void DropZone::OnDragLeave(const DragEvent& event) noexcept {
+    verdict_.Reset();
+    InvalidatePaint();
+    if (auto* operation = DragOperationCast<GalleryDragOperation>(event.operation.Get())) {
+        operation->SetVerdict({});
+    }
+}
+
+DragOverReply DropZone::OnDragOver(const DragEvent& event) noexcept {
+    const bool accepts = Accepts(event.operation.Get());
+    if (auto* operation = DragOperationCast<GalleryDragOperation>(event.operation.Get())) {
+        operation->Observe(event);
+        operation->SetVerdict(accepts);
+    }
+
+    return accepts ? DragOverReply::Accept : DragOverReply::Reject;
+}
+
+bool DropZone::OnDrop(const DragEvent& event) noexcept {
+    auto* operation = DragOperationCast<GalleryDragOperation>(event.operation.Get());
+    if (!operation || !Accepts(operation)) {
+        return false;
+    }
+
+    // 놓인 이름을 이어 붙인다. 이동이면 원천에서 뺀다.
+    auto appended =
+        contents_.IsEmpty() ? Result<void>::Success() : contents_.TryAppend(ContentsSeparator);
+    if (appended) {
+        appended = contents_.TryAppend(operation->Name());
+    }
+
+    if (!appended) {
+        Log::Warning(LogDropZone, "A dropped name could not be shown: {Error}",
+                     ErrorCodeName(appended.Error()));
+    }
+
+    ++drops_;
+    ShowContents();
+    const bool copy = event.modifiers.control;
+    if (!copy) {
+        operation->RemoveFromSource();
+    }
+
+    ReportDrop(*status_, operation->Name(), title_.View(), copy);
+    return true;
+}
+
+void DropZone::ShowContents() noexcept {
+    if (!contentsLabel_) {
+        return;
+    }
+
+    const StringView shown = contents_.IsEmpty() ? EmptyContents : contents_.View();
+    if (auto set = context_.text.SetText(*contentsLabel_, shown, SmallFont); !set) {
+        Log::Warning(LogDropZone, "Drop zone contents could not be shaped: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
+}
+
+} // namespace rocks::ui::gallery

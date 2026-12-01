@@ -105,5 +105,5 @@ UE와 다르게 정한 것:
 
 - **UW4g1 틀**: UiCore 형식·Element 가상 함수·PointerReply, Application 감지·시작·이동·놓기·취소·재진입, 장식 층, 시험.
 - **UW4g2 견본**: `DragDecorator`, 갤러리 Drag & Drop 탭, 테마 막대 끌기(25.7절), self-test 236–241.
-- 진행(2026-12-02): UW4g1(이 커밋 — UiCore `DragOperation`·`DragEvent`·`DragOverReply`·`DragEndReason`·`PointerReply::detectDrag`·`beginDrag`·Element 가상 함수·`PopupRequest::dismissible`·`TouchDragThreshold`, UiFramework `ApplicationDragDrop.cpp`(감지·시작·경로·놓기·취소·재진입·장식 층), 툴팁과 공용 루트 감싸기 `WrapRootForPopup`·`ReleaseIdleRootHost`, 시험 `DragDropTests.cpp` 12개). 다음 UW4g2.
+- 진행(2026-12-02): UW4g1(이 커밋 — UiCore `DragOperation`·`DragEvent`·`DragOverReply`·`DragEndReason`·`PointerReply::detectDrag`·`beginDrag`·Element 가상 함수·`PopupRequest::dismissible`·`TouchDragThreshold`, UiFramework `ApplicationDragDrop.cpp`(감지·시작·경로·놓기·취소·재진입·장식 층), 툴팁과 공용 루트 감싸기 `WrapRootForPopup`·`ReleaseIdleRootHost`, 시험 `DragDropTests.cpp` 12개). UW4g2a f4fc97e3d(`DragDecorator`, `ColorDragOperation`, `ColorThemeStore::InsertColor`, 테마 막대 끌어 옮기기 — 시작 때 빠짐·자리 표시·놓기·밖에 놓아 지우기·취소 되돌리기, 시험), UW4g2b(이 커밋 — 갤러리 Drag & Drop 탭: 칩 셋·놓을 곳 둘·순서 바꾸기 목록·자체 견본 테마 막대·상태 글자·Reset, self-test 236–241). 다음 UW4g 리뷰.
 - 리뷰어 한 명이 UW4g 끝에 교차 검증한다. 사람 확인(끌기 느낌·장식 위치·커서)은 끝에 모아서 묻는다.
