@@ -548,6 +548,11 @@ void AddToolTipParts(ToolTipStyle& tip, ColorRef title, ColorRef description) no
 
 } // namespace
 
+const MarkdownStyle& DefaultMarkdownStyle() noexcept {
+    static const MarkdownStyle style{};
+    return style;
+}
+
 const ToolTipStyle& DefaultToolTipStyle() noexcept {
     static const ToolTipStyle style = [] {
         ToolTipStyle tip;

@@ -79,10 +79,12 @@ public:
     Result<void> SetStaticMesh(const SoftObjectRef<StaticMesh>& mesh) noexcept;
 
     // 로드 사본을 넣는다(30.3절). 로드 통지가 요청한 에셋(requested)과 함께 부른다. 값은 컴포넌트
-    // 할당기로 복사한다(info의 버퍼를 넘겨받지 않는다). 넣으면 bounds를 무효화하고 렌더 상태를
-    // 갱신하며 물리 상태를 다시 만든다(33.4절 — UE SetStaticMesh). 오류: requested가 null이거나
-    // 지금 staticMesh(경로 없는 대표 에셋)와 다름(InvalidArgument — 늦게 끝난 옛 요청, 값 유지),
-    // 할당 실패(사본을 지운다).
+    // 할당기로 복사한다. convex 점·삼각형 원천(SharedPtr)은 컴포넌트 할당기 것이면 포인터를
+    // 나누고(같은 메시 컴포넌트들 — PhysicsModule 7.1.30절 PH6e2), 다른 할당기 것이면 깊게 복사한다
+    // (info의 할당기에 수명이 묶이지 않는다). 나눈 원천은 바꾸지 않는다. 넣으면 bounds를 무효화하고
+    // 렌더 상태를 갱신하며 물리 상태를 다시 만든다(33.4절 — UE SetStaticMesh). 오류: requested가
+    // null이거나 지금 staticMesh(경로 없는 대표 에셋)와 다름(InvalidArgument — 늦게 끝난 옛 요청,
+    // 값 유지), 할당 실패(사본을 지운다).
     Result<void> ApplyLoadedMeshInfo(AssetId requested, const StaticMeshLoadInfo& info) noexcept;
 
     // 로드 사본을 지운다(bounds 무효화·렌더 상태 갱신·물리 상태 다시 만들기 — 33.4절).

@@ -49,6 +49,9 @@ public:
     Result<void> RemoveColor(usize theme, usize index) noexcept;
     Result<void> MoveColorToFront(usize theme, usize index) noexcept;
     Result<void> SetColorLabel(usize theme, usize index, StringView label) noexcept;
+    // 테마 색을 index 자리(0..색 수)에 넣는다(테마 막대 끌어 놓기 — 29.6절, UE InsertNewColor).
+    // 범위 밖이거나 색이 유한하지 않으면 InvalidArgument다.
+    Result<void> InsertColor(usize theme, usize index, LinearColor hsv, StringView label) noexcept;
     // 최근 색 맨 앞에 넣는다. 같은 색(1e-4)이 있으면 맨 앞으로 옮긴다(Rocks 결정 — UE는 중복 검사가
     // 없다). 46개를 넘으면 마지막을 버린다.
     Result<void> AddRecent(LinearColor hsv) noexcept;

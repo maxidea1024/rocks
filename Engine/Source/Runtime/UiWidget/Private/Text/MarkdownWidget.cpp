@@ -1,0 +1,117 @@
+#include <UiWidget/Text/MarkdownWidget.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+
+namespace rocks::ui {
+
+MarkdownWidget::MarkdownWidget(Allocator& allocator) noexcept : allocator_(allocator) {
+}
+
+Result<SharedPtr<Element>> MarkdownWidget::BuildElement(ObjectRegistry& objects) noexcept {
+    const auto access = objects.OwnerAccess();
+    auto outer = objects.GetOuter(access, Handle());
+    if (!outer) {
+        return Result<SharedPtr<Element>>::Failure(outer.Error());
+    }
+
+    auto tree = objects.Resolve<WidgetTree>(access, outer.Value());
+    if (!tree) {
+        return Result<SharedPtr<Element>>::Failure(tree.Error());
+    }
+
+    shaper_ = tree.Value().Get().Value()->GetTextShaper();
+    auto view = SharedPtr<MarkdownView>::TryMake(allocator_, allocator_, shaper_);
+    if (!view) {
+        shaper_.Reset();
+        return Result<SharedPtr<Element>>::Failure(view.Error());
+    }
+
+    MarkdownView& element = *view.Value();
+    auto ready = element.Initialize({.font = {.size = fontSize_}});
+    if (ready) {
+        // 선택·복사는 WidgetTree의 클립보드를 쓴다(28.6절).
+        element.SetPlatform(tree.Value().Get().Value()->GetPlatform());
+        element.SetSelectable(selectable_);
+    }
+
+    if (ready && text_.IsValid()) {
+        ready = element.SetMarkdown(text_);
+    }
+
+    if (!ready) {
+        shaper_.Reset();
+        return Result<SharedPtr<Element>>::Failure(ready.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(Move(view.Value()));
+}
+
+const Text& MarkdownWidget::GetText() const noexcept {
+    return text_;
+}
+
+Result<void> MarkdownWidget::SetText(const Text& markdown) noexcept {
+    auto copy = markdown.IsValid() ? markdown.DeepClone(allocator_) : Result<Text>::Success(Text{});
+    if (!copy) {
+        return Result<void>::Failure(copy.Error());
+    }
+
+    if (auto live = CachedElement()) {
+        auto shown = StaticElementCast<MarkdownView>(*live).SetMarkdown(copy.Value());
+        if (!shown) {
+            return shown;
+        }
+    }
+
+    text_ = Move(copy.Value());
+    return Result<void>::Success();
+}
+
+Result<void> MarkdownWidget::SetFontSize(float size) noexcept {
+    if (!math::IsFinite(size) || size <= 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto live = CachedElement(); live && size != fontSize_) {
+        auto shown = StaticElementCast<MarkdownView>(*live).SetTextStyle({.font = {.size = size}});
+        if (!shown) {
+            return shown;
+        }
+    }
+
+    fontSize_ = size;
+    return Result<void>::Success();
+}
+
+float MarkdownWidget::FontSize() const noexcept {
+    return fontSize_;
+}
+
+Result<void> MarkdownWidget::SetSelectable(bool selectable) noexcept {
+    if (selectable == selectable_) {
+        return Result<void>::Success();
+    }
+
+    if (auto live = CachedElement()) {
+        StaticElementCast<MarkdownView>(*live).SetSelectable(selectable);
+    }
+
+    selectable_ = selectable;
+    NotifyPropertyChanged("selectable");
+    return Result<void>::Success();
+}
+
+bool MarkdownWidget::IsSelectable() const noexcept {
+    return selectable_;
+}
+
+Result<void> MarkdownWidget::RefreshText() noexcept {
+    auto live = CachedElement();
+    return live ? StaticElementCast<MarkdownView>(*live).Refresh() : Result<void>::Success();
+}
+
+void MarkdownWidget::ReleaseElements() noexcept {
+    Widget::ReleaseElements();
+    shaper_.Reset();
+}
+
+} // namespace rocks::ui

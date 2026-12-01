@@ -1,6 +1,8 @@
 #pragma once
 
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/Markdown/MarkdownView.h>
 #include <UiFramework/Text/RichText/RichText.h>
 
 namespace rocks::ui::gallery {
@@ -22,6 +24,9 @@ struct GalleryRichTextSamples {
     uint32 linkClicks = 0;
     // 선택·복사를 켠 문단(27.8절 — 아이콘은 alt로 복사된다).
     SharedPtr<RichText> selectable{};
+    // 마크다운 견본과 그것을 담은 높이 제한 ScrollView(28.8절 — self-test 230–235)다.
+    SharedPtr<MarkdownView> markdown{};
+    SharedPtr<ScrollView> markdownScroll{};
 };
 
 } // namespace rocks::ui::gallery

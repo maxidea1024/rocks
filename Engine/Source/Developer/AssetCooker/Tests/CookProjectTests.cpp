@@ -42,6 +42,62 @@ public:
     }
 };
 
+// 색인 역방향 Hard 참조자 경로를 유도 키로 쓰고(WriteDerivedKey — MaterialSystem 12.8절 MS3g의
+// 사용 대상 유도와 같은 모양) 쿠킹한 에셋 id를 cooked에 기록한다.
+class DerivedReferencersProcessor final : public CookProcessor {
+public:
+    DerivedReferencersProcessor(Allocator& allocator, Array<AssetId>& cooked) noexcept
+        : allocator_(&allocator), cooked_(&cooked) {
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return DefaultCookProcessorId;
+    }
+
+    Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
+                                 const AssetIndex& index) const noexcept override {
+        Array<const AssetIndexEntry*> referencers(*allocator_);
+        if (auto listed = index.Referencers(
+                entry.id, DependencyKindBit(PackageDependencyKind::Hard), referencers);
+            !listed) {
+            return Result<bool>::Failure(listed.Error());
+        }
+
+        if (referencers.IsEmpty()) {
+            return Result<bool>::Success(false);
+        }
+
+        writer.WriteList(referencers.Size());
+        for (const AssetIndexEntry* referencer : referencers) {
+            writer.WriteString(referencer->path.View());
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    Result<void> Cook(CookContext& context) const noexcept override {
+        if (auto pushed = cooked_->TryPushBack(context.entry->id); !pushed) {
+            return pushed;
+        }
+
+        return CookProcessor::Cook(context);
+    }
+
+private:
+    Allocator* allocator_;
+    Array<AssetId>* cooked_;
+};
+
+bool Cooked(const Array<AssetId>& cooked, uint64 id) noexcept {
+    for (const AssetId& asset : cooked) {
+        if (asset == FixedId(id)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool Same(Span<const uint8> left, Span<const uint8> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -201,6 +257,42 @@ TEST(CookProject_PartialRecooksChanged) {
     CookProjectResult full(freshEnv.allocator);
     REQUIRE(CookProject(freshEnv.allocator, fresh.Request(hero), full));
     CHECK(full.published && !full.partial && full.cooked == 8);
+}
+
+// 부분 쿠킹의 유도 키(MaterialSystem 12.8절 MS3g, MS-T11 확인): 참조자 Hub를 지우고 Hero만 인자로
+// 주어도 Hub가 Hard로 쓰던 기존 항목(Leaf 등)은 유도 키가 바뀌어 다시 쿠킹된다 — 기존 매니페스트
+// 항목도 뿌리라 키를 다시 계산한다(AddExistingRoots). 유도 키는 대상 자신에만 섞이므로 의존이
+// 그대로인 Hero는 재사용이고, Hub는 사라진 항목이다.
+TEST(CookProject_PartialRecooksDerivedKey) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ProjectScene scene(env, "cook-project-derived");
+    REQUIRE(scene.ready);
+    Array<AssetId> cooked(env.allocator);
+    DerivedReferencersProcessor derived(env.allocator, cooked);
+    CookProcessorTable table(env.allocator, env.types, derived);
+    CookProjectRequest request = scene.Request();
+    request.processors = &table;
+    CookProjectResult full(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, full) && full.published);
+    CHECK(full.cooked == 8);
+
+    scene.files.Remove("Content/Hub.rasset");
+    ++scene.files.modifiedShift;
+    REQUIRE(scene.index.Rebuild(scene.files, ProjectScene::ReadOptions()));
+    cooked.Clear();
+    const StringView hero[] = {"/Game/Characters/Hero"};
+    CookProjectRequest partialRequest = scene.Request(hero);
+    partialRequest.processors = &table;
+    CookProjectResult partial(env.allocator);
+    REQUIRE(CookProject(env.allocator, partialRequest, partial));
+    CHECK(partial.published && partial.partial && !partial.HasErrors());
+    CHECK(Cooked(cooked, LeafId) && Cooked(cooked, VillainId) && Cooked(cooked, CycleAId));
+    CHECK(!Cooked(cooked, HeroId) && !Cooked(cooked, CycleBId));
+    CHECK(partial.cooked == cooked.Size() && partial.cooked + partial.reused == partial.targets);
+    auto after = ReadCookedManifest(env.allocator, scene.files.Bytes(Manifest));
+    REQUIRE(after);
+    CHECK(after.Value().entries.Size() == 7 && after.Value().Find(FixedId(HubId)) == nullptr);
 }
 
 // 오류: 키 계산 뒤 사라진 파일(Leaf — 콘텐츠 해시 MissingFile)이 있으면 게시하지 않는다. 게시본은

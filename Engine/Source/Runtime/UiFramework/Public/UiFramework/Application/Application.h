@@ -4,6 +4,7 @@
 
 #include <UiCore/CacheRoot.h>
 #include <UiCore/CursorService.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/HitGrid.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ScreenColorService.h>
@@ -303,6 +304,17 @@ public:
     Result<bool> RoutePointerWithin(const PointerEvent& event,
                                     const SharedPtr<Element>& scope) noexcept;
 
+    // 끌어 놓기(Docs/Design/UiToolkit 29.3절). 한 사용자에 끌기 하나다. 끌기는 누름 reply의
+    // detectDrag → 문턱을 넘는 이동 → OnDragDetected reply의 beginDrag로 시작하고, 시작한 버튼의
+    // 놓음(놓기)·Escape·입력 끊김·루트 교체로 끝난다.
+    bool IsDragging(uint32 user) const noexcept;
+    // 그 사용자의 끌기 연산이다(없으면 null — 시험·진단). 돌려준 포인터는 끌기가 끝나면 쓰지
+    // 않는다.
+    DragOperation* ActiveDrag(uint32 user) const noexcept;
+    // 그 사용자의 끌기를 취소한다(경로 Leave → OnDropped(Cancelled) → 장식 떼기). 끌기가 없으면
+    // 아무것도 하지 않는다. 콜백 안에서 불러도 된다(두 번 끝나지 않는다).
+    void CancelDrag(uint32 user) noexcept;
+
 private:
     // resolver revision이 바뀌었으면 테마 revision을 올려 캐시를 다시 만든다.
     void SyncVectorRevision() noexcept;
@@ -360,6 +372,78 @@ private:
                             bool allowTouchPan) noexcept;
 
     friend class MenuAnchor;
+
+    // 끌기 감지 상태다(누름 reply의 detectDrag — 29.3절).
+    struct DragDetect {
+        PointerSource source;
+        uint32 user;
+        uint32 pointer;
+        input::MouseButton button;
+        WeakPtr<Element> target;
+        Vec2 pressPosition;
+    };
+    // 사용자의 끌기다. path는 안쪽부터(경로[0]이 맞은 요소)다.
+    struct DragState {
+        PointerSource source;
+        uint32 user;
+        uint32 pointer;
+        input::MouseButton button;
+        SharedPtr<DragOperation> operation;
+        Array<WeakPtr<Element>> path;
+        // 장식 층이다(없으면 장식 없음).
+        SharedPtr<Element> layer;
+        Vec2 position;
+        DragOverReply over;
+        // 끌기마다 다른 번호다(콜백이 이 끌기를 끝냈는지 — 다른 사용자의 끌기와 섞이지 않게).
+        uint64 id;
+        // RoutePointerWithin의 scope 안에서 시작했으면 그 scope다(경로·hover를 그 안에서 구한다).
+        WeakPtr<Element> scope;
+        bool scoped;
+    };
+    usize FindDrag(PointerSource source, uint32 user, uint32 pointer) const noexcept;
+    usize FindUserDrag(uint32 user) const noexcept;
+    // 그 포인터의 감지를 지운다(button이 있으면 그 버튼의 감지만).
+    void ClearDragDetect(PointerSource source, uint32 user, uint32 pointer,
+                         Optional<input::MouseButton> button = {}) noexcept;
+    // 처리한 누름 reply의 detectDrag를 기록한다.
+    void RecordDragDetect(const PointerEvent& event, const SharedPtr<Element>& target) noexcept;
+    // 이동이 감지 문턱을 넘었으면 감지 요소의 OnDragDetected를 부르고, 끌기를 시작했으면 true다.
+    // root는 라우팅 뿌리(scope가 있으면 scope)다.
+    Result<bool> DetectDrag(const PointerEvent& event, const SharedPtr<Element>& root) noexcept;
+    Result<void> BeginDrag(const PointerEvent& event, SharedPtr<DragOperation>&& operation,
+                           const SharedPtr<Element>& root) noexcept;
+    // 시작하지 못한 연산을 버린다(경고 로그와 OnDropped(Cancelled) — 원천이 되돌리게).
+    static void DiscardDrag(SharedPtr<DragOperation>&& operation, StringView reason) noexcept;
+    // 그 끌기의 라우팅 뿌리다(scope가 사라졌으면 null).
+    SharedPtr<Element> DragRoot(const DragState& drag) const noexcept;
+    // 그 끌기가 아직 살아 있는지다(번호까지 같은지).
+    bool IsActiveDrag(PointerSource source, uint32 user, uint32 pointer, uint64 id) const noexcept;
+    // 끄는 포인터의 이동·시작 버튼 놓음·취소다.
+    Result<bool> RouteDragPointer(const PointerEvent& event) noexcept;
+    // 끄는 포인터의 사건인지다(이동·취소·시작 버튼의 놓음 — 다른 버튼은 평소 라우팅).
+    bool IsDragPointerEvent(const PointerEvent& event) const noexcept;
+    // 위치로 끌기 경로를 갱신하고(Leave·Enter) Over를 bubble한다. 콜백이 끌기를 끝내면 멈춘다.
+    void UpdateDragPath(PointerSource source, uint32 user, uint32 pointer, Vec2 position) noexcept;
+    // 끌기를 끝낸다(놓기면 event가 있고 OnDrop을 bubble한다). restoreHover면 끝난 위치에서 hover를
+    // 다시 구한다(입력 끊김 취소는 hover도 함께 지우므로 거짓).
+    void EndDrag(usize index, DragEndReason reason, const PointerEvent* event,
+                 bool restoreHover) noexcept;
+    // source가 있으면 그 입력 종류의 끌기·감지만, 없으면 모두 취소한다.
+    void CancelDrags(Optional<PointerSource> source) noexcept;
+    // 수정키가 바뀌면 지금 위치로 Over·커서를 다시 평가한다.
+    void RefreshDragOver(uint32 user) noexcept;
+    // 장식 층이 트리에서 떨어진 끌기를 취소한다(프레임마다).
+    void AdvanceDrags() noexcept;
+    DragEvent MakeDragEvent(const DragState& drag, const PointerEvent& pointer) const noexcept;
+    Result<void> AttachDragDecorator(PointerSource source, uint32 user, uint32 pointer) noexcept;
+    // 루트에 팝업 호스트가 없으면 투명 Overlay로 감싸 popup을 붙인다(툴팁·끌기 장식 공용).
+    Result<void> WrapRootForPopup(const PopupRequest& popup) noexcept;
+    // 감싼 호스트에 원래 루트만 남았으면 감싸기를 푼다.
+    void ReleaseIdleRootHost() noexcept;
+    Array<DragDetect> dragDetects_;
+    Array<DragState> drags_;
+    // 다음 끌기 번호다.
+    uint64 nextDragId_ = 1;
 
     SharedPtr<Application*> context_;
     Allocator& allocator_;

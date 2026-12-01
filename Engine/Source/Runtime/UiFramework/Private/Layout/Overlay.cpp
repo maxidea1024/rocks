@@ -44,9 +44,9 @@ Result<void> Overlay::AttachPopupLayer(const PopupRequest& popup) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto stored =
-        popups_.TryPushBack({WeakPtr<Element>(popup.anchor), popup.layer.Get(), popup.close,
-                             popup.layer->GetVisibility(), popup.keepWhileHidden});
+    auto stored = popups_.TryPushBack({WeakPtr<Element>(popup.anchor), popup.layer.Get(),
+                                       popup.close, popup.layer->GetVisibility(),
+                                       popup.keepWhileHidden, popup.dismissible});
     if (!stored) {
         return stored;
     }
@@ -75,8 +75,16 @@ void Overlay::DismissHostedPopups() noexcept {
     }
 
     dismissingPopups_ = true;
-    while (!popups_.IsEmpty()) {
-        const usize i = popups_.Size() - 1;
+    // 닫지 않는 층(끌기 장식)은 건너뛴다. 닫기가 다른 팝업을 함께 닫을 수 있어 뒤에서부터 보고
+    // 크기를 다시 읽는다.
+    usize index = popups_.Size();
+    while (index > 0 && !popups_.IsEmpty()) {
+        index = (index < popups_.Size() ? index : popups_.Size()) - 1;
+        if (!popups_[index].dismissible) {
+            continue;
+        }
+
+        const usize i = index;
         auto anchor = popups_[i].anchor.Lock();
         const auto close = popups_[i].close;
         (void)popups_.TryRemoveAt(i);

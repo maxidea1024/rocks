@@ -1665,4 +1665,251 @@ TEST(MeshTriangles_CorruptAndStreamlessLods) {
     CHECK(logs.Warnings() == before + 1);
 }
 
+// 공유 값 시험 값이다(33.5절).
+struct ShareProbeValue final : ComponentAssetShared {
+    explicit ShareProbeValue(uint32 slot) noexcept : slot(slot) {
+    }
+
+    uint32 slot = 0;
+};
+
+struct OtherShareValue final : ComponentAssetShared {};
+
+// 공유 값을 찾지 못한 통지의 slot 표지다.
+constexpr uint32 ShareNoSlot = 0xffffffffu;
+// 물리 장면이 없을 때의 공유 형상 수 표지다.
+constexpr uint32 NoPhysicsScene = 0xffffffffu;
+
+// 공유 값 시험 통지 기록이다.
+struct ShareLog {
+    uint32 notices = 0;
+    // 찾은 값을 넣은 slot이다(없으면 ShareNoSlot).
+    uint32 foundSlot = ShareNoSlot;
+    uint32 added = 0;
+    bool otherFound = false;
+    // 참이면 통지 안에서 자기 slot을 놓은 뒤 넣는다.
+    bool releaseOwn = false;
+    ErrorCode duplicate = ErrorCode::None;
+    ErrorCode failedAdd = ErrorCode::None;
+    ErrorCode releasedAdd = ErrorCode::None;
+};
+
+ShareLog shareLog;
+
+ErrorCode AddShareProbe(const ComponentAssetReady& ready) noexcept {
+    auto value = SharedPtr<ShareProbeValue>::TryMake(*ready.allocator, ready.slot);
+    if (!value) {
+        return value.Error();
+    }
+
+    auto added = ready.loader->AddShared(ready, Move(value.Value()));
+    return added ? ErrorCode::None : added.Error();
+}
+
+void OnShareReady(const ComponentAssetReady& ready) noexcept {
+    ++shareLog.notices;
+    if (ready.error != ErrorCode::None) {
+        shareLog.failedAdd = AddShareProbe(ready);
+        return;
+    }
+
+    if (shareLog.releaseOwn) {
+        ready.loader->Release(ready.component, ready.slot);
+        shareLog.releasedAdd = AddShareProbe(ready);
+        return;
+    }
+
+    if (ready.loader->FindShared<OtherShareValue>(ready)) {
+        shareLog.otherFound = true;
+    }
+
+    if (auto found = ready.loader->FindShared<ShareProbeValue>(ready)) {
+        shareLog.foundSlot = found->slot;
+        return;
+    }
+
+    if (AddShareProbe(ready) == ErrorCode::None) {
+        ++shareLog.added;
+        shareLog.duplicate = AddShareProbe(ready);
+    }
+}
+
+// 33.5절 공유 값(ERD81): 같은 에셋 두 slot은 값 하나(뒤 통지가 앞 통지의 값을 찾음), 다른 타입은
+// 못 찾음, 같은 키 다시 넣기 AlreadyExists. 한 slot을 놓아도 남고 모두 놓으면 0이다. 교체(같은
+// slot에 다른 에셋 요청)는 옛 객체 holder를 놓는다(마지막이면 값도). 실패 통지의
+// 넣기는 InvalidArgument, 자기 slot을 놓은 통지 안의 넣기는 NotFound다. ReleaseAll도 값을 놓는다.
+TEST(MeshShare_LoaderSharedValueRules) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld());
+    shareLog = ShareLog{};
+    ObjectHandle actor;
+    ObjectHandle probe;
+    REQUIRE(rig.Spawn<SlotProbe>(0, actor, probe));
+    ComponentAssetLoader& loader = *rig.Loader();
+    REQUIRE(loader.Request(probe, 0, FixedId(MeshA), TypeId{}, &OnShareReady));
+    REQUIRE(rig.Settle());
+    REQUIRE(loader.Request(probe, 1, FixedId(MeshA), TypeId{}, &OnShareReady));
+    REQUIRE(rig.Settle());
+    CHECK(shareLog.notices == 2 && shareLog.added == 1 && shareLog.foundSlot == 0);
+    CHECK(!shareLog.otherFound && shareLog.duplicate == ErrorCode::AlreadyExists);
+    CHECK(loader.Stats().sharedValues == 1);
+    loader.Release(probe, 0);
+    CHECK(loader.Stats().sharedValues == 1);
+    loader.Release(probe, 1);
+    CHECK(loader.Stats().sharedValues == 0);
+
+    // 교체: slot 0·1이 A를 쥔 채 slot 1을 B로 바꾸면 A 값은 남고 B 값이 생긴다. slot 0도 B로
+    // 바꾸면 A의 마지막 holder가 놓여 A 값이 사라진다.
+    shareLog = ShareLog{};
+    REQUIRE(loader.Request(probe, 0, FixedId(MeshA), TypeId{}, &OnShareReady));
+    REQUIRE(loader.Request(probe, 1, FixedId(MeshA), TypeId{}, &OnShareReady));
+    REQUIRE(rig.Settle());
+    CHECK(shareLog.added == 1 && loader.Stats().sharedValues == 1);
+    REQUIRE(loader.Request(probe, 1, FixedId(MeshB), TypeId{}, &OnShareReady));
+    CHECK(loader.Stats().sharedValues == 1);
+    REQUIRE(rig.Settle());
+    CHECK(shareLog.added == 2 && loader.Stats().sharedValues == 2);
+    REQUIRE(loader.Request(probe, 0, FixedId(MeshB), TypeId{}, &OnShareReady));
+    CHECK(loader.Stats().sharedValues == 1);
+    REQUIRE(rig.Settle());
+    CHECK(shareLog.added == 2 && shareLog.foundSlot == 1 && loader.Stats().sharedValues == 1);
+    loader.ReleaseAll(probe);
+    CHECK(loader.Stats().sharedValues == 0);
+
+    // 기대 타입이 다르면 실패 통지다(객체 없음 — 넣기 InvalidArgument).
+    shareLog = ShareLog{};
+    REQUIRE(loader.Request(probe, 0, FixedId(MeshA), GeneratedType<Package>::Id(), &OnShareReady));
+    REQUIRE(rig.Settle());
+    CHECK(shareLog.notices == 1 && shareLog.failedAdd == ErrorCode::InvalidArgument);
+
+    shareLog = ShareLog{};
+    shareLog.releaseOwn = true;
+    REQUIRE(loader.Request(probe, 0, FixedId(MeshA), TypeId{}, &OnShareReady));
+    REQUIRE(rig.Settle());
+    CHECK(shareLog.notices == 1 && shareLog.releasedAdd == ErrorCode::NotFound);
+    CHECK(loader.Stats().sharedValues == 0 && loader.Stats().held == 0);
+
+    shareLog = ShareLog{};
+    REQUIRE(loader.Request(probe, 0, FixedId(MeshB), TypeId{}, &OnShareReady));
+    REQUIRE(rig.Settle());
+    CHECK(shareLog.added == 1 && loader.Stats().sharedValues == 1);
+    loader.ReleaseAll(probe);
+    CHECK(loader.Stats().sharedValues == 0 && loader.Stats().held == 0);
+}
+
+// 컴포넌트가 쥔 원천이다(convex 점 — 첫 convex 원소, 삼각형).
+struct MeshSources {
+    const void* convex = nullptr;
+    const void* triangles = nullptr;
+};
+
+MeshSources SourcesOf(LoadRig& rig, ObjectHandle component) noexcept {
+    MeshSources sources;
+    (void)rig.world->With<StaticMeshComponent>(
+        component, [&](const StaticMeshComponent& target) noexcept {
+            const StaticMeshLoadInfo& info = target.LoadedMeshInfo();
+            for (const BodyShapeElement& element : info.collisionElements) {
+                if (element.convex && sources.convex == nullptr) {
+                    sources.convex = element.convex.Get();
+                }
+            }
+
+            sources.triangles = info.triangles.Get();
+        });
+    return sources;
+}
+
+// 물리 장면 공유 형상 수다(장면이 없으면 NoPhysicsScene).
+uint32 SceneSharedShapes(LoadRig& rig) noexcept {
+    auto* physics = rig.world->GetSubsystem<PhysicsWorldSubsystem>();
+    if (physics == nullptr || physics->Scene() == nullptr) {
+        return NoPhysicsScene;
+    }
+
+    return physics->Scene()->Stats().sharedShapes;
+}
+
+// PhysicsModule 7.1.30절 PH6e2: 같은 메시 컴포넌트들(convex 메시 둘·삼각형 메시 둘)은 공유 사본
+// 하나를 나눠 원천 포인터가 같고, 물리 장면 공유 형상이 메시마다 하나다. Warning은 컴포넌트별 미룸
+// Warning뿐이다(공유 실패 Warning 없음 — Release 구성의 공유 증거). 하나씩 파괴해도 남고 모두
+// 파괴하면 공유 값·공유 형상 0이며, 그 뒤 같은 메시를 다시 넣으면 새로 읽는다. Release 구성은
+// convex·삼각형을 읽지 않아 공유 형상이 없다.
+TEST(MeshShare_SameMeshSharesSources) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    constexpr usize Count = 4;
+    const uint64 ids[Count] = {MeshD, MeshD, MeshTri, MeshTri};
+    ObjectHandle actors[Count];
+    ObjectHandle meshes[Count];
+    for (usize index = 0; index < Count; ++index) {
+        REQUIRE(rig.Spawn<RenderProbeMesh>(ids[index], actors[index], meshes[index]));
+    }
+
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    // 컴포넌트별 미룸 Warning이다: convex 메시는 렌더 LOD 없음(Release는 convex 미룸도), 삼각형
+    // 메시는 Release에서 삼각형 미룸 하나(7.1.29절).
+    constexpr uint32 HullWarnings = NoRenderLodWarnings + (ROCKS_BUILD_RELEASE != 0 ? 1 : 0);
+    constexpr uint32 TriangleWarnings = ROCKS_BUILD_RELEASE != 0 ? 1 : 0;
+    CHECK(logs.Warnings() == before + 2 * (HullWarnings + TriangleWarnings));
+    for (const ObjectHandle mesh : meshes) {
+        CHECK(rig.View(mesh).loaded && rig.HasBody(mesh));
+    }
+
+    ComponentAssetLoader& loader = *rig.Loader();
+    CHECK(loader.Stats().sharedValues == 2);
+    const MeshSources hull0 = SourcesOf(rig, meshes[0]);
+    const MeshSources hull1 = SourcesOf(rig, meshes[1]);
+    const MeshSources tri0 = SourcesOf(rig, meshes[2]);
+    const MeshSources tri1 = SourcesOf(rig, meshes[3]);
+    constexpr uint32 ExpectedShapes = ROCKS_BUILD_RELEASE != 0 ? 0 : 2;
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        CHECK(hull0.convex == nullptr && tri0.triangles == nullptr);
+    } else {
+        CHECK(hull0.convex != nullptr && hull0.convex == hull1.convex);
+        CHECK(tri0.triangles != nullptr && tri0.triangles == tri1.triangles);
+    }
+
+    CHECK(SceneSharedShapes(rig) == ExpectedShapes);
+    REQUIRE(rig.world->DestroyActor(actors[0]));
+    REQUIRE(rig.world->DestroyActor(actors[2]));
+    REQUIRE(rig.world->Tick(FrameSeconds));
+    CHECK(loader.Stats().sharedValues == 2 && SceneSharedShapes(rig) == ExpectedShapes);
+    CHECK(SourcesOf(rig, meshes[1]).convex == hull1.convex);
+    REQUIRE(rig.world->DestroyActor(actors[1]));
+    REQUIRE(rig.world->DestroyActor(actors[3]));
+    REQUIRE(rig.world->Tick(FrameSeconds));
+    CHECK(loader.Stats().sharedValues == 0 && SceneSharedShapes(rig) == 0);
+
+    ObjectHandle again;
+    ObjectHandle againMesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshTri, again, againMesh));
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(againMesh).loaded && rig.HasBody(againMesh));
+    CHECK(loader.Stats().sharedValues == 1 && SceneSharedShapes(rig) == ExpectedShapes / 2);
+}
+
+// PhysicsModule 7.1.30절 PH6e2: 읽기 실패(convex bulk 손상)는 공유하지 않는다 — 컴포넌트마다 다시
+// 읽어 손상 Warning과 로드 실패 Warning이 둘씩이다. Release 구성은 convex를 읽지 않아 사본 하나를
+// 나누고 미룬 형상 Warning이 컴포넌트마다 하나다.
+TEST(MeshShare_FailedReadIsNotShared) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[2];
+    ObjectHandle meshes[2];
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshE, actors[0], meshes[0]));
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshE, actors[1], meshes[1]));
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    constexpr uint32 PerComponent = ROCKS_BUILD_RELEASE != 0 ? 1 : 2;
+    constexpr uint32 ExpectedShared = ROCKS_BUILD_RELEASE != 0 ? 1 : 0;
+    CHECK(logs.Warnings() == before + 2 * PerComponent);
+    CHECK(rig.Loader()->Stats().sharedValues == ExpectedShared);
+    CHECK(!rig.HasBody(meshes[0]) && !rig.HasBody(meshes[1]));
+}
+
 } // namespace static_mesh_load_tests_file
