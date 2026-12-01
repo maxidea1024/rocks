@@ -8,9 +8,8 @@ TreeViewWidget::TreeViewWidget(Allocator& allocator) noexcept : ListViewWidget(a
 }
 
 Result<SharedPtr<Element>>
-TreeViewWidget::CreateView(Allocator& allocator, Application& app,
-                           const SharedRef<TableRowSource>& source) noexcept {
-    return MakeWidgetElement<TreeView>(allocator, app, source);
+TreeViewWidget::CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept {
+    return MakeWidgetElement<TreeView>(allocator, source);
 }
 
 Result<void> TreeViewWidget::SetExpanded(uint64 key, bool expanded) noexcept {

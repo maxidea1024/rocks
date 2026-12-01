@@ -28,6 +28,10 @@ inline constexpr VectorImageKey SortDown =
 inline constexpr VectorImageKey CaretRight = VectorImageKey::FromPath("Common/CaretRight");
 inline constexpr VectorImageKey CaretDown = VectorImageKey::FromPath("Common/CaretDown");
 inline constexpr VectorImageKey ChevronRight = VectorImageKey::FromPath("Common/ChevronRight");
+inline constexpr VectorImageKey ChevronLeft = VectorImageKey::FromPath("Common/ChevronLeft");
+inline constexpr VectorImageKey ChevronUp = VectorImageKey::FromPath("Common/ChevronUp");
+inline constexpr VectorImageKey ChevronDown = VectorImageKey::FromPath("Common/ChevronDown");
+inline constexpr VectorImageKey Ellipsis = VectorImageKey::FromPath("Common/Ellipsis");
 inline constexpr VectorImageKey CloseSmall = VectorImageKey::FromPath("Common/CloseSmall");
 inline constexpr VectorImageKey Search = VectorImageKey::FromPath("Common/Search");
 // 메뉴 체크 표시다(UE "Menu.Check" — Starship/Common/check).

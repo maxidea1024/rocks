@@ -20,10 +20,14 @@ class GalleryGrid {
 public:
     // UE NextSlot의 RowCount·Cols다. 묶음(체크·이름·위젯 세 칸)은 가로로 MaxBands개까지만 둔다 —
     // 더 두면 창(1280) 오른쪽 밖으로 나가 세로 스크롤로 닿을 수 없다. 행이 많으면 묶음마다 행 수를
-    // 늘린다(최소 RowsPerColumn). 그래서 칸 배치는 Finish에서 한다.
+    // 늘린다(최소 RowsPerColumn). 그래서 칸 배치는 Finish에서 한다. 묶음 경계는 행 폭을 재서
+    // 묶음 폭의 합이 MaxContentWidth 안에 드는 가장 고른 자리로 고른다(넓은 행 하나가 경계를 넘어
+    // 옆 묶음을 창 밖으로 밀지 않게). 어느 경계도 들지 않으면 한 묶음이다.
     static constexpr uint32 RowsPerColumn = 15;
     static constexpr uint32 ColumnsPerRow = 3;
     static constexpr uint32 MaxBands = 2;
+    // 탭 내용 폭이다(창 1280에서 도킹 테두리·세로 스크롤 막대 몫을 뺀 값).
+    static constexpr float MaxContentWidth = 1240;
     // 위젯 줄 안에서 위젯 사이 기본 간격이다.
     static constexpr float WidgetSpacing = 8;
 
@@ -46,6 +50,10 @@ public:
 private:
     Result<void> TryAddRow(StringView name, StringView usage,
                            Span<const SharedPtr<Element>> widgets, float spacing) noexcept;
+    // 행 [begin, end)를 한 묶음으로 둘 때의 폭이다(칸마다 가장 넓은 행 + 여백).
+    float BandWidth(uint32 begin, uint32 end) const noexcept;
+    // 첫 묶음의 행 수다(Finish 앞에 행 원하는 크기를 잰다).
+    uint32 ChooseSplit() noexcept;
 
     GalleryContext& context_;
     SharedPtr<Grid> grid_;

@@ -732,6 +732,17 @@ bool Application::HasAnyUserFocus(const Element& element) const noexcept {
     return false;
 }
 
+bool Application::HasAnyPointerCapture() const noexcept {
+    for (const auto& capture : captures_) {
+        auto target = capture.target.Lock();
+        if (target && root_ && target->IsInputPathActive(*root_, true)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool Application::HasPointerCapture(PointerSource source, uint32 user,
                                     uint32 pointer) const noexcept {
     for (const auto& capture : captures_) {

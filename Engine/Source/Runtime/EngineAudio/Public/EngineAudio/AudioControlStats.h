@@ -66,6 +66,14 @@ struct AudioControlStats {
     uint64 busCapacityFallbacks = 0;
     uint64 busParentCycles = 0;
     uint64 droppedBusSends = 0;
+    // 버스 효과(3.47.6절): 지금 잡은 효과 수(놓기 대기 포함)·꼬리를 기다리는 버스 수(현재값), 효과
+    // 재생성 수(프리셋 열·delay 최대 길이 변경)·만들기·칸 실패 수, key 버스를 쓰지 못하고 입력을
+    // key로 쓴 효과 수(효과마다 한 번 — 누계)다.
+    uint32 liveEffects = 0;
+    uint32 drainingBuses = 0;
+    uint64 effectRebuilds = 0;
+    uint64 effectCreateFailures = 0;
+    uint64 effectKeyFallbacks = 0;
 };
 
 // sidecar 청크 캐시 계수다(Docs/Design/AudioSystem 3.46.9절 —

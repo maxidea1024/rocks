@@ -306,7 +306,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     }
 
     auto shape = MakeBodyShape(desc.geometry, parts.View(), desc.worldTransform.scale,
-                               shapeOptions_, &elementShapes);
+                               shapeOptions_, desc.motion, &elementShapes);
     if (!shape) {
         return Result<PhysicsBodyHandle>::Failure(shape.Error());
     }
@@ -433,6 +433,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     slot.parts[0].responseSet = slot.responseSet;
     if (slot.motion == BodyMotion::Dynamic) {
         WarnSimulatedTriangleMesh(slot);
+        WarnComplexAsSimpleDynamic(slot);
     }
 
     slot.parts[0].layer = settings.mObjectLayer;
@@ -621,6 +622,8 @@ void JoltPhysicsScene::SetBodyMotion(PhysicsBodyHandle body, BodyMotion motion,
         // 잠듦 이벤트도 버린다(Kinematic은 이벤트가 없다 — 7.1.19절).
         DropPendingImpulse(slot);
         slot.wakeEvent = WakeTransition::None;
+        // ComplexAsSimple 메시는 다시 메시가 단순 역할이다(7.1.29절 PH6d1b).
+        ApplyMotionRoles(slot);
 
         // Kinematic은 자유도를 막지 않는다(7.1.16절 — Jolt 허용 자유도는 MoveKinematic 속도도
         // 막는다).
@@ -628,14 +631,73 @@ void JoltPhysicsScene::SetBodyMotion(PhysicsBodyHandle body, BodyMotion motion,
         return;
     }
 
+    // ComplexAsSimple 메시는 단순 형상이 시뮬레이션한다(7.1.29절 PH6d1b — 깨우기 전에 바꿔 질량도
+    // 새 형상 값이다).
+    ApplyMotionRoles(slot);
     // 전환의 깨움은 이벤트가 아니고 쌓인 이벤트를 지운다(UE SetInstanceSimulatePhysics →
     // WakeInstance — 7.1.19절).
     WarnSimulatedTriangleMesh(slot);
+    WarnComplexAsSimpleDynamic(slot);
     WithoutWakeEvents(slot, wake, [&]() noexcept {
         bodies.SetMotionType(slot.body, JPH::EMotionType::Dynamic,
                              wake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
     });
     ApplyDegreesOfFreedom(slot);
+}
+
+void JoltPhysicsScene::WarnComplexAsSimpleDynamic(const BodySlot& slot) const noexcept {
+    usize ruled = 0;
+    usize dynamicOnly = 0;
+    for (const BodyShapeElement& element : slot.geometry) {
+        ruled += element.motionRule != BodyElementMotionRule::None ? 1 : 0;
+        dynamicOnly += element.motionRule == BodyElementMotionRule::DynamicOnly ? 1 : 0;
+    }
+
+    if (ruled == 0) {
+        return;
+    }
+
+    const auto index = static_cast<uint64>(&slot - slots_.Data());
+    if (dynamicOnly == 0) {
+        Log::Warning(LogPhysics,
+                     "Physics body #{Slot} simulates with ComplexAsSimple collision but has no "
+                     "simple shapes; its triangle mesh does not simulate, so the body has no "
+                     "simulated collision",
+                     index);
+        return;
+    }
+
+    Log::Warning(LogPhysics,
+                 "Physics body #{Slot} simulates with ComplexAsSimple collision; its simple shapes "
+                 "simulate instead of the triangle mesh",
+                 index);
+}
+
+void JoltPhysicsScene::ApplyMotionRoles(BodySlot& slot) noexcept {
+    bool ruled = false;
+    for (const BodyShapeElement& element : slot.geometry) {
+        ruled = ruled || element.motionRule != BodyElementMotionRule::None;
+    }
+
+    if (!ruled) {
+        return;
+    }
+
+    // weld 부분도 루트 운동으로 다시 만든다(같은 body다).
+    Array<BodyShapeElement> values(slots_.GetAllocator());
+    Array<BodyPart> parts(slots_.GetAllocator());
+    Result<void> applied = CopyParts(slot, IndexNone, nullptr, values, parts);
+    if (applied) {
+        applied = ApplyShape(slot, Move(values), Move(parts), slot.scale, ShapeChange::Motion);
+    }
+
+    if (!applied) {
+        Log::Warning(LogPhysics,
+                     "Physics body #{Slot} kept its previous shape; rebuilding it for the new "
+                     "motion failed: {Error} ({Code})",
+                     static_cast<uint64>(&slot - slots_.Data()), ErrorCodeName(applied.Error()),
+                     DiagBodyShapeRebuildFailed);
+    }
 }
 
 void JoltPhysicsScene::WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept {
@@ -845,7 +907,8 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
                                           ShapeChange change) noexcept {
     Array<ElementShape> elementShapes(slots_.GetAllocator());
     parts[0].mass = slot.mass;
-    auto shape = MakeBodyShape(values.View(), parts.View(), scale, shapeOptions_, &elementShapes);
+    auto shape = MakeBodyShape(values.View(), parts.View(), scale, shapeOptions_, slot.motion,
+                               &elementShapes);
     if (!shape) {
         return Result<void>::Failure(shape.Error());
     }
@@ -861,13 +924,15 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
             bodies.SetShape(slot.body, bodyMass.shape.GetPtr(), false, JPH::EActivation::Activate);
         });
     } else {
-        // UE Weld·UnWeld는 깨우지 않는다(형상 교체와 PostShapeChange뿐 — 7.1.22절).
+        // UE Weld·UnWeld는 깨우지 않는다(형상 교체와 PostShapeChange뿐 — 7.1.22절). 운동 규칙
+        // 원소의 교체도 운동 전환의 일부라 깨움은 전환이 정한다(7.1.29절 PH6d1b).
         bodies.SetShape(slot.body, bodyMass.shape.GetPtr(), false, JPH::EActivation::DontActivate);
     }
 
     // 질량은 Jolt 기본 계산 대신 UE 규칙으로 넣는다(7.1.15절): 크기 변경은
-    // updateMassWhenScaleChanges일 때, weld·unweld는 늘(UE PostShapeChange → UpdateMassProperties).
-    const bool updateMass = change == ShapeChange::Weld || slot.updateMassOnShapeChange;
+    // updateMassWhenScaleChanges일 때, weld·unweld와 운동 규칙 교체는 늘(UE PostShapeChange →
+    // UpdateMassProperties — 시뮬레이션할 형상이 바뀌었다).
+    const bool updateMass = change != ShapeChange::Resize || slot.updateMassOnShapeChange;
     if (updateMass && slot.motion != BodyMotion::Static) {
         JPH::BodyLockWrite lock(system_.GetBodyLockInterface(), slot.body);
         if (lock.Succeeded()) {
@@ -891,8 +956,10 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
     slot.inner = shape.Value().inner;
     slot.massShift = bodyMass.shift;
     slot.scale = scale;
-    if (slot.motion == BodyMotion::Dynamic) {
+    // 운동 전환의 교체는 전환이 알린다.
+    if (slot.motion == BodyMotion::Dynamic && change != ShapeChange::Motion) {
         WarnSimulatedTriangleMesh(slot);
+        WarnComplexAsSimpleDynamic(slot);
     }
 
     // 부분이 바뀌면 부분 층·body 층(compound)·알림 표지를 다시 만든다(7.1.24절).

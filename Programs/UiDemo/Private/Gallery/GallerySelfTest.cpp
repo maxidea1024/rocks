@@ -1,12 +1,27 @@
 #include "GallerySelfTest.h"
+
+#include "ContentBrowser/BrowserAssetRow.h"
+#include "ContentBrowser/BrowserView.h"
+#include "Outliner/OutlinerRow.h"
+#include "Outliner/OutlinerView.h"
+
 #include <UiCore/ManualClock.h>
 #include <Core/ScopeExit.h>
 #include <UiCore/Styles/CoreStyles.h>
 
+#include <Core/Math/MathUtility.h>
+#include <UiFramework/Controls/Breadcrumb.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/InlineEditableText.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
@@ -23,6 +38,9 @@ constexpr float DragStep = 12;
 constexpr float SpinDragDistance = 40;
 constexpr double SpinExpressionResult = 20;
 constexpr StringView SpinExpression = "10+5*2";
+// Content Browser 시험의 프레임 진행(초 — 미룬 이름 편집 타이머)과 메뉴 자리 허용 오차(px)다.
+constexpr double BrowserFrameStepSeconds = 0.01;
+constexpr float BrowserPositionTolerance = 0.5f;
 
 enum Failure : int {
     LayoutFailed = 40,
@@ -52,7 +70,26 @@ enum Failure : int {
     NumericSamplesMissing = 64,
     SpinDragFailed = 65,
     SpinExpressionFailed = 66,
-    ComboRowHoverMissing = 67
+    ComboRowHoverMissing = 67,
+    OutlinerHierarchyFailed = 190,
+    OutlinerFilterFailed = 191,
+    OutlinerVisibilityFailed = 192,
+    OutlinerMenuFailed = 193,
+    BrowserTabFailed = 194,
+    BrowserSelectionFailed = 195,
+    BrowserFilterFailed = 196,
+    BrowserNavigationFailed = 197,
+    BrowserCreateFailed = 198,
+    BrowserImportFailed = 199,
+    BrowserSearchFailed = 200,
+    BrowserViewFailed = 201,
+    BrowserContextActionFailed = 202,
+    OutlinerRenameFailed = 204,
+    BrowserSplitterFailed = 207,
+    BrowserTileRenameFailed = 208,
+    BrowserHeaderFailed = 210,
+    BrowserContextPositionFailed = 212,
+    BrowserFolderRowFailed = 215
 };
 
 Optional<Vec2> Center(const Element* element) noexcept {
@@ -85,6 +122,504 @@ bool Drag(Application& app, Vec2 from, Vec2 to) noexcept {
     auto move = app.RoutePointer({PointerEventType::Move, to});
     auto up = app.RoutePointer({PointerEventType::Up, to});
     return step && move && up && up.Value();
+}
+
+Button* FindButton(Element& root, usize& index) noexcept;
+
+template <typename T>
+T* FindActive(Element& root) noexcept {
+    if (root.GetVisibility() == Visibility::Collapsed ||
+        root.GetVisibility() == Visibility::Hidden) {
+        return nullptr;
+    }
+
+    if (auto* match = ElementCast<T>(&root)) {
+        return match;
+    }
+
+    for (const auto& child : root.ActiveChildren()) {
+        if (auto* found = FindActive<T>(*child)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+TextLabel* FindLabel(Element& root, StringView text) noexcept {
+    if (root.GetVisibility() == Visibility::Collapsed ||
+        root.GetVisibility() == Visibility::Hidden) {
+        return nullptr;
+    }
+
+    if (auto* label = ElementCast<TextLabel>(&root); label && label->GetText() == text) {
+        return label;
+    }
+
+    for (const auto& child : root.ActiveChildren()) {
+        if (auto* found = FindLabel(*child, text)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+template <typename T>
+T* Ancestor(Element* node) noexcept {
+    for (; node; node = node->Parent()) {
+        if (auto* value = ElementCast<T>(node)) {
+            return value;
+        }
+    }
+
+    return nullptr;
+}
+
+bool ExerciseRename(Application& app, const Geometry& viewport, StringView existing,
+                    StringView replacement, bool cancel = false) noexcept {
+    auto run = [&](input::Key key) noexcept {
+        auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
+        return handled && handled.Value() && app.UpdatePaintCache(viewport, 1);
+    };
+    if (!run(input::Key::F2)) {
+        return false;
+    }
+
+    auto focus = app.GetFocus(0);
+    auto* editor = ElementCast<EditableText>(focus.Get());
+    if (!editor || editor->SelectedText() != existing) {
+        return false;
+    }
+
+    for (char letter : replacement) {
+        if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+            return false;
+        }
+    }
+
+    return editor->GetText() == replacement && run(cancel ? input::Key::Escape : input::Key::Enter);
+}
+
+uint64 OutlinerKey(OutlinerView& view, StringView label) noexcept {
+    for (const OutlinerItem& item : view.Model().Items()) {
+        if (item.label.View() == label) {
+            return item.id;
+        }
+    }
+
+    return OutlinerNoItem;
+}
+
+// 행 이름 칸 가운데다(단추가 아닌 자리 — 누르면 목록이 고른다).
+Optional<Vec2> OutlinerLabelPoint(const OutlinerView& view, uint64 key) noexcept {
+    OutlinerRow* row = view.RowFor(key);
+    return row ? Center(row->Label()) : Optional<Vec2>{};
+}
+
+bool PressOutlinerRow(Application& app, const OutlinerView& view, uint64 key,
+                      const Geometry& viewport,
+                      input::MouseButton button = input::MouseButton::Left) noexcept {
+    const auto point = OutlinerLabelPoint(view, key);
+    if (!point) {
+        return false;
+    }
+
+    PointerEvent event{PointerEventType::Down, *point};
+    event.button = button;
+    (void)app.RoutePointer(event);
+    event.type = PointerEventType::Up;
+    (void)app.RoutePointer(event);
+    return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+}
+
+// 문맥 메뉴(26.11절): World·액터·폴더 항목, 메뉴 Collapse All·Expand All.
+bool VerifyOutlinerMenus(Application& app, OutlinerView& view, const Geometry& viewport) noexcept {
+    MenuAnchor& menu = *view.ContextMenu();
+    const auto open = [&](uint64 key) noexcept -> Element* {
+        if (!PressOutlinerRow(app, view, key, viewport, input::MouseButton::Right) ||
+            !view.Tree()->IsSelected(key) || !menu.IsOpen()) {
+            return nullptr;
+        }
+
+        return menu.MenuContent();
+    };
+    const auto close = [&]() noexcept {
+        auto closed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+        return closed && closed.Value() && app.UpdatePaintCache(viewport, 1) && !menu.IsOpen();
+    };
+    const auto choose = [&](Element& content, StringView entry) noexcept {
+        const auto point = Center(FindLabel(content, entry));
+        return point && Click(app, *point) && app.UpdatePaintCache(viewport, 1) && !menu.IsOpen();
+    };
+
+    const uint64 world = view.Model().WorldId();
+    Element* worldMenu = open(world);
+    if (!worldMenu || !FindLabel(*worldMenu, "Create Folder") ||
+        !FindLabel(*worldMenu, "Collapse All") || FindLabel(*worldMenu, "Rename") || !close()) {
+        return false;
+    }
+
+    Element* actorMenu = open(OutlinerKey(view, "SkyLight"));
+    if (!actorMenu || !FindLabel(*actorMenu, "Rename") || !FindLabel(*actorMenu, "Delete") ||
+        !FindLabel(*actorMenu, "Hide") || FindLabel(*actorMenu, "Create Sub Folder") || !close()) {
+        return false;
+    }
+
+    Element* folderMenu = open(OutlinerKey(view, "Lighting"));
+    if (!folderMenu || !FindLabel(*folderMenu, "Create Sub Folder") ||
+        !choose(*folderMenu, "Collapse All") || view.Tree()->IsExpanded(world) ||
+        view.Tree()->ChildCount() != 1) {
+        return false;
+    }
+
+    // 모두 접으면 World만 보인다 — World 메뉴로 다시 모두 펼친다.
+    worldMenu = open(world);
+    return worldMenu && choose(*worldMenu, "Expand All") &&
+           view.Tree()->IsExpanded(OutlinerKey(view, "Lighting"));
+}
+
+int VerifyOutliner(Application& app, DockManager& area, OutlinerView* view,
+                   const Geometry& viewport) noexcept {
+    if (!view || !area.ActivateTab(GalleryWindow::OutlinerTab) ||
+        !app.UpdatePaintCache(viewport, 1)) {
+        return OutlinerHierarchyFailed;
+    }
+
+    TreeView& tree = *view->Tree();
+    const uint64 world = view->Model().WorldId();
+    const uint64 geometry = OutlinerKey(*view, "Geometry");
+    const uint64 lighthouse = OutlinerKey(*view, "Lighthouse");
+    const uint64 cube = OutlinerKey(*view, "Cube");
+    // 처음은 모두 펼침·이름 순(폴더 먼저)이고 바닥 줄은 액터 수다(26.11절).
+    if (tree.ChildCount() < 3 || tree.ItemAtRow(0).key != world || tree.ItemAtRow(1).depth != 1 ||
+        view->FooterText() != "11 actors" || !view->RowFor(lighthouse) || !view->RowFor(geometry)) {
+        return OutlinerHierarchyFailed;
+    }
+
+    // 보이기 눈 누름은 선택을 바꾸지 않고 숨긴다(26.10·26.11절).
+    const bool selectedBefore = tree.IsSelected(lighthouse);
+    auto eye = Center(view->RowFor(lighthouse)->EyeButton());
+    if (!eye || !Click(app, *eye) || !app.UpdatePaintCache(viewport, 1) ||
+        tree.IsSelected(lighthouse) != selectedBefore || !view->Model().IsHidden(lighthouse) ||
+        !view->RowFor(lighthouse)) {
+        return OutlinerVisibilityFailed;
+    }
+
+    // 펼침 화살표 누름은 접기만 하고 선택은 바꾸지 않는다.
+    const bool folderSelectedBefore = tree.IsSelected(geometry);
+    auto arrow = Center(view->RowFor(geometry)->ExpanderButton());
+    if (!arrow || !Click(app, *arrow) || !app.UpdatePaintCache(viewport, 1) ||
+        tree.IsExpanded(geometry) || tree.IsSelected(geometry) != folderSelectedBefore ||
+        tree.FindIndex(lighthouse)) {
+        return OutlinerHierarchyFailed;
+    }
+
+    // 폴더를 고르고 키: 오른쪽 = 펼침 → 첫 자식(이름 순 Cube), 왼쪽 = 부모 → 접기.
+    const auto navigate = [&](input::Key key) noexcept {
+        auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
+        return handled && handled.Value() && app.UpdatePaintCache(viewport, 1);
+    };
+    if (!PressOutlinerRow(app, *view, geometry, viewport) || !tree.IsSelected(geometry) ||
+        !navigate(input::Key::Right) || !tree.IsExpanded(geometry) ||
+        !navigate(input::Key::Right) || !tree.IsSelected(cube) || !navigate(input::Key::Left) ||
+        !tree.IsSelected(geometry) || !navigate(input::Key::Left) || tree.IsExpanded(geometry)) {
+        return OutlinerHierarchyFailed;
+    }
+
+    // 검색: "light"를 넣고 Enter(늦춘 바뀜을 바로 알린다) — 맞는 액터 넷(DirectionalLight·
+    // SkyLight·PointLight·Lighthouse)과 조상만, 모두 펼친다.
+    SearchBox& search = *view->Search();
+    auto searchPoint = Center(search.Box());
+    if (!searchPoint || !Click(app, *searchPoint)) {
+        return OutlinerFilterFailed;
+    }
+
+    constexpr StringView query = "light";
+    for (char letter : query) {
+        if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+            return OutlinerFilterFailed;
+        }
+    }
+
+    auto entered = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter));
+    if (!entered || !entered.Value() || !app.UpdatePaintCache(viewport, 1) ||
+        view->FooterText() != "Showing 4 of 11 actors" || !tree.IsExpanded(geometry) ||
+        !tree.FindIndex(lighthouse) || tree.FindIndex(cube)) {
+        return OutlinerFilterFailed;
+    }
+
+    // 지우기(X): 바로 알리고 검색 전 펼침(접힌 Geometry)으로 돌아간다.
+    auto clear = Center(search.ClearButton());
+    if (!clear || !Click(app, *clear) || !app.UpdatePaintCache(viewport, 1) ||
+        !search.GetText().IsEmpty() || view->FooterText() != "11 actors" ||
+        tree.IsExpanded(geometry) || tree.FindIndex(lighthouse)) {
+        return OutlinerFilterFailed;
+    }
+
+    if (!VerifyOutlinerMenus(app, *view, viewport)) {
+        return OutlinerMenuFailed;
+    }
+
+    // F2 이름 편집: 폴더 Gameplay → Spawn(폴더 먼저·이름 순으로 Lighting 뒤에 놓인다).
+    const uint64 gameplay = OutlinerKey(*view, "Gameplay");
+    const uint64 lighting = OutlinerKey(*view, "Lighting");
+    if (!PressOutlinerRow(app, *view, gameplay, viewport) || !tree.IsSelected(gameplay) ||
+        !ExerciseRename(app, viewport, "Gameplay", "Spawn") ||
+        OutlinerKey(*view, "Spawn") != gameplay) {
+        return OutlinerRenameFailed;
+    }
+
+    auto spawnIndex = tree.FindIndex(gameplay);
+    auto lightingIndex = tree.FindIndex(lighting);
+    if (!spawnIndex || !lightingIndex || spawnIndex.Value() < lightingIndex.Value()) {
+        return OutlinerRenameFailed;
+    }
+
+    return 0;
+}
+
+uint64 BrowserKey(BrowserView& view, StringView name) noexcept {
+    for (const BrowserItem& item : view.Model().Items()) {
+        if (item.name.View() == name) {
+            return item.id;
+        }
+    }
+
+    return BrowserNoItem;
+}
+
+// 자산 보기 항목 이름 칸을 누른다(clicks 2면 두 번 누르기). 누름·놓음 결과는 목록이 정한다.
+bool PressBrowserItem(Application& app, BrowserView& view, uint64 key, const Geometry& viewport,
+                      uint8 clicks = 1,
+                      input::MouseButton button = input::MouseButton::Left) noexcept {
+    BrowserAssetRow* row = view.AssetRowFor(key);
+    const auto point = row ? Center(row->Label()) : Optional<Vec2>{};
+    if (!point) {
+        return false;
+    }
+
+    PointerEvent event{PointerEventType::Down, *point};
+    event.button = button;
+    event.clickCount = clicks;
+    (void)app.RoutePointer(event);
+    event.type = PointerEventType::Up;
+    (void)app.RoutePointer(event);
+    return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+}
+
+int VerifyContentBrowser(Application& app, DockManager& dock, BrowserView* view, ManualClock& clock,
+                         const Geometry& viewport) noexcept {
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    // 다음 프레임 시작(미룬 이름 편집 타이머)까지 진행한다.
+    const auto nextFrame = [&]() noexcept {
+        clock.Advance(BrowserFrameStepSeconds);
+        app.BeginFrame();
+        return layout();
+    };
+    if (!view || !dock.ActivateTab(GalleryWindow::ContentBrowserTab) || !layout()) {
+        return BrowserTabFailed;
+    }
+
+    BrowserModel& model = view->Model();
+    // 처음은 Content: 하위 폴더 넷, 경로 All › Content, 뒤로 없음(26.12절).
+    if (view->CurrentFolder() != model.ContentId() || view->FooterText() != "4 items" ||
+        view->Path()->CrumbCount() != 2 || view->BackButton()->IsEnabled() ||
+        view->ViewMode() != BrowserViewMode::Tiles) {
+        return BrowserTabFailed;
+    }
+
+    // 분할 막대 왼쪽 폴더 트리는 고른 폴더를 표시한다.
+    TreeView& folders = *view->FolderTree();
+    if (!folders.IsSelected(model.ContentId()) || folders.GetGeometry().size.x <= 0 ||
+        folders.GetGeometry().size.x >= view->GetGeometry().size.x * 0.5f) {
+        return BrowserSplitterFailed;
+    }
+
+    // 이동: 폴더 두 번 누르기 → 경로·바닥 줄, 뒤로·앞으로, 경로 조각.
+    const uint64 starter = BrowserKey(*view, "StarterContent");
+    const uint64 materials = BrowserKey(*view, "Materials");
+    if (!PressBrowserItem(app, *view, starter, viewport) ||
+        !PressBrowserItem(app, *view, starter, viewport, 2) || view->CurrentFolder() != starter ||
+        view->Path()->CrumbCount() != 3 || view->FooterText() != "4 items" ||
+        !PressBrowserItem(app, *view, materials, viewport) ||
+        !PressBrowserItem(app, *view, materials, viewport, 2) ||
+        view->CurrentFolder() != materials || view->FooterText() != "3 items" ||
+        !folders.IsSelected(materials)) {
+        return BrowserNavigationFailed;
+    }
+
+    auto backPoint = Center(view->BackButton());
+    auto forwardPoint = Center(view->ForwardButton());
+    if (!backPoint || !forwardPoint || !Click(app, *backPoint) || !layout() ||
+        view->CurrentFolder() != starter || !Click(app, *forwardPoint) || !layout() ||
+        view->CurrentFolder() != materials || view->ForwardButton()->IsEnabled()) {
+        return BrowserNavigationFailed;
+    }
+
+    // 선택: 누르기 하나, Ctrl 누르기로 더하기(바닥 줄에 선택 수).
+    const uint64 brick = BrowserKey(*view, "M_Brick");
+    const uint64 marble = BrowserKey(*view, "M_Marble");
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
+    const bool added = PressBrowserItem(app, *view, brick, viewport) &&
+                       PressBrowserItem(app, *view, marble, viewport);
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
+    if (!added || view->FooterText() != "3 items (2 selected)") {
+        return BrowserSelectionFailed;
+    }
+
+    // 문맥 메뉴: 자산 항목 메뉴는 누른 자리에 열린다.
+    MenuAnchor& menu = *view->ContextMenu();
+    BrowserAssetRow* brickRow = view->AssetRowFor(brick);
+    const auto brickPoint = brickRow ? Center(brickRow->Label()) : Optional<Vec2>{};
+    if (!brickPoint ||
+        !PressBrowserItem(app, *view, brick, viewport, 1, input::MouseButton::Right) ||
+        !menu.IsOpen() || !menu.MenuContent()) {
+        return BrowserContextActionFailed;
+    }
+
+    const auto menuAt = menu.MenuPosition();
+    if (!menuAt || math::Abs(menuAt->x - brickPoint->x) > BrowserPositionTolerance ||
+        math::Abs(menuAt->y - brickPoint->y) > BrowserPositionTolerance) {
+        return BrowserContextPositionFailed;
+    }
+
+    if (!FindLabel(*menu.MenuContent(), "Show in Folder View") ||
+        !FindLabel(*menu.MenuContent(), "Copy Reference") ||
+        !FindLabel(*menu.MenuContent(), "Copy File Path") ||
+        FindLabel(*menu.MenuContent(), "New Folder")) {
+        return BrowserContextActionFailed;
+    }
+
+    auto closed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+    if (!closed || !closed.Value() || !layout() || menu.IsOpen()) {
+        return BrowserContextActionFailed;
+    }
+
+    // 이름 편집(F2 — 하나만 골랐을 때): M_Brick → M_Stone.
+    if (!PressBrowserItem(app, *view, marble, viewport) || !view->AssetView()->IsSelected(marble) ||
+        view->AssetView()->SelectedKeys().Size() != 1 ||
+        !ExerciseRename(app, viewport, "M_Marble", "M_Stone") ||
+        BrowserKey(*view, "M_Stone") != marble) {
+        return BrowserTileRenameFailed;
+    }
+
+    // Add > Material: 새 항목(저장 전)을 고르고 다음 프레임에 이름 편집이 열린다 — Esc로 둔다.
+    auto addPoint = Center(view->AddButton());
+    if (!addPoint || !Click(app, *addPoint) || !layout() || !view->AddButton()->IsOpen()) {
+        return BrowserCreateFailed;
+    }
+
+    auto materialEntry = Center(FindLabel(*view->AddButton()->MenuContent(), "Material"));
+    if (!materialEntry || !Click(app, *materialEntry) || !layout() || !nextFrame()) {
+        return BrowserCreateFailed;
+    }
+
+    const uint64 created = BrowserKey(*view, "NewMaterial");
+    const BrowserItem* createdItem = model.Find(static_cast<uint32>(created));
+    BrowserAssetRow* createdRow = view->AssetRowFor(created);
+    if (!createdItem || !createdItem->dirty || !view->AssetView()->IsSelected(created) ||
+        !createdRow || !createdRow->Label()->IsInEditMode()) {
+        return BrowserCreateFailed;
+    }
+
+    auto escaped = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+    if (!escaped || !layout() || createdRow->Label()->IsInEditMode()) {
+        return BrowserCreateFailed;
+    }
+
+    // Import는 지금 폴더에 Texture를 더하고, Save All은 저장 전 표시를 지운다.
+    auto importPoint = Center(view->ImportButton());
+    if (!importPoint || !Click(app, *importPoint) || !layout() ||
+        BrowserKey(*view, "NewTexture") == BrowserNoItem ||
+        view->FooterText() != "5 items (1 selected)") {
+        return BrowserImportFailed;
+    }
+
+    auto savePoint = Center(view->SaveAllButton());
+    if (!savePoint || !Click(app, *savePoint) || !layout() || model.AnyDirty()) {
+        return BrowserImportFailed;
+    }
+
+    // Delete 키는 고른 항목(가져온 Texture)을 지운다.
+    auto deleted = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete));
+    if (!deleted || !deleted.Value() || !layout() ||
+        BrowserKey(*view, "NewTexture") != BrowserNoItem || view->FooterText() != "4 items") {
+        return BrowserImportFailed;
+    }
+
+    // 검색: StarterContent 아래 모든 자산 중 "brick"(M_Brick·T_Brick), 폴더는 숨긴다.
+    view->Navigate(static_cast<uint32>(starter), true);
+    SearchBox& search = *view->Search();
+    auto searchPoint = Center(search.Box());
+    if (!layout() || !searchPoint || !Click(app, *searchPoint)) {
+        return BrowserSearchFailed;
+    }
+
+    constexpr StringView query = "brick";
+    for (char letter : query) {
+        if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+            return BrowserSearchFailed;
+        }
+    }
+
+    auto entered = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter));
+    if (!entered || !layout() || view->FooterText() != "2 items") {
+        return BrowserSearchFailed;
+    }
+
+    auto clear = Center(search.ClearButton());
+    if (!clear || !Click(app, *clear) || !layout() || view->FooterText() != "4 items") {
+        return BrowserSearchFailed;
+    }
+
+    // 필터: Material만(StarterContent 아래 넷 — M_Brick·M_Concrete·M_Stone·NewMaterial).
+    const Optional<usize> materialBit = BrowserModel::FilterIndex(browser_types::Material);
+    if (!materialBit) {
+        return BrowserFilterFailed;
+    }
+
+    view->SetFilter(*materialBit, true);
+    if (!layout() || view->FooterText() != "4 items") {
+        return BrowserFilterFailed;
+    }
+
+    view->SetFilter(*materialBit, false);
+    if (!layout() || view->FooterText() != "4 items") {
+        return BrowserFilterFailed;
+    }
+
+    // 목록 보기: 열 머리(Name·Type·Path)와 Type 정렬, 타일로 돌아가면 Name 오름차순(D14).
+    view->SetViewMode(BrowserViewMode::List);
+    HeaderRow& header = *view->Header();
+    if (!layout() || view->AssetView() == nullptr ||
+        !header.ColumnLayout(BrowserPathColumn).visible ||
+        header.ColumnLayout(BrowserTypeColumn).width <= 0) {
+        return BrowserHeaderFailed;
+    }
+
+    header.RequestSort(BrowserTypeColumn);
+    if (header.GetSortMode(BrowserTypeColumn) != ColumnSortMode::Ascending ||
+        header.GetSortMode(BrowserNameColumn) != ColumnSortMode::None) {
+        return BrowserViewFailed;
+    }
+
+    view->SetViewMode(BrowserViewMode::Tiles);
+    if (!layout() || header.GetSortMode(BrowserNameColumn) != ColumnSortMode::Ascending ||
+        header.GetSortMode(BrowserTypeColumn) != ColumnSortMode::None) {
+        return BrowserViewFailed;
+    }
+
+    // 경로 조각: Content로 간다.
+    view->Path()->ClickCrumb(1);
+    if (!layout() || view->CurrentFolder() != model.ContentId() ||
+        !folders.IsSelected(model.ContentId())) {
+        return BrowserFolderRowFailed;
+    }
+
+    return 0;
 }
 
 // within 안에 초점 외곽선(투명 채움 + Primary 또는 흰 외곽선 둥근 상자)이 있는지 본다.
@@ -225,6 +760,30 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return WidgetsNotForeground;
     }
 
+    const TextInputSamples& samples = gallery.TextInput();
+    if (!samples.box || !samples.value || !samples.error || !samples.multiLine) {
+        return TextInputMissing;
+    }
+
+    app.BeginFrame();
+    const MenuAnchor* marker = samples.error->ErrorMarker();
+    if (!marker || marker->IsOpen()) {
+        return ErrorPopupMissing;
+    }
+
+    if (int checked = VerifyOutliner(app, *area, gallery.Outliner(), viewport); checked != 0) {
+        return checked;
+    }
+
+    if (int checked = VerifyContentBrowser(app, *area, gallery.ContentBrowser(), clock, viewport);
+        checked != 0) {
+        return checked;
+    }
+
+    if (!area->ActivateTab(GalleryWindow::WidgetsTab) || !app.UpdatePaintCache(viewport, 1)) {
+        return TabSwitchFailed;
+    }
+
     // 행 0(Primary Button)의 활성 체크 상자를 끄면 행이 비활성이고, 버튼은 비활성 전용 brush
     // RB(Dropdown)를 효과 없이(알파 1) 그린다.
     const GalleryGrid* widgets = gallery.Widgets();
@@ -330,18 +889,21 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return LayoutFailed;
     }
 
-    // Text Input 묶음(Docs/Design/UiToolkit 22.9절). 오류 상자는 트리에 붙은 뒤 프레임 시작에
-    // 팝업을 연다(22.6절) — 오류 바탕(Error)이 팝업 안에 그려진다.
-    const TextInputSamples& samples = gallery.TextInput();
-    if (!samples.box || !samples.value || !samples.error || !samples.multiLine) {
-        return TextInputMissing;
+    // 오류 표지는 누르면 문구를 열고, 다시 누르면 닫는다(22.9절).
+    if (!Reveal(app, *marker, viewport) || marker->IsOpen()) {
+        return ErrorPopupMissing;
     }
 
-    app.BeginFrame();
+    const auto markerPoint = Center(marker);
+    if (!markerPoint || !Click(app, *markerPoint)) {
+        return ErrorPopupMissing;
+    }
+
     cache = app.UpdatePaintCache(viewport, 1);
-    const MenuAnchor* marker = samples.error->ErrorMarker();
-    if (!cache || !marker || !marker->IsOpen() || !marker->MenuContent() ||
-        !HasBox(*cache.Value(), *marker->MenuContent(), theme.Get(ThemeSlot::Error))) {
+    Element* popup = marker->MenuContent();
+    if (!cache || !marker->IsOpen() || !popup || !FindLabel(*popup, "Name is already in use") ||
+        !HasBox(*cache.Value(), *popup, theme.Get(ThemeSlot::Error)) || !Click(app, *markerPoint) ||
+        marker->IsOpen()) {
         return ErrorPopupMissing;
     }
 

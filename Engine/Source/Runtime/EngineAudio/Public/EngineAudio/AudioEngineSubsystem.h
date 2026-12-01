@@ -162,6 +162,26 @@ public:
     Result<void> SetBusDryLevel(const MixBusRef& bus, float level) noexcept;
     Result<void> SetBusSend(PlaybackHandle handle, const MixBusRef& bus, float level) noexcept;
 
+    // 버스 효과(Docs/Design/AudioSystem 3.47.6절)다. 다음 프레임 끝 묶음에 실린다. 장치가 없거나
+    // 제어가 서기 전이면 아무 일도 하지 않는다(Success — 믹스 명령과 같다).
+    // - SetBusEffectChainOverride: 버스의 효과 체인을 chain(MakeBusEffectChainValue)으로 바꾼다(UE
+    //   USoundSubmix::SetSubmixEffectChainOverride). 새 체인은 fadeSeconds 동안 0 → 1, 기본·이전
+    //   재정의 체인은 → 0이다. 버스가 아직 없어도 키로 남는다(그 버스는 처음부터 재정의로 시작).
+    //   chain.serial보다 새 UpdateBusEffectPreset 값이 있으면 그 값을 쓴다.
+    // - ClearBusEffectChainOverride: 재정의를 풀어 fadeSeconds 동안 기본 체인으로 돌아간다(UE
+    //   ClearSubmixEffectChainOverride).
+    // - UpdateBusEffectPreset: 그 프리셋(value.presetKey)으로 만든 모든 효과에 새 값을 게시한다(UE
+    //   USoundEffectPreset::UpdateSettings — 값은 BusEffectPreset::MakeEffectValue). delay 최대
+    //   길이가 바뀐 효과만 새로 만든다. 이 호출보다 먼저 만든 스냅숏으로 나중에 만드는 효과도 이
+    //   값을 쓴다. 프리셋 에셋 값도 같이 바꿔야 한다(이 호출보다 새 스냅숏은 에셋 값을 싣는다 —
+    //   UE는 프리셋 객체를 고친다).
+    // 오류: 빈 ref·사슬 검사 실패, 체인·값 검사 실패(ValidateBusEffectChainValue·
+    // ValidateBusEffectValue), fadeSeconds가 음수·비유한이면 InvalidArgument다.
+    Result<void> SetBusEffectChainOverride(const MixBusRef& bus, BusEffectChainRef chain,
+                                           float fadeSeconds) noexcept;
+    Result<void> ClearBusEffectChainOverride(const MixBusRef& bus, float fadeSeconds) noexcept;
+    Result<void> UpdateBusEffectPreset(const BusEffectValue& value) noexcept;
+
     // 엔진 기본 분류다(UE UAudioSettings::DefaultSoundClass — 3.43.1절). 분류가 없는 사운드의 다음
     // Play부터 쓴다. 빈 ref면 분류 없음이다. 오류: 사슬 검사 실패(ValidateSoundCategoryChain).
     Result<void> SetDefaultCategory(SoundCategoryChainRef chain) noexcept;
@@ -473,6 +493,8 @@ private:
     MixBusRef baseDefaultBus_;
     bool busSettingsDirty_ = false;
     Array<GameBusModifier> busModifiers_;
+    // audio.reverb.quad(시작 때 읽음 — 3.47.6절)다.
+    audio::ReverbQuadBehavior reverbQuad_ = audio::ReverbQuadBehavior::QuadMatched;
     // 이번 프레임 끝에 정한 차폐 허용(mute·audio.occlusion.disable이 아님)이다. 다음 프레임의 Play
     // 첫 검사와 요청 응답이 쓴다.
     bool occlusionEnabled_ = true;

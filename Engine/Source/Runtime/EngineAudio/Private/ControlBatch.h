@@ -7,6 +7,7 @@
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioSpatialization.h>
+#include <AudioAssets/BusEffectTypes.h>
 #include <AudioAssets/SoundSourceRef.h>
 
 // 게임 ↔ 제어 pipe 일괄 묶음이다(Docs/Design/AudioSystem 3.35.5절). 게임이 한 프레임 명령을 모아
@@ -36,7 +37,12 @@ enum class ControlCommandType : uint8 {
     // 분류 감쇠 거리 배수(3.43.6절 — categoryKey·assetValue·value·seconds).
     SetCategoryDistanceScale,
     // 재생 단위 버스 send(3.45.9절 — handle·busSends[0]).
-    SetBusSend
+    SetBusSend,
+    // 버스 효과 체인 재정의·해제(3.47.6절 — busKey·effectChain(해제면 null)·effectSerial·seconds).
+    SetBusEffectChainOverride,
+    ClearBusEffectChainOverride,
+    // 프리셋 값 갱신(3.47.6절 — effectChain의 entries[0]·effectSerial).
+    UpdateBusEffectPreset
 };
 
 struct ControlCommand {
@@ -86,6 +92,11 @@ struct ControlCommand {
     // Play: 재생 단위 버스 send. SetBusSend: busSends[0] 하나(3.45.7절).
     uint32 busSendCount = 0;
     PlayBusSend busSends[audio::MaxVoiceSends];
+    // 버스 효과 명령: 대상 버스 키, 체인 스냅숏(프리셋 갱신은 값 하나), 게임 쪽 생성 번호(같은
+    // 프리셋의 더 오래된 스냅숏보다 새 값 — NextMixBusSerial)다. fade는 seconds다.
+    uint64 busKey = 0;
+    BusEffectChainRef effectChain;
+    uint64 effectSerial = 0;
     // Stop.
     uint32 fadeFrames = 0;
     // SetParameter.

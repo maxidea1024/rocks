@@ -273,14 +273,14 @@ TEST(UiFramework_FocusOutlineFollowsMenuOpenCause) {
     REQUIRE(app.UpdatePaintCache(area, 1));
     // 키보드로 옮긴 초점에서 연 메뉴는 첫 항목에 외곽선을 잇고, 닫으면 그 원인으로 복원한다.
     REQUIRE(app.SetFocus(0, anchor.Value(), FocusCause::Navigation));
-    REQUIRE(anchor.Value()->OpenFocused(app, 0));
+    REQUIRE(anchor.Value()->OpenFocused(0));
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(app.GetFocus(0) == item.Value() && item.Value()->IsFocusOutlineVisible());
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
     CHECK(app.GetFocus(0) == anchor.Value() && anchor.Value()->IsFocusOutlineVisible());
     // 마우스로 잡은 초점에서 연 메뉴는 외곽선이 없다.
     REQUIRE(app.SetFocus(0, anchor.Value(), FocusCause::Pointer));
-    REQUIRE(anchor.Value()->OpenFocused(app, 0));
+    REQUIRE(anchor.Value()->OpenFocused(0));
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(app.GetFocus(0) == item.Value() && !item.Value()->IsFocusOutlineVisible());
     anchor.Value()->Close();
@@ -338,7 +338,7 @@ TEST(UiFramework_FocusOutlineMenuRestoreUsesLastInput) {
     REQUIRE(app.UpdatePaintCache(area, 1));
     // 마우스로 잡은 초점이라도 Enter(Navigation)로 열면 첫 항목에 외곽선이 있다.
     REQUIRE(app.SetFocus(0, anchor.Value(), FocusCause::Pointer));
-    REQUIRE(anchor.Value()->OpenFocused(app, 0, FocusCause::Navigation));
+    REQUIRE(anchor.Value()->OpenFocused(0, FocusCause::Navigation));
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(item.Value()->IsFocusOutlineVisible());
     // 메뉴 안을 마우스로 누른 뒤 닫으면 복원 초점에 외곽선이 없다(마지막 입력이 마우스).

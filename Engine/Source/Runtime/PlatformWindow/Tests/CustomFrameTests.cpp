@@ -163,6 +163,33 @@ TEST(PlatformWindow_WorkAreaAtReturnsMonitorWorkAreaInClientSpace) {
     CHECK(again.Value() == area.Value());
 }
 
+TEST(PlatformWindow_CentersCustomFrameInMonitorWorkArea) {
+    if (!Window::SupportsFrame(WindowFrame::Custom)) {
+        return;
+    }
+
+    SystemAllocator allocator;
+    auto window = Window::Create(allocator, {.title = "Centered",
+                                             .width = FrameWidth,
+                                             .height = FrameHeight,
+                                             .visible = false,
+                                             .frame = WindowFrame::Custom,
+                                             .centerInWorkArea = true});
+    REQUIRE(window);
+    const int32 width = static_cast<int32>(window.Value()->Width());
+    const int32 height = static_cast<int32>(window.Value()->Height());
+    auto area = window.Value()->WorkAreaAt({width / 2, height / 2});
+    REQUIRE(area);
+    const IntRect& work = area.Value();
+    const int32 left = -work.min.x;
+    const int32 top = -work.min.y;
+    const int32 right = work.max.x - width;
+    const int32 bottom = work.max.y - height;
+    CHECK(left >= 0 && top >= 0);
+    CHECK(right >= left && right - left <= 1);
+    CHECK(bottom >= top && bottom - top <= 1);
+}
+
 TEST(PlatformWindow_CustomFrameRejectedOnUnsupportedPlatforms) {
     if (Window::SupportsFrame(WindowFrame::Custom)) {
         return;

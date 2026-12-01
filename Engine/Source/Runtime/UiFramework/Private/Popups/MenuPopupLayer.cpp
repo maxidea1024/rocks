@@ -33,8 +33,13 @@ Result<void> MenuPopupLayer::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const auto local = inverse.Compose(anchor.render);
-    auto bounds = Geometry::Root(anchor.size, local).WindowBounds();
+    // OpenAt 지점이면 그 지점이 크기 0 anchor다(UE PushMenu SummonLocation — 26.9절).
+    const Optional<Vec2> summon = anchor_->summonPoint_;
+    const AffineTransform2D summonAt{
+        1, 0, 0, 1, summon ? summon->x : 0.0f, summon ? summon->y : 0.0f};
+    const auto local =
+        summon ? inverse.Compose(anchor.render.Compose(summonAt)) : inverse.Compose(anchor.render);
+    auto bounds = Geometry::Root(summon ? Vec2{} : anchor.size, local).WindowBounds();
     if (!bounds) {
         return Result<void>::Failure(bounds.Error());
     }

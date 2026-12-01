@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AudioAssets/BusEffectTypes.h>
 #include <AudioAssets/MixBusTypes.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -17,6 +18,8 @@ struct MixBusLinkValue {
     float wetLevel = 1.0f;
     float dryLevel = 0.0f;
     bool muteWhenBackgrounded = false;
+    // 효과 체인 스냅숏이다(null = 효과 없음·자동 비활성 기본 — 3.47.6절).
+    BusEffectChainRef effects;
 };
 
 // links[0]이 그 버스, links[depth − 1]이 루트(부모 없음 — Master에 붙는다)다. serial은 프로세스

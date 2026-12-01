@@ -22,6 +22,9 @@
 //   windows.Run(Move(window), area.Value());
 namespace rocks::ui::gallery {
 
+class BrowserView;
+class OutlinerView;
+
 class GalleryWindow {
 public:
     // 탭 ID다(레이아웃 저장에도 쓴다). UE 갤러리 탭 이름을 따른다.
@@ -32,6 +35,8 @@ public:
     static constexpr StringView BehaviorTab = "Behavior";
     static constexpr StringView EffectsTab = "Effects";
     static constexpr StringView IconsTab = "Icons";
+    static constexpr StringView OutlinerTab = "Outliner";
+    static constexpr StringView ContentBrowserTab = "Content Browser";
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
     // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
@@ -49,6 +54,10 @@ public:
 
     // 탭의 행 격자와 배치 탭의 도킹 영역이다(Create 뒤에만 유효하다 — self-test가 쓴다).
     const GalleryGrid* Widgets() const noexcept;
+    // 견본 Outliner 본체다(26.14절 — self-test 접근자).
+    OutlinerView* Outliner() const noexcept;
+    // 견본 Content Browser 본체다(26.14절 — self-test 접근자).
+    BrowserView* ContentBrowser() const noexcept;
     const TextInputSamples& TextInput() const noexcept;
     const CheckSamples& Checks() const noexcept;
     const NumericInputSamples& NumericInput() const noexcept;
@@ -70,6 +79,8 @@ private:
     LayoutPage layout_{};
     BehaviorPage behavior_{};
     EffectsPage effects_{};
+    SharedPtr<OutlinerView> outliner_;
+    SharedPtr<BrowserView> contentBrowser_;
 };
 
 } // namespace rocks::ui::gallery

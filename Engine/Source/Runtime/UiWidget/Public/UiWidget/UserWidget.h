@@ -23,7 +23,7 @@ public:
     Result<ObjectHandle> FindAnimation(ObjectRegistry& objects, Guid id) const noexcept;
     Result<ObjectHandle> FindAnimation(ObjectRegistry& objects, StringView name) const noexcept;
     Result<SharedPtr<UserWidgetAnimation>>
-    PlayAnimation(ObjectRegistry& objects, Application& app, Guid animation,
+    PlayAnimation(ObjectRegistry& objects, Guid animation,
                   WidgetAnimationPlayback options = {}) noexcept;
 
     // 현재 루트 아래의 NamedSlotWidget 이름을 정렬해 반환한다. 중첩 UserWidget은 자기 슬롯을 별도로
@@ -38,13 +38,14 @@ public:
     // 빈 핸들이면 제거한다. 교체에 실패하면 이전 내용과 슬롯의 네이티브 트리가 유지된다.
     Result<void> SetContentForSlot(ObjectRegistry& objects, StringView name,
                                    ObjectHandle content) noexcept;
-    // 화면에 연결된 Application이 재생 중인 애니메이션의 시간을 진행한다.
+    // 화면에 연결된 Application이 재생 중인 애니메이션의 시간을 진행한다(화면 트리에 붙은 뒤 부른다
+    // — 붙은 트리의 Application을 찾는다, 26.3절. 아니면 NotReady).
     // QueuePlayAnimation은 다음 프레임 시작까지 초기값과 시작 콜백 적용을 미룬다.
     Result<SharedPtr<UserWidgetAnimation>>
-    PlayAnimation(ObjectRegistry& objects, Application& app, const WidgetAnimation& clip,
+    PlayAnimation(ObjectRegistry& objects, const WidgetAnimation& clip,
                   WidgetAnimationPlayback options = {}) noexcept;
     Result<SharedPtr<UserWidgetAnimation>>
-    QueuePlayAnimation(ObjectRegistry& objects, Application& app, const WidgetAnimation& clip,
+    QueuePlayAnimation(ObjectRegistry& objects, const WidgetAnimation& clip,
                        WidgetAnimationPlayback options = {}) noexcept;
     void StopAllAnimations() noexcept;
     bool IsAnyAnimationPlaying() const noexcept;
@@ -96,7 +97,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "animations") ObjectRefArray<WidgetAnimation> animations_;
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "viewModel") ObjectRef<Object> viewModel_;
     ROCKS_NATIVE() SharedPtr<WidgetModelConnections> modelConnections_;
-    Result<SharedPtr<UserWidgetAnimation>> StartAnimation(ObjectRegistry& objects, Application& app,
+    Result<SharedPtr<UserWidgetAnimation>> StartAnimation(ObjectRegistry& objects,
                                                           const WidgetAnimation& clip,
                                                           WidgetAnimationPlayback&& options,
                                                           bool queued) noexcept;

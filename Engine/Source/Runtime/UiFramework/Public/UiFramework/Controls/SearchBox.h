@@ -1,0 +1,112 @@
+#pragma once
+
+#include <Core/Delegate.h>
+#include <Core/Optional.h>
+#include <Core/Text/String.h>
+#include <UiCore/Element.h>
+#include <UiCore/Styles/EditableTextBoxStyle.h>
+#include <UiFramework/Application/Platform.h>
+#include <UiFramework/Controls/SearchResultInfo.h>
+#include <UiFramework/Controls/TextCommitReason.h>
+
+namespace rocks::ui {
+
+class Button;
+class EditableTextBox;
+class Image;
+class TextLabel;
+class TextShaper;
+class UiTimer;
+
+// 검색 상자 값이다(UE SSearchBox·"SearchBox" 스타일 — Docs/Design/UiToolkit 26.6절): 아이콘 14,
+// 아이콘 왼쪽 여백 4, 늦춘 바뀜 알림 0.25초.
+inline constexpr float SearchBoxIconSize = 14.0f;
+inline constexpr float SearchBoxIconPadding = 4.0f;
+inline constexpr double SearchBoxChangeDelaySeconds = 0.25;
+inline constexpr StringView SearchBoxDefaultHint = "Search";
+
+// 모든 패널의 검색 칸이다(Docs/Design/UiToolkit 26.6절 — UE SSearchBox). 한 줄 편집 상자 왼쪽에
+// 돋보기(글자가 비었을 때)와 지우기 X 버튼(글자가 있을 때 — 누르면 비우고 바뀜·확정을 알린다)을
+// 둔다(X는 비우고 바뀜만 바로 알린 뒤 초점을 상자로 — 확정은 아니다, UE OnClearSearch). 초점이
+// 있는 동안 글자 바뀜 알림을 0.25초 늦추고(UE DelayChangeNotificationsWhileTyping),
+// 확정이 오면 대기 중인 바뀜을 먼저 알린다. 초점 받을 때 전체 선택, Esc는 되돌림이다. 검색 결과
+// 정보가 있으면 "n / m"과 이전·다음 화살표를 보인다(UE SearchResultData — 콜백 인자는 다음이면 참).
+// 스타일 키 "SearchBox"(편집 상자 스타일 — 외곽선 Secondary·Hover·Primary).
+//
+// 사용 예(Outliner):
+//   auto search = SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper, platform);
+//   (void)search.Value()->Initialize({.hint = "Search...", .fontSize = 13,
+//       .onTextChanged = Delegate<void(StringView)>::CreateLambda(
+//           [&](StringView text) noexcept { outliner.SetFilter(text); })});
+class ROCKS_UIFRAMEWORK_API SearchBox final : public Element {
+    ROCKS_UI_ELEMENT(SearchBox, Element)
+
+public:
+    struct Args {
+        StringView hint = SearchBoxDefaultHint;
+        StringView text{};
+        float fontSize = 0;
+        bool delayChanges = true;
+        double delaySeconds = SearchBoxChangeDelaySeconds;
+        Delegate<void(StringView)> onTextChanged{};
+        Delegate<void(StringView, TextCommitReason)> onTextCommitted{};
+        // 검색 결과 이동(이전 = 거짓, 다음 = 참)이다.
+        Delegate<void(bool)> onSearch{};
+    };
+
+    SearchBox(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;
+    ~SearchBox() noexcept override;
+
+    // 상자·아이콘·버튼을 만든다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니거나
+    // 늦춤이 음수·비유한이면 InvalidArgument다.
+    Result<void> Initialize(Args&& args) noexcept;
+    EditableTextBox* Box() const noexcept;
+    StringView GetText() const noexcept;
+    // 글자를 바꾼다(알리지 않는다 — 앱이 넣는 값).
+    Result<void> SetText(StringView text) noexcept;
+    // X 버튼과 같다: 비우고 바뀜을 바로 알린 뒤 초점을 상자로 돌린다(확정은 아니다 — UE
+    // OnClearSearch).
+    void Clear() noexcept;
+    // 검색 결과 정보다(없으면 "n / m"·화살표를 숨긴다).
+    void SetSearchResult(Optional<SearchResultInfo> result) noexcept;
+    // 시험: 대기 중인 늦춘 알림이 있는지, X 버튼, 결과 이동 버튼(다음이면 참).
+    bool HasPendingChange() const noexcept;
+    Button* ClearButton() const noexcept;
+    Button* ResultButton(bool next) const noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+
+private:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+    void ApplyBoxStyle() noexcept;
+    void HandleChanged(StringView text) noexcept;
+    void HandleCommitted(StringView text, TextCommitReason reason) noexcept;
+    void FlushPending() noexcept;
+    void RefreshIcons() noexcept;
+    Result<SharedPtr<Button>> MakeIconButton(VectorImageKey icon) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<TextShaper> shaper_;
+    Platform platform_;
+    float fontSize_ = 0;
+    bool initialized_ = false;
+    bool delayChanges_ = true;
+    double delaySeconds_ = SearchBoxChangeDelaySeconds;
+    EditableTextBoxStyle style_;
+    SharedPtr<EditableTextBox> box_;
+    SharedPtr<Image> glass_;
+    SharedPtr<Button> clear_;
+    SharedPtr<TextLabel> resultLabel_;
+    SharedPtr<Button> previous_;
+    SharedPtr<Button> next_;
+    Optional<SearchResultInfo> result_{};
+    SharedPtr<UiTimer> timer_;
+    String pending_;
+    bool hasPending_ = false;
+    Delegate<void(StringView)> changed_;
+    Delegate<void(StringView, TextCommitReason)> committed_;
+    Delegate<void(bool)> search_;
+};
+
+} // namespace rocks::ui

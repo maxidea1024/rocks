@@ -5,7 +5,8 @@
 
 namespace rocks::ui {
 
-// 보이는 행만 생성한다. TakeElement 전에 SetSource로 모델과 입력을 담당하는 Application을 연결한다.
+// 보이는 행만 생성한다. TakeElement 전에 SetSource로 모델을 연결한다(입력은 붙은 트리의
+// Application).
 ROCKS_CLASS()
 class ROCKS_UIWIDGET_API ListViewWidget : public ListViewBaseWidget {
     ROCKS_GENERATED_BODY()
@@ -15,7 +16,7 @@ public:
     using BindEntry = Delegate<Result<void>(Element&, ObjectHandle)>;
     // 목록이 항목 객체에 대한 강한 GC 참조를 갖는다. 화면 밖 행의 Element는 회수해 재사용한다.
     // create는 빈 행을 만들고 bind는 현재 객체에 맞춰 내용을 모두 덮어쓴다.
-    Result<void> UseObjectItems(ObjectRegistry& objects, Application& app, CreateEntry&& create,
+    Result<void> UseObjectItems(ObjectRegistry& objects, CreateEntry&& create,
                                 BindEntry&& bind) noexcept;
     Result<void> AddItem(ObjectRegistry& objects, ObjectHandle item) noexcept;
     Result<void> InsertItem(ObjectRegistry& objects, usize index, ObjectHandle item) noexcept;
@@ -30,8 +31,7 @@ public:
 protected:
     void ApplyProperties(Element& element) noexcept override;
     Result<SharedPtr<Element>>
-    CreateView(Allocator& allocator, Application& app,
-               const SharedRef<TableRowSource>& source) noexcept override;
+    CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept override;
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "items") ObjectRefArray<Object> items_;

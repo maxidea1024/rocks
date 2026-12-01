@@ -24,7 +24,8 @@ public:
     // 캐시를 끄면 현재 페이지와 전환에 사용 중인 페이지의 화면 트리만 보관한다.
     Result<void> SetCacheChildren(bool cache) noexcept;
     bool CacheChildren() const noexcept;
-    Result<void> BeginAutoScrolling(Application& app, float intervalSeconds = 10) noexcept;
+    // 화면 트리에 붙은 뒤 부른다(붙은 트리의 Application 타이머 — 26.3절). 아니면 NotReady다.
+    Result<void> BeginAutoScrolling(float intervalSeconds = 10) noexcept;
     void EndAutoScrolling() noexcept;
     MulticastDelegate<void()>& OnPagesChanged() noexcept;
     Result<ObjectHandle> AddChild(ObjectRegistry& objects, ObjectHandle page) noexcept override;

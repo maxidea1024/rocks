@@ -1188,6 +1188,58 @@ try
     ReportAlias("asset-info ignores a corrupt alias table", infoDirect.ExitCode == 0, infoDirect);
     File.Delete(aliasFile);
 
+    // 엔진 표(AssetSystem 4.7절 "EC1b 구현 세부" 3·8): 임시 엔진(--engine-dir)의 Config/AssetAliases.json.
+    // 목록은 /Game 표 다음 /Engine 표, remove는 경로의 마운트 표, 기본 prune은 엔진 표를 남기고
+    // --mount=Engine만 정리, 잘못된 --mount 값은 사용법 2, 엔진 표 줄은 {Engine}/Config.
+    string engineDirectory = Path.Combine(aliasDirectory, "Engine");
+    string engineConfig = Path.Combine(engineDirectory, "Config");
+    Directory.CreateDirectory(engineConfig);
+    Directory.CreateDirectory(Path.Combine(engineDirectory, "Content"));
+    string engineOption = $"--engine-dir={engineDirectory}";
+    string engineAliasFile = Path.Combine(engineConfig, "AssetAliases.json");
+    void WriteEngineAliases(params string[] entries) =>
+        File.WriteAllText(engineAliasFile, "{\"version\": 1, \"aliases\": [" + string.Join(", ", entries) + "]}\n");
+    WriteAliases(Alias("/Game/Al/Kept", heroId, "2100-01-01T00:00:00Z", 90));
+    WriteEngineAliases(
+        Alias("/Engine/Al/Old", missingId, "2000-01-01T00:00:00Z", 1),
+        Alias("/Engine/Al/Named", missingId, "2000-01-01T00:00:00Z", 1),
+        Alias("/Engine/Al/Live", missingId, "2100-01-01T00:00:00Z", 90));
+    ProcessResult bothListed = await RunAlias("asset-alias-list", projectOption, engineOption);
+    string expectedBoth =
+        $"/Game/Al/Kept {heroId} 2100-01-01T00:00:00Z 2100-04-01T00:00:00Z -> /Game/Al/Hero\n" +
+        $"/Engine/Al/Live {missingId} 2100-01-01T00:00:00Z 2100-04-01T00:00:00Z -> missing\n" +
+        $"/Engine/Al/Named {missingId} 2000-01-01T00:00:00Z 2000-01-02T00:00:00Z expired -> missing\n" +
+        $"/Engine/Al/Old {missingId} 2000-01-01T00:00:00Z 2000-01-02T00:00:00Z expired -> missing\n";
+    ReportAlias("asset-alias-list both tables", bothListed.ExitCode == 0 && bothListed.StdOut == expectedBoth &&
+        bothListed.StdErr.Length == 0, bothListed);
+    ProcessResult gamePrune = await RunAlias("asset-alias-prune", projectOption, engineOption);
+    ReportAlias("asset-alias-prune leaves the engine table", gamePrune.ExitCode == 0 &&
+        gamePrune.StdOut == "asset-alias-prune: 0 removed, 0 in use, 1 kept\n" &&
+        File.ReadAllText(engineAliasFile).Contains("/Engine/Al/Old", StringComparison.Ordinal), gamePrune);
+    File.WriteAllText(Path.Combine(engineConfig, "Engine.ini"), "[Startup]\nMap=\"/Engine/Al/Named\"\n");
+    ProcessResult enginePrune = await RunAlias("asset-alias-prune", "--mount=Engine", projectOption, engineOption);
+    ReportAlias("asset-alias-prune --mount=Engine", enginePrune.ExitCode == 0 &&
+        enginePrune.StdOut == "asset-alias-prune: 1 removed, 1 in use, 1 kept\n" &&
+        enginePrune.StdErr.Contains("asset-alias-prune: AliasInUse: {Engine}/Config/Engine.ini:2: warning /Engine/Al/Named is still named",
+            StringComparison.Ordinal) &&
+        !File.ReadAllText(engineAliasFile).Contains("/Engine/Al/Old", StringComparison.Ordinal) &&
+        File.ReadAllText(aliasFile).Contains("/Game/Al/Kept", StringComparison.Ordinal), enginePrune);
+    ProcessResult badMount = await RunAlias("asset-alias-prune", "--mount=Plugin", projectOption, engineOption);
+    ReportAlias("asset-alias-prune bad --mount", badMount.ExitCode == 2 &&
+        badMount.StdErr.StartsWith("usage: asset-alias-prune", StringComparison.Ordinal), badMount);
+    ProcessResult engineRemoved = await RunAlias("asset-alias-remove", "/Engine/Al/Named", projectOption, engineOption);
+    ReportAlias("asset-alias-remove /Engine", engineRemoved.ExitCode == 0 &&
+        engineRemoved.StdOut == "asset-alias-remove: removed /Engine/Al/Named\n" &&
+        !File.ReadAllText(engineAliasFile).Contains("/Engine/Al/Named", StringComparison.Ordinal) &&
+        File.ReadAllText(aliasFile).Contains("/Game/Al/Kept", StringComparison.Ordinal), engineRemoved);
+    File.WriteAllText(engineAliasFile, "{\"version\": 2, \"aliases\": []}");
+    ProcessResult engineCorrupt = await RunAlias("asset-alias-list", projectOption, engineOption);
+    ReportAlias("asset-alias-list corrupt engine table", engineCorrupt.ExitCode == 1 &&
+        engineCorrupt.StdErr.Contains("CorruptAliasTable: {Engine}/Config/AssetAliases.json: invalid version", StringComparison.Ordinal),
+        engineCorrupt);
+    File.Delete(engineAliasFile);
+    File.Delete(aliasFile);
+
     // 쓰기 실패: 별칭 표 자리가 디렉터리.
     WriteAliases(Alias("/Game/Al/Y", heroId, "2000-01-01T00:00:00Z", 1));
     ProcessResult beforeDirectory = await RunAlias("asset-alias-list", projectOption);

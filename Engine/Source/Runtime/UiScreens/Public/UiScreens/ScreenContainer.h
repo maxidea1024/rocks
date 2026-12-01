@@ -44,8 +44,9 @@ protected:
         Switcher
     };
     Result<void> ActivateAt(usize index) noexcept;
-    ScreenContainer(ObjectRegistry& objects, Application& application, uint32 userId,
-                    Order order) noexcept;
+    ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order) noexcept;
+    // 붙을 때 해체 대기열을 넣을 호스트 묶음을 기억한다(21.4절 — 소멸자는 트리에서 떨어진 뒤다).
+    void OnUiHostServicesChanged() noexcept override;
 
 private:
     using Switcher::SetActiveIndex;
@@ -70,7 +71,7 @@ private:
     bool ApplyDesiredFocus(Page& page, const Screen& screen) noexcept;
 
     ObjectRegistry& objects_;
-    Application& app_;
+    SharedPtr<UiHostServices> teardownHost_;
     uint32 userId_;
     Order order_;
     usize selected_ = 0;
@@ -88,14 +89,14 @@ class ROCKS_UISCREENS_API ScreenStack final : public ScreenContainer {
     ROCKS_UI_ELEMENT(ScreenStack, ScreenContainer)
 
 public:
-    ScreenStack(ObjectRegistry& objects, Application& app, uint32 userId) noexcept;
+    ScreenStack(ObjectRegistry& objects, uint32 userId) noexcept;
 };
 
 class ROCKS_UISCREENS_API ScreenQueue final : public ScreenContainer {
     ROCKS_UI_ELEMENT(ScreenQueue, ScreenContainer)
 
 public:
-    ScreenQueue(ObjectRegistry& objects, Application& app, uint32 userId) noexcept;
+    ScreenQueue(ObjectRegistry& objects, uint32 userId) noexcept;
 };
 
 } // namespace rocks::ui

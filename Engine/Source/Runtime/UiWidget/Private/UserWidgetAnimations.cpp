@@ -16,10 +16,13 @@ void UserWidgetAnimationSet::Remove(const UserWidgetAnimation* player) noexcept 
     }
 }
 
-Result<SharedPtr<UserWidgetAnimation>>
-UserWidget::StartAnimation(ObjectRegistry& objects, Application& app, const WidgetAnimation& clip,
-                           WidgetAnimationPlayback&& options, bool queued) noexcept {
-    if (!CachedElement()) {
+Result<SharedPtr<UserWidgetAnimation>> UserWidget::StartAnimation(ObjectRegistry& objects,
+                                                                  const WidgetAnimation& clip,
+                                                                  WidgetAnimationPlayback&& options,
+                                                                  bool queued) noexcept {
+    const SharedPtr<Element> live = CachedElement();
+    Application* app = live ? Application::Find(*live) : nullptr;
+    if (!app) {
         return Result<SharedPtr<UserWidgetAnimation>>::Failure(ErrorCode::NotReady);
     }
 
@@ -39,7 +42,7 @@ UserWidget::StartAnimation(ObjectRegistry& objects, Application& app, const Widg
     }
 
     auto& player = *made.Value();
-    auto bound = player.Bind(objects, app, *this, clip, Move(options), made.Value());
+    auto bound = player.Bind(objects, *app, *this, clip, Move(options), made.Value());
     if (!bound) {
         return Result<SharedPtr<UserWidgetAnimation>>::Failure(bound.Error());
     }
@@ -68,16 +71,15 @@ UserWidget::StartAnimation(ObjectRegistry& objects, Application& app, const Widg
 }
 
 Result<SharedPtr<UserWidgetAnimation>>
-UserWidget::PlayAnimation(ObjectRegistry& objects, Application& app, const WidgetAnimation& clip,
+UserWidget::PlayAnimation(ObjectRegistry& objects, const WidgetAnimation& clip,
                           WidgetAnimationPlayback options) noexcept {
-    return StartAnimation(objects, app, clip, Move(options), false);
+    return StartAnimation(objects, clip, Move(options), false);
 }
 
 Result<SharedPtr<UserWidgetAnimation>>
-UserWidget::QueuePlayAnimation(ObjectRegistry& objects, Application& app,
-                               const WidgetAnimation& clip,
+UserWidget::QueuePlayAnimation(ObjectRegistry& objects, const WidgetAnimation& clip,
                                WidgetAnimationPlayback options) noexcept {
-    return StartAnimation(objects, app, clip, Move(options), true);
+    return StartAnimation(objects, clip, Move(options), true);
 }
 
 void UserWidget::StopAllAnimations() noexcept {

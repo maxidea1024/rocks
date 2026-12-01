@@ -61,9 +61,9 @@ Result<void> MenuAnchorWidget::Open() noexcept {
                 : Result<void>::Failure(ErrorCode::NotReady);
 }
 
-Result<void> MenuAnchorWidget::OpenFocused(Application& app, uint32 user) noexcept {
+Result<void> MenuAnchorWidget::OpenFocused(uint32 user) noexcept {
     auto live = CachedElement();
-    return live ? StaticElementCast<MenuAnchor>(*live).OpenFocused(app, user, {})
+    return live ? StaticElementCast<MenuAnchor>(*live).OpenFocused(user, {})
                 : Result<void>::Failure(ErrorCode::NotReady);
 }
 

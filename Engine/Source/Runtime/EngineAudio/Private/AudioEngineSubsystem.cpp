@@ -173,7 +173,11 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     int32 rateSetting = 0;
     int32 voicesSetting = int32{DefaultMaxActiveVoices};
     int32 busesSetting = int32{audio::DefaultMaxBuses};
+    int32 effectsSetting = int32{audio::DefaultMaxEffects};
+    int32 reverbQuadSetting = static_cast<int32>(audio::ReverbQuadBehavior::QuadMatched);
     if (engine.Settings() != nullptr) {
+        effectsSetting = MixerMaxEffectsVar.Get();
+        reverbQuadSetting = ReverbQuadVar.Get();
         blockSetting = MixerBlockFramesVar.Get();
         bufferSetting = MixerBufferCountVar.Get();
         rateSetting = MixerSampleRateVar.Get();
@@ -206,6 +210,9 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     mixerConfig.maxVoices = maxVoices * MixerVoiceHeadroomFactor;
     // 버스 칸(Master 포함 — 3.45.3절)이다. CVar 범위가 [1, MaxMixerBuses]다.
     mixerConfig.maxBuses = static_cast<uint32>(busesSetting < 1 ? 1 : busesSetting);
+    // 버스 효과 칸이다(3.47.6절 — CVar 범위가 [1, MaxMixerEffects]).
+    mixerConfig.maxEffects = static_cast<uint32>(effectsSetting < 1 ? 1 : effectsSetting);
+    reverbQuad_ = static_cast<audio::ReverbQuadBehavior>(reverbQuadSetting);
 
     // 스트림 디코드 서비스(3.40.2절): 제어가 Inline이면 서비스도 Inline이다(제어 묶음이 펌프한다).
     int32 ringSetting = int32{audio::StreamRingMinFrames};
@@ -304,7 +311,7 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     }
 
     context_ = Move(context.Value());
-    return context_->Initialize(maxVoices);
+    return context_->Initialize(maxVoices, reverbQuad_);
 }
 
 Result<void> AudioEngineSubsystem::StartControl() noexcept {
@@ -909,6 +916,74 @@ Result<void> AudioEngineSubsystem::SetBusSend(PlaybackHandle handle, const MixBu
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::SetBusEffectChainOverride(const MixBusRef& bus,
+                                                             BusEffectChainRef chain,
+                                                             float fadeSeconds) noexcept {
+    if (!bus || !chain ||
+        !engine_audio_detail::IsFiniteInRange(fadeSeconds, 0.0f, NumericLimits<float>::Max())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateMixBusChain(*bus.Get()); !valid) {
+        return valid;
+    }
+
+    if (auto valid = ValidateBusEffectChainValue(*chain.Get()); !valid) {
+        return valid;
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::SetBusEffectChainOverride;
+    command.busKey = bus.Get()->Key();
+    // 값을 만든 때의 생성 번호다(손으로 만든 값은 지금 — 프리셋 갱신과 선후를 가린다).
+    command.effectSerial = chain.Get()->serial != 0 ? chain.Get()->serial : NextMixBusSerial();
+    command.effectChain = Move(chain);
+    command.seconds = fadeSeconds;
+    return PushMixCommand(command);
+}
+
+Result<void> AudioEngineSubsystem::ClearBusEffectChainOverride(const MixBusRef& bus,
+                                                               float fadeSeconds) noexcept {
+    if (!bus ||
+        !engine_audio_detail::IsFiniteInRange(fadeSeconds, 0.0f, NumericLimits<float>::Max())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateMixBusChain(*bus.Get()); !valid) {
+        return valid;
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::ClearBusEffectChainOverride;
+    command.busKey = bus.Get()->Key();
+    command.seconds = fadeSeconds;
+    return PushMixCommand(command);
+}
+
+Result<void> AudioEngineSubsystem::UpdateBusEffectPreset(const BusEffectValue& value) noexcept {
+    if (auto valid = ValidateBusEffectValue(value); !valid) {
+        return valid;
+    }
+
+    if (control_ == nullptr || drained_ || current_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 값 하나를 체인 스냅숏에 실어 넘긴다(제어 pipe가 마지막 참조를 놓는다).
+    auto made = SharedPtr<BusEffectChainValue>::TryMake(allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    made.Value().Get()->count = 1;
+    made.Value().Get()->entries[0] = value;
+    ControlCommand command;
+    command.type = ControlCommandType::UpdateBusEffectPreset;
+    command.effectChain = BusEffectChainRef(made.Value());
+    command.effectSerial = NextMixBusSerial();
+    return PushMixCommand(command);
 }
 
 Result<void> AudioEngineSubsystem::SetDefaultCategory(SoundCategoryChainRef chain) noexcept {

@@ -40,12 +40,14 @@ public:
     // 켬(입력 칸은 대개 다시 입력한다), 여러 줄 상자는 기본 끔이다. Initialize 앞뒤 언제든 부른다.
     void SetSelectAllTextWhenFocused(bool enabled) noexcept;
 
-    // 오류를 표시한다(UE SEditableTextBox::SetError). 빈 Text로 지운다. 부를 때마다 오류가 있으면
+    // 오류를 표시한다(UE SEditableTextBox::SetError). 빈 Text로 지운다. 기본 동작은 오류가 있으면
     // 팝업을 열고(열려 있으면 문구를 바꾼다) 없으면 닫는다(UE SPopupErrorText::SetError). 팝업은
     // 초점을 뺏지 않는다. 팝업 호스트(Overlay)가 있는 트리에 아직 붙지 않았으면 붙을 때 다음
     // 프레임 시작에 연다. 실패: shaper 없음 NotReady, 셰이핑·할당 실패는 그 오류(실패하면 이전
     // 오류를 그대로 둔다).
     Result<void> SetError(const Text& message) noexcept;
+    // 끄면 오류를 설정하거나 트리에 붙여도 표지만 보인다. 이미 열린 팝업은 새 오류 문구를 따라간다.
+    void SetAutoOpenErrorPopup(bool enabled) noexcept;
     bool HasError() const noexcept;
     const Text& ErrorText() const noexcept;
     // 오류 표지(누르면 팝업을 여닫는 MenuAnchor)다. 오류가 없거나 Initialize 전이면 nullptr이다.
@@ -110,6 +112,7 @@ private:
     // 초점 받음의 전체 선택이다(22장 — 한 줄 기본 켬).
     bool selectAllOnFocus_ = false;
     bool styleExplicit_ = false;
+    bool autoOpenErrorPopup_ = true;
     // 프레임 동작 대기열에 팝업 열기가 들어 있다(한 상자에 하나). 넣은 묶음과 그 버림 세대를
     // 기억한다 — 대기열이 버려졌으면 다시 붙을 때 새로 넣는다(22.6절).
     bool popupQueued_ = false;

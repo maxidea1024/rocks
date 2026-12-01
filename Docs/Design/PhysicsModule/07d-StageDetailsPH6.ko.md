@@ -268,3 +268,23 @@ UE 근거: 형상 질의 표지(`FBodyInstance::BuildBodyFilterData` — `BodyIn
 - Jolt가 퇴화·중복 삼각형을 버리면(`MeshShapeSettings::Sanitize`) 버린 수를 Warning으로 남긴다.
 
 **PH6d1a 시험.** PA06(삼각형 A(100,0,0)·B(100,10,0)·C(100,0,10), (0,2,2)에서 +X ray — 앞면 hit, 거리 100, normal (−1,0,0)), PA11(scale (1,−1,1), (0,−2,2)에서 +X — 앞면 hit, normal (−1,0,0)), PA09(지역 원점에서 10⁹ cm 떨어진 곳의 PA06), 질의 역할(단순 전용 원소는 `traceComplex` 질의에 안 맞고 complex 전용 원소는 단순 질의에 안 맞는다), Kinematic 삼각형 메시 body, 잘못된 삼각형 거부(Warning). 장면 시험은 뒷면 무시 ray로 앞면을 가리고 뒤에서 쏜 ray가 맞지 않음을 본다(PA06·PA11). 원소 center·rotation(거울 scale 포함)을 한 번만 굽는지, 메시가 질량·질량 중심에 들지 않는지(메시만이면 UE 대체 질량), 컴포넌트 sweep이 메시를 쓰지 않는지.
+
+**PH6d1b 메시 삼각형 읽기(WorldIntegration `ReadStaticMeshLoadInfo`).**
+- 읽을지: complexity(`Default`는 프로젝트 기본 `SimpleAndComplex`)가 `SimpleAsComplex`이고 단순 형상(구·상자·캡슐·테이퍼드 캡슐·convex — 미룬 convex 포함, UE `SimpleShapeCount`)이 있으면 읽지 않는다(UE `bMakeComplexGeometry`).
+- 어디서: `lodForCollision`을 [0, LOD 수 − 1]로 자른 렌더 LOD의 bulk(UE `GetPhysicsTriMeshData`). 충돌 켠 섹션(`enableCollision`)의 삼각형만, 정점은 LOD의 Float3 위치 전부(쓰지 않는 정점은 Jolt가 버린다). 삼각형마다 v0·v1을 바꿔 기하 앞면 순서로 둔다(UE `bFlipNormals` — `StaticMesh.cpp:9343`, PA06). 충돌 켠 삼각형이 없으면 삼각형이 없다.
+- 검사: 먼저 `ValidateStaticMeshRenderData`(렌더 데이터 전체 — 충돌 LOD가 아닌 LOD의 손상도 로드 실패다, 렌더 연결이 같은 검사로 거부한다), bulk를 읽은 뒤 `ValidateStaticMeshIndices`. 손상은 그 오류와 Warning(손상 LOD·항목과 읽던 충돌 LOD) — convex bulk처럼 로드 실패. package가 없으면 `InvalidArgument`.
+- 미룸(사본에 이유 `TriangleMeshDeferral`를 남기고 넣은 컴포넌트마다 Warning — 7.1.26절 미룬 형상과 같다): Release 구성(실행 중 메시 형상 없음 — 쿠킹 형상 PH6e), 스트리밍 LOD bulk(`Package::BulkBytes`가 `Unsupported` — 메모리에 없다, 범위 읽기·쿠킹 형상은 PH6e), stream 없는 LOD(장치 없는 프로파일 쿠킹 — 전용 서버의 complex 충돌은 쿠킹 형상 PH6e), 렌더 LOD 없음(에디터 패키지 — 원본에서 쿠킹하는 것은 PH6e). 미루면 `SimpleAndComplex`·`ComplexAsSimple` 메시는 `traceComplex` 질의에 맞는 형상이 없다(Warning이 알린다).
+- 사본: `StaticMeshLoadInfo::triangles`(`SharedPtr<TriangleMeshData>`, 메시 공간 cm)와 `deferredTriangles`. 컴포넌트 사본은 convex처럼 컴포넌트 할당기로 깊게 복사한다(인스턴스 사이 공유는 PH6e).
+- 아직 없는 UE 기능(PH6e와 함께): 다른 메시를 complex 충돌로 쓰기(`ComplexCollisionMesh` — 에디터 전용 값으로 보존), 삼각형별 물리 재질(면 `MaterialIndices`).
+
+**PH6d1b complexity 분기(`StaticMeshComponent::BuildBodyGeometry`).** 쓰임 c(`Default`는 `SimpleAndComplex`)로 원소 질의 역할을 정한다(UE `BuildBodyFilterData` — `BodyInstance.cpp:4871–4877`).
+- 단순 원소: `simpleQuery` 참, `complexQuery`는 c가 `SimpleAsComplex`일 때만(UE `SimpleShapeFilterData`).
+- 삼각형 메시 원소(삼각형이 있을 때): `complexQuery` 참, `simpleQuery`는 c가 `ComplexAsSimple`일 때만(UE `ComplexShapeFilterData`) — 단순 역할이 없으면 질의 전용(PH6d1a 시뮬레이션 규칙).
+- `ComplexAsSimple`이고 삼각형이 있으면 UE는 단순 형상을 만들지 않는다(`bMakeSimpleGeometry`). Jolt `MeshShape`는 동적 body에서 시뮬레이션하지 않으므로(어댑터 경계 4절) 원소 운동 규칙 `BodyElementMotionRule`을 둔다: 단순 원소는 `DynamicOnly`(Dynamic body에서만 질의·시뮬레이션·질량에 든다), 메시는 `NoSimpleWhenDynamic`(Dynamic body에서는 단순 역할이 없다). 그래서 정적·Kinematic body는 UE와 같고, Dynamic body는 단순 형상이 시뮬레이션한다(UE는 Chaos 동적 trimesh로 시뮬레이션하고 PIE 경고 `SimComplexAsSimple` — `BodyInstance.cpp:2702`).
+
+**PH6d1b Physics 운동 규칙.**
+- 형상 빌더(`MakeBodyShape`)가 body 운동으로 실효 역할(`EffectiveElementRoles` — 질의 bit·잎 단순 역할·질량 밀도)을 정한다. weld 부분도 루트 body 운동을 따른다(같은 body).
+- `SetBodyMotion`이 Dynamic과 그 밖 사이를 바꾸면 규칙 원소가 있는 body는 형상을 다시 만든다(`ShapeChange::Motion` — 깨우지 않고(깨움은 전환의 wake가 정한다) 질량을 늘 다시 계산한다, `updateMassWhenScaleChanges`와 무관). Dynamic으로 갈 때는 운동 종류를 바꾸기 전에 바꾼다. 실패하면 이전 형상을 두고 Warning `BodyShapeRebuildFailed`.
+- 규칙 원소가 있는 body가 Dynamic으로 만들어지거나 바뀌거나 weld·크기 변경되면 Warning이다(UE PIE 경고에 대응): 단순 형상이 메시 대신 시뮬레이션한다, 또는 단순 형상이 없어 시뮬레이션 충돌이 없다.
+
+**PH6d1b 시험.** 렌더 LOD(섹션 둘 — 하나는 충돌 끔, 16비트·32비트 index)에서 읽은 정점·index(v0·v1 교환·끈 섹션 제외·`lodForCollision` 끝 너머·음수 자름), complexity 넷(`Default`·값 `SimpleAndComplex` 같음)의 역할(단순·complex trace가 맞는 원소 — 상자 + PA06 메시), `SimpleAsComplex`에 단순 형상이 없으면 메시를 읽음, 손상 index(로드 실패·Warning), stream 없는 LOD 미룸(Warning — 스트리밍 LOD 미룸은 시험 rig에 sidecar 출력이 없어 범위 읽기를 하는 PH6e에서 시험), `ComplexAsSimple`의 시뮬레이션 켬·끔(역할 바뀜·물리 Warning 하나)과 처음부터 Dynamic(단순 형상 있음·없음 Warning). 장면: 운동 규칙 원소의 질의·질량(크기 변경 질량 끔이어도 다시 계산)·깨우지 않음, weld 자식이 루트 운동을 따름.
