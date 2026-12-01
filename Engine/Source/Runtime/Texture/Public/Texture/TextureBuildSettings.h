@@ -37,8 +37,9 @@ struct TextureBuildSettings {
     ROCKS_PROPERTY() bool padWithBorderColor = false;
     ROCKS_PROPERTY() uint32 resizeX = 0;
     ROCKS_PROPERTY() uint32 resizeY = 0;
-    // SimpleAverage·NoMipmaps·Unfiltered·Sharpen0–10·Blur1–5 하나다(FromTextureGroup은 그룹 값으로,
-    // Cube가 아닌 Angular는 SimpleAverage로 바뀐 뒤 — 12.18 TP1).
+    // SimpleAverage·NoMipmaps·Unfiltered·Sharpen0–10·Blur1–5·LeaveExistingMips·Angular(TextureCube만)
+    // 하나다(FromTextureGroup은 그룹 값으로, Cube가 아닌 Angular는 SimpleAverage로 바뀐 뒤 — 12.18
+    // TP1·TP5a·TP6).
     ROCKS_PROPERTY()
     TextureMipGenSettings mipGenSettings = TextureMipGenSettings::SimpleAverage;
     ROCKS_PROPERTY() bool preserveBorder = false;
@@ -109,6 +110,9 @@ struct TextureBuildSettings {
     // ASTC 블록 크기를 정하는 압축 품질이다(12.16.2·12.17.8 7 — Android만 본다).
     ROCKS_PROPERTY()
     TextureCompressionQuality compressionQuality = TextureCompressionQuality::Default;
+    // YCoCg 블록 스케일(UE bApplyYCoCgBlockScale — 텍스처 compressionYCoCg, 12.18 TP7): 4×4
+    // 블록마다 R·G를 128/255 둘레로 늘리고 배율을 B에 쓴다.
+    ROCKS_PROPERTY() bool applyYCoCgBlockScale = false;
 };
 
 } // namespace rocks

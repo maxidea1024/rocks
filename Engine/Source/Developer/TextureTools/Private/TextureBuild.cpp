@@ -130,10 +130,16 @@ uint32 CookDroppedMips(const TextureBuildSettings& settings, uint32 width, uint3
 }
 
 // 빌드가 처리하는 mip 생성 설정인지다(해석 뒤 값 — 12.18 TP1: Sharpen·Blur 포함, TP5a:
-// LeaveExistingMips, Cube Angular는 계약).
-bool BuildableMipGen(TextureMipGenSettings mipGen) noexcept {
+// LeaveExistingMips, TP6: Angular는 TextureCube만 — 그 밖은 해석이 SimpleAverage로 바꾼다).
+bool BuildableMipGen(TextureMipGenSettings mipGen, TextureDimension dimension) noexcept {
     return mipGen != TextureMipGenSettings::FromTextureGroup &&
-           mipGen != TextureMipGenSettings::Angular;
+           (mipGen != TextureMipGenSettings::Angular || dimension == TextureDimension::TextureCube);
+}
+
+// Angular 사슬인지다(UE TCM 4617–4631 — 만들 mip이 있을 때만, 복사 mip은 1개).
+bool AngularChain(const TextureBuildSettings& settings, uint32 chain) noexcept {
+    return settings.mipGenSettings == TextureMipGenSettings::Angular &&
+           settings.dimension == TextureDimension::TextureCube && chain > 1;
 }
 
 // 원본 mip m의 한 축 크기다(max(1, n >> m) — 32비트 이상 밀면 1).
@@ -280,6 +286,13 @@ SizePlan PlanSizes(const TextureBuildSettings& settings) noexcept {
     if (settings.mipGenSettings == TextureMipGenSettings::LeaveExistingMips &&
         settings.sourceMips == 1) {
         plan.chain = 1;
+    }
+
+    // Angular 사슬은 2의 거듭제곱으로 내린 크기 1 << (사슬 − 1)부터다(12.18 TP6 — UE
+    // GetOutputMipInfo는 반영하지 않는다, UE와 다른 점).
+    if (AngularChain(settings, plan.chain)) {
+        plan.fitX = 1u << (plan.chain - 1);
+        plan.fitY = plan.fitX;
     }
 
     plan.dropped = CookDroppedMips(settings, plan.fitX, plan.fitY, plan.chain);
@@ -498,12 +511,12 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     }
 
     // Angular는 Cube에만 뜻이 있다(UE GetMipGenSettings TextureLODSettings.cpp 417 — CubeArray도
-    // SimpleAverage). Cube Angular는 12.18 TP6까지 계약이다.
+    // SimpleAverage). Cube Angular는 Angular 필터다(12.18 TP6).
     if (mipGen == TextureMipGenSettings::Angular && dimension != TextureDimension::TextureCube) {
         mipGen = TextureMipGenSettings::SimpleAverage;
     }
 
-    if (!BuildableMipGen(mipGen)) {
+    if (!BuildableMipGen(mipGen, dimension)) {
         return Fail(result, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
                     static_cast<uint64>(mipGen));
     }
@@ -583,6 +596,9 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.compressionNoAlpha = texture.compressionNoAlpha != 0;
     out.compressionForceAlpha = texture.compressionForceAlpha != 0;
     out.compressionQuality = texture.compressionQuality;
+    // YCoCg 블록 스케일은 층 0 형식 설정 — 텍스처 자신의 칸이다(UE TDD 874·GetLayerFormatSettings,
+    // 12.18 TP7).
+    out.applyYCoCgBlockScale = texture.compressionYCoCg != 0;
     out.lodGroup = texture.lodGroup;
     // 합성(12.18 TP4 — UE TDD 1332–1337·TextureDerivedDataTask 1374–1378): 참조 텍스처가 있고
     // 모드가 켜졌으면 텍스처 값이다. CPU에서 읽는 텍스처는 합성 데이터를 만들지 않는다. 참조 원본이
@@ -713,7 +729,7 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
         return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, slices);
     }
 
-    if (!BuildableMipGen(settings.mipGenSettings)) {
+    if (!BuildableMipGen(settings.mipGenSettings, settings.dimension)) {
         return Fail(out, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
                     static_cast<uint64>(settings.mipGenSettings));
     }
@@ -931,10 +947,14 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     }
 
     const uint32 copies = noMips || !leaveExisting || shrink ? 1 : use.used - use.start;
-    const uint32 dropped = CookDroppedMips(settings, level.width, level.height, chain);
+    // Angular 사슬의 mip 0 크기는 1 << (사슬 − 1)이다(12.18 TP6).
+    const bool angular = AngularChain(settings, chain);
+    const uint32 topX = angular ? 1u << (chain - 1) : level.width;
+    const uint32 topY = angular ? topX : level.height;
+    const uint32 dropped = CookDroppedMips(settings, topX, topY, chain);
     // 크기 계획과 실제 사슬이 같아야 한다(상위 mip 크기 규칙이 이 값으로 형식을 골랐다).
-    if (chain != plan.chain || dropped != plan.dropped || level.width != plan.fitX ||
-        level.height != plan.fitY || copies > chain) {
+    if (chain != plan.chain || dropped != plan.dropped || topX != plan.fitX || topY != plan.fitY ||
+        copies > chain) {
         return Fail(out, AssetDiagnosticCode::None, ErrorCode::InvalidArgument, 0);
     }
     if (auto reserved = out.mips.TryReserve(chain - dropped); !reserved) {
@@ -962,9 +982,16 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     }
 
     // 모자란 사슬은 마지막 복사 mip에서 만든다(UE TCM 4636–4643 — 자리는 위에서 chain개 예약했다).
-    if (auto made = GenerateMipChain(allocator, mipParams, mips[copies - 1], chain - copies, mips,
-                                     execution);
-        !made) {
+    // Angular는 사슬 전체를 Angular 필터로 다시 만든다(UE TCM 4617–4631 — 12.18 TP6).
+    if (angular) {
+        if (auto made = texture_build_detail::build_angular::GenerateAngularMips(allocator, mips,
+                                                                                 chain, execution);
+            !made) {
+            return Fail(out, AssetDiagnosticCode::None, made.Error(), 0);
+        }
+    } else if (auto made = GenerateMipChain(allocator, mipParams, mips[copies - 1], chain - copies,
+                                            mips, execution);
+               !made) {
         return Fail(out, AssetDiagnosticCode::None, made.Error(), 0);
     }
 
@@ -984,6 +1011,13 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     // 6b. 채널 복제(UE — NormalizeNormals 뒤 모든 mip, 12.17절 TD6).
     for (Level& mip : mips) {
         Replicate(mip, choice.replicate);
+    }
+
+    // 6b2. YCoCg 블록 스케일(12.18 TP7 — UE BuildTextureMips 끝 4710, 합성 앞, 모든 mip).
+    if (settings.applyYCoCgBlockScale) {
+        for (Level& mip : mips) {
+            texture_build_detail::build_adjust::ApplyYCoCgBlockScale(mip);
+        }
     }
 
     // 6d. 합성(12.18 TP4 — UE BuildTexture 3930–3962: 참조 원본으로 법선 사슬을 만들고 본 사슬

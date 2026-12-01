@@ -70,6 +70,8 @@ struct EditorPackageSetConfig {
     usize observerMaxKeys = ReferenceObserver::DefaultMaxKeys;
     // bulk 파일 핸들 캐시 용량이다(0이면 InvalidArgument).
     usize fileCacheCapacity = DefaultPackageFileCacheCapacity;
+    // 엔진 쓰기 잠금 대기다(BeginEngineWrite — 시험은 0으로 줄여 Busy를 바로 본다).
+    uint32 engineWriteWaitMilliseconds = EngineWriteLockWaitMilliseconds;
 };
 
 // 열기·저장 경고 종류다.
@@ -462,6 +464,18 @@ public:
     Result<void> DetachUnder(AssetMount mount, StringView fromFile,
                              AssetDiagnostic* failure = nullptr) noexcept;
 
+    // `/Engine` 쓰기 구간을 연다·닫는다(4.7절 5 "EC1b 구현 세부" 1). 바깥 구간이 엔진 쓰기 잠금을
+    // 잡고(config.engineWriteWaitMilliseconds 대기 — 못 잡으면 Busy) 안쪽은 깊이만 센다. 엔진 전용
+    // 배치(주 잠금이 엔진 잠금)·엔진 디렉터리 없는 배치는 잡지 않는다. 오류: AcquireEngine의 오류.
+    // EditorEngineWrite가 짝을 맞춘다.
+    Result<void> BeginEngineWrite() noexcept;
+    void EndEngineWrite() noexcept;
+
+    // 엔진 쓰기 구간의 잠금이다(구간 밖이면 쥐지 않은 잠금 — 엔진 별칭 표 쓰기의 확인에 쓴다).
+    const AssetDatabaseLock& EngineWriteLock() const noexcept {
+        return engineLock_;
+    }
+
     // 관찰자에 쌓인 패키지 사이 강한 간선 변화를 간선 표에 적용한다(7.1절 17 A2e3). 묶음을 쌍별로
     // 합친 뒤 표 용량을 먼저 잡고 무할당으로 적용한다. Open(새 패키지)·Create·Save·Close가 시작할
     // 때 부르므로(실패하면 그 호출이 아무것도 바꾸지 않고 그 오류) 관찰자는 그 호출 사이의 편집만
@@ -582,11 +596,49 @@ private:
     // 열린 패키지 정보(id 순)와 그 RootRef(같은 순서)다.
     Array<EditorPackageInfo> open_;
     Array<RootRef<Object>> roots_;
+    // 엔진 쓰기 구간의 잠금과 깊이다(BeginEngineWrite).
+    AssetDatabaseLock engineLock_;
+    uint32 engineWriteDepth_ = 0;
     // 패키지 사이 강한 간선 다중도 표와 꺼냈지만 아직 적용하지 못한 관찰자 묶음이다.
     HashMap<EditorEdgeKey, int64> edges_;
     Array<ReferenceEdgeDelta> pendingEdges_;
     // Create가 초기화를 부르는 동안이다(그 안의 Create·Save는 Busy).
     bool creating_ = false;
+};
+
+// `/Engine` 쓰기 구간이다(EditorPackageSet::BeginEngineWrite·EndEngineWrite 짝 — 4.7절 5). Begin이
+// mount가 Engine일 때만 연다. 소멸자가 닫는다.
+//
+// 사용 예:
+//   EditorEngineWrite engineWrite(set);
+//   if (auto begun = engineWrite.Begin(path.GetMount()); !begun) { return begun; }
+class EditorEngineWrite final {
+public:
+    explicit EditorEngineWrite(EditorPackageSet& set) noexcept : set_(set) {
+    }
+
+    EditorEngineWrite(const EditorEngineWrite&) = delete;
+    EditorEngineWrite& operator=(const EditorEngineWrite&) = delete;
+
+    ~EditorEngineWrite() noexcept {
+        if (begun_) {
+            set_.EndEngineWrite();
+        }
+    }
+
+    Result<void> Begin(AssetMount mount) noexcept {
+        if (mount != AssetMount::Engine || begun_) {
+            return Result<void>::Success();
+        }
+
+        auto opened = set_.BeginEngineWrite();
+        begun_ = opened.IsOk();
+        return opened;
+    }
+
+private:
+    EditorPackageSet& set_;
+    bool begun_ = false;
 };
 
 } // namespace rocks

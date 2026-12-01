@@ -26,10 +26,12 @@ struct TemporaryFileFailure {
     ErrorCode error = ErrorCode::None;
 };
 
-// layout의 Content 전체와 Intermediate·Config 바로 아래의 고아 임시 파일을 지운다. removed에 지운
-// 수를 더하고, 지우지 못한 파일은 failures에 붙인다(정리는 계속한다). 열거할 수 없는 하위
-// 디렉터리도 failures다. 없는 디렉터리는 비어 있는 것으로 본다. lock은 이 프로젝트의 잡은 쓰기
-// 잠금이어야 한다.
+// layout의 Content 전체와 Intermediate·Config 바로 아래의 고아 임시 파일을 지운다. 엔진
+// 루트(`<엔진>/ Content` 전체·`<엔진>/Config` 별칭 임시 파일 — 실패 이름 접두 `Engine/`)는 엔진
+// 쓰기 잠금을 기다리지 않고 잡았을 때만 지운다(Docs/Design/AssetSystem 4.7절 5 — 다른 프로젝트가
+// 쓰는 중이면 건너뛴다). removed에 지운 수를 더하고, 지우지 못한 파일은 failures에 붙인다(정리는
+// 계속한다). 열거할 수 없는 하위 디렉터리도 failures다. 없는 디렉터리는 비어 있는 것으로 본다.
+// lock은 이 프로젝트의 잡은 쓰기 잠금이어야 한다.
 //
 // 오류: 잠금이 아니면 InvalidArgument, Content·Intermediate·Config 자신의 열거 실패(없음 밖)는 그
 // 파일 오류, 할당 실패.

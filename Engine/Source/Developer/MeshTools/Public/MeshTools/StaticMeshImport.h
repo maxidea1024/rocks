@@ -79,6 +79,9 @@ struct StaticMeshImportSpec {
     const SimpleCollision* collision = nullptr;
     Span<const ConvexGeometry> convexes{};
     CollisionComplexity complexity = CollisionComplexity::Default;
+    // 메시 기본 충돌 값이다(null이면 BodyCollisionDefaults 기본값 — PhysicsModule 7.1.28절). 충돌
+    // 설정이라 재임포트는 옛 값을 보존한다(replaceSettingsOnReimport면 명세 값).
+    const BodyCollisionDefaults* defaultCollision = nullptr;
     int32 lodForCollision = 0;
     bool doubleSidedGeometry = false;
     AssetId complexCollisionMesh{};

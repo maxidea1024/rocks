@@ -18,6 +18,9 @@
 // AssetDatabase 모듈 안에서 함께 쓰는 도우미다(Docs/Design/AssetSystem 7.1절).
 namespace rocks::asset_database_detail {
 
+// 엔진 디렉터리 아래 Config 이름이다(4.7절 5 — 엔진 별칭 표·임시 파일 정리).
+inline constexpr StringView EngineConfigName = "Config";
+
 // pieces를 차례로 out 뒤에 붙인다. 처음 실패한 붙이기의 오류를 돌려준다(그때까지 붙인 것은 남는다 —
 // 호출자는 실패하면 out을 버린다). 짧은 조각 여러 개를 한 실패 지점으로 묶는다.
 inline Result<void> AppendAll(StringBuilderBase& out, Span<const StringView> pieces) noexcept {
@@ -302,6 +305,12 @@ inline reflection_text::TextCodecOptions CodecOptions(EditorPackageSet& set,
 // — 크기를 잰 뒤 줄었으면 EndOfFile), 할당 실패. 별칭 표·원본 루트 표·임포트 원본 읽기가 쓴다.
 Result<void> ReadWhole(platform::FileSystem& files, StringView path, uint64 limit,
                        Array<uint8>& bytes, bool& existed, bool& tooLarge) noexcept;
+
+// 대입 경로 text에서 ParsePropertyPath로 해석되는 가장 긴 앞부분(원소·key 단계 `[` 앞, 그 안에서
+// `.`마다 한 단계씩 줄여)을 path에 둔다. 하나도 해석되지 않으면 거짓이다(override 단위 계획과
+// asset-set 편집 항목 경로 — Docs/Design/ChangeNotification.ko.md CN-D29 — 가 같이 쓴다).
+bool ParseAssignmentPrefix(const TypeLease& lease, StringView text,
+                           PropertyPathBuffer& path) noexcept;
 
 // 대입들의 경로를 override 단위로 정규화해 pending에 더한다(Docs/Design/RuntimeClassMetadata.ko.md
 // 'A5b' — asset-set·asset-new·임포트 설정 대입). 값 게시 전에 부른다(게시 뒤에는 예약한 자리로

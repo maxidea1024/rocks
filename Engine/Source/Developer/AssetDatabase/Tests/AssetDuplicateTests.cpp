@@ -247,7 +247,7 @@ TEST(AssetDuplicate_CopiesMemoryState) {
 
     // 별칭 경로로 고른 원본(경고 AliasResolved).
     {
-        auto aliases = service.Aliases();
+        auto aliases = service.Aliases(AssetMount::Game);
         auto created = DateTime::TryFromTicks(scene.clock.now);
         REQUIRE(aliases && created);
         const AssetAliasInput add[] = {{"/Game/Old/Leaf", FixedId(LeafId), created.Value(), 90}};
@@ -375,7 +375,7 @@ TEST(AssetDuplicate_RejectsAndFailures) {
         ErrorCode::InvalidArgument);
     REQUIRE(service.Initialize());
     {
-        auto aliases = service.Aliases();
+        auto aliases = service.Aliases(AssetMount::Game);
         auto created = DateTime::TryFromTicks(scene.clock.now);
         REQUIRE(aliases && created);
         const AssetAliasInput add[] = {{"/Game/Aliased", FixedId(VillainId), created.Value(), 9}};

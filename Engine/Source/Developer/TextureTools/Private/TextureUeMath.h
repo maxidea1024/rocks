@@ -90,4 +90,25 @@ inline float UePow(float base, float exponent) noexcept {
     return finish(base, exponent);
 }
 
+// UE sinf·cosf·FMath::Cos(float)·FMath::Log2(float)의 결정적 판이다(12.18 TP6 — Angular 필터).
+// float 인자를 double로 넓혀 DeterministicMath로 계산하고 float로 반올림한다(TP-D3). Log2는 UE
+// UnrealMathUtility.h 729식대로 자연로그(float) × 1.44269502f다.
+//
+// 사용 예:
+//   const float sine = UeSinFloat(0.5f);
+inline float UeSinFloat(float x) noexcept {
+    return static_cast<float>(deterministic::Sin(static_cast<double>(x)));
+}
+
+inline float UeCosFloat(float x) noexcept {
+    return static_cast<float>(deterministic::Cos(static_cast<double>(x)));
+}
+
+inline float UeLog2Float(float x) noexcept {
+    constexpr double Ln2 = 0.69314718055994530942;
+    constexpr float LogToLog2 = 1.44269502f;
+    const float natural = static_cast<float>(deterministic::Log2(static_cast<double>(x)) * Ln2);
+    return natural * LogToLog2;
+}
+
 } // namespace rocks::texture_build_detail

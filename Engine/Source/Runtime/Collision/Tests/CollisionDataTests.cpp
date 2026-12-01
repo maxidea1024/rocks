@@ -7,6 +7,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
+#include <Collision/BodyCollisionDefaults.h>
 #include <Collision/BodySettings.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Collision/CollisionResponses.h>
@@ -604,6 +605,62 @@ TEST(Collision_EmptyTableResolvesEveryNameAsMissing) {
     CHECK(resolved.collisionEnabled == CollisionEnabled::QueryAndPhysics);
     CHECK(resolved.objectType == CollisionChannel::WorldStatic);
     CHECK(resolved.responses == table.DefaultResponses());
+}
+
+// 에셋 기본 충돌 값(PhysicsModule 7.1.28절 — UE BodySetup DefaultInstance): 빈 이름은 "BlockAll",
+// 표의 이름은 profile, 없는 이름은 세 값(profileMissing), "Custom"은 세 값. 복사는 target
+// 할당기로 문자열·응답을 새로 만든다.
+TEST(Collision_BodyCollisionDefaultsResolveAndCopy) {
+    CollisionConfig config;
+    REQUIRE(config.AddEngineLayer(R"({ "Collision": {
+        "profiles": [ { "name": "BlockAll", "collisionEnabled": "QueryAndPhysics",
+                        "objectTypeName": "WorldStatic" },
+                      { "name": "Pawnish", "collisionEnabled": "QueryOnly",
+                        "objectTypeName": "Pawn" } ]
+    } })"));
+    REQUIRE(config.Context().Sync());
+    SystemAllocator allocator;
+    auto built = BuildCollisionProfileTable(config.Settings(), allocator);
+    REQUIRE(built);
+    const CollisionProfileTable& table = built.Value();
+
+    BodyCollisionDefaults defaults(allocator);
+    CHECK(EffectiveProfileName(defaults) == StringView(DefaultBodyCollisionProfileName));
+    const ResolvedCollision blockAll = ResolveCollision(table, defaults);
+    CHECK(blockAll.fromProfile && blockAll.profileName == StringView("BlockAll"));
+
+    REQUIRE(defaults.profileName.TryAssign("pawnish"));
+    const ResolvedCollision pawnish = ResolveCollision(table, defaults);
+    CHECK(pawnish.fromProfile && pawnish.objectType == CollisionChannel::Pawn);
+    CHECK(pawnish.collisionEnabled == CollisionEnabled::QueryOnly);
+
+    defaults.collisionEnabled = CollisionEnabled::PhysicsOnly;
+    defaults.objectType = CollisionChannel::WorldDynamic;
+    ChannelResponse cameraIgnore(allocator);
+    REQUIRE(cameraIgnore.channel.TryAssign("Camera"));
+    cameraIgnore.response = CollisionResponse::Ignore;
+    REQUIRE(defaults.customResponses.TryPushBack(Move(cameraIgnore)));
+    REQUIRE(defaults.profileName.TryAssign("NoSuchProfile"));
+    const ResolvedCollision missing = ResolveCollision(table, defaults);
+    CHECK(!missing.fromProfile && missing.profileMissing);
+    CHECK(missing.collisionEnabled == CollisionEnabled::PhysicsOnly);
+    CHECK(missing.objectType == CollisionChannel::WorldDynamic);
+    CHECK(missing.responses.Get(CollisionChannel::Camera) == CollisionResponse::Ignore);
+    REQUIRE(defaults.profileName.TryAssign(CustomCollisionProfileName));
+    const ResolvedCollision custom = ResolveCollision(table, defaults);
+    CHECK(!custom.fromProfile && !custom.profileMissing);
+    CHECK(custom.responses == missing.responses);
+
+    SystemAllocator other;
+    BodyCollisionDefaults copy(other);
+    REQUIRE(CopyBodyCollisionDefaults(defaults, copy));
+    CHECK(copy.profileName.View() == defaults.profileName.View());
+    CHECK(copy.collisionEnabled == defaults.collisionEnabled);
+    CHECK(copy.objectType == defaults.objectType);
+    REQUIRE(copy.customResponses.Size() == 1u);
+    CHECK(&copy.customResponses.GetAllocator() == &other);
+    CHECK(copy.customResponses[0].channel.View() == StringView("Camera"));
+    CHECK(copy.customResponses[0].response == CollisionResponse::Ignore);
 }
 
 // BodySettings 기본값은 UE 생성자와 같다(Docs/Design/CollisionData.ko.md 6절 표).

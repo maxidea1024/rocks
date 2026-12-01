@@ -57,6 +57,11 @@ ROCKS_DETERMINISTICMATH_API double CosPi(double x) noexcept;
 // 실근(Docs/Design/CurveData 5.9절 D22)이 쓴다.
 ROCKS_DETERMINISTICMATH_API double Cos(double x) noexcept;
 
+// sin(x)(라디안)다. Cos와 같은 축소·핵(정확도 상한 2 ulp, 큰 |x|는 SinPi(|x|/π)로 결정적인 값),
+// 홀함수(Sin(−0) = −0), ±Inf·NaN은 고정 NaN. 텍스처 Angular 필터의 원뿔 각 sinf(AssetSystem 12.18
+// TP6)가 쓴다.
+ROCKS_DETERMINISTICMATH_API double Sin(double x) noexcept;
+
 // arctan(x)(라디안, [−π/2, π/2])다. 정확도 상한 2 ulp, ±Inf → ±π/2(가장 가까운 double), ±0 → ±0,
 // NaN → 고정 NaN. 커브 쿠킹 평가의 가중 접선 각도(UE atanf 자리 — CurveData 5.9절)가 쓴다.
 ROCKS_DETERMINISTICMATH_API double Atan(double x) noexcept;
