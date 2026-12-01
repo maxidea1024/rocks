@@ -478,7 +478,7 @@ TEST(AssetFixId_RejectsAndFailures) {
           ErrorCode::InvalidArgument);
     REQUIRE(service.Initialize());
     {
-        auto aliases = service.Aliases();
+        auto aliases = service.Aliases(AssetMount::Game);
         auto created = DateTime::TryFromTicks(scene.clock.now);
         REQUIRE(aliases && created);
         const AssetAliasInput add[] = {{"/Game/Old/Leaf", FixedId(LeafId), created.Value(), 9}};

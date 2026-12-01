@@ -1230,6 +1230,15 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         return abandon(FailImport<void>(failure, AssetDiagnosticCode::None, step.Error()));
     }
 
+    // `/Engine` 구성원이 있으면 출력 저장·되돌리기 전체를 한 엔진 쓰기 구간에서 한다(출력 사이에
+    // 다른 프로세스가 끼지 않게 — 4.7절 5 "EC1b 구현 세부" 1).
+    EditorEngineWrite engineWrite(set_);
+    for (const UniquePtr<ImportRun>& one : runs) {
+        if (auto begun = engineWrite.Begin(one->path->GetMount()); !begun) {
+            return abandon(FailImport<void>(failure, AssetDiagnosticCode::None, begun.Error()));
+        }
+    }
+
     // 기존 파일(재임포트의 기존 출력·주 출력)을 하나라도 교체했는지다. 교체한 기존 파일은 새 파일을
     // Hard로 가리킬 수 있으므로 그 뒤의 실패는 새 파일을 지우지 않는다(디스크에는 참조가 닫힌
     // 상태만 남는다 — 교차 검증 필수 2, 남은 새 출력은 다시 실행하면 고아 입양으로 수렴한다).
@@ -1507,7 +1516,7 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
                                 parsed.Error());
     }
 
-    auto aliases = Aliases(failure);
+    auto aliases = Aliases(parsed.Value().GetMount(), failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }
@@ -1649,6 +1658,14 @@ Result<void> AssetService::StageImport(ImportRun& run, Span<const ImportGroupMem
         if (auto located = run.roots.Locate(input.path, source.location); !located) {
             return FailImport<void>(failure, AssetDiagnosticCode::InvalidSource, located.Error(),
                                     {}, index);
+        }
+
+        // `/Engine` 대상의 원본은 Engine 루트 아래여야 한다(4.7절 6 — 다른 프로젝트에서 재임포트할
+        // 수 없는 기록을 막는다).
+        if (run.path->GetMount() == AssetMount::Engine &&
+            source.location.root.View() != EngineSourceRootName) {
+            return FailImport<void>(failure, AssetDiagnosticCode::InvalidSource,
+                                    ErrorCode::InvalidArgument, {}, index);
         }
 
         const uint64 limit = remaining < MaxImportSourceBytes ? remaining : MaxImportSourceBytes;
@@ -2107,7 +2124,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
         }
     }
 
-    auto aliases = Aliases(failure);
+    auto aliases = Aliases(main.mount, failure);
     if (!aliases) {
         return Result<void>::Failure(aliases.Error());
     }

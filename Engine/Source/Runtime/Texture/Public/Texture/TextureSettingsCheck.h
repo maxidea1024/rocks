@@ -27,10 +27,8 @@ struct TextureSettingIssue {
 //   넷·chromaticAdaptationMethod(colorSpace = Custom일 때), VT
 //   우선순위·useVirtualTextureStreamingPriority·virtualTexturePrefetchMips
 //   (virtualTextureStreaming일 때). oodleTextureSdkVersion은 기록만 한다(판정 없음).
-// - 값 판정: mipGenSettings LeaveExistingMips와 TextureCube의 Angular(그 밖 클래스의 Angular는
-// 빌드가
-//   SimpleAverage로 바꾼다 — 12.18 TP1), encodingOverride가 None·Linear·sRGB 밖, colorSpace가
-//   None·sRGB 밖, mipLoadOptions OnlyFirstMip은 UnsupportedSetting, compressionSettings LQ·
+// - 값 판정: encodingOverride가 None·Linear·sRGB 밖, colorSpace가 None·sRGB 밖, mipLoadOptions
+//   OnlyFirstMip은 UnsupportedSetting, compressionSettings LQ·
 //   EncodedReflectionCapture와 doScaleMipsForAlphaCoverage일 때 잘못된 alphaCoverageThresholds
 //   (TextureAlphaCoverageThresholdsValid)는 InvalidSetting이다.
 // - 레코드 없는 타입(손 함수표 파생)은 값 판정만 한다.

@@ -124,9 +124,18 @@ struct AssetAliasPruneReport {
 class ROCKS_ASSETDATABASE_API AssetAliasTable {
 public:
     // layout은 빌린다(표보다 오래 산다). maxEntries는 항목 수 상한이다(읽기·쓰기 — 시험이 줄여
-    // 경계를 본다, 기본 MaxAssetAliases).
+    // 경계를 본다, 기본 MaxAssetAliases). mount는 표의 마운트다(Docs/Design/AssetSystem 4.7절 5
+    // "EC1b 구현 세부" 3): `/Game`은 `<프로젝트>/Config/AssetAliases.json`, `/Engine`은
+    // `<엔진>/Config/AssetAliases.json`이고 항목 경로는 그 마운트여야 한다. 배치에 그 마운트가
+    // 없으면 Load는 빈 표이고 Write·Restore·Prune은 InvalidArgument다.
     AssetAliasTable(Allocator& allocator, const ProjectLayout& layout,
-                    usize maxEntries = MaxAssetAliases) noexcept;
+                    usize maxEntries = MaxAssetAliases,
+                    AssetMount mount = AssetMount::Game) noexcept;
+
+    // 표의 마운트다.
+    AssetMount Mount() const noexcept {
+        return mount_;
+    }
 
     AssetAliasTable(const AssetAliasTable&) = delete;
     AssetAliasTable& operator=(const AssetAliasTable&) = delete;
@@ -134,7 +143,8 @@ public:
     // 파일을 읽는다(없으면 빈 표 — 다시 부르면 다시 읽는다). 검사: version 1, 최상위·항목 키
     // 정확히(모르는 키·빠진 키 없음), path는 논리 경로 규칙, asset은 36자 소문자 non-null,
     // created는 ISO 8601, days 1–AssetAliasMaxDays, 경로 키 중복 없음, 항목 수·파일 크기 상한.
-    // 정렬이 어긋난 파일은 받는다(다음 쓰기가 정렬한다). 실패하면 표는 비고 읽지 않은 상태다.
+    // 정렬이 어긋난 파일은 받는다(다음 쓰기가 정렬한다). path가 표의 마운트가 아니면 위반(칸
+    // Path)이다. 실패하면 표는 비고 읽지 않은 상태다.
     // 오류(failure 진단): 위반 CorruptData(코드 CorruptAliasTable — AssetSystem 19장, section =
     // AssetAliasField, detail = 항목 번호 또는 AssetAliasNoEntry — JSON 문법은 줄·열), 파일 크기
     // 상한 CapacityExceeded(같은 진단, 칸 File), 읽기 IO(진단 None과 그 오류), 할당 실패.
@@ -142,6 +152,17 @@ public:
 
     bool IsLoaded() const noexcept {
         return loaded_;
+    }
+
+    // 읽지 않았거나 파일이 마지막 Load·Write 뒤 바뀌었으면 다시 읽는다(여러 프로젝트가 함께 쓰는
+    // 엔진 표 — 4.7절 5). 오류: Load의 오류, 대조 읽기 IO.
+    Result<void> Refresh(platform::FileSystem& files, AssetDiagnostic* failure = nullptr) noexcept;
+
+    // `/Engine` 표 쓰기(Write·Restore·Prune)가 확인할 엔진 쓰기 잠금이다(빌림 — 엔진 전용 배치는
+    // 프로젝트 잠금이 곧 엔진 잠금이라 없어도 된다). 엔진 잠금을 쥐지 않은 쓰기는
+    // InvalidArgument다.
+    void SetEngineLock(const AssetDatabaseLock* lock) noexcept {
+        engineLock_ = lock;
     }
 
     // 항목 수와 index번째 항목(경로 키 byte 순)이다.
@@ -160,7 +181,8 @@ public:
     // 성공하면 메모리 표를 바꾼다. 쓰기 전 파일 상태를 기억해 Restore가 되돌린다. 쓰기 직전에
     // 파일을 다시 읽어 마지막 Load·Write 때와 다르면(병합·손 편집 — 있음·없음 포함) 쓰지 않는다
     // (ExternalModification / StaleHandle — 다시 Load한 뒤 다시 한다, 패키지 저장 5.5절 1과 같은
-    // 원칙). 읽지 않은 표(Load 전)는 InvalidArgument. 오류(failure 진단): 잠금이 아니면
+    // 원칙). 읽지 않은 표(Load 전)·마운트가 배치에 없는 표는 InvalidArgument. add의 경로가 표의
+    // 마운트가 아니면 InvalidPath / InvalidArgument다. 오류(failure 진단): 잠금이 아니면
     // InvalidArgument, 외부 변경 ExternalModification / StaleHandle, 다시 읽기 IO(진단 None), add의
     // 경로 규칙 위반 InvalidPath / InvalidArgument, add의 null id·days 범위 밖 InvalidArgument,
     // 항목 수 상한 CapacityExceeded, 쓰기 IO(진단 None과 그 오류 — 파일·메모리 표 그대로), 할당
@@ -186,6 +208,8 @@ public:
                        AssetDiagnostic* failure = nullptr) noexcept;
 
 private:
+    // `/Engine` 표면 엔진 잠금(lock 또는 SetEngineLock)을 쥐었는지다.
+    bool EngineHeld(const AssetDatabaseLock& lock) const noexcept;
     // 파일이 마지막 Load·Write 때(currentBytes_·currentExisted_)와 같은지다.
     Result<bool> Unchanged(platform::FileSystem& files) const noexcept;
     Result<void> EncodeTo(const Array<AssetAlias>& entries, Array<uint8>& out) const noexcept;
@@ -193,6 +217,10 @@ private:
     Allocator* allocator_;
     const ProjectLayout* layout_;
     usize maxEntries_;
+    AssetMount mount_;
+    const AssetDatabaseLock* engineLock_ = nullptr;
+    // 표 파일이 있는 Config 디렉터리다(Load가 정한다 — 마운트가 배치에 없으면 빈 문자열).
+    String directory_;
     Array<AssetAlias> entries_;
     // 지금 파일 byte(Load가 읽었거나 Write가 쓴 것)와 파일이 있는지다.
     Array<uint8> currentBytes_;

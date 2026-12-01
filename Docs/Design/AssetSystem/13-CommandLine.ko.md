@@ -17,9 +17,9 @@ asset-delete <path> [--force]
 asset-fix-duplicate-id <path>
 asset-index-rebuild
 asset-index-verify
-asset-alias-list
-asset-alias-remove <옛 path>
-asset-alias-prune
+asset-alias-list   (/Game 표 다음 /Engine 표 — 4.7절 5)
+asset-alias-remove <옛 path>   (경로 마운트의 표, /Engine은 엔진 쓰기 잠금 아래)
+asset-alias-prune [--mount=Game|Engine]   (기본 /Game 표만 — 엔진 표는 --mount=Engine일 때만)
 asset-orphans-list
 asset-orphans-delete <path>
 asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-source=local|remote] [--json]

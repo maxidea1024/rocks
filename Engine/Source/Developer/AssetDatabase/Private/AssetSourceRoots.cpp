@@ -188,7 +188,8 @@ Result<void> AssetSourceRoots::Load(platform::FileSystem& files,
         for (usize index = 0; index < list.Size(); ++index) {
             const StringView name = list.KeyAt(index);
             const JsonValue value = list.ValueAt(index);
-            if (!IsRootName(name) || !value.IsString() || value.GetString().IsEmpty()) {
+            if (!IsRootName(name) || !value.IsString() || value.GetString().IsEmpty() ||
+                EqualsIgnoringAsciiCase(name, EngineSourceRootName)) {
                 return FailSource<void>(failure, ErrorCode::InvalidArgument, index + 1);
             }
 
@@ -225,6 +226,27 @@ Result<void> AssetSourceRoots::Load(platform::FileSystem& files,
 
         if (step) {
             step = roots.TryPushBack(rocks::Move(project));
+        }
+
+        if (!step) {
+            return FailSource<void>(failure, step.Error());
+        }
+    }
+
+    // 내장 Engine 루트(4.7절 6 — 엔진 원본 `{Engine}/SourceArt/...`).
+    if (!layout_->EngineDirectory().IsEmpty()) {
+        AssetSourceRoot engine(allocator);
+        Result<void> step = engine.name.TryAssign(EngineSourceRootName);
+        if (step) {
+            step = engine.path.TryAssign(layout_->EngineDirectory());
+        }
+
+        if (step) {
+            step = FillKey(allocator, engine);
+        }
+
+        if (step) {
+            step = roots.TryPushBack(rocks::Move(engine));
         }
 
         if (!step) {

@@ -1229,6 +1229,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MaterialDefaultIncomplete";
     case AssetDiagnosticCode::DownscaleIgnored:
         return "DownscaleIgnored";
+    case AssetDiagnosticCode::CrossMountReference:
+        return "CrossMountReference";
     }
 
     return "Unknown";

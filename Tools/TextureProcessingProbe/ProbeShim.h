@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -65,6 +66,26 @@ constexpr uint32 MAX_uint32 = 0xffffffffu;
 
 // Rocks build_kernel과 같은 식이다(exp(x) = Exp2(x · log2 e) — 12.18 TP-D3).
 constexpr double ProbeLog2E = 1.4426950408889634073599246810019;
+
+// Angular 구간이 부르는 C sinf·cosf다(12.18 TP6). 기준 판은 probe 본문이 TcmExtract.inc 앞에서
+// sinf·cosf를 이 함수로 바꾼다.
+inline float ProbeSinf(float value) {
+#if ROCKS_PROBE_UE_LIBM
+    return sinf(value);
+#else
+    return rocks::texture_build_detail::UeSinFloat(value);
+#endif
+}
+
+inline float ProbeCosf(float value) {
+#if ROCKS_PROBE_UE_LIBM
+    return cosf(value);
+#else
+    return rocks::texture_build_detail::UeCosFloat(value);
+#endif
+}
+
+struct FVector;
 
 struct FMath {
     template <class T>
@@ -132,6 +153,30 @@ struct FMath {
     static int32 TruncToInt32(float value) {
         return static_cast<int32>(value);
     }
+
+    static int32 TruncToInt(float value) {
+        return static_cast<int32>(value);
+    }
+
+    // UnrealMath.cpp 2153–2181(잘라 온 구간이 정의한다 — 12.18 TP6).
+    static bool SphereConeIntersection(const FVector& SphereCenter, float SphereRadius,
+                                       const FVector& ConeAxis, float ConeAngleSin,
+                                       float ConeAngleCos);
+
+    // UE Cos(float) = cosf, Log2(float) = Loge · 1.44269502f(UnrealMathUtility.h 729).
+    static float Cos(float value) {
+        return ProbeCosf(value);
+    }
+
+#if ROCKS_PROBE_UE_LIBM
+    static float Log2(float value) {
+        return logf(value) * 1.44269502f;
+    }
+#else
+    static float Log2(float value) {
+        return rocks::texture_build_detail::UeLog2Float(value);
+    }
+#endif
 
     // UE GridSnap(int)(UnrealMathUtility.h 685 — 정수 나눗셈).
     static int32 GridSnap(int32 location, int32 grid) {
@@ -283,14 +328,59 @@ inline FLinearColor operator*(float scalar, const FLinearColor& color) {
     return FLinearColor(color.R * scalar, color.G * scalar, color.B * scalar, color.A * scalar);
 }
 
-// UE FVector(double — NormalizeMip의 GetSafeNormal, Vector.h 2058–2073)와 FVector3f::Size(√((x² +
-// y²) + z²)).
+// UE FVector(double — NormalizeMip의 GetSafeNormal, Vector.h 2058–2073, Angular의 Normalize·
+// 연산자 Vector.h 1522–1775)와 FVector3f::Size(√((x² + y²) + z²)).
 struct FVector {
+    using FReal = double;
+
     double X = 0.0;
     double Y = 0.0;
     double Z = 0.0;
 
+    FVector() = default;
+
     FVector(double x, double y, double z) : X(x), Y(y), Z(z) {
+    }
+
+    template <class T>
+    FVector operator*(T scale) const {
+        return FVector(X * static_cast<double>(scale), Y * static_cast<double>(scale),
+                       Z * static_cast<double>(scale));
+    }
+
+    FVector operator-(const FVector& other) const {
+        return FVector(X - other.X, Y - other.Y, Z - other.Z);
+    }
+
+    FVector operator-() const {
+        return FVector(-X, -Y, -Z);
+    }
+
+    double operator|(const FVector& other) const {
+        return X * other.X + Y * other.Y + Z * other.Z;
+    }
+
+    FVector operator^(const FVector& other) const {
+        return FVector(Y * other.Z - Z * other.Y, Z * other.X - X * other.Z,
+                       X * other.Y - Y * other.X);
+    }
+
+    double Size() const {
+        return std::sqrt(X * X + Y * Y + Z * Z);
+    }
+
+    // SSE InvSqrt(double)는 정확한 1/sqrt다(UnrealPlatformMathSSE.h 35–44).
+    bool Normalize(double tolerance = 1.e-8f) {
+        const double squareSum = X * X + Y * Y + Z * Z;
+        if (squareSum > tolerance) {
+            const double scale = 1.0 / std::sqrt(squareSum);
+            X *= scale;
+            Y *= scale;
+            Z *= scale;
+            return true;
+        }
+
+        return false;
     }
 
     FVector GetSafeNormal(double tolerance, const FVector& resultIfZero) const {
@@ -909,9 +999,59 @@ struct FTextureBuildSettings {
     uint8 DownscaleOptions = 0;
 };
 
+// UE Exchange·FAsyncTask(Angular 면 작업 — probe는 시작할 때 바로 실행한다, 면마다 겹치지 않는
+// 출력이라 결과는 같다)·TIndirectArray.
+template <class T>
+void Exchange(T& a, T& b) {
+    std::swap(a, b);
+}
+
+#define FORCEINLINE inline
+#define RETURN_QUICK_DECLARE_CYCLE_STAT(name, group)                                               \
+    return TStatId {                                                                               \
+    }
+
+struct TStatId {};
+struct FNonAbandonableTask {};
+
+template <class Worker>
+struct FAsyncTask {
+    Worker Task;
+
+    template <class... Args>
+    explicit FAsyncTask(Args&&... args) : Task(std::forward<Args>(args)...) {
+    }
+
+    void StartBackgroundTask() {
+        Task.DoWork();
+    }
+
+    void EnsureCompletion() {
+    }
+};
+
+template <class T>
+struct TIndirectArray {
+    std::vector<std::unique_ptr<T>> Items;
+
+    void Add(T* item) {
+        Items.emplace_back(item);
+    }
+
+    int32 Num() const {
+        return static_cast<int32>(Items.size());
+    }
+
+    T& operator[](int32 index) {
+        return *Items[static_cast<size_t>(index)];
+    }
+};
+
 struct ITextureCompressorModule {
     static void GenerateMipChain(const FTextureBuildSettings& Settings, const FImage& BaseImage,
                                  TArray<FImage>& OutMipChain, uint32 MipChainDepth = MAX_uint32);
+    static void GenerateAngularFilteredMips(TArray<FImage>& InOutMipChain, int32 NumMips,
+                                            uint32 DiffuseConvolveMipLevel);
     static bool DetermineAlphaChannelTransparency(const FTextureBuildSettings& InBuildSettings,
                                                   const FLinearColor& InChannelMin,
                                                   const FLinearColor& InChannelMax,

@@ -284,7 +284,7 @@
 | `UMaterialExpressionComment` | 공통 | — | NodeGraph 배치 데이터의 주석 상자(GraphDocumentLayout) |
 | `UMaterialExpressionReroute` | 공통 | `Graph.Reroute` | NodeGraph 공통 재경유, 의미 비교 때 접힘 |
 | `UMaterialExpressionComposite` | 공통 | `Graph.CollapsedGraph` | NodeGraph 하위 그래프(GD25) |
-| `UMaterialExpressionPinBase` | 공통 | `Graph.CollapsedGraph 경계` | 하위 그래프 경계 핀은 NodeGraph가 유도 |
+| `UMaterialExpressionPinBase` | 공통 | `Graph.CollapsedGraph` | 하위 그래프의 경계 핀(NodeGraph가 유도 — 독립 노드 아님) |
 | `UMaterialExpressionAtmosphericFogColor` | 제외 | — | UE deprecated(옛 대기 안개). SkyAtmosphere 노드로 대체 |
 | `UMaterialExpressionLegacyBlendMaterialAttributes` | 제외 | — | UE deprecated(Substrate 레이어 시제품, Private) |
 | `UMaterialExpressionMaterialXPlace2D` | 제외 | — | deprecated(PL/Interchange/Runtime/Source/Import/Private/MaterialX/MaterialExpressions/MaterialExpressionPlace2D.h:17 — 5.5 deprecated) |
