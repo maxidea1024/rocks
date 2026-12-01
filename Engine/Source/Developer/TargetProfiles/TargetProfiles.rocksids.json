@@ -122,6 +122,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TargetProfile::textureGroupOptionalQualityLevel",
+      "id": "c336a17d72a4477991f2763f022d66f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::textureLodGroups",
       "id": "4118daef20044278bf424ac36b66c07d",
       "aliases": [],
@@ -152,6 +159,13 @@
       "kind": "field",
       "name": "rocks::TextureLodGroup::downscaleOptions",
       "id": "9673da7e8c0e40b4a14ffd0d8f28e7c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::duplicateNonOptionalMips",
+      "id": "16da689e66ef4e848ed9a644051bd6f9",
       "aliases": [],
       "retired": false
     },
@@ -278,6 +292,20 @@
       "kind": "field",
       "name": "rocks::TextureLodGroup::numStreamedMips",
       "id": "6268cf69dba74ef1a5fc139250f8ac67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::optionalLodBias",
+      "id": "4f4a26dfad524fa3a1c527360010150a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::optionalMaxLodSize",
+      "id": "293a1d1c548a40578d642d72323d753d",
       "aliases": [],
       "retired": false
     },

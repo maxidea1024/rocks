@@ -3,6 +3,7 @@
 #include "AudioMixerInternal.h"
 
 #include <Audio/AudioStreamRing.h>
+#include <Audio/ChannelMap.h>
 #include <Audio/Panner.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
@@ -38,10 +39,6 @@ namespace {
 static_assert(MaxMixBlockFrames < MaxBlockFrames,
               "Mix blocks must be shorter than the resampler count limit");
 
-// stereo → mono 이득(UE ToMonoMatrix의 FL·FR)이다. mono → stereo 이득은 Panner.h
-// MonoUpmixLinearGain(UE EMonoChannelUpmixMethod::Linear 기본값)이다.
-constexpr float StereoToMonoGain = 0.707f;
-
 // 스트림 refill 수위 = 링 용량 / 이 값이다(3.40.1절 — 절반).
 constexpr uint32 StreamRefillDivisor = 2;
 
@@ -71,6 +68,7 @@ constexpr uint32 OmniModeShift = 8;
 constexpr uint32 PanModeMask = 0xFFu;
 constexpr uint32 OmniModeMask = 0xFFu;
 constexpr uint32 PausedShift = 16;
+constexpr uint32 CenterOnlyShift = 17;
 
 // 읽지 않은 frame seqlock을 제어 쪽이 다시 읽는 횟수 상한이다(쓰는 쪽은 AudioRT라 짧다 — 넘으면
 // 이번 조회는 게시값 없음으로 둔다).
@@ -135,7 +133,7 @@ AudioMixer::AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noe
 Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
                                          Allocator& allocator) noexcept {
     if (!IsValidMixSampleRate(config.sampleRate) ||
-        (config.layout != ChannelLayout::Mono && config.layout != ChannelLayout::Stereo) ||
+        static_cast<uint32>(config.layout) > static_cast<uint32>(ChannelLayout::Surround71) ||
         !IsValidBlockFrames(config.blockFrames) || config.maxVoices == 0 ||
         config.maxVoices > MaxMixerVoices || config.maxClips == 0 ||
         config.maxClips > MaxMixerClips || config.maxBuses == 0 ||
@@ -301,7 +299,7 @@ Result<void> AudioMixer::CreateBuses(Allocator& allocator) noexcept {
 // --- 제어 쪽: clip 표 ---
 
 Result<AudioClipId> AudioMixer::RegisterClip(const AudioClipDesc& desc) noexcept {
-    if (desc.channelCount == 0 || desc.channelCount > MaxClipChannels || desc.frameCount == 0 ||
+    if (!IsSupportedClipChannelCount(desc.channelCount) || desc.frameCount == 0 ||
         desc.sampleRate < MinClipSampleRate || desc.sampleRate > MaxClipSampleRate) {
         return Result<AudioClipId>::Failure(ErrorCode::InvalidArgument);
     }
@@ -339,9 +337,10 @@ Result<AudioClipId> AudioMixer::RegisterClip(const AudioClipDesc& desc) noexcept
 }
 
 Result<AudioClipId> AudioMixer::RegisterStreamClip(const AudioStreamClipDesc& desc) noexcept {
-    if (desc.ring == nullptr || desc.channelCount == 0 || desc.channelCount > MaxClipChannels ||
-        desc.ring->ChannelCount() != desc.channelCount || desc.frameCount == 0 ||
-        desc.sampleRate < MinClipSampleRate || desc.sampleRate > MaxClipSampleRate) {
+    if (desc.ring == nullptr || !IsSupportedClipChannelCount(desc.channelCount) ||
+        desc.channelCount > MaxStreamChannels || desc.ring->ChannelCount() != desc.channelCount ||
+        desc.frameCount == 0 || desc.sampleRate < MinClipSampleRate ||
+        desc.sampleRate > MaxClipSampleRate) {
         return Result<AudioClipId>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -476,12 +475,9 @@ Result<AudioRtCommand> AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClip
     uint32 loopBegin = 0;
     uint32 loopEnd = 0;
     LoopRange(desc, loopBegin, loopEnd);
-    // 방위각 패닝은 mono·stereo clip만이다(3.42.6절).
-    const bool azimuthOnWide =
-        params.panMode == AudioPanMode::Azimuth && desc.channelCount > MaxAzimuthSourceChannels;
+    // 3채널 이상 clip의 방위각 요청은 RT가 2D 채널 맵으로 바꾼다(3.50.4절 — 거부하지 않는다).
     if (slot->state != ControlState::Reserved || startFrame >= desc.frameCount ||
-        (loop && startFrame >= loopEnd) || !IsValidParams(params) || azimuthOnWide ||
-        !ValidateRoute(route)) {
+        (loop && startFrame >= loopEnd) || !IsValidParams(params) || !ValidateRoute(route)) {
         return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -550,9 +546,7 @@ Result<AudioRtCommand> AudioMixer::MakeSetParams(AudioVoiceHandle voice, uint64 
         return Result<AudioRtCommand>::Failure(checked.Error());
     }
 
-    const AudioClipDesc& desc = clips_[controlVoices_[voice.index].clipIndex].desc;
-    if (!IsValidParams(params) ||
-        (params.panMode == AudioPanMode::Azimuth && desc.channelCount > MaxAzimuthSourceChannels)) {
+    if (!IsValidParams(params)) {
         return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -587,9 +581,7 @@ Result<void> AudioMixer::PublishParams(AudioVoiceHandle voice,
         return checked;
     }
 
-    const AudioClipDesc& desc = clips_[controlVoices_[voice.index].clipIndex].desc;
-    if (!IsValidParams(params) ||
-        (params.panMode == AudioPanMode::Azimuth && desc.channelCount > MaxAzimuthSourceChannels)) {
+    if (!IsValidParams(params)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -607,7 +599,8 @@ Result<void> AudioMixer::PublishParams(AudioVoiceHandle voice,
         FloatBits(params.pitch),
         static_cast<uint32>(params.panMode) |
             (static_cast<uint32>(params.omniMode) << OmniModeShift) |
-            (params.paused ? 1u << PausedShift : 0u),
+            (params.paused ? 1u << PausedShift : 0u) |
+            (params.centerChannelOnly ? 1u << CenterOnlyShift : 0u),
         FloatBits(params.azimuthDegrees),
         FloatBits(params.rightAzimuthDegrees),
         FloatBits(params.nonSpatializedAmount),
@@ -981,6 +974,7 @@ bool AudioMixer::ReadSeqlock(uint32 index, uint32& generation, uint64& sequence,
     params.highPassCutoffHz = BitsFloat(words[SeqlockHighPass]);
     params.attenuationGain = BitsFloat(words[SeqlockAttenuation]);
     params.paused = ((words[SeqlockPanMode] >> PausedShift) & 1u) != 0;
+    params.centerChannelOnly = ((words[SeqlockPanMode] >> CenterOnlyShift) & 1u) != 0;
     return true;
 }
 
@@ -1053,7 +1047,8 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
                                           defaults.attenuationGain, clamped);
     if (static_cast<uint32>(params.panMode) > static_cast<uint32>(AudioPanMode::Azimuth) ||
         (params.panMode == AudioPanMode::Azimuth && desc.channelCount > MaxAzimuthSourceChannels)) {
-        // 방위각 패닝은 mono·stereo clip만이다(3.42.6절).
+        // 방위각 패닝은 mono·stereo clip만이다(3.42.6절). 넓은 clip은 2D 채널 맵으로 바꾼다(UE
+        // IsUsing3DPanning — 3.50.4절).
         ++clamped;
         params.panMode = AudioPanMode::Direct;
     }
@@ -1085,7 +1080,7 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
     (void)highSet;
 
     // [원본 채널][출력 채널] 목표 이득이다.
-    float targets[MaxClipChannels][MaxClipChannels] = {};
+    float targets[MaxClipChannels][MaxOutputChannels] = {};
     const uint32 outputs = OutputChannelCount();
     if (params.panMode == AudioPanMode::Azimuth) {
         // 원본 채널마다 제 방위각과 omni 행으로 출력 행을 만든다(stereo는 L·R — 3.42.6절).
@@ -1100,30 +1095,45 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
                 omniComputed &&
                 ComputeChannelGains(config_.layout, azimuth, params.nonSpatializedAmount, 0.0f,
                                     Span<const float>(omni, outputs),
-                                    Span<float>(targets[source], MaxClipChannels))
+                                    Span<float>(targets[source], MaxOutputChannels))
                     .IsOk();
             ROCKS_ASSERT(computed);
             (void)computed;
         }
-    } else if (desc.channelCount == 1) {
-        targets[0][0] = outputs == 1 ? 1.0f : MonoUpmixLinearGain;
-        targets[0][1] = outputs == 1 ? 0.0f : MonoUpmixLinearGain;
-    } else if (outputs == 1) {
-        targets[0][0] = StereoToMonoGain;
-        targets[1][0] = StereoToMonoGain;
     } else {
-        targets[0][0] = 1.0f;
-        targets[1][1] = 1.0f;
+        // 2D 채널 맵(UE Create2DChannelMap — 3.50.4절). clip 등록이 채널 수를 검사했다.
+        ChannelMapMatrix map;
+        const bool made =
+            Make2DChannelMap(desc.channelCount, config_.layout, params.centerChannelOnly, map)
+                .IsOk();
+        ROCKS_ASSERT(made);
+        (void)made;
+        for (uint32 source = 0; source < desc.channelCount; ++source) {
+            for (uint32 output = 0; output < outputs; ++output) {
+                targets[source][output] = map.gains[source][output];
+            }
+        }
     }
 
     for (uint32 source = 0; source < MaxClipChannels; ++source) {
-        for (uint32 output = 0; output < MaxClipChannels; ++output) {
+        uint8 active = 0;
+        for (uint32 output = 0; output < MaxOutputChannels; ++output) {
+            GainRamp& gain = slot.channelGains[source][output];
             if (immediate) {
-                slot.channelGains[source][output].Reset(targets[source][output]);
+                gain.Reset(targets[source][output]);
             } else {
-                slot.channelGains[source][output].SetTarget(targets[source][output], ramp);
+                gain.SetTarget(targets[source][output], ramp);
+            }
+
+            // 0인 칸(목표와 지금 값이 모두 0)은 블록 처리에서 건너뛴다. 0으로 가는 ramp가 끝난 칸은
+            // 다음 params 적용까지 계속 처리한다(값이 0이라 결과는 같고 곱셈만 남는다). 건너뛴 칸의
+            // ramp는 진행하지 않지만 channelGains의 ramp 상태를 보는 곳은 없다.
+            if (gain.Target() != 0.0f || gain.Current() != 0.0f) {
+                active = static_cast<uint8>(active | (1u << output));
             }
         }
+
+        slot.activeOutputs[source] = active;
     }
 
     slot.params = params;
@@ -1724,11 +1734,14 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                 slot.highPass.Process(voice);
                 slot.attenuation.Apply(voice);
                 // pre는 같은 시작 ramp 상태의 사본으로 pan한다(두 단계가 같은 채널 맵 구간).
-                GainRamp preGains[MaxClipChannels][MaxClipChannels];
+                // 0인 칸은 건너뛴다(activeOutputs — 3.50.4절). pre는 쓰는 칸만 복사한다.
+                GainRamp preGains[MaxClipChannels][MaxOutputChannels];
                 if (hasPre) {
-                    for (uint32 source = 0; source < MaxClipChannels; ++source) {
-                        for (uint32 output = 0; output < MaxClipChannels; ++output) {
-                            preGains[source][output] = slot.channelGains[source][output];
+                    for (uint32 source = 0; source < sourceChannels; ++source) {
+                        for (uint32 output = 0; output < outputs; ++output) {
+                            if ((slot.activeOutputs[source] >> output) & 1u) {
+                                preGains[source][output] = slot.channelGains[source][output];
+                            }
                         }
                     }
                 }
@@ -1737,8 +1750,10 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                 Clear(postPan);
                 for (uint32 source = 0; source < sourceChannels; ++source) {
                     for (uint32 output = 0; output < outputs; ++output) {
-                        slot.channelGains[source][output].MixAdd(
-                            voice.channels[source], postPan.channels[output], rendered);
+                        if ((slot.activeOutputs[source] >> output) & 1u) {
+                            slot.channelGains[source][output].MixAdd(
+                                voice.channels[source], postPan.channels[output], rendered);
+                        }
                     }
                 }
 
@@ -1747,8 +1762,10 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                     Clear(prePan);
                     for (uint32 source = 0; source < sourceChannels; ++source) {
                         for (uint32 output = 0; output < outputs; ++output) {
-                            preGains[source][output].MixAdd(pre.channels[source],
-                                                            prePan.channels[output], rendered);
+                            if ((slot.activeOutputs[source] >> output) & 1u) {
+                                preGains[source][output].MixAdd(pre.channels[source],
+                                                                prePan.channels[output], rendered);
+                            }
                         }
                     }
                 }

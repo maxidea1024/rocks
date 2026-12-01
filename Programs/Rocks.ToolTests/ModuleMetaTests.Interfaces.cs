@@ -63,5 +63,70 @@ internal static partial class ModuleMetaTests
                     "RMC1000", "invalid descriptor");
             }
         });
+
+        // 세 모듈 사슬(IF1b — IR-D9): interface는 Lower, 구현 base 클래스는 Middle, 파생은 Upper가 새 interface를 더한다. 파생 표는 base 표를
+        // 앞부분으로 잇고, base가 이미 구현한 interface를 다시 두면 RMC3308, public 클래스의 private interface는 RMC2006, import 구현 표가
+        // 어긋나면 RMC1000이다.
+        suite.Add("Meta.InterfaceImplementationsAcrossModules", async () =>
+        {
+            using Layout layout = new(options, environment);
+            layout.Write("Lower/Public/Lower/Parent.h", InterfaceLower);
+            layout.Manifest("Lower", ["probe::IUse"], []);
+            Verify.Equal(0, (await layout.RunModuleAsync("Lower", "Lower/Parent.h", [])).ExitCode, "lower module");
+            layout.Write("Middle/Public/Middle/Impl.h", "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\n#include <Lower/Parent.h>\nnamespace probe {\n" +
+                "ROCKS_CLASS()\nclass ROCKS_MIDDLE_API Impl : public rocks::Object, public IUse {\nROCKS_GENERATED_BODY()\npublic:\nvoid Use() noexcept override {}\n};\n}\n");
+            layout.Manifest("Middle", ["probe::Impl"], []);
+            ProcessResult middle = await layout.RunModuleAsync("Middle", "Middle/Impl.h", ["Lower"]);
+            Verify.Equal(0, middle.ExitCode, "middle module: " + middle.StdErr);
+
+            string UpperSource(string body) =>
+                "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\n#include <Middle/Impl.h>\nnamespace probe {\n" + body + "}\n";
+            layout.Write("Upper/Public/Upper/Value.h", UpperSource(
+                "ROCKS_INTERFACE()\nstruct ITag {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_CLASS()\nclass Impl2 : public Impl, public ITag {\nROCKS_GENERATED_BODY()\n};\n"));
+            layout.Manifest("Upper", ["probe::ITag", "probe::Impl2"], []);
+            ProcessResult upper = await layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower", "Middle"]);
+            Verify.Equal(0, upper.ExitCode, "upper module: " + upper.StdErr);
+            using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(layout.Descriptor("Upper"))))
+            {
+                Verify.That(Type(descriptor, "probe::Impl2").GetProperty("interfaces").EnumerateArray().Select(item => item.GetString()).SequenceEqual(["probe::IUse", "probe::ITag"]),
+                    "imported base table first");
+            }
+
+            // base 클래스(다른 모듈)가 이미 구현한 interface를 다시 둔다(clang 앞단은 -Winaccessible-base로 먼저 거부 — RMC3000, 헤더 파서
+            // 앞단은 RMC3308).
+            layout.Write("Upper/Public/Upper/Value.h", UpperSource("ROCKS_CLASS()\nclass Impl2 : public Impl, public IUse {\nROCKS_GENERATED_BODY()\n};\n"));
+            await Reject(layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower", "Middle"]), "RMC3000", "ambiguity");
+
+            // public 클래스는 같은 모듈의 private interface를 구현할 수 없다.
+            layout.Write("Upper/Private/Upper/Secret.h", "#pragma once\n#include <Meta/Annotations.h>\nnamespace probe {\n" +
+                "ROCKS_INTERFACE()\nstruct ISecret {\nROCKS_GENERATED_BODY()\n};\n}\n");
+            layout.Write("Upper/Public/Upper/Value.h", "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\n#include <Upper/Secret.h>\nnamespace probe {\n" +
+                "ROCKS_CLASS()\nclass Value : public rocks::Object, public ISecret {\nROCKS_GENERATED_BODY()\n};\n}\n");
+            layout.Manifest("Upper", ["probe::ISecret"], []);
+            await Reject(layout.RunUpperInputsAsync([(layout.Source("Upper/Public/Upper/Value.h"), "Upper/Value.h", false),
+                (layout.Source("Upper/Private/Upper/Secret.h"), "Upper/Secret.h", true)]), "RMC2006", "private interface");
+
+            // import 구현 표 거부: interface가 아닌 항목, 같은 항목 두 번, EditorOnly interface를 구현한 EditorOnly 아닌 클래스.
+            string middleDescriptor = File.ReadAllText(layout.Descriptor("Middle"));
+            string lowerDescriptor = File.ReadAllText(layout.Descriptor("Lower"));
+            layout.Write("Upper/Public/Upper/Value.h", "#pragma once\n#include <Meta/Annotations.h>\nnamespace probe {\nROCKS_INTERFACE()\nstruct ITag {\nROCKS_GENERATED_BODY()\n};\n}\n");
+            foreach ((string what, string lower, string middleText) in new[]
+            {
+                ("not an interface", lowerDescriptor, middleDescriptor.Replace("\"probe::IUse\"", "\"probe::Impl\"", StringComparison.Ordinal)),
+                ("twice", lowerDescriptor, middleDescriptor.Replace("\"probe::IUse\"", "\"probe::IUse\", \"probe::IUse\"", StringComparison.Ordinal)),
+                ("EditorOnly", lowerDescriptor.Replace("\"NativeOnly\"", "\"EditorOnly\", \"NativeOnly\"", StringComparison.Ordinal), middleDescriptor)
+            })
+            {
+                Verify.That(lower != lowerDescriptor || middleText != middleDescriptor, "descriptor fixture changed: " + what);
+                string lowerPath = layout.Generated("Mutated", what.Replace(' ', '_') + ".Lower.rocksmeta.json");
+                string middlePath = layout.Generated("Mutated", what.Replace(' ', '_') + ".Middle.rocksmeta.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(lowerPath)!);
+                File.WriteAllText(lowerPath, lower);
+                File.WriteAllText(middlePath, middleText);
+                await Reject(layout.RunUpperInputsAsync([(layout.Source("Upper/Public/Upper/Value.h"), "Upper/Value.h", false)], imports: [lowerPath, middlePath]),
+                    "RMC1000", "invalid descriptor");
+            }
+        });
     }
 }

@@ -17,7 +17,7 @@
 | PR10 | 에셋 A2f 임포트 프레임워크 | A2f1a 구현, A2f1b·A2f2 설계(7.1절 18) | 계획 순서대로 | AU4 |
 | PR11 | 에셋 A3 AssetNugget·A4 AssetCooker | 설계 | 계획 순서대로 | AU5, AU6 |
 | PR12 | sidecar 범위 읽기(AssetSystem 20절 — 형식 PR12a·쿠킹 PR12b·런타임 손잡이 PR12c, 설계 7c0dfb41d). 준비 티켓은 오디오(AU6b) 몫이다(에셋은 읽기 요청 하나의 상태만 준다 — 개정 44) | 없음(`ReadyMask`는 Cpu·Render) | AssetSystem 개정 | AU6b |
-| PR13 | CVar(구현)·기기 품질 프로필(Config CF4) | 일부 | CF4 | AU9 |
+| PR13 | CVar(구현)·기기 품질 프로필(Config CF4) | 구현(CF4 기기 프로필·품질 조합 검증, CVR5 `CVarGroup` — 개정 73 확인) | 없음 | AU9c |
 | PR14 | Trace | 구현(TR1–TR5) | 오디오 채널만 추가 | — |
 | PR15 | Tryout | 설계(계획 §22.6) | AU3은 정리 계약만, 실제 시험은 Tryout 구현 뒤 | AU9 |
 | PR16 | 물리 레이 질의 | 설계(PhysicsJoltAdapter) | 그 전까지 차폐는 fixture | AU7(차폐 완성) |
@@ -39,7 +39,7 @@
 | AU6 | (개정 37: PR12 전 AU6a1–a3 상주 압축 스트리밍, PR12 뒤 AU6b — 3.40절. loop 머리 PCM은 같은 디코더 재열기로, seek는 새 재생으로 대체) 로딩 동작(`Inherited` 포함), `AudioChunkCache`, sidecar 게시, 디코드 worker·PCM 링, seek·loop·loop 머리 PCM, 준비 티켓, 굶음 정책 | AU5, PR12 | 3분 곡 첫 음 전 전체 read 없음, 100회 seek 메모리 상한, 늦은 완료 폐기, Opus loop 이음매 불연속 없음 |
 | AU7 | (개정 39: AU7a–AU7h로 나눔 — 3.41.0절, AU7a–c 세부 3.41절) `ConcurrencyGroup`·해결 규칙, voice 상한·steal, 가상화, `SoundCategory`·`MixSnapshot`, `MixBus` graph·send·plan 교체, EQ·compressor·plate 리버브·delay, 리버브 존(3.15절), 감쇠 나머지(모양·공기 흡수·거리별 send), 차폐 목표값 입력 | AU3(AU6과 병행 가능), 차폐 완성은 PR16 | 3.19절 동시 발음·가상화·리버브 존 시험, 그래프 교체 시 꼬리 보존 |
 | AU8 | trace 채널·카운터, 재생 추적, 콘솔 명령, WAV 캡처. 3D 시각화·`AudioInspector`는 PR17 뒤 같은 단계의 후반(AU8b) | AU3(AU8b는 PR17) | "왜 안 들리나"를 `audio.playback`으로 재현, trace-report 집계 |
-| AU9 | 장치 교체·rate 변경·앱 수명·모바일 세션, 다채널 출력·downmix, 품질 프로필, 1시간 부하, 실시간 등급 판단, 병렬 렌더 판단 | AU2, PR9, PR13, PR15, PR19 | 3.18절 목표, 콜백 종료 뒤 접근 0, 실행 플랫폼별 결과 기록 |
+| AU9 | (개정 73: AU9a1 다채널 → AU9a2 다채널 스트리밍·Opus → AU9b 장치 교체 → AU9c 품질 → AU9d 측정, 앱 수명·모바일은 AU9e(PR9 뒤) — 3.50절) 장치 교체·rate 변경·앱 수명·모바일 세션, 다채널 출력·downmix, 품질 프로필, 1시간 부하, 실시간 등급 판단, 병렬 렌더 판단 | AU2, PR9(AU9e), PR13, PR15·PR19(해당 시험) | 3.18절 목표, 콜백 종료 뒤 접근 0, 실행 플랫폼별 결과 기록 |
 | AU10 | `BeatClock`, 모듈레이션, `SoundGraph`(M7 — 합성 사운드는 이것 하나, AD29), `SignalBus`, 공간화·soundfield 확장 인터페이스(HRTF·ambisonics), convolution 리버브, 지역화 대사, 에디터 미리듣기. 마이크 입력은 capture backend 설계를 이 문서 개정으로 먼저 정한다 | AU6, AU7, AU8, PR17, PR20 | 기능별 CPU·메모리 예산 측정, 그래프 교체·꼬리 보존, 오프라인 재현 |
 
 단계마다 리뷰어 1명이 교차 검증하고, 스펙·문서 관점은 묶음 끝에 본다.

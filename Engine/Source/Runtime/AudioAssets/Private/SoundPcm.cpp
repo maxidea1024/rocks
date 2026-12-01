@@ -10,7 +10,7 @@ SoundPcm::SoundPcm(Allocator& allocator) noexcept : samples_(allocator) {
 Result<SharedPtr<SoundPcm>> SoundPcm::TryAllocate(Allocator& allocator, uint32 channelCount,
                                                   uint32 frameCount, uint32 sampleRate) noexcept {
     using Created = Result<SharedPtr<SoundPcm>>;
-    if (channelCount == 0 || channelCount > audio::MaxClipChannels || frameCount == 0 ||
+    if (!audio::IsSupportedClipChannelCount(channelCount) || frameCount == 0 ||
         sampleRate < audio::MinClipSampleRate || sampleRate > audio::MaxClipSampleRate) {
         return Created::Failure(ErrorCode::InvalidArgument);
     }

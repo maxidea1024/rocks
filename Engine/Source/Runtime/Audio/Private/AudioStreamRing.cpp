@@ -35,7 +35,7 @@ uint64 MakeWord(uint64 position, AudioStreamState state) noexcept {
 Result<UniquePtr<AudioStreamRing>> AudioStreamRing::TryCreate(Allocator& allocator, uint32 channels,
                                                               uint32 capacityFrames) noexcept {
     using Made = Result<UniquePtr<AudioStreamRing>>;
-    if (channels == 0 || channels > MaxClipChannels || capacityFrames < StreamRingMinFrames ||
+    if (channels == 0 || channels > MaxStreamChannels || capacityFrames < StreamRingMinFrames ||
         capacityFrames > StreamRingMaxFrames) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }

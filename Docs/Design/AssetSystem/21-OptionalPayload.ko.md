@@ -36,11 +36,11 @@
    - 배치는 너겟 키·값에 들어가지 않는다(20.1 6과 같다).
    - `asset-load-cooked --verify-sidecars`는 선택 sidecar도 같은 규칙으로 본다(쿠킹 결과 검증이라 없으면 실패, 실패 줄에 `(optional sidecar)`).
 7. **텍스처 선택 mip.**
-   - TargetProfile 그룹 칸: `optionalLodBias`(0), `optionalMaxLodSize`(4096), `duplicateNonOptionalMips`(false) — UE `FTextureLODGroup` 기본값(TextureLODSettings.h 98–116). 프로필 칸 `textureGroupOptionalQualityLevel`(−1 = 없음, 0–3). 검증: optionalLodBias ≥ 0, optionalMaxLodSize ≥ 0, 품질 등급 −1–3(밖이면 `InvalidSetting`). 새 칸은 `ids add --field`로 등록한다.
-   - 품질 등급 상한(UE `ComputeMaxSizesForQualityLevels`): 그룹 `maxLodSizeLow·Medium·High·Epic`이 모두 −1이면 넷 다 −1이다(대체하지 않음). 아니면 Low = Low가 −1이면 `optionalMaxLodSize`(그것도 −1이면 128), Medium·High = −1이면 앞 등급의 2배, Epic = −1이면 그룹 `maxLodSize`, 아니면 min(Epic, `maxLodSize`), 그 뒤 High = min(High, Epic), Medium = min(Medium, High), Low = min(Low, Medium)이다(UE 순서 그대로 옮긴다 — 구현 때 원본 줄로 확인).
+   - TargetProfile 그룹 칸: `optionalLodBias`(0), `optionalMaxLodSize`(4096), `duplicateNonOptionalMips`(false) — UE `FTextureLODGroup` 기본값(TextureLODSettings.h 98–116). 프로필 칸 `textureGroupOptionalQualityLevel`(−1 = 없음, 0–3). 검증: optionalLodBias ≥ 0, optionalMaxLodSize ≥ 0, 그룹 품질 등급 상한 `maxLodSizeLow·Medium·High·Epic`은 −1(없음) 또는 0 이상(밖이면 `InvalidSetting` — UE는 −1 밖의 음수를 uint32로 읽어 뜻 없는 값이 되므로 조용히 다르게 풀지 않고 거부한다, OP3 리뷰 반영). 품질 등급은 UE처럼 0–3 밖이면 쓰지 않는다(검증하지 않음 — 구현에서 정함). 새 칸은 `ids add --field`로 등록한다.
+   - 품질 등급 상한(UE `ComputeMaxSizesForQualityLevels`): 그룹 `maxLodSizeLow·Medium·High·Epic`이 모두 −1이면 넷 다 −1이다(대체하지 않음). 아니면 Low = Low가 −1이면 `optionalMaxLodSize`(그것도 −1이면 128), Medium·High = −1이면 앞 등급의 2배(int32를 넘으면 int32 최댓값으로 자른다 — UE는 넘침, 그 뒤 Epic으로 자르므로 결과는 같다), Epic = −1이면 그룹 `maxLodSize`, 아니면 min(Epic, `maxLodSize`), 그 뒤 High = min(High, Epic), Medium = min(Medium, High), Low = min(Low, Medium)이다(UE 순서 그대로 옮긴다 — 구현 때 원본 줄로 확인).
    - 선택 mip 수 O = UE 식. N·스트리밍 mip 수 N − R은 12.5.1절 2·7번 뒤 값이다(OnlyFirstMip이면 N = 1이라 0). CeilLog2(0) = 0(optionalMaxLodSize 0이면 스트리밍 mip 전부가 선택), 2의 거듭제곱이 아닌 값은 올림이다. 검증(≥ 0)으로 결과가 음수가 되지 않는다.
    - 배치: mip [0, O)는 Optional, [O, N − R)는 지금처럼 패키지 안 스트리밍 bulk다. 처리기는 선택 출력이 없으면(`context.optionalSidecar == nullptr` — 서버·대체) O = 0으로 쓴다(메타가 늘 읽을 수 있는 mip을 선택으로 알리지 않게).
-   - `DuplicateNonOptionalMips`: 지금 [O, N − R)는 패키지 안이라 Prepare가 이미 메모리에 올리므로 사본을 아무도 읽지 않는다. 그래서 칸은 저장·검증만 하고 사본은 만들지 않는다. 켜져 있으면 쿠킹 경고 `NonOptionalMipsNotDuplicated`(새 진단 코드 — 조용히 무시하지 않는다)다. 스트리밍 mip을 sidecar로 옮기는 렌더 단계(20.1 10)에서 UE처럼 켠다.
+   - `DuplicateNonOptionalMips`: 지금 [O, N − R)는 패키지 안이라 Prepare가 이미 메모리에 올리므로 사본을 아무도 읽지 않는다. 그래서 칸은 저장·검증만 하고 사본은 만들지 않는다. 켜져 있고 남는 스트리밍 mip [O, N − R)이 있으면 쿠킹 경고 `NonOptionalMipsNotDuplicated`(새 진단 코드 — 조용히 무시하지 않는다)다. 남는 mip이 없으면 사본 대상이 없어 경고하지 않는다(UE도 [O, FirstInlineMip)에만 표시한다). 스트리밍 mip을 sidecar로 옮기는 렌더 단계(20.1 10)에서 UE처럼 켠다.
    - 메타: `TextureStreamingMeta::numOptionalMips`(uint32 = O). 렌더는 패키지 가용 상태가 Available이 아니면 mip [0, O)를 쓸 수 없는 것으로 본다(UE `NumNonOptionalMips`).
    - 쿠킹 처리기 버전을 올린다(플랫폼 데이터 배치가 바뀐다). `TextureBuildVersion`·너겟은 그대로다.
 8. **렌더 경로 보호(H1).** 지금 렌더 업로드(`MakePlatformTextureSource` — PlatformTextureSource.cpp 149–170)는 스트리밍 mip을 모두 `Package::BulkBytes`로 읽는다(TextureRenderCache.cpp 25). O > 0인 텍스처(기본값으로도 8K는 O = 1)는 Optional entry에서 Unsupported라 변환이 실패한다. 그래서 OP3는 렌더가 위 mip O개를 건너뛰고 mip O부터 만드는 처리(논리 크기 — TextureStreaming 5.3절 logicalExtent — 는 렌더가 정한다)를 넣은 뒤에 병합한다. OP1·OP2는 지금 엔진 처리기가 Optional을 고르지 않아 먼저 병합해도 출력이 같다.
@@ -68,7 +68,8 @@
 | OP2 | 쿠킹: Optional 배치·`CookContext` 선택 sink·대체 표, 게시 순서·재사용·정리, `--verify-sidecars`, 시험 | AssetCooker·AssetCommandlets |
 | OP3 | 텍스처: 프로필 칸·검증·품질 등급 상한, 선택 mip 수·배치·`numOptionalMips`, `NonOptionalMipsNotDuplicated` 경고, 쿠킹 처리기 버전, 시험 — **렌더 8번 처리 뒤 병합** | TargetProfiles·TextureTools·Texture |
 
-**진행**: OP1·OP2 구현 완료(2026-12-01 — 대조표 [14.1.147](14-Verification/14.1-TestFixtures/14.1.147-OP12OptionalPayload.ko.md)). 렌더 요청(rocks-23)에 따라 `TextureStreamingMeta::numOptionalMips` 칸(기본 0 — OP3가 채운다)을 OP1·OP2와 함께 넣었다. 구현에서 정한 점: 로더 밖 직접 로드(PackageLoadState를 바로 쓰는 경로)는 가용 상태가 `Unchecked`이고 범위 읽기가 열 때 머리·크기·블록 해시로 검증한다(상태 다섯 — None·Unchecked·Available·Absent·Corrupt). 매니페스트 최소 항목 byte가 선택 칸만큼 늘었다(개수 칸 묶음). OP3는 렌더 처리 뒤다.
+**진행**: OP3 구현 완료(2026-12-02 — 대조표 [14.1.149](14-Verification/14.1-TestFixtures/14.1.149-OP3OptionalMips.ko.md), 렌더 건너뛰기 ce4348b4e 뒤). 공개 함수 `TextureQualityMaxSizes`·`TextureOptionalMipCount`(표 시험), 쿠킹 처리기 버전 5, 새 경고 `NonOptionalMipsNotDuplicated`(나머지 스트리밍 mip이 있을 때만). 렌더 계약(TextureStreaming 개정 8 4.3절): 선택 mip은 스트리밍 텍스처에만(비스트리밍이면 O = 0), O ≤ 스트리밍 mip 수 — BC 상주 꼬리 규칙(12.5.1절 2번)이 mip O의 블록 정렬을 보장한다.
+OP1·OP2 구현 완료(2026-12-01 — 대조표 [14.1.147](14-Verification/14.1-TestFixtures/14.1.147-OP12OptionalPayload.ko.md)). 렌더 요청(rocks-23)에 따라 `TextureStreamingMeta::numOptionalMips` 칸(기본 0 — OP3가 채운다)을 OP1·OP2와 함께 넣었다. 구현에서 정한 점: 로더 밖 직접 로드(PackageLoadState를 바로 쓰는 경로)는 가용 상태가 `Unchecked`이고 범위 읽기가 열 때 머리·크기·블록 해시로 검증한다(상태 다섯 — None·Unchecked·Available·Absent·Corrupt). 매니페스트 최소 항목 byte가 선택 칸만큼 늘었다(개수 칸 묶음). OP3는 렌더 처리 뒤다.
 
 ### 21.4 시험(완료 조건 — 과하게)
 
@@ -78,4 +79,4 @@
 - 로드: 선택 파일 없음 → 성공·Absent, 크기 다름 → 성공·Corrupt·Error 로그, 같음 → Available, 다른 Stat 오류 → 실패, 필수 sidecar 검사는 그대로, 로더가 선택 byte를 읽지 않음, 예산에서 뺌.
 - 범위 읽기: Optional entry 열기·읽기·블록 해시, Absent `NotFound`(IO 없음), Corrupt `CorruptData`, 같은 크기 byte 바뀜 검출.
 - 쿠킹: 게시 순서(중간 실패), 재사용(선택 파일만 바뀜·지워짐 → 다시 쿠킹), 정리·staging 고아, 선택 출력 null → Sidecar, 둘 다 null → 패키지, 병합 복사, `--verify-sidecars`(선택 파일 없음 → 실패).
-- 텍스처: 선택 mip 수 표(N·R·OptionalMaxLODSize 0·비 2의 거듭제곱·OptionalLODBias·품질 등급(모두 −1·Epic만·Low 없음 → OptionalMaxLODSize)·NoMipmaps·비스트리밍·OnlyFirstMip), 선택 출력 없음 → O = 0, duplicate 켬 → 경고·사본 없음, 프로필 검증, 선택 파일 없이 로드한 플랫폼 데이터와 가용 상태.
+- 텍스처: 선택 mip 수 표(N·R·OptionalMaxLODSize 0·비 2의 거듭제곱·OptionalLODBias·품질 등급(모두 −1·Epic만·Low 없음 → OptionalMaxLODSize)·NoMipmaps·비스트리밍·OnlyFirstMip), 선택 출력 없음 → O = 0, duplicate 켬 → 경고·사본 없음, BC 쿠킹(O = N − R일 때 mip O가 블록 정렬·로드 검증 통과), 너겟 적중에서 프로필 선택 칸만 바꾸면 O만 바뀜, 프로필 검증(품질 상한 −1 밖 음수 거부), 선택 파일 없이 로드한 플랫폼 데이터와 가용 상태.
