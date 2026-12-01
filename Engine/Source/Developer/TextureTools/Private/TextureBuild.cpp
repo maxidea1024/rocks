@@ -596,6 +596,9 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.compressionNoAlpha = texture.compressionNoAlpha != 0;
     out.compressionForceAlpha = texture.compressionForceAlpha != 0;
     out.compressionQuality = texture.compressionQuality;
+    // YCoCg 블록 스케일은 층 0 형식 설정 — 텍스처 자신의 칸이다(UE TDD 874·GetLayerFormatSettings,
+    // 12.18 TP7).
+    out.applyYCoCgBlockScale = texture.compressionYCoCg != 0;
     out.lodGroup = texture.lodGroup;
     // 합성(12.18 TP4 — UE TDD 1332–1337·TextureDerivedDataTask 1374–1378): 참조 텍스처가 있고
     // 모드가 켜졌으면 텍스처 값이다. CPU에서 읽는 텍스처는 합성 데이터를 만들지 않는다. 참조 원본이
@@ -1008,6 +1011,13 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     // 6b. 채널 복제(UE — NormalizeNormals 뒤 모든 mip, 12.17절 TD6).
     for (Level& mip : mips) {
         Replicate(mip, choice.replicate);
+    }
+
+    // 6b2. YCoCg 블록 스케일(12.18 TP7 — UE BuildTextureMips 끝 4710, 합성 앞, 모든 mip).
+    if (settings.applyYCoCgBlockScale) {
+        for (Level& mip : mips) {
+            texture_build_detail::build_adjust::ApplyYCoCgBlockScale(mip);
+        }
     }
 
     // 6d. 합성(12.18 TP4 — UE BuildTexture 3930–3962: 참조 원본으로 법선 사슬을 만들고 본 사슬

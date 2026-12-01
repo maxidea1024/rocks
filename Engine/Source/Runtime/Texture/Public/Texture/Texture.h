@@ -46,6 +46,7 @@ public:
     ROCKS_PROPERTY(EditorOnly) uint32 compressionNoAlpha : 1 = 0;
     ROCKS_PROPERTY(EditorOnly) uint32 compressionForceAlpha : 1 = 0;
     ROCKS_PROPERTY(EditorOnly) uint32 compressionNone : 1 = 0;
+    // Oodle 인코더 전용이라 기록만 한다(12.18 TP7 — Rocks는 Oodle을 쓰지 않는다, 12.17절).
     ROCKS_PROPERTY(EditorOnly)
     TextureLossyCompressionAmount lossyCompressionAmount = TextureLossyCompressionAmount::Default;
     // Rocks는 Oodle을 쓰지 않는다 — 기록만(UE가 새 텍스처에 최신 버전을 쓴다).
@@ -100,9 +101,10 @@ public:
     ROCKS_PROPERTY()
     TextureCookPlatformTilingSettings cookPlatformTilingSettings =
         TextureCookPlatformTilingSettings::FromTextureGroup;
+    // Oodle 인코더 전용이라 기록만 한다(12.18 TP7).
     ROCKS_PROPERTY() bool oodlePreserveExtremes = false;
     ROCKS_PROPERTY() TextureGroup lodGroup = TextureGroup::World;
-    // 플랫폼별 축소 비율이다(UE FPerPlatformFloat Downscale — 계약, 키는 TargetProfile id).
+    // 플랫폼별 축소 비율이다(UE FPerPlatformFloat Downscale — 12.18 TP3, 키는 TargetProfile id).
     ROCKS_PROPERTY() PerPlatformFloat downscale;
     ROCKS_PROPERTY()
     TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
@@ -113,6 +115,8 @@ public:
     ROCKS_PROPERTY() uint8 virtualTextureStreaming : 1 = 0;
     ROCKS_PROPERTY()
     uint32 useVirtualTextureStreamingPriority : 1 = 0;
+    // YCoCg 블록 스케일을 켠다(12.18 TP7 — UE는 RVT만 켜는 편집 불가 칸, 빌드가 4×4 블록 배율을
+    // B에 쓴다).
     ROCKS_PROPERTY() uint8 compressionYCoCg : 1 = 0;
     // 쿠킹 데이터(쿠킹 처리기가 채운다 — A5j).
     ROCKS_PROPERTY() TexturePlatformData platformData;
