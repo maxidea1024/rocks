@@ -67,3 +67,14 @@
   - **함수 용도 검사**(모든 함수 호출 — UE `UMaterialFunction::ValidateFunctionUsage`가 출력 compile마다): 용도 Layer면 위 LayerStack 레이어 검사(static 제외), LayerBlend면 혼합 검사를 호출 오류로 낸다(문구에 "LayerValidation:" 접두). MaterialAttributes 출력 판정: LayerOutput이거나, FunctionOutput `A`의 출발(재경유·이름 있는 재경유는 따라간다, 깊이 상한 `MaxLoweringDepth`)이 MaterialAttributes 형 FunctionInput, 출력 핀 타입(정적 핀, 동적 핀은 그 노드의 동적 핀 함수 결과)이 MaterialAttributes인 노드, 중첩 함수 호출이면 그 함수 출력의 같은 판정이다(UE는 연결 식의 번역 형 — Rocks는 번역 전 판정이라 Any 형 출력은 세지 않는다, 한계).
 
 **편차·한계(요약).** Blend의 표면 혼합은 막는다(MIR은 기본 slab). 함수 인스턴스 override는 MS6. 레이어 스택 인스턴스 override는 MS7. LayerStack의 레이어 체인은 호출 결과를 잇고 visible을 본다. 함수 재귀는 번역 오류다(UE는 편집 때 막는다).
+
+**하위 그래프 `Graph.Collapsed`(UE Composite — 개정 56, 교환 rocks-43 요청).** NodeGraph의 접힌 그래프(GD25 — 부모의 `Graph.Collapsed` 노드, 하위 그래프의 `Graph.Input`·`Graph.Output` 경계 노드, 핀 키 = 하위 그래프 `inputs`·`outputs`의 key)는 편집 구조일 뿐 의미가 없다(UE `UMaterialExpressionComposite`도 PinBase 사이를 잇는 표시 노드다 — `MaterialExpressionComposite.h`). 번역은 함수 펼치기 전에 작업 그래프를 평탄하게 만든다(`FlattenCollapsedGraphs` — MaterialCompiler 비공개):
+- 작업 그래프 = 주 그래프 사본. `Graph.Collapsed` 노드 C마다 `ownerNode == C`인 하위 그래프 S를 찾아 S의 경계 아닌 노드를 붙이고(노드 id는 문서에서 유일 — GI), 간선을 다시 잇는다: 부모 (X → C.k)와 S의 (Input.k → Y) → (X → Y), S의 (Z → Output.k)와 부모 (C.k → W) → (Z → W), S의 (Input.k → Output.k') 통과는 (X → W). 연결이 없는 경계 핀은 받는 쪽 입력이 연결 없음(기본값)이 된다. C와 경계 노드는 없앤다. 붙인 노드 안의 `Graph.Collapsed`(중첩)도 같은 반복이 만난다(깊이 상한 = 문서 그래프 수 — 넘으면 오류).
+- 연결 없는 경계 핀은 기본값을 넘긴다: C 입력 k의 `inputDefaults`는 Input.k를 받는 입력의, Graph.Output 입력 k의 기본값은 C.k를 받는 부모 입력의 기본값이 된다(통과면 C 입력 k의 기본값).
+- 문서 문제는 오류 진단(위치 C)이다: 비활성 C(NodeGraph가 Collapsed에 비활성을 허용하지 않는다 — `InvalidProperty`), 경계 입력 하나에 간선 둘 이상(머티리얼 입력은 간선 하나 — `InvalidProperty`), 중첩이 그래프 수를 넘음(`GraphTooDeep`). 그때는 주 그래프 그대로 번역해 다른 진단도 모은다. 하위 그래프를 찾지 못한 C(GI가 막는다)는 모르는 노드 `UnknownNode`다.
+- 함수 그래프(snapshot 문서)도 붙이기 전에 같은 평탄화를 한다(함수 안 Composite).
+- 진단 위치는 원래 (그래프 id, 노드 id)다 — 평탄화가 옮긴 노드마다 원래 하위 그래프 id를 기록하고 진단이 그 그래프를 쓴다(함수 그래프 안 노드는 호출 노드로 올라간다). semantic hash(5.5절)는 문서 그대로라 접기·펼치기는 다른 hash다(구조 편집 — 화면 편집이 아니다).
+- 시험: 하위 그래프 하나(안에서 상수 곱)·중첩 둘·통과·연결 없는 경계 입력(받는 쪽 기본값)·경계 기본값 전달·함수 안 하위 그래프의 결과 상수, 비활성 C·하위 그래프 없음의 오류, 하위 그래프 안 노드 진단의 그래프 id.
+
+**임포터 공용 의존 열기(개정 56, 교환 요청).** `.rmaterial` 임포터(4.7절)의 의존 열기를 MaterialCook 공개 `MaterialImportDependencyOpener`(`AssetImportContext::OpenAsset`의 대표 객체 → 패키지, 처음 못 연 참조 `missing`)로 올려 교환 머티리얼 임포터가 같은 클래스를 쓴다(공용 유틸 중복 금지).
+

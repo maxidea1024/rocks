@@ -1,0 +1,249 @@
+#include "MaterialFunctionFixture.h"
+
+#include <NodeGraph/NodeTypeRegistry.h>
+
+// 하위 그래프(Graph.Collapsed — UE Composite) 평탄화 시험이다(Docs/Design/MaterialSystem 6.12절
+// 개정 56): 안에서 상수 곱, 입력 → 출력 통과, 연결 없는 경계 입력(받는 쪽 기본값), 중첩 둘, 비활성
+// 접힌 노드(연결 없음), 함수 안 하위 그래프.
+using namespace rocks;
+using namespace rocks::material;
+namespace material_collapsed_graph_tests_file {
+
+using namespace material_graph_fixture;
+using namespace material_function_fixture;
+
+namespace {
+
+constexpr uint64 CollapsedIdHigh = 0x434f4c4c41505345ull;
+constexpr Guid OuterGraphId{CollapsedIdHigh, 1};
+constexpr Guid InnerGraphId{CollapsedIdHigh, 2};
+constexpr Guid FunctionAsset{CollapsedIdHigh, 3};
+constexpr Guid FunctionInputId{CollapsedIdHigh, 4};
+constexpr Guid FunctionOutputId{CollapsedIdHigh, 5};
+constexpr StringView InKey = "In";
+constexpr StringView OutKey = "Out";
+constexpr float Half = 0.5f;
+constexpr float Two = 2.0f;
+constexpr float Quarter = 0.25f;
+constexpr float ThreeQuarters = 0.75f;
+
+// 접힌 노드 하나와 그 하위 그래프(입력 In·출력 Out 경계)를 만든다. parent는 접힌 노드가 들어갈
+// 그래프 번호다. 하위 그래프 번호는 graphIndex에, 경계 노드는 input·output에 돌려준다.
+struct Collapsed {
+    Guid node{};
+    usize graphIndex = 0;
+    Guid input{};
+    Guid output{};
+};
+
+Guid AddNodeTo(GraphFixture& fixture, usize graphIndex, StringView type,
+               const Array<uint8>& properties) noexcept {
+    const Guid id{NodeIdHigh, ++fixture.nextId};
+    nodegraph::GraphNode node(fixture.env.allocator);
+    node.id = id;
+    node.type = fixture.env.Intern(type);
+    node.typeSchemaVersion = 1;
+    fixture.ready = node.properties.bytes.TryAppend(properties.View()).IsOk() &&
+                    fixture.document.graphs[graphIndex].nodes.TryPushBack(Move(node)).IsOk() &&
+                    fixture.ready;
+    return id;
+}
+
+void ConnectIn(GraphFixture& fixture, usize graphIndex, Guid from, StringView fromPin, Guid to,
+               StringView toPin) noexcept {
+    nodegraph::GraphEdge edge;
+    edge.fromNode = from;
+    edge.fromPin = fixture.env.Intern(fromPin);
+    edge.toNode = to;
+    edge.toPin = fixture.env.Intern(toPin);
+    fixture.ready =
+        fixture.document.graphs[graphIndex].edges.TryPushBack(edge).IsOk() && fixture.ready;
+}
+
+Collapsed AddCollapsed(GraphFixture& fixture, usize parent, Guid graphId) noexcept {
+    Collapsed made;
+    made.node = AddNodeTo(fixture, parent, nodegraph::CollapsedNodeTypeName,
+                          Array<uint8>(fixture.env.allocator));
+    nodegraph::Graph sub(fixture.env.allocator);
+    sub.id = graphId;
+    sub.role = nodegraph::GraphRole::Collapsed;
+    sub.ownerNode = made.node;
+    nodegraph::GraphBoundaryPin in;
+    in.key = fixture.env.Intern(InKey);
+    nodegraph::GraphBoundaryPin out;
+    out.key = fixture.env.Intern(OutKey);
+    fixture.ready = sub.inputs.TryPushBack(in).IsOk() && sub.outputs.TryPushBack(out).IsOk() &&
+                    fixture.document.graphs.TryPushBack(Move(sub)).IsOk() && fixture.ready;
+    made.graphIndex = fixture.document.graphs.Size() - 1;
+    made.input = AddNodeTo(fixture, made.graphIndex, nodegraph::GraphInputNodeTypeName,
+                           Array<uint8>(fixture.env.allocator));
+    made.output = AddNodeTo(fixture, made.graphIndex, nodegraph::GraphOutputNodeTypeName,
+                            Array<uint8>(fixture.env.allocator));
+    return made;
+}
+
+// 상수 노드를 index 그래프에 만든다.
+Guid ConstantIn(GraphFixture& fixture, usize graphIndex, float value) noexcept {
+    ConstantProperties properties;
+    properties.r = value;
+    return AddNodeTo(fixture, graphIndex, "Material.Constant", fixture.env.Save(properties));
+}
+
+// 하위 그래프 안: In × 2 → Out.
+void MultiplyByTwo(GraphFixture& fixture, const Collapsed& collapsed) noexcept {
+    const Guid multiply = AddNodeTo(fixture, collapsed.graphIndex, "Material.Multiply",
+                                    Array<uint8>(fixture.env.allocator));
+    const Guid two = ConstantIn(fixture, collapsed.graphIndex, Two);
+    ConnectIn(fixture, collapsed.graphIndex, collapsed.input, InKey, multiply, "A");
+    ConnectIn(fixture, collapsed.graphIndex, two, "Result", multiply, "B");
+    ConnectIn(fixture, collapsed.graphIndex, multiply, "Result", collapsed.output, OutKey);
+}
+
+float Translate(GraphFixture& fixture, const MaterialSourceProvider* sources = nullptr) noexcept {
+    MaterialTranslation out(fixture.env.allocator);
+    if (!fixture.ready || !TranslateWithSources(fixture, sources, out) || !out.succeeded) {
+        return -1.0f;
+    }
+
+    return EmissiveConstant(out);
+}
+
+} // namespace
+
+// 0.5 → [In × 2] → Emissive = 1.
+TEST(MaterialCollapsed_MultipliesInside) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture main(env);
+    const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+    MultiplyByTwo(main, collapsed);
+    main.Connect(AddConstant(main, Half), "Result", collapsed.node, InKey);
+    EmitEmissive(main, collapsed.node, OutKey);
+    CHECK(Translate(main) == Half * Two);
+}
+
+// 통과(In → Out)는 부모 입력을 그대로, 연결 없는 경계 입력은 받는 쪽 기본값(Multiply A = 0)이다.
+TEST(MaterialCollapsed_PassThroughAndUnconnected) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    {
+        GraphFixture main(env);
+        const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+        ConnectIn(main, collapsed.graphIndex, collapsed.input, InKey, collapsed.output, OutKey);
+        main.Connect(AddConstant(main, Quarter), "Result", collapsed.node, InKey);
+        EmitEmissive(main, collapsed.node, OutKey);
+        CHECK(Translate(main) == Quarter);
+    }
+
+    {
+        GraphFixture main(env);
+        const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+        MultiplyByTwo(main, collapsed);
+        EmitEmissive(main, collapsed.node, OutKey);
+        CHECK(Translate(main) == 0.0f);
+    }
+}
+
+// 중첩: 바깥 [In → 안쪽 [In × 2] → Out]이고, 비활성 접힌 노드는 연결이 없는 것이다(Emissive 기본
+// 0).
+TEST(MaterialCollapsed_NestedAndDisabled) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    {
+        GraphFixture main(env);
+        const Collapsed outer = AddCollapsed(main, 0, OuterGraphId);
+        const Collapsed inner = AddCollapsed(main, outer.graphIndex, InnerGraphId);
+        MultiplyByTwo(main, inner);
+        ConnectIn(main, outer.graphIndex, outer.input, InKey, inner.node, InKey);
+        ConnectIn(main, outer.graphIndex, inner.node, OutKey, outer.output, OutKey);
+        main.Connect(AddConstant(main, Half), "Result", outer.node, InKey);
+        EmitEmissive(main, outer.node, OutKey);
+        CHECK(Translate(main) == Half * Two);
+    }
+
+    {
+        GraphFixture main(env);
+        const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+        MultiplyByTwo(main, collapsed);
+        main.Connect(AddConstant(main, Half), "Result", collapsed.node, InKey);
+        EmitEmissive(main, collapsed.node, OutKey);
+        nodegraph::GraphNode* node = main.Find(collapsed.node);
+        REQUIRE(node != nullptr);
+        node->enableState = nodegraph::NodeEnableState::Disabled;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateWithSources(main, nullptr, out));
+        CHECK(!out.succeeded);
+        CHECK(HasMessage(out, "Collapsed graph nodes cannot be disabled"));
+    }
+}
+
+// 경계 기본값: 연결 없는 접힌 노드 입력 In의 기본값(0.75)이 안의 Multiply A로 간다(× 2 = 1.5).
+// 하위 그래프가 없는 접힌 노드는 모르는 노드 오류다. 하위 그래프 안 노드의 진단은 그 그래프 id다.
+TEST(MaterialCollapsed_DefaultsMissingAndLocation) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    {
+        GraphFixture main(env);
+        const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+        MultiplyByTwo(main, collapsed);
+        main.SetValue(collapsed.node, InKey, PinValue(ThreeQuarters, 1));
+        EmitEmissive(main, collapsed.node, OutKey);
+        CHECK(Translate(main) == ThreeQuarters * Two);
+    }
+
+    {
+        GraphFixture main(env);
+        const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+        MultiplyByTwo(main, collapsed);
+        main.Connect(AddConstant(main, Half), "Result", collapsed.node, InKey);
+        EmitEmissive(main, collapsed.node, OutKey);
+        REQUIRE(main.document.graphs.TryRemoveAt(collapsed.graphIndex));
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateWithSources(main, nullptr, out));
+        CHECK(!out.succeeded);
+    }
+
+    {
+        GraphFixture main(env);
+        const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+        const Guid unknown = AddNodeTo(main, collapsed.graphIndex, "Material.NoSuchNode",
+                                       Array<uint8>(env.allocator));
+        ConnectIn(main, collapsed.graphIndex, unknown, "Result", collapsed.output, OutKey);
+        EmitEmissive(main, collapsed.node, OutKey);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateWithSources(main, nullptr, out));
+        CHECK(!out.succeeded);
+        bool located = false;
+        for (const nodegraph::GraphDiagnostic& item : out.diagnostics.items) {
+            located = located || (item.node == unknown && item.graph == OuterGraphId);
+        }
+
+        CHECK(located);
+    }
+}
+
+// 함수 안 하위 그래프: 함수 F = FunctionInput → [In × 2] → FunctionOutput, 0.5를 넣으면 1이다.
+TEST(MaterialCollapsed_InsideFunction) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture function(env, FunctionAsset, "F");
+    const Guid input = AddFunctionInput(function.graph, FunctionInputId, FunctionInputType::Scalar);
+    const Guid output = AddFunctionOutput(function.graph, FunctionOutputId);
+    const Collapsed collapsed = AddCollapsed(function.graph, 0, OuterGraphId);
+    MultiplyByTwo(function.graph, collapsed);
+    function.graph.Connect(input, "Result", collapsed.node, InKey);
+    function.graph.Connect(collapsed.node, OutKey, output, "A");
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(function.snapshot));
+
+    GraphFixture main(env);
+    const Guid inputs[] = {FunctionInputId};
+    const Guid outputs[] = {FunctionOutputId};
+    const Guid call = AddCall(main, FunctionAsset, inputs, outputs);
+    main.Connect(AddConstant(main, Half), "Result", call, PinKey(env, FunctionInputId));
+    EmitEmissive(main, call, PinKey(env, FunctionOutputId));
+    REQUIRE(function.graph.ready);
+    CHECK(Translate(main, &sources) == Half * Two);
+}
+
+} // namespace material_collapsed_graph_tests_file

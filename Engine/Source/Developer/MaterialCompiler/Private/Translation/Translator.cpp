@@ -136,17 +136,18 @@ bool IsOutputActive(StringView pin, const MaterialTraitsDesc& traits) noexcept {
 
 Translator::Translator(Allocator& allocator, const MaterialTranslationInput& input,
                        MaterialTranslation& out) noexcept
-    : allocator_(allocator), input_(input), out_(out), builder_(allocator), expanded_(allocator),
-      origins_(allocator), calls_(allocator), callOutputs_(allocator), functionInputs_(allocator),
-      snapshots_(allocator), syntheticOwners_(allocator), syntheticLayers_(allocator),
-      layers_(allocator), layerDiagnostics_(allocator), nodes_(allocator), edges_(allocator),
-      outputsVertex_(allocator), outputsPrevious_(allocator), outputsPixel_(allocator),
-      statesVertex_(allocator), statesPrevious_(allocator), statesPixel_(allocator),
-      outputsVirtualTexture_(allocator), statesVirtualTexture_(allocator), lowerings_(allocator),
-      lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator), cutInputs_(allocator),
-      results_(allocator), collections_(allocator), samplers_(allocator), deferred_(allocator),
-      surfaces_(allocator), attributeEntries_(allocator), attributeRanges_(allocator),
-      attributeOutputs_(allocator), defines_(allocator) {
+    : allocator_(allocator), input_(input), out_(out), builder_(allocator), flattened_(allocator),
+      flattenedGraphs_(allocator), flattenedSources_(allocator), collapsedOwners_(allocator),
+      expanded_(allocator), origins_(allocator), calls_(allocator), callOutputs_(allocator),
+      functionInputs_(allocator), snapshots_(allocator), syntheticOwners_(allocator),
+      syntheticLayers_(allocator), layers_(allocator), layerDiagnostics_(allocator),
+      nodes_(allocator), edges_(allocator), outputsVertex_(allocator), outputsPrevious_(allocator),
+      outputsPixel_(allocator), statesVertex_(allocator), statesPrevious_(allocator),
+      statesPixel_(allocator), outputsVirtualTexture_(allocator), statesVirtualTexture_(allocator),
+      lowerings_(allocator), lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator),
+      cutInputs_(allocator), results_(allocator), collections_(allocator), samplers_(allocator),
+      deferred_(allocator), surfaces_(allocator), attributeEntries_(allocator),
+      attributeRanges_(allocator), attributeOutputs_(allocator), defines_(allocator) {
 }
 
 const nodegraph::GraphNode* Translator::FindNode(Guid id) const noexcept {
@@ -440,8 +441,10 @@ Result<void> Translator::ReportAt(nodegraph::GraphDiagnosticSeverity severity,
         }
     }
 
-    return out_.diagnostics.Add(severity, diagnosticCode, input_.asset, graph_->id, node, pin,
-                                message);
+    // 하위 그래프에서 옮긴 노드는 원래 그래프 위치다(편집기가 그 그래프에서 노드를 찾는다).
+    const Guid* owner = collapsedOwners_.Find(node);
+    return out_.diagnostics.Add(severity, diagnosticCode, input_.asset,
+                                owner != nullptr ? *owner : graph_->id, node, pin, message);
 }
 
 Result<void> Translator::RecordOutput(Guid node, Name pin, IrValueId value) noexcept {
@@ -1900,6 +1903,30 @@ Result<void> Translator::Run() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 하위 그래프(Graph.Collapsed)를 평탄하게 만든다(6.12절 개정 56 — 함수 펼치기 전).
+    Array<FlattenedNodeOwner> owners(allocator_);
+    FlattenProblem problem;
+    auto flattened =
+        FlattenCollapsedGraphs(input_.document, *graph_, input_.names, flattened_, owners, problem);
+    if (!flattened) {
+        return Result<void>::Failure(flattened.Error());
+    }
+
+    if (problem.kind != FlattenProblemKind::None) {
+        // 접힌 그래프 문제는 오류다 — 주 그래프 그대로 번역해 다른 진단도 모은다.
+        if (auto reported = ReportFlattenProblem(problem); !reported) {
+            return reported;
+        }
+    } else if (flattened.Value()) {
+        graph_ = &flattened_;
+        for (const FlattenedNodeOwner& owner : owners) {
+            if (auto inserted = collapsedOwners_.InsertOrAssign(owner.node, owner.graph);
+                !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+    }
+
     if (auto expanded = ExpandFunctions(); !expanded) {
         return expanded;
     }
@@ -2042,6 +2069,27 @@ Result<void> Translator::Run() noexcept {
     }
 
     out_.succeeded = true;
+    return Result<void>::Success();
+}
+
+Result<void> Translator::ReportFlattenProblem(const FlattenProblem& problem) noexcept {
+    switch (problem.kind) {
+    case FlattenProblemKind::Disabled:
+        return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                      MaterialDiagnosticCode::InvalidProperty, problem.node, Name(),
+                      "Collapsed graph nodes cannot be disabled");
+    case FlattenProblemKind::MultipleEdges:
+        return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                      MaterialDiagnosticCode::InvalidProperty, problem.node, Name(),
+                      "A collapsed graph input has more than one connection");
+    case FlattenProblemKind::TooDeep:
+        return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                      MaterialDiagnosticCode::GraphTooDeep, problem.node, Name(),
+                      "Collapsed graphs nest deeper than the document has graphs");
+    case FlattenProblemKind::None:
+        break;
+    }
+
     return Result<void>::Success();
 }
 
