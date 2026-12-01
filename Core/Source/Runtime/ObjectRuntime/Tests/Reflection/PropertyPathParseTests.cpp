@@ -121,16 +121,17 @@ template <class Owner, auto Member>
 RuntimeFieldOps ValueField(Guid id) noexcept {
     RuntimeFieldOps ops;
     ops.fieldId = id;
-    ops.read = +[](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-                   FieldValue& out) noexcept {
-        return detail::ReadGeneratedField<Owner>(registry, access, object, Member, out);
-    };
+    ops.read =
+        +[](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle object, FieldValue& out) noexcept {
+            return detail::ReadGeneratedField<Owner>(registry, access, object, Member, out);
+        };
     ops.write = +[](ObjectRegistry& registry, const ObjectAccessContext& access,
                     ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedField<Owner>(registry, access, object, Member, value);
     };
-    ops.writeStaged = +[](ConstructionContext& construction, ObjectHandle object,
-                          const FieldValue& value) noexcept {
+    ops.writeStaged = +[](const RuntimeFieldOps&, ConstructionContext& construction,
+                          ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedStagedField<Owner>(construction, object, Member, value);
     };
     return ops;

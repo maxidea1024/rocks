@@ -130,6 +130,39 @@ struct BodyShapeOptions {
     double collisionMarginMax = static_cast<double>(DefaultPhysicsCollisionMarginMax);
 };
 
+// ---- hull·삼각형 메시 안쪽 형상(실행 중 만들기와 쿠킹이 같이 쓴다 — 7.1.30절 PH6e3a) ----
+
+// 거부 Warning을 남긴다(7.1.27·7.1.29절 — 원인과 점·정점 수).
+void WarnConvexRejected(const char* reason, usize points) noexcept;
+void WarnTriangleMeshRejected(const char* reason, usize vertices) noexcept;
+
+// hull을 만들 점(원소 변환을 적용한 Jolt 축 m)과 Jolt convex radius다.
+struct HullInput {
+    JPH::Array<JPH::Vec3> points;
+    float convexRadius = 0.0f;
+};
+
+// 원소 공간 점에 원소 변환(center + rotation·p)을 적용하고, scale net에서의 UE margin(scale한 점
+// bounds 최소 크기 × 비율, 상한)을 scale 전 공간으로 나눠 radius를 정한다(7.1.27절 — Jolt가 최소
+// |scale|을 곱한다). 오류(Warning을 남긴다): 점 부족·회전 무효·비유한 점(InvalidArgument).
+Result<HullInput> PrepareHull(Span<const Vec3d> points, const Vec3d& center, const Quatd& rotation,
+                              const Vec3d& net, const BodyShapeOptions& options) noexcept;
+
+// hull 안쪽 형상이다(밀도는 호출자가 정한다). count는 로그의 점 수다. 오류: Jolt 생성
+// 실패(InvalidArgument, Warning).
+Result<JPH::Ref<JPH::Shape>> CreateHull(const HullInput& input, usize count) noexcept;
+
+// 삼각형 메시 안쪽 형상이다(점에 원소 변환 적용, 기하 앞면 순서 — 7.1.29절). 오류(Warning을
+// 남긴다): 정점·index 부족·범위 밖 index·회전 무효·비유한 정점·Jolt 실패(InvalidArgument).
+Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertices,
+                                                Span<const uint32> indices, const Vec3d& center,
+                                                const Quatd& rotation) noexcept;
+
+// 쿠킹 형상 byte를 복원한다(형식은 호출자가 확인했다). 오류: 해시 불일치·빈 byte·종류가 expected가
+// 아님·Jolt 복원 실패·남는 byte(CorruptData). Warning은 호출자가 남긴다.
+Result<JPH::Ref<JPH::Shape>> RestoreCookedShape(const CookedShape& cooked,
+                                                JPH::EShapeSubType expected) noexcept;
+
 // 질량 계산 입력이다(BodySettings의 질량 칸 — UE BodyInstance 질량 수정자).
 struct BodyMassValues {
     bool overrideMass = false;

@@ -1,6 +1,6 @@
 # 콘텐츠 해시 BLAKE3 전환 설계
 
-기준일: 2026-12-02, 개정 7(개정 7: B3b1이 교환 fixture 네 개의 blob 이름·참조를 BLAKE3로 다시 계산해 일괄 B와 CH-B3c 사이의 실패 구간을 없앰, CH-B3c는 플러그인 전환과 재내보내기 대조로 줄임, 노이즈 텍스처 대조 시험을 CH5에 더함. 개정 6: 일괄 B를 B3b1(알고리즘·형식 버전·골든)·B3b2(셰이더 도구 manifest blake3, CH11)·B3b3(필드 이름)으로 나눔, 4.1.2절 형식 버전 표. 개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
+기준일: 2026-12-02, 개정 8(개정 8: B3b2 셰이더 도구 BLAKE3 세부 — 4.1.3절. 개정 7: B3b1이 교환 fixture 네 개의 blob 이름·참조를 BLAKE3로 다시 계산해 일괄 B와 CH-B3c 사이의 실패 구간을 없앰, CH-B3c는 플러그인 전환과 재내보내기 대조로 줄임, 노이즈 텍스처 대조 시험을 CH5에 더함. 개정 6: 일괄 B를 B3b1(알고리즘·형식 버전·골든)·B3b2(셰이더 도구 manifest blake3, CH11)·B3b3(필드 이름)으로 나눔, 4.1.2절 형식 버전 표. 개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
 
 개정 1은 같은 날 사용자 지시로 썼다: "BLAKE3 전환 스펙으로 잡아둬", "왜 Encoding이라는 폴더에 있는거지". 개정 2는 교차 리뷰(막는 문제 3, 중요 9, 경미 7)를 모두 반영했다.
 
@@ -86,7 +86,7 @@
 | CH-B3b1 | 일괄 B: `ContentHasher`를 BLAKE3로 바꾸고, 4.1.2절 형식 버전과 골든을 갱신한다(편집 중지 공지) | 영역 시험, 형식 버전 시험(옛 버전 `UnsupportedVersion`) |
 | CH-B3b2 | 셰이더 도구 적재 검사를 BLAKE3로(CH11): 제3자 manifest tool 파일의 `blake3` 칸, refresh 도구 기록(C# BLAKE3 패키지 — CH8), ShaderToolTable·ShaderToolLoader 대조 | 도구 표 시험, 적재 시험 |
 | CH-B3b3 | 필드·함수 이름의 `sha256`을 목적 이름(`hash`·`contentHash`)으로 바꾸고 `.rocksids.json`에 이름 변경을 등록한다(CH13). stable id라 binary 형식은 그대로다 | 리플렉션 왕복, ids 검사 |
-| CH-B3c | UE 교환(rocks-43 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환과 묶음 형식 v2 쓰기, 플러그인 자기 시험, Golden·GoldenSubstrate·GoldenBaked를 UE 5.8 플러그인으로 다시 내보내 B3b1이 다시 계산한 fixture와 같은지 대조(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요). Basic(손으로 만든 fixture)과 Rocks 리더는 B3b1에서 끝냈다 | UnrealExchange 시험, 플러그인 자기 시험. fixture는 B3b1에서 v2라 그 사이 실패 구간이 없다 |
+| CH-B3c(완료 2026-12-02 — 다시 내보낸 golden 세 묶음이 B3b1 fixture와 byte 단위로 같음) | UE 교환(rocks-43 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환과 묶음 형식 v2 쓰기, 플러그인 자기 시험, Golden·GoldenSubstrate·GoldenBaked를 UE 5.8 플러그인으로 다시 내보내 B3b1이 다시 계산한 fixture와 같은지 대조(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요). Basic(손으로 만든 fixture)과 Rocks 리더는 B3b1에서 끝냈다 | UnrealExchange 시험, 플러그인 자기 시험. fixture는 B3b1에서 v2라 그 사이 실패 구간이 없다 |
 | CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage` | 여덟 장치 self-test, 정책 통과 |
 | CH-L1 | 큰 입력 병렬 해시(Task subtree) | 측정 뒤 |
 | CH-L2 | Rockpile C#·Rocks.Build BLAKE3 구현(Rockpile R0 코드 단계에 포함) | C++ ↔ C# 골든 byte 일치(RT01) |
@@ -117,7 +117,7 @@
 ### 4.1.1 일괄 A 경계(CH-B3a, 2026-12-02)
 
 - **바꾼 것.** `Sha256Digest` → `ContentHash`, 계산기 `Sha256` → `ContentHasher`(`Sha256::Hash` → `ContentHasher::Hash`), `HashFileSha256` → `HashFileContent`, include, 계산기를 쓰는 모듈의 `ContentHashing` 의존. 리플렉션은 `ContentHash`만 반사한다(CH13 — MetaCompiler 형식 표 `rocks::ContentHash` → Digest256, 안내문). 내부는 SHA-256이라 출력 byte는 같다.
-- **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 `ContentGuid` 분리는 일괄 B 뒤 교환 세션이 한다), UE 플러그인 `RocksExport`(CH-B3c), 외부 모델 대조 시험 `NoiseTexturesTests`(B3b1에서 되돌림 — 4.1.2절).
+- **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 노드·그래프 id `ContentGuid`는 CH-B3c에서 `ContentHasher`로 옮겼다), UE 플러그인 `RocksExport`(CH-B3c), 외부 모델 대조 시험 `NoiseTexturesTests`(B3b1에서 되돌림 — 4.1.2절).
 - **일괄 B로 미룬 것.** 필드·함수 이름의 `sha256`(`BulkDataRef::sha256`, `preprocessedSha256` 등 — 텍스트 형식의 이름이 바뀌어 출력 byte가 달라지므로 형식 버전을 올리는 일괄 B에서 `.rocksids.json` 이름 변경 등록과 함께 한다).
 
 ### 4.1.2 일괄 B 형식 버전(CH-B3b1)
@@ -150,6 +150,18 @@ B3b1에서 함께 한 것:
 - **실패 주입 루프.** 교환 시험의 `for (attempt = 1;; ++attempt)` 루프 11곳은 실패가 `OutOfMemory`가 아니면 `REQUIRE`로 멈춘다. 전에는 `CHECK` 뒤 `continue`라, 할당과 상관없는 오류(옛 판 fixture)에서 끝나지 않고 실패 문구를 계속 썼다.
 - **엔진 기본 머티리얼.** 저장소의 `Engine/Content/Materials/M_DefaultSurface.rasset`은 패키지 v3라 읽히지 않으므로(하위 호환 없음 — v3의 해시는 SHA-256이라 옮길 수도 없다) 원본 `Engine/SourceArt/Materials/M_DefaultSurface.rmaterial`에서 `asset-import`로 새로 만들었다. 새 임포트는 새 id를 받으므로 고정 id `EngineDefaultSurfaceMaterialId`와 `Engine/Config/EngineContent.json` 항목을 새 id(740a1bef-3301-4c55-bd57-1e11ac78a5f3)로 함께 바꿨다. Sandbox TestContent 패키지는 CH-B5에서 같은 방식으로 다시 만든다.
 - **SHA-256으로 남긴 시험(CH5).** `RenderBase_NoiseTexturesMatchUeData`는 UE 알고리즘을 따로 옮긴 Python 모델이 계산한 SHA-256과 대조하는 외부 기준이라 Core `Sha256`으로 되돌렸다.
+
+### 4.1.3 셰이더 도구 적재 검사(CH-B3b2)
+
+CH11을 이렇게 구현한다.
+
+1. **manifest 칸.** `kind: binary` manifest의 `hosts.<호스트>.files[]` 항목 가운데 `sha256`이 있는 것(출처 build·sdk)에 `blake3`(64자 소문자 hex — 파일 byte의 BLAKE3-256)를 둔다. system 출처 항목에는 없다. `sha256`은 그대로 둔다(bootstrap이 upstream 게시 archive와 대조하는 신뢰 사슬 — CH5 (1)).
+2. **기록 도구.** `Rocks.Build.Cli record-blake3 [--root] [--library] [--store]`. 현재 호스트의 저장소 디렉터리가 manifest의 크기·SHA-256과 맞는지 먼저 확인한다(`ThirdPartyStore.Verify` — 맞지 않으면 bootstrap을 안내하고 실패, manifest를 건드리지 않는다). 맞으면 각 파일의 BLAKE3를 계산해 `"sha256": "<hex>"` 줄 다음에 `"blake3": "<hex>"` 줄을 넣거나 바꾼다. 다른 줄과 들여쓰기는 그대로다(JSON 재직렬화를 하지 않아 notes 등 다른 칸의 표기가 바뀌지 않는다). C# BLAKE3는 NuGet `Blake3` 3.0.2(xoofx Blake3.NET, BSD-2-Clause)이고 `Rocks.Build.Cli`만 쓴다. 3.x는 SIMD를 쓰는 완전 managed 구현이라 네이티브 의존이 없다(CH8이 예상한 Rust 바인딩은 `Blake3.Native` 패키지로 갈라졌다). 패키지 라이선스는 `Programs/Rocks.Build.Cli/Licenses/Blake3/LICENSE.txt`로 출력 폴더에 함께 간다. 도구 빌드 스크립트(`Build/ThirdPartyTools/ToolBuild.ps1`)가 만든 새 호스트 항목에는 `blake3`가 없으므로, 게시·bootstrap 뒤 이 명령을 돌려 커밋한다.
+3. **파서.** `ThirdPartyHostFile.Blake3`(선택 칸 — 기록 도구가 없는 manifest를 읽어야 하므로). 형식은 64자 소문자 hex이고, system 항목에 있으면 오류다.
+4. **도구 표.** 생성 TU의 `ShaderToolFile`은 `sha256` 대신 `ContentHash hash`(manifest `blake3`)를 가진다. build·sdk 파일에 `blake3`가 없으면 생성이 실패한다(`FormatException` — `record-blake3`를 안내). 그래서 엔진 C++ 쪽 도구 표는 SHA-256을 갖지 않는다. `storeKey`(저장소 디렉터리 이름 = archive SHA-256)는 bootstrap의 저장소 주소라 그대로다.
+5. **적재 검사.** `ShaderToolLoader`는 파일 크기와 `ContentHasher`(BLAKE3)로 `hash`를 대조한다(불일치 `DigestMismatch`). job 키의 도구 지문(`ShaderJobKey` — 출력에 영향을 주는 파일)과 워커 머리의 도구 표 해시(`ShaderToolTableHash`, 옛 이름 `ShaderToolTableHash`)도 `hash`를 쓴다. 값만 바뀌고 형식은 같으므로 판을 올리지 않는다(job 키·표 해시는 메인과 워커가 같은 생성 표에서 계산한다 — 옛 job 키는 새 키와 맞지 않아 다시 컴파일된다).
+6. **Metal system 도구.** `MetalToolchain`의 실행 파일 정체 해시는 CH5 (5)대로 SHA-256으로 둔다.
+7. **시험.** C#: 파서(`blake3` 형식·system 거부), 표 생성(누락 시 실패, `ContentHash` 초기화식), 기록 도구(삽입·교체·다른 줄 보존·저장소 불일치 시 실패). C++: `ShaderToolLoaderTests`의 불일치 판정, `ShaderJobKeyTests`의 도구 지문 변화.
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
 

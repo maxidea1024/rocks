@@ -43,6 +43,9 @@ struct AudioEngineHostOptions {
     // 시험: Null 출력이 장치 기본 채널 요청에 돌려줄 장치 칸 수·위치다(장치 마스크 흉내 — 3.50.3절,
     // 0이면 믹서 기본 레이아웃).
     uint32 nullDeviceChannels = 0;
+    // 시험: 있으면 HostServices 등록부 대신 이것으로 backend를 만든다(useBackend가 참일 때 — 장치
+    // 교체 시험의 가짜 backend, 3.50.8절).
+    audio::AudioOutputBackendFactory backendFactory = nullptr;
     audio::AudioChannel nullDevicePositions[audio::MaxDeviceChannels] = {};
     // 시험: 제어 쪽이 묶음을 처리하기 직전에 부른다(제어 스레드). 이벤트 gate로 제어 쪽을 멈춰 묶음
     // 부족(deferredFrames)을 재현한다. 보통은 nullptr이다.

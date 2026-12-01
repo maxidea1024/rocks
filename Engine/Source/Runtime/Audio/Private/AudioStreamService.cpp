@@ -40,6 +40,7 @@ AudioStreamService::TryCreate(Allocator& allocator,
                               const AudioStreamServiceConfig& config) noexcept {
     using Made = Result<UniquePtr<AudioStreamService>>;
     if (config.maxStreams == 0 || config.maxStreams > MaxStreamSlots ||
+        config.wideStreams > MaxStreamSlots - config.maxStreams ||
         config.ringFrames < StreamRingMinFrames || config.ringFrames > StreamRingMaxFrames) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
@@ -54,7 +55,7 @@ AudioStreamService::TryCreate(Allocator& allocator,
         return Made::Failure(ErrorCode::Unsupported);
     }
 
-    const uint32 count = config.maxStreams;
+    const uint32 count = config.maxStreams + config.wideStreams;
     if (!service.rings_.TryReserve(count) || !service.control_.TryResize(count) ||
         !service.active_.TryResize(count) || !service.returned_.TryResize(count) ||
         !service.order_.TryReserve(count)) {
@@ -62,7 +63,9 @@ AudioStreamService::TryCreate(Allocator& allocator,
     }
 
     for (uint32 slot = 0; slot < count; ++slot) {
-        auto ring = AudioStreamRing::TryCreate(allocator, MaxStreamChannels, config.ringFrames);
+        const uint32 ringChannels =
+            slot < config.maxStreams ? NarrowStreamChannels : MaxStreamChannels;
+        auto ring = AudioStreamRing::TryCreate(allocator, ringChannels, config.ringFrames);
         if (!ring) {
             return Made::Failure(ring.Error());
         }
@@ -140,7 +143,10 @@ Result<uint32> AudioStreamService::AcquireSlot(uint32 channels) noexcept {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (uint32 slot = 0; slot < control_.Size(); ++slot) {
+    const bool wide = channels > NarrowStreamChannels;
+    const uint32 first = wide ? config_.maxStreams : 0u;
+    const uint32 end = wide ? static_cast<uint32>(control_.Size()) : config_.maxStreams;
+    for (uint32 slot = first; slot < end; ++slot) {
         ControlSlot& record = control_[slot];
         if (!record.acquired) {
             record = ControlSlot{};
@@ -241,6 +247,15 @@ uint32 AudioStreamService::AcquiredSlots() const noexcept {
     uint32 count = 0;
     for (const ControlSlot& record : control_) {
         count += record.acquired ? 1u : 0u;
+    }
+
+    return count;
+}
+
+uint32 AudioStreamService::AcquiredWideSlots() const noexcept {
+    uint32 count = 0;
+    for (uint32 slot = config_.maxStreams; slot < control_.Size(); ++slot) {
+        count += control_[slot].acquired ? 1u : 0u;
     }
 
     return count;

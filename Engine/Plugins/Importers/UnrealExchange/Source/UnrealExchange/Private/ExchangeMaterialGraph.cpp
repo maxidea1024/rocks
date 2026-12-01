@@ -4,6 +4,7 @@
 #include "ExchangeSettingValues.h"
 
 #include <Base/NumericLimits.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Hash/Sha256.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
@@ -195,9 +196,11 @@ Span<const uint8> Bytes(StringView text) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
 }
 
-// SHA-256(parts를 \0으로 이음)의 앞 128비트다(0이면 다음 순번 — NodeGraph GI11).
-Guid Sha256Guid(Span<const StringView> parts) noexcept {
-    Sha256 hasher;
+// Hasher(parts를 \0으로 이음)의 앞 128비트다(0이면 다음 순번 — NodeGraph GI11). Hasher는
+// ContentHasher(노드·그래프 id) 또는 Sha256(고정 파라미터 id)이다.
+template <typename Hasher>
+Guid HashGuid(Span<const StringView> parts) noexcept {
+    Hasher hasher;
     const uint8 separator = 0;
     for (usize index = 0; index < parts.Size(); ++index) {
         if (index != 0) {
@@ -207,7 +210,7 @@ Guid Sha256Guid(Span<const StringView> parts) noexcept {
         hasher.Update(Bytes(parts[index]));
     }
 
-    const Sha256Digest digest = hasher.Finish();
+    const auto digest = hasher.Finish();
     uint64 high = 0;
     uint64 low = 0;
     for (usize index = 0; index < GuidHalfBytes; ++index) {
@@ -223,11 +226,11 @@ Guid Sha256Guid(Span<const StringView> parts) noexcept {
     return id;
 }
 
-// 노드·그래프·주석 id다(공용 내용 해시 — BLAKE3 일괄이 오면 같이 바뀐다, 외부 참조가 없어
-// 무해하다).
+// 노드·그래프·주석 id다(공용 내용 해시 ContentHasher — 해시가 바뀌면 같이 바뀌어도 외부 참조가
+// 없어 무해하다, 8.7절 14번 2).
 Guid ContentGuid(StringView owner, StringView role, StringView name) noexcept {
     const StringView parts[] = {owner, role, name};
-    return Sha256Guid(Span<const StringView>(parts));
+    return HashGuid<ContentHasher>(Span<const StringView>(parts));
 }
 
 // 충돌을 피해 바꾼 parameterId다(인스턴스 override 키라 해시 일괄과 상관없이 SHA-256 고정 —
@@ -235,7 +238,7 @@ Guid ContentGuid(StringView owner, StringView role, StringView name) noexcept {
 Guid FixedParameterId(StringView owner, ParameterKind kind, StringView name) noexcept {
     const StringView parts[] = {owner, ParameterRole, ParameterKindNames[static_cast<usize>(kind)],
                                 name};
-    return Sha256Guid(Span<const StringView>(parts));
+    return HashGuid<Sha256>(Span<const StringView>(parts));
 }
 
 const ParameterClass* FindParameterClass(StringView ueClass) noexcept {

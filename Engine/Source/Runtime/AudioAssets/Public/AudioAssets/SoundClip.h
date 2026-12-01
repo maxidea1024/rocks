@@ -81,7 +81,7 @@ struct SoundPcmKey {
 
 // 원본 bulk byte(SoundClipSource 저장 규칙 — planar LE, 채널마다 이어 담음)를 재생 PCM으로 푼다.
 // 에디터 재생(LoadEditorPcm)과 쿠킹 처리기가 같은 함수를 쓴다(3.37.3절 2번). 오류: 채널이
-// 1·2·4·6·8이 아님(스트림은 2 초과도) Unsupported, 형식 None·채널 0·frame 0·byte 수가
+// 1·2·4·6·8이 아님 Unsupported, 형식 None·채널 0·frame 0·byte 수가
 // 형식·채널·frame과 다름· rate가 SoundPcm 범위 밖·비유한 float(손상) CorruptData, 할당 실패
 // OutOfMemory.
 ROCKS_AUDIOASSETS_API Result<SharedPtr<SoundPcm>>
@@ -147,8 +147,7 @@ public:
     void EffectiveLoop(uint32& begin, uint32& end) const noexcept;
 
     // looping이고 재생 loop 길이가 sampleRate × StreamMinLoopSeconds보다 짧으면 true다(로드 때 통째
-    // 디코드 — 바퀴마다 디코더를 다시 여는 비용 상한, 3.40.2절). 2채널 초과 clip도 true다(스트림
-    // 링이 2채널 — AU9a2까지, 3.50.5절).
+    // 디코드 — 바퀴마다 디코더를 다시 여는 비용 상한, 3.40.2절).
     bool UsesWholeDecode() const noexcept;
 
     // 통째 디코드 판정 식이다: looping이고 loop 길이(begin·end가 0·0이면 frames)가 sampleRate ×
@@ -180,7 +179,7 @@ public:
     // rate·frame)가 마지막으로 올린 것과 같으면 아무것도 하지 않는다. 다르면 새 PCM으로 바꾸고
     // PcmRevision을 올린다. 오류:
     // - platformData 없음·reader null: NotReady.
-    // - 채널 수가 1·2·4·6·8이 아님: Unsupported(3.50.2절 — 스트림은 AU9a2까지 2채널).
+    // - 채널 수가 1·2·4·6·8이 아님: Unsupported(3.50.2절).
     // - 형식·청크 손상, payload 모자람(잘림), 머리(채널·rate·frame)와 필드 불일치, 디코드 결과
     //   차원이 머리와 다름: CorruptData.
     // - decoders에 그 codec 디코더가 없음: NotFound(AudioOpus를 링크하지 않은 실행).
@@ -197,7 +196,7 @@ public:
     // 쿠킹 플랫폼 데이터 byte를 공유 불변 SoundStreamData로 복사해 실시간 디코드 원본으로 둔다
     // (3.40.3절 — 재생 PCM은 만들지 않는다). 키(platformData 내용·채널·rate·frame)가 같으면
     // 아무것도 하지 않는다. 오류: platformData 없음·reader null NotReady, 채널이
-    // 1·2·4·6·8이 아님(스트림은 2 초과도) Unsupported, 형식·청크 손상(모든 청크 SHA를 여기서
+    // 1·2·4·6·8이 아님 Unsupported, 형식·청크 손상(모든 청크 SHA를 여기서
     // 본다)·잘림·머리와 필드 불일치 CorruptData, 모르는 형식 판·codec Unsupported, decoders에 그
     // codec 디코더가 없음 NotFound(LoadCookedPcm과 같다 — 재생 때마다 실패하지 않게 로드 때
     // 거부한다), reader 오류, 할당 실패. 실패하면 앞 원본을 그대로 둔다. streamedPayload는

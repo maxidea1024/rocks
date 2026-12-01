@@ -25,8 +25,8 @@ Result<TypeRegistrationToken> RegisterOriginal(TypeRegistry& types) noexcept {
     field.value.kind = ValueKind::Int32;
     const RuntimeFieldOps accessors[] = {
         {SavedFieldId,
-         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-            FieldValue& value) noexcept {
+         [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle object, FieldValue& value) noexcept {
              return detail::ReadGeneratedField<OriginalActor>(registry, access, object,
                                                               &OriginalActor::health, value);
          },
@@ -35,7 +35,7 @@ Result<TypeRegistrationToken> RegisterOriginal(TypeRegistry& types) noexcept {
              return detail::WriteGeneratedField<OriginalActor>(registry, access, object,
                                                                &OriginalActor::health, value);
          },
-         [](ConstructionContext& transaction, ObjectHandle object,
+         [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle object,
             const FieldValue& value) noexcept {
              return detail::WriteGeneratedStagedField<OriginalActor>(transaction, object,
                                                                      &OriginalActor::health, value);

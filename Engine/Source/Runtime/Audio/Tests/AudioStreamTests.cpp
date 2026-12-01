@@ -203,7 +203,8 @@ Array<float> RenderResident(Allocator& allocator, const Array<float>& source, ui
 TEST(Audio_Stream_RingProtocol) {
     SystemAllocator allocator;
     CHECK(AudioStreamRing::TryCreate(allocator, 0, Capacity).Error() == ErrorCode::InvalidArgument);
-    CHECK(AudioStreamRing::TryCreate(allocator, 3, Capacity).Error() == ErrorCode::InvalidArgument);
+    CHECK(AudioStreamRing::TryCreate(allocator, MaxStreamChannels + 1, Capacity).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(AudioStreamRing::TryCreate(allocator, 1, Capacity - 1).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(AudioStreamRing::TryCreate(allocator, 1, StreamRingMaxFrames + 1).Error() ==

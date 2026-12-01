@@ -28,9 +28,11 @@ Extras/UnrealExport/RocksExport/
 
 UE `UExporter` 계열(콘텐츠 브라우저 Export 대화상자, E/Classes/Exporters/Exporter.h)은 쓰지 않는다(결정 UX-D7).
 
-### 11.3 SHA-256
+### 11.3 콘텐츠 해시(BLAKE3 — 개정 39)
 
-UE Core의 `FGenericPlatformMisc::GetSHA256Signature`는 구현이 없다(`checkf(false, …)` — RT/Core/Private/GenericPlatform/GenericPlatformMisc.cpp:2019-2023). 공개 SHA-256 API는 Experimental 플러그인 PlatformCrypto(OpenSSL)뿐이고, 그 밖에는 모듈 내부의 OpenSSL 직접 호출과 자체 구현만 있다. Experimental 플러그인이나 ThirdParty OpenSSL 링크에 기대지 않도록 플러그인 안에 FIPS 180-4 SHA-256을 직접 둔다(200줄 안팎). NIST 시험 벡터로 자기 시험을 한다.
+blob 이름(내용 주소)과 `FRocksMeshDescriptionWriter::Digest`는 UE Core `FBlake3`(RT/Core/Public/Hash/Blake3.h — 키 없는 BLAKE3-256, 32 byte)의 `LexToString` 소문자 hex 64자다(`RocksExport::ContentHashHex` — RocksContentHash.h). Rocks `ContentHasher`(ContentHash 문서)와 같은 함수라 리더가 같은 이름을 다시 계산한다. 자기 시험은 BLAKE3 참조 구현 출력(빈 입력·`abc`·백만 `a`)과 조각 경계 분할 일치를 본다(12.2절, 11.7절 17번).
+
+개정 39 전(형식 v1)에는 SHA-256이었다. UE Core의 `FGenericPlatformMisc::GetSHA256Signature`는 구현이 없고(`checkf(false, …)` — RT/Core/Private/GenericPlatform/GenericPlatformMisc.cpp:2019-2023) 공개 SHA-256은 Experimental 플러그인 PlatformCrypto뿐이라 플러그인이 FIPS 180-4 SHA-256(`FRocksSha256`)을 직접 두었으나, BLAKE3는 UE Core에 있어 지웠다.
 
 ### 11.4 숫자 서식
 
@@ -53,7 +55,7 @@ float는 9자리, double은 17자리 유효숫자(`%.9g`·`%.17g`)로 쓴다. �
 | `FRocksExportModule` | 메뉴 등록(`UToolMenus::RegisterStartupCallback`) |
 | `URocksExportCommandlet` | 명령행 진입점 |
 | `FRocksBundleWriter` | 디렉터리·`bundle.json`·에셋 JSON 쓰기, blob 저장(내용 주소, 이미 있으면 건너뜀), 숫자 서식 |
-| `FRocksSha256` | 11.3절 |
+| `RocksExport::ContentHashHex` | 11.3절(UE `FBlake3`) |
 | `FRocksTextureExtractor` / `FRocksStaticMeshExtractor` / `FRocksSkeletonExtractor` / `FRocksSkeletalMeshExtractor` / `FRocksAnimSequenceExtractor` / `FRocksMaterialExtractor` | 종류별 추출(4–8절) |
 | `FRocksMeshDescriptionWriter` | `FMeshDescription` → 교환 형식 `MeshSource`(정적·스킨 공용) |
 | `FRocksPropertyDumper` | 11.5절 |
@@ -79,7 +81,7 @@ UX1b 구현(`Extras/UnrealExport/RocksExport/` — 플러그인 골격·commandl
 14. **원자적 쓰기.** 모든 파일을 `<출력>.staging`에 쓰고, `bundle.json`을 마지막에 쓴 뒤 기존 출력을 `<출력>.previous`로 옮기고 staging을 출력 이름으로 바꾼 다음 옛것을 지운다. 출력 이름에는 언제나 완성된 묶음만 있다. 기존 출력이 묶음(`bundle.json` 있음)도 빈 디렉터리도 아니면 덮지 않고 실패한다(오타로 다른 디렉터리를 지우지 않게). 실패·중단이면 staging을 지우고 출력은 그대로다. blob은 한 번의 내보내기 안에서 같은 hex를 한 번만 쓰고, 고정 배치는 `bytes` = 원소 크기 × components × count를 쓰기 전에 확인한다(10.4절 11번과 같은 규칙).
 15. **commandlet 인자.** `-Closure`와 `-NoClosure`를 함께 주면 실패다. `-BakeMaterials`·`-BakeSize`는 굽기 단계(UX6) 전이라 실패로 거부한다(조용히 무시하지 않는다). `-SelfTest`는 자기 시험만 돌린다. 그 밖의 스위치는 엔진 스위치(`-unattended` 등)라 보지 않는다. 종료 코드는 성공 0, 실패 1이다(`UseCommandletResultAsExitCode`).
 16. **에디터 메뉴.** 2절 상위 클래스 메뉴 8개에 동적 항목 "Export to Rocks..."를 단다. 옵션 대화상자는 지금 출력 디렉터리 선택(`IDesktopPlatform::OpenDirectoryDialog`)뿐이고 닫힘은 켠다. 굽기 같은 옵션은 그 단계에서 더한다. AssetRegistry가 검색 중이면 끝날 때까지 기다린다. 결과는 메시지 대화상자로 알린다.
-17. **자기 시험(12.2절).** commandlet `-SelfTest`와 UE Automation `RocksExport.*` 6개(`Sha256`·`NumberFormat`·`JsonWriter`·`PropertyDump`·`BundleWriter`·`ExportDeterminism`)가 같은 함수를 부른다. SHA-256은 FIPS 180-4 예제 4개와 백만 `a`, 1 byte씩·997 byte 조각·블록 경계 길이(55·56·63·64·65·119·120)의 분할 일치다. 숫자 서식은 표기 16개(printf 기대값), 비유한값, 결정적 비트 패턴 2만 개의 왕복(`std::from_chars`로 다시 읽어 비트 비교), 독일어 로캘에서의 같은 표기다. 덤프는 시험 구조체의 기대 JSON 전체 비교·참조 수집과 엔진 에셋(정육면체 메시·기본 머티리얼) 두 번 덤프의 일치·UE 파서 읽기다. writer는 blob 경로·중복·크기 검사, 교체·중단·묶음 아닌 디렉터리 보호다. 결정성은 `/Engine/BasicShapes/Cube`를 두 번 내보내 `createdUtc` 줄 말고 bytes가 같은지와 형식(키·정렬·파일 대응)이다. `prepared` 추출이 원본 설정을 바꾸지 않는지는 UX3a에서 더한다.
+17. **자기 시험(12.2절).** commandlet `-SelfTest`와 UE Automation `RocksExport.*` 6개(`Blake3`(개정 39 전 `Sha256`)·`NumberFormat`·`JsonWriter`·`PropertyDump`·`BundleWriter`·`ExportDeterminism`)가 같은 함수를 부른다. BLAKE3(개정 39 — 전에는 SHA-256의 FIPS 180-4 예제)는 참조 구현(Python `blake3`) 출력 3개(빈 입력·`abc`·백만 `a`)와 1 byte씩·997 byte 조각, 블록·청크 경계 길이(63·64·65·1023·1024·1025·2048·2049)의 분할 일치다. 숫자 서식은 표기 16개(printf 기대값), 비유한값, 결정적 비트 패턴 2만 개의 왕복(`std::from_chars`로 다시 읽어 비트 비교), 독일어 로캘에서의 같은 표기다. 덤프는 시험 구조체의 기대 JSON 전체 비교·참조 수집과 엔진 에셋(정육면체 메시·기본 머티리얼) 두 번 덤프의 일치·UE 파서 읽기다. writer는 blob 경로·중복·크기 검사, 교체·중단·묶음 아닌 디렉터리 보호다. 결정성은 `/Engine/BasicShapes/Cube`를 두 번 내보내 `createdUtc` 줄 말고 bytes가 같은지와 형식(키·정렬·파일 대응)이다. `prepared` 추출이 원본 설정을 바꾸지 않는지는 UX3a에서 더한다.
 18. **Rocks 쪽 왕복 확인.** EngineTests에 선택 시험 `UnrealExchange_ExternalBundle`(`Tests/ExchangeExternalBundleTests.cpp`)을 둔다. 환경 변수 `ROCKS_UNREAL_EXCHANGE_BUNDLE`이 묶음 디렉터리를 가리키면 리더로 읽고 임포트 순서를 계산해 결과를 출력하며, 묶음 수준 오류 없음·오류 진단 없음·범위 안 에셋 Ready·범위 밖 Unsupported·실패한 저장 단위 없음을 확인한다. 변수가 없으면 SKIP을 출력하고 통과한다(기본 CI 불변). 환경 변수 읽기는 TestSupport `test::ReadEnvironmentVariable`(Win64 `GetEnvironmentVariableW`, POSIX `getenv`)이다.
 19. **빌드 환경.** `RunUAT BuildPlugin -TargetPlatforms=Win64`는 경고 없이 빌드된다. 확인한 PC에서 UBT는 VS 2026의 MSVC(폴더 14.50.35717, 컴파일러 14.50.35740 — `Windows_SDK.json`의 금지 구간 14.50.0–14.50.35722 밖, 선호 범위 안)와 Windows SDK 10.0.22621.0을 골랐다. 사용자 전역 UBT 설정(`%APPDATA%\Unreal Engine\UnrealBuildTool\BuildConfiguration.xml`)에 UE 5.8이 모르는 값(`VisualStudio2019`)이 있으면 UBT가 설정 읽기에서 멈춘다. 그 PC에서는 빌드 프로세스에만 `USERPROFILE`·`APPDATA`·`LOCALAPPDATA`를 작업 폴더로 바꿔 그 파일을 보지 않게 했다(파일은 다른 UE 버전용이라 고치지 않았다).
 

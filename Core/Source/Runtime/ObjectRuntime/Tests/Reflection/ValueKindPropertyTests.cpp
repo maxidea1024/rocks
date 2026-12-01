@@ -167,13 +167,12 @@ bool RegistersAsClassField(TypeRegistry& types, const FieldSchema& field, bool t
         ops.encode = &ClassEncode;
         ops.decode = &ClassDecode;
     } else {
-        ops.read = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-                      FieldValue&) noexcept { return Result<void>::Success(); };
+        ops.read = [](const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&,
+                      ObjectHandle, FieldValue&) noexcept { return Result<void>::Success(); };
         ops.write = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
                        const FieldValue&) noexcept { return Result<void>::Success(); };
-        ops.writeStaged = [](ConstructionContext&, ObjectHandle, const FieldValue&) noexcept {
-            return Result<void>::Success();
-        };
+        ops.writeStaged = [](const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
+                             const FieldValue&) noexcept { return Result<void>::Success(); };
     }
 
     auto typeOps = MakeRuntimeTypeOps<Holder>();

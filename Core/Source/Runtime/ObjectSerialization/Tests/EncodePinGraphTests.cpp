@@ -98,15 +98,15 @@ template <auto Member>
 RuntimeFieldOps FieldOps(Guid id, FieldEncodeFunction encode) noexcept {
     return {
         id,
-        [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-           FieldValue& value) noexcept {
+        [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+           ObjectHandle object, FieldValue& value) noexcept {
             return detail::ReadGeneratedField<PinNode>(registry, access, object, Member, value);
         },
         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
            const FieldValue& value) noexcept {
             return detail::WriteGeneratedField<PinNode>(registry, access, object, Member, value);
         },
-        [](ConstructionContext& transaction, ObjectHandle object,
+        [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle object,
            const FieldValue& value) noexcept {
             return detail::WriteGeneratedStagedField<PinNode>(transaction, object, Member, value);
         },

@@ -56,6 +56,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSetterSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCompoundSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsContactSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsCookedShapeTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsDofSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsForceSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp",
@@ -147,7 +148,7 @@ public abstract class TestsModule : ModuleRules
         // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars); the sidecar tests (AudioSystem 3.46 AU6b)
         // open a streamed bulk of an AssetManager test scene (AssetRuntime ManagerTestSupport.h uses the asset fixture types); the diagnostics
         // trace test (AudioSystem 3.49 AU8a) records into its own trace session and decodes it.
-        ["EngineAudio"] = ["ConfigTestFixtures", "AudioTools", "AudioOpus", "AssetTestFixtures", "TraceCapture", "TraceAnalysis"],
+        ["EngineAudio"] = ["ConfigTestFixtures", "HostConfig", "AudioTools", "AudioOpus", "AssetTestFixtures", "TraceCapture", "TraceAnalysis"],
         ["ImageCodec"] = ["Compression", "ContentHashing"],
         // Input asset tests (InputActions IA6a) cook input asset packages with the asset test scene support; the function binding tests
         // (IA7) bind to the reflected handlers of InputActionsTestFixtures.
@@ -176,7 +177,8 @@ public abstract class TestsModule : ModuleRules
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
         ["ObjectSerialization"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
-        ["Physics"] = ["ConfigTestFixtures"],
+        // The cooked shape tests (PhysicsModule 7.1.30 PH6e3a) recompute cooked byte hashes to reach the restore checks behind the hash check.
+        ["Physics"] = ["ConfigTestFixtures", "ContentHashing"],
         ["PlatformBase"] = ["Core"],
         ["ReflectionText"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
         // The RenderBase tests also cover its integration with the engine (render settings through Config, GPU trace through TraceAnalysis, the
