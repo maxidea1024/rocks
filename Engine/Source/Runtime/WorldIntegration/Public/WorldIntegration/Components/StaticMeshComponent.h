@@ -291,7 +291,9 @@ public:
     }
 
     // 메시 BodySetup의 기본 충돌을 쓴다(충돌 데이터 — Render 다시 보내기를 표시하지 않는다).
-    // SetCollisionProfileName이 끈다(UE StaticMeshComponent.cpp:2621).
+    // SetCollisionProfileName이 끈다(UE StaticMeshComponent.cpp:2621). 표지는 다음 사본 넣기 때
+    // 적용한다(메시 값을 자기 값으로 들인다 — UE UpdateCollisionFromStaticMesh는 등록 때,
+    // PhysicsModule 7.1.28절).
     void SetUseDefaultCollision(bool use) noexcept {
         useDefaultCollision_ = use;
     }

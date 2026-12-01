@@ -405,6 +405,15 @@ public:
     // Render 다시 보내기를 표시하지 않는다. 오류: 할당 실패·잘못된 UTF-8(값 유지).
     Result<void> SetCollisionProfileName(StringView name) noexcept;
 
+    // 에셋 기본 충돌 값을 자기 값으로 들인다(UE FBodyInstance::UseExternalCollisionProfile →
+    // LoadProfileData — PhysicsModule 7.1.28절, StaticMeshComponent useDefaultCollision이 메시
+    // 사본을 넣을 때 부른다). 이름이 표의 profile이면 그 이름과 profile 값(bodySettings 사용자
+    // 지정 칸에 옮긴다), "Custom"이면 이름 "Custom"과 defaults의 세 값, 표에 없는 이름이면 그
+    // 이름과 자기 값이다(등록의 없는 profile 규칙 — UE는 이름을 "Custom"으로 바꾼다, Warning
+    // CollisionProfileMissing). 바뀐 값은 body에 반영한다. 오류: World 장부 밖(InvalidArgument),
+    // 할당 실패(값 유지).
+    Result<void> UseExternalCollision(const BodyCollisionDefaults& defaults) noexcept;
+
     // body 값이다(UE FBodyInstance 영속 필드 — CollisionData 6절).
     const BodySettings& GetBodySettings() const noexcept {
         return bodySettings_;
