@@ -10,6 +10,20 @@ namespace rocks {
 
 class Package;
 
+// 메시 삼각형(complex 충돌)을 아직 만들지 않는 이유다(PhysicsModule 7.1.29절 PH6d1b). 넣은
+// 컴포넌트마다 Warning을 남긴다.
+enum class TriangleMeshDeferral : uint8 {
+    None = 0,
+    // Release 구성 — 실행 중 메시 형상을 만들지 않는다(쿠킹 형상 PH6e).
+    RuntimeCooking = 1,
+    // 충돌 LOD bulk가 스트리밍(sidecar)이라 메모리에 없다.
+    StreamedLod = 2,
+    // 충돌 LOD에 stream이 없다(장치 없는 프로파일 쿠킹 — 전용 서버).
+    NoRenderStreams = 3,
+    // 렌더 LOD가 없다(에디터 패키지 — 원본에서 쿠킹하는 것은 PH6e).
+    NoRenderLods = 4
+};
+
 // StaticMeshComponent의 로드 사본이다(Docs/Design/EngineRuntime 30.3·33.5절). 메시 에셋에서 값만
 // 복사하고 에셋 객체를 쥐지 않는다(Registry 수명이 다르다 — ERD61). 시스템마다 자기 몫 필드를
 // 더한다(물리 충돌 — PhysicsModule PH6c2, 렌더 메시 데이터·섹션 머티리얼 — RenderBase RS0b).
@@ -31,6 +45,8 @@ struct StaticMeshLoadInfo {
         complexity = CollisionComplexity::Default;
         deferredConvexes = 0;
         deferredCylinders = 0;
+        triangles.Reset();
+        deferredTriangles = TriangleMeshDeferral::None;
         defaultCollision.Reset();
     }
 
@@ -43,8 +59,12 @@ struct StaticMeshLoadInfo {
     // 단순 충돌 원소다(scale 전 cm, 메시 공간). UE CreateGeometry 순서(구·상자·캡슐·테이퍼드
     // 캡슐·convex)이고 이 순서가 원소 번호다. convex 점은 원소 transform을 구운 메시 공간이다.
     Array<BodyShapeElement> collisionElements;
-    // 메시의 단순·복잡 충돌 쓰임이다(삼각형 메시가 오는 PH6d가 읽는다).
+    // 메시의 단순·복잡 충돌 쓰임이다(컴포넌트가 원소 질의 역할을 정한다 — 7.1.29절 PH6d1b).
     CollisionComplexity complexity = CollisionComplexity::Default;
+    // complex 충돌 삼각형이다(메시 공간 cm, 기하 앞면 순서 — 7.1.29절 PH6d1b). 없으면 비어 있다.
+    SharedPtr<TriangleMeshData> triangles;
+    // 삼각형을 미룬 이유다(None이면 미루지 않았다).
+    TriangleMeshDeferral deferredTriangles = TriangleMeshDeferral::None;
     // 아직 원소로 만들지 않는 형상 수다(convex — Release 구성은 쿠킹 형상 PH6e 전까지, 실린더 —
     // CY2). 넣은 뒤 Warning을 남긴다.
     usize deferredConvexes = 0;
@@ -54,10 +74,13 @@ struct StaticMeshLoadInfo {
 };
 
 // mesh에서 사본을 채운다(30.3절 — StaticMeshExtendedBounds와 슬롯 수, PhysicsModule 7.1.26·7.1.27절
-// — 단순 충돌 원소). 에셋 Registry 접근 범위 안에서 부른다. package는 mesh의 outermost
-// Package다(convex 점 bulk를 읽는다 — convex가 없으면 nullptr이어도 된다). 시스템별 채우기를 차례로
-// 부르는 한 자리다(33.5절). 오류: convex가 있는데 package가 없음(InvalidArgument), convex bulk
-// 손상(LoadConvexGeometry의 오류), 할당 실패(out은 채우던 중일 수 있다 — 버린다).
+// — 단순 충돌 원소, 7.1.29절 PH6d1b — 충돌 LOD 삼각형). 에셋 Registry 접근 범위 안에서 부른다.
+// package는 mesh의 outermost Package다(convex 점·렌더 LOD bulk를 읽는다 — 읽을 bulk가 없으면
+// nullptr이어도 된다). 시스템별 채우기를 차례로 부르는 한 자리다(33.5절). 오류: 읽을 bulk가 있는데
+// package가 없음(InvalidArgument), convex bulk 손상(LoadConvexGeometry의 오류), 렌더 데이터·index
+// 손상(ValidateStaticMeshRenderData·ValidateStaticMeshIndices의 오류), bulk를 못 읽음
+// (Package::BulkBytes의 오류 — 스트리밍 bulk는 오류가 아니라 미룸), 할당 실패(out은 채우던 중일 수
+// 있다 — 버린다).
 ROCKS_WORLDINTEGRATION_API Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh,
                                                                const Package* package,
                                                                StaticMeshLoadInfo& out) noexcept;
