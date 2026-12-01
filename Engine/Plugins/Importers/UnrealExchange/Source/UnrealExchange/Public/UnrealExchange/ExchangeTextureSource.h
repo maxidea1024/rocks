@@ -6,9 +6,9 @@
 #include <UnrealExchange/ExchangeBundle.h>
 
 // 교환 텍스처 원본 변환이다(Docs/Design/UnrealExchange 4.6절 2번): 에셋 JSON의 data.source(4.5절
-// 1번)와 blob byte에서 Rocks TextureSource 값(형식·크기·slice)과 픽셀 byte를 만든다. 첫 mip만
-// 쓰고(Rocks 원본 mip은 1), UE 원본 형식 9종을 Rocks 형식으로 옮긴다(BGRA8 → RGBA8 교환, BGRE8 →
-// RGBA32F 해제).
+// 1번)와 blob byte에서 Rocks TextureSource 값(형식·크기·slice·mip 수)과 픽셀 byte를 만든다. 원본
+// mip 사슬 전체를 옮기고(AssetSystem 12.18 TP5a — mip 0부터 차례로 잇는 TextureSource bulk 배치),
+// UE 원본 형식 9종을 Rocks 형식으로 옮긴다(BGRA8 → RGBA8 교환, BGRE8 → RGBA32F 해제).
 //
 // 사용 예(A2f 임포터 — blobBytes는 asset.blobs 순으로 검사를 마친 byte):
 //   ExchangeTextureSource source(allocator);
@@ -36,9 +36,11 @@ struct ExchangeTextureSource {
     uint32 sizeX = 0;
     uint32 sizeY = 0;
     uint32 numSlices = 0;
+    // 원본 mip 수다(UE NumMips — mip m의 크기는 max(1, n >> m), 볼륨은 slice도 준다).
+    uint32 numMips = 0;
     // 층 0의 감마 공간이다.
     ExchangeGammaSpace gamma = ExchangeGammaSpace::Linear;
-    // slice 순, slice 안 행 우선, 패딩 없는 Rocks 형식 texel이다.
+    // mip 0부터 차례로, mip 안은 slice 순, slice 안 행 우선, 패딩 없는 Rocks 형식 texel이다.
     Array<uint8> pixels;
 };
 
