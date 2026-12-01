@@ -1,12 +1,12 @@
 # 리플렉션 헤더 파서 전환(UHT식)
 
-기준일: 2026-12-01, 개정 2. 개정 2는 교차 검증을 반영했다.
+기준일: 2026-12-01, 개정 3. 개정 3은 HP1 결과(선언 파서 — 저장소 inventory와 차이 0)와 interface 리플렉션 계약(2.7절)을 넣었다. 개정 2는 교차 검증을 반영했다.
 - NATIVE pointer 검사를 선언 기반으로 바꿨다.
 - NATIVE 값 형질을 빌드마다 유도·대조한다.
 - 이름 찾기에 base 범위와 생성 `IsSameV`를 필수로 넣었다.
 - 조건 블록 규칙과 원칙 1을 다시 정의했다.
 
-상태: **설계**(결정 HPD1–HPD14 권장안 확정). 구현 단계는 HP0–HP8이다.
+상태: **HP0·HP1 끝**(결정 HPD1–HPD14 권장안 확정). 구현 단계는 HP0–HP8이다. HP1 구현은 `Programs/Rocks.MetaCompiler/HeaderParsing/`(토큰화 `CppTokenizer`, 전처리 `HeaderPreprocessor`, 선언 파서 `ReflectionHeaderParser`)이고 아직 빌드 경로에 연결하지 않았다(HP5 shadow에서 연결).
 
 리플렉션 메타 생성(MetaCompiler)의 앞단을 clang AST JSON에서 **모듈 리플렉션 헤더만 읽는 자체 파서**로 바꾼다. 의미 검사는 UE처럼 **생성 코드의 `static_assert`·템플릿 형질로 본 C++ 컴파일**이 한다.
 - 사용자 결정(2026-12-01): "언리얼 방식이 맞다", "거대 JSON이 왜 필요하냐".
@@ -97,7 +97,25 @@
 | Binds enum 미러 1:1(RMC2401) | 생성 함수가 실제 enum을 `switch`하고 미러 값마다 `case` 하나를 낸다(값이 같은 열거자 별칭은 생성기가 걸러 중복 case를 만들지 않는다). `default`는 없다. 빠진 열거자는 `-Wswitch`이고, 빌드가 경고를 오류로 본다(`/W4 /WX`·`-Wall -Werror` — `ActionGraph.cs:981-982,1023-1024`). 남는 이름은 컴파일 오류다 | C |
 | Within | 이미 전역 완전 한정 필수 → 타입 이름 표 | M |
 
-### 2.6 번역 단위 컴파일(조사 9)
+### 2.6 interface 리플렉션(InterfaceReflection 개정 2 — Sparks rocks-45, 2026-12-01)
+
+interface 리플렉션(CU9)은 지금 clang 앞단에 먼저 들어가고(IF1a·IF1b), 새 파서가 같은 계약을 따른다. HP5 shadow 비교가 두 앞단 차이를 잡는다.
+- **앞단 계약(IR-D13).** 새 clang 탐침은 없다. interface 판정은 이름 해석 + descriptor 종류(interface flag)로 한다. C++ 의미는 생성 `static_assert`·`static_cast`가 본 컴파일에서 확인하고 메시지에 RMC 코드를 싣는다. 대상은 다음 넷이다.
+  - this-offset(Object 하위 객체 기준 — UE `VTABLE_OFFSET`식)
+  - interface에 데이터 멤버가 없음(`sizeof` 식)
+  - 구현이 빠지지 않음(`!IsAbstractV`)
+  - override 시그니처
+- **토큰 규칙(IR-D10)** — 파서가 토큰만으로 판정한다:
+  - `ROCKS_INTERFACE(…)` 표지는 class/struct 키워드 바로 앞에 둔다.
+  - interface 본문에는 데이터 멤버 선언이 없다.
+  - interface의 base는 interface 하나까지다.
+  - interface의 `ROCKS_FUNCTION`은 `virtual` 키워드가 필수다.
+  - 이미 구현한 interface를 다시 base로 둘 수 없다.
+  - 리플렉션하지 않은 순수 가상이 있으면 `NativeOnly`가 필수다.
+- **base 목록 완화(IR-D4).** 리플렉션 클래스의 base 목록은 "리플렉션 데이터 base 하나 + interface base 여럿"이다(2.3절의 "클래스는 public 비가상 base 하나"를 대신한다). interface base인지는 이름 해석 + descriptor 종류로 판정한다.
+- 반영 시점: 파서는 IF1a(`ROCKS_INTERFACE` 표지·interface 본문)·IF1b(base 목록 완화·구현 표)가 clang 앞단에 들어간 뒤 같은 규칙과 시험을 받는다(HP2 이후). 그 전까지 HP1 파서는 `ROCKS_INTERFACE` 선언을 리플렉션이 아닌 선언으로 건너뛴다.
+
+### 2.7 번역 단위 컴파일(조사 9)
 
 | 항목 | 대체 |
 |---|---|
@@ -277,8 +295,8 @@ NATIVE 멤버의 직접 형식과 템플릿 인자에서 값으로 만나는 레
 | | - 비리플렉션 enum PROPERTY | |
 | | - 비리플렉션 NATIVE 값 레코드의 집합체 여부, NATIVE raw pointer 대상 | |
 | | - 리플렉션이 아닌 Object 파생 클래스 | |
-| HP1 | 토큰화·전처리·선언 파서(7절)와 위치, 2.1·2.2절 규칙. ConditionalScan 합침 | 모든 리플렉션 헤더를 읽는다. 선언·멤버·함수·열거자 수와 모든 메타 진단 시험의 RMC 코드·위치가 지금과 같다 |
-| HP2 | 타입 이름 표·Core 키워드 표·해석(5절)과 키워드 표 생성 검사 | 모든 슬롯의 값 종류·대상·정규 철자가 지금과 같다(플랫폼별) |
+| HP1 | 토큰화·전처리·선언 파서(7절)와 위치 | **끝(2026-12-01)**: 모든 리플렉션 헤더를 읽고, 타입·필드(subobject 포함)·함수의 한정 이름·파일·줄이 지금 identity inventory와 같다 — EngineModular 37개 모듈(저장소의 모든 리플렉션 모듈), 타입 1,127개 차이 0. 필드·함수의 inventory 줄은 표지 줄이 아니라 이름 줄이다(표지가 따로 한 줄이면 다르다). 대조는 세션 탐침(inventory 파일 집합을 입력으로)으로 했고, 빌드 연결 대조는 HP5다 |
+| HP2 | 타입 이름 표·Core 키워드 표·해석(5절)과 키워드 표 생성 검사. 새 앞단이 SchemaModel(ClassModel)을 만들고 2.1·2.2절 규칙을 돈다. ConditionalScan을 파서에 합친다 | 모든 슬롯의 값 종류·대상·정규 철자가 지금과 같다(플랫폼별). **모든 메타 진단 시험의 RMC 코드·위치가 지금과 같다**(HP1에서 옮김 — 모델을 만들어야 규칙을 돌 수 있다) |
 | HP3 | 메타 때 값(6.1·6.2절), `Abstract` 필수, 4절 헤더 변경 | 열거자 값·배열 크기·추상성이 지금과 같다 |
 | HP4 | 생성 검사: 2절 C 항목 전부, 6.3·6.4절의 Core 템플릿·매크로(`NativeContainsStrongReferenceV`·집합체 멤버 열거·`ROCKS_NATIVE_MEMBERS`·`ROCKS_NATIVE_OPAQUE`·`ROCKS_NATIVE_POINTEE`·`ROCKS_NATIVE(WorldOnly)`)와 기존 헤더 선언 추가. 이 단계부터 지금 clang 앞단도 새 emitter를 쓴다 | 음성 시험마다 본 컴파일이 RMC 코드가 든 메시지로 실패한다. 기존 빌드가 모두 통과한다 |
 | HP5 | **shadow 비교**: 두 앞단을 함께 돌려 SchemaModel·descriptor·생성 텍스트를 비교한다(`ROCKS_META_FRONTEND=shadow`) | EngineModular·Sandbox·Commandlet·UIDemo·시험 fixture 전부 차이 0 |
