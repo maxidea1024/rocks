@@ -28,6 +28,11 @@ internal static partial class MetaTests
         "ROCKS_CLASS()\nclass Impl2 : public Impl, public ITag {\nROCKS_GENERATED_BODY()\n};\n" +
         "ROCKS_CLASS(Abstract)\nclass Partial : public rocks::Object, public IUse {\nROCKS_GENERATED_BODY()\n};\n";
 
+    // 리플렉션 함수를 가진 interface다(IF1c — 순수 가상 Score, 기본 본문 Pure const Peek).
+    private const string ScoreSource =
+        "ROCKS_INTERFACE()\nclass IScore {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION() virtual rocks::int32 Score(rocks::int32 bonus) noexcept = 0;\n" +
+        "ROCKS_FUNCTION(Pure) virtual rocks::int32 Peek() const noexcept { return 0; }\nprotected:\n~IScore() = default;\n};\n";
+
     // IUse 뒤에 body를 둔 원본이다.
     private static string InterfaceSource(string body) => InterfacePreamble + UseInterface + body + "}\n";
 
@@ -80,9 +85,69 @@ internal static partial class MetaTests
             InterfaceSource("ROCKS_INTERFACE()\nclass IMark {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_NATIVE() rocks::int32 count = 0;\n};\n")],
             "RMC3302", "");
         // interface의 ROCKS_FUNCTION은 IF1c다(RMC3303).
+        // interface 함수 형식(RMC3303 — IF1c): virtual이 아님, public이 아님, Notify, 계산 속성 접근자, EditorOnly가 아닌 interface의 EditorOnly
+        // 함수(상속한 EditorOnly는 받는다 — 양성 시험).
         AddRejectGroup(context, "Meta.InterfaceFunctions", [
-            InterfaceSource("ROCKS_INTERFACE()\nclass IMark {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION() virtual void Ping() noexcept {}\n};\n")],
-            "RMC3303", "IF1c");
+            InterfaceSource("ROCKS_INTERFACE()\nclass IMark {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION() void Ping() noexcept {}\n};\n"),
+            InterfaceSource("ROCKS_INTERFACE()\nclass IMark {\nROCKS_GENERATED_BODY()\nprotected:\nROCKS_FUNCTION() virtual void Ping() noexcept {}\n~IMark() = default;\n};\n"),
+            InterfaceSource("ROCKS_INTERFACE()\nclass IMark {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION(Pure, Notify) virtual rocks::int32 Ping() const noexcept { return 0; }\n" +
+                "protected:\n~IMark() = default;\n};\n"),
+            InterfaceSource("ROCKS_INTERFACE()\nclass IMark {\nROCKS_GENERATED_BODY()\npublic:\n#if ROCKS_WITH_EDITOR\nROCKS_FUNCTION(EditorOnly) virtual void Ping() noexcept {}\n#endif\n" +
+                "protected:\n~IMark() = default;\n};\n")],
+            "RMC3303", "");
+        // base interface의 함수를 다시 리플렉션할 수 없다(클래스 기반 사슬과 같은 RMC2703).
+        AddRejectGroup(context, "Meta.InterfaceFunctionChain", [
+            InterfaceSource(ScoreSource + "ROCKS_INTERFACE()\nclass IScore2 : public IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION() virtual rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\nprotected:\n~IScore2() = default;\n};\n")],
+            "RMC2703", "");
+        // interface 함수와 구현 override(IF1c — 8절): interface schema·descriptor functions, 클래스의 리플렉션 override와 상속 interface의 slot,
+        // 생성 코드 컴파일(thunk·SameMemberSignatureV static_assert).
+        suite.Add("Meta.InterfaceFunctionImplementations", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(InterfaceSource(ScoreSource +
+                "ROCKS_INTERFACE()\nclass IScore2 : public IScore {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION(Pure) virtual rocks::int32 Rank() const noexcept = 0;\n" +
+                "protected:\n~IScore2() = default;\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IScore2 {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION() rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n" +
+                "rocks::int32 Rank() const noexcept override { return 1; }\n};\n" +
+                "ROCKS_CLASS()\nclass Impl2 : public Impl {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION(Pure) rocks::int32 Rank() const noexcept override { return 2; }\n};\n"));
+            using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor)))
+            {
+                JsonElement score = DescriptorType(descriptor, "probe::IScore");
+                Verify.That(score.GetProperty("functions").EnumerateArray().Select(function => function.GetProperty("name").GetString()).SequenceEqual(["Score", "Peek"]),
+                    "interface functions in declaration order");
+                Verify.That(Strings(DescriptorType(descriptor, "probe::Impl2").GetProperty("interfaces")).SequenceEqual(["probe::IScore", "probe::IScore2"]), "inherited table");
+            }
+
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+        // 구현 interface 함수와 이름이 같은 클래스 함수(RMC3311): C++ 이름이 다름(Name으로 같은 이름), override가 Name으로 이름을 바꿈.
+        AddRejectGroup(context, "Meta.InterfaceOverrideNames", [
+            InterfaceSource(ScoreSource + "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n" +
+                "ROCKS_FUNCTION(Name = \"Score\") rocks::int32 Other() noexcept { return 0; }\n};\n"),
+            InterfaceSource(ScoreSource + "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION(Name = \"Renamed\") rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n};\n"),
+            // interface를 구현하지 않는 기반 클래스의 같은 이름 리플렉션 함수는 override가 아니다(이름 조회를 가로챈다).
+            InterfaceSource(ScoreSource + "ROCKS_CLASS()\nclass Impl : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION() rocks::int32 Score(rocks::int32 bonus) noexcept { return bonus; }\n};\n" +
+                "ROCKS_CLASS()\nclass Impl2 : public Impl, public IScore {\nROCKS_GENERATED_BODY()\n};\n")],
+            "RMC3311", "");
+        // 구현 override의 시그니처가 다름(const 빠짐): clang 앞단은 -Werror,-Woverloaded-virtual로 먼저 거부한다(RMC3000 — 반환·noexcept가
+        // 다르면 C++ 오류). 생성 static_assert RMC3311은 clang 진단이 없는 앞단(헤더 파서 — IR-D13)의 안전망이다.
+        AddRejectGroup(context, "Meta.InterfaceOverrideSignature", [
+            InterfaceSource(ScoreSource + "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n" +
+                "ROCKS_FUNCTION(Pure) rocks::int32 Peek() noexcept { return 1; }\n};\n")],
+            "RMC3000", "hides overloaded virtual");
+        // 구현한 interface들의 함수 이름이 겹침(RMC3312).
+        AddRejectGroup(context, "Meta.InterfaceFunctionNameClash", [
+            InterfaceSource("ROCKS_INTERFACE()\nclass IMark {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION() virtual void Ping() noexcept {}\nprotected:\n~IMark() = default;\n};\n" +
+                "ROCKS_INTERFACE()\nclass IPong {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION() virtual void Ping() noexcept {}\nprotected:\n~IPong() = default;\n};\n" +
+                "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IMark, public IPong {\nROCKS_GENERATED_BODY()\n};\n")],
+            "RMC3312", "");
         // 리플렉션하지 않은 순수 가상이 있으면 NativeOnly가 필요하다(RMC3304).
         AddRejectGroup(context, "Meta.InterfaceNativeOnly", [
             InterfacePreamble + "ROCKS_INTERFACE()\nclass IUse {\nROCKS_GENERATED_BODY()\npublic:\nvirtual void Use() noexcept = 0;\nprotected:\n~IUse() = default;\n};\n}\n"],

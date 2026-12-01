@@ -30,7 +30,10 @@ internal static class MetaProbeIdentity
             "probe::Value::touch", "probe::Child::touch", "probe::Value::Place", "probe::Value::Settle", "probe::Value::Label", "probe::Value::Rest",
             "probe::Value::Guess", "probe::Thing::Jump", "probe::Thing::TryMove", "probe::Thing::TryCount", "probe::Thing::Make", "probe::Thing::Hidden",
             "probe::Thing::Limit", "probe::Thing::Act", "probe::Thing::TryAct", "probe::Thing::Do_It", "probe::Thing::Score", "probe::Thing::Update",
-            "probe::Child::Jump", "probe::Plain::Act", "probe::Thing::TryParse", "probe::Thing::SetScore", "probe::Thing::Pinged"];
+            "probe::Child::Jump", "probe::Plain::Act", "probe::Thing::TryParse", "probe::Thing::SetScore", "probe::Thing::Pinged",
+            // interface 함수 시험(MetaTests.Interfaces — IF1c)의 함수다.
+            "probe::IScore::Score", "probe::IScore::Peek", "probe::IScore2::Score", "probe::IScore2::Rank", "probe::IMark::Ping", "probe::IPong::Ping",
+            "probe::Impl::Score", "probe::Impl::Peek", "probe::Impl::Other", "probe::Impl2::Rank"];
 
     // 리플렉션 함수 시험의 타입·필드다(base가 있고 접근 수준이 섞인 struct 매개변수).
     private static readonly string[] FunctionTypes = ["probe::Root", "probe::Mixed"];
@@ -65,7 +68,7 @@ internal static class MetaProbeIdentity
 
     // 선언 subobject 시험(MetaTests.Subobjects)의 타입·필드·subobject다. legacy는 field로 등록해 kind 변경 거부를 본다.
     // interface 시험(MetaTests.Interfaces — Docs/Design/InterfaceReflection.ko.md IF1a)의 타입이다.
-    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd"];
+    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd", "probe::IScore", "probe::IScore2", "probe::IPong"];
 
     private static readonly string[] SubobjectTypes = ["probe::Part", "probe::ScenePart", "probe::Owner", "probe::Sub", "probe::EdPart", "probe::AbsPart", "probe::OtherPart", "probe::ListBase", "probe::ListHolder"];
 

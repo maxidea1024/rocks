@@ -198,8 +198,12 @@ public:
 
     // 클래스 type과 그 기반 체인에서 리플렉션 함수를 찾는다(ROCKS_FUNCTION — Docs/Design/
     // FunctionReflection.ko.md FD10). ID로 찾거나 실효 이름(도구 이름, 없으면 C++ 이름 — 대소문자
-    // 무시)으로 찾는다. 돌려준 FunctionHandle은 함수를 선언한 클래스의 lease를 쥔다. 클래스가 아닌
-    // 레코드는 TypeMismatch, 타입·함수가 없으면 NotFound, 종료 중 ShuttingDown이다. 이름은
+    // 무시)으로 찾는다. 클래스는 기반 체인 뒤에 구현 interface 함수(구현 표 순서)도 찾고(클래스의
+    // 리플렉션 override가 같은 이름 interface 함수를 가린다), interface type은 interface 사슬에서
+    // 찾는다(Docs/Design/InterfaceReflection.ko.md IR-D7). 돌려준 FunctionHandle은 함수를 선언한
+    // 클래스·interface의 lease를 쥔다. interface 함수 handle로 호출하면 thunk가 대상 객체의 구현
+    // 표에서 receiver를 찾는다(미구현 TypeMismatch). 클래스·interface가 아닌 레코드는 TypeMismatch,
+    // 타입·함수가 없으면 NotFound, 종료 중 ShuttingDown이다. 이름은
     // StringView다(문자열 literal을 그대로 넘긴다 — Span<const char>는 literal의 끝 NUL까지 세어
     // 이름이 맞지 않았다). 정의는
     // FunctionCall.cpp(Object/FunctionCall.h를 include해 쓴다).
@@ -265,6 +269,10 @@ private:
 
     // 잠금 보유: 레코드 하나에 lease를 더해 돌려준다(계수 포화는 Overflow).
     Result<TypeLease> LeaseLocked(Record*) noexcept;
+    // 잠금 보유: FindFunction·FindFunctionByName의 본문이다(match가 참인 첫 함수 — 정의는
+    // FunctionCall.cpp, 조회 순서는 FindFunction 설명).
+    template <class Match>
+    Result<FunctionHandle> FindFunctionLocked(TypeId type, Match match) noexcept;
     // 잠금 보유: ID·native 키 색인 조회다(없으면 nullptr).
     Record* FindLocked(TypeId) const noexcept;
     Record* FindNativeLocked(const void* nativeType, TypeKind kind) const noexcept;

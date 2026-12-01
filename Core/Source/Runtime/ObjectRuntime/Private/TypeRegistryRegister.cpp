@@ -378,7 +378,7 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
 
     // 리플렉션 함수 서술(Docs/Design/FunctionReflection.ko.md FD10)이다. 기반 체인과의 겹침은 잠금
     // 안에서 본다.
-    auto functionsChecked = detail::ValidateFunctionList(schema, ops);
+    auto functionsChecked = detail::ValidateFunctionList(schema.functions, ops.functions);
     if (!functionsChecked) {
         return Result<TypeRegistrationToken>::Failure(functionsChecked.Error());
     }
@@ -690,6 +690,26 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
                 functions += chain->schema.functions.Size();
             }
 
+            // C++ 구현 항목의 slot은 interface 사슬의 펼친 함수 목록(뿌리 interface부터 각자 선언
+            // 순서) 그대로 interface 함수 자신의 ID다(IR-D3·IR-D4 개정 8 — 호출은 thunk의 가상
+            // 호출이라 slot 내용을 쓰지 않는다).
+            bool slotsMatch = entry.slots.Size() == functions;
+            for (const Record* chain = target; chain && slotsMatch; chain = chain->base) {
+                usize first = 0;
+                for (const Record* ancestor = chain->base; ancestor; ancestor = ancestor->base) {
+                    first += ancestor->schema.functions.Size();
+                }
+
+                for (usize index = 0; index < chain->schema.functions.Size() && slotsMatch;
+                     ++index) {
+                    slotsMatch = entry.slots[first + index] == chain->schema.functions[index].id;
+                }
+            }
+
+            if (!slotsMatch) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+            }
+
             bool ancestorsListed = true;
             for (const Record* ancestor = target->base; ancestor && ancestorsListed;
                  ancestor = ancestor->base) {
@@ -899,8 +919,8 @@ Result<TypeRegistrationToken> TypeRegistry::Register(const TypeSchema& schema,
     }
 
     Span<const RuntimeFunctionOps> functionOps;
-    detail::CopyFunctions(functionBlock, static_cast<uint8*>(memory.Value()), schema, ops, cursor,
-                          record->schema.functions, functionOps);
+    detail::CopyFunctions(functionBlock, static_cast<uint8*>(memory.Value()), schema.functions,
+                          ops.functions, cursor, record->schema.functions, functionOps);
     Span<const RuntimeEventOps> eventOps;
     detail::CopyEvents(eventBlock, static_cast<uint8*>(memory.Value()), schema, ops, cursor, fields,
                        eventOps);

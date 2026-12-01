@@ -29,7 +29,9 @@ internal static class ModuleDescriptor
     // Docs/Design/InterfaceReflection.ko.md IR-D9). 파생 모듈이 import interface를 base interface로 쓰고 데이터 base·참조 대상 금지(RMC3305)를 본다.
     // 13: 클래스 항목 interfaces(interface 구현 표의 interface 정규 이름 — 펼친 표, offset은 싣지 않는다, Docs/Design/InterfaceReflection.ko.md
     // IR-D9). 다른 모듈의 파생 클래스가 base 표를 이어받고 같은 interface 두 번(RMC3308)을 모듈 경계 너머까지 본다.
-    private const int DescriptorSchema = 13;
+    // 14: interface 항목 functions(interface 자기 리플렉션 함수 — 클래스 functions와 같은 형식, Docs/Design/InterfaceReflection.ko.md IF1c).
+    // 파생 모듈이 import interface의 slot 배열과 구현 override 규칙(RMC3311·RMC3312)을 다시 본다.
+    private const int DescriptorSchema = 14;
 
     // 클래스의 선언 subobject 소유 구조(Docs/Design/Prefab 10.2절)를 쓴다.
     private static void WriteSubobjects(Utf8JsonWriter json, ClassModel type)
@@ -136,7 +138,7 @@ internal static class ModuleDescriptor
 
     // enum 항목: 필드·base 대신 underlying·열거자다(Docs/Design/ReflectionFoundations.ko.md 3.4절).
     // interface 항목 키다(IR-D9 — 필드·함수 없음, IF1c가 functions를 더한다).
-    private static readonly string[] InterfaceKeys = ["kind", "name", "id", "flags", "base", "header", "visibility", "toolName"];
+    private static readonly string[] InterfaceKeys = ["kind", "name", "id", "flags", "base", "header", "visibility", "toolName", "functions"];
 
     private static readonly string[] EnumKeys =
         ["kind", "name", "id", "header", "visibility", "underlying", "flags", "toolPrefix", "binds", "values"];
@@ -298,6 +300,7 @@ internal static class ModuleDescriptor
         json.WriteString("header", type.Header);
         json.WriteString("visibility", type.Private ? "private" : "public");
         json.WriteString("toolName", type.EffectiveToolName);
+        WriteFunctions(json, type);
         json.WriteEndObject();
     }
 
@@ -706,7 +709,7 @@ internal static class ModuleDescriptor
                     throw Invalid("toolName of " + interfaceName + ": " + interfaceToolName);
                 }
 
-                types.Add(new ClassModel
+                ClassModel interfaceModel = new()
                 {
                     Name = interfaceName,
                     Id = Hex(type.GetProperty("id"), Invalid),
@@ -722,7 +725,10 @@ internal static class ModuleDescriptor
                     Imported = true,
                     Module = module,
                     ToolName = interfaceToolName == TypeToolName.Default(interfaceName) ? "" : interfaceToolName
-                });
+                };
+                // interface 함수(IF1c)는 클래스 함수와 같은 형식이다. Sparks 노출은 IF2라 ScriptCallable을 노출 타입 기준으로 보지 않는다.
+                interfaceModel.Functions.AddRange(ReadFunctions(type, interfaceName, false, descriptorPath, Invalid));
+                types.Add(interfaceModel);
                 continue;
             }
 

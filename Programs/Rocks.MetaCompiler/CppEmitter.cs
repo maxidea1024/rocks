@@ -325,8 +325,9 @@ internal static partial class CppEmitter
             Line($"#include <{CompilerOptions.GeneratedSpelling(valueHeader)}>");
         }
 
-        // interface 구현 표의 offset 계산(detail::InterfaceThisOffset)과 ObjectCast다(IR-D4·IR-D6).
-        if (own.Any(type => type.IsClass && type.Interfaces.Count != 0))
+        // interface 구현 표의 offset 계산(detail::InterfaceThisOffset)과 ObjectCast다(IR-D4·IR-D6 — interface 함수 thunk도 ObjectCast로
+        // receiver를 찾는다, IF1c).
+        if (own.Any(type => (type.IsClass && type.Interfaces.Count != 0) || (type.IsInterface && type.Functions.Count != 0)))
         {
             Line("#include <Object/Interface.h>");
         }
@@ -575,6 +576,18 @@ internal static partial class CppEmitter
             checks.Add($"static_assert(!::rocks::IsAbstractV<{native}>, \"{type.Name} is abstract: implement every interface function and remaining pure virtual, or declare ROCKS_CLASS(Abstract) (RMC3310)\");");
         }
 
+        // 구현 interface 함수와 같은 C++ 이름의 리플렉션 함수는 그 override라 시그니처(반환·매개변수·const·noexcept)가 같다(IF1c — RMC3311,
+        // 이름 규칙은 SchemaValidator가 본다).
+        foreach (FunctionModel function in type.Functions.Where(_ => type.Interfaces.Count != 0))
+        {
+            if (type.Interfaces.FirstOrDefault(name => schema.Find(name).Functions.Any(declared => declared.Name == function.Name)) is string implemented)
+            {
+                FunctionGuarded(function, checks.Add, () => checks.Add(
+                    $"static_assert(::rocks::detail::SameMemberSignatureV<&::{implemented}::{function.Name}, &{native}::{function.Name}>, " +
+                    $"\"{type.Name}::{function.Name} must have the signature of {implemented}::{function.Name} (RMC3311)\");"));
+            }
+        }
+
         Line($"static constexpr TypeId Id() noexcept {{ return {GuidValue(type.Id)}; }}");
         Line("static const TypeSchema& Schema() noexcept;");
         // 리플렉션 함수의 thunk 선언·frame·정의다(Docs/Design/FunctionReflection.ko.md FD7).
@@ -595,10 +608,33 @@ internal static partial class CppEmitter
         string interfaceTail = "";
         if (type.Interfaces.Count != 0)
         {
-            Body("static const InterfaceImplSchema interfaces[] = {");
-            foreach (string implemented in type.Interfaces)
+            // C++ 구현 항목의 slot은 interface 사슬의 펼친 함수 ID다(IR-D3·IR-D4 개정 8 — 뿌리 interface부터 각자 선언 순서, 호출은 thunk의
+            // 가상 호출이라 slot 내용을 쓰지 않는다).
+            List<string> entries = [];
+            for (int index = 0; index < type.Interfaces.Count; ++index)
             {
-                Body($"{{GeneratedType<::{implemented}>::Id(), detail::InterfaceThisOffset<{native}, ::{implemented}>(), Span<const Guid>{{}}, 0u}},");
+                string implemented = type.Interfaces[index];
+                List<ClassModel> chain = [];
+                for (ClassModel? link = schema.Find(implemented); link is not null; link = link.Base.Length == 0 ? null : schema.Find(link.Base))
+                {
+                    chain.Insert(0, link);
+                }
+
+                string[] slotIds = chain.SelectMany(link => link.Functions).Select(function => GuidValue(function.Id)).ToArray();
+                string slots = "Span<const Guid>{}";
+                if (slotIds.Length != 0)
+                {
+                    Body($"static const Guid rocksSlots{index}[] = {{{string.Join(", ", slotIds)}}};");
+                    slots = $"Span<const Guid>(rocksSlots{index}, {slotIds.Length})";
+                }
+
+                entries.Add($"{{GeneratedType<::{implemented}>::Id(), detail::InterfaceThisOffset<{native}, ::{implemented}>(), {slots}, 0u}},");
+            }
+
+            Body("static const InterfaceImplSchema interfaces[] = {");
+            foreach (string entry in entries)
+            {
+                Body(entry);
             }
 
             Body("};");
@@ -2066,14 +2102,21 @@ internal static partial class CppEmitter
         // ObjectCast·InterfaceCast가 interface 타입만 받는 표지다(IR-D6).
         Line("static constexpr bool Interface = true;");
         Line("static const TypeSchema& Schema() noexcept;");
+        // interface 함수(IF1c — IR-D3·IR-D7)의 thunk 선언·frame·정의는 클래스 함수와 같고, thunk가 receiver를 ObjectCast로 찾는다.
+        EmitFunctionDeclarations(type, Line);
         EmitNativeKey(module, self, Line, Body);
+        EmitFunctionDefinitions(schema, type, native, self, Body);
         Body($"const TypeSchema& {self}::Schema() noexcept {{");
-        Body($"static const TypeSchema schema{{Id(), 1, {{}}, {View(type.Name)}, {baseId}, {type.Flags}u, {View(type.EffectiveToolName)}}};");
+        string functionSpan = EmitFunctionSchemas(type, Body);
+        string functionsTail = functionSpan.Length == 0 ? "" : $", TypeId{{}}, Span<const Guid>{{}}, {functionSpan}";
+        Body($"static const TypeSchema schema{{Id(), 1, {{}}, {View(type.Name)}, {baseId}, {type.Flags}u, {View(type.EffectiveToolName)}{functionsTail}}};");
         Body("return schema;");
         Body("}");
         Line("static RuntimeInterfaceOps Ops(ModuleLease module = {}) noexcept;");
         Body($"RuntimeInterfaceOps {self}::Ops(ModuleLease module) noexcept {{");
-        Body($"return RuntimeInterfaceOps{{NativeTypeKey<{native}>(), {baseKey}, Move(module)}};");
+        Body($"RuntimeInterfaceOps ops{{NativeTypeKey<{native}>(), {baseKey}, Move(module)}};");
+        EmitFunctionOps(type, self, Body);
+        Body("return ops;");
         Body("}");
         Line("static Result<TypeRegistrationToken> Register(TypeRegistry& registry, ModuleLease module = {}) noexcept;");
         Body($"Result<TypeRegistrationToken> {self}::Register(TypeRegistry& registry, ModuleLease module) noexcept {{");
