@@ -3,10 +3,17 @@
 #include "ChipDragOperation.h"
 #include "DragDropReport.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiFramework/Layout/Frame.h>
 
 namespace rocks::ui::gallery {
+
+namespace {
+
+constexpr LogCategory LogDragChip{"UiDemo.DragDrop"};
+
+} // namespace
 
 DragChip::DragChip(GalleryContext& context, SharedPtr<TextShaper> shaper,
                    SharedPtr<DragDropStatus> status) noexcept
@@ -75,7 +82,10 @@ PointerReply DragChip::OnDragDetected(const PointerEvent&) noexcept {
     const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     auto made = SharedPtr<ChipDragOperation>::TryMake(context_.allocator, context_.allocator,
                                                       shaper_, WeakPtr<Element>(self));
-    if (!made || !made.Value()->SetName(name_.View())) {
+    auto named = made ? made.Value()->SetName(name_.View()) : Result<void>::Failure(made.Error());
+    if (!named) {
+        Log::Warning(LogDragChip, "A chip drag could not start: {Error}",
+                     ErrorCodeName(named.Error()));
         return {};
     }
 

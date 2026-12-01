@@ -1,12 +1,12 @@
 #pragma once
 
 #include <Base/TypeTraits.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Input/InputTypes.h>
-#include <Core/Math/Vector2.h>
 #include <UiCore/DragEndReason.h>
 #include <UiCore/DragOperationType.h>
 #include <UiCore/DragOverReply.h>

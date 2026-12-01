@@ -394,6 +394,11 @@ private:
         SharedPtr<Element> layer;
         Vec2 position;
         DragOverReply over;
+        // 끌기마다 다른 번호다(콜백이 이 끌기를 끝냈는지 — 다른 사용자의 끌기와 섞이지 않게).
+        uint64 id;
+        // RoutePointerWithin의 scope 안에서 시작했으면 그 scope다(경로·hover를 그 안에서 구한다).
+        WeakPtr<Element> scope;
+        bool scoped;
     };
     usize FindDrag(PointerSource source, uint32 user, uint32 pointer) const noexcept;
     usize FindUserDrag(uint32 user) const noexcept;
@@ -403,15 +408,22 @@ private:
     // 처리한 누름 reply의 detectDrag를 기록한다.
     void RecordDragDetect(const PointerEvent& event, const SharedPtr<Element>& target) noexcept;
     // 이동이 감지 문턱을 넘었으면 감지 요소의 OnDragDetected를 부르고, 끌기를 시작했으면 true다.
+    // root는 라우팅 뿌리(scope가 있으면 scope)다.
     Result<bool> DetectDrag(const PointerEvent& event, const SharedPtr<Element>& root) noexcept;
     Result<void> BeginDrag(const PointerEvent& event, SharedPtr<DragOperation>&& operation,
                            const SharedPtr<Element>& root) noexcept;
-    // 끄는 포인터의 이동·놓음·취소다.
-    Result<bool> RouteDragPointer(const PointerEvent& event,
-                                  const SharedPtr<Element>& root) noexcept;
+    // 시작하지 못한 연산을 버린다(경고 로그와 OnDropped(Cancelled) — 원천이 되돌리게).
+    static void DiscardDrag(SharedPtr<DragOperation>&& operation, StringView reason) noexcept;
+    // 그 끌기의 라우팅 뿌리다(scope가 사라졌으면 null).
+    SharedPtr<Element> DragRoot(const DragState& drag) const noexcept;
+    // 그 끌기가 아직 살아 있는지다(번호까지 같은지).
+    bool IsActiveDrag(PointerSource source, uint32 user, uint32 pointer, uint64 id) const noexcept;
+    // 끄는 포인터의 이동·시작 버튼 놓음·취소다.
+    Result<bool> RouteDragPointer(const PointerEvent& event) noexcept;
+    // 끄는 포인터의 사건인지다(이동·취소·시작 버튼의 놓음 — 다른 버튼은 평소 라우팅).
+    bool IsDragPointerEvent(const PointerEvent& event) const noexcept;
     // 위치로 끌기 경로를 갱신하고(Leave·Enter) Over를 bubble한다. 콜백이 끌기를 끝내면 멈춘다.
-    void UpdateDragPath(PointerSource source, uint32 user, uint32 pointer, Vec2 position,
-                        const SharedPtr<Element>& root) noexcept;
+    void UpdateDragPath(PointerSource source, uint32 user, uint32 pointer, Vec2 position) noexcept;
     // 끌기를 끝낸다(놓기면 event가 있고 OnDrop을 bubble한다). restoreHover면 끝난 위치에서 hover를
     // 다시 구한다(입력 끊김 취소는 hover도 함께 지우므로 거짓).
     void EndDrag(usize index, DragEndReason reason, const PointerEvent* event,
@@ -430,8 +442,8 @@ private:
     void ReleaseIdleRootHost() noexcept;
     Array<DragDetect> dragDetects_;
     Array<DragState> drags_;
-    // 끌기 시작·끝마다 늘린다(콜백 안에서 끌기가 바뀌었는지 — 재진입).
-    uint64 dragVersion_ = 0;
+    // 다음 끌기 번호다.
+    uint64 nextDragId_ = 1;
 
     SharedPtr<Application*> context_;
     Allocator& allocator_;

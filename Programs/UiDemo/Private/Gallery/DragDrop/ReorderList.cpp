@@ -134,12 +134,16 @@ Result<void> ReorderList::MoveRow(usize from, usize to) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 빼고 나면 뒤 자리는 하나 당겨진다.
+    // 빼고 나면 뒤 자리는 하나 당겨진다. 빼고 넣는 동안 배열이 자라지 않으므로(용량 그대로) 넣기는
+    // 실패하지 않는다 — 그래도 실패하면 원래 자리로 되돌린다.
     const usize target = to > from ? to - 1 : to;
     String moved = Move(names_[from]);
     (void)names_.TryRemoveAt(from);
     auto inserted = names_.TryInsert(Move(moved), target);
     if (!inserted) {
+        Log::Error(LogReorderList, "A row could not be moved and is lost: {Error}",
+                   ErrorCodeName(inserted.Error()));
+        (void)ShowNames();
         return inserted;
     }
 
@@ -296,7 +300,10 @@ PointerReply ReorderList::OnDragDetected(const PointerEvent&) noexcept {
     const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     auto made = SharedPtr<RowDragOperation>::TryMake(context_.allocator, context_.allocator,
                                                      shaper_, WeakPtr<Element>(self), row);
-    if (!made || !made.Value()->SetName(RowName(row))) {
+    auto named = made ? made.Value()->SetName(RowName(row)) : Result<void>::Failure(made.Error());
+    if (!named) {
+        Log::Warning(LogReorderList, "A row drag could not start: {Error}",
+                     ErrorCodeName(named.Error()));
         return {};
     }
 

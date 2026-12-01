@@ -1,12 +1,12 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
-#include <UiCore/DragEvent.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <UiFramework/Colors/ColorDragOperation.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
@@ -82,7 +82,7 @@ StringView VerifyThemeName(StringView name) noexcept {
 ColorThemeBar::ColorThemeBar(Allocator& allocator, SharedPtr<TextShaper> shaper,
                              Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      style_(DefaultColorPickerStyle()), swatches_(allocator) {
+      style_(DefaultColorPickerStyle()), swatches_(allocator), dragTheme_(allocator) {
 }
 
 ColorThemeBar::~ColorThemeBar() noexcept {
@@ -553,6 +553,15 @@ Result<void> ColorThemeBar::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
+    // 끌기 중 트리에서 떨어졌다 다시 붙으면 Leave를 받지 못한다 — 그 끌기가 끝났으면 자리 표시를
+    // 지운다.
+    if (placeholder_) {
+        const Application* app = Application::Find(*this);
+        if (!app || !app->IsDragging(placeholderUser_)) {
+            SetPlaceholder({});
+        }
+    }
+
     const auto place = [&geometry](Element& child, Vec2 at, Vec2 size) noexcept {
         if (child.GetVisibility() == Visibility::Collapsed) {
             return Result<void>::Success();
@@ -693,10 +702,14 @@ PointerReply ColorThemeBar::OnDragDetected(const PointerEvent&) noexcept {
         return {};
     }
 
+    if (auto named = dragTheme_.TryAssign(store_->Theme(theme.Value()).name.View()); !named) {
+        Report("start dragging a color", named.Error());
+        return {};
+    }
+
     made.Value()->SetOnDropped(Delegate<void(DragEndReason)>::CreateLambda(
         [this](DragEndReason reason) noexcept { FinishDrag(reason); }));
     drag_ = made.Value();
-    dragTheme_ = theme.Value();
     dragIndex_ = index;
     if (auto removed = store_->RemoveColor(theme.Value(), index); !removed) {
         drag_.Reset();
@@ -709,21 +722,31 @@ PointerReply ColorThemeBar::OnDragDetected(const PointerEvent&) noexcept {
 
 void ColorThemeBar::FinishDrag(DragEndReason reason) noexcept {
     const SharedPtr<ColorDragOperation> drag = Move(drag_);
+    SetPlaceholder({});
     if (!drag || reason != DragEndReason::Cancelled || !store_) {
         return;
     }
 
     // 취소는 원래 자리로 되돌린다(UE는 끌기 시작 때 지운 색을 잃는다 — Rocks가 낫게 정한 것).
-    if (dragTheme_ >= store_->ThemeCount()) {
+    // 테마는 이름으로 찾는다.
+    usize theme = store_->ThemeCount();
+    for (usize i = 0; i < store_->ThemeCount(); ++i) {
+        if (store_->Theme(i).name.View() == dragTheme_.View()) {
+            theme = i;
+            break;
+        }
+    }
+
+    if (theme == store_->ThemeCount()) {
         Log::Warning(LogColorThemeBar,
                      "The theme of a cancelled color drag no longer exists; the color is not put "
                      "back");
         return;
     }
 
-    const usize count = store_->Theme(dragTheme_).colors.Size();
-    auto restored = store_->InsertColor(dragTheme_, dragIndex_ < count ? dragIndex_ : count,
-                                        drag->Hsv(), drag->Label());
+    const usize count = store_->Theme(theme).colors.Size();
+    auto restored = store_->InsertColor(theme, dragIndex_ < count ? dragIndex_ : count, drag->Hsv(),
+                                        drag->Label());
     if (!restored) {
         Report("put a dragged color back", restored.Error());
     }
@@ -737,8 +760,10 @@ void ColorThemeBar::OnDragEnter(const DragEvent& event) noexcept {
 }
 
 void ColorThemeBar::OnDragLeave(const DragEvent& event) noexcept {
-    // 막대 밖에서 놓으면 지워진다(UE MarkForDelete).
-    if (auto* color = DragOperationCast<ColorDragOperation>(event.operation.Get())) {
+    // 이 막대에서 끈 색은 막대 밖에 놓으면 지워진다(UE MarkForDelete). 다른 원천의 색은 지우지
+    // 않으므로 흐리게 하지 않는다.
+    auto* color = DragOperationCast<ColorDragOperation>(event.operation.Get());
+    if (color && color == drag_.Get()) {
         color->SetMarkedForDelete(true);
     }
 
@@ -764,6 +789,7 @@ DragOverReply ColorThemeBar::OnDragOver(const DragEvent& event) noexcept {
 
     // 칸 격자로 놓을 자리를 정한다(UE OnDragOver 575–608행): 콤보 위는 맨 앞, "+" 칸은 지우기,
     // 그 밖은 그 칸(견본 수까지로 자름).
+    placeholderUser_ = event.pointer.userId;
     const Vec2 local = inverse.Apply(event.pointer.position);
     const auto column = static_cast<usize>(math::Max(0.0f, local.x) / ThemeBarPitch);
     const auto row = static_cast<usize>(math::Max(0.0f, local.y) / ThemeBarPitch);

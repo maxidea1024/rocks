@@ -114,6 +114,8 @@ struct ThemeBarBench {
             return ready;
         }
 
+        surface = canvas.Value();
+
         app.SetRoot(root);
         return Layout();
     }
@@ -154,6 +156,7 @@ struct ThemeBarBench {
     ColorThemeStore store;
     Application app;
     SharedPtr<Overlay> root;
+    SharedPtr<AnchorCanvas> surface;
     SharedPtr<ColorThemeBar> bar;
     LinearColor active{200, 1, 1, 1};
     LinearColor selected{};
@@ -406,6 +409,82 @@ TEST(UiFramework_DragDecoratorShowsIconAndText) {
     CHECK(decorator.GetText() == "Copy!" && !decorator.GetIcon());
     REQUIRE(decorator.Prepass(1));
     CHECK(decorator.GetDesiredSize().x < withIcon.x + 8);
+}
+
+// "+" 칸에 놓으면 지운다. 끌기 중 원래 테마가 지워지면 취소해도 되돌리지 않는다(경고).
+TEST(UiFramework_ColorThemeBarDragDeleteAndThemeLoss) {
+    SystemAllocator allocator;
+    ThemeBarBench bench(allocator);
+    REQUIRE(bench.store.SelectTheme(0));
+    REQUIRE(bench.Build(allocator));
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(bench.store.AddColor({static_cast<float>(i * 30), 1, 1, 1}));
+    }
+
+    REQUIRE(bench.Layout());
+    const Vec2 addCell = bench.bar->GetGeometry().render.Apply(
+        {ThemeBarPitch * ThemeBarComboCells + ThemeBarCellSize * 0.5f, ThemeBarCellSize * 0.5f});
+    REQUIRE(bench.StartDrag(0));
+    bench.Pointer(PointerEventType::Move, addCell);
+    CHECK(!bench.bar->DropPlaceholder());
+    bench.Pointer(PointerEventType::Up, addCell);
+    CHECK(bench.store.Theme(0).colors.Size() == 2);
+
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.StartDrag(0));
+    bench.Pointer(PointerEventType::Move, bench.SwatchCenter(0));
+    REQUIRE(bench.store.DeleteTheme(0));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    CHECK(!bench.app.IsDragging(0));
+    REQUIRE(bench.Layout());
+    CHECK(!bench.bar->DropPlaceholder());
+}
+
+// 다른 막대(다른 저장소)에서 끈 색도 받는다 — 받은 쪽에 들어가고 보낸 쪽에서는 빠진다.
+TEST(UiFramework_ColorThemeBarAcceptsOtherSource) {
+    SystemAllocator allocator;
+    ThemeBarBench bench(allocator);
+    REQUIRE(bench.store.SelectTheme(0));
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.store.AddColor({10, 1, 1, 1}));
+    ColorThemeStore other(allocator);
+    REQUIRE(other.SelectTheme(0));
+    REQUIRE(other.AddColor({200, 1, 1, 1}));
+    auto shaper = SharedPtr<ThemeBarTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<ColorThemeBar>::TryMake(allocator, allocator, shaper.Value(), Platform{});
+    REQUIRE(made && made.Value()->Initialize({.store = &other, .fontSize = ThemeBarFontSize}));
+    REQUIRE(
+        bench.surface->TryAddSlot(made.Value(), {.offset = {0, 150, 414, 80}, .alignment = {}}));
+    REQUIRE(bench.Layout());
+    ColorThemeBar& source = *made.Value();
+    const Box2<float> bounds = source.SwatchBounds(0);
+    const Vec2 from = source.GetGeometry().render.Apply((bounds.min + bounds.max) * 0.5f);
+    bench.Pointer(PointerEventType::Down, from);
+    bench.Pointer(PointerEventType::Move, from + Vec2{ThemeBarDragStep, 0});
+    REQUIRE(bench.app.IsDragging(0));
+    REQUIRE(bench.Layout());
+    const Vec2 target = bench.SwatchCenter(0);
+    bench.Pointer(PointerEventType::Move, target);
+    bench.Pointer(PointerEventType::Up, target);
+    REQUIRE(bench.store.Theme(0).colors.Size() == 2);
+    CHECK(bench.store.Theme(0).colors[0].hsv.r == 200 && other.Theme(0).colors.IsEmpty());
+}
+
+// 끌기 중 막대가 사라지면 끝 통지를 떼고(경고) 취소해도 되돌리지 않는다.
+TEST(UiFramework_ColorThemeBarDestroyedDuringDrag) {
+    SystemAllocator allocator;
+    ThemeBarBench bench(allocator);
+    REQUIRE(bench.store.SelectTheme(0));
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.store.AddColor({10, 1, 1, 1}));
+    REQUIRE(bench.store.AddColor({20, 1, 1, 1}));
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.StartDrag(0));
+    REQUIRE(bench.surface->RemoveChild(*bench.bar));
+    bench.bar.Reset();
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    CHECK(!bench.app.IsDragging(0) && bench.store.Theme(0).colors.Size() == 1);
 }
 
 } // namespace rocks::ui

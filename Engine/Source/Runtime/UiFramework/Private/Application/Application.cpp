@@ -1340,12 +1340,10 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
         return Result<bool>::Success(false);
     }
 
-    // 끄는 포인터의 이동·놓음·취소는 끌기 라우팅이다(Docs/Design/UiToolkit 29.3절). 누름·휠은
-    // 평소대로 간다.
-    if (FindDrag(event.source, event.userId, event.pointerId) < drags_.Size() &&
-        (event.type == PointerEventType::Move || event.type == PointerEventType::Up ||
-         event.type == PointerEventType::Cancel)) {
-        return RouteDragPointer(event, root);
+    // 끄는 포인터의 이동·시작 버튼 놓음·취소는 끌기 라우팅이다(Docs/Design/UiToolkit 29.3절). 누름·
+    // 휠·다른 버튼의 놓음은 평소대로 간다(그 버튼으로 잡은 capture가 놓음을 받는다).
+    if (IsDragPointerEvent(event)) {
+        return RouteDragPointer(event);
     }
 
     // 감지는 라우팅보다 먼저다(UE SlateApplication.cpp 5705–5728행). 시작하지 않으면 그 이동은
@@ -1527,9 +1525,8 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
 
         // 끌기는 OnDragDetected reply만 시작한다(29.2절).
         if (reply.beginDrag) {
-            Log::Warning(LogUiApplication,
-                         "A drag operation can only be returned from OnDragDetected; it is "
-                         "discarded");
+            DiscardDrag(SharedPtr<DragOperation>(reply.beginDrag),
+                        "only an OnDragDetected reply can begin a drag");
         }
 
         if (reply.detectDrag && reply.handled && event.type == PointerEventType::Down) {

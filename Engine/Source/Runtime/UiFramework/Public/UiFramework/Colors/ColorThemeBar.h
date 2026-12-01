@@ -172,8 +172,11 @@ private:
     Optional<usize> placeholder_{};
     // 이 막대에서 시작한 끌기와 그 원래 자리다(취소 되돌리기).
     SharedPtr<ColorDragOperation> drag_;
-    usize dragTheme_ = 0;
+    // 원래 테마는 이름으로 찾는다(끌기 중 앞 테마가 지워지면 번호가 바뀐다 — 이름은 겹치지 않는다).
+    String dragTheme_;
     usize dragIndex_ = 0;
+    // 자리 표시를 만든 끌기 사용자다(그 끌기가 끝났는데 Leave를 못 받았으면 배치 때 지운다).
+    uint32 placeholderUser_ = 0;
 };
 
 } // namespace rocks::ui

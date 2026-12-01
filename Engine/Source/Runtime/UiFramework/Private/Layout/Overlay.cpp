@@ -78,8 +78,8 @@ void Overlay::DismissHostedPopups() noexcept {
     // 닫지 않는 층(끌기 장식)은 건너뛴다. 닫기가 다른 팝업을 함께 닫을 수 있어 뒤에서부터 보고
     // 크기를 다시 읽는다.
     usize index = popups_.Size();
-    while (index > 0) {
-        index = index <= popups_.Size() ? index - 1 : popups_.Size() - 1;
+    while (index > 0 && !popups_.IsEmpty()) {
+        index = (index < popups_.Size() ? index : popups_.Size()) - 1;
         if (!popups_[index].dismissible) {
             continue;
         }

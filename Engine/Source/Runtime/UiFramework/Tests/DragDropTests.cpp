@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/DragEvent.h>
 #include <UiFramework/Application/Application.h>
@@ -56,6 +57,11 @@ public:
         return size_;
     }
 
+    void SetSize(Vec2 size) noexcept {
+        size_ = size;
+        InvalidateLayout();
+    }
+
 private:
     Vec2 size_;
 };
@@ -69,6 +75,9 @@ public:
 
     void OnDragged(const DragEvent&) noexcept override {
         ++dragged;
+        if (resizeTo && decorator) {
+            StaticElementCast<DragTestDecoratorElement>(*decorator).SetSize(*resizeTo);
+        }
     }
 
     void OnDropped(DragEndReason ended, const DragEvent* event) noexcept override {
@@ -113,6 +122,8 @@ public:
     Optional<input::MouseCursor> cursor{};
     bool decorate = false;
     SharedPtr<Element> decorator;
+    // 끌기 중 장식 크기를 바꾼다(다시 측정 시험).
+    Optional<Vec2> resizeTo{};
 
 private:
     DragLog* log_;
@@ -141,7 +152,10 @@ public:
                 return {.handled = true, .beginDrag = operation};
             }
 
-            return {.handled = true, .capture = true, .detectDrag = detect};
+            return {.handled = true,
+                    .capture = true,
+                    .allowTouchPan = event.source == PointerSource::Touch,
+                    .detectDrag = detect};
         }
 
         if (event.type == PointerEventType::Up) {
@@ -189,7 +203,9 @@ public:
 enum class DropHook : uint8 {
     None,
     CancelDrag,
-    RemoveSelf
+    RemoveSelf,
+    // 원천을 다시 눌러 끌어 새 끌기를 시작한다.
+    StartDrag
 };
 
 // 놓을 곳이다. 자식 하나를 inner 자리에 놓는다.
@@ -203,6 +219,10 @@ public:
 
     Result<void> Arrange(const Geometry& geometry) noexcept override {
         SetGeometry(geometry);
+        if (Element* child = ChildAt(0); child && fillChild) {
+            return child->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
+        }
+
         if (Element* child = ChildAt(0)) {
             return child->ArrangeIfNeeded(
                 geometry.MakeChild({DragInnerRect.z, DragInnerRect.w},
@@ -243,6 +263,11 @@ public:
             app->CancelDrag(event.pointer.userId);
         } else if (dropHook == DropHook::RemoveSelf && Parent()) {
             (void)Parent()->RemoveChild(*this);
+        } else if (dropHook == DropHook::StartDrag && app) {
+            const uint32 user = event.pointer.userId;
+            (void)app->RoutePointer({PointerEventType::Down, DragPressPoint, 0, user});
+            (void)app->RoutePointer(
+                {PointerEventType::Move, DragPressPoint + Vec2{10, 0}, 0, user});
         }
 
         return accept && (!onlyTestOperations ||
@@ -250,6 +275,8 @@ public:
     }
 
     DragOverReply over = DragOverReply::Unhandled;
+    // 자식을 자기 크기 전체에 놓는다(scope 시험의 바깥 뿌리).
+    bool fillChild = false;
     bool accept = false;
     bool onlyTestOperations = false;
     DropHook dropHook = DropHook::None;
@@ -273,6 +300,29 @@ private:
     StringView name_;
 };
 
+// 터치 팬을 가져가는 요소다(자식 하나를 자기 크기에 놓는다 — 감지보다 팬이 먼저 이기는 시험).
+class PanClaimerElement final : public Element {
+    ROCKS_UI_ELEMENT(PanClaimerElement, Element)
+
+public:
+    explicit PanClaimerElement(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Result<void> Arrange(const Geometry& geometry) noexcept override {
+        SetGeometry(geometry);
+        Element* child = ChildAt(0);
+        return child ? child->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}))
+                     : Result<void>::Success();
+    }
+
+    PointerReply OnTouchPan(const PointerEvent&, Vec2) noexcept override {
+        ++pans;
+        return {.capture = true};
+    }
+
+    uint32 pans = 0;
+};
+
 CanvasSlot SlotAt(Vec4 rect) noexcept {
     CanvasSlot slot;
     slot.offset = rect;
@@ -282,8 +332,10 @@ CanvasSlot SlotAt(Vec4 rect) noexcept {
 
 struct DragBench {
     SystemAllocator allocator;
+    // Application 할당은 실패를 주입할 수 있다(기본은 실패 없음).
+    test::NFailAllocator failing{allocator};
     DragLog log{allocator};
-    Application app{allocator};
+    Application app{failing};
     SharedPtr<AnchorCanvas> canvas;
     SharedPtr<DragSourceElement> source;
     SharedPtr<DropTargetElement> outer;
@@ -391,16 +443,29 @@ TEST(UiFramework_DragStartReleasesCaptureAndHover) {
     REQUIRE(bench.Pointer(PointerEventType::Up, DragEmptyPoint));
     CHECK(!bench.app.IsDragging(0));
 
+    // 버린 연산도 끝(Cancelled)을 받는다 — 원천이 되돌리게.
     bench.source->handleDetect = false;
     REQUIRE(bench.Pointer(PointerEventType::Down, DragPressPoint));
     REQUIRE(bench.Pointer(PointerEventType::Move, DragPressPoint + Vec2{20, 0}));
     CHECK(!bench.app.IsDragging(0));
+    CHECK(bench.operation->dropped == 2 && bench.operation->reason == DragEndReason::Cancelled);
     REQUIRE(bench.Pointer(PointerEventType::Up, DragPressPoint));
 
     bench.source->handleDetect = true;
     bench.source->misplacedBegin = true;
     REQUIRE(bench.Pointer(PointerEventType::Down, DragPressPoint));
     CHECK(!bench.app.IsDragging(0));
+    CHECK(bench.operation->dropped == 3 && bench.operation->reason == DragEndReason::Cancelled);
+    REQUIRE(bench.Pointer(PointerEventType::Up, DragPressPoint));
+
+    // 연산이 없으면 문턱을 넘은 이동은 평소대로 captor에 간다.
+    bench.source->misplacedBegin = false;
+    bench.source->operation = {};
+    const uint32 moves = bench.source->moves;
+    REQUIRE(bench.Pointer(PointerEventType::Down, DragPressPoint));
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragPressPoint + Vec2{20, 0}));
+    CHECK(!bench.app.IsDragging(0) && bench.source->moves == moves + 1);
+    REQUIRE(bench.Pointer(PointerEventType::Up, DragPressPoint));
 }
 
 // Enter는 바깥부터, Leave는 안쪽부터다. Over는 안쪽부터 bubble해 응답에서 멈추고 커서가 그 결과다.
@@ -496,6 +561,11 @@ TEST(UiFramework_DragCancelPaths) {
     bench.app.SetRoot(bench.canvas);
     CHECK(!bench.app.IsDragging(0) && bench.operation->dropped == 5);
     CHECK(bench.operation->reason == DragEndReason::Cancelled);
+
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.Start());
+    bench.app.Shutdown();
+    CHECK(!bench.app.IsDragging(0) && bench.operation->dropped == 6);
 }
 
 // 재진입: OnDrop·OnDragOver 안 CancelDrag는 두 번 끝내지 않고, OnDrop 안 트리 변경은 떨어진 요소에
@@ -624,6 +694,168 @@ TEST(UiFramework_DragOperationCast) {
     DragOperation* otherBase = other.Value().Get();
     CHECK(DragOperationCast<TestDragOperation>(otherBase) == nullptr);
     CHECK(asBase->IsA<DragOperation>() && otherBase->IsA<DragOperation>());
+}
+
+// 끌기 중인 사용자의 다른 포인터는 감지하지 않는다(시작하면 그 사용자의 감지를 모두 지운다).
+TEST(UiFramework_DragDetectIgnoredWhileDragging) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    const auto touch = [&bench](PointerEventType type, Vec2 at, uint32 pointer) noexcept {
+        return bench.Pointer(type, at, 0, input::MouseButton::Left, PointerSource::Touch, pointer);
+    };
+    REQUIRE(touch(PointerEventType::Down, DragPressPoint, 2));
+    REQUIRE(touch(PointerEventType::Down, DragPressPoint, 1));
+    REQUIRE(touch(PointerEventType::Move, DragPressPoint + Vec2{11, 0}, 1));
+    REQUIRE(bench.app.IsDragging(0));
+    REQUIRE(touch(PointerEventType::Move, DragPressPoint + Vec2{30, 0}, 2));
+    CHECK(bench.source->detected == 1);
+    bench.app.CancelDrag(0);
+}
+
+// 다른 요소가 그 포인터 capture를 가져가면(터치 팬) 감지가 지워진다 — 팬이 이긴다.
+TEST(UiFramework_DragTouchPanWins) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    auto claimer = SharedPtr<PanClaimerElement>::TryMake(bench.allocator, bench.allocator);
+    auto source = SharedPtr<DragSourceElement>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(claimer && source && claimer.Value()->TryAddChild(source.Value()));
+    source.Value()->operation = bench.operation;
+    REQUIRE(bench.canvas->TryAddSlot(claimer.Value(), SlotAt({10, 100, 50, 50})));
+    REQUIRE(bench.Paint());
+    const Vec2 at{30, 120};
+    REQUIRE(bench.Pointer(PointerEventType::Down, at, 0, input::MouseButton::Left,
+                          PointerSource::Touch, 4));
+    REQUIRE(bench.Pointer(PointerEventType::Move, at + Vec2{6, 0}, 0, input::MouseButton::Left,
+                          PointerSource::Touch, 4));
+    CHECK(claimer.Value()->pans == 1);
+    REQUIRE(bench.Pointer(PointerEventType::Move, at + Vec2{30, 0}, 0, input::MouseButton::Left,
+                          PointerSource::Touch, 4));
+    CHECK(source.Value()->detected == 0 && !bench.app.IsDragging(0));
+}
+
+// hit grid가 무효인 프레임(장식이 루트를 감쌈)에는 경로를 바꾸지 않는다 — Leave도 Enter도 없다.
+// 장식은 내용이 바뀌면 다시 측정된다.
+TEST(UiFramework_DragInvalidHitGridAndDecoratorResize) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    bench.operation->decorate = true;
+    REQUIRE(bench.Pointer(PointerEventType::Down, DragPressPoint));
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragPressPoint + Vec2{10, 0}));
+    REQUIRE(bench.app.IsDragging(0));
+    bench.log.text.Clear();
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint));
+    CHECK(bench.log.text.IsEmpty() && bench.app.IsDragging(0));
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint + Vec2{1, 0}));
+    CHECK(bench.log.text.View() == "Eo Ei");
+
+    const Vec2 grown{80, 30};
+    bench.operation->resizeTo = grown;
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint + Vec2{2, 0}));
+    REQUIRE(bench.Paint());
+    CHECK(bench.operation->decorator->GetGeometry().size == grown);
+    bench.app.CancelDrag(0);
+}
+
+// 끌기 경로의 요소가 이동 중에 빠지면 그 요소에는 Leave를 보내지 않는다.
+TEST(UiFramework_DragPathElementDetached) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint));
+    REQUIRE(bench.canvas->RemoveChild(*bench.outer));
+    REQUIRE(bench.Paint());
+    bench.log.text.Clear();
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragEmptyPoint));
+    REQUIRE(bench.Pointer(PointerEventType::Up, DragEmptyPoint));
+    CHECK(bench.log.text.View() == "X");
+}
+
+// OnDrop 안에서 그 사용자의 새 끌기가 시작되면 남은 bubble을 멈춘다. 떼어 낸 요소는 건너뛰고
+// 남은 요소는 계속 받는다.
+TEST(UiFramework_DragNewDragInsideDrop) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    auto second = SharedPtr<TestDragOperation>::TryMake(bench.allocator);
+    REQUIRE(second);
+    bench.outer->accept = true;
+    bench.inner->dropHook = DropHook::StartDrag;
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint));
+    bench.source->operation = second.Value();
+    REQUIRE(bench.Pointer(PointerEventType::Up, DragInnerPoint));
+    CHECK(bench.outer->drops == 0 && bench.operation->reason == DragEndReason::NotHandled);
+    CHECK(bench.app.ActiveDrag(0) == second.Value().Get());
+    bench.app.CancelDrag(0);
+
+    // 자기를 떼고 받지 않으면 바깥이 받는다.
+    bench.source->operation = bench.operation;
+    bench.inner->dropHook = DropHook::RemoveSelf;
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint));
+    REQUIRE(bench.Pointer(PointerEventType::Up, DragInnerPoint));
+    CHECK(bench.outer->drops == 1 && bench.operation->reason == DragEndReason::Dropped);
+}
+
+// scope 안에서 시작한 끌기는 수정키 재평가·놓기까지 scope 밖 요소를 경로에 넣지 않는다.
+TEST(UiFramework_DragScopedRouting) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    auto wrapper =
+        SharedPtr<DropTargetElement>::TryMake(bench.allocator, bench.allocator, bench.log, "r");
+    REQUIRE(wrapper && wrapper.Value()->TryAddChild(bench.canvas));
+    DropTargetElement& outside = *wrapper.Value();
+    outside.fillChild = true;
+    outside.accept = true;
+    bench.app.SetRoot(wrapper.Value());
+    REQUIRE(bench.Paint());
+    const auto scoped = [&bench](PointerEventType type, Vec2 at) noexcept {
+        return static_cast<bool>(bench.app.RoutePointerWithin({type, at}, bench.canvas));
+    };
+    REQUIRE(scoped(PointerEventType::Down, DragPressPoint));
+    REQUIRE(scoped(PointerEventType::Move, DragPressPoint + Vec2{10, 0}));
+    REQUIRE(bench.app.IsDragging(0));
+    REQUIRE(scoped(PointerEventType::Move, DragEmptyPoint));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)));
+    REQUIRE(scoped(PointerEventType::Up, DragEmptyPoint));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)));
+    CHECK(outside.enters == 0 && outside.overs == 0 && outside.drops == 0);
+    CHECK(bench.operation->reason == DragEndReason::NotHandled);
+
+    // scope 없이 시작하면 바깥 뿌리도 받는다.
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragEmptyPoint));
+    REQUIRE(bench.Pointer(PointerEventType::Up, DragEmptyPoint));
+    CHECK(outside.enters == 1 && outside.drops == 1);
+    CHECK(bench.operation->reason == DragEndReason::Dropped);
+}
+
+// 할당이 어디서 실패해도(경로·장식·상태) 끌기는 끝나거나 장식 없이 이어지고, 연산은 한 번만 끝난다.
+TEST(UiFramework_DragAllocationFailures) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    bench.operation->decorate = true;
+    for (uint64 attempt = 1; attempt <= 300; ++attempt) {
+        const uint32 before = bench.operation->dropped;
+        bench.failing.FailOnAttempt(attempt);
+        (void)bench.Pointer(PointerEventType::Down, DragPressPoint);
+        (void)bench.Pointer(PointerEventType::Move, DragPressPoint + Vec2{10, 0});
+        const bool started = bench.app.IsDragging(0);
+        (void)bench.Pointer(PointerEventType::Move, DragInnerPoint);
+        (void)bench.Pointer(PointerEventType::Up, DragInnerPoint);
+        bench.failing.DisableFailure();
+        bench.app.CancelDrag(0);
+        bench.app.CancelAllPointers();
+        CHECK(!bench.app.IsDragging(0) && !bench.app.HasAnyPointerCapture());
+        if (started) {
+            CHECK(bench.operation->dropped == before + 1);
+        }
+
+        (void)bench.Paint();
+    }
+
+    REQUIRE(bench.Start());
+    bench.app.CancelDrag(0);
 }
 
 } // namespace rocks::ui

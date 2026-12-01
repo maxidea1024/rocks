@@ -15,8 +15,9 @@ inline constexpr Vec2 DragDecoratorIconSize{16, 16};
 inline constexpr float DragDecoratorIconGap = 3.0f;
 
 // 기본 끌기 장식이다(Docs/Design/UiToolkit 29.4절 — UE FDecoratedDragDropOp의 기본 모양): 메뉴
-// 테두리 바탕 위에 아이콘 + 글자다. 끌기 연산의 MakeDecorator가 만들고, 놓을 곳 판정에 따라
-// SetIcon·SetText로 바꾼다(예: 받는 곳 위는 확인 아이콘 + "Move", Ctrl이면 "Copy").
+// 테두리 바탕 위에 아이콘 + 글자다. 장식은 판정을 스스로 알지 못한다 — 끌기 연산이 MakeDecorator로
+// 만들고, 놓을 곳 판정(Accept·Reject)과 수정키에 따라 SetIcon·SetText로 바꾼다(UE
+// FDecoratedDragDropOp::SetToolTip과 같다. 예: 받는 곳 위는 확인 아이콘 + "Move", Ctrl이면 "Copy").
 //
 // 사용 예(연산):
 //   auto decorator = SharedPtr<DragDecorator>::TryMake(allocator, allocator, shaper);

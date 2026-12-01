@@ -13,8 +13,9 @@ namespace {
 
 constexpr LogCategory LogDragDrop{"UiFramework.DragDrop"};
 
-// 끌기 장식 층이다(29.4절). 호스트 Overlay 전체를 받고 내용만 커서 + 오프셋 자리에 원하는 크기로
-// 놓는다. 맞힘·접근성에서 빠진다. 작업 영역 맞춤·뒤집기는 하지 않는다(창 경계에서 잘린다).
+// 끌기 장식 층이다(29.4절 — ToolTipLayer처럼 이 파일 안 도우미 요소). 호스트 Overlay 전체를 받고
+// 내용만 커서 + 오프셋 자리에 원하는 크기로 놓는다. 맞힘·접근성에서 빠진다. 작업 영역 맞춤·
+// 뒤집기는 하지 않는다(창 경계에서 잘린다).
 class DragDecoratorLayer final : public Element {
     ROCKS_UI_ELEMENT(DragDecoratorLayer, Element)
 
@@ -84,6 +85,12 @@ usize Application::FindUserDrag(uint32 user) const noexcept {
     return drags_.Size();
 }
 
+bool Application::IsActiveDrag(PointerSource source, uint32 user, uint32 pointer,
+                               uint64 id) const noexcept {
+    const usize index = FindDrag(source, user, pointer);
+    return index < drags_.Size() && drags_[index].id == id;
+}
+
 bool Application::IsDragging(uint32 user) const noexcept {
     return FindUserDrag(user) < drags_.Size();
 }
@@ -97,6 +104,29 @@ void Application::CancelDrag(uint32 user) noexcept {
     const usize index = FindUserDrag(user);
     if (index < drags_.Size()) {
         EndDrag(index, DragEndReason::Cancelled, nullptr, true);
+    }
+}
+
+SharedPtr<Element> Application::DragRoot(const DragState& drag) const noexcept {
+    return drag.scoped ? drag.scope.Lock() : root_;
+}
+
+bool Application::IsDragPointerEvent(const PointerEvent& event) const noexcept {
+    const usize index = FindDrag(event.source, event.userId, event.pointerId);
+    if (index == drags_.Size()) {
+        return false;
+    }
+
+    return event.type == PointerEventType::Move || event.type == PointerEventType::Cancel ||
+           (event.type == PointerEventType::Up && event.button == drags_[index].button);
+}
+
+void Application::DiscardDrag(SharedPtr<DragOperation>&& operation, StringView reason) noexcept {
+    // 원천이 시작 때 한 일(예: 테마 견본 빼기)을 되돌리게 끝을 알린다(29.2절).
+    Log::Warning(LogDragDrop, "A drag operation was discarded: {Reason}", reason);
+    const SharedPtr<DragOperation> discarded = Move(operation);
+    if (discarded) {
+        discarded->OnDropped(DragEndReason::Cancelled, nullptr);
     }
 }
 
@@ -115,7 +145,7 @@ void Application::ClearDragDetect(PointerSource source, uint32 user, uint32 poin
 
 void Application::RecordDragDetect(const PointerEvent& event,
                                    const SharedPtr<Element>& target) noexcept {
-    // 끌기 중인 사용자에게는 감지를 두지 않는다(UE SlateApplication.cpp 5695행).
+    // 끌기 중인 사용자에게는 감지를 두지 않는다(UE SlateApplication.cpp 5694행).
     if (IsDragging(event.userId)) {
         return;
     }
@@ -136,6 +166,13 @@ Result<bool> Application::DetectDrag(const PointerEvent& event,
         if (detect.source != event.source || detect.user != event.userId ||
             detect.pointer != event.pointerId) {
             continue;
+        }
+
+        // 그 사이 이 사용자가 다른 포인터로 끌기 시작했으면 감지하지 않는다(UE 5694행 — 이동
+        // 시점에 본다).
+        if (IsDragging(event.userId)) {
+            (void)dragDetects_.TryRemoveAt(i);
+            return Result<bool>::Success(false);
         }
 
         // 문턱은 엄격히 넘어야 한다(UE SlateUser.cpp 1225행).
@@ -161,9 +198,8 @@ Result<bool> Application::DetectDrag(const PointerEvent& event,
         }
 
         if (!reply.handled) {
-            Log::Warning(LogDragDrop,
-                         "A drag operation was returned by an unhandled OnDragDetected reply; "
-                         "it is discarded");
+            DiscardDrag(Move(reply.beginDrag),
+                        "it was returned by an unhandled OnDragDetected reply");
             return Result<bool>::Success(false);
         }
 
@@ -172,7 +208,7 @@ Result<bool> Application::DetectDrag(const PointerEvent& event,
             return Result<bool>::Failure(begun.Error());
         }
 
-        return Result<bool>::Success(true);
+        return Result<bool>::Success(IsDragging(event.userId));
     }
 
     return Result<bool>::Success(false);
@@ -185,12 +221,19 @@ Result<void> Application::BeginDrag(const PointerEvent& event, SharedPtr<DragOpe
     }
 
     if (IsDragging(event.userId)) {
-        Log::Warning(LogDragDrop, "User {User} is already dragging; the new drag is discarded",
-                     event.userId);
+        DiscardDrag(Move(operation), "the user is already dragging");
         return Result<void>::Success();
     }
 
-    ClearDragDetect(event.source, event.userId, event.pointerId);
+    // 시작하면 그 사용자의 감지를 모두 지운다(한 사용자에 끌기 하나).
+    for (usize i = 0; i < dragDetects_.Size();) {
+        if (dragDetects_[i].user == event.userId) {
+            (void)dragDetects_.TryRemoveAt(i);
+        } else {
+            ++i;
+        }
+    }
+
     // 시작하면 그 포인터 capture를 풀고(UE와 같다) hover 경로에 Leave를 보낸다(UE 3455행).
     ReleaseCapture(event.source, event.userId, event.pointerId);
     if (event.source == PointerSource::Mouse) {
@@ -199,22 +242,29 @@ Result<void> Application::BeginDrag(const PointerEvent& event, SharedPtr<DragOpe
         CloseToolTip(event.userId);
     }
 
-    auto added = drags_.TryPushBack({event.source,
-                                     event.userId,
-                                     event.pointerId,
-                                     event.button,
-                                     Move(operation),
-                                     Array<WeakPtr<Element>>(allocator_),
-                                     {},
-                                     event.position,
-                                     DragOverReply::Unhandled});
-    if (!added) {
-        return added;
+    const bool scoped = root.Get() != root_.Get();
+    const uint64 id = nextDragId_++;
+    auto reserved = drags_.TryEnsureCapacity(drags_.Size() + 1);
+    if (!reserved) {
+        DiscardDrag(Move(operation), "the drag state could not be stored");
+        return reserved;
     }
 
-    ++dragVersion_;
-    UpdateDragPath(event.source, event.userId, event.pointerId, event.position, root);
-    if (FindDrag(event.source, event.userId, event.pointerId) < drags_.Size()) {
+    (void)drags_.TryPushBack({event.source,
+                              event.userId,
+                              event.pointerId,
+                              event.button,
+                              Move(operation),
+                              Array<WeakPtr<Element>>(allocator_),
+                              {},
+                              event.position,
+                              DragOverReply::Unhandled,
+                              id,
+                              scoped ? WeakPtr<Element>(root) : WeakPtr<Element>{},
+                              scoped});
+    // 장식을 붙이면 루트를 감쌀 수 있어(hit grid 무효) 경로를 먼저 구한다.
+    UpdateDragPath(event.source, event.userId, event.pointerId, event.position);
+    if (IsActiveDrag(event.source, event.userId, event.pointerId, id)) {
         auto decorated = AttachDragDecorator(event.source, event.userId, event.pointerId);
         if (!decorated) {
             Log::Warning(LogDragDrop,
@@ -239,22 +289,30 @@ DragEvent Application::MakeDragEvent(const DragState& drag,
     return DragEvent{pointer, ChordFromModifiers(input::Key::None, mask), drag.operation};
 }
 
-void Application::UpdateDragPath(PointerSource source, uint32 user, uint32 pointer, Vec2 position,
-                                 const SharedPtr<Element>& root) noexcept {
+void Application::UpdateDragPath(PointerSource source, uint32 user, uint32 pointer,
+                                 Vec2 position) noexcept {
     usize index = FindDrag(source, user, pointer);
     if (index == drags_.Size()) {
         return;
     }
 
-    const uint64 version = dragVersion_;
     DragState& drag = drags_[index];
+    const uint64 id = drag.id;
+    const SharedPtr<Element> root = DragRoot(drag);
+    if (!root) {
+        Log::Warning(LogDragDrop, "The scope of a drag left the tree; the drag is cancelled");
+        EndDrag(index, DragEndReason::Cancelled, nullptr, false);
+        return;
+    }
+
     drag.position = position;
     const PointerEvent moved{PointerEventType::Move, position, pointer, user, source, drag.button};
     const DragEvent event = MakeDragEvent(drag, moved);
+    const auto active = [&]() noexcept { return IsActiveDrag(source, user, pointer, id); };
     Array<SharedPtr<Element>> path(allocator_);
-    // hit grid가 무효인 프레임(루트를 막 감싼 프레임 등)에는 경로를 바꾸지 않는다 — 빈 경로로 보고
-    // Leave를 보내지 않는다(29.3절).
-    if (root && hitGrid_.HasSnapshot()) {
+    // hit grid가 무효인 프레임(루트를 막 감싼 프레임 등)에는 경로를 바꾸지 않고 지난 경로로 Over를
+    // 보낸다(29.3절 — 빈 경로로 보고 Leave를 보내지 않는다).
+    if (hitGrid_.HasSnapshot()) {
         const SharedPtr<Element> hit = hitGrid_.Find(position, *root);
         Array<WeakPtr<Element>> next(allocator_);
         auto built = hit ? BuildPath(hit.Get(), root, path) : Result<void>::Success();
@@ -284,13 +342,13 @@ void Application::UpdateDragPath(PointerSource source, uint32 user, uint32 point
         }
 
         // 빠진 요소는 안쪽부터 Leave, 새 요소는 바깥부터 Enter다(분리된 요소에는 보내지 않는다).
-        for (usize i = 0; i < exits && version == dragVersion_; ++i) {
+        for (usize i = 0; i < exits && active(); ++i) {
             if (auto item = previous[i].Lock(); item && IsFocusablePath(item.Get())) {
                 item->OnDragLeave(event);
             }
         }
 
-        while (enters && version == dragVersion_) {
+        while (enters && active()) {
             const SharedPtr<Element>& item = path[--enters];
             if (IsFocusablePath(item.Get())) {
                 item->OnDragEnter(event);
@@ -315,7 +373,7 @@ void Application::UpdateDragPath(PointerSource source, uint32 user, uint32 point
 
     // 안쪽부터 Over를 bubble해 Unhandled가 아닌 응답에서 멈춘다.
     DragOverReply over = DragOverReply::Unhandled;
-    for (usize i = 0; i < path.Size() && version == dragVersion_; ++i) {
+    for (usize i = 0; i < path.Size() && active(); ++i) {
         if (!IsFocusablePath(path[i].Get())) {
             continue;
         }
@@ -326,18 +384,12 @@ void Application::UpdateDragPath(PointerSource source, uint32 user, uint32 point
         }
     }
 
-    if (version != dragVersion_) {
-        return;
-    }
-
-    index = FindDrag(source, user, pointer);
-    if (index < drags_.Size()) {
-        drags_[index].over = over;
+    if (active()) {
+        drags_[FindDrag(source, user, pointer)].over = over;
     }
 }
 
-Result<bool> Application::RouteDragPointer(const PointerEvent& event,
-                                           const SharedPtr<Element>& root) noexcept {
+Result<bool> Application::RouteDragPointer(const PointerEvent& event) noexcept {
     usize index = FindDrag(event.source, event.userId, event.pointerId);
     if (index == drags_.Size()) {
         return Result<bool>::Success(false);
@@ -348,24 +400,16 @@ Result<bool> Application::RouteDragPointer(const PointerEvent& event,
         return Result<bool>::Success(true);
     }
 
-    // 끌기를 시작한 버튼의 놓음만 놓기다. 다른 버튼의 놓음은 무시한다(29.1절).
-    if (event.type == PointerEventType::Up) {
-        if (event.button != drags_[index].button) {
-            return Result<bool>::Success(false);
-        }
-
-        UpdateDragPath(event.source, event.userId, event.pointerId, event.position, root);
-        index = FindDrag(event.source, event.userId, event.pointerId);
-        if (index < drags_.Size()) {
-            EndDrag(index, DragEndReason::NotHandled, &event, true);
-        }
-
+    // 끌기를 시작한 버튼의 놓음이다(다른 버튼은 IsDragPointerEvent가 평소 라우팅으로 보낸다).
+    const uint64 id = drags_[index].id;
+    UpdateDragPath(event.source, event.userId, event.pointerId, event.position);
+    if (!IsActiveDrag(event.source, event.userId, event.pointerId, id)) {
         return Result<bool>::Success(true);
     }
 
-    UpdateDragPath(event.source, event.userId, event.pointerId, event.position, root);
     index = FindDrag(event.source, event.userId, event.pointerId);
-    if (index == drags_.Size()) {
+    if (event.type == PointerEventType::Up) {
+        EndDrag(index, DragEndReason::NotHandled, &event, true);
         return Result<bool>::Success(true);
     }
 
@@ -385,7 +429,6 @@ void Application::EndDrag(usize index, DragEndReason reason, const PointerEvent*
     // 상태를 먼저 비운다(UE 5616–5619행 — 콜백 안의 CancelDrag·새 끌기가 두 번 끝내지 않는다).
     DragState drag = Move(drags_[index]);
     (void)drags_.TryRemoveAt(index);
-    const uint64 version = ++dragVersion_;
     ClearDragDetect(drag.source, drag.user, drag.pointer);
 
     Array<SharedPtr<Element>> path(allocator_);
@@ -411,9 +454,10 @@ void Application::EndDrag(usize index, DragEndReason reason, const PointerEvent*
     const DragEvent dragEvent = MakeDragEvent(drag, pointer);
     DragEndReason ended = reason;
     if (reason != DragEndReason::Cancelled) {
-        // 안쪽부터 OnDrop을 bubble한다. 콜백이 새 끌기를 시작하면 남은 bubble을 멈춘다.
+        // 안쪽부터 OnDrop을 bubble한다. 콜백이 떼어 낸 요소는 건너뛰고, 콜백이 이 사용자의 새
+        // 끌기를 시작하면 남은 bubble을 멈춘다(29.3절).
         bool handled = false;
-        for (usize i = 0; i < path.Size() && !handled && version == dragVersion_; ++i) {
+        for (usize i = 0; i < path.Size() && !handled && !IsDragging(drag.user); ++i) {
             if (IsFocusablePath(path[i].Get())) {
                 handled = path[i]->OnDrop(dragEvent);
             }
@@ -442,11 +486,20 @@ void Application::EndDrag(usize index, DragEndReason reason, const PointerEvent*
         ReleaseIdleRootHost();
     }
 
-    // 끝난 위치에서 hover를 다시 구한다(다음 이동을 기다리지 않게).
-    if (restoreHover && drag.source == PointerSource::Mouse && root_ && hitGrid_.HasSnapshot() &&
-        !IsDragging(drag.user)) {
-        const SharedPtr<Element> hit = hitGrid_.Find(pointer.position, *root_);
-        if (auto hovered = UpdateHover(drag.user, hit.Get(), root_); !hovered) {
+    // 끝난 위치에서 hover를 다시 구한다(다음 이동을 기다리지 않게). 루트 감싸기를 막 풀어 hit
+    // grid가 없으면 직접 지정한 Geometry로 찾는다(라우팅과 같은 규칙).
+    const SharedPtr<Element> root = DragRoot(drag);
+    if (restoreHover && drag.source == PointerSource::Mouse && root && !IsDragging(drag.user)) {
+        SharedPtr<Element> recorded;
+        Element* hit = nullptr;
+        if (hitGrid_.HasSnapshot()) {
+            recorded = hitGrid_.Find(pointer.position, *root);
+            hit = recorded.Get();
+        } else {
+            hit = root->HitTest(pointer.position);
+        }
+
+        if (auto hovered = UpdateHover(drag.user, hit, root); !hovered) {
             Log::Warning(LogDragDrop, "Hover could not be restored after a drag: {Error}",
                          ErrorCodeName(hovered.Error()));
         }
@@ -478,32 +531,58 @@ void Application::CancelDrags(Optional<PointerSource> source) noexcept {
 }
 
 void Application::RefreshDragOver(uint32 user) noexcept {
-    const usize index = FindUserDrag(user);
+    usize index = FindUserDrag(user);
     if (index == drags_.Size()) {
         return;
     }
 
+    // 지금 위치로 Over를 다시 구하고, 연산에도 알린다(Ctrl 복사 전환이 놓을 곳 밖에서도 바로
+    // 보이게 — 29.3절).
+    const PointerSource source = drags_[index].source;
+    const uint32 pointer = drags_[index].pointer;
+    const uint64 id = drags_[index].id;
+    UpdateDragPath(source, user, pointer, drags_[index].position);
+    if (!IsActiveDrag(source, user, pointer, id)) {
+        return;
+    }
+
+    index = FindDrag(source, user, pointer);
     const DragState& drag = drags_[index];
-    UpdateDragPath(drag.source, drag.user, drag.pointer, drag.position, root_);
+    const PointerEvent moved{
+        PointerEventType::Move, drag.position, pointer, user, source, drag.button};
+    const SharedPtr<DragOperation> operation = drag.operation;
+    operation->OnDragged(MakeDragEvent(drag, moved));
 }
 
 void Application::AdvanceDrags() noexcept {
-    // 장식 층이 트리에서 떨어졌으면(호스트가 닫음) 끌기를 취소한다(29.4절).
+    // 장식 층이 트리에서 떨어졌거나(호스트가 닫음) scope가 사라졌으면 끌기를 취소한다(29.4절).
     for (usize remaining = drags_.Size(); remaining > 0; --remaining) {
         usize index = 0;
-        while (index < drags_.Size() &&
-               (!drags_[index].layer || (root_ && drags_[index].layer->IsWithin(*root_)))) {
-            ++index;
+        bool layerLost = false;
+        for (; index < drags_.Size(); ++index) {
+            const DragState& drag = drags_[index];
+            layerLost = drag.layer && (!root_ || !drag.layer->IsWithin(*root_));
+            if (layerLost || !DragRoot(drag)) {
+                break;
+            }
         }
 
         if (index == drags_.Size()) {
             return;
         }
 
-        Log::Warning(LogDragDrop,
-                     "The drag decorator of user {User} was closed; the drag is cancelled",
-                     drags_[index].user);
-        drags_[index].layer.Reset();
+        if (layerLost) {
+            Log::Warning(LogDragDrop,
+                         "The drag decorator of user {User} was closed; the drag is cancelled",
+                         drags_[index].user);
+            drags_[index].layer.Reset();
+        } else {
+            Log::Warning(LogDragDrop,
+                         "The scope of the drag of user {User} left the tree; the drag is "
+                         "cancelled",
+                         drags_[index].user);
+        }
+
         EndDrag(index, DragEndReason::Cancelled, nullptr, true);
     }
 }
@@ -515,21 +594,18 @@ Result<void> Application::AttachDragDecorator(PointerSource source, uint32 user,
         return Result<void>::Success();
     }
 
+    const uint64 id = drags_[index].id;
     const SharedPtr<DragOperation> operation = drags_[index].operation;
     auto made = operation->MakeDecorator(allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
-    if (!made.Value()) {
+    if (!made.Value() || !IsActiveDrag(source, user, pointer, id) || !root_) {
         return Result<void>::Success();
     }
 
     index = FindDrag(source, user, pointer);
-    if (index == drags_.Size() || !root_) {
-        return Result<void>::Success();
-    }
-
     auto layer = SharedPtr<DragDecoratorLayer>::TryMake(
         allocator_, allocator_, drags_[index].position + operation->DecoratorOffset());
     if (!layer) {
