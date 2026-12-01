@@ -86,8 +86,8 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), playbacks_(allocator), freeSlots_(allocator), ignored_(allocator),
       delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator),
       readyTickets_(allocator), freeReadyTickets_(allocator), busModifiers_(allocator),
-      deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
-      pendingSceneRemovals_(allocator), freeBatches_(allocator) {
+      reverbZones_(allocator), activeReverbs_(allocator), deferredOcclusionAnswers_(allocator),
+      freeEmitters_(allocator), pendingSceneRemovals_(allocator), freeBatches_(allocator) {
 }
 
 AudioEngineSubsystem::~AudioEngineSubsystem() {
@@ -210,8 +210,10 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     mixerConfig.maxVoices = maxVoices * MixerVoiceHeadroomFactor;
     // 버스 칸(Master 포함 — 3.45.3절)이다. CVar 범위가 [1, MaxMixerBuses]다.
     mixerConfig.maxBuses = static_cast<uint32>(busesSetting < 1 ? 1 : busesSetting);
-    // 버스 효과 칸이다(3.47.6절 — CVar 범위가 [1, MaxMixerEffects]).
-    mixerConfig.maxEffects = static_cast<uint32>(effectsSetting < 1 ? 1 : effectsSetting);
+    // 버스 효과 칸이다(3.47.6절 — CVar 범위가 [1, MaxMixerEffects − 1]). 버스·효과 칸은 엔진 리버브
+    // 버스 몫으로 하나씩 더 잡는다(3.48.3절).
+    mixerConfig.maxEffects = static_cast<uint32>(effectsSetting < 1 ? 1 : effectsSetting) + 1;
+    mixerConfig.maxBuses += 1;
     reverbQuad_ = static_cast<audio::ReverbQuadBehavior>(reverbQuadSetting);
 
     // 스트림 디코드 서비스(3.40.2절): 제어가 Inline이면 서비스도 Inline이다(제어 묶음이 펌프한다).
@@ -352,6 +354,10 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
         (void)SetBaseMix(defaultBaseMix_);
     }
 
+    // 리버브 목표·영역 표는 상태라 첫 묶음에 늘 싣는다(3.48.3·3.48.5절).
+    reverbDirty_ = true;
+    zonesFullSync_ = true;
+
     // 제어가 서기 전에 건 버스 실행 배수도 첫 묶음에 싣는다(3.45.8절 — 버스가 없어도 남는다).
     for (const GameBusModifier& modifier : busModifiers_) {
         if (!current_->busModifiers.TryPushBack(
@@ -417,6 +423,11 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
     }
 
     current_->masterGain = MasterGainTarget(engine);
+    // 리버브 입력·영역 표(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
+    FillReverbBatch(*current_);
+
+    current_->reverbMultichannel =
+        engine.Settings() == nullptr || engine_audio_detail::ReverbMultichannelVar.Get() != 0;
     if (busSettingsDirty_) {
         current_->busSettingsChanged = true;
         current_->masterBus = masterBus_;
@@ -550,6 +561,7 @@ AudioSceneId AudioEngineSubsystem::RegisterScene() noexcept {
         scene.epoch = epoch;
         scene.listenerPosition = Vec3d();
         scene.listenerRotation = Quatd::Identity();
+        scene.listenerSet = false;
         scene.worldPaused = false;
         scene.codePaused = false;
         scene.sentPaused = false;
@@ -562,6 +574,8 @@ AudioSceneId AudioEngineSubsystem::RegisterScene() noexcept {
 }
 
 void AudioEngineSubsystem::UnregisterScene(AudioSceneId scene) noexcept {
+    // 그 scene의 영역은 게임 쪽 표에서 뺀다(제어 쪽은 RemoveScene이 뺀다 — 3.48.5절).
+    RemoveReverbZonesOf(scene);
     if (!IsLiveScene(scene) || scene.index == EngineSceneIndex) {
         return;
     }
@@ -603,6 +617,7 @@ void AudioEngineSubsystem::SetSceneListener(AudioSceneId scene, const Vec3d& pos
     target.listenerPosition = position;
     target.listenerRotation = normalized.Value();
     target.listenerDirty = true;
+    target.listenerSet = true;
 }
 
 Result<AudioEmitterId> AudioEngineSubsystem::RegisterEmitter(AudioSceneId scene,
@@ -986,6 +1001,86 @@ Result<void> AudioEngineSubsystem::UpdateBusEffectPreset(const BusEffectValue& v
     return PushMixCommand(command);
 }
 
+Result<void> AudioEngineSubsystem::ActivateReverb(uint64 tag, const ReverbPresetValue& preset,
+                                                  float priority, float volume,
+                                                  float fadeSeconds) noexcept {
+    if (tag == 0 || !math::IsFinite(priority) || !math::IsFinite(volume) || volume < 0.0f ||
+        volume > 1.0f || !math::IsFinite(fadeSeconds) || fadeSeconds < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateReverbPresetValue(preset); !valid) {
+        return valid;
+    }
+
+    // UE FindOrAdd: 있는 태그는 값만 바꾸고 순서는 그대로다.
+    GameActiveReverb* found = nullptr;
+    for (GameActiveReverb& entry : activeReverbs_) {
+        if (entry.tag == tag) {
+            found = &entry;
+            break;
+        }
+    }
+
+    if (found == nullptr) {
+        if (activeReverbs_.Size() >= MaxActiveReverbs) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        if (!activeReverbs_.TryPushBack(GameActiveReverb{})) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        found = &activeReverbs_[activeReverbs_.Size() - 1];
+        found->tag = tag;
+        found->order = nextReverbOrder_++;
+    }
+
+    found->preset = preset;
+    found->priority = priority;
+    found->volume = volume;
+    found->fadeSeconds = fadeSeconds;
+    reverbDirty_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::DeactivateReverb(uint64 tag) noexcept {
+    for (usize index = 0; index < activeReverbs_.Size(); ++index) {
+        if (activeReverbs_[index].tag == tag) {
+            (void)activeReverbs_.TryRemoveAt(index);
+            reverbDirty_ = true;
+            break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::SetDefaultReverb(const ReverbSettingsValue& settings) noexcept {
+    if (auto valid = ValidateReverbSettingsValue(settings); !valid) {
+        return valid;
+    }
+
+    defaultReverb_ = settings;
+    reverbDirty_ = true;
+    return Result<void>::Success();
+}
+
+const AudioEngineSubsystem::GameActiveReverb*
+AudioEngineSubsystem::TopActiveReverb() const noexcept {
+    // priority가 가장 높은 켠 리버브(동률은 먼저 켠 것)다. 영역·기본과의 선택은 제어 쪽이 한다
+    // (3.48.5절).
+    const GameActiveReverb* best = nullptr;
+    for (const GameActiveReverb& entry : activeReverbs_) {
+        if (best == nullptr || entry.priority > best->priority ||
+            (entry.priority == best->priority && entry.order < best->order)) {
+            best = &entry;
+        }
+    }
+
+    return best;
+}
+
 Result<void> AudioEngineSubsystem::SetDefaultCategory(SoundCategoryChainRef chain) noexcept {
     if (chain) {
         if (auto valid = ValidateSoundCategoryChain(*chain.Get()); !valid) {
@@ -1233,6 +1328,7 @@ void AudioEngineSubsystem::SnapshotScenes() noexcept {
         update.epoch = scene.epoch;
         update.position = scene.listenerPosition;
         update.rotation = scene.listenerRotation;
+        update.listenerSet = scene.listenerSet;
         update.paused = paused;
         // 묶음을 보내지 못한 프레임이 이어져도 scene마다 하나만 둔다.
         bool merged = false;
@@ -1484,6 +1580,7 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
                                                    : defaultCategory_;
         command.alwaysPlay = options.alwaysPlay;
         command.isUiSound = options.isUiSound;
+        command.reverb = options.reverb || sound.Get()->reverb;
         command.lowPassFrequency = options.lowPassFrequency.HasValue()
                                        ? options.lowPassFrequency.Value()
                                        : MaxAttenuationFilterFrequency;

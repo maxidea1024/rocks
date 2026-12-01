@@ -181,7 +181,8 @@ Result<void> BusDelayPreset::MakeEffectValue(BusEffectValue& out, ObjectRegistry
 }
 
 Result<void> ValidateBusEffectValue(const BusEffectValue& value) noexcept {
-    if (value.presetKey == 0 ||
+    if (value.presetKey == 0 || IsReservedAudioObjectKey(value.presetKey) ||
+        IsReservedAudioObjectKey(value.keyBusKey) ||
         (value.keyBusKey != 0 && value.params.kind != audio::AudioEffectKind::Dynamics)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

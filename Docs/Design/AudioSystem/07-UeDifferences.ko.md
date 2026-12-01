@@ -94,3 +94,15 @@
 | send 변화 | `SetSubmixSendInfo`의 level을 다음 버퍼에 바로 씀 | `DefaultParamRampFrames` ramp, 새 send는 0에서, 빠진 send는 0으로(3.45.5절) | 클릭 방지 |
 | pause 중 가상 loop의 재생 시간 | device delta로 진행(`AudioVirtualLoop.cpp:302–337`) | 멈춤(3.44.3절) | voice 있는 재생과 같은 시계, 풀린 뒤 이어 듣는다 |
 | 스트림 디코드 지연 | 렌더 스레드가 디코드 작업 완료를 기다림(`AudioMixerSourceBuffer.cpp:550` `EnsureCompletion`) — 늦으면 렌더가 멈춤 | AudioRT는 기다리지 않음 — 링이 모자라면 그 voice만 무음(굶음)이고 이어 재생(3.40.1절) | AudioRT 무대기 계약(3.2절), 한 스트림의 지연이 전체 출력을 멈추지 않게 |
+| 리버브 전환 시계 | 벽시계(`FApp::GetCurrentTime`) 진행률 — 일시정지·underrun에도 진행 | mix clock frame 진행률, 제어 묶음마다 게시(3.48.3절) | 오프라인 렌더·시험 결정성 |
+| 리버브 bypass 단계 끄기 | 전환 끝에 바로 bypass — 남은 꼬리 잘림(`ReverbFast.cpp:46–57`) | 단계별 mix clock 기한(early 0.4 s, late lateDelay + decayTime × 2) 또는 버스 무음 뒤(3.48.3절 AD27) | 꼬리 보존 |
+| 리버브 보간 값 범위 | bypass 쪽 0으로 보간한 값을 그대로 변환(`DecayCurve`·clamp가 흡수) | 효과 값 검사 범위로 잘라 게시(3.48.3절) | 값 검사 계약 유지, 차이는 하한 근처뿐 |
+| 활성 리버브 동률·volume | `ValueSort` 불안정 정렬, volume > 1은 Warning만 | 동률은 먼저 켠 것, volume [0, 1] 밖은 InvalidArgument(3.48.3절) | 결정성, 범위 계약 |
+| 감쇠 리버브 wet 범위 | `ReverbWetLevelMin/Max` 검사 없음, 결과만 [0, 1] | [0, 1] 밖 InvalidArgument(3.48.2절) | 범위 계약 |
+| submix 무음 판정 | 처리한 블록 출력으로 셈, 0.1 s | 입력이 들어온 블록은 0으로 돌림(3.47.6·3.48.3절) | 지연 효과의 짧은 소리가 묻히지 않게 |
+| 리버브 send와 send 칸 | submix send 수 제한 없음 | voice send 칸 8 — 리버브 send가 감쇠·사운드 send보다 앞(3.48.3절) | 고정 크기 라우팅 |
+| 리버브 영역 동률·경계 | priority 불안정 정렬, hysteresis 없음 | 동률은 id 오름차순, 리스너만 10 cm hysteresis(재생 질의는 없음 — 경계 안 재생은 다른 영역일 수 있음, 3.48.5절) | 결정성, 경계 깜박임 방지 |
+| World 기본 리버브·안팎 | World마다 | 장치 하나(마지막 SetDefault*) — 여러 World 동시는 마지막 것(3.48.5절) | 장치 리버브가 하나 |
+| 영역 효과 교체 대상 | 마스터 리버브 submix 포함 모든 submix | 에셋 버스만(ReverbReturn은 키가 없음) | 엔진 버스 보호 |
+| 2D 재생의 영역 send | 재생 transform 위치 영역의 Inside send가 붙음 | 붙이지 않음(위치 재생만 — 3.48.5절) | 2D 재생은 위치가 의미 없음 |
+| 영역 안팎 bIsWorldSettings 분기 | 코드는 있으나 값이 늘 거짓이라 실행되지 않음 | 실행되는 동작만 따름 | 같은 결과 |

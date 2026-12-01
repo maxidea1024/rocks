@@ -573,8 +573,8 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             // 최상위 경고(설정 순서) 뒤에 묶음 행(postProcess의 UserTextureDivisor)의 경고가 온다.
             const uint64 expected[] = {RowOf("PhysMaterial"),        RowOf("BlendMode"),
                                        RowOf("bEnableTessellation"), RowOf("bUsedWithNanite"),
-                                       RowOf("LightmassSettings"),   RowOf("PreviewMesh"),
-                                       ExchangeUnknownSettingDetail, RowOf("UserTextureDivisor")};
+                                       RowOf("LightmassSettings"),   ExchangeUnknownSettingDetail,
+                                       RowOf("UserTextureDivisor")};
             REQUIRE(attempt.warnings.Size() == sizeof(expected) / sizeof(expected[0]));
             for (usize index = 0; index < attempt.warnings.Size(); ++index) {
                 CHECK(attempt.warnings[index].code == AssetDiagnosticCode::UnsupportedSetting);

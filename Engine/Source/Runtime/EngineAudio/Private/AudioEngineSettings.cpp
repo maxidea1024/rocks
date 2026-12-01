@@ -59,12 +59,12 @@ constinit cvar::BootCVar<int32> MixerBlockFramesVar =
 constinit cvar::BootCVar<int32> MixerMaxBusesVar =
     cvar::Boot("audio.mixer.maxbuses", int32{audio::DefaultMaxBuses})
         .Help("Mixer bus slots including the master bus. Fixed after startup.")
-        .Range(1, int32{audio::MaxMixerBuses});
+        .Range(1, int32{audio::MaxMixerBuses} - 1);
 
 constinit cvar::BootCVar<int32> MixerMaxEffectsVar =
     cvar::Boot("audio.mixer.maxeffects", int32{audio::DefaultMaxEffects})
         .Help("Mixer bus effect slots. Fixed after startup.")
-        .Range(1, int32{audio::MaxMixerEffects});
+        .Range(1, int32{audio::MaxMixerEffects} - 1);
 
 // UE au.DisableQuadReverb·au.EnableReverbStereoFlipForQuad를 한 값으로 둔다(3.47.6절).
 constinit cvar::BootCVar<int32> ReverbQuadVar =
@@ -72,6 +72,12 @@ constinit cvar::BootCVar<int32> ReverbQuadVar =
         .Help("Bus reverb output on layouts with rear channels: 0 front stereo only, 1 quad, 2 "
               "quad with the rear pair flipped. Fixed after startup.")
         .Range(0, 2);
+
+// UE au.AllowReverbForMultichannelSources(3.48.3절)다.
+constinit cvar::CVar<int32> ReverbMultichannelVar =
+    cvar::Var("audio.reverb.multichannel", int32{1})
+        .Help("Send sources with more than two channels to the reverb: 0 off, 1 on.")
+        .Range(0, 1);
 
 constinit cvar::BootCVar<int32> MixerBufferCountVar =
     cvar::Boot("audio.mixer.buffercount", 0)
@@ -217,12 +223,12 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     using namespace engine_audio_detail;
     return context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
-        MixerMaxEffectsVar, ReverbQuadVar, MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar,
-        StreamRingFramesVar, StreamMaxStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
-        ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar, MusicVolumeVar,
-        EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar, OcclusionCheckIntervalVar,
-        OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
-        VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
+        MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, MixerBufferCountVar,
+        MixerSampleRateVar, MaxVoicesVar, StreamRingFramesVar, StreamMaxStreamsVar,
+        StreamCacheKilobytesVar, StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar,
+        FocusInitializeOnFirstUpdateVar, MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar,
+        InterfaceVolumeVar, OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar,
+        VirtualEnabledVar, VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar);
 }
 

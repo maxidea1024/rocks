@@ -133,7 +133,7 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
   - 이벤트는 발행 측을 선언하고 언어 서버가 hover에 표시한다. 클라이언트에서만 실행되는 handler의 `@net` 필드 쓰기는 컴파일 오류다.
 - 편집기 버튼은 `@editorButton fn`(full), 치트 명령은 `@cheat fn`(full, CheatSet 대응 — 출시 빌드 제외, 권한 `Authority`, 이름 변환은 CVar 14.3절 규칙)으로 표시한다(SD44). EditorWorld 객체에는 편집기 문맥 함수만 Undo transaction 안에서 호출한다.
 - VM 진입은 Game lane에서만 허용하며 모든 빌드에서 같은 검사를 수행한다.
-- **CU9(규격 확정):** TypeInfo에 `Interfaces: Span<const InterfaceImpl>`를 두고 `InterfaceImpl{ TypeId Interface; Span<const FunctionId> Slots; }`로 구현한 interface와 slot 표를 기록한다. slot 순서는 interface 선언 순서이고 호환을 위해 메서드 추가는 끝에만 허용한다. 호출은 (interface TypeId → slot 번호) 조회 1회로 dispatch하며 스크립트·C++ 모두 이 표를 쓴다. C++ interface는 `ROCKS_INTERFACE` 선언과 클래스 지정자로 등록하고 메타 컴파일러가 누락 구현을 오류로 낸다. Sparks interface는 컴파일러가 같은 표를 `.sparkc`에 기록한다. UI 툴킷 CU1–CU8과 같은 리플렉션 확장 묶음이다.
+- **CU9(규격 확정):** TypeInfo에 `Interfaces: Span<const InterfaceImpl>`를 두고 `InterfaceImpl{ TypeId Interface; Span<const FunctionId> Slots; }`로 구현한 interface와 slot 표를 기록한다. slot 순서는 interface 선언 순서이고 호환을 위해 메서드 추가는 끝에만 허용한다. 호출은 (interface TypeId → slot 번호) 조회 1회로 dispatch하며 스크립트·C++ 모두 이 표를 쓴다. C++ interface는 `ROCKS_INTERFACE` 선언과 구현 클래스의 base 목록(리플렉션 데이터 base 하나 뒤 interface base 여럿 — UiToolkit 7.3 (f))으로 등록하고 메타 컴파일러가 누락 구현을 오류로 낸다(생성 `static_assert` — [Interface 리플렉션](../InterfaceReflection.ko.md) IR-D10). 항목에는 interface 하위 객체의 this-offset과 flag도 있다(IR-D4). Sparks interface는 컴파일러가 같은 표를 `.sparkc`에 기록한다. UI 툴킷 CU1–CU8과 같은 리플렉션 확장 묶음이다.
 
 ### 10.4 엔진 서비스 연동
 

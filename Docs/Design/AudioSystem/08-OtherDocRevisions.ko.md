@@ -14,3 +14,5 @@
 | [에셋 시스템](../AssetSystem/README.ko.md) | 진단 `IgnoredSourceChunks`, `ReadyMask`와 오디오 준비 티켓의 관계(AD18) | 오디오 쿠킹 처리기·sidecar 청크 게시 세부는 A4 설계 때(AU5·AU6 전) |
 | [Sparks 엔진 통합](../SparksEngineIntegration.ko.md) 개정 2 | SE-G7 오디오 의미 | `Engine.sparkbind.json` 스키마 변경(`Play2D`)은 AU3b 코드와 함께 |
 | [Trace 시스템](../TraceSystem.ko.md) | — | `Audio`·`AudioMixer` 채널(AU8 전) |
+- AU7h1(개정 66): 에셋 세션에 엔진 콘텐츠 요청 — 기본 `ReverbPreset` 다섯(동굴·대성당·작은 방·복도·야외), 엔진 기본 분류(`SetDefaultCategory`용 — reverb 참, UE 기본 SoundClass 대응).
+- AU7h1 메모(AU9 몫): 장치를 다시 열 때 게임 쪽 리버브 목표(`reverbDirty_`)를 다시 세워 새 `ReverbReturn`에 적용한다.

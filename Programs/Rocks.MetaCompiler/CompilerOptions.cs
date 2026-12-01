@@ -61,6 +61,10 @@ internal sealed class CompilerOptions
     // 단계 보고 출력 경로다(--phase-report, Docs/Design/BuildReuse 2.8절). 실패한 실행에서도 쓴다.
     public string? PhaseReport { get; init; }
 
+    // 앞단 모델 덤프 디렉터리다(--frontend-dump — Docs/Design/ReflectionHeaderParser.ko.md HP2·HP5). 있으면 규칙 검증 전 모델을
+    // <디렉터리>/<모듈>.<앞단>.json에 쓴다(진단 자료 — 생성물에 영향 없음).
+    public string? FrontEndDump { get; init; }
+
     public List<string> Imports { get; } = [];
 
     public List<string> IncludeDirectories { get; } = [];
@@ -149,7 +153,7 @@ internal sealed class CompilerOptions
             string key = equals < 0 ? argument : argument[..equals];
             if (key is not ("--module" or "--input" or "--include" or "--private" or "--output-root" or "--descriptor" or "--binding-schema" or "--import" or
                 "--compiler" or "--include-dir" or "--clang-arg" or "--identity-manifest" or "--identity-inventory" or "--jobs" or "--definitions-header" or
-                "--clang-format" or "--dependency-record" or "--phase-report"))
+                "--clang-format" or "--dependency-record" or "--phase-report" or "--frontend-dump"))
             {
                 throw new MetadataException($"unknown option {key}", "RMC1000", "Use --module, paired --input/--include, --output-root, --descriptor and documented optional arguments.");
             }
@@ -370,6 +374,7 @@ internal sealed class CompilerOptions
             ClangFormat = clangFormat,
             DependencyRecord = single.TryGetValue("--dependency-record", out string? recordText) ? Path.GetFullPath(recordText) : null,
             PhaseReport = single.TryGetValue("--phase-report", out string? reportText) ? Path.GetFullPath(reportText) : null,
+            FrontEndDump = single.TryGetValue("--frontend-dump", out string? dumpText) ? Path.GetFullPath(dumpText) : null,
             Module = module,
             Inputs = pairs,
             OutputRoot = outputRoot,

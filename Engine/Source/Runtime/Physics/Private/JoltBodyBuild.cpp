@@ -551,6 +551,8 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             const ElementRoles roles = EffectiveElementRoles(element, motion);
             tag.simpleQuery = roles.simpleQuery;
             tag.complexQuery = roles.complexQuery;
+            tag.triangleMesh = element.kind == BodyGeometryKind::TriangleMesh;
+            tag.doubleSided = element.doubleSided;
             if (index == 0) {
                 firstEnabled = tag.enabled;
             }

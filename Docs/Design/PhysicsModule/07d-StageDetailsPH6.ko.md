@@ -288,3 +288,14 @@ UE 근거: 형상 질의 표지(`FBodyInstance::BuildBodyFilterData` — `BodyIn
 - 규칙 원소가 있는 body가 Dynamic으로 만들어지거나 바뀌거나 weld·크기 변경되면 Warning이다(UE PIE 경고에 대응): 단순 형상이 메시 대신 시뮬레이션한다, 또는 단순 형상이 없어 시뮬레이션 충돌이 없다.
 
 **PH6d1b 시험.** 렌더 LOD(섹션 둘 — 하나는 충돌 끔, 16비트·32비트 index)에서 읽은 정점·index(v0·v1 교환·끈 섹션 제외·`lodForCollision` 끝 너머·음수 자름), complexity 넷(`Default`·값 `SimpleAndComplex` 같음)의 역할(단순·complex trace가 맞는 원소 — 상자 + PA06 메시), `SimpleAsComplex`에 단순 형상이 없으면 메시를 읽음, 손상 index(로드 실패·Warning), stream 없는 LOD 미룸(Warning — 스트리밍 LOD 미룸은 시험 rig에 sidecar 출력이 없어 범위 읽기를 하는 PH6e에서 시험), `ComplexAsSimple`의 시뮬레이션 켬·끔(역할 바뀜·물리 Warning 하나)과 처음부터 Dynamic(단순 형상 있음·없음 Warning). 장면: 운동 규칙 원소의 질의·질량(크기 변경 질량 끔이어도 다시 계산)·깨우지 않음, weld 자식이 루트 운동을 따름.
+
+**PH6d2 MTD 역할 거르기.** `ComputePenetration`(UE `ComputePenetration` → `FBodyInstance::OverlapTest(…, bTraceComplex = false)` → `Overlap_GeomInternal` — `PhysInterface_Chaos.cpp:1114–1176`)은 대상 body의 단순 역할 잎만 본다(실효 역할 — 운동 규칙 적용 뒤). Jolt `TransformedShape::CollideShape`에 잎 표지의 단순 bit를 보는 `ShapeFilter`를 준다. complex 전용 메시는 MTD에 들지 않고, `ComplexAsSimple` 메시(Kinematic·정적)는 든다(Jolt 볼록 대 메시 충돌).
+
+**PH6d2 삼각형 뒷면 모드.** UE는 메시 BodySetup의 `bDoubleSidedGeometry`가 거짓이면 trimesh에 `CullsBackFaceRaycast`를 켠다(`ChaosInterfaceUtils.cpp` `SetCullsBackFaceRaycast(!bDoubleSided)`): ray와 길이 있는 sweep은 뒷면(방향 · 앞면 법선 > 0) 삼각형을 건너뛴다(`TriangleMeshImplicitObject.cpp:169·221`, sweep은 길이 0이면 거르지 않음 — `:1771`). overlap·MTD는 거르지 않는다. 양면 메시의 뒷면 ray hit 법선은 ray를 마주 보게 뒤집는다(`Triangle.h` `OutN *= Sign(Den)`).
+- World: `BodyShapeElement::doubleSided`(삼각형 메시만 뜻이 있다, 기본 거짓 — UE 기본). StaticMesh `doubleSidedGeometry`를 로드 사본(`StaticMeshLoadInfo::doubleSidedGeometry`)으로 옮겨 메시 원소에 둔다.
+- 잎 user data bit 58 삼각형 메시, bit 59 양면(단면 거르기 = 삼각형이고 양면 아님, 양면 뒷면 ray hit는 법선 뒤집기 — 둘 다 필요하다).
+- Jolt 설정은 질의마다라 삼각형 뒷면은 늘 모으고(`mBackFaceModeTriangles`·`mBackFaceMode` = `CollideWithBackFaces`) 수집기가 거른다: ray는 수집기 문맥(`TransformedShape`)에서 잎 표지와 월드 앞면 법선을 읽어 뒷면이면 `cullsBackFaces` 잎을 버리고, 양면 잎은 hit 법선을 뒤집는다. sweep은 Jolt `ShapeCastResult::mIsBackFaceHit`가 참인 `cullsBackFaces` 잎을 버린다. 길이 0 sweep·overlap·MTD는 모두 모은다.
+- 시뮬레이션 접촉의 메시 뒷면은 Jolt 기본 그대로다(UE `p.Chaos.Collision.ConvexTriMeshBackFaceCull`에 대응하는 설정은 필요할 때).
+- 한계: UE sweep은 앞면 법선과 거의 나란한(|N̂·D| < 1e-4) 삼각형도 시작 겹침이 아니면 건너뛰지만(`TriangleMeshImplicitObject.cpp:1427–1491`) Jolt는 N·D > 0만 뒷면으로 본다. 구·캡슐 sweep이 메시에 맞을 때 UE `FindGeomOpposingNormal`은 삼각형 면 법선을 주지만(`:2027`) Rocks `MakeShapeHit`는 상자 규칙만 면 법선이고 메시는 −축이다(질의 normal 규칙 — 필요할 때 고친다).
+
+**PH6d2 시험.** MTD(메시 앞쪽 — 뒷면 모드와 섞이지 않게): complex 전용 메시와 겹친 구는 MTD 없음, 단순 역할 메시와 겹친 구는 MTD 있음. 뒷면(단면·양면 × 거울 scale): 단면 메시는 뒤에서 쏜 ray(First·All)·sweep이 맞지 않고 그 뒤 다른 형상에 맞는다(가려지지 않음), 양면 메시는 뒤에서 맞고 ray 법선이 ray를 마주 본다(All도), 뒷면에 겹쳐 시작한 sweep은 단면이면 지나가고 양면이면 시작 겹침, 길이 0 sweep·overlap·MTD는 단면 메시 뒤쪽에서도 겹친다. StaticMesh `doubleSidedGeometry`가 원소로 옮겨진다.

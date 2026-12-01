@@ -382,6 +382,8 @@ private:
         JPH::RVec3 contact = JPH::RVec3::sZero();
         JPH::Vec3 axis = JPH::Vec3::sZero();
         float depth = 0.0f;
+        // 양면 삼각형 메시의 뒷면 ray hit다(법선을 ray 쪽으로 뒤집는다 — 7.1.29절 PH6d2).
+        bool backFace = false;
     };
 
     // 질의에서 더 뺄 body·부분이다(컴포넌트 질의 — 7.1.9·7.1.22절). null이면 빼지 않는다.

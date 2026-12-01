@@ -289,7 +289,7 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     Row("ReferencedDefaultTextures", Kind::Ignore),
     UnsupportedRow("AssetUserData", "[]"),
     Row("bIncludedInBaseGame", Kind::Ignore),
-    UnsupportedRow("PreviewMesh", "null"),
+    Row("PreviewMesh", Kind::Ignore),
     Row("ThumbnailInfo", Kind::Ignore),
     Row("LayerParameterExpansion", Kind::Ignore),
     Row("ParameterOverviewExpansion", Kind::Ignore),

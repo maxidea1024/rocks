@@ -57,8 +57,9 @@ inline constexpr double FallbackBodyInertiaKilogramSquareCentimeters = 5.24e5;
 // MassProperties.cpp:24-38).
 inline constexpr double InertiaDiagonalTolerance = 1.0e-8;
 
-// 원소 잎 형상 user data 배치다(7.1.21·7.1.22·7.1.29절): 표지 bit | 질의 역할(bit 56 단순, bit
-// 57 complex) | 부분 번호(bit 40–55) | 원소 충돌 켬(bit 32–39) | 원소 번호(bit 0–31).
+// 원소 잎 형상 user data 배치다(7.1.21·7.1.22·7.1.29절): 표지 bit | 양면(bit 59) | 삼각형
+// 메시(bit 58) | 질의 역할(bit 56 단순, bit 57 complex) | 부분 번호(bit 40–55) | 원소 충돌 켬(bit
+// 32–39) | 원소 번호(bit 0–31).
 // compound·감싸기 형상은 0이다(표지 없음 — 필터 통과).
 inline constexpr JPH::uint64 ElementUserDataTag = JPH::uint64(1) << 63;
 inline constexpr uint32 ElementEnabledShift = 32;
@@ -68,6 +69,8 @@ inline constexpr JPH::uint64 ElementPartMask = NumericLimits<uint16>::Max();
 inline constexpr JPH::uint64 ElementIndexMask = NumericLimits<uint32>::Max();
 inline constexpr JPH::uint64 ElementSimpleQueryBit = JPH::uint64(1) << 56;
 inline constexpr JPH::uint64 ElementComplexQueryBit = JPH::uint64(1) << 57;
+inline constexpr JPH::uint64 ElementTriangleMeshBit = JPH::uint64(1) << 58;
+inline constexpr JPH::uint64 ElementDoubleSidedBit = JPH::uint64(1) << 59;
 
 // 잎 형상 user data가 가리키는 원소다: 원소 번호(부분 순서로 이은 번호 — UE ShapeIndex), 부분
 // 번호(0 = 루트), 원소의 충돌 켬(weld 부분은 자식 값과 교집합한 값).
@@ -78,11 +81,21 @@ struct ElementTag {
     // 질의 역할이다(BodyShapeElement::simpleQuery·complexQuery — 7.1.29절).
     bool simpleQuery = true;
     bool complexQuery = true;
+    // 삼각형 메시 잎인지와 양면인지다(뒷면 모드 — 7.1.29절 PH6d2).
+    bool triangleMesh = false;
+    bool doubleSided = false;
+
+    // ray·길이 있는 sweep이 뒷면을 건너뛰는 잎인지다(단면 삼각형 메시 — UE CullsBackFaceRaycast).
+    bool CullsBackFaces() const noexcept {
+        return triangleMesh && !doubleSided;
+    }
 };
 
 inline JPH::uint64 PackElementUserData(const ElementTag& tag) noexcept {
     return ElementUserDataTag | (tag.simpleQuery ? ElementSimpleQueryBit : 0) |
            (tag.complexQuery ? ElementComplexQueryBit : 0) |
+           (tag.triangleMesh ? ElementTriangleMeshBit : 0) |
+           (tag.doubleSided ? ElementDoubleSidedBit : 0) |
            (static_cast<JPH::uint64>(tag.part) << ElementPartShift) |
            (static_cast<JPH::uint64>(static_cast<uint8>(tag.enabled)) << ElementEnabledShift) |
            static_cast<JPH::uint64>(tag.index);
@@ -99,6 +112,8 @@ inline bool UnpackElementUserData(JPH::uint64 data, ElementTag& tag) noexcept {
     tag.enabled = static_cast<CollisionEnabled>((data >> ElementEnabledShift) & ElementEnabledMask);
     tag.simpleQuery = (data & ElementSimpleQueryBit) != 0;
     tag.complexQuery = (data & ElementComplexQueryBit) != 0;
+    tag.triangleMesh = (data & ElementTriangleMeshBit) != 0;
+    tag.doubleSided = (data & ElementDoubleSidedBit) != 0;
     return true;
 }
 

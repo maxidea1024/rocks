@@ -87,6 +87,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::reverb",
+      "id": "7fcc2923c32247c79b98bb4f773d98c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::stopOnDisable",
       "id": "3054b55a5dfa420fbdee35fd692e78e4",
       "aliases": [],
@@ -100,9 +107,121 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::applyReverb",
+      "id": "db4dc81ba0f3442d94f9178cfbc1c87f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::zoneEnabled",
+      "id": "e09ceff705b44bf3ae6030a2bbf7c906",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::interior",
+      "id": "d1898144f5c043afad58cd9f1a2e466e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::priority",
+      "id": "dc6fc039f4df4065b31c50e7bbefad52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::reverbFadeTime",
+      "id": "8ae9dd425fc149f19c7e9a019a774df3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::reverbVolume",
+      "id": "f0a7d220519941bfbe21a89ab9cab45a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::exteriorLowPassFrequency",
+      "id": "49b1ce5610f44f308655f6643fffb799",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::exteriorLowPassTime",
+      "id": "4bc6731e027242b58714434399e2d12f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::exteriorTime",
+      "id": "c4a3abf23d63400eb4836c9c0ef62559",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::exteriorVolume",
+      "id": "12a790d17a3c4369b2f9dbe4502a58c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::interiorLowPassFrequency",
+      "id": "be3126b28f824c818014f81f17c5ebb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::interiorLowPassTime",
+      "id": "7e52bf2b16a8410385b21a95d1c44db6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::interiorTime",
+      "id": "307ccbc886d44544aeb906e77e029506",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::interiorVolume",
+      "id": "f356763d9d77402ab8fb1a00144c7105",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AudioComponent",
       "id": "8671626a5b5f4edf98ee6098533d6708",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ReverbZoneComponent",
+      "id": "09ffa8b9f46d40b88fa799a5836eac80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ZoneInteriorSettings",
+      "id": "40a82047f124414ba0c72526b5c473f4",
       "aliases": [],
       "retired": false
     }

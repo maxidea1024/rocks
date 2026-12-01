@@ -2,6 +2,7 @@
 
 #include <Animation/AnimationClip.h>
 #include <AssetRuntime/MemoryBulkSource.h>
+#include <Base/Compiler.h>
 #include <Core/Math/Transform.h>
 
 // 애니메이션 클립의 메모리 형태(원본·쿠킹), 검증, 저장·로드, 샘플링, 쿠킹 변환이다
@@ -89,14 +90,17 @@ struct ROCKS_ANIMATION_API ClipPlayback {
 ROCKS_ANIMATION_API Result<void> ValidateClipSource(const ClipSource& source, Allocator& scratch,
                                                     ClipDiagnostic* failure = nullptr) noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
 // clip의 에디터 데이터를 본다(7.5절 11): 원본 머리(비율·프레임 수), 커브(이름·중복·키·변환 커브
 // 채널), 이벤트(시간·길이·확률·트랙·정렬), 동기 마커(이름·시간·트랙·정렬), rateScale,
-// basePoseFrame, 목표 frame rate. 본 트랙 bulk는 보지 않는다(LoadClipSource가 본다).
+// basePoseFrame, 목표 frame rate. 본 트랙 bulk는 보지 않는다(LoadClipSource가 본다). 에디터 데이터
+// 빌드에만 있다(임포트·쿠킹이 부른다).
 //
 // 오류: 위반은 InvalidClipData·InvalidArgument와 issue·index다. 이름 표 할당 실패는 그 오류다.
 ROCKS_ANIMATION_API Result<void> ValidateAnimationClip(const AnimationClip& clip,
                                                        Allocator& scratch,
                                                        ClipDiagnostic* failure = nullptr) noexcept;
+#endif
 
 // 이벤트를 (시간, track) 순으로, 동기 마커를 시간 순으로 안정 정렬한다(7.5절 11 — 저장 전에
 // 부른다).

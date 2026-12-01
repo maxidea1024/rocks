@@ -32,7 +32,8 @@
 //   }
 namespace rocks {
 
-// 표의 행 수다(옮김 78, 버림 28, Rocks 필드 없음 43 — UE 5.8 UMaterial 덤프 키 전부).
+// 표의 행 수다(옮김 78, 버림 29, Rocks 필드 없음 42 — UE 5.8 UMaterial 덤프 키 전부, PreviewMesh는
+// 임포터가 옮긴다).
 inline constexpr usize ExchangeMaterialSettingRowCount = 149;
 
 // 표에서 변환이 직접 읽거나 경고에 쓰는 행의 번호다.

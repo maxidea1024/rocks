@@ -34,6 +34,7 @@ Result<void> ValidateProperties(const SoundCategoryProperties& properties) noexc
     if (!NonNegativeFinite(properties.volume) || !math::IsFinite(properties.pitch) ||
         !(properties.pitch > 0.0f) || properties.pitch > audio::MaxPitch ||
         !FiniteWithin(properties.lowPassFrequency, 0.0f, MaxCategoryFilterFrequency) ||
+        !FiniteWithin(properties.default2DReverbSendAmount, 0.0f, 1.0f) ||
         !NonNegativeFinite(properties.attenuationDistanceScale) ||
         static_cast<uint32>(properties.userVolume) >= SoundUserVolumeCount ||
         static_cast<uint8>(properties.loadingBehavior) >
@@ -53,6 +54,8 @@ SoundCategoryProperties PropertiesOf(const SoundCategory& category) noexcept {
     properties.alwaysPlay = category.alwaysPlay;
     properties.isUiSound = category.isUiSound;
     properties.isMusic = category.isMusic;
+    properties.reverb = category.reverb;
+    properties.default2DReverbSendAmount = category.default2DReverbSendAmount;
     properties.userVolume = category.userVolume;
     properties.loadingBehavior = category.loadingBehavior;
     return properties;

@@ -25,7 +25,9 @@ internal static class ModuleDescriptor
     // base 표를 이어받고 Root 유일성·AttachParent·이름 충돌을 모듈 경계 너머까지 본다.
     // 11: 함수 flag ScriptGetter·ScriptSetter(계산 속성 접근자 — scriptName은 속성 이름, Docs/Design/SparksBinding.ko.md B36). 파생 모듈이 기반
     // 사슬의 속성 이름 겹침을 본다.
-    private const int DescriptorSchema = 11;
+    // 12: interface 타입 항목(kind "interface" — 키 InterfaceKeys, flags EditorOnly·NativeOnly, base는 base interface 또는 "" —
+    // Docs/Design/InterfaceReflection.ko.md IR-D9). 파생 모듈이 import interface를 base interface로 쓰고 데이터 base·참조 대상 금지(RMC3305)를 본다.
+    private const int DescriptorSchema = 12;
 
     // 클래스의 선언 subobject 소유 구조(Docs/Design/Prefab 10.2절)를 쓴다.
     private static void WriteSubobjects(Utf8JsonWriter json, ClassModel type)
@@ -131,6 +133,9 @@ internal static class ModuleDescriptor
         ["kind", "name", "id", "version", "base", "header", "visibility", "flags", "binds", "toolName", "fields"];
 
     // enum 항목: 필드·base 대신 underlying·열거자다(Docs/Design/ReflectionFoundations.ko.md 3.4절).
+    // interface 항목 키다(IR-D9 — 필드·함수 없음, IF1c가 functions를 더한다).
+    private static readonly string[] InterfaceKeys = ["kind", "name", "id", "flags", "base", "header", "visibility", "toolName"];
+
     private static readonly string[] EnumKeys =
         ["kind", "name", "id", "header", "visibility", "underlying", "flags", "toolPrefix", "binds", "values"];
 
@@ -178,6 +183,12 @@ internal static class ModuleDescriptor
                 if (type.IsStruct)
                 {
                     WriteStruct(json, type);
+                    continue;
+                }
+
+                if (type.IsInterface)
+                {
+                    WriteInterface(json, type);
                     continue;
                 }
 
@@ -253,6 +264,32 @@ internal static class ModuleDescriptor
 
         string text = new UTF8Encoding(false, true).GetString(stream.ToArray()).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
         return new UTF8Encoding(false, true).GetBytes(text);
+    }
+
+    // interface 항목이다(IR-D9).
+    private static void WriteInterface(Utf8JsonWriter json, ClassModel type)
+    {
+        json.WriteStartObject();
+        json.WriteString("kind", "interface");
+        json.WriteString("name", type.Name);
+        json.WriteString("id", type.Id);
+        json.WriteStartArray("flags");
+        if (type.EditorOnly)
+        {
+            json.WriteStringValue("EditorOnly");
+        }
+
+        if (type.NativeOnly)
+        {
+            json.WriteStringValue("NativeOnly");
+        }
+
+        json.WriteEndArray();
+        json.WriteString("base", type.Base);
+        json.WriteString("header", type.Header);
+        json.WriteString("visibility", type.Private ? "private" : "public");
+        json.WriteString("toolName", type.EffectiveToolName);
+        json.WriteEndObject();
     }
 
     private static void WriteStruct(Utf8JsonWriter json, ClassModel type)
@@ -640,6 +677,43 @@ internal static class ModuleDescriptor
                 string enumName = Name(type.GetProperty("name"), QualifiedName, "type name");
                 types.Add(ParseEnum(type, enumName, Hex(type.GetProperty("id"), Invalid), Header(type, enumName),
                     PrivateVisibility(type, enumName), module, descriptorPath, Invalid));
+                continue;
+            }
+
+            if (typeKind.GetString() == "interface")
+            {
+                RequireKeys(type, InterfaceKeys, Invalid);
+                string interfaceName = Name(type.GetProperty("name"), QualifiedName, "type name");
+                string[] interfaceFlags = type.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
+                if (interfaceFlags.Any(flag => flag is not ("EditorOnly" or "NativeOnly")) ||
+                    interfaceFlags.Distinct(StringComparer.Ordinal).Count() != interfaceFlags.Length)
+                {
+                    throw Invalid("unknown or duplicate interface flag in " + interfaceName);
+                }
+
+                string interfaceToolName = type.GetProperty("toolName").GetString() ?? "";
+                if (!TypeToolName.IsValid(interfaceToolName))
+                {
+                    throw Invalid("toolName of " + interfaceName + ": " + interfaceToolName);
+                }
+
+                types.Add(new ClassModel
+                {
+                    Name = interfaceName,
+                    Id = Hex(type.GetProperty("id"), Invalid),
+                    Site = new(descriptorPath, 1),
+                    Version = 1,
+                    Base = type.GetProperty("base").GetString() is "" ? "" : Name(type.GetProperty("base"), QualifiedName, "base of " + interfaceName),
+                    Abstract = false,
+                    IsInterface = true,
+                    NativeOnly = interfaceFlags.Contains("NativeOnly"),
+                    EditorOnly = interfaceFlags.Contains("EditorOnly"),
+                    Header = Header(type, interfaceName),
+                    Private = PrivateVisibility(type, interfaceName),
+                    Imported = true,
+                    Module = module,
+                    ToolName = interfaceToolName == TypeToolName.Default(interfaceName) ? "" : interfaceToolName
+                });
                 continue;
             }
 
