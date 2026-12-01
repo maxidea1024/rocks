@@ -1,0 +1,57 @@
+#pragma once
+
+#include <Core/Optional.h>
+#include <UiCore/VectorImageKey.h>
+#include <UiFramework/Layout/Frame.h>
+
+namespace rocks::ui {
+
+class Image;
+class TextLabel;
+class TextShaper;
+
+// 끌기 장식 아이콘 크기와 아이콘·글자 사이 간격이다(UE FDecoratedDragDropOp — 아이콘 16, 간격 3).
+inline constexpr Vec2 DragDecoratorIconSize{16, 16};
+inline constexpr float DragDecoratorIconGap = 3.0f;
+
+// 기본 끌기 장식이다(Docs/Design/UiToolkit 29.4절 — UE FDecoratedDragDropOp의 기본 모양): 메뉴
+// 테두리 바탕 위에 아이콘 + 글자다. 끌기 연산의 MakeDecorator가 만들고, 놓을 곳 판정에 따라
+// SetIcon·SetText로 바꾼다(예: 받는 곳 위는 확인 아이콘 + "Move", Ctrl이면 "Copy").
+//
+// 사용 예(연산):
+//   auto decorator = SharedPtr<DragDecorator>::TryMake(allocator, allocator, shaper);
+//   (void)decorator.Value()->Initialize({.text = "Move", .icon = icons::MenuCheck, .fontSize =
+//   13});
+class ROCKS_UIFRAMEWORK_API DragDecorator final : public Frame {
+    ROCKS_UI_ELEMENT(DragDecorator, Frame)
+
+public:
+    struct Args {
+        StringView text{};
+        // 비우면 아이콘 자리가 없다.
+        Optional<VectorImageKey> icon{};
+        float fontSize = 0;
+    };
+
+    DragDecorator(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
+
+    // 자식을 만든다. 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 양의 유한수가
+    // 아니면 InvalidArgument, 만들기 실패는 그 오류다.
+    Result<void> Initialize(const Args& args) noexcept;
+    // 글자를 바꾼다(같으면 아무것도 하지 않는다). Initialize 전이면 NotReady다.
+    Result<void> SetText(StringView text) noexcept;
+    StringView GetText() const noexcept;
+    // 아이콘을 바꾼다(비우면 접는다). Initialize 전이면 NotReady다.
+    Result<void> SetIcon(Optional<VectorImageKey> icon) noexcept;
+    Optional<VectorImageKey> GetIcon() const noexcept;
+
+private:
+    Allocator& allocator_;
+    SharedPtr<TextShaper> shaper_;
+    float fontSize_ = 0;
+    SharedPtr<Image> icon_;
+    SharedPtr<TextLabel> label_;
+    Optional<VectorImageKey> iconKey_{};
+};
+
+} // namespace rocks::ui

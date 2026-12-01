@@ -12,6 +12,7 @@ namespace rocks::ui {
 
 class Button;
 class ColorBlock;
+class ColorDragOperation;
 class ColorThemeStore;
 class Image;
 class MenuAnchor;
@@ -37,6 +38,10 @@ inline constexpr Vec2 ThemeBarToolTipSwatchSize{110.0f, 110.0f};
 // — 최근 색은 메뉴가 없다), 올리면 큰 견본·레이블·RGB·HSV(·A) 툴팁이다. 테마 콤보 메뉴는 Recents,
 // 저장한 테마(라디오), "Create New Theme", "Edit Current Theme"(Rename·Duplicate·Delete)다. 이름·
 // 레이블은 입력 팝업(TextEntryPopup)으로 받는다. 저장소 바뀜을 구독해 늘 다시 그린다.
+// 테마 견본은 끌어 옮긴다(Docs/Design/UiToolkit 29.6절 — UE SThemeColorBlocksBar): 끌기 시작 때 그
+// 자리에서 빠지고, 막대 위에서는 놓을 칸이 비고(자리 표시), 막대에 놓으면 그 칸에 들어가며, 막대
+// 밖·"+" 칸에 놓으면 지워진다(UE 휴지통). 취소(Escape 등)는 원래 자리로 되돌린다(UE는 잃는다).
+// 막대는 다른 곳에서 끈 색(ColorDragOperation)도 받는다. 최근 색은 끌지도 받지도 않는다.
 //
 // 저장소는 막대보다 오래 살아야 한다(막대 소멸자가 구독을 끊는다).
 //
@@ -93,6 +98,13 @@ public:
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 userId,
                               uint32 pointerId) noexcept override;
+    PointerReply OnDragDetected(const PointerEvent& event) noexcept override;
+    void OnDragEnter(const DragEvent& event) noexcept override;
+    void OnDragLeave(const DragEvent& event) noexcept override;
+    DragOverReply OnDragOver(const DragEvent& event) noexcept override;
+    bool OnDrop(const DragEvent& event) noexcept override;
+    // 끌기 중 놓을 견본 자리다(시험 — 없으면 비어 있다).
+    Optional<usize> DropPlaceholder() const noexcept;
 
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;
@@ -122,6 +134,11 @@ private:
     usize FirstSwatchCell() const noexcept;
     Vec2 CellOrigin(usize cell) const noexcept;
     Optional<usize> SwatchAt(Vec2 position) const noexcept;
+    // 견본 index의 칸 번호다(놓을 자리 표시 뒤 견본은 한 칸 밀린다).
+    usize SwatchCell(usize index) const noexcept;
+    void SetPlaceholder(Optional<usize> placeholder) noexcept;
+    // 이 막대에서 시작한 끌기가 끝났다(취소면 원래 자리로 되돌린다).
+    void FinishDrag(DragEndReason reason) noexcept;
     void ApplyButtonStyles() noexcept;
 
     Allocator& allocator_;
@@ -151,6 +168,12 @@ private:
     usize entryIndex_ = 0;
     Optional<usize> pressedSwatch_{};
     input::MouseButton pressedButton_ = input::MouseButton::Left;
+    // 끌기 중 놓을 견본 자리(0..견본 수)다.
+    Optional<usize> placeholder_{};
+    // 이 막대에서 시작한 끌기와 그 원래 자리다(취소 되돌리기).
+    SharedPtr<ColorDragOperation> drag_;
+    usize dragTheme_ = 0;
+    usize dragIndex_ = 0;
 };
 
 } // namespace rocks::ui

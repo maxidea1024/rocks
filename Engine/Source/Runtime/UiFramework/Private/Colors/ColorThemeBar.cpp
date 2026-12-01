@@ -6,7 +6,9 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
+#include <UiCore/DragEvent.h>
 #include <UiFramework/Colors/ColorBlock.h>
+#include <UiFramework/Colors/ColorDragOperation.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
 #include <UiFramework/Colors/ColorThemeBar.h>
 #include <UiFramework/Colors/ColorThemeStore.h>
@@ -86,6 +88,14 @@ ColorThemeBar::ColorThemeBar(Allocator& allocator, SharedPtr<TextShaper> shaper,
 ColorThemeBar::~ColorThemeBar() noexcept {
     if (store_) {
         store_->RemoveOnChanged(subscription_);
+    }
+
+    // 끌기가 막대보다 오래 살면 취소를 되돌릴 수 없다(끝 통지를 뗀다).
+    if (drag_) {
+        drag_->SetOnDropped({});
+        Log::Warning(LogColorThemeBar,
+                     "A theme bar was destroyed during a color drag; a cancelled drag cannot put "
+                     "the color back");
     }
 
     // 열린 팝업의 생성기가 이 막대를 raw로 부르므로 끊는다.
@@ -462,8 +472,25 @@ Vec2 ColorThemeBar::CellOrigin(usize cell) const noexcept {
             ThemeBarPitch * static_cast<float>(cell / ThemeBarColumns)};
 }
 
+usize ColorThemeBar::SwatchCell(usize index) const noexcept {
+    const usize shift = placeholder_ && index >= placeholder_.Value() ? 1 : 0;
+    return FirstSwatchCell() + index + shift;
+}
+
+Optional<usize> ColorThemeBar::DropPlaceholder() const noexcept {
+    return placeholder_;
+}
+
+void ColorThemeBar::SetPlaceholder(Optional<usize> placeholder) noexcept {
+    if (placeholder.HasValue() != placeholder_.HasValue() ||
+        (placeholder && placeholder.Value() != placeholder_.Value())) {
+        placeholder_ = placeholder;
+        InvalidateLayout();
+    }
+}
+
 Box2<float> ColorThemeBar::SwatchBounds(usize index) const noexcept {
-    const Vec2 origin = CellOrigin(FirstSwatchCell() + index);
+    const Vec2 origin = CellOrigin(SwatchCell(index));
     return {origin, origin + Vec2{ThemeBarCellSize, ThemeBarCellSize}};
 }
 
@@ -489,16 +516,31 @@ Optional<usize> ColorThemeBar::SwatchAt(Vec2 position) const noexcept {
 
     const usize cell = row * ThemeBarColumns + column;
     const usize first = FirstSwatchCell();
-    if (cell < first || cell - first >= swatches_.Size()) {
+    if (cell < first) {
         return {};
     }
 
-    return cell - first;
+    // 놓을 자리 칸은 견본이 아니고, 그 뒤 견본은 한 칸 밀려 있다.
+    usize index = cell - first;
+    if (placeholder_) {
+        if (index == placeholder_.Value()) {
+            return {};
+        }
+
+        index -= index > placeholder_.Value() ? 1 : 0;
+    }
+
+    if (index >= swatches_.Size()) {
+        return {};
+    }
+
+    return index;
 }
 
 Vec2 ColorThemeBar::ComputeDesiredSize(float) const noexcept {
-    // 빈 테마도 "No Colors Added Yet" 한 줄을 차지한다.
-    const usize cells = FirstSwatchCell() + (swatches_.IsEmpty() ? 1 : swatches_.Size());
+    // 빈 테마도 "No Colors Added Yet" 한 줄을 차지한다. 놓을 자리도 한 칸이다.
+    const usize shown = swatches_.Size() + (placeholder_ ? 1 : 0);
+    const usize cells = FirstSwatchCell() + (shown == 0 ? 1 : shown);
     const usize rows = (cells + ThemeBarColumns - 1) / ThemeBarColumns;
     const float gap = ThemeBarPitch - ThemeBarCellSize;
     return {ThemeBarPitch * static_cast<float>(ThemeBarColumns) - gap,
@@ -529,7 +571,7 @@ Result<void> ColorThemeBar::Arrange(const Geometry& geometry) noexcept {
 
     const usize first = FirstSwatchCell();
     for (usize i = 0; arranged && i < swatches_.Size(); ++i) {
-        const Vec2 origin = CellOrigin(first + i);
+        const Vec2 origin = CellOrigin(SwatchCell(i));
         const float size = ThemeBarCellSize - ThemeBarSwatchInset * 2;
         arranged = place(*swatches_[i], origin + Vec2{ThemeBarSwatchInset, ThemeBarSwatchInset},
                          {size, size});
@@ -587,7 +629,10 @@ PointerReply ColorThemeBar::OnPointerEvent(const PointerEvent& event) noexcept {
         if (hit && (!secondary || store_->CurrentTheme())) {
             pressedSwatch_ = hit;
             pressedButton_ = event.button;
-            return {.handled = true, .capture = true};
+            // 테마 견본은 끌 수 있다(29.6절 — 최근 색은 아니다).
+            return {.handled = true,
+                    .capture = true,
+                    .detectDrag = !secondary && store_->CurrentTheme().HasValue()};
         }
         break;
     case PointerEventType::Up:
@@ -626,6 +671,137 @@ void ColorThemeBar::OnPointerCaptureLost(PointerSource source, uint32 userId,
                                          uint32 pointerId) noexcept {
     pressedSwatch_.Reset();
     Element::OnPointerCaptureLost(source, userId, pointerId);
+}
+
+PointerReply ColorThemeBar::OnDragDetected(const PointerEvent&) noexcept {
+    // 끌기 시작 때 견본이 그 자리에서 빠진다(UE SThemeColorBlock::OnDragDetected 417행).
+    const Optional<usize> theme = store_ ? store_->CurrentTheme() : Optional<usize>{};
+    if (!pressedSwatch_ || !theme || drag_ || pressedSwatch_.Value() >= ShownCount()) {
+        return {};
+    }
+
+    const usize index = pressedSwatch_.Value();
+    pressedSwatch_.Reset();
+    auto made = SharedPtr<ColorDragOperation>::TryMake(allocator_, allocator_);
+    auto ready = made ? made.Value()->Initialize({.hsv = ShownColor(index),
+                                                  .label = ShownLabel(index),
+                                                  .useAlpha = useAlpha_,
+                                                  .srgbPreview = srgbPreview_})
+                      : Result<void>::Failure(made.Error());
+    if (!ready) {
+        Report("start dragging a color", ready.Error());
+        return {};
+    }
+
+    made.Value()->SetOnDropped(Delegate<void(DragEndReason)>::CreateLambda(
+        [this](DragEndReason reason) noexcept { FinishDrag(reason); }));
+    drag_ = made.Value();
+    dragTheme_ = theme.Value();
+    dragIndex_ = index;
+    if (auto removed = store_->RemoveColor(theme.Value(), index); !removed) {
+        drag_.Reset();
+        Report("start dragging a color", removed.Error());
+        return {};
+    }
+
+    return {.handled = true, .beginDrag = made.Value()};
+}
+
+void ColorThemeBar::FinishDrag(DragEndReason reason) noexcept {
+    const SharedPtr<ColorDragOperation> drag = Move(drag_);
+    if (!drag || reason != DragEndReason::Cancelled || !store_) {
+        return;
+    }
+
+    // 취소는 원래 자리로 되돌린다(UE는 끌기 시작 때 지운 색을 잃는다 — Rocks가 낫게 정한 것).
+    if (dragTheme_ >= store_->ThemeCount()) {
+        Log::Warning(LogColorThemeBar,
+                     "The theme of a cancelled color drag no longer exists; the color is not put "
+                     "back");
+        return;
+    }
+
+    const usize count = store_->Theme(dragTheme_).colors.Size();
+    auto restored = store_->InsertColor(dragTheme_, dragIndex_ < count ? dragIndex_ : count,
+                                        drag->Hsv(), drag->Label());
+    if (!restored) {
+        Report("put a dragged color back", restored.Error());
+    }
+}
+
+void ColorThemeBar::OnDragEnter(const DragEvent& event) noexcept {
+    auto* color = DragOperationCast<ColorDragOperation>(event.operation.Get());
+    if (color && store_ && store_->CurrentTheme()) {
+        color->SetMarkedForDelete(false);
+    }
+}
+
+void ColorThemeBar::OnDragLeave(const DragEvent& event) noexcept {
+    // 막대 밖에서 놓으면 지워진다(UE MarkForDelete).
+    if (auto* color = DragOperationCast<ColorDragOperation>(event.operation.Get())) {
+        color->SetMarkedForDelete(true);
+    }
+
+    SetPlaceholder({});
+}
+
+DragOverReply ColorThemeBar::OnDragOver(const DragEvent& event) noexcept {
+    auto* color = DragOperationCast<ColorDragOperation>(event.operation.Get());
+    if (!color || !store_) {
+        return DragOverReply::Unhandled;
+    }
+
+    // 최근 색에는 넣지 않는다(UE AddNewColorBlock 634행).
+    if (!store_->CurrentTheme()) {
+        SetPlaceholder({});
+        return DragOverReply::Reject;
+    }
+
+    AffineTransform2D inverse;
+    if (!GetGeometry().render.TryInverse(inverse)) {
+        return DragOverReply::Unhandled;
+    }
+
+    // 칸 격자로 놓을 자리를 정한다(UE OnDragOver 575–608행): 콤보 위는 맨 앞, "+" 칸은 지우기,
+    // 그 밖은 그 칸(견본 수까지로 자름).
+    const Vec2 local = inverse.Apply(event.pointer.position);
+    const auto column = static_cast<usize>(math::Max(0.0f, local.x) / ThemeBarPitch);
+    const auto row = static_cast<usize>(math::Max(0.0f, local.y) / ThemeBarPitch);
+    const usize first = FirstSwatchCell();
+    if (row == 0 && column == ThemeBarComboCells) {
+        color->SetMarkedForDelete(true);
+        SetPlaceholder({});
+        return DragOverReply::Accept;
+    }
+
+    color->SetMarkedForDelete(false);
+    const usize cell =
+        row * ThemeBarColumns + (column < ThemeBarColumns ? column : ThemeBarColumns - 1);
+    const usize count = ShownCount();
+    SetPlaceholder(cell < first ? 0 : (cell - first < count ? cell - first : count));
+    return DragOverReply::Accept;
+}
+
+bool ColorThemeBar::OnDrop(const DragEvent& event) noexcept {
+    auto* color = DragOperationCast<ColorDragOperation>(event.operation.Get());
+    const Optional<usize> theme = store_ ? store_->CurrentTheme() : Optional<usize>{};
+    if (!color || !theme) {
+        return false;
+    }
+
+    // 놓을 자리가 없으면("+" 칸) 지운다 — 처리한 것이다(UE OnDrop 611–627행).
+    const Optional<usize> placeholder = placeholder_;
+    SetPlaceholder({});
+    if (placeholder) {
+        auto inserted =
+            store_->InsertColor(theme.Value(), placeholder.Value(), color->Hsv(), color->Label());
+        if (!inserted) {
+            Report("drop a color", inserted.Error());
+        }
+    }
+
+    color->SetMarkedForDelete(true);
+    return true;
 }
 
 Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcept {

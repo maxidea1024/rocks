@@ -12,14 +12,17 @@
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/DragDecorator.h>
 #include <UiFramework/Popups/TextEntryPopup.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
 // 테마 막대·입력 팝업 시험이다(Docs/Design/UiToolkit 25.7절 — UE SThemeColorBlocksBar·
 // SColorThemesViewer·STextEntryPopup): 툴팁 숫자 자릿수(짝수 쪽 반올림), 칸 배치(콤보 두 칸·"+"·
 // 견본·줄 바꿈·최근 색), 누르고 같은 견본에서 놓아야 고름, "+"로 지금 색 더하기, 오른쪽 클릭 메뉴
-// (테마만), 레이블 입력(Enter 확정), 이름 바꾸기(빈 이름 오류·Esc 취소), 긴 이름 자르기.
+// (테마만), 레이블 입력(Enter 확정), 이름 바꾸기(빈 이름 오류·Esc 취소), 긴 이름 자르기, 견본
+// 끌어 옮기기(29.6절 — 자리 표시·놓기·밖에 놓아 지우기·취소 되돌리기·최근 색 제외), 기본 끌기 장식.
 
 namespace rocks::ui {
 
@@ -66,6 +69,10 @@ private:
 };
 
 constexpr float ThemeBarFontSize = 10.0f;
+// 끌기 문턱(5)을 넘는 이동이다.
+constexpr float ThemeBarDragStep = 10.0f;
+// 막대 밖 창 안 점이다(막대 414×80 오른쪽 아래).
+constexpr Vec2 ThemeBarOutsidePoint{460, 200};
 constexpr Vec2 ThemeBarWindowSize{500, 300};
 
 // 바깥 Overlay(메뉴 층) → 캔버스 → 막대다.
@@ -124,6 +131,18 @@ struct ThemeBarBench {
     void Click(Vec2 at, input::MouseButton button = input::MouseButton::Left) noexcept {
         (void)app.RoutePointer({.type = PointerEventType::Down, .position = at, .button = button});
         (void)app.RoutePointer({.type = PointerEventType::Up, .position = at, .button = button});
+    }
+
+    void Pointer(PointerEventType type, Vec2 at) noexcept {
+        (void)app.RoutePointer({.type = type, .position = at});
+    }
+
+    // 견본을 누르고 문턱을 넘겨 끌기를 시작한 뒤 다시 그린다.
+    bool StartDrag(usize index) noexcept {
+        const Vec2 at = SwatchCenter(index);
+        Pointer(PointerEventType::Down, at);
+        Pointer(PointerEventType::Move, at + Vec2{ThemeBarDragStep, 0});
+        return app.IsDragging(0) && static_cast<bool>(Layout());
     }
 
     void Type(StringView text) noexcept {
@@ -308,6 +327,85 @@ TEST(UiFramework_ColorThemeStoreFitsLongNamesInCodePoints) {
     ColorThemeStore loaded(allocator);
     REQUIRE(loaded.Deserialize(text.View()));
     CHECK(loaded.ThemeCount() == 2);
+}
+
+// 테마 견본 끌기: 시작 때 그 자리에서 빠지고, 막대 위에서는 놓을 자리가 비며, 놓으면 그 칸에
+// 레이블과 함께 들어간다. 밖에 놓으면 지워지고, 취소(Escape)는 원래 자리로 되돌린다. 최근 색은 끌지
+// 않는다.
+TEST(UiFramework_ColorThemeBarDragMovesSwatches) {
+    SystemAllocator allocator;
+    ThemeBarBench bench(allocator);
+    REQUIRE(bench.store.SelectTheme(0));
+    REQUIRE(bench.Build(allocator));
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(bench.store.AddColor({static_cast<float>(i * 30), 1, 1, 1}));
+    }
+
+    // 견본 순서는 60, 30, 0(맨 앞에 더한다)이다.
+    REQUIRE(bench.store.SetColorLabel(0, 0, "first"));
+    REQUIRE(bench.Layout());
+    const Vec2 last = bench.SwatchCenter(2);
+    REQUIRE(bench.StartDrag(0));
+    CHECK(bench.store.Theme(0).colors.Size() == 2);
+    bench.Pointer(PointerEventType::Move, last);
+    REQUIRE(bench.bar->DropPlaceholder());
+    CHECK(bench.bar->DropPlaceholder().Value() == 2);
+    REQUIRE(bench.Layout());
+    // 자리 표시 앞 견본은 그대로, 자리는 비어 있다.
+    CHECK(bench.bar->SwatchBounds(1).min == Vec2(4 * ThemeBarPitch, 0));
+    bench.Pointer(PointerEventType::Up, last);
+    CHECK(!bench.app.IsDragging(0) && !bench.bar->DropPlaceholder());
+    const auto& moved = bench.store.Theme(0).colors;
+    REQUIRE(moved.Size() == 3);
+    CHECK(moved[0].hsv.r == 30 && moved[1].hsv.r == 0);
+    CHECK(moved[2].hsv.r == 60 && moved[2].label.View() == "first");
+
+    // 막대 밖에 놓으면 지운다(UE 휴지통).
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.StartDrag(0));
+    bench.Pointer(PointerEventType::Move, ThemeBarOutsidePoint);
+    bench.Pointer(PointerEventType::Up, ThemeBarOutsidePoint);
+    CHECK(bench.store.Theme(0).colors.Size() == 2 && bench.store.Theme(0).colors[0].hsv.r == 0);
+
+    // 취소는 원래 자리로 되돌린다.
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.StartDrag(1));
+    CHECK(bench.store.Theme(0).colors.Size() == 1);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    REQUIRE(bench.store.Theme(0).colors.Size() == 2);
+    CHECK(bench.store.Theme(0).colors[1].hsv.r == 60 &&
+          bench.store.Theme(0).colors[1].label.View() == "first");
+
+    // 최근 색은 끌지 않는다.
+    REQUIRE(bench.store.AddRecent({10, 1, 1, 1}));
+    REQUIRE(bench.store.SelectTheme({}));
+    REQUIRE(bench.Layout());
+    CHECK(!bench.StartDrag(0));
+    bench.Pointer(PointerEventType::Up, bench.SwatchCenter(0));
+}
+
+// 기본 끌기 장식: 아이콘 + 글자, 바꾸기, 아이콘 접기.
+TEST(UiFramework_DragDecoratorShowsIconAndText) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<ThemeBarTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<DragDecorator>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    DragDecorator& decorator = *made.Value();
+    CHECK(decorator.SetText("x").Error() == ErrorCode::NotReady);
+    CHECK(decorator.Initialize({.text = "Move", .fontSize = 0}).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(decorator.Initialize({.text = "Move", .icon = icons::MenuCheck, .fontSize = 10}));
+    CHECK(decorator.Initialize({.fontSize = 10}).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(decorator.Prepass(1));
+    const Vec2 withIcon = decorator.GetDesiredSize();
+    // 글자 4자(8 px) + 아이콘 16 + 간격 3 + 테두리 여백이다.
+    CHECK(withIcon.x >= 4 * 8 + DragDecoratorIconSize.x + DragDecoratorIconGap);
+    REQUIRE(decorator.SetText("Copy!"));
+    REQUIRE(decorator.SetIcon({}));
+    CHECK(decorator.GetText() == "Copy!" && !decorator.GetIcon());
+    REQUIRE(decorator.Prepass(1));
+    CHECK(decorator.GetDesiredSize().x < withIcon.x + 8);
 }
 
 } // namespace rocks::ui
