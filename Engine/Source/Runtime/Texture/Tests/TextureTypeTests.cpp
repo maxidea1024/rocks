@@ -378,6 +378,21 @@ TEST(Texture_CheckSettings) {
         REQUIRE(CheckTextureSettings(objects, access, values.Value().Handle(), allocator, issues));
         CHECK(issues.IsEmpty());
 
+        // compressionYCoCg는 구현, lossyCompressionAmount·oodlePreserveExtremes는 기록만이라
+        // 판정하지 않는다(12.18 TP7).
+        EditTexture(objects, values.Value().Handle(), [](Texture2D& texture) noexcept {
+            texture.compressionYCoCg = 1;
+            texture.lossyCompressionAmount = TextureLossyCompressionAmount::High;
+            texture.oodlePreserveExtremes = true;
+        });
+        REQUIRE(CheckTextureSettings(objects, access, values.Value().Handle(), allocator, issues));
+        CHECK(issues.IsEmpty());
+        EditTexture(objects, values.Value().Handle(), [](Texture2D& texture) noexcept {
+            texture.compressionYCoCg = 0;
+            texture.lossyCompressionAmount = TextureLossyCompressionAmount::Default;
+            texture.oodlePreserveExtremes = false;
+        });
+
         // TextureCube의 Angular는 Angular 필터로 빌드한다(12.18 TP6 — 이슈 없음).
         auto cube = objects.NewObject<TextureCube>(access, TypeIdOf<TextureCube>());
         REQUIRE(cube);

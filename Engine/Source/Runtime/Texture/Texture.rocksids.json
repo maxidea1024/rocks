@@ -542,6 +542,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::applyYCoCgBlockScale",
+      "id": "754ef4137012459ab065644f8a15dad8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::chromaKey",
       "id": "5b8e3a683bd046808a55a500c837c6dd",
       "aliases": [],

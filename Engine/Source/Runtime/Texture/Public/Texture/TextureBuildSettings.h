@@ -110,6 +110,9 @@ struct TextureBuildSettings {
     // ASTC 블록 크기를 정하는 압축 품질이다(12.16.2·12.17.8 7 — Android만 본다).
     ROCKS_PROPERTY()
     TextureCompressionQuality compressionQuality = TextureCompressionQuality::Default;
+    // YCoCg 블록 스케일(UE bApplyYCoCgBlockScale — 텍스처 compressionYCoCg, 12.18 TP7): 4×4
+    // 블록마다 R·G를 128/255 둘레로 늘리고 배율을 B에 쓴다.
+    ROCKS_PROPERTY() bool applyYCoCgBlockScale = false;
 };
 
 } // namespace rocks

@@ -60,10 +60,9 @@ constexpr ContractField ContractFields[] = {
     {"sourceColorSettings", "blueChromaticityCoordinate", ContractCondition::CustomColorSpace},
     {"sourceColorSettings", "whiteChromaticityCoordinate", ContractCondition::CustomColorSpace},
     {"sourceColorSettings", "chromaticAdaptationMethod", ContractCondition::CustomColorSpace},
-    {"compressionYCoCg", nullptr, ContractCondition::Always},
+    // compressionYCoCg는 구현, lossyCompressionAmount·oodlePreserveExtremes는 기록만 한다(12.18
+    // TP7).
     {"layerFormatSettings", nullptr, ContractCondition::Always},
-    {"lossyCompressionAmount", nullptr, ContractCondition::Always},
-    {"oodlePreserveExtremes", nullptr, ContractCondition::Always},
     {"numCinematicMipLevels", nullptr, ContractCondition::Always},
     {"virtualTextureStreaming", nullptr, ContractCondition::Always},
     {"virtualTextureStreamingPriority", nullptr, ContractCondition::VirtualTexture},

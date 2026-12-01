@@ -217,6 +217,11 @@ ROCKS_TEXTURETOOLS_API AlphaRange SourceAlphaRange(const Level& level) noexcept;
 ROCKS_TEXTURETOOLS_API bool AlphaTransparent(const AdjustParams& params, bool bokeh,
                                              AlphaRange range) noexcept;
 
+// YCoCg 블록 스케일이다(UE ApplyYCoCgBlockScale TCM 3181–3236 — 12.18 TP7): 평면마다 완전한 4×4
+// 블록의 |R − 128/255|·|G − 128/255| 최댓값(NaN 무시)으로 배율 4·2·1을 골라 R·G를 128/255 둘레로
+// 늘리고 B = (배율 − 1)·8/255, A는 그대로다. 남는 행·열과 한 변 < 4는 그대로다.
+ROCKS_TEXTURETOOLS_API void ApplyYCoCgBlockScale(Level& level) noexcept;
+
 } // namespace build_adjust
 
 namespace build_downscale {

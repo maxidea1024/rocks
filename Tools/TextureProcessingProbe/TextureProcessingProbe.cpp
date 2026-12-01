@@ -24,6 +24,8 @@
 //   mip 수 u32, 대상 mip마다 RGBA f32 전부(성공일 때) }. AngularGolden.bin — "RTPG", 판 1, 경우
 //   수, 경우마다(AngularGoldenImages.h 순서) { mip 수 u32, mip마다 { 한 변 u32, FNV-1a 64 u64 },
 //   전체 float 수가 FullDataFloats 이하면 mip마다 RGBA f32 전부 } (GenerateAngularFilteredMips).
+//   YCoCgGolden.bin — "RTPY", 판 1, 경우 수, 경우마다(YCoCgGoldenImages.h 순서) { mip 수 u32,
+//   mip마다 RGBA f32 전부 } (ApplyYCoCgBlockScale).
 //
 // 사용: TextureProcessingProbe <출력 디렉터리>
 
@@ -54,6 +56,7 @@ struct FTextureCompressorProbe {
 #include "../../Engine/Source/Developer/TextureTools/Tests/DownscaleGoldenImages.h"
 #include "../../Engine/Source/Developer/TextureTools/Tests/CompositeGoldenImages.h"
 #include "../../Engine/Source/Developer/TextureTools/Tests/AngularGoldenImages.h"
+#include "../../Engine/Source/Developer/TextureTools/Tests/YCoCgGoldenImages.h"
 
 #include <cfloat>
 #include <cstring>
@@ -449,6 +452,39 @@ std::vector<uint8> AngularGolden() {
     return out;
 }
 
+constexpr uint32 YCoCgGoldenVersion = 1;
+
+// UE ApplyYCoCgBlockScale(사슬 전체)다.
+std::vector<uint8> YCoCgGolden() {
+    std::vector<uint8> out = {'R', 'T', 'P', 'Y'};
+    PutU32(out, YCoCgGoldenVersion);
+    PutU32(out, pg::YCoCgCaseCount);
+    for (const pg::YCoCgCase& one : pg::YCoCgCases) {
+        TArray<FImage> chain;
+        chain.Empty(one.levels);
+        for (uint32 level = 0; level < one.levels; ++level) {
+            FImage& mip =
+                chain.Emplace_GetRef(pg::YCoCgSize(one.x, level), pg::YCoCgSize(one.y, level),
+                                     one.slices, ERawImageFormat::RGBA32F);
+            pg::GenerateYCoCgLevel(one, level, &mip.AsRGBA32F()->R);
+        }
+
+        ApplyYCoCgBlockScale(chain);
+        PutU32(out, one.levels);
+        for (const FImage& mip : chain.Items) {
+            const FLinearColor* colors = mip.AsRGBA32F();
+            for (int64 texel = 0; texel < mip.GetNumPixels(); ++texel) {
+                PutF32(out, colors[texel].R);
+                PutF32(out, colors[texel].G);
+                PutF32(out, colors[texel].B);
+                PutF32(out, colors[texel].A);
+            }
+        }
+    }
+
+    return out;
+}
+
 std::vector<uint8> DownscaleGolden() {
     std::vector<uint8> out = {'R', 'T', 'P', 'S'};
     PutU32(out, DownscaleGoldenVersion);
@@ -606,7 +642,8 @@ int main(int argc, char** argv) {
         !WriteFile(directory + "/AdjustGolden.bin", AdjustGolden()) ||
         !WriteFile(directory + "/DownscaleGolden.bin", DownscaleGolden()) ||
         !WriteFile(directory + "/CompositeGolden.bin", CompositeGolden()) ||
-        !WriteFile(directory + "/AngularGolden.bin", AngularGolden())) {
+        !WriteFile(directory + "/AngularGolden.bin", AngularGolden()) ||
+        !WriteFile(directory + "/YCoCgGolden.bin", YCoCgGolden())) {
         std::fprintf(stderr, "cannot write golden files under %s\n", directory.c_str());
         return 1;
     }

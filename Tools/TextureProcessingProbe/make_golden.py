@@ -33,7 +33,8 @@ UNREAL_MATH_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Private/Math/Unr
 OUTPUT = ROOT / 'Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden'
 EXPECTED_COMMIT = 'f45729c0b6f097038e72b52d366a62baeca3275b'
 OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin', 'DecodeGolden.bin', 'AdjustGolden.bin',
-                'DownscaleGolden.bin', 'CompositeGolden.bin', 'AngularGolden.bin']
+                'DownscaleGolden.bin', 'CompositeGolden.bin', 'AngularGolden.bin',
+                'YCoCgGolden.bin']
 DETERMINISTIC_MATH = ROOT / 'Core/Source/Runtime/DeterministicMath'
 
 # 잘라 올 구간이다: (원본, 첫 줄, 마지막 줄, 마지막 줄 뒤 더 가져올 줄 수) — 양 끝을 포함하고
@@ -71,6 +72,8 @@ RANGES = [
     (TCM_RELATIVE, 'static inline void AdjustColorsNew(FLinearColor* Colors, int64 Count, const FTextureBuildSettings& InBuildSettings)', None, 0),
     (TCM_RELATIVE, 'bool ITextureCompressorModule::DetermineAlphaChannelTransparency(const FTextureBuildSettings& InBuildSettings, const FLinearColor& InChannelMin, const FLinearColor& InChannelMax, bool& bOutAlphaIsTransparent)', None, 0),
     (TCM_RELATIVE, 'static void ComputeBokehAlpha(FImage& Image)', None, 0),
+    # YCoCg 블록 스케일(12.18 TP7).
+    (TCM_RELATIVE, 'static void ApplyYCoCgBlockScale(TArray<FImage>& InOutMipChain)', None, 0),
     # 합성(12.18 TP4): Toksvig·적용·법선 정규화.
     (TCM_RELATIVE, 'static float CompositeNormalLengthToRoughness(const float LengthN, float Roughness, float CompositePower)', None, 0),
     (TCM_RELATIVE, 'static float CompositeNormalToRoughness(const FLinearColor & NormalColor, float Roughness, float CompositePower)', None, 0),
