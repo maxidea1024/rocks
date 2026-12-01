@@ -231,8 +231,7 @@ bool VulkanDevice::AttachmentsReady() const noexcept {
     }
 
     const TextureRecord* depth = textures_.Find(target_.depth.slot);
-    const ResourceAccess expected =
-        target_.depthReadOnly ? ResourceAccess::DepthRead : ResourceAccess::DepthWrite;
+    const ResourceAccess expected = CanonicalAccess(target_.depthState);
     if (depth == nullptr) {
         return true;
     }
@@ -300,8 +299,7 @@ void VulkanDevice::StartPass() noexcept {
             TrackTransition(
                 *depth, target_.depth.slot,
                 AttachmentSubresource(depth->dimension, target_.depthMip, target_.depthSlice),
-                target_.depthReadOnly ? ResourceAccess::DepthRead : ResourceAccess::DepthWrite,
-                false, target_.depthAcquire && !depth->heap.IsNull());
+                target_.depthState, false, target_.depthAcquire && !depth->heap.IsNull());
         }
     }
 
@@ -429,6 +427,14 @@ Result<CommandContext*> VulkanDevice::BeginPass(const PassDesc& pass) noexcept {
                     "acquired depth attachment cannot be read-only or use the Load action");
     }
 
+    // 깊이 attachment 상태는 깊이 비트를 포함한 한 상태(DepthAttachmentState)이고 쓰기면
+    // DepthWrite를 포함한다(RenderBase 8절 개정 73).
+    if (hasDepth && DepthAttachmentState(pass.depth) == ResourceAccess::Unknown) {
+        return fail(ErrorCode::InvalidArgument,
+                    "depth attachment state must hold a depth access, combine into one state, "
+                    "and include DepthWrite unless read-only");
+    }
+
     // resolve 대상: MSAA attachment의 1표본 RenderTarget, 같은 형식·크기, view 아님, 겹침 없음.
     for (uint32 index = 0; index < pass.colorCount; ++index) {
         const TextureHandle resolve = pass.colors[index].resolveTarget;
@@ -512,8 +518,9 @@ Result<CommandContext*> VulkanDevice::BeginPass(const PassDesc& pass) noexcept {
         const bool stencil = GetPixelFormatInfo(record->format).stencilBits != 0;
         target.depth = depth.texture;
         target.depthReadOnly = depth.readOnly;
+        target.depthState = DepthAttachmentState(depth);
         target.key.depth = TextureFormat(record->format).format;
-        target.key.depthReadOnly = depth.readOnly;
+        target.key.depthReadOnly = !HasAnyAccess(target.depthState, ResourceAccess::DepthWrite);
         // 읽기 전용 깊이는 내용을 그대로 읽는다(clear하지 않는다, D3D와 같다).
         target.key.depthLoad =
             depth.readOnly ? VK_ATTACHMENT_LOAD_OP_LOAD : LoadOf(depth.depthLoad);

@@ -9,13 +9,14 @@ namespace rocks {
 //
 // 사용 예(호스트 — 쿠킹 명령 동안):
 //   MaterialShaderBundleTable bundles(allocator);
-//   MaterialCookRunBinding binding(MaterialCookShaderBundles(), &bundles, &rebuilder);
+//   MaterialCookRunBinding binding(MaterialCookShaderBundles(), &bundles, &rebuilder, formats);
 //   if (!binding.Bound()) { /* 다른 명령이 이미 걸었다 */ }
 class MaterialCookRunBinding {
 public:
     MaterialCookRunBinding(MaterialShaderBundles& source, MaterialShaderBundleTable* table,
-                           MaterialShaderSetRebuilder* rebuilder) noexcept
-        : source_(&source), bound_(static_cast<bool>(source.Bind(table, rebuilder))) {
+                           MaterialShaderSetRebuilder* rebuilder,
+                           Span<const shader::ShaderFormatFacts> formats = {}) noexcept
+        : source_(&source), bound_(static_cast<bool>(source.Bind(table, rebuilder, formats))) {
     }
 
     ~MaterialCookRunBinding() {

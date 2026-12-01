@@ -478,7 +478,7 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
     }
 
     if (clipToBounds_) {
-        auto clipped = list.PushClip(geometry_);
+        auto clipped = list.PushClip(ClipGeometry());
         if (!clipped) {
             return clipped;
         }
@@ -876,6 +876,10 @@ void Element::SetClipToBounds(bool enabled) noexcept {
 
     clipToBounds_ = enabled;
     InvalidatePaintPlan();
+}
+
+Geometry Element::ClipGeometry() const noexcept {
+    return geometry_;
 }
 
 bool Element::ClipsToBounds() const noexcept {

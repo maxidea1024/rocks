@@ -240,9 +240,22 @@ public:
     // 패키지다. 예:
     //   auto loaded = audio->LoadCookedClip(*clip, *package, assets, lease);
     // 오류: OpenStreamedBulk의 그 밖 오류(StaleHandle 등), LoadCooked 오류. 실패하면 clip의 앞
-    // 원본을 둔다. 게임 스레드 전용이다.
+    // 원본을 둔다. 그 뒤(같은 쿠킹 데이터라 건너뛴 때도) 후크가 할 일이 있으면 lease의 접근 범위
+    // 안에서 분류 로딩 동작을 구해 ApplyStreamLoadingBehavior를 부른다(오류: 분류를 찾지 못함,
+    // Retain 오류 — 다시 부르면 후크를 다시 건다). 게임 스레드 전용이다.
     Result<void> LoadCookedClip(SoundClip& clip, const Package& package, AssetManager& assets,
                                 const AssetLease& lease) noexcept;
+
+    // 로딩 동작의 청크 1 후크를 건다(3.46.5·3.46.10절 — LoadCookedClip이 부르고, 쿠킹 데이터를
+    // 다른 길로 올린 호스트도 부를 수 있다). categoryLoading은 분류 사슬의 로딩 동작이다(3.12절 —
+    // clip이 Inherited일 때 CVar 기본보다 먼저 본다). 실효 로딩 동작이 RetainOnLoad면 청크 1을
+    // 캐시에 고정하고 토큰을 clip에 둔다. PrimeOnLoad면 청크 1을 미리 읽는다(고정 없음 — 상한이면
+    // 거부). 캐시가 없거나(장치 없음), 상주 형태이거나, 청크가 하나이거나, 이미 토큰이 있으면
+    // 아무것도 하지 않는다. 오류: Retain 오류(로드 실패로 본다 — Warning 로그). 게임 스레드
+    // 전용이다.
+    Result<void> ApplyStreamLoadingBehavior(
+        SoundClip& clip,
+        SoundLoadingBehavior categoryLoading = SoundLoadingBehavior::Inherited) noexcept;
 
     // sidecar 청크 캐시 계수다(3.46.9절 — 장치가 없으면 0). 아무 스레드.
     AudioChunkCacheStats ChunkCacheStats() const noexcept;
@@ -326,6 +339,9 @@ private:
     Result<void> OpenDevice(Engine& engine) noexcept;
     // 청크 캐시를 만든다(audio.stream.cachekb — 3.46.4절 Boot 검사).
     Result<void> CreateChunkCache(Engine& engine, uint32 maxStreams) noexcept;
+    // 쿠킹 데이터를 올린다(LoadCookedClip의 sidecar 열기 + SoundClip::LoadCooked).
+    Result<void> LoadCookedData(SoundClip& clip, const Package& package, AssetManager& assets,
+                                const AssetLease& lease) noexcept;
     Result<void> StartControl() noexcept;
     Result<PlaybackHandle> Accept(const SoundSourceRef& sound, PlayOptions& options,
                                   AudioSceneId scene, const Placement& placement) noexcept;

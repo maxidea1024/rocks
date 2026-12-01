@@ -660,7 +660,7 @@ AssetId StageAsset(uint64 low) noexcept {
 // 고정 묶음 원천이다(16.5절 SSD87 — 실제 원천은 MaterialCook). 받은 패키지 수를 기록한다.
 class FixedBundleSource final : public MaterialShaderBundleSource {
 public:
-    Result<void> Collect(const CookArtifactRequest& request,
+    Result<void> Collect(const CookArtifactRequest& request, const ShaderTypeRegistry&,
                          MaterialShaderBundleSink& sink) noexcept override {
         ++calls;
         packages = request.packages.Size();

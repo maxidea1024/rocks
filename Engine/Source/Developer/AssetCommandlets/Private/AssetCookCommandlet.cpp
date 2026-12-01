@@ -451,7 +451,8 @@ bool ResolveEngineDirectory(const AssetCommandContext& command, CommandletOutput
 
     auto found = FindEngineDirectory(Span<char>(storage.Data(), storage.Size()));
     if (!found) {
-        failure = Fail(output, allocator, CookName, 1, "{}: Engine/Config: cannot find the engine",
+        failure = Fail(output, allocator, CookName, 1,
+                       "{}: Engine/Config: cannot find the engine (use --engine-dir=<dir>)",
                        ErrorCodeName(found.Error()));
         return false;
     }
@@ -604,8 +605,8 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
 
     EditSession session(command);
     Result<int32> failure = Result<int32>::Success(1);
-    if (!OpenSession(output, allocator, CookName, parsed.project, parsed.wait, true, session,
-                     failure)) {
+    if (!OpenSession(output, allocator, CookName, parsed.project, command.engineDirectory,
+                     parsed.wait, true, session, failure)) {
         return failure;
     }
 

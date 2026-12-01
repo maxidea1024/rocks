@@ -39,8 +39,9 @@ namespace rocks {
 class ROCKS_ENGINEAUDIO_API AudioChunkCache {
 public:
     // limitBytes가 0이면 InvalidArgument다. wake는 완료 뒤 울리는 깨우기 신호(디코드 서비스 —
-    // null이면 울리지 않는다)이고 캐시보다 오래 살아야 한다. allocator는 다른 스레드의 해제를
-    // 지원해야 한다.
+    // null이면 울리지 않는다)이고 Shutdown까지 살아야 한다(Shutdown이 놓는다). allocator는 다른
+    // 스레드의 해제를 지원해야 하고, Retain 토큰이 캐시 객체를 연장하므로 토큰을 쥔 clip이 모두
+    // 놓일 때까지(AssetManager 파괴까지) 살아야 한다.
     [[nodiscard]] static Result<SharedPtr<AudioChunkCache>>
     TryCreate(Allocator& allocator, uint64 limitBytes, platform::RealtimeWakeSignal* wake) noexcept;
 
@@ -54,7 +55,7 @@ public:
     // data의 index 청크를 얻는다(index ≥ 1 — 청크 0은 data.Chunk0()). Ready·Pending이면 사용 pin을
     // 쥔다. Failed는 pin이 없다(error: 읽기 오류, 할당 실패 OutOfMemory, Shutdown 뒤 ShuttingDown,
     // sidecar가 아닌 data·범위 밖 InvalidArgument).
-    audio::AudioChunkAcquire Acquire(const SoundStreamData& data, uint32 index,
+    audio::AudioChunkAcquire Acquire(const SharedPtr<const SoundStreamData>& data, uint32 index,
                                      audio::AudioChunkUrgency urgency) noexcept;
 
     // 이미 사용 pin을 쥔 항목의 상태를 본다(pin을 더하지 않는다). Pending이면 urgency로 우선순위를
@@ -67,7 +68,7 @@ public:
 
     // 미리 읽기다. pin이 참이면 미리 읽기 pin 하나를 쥐고 true를 돌려준다(그 뒤 ConvertPrefetch나
     // ReleasePrefetch로 놓는다). 거부(상한)·실패·Shutdown 뒤는 false다(pin 없음).
-    bool Prefetch(const SoundStreamData& data, uint32 index, bool pin) noexcept;
+    bool Prefetch(const SharedPtr<const SoundStreamData>& data, uint32 index, bool pin) noexcept;
 
     // 미리 읽기 pin을 사용 pin으로 바꾸고 상태를 본다(Poll과 같다).
     audio::AudioChunkAcquire ConvertPrefetch(const SoundStreamData& data, uint32 index,
@@ -75,6 +76,17 @@ public:
 
     // 미리 읽기 pin 하나를 놓는다.
     void ReleasePrefetch(const SoundStreamData& data, uint32 index) noexcept;
+
+    // 청크를 고정한다(RetainOnLoad — 3.46.10절). 없으면 Normal 우선순위로 읽기를 내고 상한을 넘어
+    // 할당할 수 있다. 고정한 Ready 항목은 내보내기·Trim에서 빠진다. 돌려준 토큰의 소멸이 고정을
+    // 푼다(Shutdown 뒤면 아무 일도 하지 않는다 — 토큰이 캐시 객체를 쥔다). 오류: 실패 항목의 error,
+    // 할당 실패 OutOfMemory, Shutdown 뒤 ShuttingDown, sidecar가 아닌 data·범위 밖 InvalidArgument.
+    [[nodiscard]] Result<SharedPtr<SoundStreamRetention>>
+    Retain(const SharedPtr<const SoundStreamData>& data, uint32 index) noexcept;
+
+    // 주인 없는 항목을 지운다(제어 묶음마다 — 3.46.10절): pin·고정·IO가 없고 만든 데이터가 이미
+    // 사라진 Ready 항목. 노드·payload 참조는 잠금 밖에서 놓는다.
+    void Trim() noexcept;
 
     // 새 요청을 막고 진행 읽기를 모두 취소·회수한 뒤 버퍼·payload 참조를 놓는다(멱등). 쥔 pin이
     // 남아 있어도 놓는다(오디오 종료 순서 5단계 — 재생 작업은 이미 회수됐다).
@@ -105,6 +117,11 @@ private:
         uint32 usePins = 0;
         uint32 prefetchPins = 0;
         uint32 ioPins = 0;
+        // Retain 고정 수와 생성 번호다(토큰이 같은 항목만 푼다 — 3.46.10절).
+        uint32 retains = 0;
+        uint64 generation = 0;
+        // 항목을 만든 데이터다(주인 없는 항목 판정 — Trim).
+        WeakPtr<const SoundStreamData> source;
         uint64 lastUse = 0;
         SoundReadPriority priority = SoundReadPriority::Normal;
         // 제출된(손잡이를 받은) 우선순위다.
@@ -127,14 +144,16 @@ private:
         SoundPayloadRead handle;
     };
 
+    class Retention;
+
     static void OnRead(void* context, ErrorCode error) noexcept;
 
     Entry* Find(uint64 serial, uint32 index) noexcept;
     // 새 항목을 만들어 목록에 넣고 byte를 예약한다(상한을 넘으면 내보낸다). overcommit이 거짓이고
     // 내보내도 모자라면 null(거부 — denials)이다. 할당 실패는 failure에 OutOfMemory를 두고
     // null이다.
-    Entry* Insert(const SoundStreamData& data, uint32 index, bool overcommit, ErrorCode& failure,
-                  Graveyard& graveyard) noexcept;
+    Entry* Insert(const SharedPtr<const SoundStreamData>& data, uint32 index, bool overcommit,
+                  ErrorCode& failure, Graveyard& graveyard) noexcept;
     // 상한 밑이 될 때까지 pin 없는 Ready를 LRU 순으로 뗀다.
     void Evict(uint64 needed, Graveyard& graveyard) noexcept;
     // 목록에서 떼어 graveyard에 넣는다(byte를 돌려준다).
@@ -142,6 +161,10 @@ private:
     // 실패 항목이고 지울 수 있으면 뗀다(Ready는 LRU 내보내기만 지운다).
     void Collect(Entry& entry, Graveyard& graveyard) noexcept;
     bool IsRemovable(const Entry& entry) const noexcept;
+    // 내보내기·Trim이 지울 수 있는 Ready 항목이다(IsRemovable이고 고정이 없다).
+    bool IsEvictable(const Entry& entry) const noexcept;
+    // 고정 하나를 내린다(토큰 소멸 — 같은 키·같은 생성 번호인 항목만).
+    void Unretain(uint64 serial, uint32 index, uint64 generation) noexcept;
     void Unlink(Entry& entry) noexcept;
     void UpdateOvercommit() noexcept;
     // 잠금 안에서 만든 항목의 버퍼를 할당하고 Read를 낸다(잠금 밖에서 부른다).
@@ -158,11 +181,15 @@ private:
     static void Bury(Allocator& allocator, Graveyard& graveyard) noexcept;
 
     Allocator& allocator_;
+    // 자기 공유 참조의 관찰자다(Retain 토큰이 캐시를 쥔다 — TryCreate가 둔다).
+    WeakPtr<AudioChunkCache> self_;
     platform::RealtimeWakeSignal* wake_ = nullptr;
     mutable platform::Mutex mutex_;
     platform::ConditionVariable settled_;
     Entry* head_ = nullptr;
     uint64 tick_ = 0;
+    // 마지막으로 준 항목 생성 번호다.
+    uint64 generations_ = 0;
     // 완료를 기다리는 읽기 수(submitting 또는 completed 아님)다.
     uint32 inFlight_ = 0;
     // Read를 부르는 중인 제출자 수다(Shutdown이 기다린다).

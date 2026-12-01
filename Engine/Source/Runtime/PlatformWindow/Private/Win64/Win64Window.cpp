@@ -13,6 +13,7 @@
 #include "../Common/ModifierLatch.h"
 #include "../Common/PointerLock.h"
 #include "../Common/PointerTouchMapping.h"
+#include "../Common/RawMouseDelta.h"
 #include "../Common/TextInputSession.h"
 #include "Win64TextServices.h"
 
@@ -312,14 +313,29 @@ constexpr usize WindowPendingEvents = 256;
 // OS 두 번 누르기 메시지의 누름 횟수다.
 constexpr uint8 DoubleClickCount = 2;
 
+// Raw Input 마우스 장치다(HID 사용 페이지 1 Generic Desktop·사용 2 Mouse).
+constexpr USHORT RawMouseUsagePage = 0x01;
+constexpr USHORT RawMouseUsage = 0x02;
+
 class Win64Window final : public Window {
+    // 등록한 그림 커서다(25.2절 — 그림은 복사해 두고 DPI가 바뀌면 다시 고른다).
+    struct CustomCursor {
+        input::MouseCursor shape = input::MouseCursor::Arrow;
+        Array<uint8> pixels;
+        Array<WindowIconImage> images;
+        Vec2 hotspot{};
+        HCURSOR handle = nullptr;
+    };
+
 public:
     explicit Win64Window(Allocator& allocator) noexcept
-        : pending_(allocator), textServices_(allocator, textInput_) {
+        : customCursors_(allocator), allocator_(allocator), pending_(allocator),
+          textServices_(allocator, textInput_) {
     }
 
     ~Win64Window() override {
         Unlink();
+        StopRawInput();
         ReleaseMouseClip();
         // TSF 문서를 창보다 먼저 뗀다(창 문서 연결을 되돌린다).
         textServices_.Shutdown();
@@ -335,6 +351,12 @@ public:
 
         if (smallIcon_ != nullptr) {
             DestroyIcon(smallIcon_);
+        }
+
+        for (CustomCursor& custom : customCursors_) {
+            if (custom.handle != nullptr) {
+                DestroyCursor(custom.handle);
+            }
         }
     }
 
@@ -355,8 +377,10 @@ public:
         return above ? *above : *largest;
     }
 
-    // straight alpha RGBA 그림으로 HICON을 만든다(32비트 BGRA DIB + 빈 mask). 실패면 nullptr다.
-    static HICON MakeIcon(const WindowIconImage& image) noexcept {
+    // straight alpha RGBA 그림으로 HICON을 만든다(32비트 BGRA DIB + 빈 mask). cursor면 hotspot
+    // (화소)을 가진 커서다(25.2절). 실패면 nullptr다.
+    static HICON MakeIcon(const WindowIconImage& image, bool cursor = false, DWORD hotspotX = 0,
+                          DWORD hotspotY = 0) noexcept {
         BITMAPV5HEADER header{};
         header.bV5Size = sizeof(header);
         header.bV5Width = static_cast<LONG>(image.width);
@@ -390,7 +414,7 @@ public:
                                     1, 1, nullptr);
         HICON icon = nullptr;
         if (mask != nullptr) {
-            ICONINFO info{TRUE, 0, 0, mask, color};
+            ICONINFO info{cursor ? FALSE : TRUE, hotspotX, hotspotY, mask, color};
             icon = CreateIconIndirect(&info);
             DeleteObject(mask);
         }
@@ -428,6 +452,103 @@ public:
         SendMessageW(window_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
         bigIcon_ = big;
         smallIcon_ = small;
+    }
+
+    Result<void> SetCursorImages(input::MouseCursor shape, Span<const WindowIconImage> images,
+                                 Vec2 hotspotFraction) noexcept override {
+        AssertOwnerThread();
+        if (images.IsEmpty() || !AreWindowIconsValid(images) || !hotspotFraction.IsFinite() ||
+            hotspotFraction.x < 0 || hotspotFraction.x > 1 || hotspotFraction.y < 0 ||
+            hotspotFraction.y > 1 || shape > input::LastMouseCursor) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        CustomCursor* custom = nullptr;
+        for (CustomCursor& entry : customCursors_) {
+            if (entry.shape == shape) {
+                custom = &entry;
+            }
+        }
+
+        if (custom == nullptr) {
+            auto added = customCursors_.TryPushBack(CustomCursor{
+                shape, Array<uint8>(allocator_), Array<WindowIconImage>(allocator_), {}, nullptr});
+            if (!added) {
+                return added;
+            }
+
+            custom = &customCursors_[customCursors_.Size() - 1];
+        }
+
+        // 그림을 복사한다(DPI가 바뀌면 다시 고른다).
+        usize total = 0;
+        for (const WindowIconImage& image : images) {
+            total += image.rgba.Size();
+        }
+
+        if (!custom->pixels.TryResize(total) || !custom->images.TryResize(images.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        usize offset = 0;
+        for (usize i = 0; i < images.Size(); ++i) {
+            for (usize b = 0; b < images[i].rgba.Size(); ++b) {
+                custom->pixels[offset + b] = images[i].rgba[b];
+            }
+
+            custom->images[i] = {
+                images[i].width, images[i].height,
+                Span<const uint8>(custom->pixels.Data() + offset, images[i].rgba.Size())};
+            offset += images[i].rgba.Size();
+        }
+
+        custom->hotspot = hotspotFraction;
+        if (!RebuildCustomCursor(*custom)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        // 지금 그 모양이면 새 그림으로 바꿔 보인다.
+        if (cursorShape_ == shape) {
+            cursorShape_ = input::MouseCursor::Arrow;
+            SetMouseCursor(shape);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 창 DPI의 커서 크기에 맞는 그림으로 커서를 다시 만든다. 실패면 앞의 커서를 남기고 false다.
+    bool RebuildCustomCursor(CustomCursor& custom) noexcept {
+        const UINT dpi = window_ != nullptr ? GetDpiForWindow(window_) : 0;
+        const int target =
+            GetSystemMetricsForDpi(SM_CXCURSOR, dpi != 0 ? dpi : USER_DEFAULT_SCREEN_DPI);
+        const WindowIconImage& image = PickIcon(custom.images.View(), target);
+        const auto hotspotX =
+            static_cast<DWORD>(custom.hotspot.x * static_cast<float>(image.width - 1) + 0.5f);
+        const auto hotspotY =
+            static_cast<DWORD>(custom.hotspot.y * static_cast<float>(image.height - 1) + 0.5f);
+        HICON made = MakeIcon(image, true, hotspotX, hotspotY);
+        if (made == nullptr) {
+            Log::Warning(LogPlatformWindow, "Could not create a cursor image (error {Error})",
+                         static_cast<uint64>(GetLastError()));
+            return false;
+        }
+
+        if (custom.handle != nullptr) {
+            DestroyCursor(custom.handle);
+        }
+
+        custom.handle = made;
+        return true;
+    }
+
+    const CustomCursor* FindCustomCursor(input::MouseCursor shape) const noexcept {
+        for (const CustomCursor& custom : customCursors_) {
+            if (custom.shape == shape && custom.handle != nullptr) {
+                return &custom;
+            }
+        }
+
+        return nullptr;
     }
 
     // 이 스레드의 OS 메시지를 모두 디스패치한다. 창 프로시저가 입력을 그 창의 대기 큐에 넣는다.
@@ -708,7 +829,23 @@ public:
             break;
         }
 
-        HCURSOR cursor = LoadCursorW(nullptr, resource);
+        HCURSOR cursor = nullptr;
+        if (const CustomCursor* custom = FindCustomCursor(shape)) {
+            cursor = custom->handle;
+        } else if (shape == input::MouseCursor::EyeDropper) {
+            // 그림이 없으면 십자다(25.2절 — 창마다 한 번 알린다).
+            if (!eyeDropperFallbackLogged_) {
+                eyeDropperFallbackLogged_ = true;
+                Log::Info(LogPlatformWindow, "EyeDropper cursor has no image; using Crosshair");
+            }
+
+            resource = reinterpret_cast<LPCWSTR>(IDC_CROSS);
+        }
+
+        if (cursor == nullptr) {
+            cursor = LoadCursorW(nullptr, resource);
+        }
+
         if (!cursor) {
             return;
         }
@@ -750,6 +887,22 @@ public:
     Result<void> LockPointer(float x, float y) noexcept override {
         AssertOwnerThread();
         pointerLock_.Lock(x, y);
+        // 잠근 동안 이동량은 Raw Input이다(23.5절 — UE high precision mouse: OS 가속·원격
+        // 데스크톱의 커서 되돌림 다툼이 없다). 등록이 실패하면 원인을 남기고 되돌림 방식이다.
+        rawDelta_.Reset();
+        if (!rawInputActive_) {
+            const RAWINPUTDEVICE device{RawMouseUsagePage, RawMouseUsage, 0, window_};
+            if (RegisterRawInputDevices(&device, 1, sizeof(device))) {
+                rawInputActive_ = true;
+            } else {
+                Log::Warning(LogPlatformWindow,
+                             "Raw mouse input is unavailable (error {Error}); measuring locked "
+                             "drags by recentering the cursor",
+                             static_cast<uint64>(GetLastError()));
+            }
+        }
+
+        ApplyMouseClip();
         RefreshCursorOverClient();
         return Result<void>::Success();
     }
@@ -761,7 +914,55 @@ public:
         }
 
         pointerLock_.Unlock();
+        StopRawInput();
+        ApplyMouseClip();
         RefreshCursorOverClient();
+    }
+
+    // WM_INPUT 마우스 표본을 잠근 이동량으로 낸다. 절대 좌표(원격 데스크톱·펜)는 화면 픽셀로
+    // 바꿔 직전과의 차이다.
+    void HandleRawMouse(HRAWINPUT handle) noexcept {
+        RAWINPUT raw{};
+        UINT size = sizeof(raw);
+        if (GetRawInputData(handle, RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) ==
+                static_cast<UINT>(-1) ||
+            raw.header.dwType != RIM_TYPEMOUSE) {
+            return;
+        }
+
+        const RAWMOUSE& mouse = raw.data.mouse;
+        const bool absolute = (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0;
+        float x = static_cast<float>(mouse.lLastX);
+        float y = static_cast<float>(mouse.lLastY);
+        if (absolute) {
+            const bool virtualDesktop = (mouse.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
+            x = RawMouseDelta::ToScreen(
+                static_cast<int32>(mouse.lLastX),
+                virtualDesktop ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0,
+                GetSystemMetrics(virtualDesktop ? SM_CXVIRTUALSCREEN : SM_CXSCREEN));
+            y = RawMouseDelta::ToScreen(
+                static_cast<int32>(mouse.lLastY),
+                virtualDesktop ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0,
+                GetSystemMetrics(virtualDesktop ? SM_CYVIRTUALSCREEN : SM_CYSCREEN));
+        }
+
+        float dx = 0;
+        float dy = 0;
+        if (rawDelta_.Feed(absolute, x, y, dx, dy)) {
+            Push(input::InputEvent::MouseMoveRelative(pointerLock_.AnchorX(),
+                                                      pointerLock_.AnchorY(), dx, dy));
+        }
+    }
+
+    // 잠금 Raw Input 등록을 지운다(창마다 하나 — 23.5절).
+    void StopRawInput() noexcept {
+        if (!rawInputActive_) {
+            return;
+        }
+
+        const RAWINPUTDEVICE device{RawMouseUsagePage, RawMouseUsage, RIDEV_REMOVE, nullptr};
+        (void)RegisterRawInputDevices(&device, 1, sizeof(device));
+        rawInputActive_ = false;
     }
 
     Result<void> SetCursorPosition(float x, float y) noexcept override {
@@ -1710,6 +1911,17 @@ private:
             dpiScale_ =
                 static_cast<float>(LOWORD(wParam)) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
             dpiChanged_ = true;
+            // 등록한 그림 커서를 새 DPI 크기로 다시 고른다(25.2절).
+            for (CustomCursor& custom : customCursors_) {
+                (void)RebuildCustomCursor(custom);
+            }
+
+            if (FindCustomCursor(cursorShape_) != nullptr) {
+                const input::MouseCursor shape = cursorShape_;
+                cursorShape_ = input::MouseCursor::Arrow;
+                SetMouseCursor(shape);
+            }
+
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
             if (suggested != nullptr) {
                 SetWindowPos(window_, nullptr, suggested->left, suggested->top,
@@ -1931,8 +2143,13 @@ private:
                     return 0;
                 }
 
-                // 잠금 중: 이동량을 싣고 커서를 잠금 자리로 되돌린다. 되돌림이 만든 이동은
-                // 이동량 0이라 내지 않는다(23.5절).
+                // Raw Input 잠금이면 이동량은 WM_INPUT이 낸다(커서는 잠금 자리에 갇혀 있다).
+                if (rawInputActive_) {
+                    return 0;
+                }
+
+                // 되돌림 방식(Raw Input을 못 쓸 때): 이동량을 싣고 커서를 잠금 자리로 되돌린다.
+                // 되돌림이 만든 이동은 이동량 0이라 내지 않는다(23.5절).
                 const PointerLockMove move = pointerLock_.Move(x, y);
                 if (move.warp) {
                     (void)WarpCursor(move.x, move.y);
@@ -1945,6 +2162,13 @@ private:
             }
 
             return 0;
+        case WM_INPUT:
+            // 잠근 끌기의 원시 마우스 이동량이다(23.5절). 끝에 DefWindowProc이 정리한다.
+            if (pointerLock_.IsLocked() && rawInputActive_) {
+                HandleRawMouse(reinterpret_cast<HRAWINPUT>(lParam));
+            }
+
+            break;
         case WM_LBUTTONDBLCLK:
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP:
@@ -2085,6 +2309,20 @@ private:
     // 잠금이 켜져 있고 초점이 있으며 최소화되지 않았으면 client 영역(화면 좌표)에 가두고, 아니면
     // 이 창이 건 잠금을 푼다(Docs/Design/UiToolkit 21.3절).
     void ApplyMouseClip() noexcept {
+        // Raw Input으로 잠근 동안은 커서를 잠금 자리 1 px에 가둔다(이동마다 되돌리지 않는다).
+        if (pointerLock_.IsLocked() && rawInputActive_ && focused_ && !minimized_) {
+            POINT anchor{static_cast<LONG>(pointerLock_.AnchorX()),
+                         static_cast<LONG>(pointerLock_.AnchorY())};
+            if (ClientToScreen(window_, &anchor)) {
+                const RECT spot{anchor.x, anchor.y, anchor.x + 1, anchor.y + 1};
+                if (ClipCursor(&spot)) {
+                    clipping_ = true;
+                }
+
+                return;
+            }
+        }
+
         RECT client{};
         POINT corners[2]{};
         if (mouseLocked_ && focused_ && !minimized_ && GetClientRect(window_, &client)) {
@@ -2142,9 +2380,15 @@ private:
     bool clipping_ = false;
     // 끄는 동안 커서를 붙여 두는 잠금이다(23.5절 — LockPointer).
     PointerLock pointerLock_;
+    // 잠근 동안 Raw Input 마우스를 이 창에 등록했는지와 이동량 계산이다(23.5절).
+    bool rawInputActive_ = false;
+    RawMouseDelta rawDelta_;
     // 창에 건 OS 아이콘이다(19.6절 — 없으면 nullptr).
     HICON bigIcon_ = nullptr;
     HICON smallIcon_ = nullptr;
+    // 등록한 그림 커서(25.2절)와 그림 없는 스포이드를 알렸는지다.
+    Array<CustomCursor> customCursors_;
+    bool eyeDropperFallbackLogged_ = false;
     // 누름을 보고한 modifier다(23.5a절 — 놓친 뗌 보정).
     ModifierLatch modifiers_;
     // UI가 게시한 영역 지도다(OS 질의가 다른 스레드에서 와도 읽도록 잠금 아래 둔다).
@@ -2163,6 +2407,7 @@ private:
     bool active_ = false;
     input::MouseCursor cursorShape_ = input::MouseCursor::Arrow;
     HINSTANCE instance_ = nullptr;
+    Allocator& allocator_;
     input::InputQueue pending_;
     TextInputSession textInput_;
     // TSF 연결이다(22.13절 — textInput_ 뒤에 둔다: 그 기록 세션을 쓴다).

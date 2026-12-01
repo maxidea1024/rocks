@@ -27,7 +27,9 @@ struct CookDiagnostic {
     // 대상 에셋(참조자)과 원인 에셋(의존)이다. 모르면 null이다.
     AssetId asset{};
     AssetId related{};
-    // 설정·인자 항목의 순번이다(InvalidPath·NeverCookReferenced의 alwaysCook·인자 경로, 그 밖 0).
+    // 설정·인자 항목의 순번(InvalidPath·NeverCookReferenced의 alwaysCook·인자 경로) 또는 처리기
+    // 실패 detail(u32 최대로 포화 — 예: MaterialTranslationFailed의 첫 오류 코드)이다. 그 밖은
+    // 0이다.
     uint32 setting = 0;
     // 원인 오류다(콘텐츠 해시의 파일 오류 등 — 없으면 None, A4c).
     ErrorCode error = ErrorCode::None;

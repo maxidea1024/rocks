@@ -11,9 +11,9 @@ StyleSet::StyleSet(Allocator& allocator) noexcept
       comboButtons_(allocator), comboBoxes_(allocator), dockTabs_(allocator),
       editableTexts_(allocator), editableTextBoxes_(allocator), menuBars_(allocator),
       menus_(allocator), progressBars_(allocator), scrollBars_(allocator), sliders_(allocator),
-      spinBoxes_(allocator), tableRows_(allocator), texts_(allocator), toolTips_(allocator),
-      windows_(allocator), brushes_(allocator), colors_(allocator), floats_(allocator),
-      margins_(allocator) {
+      spinBoxes_(allocator), colorPickers_(allocator), tableRows_(allocator), texts_(allocator),
+      toolTips_(allocator), windows_(allocator), brushes_(allocator), colors_(allocator),
+      floats_(allocator), margins_(allocator) {
 }
 
 template <typename T>
@@ -134,6 +134,15 @@ Result<void> StyleSet::SetValue(StringView name, const SpinBoxStyle& value) noex
 
 const SpinBoxStyle* StyleSet::FindValue(StringView name, const SpinBoxStyle*) const noexcept {
     return Lookup(spinBoxes_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const ColorPickerStyle& value) noexcept {
+    return Store(colorPickers_, name, value);
+}
+
+const ColorPickerStyle* StyleSet::FindValue(StringView name,
+                                            const ColorPickerStyle*) const noexcept {
+    return Lookup(colorPickers_, name);
 }
 
 Result<void> StyleSet::SetValue(StringView name, const TableRowStyle& value) noexcept {
@@ -348,6 +357,11 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
     if (added) {
         added = styles.Set<SpinBoxStyle>("NumericEntrySpinBox_Dark",
                                          DefaultDarkNumericEntrySpinBoxStyle());
+    }
+
+    // 색 선택 부품 묶음이다(UE "ColorPicker.*" 키들 — 25.2절).
+    if (added) {
+        added = styles.Set<ColorPickerStyle>("ColorPicker", DefaultColorPickerStyle());
     }
 
     if (added) {

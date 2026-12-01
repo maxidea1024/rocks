@@ -245,6 +245,64 @@ TEST(CookTargets_NeverCook) {
     CHECK(!out.HasErrors());
 }
 
+// 마운트 전체 경로는 그 마운트만이다(Docs/Design/AssetSystem 4.7절): `/Game/`은 `/Engine` 에셋을,
+// `/Engine/`은 `/Game` 에셋을 걸지 않는다(alwaysCook·neverCook·PrimaryAsset 디렉터리 모두). 의존은
+// 마운트를 넘어 따라간다. `/Engine` 디렉터리·에셋 경로도 받는다.
+TEST(CookTargets_MountScopedAll) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene scene(env, true);
+    constexpr uint64 MapId = 210;
+    constexpr uint64 PropId = 211;
+    constexpr uint64 MaterialId = 220;
+    constexpr uint64 FontId = 221;
+    const Dep mapDeps[] = {{MaterialId, K::Hard}};
+    const Node nodes[] = {{"Project/Content/Maps/L.rasset", MapId, NodeType::Test, mapDeps},
+                          {"Project/Content/Props/A.rasset", PropId},
+                          {"Engine/Content/Materials/M.rasset", MaterialId},
+                          {"Engine/Content/Fonts/F.rasset", FontId}};
+    REQUIRE(scene.Build(nodes));
+    REQUIRE(scene.index.Count() == 4 && scene.index.Diagnostics().IsEmpty());
+    CookTargetSet out(env.allocator);
+
+    // `/Game/` 전체는 Game 에셋과 그 의존(엔진 머티리얼)이다 — 엔진 Fonts는 아니다.
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 game[] = {MapId, PropId, MaterialId};
+    CHECK(SameTargets(out, game) && out.diagnostics.IsEmpty());
+
+    // `/Engine/` 전체.
+    scene.ResetSettings();
+    REQUIRE(Push(scene.settings.alwaysCook, "/engine/"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 engine[] = {MaterialId, FontId};
+    CHECK(SameTargets(out, engine) && out.diagnostics.IsEmpty());
+
+    // NeverCook `/Engine/`은 `/Game/` 뿌리를 빼지 않는다(Hard 의존 대상만 오류).
+    scene.ResetSettings();
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/Props/"));
+    REQUIRE(Push(scene.settings.neverCook, "/Engine/"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 props[] = {PropId};
+    CHECK(SameTargets(out, props) && out.diagnostics.IsEmpty());
+
+    // NeverCook `/Game/`은 `/Engine` 에셋 경로를 빼지 않는다.
+    scene.ResetSettings();
+    REQUIRE(Push(scene.settings.alwaysCook, "/Engine/Materials/M"));
+    REQUIRE(Push(scene.settings.neverCook, "/Game/"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 material[] = {MaterialId};
+    CHECK(SameTargets(out, material) && out.diagnostics.IsEmpty());
+
+    // PrimaryAsset 규칙의 `/Engine/` 디렉터리.
+    scene.ResetSettings();
+    const StringView engineRule[] = {"/Engine/"};
+    REQUIRE(AddRule(scene.settings, "TestAsset", engineRule));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    CHECK(SameTargets(out, engine) && out.diagnostics.IsEmpty());
+    CHECK(TargetOf(out, MaterialId)->primary && TargetOf(out, FontId)->primary);
+}
+
 // EditorOnly 에셋(대표 타입이 EditorOnly 클래스 — 결정 4, A4e2b)은 NeverCook과 같은 규칙이다:
 // alwaysCook이 직접 가리키면 경고 NeverCookReferenced(디렉터리 아래 둘 모두), Hard·bundle 참조는
 // 오류, Soft 설정에서 Soft로만 닿으면 제외 목록, PrimaryAsset 규칙으로만 닿으면 진단 없이 뺀다.

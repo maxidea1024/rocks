@@ -51,6 +51,12 @@ using uint8 = std::uint8_t;
 #define PLATFORM_CACHE_LINE_SIZE 64
 #define IMAGECORE_API
 
+// UE Swap(Templates/UnrealTemplate.h).
+template <class T>
+void Swap(T& a, T& b) {
+    std::swap(a, b);
+}
+
 #undef PI
 constexpr float PI = 3.1415926535897932f;
 constexpr float SMALL_NUMBER = 1.e-8f;
@@ -112,6 +118,34 @@ struct FMath {
 
     static float Abs(float value) {
         return fabsf(value);
+    }
+
+    // UE RoundToInt(float) = FloorToInt32(F + 0.5f), CeilToInt·TruncToInt32(float).
+    static int32 RoundToInt(float value) {
+        return static_cast<int32>(floorf(value + 0.5f));
+    }
+
+    static int32 CeilToInt(float value) {
+        return static_cast<int32>(ceilf(value));
+    }
+
+    static int32 TruncToInt32(float value) {
+        return static_cast<int32>(value);
+    }
+
+    // UE GridSnap(int)(UnrealMathUtility.h 685 — 정수 나눗셈).
+    static int32 GridSnap(int32 location, int32 grid) {
+        return grid == 0 ? location : ((location + grid / 2) / grid) * grid;
+    }
+
+    static int32 GreatestCommonDivisor(int32 a, int32 b) {
+        while (b != 0) {
+            const int32 t = b;
+            b = a % b;
+            a = t;
+        }
+
+        return a;
     }
 
     // UE GenericPlatformMath.cpp 88–98.
@@ -244,6 +278,63 @@ struct FLinearColor {
 
 inline const FLinearColor FLinearColor::Transparent(0.0f, 0.0f, 0.0f, 0.0f);
 
+// UE Color.h 530: Scalar · Color.
+inline FLinearColor operator*(float scalar, const FLinearColor& color) {
+    return FLinearColor(color.R * scalar, color.G * scalar, color.B * scalar, color.A * scalar);
+}
+
+// UE FVector(double — NormalizeMip의 GetSafeNormal, Vector.h 2058–2073)와 FVector3f::Size(√((x² +
+// y²) + z²)).
+struct FVector {
+    double X = 0.0;
+    double Y = 0.0;
+    double Z = 0.0;
+
+    FVector(double x, double y, double z) : X(x), Y(y), Z(z) {
+    }
+
+    FVector GetSafeNormal(double tolerance, const FVector& resultIfZero) const {
+        const double squareSum = X * X + Y * Y + Z * Z;
+        if (squareSum == 1.f) {
+            return *this;
+        } else if (squareSum < tolerance) {
+            return resultIfZero;
+        }
+
+        const double scale = 1.0 / std::sqrt(squareSum);
+        return FVector(X * scale, Y * scale, Z * scale);
+    }
+};
+
+struct FVector3f {
+    float X = 0.0f;
+    float Y = 0.0f;
+    float Z = 0.0f;
+
+    FVector3f(float x, float y, float z) : X(x), Y(y), Z(z) {
+    }
+
+    float Size() const {
+        return sqrtf(X * X + Y * Y + Z * Z);
+    }
+};
+
+constexpr float UE_SMALL_NUMBER = SMALL_NUMBER;
+
+// UE ECompositeTextureMode(값 그대로).
+enum ECompositeTextureMode {
+    CTM_Disabled,
+    CTM_NormalRoughnessToRed,
+    CTM_NormalRoughnessToGreen,
+    CTM_NormalRoughnessToBlue,
+    CTM_NormalRoughnessToAlpha,
+};
+
+inline int32 ImageParallelForComputeNumJobsForPixels(int64& pixelsPerJob, int64 pixels) {
+    pixelsPerJob = pixels;
+    return 1;
+}
+
 struct FVector4f {
     float X = 0.0f;
     float Y = 0.0f;
@@ -368,12 +459,29 @@ struct FImage {
         RawData.Items.assign(static_cast<size_t>(x * y * slices) * sizeof(FLinearColor), 0);
     }
 
-    FLinearColor* AsRGBA32F() {
-        return reinterpret_cast<FLinearColor*>(RawData.Items.data());
-    }
+    // UE AsRGBA32F(TArrayView64)처럼 []·GetData를, probe 본문처럼 포인터 변환·->를 둘 다 받는다.
+    struct ColorSpan {
+        FLinearColor* Data;
 
-    const FLinearColor* AsRGBA32F() const {
-        return reinterpret_cast<const FLinearColor*>(RawData.Items.data());
+        FLinearColor& operator[](int64 index) const {
+            return Data[index];
+        }
+
+        FLinearColor* GetData() const {
+            return Data;
+        }
+
+        FLinearColor* operator->() const {
+            return Data;
+        }
+
+        operator FLinearColor*() const {
+            return Data;
+        }
+    };
+
+    ColorSpan AsRGBA32F() const {
+        return ColorSpan{reinterpret_cast<FLinearColor*>(const_cast<uint8*>(RawData.Items.data()))};
     }
 
     int64 GetNumPixels() const {
@@ -382,6 +490,15 @@ struct FImage {
 
     int64 GetSliceNumPixels() const {
         return SizeX * SizeY;
+    }
+
+    void Swap(FImage& other) {
+        std::swap(*this, other);
+    }
+
+    void CopyTo(FImage& dest, ERawImageFormat::Type format, EGammaSpace gamma) const {
+        check(format == ERawImageFormat::RGBA32F && gamma == EGammaSpace::Linear);
+        dest = *this;
     }
 };
 
@@ -428,9 +545,8 @@ struct FImageView {
     FImageView() = default;
 
     FImageView(const FImage& image)
-        : SizeX(image.SizeX), SizeY(image.SizeY), NumSlices(image.NumSlices),
-          Format(image.Format), GammaSpace(image.GammaSpace),
-          RawData(const_cast<uint8*>(image.RawData.Items.data())) {
+        : SizeX(image.SizeX), SizeY(image.SizeY), NumSlices(image.NumSlices), Format(image.Format),
+          GammaSpace(image.GammaSpace), RawData(const_cast<uint8*>(image.RawData.Items.data())) {
     }
 
     int64 GetNumPixels() const {
@@ -442,8 +558,59 @@ struct FImageView {
     }
 };
 
+// UE ImageCore.h EResizeImageFilter(값 그대로)와 ENUM_CLASS_FLAGS 연산.
+enum class EResizeImageFilter : uint32 {
+    Default = 0,
+    PointSample,
+    Box,
+    Triangle,
+    CubicGaussian,
+    CubicSharp,
+    CubicMitchell,
+    AdaptiveSharp,
+    AdaptiveSmooth,
+    MitchellOneQuarter,
+    MitchellOneSixth,
+    MitchellNegOneSixth,
+    MitchellNegOneThird,
+    Lanczos4,
+    Lanczos5,
+    WithoutFlagsMask = 63,
+    Flag_WrapX = 64,
+    Flag_WrapY = 128,
+    Flag_AlphaWeighted = 256,
+};
+
+inline EResizeImageFilter operator&(EResizeImageFilter a, EResizeImageFilter b) {
+    return static_cast<EResizeImageFilter>(static_cast<uint32>(a) & static_cast<uint32>(b));
+}
+
+// UE ETextureDownscaleOptions(값 그대로).
+enum class ETextureDownscaleOptions : uint8 {
+    Default,
+    Unfiltered,
+    SimpleAverage,
+    Sharpen0,
+    Sharpen1,
+    Sharpen2,
+    Sharpen3,
+    Sharpen4,
+    Sharpen5,
+    Sharpen6,
+    Sharpen7,
+    Sharpen8,
+    Sharpen9,
+    Sharpen10,
+};
+
 // UE ImageParallelFor.h의 행 처리(직렬 — 행 순서대로, RGBA32F만).
 namespace FImageCore {
+
+using ::EResizeImageFilter;
+
+// UE ResizeImageAllocDest(RGBA32F 갈래 — probe 본문이 stb_image_resize2로 정의한다).
+void ResizeImageAllocDest(const FImageView& source, FImage& dest, int32 sizeX, int32 sizeY,
+                          EResizeImageFilter filter);
 
 enum class ProcessLinearPixelsAction {
     ReadOnly,
@@ -585,6 +752,11 @@ inline VectorRegister4Float MakeVectorRegisterFloatMask(uint32 x, uint32 y, uint
 inline VectorRegister4Float VectorAdd(const VectorRegister4Float& a,
                                       const VectorRegister4Float& b) {
     return {{a.V[0] + b.V[0], a.V[1] + b.V[1], a.V[2] + b.V[2], a.V[3] + b.V[3]}};
+}
+
+inline VectorRegister4Float VectorSubtract(const VectorRegister4Float& a,
+                                           const VectorRegister4Float& b) {
+    return {{a.V[0] - b.V[0], a.V[1] - b.V[1], a.V[2] - b.V[2], a.V[3] - b.V[3]}};
 }
 
 inline VectorRegister4Float VectorMultiply(const VectorRegister4Float& a,
@@ -733,6 +905,8 @@ struct FTextureBuildSettings {
     bool bHasColorSpaceDefinition = false;
     bool bReplicateRed = false;
     bool bComputeBokehAlpha = false;
+    float Downscale = 1.0f;
+    uint8 DownscaleOptions = 0;
 };
 
 struct ITextureCompressorModule {

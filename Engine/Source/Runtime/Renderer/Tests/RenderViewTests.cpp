@@ -7,6 +7,8 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
@@ -559,6 +561,161 @@ TEST(SceneVisibility_ParallelMatchesSerialReference) {
     }
 
     scene.Clear(meshes);
+}
+
+// 시험 8(22.9절 RA8, 개정 29): velocity 묶음은 이어지는 view의 움직인 행만이다. 처음 프레임은 없다.
+// 이동(1 cm)은 들고, 허용 오차(1e-4) 이하 이동·teleport는 뺀다. 이동 다음 프레임(갱신 없음)과 cut
+// 프레임은 없다.
+TEST(Renderer_VelocityBatchesHoldMovingRowsOnly) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    TestMesh mesh;
+    const RenderMeshAdd meshAdd{RenderMeshId{SlotHandle{0, 1}}, mesh.desc};
+    const RenderInstanceAdd adds[] = {{RenderInstanceId{SlotHandle{0, 1}},
+                                       InstanceAt(Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)))},
+                                      {RenderInstanceId{SlotHandle{1, 1}},
+                                       InstanceAt(Mat4d::Translation(Vec3d(600.0, 100.0, 0.0)))},
+                                      {RenderInstanceId{SlotHandle{2, 1}},
+                                       InstanceAt(Mat4d::Translation(Vec3d(700.0, -100.0, 0.0)))}};
+    ViewDesc view = PerspectiveView();
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = Span<const ViewDesc>(&view, 1);
+    packet.changes.meshAdds = Span<const RenderMeshAdd>(&meshAdd, 1);
+    packet.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+    REQUIRE(renderer.Views().Size() == 1);
+    CHECK(renderer.Views()[0].historyReset);
+    CHECK(!renderer.Views()[0].batches.IsEmpty());
+    CHECK(renderer.Views()[0].velocityBatches.IsEmpty());
+
+    const Vec3d movedTo(500.0, 1.0, 0.0);
+    const Vec3d nudgedTo(600.0, 100.00001, 0.0);
+    const Vec3d teleportedTo(700.0, -50.0, 0.0);
+    const render::RenderInstanceTransform moves[] = {
+        {adds[0].id, Mat4d::Translation(movedTo), movedTo, false},
+        {adds[1].id, Mat4d::Translation(nudgedTo), nudgedTo, false},
+        {adds[2].id, Mat4d::Translation(teleportedTo), teleportedTo, true}};
+    packet.changes = render::SceneChangeList{};
+    packet.changes.transforms = moves;
+    REQUIRE(renderer.ApplyFrame(packet, 2));
+    const RenderScene& scene = *renderer.FindScene(Scene);
+    CHECK(render::IsInstanceMoving(scene, 0));
+    CHECK(!render::IsInstanceMoving(scene, 1));
+    CHECK(!render::IsInstanceMoving(scene, 2));
+    const render::RenderViewResult& moved = renderer.Views()[0];
+    CHECK(!moved.historyReset);
+    REQUIRE(moved.velocityBatches.Size() == 1);
+    CHECK(moved.velocityBatches[0].pass == render::MeshPass::Velocity);
+    REQUIRE(moved.velocityBatches[0].count == 1);
+    CHECK(renderer.InstanceIndices()[moved.velocityBatches[0].offset] ==
+          renderer.FindGpuScene(Scene)->GpuRowOf(0));
+
+    // 이동 다음 프레임: 이전 = 현재.
+    packet.changes = render::SceneChangeList{};
+    REQUIRE(renderer.ApplyFrame(packet, 3));
+    CHECK(!renderer.Views()[0].historyReset);
+    CHECK(!render::IsInstanceMoving(*renderer.FindScene(Scene), 0));
+    CHECK(renderer.Views()[0].velocityBatches.IsEmpty());
+
+    // cut: 움직여도 velocity 묶음이 없다.
+    view.cut = true;
+    const Vec3d cutTo(500.0, 50.0, 0.0);
+    const render::RenderInstanceTransform cutMove[] = {
+        {adds[0].id, Mat4d::Translation(cutTo), cutTo, false}};
+    packet.changes.transforms = cutMove;
+    REQUIRE(renderer.ApplyFrame(packet, 4));
+    CHECK(renderer.Views()[0].historyReset);
+    CHECK(render::IsInstanceMoving(*renderer.FindScene(Scene), 0));
+    CHECK(renderer.Views()[0].velocityBatches.IsEmpty());
+}
+
+// 시험 9(22.9절, 개정 29 리뷰): velocity 묶음의 경계. 성분 차가 정확히 1e-4인 이동은 빼고(UE
+// FMatrix::Equals와 같은 엄격한 >), 회전만 바뀐 행은 든다. GPU 행이 없는(용량 초과로 대기 중인)
+// 행은 움직여도 넣지 않는다. cut 다음 프레임은 이어짐이 다시 시작돼 움직인 행을 넣는다.
+TEST(Renderer_VelocityBatchBoundaries) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    desc.gpuSceneCapacity = 3;
+    Renderer renderer(allocator, desc);
+    TestMesh mesh;
+    const RenderMeshAdd meshAdd{RenderMeshId{SlotHandle{0, 1}}, mesh.desc};
+    const RenderInstanceAdd adds[] = {{RenderInstanceId{SlotHandle{0, 1}},
+                                       InstanceAt(Mat4d::Translation(Vec3d(600.0, 0.0, 0.0)))},
+                                      {RenderInstanceId{SlotHandle{1, 1}},
+                                       InstanceAt(Mat4d::Translation(Vec3d(700.0, 100.0, 0.0)))},
+                                      {RenderInstanceId{SlotHandle{2, 1}},
+                                       InstanceAt(Mat4d::Translation(Vec3d(800.0, -100.0, 0.0)))},
+                                      {RenderInstanceId{SlotHandle{3, 1}},
+                                       InstanceAt(Mat4d::Translation(Vec3d(900.0, 0.0, 100.0)))}};
+    ViewDesc view = PerspectiveView();
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = Span<const ViewDesc>(&view, 1);
+    packet.changes.meshAdds = Span<const RenderMeshAdd>(&meshAdd, 1);
+    packet.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+    const render::GpuScene& gpu = *renderer.FindGpuScene(Scene);
+    // 용량 3이라 마지막 행(3)은 GPU 행이 없다(행 순서 배정).
+    REQUIRE(gpu.GpuRowOf(3) == render::NoGpuSceneRow);
+    REQUIRE(gpu.GpuRowOf(2) != render::NoGpuSceneRow);
+
+    // 행 0: y 0 → 1e-4(성분 차 정확히 1e-4 — 빼기). 행 1: 회전만(넣기). 행 2: 1 cm 이동(넣기).
+    // 대기 중인 행 3도 1 cm 움직인다(빼기).
+    const Mat4d atBoundary = Mat4d::Translation(Vec3d(600.0, 1e-4, 0.0));
+    const Mat4d rotated = MakeRotation(Rotator<double>(0.0, 5.0, 0.0).ToQuaternion()) *
+                          Mat4d::Translation(Vec3d(700.0, 100.0, 0.0));
+    const Mat4d shifted = Mat4d::Translation(Vec3d(800.0, -99.0, 0.0));
+    const Mat4d pendingMoved = adds[3].desc.localToWorld * Mat4d::Translation(Vec3d(0.0, 1.0, 0.0));
+    render::RenderInstanceTransform moves[] = {
+        {adds[0].id, atBoundary, atBoundary.GetTranslation(), false},
+        {adds[1].id, rotated, rotated.GetTranslation(), false},
+        {adds[2].id, shifted, shifted.GetTranslation(), false},
+        {adds[3].id, pendingMoved, pendingMoved.GetTranslation(), false}};
+    packet.changes = render::SceneChangeList{};
+    packet.changes.transforms = moves;
+    REQUIRE(renderer.ApplyFrame(packet, 2));
+    const RenderScene& scene = *renderer.FindScene(Scene);
+    CHECK(!render::IsInstanceMoving(scene, 0));
+    CHECK(render::IsInstanceMoving(scene, 1));
+    CHECK(render::IsInstanceMoving(scene, 2));
+    CHECK(render::IsInstanceMoving(scene, 3));
+    // 묶음에는 행 1·2의 GPU 행만 있다.
+    uint32 listed = 0;
+    for (const render::InstanceBatch& batch : renderer.Views()[0].velocityBatches) {
+        for (uint32 index = 0; index < batch.count; ++index) {
+            const uint32 gpuRow = renderer.InstanceIndices()[batch.offset + index];
+            CHECK(gpuRow == gpu.GpuRowOf(1) || gpuRow == gpu.GpuRowOf(2));
+            ++listed;
+        }
+    }
+
+    CHECK(listed == 2);
+
+    // cut 프레임은 묶음이 없고, 그 다음 프레임은 이어짐이 다시 시작돼 움직인 행을 넣는다.
+    view.cut = true;
+    const Mat4d cutAt = Mat4d::Translation(Vec3d(800.0, -90.0, 0.0));
+    render::RenderInstanceTransform cutMove[] = {
+        {adds[2].id, cutAt, cutAt.GetTranslation(), false}};
+    packet.changes.transforms = cutMove;
+    REQUIRE(renderer.ApplyFrame(packet, 3));
+    CHECK(renderer.Views()[0].historyReset);
+    CHECK(renderer.Views()[0].velocityBatches.IsEmpty());
+    view.cut = false;
+    const Mat4d resumedAt = Mat4d::Translation(Vec3d(800.0, -80.0, 0.0));
+    render::RenderInstanceTransform resumedMove[] = {
+        {adds[2].id, resumedAt, resumedAt.GetTranslation(), false}};
+    packet.changes.transforms = resumedMove;
+    REQUIRE(renderer.ApplyFrame(packet, 4));
+    CHECK(!renderer.Views()[0].historyReset);
+    uint32 resumed = 0;
+    for (const render::InstanceBatch& batch : renderer.Views()[0].velocityBatches) {
+        resumed += batch.count;
+    }
+
+    CHECK(resumed == 1);
 }
 
 } // namespace render_view_tests_file

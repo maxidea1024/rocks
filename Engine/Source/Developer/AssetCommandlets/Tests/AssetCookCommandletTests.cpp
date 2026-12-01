@@ -1066,6 +1066,47 @@ struct OutputScene {
 
 } // namespace
 
+// 마운트 목록(Docs/Design/AssetSystem 4.7절 4): asset-list 기본은 모든 마운트(시험 엔진 디렉터리의
+// `Content/` — 원시 파일은 무시)이고 `--mount=Game|Engine`(대소문자 무시)·`--under=/Engine`으로
+// 거른다. 모르는 마운트는 사용법 오류(2)다.
+TEST(AssetCommands_ListMounts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    OutputScene scene(env.allocator, "list-mounts");
+    REQUIRE(scene.ready);
+    CommandScene engine("list-mounts-engine");
+    REQUIRE(engine.ready);
+    StringBuilder<512> rock(env.allocator);
+    REQUIRE(rock.TryAppendFormat("{}/Content/Rock.rasset", scene.cook.scene.root.Root()));
+    Array<uint8> bytes(env.allocator);
+    bool existed = false;
+    REQUIRE(
+        ReadWholeFile(platform::PhysicalFileSystem(), rock.View(), 1024 * 1024, bytes, existed) &&
+        existed);
+    REQUIRE(
+        engine.MakeDirectory("Content") && engine.MakeDirectory("Content/Materials") &&
+        engine.MakeDirectory("Content/Splash") &&
+        engine.WriteFile("Content/Splash/Logo.png", "raw") &&
+        engine.WriteFile("Content/Materials/Rock.rasset",
+                         StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size())));
+    scene.cook.run.context.engineDirectory = engine.root.Root();
+    Run& run = scene.cook.run;
+
+    CHECK(scene.Asset(&RunAssetListCommand, {}) == 0);
+    CHECK(run.Out("/Engine/Materials/Rock ") && run.Out("/Game/Rock "));
+    CHECK(!run.Out("Logo"));
+    CHECK(scene.Asset(&RunAssetListCommand, {"--mount=Engine"}) == 0);
+    CHECK(run.Out("/Engine/Materials/Rock ") && !run.Out("/Game/"));
+    CHECK(scene.Asset(&RunAssetListCommand, {"--mount=game"}) == 0);
+    CHECK(run.Out("/Game/Rock ") && !run.Out("/Engine/"));
+    CHECK(scene.Asset(&RunAssetListCommand, {"--under=/engine"}) == 0);
+    CHECK(run.Out("/Engine/Materials/Rock ") && !run.Out("/Game/"));
+    CHECK(scene.Asset(&RunAssetListCommand, {"--mount=Engine", "--under=/Game"}) == 0);
+    CHECK(run.captured.out.View().IsEmpty());
+    CHECK(scene.Asset(&RunAssetListCommand, {"--mount=Plugin"}) == 2);
+    CHECK(scene.Asset(&RunAssetListCommand, {"--mount="}) == 2);
+}
+
 // 출력 실패 전수(14.1.119 후속 2번): 에셋 명령마다 성공·실행 실패 진단 줄·사용법 오류 출력의 n번째
 // 쓰기를 실패시키면 명령 함수는 그 오류(Busy)로 끝나고 더 쓰지 않는다(종료 코드나 다른 오류로
 // 바꾸지 않는다 — 호스트가 프로세스 오류로 바꾼다). 상태를 바꾸는 명령은 시도마다 같은 출발 상태를

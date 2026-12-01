@@ -43,7 +43,6 @@ namespace {
 // 계약 필드가 결과를 바꾸는 조건이다(거짓이면 판정하지 않는다 — UE 새 텍스처 설정이 걸리지 않게).
 enum class ContractCondition : uint8 {
     Always,
-    Composite,
     CustomColorSpace,
     VirtualTexture
 };
@@ -56,11 +55,6 @@ struct ContractField {
 };
 
 constexpr ContractField ContractFields[] = {
-    {"compositeTexture", nullptr, ContractCondition::Always},
-    {"compositeTextureMode", nullptr, ContractCondition::Composite},
-    {"compositePower", nullptr, ContractCondition::Composite},
-    {"downscale", nullptr, ContractCondition::Always},
-    {"downscaleOptions", nullptr, ContractCondition::Always},
     {"sourceColorSettings", "redChromaticityCoordinate", ContractCondition::CustomColorSpace},
     {"sourceColorSettings", "greenChromaticityCoordinate", ContractCondition::CustomColorSpace},
     {"sourceColorSettings", "blueChromaticityCoordinate", ContractCondition::CustomColorSpace},
@@ -75,14 +69,12 @@ constexpr ContractField ContractFields[] = {
     {"virtualTextureStreamingPriority", nullptr, ContractCondition::VirtualTexture},
     {"useVirtualTextureStreamingPriority", nullptr, ContractCondition::VirtualTexture},
     {"virtualTexturePrefetchMips", nullptr, ContractCondition::VirtualTexture},
-    {"source", "numMips", ContractCondition::Always},
     {"source", "numLayers", ContractCondition::Always},
 };
 
 // 판정에 쓰는 값 사본이다(Borrow를 오래 쥐지 않는다).
 struct TextureFacts {
     bool alphaCoverage = false;
-    bool composite = false;
     bool virtualTexture = false;
     bool alphaThresholdsValid = true;
     bool cube = false;
@@ -97,8 +89,6 @@ bool Holds(ContractCondition condition, const TextureFacts& facts) noexcept {
     switch (condition) {
     case ContractCondition::Always:
         return true;
-    case ContractCondition::Composite:
-        return facts.composite;
     case ContractCondition::CustomColorSpace:
         return facts.colorSpace == TextureColorSpace::Custom;
     case ContractCondition::VirtualTexture:
@@ -178,8 +168,7 @@ Result<void> AddValueIssues(Array<KeyedIssue>& out, const TypeLease& lease,
 
     Result<void> added = Result<void>::Success();
     // Sharpen·Blur는 구현(12.18 TP1)이고, Cube가 아닌 Angular는 빌드가 SimpleAverage로 바꾼다.
-    if (facts.mipGen == TextureMipGenSettings::LeaveExistingMips ||
-        (facts.mipGen == TextureMipGenSettings::Angular && facts.cube)) {
+    if (facts.mipGen == TextureMipGenSettings::Angular && facts.cube) {
         added = top("mipGenSettings", AssetDiagnosticCode::UnsupportedSetting);
     }
 
@@ -280,7 +269,6 @@ Result<void> CheckTextureSettings(ObjectRegistry& registry, const ObjectAccessCo
         facts.alphaCoverage = read.doScaleMipsForAlphaCoverage;
         facts.alphaThresholdsValid =
             TextureAlphaCoverageThresholdsValid(read.alphaCoverageThresholds);
-        facts.composite = !read.compositeTexture.Handle().IsNull();
         facts.mipGen = read.mipGenSettings;
         facts.encoding = read.sourceColorSettings.encodingOverride;
         facts.colorSpace = read.sourceColorSettings.colorSpace;

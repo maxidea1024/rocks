@@ -14,7 +14,8 @@ inline bool SameEntry(const AssetIndexEntry& left, const AssetIndexEntry& right)
         left.contentHashBytes != right.contentHashBytes ||
         left.contentHashTicks != right.contentHashTicks || left.path.View() != right.path.View() ||
         left.key.View() != right.key.View() || left.fileName.View() != right.fileName.View() ||
-        left.duplicateId != right.duplicateId || left.duplicatePath != right.duplicatePath ||
+        left.mount != right.mount || left.duplicateId != right.duplicateId ||
+        left.duplicatePath != right.duplicatePath ||
         left.dependencies.Size() != right.dependencies.Size() ||
         left.exportTypes.Size() != right.exportTypes.Size() ||
         left.tags.Size() != right.tags.Size() ||
@@ -73,9 +74,9 @@ inline bool SameIndex(const AssetIndex& left, const AssetIndex& right) noexcept 
         const AssetIndexDiagnostic& a = left.Diagnostics()[index];
         const AssetIndexDiagnostic& b = right.Diagnostics()[index];
         if (a.code != b.code || a.error != b.error || a.fileName.View() != b.fileName.View() ||
-            !(a.asset == b.asset) || a.pathError != b.pathError || a.section != b.section ||
-            a.detail != b.detail || a.related.View() != b.related.View() ||
-            !(a.relatedAsset == b.relatedAsset)) {
+            a.mount != b.mount || a.relatedMount != b.relatedMount || !(a.asset == b.asset) ||
+            a.pathError != b.pathError || a.section != b.section || a.detail != b.detail ||
+            a.related.View() != b.related.View() || !(a.relatedAsset == b.relatedAsset)) {
             return false;
         }
     }

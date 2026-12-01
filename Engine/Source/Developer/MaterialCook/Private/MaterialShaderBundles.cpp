@@ -4,6 +4,8 @@
 #include <AssetNugget/NuggetCache.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
+#include <ShaderCore/ShaderLibraryContents.h>
 #include <MaterialCook/MaterialShaderBundles.h>
 #include <TargetProfiles/TargetProfile.h>
 
@@ -42,6 +44,66 @@ bool SameSets(const MaterialShaderBundleRecord& left,
     return true;
 }
 
+// 형식 id의 사실이다(없으면 null).
+const shader::ShaderFormatFacts* FormatFacts(Span<const shader::ShaderFormatFacts> formats,
+                                             StringView id) noexcept {
+    for (const shader::ShaderFormatFacts& facts : formats) {
+        if (facts.FormatId() == id) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+// 엔진 기본 머티리얼 묶음이 형식 facts에서 완결인가(11.3절 EC3 — 머티리얼 셰이더 타입 전부(개발
+// 전용 제외, 요구 기능을 형식이 갖춘 것) × 정점 입력 전부). 빠진 조합은 영어 Log로 남긴다.
+Result<bool> DefaultMaterialComplete(Allocator& allocator,
+                                     const shader::ShaderTypeRegistry& shaderTypes,
+                                     const shader::ShaderFormatFacts& facts,
+                                     const shader::MaterialShaderBundle& bundle) noexcept {
+    Array<shader::ShaderLibraryCombination> plans(allocator);
+    if (auto listed = shader::EnumerateMaterialShaderCombinations(
+            shaderTypes.Types(), shaderTypes.VertexInputTypes(), facts, bundle.traits,
+            shader::MaterialShaderBundleId(bundle.shaderSetId), false, plans);
+        !listed) {
+        return Result<bool>::Failure(listed.Error());
+    }
+
+    bool complete = true;
+    for (const shader::ShaderTypeDesc* type : shaderTypes.Types()) {
+        if ((type->flags & shader::ShaderTypeMaterialShader) == 0 ||
+            (type->flags & shader::ShaderTypeDevelopmentOnly) != 0 ||
+            (type->requiredFeatures & ~facts.features) != 0) {
+            continue;
+        }
+
+        const bool axis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
+        const usize inputs = axis ? shaderTypes.VertexInputTypes().Size() : 1;
+        for (usize index = 0; index < inputs; ++index) {
+            const shader::VertexInputTypeId input =
+                axis ? shaderTypes.VertexInputTypes()[index].id : shader::NoVertexInputType;
+            bool found = false;
+            for (const shader::ShaderLibraryCombination& plan : plans) {
+                found = found || (plan.type == type && plan.vertexInputType == input);
+            }
+
+            if (!found) {
+                complete = false;
+                Log::Error(LogMaterialCook,
+                           "Engine default material {Asset} has no {Type} shader for vertex input "
+                           "{Input} in format {Format}; it must compile for every material pass "
+                           "and vertex input",
+                           bundle.asset, type->name,
+                           axis ? shaderTypes.VertexInputTypes()[index].name : StringView("none"),
+                           bundle.formatId);
+            }
+        }
+    }
+
+    return Result<bool>::Success(complete);
+}
+
 } // namespace
 
 MaterialShaderBundles& MaterialCookShaderBundles() noexcept {
@@ -50,13 +112,15 @@ MaterialShaderBundles& MaterialCookShaderBundles() noexcept {
 }
 
 Result<void> MaterialShaderBundles::Bind(MaterialShaderBundleTable* table,
-                                         MaterialShaderSetRebuilder* rebuilder) noexcept {
+                                         MaterialShaderSetRebuilder* rebuilder,
+                                         Span<const shader::ShaderFormatFacts> formats) noexcept {
     if (bound_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
     table_ = table;
     rebuilder_ = rebuilder;
+    formats_ = formats;
     bound_ = true;
     return Result<void>::Success();
 }
@@ -64,10 +128,12 @@ Result<void> MaterialShaderBundles::Bind(MaterialShaderBundleTable* table,
 void MaterialShaderBundles::Unbind() noexcept {
     table_ = nullptr;
     rebuilder_ = nullptr;
+    formats_ = {};
     bound_ = false;
 }
 
 Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
+                                            const shader::ShaderTypeRegistry& shaderTypes,
                                             shader::MaterialShaderBundleSink& sink) noexcept {
     rebuilt_ = 0;
     if (request.allocator == nullptr || request.profile == nullptr) {
@@ -77,6 +143,14 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
     Allocator& allocator = *request.allocator;
     const TargetProfile& profile = *request.profile;
     const TypeId materialType = GeneratedType<Material>::Id();
+    // 엔진 기본 머티리얼 묶음이 넘길 정점 입력 전부다(11.3절 EC3 — 사용 대상 거르기를 받지 않는다).
+    Array<shader::VertexInputTypeId> allInputs(allocator);
+    for (const shader::ShaderVertexInputType& input : shaderTypes.VertexInputTypes()) {
+        if (auto pushed = allInputs.TryPushBack(input.id); !pushed) {
+            return pushed;
+        }
+    }
+
     for (const CookedManifestEntry* package : request.packages) {
         if (package == nullptr || !(package->type == materialType)) {
             continue;
@@ -173,6 +247,52 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
                     bundle.vertexInputTypes = Span<const shader::VertexInputTypeId>(
                         record->vertexInputTypes.Data(), record->vertexInputTypes.Size());
                     bundle.asset = package->asset;
+                    material::MaterialShaderTraitsFixed traits;
+                    usize consumed = 0;
+                    if (!material::ReadMaterialShaderTraitsFixed(bundle.traits, traits, consumed) ||
+                        consumed != bundle.traits.Size()) {
+                        return Result<void>::Failure(ErrorCode::CorruptData);
+                    }
+
+                    if (traits.engineDefaultMaterial) {
+                        bundle.vertexInputTypes = allInputs.View();
+                        const shader::ShaderFormatFacts* facts =
+                            FormatFacts(formats_, format.View());
+                        if (facts == nullptr) {
+                            Log::Error(LogMaterialCook,
+                                       "Engine default material {Asset} cannot be checked: format "
+                                       "{Format} has no format definition facts",
+                                       package->asset, format.View());
+                            if (auto reported = ReportMissing(sink, package->asset, formatIndex);
+                                !reported) {
+                                return reported;
+                            }
+
+                            continue;
+                        }
+
+                        auto complete =
+                            DefaultMaterialComplete(allocator, shaderTypes, *facts, bundle);
+                        if (!complete) {
+                            return Result<void>::Failure(complete.Error());
+                        }
+
+                        if (!complete.Value()) {
+                            if (auto reported = sink.Report(
+                                    CookDiagnostic{AssetDiagnosticCode::MaterialDefaultIncomplete,
+                                                   false,
+                                                   package->asset,
+                                                   {},
+                                                   formatIndex,
+                                                   ErrorCode::NotFound});
+                                !reported) {
+                                return reported;
+                            }
+
+                            continue;
+                        }
+                    }
+
                     if (auto added = sink.Add(bundle); !added) {
                         return added;
                     }

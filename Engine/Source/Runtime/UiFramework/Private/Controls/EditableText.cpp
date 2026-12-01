@@ -494,6 +494,13 @@ void EditableText::SetScrollOffset(float offset) noexcept {
     }
 }
 
+Geometry EditableText::ClipGeometry() const noexcept {
+    const Geometry& geometry = GetGeometry();
+    const Vec2 area{math::Max(0.0f, geometry.size.x - padding_.x - padding_.z),
+                    math::Max(0.0f, geometry.size.y - padding_.y - padding_.w)};
+    return geometry.MakeChild(area, {1, 0, 0, 1, padding_.x, padding_.y}, {}, {});
+}
+
 Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
     if (!label_) {
         SetGeometry(geometry);

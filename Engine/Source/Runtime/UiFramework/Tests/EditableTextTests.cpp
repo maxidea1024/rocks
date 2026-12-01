@@ -1556,4 +1556,50 @@ TEST(UiFramework_EditableTextBoxPaddingBesideTheMarkerFocusesTheEditor) {
     bench.app.Shutdown();
 }
 
+// 편집 상자 초점의 전체 선택(22장): 한 줄 기본 켬, 여러 줄 기본 끔, 설정으로 바꾼다. 글자는 여백
+// 안쪽 영역으로 자른다(스크롤한 글자가 테두리 위로 나오지 않게).
+TEST(UiFramework_EditableTextBoxSelectsAllOnFocusAndClipsInsidePadding) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<FixedAdvanceShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    Application app(allocator);
+    const auto focusSelects = [&](bool multiline, Optional<bool> option) noexcept {
+        auto made = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, shaper.Value(),
+                                                        Platform{}, multiline);
+        if (!made || !made.Value()->Initialize("abc", EditFontSize)) {
+            return false;
+        }
+
+        if (option) {
+            made.Value()->SetSelectAllTextWhenFocused(option.Value());
+        }
+
+        app.SetRoot(made.Value());
+        if (!app.PrepareLayout(Geometry::Root({200, 60}, {}), 1) ||
+            !app.SetFocus(EditUser, made.Value()->Editor(), FocusCause::Pointer)) {
+            return false;
+        }
+
+        return made.Value()->Editor().SelectedText() == "abc";
+    };
+    CHECK(focusSelects(false, {}));
+    CHECK(!focusSelects(true, {}));
+    CHECK(!focusSelects(false, false));
+    CHECK(focusSelects(true, true));
+    // 자르기 영역은 상자 여백(= 편집기 내용 여백) 안쪽이다.
+    auto made =
+        SharedPtr<EditableTextBox>::TryMake(allocator, allocator, shaper.Value(), Platform{}, true);
+    REQUIRE(made && made.Value()->Initialize("abc", EditFontSize));
+    app.SetRoot(made.Value());
+    REQUIRE(app.PrepareLayout(Geometry::Root({200, 60}, {}), 1));
+    const EditableText& editor = made.Value()->Editor();
+    const Vec4 padding = editor.ContentPadding();
+    const Geometry clip = editor.ClipGeometry();
+    const Vec2 inner =
+        editor.GetGeometry().size - Vec2(padding.x + padding.z, padding.y + padding.w);
+    CHECK(clip.size == inner);
+    CHECK(clip.render.Apply({}) == editor.GetGeometry().render.Apply(Vec2(padding.x, padding.y)));
+    app.Shutdown();
+}
+
 } // namespace rocks::ui

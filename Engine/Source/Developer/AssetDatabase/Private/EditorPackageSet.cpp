@@ -162,8 +162,11 @@ struct EditorPackageSet::Pending {
     // Content 경로를 포함한 파일 경로와 Content 상대 이름이다.
     String path;
     String fileName;
-    // 색인 id 조회 대신 열 파일이다(ID 수정의 루트 — 비면 색인).
+    // 색인 id 조회 대신 열 파일이다(ID 수정의 루트 — 비면 색인). ID 수정은 `/Game`만이다(4.7절 5 —
+    // 엔진 패키지의 ID는 바꾸지 않는다).
     StringView forcedFile;
+    // fileName의 마운트다(4.7절 — 색인 항목의 것, ID 수정의 루트는 `/Game`).
+    AssetMount mount = AssetMount::Game;
     UniquePtr<PackageLoadState> state;
     // Package로 옮겨 간 파일 저장소다(정보에 남긴다).
     FilePackageBulkStore* store = nullptr;
@@ -176,6 +179,9 @@ struct EditorPackageSet::SavePlan {
     explicit SavePlan(Allocator& allocator) noexcept
         : target(allocator), fileName(allocator), tags(allocator), extra(allocator) {
     }
+
+    // fileName의 마운트다(4.7절).
+    AssetMount mount = AssetMount::Game;
 
     // 대상 절대 경로와 Content 상대 이름이다.
     String target;
@@ -416,7 +422,8 @@ Result<void> EditorPackageSet::OpenCachePath(const EditorPackageInfo& info,
         return Result<void>::Success();
     }
 
-    const StringView pieces[] = {config_.layout->ContentDirectory(), "/", info.fileName.View()};
+    const StringView pieces[] = {config_.layout->ContentDirectory(info.mount), "/",
+                                 info.fileName.View()};
     for (StringView piece : pieces) {
         if (auto appended = out.TryAppend(piece); !appended) {
             return appended;
@@ -534,7 +541,8 @@ Result<void> EditorPackageSet::PrepareRelocate(const LogicalPath& from, const Lo
         change.id = info.id;
         if (!info.unsaved) {
             // 저장된 패키지: OS 이동과 같은 규칙(이름 앞부분 바꾸기 — 디스크의 실제 이름).
-            if (fromFile.IsEmpty() || !IsSameOrUnder(info.fileName.View(), fromFile)) {
+            if (fromFile.IsEmpty() || info.mount != from.GetMount() ||
+                !IsSameOrUnder(info.fileName.View(), fromFile)) {
                 continue;
             }
 
@@ -627,10 +635,11 @@ void EditorPackageSet::CommitRelocate(EditorRelocation& plan) noexcept {
     plan.ready_ = false;
 }
 
-Result<void> EditorPackageSet::DetachUnder(StringView fromFile, AssetDiagnostic* failure) noexcept {
+Result<void> EditorPackageSet::DetachUnder(AssetMount mount, StringView fromFile,
+                                           AssetDiagnostic* failure) noexcept {
     for (EditorPackageInfo& info : open_) {
         // 저장하지 않은 새 패키지는 파일이 없다.
-        if (info.unsaved || info.store == nullptr || fromFile.IsEmpty() ||
+        if (info.unsaved || info.store == nullptr || fromFile.IsEmpty() || info.mount != mount ||
             !IsSameOrUnder(info.fileName.View(), fromFile)) {
             continue;
         }
@@ -697,6 +706,7 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
     // 색인에서 파일을 찾는다(요청한 패키지가 없으면 진단 None, 의존이면 MissingDependency). ID
     // 수정의 루트는 주어진 파일이다.
     StringView fileName = pending.forcedFile;
+    AssetMount mount = AssetMount::Game;
     if (fileName.IsEmpty()) {
         auto found = config_.index->FindById(id);
         if (!found) {
@@ -710,9 +720,12 @@ Result<void> EditorPackageSet::PreparePending(Pending& pending,
         }
 
         fileName = found.Value()->fileName.View();
+        mount = found.Value()->mount;
     }
 
-    const StringView content = config_.layout->ContentDirectory();
+    pending.mount = mount;
+
+    const StringView content = config_.layout->ContentDirectory(mount);
     Result<void> step = pending.fileName.TryAssign(fileName);
     if (step) {
         step = pending.path.TryAssign(content);
@@ -966,6 +979,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         info.fingerprint = contents.fingerprint;
         info.readOnly = source.readOnly;
         info.fileName = Move(source.fileName);
+        info.mount = source.mount;
         info.store = source.store;
         if (auto copied = info.importRecord.TryAppend(contents.importRecord); !copied) {
             return oom(copied.Error());
@@ -1296,6 +1310,8 @@ Result<ObjectHandle> EditorPackageSet::Create(const LogicalPath& path, TypeId ty
         return fail(AssetDiagnosticCode::None, assigned.Error());
     }
 
+    info.mount = path.GetMount();
+
     auto store = UniquePtr<FilePackageBulkStore>::TryMake(allocator, allocator, *cache_);
     if (!store) {
         return fail(AssetDiagnosticCode::None, store.Error());
@@ -1611,7 +1627,8 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
     // 그 파일의 색인 항목(같은 id 둘 이상이어야 한다).
     const AssetIndexEntry* entry = nullptr;
     for (usize index = 0; index < config_.index->Count() && entry == nullptr; ++index) {
-        if (config_.index->At(index).fileName.View() == fileName) {
+        if (config_.index->At(index).mount == AssetMount::Game &&
+            config_.index->At(index).fileName.View() == fileName) {
             entry = &config_.index->At(index);
         }
     }
@@ -1673,7 +1690,8 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
 
     SavePlan plan(allocator);
     plan.startGeneration = info.generation;
-    const StringView content = config_.layout->ContentDirectory();
+    plan.mount = AssetMount::Game;
+    const StringView content = config_.layout->ContentDirectory(plan.mount);
     Result<void> step = plan.fileName.TryAssign(file.View());
     if (step) {
         step = plan.target.TryAssign(content);
@@ -1858,8 +1876,9 @@ Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSav
     }
 
     plan.startGeneration = info.generation;
+    plan.mount = info.mount;
     platform::FileSystem& files = *config_.files;
-    const StringView content = config_.layout->ContentDirectory();
+    const StringView content = config_.layout->ContentDirectory(plan.mount);
     if (info.unsaved) {
         // 새 패키지: 논리 경로의 NFC 이름(경로 상한은 Create가 판정했다).
         auto path = ParseLogicalPath(allocator, info.logicalPath.View());
@@ -1943,7 +1962,8 @@ Result<void> EditorPackageSet::PlanNewTarget(const LogicalPath& path, AssetId id
         return fail(AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
     }
 
-    const StringView content = config_.layout->ContentDirectory();
+    plan.mount = path.GetMount();
+    const StringView content = config_.layout->ContentDirectory(plan.mount);
     const StringView target = plan.target.View();
     if (auto assigned = plan.fileName.TryAssign(StringView(
             target.Data() + content.ByteCount() + 1, target.ByteCount() - content.ByteCount() - 1));
@@ -2460,8 +2480,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     }
 
     AssetIndexRefresh refresh(allocator);
-    if (auto prepared = config_.index->PrepareRefresh(files, plan.fileName.View(), temp.View(),
-                                                      config_.read, refresh);
+    if (auto prepared = config_.index->PrepareRefresh(files, plan.mount, plan.fileName.View(),
+                                                      temp.View(), config_.read, refresh);
         !prepared) {
         discard();
         return fail(AssetDiagnosticCode::None, prepared.Error());
@@ -2505,6 +2525,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 정보를 새 파일로 바꾸고 준비한 것을 확정한다.
     info.fingerprint = result.fingerprint;
     info.fileName = Move(plan.fileName);
+    info.mount = plan.mount;
     info.unsaved = false;
     info.logicalPath.Clear();
     if (warnings != nullptr) {

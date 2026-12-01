@@ -59,7 +59,7 @@ struct RendererDesc {
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
-        : visibleRows(allocator), batches(allocator) {
+        : visibleRows(allocator), batches(allocator), velocityBatches(allocator) {
     }
 
     RenderView view;
@@ -70,6 +70,8 @@ struct RenderViewResult {
     Array<uint32> visibleRows;
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
     Array<InstanceBatch> batches;
+    // velocity 묶음(움직인 행만 — historyReset view는 비었다, 22.9절)이다.
+    Array<InstanceBatch> velocityBatches;
 };
 
 class ROCKS_RENDERER_API Renderer {
@@ -99,6 +101,12 @@ public:
 
     // 장면의 GPU Scene이다(없으면 nullptr).
     const GpuScene* FindGpuScene(RenderSceneId id) const noexcept;
+    GpuScene* FindGpuScene(RenderSceneId id) noexcept;
+
+    // 마지막으로 적용에 성공한 장면이다(Views·InstanceIndices·LastSceneConstants가 이 장면 것이다).
+    RenderSceneId LastScene() const noexcept {
+        return lastScene_;
+    }
 
     // 마지막 ApplyFrame의 InstanceIndices 목록(모든 view·pass 묶음을 이은 GPU 행 번호)과 Scene
     // 상수다.
@@ -185,6 +193,7 @@ private:
     usize viewCount_ = 0;
     Array<ViewHistoryEntry> history_;
     uint64 frame_ = 0;
+    RenderSceneId lastScene_;
     uint64 meshContractViolations_ = 0;
     uint64 viewContractViolations_ = 0;
 };

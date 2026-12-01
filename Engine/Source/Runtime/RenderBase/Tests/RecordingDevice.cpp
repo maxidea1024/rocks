@@ -867,6 +867,12 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
         return Result<CommandContext*>::Failure(ErrorCode::StaleHandle);
     }
 
+    // 깊이 attachment 상태는 DepthAttachmentState다(RenderBase 8절 개정 73 — 잘못된 값은 거부).
+    const ResourceAccess depthState = DepthAttachmentState(pass.depth);
+    if (!pass.depth.texture.IsNull() && depthState == ResourceAccess::Unknown) {
+        return Result<CommandContext*>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // attachment 전이다(Device.h Transition 주석): 그 mip·slice의 subresource 하나만 바꾼다.
     const auto attach = [this](TextureHandle texture, uint32 mip, uint32 slice,
                                ResourceAccess access) noexcept {
@@ -882,8 +888,7 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
     }
 
     if (!pass.depth.texture.IsNull()) {
-        attach(pass.depth.texture, pass.depth.mipLevel, pass.depth.slice,
-               pass.depth.readOnly ? ResourceAccess::DepthRead : ResourceAccess::DepthWrite);
+        attach(pass.depth.texture, pass.depth.mipLevel, pass.depth.slice, depthState);
     }
 
     recording_ = true;

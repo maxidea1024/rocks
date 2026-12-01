@@ -193,10 +193,15 @@ Result<void> DeleteTemporaryOrphans(platform::FileSystem& files, const ProjectLa
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto content = DeleteTemporaryUnder(files, layout.ContentDirectory(), ContentPrefix, true,
-                                            &EditorIsOrphanTempName, removed, failures);
-        !content) {
-        return content;
+    // 엔진 Content는 다른 프로젝트 편집기가 함께 쓰므로 여기서 정리하지 않는다(4.7절 5 — 엔진 쓰기
+    // 잠금을 얻었을 때만, EC1b).
+    if (layout.HasMount(AssetMount::Game)) {
+        if (auto content = DeleteTemporaryUnder(files, layout.ContentDirectory(AssetMount::Game),
+                                                ContentPrefix, true, &EditorIsOrphanTempName,
+                                                removed, failures);
+            !content) {
+            return content;
+        }
     }
 
     if (auto swept = DeleteTemporaryUnder(files, layout.IntermediateDirectory(), IntermediatePrefix,
