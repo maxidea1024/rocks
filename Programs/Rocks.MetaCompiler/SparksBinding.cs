@@ -156,6 +156,14 @@ internal static partial class SparksBinding
         }
 
         visiting[type.Name] = true;
+        // interface의 Sparks 노출(schema kind "interface")은 IF2다(Docs/Design/InterfaceReflection.ko.md IR-D8).
+        if (type.IsInterface)
+        {
+            type.ScriptType = false;
+            type.ScriptExtensible = false;
+            return;
+        }
+
         ScriptTypeSpec script = type.Script;
         bool declared = script.Type || script.Extensible;
         if (declared && type.EditorOnly)

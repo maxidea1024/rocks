@@ -16,7 +16,8 @@
 
 // asset-load-cooked 명령이다(Docs/Design/AssetSystem 13.1절 A6): 쿠킹 루트의 매니페스트로 에셋
 // 하나를 단발 로드해 확인한다. 로더 구성은 EngineAssets(11.8절 4)와 같고, 잠금·서명 봉투는 보지
-// 않는다. `--verify-sidecars`는 매니페스트의 모든 sidecar를 전체 대조한다(20.5 7). `--engine`은
+// 않는다. `--verify-sidecars`는 매니페스트의 모든 sidecar·선택 sidecar를 전체 대조한다(20.5 7·21.1
+// 6). `--engine`은
 // 엔진 쿠킹 루트(`<Engine>/Saved/Cooked/<프로필>` — 10.4절, 엔진 필수 에셋의 고정 id 확인)를 본다.
 namespace rocks::commandlet_host {
 
@@ -261,9 +262,11 @@ Result<int32> LoadCookedTarget(const AssetCommandContext& command, AssetCommandT
     return Result<int32>::Success(0);
 }
 
-// sidecar 검증 실패 줄이다(`<진단 코드 또는 오류>: <AssetId>: error <원인> (sidecar)` — 20.5 7).
+// sidecar 검증 실패 줄이다(`<진단 코드 또는 오류>: <AssetId>: error <원인> (sidecar)` — 20.5 7,
+// 선택 sidecar면 `(optional sidecar)` — 21.1 6).
 Result<int32> WriteSidecarFailure(CommandletOutput& output, Allocator& allocator, AssetId asset,
-                                  const AssetDiagnostic& diagnostic, ErrorCode error) noexcept {
+                                  const AssetDiagnostic& diagnostic, ErrorCode error,
+                                  SidecarKind kind = SidecarKind::Streaming) noexcept {
     if (error == ErrorCode::OutOfMemory) {
         return Result<int32>::Failure(error);
     }
@@ -271,12 +274,14 @@ Result<int32> WriteSidecarFailure(CommandletOutput& output, Allocator& allocator
     const char* code = diagnostic.code != AssetDiagnosticCode::None
                            ? AssetDiagnosticName(diagnostic.code)
                            : ErrorCodeName(error);
-    return Fail(output, allocator, LoadCookedName, 1, "{}: {}: error {} (sidecar)", code, asset,
-                ErrorCodeName(error));
+    const char* label = kind == SidecarKind::Optional ? "optional sidecar" : "sidecar";
+    return Fail(output, allocator, LoadCookedName, 1, "{}: {}: error {} ({})", code, asset,
+                ErrorCodeName(error), label);
 }
 
-// 매니페스트의 sidecar를 모두 대조한다(20.5 7): 패키지 파일 → 패키지 내용(Sidecar 섹션) → sidecar
-// 파일 전체(VerifySidecarFile). 첫 실패에서 그 줄을 쓰고 멈춘다.
+// 매니페스트의 sidecar·선택 sidecar를 모두 대조한다(20.5 7·21.1 6): 패키지 파일 → 패키지
+// 내용(Sidecar·OptionalSidecar 섹션) → 파일마다 전체(VerifySidecarFile). 쿠킹 결과 검증이라 선택
+// 파일도 있어야 한다. 첫 실패에서 그 줄을 쓰고 멈춘다. verified는 대조한 파일 수다.
 Result<int32> VerifyCookedSidecars(CommandletOutput& output, Allocator& allocator,
                                    const CookedManifest& manifest, StringView root,
                                    uint32& verified) noexcept {
@@ -288,24 +293,15 @@ Result<int32> VerifyCookedSidecars(CommandletOutput& output, Allocator& allocato
 
     verified = 0;
     for (const CookedManifestEntry& entry : manifest.entries) {
-        if (entry.sidecarBytes == 0) {
+        if (entry.sidecarBytes == 0 && entry.optionalSidecarBytes == 0) {
             continue;
         }
 
         AssetDiagnostic diagnostic;
         StringBuilder<LineBytes> packagePath(allocator);
-        StringBuilder<LineBytes> sidecarPath(allocator);
         Result<void> built = packagePath.TryAppendFormat("{}/", root);
         if (built) {
             built = AppendCookedPackagePath(packagePath, entry.asset, entry.packageSha256);
-        }
-
-        if (built) {
-            built = sidecarPath.TryAppendFormat("{}/", root);
-        }
-
-        if (built) {
-            built = AppendCookedSidecarPath(sidecarPath, entry.asset, entry.sidecarSha256);
         }
 
         if (!built) {
@@ -340,22 +336,44 @@ Result<int32> VerifyCookedSidecars(CommandletOutput& output, Allocator& allocato
             return WriteSidecarFailure(output, allocator, entry.asset, diagnostic, checked.Error());
         }
 
-        FilePackageRangeReader sidecar;
-        if (auto opened = sidecar.Open(files, sidecarPath.View()); !opened) {
-            diagnostic = AssetDiagnostic{};
-            diagnostic.code = opened.Error() == ErrorCode::NotFound
-                                  ? AssetDiagnosticCode::MissingFile
-                                  : AssetDiagnosticCode::None;
-            return WriteSidecarFailure(output, allocator, entry.asset, diagnostic, opened.Error());
-        }
+        for (uint32 file = 0; file < SidecarKindCount; ++file) {
+            const SidecarKind kind = static_cast<SidecarKind>(file);
+            const bool optional = kind == SidecarKind::Optional;
+            if ((optional ? entry.optionalSidecarBytes : entry.sidecarBytes) == 0) {
+                continue;
+            }
 
-        if (auto checked =
-                VerifySidecarFile(sidecar, contents.Value(), scratch.View(), &diagnostic);
-            !checked) {
-            return WriteSidecarFailure(output, allocator, entry.asset, diagnostic, checked.Error());
-        }
+            StringBuilder<LineBytes> sidecarPath(allocator);
+            Result<void> path = sidecarPath.TryAppendFormat("{}/", root);
+            if (path) {
+                path = AppendCookedSidecarPath(
+                    sidecarPath, entry.asset,
+                    optional ? entry.optionalSidecarSha256 : entry.sidecarSha256, kind);
+            }
 
-        ++verified;
+            if (!path) {
+                return Result<int32>::Failure(path.Error());
+            }
+
+            FilePackageRangeReader sidecar;
+            if (auto opened = sidecar.Open(files, sidecarPath.View()); !opened) {
+                diagnostic = AssetDiagnostic{};
+                diagnostic.code = opened.Error() == ErrorCode::NotFound
+                                      ? AssetDiagnosticCode::MissingFile
+                                      : AssetDiagnosticCode::None;
+                return WriteSidecarFailure(output, allocator, entry.asset, diagnostic,
+                                           opened.Error(), kind);
+            }
+
+            if (auto checked =
+                    VerifySidecarFile(sidecar, contents.Value(), scratch.View(), &diagnostic, kind);
+                !checked) {
+                return WriteSidecarFailure(output, allocator, entry.asset, diagnostic,
+                                           checked.Error(), kind);
+            }
+
+            ++verified;
+        }
     }
 
     return Result<int32>::Success(0);

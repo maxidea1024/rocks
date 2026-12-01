@@ -76,6 +76,13 @@ internal static partial class SchemaValidator
         string Resolve(string spelling, string owner, SourceSite site)
         {
             string resolved = ResolveType(spelling, owner, site);
+            // interface는 데이터 base·참조 대상이 될 수 없다(Docs/Design/InterfaceReflection.ko.md IR-D1·IR-D10 — 구현 base 목록은 IF1b).
+            if (resolved != "rocks::Object" && Find(resolved).IsInterface)
+            {
+                throw new MetadataException($"{owner}: base/reference type '{resolved}' is a reflected interface, not a class", "RMC3305",
+                    "An interface cannot be the reflected data base or a reference target; derive from a reflected class (implementing interfaces in the base list comes with IF1b).").At(site);
+            }
+
             if (resolved != "rocks::Object" && (Find(resolved).IsEnum || Find(resolved).IsStruct))
             {
                 string what = Find(resolved).IsEnum ? "enum" : "struct";
@@ -517,6 +524,24 @@ internal static partial class SchemaValidator
 
         foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum))
         {
+            // interface의 base는 interface 하나다(IR-D1 — RMC3301).
+            if (model.IsInterface)
+            {
+                if (model.Base.Length != 0)
+                {
+                    string resolved = ResolveType(model.Base, model.Name, model.Site);
+                    if (resolved == "rocks::Object" || !Find(resolved).IsInterface)
+                    {
+                        throw new MetadataException($"{model.Name}: the base of a ROCKS_INTERFACE must be a ROCKS_INTERFACE, not '{resolved}'", "RMC3301",
+                            "Derive an interface only from another ROCKS_INTERFACE (or from nothing).").At(model.Site);
+                    }
+
+                    model.Base = resolved;
+                }
+
+                continue;
+            }
+
             if (!model.IsStruct)
             {
                 model.Base = Resolve(model.Base, model.Name, model.Site);
@@ -540,6 +565,12 @@ internal static partial class SchemaValidator
                     {
                         // 리플렉션 클래스(Object 파생)는 struct의 base가 될 수 없다.
                         string bare = spelling.StartsWith("::", StringComparison.Ordinal) ? spelling[2..] : spelling;
+                        if ((classes.GetValueOrDefault(bare) ?? imported.GetValueOrDefault(bare)) is { IsInterface: true })
+                        {
+                            throw new MetadataException($"{model.Name}: base type '{bare}' is a reflected interface, not a struct", "RMC3305",
+                                "A ROCKS_STRUCT cannot derive from an interface; interfaces are implemented by reflected classes (IF1b).").At(model.Site);
+                        }
+
                         if (bare == "rocks::Object" || classes.GetValueOrDefault(bare) is { IsStruct: false, IsEnum: false } ||
                             imported.GetValueOrDefault(bare) is { IsStruct: false, IsEnum: false })
                         {
@@ -1256,7 +1287,7 @@ internal static partial class SchemaValidator
             }
         }
 
-        foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum && !model.IsStruct).OrderBy(model => model.Name, StringComparer.Ordinal))
+        foreach (ClassModel model in classes.Values.Where(model => model.IsClass).OrderBy(model => model.Name, StringComparer.Ordinal))
         {
             foreach (FieldModel field in model.OwnFields)
             {
@@ -1490,7 +1521,38 @@ internal static partial class SchemaValidator
         // struct는 깊이 순(멤버 struct가 먼저)이고 같은 깊이는 이름 순이다.
         ordered.AddRange(classes.Values.Where(model => model.IsEnum).OrderBy(model => model.Name, StringComparer.Ordinal));
         ordered.AddRange(orderedStructs);
-        foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum && !model.IsStruct).OrderBy(model => model.Name, StringComparer.Ordinal))
+        // interface는 struct 다음, 클래스 전에 base interface 먼저 등록한다(IR-D3 — 등록이 base를 의존으로 잡는다).
+        HashSet<string> placedInterfaces = new(StringComparer.Ordinal);
+        void PlaceInterface(ClassModel model)
+        {
+            if (!placedInterfaces.Add(model.Name))
+            {
+                return;
+            }
+
+            if (model.Base.Length != 0)
+            {
+                if (classes.TryGetValue(model.Base, out ClassModel? baseInterface))
+                {
+                    PlaceInterface(baseInterface);
+                }
+
+                // EditorOnly·NativeOnly는 base interface에서 상속된다(IR-D2 — 등록이 빠진 상속을 거부하고, NativeOnly base의 리플렉션하지
+                // 않은 순수 가상을 파생 구현자도 떠안는다).
+                ClassModel parent = Find(model.Base);
+                model.EditorOnly |= parent.EditorOnly;
+                model.NativeOnly |= parent.NativeOnly;
+            }
+
+            ordered.Add(model);
+        }
+
+        foreach (ClassModel model in classes.Values.Where(model => model.IsInterface).OrderBy(model => model.Name, StringComparer.Ordinal))
+        {
+            PlaceInterface(model);
+        }
+
+        foreach (ClassModel model in classes.Values.Where(model => model.IsClass).OrderBy(model => model.Name, StringComparer.Ordinal))
         {
             Order(model);
         }
@@ -1530,7 +1592,7 @@ internal static partial class SchemaValidator
         // Core NameComponent의 장치 예약어(COM0–9·LPT0–9 포함)와 같다.
         string[] reserved = ["CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
             "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
-        foreach (ClassModel model in ordered.Where(type => !type.IsEnum))
+        foreach (ClassModel model in ordered.Where(type => !type.IsEnum && !type.IsInterface))
         {
             if (model.IsStruct)
             {
@@ -1576,7 +1638,7 @@ internal static partial class SchemaValidator
         }
 
         // 표는 모든 클래스의 지정자가 정해진 뒤에 만든다(subobject 타입의 SubobjectAttach를 본다 — 이름 순서와 무관하게).
-        foreach (ClassModel model in ordered.Where(type => !type.IsEnum && !type.IsStruct))
+        foreach (ClassModel model in ordered.Where(type => type.IsClass))
         {
             ClassModel? baseModel = model.Base == "rocks::Object" ? null : find(model.Base);
             // subobject 타입의 부착 필드(WeakObjectRef<T>)의 T다(지정자가 없거나 T가 없으면 null).

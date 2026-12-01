@@ -251,7 +251,9 @@ struct StreamRig {
 
     bool Start(bool withIo = true, uint32 maxInFlight = StreamedBulkMaxInFlight,
                Allocator* allocator = nullptr) noexcept {
-        rig.scene.Add(1, BigBytes).sidecar = true;
+        LoaderNode& first = rig.scene.Add(1, BigBytes);
+        first.sidecar = !optionalFirst;
+        first.optional = optionalFirst;
         rig.scene.Add(2, BigBytes).sidecar = true;
         rig.scene.Add(3, ResidentBytes);
         if (!rig.Cook()) {
@@ -261,6 +263,11 @@ struct StreamRig {
         for (usize index = 0; index < rig.scene.FileCount(); ++index) {
             if (!rig.scene.SidecarAt(index).IsEmpty() &&
                 !io.Add(rig.scene.SidecarPathAt(index), rig.scene.SidecarAt(index).View())) {
+                return false;
+            }
+
+            if (!rig.scene.OptionalAt(index).IsEmpty() &&
+                !io.Add(rig.scene.OptionalPathAt(index), rig.scene.OptionalAt(index).View())) {
                 return false;
             }
         }
@@ -281,6 +288,9 @@ struct StreamRig {
         FillCompressible(expected, BigBytes, 1);
         return rig.Start();
     }
+
+    // 참이면 1의 bulk를 선택 sidecar에 둔다(AS 21.1 — 선택 payload 범위 읽기).
+    bool optionalFirst = false;
 
     AssetLease Load(uint64 id) noexcept {
         AssetRequest request;
@@ -400,6 +410,54 @@ TEST(StreamedBulk_ReadsAndVerifies) {
     REQUIRE(otherHandle);
     stream.Drain();
     CHECK(otherRecorder.last.error == ErrorCode::None && stream.io.opens == 2);
+}
+
+// 선택 payload 범위 읽기(AS 21.1 5): 선택 파일이 있으면 RBSO 머리·블록 해시로 읽고 검증한다. 로드
+// 때 없었으면 OpenStreamedBulk가 IO 없이 NotFound, 크기가 달랐으면 CorruptData다.
+TEST(StreamedBulk_OptionalPayload) {
+    // 0 있음, 1 없음, 2 크기 다름.
+    for (int kind = 0; kind < 3; ++kind) {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        StreamRig stream(env);
+        stream.optionalFirst = true;
+        REQUIRE(stream.Start());
+        TestPackageIo::File* file = stream.rig.io.FindFile(stream.rig.scene.OptionalPathOf(1));
+        REQUIRE(file != nullptr);
+        if (kind == 1) {
+            file->path.Clear();
+            REQUIRE(file->path.TryAssign("moved-away"));
+        } else if (kind == 2) {
+            file->bytes = file->bytes.Slice(0, file->bytes.Size() - 1);
+        }
+
+        AssetLease lease = stream.Load(1);
+        REQUIRE(lease.IsValid());
+        auto bulk = stream.rig.manager->OpenStreamedBulk(lease, stream.PixelsOf(lease));
+        if (kind == 1) {
+            CHECK(!bulk && bulk.Error() == ErrorCode::NotFound && stream.io.opens == 0);
+            continue;
+        }
+
+        if (kind == 2) {
+            CHECK(!bulk && bulk.Error() == ErrorCode::CorruptData && stream.io.opens == 0);
+            continue;
+        }
+
+        REQUIRE(bulk);
+        StreamedBulk opened = Move(bulk.Value());
+        CHECK(opened.Bytes() == BigBytes);
+        stream.rig.worker.hold = true;
+        Array<uint8> buffer(env.allocator);
+        REQUIRE(buffer.TryResize(static_cast<usize>(BlockBytes + 20)));
+        Recorder recorder;
+        auto handle = opened.Read(BlockBytes - 10, buffer.View(), BulkReadPriority::Normal, Record,
+                                  &recorder);
+        REQUIRE(handle);
+        stream.Drain();
+        CHECK(recorder.calls == 1 && recorder.last.error == ErrorCode::None &&
+              stream.Matches(buffer.View(), BlockBytes - 10) && stream.io.opens == 1);
+    }
 }
 
 // 거부(AS 20.6 3·4): OpenStreamedBulk — 패키지 안 bulk Unsupported, 빈 ref InvalidArgument, 없는

@@ -135,6 +135,9 @@ struct TextureStreamingMeta {
     ROCKS_PROPERTY() int32 maxLodSizeMedium = -1;
     ROCKS_PROPERTY() int32 maxLodSizeHigh = -1;
     ROCKS_PROPERTY() int32 maxLodSizeEpic = -1;
+    // 선택 payload(선택 sidecar)에 둔 위 mip 수다(AssetSystem 21.1 7 — mip [0, 이 값)는 Package의
+    // 선택 payload 가용 상태가 Available일 때만 읽을 수 있다, UE NumNonOptionalMips의 나머지).
+    ROCKS_PROPERTY() uint32 numOptionalMips = 0;
 };
 
 // 쿠킹 데이터다(UE FTexturePlatformData 대응 — 12.1절). 쿠킹 처리기(A5j)가 채우고 에디터

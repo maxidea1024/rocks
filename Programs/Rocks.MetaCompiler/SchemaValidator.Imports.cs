@@ -54,9 +54,9 @@ internal static partial class SchemaValidator
             bool instanced = kind == "InstancedStruct";
             if (kind is not ("Enum" or "Struct") && !instanced)
             {
-                if (found && (target!.IsEnum || target.IsStruct))
+                if (found && (target!.IsEnum || target.IsStruct || target.IsInterface))
                 {
-                    throw InvalidDescriptor(external, $"{(key ? "map key of" : "reference field")} {symbol} targets {(target.IsEnum ? "enum" : "struct")} {target.Name}");
+                    throw InvalidDescriptor(external, $"{(key ? "map key of" : "reference field")} {symbol} targets {(target.IsEnum ? "enum" : target.IsStruct ? "struct" : "interface")} {target.Name}");
                 }
 
                 return null;
@@ -81,6 +81,19 @@ internal static partial class SchemaValidator
             }
 
             return target.Name;
+        }
+
+        // import interface의 base는 import interface다(Docs/Design/InterfaceReflection.ko.md IR-D9 — 생성기가 만들지 않는 조합 거부). import
+        // 클래스·struct의 base는 interface가 아니다(RMC3305의 원본 규칙).
+        foreach (ClassModel external in imported.Values.Where(model => !model.IsEnum && model.Base.Length != 0 && model.Base != "rocks::Object"))
+        {
+            bool baseInterface = imported.TryGetValue(external.Base, out ClassModel? parent) && parent.IsInterface;
+            if (external.IsInterface ? !baseInterface : baseInterface)
+            {
+                throw InvalidDescriptor(external, external.IsInterface
+                    ? $"interface {external.Name} has the base {external.Base}, which is not an imported interface"
+                    : $"{external.Name} derives from the interface {external.Base}");
+            }
         }
 
         foreach (ClassModel external in imported.Values.Where(model => !model.IsEnum))

@@ -10,7 +10,8 @@
 // 쿠킹 게시와 재사용 판정이다(Docs/Design/AssetSystem 10절 1–3, 10.2절 결정 8·10, "A4d 구현
 // 세부" — A4d1). 게시본은 `<Saved>/Cooked/<프로파일>/`의 `CookedManifest.rman`과 그것이 가리키는
 // `Packages/<a>/<A>-<h>.rpkg`(이름에 내용 SHA-256)와 sidecar `Packages/<a>/<A>-<h>.rbsc`(AS 20.5
-// 4)다. sidecar·패키지는 `.staging`에 쓴 뒤 덮어쓰지 않고 옮기고(sidecar 먼저), 매니페스트는
+// 4)·선택 sidecar `.rbso`(AS 21.1 6)다. 선택 sidecar·sidecar·패키지는 `.staging`에 쓴 뒤 덮어쓰지
+// 않고 옮기고(그 순서로), 매니페스트는
 // 마지막에 원자 교체한다 — 도중에 실패해도 게시본은 그대로다.
 //
 // 사용 예:
@@ -69,10 +70,11 @@ public:
     Result<void> Begin(const CookRootLock& lock) noexcept;
 
     // 쿠킹 패키지 하나를 `.staging/<대상 파일 이름>.tmp`에 쓰고 `Packages/<a>/<A>-<h>.rpkg`로
-    // 덮어쓰지 않고 옮긴다. sidecar가 있으면 그 전에 같은 방식으로 `Packages/<a>/<A>-<h>.rbsc`에
-    // 둔다(h = sidecar SHA-256 — AS 20.5 4). 대상이 있으면 크기·SHA-256을 대조해 같으면 임시 파일을
-    // 지우고, 다르면 경고 CorruptEntry 뒤 교체한다. 매니페스트 항목(sidecar 칸 포함)을 더한다.
-    // 오류: Begin 전 InvalidArgument, 파일 IO 오류, 할당 실패.
+    // 덮어쓰지 않고 옮긴다. 선택 sidecar·sidecar가 있으면 그 전에 같은 방식으로
+    // `Packages/<a>/<A>-<h>.rbso`·`.rbsc`에 둔다(h = 그 파일 SHA-256 — AS 20.5 4·21.1 6). 대상이
+    // 있으면 크기·SHA-256을 대조해 같으면 임시 파일을 지우고, 다르면 경고 CorruptEntry 뒤 교체한다.
+    // 매니페스트 항목(sidecar 칸 포함)을 더한다. 오류: Begin 전 InvalidArgument, 파일 IO 오류, 할당
+    // 실패.
     Result<void> Put(const CookedPackage& package) noexcept override;
 
     // 재사용 항목을 더한다: byte에서 나오는 칸(SHA-256·크기·bulk raw·sidecar·대표
@@ -199,9 +201,9 @@ struct CookReusePlan {
 
 // 재사용 판정(결정 8): 기존 머리의 프로파일 id·출력 설정·쿠커 버전이 이번과 같을 때, 키가 있는
 // 대상의 기존 항목 cookKey가 같고 그 파일이 있으며 크기·SHA-256이 같으면 재사용한다(파일이 없거나
-// 읽을 수 없거나 다르면 다시 쿠킹 — 시나리오 27). sidecarBytes가 있는 항목은 sidecar 파일도 같아야
-// 한다(AS 20.5 5 — sidecar만 지워지거나 바뀌어도 다시 쿠킹). 오류: 요청 인자 null·키 수가 대상 수와
-// 다름 InvalidArgument, 할당 실패.
+// 읽을 수 없거나 다르면 다시 쿠킹 — 시나리오 27). sidecarBytes·optionalSidecarBytes가 있는 항목은
+// 그 파일도 같아야 한다(AS 20.5 5·21.1 6 — 그 파일만 지워지거나 바뀌어도 다시 쿠킹). 오류: 요청
+// 인자 null·키 수가 대상 수와 다름 InvalidArgument, 할당 실패.
 ROCKS_ASSETCOOKER_API Result<void>
 PlanCookReuse(Allocator& allocator, const CookReuseRequest& request, CookReusePlan& out) noexcept;
 

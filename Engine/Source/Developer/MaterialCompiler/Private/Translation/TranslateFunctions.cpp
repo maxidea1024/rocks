@@ -372,6 +372,54 @@ Result<void> Translator::AddDependency(MaterialDependencyRole role, Guid asset) 
     return out_.dependencies.TryPushBack(MaterialTranslationDependency{role, asset});
 }
 
+Result<const nodegraph::Graph*>
+Translator::FlattenedSnapshotGraph(const nodegraph::GraphDocument& document,
+                                   const nodegraph::Graph& main) noexcept {
+    for (usize index = 0; index < flattenedSources_.Size(); ++index) {
+        if (flattenedSources_[index] == &main) {
+            return Result<const nodegraph::Graph*>::Success(flattenedGraphs_[index].Get());
+        }
+    }
+
+    auto made = UniquePtr<nodegraph::Graph>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<const nodegraph::Graph*>::Failure(made.Error());
+    }
+
+    // 함수 그래프 노드의 진단은 호출 노드 위치로 올라가므로 원래 그래프는 기록하지 않는다.
+    Array<FlattenedNodeOwner> owners(allocator_);
+    FlattenProblem problem;
+    auto flat =
+        FlattenCollapsedGraphs(document, main, input_.names, *made.Value(), owners, problem);
+    if (!flat) {
+        return Result<const nodegraph::Graph*>::Failure(flat.Error());
+    }
+
+    if (problem.kind != FlattenProblemKind::None) {
+        if (auto reported = ReportFlattenProblem(problem); !reported) {
+            return Result<const nodegraph::Graph*>::Failure(reported.Error());
+        }
+
+        return Result<const nodegraph::Graph*>::Success(&main);
+    }
+
+    if (!flat.Value()) {
+        return Result<const nodegraph::Graph*>::Success(&main);
+    }
+
+    const nodegraph::Graph* graph = made.Value().Get();
+    if (auto pushed = flattenedSources_.TryPushBack(&main); !pushed) {
+        return Result<const nodegraph::Graph*>::Failure(pushed.Error());
+    }
+
+    if (auto pushed = flattenedGraphs_.TryPushBack(Move(made.Value())); !pushed) {
+        (void)flattenedSources_.TryPopBack();
+        return Result<const nodegraph::Graph*>::Failure(pushed.Error());
+    }
+
+    return Result<const nodegraph::Graph*>::Success(graph);
+}
+
 Result<const MaterialGraphSnapshot*> Translator::LoadSnapshot(Guid asset, bool sample,
                                                               const nodegraph::Graph*& graph,
                                                               uint32& index) noexcept {
@@ -394,6 +442,14 @@ Result<const MaterialGraphSnapshot*> Translator::LoadSnapshot(Guid asset, bool s
     if (graph == nullptr) {
         return Result<const MaterialGraphSnapshot*>::Success(nullptr);
     }
+
+    // 함수 안 하위 그래프도 평탄하게 만든다(6.12절 개정 56).
+    auto flat = FlattenedSnapshotGraph(*snapshot->document, *graph);
+    if (!flat) {
+        return Result<const MaterialGraphSnapshot*>::Failure(flat.Error());
+    }
+
+    graph = flat.Value();
 
     // snapshot 번호와 의존 목록이다(처음 읽은 순, 같은 (역할, 에셋)은 한 번).
     const MaterialDependencyRole role =
