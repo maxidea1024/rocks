@@ -10,6 +10,19 @@ namespace rocks::ui {
 
 namespace {
 
+// 초점은 받지만 누름은 처리하지 않는 행이다(목록이 올라온 누름으로 고른다 — 26.10절).
+class ListTestRow final : public Element {
+    ROCKS_UI_ELEMENT(ListTestRow, Element)
+
+public:
+    explicit ListTestRow(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+};
+
 class RowSource final : public TableRowSource {
 public:
     uint32 RootCount() const noexcept override {
@@ -29,7 +42,7 @@ public:
     }
 
     Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
-        auto row = SharedPtr<Button>::TryMake(allocator, allocator);
+        auto row = SharedPtr<ListTestRow>::TryMake(allocator, allocator);
         if (!row) {
             return Result<SharedPtr<Element>>::Failure(row.Error());
         }

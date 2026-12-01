@@ -5,6 +5,10 @@
 
 namespace rocks::ui {
 
+// 트리 목록이다(펼친 마디만 전위 순서로 보인다). 왼쪽·오른쪽 키가 펼침과 부모·첫 자식 이동이다
+// (UE STreeView::OnKeyDown — Docs/Design/UiToolkit 26.10절): 오른쪽은 자식이 있으면 접혀 있을 때
+// 펼치고 펼쳐져 있으면 첫 자식으로, 왼쪽은 펼쳐져 있으면 접고 아니면 부모로 간다. Shift와 함께면
+// 그 마디와 모든 자손을 펼치거나 접는다. Alt가 눌려 있으면 처리하지 않는다.
 class ROCKS_UIFRAMEWORK_API TreeView final : public ListView {
     ROCKS_UI_ELEMENT(TreeView, ListView)
 
@@ -15,6 +19,10 @@ public:
     Result<void> ExpandAll() noexcept;
     void CollapseAll() noexcept;
     bool IsExpanded(uint64 key) const noexcept;
+    // key와 그 모든 자손을 펼치거나 접는다(UE 펼침 화살표 Shift 누름 — Shift+오른쪽·왼쪽). 할당
+    // 실패는 그 오류이고 그때까지 바꾼 것은 남는다. 순환 키는 한 번만 본다.
+    Result<void> SetExpandedRecursive(uint64 key, bool expanded) noexcept;
+    NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
     void Refresh() noexcept override;
 
 protected:
@@ -24,6 +32,8 @@ protected:
 
 private:
     Result<void> RebuildHierarchy(bool expandAll) noexcept;
+    // 키보드 자리 항목에 왼쪽·오른쪽을 적용한다. 자리가 없으면 거짓(목록 기본 처리)이다.
+    bool ApplyExpansionKey(uint32 user, bool right) noexcept;
     HashSet<uint64> expanded_;
     Array<TableItem> visible_;
     bool hierarchyDirty_ = true;

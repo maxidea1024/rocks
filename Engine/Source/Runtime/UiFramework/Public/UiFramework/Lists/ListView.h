@@ -60,7 +60,6 @@ public:
     PointerReply OnTouchPan(const PointerEvent& move, Vec2 origin) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void OnPointerReleaseInPath(const PointerEvent& event) noexcept override;
-    PointerReply OnPreviewPointerDown(const PointerEvent& event) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
     virtual void Refresh() noexcept;
@@ -73,6 +72,13 @@ public:
     TableItem ItemAtRow(usize row) const noexcept;
 
 protected:
+    // 키보드 선택 자리다(UE SelectorItem — Docs/Design/UiToolkit 26.10절): 초점이 있는 행, 아니면
+    // 마지막 키·누름 자리, 아니면 선택한 항목. 없으면 비어 있다. 다시 채움(Refresh) 뒤에도 선택한
+    // 항목으로 이어진다.
+    Optional<uint32> KeyboardAnchor(uint32 user) noexcept;
+    // index 행으로 user 초점만 옮긴다(선택은 그대로 — 트리 펼치기·접기가 다시 채운 뒤 같은 항목으로
+    // 초점을 되돌린다, 26.10절). 범위 밖은 InvalidArgument다.
+    Result<void> FocusIndex(uint32 index, uint32 user) noexcept;
     virtual uint32 Columns(float width) const noexcept;
     virtual Result<void> PrepareItems() noexcept;
     virtual uint32 ItemCount() const noexcept;
@@ -84,6 +90,9 @@ private:
     // 키 하나로 선택·초점을 옮긴다(Up·Down·Left·Right·Home·End·Ctrl+A). 이 목록에 해당 없으면 비어
     // 있고(한 열의 Left·Right 등), 해당하면 옮겼는지다.
     Optional<bool> ApplyNavigationKey(uint32 user, input::Key pressed) noexcept;
+    // 올라온 왼쪽 누름이 놓인 행을 키보드 자리·누름 기록으로 두고 고른다(터치는 놓을 때). 행에
+    // 놓였으면 참이다.
+    bool PressRow(const PointerEvent& event) noexcept;
     Result<void> RequestIndex(uint32 index, Optional<uint32> focusUser,
                               bool updateSelection = true) noexcept;
     Result<void> ReplaceSelection(uint64 key) noexcept;

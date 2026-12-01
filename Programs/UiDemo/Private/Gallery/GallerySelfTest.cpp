@@ -26,6 +26,8 @@ constexpr float DragStep = 12;
 constexpr float SpinDragDistance = 40;
 constexpr double SpinExpressionResult = 20;
 constexpr StringView SpinExpression = "10+5*2";
+// 목록 행 오른쪽 끝에서 안쪽으로 들어가 누르는 거리다(단추가 없는 종류 칸 — 26.10절).
+constexpr float OutlinerRowEdgeInset = 6;
 
 enum Failure : int {
     LayoutFailed = 40,
@@ -209,6 +211,7 @@ bool VerifyOutlinerMenus(Application& app, TreeView& tree, const Geometry& viewp
         if (!point) {
             return nullptr;
         }
+
         PointerEvent event{PointerEventType::Down, *point};
         event.button = input::MouseButton::Right;
         auto down = app.RoutePointer(event);
@@ -272,9 +275,11 @@ int VerifyOutliner(Application& app, DockManager& area, const Geometry& viewport
     const uint64 actor = tree->ItemAtRow(actorIndex).key;
     auto* actorRow = tree->ChildAt(actorIndex);
     usize eyeIndex = 1;
+    // 보이기 눈 누름은 선택을 바꾸지 않는다(UE Outliner 보이기 열 — 단추가 누름을 먹는다, 26.10절).
+    const bool selectedBefore = tree->IsSelected(actor);
     auto point = Center(FindButton(*actorRow, eyeIndex));
     if (!point || !Click(app, *point) || !app.UpdatePaintCache(viewport, 1) ||
-        !tree->IsSelected(actor)) {
+        tree->IsSelected(actor) != selectedBefore) {
         return OutlinerVisibilityFailed;
     }
 
@@ -293,9 +298,28 @@ int VerifyOutliner(Application& app, DockManager& area, const Geometry& viewport
         return OutlinerHierarchyFailed;
     }
 
+    // 펼침 화살표 누름은 접기만 하고 선택은 바꾸지 않는다(UE SExpanderArrow — 26.10절).
+    const bool folderSelectedBefore = tree->IsSelected(folder);
     auto arrow = Center(expander);
     if (!arrow || !Click(app, *arrow) || !app.UpdatePaintCache(viewport, 1) ||
-        tree->IsExpanded(folder) || !tree->IsSelected(folder) || tree->FindIndex(actor)) {
+        tree->IsExpanded(folder) || tree->IsSelected(folder) != folderSelectedBefore ||
+        tree->FindIndex(actor)) {
+        return OutlinerHierarchyFailed;
+    }
+
+    // 키는 마지막으로 고른 항목(UE SelectorItem)에 적용된다 — 폴더 행의 단추가 아닌 자리(오른쪽 끝
+    // 종류 칸)를 눌러 폴더를 고른 뒤 키를 본다.
+    auto folderBounds = tree->ChildAt(folderIndex)->GetGeometry().WindowBounds();
+    if (!folderBounds) {
+        return OutlinerHierarchyFailed;
+    }
+
+    const Vec2 folderPoint{folderBounds.Value().max.x - OutlinerRowEdgeInset,
+                           (folderBounds.Value().min.y + folderBounds.Value().max.y) * 0.5f};
+    // 목록은 행 누름만 처리하고 놓음은 처리하지 않는다(UE STableRow) — Click 대신 직접 보낸다.
+    (void)app.RoutePointer({PointerEventType::Down, folderPoint});
+    (void)app.RoutePointer({PointerEventType::Up, folderPoint});
+    if (!app.UpdatePaintCache(viewport, 1) || !tree->IsSelected(folder)) {
         return OutlinerHierarchyFailed;
     }
 
@@ -314,12 +338,14 @@ int VerifyOutliner(Application& app, DockManager& area, const Geometry& viewport
     if (!searchPoint || !Click(app, *searchPoint)) {
         return OutlinerFilterFailed;
     }
+
     constexpr StringView query = "BEACON";
     for (char letter : query) {
         if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
             return OutlinerFilterFailed;
         }
     }
+
     // Main / Environment / Lighthouse / Beacon Light.
     if (!app.UpdatePaintCache(viewport, 1) || tree->ChildCount() != 4 ||
         tree->ItemAtRow(3).depth != 3 || !tree->IsExpanded(folder)) {
@@ -531,6 +557,7 @@ int VerifyContentBrowser(Application& app, DockManager& dock, const Geometry& vi
     if (!field || !Click(app, *field)) {
         return BrowserSearchFailed;
     }
+
     constexpr StringView search = "Marble";
     for (char letter : search) {
         if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {

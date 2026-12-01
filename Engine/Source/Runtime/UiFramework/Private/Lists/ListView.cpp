@@ -655,38 +655,6 @@ void ListView::SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept
     }
 }
 
-PointerReply ListView::OnPreviewPointerDown(const PointerEvent& event) noexcept {
-    if (event.button == input::MouseButton::Left) {
-        for (usize i = 0; i < items_.Size(); ++i) {
-            if (ChildAt(i)->GetGeometry().Contains(event.position)) {
-                navigationIndex_ = first_ + static_cast<uint32>(i);
-                const uint32 index = *navigationIndex_;
-                const uint64 key = items_[i].key;
-                if (itemClicked_ || event.source == PointerSource::Touch) {
-                    for (usize j = 0; j < presses_.Size(); ++j) {
-                        if (presses_[j].user == event.userId &&
-                            presses_[j].pointer == event.pointerId &&
-                            presses_[j].source == event.source) {
-                            (void)presses_.TryRemoveAt(j);
-                            break;
-                        }
-                    }
-
-                    (void)presses_.TryPushBack({event.userId, event.pointerId, event.source, key});
-                }
-
-                if (event.source != PointerSource::Touch) {
-                    SelectFromPointer(index, key, event.userId);
-                }
-                break;
-            }
-        }
-    }
-
-    // 행의 단추나 편집기도 같은 누름을 받을 수 있도록 이벤트는 계속 전달한다.
-    return {};
-}
-
 KeyReply ListView::OnKeyEvent(const KeyEvent& key) noexcept {
     const input::InputEvent& event = key.input;
     if (event.type != input::InputEventType::KeyDown || ItemCount() == 0) {
@@ -736,21 +704,9 @@ NavigationBoundary ListView::OnNavigation(uint32 user, FocusDirection direction)
 
 Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noexcept {
     const uint32 columns = Columns(GetGeometry().size.x);
-    int64 index = navigationIndex_.ValueOr(first_);
-    bool hasAnchor = navigationIndex_.HasValue();
-    if (!requestedIndex_) {
-        const Application* app = Application::Find(*this);
-        if (auto focus = app ? app->GetFocus(user) : SharedPtr<Element>{}) {
-            for (usize i = 0; i < items_.Size(); ++i) {
-                if (focus->IsWithin(*ChildAt(i))) {
-                    index = first_ + static_cast<int64>(i);
-                    hasAnchor = true;
-                    break;
-                }
-            }
-        }
-    }
-
+    const Optional<uint32> keyboard = KeyboardAnchor(user);
+    int64 index = keyboard ? static_cast<int64>(*keyboard) : static_cast<int64>(first_);
+    const bool hasAnchor = keyboard.HasValue();
     const bool multi = selectionMode_ == ListSelectionMode::Multi;
     if (multi && pressed == input::Key::A && IsControlDown(user)) {
         return Optional<bool>(static_cast<bool>(SelectRange(0, ItemCount() - 1)));
@@ -832,6 +788,67 @@ void ListView::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 po
     }
 }
 
+bool ListView::PressRow(const PointerEvent& event) noexcept {
+    for (usize i = 0; i < items_.Size(); ++i) {
+        if (!ChildAt(i)->GetGeometry().Contains(event.position)) {
+            continue;
+        }
+
+        navigationIndex_ = first_ + static_cast<uint32>(i);
+        const uint32 index = *navigationIndex_;
+        const uint64 key = items_[i].key;
+        if (itemClicked_ || event.source == PointerSource::Touch) {
+            for (usize j = 0; j < presses_.Size(); ++j) {
+                if (presses_[j].user == event.userId && presses_[j].pointer == event.pointerId &&
+                    presses_[j].source == event.source) {
+                    (void)presses_.TryRemoveAt(j);
+                    break;
+                }
+            }
+
+            (void)presses_.TryPushBack({event.userId, event.pointerId, event.source, key});
+        }
+
+        // 터치는 놓을 때(팬이 아니었으면) 고른다.
+        if (event.source != PointerSource::Touch) {
+            SelectFromPointer(index, key, event.userId);
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+Result<void> ListView::FocusIndex(uint32 index, uint32 user) noexcept {
+    return RequestIndex(index, user, false);
+}
+
+Optional<uint32> ListView::KeyboardAnchor(uint32 user) noexcept {
+    if (!requestedIndex_) {
+        const Application* app = Application::Find(*this);
+        if (auto focus = app ? app->GetFocus(user) : SharedPtr<Element>{}) {
+            for (usize i = 0; i < items_.Size(); ++i) {
+                if (focus->IsWithin(*ChildAt(i))) {
+                    return first_ + static_cast<uint32>(i);
+                }
+            }
+        }
+    }
+
+    if (navigationIndex_) {
+        return navigationIndex_;
+    }
+
+    if (const Optional<uint64> key = SelectedKey()) {
+        if (auto found = FindIndex(*key)) {
+            return found.Value();
+        }
+    }
+
+    return {};
+}
+
 PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
     if (panning_ && event.source == PointerSource::Touch && event.userId == panUser_ &&
         event.pointerId == panPointer_) {
@@ -852,8 +869,12 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
         return {.handled = true};
     }
 
-    if (event.type == PointerEventType::Down && event.button == input::MouseButton::Left &&
-        (itemClicked_ || event.source == PointerSource::Touch)) {
+    // 행 누름은 행 안 요소(펼침 화살표·보이기 눈 같은 단추·편집기)가 처리하지 않고 올라온 것만
+    // 받는다 — 단추 누름은 선택을 바꾸지 않는다(UE STableRow::OnMouseButtonDown이 올라오는 단계에서
+    // 고르는 것과 같다, Docs/Design/UiToolkit 26.10절).
+    const bool pressedRow = event.type == PointerEventType::Down &&
+                            event.button == input::MouseButton::Left && PressRow(event);
+    if (pressedRow && (itemClicked_ || event.source == PointerSource::Touch)) {
         for (const auto& press : presses_) {
             if (press.source == event.source && press.user == event.userId &&
                 press.pointer == event.pointerId) {
@@ -862,6 +883,11 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
                         .allowTouchPan = event.source == PointerSource::Touch};
             }
         }
+    }
+
+    // 행을 고른 누름은 처리했다(UE STableRow::OnMouseButtonDown이 Handled를 돌려준다).
+    if (pressedRow) {
+        return {.handled = true};
     }
 
     if (!pointerScrolling_ || event.type != PointerEventType::Wheel ||

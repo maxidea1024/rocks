@@ -1,3 +1,4 @@
+#include <UiFramework/Application/Application.h>
 #include <Base/NumericLimits.h>
 #include <UiFramework/Lists/TreeView.h>
 
@@ -138,6 +139,130 @@ Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
     visible_ = Move(ordered);
     hierarchyDirty_ = false;
     return Result<void>::Success();
+}
+
+Result<void> TreeView::SetExpandedRecursive(uint64 key, bool expanded) noexcept {
+    Array<uint64> pending(allocator_);
+    HashSet<uint64> seen(allocator_);
+    if (auto pushed = pending.TryPushBack(key); !pushed) {
+        return pushed;
+    }
+
+    bool changed = false;
+    while (!pending.IsEmpty()) {
+        const uint64 current = pending[pending.Size() - 1];
+        (void)pending.TryRemoveAt(pending.Size() - 1);
+        auto inserted = seen.Add(current);
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        if (inserted.Value() != InsertOutcome::Inserted) {
+            continue;
+        }
+
+        const uint32 children = source_.ChildCount(current);
+        if (children == 0) {
+            continue;
+        }
+
+        if (expanded && !expanded_.Contains(current)) {
+            auto added = expanded_.Add(current);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            changed = true;
+        } else if (!expanded && expanded_.Contains(current)) {
+            expanded_.Erase(current);
+            changed = true;
+        }
+
+        for (uint32 child = 0; child < children; ++child) {
+            if (auto pushed = pending.TryPushBack(source_.ChildKey(current, child)); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (changed) {
+        Refresh();
+    }
+
+    return Result<void>::Success();
+}
+
+NavigationBoundary TreeView::OnNavigation(uint32 user, FocusDirection direction) noexcept {
+    if (direction == FocusDirection::Left || direction == FocusDirection::Right) {
+        const Application* app = Application::Find(*this);
+        // Alt가 섞인 키는 처리하지 않는다(UE IsAltDown 검사).
+        if (!(app && app->IsAltDown(user)) &&
+            ApplyExpansionKey(user, direction == FocusDirection::Right)) {
+            return NavigationBoundary::Handled();
+        }
+    }
+
+    return ListView::OnNavigation(user, direction);
+}
+
+bool TreeView::ApplyExpansionKey(uint32 user, bool right) noexcept {
+    if (auto prepared = PrepareItems(); !prepared) {
+        return false;
+    }
+
+    const Optional<uint32> anchor = KeyboardAnchor(user);
+    if (!anchor || *anchor >= ItemCount()) {
+        return false;
+    }
+
+    const uint32 index = *anchor;
+    const TableItem item = ItemAt(index);
+    const bool hasChildren = source_.ChildCount(item.key) > 0;
+    const Application* app = Application::Find(*this);
+    const bool shift = app && app->IsShiftDown(user);
+    // 펼치기·접기는 목록을 다시 채워 행을 다시 만든다 — 초점이 사라지지 않게 같은 항목 행으로
+    // 초점만 되돌린다(UE는 항목 행 위젯이 남아 초점이 그대로다, 선택은 바꾸지 않는다).
+    const auto keepFocus = [this, key = item.key, user]() noexcept {
+        if (auto found = FindIndex(key)) {
+            (void)FocusIndex(found.Value(), user);
+        }
+    };
+    if (right) {
+        // 오른쪽은 자식이 있는 항목에만 뜻이 있다(UE "Right only applies to items with children").
+        if (!hasChildren) {
+            return true;
+        }
+
+        if (shift) {
+            (void)SetExpandedRecursive(item.key, true);
+            keepFocus();
+        } else if (!IsExpanded(item.key)) {
+            (void)SetExpanded(item.key, true);
+            keepFocus();
+        } else if (index + 1 < ItemCount()) {
+            (void)NavigateToIndex(index + 1, user);
+        }
+
+        return true;
+    }
+
+    if (hasChildren && shift) {
+        (void)SetExpandedRecursive(item.key, false);
+        keepFocus();
+    } else if (hasChildren && IsExpanded(item.key)) {
+        (void)SetExpanded(item.key, false);
+        keepFocus();
+    } else {
+        // 부모는 앞쪽에서 처음 만나는 더 얕은 항목이다(UE 같은 탐색).
+        for (uint32 previous = index; previous > 0; --previous) {
+            if (ItemAt(previous - 1).depth < item.depth) {
+                (void)NavigateToIndex(previous - 1, user);
+                break;
+            }
+        }
+    }
+
+    return true;
 }
 
 } // namespace rocks::ui
