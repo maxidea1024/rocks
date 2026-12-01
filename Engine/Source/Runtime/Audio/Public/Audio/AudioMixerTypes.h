@@ -25,8 +25,10 @@ inline constexpr uint32 MaxBlockSegments = 16;
 // clip의 채널 수 상한과 원본 rate 범위다. 채널 수는 1·2·4·6·8이고 배치는 채널 수로 정한다
 // (ClipLayoutForChannels — 3.50.2절).
 inline constexpr uint32 MaxClipChannels = 8;
-// 스트림 clip(링)의 채널 수 상한이다(다채널 스트리밍은 AU9a2 — 3.50.5절).
-inline constexpr uint32 MaxStreamChannels = 2;
+// 스트림 clip(링)의 채널 수 상한과, 스트림 서비스 좁은 풀 링의 채널 수다(3.50.7절 — 2채널
+// 초과는 8채널 넓은 풀).
+inline constexpr uint32 MaxStreamChannels = 8;
+inline constexpr uint32 NarrowStreamChannels = 2;
 inline constexpr uint32 MinClipSampleRate = 1000;
 inline constexpr uint32 MaxClipSampleRate = 384000;
 

@@ -118,6 +118,13 @@ constinit cvar::BootCVar<int32> StreamMaxStreamsVar =
               "startup.")
         .Range(0, int32{audio::MaxStreamSlots});
 
+// 8채널 링 넓은 풀 슬롯 수다(3.50.7절 — 2채널 초과 재생 전용).
+constinit cvar::BootCVar<int32> StreamWideStreamsVar =
+    cvar::Boot("audio.stream.widestreams", int32{audio::DefaultWideStreams})
+        .Help("Number of 8-channel streaming decode slots for sounds with more than two channels. "
+              "Fixed after startup.")
+        .Range(0, int32{audio::MaxStreamSlots});
+
 constinit cvar::BootCVar<int32> StreamCacheKilobytesVar =
     cvar::Boot("audio.stream.cachekb", DefaultStreamCacheKilobytes)
         .Help("Sidecar audio chunk cache size in kilobytes (Docs/Design/AudioSystem 3.46.4). "
@@ -233,11 +240,11 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
         MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, OutputChannelsVar,
         AudioStatsCommand, AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand,
         AudioCaptureCommand, AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar,
-        MaxVoicesVar, StreamRingFramesVar, StreamMaxStreamsVar, StreamCacheKilobytesVar,
-        StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar,
-        MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar,
-        OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
-        VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
+        MaxVoicesVar, StreamRingFramesVar, StreamMaxStreamsVar, StreamWideStreamsVar,
+        StreamCacheKilobytesVar, StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar,
+        FocusInitializeOnFirstUpdateVar, MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar,
+        InterfaceVolumeVar, OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar,
+        VirtualEnabledVar, VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar);
 }
 

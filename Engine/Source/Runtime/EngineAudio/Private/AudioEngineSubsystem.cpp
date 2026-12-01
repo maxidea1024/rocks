@@ -250,9 +250,11 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     // 스트림 디코드 서비스(3.40.2절): 제어가 Inline이면 서비스도 Inline이다(제어 묶음이 펌프한다).
     int32 ringSetting = int32{audio::StreamRingMinFrames};
     int32 streamsSetting = 0;
+    int32 wideSetting = int32{audio::DefaultWideStreams};
     if (engine.Settings() != nullptr) {
         ringSetting = StreamRingFramesVar.Get();
         streamsSetting = StreamMaxStreamsVar.Get();
+        wideSetting = StreamWideStreamsVar.Get();
     }
 
     audio::AudioStreamServiceConfig streamConfig;
@@ -264,6 +266,15 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
         streamsSetting > 0 ? static_cast<uint32>(streamsSetting) : cappedStreams;
     if (options_.streamSlots != 0) {
         streamConfig.maxStreams = options_.streamSlots;
+    }
+
+    // 넓은 풀(3.50.7절)은 두 풀의 합이 MaxStreamSlots를 넘지 않게 줄인다.
+    streamConfig.wideStreams = static_cast<uint32>(wideSetting < 0 ? 0 : wideSetting);
+    if (streamConfig.wideStreams > audio::MaxStreamSlots - streamConfig.maxStreams) {
+        Log::Warning(LogEngineAudio,
+                     "audio.stream.widestreams {Requested} exceeds the slot limit; using {Used}",
+                     streamConfig.wideStreams, audio::MaxStreamSlots - streamConfig.maxStreams);
+        streamConfig.wideStreams = audio::MaxStreamSlots - streamConfig.maxStreams;
     }
 
     streamConfig.mode = options_.controlMode == AudioControlMode::Inline

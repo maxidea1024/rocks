@@ -339,6 +339,7 @@ void AudioDeviceContext::Abandon() noexcept {
 AudioControlStats AudioDeviceContext::Stats() const noexcept {
     AudioControlStats stats = StatsWithoutStreams();
     stats.activeStreams = streams_ != nullptr ? streams_->AcquiredSlots() : 0u;
+    stats.activeWideStreams = streams_ != nullptr ? streams_->AcquiredWideSlots() : 0u;
     return stats;
 }
 

@@ -299,9 +299,10 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         stats.activeVoices, stats.stoppingVoices, stats.voicelessPlaybacks, stats.virtualPlaybacks,
         stats.releasingVoices, stats.registeredClips);
     (void)out.TryAppendFormat(
-        "audio streams={} buses={} effects={} draining={} reverbSends={} reverbWet={} zone={}\n",
-        stats.activeStreams, stats.liveBuses, stats.liveEffects, stats.drainingBuses,
-        stats.reverbSends, stats.reverbWet, stats.reverbZoneId);
+        "audio streams={} wideStreams={} buses={} effects={} draining={} reverbSends={} "
+        "reverbWet={} zone={}\n",
+        stats.activeStreams, stats.activeWideStreams, stats.liveBuses, stats.liveEffects,
+        stats.drainingBuses, stats.reverbSends, stats.reverbWet, stats.reverbZoneId);
     if (device_ == nullptr) {
         return out.TryAppend("audio device none\n");
     }

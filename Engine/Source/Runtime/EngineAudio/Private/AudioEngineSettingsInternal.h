@@ -56,6 +56,7 @@ extern cvar::BootCVar<int32> MixerMaxBusesVar;
 extern cvar::BootCVar<int32> MixerMaxEffectsVar;
 extern cvar::BootCVar<int32> ReverbQuadVar;
 extern cvar::BootCVar<int32> OutputChannelsVar;
+extern cvar::BootCVar<int32> StreamWideStreamsVar;
 extern cvar::CVar<int32> ReverbMultichannelVar;
 // 진단 콘솔 명령(3.49.5절 — AudioDiagnostics.cpp)이다.
 extern cvar::ConsoleCommand AudioStatsCommand;

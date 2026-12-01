@@ -66,6 +66,7 @@ TraceCounter StoppingVoicesCounter{"audio.voices.stopping", TraceCounterKind::In
 TraceCounter VoicelessCounter{"audio.playbacks.voiceless", TraceCounterKind::Integer};
 TraceCounter VirtualCounter{"audio.playbacks.virtual", TraceCounterKind::Integer};
 TraceCounter StreamsCounter{"audio.streams.active", TraceCounterKind::Integer};
+TraceCounter WideStreamsCounter{"audio.streams.wide", TraceCounterKind::Integer};
 TraceCounter BusesCounter{"audio.buses.live", TraceCounterKind::Integer};
 TraceCounter EffectsCounter{"audio.effects.live", TraceCounterKind::Integer};
 TraceCounter ReverbWetCounter{"audio.reverb.wet", TraceCounterKind::Float};
@@ -145,6 +146,7 @@ void UpdateAudioTraceCounters(const AudioControlStats& stats,
     VoicelessCounter.Set(static_cast<int64>(stats.voicelessPlaybacks));
     VirtualCounter.Set(static_cast<int64>(stats.virtualPlaybacks));
     StreamsCounter.Set(static_cast<int64>(stats.activeStreams));
+    WideStreamsCounter.Set(static_cast<int64>(stats.activeWideStreams));
     BusesCounter.Set(static_cast<int64>(stats.liveBuses));
     EffectsCounter.Set(static_cast<int64>(stats.liveEffects));
     ReverbWetCounter.SetFloat(static_cast<double>(stats.reverbWet));
