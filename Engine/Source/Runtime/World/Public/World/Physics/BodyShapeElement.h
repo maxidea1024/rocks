@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <World/Physics/ConvexHullPoints.h>
+#include <World/Physics/CookedShape.h>
 #include <World/Physics/TriangleMeshData.h>
 #include <World/Physics/BodyGeometryKind.h>
 
@@ -39,6 +40,10 @@ enum class BodyElementMotionRule : uint8 {
 //   0·단위 — 점이 이미 메시 공간이다).
 // - TriangleMesh: triangles(원소 공간 정점·삼각형 — 7.1.29절). center·rotation은 점에 먼저
 //   적용한다.
+// - Convex·TriangleMesh는 cooked(쿠킹 형상 — 7.1.30절 PH6e3a)를 함께 또는 홀로 가질 수 있다. 형식이
+//   장면 값과 맞으면 물리가 복원해 쓰고(점·삼각형은 보지 않는다), 다르면 원인 Warning 뒤 개발
+//   구성은 점·삼각형으로 만들고 Release·원천 없음은 거부한다. 쿠킹 원소는 center 0·rotation
+//   단위여야 한다(메시 경로).
 //
 // 질의 역할(simpleQuery·complexQuery — 7.1.29절, UE 형상 SimpleCollision·ComplexCollision 표지):
 // 단순 질의(traceComplex 거짓)는 simpleQuery, complex 질의는 complexQuery인 원소만 맞는다. 기본은
@@ -65,6 +70,8 @@ struct BodyShapeElement {
     SharedPtr<ConvexHullPoints> convex;
     // TriangleMesh의 정점·삼각형이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
     SharedPtr<TriangleMeshData> triangles;
+    // Convex·TriangleMesh의 쿠킹 형상이다(공유 — 바꾸지 않는다, 위 설명). 없으면 비어 있다.
+    SharedPtr<CookedShape> cooked;
     // 질의 역할이다(위 설명).
     bool simpleQuery = true;
     bool complexQuery = true;
@@ -117,6 +124,21 @@ struct BodyShapeElement {
         BodyShapeElement element;
         element.kind = BodyGeometryKind::TriangleMesh;
         element.triangles = Move(mesh);
+        return element;
+    }
+
+    // 쿠킹 형상만 가진 hull·삼각형 메시 원소다(7.1.30절 PH6e3a — Release 로드 경로).
+    static BodyShapeElement CookedConvex(SharedPtr<CookedShape> shape) noexcept {
+        BodyShapeElement element;
+        element.kind = BodyGeometryKind::Convex;
+        element.cooked = Move(shape);
+        return element;
+    }
+
+    static BodyShapeElement CookedTriangleMesh(SharedPtr<CookedShape> shape) noexcept {
+        BodyShapeElement element;
+        element.kind = BodyGeometryKind::TriangleMesh;
+        element.cooked = Move(shape);
         return element;
     }
 };
