@@ -1,0 +1,81 @@
+// Engine default surface material (Docs/Design/MaterialSystem 11.3 EC4b): Unlit, opaque,
+// one-sided, emissive = two grays chosen by a 100 cm world grid (checker over floor(world / 100)).
+// It switches to DefaultLit once lit passes exist (Renderer RS2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.engineDefaultMaterial": true
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0ec4-0000-000000000001",
+    "graphs": [
+      {
+        "id": "00000000-0000-0ec4-0000-000000000001",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0ec4-0001-000000000001", "type": "Material.Output", "typeVersion": 1},
+          {"id": "00000000-0000-0ec4-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1},
+          {
+            "id": "00000000-0000-0ec4-0001-000000000003", "type": "Material.WorldPosition", "typeVersion": 1,
+            "properties": {"type": "WorldPositionProperties", "value": {"worldPositionShaderOffset": "Default"}}
+          },
+          {
+            "id": "00000000-0000-0ec4-0001-000000000004", "type": "Material.Constant", "typeVersion": 1,
+            "properties": {"type": "ConstantProperties", "value": {"r": 100.0}}
+          },
+          {"id": "00000000-0000-0ec4-0001-000000000005", "type": "Material.Divide", "typeVersion": 1},
+          {"id": "00000000-0000-0ec4-0001-000000000006", "type": "Material.Floor", "typeVersion": 1},
+          {
+            "id": "00000000-0000-0ec4-0001-000000000007", "type": "Material.Constant3", "typeVersion": 1,
+            "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}}
+          },
+          {"id": "00000000-0000-0ec4-0001-000000000008", "type": "Material.DotProduct", "typeVersion": 1},
+          {
+            "id": "00000000-0000-0ec4-0001-000000000009", "type": "Material.Constant", "typeVersion": 1,
+            "properties": {"type": "ConstantProperties", "value": {"r": 0.5}}
+          },
+          {"id": "00000000-0000-0ec4-0001-00000000000a", "type": "Material.Multiply", "typeVersion": 1},
+          {"id": "00000000-0000-0ec4-0001-00000000000b", "type": "Material.Frac", "typeVersion": 1},
+          {
+            "id": "00000000-0000-0ec4-0001-00000000000c", "type": "Material.Constant", "typeVersion": 1,
+            "properties": {"type": "ConstantProperties", "value": {"r": 2.0}}
+          },
+          {"id": "00000000-0000-0ec4-0001-00000000000d", "type": "Material.Multiply", "typeVersion": 1},
+          {
+            "id": "00000000-0000-0ec4-0001-00000000000e", "type": "Material.Constant3", "typeVersion": 1,
+            "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 0.2, "g": 0.2, "b": 0.2, "a": 1.0}}}
+          },
+          {
+            "id": "00000000-0000-0ec4-0001-00000000000f", "type": "Material.Constant3", "typeVersion": 1,
+            "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 0.5, "g": 0.5, "b": 0.5, "a": 1.0}}}
+          },
+          {"id": "00000000-0000-0ec4-0001-000000000010", "type": "Material.LinearInterpolate", "typeVersion": 1}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0ec4-0001-000000000002", "Result"], "to": ["00000000-0000-0ec4-0001-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000003", "XYZ"], "to": ["00000000-0000-0ec4-0001-000000000005", "A"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000004", "Result"], "to": ["00000000-0000-0ec4-0001-000000000005", "B"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000005", "Result"], "to": ["00000000-0000-0ec4-0001-000000000006", "Input"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000006", "Result"], "to": ["00000000-0000-0ec4-0001-000000000008", "A"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000007", "Result"], "to": ["00000000-0000-0ec4-0001-000000000008", "B"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000008", "Result"], "to": ["00000000-0000-0ec4-0001-00000000000a", "A"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000009", "Result"], "to": ["00000000-0000-0ec4-0001-00000000000a", "B"]},
+          {"from": ["00000000-0000-0ec4-0001-00000000000a", "Result"], "to": ["00000000-0000-0ec4-0001-00000000000b", "Input"]},
+          {"from": ["00000000-0000-0ec4-0001-00000000000b", "Result"], "to": ["00000000-0000-0ec4-0001-00000000000d", "A"]},
+          {"from": ["00000000-0000-0ec4-0001-00000000000c", "Result"], "to": ["00000000-0000-0ec4-0001-00000000000d", "B"]},
+          {"from": ["00000000-0000-0ec4-0001-00000000000e", "Result"], "to": ["00000000-0000-0ec4-0001-000000000010", "A"]},
+          {"from": ["00000000-0000-0ec4-0001-00000000000f", "Result"], "to": ["00000000-0000-0ec4-0001-000000000010", "B"]},
+          {"from": ["00000000-0000-0ec4-0001-00000000000d", "Result"], "to": ["00000000-0000-0ec4-0001-000000000010", "Alpha"]},
+          {"from": ["00000000-0000-0ec4-0001-000000000010", "Result"], "to": ["00000000-0000-0ec4-0001-000000000002", "EmissiveColor"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

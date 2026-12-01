@@ -381,6 +381,328 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BusDelayPreset::delayMs",
+      "id": "d6ab1ca750464a64b85f94b690e5754c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDelayPreset::interpolationMs",
+      "id": "e41c1b574ee0496f856adbb3182b9ee4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDelayPreset::maximumDelayMs",
+      "id": "d667be6c72464dd2bf2f5b841a0d61a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::analogMode",
+      "id": "1cb63f45b58e4c10a1814aad7c67d657",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::attackMs",
+      "id": "a170ce7cc59a42bbb90059c3dac09ef9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::bypass",
+      "id": "2701c3da107540e0b9a39c92e9e75841",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::inputGainDb",
+      "id": "2ce6e623edd14e4d86ef1189f50a1485",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::keyAudition",
+      "id": "22804edf97af4861b4abee868e403243",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::keyBus",
+      "id": "0292c013e9a343858730aedda18fdbf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::keyGainDb",
+      "id": "12197308ddbd40e380de422a0666a5dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::keyHighShelf",
+      "id": "f36d7dfbbf5a4d8faa550ec71b9a392f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::keyLowShelf",
+      "id": "c13f32b7a8a1439aa61892f81793beed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::keySource",
+      "id": "f3e3b3266ae34b2384ba1f620eddecce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::kneeBandwidthDb",
+      "id": "0188ba89e9464cb786f7bba884614985",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::linkMode",
+      "id": "5543a46747a045eba07b46d75ec351c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::lookAheadMs",
+      "id": "8de2a1853dd242f2bbc9a018eb17b935",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::outputGainDb",
+      "id": "086534d4b0944700ac800084b013b6f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::peakMode",
+      "id": "8deaadc338924eb2823f4d969417e67f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::ratio",
+      "id": "d6ade0a416e64cfe818eb93a1b15f99d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::releaseMs",
+      "id": "8e81bda7be73404e96b423dedfabe2fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::thresholdDb",
+      "id": "83cdc4916be84517b2c4b3dcb42e6530",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsPreset::type",
+      "id": "caff970143a249378b6f18ec7dfd5ea1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsShelf::cutoffHz",
+      "id": "8459bf9a2bd2434fb7b9541e68255018",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsShelf::enabled",
+      "id": "2cc39acadd00415a8b1328da8fdd86c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusDynamicsShelf::gainDb",
+      "id": "75e86b7cba0f42b7af8410cbe21f3bae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusEqBand::bandwidth",
+      "id": "9f2568490f5e4b15876740061beb1994",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusEqBand::enabled",
+      "id": "c46259bfc4794221971398989974e534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusEqBand::frequency",
+      "id": "c422ed8e7f564923b4fad6e6042f9a99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusEqBand::gainDb",
+      "id": "4bd6033f117c4663818600c8cc2b7d4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusEqPreset::bands",
+      "id": "acc3949db6f746f4a099d6cc88ff06f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::airAbsorptionGainHf",
+      "id": "0705c40a99c347dea41a507fc6a0691b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::bypass",
+      "id": "6050a5657f624f109eb37d4f91ac594b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::bypassEarlyReflections",
+      "id": "3ef7848b0ddf4d07afe596867338f763",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::bypassLateReflections",
+      "id": "a7572b535b1649b58e8b90e36ded9069",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::decayHfRatio",
+      "id": "b1638918994e4176a6666bd91d124454",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::decayTime",
+      "id": "544d43a1627d45e0b12f710a4aebd883",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::density",
+      "id": "c4a051fcc29745a58e0d924d48fb9325",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::diffusion",
+      "id": "2becf9b8c52c472eb08fcde1d5370ff0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::dryLevel",
+      "id": "c78fe4addcea4e40a8d43eea485471df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::gain",
+      "id": "ebaebc80f8c54840b7dfa10701bc8626",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::gainHf",
+      "id": "a924849ecc314084bf045375738dc8b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::lateDelay",
+      "id": "bbe6c301b11f4af09378d103ca8cb677",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::lateGain",
+      "id": "6a0566f51d064001845b47067c334ae9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::reflectionsDelay",
+      "id": "6e162338164340c1ab6924cbe714452f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::reflectionsGain",
+      "id": "efe641329bf64bd1b43e77b329ce2ae7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusReverbPreset::wetLevel",
+      "id": "2306f613f6294de69054b66a147ed6a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ConcurrencyGroup::settings",
       "id": "c1f4cc28e8504a919dcde9df9a19c97f",
       "aliases": [],
@@ -388,8 +710,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MixBus::autoDisable",
+      "id": "f9d6b992759e45f9871c49a2f635d714",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBus::autoDisableTime",
+      "id": "1bb24983bcd84011a4451162b1b1cc6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MixBus::dryLevelDb",
       "id": "bc566f6af7404c6b9370c5e0b54e094b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBus::effects",
+      "id": "696c21d56afc441484b1359ae652af0e",
       "aliases": [],
       "retired": false
     },
@@ -1097,6 +1440,83 @@
       "kind": "type",
       "name": "rocks::AttenuationSettings",
       "id": "e09cbf1b74fe40a58c7b72bb3ccf1137",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusDelayPreset",
+      "id": "dd910d205c484cb8ae55e72cd214a1ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusDynamicsKeySource",
+      "id": "4e86d1cedf9c4e159df6d3811e606bfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusDynamicsLinkMode",
+      "id": "cff507af2bed43619e9773ac25805dcf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusDynamicsPeakMode",
+      "id": "53551c027e9c4482916d8d53c11185fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusDynamicsPreset",
+      "id": "5c64c0e3981c45bb98f31620f929936d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusDynamicsShelf",
+      "id": "3d83b8f81b164fc3a5dbb1e420d72329",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusDynamicsType",
+      "id": "2a4622173a7f4ecb8bd194cae0b4bd4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusEffectPreset",
+      "id": "cc0b0ea2a6974e938a2a8f66ee748b83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusEqBand",
+      "id": "74869cf5192640d1bc3158d07d69c9dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusEqPreset",
+      "id": "5826b6bba52046ac9306e1f4c9650d1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BusReverbPreset",
+      "id": "5dc6418f5abf4c5db2e53f6f93e6fb68",
       "aliases": [],
       "retired": false
     },

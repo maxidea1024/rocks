@@ -1,0 +1,2035 @@
+#include "ExchangeJsonRead.h"
+#include "ExchangeMaterialGraphTables.h"
+#include "ExchangeSettingValues.h"
+
+#include <Base/NumericLimits.h>
+#include <Core/Hash/Sha256.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <MaterialSchema/MaterialPinValue.generated.h>
+#include <MaterialSchema/MaterialPinValue.h>
+#include <MaterialSchema/MaterialUnrealClassEntry.h>
+#include <NodeGraph/GraphValidation.h>
+#include <ObjectSerialization/StructRecord.h>
+#include <ReflectionText/TextAssignments.h>
+#include <ReflectionText/TextDiagnostics.h>
+#include <ReflectionText/TextJson.h>
+#include <UnrealExchange/ExchangeMaterialGraph.h>
+
+// 머티리얼 그래프 순수 변환이다(Docs/Design/UnrealExchange 8.7절 14번 "UX4b1b 착수 세부").
+
+namespace rocks {
+
+namespace exchange_material_graph {
+
+constexpr usize NoIndex = NumericLimits<usize>::Max();
+constexpr StringView UnrealClassPrefix = "U";
+constexpr StringView MaterialDomainName = "Material";
+// 임포터가 만드는 노드 타입과 핀·속성 이름이다(MaterialSystem 19.8절).
+constexpr StringView OutputType = "Material.Output";
+constexpr StringView SurfaceType = "Material.SurfaceFromShadingModel";
+constexpr StringView MaskType = "Material.ComponentMask";
+constexpr StringView ConstantType = "Material.Constant";
+constexpr StringView Constant2Type = "Material.Constant2";
+constexpr StringView Constant3Type = "Material.Constant3";
+constexpr StringView ResultPin = "Result";
+constexpr StringView MaskInputPin = "Input";
+constexpr StringView OutputSurfacePin = "Surface";
+constexpr StringView ShadingOverrideKey = "shadingModelOverride";
+constexpr StringView EmissiveOnlyProperties = "{\"emissiveOnly\": true}";
+constexpr StringView AssetIdKey = "assetId";
+// 결정적 id의 종류 문자열이다(2).
+constexpr StringView NodeRole = "node:";
+constexpr StringView CommentRole = "comment:";
+constexpr StringView GraphRole = "graph:main";
+constexpr StringView OutputRole = "output";
+constexpr StringView SurfaceRole = "surface";
+constexpr StringView DomainRole = "domain";
+constexpr StringView MaskRole = "mask:";
+constexpr StringView ConstRole = "const:";
+constexpr StringView OutputMaskTarget = "output";
+constexpr StringView ParameterRole = "param:";
+// mask 성분 수다(ComponentMask 속성 r·g·b·a).
+constexpr usize MaskComponents = 4;
+// 상수 값 성분 이름이다(UE FVector `{X,Y,Z}`, FLinearColor `{R,G,B,A}`).
+constexpr StringView VectorKeys[MaskComponents] = {"X", "Y", "Z", "W"};
+constexpr StringView ColorKeys[MaskComponents] = {"R", "G", "B", "A"};
+// 임포터 노드의 layout 자리다(출력 노드 왼쪽 — 표면, domain, 상수 열).
+constexpr float GeneratedNodeSpacing = 200.0f;
+constexpr float SurfaceColumn = -2.0f * GeneratedNodeSpacing;
+constexpr float DomainColumn = -1.0f * GeneratedNodeSpacing;
+constexpr float ConstantColumn = -3.0f * GeneratedNodeSpacing;
+constexpr float ConstantNodeSpacing = 60.0f;
+// position 배열 길이다(x, y).
+constexpr usize PositionComponents = 2;
+// 내용 해시에서 Guid로 쓰는 바이트 수와 한 칸의 비트 수다.
+constexpr usize GuidHalfBytes = 8;
+constexpr uint32 ByteBits = 8;
+
+// domain 변환(6 — UE Material.cpp:4026-4134)이다.
+struct DomainConversion {
+    MaterialDomain domain;
+    StringView type;
+    // SurfaceFromShadingModel 결과를 받는 핀(비면 표면 노드를 만들지 않는다).
+    StringView surfacePin;
+    // DomainInput 순(None 제외)으로 바로 받는 핀이다.
+    StringView emissivePin;
+    StringView opacityPin;
+    StringView baseColorPin;
+    StringView subsurfacePin;
+    StringView occlusionPin;
+};
+
+constexpr DomainConversion DomainConversions[] = {
+    {MaterialDomain::DeferredDecal, "Material.SurfaceToDecal", "DecalMaterial", {}, {}, {}, {}, {}},
+    {MaterialDomain::LightFunction, "Material.SurfaceLightFunction", {}, "Color", {}, {}, {}, {}},
+    {MaterialDomain::PostProcess,
+     "Material.SurfacePostProcess",
+     {},
+     "Color",
+     "Opacity",
+     {},
+     {},
+     {}},
+    {MaterialDomain::UserInterface,
+     "Material.SurfaceUserInterface",
+     {},
+     "Color",
+     "Opacity",
+     {},
+     {},
+     {}},
+    {MaterialDomain::Volume,
+     "Material.SurfaceVolumetricFogCloud",
+     {},
+     "EmissiveColor",
+     {},
+     "Albedo",
+     "Extinction",
+     "AmbientOcclusion"},
+};
+
+StringView DomainPin(const DomainConversion& conversion, DomainInput input) noexcept {
+    switch (input) {
+    case DomainInput::Emissive:
+        return conversion.emissivePin;
+    case DomainInput::Opacity:
+        return conversion.opacityPin;
+    case DomainInput::BaseColor:
+        return conversion.baseColorPin;
+    case DomainInput::Subsurface:
+        return conversion.subsurfacePin;
+    case DomainInput::Occlusion:
+        return conversion.occlusionPin;
+    case DomainInput::None:
+        break;
+    }
+
+    return StringView();
+}
+
+// 내보낸 노드 하나다.
+struct SourceNode {
+    JsonValue json;
+    StringView name;
+    StringView ueClass;
+    JsonValue inputs;
+    JsonValue outputs;
+    JsonValue properties;
+    const material::MaterialNodeDefinition* definition = nullptr;
+    const ParameterClass* parameter = nullptr;
+    Name type;
+    bool comment = false;
+    bool translatable = false;
+    bool reached = false;
+    Guid id;
+    // 주 그래프 nodes·layout nodes 안의 번호다(넣지 않았으면 NoIndex — 정규화 전까지 같다).
+    usize slot = NoIndex;
+    // 파라미터 맞춤(7): 그룹 첫 노드, 그룹·정렬 칸을 가져올 노드, 맞춘 parameterId다.
+    usize parameterLeader = NoIndex;
+    usize groupSource = NoIndex;
+    Guid parameterId;
+};
+
+// 노드의 핀 목록(입력·출력)이다.
+struct NodePins {
+    explicit NodePins(Allocator& allocator) noexcept : inputs(allocator), outputs(allocator) {
+    }
+
+    Array<nodegraph::PinDescriptor> inputs;
+    Array<nodegraph::PinDescriptor> outputs;
+};
+
+bool SameIgnoreCase(StringView left, StringView right) noexcept {
+    return left.ByteCount() == right.ByteCount() &&
+           left.StartsWith(right, StringComparison::IgnoreAsciiCase);
+}
+
+template <usize Count>
+bool Contains(const StringView (&names)[Count], StringView name) noexcept {
+    for (const StringView& entry : names) {
+        if (entry == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Span<const uint8> Bytes(StringView text) noexcept {
+    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
+}
+
+// SHA-256(parts를 \0으로 이음)의 앞 128비트다(0이면 다음 순번 — NodeGraph GI11).
+Guid Sha256Guid(Span<const StringView> parts) noexcept {
+    Sha256 hasher;
+    const uint8 separator = 0;
+    for (usize index = 0; index < parts.Size(); ++index) {
+        if (index != 0) {
+            hasher.Update(Span<const uint8>(&separator, 1));
+        }
+
+        hasher.Update(Bytes(parts[index]));
+    }
+
+    const Sha256Digest digest = hasher.Finish();
+    uint64 high = 0;
+    uint64 low = 0;
+    for (usize index = 0; index < GuidHalfBytes; ++index) {
+        high = (high << ByteBits) | digest.bytes[index];
+        low = (low << ByteBits) | digest.bytes[GuidHalfBytes + index];
+    }
+
+    Guid id{high, low};
+    if (id == Guid{}) {
+        id.low = 1;
+    }
+
+    return id;
+}
+
+// 노드·그래프·주석 id다(공용 내용 해시 — BLAKE3 일괄이 오면 같이 바뀐다, 외부 참조가 없어
+// 무해하다).
+Guid ContentGuid(StringView owner, StringView role, StringView name) noexcept {
+    const StringView parts[] = {owner, role, name};
+    return Sha256Guid(Span<const StringView>(parts));
+}
+
+// 충돌을 피해 바꾼 parameterId다(인스턴스 override 키라 해시 일괄과 상관없이 SHA-256 고정 —
+// (objectPath, "param:", 종류 이름, 파라미터 이름)).
+Guid FixedParameterId(StringView owner, ParameterKind kind, StringView name) noexcept {
+    const StringView parts[] = {owner, ParameterRole, ParameterKindNames[static_cast<usize>(kind)],
+                                name};
+    return Sha256Guid(Span<const StringView>(parts));
+}
+
+const ParameterClass* FindParameterClass(StringView ueClass) noexcept {
+    for (const ParameterClass& entry : ParameterClasses) {
+        if (entry.ueClass == ueClass) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+bool IsDefaultKey(const ParameterClass& parameter, StringView key) noexcept {
+    for (const StringView& entry : parameter.defaultKeys) {
+        if (!entry.IsEmpty() && entry == key) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+const KeyRule* FindKeyRule(StringView ueClass, StringView key) noexcept {
+    for (const KeyRule& rule : KeyRules) {
+        if (rule.ueKey == key && (rule.ueClass.IsEmpty() || rule.ueClass == ueClass)) {
+            return &rule;
+        }
+    }
+
+    return nullptr;
+}
+
+const ConstInput* FindConstInput(StringView ueClass, StringView key) noexcept {
+    for (const ConstInput& entry : ConstInputs) {
+        if (entry.ueKey == key && entry.ueClass == ueClass) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+const OutputSlot* FindOutputSlot(StringView name) noexcept {
+    for (const OutputSlot& slot : OutputSlots) {
+        if (slot.ueName == name) {
+            return &slot;
+        }
+    }
+
+    return nullptr;
+}
+
+// 참조 텍스트(objectPath나 하위 객체 경로)의 마지막 이름 칸이다(`:`·`.` 뒤).
+StringView LastPathName(StringView path) noexcept {
+    usize start = 0;
+    for (usize index = 0; index < path.ByteCount(); ++index) {
+        const char at = path.Data()[index];
+        if (at == ':' || at == '.') {
+            start = index + 1;
+        }
+    }
+
+    return path.SliceBytes(start, path.ByteCount() - start);
+}
+
+bool IsEmptyName(JsonValue value) noexcept {
+    return !value.IsValid() || value.IsNull() ||
+           (value.IsString() && (value.GetString().IsEmpty() || value.GetString() == NoneName));
+}
+
+// 연결 mask(`[r,g,b,a]` 또는 null)다. null이면 present는 거짓이다.
+bool ReadMask(JsonValue value, bool (&out)[MaskComponents], bool& present) noexcept {
+    present = false;
+    if (!value.IsValid() || value.IsNull()) {
+        return true;
+    }
+
+    if (!value.IsArray() || value.Size() != MaskComponents) {
+        return false;
+    }
+
+    for (usize index = 0; index < MaskComponents; ++index) {
+        const JsonValue item = value.At(index);
+        auto number = item.IsNumber() ? item.TryGetInt64()
+                                      : Result<int64>::Failure(ErrorCode::InvalidArgument);
+        if (!number || (number.Value() != 0 && number.Value() != 1)) {
+            return false;
+        }
+
+        out[index] = number.Value() != 0;
+    }
+
+    present = true;
+    return true;
+}
+
+bool AllSet(const bool (&mask)[MaskComponents]) noexcept {
+    for (bool component : mask) {
+        if (!component) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 상수 값(수, `[x, y, …]`, `{X,Y,Z}`, `{R,G,B,A}`)의 성분이다. 돌려주는 값은 읽은 성분 수(모양이
+// 다르면 0)다.
+usize ReadComponents(JsonValue value, float (&out)[MaskComponents]) noexcept {
+    if (value.IsNumber()) {
+        auto number = value.TryGetDouble();
+        out[0] = number ? static_cast<float>(number.Value()) : 0.0f;
+        return 1;
+    }
+
+    if (value.IsArray() && value.Size() <= MaskComponents) {
+        for (usize index = 0; index < value.Size(); ++index) {
+            auto number = value.At(index).TryGetDouble();
+            if (!value.At(index).IsNumber() || !number) {
+                return 0;
+            }
+
+            out[index] = static_cast<float>(number.Value());
+        }
+
+        return value.Size();
+    }
+
+    if (!value.IsObject()) {
+        return 0;
+    }
+
+    const bool color = exchange_detail::Member(value, ColorKeys[0]).IsNumber();
+    const StringView(&keys)[MaskComponents] = color ? ColorKeys : VectorKeys;
+    usize count = 0;
+    for (usize index = 0; index < MaskComponents; ++index) {
+        const JsonValue part = exchange_detail::Member(value, keys[index]);
+        if (!part.IsValid()) {
+            break;
+        }
+
+        auto number = part.TryGetDouble();
+        if (!part.IsNumber() || !number) {
+            return 0;
+        }
+
+        out[index] = static_cast<float>(number.Value());
+        ++count;
+    }
+
+    return count;
+}
+
+} // namespace exchange_material_graph
+
+// 변환 하나의 상태다.
+struct ExchangeMaterialGraphBuilder {
+    const ExchangeMaterialGraphInput& input;
+    nodegraph::GraphDocument& document;
+    nodegraph::GraphDocumentLayout& layout;
+    Array<ExchangeSettingWarning>& warnings;
+    ExchangeMaterialFailure& failure;
+    Allocator& allocator;
+    NamePool& names;
+    StringView owner;
+    Array<exchange_material_graph::SourceNode> nodes;
+    OrderedMap<String, usize> nodeIndex;
+    StringView shading;
+
+    Result<void> Fail(AssetDiagnosticCode code, ErrorCode error, uint64 detail) noexcept {
+        failure.code = code;
+        failure.detail = detail;
+        return Result<void>::Failure(error);
+    }
+
+    Result<void> Corrupt(uint64 detail) noexcept {
+        return Fail(AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, detail);
+    }
+
+    Result<void> Warn(AssetDiagnosticCode code, uint64 detail, StringView key) noexcept {
+        ExchangeSettingWarning warning;
+        warning.code = code;
+        warning.detail = detail;
+        warning.key = key;
+        return warnings.TryPushBack(warning);
+    }
+
+    Result<Name> Intern(StringView text) noexcept {
+        return names.TryIntern(text);
+    }
+
+    nodegraph::Graph& Main() noexcept {
+        return document.graphs[0];
+    }
+
+    usize FindNode(StringView name) const noexcept {
+        const usize* found = nodeIndex.Find(name);
+        return found != nullptr ? *found : exchange_material_graph::NoIndex;
+    }
+
+    // 1. 노드를 읽고 찾는다.
+    Result<void> ReadNodes(JsonValue list) noexcept {
+        using namespace exchange_material_graph;
+        for (usize index = 0; index < list.Size(); ++index) {
+            const JsonValue json = list.At(index);
+            SourceNode node;
+            node.json = json;
+            const JsonValue name = exchange_detail::Member(json, "name");
+            const JsonValue ueClass = exchange_detail::Member(json, "class");
+            node.inputs = exchange_detail::Member(json, "inputs");
+            node.outputs = exchange_detail::Member(json, "outputs");
+            node.properties = exchange_detail::Member(json, "properties");
+            if (!json.IsObject() || !name.IsString() || !ueClass.IsString() ||
+                !node.inputs.IsArray() || !node.outputs.IsArray() || !node.properties.IsObject()) {
+                return Corrupt(index);
+            }
+
+            node.name = name.GetString();
+            node.ueClass = ueClass.GetString();
+            if (node.name.IsEmpty() || FindNode(node.name) != NoIndex) {
+                return Corrupt(index);
+            }
+
+            String key(allocator);
+            if (auto assigned = key.TryAssign(node.name); !assigned) {
+                return assigned;
+            }
+
+            if (auto inserted = nodeIndex.Insert(Move(key), index); !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+
+            node.comment = node.ueClass == CommentClass;
+            node.id = ContentGuid(owner, node.comment ? CommentRole : NodeRole, node.name);
+            if (!node.comment) {
+                if (auto found = Classify(node); !found) {
+                    return found;
+                }
+            }
+
+            if (auto pushed = nodes.TryPushBack(node); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 번역 가능 판정(1): 표 상태 Implemented·Plugin(또는 공용 Reroute), 등록된 정의가
+    // Implemented, 이 단계 제외 클래스가 아님.
+    Result<void> Classify(exchange_material_graph::SourceNode& node) noexcept {
+        using namespace exchange_material_graph;
+        if (Contains(DeferredClasses, node.ueClass)) {
+            return Result<void>::Success();
+        }
+
+        StringBuilder<256> key(allocator);
+        if (auto built = key.TryAppendFormat("{}{}", UnrealClassPrefix, node.ueClass); !built) {
+            return built;
+        }
+
+        const material::MaterialUnrealClassEntry* entry =
+            material::FindMaterialNodeForUnrealClass(key.View());
+        if (entry == nullptr || entry->node.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        const bool reroute = entry->status == material::MaterialUnrealClassStatus::CommonGraph &&
+                             entry->node == nodegraph::RerouteNodeTypeName;
+        if (!reroute && entry->status != material::MaterialUnrealClassStatus::Implemented &&
+            entry->status != material::MaterialUnrealClassStatus::Plugin) {
+            return Result<void>::Success();
+        }
+
+        auto type = Intern(entry->node);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        node.type = type.Value();
+        if (reroute) {
+            node.translatable = true;
+            return Result<void>::Success();
+        }
+
+        node.definition = input.catalog->Find(node.type);
+        node.translatable = node.definition != nullptr &&
+                            node.definition->status == material::MaterialNodeStatus::Implemented;
+        node.parameter = FindParameterClass(node.ueClass);
+        return Result<void>::Success();
+    }
+
+    // 연결 대상 노드 번호다(이름이 없거나 주석이면 NoIndex).
+    usize LinkedNode(JsonValue from) const noexcept {
+        const JsonValue name = exchange_detail::Member(from, "node");
+        const usize target =
+            name.IsString() ? FindNode(name.GetString()) : exchange_material_graph::NoIndex;
+        return target != exchange_material_graph::NoIndex && !nodes[target].comment
+                   ? target
+                   : exchange_material_graph::NoIndex;
+    }
+
+    // 하위 그래프 안의 노드인가(UE SubgraphExpression이 있다).
+    static bool InSubgraph(const exchange_material_graph::SourceNode& node) noexcept {
+        const JsonValue subgraph =
+            exchange_detail::Member(node.properties, exchange_material_graph::SubgraphKey);
+        return subgraph.IsValid() && !subgraph.IsNull();
+    }
+
+    // 8. 구조 도달: 뿌리는 연결된 출력 칸과 custom output(출력 없는 노드 — 주석·PinBase·하위
+    // 그래프 안 노드 제외), 간선은 입력 연결과 이름 있는 reroute 사용 → 선언.
+    Result<void> Reach(JsonValue outputs) noexcept {
+        using namespace exchange_material_graph;
+        Array<usize> stack(allocator);
+        for (usize index = 0; index < outputs.Size(); ++index) {
+            const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
+            if (!from.IsValid() || from.IsNull()) {
+                continue;
+            }
+
+            const usize target = LinkedNode(from);
+            if (target == NoIndex) {
+                return Corrupt(ExchangeMaterialGraphOutputDetail);
+            }
+
+            if (auto pushed = stack.TryPushBack(target); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SourceNode& node = nodes[index];
+            if (!node.comment && node.outputs.Size() == 0 && node.ueClass != PinBaseClass &&
+                !InSubgraph(node)) {
+                if (auto pushed = stack.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        while (!stack.IsEmpty()) {
+            auto popped = stack.TryPopBack();
+            if (!popped) {
+                return Result<void>::Failure(popped.Error());
+            }
+
+            const usize index = popped.Value();
+            SourceNode& node = nodes[index];
+            if (node.reached) {
+                continue;
+            }
+
+            node.reached = true;
+            for (usize slot = 0; slot < node.inputs.Size(); ++slot) {
+                const JsonValue item = node.inputs.At(slot);
+                if (!item.IsObject()) {
+                    return Corrupt(index);
+                }
+
+                const JsonValue from = exchange_detail::Member(item, "from");
+                if (!from.IsValid() || from.IsNull()) {
+                    continue;
+                }
+
+                const usize target = LinkedNode(from);
+                if (target == NoIndex) {
+                    return Corrupt(index);
+                }
+
+                if (auto pushed = stack.TryPushBack(target); !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (node.ueClass == NamedRerouteUsageClass) {
+                const usize target = DeclarationOf(node);
+                if (target != NoIndex) {
+                    if (auto pushed = stack.TryPushBack(target); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        // 번역 못 한 노드는 모두 경고로 남긴다(key = 클래스). 하나라도 닿으면 실패다.
+        usize reachedUntranslated = 0;
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SourceNode& node = nodes[index];
+            if (node.comment || node.translatable) {
+                continue;
+            }
+
+            reachedUntranslated += node.reached ? 1 : 0;
+            if (auto warned =
+                    Warn(AssetDiagnosticCode::UntranslatedMaterialNode, index, node.ueClass);
+                !warned) {
+                return warned;
+            }
+        }
+
+        if (reachedUntranslated != 0) {
+            return Fail(AssetDiagnosticCode::UntranslatedMaterialNode, ErrorCode::Unsupported,
+                        reachedUntranslated);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 이름 있는 reroute 사용 노드가 가리키는 선언 노드 번호다(없으면 NoIndex).
+    usize DeclarationOf(const exchange_material_graph::SourceNode& node) const noexcept {
+        using namespace exchange_material_graph;
+        const JsonValue reference = exchange_detail::Member(node.properties, DeclarationKey);
+        JsonValue path = exchange_detail::Member(reference, SubobjectKey);
+        if (!path.IsValid()) {
+            path = exchange_detail::Member(reference, ObjectPathKey);
+        }
+
+        return path.IsString() ? FindNode(LastPathName(path.GetString())) : NoIndex;
+    }
+
+    // 7. 같은 이름(대소문자 무시)·같은 파라미터 종류를 맞춘다: 첫 노드의 parameterId·기본값, 첫
+    // 노드의 그룹이 비었으면 그룹·정렬을 처음으로 채운 노드에서. id가 0이거나 앞 그룹과 같으면
+    // 고정 유도로 바꾼다. 파라미터 표에 없는 노드도 ExpressionGUID가 있으면 그 값을 쓴다.
+    Result<void> AlignParameters() noexcept {
+        using namespace exchange_material_graph;
+        OrderedMap<String, usize> leaders(allocator);
+        Array<Guid> leaderIds(allocator);
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            SourceNode& node = nodes[index];
+            if (!node.translatable) {
+                continue;
+            }
+
+            const JsonValue guid = exchange_detail::Member(node.properties, ExpressionGuidKey);
+            if (guid.IsValid() && !exchange_settings::ReadUnrealGuid(guid, node.parameterId)) {
+                return Corrupt(index);
+            }
+
+            if (node.parameter == nullptr) {
+                continue;
+            }
+
+            const JsonValue name = exchange_detail::Member(node.properties, ParameterNameKey);
+            if (!name.IsString()) {
+                return Corrupt(index);
+            }
+
+            StringBuilder<256> lowered(allocator);
+            for (usize at = 0; at < name.GetString().ByteCount(); ++at) {
+                const char letter = name.GetString().Data()[at];
+                const char lower =
+                    letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+                if (auto appended = lowered.TryAppend(StringView(&lower, 1)); !appended) {
+                    return appended;
+                }
+            }
+
+            const usize* existing = leaders.Find(lowered.View());
+            if (existing == nullptr) {
+                String key(allocator);
+                if (auto assigned = key.TryAssign(lowered.View()); !assigned) {
+                    return assigned;
+                }
+
+                if (auto inserted = leaders.Insert(Move(key), index); !inserted) {
+                    return Result<void>::Failure(inserted.Error());
+                }
+
+                node.groupSource =
+                    IsEmptyName(exchange_detail::Member(node.properties, ParameterGroupKey))
+                        ? NoIndex
+                        : index;
+                continue;
+            }
+
+            SourceNode& leader = nodes[*existing];
+            if (leader.parameter->kind != node.parameter->kind) {
+                return Fail(AssetDiagnosticCode::ParameterKindConflict, ErrorCode::Unsupported,
+                            index);
+            }
+
+            node.parameterLeader = *existing;
+            bool differs = false;
+            for (const StringView& key : node.parameter->defaultKeys) {
+                if (!key.IsEmpty() && !SameJson(exchange_detail::Member(node.properties, key),
+                                                exchange_detail::Member(leader.properties, key))) {
+                    differs = true;
+                }
+            }
+
+            if (differs) {
+                if (auto warned = Warn(AssetDiagnosticCode::ParameterDefaultConflict, index,
+                                       name.GetString());
+                    !warned) {
+                    return warned;
+                }
+            }
+
+            if (leader.groupSource == NoIndex &&
+                !IsEmptyName(exchange_detail::Member(node.properties, ParameterGroupKey))) {
+                leader.groupSource = index;
+            }
+        }
+
+        // 그룹 첫 노드마다 parameterId를 정한다(0이거나 앞 그룹과 같으면 고정 유도).
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            SourceNode& node = nodes[index];
+            if (node.parameter == nullptr || !node.translatable ||
+                node.parameterLeader != NoIndex) {
+                continue;
+            }
+
+            bool collides = node.parameterId == Guid{};
+            for (const Guid& other : leaderIds) {
+                collides = collides || other == node.parameterId;
+            }
+
+            if (collides) {
+                const StringView name =
+                    exchange_detail::Member(node.properties, ParameterNameKey).GetString();
+                node.parameterId = FixedParameterId(owner, node.parameter->kind, name);
+                if (auto warned = Warn(AssetDiagnosticCode::ParameterIdCollision, index, name);
+                    !warned) {
+                    return warned;
+                }
+            }
+
+            if (auto pushed = leaderIds.TryPushBack(node.parameterId); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (SourceNode& node : nodes) {
+            if (node.parameterLeader != NoIndex) {
+                const SourceNode& leader = nodes[node.parameterLeader];
+                node.parameterId = leader.parameterId;
+                node.groupSource = leader.groupSource;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static bool SameJson(JsonValue left, JsonValue right) noexcept {
+        if (left.IsValid() != right.IsValid()) {
+            return false;
+        }
+
+        if (!left.IsValid() || (left.IsNull() && right.IsNull())) {
+            return true;
+        }
+
+        if (left.IsObject() && right.IsObject()) {
+            if (left.Size() != right.Size()) {
+                return false;
+            }
+
+            for (usize index = 0; index < left.Size(); ++index) {
+                if (!SameJson(left.ValueAt(index), right.Find(left.KeyAt(index)))) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (left.IsArray() && right.IsArray()) {
+            if (left.Size() != right.Size()) {
+                return false;
+            }
+
+            for (usize index = 0; index < left.Size(); ++index) {
+                if (!SameJson(left.At(index), right.At(index))) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (left.IsNumber() && right.IsNumber()) {
+            auto a = left.TryGetDouble();
+            auto b = right.TryGetDouble();
+            return a && b && a.Value() == b.Value();
+        }
+
+        if (left.IsString() && right.IsString()) {
+            return left.GetString() == right.GetString();
+        }
+
+        if (left.IsBool() && right.IsBool()) {
+            return left.GetBool() == right.GetBool();
+        }
+
+        return false;
+    }
+
+    // 정의 속성 struct 하나를 만들고 fill로 채운 뒤 Record를 out에 붙인다.
+    template <class Fill>
+    Result<void> WithProperties(const material::MaterialNodeDefinition& definition,
+                                Array<uint8>& out, Fill&& fill) noexcept {
+        auto lease = input.registry->Types().AcquireValueType(definition.propertiesSchema().id,
+                                                              TypeKind::Struct);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const RuntimeStructOps& ops = lease.Value().StructOps();
+        auto memory = allocator.Allocate(ops.size, ops.alignment);
+        if (!memory) {
+            return Result<void>::Failure(memory.Error());
+        }
+
+        void* value = memory.Value();
+        ops.construct(value, allocator);
+        Result<void> result = fill(lease.Value(), value);
+        if (result) {
+            auto saved =
+                SaveStructRecord(allocator, *input.registry, input.access, lease.Value(), value);
+            result =
+                saved ? out.TryAppend(saved.Value().View()) : Result<void>::Failure(saved.Error());
+        }
+
+        ops.destroy(value);
+        (void)allocator.Deallocate(value);
+        return result;
+    }
+
+    // 3. 노드 하나의 속성 Record다(키마다 ImportJson — Rocks에 없는 키·받지 못한 값은 경고).
+    Result<void> BuildProperties(usize index, nodegraph::GraphNode& out) noexcept {
+        const exchange_material_graph::SourceNode& node = nodes[index];
+        if (node.definition == nullptr || node.definition->propertiesSchema == nullptr) {
+            return Result<void>::Success();
+        }
+
+        return WithProperties(*node.definition, out.properties.bytes,
+                              [&](const TypeLease& lease, void* value) noexcept {
+                                  return FillProperties(index, lease, value);
+                              });
+    }
+
+    Result<void> FillProperties(usize index, const TypeLease& lease, void* value) noexcept {
+        using namespace exchange_material_graph;
+        const SourceNode& node = nodes[index];
+        const TypeSchema& schema = lease.Struct().Schema();
+        const SourceNode* leader =
+            node.parameterLeader != NoIndex ? &nodes[node.parameterLeader] : nullptr;
+        const SourceNode* group = node.groupSource != NoIndex ? &nodes[node.groupSource] : nullptr;
+        for (usize at = 0; at < node.properties.Size(); ++at) {
+            const StringView key = node.properties.KeyAt(at);
+            JsonValue source = node.properties.ValueAt(at);
+            if (Contains(IgnoredKeys, key) || FindConstInput(node.ueClass, key) != nullptr) {
+                continue;
+            }
+
+            const KeyRule* rule = FindKeyRule(node.ueClass, key);
+            if (rule != nullptr && rule->kind == KeyRuleKind::Ignore) {
+                continue;
+            }
+
+            // 파라미터 맞춤(7): 기본값은 그룹 첫 노드, 그룹·정렬은 그룹을 채운 노드에서.
+            if (leader != nullptr && node.parameter != nullptr &&
+                IsDefaultKey(*node.parameter, key)) {
+                source = exchange_detail::Member(leader->properties, key);
+            }
+
+            if (group != nullptr && node.parameter != nullptr &&
+                (key == ParameterGroupKey || key == SortPriorityKey)) {
+                source = exchange_detail::Member(group->properties, key);
+            }
+
+            const StringView rocksKey = rule != nullptr && !rule->rocksKey.IsEmpty()
+                                            ? rule->rocksKey
+                                            : exchange_settings::RocksKey(key);
+            const FieldSchema* field = FindField(schema, rocksKey);
+            // UE null(참조 없음 등)은 Rocks 기본값과 같다 — 쓰지 않는다.
+            if (field != nullptr && source.IsNull()) {
+                continue;
+            }
+
+            if (field == nullptr) {
+                if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting, index, key);
+                    !warned) {
+                    return warned;
+                }
+
+                continue;
+            }
+
+            StringBuilder<> text(allocator);
+            JsonWriter writer(text);
+            bool skip = false;
+            auto written = WriteProperty(node, rule, *field, rocksKey, source, writer, skip);
+            if (!written && written.Error() != ErrorCode::CorruptData) {
+                return written;
+            }
+
+            if (!written || skip) {
+                if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting, index, key);
+                    !warned) {
+                    return warned;
+                }
+
+                continue;
+            }
+
+            if (auto finished = writer.Finish(); !finished) {
+                return finished;
+            }
+
+            if (auto imported = ImportText(text.View(), lease, value); !imported) {
+                if (imported.Error() != ErrorCode::CorruptData) {
+                    return imported;
+                }
+
+                if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting, index, key);
+                    !warned) {
+                    return warned;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static const FieldSchema* FindField(const TypeSchema& schema, StringView key) noexcept {
+        for (const FieldSchema& field : schema.fields) {
+            if (exchange_material_graph::SameIgnoreCase(
+                    StringView(field.name.Data(), field.name.Size()), key)) {
+                return &field;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // `{rocksKey: 값}` 하나를 쓴다. 받지 못하는 값은 CorruptData 또는 skip(둘 다 경고로
+    // 바뀐다)이다.
+    Result<void> WriteProperty(const exchange_material_graph::SourceNode& node,
+                               const exchange_material_graph::KeyRule* rule,
+                               const FieldSchema& field, StringView rocksKey, JsonValue source,
+                               JsonWriter& writer, bool& skip) noexcept {
+        using namespace exchange_material_graph;
+        if (auto begun = writer.BeginObject(); !begun) {
+            return begun;
+        }
+
+        if (auto keyed = writer.Key(rocksKey); !keyed) {
+            return keyed;
+        }
+
+        Result<void> written = Result<void>::Success();
+        StringBuilder<64> text(allocator);
+        if (rule != nullptr && rule->kind == KeyRuleKind::Guid) {
+            if (auto formatted = text.TryAppendFormat("{}", node.parameterId); !formatted) {
+                return formatted;
+            }
+
+            written = writer.String(text.View());
+        } else if (rule != nullptr && rule->kind == KeyRuleKind::Declaration) {
+            const usize target = DeclarationOf(node);
+            if (target == NoIndex) {
+                skip = true;
+                return Result<void>::Success();
+            }
+
+            if (auto formatted = text.TryAppendFormat("{}", nodes[target].id); !formatted) {
+                return formatted;
+            }
+
+            written = writer.String(text.View());
+        } else if (source.IsString() && field.value.kind == ValueKind::Enum) {
+            written = writer.String(exchange_settings::EnumName(source.GetString()));
+        } else if (source.IsString() && source.GetString() == NoneName) {
+            written = writer.String(StringView());
+        } else if (source.IsObject() && exchange_detail::Member(source, ObjectPathKey).IsString()) {
+            const AssetId* id =
+                input.references != nullptr
+                    ? input.references->Find(
+                          exchange_detail::Member(source, ObjectPathKey).GetString())
+                    : nullptr;
+            if (id == nullptr) {
+                skip = true;
+                return Result<void>::Success();
+            }
+
+            if (auto formatted = text.TryAppendFormat("{}", *id); !formatted) {
+                return formatted;
+            }
+
+            if (auto begun = writer.BeginObject(); !begun) {
+                return begun;
+            }
+
+            if (auto keyed = writer.Key(AssetIdKey); !keyed) {
+                return keyed;
+            }
+
+            if (auto value = writer.String(text.View()); !value) {
+                return value;
+            }
+
+            written = writer.EndObject();
+        } else {
+            written = exchange_settings::CopyValue(writer, source);
+        }
+
+        if (!written) {
+            return written;
+        }
+
+        return writer.EndObject();
+    }
+
+    // 텍스트 `{key: 값}`을 value에 ImportJson한다. 진단을 남긴 거부는 CorruptData다.
+    Result<void> ImportText(StringView text, const TypeLease& lease, void* value) noexcept {
+        JsonDocument json(allocator);
+        const JsonError parsed = json.Parse(text);
+        if (parsed.code == JsonErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (!parsed.Succeeded()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        reflection_text::TextCodecOptions codec;
+        reflection_text::TextDiagnostics diagnostics(allocator);
+        auto prepared =
+            reflection_text::ImportJson(json.Root(),
+                                        reflection_text::AssignmentTarget::Value(
+                                            *input.registry, input.access, lease, value, allocator),
+                                        codec, diagnostics);
+        if (!prepared) {
+            return prepared.Error() == ErrorCode::InvalidArgument && diagnostics.Count() != 0
+                       ? Result<void>::Failure(ErrorCode::CorruptData)
+                       : Result<void>::Failure(prepared.Error());
+        }
+
+        auto published = prepared.Value().Publish();
+        return published ? Result<void>::Success() : Result<void>::Failure(published.Error());
+    }
+
+    // 노드 하나를 주 그래프와 layout에 넣는다(둘의 번호가 같다).
+    Result<usize> AddNode(Guid id, Name type, uint32 schemaVersion, Vec2 position) noexcept {
+        nodegraph::GraphNode node(allocator);
+        node.id = id;
+        node.type = type;
+        node.typeSchemaVersion = schemaVersion;
+        if (auto pushed = Main().nodes.TryPushBack(Move(node)); !pushed) {
+            return Result<usize>::Failure(pushed.Error());
+        }
+
+        nodegraph::NodeLayout placed(allocator);
+        placed.node = id;
+        placed.position = position;
+        if (auto pushed = layout.graphs[0].nodes.TryPushBack(Move(placed)); !pushed) {
+            return Result<usize>::Failure(pushed.Error());
+        }
+
+        return Result<usize>::Success(Main().nodes.Size() - 1);
+    }
+
+    // 임포터 노드를 넣는다(properties는 JSON 객체 원문 — 비면 기본값). 속성이 받지 못한 값이면
+    // CorruptData다(노드는 넣지 않는다).
+    Result<Guid> AddGeneratedNode(StringView role, StringView type, Vec2 position,
+                                  StringView properties) noexcept {
+        auto name = Intern(type);
+        if (!name) {
+            return Result<Guid>::Failure(name.Error());
+        }
+
+        const material::MaterialNodeDefinition* definition = input.catalog->Find(name.Value());
+        if (definition == nullptr) {
+            return Result<Guid>::Failure(ErrorCode::NotFound);
+        }
+
+        // 속성 schema가 있는 노드는 기본값이라도 Record를 둔다(NodeGraph GI13).
+        Array<uint8> record(allocator);
+        if (definition->propertiesSchema != nullptr) {
+            if (auto filled = WithProperties(*definition, record,
+                                             [&](const TypeLease& lease, void* value) noexcept {
+                                                 return properties.IsEmpty()
+                                                            ? Result<void>::Success()
+                                                            : ImportText(properties, lease, value);
+                                             });
+                !filled) {
+                return Result<Guid>::Failure(filled.Error());
+            }
+        }
+
+        const Guid id = exchange_material_graph::ContentGuid(owner, role, StringView());
+        auto added = AddNode(id, name.Value(), definition->schemaVersion, position);
+        if (!added) {
+            return Result<Guid>::Failure(added.Error());
+        }
+
+        if (auto appended = Main().nodes[added.Value()].properties.bytes.TryAppend(record.View());
+            !appended) {
+            return Result<Guid>::Failure(appended.Error());
+        }
+
+        return Result<Guid>::Success(id);
+    }
+
+    Result<void> Connect(Guid from, Name fromPin, Guid to, Name toPin) noexcept {
+        nodegraph::GraphEdge edge;
+        edge.fromNode = from;
+        edge.fromPin = fromPin;
+        edge.toNode = to;
+        edge.toPin = toPin;
+        return Main().edges.TryPushBack(edge);
+    }
+
+    Result<void> Connect(Guid from, Name fromPin, Guid to, StringView toPin) noexcept {
+        auto toName = Intern(toPin);
+        if (!toName) {
+            return Result<void>::Failure(toName.Error());
+        }
+
+        return Connect(from, fromPin, to, toName.Value());
+    }
+
+    Result<void> Connect(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
+        auto fromName = Intern(fromPin);
+        if (!fromName) {
+            return Result<void>::Failure(fromName.Error());
+        }
+
+        return Connect(from, fromName.Value(), to, toPin);
+    }
+
+    Vec2 PositionOf(const exchange_material_graph::SourceNode& node) const noexcept {
+        const JsonValue position =
+            exchange_detail::Member(node.json, exchange_material_graph::PositionKey);
+        if (!position.IsArray() || position.Size() != exchange_material_graph::PositionComponents) {
+            return Vec2();
+        }
+
+        auto x = position.At(0).TryGetDouble();
+        auto y = position.At(1).TryGetDouble();
+        return Vec2(x ? static_cast<float>(x.Value()) : 0.0f,
+                    y ? static_cast<float>(y.Value()) : 0.0f);
+    }
+
+    // 노드의 핀 목록이다(정적 + 동적 — CollectPins).
+    Result<void> CollectNodePins(usize slot, exchange_material_graph::NodePins& out) noexcept {
+        nodegraph::PinList pins(allocator);
+        if (auto collected =
+                input.nodeTypes->CollectPins(document, Main(), Main().nodes[slot], pins);
+            !collected) {
+            return collected;
+        }
+
+        for (const nodegraph::PinDescriptor& pin : pins.View()) {
+            Array<nodegraph::PinDescriptor>& side =
+                pin.direction == nodegraph::PinDirection::Input ? out.inputs : out.outputs;
+            if (auto pushed = side.TryPushBack(pin); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 4. 내보낸 입력 이름에 맞는 입력 핀 번호다(key → 표시 이름 → 별칭, None만 순서). 없으면
+    // NoIndex.
+    usize MatchInput(const exchange_material_graph::SourceNode& node, StringView name,
+                     const exchange_material_graph::NodePins& pins,
+                     const Array<bool>& used) const noexcept {
+        using namespace exchange_material_graph;
+        if (name == NoneName) {
+            for (usize index = 0; index < pins.inputs.Size(); ++index) {
+                if (!used[index]) {
+                    return index;
+                }
+            }
+
+            return NoIndex;
+        }
+
+        // UE 이름은 외부 문자열이라 pool에 넣지 않고 찾기만 한다.
+        auto key = names.TryFind(name);
+        if (key) {
+            for (usize index = 0; index < pins.inputs.Size(); ++index) {
+                if (!used[index] && pins.inputs[index].key == key.Value()) {
+                    return index;
+                }
+            }
+        }
+
+        for (usize index = 0; index < pins.inputs.Size(); ++index) {
+            if (!used[index] && pins.inputs[index].displayName == name) {
+                return index;
+            }
+        }
+
+        for (const PinAlias& alias : PinAliases) {
+            if (alias.ueClass != node.ueClass || alias.ueName != name) {
+                continue;
+            }
+
+            auto aliased = names.TryFind(alias.pin);
+            for (usize index = 0; aliased && index < pins.inputs.Size(); ++index) {
+                if (!used[index] && pins.inputs[index].key == aliased.Value()) {
+                    return index;
+                }
+            }
+        }
+
+        return NoIndex;
+    }
+
+    // 5. 연결 원본(노드 출력, 필요하면 ComponentMask를 끼운 결과)이다. 빼낸 번역 못 한 노드면
+    // dropped다.
+    Result<void> ResolveSource(JsonValue from, JsonValue inputMask, StringView maskRole,
+                               Vec2 position, uint64 detail,
+                               const Array<exchange_material_graph::NodePins>& pins, Guid& outNode,
+                               Name& outPin, bool& dropped) noexcept {
+        using namespace exchange_material_graph;
+        dropped = false;
+        const usize source = LinkedNode(from);
+        const JsonValue output = exchange_detail::Member(from, "output");
+        auto outputIndex = output.IsNumber() ? output.TryGetInt64()
+                                             : Result<int64>::Failure(ErrorCode::InvalidArgument);
+        if (source == NoIndex || !outputIndex || outputIndex.Value() < 0) {
+            return Corrupt(detail);
+        }
+
+        const SourceNode& node = nodes[source];
+        if (node.slot == NoIndex) {
+            dropped = true;
+            return Result<void>::Success();
+        }
+
+        const NodePins& sourcePins = pins[source];
+        const usize index = static_cast<usize>(outputIndex.Value());
+        if (node.outputs.Size() != sourcePins.outputs.Size() ||
+            index >= sourcePins.outputs.Size()) {
+            return Corrupt(source);
+        }
+
+        bool outputMask[MaskComponents] = {};
+        bool connection[MaskComponents] = {};
+        bool outputHasMask = false;
+        bool inputHasMask = false;
+        if (!ReadMask(exchange_detail::Member(node.outputs.At(index), "mask"), outputMask,
+                      outputHasMask) ||
+            !ReadMask(inputMask, connection, inputHasMask)) {
+            return Corrupt(detail);
+        }
+
+        // UE 연결 mask(입력 mask, 없으면 출력 mask — GetConnectionMask)가 출력 mask와 다를 때만
+        // mask를 끼운다.
+        bool different = false;
+        if (inputHasMask) {
+            if (outputHasMask) {
+                for (usize at = 0; at < MaskComponents; ++at) {
+                    different = different || connection[at] != outputMask[at];
+                }
+            } else {
+                different = !AllSet(connection);
+            }
+        }
+
+        if (!different) {
+            outNode = node.id;
+            outPin = sourcePins.outputs[index].key;
+            return Result<void>::Success();
+        }
+
+        // 전체 출력(mask가 없거나 전부 1인 첫 출력 — UE는 mask를 식 전체 결과에 건다)에서 받는다.
+        usize full = 0;
+        for (usize at = 0; at < node.outputs.Size(); ++at) {
+            bool mask[MaskComponents] = {};
+            bool present = false;
+            if (!ReadMask(exchange_detail::Member(node.outputs.At(at), "mask"), mask, present)) {
+                return Corrupt(source);
+            }
+
+            if (!present || AllSet(mask)) {
+                full = at;
+                break;
+            }
+        }
+
+        StringBuilder<128> properties(allocator);
+        if (auto built = properties.TryAppendFormat(
+                "{{\"r\": {}, \"g\": {}, \"b\": {}, \"a\": {}}}", connection[0] ? "true" : "false",
+                connection[1] ? "true" : "false", connection[2] ? "true" : "false",
+                connection[3] ? "true" : "false");
+            !built) {
+            return built;
+        }
+
+        auto mask = AddGeneratedNode(maskRole, MaskType,
+                                     Vec2(position.x - GeneratedNodeSpacing, position.y),
+                                     properties.View());
+        if (!mask) {
+            return Result<void>::Failure(mask.Error());
+        }
+
+        if (auto linked =
+                Connect(node.id, sourcePins.outputs[full].key, mask.Value(), MaskInputPin);
+            !linked) {
+            return linked;
+        }
+
+        auto result = Intern(ResultPin);
+        if (!result) {
+            return Result<void>::Failure(result.Error());
+        }
+
+        outNode = mask.Value();
+        outPin = result.Value();
+        return Result<void>::Success();
+    }
+
+    // 노드 하나의 입력 연결과 미연결 상수(5)다.
+    Result<void> ConnectInputs(usize index,
+                               const Array<exchange_material_graph::NodePins>& pins) noexcept {
+        using namespace exchange_material_graph;
+        const SourceNode& node = nodes[index];
+        const NodePins& nodePins = pins[index];
+        Array<bool> used(allocator);
+        Array<bool> connected(allocator);
+        if (auto sized = used.TryResize(nodePins.inputs.Size()); !sized) {
+            return sized;
+        }
+
+        if (auto sized = connected.TryResize(nodePins.inputs.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize at = 0; at < node.inputs.Size(); ++at) {
+            const JsonValue item = node.inputs.At(at);
+            const JsonValue name = exchange_detail::Member(item, "name");
+            const JsonValue from = exchange_detail::Member(item, "from");
+            if (!name.IsString()) {
+                return Corrupt(index);
+            }
+
+            const bool linked = from.IsValid() && !from.IsNull();
+            const usize matched = MatchInput(node, name.GetString(), nodePins, used);
+            if (matched == NoIndex) {
+                if (linked) {
+                    return Corrupt(index);
+                }
+
+                continue;
+            }
+
+            used[matched] = true;
+            if (!linked) {
+                continue;
+            }
+
+            StringBuilder<256> role(allocator);
+            if (auto built = role.TryAppendFormat("{}{}:{}", MaskRole, node.name, at); !built) {
+                return built;
+            }
+
+            Guid sourceNode;
+            Name sourcePin;
+            bool dropped = false;
+            if (auto resolved =
+                    ResolveSource(from, exchange_detail::Member(item, "mask"), role.View(),
+                                  PositionOf(node), index, pins, sourceNode, sourcePin, dropped);
+                !resolved) {
+                return resolved;
+            }
+
+            if (dropped) {
+                continue;
+            }
+
+            if (auto made = Connect(sourceNode, sourcePin, node.id, nodePins.inputs[matched].key);
+                !made) {
+                return made;
+            }
+
+            connected[matched] = true;
+        }
+
+        return ConnectConstants(index, nodePins, connected);
+    }
+
+    // 미연결 입력의 UE 상수 칸(OverridingInputProperty 표)을 inputDefaults로 둔다(정의 기본값과
+    // 같으면 쓰지 않는다 — GD3).
+    Result<void> ConnectConstants(usize index, const exchange_material_graph::NodePins& pins,
+                                  const Array<bool>& connected) noexcept {
+        using namespace exchange_material_graph;
+        const SourceNode& node = nodes[index];
+        for (const ConstInput& entry : ConstInputs) {
+            // 핀마다 한 번(첫 성분 행)만 본다.
+            if (entry.ueClass != node.ueClass || entry.component != 0) {
+                continue;
+            }
+
+            material::MaterialPinValue value;
+            float* components[MaskComponents] = {&value.x, &value.y, &value.z, &value.w};
+            bool present = false;
+            for (const ConstInput& part : ConstInputs) {
+                if (part.ueClass != entry.ueClass || part.pin != entry.pin) {
+                    continue;
+                }
+
+                const JsonValue source = exchange_detail::Member(node.properties, part.ueKey);
+                float read[MaskComponents] = {};
+                const usize count = source.IsValid() ? ReadComponents(source, read) : 0;
+                for (usize at = 0; at < count && part.component + at < MaskComponents; ++at) {
+                    *components[part.component + at] = read[at];
+                    present = true;
+                    if (part.component + at + 1 > value.componentCount) {
+                        value.componentCount = static_cast<uint8>(part.component + at + 1);
+                    }
+                }
+            }
+
+            if (!present) {
+                continue;
+            }
+
+            auto key = names.TryFind(entry.pin);
+            usize pin = NoIndex;
+            for (usize slot = 0; key && slot < pins.inputs.Size(); ++slot) {
+                if (pins.inputs[slot].key == key.Value()) {
+                    pin = slot;
+                }
+            }
+
+            if (pin == NoIndex) {
+                if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting, index, entry.ueKey);
+                    !warned) {
+                    return warned;
+                }
+
+                continue;
+            }
+
+            if (connected[pin] || IsDefinitionDefault(node, entry.pin, value)) {
+                continue;
+            }
+
+            if (auto stored = StorePinValue(Main().nodes[node.slot], key.Value(), value); !stored) {
+                return stored;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 값이 정의의 핀 기본값과 같은가(GD3).
+    static bool IsDefinitionDefault(const exchange_material_graph::SourceNode& node, StringView pin,
+                                    const material::MaterialPinValue& value) noexcept {
+        if (node.definition == nullptr) {
+            return false;
+        }
+
+        for (const material::MaterialPinDefinition& definition : node.definition->pins) {
+            if (definition.key != pin) {
+                continue;
+            }
+
+            const float values[exchange_material_graph::MaskComponents] = {value.x, value.y,
+                                                                           value.z, value.w};
+            for (usize at = 0; at < exchange_material_graph::MaskComponents; ++at) {
+                if (values[at] != definition.defaultValue.values[at]) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    Result<void> StorePinValue(nodegraph::GraphNode& node, Name pin,
+                               const material::MaterialPinValue& value) noexcept {
+        auto lease = input.registry->Types().AcquireValueType(
+            GeneratedType<material::MaterialPinValue>::Id(), TypeKind::Struct);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto saved =
+            SaveStructRecord(allocator, *input.registry, input.access, lease.Value(), &value);
+        if (!saved) {
+            return Result<void>::Failure(saved.Error());
+        }
+
+        nodegraph::PinValueEntry entry(allocator);
+        entry.pin = pin;
+        if (auto appended = entry.value.bytes.TryAppend(saved.Value().View()); !appended) {
+            return appended;
+        }
+
+        return node.inputDefaults.TryPushBack(Move(entry));
+    }
+
+    // 임포터 노드 하나를 속성과 함께 넣되, 속성이 받지 못한 값이면 경고(key) 뒤 속성 없이 넣는다.
+    Result<Guid> AddGeneratedOrPlain(StringView role, StringView type, Vec2 position,
+                                     StringView properties, StringView key) noexcept {
+        auto added = AddGeneratedNode(role, type, position, properties);
+        if (added || added.Error() != ErrorCode::CorruptData) {
+            return added;
+        }
+
+        if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting,
+                               ExchangeMaterialGraphOutputDetail, key);
+            !warned) {
+            return Result<Guid>::Failure(warned.Error());
+        }
+
+        return AddGeneratedNode(role, type, position, StringView());
+    }
+
+    static Result<void> WriteSingle(JsonWriter& writer, StringView key, StringView value) noexcept {
+        if (auto begun = writer.BeginObject(); !begun) {
+            return begun;
+        }
+
+        if (auto keyed = writer.Key(key); !keyed) {
+            return keyed;
+        }
+
+        if (auto written = writer.String(value); !written) {
+            return written;
+        }
+
+        if (auto ended = writer.EndObject(); !ended) {
+            return ended;
+        }
+
+        return writer.Finish();
+    }
+
+    // 6. 머티리얼 출력이다.
+    Result<void> BuildOutputs(JsonValue outputs,
+                              const Array<exchange_material_graph::NodePins>& pins) noexcept {
+        using namespace exchange_material_graph;
+        const MaterialDomain domain = input.traits->domain;
+        const bool attributes = input.traits->useMaterialAttributes;
+        const DomainConversion* conversion = nullptr;
+        for (const DomainConversion& entry : DomainConversions) {
+            if (entry.domain == domain) {
+                conversion = &entry;
+            }
+        }
+
+        auto output = AddGeneratedNode(OutputRole, OutputType, Vec2(), StringView());
+        if (!output) {
+            return Result<void>::Failure(output.Error());
+        }
+
+        const Guid outputId = output.Value();
+        // UE는 Decal을 DefaultLit으로 강제한다(Material.cpp:4085-4100).
+        const StringView effectiveShading =
+            domain == MaterialDomain::DeferredDecal ? DefaultLitShading : shading;
+        const bool surface =
+            !attributes && (conversion == nullptr || !conversion->surfacePin.IsEmpty());
+        Guid surfaceId;
+        Guid domainId;
+        if (surface) {
+            StringBuilder<128> properties(allocator);
+            if (effectiveShading != FromExpressionShading) {
+                JsonWriter writer(properties);
+                if (auto written = WriteSingle(writer, ShadingOverrideKey, effectiveShading);
+                    !written) {
+                    return written;
+                }
+            }
+
+            auto added = AddGeneratedOrPlain(SurfaceRole, SurfaceType, Vec2(SurfaceColumn, 0.0f),
+                                             properties.View(), ShadingModelKey);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            surfaceId = added.Value();
+        }
+
+        if (conversion != nullptr && !attributes) {
+            const StringView properties =
+                domain == MaterialDomain::Volume && effectiveShading == UnlitShading
+                    ? EmissiveOnlyProperties
+                    : StringView();
+            auto added = AddGeneratedNode(DomainRole, conversion->type, Vec2(DomainColumn, 0.0f),
+                                          properties);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            domainId = added.Value();
+            if (auto linked = Connect(domainId, ResultPin, outputId, OutputSurfacePin); !linked) {
+                return linked;
+            }
+
+            if (surface) {
+                if (auto linked = Connect(surfaceId, ResultPin, domainId, conversion->surfacePin);
+                    !linked) {
+                    return linked;
+                }
+            }
+        } else if (surface) {
+            if (auto linked = Connect(surfaceId, ResultPin, outputId, OutputSurfacePin); !linked) {
+                return linked;
+            }
+        }
+
+        usize constants = 0;
+        for (usize index = 0; index < outputs.Size(); ++index) {
+            const JsonValue item = outputs.At(index);
+            const JsonValue name = exchange_detail::Member(item, "name");
+            const JsonValue from = exchange_detail::Member(item, "from");
+            const JsonValue constant = exchange_detail::Member(item, "constant");
+            if (!item.IsObject() || !name.IsString()) {
+                return Corrupt(ExchangeMaterialGraphOutputDetail);
+            }
+
+            const OutputSlot* slot = FindOutputSlot(name.GetString());
+            if (slot == nullptr) {
+                return Corrupt(ExchangeMaterialGraphOutputDetail);
+            }
+
+            // UE는 UseConstant면 상수가 연결보다 우선이고, 일부 칸은 상수를 쓰지 않는다.
+            const bool linked = from.IsValid() && !from.IsNull();
+            const bool useConstant =
+                constant.IsValid() && !constant.IsNull() && !slot->constantIgnored;
+            if (slot->target == OutputTarget::Front || (!linked && !useConstant)) {
+                continue;
+            }
+
+            // ShadingModel 핀은 설정이 FromMaterialExpression일 때만 쓴다(UE
+            // Material.cpp:3984-4000).
+            if (slot->ueName == ShadingModelSlot && effectiveShading != FromExpressionShading) {
+                continue;
+            }
+
+            Guid targets[2];
+            StringView targetPins[2];
+            usize count = 0;
+            auto add = [&](Guid id, StringView pin) noexcept {
+                if (id != Guid{} && !pin.IsEmpty()) {
+                    targets[count] = id;
+                    targetPins[count] = pin;
+                    ++count;
+                }
+            };
+
+            const bool toSurface =
+                slot->target == OutputTarget::Surface || slot->target == OutputTarget::Both;
+            const bool toOutput =
+                slot->target == OutputTarget::Output || slot->target == OutputTarget::Both;
+            const StringView domainPin = conversion != nullptr && !attributes
+                                             ? DomainPin(*conversion, slot->domainInput)
+                                             : StringView();
+            if (toSurface && surface) {
+                add(surfaceId, slot->pin);
+            } else if (!domainPin.IsEmpty()) {
+                add(domainId, domainPin);
+            }
+
+            const bool attributeSlot = slot->ueName == AttributesSlot;
+            if (toOutput && attributes == attributeSlot &&
+                !(slot->domainInput == DomainInput::Occlusion && !domainPin.IsEmpty())) {
+                add(outputId, slot->pin);
+            }
+
+            if (count == 0) {
+                if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting,
+                                       ExchangeMaterialGraphOutputDetail, slot->ueName);
+                    !warned) {
+                    return warned;
+                }
+
+                continue;
+            }
+
+            Guid sourceNode;
+            Name sourcePin;
+            if (useConstant) {
+                auto made = MakeConstant(constant, slot->ueName, constants++);
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                if (made.Value() == Guid{}) {
+                    continue;
+                }
+
+                auto result = Intern(ResultPin);
+                if (!result) {
+                    return Result<void>::Failure(result.Error());
+                }
+
+                sourceNode = made.Value();
+                sourcePin = result.Value();
+            } else {
+                StringBuilder<128> role(allocator);
+                if (auto built =
+                        role.TryAppendFormat("{}{}:{}", MaskRole, OutputMaskTarget, slot->ueName);
+                    !built) {
+                    return built;
+                }
+
+                bool dropped = false;
+                if (auto resolved = ResolveSource(
+                        from, exchange_detail::Member(item, "mask"), role.View(), Vec2(),
+                        ExchangeMaterialGraphOutputDetail, pins, sourceNode, sourcePin, dropped);
+                    !resolved) {
+                    return resolved;
+                }
+
+                if (dropped) {
+                    continue;
+                }
+            }
+
+            for (usize at = 0; at < count; ++at) {
+                if (auto made = Connect(sourceNode, sourcePin, targets[at], targetPins[at]);
+                    !made) {
+                    return made;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 출력 칸 상수 노드(1성분 → Constant, 2 → Constant2, 3·4 → Constant3 — 색 `{R,G,B,A}`, 벡터
+    // `{X,Y,Z}`)를 만들어 id를 돌려준다. 받지 못하는 모양은 경고 뒤 0 id다.
+    Result<Guid> MakeConstant(JsonValue constant, StringView slot, usize order) noexcept {
+        using namespace exchange_material_graph;
+        float values[MaskComponents] = {};
+        const usize count = ReadComponents(constant, values);
+        StringBuilder<256> properties(allocator);
+        StringView type;
+        Result<void> built = Result<void>::Success();
+        if (count == 1) {
+            type = ConstantType;
+            built = properties.TryAppendFormat("{{\"r\": {}}}", values[0]);
+        } else if (count == 2) {
+            type = Constant2Type;
+            built = properties.TryAppendFormat("{{\"r\": {}, \"g\": {}}}", values[0], values[1]);
+        } else if (count == 3 || count == MaskComponents) {
+            type = Constant3Type;
+            built = properties.TryAppendFormat(
+                "{{\"constant\": {{\"r\": {}, \"g\": {}, \"b\": {}, \"a\": 1}}}}", values[0],
+                values[1], values[2]);
+        } else {
+            if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting,
+                                   ExchangeMaterialGraphOutputDetail, slot);
+                !warned) {
+                return Result<Guid>::Failure(warned.Error());
+            }
+
+            return Result<Guid>::Success(Guid{});
+        }
+
+        if (!built) {
+            return Result<Guid>::Failure(built.Error());
+        }
+
+        StringBuilder<128> role(allocator);
+        if (auto made = role.TryAppendFormat("{}{}", ConstRole, slot); !made) {
+            return Result<Guid>::Failure(made.Error());
+        }
+
+        return AddGeneratedNode(
+            role.View(), type,
+            Vec2(ConstantColumn, ConstantNodeSpacing * static_cast<float>(order)),
+            properties.View());
+    }
+
+    // 9. 주석과 노드 layout 부가 값이다(layout 번호 = 노드 slot — 임포터 노드보다 먼저 부른다).
+    Result<void> BuildLayout() noexcept {
+        using namespace exchange_material_graph;
+        nodegraph::GraphLayout& graph = layout.graphs[0];
+        for (const SourceNode& node : nodes) {
+            if (node.comment) {
+                nodegraph::CommentBox box(allocator);
+                box.id = node.id;
+                box.position = PositionOf(node);
+                auto width =
+                    exchange_detail::Member(node.properties, CommentWidthKey).TryGetDouble();
+                auto height =
+                    exchange_detail::Member(node.properties, CommentHeightKey).TryGetDouble();
+                box.size = Vec2(width ? static_cast<float>(width.Value()) : 0.0f,
+                                height ? static_cast<float>(height.Value()) : 0.0f);
+                const JsonValue text = exchange_detail::Member(node.properties, CommentTextKey);
+                if (text.IsString()) {
+                    if (auto assigned = box.text.TryAssign(text.GetString()); !assigned) {
+                        return assigned;
+                    }
+                }
+
+                float color[MaskComponents] = {};
+                if (ReadComponents(exchange_detail::Member(node.properties, CommentColorKey),
+                                   color) == MaskComponents) {
+                    box.color = LinearColor(color[0], color[1], color[2], color[3]);
+                }
+
+                auto font = exchange_detail::Member(node.properties, CommentFontKey).TryGetInt64();
+                box.fontSize = font && font.Value() > 0 ? static_cast<uint32>(font.Value()) : 0;
+                if (auto pushed = graph.comments.TryPushBack(Move(box)); !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
+            if (node.slot == NoIndex) {
+                continue;
+            }
+
+            nodegraph::NodeLayout& placed = graph.nodes[node.slot];
+            const JsonValue collapsed = exchange_detail::Member(node.properties, CollapsedKey);
+            const JsonValue bubble = exchange_detail::Member(node.properties, DescriptionKey);
+            const JsonValue visible = exchange_detail::Member(node.properties, BubbleVisibleKey);
+            placed.collapsed = collapsed.IsBool() && collapsed.GetBool();
+            placed.bubbleVisible = visible.IsBool() && visible.GetBool();
+            if (bubble.IsString() && !bubble.GetString().IsEmpty()) {
+                if (auto assigned = placed.bubble.TryAssign(bubble.GetString()); !assigned) {
+                    return assigned;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 설정 표의 ShadingModel 행 번호다.
+    static uint64 ShadingRow() noexcept {
+        const Span<const ExchangeSettingRow> rows = ExchangeMaterialSettingRows();
+        for (usize index = 0; index < rows.Size(); ++index) {
+            if (rows[index].ueKey == exchange_material_graph::ShadingModelKey) {
+                return index;
+            }
+        }
+
+        return rows.Size();
+    }
+
+    // 전체 흐름이다.
+    Result<void> Run() noexcept {
+        using namespace exchange_material_graph;
+        const JsonValue data = input.asset->data;
+        const JsonValue list = exchange_detail::Member(data, "nodes");
+        const JsonValue outputs = exchange_detail::Member(data, "outputs");
+        if (!list.IsArray() || !outputs.IsArray()) {
+            return Corrupt(ExchangeMaterialGraphOutputDetail);
+        }
+
+        const JsonValue shadingValue =
+            exchange_detail::Member(input.asset->settings, ShadingModelKey);
+        shading = shadingValue.IsString() ? exchange_settings::EnumName(shadingValue.GetString())
+                                          : DefaultLitShading;
+
+        // FrontMaterial 연결(UX5b 전)과 DefaultLit이 아닌 속성 집합(UXR18 전)은 받지 않는다.
+        for (usize index = 0; index < outputs.Size(); ++index) {
+            const JsonValue name = exchange_detail::Member(outputs.At(index), "name");
+            const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
+            if (name.IsString() && name.GetString() == FrontSlot && from.IsValid() &&
+                !from.IsNull()) {
+                return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
+                            ExchangeMaterialGraphOutputDetail);
+            }
+        }
+
+        if (input.traits->useMaterialAttributes && shading != DefaultLitShading) {
+            return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
+                        ShadingRow());
+        }
+
+        if (auto read = ReadNodes(list); !read) {
+            return read;
+        }
+
+        if (auto reached = Reach(outputs); !reached) {
+            return reached;
+        }
+
+        if (auto aligned = AlignParameters(); !aligned) {
+            return aligned;
+        }
+
+        auto domainName = Intern(MaterialDomainName);
+        if (!domainName) {
+            return Result<void>::Failure(domainName.Error());
+        }
+
+        document.domain = domainName.Value();
+        document.mainGraph = ContentGuid(owner, GraphRole, StringView());
+        nodegraph::Graph graph(allocator);
+        graph.id = document.mainGraph;
+        if (auto pushed = document.graphs.TryPushBack(Move(graph)); !pushed) {
+            return pushed;
+        }
+
+        nodegraph::GraphLayout placed(allocator);
+        placed.graph = document.mainGraph;
+        if (auto pushed = layout.graphs.TryPushBack(Move(placed)); !pushed) {
+            return pushed;
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            SourceNode& node = nodes[index];
+            if (node.comment || !node.translatable) {
+                continue;
+            }
+
+            const uint32 version = node.definition != nullptr ? node.definition->schemaVersion : 1;
+            auto added = AddNode(node.id, node.type, version, PositionOf(node));
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            node.slot = added.Value();
+            if (auto built = BuildProperties(index, Main().nodes[node.slot]); !built) {
+                return built;
+            }
+        }
+
+        if (auto built = BuildLayout(); !built) {
+            return built;
+        }
+
+        Array<NodePins> pins(allocator);
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            NodePins nodePins(allocator);
+            if (nodes[index].slot != NoIndex) {
+                if (auto collected = CollectNodePins(nodes[index].slot, nodePins); !collected) {
+                    return collected;
+                }
+            }
+
+            if (auto pushed = pins.TryPushBack(Move(nodePins)); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            if (nodes[index].slot == NoIndex) {
+                continue;
+            }
+
+            if (auto connected = ConnectInputs(index, pins); !connected) {
+                return connected;
+            }
+        }
+
+        if (auto built = BuildOutputs(outputs, pins); !built) {
+            return built;
+        }
+
+        if (auto canonical =
+                nodegraph::CanonicalizeGraphDocument(document, &layout, names, allocator);
+            !canonical) {
+            return canonical;
+        }
+
+        nodegraph::GraphViolationList violations(allocator);
+        if (auto valid = nodegraph::ValidateGraphDocument(document, &layout, *input.nodeTypes,
+                                                          allocator, violations);
+            !valid) {
+            if (valid.Error() == ErrorCode::InvalidArgument && !violations.items.IsEmpty()) {
+                return Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
+                            static_cast<uint64>(violations.items[0].rule));
+            }
+
+            return valid;
+        }
+
+        return Result<void>::Success();
+    }
+};
+
+Result<void> TranslateExchangeMaterialGraph(const ExchangeMaterialGraphInput& input,
+                                            nodegraph::GraphDocument& document,
+                                            nodegraph::GraphDocumentLayout& layout,
+                                            Array<ExchangeSettingWarning>& warnings,
+                                            ExchangeMaterialFailure& failure) noexcept {
+    failure = ExchangeMaterialFailure();
+    if (input.asset == nullptr || input.traits == nullptr || input.nodeTypes == nullptr ||
+        input.catalog == nullptr || input.registry == nullptr || input.allocator == nullptr ||
+        input.asset->exchangeClass != ExchangeClass::Material) {
+        failure.code = AssetDiagnosticCode::InvalidSource;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    document.graphs.Clear();
+    document.domain = Name();
+    document.mainGraph = Guid{};
+    layout.graphs.Clear();
+    ExchangeMaterialGraphBuilder builder{
+        input,
+        document,
+        layout,
+        warnings,
+        failure,
+        *input.allocator,
+        input.nodeTypes->Names(),
+        input.asset->objectPath,
+        Array<exchange_material_graph::SourceNode>(*input.allocator),
+        OrderedMap<String, usize>(*input.allocator),
+        StringView()};
+    return builder.Run();
+}
+
+} // namespace rocks

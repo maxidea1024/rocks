@@ -1,6 +1,8 @@
 #include <Base/NumericLimits.h>
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
+#include "ExchangeSettingValues.h"
+
 #include <UnrealExchange/ExchangeSettings.h>
 
 // UE 설정 덤프 번역이다(Docs/Design/UnrealExchange 10.6절 8번).
@@ -126,29 +128,38 @@ Result<void> WriteEnum(JsonWriter& writer, JsonValue value) noexcept {
 
 // UE FGuid DigitsWithHyphens(A - B 상위 - B 하위 - C 상위 - C 하위 D)는 Rocks Guid{A·B, C·D}의 36자
 // 표준 표기(8-4-4-4-12)와 같은 순서다.
-Result<void> WriteGuid(JsonWriter& writer, JsonValue value, Allocator& allocator) noexcept {
+bool ReadUnrealGuid(JsonValue value, Guid& out) noexcept {
     if (!value.IsObject() || value.Size() != GuidParts) {
-        return Invalid();
+        return false;
     }
 
     uint32 parts[GuidParts] = {};
     for (usize index = 0; index < GuidParts; ++index) {
         const JsonValue part = value.Find(GuidKeys[index]);
-        if (!part.IsValid()) {
-            return Invalid();
+        if (!part.IsValid() || !part.IsNumber()) {
+            return false;
         }
 
         auto number = part.TryGetInt64();
         if (!number || number.Value() < NumericLimits<int32>::Min() ||
             number.Value() > NumericLimits<int32>::Max()) {
-            return Invalid();
+            return false;
         }
 
         parts[index] = static_cast<uint32>(static_cast<int32>(number.Value()));
     }
 
-    const Guid guid{(static_cast<uint64>(parts[0]) << WordBits) | parts[1],
-                    (static_cast<uint64>(parts[2]) << WordBits) | parts[3]};
+    out = Guid{(static_cast<uint64>(parts[0]) << WordBits) | parts[1],
+               (static_cast<uint64>(parts[2]) << WordBits) | parts[3]};
+    return true;
+}
+
+Result<void> WriteGuid(JsonWriter& writer, JsonValue value, Allocator& allocator) noexcept {
+    Guid guid;
+    if (!ReadUnrealGuid(value, guid)) {
+        return Invalid();
+    }
+
     StringBuilder<GuidTextBytes + 1> text(allocator);
     if (auto formatted = text.TryAppendFormat("{}", guid); !formatted) {
         return formatted;

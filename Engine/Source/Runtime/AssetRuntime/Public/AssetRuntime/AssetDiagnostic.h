@@ -195,7 +195,14 @@ enum class AssetDiagnosticCode : uint16 {
     DownscaleIgnored,
     // `/Engine` 패키지가 `/Game` 객체를 참조한다(오류 — 엔진 콘텐츠는 어느 프로젝트에도 들어가야
     // 한다, AS 4.7절 5. asset = 저장 패키지, related = 참조 대상).
-    CrossMountReference
+    CrossMountReference,
+    // Unreal 교환 머티리얼 그래프(UnrealExchange 8.7절 14번): 번역 못 한 노드(닿지 않아 뺐으면
+    // 경고, 닿으면 변환 실패), 같은 이름 파라미터의 기본값 차이, 같은 이름·다른 종류
+    // 파라미터(실패), parameterId를 바꾼 경우.
+    UntranslatedMaterialNode,
+    ParameterDefaultConflict,
+    ParameterKindConflict,
+    ParameterIdCollision
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

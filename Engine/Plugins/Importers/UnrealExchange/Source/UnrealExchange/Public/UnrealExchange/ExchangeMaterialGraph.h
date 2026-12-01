@@ -1,0 +1,82 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
+#include <Core/Text/String.h>
+#include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialTraitsDesc.h>
+#include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/NodeTypeRegistry.h>
+#include <Object/ObjectRegistry.h>
+#include <UnrealExchange/ExchangeBundle.h>
+#include <UnrealExchange/ExchangeMaterialSettings.h>
+#include <UnrealExchange/ExchangeSettings.h>
+
+// 머티리얼 그래프 순수 변환이다(Docs/Design/UnrealExchange 8.7절 14번 "UX4b1b 착수 세부" —
+// UX4b1b1). Material 교환 에셋의 data.nodes·data.outputs로 NodeGraph 문서(domain Material, 주
+// 그래프 하나)와 layout을 만든다: 카탈로그 UE 클래스 표로 노드를 찾고(등록·Implemented만 번역),
+// 결정적 id, UE 속성 덤프 → 노드 속성 Record, 핀 맞추기(key → 표시 이름 → 별칭 → None 입력만
+// 순서), 연결·ComponentMask·미연결 상수, 머티리얼 출력(SurfaceFromShadingModel·domain 변환·상수
+// 노드), 같은 이름 파라미터의 parameterId·기본값 맞춤, 잠정 구조 도달 판정, 정규화·검증이다.
+//
+// 사용 예(UX4b1b2 머티리얼 임포터 안 — traits는 TranslateExchangeMaterialSettings 결과):
+//   ExchangeMaterialGraphInput input;
+//   input.asset = &asset;
+//   input.traits = &material.traits;
+//   input.nodeTypes = &nodeTypes;
+//   input.catalog = &catalog;
+//   input.registry = &context.Registry();
+//   input.access = context.Access();
+//   input.allocator = &allocator;
+//   ExchangeMaterialFailure failure;
+//   if (auto translated = TranslateExchangeMaterialGraph(input, material.graph, material.layout,
+//                                                        warnings, failure);
+//       !translated) {
+//       return context.Fail(failure.code, translated.Error(), failure.detail);
+//   }
+namespace rocks {
+
+struct ExchangeMaterialGraphInput {
+    // 머티리얼 교환 에셋(Ready — 문서를 읽은 것)이다.
+    const ExchangeAsset* asset = nullptr;
+    // 번역한 설정(domain·useMaterialAttributes — TranslateExchangeMaterialSettings 결과)이다.
+    const material::MaterialTraitsDesc* traits = nullptr;
+    // 노드 등록부(쿠킹과 같은 실제 등록부 — Material domain schema와 카탈로그가 등록된 것)다.
+    const nodegraph::NodeTypeRegistry* nodeTypes = nullptr;
+    const material::MaterialNodeCatalog* catalog = nullptr;
+    // 속성 ImportJson·Record 저장·Name pool의 문맥이다(nodeTypes와 같은 Name pool).
+    ObjectRegistry* registry = nullptr;
+    ObjectAccessContext access{};
+    // 객체 참조(텍스처 등 — objectPath → AssetId)다. null이면 참조는 모두 비운다.
+    const OrderedMap<String, AssetId>* references = nullptr;
+    // 임시 값·JSON 사본의 할당기다.
+    Allocator* allocator = nullptr;
+};
+
+// 노드 경고의 detail이 노드 번호가 아닌 경우다(임포터가 만든 노드·출력 칸).
+inline constexpr uint64 ExchangeMaterialGraphOutputDetail = NumericLimits<uint32>::Max();
+
+// input.asset의 그래프를 document·layout에 쓰고(둘 다 비우고 새로 만든다) 경고를 warnings 뒤에
+// 더한다(detail = data.nodes 번호, key = UE 키나 클래스 — 정적 수명이 아닌 key는 input.asset 문서를
+// 가리킨다).
+//
+// 경고: 노드 속성의 Rocks에 없는 키·받지 못한 값과 받지 못한 설정 ShadingModel·출력 칸
+// UnsupportedSetting, 번역 못 한 노드마다 UntranslatedMaterialNode(key = 클래스 — 닿지 않으면
+// 뺀다), 같은 이름 파라미터의 기본값 차이 ParameterDefaultConflict, parameterId를 바꾼 경우
+// ParameterIdCollision.
+//
+// 오류(failure.code·detail): 호출 계약(입력 없음·머티리얼이 아님) InvalidSource / InvalidArgument,
+// 덤프 형식 위반(배열·이름·연결 대상·짝 없는 연결 입력·출력 수) CorruptBundle / CorruptData(detail
+// = 노드 번호, 출력 칸이면 ExchangeMaterialGraphOutputDetail), 닿는 번역 못 한 노드
+// UntranslatedMaterialNode / Unsupported(detail = 닿은 수), 같은 이름·다른 종류 파라미터
+// ParameterKindConflict / Unsupported(detail = 노드 번호), FrontMaterial 연결 UnsupportedSetting /
+// Unsupported(detail = ExchangeMaterialGraphOutputDetail), DefaultLit이 아닌 속성 집합
+// UnsupportedSetting / Unsupported(detail = 설정 표의 ShadingModel 행), 그래프 검증 위반(변환 결함)
+// InvalidSource / InvalidArgument(detail = 첫 GI 번호), 등록부·Record·이름 pool·할당 오류는 그
+// 오류(코드 None). 실패하면 출력은 정해지지 않는다.
+ROCKS_UNREALEXCHANGE_API Result<void> TranslateExchangeMaterialGraph(
+    const ExchangeMaterialGraphInput& input, nodegraph::GraphDocument& document,
+    nodegraph::GraphDocumentLayout& layout, Array<ExchangeSettingWarning>& warnings,
+    ExchangeMaterialFailure& failure) noexcept;
+
+} // namespace rocks
