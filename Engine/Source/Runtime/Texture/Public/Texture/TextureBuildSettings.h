@@ -37,8 +37,9 @@ struct TextureBuildSettings {
     ROCKS_PROPERTY() bool padWithBorderColor = false;
     ROCKS_PROPERTY() uint32 resizeX = 0;
     ROCKS_PROPERTY() uint32 resizeY = 0;
-    // SimpleAverage·NoMipmaps·Unfiltered·Sharpen0–10·Blur1–5 하나다(FromTextureGroup은 그룹 값으로,
-    // Cube가 아닌 Angular는 SimpleAverage로 바뀐 뒤 — 12.18 TP1).
+    // SimpleAverage·NoMipmaps·Unfiltered·Sharpen0–10·Blur1–5·LeaveExistingMips·Angular(TextureCube만)
+    // 하나다(FromTextureGroup은 그룹 값으로, Cube가 아닌 Angular는 SimpleAverage로 바뀐 뒤 — 12.18
+    // TP1·TP5a·TP6).
     ROCKS_PROPERTY()
     TextureMipGenSettings mipGenSettings = TextureMipGenSettings::SimpleAverage;
     ROCKS_PROPERTY() bool preserveBorder = false;

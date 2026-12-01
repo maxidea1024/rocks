@@ -378,7 +378,7 @@ TEST(Texture_CheckSettings) {
         REQUIRE(CheckTextureSettings(objects, access, values.Value().Handle(), allocator, issues));
         CHECK(issues.IsEmpty());
 
-        // TextureCube의 Angular는 TP6까지 계약이다.
+        // TextureCube의 Angular는 Angular 필터로 빌드한다(12.18 TP6 — 이슈 없음).
         auto cube = objects.NewObject<TextureCube>(access, TypeIdOf<TextureCube>());
         REQUIRE(cube);
         {
@@ -390,9 +390,7 @@ TEST(Texture_CheckSettings) {
             value.Value()->mipGenSettings = TextureMipGenSettings::Angular;
         }
         REQUIRE(CheckTextureSettings(objects, access, cube.Value().Handle(), allocator, issues));
-        REQUIRE(issues.Size() == 1);
-        CHECK(issues[0].code == AssetDiagnosticCode::UnsupportedSetting &&
-              PathIs(lease.Value(), issues[0].path, "mipGenSettings"));
+        CHECK(issues.IsEmpty());
         cube.Value().Reset();
 
         // Custom 색 공간이면 색도 좌표가 계약으로 판정된다.
