@@ -40,7 +40,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-C4 | Delegate C4: `CompactDead`·`Stats` | 없음 | 같은 파일에 없다 | EI3 | SL 5.5절 |
 | SE-C5 | NamePool 검색 전용 `TryFind` | 있음 | `Core/Text/NamePool.h` | — | SL 9.5절 |
 | SE-O1 | 객체 회수 전 정확히 1회 실행되는 cleanup hook | 있음 | [회수 관찰자](ReclaimObserver.ko.md) RO1 — `Object/ReclaimObserver.h`, `ObjectRegistry::SetReclaimObserver`·`WatchReclaim`·`UnwatchReclaim`(표지한 객체만 회수 직전 1회) | EI2 | SL 5.1절, ReclaimObserver |
-| SE-O2 | 타입 revision: 같은 TypeId 아래 revision 공존, instance별 revision, 경계에서 교체, 마지막 lease 반환 때 retire | 없음 | `Object/TypeRegistry.h`에는 `Register(TypeSchema, RuntimeTypeOps)`·`Unregister(token)`만 있고 revision 개념이 없다 | EI2(등록)·EI6(reload) | RuntimeClassMetadata, SL 12.4절 |
+| SE-O2 | 타입 revision: 같은 TypeId 아래 revision 공존, instance별 revision, 경계에서 교체, 마지막 lease 반환 때 retire | 있음 | [타입 revision](TypeRevision.ko.md) TR1·TR2(2026-12-02): `TypeRegistry::RegisterRevision`·`CollectRetired`, `ObjectRegistry::ReplaceRevision`, GC 타입 항목 공유. host 연결(TR3 — reload 경계 적용·undo 정리·교체 알림)은 EI2·EI6 | EI2(등록)·EI6(reload) | RuntimeClassMetadata, SL 12.4절 |
 | SE-O3 | 스크립트 클래스의 런타임 타입 등록: 런타임에 만든 TypeSchema, 필드 저장소가 객체 밖(VM instance 저장소)인 필드의 접근 경로, 기본값 레코드 합성 | 일부 | 런타임 `Register` API는 있다. `RuntimeFieldOps`의 `read`·`writeStaged`는 필드별 문맥 인자가 없는 함수 포인터라 객체 밖 저장소를 가리킬 수 없다(`Object/RuntimeTypeOps.h`) | EI2 | RuntimeClassMetadata, SL 10.1절 |
 | SE-O4 | 약한 객체 참조 이름 `WeakObjectRef` | 있음 | 커밋 `e0e78953` | — | SL SD23 |
 | SE-C6 | lane 사이 해제용 `IntrusiveMpscQueue`(실패하지 않는 되돌림) | 있음 | `Core/Containers/IntrusiveMpscQueue.h`(시험 `ConcurrentContainerTests`) | EI7 | Synchronization 12.2절, SL 9.4절 |
