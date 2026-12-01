@@ -18,8 +18,13 @@ public:
 
     Result<void> Initialize(SharedPtr<TextLabel> label, LinearColor color, bool dashed,
                             Delegate<void()>&& toggle) noexcept;
+    // 견본 색·점선 여부를 시리즈 모양에 맞춘다(바뀌면 다시 그린다).
+    void SetAppearance(LinearColor color, bool dashed) noexcept;
     void SetShown(bool shown) noexcept;
     bool IsShown() const noexcept;
+    // 견본 모양(시험)이다.
+    bool IsDashed() const noexcept;
+    LinearColor SwatchColor() const noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;

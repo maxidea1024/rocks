@@ -1,5 +1,6 @@
 #include "ChartLegendItem.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -7,6 +8,7 @@ namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogChartLegend{"UiFramework.Charts"};
 // 색 견본 크기·견본과 이름 사이 간격·숨김 흐림(px·알파)이다.
 constexpr Vec2 LegendSwatchSize{12, 3};
 constexpr float LegendGap = 4;
@@ -40,15 +42,38 @@ Result<void> ChartLegendItem::Initialize(SharedPtr<TextLabel> label, LinearColor
     return Result<void>::Success();
 }
 
+void ChartLegendItem::SetAppearance(LinearColor color, bool dashed) noexcept {
+    if (color_ == color && dashed_ == dashed) {
+        return;
+    }
+
+    color_ = color;
+    dashed_ = dashed;
+    InvalidatePaint();
+}
+
 void ChartLegendItem::SetShown(bool shown) noexcept {
-    if (shown_ != shown) {
-        shown_ = shown;
-        (void)SetRenderOpacity(shown ? 1.0f : LegendHiddenOpacity);
+    if (shown_ == shown) {
+        return;
+    }
+
+    shown_ = shown;
+    if (auto dimmed = SetRenderOpacity(shown ? 1.0f : LegendHiddenOpacity); !dimmed) {
+        Log::Warning(LogChartLegend, "The chart legend opacity could not be changed: {Error}",
+                     ErrorCodeName(dimmed.Error()));
     }
 }
 
 bool ChartLegendItem::IsShown() const noexcept {
     return shown_;
+}
+
+bool ChartLegendItem::IsDashed() const noexcept {
+    return dashed_;
+}
+
+LinearColor ChartLegendItem::SwatchColor() const noexcept {
+    return color_;
 }
 
 Vec2 ChartLegendItem::ComputeDesiredSize(float) const noexcept {

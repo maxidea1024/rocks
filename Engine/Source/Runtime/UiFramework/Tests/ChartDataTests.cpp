@@ -127,6 +127,19 @@ TEST(UiFramework_ChartFormatting) {
     REQUIRE(FormatChartValue(20, 0.5, false, text));
     CHECK(text.View() == "20.0");
     CHECK(FormatChartTime(1, 0, text).Error() == ErrorCode::InvalidArgument);
+    // 아주 크거나 작은 값은 지수 표기다(고정 소수가 uint64를 넘거나 경계 밖).
+    text.Clear();
+    REQUIRE(FormatChartValue(1.234e19, 0, false, text));
+    CHECK(text.View() == "1.23e+19");
+    text.Clear();
+    REQUIRE(FormatChartValue(-2.5e-7, 0, false, text));
+    CHECK(text.View() == "-2.50e-7");
+    text.Clear();
+    REQUIRE(FormatChartValue(9.996e15, 0, false, text));
+    CHECK(text.View() == "1.00e+16");
+    text.Clear();
+    REQUIRE(FormatChartTime(1.0e19, 1, text));
+    CHECK(text.View() == "1.00e+19 s");
 }
 
 // 꺾은선 줄이기: 열마다 최대 → 최소 → 마지막을 내보내고 다음 열로 잇는다(UE FlushConnectedLine).
@@ -240,6 +253,17 @@ TEST(UiFramework_ChartHistogram) {
     CHECK(bins.Size() == 5 && bins[4].y == 1);
     CHECK(BuildHistogram(values, {}, bins).Error() == ErrorCode::InvalidArgument);
     CHECK(BuildHistogram(values, {.count = 2, .width = 1}, bins).Error() ==
+          ErrorCode::InvalidArgument);
+    // 범위를 정하면 범위 밖 값은 세지 않고 skipped에 든다(최대는 마지막 칸).
+    const double spread[] = {-1, 0, 0.5, 1, 2, platform::PlatformMath::QuietNaN<double>()};
+    made = BuildHistogram(spread, {.count = 2, .min = 0.0, .max = 1.0}, bins);
+    REQUIRE(made);
+    CHECK(made.Value().skipped == 3 && made.Value().binWidth == 0.5);
+    REQUIRE(bins.Size() == 2);
+    CHECK(bins[0].x == 0 && bins[0].y == 1 && bins[1].y == 2);
+    CHECK(BuildHistogram(spread, {.count = 2, .min = 0.0}, bins).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(BuildHistogram(spread, {.count = 2, .min = 1.0, .max = 1.0}, bins).Error() ==
           ErrorCode::InvalidArgument);
 }
 

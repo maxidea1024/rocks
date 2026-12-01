@@ -20,6 +20,8 @@ constexpr usize MiterLineVertices = 10;
 constexpr usize MiterLineIndices = 24;
 constexpr usize SplitLineVertices = 16;
 constexpr usize SplitLineIndices = 36;
+// 점선 회귀 시험의 정점 수 상한이다(멈추지 않으면 조각이 끝없이 는다).
+constexpr usize LineDashVertexCeiling = 1000;
 
 Geometry LineGeometry(float scale = 1) noexcept {
     return Geometry::Root({100, 100}, {scale, 0, 0, scale, 0, 0});
@@ -233,6 +235,74 @@ TEST(UiFramework_PaintLinesCacheRebuildsTopology) {
     REQUIRE(batch.Update(*frame.Value()));
     CHECK(batch.TopologyRevision() > topology && batch.Vertices().Size() == vertices);
     CHECK(batch.Vertices()[vertices - 1].color.b == 1);
+}
+
+// 점선 대시 길이가 2진 소수로 떨어지지 않아도(1.7·2.2·3.3) 걷기가 끝나고 켜짐 조각 수가 맞다(float
+// 걸음이 경계 아래에서 멈추던 결함의 회귀 시험).
+TEST(UiFramework_PaintLinesDashNonBinaryLength) {
+    LineBench bench;
+    // 길이 10, 대시 3.3: 켜짐 [0, 3.3)·[6.6, 9.9) — 곧은 조각 둘.
+    const Vec2 line[] = {{0, 0}, {10, 0}};
+    REQUIRE(bench.Add(line, {.thickness = 2, .dashLength = 3.3f}));
+    REQUIRE(bench.Build());
+    CHECK(bench.batch.Vertices().Size() == StraightLineVertices * 2);
+    const float lengths[] = {1.7f, 2.2f, 3.3f};
+    const Vec2 bent[] = {{0, 0}, {10.3f, 0}, {10.3f, 7.7f}, {0.1f, 7.7f}};
+    for (float dash : lengths) {
+        bench.list.Clear();
+        REQUIRE(bench.Add(bent, {.thickness = 2, .dashLength = dash, .dashOffset = 0.35f}));
+        REQUIRE(bench.Build());
+        CHECK(!bench.batch.Vertices().IsEmpty());
+        CHECK(bench.batch.Vertices().Size() < LineDashVertexCeiling);
+    }
+}
+
+// 회전·비균등 변환: 창 px 두께는 √|det| 배율이다 — 회전 90°·배율 2는 반두께 2(InsideFilterU 1/3),
+// 배율 (2, 0.5)는 반두께 1(0)이다. 회전된 선은 세로로 놓인다.
+TEST(UiFramework_PaintLinesRotatedAndNonUniformThickness) {
+    LineBench bench;
+    const Vec2 line[] = {{0, 0}, {10, 0}};
+    REQUIRE(bench.list.TryAddLines(Geometry::Root({100, 100}, {0, 2, -2, 0, 50, 50}), line,
+                                   {.thickness = 2}, 0));
+    REQUIRE(bench.Build());
+    REQUIRE(bench.batch.Commands().Size() == 1);
+    CHECK(math::Abs(bench.batch.Commands()[0].insideFilterU - 1.0f / 3.0f) < 1e-5f);
+    float minY = 1e9f;
+    float maxY = -1e9f;
+    for (const DrawVertex& vertex : bench.batch.Vertices()) {
+        CHECK(math::Abs(vertex.position.x - 50) <= 3.0f + 1e-4f);
+        minY = math::Min(minY, vertex.position.y);
+        maxY = math::Max(maxY, vertex.position.y);
+    }
+
+    // 로컬 [−0.5, 9.5] → 창 20: 시작 캡은 바깥 0.5, 끝 캡 바깥 점은 UE MakeEndCap처럼 끝 +
+    // (안쪽 0.5 − 캡 1)이다(ElementBatcher.cpp 2441–2451 — UE와 같게 둔다).
+    CHECK(math::Abs((maxY - minY) - 20) < 1e-3f);
+    bench.list.Clear();
+    REQUIRE(bench.list.TryAddLines(Geometry::Root({100, 100}, {2, 0, 0, 0.5f, 0, 0}), line,
+                                   {.thickness = 2}, 0));
+    REQUIRE(bench.Build());
+    REQUIRE(bench.batch.Commands().Size() == 1);
+    CHECK(math::Abs(bench.batch.Commands()[0].insideFilterU) < 1e-6f);
+}
+
+// 불투명도와 비활성 효과는 선 정점 알파에 곱한다(상자와 같은 규칙).
+TEST(UiFramework_PaintLinesOpacityAndDisabledAlpha) {
+    SystemAllocator allocator;
+    auto root = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto line = SharedPtr<LineTestElement>::TryMake(allocator, allocator);
+    REQUIRE(root && line && root.Value()->TryAddChild(line.Value()));
+    REQUIRE(root.Value()->SetRenderOpacity(0.5f));
+    line.Value()->SetEnabled(false);
+    Application application(allocator);
+    application.SetRoot(root.Value());
+    auto frame = application.UpdatePaintCache(Geometry::Root({80, 40}, {}), 1);
+    REQUIRE(frame);
+    DrawBatch batch(allocator);
+    REQUIRE(batch.Update(*frame.Value()));
+    REQUIRE(!batch.Vertices().IsEmpty());
+    const float alpha = batch.Vertices()[batch.Vertices().Size() - 1].color.a;
+    CHECK(math::Abs(alpha - 0.5f * DisabledEffectOpacity) < 1e-5f);
 }
 
 } // namespace rocks::ui

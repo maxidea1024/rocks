@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
+#include <UiCore/LineStyle.h>
 
 namespace rocks::ui::detail {
 
@@ -13,8 +14,6 @@ constexpr float LineDegreesToRadians = 3.14159265358979f / 180.0f;
 // UE AngleCosineLimit — DegreesToRadians((180 − MiterAngleLimit) × 0.5).
 constexpr float LineAngleCosineLimit =
     (180.0f - LineMiterAngleLimitDegrees) * 0.5f * LineDegreesToRadians;
-// 점선이 되는 최소 대시 길이다(UE: 1보다 작으면 실선).
-constexpr float LineMinDashLength = 1.0f;
 
 float Dot(Vec2 a, Vec2 b) noexcept {
     return a.x * b.x + a.y * b.y;
@@ -350,7 +349,6 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
     // 점선: 길이를 따라 걸으며 켜진 구간의 점을 모아 조각마다 만든다. 대시와 틈은 같은 길이이고
     // 거리 dashOffset에서 켜짐으로 시작한다(UE ModulateDashedLine과 같은 위상).
     const float dash = box.dashLength;
-    const float period = dash * 2.0f;
     Array<Vec2> piece(allocator);
     Array<LinearColor> pieceColors(allocator);
     const auto flush = [&]() noexcept {
@@ -359,54 +357,63 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
         pieceColors.Clear();
         return made;
     };
-    float walked = box.dashOffset;
+    // 걷기는 double 누적 거리와 정수 대시 번호로 한다: 경계에 닿으면 위치에 경계 값을 그대로
+    // 대입하고 번호를 하나 올린다(작은 step을 더하는 방식은 float 반올림으로 제자리에 멈출 수
+    // 있다). 짝수 번호 대시가 켜짐이다.
+    const auto dashLength = static_cast<double>(dash);
+    double segmentStart = static_cast<double>(box.dashOffset);
+    auto dashIndex = static_cast<int64>(math::Floor(segmentStart / dashLength));
     for (usize i = 0; i + 1 < positions.Size(); ++i) {
         const Vec2 a = positions[i];
         const Vec2 b = positions[i + 1];
         Vec2 direction;
         float length = 0;
         DirectionAndLength({b.x - a.x, b.y - a.y}, direction, length);
-        float t = 0;
-        while (t < length) {
-            float phase = math::Fmod(walked + t, period);
-            phase = phase < 0 ? phase + period : phase;
-            const bool on = phase < dash;
-            const float step = math::Min(on ? dash - phase : period - phase, length - t);
-            if (on) {
-                const float u0 = t / length;
-                const float u1 = (t + step) / length;
+        const double segmentEnd = segmentStart + static_cast<double>(length);
+        double cursor = segmentStart;
+        while (cursor < segmentEnd) {
+            const double boundary = static_cast<double>(dashIndex + 1) * dashLength;
+            const double stop = boundary < segmentEnd ? boundary : segmentEnd;
+            const bool on = (dashIndex % 2) == 0;
+            if (on && stop > cursor) {
+                const auto t0 = static_cast<float>(cursor - segmentStart);
+                const auto t1 = static_cast<float>(stop - segmentStart);
                 Result<void> added = Result<void>::Success();
                 if (piece.IsEmpty()) {
-                    added = piece.TryPushBack({a.x + direction.x * t, a.y + direction.y * t});
+                    added = piece.TryPushBack({a.x + direction.x * t0, a.y + direction.y * t0});
                     if (added) {
-                        added = pieceColors.TryPushBack(Lerp(colors[i], colors[i + 1], u0));
+                        added =
+                            pieceColors.TryPushBack(Lerp(colors[i], colors[i + 1], t0 / length));
                     }
                 }
 
                 if (added) {
-                    added = piece.TryPushBack(
-                        {a.x + direction.x * (t + step), a.y + direction.y * (t + step)});
+                    added = piece.TryPushBack({a.x + direction.x * t1, a.y + direction.y * t1});
                 }
 
                 if (added) {
-                    added = pieceColors.TryPushBack(Lerp(colors[i], colors[i + 1], u1));
+                    added = pieceColors.TryPushBack(Lerp(colors[i], colors[i + 1], t1 / length));
                 }
 
                 if (!added) {
                     return added;
                 }
-            } else if (!piece.IsEmpty()) {
+            } else if (!on && !piece.IsEmpty()) {
                 auto made = flush();
                 if (!made) {
                     return made;
                 }
             }
 
-            // 대시 경계에서 다음 구간으로 넘어가도록 아주 작은 step도 진행한다.
-            t += math::Max(step, LineSmallNumber);
+            if (boundary >= segmentEnd) {
+                break;
+            }
+
+            cursor = boundary;
+            ++dashIndex;
         }
 
-        walked += length;
+        segmentStart = segmentEnd;
     }
 
     return flush();

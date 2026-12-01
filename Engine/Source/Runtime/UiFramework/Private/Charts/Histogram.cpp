@@ -12,18 +12,31 @@ Result<HistogramResult> BuildHistogram(Span<const double> values, HistogramBins 
         return Result<HistogramResult>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const bool ranged = bins.min.HasValue();
+    if (ranged != bins.max.HasValue() ||
+        (ranged &&
+         (!math::IsFinite(*bins.min) || !math::IsFinite(*bins.max) || !(*bins.min < *bins.max)))) {
+        return Result<HistogramResult>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto counted = [&](double value) noexcept {
+        return math::IsFinite(value) && (!ranged || (value >= *bins.min && value <= *bins.max));
+    };
     HistogramResult result;
-    double min = 0;
-    double max = 0;
+    double min = ranged ? *bins.min : 0;
+    double max = ranged ? *bins.max : 0;
     bool found = false;
     for (double value : values) {
-        if (!math::IsFinite(value)) {
+        if (!counted(value)) {
             ++result.skipped;
             continue;
         }
 
-        min = found ? math::Min(min, value) : value;
-        max = found ? math::Max(max, value) : value;
+        if (!ranged) {
+            min = found ? math::Min(min, value) : value;
+            max = found ? math::Max(max, value) : value;
+        }
+
         found = true;
     }
 
@@ -56,7 +69,7 @@ Result<HistogramResult> BuildHistogram(Span<const double> values, HistogramBins 
     }
 
     for (double value : values) {
-        if (!math::IsFinite(value)) {
+        if (!counted(value)) {
             continue;
         }
 

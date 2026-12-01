@@ -148,6 +148,8 @@ private:
     void MoveSelection(int32 dx, int32 dy) noexcept;
     Result<SharedPtr<Element>> MakeHoverToolTip() noexcept;
     void SetHovered(Optional<FlameSelection> hovered) noexcept;
+    // 고름 외곽선·범위 띠 자리를 오버레이에 넘긴다(바뀌었을 때만 다시 그린다).
+    void UpdateHighlight() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -164,6 +166,7 @@ private:
     Array<ChartTick> ticks_;
     Array<SharedPtr<TextLabel>> rulerLabels_;
     SharedPtr<TextLabel> title_;
+    SharedPtr<Element> highlight_;
     String summary_;
     String scratch_;
     usize visited_ = 0;

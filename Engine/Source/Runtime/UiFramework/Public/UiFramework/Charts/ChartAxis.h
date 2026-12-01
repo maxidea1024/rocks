@@ -15,6 +15,9 @@ inline constexpr double ChartValueMaxScale = 1.0e12;
 inline constexpr double ChartZoomStep = 0.25;
 // 이동 한도 당김 보간이다(UE InterpolationFactor 0.5).
 inline constexpr double ChartLimitPull = 0.5;
+// 프레임 타이머 없이(부모 없는 루트 차트) 바로 당길 때의 최대 단계 수다(0.5 보간이라 64번이면
+// double 정밀도 안에서 한도에 붙는다).
+inline constexpr int32 ChartImmediatePullSteps = 64;
 
 // 차트 축 하나의 보이는 범위다(Docs/Design/UiToolkit 30.3절 — UE FAxisViewportDouble·
 // FTimingTrackViewport). 시작 값(Start)과 배율(Scale — px/값), 크기(Size — px)로 보이는 범위를

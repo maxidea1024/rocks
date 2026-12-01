@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <UiCore/LineStyle.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -45,6 +46,12 @@ Result<void> AppendQuad(Array<Vec2>& out, Vec2 min, Vec2 max) noexcept {
     return out.TryAppend(Span<const Vec2>(quad));
 }
 
+// 글자를 붙이는 눈금이다: 큰 눈금 중 그림 영역 [0, size] 안(TimeTicks는 오른쪽 밖 W + 100까지
+// 낸다 — UE도 X < Width만 그린다).
+bool HasTickLabel(const ChartTick& tick, float size) noexcept {
+    return tick.major && tick.pixel >= 0 && tick.pixel <= size;
+}
+
 } // namespace
 
 // 시리즈 하나와 그 줄인 그림이다.
@@ -69,6 +76,8 @@ XYChart::XYChart(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), series_(allocator),
       xTicks_(allocator), yTicks_(allocator), xLabels_(allocator), yLabels_(allocator),
       summary_(allocator), scratch_(allocator) {
+    // 축 글자·판독 판이 위젯 밖으로 나가지 않게 자른다(UE EWidgetClipping::ClipToBounds).
+    SetClipToBounds(true);
 }
 
 XYChart::~XYChart() noexcept = default;
@@ -177,11 +186,11 @@ Result<usize> XYChart::AddSeries(StringView name, ChartSeriesKind kind,
                     SeriesSlots[index % (sizeof(SeriesSlots) / sizeof(SeriesSlots[0]))]);
     auto named = added.series.SetName(name);
     if (named) {
-        named =
-            legend.Value()->Initialize(label.Value(), added.series.color, false,
-                                       Delegate<void()>::CreateLambda([this, index]() noexcept {
-                                           (void)SetSeriesVisible(index, !IsSeriesVisible(index));
-                                       }));
+        named = legend.Value()->Initialize(
+            label.Value(), added.series.color, added.series.dashLength >= LineMinDashLength,
+            Delegate<void()>::CreateLambda([this, index]() noexcept {
+                (void)SetSeriesVisible(index, !IsSeriesVisible(index));
+            }));
     }
 
     // 오버레이가 맨 위에 남도록 범례는 오버레이 앞에 끼운다.
@@ -427,17 +436,17 @@ Result<void> XYChart::ReduceSeries(SeriesState& state) noexcept {
 Result<void> XYChart::RebuildTickLabels() noexcept {
     // 큰 눈금마다 글자 하나다(모자라면 만들고 남으면 접는다).
     const auto fill = [&](Array<SharedPtr<TextLabel>>& labels, Span<const ChartTick> ticks,
-                          bool time, double step) noexcept -> Result<void> {
+                          bool time, double step, float size, bool si) noexcept -> Result<void> {
         usize used = 0;
         const double precision = time ? TimeTickPrecision(x_) : 0.0;
         for (const ChartTick& tick : ticks) {
-            if (!tick.major) {
+            if (!HasTickLabel(tick, size)) {
                 continue;
             }
 
             scratch_.Clear();
             auto formatted = time ? FormatChartTime(tick.value, precision, scratch_)
-                                  : FormatChartValue(tick.value, step, false, scratch_);
+                                  : FormatChartValue(tick.value, step, si, scratch_);
             if (!formatted) {
                 return formatted;
             }
@@ -492,15 +501,28 @@ Result<void> XYChart::RebuildTickLabels() noexcept {
         xStep = step.Value();
     }
 
-    auto yStep = NiceTicks(y_, yTicks_, ChartNiceMinSpacing * 0.75f);
+    auto yStep = NiceTicks(y_, yTicks_, ChartNiceMinSpacing * XYChartYTickSpacingScale);
     if (!yStep) {
         return Result<void>::Failure(yStep.Error());
     }
 
     yStep_ = yStep.Value();
-    auto filled = fill(xLabels_, xTicks_.View(), time, xStep);
+    // y 축 SI 접두어는 보이는 시리즈가 모두 켰을 때만이다(단위가 섞이지 않게).
+    bool ySi = false;
+    for (const auto& state : series_) {
+        if (state->series.visible) {
+            if (!state->series.siPrefix) {
+                ySi = false;
+                break;
+            }
+
+            ySi = true;
+        }
+    }
+
+    auto filled = fill(xLabels_, xTicks_.View(), time, xStep, x_.Size(), false);
     if (filled) {
-        filled = fill(yLabels_, yTicks_.View(), false, yStep_);
+        filled = fill(yLabels_, yTicks_.View(), false, yStep_, y_.Size(), ySi);
     }
 
     return filled;
@@ -516,9 +538,20 @@ Result<void> XYChart::Rebuild() noexcept {
     }
 
     UpdateAutoY();
+    // 눈금 글자가 실패해도 줄이기는 새 축으로 한다(옛 줄이기가 새 축 위에 남지 않게). 첫 실패를
+    // 돌려준다 — 호출자(Arrange)가 원인을 로그로 남긴다.
     auto rebuilt = RebuildTickLabels();
-    for (usize i = 0; rebuilt && i < series_.Size(); ++i) {
-        rebuilt = ReduceSeries(*series_[i]);
+    // 범례 견본은 시리즈 모양(색·점선 — 색만으로 구분하지 않게)을 다시 읽는다.
+    for (const auto& state : series_) {
+        state->legend->SetAppearance(state->series.color,
+                                     state->series.dashLength >= LineMinDashLength);
+    }
+
+    for (usize i = 0; i < series_.Size(); ++i) {
+        auto reduced = ReduceSeries(*series_[i]);
+        if (rebuilt && !reduced) {
+            rebuilt = Move(reduced);
+        }
     }
 
     bool hasData = false;
@@ -546,7 +579,7 @@ void XYChart::ViewChanged(bool startPull) noexcept {
     Application* app = Application::Find(*this);
     const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     if (!app || !self) {
-        for (int32 i = 0; i < 64 && x_.PullTowardLimits(); ++i) {
+        for (int32 i = 0; i < ChartImmediatePullSteps && x_.PullTowardLimits(); ++i) {
         }
 
         return;
@@ -579,10 +612,12 @@ void XYChart::PullStep() noexcept {
 }
 
 void XYChart::UpdateReadout() noexcept {
-    auto* overlay = &StaticElementCast<ChartOverlay>(*overlay_);
-    if (!overlay) {
+    // Initialize 전에는 오버레이가 없다 — 값만 두고 Initialize 뒤 첫 배치에서 보인다.
+    if (!overlay_) {
         return;
     }
+
+    auto* overlay = &StaticElementCast<ChartOverlay>(*overlay_);
 
     if (!readoutX_) {
         overlay->Show(PlotBounds(), {});
@@ -630,7 +665,7 @@ void XYChart::UpdateReadout() noexcept {
         scratch_.Clear();
         built = math::IsNaN(points[nearest].y)
                     ? scratch_.TryAppend("-")
-                    : FormatChartValue(points[nearest].y, 0, false, scratch_);
+                    : FormatChartValue(points[nearest].y, 0, series.siPrefix, scratch_);
         if (built) {
             built = text.TryAppend("\n");
         }
@@ -659,7 +694,14 @@ void XYChart::UpdateReadout() noexcept {
         return;
     }
 
-    overlay->Show(PlotBounds(), static_cast<float>(x_.ToPixel(*readoutX_)));
+    // 커서가 그림 영역 밖이면(끌기·Ctrl+휠 이동 뒤) 판독 값은 두고 그리지 않는다.
+    const double pixel = x_.ToPixel(*readoutX_);
+    if (!(pixel >= 0 && pixel <= static_cast<double>(x_.Size()))) {
+        overlay->Show(PlotBounds(), {});
+        return;
+    }
+
+    overlay->Show(PlotBounds(), static_cast<float>(pixel));
 }
 
 void XYChart::UpdateSummary() noexcept {
@@ -670,6 +712,27 @@ void XYChart::UpdateSummary() noexcept {
         built = summary_.TryAppend(i == 0 ? StringView(": ") : StringView(", "));
         if (built) {
             built = summary_.TryAppend(series_[i]->series.Name());
+        }
+    }
+
+    // 보이는 x 범위다("; x 0 s – 10 s").
+    if (built && x_.Size() > 0) {
+        const bool time = x_.Kind() == ChartAxisKind::Time;
+        const auto format = [&](double value) noexcept {
+            return time ? FormatChartTime(value, TimeTickPrecision(x_), summary_)
+                        : FormatChartValue(value, 0, false, summary_);
+        };
+        built = summary_.TryAppend("; x ");
+        if (built) {
+            built = format(x_.Start());
+        }
+
+        if (built) {
+            built = summary_.TryAppend(" – ");
+        }
+
+        if (built) {
+            built = format(x_.End());
         }
     }
 
@@ -723,7 +786,7 @@ Result<void> XYChart::Arrange(const Geometry& geometry) noexcept {
 
     usize label = 0;
     for (const ChartTick& tick : xTicks_) {
-        if (!arranged || !tick.major || label >= xLabels_.Size()) {
+        if (!arranged || !HasTickLabel(tick, x_.Size()) || label >= xLabels_.Size()) {
             continue;
         }
 
@@ -734,7 +797,7 @@ Result<void> XYChart::Arrange(const Geometry& geometry) noexcept {
 
     label = 0;
     for (const ChartTick& tick : yTicks_) {
-        if (!arranged || label >= yLabels_.Size()) {
+        if (!arranged || !HasTickLabel(tick, y_.Size()) || label >= yLabels_.Size()) {
             continue;
         }
 
@@ -1019,25 +1082,22 @@ KeyReply XYChart::OnKeyEvent(const KeyEvent& key) noexcept {
             continue;
         }
 
+        // ←는 x < from인 마지막 표본, →는 x > from인 첫 표본이다(같은 x 표본이 여럿이어도
+        // 넘어간다). 없으면 끝 표본에 머문다.
         const double from = readoutX_ ? *readoutX_ : x_.FromPixel(x_.Size() * 0.5);
         usize low = 0;
         usize high = points.Size();
         while (low < high) {
             const usize middle = low + (high - low) / 2;
-            if (points[middle].x < from) {
+            const bool before = left ? points[middle].x < from : points[middle].x <= from;
+            if (before) {
                 low = middle + 1;
             } else {
                 high = middle;
             }
         }
 
-        usize target = low;
-        if (left) {
-            target = low > 0 ? low - 1 : 0;
-        } else if (low < points.Size() && points[low].x <= from) {
-            target = low + 1 < points.Size() ? low + 1 : low;
-        }
-
+        usize target = left ? (low > 0 ? low - 1 : 0) : low;
         target = target < points.Size() ? target : points.Size() - 1;
         const double next = points[target].x;
         // 보이는 범위 밖이면 그 점이 보이게 옮긴다.

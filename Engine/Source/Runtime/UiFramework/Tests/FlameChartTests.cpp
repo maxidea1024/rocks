@@ -4,6 +4,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Charts/FlameChart.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Private/Charts/FlameHighlight.h>
 
 #include "RichTextTestSupport.h"
 
@@ -257,6 +258,62 @@ TEST(UiFramework_FlameChartValidates) {
     CHECK(bench.chart->EventCount() == 8);
     CHECK(bench.chart->DefaultAccessibleText().Contains("1 tracks, 8 events",
                                                         StringComparison::CaseSensitive));
+}
+
+// UE SelectUp·DownTimingEvent: ↓는 겹치는 자식 중 가장 긴 구간, ↑는 겹치는 첫 구간, 겹치는 구간이
+// 없으면 그대로다. 고름이 없으면 화살표를 처리하지 않는다(초점 이동에 넘긴다).
+TEST(UiFramework_FlameChartUpDownFollowUe) {
+    FlameBench bench;
+    FlameEvent parents[2] = {{0, 10, Green, 0}, {12, 13, Green, 0}};
+    FlameEvent children[3] = {{0, 2, Green, 0}, {3, 9, Green, 0}, {9.5, 10, Green, 0}};
+    bench.depths[0] = Span<const FlameEvent>(parents);
+    bench.depths[1] = Span<const FlameEvent>(children);
+    REQUIRE(bench.Make());
+    REQUIRE(bench.app.SetFocus(0, *bench.chart));
+    const input::InputEvent right = input::InputEvent::KeyDown(input::Key::Right);
+    CHECK(!bench.chart->OnKeyEvent(KeyEvent{.input = right}).IsHandled());
+    REQUIRE(bench.chart->SetSelected(FlameSelection{0, 0, 0}));
+    REQUIRE(bench.Key(input::Key::Down));
+    CHECK(bench.chart->Selected()->depth == 1 && bench.chart->Selected()->index == 1);
+    REQUIRE(bench.chart->SetSelected(FlameSelection{0, 1, 2}));
+    REQUIRE(bench.Key(input::Key::Up));
+    CHECK(bench.chart->Selected()->depth == 0 && bench.chart->Selected()->index == 0);
+    // [12, 13] 아래에는 겹치는 자식이 없다 — 가까운 구간으로 건너뛰지 않는다.
+    REQUIRE(bench.chart->SetSelected(FlameSelection{0, 0, 1}));
+    REQUIRE(bench.Key(input::Key::Down));
+    CHECK(bench.chart->Selected()->depth == 0 && bench.chart->Selected()->index == 1);
+}
+
+// 고름·범위는 오버레이(FlameHighlight)만 다시 그린다. 자료를 바꾸면 옛 hover 툴팁을 지운다.
+TEST(UiFramework_FlameChartHighlightOverlayAndHoverReset) {
+    FlameBench bench;
+    REQUIRE(bench.Make());
+    auto* highlight =
+        ElementCast<FlameHighlight>(bench.chart->ChildAt(bench.chart->ChildCount() - 1));
+    REQUIRE(highlight);
+    REQUIRE(bench.chart->SetSelected(FlameSelection{0, 0, 3}));
+    auto cache = bench.app.UpdatePaintCache(Geometry::Root(FlameViewport, {}), 1);
+    REQUIRE(cache);
+    CHECK(cache.Value()->LastUpdate().paintCalls <= 2);
+    REQUIRE(highlight->Outline().HasValue());
+    CHECK(math::Abs(highlight->Outline()->min.x - 20) < 1e-3f);
+    REQUIRE(bench.Pointer(PointerEventType::Move, bench.At(25, 0)));
+    const uint64 revision = bench.chart->ToolTipRevision();
+    REQUIRE(bench.chart->SetTrack(0, bench.depths, 2));
+    CHECK(bench.chart->ToolTipRevision() != revision);
+    CHECK(!bench.chart->Selected().HasValue() && !highlight->Outline().HasValue());
+}
+
+// 병합 상자: 맞춤 상태에서 같은 색 1 px 구간(D·E)은 Merged 상자로 그린다.
+TEST(UiFramework_FlameChartMergedBoxKind) {
+    FlameBench bench;
+    REQUIRE(bench.Make());
+    usize merged = 0;
+    for (const FlameDrawBox& drawn : bench.chart->DrawnBoxes()) {
+        merged += drawn.kind == FlameBoxKind::Merged ? 1 : 0;
+    }
+
+    CHECK(merged >= 1);
 }
 
 } // namespace rocks::ui

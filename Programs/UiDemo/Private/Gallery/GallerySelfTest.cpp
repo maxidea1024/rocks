@@ -1369,16 +1369,32 @@ int VerifyCharts(Application& app, DockManager& area, const ChartsPage& page, Ma
         return FlameHoverFailed;
     }
 
-    // 247: 맞춤 상태에서 아래 깊이는 화소보다 작은 구간이 많아 그린 상자가 구간 수보다 적다.
+    // 247: 맞춤 상태에서 아래 깊이는 화소보다 작은 구간이 많다 — 같은 색 작은 구간을 이은 병합
+    // 상자가 있고 그린 상자가 구간 수보다 적다. 다시 계산하고 그리는 시간은 진단 로그다(30.4절
+    // 프레임 예산 — 단언하지 않는다).
+    const uint64 flameStarted = platform::MonotonicNanoseconds();
     flame.Fit();
-    if (!paint() || flame.DrawnBoxes().IsEmpty() ||
-        flame.DrawnBoxes().Size() >= flame.EventCount()) {
+    if (!paint()) {
         return FlameMergeFailed;
     }
 
+    const double flameElapsed =
+        static_cast<double>(platform::MonotonicNanoseconds() - flameStarted) *
+        MillisecondsPerNanosecond;
+    usize merged = 0;
+    for (const FlameDrawBox& drawn : flame.DrawnBoxes()) {
+        merged += drawn.kind == FlameBoxKind::Merged ? 1 : 0;
+    }
+
     Log::Info(LogGallerySelfTest,
-              "Flame chart: {Events} events drew {Boxes} boxes ({Visited} visited)",
-              flame.EventCount(), flame.DrawnBoxes().Size(), flame.VisitedEventCount());
+              "Flame chart: {Events} events drew {Boxes} boxes ({Merged} merged, {Visited} "
+              "visited) in {Milliseconds} ms",
+              flame.EventCount(), flame.DrawnBoxes().Size(), merged, flame.VisitedEventCount(),
+              flameElapsed);
+    if (merged == 0 || flame.DrawnBoxes().Size() >= flame.EventCount()) {
+        return FlameMergeFailed;
+    }
+
     if (!flame.SetSelected({})) {
         return FlameMergeFailed;
     }

@@ -29,6 +29,8 @@ inline constexpr float XYChartWheelPanPixels = 48;
 inline constexpr double XYChartKeyPanFraction = 0.05;
 // 키보드 확대 배율이다(UE ×1.25).
 inline constexpr double XYChartKeyZoom = 1.25;
+// y 축 눈금 최소 간격 배율이다(세로 글자 줄은 가로 글자보다 짧아 x 축 간격의 3/4).
+inline constexpr float XYChartYTickSpacingScale = 0.75f;
 
 // x·y 차트다(Docs/Design/UiToolkit 30.4절): 시리즈 여럿(선·영역·막대·점·계단), 아래 x 축(시간 또는
 // 값)·왼쪽 y 축(좋은 수 눈금·격자선), 범례(위 오른쪽 — 누름·Space로 숨김·보임), hover 판독(세로

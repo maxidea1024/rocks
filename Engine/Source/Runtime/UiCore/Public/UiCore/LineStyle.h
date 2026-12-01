@@ -5,6 +5,9 @@
 
 namespace rocks::ui {
 
+// 점선이 되는 최소 대시 길이(로컬 단위)다(UE: 1보다 작으면 실선).
+inline constexpr float LineMinDashLength = 1.0f;
+
 // 선 하나의 모양이다(Docs/Design/UiToolkit 30.2절 — UE FSlateDrawElement::MakeLines 인자).
 //
 // 사용 예:

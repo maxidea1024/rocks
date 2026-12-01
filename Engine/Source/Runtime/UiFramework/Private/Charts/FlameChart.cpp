@@ -1,3 +1,5 @@
+#include "FlameHighlight.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
@@ -26,9 +28,7 @@ constexpr LinearColor RulerInvalidTextColor{0.7f, 0.5f, 0.5f, 1};
 constexpr float RulerTickWidth = 1;
 // 글자 왼쪽 여백(UE EventX1 + 2)·가장자리(UE EventW − 2)다.
 constexpr float TextIndent = 2;
-// 고름 외곽선 두께·범위 띠 알파·세로 스크롤 한 칸(UE 16 × 3)·맞춤 여유다.
-constexpr float SelectionOutline = 2;
-constexpr float RangeBandAlpha = 0.2f;
+// 세로 스크롤 한 칸(UE 16 × 3)·맞춤 여유다.
 constexpr float ScrollStep = 48;
 constexpr double FitMargin = 0.05;
 constexpr double MinFitSpan = 1.0e-6;
@@ -98,6 +98,8 @@ FlameChart::FlameChart(Allocator& allocator, SharedPtr<TextShaper> shaper,
       names_(allocator), tracks_(allocator), boxes_(allocator), texts_(allocator),
       textPool_(allocator), ticks_(allocator), rulerLabels_(allocator), summary_(allocator),
       scratch_(allocator) {
+    // 눈금자 글자·구간 글자가 위젯 밖으로 나가지 않게 자른다(UE EWidgetClipping::ClipToBounds).
+    SetClipToBounds(true);
 }
 
 FlameChart::~FlameChart() noexcept = default;
@@ -146,6 +148,17 @@ Result<void> FlameChart::Initialize(Args&& args) noexcept {
     }
 
     title_ = title.Value();
+    // 고름 외곽선·범위 띠는 오버레이 자식이 그린다(고름이 바뀐 프레임에 구간을 다시 기록하지 않게).
+    auto highlight = SharedPtr<FlameHighlight>::TryMake(allocator_, allocator_);
+    if (!highlight) {
+        return Result<void>::Failure(highlight.Error());
+    }
+
+    if (auto added = TryAddChild(highlight.Value()); !added) {
+        return added;
+    }
+
+    highlight_ = highlight.Value();
     auto tip = SetToolTipFactory(
         ToolTipFactory::CreateLambda([this]() noexcept { return MakeHoverToolTip(); }));
     if (!tip) {
@@ -258,6 +271,12 @@ Result<void> FlameChart::SetTrack(usize track, Span<const Span<const FlameEvent>
     state.revision = revision;
     if (selected_ && selected_->track == track) {
         selected_.Reset();
+        UpdateHighlight();
+    }
+
+    // 새 자료에서 옛 번호의 hover는 다른 구간을 가리킨다 — 툴팁을 지운다.
+    if (hovered_ && hovered_->track == track) {
+        SetHovered({});
     }
 
     UpdateDataRange();
@@ -328,7 +347,7 @@ Result<void> FlameChart::SetSelected(Optional<FlameSelection> selection) noexcep
         Select(*selection, false);
     } else {
         selected_.Reset();
-        InvalidatePaint();
+        UpdateHighlight();
         UpdateSummary();
     }
 
@@ -442,10 +461,16 @@ Result<void> FlameChart::AddEventText(const FlameEvent& event, float x1, float w
     // 이름(넓으면 길이 덧붙임 — UE 60–70행)을 들어가는 글자까지 쓴다(UE
     // FindLastWholeCharacterIndexBeforeOffset).
     const StringView name = EventName(event);
+    // 문턱은 UE처럼 글자 수(UE Len — byte 수가 아니다)로 잰다.
+    auto characters = name.TryCountCodePoints();
+    if (!characters) {
+        return Result<void>::Failure(characters.Error());
+    }
+
     scratch_.Clear();
     auto built = scratch_.TryAppend(name);
     const float durationWidth =
-        static_cast<float>(name.ByteCount()) * FlameDurationCharWidth + FlameDurationExtra;
+        static_cast<float>(characters.Value()) * FlameDurationCharWidth + FlameDurationExtra;
     if (built && width > durationWidth) {
         const double duration = event.end - event.start;
         built = scratch_.TryAppend(" (");
@@ -689,7 +714,7 @@ void FlameChart::ViewChanged(bool startPull) noexcept {
     Application* app = Application::Find(*this);
     const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     if (!app || !self) {
-        for (int32 i = 0; i < 64 && x_.PullTowardLimits(); ++i) {
+        for (int32 i = 0; i < ChartImmediatePullSteps && x_.PullTowardLimits(); ++i) {
         }
 
         return;
@@ -766,6 +791,13 @@ Result<void> FlameChart::Arrange(const Geometry& geometry) noexcept {
         }
     }
 
+    // 축·스크롤이 바뀌면 고름 자리도 옮긴다(같으면 오버레이를 다시 그리지 않는다).
+    UpdateHighlight();
+    if (auto placed = highlight_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
+        !placed) {
+        return placed;
+    }
+
     // 글자 레이블은 트리 밖이다 — 직접 배치한다(그리기 계획을 흔들지 않게).
     const auto place = [&geometry](TextLabel& label, Vec2 at) noexcept {
         return label.Arrange(
@@ -812,10 +844,16 @@ Result<void> FlameChart::OnPaint(PaintList& list, int32 layer) const noexcept {
         painted = box(0, 0, geometry.size.x, FlameRulerHeight, theme.Get(ThemeSlot::Header));
     }
 
-    // 눈금자(UE): 큰 눈금 0.4, 짝수 번째 작은 눈금 0.3, 홀수 0.25.
+    // 눈금자(UE): 큰 눈금 0.4, 짝수 번째 작은 눈금 0.3, 홀수 0.25. UE처럼 X < 폭인 눈금만 그린다
+    // (TimeTicks는 글자 자리를 위해 오른쪽 밖 W + 100까지 낸다).
+    const float plotWidth = plot.max.x - plot.min.x;
     for (const ChartTick& tick : ticks_) {
         if (!painted) {
             break;
+        }
+
+        if (tick.pixel < 0 || tick.pixel >= plotWidth) {
+            continue;
         }
 
         const LinearColor color = tick.major                            ? RulerMajorColor
@@ -868,38 +906,7 @@ Result<void> FlameChart::OnPaint(PaintList& list, int32 layer) const noexcept {
         }
     }
 
-    // 범위 띠와 고름 외곽선이다(Primary).
-    const LinearColor primary = theme.Get(ThemeSlot::Primary);
-    if (painted && hasRange_) {
-        const float a = static_cast<float>(x_.ToPixel(rangeStart_));
-        const float b = static_cast<float>(x_.ToPixel(rangeEnd_));
-        LinearColor band = primary;
-        band.a *= RangeBandAlpha;
-        painted = box(math::Min(a, b), plot.min.y, math::Abs(b - a), plot.max.y - plot.min.y, band);
-    }
-
-    if (painted && selected_) {
-        if (const FlameEvent* event = Event(*selected_)) {
-            const float x1 = static_cast<float>(x_.ToPixel(event->start));
-            const float x2 = math::Max(x1 + 1, static_cast<float>(x_.ToPixel(event->end)));
-            const float y = RowTop(selected_->track, selected_->depth);
-            const float w = x2 - x1;
-            const float t = SelectionOutline;
-            painted = box(x1 - t, y - t, w + t * 2, t, primary);
-            if (painted) {
-                painted = box(x1 - t, y + rowHeight, w + t * 2, t, primary);
-            }
-
-            if (painted) {
-                painted = box(x1 - t, y, t, rowHeight, primary);
-            }
-
-            if (painted) {
-                painted = box(x2, y, t, rowHeight, primary);
-            }
-        }
-    }
-
+    // 범위 띠와 고름 외곽선은 오버레이 자식(FlameHighlight)이 그린다.
     list.PopClip();
     return painted;
 }
@@ -956,7 +963,7 @@ bool FlameChart::ModifierDown(uint32 user, bool control) const noexcept {
 
 void FlameChart::Select(const FlameSelection& selection, bool notify) noexcept {
     selected_ = selection;
-    InvalidatePaint();
+    UpdateHighlight();
     UpdateSummary();
     if (notify) {
         onSelected_.ExecuteIfBound(selection);
@@ -967,7 +974,29 @@ void FlameChart::SelectRange(double start, double end) noexcept {
     hasRange_ = true;
     rangeStart_ = math::Min(start, end);
     rangeEnd_ = math::Max(start, end);
-    InvalidatePaint();
+    UpdateHighlight();
+}
+
+void FlameChart::UpdateHighlight() noexcept {
+    if (!highlight_) {
+        return;
+    }
+
+    Optional<Vec2> band{};
+    if (hasRange_) {
+        band = Vec2{static_cast<float>(x_.ToPixel(rangeStart_)),
+                    static_cast<float>(x_.ToPixel(rangeEnd_))};
+    }
+
+    Optional<Box2<float>> outline{};
+    if (const FlameEvent* event = selected_ ? Event(*selected_) : nullptr) {
+        const auto x1 = static_cast<float>(x_.ToPixel(event->start));
+        const float x2 = math::Max(x1 + 1, static_cast<float>(x_.ToPixel(event->end)));
+        const float y = RowTop(selected_->track, selected_->depth);
+        outline = Box2<float>{{x1, y}, {x2, y + RowHeight()}};
+    }
+
+    StaticElementCast<FlameHighlight>(*highlight_).Show(PlotBounds(), band, outline);
 }
 
 void FlameChart::MoveSelection(int32 dx, int32 dy) noexcept {
@@ -992,7 +1021,9 @@ void FlameChart::MoveSelection(int32 dx, int32 dy) noexcept {
 
         next.index = dx < 0 ? current.index - 1 : current.index + 1;
     } else {
-        // 위아래 깊이에서 가운데 시각을 품거나 가장 가까운 구간이다(UE 이웃 고름).
+        // UE STimingView::SelectUp·DownTimingEvent: 위아래 깊이에서 [start, end]와 겹치는(start ≤
+        // end' 그리고 end ≥ start') 구간 — ↑는 첫 구간, ↓는 길이가 가장 긴 구간(길이 > 0, 같으면
+        // 앞)이다. 겹치는 구간이 없으면 그대로 둔다.
         if ((dy < 0 && current.depth == 0) ||
             (dy > 0 && current.depth + 1 >= track.depths.Size())) {
             return;
@@ -1000,29 +1031,31 @@ void FlameChart::MoveSelection(int32 dx, int32 dy) noexcept {
 
         next.depth = dy < 0 ? current.depth - 1 : current.depth + 1;
         const Span<const FlameEvent> events = track.depths[next.depth];
-        if (events.IsEmpty()) {
-            return;
-        }
+        const usize first = FirstEndingAfter(track.maxEnds[next.depth].View(), event->start);
+        bool found = false;
+        double longest = 0;
+        for (usize i = first; i < events.Size() && events[i].start <= event->end; ++i) {
+            if (events[i].end < event->start) {
+                continue;
+            }
 
-        const double middle = (event->start + event->end) * 0.5;
-        usize index = FirstEndingAfter(track.maxEnds[next.depth].View(), middle);
-        index = index < events.Size() ? index : events.Size() - 1;
-        double best = math::Abs(events[index].start - middle);
-        for (usize i = index; i < events.Size() && events[i].start <= middle; ++i) {
-            if (events[i].end >= middle) {
-                index = i;
-                best = 0;
+            if (dy < 0) {
+                next.index = i;
+                found = true;
                 break;
             }
 
-            const double distance = math::Abs(events[i].start - middle);
-            if (distance < best) {
-                best = distance;
-                index = i;
+            const double duration = events[i].end - events[i].start;
+            if (duration > longest) {
+                longest = duration;
+                next.index = i;
+                found = true;
             }
         }
 
-        next.index = index;
+        if (!found) {
+            return;
+        }
     }
 
     Select(next, true);
@@ -1163,7 +1196,7 @@ PointerReply FlameChart::OnPointerEvent(const PointerEvent& event) noexcept {
             Select(*hit, true);
         } else if (selected_) {
             selected_.Reset();
-            InvalidatePaint();
+            UpdateHighlight();
             UpdateSummary();
         }
 
@@ -1256,13 +1289,20 @@ KeyReply FlameChart::OnKeyEvent(const KeyEvent& key) noexcept {
             const double pixels = static_cast<double>(x_.Size()) * KeyPanFraction;
             x_.Pan(pressed == input::Key::Left ? -pixels : pixels);
             ViewChanged(true);
-        } else {
+        } else if (selected_) {
             MoveSelection(pressed == input::Key::Left ? -1 : 1, 0);
+        } else {
+            // 고름이 없으면 화살표 초점 이동에 넘긴다(UE는 늘 소비한다 — 개선).
+            break;
         }
 
         return KeyReply::Handled();
     case input::Key::Up:
     case input::Key::Down:
+        if (!selected_) {
+            break;
+        }
+
         MoveSelection(0, pressed == input::Key::Up ? -1 : 1);
         return KeyReply::Handled();
     case input::Key::Enter:

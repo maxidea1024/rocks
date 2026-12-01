@@ -3,29 +3,19 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <UiFramework/Charts/ChartPoint.h>
+#include <UiFramework/Charts/HistogramBins.h>
+#include <UiFramework/Charts/HistogramResult.h>
 
 namespace rocks::ui {
 
 // 히스토그램 칸 수 상한이다.
 inline constexpr usize MaxHistogramBins = 1u << 16;
 
-// 히스토그램 칸 정하기다(Docs/Design/UiToolkit 30.3절): count(칸 수) 또는 width(칸 폭) 하나를
-// 정한다.
-struct HistogramBins {
-    usize count = 0;
-    double width = 0;
-};
-
-// 히스토그램 결과다: 칸마다 (칸 시작, 개수) 점(막대 시리즈 — barWidth = binWidth)과 세지 않은
-// 값(비유한) 수다.
-struct HistogramResult {
-    double binWidth = 0;
-    usize skipped = 0;
-};
-
-// values를 칸으로 센다(범위는 유한한 값의 최소·최대 — 최대는 마지막 칸에 든다). count·width가 둘 다
-// 없거나 둘 다 있거나, 칸 수가 MaxHistogramBins를 넘으면 InvalidArgument다. 유한한 값이 없으면
-// out은 비고 skipped만 센다.
+// values를 칸으로 센다: out은 칸마다 (칸 시작, 개수) 점이다(막대 시리즈 — barWidth = binWidth).
+// 범위는 bins.min·max(정했으면) 또는 유한한 값의 최소·최대이고, 최대는 마지막 칸에 든다. 비유한·
+// 범위 밖 값은 세지 않고 skipped로 센다. count·width가 둘 다 없거나 둘 다 있거나, 칸 수가
+// MaxHistogramBins를 넘거나, 범위가 반쪽·비유한·거꾸로(min ≥ max)면 InvalidArgument다. 셀 값이
+// 없으면 out은 비고 skipped만 센다.
 //
 // 사용 예:
 //   Array<ChartPoint> bins(allocator);

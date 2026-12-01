@@ -6,6 +6,8 @@
 #include <UiFramework/Charts/Sparkline.h>
 #include <UiFramework/Charts/XYChart.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Private/Charts/ChartLegendItem.h>
+#include <UiFramework/Private/Charts/ChartOverlay.h>
 #include <UiFramework/Text/TextLabel.h>
 
 #include "RichTextTestSupport.h"
@@ -220,6 +222,124 @@ TEST(UiFramework_SparklineSummarizes) {
     REQUIRE(app.UpdatePaintCache(Geometry::Root(SparklineDefaultSize, {}), 1));
     CHECK(spark.Value()->ReducedPointCount() > 0);
     CHECK(spark.Value()->DefaultAccessibleText() == "last 9.00, min 1.00, max 9.00");
+}
+
+// 같은 x 표본이 여럿이어도 →는 다음 x로, ←는 앞 x로 넘어간다.
+TEST(UiFramework_XYChartKeyboardSkipsEqualX) {
+    ChartBench bench;
+    REQUIRE(bench.Make());
+    const ChartPoint repeated[] = {{0, 1}, {5, 2}, {5, 3}, {9, 4}};
+    REQUIRE(bench.chart->SetSeriesPoints(0, repeated, 2));
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.app.SetFocus(0, *bench.chart));
+    bench.chart->SetReadoutX(5.0);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Right)));
+    REQUIRE(bench.chart->ReadoutX());
+    CHECK(*bench.chart->ReadoutX() == 9.0);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Left)));
+    CHECK(*bench.chart->ReadoutX() == 5.0);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Left)));
+    CHECK(*bench.chart->ReadoutX() == 0.0);
+}
+
+// 끌기 중에는 한도 밖이어도 당기지 않고, 놓은 뒤에 당긴다.
+TEST(UiFramework_XYChartNoPullWhileDragging) {
+    ChartBench bench;
+    REQUIRE(bench.Make());
+    const Vec2 from = bench.PlotPoint({300, 60});
+    REQUIRE(bench.Pointer(PointerEventType::Down, from));
+    REQUIRE(bench.Pointer(PointerEventType::Move, from - Vec2{280, 0}));
+    const double dragged = bench.chart->XAxis().Start();
+    for (int i = 0; i < 8; ++i) {
+        REQUIRE(bench.Paint());
+    }
+
+    CHECK(bench.chart->XAxis().Start() == dragged);
+    REQUIRE(bench.Pointer(PointerEventType::Up, from - Vec2{280, 0}));
+    REQUIRE(bench.Paint());
+    CHECK(bench.chart->XAxis().Start() < dragged);
+}
+
+// 판독 커서가 그림 영역 밖이면 값은 두고 오버레이에 그리지 않는다. Initialize 전 SetReadoutX는
+// 안전하다.
+TEST(UiFramework_XYChartReadoutOutsidePlotHidden) {
+    ChartBench bench;
+    REQUIRE(bench.Make());
+    auto* overlay = ElementCast<ChartOverlay>(bench.chart->ChildAt(bench.chart->ChildCount() - 1));
+    REQUIRE(overlay);
+    bench.chart->SetReadoutX(50.0);
+    CHECK(overlay->Cursor().HasValue());
+    bench.chart->SetReadoutX(-500.0);
+    CHECK(bench.chart->ReadoutX().HasValue() && !overlay->Cursor().HasValue());
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto early = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(early);
+    early.Value()->SetReadoutX(1.0);
+    CHECK(early.Value()->ReadoutX().HasValue());
+}
+
+// 범례 견본은 Refresh 때 시리즈 모양(색·점선)을 다시 읽는다. 접근성 요약은 보이는 x 범위를 담는다.
+TEST(UiFramework_XYChartLegendFollowsSeriesAndSummary) {
+    ChartBench bench;
+    REQUIRE(bench.Make());
+    auto* legend = ElementCast<ChartLegendItem>(bench.chart->LegendItem(0));
+    REQUIRE(legend);
+    CHECK(!legend->IsDashed());
+    bench.chart->Series(0)->dashLength = 4;
+    bench.chart->Series(0)->color = {0, 1, 0, 1};
+    bench.chart->Refresh();
+    REQUIRE(bench.Paint());
+    CHECK(legend->IsDashed() && legend->SwatchColor() == LinearColor(0, 1, 0, 1));
+    CHECK(bench.chart->DefaultAccessibleText().Contains("; x 0", StringComparison::CaseSensitive));
+}
+
+// 아주 큰 값(눈금 글자가 지수 표기)도 줄이기를 한다. SI 접두어는 시리즈 선택이다.
+TEST(UiFramework_XYChartHugeValuesStillReduce) {
+    ChartBench bench;
+    REQUIRE(bench.Make());
+    const ChartPoint huge[] = {{0, 1.0e19}, {1, 3.0e19}, {2, 2.0e19}};
+    REQUIRE(bench.chart->SetSeriesPoints(0, huge, 2));
+    REQUIRE(bench.Paint());
+    CHECK(bench.chart->ReducedPointCount(0) == 3);
+    bench.chart->SetReadoutX(1.0);
+    CHECK(
+        bench.chart->DefaultAccessibleText().Contains("3.00e+19", StringComparison::CaseSensitive));
+    // SI 접두어를 켜면 판독 값은 G 단위다(3e19 / 1e9).
+    bench.chart->Series(0)->siPrefix = true;
+    bench.chart->SetReadoutX(1.0);
+    CHECK(bench.chart->DefaultAccessibleText().Contains(" G", StringComparison::CaseSensitive));
+}
+
+// 줄인 점이 MaxPaintLinePoints를 넘는 넓은 차트는 선 기록을 끝점을 이어 나눈다(차트가 루트라
+// 창 폭 30000을 다 쓴다).
+TEST(UiFramework_XYChartSplitsLongPolylines) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(chart && chart.Value()->Initialize({.title = "Wide", .fontSize = 8}));
+    // 톱니 자료라 화소 열마다 최대·최소·마지막 세 점이 남는다(약 3 × 30000).
+    Array<ChartPoint> points(allocator);
+    REQUIRE(points.TryResize(300000));
+    for (usize i = 0; i < points.Size(); ++i) {
+        points[i] = {static_cast<double>(i), (i % 2) == 0 ? 0.0 : 1.0 + static_cast<double>(i % 7)};
+    }
+
+    auto series = chart.Value()->AddSeries("Saw", ChartSeriesKind::Line);
+    REQUIRE(series && chart.Value()->SetSeriesPoints(series.Value(), points.View(), 1));
+    Application app(allocator);
+    app.SetRoot(chart.Value());
+    auto cache = app.UpdatePaintCache(Geometry::Root({30000, 240}, {}), 1);
+    REQUIRE(cache);
+    CHECK(chart.Value()->ReducedPointCount(0) > MaxPaintLinePoints);
+    usize records = 0;
+    for (const PaintBox& box : cache.Value()->List().Boxes()) {
+        records += box.kind == PaintBoxKind::Lines && box.pointCount > 2 ? 1 : 0;
+    }
+
+    CHECK(records >= 2);
 }
 
 } // namespace rocks::ui

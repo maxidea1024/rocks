@@ -40,6 +40,9 @@ public:
     // 막대 폭(x 단위 — Bars)과 기준선 값(Area·Bars)이다.
     double barWidth = 1.0;
     double baseline = 0.0;
+    // 값 글자에 SI 접두어(k·M·G)를 쓴다 — 판독 값은 시리즈마다, y 축 글자는 보이는 시리즈가 모두
+    // 켰을 때다.
+    bool siPrefix = false;
     bool visible = true;
 
 private:
