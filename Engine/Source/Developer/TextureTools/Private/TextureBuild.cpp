@@ -129,13 +129,31 @@ uint32 CookDroppedMips(const TextureBuildSettings& settings, uint32 width, uint3
     return dropped < chain - 1 ? dropped : chain - 1;
 }
 
-// 빌드가 처리하는 mip 생성 설정인지다(해석 뒤 값 — 12.18 TP1: Sharpen·Blur 포함,
-// LeaveExistingMips와 Cube Angular는 계약).
+// 빌드가 처리하는 mip 생성 설정인지다(해석 뒤 값 — 12.18 TP1: Sharpen·Blur 포함, TP5a:
+// LeaveExistingMips, Cube Angular는 계약).
 bool BuildableMipGen(TextureMipGenSettings mipGen) noexcept {
     return mipGen != TextureMipGenSettings::FromTextureGroup &&
-           mipGen != TextureMipGenSettings::LeaveExistingMips &&
            mipGen != TextureMipGenSettings::Angular;
 }
+
+// 원본 mip m의 한 축 크기다(max(1, n >> m) — 32비트 이상 밀면 1).
+constexpr uint32 SizeBits = 32;
+
+uint32 SourceMipSize(uint32 size, uint32 mip) noexcept {
+    const uint32 shifted = mip < SizeBits ? size >> mip : 0;
+    return shifted == 0 ? 1 : shifted;
+}
+
+// 쓸 원본 mip 범위다(12.18 TP5a — UE BuildTextureMips StartMip·CopyCount, TCM 4304–4440).
+struct SourceMipUse {
+    // 쓸 원본 mip 수(LeaveExistingMips면 전부, 아니면 1 — PowerOfTwoMode가 크기를 바꾸면 1).
+    uint32 used = 1;
+    // 최대 크기 안에 드는 첫 mip(모두 넘으면 used − 1 — 그 mip을 줄인다).
+    uint32 start = 0;
+    // 원본 mip이 여럿인데 모두 최대 크기를 넘는지(넘으면 마지막 mip을 줄여 1개만 복사 — 원본 mip
+    // 하나는 호출자가 판정한다).
+    bool shrink = false;
+};
 
 // 최대 크기 축소가 mip 단계 경로인지다(UE TCM 4359–4360 — 새 경로이고 Volume·alpha coverage·
 // PreserveBorder가 모두 아닐 때만 한 번 재표본한다).
@@ -164,6 +182,38 @@ struct SizePlan {
     uint32 topX = 0;
     uint32 topY = 0;
 };
+
+uint64 MaximumDimension(const TextureBuildSettings& settings) noexcept {
+    uint64 maximum = MaxDimension2D;
+    if (settings.maxTextureSize > 0 && static_cast<uint64>(settings.maxTextureSize) < maximum) {
+        maximum = static_cast<uint64>(settings.maxTextureSize);
+    }
+
+    return maximum;
+}
+
+SourceMipUse SourceMipsFor(const TextureBuildSettings& settings, bool resized) noexcept {
+    SourceMipUse use;
+    const bool leave = settings.mipGenSettings == TextureMipGenSettings::LeaveExistingMips;
+    use.used = leave && !resized && settings.sourceMips > 1 ? settings.sourceMips : 1;
+    if (use.used == 1) {
+        // 원본 mip 하나(PowerOfTwoMode 뒤 크기)는 호출자가 지금의 최대 크기 규칙으로 줄인다.
+        return use;
+    }
+
+    const uint64 maximum = MaximumDimension(settings);
+    while (use.start < use.used && (SourceMipSize(settings.sizeX, use.start) > maximum ||
+                                    SourceMipSize(settings.sizeY, use.start) > maximum)) {
+        ++use.start;
+    }
+
+    if (use.start == use.used) {
+        use.start = use.used - 1;
+        use.shrink = true;
+    }
+
+    return use;
+}
 
 SizePlan PlanSizes(const TextureBuildSettings& settings) noexcept {
     SizePlan plan;
@@ -200,14 +250,14 @@ SizePlan PlanSizes(const TextureBuildSettings& settings) noexcept {
     }
 
     // 4. 최대 크기(UE MaxTextureResolution — X·Y만 본다, 2×2 단계 경로는 Volume Z도 반으로).
-    uint64 maximum = MaxDimension2D;
-    if (settings.maxTextureSize > 0 && static_cast<uint64>(settings.maxTextureSize) < maximum) {
-        maximum = static_cast<uint64>(settings.maxTextureSize);
-    }
-
-    plan.fitX = plan.targetX;
-    plan.fitY = plan.targetY;
-    plan.fitZ = plan.targetZ;
+    // LeaveExistingMips는 최대 크기 안의 첫 원본 mip에서 시작한다(12.18 TP5a).
+    const uint64 maximum = MaximumDimension(settings);
+    const bool resized =
+        plan.targetX != settings.sizeX || plan.targetY != settings.sizeY || plan.targetZ != depth;
+    const SourceMipUse use = SourceMipsFor(settings, resized);
+    plan.fitX = use.start == 0 ? plan.targetX : SourceMipSize(settings.sizeX, use.start);
+    plan.fitY = use.start == 0 ? plan.targetY : SourceMipSize(settings.sizeY, use.start);
+    plan.fitZ = use.start == 0 ? plan.targetZ : (volume ? SourceMipSize(depth, use.start) : depth);
     const bool stepPath = MaxSizeStepPath(settings);
     while (plan.fitX > maximum || plan.fitY > maximum) {
         plan.fitX = Half(plan.fitX);
@@ -226,6 +276,12 @@ SizePlan PlanSizes(const TextureBuildSettings& settings) noexcept {
     longest = volume && plan.fitZ > longest ? plan.fitZ : longest;
     plan.chain =
         settings.mipGenSettings == TextureMipGenSettings::NoMipmaps ? 1 : FloorLog2(longest) + 1;
+    // LeaveExistingMips인데 원본 mip이 1개면 출력도 1개다(UE — NoMipmaps처럼 쓰는 경우).
+    if (settings.mipGenSettings == TextureMipGenSettings::LeaveExistingMips &&
+        settings.sourceMips == 1) {
+        plan.chain = 1;
+    }
+
     plan.dropped = CookDroppedMips(settings, plan.fitX, plan.fitY, plan.chain);
     plan.topX = plan.fitX;
     plan.topY = plan.fitY;
@@ -476,6 +532,7 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.sizeX = source.sizeX;
     out.sizeY = source.sizeY;
     out.numSlices = slices;
+    out.sourceMips = source.numMips;
     out.compression = texture.compressionSettings;
     out.srgb = texture.srgb != 0;
     out.useLegacyGamma = texture.useLegacyGamma != 0;
@@ -627,7 +684,15 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     const bool sized = settings.format != TextureSourceFormat::Invalid && settings.sizeX != 0 &&
                        settings.sizeY != 0 && settings.numSlices != 0 &&
                        plane <= NumericLimits<uint64>::Max() / settings.numSlices / texelBytes;
-    if (!sized || plane * settings.numSlices * texelBytes != sourcePixels.Size()) {
+    // 원본 mip 수는 1 이상 전체 사슬 길이 이하이고 byte는 mip 사슬 합이다(12.18 TP5a).
+    uint32 sourceLongest = settings.sizeX > settings.sizeY ? settings.sizeX : settings.sizeY;
+    sourceLongest =
+        volume && settings.numSlices > sourceLongest ? settings.numSlices : sourceLongest;
+    const bool mipsOk =
+        settings.sourceMips != 0 && sized && settings.sourceMips <= FloorLog2(sourceLongest) + 1;
+    if (!sized || !mipsOk ||
+        TextureSourceBytes(settings.format, settings.sizeX, settings.sizeY, settings.numSlices,
+                           settings.sourceMips, volume) != sourcePixels.Size()) {
         return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
                     sourcePixels.Size());
     }
@@ -712,24 +777,51 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
                     settings.cookBackends);
     }
 
-    // 1. 선형화.
+    // 1. 선형화(원본 byte는 mip 사슬 전체 — 12.18 TP5a, mip 0부터 차례로).
+    const uint32 sourceDepth = settings.numSlices;
+    // 원본 mip m을 푼다(크기 max(1, n >> m), Volume은 깊이도).
+    const auto decodeMip = [&](uint32 mip, Level& into) noexcept {
+        TextureBuildSettings mipSettings = settings;
+        mipSettings.sizeX = SourceMipSize(settings.sizeX, mip);
+        mipSettings.sizeY = SourceMipSize(settings.sizeY, mip);
+        mipSettings.numSlices =
+            volume ? SourceMipSize(settings.numSlices, mip) : settings.numSlices;
+        const uint64 offset = TextureSourceBytes(settings.format, settings.sizeX, settings.sizeY,
+                                                 sourceDepth, mip, volume);
+        const uint64 bytes =
+            TextureSourceBytes(settings.format, mipSettings.sizeX, mipSettings.sizeY,
+                               mipSettings.numSlices, 1, volume);
+        return DecodeSource(
+            mipSettings, sourcePixels.Slice(static_cast<usize>(offset), static_cast<usize>(bytes)),
+            into);
+    };
+
     Level level(allocator);
-    if (auto decoded = DecodeSource(settings, sourcePixels, level); !decoded) {
+    if (auto decoded = decodeMip(0, level); !decoded) {
         return Fail(out, AssetDiagnosticCode::None, decoded.Error(), 0);
     }
 
-    // 알파 판정(AutoDXT·BC7일 때만 — TextureFormatNeedsAlpha): 원본의 모든
+    // 알파 판정(AutoDXT·BC7일 때만 — TextureFormatNeedsAlpha): 원본 mip 0의 모든
     // slice(PowerOfTwoMode·크기 조정 전)의 알파 min·max다 — UE 주 경로의 원본 층
-    // ColorMin·ColorMax(TextureDerivedData.cpp 886–894 → DetermineAlphaChannelTransparency)와 같은
-    // 대상이고, chroma key·Bokeh·보정의 알파 Lerp를 반영한다(12.17.5 3, 12.18 TP2b — 처리 뒤 그림은
-    // 다시 보지 않는다).
+    // ColorMin·ColorMax(TextureDerivedData.cpp 886–894 → DetermineAlphaChannelTransparency, 층 값은
+    // mip 0만 — Texture.cpp 4921)와 같은 대상이고, chroma key·Bokeh·보정의 알파 Lerp를 반영한다
+    // (12.17.5 3, 12.18 TP2b — 처리 뒤 그림은 다시 보지 않는다).
     const AdjustParams adjust = AdjustParamsFor(settings);
     const bool bokeh = settings.lodGroup == TextureGroup::Bokeh;
     const bool alphaTransparent = TextureFormatNeedsAlpha(request, target) &&
                                   AlphaTransparent(adjust, bokeh, SourceAlphaRange(level));
 
-    // 3. PowerOfTwoMode.
-    if (targetX != level.width || targetY != level.height || targetZ != level.depth) {
+    // 3. PowerOfTwoMode(LeaveExistingMips면 크기를 바꾸지 못한다 — UE TCM 4181–4194, 바꾸면 mip 0만
+    // 쓴다).
+    const bool leaveExisting = settings.mipGenSettings == TextureMipGenSettings::LeaveExistingMips;
+    const bool resized =
+        targetX != level.width || targetY != level.height || targetZ != level.depth;
+    if (resized && leaveExisting) {
+        return Fail(out, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
+                    static_cast<uint64>(settings.powerOfTwoMode));
+    }
+
+    if (resized) {
         Result<void> changed = Result<void>::Success();
         if (pad) {
             // 채움 색은 8비트 sRGB로 디코딩한다(UE FLinearColor(FColor) — 원본 형식과 무관, UE 표·
@@ -751,13 +843,19 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     }
 
     const MipChainParams mipParams = MipChainParamsFor(settings);
-    // 4. 최대 크기(UE MaxTextureResolution — X·Y만 본다).
-    uint64 maximum = MaxDimension2D;
-    if (settings.maxTextureSize > 0 && static_cast<uint64>(settings.maxTextureSize) < maximum) {
-        maximum = static_cast<uint64>(settings.maxTextureSize);
+    // 4. 최대 크기(UE MaxTextureResolution — X·Y만 본다). LeaveExistingMips는 최대 크기 안의 첫
+    // 원본 mip에서 시작하고, 모두 넘으면 마지막 원본 mip을 줄인다(12.18 TP5a — TCM 4304–4440).
+    const uint64 maximum = MaximumDimension(settings);
+    const SourceMipUse use = SourceMipsFor(settings, resized);
+    if (use.start != 0) {
+        if (auto decoded = decodeMip(use.start, level); !decoded) {
+            return Fail(out, AssetDiagnosticCode::None, decoded.Error(), 0);
+        }
     }
 
-    if (level.width > maximum || level.height > maximum) {
+    const bool shrink =
+        use.used == 1 ? level.width > maximum || level.height > maximum : use.shrink;
+    if (shrink) {
         uint32 fitX = level.width;
         uint32 fitY = level.height;
         while (fitX > maximum || fitY > maximum) {
@@ -766,8 +864,8 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
         }
 
         if (!MaxSizeStepPath(settings)) {
-            if (auto resized = Resample(allocator, level, fitX, fitY); !resized) {
-                return Fail(out, AssetDiagnosticCode::None, resized.Error(), 0);
+            if (auto resampled = Resample(allocator, level, fitX, fitY); !resampled) {
+                return Fail(out, AssetDiagnosticCode::None, resampled.Error(), 0);
             }
         } else {
             // 단계 경로(UE TCM 4404–4426): GenerateMipChain(…, 1)을 한 단계씩 — 단계마다 텍스처의
@@ -788,43 +886,55 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
         }
     }
 
-    // Downscale(UE TCM 4574–4582 — 최대 크기를 거친 원본 mip, 보정 앞 — 12.18 TP3).
-    if (auto downscaled = texture_build_detail::build_downscale::Downscale(
-            allocator, level, settings.downscale, settings.downscaleOptions,
-            settings.useNewMipFilter, execution);
-        !downscaled) {
-        return Fail(out, AssetDiagnosticCode::None, downscaled.Error(), 0);
-    }
-
-    // 색 보정 → Bokeh 알파(UE TCM 4586–4597 — 최대 크기를 거친 원본 mip, FlipGreen 앞 — 12.18
-    // TP-D2).
-    if (auto adjusted = AdjustLevel(adjust, level, execution); !adjusted) {
-        return Fail(out, AssetDiagnosticCode::None, adjusted.Error(), 0);
-    }
-
-    if (bokeh) {
-        if (auto computed = ComputeBokehAlpha(allocator, level, execution); !computed) {
-            return Fail(out, AssetDiagnosticCode::None, computed.Error(), 0);
+    // 복사한 원본 mip마다(UE TCM 4504–4607): Downscale(최대 크기를 거친 원본 mip — 12.18 TP3) →
+    // 색 보정 → Bokeh 알파 → FlipGreen(TP-D2).
+    const auto processMip = [&](Level& mip) noexcept -> Result<void> {
+        if (auto downscaled = texture_build_detail::build_downscale::Downscale(
+                allocator, mip, settings.downscale, settings.downscaleOptions,
+                settings.useNewMipFilter, execution);
+            !downscaled) {
+            return downscaled;
         }
-    }
 
-    // flipGreen(UE — Pad·Stretch·최대 크기를 거친 mip 0에서 G = 1 − Clamp(G, 0, 1)).
-    if (settings.flipGreenChannel) {
-        for (usize index = 0; index < level.texels.Size(); index += Channels) {
-            level.texels[index + Green] = 1.0f - Clamp01NansTo0(level.texels[index + Green]);
+        if (auto adjusted = AdjustLevel(adjust, mip, execution); !adjusted) {
+            return adjusted;
         }
+
+        if (bokeh) {
+            if (auto computed = ComputeBokehAlpha(allocator, mip, execution); !computed) {
+                return computed;
+            }
+        }
+
+        // flipGreen(UE — Pad·Stretch·최대 크기를 거친 mip에서 G = 1 − Clamp(G, 0, 1)).
+        if (settings.flipGreenChannel) {
+            for (usize index = 0; index < mip.texels.Size(); index += Channels) {
+                mip.texels[index + Green] = 1.0f - Clamp01NansTo0(mip.texels[index + Green]);
+            }
+        }
+
+        return Result<void>::Success();
+    };
+
+    if (auto processed = processMip(level); !processed) {
+        return Fail(out, AssetDiagnosticCode::None, processed.Error(), 0);
     }
 
     const bool noMips = settings.mipGenSettings == TextureMipGenSettings::NoMipmaps;
 
-    // 5. mip 사슬(Volume은 Z 포함 — NoMipmaps는 mip 0만).
+    // 5. mip 사슬(Volume은 Z 포함 — NoMipmaps는 mip 0만, LeaveExistingMips 1 mip 원본도 1).
     uint32 longest = level.width > level.height ? level.width : level.height;
     longest = volume && level.depth > longest ? level.depth : longest;
-    const uint32 chain = noMips ? 1 : FloorLog2(longest) + 1;
+    uint32 chain = noMips ? 1 : FloorLog2(longest) + 1;
+    if (leaveExisting && settings.sourceMips == 1) {
+        chain = 1;
+    }
+
+    const uint32 copies = noMips || !leaveExisting || shrink ? 1 : use.used - use.start;
     const uint32 dropped = CookDroppedMips(settings, level.width, level.height, chain);
     // 크기 계획과 실제 사슬이 같아야 한다(상위 mip 크기 규칙이 이 값으로 형식을 골랐다).
     if (chain != plan.chain || dropped != plan.dropped || level.width != plan.fitX ||
-        level.height != plan.fitY) {
+        level.height != plan.fitY || copies > chain) {
         return Fail(out, AssetDiagnosticCode::None, ErrorCode::InvalidArgument, 0);
     }
     if (auto reserved = out.mips.TryReserve(chain - dropped); !reserved) {
@@ -837,8 +947,23 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     }
 
     (void)mips.TryPushBack(rocks::Move(level));
-    // 나머지 사슬(UE TCM 4642 — 자리는 위에서 chain개 예약했다).
-    if (auto made = GenerateMipChain(allocator, mipParams, mips[0], chain - 1, mips, execution);
+    // 나머지 복사 mip(LeaveExistingMips — 원본 mip start + k, 같은 처리).
+    for (uint32 copy = 1; copy < copies; ++copy) {
+        Level mip(allocator);
+        if (auto decoded = decodeMip(use.start + copy, mip); !decoded) {
+            return Fail(out, AssetDiagnosticCode::None, decoded.Error(), 0);
+        }
+
+        if (auto processed = processMip(mip); !processed) {
+            return Fail(out, AssetDiagnosticCode::None, processed.Error(), 0);
+        }
+
+        (void)mips.TryPushBack(rocks::Move(mip));
+    }
+
+    // 모자란 사슬은 마지막 복사 mip에서 만든다(UE TCM 4636–4643 — 자리는 위에서 chain개 예약했다).
+    if (auto made = GenerateMipChain(allocator, mipParams, mips[copies - 1], chain - copies, mips,
+                                     execution);
         !made) {
         return Fail(out, AssetDiagnosticCode::None, made.Error(), 0);
     }

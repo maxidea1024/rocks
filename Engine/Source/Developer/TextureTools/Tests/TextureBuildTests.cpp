@@ -1372,10 +1372,9 @@ TEST(TextureBuild_DiagnosticsAndResolve) {
                                           result) &&
               settings.mipGenSettings == TextureMipGenSettings::Sharpen5);
         group.mipGenSettings = TextureMipGenSettings::LeaveExistingMips;
-        CHECK(
-            ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings, result)
-                    .Error() == ErrorCode::Unsupported &&
-            result.failure.code == AssetDiagnosticCode::UnsupportedSetting);
+        CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
+                                          result) &&
+              settings.mipGenSettings == TextureMipGenSettings::LeaveExistingMips);
         // Cube가 아닌 Angular는 SimpleAverage다(UE GetMipGenSettings — 12.18 TP1).
         group.mipGenSettings = TextureMipGenSettings::Angular;
         CHECK(ResolveTextureBuildSettings(texture, TextureDimension::Volume, group, settings,
@@ -1598,14 +1597,13 @@ TEST(TextureBuild_CubeAndChecks) {
     uint8 fiveFaces[5 * 4] = {};
     CHECK(!Build(allocator, five, fiveFaces, built) &&
           built.result.failure.code == AssetDiagnosticCode::InvalidSource);
-    // Sharpen은 빌드한다(12.18 TP1). LeaveExistingMips는 계약이다(TP5).
+    // Sharpen은 빌드한다(12.18 TP1). LeaveExistingMips도 빌드한다(TP5a — 원본 mip 1개면 출력 1개).
     TextureBuildSettings sharpen = Gray(2, 2);
     sharpen.mipGenSettings = TextureMipGenSettings::Sharpen3;
     const uint8 plain[4] = {};
     CHECK(Build(allocator, sharpen, plain, built) && built.result.mips.Size() == 2);
     sharpen.mipGenSettings = TextureMipGenSettings::LeaveExistingMips;
-    CHECK(!Build(allocator, sharpen, plain, built) &&
-          built.result.failure.code == AssetDiagnosticCode::UnsupportedSetting);
+    CHECK(Build(allocator, sharpen, plain, built) && built.result.mips.Size() == 1);
 
     const uint8 voxels[8] = {1, 2, 3, 4, 50, 60, 70, 80};
     TextureBuildSettings volume = Gray(2, 2, 2);
