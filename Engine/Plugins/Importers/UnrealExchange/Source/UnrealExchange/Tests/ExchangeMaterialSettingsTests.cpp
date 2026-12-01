@@ -402,12 +402,21 @@ TEST(UnrealExchange_MaterialSettingsEnumValues) {
         constexpr auto location = [](const Traits& traits) noexcept {
             return static_cast<uint32>(traits.postProcess.location);
         };
+        constexpr auto shading = [](const Traits& traits) noexcept {
+            return static_cast<uint32>(traits.shadingModel);
+        };
         using material::BlendableLocation;
         using material::MaterialShadingRate;
         using material::PixelDepthOffsetMode;
         using material::RefractionMethod;
+        using material::ShadingModelPreset;
         using material::TranslucencyPass;
         const Case cases[] = {
+            {"ShadingModel", "MSM_Unlit", static_cast<uint32>(ShadingModelPreset::Unlit), shading},
+            {"ShadingModel", "MSM_ClearCoat", static_cast<uint32>(ShadingModelPreset::ClearCoat),
+             shading},
+            {"ShadingModel", "MSM_FromMaterialExpression",
+             static_cast<uint32>(ShadingModelPreset::FromMaterialExpression), shading},
             {"MaterialDomain", "MD_Surface", static_cast<uint32>(MaterialDomain::Surface), domain},
             {"MaterialDomain", "MD_DeferredDecal",
              static_cast<uint32>(MaterialDomain::DeferredDecal), domain},
@@ -573,8 +582,8 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             // 최상위 경고(설정 순서) 뒤에 묶음 행(postProcess의 UserTextureDivisor)의 경고가 온다.
             const uint64 expected[] = {RowOf("PhysMaterial"),        RowOf("BlendMode"),
                                        RowOf("bEnableTessellation"), RowOf("bUsedWithNanite"),
-                                       RowOf("LightmassSettings"),   RowOf("PreviewMesh"),
-                                       ExchangeUnknownSettingDetail, RowOf("UserTextureDivisor")};
+                                       RowOf("LightmassSettings"),   ExchangeUnknownSettingDetail,
+                                       RowOf("UserTextureDivisor")};
             REQUIRE(attempt.warnings.Size() == sizeof(expected) / sizeof(expected[0]));
             for (usize index = 0; index < attempt.warnings.Size(); ++index) {
                 CHECK(attempt.warnings[index].code == AssetDiagnosticCode::UnsupportedSetting);

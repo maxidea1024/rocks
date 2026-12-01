@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Rocks.Tooling.Common;
 
 namespace Rocks.ToolTests;
@@ -27,8 +28,66 @@ internal static partial class ModuleMetaTests
         "ROCKS_CLASS(ScriptExtensible)\nclass ROCKS_LOWER_API Base : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" +
         "ROCKS_FUNCTION(ScriptCallable) rocks::Result<void> TryShoot() noexcept;\n};\n}\n";
 
+    // Sparks 계산 속성 Level(getter·setter — SparksBinding B30·B36)을 둔 Lower다.
+    private const string SparksComputedLower =
+        "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\n#include <Core/Result.h>\nnamespace probe {\n" +
+        "ROCKS_CLASS(ScriptExtensible)\nclass ROCKS_LOWER_API Base : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" +
+        "ROCKS_FUNCTION(Pure, ScriptGetter = \"Level\") rocks::int32 GetLevel() const noexcept;\n" +
+        "ROCKS_FUNCTION(ScriptSetter = \"Level\") rocks::Result<void> SetLevel(rocks::int32 value) noexcept;\n};\n}\n";
+
     private static void RegisterFunctions(TestSuite suite, Options options, IReadOnlyDictionary<string, string?> environment)
     {
+        suite.Add("Meta.SparksComputedAcrossModules", async () =>
+        {
+            using Layout layout = new(options, environment);
+            layout.Write("Lower/Public/Lower/Parent.h", SparksComputedLower);
+            layout.Manifest("Lower", ["probe::Base"], [], ["probe::Base::GetLevel", "probe::Base::SetLevel"]);
+            ProcessResult lower = await layout.RunModuleAsync("Lower", "Lower/Parent.h", []);
+            Verify.Equal(0, lower.ExitCode, "lower module: " + lower.StdErr);
+            string original = File.ReadAllText(layout.Descriptor("Lower"));
+
+            // 다른 이름의 속성은 받는다.
+            layout.Write("Upper/Public/Upper/Value.h", FunctionUpper("ROCKS_FUNCTION(Pure, ScriptGetter = \"Rank\") rocks::int32 Peek() const noexcept;"));
+            layout.Manifest("Upper", ["probe::Derived"], ["probe::Derived::level"], ["probe::Derived::Peek", "probe::Derived::Poke"]);
+            ProcessResult upper = await layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower"]);
+            Verify.Equal(0, upper.ExitCode, "upper module: " + upper.StdErr);
+
+            // import 기반의 속성 이름과 겹치는 속성·필드, 쓰기 가능한 import 속성의 SetX 노출(RMC2605).
+            foreach (string member in new[] { "ROCKS_FUNCTION(Pure, ScriptGetter = \"Level\") rocks::int32 Peek() const noexcept;",
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::int32 level = 0;", "ROCKS_FUNCTION(ScriptCallable, ScriptName = \"SetLevel\") void Peek() noexcept;" })
+            {
+                layout.Write("Upper/Public/Upper/Value.h", FunctionUpper(member));
+                await Reject(layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower"]), "RMC2605", "Level");
+            }
+
+            // 파생은 기반 속성에 setter를 더하지 못한다(RMC2609 — 같은 클래스의 짝).
+            layout.Write("Upper/Public/Upper/Value.h", FunctionUpper("ROCKS_FUNCTION(ScriptSetter = \"Level\") void Poke(rocks::int32 value) noexcept;"));
+            await Reject(layout.RunModuleAsync("Upper", "Upper/Value.h", ["Lower"]), "RMC2609", "Level");
+
+            // descriptor reader: 접근자 flag는 속성 이름과 함께이고, 둘을 함께 쓰거나 함수 노출과 함께 쓰지 않으며, 모양이 맞고, 같은
+            // 클래스에 getter가 있다(B36). flag 배열의 들여쓰기에 기대지 않도록 정규식으로 바꾸고 첫 일치(getter가 먼저 선언됐다)만
+            // 바꾼다(from은 원본에 꼭 있어야 한다).
+            foreach ((string what, string from, string to) in new[]
+            {
+                ("getter without name", "\"scriptName\": \"Level\"", "\"scriptName\": \"\""),
+                ("setter only", "\"scriptName\": \"Level\"", "\"scriptName\": \"Rank\""),
+                ("getter not pure", "\"Pure\",(\\s*)\"ScriptGetter\"", "\"ScriptGetter\""),
+                ("both accessors", "\"ScriptGetter\"", "\"ScriptGetter\", \"ScriptSetter\""),
+                ("callable accessor", "\"ScriptGetter\"", "\"ScriptCallable\", \"ScriptGetter\""),
+                ("const setter", "\"ReturnsResult\",(\\s*)\"ScriptSetter\"", "\"Const\", \"ReturnsResult\", \"ScriptSetter\"")
+            })
+            {
+                Regex pattern = new(from, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+                Verify.That(pattern.IsMatch(original), "descriptor fixture changed: " + what);
+                string mutated = layout.Generated("Mutated", what.Replace(' ', '_') + ".rocksmeta.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(mutated)!);
+                File.WriteAllText(mutated, pattern.Replace(original, to, 1));
+                layout.Write("Upper/Public/Upper/Value.h", FunctionUpper("ROCKS_FUNCTION() void Peek() noexcept;"));
+                await Reject(layout.RunUpperInputsAsync([(layout.Source("Upper/Public/Upper/Value.h"), "Upper/Value.h", false)], imports: [mutated]),
+                    "RMC1000", "invalid descriptor");
+            }
+        });
+
         suite.Add("Meta.SparksFunctionsAcrossModules", async () =>
         {
             using Layout layout = new(options, environment);

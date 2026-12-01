@@ -382,6 +382,8 @@ private:
         JPH::RVec3 contact = JPH::RVec3::sZero();
         JPH::Vec3 axis = JPH::Vec3::sZero();
         float depth = 0.0f;
+        // 양면 삼각형 메시의 뒷면 ray hit다(법선을 ray 쪽으로 뒤집는다 — 7.1.29절 PH6d2).
+        bool backFace = false;
     };
 
     // 질의에서 더 뺄 body·부분이다(컴포넌트 질의 — 7.1.9·7.1.22절). null이면 빼지 않는다.
@@ -614,6 +616,8 @@ private:
     Vec3d origin_ = Vec3d::Zero();
     Array<BodySlot> slots_;
     Array<uint32> freeSlots_;
+    // hull·삼각형 메시 안쪽 형상 공유(7.1.30절 — body 칸의 원소 형상이 키를 쥔다).
+    SharedShapeCache sharedShapes_;
     // 결과 목록(handle — 칸 재사용을 세대로 거른다)·Kinematic 목표가 있는 칸·지난 step에 움직인
     // Kinematic 칸이다.
     Array<PhysicsBodyHandle> pendingResults_;

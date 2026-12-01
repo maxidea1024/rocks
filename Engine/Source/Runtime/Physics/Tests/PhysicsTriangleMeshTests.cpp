@@ -10,6 +10,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <World/Physics/MtdResult.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/TriangleMeshData.h>
@@ -44,6 +45,17 @@ constexpr double SweepBoxHalf = 5.0;
 constexpr double TargetX = 150.0;
 constexpr double TargetHalf = 10.0;
 constexpr double SweepLength = 300.0;
+// 뒷면 시험(7.1.29절 PH6d2): 메시 뒤(x = 200)에서 −X로 쏘는 ray·sweep 길이, 메시와 원점 사이 벽
+// 상자 중심 x·반폭(앞면 x = 40), sweep 구 반경, 메시 바로 뒤 겹침 구 중심 x·반경이다.
+constexpr double BehindX = 200.0;
+constexpr double BackTraceLength = 300.0;
+constexpr double WallX = 30.0;
+constexpr double WallHalf = 10.0;
+constexpr double ProbeRadius = 1.0;
+constexpr double OverlapX = 101.0;
+constexpr double OverlapRadius = 2.0;
+// MTD 역할 시험의 겹침 구 중심 x다(메시 앞쪽 — 뒷면 모드와 섞이지 않는다).
+constexpr double FrontOverlapX = 99.0;
 // 실행 중 메시 형상을 만드는 구성인지다(7.1.29절 — Release는 거부).
 constexpr bool RuntimeMeshShapes = ROCKS_BUILD_RELEASE == 0;
 
@@ -80,6 +92,8 @@ struct MeshSpec {
     Quatd rotation = Quatd::Identity();
     // 0보다 크면 메시 앞에 원점 상자 원소(반폭)를 둔다.
     double boxHalf = 0.0;
+    // 메시를 양면으로 다룬다(뒷면 모드 — 7.1.29절 PH6d2).
+    bool doubleSided = false;
 };
 
 MeshSpec& NextMesh() noexcept {
@@ -120,6 +134,7 @@ public:
         element.rotation = spec_.rotation;
         element.simpleQuery = spec_.simpleQuery;
         element.complexQuery = spec_.complexQuery;
+        element.doubleSided = spec_.doubleSided;
         return geometry.Add(element);
     }
 
@@ -343,6 +358,119 @@ TEST(PhysicsTriangleMesh_ComponentSweepSkipsMesh) {
     CHECK(math::Abs(hits[0].distance - (TargetX - TargetHalf - SweepBoxHalf)) <= DistanceTolerance);
     (void)fixture.world->Shutdown();
     CHECK(fixture.types.Unregister(token.Value()).IsOk());
+}
+
+// 삼각형 뒷면 모드(7.1.29절 PH6d2 — UE CullsBackFaceRaycast): 메시 뒤에서 −X로 쏜 ray·sweep은 단면
+// 메시를 지나 벽(앞면 x = 40)에 맞고(가리지 않는다 — All도 같다), 양면 메시에는 x = 100에서 맞으며
+// ray 법선은 ray를 마주 본다(+X, All도). 거울 scale(1, −1, 1)도 앞면은 −X라 같다. 메시 뒷면에 겹쳐
+// 시작한 sweep은 단면이면 지나가 벽에 맞고 양면이면 메시와 시작 겹침이다. 길이 0
+// sweep·overlap·MTD는 단면 메시 뒤쪽에서도 겹친다.
+TEST(PhysicsTriangleMesh_BackFaceModes) {
+    if constexpr (!RuntimeMeshShapes) {
+        return;
+    }
+
+    struct Case {
+        bool doubleSided;
+        double mirror;
+    };
+
+    const Case cases[] = {{false, 1.0}, {true, 1.0}, {false, -1.0}, {true, -1.0}};
+    for (const Case& test : cases) {
+        BodyWorldFixture fixture;
+        REQUIRE(StartWorld(fixture));
+        auto token = RegisterNativeClass<MeshTestComponent>(fixture.types);
+        REQUIRE(token);
+        NextMesh() = MeshSpec{};
+        NextMesh().doubleSided = test.doubleSided;
+        const ObjectHandle mesh =
+            fixture.SpawnShape<MeshTestComponent>([&](MeshTestComponent& shape) noexcept {
+                (void)shape.SetRelativeScale(Vec3d(1.0, test.mirror, 1.0));
+            });
+        const ObjectHandle wall = fixture.SpawnShape<BoxComponent>([](BoxComponent& box) noexcept {
+            box.SetMobility(ComponentMobility::Static);
+            (void)box.SetBoxExtent(Vec3d(WallHalf, WallHalf, WallHalf));
+            (void)box.SetRelativeLocation(Vec3d(WallX, 0.0, 0.0));
+        });
+        REQUIRE(!mesh.IsNull() && !wall.IsNull());
+        const double probeY = RayInside * test.mirror;
+        const Vec3d start(BehindX, probeY, RayInside);
+        const Vec3d end = start - Vec3d(BackTraceLength, 0.0, 0.0);
+        const double wallFace = WallX + WallHalf;
+        const ObjectHandle expected = test.doubleSided ? mesh : wall;
+        const double expectedX = test.doubleSided ? TriangleX : wallFace;
+        HitResult hit;
+        REQUIRE(LineTraceFirst(*fixture.world, start, end, AnyBody(), {}, hit));
+        CHECK(hit.component == expected);
+        CHECK(math::Abs(hit.impactPoint.x - expectedX) <= DistanceTolerance);
+        CHECK(hit.impactNormal.x > 0.0);
+
+        Array<HitResult> all(fixture.allocator);
+        REQUIRE(LineTraceAll(*fixture.world, start, end, AnyBody(), {}, all));
+        REQUIRE(!all.IsEmpty());
+        CHECK(all[0].component == expected);
+        CHECK(all[0].impactNormal.x > 0.0);
+
+        const CollisionShape probe = CollisionShape::Sphere(ProbeRadius);
+        REQUIRE(ShapeTraceFirst(*fixture.world, start, end, Quatd::Identity(), probe, AnyBody(), {},
+                                hit));
+        CHECK(hit.component == expected);
+        CHECK(math::Abs(hit.location.x - (expectedX + ProbeRadius)) <= DistanceTolerance);
+
+        const Vec3d behind(OverlapX, probeY, RayInside);
+        const CollisionShape ball = CollisionShape::Sphere(OverlapRadius);
+        REQUIRE(ShapeTraceFirst(*fixture.world, behind, behind - Vec3d(BackTraceLength, 0.0, 0.0),
+                                Quatd::Identity(), ball, AnyBody(), {}, hit));
+        CHECK(hit.component == expected);
+        CHECK(hit.startPenetrating == test.doubleSided);
+        CHECK(OverlapAny(*fixture.world, behind, Quatd::Identity(), ball, AnyBody(), {}));
+        REQUIRE(ShapeTraceFirst(*fixture.world, behind, behind, Quatd::Identity(), ball, AnyBody(),
+                                {}, hit));
+        CHECK(hit.component == mesh);
+        bool penetrates = false;
+        REQUIRE(Apply<PrimitiveComponent>(
+            *fixture.world, mesh, [&](PrimitiveComponent& shape) noexcept {
+                MtdResult mtd;
+                penetrates = shape.ComputePenetration(mtd, ball, behind, Quatd::Identity());
+            }));
+        CHECK(penetrates);
+        (void)fixture.world->Shutdown();
+        CHECK(fixture.types.Unregister(token.Value()).IsOk());
+    }
+}
+
+// MTD는 대상 body의 단순 역할 원소만 본다(UE OverlapTest의 bTraceComplex 거짓 — 7.1.29절 PH6d2):
+// 메시 앞쪽에서 complex 전용 메시와 겹친 구는 MTD가 없고, 단순 역할 메시와 겹친 구는 MTD가 있다.
+TEST(PhysicsTriangleMesh_PenetrationUsesSimpleRole) {
+    if constexpr (!RuntimeMeshShapes) {
+        return;
+    }
+
+    for (const bool simple : {false, true}) {
+        BodyWorldFixture fixture;
+        REQUIRE(StartWorld(fixture));
+        auto token = RegisterNativeClass<MeshTestComponent>(fixture.types);
+        REQUIRE(token);
+        NextMesh() = MeshSpec{};
+        NextMesh().simpleQuery = simple;
+        const ObjectHandle mesh =
+            fixture.SpawnShape<MeshTestComponent>([](MeshTestComponent&) noexcept {});
+        REQUIRE(!mesh.IsNull() && !fixture.Body(mesh).IsNull());
+        bool penetrates = false;
+        double distance = 0.0;
+        REQUIRE(Apply<PrimitiveComponent>(
+            *fixture.world, mesh, [&](PrimitiveComponent& shape) noexcept {
+                MtdResult mtd;
+                penetrates = shape.ComputePenetration(mtd, CollisionShape::Sphere(OverlapRadius),
+                                                      Vec3d(FrontOverlapX, RayInside, RayInside),
+                                                      Quatd::Identity());
+                distance = mtd.distance;
+            }));
+        CHECK(penetrates == simple);
+        CHECK(!simple || distance > 0.0);
+        (void)fixture.world->Shutdown();
+        CHECK(fixture.types.Unregister(token.Value()).IsOk());
+    }
 }
 
 } // namespace physics_triangle_mesh_tests_file

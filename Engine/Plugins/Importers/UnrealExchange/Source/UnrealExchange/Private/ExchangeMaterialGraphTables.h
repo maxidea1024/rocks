@@ -11,6 +11,19 @@ namespace rocks::exchange_material_graph {
 // UE 덤프의 키·클래스·값 이름이다.
 constexpr StringView CommentClass = "MaterialExpressionComment";
 constexpr StringView PinBaseClass = "MaterialExpressionPinBase";
+constexpr StringView CompositeClass = "MaterialExpressionComposite";
+constexpr StringView RerouteClass = "MaterialExpressionReroute";
+// Composite·PinBase 칸이다(UX4b1b4a 1 — MaterialExpressionComposite.h·MaterialExpressionPinBase.h).
+constexpr StringView SubgraphNameKey = "SubgraphName";
+constexpr StringView InputExpressionsKey = "InputExpressions";
+constexpr StringView OutputExpressionsKey = "OutputExpressions";
+constexpr StringView ReroutePinsKey = "ReroutePins";
+constexpr StringView ReroutePinNameKey = "Name";
+constexpr StringView ReroutePinExpressionKey = "Expression";
+constexpr StringView PinDirectionKey = "PinDirection";
+// 입력 쪽 PinBase는 출력 핀만 있는 EGPD_Output, 출력 쪽은 EGPD_Input이다.
+constexpr StringView InputBaseDirection = "EGPD_Output";
+constexpr StringView OutputBaseDirection = "EGPD_Input";
 constexpr StringView NamedRerouteUsageClass = "MaterialExpressionNamedRerouteUsage";
 constexpr StringView NamedRerouteDeclarationClass = "MaterialExpressionNamedRerouteDeclaration";
 constexpr StringView ExpressionGuidKey = "ExpressionGUID";
@@ -27,15 +40,11 @@ constexpr StringView CommentHeightKey = "SizeY";
 constexpr StringView CommentTextKey = "Text";
 constexpr StringView CommentColorKey = "CommentColor";
 constexpr StringView CommentFontKey = "FontSize";
-constexpr StringView ShadingModelKey = "ShadingModel";
 constexpr StringView NoneName = "None";
 constexpr StringView ObjectPathKey = "objectPath";
 constexpr StringView SubobjectKey = "subobject";
 constexpr StringView PositionKey = "position";
 // UE EMaterialShadingModel 값(접두를 뗀 이름)이다.
-constexpr StringView DefaultLitShading = "DefaultLit";
-constexpr StringView UnlitShading = "Unlit";
-constexpr StringView FromExpressionShading = "FromMaterialExpression";
 
 // UMaterialExpression의 공용 칸이다(버림 — Desc·bCollapsed·bCommentBubbleVisible은 layout으로
 // 옮기고 버린다).

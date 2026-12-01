@@ -50,10 +50,16 @@ GraphicsTextureDimension(TextureDimension dimension) noexcept;
 
 // data를 out으로 바꾼다(out의 앞 값은 지운다). 6.5절 계약 검사는 RenderBase CheckCookedTexture가
 // 한다(여기서는 번호·enum 범위와 bulk 유무만 본다). 스트리밍 mip(앞쪽 numMips −
-// residentTailMips개)은 mip bulk를, 상주 mip은 tailBulk 안 오프셋을 쓴다. 오류: 모르는
-// 차원·PixelFormat 번호·샘플러 enum·swizzle 값, mip 배열 수 ≠ numMips, 스트리밍 mip·꼬리의 빈 bulk
-// ref는 CorruptData(CorruptEntry — RenderBase 6.6절), reader의 오류는 그대로, 할당 실패. 실패해도
-// out은 일부 채워질 수 있으며 쓰지 않는다.
+// residentTailMips개)은 mip bulk를, 상주 mip은 tailBulk 안 오프셋을 쓴다.
+//
+// 선택 mip: 위 mip streaming.numOptionalMips(O)개는 선택 payload에 있어 건너뛴다(그 bulk는 읽지
+// 않는다 — Docs/Design/TextureStreaming.ko.md 4.3절). 결과의 맨 위 mip은 mip O이고 source의
+// 폭·높이·깊이는 mip O 크기(물리 크기), mip 수는 numMips − O다. 논리 크기는 data.sizeX·sizeY·
+// sizeZ·numMips다(셰이더 크기 질의 — 4.3절). 선택 mip 올림은 텍스처 스트리밍(TS2) 몫이다.
+//
+// 오류: 모르는 차원·PixelFormat 번호·샘플러 enum·swizzle 값, mip 배열 수 ≠ numMips, O > 스트리밍
+// mip 수, 남는 스트리밍 mip·꼬리의 빈 bulk ref는 CorruptData(CorruptEntry — RenderBase 6.6절),
+// reader의 오류는 그대로, 할당 실패. 실패해도 out은 일부 채워질 수 있으며 쓰지 않는다.
 ROCKS_WORLDINTEGRATION_API Result<void>
 MakePlatformTextureSource(const TexturePlatformData& data, PlatformBulkReader reader, void* context,
                           PlatformTextureSource& out) noexcept;

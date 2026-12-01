@@ -2443,7 +2443,7 @@ static string ShaderlessEngineLayout(string executable, string root)
     return copied;
 }
 
-// 항목이 없는 쿠킹 매니페스트 byte다(AssetSystem 10.3절 4항·10.4절 형식 v4): magic, 형식 버전, 항목 수, 프로파일 id(LE64 길이 +
+// 항목이 없는 쿠킹 매니페스트 byte다(AssetSystem 10.3절 4항·10.4절·21.1 4 형식 v5): magic, 형식 버전, 항목 수, 프로파일 id(LE64 길이 +
 // byte), 프로파일·쿠킹 설정·엔진 콘텐츠 설정 digest, 쿠커 버전, 쿠킹한 엔진 버전 셋, backend 수(0 — 셰이더 없는 프로필), artifact 수(0),
 // 앞 모든 byte의 CRC32.
 static byte[] EmptyCookedManifest(string profile)
@@ -2452,7 +2452,7 @@ static byte[] EmptyCookedManifest(string profile)
     using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, true))
     {
         writer.Write("RMAN"u8);
-        writer.Write(4u);
+        writer.Write(5u);
         writer.Write(0u);
         byte[] profileBytes = System.Text.Encoding.UTF8.GetBytes(profile);
         writer.Write((ulong)profileBytes.Length);

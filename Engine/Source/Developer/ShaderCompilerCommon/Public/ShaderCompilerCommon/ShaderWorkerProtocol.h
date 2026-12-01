@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Build/BuildFingerprint.h>
 #include <Core/Hash/Sha256.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -117,7 +118,7 @@ struct ShaderWorkerHeader {
     }
 
     Sha256Digest toolTable;
-    Sha256Digest toolchain;
+    BuildFingerprint toolchain;
     uint32 mathVersion = 0;
     Array<ShaderWorkerProcessorVersion> processors;
 };

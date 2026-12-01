@@ -5,6 +5,8 @@
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <MaterialSchema/MaterialPinValue.generated.h>
 #include <MaterialSchema/MaterialPinValue.h>
@@ -22,7 +24,7 @@
 // (domain 변환), M_GoldenSubstrate(FrontMaterial 연결 → 실패), 경로 편집으로 번역 못 한
 // 노드(닿음 = 실패, 안 닿음 = 빠짐), 연결 mask(ComponentMask), Opacity 두 곳, 파라미터 맞춤(기본값
 // 차이·id 충돌·종류 충돌), 상수 입력, 모르는 속성, 짝 없는 연결, 속성 집합 ShadingModel, Decal
-// domain, 호출 계약.
+// domain, 호출 계약, 하위 그래프(UX4b1b4a — Composite 접기·중첩·통과·구조 오류).
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_material_graph_tests_file {
@@ -201,18 +203,6 @@ bool LoadScalar(GraphEnv& env, Allocator& allocator, const nodegraph::GraphNode&
                                      node.properties.bytes.View(), lease.Value(), &out);
 }
 
-// 설정 표의 ShadingModel 행 번호다.
-uint64 ShadingRow() noexcept {
-    const Span<const ExchangeSettingRow> rows = ExchangeMaterialSettingRows();
-    for (usize index = 0; index < rows.Size(); ++index) {
-        if (rows[index].ueKey == "ShadingModel") {
-            return index;
-        }
-    }
-
-    return rows.Size();
-}
-
 bool Rejected(const Attempt& attempt, AssetDiagnosticCode code, ErrorCode error,
               uint64 detail) noexcept {
     return attempt.prepared && attempt.error == error && attempt.failure.code == code &&
@@ -250,6 +240,264 @@ constexpr StringView MixedKinds =
     R"( {"name": "", "mask": [0, 0, 0, 1]}, {"name": "", "mask": [1, 1, 1, 1]}], "properties":)"
     R"( {"ParameterName": "rough", "DefaultValue": {"R": 1, "G": 1, "B": 1, "A": 1},)"
     R"( "ExpressionGUID": {"A": 5, "B": 6, "C": 7, "D": 8}}}])";
+
+// golden M_Golden의 노드 수다(덧붙인 노드의 번호).
+constexpr uint64 GoldenNodeCount = 2;
+
+// 하위 그래프 시험 그래프다(UX4b1b4a): K0(Constant3Vector, 주 그래프) → Composite C0("Tint")의
+// 입력 "Pin 1"(핀 reroute RI0), 이름 없는 입력(RI1 → "Pin 2"), 안의 Multiply X0(A ← RI0 mask R,
+// B ← RI1) → 출력 "Pin 1"(RO0 — 입력 "Pin 1"과 겹쳐 "Pin 1_2") → BaseColor, 안의 주석 N0.
+constexpr StringView OneComposite =
+    R"([{"name": "K0", "class": "MaterialExpressionConstant3Vector", "position": [-600, 0],)"
+    R"( "inputs": [], "outputs": [{"name": "", "mask": [1, 1, 1, 0]}, {"name": "", "mask":)"
+    R"( [1, 0, 0, 0]}, {"name": "", "mask": [0, 1, 0, 0]}, {"name": "", "mask": [0, 0, 1, 0]}],)"
+    R"( "properties": {"Constant": {"R": 0.5, "G": 0.4, "B": 0.3, "A": 1}}},)"
+    R"( {"name": "C0", "class": "MaterialExpressionComposite", "position": [-300, 0], "inputs":)"
+    R"( [{"name": "Pin 1", "from": {"node": "K0", "output": 0}, "mask": null}, {"name": "None",)"
+    R"( "from": null, "mask": null}], "outputs": [{"name": "Pin 1", "mask": null}], "properties":)"
+    R"( {"SubgraphName": "Tint", "InputExpressions": {"subobject": "M_Golden:PI"},)"
+    R"( "OutputExpressions": {"subobject": "M_Golden:PO"}, "SubgraphExpression": null,)"
+    R"( "bCollapsed": true, "Desc": "tint"}},)"
+    R"( {"name": "PI", "class": "MaterialExpressionPinBase", "position": [-500, 50], "inputs": [],)"
+    R"( "outputs": [{"name": "Pin 1", "mask": null}, {"name": "None", "mask": null}],)"
+    R"( "properties": {"PinDirection": "EGPD_Output", "ReroutePins": [{"Name": "Pin 1",)"
+    R"( "Expression": {"subobject": "M_Golden:RI0"}}, {"Name": "None", "Expression":)"
+    R"( {"subobject": "M_Golden:RI1"}}, {"Name": "Gone", "Expression": null}],)"
+    R"( "SubgraphExpression": {"subobject": "M_Golden:C0"}}},)"
+    R"( {"name": "PO", "class": "MaterialExpressionPinBase", "position": [100, 50], "inputs":)"
+    R"( [{"name": "Pin 1", "from": {"node": "X0", "output": 0}, "mask": null}], "outputs": [],)"
+    R"( "properties": {"PinDirection": "EGPD_Input", "ReroutePins": [{"Name": "Pin 1",)"
+    R"( "Expression": {"subobject": "M_Golden:RO0"}}], "SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C0"}}},)"
+    R"( {"name": "RI0", "class": "MaterialExpressionReroute", "position": [0, 0], "inputs":)"
+    R"( [{"name": "Input", "from": {"node": "K0", "output": 0}, "mask": null}], "outputs":)"
+    R"( [{"name": "", "mask": null}], "properties": {"SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C0"}}},)"
+    R"( {"name": "RI1", "class": "MaterialExpressionReroute", "position": [0, 0], "inputs":)"
+    R"( [{"name": "Input", "from": null, "mask": null}], "outputs": [{"name": "", "mask": null}],)"
+    R"( "properties": {"SubgraphExpression": {"subobject": "M_Golden:C0"}}},)"
+    R"( {"name": "RO0", "class": "MaterialExpressionReroute", "position": [0, 0], "inputs":)"
+    R"( [{"name": "Input", "from": {"node": "X0", "output": 0}, "mask": null}], "outputs":)"
+    R"( [{"name": "", "mask": null}], "properties": {"SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C0"}}},)"
+    R"( {"name": "X0", "class": "MaterialExpressionMultiply", "position": [-200, 50], "inputs":)"
+    R"( [{"name": "A", "from": {"node": "RI0", "output": 0}, "mask": [1, 0, 0, 0]}, {"name": "B",)"
+    R"( "from": {"node": "RI1", "output": 0}, "mask": null}], "outputs": [{"name": "", "mask":)"
+    R"( null}], "properties": {"SubgraphExpression": {"subobject": "M_Golden:C0"}}},)"
+    R"( {"name": "N0", "class": "MaterialExpressionComment", "position": [-250, 0], "inputs": [],)"
+    R"( "outputs": [], "properties": {"Text": "inner", "SizeX": 100, "SizeY": 50,)"
+    R"( "SubgraphExpression": {"subobject": "M_Golden:C0"}}}])";
+
+// 중첩 둘과 빈 Composite다: K0 → C1 입력 "In"(RI1) → 안의 C2 입력 "A"(RI2) → 통과 → C2 출력
+// "B"(RO2) → C1 출력 "Out"(RO1) → BaseColor. C3은 PinBase가 없는 빈 Composite다.
+constexpr StringView NestedComposites =
+    R"([{"name": "K0", "class": "MaterialExpressionConstant3Vector", "position": [-600, 0],)"
+    R"( "inputs": [], "outputs": [{"name": "", "mask": [1, 1, 1, 0]}, {"name": "", "mask":)"
+    R"( [1, 0, 0, 0]}, {"name": "", "mask": [0, 1, 0, 0]}, {"name": "", "mask": [0, 0, 1, 0]}],)"
+    R"( "properties": {"Constant": {"R": 0.5, "G": 0.4, "B": 0.3, "A": 1}}},)"
+    R"( {"name": "C1", "class": "MaterialExpressionComposite", "position": [-300, 0], "inputs":)"
+    R"( [], "outputs": [], "properties": {"SubgraphName": "Outer", "InputExpressions":)"
+    R"( {"subobject": "M_Golden:PI1"}, "OutputExpressions": {"subobject": "M_Golden:PO1"}}},)"
+    R"( {"name": "PI1", "class": "MaterialExpressionPinBase", "position": [0, 0], "inputs": [],)"
+    R"( "outputs": [], "properties": {"PinDirection": "EGPD_Output", "ReroutePins": [{"Name":)"
+    R"( "In", "Expression": {"subobject": "M_Golden:RI1"}}], "SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C1"}}},)"
+    R"( {"name": "PO1", "class": "MaterialExpressionPinBase", "position": [0, 0], "inputs": [],)"
+    R"( "outputs": [], "properties": {"PinDirection": "EGPD_Input", "ReroutePins": [{"Name":)"
+    R"( "Out", "Expression": {"subobject": "M_Golden:RO1"}}], "SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C1"}}},)"
+    R"( {"name": "RI1", "class": "MaterialExpressionReroute", "position": [0, 0], "inputs":)"
+    R"( [{"name": "Input", "from": {"node": "K0", "output": 0}, "mask": null}], "outputs":)"
+    R"( [{"name": "", "mask": null}], "properties": {"SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C1"}}},)"
+    R"( {"name": "RO1", "class": "MaterialExpressionReroute", "position": [0, 0], "inputs":)"
+    R"( [{"name": "Input", "from": {"node": "RO2", "output": 0}, "mask": null}], "outputs":)"
+    R"( [{"name": "", "mask": null}], "properties": {"SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C1"}}},)"
+    R"( {"name": "C2", "class": "MaterialExpressionComposite", "position": [0, 0], "inputs": [],)"
+    R"( "outputs": [], "properties": {"SubgraphName": "Inner", "InputExpressions": {"subobject":)"
+    R"( "M_Golden:PI2"}, "OutputExpressions": {"subobject": "M_Golden:PO2"},)"
+    R"( "SubgraphExpression": {"subobject": "M_Golden:C1"}}},)"
+    R"( {"name": "PI2", "class": "MaterialExpressionPinBase", "position": [0, 0], "inputs": [],)"
+    R"( "outputs": [], "properties": {"PinDirection": "EGPD_Output", "ReroutePins": [{"Name":)"
+    R"( "A", "Expression": {"subobject": "M_Golden:RI2"}}], "SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C2"}}},)"
+    R"( {"name": "PO2", "class": "MaterialExpressionPinBase", "position": [0, 0], "inputs": [],)"
+    R"( "outputs": [], "properties": {"PinDirection": "EGPD_Input", "ReroutePins": [{"Name":)"
+    R"( "B", "Expression": {"subobject": "M_Golden:RO2"}}], "SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C2"}}},)"
+    R"( {"name": "RI2", "class": "MaterialExpressionReroute", "position": [0, 0], "inputs":)"
+    R"( [{"name": "Input", "from": {"node": "RI1", "output": 0}, "mask": null}], "outputs":)"
+    R"( [{"name": "", "mask": null}], "properties": {"SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C2"}}},)"
+    R"( {"name": "RO2", "class": "MaterialExpressionReroute", "position": [0, 0], "inputs":)"
+    R"( [{"name": "Input", "from": {"node": "RI2", "output": 0}, "mask": null}], "outputs":)"
+    R"( [{"name": "", "mask": null}], "properties": {"SubgraphExpression": {"subobject":)"
+    R"( "M_Golden:C2"}}},)"
+    R"( {"name": "C3", "class": "MaterialExpressionComposite", "position": [400, 0], "inputs": [],)"
+    R"( "outputs": [], "properties": {"SubgraphName": "Empty", "InputExpressions": null,)"
+    R"( "OutputExpressions": null}}])";
+
+// 오류 시험의 내보낸 노드 번호다(OneComposite: K0 0, C0 1, PI 2, X0 7, N0 8; NestedComposites:
+// C1 1).
+constexpr uint64 OneK0 = 0;
+constexpr uint64 OneC0 = 1;
+constexpr uint64 OnePinBase = 2;
+constexpr uint64 OneMultiply = 7;
+constexpr uint64 OneComment = 8;
+constexpr uint64 NestedOuter = 1;
+
+// base에서 정확히 한 번 나오는 from을 to로 바꾼 사본이다(전체 바꾸기 뒤 안쪽 경로 편집은 쓰지
+// 않는다).
+bool Variant(StringView base, StringView from, StringView to, String& out) noexcept {
+    const usize at = base.Find(from, StringComparison::CaseSensitive);
+    if (at == StringView::NotFound ||
+        base.Find(from, StringComparison::CaseSensitive, StringSearchDirection::FromStart,
+                  at + 1) != StringView::NotFound) {
+        return false;
+    }
+
+    const usize rest = at + from.ByteCount();
+    return out.TryAssign(base.SliceBytes(0, at)) && out.TryAppend(to) &&
+           out.TryAppend(base.SliceBytes(rest, base.ByteCount() - rest));
+}
+
+// 같은 입력의 두 번역이 같은 구조인가(그래프·노드 id, 경계 key).
+bool SameStructure(const Attempt& left, const Attempt& right) noexcept {
+    if (left.document.graphs.Size() != right.document.graphs.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.document.graphs.Size(); ++index) {
+        const nodegraph::Graph& a = left.document.graphs[index];
+        const nodegraph::Graph& b = right.document.graphs[index];
+        if (!(a.id == b.id) || !(a.ownerNode == b.ownerNode) || a.nodes.Size() != b.nodes.Size() ||
+            a.inputs.Size() != b.inputs.Size() || a.outputs.Size() != b.outputs.Size()) {
+            return false;
+        }
+
+        for (usize at = 0; at < a.nodes.Size(); ++at) {
+            if (!(a.nodes[at].id == b.nodes[at].id)) {
+                return false;
+            }
+        }
+
+        for (usize at = 0; at < a.inputs.Size(); ++at) {
+            if (!(a.inputs[at].key == b.inputs[at].key)) {
+                return false;
+            }
+        }
+
+        for (usize at = 0; at < a.outputs.Size(); ++at) {
+            if (!(a.outputs[at].key == b.outputs[at].key)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 하위 그래프 시험 도우미다. owner가 0이면 주 그래프, 아니면 그 Graph.Collapsed가 가리키는
+// 그래프다.
+const nodegraph::Graph* GraphOwnedBy(const Attempt& attempt, Guid owner) noexcept {
+    for (const nodegraph::Graph& graph : attempt.document.graphs) {
+        if (owner == Guid{} ? graph.id == attempt.document.mainGraph : graph.ownerNode == owner) {
+            return &graph;
+        }
+    }
+
+    return nullptr;
+}
+
+const nodegraph::GraphNode* NodeIn(GraphEnv& env, const nodegraph::Graph* graph, StringView type,
+                                   usize skip = 0) noexcept {
+    auto name = env.names.TryFind(type);
+    for (usize index = 0; graph != nullptr && name && index < graph->nodes.Size(); ++index) {
+        if (graph->nodes[index].type == name.Value() && skip-- == 0) {
+            return &graph->nodes[index];
+        }
+    }
+
+    return nullptr;
+}
+
+usize CountIn(GraphEnv& env, const nodegraph::Graph* graph, StringView type) noexcept {
+    usize count = 0;
+    while (NodeIn(env, graph, type, count) != nullptr) {
+        ++count;
+    }
+
+    return count;
+}
+
+bool EdgeIn(GraphEnv& env, const nodegraph::Graph* graph, const nodegraph::GraphNode* from,
+            StringView fromPin, const nodegraph::GraphNode* to, StringView toPin) noexcept {
+    auto fromName = env.names.TryFind(fromPin);
+    auto toName = env.names.TryFind(toPin);
+    if (graph == nullptr || from == nullptr || to == nullptr || !fromName || !toName) {
+        return false;
+    }
+
+    for (const nodegraph::GraphEdge& edge : graph->edges) {
+        if (edge.fromNode == from->id && edge.fromPin == fromName.Value() &&
+            edge.toNode == to->id && edge.toPin == toName.Value()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+const nodegraph::GraphLayout* LayoutFor(const Attempt& attempt,
+                                        const nodegraph::Graph* graph) noexcept {
+    for (const nodegraph::GraphLayout& placed : attempt.layout.graphs) {
+        if (graph != nullptr && placed.graph == graph->id) {
+            return &placed;
+        }
+    }
+
+    return nullptr;
+}
+
+// 경계 목록 key가 keys와 같고 타입이 모두 Any인가.
+bool BoundaryKeys(GraphEnv& env, const Array<nodegraph::GraphBoundaryPin>& pins,
+                  std::initializer_list<StringView> keys) noexcept {
+    auto any = env.names.TryFind("Any");
+    if (!any || pins.Size() != keys.size()) {
+        return false;
+    }
+
+    usize index = 0;
+    for (StringView key : keys) {
+        auto name = env.names.TryFind(key);
+        if (!name || !(pins[index].key == name.Value()) || !(pins[index].type == any.Value()) ||
+            pins[index].maxEdges != 1) {
+            return false;
+        }
+
+        ++index;
+    }
+
+    return true;
+}
+
+// 머티리얼 스키마 진단에 오류가 없는가(임포터가 쓰기 뒤에 하는 검사와 같다).
+bool SchemaClean(GraphEnv& env, Allocator& allocator, const Attempt& attempt) noexcept {
+    nodegraph::GraphDiagnosticList diagnostics(allocator);
+    const nodegraph::GraphReadView view(attempt.document, env.registry);
+    if (!env.schema.Validate(view, diagnostics)) {
+        return false;
+    }
+
+    for (const nodegraph::GraphDiagnostic& item : diagnostics.items) {
+        if (item.severity == nodegraph::GraphDiagnosticSeverity::Error) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 } // namespace
 
@@ -354,13 +602,15 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         CHECK(HasEdge(env, decal, toDecal, "Result", FindType(env, decal, "Material.Output"),
                       "Surface"));
 
-        // 속성 집합 + DefaultLit 아닌 ShadingModel은 UXR18 전이라 실패.
+        // 속성 집합 + DefaultLit 아닌 ShadingModel은 traits.shadingModel이다(UXR18 — 숨은 변환이
+        // 읽는다, 표면 노드 없음).
         const JsonEdit attributes[] = {{"settings.bUseMaterialAttributes", "true"},
                                        {"settings.ShadingModel", R"("MSM_Unlit")"}};
         Attempt unlit(allocator);
         Run(env, allocator, bundle.Assets()[golden], attributes, unlit);
-        CHECK(Rejected(unlit, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
-                       ShadingRow()));
+        REQUIRE(unlit.error == ErrorCode::None);
+        CHECK(unlit.traits.shadingModel == material::ShadingModelPreset::Unlit);
+        CHECK(CountType(env, unlit, "Material.SurfaceFromShadingModel") == 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -643,8 +893,8 @@ TEST(UnrealExchange_MaterialGraphReach) {
              R"( "inputs": [], "outputs": [], "properties": {"PinDirection": "EGPD_Input"}})"}};
         Attempt unused(allocator);
         Run(env, allocator, golden, pinBase, unused);
-        REQUIRE(unused.error == ErrorCode::None);
-        CHECK(CountWarnings(unused, AssetDiagnosticCode::UntranslatedMaterialNode) == 1);
+        CHECK(Rejected(unused, AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,
+                       GoldenNodeCount));
 
         const JsonEdit customOutput[] = {
             {"data.nodes.+",
@@ -772,6 +1022,232 @@ TEST(UnrealExchange_MaterialGraphPins) {
         REQUIRE(LoadStructRecord(allocator, env.objects, env.access,
                                  pan->inputDefaults[0].value.bytes.View(), lease.Value(), &speed));
         CHECK(speed.componentCount == 2 && speed.x == 0.5f && speed.y == 0.25f);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 하위 그래프(UX4b1b4a): Composite 하나(핀 reroute → 경계 핀, key 충돌 "Pin 1_2"·"Pin 1_3", 이름
+// 없는 핀 "Pin 2", null 칸 뺌, 안의 mask·곱셈·주석, Composite layout 부가 값, 경고 없음, 같은
+// 입력은 같은 구조), 연결 없는 경계 입력의 UE 상수, 중첩 둘·통과·빈 Composite·제목, 구조
+// 오류(그래프 사이 간선 둘·Reroute 아닌 핀 식·방향 반대·소속 대상·이름 형식·순환) →
+// CorruptBundle, 하위 그래프 안 custom output 도달. 성공한 것은 스키마 진단을 통과한다.
+TEST(UnrealExchange_MaterialGraphSubgraphs) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
+        const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
+
+        const JsonEdit oneEdit[] = {{"data.nodes", OneComposite},
+                                    {"data.outputs.0.from", R"({"node": "RO0", "output": 0})"},
+                                    {"data.outputs.0.mask", "null"},
+                                    {"data.outputs.3.from", "null"}};
+        Attempt one(allocator);
+        Run(env, allocator, golden, oneEdit, one);
+        REQUIRE(one.error == ErrorCode::None);
+        CHECK(one.document.graphs.Size() == 2);
+        CHECK(CountWarnings(one, AssetDiagnosticCode::UntranslatedMaterialNode) == 0);
+        const nodegraph::Graph* main = GraphOwnedBy(one, Guid{});
+        const nodegraph::GraphNode* collapsed = NodeIn(env, main, "Graph.Collapsed");
+        REQUIRE(collapsed != nullptr);
+        const nodegraph::Graph* sub = GraphOwnedBy(one, collapsed->id);
+        REQUIRE(sub != nullptr);
+        CHECK(sub->role == nodegraph::GraphRole::Collapsed);
+        CHECK(BoundaryKeys(env, sub->inputs, {"Pin 1", "Pin 2"}));
+        CHECK(BoundaryKeys(env, sub->outputs, {"Pin 1_2"}));
+        CHECK(CountIn(env, main, "Graph.Reroute") == 0 && CountIn(env, sub, "Graph.Reroute") == 0);
+        CHECK(CountIn(env, main, "Material.Multiply") == 0);
+        const nodegraph::GraphNode* constant = NodeIn(env, main, "Material.Constant3");
+        const nodegraph::GraphNode* surface = NodeIn(env, main, "Material.SurfaceFromShadingModel");
+        CHECK(EdgeIn(env, main, constant, "Result", collapsed, "Pin 1"));
+        CHECK(EdgeIn(env, main, collapsed, "Pin 1_2", surface, "BaseColor"));
+        const nodegraph::GraphNode* boundaryIn = NodeIn(env, sub, "Graph.Input");
+        const nodegraph::GraphNode* boundaryOut = NodeIn(env, sub, "Graph.Output");
+        const nodegraph::GraphNode* multiply = NodeIn(env, sub, "Material.Multiply");
+        const nodegraph::GraphNode* mask = NodeIn(env, sub, "Material.ComponentMask");
+        CHECK(EdgeIn(env, sub, boundaryIn, "Pin 1", mask, "Input"));
+        CHECK(EdgeIn(env, sub, mask, "Result", multiply, "A"));
+        // RI1은 빈 입력에서 끝나므로 B는 미연결이다(UE GetTracedInput).
+        CHECK(!EdgeIn(env, sub, boundaryIn, "Pin 2", multiply, "B"));
+        CHECK(EdgeIn(env, sub, multiply, "Result", boundaryOut, "Pin 1_2"));
+        CHECK(sub->edges.Size() == 3 && main->edges.Size() == 3);
+        const nodegraph::GraphLayout* subLayout = LayoutFor(one, sub);
+        const nodegraph::GraphLayout* mainLayout = LayoutFor(one, main);
+        REQUIRE(subLayout != nullptr && mainLayout != nullptr);
+        CHECK(StringView(subLayout->title.View()) == "Tint");
+        CHECK(subLayout->comments.Size() == 1 && mainLayout->comments.IsEmpty());
+        CHECK(subLayout->nodes.Size() == sub->nodes.Size() &&
+              mainLayout->nodes.Size() == main->nodes.Size());
+        CHECK(SchemaClean(env, allocator, one));
+        bool composite = false;
+        for (const nodegraph::NodeLayout& placed : mainLayout->nodes) {
+            composite = composite || (placed.node == collapsed->id && placed.collapsed &&
+                                      StringView(placed.bubble.View()) == "tint");
+        }
+
+        CHECK(composite);
+        Attempt again(allocator);
+        Run(env, allocator, golden, oneEdit, again);
+        CHECK(again.error == ErrorCode::None && SameStructure(one, again));
+
+        const JsonEdit nestedEdit[] = {{"data.nodes", NestedComposites},
+                                       {"data.outputs.0.from", R"({"node": "RO1", "output": 0})"},
+                                       {"data.outputs.0.mask", "null"},
+                                       {"data.outputs.3.from", "null"}};
+        Attempt nested(allocator);
+        Run(env, allocator, golden, nestedEdit, nested);
+        REQUIRE(nested.error == ErrorCode::None);
+        CHECK(nested.document.graphs.Size() == 4);
+        const nodegraph::Graph* top = GraphOwnedBy(nested, Guid{});
+        CHECK(CountIn(env, top, "Graph.Collapsed") == 2);
+        const nodegraph::GraphNode* outer = nullptr;
+        const nodegraph::GraphNode* empty = nullptr;
+        for (usize at = 0; at < 2; ++at) {
+            const nodegraph::GraphNode* node = NodeIn(env, top, "Graph.Collapsed", at);
+            const nodegraph::Graph* owned =
+                node != nullptr ? GraphOwnedBy(nested, node->id) : nullptr;
+            REQUIRE(owned != nullptr);
+            (owned->inputs.IsEmpty() ? empty : outer) = node;
+        }
+
+        REQUIRE(outer != nullptr && empty != nullptr);
+        const nodegraph::Graph* outerGraph = GraphOwnedBy(nested, outer->id);
+        const nodegraph::GraphNode* inner = NodeIn(env, outerGraph, "Graph.Collapsed");
+        REQUIRE(inner != nullptr);
+        const nodegraph::Graph* innerGraph = GraphOwnedBy(nested, inner->id);
+        const nodegraph::Graph* emptyGraph = GraphOwnedBy(nested, empty->id);
+        REQUIRE(innerGraph != nullptr && emptyGraph != nullptr);
+        CHECK(EdgeIn(env, top, NodeIn(env, top, "Material.Constant3"), "Result", outer, "In"));
+        CHECK(EdgeIn(env, top, outer, "Out", NodeIn(env, top, "Material.SurfaceFromShadingModel"),
+                     "BaseColor"));
+        CHECK(EdgeIn(env, outerGraph, NodeIn(env, outerGraph, "Graph.Input"), "In", inner, "A"));
+        CHECK(EdgeIn(env, outerGraph, inner, "B", NodeIn(env, outerGraph, "Graph.Output"), "Out"));
+        CHECK(EdgeIn(env, innerGraph, NodeIn(env, innerGraph, "Graph.Input"), "A",
+                     NodeIn(env, innerGraph, "Graph.Output"), "B"));
+        CHECK(emptyGraph->nodes.Size() == 2 && emptyGraph->outputs.IsEmpty() &&
+              emptyGraph->edges.IsEmpty());
+        CHECK(SchemaClean(env, allocator, nested));
+        const nodegraph::GraphLayout* outerLayout = LayoutFor(nested, outerGraph);
+        const nodegraph::GraphLayout* innerLayout = LayoutFor(nested, innerGraph);
+        REQUIRE(outerLayout != nullptr && innerLayout != nullptr);
+        CHECK(StringView(outerLayout->title.View()) == "Outer" &&
+              StringView(innerLayout->title.View()) == "Inner");
+        CHECK(outerLayout->nodes.Size() == outerGraph->nodes.Size() &&
+              innerLayout->nodes.Size() == innerGraph->nodes.Size());
+
+        // OneComposite 변형: (바꿀 곳, 바꿀 값, 진단, 오류, detail).
+        struct Case {
+            StringView from;
+            StringView to;
+            AssetDiagnosticCode code;
+            ErrorCode error;
+            uint64 detail;
+        };
+
+        constexpr StringView MultiplyA =
+            R"({"name": "A", "from": {"node": "RI0", "output": 0}, "mask": [1, 0, 0, 0]})";
+        const Case cases[] = {
+            // 그래프 사이 간선(안의 X0가 바깥 K0를 바로 받음) — 받는 노드 X0.
+            {MultiplyA, R"({"name": "A", "from": {"node": "K0", "output": 0}, "mask": null})",
+             AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, OneMultiply},
+            // mask를 끼운 그래프 사이 간선 — 받는 쪽이 임포터 노드라 내는 노드 K0.
+            {MultiplyA,
+             R"({"name": "A", "from": {"node": "K0", "output": 0}, "mask": [1, 0, 0, 0]})",
+             AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, OneK0},
+            // Reroute 아닌 핀 식 — PinBase PI.
+            {R"("Expression": {"subobject": "M_Golden:RI0"})",
+             R"("Expression": {"subobject": "M_Golden:X0"})", AssetDiagnosticCode::CorruptBundle,
+             ErrorCode::CorruptData, OnePinBase},
+            // 방향이 반대인 입력 PinBase — Composite C0.
+            {R"("PinDirection": "EGPD_Output")", R"("PinDirection": "EGPD_Input")",
+             AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, OneC0},
+            // Composite가 아닌 노드를 가리키는 소속 — 주석 N0.
+            {R"("SizeY": 50, "SubgraphExpression": {"subobject": "M_Golden:C0"})",
+             R"("SizeY": 50, "SubgraphExpression": {"subobject": "M_Golden:K0"})",
+             AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, OneComment},
+            // 이름이 문자열이 아닌 경계 핀 — PinBase PI.
+            {R"({"Name": "None", "Expression")", R"({"Name": 5, "Expression")",
+             AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, OnePinBase},
+            // 하위 그래프 안의 custom output도 도달 뿌리다(번역 못 한 노드가 닿음).
+            {R"("M_Golden:C0"}}}])",
+             R"("M_Golden:C0"}}}, {"name": "Q0", "class": "MaterialExpressionBogusOutput",)"
+             R"( "position": [0, 0], "inputs": [], "outputs": [], "properties":)"
+             R"( {"SubgraphExpression": {"subobject": "M_Golden:C0"}}}])",
+             AssetDiagnosticCode::UntranslatedMaterialNode, ErrorCode::Unsupported, 1}};
+        for (const Case& item : cases) {
+            String nodes(allocator);
+            REQUIRE(Variant(OneComposite, item.from, item.to, nodes));
+            const JsonEdit edit[] = {{"data.nodes", nodes.View()},
+                                     {"data.outputs.0.from", R"({"node": "RO0", "output": 0})"},
+                                     {"data.outputs.0.mask", "null"},
+                                     {"data.outputs.3.from", "null"}};
+            Attempt attempt(allocator);
+            Run(env, allocator, golden, edit, attempt);
+            CHECK(Rejected(attempt, item.code, item.error, item.detail));
+        }
+
+        // 연결 없는 경계 입력: X0의 UE 상수 ConstB가 B 기본값이다(빈 reroute 사슬은 미연결).
+        String constB(allocator);
+        REQUIRE(Variant(OneComposite, R"("M_Golden:C0"}}}, {"name": "N0")",
+                        R"("M_Golden:C0"}, "ConstB": 3}}, {"name": "N0")", constB));
+        const JsonEdit constEdit[] = {{"data.nodes", constB.View()},
+                                      {"data.outputs.0.from", R"({"node": "RO0", "output": 0})"},
+                                      {"data.outputs.0.mask", "null"},
+                                      {"data.outputs.3.from", "null"}};
+        Attempt withConst(allocator);
+        Run(env, allocator, golden, constEdit, withConst);
+        REQUIRE(withConst.error == ErrorCode::None);
+        const nodegraph::GraphNode* folded =
+            NodeIn(env, GraphOwnedBy(withConst, Guid{}), "Graph.Collapsed");
+        REQUIRE(folded != nullptr);
+        const nodegraph::GraphNode* product =
+            NodeIn(env, GraphOwnedBy(withConst, folded->id), "Material.Multiply");
+        REQUIRE(product != nullptr && product->inputDefaults.Size() == 1);
+        auto valueLease = env.types.AcquireValueType(
+            GeneratedType<material::MaterialPinValue>::Id(), TypeKind::Struct);
+        REQUIRE(valueLease);
+        material::MaterialPinValue pinValue;
+        REQUIRE(LoadStructRecord(allocator, env.objects, env.access,
+                                 product->inputDefaults[0].value.bytes.View(), valueLease.Value(),
+                                 &pinValue));
+        CHECK(pinValue.x == 3.0f);
+
+        // 덧붙임 충돌: 입력에 이미 "Pin 1_2"가 있으면 출력 "Pin 1"은 "Pin 1_3"이다.
+        String suffix(allocator);
+        REQUIRE(Variant(OneComposite, R"({"Name": "None", "Expression")",
+                        R"({"Name": "Pin 1_2", "Expression")", suffix));
+        const JsonEdit suffixEdit[] = {{"data.nodes", suffix.View()},
+                                       {"data.outputs.0.from", R"({"node": "RO0", "output": 0})"},
+                                       {"data.outputs.0.mask", "null"},
+                                       {"data.outputs.3.from", "null"}};
+        Attempt suffixed(allocator);
+        Run(env, allocator, golden, suffixEdit, suffixed);
+        REQUIRE(suffixed.error == ErrorCode::None);
+        const nodegraph::GraphNode* suffixedNode =
+            NodeIn(env, GraphOwnedBy(suffixed, Guid{}), "Graph.Collapsed");
+        REQUIRE(suffixedNode != nullptr);
+        const nodegraph::Graph* suffixedGraph = GraphOwnedBy(suffixed, suffixedNode->id);
+        REQUIRE(suffixedGraph != nullptr);
+        CHECK(BoundaryKeys(env, suffixedGraph->inputs, {"Pin 1", "Pin 1_2"}));
+        CHECK(BoundaryKeys(env, suffixedGraph->outputs, {"Pin 1_3"}));
+
+        // 소속 순환(C1이 안쪽 C2에 속함) — Composite C1.
+        String cycle(allocator);
+        REQUIRE(Variant(NestedComposites, R"("OutputExpressions": {"subobject": "M_Golden:PO1"}})",
+                        R"("OutputExpressions": {"subobject": "M_Golden:PO1"},)"
+                        R"( "SubgraphExpression": {"subobject": "M_Golden:C2"}})",
+                        cycle));
+        const JsonEdit cycleEdit[] = {{"data.nodes", cycle.View()},
+                                      {"data.outputs.0.from", R"({"node": "RO1", "output": 0})"},
+                                      {"data.outputs.0.mask", "null"},
+                                      {"data.outputs.3.from", "null"}};
+        Attempt cyclic(allocator);
+        Run(env, allocator, golden, cycleEdit, cyclic);
+        CHECK(Rejected(cyclic, AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,
+                       NestedOuter));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

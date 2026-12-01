@@ -23,7 +23,11 @@ internal static class ModuleDescriptor
     // 실을 때 flag를 잃지 않고, 통지 번호(등록 때 정한다)가 기반 체인의 Notify 함수를 센다.
     // 10: 클래스 항목 subobjects(선언 subobject 소유 구조 지정자의 필드 ID와 펼친 표 — Docs/Design/Prefab 10.2절). 다른 모듈의 파생 클래스가
     // base 표를 이어받고 Root 유일성·AttachParent·이름 충돌을 모듈 경계 너머까지 본다.
-    private const int DescriptorSchema = 10;
+    // 11: 함수 flag ScriptGetter·ScriptSetter(계산 속성 접근자 — scriptName은 속성 이름, Docs/Design/SparksBinding.ko.md B36). 파생 모듈이 기반
+    // 사슬의 속성 이름 겹침을 본다.
+    // 12: interface 타입 항목(kind "interface" — 키 InterfaceKeys, flags EditorOnly·NativeOnly, base는 base interface 또는 "" —
+    // Docs/Design/InterfaceReflection.ko.md IR-D9). 파생 모듈이 import interface를 base interface로 쓰고 데이터 base·참조 대상 금지(RMC3305)를 본다.
+    private const int DescriptorSchema = 12;
 
     // 클래스의 선언 subobject 소유 구조(Docs/Design/Prefab 10.2절)를 쓴다.
     private static void WriteSubobjects(Utf8JsonWriter json, ClassModel type)
@@ -129,6 +133,9 @@ internal static class ModuleDescriptor
         ["kind", "name", "id", "version", "base", "header", "visibility", "flags", "binds", "toolName", "fields"];
 
     // enum 항목: 필드·base 대신 underlying·열거자다(Docs/Design/ReflectionFoundations.ko.md 3.4절).
+    // interface 항목 키다(IR-D9 — 필드·함수 없음, IF1c가 functions를 더한다).
+    private static readonly string[] InterfaceKeys = ["kind", "name", "id", "flags", "base", "header", "visibility", "toolName"];
+
     private static readonly string[] EnumKeys =
         ["kind", "name", "id", "header", "visibility", "underlying", "flags", "toolPrefix", "binds", "values"];
 
@@ -176,6 +183,12 @@ internal static class ModuleDescriptor
                 if (type.IsStruct)
                 {
                     WriteStruct(json, type);
+                    continue;
+                }
+
+                if (type.IsInterface)
+                {
+                    WriteInterface(json, type);
                     continue;
                 }
 
@@ -251,6 +264,32 @@ internal static class ModuleDescriptor
 
         string text = new UTF8Encoding(false, true).GetString(stream.ToArray()).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
         return new UTF8Encoding(false, true).GetBytes(text);
+    }
+
+    // interface 항목이다(IR-D9).
+    private static void WriteInterface(Utf8JsonWriter json, ClassModel type)
+    {
+        json.WriteStartObject();
+        json.WriteString("kind", "interface");
+        json.WriteString("name", type.Name);
+        json.WriteString("id", type.Id);
+        json.WriteStartArray("flags");
+        if (type.EditorOnly)
+        {
+            json.WriteStringValue("EditorOnly");
+        }
+
+        if (type.NativeOnly)
+        {
+            json.WriteStringValue("NativeOnly");
+        }
+
+        json.WriteEndArray();
+        json.WriteString("base", type.Base);
+        json.WriteString("header", type.Header);
+        json.WriteString("visibility", type.Private ? "private" : "public");
+        json.WriteString("toolName", type.EffectiveToolName);
+        json.WriteEndObject();
     }
 
     private static void WriteStruct(Utf8JsonWriter json, ClassModel type)
@@ -469,7 +508,7 @@ internal static class ModuleDescriptor
             json.WriteStartArray("flags");
             foreach ((bool set, string flag) in new[] { (function.IsStatic, "Static"), (function.IsConst, "Const"), (function.Spec.Pure, "Pure"),
                 (function.Spec.EditorOnly, "EditorOnly"), (function.ReturnsResult, "ReturnsResult"), (function.Spec.ScriptCallable, "ScriptCallable"),
-                (function.Spec.Notify, "Notify") })
+                (function.Spec.Notify, "Notify"), (function.Spec.ScriptGetter.Length != 0, "ScriptGetter"), (function.Spec.ScriptSetter.Length != 0, "ScriptSetter") })
             {
                 if (set)
                 {
@@ -638,6 +677,43 @@ internal static class ModuleDescriptor
                 string enumName = Name(type.GetProperty("name"), QualifiedName, "type name");
                 types.Add(ParseEnum(type, enumName, Hex(type.GetProperty("id"), Invalid), Header(type, enumName),
                     PrivateVisibility(type, enumName), module, descriptorPath, Invalid));
+                continue;
+            }
+
+            if (typeKind.GetString() == "interface")
+            {
+                RequireKeys(type, InterfaceKeys, Invalid);
+                string interfaceName = Name(type.GetProperty("name"), QualifiedName, "type name");
+                string[] interfaceFlags = type.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
+                if (interfaceFlags.Any(flag => flag is not ("EditorOnly" or "NativeOnly")) ||
+                    interfaceFlags.Distinct(StringComparer.Ordinal).Count() != interfaceFlags.Length)
+                {
+                    throw Invalid("unknown or duplicate interface flag in " + interfaceName);
+                }
+
+                string interfaceToolName = type.GetProperty("toolName").GetString() ?? "";
+                if (!TypeToolName.IsValid(interfaceToolName))
+                {
+                    throw Invalid("toolName of " + interfaceName + ": " + interfaceToolName);
+                }
+
+                types.Add(new ClassModel
+                {
+                    Name = interfaceName,
+                    Id = Hex(type.GetProperty("id"), Invalid),
+                    Site = new(descriptorPath, 1),
+                    Version = 1,
+                    Base = type.GetProperty("base").GetString() is "" ? "" : Name(type.GetProperty("base"), QualifiedName, "base of " + interfaceName),
+                    Abstract = false,
+                    IsInterface = true,
+                    NativeOnly = interfaceFlags.Contains("NativeOnly"),
+                    EditorOnly = interfaceFlags.Contains("EditorOnly"),
+                    Header = Header(type, interfaceName),
+                    Private = PrivateVisibility(type, interfaceName),
+                    Imported = true,
+                    Module = module,
+                    ToolName = interfaceToolName == TypeToolName.Default(interfaceName) ? "" : interfaceToolName
+                });
                 continue;
             }
 
@@ -1087,7 +1163,8 @@ internal static class ModuleDescriptor
             }
 
             string[] flags = function.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
-            if (flags.Any(flag => flag is not ("Static" or "Const" or "Pure" or "EditorOnly" or "ReturnsResult" or "ScriptCallable" or "Notify")) ||
+            if (flags.Any(flag => flag is not ("Static" or "Const" or "Pure" or "EditorOnly" or "ReturnsResult" or "ScriptCallable" or "Notify" or "ScriptGetter" or
+                    "ScriptSetter")) ||
                 flags.Distinct(StringComparer.Ordinal).Count() != flags.Length || (flags.Contains("Static") && flags.Contains("Const")))
             {
                 throw Invalid($"unknown, duplicate or conflicting function flag in {owner}::{name}");
@@ -1104,9 +1181,15 @@ internal static class ModuleDescriptor
             JsonElement scriptNameValue = function.GetProperty("scriptName");
             string scriptName = scriptNameValue.ValueKind == JsonValueKind.String ? scriptNameValue.GetString() ?? "" : throw Invalid("scriptName of " + owner + "::" + name);
             bool callable = flags.Contains("ScriptCallable");
-            // 생성기가 만들지 않는 조합(Try 접두 이름, 노출하지 않은 타입의 노출 함수)도 거부한다(원본 선언의 RMC2604·RMC2608).
-            if (callable != (scriptName.Length != 0) || (callable && (!Specifiers.IsScriptName(scriptName) || SparksBinding.StartsWithTry(scriptName) ||
-                    flags.Contains("EditorOnly") || !scriptType)))
+            bool getter = flags.Contains("ScriptGetter");
+            bool setter = flags.Contains("ScriptSetter");
+            // 생성기가 만들지 않는 조합(Try 접두 이름, 노출하지 않은 타입의 노출 함수, 접근자 둘·함수 노출과 접근자, 모양이 다른 접근자)도
+            // 거부한다(원본 선언의 RMC2603·RMC2604·RMC2608·RMC2609 — B36).
+            bool exposed = callable || getter || setter;
+            if (exposed != (scriptName.Length != 0) || (callable ? 1 : 0) + (getter ? 1 : 0) + (setter ? 1 : 0) > 1 ||
+                (exposed && (!Specifiers.IsScriptName(scriptName) || SparksBinding.StartsWithTry(scriptName) || flags.Contains("EditorOnly") || !scriptType)) ||
+                (getter && (!flags.Contains("Pure") || !flags.Contains("Const") || flags.Contains("ReturnsResult"))) ||
+                (setter && (flags.Contains("Pure") || flags.Contains("Const") || flags.Contains("Static"))))
             {
                 throw Invalid($"Sparks exposure of {owner}::{name}");
             }
@@ -1146,9 +1229,11 @@ internal static class ModuleDescriptor
                 Owner = owner,
                 Spec = new(flags.Contains("Pure"), flags.Contains("EditorOnly"), toolName == name ? "" : toolName)
                 {
-                    ScriptCallable = flags.Contains("ScriptCallable"),
-                    ScriptName = scriptName,
-                    Notify = notify
+                    ScriptCallable = callable,
+                    ScriptName = callable ? scriptName : "",
+                    Notify = notify,
+                    ScriptGetter = getter ? scriptName : "",
+                    ScriptSetter = setter ? scriptName : ""
                 },
                 IsStatic = flags.Contains("Static"),
                 IsConst = flags.Contains("Const"),
@@ -1197,7 +1282,26 @@ internal static class ModuleDescriptor
                 throw Invalid($"Pure function without a result: {owner}::{name}");
             }
 
+            // 계산 속성 접근자의 칸 모양이다(원본 선언의 RMC2609 — getter는 매개변수 없이 값, setter는 매개변수 하나에 값 없음).
+            if ((getter && (model.Parameters.Count != 0 || model.Result is null)) || (setter && (model.Parameters.Count != 1 || model.Result is not null)))
+            {
+                throw Invalid($"Sparks property accessor shape of {owner}::{name}");
+            }
+
             functions.Add(model);
+        }
+
+        // 계산 속성의 짝이다(원본 선언의 RMC2609 — 같은 클래스에 이름마다 getter 하나·setter 많아야 하나, setter만은 안 된다). 손상된 짝이
+        // 파생 모듈의 SetX 판정을 바꾸지 않게 한다.
+        foreach (IGrouping<string, FunctionModel> property in functions.Where(function => function.Spec.ScriptProperty.Length != 0)
+            .GroupBy(function => function.Spec.ScriptProperty, StringComparer.Ordinal))
+        {
+            int getters = property.Count(function => function.Spec.ScriptGetter.Length != 0);
+            int setters = property.Count(function => function.Spec.ScriptSetter.Length != 0);
+            if (getters != 1 || setters > 1)
+            {
+                throw Invalid($"Sparks property {owner}.{property.Key} needs one getter and at most one setter");
+            }
         }
 
         return functions;

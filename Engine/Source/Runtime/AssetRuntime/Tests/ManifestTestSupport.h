@@ -205,6 +205,8 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
              out.WriteU64(entry.packageBytes).IsOk() && out.WriteU64(entry.bulkRawBytes).IsOk() &&
              out.WriteU64(entry.sidecarBytes).IsOk() &&
              out.WriteRaw(Span<const uint8>(entry.sidecarSha256.bytes, 32)).IsOk() &&
+             out.WriteU64(entry.optionalSidecarBytes).IsOk() &&
+             out.WriteRaw(Span<const uint8>(entry.optionalSidecarSha256.bytes, 32)).IsOk() &&
              out.WriteRaw(Span<const uint8>(entry.cookKey.bytes, 32)).IsOk() &&
              out.WriteU32(entry.flags).IsOk();
         ok = ok && out.WriteU32(first && raw.overrideBundleCount

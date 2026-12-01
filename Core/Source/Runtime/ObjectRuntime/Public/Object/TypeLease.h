@@ -131,11 +131,13 @@ private:
 };
 
 // TypeRegistry 레코드의 종류다. Class는 Object 파생 타입(Register·Acquire), Enum은 리플렉션
-// enum(RegisterEnum·AcquireValueType), Struct는 리플렉션 struct(B4)다.
+// enum(RegisterEnum·AcquireValueType), Struct는 리플렉션 struct(B4), Interface는 리플렉션
+// interface(RegisterInterface·AcquireValueType — Docs/Design/InterfaceReflection.ko.md IR-D3)다.
 enum class TypeKind : uint8 {
     Class,
     Struct,
-    Enum
+    Enum,
+    Interface
 };
 
 // 불변 스키마와 콜백 코드의 수명을 유지한다. lease가 있으면 Unregister는 Busy다.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Build/BuildFingerprint.h>
 #include <Core/Hash/Sha256.h>
 #include <Core/Guid.h>
 #include <Core/Result.h>
@@ -82,6 +83,9 @@ public:
     void WriteF64(double value) noexcept;
     void WriteGuid(Guid value) noexcept;
     void WriteDigest(const Sha256Digest& value) noexcept;
+    // 빌드 지문(build::ToolchainFingerprint — Docs/Design/ContentHash.ko.md CH9)이다. byte·추적
+    // 표기는 WriteDigest와 같다(Digest 표지 + 32 byte).
+    void WriteBuildFingerprint(const BuildFingerprint& value) noexcept;
     // u64 길이 + UTF-8. 유효하지 않은 UTF-8은 InvalidArgument 상태가 된다.
     void WriteString(StringView value) noexcept;
     void WriteBytes(Span<const uint8> value) noexcept;
@@ -117,6 +121,8 @@ public:
     Result<Sha256Digest> Finish() noexcept;
 
 private:
+    // Digest 표지 + 32 byte와 추적 줄 "digest <16진수>"다(WriteDigest·WriteBuildFingerprint 공용).
+    void WriteDigestBytes(const uint8 (&bytes)[32]) noexcept;
     void Emit(Span<const uint8> bytes) noexcept;
     void Tag(NuggetKeyTag tag) noexcept;
     void Note(StringView text) noexcept;

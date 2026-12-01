@@ -621,8 +621,6 @@ TEST(CookConfig_TextureProfile) {
         {"{\"textureLodGroups\": {\"Effects\": {\"minLodSize\": 0, \"maxLodSize\": -1}}}",
          TextureGroup::Effects},
         {"{\"textureLodGroups\": {\"Skybox\": {\"maxAniso\": -2}}}", TextureGroup::Skybox},
-        {"{\"textureLodGroups\": {\"Bokeh\": {\"mipLoadOptions\": \"OnlyFirstMip\"}}}",
-         TextureGroup::Bokeh},
         {"{\"textureLodGroups\": {\"Pixels2D\": {\"mipGenSettings\": \"FromTextureGroup\"}}}",
          TextureGroup::Pixels2D},
     };
@@ -644,7 +642,12 @@ TEST(CookConfig_TextureProfile) {
         "{\"textureLodGroups\": {\"8BitData\": {\"mipGenSettings\": \"Sharpen0\"}, "
         "\"16BitData\": {\"mipGenSettings\": \"Blur5\"}, \"Skybox\": {\"mipGenSettings\": "
         "\"Angular\"}}}",
-        // LeaveExistingMips(12.18 TP5a)·Sharpen·Blur·Angular(TP1·TP6)는 받는다.
+        // LeaveExistingMips(12.18 TP5a)·Sharpen·Blur·Angular(TP1·TP6)·OnlyFirstMip(12.5.1절 7)은
+        // 받는다.
+        "{\"textureLodGroups\": {\"Bokeh\": {\"mipLoadOptions\": \"OnlyFirstMip\"}}}",
+        // 메모리 등급 칸(12.5.1절 7 SC3).
+        "{\"textureLodGroups\": {\"World\": {\"lodBiasSmaller\": 1, \"lodBiasSmallest\": 2, "
+        "\"maxLodSizeSmaller\": 1024, \"maxLodSizeSmallest\": 512}}}",
         "{\"textureLodGroups\": {\"8BitData\": {\"mipGenSettings\": \"LeaveExistingMips\"}}}",
         "{\"textureLodGroups\": {\"Project01\": {\"numStreamedMips\": 3, \"maxLodSizeLow\": 512, "
         "\"maxLodSizeEpic\": 8192, \"highPriorityLoad\": true, "

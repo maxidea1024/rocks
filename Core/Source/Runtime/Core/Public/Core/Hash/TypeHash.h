@@ -3,6 +3,7 @@
 #include <Base/TypeTraits.h>
 #include <Base/Endian.h>
 #include <Base/Guid.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Hash/Sha256.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
@@ -390,6 +391,18 @@ struct SeededHash<Sha256Digest> : SeededHashBase {
 
     uint64 operator()(const Sha256Digest& value) const noexcept {
         return SipHash24(Seed(), value.bytes, Sha256Digest::Bytes);
+    }
+};
+
+// 콘텐츠 해시 32 byte 전부를 해시한다(byte 같음 = 키 같음 — Docs/Design/ContentHash.ko.md CH2).
+template <>
+struct SeededHash<ContentHash> : SeededHashBase {
+    using SeededHashBase::SeededHashBase;
+
+    SeededHash() noexcept = default;
+
+    uint64 operator()(const ContentHash& value) const noexcept {
+        return SipHash24(Seed(), value.bytes, ContentHash::Bytes);
     }
 };
 

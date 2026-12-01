@@ -293,25 +293,33 @@ Result<void> PackageLoadState::PrepareContents(AssetDiagnostic* failure) noexcep
         }
     }
 
-    // sidecar 정보를 Package로 넘길 사본으로 둔다(AS 20.6 2 — 범위 읽기 손잡이).
-    if (contents_.sidecarPresent) {
+    // sidecar·선택 sidecar 정보를 Package로 넘길 사본으로 둔다(AS 20.6 2·21.1 5 — 범위 읽기
+    // 손잡이).
+    for (uint32 file = 0; file < SidecarKindCount; ++file) {
+        const SidecarKind kind = static_cast<SidecarKind>(file);
+        if (!SidecarPresent(contents_, kind)) {
+            continue;
+        }
+
+        const PackageSidecarInfo& info = SidecarInfo(contents_, kind);
+        const uint32 section = static_cast<uint32>(SidecarSectionKind(kind));
         auto sidecar = UniquePtr<PackageSidecarState>::TryMake(allocator_, allocator_);
         if (!sidecar) {
             return FailAsset<void>(failure, AssetDiagnosticCode::None, sidecar.Error(), asset,
-                                   static_cast<uint32>(PackageSectionKind::Sidecar), 0);
+                                   section, 0);
         }
 
         PackageSidecarState& state = *sidecar.Value();
-        state.fileBytes = contents_.sidecar.fileBytes;
-        state.sha256 = contents_.sidecar.sha256;
-        state.hashBlockBytes = contents_.sidecar.hashBlockBytes;
-        state.header = ExpectedSidecarHeader(contents_);
-        if (auto copied = state.blockHashes.TryAppend(contents_.sidecar.blockHashes); !copied) {
+        state.fileBytes = info.fileBytes;
+        state.sha256 = info.sha256;
+        state.hashBlockBytes = info.hashBlockBytes;
+        state.header = ExpectedSidecarHeader(contents_, kind);
+        if (auto copied = state.blockHashes.TryAppend(info.blockHashes); !copied) {
             return FailAsset<void>(failure, AssetDiagnosticCode::None, copied.Error(), asset,
-                                   static_cast<uint32>(PackageSectionKind::Sidecar), 0);
+                                   section, 0);
         }
 
-        sidecar_ = Move(sidecar.Value());
+        (kind == SidecarKind::Optional ? optionalSidecar_ : sidecar_) = Move(sidecar.Value());
     }
 
     // 그래프 1단계(Registry에 닿지 않는다 — worker에서 해도 된다).
@@ -815,6 +823,11 @@ Result<void> InstantiatePackages(ConstructionContext& transaction,
 
         if (state.sidecar_.Get() != nullptr) {
             detail::PackageAccess::SetSidecar(*package.Value(), Move(state.sidecar_));
+        }
+
+        if (state.optionalSidecar_.Get() != nullptr) {
+            detail::PackageAccess::SetOptionalSidecar(
+                *package.Value(), Move(state.optionalSidecar_), state.optionalPayload_);
         }
         auto representative = transaction.GetForWrite<Asset>(state.stage_.Nodes()[0]);
         ROCKS_ASSERT(representative.IsOk());

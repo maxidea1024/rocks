@@ -17,6 +17,31 @@
     };
 #define ROCKS_PROPERTY(...) [[clang::annotate("rocks", "rocks.field.arguments", #__VA_ARGS__)]]
 
+// 리플렉션 interface다(UE UINTERFACE 대응 — Docs/Design/InterfaceReflection.ko.md IR-D1).
+// class/struct 정의 바로 앞에 둔다. interface는 비정적 데이터 멤버가 없고(가상 함수와 비가상 inline
+// 함수만), base는 다른 ROCKS_INTERFACE 하나까지이며, 소멸자는 protected 비가상이다(객체 소멸은 타입
+// 연산표만). 객체로 만들 수 없고 리플렉션 데이터 base가 될 수 없다. ROCKS_GENERATED_BODY()를 둔다.
+// 지정자: Name="…"(타입 도구 이름), NativeOnly(Sparks 클래스가 구현할 수 없다 — UE
+// NotBlueprintable, 리플렉션하지 않은 순수 가상이 있으면 필수). interface 함수의 ROCKS_FUNCTION은
+// 뒤 단계(IF1c)가 받는다. 생성 코드는
+// GeneratedType<I>::Register(TypeRegistry::RegisterInterface)다.
+//
+// 사용 예:
+//   ROCKS_INTERFACE(NativeOnly)
+//   class IDamageable {
+//       ROCKS_GENERATED_BODY()
+//   public:
+//       virtual void ApplyDamage(float amount) noexcept = 0;
+//
+//   protected:
+//       ~IDamageable() = default;
+//   };
+#define ROCKS_INTERFACE(...)                                                                       \
+    enum {                                                                                         \
+        ROCKS_DETAIL_JOIN(rocksMetaInterfaceMarker_, __COUNTER__)                                  \
+        [[clang::annotate("rocks", "rocks.interface.marker", #__VA_ARGS__)]] = 0                   \
+    };
+
 // 리플렉션 함수다(UE UFUNCTION 대응 — Docs/Design/FunctionReflection.ko.md). ROCKS_CLASS 클래스의
 // noexcept 멤버 함수(인스턴스·static) 선언 바로 앞에 둔다. 접근 수준은 제한하지 않는다(생성 thunk는
 // ROCKS_GENERATED_BODY의 friend로 부른다). 이름에 C++ 오버로드가 없어야 하고, 매개변수는 값·const&

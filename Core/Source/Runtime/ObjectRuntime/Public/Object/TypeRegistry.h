@@ -115,13 +115,35 @@ public:
     //   auto owner = GeneratedType<TextureSource>::Register(types);  // 그것을 쓰는 타입
     Result<TypeRegistrationToken> RegisterStruct(const TypeSchema&, RuntimeStructOps) noexcept;
 
+    // 리플렉션 interface를 등록한다(Docs/Design/InterfaceReflection.ko.md IR-D3, 생성 코드는
+    // GeneratedType<I>::Register). interface는 객체를 만들지 않는 타입이라 레코드 종류가
+    // TypeKind::Interface이고 AcquireValueType(id, TypeKind::Interface)로 연다. 스키마의 fields·
+    // functions·subobject 칸·editorOnlyFieldIds·withinType은 비어 있어야 하고(interface 함수는
+    // IF1c), flags는 EditorOnly·NativeOnly만 받는다. baseType은 base interface다(없으면 0 — 먼저
+    // 등록되어 있어야 하고 의존으로 붙잡힌다, EditorOnly·NativeOnly는 상속된다). 입력 버퍼는 호출
+    // 동안 유효해야 하며 이름 바이트를 깊게 복사한다. 주요 실패:
+    // - InvalidArgument: id 0, version 0, 빈 이름·UTF-8이 아닌 이름, 형식에 맞지 않는 타입 도구
+    //   이름(IsTypeToolName), 위의 칸이 비어 있지 않음, 알 수 없는 플래그, 자기 자신이 base,
+    //   nativeType null, base가 있는데 nativeBaseType이 null·base EditorOnly·NativeOnly를
+    //   빠뜨림.
+    // - AlreadyExists: 같은 ID(다른 종류 포함), 같은 nativeType의 interface, 대소문자 무시로 같은
+    //   타입 도구 이름(클래스·struct·interface가 한 이름 공간이다).
+    // - NotFound: base 미등록. TypeMismatch: interface가 아닌 base, base의 native 키와 다른
+    //   nativeBaseType.
+    //
+    // 사용 예:
+    //   auto damageable = GeneratedType<IDamageable>::Register(types); // interface 먼저
+    //   auto actor = GeneratedType<Barrel>::Register(types);           // 구현 클래스(IF1b)
+    Result<TypeRegistrationToken> RegisterInterface(const TypeSchema&,
+                                                    RuntimeInterfaceOps) noexcept;
+
     // 클래스(TypeKind::Class) 레코드만 연다. Enum·Struct 레코드의 ID면 TypeMismatch, 없으면
     // NotFound다.
     Result<TypeLease> Acquire(TypeId) noexcept;
 
-    // Enum·Struct 레코드를 연다. kind가 Class면 InvalidArgument(Acquire를 쓴다), 같은 ID의 다른
-    // 종류 레코드면 TypeMismatch, 없으면 NotFound다. lease가 있는 동안 그 레코드의 Unregister는
-    // Busy다.
+    // Enum·Struct·Interface 레코드를 연다. kind가 Class면 InvalidArgument(Acquire를 쓴다), 같은
+    // ID의 다른 종류 레코드면 TypeMismatch, 없으면 NotFound다. lease가 있는 동안 그 레코드의
+    // Unregister는 Busy다.
     //
     // 사용 예:
     //   auto lease = types.AcquireValueType(TypeIdOf<TextureGroup>(), TypeKind::Enum);

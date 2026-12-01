@@ -63,7 +63,6 @@ constexpr ContractField ContractFields[] = {
     // compressionYCoCg는 구현, lossyCompressionAmount·oodlePreserveExtremes는 기록만 한다(12.18
     // TP7).
     {"layerFormatSettings", nullptr, ContractCondition::Always},
-    {"numCinematicMipLevels", nullptr, ContractCondition::Always},
     {"virtualTextureStreaming", nullptr, ContractCondition::Always},
     {"virtualTextureStreamingPriority", nullptr, ContractCondition::VirtualTexture},
     {"useVirtualTextureStreamingPriority", nullptr, ContractCondition::VirtualTexture},
@@ -78,7 +77,6 @@ struct TextureFacts {
     bool alphaThresholdsValid = true;
     TextureSourceEncoding encoding = TextureSourceEncoding::None;
     TextureColorSpace colorSpace = TextureColorSpace::None;
-    TextureMipLoadOptions mipLoad = TextureMipLoadOptions::Default;
     TextureCompressionSettings compression = TextureCompressionSettings::Default;
 };
 
@@ -181,10 +179,6 @@ Result<void> AddValueIssues(Array<KeyedIssue>& out, const TypeLease& lease,
         added = member("colorSpace");
     }
 
-    if (added && facts.mipLoad == TextureMipLoadOptions::OnlyFirstMip) {
-        added = top("mipLoadOptions", AssetDiagnosticCode::UnsupportedSetting);
-    }
-
     if (added && (facts.compression == TextureCompressionSettings::LQ ||
                   facts.compression == TextureCompressionSettings::EncodedReflectionCapture)) {
         added = top("compressionSettings", AssetDiagnosticCode::InvalidSetting);
@@ -267,7 +261,6 @@ Result<void> CheckTextureSettings(ObjectRegistry& registry, const ObjectAccessCo
         facts.colorSpace = read.sourceColorSettings.colorSpace;
 #endif
         facts.virtualTexture = read.virtualTextureStreaming != 0;
-        facts.mipLoad = read.mipLoadOptions;
         facts.compression = read.compressionSettings;
     }
 

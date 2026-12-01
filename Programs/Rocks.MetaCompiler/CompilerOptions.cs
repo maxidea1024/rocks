@@ -50,7 +50,8 @@ internal sealed class CompilerOptions
     // include해 정의가 갈라지지 않는다. 없으면 강제 include하지 않는다.
     public string? DefinitionsHeader { get; init; }
 
-    // clang-format 실행 파일이다(--clang-format). 빌드가 한 번 풀어 넘기고 그 파일이 메타 key에 든다(Docs/Design/BuildReuse 2.3절). 없으면
+    // clang-format 실행 파일이다(--clang-format). 빌드가 한 번 풀고 고정 판을 확인해 넘기므로 MetaCompiler는 판을 다시 확인하지 않는다(그 파일이
+    // 메타 key에 든다 — Docs/Design/BuildReuse 2.3절, Docs/Design/MetaCompilerSpeed.ko.md MCD6). 없으면
     // ROCKS_CLANG_FORMAT·PATH에서 찾는다(단독 실행).
     public string? ClangFormat { get; init; }
 
@@ -59,6 +60,10 @@ internal sealed class CompilerOptions
 
     // 단계 보고 출력 경로다(--phase-report, Docs/Design/BuildReuse 2.8절). 실패한 실행에서도 쓴다.
     public string? PhaseReport { get; init; }
+
+    // 앞단 모델 덤프 디렉터리다(--frontend-dump — Docs/Design/ReflectionHeaderParser.ko.md HP2·HP5). 있으면 규칙 검증 전 모델을
+    // <디렉터리>/<모듈>.<앞단>.json에 쓴다(진단 자료 — 생성물에 영향 없음).
+    public string? FrontEndDump { get; init; }
 
     public List<string> Imports { get; } = [];
 
@@ -148,7 +153,7 @@ internal sealed class CompilerOptions
             string key = equals < 0 ? argument : argument[..equals];
             if (key is not ("--module" or "--input" or "--include" or "--private" or "--output-root" or "--descriptor" or "--binding-schema" or "--import" or
                 "--compiler" or "--include-dir" or "--clang-arg" or "--identity-manifest" or "--identity-inventory" or "--jobs" or "--definitions-header" or
-                "--clang-format" or "--dependency-record" or "--phase-report"))
+                "--clang-format" or "--dependency-record" or "--phase-report" or "--frontend-dump"))
             {
                 throw new MetadataException($"unknown option {key}", "RMC1000", "Use --module, paired --input/--include, --output-root, --descriptor and documented optional arguments.");
             }
@@ -369,6 +374,7 @@ internal sealed class CompilerOptions
             ClangFormat = clangFormat,
             DependencyRecord = single.TryGetValue("--dependency-record", out string? recordText) ? Path.GetFullPath(recordText) : null,
             PhaseReport = single.TryGetValue("--phase-report", out string? reportText) ? Path.GetFullPath(reportText) : null,
+            FrontEndDump = single.TryGetValue("--frontend-dump", out string? dumpText) ? Path.GetFullPath(dumpText) : null,
             Module = module,
             Inputs = pairs,
             OutputRoot = outputRoot,

@@ -31,9 +31,10 @@ inline constexpr uint32 TextureNuggetMaxMips = 32;
 
 // 처리기 정체성이다(출력 배치 — 값·머리 형식·플랫폼 데이터 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
 // 버전 2: 상주 꼬리 mip 16 byte 정렬(2026-11-25 A5k — RenderBase 6.5절).
+// 버전 4: BC 상주 꼬리 규칙·OnlyFirstMip 단일 mip(AssetSystem 12.5.1절 7 SC1·SC2).
 inline constexpr NuggetProcessorId TextureCookProcessorId{
     Guid{0x524f434b54455843ull, 0x0000000000000001ull},
-    Guid{0x524f434b54455856ull, 0x0000000000000003ull}};
+    Guid{0x524f434b54455856ull, 0x0000000000000004ull}};
 
 // 텍스처 쿠킹 패키지 bulk 정렬의 하한이다(스트리밍 mip bulk·tailBulk 시작 4 KiB — 렌더 요구,
 // RenderBase 6.5절, AssetSystem 12.14절 A5j3). 프로파일 정렬이 더 크면 그것을 쓴다.
@@ -85,9 +86,18 @@ ROCKS_TEXTURETOOLS_API Result<void> WriteTextureNuggetHeader(const TextureBuildO
 ROCKS_TEXTURETOOLS_API Result<void> ReadTextureNuggetHeader(Span<const uint8> bytes,
                                                             TextureNuggetHeader& out) noexcept;
 
-// 상주 꼬리 mip 수 R이다(12.5.1절 2번 — 비압축이라 블록 규칙·형식 mip tail이 없다): 비스트리밍
-// (streaming false)이거나 numMips ≤ 1이면 numMips, 아니면 min(numMips, TextureMinResidentMipCount).
-ROCKS_TEXTURETOOLS_API uint32 TextureResidentTailMips(uint32 numMips, bool streaming) noexcept;
+// 상주 꼬리 mip 수 R이다(12.5.1절 2번 — UE GetNumNonStreamingMipsDirect, 형식 mip tail은 0):
+// 비스트리밍(streaming false)이거나 numMips ≤ 1이면 numMips, 아니면 min(numMips,
+// TextureMinResidentMipCount). BC 형식(PixelFormatInfo::topLevelBlockAligned)은 쿠킹 상위 크기
+// topX· topY가 2의 거듭제곱이면 max(R, numMips − floor(log2(topX / 4)), numMips − floor(log2(topY /
+// 4))), 아니면 numMips다(가장 작은 스트리밍 mip도 4×4 블록 배수).
+//
+// 사용 예:
+//   const uint32 resident = TextureResidentTailMips(12, true, graphics::PixelFormat::BC1Unorm,
+//                                                   2048, 16); // 10
+ROCKS_TEXTURETOOLS_API uint32 TextureResidentTailMips(uint32 numMips, bool streaming,
+                                                      graphics::PixelFormat pixelFormat,
+                                                      uint32 topX, uint32 topY) noexcept;
 
 // 쿠킹 샘플러 필터다(12.14절 8번): 텍스처 filter가 Default면 그룹 MinMagFilter·MipFilter 조합(UE
 // SetupGroup), 아니면 Nearest → Point, Bilinear → Bilinear, Trilinear → Trilinear.

@@ -143,8 +143,8 @@ enum class CookConfigField : uint8 {
     NeverCook,
     PrimaryAssetType,
     PrimaryAssetDirectory,
-    // 텍스처 LOD 그룹(index = 그룹 값 — Min > Max·음수 크기·음수 maxAniso·계약
-    // mipGen·OnlyFirstMip).
+    // 텍스처 LOD 그룹(index = 그룹 값 — Min > Max·음수 크기·음수 maxAniso·mipGen
+    // FromTextureGroup).
     TextureLodGroup,
     // 셰이더 칸(10.3절 1항 — TargetProfileField와 같은 뜻).
     GraphicsBackends,

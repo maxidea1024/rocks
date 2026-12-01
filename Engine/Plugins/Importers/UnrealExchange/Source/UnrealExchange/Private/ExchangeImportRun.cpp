@@ -170,6 +170,12 @@ Result<void> RunMember(const ExchangeRunInput& input, uint32 member, Array<Asset
         }
 
         FailOutcome(outcome, FirstErrorSince(diagnostics, before, member), imported.Error());
+        // Rocks가 아직 받지 못하는 내용(Unsupported)은 건너뜀이다 — 진단은 남고, 이 에셋을
+        // 가리키는 에셋은 건너뛴 대상 규칙을 따른다(10.5절 8번, UnrealExchange 개정 36).
+        if (imported.Error() == ErrorCode::Unsupported) {
+            outcome.state = ExchangeOutcomeState::Skipped;
+        }
+
         return Result<void>::Success();
     }
 

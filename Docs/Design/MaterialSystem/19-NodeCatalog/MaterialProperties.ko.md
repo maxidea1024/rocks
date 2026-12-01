@@ -30,7 +30,7 @@
 | `NaniteOverrideMaterial` | 499 | `virtualizedGeometryOverride` | 필드 + TODO | MPQ-VirtualizedGeometry |
 | `DisplacementScaling` | 502 | `traits.displacement.magnitude`·`center` | 필드 + TODO | MPQ-VirtualizedGeometry(displacement를 쓰는 pass) |
 | `DisplacementFadeRange` | 505 | `traits.displacement.fadeStartSizePixels`·`fadeEndSizePixels` | 필드 + TODO | MPQ-VirtualizedGeometry |
-| `ShadingModel` | 510 | — | 다른 곳 | 고전 단일 shading model 값. Rocks는 Surface 그래프가 정한다(MD1). UE 변환은 SurfaceFromShadingModel로 옮긴다 |
+| `ShadingModel` | 510 | `traits.shadingModel` | 구현 | 고전 단일 shading model 값. Rocks는 Surface 그래프가 정하고(MD1, UE 변환은 SurfaceFromShadingModel로 옮긴다), 이 칸은 속성 집합 머티리얼 숨은 변환의 shading model이다(6.12절 개정 58 — UXR18) |
 | `bCastDynamicShadowAsMasked` | 515 | `traits.castDynamicShadowAsMasked` | 필드(효과는 Renderer) | Renderer 그림자 pass |
 | `ShadingModels` | 519 | — | 다른 곳 | 번역 결과(MATERIAL_SHADING_MODELS)로 계산 |
 | `UsedShadingModels` | 524 | — | 다른 곳 | 에디터 표시용 계산값 |

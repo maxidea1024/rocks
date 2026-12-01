@@ -44,6 +44,10 @@ struct MaterialTraitsDesc {
     ROCKS_PROPERTY() bool roughnessTracking = true;
     // 엔진 기본 머티리얼(11.3절)이라 모든 사용 대상을 쿠킹한다(UE bUsedAsSpecialEngineMaterial).
     ROCKS_PROPERTY() bool engineDefaultMaterial = false;
+    // 속성 집합 머티리얼(useMaterialAttributes) 숨은 변환의 shading model이다(UE
+    // UMaterial::ShadingModel — ShadingModel 속성 칸이 없을 때, 6.12절 개정 58). 일반 그래프는
+    // Surface 그래프가 정하므로 쓰지 않는다.
+    ROCKS_PROPERTY() ShadingModelPreset shadingModel = ShadingModelPreset::DefaultLit;
     // Masked를 불투명으로 가정해도 되는가(UE bCanMaskedBeAssumedOpaque).
     ROCKS_PROPERTY() bool maskedAssumedOpaque = false;
     ROCKS_PROPERTY() bool ditherOpacityMask = false;

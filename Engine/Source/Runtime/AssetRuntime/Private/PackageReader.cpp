@@ -762,10 +762,12 @@ Result<void> ReadBulkIndex(Span<const uint8> bytes, PackageContents& contents) n
     return Result<void>::Success();
 }
 
-// Sidecar 섹션을 읽는다(AS 20.1 4): { fileBytes u64, sha256, hashBlockBytes u32, hashCount u32,
-// 블록 SHA-256 × hashCount }. 크기 = 48 + 32 × hashCount, hashBlockBytes는 4 KiB–1 MiB의 2의
-// 거듭제곱, hashCount = ceil(fileBytes / hashBlockBytes), fileBytes는 머리보다 크다.
-Result<void> ReadSidecarSection(Span<const uint8> bytes, PackageContents& contents) noexcept {
+// Sidecar·OptionalSidecar 섹션을 읽는다(AS 20.1 4·21.1 3): { fileBytes u64, sha256, hashBlockBytes
+// u32, hashCount u32, 블록 SHA-256 × hashCount }. 크기 = 48 + 32 × hashCount, hashBlockBytes는 4
+// KiB–1 MiB의 2의 거듭제곱, hashCount = ceil(fileBytes / hashBlockBytes), fileBytes는 머리보다
+// 크다.
+Result<void> ReadSidecarSection(Span<const uint8> bytes, PackageSidecarInfo& info,
+                                Array<Sha256Digest>& blocks) noexcept {
     if (bytes.Size() < SidecarSectionFixedBytes) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -781,37 +783,40 @@ Result<void> ReadSidecarSection(Span<const uint8> bytes, PackageContents& conten
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    if (auto sized = contents.sidecarBlocks.TryResize(count); !sized) {
+    if (auto sized = blocks.TryResize(count); !sized) {
         return sized;
     }
 
     for (usize byte = 0; byte < Sha256Digest::Bytes; ++byte) {
-        contents.sidecar.sha256.bytes[byte] = bytes[8 + byte];
+        info.sha256.bytes[byte] = bytes[8 + byte];
     }
 
     for (uint32 block = 0; block < count; ++block) {
         const uint8* digest =
             bytes.Data() + SidecarSectionFixedBytes + usize{Sha256Digest::Bytes} * block;
         for (usize byte = 0; byte < Sha256Digest::Bytes; ++byte) {
-            contents.sidecarBlocks[block].bytes[byte] = digest[byte];
+            blocks[block].bytes[byte] = digest[byte];
         }
     }
 
-    contents.sidecar.fileBytes = fileBytes;
-    contents.sidecar.hashBlockBytes = blockBytes;
-    contents.sidecar.blockHashes = contents.sidecarBlocks.View();
+    info.fileBytes = fileBytes;
+    info.hashBlockBytes = blockBytes;
+    info.blockHashes = blocks.View();
     return Result<void>::Success();
 }
 
 } // namespace
 
-SidecarHeaderExpectation ExpectedSidecarHeader(const PackageContents& contents) noexcept {
+SidecarHeaderExpectation ExpectedSidecarHeader(const PackageContents& contents,
+                                               SidecarKind kind) noexcept {
     SidecarHeaderExpectation expected;
+    expected.kind = kind;
     expected.bulkAlignment = contents.header.bulkAlignment;
     expected.asset = contents.header.assetId;
-    expected.fileBytes = contents.sidecarPresent ? contents.sidecar.fileBytes : 0;
+    expected.fileBytes = SidecarPresent(contents, kind) ? SidecarInfo(contents, kind).fileBytes : 0;
+    const uint32 flag = static_cast<uint32>(SidecarEntryFlag(kind));
     for (const PackageBulkEntry& entry : contents.bulkEntries) {
-        if ((entry.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) != 0) {
+        if ((entry.flags & flag) != 0) {
             ++expected.entryCount;
         }
     }
@@ -836,8 +841,10 @@ Result<void> ReadSidecarHeader(Span<const uint8> header,
 
     const uint8* bytes = header.Data();
     bool same = Crc32(header.Slice(0, CrcOffset)) == LoadLittleEndian<uint32>(bytes + CrcOffset);
+    const uint8* magic =
+        expected.kind == SidecarKind::Optional ? OptionalSidecarMagic : SidecarMagic;
     for (usize index = 0; index < sizeof(SidecarMagic); ++index) {
-        same = same && bytes[index] == SidecarMagic[index];
+        same = same && bytes[index] == magic[index];
     }
 
     same = same && LoadLittleEndian<uint16>(bytes + VersionOffset) == SidecarFormatVersion &&
@@ -863,29 +870,35 @@ Result<void> ValidateBulkLayout(const PackageContents& contents, uint64 bulkByte
     const uint64 alignment = contents.header.bulkAlignment;
     const bool cooked = contents.header.kind == PackageKind::Cooked;
     constexpr uint32 Sidecar = static_cast<uint32>(BulkEntryFlags::Sidecar);
+    constexpr uint32 Optional = static_cast<uint32>(BulkEntryFlags::Optional);
     uint64 end = 0;
-    uint64 sidecarEnd = SidecarHeaderBytes;
+    // 파일 종류마다 다음 entry 위치와 수다(AS 21.1 3 — 세 공간은 따로 잇는다).
+    uint64 sidecarEnd[SidecarKindCount] = {SidecarHeaderBytes, SidecarHeaderBytes};
+    usize streamed[SidecarKindCount] = {0, 0};
     usize packaged = 0;
-    usize streamed = 0;
     for (usize index = 0; index < contents.bulkEntries.Size(); ++index) {
         const PackageBulkEntry& entry = contents.bulkEntries[index];
-        const bool inSidecar = (entry.flags & Sidecar) != 0;
+        const bool outside = IsBulkOutsidePackage(entry.flags);
         if (entry.bulkId != index + 1 || (entry.flags & ~BulkEntryFlagsMask) != 0 ||
             (cooked && (entry.flags & static_cast<uint32>(BulkEntryFlags::EditorOnly)) != 0) ||
-            (inSidecar && (!cooked || entry.codec != BulkCodec::None)) ||
+            ((entry.flags & Sidecar) != 0 && (entry.flags & Optional) != 0) ||
+            (outside && (!cooked || entry.codec != BulkCodec::None)) ||
             (entry.codec == BulkCodec::None && entry.storedBytes != entry.rawBytes)) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
-        if (inSidecar) {
-            const uint64 limit = contents.sidecarPresent ? contents.sidecar.fileBytes : 0;
-            if (entry.offset != AlignUp(sidecarEnd, alignment) || entry.offset > limit ||
+        if (outside) {
+            const SidecarKind kind = BulkSidecarKind(entry.flags);
+            const usize file = static_cast<usize>(kind);
+            const uint64 limit =
+                SidecarPresent(contents, kind) ? SidecarInfo(contents, kind).fileBytes : 0;
+            if (entry.offset != AlignUp(sidecarEnd[file], alignment) || entry.offset > limit ||
                 entry.storedBytes > limit - entry.offset) {
                 return Result<void>::Failure(ErrorCode::CorruptData);
             }
 
-            sidecarEnd = entry.offset + entry.storedBytes;
-            ++streamed;
+            sidecarEnd[file] = entry.offset + entry.storedBytes;
+            ++streamed[file];
             continue;
         }
 
@@ -899,10 +912,16 @@ Result<void> ValidateBulkLayout(const PackageContents& contents, uint64 bulkByte
         ++packaged;
     }
 
-    if (end != bulkBytes || contents.bulkSectionPresent != (packaged != 0) ||
-        contents.sidecarPresent != (streamed != 0) ||
-        (streamed != 0 && sidecarEnd != contents.sidecar.fileBytes)) {
+    if (end != bulkBytes || contents.bulkSectionPresent != (packaged != 0)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    for (uint32 file = 0; file < SidecarKindCount; ++file) {
+        const SidecarKind kind = static_cast<SidecarKind>(file);
+        if (SidecarPresent(contents, kind) != (streamed[file] != 0) ||
+            (streamed[file] != 0 && sidecarEnd[file] != SidecarInfo(contents, kind).fileBytes)) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
     }
 
     return Result<void>::Success();
@@ -920,7 +939,7 @@ Result<uint64> ValidateBulk(const PackageContents& contents) noexcept {
 
     uint64 end = 0;
     for (const PackageBulkEntry& entry : contents.bulkEntries) {
-        if ((entry.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) != 0) {
+        if (IsBulkOutsidePackage(entry.flags)) {
             continue;
         }
 
@@ -1241,6 +1260,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ParameterKindConflict";
     case AssetDiagnosticCode::ParameterIdCollision:
         return "ParameterIdCollision";
+    case AssetDiagnosticCode::OnlyFirstMipIgnored:
+        return "OnlyFirstMipIgnored";
     }
 
     return "Unknown";
@@ -1267,6 +1288,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::UntranslatedMaterialNode:
     case AssetDiagnosticCode::ParameterDefaultConflict:
     case AssetDiagnosticCode::ParameterIdCollision:
+    case AssetDiagnosticCode::OnlyFirstMipIgnored:
     case AssetDiagnosticCode::NotDurable:
     case AssetDiagnosticCode::NonFiniteAttribute:
     case AssetDiagnosticCode::UvOutOfRange:
@@ -1566,8 +1588,11 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
         !present[SectionKindValue(PackageSectionKind::Objects)] ||
         present[SectionKindValue(PackageSectionKind::BulkIndex)] !=
             (present[SectionKindValue(PackageSectionKind::Bulk)] ||
-             present[SectionKindValue(PackageSectionKind::Sidecar)]) ||
+             present[SectionKindValue(PackageSectionKind::Sidecar)] ||
+             present[SectionKindValue(PackageSectionKind::OptionalSidecar)]) ||
         (present[SectionKindValue(PackageSectionKind::Sidecar)] &&
+         (!cooked || !present[SectionKindValue(PackageSectionKind::BulkIndex)])) ||
+        (present[SectionKindValue(PackageSectionKind::OptionalSidecar)] &&
          (!cooked || !present[SectionKindValue(PackageSectionKind::BulkIndex)])) ||
         (cooked && (present[SectionKindValue(PackageSectionKind::ImportRecord)] ||
                     present[SectionKindValue(PackageSectionKind::Tags)]))) {
@@ -1576,6 +1601,8 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
 
     contents.bulkSectionPresent = present[SectionKindValue(PackageSectionKind::Bulk)];
     contents.sidecarPresent = present[SectionKindValue(PackageSectionKind::Sidecar)];
+    contents.optionalSidecarPresent =
+        present[SectionKindValue(PackageSectionKind::OptionalSidecar)];
 
     // 4. 섹션별: 모르는 종류·flags·schemaVersion·CRC·내용.
     for (const PackageSectionEntry& entry : contents.sections) {
@@ -1667,7 +1694,11 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
             read = ReadBulkIndex(bytes, contents);
             break;
         case PackageSectionKind::Sidecar:
-            read = ReadSidecarSection(bytes, contents);
+            read = ReadSidecarSection(bytes, contents.sidecar, contents.sidecarBlocks);
+            break;
+        case PackageSectionKind::OptionalSidecar:
+            read =
+                ReadSidecarSection(bytes, contents.optionalSidecar, contents.optionalSidecarBlocks);
             break;
         }
 
@@ -1920,8 +1951,9 @@ Result<void> DecodePackageBulk(const PackageContents& contents, Array<uint8>& ou
     const uint32 section = SectionKindValue(PackageSectionKind::Bulk);
     uint64 total = 0;
     for (const PackageBulkEntry& entry : contents.bulkEntries) {
-        // 스트리밍 bulk(sidecar)는 풀지 않고 상주 예산에도 넣지 않는다(AS 20.1 7).
-        if ((entry.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) != 0) {
+        // 패키지 밖 bulk(sidecar·선택 sidecar)는 풀지 않고 상주 예산에도 넣지 않는다(AS 20.1 7·21.1
+        // 5).
+        if (IsBulkOutsidePackage(entry.flags)) {
             continue;
         }
 
@@ -1951,10 +1983,11 @@ Result<void> DecodePackageBulk(const PackageContents& contents, Array<uint8>& ou
 
     usize cursor = baseBytes;
     for (const PackageBulkEntry& entry : contents.bulkEntries) {
-        if ((entry.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) != 0) {
+        if (IsBulkOutsidePackage(entry.flags)) {
             PackageBulkSlot slot{entry.offset, entry.rawBytes, entry.sha256};
             slot.streamed = true;
             slot.crc32 = entry.crc32;
+            slot.file = BulkSidecarKind(entry.flags);
             (void)slots.TryPushBack(slot);
             continue;
         }
@@ -2144,8 +2177,8 @@ Result<void> VerifyPackageFile(Allocator& allocator, PackageRangeReader& reader,
 
     uint64 entryEnd = 0;
     for (const PackageBulkEntry& entry : contents.bulkEntries) {
-        // sidecar entry 내용은 sidecar 파일에 있다(블록 해시·검증 명령이 본다).
-        if ((entry.flags & static_cast<uint32>(BulkEntryFlags::Sidecar)) != 0) {
+        // 패키지 밖 entry 내용은 sidecar 파일에 있다(블록 해시·검증 명령이 본다).
+        if (IsBulkOutsidePackage(entry.flags)) {
             continue;
         }
 
@@ -2171,14 +2204,15 @@ Result<void> VerifyPackageFile(Allocator& allocator, PackageRangeReader& reader,
 }
 
 Result<void> VerifySidecarFile(PackageRangeReader& reader, const PackageContents& contents,
-                               Span<uint8> scratch, AssetDiagnostic* failure) noexcept {
-    if (scratch.IsEmpty() || !contents.sidecarPresent) {
+                               Span<uint8> scratch, AssetDiagnostic* failure,
+                               SidecarKind kind) noexcept {
+    if (scratch.IsEmpty() || !SidecarPresent(contents, kind)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const AssetId asset = contents.header.assetId;
-    const uint32 section = SectionKindValue(PackageSectionKind::Sidecar);
-    const PackageSidecarInfo& sidecar = contents.sidecar;
+    const uint32 section = SectionKindValue(SidecarSectionKind(kind));
+    const PackageSidecarInfo& sidecar = SidecarInfo(contents, kind);
     if (reader.FileBytes() != sidecar.fileBytes) {
         return Corrupt<void>(failure, asset, section, 0);
     }
@@ -2190,7 +2224,7 @@ Result<void> VerifySidecarFile(PackageRangeReader& reader, const PackageContents
     }
 
     if (!ReadSidecarHeader(Span<const uint8>(header, SidecarHeaderBytes),
-                           ExpectedSidecarHeader(contents))) {
+                           ExpectedSidecarHeader(contents, kind))) {
         return Corrupt<void>(failure, asset, section, 0);
     }
 

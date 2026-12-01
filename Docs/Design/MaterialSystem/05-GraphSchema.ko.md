@@ -66,7 +66,7 @@
 | V5 | 영역·블렌드 모드가 허용하지 않는 출력 핀 연결(예: Opaque의 Opacity) | 번역. 연결은 경고로 남기고 IR에서 버린다 |
 | V6 | 렌더 경로·pass·형식이 제공하지 않는 입력·기능 사용(예: Forward+에서 GBuffer 읽기, 불투명에서 scene color 읽기, GLES Deferred에서 GBufferD가 필요한 shading model) | 번역(capability 검사, 계획 14.7절, Renderer 14.2·14.6절) |
 | V7 | static 입력에 비static 값 연결 | 번역 |
-| V8 | 파라미터 이름 충돌(같은 scope에서 같은 이름·다른 종류) | 번역 |
+| V8 | 파라미터 이름 충돌(같은 scope에서 같은 이름·다른 파라미터 종류 — 종류는 노드 정의 파라미터 값 hook의 `MaterialParameterType`(UE `EMaterialParameterType`)이라 TextureObjectParameter와 TextureSampleParameter2D, ScalarParameter와 CurveAtlasRowParameter는 같은 종류다. 파라미터 표지 노드는 모두 hook을 가진다(카탈로그 등록 검사). 속성이 손상된 노드는 비교하지 않고 그 lowering이 진단한다 — 개정 58, 교환 UXR16) | 번역 |
 | V9 | 텍스처·샘플러 수, 보간 벡터 수, 상수 블록 크기, 컬렉션 수의 형식·pass 예산 초과(7.4절 4항·13절, (pass, 퍼뮤테이션, 형식)별 텍스처 예산은 Renderer 7.4절) | 번역(프로필 형식마다 진단)·job(형식별 상한, 넘는 형식만 쿠킹 오류) |
 | V10 | 텍스처 샘플 종류와 텍스처 설정 불일치(예: sRGB 텍스처를 `Normal`로 샘플) | 번역. 텍스처 메타데이터는 진단용으로만 읽고 키에 넣지 않는다 |
 | V11 | NaN·Inf 상수 금지 | 연결·번역 |

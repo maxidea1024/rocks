@@ -47,6 +47,7 @@ struct StaticMeshLoadInfo {
         deferredCylinders = 0;
         triangles.Reset();
         deferredTriangles = TriangleMeshDeferral::None;
+        doubleSidedGeometry = false;
         defaultCollision.Reset();
     }
 
@@ -65,6 +66,8 @@ struct StaticMeshLoadInfo {
     SharedPtr<TriangleMeshData> triangles;
     // 삼각형을 미룬 이유다(None이면 미루지 않았다).
     TriangleMeshDeferral deferredTriangles = TriangleMeshDeferral::None;
+    // 삼각형을 양면으로 다룬다(StaticMesh doubleSidedGeometry — 7.1.29절 PH6d2).
+    bool doubleSidedGeometry = false;
     // 아직 원소로 만들지 않는 형상 수다(convex — Release 구성은 쿠킹 형상 PH6e 전까지, 실린더 —
     // CY2). 넣은 뒤 Warning을 남긴다.
     usize deferredConvexes = 0;

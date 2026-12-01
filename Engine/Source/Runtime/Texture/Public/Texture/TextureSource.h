@@ -110,6 +110,36 @@ struct TextureSamplerSettings {
     TextureBorderColor borderColor = TextureBorderColor::TransparentBlack;
 };
 
+// 런타임 스트리밍이 TargetProfile 없이 상주 범위를 정하는 LOD 그룹 값이다(AssetSystem 12.5.1절 7
+// SC3 — 쿠킹이 그룹에서 복사한다, UE FTextureLODGroup 같은 이름 칸). 해석은 런타임 몫이다(UE
+// SetupGroup: 에디터가 아니면 메모리 등급 값이 0보다 클 때 LODBias·MaxLODSize를 바꾸고, 품질 등급
+// 상한을 쓴다 — TextureLODSettings.cpp 55–104). 쿠킹 편향·최대 크기는 이미 mip에 반영되어 있다
+// (lodBias·maxLodSize는 쿠킹이 쓴 그룹 값 — 등급 값과의 차이를 런타임이 잴 때 쓴다).
+ROCKS_STRUCT()
+struct TextureStreamingMeta {
+    ROCKS_GENERATED_BODY()
+
+    // 스트리밍할 수 있는 mip 수(−1 = 전부)와 높은 로드 우선순위다.
+    ROCKS_PROPERTY() int32 numStreamedMips = -1;
+    ROCKS_PROPERTY() bool highPriorityLoad = false;
+    // 쿠킹이 쓴 그룹 LODBias·MaxLODSize다.
+    ROCKS_PROPERTY() int32 lodBias = 0;
+    ROCKS_PROPERTY() int32 maxLodSize = 0;
+    // 장치 메모리 등급 Smaller·Smallest 값이다(0 이하 = 없음 — UE 기본 −1).
+    ROCKS_PROPERTY() int32 lodBiasSmaller = -1;
+    ROCKS_PROPERTY() int32 lodBiasSmallest = -1;
+    ROCKS_PROPERTY() int32 maxLodSizeSmaller = -1;
+    ROCKS_PROPERTY() int32 maxLodSizeSmallest = -1;
+    // 품질 등급 Low·Medium·High·Epic 상한이다(−1 = 없음).
+    ROCKS_PROPERTY() int32 maxLodSizeLow = -1;
+    ROCKS_PROPERTY() int32 maxLodSizeMedium = -1;
+    ROCKS_PROPERTY() int32 maxLodSizeHigh = -1;
+    ROCKS_PROPERTY() int32 maxLodSizeEpic = -1;
+    // 선택 payload(선택 sidecar)에 둔 위 mip 수다(AssetSystem 21.1 7 — mip [0, 이 값)는 Package의
+    // 선택 payload 가용 상태가 Available일 때만 읽을 수 있다, UE NumNonOptionalMips의 나머지).
+    ROCKS_PROPERTY() uint32 numOptionalMips = 0;
+};
+
 // 쿠킹 데이터다(UE FTexturePlatformData 대응 — 12.1절). 쿠킹 처리기(A5j)가 채우고 에디터
 // 패키지에서는 기본값이라 차이 저장이 생략한다. PixelFormat은 GraphicsTypes PixelFormat 번호다(저장
 // 형식 — 번호를 바꾸지 않는다, 12.8절). 검증 hook은 PixelFormat이 0(아직 없음)이거나 알려진 비압축
@@ -140,6 +170,7 @@ struct TexturePlatformData {
     ROCKS_PROPERTY() BulkDataRef tailBulk;
     ROCKS_PROPERTY() uint32 residentTailMips = 0;
     ROCKS_PROPERTY() TextureSamplerSettings sampler;
+    ROCKS_PROPERTY() TextureStreamingMeta streaming;
 };
 
 } // namespace rocks

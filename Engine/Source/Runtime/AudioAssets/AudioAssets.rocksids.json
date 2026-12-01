@@ -94,6 +94,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AttenuationSettings::customReverbSendCurve",
+      "id": "4a5011e971ef4c5e84cb659e25b54381",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AttenuationSettings::enableBusSends",
       "id": "fc6a715abc224b818571ab1b36d33cca",
       "aliases": [],
@@ -124,6 +131,13 @@
       "kind": "field",
       "name": "rocks::AttenuationSettings::enablePriorityAttenuation",
       "id": "12247745b9554aa48c231823aebc1ba5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttenuationSettings::enableReverbSend",
+      "id": "10e312ea6fa947b58a4c3ab2a05aa280",
       "aliases": [],
       "retired": false
     },
@@ -222,6 +236,13 @@
       "kind": "field",
       "name": "rocks::AttenuationSettings::manualPriorityAttenuation",
       "id": "718f900dc558474286fcb5326d9b5823",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttenuationSettings::manualReverbSendLevel",
+      "id": "11eac71c5b75420f8785d20c1fef8288",
       "aliases": [],
       "retired": false
     },
@@ -348,6 +369,41 @@
       "kind": "field",
       "name": "rocks::AttenuationSettings::priorityAttenuationMin",
       "id": "387b46eb8c454ecf946504e4370c4d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttenuationSettings::reverbDistanceMax",
+      "id": "00e2cf5d5536494e9fb02e5a22780c55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttenuationSettings::reverbDistanceMin",
+      "id": "d64431a7da134c60ac1d11890d3b5ae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttenuationSettings::reverbSendMethod",
+      "id": "4920f07965be40739c5783e0e816efc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttenuationSettings::reverbWetLevelMax",
+      "id": "be0a86008a1c4dac93c4e86887c8e0e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttenuationSettings::reverbWetLevelMin",
+      "id": "d690a3ffa2d84a288d5a8105fe43441e",
       "aliases": [],
       "retired": false
     },
@@ -934,6 +990,104 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ReverbPreset::airAbsorptionGainHf",
+      "id": "fc3b28244cff48d99a3e720cd4becc4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::bypassEarlyReflections",
+      "id": "052f55070c6f4003a52e6fdb71479e60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::bypassLateReflections",
+      "id": "0b098b2cda9b4e2eb70ebd2e6bf2a194",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::decayHfRatio",
+      "id": "ee106e1db59947b2aacdd439736b7bf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::decayTime",
+      "id": "971411ba41c84dd5979e1dcbcc493aac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::density",
+      "id": "00906cebada64cb597d9f1071455f02c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::diffusion",
+      "id": "26b9eef3194b4d37af235183b707fab0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::gain",
+      "id": "acb78639e81e4b7484e0dd35c2637925",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::gainHf",
+      "id": "b620f5d3cf384d1a925e1ddcae2bde6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::kind",
+      "id": "69b8ff83dda044d3a53a404872bf2f0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::lateDelay",
+      "id": "87196331dc1043819043dc64d76ce0a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::lateGain",
+      "id": "552f3e985a1149ee83f3ee3353246d74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::reflectionsDelay",
+      "id": "28283834e18940b7a6a5f7fdf0d569b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::reflectionsGain",
+      "id": "78eac780e9b9461b8a95ca414a9a5d1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundCategory::alwaysPlay",
       "id": "cd653a2ea3b0471aa22a8ff2ff6d3633",
       "aliases": [],
@@ -941,8 +1095,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundCategory::applyAmbientVolumes",
+      "id": "fb6c6436a48d41269cd0e978edda5c1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundCategory::attenuationDistanceScale",
       "id": "7f1be2976a9a4c51ae0828ebc5a1a0b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundCategory::default2DReverbSendAmount",
+      "id": "5db21a5563f246458acba91a90a1b664",
       "aliases": [],
       "retired": false
     },
@@ -999,6 +1167,13 @@
       "kind": "field",
       "name": "rocks::SoundCategory::pitch",
       "id": "ed4515bde3324b5ea69c6e69ffec4764",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundCategory::reverb",
+      "id": "ace549fcd3304bd5a9305b50f1b502bb",
       "aliases": [],
       "retired": false
     },
@@ -1566,6 +1741,27 @@
       "kind": "type",
       "name": "rocks::MixSnapshot",
       "id": "96978f8b73c14e87b9c0bba0f5f538ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ReverbPreset",
+      "id": "2236717299644d8e976579d4c2038193",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ReverbPresetKind",
+      "id": "d54ae86e11514856a76d890c50099139",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ReverbSendMethod",
+      "id": "6172e45a3ff44a4aa2fae7eac1159753",
       "aliases": [],
       "retired": false
     },

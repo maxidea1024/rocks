@@ -46,11 +46,11 @@ internal sealed partial class ClangAstParser
                     }
                 }
 
-                // ROCKS_CLASS·ROCKS_STRUCT 마커는 같은 규칙으로 바로 뒤의 완전한 class/struct 정의에 결합한다. 한
-                // 레코드에는 둘 중 하나만 붙는다.
-                foreach (PrefixMarker kind in new[] { PrefixMarker.Class, PrefixMarker.Struct })
+                // ROCKS_CLASS·ROCKS_STRUCT·ROCKS_INTERFACE 마커는 같은 규칙으로 바로 뒤의 완전한 class/struct 정의에 결합한다. 한
+                // 레코드에는 셋 중 하나만 붙는다.
+                foreach (PrefixMarker kind in new[] { PrefixMarker.Class, PrefixMarker.Struct, PrefixMarker.Interface })
                 {
-                    string annotation = kind == PrefixMarker.Struct ? "rocks.struct.marker" : "rocks.class.marker";
+                    string annotation = RecordMarkerAnnotation(kind);
                     string macro = PrefixSourceVerifier.Macro(kind);
                     JsonElement[] marked = Children(marker).Where(child =>
                         Annotation(child, annotation) is not null).ToArray();
@@ -70,8 +70,8 @@ internal sealed partial class ClangAstParser
                     // 마커를 겹쳐 쓰면 첫 마커의 바로 다음 선언이 다른 레코드 마커다.
                     if (index + 1 < children.Length && IsRecordMarker(children[index + 1]))
                     {
-                        throw new MetadataException($"{macro} cannot be stacked with another ROCKS_CLASS or ROCKS_STRUCT marker; a record takes exactly one",
-                            hint: "Keep exactly one ROCKS_CLASS (Object type) or ROCKS_STRUCT (value type) immediately before the definition.");
+                        throw new MetadataException($"{macro} cannot be stacked with another ROCKS_CLASS, ROCKS_STRUCT or ROCKS_INTERFACE marker; a record takes exactly one",
+                            hint: "Keep exactly one ROCKS_CLASS (Object type), ROCKS_STRUCT (value type) or ROCKS_INTERFACE immediately before the definition.");
                     }
 
                     if (index + 1 >= children.Length || Text(children[index + 1], "kind") != "CXXRecordDecl" ||
@@ -90,11 +90,12 @@ internal sealed partial class ClangAstParser
 
                     SourceSite markerSite = currentSite;
                     VerifyPrefixSource(marked[0], target, kind);
-                    PrefixBinding binding = new(Annotation(marked[0], annotation)!, markerSite, kind == PrefixMarker.Struct);
+                    PrefixBinding binding = new(Annotation(marked[0], annotation)!, markerSite, kind == PrefixMarker.Struct, kind == PrefixMarker.Interface);
                     if (!prefixClasses.TryAdd(Text(target, "id"), binding))
                     {
-                        throw new MetadataException(prefixClasses[Text(target, "id")].Struct != binding.Struct
-                            ? "a record takes either ROCKS_CLASS or ROCKS_STRUCT, not both"
+                        PrefixBinding existing = prefixClasses[Text(target, "id")];
+                        throw new MetadataException(existing.Struct != binding.Struct || existing.Interface != binding.Interface
+                            ? "a record takes one of ROCKS_CLASS, ROCKS_STRUCT or ROCKS_INTERFACE, not several"
                             : $"duplicate {macro} marker for the same record");
                     }
                 }
@@ -104,10 +105,19 @@ internal sealed partial class ClangAstParser
         }
     }
 
-    // ROCKS_CLASS·ROCKS_STRUCT 마커(마커 enum 정의)인지다.
+    // ROCKS_CLASS·ROCKS_STRUCT·ROCKS_INTERFACE 마커(마커 enum 정의)인지다.
     private static bool IsRecordMarker(JsonElement node) =>
         Text(node, "kind") == "EnumDecl" && Children(node).Any(child =>
-            Annotation(child, "rocks.class.marker") is not null || Annotation(child, "rocks.struct.marker") is not null);
+            Annotation(child, "rocks.class.marker") is not null || Annotation(child, "rocks.struct.marker") is not null ||
+            Annotation(child, "rocks.interface.marker") is not null);
+
+    // 레코드 마커 종류의 annotation 이름이다.
+    private static string RecordMarkerAnnotation(PrefixMarker kind) => kind switch
+    {
+        PrefixMarker.Struct => "rocks.struct.marker",
+        PrefixMarker.Interface => "rocks.interface.marker",
+        _ => "rocks.class.marker"
+    };
 
     private void VerifyPrefixSource(JsonElement marker, JsonElement target, PrefixMarker kind = PrefixMarker.Class)
     {

@@ -196,7 +196,7 @@ overlap은 질의 기반 장부다(5.3절 — 시뮬레이션 접촉이 아니�
 **상수.** `PenetrationPullbackDistance` 0.125 cm·`PenetrationOverlapCheckInflation` 0.1 cm(UE CVar `p.PenetrationPullbackDistance`·`p.PenetrationOverlapCheckInflation` 기본값)·`DefaultPenetrationDepth` 0.125 cm(UE 리터럴)는 이름 있는 상수다. CVar 연결은 쓰는 곳(CM12 캐릭터 이동)이 생길 때 한다.
 
 **한계.**
-- MTD는 body의 모든 하위 형상을 본다(UE는 `bTraceComplex` 거짓이면 simple 형상만 — `PhysInterface_Chaos.cpp:1114–1170`). 지금 body는 상자·구·캡슐뿐이라 같고, 메시 body(PH6 complex-as-simple)가 들어올 때 하위 형상 표지로 거른다.
+- MTD는 body의 모든 하위 형상을 본다(UE는 `bTraceComplex` 거짓이면 simple 형상만 — `PhysInterface_Chaos.cpp:1114–1170`). 지금 body는 상자·구·캡슐뿐이라 같고, 메시 body(PH6 complex-as-simple)가 들어올 때 하위 형상 표지로 거른다(PH6d2 — 7.1.29절: 단순 역할 잎만).
 - Primitive가 아닌 갱신 대상의 sweep 없는 이동은 `TeleportMode`를 자식 body에 넘기지 않는다(teleport 범위가 PrimitiveComponent 안에만 있다 — UE `InternalSetWorldLocationAndRotation`은 넘긴다). `ResolvePenetration`은 이 경로를 쓰지 않는다.
 - 음수 scale 상자의 `GetCollisionShape`는 부호 있는 반폭을 부풀려 0으로 잘린다(UE `GetScaledBoxExtent` + `Inflate`와 같다). 비균일 scale 캡슐의 질의 반경(min)과 body 반경(max)도 UE처럼 다르다.
 - UE의 `SafeMoveUpdatedComponent`·`MoveUpdatedComponentImpl`·`OverlapTest`처럼 Rocks 판도 가상이다. `OverlapTest`는 무시 목록 버퍼를 재사용해 const가 아니다.

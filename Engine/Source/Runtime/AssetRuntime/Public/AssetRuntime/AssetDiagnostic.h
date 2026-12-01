@@ -202,7 +202,10 @@ enum class AssetDiagnosticCode : uint16 {
     UntranslatedMaterialNode,
     ParameterDefaultConflict,
     ParameterKindConflict,
-    ParameterIdCollision
+    ParameterIdCollision,
+    // 텍스처 쿠킹(AssetSystem 12.5.1절 7 SC2): `MipLoadOptions` = OnlyFirstMip인 Texture2D의 쿠킹
+    // 상위 mip이 2의 거듭제곱이 아니라 mip을 줄이지 않았다(경고 — UE 쿠킹 경고와 같다).
+    OnlyFirstMipIgnored
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

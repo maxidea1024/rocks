@@ -394,6 +394,22 @@ private:
         bool routeDirty = false;
         bool distanceSends = false;
         bool routeWarned = false;
+        // 리버브(3.48.3절): 재생 옵션 reverb, 마지막 라우팅에 리버브 send가 있었는지다.
+        bool reverb = false;
+        bool reverbSend = false;
+        // 리버브 존 안팎(UE FActiveSound — AU7h2b): 질의한 위치·영역·설정, Source·지금 볼륨·LPF,
+        // 마지막 출발 frame, 리스너와 같은 영역인지(영역 send 판정)다.
+        bool interiorQueried = false;
+        Vec3d interiorPosition;
+        uint64 interiorZone = 0;
+        ZoneInteriorSettings interiorSettings;
+        bool interiorStarted = false;
+        uint64 interiorUpdate = 0;
+        float interiorSourceVolume = 1.0f;
+        float interiorSourceLowPass = MaxAttenuationFilterFrequency;
+        float interiorVolume = 1.0f;
+        float interiorLowPass = MaxAttenuationFilterFrequency;
+        bool interiorInside = true;
     };
 
     // 버스 효과 체인의 효과 하나다(AudioBusEffects.cpp — 3.47.6절). 프리셋 키·kind·delay 최대
@@ -521,6 +537,24 @@ private:
 
     struct ControlScene {
         uint32 epoch = 0;
+        // 리스너 리버브 영역(0 = 없음)과 리스너를 받았는지다(받지 않은 scene은 질의하지 않는다 —
+        // 3.48.5절, UE는 실제 리스너만).
+        uint64 reverbZone = 0;
+        bool listenerSet = false;
+        // 리스너 안팎 전환(UE FListener — AU7h2b): 적용한 영역·설정, 시작 frame과 값 넷의 끝 frame,
+        // 이번 묶음 진행률 넷이다.
+        bool interiorStarted = false;
+        uint64 interiorZone = 0;
+        ZoneInteriorSettings interiorSettings;
+        uint64 interiorStart = 0;
+        uint64 interiorVolumeEnd = 0;
+        uint64 exteriorVolumeEnd = 0;
+        uint64 interiorLowPassEnd = 0;
+        uint64 exteriorLowPassEnd = 0;
+        float interiorVolumeProgress = 1.0f;
+        float exteriorVolumeProgress = 1.0f;
+        float interiorLowPassProgress = 1.0f;
+        float exteriorLowPassProgress = 1.0f;
         Vec3d listenerPosition;
         Quatd listenerRotation = Quatd::Identity();
         // 이번 묶음에 리스너가 forceUpdateDistance보다 많이 움직였다(가상 재생을 바로 검사
@@ -790,6 +824,45 @@ private:
     void ApplyUpdateBusEffectPreset(const ControlCommand& command) noexcept;
     void UpdatePresetTable(uint64 serial, const BusEffectValue& value) noexcept;
 
+    // 장치 리버브(AudioReverb.cpp — 3.48.3절). ReverbReturn 자동 비활성 시간, bypass 지연(early
+    // 기한, late는 lateDelay + decayTime × 배수), 리버브를 늘 켜는 채널 수다.
+    static constexpr float ReverbReturnAutoDisableSeconds = 0.5f;
+    static constexpr float ReverbEarlyBypassHoldSeconds = 0.4f;
+    static constexpr float ReverbLateBypassHoldSeconds = 0.5f;
+    static constexpr uint32 MaxReverbStereoChannels = 2;
+    Result<void> RegisterReverbReturn() noexcept;
+    audio::AudioEffectHandle ReverbEffectHandle() const noexcept;
+    void ApplyReverbTarget(const ReverbSettingsValue& next, uint64 now) noexcept;
+    // 리버브 영역(AudioReverbZones.cpp — 3.48.5절).
+    struct ControlReverbZone {
+        uint64 id = 0;
+        uint32 scene = 0;
+        uint32 sceneEpoch = 0;
+        VolumeShape shape;
+        ReverbZoneRef value;
+    };
+
+    const ControlReverbZone* FindReverbZone(uint64 id) const noexcept;
+    void SortReverbZones() noexcept;
+    void ApplyReverbZoneUpdates(const ControlBatch& batch) noexcept;
+    void RemoveReverbZonesOf(uint32 scene, uint32 epoch) noexcept;
+    uint64 QueryReverbZone(uint32 scene, const Vec3d& point, uint64 current) const noexcept;
+    void SetZoneChainOverride(uint64 busKey, const BusEffectChainRef& chain,
+                              float seconds) noexcept;
+    void UpdateReverbZones(uint64 now) noexcept;
+    void ApplyListenerInterior(ControlScene& scene, const ZoneInteriorSettings& settings,
+                               uint64 now) noexcept;
+    void UpdateInterior(uint64 now) noexcept;
+    void UpdateReverb(uint64 now) noexcept;
+    // distanceDependent는 거리 방법이라 묶음마다 다시 볼지다(양이 0이어도).
+    float ReverbSendLevelFor(const Record& record, bool& distanceDependent) const noexcept;
+    static audio::ReverbEffectParams InterpolateReverb(const audio::ReverbEffectParams& start,
+                                                       const audio::ReverbEffectParams& end,
+                                                       float t) noexcept;
+    static audio::ReverbEffectParams ClampReverb(audio::ReverbEffectParams value) noexcept;
+    static bool SameReverb(const audio::ReverbEffectParams& a,
+                           const audio::ReverbEffectParams& b) noexcept;
+
     Record* FindRecord(PlaybackHandle handle) noexcept;
     audio::AudioVoiceParams ParamsFor(const Record& record, uint64 frame) const noexcept;
     // startNow는 스트림 clip의 SkipToNow다(상주 clip은 무시 — 3.46.11절).
@@ -888,6 +961,39 @@ private:
     bool chainOverflowWarned_ = false;
     bool overrideTableWarned_ = false;
     bool presetTableWarned_ = false;
+    // 장치 리버브(3.48.3절): ReverbReturn 사슬·칸, 지금 목표, 전환 시작·끝·지금·게시 값, 직전 목표
+    // 프리셋(끄기 전환의 끝값), 전환 시각, bypass를 잡아 둔 단계와 기한, send 활성, multichannel.
+    MixBusRef reverbReturnRef_;
+    uint32 reverbEntry_ = NumericLimits<uint32>::Max();
+    ReverbSettingsValue reverbTarget_;
+    bool reverbHasTarget_ = false;
+    audio::ReverbEffectParams reverbStart_ = DefaultReverbPresetParams();
+    audio::ReverbEffectParams reverbEnd_ = DefaultReverbPresetParams();
+    audio::ReverbEffectParams reverbCurrent_ = DefaultReverbPresetParams();
+    audio::ReverbEffectParams reverbPublished_;
+    bool reverbPublishedValid_ = false;
+    audio::ReverbEffectParams reverbLastPreset_ = DefaultReverbPresetParams();
+    uint64 reverbEndKey_ = 0;
+    uint64 reverbStartFrame_ = 0;
+    uint32 reverbLengthFrames_ = 0;
+    bool reverbDone_ = true;
+    bool reverbEarlyHeld_ = false;
+    bool reverbLateHeld_ = false;
+    uint64 reverbEarlyDeadline_ = 0;
+    uint64 reverbLateDeadline_ = 0;
+    bool reverbActive_ = false;
+    bool reverbMultichannel_ = true;
+    // 리버브 영역(3.48.5절): 표(질의 순서로 정렬), 켠 리버브 최상위·기본 리버브 입력, 장치 영역과
+    // 그 값(효과 교체)이다.
+    Array<ControlReverbZone> reverbZones_;
+    bool reverbHasActivated_ = false;
+    ReverbSettingsValue reverbActivated_;
+    float reverbActivatedPriority_ = 0.0f;
+    ReverbSettingsValue reverbDefault_;
+    uint64 deviceZone_ = 0;
+    ReverbZoneRef deviceZoneValue_;
+    ZoneInteriorSettings defaultInterior_;
+    bool zonesMoved_ = false;
     AudioControlStats stats_;
 };
 

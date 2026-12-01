@@ -78,11 +78,14 @@ enum class PackageSectionKind : uint32 {
     Bulk = 8,
     BulkIndex = 9,
     // sidecar 파일의 정체와 블록 해시 표다(AS 20.1 4 — 쿠킹 패키지에 Sidecar bulk가 있을 때만).
-    Sidecar = 10
+    Sidecar = 10,
+    // 선택 sidecar 파일의 정체와 블록 해시 표다(AS 21.1 3 — 쿠킹 패키지에 Optional bulk가 있을
+    // 때만, 내용 배치는 Sidecar와 같다).
+    OptionalSidecar = 11
 };
 
 // 알려진 섹션 종류의 수다(1..이 값).
-inline constexpr uint32 PackageKnownSectionKinds = 10;
+inline constexpr uint32 PackageKnownSectionKinds = 11;
 
 // 섹션 표 flags 비트다. 정의되지 않은 비트는 CorruptPackage다.
 enum class PackageSectionFlags : uint32 {
@@ -137,13 +140,49 @@ enum class BulkEntryFlags : uint32 {
     EditorOnly = 1,
     // entry가 패키지가 아니라 sidecar 파일에 있다(AS 20.1 4 — 쿠킹 패키지만, codec None, offset은
     // sidecar 파일 안 위치).
-    Sidecar = 2
+    Sidecar = 2,
+    // entry가 따로 설치할 수 있는 선택 sidecar 파일에 있다(AS 21.1 3 — 쿠킹 패키지만, codec None,
+    // Sidecar와 함께 켜지 않는다, offset은 선택 sidecar 파일 안 위치).
+    Optional = 4
 };
 
-inline constexpr uint32 BulkEntryFlagsMask = 3;
+inline constexpr uint32 BulkEntryFlagsMask = 7;
+
+// sidecar 파일 종류다(AS 21.1 — 패키지마다 종류별로 하나까지).
+enum class SidecarKind : uint8 {
+    // 스트리밍 bulk sidecar(.rbsc — 패키지와 함께 늘 있어야 한다).
+    Streaming = 0,
+    // 선택 payload sidecar(.rbso — 따로 설치하며 없어도 된다).
+    Optional = 1
+};
+
+inline constexpr uint32 SidecarKindCount = 2;
+
+// entry가 패키지 밖(sidecar·선택 sidecar)에 있는지와 그 파일 종류다(Prepare·예산·Decode가 뺀다).
+constexpr bool IsBulkOutsidePackage(uint32 flags) noexcept {
+    return (flags & (static_cast<uint32>(BulkEntryFlags::Sidecar) |
+                     static_cast<uint32>(BulkEntryFlags::Optional))) != 0;
+}
+
+constexpr SidecarKind BulkSidecarKind(uint32 flags) noexcept {
+    return (flags & static_cast<uint32>(BulkEntryFlags::Optional)) != 0 ? SidecarKind::Optional
+                                                                        : SidecarKind::Streaming;
+}
+
+// 파일 종류의 BulkIndex flag·섹션 종류다.
+constexpr BulkEntryFlags SidecarEntryFlag(SidecarKind kind) noexcept {
+    return kind == SidecarKind::Optional ? BulkEntryFlags::Optional : BulkEntryFlags::Sidecar;
+}
+
+constexpr PackageSectionKind SidecarSectionKind(SidecarKind kind) noexcept {
+    return kind == SidecarKind::Optional ? PackageSectionKind::OptionalSidecar
+                                         : PackageSectionKind::Sidecar;
+}
 
 // sidecar 파일(AS 20.1 3)의 첫 4 byte다("RBSC").
 inline constexpr uint8 SidecarMagic[4] = {'R', 'B', 'S', 'C'};
+// 선택 sidecar 파일(AS 21.1 2)의 첫 4 byte다("RBSO" — 나머지 형식은 sidecar와 같다).
+inline constexpr uint8 OptionalSidecarMagic[4] = {'R', 'B', 'S', 'O'};
 // sidecar 파일 형식 판이다.
 inline constexpr uint16 SidecarFormatVersion = 1;
 // sidecar 머리 크기다: 0 magic, 4 formatVersion(u16), 6 headerBytes(u16 = 64), 8
@@ -163,6 +202,8 @@ inline constexpr uint32 SidecarSectionFixedBytes = 48;
 // sidecar 파일 머리(AS 20.1 3)에 있어야 할 값이다(ExpectedSidecarHeader가 패키지에서 만든다 — 범위
 // 읽기 손잡이는 이 값을 복사해 쥔다).
 struct SidecarHeaderExpectation {
+    // 파일 종류다(magic — RBSC·RBSO).
+    SidecarKind kind = SidecarKind::Streaming;
     uint32 bulkAlignment = 0;
     // Sidecar 항목 수다.
     uint32 entryCount = 0;
@@ -210,6 +251,7 @@ constexpr uint32 PackageSectionRequiredFlags(PackageSectionKind kind) noexcept {
     case PackageSectionKind::Objects:
     case PackageSectionKind::BulkIndex:
     case PackageSectionKind::Sidecar:
+    case PackageSectionKind::OptionalSidecar:
         return static_cast<uint32>(PackageSectionFlags::Required);
     case PackageSectionKind::Bulk:
         return static_cast<uint32>(PackageSectionFlags::Required) |
@@ -228,14 +270,16 @@ constexpr bool IsKnownPackageSection(uint32 kind) noexcept {
 }
 
 // 압축을 푼 bulk entry 하나의 위치다(raw byte 버퍼 안 offset — Package가 소유한 버퍼,
-// DecodePackageBulk). 스트리밍 bulk(sidecar — AS 20.1 7)는 풀지 않으므로 streamed가 참이고 offset은
-// sidecar 파일 안 위치, crc32는 entry 저장 CRC다(범위 읽기 손잡이가 쓴다).
+// DecodePackageBulk). 패키지 밖 bulk(sidecar·선택 sidecar — AS 20.1 7·21.1 5)는 풀지 않으므로
+// streamed가 참이고 offset은 그 파일 안 위치, file은 파일 종류, crc32는 entry 저장 CRC다(범위 읽기
+// 손잡이가 쓴다).
 struct PackageBulkSlot {
     uint64 offset = 0;
     uint64 rawBytes = 0;
     Sha256Digest sha256{};
     bool streamed = false;
     uint32 crc32 = 0;
+    SidecarKind file = SidecarKind::Streaming;
 };
 
 // 패키지 지문이다(AS 5.5절 — 헤더 + 섹션 표 byte의 SHA-256). 저장의 외부 변경 검출과 AssetIndex

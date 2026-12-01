@@ -68,6 +68,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 30(2026-12-01): PH6d2 완료(944d9abf2), PH6e를 다섯으로 나눔(7.1.30절 — PH6e1 장면 공유 형상, PH6e2 인스턴스 사이 사본 공유, PH6e3 쿠킹 형상 너겟, PH6e4 미룬 삼각형, PH6e5 `ComplexCollisionMesh`·삼각형별 물리 재질). PH6e1: hull·메시 안쪽 형상을 원천 동일성 키로 장면 안에서 공유하고 표지는 body별 `ScaledShape` 감싸기에 두며, 항목은 쓰는 body가 있는 동안 산다(2.4절 개정 — 단순 형상은 body마다).
+- 개정 29(2026-12-01): PH6d1b 완료(a17c49a49), PH6d2 구현 세부(7.1.29절 — `ComputePenetration`은 단순 역할 잎만(UE `OverlapTest` `bTraceComplex` 거짓), 단면 메시는 ray·길이 있는 sweep이 뒷면을 거르고(잎 bit 58 삼각형·59 양면, Jolt는 뒷면을 모으고 수집기가 거름) 양면 뒷면 ray 법선은 ray 쪽, overlap·MTD·길이 0 sweep은 뒷면도 겹침, `BodyShapeElement::doubleSided`·StaticMesh `doubleSidedGeometry`).
 - 개정 28(2026-12-01): PH6d1a 완료(eeb336927), PH6d1b 구현 세부(7.1.29절 — 렌더 LOD bulk의 충돌 켠 섹션 삼각형을 v0·v1 교환으로 읽기, `TriangleMeshDeferral` 미룸(Release·스트리밍·stream 없는 LOD·렌더 LOD 없음), complexity별 원소 질의 역할, `ComplexAsSimple`은 원소 운동 규칙 `BodyElementMotionRule` — Dynamic body에서만 단순 형상, 장면이 운동 전환·weld 때 적용)와 리뷰 반영.
 - 개정 27(2026-12-01): PH6c4 완료(383ca7b31), PH6d 하위 단계와 PH6d1a 구현 세부(7.1.29절 — `TriangleMeshData`·`BodyShapeElement` 질의 역할(UE SimpleCollision·ComplexCollision 표지), Jolt `MeshShape`+`ScaledShape`, `traceComplex` 잎 필터, complex 전용 잎은 시뮬레이션 안 함, 메시끼리 쌍 버림·동적 body 메시 Warning)와 리뷰 반영.
 - 개정 26(2026-12-01): PH6c3 완료(fb254c10a), PH6c4 구현 세부(7.1.28절 — Collision `BodyCollisionDefaults`·StaticMesh `defaultCollision`·`PrimitiveComponent::UseExternalCollision`(UE처럼 자기 값으로 복사, 표에 없는 이름은 Rocks 등록 규칙), 교환 세션 rocks-43이 UE 값 채우기 맡음)와 리뷰 반영. 메시 인스턴스 hull 공유는 PH6e로 옮김.

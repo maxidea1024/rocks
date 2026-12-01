@@ -1,6 +1,8 @@
 # MetaCompiler 속도 개선 계획
 
-기준일: 2026-12-01, 개정 2(교차 검증 반영 — MCS2 동치 조건을 지시문 평가로). 상태: **계획**(결정 MCD1–MCD8 권장안 확정). 구현 단계는 MCS0–MCS5이다.
+기준일: 2026-12-01, 개정 3(MCS0 측정 결과, 방향 변경 — clang AST JSON 경로를 UHT식 자체 헤더 파서로 바꾼다). 상태: MCS0 구현, MCS1·경로 정규화 기억 구현 중. 결정 MCD1–MCD9.
+
+**방향 변경(개정 3, 사용자 결정 2026-12-01).** 리플렉션 메타 생성은 UE 방식으로 간다: clang `-ast-dump=json`(번역 단위 전체 덤프 — EngineModular 모듈 합 81억 자, 그중 모듈 자기 노드는 2.8%, 1.4절)을 버리고 모듈 헤더만 읽는 자체 파서(UHT식)로 바꾸며, 의미 검사는 생성 코드의 `static_assert`·템플릿으로 본 C++ 컴파일이 한다. 설계는 별도 문서(UHT식 헤더 파서 전환)로 쓴다. 그래서 clang JSON 경로를 다듬는 **MCS2(게임 조합 생략)·MCS3(AST 해석 축소)는 하지 않는다**(5·6절은 기록으로 남긴다). 파서와 무관한 MCS1(clang-format 묶음)과, 전환 전까지 모든 세션의 빌드를 바로 줄이는 경로 정규화 기억(1.4절)은 한다. MCS4(모듈 병렬)는 새 파서 뒤에 다시 정한다.
 
 메타 단계 증분(`ROCKS_META_INCREMENTAL=on`, [빌드 결과 재사용](BuildReuse/README.ko.md) 2.7절)은 입력이 바뀌지 않은 모듈을 건너뛴다. 이 계획은 그래도 **돌아야 하는 모듈**(리플렉션 헤더나 그 의존 헤더가 바뀐 모듈, 새 작업 사본의 첫 빌드, origin 병합 직후)의 MetaCompiler 실행 자체를 줄인다. 사용자 보고: "메타컴파일 자체가 너무 오래 걸린다"(2026-12-01).
 
@@ -63,6 +65,25 @@ UE 대응: UHT는 clang을 쓰지 않고 자체 C++ 헤더 파서로 모듈 헤�
 - `TypeSchema.h`·`EditChange.h`·`Annotations.h`는 주석에서만 그 이름을 쓴다. `Compiler.h`는 두 값이 정의됐는지와 0·1인지 `#error`로만 검사한다. 두 변형(1·1과 0·0) 모두 그 조건이 거짓이라 같은 갈래(아무것도 없음)가 선택된다.
 - 그래도 돌아야 하는 14개 모듈은 실제로 `#if ROCKS_WITH_EDITOR_DATA` 블록이 있는 헤더(Material·Texture·Mesh·PerPlatform*·PackageWriter·생성 헤더 등)를 연다.
 
+### 1.4 MCS0 세부 계측(2026-12-01, 같은 작업 사본, shadow 첫 빌드 — 메타 단계 883.1초, 모듈 합 851.7초)
+
+모듈 37개의 phase report(형식 판 2) 합이다. 구간은 겹친다 — 경로 정규화(`canonicalPath`)는 `visit`·`validateAnnotationPlacement` 안에서 불린다.
+
+| 구간 | 합(초) | 내용 |
+|---|---|---|
+| `canonicalPath` | **291.2** | `CanonicalPath.Resolve` 306,955번 — 경로 구성 요소마다 파일 시스템 조회(존재·link 확인). `OwningInput`이 선언마다 모듈 입력 수만큼 부른다(`ClangAstParser.cs:441`). MaterialSchema 116,229번·114.8초 |
+| `format.processes` | 140.4 | clang-format 프로세스 1,198개 |
+| `parse.visit` + `game-parse.visit` | 98.5 + 111.0 | 선언 순회(위 경로 정규화 포함) |
+| `parse.validateAnnotationPlacement` + 게임 | 97.3 + 91.4 | annotation 위치 검사(경로 정규화 포함) |
+| `game.clang` | 54.9 | 게임 조합 clang 실행 |
+| `parse.json` + 게임 | 26.7 + 19.9 | `JsonDocument.Parse` |
+| `parse.indexLocations` + 게임 | 15.8 + 11.1 | 위치 색인 |
+| 나머지 색인·검사 | 약 25 | |
+
+- JSON 크기: 본·게임 각각 모듈 합 **81.8억 자**(UTF-16 약 16 GB), 위치가 있는 노드 112.9만 개 중 **모듈 자기 노드 3.1만 개(2.8%)**. MaterialSchema 한 모듈이 1.52억 자다.
+- 모듈 DAG 임계 경로 303.4초: CoreTypeBindings → NodeGraph → MaterialSchema → Material → Mesh → WorldIntegration.
+- 결론: 가장 큰 단일 원인은 JSON 크기가 아니라 **같은 경로를 실행마다 수십만 번 파일 시스템으로 다시 푸는 것**이었다(기억하면 거의 0). 그다음이 clang-format 프로세스와 거대 JSON 순회다. 경로 정규화는 실행마다 결과를 기억하도록 바로 고친다(MCD9). 거대 JSON 자체는 방향 변경(UHT식 파서)이 없앤다.
+
 ## 2. 원칙
 
 1. **생성물 byte 동일.** 모든 단계 전후로 EngineModular·Sandbox의 모든 생성 파일(헤더·소스·descriptor·binding schema·inventory)이 byte 단위로 같아야 한다. 진단(RMC 코드·위치·문구)도 같아야 한다. 같지 않으면 그 단계는 끝나지 않은 것이다.
@@ -84,11 +105,11 @@ UE 대응: UHT는 clang을 쓰지 않고 자체 C++ 헤더 파서로 모듈 헤�
 
 ## 4. MCS1 — clang-format 묶음 실행(format 158.8초)
 
-- MetaCompiler는 서식 전 생성물을 임시 디렉터리 `<출력 루트의 부모>/.rocks-meta-format-<guid>/`에 쓴다. 파일 이름은 경로가 아니라 순번(`000123.h`·`000124.cpp`)이다 — 확장자로 clang-format이 언어를 정하고(`--assume-filename`은 쓰지 않는다), 경로 길이가 생성물 깊이에 따라 늘지 않는다(Windows 260자 한계). 순번 → 생성물 대응은 메모리에 둔다.
+- MetaCompiler는 서식 전 생성물을 시스템 임시 디렉터리 아래 `rocks-fmt-<id>/`에 쓴다(구현 때 바꿈 — 출력 루트 옆에 두었더니 작업 사본 경로가 길어 clang-format이 260자 언저리 경로의 목록을 읽지 못하고 표준 입력으로 넘어갔다. 경로가 240자를 넘으면 실행 전에 RMC3100). 파일은 순번 디렉터리 안의 `Metadata.h`·`Metadata.cpp`다(`<임시>/000123/Metadata.h`) — 예전 표준 입력 방식의 `--assume-filename`과 같은 이름이라 서식 결과가 같고, 경로 길이가 생성물 깊이에 따라 늘지 않는다. 순번 → 생성물 대응은 메모리에 둔다.
 - 파일 목록을 `k = min(--jobs, 파일 수 / MinFilesPerFormatBatch)`(최소 1)개 묶음으로 나눠 묶음마다 `clang-format --style=file:<.clang-format> -i --files=<목록 파일>`을 동시에 띄운다. 묶음은 파일 크기 합이 고르도록 큰 파일부터 나눈다(결정적 — 크기 같으면 경로 순).
 - 서식 결과를 읽어 지금처럼 `\r\n` → `\n`으로 바꾸고 생성물 순서대로 담는다. 임시 디렉터리는 끝나면 지운다.
 - 오류: 어느 묶음이든 종료 코드가 0이 아니거나 stderr에 `warning:`이 있으면 RMC3100이다. 메시지에 clang-format stderr(순번 파일 경로가 들어 있다)를 싣고, 순번을 생성물 경로로 바꿔 함께 적는다. 결과 파일이 없거나 비면 그 생성물 이름으로 RMC3100이다. `-i`는 묶음 중간 실패 때 앞 파일이 이미 바뀌어 있으므로, 어느 묶음이든 실패하면 모든 묶음의 결과를 쓰지 않고 실행 전체가 실패한다(생성물은 게시되지 않는다).
-- 의존 기록: 임시 디렉터리는 검증 임시 디렉터리처럼 `recorder.Exclude`로 뺀다. Cli의 `Unexplained` 규칙은 `.rocks-meta-format-`도 검증 임시 경로로 본다(BuildReuse 2.4절 제외 규칙에 더한다).
+- 의존 기록: 임시 디렉터리는 `recorder.Exclude`로 뺀다(clang-format은 depfile을 내지 않으므로 의존 기록에 들어갈 경로도 없다).
 - `--version` 확인: Cli가 `--clang-format`을 넘기면 Cli가 그 판을 이미 확인했다(MetadataSession이 세션마다 한 번, 실행 파일 해시는 메타 key에 든다). MetaCompiler는 스스로 찾은 경우(단독 실행)만 판을 확인한다.
 - 기대: 1.2절 비율(20.5 → 2.9초)이면 format 158.8초 → 약 25초. MaterialSchema 25.7 → 약 4초.
 - 시험: 생성물 byte 동일(원칙 1), 묶음 하나 실패 시 RMC3100과 파일 이름, 파일 하나뿐인 모듈(Config 4개)도 같은 경로, 임시 디렉터리가 남지 않음, 의존 기록에 임시 경로가 없음.
@@ -168,12 +189,14 @@ BuildReuse 2.9절 그대로 구현한다. MCS1–MCS3 뒤에 두는 이유: 모�
 | 날짜 | 단계 | S1(초) | S2(초) | S3(초) | 비고 |
 |---|---|---|---|---|---|
 | 2026-12-01 | 기준(shadow, 개선 전) | 1,190.9 | — | — | 1.1절 |
+| 2026-12-01 | MCS0 계측(개선 없음) | 883.1 | — | — | 1.4절 — 같은 조건 재측정(모듈 합 851.7초, 기계 부하 차) |
+| 2026-12-01 | MCS1 + 경로 정규화 기억 | 527.8 | — | — | 모듈 합 494.0초, 임계 경로 303.4 → 110.9초, `canonicalPath` 291.2 → 0.8초, clang-format 140.4 → 55.3초, MaterialSchema 150.4 → 22.0초 |
 
 ## 9. 결정
 
 | 번호 | 결정 | 근거 |
 |---|---|---|
-| MCD1 | 순서는 MCS0 → MCS1 → MCS2 → MCS3 → MCS4 → MCS5 | MCS1·MCS2는 작고 확실하다(측정 1.2·1.3절). MCS3은 MCS0 자료로 방식을 정한다. MCS4는 메모리·임계 경로가 줄어든 뒤가 효과가 크다 |
+| MCD1 | (개정 3에서 바뀜 — MCS2·MCS3 폐기, MCD9) 순서는 MCS0 → MCS1 → MCS2 → MCS3 → MCS4 → MCS5 | MCS1·MCS2는 작고 확실하다(측정 1.2·1.3절). MCS3은 MCS0 자료로 방식을 정한다. MCS4는 메모리·임계 경로가 줄어든 뒤가 효과가 크다 |
 | MCD2 | 게임 조합 생략은 depfile 전체에 대한 어휘 검사(주석·리터럴 제거)와 두 변형 값 대입의 `#if` 평가(같은 갈래 선택)로 판정하고, 불확실은 모두 실행한다 | 전처리 결과 동치를 보장하는 싼 조건. 파일 수준 문자열 검사는 생략이 0개(1.3절). `#error`만 담은 갈래라도 게임 변형에서만 참이면 진단이 달라지므로 "갈래 내용"이 아니라 "선택된 갈래"로 본다 |
 | MCD3 | clang-format은 임시 디렉터리 + `--files` 묶음 + `--jobs` 병렬 | stdin은 프로세스당 파일 하나. 기동 비용과 서식 작업을 함께 줄인다(1.2절 7배) |
 | MCD4 | MetaCompiler 옵션 `--game-variant=always`(시험·조사용)만 둔다. 빌드는 넘기지 않는다 | 생략 결과와 강제 실행 결과의 byte 동일을 시험한다. 다른 대체 경로는 두지 않는다 |
@@ -181,6 +204,8 @@ BuildReuse 2.9절 그대로 구현한다. MCS1–MCS3 뒤에 두는 이유: 모�
 | MCD6 | clang-format `--version`은 Cli가 세션마다 한 번 확인하고, `--clang-format`을 받은 MetaCompiler는 다시 확인하지 않는다 | 실행 파일 해시가 메타 key에 들고 Cli가 그 경로를 정한다 |
 | MCD7 | 모든 단계의 완료 조건은 생성물·진단 byte 동일 | 메타 증분 기록과 shadow 비교가 생성물 동일을 전제로 한다 |
 | MCD8 | phase report·meta-report 형식 판을 2로 올린다(필드 추가) | 하위 호환 없음 — 읽는 쪽(Cli·측정 스크립트)을 함께 바꾼다 |
+
+| MCD9 | (개정 3) clang AST JSON 경로를 UHT식 자체 헤더 파서로 바꾼다(별도 설계). MCS2·MCS3은 하지 않고, 전환 전까지는 MCS1과 경로 정규화 기억(실행 단위 — `MetaRunRecorder.CanonicalPaths`, 키는 철자 그대로)만 넣는다 | 사용자 결정. 모듈 자기 노드가 2.8%뿐인 전체 덤프를 해석하는 구조 자체가 비용의 근원이고, clang 판별 철자 문제(ClangVersionSupport)도 함께 없어진다 |
 
 ## 10. 버린 대안
 

@@ -42,6 +42,9 @@ struct UnrealExchangeImportOptions {
     ROCKS_PROPERTY() OrderedMap<String, AssetId> references;
     // 메시 LOD 원본 선택이다(5.5절 2번 — 정적 메시만 쓴다, 텍스처는 기본값 그대로 기록된다).
     ROCKS_PROPERTY() ExchangeMeshNormals meshNormals = ExchangeMeshNormals::Unreal;
+    // 묶음 projectSettings.substrate다(8.7절 14번 UX4b1b2 2 — 머티리얼만 쓴다, 설정 번역의
+    // ColoredTransmittance 경고).
+    ROCKS_PROPERTY() bool substrate = false;
 };
 
 } // namespace rocks

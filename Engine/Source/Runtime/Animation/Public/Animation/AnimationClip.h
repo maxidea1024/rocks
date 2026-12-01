@@ -81,7 +81,10 @@ struct ClipSyncMarker {
 
     ROCKS_PROPERTY() Name name;
     ROCKS_PROPERTY() float time = 0.0f;
-    ROCKS_PROPERTY() int32 track = 0;
+    // 에디터 트랙 번호다(7.1절 — UE FAnimSyncMarker::TrackIndex처럼 쿠킹 패키지에는 없다).
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) int32 track = 0;
+#endif
 };
 
 // root motion 설정이다(UE UAnimSequence의 bEnableRootMotion·RootMotionRootLock·bForceRootLock·

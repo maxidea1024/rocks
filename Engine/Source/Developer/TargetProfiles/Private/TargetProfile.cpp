@@ -71,9 +71,9 @@ Result<void> CheckLodGroups(const TargetProfile& profile, TargetProfileFailure* 
                            // 그룹 값은 FromTextureGroup이 될 수 없다. LeaveExistingMips는
                            // 구현이다(12.18 TP5a). Sharpen·Blur는 구현, Angular는 Cube가 아니면
                            // 빌드가 SimpleAverage로 바꾸고 Cube는 Angular 필터다(12.18 TP1·TP6 —
-                           // UE TextureLODSettings.cpp 409–417).
-                           mipGen != TextureMipGenSettings::FromTextureGroup &&
-                           group.mipLoadOptions != TextureMipLoadOptions::OnlyFirstMip;
+                           // UE TextureLODSettings.cpp 409–417). mipLoadOptions OnlyFirstMip은
+                           // 쿠킹이 단일 mip으로 만든다(AssetSystem 12.5.1절 7 SC2).
+                           mipGen != TextureMipGenSettings::FromTextureGroup;
         if (!valid) {
             return ProfileFail(failure, TargetProfileFile::None,
                                TargetProfileField::TextureLodGroup, ErrorCode::InvalidArgument,

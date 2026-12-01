@@ -66,7 +66,7 @@ constexpr uint64 MeshH = 28;
 // LOD 1). TriSac: SimpleAsComplex — 상자 + 렌더 LOD(삼각형을 읽지 않는다). TriOnly: SimpleAsComplex
 // — 단순 형상 없이 렌더 LOD(삼각형을 읽는다, lodForCollision이 음수라 LOD 0). TriCorrupt: 범위 밖
 // index. TriServer: stream 없는 LOD. TriExplicit: Tri와 같고 SimpleAndComplex를 값으로 둔다.
-// TriBare: ComplexAsSimple — 단순 형상 없이 Tri의 렌더 LOD.
+// TriBare: ComplexAsSimple — 단순 형상 없이 Tri의 렌더 LOD. TriExplicit만 양면 충돌이다.
 constexpr uint64 MeshTri = 29;
 constexpr uint64 MeshTriWide = 30;
 constexpr uint64 MeshTriSac = 31;
@@ -595,6 +595,9 @@ struct LoadRig {
         if (id == MeshTriOnly) {
             mesh.lodForCollision = LodBelowFirst;
         }
+
+        // 양면 충돌(UE bDoubleSidedGeometry)이 메시 원소로 옮겨지는지 본다(7.1.29절 PH6d2).
+        mesh.doubleSidedGeometry = id == MeshTriExplicit;
         Vec3d positions[2 * PlaneVertices];
         const uint32 sequence[2 * PlaneVertices] = {0, 1, 2, 3, 4, 5};
         if (id == MeshTriServer) {
@@ -1476,6 +1479,7 @@ TEST(MeshTriangles_ReadCollisionSectionsFlipped) {
         CHECK(first.motionRule == BodyElementMotionRule::None);
         CHECK(last.kind == BodyGeometryKind::TriangleMesh && !last.simpleQuery &&
               last.complexQuery && last.motionRule == BodyElementMotionRule::None);
+        CHECK(last.doubleSided == (id == MeshTriExplicit));
         REQUIRE(rig.TraceDown(hit));
         CHECK(fabs(hit.location.z - HalfTri) <= HitTolerance);
         CHECK(!rig.TraceDown(hit, true));

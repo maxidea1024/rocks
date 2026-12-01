@@ -6,15 +6,19 @@
 #include "PhysicsLog.h"
 
 #include <Collision/CollisionTypes.h>
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector4.h>
 #include <DeterministicMath/DeterministicMath.h>
+#include <Platform/Memory.h>
 
 // clang-format off
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -76,14 +80,44 @@ bool IsFiniteShapeVector(const Vec3d& value) noexcept {
 }
 
 // 원소 하나의 잎 형상(user data·밀도 전)과 원소 공간 안의 잎 원점 이동(cm — 테이퍼드 캡슐의 한 구
-// 대체)이다.
+// 대체)이다. hull·삼각형 메시는 shape가 body 몫 감싸기(표지를 받는다)이고 inner가 그 안쪽
+// 형상(밀도는 만들 때 정했다 — 공유할 수 있다, 7.1.30절)이며, shared면 key가 캐시 키다.
 struct LeafShape {
     JPH::Ref<JPH::Shape> shape;
-    // 밀도·원소 표지를 받는 볼록 형상이다. null이면 shape 자체다(convex는 ScaledShape 안의 hull —
-    // Jolt decorated 형상은 sub-shape user data를 안 형상에서 읽는다).
-    JPH::Ref<JPH::Shape> inner;
+    JPH::RefConst<JPH::Shape> inner;
     Vec3d offset = Vec3d::Zero();
+    bool shared = false;
+    SharedShapeKey key;
 };
+
+// 안쪽 형상을 캐시에서 찾거나 make로 만들어 넣고 body 몫 ScaledShape로 감싼다(7.1.30절 — scale 1도
+// 감싼다, UE TImplicitObjectInstanced). cache가 null이면 나누지 않는다. 오류: make 실패, 캐시 할당
+// 실패.
+template <class Make>
+Result<LeafShape> WrapSharedInner(const BodyShapeElement& element, const SharedShapeKey& key,
+                                  const Vec3d& net, SharedShapeCache* cache, Make&& make) noexcept {
+    LeafShape leaf;
+    leaf.inner = cache != nullptr ? cache->Find(key) : JPH::RefConst<JPH::Shape>();
+    if (leaf.inner == nullptr) {
+        auto made = make();
+        if (!made) {
+            return Result<LeafShape>::Failure(made.Error());
+        }
+
+        leaf.inner = made.Value();
+        if (cache != nullptr) {
+            if (auto added = cache->Add(key, element, leaf.inner); !added) {
+                return Result<LeafShape>::Failure(added.Error());
+            }
+        }
+    }
+
+    leaf.shared = cache != nullptr;
+    leaf.key = key;
+    // scale도 Jolt 축으로 옮긴다(성분 재배치 — 점과 같은 축 사상).
+    leaf.shape = new JPH::ScaledShape(leaf.inner, AxisToJolt(net));
+    return Result<LeafShape>::Success(Move(leaf));
+}
 
 // 테이퍼드 캡슐(UE FKTaperedCapsuleElem::GetFinalScaled — BodySetup.cpp:2249-2290, 7.1.21절).
 // axisFlipped면 원소 축이 거울 scale로 뒤집혀(Sz < 0 — UE 거울 회전의 +Z는 σz·S∘R·ẑ) 두 끝 반경을
@@ -194,7 +228,8 @@ Result<LeafShape> RejectConvex(const char* reason, usize points, ErrorCode error
 // 값이다(Jolt가 최소 |scale|을 곱한다). 오류: Release 구성(실행 중 hull 금지 — Unsupported), 점
 // 부족·비유한 점·hull 생성 실패(InvalidArgument). 거부는 Warning을 남긴다.
 Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale,
-                             const BodyShapeOptions& options) noexcept {
+                             const BodyShapeOptions& options, bool contributes,
+                             SharedShapeCache* cache) noexcept {
     const usize count = element.convex ? element.convex->points.Size() : 0;
     if constexpr (ROCKS_BUILD_RELEASE != 0) {
         return RejectConvex("runtime hull building is disabled in Release builds", count,
@@ -239,22 +274,28 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
     const double margin =
         math::Min(scaledMin * options.collisionMarginFraction, options.collisionMarginMax);
     const double minScale = math::Min(magnitude.x, math::Min(magnitude.y, magnitude.z));
-    const JPH::ConvexHullShapeSettings settings(points, ToJoltLength(margin / minScale));
-    JPH::Shape::ShapeResult created = settings.Create();
-    if (created.HasError()) {
-        return RejectConvex(created.GetError().c_str(), count, ErrorCode::InvalidArgument);
-    }
+    const float convexRadius = ToJoltLength(margin / minScale);
+    // 키: 원천·원소 변환·convex radius·밀도(7.1.30절 — radius는 scale에 따른다).
+    SharedShapeKey key = MakeSharedShapeKey(element);
+    key.convexRadius = platform::BitCast<uint32>(convexRadius);
+    key.contributesToMass = contributes;
+    return WrapSharedInner(
+        element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+            const JPH::ConvexHullShapeSettings settings(points, convexRadius);
+            JPH::Shape::ShapeResult created = settings.Create();
+            if (created.HasError()) {
+                auto rejected =
+                    RejectConvex(created.GetError().c_str(), count, ErrorCode::InvalidArgument);
+                return Result<JPH::RefConst<JPH::Shape>>::Failure(rejected.Error());
+            }
 
-    LeafShape leaf;
-    leaf.inner = created.Get();
-    if (net == Vec3d(1.0, 1.0, 1.0)) {
-        leaf.shape = leaf.inner;
-        return Result<LeafShape>::Success(leaf);
-    }
-
-    // scale도 Jolt 축으로 옮긴다(성분 재배치 — 점과 같은 축 사상).
-    leaf.shape = new JPH::ScaledShape(leaf.inner, AxisToJolt(net));
-    return Result<LeafShape>::Success(leaf);
+            // 질량에 넣지 않는 원소는 밀도 0이다(Jolt compound 질량은 자식 질량 합 — 어댑터 경계
+            // 4절 J21). 밀도는 안쪽 hull에 있어 키에 든다.
+            JPH::Ref<JPH::Shape> hull = created.Get();
+            static_cast<JPH::ConvexShape&>(*hull).SetDensity(contributes ? MaterialDensity()
+                                                                         : 0.0f);
+            return Result<JPH::RefConst<JPH::Shape>>::Success(JPH::RefConst<JPH::Shape>(hull));
+        });
 }
 
 // 삼각형 메시 원소를 거부하고 원인을 남긴다(body는 생기지 않는다 — 7.1.29절).
@@ -265,38 +306,34 @@ Result<LeafShape> RejectTriangleMesh(const char* reason, usize vertices, ErrorCo
     return Result<LeafShape>::Failure(error);
 }
 
-// 삼각형 메시다(7.1.29절 — UE complex 충돌 trimesh). 점에 원소 변환(center + rotation·p)을 적용해
-// Jolt MeshShape를 만들고 크기 scale은 convex처럼 ScaledShape로 씌운다(음수 scale은 Jolt가
-// inside-out으로 다룬다 — PA11). 삼각형 순서는 기하 앞면 순서 그대로다(축 사상 A는 행렬식 +1 —
-// 어댑터 경계 4절). 오류: Release 구성(Unsupported), 정점·index 부족·범위 밖 index·비유한 정점·Jolt
-// 실패(InvalidArgument). 거부는 Warning을 남긴다.
-Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d& scale) noexcept {
-    const usize vertexCount = element.triangles ? element.triangles->vertices.Size() : 0;
-    if constexpr (ROCKS_BUILD_RELEASE != 0) {
-        return RejectTriangleMesh("runtime mesh shape building is disabled in Release builds",
-                                  vertexCount, ErrorCode::Unsupported);
-    }
+// 삼각형 메시 원소의 안쪽 Jolt MeshShape다(MakeTriangleMesh — 검사·거부 규칙 그대로).
+Result<JPH::RefConst<JPH::Shape>> MakeMeshInner(const BodyShapeElement& element,
+                                                usize vertexCount) noexcept {
+    using MeshResult = Result<JPH::RefConst<JPH::Shape>>;
+    auto reject = [&](const char* reason, ErrorCode error) noexcept {
+        return MeshResult::Failure(RejectTriangleMesh(reason, vertexCount, error).Error());
+    };
 
     if (vertexCount < TriangleMeshMinVertices) {
-        return RejectTriangleMesh("too few vertices", vertexCount, ErrorCode::InvalidArgument);
+        return reject("too few vertices", ErrorCode::InvalidArgument);
     }
 
     const Array<uint32>& indices = element.triangles->indices;
     if (indices.IsEmpty() || indices.Size() % TriangleMeshIndicesPerTriangle != 0) {
-        return RejectTriangleMesh("index count is not a positive multiple of three", vertexCount,
-                                  ErrorCode::InvalidArgument);
+        return reject("index count is not a positive multiple of three",
+                      ErrorCode::InvalidArgument);
     }
 
     auto rotation = element.rotation.TryNormalize();
     if (!rotation) {
-        return RejectTriangleMesh("invalid rotation", vertexCount, ErrorCode::InvalidArgument);
+        return reject("invalid rotation", ErrorCode::InvalidArgument);
     }
 
     JPH::VertexList vertices;
     vertices.reserve(vertexCount);
     for (const Vec3d& point : element.triangles->vertices) {
         if (!math::IsFinite(point.x) || !math::IsFinite(point.y) || !math::IsFinite(point.z)) {
-            return RejectTriangleMesh("non-finite vertex", vertexCount, ErrorCode::InvalidArgument);
+            return reject("non-finite vertex", ErrorCode::InvalidArgument);
         }
 
         const JPH::Vec3 body =
@@ -311,8 +348,7 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
         const uint32 b = indices[first + 1];
         const uint32 c = indices[first + 2];
         if (a >= vertexCount || b >= vertexCount || c >= vertexCount) {
-            return RejectTriangleMesh("index out of range", vertexCount,
-                                      ErrorCode::InvalidArgument);
+            return reject("index out of range", ErrorCode::InvalidArgument);
         }
 
         triangles.push_back(JPH::IndexedTriangle(a, b, c));
@@ -331,27 +367,38 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
 
     JPH::Shape::ShapeResult created = settings.Create();
     if (created.HasError()) {
-        return RejectTriangleMesh(created.GetError().c_str(), vertexCount,
-                                  ErrorCode::InvalidArgument);
+        return reject(created.GetError().c_str(), ErrorCode::InvalidArgument);
     }
 
+    return MeshResult::Success(JPH::RefConst<JPH::Shape>(created.Get()));
+}
+
+// 삼각형 메시다(7.1.29절 — UE complex 충돌 trimesh). 점에 원소 변환(center + rotation·p)을 적용해
+// Jolt MeshShape를 만들고 크기 scale은 convex처럼 ScaledShape로 씌운다(음수 scale은 Jolt가
+// inside-out으로 다룬다 — PA11). 삼각형 순서는 기하 앞면 순서 그대로다(축 사상 A는 행렬식 +1 —
+// 어댑터 경계 4절). 오류: Release 구성(Unsupported), 정점·index 부족·범위 밖 index·비유한 정점·Jolt
+// 실패(InvalidArgument). 거부는 Warning을 남긴다.
+Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d& scale,
+                                   SharedShapeCache* cache) noexcept {
+    const usize vertexCount = element.triangles ? element.triangles->vertices.Size() : 0;
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        return RejectTriangleMesh("runtime mesh shape building is disabled in Release builds",
+                                  vertexCount, ErrorCode::Unsupported);
+    }
+
+    // 키: 원천·원소 변환(7.1.30절 — scale은 감싸기라 키에 없다). 원천은 넘긴 뒤 바꾸지 않으므로
+    // 찾으면 검사·만들기를 건너뛴다.
     const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
-    LeafShape leaf;
-    leaf.inner = created.Get();
-    if (net == Vec3d(1.0, 1.0, 1.0)) {
-        leaf.shape = leaf.inner;
-        return Result<LeafShape>::Success(leaf);
-    }
-
-    // scale도 Jolt 축으로 옮긴다(성분 재배치 — 점과 같은 축 사상).
-    leaf.shape = new JPH::ScaledShape(leaf.inner, AxisToJolt(net));
-    return Result<LeafShape>::Success(leaf);
+    const SharedShapeKey key = MakeSharedShapeKey(element);
+    return WrapSharedInner(element, key, net, cache,
+                           [&]() noexcept { return MakeMeshInner(element, vertexCount); });
 }
 
 // 원소 하나의 잎 형상이다(UE GetFinalScaled — 7.1.21절). magnitude는 |scale|(0 축은
 // KindaSmallNumber)다.
 Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& scale,
-                                const Vec3d& magnitude, const BodyShapeOptions& options) noexcept {
+                                const Vec3d& magnitude, const BodyShapeOptions& options,
+                                bool contributes, SharedShapeCache* cache) noexcept {
     const double tiny = math::KindaSmallNumber<double>;
     LeafShape leaf;
     switch (element.kind) {
@@ -395,10 +442,10 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
         return MakeTaperedCapsule(element, magnitude, scale.z < 0.0);
 
     case BodyGeometryKind::Convex:
-        return MakeConvex(element, scale, options);
+        return MakeConvex(element, scale, options, contributes, cache);
 
     case BodyGeometryKind::TriangleMesh:
-        return MakeTriangleMesh(element, scale);
+        return MakeTriangleMesh(element, scale, cache);
 
     case BodyGeometryKind::None:
         break;
@@ -459,8 +506,10 @@ ElementRoles EffectiveElementRoles(const BodyShapeElement& element, BodyMotion m
 Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geometry,
                                                 BodyMotion motion, Span<const ShapePart> parts,
                                                 const Vec3d& scale, const BodyShapeOptions& options,
-                                                Array<ElementShape>* elements,
-                                                bool* mixedCollision) noexcept {
+                                                Array<ElementShape>* elements, bool* mixedCollision,
+                                                SharedShapeCache* shared) noexcept {
+    // 공유 키는 elements의 원소 형상이 들고 호출자가 놓는다(없으면 항목이 샌다 — 7.1.30절).
+    ROCKS_ASSERT(shared == nullptr || elements != nullptr);
     if (geometry.IsEmpty() || geometry.Size() > BodyGeometryMaxElements ||
         !IsFiniteShapeVector(scale) || !ArePartsValid(geometry, parts)) {
         return Invalid();
@@ -537,7 +586,9 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
                 placedRotation = rootRotation.Value();
             }
 
-            auto leaf = MakeLeafShape(element, combined, magnitude, options);
+            const ElementRoles roles = EffectiveElementRoles(element, motion);
+            auto leaf = MakeLeafShape(element, combined, magnitude, options, roles.contributeToMass,
+                                      shared);
             if (!leaf) {
                 return Result<JPH::RefConst<JPH::Shape>>::Failure(leaf.Error());
             }
@@ -548,27 +599,32 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             tag.enabled = part.welded ? CollisionEnabledIntersection(part.collisionEnabled,
                                                                      element.collisionEnabled)
                                       : element.collisionEnabled;
-            const ElementRoles roles = EffectiveElementRoles(element, motion);
             tag.simpleQuery = roles.simpleQuery;
             tag.complexQuery = roles.complexQuery;
+            tag.triangleMesh = element.kind == BodyGeometryKind::TriangleMesh;
+            tag.doubleSided = element.doubleSided;
             if (index == 0) {
                 firstEnabled = tag.enabled;
             }
 
             mixed = mixed || tag.enabled != firstEnabled;
             JPH::Shape& shape = *leaf.Value().shape;
-            JPH::Shape& massShape = leaf.Value().inner ? *leaf.Value().inner : shape;
+            const JPH::Shape* inner = leaf.Value().inner.GetPtr();
             // 질량에 넣지 않는 원소는 밀도 0이다(Jolt compound 질량은 자식 질량 합 — 어댑터 경계
-            // 4절 J21). 밀도는 볼록 형상(convex는 ScaledShape 안 hull)에 둔다. 삼각형 메시는 부피가
-            // 없어 질량에 들지 않는다(Jolt MeshShape 질량 0 — 7.1.29절).
+            // 4절 J21). 밀도는 볼록 형상에 둔다(hull은 안쪽을 만들 때 — 7.1.30절). 삼각형 메시는
+            // 부피가 없어 질량에 들지 않는다(Jolt MeshShape 질량 0 — 7.1.29절).
+            const JPH::Shape& massShape = inner != nullptr ? *inner : shape;
             if (massShape.GetType() == JPH::EShapeType::Convex) {
                 contributes = contributes || roles.contributeToMass;
-                static_cast<JPH::ConvexShape&>(massShape).SetDensity(
-                    roles.contributeToMass ? MaterialDensity() : 0.0f);
+                if (inner == nullptr) {
+                    static_cast<JPH::ConvexShape&>(shape).SetDensity(
+                        roles.contributeToMass ? MaterialDensity() : 0.0f);
+                }
             }
 
+            // 표지는 body 몫 잎(단순 형상)이나 감싸기(hull·메시 — 안쪽은 공유라 표지가 없다)에
+            // 둔다.
             shape.SetUserData(PackElementUserData(tag));
-            massShape.SetUserData(PackElementUserData(tag));
             // 루트 공간 중심: relative로 옮긴 중심 × 루트 scale(UE
             // RelativeTM.TransformPosition(Center)
             // * Scale3D). 잎 원점 이동은 원소 회전으로 돌린다. 부분 공간 자세는 루트 공간 자세에
@@ -590,6 +646,8 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
                 placed.simpleQuery = roles.simpleQuery;
                 placed.index = static_cast<uint32>(index);
                 placed.part = static_cast<uint32>(partIndex);
+                placed.shared = leaf.Value().shared;
+                placed.sharedKey = leaf.Value().key;
                 // 용량을 앞에서 잡았으므로 실패하지 않는다.
                 (void)elements->TryPushBack(Move(placed));
             }
@@ -810,16 +868,59 @@ bool AreMassValuesValid(const BodyMassValues& mass) noexcept {
 
 Result<BodyShape> MakeBodyShape(Span<const BodyShapeElement> geometry, Span<const ShapePart> parts,
                                 const Vec3d& scale, const BodyShapeOptions& options,
-                                BodyMotion motion, Array<ElementShape>* elements) noexcept {
+                                BodyMotion motion, Array<ElementShape>* elements,
+                                SharedShapeCache* shared) noexcept {
     BodyShape built;
-    auto inner =
-        MakeJoltShape(geometry, motion, parts, scale, options, elements, &built.mixedCollision);
+    auto inner = MakeJoltShape(geometry, motion, parts, scale, options, elements,
+                               &built.mixedCollision, shared);
     if (!inner) {
         return Result<BodyShape>::Failure(inner.Error());
     }
 
     built.inner = inner.Value();
     return Result<BodyShape>::Success(built);
+}
+
+void ReleaseElementShapes(SharedShapeCache* cache, Array<ElementShape>& elements) noexcept {
+    for (ElementShape& element : elements) {
+        element.shape = nullptr;
+    }
+
+    if (cache != nullptr) {
+        for (const ElementShape& element : elements) {
+            if (element.shared) {
+                cache->Release(element.sharedKey);
+            }
+        }
+    }
+
+    elements.Clear();
+}
+
+JPH::uint64 ElementUserDataAt(const JPH::Shape& shape, const JPH::SubShapeID& subShape) noexcept {
+    const JPH::Shape* current = &shape;
+    JPH::SubShapeID id = subShape;
+    while (current != nullptr) {
+        const JPH::uint64 data = current->GetUserData();
+        if ((data & ElementUserDataTag) != 0) {
+            return data;
+        }
+
+        if (current->GetType() == JPH::EShapeType::Compound) {
+            const auto& compound = static_cast<const JPH::CompoundShape&>(*current);
+            JPH::SubShapeID remainder;
+            const uint32 child = compound.GetSubShapeIndexFromID(id, remainder);
+            current = compound.GetSubShape(child).mShape.GetPtr();
+            id = remainder;
+        } else if (current->GetType() == JPH::EShapeType::Decorated) {
+            // 감싸기는 하위 형상 ID를 쓰지 않고 안쪽에 그대로 넘긴다(Jolt DecoratedShape).
+            current = static_cast<const JPH::DecoratedShape&>(*current).GetInnerShape();
+        } else {
+            return 0;
+        }
+    }
+
+    return 0;
 }
 
 Vec3d PrincipalInertia(const JPH::Mat44& inertia) noexcept {

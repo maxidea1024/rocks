@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <MaterialCompiler/MaterialIrValue.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 
 #include "AttributeEntry.h"
 
@@ -13,7 +14,10 @@ namespace rocks::material::detail {
 
 class LoweringContext;
 
+// fallback은 ShadingModel 칸이 없을 때의 shading model이다(머티리얼 traits.shadingModel — 6.12절
+// 개정 58, FromMaterialExpression이면 DefaultLit).
 Result<IrValueId> ClassicSurfaceFromAttributes(LoweringContext& context,
-                                               Span<const AttributeEntry> entries) noexcept;
+                                               Span<const AttributeEntry> entries,
+                                               ShadingModelPreset fallback) noexcept;
 
 } // namespace rocks::material::detail

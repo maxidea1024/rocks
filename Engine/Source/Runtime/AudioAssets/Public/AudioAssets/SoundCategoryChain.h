@@ -22,6 +22,12 @@ struct SoundCategoryProperties {
     bool alwaysPlay = false;
     bool isUiSound = false;
     bool isMusic = false;
+    // 리버브 send를 켤지(UE bReverb 참)·감쇠 없는 재생의 send 양(UE Default2DReverbSendAmount)이다
+    // (잎만 — 3.48.2절).
+    bool reverb = true;
+    float default2DReverbSendAmount = 0.0f;
+    // 리버브 존 안팎 설정을 받는지다(UE bApplyAmbientVolumes — 잎만, 3.48.5절).
+    bool applyAmbientVolumes = false;
     SoundUserVolume userVolume = SoundUserVolume::None;
     SoundLoadingBehavior loadingBehavior = SoundLoadingBehavior::Inherited;
 };

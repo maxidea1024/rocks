@@ -1,4 +1,5 @@
 #include "ExchangeJsonRead.h"
+#include "ExchangeMaterialFold.h"
 #include "ExchangeMaterialGraphTables.h"
 #include "ExchangeSettingValues.h"
 
@@ -7,7 +8,10 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <MaterialSchema/MaterialPinValue.generated.h>
+#include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/MaterialPinValue.h>
+#include <MaterialSchema/MaterialTraitEnums.generated.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <NodeGraph/GraphValidation.h>
 #include <ObjectSerialization/StructRecord.h>
@@ -22,7 +26,6 @@ namespace rocks {
 
 namespace exchange_material_graph {
 
-constexpr usize NoIndex = NumericLimits<usize>::Max();
 constexpr StringView UnrealClassPrefix = "U";
 constexpr StringView MaterialDomainName = "Material";
 // 임포터가 만드는 노드 타입과 핀·속성 이름이다(MaterialSystem 19.8절).
@@ -49,6 +52,16 @@ constexpr StringView MaskRole = "mask:";
 constexpr StringView ConstRole = "const:";
 constexpr StringView OutputMaskTarget = "output";
 constexpr StringView ParameterRole = "param:";
+// 하위 그래프와 PinBase가 없는 Composite의 경계 노드다(UX4b1b4a 2).
+constexpr StringView SubgraphRole = "subgraph:";
+constexpr StringView BoundaryInputRole = "input:";
+constexpr StringView BoundaryOutputRole = "output:";
+// 이름 없는 경계 핀(UE 기본 이름 "Pin <번호>")과 겹친 key의 덧붙임 첫 수다(UX4b1b4a 3).
+constexpr StringView DefaultPinNameFormat = "Pin {}";
+constexpr StringView DuplicatePinFormat = "{}_{}";
+constexpr usize FirstDuplicateSuffix = 2;
+// UE ReroutePins 기본 이름의 번호는 칸 번호 + 1이다(MaterialExpressions.cpp:11744).
+constexpr usize PinNumberBase = 1;
 // mask 성분 수다(ComponentMask 속성 r·g·b·a).
 constexpr usize MaskComponents = 4;
 // 상수 값 성분 이름이다(UE FVector `{X,Y,Z}`, FLinearColor `{R,G,B,A}`).
@@ -140,6 +153,8 @@ struct SourceNode {
     const ParameterClass* parameter = nullptr;
     Name type;
     bool comment = false;
+    // Composite·PinBase다(접기가 만든다 — 번역 가능, 평탄 노드 없음).
+    bool structural = false;
     bool translatable = false;
     bool reached = false;
     Guid id;
@@ -377,6 +392,23 @@ usize ReadComponents(JsonValue value, float (&out)[MaskComponents]) noexcept {
 } // namespace exchange_material_graph
 
 // 변환 하나의 상태다.
+namespace exchange_material_graph {
+
+// ShadingModelPreset의 리플렉션 이름(도구 이름이 있으면 그것)이다. 없는 값이면 빈 view다.
+StringView ShadingPresetName(material::ShadingModelPreset preset) noexcept {
+    const EnumSchema& schema = GeneratedType<material::ShadingModelPreset>::Schema();
+    for (const EnumeratorSchema& value : schema.values) {
+        if (value.value == static_cast<int64>(preset)) {
+            const Span<const char> name = value.toolName.Size() != 0 ? value.toolName : value.name;
+            return StringView(name.Data(), name.Size());
+        }
+    }
+
+    return StringView();
+}
+
+} // namespace exchange_material_graph
+
 struct ExchangeMaterialGraphBuilder {
     const ExchangeMaterialGraphInput& input;
     nodegraph::GraphDocument& document;
@@ -388,7 +420,6 @@ struct ExchangeMaterialGraphBuilder {
     StringView owner;
     Array<exchange_material_graph::SourceNode> nodes;
     OrderedMap<String, usize> nodeIndex;
-    StringView shading;
 
     Result<void> Fail(AssetDiagnosticCode code, ErrorCode error, uint64 detail) noexcept {
         failure.code = code;
@@ -477,6 +508,12 @@ struct ExchangeMaterialGraphBuilder {
             return Result<void>::Success();
         }
 
+        if (node.ueClass == CompositeClass || node.ueClass == PinBaseClass) {
+            node.structural = true;
+            node.translatable = true;
+            return Result<void>::Success();
+        }
+
         StringBuilder<256> key(allocator);
         if (auto built = key.TryAppendFormat("{}{}", UnrealClassPrefix, node.ueClass); !built) {
             return built;
@@ -523,15 +560,8 @@ struct ExchangeMaterialGraphBuilder {
                    : exchange_material_graph::NoIndex;
     }
 
-    // 하위 그래프 안의 노드인가(UE SubgraphExpression이 있다).
-    static bool InSubgraph(const exchange_material_graph::SourceNode& node) noexcept {
-        const JsonValue subgraph =
-            exchange_detail::Member(node.properties, exchange_material_graph::SubgraphKey);
-        return subgraph.IsValid() && !subgraph.IsNull();
-    }
-
-    // 8. 구조 도달: 뿌리는 연결된 출력 칸과 custom output(출력 없는 노드 — 주석·PinBase·하위
-    // 그래프 안 노드 제외), 간선은 입력 연결과 이름 있는 reroute 사용 → 선언.
+    // 8. 구조 도달: 뿌리는 연결된 출력 칸과 custom output(출력 없는 노드 — 주석·Composite·PinBase
+    // 제외, 하위 그래프 안도 뿌리다), 간선은 입력 연결과 이름 있는 reroute 사용 → 선언.
     Result<void> Reach(JsonValue outputs) noexcept {
         using namespace exchange_material_graph;
         Array<usize> stack(allocator);
@@ -553,8 +583,7 @@ struct ExchangeMaterialGraphBuilder {
 
         for (usize index = 0; index < nodes.Size(); ++index) {
             const SourceNode& node = nodes[index];
-            if (!node.comment && node.outputs.Size() == 0 && node.ueClass != PinBaseClass &&
-                !InSubgraph(node)) {
+            if (!node.comment && !node.structural && node.outputs.Size() == 0) {
                 if (auto pushed = stack.TryPushBack(index); !pushed) {
                     return pushed;
                 }
@@ -629,16 +658,21 @@ struct ExchangeMaterialGraphBuilder {
         return Result<void>::Success();
     }
 
-    // 이름 있는 reroute 사용 노드가 가리키는 선언 노드 번호다(없으면 NoIndex).
-    usize DeclarationOf(const exchange_material_graph::SourceNode& node) const noexcept {
+    // 객체 참조(`{subobject}`·`{objectPath}`)가 가리키는 노드 번호다(없으면 NoIndex).
+    usize ReferencedNode(JsonValue reference) const noexcept {
         using namespace exchange_material_graph;
-        const JsonValue reference = exchange_detail::Member(node.properties, DeclarationKey);
         JsonValue path = exchange_detail::Member(reference, SubobjectKey);
         if (!path.IsValid()) {
             path = exchange_detail::Member(reference, ObjectPathKey);
         }
 
         return path.IsString() ? FindNode(LastPathName(path.GetString())) : NoIndex;
+    }
+
+    // 이름 있는 reroute 사용 노드가 가리키는 선언 노드 번호다(없으면 NoIndex).
+    usize DeclarationOf(const exchange_material_graph::SourceNode& node) const noexcept {
+        return ReferencedNode(
+            exchange_detail::Member(node.properties, exchange_material_graph::DeclarationKey));
     }
 
     // 7. 같은 이름(대소문자 무시)·같은 파라미터 종류를 맞춘다: 첫 노드의 parameterId·기본값, 첫
@@ -1234,6 +1268,30 @@ struct ExchangeMaterialGraphBuilder {
         return NoIndex;
     }
 
+    // reroute 사슬(핀 reroute 포함)이 빈 입력에서 끝나는가. UE는 입력을 GetTracedInput으로 판정해
+    // 이때 미연결로 보고 노드 상수 칸을 쓴다(MaterialExpressions.cpp:4732, TraceInputsToRealInput
+    // :17987 — UX4b1b4a 4). 사슬이 순환하면 손상이라 여기서는 끝나지 않은 것으로 보고 번역이 따로
+    // 진단한다.
+    bool EmptyRerouteChain(usize source) const noexcept {
+        using namespace exchange_material_graph;
+        for (usize step = 0; step < nodes.Size() && source != NoIndex; ++step) {
+            const SourceNode& node = nodes[source];
+            if (node.ueClass != RerouteClass) {
+                return false;
+            }
+
+            const JsonValue item = node.inputs.Size() == 1 ? node.inputs.At(0) : JsonValue();
+            const JsonValue from = exchange_detail::Member(item, "from");
+            if (!from.IsValid() || from.IsNull()) {
+                return true;
+            }
+
+            source = LinkedNode(from);
+        }
+
+        return false;
+    }
+
     // 5. 연결 원본(노드 출력, 필요하면 ComponentMask를 끼운 결과)이다. 빼낸 번역 못 한 노드면
     // dropped다.
     Result<void> ResolveSource(JsonValue from, JsonValue inputMask, StringView maskRole,
@@ -1251,7 +1309,12 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         const SourceNode& node = nodes[source];
-        if (node.slot == NoIndex) {
+        if (node.structural) {
+            // UE 연결은 Composite·PinBase가 아니라 핀 reroute를 가리킨다(UX4b1b4a 1).
+            return Corrupt(detail);
+        }
+
+        if (node.slot == NoIndex || EmptyRerouteChain(source)) {
             dropped = true;
             return Result<void>::Success();
         }
@@ -1522,23 +1585,6 @@ struct ExchangeMaterialGraphBuilder {
         return node.inputDefaults.TryPushBack(Move(entry));
     }
 
-    // 임포터 노드 하나를 속성과 함께 넣되, 속성이 받지 못한 값이면 경고(key) 뒤 속성 없이 넣는다.
-    Result<Guid> AddGeneratedOrPlain(StringView role, StringView type, Vec2 position,
-                                     StringView properties, StringView key) noexcept {
-        auto added = AddGeneratedNode(role, type, position, properties);
-        if (added || added.Error() != ErrorCode::CorruptData) {
-            return added;
-        }
-
-        if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting,
-                               ExchangeMaterialGraphOutputDetail, key);
-            !warned) {
-            return Result<Guid>::Failure(warned.Error());
-        }
-
-        return AddGeneratedNode(role, type, position, StringView());
-    }
-
     static Result<void> WriteSingle(JsonWriter& writer, StringView key, StringView value) noexcept {
         if (auto begun = writer.BeginObject(); !begun) {
             return begun;
@@ -1579,24 +1625,30 @@ struct ExchangeMaterialGraphBuilder {
 
         const Guid outputId = output.Value();
         // UE는 Decal을 DefaultLit으로 강제한다(Material.cpp:4085-4100).
-        const StringView effectiveShading =
-            domain == MaterialDomain::DeferredDecal ? DefaultLitShading : shading;
+        // shading model은 설정 번역의 traits 값이다(8.7절 7번 — 개정 38).
+        const material::ShadingModelPreset effectiveShading =
+            domain == MaterialDomain::DeferredDecal ? material::ShadingModelPreset::DefaultLit
+                                                    : input.traits->shadingModel;
         const bool surface =
             !attributes && (conversion == nullptr || !conversion->surfacePin.IsEmpty());
         Guid surfaceId;
         Guid domainId;
         if (surface) {
             StringBuilder<128> properties(allocator);
-            if (effectiveShading != FromExpressionShading) {
+            if (effectiveShading != material::ShadingModelPreset::FromMaterialExpression) {
+                const StringView name = ShadingPresetName(effectiveShading);
+                if (name.IsEmpty()) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 JsonWriter writer(properties);
-                if (auto written = WriteSingle(writer, ShadingOverrideKey, effectiveShading);
-                    !written) {
+                if (auto written = WriteSingle(writer, ShadingOverrideKey, name); !written) {
                     return written;
                 }
             }
 
-            auto added = AddGeneratedOrPlain(SurfaceRole, SurfaceType, Vec2(SurfaceColumn, 0.0f),
-                                             properties.View(), ShadingModelKey);
+            auto added = AddGeneratedNode(SurfaceRole, SurfaceType, Vec2(SurfaceColumn, 0.0f),
+                                          properties.View());
             if (!added) {
                 return Result<void>::Failure(added.Error());
             }
@@ -1606,7 +1658,8 @@ struct ExchangeMaterialGraphBuilder {
 
         if (conversion != nullptr && !attributes) {
             const StringView properties =
-                domain == MaterialDomain::Volume && effectiveShading == UnlitShading
+                domain == MaterialDomain::Volume &&
+                        effectiveShading == material::ShadingModelPreset::Unlit
                     ? EmissiveOnlyProperties
                     : StringView();
             auto added = AddGeneratedNode(DomainRole, conversion->type, Vec2(DomainColumn, 0.0f),
@@ -1657,7 +1710,8 @@ struct ExchangeMaterialGraphBuilder {
 
             // ShadingModel 핀은 설정이 FromMaterialExpression일 때만 쓴다(UE
             // Material.cpp:3984-4000).
-            if (slot->ueName == ShadingModelSlot && effectiveShading != FromExpressionShading) {
+            if (slot->ueName == ShadingModelSlot &&
+                effectiveShading != material::ShadingModelPreset::FromMaterialExpression) {
                 continue;
             }
 
@@ -1854,16 +1908,294 @@ struct ExchangeMaterialGraphBuilder {
         return Result<void>::Success();
     }
 
-    // 설정 표의 ShadingModel 행 번호다.
-    static uint64 ShadingRow() noexcept {
-        const Span<const ExchangeSettingRow> rows = ExchangeMaterialSettingRows();
-        for (usize index = 0; index < rows.Size(); ++index) {
-            if (rows[index].ueKey == exchange_material_graph::ShadingModelKey) {
-                return index;
+    // 경계 핀 key다(UX4b1b4a 3 — None·빈 이름은 "Pin <번호>", 앞의 key와 겹치면 "_<n>").
+    Result<Name> BoundaryKey(const exchange_material_graph::FoldComposite& composite,
+                             JsonValue name, usize position) noexcept {
+        using namespace exchange_material_graph;
+        StringBuilder<256> base(allocator);
+        if (auto built = IsEmptyName(name)
+                             ? base.TryAppendFormat(DefaultPinNameFormat, position + PinNumberBase)
+                             : base.TryAppend(name.GetString());
+            !built) {
+            return Result<Name>::Failure(built.Error());
+        }
+
+        const auto used = [&composite, this](StringView text) noexcept {
+            auto found = names.TryFind(text);
+            if (!found) {
+                return false;
+            }
+
+            for (const nodegraph::GraphBoundaryPin& pin : composite.inputs) {
+                if (pin.key == found.Value()) {
+                    return true;
+                }
+            }
+
+            for (const nodegraph::GraphBoundaryPin& pin : composite.outputs) {
+                if (pin.key == found.Value()) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        if (!used(base.View())) {
+            return Intern(base.View());
+        }
+
+        for (usize suffix = FirstDuplicateSuffix;; ++suffix) {
+            StringBuilder<256> candidate(allocator);
+            if (auto built = candidate.TryAppendFormat(DuplicatePinFormat, base.View(), suffix);
+                !built) {
+                return Result<Name>::Failure(built.Error());
+            }
+
+            if (!used(candidate.View())) {
+                return Intern(candidate.View());
+            }
+        }
+    }
+
+    // Composite 한쪽 PinBase와 그 핀 reroute를 읽는다(UX4b1b4a 2·3·5). PinBase가 null이면 핀 없는
+    // 경계 노드다.
+    Result<void> PlanBoundary(exchange_material_graph::FoldPlan& plan, usize index, bool input,
+                              const Array<usize>& ownerOf, Array<bool>& claimed,
+                              Name anyType) noexcept {
+        using namespace exchange_material_graph;
+        FoldComposite& composite = plan.composites[index];
+        const SourceNode& source = nodes[composite.source];
+        Guid& boundary = input ? composite.inputNode : composite.outputNode;
+        Vec2& position = input ? composite.inputPosition : composite.outputPosition;
+        const JsonValue reference = exchange_detail::Member(
+            source.properties, input ? InputExpressionsKey : OutputExpressionsKey);
+        // 덤프는 모든 UPROPERTY를 쓰므로 키가 없으면 손상이다.
+        if (!reference.IsValid()) {
+            return Corrupt(composite.source);
+        }
+
+        if (reference.IsNull()) {
+            boundary = ContentGuid(this->owner, input ? BoundaryInputRole : BoundaryOutputRole,
+                                   source.name);
+            position = PositionOf(source);
+            return Result<void>::Success();
+        }
+
+        const usize base = ReferencedNode(reference);
+        if (base == NoIndex) {
+            return Corrupt(composite.source);
+        }
+
+        const JsonValue direction =
+            exchange_detail::Member(nodes[base].properties, PinDirectionKey);
+        if (nodes[base].ueClass != PinBaseClass || ownerOf[base] != index || claimed[base] ||
+            !direction.IsString() ||
+            direction.GetString() != (input ? InputBaseDirection : OutputBaseDirection)) {
+            return Corrupt(composite.source);
+        }
+
+        claimed[base] = true;
+        boundary = nodes[base].id;
+        position = PositionOf(nodes[base]);
+        const JsonValue pins = exchange_detail::Member(nodes[base].properties, ReroutePinsKey);
+        if (!pins.IsArray()) {
+            return Corrupt(base);
+        }
+
+        for (usize at = 0; at < pins.Size(); ++at) {
+            const JsonValue entry = pins.At(at);
+            if (!entry.IsObject()) {
+                return Corrupt(base);
+            }
+
+            const JsonValue expression = exchange_detail::Member(entry, ReroutePinExpressionKey);
+            const JsonValue name = exchange_detail::Member(entry, ReroutePinNameKey);
+            if (!name.IsString()) {
+                return Corrupt(base);
+            }
+
+            // UE GetInputs·GetOutputs는 Expression이 null인 칸을 건너뛴다.
+            if (!expression.IsValid() || expression.IsNull()) {
+                continue;
+            }
+
+            const usize reroute = ReferencedNode(expression);
+            if (reroute == NoIndex || nodes[reroute].ueClass != RerouteClass ||
+                ownerOf[reroute] != index || claimed[reroute] || nodes[reroute].slot == NoIndex) {
+                return Corrupt(base);
+            }
+
+            claimed[reroute] = true;
+            auto key = BoundaryKey(composite, name, at);
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            nodegraph::GraphBoundaryPin pin;
+            pin.key = key.Value();
+            pin.kind = nodegraph::PinKind::Data;
+            pin.type = anyType;
+            pin.maxEdges = 1;
+            if (auto pushed = (input ? composite.inputs : composite.outputs).TryPushBack(pin);
+                !pushed) {
+                return pushed;
+            }
+
+            FoldSlot& slot = plan.slots[nodes[reroute].slot];
+            slot.kind = input ? FoldSlotKind::InputPin : FoldSlotKind::OutputPin;
+            slot.composite = index;
+            slot.key = key.Value();
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 하위 그래프 계획이다(UX4b1b4a 2–5): Composite·소속·PinBase·핀 reroute를 읽는다.
+    Result<void> PlanSubgraphs(exchange_material_graph::FoldPlan& plan) noexcept {
+        using namespace exchange_material_graph;
+        Array<usize> compositeOf(allocator);
+        Array<usize> ownerOf(allocator);
+        Array<bool> claimed(allocator);
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            if (auto pushed = compositeOf.TryPushBack(NoIndex); !pushed) {
+                return pushed;
+            }
+
+            if (auto pushed = ownerOf.TryPushBack(NoIndex); !pushed) {
+                return pushed;
+            }
+
+            if (auto pushed = claimed.TryPushBack(false); !pushed) {
+                return pushed;
             }
         }
 
-        return rows.Size();
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            if (nodes[index].ueClass != CompositeClass) {
+                continue;
+            }
+
+            compositeOf[index] = plan.composites.Size();
+            FoldComposite composite(allocator);
+            composite.source = index;
+            if (auto pushed = plan.composites.TryPushBack(Move(composite)); !pushed) {
+                return pushed;
+            }
+        }
+
+        // 소속: SubgraphExpression이 가리키는 Composite다.
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const JsonValue reference =
+                exchange_detail::Member(nodes[index].properties, SubgraphKey);
+            if (!reference.IsValid() || reference.IsNull()) {
+                continue;
+            }
+
+            const usize target = ReferencedNode(reference);
+            if (target == NoIndex || compositeOf[target] == NoIndex) {
+                return Corrupt(index);
+            }
+
+            ownerOf[index] = compositeOf[target];
+        }
+
+        // 평탄 노드의 종류(핀 reroute는 아래에서 바꾼다)다.
+        if (auto sized = plan.slots.TryResize(Main().nodes.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            if (nodes[index].slot == NoIndex) {
+                continue;
+            }
+
+            FoldSlot& slot = plan.slots[nodes[index].slot];
+            slot.kind = FoldSlotKind::Node;
+            slot.composite = ownerOf[index];
+            slot.source = index;
+        }
+
+        auto anyType = Intern(material::MaterialPinTypeName(material::MaterialPinType::Any));
+        if (!anyType) {
+            return Result<void>::Failure(anyType.Error());
+        }
+
+        for (usize index = 0; index < plan.composites.Size(); ++index) {
+            FoldComposite& composite = plan.composites[index];
+            const SourceNode& source = nodes[composite.source];
+            composite.parent = ownerOf[composite.source];
+            // 소속 순환(Composite 수만큼 올라가면 주 그래프에 닿아야 한다).
+            usize parent = composite.parent;
+            for (usize step = 0; parent != NoIndex; ++step) {
+                if (parent == index || step >= plan.composites.Size()) {
+                    return Corrupt(composite.source);
+                }
+
+                parent = ownerOf[plan.composites[parent].source];
+            }
+
+            composite.node = source.id;
+            composite.position = PositionOf(source);
+            composite.graph = ContentGuid(this->owner, SubgraphRole, source.name);
+            const JsonValue title = exchange_detail::Member(source.properties, SubgraphNameKey);
+            if (!title.IsString()) {
+                return Corrupt(composite.source);
+            }
+
+            composite.title = title.GetString();
+            // Composite도 UE 노드라 layout 부가 값(9)을 Graph.Collapsed로 옮긴다.
+            const JsonValue collapsed = exchange_detail::Member(source.properties, CollapsedKey);
+            const JsonValue visible = exchange_detail::Member(source.properties, BubbleVisibleKey);
+            const JsonValue bubble = exchange_detail::Member(source.properties, DescriptionKey);
+            composite.collapsed = collapsed.IsBool() && collapsed.GetBool();
+            composite.bubbleVisible = visible.IsBool() && visible.GetBool();
+            composite.bubble = bubble.IsString() ? bubble.GetString() : StringView();
+            if (auto planned = PlanBoundary(plan, index, true, ownerOf, claimed, anyType.Value());
+                !planned) {
+                return planned;
+            }
+
+            if (auto planned = PlanBoundary(plan, index, false, ownerOf, claimed, anyType.Value());
+                !planned) {
+                return planned;
+            }
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            if (nodes[index].ueClass == PinBaseClass && !claimed[index]) {
+                return Corrupt(index);
+            }
+
+            if (nodes[index].comment && ownerOf[index] != NoIndex) {
+                FoldComment comment;
+                comment.id = nodes[index].id;
+                comment.composite = ownerOf[index];
+                if (auto pushed = plan.comments.TryPushBack(comment); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 10 앞. 하위 그래프로 접는다(UX4b1b4a 2·4 — 두 끝이 다른 그래프인 간선은 CorruptBundle).
+    Result<void> FoldSubgraphs() noexcept {
+        using namespace exchange_material_graph;
+        FoldPlan plan(allocator);
+        if (auto planned = PlanSubgraphs(plan); !planned) {
+            return planned;
+        }
+
+        usize corrupt = NoIndex;
+        auto folded =
+            FoldMaterialSubgraphs(plan, *input.nodeTypes, document, layout, allocator, corrupt);
+        if (!folded && corrupt != NoIndex) {
+            return Corrupt(corrupt);
+        }
+
+        return folded;
     }
 
     // 전체 흐름이다.
@@ -1876,12 +2208,7 @@ struct ExchangeMaterialGraphBuilder {
             return Corrupt(ExchangeMaterialGraphOutputDetail);
         }
 
-        const JsonValue shadingValue =
-            exchange_detail::Member(input.asset->settings, ShadingModelKey);
-        shading = shadingValue.IsString() ? exchange_settings::EnumName(shadingValue.GetString())
-                                          : DefaultLitShading;
-
-        // FrontMaterial 연결(UX5b 전)과 DefaultLit이 아닌 속성 집합(UXR18 전)은 받지 않는다.
+        // FrontMaterial 연결(UX5b 전)은 받지 않는다.
         for (usize index = 0; index < outputs.Size(); ++index) {
             const JsonValue name = exchange_detail::Member(outputs.At(index), "name");
             const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
@@ -1890,11 +2217,6 @@ struct ExchangeMaterialGraphBuilder {
                 return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
                             ExchangeMaterialGraphOutputDetail);
             }
-        }
-
-        if (input.traits->useMaterialAttributes && shading != DefaultLitShading) {
-            return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
-                        ShadingRow());
         }
 
         if (auto read = ReadNodes(list); !read) {
@@ -1930,7 +2252,7 @@ struct ExchangeMaterialGraphBuilder {
 
         for (usize index = 0; index < nodes.Size(); ++index) {
             SourceNode& node = nodes[index];
-            if (node.comment || !node.translatable) {
+            if (node.comment || node.structural || !node.translatable) {
                 continue;
             }
 
@@ -1976,6 +2298,10 @@ struct ExchangeMaterialGraphBuilder {
 
         if (auto built = BuildOutputs(outputs, pins); !built) {
             return built;
+        }
+
+        if (auto folded = FoldSubgraphs(); !folded) {
+            return folded;
         }
 
         if (auto canonical =
@@ -2027,8 +2353,7 @@ Result<void> TranslateExchangeMaterialGraph(const ExchangeMaterialGraphInput& in
         input.nodeTypes->Names(),
         input.asset->objectPath,
         Array<exchange_material_graph::SourceNode>(*input.allocator),
-        OrderedMap<String, usize>(*input.allocator),
-        StringView()};
+        OrderedMap<String, usize>(*input.allocator)};
     return builder.Run();
 }
 

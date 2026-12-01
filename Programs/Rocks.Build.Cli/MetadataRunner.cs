@@ -100,11 +100,18 @@ public static class MetadataRunner
 
         // 생성 include 루트(자기 모듈 포함)를 이번 실행의 stage 루트로 바꾼다.
         var rootMap = new Dictionary<string, string>(PathComparer);
+        // 생성 include 루트의 소유 모듈이다(모듈 DAG 간선 — Docs/Design/MetaCompilerSpeed.ko.md MCS0·MCS4).
+        var rootOwner = new Dictionary<string, string>(PathComparer);
         foreach (MetadataModule run in runs)
         {
             rootMap[Path.GetFullPath(run.GeneratedPublic)] = Path.Combine(StageRoot(run.Name), "Public");
             rootMap[Path.GetFullPath(run.GeneratedPrivate)] = Path.Combine(StageRoot(run.Name), "Private");
+            rootOwner[Path.GetFullPath(run.GeneratedPublic)] = run.Name;
+            rootOwner[Path.GetFullPath(run.GeneratedPrivate)] = run.Name;
         }
+
+        // 모듈마다 먼저 끝나야 하는 이번 실행의 모듈이다: --import로 받는 모듈과 --include-dir가 가리키는 생성 루트의 소유 모듈의 합집합.
+        var predecessors = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
 
         // 이번 실행에서 다시 만드는 출력의 (게시 경로, stage 경로) 쌍이다(Docs/Design/BuildReuse 2.4·2.5절). 모듈을 하나 돌 때마다 늘어나
         // 다음 모듈의 판정이 앞 모듈의 stage와 대조하게 한다.
@@ -194,10 +201,25 @@ public static class MetadataRunner
                     arguments.AddRange(["--definitions-header", definitions]);
                 }
 
+                var before = new SortedSet<string>(StringComparer.Ordinal);
                 foreach (string directory in MetadataLayout.IncludeOrder(owner, byName))
                 {
                     arguments.AddRange(["--include-dir", rootMap.TryGetValue(directory, out string? staged) ? staged : directory]);
+                    if (rootOwner.TryGetValue(directory, out string? producer) && producer != run.Name)
+                    {
+                        before.Add(producer);
+                    }
                 }
+
+                foreach (NativeModuleInput dependency in importScope)
+                {
+                    if (dependency.Name != run.Name && rootOwner.ContainsValue(dependency.Name))
+                    {
+                        before.Add(dependency.Name);
+                    }
+                }
+
+                predecessors[run.Name] = [.. before];
 
                 if (jobs is int verifyJobs)
                 {
@@ -217,6 +239,12 @@ public static class MetadataRunner
                 if (session is not null)
                 {
                     arguments.AddRange(["--clang-format", session.ClangFormat, "--phase-report", phaseReport]);
+                    // 앞단 모델 덤프(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 진단 자료, 인자라 메타 key에 든다).
+                    if (Environment.GetEnvironmentVariable(FrontEndDumpVariable) is { Length: > 0 } dumpDirectory)
+                    {
+                        arguments.AddRange(["--frontend-dump", Path.GetFullPath(dumpDirectory)]);
+                    }
+
                     if (session.Records)
                     {
                         arguments.AddRange(["--dependency-record", dependencyRecord]);
@@ -389,6 +417,10 @@ public static class MetadataRunner
                     session.Report(reports[run.Name]);
                 }
 
+                // 모듈 DAG 임계 경로(모듈 벽시계 시간 가중 — 건너뛴 모듈은 0)다. 병렬(MCS4)의 하한이다.
+                session.NoteCriticalPath(MetadataActions.CriticalPath([.. runs.Select(run => run.Name)], predecessors,
+                    name => reports[name]["milliseconds"]?.GetValue<long>() ?? 0));
+
                 session.Report(new()
                 {
                     ["action"] = "meta-publish",
@@ -475,6 +507,12 @@ public static class MetadataRunner
     }
 
     // 모듈 하나의 보고 항목이다(Docs/Design/BuildReuse 2.8절).
+    /// <summary>
+    /// 앞단 모델 덤프 디렉터리를 정하는 환경 변수다(Docs/Design/ReflectionHeaderParser.ko.md HP2). 있으면 MetaCompiler에 <c>--frontend-dump</c>로 넘긴다.
+    /// 진단용이고 HP5에서 shadow 비교 옵션으로 바뀐다.
+    /// </summary>
+    public const string FrontEndDumpVariable = "ROCKS_META_FRONTEND_DUMP";
+
     private static System.Text.Json.Nodes.JsonObject ModuleReport(string module, string kind, TimeSpan elapsed, ProcessUsage? usage,
         System.Text.Json.Nodes.JsonNode? phases, int? count, StepJudgement? judgement) => new()
         {

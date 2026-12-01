@@ -62,18 +62,8 @@ StringView ShadingModelPresetName(int64 preset) noexcept {
     }
 }
 
-// 셰이딩 모델 preset 속성을 UInt 상수로 읽는다. 번호표에 없으면 UE 이름으로 진단하고 NoIrValue다.
-Result<IrValueId> ShadingModelConstant(LoweringContext& context, StringView field,
-                                       bool& read) noexcept {
-    read = false;
-    int64 preset = static_cast<int64>(ShadingModelPreset::DefaultLit);
-    auto got = context.ReadInteger(field, preset, preset);
-    if (!got || !got.Value()) {
-        return got ? Result<IrValueId>::Success(NoIrValue)
-                   : Result<IrValueId>::Failure(got.Error());
-    }
-
-    read = true;
+// 셰이딩 모델 preset 값을 UInt 상수로 만든다. 번호표에 없으면 UE 이름으로 진단하고 NoIrValue다.
+Result<IrValueId> PresetConstant(LoweringContext& context, int64 preset) noexcept {
     uint32 number = 0;
     if (!ShadingModelNumber(preset, number)) {
         StringView name = ShadingModelPresetName(preset);
@@ -96,6 +86,21 @@ Result<IrValueId> ShadingModelConstant(LoweringContext& context, StringView fiel
     }
 
     return context.Builder().UIntConstant(Span<const uint32>(&number, 1));
+}
+
+// 셰이딩 모델 preset 속성을 UInt 상수로 읽는다. 번호표에 없으면 UE 이름으로 진단하고 NoIrValue다.
+Result<IrValueId> ShadingModelConstant(LoweringContext& context, StringView field,
+                                       bool& read) noexcept {
+    read = false;
+    int64 preset = static_cast<int64>(ShadingModelPreset::DefaultLit);
+    auto got = context.ReadInteger(field, preset, preset);
+    if (!got || !got.Value()) {
+        return got ? Result<IrValueId>::Success(NoIrValue)
+                   : Result<IrValueId>::Failure(got.Error());
+    }
+
+    read = true;
+    return PresetConstant(context, preset);
 }
 
 // 입력 key가 연결되면 Float width로 맞춘 값, 아니면 fallback 상수다(UE CompileWithDefaultFloatN).
@@ -249,6 +254,8 @@ struct ClassicSource {
     Span<const AttributeEntry> entries;
     bool attributes = false;
     bool waterPins = true;
+    // ShadingModel 입력·override 필드가 없을 때의 preset이다(숨은 변환은 traits.shadingModel).
+    ShadingModelPreset fallback = ShadingModelPreset::DefaultLit;
 };
 
 // 고전 입력 키 → 속성 이름이다(UE SubstrateConvertMaterialAttributes::CompileCommon —
@@ -380,7 +387,7 @@ Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, StringView
 }
 
 // 고전 preset 기록을 만든다(SurfaceFromShadingModel·SurfaceFromAttributes·출력 노드 속성 집합 변환
-// — 6.11절 MS2d1, 6.12절 MS2e1). overrideField가 비어 있으면 shading model 기본은 DefaultLit다.
+// — 6.11절 MS2d1, 6.12절 MS2e1). overrideField가 비어 있으면 shading model은 source.fallback이다.
 // 위쪽 오류면 false다.
 Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
                                 SurfaceRecord& record) noexcept {
@@ -424,8 +431,7 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
             bool read = false;
             model = ShadingModelConstant(context, overrideField, read);
         } else {
-            const uint32 number = static_cast<uint32>(rocks::ShadingModel::DefaultLit);
-            model = context.Builder().UIntConstant(Span<const uint32>(&number, 1));
+            model = PresetConstant(context, static_cast<int64>(source.fallback));
         }
 
         if (!model || model.Value() == NoIrValue) {
@@ -1283,14 +1289,19 @@ constexpr LoweringEntry SurfaceEntries[] = {
 } // namespace
 
 Result<IrValueId> ClassicSurfaceFromAttributes(LoweringContext& context,
-                                               Span<const AttributeEntry> entries) noexcept {
-    // 출력 노드 속성 집합의 표면 변환이다(UE 숨은 변환 — HT:1545–1560, shading model 기본
-    // DefaultLit, 물 계수 기본값 — 6.12절 MS2e1).
+                                               Span<const AttributeEntry> entries,
+                                               ShadingModelPreset fallback) noexcept {
+    // 출력 노드 속성 집합의 표면 변환이다(UE 숨은 변환 — HT:1545–1560, ShadingModel 칸이 없으면
+    // fallback(머티리얼 traits.shadingModel — 6.12절 개정 58), 물 계수 기본값 — 6.12절 MS2e1).
     ClassicSource source;
     source.context = &context;
     source.entries = entries;
     source.attributes = true;
     source.waterPins = false;
+    // UE: 칸 없는 FromMaterialExpression은 DefaultLit이다.
+    source.fallback = fallback == ShadingModelPreset::FromMaterialExpression
+                          ? ShadingModelPreset::DefaultLit
+                          : fallback;
     SurfaceRecord record;
     auto built = BuildClassicRecord(source, StringView(), record);
     if (!built || !built.Value()) {

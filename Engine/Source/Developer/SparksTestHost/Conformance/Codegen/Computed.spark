@@ -1,0 +1,8 @@
+class Hinged : ScriptableComponent {
+    @edit var Hinge: SceneComponent;
+
+    // 계산 속성의 경로 대입은 getter 읽기 -> 수정 -> setter 쓰기다(SL 4.4, SparksBinding B34).
+    fn Raise() {
+        Hinge.RelativeLocation.Z += 1.0;
+    }
+}

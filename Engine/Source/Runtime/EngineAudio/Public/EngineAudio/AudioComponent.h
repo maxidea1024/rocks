@@ -49,6 +49,8 @@ public:
     // 분류 값과 OR한다(UE bAlwaysPlay·bIsUISound — 3.43.4절).
     ROCKS_PROPERTY() bool alwaysPlay = false;
     ROCKS_PROPERTY() bool isUiSound = false;
+    // 리버브 send를 켠다(UE bReverb 거짓 — 분류 reverb와 OR, 3.48.3절).
+    ROCKS_PROPERTY() bool reverb = false;
     // 재생 LPF·HPF다(UE bEnableLowPassFilter·LowPassFilterFrequency 20000,
     // bEnableHighPassFilter·HighPassFilterFrequency 0 — 3.43.1절, [0, 20000] Hz).
     ROCKS_PROPERTY() bool enableLowPassFilter = false;

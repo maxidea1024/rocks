@@ -12,7 +12,7 @@ public sealed record ReflectionHeader(string Path, string Include, bool Private)
 /// 검사(<c>PolicyChecks.ReflectionAnnotations</c>)가 같은 판정을 쓴다.
 /// <list type="bullet">
 /// <item>표지: 주석(<c>//</c>·<c>/* */</c>)과 문자열·문자 리터럴(raw string 포함)의 내용, 전처리 지시문 줄(역슬래시로 이어진 줄 포함)을 지운
-/// 줄이 공백 뒤 <c>ROCKS_CLASS(</c>·<c>ROCKS_STRUCT(</c>·<c>ROCKS_ENUM(</c>로 시작한다. 주석 속 예·매크로 정의·줄 중간의 철자는 표지가
+/// 줄이 공백 뒤 <c>ROCKS_CLASS(</c>·<c>ROCKS_STRUCT(</c>·<c>ROCKS_ENUM(</c>·<c>ROCKS_INTERFACE(</c>로 시작한다. 주석 속 예·매크로 정의·줄 중간의 철자는 표지가
 /// 아니다. 어휘 판정이라 전처리 조건(<c>#if 0</c> 등) 안의 표지도 표지다.</item>
 /// <item>범위: 모듈 폴더 안에 있는 public·private include 디렉터리의 <c>.h</c>를 재귀로 훑는다. 모듈 폴더 밖 include 디렉터리(서드파티)는
 /// 훑지 않는다. 같은 파일을 두 디렉터리에서 찾으면 먼저 찾은 쪽(public)을 쓴다.</item>
@@ -27,7 +27,7 @@ public sealed record ReflectionHeader(string Path, string Include, bool Private)
 public static class ReflectionHeaderScan
 {
     // 줄 첫머리 리플렉션 선언 표지다(주석·리터럴·전처리 줄을 지운 텍스트의 한 줄).
-    private static readonly Regex Markup = new(@"^[ \t]*ROCKS_(?:CLASS|STRUCT|ENUM)[ \t]*\(", RegexOptions.CultureInvariant | RegexOptions.Multiline,
+    private static readonly Regex Markup = new(@"^[ \t]*ROCKS_(?:CLASS|STRUCT|ENUM|INTERFACE)[ \t]*\(", RegexOptions.CultureInvariant | RegexOptions.Multiline,
         TimeSpan.FromSeconds(10));
 
     // 리플렉션 헤더의 확장자다(대소문자를 구분한다 — 플랫폼마다 같은 결과).

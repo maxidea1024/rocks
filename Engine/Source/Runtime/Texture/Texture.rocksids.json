@@ -1081,6 +1081,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TexturePlatformData::streaming",
+      "id": "78b90963c3354044ae8047b81448b78a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TexturePlatformData::swizzleA",
       "id": "40a04ed57985415d9b019236ff5c6b4e",
       "aliases": [],
@@ -1251,6 +1258,97 @@
       "kind": "field",
       "name": "rocks::TextureSourceColorSettings::whiteChromaticityCoordinate",
       "id": "9b7d15f2babc4657a6d04d159905d5f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::highPriorityLoad",
+      "id": "d686901c90e246878a0a6da630fff30b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::lodBias",
+      "id": "126e6ef2b6334b178ffdcafd18c4fac3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::lodBiasSmaller",
+      "id": "62e29a4d76d74575a4c4df52a243045a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::lodBiasSmallest",
+      "id": "80f75696edc747c6ab09f60c8b2ef17d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::maxLodSize",
+      "id": "b20be1427dc44a379f38b546438b64d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::maxLodSizeEpic",
+      "id": "d87f200baf1d4624bcdd7cbdbec33446",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::maxLodSizeHigh",
+      "id": "c5aef494e0344a01b32809c29d276bc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::maxLodSizeLow",
+      "id": "b9dd7f7876e84e4f9fb6430b2a05e351",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::maxLodSizeMedium",
+      "id": "3c0985f4fc6a4404860c388665804f17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::maxLodSizeSmaller",
+      "id": "eddc15c1cf8e471a9104ed78f780ed4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::maxLodSizeSmallest",
+      "id": "5646cade67594b53b0734d718885ef0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::numOptionalMips",
+      "id": "52985e1fe0de4ef69fbdb4b5f0ba98d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureStreamingMeta::numStreamedMips",
+      "id": "b0df4b60961348989f00b4bada355d1f",
       "aliases": [],
       "retired": false
     },
@@ -1566,6 +1664,13 @@
       "kind": "type",
       "name": "rocks::TextureSourceFormat",
       "id": "3d934eb4621542249e8451bb6bb9b81e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextureStreamingMeta",
+      "id": "67d656e27c6941eeaa8885debf4c3d04",
       "aliases": [],
       "retired": false
     },

@@ -284,6 +284,65 @@ internal static class MetadataActions
         }
     }
 
+    /// <summary>
+    /// 모듈 DAG의 임계 경로(가중 최장 경로)다. order는 실행 차례(위상 순서)이고 predecessors는 모듈마다 먼저 끝나야 하는 모듈이다. 경로는 앞에서
+    /// 뒤 순서이고, 같은 길이면 실행 차례가 앞선 선행 모듈을 고른다(결정적).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">선행 모듈이 실행 차례에서 뒤에 있다(차례가 위상 순서가 아니다 — 계약 위반).</exception>
+    public static (long Milliseconds, IReadOnlyList<string> Modules) CriticalPath(IReadOnlyList<string> order,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> predecessors, Func<string, long> weight)
+    {
+        var position = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int index = 0; index < order.Count; ++index)
+        {
+            position[order[index]] = index;
+        }
+
+        var finish = new Dictionary<string, long>(StringComparer.Ordinal);
+        var via = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (string module in order)
+        {
+            string? best = null;
+            long start = 0;
+            IReadOnlyList<string> list = predecessors.TryGetValue(module, out IReadOnlyList<string>? found) ? found : [];
+            foreach (string before in list.OrderBy(name => position.GetValueOrDefault(name, int.MaxValue)))
+            {
+                if (!finish.TryGetValue(before, out long end))
+                {
+                    throw new InvalidOperationException($"Metadata module '{module}' runs before its dependency '{before}'.");
+                }
+
+                // 실행 차례로 보므로 같은 길이면 먼저 본(앞선) 선행 모듈이 남는다.
+                if (best is null || end > start)
+                {
+                    start = end;
+                    best = before;
+                }
+            }
+
+            finish[module] = start + weight(module);
+            via[module] = best;
+        }
+
+        string? last = null;
+        foreach (string module in order)
+        {
+            if (last is null || finish[module] > finish[last])
+            {
+                last = module;
+            }
+        }
+
+        var path = new List<string>();
+        for (string? module = last; module is not null; module = via[module])
+        {
+            path.Add(module);
+        }
+
+        path.Reverse();
+        return (last is null ? 0 : finish[last], path);
+    }
+
     /// <summary>"Rocks metadata: module X: N types; generated" 줄의 형식 수다(없으면 null).</summary>
     public static int? TypeCount(string stdout, string module)
     {

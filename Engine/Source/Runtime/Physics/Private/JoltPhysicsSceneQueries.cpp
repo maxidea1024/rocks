@@ -5,6 +5,7 @@
 #include "JoltPhysicsScene.h"
 
 #include <Base/NumericLimits.h>
+#include <Base/TypeTraits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 
@@ -26,6 +27,13 @@
 namespace rocks::physics {
 
 namespace {
+
+// collector 문맥(맞은 body의 TransformedShape)에서 하위 형상 ID의 원소 표지다(7.1.30절 —
+// 공유 안쪽 형상은 표지가 없어 감싸기까지 찾는다).
+JPH::uint64 ContextUserData(const JPH::TransformedShape& shape,
+                            const JPH::SubShapeID& subShape) noexcept {
+    return ElementUserDataAt(*shape.mShape, shape.MakeSubShapeIDRelativeToShape(subShape));
+}
 
 // 질의 hit 한 건의 분류다(4.4절).
 struct QueryHitKind {
@@ -230,14 +238,32 @@ private:
 // ray hit 수집기다(6.3절): hit마다 body 층으로 막음 여부를 다시 계산한다. Test는 첫 막음에서
 // 끝내고, First는 가장 가까운 막음(같은 fraction이면 작은 칸)을 고르며, All은 모두 모으되 막음이
 // 생기면 그 뒤를 잘라낸다. early-out은 막음 fraction의 다음 float라 같은 fraction의 hit도 본다.
+//
+// 삼각형 뒷면(7.1.29절 PH6d2): Jolt는 뒷면도 모으고, 여기서 잎 표지와 월드 앞면 법선을 읽어 단면
+// 메시의 뒷면 hit는 버리고(UE CullsBackFaceRaycast — 가리지 않는다) 양면 메시의 뒷면 hit는 법선을
+// 뒤집을 표지를 둔다.
 class JoltPhysicsScene::RayHitCollector final : public JPH::CastRayCollector {
 public:
     RayHitCollector(const JoltPhysicsScene& scene, const QueryFilter& filter,
-                    const QueryParams& params, TraceMode mode) noexcept
-        : scene_(scene), filter_(filter), params_(params), mode_(mode) {
+                    const QueryParams& params, TraceMode mode, const JPH::RRayCast& ray) noexcept
+        : scene_(scene), filter_(filter), params_(params), mode_(mode), ray_(ray) {
     }
 
     void AddHit(const JPH::RayCastResult& result) override {
+        bool backFace = false;
+        if (const JPH::TransformedShape* shape = GetContext(); shape != nullptr) {
+            ElementTag tag;
+            if (UnpackElementUserData(ContextUserData(*shape, result.mSubShapeID2), tag) &&
+                tag.triangleMesh) {
+                const JPH::Vec3 normal = shape->GetWorldSpaceSurfaceNormal(
+                    result.mSubShapeID2, ray_.GetPointOnRay(result.mFraction));
+                backFace = normal.Dot(ray_.mDirection) > 0.0f;
+                if (backFace && tag.CullsBackFaces()) {
+                    return;
+                }
+            }
+        }
+
         const JPH::BodyInterface& bodies = scene_.system_.GetBodyInterfaceNoLock();
         const QueryHitKind kind =
             ClassifyQueryHit(scene_.responseSets_, filter_, params_, RuleOf(mode_),
@@ -257,6 +283,7 @@ public:
         record.part = scene_.PartOfHit(result.mBodyID, result.mSubShapeID2);
         record.stops = kind.stops;
         record.reportBlocking = kind.reportBlocking;
+        record.backFace = backFace;
         switch (mode_) {
         case TraceMode::Test:
             found = true;
@@ -306,6 +333,7 @@ private:
     const QueryFilter& filter_;
     const QueryParams& params_;
     TraceMode mode_;
+    const JPH::RRayCast& ray_;
 };
 
 // shape hit 수집기다(7.1.8절): CastShapeCollector(sweep)와 CollideShapeCollector(길이 0 — 모두 시작
@@ -323,6 +351,18 @@ public:
     }
 
     void AddHit(const ResultType& result) override {
+        // 길이 있는 sweep은 단면 삼각형 메시의 뒷면 hit를 버린다(UE CullsBackFaceRaycast —
+        // 7.1.29절 PH6d2). 길이 0(겹침 판정)은 거르지 않는다.
+        if constexpr (IsSameV<ResultType, JPH::ShapeCastResult>) {
+            const JPH::TransformedShape* shape = this->GetContext();
+            ElementTag tag;
+            if (result.mIsBackFaceHit && shape != nullptr &&
+                UnpackElementUserData(ContextUserData(*shape, result.mSubShapeID2), tag) &&
+                tag.CullsBackFaces()) {
+                return;
+            }
+        }
+
         const JPH::BodyInterface& bodies = scene_.system_.GetBodyInterfaceNoLock();
         const QueryHitKind kind =
             ClassifyQueryHit(scene_.responseSets_, filter_, params_, RuleOf(mode_),
@@ -443,6 +483,10 @@ HitResult JoltPhysicsScene::MakeLineHit(const Vec3d& start, const Vec3d& end,
     if (lock.Succeeded()) {
         hit.impactNormal =
             FromJoltNormal(lock.GetBody().GetWorldSpaceSurfaceNormal(record.subShape, point));
+        // 양면 메시의 뒷면 hit 법선은 ray를 마주 본다(UE RayTriangleIntersection — Sign(Den)).
+        if (record.backFace) {
+            hit.impactNormal = -hit.impactNormal;
+        }
     }
 
     hit.normal = hit.impactNormal;
@@ -461,13 +505,15 @@ Result<bool> JoltPhysicsScene::TraceLine(const Vec3d& start, const Vec3d& end,
     }
 
     const JPH::RRayCast ray(ToJoltPosition(start, origin_), ToJoltDisplacement(end - start));
-    // 볼록 형상 안에서 시작하면 fraction 0 hit다(시작 겹침 — 4.6절).
+    // 볼록 형상 안에서 시작하면 fraction 0 hit다(시작 겹침 — 4.6절). 삼각형 뒷면은 모으고 수집기가
+    // 단면 메시만 거른다(7.1.29절 PH6d2).
     JPH::RayCastSettings settings;
     settings.mTreatConvexAsSolid = true;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
     QueryLayerFilter layerFilter(responseSets_, filter, params, RuleOf(mode));
     const QueryExclusion none;
     QueryBodyFilter bodyFilter(*this, params, none);
-    RayHitCollector collector(*this, filter, params, mode);
+    RayHitCollector collector(*this, filter, params, mode, ray);
     // 임시 목록은 All만 쓴다(질의는 게임 thread에서 하나씩 — 장면 콜백이 없어 재진입하지 않는다).
     if (mode == TraceMode::All) {
         queryHits_.Clear();
@@ -503,7 +549,7 @@ int32 JoltPhysicsScene::HitElementIndex(const QueryHitRecord& record) const noex
     }
 
     ElementTag tag;
-    const JPH::uint64 data = lock.GetBody().GetShape()->GetSubShapeUserData(record.subShape);
+    const JPH::uint64 data = ElementUserDataAt(*lock.GetBody().GetShape(), record.subShape);
     return UnpackElementUserData(data, tag) ? static_cast<int32>(tag.index) : 0;
 }
 
@@ -524,7 +570,7 @@ uint32 JoltPhysicsScene::PartOfHit(const JPH::BodyID& body,
                                    const JPH::SubShapeID& subShape) const noexcept {
     const JPH::RefConst<JPH::Shape> shape = system_.GetBodyInterfaceNoLock().GetShape(body);
     ElementTag tag;
-    return shape != nullptr && UnpackElementUserData(shape->GetSubShapeUserData(subShape), tag)
+    return shape != nullptr && UnpackElementUserData(ElementUserDataAt(*shape, subShape), tag)
                ? tag.part
                : 0;
 }
@@ -771,6 +817,8 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
     if (math::IsNearlyZero((end - start).Length(), math::SmallNumber<double>)) {
         JPH::CollideShapeSettings settings;
         settings.mMaxSeparationDistance = 0.0f;
+        // 겹침 판정은 삼각형 뒷면도 본다(UE는 길이 0 sweep에서 뒷면을 거르지 않는다 — 7.1.29절).
+        settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
         ShapeHitCollector<JPH::CollideShapeCollector> collector(*this, filter, params, mode, base);
         system_.GetNarrowPhaseQuery().CollideShape(
             &joltShape, scale, transform.PreTranslated(joltShape.GetCenterOfMass()), settings, base,
@@ -780,10 +828,12 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
 
     // 시작 겹침의 MTD(가장 깊은 점·깊이)를 받는다(UE bComputeMTD). 멀어지는 방향의 시작 겹침도
     // 찾는다(UE는 방향과 상관없이 시작 겹침을 낸다 — Jolt 기본 IgnoreBackFaces는 버린다. 볼록
-    // 형상에서 시작 겹침이 아닌 hit에는 영향이 없다. 삼각형(메시)은 PH6에서 정한다).
+    // 형상에서 시작 겹침이 아닌 hit에는 영향이 없다. 삼각형 뒷면은 모으고 수집기가 단면 메시만
+    // 거른다 — 7.1.29절 PH6d2).
     JPH::ShapeCastSettings settings;
     settings.mReturnDeepestPoint = true;
     settings.mBackFaceModeConvex = JPH::EBackFaceMode::CollideWithBackFaces;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
     const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
         &joltShape, scale, transform, ToJoltDisplacement(end - start));
     ShapeHitCollector<JPH::CastShapeCollector> collector(*this, filter, params, mode, base);
@@ -948,9 +998,11 @@ Result<bool> JoltPhysicsScene::CollectOverlap(const JPH::Shape& joltShape, const
     QueryLayerFilter layerFilter(responseSets_, filter, params, RuleOf(mode));
     QueryBodyFilter bodyFilter(*this, params, exclusion);
     const ElementQueryFilter shapeFilter(*this, params, exclusion, layerFilter);
-    // 닿기만 한 형상(깊이 0)도 겹침이다(분리 거리 0).
+    // 닿기만 한 형상(깊이 0)도 겹침이다(분리 거리 0). 삼각형 뒷면도 겹침이다(UE overlap은 뒷면을
+    // 거르지 않는다 — 7.1.29절 PH6d2).
     JPH::CollideShapeSettings settings;
     settings.mMaxSeparationDistance = 0.0f;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
     OverlapCollector collector(*this, filter, params, mode);
     system_.GetNarrowPhaseQuery().CollideShape(&joltShape, JPH::Vec3::sReplicate(1.0f),
                                                transform.PreTranslated(joltShape.GetCenterOfMass()),
@@ -1062,6 +1114,21 @@ public:
     JPH::Vec3 axis = JPH::Vec3::sZero();
 };
 
+// 대상 body의 단순 역할 잎만 통과시킨다(MTD — UE OverlapTest의 bTraceComplex 거짓, 7.1.29절
+// PH6d2). 표지 없는 형상(compound·감싸기)은 통과다.
+class SimpleRoleShapeFilter final : public JPH::ShapeFilter {
+public:
+    bool ShouldCollide(const JPH::Shape* shape2, const JPH::SubShapeID&) const override {
+        ElementTag tag;
+        return !UnpackElementUserData(shape2->GetUserData(), tag) || tag.simpleQuery;
+    }
+
+    bool ShouldCollide(const JPH::Shape*, const JPH::SubShapeID&, const JPH::Shape* shape2,
+                       const JPH::SubShapeID& subShape2) const override {
+        return ShouldCollide(shape2, subShape2);
+    }
+};
+
 } // namespace
 
 bool JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, const CollisionShape& shape,
@@ -1094,15 +1161,18 @@ bool JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, const Collisio
         const JPH::RVec3 base = ToJoltPosition(position, origin_);
         const JPH::RMat44 transform =
             JPH::RMat44::sRotationTranslation(ToJoltRotation(unit.Value()), base);
-        // 닿기만 한 형상(깊이 0)도 겹침이다(분리 거리 0 — overlap 질의와 같다).
+        // 닿기만 한 형상(깊이 0)도 겹침이다(분리 거리 0 — overlap 질의와 같다). 삼각형 뒷면도
+        // 본다(UE OverlapQuery — 7.1.29절 PH6d2).
         JPH::CollideShapeSettings settings;
         settings.mMaxSeparationDistance = 0.0f;
-        // 원소 질의 켬은 보지 않는다(UE Overlap_Geom은 대상 body의 단순 형상을 모두 쓴다 —
-        // PhysInterface_Chaos.cpp:1137-1146, 7.1.21절).
+        settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+        // 원소 질의 켬은 보지 않고 단순 역할 잎만 쓴다(UE Overlap_Geom은 대상 body의 단순 표지
+        // 형상을 모두 쓴다 — PhysInterface_Chaos.cpp:1137-1146, 7.1.29절 PH6d2).
         DeepestCollideCollector collector;
+        const SimpleRoleShapeFilter simpleOnly;
         target.CollideShape(&joltShape, JPH::Vec3::sReplicate(1.0f),
                             transform.PreTranslated(joltShape.GetCenterOfMass()), settings, base,
-                            collector);
+                            collector, simpleOnly);
         if (!collector.found) {
             return Result<bool>::Success(false);
         }

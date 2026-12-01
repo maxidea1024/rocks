@@ -1,5 +1,7 @@
 #include "AudioDeviceContext.h"
 
+#include <AudioAssets/AudioObjectKey.h>
+
 #include <Core/Diagnostics/Log.h>
 
 // 버스 표·라우팅이다(Docs/Design/AudioSystem 3.45.7·3.45.8절, UE FMixerDevice submix 등록·
@@ -536,6 +538,15 @@ AudioDeviceContext::RouteOutcome AudioDeviceContext::BuildRoute(Record& record,
 
     add(record.baseBus, playable.enableBaseBus ? 1.0f : 0.0f,
         audio::AudioSendStage::PostAttenuation, nullptr, true);
+    // 리버브 send(3.48.3절 — 기본 버스 다음, 감쇠 send 앞, 활성이고 level > 0일 때만).
+    bool reverbDistance = false;
+    const float reverbLevel = ReverbSendLevelFor(record, reverbDistance);
+    record.distanceSends = record.distanceSends || reverbDistance;
+    record.reverbSend = reverbLevel > 0.0f;
+    if (record.reverbSend) {
+        add(reverbReturnRef_, reverbLevel, audio::AudioSendStage::PostAttenuation, nullptr, false);
+    }
+
     if (playable.attenuation.HasValue() && playable.attenuation.Value().enableBusSends) {
         const SoundAttenuation& attenuation = playable.attenuation.Value();
         for (uint32 index = 0; index < attenuation.busSendCount; ++index) {
@@ -564,6 +575,19 @@ AudioDeviceContext::RouteOutcome AudioDeviceContext::BuildRoute(Record& record,
                 const PlayBusSend& wanted = record.busOverrides[override];
                 add(wanted.bus, math::Clamp(wanted.level, 0.0f, 1.0f),
                     audio::AudioSendStage::PostAttenuation, nullptr, false);
+            }
+        }
+    }
+
+    // 영역 send(3.48.5절 AU7h2b — 사운드 send 뒤, 재생 영역의 안팎 판정이 맞는 것). 영역 밖
+    // 재생(id 0)은 send가 없다.
+    if (record.interiorQueried && record.interiorZone != 0) {
+        if (const ControlReverbZone* zone = FindReverbZone(record.interiorZone)) {
+            const ReverbZoneValue& value = *zone->value.Get();
+            for (uint32 index = 0; index < value.sendCount; ++index) {
+                if (value.sends[index].listenerInside == record.interiorInside) {
+                    addValue(value.sends[index].send, false);
+                }
             }
         }
     }
@@ -698,7 +722,8 @@ void AudioDeviceContext::UpdateBuses() noexcept {
             continue;
         }
 
-        live += entry.inPlan ? 1u : 0u;
+        // ReverbReturn은 엔진 버스라 세지 않는다(3.48.3절).
+        live += entry.inPlan && entry.key != ReverbReturnBusKey ? 1u : 0u;
         draining += entry.draining ? 1u : 0u;
         const audio::AudioBusParams params = BusParamsFor(entry.value);
         if ((!entry.sentValid || !SameBusParams(params, entry.sent)) &&
@@ -710,7 +735,8 @@ void AudioDeviceContext::UpdateBuses() noexcept {
 
     stats_.liveBuses = live;
     stats_.drainingBuses = draining;
-    stats_.liveEffects = liveEffects_;
+    // ReverbReturn 리버브는 엔진 효과라 세지 않는다(3.48.3절).
+    stats_.liveEffects = liveEffects_ - (ReverbEffectHandle().IsValid() ? 1u : 0u);
     const audio::AudioBusParams master = BusParamsFor(MasterBusValue());
     if ((!masterBusSentValid_ || !SameBusParams(master, masterBusSent_)) &&
         mixer_.PublishBusParams(audio::AudioMixer::MasterBus(), master)) {

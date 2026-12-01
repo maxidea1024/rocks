@@ -143,8 +143,16 @@ public:
     // 상대 Transform을 바꾼다. 유한하지 않거나 회전이 단위 quaternion이 아니면 InvalidArgument이며
     // 바꾸지 않는다. 아래 세 함수는 해당 성분만 바꾸며 실패 조건이 같다.
     Result<void> SetRelativeTransform(const Transform& transform) noexcept;
-    // 부모 기준 위치(cm)다. UE SetRelativeLocation과 같은 단위다.
-    ROCKS_FUNCTION(ScriptCallable) Result<void> SetRelativeLocation(const Vec3d& location) noexcept;
+    // 부모 기준 위치(cm)다. UE SetRelativeLocation과 같은 단위다. Sparks에는 둘이 쓰기 가능한 계산
+    // 속성 RelativeLocation으로 보인다(Docs/Design/SparksBinding.ko.md B37 — setter 함수는 따로
+    // 보이지 않고, setter 실패는 host가 원인을 로그로 남기고 값을 그대로 둔다).
+    ROCKS_FUNCTION(Pure, ScriptGetter = "RelativeLocation")
+    Vec3d RelativeLocation() const noexcept {
+        return relative_.translation;
+    }
+
+    ROCKS_FUNCTION(ScriptSetter = "RelativeLocation")
+    Result<void> SetRelativeLocation(const Vec3d& location) noexcept;
     // 부모 기준 회전(단위 quaternion, 왼손 양의 각)이다. 도 단위 Rotator는 ToQuaternion으로 바꾼다.
     Result<void> SetRelativeRotation(const Quatd& rotation) noexcept;
     // 부모 기준 scale(무차원 배율, 1 = 원래 크기)이다.

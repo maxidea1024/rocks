@@ -1,6 +1,7 @@
 #pragma once
 
 #include "JoltConversions.h"
+#include "JoltSharedShapes.h"
 
 #include <Base/NumericLimits.h>
 #include <Collision/BodySettings.h>
@@ -57,8 +58,9 @@ inline constexpr double FallbackBodyInertiaKilogramSquareCentimeters = 5.24e5;
 // MassProperties.cpp:24-38).
 inline constexpr double InertiaDiagonalTolerance = 1.0e-8;
 
-// 원소 잎 형상 user data 배치다(7.1.21·7.1.22·7.1.29절): 표지 bit | 질의 역할(bit 56 단순, bit
-// 57 complex) | 부분 번호(bit 40–55) | 원소 충돌 켬(bit 32–39) | 원소 번호(bit 0–31).
+// 원소 잎 형상 user data 배치다(7.1.21·7.1.22·7.1.29절): 표지 bit | 양면(bit 59) | 삼각형
+// 메시(bit 58) | 질의 역할(bit 56 단순, bit 57 complex) | 부분 번호(bit 40–55) | 원소 충돌 켬(bit
+// 32–39) | 원소 번호(bit 0–31).
 // compound·감싸기 형상은 0이다(표지 없음 — 필터 통과).
 inline constexpr JPH::uint64 ElementUserDataTag = JPH::uint64(1) << 63;
 inline constexpr uint32 ElementEnabledShift = 32;
@@ -68,6 +70,8 @@ inline constexpr JPH::uint64 ElementPartMask = NumericLimits<uint16>::Max();
 inline constexpr JPH::uint64 ElementIndexMask = NumericLimits<uint32>::Max();
 inline constexpr JPH::uint64 ElementSimpleQueryBit = JPH::uint64(1) << 56;
 inline constexpr JPH::uint64 ElementComplexQueryBit = JPH::uint64(1) << 57;
+inline constexpr JPH::uint64 ElementTriangleMeshBit = JPH::uint64(1) << 58;
+inline constexpr JPH::uint64 ElementDoubleSidedBit = JPH::uint64(1) << 59;
 
 // 잎 형상 user data가 가리키는 원소다: 원소 번호(부분 순서로 이은 번호 — UE ShapeIndex), 부분
 // 번호(0 = 루트), 원소의 충돌 켬(weld 부분은 자식 값과 교집합한 값).
@@ -78,11 +82,21 @@ struct ElementTag {
     // 질의 역할이다(BodyShapeElement::simpleQuery·complexQuery — 7.1.29절).
     bool simpleQuery = true;
     bool complexQuery = true;
+    // 삼각형 메시 잎인지와 양면인지다(뒷면 모드 — 7.1.29절 PH6d2).
+    bool triangleMesh = false;
+    bool doubleSided = false;
+
+    // ray·길이 있는 sweep이 뒷면을 건너뛰는 잎인지다(단면 삼각형 메시 — UE CullsBackFaceRaycast).
+    bool CullsBackFaces() const noexcept {
+        return triangleMesh && !doubleSided;
+    }
 };
 
 inline JPH::uint64 PackElementUserData(const ElementTag& tag) noexcept {
     return ElementUserDataTag | (tag.simpleQuery ? ElementSimpleQueryBit : 0) |
            (tag.complexQuery ? ElementComplexQueryBit : 0) |
+           (tag.triangleMesh ? ElementTriangleMeshBit : 0) |
+           (tag.doubleSided ? ElementDoubleSidedBit : 0) |
            (static_cast<JPH::uint64>(tag.part) << ElementPartShift) |
            (static_cast<JPH::uint64>(static_cast<uint8>(tag.enabled)) << ElementEnabledShift) |
            static_cast<JPH::uint64>(tag.index);
@@ -99,6 +113,8 @@ inline bool UnpackElementUserData(JPH::uint64 data, ElementTag& tag) noexcept {
     tag.enabled = static_cast<CollisionEnabled>((data >> ElementEnabledShift) & ElementEnabledMask);
     tag.simpleQuery = (data & ElementSimpleQueryBit) != 0;
     tag.complexQuery = (data & ElementComplexQueryBit) != 0;
+    tag.triangleMesh = (data & ElementTriangleMeshBit) != 0;
+    tag.doubleSided = (data & ElementDoubleSidedBit) != 0;
     return true;
 }
 
@@ -153,7 +169,9 @@ bool AreMassValuesValid(const BodyMassValues& mass) noexcept;
 
 // 원소 하나의 Jolt 잎 형상과 자리다(7.1.21·7.1.22절 — 컴포넌트 sweep·overlap이 원소마다 쓴다):
 // position·rotation은 body(루트) 원점 기준, partPosition·partRotation은 그 부분 컴포넌트 원점
-// 기준(scale을 구운 cm·회전)이다. kind는 원소 종류(impactNormal 규칙의 질의 형상 종류)다.
+// 기준(scale을 구운 cm·회전)이다. kind는 원소 종류(impactNormal 규칙의 질의 형상 종류)다. shared면
+// shape는 장면 공유 안쪽 형상을 감싼 body 몫이고 sharedKey가 그 캐시 키다(7.1.30절 — body를 놓은 뒤
+// SharedShapeCache::Release).
 struct ElementShape {
     JPH::RefConst<JPH::Shape> shape;
     Vec3d position = Vec3d::Zero();
@@ -165,6 +183,8 @@ struct ElementShape {
     bool simpleQuery = true;
     uint32 index = 0;
     uint32 part = 0;
+    bool shared = false;
+    SharedShapeKey sharedKey;
 };
 
 // body 부분 하나(0 = 루트, 그 뒤 weld 자식 — 7.1.22절)다: 원소 범위, 루트 기준 상대
@@ -198,9 +218,42 @@ struct BodyShape {
 
 // 원소 값·부분·월드 scale·장면 값·body 운동으로 body 형상을 만든다(MakeJoltShape). elements는 원소
 // 잎 형상을 받는다(질량 계산이 쓴다 — null이 아니어야 한다). 오류: MakeJoltShape와 같다.
+// shared가 null이 아니면 hull·삼각형 메시 안쪽 형상을 그 캐시에서 나눈다(7.1.30절 — 실패해도
+// elements에 들어간 원소의 키를 호출자가 놓는다).
 Result<BodyShape> MakeBodyShape(Span<const BodyShapeElement> geometry, Span<const ShapePart> parts,
                                 const Vec3d& scale, const BodyShapeOptions& options,
-                                BodyMotion motion, Array<ElementShape>* elements) noexcept;
+                                BodyMotion motion, Array<ElementShape>* elements,
+                                SharedShapeCache* shared) noexcept;
+
+// 버리는 원소 형상 배열의 공유 키를 놓는다(7.1.30절): 감싸기 참조를 먼저 놓고 공유 원소의 키마다
+// SharedShapeCache::Release를 부른 뒤 배열을 비운다. 같은 감싸기를 쥔 다른 형상(body·compound)을
+// 먼저 놓아야 쓰지 않는 항목이 지워진다. cache가 null이면 비우기만 한다.
+void ReleaseElementShapes(SharedShapeCache* cache, Array<ElementShape>& elements) noexcept;
+
+// 범위를 나갈 때 배열에 남은 원소 형상을 ReleaseElementShapes로 놓는다(만들기 실패 경로 — 성공해
+// 칸으로 옮긴 배열은 비어 무동작). 형상을 쥔 지역 값보다 먼저 선언해야(나중에 소멸) 한다.
+class ElementShapeReleaser {
+public:
+    ElementShapeReleaser(SharedShapeCache& cache, Array<ElementShape>& elements) noexcept
+        : cache_(cache), elements_(elements) {
+    }
+
+    ~ElementShapeReleaser() {
+        ReleaseElementShapes(&cache_, elements_);
+    }
+
+    ElementShapeReleaser(const ElementShapeReleaser&) = delete;
+    ElementShapeReleaser& operator=(const ElementShapeReleaser&) = delete;
+
+private:
+    SharedShapeCache& cache_;
+    Array<ElementShape>& elements_;
+};
+
+// 형상 묶음의 하위 형상 ID가 가리키는 원소 표지 user data다(7.1.30절): 루트에서 compound·감싸기를
+// 따라 내려가며 처음 만나는 표지 값이다(공유 안쪽 형상은 표지가 없고 body 감싸기가 가진다 — Jolt
+// GetSubShapeUserData는 잎 값이라 쓰지 않는다). 표지가 없으면 0이다.
+JPH::uint64 ElementUserDataAt(const JPH::Shape& shape, const JPH::SubShapeID& subShape) noexcept;
 
 // 원소의 실효 역할이다(motionRule을 body 운동에 적용한 값 — 7.1.29절 PH6d1b).
 struct ElementRoles {
@@ -244,18 +297,18 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
 // PhysicsModule 7.1.3·7.1.21절): 원소마다 UE GetFinalScaled로 크기를 굽고(box 반폭 × |scale| 원소
 // 축별, 구 반경 × min |scale|, 캡슐·테이퍼드 캡슐 반높이 × |Z|·반경 × max(|X|, |Y|)), 중심 ×
 // scale에 둔다. 원소 하나(중심 0·회전 없음)는 그 형상, 이동·회전이 있으면 RotatedTranslatedShape,
-// 둘 이상은 StaticCompoundShape다. 잎 형상 user data는 PackElementUserData, 밀도는 재질 밀도
-// (contributeToMass 거짓이면 0)다. 0인 scale 축은 KindaSmallNumber로 바꾼다 — 크기 0은 거부하지
-// 않는다(UE처럼 body를 만든다). elements가 null이 아니면 잎 형상을 그 끝에 더한다. 질량에 넣는
-// 원소가 없으면 질량 중심을 원점에 둔다(UE 대체값). 원소 역할·질량 참여는 motion에 따른 실효 값이다
-// (EffectiveElementRoles). 오류: 원소 없음·원소 수 >
-// BodyGeometryMaxElements·모르는 종류·비유한 값·정규화할 수 없는 회전·Jolt 형상
-// 실패(InvalidArgument), 할당 실패.
-Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geometry,
-                                                BodyMotion motion, Span<const ShapePart> parts,
-                                                const Vec3d& scale, const BodyShapeOptions& options,
-                                                Array<ElementShape>* elements,
-                                                bool* mixedCollision = nullptr) noexcept;
+// 둘 이상은 StaticCompoundShape다. hull·삼각형 메시는 안쪽 형상을 늘 body 몫 ScaledShape로 감싸고
+// (scale 1도 — 7.1.30절, shared가 있으면 안쪽을 나눈다 — 그때 elements가 있어야 한다) 표지는
+// 감싸기에 둔다. 잎 형상 user data는 PackElementUserData, 밀도는 재질 밀도(contributeToMass
+// 거짓이면 0)다. 0인 scale 축은 KindaSmallNumber로 바꾼다 — 크기 0은 거부하지 않는다(UE처럼 body를
+// 만든다). elements가 null이 아니면 잎 형상을 그 끝에 더한다. 질량에 넣는 원소가 없으면 질량 중심을
+// 원점에 둔다(UE 대체값). 원소 역할·질량 참여는 motion에 따른 실효 값이다(EffectiveElementRoles).
+// 오류: 원소 없음·원소 수 > BodyGeometryMaxElements·모르는 종류·비유한 값·정규화할 수 없는
+// 회전·Jolt 형상 실패(InvalidArgument), 할당 실패.
+Result<JPH::RefConst<JPH::Shape>>
+MakeJoltShape(Span<const BodyShapeElement> geometry, BodyMotion motion, Span<const ShapePart> parts,
+              const Vec3d& scale, const BodyShapeOptions& options, Array<ElementShape>* elements,
+              bool* mixedCollision = nullptr, SharedShapeCache* shared = nullptr) noexcept;
 
 // 질의 형상(cm)으로 Jolt 형상을 stack에 만들어 body(const JPH::Shape&)를 부르고 그 결과를 돌려준다
 // (PhysicsModule 7.1.8절 — 질의마다 힙에 할당하지 않는다, Jolt SetEmbedded). UE FCollisionShape

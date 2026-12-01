@@ -118,6 +118,40 @@ void EmitThroughUnlit(GraphFixture& fixture, Guid node, StringView pin) noexcept
 
 } // namespace
 
+// 숨은 변환의 shading model(6.12절 개정 58 — UXR18): ShadingModel 칸이 없으면 traits.shadingModel
+// (기본 DefaultLit, FromMaterialExpression도 DefaultLit), 칸이 있으면 칸이다.
+TEST(MaterialAttributes_HiddenConversionShadingModel) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto shadingModels = [&](ShadingModelPreset preset, bool attribute) noexcept {
+        GraphFixture fixture(env);
+        const Guid make = fixture.Add("Material.MakeAttributes");
+        fixture.Connect(AddConstant(fixture, 0.3f), "Result", make, "Metallic");
+        if (attribute) {
+            ShadingModelProperties cloth;
+            cloth.shadingModel = ShadingModelPreset::Cloth;
+            fixture.Connect(fixture.Add("Material.ShadingModel", env.Save(cloth)), "Result", make,
+                            "ShadingModel");
+        }
+
+        fixture.Connect(make, "Result", OutputNodeId, "Attributes");
+        MaterialTraitsDesc traits = AttributesTraits();
+        traits.shadingModel = preset;
+        MaterialTranslation out(env.allocator);
+        const bool translated = Translate(fixture, traits, out).IsOk() && out.succeeded;
+        return translated ? out.shadingModels : 0u;
+    };
+
+    CHECK(shadingModels(ShadingModelPreset::DefaultLit, false) ==
+          AttributesBit(rocks::ShadingModel::DefaultLit));
+    CHECK(shadingModels(ShadingModelPreset::Subsurface, false) ==
+          AttributesBit(rocks::ShadingModel::Subsurface));
+    CHECK(shadingModels(ShadingModelPreset::FromMaterialExpression, false) ==
+          AttributesBit(rocks::ShadingModel::DefaultLit));
+    CHECK(shadingModels(ShadingModelPreset::Subsurface, true) ==
+          AttributesBit(rocks::ShadingModel::Cloth));
+}
+
 // Make·Break: 연결된 핀만 칸이고, Break는 칸 값 또는 기본값이다.
 TEST(MaterialAttributes_MakeBreak) {
     TranslatorEnv env;

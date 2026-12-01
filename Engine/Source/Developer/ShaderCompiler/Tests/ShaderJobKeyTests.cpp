@@ -175,7 +175,8 @@ struct KeyCase {
 
 // 공통 머리를 손으로 쓴다(시험용 기록 경로 — 바꿀 수 없는 항목을 고정값으로 넣는다).
 void Header(NuggetKeyWriter& writer, Guid project, uint32 mathVersion,
-            const Sha256Digest& toolchain, const NuggetProcessorId& processor = ShaderJobProcessor,
+            const BuildFingerprint& toolchain,
+            const NuggetProcessorId& processor = ShaderJobProcessor,
             Guid engine = EngineNuggetGeneration) noexcept {
     writer.WriteString("RocksAssetNugget");
     writer.WriteU32(NuggetKeyFormatVersion);
@@ -184,11 +185,11 @@ void Header(NuggetKeyWriter& writer, Guid project, uint32 mathVersion,
     writer.WriteGuid(processor.processor);
     writer.WriteGuid(processor.version);
     writer.WriteU32(mathVersion);
-    writer.WriteDigest(toolchain);
+    writer.WriteBuildFingerprint(toolchain);
 }
 
 Sha256Digest ManualKey(const ShaderJobKeyInput& input, uint32 mathVersion,
-                       const Sha256Digest& toolchain,
+                       const BuildFingerprint& toolchain,
                        const NuggetProcessorId& processor = ShaderJobProcessor,
                        Guid engine = EngineNuggetGeneration) noexcept {
     NuggetKeyWriter writer;
@@ -201,6 +202,16 @@ Sha256Digest ManualKey(const ShaderJobKeyInput& input, uint32 mathVersion,
 
 void Hex(const Sha256Digest& digest, char (&out)[Sha256Digest::HexBytes + 1]) noexcept {
     digest.ToHex(out);
+}
+
+// 빌드 지문 시험 값이다(byte i = seed + i).
+BuildFingerprint Fingerprint(uint8 seed) noexcept {
+    BuildFingerprint fingerprint;
+    for (usize index = 0; index < BuildFingerprint::Bytes; ++index) {
+        fingerprint.bytes[index] = static_cast<uint8>(seed + index);
+    }
+
+    return fingerprint;
 }
 
 // Guid 추적 표기(8-4-4-4-12, high → low)다.
@@ -227,7 +238,7 @@ TEST(ShaderJobKey_HeaderIsTheCommonNuggetHeader) {
         ManualKey(test.input, deterministic::Version, build::ToolchainFingerprint());
     CHECK(!(real ==
             ManualKey(test.input, deterministic::Version + 1, build::ToolchainFingerprint())));
-    CHECK(!(real == ManualKey(test.input, deterministic::Version, Digest(0x01))));
+    CHECK(!(real == ManualKey(test.input, deterministic::Version, Fingerprint(0x01))));
     CHECK(!(real == ManualKey(test.input, deterministic::Version, build::ToolchainFingerprint(),
                               ShaderJobProcessor, Guid{0x1, 0x2})));
     CHECK(!(real == ManualKey(test.input, deterministic::Version, build::ToolchainFingerprint(),
@@ -399,8 +410,8 @@ TEST(ShaderJobKey_TraceGolden) {
     CHECK(traced == test.Key());
 
     // 호스트·빌드마다 다른 줄(결정적 수학 버전·툴체인 지문)은 실행 중 값이다.
-    char toolchain[Sha256Digest::HexBytes + 1];
-    Hex(build::ToolchainFingerprint(), toolchain);
+    char toolchain[BuildFingerprint::HexBytes + 1];
+    build::ToolchainFingerprint().ToHex(toolchain);
     char engine[37];
     char project[37];
     char processor[37];
@@ -442,7 +453,7 @@ TEST(ShaderJobKey_LiteralGolden) {
     // 비교한다.
     KeyCase test;
     REQUIRE(test.Ready());
-    Sha256Digest toolchain;
+    BuildFingerprint toolchain;
     memset(toolchain.bytes, GoldenToolchainByte, sizeof(toolchain.bytes));
     char hex[Sha256Digest::HexBytes + 1];
     Hex(ManualKey(test.input, GoldenMathVersion, toolchain), hex);
