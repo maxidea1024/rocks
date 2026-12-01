@@ -1,0 +1,183 @@
+#include "../../RenderBase/Tests/RecordingDevice.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <RenderBase/ShaderSet.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <ShaderCore/ShaderBindingLayout.h>
+#include <ShaderCore/ShaderLibrary.h>
+#include <ShaderCore/ShaderParameterLayout.h>
+#include <ShaderCore/ShaderTypeRegistry.h>
+#include <TestSupport/Test.h>
+
+// 머티리얼 묶음 판정 시험이다(Docs/Design/Renderer 23.3절 RS0b1): Project 라이브러리에 머티리얼
+// 묶음 항목을 메모리로 만들어 base pass 타입은 늘, depth pass 타입은 traits가 요구할 때만 있어야
+// 함을 본다.
+using namespace rocks;
+namespace material_bundle_tests_file {
+
+using rocks::render::testing::RecordingDevice;
+
+SystemAllocator& Allocator_() noexcept {
+    static SystemAllocator allocator;
+    return allocator;
+}
+
+constexpr uint64 Bundle = 11;
+constexpr uint8 Code[] = {1, 2, 3, 4};
+
+// 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다.
+struct BundleSet {
+    explicit BundleSet(Span<const shader::ShaderTypeName> types) noexcept
+        : registry(Allocator_()), device(Allocator_()) {
+        if (!registry.Freeze()) {
+            return;
+        }
+
+        Array<Array<uint8>> layouts(Allocator_());
+        Array<shader::ShaderLibraryValue> values(Allocator_());
+        Array<shader::ShaderLibraryBuildEntry> entries(Allocator_());
+        if (!layouts.TryReserve(types.Size()) || !values.TryReserve(types.Size() * 2) ||
+            !entries.TryReserve(types.Size())) {
+            return;
+        }
+
+        for (const shader::ShaderTypeName& type : types) {
+            const bool pixel = type.hash == render::ForwardOpaquePixelType.hash ||
+                               type.hash == render::DepthPassPixelType.hash;
+            const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
+            shader::ShaderBindingLayout layout(Allocator_());
+            layout.stage = stage;
+            (void)layouts.TryPushBack(Array<uint8>(Allocator_()));
+            if (!shader::EncodeShaderBindingLayout(layout, layouts[layouts.Size() - 1])) {
+                return;
+            }
+
+            const usize first = values.Size();
+            (void)values.TryPushBack(shader::ShaderLibraryValue{
+                shader::ShaderLibraryValueCode, Span<const uint8>(Code, sizeof(Code))});
+            (void)values.TryPushBack(shader::ShaderLibraryValue{
+                shader::ShaderLibraryValueBindingLayout, layouts[layouts.Size() - 1].View()});
+            shader::ShaderLibraryBuildEntry entry;
+            entry.key = shader::ShaderLibraryKey{Bundle, type.hash,
+                                                 render::StaticMeshVertexInputName.hash, 0};
+            entry.typeName = type.name;
+            entry.stage = stage;
+            entry.layoutSignature =
+                shader::ShaderParameterLayoutSignature(Span<const shader::ShaderParameterLayout>());
+            entry.values = Span<const shader::ShaderLibraryValue>(values.Data() + first, 2);
+            (void)entries.TryPushBack(entry);
+        }
+
+        shader::ShaderLibraryBuildDesc library;
+        library.kind = shader::ShaderLibraryKind::Project;
+        if (!shader::SetShaderFormatFactsId(library.facts, "D3D12_SM6")) {
+            return;
+        }
+
+        library.facts.backend = shader::ShaderBackend::D3D12;
+        library.typeSetSha256 = registry.TypeSetDigest();
+        library.entries = entries.View();
+        Array<uint8> bytes(Allocator_());
+        if (!shader::BuildShaderLibrary(library, Allocator_(), bytes)) {
+            return;
+        }
+
+        render::ShaderSetDesc desc;
+        desc.allocator = &Allocator_();
+        desc.device = &device;
+        desc.registry = &registry;
+        desc.library = shader::ShaderLibraryKind::Project;
+        desc.formatId = "D3D12_SM6";
+        auto made = UniquePtr<render::ShaderSet>::TryMake(Allocator_(), desc);
+        if (!made) {
+            return;
+        }
+
+        set = Move(made.Value());
+        ready = set && set->OpenCooked(Move(bytes)).IsOk();
+    }
+
+    ~BundleSet() {
+        if (set) {
+            set->Retire();
+        }
+    }
+
+    shader::ShaderTypeRegistry registry;
+    RecordingDevice device;
+    UniquePtr<render::ShaderSet> set;
+    bool ready = false;
+};
+
+material::MaterialShaderTraitsFixed UnlitTraits() noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    traits.shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
+    return traits;
+}
+
+render::MaterialBundleState Judge(const BundleSet& bundle,
+                                  const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return render::MaterialBundlePasses(*bundle.set, Bundle, render::StaticMeshVertexInputName.hash,
+                                        traits);
+}
+
+// base pass 둘이면 마스크·WPO 없는 머티리얼은 완결이고, 마스크 머티리얼은 depth pass 둘이 빠져
+// 불완전이다. 다른 묶음 id는 늘 불완전이다.
+TEST(RendererShaders_MaterialBundleCompleteness) {
+    const shader::ShaderTypeName basePass[] = {render::ForwardOpaqueVertexType,
+                                               render::ForwardOpaquePixelType};
+    BundleSet base(basePass);
+    REQUIRE(base.ready);
+    material::MaterialShaderTraitsFixed traits = UnlitTraits();
+    CHECK(Judge(base, traits) == render::MaterialBundleState::Complete);
+    material::MaterialShaderTraitsFixed masked = UnlitTraits();
+    masked.blendMode = BlendMode::Masked;
+    masked.usesOpacityMask = true;
+    CHECK(Judge(base, masked) == render::MaterialBundleState::Incomplete);
+    CHECK(render::MaterialBundlePasses(*base.set, Bundle + 1,
+                                       render::StaticMeshVertexInputName.hash,
+                                       traits) == render::MaterialBundleState::Incomplete);
+
+    const shader::ShaderTypeName allPasses[] = {
+        render::DepthPassVertexType, render::DepthPassPixelType, render::ForwardOpaqueVertexType,
+        render::ForwardOpaquePixelType};
+    BundleSet full(allPasses);
+    REQUIRE(full.ready);
+    CHECK(Judge(full, masked) == render::MaterialBundleState::Complete);
+    CHECK(Judge(full, traits) == render::MaterialBundleState::Complete);
+
+    // WPO만 쓰면 DepthPassVertex만 있으면 되고, PDO는 둘 다 요구한다. 엔진 기본 머티리얼은 넷을
+    // 모두 요구한다.
+    material::MaterialShaderTraitsFixed wpo = UnlitTraits();
+    wpo.usesWpo = true;
+    material::MaterialShaderTraitsFixed pdo = UnlitTraits();
+    pdo.usesPdo = true;
+    material::MaterialShaderTraitsFixed engineDefault = UnlitTraits();
+    engineDefault.engineDefaultMaterial = true;
+    const shader::ShaderTypeName vertexDepth[] = {render::DepthPassVertexType,
+                                                  render::ForwardOpaqueVertexType,
+                                                  render::ForwardOpaquePixelType};
+    BundleSet vertexOnly(vertexDepth);
+    REQUIRE(vertexOnly.ready);
+    CHECK(Judge(vertexOnly, wpo) == render::MaterialBundleState::Complete);
+    CHECK(Judge(vertexOnly, pdo) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(vertexOnly, engineDefault) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(full, pdo) == render::MaterialBundleState::Complete);
+    CHECK(Judge(full, engineDefault) == render::MaterialBundleState::Complete);
+    CHECK(Judge(base, engineDefault) == render::MaterialBundleState::Incomplete);
+    // 다른 정점 입력 id의 조합은 보지 않는다.
+    CHECK(render::MaterialBundlePasses(*full.set, Bundle,
+                                       render::StaticMeshVertexInputName.hash + 1,
+                                       traits) == render::MaterialBundleState::Incomplete);
+
+    // base pass PS가 빠지면 어떤 머티리얼도 불완전이다.
+    const shader::ShaderTypeName noPixel[] = {render::ForwardOpaqueVertexType};
+    BundleSet broken(noPixel);
+    REQUIRE(broken.ready);
+    CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
+}
+
+} // namespace material_bundle_tests_file

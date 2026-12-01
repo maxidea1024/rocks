@@ -31,12 +31,12 @@
 
 ### 23.3 RS0b1 — 런타임 Project 셰이더 라이브러리
 
-- `EngineRenderResources`(RenderBase)가 Engine 라이브러리와 함께 **Project 라이브러리**를 연다(같은 쿠킹 매니페스트의 `ShaderLibraryKind::Project` — `CookedManifestShaderLibraries::ReadLibrary`). 머티리얼이 없는 쿠킹 결과의 Project 라이브러리는 빈 집합이고 오류가 아니다(엔진 전용 쿠킹도 형식마다 Project 라이브러리를 가진다 — EC2).
-- 셰이더 집합은 라이브러리 종류마다 하나다: `EngineShaders()`(지금 것)와 `ProjectShaders()`. 머티리얼 셰이더는 Project 집합에서만 찾는다. Open 때 완결성 검사(`EnumerateShaderLibraryCombinations`)는 Engine 집합에만 하고, 머티리얼 묶음 완결은 머티리얼 판정이 본다(아래).
+- `EngineRenderResources`(RenderBase)가 Engine 라이브러리와 함께 **Project 라이브러리**를 연다(같은 쿠킹 매니페스트의 `ShaderLibraryKind::Project` — `CookedManifestShaderLibraries::ReadLibrary`). 머티리얼이 없는 쿠킹 결과의 Project 라이브러리는 빈 집합이고 오류가 아니다(엔진 전용 쿠킹도 형식마다 Project 라이브러리를 가진다 — EC2). 쿠킹 원천에 Project 라이브러리가 아예 없으면 매니페스트 어긋남이라 Warning 한 줄을 남기고 Project 집합 없이 연다(머티리얼은 모두 대체). 손상·타입 집합 불일치는 엔진 라이브러리와 같이 Open 실패다(손상 쿠킹으로 실행하지 않는다). Project 집합도 `ShaderSetSlot`으로 두어 파이프라인 캐시 lease가 풀린 뒤에만 파괴한다(구현 리뷰 반영).
+- 셰이더 집합은 라이브러리 종류마다 하나다: `EngineShaders()`(지금 것)와 `ProjectShaders()`. 머티리얼 셰이더는 Project 집합에서만 찾는다. Open 때 완결성 검사(`EnumerateShaderLibraryCombinations`)는 라이브러리 종류마다 그 소유의 비머티리얼 타입만 본다(Engine 집합은 엔진 타입, Project 집합은 Project 소유 타입 — 머티리얼 타입은 건너뛴다). 머티리얼 묶음 완결은 머티리얼 판정이 본다(아래).
 - 조회: `ShaderSet::FindMaterialEntry(bundleId, typeNameHash, vertexInputType, permutationId = 0)` — 키 `ShaderLibraryKey{bundleId, …}`. 기존 `FindEntry`는 묶음 0(엔진 타입)이다.
-- 묶음 완결 판정: `MaterialBundlePasses(set, bundleId, vertexInputType, traits)` — `ForwardOpaqueVertex`·`ForwardOpaquePixel`이 있어야 하고, `DepthPassVertex`·`DepthPassPixel`은 traits가 요구할 때(21.4절 `DepthPassVertexNeeded`·`DepthPassPixelNeeded`)만 있어야 한다. 요구하는데 없으면 "불완전"(머티리얼 단위 — 23.6절).
+- 묶음 완결 판정: `MaterialBundlePasses(set, bundleId, vertexInputType, traits)` — `ForwardOpaqueVertex`·`ForwardOpaquePixel`이 있어야 하고, `DepthPassVertex`·`DepthPassPixel`은 traits가 요구할 때(21.4절 `DepthPassVertexNeeded`·`DepthPassPixelNeeded`)만 있어야 한다. 엔진 기본 머티리얼은 넷 모두를 요구한다. 요구하는데 없으면 "불완전"(머티리얼 단위 — 23.6절). 퍼뮤테이션 0만 본다(머티리얼 퍼뮤테이션 차원은 RS1 — 14.3절).
 - 런타임 머티리얼 컴파일은 없다(Project 라이브러리는 쿠킹 결과만 — `DevelopmentShaderProvider`는 엔진 셰이더만 공급한다). 그래서 머티리얼 셰이더에는 Pending 상태가 없다. 개발 실행 머티리얼 재컴파일이 생기면 UE처럼 컴파일 중 머티리얼을 기본 머티리얼로 대체한다(그 단계에서 연다).
-- 시험: `ShaderSet_FindsMaterialBundleEntries`(묶음 id로 찾기, 묶음 0과 섞이지 않음), `ShaderSet_MaterialBundleCompleteness`(traits 요구 pass 빠짐 = 불완전, 요구 없음 = 완결), `EngineRenderResources_OpensEmptyProjectLibrary`(기록 장치). 쿠킹 Project 라이브러리의 실제 묶음 확인은 시험 머티리얼이 생기는 RS0b3에서 한다.
+- 시험: `ShaderSet_FindsMaterialBundleEntries`(묶음 id로 찾기, 묶음 0과 섞이지 않음), `RendererShaders_MaterialBundleCompleteness`(traits 요구 pass 빠짐 = 불완전, WPO·PDO·기본 머티리얼·다른 정점 입력), `RenderBase_EngineRenderResourcesOpenProjectLibrary`(없음·빈 집합·묶음 항목·lease 남은 Retire 뒤 다시 열기·타입 집합 불일치·손상). 쿠킹 Project 라이브러리의 실제 묶음 확인은 시험 머티리얼이 생기는 RS0b3에서 한다.
 
 ### 23.4 RS0b2 — 머티리얼 렌더 데이터
 
@@ -104,7 +104,7 @@
 
 ### 23.8 시험 요약
 
-- RS0b1: `ShaderSet_FindsMaterialBundleEntries`·`ShaderSet_MaterialBundleCompleteness`·`EngineRenderResources_OpensEmptyProjectLibrary`.
+- RS0b1: `ShaderSet_FindsMaterialBundleEntries`·`RendererShaders_MaterialBundleCompleteness`·`RenderBase_EngineRenderResourcesOpenProjectLibrary`.
 - RS0b2: Renderer 단위 시험(적용 순서 표·section 판정·모든 pass 제외·컬 분리·velocity 제외·결정성·렌더 lane 상수).
 - RS0b3: self-test 4부(8장치, 장면 색 CPU 참조, 쿠킹 묶음 조회), 깊이 bit 일치(`depthPrepass` 켬·끔).
 - RS0b4: 기준 영상 (d), lane·인라인 결과 동일(17장 공통).

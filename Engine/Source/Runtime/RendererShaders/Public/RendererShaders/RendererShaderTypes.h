@@ -21,6 +21,8 @@
 //   if (!supported) { /* 머티리얼 단위로 엔진 기본 머티리얼을 쓴다 — 21.4절 */ }
 namespace rocks::render {
 
+class ShaderSet;
+
 // 머티리얼 pass 타입(21.3절 표)이다.
 ROCKS_SHADER_TYPE_NAME(DepthPassVertexType, "DepthPassVertex");
 ROCKS_SHADER_TYPE_NAME(DepthPassPixelType, "DepthPassPixel");
@@ -78,6 +80,28 @@ DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 머티리얼 묶음 판정이다(23.3절 RS0b1).
+enum class MaterialBundleState : uint8 {
+    // base pass(ForwardOpaqueVertex·ForwardOpaquePixel)와 traits가 요구하는 depth pass 타입이 있다.
+    Complete,
+    // 요구하는 pass 타입이 빠졌다(머티리얼 단위 대체 — 23.6절).
+    Incomplete
+};
+
+// Project 셰이더 집합에서 머티리얼 묶음(bundleId)의 정점 입력 vertexInputType 조합을 판정한다:
+// ForwardOpaqueVertex·ForwardOpaquePixel은 늘, DepthPassVertex·DepthPassPixel은 traits가 요구할
+// 때(DepthPassVertexNeeded·DepthPassPixelNeeded)만 있어야 한다. 쿠킹이 거른 조합(traits가 요구하지
+// 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 넷 모두를
+// 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다). 퍼뮤테이션 0만 본다(머티리얼 퍼뮤테이션
+// 차원은 RS1 — 14.3절, 그때 넓힌다).
+//
+// 사용 예(렌더러가 머티리얼을 표에 넣을 때):
+//   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=
+//       render::MaterialBundleState::Complete) { /* 대체 */ }
+ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
+    const ShaderSet& set, uint64 bundleId, shader::VertexInputTypeId vertexInputType,
+    const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
