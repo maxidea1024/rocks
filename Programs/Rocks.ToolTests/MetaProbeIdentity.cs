@@ -65,7 +65,7 @@ internal static class MetaProbeIdentity
 
     // 선언 subobject 시험(MetaTests.Subobjects)의 타입·필드·subobject다. legacy는 field로 등록해 kind 변경 거부를 본다.
     // interface 시험(MetaTests.Interfaces — Docs/Design/InterfaceReflection.ko.md IF1a)의 타입이다.
-    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2"];
+    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd"];
 
     private static readonly string[] SubobjectTypes = ["probe::Part", "probe::ScenePart", "probe::Owner", "probe::Sub", "probe::EdPart", "probe::AbsPart", "probe::OtherPart", "probe::ListBase", "probe::ListHolder"];
 

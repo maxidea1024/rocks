@@ -83,6 +83,10 @@ struct TypeRegistry::Record {
     // 소유 클래스보다 오래 산다: subobject 타입을 다시 등록해도 subobject 기본값 레코드가 낡지
     // 않게, Docs/Design/Prefab 10.6절). 표가 없으면 null이다.
     Record** subobjectTypes = nullptr;
+    // interface 구현 표의 interface 레코드다(schema.interfaces와 같은 수·순서, 같은 블록 — 의존
+    // 계수로 구현 클래스보다 오래 산다, Docs/Design/InterfaceReflection.ko.md IR-D5). 표가 없으면
+    // null이다.
+    Record** interfaceTypes = nullptr;
 };
 
 // 등록 한 번의 색인 준비물이다(잠금 밖에서 할당한 새 색인과, 바꾼 뒤 잠금 밖에서 반환할 옛 색인).

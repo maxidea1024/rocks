@@ -865,6 +865,17 @@ internal sealed class ClassModel
     // Object 파생 클래스(ROCKS_CLASS)다 — enum·struct·interface가 아니다.
     public bool IsClass => !IsEnum && !IsStruct && !IsInterface;
 
+    // 클래스만: 데이터 base 뒤 base 목록의 원문 철자다(구현 interface — Docs/Design/InterfaceReflection.ko.md IR-D4, 선언 순서). 이 모듈
+    // 클래스만 채우고 SchemaValidator가 Interfaces로 푼다.
+    public List<string> InterfaceBaseSpellings { get; } = [];
+
+    // 클래스만: interface 구현 표의 interface 정규 이름이다(펼친 표 — base 클래스 표 뒤에 자기 base 목록의 interface마다 조상 interface를
+    // 뿌리부터, IR-D4). 이 모듈 클래스는 SchemaValidator가, import 클래스는 descriptor `interfaces`가 정한다.
+    public List<string> Interfaces { get; set; } = [];
+
+    // 클래스만: ROCKS_CLASS(Abstract) 지정자를 썼다(clang의 isAbstract 추론과 따로 — 누락 구현 static_assert RMC3310의 예외, IR-D10).
+    public bool DeclaredAbstract { get; init; }
+
     // Name="…" 지정자의 타입 도구 이름이다(클래스·struct — 한정하지 않은 C++ 이름과 같거나 없으면 ""). import 타입은 descriptor의
     // toolName에서 온다(기본 이름과 같으면 "").
     public string ToolName { get; init; } = "";
