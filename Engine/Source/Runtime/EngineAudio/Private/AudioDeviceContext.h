@@ -82,8 +82,11 @@ public:
     AudioDeviceContext& operator=(const AudioDeviceContext&) = delete;
     ~AudioDeviceContext() noexcept;
 
-    // 표를 미리 잡는다(처리 중 할당을 줄인다). maxActiveVoices는 audio.voices.max다.
-    Result<void> Initialize(uint32 maxActiveVoices) noexcept;
+    // 표를 미리 잡는다(처리 중 할당을 줄인다). maxActiveVoices는 audio.voices.max, reverbQuad는
+    // audio.reverb.quad다(3.47.6절).
+    Result<void> Initialize(
+        uint32 maxActiveVoices,
+        audio::ReverbQuadBehavior reverbQuad = audio::ReverbQuadBehavior::QuadMatched) noexcept;
 
     // 묶음 하나를 처리한다(3.41.4절 순서): 미룬 Play 재시도 → 시작·terminal 수거·회수 → 명령 →
     // 공간·추정 갱신 → voice 배정 → 마스터 gain·파라미터 게시.
@@ -393,6 +396,64 @@ private:
         bool routeWarned = false;
     };
 
+    // 버스 효과 체인의 효과 하나다(AudioBusEffects.cpp — 3.47.6절). 프리셋 키·kind·delay 최대
+    // 길이로 같은 열인지 가리고, key 버스 키(0 = 입력이 key)와 쥔 key 칸(없으면 NoBusEntry)을 둔다.
+    struct BusEffectSlot {
+        audio::AudioEffectHandle handle;
+        uint64 presetKey = 0;
+        audio::AudioEffectKind kind = audio::AudioEffectKind::Eq;
+        float maximumDelayMs = 0.0f;
+        uint64 keyBusKey = 0;
+        uint32 keyEntry = NumericLimits<uint32>::Max();
+        // key 칸의 참조를 쥐었는지다(사용 버스의 자손 key는 쥐지 않는다 — 자손이 부모 참조를 쥐어
+        // 참조 순환이 되므로. 그 자손이 빠지면 key를 푼다).
+        bool keyHeld = false;
+        bool keyWarned = false;
+    };
+
+    // 체인 하나다(칸 0은 기본 체인 BaseEffectChainId, 뒤는 재정의). fade 목표·길이는 plan에 그대로
+    // 싣는다. 목표 0인 재정의 체인은 그 목표를 실은 plan(retireSerial)의 채택을 본 묶음의 mix frame
+    // + fade frame(retireFrame)이 지나면 뺀다.
+    struct BusEffectChainState {
+        uint32 id = 0;
+        uint32 count = 0;
+        BusEffectSlot slots[audio::MaxBusEffects];
+        float fadeTarget = 1.0f;
+        uint32 fadeFrames = 0;
+        uint64 retireSerial = 0;
+        uint64 retireFrame = 0;
+        bool retireArmed = false;
+    };
+
+    // 버스 하나의 효과 상태다(버스 칸과 Master). published는 이 상태가 게시한 plan에 실린 적이
+    // 있는지다(처음 적용하는 재정의는 fade 없이 — 3.47.6절).
+    struct BusEffectState {
+        uint32 chainCount = 0;
+        BusEffectChainState chains[audio::MaxBusEffectChains];
+        uint32 nextChainId = 2;
+        bool autoDisable = true;
+        uint32 autoDisableFrames = audio::DefaultAutoDisableFrames;
+        uint64 overrideSequence = 0;
+        bool published = false;
+    };
+
+    // 체인 재정의 표 칸이다(키마다 — 버스가 아직 없어도 남는다). chain이 null이면 해제다.
+    // settled는 바뀐 뒤 모든 버스가 적용했는지다(해제된 칸은 적용된 뒤에만 다른 키가 다시 쓴다).
+    struct BusChainOverride {
+        uint64 key = 0;
+        BusEffectChainRef chain;
+        uint64 serial = 0;
+        uint32 fadeFrames = 0;
+        uint64 sequence = 0;
+        bool settled = false;
+    };
+
+    // 프리셋 값 갱신 표 칸이다(serial보다 오래된 스냅숏으로 효과를 만들 때 이 값을 쓴다).
+    struct PresetUpdate {
+        uint64 serial = 0;
+        BusEffectValue value;
+    };
+
     // 버스 표(AudioBuses.cpp — 3.45.8절)의 칸이다. key 0은 빈 칸이다.
     struct BusEntry {
         uint64 key = 0;
@@ -410,6 +471,11 @@ private:
         bool inPlan = false;
         bool sentValid = false;
         audio::AudioBusParams sent;
+        // 효과(3.47.6절): 상태, 더 새 스냅숏을 받아 기본 체인을 맞춰야 함, 참조가 0인데 효과 꼬리를
+        // 기다림(plan·부모 참조 그대로)이다.
+        BusEffectState effects;
+        bool effectsDirty = false;
+        bool draining = false;
     };
 
     // 버스 실행 배수다(키마다 — 버스가 아직 없어도 남는다).
@@ -673,6 +739,57 @@ private:
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 
+    // 버스 효과(AudioBusEffects.cpp — 3.47.6절).
+    static constexpr uint32 BaseEffectChainId = 1;
+    static constexpr uint32 MaxBusChainOverrides = 64;
+    static constexpr uint32 MaxPresetUpdates = 128;
+    BusEffectState& EffectsOf(uint32 entry) noexcept;
+    uint64 BusKeyOf(uint32 entry) const noexcept;
+    static bool HasBusEffects(const BusEffectState& state) noexcept;
+    static void SetChainTarget(BusEffectChainState& chain, float target, uint32 frames) noexcept;
+    static void EnsureBaseChain(BusEffectState& state) noexcept;
+    static bool SameEffectRow(const BusEffectSlot& slot, const BusEffectValue& value) noexcept;
+    uint32 AutoDisableFramesFor(float seconds) const noexcept;
+    // 값 원천(snapshot serial)보다 새 프리셋 갱신이 있으면 그 값이다.
+    const BusEffectValue& EffectValueFor(const BusEffectValue& value, uint64 serial) const noexcept;
+    // 장치 값(리버브 quad CVar)을 덮은 효과 값이다.
+    audio::AudioEffectParams EffectParamsOf(const BusEffectValue& value) const noexcept;
+    Result<audio::AudioEffectHandle>
+    CreateBusEffect(const audio::AudioEffectParams& params) noexcept;
+    void WarnEffectCreateFailure(ErrorCode error) noexcept;
+    void BuildEffectChain(BusEffectChainState& chain, const BusEffectChainValue& value,
+                          uint64 serial) noexcept;
+    void SetEffectKey(BusEffectSlot& slot, uint64 keyBusKey) noexcept;
+    void ReleaseEffectSlot(BusEffectSlot& slot) noexcept;
+    void ReleaseEffectChain(BusEffectChainState& chain) noexcept;
+    void ReleaseBusEffects(BusEffectState& state) noexcept;
+    void SyncBaseEffects(uint32 entry) noexcept;
+    void ApplyChainOverrideTo(uint32 entry) noexcept;
+    void ResolveEffectKeys(uint32 entry) noexcept;
+    // 지금 key로 쓰이는 서로 다른 버스 칸 수다(plan당 audio::MaxKeyBuses — 3.47.6절).
+    uint32 CountKeyBuses() noexcept;
+    bool IsKeyBus(uint32 entry) const noexcept;
+    // 부모 이동 뒤 key 참조를 다시 맞춘다(자손이 된 key는 놓고, 자손이 아니게 된 key는 쥔다 —
+    // 쥐기를 먼저 한다).
+    void RebalanceEffectKeys() noexcept;
+    // plan이 계약 위반으로 거부됐을 때 모든 key를 풀고 이 장치의 key 버스를 끈다(회복 — 원인 로그).
+    bool DisableEffectKeys() noexcept;
+    // 빠지는 버스를 key로 쓰던 효과의 key를 푼다(쥐지 않은 자손 key — 다시 등록되면 다시 푼다).
+    void DropEffectKeysOn(uint32 entry) noexcept;
+    // 처리 순서 간선(자식 → 부모, key 버스 → 그 key를 쓰는 버스)을 따라 from에서 to에 닿는지다.
+    // user가 key를 쓰면 ProcessingPathExists(user, key)일 때, entry를 parent 밑으로 옮기면
+    // ProcessingPathExists(parent, entry)일 때 순환이다(조상·자기 자신 포함).
+    bool ProcessingPathExists(uint32 from, uint32 to) noexcept;
+    // 기본 체인 맞추기·재정의 적용·key 풀기다(PublishPlan 앞 — 바뀐 것이 있을 때만).
+    void SyncBusEffects() noexcept;
+    audio::AudioBusEffects EffectsLinkOf(const BusEffectState& state) const noexcept;
+    void MarkEffectsPublished(BusEffectState& state, uint64 serial) noexcept;
+    void RetireFadedChains(BusEffectState& state) noexcept;
+    void ReleasePendingEffects() noexcept;
+    void ApplyBusEffectChainOverride(const ControlCommand& command) noexcept;
+    void ApplyUpdateBusEffectPreset(const ControlCommand& command) noexcept;
+    void UpdatePresetTable(uint64 serial, const BusEffectValue& value) noexcept;
+
     Record* FindRecord(PlaybackHandle handle) noexcept;
     audio::AudioVoiceParams ParamsFor(const Record& record, uint64 frame) const noexcept;
     // startNow는 스트림 clip의 SkipToNow다(상주 clip은 무시 — 3.46.11절).
@@ -752,6 +869,25 @@ private:
     bool busPlanDirty_ = false;
     bool masterBusSentValid_ = false;
     audio::AudioBusParams masterBusSent_;
+    // 버스 효과(3.47.6절): Master 효과 상태, 다시 맞출 것이 있는지, 재정의 표·순번, 프리셋 갱신 표,
+    // 놓기 대기 효과, 순환 검사 scratch, 리버브 quad(CVar), 잡은 효과 수, 처음 한 번 알림 표지다.
+    BusEffectState masterEffects_;
+    bool masterEffectsDirty_ = false;
+    bool effectsSyncNeeded_ = false;
+    bool keyHoldDirty_ = false;
+    bool effectKeysDisabled_ = false;
+    Array<BusChainOverride> chainOverrides_;
+    uint64 nextOverrideSequence_ = 0;
+    Array<PresetUpdate> presetUpdates_;
+    Array<audio::AudioEffectHandle> releasingEffects_;
+    Array<uint32> keyWalk_;
+    Array<uint8> keyVisited_;
+    audio::ReverbQuadBehavior reverbQuad_ = audio::ReverbQuadBehavior::QuadMatched;
+    uint32 liveEffects_ = 0;
+    bool effectFailureWarned_ = false;
+    bool chainOverflowWarned_ = false;
+    bool overrideTableWarned_ = false;
+    bool presetTableWarned_ = false;
     AudioControlStats stats_;
 };
 
