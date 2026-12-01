@@ -242,6 +242,147 @@ TEST(EngineAudio_ReverbZoneScenes) {
     CHECK(Stats(fixture).reverbZoneId == 0);
 }
 
+// 재생 안팎 볼륨(UE HandleInteriorVolumes — 시간 0이라 바로): 리스너와 같은 영역이면 1, 재생이 영역
+// 안·리스너가 밖이면 영역 interiorVolume × 리스너 쪽(World 기본) exterior, 재생이 밖·리스너가
+// 안이면 World 기본 interior × 리스너 영역 exteriorVolume이다. applyAmbientVolumes가 아니면 영향
+// 없음.
+TEST(EngineAudio_ReverbZoneInteriorVolume) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.audio->SetDefaultReverb(NoDefault()));
+    constexpr float InteriorVolume = 0.5f;
+    constexpr float ExteriorVolume = 0.25f;
+    constexpr double FarAway = 2000.0;
+    constexpr double WideInnerRadius = 100000.0;
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    // 영역 리버브는 끈다(리버브 꼬리가 비율 측정에 섞이지 않게).
+    ReverbZoneValue zone = Zone(1.0f, RoomPresetKey);
+    zone.applyReverb = false;
+    zone.interior.interiorVolume = InteriorVolume;
+    zone.interior.exteriorVolume = ExteriorVolume;
+    zone.interior.interiorTime = 0.0f;
+    zone.interior.exteriorTime = 0.0f;
+    zone.interior.interiorLowPassTime = 0.0f;
+    zone.interior.exteriorLowPassTime = 0.0f;
+    REQUIRE(fixture.audio->RegisterReverbZone(scene, Box(ZoneHalfExtent), zone));
+    ZoneInteriorSettings world;
+    world.interiorTime = 0.0f;
+    world.exteriorTime = 0.0f;
+    world.interiorLowPassTime = 0.0f;
+    world.exteriorLowPassTime = 0.0f;
+    REQUIRE(fixture.audio->SetDefaultInteriorSettings(world));
+
+    Array<float> chunk(fixture.allocator);
+    REQUIRE(chunk.TryResize(static_cast<usize>(PumpFrames) * 2));
+    const auto measure = [&](bool ambient, const Vec3d& source, const Vec3d& listener) noexcept {
+        auto chain = SharedPtr<SoundCategoryChain>::TryMake(fixture.allocator);
+        if (!chain) {
+            return -1.0f;
+        }
+
+        chain.Value()->links[0].key = 0xC201;
+        chain.Value()->links[0].properties.applyAmbientVolumes = ambient;
+        chain.Value()->depth = 1;
+        SoundAttenuation attenuation;
+        attenuation.shapeExtents.x = static_cast<float>(WideInnerRadius);
+        SoundPlayable playable;
+        playable.pcm = MakeConstantPcm(fixture.allocator, SourceValue, TestRate);
+        playable.looping = true;
+        playable.attenuation = attenuation;
+        playable.category = chain.Value();
+        auto sound = SoundSourceRef::TryCreate(fixture.allocator, playable);
+        fixture.audio->SetSceneListener(scene, listener, Quatd::Identity());
+        auto played = sound ? fixture.audio->PlayAtInScene(scene, sound.Value(), source)
+                            : Result<PlaybackHandle>::Failure(ErrorCode::InvalidArgument);
+        if (!played || !fixture.Frames(StartFrames)) {
+            return -1.0f;
+        }
+
+        const float peak = CapturePeak(fixture, chunk).left;
+        (void)fixture.audio->Stop(played.Value(), 0);
+        return fixture.RunUntilIdle() ? peak : -1.0f;
+    };
+
+    // 재생이 안(원점 근처), 리스너가 밖.
+    const Vec3d inside(100.0, 0.0, 0.0);
+    const Vec3d outside(FarAway, 0.0, 0.0);
+    const float plain = measure(false, inside, outside);
+    REQUIRE(plain > 0.0f);
+    CHECK(Near(measure(true, inside, outside), plain * InteriorVolume));
+    // 재생이 밖, 리스너가 안.
+    const float plainOut = measure(false, outside, inside);
+    REQUIRE(plainOut > 0.0f);
+    CHECK(Near(measure(true, outside, inside), plainOut * ExteriorVolume));
+    // 같은 영역.
+    const float plainSame = measure(false, inside, Vec3d());
+    CHECK(Near(measure(true, inside, Vec3d()), plainSame));
+}
+
+// 영역 send: 재생이 영역 안이고 리스너도 안이면 Inside send가 붙어(버스 사본 — 출력 2배) 리스너가
+// 나가면 빠진다(판정이 Outside로 바뀌어 라우팅을 다시 낸다).
+TEST(EngineAudio_ReverbZoneBusSend) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.audio->SetDefaultReverb(NoDefault()));
+    constexpr double FarAway = 2000.0;
+    constexpr double WideInnerRadius = 100000.0;
+    constexpr float SendFactor = 2.0f;
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    auto busChain = SharedPtr<MixBusChain>::TryMake(fixture.allocator);
+    auto category = SharedPtr<SoundCategoryChain>::TryMake(fixture.allocator);
+    REQUIRE(busChain && category);
+    busChain.Value()->links[0].key = ZoneBusKey;
+    busChain.Value()->depth = 1;
+    busChain.Value()->serial = NextMixBusSerial();
+    category.Value()->links[0].key = 0xC202;
+    category.Value()->links[0].properties.applyAmbientVolumes = true;
+    category.Value()->links[0].properties.reverb = false;
+    category.Value()->depth = 1;
+    ReverbZoneValue zone = Zone(1.0f, RoomPresetKey);
+    zone.applyReverb = false;
+    zone.sendCount = 1;
+    zone.sends[0].listenerInside = true;
+    zone.sends[0].send.bus = MixBusRef(busChain.Value());
+    zone.sends[0].send.level = 1.0f;
+    REQUIRE(fixture.audio->RegisterReverbZone(scene, Box(ZoneHalfExtent), zone));
+
+    SoundAttenuation attenuation;
+    attenuation.shapeExtents.x = static_cast<float>(WideInnerRadius);
+    SoundPlayable playable;
+    playable.pcm = MakeConstantPcm(fixture.allocator, SourceValue, TestRate);
+    playable.looping = true;
+    playable.attenuation = attenuation;
+    playable.category = category.Value();
+    auto sound = SoundSourceRef::TryCreate(fixture.allocator, playable);
+    REQUIRE(sound);
+    Array<float> chunk(fixture.allocator);
+    REQUIRE(chunk.TryResize(static_cast<usize>(PumpFrames) * 2));
+    fixture.audio->SetSceneListener(scene, Vec3d(-FarAway, 0.0, 0.0), Quatd::Identity());
+    auto first = fixture.audio->PlayAtInScene(scene, sound.Value(), Vec3d());
+    REQUIRE(first);
+    REQUIRE(fixture.Frames(StartFrames));
+    const float outside = CapturePeak(fixture, chunk).left;
+    REQUIRE(outside > 0.0f);
+    // 리스너를 같은 방향 안쪽으로 옮겨 패닝은 같게 둔다.
+    fixture.audio->SetSceneListener(scene, Vec3d(-ZoneHalfExtent * 0.5, 0.0, 0.0),
+                                    Quatd::Identity());
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(CapturePeak(fixture, chunk).left, outside * SendFactor));
+    fixture.audio->SetSceneListener(scene, Vec3d(-FarAway, 0.0, 0.0), Quatd::Identity());
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(CapturePeak(fixture, chunk).left, outside));
+
+    // 리스너와 같은 영역에서 시작한 재생도 첫 라우팅부터 Inside send를 받는다(리뷰 반영).
+    REQUIRE(fixture.audio->Stop(first.Value(), 0));
+    REQUIRE(fixture.RunUntilIdle());
+    fixture.audio->SetSceneListener(scene, Vec3d(-ZoneHalfExtent * 0.5, 0.0, 0.0),
+                                    Quatd::Identity());
+    REQUIRE(fixture.Frames(StartFrames));
+    REQUIRE(fixture.audio->PlayAtInScene(scene, sound.Value(), Vec3d()));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(CapturePeak(fixture, chunk).left, outside * SendFactor));
+}
+
 // 등록 검사·용량: 죽은 scene·잘못된 값은 InvalidArgument, MaxReverbZones를 넘으면 CapacityExceeded.
 TEST(EngineAudio_ReverbZoneRegistration) {
     AudioEngine fixture(DeterministicOptions(true));

@@ -53,6 +53,8 @@ public:
     // Default2DReverbSendAmount)이다(3.48.2절).
     ROCKS_PROPERTY() bool reverb = true;
     ROCKS_PROPERTY() float default2DReverbSendAmount = 0.0f;
+    // 리버브 존 안팎 볼륨·LPF·영역 send를 받는다(UE bApplyAmbientVolumes — 3.48.5절).
+    ROCKS_PROPERTY() bool applyAmbientVolumes = false;
     // 곱할 사용자 볼륨 CVar다(Rocks — 3.43.3절).
     ROCKS_PROPERTY() SoundUserVolume userVolume = SoundUserVolume::None;
     // 이 분류의 clip 로딩 동작이다(UE LoadingBehavior — Inherited면 부모 쪽으로 찾는다, 3.12절).

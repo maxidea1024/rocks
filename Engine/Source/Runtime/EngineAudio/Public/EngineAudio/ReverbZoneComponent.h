@@ -45,6 +45,9 @@ public:
     void SetReverbPreset(Optional<ReverbPresetValue> preset) noexcept;
     // 영역 안 효과 교체다(앞 MaxZoneBusOverrides개). 오류: 수 초과 CapacityExceeded.
     Result<void> SetBusOverrides(Span<const ZoneBusOverrideValue> overrides) noexcept;
+    // 영역 안 재생(분류 applyAmbientVolumes)의 버스 send다(앞 MaxZoneBusSends개 — AU7h2b). 오류: 수
+    // 초과 CapacityExceeded.
+    Result<void> SetBusSends(Span<const ZoneBusSendValue> sends) noexcept;
     // 지금 속성·스냅숏·부모 형상으로 다시 등록한다. 오류: 값 검사 실패(그 전 등록은 둔다), 영역
     // 표가 차면 CapacityExceeded. 등록 전·꺼짐·부모가 Shape가 아님은 Success(등록하지 않음).
     Result<void> RefreshZone() noexcept;
@@ -68,6 +71,8 @@ private:
     ROCKS_NATIVE() Optional<ReverbPresetValue> preset_;
     ROCKS_NATIVE() uint32 overrideCount_ = 0;
     ROCKS_NATIVE() ZoneBusOverrideValue overrides_[MaxZoneBusOverrides];
+    ROCKS_NATIVE() uint32 sendCount_ = 0;
+    ROCKS_NATIVE() ZoneBusSendValue sends_[MaxZoneBusSends];
     ROCKS_NATIVE() uint64 zone_ = 0;
     // 마지막으로 등록·갱신한 값이다(같은 값의 갱신을 건너뛴다).
     ROCKS_NATIVE() ReverbZoneValue sent_;

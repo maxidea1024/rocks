@@ -579,6 +579,19 @@ AudioDeviceContext::RouteOutcome AudioDeviceContext::BuildRoute(Record& record,
         }
     }
 
+    // 영역 send(3.48.5절 AU7h2b — 사운드 send 뒤, 재생 영역의 안팎 판정이 맞는 것). 영역 밖
+    // 재생(id 0)은 send가 없다.
+    if (record.interiorQueried && record.interiorZone != 0) {
+        if (const ControlReverbZone* zone = FindReverbZone(record.interiorZone)) {
+            const ReverbZoneValue& value = *zone->value.Get();
+            for (uint32 index = 0; index < value.sendCount; ++index) {
+                if (value.sends[index].listenerInside == record.interiorInside) {
+                    addValue(value.sends[index].send, false);
+                }
+            }
+        }
+    }
+
     // 새 버스는 plan을 게시한 뒤에만 라우팅에 쓴다(3.45.4절).
     (void)PublishPlan();
     if (baseIndex != NoBusEntry && !IsBusLive(entries[baseIndex])) {
