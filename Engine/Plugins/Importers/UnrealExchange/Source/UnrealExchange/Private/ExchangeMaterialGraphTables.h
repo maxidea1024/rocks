@@ -1,0 +1,312 @@
+#pragma once
+
+#include <Core/Text/StringView.h>
+
+// 머티리얼 그래프 번역의 교환 쪽 표다(Docs/Design/UnrealExchange 8.7절 14번 3·4·5·6·7). 노드 찾기의
+// 정본은 머티리얼 카탈로그(UE 클래스 표)이고, 여기에는 카탈로그 규칙으로 풀리지 않는 UE 쪽 사실만
+// 둔다: UMaterialExpression 공용 칸, 이름·모양이 다른 속성, UE OverridingInputProperty 상수 칸, UE
+// EMaterialParameterType, 머티리얼 출력 칸, 이 단계에서 번역하지 않는 클래스.
+namespace rocks::exchange_material_graph {
+
+// UE 덤프의 키·클래스·값 이름이다.
+constexpr StringView CommentClass = "MaterialExpressionComment";
+constexpr StringView PinBaseClass = "MaterialExpressionPinBase";
+constexpr StringView NamedRerouteUsageClass = "MaterialExpressionNamedRerouteUsage";
+constexpr StringView NamedRerouteDeclarationClass = "MaterialExpressionNamedRerouteDeclaration";
+constexpr StringView ExpressionGuidKey = "ExpressionGUID";
+constexpr StringView DeclarationKey = "Declaration";
+constexpr StringView SubgraphKey = "SubgraphExpression";
+constexpr StringView ParameterNameKey = "ParameterName";
+constexpr StringView ParameterGroupKey = "Group";
+constexpr StringView SortPriorityKey = "SortPriority";
+constexpr StringView DescriptionKey = "Desc";
+constexpr StringView CollapsedKey = "bCollapsed";
+constexpr StringView BubbleVisibleKey = "bCommentBubbleVisible";
+constexpr StringView CommentWidthKey = "SizeX";
+constexpr StringView CommentHeightKey = "SizeY";
+constexpr StringView CommentTextKey = "Text";
+constexpr StringView CommentColorKey = "CommentColor";
+constexpr StringView CommentFontKey = "FontSize";
+constexpr StringView ShadingModelKey = "ShadingModel";
+constexpr StringView NoneName = "None";
+constexpr StringView ObjectPathKey = "objectPath";
+constexpr StringView SubobjectKey = "subobject";
+constexpr StringView PositionKey = "position";
+// UE EMaterialShadingModel 값(접두를 뗀 이름)이다.
+constexpr StringView DefaultLitShading = "DefaultLit";
+constexpr StringView UnlitShading = "Unlit";
+constexpr StringView FromExpressionShading = "FromMaterialExpression";
+
+// UMaterialExpression의 공용 칸이다(버림 — Desc·bCollapsed·bCommentBubbleVisible은 layout으로
+// 옮기고 버린다).
+constexpr StringView IgnoredKeys[] = {DescriptionKey,
+                                      CollapsedKey,
+                                      BubbleVisibleKey,
+                                      "MenuCategories",
+                                      SubgraphKey,
+                                      "bHidePreviewWindow",
+                                      "bIsParameterExpression",
+                                      "bRealtimePreview",
+                                      "bShaderInputData",
+                                      "bShowInputs",
+                                      "bShowMaskColorsOnPin",
+                                      "bShowOutputNameOnPin",
+                                      "bShowOutputs",
+                                      "bNeedToUpdatePreview",
+                                      "MaterialExpressionEditorX",
+                                      "MaterialExpressionEditorY",
+                                      "MaterialExpressionGuid",
+                                      "Material",
+                                      "Function"};
+
+// 이 단계(UX4b1b1)에서 번역 못 한 노드로 다루는 클래스다(카탈로그는 Implemented지만 함수·컬렉션
+// 참조가 UX4b1b3 — 8.7절 14번 1).
+constexpr StringView DeferredClasses[] = {"MaterialExpressionMaterialFunctionCall",
+                                          "MaterialExpressionCollectionParameter",
+                                          "MaterialExpressionCollectionTransform"};
+
+// 속성 규칙의 종류다.
+enum class KeyRuleKind : uint8 {
+    // 이름만 바꾼다.
+    Rename,
+    // UE FGuid `{A,B,C,D}` → 맞춘 parameterId(7).
+    Guid,
+    // 이름 있는 reroute 선언 참조 → 선언 노드의 결정적 id.
+    Declaration,
+    // 버린다.
+    Ignore
+};
+
+// 이름·모양이 다른 속성 하나다(ueClass가 비면 모든 클래스).
+struct KeyRule {
+    StringView ueClass;
+    StringView ueKey;
+    StringView rocksKey;
+    KeyRuleKind kind;
+};
+
+constexpr KeyRule KeyRules[] = {
+    {{}, ExpressionGuidKey, "parameterId", KeyRuleKind::Guid},
+    {NamedRerouteUsageClass, DeclarationKey, "declaration", KeyRuleKind::Declaration},
+    {NamedRerouteUsageClass, "DeclarationGuid", {}, KeyRuleKind::Ignore},
+    {NamedRerouteDeclarationClass, "VariableGuid", {}, KeyRuleKind::Ignore},
+};
+
+// UE OverridingInputProperty 상수 칸 하나다(미연결 입력 핀의 값 — UE 5.8 헤더 전수, component는 그
+// 칸이 채우는 성분). UV 채널 번호 ConstCoordinate(BumpOffset·Panner·Rotator·TextureSample)와
+// StaticSwitch DefaultValue는 핀 값이 아니라 속성이라 넣지 않는다.
+struct ConstInput {
+    StringView ueClass;
+    StringView ueKey;
+    StringView pin;
+    uint8 component;
+};
+
+constexpr ConstInput ConstInputs[] = {
+    {"MaterialExpressionAdd", "ConstA", "A", 0},
+    {"MaterialExpressionAdd", "ConstB", "B", 0},
+    {"MaterialExpressionBumpOffset", "HeightRatio", "HeightRatioInput", 0},
+    {"MaterialExpressionClamp", "MinDefault", "Min", 0},
+    {"MaterialExpressionClamp", "MaxDefault", "Max", 0},
+    {"MaterialExpressionColorRamp", "ConstInput", "Input", 0},
+    {"MaterialExpressionDecalMipmapLevel", "ConstWidth", "TextureSize", 0},
+    {"MaterialExpressionDecalMipmapLevel", "ConstHeight", "TextureSize", 1},
+    {"MaterialExpressionDepthFade", "OpacityDefault", "InOpacity", 0},
+    {"MaterialExpressionDepthFade", "FadeDistanceDefault", "FadeDistance", 0},
+    {"MaterialExpressionDistanceFieldApproxAO", "BaseDistanceDefault", "BaseDistance", 0},
+    {"MaterialExpressionDistanceFieldApproxAO", "RadiusDefault", "Radius", 0},
+    {"MaterialExpressionDivide", "ConstA", "A", 0},
+    {"MaterialExpressionDivide", "ConstB", "B", 0},
+    {"MaterialExpressionFirstPersonOutput", "ConstFirstPersonInterpolationAlpha",
+     "FirstPersonInterpolationAlpha", 0},
+    {"MaterialExpressionFresnel", "Exponent", "ExponentIn", 0},
+    {"MaterialExpressionFresnel", "BaseReflectFraction", "BaseReflectFractionIn", 0},
+    {"MaterialExpressionFunctionInput", "PreviewValue", "Preview", 0},
+    {"MaterialExpressionIf", "ConstB", "B", 0},
+    {"MaterialExpressionInverseLinearInterpolate", "ConstA", "A", 0},
+    {"MaterialExpressionInverseLinearInterpolate", "ConstB", "B", 0},
+    {"MaterialExpressionInverseLinearInterpolate", "ConstValue", "Value", 0},
+    {"MaterialExpressionLinearInterpolate", "ConstA", "A", 0},
+    {"MaterialExpressionLinearInterpolate", "ConstB", "B", 0},
+    {"MaterialExpressionLinearInterpolate", "ConstAlpha", "Alpha", 0},
+    {"MaterialExpressionMax", "ConstA", "A", 0},
+    {"MaterialExpressionMax", "ConstB", "B", 0},
+    {"MaterialExpressionMin", "ConstA", "A", 0},
+    {"MaterialExpressionMin", "ConstB", "B", 0},
+    {"MaterialExpressionMultiply", "ConstA", "A", 0},
+    {"MaterialExpressionMultiply", "ConstB", "B", 0},
+    {"MaterialExpressionPanner", "SpeedX", "Speed", 0},
+    {"MaterialExpressionPanner", "SpeedY", "Speed", 1},
+    {"MaterialExpressionPerInstanceCustomData", "ConstDefaultValue", "DefaultValue", 0},
+    {"MaterialExpressionPostVolumeUserFlagTest", "ConstBitIndex", "BitIndex", 0},
+    {"MaterialExpressionPower", "ConstExponent", "Exponent", 0},
+    {"MaterialExpressionSceneColor", "ConstInput", "Input", 0},
+    {"MaterialExpressionSceneDepth", "ConstInput", "Input", 0},
+    {"MaterialExpressionSceneDepthWithoutWater", "ConstInput", "Input", 0},
+    {"MaterialExpressionSmoothStep", "ConstMin", "Min", 0},
+    {"MaterialExpressionSmoothStep", "ConstMax", "Max", 0},
+    {"MaterialExpressionSmoothStep", "ConstValue", "Value", 0},
+    {"MaterialExpressionSobol", "ConstIndex", "Index", 0},
+    {"MaterialExpressionSobol", "ConstSeed", "Seed", 0},
+    {"MaterialExpressionSphereMask", "AttenuationRadius", "Radius", 0},
+    {"MaterialExpressionSphereMask", "HardnessPercent", "Hardness", 0},
+    {"MaterialExpressionSphericalParticleOpacity", "ConstantDensity", "Density", 0},
+    {"MaterialExpressionStep", "ConstX", "X", 0},
+    {"MaterialExpressionStep", "ConstY", "Y", 0},
+    {"MaterialExpressionSubtract", "ConstA", "A", 0},
+    {"MaterialExpressionSubtract", "ConstB", "B", 0},
+    {"MaterialExpressionSwitch", "ConstSwitchValue", "SwitchValue", 0},
+    {"MaterialExpressionSwitch", "ConstDefault", "Default", 0},
+    {"MaterialExpressionTemporalSobol", "ConstIndex", "Index", 0},
+    {"MaterialExpressionTemporalSobol", "ConstSeed", "Seed", 0},
+    {"MaterialExpressionTextureObjectFromCollection", "ConstCollectionIndex", "CollectionIndex", 0},
+    {"MaterialExpressionTransformPosition", "ConstFirstPersonInterpolationAlpha",
+     "FirstPersonInterpolationAlpha", 0},
+    {"MaterialExpressionTransformPosition", "ConstPeriodicWorldTileSize", "PeriodicWorldTileSize",
+     0},
+    {"MaterialExpressionVolumetricAdvancedMaterialOutput", "ConstPhaseG", "PhaseG", 0},
+    {"MaterialExpressionVolumetricAdvancedMaterialOutput", "ConstPhaseG2", "PhaseG2", 0},
+    {"MaterialExpressionVolumetricAdvancedMaterialOutput", "ConstPhaseBlend", "PhaseBlend", 0},
+    {"MaterialExpressionVolumetricAdvancedMaterialOutput", "ConstMultiScatteringContribution",
+     "MultiScatteringContribution", 0},
+    {"MaterialExpressionVolumetricAdvancedMaterialOutput", "ConstMultiScatteringOcclusion",
+     "MultiScatteringOcclusion", 0},
+    {"MaterialExpressionVolumetricAdvancedMaterialOutput", "ConstMultiScatteringEccentricity",
+     "MultiScatteringEccentricity", 0},
+};
+
+// UE EMaterialParameterType이다(같은 이름은 같은 종류일 때만 한 파라미터 — 7). 이름은 고정
+// parameterId 유도에 쓴다(바꾸지 않는다).
+enum class ParameterKind : uint8 {
+    Scalar,
+    Vector,
+    DoubleVector,
+    Texture,
+    Font,
+    RuntimeVirtualTexture,
+    StaticSwitch,
+    StaticComponentMask
+};
+
+constexpr StringView ParameterKindNames[] = {"Scalar",       "Vector",
+                                             "DoubleVector", "Texture",
+                                             "Font",         "RuntimeVirtualTexture",
+                                             "StaticSwitch", "StaticComponentMask"};
+
+// 기본값 칸의 최대 수다(StaticComponentMask R·G·B·A).
+constexpr usize MaxDefaultKeys = 4;
+
+// 파라미터 UE 클래스 하나와 그 종류·기본값 칸이다(빈 칸은 끝).
+struct ParameterClass {
+    StringView ueClass;
+    ParameterKind kind;
+    StringView defaultKeys[MaxDefaultKeys];
+};
+
+constexpr ParameterClass ParameterClasses[] = {
+    {"MaterialExpressionScalarParameter", ParameterKind::Scalar, {"DefaultValue"}},
+    {"MaterialExpressionCurveAtlasRowParameter", ParameterKind::Scalar, {"DefaultValue"}},
+    {"MaterialExpressionVectorParameter", ParameterKind::Vector, {"DefaultValue"}},
+    {"MaterialExpressionChannelMaskParameter", ParameterKind::Vector, {"DefaultValue"}},
+    {"MaterialExpressionDoubleVectorParameter", ParameterKind::DoubleVector, {"DefaultValue"}},
+    {"MaterialExpressionTextureObjectParameter", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionTextureSampleParameter2D", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionTextureSampleParameterCube", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionTextureSampleParameter2DArray", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionTextureSampleParameterCubeArray", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionTextureSampleParameterVolume", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionTextureSampleParameterSubUV", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionAntialiasedTextureMask", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionMaterialXTextureSampleParameterBlur", ParameterKind::Texture, {"Texture"}},
+    {"MaterialExpressionFontSampleParameter", ParameterKind::Font, {"Font", "FontTexturePage"}},
+    {"MaterialExpressionRuntimeVirtualTextureSampleParameter",
+     ParameterKind::RuntimeVirtualTexture,
+     {"VirtualTexture"}},
+    {"MaterialExpressionStaticBoolParameter", ParameterKind::StaticSwitch, {"DefaultValue"}},
+    {"MaterialExpressionStaticSwitchParameter", ParameterKind::StaticSwitch, {"DefaultValue"}},
+    {"MaterialExpressionStaticComponentMaskParameter",
+     ParameterKind::StaticComponentMask,
+     {"DefaultR", "DefaultG", "DefaultB", "DefaultA"}},
+};
+
+// 머티리얼 출력 칸이 가는 곳이다(6).
+enum class OutputTarget : uint8 {
+    // SurfaceFromShadingModel 입력(domain이 Surface·DeferredDecal일 때).
+    Surface,
+    // Material.Output 입력.
+    Output,
+    // 둘 다(Opacity — UE는 표면 쪽 Opacity도 읽는다).
+    Both,
+    // FrontMaterial(UX5b — 연결되어 있으면 실패).
+    Front
+};
+
+// domain 변환 노드가 바로 받는 칸이다(Surface·DeferredDecal 밖의 domain).
+enum class DomainInput : uint8 {
+    None,
+    Emissive,
+    Opacity,
+    BaseColor,
+    Subsurface,
+    Occlusion
+};
+
+struct OutputSlot {
+    StringView ueName;
+    StringView pin;
+    OutputTarget target;
+    DomainInput domainInput;
+    // UE가 상수를 쓰지 않는 칸이다(WPO·Anisotropy·PDO·Displacement — MaterialShared.cpp:635-647).
+    bool constantIgnored;
+};
+
+constexpr StringView OpacitySlot = "Opacity";
+constexpr StringView AttributesSlot = "MaterialAttributes";
+constexpr StringView FrontSlot = "FrontMaterial";
+constexpr StringView ShadingModelSlot = "ShadingModelFromMaterialExpression";
+
+constexpr OutputSlot OutputSlots[] = {
+    {"BaseColor", "BaseColor", OutputTarget::Surface, DomainInput::BaseColor, false},
+    {"Metallic", "Metallic", OutputTarget::Surface, DomainInput::None, false},
+    {"Specular", "Specular", OutputTarget::Surface, DomainInput::None, false},
+    {"Roughness", "Roughness", OutputTarget::Surface, DomainInput::None, false},
+    {"Anisotropy", "Anisotropy", OutputTarget::Surface, DomainInput::None, true},
+    {"EmissiveColor", "EmissiveColor", OutputTarget::Surface, DomainInput::Emissive, false},
+    {"Normal", "Normal", OutputTarget::Surface, DomainInput::None, false},
+    {"Tangent", "Tangent", OutputTarget::Surface, DomainInput::None, false},
+    {"SubsurfaceColor", "SubSurfaceColor", OutputTarget::Surface, DomainInput::Subsurface, false},
+    {"ClearCoat", "ClearCoat", OutputTarget::Surface, DomainInput::None, false},
+    {"ClearCoatRoughness", "ClearCoatRoughness", OutputTarget::Surface, DomainInput::None, false},
+    {ShadingModelSlot, "ShadingModel", OutputTarget::Surface, DomainInput::None, false},
+    {OpacitySlot, "Opacity", OutputTarget::Both, DomainInput::Opacity, false},
+    {"OpacityMask", "OpacityMask", OutputTarget::Output, DomainInput::None, false},
+    {"AmbientOcclusion", "AmbientOcclusion", OutputTarget::Output, DomainInput::Occlusion, false},
+    {"WorldPositionOffset", "WorldPositionOffset", OutputTarget::Output, DomainInput::None, true},
+    {"PixelDepthOffset", "PixelDepthOffset", OutputTarget::Output, DomainInput::None, true},
+    {"Refraction", "Refraction", OutputTarget::Output, DomainInput::None, false},
+    {"Displacement", "Displacement", OutputTarget::Output, DomainInput::None, true},
+    {"SurfaceThickness", "SurfaceThickness", OutputTarget::Output, DomainInput::None, false},
+    {"CustomizedUVs[0]", "CustomizedUv0", OutputTarget::Output, DomainInput::None, false},
+    {"CustomizedUVs[1]", "CustomizedUv1", OutputTarget::Output, DomainInput::None, false},
+    {"CustomizedUVs[2]", "CustomizedUv2", OutputTarget::Output, DomainInput::None, false},
+    {"CustomizedUVs[3]", "CustomizedUv3", OutputTarget::Output, DomainInput::None, false},
+    {"CustomizedUVs[4]", "CustomizedUv4", OutputTarget::Output, DomainInput::None, false},
+    {"CustomizedUVs[5]", "CustomizedUv5", OutputTarget::Output, DomainInput::None, false},
+    {"CustomizedUVs[6]", "CustomizedUv6", OutputTarget::Output, DomainInput::None, false},
+    {"CustomizedUVs[7]", "CustomizedUv7", OutputTarget::Output, DomainInput::None, false},
+    {AttributesSlot, "Attributes", OutputTarget::Output, DomainInput::None, false},
+    {FrontSlot, {}, OutputTarget::Front, DomainInput::None, false},
+};
+
+// 핀 별칭(UE 입력 이름 → Rocks 핀 key — UXR13이 메울 때까지)이다.
+struct PinAlias {
+    StringView ueClass;
+    StringView ueName;
+    StringView pin;
+};
+
+constexpr PinAlias PinAliases[] = {
+    {"MaterialExpressionReroute", "Input", "In"},
+};
+
+} // namespace rocks::exchange_material_graph

@@ -188,7 +188,14 @@ enum class AssetDiagnosticCode : uint16 {
     MaterialDefaultIncomplete,
     // 텍스처 빌드(AssetSystem 12.18 TP3): Downscale 값이 적용 조건(NoMipmaps·Texture2D)을 못 맞춰
     // 쓰지 않았다(DownscaleIgnored — 경고, detail = 이유: 1 mip 있음, 2 Texture2D 아님).
-    DownscaleIgnored
+    DownscaleIgnored,
+    // Unreal 교환 머티리얼 그래프(UnrealExchange 8.7절 14번): 번역 못 한 노드(닿지 않아 뺐으면
+    // 경고, 닿으면 변환 실패), 같은 이름 파라미터의 기본값 차이, 같은 이름·다른 종류
+    // 파라미터(실패), parameterId를 바꾼 경우.
+    UntranslatedMaterialNode,
+    ParameterDefaultConflict,
+    ParameterKindConflict,
+    ParameterIdCollision
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

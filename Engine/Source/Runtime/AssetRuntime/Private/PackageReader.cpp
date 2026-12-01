@@ -1229,6 +1229,14 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MaterialDefaultIncomplete";
     case AssetDiagnosticCode::DownscaleIgnored:
         return "DownscaleIgnored";
+    case AssetDiagnosticCode::UntranslatedMaterialNode:
+        return "UntranslatedMaterialNode";
+    case AssetDiagnosticCode::ParameterDefaultConflict:
+        return "ParameterDefaultConflict";
+    case AssetDiagnosticCode::ParameterKindConflict:
+        return "ParameterKindConflict";
+    case AssetDiagnosticCode::ParameterIdCollision:
+        return "ParameterIdCollision";
     }
 
     return "Unknown";
@@ -1252,6 +1260,9 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::MaterialTranslationWarning:
     case AssetDiagnosticCode::MaterialStaticVariantPending:
     case AssetDiagnosticCode::DownscaleIgnored:
+    case AssetDiagnosticCode::UntranslatedMaterialNode:
+    case AssetDiagnosticCode::ParameterDefaultConflict:
+    case AssetDiagnosticCode::ParameterIdCollision:
     case AssetDiagnosticCode::NotDurable:
     case AssetDiagnosticCode::NonFiniteAttribute:
     case AssetDiagnosticCode::UvOutOfRange:
