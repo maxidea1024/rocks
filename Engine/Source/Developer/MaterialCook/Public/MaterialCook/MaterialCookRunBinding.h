@@ -15,7 +15,7 @@ class MaterialCookRunBinding {
 public:
     MaterialCookRunBinding(MaterialShaderBundles& source, MaterialShaderBundleTable* table,
                            MaterialShaderSetRebuilder* rebuilder,
-                           Span<const shader::ShaderFormatFacts> formats = {}) noexcept
+                           Span<const shader::ShaderFormatFacts> formats) noexcept
         : source_(&source), bound_(static_cast<bool>(source.Bind(table, rebuilder, formats))) {
     }
 

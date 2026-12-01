@@ -283,8 +283,8 @@
 | `UMaterialExpressionParameter` | 추상 | — | UE에서 abstract는 아니지만 직접 쓰지 않는 기반(팔레트 제외, MaterialExpressionClasses.cpp:118–120) |
 | `UMaterialExpressionComment` | 공통 | — | NodeGraph 배치 데이터의 주석 상자(GraphDocumentLayout) |
 | `UMaterialExpressionReroute` | 공통 | `Graph.Reroute` | NodeGraph 공통 재경유, 의미 비교 때 접힘 |
-| `UMaterialExpressionComposite` | 공통 | `Graph.CollapsedGraph` | NodeGraph 하위 그래프(GD25) |
-| `UMaterialExpressionPinBase` | 공통 | `Graph.CollapsedGraph` | 하위 그래프의 경계 핀(NodeGraph가 유도 — 독립 노드 아님) |
+| `UMaterialExpressionComposite` | 공통 | `Graph.Collapsed` | NodeGraph 하위 그래프(GD25) |
+| `UMaterialExpressionPinBase` | 공통 | `Graph.Input` | 하위 그래프 경계 노드 — UE PinDirection이 Output이면 `Graph.Output`(NodeGraph GD25 경계 종류) |
 | `UMaterialExpressionAtmosphericFogColor` | 제외 | — | UE deprecated(옛 대기 안개). SkyAtmosphere 노드로 대체 |
 | `UMaterialExpressionLegacyBlendMaterialAttributes` | 제외 | — | UE deprecated(Substrate 레이어 시제품, Private) |
 | `UMaterialExpressionMaterialXPlace2D` | 제외 | — | deprecated(PL/Interchange/Runtime/Source/Import/Private/MaterialX/MaterialExpressions/MaterialExpressionPlace2D.h:17 — 5.5 deprecated) |
