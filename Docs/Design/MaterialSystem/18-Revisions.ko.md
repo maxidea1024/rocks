@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 57(초안) | 2026-12-01 | 19.2.2절 (c)·19.6.30절 PinBase 방향 정정: EGPD_Output → `Graph.Input`, EGPD_Input → `Graph.Output`(UE GetOutputs·GetCaption — 교환 rocks-43 지적) |
 | 56(초안) | 2026-12-01 | 6.12절: 하위 그래프 `Graph.Collapsed` 평탄화(UE Composite — 교환 요청), 공개 `MaterialImportDependencyOpener` |
 | 55(초안) | 2026-12-01 | EC4 설계: 4.7절 텍스트 원본 `.rmaterial`과 `MaterialSourceImporter`(EC4a), 11.3절 엔진 기본 머티리얼 에셋·고정 id·EngineContent.json 항목·빈 엔진 fixture(EC4b — Unlit 격자, 렌더 세션 합의), 쿠킹 로드 검증(EC4c), 16절 NGR1 |
 | 54(초안) | 2026-12-01 | MS3e(12.8절·8.5절): 묶음 원천이 (형식, 셰이더 집합)마다 조합을 세어 머티리얼별 축 수·job 수(`MaterialShaderJobCounts`·`Jobs()`), 영어 Log 보고, TargetProfile 경고·오류 상한과 `MaterialShaderJobsOverLimit`(MAS13), 형식 사실 없으면 Missing. 이전 쿠킹 대비 증감은 보고서 stat 비교로. 공통 노드 이름 정정: Composite → `Graph.Collapsed`(NodeGraph 상수 — 전에 `Graph.CollapsedGraph`로 잘못 적었다), PinBase → `Graph.Input`(PinDirection Output이면 `Graph.Output`) |

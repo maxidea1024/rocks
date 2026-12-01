@@ -12,7 +12,8 @@
 //
 // 임포터 규칙: CommonGraph인데 node가 비었으면(Comment) 노드를 만들지 않고 layout 주석으로 옮긴다.
 // Composite는 Graph.Collapsed(하위 그래프)이고, 그 안의 PinBase는 하위 그래프 경계 노드다 — 표의
-// node는 Graph.Input이고 UE PinDirection이 Output이면 Graph.Output으로 바꾼다.
+// node는 Graph.Input이고 UE PinDirection이 EGPD_Input이면 Graph.Output으로 바꾼다
+// (EGPD_Output은 출력 핀만 가진 입력 경계다 — UE GetOutputs·GetCaption "Input").
 //
 // 사용 예(교환 — 내보낸 class "MaterialExpressionAdd" 앞에 U를 붙인다):
 // clang-format off
