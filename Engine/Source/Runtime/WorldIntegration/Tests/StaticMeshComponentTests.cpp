@@ -48,7 +48,7 @@ Result<void> ApplyMesh(StaticMeshComponent& component, AssetId requested,
                        const StaticMesh& mesh) noexcept {
     SystemAllocator allocator;
     StaticMeshLoadInfo info(allocator);
-    if (auto read = ReadStaticMeshLoadInfo(mesh, info); !read) {
+    if (auto read = ReadStaticMeshLoadInfo(mesh, nullptr, info); !read) {
         return read;
     }
 
