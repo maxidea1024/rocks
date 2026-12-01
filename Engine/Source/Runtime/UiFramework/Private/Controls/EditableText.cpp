@@ -1,3 +1,5 @@
+#include "../Text/DottedLine.h"
+
 #include <UiFramework/Controls/EditableText.h>
 
 #include <Core/Assert.h>
@@ -25,11 +27,9 @@ constexpr usize MaxUndoSteps = 99;
 constexpr float CaretWidthPercent = 0.08f;
 constexpr float MinCaretWidth = 1.0f;
 constexpr float MaxCaretWidth = 2.0f;
-// 조합 밑줄 두께(px)와 점선 무늬(칠·빔 길이, px)다(UE CompositionBackground "Old/HyperlinkDotted"
-// — 22.12절).
+// 조합 밑줄 두께(px)다(UE CompositionBackground "Old/HyperlinkDotted" — 22.12절, 점선 무늬는
+// PaintDottedLine).
 constexpr float CompositionUnderlineThickness = 1.0f;
-constexpr float CompositionDashLength = 1.0f;
-constexpr float CompositionGapLength = 1.0f;
 // caret 깜박임(UE EditableTextDefs — TextEditHelper.h 20–24행): 상호작용 뒤 이 시간(초)은 늘
 // 보이고, 그 뒤는 초당 이 횟수로 켜짐·꺼짐을 되풀이한다(SlateEditableTextTypes.cpp 127–130행).
 constexpr double CaretBlinkPauseTime = 0.1;
@@ -1568,25 +1568,14 @@ Result<void> EditableText::OnPaint(PaintList& list, int32 layer) const noexcept 
                 continue;
             }
 
-            // 조합 점선이다. 무늬 위상은 줄 왼쪽 끝 기준이라 클러스터 경계에서 끊기지 않는다.
+            // 조합 점선이다(공용 1 px 점선 — 27.7절과 같은 무늬). 무늬 위상은 줄 왼쪽 끝 기준이라
+            // 클러스터 경계에서 끊기지 않는다.
             const float thickness = CompositionUnderlineThickness;
             const float y = line.y + label_->LineHeight() - thickness;
-            const float period = CompositionDashLength + CompositionGapLength;
-            const float right = visual.x + visual.advance;
-            for (float start = math::Floor(visual.x / period) * period; start < right;
-                 start += period) {
-                const float left = math::Max(start, visual.x);
-                const float stop = math::Min(start + CompositionDashLength, right);
-                if (stop <= left) {
-                    continue;
-                }
-
-                const auto dash = label_->GetGeometry().MakeChild({stop - left, thickness},
-                                                                  {1, 0, 0, 1, left, y}, {}, {});
-                auto added = list.TryAddBox({dash, color, layer});
-                if (!added) {
-                    return added;
-                }
+            auto added = PaintDottedLine(list, label_->GetGeometry(), visual.x,
+                                         visual.x + visual.advance, y, thickness, 0, color, layer);
+            if (!added) {
+                return added;
             }
         }
     }

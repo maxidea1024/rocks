@@ -69,10 +69,12 @@ Result<void> RichTextBlockWidget::Shape(TextLabel& target, const Text& value, fl
         return copied;
     }
 
+    // 스타일 run은 클러스터 장식으로 색·밑줄·취소선을 준다(지정 색은 레이블 색 대신 — Docs/Design/
+    // UiToolkit 27.9절, 그래서 스타일 색 × 위젯 tint다).
     Array<LabelDecoration> decorations(allocator_);
     bool hasDecoration = false;
     for (const auto& run : parsed.runs) {
-        if (run.style && (run.style->underline || run.style->strikeThrough)) {
+        if (run.style) {
             hasDecoration = true;
             break;
         }
@@ -97,9 +99,11 @@ Result<void> RichTextBlockWidget::Shape(TextLabel& target, const Text& value, fl
 
         auto& cluster = clusters[i];
         const auto& run = parsed.runs[runIndex];
-        const auto tint = run.style ? run.style->tint : LinearColor{1, 1, 1, 1};
         if (hasDecoration && run.style) {
-            decorations[i] = {tint, run.style->underline, run.style->strikeThrough};
+            decorations[i] = {.color = ColorRef::Specified(run.style->tint * tint_),
+                              .underline = run.style->underline ? LabelUnderline::Solid
+                                                                : LabelUnderline::None,
+                              .strikeThrough = run.style->strikeThrough};
         }
 
         if (run.embedded) {
@@ -108,20 +112,17 @@ Result<void> RichTextBlockWidget::Shape(TextLabel& target, const Text& value, fl
                 return Result<void>::Failure(ErrorCode::Unsupported);
             }
 
-            auto glyph = run.image;
-            glyph.tint = glyph.tint * tint;
-            auto added = glyphs.TryPushBack({i, glyph});
+            auto added = glyphs.TryPushBack({i, run.image});
             if (!added) {
                 return added;
             }
 
-            cluster.advance = glyph.size.x;
-            height = math::Max(height, glyph.size.y + glyph.position.y);
+            cluster.advance = run.image.size.x;
+            height = math::Max(height, run.image.size.y + run.image.position.y);
         }
         while (glyphIndex < original.Size() && original[glyphIndex].clusterIndex == i) {
             auto glyph = original[glyphIndex++];
             if (!run.embedded) {
-                glyph.glyph.tint = glyph.glyph.tint * tint;
                 auto added = glyphs.TryPushBack(glyph);
                 if (!added) {
                     return added;
@@ -320,12 +321,15 @@ Result<void> RichTextBlockWidget::SetTint(LinearColor tint) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto live = CachedElement()) {
-        StaticElementCast<TextLabel>(*live).SetColor(tint);
+    tint_ = tint;
+    auto live = CachedElement();
+    if (!live) {
+        return Result<void>::Success();
     }
 
-    tint_ = tint;
-    return Result<void>::Success();
+    StaticElementCast<TextLabel>(*live).SetColor(tint);
+    // 스타일 색은 장식에 tint를 곱해 두었으므로 다시 만든다.
+    return styles_.IsEmpty() ? Result<void>::Success() : RefreshText();
 }
 
 Result<void> RichTextBlockWidget::RefreshText() noexcept {

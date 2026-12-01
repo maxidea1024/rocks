@@ -90,12 +90,15 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     REQUIRE(native.Value()->ClipsToBounds());
     list.Clear();
     REQUIRE(native.Value()->Paint(list, 0));
+    // 줄마다 글리프 뒤에 그 줄의 밑줄·취소선을 그린다(Docs/Design/UiToolkit 27.9절) — 첫 줄 A·B,
+    // 밑줄, 취소선, 둘째 줄 이미지 순이다.
     REQUIRE(list.Boxes().Size() == 5);
-    CHECK(list.Boxes()[3].color == gold && list.Boxes()[4].color == gold);
-    CHECK(list.Boxes()[3].geometry.size == Vec2(4, 1));
-    CHECK(list.Boxes()[3].geometry.layout.Apply({}) == Vec2(4, 7));
-    CHECK(list.Boxes()[4].geometry.layout.Apply({}) == Vec2(4, 3.5f));
-    CHECK(list.Boxes()[3].hasClip);
+    CHECK(list.Boxes()[2].color == gold && list.Boxes()[3].color == gold);
+    CHECK(list.Boxes()[2].geometry.size == Vec2(4, 1));
+    CHECK(list.Boxes()[2].geometry.layout.Apply({}) == Vec2(4, 7));
+    CHECK(list.Boxes()[3].geometry.layout.Apply({}) == Vec2(4, 3.5f));
+    CHECK(list.Boxes()[4].resource.index == 1);
+    CHECK(list.Boxes()[2].hasClip);
 
     auto invalid = Text::Invariant(allocator, "<other>A</>");
     REQUIRE(invalid);
