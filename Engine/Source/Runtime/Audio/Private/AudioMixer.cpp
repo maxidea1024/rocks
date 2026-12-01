@@ -123,9 +123,11 @@ static_assert(sizeof(AudioMixerCounters) % sizeof(uint64) == 0,
 
 AudioMixer::AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noexcept
     : config_(config), controlVoices_(allocator), clips_(allocator), controlBuses_(allocator),
-      planLinkOf_(allocator), planDepth_(allocator), sharedVoices_(allocator),
-      sharedBuses_(allocator), plans_(allocator), voices_(allocator), busInputs_(allocator),
-      rtBuses_(allocator) {
+      controlEffects_(allocator), planLinkOf_(allocator), planOrder_(allocator),
+      planIndegree_(allocator), planDone_(allocator), planEffectStamp_(allocator),
+      planKeyBufferOf_(allocator), sharedVoices_(allocator), sharedBuses_(allocator),
+      sharedEffects_(allocator), busTailWords_(allocator), plans_(allocator), voices_(allocator),
+      busInputs_(allocator), rtBuses_(allocator), rtEffects_(allocator), keyBuffers_(allocator) {
 }
 
 Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
@@ -135,7 +137,8 @@ Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
         !IsValidBlockFrames(config.blockFrames) || config.maxVoices == 0 ||
         config.maxVoices > MaxMixerVoices || config.maxClips == 0 ||
         config.maxClips > MaxMixerClips || config.maxBuses == 0 ||
-        config.maxBuses > MaxMixerBuses) {
+        config.maxBuses > MaxMixerBuses || config.maxEffects == 0 ||
+        config.maxEffects > MaxMixerEffects) {
         return Result<AudioMixer>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -186,6 +189,10 @@ Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
         return Result<AudioMixer>::Failure(buses.Error());
     }
 
+    if (auto effects = mixer.CreateEffects(allocator); !effects) {
+        return Result<AudioMixer>::Failure(effects.Error());
+    }
+
     return Result<AudioMixer>::Success(Move(mixer));
 }
 
@@ -202,7 +209,7 @@ Result<void> AudioMixer::CreateBuses(Allocator& allocator) noexcept {
         return resized;
     }
 
-    if (auto resized = planDepth_.TryResize(buses); !resized) {
+    if (auto resized = planOrder_.TryResize(buses); !resized) {
         return resized;
     }
 
@@ -795,6 +802,9 @@ AudioMixerCounters AudioMixer::CountersSnapshot() const noexcept {
     counters.staleBusSends = words[next++];
     counters.cutBusSends = words[next++];
     counters.activeBuses = words[next++];
+    counters.effectsProcessed = words[next++];
+    counters.disabledBuses = words[next++];
+    counters.activeEffects = words[next++];
     return counters;
 }
 
@@ -1377,6 +1387,7 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     ProcessSeqlocks();
     AdoptPlan();
     ProcessBusSeqlocks();
+    ProcessEffectSeqlocks();
 
     uint32 segmentStart = 0;
     uint32 segmentCount = 1;
@@ -1863,6 +1874,9 @@ void AudioMixer::PublishBlockEnd() noexcept {
     words[next++] = counters_.staleBusSends;
     words[next++] = counters_.cutBusSends;
     words[next++] = counters_.activeBuses;
+    words[next++] = counters_.effectsProcessed;
+    words[next++] = counters_.disabledBuses;
+    words[next++] = counters_.activeEffects;
     for (uint32 word = 0; word < CounterSnapshotWords; ++word) {
         AtomicStore<MemoryOrder::Relaxed>(&counterSnapshot_[word], words[word]);
     }
