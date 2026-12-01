@@ -55,7 +55,7 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     if (!processors.binding) {
         auto binding = UniquePtr<MaterialCookRunBinding>::TryMake(
             processors.formats.GetAllocator(), MaterialCookShaderBundles(), &processors.bundles,
-            nullptr, processors.formats.View());
+            &processors.rebuilder, processors.formats.View());
         if (!binding) {
             return Result<void>::Failure(binding.Error());
         }

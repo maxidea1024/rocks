@@ -19,6 +19,7 @@
 //   void Shutdown() { (void)CookArtifactStages().Unregister(stage); }
 namespace rocks {
 
+class EditorPackageSet;
 class NuggetCache;
 
 // 단계 실행 요청이다(모두 빌림 — Run 동안 살아 있다).
@@ -48,6 +49,14 @@ struct CookArtifactRequest {
     // cookedRoot + "/" + AppendCookedPackagePath(asset, packageSha256). 머티리얼 셰이더 묶음 원천이
     // 쿠킹 머티리얼 패키지를 읽는 데 쓴다(재사용 대상도 같은 길).
     Span<const CookedManifestEntry* const> packages{};
+    // packages 중 부분 쿠킹이 이전 매니페스트에서 그대로 옮긴 항목의 AssetId다(엄격 오름차순 —
+    // cookKey를 이번에 다시 계산하지 않았으므로 에디터 원천과 맞는지 모른다, MaterialSystem 16절
+    // MAS12).
+    Span<const AssetId> mergedPackages{};
+    // 이번 쿠킹의 에디터 패키지 집합이다(MaterialSystem 16절 MAS12 — 머티리얼 셰이더 묶음 다시
+    // 만들기가 에디터 머티리얼을 연다, EditorDependencyOpener). dirty 없음이고 단계가 연 패키지는
+    // 단계가 CloseOpened로 닫는다. 엔진 전용 쿠킹·시험은 null일 수 있다.
+    EditorPackageSet* editorPackages = nullptr;
 };
 
 // 새로 만든 artifact 하나다.

@@ -349,6 +349,8 @@ struct ArtifactStageInputs {
     bool verifyNuggets = false;
     bool engineOnly = false;
     CookArtifactStageTable* stages = nullptr;
+    // 이번 쿠킹의 에디터 패키지 집합이다(MaterialSystem 16절 MAS12 — 엔진 전용은 null).
+    EditorPackageSet* editorPackages = nullptr;
     // 부분 쿠킹의 병합 대상(이전 매니페스트)과 지운 에셋(AssetId 오름차순)이다. 쿠킹 패키지 목록에
     // 이전 항목을 더하는 데 쓴다(전체 쿠킹·엔진 전용은 null·빈다).
     const CookedManifest* merge = nullptr;
@@ -363,7 +365,8 @@ bool PackageLess(const CookedManifestEntry* left, const CookedManifestEntry* rig
 // 이번에 바뀌지도 지워지지도 않은 이전 항목. AssetId 순이다.
 Result<void> CollectCookedPackages(const ArtifactStageInputs& request,
                                    const CookPublisher& publisher,
-                                   Array<const CookedManifestEntry*>& out) noexcept {
+                                   Array<const CookedManifestEntry*>& out,
+                                   Array<AssetId>& merged) noexcept {
     const Span<const CookedManifestEntry> fresh = publisher.Entries();
     const usize mergeCount = request.merge != nullptr ? request.merge->entries.Size() : 0;
     if (auto reserved = out.TryReserve(fresh.Size() + mergeCount); !reserved) {
@@ -390,8 +393,15 @@ Result<void> CollectCookedPackages(const ArtifactStageInputs& request,
                                              }) != algo::NotFound;
         if (!replaced && !gone) {
             (void)out.TryPushBack(&old);
+            if (auto pushed = merged.TryPushBack(old.asset); !pushed) {
+                return pushed;
+            }
         }
     }
+
+    algo::Sort(merged.View(), [](AssetId left, AssetId right) noexcept {
+        return GuidLess(left.value, right.value);
+    });
 
     algo::Sort(out.View(), PackageLess);
     return Result<void>::Success();
@@ -439,7 +449,8 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     }
 
     Array<const CookedManifestEntry*> packages(allocator);
-    if (auto collected = CollectCookedPackages(request, publisher, packages); !collected) {
+    Array<AssetId> merged(allocator);
+    if (auto collected = CollectCookedPackages(request, publisher, packages, merged); !collected) {
         return collected;
     }
 
@@ -461,6 +472,8 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     artifactRequest.verifyNuggets = request.verifyNuggets;
     artifactRequest.reusable = reusable.View();
     artifactRequest.packages = packages.View();
+    artifactRequest.mergedPackages = merged.View();
+    artifactRequest.editorPackages = request.editorPackages;
     ArtifactStageSink sink(allocator, publisher, artifactRequest, *stage, result);
     Result<void> ran = Result<void>::Success();
     {
@@ -654,6 +667,7 @@ ArtifactStageInputs StageInputsOf(const CookProjectRequest& request) noexcept {
     inputs.nuggets = request.nuggets;
     inputs.verifyNuggets = request.verifyNuggets;
     inputs.stages = request.stages;
+    inputs.editorPackages = request.packages;
     return inputs;
 }
 
