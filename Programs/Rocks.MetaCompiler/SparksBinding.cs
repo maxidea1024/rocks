@@ -117,6 +117,27 @@ internal static partial class SparksBinding
             CheckType(type, names);
         }
 
+        // Sparks class가 구현할 수 있는 노출 interface는 사슬의 모든 리플렉션 함수가 ScriptCallable이다(Docs/Design/InterfaceReflection.ko.md 10절 —
+        // 볼 수 없는 함수는 구현할 수 없다, 조용히 scriptImplementable을 끄지 않는다).
+        foreach (ClassModel type in schema.Ordered.Where(type => type.IsInterface && type.ScriptType && !type.NativeOnly))
+        {
+            for (ClassModel? link = type; link is not null; link = link.Base.Length == 0 ? null : schema.Find(link.Base))
+            {
+                // 사슬의 interface도 모두 노출이어야 한다(비노출 base는 schema `base`를 끊어 그 함수를 Sparks class가 볼 수 없다).
+                if (!link.ScriptType)
+                {
+                    throw new MetadataException($"{type.Name}: Sparks classes can implement this interface but cannot see its base interface {link.Name}", "RMC2610",
+                        "Expose the base interface too (drop NotScriptType), or make the interface NativeOnly so only C++ classes implement it.").At(type.Site);
+                }
+
+                if (link.Functions.FirstOrDefault(function => !function.Spec.ScriptCallable) is FunctionModel hidden)
+                {
+                    throw new MetadataException($"{type.Name}: Sparks classes can implement this interface but cannot see {hidden.Owner}::{hidden.Name}", "RMC2610",
+                        "Mark the function ScriptCallable, or make the interface NativeOnly so only C++ classes implement it.").At(type.Site);
+                }
+            }
+        }
+
         CheckTypeNames(schema);
         foreach (ClassModel type in schema.Ordered.Where(type => !type.IsEnum))
         {
@@ -156,14 +177,6 @@ internal static partial class SparksBinding
         }
 
         visiting[type.Name] = true;
-        // interface의 Sparks 노출(schema kind "interface")은 IF2다(Docs/Design/InterfaceReflection.ko.md IR-D8).
-        if (type.IsInterface)
-        {
-            type.ScriptType = false;
-            type.ScriptExtensible = false;
-            return;
-        }
-
         ScriptTypeSpec script = type.Script;
         bool declared = script.Type || script.Extensible;
         if (declared && type.EditorOnly)
@@ -203,7 +216,8 @@ internal static partial class SparksBinding
         }
 
         type.ScriptType = !script.NotType && (declared || baseType);
-        type.ScriptExtensible = !type.IsStruct && !script.NotExtensible && (script.Extensible || baseExtensible);
+        // interface는 확장(상속) 대상이 아니다 — Sparks class가 구현하는지는 scriptImplementable이 정한다(Docs/Design/InterfaceReflection.ko.md 10절).
+        type.ScriptExtensible = !type.IsStruct && !type.IsInterface && !script.NotExtensible && (script.Extensible || baseExtensible);
     }
 
     // 노출 타입 하나의 이름·종류 규칙이다.
@@ -520,6 +534,11 @@ internal static partial class SparksBinding
             return "enum";
         }
 
+        if (type.IsInterface)
+        {
+            return "interface";
+        }
+
         if (type.IsStruct)
         {
             return "struct";
@@ -565,6 +584,31 @@ internal static partial class SparksBinding
         return new UTF8Encoding(false, true).GetBytes(text);
     }
 
+    // 클래스가 schema `interfaces`에 적을 노출 interface다(Docs/Design/InterfaceReflection.ko.md 10절): IF1b 펼친 표의 노출 interface 중 (1) 노출
+    // 직접 base(schema `base`)의 펼친 표에 있는 것(그 base의 schema가 이미 닿게 한다 — 같은 최소 집합 규칙의 귀납)과 (2) 남은 다른 노출
+    // interface의 schema `base` 사슬(노출 base가 끊기기 전까지)로 닿는 것을 뺀다. 순서는 펼친 표 순서다.
+    private static List<ClassModel> ScriptInterfaces(SchemaModel schema, ClassModel type)
+    {
+        // 노출 base의 펼친 표 전체를 covered로 둔다(비노출 항목은 아래 ScriptType 필터가 어차피 뺀다).
+        HashSet<string> covered = new(StringComparer.Ordinal);
+        if (type.Base.Length != 0 && type.Base != ObjectRoot && schema.Find(type.Base) is { ScriptType: true } parent)
+        {
+            covered.UnionWith(parent.Interfaces);
+        }
+
+        List<ClassModel> remaining = type.Interfaces.Where(name => !covered.Contains(name)).Select(schema.Find).Where(face => face.ScriptType).ToList();
+        HashSet<string> reachable = new(StringComparer.Ordinal);
+        foreach (ClassModel face in remaining)
+        {
+            for (ClassModel link = face; link.Base.Length != 0 && schema.Find(link.Base) is { ScriptType: true } next; link = next)
+            {
+                reachable.Add(next.Name);
+            }
+        }
+
+        return remaining.Where(face => !reachable.Contains(face.Name)).ToList();
+    }
+
     private static void WriteType(Utf8JsonWriter json, SchemaModel schema, ClassModel type)
     {
         json.WriteStartObject();
@@ -579,6 +623,24 @@ internal static partial class SparksBinding
         if (type.ScriptExtensible && !type.IsEnum)
         {
             json.WriteBoolean("scriptExtensible", true);
+        }
+
+        // NativeOnly interface는 Sparks class가 구현할 수 없다(기본 true라 false만 쓴다 — Docs/Design/InterfaceReflection.ko.md 10절).
+        if (type.IsInterface && type.NativeOnly)
+        {
+            json.WriteBoolean("scriptImplementable", false);
+        }
+
+        // 구현한 노출 interface의 최소 집합이다(10절 — 노출 base 사슬·함께 실린 interface 사슬로 닿는 것을 뺀다).
+        if (type.IsClass && ScriptInterfaces(schema, type) is { Count: > 0 } implemented)
+        {
+            json.WriteStartArray("interfaces");
+            foreach (ClassModel face in implemented)
+            {
+                json.WriteStringValue(TypeName(face));
+            }
+
+            json.WriteEndArray();
         }
 
         // 엔진 struct의 이름 지정 생성은 host의 struct 초기화(EI2)와 함께 정한다(B3).

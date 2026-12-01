@@ -31,7 +31,9 @@ internal static class ModuleDescriptor
     // IR-D9). 다른 모듈의 파생 클래스가 base 표를 이어받고 같은 interface 두 번(RMC3308)을 모듈 경계 너머까지 본다.
     // 14: interface 항목 functions(interface 자기 리플렉션 함수 — 클래스 functions와 같은 형식, Docs/Design/InterfaceReflection.ko.md IF1c).
     // 파생 모듈이 import interface의 slot 배열과 구현 override 규칙(RMC3311·RMC3312)을 다시 본다.
-    private const int DescriptorSchema = 14;
+    // 15: interface 항목 flag ScriptType(실효 Sparks 노출 — 상속 포함, Docs/Design/InterfaceReflection.ko.md 10절). 파생 모듈이 import interface를
+    // schema `base`·`interfaces`에 쓰고 노출 함수(ScriptCallable)를 읽는다.
+    private const int DescriptorSchema = 15;
 
     // 클래스의 선언 subobject 소유 구조(Docs/Design/Prefab 10.2절)를 쓴다.
     private static void WriteSubobjects(Utf8JsonWriter json, ClassModel type)
@@ -293,6 +295,11 @@ internal static class ModuleDescriptor
         if (type.NativeOnly)
         {
             json.WriteStringValue("NativeOnly");
+        }
+
+        if (type.ScriptType)
+        {
+            json.WriteStringValue("ScriptType");
         }
 
         json.WriteEndArray();
@@ -697,7 +704,8 @@ internal static class ModuleDescriptor
                 RequireKeys(type, InterfaceKeys, Invalid);
                 string interfaceName = Name(type.GetProperty("name"), QualifiedName, "type name");
                 string[] interfaceFlags = type.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
-                if (interfaceFlags.Any(flag => flag is not ("EditorOnly" or "NativeOnly")) ||
+                if (interfaceFlags.Any(flag => flag is not ("EditorOnly" or "NativeOnly" or "ScriptType")) ||
+                    (interfaceFlags.Contains("ScriptType") && interfaceFlags.Contains("EditorOnly")) ||
                     interfaceFlags.Distinct(StringComparer.Ordinal).Count() != interfaceFlags.Length)
                 {
                     throw Invalid("unknown or duplicate interface flag in " + interfaceName);
@@ -720,14 +728,15 @@ internal static class ModuleDescriptor
                     IsInterface = true,
                     NativeOnly = interfaceFlags.Contains("NativeOnly"),
                     EditorOnly = interfaceFlags.Contains("EditorOnly"),
+                    ScriptType = interfaceFlags.Contains("ScriptType"),
                     Header = Header(type, interfaceName),
                     Private = PrivateVisibility(type, interfaceName),
                     Imported = true,
                     Module = module,
                     ToolName = interfaceToolName == TypeToolName.Default(interfaceName) ? "" : interfaceToolName
                 };
-                // interface 함수(IF1c)는 클래스 함수와 같은 형식이다. Sparks 노출은 IF2라 ScriptCallable을 노출 타입 기준으로 보지 않는다.
-                interfaceModel.Functions.AddRange(ReadFunctions(type, interfaceName, false, descriptorPath, Invalid));
+                // interface 함수(IF1c)는 클래스 함수와 같은 형식이고 ScriptCallable은 노출 interface만 쓴다(IF2).
+                interfaceModel.Functions.AddRange(ReadFunctions(type, interfaceName, interfaceModel.ScriptType, descriptorPath, Invalid));
                 types.Add(interfaceModel);
                 continue;
             }

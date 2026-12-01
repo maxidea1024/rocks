@@ -228,6 +228,53 @@ internal static partial class MetaTests
                 "ROCKS_CLASS()\nclass Impl : public rocks::Object, public IMark {\nROCKS_GENERATED_BODY()\n};\n" +
                 "ROCKS_CLASS()\nclass Impl2 : public Impl {\nROCKS_GENERATED_BODY()\npublic:\nvirtual void Tick() noexcept = 0;\n};\n")],
             "RMC3000", "RMC3310");
+        // interface의 Sparks binding(IF2 — 10절): 노출 지정·상속·NotScriptType, schema kind·base·functions·scriptImplementable, 클래스
+        // `interfaces` 최소 집합(비노출 interface의 노출 조상·비노출 기반 클래스가 구현한 노출 interface·노출 base가 이미 닿는 것 제외).
+        suite.Add("Meta.InterfaceSparksBinding", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(InterfacePreamble +
+                "ROCKS_INTERFACE(ScriptType)\nclass IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION(ScriptCallable) virtual rocks::int32 Score(rocks::int32 bonus) noexcept = 0;\nprotected:\n~IScore() = default;\n};\n" +
+                "ROCKS_INTERFACE(NotScriptType)\nclass IScore2 : public IScore {\nROCKS_GENERATED_BODY()\nprotected:\n~IScore2() = default;\n};\n" +
+                "ROCKS_INTERFACE(ScriptType)\nclass IRank {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_FUNCTION(ScriptCallable, Pure) virtual rocks::int32 Rank() const noexcept = 0;\nprotected:\n~IRank() = default;\n};\n" +
+                "ROCKS_INTERFACE(ScriptType, NativeOnly)\nclass INative {\nROCKS_GENERATED_BODY()\npublic:\nvirtual void Hide() noexcept = 0;\n" +
+                "protected:\n~INative() = default;\n};\n" +
+                "ROCKS_CLASS(ScriptType)\nclass Impl : public rocks::Object, public IScore2 {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n};\n" +
+                "ROCKS_CLASS()\nclass Impl2 : public Impl, public IRank, public INative {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "rocks::int32 Rank() const noexcept override { return 1; }\nvoid Hide() noexcept override {}\n};\n" +
+                "ROCKS_CLASS(NotScriptType)\nclass Concealed : public rocks::Object, public IScore {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "rocks::int32 Score(rocks::int32 bonus) noexcept override { return bonus; }\n};\n" +
+                "ROCKS_CLASS(ScriptType)\nclass Shown : public Concealed {\nROCKS_GENERATED_BODY()\n};\n}\n");
+            using JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(probe.BindingSchema));
+            JsonElement score = BindingType(schema, "IScore");
+            Verify.Equal("interface", score.GetProperty("kind").GetString(), "interface kind");
+            Verify.That(!score.TryGetProperty("scriptImplementable", out _), "implementable by default");
+            Verify.That(score.GetProperty("functions").EnumerateArray().Any(), "ScriptCallable interface function");
+            Verify.Equal(false, BindingType(schema, "INative").GetProperty("scriptImplementable").GetBoolean(), "NativeOnly interface");
+            Verify.That(!schema.RootElement.GetProperty("types").EnumerateArray().Any(type => type.GetProperty("name").GetString() == "IScore2"),
+                "NotScriptType interface is hidden");
+            string[] Implemented(string name) => BindingType(schema, name).TryGetProperty("interfaces", out JsonElement list)
+                ? list.EnumerateArray().Select(item => item.GetString() ?? "").ToArray() : [];
+            Verify.That(Implemented("Impl").SequenceEqual(["IScore"]), "exposed ancestor of a hidden interface");
+            Verify.That(Implemented("Impl2").SequenceEqual(["IRank", "INative"]), "exposed base covers its interfaces");
+            Verify.That(Implemented("Shown").SequenceEqual(["IScore"]), "hidden base class does not hide its interfaces");
+        });
+        // Sparks class가 구현할 수 있는 노출 interface는 사슬의 모든 리플렉션 함수가 ScriptCallable이다(RMC2610 — base interface 함수 포함).
+        AddRejectGroup(context, "Meta.InterfaceSparksImplementable", [
+            InterfaceSource("ROCKS_INTERFACE(ScriptType)\nclass IMark {\nROCKS_GENERATED_BODY()\npublic:\nROCKS_FUNCTION() virtual void Ping() noexcept {}\n" +
+                "protected:\n~IMark() = default;\n};\n"),
+            InterfaceSource(ScoreSource + "ROCKS_INTERFACE(ScriptType)\nclass IScore2 : public IScore {\nROCKS_GENERATED_BODY()\nprotected:\n~IScore2() = default;\n};\n"),
+            // 사슬의 interface도 노출이어야 한다(비노출 base가 schema `base`를 끊는다).
+            InterfaceSource("ROCKS_INTERFACE(NotScriptType)\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n" +
+                "ROCKS_INTERFACE(ScriptType)\nstruct ITag : public IMark {\nROCKS_GENERATED_BODY()\n};\n")],
+            "RMC2610", "");
+        // EditorOnly interface는 노출할 수 없다(클래스와 같은 RMC2607).
+        AddRejectGroup(context, "Meta.InterfaceSparksEditorOnly", [
+            InterfacePreamble + "ROCKS_INTERFACE(ScriptType, EditorOnly)\nstruct IEd {\nROCKS_GENERATED_BODY()\n};\n}\n"],
+            "RMC2607", "");
         // 지정자·마커: 모르는 지정자, ROCKS_CLASS와 겹친 마커.
         AddRejectGroup(context, "Meta.InterfaceSpecifiers", [
             InterfacePreamble + "ROCKS_INTERFACE(Abstract)\nstruct IMark {\nROCKS_GENERATED_BODY()\n};\n}\n",

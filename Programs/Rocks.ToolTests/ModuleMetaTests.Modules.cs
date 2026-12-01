@@ -561,7 +561,7 @@ internal static partial class ModuleMetaTests
             Verify.Equal(0, (await layout.RunLowerAsync()).ExitCode, "lower module with an exported base");
             using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(layout.Descriptor("Lower"))))
             {
-                Verify.Equal(14, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema 14");
+                Verify.Equal(15, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema 15");
                 Verify.That(Type(descriptor, "probe::Parent").GetProperty("flags").EnumerateArray().Any(flag => flag.GetString() == "Exported"),
                     "the exported class carries the Exported flag");
             }
@@ -603,7 +603,7 @@ internal static partial class ModuleMetaTests
             Verify.Equal(0, (await layout.RunLowerAsync()).ExitCode, "lower module again");
             string mutated = layout.Generated("Mutated", "schema1.rocksmeta.json");
             Directory.CreateDirectory(Path.GetDirectoryName(mutated)!);
-            File.WriteAllText(mutated, File.ReadAllText(layout.Descriptor("Lower")).Replace("\"schema\": 14", "\"schema\": 13", StringComparison.Ordinal));
+            File.WriteAllText(mutated, File.ReadAllText(layout.Descriptor("Lower")).Replace("\"schema\": 15", "\"schema\": 14", StringComparison.Ordinal));
             await Reject(layout.RunUpperAsync(imports: [mutated]), "RMC1000", "schema");
         });
 

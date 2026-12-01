@@ -153,6 +153,7 @@ public:
 | RMC2607 | 노출할 수 없는 타입·필드(`EditorOnly` 타입·필드와 EditorOnly 타입의 노출 필드, Binds 미러, Flags enum, 보이는 case가 없는 enum) |
 | RMC2608 | 노출하지 않은 타입의 노출 필드·함수·이벤트·계산 속성 접근자 |
 | RMC2609 | 계산 속성 접근자의 모양·짝(getter가 `Pure` `const` 매개변수 없는 값 함수가 아님, setter가 `const`·`Pure`·static이거나 매개변수가 하나가 아니거나 값을 돌려줌, setter 형식이 getter 반환과 다름, setter만 있음, 같은 이름 getter·setter 둘, 기반 클래스 속성에 파생이 setter를 더함) |
+| RMC2610 | Sparks class가 구현할 수 있는(`NativeOnly`가 아닌) 노출 interface의 사슬에 비노출 interface나 `ScriptCallable`이 아닌 리플렉션 함수가 있음([Interface 리플렉션](../Design/InterfaceReflection.ko.md) 10절 — `NativeOnly`로 하거나 노출) |
 
 이벤트(EI1c — SparksBinding B21–B23)는 같은 코드를 쓴다: 표기할 수 없는 인자 RMC2601, `ObjectHandle`·노출하지 않은 인자 대상 RMC2602, 이름 형식 RMC2604, 필드·함수·이벤트 한 이름 공간의 겹침 RMC2605, `Changed`·hook·예약 이름·키워드 인자 RMC2606, `EditorOnly` 이벤트·asset 종류 타입의 이벤트 RMC2607.
 

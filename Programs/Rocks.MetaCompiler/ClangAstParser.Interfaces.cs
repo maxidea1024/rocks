@@ -113,7 +113,8 @@ internal sealed partial class ClangAstParser
             Private = owner.Private,
             // 기본 도구 이름(한정하지 않은 C++ 이름)과 같은 Name은 지정하지 않은 것과 같다.
             ToolName = spec.ToolName != TypeToolName.Default(qualified) ? spec.ToolName : "",
-            HasGeneratedBody = generatedBody
+            HasGeneratedBody = generatedBody,
+            Script = spec.Script
         };
 
         // interface 함수(IF1c — IR-D3)는 클래스 함수와 같은 해석기로 읽는다. 통지 대상(Notify — 번호는 클래스마다)과 계산 속성 접근자
