@@ -1,3 +1,5 @@
+#include "LineBuilder.h"
+
 #include <UiCore/CacheRoot.h>
 #include <UiCore/DrawBatch.h>
 
@@ -135,22 +137,51 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
         }
 
         const uint32 first = static_cast<uint32>(vertices.Size());
-        auto appended = AppendVertices(box, vertices);
-        if (!appended) {
-            return appended;
-        }
+        const uint32 firstIndex = static_cast<uint32>(indices.Size());
+        // 선·삼각형 기록은 점 풀에서 정점을 만든다(30.2절). 선 기록이 바뀌면 캐시가 다시 조립해
+        // 여기(Build)를 거친다 — 정점만 갱신하지 않는다.
+        const bool line = box.kind == PaintBoxKind::Lines && box.lineAntialias;
+        float insideFilterU = 0;
+        if (box.kind != PaintBoxKind::Box) {
+            const Span<const PaintPoint> pool = list.Points();
+            if (box.pointOffset > pool.Size() || box.pointCount > pool.Size() - box.pointOffset ||
+                !box.color.IsFinite()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
 
-        scratchFirstVertex_[order[i].index] = first;
+            const Span<const PaintPoint> points = pool.Slice(box.pointOffset, box.pointCount);
+            auto built = box.kind == PaintBoxKind::Lines
+                             ? detail::AppendLineGeometry(box, points, vertices, indices)
+                             : detail::AppendMeshGeometry(box, points, vertices, indices);
+            if (!built) {
+                return built;
+            }
 
-        const uint32 quadIndices[] = {first, first + 1, first + 2, first, first + 2, first + 3};
-        for (usize index = 0; index < QuadIndexCount; ++index) {
-            auto added = indices.TryPushBack(quadIndices[index]);
-            if (!added) {
-                return added;
+            insideFilterU =
+                line ? detail::LineInsideFilterU(box.lineThickness,
+                                                 detail::LineTransformScale(box.geometry.render))
+                     : 0.0f;
+        } else {
+            auto appended = AppendVertices(box, vertices);
+            if (!appended) {
+                return appended;
+            }
+
+            const uint32 quadIndices[] = {first, first + 1, first + 2, first, first + 2, first + 3};
+            for (usize index = 0; index < QuadIndexCount; ++index) {
+                auto added = indices.TryPushBack(quadIndices[index]);
+                if (!added) {
+                    return added;
+                }
             }
         }
 
-        const uint32 firstIndex = static_cast<uint32>(indices.Size() - QuadIndexCount);
+        scratchFirstVertex_[order[i].index] = first;
+        const auto indexCount = static_cast<uint32>(indices.Size() - firstIndex);
+        if (indexCount == 0) {
+            continue;
+        }
+
         const auto sameRoundedBox = [&](const DrawCommand& last) noexcept {
             return last.roundedBox == box.roundedBox &&
                    (!box.roundedBox ||
@@ -158,18 +189,22 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
                      last.outlineWidth == box.outlineWidth &&
                      last.outlineColor == box.outlineColor));
         };
+        const auto sameLine = [&](const DrawCommand& last) noexcept {
+            return last.line == line && (!line || last.insideFilterU == insideFilterU);
+        };
         if (box.operation == PaintOperation::Draw && !commands.IsEmpty() &&
             commands[commands.Size() - 1].operation == PaintOperation::Draw &&
             commands[commands.Size() - 1].hasClip == box.hasClip &&
             commands[commands.Size() - 1].resource == box.resource &&
             (!box.hasClip || commands[commands.Size() - 1].clip == box.clip) &&
-            sameRoundedBox(commands[commands.Size() - 1])) {
-            commands[commands.Size() - 1].indexCount += QuadIndexCount;
+            sameRoundedBox(commands[commands.Size() - 1]) &&
+            sameLine(commands[commands.Size() - 1])) {
+            commands[commands.Size() - 1].indexCount += indexCount;
         } else {
-            auto added =
-                commands.TryPushBack({firstIndex, QuadIndexCount, box.hasClip, box.clip,
-                                      box.resource, box.operation, box.cornerRadius, box.roundedBox,
-                                      box.roundedSize, box.outlineWidth, box.outlineColor});
+            auto added = commands.TryPushBack({firstIndex, indexCount, box.hasClip, box.clip,
+                                               box.resource, box.operation, box.cornerRadius,
+                                               box.roundedBox, box.roundedSize, box.outlineWidth,
+                                               box.outlineColor, line, insideFilterU});
             if (!added) {
                 return added;
             }

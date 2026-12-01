@@ -1,0 +1,433 @@
+#include "LineBuilder.h"
+
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
+
+namespace rocks::ui::detail {
+
+namespace {
+
+// 길이 0으로 보는 값이다(UE SMALL_NUMBER).
+constexpr float LineSmallNumber = 1.0e-8f;
+constexpr float LineDegreesToRadians = 3.14159265358979f / 180.0f;
+// UE AngleCosineLimit — DegreesToRadians((180 − MiterAngleLimit) × 0.5).
+constexpr float LineAngleCosineLimit =
+    (180.0f - LineMiterAngleLimitDegrees) * 0.5f * LineDegreesToRadians;
+// 점선이 되는 최소 대시 길이다(UE: 1보다 작으면 실선).
+constexpr float LineMinDashLength = 1.0f;
+
+float Dot(Vec2 a, Vec2 b) noexcept {
+    return a.x * b.x + a.y * b.y;
+}
+
+// UE GetRotated90 — (−Y, X).
+Vec2 Rotated90(Vec2 v) noexcept {
+    return {-v.y, v.x};
+}
+
+// UE ToDirectionAndLength — 길이가 0에 가까우면 방향·길이 0이다.
+void DirectionAndLength(Vec2 delta, Vec2& direction, float& length) noexcept {
+    const float squared = Dot(delta, delta);
+    length = math::Sqrt(squared);
+    if (length > LineSmallNumber) {
+        direction = {delta.x / length, delta.y / length};
+    } else {
+        direction = {};
+        length = 0;
+    }
+}
+
+// UE GetMiterNormal — 두 선분의 이등분선 법선(반대 방향이면 아무 수직).
+Vec2 MiterNormal(Vec2 inbound, Vec2 outbound) noexcept {
+    const Vec2 sum{inbound.x + outbound.x, inbound.y + outbound.y};
+    const float squared = Dot(sum, sum);
+    if (squared > LineSmallNumber) {
+        const float inverse = math::InvSqrt(squared);
+        return {sum.x * inverse, sum.y * inverse};
+    }
+
+    return Rotated90(inbound);
+}
+
+LinearColor Lerp(LinearColor a, LinearColor b, float t) noexcept {
+    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t,
+            a.a + (b.a - a.a) * t};
+}
+
+// 정점을 창 좌표로 바꿔 붙이고 사각형 index를 만든다(UE AddQuadIndices 위상).
+class GeometrySink {
+public:
+    GeometrySink(const AffineTransform2D& transform, Array<DrawVertex>& vertices,
+                 Array<uint32>& indices) noexcept
+        : transform_(transform), vertices_(vertices), indices_(indices) {
+    }
+
+    Result<void> Emit(Vec2 local, Vec2 uv, LinearColor color) noexcept {
+        if (vertices_.Size() >= NumericLimits<uint32>::Max()) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+
+        const Vec2 position = transform_.Apply(local);
+        if (!position.IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return vertices_.TryPushBack({position, uv, color});
+    }
+
+    // 마지막 정점 넷으로 사각형 하나다(UE: 1–3 / 0–2 위상, 삼각형 (n−3, n−1, n−2), (n−2, n−4,
+    // n−3)).
+    Result<void> Quad() noexcept {
+        const auto count = static_cast<uint32>(vertices_.Size());
+        const uint32 quad[] = {count - 3, count - 1, count - 2, count - 2, count - 4, count - 3};
+        for (uint32 index : quad) {
+            auto added = indices_.TryPushBack(index);
+            if (!added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> Index(uint32 index) noexcept {
+        return indices_.TryPushBack(index);
+    }
+
+    uint32 VertexCount() const noexcept {
+        return static_cast<uint32>(vertices_.Size());
+    }
+
+private:
+    const AffineTransform2D& transform_;
+    Array<DrawVertex>& vertices_;
+    Array<uint32>& indices_;
+};
+
+// 안티에일리어싱 꺾은선 하나다(UE FLineBuilder::BuildLineGeometry — 점선은 바깥에서 나눈다).
+class AntialiasedLine {
+public:
+    AntialiasedLine(GeometrySink& sink, float thickness, float scale) noexcept
+        : sink_(sink), localHalfThickness_(thickness * 0.5f + LineFilterRadius / scale),
+          localFilterRadius_(LineFilterRadius / scale),
+          localCapLength_(LineFilterRadius / scale * 2.0f) {
+    }
+
+    Result<void> Build(Span<const Vec2> points, Span<const LinearColor> colors) noexcept {
+        Vec2 position = points[0];
+        Vec2 next = points[1];
+        Vec2 direction;
+        float length = 0;
+        DirectionAndLength({next.x - position.x, next.y - position.y}, direction, length);
+        Vec2 up = Scaled(Rotated90(direction), localHalfThickness_);
+        auto built = StartCap(position, direction, length, up, colors[0]);
+        const usize last = points.Size() - 1;
+        for (usize i = 1; built && i < last; ++i) {
+            const Vec2 lastDirection = direction;
+            const Vec2 lastUp = up;
+            const float lastLength = length;
+            position = next;
+            next = points[i + 1];
+            DirectionAndLength({next.x - position.x, next.y - position.y}, direction, length);
+            up = Scaled(Rotated90(direction), localHalfThickness_);
+            // 마이터 선까지의 수직 거리와 선분 방향의 마이터 법선 성분이다.
+            const Vec2 miter = MiterNormal(lastDirection, direction);
+            const float distance = Dot(up, miter);
+            const float dirDot = Dot(direction, miter);
+            // 나눔 세 조건: 길이 0, 너무 날카로운 꺾임, 마이터가 이등분선을 넘음(짧은 선분).
+            const float minLength = math::Min(lastLength, length);
+            if (minLength > LineSmallNumber && dirDot >= LineAngleCosineLimit &&
+                minLength * 0.5f * dirDot >= math::Abs(distance)) {
+                const float parallel = distance / dirDot;
+                const Vec2 miterUp{up.x - direction.x * parallel, up.y - direction.y * parallel};
+                built =
+                    sink_.Emit({position.x + miterUp.x, position.y + miterUp.y}, {1, 0}, colors[i]);
+                if (built) {
+                    built = sink_.Emit({position.x - miterUp.x, position.y - miterUp.y}, {-1, 0},
+                                       colors[i]);
+                }
+
+                if (built) {
+                    built = sink_.Quad();
+                }
+            } else {
+                built = EndCap(position, lastDirection, lastLength, lastUp, colors[i]);
+                if (built) {
+                    built = StartCap(position, direction, length, up, colors[i]);
+                }
+            }
+        }
+
+        if (built) {
+            built = EndCap(next, direction, length, up, colors[last]);
+        }
+
+        return built;
+    }
+
+private:
+    static Vec2 Scaled(Vec2 v, float s) noexcept {
+        return {v.x * s, v.y * s};
+    }
+
+    // 선분 시작을 덮는 사각형 캡이다(가운데를 넘지 않는다).
+    Result<void> StartCap(Vec2 position, Vec2 direction, float length, Vec2 up,
+                          LinearColor color) noexcept {
+        if (length <= LineSmallNumber) {
+            return Result<void>::Success();
+        }
+
+        const float inward = math::Min(localFilterRadius_, length * 0.5f);
+        const float outward = inward - localCapLength_;
+        const Vec2 in = Scaled(direction, inward);
+        const Vec2 out = Scaled(direction, outward);
+        auto built =
+            sink_.Emit({position.x + out.x + up.x, position.y + out.y + up.y}, {1, -1}, color);
+        if (built) {
+            built =
+                sink_.Emit({position.x + out.x - up.x, position.y + out.y - up.y}, {-1, -1}, color);
+        }
+
+        if (built) {
+            built = sink_.Emit({position.x + in.x + up.x, position.y + in.y + up.y}, {1, 0}, color);
+        }
+
+        if (built) {
+            built =
+                sink_.Emit({position.x + in.x - up.x, position.y + in.y - up.y}, {-1, 0}, color);
+        }
+
+        if (!built) {
+            return built;
+        }
+
+        return sink_.Quad();
+    }
+
+    // 선분 끝 몸통 사각형과 끝 캡이다.
+    Result<void> EndCap(Vec2 position, Vec2 direction, float length, Vec2 up,
+                        LinearColor color) noexcept {
+        if (length <= LineSmallNumber) {
+            return Result<void>::Success();
+        }
+
+        const float inward = math::Min(localFilterRadius_, length * 0.5f);
+        const float outward = inward - localCapLength_;
+        const Vec2 in = Scaled(direction, -inward);
+        const Vec2 out = Scaled(direction, outward);
+        auto built =
+            sink_.Emit({position.x + in.x + up.x, position.y + in.y + up.y}, {1, 0}, color);
+        if (built) {
+            built =
+                sink_.Emit({position.x + in.x - up.x, position.y + in.y - up.y}, {-1, 0}, color);
+        }
+
+        if (built) {
+            built = sink_.Quad();
+        }
+
+        if (built) {
+            built =
+                sink_.Emit({position.x + out.x + up.x, position.y + out.y + up.y}, {1, 1}, color);
+        }
+
+        if (built) {
+            built =
+                sink_.Emit({position.x + out.x - up.x, position.y + out.y - up.y}, {-1, 1}, color);
+        }
+
+        if (!built) {
+            return built;
+        }
+
+        return sink_.Quad();
+    }
+
+    GeometrySink& sink_;
+    float localHalfThickness_;
+    float localFilterRadius_;
+    float localCapLength_;
+};
+
+// 안티에일리어싱 없는 선: 선분마다 사각형이다(UE 두께 ≠ 1 경로 — 두께 1의 LineList 대신).
+Result<void> BuildSolidLine(GeometrySink& sink, Span<const Vec2> points,
+                            Span<const LinearColor> colors, float thickness) noexcept {
+    const float half = thickness * 0.5f;
+    for (usize i = 0; i + 1 < points.Size(); ++i) {
+        Vec2 direction;
+        float length = 0;
+        DirectionAndLength({points[i + 1].x - points[i].x, points[i + 1].y - points[i].y},
+                           direction, length);
+        if (length <= LineSmallNumber || half <= 0) {
+            continue;
+        }
+
+        const Vec2 up{-direction.y * half, direction.x * half};
+        const Vec2 a = points[i];
+        const Vec2 b = points[i + 1];
+        auto built = sink.Emit({a.x + up.x, a.y + up.y}, {}, colors[i]);
+        if (built) {
+            built = sink.Emit({a.x - up.x, a.y - up.y}, {}, colors[i]);
+        }
+
+        if (built) {
+            built = sink.Emit({b.x + up.x, b.y + up.y}, {}, colors[i + 1]);
+        }
+
+        if (built) {
+            built = sink.Emit({b.x - up.x, b.y - up.y}, {}, colors[i + 1]);
+        }
+
+        if (built) {
+            built = sink.Quad();
+        }
+
+        if (!built) {
+            return built;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 실선 조각 하나(점·색)를 만든다.
+Result<void> BuildPiece(GeometrySink& sink, const PaintBox& box, float scale,
+                        Span<const Vec2> points, Span<const LinearColor> colors) noexcept {
+    if (points.Size() < 2) {
+        return Result<void>::Success();
+    }
+
+    if (!box.lineAntialias) {
+        return BuildSolidLine(sink, points, colors, box.lineThickness);
+    }
+
+    AntialiasedLine line(sink, box.lineThickness, scale);
+    return line.Build(points, colors);
+}
+
+} // namespace
+
+float LineTransformScale(const AffineTransform2D& transform) noexcept {
+    const float determinant = transform.m00 * transform.m11 - transform.m01 * transform.m10;
+    return math::Sqrt(math::Abs(determinant));
+}
+
+float LineInsideFilterU(float thickness, float scale) noexcept {
+    const float half = thickness * scale * 0.5f;
+    return (half - LineFilterRadius) / (half + LineFilterRadius);
+}
+
+Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> points,
+                                Array<DrawVertex>& vertices, Array<uint32>& indices) noexcept {
+    const float scale = LineTransformScale(box.geometry.render);
+    if (!math::IsFinite(scale) || scale <= 0 || points.Size() < 2) {
+        return Result<void>::Success();
+    }
+
+    // 점 위치·색(점 색 × 기록 tint)을 펼친다.
+    Allocator& allocator = vertices.GetAllocator();
+    Array<Vec2> positions(allocator);
+    Array<LinearColor> colors(allocator);
+    auto reserved = positions.TryReserve(points.Size());
+    if (reserved) {
+        reserved = colors.TryReserve(points.Size());
+    }
+
+    if (!reserved) {
+        return reserved;
+    }
+
+    for (const PaintPoint& point : points) {
+        (void)positions.TryPushBack(point.position);
+        (void)colors.TryPushBack(point.color * box.color);
+    }
+
+    GeometrySink sink(box.geometry.render, vertices, indices);
+    if (box.dashLength < LineMinDashLength) {
+        return BuildPiece(sink, box, scale, positions.View(), colors.View());
+    }
+
+    // 점선: 길이를 따라 걸으며 켜진 구간의 점을 모아 조각마다 만든다. 대시와 틈은 같은 길이이고
+    // 거리 dashOffset에서 켜짐으로 시작한다(UE ModulateDashedLine과 같은 위상).
+    const float dash = box.dashLength;
+    const float period = dash * 2.0f;
+    Array<Vec2> piece(allocator);
+    Array<LinearColor> pieceColors(allocator);
+    const auto flush = [&]() noexcept {
+        auto made = BuildPiece(sink, box, scale, piece.View(), pieceColors.View());
+        piece.Clear();
+        pieceColors.Clear();
+        return made;
+    };
+    float walked = box.dashOffset;
+    for (usize i = 0; i + 1 < positions.Size(); ++i) {
+        const Vec2 a = positions[i];
+        const Vec2 b = positions[i + 1];
+        Vec2 direction;
+        float length = 0;
+        DirectionAndLength({b.x - a.x, b.y - a.y}, direction, length);
+        float t = 0;
+        while (t < length) {
+            float phase = math::Fmod(walked + t, period);
+            phase = phase < 0 ? phase + period : phase;
+            const bool on = phase < dash;
+            const float step = math::Min(on ? dash - phase : period - phase, length - t);
+            if (on) {
+                const float u0 = t / length;
+                const float u1 = (t + step) / length;
+                Result<void> added = Result<void>::Success();
+                if (piece.IsEmpty()) {
+                    added = piece.TryPushBack({a.x + direction.x * t, a.y + direction.y * t});
+                    if (added) {
+                        added = pieceColors.TryPushBack(Lerp(colors[i], colors[i + 1], u0));
+                    }
+                }
+
+                if (added) {
+                    added = piece.TryPushBack(
+                        {a.x + direction.x * (t + step), a.y + direction.y * (t + step)});
+                }
+
+                if (added) {
+                    added = pieceColors.TryPushBack(Lerp(colors[i], colors[i + 1], u1));
+                }
+
+                if (!added) {
+                    return added;
+                }
+            } else if (!piece.IsEmpty()) {
+                auto made = flush();
+                if (!made) {
+                    return made;
+                }
+            }
+
+            // 대시 경계에서 다음 구간으로 넘어가도록 아주 작은 step도 진행한다.
+            t += math::Max(step, LineSmallNumber);
+        }
+
+        walked += length;
+    }
+
+    return flush();
+}
+
+Result<void> AppendMeshGeometry(const PaintBox& box, Span<const PaintPoint> points,
+                                Array<DrawVertex>& vertices, Array<uint32>& indices) noexcept {
+    GeometrySink sink(box.geometry.render, vertices, indices);
+    for (const PaintPoint& point : points) {
+        const uint32 index = sink.VertexCount();
+        auto built = sink.Emit(point.position, {}, point.color * box.color);
+        if (built) {
+            built = sink.Index(index);
+        }
+
+        if (!built) {
+            return built;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::ui::detail

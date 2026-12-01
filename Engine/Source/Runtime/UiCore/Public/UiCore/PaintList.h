@@ -10,6 +10,9 @@
 #include <UiCore/FrameTime.h>
 #include <UiCore/GradientAxis.h>
 #include <UiCore/GradientStop.h>
+#include <UiCore/LineStyle.h>
+#include <UiCore/PaintBoxKind.h>
+#include <UiCore/PaintPoint.h>
 
 namespace rocks::ui {
 
@@ -21,7 +24,12 @@ enum class PaintOperation : uint8 {
     BlurToBuffer
 };
 
-// 창 좌표로 변환 가능한 사각형 하나다. 같은 layer에서는 추가 순서를 유지한다.
+// 선 기록 하나의 점 수 상한이다(Docs/Design/UiToolkit 30.2절 — 차트는 넘으면 마지막 점을 겹쳐
+// 나눠 기록한다).
+inline constexpr usize MaxPaintLinePoints = 65536;
+
+// 창 좌표로 변환 가능한 사각형 하나다. 같은 layer에서는 추가 순서를 유지한다. 선·삼각형
+// 기록(kind)은 같은 순서 규칙을 따르고 점은 PaintList 점 풀에 있다.
 struct PaintBox {
     Geometry geometry;
     LinearColor color{1, 1, 1, 1};
@@ -46,6 +54,15 @@ struct PaintBox {
     // endColor로 정점 색을 보간한다(정점 수는 그대로 넷이다).
     GradientAxis gradientAxis = GradientAxis::None;
     LinearColor endColor{1, 1, 1, 1};
+    // 선·삼각형 기록이다(30.2절). 점은 기록한 PaintList 점 풀의 [pointOffset, pointOffset +
+    // pointCount)이고, color는 점 색에 곱하는 tint다.
+    PaintBoxKind kind = PaintBoxKind::Box;
+    uint32 pointOffset = 0;
+    uint32 pointCount = 0;
+    float lineThickness = 0.0f;
+    bool lineAntialias = false;
+    float dashLength = 0.0f;
+    float dashOffset = 0.0f;
     bool operator==(const PaintBox&) const noexcept = default;
 };
 
@@ -90,6 +107,16 @@ public:
     //   (void)list.TryAddGradient(geometry, stops, GradientAxis::Horizontal, {4, 4, 4, 4}, layer);
     Result<void> TryAddGradient(const Geometry& geometry, Span<const GradientStop> stops,
                                 GradientAxis axis, Vec4 cornerRadius, int32 layer) noexcept;
+    // 꺾은선을 기록한다(Docs/Design/UiToolkit 30.2절 — UE FSlateDrawElement::MakeLines). 점은
+    // geometry 로컬 좌표다. 점이 둘보다 적으면 기록하지 않는다(성공). 점·두께·대시 값이 유한하지
+    // 않거나 두께·대시가 음수이거나, 점별 색 수가 점 수와 다르거나, 점이 MaxPaintLinePoints를
+    // 넘으면 InvalidArgument다. 메모리가 모자라면 OutOfMemory이고 목록은 그대로다.
+    Result<void> TryAddLines(const Geometry& geometry, Span<const Vec2> points,
+                             const LineStyle& style, int32 layer) noexcept;
+    // 삼각형 목록(세 점마다 하나 — geometry 로컬 좌표)을 단색으로 채운다(영역 차트). 점 수가 3의
+    // 배수가 아니거나 유한하지 않거나 MaxPaintLinePoints를 넘으면 InvalidArgument다.
+    Result<void> TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,
+                                 LinearColor color, int32 layer) noexcept;
 
     // 창 축에 평행한 clip만 지원한다. 회전된 clip은 Unsupported다.
     Result<void> PushClip(const Geometry& geometry) noexcept;
@@ -98,8 +125,13 @@ public:
     // 현재 그리는 위젯과 조상의 누적 불투명도다. 사용자 정의 효과의 강도 계산에도 쓴다.
     float InheritedOpacity() const noexcept;
     Span<const PaintBox> Boxes() const noexcept;
-    // 이미 잘린 목록을 현재 clip과 교차시켜 원래 그리기 순서대로 붙인다.
-    Result<void> TryAppendRecorded(Span<const PaintBox> boxes) noexcept;
+    // 선·삼각형 기록의 점 풀이다(PaintBox::pointOffset·pointCount가 가리킨다).
+    Span<const PaintPoint> Points() const noexcept;
+    // 이미 잘린 목록을 현재 clip과 교차시켜 원래 그리기 순서대로 붙인다. 선·삼각형 기록이 있으면
+    // points는 그 기록을 만든 목록의 점 풀이다(점을 이 목록 풀로 옮기고 offset을 다시 맞춘다 —
+    // 범위를 벗어나면 InvalidArgument).
+    Result<void> TryAppendRecorded(Span<const PaintBox> boxes,
+                                   Span<const PaintPoint> points = {}) noexcept;
 
     // 위젯이 스타일 색(ColorRef)을 풀 테마다(UW3b). nullptr이면 DefaultThemeColors()다. 목록은
     // 테마를 빌리므로 소유자(ui::Application)가 목록보다 오래 살아야 한다. Clear는 테마를 유지한다.
@@ -172,8 +204,16 @@ private:
         bool empty = false;
     };
 
+    // 기록을 그대로(불투명도·clip을 다시 입히지 않고) 붙이고 점을 옮긴다(CacheRoot 조립).
+    Result<void> AppendBoxesWithPoints(Span<const PaintBox> boxes,
+                                       Span<const PaintPoint> points) noexcept;
+    // 선·삼각형 기록 하나를 점 풀과 함께 넣는다.
+    Result<void> AddPointRecord(const Geometry& geometry, Span<const Vec2> points,
+                                Span<const LinearColor> colors, PaintBox&& record) noexcept;
+
     Array<PaintBox> boxes_;
     Array<ClipState> clips_;
+    Array<PaintPoint> points_;
 };
 
 } // namespace rocks::ui

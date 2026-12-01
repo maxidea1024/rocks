@@ -9,7 +9,8 @@ namespace rocks::ui {
 
 class CacheRoot;
 
-// UI 사각형의 GPU 입력이다. 색상은 선형이며 alpha를 미리 곱하지 않는다.
+// UI 사각형의 GPU 입력이다. 색상은 선형이며 alpha를 미리 곱하지 않는다. 안티에일리어싱 선
+// 정점의 uv는 (u — 가로 −1..1, v — 캡 방향 −1..1)이다(Docs/Design/UiToolkit 30.2절).
 struct DrawVertex {
     Vec2 position;
     Vec2 uv;
@@ -35,6 +36,9 @@ struct DrawCommand {
     Vec2 roundedSize{};
     float outlineWidth = 0.0f;
     LinearColor outlineColor{0, 0, 0, 0};
+    // 안티에일리어싱 선 명령이다(30.2절 — 선 픽셀 셰이더, 안쪽 필터 경계가 같은 선만 묶는다).
+    bool line = false;
+    float insideFilterU = 0.0f;
 };
 
 // CPU 그리기 목록을 정점과 인덱스로 변환한다. Graphics 자원이나 GPU 수명은 소유하지 않는다.
