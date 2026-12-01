@@ -464,6 +464,31 @@ const EditableTextBoxStyle& DefaultEditableTextBoxStyle() noexcept {
     return style;
 }
 
+const EditableTextBoxStyle& DefaultSearchBoxStyle() noexcept {
+    static const EditableTextBoxStyle style = [] {
+        EditableTextBoxStyle box = DefaultEditableTextBoxStyle();
+        box.normal = StyleBrush::RoundedBox(ThemeSlot::Input, EditableTextBoxCornerRadius,
+                                            ThemeSlot::Secondary, ControlOutlineThickness);
+        return box;
+    }();
+    return style;
+}
+
+const ButtonStyle& DefaultBreadcrumbButtonStyle() noexcept {
+    static const ButtonStyle style = [] {
+        ButtonStyle button;
+        button.normal = StyleBrush::None();
+        button.hovered = StyleBrush::RoundedBox(
+            LinearColor::FromSRGB(Color::FromPackedRGBA(BreadcrumbSelectionRgba)),
+            BreadcrumbCornerRadius, LinearColor{0, 0, 0, 0}, 0.0f);
+        button.pressed = StyleBrush::RoundedBox(BreadcrumbPressedColor, BreadcrumbCornerRadius,
+                                                LinearColor{0, 0, 0, 0}, 0.0f);
+        button.disabled = StyleBrush::None();
+        return button;
+    }();
+    return style;
+}
+
 const SplitterStyle& DefaultSplitterStyle() noexcept {
     // UE StarshipCoreStyle 651–654행.
     static const SplitterStyle style{StyleBrush::Color(ThemeSlot::Background),

@@ -385,6 +385,16 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
         added = styles.Set<TableRowStyle>("ComboBox.Row", DefaultComboBoxRowStyle());
     }
 
+    // 경로 표시 조각 버튼(UE "BreadcrumbButton" — 26.7절).
+    if (added) {
+        added = styles.Set<ButtonStyle>("BreadcrumbButton", DefaultBreadcrumbButtonStyle());
+    }
+
+    // 검색 상자(UE "SearchBox" — 26.6절).
+    if (added) {
+        added = styles.Set<EditableTextBoxStyle>("SearchBox", DefaultSearchBoxStyle());
+    }
+
     // 분할 막대(UE "Splitter"·"SplitterPanel" — 26.4절).
     if (added) {
         added = styles.Set<SplitterStyle>("Splitter", DefaultSplitterStyle());

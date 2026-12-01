@@ -8,12 +8,14 @@
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Controls/ActivityIndicator.h>
+#include <UiFramework/Controls/Breadcrumb.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/Image.h>
 #include <UiFramework/Controls/InputKeySelector.h>
 #include <UiFramework/Controls/ProgressBar.h>
 #include <UiFramework/Controls/RadialSlider.h>
+#include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Controls/Slider.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -325,6 +327,59 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         }
     }
 
+    // 검색 상자(UE SSearchBox — 26.6절): 돋보기·X, 늦춘 바뀜, 결과 이동("2 / 5").
+    {
+        auto search =
+            SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper, DesktopPlatform());
+        if (status.Take(search)) {
+            auto ready = search.Value()->Initialize({.fontSize = NormalFontSize});
+            if (status.Take(ready, "Search Box")) {
+                one("Search Box", "SearchBox", Wide(context, search.Value(), EditWidth));
+            }
+        }
+
+        auto results =
+            SharedPtr<SearchBox>::TryMake(allocator, allocator, shaper, DesktopPlatform());
+        if (status.Take(results)) {
+            auto ready =
+                results.Value()->Initialize({.text = "button", .fontSize = NormalFontSize});
+            if (status.Take(ready, "Search Box (results)")) {
+                results.Value()->SetSearchResult(SearchResultInfo{2, 5});
+                one("Search Box (results)", "SearchBox::SetSearchResult",
+                    Wide(context, results.Value(), EditWidth));
+            }
+        }
+    }
+
+    // 경로 표시(UE SBreadcrumbTrail — 26.7절): 누르면 그 뒤 조각을 버리고, 다시 채우기 버튼 대신
+    // 조각을 다시 넣는다.
+    {
+        auto trail = SharedPtr<Breadcrumb>::TryMake(allocator, allocator, shaper);
+        if (status.Take(trail)) {
+            Breadcrumb& crumbs = *trail.Value();
+            auto ready = crumbs.Initialize(NormalFontSize);
+            constexpr StringView Parts[] = {"All", "Content", "Characters", "Mannequin"};
+            for (usize i = 0; ready && i < sizeof(Parts) / sizeof(Parts[0]); ++i) {
+                ready = crumbs.PushCrumb(Parts[i], i);
+            }
+
+            // 누른 뒤 조각이 줄면 다시 채운다(견본이 늘 넷을 보이게).
+            Breadcrumb* target = trail.Value().Get();
+            crumbs.SetOnCrumbClicked(Delegate<void(uint64)>::CreateLambda([target](
+                                                                              uint64) noexcept {
+                constexpr StringView Refill[] = {"All", "Content", "Characters", "Mannequin"};
+                for (usize i = target->CrumbCount(); i < sizeof(Refill) / sizeof(Refill[0]); ++i) {
+                    if (!target->PushCrumb(Refill[i], i)) {
+                        break;
+                    }
+                }
+            }));
+            if (status.Take(ready, "Breadcrumb")) {
+                one("Breadcrumb", "Breadcrumb", Wide(context, trail.Value(), EditWidth));
+            }
+        }
+    }
+
     // 여러 줄(UE SMultiLineEditableText·Box): 힌트 편집기와 넘치는 긴 글 상자(스크롤 막대).
     {
         auto editor =
@@ -400,7 +455,8 @@ Result<SharedPtr<Element>> AsElement(Result<SharedPtr<T>>&& made) noexcept {
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     Allocator& allocator = context.allocator;
-    auto grid = UniquePtr<GalleryGrid>::TryMake(allocator, context);
+    // 인라인 색 선택기(637)가 넓어 묶음 둘이 창(1240)에 들지 않는다 — 한 묶음으로 세로로 둔다.
+    auto grid = UniquePtr<GalleryGrid>::TryMake(allocator, context, 1u);
     if (!grid) {
         return Result<WidgetsPage>::Failure(grid.Error());
     }
