@@ -239,6 +239,12 @@ public static class MetadataRunner
                 if (session is not null)
                 {
                     arguments.AddRange(["--clang-format", session.ClangFormat, "--phase-report", phaseReport]);
+                    // 앞단 모델 덤프(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 진단 자료, 인자라 메타 key에 든다).
+                    if (Environment.GetEnvironmentVariable(FrontEndDumpVariable) is { Length: > 0 } dumpDirectory)
+                    {
+                        arguments.AddRange(["--frontend-dump", Path.GetFullPath(dumpDirectory)]);
+                    }
+
                     if (session.Records)
                     {
                         arguments.AddRange(["--dependency-record", dependencyRecord]);
@@ -501,6 +507,12 @@ public static class MetadataRunner
     }
 
     // 모듈 하나의 보고 항목이다(Docs/Design/BuildReuse 2.8절).
+    /// <summary>
+    /// 앞단 모델 덤프 디렉터리를 정하는 환경 변수다(Docs/Design/ReflectionHeaderParser.ko.md HP2). 있으면 MetaCompiler에 <c>--frontend-dump</c>로 넘긴다.
+    /// 진단용이고 HP5에서 shadow 비교 옵션으로 바뀐다.
+    /// </summary>
+    public const string FrontEndDumpVariable = "ROCKS_META_FRONTEND_DUMP";
+
     private static System.Text.Json.Nodes.JsonObject ModuleReport(string module, string kind, TimeSpan elapsed, ProcessUsage? usage,
         System.Text.Json.Nodes.JsonNode? phases, int? count, StepJudgement? judgement) => new()
         {

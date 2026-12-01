@@ -44,6 +44,18 @@ internal sealed class ParsedType(ParsedTypeKind kind, string arguments, string q
 
     public List<(string Name, int Line)> UnannotatedDataMembers { get; } = [];
 
+    /// <summary>
+    /// 표지 없는 멤버 함수 선언이다(이름·이름 줄·static·멤버 템플릿·consteval·삭제됨). 리플렉션 함수 이름의 오버로드(RMC2702)와 hook(Validate·
+    /// InitSubobjectDefaults·Migrate·Trace) 검사가 쓴다. 생성자·소멸자·연산자도 들어 있다.
+    /// </summary>
+    public List<ParsedMemberFunction> OtherFunctions { get; } = [];
+
+    /// <summary><c>friend</c> 함수 선언의 이름이다(숨은 friend Validate 거부 — RMC2309).</summary>
+    public List<(string Name, int Line)> FriendFunctions { get; } = [];
+
+    /// <summary>멤버 using 선언(<c>using Base::Name;</c>)의 마지막 이름이다(using Validate 거부 — RMC2309).</summary>
+    public List<(string Name, int Line)> UsingDeclarations { get; } = [];
+
     /// <summary><c>ROCKS_GENERATED_BODY()</c> 줄들이다(둘 이상이면 중복).</summary>
     public List<int> GeneratedBodyLines { get; } = [];
 
