@@ -1,4 +1,7 @@
+#include <ReflectionTestFixtures/NotifyFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/FieldNotifications.h>
+#include <Object/FunctionCall.h>
 #include <Object/Object.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -275,6 +278,141 @@ TEST(TypeRevision_GcTypesStayBounded) {
         }
 
         CHECK(registry.Stats().gcTypes == 1);
+        REQUIRE(registry.Shutdown(access));
+        static_cast<void>(types.CollectRetired());
+        CHECK(types.Stats().retiredTypes == 0);
+        REQUIRE(types.Shutdown());
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// instance 교체(TR2 — TR-D5): 생성 fixture NotifyModel의 새 revision(Notify 함수 Doubled를 뺀
+// schema) 으로 객체의 타입을 바꾼다. 남은 대상(health)의 구독은 그대로 통지를 받고 받은 handle로
+// 해제할 수 있으며, 없어진 대상(Doubled)의 구독은 지워진다. 거부: Borrow 중 Busy, 옛 revision lease
+// InvalidArgument, 필드 표가 다른 revision TypeMismatch.
+TEST(TypeRevision_ReplaceRevision) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        auto token = GeneratedType<reflection_fixture::NotifyModel>::Register(types);
+        REQUIRE(token);
+        const TypeId id = TypeIdOf<reflection_fixture::NotifyModel>();
+        ObjectRegistry registry(allocator, types, {0x52455652, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto created = registry.NewObject<reflection_fixture::NotifyModel>(access, id, {}, {});
+        REQUIRE(created);
+        const ObjectHandle object = created.Value().Handle();
+
+        Guid health{};
+        for (const FieldSchema& field :
+             GeneratedType<reflection_fixture::NotifyModel>::Schema().fields) {
+            if (StringView(field.name.Data(), field.name.Size()) == StringView("health")) {
+                health = field.id;
+            }
+        }
+
+        auto doubled = types.FindFunctionByName(id, "Doubled");
+        REQUIRE(doubled);
+        const Guid doubledId = doubled.Value().Schema().id;
+        doubled = Result<FunctionHandle>::Failure(ErrorCode::NotFound);
+        uint32 healthChanges = 0;
+        uint32 doubledChanges = 0;
+        auto healthSubscription =
+            registry.TrySubscribe(access, object, NotifyTarget{health},
+                                  FieldChangeDelegate::CreateLambda(
+                                      [&](ObjectHandle, Guid) noexcept { ++healthChanges; }));
+        REQUIRE(healthSubscription);
+        auto doubledSubscription =
+            registry.TrySubscribe(access, object, NotifyTarget{doubledId},
+                                  FieldChangeDelegate::CreateLambda(
+                                      [&](ObjectHandle, Guid) noexcept { ++doubledChanges; }));
+        REQUIRE(doubledSubscription);
+
+        // 새 revision: 필드는 같고 Notify 함수 Doubled가 없다(엔진 부분 같음 — 함수 표는 배치가
+        // 아니다).
+        TypeSchema next = GeneratedType<reflection_fixture::NotifyModel>::Schema();
+        next.functions = {};
+        RuntimeTypeOps nextOps = GeneratedType<reflection_fixture::NotifyModel>::Ops();
+        nextOps.functions = {};
+        auto revised = types.RegisterRevision(token.Value(), next, Move(nextOps));
+        REQUIRE(revised);
+        auto current = types.Acquire(id);
+        REQUIRE(current);
+        {
+            // Borrow를 쥔 동안은 Busy다.
+            auto borrow = registry.Resolve<reflection_fixture::NotifyModel>(access, object);
+            REQUIRE(borrow);
+            CHECK(registry.ReplaceRevision(access, object, current.Value()).Error() ==
+                  ErrorCode::Busy);
+        }
+
+        uint32 allChanges = 0;
+        auto allSubscription = registry.TrySubscribeAll(
+            access, object,
+            FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept { ++allChanges; }));
+        REQUIRE(allSubscription);
+        auto stampBefore = registry.MutationStamp(access, object);
+        REQUIRE(stampBefore);
+        auto dropped = registry.ReplaceRevision(access, object, current.Value());
+        REQUIRE(dropped);
+        CHECK(dropped.Value() == 1);
+        // 교체는 객체를 바꿀 수 있는 지점이다(변경 표지가 오른다). 옛 revision은 객체가 마지막
+        // lease를 반환했으므로 회수된다.
+        auto stampAfter = registry.MutationStamp(access, object);
+        REQUIRE(stampAfter);
+        CHECK(stampAfter.Value() != stampBefore.Value());
+        auto collected = types.CollectRetired();
+        REQUIRE(collected);
+        CHECK(collected.Value() == 1);
+        {
+            auto type = registry.AcquireType(access, object);
+            REQUIRE(type);
+            CHECK(type.Value().Revision() == 2);
+        }
+
+        REQUIRE(registry.Notify(access, object, NotifyTarget{health}));
+        CHECK(healthChanges == 1);
+        CHECK(doubledChanges == 0);
+        CHECK(allChanges == 1); // 전체 구독은 그대로다
+        CHECK(registry.Unsubscribe(access, healthSubscription.Value()));
+        REQUIRE(registry.Notify(access, object, NotifyTarget{health}));
+        CHECK(healthChanges == 1);
+        // 같은 revision으로 다시 바꿀 수 없다(옛것·같은 것은 InvalidArgument).
+        CHECK(registry.ReplaceRevision(access, object, current.Value()).Error() ==
+              ErrorCode::InvalidArgument);
+
+        // 필드 표가 다른 revision(필드 하나에 Transient)은 같은 저장소를 새 schema로 읽을 수
+        // 없다(R3 재생성 대상).
+        Array<FieldSchema> changedFields(allocator);
+        REQUIRE(changedFields.TryReserve(next.fields.Size()));
+        for (const FieldSchema& field : next.fields) {
+            REQUIRE(changedFields.TryPushBack(field));
+            if (StringView(field.name.Data(), field.name.Size()) == StringView("plain")) {
+                changedFields[changedFields.Size() - 1].flags |=
+                    static_cast<uint32>(FieldFlags::Transient);
+            }
+        }
+
+        TypeSchema changed = next;
+        changed.fields = changedFields.View();
+        current = Result<TypeLease>::Failure(ErrorCode::NotFound);
+        RuntimeTypeOps changedOps = GeneratedType<reflection_fixture::NotifyModel>::Ops();
+        changedOps.functions = {};
+        auto transient = types.RegisterRevision(revised.Value(), changed, Move(changedOps));
+        REQUIRE(transient);
+        {
+            auto latest = types.Acquire(id);
+            REQUIRE(latest);
+            CHECK(registry.ReplaceRevision(access, object, latest.Value()).Error() ==
+                  ErrorCode::TypeMismatch);
+
+            // 파괴 요청 뒤에는 교체할 수 없다(Alive만 받는다).
+            REQUIRE(registry.RequestDestroy(access, object));
+            CHECK(registry.ReplaceRevision(access, object, latest.Value()).Error() !=
+                  ErrorCode::None);
+        }
+
+        created.Value().Reset();
         REQUIRE(registry.Shutdown(access));
         static_cast<void>(types.CollectRetired());
         CHECK(types.Stats().retiredTypes == 0);

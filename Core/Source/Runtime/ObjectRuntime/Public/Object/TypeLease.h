@@ -315,6 +315,11 @@ public:
     // 타입을 다른 TypeId로 등록한 별칭은 구분된다.
     bool IsA(TypeId expected) const noexcept;
 
+    // 두 클래스 레코드의 엔진 부분이 같은지다(Docs/Design/TypeRevision.ko.md TR-D5 — 같은 객체
+    // 저장소를 두 schema로 읽어도 되는가): 크기·정렬·native 타입, 필드 표(ID·종류·값 형식·flag),
+    // 선언 subobject 표, interface 구현 표, WorldOnly·Abstract flag와 Within. 빈 lease는 Fatal이다.
+    bool HasSameObjectLayout(const TypeLease& other) const noexcept;
+
     // 이 레코드의 revision 번호다(첫 등록 1 — Docs/Design/TypeRevision.ko.md TR-D1). 빈 lease는
     // Fatal이다.
     uint32 Revision() const noexcept;

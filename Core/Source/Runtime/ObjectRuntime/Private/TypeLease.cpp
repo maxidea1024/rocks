@@ -1,3 +1,6 @@
+#include "TypeRegistryInterfaces.h"
+#include "TypeRegistryRegisterInternal.h"
+#include "TypeRegistrySubobjects.h"
 #include "TypeRegistryInternal.h"
 
 #include <Object/TypeRegistry.h>
@@ -655,6 +658,29 @@ bool TypeLease::RecordObjectOffset(usize offset) const noexcept {
     }
 
     return expected == offset;
+}
+
+bool TypeLease::HasSameObjectLayout(const TypeLease& other) const noexcept {
+    if (!record_ || !other.record_) {
+        platform::Fatal("TypeLease::HasSameObjectLayout called on empty lease");
+    }
+
+    const auto& left = *static_cast<const TypeRegistry::Record*>(record_);
+    const auto& right = *static_cast<const TypeRegistry::Record*>(other.record_);
+    constexpr uint32 LayoutFlags =
+        static_cast<uint32>(TypeFlags::WorldOnly) | static_cast<uint32>(TypeFlags::Abstract);
+    // 앞부분 규칙을 양쪽으로 맞추면 같은 표다(필드는 같은 수에 포함 관계).
+    return left.kind == TypeKind::Class && right.kind == TypeKind::Class &&
+           left.ops.size == right.ops.size && left.ops.alignment == right.ops.alignment &&
+           left.ops.nativeType == right.ops.nativeType &&
+           (left.schema.flags & LayoutFlags) == (right.schema.flags & LayoutFlags) &&
+           left.schema.withinType == right.schema.withinType &&
+           left.schema.fields.Size() == right.schema.fields.Size() &&
+           detail::ContainsInheritedFields(left.schema.fields, right.schema.fields) &&
+           left.schema.subobjects.Size() == right.schema.subobjects.Size() &&
+           detail::InheritsSubobjects(left.schema, right.schema) &&
+           left.schema.interfaces.Size() == right.schema.interfaces.Size() &&
+           detail::InheritsInterfaces(left.schema, right.schema);
 }
 
 uint32 TypeLease::Revision() const noexcept {
