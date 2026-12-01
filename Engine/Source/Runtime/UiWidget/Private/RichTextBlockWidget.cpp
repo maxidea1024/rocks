@@ -1,5 +1,3 @@
-#include "RichTextMarkup.h"
-
 #include <UiWidget/RichTextBlockWidget.h>
 #include <UiWidget/WidgetTree.generated.h>
 
@@ -9,156 +7,36 @@ RichTextBlockWidget::RichTextBlockWidget(Allocator& allocator) noexcept
     : styles_(allocator), allocator_(allocator) {
 }
 
-Result<void> RichTextBlockWidget::Shape(TextLabel& target, const Text& value, float size,
-                                        Span<const RichTextStyle> styles,
-                                        RichTextDecorator* decorator) const noexcept {
-    if (!value.IsValid()) {
-        return target.SetShapedText({}, {}, {}, size, false);
+Result<void>
+RichTextBlockWidget::Apply(RichText& rich, Span<const RichTextStyle> styles,
+                           const SharedPtr<RichTextDecorator>& decorator) const noexcept {
+    RichTextStyleSet& set = rich.Styles();
+    set.Clear();
+    auto applied = set.AddDefaults();
+    for (usize i = 0; applied && i < styles.Size(); ++i) {
+        const RichTextStyle& style = styles[i];
+        RichTextRunStyle run;
+        // 스타일 색은 위젯 tint를 곱한 색이 레이블 색 대신이다(27.11절 — 지금까지의 곱 규칙).
+        run.color = ColorRef::Specified(style.tint * tint_);
+        run.underline = style.underline;
+        run.strikeThrough = style.strikeThrough;
+        applied = set.Set(style.name.View(), run);
     }
 
-    if (!shaper_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+    if (!applied) {
+        return applied;
     }
 
-    TextPersistentView source;
-    TextLabel localized(allocator_);
-    auto persisted = value.TryGetPersistentForm(source);
-    StringView markup;
-    if (persisted && source.form == TextPersistentForm::Invariant) {
-        markup = source.source;
-    } else {
-        // 셰이퍼가 선택한 현재 로캘의 마크업을 파싱한다. 번역문은 원문과 태그 순서가 다를 수 있다.
-        auto shaped = shaper_->Shape(localized, value, size);
-        if (!shaped) {
-            return shaped;
-        }
-
-        markup = localized.GetText();
+    rich.ClearDecorators();
+    if (decorator) {
+        applied = rich.AddDecorator(decorator);
     }
 
-    detail::RichTextMarkup parsed(allocator_);
-    auto decoded = detail::ParseRichTextMarkup(markup, styles, decorator, size, parsed);
-    if (!decoded) {
-        return decoded;
-    }
+    return applied;
+}
 
-    const auto plain = parsed.plain.View();
-    if (plain.IsEmpty()) {
-        return target.SetShapedText({}, {}, {}, size, false);
-    }
-
-    auto invariant = Text::Invariant(allocator_, plain);
-    if (!invariant) {
-        return Result<void>::Failure(invariant.Error());
-    }
-
-    TextLabel shaped(allocator_);
-    auto ready = shaper_->Shape(shaped, invariant.Value(), size);
-    if (!ready) {
-        return ready;
-    }
-
-    if (shaped.GetText() != plain) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    Array<text::TextCluster> clusters(allocator_);
-    Array<LabelGlyph> glyphs(allocator_);
-    auto copied = clusters.TryAppend(shaped.ShapedClusters());
-    if (!copied) {
-        return copied;
-    }
-
-    // 스타일 run은 클러스터 장식으로 색·밑줄·취소선을 준다(지정 색은 레이블 색 대신 — Docs/Design/
-    // UiToolkit 27.9절, 그래서 스타일 색 × 위젯 tint다).
-    Array<LabelDecoration> decorations(allocator_);
-    bool hasDecoration = false;
-    for (const auto& run : parsed.runs) {
-        if (run.style) {
-            hasDecoration = true;
-            break;
-        }
-    }
-
-    if (hasDecoration) {
-        auto stored = decorations.TryResize(clusters.Size());
-        if (!stored) {
-            return stored;
-        }
-    }
-
-    const auto original = shaped.ShapedGlyphs();
-    usize runIndex = 0;
-    usize glyphIndex = 0;
-    usize begin = 0;
-    float height = shaped.LineHeight();
-    for (usize i = 0; i < clusters.Size(); ++i) {
-        while (parsed.runs[runIndex].end <= begin) {
-            ++runIndex;
-        }
-
-        auto& cluster = clusters[i];
-        const auto& run = parsed.runs[runIndex];
-        if (hasDecoration && run.style) {
-            decorations[i] = {.color = ColorRef::Specified(run.style->tint * tint_),
-                              .underline = run.style->underline ? LabelUnderline::Solid
-                                                                : LabelUnderline::None,
-                              .strikeThrough = run.style->strikeThrough};
-        }
-
-        if (run.embedded) {
-            const usize start = runIndex == 0 ? 0 : parsed.runs[runIndex - 1].end;
-            if (start != begin || run.end != cluster.byteEnd) {
-                return Result<void>::Failure(ErrorCode::Unsupported);
-            }
-
-            auto added = glyphs.TryPushBack({i, run.image});
-            if (!added) {
-                return added;
-            }
-
-            cluster.advance = run.image.size.x;
-            height = math::Max(height, run.image.size.y + run.image.position.y);
-        }
-        while (glyphIndex < original.Size() && original[glyphIndex].clusterIndex == i) {
-            auto glyph = original[glyphIndex++];
-            if (!run.embedded) {
-                auto added = glyphs.TryPushBack(glyph);
-                if (!added) {
-                    return added;
-                }
-            }
-        }
-
-        // 글자와 대체 문자가 하나의 클러스터로 묶인 경우 아이콘 일부만 표시하지 않는다.
-        while (parsed.runs[runIndex].end < cluster.byteEnd) {
-            if (parsed.runs[++runIndex].embedded) {
-                return Result<void>::Failure(ErrorCode::Unsupported);
-            }
-        }
-
-        begin = cluster.byteEnd;
-    }
-
-    SharedPtr<TextLabel> marker;
-    if (ellipsis_ && shaper_) {
-        auto shapedMarker = shaper_->ShapeEllipsis(allocator_, size);
-        if (!shapedMarker) {
-            return Result<void>::Failure(shapedMarker.Error());
-        }
-
-        marker = Move(shapedMarker.Value());
-    }
-
-    auto published = target.SetShapedText(plain, clusters.View(), glyphs.View(), height,
-                                          shaped.IsRightToLeft(), decorations.View());
-    if (published) {
-        // 말줄임을 켜면 여러 줄 끝 말줄임이다(Docs/Design/UiToolkit 9.1절 UW4o).
-        target.SetOverflow(marker ? TextOverflow::MultiLineEnd : TextOverflow::Clip);
-        target.SetEllipsisMarker(Move(marker));
-    }
-
-    return published;
+TextLabel& RichTextBlockWidget::ResolveTextLabel(Element& element) const noexcept {
+    return *StaticElementCast<RichText>(element).Label();
 }
 
 Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& objects) noexcept {
@@ -173,25 +51,40 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
         return Result<SharedPtr<Element>>::Failure(tree.Error());
     }
 
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    if (!label) {
-        return Result<SharedPtr<Element>>::Failure(label.Error());
-    }
-
-    auto width = ApplyTextLayout(*label.Value());
-    if (!width) {
-        return Result<SharedPtr<Element>>::Failure(width.Error());
-    }
-
     shaper_ = tree.Value().Get().Value()->GetTextShaper();
-    auto shaped = Shape(*label.Value(), text_, fontSize_, styles_.View(), decorator_.Get());
-    if (!shaped) {
+    auto rich = SharedPtr<RichText>::TryMake(allocator_, allocator_, shaper_);
+    if (!rich) {
         shaper_.Reset();
-        return Result<SharedPtr<Element>>::Failure(shaped.Error());
+        return Result<SharedPtr<Element>>::Failure(rich.Error());
     }
 
-    label.Value()->SetColor(tint_);
-    return Result<SharedPtr<Element>>::Success(Move(label.Value()));
+    RichText& element = *rich.Value();
+    auto ready =
+        element.Initialize({.font = {.size = fontSize_}, .color = ColorRef::Specified(tint_)});
+    if (ready) {
+        ready = Apply(element, styles_.View(), decorator_);
+    }
+
+    if (ready) {
+        ready = ApplyTextLayout(*element.Label());
+    }
+
+    if (ready && ellipsis_) {
+        // 말줄임을 켜면 여러 줄 끝 말줄임이다(Docs/Design/UiToolkit 9.1절 UW4o).
+        ready = element.SetOverflow(TextOverflow::MultiLineEnd);
+    }
+
+    if (ready && text_.IsValid()) {
+        auto copy = text_.DeepClone(allocator_);
+        ready = copy ? element.SetText(copy.Value()) : Result<void>::Failure(copy.Error());
+    }
+
+    if (!ready) {
+        shaper_.Reset();
+        return Result<SharedPtr<Element>>::Failure(ready.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(Move(rich.Value()));
 }
 
 const Text& RichTextBlockWidget::GetText() const noexcept {
@@ -205,10 +98,9 @@ Result<void> RichTextBlockWidget::SetText(const Text& value) noexcept {
     }
 
     if (auto live = CachedElement()) {
-        auto shaped = Shape(StaticElementCast<TextLabel>(*live), value, fontSize_, styles_.View(),
-                            decorator_.Get());
-        if (!shaped) {
-            return shaped;
+        auto shown = StaticElementCast<RichText>(*live).SetText(copy.Value());
+        if (!shown) {
+            return shown;
         }
     }
 
@@ -245,10 +137,14 @@ Result<void> RichTextBlockWidget::SetStyles(Span<const RichTextStyle> styles) no
     }
 
     if (auto live = CachedElement()) {
-        auto shaped = Shape(StaticElementCast<TextLabel>(*live), text_, fontSize_,
-                            replacement.View(), decorator_.Get());
-        if (!shaped) {
-            return shaped;
+        RichText& rich = StaticElementCast<RichText>(*live);
+        auto applied = Apply(rich, replacement.View(), decorator_);
+        if (applied) {
+            applied = rich.Refresh();
+        }
+
+        if (!applied) {
+            return applied;
         }
     }
 
@@ -259,10 +155,14 @@ Result<void> RichTextBlockWidget::SetStyles(Span<const RichTextStyle> styles) no
 Result<void>
 RichTextBlockWidget::SetDecorator(const SharedPtr<RichTextDecorator>& decorator) noexcept {
     if (auto live = CachedElement()) {
-        auto shaped = Shape(StaticElementCast<TextLabel>(*live), text_, fontSize_, styles_.View(),
-                            decorator.Get());
-        if (!shaped) {
-            return shaped;
+        RichText& rich = StaticElementCast<RichText>(*live);
+        auto applied = Apply(rich, styles_.View(), decorator);
+        if (applied) {
+            applied = rich.Refresh();
+        }
+
+        if (!applied) {
+            return applied;
         }
     }
 
@@ -276,10 +176,10 @@ Result<void> RichTextBlockWidget::SetFontSize(float size) noexcept {
     }
 
     if (auto live = CachedElement(); live && size != fontSize_) {
-        auto shaped = Shape(StaticElementCast<TextLabel>(*live), text_, size, styles_.View(),
-                            decorator_.Get());
-        if (!shaped) {
-            return shaped;
+        auto shown = StaticElementCast<RichText>(*live).SetTextStyle(
+            {.font = {.size = size}, .color = ColorRef::Specified(tint_)});
+        if (!shown) {
+            return shown;
         }
     }
 
@@ -293,22 +193,12 @@ Result<void> RichTextBlockWidget::SetEllipsis(bool enabled) noexcept {
     }
 
     if (auto live = CachedElement()) {
-        SharedPtr<TextLabel> marker;
-        if (enabled && shaper_) {
-            auto shaped = shaper_->ShapeEllipsis(allocator_, fontSize_);
-            if (!shaped) {
-                return Result<void>::Failure(shaped.Error());
-            }
-
-            marker = Move(shaped.Value());
-        }
-
         // 말줄임을 켜면 여러 줄 끝 말줄임이다(Docs/Design/UiToolkit 9.1절 UW4o).
-
-        StaticElementCast<TextLabel>(*live).SetOverflow(marker ? TextOverflow::MultiLineEnd
-                                                               : TextOverflow::Clip);
-
-        StaticElementCast<TextLabel>(*live).SetEllipsisMarker(Move(marker));
+        auto set = StaticElementCast<RichText>(*live).SetOverflow(
+            enabled ? TextOverflow::MultiLineEnd : TextOverflow::Clip);
+        if (!set) {
+            return set;
+        }
     }
 
     ellipsis_ = enabled;
@@ -327,16 +217,20 @@ Result<void> RichTextBlockWidget::SetTint(LinearColor tint) noexcept {
         return Result<void>::Success();
     }
 
-    StaticElementCast<TextLabel>(*live).SetColor(tint);
-    // 스타일 색은 장식에 tint를 곱해 두었으므로 다시 만든다.
-    return styles_.IsEmpty() ? Result<void>::Success() : RefreshText();
+    // 스타일 색은 tint를 곱해 두었으므로 스타일 집합도 다시 만든다.
+    RichText& rich = StaticElementCast<RichText>(*live);
+    auto applied = Apply(rich, styles_.View(), decorator_);
+    if (applied) {
+        applied =
+            rich.SetTextStyle({.font = {.size = fontSize_}, .color = ColorRef::Specified(tint)});
+    }
+
+    return applied;
 }
 
 Result<void> RichTextBlockWidget::RefreshText() noexcept {
     auto live = CachedElement();
-    return live ? Shape(StaticElementCast<TextLabel>(*live), text_, fontSize_, styles_.View(),
-                        decorator_.Get())
-                : Result<void>::Success();
+    return live ? StaticElementCast<RichText>(*live).Refresh() : Result<void>::Success();
 }
 
 void RichTextBlockWidget::ReleaseElements() noexcept {

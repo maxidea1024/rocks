@@ -36,7 +36,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
   - 속성 앞 구분은 공백 한 칸 이상(공백·탭 — UE는 정확히 공백 한 칸), `=` 주위 공백 없음, 값은 큰따옴표만(`"…"`). 작은따옴표·따옴표 없는 값은 태그 실패(지금 UiWidget 파서가 받던 작은따옴표는 없앤다).
   - 이스케이프: 본문과 속성 값에서 `&quot;` `&lt;` `&gt;` `&amp;`(UE 네 가지). 그 밖의 `&…;`는 글자 그대로다.
 - 중첩: 열린 범위 안에 범위·자체 닫힘을 둔다. `</>`는 가장 안쪽을 닫는다. `</Name>`은 가장 안쪽이 그 이름일 때만 닫고, 아니면 그 닫는 태그는 글자 그대로다(`<b><i>x</b></i>` — `</b>`는 글자, `</i>`가 `i`를 닫고, 끝까지 닫히지 않은 `b`는 아래 규칙).
-- 잘못된 마크업은 글자 그대로 둔다(UE와 같다): `>` 없는 `<`, 문법이 틀린 태그(`<b x>`, `<b x='1'>`, `<b x="1"y="2">`), 짝 없는 닫는 태그, 끝까지 닫히지 않은 여는 태그. 마지막 경우를 위해 파서는 두 번 처리한다: 1차로 태그 짝을 맞추고(닫히지 않은 여는 태그를 글자로 표시), 2차로 원문·run을 만든다(이미 입힌 스타일을 되돌리지 않는다).
+- 잘못된 마크업은 글자 그대로 둔다(UE와 같다): `>` 없는 `<`, 문법이 틀린 태그(`<b x>`, `<b x='1'>`, `<b x="1"y="2">`), 짝 없는 닫는 태그, 끝까지 닫히지 않은 여는 태그. 마지막 경우를 위해 파서는 두 번 처리한다: 1차로 태그 짝을 맞추고(닫히지 않은 여는 태그를 글자로 표시), 2차로 원문·run을 만든다(이미 입힌 스타일을 되돌리지 않는다). 파서(`RichTextMarkup` — 공개)는 문법만 본다: 결과는 태그를 벗긴 원문과 태그 목록(원문 byte 구간·부모·이름·속성 — 연 순서)이다. 데코레이터·스타일 판정과 객체 자리(U+FFFC) 넣기는 `RichText`가 한다. UiWidget의 지금 파서는 지운다(공용 하나).
 - 범위는 줄을 넘어도 된다(UE는 줄마다 따로 분석해 줄을 넘지 못한다).
 - 결과(`RichTextMarkup`): 태그를 벗긴 원문 UTF-8(`plain` — 인라인 객체 자리는 U+FFFC 하나), 원문 byte 구간별 스타일 run, 링크 구간, 인라인 객체 목록(원문 byte 위치 — 원문에 원래 있던 U+FFFC는 객체가 아니라 그냥 글자다). 원문 byte 위치가 셰이핑·선택·복사의 좌표다.
 - 입력은 `Text`(지역화)다. 마크업은 번역 뒤 원문에서 분석한다(번역자가 태그를 옮긴다 — UE와 같다). 해석은 `TextShaper::Resolve`(27.6).
@@ -47,7 +47,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - 합성: 바깥에서 안쪽으로 차례로 덮는다. 최종 typeface = 가장 안쪽 typeface(없으면 기본 글꼴)에 가장 안쪽 italic을 적용한 것이다. italic 적용 표: Regular→Italic, Bold→BoldItalic, Black→BlackItalic, BoldCondensed→BoldCondensedItalic, 이미 기울임이면 그대로. 기울임 짝이 없는 typeface(Medium·Light·VeryLight·Mono)에 italic이면 그 typeface 그대로이고 경고 로그 한 번이다(`<Italic><Bold>x</></>`는 BoldItalic — `Typeface`가 단일 열거라 따로 합성한다).
 - `RichTextStyleSet`: 이름 → `RichTextRunStyle`. 이름 비교는 대소문자를 구별한다(UE `FName`은 구별하지 않는다 — 앱 코드 이름이라 오타를 숨기지 않고, 알 수 없는 이름은 경고한다).
 - 기본 스타일은 `RichText`의 `TextStyle`(글꼴·색 — UE `TextStyle` 인자)이다.
-- 기본 집합(코어 스타일 `"RichText.Styles"`, 앱이 더하거나 바꾼다): `Bold`(typeface Bold), `Italic`(italic), `Mono`(Mono), `Code`(Mono + highlight `Input`), `Warning`(색 Warning), `Error`(색 Error), `Muted`(색 White25), `Hyperlink`(27.7).
+- 기본 집합(`RichTextStyleSet::AddDefaults` — `RichText`가 처음에 단다, 앱이 더하거나 바꾼다): `Bold`(typeface Bold), `Italic`(italic), `Mono`(Mono), `Code`(Mono + highlight `Input`), `Warning`(색 Warning), `Error`(색 Error), `Muted`(색 White25), `Hyperlink`(27.7).
 - 색은 `ColorRef`다(테마 슬롯이면 그릴 때 활성 테마로 푼다 — 테마를 바꿔도 다시 셰이핑하지 않는다). 지정된 색은 레이블 색을 **바꾼다**(곱하지 않는다 — UE run 스타일 색과 같다). 비활성 흐림은 레이블 규칙 그대로다.
 - 셰이핑 경계: 글꼴(typeface·size·letterSpacing)이 바뀌는 곳에서만 run을 나눠 셰이핑한다. 색·밑줄·취소선·바탕은 셰이핑 뒤 클러스터별로 입힌다(한 run 안의 결합 글자·아랍 연결을 나누지 않는 지금 규칙 유지). 글꼴 경계가 grapheme 안에 떨어지면 경계를 그 grapheme 시작으로 옮긴다(첫 byte 스타일 — 결합 글자를 나누지 않는다).
 
@@ -55,10 +55,10 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 
 - `RichTextDecorator`(UE `ITextDecorator`): `Supports(name, attributes)`와 `Decorate(name, attributes, content, context)`. 결과(`RichTextDecoration`)는 셋 중 하나다:
   - 스타일 run: 내용을 그 스타일로(링크는 링크 대상이 붙는다).
-  - 인라인 객체: Element 또는 아이콘 brush, 크기, 기준선 오프셋(27.5). 범위 태그면 내용은 버리고 객체 하나다(UE `FSlateWidgetRun`).
+  - 인라인 객체: 종류(Element·아이콘 — SVG 벡터 brush·이미지 — 텍스처 `PaintGlyph`), 크기, 기준선 오프셋(비면 글자 상자 가운데 — 27.5), alt 글자. 범위 태그면 내용은 버리고 객체 하나다(UE `FSlateWidgetRun`).
   - 실패(오류): `RichText`가 경고 로그(태그 이름·원인)를 남기고 그 태그는 알 수 없는 태그처럼(내용은 바깥 스타일) 둔다.
 - 고르는 순서: 앱 데코레이터(등록 순서, `Supports`가 참인 첫 것) → 기본 데코레이터(링크·아이콘) → 스타일 집합 이름 → 알 수 없음(27.1). 알 수 없는 이름은 경고 로그를 이름마다 한 번(마크업을 바꿀 때까지).
-- 아이콘 `<icon src="Common/Settings" size="16" color="Primary" alt="Settings"/>`: `VectorImageKey` 경로, size는 UI 단위(배율 1의 px — UE brush `ImageSize`와 같다, 기본 = 기본 글꼴의 ascent), color는 테마 슬롯 이름 또는 `#RRGGBB`·`#RRGGBBAA`(기본 = 그 자리 글자색), alt는 복사·접근 글자. 등록되지 않은 키·잘못된 값은 실패. 아이콘은 그리기만 하는 객체다(자식 Element가 아니다 — `PaintList` 상자).
+- 아이콘 `<icon src="Common/Settings" size="16" color="Primary" alt="Settings"/>`: `VectorImageKey` 경로, size는 UI 단위(배율 1의 px — UE brush `ImageSize`와 같다, 기본 = 기본 글꼴의 ascent), color는 테마 슬롯 이름 또는 `#RRGGBB`·`#RRGGBBAA`(기본 = 그 자리 글자색), alt는 복사·접근 글자. src가 비었거나 값이 잘못되면 실패다. 키의 등록 여부는 그릴 때 `PaintList`의 벡터 이미지 해석기가 판정한다(데코레이터 시점에는 아틀라스가 없다). 아이콘은 그리기만 하는 객체다(자식 Element가 아니다 — `PaintList` 벡터 brush).
 - 인라인 Element(`<widget id="x"/>` 같은 앱 데코레이터): 데코레이터가 `SharedPtr<Element>`를 준다. `RichText`의 자식이 되고 입력(누름·초점·hover)을 받는다. 원하는 크기가 바뀌면(자식 `InvalidateLayout`) 그 객체 클러스터의 폭·ascent·descent를 고치고 다시 줄을 나눈다(다시 셰이핑하지 않음 — UE도 배치마다 `GetDesiredSize`). 마크업을 바꾸면 버리고 새로 만든다.
 
 ### 27.5 줄 배치 — 클러스터 기준선(UE `FTextLayout` 122–127·426·448–451행)
@@ -159,3 +159,4 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - **UW4r4 링크**: 링크 데코레이터·초점 자식·hover·커서·누름·키보드·툴팁·콜백, `LinkPolicy`·`LinkService`·`UiHostServices`, `platform::LaunchUrl`(Win64·나머지 Unsupported), `DemoLinkService`, 갤러리 행, self-test 223–226.
 - **UW4r5 선택·복사**: 선택·복사·문맥 메뉴·초점 규칙, 갤러리 행, self-test 227–229.
 - 리뷰어 한 명이 UW4r 끝에 교차 검증한다. 사람 확인(링크로 브라우저 열기, 기준선·점선 밑줄 모양)은 끝에 모아서 묻는다.
+- 진행(2026-12-01): UW4r1 3330ed293, UW4r2 9f7083725, UW4r3(이 커밋 — 마크업 파서·스타일 합성·아이콘 데코레이터·RichText·위젯 교체·Text 탭 RICH TEXT·self-test 220–222. Widget `RichTextStyle`은 이름·밑줄·취소선·tint만 — 글꼴 칸은 Widget 속성 Optional 지원 뒤). 다음 UW4r4.

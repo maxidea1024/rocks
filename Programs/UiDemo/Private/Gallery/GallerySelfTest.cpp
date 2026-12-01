@@ -4,6 +4,7 @@
 #include "ContentBrowser/BrowserView.h"
 #include "Outliner/OutlinerRow.h"
 #include "Outliner/OutlinerView.h"
+#include "RichText/GalleryRichTextSamples.h"
 
 #include <UiCore/ManualClock.h>
 #include <Core/ScopeExit.h>
@@ -89,7 +90,10 @@ enum Failure : int {
     BrowserTileRenameFailed = 208,
     BrowserHeaderFailed = 210,
     BrowserContextPositionFailed = 212,
-    BrowserFolderRowFailed = 215
+    BrowserFolderRowFailed = 215,
+    RichTextBaselineFailed = 220,
+    RichTextElementFailed = 221,
+    RichTextIconFailed = 222
 };
 
 Optional<Vec2> Center(const Element* element) noexcept {
@@ -733,6 +737,70 @@ bool HasOutline(const CacheRoot& cache, const Element& within, LinearColor outli
     return false;
 }
 
+// 리치 텍스트(Docs/Design/UiToolkit 27.13절): 한 줄의 크기가 다른 글자는 같은 기준선(배치 데이터 —
+// 줄 기준선 − 클러스터 ascent + ascent), 인라인 버튼은 자식으로 누름을 받고, 아이콘은 글자 사이
+// 자리에 놓인다.
+int VerifyRichText(Application& app, DockManager& area, GalleryRichTextSamples& samples,
+                   const Geometry& viewport) noexcept {
+    if (!area.ActivateTab(GalleryWindow::TextTab) || !app.UpdatePaintCache(viewport, 1) ||
+        !samples.styles || !samples.icons || !samples.element || !samples.button) {
+        return RichTextBaselineFailed;
+    }
+
+    // 스타일 견본 첫 줄: 모든 클러스터의 기준선(줄 위 + 기준선)이 같은 줄 값이고, 크기가 다른
+    // 클러스터(ascent가 다름)가 둘 이상이다.
+    const TextLabel* label = samples.styles->Label();
+    const auto lines = label->Layout().Lines();
+    const auto clusters = label->ShapedClusters();
+    if (lines.IsEmpty() || clusters.IsEmpty()) {
+        return RichTextBaselineFailed;
+    }
+
+    float lowest = clusters[0].ascent;
+    float highest = clusters[0].ascent;
+    for (usize i = 0; i < lines[0].visualCount; ++i) {
+        const auto& visual = label->Layout().VisualClusters()[lines[0].firstVisual + i];
+        const text::TextCluster& cluster = clusters[visual.logicalIndex];
+        const float top = lines[0].baseline - cluster.ascent;
+        if (!cluster.hasMetrics || math::Abs(top + cluster.ascent - lines[0].baseline) > 0.5f) {
+            return RichTextBaselineFailed;
+        }
+
+        lowest = math::Min(lowest, cluster.ascent);
+        highest = math::Max(highest, cluster.ascent);
+    }
+
+    if (highest - lowest < 1.0f) {
+        return RichTextBaselineFailed;
+    }
+
+    // 인라인 버튼: 보이게 스크롤한 뒤 누르면 누른 횟수가 오른다.
+    if (!Reveal(app, *samples.button, viewport)) {
+        return RichTextElementFailed;
+    }
+
+    const auto buttonPoint = Center(samples.button.Get());
+    const uint32 before = samples.clicks;
+    if (!buttonPoint || !Click(app, *buttonPoint) || samples.clicks != before + 1) {
+        return RichTextElementFailed;
+    }
+
+    // 아이콘: 두 개가 글자 줄 안, 서로 겹치지 않고 왼쪽부터 놓인다.
+    if (samples.icons->ObjectCount() != 2) {
+        return RichTextIconFailed;
+    }
+
+    const Optional<Box2<float>> first = samples.icons->ObjectBounds(0);
+    const Optional<Box2<float>> second = samples.icons->ObjectBounds(1);
+    const Vec2 size = samples.icons->GetGeometry().size;
+    if (!first || !second || first->max.x > second->min.x || first->min.y < -0.5f ||
+        first->max.y > size.y + 0.5f || first->max.x - first->min.x <= 0) {
+        return RichTextIconFailed;
+    }
+
+    return 0;
+}
+
 } // namespace
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
@@ -779,6 +847,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     if (int checked = VerifyContentBrowser(app, *area, gallery.ContentBrowser(), clock, viewport);
         checked != 0) {
+        return checked;
+    }
+
+    if (int checked = VerifyRichText(app, *area, gallery.RichText(), viewport); checked != 0) {
         return checked;
     }
 

@@ -1,29 +1,32 @@
 #pragma once
 
-#include <UiWidget/RichTextDecorator.h>
+#include <UiFramework/Text/RichText/RichText.h>
+#include <UiFramework/Text/TextShaper.h>
 #include <UiWidget/RichTextStyle.h>
 #include <UiWidget/TextLayoutWidget.h>
-#include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
 
-// 퀘스트 설명이나 아이템 툴팁처럼 문장 안에서 색과 이미지를 섞을 때 쓴다.
-// SetStyles에 등록한 이름은 <rarity>…</> 또는 <rarity>…</rarity>로 참조한다.
-// <img id="coin"/> 같은 자체 닫힘 태그는 SetDecorator에 연결한 객체가 해석한다.
-// 본문에는 &lt; &gt; &amp;를 쓸 수 있다. 마크업을 벗긴 한 문단을 함께 셰이핑하므로
-// 색 경계에서 결합 글자나 아랍 문자 연결을 나누지 않는다. 경계가 클러스터 안에 있으면
-// 그 클러스터 첫 바이트의 색을 쓴다. 문장이 비어 있지 않으면 WidgetTree의 셰이퍼가 필요하다.
+// 퀘스트 설명이나 아이템 툴팁처럼 문장 안에서 색·글꼴·이미지를 섞을 때 쓴다(Docs/Design/UiToolkit
+// 27.11절 — UE URichTextBlock). UiFramework RichText를 감싼다: 마크업 문법·데코레이터·기본 스타일
+// 집합(Bold·Italic·Code 등)은 RichText 규칙 그대로다. SetStyles에 등록한 이름은 <rarity>…</> 또는
+// <rarity>…</rarity>로 참조한다(스타일 색은 위젯 tint를 곱한 색이 레이블 색 대신이다).
+// <img id="coin"/> 같은 객체 태그는 SetDecorator에 연결한 데코레이터(RichTextImageDecorator)가
+// 해석한다. 글자가 있으면 WidgetTree의 셰이퍼가 필요하다.
 ROCKS_CLASS()
 class ROCKS_UIWIDGET_API RichTextBlockWidget final : public TextLayoutWidget {
     ROCKS_GENERATED_BODY()
+
 public:
     explicit RichTextBlockWidget(Allocator& allocator) noexcept;
+
     const Text& GetText() const noexcept;
     Result<void> SetText(const Text& markup) noexcept;
     Result<void> SetStyles(Span<const RichTextStyle> styles) noexcept;
     Result<void> SetDecorator(const SharedPtr<RichTextDecorator>& decorator) noexcept;
     Result<void> SetFontSize(float size) noexcept;
-    // 보이는 마지막 줄의 끝에 같은 글꼴의 말줄임표를 표시한다. 접근성에는 원문을 제공한다.
+    // 보이는 마지막 줄의 끝에 같은 글꼴의 말줄임표를 표시한다(여러 줄 끝 — TextOverflow
+    // MultiLineEnd). 접근성에는 원문을 제공한다.
     Result<void> SetEllipsis(bool enabled) noexcept;
     Result<void> SetTint(LinearColor tint) noexcept;
     // 로캘 또는 데코레이터 자원이 바뀌었을 때 다시 평가한다. 실패하면 기존 표시를 유지한다.
@@ -32,11 +35,13 @@ public:
 
 protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
+    // 글자 레이블은 RichText의 자식이다.
+    TextLabel& ResolveTextLabel(Element& element) const noexcept override;
 
 private:
-    Result<void> Shape(TextLabel& target, const Text& markup, float size,
-                       Span<const RichTextStyle> styles,
-                       RichTextDecorator* decorator) const noexcept;
+    // 위젯 스타일을 RichText 스타일 집합(기본 집합 + 위젯 스타일)과 데코레이터로 옮긴다.
+    Result<void> Apply(RichText& rich, Span<const RichTextStyle> styles,
+                       const SharedPtr<RichTextDecorator>& decorator) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "text") Text text_;
     ROCKS_PROPERTY(ReadOnly, Name = "fontSize") float fontSize_ = 16;

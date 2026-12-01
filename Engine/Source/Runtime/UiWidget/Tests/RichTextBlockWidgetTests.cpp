@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiWidget/RichTextBlockWidget.generated.h>
+#include <UiFramework/Text/RichText/RichText.h>
 #include <UiWidget/RichTextImageDecorator.h>
 #include <UiWidget/WidgetTree.generated.h>
 
@@ -8,9 +9,13 @@ namespace rocks::ui {
 
 namespace {
 
-// 테스트 셰이퍼는 ASCII와 인라인 객체만 처리한다. 실제 GPU 없이도 아틀라스 선택과 색을 검증한다.
+// 테스트 셰이퍼는 ASCII와 인라인 객체만 처리한다(글자 폭 4, 높이 8 상자). 실제 GPU 없이도 아틀라스
+// 선택과 색을 검증한다. 리치 텍스트는 ShapeRuns로 오므로 run대로 클러스터를 만든다.
 class RunShaper final : public TextShaper {
 public:
+    explicit RunShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
     Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
         TextPersistentView view;
         auto form = text.TryGetPersistentForm(view);
@@ -18,17 +23,54 @@ public:
             return form;
         }
 
-        if (view.source != "AB\xEF\xBF\xBC") {
-            return Result<void>::Failure(ErrorCode::Unsupported);
+        const TextShapeRun run[] = {{.byteEnd = view.source.ByteCount(), .font = {.size = size}}};
+        return ShapeRuns(allocator_, label, view.source, run, {.defaultFont = {.size = size}});
+    }
+
+    Result<void> ShapeRuns(Allocator&, TextLabel& label, StringView plain,
+                           Span<const TextShapeRun> runs,
+                           const ParagraphShapeOptions& options) noexcept override {
+        Array<text::TextCluster> clusters(allocator_);
+        Array<LabelGlyph> glyphs(allocator_);
+        const PaintGlyph letter{{0, 0}, {4, 8}, {0, 1}, {{0, 0}, {1, 1}}};
+        usize start = 0;
+        for (const TextShapeRun& run : runs) {
+            if (run.object) {
+                auto added = clusters.TryPushBack({.byteEnd = run.byteEnd,
+                                                   .advance = run.objectAdvance,
+                                                   .breakAfter = true,
+                                                   .hasMetrics = true,
+                                                   .ascent = run.objectAscent,
+                                                   .descent = run.objectDescent});
+                if (!added) {
+                    return added;
+                }
+
+                start = run.byteEnd;
+                continue;
+            }
+
+            for (usize byte = start; byte < run.byteEnd; ++byte) {
+                auto added =
+                    clusters.TryPushBack({.byteEnd = byte + 1, .advance = 4, .breakAfter = true});
+                if (added) {
+                    added = glyphs.TryPushBack({clusters.Size() - 1, letter});
+                }
+
+                if (!added) {
+                    return added;
+                }
+            }
+
+            start = run.byteEnd;
         }
 
-        const text::TextCluster clusters[] = {{.byteEnd = 1, .advance = 4, .breakAfter = true},
-                                              {.byteEnd = 2, .advance = 4, .breakAfter = true},
-                                              {.byteEnd = 5, .advance = 4, .breakAfter = true}};
-        const PaintGlyph letter{{0, 0}, {4, 8}, {0, 1}, {{0, 0}, {1, 1}}};
-        const LabelGlyph glyphs[] = {{0, letter}, {1, letter}, {2, letter}};
-        return label.SetShapedText(view.source, clusters, glyphs, size, false);
+        return label.SetShapedText(plain, clusters.View(), glyphs.View(), options.defaultFont.size,
+                                   false);
     }
+
+private:
+    Allocator& allocator_;
 };
 
 } // namespace
@@ -54,7 +96,7 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     REQUIRE(rich);
     auto* widget = rich.Value().Get().Value();
 
-    auto shaper = SharedPtr<RunShaper>::TryMake(allocator);
+    auto shaper = SharedPtr<RunShaper>::TryMake(allocator, allocator);
     auto decorator = SharedPtr<RichTextImageDecorator>::TryMake(allocator, allocator);
     REQUIRE(shaper && decorator);
     REQUIRE(decorator.Value()->SetImage("coin", {{0, 0}, {8, 8}, {1, 1}, {{0, 0}, {1, 1}}}));
@@ -77,6 +119,7 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     REQUIRE(native.Value()->Arrange(Geometry::Root({8, 16}, {})));
     PaintList list(allocator);
     REQUIRE(native.Value()->Paint(list, 0));
+    // 글자 A·B(레이블), 그 위에 인라인 이미지(RichText가 글자 뒤에 그린다 — 27.9절)다.
     REQUIRE(list.Boxes().Size() == 3);
     CHECK(list.Boxes()[0].color == LinearColor(1, 1, 1, 1));
     CHECK(list.Boxes()[1].color == gold);
@@ -87,7 +130,8 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     style.strikeThrough = true;
     REQUIRE(widget->SetStyles({&style, 1}));
     widget->SetClipText(true);
-    REQUIRE(native.Value()->ClipsToBounds());
+    // 자르기는 글자 레이블(RichText의 자식)에 건다.
+    REQUIRE(StaticElementCast<RichText>(*native.Value()).Label()->ClipsToBounds());
     list.Clear();
     REQUIRE(native.Value()->Paint(list, 0));
     // 줄마다 글리프 뒤에 그 줄의 밑줄·취소선을 그린다(Docs/Design/UiToolkit 27.9절) — 첫 줄 A·B,
@@ -100,10 +144,12 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     CHECK(list.Boxes()[4].resource.index == 1);
     CHECK(list.Boxes()[2].hasClip);
 
-    auto invalid = Text::Invariant(allocator, "<other>A</>");
-    REQUIRE(invalid);
-    CHECK(!widget->SetText(invalid.Value()));
-    CHECK(StaticElementCast<TextLabel>(*native.Value()).GetText() == "AB\xEF\xBF\xBC");
+    // 알 수 없는 태그는 실패가 아니다 — 내용만 바깥 스타일로 두고 경고 로그다(27.1절).
+    CHECK(StaticElementCast<RichText>(*native.Value()).GetPlainText() == "AB\xEF\xBF\xBC");
+    auto unknown = Text::Invariant(allocator, "<other>A</>");
+    REQUIRE(unknown);
+    REQUIRE(widget->SetText(unknown.Value()));
+    CHECK(StaticElementCast<RichText>(*native.Value()).GetPlainText() == "A");
 }
 
 } // namespace rocks::ui
