@@ -15,7 +15,6 @@ namespace {
 
 constexpr LogCategory LogOutlinerRow{"UiDemo.Outliner"};
 // 행 칸 수치다(UE SSceneOutliner 행 — 들여쓰기·화살표·아이콘·눈).
-constexpr float OutlinerRowHeight = 22.0f;
 constexpr float OutlinerIndentPerDepth = 14.0f;
 constexpr Vec2 OutlinerExpanderSize{14, 14};
 constexpr Vec2 OutlinerIconSize{16, 16};
@@ -149,7 +148,15 @@ Result<void> OutlinerRow::Bind(TableItem item) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 다른 항목에 다시 묶이면 앞 항목의 편집·다시 누르기 예약을 버린다(26.8절).
+    if (item_.key != item.key) {
+        label_->CancelPendingEnter();
+        label_->CancelEditMode();
+    }
+
     item_ = item;
+    // World는 이름을 바꾸지 않는다(UE 월드 항목).
+    label_->SetReadOnly(entry->kind == OutlinerItemKind::World);
     const bool branch = model.ChildCount(entry->id) > 0;
     const bool expanded = branch && tree->IsExpanded(item.key);
     const bool hidden = model.IsHidden(entry->id);
@@ -200,7 +207,8 @@ void OutlinerRow::SetSelected(bool selected) noexcept {
 }
 
 bool OutlinerRow::IsRowSelected() const noexcept {
-    return selected_;
+    const TreeView* tree = view_.Tree();
+    return selected_ && tree && tree->SelectedKeys().Size() == 1;
 }
 
 uint64 OutlinerRow::Key() const noexcept {

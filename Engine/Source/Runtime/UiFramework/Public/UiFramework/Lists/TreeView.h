@@ -37,6 +37,7 @@ private:
     HashSet<uint64> expanded_;
     Array<TableItem> visible_;
     bool hierarchyDirty_ = true;
+    bool expandAllPending_ = false;
 };
 
 } // namespace rocks::ui

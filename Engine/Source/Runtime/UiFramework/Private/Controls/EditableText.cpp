@@ -1486,15 +1486,18 @@ float EditableText::EmptyLineHeight(float size) noexcept {
         return emptyLineHeight_;
     }
 
+    // 실패도 기억한다 — 같은 크기로 프레임마다 다시 재고 경고를 되풀이하지 않는다(글꼴 크기를
+    // 바꾸면 다시 잰다).
     auto measured = shaper_->MeasureLineHeight(allocator_, size);
+    emptyLineSize_ = size;
     if (!measured) {
         Log::Warning(LogEditableText,
                      "The empty line height could not be measured ({Error}); using the font size",
                      ErrorCodeName(measured.Error()));
+        emptyLineHeight_ = size;
         return size;
     }
 
-    emptyLineSize_ = size;
     emptyLineHeight_ = measured.Value();
     return emptyLineHeight_;
 }

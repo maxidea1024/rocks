@@ -53,6 +53,7 @@ public:
 
     Result<void> BindRow(Element&, TableItem) noexcept override {
         ++bound;
+        onBind.ExecuteIfBound();
         return Result<void>::Success();
     }
 
@@ -62,6 +63,8 @@ public:
         }
     }
 
+    // 행 묶기 안에서 부르는 시험 고리다(배치 중 다시 채우기 — 26.10절).
+    Delegate<void()> onBind{};
     uint64 lastSelection = 0;
     uint32 roots = 1000000;
     uint32 created = 0;
@@ -95,6 +98,57 @@ TEST(UiFramework_ListRecyclesVisibleRowsAndReleasesFocus) {
     CHECK(list.ItemAtRow(2).key == source.roots && source.created == 3);
     REQUIRE(app.UpdatePaintCache(viewport, 1));
     CHECK(source.bound == 7);
+    app.SetRoot({});
+}
+
+// 행 묶기 콜백이 배치 중에 모델을 줄이고 다시 채우기를 요청해도 그 배치는 지금 항목 수 안에서
+// 끝나고, 다시 채우기는 배치 뒤로 미뤄져 다음 배치에 적용된다(Docs/Design/UiToolkit 26.10절).
+// 트리의 ExpandAll도 배치 중이면 다음 다시 채우기로 미룬다.
+TEST(UiFramework_ListRefreshDuringArrangeIsDeferredToTheNextArrange) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 10;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& list = *made.Value();
+    REQUIRE(list.SetRowHeight(20));
+    app.SetRoot(made.Value());
+    const auto viewport = Geometry::Root({100, 100}, {});
+    bool shrunk = false;
+    source.onBind = Delegate<void()>::CreateLambda([&]() noexcept {
+        if (!shrunk) {
+            shrunk = true;
+            source.roots = 2;
+            list.Refresh();
+        }
+    });
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(shrunk && list.IsRefreshPending() && list.ChildCount() == 2);
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(!list.IsRefreshPending() && list.ChildCount() == 2 && list.ItemAtRow(1).key == 2);
+    app.SetRoot({});
+
+    RowSource treeSource;
+    treeSource.roots = 3;
+    auto madeTree = SharedPtr<TreeView>::TryMake(allocator, allocator, treeSource);
+    REQUIRE(madeTree);
+    TreeView& tree = *madeTree.Value();
+    REQUIRE(tree.SetRowHeight(20));
+    app.SetRoot(madeTree.Value());
+    bool expandAsked = false;
+    bool expandAccepted = false;
+    treeSource.onBind = Delegate<void()>::CreateLambda([&]() noexcept {
+        if (!expandAsked) {
+            expandAsked = true;
+            expandAccepted = static_cast<bool>(tree.ExpandAll());
+        }
+    });
+    // 그 배치는 펼치기 전 세 항목이고, 다음 배치가 1의 두 자식까지 다섯 항목이다.
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(expandAccepted && tree.ChildCount() == 3 && tree.IsRefreshPending());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(tree.IsExpanded(1) && tree.ChildCount() == 5 && tree.ItemAtRow(1).key == 100);
     app.SetRoot({});
 }
 

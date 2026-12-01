@@ -70,8 +70,9 @@ public:
     void BeginRename(uint32 user, bool deferred) noexcept;
     // 고른 항목(World 제외)을 지운다.
     void DeleteSelection() noexcept;
-    // 고른 폴더(없거나 폴더가 아니면 World) 아래에 새 폴더를 만들고 이름 편집을 시작한다.
-    void CreateFolder(uint32 user) noexcept;
+    // parent(World·폴더 — 아니면 World) 아래에 새 폴더를 만들고 이름 편집을 시작한다(문맥 메뉴는
+    // 누른 항목을 준다 — UE FCreateFolder가 메뉴 대상 폴더에 만든다).
+    void CreateFolder(uint64 parent, uint32 user) noexcept;
     // 문맥 메뉴를 본체 로컬 지점에 연다(오른쪽 버튼 놓기와 같다). key는 누른 항목(빈 자리면
     // OutlinerNoItem)이다.
     Result<void> OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept;
@@ -94,7 +95,9 @@ private:
     void RevealKey(uint64 key) noexcept;
     void UpdateFooter() noexcept;
     void SchedulePendingRename(uint64 key, uint32 user) noexcept;
-    void RunPendingRename() noexcept;
+    // 미룬 일(다시 채운 뒤 보이기·이름 편집)을 다음 프레임에 돌리는 프레임 타이머를 건다.
+    void ScheduleDeferred() noexcept;
+    void RunDeferred() noexcept;
     uint64 RowKeyAt(Vec2 window) const noexcept;
 
     Allocator& allocator_;
@@ -114,10 +117,13 @@ private:
     Array<uint64> expandedBeforeFilter_;
     uint64 menuKey_ = OutlinerNoItem;
     uint32 menuUser_ = 0;
-    // 미룬 이름 편집을 다음 프레임 시작에 여는 타이머다(메뉴 놓기·새 폴더 뒤 — 행이 생긴 뒤).
-    SharedPtr<UiTimer> renameTimer_;
+    // 미룬 일을 프레임마다 보는 타이머다(Docs/Design/UiToolkit 26.11절 — 이름 확정 뒤 보이기는
+    // 다시 채운 다음 프레임, 이름 편집은 행이 생긴 뒤). 할 일이 없으면 놓는다.
+    SharedPtr<UiTimer> deferredTimer_;
+    Optional<uint64> pendingReveal_;
     Optional<uint64> pendingRename_;
     uint32 pendingRenameUser_ = 0;
+    uint32 pendingRenameFrames_ = 0;
     bool initialized_ = false;
 };
 

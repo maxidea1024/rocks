@@ -334,6 +334,11 @@ Result<void> ListView::NavigateToIndex(uint32 index, uint32 user) noexcept {
 }
 
 void ListView::Refresh() noexcept {
+    if (arranging_) {
+        refreshDeferred_ = true;
+        return;
+    }
+
     presses_.Clear();
     requestedIndex_.Reset();
     focusUser_.Reset();
@@ -442,7 +447,25 @@ Result<void> ListView::AttachRow(uint32 index, bool prepend) noexcept {
     return Result<void>::Success();
 }
 
+bool ListView::IsArranging() const noexcept {
+    return arranging_;
+}
+
 Result<void> ListView::Arrange(const Geometry& geometry) noexcept {
+    // 행 묶기·배치가 부르는 콜백이 다시 채우기를 요청하면 이 배치가 끝난 뒤에 적용한다(26.10절).
+    // InvalidateLayout이 다음 프레임 Prepass에서 이 뷰를 다시 배치하게 한다.
+    arranging_ = true;
+    auto arranged = ArrangeRows(geometry);
+    arranging_ = false;
+    if (refreshDeferred_) {
+        refreshDeferred_ = false;
+        Refresh();
+    }
+
+    return arranged;
+}
+
+Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
     if (!geometry.size.IsFinite() || geometry.size.x < 0 || geometry.size.y < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -521,13 +544,16 @@ Result<void> ListView::Arrange(const Geometry& geometry) noexcept {
     if (items_.IsEmpty()) {
         first_ = start;
     }
-    while (first_ > start) {
+
+    // 행 묶기 콜백이 모델을 바꿔 항목 수가 줄었을 수 있어 늘 지금 수로 막는다(26.10절 — 다시
+    // 채우기는 배치 뒤로 미뤄진다).
+    while (first_ > start && first_ <= ItemCount()) {
         auto added = AttachRow(first_ - 1, true);
         if (!added) {
             return added;
         }
     }
-    while (first_ + items_.Size() < end) {
+    while (first_ + items_.Size() < end && first_ + items_.Size() < ItemCount()) {
         auto added = AttachRow(first_ + static_cast<uint32>(items_.Size()), false);
         if (!added) {
             return added;

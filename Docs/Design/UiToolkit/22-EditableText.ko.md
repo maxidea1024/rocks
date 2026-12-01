@@ -66,7 +66,7 @@
   - **다시 그림(개정 2026-12-01 — 사람 확인에서 "가끔씩만 깜박인다").** 데모 루프는 그릴 것이 없으면 다음 타이머까지(최대 1초) 잠든다. volatile은 프레임이 돌 때만 다시 기록하므로 깜박임 경계에서 깨지 않았다. 그래서 초점 동안 **다음 깜박임 경계에 Application 타이머**를 둔다. 경계는 상호작용 뒤 0.25 + 0.5k초(사각파 cos(2πt) 부호가 바뀌는 자리)이고, 0.001초 여유를 더한다. 타이머가 울리면 다시 그리고 다음 경계로 옮긴다(`Application::RescheduleTimer` — 할당 없이 마감만 바꾼다). 상호작용은 경계를 처음부터 센다. 초점을 잃으면 타이머를 놓는다.
   - UE는 초점 동안 0.5초 active timer(SMultiLineEditableText `EnsureActiveTick`)로 다시 그린다. 상호작용과 어긋나 최대 반주기 늦게 보일 수 있어 Rocks는 경계에 맞춘다(UE보다 낫게). 앞 판의 "Element는 Application 타이머에 닿지 않는다"는 `Application::Find`(UW4a2)로 풀렸다.
   - Application이 없는 트리(위젯 미리보기 등 — 호스트가 프레임을 돌린다)는 앞처럼 초점 동안 volatile이다. 타이머를 만들지 못하면 경고 로그를 남기고 volatile이다.
-- **빈 글자의 줄 높이(개정 2026-12-01 — 사람 확인에서 "내용이 없으면 커서가 약간 위").** 빈 글자는 셰이핑 없이 줄 높이를 글꼴 크기로 두어, 글꼴 줄 높이를 쓰는 글자 있는 상태보다 caret이 짧고 위에 붙었다. `TextShaper::MeasureLineHeight(allocator, size)`(공백 하나를 셰이핑해 잰다)로 글꼴 줄 높이를 재서 쓴다. 크기마다 한 번 재어 둔다. 셰이퍼가 없으면 글꼴 크기, 재기 실패는 경고 로그 뒤 글꼴 크기다.
+- **빈 글자의 줄 높이(개정 2026-12-01 — 사람 확인에서 "내용이 없으면 커서가 약간 위").** 빈 글자는 셰이핑 없이 줄 높이를 글꼴 크기로 두어, 글꼴 줄 높이를 쓰는 글자 있는 상태보다 caret이 짧고 위에 붙었다. `TextShaper::MeasureLineHeight(allocator, size)`(공백 하나를 셰이핑해 잰다)로 글꼴 줄 높이를 재서 쓴다. 크기마다 한 번 재어 둔다. 셰이퍼가 없으면 글꼴 크기, 재기 실패는 경고 로그 뒤 글꼴 크기다. 측정 실패도 그 글꼴 크기로 기억해(글꼴 크기로 대신하고 경고 한 번) 프레임마다 다시 재지 않는다(26.16 R20).
 
 ### 22.6 오류 표지와 팝업(UE `SPopupErrorText`)
 
@@ -218,7 +218,7 @@ Editable Text, Editable Text Box(힌트), Read Only, Password, Error(표지·팝
 - **조합 sink**(`ITfContextOwnerCompositionSink`): `OnStartComposition`은 허락하고 조합 범위를 거울에 표시한다. `OnUpdateComposition`은 새 범위(`ITfRangeACP::GetExtent`), `OnEndComposition`은 끝 표시다. 시작·끝은 위 "조합 경계" 규칙대로 그 자리에서 기록을 낸다. 범위 갱신은 잠금을 풀 때 기록이 된다.
 - **속성·embedded**: 지원 속성은 없음(`RequestSupportedAttrs` 등은 빈 결과), embedded는 `E_NOTIMPL`(UE와 같다).
 - **사람 확인 결과(2026-12-01 — 한국어 TIP 한자 변환).** "동해물과"를 치고 "과" 조합 중 한자 키를 누르면 후보가 "동해"(어절 첫 단어)로 나온다. 진단 로그로 본 순서: TIP가 한자 키에서 스스로 조합을 끝내고(앱은 그동안 TSF에 글자·선택 바뀜을 알리지 않았고 조합 종료도 청하지 않았다 — 키도 창에 오지 않았다), 우리 문서 글자를 읽지 않은 채 선택을 어절 전체 [0, 4)로 잡아 재변환 조합을 연다. 같은 입력을 Chrome·VS Code(TSF 앱)에서 해도 "동해"이고, IMM 앱(Notepad++·메모장)에서는 낱자 "과"다. 그래서 MS 한국어 TIP가 TSF 문서에서 하는 단어 단위 변환이고 결함이 아니다(UE도 TSF로 받으므로 같다). 낱자 변환이 필요해지면 한국어 입력기만 IMM 경로로 받는 선택을 둘 수 있으나, 재변환·음성·필기·이모지 패널 같은 TSF 기능을 잃으므로 두지 않는다(사용자 확인 — 지금 동작 유지). 한자 글리프가 깨지는 것은 데모 글꼴에 한자가 없어서다(글꼴 대체 — Font FT3 이후).
-- 진단 로그(Debug, `Platform.TextServices`·`Platform.Window`): TSF `GetSelection`·`GetText` 범위, IMM 조합 시작·플래그·끝, IME 문서 질의(`WM_IME_REQUEST`). UiDemo는 도구 로그(Info)라 기본으로는 보이지 않는다.
+- 진단 로그(Trace — 호출마다라 Debug보다 아래, 26.16 R21, `Platform.TextServices`·`Platform.Window`): TSF `GetSelection`·`GetText` 범위, IMM 조합 시작·플래그·끝, IME 문서 질의(`WM_IME_REQUEST`). UiDemo는 도구 로그(Info)라 기본으로는 보이지 않는다.
 - **시험**: `TextInputDocument`(OS 없음) — 거울 편집(바꿈·삽입·선택·조합 범위 따라가기·잘못된 범위·용량), 조합 시작·갱신·끝·취소(TIP가 조합 글자를 비우고 끝냄 — 글자 원복·이력 없음), 한 잠금 안의 끝 → 시작(세대), Flush와 처리 사이에 문맥이 따로 바뀜(`Rebase`), TSF 기록 넘침(조합 전 글자로), 조합 밖 삽입, 재변환(선택한 글자 위 조합), 선택만 바뀜이 기록 순서로 나오는지, 거울 맞추기 통지, 용량 넘침. `TextInputSession` TSF 기록 여섯의 적용(조합 중·밖, Rebase 어긋남, 조합 범위 추적). 실제 TSF(한국어·일본어 TIP, 재변환, 이모지 패널, IMM 입력기 전환)는 사람 확인 목록에 둔다.
 
 ### 22.11 단계

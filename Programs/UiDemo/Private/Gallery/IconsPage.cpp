@@ -23,7 +23,7 @@ constexpr float LargeIcon = 32;
 constexpr float CellWidth = 260;
 constexpr float CellPadding = 6;
 constexpr float IconGap = 10;
-constexpr float PagePadding = 32;
+constexpr float IconsPagePadding = 32;
 
 // 아이콘 하나를 높이 size·tint로 그리는 Image다. 폭은 원래 비율(aspect = 폭/높이)을 따른다.
 Result<SharedPtr<Element>> MakeIcon(GalleryContext& context, VectorImageKey key, float size,
@@ -128,7 +128,7 @@ Result<SharedPtr<Element>> BuildIconsPage(GalleryContext& context) noexcept {
     }
 
     auto result = page.Value()->TryAddSlot(
-        title.Value(), {.after = PagePadding / 2, .alignment = StackAlignment::Start});
+        title.Value(), {.after = IconsPagePadding / 2, .alignment = StackAlignment::Start});
     if (result) {
         result = page.Value()->TryAddSlot(wrap.Value(), {});
     }
@@ -138,7 +138,8 @@ Result<SharedPtr<Element>> BuildIconsPage(GalleryContext& context) noexcept {
     }
 
     auto padded =
-        PadContent(context, page.Value(), {PagePadding, PagePadding, PagePadding, PagePadding});
+        PadContent(context, page.Value(),
+                   {IconsPagePadding, IconsPagePadding, IconsPagePadding, IconsPagePadding});
     if (!padded) {
         return padded;
     }

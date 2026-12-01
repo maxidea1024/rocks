@@ -2,6 +2,7 @@
 
 #include "BrowserAssetRow.h"
 #include "BrowserAssetSource.h"
+#include "BrowserFolderRow.h"
 #include "BrowserFolderSource.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -35,7 +36,6 @@ constexpr float BrowserSourcesFraction = 0.25f;
 constexpr float BrowserTileWidth = 104.0f;
 constexpr float BrowserTileHeight = 120.0f;
 constexpr float BrowserListRowHeight = 22.0f;
-constexpr float BrowserFolderRowHeight = 22.0f;
 constexpr float BrowserTypeColumnWidth = 110.0f;
 constexpr float BrowserNameColumnWeight = 2.0f;
 constexpr float BrowserPathColumnWeight = 2.0f;
@@ -47,10 +47,17 @@ constexpr StringView AssetFileExtension = ".rasset";
 constexpr StringView ContentFolderName = "Content";
 constexpr VectorImageKey BackIcon = VectorImageKey::FromPath("Common/ChevronLeft");
 constexpr VectorImageKey ForwardIcon = VectorImageKey::FromPath("Common/ChevronRight");
-// 미룬 이름 편집 타이머 간격(초)이다 — 다음 프레임 시작에 울린다.
-constexpr double BrowserRenameDelaySeconds = 0.001;
-// 도구 막대 메뉴는 편집기 창 사용자(0)가 연다.
-constexpr uint32 BrowserToolbarUser = 0;
+// 미룬 이름 편집이 행을 기다리는 최대 프레임 수다.
+constexpr uint32 BrowserRenameMaxFrames = 3;
+
+// 실패한 결과를 원인과 함께 경고한다(버리지 않는다 — 조용한 실패 금지).
+template <typename T>
+void WarnBrowserFailure(const Result<T>& result, StringView action) noexcept {
+    if (!result) {
+        Log::Warning(LogBrowser, "The content browser could not {Action}: {Error}", action,
+                     ErrorCodeName(result.Error()));
+    }
+}
 
 Platform BrowserClipboard() noexcept {
     return Platform{.readClipboardText = &platform::ReadClipboardText,
@@ -128,7 +135,8 @@ Result<void> BrowserView::Initialize() noexcept {
     }
 
     initialized_ = true;
-    (void)header_->SetSortMode(BrowserNameColumn, ColumnSortMode::Ascending);
+    WarnBrowserFailure(header_->SetSortMode(BrowserNameColumn, ColumnSortMode::Ascending),
+                       "show the name sort");
     SetViewMode(BrowserViewMode::Tiles);
     Navigate(model_.ContentId(), true);
     return Result<void>::Success();
@@ -562,24 +570,33 @@ void BrowserView::Navigate(uint32 folder, bool record) noexcept {
     Array<uint32> path(allocator_);
     if (auto found = model_.PathTo(folder, path); found) {
         for (usize i = 0; i + 1 < path.Size(); ++i) {
-            (void)folders_->SetExpanded(path[i], true);
+            WarnBrowserFailure(folders_->SetExpanded(path[i], true), "expand a parent folder");
         }
+    } else {
+        WarnBrowserFailure(found, "find the folder path");
     }
 
     syncingFolders_ = true;
     folders_->ClearSelection();
-    (void)folders_->SetItemSelection(folder, true);
+    WarnBrowserFailure(folders_->SetItemSelection(folder, true), "select the folder");
     syncingFolders_ = false;
-    if (auto index = folders_->FindIndex(folder)) {
-        (void)folders_->ScrollIndexIntoView(index.Value());
+    auto index = folders_->FindIndex(folder);
+    WarnBrowserFailure(index, "find the folder row");
+    if (index) {
+        WarnBrowserFailure(folders_->ScrollIndexIntoView(index.Value()), "scroll to the folder");
     }
 
     SyncPath();
     StringBuilder<> hint(allocator_);
     if (hint.TryAppend(SearchHintPrefix) && hint.TryAppend(target->name.View())) {
-        if (auto text = Text::Invariant(allocator_, hint.View())) {
-            (void)search_->Box()->Editor().SetHintText(text.Value());
+        auto text = Text::Invariant(allocator_, hint.View());
+        WarnBrowserFailure(text, "make the search hint");
+        if (text) {
+            WarnBrowserFailure(search_->Box()->Editor().SetHintText(text.Value()),
+                               "show the search hint");
         }
+    } else {
+        Log::Warning(LogBrowser, "The content browser search hint could not be formatted");
     }
 
     tiles_->ClearSelection();
@@ -589,23 +606,58 @@ void BrowserView::Navigate(uint32 folder, bool record) noexcept {
 }
 
 bool BrowserView::Back() noexcept {
-    if (historyIndex_ == 0 || history_.IsEmpty()) {
-        return false;
+    // 지워진 폴더는 건너뛴다(PruneHistory가 빼지만 이력과 모델이 어긋나도 막는다).
+    for (usize i = historyIndex_; i > 0 && i <= history_.Size(); --i) {
+        if (model_.Find(history_[i - 1])) {
+            historyIndex_ = i - 1;
+            Navigate(history_[historyIndex_], false);
+            return true;
+        }
     }
 
-    --historyIndex_;
-    Navigate(history_[historyIndex_], false);
-    return true;
+    return false;
 }
 
 bool BrowserView::Forward() noexcept {
-    if (historyIndex_ + 1 >= history_.Size()) {
-        return false;
+    for (usize i = historyIndex_ + 1; i < history_.Size(); ++i) {
+        if (model_.Find(history_[i])) {
+            historyIndex_ = i;
+            Navigate(history_[historyIndex_], false);
+            return true;
+        }
     }
 
-    ++historyIndex_;
-    Navigate(history_[historyIndex_], false);
-    return true;
+    return false;
+}
+
+void BrowserView::PruneHistory() noexcept {
+    usize kept = 0;
+    usize index = 0;
+    for (usize i = 0; i < history_.Size(); ++i) {
+        const uint32 folder = history_[i];
+        const bool alive = model_.Find(folder) != nullptr;
+        const bool repeated = kept > 0 && history_[kept - 1] == folder;
+        if (alive && !repeated) {
+            history_[kept++] = folder;
+        }
+
+        // 지금 자리는 그 자리까지 남은 마지막 항목이다.
+        if (i == historyIndex_) {
+            index = kept > 0 ? kept - 1 : 0;
+        }
+    }
+
+    while (history_.Size() > kept) {
+        if (auto removed = history_.TryRemoveAt(history_.Size() - 1); !removed) {
+            Log::Warning(LogBrowser, "The content browser history could not shrink: {Error}",
+                         ErrorCodeName(removed.Error()));
+            break;
+        }
+    }
+
+    historyIndex_ =
+        history_.IsEmpty() ? 0 : (index < history_.Size() ? index : history_.Size() - 1);
+    UpdateHistoryButtons();
 }
 
 void BrowserView::UpdateHistoryButtons() noexcept {
@@ -653,7 +705,9 @@ void BrowserView::ApplySort(usize column, ColumnSortMode mode) noexcept {
     sortAscending_ = mode != ColumnSortMode::Descending;
     const usize sorted[] = {BrowserNameColumn, BrowserTypeColumn, BrowserPathColumn};
     for (const usize index : sorted) {
-        (void)header_->SetSortMode(index, index == column ? mode : ColumnSortMode::None);
+        WarnBrowserFailure(
+            header_->SetSortMode(index, index == column ? mode : ColumnSortMode::None),
+            "show the column sort");
     }
 
     RefreshAssets();
@@ -696,8 +750,9 @@ void BrowserView::RefreshFolders() noexcept {
 
 void BrowserView::RevealAsset(uint64 key) noexcept {
     ListView* view = AssetView();
+    // 걸러져 보이지 않는 항목은 보일 행이 없다 — 실패가 아니다.
     if (auto index = view ? view->FindIndex(key) : Result<uint32>::Failure(ErrorCode::NotFound)) {
-        (void)view->ScrollIndexIntoView(index.Value());
+        WarnBrowserFailure(view->ScrollIndexIntoView(index.Value()), "scroll to an item");
     }
 }
 
@@ -770,8 +825,10 @@ void BrowserView::CommitRename(uint64 key, StringView text, TextCommitReason rea
         SyncPath();
     }
 
+    // 확정은 행 배치 중(초점 잃음)에도 오므로 보이기는 다시 채운 다음 프레임에 한다.
     RefreshAssets();
-    RevealAsset(key);
+    pendingReveal_ = key;
+    ScheduleDeferred();
 }
 
 void BrowserView::BeginRename(uint32 user, bool deferred) noexcept {
@@ -781,6 +838,11 @@ void BrowserView::BeginRename(uint32 user, bool deferred) noexcept {
     }
 
     const uint64 key = view->SelectedKeys()[0];
+    // 고정 폴더(All·Content)는 이름을 바꾸지 않는다.
+    if (model_.IsFixed(static_cast<uint32>(key))) {
+        return;
+    }
+
     RevealAsset(key);
     BrowserAssetRow* row = deferred ? nullptr : AssetRowFor(key);
     if (row) {
@@ -794,43 +856,58 @@ void BrowserView::BeginRename(uint32 user, bool deferred) noexcept {
 void BrowserView::SchedulePendingRename(uint64 key, uint32 user) noexcept {
     pendingRename_ = key;
     pendingRenameUser_ = user;
-    Application* app = Application::Find(*this);
-    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
-    if (!app || !self) {
-        Log::Warning(LogBrowser, "The rename of content browser item {Key} could not be scheduled",
-                     key);
-        pendingRename_.Reset();
-        return;
-    }
-
-    auto timer = app->StartTimer(self, BrowserRenameDelaySeconds,
-                                 Delegate<void()>::CreateLambda([this]() noexcept {
-                                     renameTimer_.Reset();
-                                     RunPendingRename();
-                                 }));
-    if (!timer) {
-        Log::Warning(LogBrowser, "The rename timer could not start: {Error}",
-                     ErrorCodeName(timer.Error()));
-        pendingRename_.Reset();
-        return;
-    }
-
-    renameTimer_ = Move(timer.Value());
+    pendingRenameFrames_ = 0;
+    ScheduleDeferred();
 }
 
-void BrowserView::RunPendingRename() noexcept {
-    if (!pendingRename_) {
+void BrowserView::ScheduleDeferred() noexcept {
+    if (deferredTimer_) {
         return;
     }
 
-    const uint64 key = *pendingRename_;
-    pendingRename_.Reset();
-    if (BrowserAssetRow* row = AssetRowFor(key)) {
-        row->Label()->EnterEditingMode(pendingRenameUser_);
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    auto timer = app && self
+                     ? app->StartFrameTimer(self, Delegate<void(double)>::CreateLambda(
+                                                      [this](double) noexcept { RunDeferred(); }))
+                     : Result<SharedPtr<UiTimer>>::Failure(ErrorCode::NotReady);
+    if (!timer) {
+        Log::Warning(LogBrowser,
+                     "The deferred content browser work could not be scheduled: {Error}",
+                     ErrorCodeName(timer.Error()));
+        pendingReveal_.Reset();
+        pendingRename_.Reset();
         return;
     }
 
-    Log::Warning(LogBrowser, "Content browser item {Key} has no visible row to rename", key);
+    deferredTimer_ = Move(timer.Value());
+}
+
+void BrowserView::RunDeferred() noexcept {
+    if (pendingReveal_) {
+        const uint64 key = *pendingReveal_;
+        pendingReveal_.Reset();
+        RevealAsset(key);
+    }
+
+    if (pendingRename_) {
+        // 행은 다시 채운 뒤의 배치에서 생긴다 — 그때까지 프레임마다 본다.
+        ListView* view = AssetView();
+        BrowserAssetRow* row =
+            view && !view->IsRefreshPending() ? AssetRowFor(*pendingRename_) : nullptr;
+        if (row) {
+            pendingRename_.Reset();
+            row->Label()->EnterEditingMode(pendingRenameUser_);
+        } else if (++pendingRenameFrames_ > BrowserRenameMaxFrames) {
+            Log::Warning(LogBrowser, "Content browser item {Key} has no visible row to rename",
+                         *pendingRename_);
+            pendingRename_.Reset();
+        }
+    }
+
+    if (!pendingReveal_ && !pendingRename_) {
+        deferredTimer_.Reset();
+    }
 }
 
 void BrowserView::CreateItem(const BrowserAssetType& type, uint32 user) noexcept {
@@ -848,7 +925,7 @@ void BrowserView::CreateItem(const BrowserAssetType& type, uint32 user) noexcept
     RefreshAssets();
     ListView* view = AssetView();
     view->ClearSelection();
-    (void)view->SetItemSelection(created.Value(), true);
+    WarnBrowserFailure(view->SetItemSelection(created.Value(), true), "select the new item");
     RevealAsset(created.Value());
     // 새 항목은 바로 이름 편집이다 — 행은 다음 배치에서 생긴다.
     SchedulePendingRename(created.Value(), user);
@@ -869,7 +946,7 @@ void BrowserView::Import() noexcept {
     RefreshAssets();
     ListView* view = AssetView();
     view->ClearSelection();
-    (void)view->SetItemSelection(created.Value(), true);
+    WarnBrowserFailure(view->SetItemSelection(created.Value(), true), "select the import");
     RevealAsset(created.Value());
 }
 
@@ -895,7 +972,13 @@ void BrowserView::DeleteSelection() noexcept {
     bool folderRemoved = false;
     for (const uint64 key : keys) {
         const BrowserItem* item = model_.Find(static_cast<uint32>(key));
-        folderRemoved = folderRemoved || (item && item->folder);
+        // 고정 폴더(All·Content)는 지우지 않는다(메뉴에서도 꺼져 있다). 앞 폴더와 함께 이미 지워진
+        // 항목은 건너뛴다.
+        if (!item || model_.IsFixed(item->id)) {
+            continue;
+        }
+
+        folderRemoved = folderRemoved || item->folder;
         if (auto removed = model_.Remove(static_cast<uint32>(key)); !removed) {
             Log::Warning(LogBrowser, "Content browser item {Key} could not be deleted: {Error}",
                          key, ErrorCodeName(removed.Error()));
@@ -904,6 +987,7 @@ void BrowserView::DeleteSelection() noexcept {
 
     if (folderRemoved) {
         RefreshFolders();
+        PruneHistory();
     }
 
     // 지금 폴더가 지워졌으면 남은 가장 가까운 조상으로 간다.
@@ -941,15 +1025,16 @@ Result<SharedPtr<Element>> BrowserView::MakeAddMenu() noexcept {
     BrowserView* self = this;
     MenuBuilder menu(context.Value(), add_.Get());
     menu.BeginSection();
-    menu.AddEntry("New Folder", {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                     self->CreateItem(browser_types::Folder, BrowserToolbarUser);
+    // 메뉴를 연 사용자가 새 항목의 이름 편집 초점을 받는다(Add 버튼을 누른 사용자).
+    const uint32 user = add_->ActivatingUser();
+    menu.AddEntry("New Folder", {.execute = Delegate<void()>::CreateLambda([self, user]() noexcept {
+                                     self->CreateItem(browser_types::Folder, user);
                                  })});
     menu.BeginSection("Create Basic Asset");
     for (const BrowserAssetType* type : browser_types::Creatable) {
         menu.AddEntry(type->name,
-                      {.execute = Delegate<void()>::CreateLambda([self, type]() noexcept {
-                           self->CreateItem(*type, BrowserToolbarUser);
-                       }),
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, type, user]() noexcept { self->CreateItem(*type, user); }),
                        .icon = type->icon});
     }
 
@@ -1030,13 +1115,20 @@ Result<SharedPtr<Element>> BrowserView::MakeContextMenu() noexcept {
                            .icon = type->icon});
         }
     } else {
-        menu.AddEntry("Rename", {.execute = Delegate<void()>::CreateLambda([self, user]() noexcept {
-                                     self->BeginRename(user, true);
-                                 })},
+        // 고정 폴더(All·Content)는 이름 바꾸기·지우기가 꺼져 있다.
+        const bool fixed = model_.IsFixed(item->id);
+        const auto editable = [fixed]() noexcept {
+            return Delegate<bool()>::CreateLambda([fixed]() noexcept { return !fixed; });
+        };
+        menu.AddEntry("Rename",
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, user]() noexcept { self->BeginRename(user, true); }),
+                       .canExecute = editable()},
                       KeyChord{input::Key::F2});
-        menu.AddEntry("Delete", {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                     self->DeleteSelection();
-                                 })},
+        menu.AddEntry("Delete",
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->DeleteSelection(); }),
+                       .canExecute = editable()},
                       KeyChord{input::Key::Delete});
         menu.AddSeparator();
         if (item->folder) {
@@ -1048,7 +1140,8 @@ Result<SharedPtr<Element>> BrowserView::MakeContextMenu() noexcept {
                           {.execute = Delegate<void()>::CreateLambda([self, id]() noexcept {
                                self->Navigate(self->model_.ParentOf(id), true);
                                ListView* view = self->AssetView();
-                               (void)view->SetItemSelection(id, true);
+                               WarnBrowserFailure(view->SetItemSelection(id, true),
+                                                  "select the shown item");
                                self->RevealAsset(id);
                            })});
             menu.AddEntry(
@@ -1125,7 +1218,7 @@ PointerReply BrowserView::OnPointerEvent(const PointerEvent& event) noexcept {
         const uint64 key = AssetKeyAt(event.position);
         if (key != BrowserNoItem && !view->IsSelected(key)) {
             view->ClearSelection();
-            (void)view->SetItemSelection(key, true);
+            WarnBrowserFailure(view->SetItemSelection(key, true), "select the pressed item");
         }
 
         AffineTransform2D inverse;

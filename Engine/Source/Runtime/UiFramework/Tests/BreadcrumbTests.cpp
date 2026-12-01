@@ -4,7 +4,9 @@
 #include <UiFramework/Controls/Breadcrumb.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -102,10 +104,62 @@ TEST(UiFramework_BreadcrumbPushesClicksAndCollapsesOverflow) {
     REQUIRE(layout());
     CHECK(trail.CollapsedCount() >= 1 && trail.CollapsedCount() < trail.CrumbCount());
     CHECK(trail.CrumbButton(0)->GetGeometry().size.x == 0.0f);
+    // 접힌 조각은 초점을 받지 않고(Tab이 보이지 않는 단추에 가지 않는다), 남은 조각은 받는다.
+    CHECK(!trail.CrumbButton(0)->SupportsKeyboardFocus());
+    CHECK(trail.CrumbButton(trail.CrumbCount() - 1)->SupportsKeyboardFocus());
     // Pop·Clear.
     CHECK(trail.PopCrumb().Value() == 3 && trail.CrumbCount() == 2);
     trail.ClearCrumbs();
     CHECK(trail.CrumbCount() == 0 && !trail.PopCrumb());
+    app.SetRoot({});
+}
+
+TEST(UiFramework_BreadcrumbDelimiterMenuOpensForItsCrumb) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<CrumbTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root && canvas);
+    auto made = SharedPtr<Breadcrumb>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    Breadcrumb& trail = *made.Value();
+    REQUIRE(trail.Initialize(CrumbTestFontSize));
+    REQUIRE(trail.PushCrumb("All", 1));
+    REQUIRE(trail.PushCrumb("Content", 2));
+    REQUIRE(root.Value()->TryAddChild(canvas.Value()));
+    REQUIRE(canvas.Value()->TryAddSlot(made.Value(), {.offset = {0, 0, 400, 20}, .alignment = {}}));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root({400, 200}, {}), 1));
+    };
+    // 메뉴가 없으면 사이 화살표는 누름을 받지 않고 마지막 뒤 화살표는 없다.
+    REQUIRE(layout());
+    CHECK(trail.DelimiterButton(0)->GetVisibility() == Visibility::HitTestInvisible);
+    CHECK(trail.DelimiterButton(1)->GetVisibility() == Visibility::Collapsed);
+    // 메뉴를 묶으면 화살표마다 앞 조각 번호로 메뉴를 만든다. 화살표는 Tab 정지가 아니다.
+    usize asked = 99;
+    trail.SetCrumbMenu(Breadcrumb::CrumbMenu::CreateLambda(
+        [&](usize index) noexcept -> Result<SharedPtr<Element>> {
+            asked = index;
+            auto content = SharedPtr<Frame>::TryMake(allocator, allocator);
+            if (!content) {
+                return Result<SharedPtr<Element>>::Failure(content.Error());
+            }
+
+            content.Value()->SetDesiredSize({40, 20});
+            return Result<SharedPtr<Element>>::Success(content.Value());
+        }));
+    REQUIRE(layout());
+    MenuAnchor* last = trail.DelimiterButton(1);
+    REQUIRE(last);
+    CHECK(last->GetVisibility() == Visibility::Visible && !last->SupportsKeyboardFocus());
+    const Geometry& arrow = last->GetGeometry();
+    const Vec2 at = arrow.render.Apply(arrow.size * 0.5f);
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Down, .position = at}));
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Up, .position = at}));
+    CHECK(asked == 1 && last->IsOpen());
+    last->Close();
     app.SetRoot({});
 }
 

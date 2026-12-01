@@ -5,7 +5,7 @@ namespace rocks::ui::gallery {
 namespace {
 
 // RGBA 한 화소의 byte 수다.
-constexpr usize RgbaBytes = 4;
+constexpr usize TextureRgbaBytes = 4;
 constexpr uint32 CheckerSize = 64;
 constexpr uint32 CheckerCell = 8;
 constexpr uint32 FrameSize = 32;
@@ -39,7 +39,7 @@ template <typename Pixel>
 Result<SlotHandle> GalleryTextures::Add(Allocator& allocator, uint32 width, uint32 height,
                                         Pixel&& pixel) noexcept {
     Array<uint8> pixels(allocator);
-    if (auto allocated = pixels.TryResize(static_cast<usize>(width) * height * RgbaBytes);
+    if (auto allocated = pixels.TryResize(static_cast<usize>(width) * height * TextureRgbaBytes);
         !allocated) {
         return Result<SlotHandle>::Failure(allocated.Error());
     }
@@ -47,7 +47,7 @@ Result<SlotHandle> GalleryTextures::Add(Allocator& allocator, uint32 width, uint
     for (uint32 y = 0; y < height; ++y) {
         for (uint32 x = 0; x < width; ++x) {
             const Rgba color = pixel(x, y);
-            const usize i = RgbaBytes * (static_cast<usize>(width) * y + x);
+            const usize i = TextureRgbaBytes * (static_cast<usize>(width) * y + x);
             pixels[i] = color.r;
             pixels[i + 1] = color.g;
             pixels[i + 2] = color.b;

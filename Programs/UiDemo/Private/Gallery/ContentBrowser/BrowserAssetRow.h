@@ -31,6 +31,7 @@ public:
     Result<void> Initialize(GalleryContext& context, const SharedPtr<TextShaper>& shaper) noexcept;
     Result<void> Bind(TableItem item) noexcept;
     void SetSelected(bool selected) noexcept;
+    // 이 항목만 선택돼 있는지다(UE IsSelectedExclusively — 26.8절).
     bool IsRowSelected() const noexcept;
     uint64 Key() const noexcept;
     InlineEditableText* Label() const noexcept;

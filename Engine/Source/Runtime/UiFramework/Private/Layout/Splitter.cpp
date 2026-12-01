@@ -555,18 +555,13 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
         return {.handled = true, .capture = true};
     }
     case PointerEventType::Up:
+    case PointerEventType::Cancel:
         if (resizing_ && event.source == resizeSource_ && event.userId == resizeUser_ &&
             event.pointerId == resizePointer_) {
-            resizing_ = false;
-            InvalidatePaint();
-            finished_.ExecuteIfBound();
+            EndResize();
+            // 놓은 자리의 손잡이로 올림 표시를 다시 정한다(끄는 동안은 끌던 손잡이였다).
+            hovered_ = event.type == PointerEventType::Up ? handleUnder() : Optional<usize>{};
             return {.handled = true, .releaseCapture = true};
-        }
-        break;
-    case PointerEventType::Cancel:
-        if (resizing_) {
-            resizing_ = false;
-            InvalidatePaint();
         }
         break;
     default:
@@ -589,12 +584,21 @@ void Splitter::OnPointerCaptureLost(PointerSource source, uint32 userId,
                                     uint32 pointerId) noexcept {
     if (resizing_ && source == resizeSource_ && userId == resizeUser_ &&
         pointerId == resizePointer_) {
-        resizing_ = false;
-        InvalidatePaint();
-        finished_.ExecuteIfBound();
+        // 올림 표시는 그대로 둔다 — 포인터는 아직 그 자리일 수 있고 다음 이동이 다시 정한다.
+        EndResize();
     }
 
     Element::OnPointerCaptureLost(source, userId, pointerId);
+}
+
+void Splitter::EndResize() noexcept {
+    if (!resizing_) {
+        return;
+    }
+
+    resizing_ = false;
+    InvalidatePaint();
+    finished_.ExecuteIfBound();
 }
 
 input::MouseCursor Splitter::QueryMouseCursor(Vec2 position) const noexcept {

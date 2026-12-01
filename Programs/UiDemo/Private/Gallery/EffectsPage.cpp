@@ -19,7 +19,7 @@ namespace {
 
 constexpr Vec2 EffectStage{240, 90};
 constexpr Vec2 SliderSize{160, 20};
-constexpr float StageRadius = 4;
+constexpr float EffectsStageRadius = 4;
 constexpr Vec4 BlurInset{40, 20, 40, 20};
 // 색 줄은 무대 가운데 띠로 둔다.
 constexpr Vec4 StripeInset{0, 30, 0, 30};
@@ -45,7 +45,7 @@ Result<SharedPtr<Element>> MakeStage(GalleryContext& context,
     const ThemeColors& theme = DefaultThemeColors();
     auto result = frame.Value()->Construct(
         {.content = content,
-         .brush = Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), StageRadius,
+         .brush = Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), EffectsStageRadius,
                                     theme.Get(ThemeSlot::Dropdown), 1.0f)});
     if (!result) {
         return Result<SharedPtr<Element>>::Failure(result.Error());
@@ -88,12 +88,13 @@ Result<SharedPtr<BackgroundBlur>> MakeBlur(GalleryContext& context, bool lowQual
     if (result) {
         const ThemeColors& theme = DefaultThemeColors();
         LinearColor fallback = theme.Get(ThemeSlot::Panel);
-        result = blur.Value()->Construct(
-            {.content = label.Value(),
-             .strength = DefaultBlur,
-             .cornerRadius = {StageRadius, StageRadius, StageRadius, StageRadius},
-             .lowQuality = lowQuality,
-             .fallback = Brush::RoundedBox(fallback, StageRadius)});
+        result =
+            blur.Value()->Construct({.content = label.Value(),
+                                     .strength = DefaultBlur,
+                                     .cornerRadius = {EffectsStageRadius, EffectsStageRadius,
+                                                      EffectsStageRadius, EffectsStageRadius},
+                                     .lowQuality = lowQuality,
+                                     .fallback = Brush::RoundedBox(fallback, EffectsStageRadius)});
     }
 
     auto inset = result ? PadContent(context, blur.Value(), BlurInset)

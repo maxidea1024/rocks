@@ -64,9 +64,10 @@ public:
     StringView GetText() const noexcept;
     // 글자를 바꾼다(알리지 않는다 — 앱이 넣는 값).
     Result<void> SetText(StringView text) noexcept;
-    // X 버튼과 같다: 비우고 바뀜을 바로 알린 뒤 초점을 상자로 돌린다(확정은 아니다 — UE
-    // OnClearSearch).
-    void Clear() noexcept;
+    // X 버튼과 같다: 비우고 바뀜을 바로 알린 뒤 user의 초점을 상자로 돌린다(확정은 아니다 — UE
+    // OnClearSearch). X 버튼은 누른 사용자다(Button::ActivatingUser). 초점을 옮기지 못하면 경고
+    // 로그다.
+    void Clear(uint32 user) noexcept;
     // 검색 결과 정보다(없으면 "n / m"·화살표를 숨긴다).
     void SetSearchResult(Optional<SearchResultInfo> result) noexcept;
     // 시험: 대기 중인 늦춘 알림이 있는지, X 버튼, 결과 이동 버튼(다음이면 참).

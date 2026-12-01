@@ -28,7 +28,7 @@ constexpr float SwatchPadding = 8;
 constexpr float SwatchRadius = 6;
 constexpr float SwatchTextPadding = 12;
 // 페이지 여백 48, 묶음 제목 여백 (8, 24, 8, 8)이다.
-constexpr float PagePadding = 48;
+constexpr float ColorsPagePadding = 48;
 constexpr Vec4 SectionPadding{8, 24, 8, 8};
 
 constexpr Swatch BaseColors[] = {
@@ -364,7 +364,8 @@ Result<SharedPtr<Element>> BuildColorsPage(GalleryContext& context,
     }
 
     auto padded =
-        PadContent(context, page.Value(), {PagePadding, PagePadding, PagePadding, PagePadding});
+        PadContent(context, page.Value(),
+                   {ColorsPagePadding, ColorsPagePadding, ColorsPagePadding, ColorsPagePadding});
     if (!padded) {
         return padded;
     }

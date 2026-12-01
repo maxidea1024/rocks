@@ -17,6 +17,9 @@ namespace rocks::ui::gallery {
 
 class OutlinerView;
 
+// 행 높이다(UE SSceneOutliner 행 — 트리 SetRowHeight와 행 ComputeDesiredSize가 같이 쓴다).
+inline constexpr float OutlinerRowHeight = 22.0f;
+
 // 견본 Outliner의 행이다(Docs/Design/UiToolkit 26.11절 — UE SSceneOutlinerTreeRow). 칸은 열 머리의
 // 열 배치(HeaderRow::ColumnLayout)를 따라 놓는다: [보이기 눈] [들여쓰기 + 펼침 화살표 + 아이콘 +
 // 제자리 이름 편집] [형식]. 눈·화살표는 단추라 누름이 선택으로 가지 않는다(26.10절). 이름 편집은
@@ -34,6 +37,8 @@ public:
     // 항목 item의 칸으로 바꾼다(모델·트리 상태는 본체에서 읽는다).
     Result<void> Bind(TableItem item) noexcept;
     void SetSelected(bool selected) noexcept;
+    // 이 행만 선택돼 있는지다(UE IsSelectedExclusively — 여러 개를 고른 채 다시 누르면 이름 편집을
+    // 예약하지 않는다, 26.8절).
     bool IsRowSelected() const noexcept;
     uint64 Key() const noexcept;
 
