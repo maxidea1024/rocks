@@ -22,6 +22,7 @@
 //   windows.Run(Move(window), area.Value());
 namespace rocks::ui::gallery {
 
+class BrowserView;
 class OutlinerView;
 
 class GalleryWindow {
@@ -55,6 +56,8 @@ public:
     const GalleryGrid* Widgets() const noexcept;
     // 견본 Outliner 본체다(26.14절 — self-test 접근자).
     OutlinerView* Outliner() const noexcept;
+    // 견본 Content Browser 본체다(26.14절 — self-test 접근자).
+    BrowserView* ContentBrowser() const noexcept;
     const TextInputSamples& TextInput() const noexcept;
     const CheckSamples& Checks() const noexcept;
     const NumericInputSamples& NumericInput() const noexcept;
@@ -77,6 +80,7 @@ private:
     BehaviorPage behavior_{};
     EffectsPage effects_{};
     SharedPtr<OutlinerView> outliner_;
+    SharedPtr<BrowserView> contentBrowser_;
 };
 
 } // namespace rocks::ui::gallery

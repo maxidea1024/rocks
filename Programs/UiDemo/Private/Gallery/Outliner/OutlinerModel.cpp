@@ -1,5 +1,7 @@
 #include "OutlinerModel.h"
 
+#include "../SampleNames.h"
+
 #include <Core/Text/StringBuilder.h>
 
 namespace rocks::ui::gallery {
@@ -14,62 +16,6 @@ constexpr StringView FolderExistsError = "A folder with this name already exists
 constexpr StringView NewFolderStem = "NewFolder";
 constexpr uint32 FirstNewFolderSuffix = 1;
 constexpr StringView WorldLabel = "Untitled";
-
-char LowerAscii(char c) noexcept {
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-}
-
-// 대소문자를 무시한 비교다(ASCII — 견본 이름은 영어다). a가 앞이면 음수다.
-int32 CompareNoCase(StringView a, StringView b) noexcept {
-    const usize count = a.ByteCount() < b.ByteCount() ? a.ByteCount() : b.ByteCount();
-    for (usize i = 0; i < count; ++i) {
-        const char x = LowerAscii(a.Data()[i]);
-        const char y = LowerAscii(b.Data()[i]);
-        if (x != y) {
-            return x < y ? -1 : 1;
-        }
-    }
-
-    if (a.ByteCount() == b.ByteCount()) {
-        return 0;
-    }
-
-    return a.ByteCount() < b.ByteCount() ? -1 : 1;
-}
-
-bool ContainsNoCase(StringView text, StringView part) noexcept {
-    if (part.ByteCount() > text.ByteCount()) {
-        return false;
-    }
-
-    for (usize start = 0; start + part.ByteCount() <= text.ByteCount(); ++start) {
-        usize i = 0;
-        while (i < part.ByteCount() &&
-               LowerAscii(text.Data()[start + i]) == LowerAscii(part.Data()[i])) {
-            ++i;
-        }
-
-        if (i == part.ByteCount()) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-StringView Trim(StringView text) noexcept {
-    usize begin = 0;
-    usize end = text.ByteCount();
-    while (begin < end && (text.Data()[begin] == ' ' || text.Data()[begin] == '\t')) {
-        ++begin;
-    }
-
-    while (end > begin && (text.Data()[end - 1] == ' ' || text.Data()[end - 1] == '\t')) {
-        --end;
-    }
-
-    return StringView(text.Data() + begin, end - begin);
-}
 
 } // namespace
 
@@ -217,10 +163,10 @@ bool OutlinerModel::Precedes(const OutlinerItem& a, const OutlinerItem& b) const
     }
 
     int32 compared = sortColumn_ == OutlinerSortColumn::Type
-                         ? CompareNoCase(a.type->name, b.type->name)
-                         : CompareNoCase(a.label.View(), b.label.View());
+                         ? CompareNamesNoCase(a.type->name, b.type->name)
+                         : CompareNamesNoCase(a.label.View(), b.label.View());
     if (compared == 0 && sortColumn_ == OutlinerSortColumn::Type) {
-        compared = CompareNoCase(a.label.View(), b.label.View());
+        compared = CompareNamesNoCase(a.label.View(), b.label.View());
     }
 
     if (compared == 0) {
@@ -308,7 +254,7 @@ void OutlinerModel::SetHidden(uint32 id, bool hidden) noexcept {
 
 StringView OutlinerModel::ValidateName(uint32 id, StringView name) const noexcept {
     const OutlinerItem* self = Find(id);
-    const StringView trimmed = Trim(name);
+    const StringView trimmed = TrimName(name);
     if (trimmed.IsEmpty()) {
         return BlankNameError;
     }
@@ -317,10 +263,8 @@ StringView OutlinerModel::ValidateName(uint32 id, StringView name) const noexcep
         return {};
     }
 
-    for (usize i = 0; i < trimmed.ByteCount(); ++i) {
-        if (trimmed.Data()[i] == '/' || trimmed.Data()[i] == '\\') {
-            return FolderSlashError;
-        }
+    if (HasPathSeparator(trimmed)) {
+        return FolderSlashError;
     }
 
     for (const OutlinerItem& item : items_) {
@@ -339,7 +283,7 @@ Result<void> OutlinerModel::Rename(uint32 id, StringView name) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!item->label.TryAssign(Trim(name))) {
+    if (!item->label.TryAssign(TrimName(name))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -411,7 +355,7 @@ Result<void> OutlinerModel::SetFilter(StringView query) noexcept {
 void OutlinerModel::ApplyFilter() noexcept {
     const StringView query = query_.View();
     for (OutlinerItem& item : items_) {
-        item.included = query.IsEmpty() || ContainsNoCase(item.label.View(), query);
+        item.included = query.IsEmpty() || ContainsNameNoCase(item.label.View(), query);
     }
 
     if (query.IsEmpty()) {

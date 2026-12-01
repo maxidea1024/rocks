@@ -3,7 +3,7 @@
 #include "MainMenu.h"
 
 #include "ColorsPage.h"
-#include "ContentBrowserPage.h"
+#include "ContentBrowser/BrowserPage.h"
 #include "IconsPage.h"
 #include "Outliner/OutlinerPage.h"
 #include "TextPage.h"
@@ -49,6 +49,10 @@ const SharedPtr<CommandList>& GalleryWindow::Commands() const noexcept {
 
 const GalleryGrid* GalleryWindow::Widgets() const noexcept {
     return widgets_.grid.Get();
+}
+
+BrowserView* GalleryWindow::ContentBrowser() const noexcept {
+    return contentBrowser_.Get();
 }
 
 OutlinerView* GalleryWindow::Outliner() const noexcept {
@@ -189,7 +193,8 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
             return Fail("content browser page", browser);
         }
 
-        result = AddTab(dock, ContentBrowserTab, browser.Value());
+        contentBrowser_ = browser.Value();
+        result = AddTab(dock, ContentBrowserTab, contentBrowser_);
     }
 
     // UE SetForegroundTab("Starship Widgets")다.

@@ -114,10 +114,24 @@
 
 ### 26.12 견본 Content Browser(UW4w11 — UE `SContentBrowser`)
 
-- 구조: 위 도구 막대 = "Add"(메뉴: New Folder·Material·Level·Prefab), "Import", "Save All", 뒤로·앞으로(Common/ChevronLeft·ChevronRight 아이콘 — D20), 경로 표시(26.7절), 설정. 아래는 `Splitter`(26.4절) 왼쪽 원본 패널(폴더 `TreeView` — D7) | 오른쪽 자산 보기(위: 필터 콤보 "Filters"(형식 체크 목록 — 체크 상자 포인터를 배열로 든다 D9)·검색 상자 "Search {폴더}", 가운데: 보기 방식 타일(`TileView`)·목록(`ListView` + `HeaderRow` 26.5절 Name·Type·Path), 아래: "N items" / "N items (M selected)").
-- 자산 형식 이름은 Rocks 용어다: Material·Texture·StaticMesh·SkeletalMesh·Level·Prefab(UE Blueprint 대응)·Sound·Curve. UE 전용 이름("Blueprint"·"Map Build Data")은 쓰지 않는다(D20).
-- 동작: 폴더 고르기·뒤로·앞으로·경로 조각 누름으로 이동, 검색은 부분 일치, 필터, 정렬(목록 보기 열 머리 — 보기를 바꾸면 그 보기에 없는 정렬 열은 이름 정렬로 되돌린다 D14), 제자리 이름 편집(F2·두 번 누르기 지연), 문맥 메뉴(26.9절 — Rename·Delete·Copy Path·Show in Folder View), 선택(단일·Ctrl·Shift).
-- 자산 목록은 키 입력마다 요소를 다시 만들지 않는다 — `TileView`·`ListView`의 행 재사용(`TableRowSource`)이다(D7).
+- **구조**(UE `SContentBrowser` 위에서 아래로):
+  - 도구 막대: "Add"(메뉴 `MenuAnchor` — "New Folder"·그 아래 자산 형식별 "Material"·"Texture"·"Level"·"Prefab"), "Import", "Save All", 뒤로·앞으로(`Common/ChevronLeft`·`ChevronRight` — D20), 경로 표시(`Breadcrumb` 26.7절), 오른쪽 끝 "Settings"(메뉴: 보기 방식 "Tiles"·"List" 라디오).
+  - 그 아래 `Splitter`(26.4절, 가로, 왼쪽 0.25): 왼쪽 원본 패널 = 폴더 `TreeView`(D7 — 루트 "All" 아래 "Content"), 오른쪽 자산 보기.
+  - 자산 보기: 위 줄 = "Filters" 버튼(메뉴 — 형식마다 체크, 모두 끄면 거르지 않음, D9) + 검색 상자(`SearchBox`, 힌트 "Search " + 지금 폴더 이름 — UE `SContentBrowser` 4939행), 가운데 = 타일(`TileView`) 또는 목록(`ListView` + `HeaderRow` Name·Type·Path), 아래 = 바닥 줄 "1 item"·"N items"·"1 item (M selected)"·"N items (M selected)"(UE `SAssetView::GetAssetCountText` 6020–6045행).
+- **자산 형식 이름은 Rocks 용어**다: Material·Texture·StaticMesh·SkeletalMesh·Level·Prefab(UE Blueprint 대응)·Sound·Curve. UE 전용 이름("Blueprint"·"Map Build Data")은 쓰지 않는다(D20). 아이콘은 형식마다 데모 아이콘이 있으면 그것, 없으면 엔진 공용 `Common/File`이다(D3).
+- **견본 데이터**: All / Content / StarterContent / {Materials(M_Brick·M_Concrete·M_Marble), Textures(T_Brick·T_Marble·T_Noise), Meshes(SM_Chair·SM_Table·SK_Mannequin), Maps(StarterMap)}, Content / Characters(BP 대신 PF_Character — Prefab), Content / Audio(S_Footstep·S_Wind), Content / Curves(C_Falloff). All은 루트로 자산이 없다.
+- **동작**:
+  - 이동: 폴더 트리 고르기·자산 보기 폴더 두 번 누르기·경로 조각 누르기·뒤로·앞으로(UE 이력 — 이동마다 앞 이력을 자른다). 지금 폴더는 트리에서 고르고 보이게 스크롤한다.
+  - 자산 보기는 지금 폴더의 하위 폴더(먼저)와 자산이다. 검색 중이면 지금 폴더와 그 아래 모든 폴더의 자산 중 이름 부분 일치(대소문자 무시)만 보인다(폴더는 숨긴다 — UE 거르기 중 폴더 숨김). 필터는 체크한 형식만이다(폴더는 거르기 중 숨긴다).
+  - 정렬: 목록 보기 열 머리(Name·Type·Path, 폴더 먼저). 타일 보기는 Name 오름차순이다 — 보기를 타일로 바꾸면 Name이 아닌 정렬은 Name 오름차순으로 되돌린다(D14).
+  - 선택: 여러 선택(Ctrl·Shift — `ListView`). 이름 편집(26.8절): F2·선택된 항목 다시 누르기·문맥 메뉴 Rename. 검사(앞뒤 공백을 자른 이름, UE `AssetViewUtils`): 폴더 빈 이름 "Please provide a name for this folder."(1190행)·형제 폴더와 겹침 "A folder already exists at this location with this name."(1560행), 자산 형제와 겹침 "An asset already exists at this location with the name '{0}'."(1519행), 자산 빈 이름 "Please provide a name for this asset."(Rocks — UE는 FName 검사라 이 문구가 따로 없다). `/`·`\`는 폴더·자산 모두 "Names cannot contain / or \."(Rocks).
+  - 문맥 메뉴(오른쪽 버튼 놓은 자리 — `OpenAt`): 자산 = "Rename"(F2)·"Delete"(Delete)·구분선·"Show in Folder View"·"Copy Reference"·"Copy File Path"(UE `AssetContextMenu` 581–773행), 폴더 = "Rename"·"Delete"·"Save All", 빈 자리 = "New Folder"와 Add 메뉴의 자산 항목.
+  - Add: 지금 폴더에 "NewFolder"(겹치면 "NewFolder1"…)·"NewMaterial"(겹치면 "NewMaterial1"…) 등을 만들고, 고른 뒤 보이게 스크롤하고 이름 편집을 시작한다. 새 자산은 저장 전 표시(이름 뒤 " *")다. Import는 지금 폴더에 Texture "NewTexture"(번호 규칙 같음)를 더한다(파일 대화상자는 견본에 없다 — 로그에 적는다). Save All은 모든 저장 전 표시를 지운다.
+  - Delete 키·메뉴: 고른 항목을 지운다. 폴더를 지우면 그 아래 전부를 지운다(UE 폴더 삭제 — 자산과 함께). 지금 폴더가 지워지면 부모로 이동한다.
+  - 두 번 누르기: 폴더면 그 폴더로 이동, 자산이면 아무것도 하지 않는다(UE는 편집기를 연다 — 견본에 편집기가 없다).
+  - 자산 목록은 키 입력마다 요소를 다시 만들지 않는다 — `TileView`·`ListView`의 행 재사용(`TableRowSource`)이다(D7).
+- **파일**(D17): `Gallery/ContentBrowser/` — `BrowserAssetType.h`(형식 표)·`BrowserItem.h`·`BrowserViewMode.h`·`BrowserSortColumn.h`·`BrowserModel.h/.cpp`·`BrowserFolderSource.h/.cpp`·`BrowserFolderRow.h/.cpp`·`BrowserAssetSource.h/.cpp`·`BrowserAssetRow.h/.cpp`(타일·목록 공용 — 칸 구성이 같고 배치만 보기 방식으로 다르다)·`BrowserView.h/.cpp`·`BrowserPage.h/.cpp`. 옛 `ContentBrowserPage.cpp`와 `ContentBrowser/` 머리 넷(AssetTile·AssetViewSurface·BrowserColumns·BrowserSplitter)은 지운다. 컬렉션 패널은 이 단계에 두지 않는다(UE에는 있다 — UW4c 뒤 견본 확장).
+- **self-test 접근자**(26.14): `BrowserView::FolderTree()`·`AssetView()`(지금 보이는 목록)·`Header()`·`Path()`(Breadcrumb)·`Search()`·`FooterText()`·`CurrentFolder()`·`Model()`·`AssetRowFor(key)`·`ContextMenu()`·`AddButton()`·`ImportButton()`·`SaveAllButton()`·`BackButton()`·`ForwardButton()`·`SetViewMode`·`SetFilter`·`Navigate`. 갤러리 창은 `GalleryWindow::ContentBrowser()`로 준다.
 
 ### 26.13 견본 공통(UW4w12)
 
