@@ -137,6 +137,8 @@ struct ObjectStats {
     // 상한을 넘어 버린 통지의 누계다(CN-D6).
     uint32 notifiedObjects = 0;
     uint32 droppedNotifications = 0;
+    // 회수 관찰 표지가 켜진 객체 수다(Docs/Design/ReclaimObserver.ko.md RO-D2).
+    uint32 reclaimWatchedObjects = 0;
 };
 
 // 성공한 한 cycle의 결과다. 시간은 실제 collector slice의 합(ns)이며 mutator 시간은 제외한다.

@@ -86,6 +86,9 @@ public:
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
     bool IsPressed() const noexcept;
+    // 마지막 활성화(누름·키 확인)를 한 사용자다(Docs/Design/UiToolkit 26.6절 — 활성화 콜백 안에서
+    // 그 사용자에게 초점·메뉴를 줄 때 쓴다). 아직 활성화된 적 없으면 0이다.
+    uint32 ActivatingUser() const noexcept;
 
     // SetForegroundColor로 정하지 않았으면(ColorSource::Style) 상태별 스타일 전경색이다.
     ColorRef GetForegroundColor() const noexcept override;
@@ -125,7 +128,7 @@ private:
     void ReleasePointer() noexcept;
     // 눌림 상태가 바뀌면 스타일 여백 + 내용 여백을 다시 정한다(UE UpdatePadding).
     void UpdatePadding() noexcept;
-    void Activate() noexcept;
+    void Activate(uint32 user) noexcept;
 
     Delegate<void()> onClicked_, onPressed_, onReleased_, onHovered_, onUnhovered_;
     ButtonClickMethod clickMethod_ = ButtonClickMethod::DownAndUp,
@@ -134,6 +137,7 @@ private:
     ButtonClickMethod activeMethod_ = ButtonClickMethod::DownAndUp;
     ButtonPressMethod activePress_ = ButtonPressMethod::DownAndUp;
     Vec2 pressOrigin_{};
+    uint32 activatingUser_ = 0;
     uint32 hoverCount_ = 0;
     bool focusable_ = true;
     ButtonStyle style_ = DefaultButtonStyle();

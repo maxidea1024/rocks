@@ -955,6 +955,29 @@ try
         int.Parse(skipSummary.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) - 1,
         "An unchanged rebuild did not skip every metadata action: " + unchanged.StdOut);
     Require(File.GetLastWriteTimeUtc(skipProbe) == skipProbeTime, "A skipped metadata module republished its generated source");
+    // 메타 보고 형식 판 2는 모듈 DAG 임계 경로를 싣는다(Docs/Design/MetaCompilerSpeed.ko.md MCS0). 모두 건너뛰면 길이는 0이고, 경로는 실행 차례로
+    // 앞선 모듈 하나다(같은 길이면 앞선 모듈).
+    var metaReport = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(reflectionOutput, "Metadata/meta-report.json")))!;
+    Require(metaReport["format"]!.GetValue<int>() == 2 && metaReport["criticalPath"]?["milliseconds"]?.GetValue<long>() == 0 &&
+        metaReport["criticalPath"]!["modules"]!.AsArray().Count == 1, "meta-report.json lacks the format 2 critical path: " + metaReport.ToJsonString());
+    // 임계 경로 계산: A→B→C(5+1+2)가 홀로 선 D(7)보다 길다. 같은 길이의 선행 모듈은 실행 차례가 앞선 쪽이다. 차례가 위상 순서가 아니면 오류다.
+    var criticalWeights = new Dictionary<string, long> { ["A"] = 5, ["B"] = 1, ["C"] = 2, ["D"] = 7 };
+    var critical = MetadataActions.CriticalPath(["A", "B", "C", "D"],
+        new Dictionary<string, IReadOnlyList<string>> { ["B"] = ["A"], ["C"] = ["B", "A"] }, name => criticalWeights[name]);
+    Require(critical.Milliseconds == 8 && string.Join(">", critical.Modules) == "A>B>C", "critical path: " + string.Join(">", critical.Modules));
+    var criticalTie = MetadataActions.CriticalPath(["A", "B", "C"], new Dictionary<string, IReadOnlyList<string>> { ["C"] = ["B", "A"] }, _ => 1);
+    Require(criticalTie.Milliseconds == 2 && string.Join(">", criticalTie.Modules) == "A>C", "critical path tie: " + string.Join(">", criticalTie.Modules));
+    bool outOfOrder = false;
+    try
+    {
+        MetadataActions.CriticalPath(["B", "A"], new Dictionary<string, IReadOnlyList<string>> { ["B"] = ["A"] }, _ => 1);
+    }
+    catch (InvalidOperationException)
+    {
+        outOfOrder = true;
+    }
+
+    Require(outOfOrder, "a dependency ordered after its consumer must be rejected");
 
     // 상위 모듈(SampleGame)이 실패하면 하위 모듈(GameCore)의 새 생성물도 게시하지 않는다.
     var coreGenerated = Path.Combine(reflectionOutput, "Generated/GameCore/Public/GameCore/CoreThing.generated.h");

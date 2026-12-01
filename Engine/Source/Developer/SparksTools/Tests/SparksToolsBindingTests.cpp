@@ -238,12 +238,16 @@ TEST(SparksBinding_EngineSchemasCompile) {
                        "&& !fixed && root != null && parent == null && parts.AliveCount() > 0 && "
                        "place.Scale.X > 0.0;\n"
                        "}\n"));
-        // 노출 함수(EI1b — SparksBinding B17)를 부른다: Result<void>·TryX → X·Pure 값·enum 인자.
-        // 상태를 바꾸는 엔진 함수는 hook 문맥에서만 부를 수 있다(S0602 — 최상위 함수는 안 된다).
+        // 노출 함수(EI1b — SparksBinding B17)를 부른다: TryX → X·Pure 값·enum 인자. 계산 속성
+        // RelativeLocation(EI1d — B37)을 읽고 대입하고 경로로 대입한다(SetRelativeLocation은 함수로
+        // 보이지 않는다). 상태를 바꾸는 엔진 함수는 hook 문맥에서만 부를 수 있다(S0602 — 최상위
+        // 함수는 안 된다).
         REQUIRE(temp.Write("Pkg/Mover.spark",
                            "class Mover : Actor {\n"
                            "    fn Move(s: SceneComponent): Result<void> {\n"
-                           "        try s.SetRelativeLocation(s.WorldLocation());\n"
+                           "        let local: vec3 = s.RelativeLocation;\n"
+                           "        s.RelativeLocation = s.WorldLocation() + local;\n"
+                           "        s.RelativeLocation.Z += 1.0;\n"
                            "        let placed: Transform = try s.WorldTransform();\n"
                            "        s.SetMobility(ComponentMobility.Movable);\n"
                            "        let shown: bool = s.IsVisible();\n"
@@ -267,6 +271,20 @@ TEST(SparksBinding_EngineSchemasCompile) {
         // 원본 파일 하나가 모듈 하나다(Probe·Mover).
         CHECK(result.output.View() == "0 errors in 2 modules\n");
         CHECK(result.error.View().IsEmpty());
+
+        // 쓰기 가능한 계산 속성의 setter는 함수로 노출하지 않는다(SL 10.3 — B37).
+        REQUIRE(temp.Write("Pkg/Mover.spark",
+                           "class Mover : Actor {\n"
+                           "    on Start() {\n"
+                           "        if (let root = RootComponent) {\n"
+                           "            _ = root.SetRelativeLocation(root.WorldLocation());\n"
+                           "        }\n"
+                           "    }\n"
+                           "}\n"));
+        BufferOutput rejected(allocator);
+        CHECK(RunCommand(allocator, platform::PhysicalFileSystem(), arguments, rejected) ==
+              ExitFailure);
+        CHECK(rejected.output.View().Contains("SetRelativeLocation"));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

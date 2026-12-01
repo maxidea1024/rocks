@@ -31,6 +31,8 @@ public:
 
     uint32 RootId() const noexcept;
     uint32 ContentId() const noexcept;
+    // 고정 폴더(All·Content)인지다 — 이름을 바꾸거나 지울 수 없다(UE 마운트 루트, 26.12절).
+    bool IsFixed(uint32 id) const noexcept;
     Span<const BrowserItem> Items() const noexcept;
     const BrowserItem* Find(uint32 id) const noexcept;
     uint32 ParentOf(uint32 id) const noexcept;

@@ -115,3 +115,14 @@ class Door : ScriptableComponent {
         Make() = Point(X: 1);
     }
 }
+
+class Hinged : ScriptableComponent {
+    @edit var Hinge: SceneComponent;
+
+    fn Move() {
+        Hinge.RelativeLocation = vec3(0.0, 0.0, 1.0);
+        Hinge.RelativeLocation.Z += 1.0;
+        Hinge.PivotOffset = vec3(0.0, 0.0, 0.0);
+        Hinge.PivotOffset.Z = 1.0;
+    }
+}

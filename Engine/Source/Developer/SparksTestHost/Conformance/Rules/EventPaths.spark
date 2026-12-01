@@ -138,3 +138,10 @@ class Mover : Actor {
         _ = amount;
     }
 }
+
+class ComputedPaths : ScriptableComponent {
+    @edit var Hinge: SceneComponent;
+
+    on Hinge.RelativeRotation.Changed() {
+    }
+}

@@ -107,6 +107,8 @@ struct CookTextureFacts {
     TextureMipLoadOptions mipLoadOptions = TextureMipLoadOptions::Default;
     TextureAvailability availability = TextureAvailability::GPU;
     bool neverStream = false;
+    // 시네마틱 mip 수다(OnlyFirstMip이 남길 mip — 12.5.1절 7 SC2).
+    int32 numCinematicMipLevels = 0;
     Guid compressionCacheId{};
     TextureSamplerSettings sampler;
     // 합성 참조 텍스처와 그 원본 bulk다(12.18 TP4 — 모드가 켜졌을 때만 뜻이 있다).
@@ -380,6 +382,51 @@ struct CookOutput {
     uint32 numSlices = 1;
 };
 
+// floor(log2(value))·ceil(log2(value))다(UE FloorLog2·CeilLogTwo — 0은 0).
+uint32 CookFloorLog2(uint32 value) noexcept {
+    uint32 log = 0;
+    for (; value > 1; value >>= 1) {
+        ++log;
+    }
+
+    return log;
+}
+
+uint32 CookCeilLog2(uint32 value) noexcept {
+    return value <= 1 ? 0 : CookFloorLog2(value - 1) + 1;
+}
+
+// OnlyFirstMip이 남길 쿠킹 mip 번호다(12.5.1절 7 SC2 — UE 쿠킹된 플랫폼의 CalculateLODBias
+// TextureLODSettings.cpp 258–331: bias = NumCinematicMipLevels, WantedMaxLOD = Clamp(Clamp(TopLOD −
+// bias, CeilLog2(MinLODSize), CeilLog2(MaxLODSize)), 0, TopLOD), 결과 bias = TopLOD − WantedMaxLOD,
+// 그 뒤 Texture2D.cpp 790 min(·, N − 1)). BC는 남긴 mip의 각 축이 블록 4 이상이 되게 더 제한한다
+// (렌더 계약 — RenderBase 6.5절, UE와 다른 점).
+uint32 CookOnlyFirstMipIndex(uint32 topX, uint32 topY, uint32 numMips, int32 cinematic,
+                             const TextureLodGroup& group, graphics::PixelFormat format) noexcept {
+    const auto clamp = [](int64 value, int64 low, int64 high) noexcept {
+        return value < low ? low : value < high ? value : high;
+    };
+    const int64 topLod = CookFloorLog2(topX > topY ? topX : topY);
+    const int64 bias = cinematic > 0 ? cinematic : 0;
+    const int64 minLod =
+        CookCeilLog2(group.minLodSize > 0 ? static_cast<uint32>(group.minLodSize) : 0);
+    const int64 maxLod =
+        CookCeilLog2(group.maxLodSize > 0 ? static_cast<uint32>(group.maxLodSize) : 0);
+    int64 wanted = clamp(topLod - bias, minLod, maxLod);
+    wanted = clamp(wanted, 0, topLod);
+    int64 index = topLod - wanted;
+    index = index < 0 ? 0 : index;
+    const int64 last = static_cast<int64>(numMips) - 1;
+    index = index < last ? index : last;
+    if (graphics::GetPixelFormatInfo(format).topLevelBlockAligned) {
+        const uint32 smaller = topX < topY ? topX : topY;
+        const int64 blockLimit = smaller >= 4 ? CookFloorLog2(smaller / 4) : 0;
+        index = index < blockLimit ? index : blockLimit;
+    }
+
+    return static_cast<uint32>(index);
+}
+
 // platformData를 채운다(12.14절 7번). 스트리밍 mip은 mip마다 bulk, 상주 꼬리는 큰 mip부터 이은
 // tail 하나다. tail은 bulk가 빌리므로 쓰기가 끝날 때까지 산다.
 Result<void> CookFillPlatformData(TexturePlatformData& data, TextureDimension dimension,
@@ -550,12 +597,34 @@ Result<void> ReadTextureNuggetHeader(Span<const uint8> bytes, TextureNuggetHeade
                            : Result<void>::Success();
 }
 
-uint32 TextureResidentTailMips(uint32 numMips, bool streaming) noexcept {
+uint32 TextureResidentTailMips(uint32 numMips, bool streaming, graphics::PixelFormat pixelFormat,
+                               uint32 topX, uint32 topY) noexcept {
     if (!streaming || numMips <= 1) {
         return numMips;
     }
 
-    return numMips < TextureMinResidentMipCount ? numMips : TextureMinResidentMipCount;
+    uint32 resident = numMips < TextureMinResidentMipCount ? numMips : TextureMinResidentMipCount;
+    if (graphics::GetPixelFormatInfo(pixelFormat).topLevelBlockAligned) {
+        if (!CookIsPowerOfTwo(topX) || !CookIsPowerOfTwo(topY)) {
+            return numMips;
+        }
+
+        // UE FloorLog2(0) = 0(블록보다 작은 축 — 이미 R = numMips에 가깝다).
+        const auto keep = [numMips](uint32 extent) noexcept {
+            uint32 log = 0;
+            for (uint32 blocks = extent / 4; blocks > 1; blocks >>= 1) {
+                ++log;
+            }
+
+            return log >= numMips ? 0u : numMips - log;
+        };
+        const uint32 byX = keep(topX);
+        const uint32 byY = keep(topY);
+        resident = byX > resident ? byX : resident;
+        resident = byY > resident ? byY : resident;
+    }
+
+    return resident;
 }
 
 TextureSamplerFilter TextureCookSamplerFilter(TextureFilter filter,
@@ -650,6 +719,7 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         facts.mipLoadOptions = texture.mipLoadOptions;
         facts.availability = texture.availability;
         facts.neverStream = texture.neverStream != 0;
+        facts.numCinematicMipLevels = texture.numCinematicMipLevels;
         facts.compressionCacheId = texture.compressionCacheId;
         facts.composite = texture.compositeTexture.Handle();
         CookSamplerAddress(texture, dimension, facts.sampler);
@@ -934,19 +1004,37 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
-    const uint32 count = static_cast<uint32>(mips.Size());
     const TextureMipLoadOptions mipLoad = facts.mipLoadOptions == TextureMipLoadOptions::Default
                                               ? group.mipLoadOptions
                                               : facts.mipLoadOptions;
+    // OnlyFirstMip(12.5.1절 7 SC2 — UE Texture2D.cpp 776–806이 로드 때 하는 일): 2의 거듭제곱인
+    // Texture2D는 쿠킹 사슬의 mip 하나(CookOnlyFirstMipIndex)만 남긴다. 2의 거듭제곱이 아니면
+    // 그대로 두고 경고다(UE TextureDerivedData.cpp 2984–2996). 다른 클래스는 효과가 없다.
+    Span<const TextureCookMip> kept = mips;
+    if (mipLoad == TextureMipLoadOptions::OnlyFirstMip &&
+        dimension == TextureDimension::Texture2D && mips.Size() > 1) {
+        if (CookIsPowerOfTwo(mips[0].sizeX) && CookIsPowerOfTwo(mips[0].sizeY)) {
+            const uint32 index = CookOnlyFirstMipIndex(
+                mips[0].sizeX, mips[0].sizeY, static_cast<uint32>(mips.Size()),
+                facts.numCinematicMipLevels, group, output.info.pixelFormat);
+            kept = mips.Slice(index, 1);
+        } else if (auto warned = CookWarn(context, AssetDiagnosticCode::OnlyFirstMipIgnored, 0);
+                   !warned) {
+            return warned;
+        }
+    }
+
+    const uint32 count = static_cast<uint32>(kept.Size());
     // 12.5.1절 3번 비스트리밍 조건이다.
     const bool streaming =
         !facts.neverStream && facts.lodGroup != TextureGroup::UI && count > 1 &&
         settings.mipGenSettings != TextureMipGenSettings::NoMipmaps && !CookIsCube(dimension) &&
-        CookIsPowerOfTwo(mips[0].sizeX) && CookIsPowerOfTwo(mips[0].sizeY) &&
-        (dimension != TextureDimension::Volume || CookIsPowerOfTwo(mips[0].sizeZ)) &&
+        CookIsPowerOfTwo(kept[0].sizeX) && CookIsPowerOfTwo(kept[0].sizeY) &&
+        (dimension != TextureDimension::Volume || CookIsPowerOfTwo(kept[0].sizeZ)) &&
         mipLoad != TextureMipLoadOptions::OnlyFirstMip &&
         facts.availability != TextureAvailability::CPU;
-    const uint32 resident = TextureResidentTailMips(count, streaming);
+    const uint32 resident = TextureResidentTailMips(count, streaming, output.info.pixelFormat,
+                                                    kept[0].sizeX, kept[0].sizeY);
 
     // 9. 쿠킹 패키지 — platformData를 채우고 쓰고, 성공·실패 모두 되돌린다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
@@ -963,8 +1051,22 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
             return CookFail(context, AssetDiagnosticCode::None, value.Error());
         }
 
-        filled = CookFillPlatformData(value.Value()->platformData, dimension, output, mips,
+        filled = CookFillPlatformData(value.Value()->platformData, dimension, output, kept,
                                       resident, facts.sampler, bulk, tail);
+        // 스트리밍 그룹 메타(12.5.1절 7 SC3 — 그룹 값 그대로).
+        TextureStreamingMeta& meta = value.Value()->platformData.streaming;
+        meta.numStreamedMips = group.numStreamedMips;
+        meta.highPriorityLoad = group.highPriorityLoad;
+        meta.lodBias = group.lodBias;
+        meta.maxLodSize = group.maxLodSize;
+        meta.lodBiasSmaller = group.lodBiasSmaller;
+        meta.lodBiasSmallest = group.lodBiasSmallest;
+        meta.maxLodSizeSmaller = group.maxLodSizeSmaller;
+        meta.maxLodSizeSmallest = group.maxLodSizeSmallest;
+        meta.maxLodSizeLow = group.maxLodSizeLow;
+        meta.maxLodSizeMedium = group.maxLodSizeMedium;
+        meta.maxLodSizeHigh = group.maxLodSizeHigh;
+        meta.maxLodSizeEpic = group.maxLodSizeEpic;
     }
 
     CookContext write = context;

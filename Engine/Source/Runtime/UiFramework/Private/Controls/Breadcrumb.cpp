@@ -145,6 +145,8 @@ Result<SharedPtr<MenuAnchor>> Breadcrumb::MakeDelimiter(usize index) noexcept {
         return Result<SharedPtr<MenuAnchor>>::Failure(ready.Error());
     }
 
+    // 구분 화살표는 Tab 정지가 아니다(누르기로만 메뉴를 연다 — 26.7절).
+    anchor.Value()->SetFocusable(false);
     return anchor;
 }
 
@@ -294,6 +296,10 @@ Button* Breadcrumb::CrumbButton(usize index) const noexcept {
     return index < crumbs_.Size() ? crumbs_[index].button.Get() : nullptr;
 }
 
+MenuAnchor* Breadcrumb::DelimiterButton(usize index) const noexcept {
+    return index < crumbs_.Size() ? crumbs_[index].delimiter.Get() : nullptr;
+}
+
 Result<SharedPtr<Element>> Breadcrumb::MakeOverflowMenu() noexcept {
     Application* app = Application::Find(*this);
     if (!app || collapsed_ == 0) {
@@ -393,6 +399,13 @@ Result<void> Breadcrumb::Arrange(const Geometry& geometry) noexcept {
     if (leadingDelimiter_) {
         arranged = place(*leading_, x, BreadcrumbDelimiterSize);
         x += BreadcrumbDelimiterSize;
+    }
+
+    // 크기 0으로 놓인 부품("…"·접힌 조각)은 초점도 받지 않는다(Tab이 보이지 않는 단추에 가지
+    // 않는다 — 26.7절). 보이기를 바꾸면 원하는 크기가 바뀌어 접기가 흔들리므로 초점만 끈다.
+    overflow_->SetFocusable(collapsed_ > 0);
+    for (usize i = 0; i < crumbs_.Size(); ++i) {
+        crumbs_[i].button->SetFocusable(i >= collapsed_);
     }
 
     if (arranged && collapsed_ > 0) {

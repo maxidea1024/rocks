@@ -117,7 +117,11 @@ private:
     void UpdateFooter() noexcept;
     void UpdateHistoryButtons() noexcept;
     void SchedulePendingRename(uint64 key, uint32 user) noexcept;
-    void RunPendingRename() noexcept;
+    // 미룬 일(다시 채운 뒤 보이기·이름 편집)을 다음 프레임에 돌리는 프레임 타이머를 건다.
+    void ScheduleDeferred() noexcept;
+    void RunDeferred() noexcept;
+    // 지워진 폴더를 이력에서 빼고 이웃한 같은 폴더를 합친다(26.12절).
+    void PruneHistory() noexcept;
     void CopyToClipboard(StringView text) noexcept;
     uint64 AssetKeyAt(Vec2 window) const noexcept;
 
@@ -159,9 +163,12 @@ private:
     bool syncingFolders_ = false;
     uint64 menuKey_ = BrowserNoItem;
     uint32 menuUser_ = 0;
+    // 미룬 일을 프레임마다 보는 타이머다(26.12절). 할 일이 없으면 놓는다.
+    SharedPtr<UiTimer> deferredTimer_;
+    Optional<uint64> pendingReveal_;
     Optional<uint64> pendingRename_;
     uint32 pendingRenameUser_ = 0;
-    SharedPtr<UiTimer> renameTimer_;
+    uint32 pendingRenameFrames_ = 0;
     bool initialized_ = false;
 };
 

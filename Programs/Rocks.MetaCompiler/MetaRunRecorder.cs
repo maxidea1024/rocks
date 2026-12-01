@@ -10,7 +10,8 @@ namespace Rocks.MetaCompiler;
 /// <list type="bullet">
 /// <item>의존 기록(<c>--dependency-record</c>): clang이 연 파일(<see cref="ClangInvocation"/>이 depfile로 받는다), clang 밖에서 내용을 읽은
 /// 파일, 디렉터리 열거와 결과, 존재 확인과 결과. 경로만 적는다 — 내용 해시는 빌드가 입력 메모로 잰다(같은 문서 2.6절).</item>
-/// <item>단계 보고(<c>--phase-report</c>): 단계별 시간, clang 실행 수와 CPU 시간, clang 자식 프로세스의 최대 working set.</item>
+/// <item>단계 보고(<c>--phase-report</c>): 단계별 시간, clang 실행 수와 CPU 시간, clang 자식 프로세스의 최대 working set, 단계 안 세부 구간 시간과
+/// 수(Docs/Design/MetaCompilerSpeed.ko.md MCS0 — AST 해석 순회별 시간, JSON 크기, 경로 정규화, clang-format 프로세스).</item>
 /// </list>
 /// 실행마다 <see cref="Begin"/>으로 만들고 비동기 흐름(<see cref="AsyncLocal{T}"/>)으로 이어진다. 같은 프로세스 안에서 여러 실행이 함께
 /// 돌아도(도구 시험) 서로 섞이지 않는다. 여러 스레드가 함께 부른다(검증 컴파일·탐침 — 스레드 안전).
@@ -20,8 +21,8 @@ internal sealed class MetaRunRecorder
     /// <summary>의존 기록 파일 형식 판이다. 바꾸면 빌드의 메타 판정이 모두 miss다.</summary>
     public const int DependencyFormat = 1;
 
-    /// <summary>단계 보고 파일 형식 판이다.</summary>
-    public const int PhaseFormat = 1;
+    /// <summary>단계 보고 파일 형식 판이다(2 — timings·counts 추가, MCS0).</summary>
+    public const int PhaseFormat = 2;
 
     private static readonly AsyncLocal<MetaRunRecorder?> CurrentRecorder = new();
 
@@ -40,6 +41,24 @@ internal sealed class MetaRunRecorder
     private readonly List<string> phaseOrder = [];
 
     private readonly Dictionary<string, TimeSpan> phases = new(StringComparer.Ordinal);
+
+    private readonly List<string> timingOrder = [];
+
+    private readonly Dictionary<string, long> timingTicks = new(StringComparer.Ordinal);
+
+    private readonly List<string> countOrder = [];
+
+    private readonly Dictionary<string, long> counts = new(StringComparer.Ordinal);
+
+    private long canonicalPathTicks;
+
+    /// <summary>
+    /// 이 실행의 경로 정규화 결과다(절대 경로 → symbolic link를 푼 경로, <see cref="CanonicalPath.Resolve(string)"/>). 키는 철자 그대로(대소문자
+    /// 구분) 비교한다 — 결과 철자가 진단·inventory에 들어가므로 다른 철자의 입력에 앞선 철자의 결과를 돌려주지 않는다.
+    /// </summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, string> CanonicalPaths { get; } = new(StringComparer.Ordinal);
+
+    private long canonicalPathResolves;
 
     private readonly Stopwatch total = Stopwatch.StartNew();
 
@@ -166,6 +185,51 @@ internal sealed class MetaRunRecorder
     }
 
     /// <summary>
+    /// 단계 안 세부 구간 시간(<see cref="Stopwatch"/> tick)을 name에 더한다(MCS0 계측 — 단계 경계가 아니라 그 안의 구간이다). 사용 예:
+    /// <c>long start = Stopwatch.GetTimestamp(); …; recorder?.AddTime("parse.visit", Stopwatch.GetTimestamp() - start)</c>.
+    /// </summary>
+    public void AddTime(string name, long ticks)
+    {
+        lock (gate)
+        {
+            if (!timingTicks.TryAdd(name, ticks))
+            {
+                timingTicks[name] += ticks;
+            }
+            else
+            {
+                timingOrder.Add(name);
+            }
+        }
+    }
+
+    /// <summary>세부 수(예: JSON 문자 수·노드 수·프로세스 수)를 name에 더한다(MCS0 계측).</summary>
+    public void AddCount(string name, long value)
+    {
+        lock (gate)
+        {
+            if (!counts.TryAdd(name, value))
+            {
+                counts[name] += value;
+            }
+            else
+            {
+                countOrder.Add(name);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 경로 정규화(<see cref="CanonicalPath.Resolve(string)"/> — 구성 요소마다 파일 시스템을 본다) 한 번의 시간을 더한다. 자주 불리므로 잠금
+    /// 없이 센다.
+    /// </summary>
+    public void AddCanonicalPathResolve(long ticks)
+    {
+        Interlocked.Add(ref canonicalPathTicks, ticks);
+        Interlocked.Increment(ref canonicalPathResolves);
+    }
+
+    /// <summary>
     /// 기록할 수 없는 실행 방식을 알린다(예: 빌드가 넘기지 않는 단독 include 탐색). 의존 기록에 이유가 적히고, 빌드는 그 기록을 저장하지
     /// 않는다 — 조용히 빈 기록을 내지 않는다.
     /// </summary>
@@ -212,7 +276,7 @@ internal sealed class MetaRunRecorder
 
     /// <summary>
     /// 단계 보고를 JSON으로 쓴다. 형식: <c>{ format, totalMilliseconds, phases{이름: 밀리초}, clangRuns, clangCpuMilliseconds,
-    /// clangPeakWorkingSetBytes }</c>. 실패한 실행에서도 쓴다(어디서 시간이 갔는지 남긴다).
+    /// clangPeakWorkingSetBytes, timings{구간: 밀리초}, counts{이름: 수} }</c>. 실패한 실행에서도 쓴다(어디서 시간이 갔는지 남긴다).
     /// </summary>
     public void WritePhaseReport(string path)
     {
@@ -226,6 +290,21 @@ internal sealed class MetaRunRecorder
                 ordered[name] = (long)phases[name].TotalMilliseconds;
             }
 
+            var timings = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (string name in timingOrder)
+            {
+                timings[name] = (long)Stopwatch.GetElapsedTime(0, timingTicks[name]).TotalMilliseconds;
+            }
+
+            timings["canonicalPath"] = (long)Stopwatch.GetElapsedTime(0, Interlocked.Read(ref canonicalPathTicks)).TotalMilliseconds;
+            var countValues = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (string name in countOrder)
+            {
+                countValues[name] = counts[name];
+            }
+
+            countValues["canonicalPath.resolves"] = Interlocked.Read(ref canonicalPathResolves);
+
             var document = new
             {
                 format = PhaseFormat,
@@ -233,7 +312,9 @@ internal sealed class MetaRunRecorder
                 phases = ordered,
                 clangRuns,
                 clangCpuMilliseconds = (long)clangCpu.TotalMilliseconds,
-                clangPeakWorkingSetBytes = clangPeakWorkingSet
+                clangPeakWorkingSetBytes = clangPeakWorkingSet,
+                timings,
+                counts = countValues
             };
             text = JsonSerializer.Serialize(document, new JsonSerializerOptions { WriteIndented = true }).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
         }

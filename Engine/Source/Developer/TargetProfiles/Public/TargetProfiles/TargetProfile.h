@@ -78,9 +78,14 @@ struct TextureLodGroup {
     ROCKS_PROPERTY() float downscale = 1.0f;
     ROCKS_PROPERTY()
     TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
-    // 계약 칸(저장·전달만 — 런타임 스트리밍 단계가 쓴다): 스트리밍 mip 수(-1 = 전부), UE 5.8 품질
-    // 등급별 상한(-1 = 없음).
+    // 런타임 스트리밍 칸(쿠킹이 플랫폼 데이터 스트리밍 메타로 옮긴다 — AssetSystem 12.5.1절 7 SC3):
+    // 스트리밍 mip 수(-1 = 전부), 장치 메모리 등급 Smaller·Smallest 값(0 이하 = 없음 — UE 기본 -1),
+    // UE 5.8 품질 등급별 상한(-1 = 없음).
     ROCKS_PROPERTY() int32 numStreamedMips = -1;
+    ROCKS_PROPERTY() int32 lodBiasSmaller = -1;
+    ROCKS_PROPERTY() int32 lodBiasSmallest = -1;
+    ROCKS_PROPERTY() int32 maxLodSizeSmaller = -1;
+    ROCKS_PROPERTY() int32 maxLodSizeSmallest = -1;
     ROCKS_PROPERTY() int32 maxLodSizeLow = -1;
     ROCKS_PROPERTY() int32 maxLodSizeMedium = -1;
     ROCKS_PROPERTY() int32 maxLodSizeHigh = -1;
@@ -242,8 +247,8 @@ enum class TargetProfileField : uint8 {
     Text,
     Id,
     BulkAlignment,
-    // 텍스처 LOD 그룹(index = 그룹 값 — Min > Max·음수 크기·음수 maxAniso·계약
-    // mipGen·OnlyFirstMip).
+    // 텍스처 LOD 그룹(index = 그룹 값 — Min > Max·음수 크기·음수 maxAniso·mipGen
+    // FromTextureGroup).
     TextureLodGroup,
     // graphicsBackends(index = 번호 — 어휘 밖·중복·상한 초과는 상한 번호).
     GraphicsBackends,

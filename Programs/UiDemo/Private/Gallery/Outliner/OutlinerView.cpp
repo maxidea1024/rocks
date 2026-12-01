@@ -26,15 +26,23 @@ namespace {
 constexpr LogCategory LogOutliner{"UiDemo.Outliner"};
 // UE SSceneOutliner 수치·문구다(26.11절).
 constexpr StringView OutlinerSearchHint = "Search...";
-constexpr float OutlinerRowHeightPx = 22.0f;
 constexpr float OutlinerEyeColumnWidth = 24.0f;
 constexpr float OutlinerTypeColumnWidth = 120.0f;
 constexpr Vec2 OutlinerSettingsIconSize{16, 16};
 constexpr Vec4 OutlinerBarPadding{4, 4, 4, 4};
 constexpr float OutlinerBarGap = 4.0f;
-constexpr VectorImageKey SettingsIcon = VectorImageKey::FromPath("Common/Settings");
-// 미룬 이름 편집 타이머 간격(초)이다 — 다음 프레임 시작에 울린다.
-constexpr double PendingRenameDelaySeconds = 0.001;
+constexpr VectorImageKey OutlinerSettingsIcon = VectorImageKey::FromPath("Common/Settings");
+// 미룬 이름 편집이 행을 기다리는 최대 프레임 수다(보이기 → 배치 → 다음 프레임이면 충분하다).
+constexpr uint32 PendingRenameMaxFrames = 3;
+
+// 실패한 결과를 원인과 함께 경고한다(버리지 않는다 — 조용한 실패 금지).
+template <typename T>
+void WarnOutlinerFailure(const Result<T>& result, StringView action) noexcept {
+    if (!result) {
+        Log::Warning(LogOutliner, "The outliner could not {Action}: {Error}", action,
+                     ErrorCodeName(result.Error()));
+    }
+}
 
 Platform DesktopClipboard() noexcept {
     return Platform{.readClipboardText = &platform::ReadClipboardText,
@@ -144,7 +152,7 @@ Result<void> OutlinerView::BuildTopBar() noexcept {
     icon.Value()->SetDesiredSize(OutlinerSettingsIconSize);
     if (ready) {
         ready = icon.Value()->SetStyleBrush(
-            StyleBrush::Svg(SettingsIcon, OutlinerSettingsIconSize, ThemeSlot::Foreground));
+            StyleBrush::Svg(OutlinerSettingsIcon, OutlinerSettingsIconSize, ThemeSlot::Foreground));
     }
 
     if (ready) {
@@ -246,7 +254,7 @@ Result<void> OutlinerView::BuildTree() noexcept {
     }
 
     TreeView& view = *tree.Value();
-    auto ready = view.SetRowHeight(OutlinerRowHeightPx);
+    auto ready = view.SetRowHeight(OutlinerRowHeight);
     if (ready) {
         ready = stack_->TryAddSlot(tree.Value(), Fill(1));
     }
@@ -371,9 +379,11 @@ void OutlinerView::CommitRename(uint64 key, StringView text, TextCommitReason re
         return;
     }
 
-    // 정렬 규칙대로 다시 놓고, 스크롤은 그대로 둔 채 그 항목이 보이게 한다(D5).
+    // 정렬 규칙대로 다시 놓고, 스크롤은 그대로 둔 채 그 항목이 보이게 한다(D5). 확정은 행 배치
+    // 중(초점 잃음)에도 오므로 보이기는 다시 채운 다음 프레임에 한다.
     RefreshTree();
-    RevealKey(key);
+    pendingReveal_ = key;
+    ScheduleDeferred();
 }
 
 void OutlinerView::BeginRename(uint32 user, bool deferred) noexcept {
@@ -399,42 +409,55 @@ void OutlinerView::BeginRename(uint32 user, bool deferred) noexcept {
 void OutlinerView::SchedulePendingRename(uint64 key, uint32 user) noexcept {
     pendingRename_ = key;
     pendingRenameUser_ = user;
-    Application* app = Application::Find(*this);
-    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
-    if (!app || !self) {
-        Log::Warning(LogOutliner, "The rename of outliner item {Key} could not be scheduled", key);
-        pendingRename_.Reset();
-        return;
-    }
-
-    auto timer = app->StartTimer(self, PendingRenameDelaySeconds,
-                                 Delegate<void()>::CreateLambda([this]() noexcept {
-                                     renameTimer_.Reset();
-                                     RunPendingRename();
-                                 }));
-    if (!timer) {
-        Log::Warning(LogOutliner, "The rename timer could not start: {Error}",
-                     ErrorCodeName(timer.Error()));
-        pendingRename_.Reset();
-        return;
-    }
-
-    renameTimer_ = Move(timer.Value());
+    pendingRenameFrames_ = 0;
+    ScheduleDeferred();
 }
 
-void OutlinerView::RunPendingRename() noexcept {
-    if (!pendingRename_) {
+void OutlinerView::ScheduleDeferred() noexcept {
+    if (deferredTimer_) {
         return;
     }
 
-    const uint64 key = *pendingRename_;
-    pendingRename_.Reset();
-    if (OutlinerRow* row = RowFor(key)) {
-        row->Label()->EnterEditingMode(pendingRenameUser_);
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    auto timer = app && self
+                     ? app->StartFrameTimer(self, Delegate<void(double)>::CreateLambda(
+                                                      [this](double) noexcept { RunDeferred(); }))
+                     : Result<SharedPtr<UiTimer>>::Failure(ErrorCode::NotReady);
+    if (!timer) {
+        Log::Warning(LogOutliner, "The deferred outliner work could not be scheduled: {Error}",
+                     ErrorCodeName(timer.Error()));
+        pendingReveal_.Reset();
+        pendingRename_.Reset();
         return;
     }
 
-    Log::Warning(LogOutliner, "Outliner item {Key} has no visible row to rename", key);
+    deferredTimer_ = Move(timer.Value());
+}
+
+void OutlinerView::RunDeferred() noexcept {
+    if (pendingReveal_) {
+        const uint64 key = *pendingReveal_;
+        pendingReveal_.Reset();
+        RevealKey(key);
+    }
+
+    if (pendingRename_) {
+        // 행은 다시 채운 뒤의 배치에서 생긴다 — 그때까지 프레임마다 본다.
+        OutlinerRow* row = tree_ && !tree_->IsRefreshPending() ? RowFor(*pendingRename_) : nullptr;
+        if (row) {
+            pendingRename_.Reset();
+            row->Label()->EnterEditingMode(pendingRenameUser_);
+        } else if (++pendingRenameFrames_ > PendingRenameMaxFrames) {
+            Log::Warning(LogOutliner, "Outliner item {Key} has no visible row to rename",
+                         *pendingRename_);
+            pendingRename_.Reset();
+        }
+    }
+
+    if (!pendingReveal_ && !pendingRename_) {
+        deferredTimer_.Reset();
+    }
 }
 
 void OutlinerView::DeleteSelection() noexcept {
@@ -463,19 +486,14 @@ void OutlinerView::DeleteSelection() noexcept {
     RefreshTree();
 }
 
-void OutlinerView::CreateFolder(uint32 user) noexcept {
+void OutlinerView::CreateFolder(uint64 target, uint32 user) noexcept {
     if (!tree_) {
         return;
     }
 
-    uint32 parent = model_.WorldId();
-    if (tree_->SelectedKeys().Size() == 1) {
-        const OutlinerItem* selected = model_.Find(static_cast<uint32>(tree_->SelectedKeys()[0]));
-        if (selected && selected->kind != OutlinerItemKind::Actor) {
-            parent = selected->id;
-        }
-    }
-
+    const OutlinerItem* owner = model_.Find(static_cast<uint32>(target));
+    const uint32 parent =
+        owner && owner->kind != OutlinerItemKind::Actor ? owner->id : model_.WorldId();
     auto folder = model_.AddFolder(parent);
     if (!folder) {
         Log::Warning(LogOutliner, "A folder could not be created: {Error}",
@@ -483,10 +501,10 @@ void OutlinerView::CreateFolder(uint32 user) noexcept {
         return;
     }
 
-    (void)tree_->SetExpanded(parent, true);
+    WarnOutlinerFailure(tree_->SetExpanded(parent, true), "expand the new folder's parent");
     RefreshTree();
     tree_->ClearSelection();
-    (void)tree_->SetItemSelection(folder.Value(), true);
+    WarnOutlinerFailure(tree_->SetItemSelection(folder.Value(), true), "select the new folder");
     RevealKey(folder.Value());
     // 새 폴더는 바로 이름 편집이다(UE FCreateFolder) — 행은 다음 배치에서 생긴다.
     SchedulePendingRename(folder.Value(), user);
@@ -515,13 +533,14 @@ Result<SharedPtr<Element>> OutlinerView::MakeContextMenu() noexcept {
     const uint64 key = menuKey_;
     OutlinerView* self = this;
     // 항목마다 새 동작을 만든다(Delegate는 항목이 가진다).
-    const auto createFolder = [self, user]() noexcept {
+    const auto createFolder = [self, key, user]() noexcept {
         return Delegate<void()>::CreateLambda(
-            [self, user]() noexcept { self->CreateFolder(user); });
+            [self, key, user]() noexcept { self->CreateFolder(key, user); });
     };
     const auto expandAll = [self]() noexcept {
-        return Delegate<void()>::CreateLambda(
-            [self]() noexcept { (void)self->tree_->ExpandAll(); });
+        return Delegate<void()>::CreateLambda([self]() noexcept {
+            WarnOutlinerFailure(self->tree_->ExpandAll(), "expand all items");
+        });
     };
     const auto collapseAll = [self]() noexcept {
         return Delegate<void()>::CreateLambda([self]() noexcept { self->tree_->CollapseAll(); });
@@ -584,8 +603,10 @@ Result<SharedPtr<Element>> OutlinerView::MakeSettingsMenu() noexcept {
     menu.AddEntry("Show Type Column",
                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                        HeaderRow& header = *self->header_;
-                       (void)header.SetColumnVisible(OutlinerTypeColumn,
-                                                     !header.IsColumnVisible(OutlinerTypeColumn));
+                       WarnOutlinerFailure(
+                           header.SetColumnVisible(OutlinerTypeColumn,
+                                                   !header.IsColumnVisible(OutlinerTypeColumn)),
+                           "toggle the type column");
                    }),
                    .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
                        return self->header_->IsColumnVisible(OutlinerTypeColumn);
@@ -624,15 +645,15 @@ void OutlinerView::ApplyFilter(StringView query) noexcept {
 
     RefreshTree();
     if (model_.IsFiltering()) {
-        (void)tree_->ExpandAll();
+        WarnOutlinerFailure(tree_->ExpandAll(), "expand the filtered items");
     } else if (wasFiltering) {
         tree_->CollapseAll();
         for (const uint64 key : expandedBeforeFilter_) {
-            (void)tree_->SetExpanded(key, true);
+            WarnOutlinerFailure(tree_->SetExpanded(key, true), "restore an expanded item");
         }
     }
 
-    (void)tree_->SetScrollOffset(0);
+    WarnOutlinerFailure(tree_->SetScrollOffset(0), "scroll to the top");
 }
 
 void OutlinerView::ApplySort(usize column, ColumnSortMode mode) noexcept {
@@ -643,18 +664,25 @@ void OutlinerView::ApplySort(usize column, ColumnSortMode mode) noexcept {
     const OutlinerSortColumn sortColumn =
         column == OutlinerTypeColumn ? OutlinerSortColumn::Type : OutlinerSortColumn::Label;
     model_.SetSort(true, sortColumn, mode != ColumnSortMode::Descending);
-    (void)header_->SetSortMode(OutlinerLabelColumn,
-                               column == OutlinerLabelColumn ? mode : ColumnSortMode::None);
-    (void)header_->SetSortMode(OutlinerTypeColumn,
-                               column == OutlinerTypeColumn ? mode : ColumnSortMode::None);
+    WarnOutlinerFailure(header_->SetSortMode(OutlinerLabelColumn, column == OutlinerLabelColumn
+                                                                      ? mode
+                                                                      : ColumnSortMode::None),
+                        "show the label sort");
+    WarnOutlinerFailure(header_->SetSortMode(OutlinerTypeColumn, column == OutlinerTypeColumn
+                                                                     ? mode
+                                                                     : ColumnSortMode::None),
+                        "show the type sort");
     RefreshTree();
 }
 
 void OutlinerView::SetSortByName(bool enabled) noexcept {
     model_.SetSort(enabled, OutlinerSortColumn::Label, true);
-    (void)header_->SetSortMode(OutlinerLabelColumn,
-                               enabled ? ColumnSortMode::Ascending : ColumnSortMode::None);
-    (void)header_->SetSortMode(OutlinerTypeColumn, ColumnSortMode::None);
+    WarnOutlinerFailure(header_->SetSortMode(OutlinerLabelColumn, enabled
+                                                                      ? ColumnSortMode::Ascending
+                                                                      : ColumnSortMode::None),
+                        "show the label sort");
+    WarnOutlinerFailure(header_->SetSortMode(OutlinerTypeColumn, ColumnSortMode::None),
+                        "clear the type sort");
     RefreshTree();
 }
 
@@ -671,8 +699,9 @@ void OutlinerView::RevealKey(uint64 key) noexcept {
         return;
     }
 
+    // 거른 목록에 없거나 접힌 폴더 아래면 보일 행이 없다 — 실패가 아니다.
     if (auto found = tree_->FindIndex(key)) {
-        (void)tree_->ScrollIndexIntoView(found.Value());
+        WarnOutlinerFailure(tree_->ScrollIndexIntoView(found.Value()), "scroll to an item");
     }
 }
 
@@ -732,17 +761,21 @@ KeyReply OutlinerView::OnKeyEvent(const KeyEvent& key) noexcept {
 }
 
 PointerReply OutlinerView::OnPointerEvent(const PointerEvent& event) noexcept {
-    if (event.source != PointerSource::Mouse || event.button != input::MouseButton::Right ||
-        (event.type != PointerEventType::Down && event.type != PointerEventType::Up)) {
+    // 문맥 메뉴는 트리 영역(행·빈 자리)에서만 연다 — 검색 줄·열 머리·바닥 줄은 제 메뉴가 있다(UE
+    // SSceneOutliner OnContextMenuOpening이 트리에 걸린다).
+    if (!tree_ || event.source != PointerSource::Mouse ||
+        event.button != input::MouseButton::Right ||
+        (event.type != PointerEventType::Down && event.type != PointerEventType::Up) ||
+        !tree_->GetGeometry().Contains(event.position)) {
         return Element::OnPointerEvent(event);
     }
 
     if (event.type == PointerEventType::Up) {
         // 누른 항목이 선택돼 있지 않으면 그것만 고른다(UE 오른쪽 누름 선택).
         const uint64 key = RowKeyAt(event.position);
-        if (key != OutlinerNoItem && tree_ && !tree_->IsSelected(key)) {
+        if (key != OutlinerNoItem && !tree_->IsSelected(key)) {
             tree_->ClearSelection();
-            (void)tree_->SetItemSelection(key, true);
+            WarnOutlinerFailure(tree_->SetItemSelection(key, true), "select the pressed item");
         }
 
         AffineTransform2D inverse;

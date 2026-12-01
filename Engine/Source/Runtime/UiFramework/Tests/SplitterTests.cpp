@@ -139,6 +139,19 @@ TEST(UiFramework_SplitterDragsHandlesInEachResizeMode) {
         CHECK(SplitterNear(split.SlotLength(2), 197.5f));
         bench.Pointer(PointerEventType::Up, 121);
         CHECK(!split.IsResizing() && finished == 1);
+        // 배치를 끼우지 않은 끌기(capture 유지)를 놓으면 놓은 자리의 손잡이로 올림 표시를 다시
+        // 정한다(위 Layout은 루트를 다시 붙여 capture를 풀었다).
+        bench.Pointer(PointerEventType::Down, 121);
+        REQUIRE(split.IsResizing());
+        bench.Pointer(PointerEventType::Up, 121);
+        CHECK(!split.IsResizing() && finished == 2);
+        CHECK(split.HoveredHandle() && split.HoveredHandle().Value() == 0);
+        // 취소도 끌기를 끝내고 끝 콜백을 한 번 부른다(capture를 놓고 올림 표시는 지운다).
+        bench.Pointer(PointerEventType::Down, 121);
+        REQUIRE(split.IsResizing());
+        bench.Pointer(PointerEventType::Cancel, 121);
+        CHECK(!split.IsResizing() && finished == 3 && !split.HoveredHandle());
+        CHECK(!bench.app.HasAnyPointerCapture());
         bench.app.SetRoot({});
     }
 

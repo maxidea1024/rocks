@@ -255,6 +255,8 @@ TEST(UiFramework_InlineEditableTextFocusLossCommitsOrCancelsAndEscapeReverts) {
     CHECK(bench.committed.View() == "Light" && bench.reason == TextCommitReason::FocusLost);
     CHECK(text.Box()->Editor().GetText() == "Light");
     CHECK(!text.Box()->HasError());
+    // 초점 잃음으로 끝나면 초점을 되돌리지 않는다(이미 다른 곳으로 옮겨 갔다).
+    CHECK(!bench.app.GetFocus(0));
     // Esc는 되돌리고 원래 글자로 Cleared를 알린 뒤 초점을 돌려준다.
     bench.ClearEvents();
     REQUIRE(bench.app.SetFocus(0, text));
@@ -300,15 +302,34 @@ TEST(UiFramework_InlineEditableTextDelaysEnterOnSelectedClickAndCancels) {
     CHECK(!text.HasPendingEnter());
     bench.Frame(0.6);
     CHECK(!text.IsInEditMode());
-    // 끌기 시작(5 px 넘게 움직임)도 취소한다.
+    // 놓은 뒤 지나가는 이동은 예약을 그대로 둔다(끌기가 아니다).
     bench.Click(bench.Center());
     REQUIRE(text.HasPendingEnter());
-    (void)bench.app.RoutePointer(
-        {.type = PointerEventType::Move, .position = bench.Center() + Vec2{2, 0}});
+    REQUIRE(bench.app.RoutePointer(
+        {.type = PointerEventType::Move, .position = bench.Center() + Vec2{8, 0}}));
     CHECK(text.HasPendingEnter());
-    (void)bench.app.RoutePointer(
-        {.type = PointerEventType::Move, .position = bench.Center() + Vec2{8, 0}});
+    bench.Frame(0.6);
+    CHECK(text.IsInEditMode());
+    bench.Key(input::Key::Escape);
+    REQUIRE(!text.IsInEditMode());
+    // 누른 채 끌기 시작(5 px 넘게 움직임)은 취소한다(UE OnDragOver).
+    REQUIRE(bench.app.RoutePointer({.type = PointerEventType::Down, .position = bench.Center()}));
+    REQUIRE(text.HasPendingEnter());
+    REQUIRE(bench.app.RoutePointer(
+        {.type = PointerEventType::Move, .position = bench.Center() + Vec2{2, 0}}));
+    CHECK(text.HasPendingEnter());
+    REQUIRE(bench.app.RoutePointer(
+        {.type = PointerEventType::Move, .position = bench.Center() + Vec2{8, 0}}));
     CHECK(!text.HasPendingEnter());
+    REQUIRE(bench.app.RoutePointer(
+        {.type = PointerEventType::Up, .position = bench.Center() + Vec2{8, 0}}));
+    // 행이 다른 항목에 다시 묶이면 예약을 버린다(CancelPendingEnter).
+    bench.Click(bench.Center());
+    REQUIRE(text.HasPendingEnter());
+    text.CancelPendingEnter();
+    CHECK(!text.HasPendingEnter());
+    bench.Frame(0.6);
+    CHECK(!text.IsInEditMode());
     // Ctrl을 누른 채 누르면 예약하지 않는다(다중 선택 토글).
     (void)bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
     bench.Click(bench.Center());

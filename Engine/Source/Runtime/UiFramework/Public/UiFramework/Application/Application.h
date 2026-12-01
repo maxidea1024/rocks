@@ -187,6 +187,11 @@ public:
     // 어느 사용자·포인터든 살아 있는 capture가 있는지다(UE FSlateApplication::HasAnyMouseCaptor —
     // 끄는 중에는 제자리 편집을 시작하지 않는다, Docs/Design/UiToolkit 26.8절).
     bool HasAnyPointerCapture() const noexcept;
+    // 이 Application으로 온 마지막 이벤트 기준으로 그 포인터의 button이 눌려 있는지다(Down에서
+    // 켜고 Up·Cancel에서 끈다 — capture가 다른 요소에 있어도 안다, Docs/Design/UiToolkit 26.8절
+    // 제자리 편집의 "누른 채 끌기"). 창 밖에서 놓아 Up이 오지 않으면 다음 Down·Up까지 남는다.
+    bool IsPointerButtonDown(PointerSource source, uint32 user, uint32 pointer,
+                             input::MouseButton button) const noexcept;
     // target이 쥔 capture를 모두 푼다(UE FReply::ReleaseMouseCapture — 끄는 중 Esc 등). 잠근 커서는
     // 되돌리고 target에 OnPointerCaptureLost를 보낸다.
     void ReleasePointerCaptures(const Element& target) noexcept;
@@ -460,6 +465,15 @@ private:
     Array<Hover> hover_;
     uint64 hoverVersion_ = 0;
     Array<Capture> captures_;
+    // 눌린 포인터 단추다(IsPointerButtonDown). 단추는 비트 묶음(1 << MouseButton)이다.
+    struct PointerButtons {
+        PointerSource source;
+        uint32 userId;
+        uint32 pointerId;
+        uint32 mask;
+    };
+    void TrackPointerButtons(const PointerEvent& event) noexcept;
+    Array<PointerButtons> pointerButtons_;
     Array<Focus> focus_;
     struct UserModifiers {
         uint32 userId;

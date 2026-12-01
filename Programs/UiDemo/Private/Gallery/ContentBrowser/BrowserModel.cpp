@@ -10,7 +10,8 @@ namespace {
 constexpr StringView FolderBlankError = "Please provide a name for this folder.";
 constexpr StringView AssetBlankError = "Please provide a name for this asset.";
 constexpr StringView SeparatorError = "Names cannot contain / or \\.";
-constexpr StringView FolderExistsError = "A folder already exists at this location with this name.";
+constexpr StringView BrowserFolderExistsError =
+    "A folder already exists at this location with this name.";
 constexpr StringView RootLabel = "All";
 constexpr StringView ContentLabel = "Content";
 // Content 폴더의 마운트 경로다(UE /Game).
@@ -114,6 +115,10 @@ Result<void> BrowserModel::Seed() noexcept {
 
 uint32 BrowserModel::RootId() const noexcept {
     return items_.IsEmpty() ? BrowserNoItem : items_[0].id;
+}
+
+bool BrowserModel::IsFixed(uint32 id) const noexcept {
+    return id == RootId() || id == ContentId();
 }
 
 uint32 BrowserModel::ContentId() const noexcept {
@@ -342,14 +347,14 @@ StringView BrowserModel::ValidateName(uint32 id, StringView name,
     }
 
     if (item->folder) {
-        return FolderExistsError;
+        return BrowserFolderExistsError;
     }
 
     // UE AssetViewUtils 1519행 무늬다.
     scratch.Clear();
     if (!scratch.TryAppendFormat("An asset already exists at this location with the name '{}'.",
                                  trimmed)) {
-        return FolderExistsError;
+        return BrowserFolderExistsError;
     }
 
     return scratch.View();
@@ -358,8 +363,7 @@ StringView BrowserModel::ValidateName(uint32 id, StringView name,
 Result<void> BrowserModel::Rename(uint32 id, StringView name) noexcept {
     StringBuilder<> scratch(allocator_);
     BrowserItem* item = FindMutable(id);
-    if (!item || item->id == RootId() || item->id == ContentId() ||
-        !ValidateName(id, name, scratch).IsEmpty()) {
+    if (!item || IsFixed(item->id) || !ValidateName(id, name, scratch).IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -396,7 +400,7 @@ Result<uint32> BrowserModel::Create(uint32 folder, const BrowserAssetType& type)
 }
 
 Result<void> BrowserModel::Remove(uint32 id) noexcept {
-    if (id == RootId() || id == ContentId() || !Find(id)) {
+    if (IsFixed(id) || !Find(id)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

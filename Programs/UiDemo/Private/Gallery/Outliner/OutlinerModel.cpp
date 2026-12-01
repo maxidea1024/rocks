@@ -11,7 +11,8 @@ namespace {
 // UE 이름 검사 문구다(SceneOutlinerHelpers.cpp 238·259·277행).
 constexpr StringView BlankNameError = "Names cannot be left blank";
 constexpr StringView FolderSlashError = "Folder names cannot contain / or \\.";
-constexpr StringView FolderExistsError = "A folder with this name already exists at this level";
+constexpr StringView OutlinerFolderExistsError =
+    "A folder with this name already exists at this level";
 // UE FActorFolders::GetDefaultFolderName 무늬("NewFolder{0}", 1부터)다.
 constexpr StringView NewFolderStem = "NewFolder";
 constexpr uint32 FirstNewFolderSuffix = 1;
@@ -269,8 +270,8 @@ StringView OutlinerModel::ValidateName(uint32 id, StringView name) const noexcep
 
     for (const OutlinerItem& item : items_) {
         if (item.id != id && item.parent == self->parent && item.kind == OutlinerItemKind::Folder &&
-            item.label.View() == trimmed) {
-            return FolderExistsError;
+            CompareNamesNoCase(item.label.View(), trimmed) == 0) {
+            return OutlinerFolderExistsError;
         }
     }
 
@@ -307,7 +308,7 @@ Result<uint32> OutlinerModel::AddFolder(uint32 parent) noexcept {
         bool taken = false;
         for (const OutlinerItem& item : items_) {
             taken = taken || (item.parent == parent && item.kind == OutlinerItemKind::Folder &&
-                              item.label.View() == name.View());
+                              CompareNamesNoCase(item.label.View(), name.View()) == 0);
         }
 
         if (!taken) {
