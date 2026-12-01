@@ -69,8 +69,10 @@ Result<void> FindBoundaries(TextBoundaryKind kind, StringView utf8, StringView c
     return result;
 }
 
-Result<void> ResolveBidi(StringView utf8, TextBaseDirection base, Array<BidiRun>& out) noexcept {
+Result<void> ResolveBidi(StringView utf8, TextBaseDirection base, Array<BidiRun>& out,
+                         bool& rightToLeft) noexcept {
     out.Clear();
+    rightToLeft = base == TextBaseDirection::RightToLeft;
     if (!utf8.ValidateUtf8()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -128,6 +130,11 @@ Result<void> ResolveBidi(StringView utf8, TextBaseDirection base, Array<BidiRun>
                                                                       : UBIDI_DEFAULT_LTR;
     ubidi_setPara(bidi, units.Data(), static_cast<int32_t>(units.Size()), level, nullptr, &status);
     const int32_t runCount = U_SUCCESS(status) ? ubidi_countRuns(bidi, &status) : 0;
+    // 문단 기본 수준이 홀수면 RTL 문단이다(Auto는 첫 강한 문자 — UBIDI_DEFAULT_LTR).
+    if (U_SUCCESS(status)) {
+        rightToLeft = (ubidi_getParaLevel(bidi) & 1) != 0;
+    }
+
     Result<void> result = U_SUCCESS(status) ? Result<void>::Success()
                                             : Result<void>::Failure(ErrorCode::InvalidArgument);
     for (int32_t run = 0; result && run < runCount; ++run) {

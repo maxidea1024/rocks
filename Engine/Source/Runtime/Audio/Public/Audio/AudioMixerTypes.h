@@ -141,6 +141,13 @@ struct AudioVoiceRoute {
     AudioVoiceSend sends[MaxVoiceSends] = {};
 };
 
+// 버스 하나의 meter다(3.49.3절 — 마지막 ResetBusMeters 이후 처리한 블록의 출력 y에 대해 peak =
+// max |y|, rms = √(모든 채널·frame 표본의 평균 제곱)). 건너뛴 칸은 누적을 그대로 둔다.
+struct AudioBusMeter {
+    float peak = 0.0f;
+    float rms = 0.0f;
+};
+
 // 버스 파라미터다(선형, [0, MaxBusGain] — 3.45.3절). 버스 출력 = output × (wet 경로 + dry × 입력).
 // wet은 효과 체인(AU7g)이 있을 때만 건다.
 struct AudioBusParams {

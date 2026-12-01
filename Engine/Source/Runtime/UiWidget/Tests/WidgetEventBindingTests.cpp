@@ -1,13 +1,13 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/CheckBoxWidget.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/Widget.generated.h>
-#include <UiWidget/WidgetAsset.generated.h>
-#include <UiWidget/WidgetEventCatalog.h>
-#include <UiWidget/WidgetEventIds.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Controls/CheckBoxWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/Core/WidgetAsset.generated.h>
+#include <UiWidget/Binding/WidgetEventCatalog.h>
+#include <UiWidget/Binding/WidgetEventIds.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

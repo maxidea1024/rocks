@@ -170,6 +170,36 @@ public:
     // 블록 끝에 게시한다 — 버스 꼬리 수명, 3.47.6절). 다른 generation이면 false다.
     bool IsBusTailSilent(AudioBusHandle bus) const noexcept;
 
+    // --- 제어 쪽: 진단(3.49절) ---
+
+    // 버스 meter를 켜고 끈다(기본 꺼짐 — 켜면 RT가 처리한 칸마다 블록을 한 번 더 훑는다, 3.49.3절).
+    void SetBusMetering(bool enabled) noexcept;
+    // 그 버스 칸의 meter다: 마지막 ResetBusMeters 이후 처리한 블록의 최대 peak와 RMS(RT가 relaxed로
+    // 게시 — 진단용, 값 둘이 다른 블록일 수 있다). 다른 generation·잡지 않은 칸은 0이다. 끄면 더
+    // 누적하지 않고 마지막 게시 값이 남는다.
+    // Master는 MasterBus()이고 limiter 앞 합이다.
+    AudioBusMeter BusMeter(AudioBusHandle bus) const noexcept;
+    // meter 누적을 새로 시작하게 한다(RT가 다음 블록에 0부터 다시 쌓는다 — 제어 쪽이 읽은 뒤).
+    void ResetBusMeters() noexcept;
+
+    // 최종 출력(limiter·clip 뒤 interleaved)을 samples에 이어 쓰기 시작한다(3.49.4절). samples는
+    // CaptureSamplesWritten이 sampleCount가 될 때까지(또는 RT가 멈춘 뒤까지) 살아 있어야 한다.
+    // sampleCount가 0이거나 출력 채널의 배수가 아니면 InvalidArgument, 진행 중 캡처가 있으면
+    // Busy다.
+    Result<void> StartCapture(float* samples, usize sampleCount) noexcept;
+    // 지금 캡처에 RT가 쓴 표본 수다(acquire — 그만큼은 읽어도 된다). 캡처가 없으면 0이다.
+    usize CaptureSamplesWritten() const noexcept;
+    // 시작한 캡처가 아직 다 차지 않았는지다(중단한 캡처는 거짓).
+    bool IsCaptureActive() const noexcept;
+    // 진행 중 캡처를 일찍 끝낸다(3.49.4절 중단): 지금까지 RT가 쓴 표본 수(acquire — 블록 단위라
+    // 채널의 배수)를 돌려주고 빈 캡처를 새 serial로 게시한다. RT는 그 serial을 채택한 뒤 앞 버퍼를
+    // 보지 않으므로, 호출자는 IsCaptureReleased가 참이 될 때까지 버퍼를 살려 둔다. 진행 중 캡처가
+    // 없으면(다 찼거나 시작하지 않음) NotFound다.
+    Result<usize> StopCapture() noexcept;
+    // 마지막 StartCapture·StopCapture를 RT가 채택했는지다(acquire — 참이면 RT는 그 앞의 버퍼를 더
+    // 보지 않는다). 캡처를 한 번도 시작하지 않았으면 참이다.
+    bool IsCaptureReleased() const noexcept;
+
     // RT가 마지막으로 채택한 plan 일련번호다(ACK). 처음 plan(Master 하나)은 1이다.
     uint64 AdoptedPlanSerial() const noexcept;
 
@@ -565,6 +595,8 @@ private:
     PlanarConstView RunChain(const PlanChain& chain, const BusPlan& plan, const PlanarView& x,
                              bool& processed) noexcept;
     void PublishBusTail(uint32 slot, const BusPlan& plan, RtBus& bus) noexcept;
+    void PublishBusMeter(uint32 slot, const RtBus& bus, const PlanarView* output) noexcept;
+    void WriteCapture(Span<const float> interleaved) noexcept;
 
     AudioMixerConfig config_;
     // 제어 스레드 상태.
@@ -591,6 +623,29 @@ private:
     Array<SharedEffect> sharedEffects_;
     // 칸마다 꼬리 word {generation:31, 무음:1}이다(RT → 제어).
     Array<uint32> busTailWords_;
+    // 버스 meter(칸마다 generation·peak bits·rms bits — relaxed, 3.49.3절)다.
+    static constexpr usize BusMeterWordCount = 3;
+    Array<uint32> busMeterWords_;
+    // meter 켜기·누적 epoch(제어 쪽이 올림)와 RT 누적(칸마다 최대 peak·제곱합·frame 수)이다.
+    uint32 busMetering_ = 0;
+    uint64 busMeterEpoch_ = 0;
+    uint64 rtMeterEpoch_ = 0;
+    Array<float> rtMeterPeak_;
+    Array<double> rtMeterSquares_;
+    Array<uint64> rtMeterFrames_;
+    // 캡처(3.49.4절): 제어 쪽이 주소·용량을 쓰고 serial을 release로 올린다. RT는 serial을 보고
+    // 채택해 ack를 쓰고 쓴 수를 release로 게시한다.
+    uint64 captureAddress_ = 0;
+    uint64 captureCapacity_ = 0;
+    uint64 captureSerial_ = 0;
+    uint64 captureAck_ = 0;
+    uint64 captureWritten_ = 0;
+    uint64 controlCaptureSerial_ = 0;
+    usize controlCaptureCapacity_ = 0;
+    uint64 rtCaptureSerial_ = 0;
+    float* rtCaptureData_ = nullptr;
+    usize rtCaptureCapacity_ = 0;
+    usize rtCaptureWritten_ = 0;
     Array<BusPlan> plans_;
     // 게시한 plan {일련번호:56, 버퍼 색인:8}이다(제어 → RT).
     uint64 planWord_ = 0;

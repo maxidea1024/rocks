@@ -1,7 +1,7 @@
 #pragma once
 #include <Core/Text/Name.h>
 #include <UiFramework/Controls/Button.h>
-#include <UiWidget/WidgetSwitcherWidget.h>
+#include <UiWidget/Layout/WidgetSwitcherWidget.h>
 
 namespace rocks::ui {
 

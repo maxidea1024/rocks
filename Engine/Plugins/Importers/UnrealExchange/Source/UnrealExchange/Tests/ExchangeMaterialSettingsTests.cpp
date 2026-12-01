@@ -402,12 +402,21 @@ TEST(UnrealExchange_MaterialSettingsEnumValues) {
         constexpr auto location = [](const Traits& traits) noexcept {
             return static_cast<uint32>(traits.postProcess.location);
         };
+        constexpr auto shading = [](const Traits& traits) noexcept {
+            return static_cast<uint32>(traits.shadingModel);
+        };
         using material::BlendableLocation;
         using material::MaterialShadingRate;
         using material::PixelDepthOffsetMode;
         using material::RefractionMethod;
+        using material::ShadingModelPreset;
         using material::TranslucencyPass;
         const Case cases[] = {
+            {"ShadingModel", "MSM_Unlit", static_cast<uint32>(ShadingModelPreset::Unlit), shading},
+            {"ShadingModel", "MSM_ClearCoat", static_cast<uint32>(ShadingModelPreset::ClearCoat),
+             shading},
+            {"ShadingModel", "MSM_FromMaterialExpression",
+             static_cast<uint32>(ShadingModelPreset::FromMaterialExpression), shading},
             {"MaterialDomain", "MD_Surface", static_cast<uint32>(MaterialDomain::Surface), domain},
             {"MaterialDomain", "MD_DeferredDecal",
              static_cast<uint32>(MaterialDomain::DeferredDecal), domain},

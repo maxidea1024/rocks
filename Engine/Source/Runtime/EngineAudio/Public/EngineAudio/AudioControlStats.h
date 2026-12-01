@@ -85,6 +85,13 @@ struct AudioControlStats {
     uint64 reverbZoneId = 0;
 };
 
+// 버스 meter 한 줄이다(3.49.3절 — key 0은 Master, 값은 지난 묶음 이후 최대 peak·RMS 선형).
+struct AudioBusMeterSample {
+    uint64 key = 0;
+    float peak = 0.0f;
+    float rms = 0.0f;
+};
+
 // sidecar 청크 캐시 계수다(Docs/Design/AudioSystem 3.46.9절 —
 // AudioEngineSubsystem::ChunkCacheStats).
 struct AudioChunkCacheStats {

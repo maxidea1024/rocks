@@ -1,5 +1,5 @@
 #pragma once
-#include <UiWidget/ContentWidget.h>
+#include <UiWidget/Core/ContentWidget.h>
 #include <UiScreens/ScreenDeviceState.h>
 
 namespace rocks::ui {

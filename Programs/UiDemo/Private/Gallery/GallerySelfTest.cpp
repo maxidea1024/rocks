@@ -4,7 +4,10 @@
 #include "ContentBrowser/BrowserView.h"
 #include "Outliner/OutlinerRow.h"
 #include "Outliner/OutlinerView.h"
+#include "RichText/GalleryRichTextSamples.h"
 
+#include <PlatformWindow/Clipboard.h>
+#include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
 #include <Core/ScopeExit.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -89,7 +92,52 @@ enum Failure : int {
     BrowserTileRenameFailed = 208,
     BrowserHeaderFailed = 210,
     BrowserContextPositionFailed = 212,
-    BrowserFolderRowFailed = 215
+    BrowserFolderRowFailed = 215,
+    RichTextBaselineFailed = 220,
+    RichTextElementFailed = 221,
+    RichTextIconFailed = 222,
+    RichTextLinkHoverFailed = 223,
+    RichTextLinkCallbackFailed = 224,
+    RichTextLinkServiceFailed = 225,
+    RichTextLinkFocusFailed = 226,
+    RichTextSelectionDragFailed = 227,
+    RichTextSelectionCopyFailed = 228,
+    RichTextSelectionEscapeFailed = 229
+};
+
+// 선택 견본 복사를 받는 가짜 클립보드다(self-test는 OS 클립보드를 건드리지 않는다 — 함수 포인터라
+// 캡처가 없다).
+constexpr usize SelfTestClipboardBytes = 512;
+char SelfTestClipboard[SelfTestClipboardBytes] = {};
+usize SelfTestClipboardLength = 0;
+
+Result<void> SelfTestWriteClipboard(StringView text) noexcept {
+    if (text.ByteCount() > SelfTestClipboardBytes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (usize i = 0; i < text.ByteCount(); ++i) {
+        SelfTestClipboard[i] = text.Data()[i];
+    }
+
+    SelfTestClipboardLength = text.ByteCount();
+    return Result<void>::Success();
+}
+
+// 링크 견본이 연 URL을 기록하는 가짜 서비스다(self-test는 실제 브라우저를 띄우지 않는다).
+class SelfTestLinkService final : public LinkService {
+public:
+    explicit SelfTestLinkService(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    Result<void> OpenLink(StringView url) noexcept override {
+        ++calls;
+        (void)last.TryAssign(url);
+        return Result<void>::Success();
+    }
+
+    String last;
+    uint32 calls = 0;
 };
 
 Optional<Vec2> Center(const Element* element) noexcept {
@@ -733,6 +781,224 @@ bool HasOutline(const CacheRoot& cache, const Element& within, LinearColor outli
     return false;
 }
 
+// 리치 텍스트 선택(27.13절 — 227–229): 첫 단어를 끌어 고르고, Ctrl+A·C가 전체(아이콘은 alt)를
+// 가짜 클립보드에 쓰고, Esc가 선택을 지운다.
+int VerifyRichTextSelection(Allocator& allocator, Application& app, GalleryRichTextSamples& samples,
+                            const Geometry& viewport) noexcept {
+    RichText* rich = samples.selectable.Get();
+    if (!rich || !rich->IsSelectable() || !Reveal(app, *rich, viewport)) {
+        return RichTextSelectionDragFailed;
+    }
+
+    // 227: 두 번 누름은 첫 단어("Select"), 끌기는 앞쪽 글자를 고른다(누르면 초점을 얻는다).
+    if (!rich->Select(0, 0)) {
+        return RichTextSelectionDragFailed;
+    }
+
+    const AffineTransform2D& toWindow = rich->GetGeometry().render;
+    const Vec2 from = toWindow.Apply({1, 4});
+    PointerEvent twice{PointerEventType::Down, from};
+    twice.clickCount = 2;
+    if (!app.RoutePointer(twice) || !app.RoutePointer({PointerEventType::Up, from})) {
+        return RichTextSelectionDragFailed;
+    }
+
+    String word(allocator);
+    if (!rich->SelectedText(word) || word.View() != "Select" || app.GetFocus(0).Get() != rich) {
+        return RichTextSelectionDragFailed;
+    }
+
+    const Vec2 start = toWindow.Apply({0.5f, 4});
+    if (!rich->Select(0, 0) || !app.RoutePointer({PointerEventType::Down, start}) ||
+        !app.RoutePointer({PointerEventType::Move, toWindow.Apply({60, 4})}) ||
+        !app.RoutePointer({PointerEventType::Up, toWindow.Apply({60, 4})})) {
+        return RichTextSelectionDragFailed;
+    }
+
+    String dragged(allocator);
+    if (!rich->SelectedText(dragged) || dragged.IsEmpty() ||
+        !StringView("Select and copy this")
+             .StartsWith(dragged.View(), StringComparison::CaseSensitive)) {
+        return RichTextSelectionDragFailed;
+    }
+
+    // 228: Ctrl+A·C(가짜 클립보드 — 끝나면 원래 서비스로 되돌린다).
+    const Platform original{.readClipboardText = &platform::ReadClipboardText,
+                            .writeClipboardText = &platform::WriteClipboardText};
+    rich->SetPlatform({.writeClipboardText = &SelfTestWriteClipboard});
+    ROCKS_ON_SCOPE_EXIT {
+        rich->SetPlatform(original);
+    };
+    SelfTestClipboardLength = 0;
+    KeyChord command;
+    command.control = true;
+    String all(allocator);
+    if (!rich->SendKey(0, input::InputEvent::KeyDown(input::Key::A), command).IsHandled() ||
+        !rich->SendKey(0, input::InputEvent::KeyDown(input::Key::C), command).IsHandled() ||
+        !rich->SelectedText(all) || !all.View().Contains("(info)") ||
+        StringView(SelfTestClipboard, SelfTestClipboardLength) != all.View()) {
+        return RichTextSelectionCopyFailed;
+    }
+
+    // 229: Esc가 선택을 지운다.
+    if (!rich->SendKey(0, input::InputEvent::KeyDown(input::Key::Escape)).IsHandled()) {
+        return RichTextSelectionEscapeFailed;
+    }
+
+    usize begin = 0;
+    usize end = 0;
+    rich->GetSelection(begin, end);
+    return begin == end ? 0 : RichTextSelectionEscapeFailed;
+}
+
+// 링크 견본의 index번 링크 첫 조각 가운데(창 좌표)다.
+Optional<Vec2> LinkPoint(const RichText& rich, usize index) noexcept {
+    const Optional<Box2<float>> bounds = rich.LinkBounds(index);
+    if (!bounds) {
+        return {};
+    }
+
+    return rich.GetGeometry().render.Apply((bounds->min + bounds->max) * 0.5f);
+}
+
+// 레이블 장식 중 실선 밑줄 수다(링크 hover·초점 표시).
+usize SolidUnderlines(const RichText& rich) noexcept {
+    usize count = 0;
+    for (const LabelDecoration& decoration : rich.Label()->Decorations()) {
+        count += decoration.underline == LabelUnderline::Solid ? 1 : 0;
+    }
+
+    return count;
+}
+
+// 리치 텍스트 링크(27.13절 — 223–226): hover면 커서 Hand·실선 밑줄, id 링크는 콜백(누른 횟수),
+// href 링크는 LinkService(가짜 — 브라우저를 띄우지 않는다), Tab이 첫 링크 초점 자식으로 간다.
+int VerifyRichTextLinks(Allocator& allocator, Application& app, GalleryRichTextSamples& samples,
+                        const Geometry& viewport) noexcept {
+    if (!samples.links || samples.links->LinkCount() != 2 ||
+        !Reveal(app, *samples.links, viewport)) {
+        return RichTextLinkHoverFailed;
+    }
+
+    auto made = SharedPtr<SelfTestLinkService>::TryMake(allocator, allocator);
+    if (!made || !app.SetLinkService(made.Value())) {
+        return RichTextLinkServiceFailed;
+    }
+
+    const SharedPtr<SelfTestLinkService> service = made.Value();
+    ROCKS_ON_SCOPE_EXIT {
+        (void)app.SetLinkService({});
+    };
+    const Optional<Vec2> href = LinkPoint(*samples.links, 0);
+    if (!href || !app.RoutePointer({PointerEventType::Move, *href}) ||
+        samples.links->HoveredLink() != 0 ||
+        app.QueryMouseCursor(*href, 0) != input::MouseCursor::Hand ||
+        SolidUnderlines(*samples.links) == 0) {
+        return RichTextLinkHoverFailed;
+    }
+
+    // 링크 밖으로 나가면 점선으로 돌아온다.
+    const Vec2 outside =
+        samples.links->GetGeometry().render.Apply({samples.links->GetGeometry().size.x + 1, 1});
+    if (!app.RoutePointer({PointerEventType::Move, outside}) ||
+        SolidUnderlines(*samples.links) != 0) {
+        return RichTextLinkHoverFailed;
+    }
+
+    // 224: id 링크는 콜백이 처리한다(서비스로 가지 않는다).
+    const Optional<Vec2> counter = LinkPoint(*samples.links, 1);
+    const uint32 before = samples.linkClicks;
+    if (!counter || !Click(app, *counter) || samples.linkClicks != before + 1 ||
+        service->calls != 0) {
+        return RichTextLinkCallbackFailed;
+    }
+
+    // 225: href 링크는 LinkService로 연다(콜백 안 SetText로 링크가 새로 만들어졌다 — 다시 잰다).
+    if (!app.UpdatePaintCache(viewport, 1)) {
+        return RichTextLinkServiceFailed;
+    }
+
+    const Optional<Vec2> again = LinkPoint(*samples.links, 0);
+    if (!again || !Click(app, *again) || service->calls != 1 ||
+        service->last.View() != samples.links->Link(0).Href()) {
+        return RichTextLinkServiceFailed;
+    }
+
+    // 226: 견본 안 Tab은 첫 링크 초점 자식으로 간다(외곽선이 켜진다).
+    auto moved = app.MoveFocusWithin(0, samples.links, true, false, FocusCause::Navigation);
+    const SharedPtr<Element> target = samples.links->LinkTarget(0);
+    if (!moved || !moved.Value() || app.GetFocus(0) != target || !target->IsFocusOutlineVisible() ||
+        SolidUnderlines(*samples.links) == 0) {
+        return RichTextLinkFocusFailed;
+    }
+
+    return VerifyRichTextSelection(allocator, app, samples, viewport);
+}
+
+// 리치 텍스트(Docs/Design/UiToolkit 27.13절): 한 줄의 크기가 다른 글자는 같은 기준선(배치 데이터 —
+// 줄 기준선 − 클러스터 ascent + ascent), 인라인 버튼은 자식으로 누름을 받고, 아이콘은 글자 사이
+// 자리에 놓인다.
+int VerifyRichText(Allocator& allocator, Application& app, DockManager& area,
+                   GalleryRichTextSamples& samples, const Geometry& viewport) noexcept {
+    if (!area.ActivateTab(GalleryWindow::TextTab) || !app.UpdatePaintCache(viewport, 1) ||
+        !samples.styles || !samples.icons || !samples.element || !samples.button) {
+        return RichTextBaselineFailed;
+    }
+
+    // 스타일 견본 첫 줄: 모든 클러스터의 기준선(줄 위 + 기준선)이 같은 줄 값이고, 크기가 다른
+    // 클러스터(ascent가 다름)가 둘 이상이다.
+    const TextLabel* label = samples.styles->Label();
+    const auto lines = label->Layout().Lines();
+    const auto clusters = label->ShapedClusters();
+    if (lines.IsEmpty() || clusters.IsEmpty()) {
+        return RichTextBaselineFailed;
+    }
+
+    float lowest = clusters[0].ascent;
+    float highest = clusters[0].ascent;
+    for (usize i = 0; i < lines[0].visualCount; ++i) {
+        const auto& visual = label->Layout().VisualClusters()[lines[0].firstVisual + i];
+        const text::TextCluster& cluster = clusters[visual.logicalIndex];
+        const float top = lines[0].baseline - cluster.ascent;
+        if (!cluster.hasMetrics || math::Abs(top + cluster.ascent - lines[0].baseline) > 0.5f) {
+            return RichTextBaselineFailed;
+        }
+
+        lowest = math::Min(lowest, cluster.ascent);
+        highest = math::Max(highest, cluster.ascent);
+    }
+
+    if (highest - lowest < 1.0f) {
+        return RichTextBaselineFailed;
+    }
+
+    // 인라인 버튼: 보이게 스크롤한 뒤 누르면 누른 횟수가 오른다.
+    if (!Reveal(app, *samples.button, viewport)) {
+        return RichTextElementFailed;
+    }
+
+    const auto buttonPoint = Center(samples.button.Get());
+    const uint32 before = samples.clicks;
+    if (!buttonPoint || !Click(app, *buttonPoint) || samples.clicks != before + 1) {
+        return RichTextElementFailed;
+    }
+
+    // 아이콘: 두 개가 글자 줄 안, 서로 겹치지 않고 왼쪽부터 놓인다.
+    if (samples.icons->ObjectCount() != 2) {
+        return RichTextIconFailed;
+    }
+
+    const Optional<Box2<float>> first = samples.icons->ObjectBounds(0);
+    const Optional<Box2<float>> second = samples.icons->ObjectBounds(1);
+    const Vec2 size = samples.icons->GetGeometry().size;
+    if (!first || !second || first->max.x > second->min.x || first->min.y < -0.5f ||
+        first->max.y > size.y + 0.5f || first->max.x - first->min.x <= 0) {
+        return RichTextIconFailed;
+    }
+
+    return VerifyRichTextLinks(allocator, app, samples, viewport);
+}
+
 } // namespace
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
@@ -778,6 +1044,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     }
 
     if (int checked = VerifyContentBrowser(app, *area, gallery.ContentBrowser(), clock, viewport);
+        checked != 0) {
+        return checked;
+    }
+
+    if (int checked = VerifyRichText(allocator, app, *area, gallery.RichText(), viewport);
         checked != 0) {
         return checked;
     }

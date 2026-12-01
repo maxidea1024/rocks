@@ -1,13 +1,13 @@
 #include "WarningCapture.h"
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <UiWidget/NamedSlotWidget.generated.h>
-#include <UiWidget/OverlayWidget.generated.h>
-#include <UiWidget/ProgressBarWidget.generated.h>
-#include <UiWidget/SpinBoxWidget.generated.h>
-#include <UiWidget/UserWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
-#include <UiWidget/Widget.generated.h>
+#include <UiWidget/Core/NamedSlotWidget.generated.h>
+#include <UiWidget/Layout/OverlayWidget.generated.h>
+#include <UiWidget/Controls/ProgressBarWidget.generated.h>
+#include <UiWidget/Numeric/SpinBoxWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
 
 namespace rocks::ui {
 

@@ -1,4 +1,11 @@
+#include "AudioTrace.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Lifetime/ModuleLease.h>
 #include <Core/Module/ModuleEntry.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleStartContext.h>
+#include <TraceCapture/TraceSession.h>
 #include <EngineAudio/AudioEngineSettings.h>
 #include <EngineAudio/EngineAudio.module.generated.h>
 #include <EngineAudio/EngineAudioTypes.h>
@@ -10,11 +17,50 @@ namespace rocks {
 
 namespace {
 
+inline constexpr LogCategory LogEngineAudioModule{"EngineAudioModule"};
+
 class EngineAudioModule final : public DefaultModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         return RegisterEngineAudioSettings(context);
     }
+
+    // 실행 중인 trace 세션에 audio 채널·형을 올린다(3.49.2절 — RenderBase GPU trace와 같은 규칙).
+    Result<void> Startup(ModuleStartContext& context) noexcept override {
+        TraceSession* session = context.Services().Find<TraceSession>();
+        if (session == nullptr || !session->IsRunning()) {
+            return Result<void>::Success();
+        }
+
+        if (auto registered = RegisterAudioTraceTypes(*session); !registered) {
+            Log::Warning(LogEngineAudioModule, "Audio trace types could not be registered: {Error}",
+                         ErrorCodeName(registered.Error()));
+            return Result<void>::Success();
+        }
+
+        // 등록한 동안 모듈 lease를 쥔다(채널·형 객체가 이 모듈의 정적 데이터다 — RenderBase와
+        // 같은 규칙).
+        session_ = session;
+        lease_ = context.Lease();
+        return Result<void>::Success();
+    }
+
+    void Shutdown() noexcept override {
+        if (session_ != nullptr && session_->IsRunning()) {
+            if (auto unregistered = UnregisterAudioTraceTypes(*session_); !unregistered) {
+                Log::Warning(LogEngineAudioModule,
+                             "Audio trace types could not be unregistered: {Error}",
+                             ErrorCodeName(unregistered.Error()));
+            }
+        }
+
+        session_ = nullptr;
+        lease_.Reset();
+    }
+
+private:
+    TraceSession* session_ = nullptr;
+    ModuleLease lease_;
 };
 
 } // namespace

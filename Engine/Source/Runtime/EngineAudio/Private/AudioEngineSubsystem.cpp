@@ -1,11 +1,13 @@
 #include "AudioChunkCache.h"
 #include "AudioDeviceContext.h"
 #include "AudioEngineSettingsInternal.h"
+#include "AudioTrace.h"
 #include "ControlBatch.h"
 #include "StreamedBulkPayload.h"
 #include "ValueRange.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Config/ConfigContext.h>
 #include <Object/ObjectAccessContext.h>
 #include <AssetRuntime/Package.h>
 #include <AudioAssets/AudioObjectKey.h>
@@ -86,8 +88,9 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), playbacks_(allocator), freeSlots_(allocator), ignored_(allocator),
       delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator),
       readyTickets_(allocator), freeReadyTickets_(allocator), busModifiers_(allocator),
-      reverbZones_(allocator), activeReverbs_(allocator), deferredOcclusionAnswers_(allocator),
-      freeEmitters_(allocator), pendingSceneRemovals_(allocator), freeBatches_(allocator) {
+      reverbZones_(allocator), busMeters_(allocator), capturePath_(allocator),
+      activeReverbs_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
+      pendingSceneRemovals_(allocator), freeBatches_(allocator) {
 }
 
 AudioEngineSubsystem::~AudioEngineSubsystem() {
@@ -160,6 +163,18 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
     } else {
         Log::Info(LogEngineAudio, "Audio output is disabled for this run; play requests are "
                                   "ignored");
+    }
+
+    // 진단 명령(3.49.5절)을 이 서브시스템에 묶는다(설정 문맥이 있을 때만).
+    if (config::ConfigContext* settings = engine.Settings()) {
+        for (const cvar::ConsoleCommand* command : engine_audio_detail::AudioDiagnosticCommands()) {
+            if (auto bound = settings->BindCommand(*command, *this); !bound) {
+                Log::Warning(LogEngineAudio, "Audio console command could not be bound ({Error})",
+                             ErrorCodeName(bound.Error()));
+            }
+        }
+
+        boundSettings_ = settings;
     }
 
     accepting_ = true;
@@ -325,6 +340,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
     control_ = Move(control.Value());
     for (ControlBatch& batch : control_->batches) {
         if (!batch.events.TryReserve(EventsPerBatch) ||
+            !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
             !batch.occlusionRequests.TryReserve(OcclusionRequestsPerBatch)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -384,6 +400,7 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
             }
 
             lastControlStats_ = batch->stats;
+            CollectDiagnostics(*batch);
 
             batch->Recycle();
             (void)freeBatches_.TryPushBack(batch);
@@ -423,6 +440,12 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
     }
 
     current_->masterGain = MasterGainTarget(engine);
+    current_->busMetering = busMetering_;
+    if (device_ != nullptr) {
+        UpdateAudioTraceCounters(lastControlStats_, device_->Mixer().CountersSnapshot(),
+                                 device_->RingCountersSnapshot());
+    }
+
     // 리버브 입력·영역 표(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
     FillReverbBatch(*current_);
 
@@ -483,6 +506,14 @@ Result<void> AudioEngineSubsystem::CompleteInFlightWork(Engine& engine) noexcept
 
 void AudioEngineSubsystem::Deinitialize(Engine& engine) noexcept {
     (void)engine;
+    if (boundSettings_ != nullptr) {
+        for (const cvar::ConsoleCommand* command : engine_audio_detail::AudioDiagnosticCommands()) {
+            (void)boundSettings_->UnbindCommand(*command, *this);
+        }
+
+        boundSettings_ = nullptr;
+    }
+
     Drain();
     context_.Reset();
     device_.Reset();
@@ -1625,6 +1656,10 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
     playback.sceneEpoch = scene.epoch;
     playback.live = true;
     playback.onEvent = Move(options.onEvent);
+    playback.asset = sound.Get()->asset;
+    playback.revision = sound.Get()->revision;
+    playback.hasEvent = false;
+    TraceAudioPlaybackRequested(handle, scene.index, playback.asset, playback.revision);
     return Accepted::Success(handle);
 }
 
@@ -1653,6 +1688,12 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
         return;
     }
 
+    // 진단(3.49절): trace와 마지막 결과다.
+    TraceAudioPlaybackEvent(event);
+    playback->hasEvent = true;
+    playback->lastKind = event.kind;
+    playback->lastReason = event.reason;
+    playback->lastMixFrame = event.mixFrame;
     if (event.kind == PlaybackEventKind::Started) {
         if (playback->status == PlaybackStatus::Pending) {
             playback->status = PlaybackStatus::Playing;
@@ -1827,6 +1868,9 @@ void AudioEngineSubsystem::Drain() noexcept {
     if (context_ != nullptr) {
         context_->Abandon();
     }
+
+    // 진행 중 캡처는 장치가 멈춰 끝나지 않는다(3.49.4절 — 버리고 Warning).
+    DiscardOutputCapture();
 
     // 5단계(3.46.6절): 준비 티켓을 해제하고(3.46.11절) 청크 캐시 — 진행 읽기를 취소·회수하고 버퍼와
     // sidecar 참조를 놓는다. 이 뒤로 오디오가 쥔 StreamedBulk가 없다.

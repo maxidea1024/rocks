@@ -1,6 +1,6 @@
 # 콘텐츠 해시 BLAKE3 전환 설계
 
-기준일: 2026-11-28, 개정 3(초안, 설계만 — 개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당).
+기준일: 2026-12-02, 개정 4(개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함).
 
 개정 1은 같은 날 사용자 지시로 썼다: "BLAKE3 전환 스펙으로 잡아둬", "왜 Encoding이라는 폴더에 있는거지". 개정 2는 교차 리뷰(막는 문제 3, 중요 9, 경미 7)를 모두 반영했다.
 
@@ -79,13 +79,54 @@
 | CH-B0(완료 2026-11-28 — 각 문서 머리에 전환 예고, Crypto 101행·D7 수정, ShaderSystem 개정 68. 본문 치환은 일괄 B와 같이) | 문서 일괄 개정(스펙 먼저): Crypto 101행·D7(1099행), ContentSigning, AssetSystem(패키지·매니페스트·너겟 형식), ShaderSystem(job 키·라이브러리·도구 검사), Rockpile(CH8 목록), UnrealExchange(번들 형식), 리플렉션 문서(타입 표). 에셋 세션의 원본 확인(CH7) | 문서 개정 번호, 원본 누락 없음 확인 |
 | H0 | 해시 폴더 이동(2절 H0) | 빌드·format·policy, Sha256 시험 |
 | CH-B1 | 제3자 `Blake3`: 공식 C 구현을 릴리스 태그와 archive SHA-256으로 고정한다. 라이선스(CC0-1.0 / Apache-2.0 계열)와 `test_vectors/test_vectors.json`(`c/` 밖이라 `files`에 포함)을 manifest에 넣고, `Rocks.patch`(CH4 pragma, CH10 감지)와 `pragmaDirectives`·`globalState`를 기록한다. 대상 매트릭스: Windows X64·Arm64, Android Arm64·X64, Mac Arm64(Mac은 미빌드라 확인은 그 플랫폼 빌드 때) | 공식 벡터 전체(길이 0–102,400, chunk 경계), 커널별 대조(시험 hook mask). 이 CPU에 없는 커널(예: AVX-512)은 건너뛰었다고 진단을 남긴다. 처리량을 작은 입력(64 B·1 KiB)과 큰 입력(1 MiB·22 MB)에서 Debug·Release로 재고, SHA-256 HW와 비교해 기록한다 |
-| CH-B2 | Core `ContentHash`·`SeededHash`, `BuildFingerprint`, 모듈 `ContentHashing`(`ContentHasher`·`HashFileContent`·`ActiveKernelName`), 리플렉션 타입 교체(CH13) | API 시험, 리플렉션 왕복, MetaCompiler 형식 표·시험 |
+| CH-B2a | Core `ContentHash`·`SeededHash<ContentHash>`, 모듈 `ContentHashing`(`ContentHasher`·`HashFileContent`·`Blake3Hasher`·`ActiveKernelName`, 커널 선택·자가 시험), 처리량 도구 `Programs/ContentHashBench`(4.1절). CH-B1과 한 커밋이다(B1 시험이 이 모듈을 쓴다) | API 시험, B1 완료 기준 |
+| CH-B2b(완료 2026-12-02) | Core `BuildFingerprint`(CH9) — `ToolchainFingerprint`·`ToolBuildId`와 Rocks.Build 생성 코드, 그 값을 기록하는 곳의 타입 | 빌드 정보 시험, 생성 코드 |
+| CH-B2c | 리플렉션이 `ContentHash`도 반사한다(CH13의 타입 분기와 MetaCompiler 형식 표에 더함). `Sha256Digest` 반사 제거는 모든 필드가 바뀌는 CH-B3a에서 한다 | 리플렉션 왕복, MetaCompiler 형식 표·시험 |
 | CH-B3a | 일괄 A: 3절 모든 영역의 타입·이름 교체(출력 byte 동일), UE 플러그인 포함 | 전체 빌드·영역 시험(골든 변화 없음) |
 | CH-B3b | 일괄 B: `ContentHasher`를 BLAKE3로 바꾸고, 형식 버전·골든·manifest `blake3`(CH11) 갱신 | 영역 시험, 형식 버전 시험(옛 버전 `UnsupportedVersion`) |
 | CH-B3c | UE 교환(rocks-10 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환, `Tests/Bundles`의 Golden·GoldenSubstrate·GoldenBaked `.rxbundle`을 UE 5.8 플러그인으로 다시 내보냄(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요), Basic(손으로 만든 fixture)은 해시만 다시 계산 | UnrealExchange 시험. 일괄 B와 이 커밋 사이에는 교환 fixture 시험이 실패한다(공지에 적는다) |
 | CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage` | 여덟 장치 self-test, 정책 통과 |
 | CH-L1 | 큰 입력 병렬 해시(Task subtree) | 측정 뒤 |
 | CH-L2 | Rockpile C#·Rocks.Build BLAKE3 구현(Rockpile R0 코드 단계에 포함) | C++ ↔ C# 골든 byte 일치(RT01) |
+
+### 4.1 CH-B1·CH-B2a 구현 세부
+
+- **값과 계산기.** 값 `ContentHash`는 Core `Core/Hash/ContentHash.h`다. 계산기는 `ContentHashing` 모듈에 둘이다.
+  - `ContentHasher`(`ContentHashing/ContentHasher.h`)는 엔진 콘텐츠 해시다. 쓰는 쪽은 알고리즘을 가정하지 않는다. 일괄 A 동안은 안에서 SHA-256을 써서 기존 형식과 byte가 같고, 일괄 B에서 BLAKE3로 바뀐다(이 타입 하나만 고친다).
+  - `Blake3Hasher`(`ContentHashing/Blake3Hasher.h`)는 BLAKE3-256 자체다. 공식 벡터 시험·처리량 도구와 일괄 B의 `ContentHasher`가 쓴다. 상태는 `blake3_hasher` 크기의 정렬된 byte 배열이고 `static_assert`로 크기를 맞춘다(공개 헤더에 `blake3.h`를 노출하지 않는다).
+  - `HashFileContent(file, buffer, hash, bytes)`는 `HashFileSha256`과 같은 계약이다(일괄 A에서 사용처를 옮긴다).
+- **커널 선택(CH10).** `Private/Blake3Kernels.cpp`가 `rocks_blake3_cpu_features()`를 공급한다.
+  - 처음 쓸 때(함수 안 static) `platform::QueryCpuFeatures()`를 BLAKE3 기능 bit(blake3_dispatch.c `enum cpu_feature`)로 옮긴다. PlatformBase `CpuFeatures`에 `avx512f`·`avx512vl`을 더했다(XCR0 opmask·ZMM 상태 저장 bit 5·6·7까지 본다).
+  - 커널마다(SSE2·SSE4.1·AVX2·AVX-512) 이식 판과 대조한다: `hash_many` 두 설정(16 + 8 + 4 + 1 = 29개 입력 — AVX-512의 16·8·4개 묶음과 hash_one, AVX2·SSE의 묶음과 나머지 경로 모두, 32 bit 카운터 올림 / 카운터 고정·keyed flag)과 compress 둘(`in_place`·`xof`, 꽉 찬 블록·33 byte 블록). 실패한 커널은 bit를 끄고 오류 로그 한 줄(`ContentHashing` 범주)을 남긴다.
+  - AArch64 NEON은 컴파일 때 정해져 끌 수 없으므로 자가 시험 실패는 Fatal이다. `Blake3Hasher` 생성이 자가 시험을 먼저 마친다(NEON은 dispatch가 기능 bit를 묻지 않기 때문이다).
+  - `xof_many`(AVX-512)는 자가 시험하지 않는다. Rocks는 32 byte 출력만 쓰므로 `blake3_hasher_finalize`가 64 byte 블록 수 0으로 불러 바로 돌아간다(blake3.c 108행). 64 byte 넘는 출력을 쓰게 되면 그때 더한다.
+  - 자가 시험 중 로그(`Log::Error`·`Fatal`)는 콘텐츠 해시를 쓰지 않아야 한다(쓰면 함수 안 static 초기화가 재귀한다). 일괄 B에서 `ContentHasher`가 BLAKE3로 바뀔 때 로그·크래시 경로가 `ContentHasher`를 부르지 않는지 확인한다.
+  - 제3자 `Blake3` 정적 라이브러리는 `rocks_blake3_cpu_features`를 외부 기호로 쓰므로 `ContentHashing`만 그 모듈에 의존한다(ThirdParty.json notes).
+  - `content_hashing::ActiveKernelName()`은 dispatch가 `hash_many`에 쓰는 커널 이름이다("AVX-512"·"AVX2"·"SSE4.1"·"SSE2"·"NEON"·"Portable").
+  - 시험 hook `detail::SetKernelMaskForTesting(mask)`가 dispatch에 주는 bit를 줄인다. 공식 벡터 시험이 커널마다 돈다.
+- **시험.** `ContentHashing/Tests`:
+  - 공식 벡터 35개(길이 0–102,400)를 한 번에·조각(1·63·1031 byte)으로, 커널마다 돌린다. 이 CPU에 없는 커널은 건너뛰었다고 출력한다.
+  - 자가 시험은 실제 커널이 통과하고, 틀린 커널(hash_many·xof 각각)은 그 bit만 꺼지는지 본다.
+  - 그 밖에 커널 이름 우선순위, Reset·복사·빈 입력을 본다.
+  - `ContentHasher`는 일괄 A 동안 SHA-256과 byte가 같은지 보고, `HashFileContent`는 조각·읽던 위치·빈 파일·빈 buffer를 본다. Core `ContentHashTests`는 16진수 왕복·`SeededHash`를 본다.
+- **빌드 지문(CH-B2b).** `BuildFingerprint`(`Core/Build/BuildFingerprint.h`, `ToHex`·`ParseHex`·`==`)다. Rocks.Build 생성 TU(BuildInfo 4)가 이 타입을 돌려준다. 값은 계속 SHA-256이고 일괄 B에서도 바뀌지 않는다(CH9). 기록하는 곳은 타입만 바꾸고 byte는 같다: 너겟 키 `NuggetKeyWriter::WriteBuildFingerprint`(Digest 표지 + 32 byte, 추적 표기도 `digest`), AssetIndex 캐시 header, 셰이더 워커 요청 머리 `toolchain`, Trace header build id.
+- **처리량.** `Programs/ContentHashBench`(Release)는 64 B·1 KiB·1 MiB·22 MB에서 BLAKE3(지금 커널)와 Core SHA-256(SHA 확장 HW 커널)을 잰다. 결과는 4.2절에 적는다.
+
+### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
+
+`ContentHashBench` 결과다. 크기마다 256 MiB를 처리하고, 9회 중 최고값을 두 번 쟀다(MB/s, 두 번의 범위). BLAKE3 커널은 AVX2다(이 CPU에는 AVX-512가 없다). SHA-256은 Core SHA 확장 HW 커널이다.
+
+| 입력 | BLAKE3 Release | SHA-256 Release | BLAKE3 / SHA-256 | BLAKE3 Debug | SHA-256 Debug |
+|---|---|---|---|---|---|
+| 64 B | 1,316–1,322 | 656–780 | 1.7–2.0 | 749 | 147 |
+| 1 KiB | 1,163–1,200 | 1,635–1,946 | 0.6–0.7 | 1,131 | 341 |
+| 1 MiB | 4,413–4,602 | 1,841–1,988 | 2.2–2.5 | 3,734 | 542 |
+| 22 MB | 2,355–3,327 | 1,665–2,004 | 1.4–1.7 | 4,053 | 412 |
+
+- 1 KiB는 chunk 하나라 SIMD 병렬(`hash_many`)이 없고 블록 16개를 차례로 compress(SSE4.1)한다. 그래서 SHA 확장 HW보다 느리다. 1 KiB 크기의 해시가 많은 곳(작은 너겟 값)은 이 차이를 안다. 그래도 전체 판정은 큰 입력이 좌우하므로 CH1을 유지한다.
+- 22 MB는 L3를 넘어 메모리 대역에 따라 흔들린다(범위가 넓다).
+- 제3자 모듈은 Debug에서도 최적화로 빌드되므로(CH4) Debug BLAKE3는 Release와 비슷하다. Debug SHA-256(Core, 최적화 없음)과의 차이는 5–10배다.
+- 5절 "CH4 pragma 방식" 리스크: AVX2 1 MiB 4.4–4.6 GB/s로, pragma 범위 안 inline 함수도 같은 target을 받아 inline이 막히지 않았다(`apply_to = function`이 범위 안 static inline 함수에도 걸린다).
 
 ## 5. 리스크
 

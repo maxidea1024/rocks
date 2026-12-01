@@ -4,11 +4,11 @@
 #include <UiCore/Styles/GameWidgetStyles.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/Slider.h>
-#include <UiWidget/BorderWidget.generated.h>
-#include <UiWidget/ButtonWidget.generated.h>
-#include <UiWidget/ImageWidget.generated.h>
-#include <UiWidget/SliderWidget.generated.h>
-#include <UiWidget/WidgetTree.generated.h>
+#include <UiWidget/Layout/BorderWidget.generated.h>
+#include <UiWidget/Controls/ButtonWidget.generated.h>
+#include <UiWidget/Controls/ImageWidget.generated.h>
+#include <UiWidget/Controls/SliderWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 

@@ -10,6 +10,7 @@ namespace rocks::text::detail {
 Result<void> FindBoundaries(TextBoundaryKind kind, StringView utf8, StringView culture,
                             Array<usize>& out) noexcept;
 
-Result<void> ResolveBidi(StringView utf8, TextBaseDirection base, Array<BidiRun>& out) noexcept;
+Result<void> ResolveBidi(StringView utf8, TextBaseDirection base, Array<BidiRun>& out,
+                         bool& rightToLeft) noexcept;
 
 } // namespace rocks::text::detail
