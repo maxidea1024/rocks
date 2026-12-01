@@ -86,7 +86,7 @@
 | CH-B3b1 | 일괄 B: `ContentHasher`를 BLAKE3로 바꾸고, 4.1.2절 형식 버전과 골든을 갱신한다(편집 중지 공지) | 영역 시험, 형식 버전 시험(옛 버전 `UnsupportedVersion`) |
 | CH-B3b2 | 셰이더 도구 적재 검사를 BLAKE3로(CH11): 제3자 manifest tool 파일의 `blake3` 칸, refresh 도구 기록(C# BLAKE3 패키지 — CH8), ShaderToolTable·ShaderToolLoader 대조 | 도구 표 시험, 적재 시험 |
 | CH-B3b3 | 필드·함수 이름의 `sha256`을 목적 이름(`hash`·`contentHash`)으로 바꾸고 `.rocksids.json`에 이름 변경을 등록한다(CH13). stable id라 binary 형식은 그대로다 | 리플렉션 왕복, ids 검사 |
-| CH-B3c | UE 교환(rocks-43 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환과 묶음 형식 v2 쓰기, 플러그인 자기 시험, Golden·GoldenSubstrate·GoldenBaked를 UE 5.8 플러그인으로 다시 내보내 B3b1이 다시 계산한 fixture와 같은지 대조(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요). Basic(손으로 만든 fixture)과 Rocks 리더는 B3b1에서 끝냈다 | UnrealExchange 시험, 플러그인 자기 시험. fixture는 B3b1에서 v2라 그 사이 실패 구간이 없다 |
+| CH-B3c(완료 2026-12-02 — 다시 내보낸 golden 세 묶음이 B3b1 fixture와 byte 단위로 같음) | UE 교환(rocks-43 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환과 묶음 형식 v2 쓰기, 플러그인 자기 시험, Golden·GoldenSubstrate·GoldenBaked를 UE 5.8 플러그인으로 다시 내보내 B3b1이 다시 계산한 fixture와 같은지 대조(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요). Basic(손으로 만든 fixture)과 Rocks 리더는 B3b1에서 끝냈다 | UnrealExchange 시험, 플러그인 자기 시험. fixture는 B3b1에서 v2라 그 사이 실패 구간이 없다 |
 | CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage` | 여덟 장치 self-test, 정책 통과 |
 | CH-L1 | 큰 입력 병렬 해시(Task subtree) | 측정 뒤 |
 | CH-L2 | Rockpile C#·Rocks.Build BLAKE3 구현(Rockpile R0 코드 단계에 포함) | C++ ↔ C# 골든 byte 일치(RT01) |
@@ -117,7 +117,7 @@
 ### 4.1.1 일괄 A 경계(CH-B3a, 2026-12-02)
 
 - **바꾼 것.** `Sha256Digest` → `ContentHash`, 계산기 `Sha256` → `ContentHasher`(`Sha256::Hash` → `ContentHasher::Hash`), `HashFileSha256` → `HashFileContent`, include, 계산기를 쓰는 모듈의 `ContentHashing` 의존. 리플렉션은 `ContentHash`만 반사한다(CH13 — MetaCompiler 형식 표 `rocks::ContentHash` → Digest256, 안내문). 내부는 SHA-256이라 출력 byte는 같다.
-- **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 `ContentGuid` 분리는 일괄 B 뒤 교환 세션이 한다), UE 플러그인 `RocksExport`(CH-B3c), 외부 모델 대조 시험 `NoiseTexturesTests`(B3b1에서 되돌림 — 4.1.2절).
+- **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 노드·그래프 id `ContentGuid`는 CH-B3c에서 `ContentHasher`로 옮겼다), UE 플러그인 `RocksExport`(CH-B3c), 외부 모델 대조 시험 `NoiseTexturesTests`(B3b1에서 되돌림 — 4.1.2절).
 - **일괄 B로 미룬 것.** 필드·함수 이름의 `sha256`(`BulkDataRef::sha256`, `preprocessedSha256` 등 — 텍스트 형식의 이름이 바뀌어 출력 byte가 달라지므로 형식 버전을 올리는 일괄 B에서 `.rocksids.json` 이름 변경 등록과 함께 한다).
 
 ### 4.1.2 일괄 B 형식 버전(CH-B3b1)

@@ -37,7 +37,7 @@ UnrealEditor-Cmd.exe <프로젝트>.uproject -run=RocksExport -Assets=/Engine/Ba
 | `-Assets=` | 쉼표로 나눈 선택: 객체 경로(`/Game/A.A`), 패키지 경로(`/Game/A`), 폴더 재귀(`/Game/Dir/...`) |
 | `-Out=` | 묶음 디렉터리. 이미 있으면 묶음이거나 빈 디렉터리여야 한다(다른 디렉터리는 덮지 않는다) |
 | `-Closure` / `-NoClosure` | 범위 안 Hard 의존 닫힘을 함께 내보낼지(기본 `-Closure`) |
-| `-SelfTest` | SHA-256·숫자 서식·JSON·UPROPERTY 덤프·writer·결정성 자기 시험 |
+| `-SelfTest` | BLAKE3·숫자 서식·JSON·UPROPERTY 덤프·writer·결정성 자기 시험 |
 
 자기 시험은 UE Automation 시험 `RocksExport.*`로도 돈다.
 

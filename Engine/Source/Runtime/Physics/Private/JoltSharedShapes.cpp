@@ -17,12 +17,14 @@ uint64 SharedShapeKeyHash::operator()(const SharedShapeKey& key) const noexcept 
         hash = HashCombine(hash, value);
     }
 
+    hash = HashCombine(hash, static_cast<uint64>(key.kind));
     hash = HashCombine(hash, key.convexRadius);
     return HashCombine(hash, key.contributesToMass ? 1u : 0u);
 }
 
 SharedShapeKey MakeSharedShapeKey(const BodyShapeElement& element) noexcept {
     SharedShapeKey key;
+    key.kind = element.kind;
     if (element.kind == BodyGeometryKind::Convex) {
         key.source = element.convex.Get();
     } else if (element.kind == BodyGeometryKind::TriangleMesh) {
@@ -51,15 +53,34 @@ Result<void> SharedShapeCache::Add(const SharedShapeKey& key, const BodyShapeEle
     }
 
     Entry entry;
-    if (element.kind == BodyGeometryKind::Convex) {
+    if (key.source == element.cooked.Get()) {
+        entry.cooked = element.cooked;
+    } else if (key.source == element.convex.Get()) {
         entry.convex = element.convex;
-    } else {
+    } else if (key.source == element.triangles.Get()) {
         entry.triangles = element.triangles;
+    } else {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     entry.shape = Move(shape);
     auto inserted = entries_.Insert(key, Move(entry));
     return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
+}
+
+bool SharedShapeCache::FirstFormatMismatch(const SharedPtr<CookedShape>& cooked) noexcept {
+    const uptr address = reinterpret_cast<uptr>(cooked.Get());
+    if (WeakPtr<CookedShape>* seen = mismatches_.Find(address); seen != nullptr) {
+        if (!seen->IsExpired()) {
+            return false;
+        }
+
+        *seen = WeakPtr<CookedShape>(cooked);
+        return true;
+    }
+
+    (void)mismatches_.Insert(address, WeakPtr<CookedShape>(cooked));
+    return true;
 }
 
 void SharedShapeCache::Release(const SharedShapeKey& key) noexcept {

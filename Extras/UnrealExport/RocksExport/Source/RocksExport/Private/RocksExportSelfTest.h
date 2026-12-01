@@ -6,8 +6,8 @@
 // (RocksExport.*)이 같은 함수를 부른다. 각 함수는 실패 설명을 Errors에 더한다(비어 있으면 통과).
 namespace RocksExportSelfTest
 {
-	// SHA-256 NIST 벡터(FIPS 180-4 예제·백만 'a')와 조각 경계 무관성.
-	void RunSha256(TArray<FString>& Errors);
+	// BLAKE3 참조 벡터(빈 입력·"abc"·백만 'a')와 조각 경계 무관성(11.3절 — Rocks ContentHasher와 같은 함수).
+	void RunBlake3(TArray<FString>& Errors);
 
 	// 11.4절 숫자 서식: 표준 표기, 왕복(같은 비트), 비유한값, 로캘 무관.
 	void RunNumberFormat(TArray<FString>& Errors);
@@ -25,7 +25,7 @@ namespace RocksExportSelfTest
 	void RunExportDeterminism(TArray<FString>& Errors);
 
 	// 텍스처 추출(4.5절): 엔진 텍스처 여러 형식·차원을 내보내 blob마다 FTextureSource 원본 mip(LockMip 경로)과
-	// SHA-256·bytes·blob 파일 내용을 대조하고, data.source 표와 settings(Source 제외), 손실 원본 표시를 확인한다.
+	// 콘텐츠 해시·bytes·blob 파일 내용을 대조하고, data.source 표와 settings(Source 제외), 손실 원본 표시를 확인한다.
 	void RunTextureExtraction(TArray<FString>& Errors);
 
 	// 정적 메시 추출(5.4절): 엔진 메시를 내보내 LOD 수·원본 수·위치 blob·엔진 속성·prepared를 확인하고, 추출 전후의

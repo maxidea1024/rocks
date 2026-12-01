@@ -7,7 +7,7 @@
 | 위치 | `Engine/Plugins/Importers/UnrealExchange/` — Rocks 엔진 플러그인(빌드 규칙 glob `Engine/Plugins/**`, PluginCatalog). 엔진 핵심 계층(`Engine/Source/Runtime`)에 두지 않는다 |
 | 모듈 | `UnrealExchange`(Developer 종류) |
 | 책임 | 묶음 읽기·검증(3절), 종류별 대응(4–8절), 머티리얼 번역 표, 경로·ID·순서(9절), 임포트 서비스 호출 |
-| 의존 | AssetDatabase·TextureTools·MeshTools·AnimationTools·MaterialCompiler(그래프 검증)·Material·Core(JSON·SHA-256). UX1a 시점은 Core·AssetRuntime·MeshSource이고 나머지는 쓰는 단계에서 더한다(10.4절 1번) |
+| 의존 | AssetDatabase·TextureTools·MeshTools·AnimationTools·MaterialCompiler(그래프 검증)·Material·Core(JSON, 고정 파라미터 id의 SHA-256)·ContentHashing(blob·경로·노드 id의 BLAKE3 — 개정 39). UX1a 시점은 Core·AssetRuntime·MeshSource이고 나머지는 쓰는 단계에서 더한다(10.4절 1번) |
 
 UE 쪽 지식(클래스 이름·프로퍼티 이름·enum 값)은 이 모듈에만 둔다. 에셋 모듈과 도구 모듈은 UE를 모른다. 플러그인을 켜지 않은 프로젝트·Shipping 빌드에는 들어가지 않는다.
 
