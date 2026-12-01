@@ -1,0 +1,100 @@
+#include "ExchangeImportTestSupport.h"
+
+#include <Core/Memory/SystemAllocator.h>
+
+// 교환 머티리얼 임포트 시험이다(Docs/Design/UnrealExchange 8.7절 14번 UX4b1b2): 저장소 golden
+// 묶음의 M_Golden을 디스크 프로젝트에 asset-import-unreal로 들이고(설정·그래프·태그·기록 옵션
+// substrate), 다시 실행하면 재임포트(id 유지)다.
+using namespace rocks;
+using namespace rocks::asset_database_test;
+using namespace rocks::exchange_test;
+namespace exchange_material_import_tests_file {
+
+namespace {
+
+constexpr StringView GoldenMaterialPath = "/Game/RxGolden/M_Golden.M_Golden";
+constexpr StringView GoldenMaterialAsset = "/Game/Unreal/Game/RxGolden/M_Golden";
+constexpr StringView GoldenMaterialPackage = "Content/Unreal/Game/RxGolden/M_Golden.rasset";
+// Substrate 프로젝트 묶음의 머티리얼 둘이다(고전 그래프, FrontMaterial 연결).
+constexpr StringView SubstrateClassicPath = "/Game/RxGoldenSubstrate/M_Golden.M_Golden";
+constexpr StringView SubstrateFrontPath =
+    "/Game/RxGoldenSubstrate/M_GoldenSubstrate.M_GoldenSubstrate";
+constexpr StringView SubstrateClassicAsset = "/Game/Unreal/Game/RxGoldenSubstrate/M_Golden";
+
+} // namespace
+
+// asset-import-unreal: golden M_Golden의 새 임포트(그래프 노드 넷·traits·태그·기록 옵션), 다시
+// 실행하면 재임포트.
+TEST(UnrealExchangeMaterial_ImportCommand) {
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        Scene scene(allocator, "ux4b1b2-command");
+        REQUIRE(scene.ready);
+        Tool tool(allocator);
+        StringBuilder<256> only(allocator);
+        REQUIRE(only.TryAppendFormat("--only={}", GoldenMaterialPath));
+        const StringView run[] = {scene.bundle.View(), only.View(), scene.project.View()};
+        CHECK(tool.Unreal(run) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
+        // 설정·그래프(노드 넷 — 상수·파라미터·표면·출력)다.
+        const StringView info[] = {GoldenMaterialAsset, scene.project.View()};
+        CHECK(tool.Info(info) == 0);
+        CHECK(tool.Out("traits.domain=Surface") && tool.Out("graph.domain=Material") &&
+              tool.Out("type=Material.SurfaceFromShadingModel") &&
+              tool.Out("type=Material.ScalarParameter") && tool.Out("type=Material.Constant3") &&
+              tool.Out("type=Material.Output") && tool.Out("toPin=Roughness"));
+        const StringView importInfo[] = {GoldenMaterialAsset, "--import", scene.project.View()};
+        CHECK(tool.Info(importInfo) == 0);
+        CHECK(tool.Out("import.importer=unreal_material 1 current") &&
+              tool.Out("import.source.asset="));
+
+        // 태그(10.6절 7번)다.
+        CHECK(scene.FileContains(GoldenMaterialPackage, "UnrealExchange.ObjectPath") &&
+              scene.FileContains(GoldenMaterialPackage, GoldenMaterialPath));
+
+        // 다시 실행하면 재임포트다(같은 에셋 — 필드가 같다).
+        CHECK(tool.Info(info) == 0);
+        String before(allocator);
+        REQUIRE(Keep(tool, before));
+        CHECK(tool.Unreal(run) == 0);
+        CHECK(tool.Out("asset-import-unreal: 0 created, 1 reimported, 0 failed, 0 skipped"));
+        CHECK(tool.Info(info) == 0);
+        CHECK(StringView(tool.captured.out.View()) == before.View());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// Substrate 프로젝트 묶음: 고전 그래프 머티리얼은 임포트되고, FrontMaterial이 연결된 머티리얼은
+// Rocks가 아직 받지 못해(UX5b 전) 진단을 남기고 건너뛴다(실행 결과 Skipped — 10.5절 8번).
+TEST(UnrealExchangeMaterial_SubstrateBundle) {
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        Scene scene(allocator, "ux4b1b2-substrate");
+        REQUIRE(scene.ready);
+        StringBuilder<512> bundle(allocator);
+        REQUIRE(FixtureSourcePath("GoldenSubstrate.rxbundle", bundle));
+        Tool tool(allocator);
+        StringBuilder<256> classic(allocator);
+        StringBuilder<256> front(allocator);
+        REQUIRE(classic.TryAppendFormat("--only={}", SubstrateClassicPath) &&
+                front.TryAppendFormat("--only={}", SubstrateFrontPath));
+        const StringView classicRun[] = {bundle.View(), classic.View(), scene.project.View()};
+        CHECK(tool.Unreal(classicRun) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
+        const StringView importInfo[] = {SubstrateClassicAsset, "--import", scene.project.View()};
+        CHECK(tool.Info(importInfo) == 0);
+        CHECK(tool.Out("import.importer=unreal_material 1 current"));
+
+        const StringView frontRun[] = {bundle.View(), front.View(), scene.project.View()};
+        (void)tool.Unreal(frontRun);
+        CHECK(tool.Out("asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
+        CHECK(tool.Error("UnsupportedSetting"));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+} // namespace exchange_material_import_tests_file

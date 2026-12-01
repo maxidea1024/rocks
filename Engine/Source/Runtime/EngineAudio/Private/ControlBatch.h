@@ -8,6 +8,7 @@
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioSpatialization.h>
 #include <AudioAssets/BusEffectTypes.h>
+#include <AudioAssets/ReverbPreset.h>
 #include <AudioAssets/SoundSourceRef.h>
 
 // 게임 ↔ 제어 pipe 일괄 묶음이다(Docs/Design/AudioSystem 3.35.5절). 게임이 한 프레임 명령을 모아
@@ -70,6 +71,8 @@ struct ControlCommand {
     SoundCategoryChainRef category;
     bool alwaysPlay = false;
     bool isUiSound = false;
+    // 리버브 send를 켤지(재생 옵션 OR 사운드 — 분류 reverb와 OR, 3.48.3절)다.
+    bool reverb = false;
     float lowPassFrequency = MaxAttenuationFilterFrequency;
     float highPassFrequency = 0.0f;
     bool hasOcclusionInterval = false;
@@ -218,6 +221,11 @@ struct ControlBatch {
     MixBusRef masterBus;
     MixBusRef baseDefaultBus;
     Array<BusModifierUpdate> busModifiers;
+    // 리버브(3.48.3절): 목표(바뀐 묶음과 제어 첫 묶음에만 — 지금 값 전체)와
+    // audio.reverb.multichannel이다.
+    bool reverbChanged = false;
+    ReverbSettingsValue reverbTarget;
+    bool reverbMultichannel = true;
     // 제어 → 게임.
     Array<PlaybackEvent> events;
     // 차폐 질의 요청이다(용량은 미리 잡고 넘치면 다음 묶음에 다시 낸다).
@@ -231,6 +239,7 @@ struct ControlBatch {
         commands.Clear();
         busModifiers.Clear();
         busSettingsChanged = false;
+        reverbChanged = false;
         masterBus = MixBusRef{};
         baseDefaultBus = MixBusRef{};
         events.Clear();

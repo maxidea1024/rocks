@@ -807,6 +807,8 @@ void AudioMixer::ProcessBuses() noexcept {
         const uint32 slot = plan.order[position];
         RtBus& bus = rtBuses_[slot];
         const bool hasEffects = plan.chainCount[slot] > 0;
+        // 이번 블록에 입력이 들어왔는지다(무음 frame은 입력이 끊긴 뒤부터 센다 — 3.48.3절).
+        const bool received = bus.touched;
         // 입력이 없으면: 효과가 없는 버스는 출력 0이다. 효과 버스는 무음이 autoDisableFrames를 넘을
         // 때까지 꼬리를 낸다(UE bAutoDisable — 3.47.6절). 건너뛰면 ramp만 한 블록 진행한다.
         if (!bus.touched && (!hasEffects || (plan.autoDisable[slot] != 0 &&
@@ -856,7 +858,7 @@ void AudioMixer::ProcessBuses() noexcept {
             CopyView(keyBuffers_[plan.keyBuffer[slot]].View(frames), input);
         }
 
-        bus.silentFrames = IsBusOutputSilent(input) ? bus.silentFrames + frames : 0;
+        bus.silentFrames = !received && IsBusOutputSilent(input) ? bus.silentFrames + frames : 0;
         PublishBusTail(slot, plan, bus);
         if (slot != MasterBusIndex) {
             const uint32 parent = plan.parent[slot];

@@ -28,5 +28,7 @@ public sealed class UnrealExchange : PluginModuleRules
 
     // ImageCodec: the source size limits shared with file imports (ImageDecodeLimits defaults — section 4.6 item 2).
     // ObjectSerialization: material graph node property records (section 8.7 item 14).
-    protected override string[] PrivateDependencies => ["ImageCodec", "ObjectSerialization"];
+    // MaterialCook: the material importer's node registry and reference sync, the same as the material file importer (section 8.7 item 14);
+    // CurveAtlas because the generated module registration includes the reflected modules MaterialCook links privately.
+    protected override string[] PrivateDependencies => ["ImageCodec", "ObjectSerialization", "MaterialCook", "AssetCooker", "CurveAtlas"];
 }

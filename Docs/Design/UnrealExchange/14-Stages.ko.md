@@ -16,7 +16,7 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX4a | UE | 머티리얼·인스턴스·함수·컬렉션 추출(8.1·8.2절 — 그래프·출력 핀·인스턴스 `resolved`·설정 덤프, Substrate 그래프도 그대로 덤프). Rocks 리더 왕복과 그래프 구조 불변식으로 확인한다. **구현**(2026-11-22, 8.6절) | UX1b |
 | UX4b1a | Rocks | 머티리얼 설정 번역(8.7절 7번 "구현에서 정함" — `ExchangeMaterialSettingRows`, 행 묶음·`Flatten`·`EnumMap` 없는 값(10.6절 8번), `traits`·`usage`·`preview`). 그래프와 무관해 UXR·MS6 전에 먼저 한다(개정 32) | UX4a, MaterialSystem MS3b |
 | UX4b1b1 | Rocks | 머티리얼 그래프 순수 변환(8.7절 14번 "UX4b1b 착수 세부" — 노드 찾기·id·속성·핀·연결·mask·상수·출력·파라미터 맞춤·잠정 구조 도달 판정·검증). **착수**(2026-12-01) | UX4b1a, UXR12(UXR13은 별칭 표, UXR18 전에는 속성 집합의 비DefaultLit 거부) |
-| UX4b1b2 | Rocks | A2f 임포터 `unreal_material`(참조·Material 쓰기·재임포트·명령) | UX4b1b1, UX2b |
+| UX4b1b2 | Rocks | A2f 임포터 `unreal_material`(8.7절 14번 UX4b1b2 착수 세부 — 옵션 `substrate`, 참조·`PreviewMesh`, Material 쓰기, 스키마 진단, 재임포트, 명령). **착수**(2026-12-01) | UX4b1b1, UX2b |
 | UX4b1b3 | Rocks | 함수·컬렉션(8.7절 9번, 8번 함수 쪽) | UX4b1b2, MaterialSystem MS6, UXR16 |
 | UX4b1b4 | Rocks | 하위 그래프(`Composite`·`PinBase` → `Graph.Collapsed`)·결과 판정을 UXR14로 교체 | UX4b1b1, MaterialSystem 하위 그래프 통과(MS3e 다음), UXR14 |
 | UX4b2 | Rocks | 머티리얼 인스턴스(8.7절 11·12번 — override 키, trait override, 결과 따름, `resolved` 대조는 MS4 뒤) | UX4b1b3, MaterialSystem MS6(대조는 MS4) |

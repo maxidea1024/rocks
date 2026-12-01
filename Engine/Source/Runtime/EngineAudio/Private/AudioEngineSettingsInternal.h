@@ -54,6 +54,7 @@ extern cvar::BootCVar<int32> MaxVoicesVar;
 extern cvar::BootCVar<int32> MixerMaxBusesVar;
 extern cvar::BootCVar<int32> MixerMaxEffectsVar;
 extern cvar::BootCVar<int32> ReverbQuadVar;
+extern cvar::CVar<int32> ReverbMultichannelVar;
 extern cvar::BootCVar<int32> StreamRingFramesVar;
 extern cvar::BootCVar<int32> StreamMaxStreamsVar;
 extern cvar::BootCVar<int32> StreamCacheKilobytesVar;

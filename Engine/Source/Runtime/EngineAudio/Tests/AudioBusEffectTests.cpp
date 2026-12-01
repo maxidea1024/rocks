@@ -756,7 +756,8 @@ TEST(EngineAudio_BusEffectSettings) {
     REQUIRE(context.CompleteStartup());
     AudioEngine fixture(DeterministicOptions(true), &context);
     REQUIRE(fixture.initialized);
-    CHECK(fixture.audio->Device()->Mixer().Config().maxEffects == 1);
+    // 믹서 칸은 엔진 리버브 효과 몫으로 하나 더 잡는다(3.48.3절).
+    CHECK(fixture.audio->Device()->Mixer().Config().maxEffects == 2);
     const MixBusRef bus =
         EffectBus(fixture.allocator, LimiterBusKey,
                   Chain(fixture.allocator, {Limiter(LimiterPresetKey, LowThresholdDb),

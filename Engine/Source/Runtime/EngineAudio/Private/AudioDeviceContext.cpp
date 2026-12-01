@@ -104,6 +104,10 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
     }
 
     reverbQuad_ = reverbQuad;
+    // 엔진 리버브 버스(3.48.3절 — 칸은 설정 수와 따로 하나 더 잡혀 있다).
+    if (auto reverb = RegisterReverbReturn(); !reverb) {
+        return reverb;
+    }
 
     // 엔진 scene은 종료까지 산다(엔진 소유 재생 — 리스너 원점·항등 회전).
     scenes_[EngineSceneIndex].epoch = EngineSceneEpoch;
@@ -126,6 +130,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     userVolume_ = batch.userVolume;
     ApplySnapshots(batch);
     ApplyBusSettings(batch);
+    ApplyReverbTarget(batch, now);
     // 일시정지 전환을 미룬 Play 재시도 앞에 반영한다(일시정지되는 Deferred는 보내지 않고 놓는다
     // — 3.44.4절).
     UpdatePause(batch, now);
@@ -211,6 +216,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     ApplyMasterGain(batch.masterGain);
     // 버스 표(참조 없는 버스 빼기·plan·칸 놓기·값)와 바뀐 라우팅을 낸다(3.45.8절).
     UpdateBuses();
+    // 리버브 값을 게시하고, send 활성이 바뀌면 라우팅을 다시 내게 한다(3.48.3절).
+    UpdateReverb(mixer_.CompletedMixFrame());
     PublishRoutes();
     PublishParams(now);
     // Inline 서비스는 묶음마다 이 자리에서 링을 채운다(엔진 Inline 시험이 훅 없이 결정적
@@ -290,6 +297,11 @@ void AudioDeviceContext::Abandon() noexcept {
     masterEffects_ = BusEffectState{};
     releasingEffects_.Clear();
     liveEffects_ = 0;
+    // 리버브 목표는 게임 의도라 남기고, 다시 열면 새 ReverbReturn에 적용한다(3.48.3절).
+    reverbReturnRef_ = MixBusRef{};
+    reverbEntry_ = NoBusEntry;
+    reverbPublishedValid_ = false;
+    reverbActive_ = false;
 
     for (VoiceBusRefs& refs : voiceBusRefs_) {
         refs = VoiceBusRefs{};
@@ -331,6 +343,11 @@ AudioControlStats AudioDeviceContext::StatsWithoutStreams() const noexcept {
 
         if (record.state != RecordState::Inactive && record.paused) {
             ++stats.pausedPlaybacks;
+        }
+
+        // 리버브 send를 실은 재생(3.48.3절)이다.
+        if (record.state == RecordState::Submitted && record.reverbSend) {
+            ++stats.reverbSends;
         }
     }
 
@@ -425,6 +442,8 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.optionUiSound = command.isUiSound;
     record.alwaysPlay = command.alwaysPlay || record.categoryValues.alwaysPlay;
     record.isUiSound = command.isUiSound || record.categoryValues.isUiSound;
+    record.reverb = command.reverb;
+    record.reverbSend = false;
     // 일시정지된 scene의 UI 아닌 재생은 시계가 멈춘 채 연다(3.44.2절).
     record.paused = scenes_[command.scene].paused && !record.isUiSound;
     record.pauseStartMixFrame = now;

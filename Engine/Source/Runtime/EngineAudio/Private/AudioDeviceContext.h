@@ -394,6 +394,9 @@ private:
         bool routeDirty = false;
         bool distanceSends = false;
         bool routeWarned = false;
+        // 리버브(3.48.3절): 재생 옵션 reverb, 마지막 라우팅에 리버브 send가 있었는지다.
+        bool reverb = false;
+        bool reverbSend = false;
     };
 
     // 버스 효과 체인의 효과 하나다(AudioBusEffects.cpp — 3.47.6절). 프리셋 키·kind·delay 최대
@@ -790,6 +793,25 @@ private:
     void ApplyUpdateBusEffectPreset(const ControlCommand& command) noexcept;
     void UpdatePresetTable(uint64 serial, const BusEffectValue& value) noexcept;
 
+    // 장치 리버브(AudioReverb.cpp — 3.48.3절). ReverbReturn 자동 비활성 시간, bypass 지연(early
+    // 기한, late는 lateDelay + decayTime × 배수), 리버브를 늘 켜는 채널 수다.
+    static constexpr float ReverbReturnAutoDisableSeconds = 0.5f;
+    static constexpr float ReverbEarlyBypassHoldSeconds = 0.4f;
+    static constexpr float ReverbLateBypassHoldSeconds = 0.5f;
+    static constexpr uint32 MaxReverbStereoChannels = 2;
+    Result<void> RegisterReverbReturn() noexcept;
+    audio::AudioEffectHandle ReverbEffectHandle() const noexcept;
+    void ApplyReverbTarget(const ControlBatch& batch, uint64 now) noexcept;
+    void UpdateReverb(uint64 now) noexcept;
+    // distanceDependent는 거리 방법이라 묶음마다 다시 볼지다(양이 0이어도).
+    float ReverbSendLevelFor(const Record& record, bool& distanceDependent) const noexcept;
+    static audio::ReverbEffectParams InterpolateReverb(const audio::ReverbEffectParams& start,
+                                                       const audio::ReverbEffectParams& end,
+                                                       float t) noexcept;
+    static audio::ReverbEffectParams ClampReverb(audio::ReverbEffectParams value) noexcept;
+    static bool SameReverb(const audio::ReverbEffectParams& a,
+                           const audio::ReverbEffectParams& b) noexcept;
+
     Record* FindRecord(PlaybackHandle handle) noexcept;
     audio::AudioVoiceParams ParamsFor(const Record& record, uint64 frame) const noexcept;
     // startNow는 스트림 clip의 SkipToNow다(상주 clip은 무시 — 3.46.11절).
@@ -888,6 +910,28 @@ private:
     bool chainOverflowWarned_ = false;
     bool overrideTableWarned_ = false;
     bool presetTableWarned_ = false;
+    // 장치 리버브(3.48.3절): ReverbReturn 사슬·칸, 지금 목표, 전환 시작·끝·지금·게시 값, 직전 목표
+    // 프리셋(끄기 전환의 끝값), 전환 시각, bypass를 잡아 둔 단계와 기한, send 활성, multichannel.
+    MixBusRef reverbReturnRef_;
+    uint32 reverbEntry_ = NumericLimits<uint32>::Max();
+    ReverbSettingsValue reverbTarget_;
+    bool reverbHasTarget_ = false;
+    audio::ReverbEffectParams reverbStart_ = DefaultReverbPresetParams();
+    audio::ReverbEffectParams reverbEnd_ = DefaultReverbPresetParams();
+    audio::ReverbEffectParams reverbCurrent_ = DefaultReverbPresetParams();
+    audio::ReverbEffectParams reverbPublished_;
+    bool reverbPublishedValid_ = false;
+    audio::ReverbEffectParams reverbLastPreset_ = DefaultReverbPresetParams();
+    uint64 reverbEndKey_ = 0;
+    uint64 reverbStartFrame_ = 0;
+    uint32 reverbLengthFrames_ = 0;
+    bool reverbDone_ = true;
+    bool reverbEarlyHeld_ = false;
+    bool reverbLateHeld_ = false;
+    uint64 reverbEarlyDeadline_ = 0;
+    uint64 reverbLateDeadline_ = 0;
+    bool reverbActive_ = false;
+    bool reverbMultichannel_ = true;
     AudioControlStats stats_;
 };
 

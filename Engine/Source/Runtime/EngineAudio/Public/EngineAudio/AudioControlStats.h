@@ -74,6 +74,13 @@ struct AudioControlStats {
     uint64 effectRebuilds = 0;
     uint64 effectCreateFailures = 0;
     uint64 effectKeyFallbacks = 0;
+    // 리버브(3.48.3절): 지금 리버브 send를 실은 재생 수, 지금 게시한 wet·끝 프리셋 키·bypass를 잡아
+    // 둔 단계 수(현재값), 시작한 전환 수(누계)다.
+    uint32 reverbSends = 0;
+    float reverbWet = 0.0f;
+    uint64 reverbPresetKey = 0;
+    uint32 reverbBypassHolds = 0;
+    uint64 reverbTransitions = 0;
 };
 
 // sidecar 청크 캐시 계수다(Docs/Design/AudioSystem 3.46.9절 —

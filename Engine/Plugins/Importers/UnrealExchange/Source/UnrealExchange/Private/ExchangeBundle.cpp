@@ -1221,7 +1221,10 @@ bool IsExchangeMaterialFamily(ExchangeClass type) noexcept {
 
 bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
     return IsExchangeTextureClass(type) || type == ExchangeClass::Material ||
-           type == ExchangeClass::MaterialInstanceConstant;
+           type == ExchangeClass::MaterialInstanceConstant ||
+           type == ExchangeClass::MaterialFunction ||
+           type == ExchangeClass::MaterialFunctionInstance ||
+           type == ExchangeClass::MaterialParameterCollection;
 }
 
 ExchangeBundle::ExchangeBundle(Allocator& allocator) noexcept
