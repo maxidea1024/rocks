@@ -294,7 +294,8 @@ bool IsSingleSubresource(const TextureRecord& record) noexcept {
 
 void D3D12Device::StartPass(const PassDesc& pass) noexcept {
     // attachment 전이다(GX5): offscreen 대상은 추적한 상태에서, 스왑체인 백버퍼는 present에서
-    // 렌더 타깃으로 바꾼다. 깊이는 DepthWrite(읽기 전용이면 DepthRead)다.
+    // 렌더 타깃으로 바꾼다. 깊이는 DepthAttachmentState(기본은 DepthWrite, 읽기 전용이면 DepthRead
+    // — 그래프가 쓰기 구간에 합친 읽기 전용 사용은 DEPTH_WRITE 그대로)다.
     for (uint32 index = 0; index < target_.colorCount; ++index) {
         TextureRecord* color = textures_.Find(target_.colors[index].slot);
         if (color != nullptr) {
@@ -331,8 +332,7 @@ void D3D12Device::StartPass(const PassDesc& pass) noexcept {
         TrackTransition(
             *depth, target_.depth.slot,
             AttachmentSubresource(depth->dimension, target_.depthMip, target_.depthSlice),
-            target_.depthReadOnly ? D3D12_RESOURCE_STATE_DEPTH_READ
-                                  : D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            StatesFor(target_.depthState));
     }
 
     list_->OMSetRenderTargets(target_.colorCount, target_.colorCount != 0 ? target_.rtvs : nullptr,

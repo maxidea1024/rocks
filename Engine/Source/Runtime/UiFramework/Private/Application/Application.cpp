@@ -95,6 +95,7 @@ Application::~Application() noexcept {
         host_->SetPopupWorkArea({});
         host_->SetTextInputService({});
         host_->SetCursorService({});
+        host_->SetScreenColorService({});
     }
 }
 
@@ -341,6 +342,16 @@ Result<void> Application::SetCursorService(SharedPtr<CursorService> service) noe
     }
 
     host->SetCursorService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetScreenColorService(SharedPtr<ScreenColorService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetScreenColorService(Move(service));
     return Result<void>::Success();
 }
 
@@ -1341,6 +1352,9 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
         return Result<bool>::Failure(reserved.Error());
     }
 
+    // Up의 reply가 capture를 요청하면(풀기 없이) 그 Up에서 capture를 풀지 않는다(UE 놓음 reply의
+    // CaptureMouse — 스포이드가 누르고 놓아 켠 뒤 다음 놓음까지 포인터를 쥔다, 25.8절).
+    bool keptOnUp = false;
     auto applyReply = [&](const PointerReply& reply,
                           const SharedPtr<Element>& target) noexcept -> Result<void> {
         // 놓을 자리는 capture를 풀기 전에 기억한다(같은 reply의 releaseCapture가 그 자리를 쓴다).
@@ -1360,6 +1374,8 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
             if (!stored) {
                 return stored;
             }
+
+            keptOnUp = keptOnUp || event.type == PointerEventType::Up;
         }
 
         if (reply.lockCursor && !reply.releaseCapture) {
@@ -1475,7 +1491,7 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
         }
     }
 
-    if ((event.type == PointerEventType::Up && releaseOnUp) ||
+    if ((event.type == PointerEventType::Up && releaseOnUp && !keptOnUp) ||
         event.type == PointerEventType::Cancel) {
         ReleaseCapture(event.source, event.userId, event.pointerId);
     }

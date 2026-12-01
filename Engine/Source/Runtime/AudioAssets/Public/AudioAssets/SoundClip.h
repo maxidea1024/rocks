@@ -112,6 +112,8 @@ public:
     // 로딩 동작이다(UE LoadingBehavior — 3.40.3절). 쿠킹된 실행의 LoadCooked가 디코드 방식을 고를
     // 때 쓴다.
     ROCKS_PROPERTY() SoundLoadingBehavior loadingBehavior = SoundLoadingBehavior::Inherited;
+    // 스트림 재생이 굶을 때의 정책이다(3.46.11절 — Skip은 박자 음악). 쿠킹 데이터와 무관하다.
+    ROCKS_PROPERTY() SoundStarvationPolicy starvationPolicy = SoundStarvationPolicy::Resume;
 
     // --- 임포트 결과 ---
 
@@ -235,6 +237,16 @@ public:
         return stream_;
     }
 
+    // 로딩 동작 고정 토큰을 둔다(엔진 로드 도우미 — 3.46.10절). 실시간 디코드 원본이 바뀌면
+    // (AdoptStream·PCM 경로·SetPcm) 먼저 놓는다. null이면 지금 토큰을 놓는다.
+    void SetStreamRetention(SharedPtr<SoundStreamRetention> retention) noexcept {
+        retention_ = Move(retention);
+    }
+
+    bool HasStreamRetention() const noexcept {
+        return static_cast<bool>(retention_);
+    }
+
     // 재생 PCM을 바꿀 때마다 올라간다(진단 — 스냅숏의 revision).
     uint64 PcmRevision() const noexcept {
         return pcmRevision_;
@@ -260,6 +272,8 @@ private:
 
     ROCKS_NATIVE() SharedPtr<const SoundPcm> pcm_;
     ROCKS_NATIVE() SharedPtr<const SoundStreamData> stream_;
+    // 로딩 동작 고정 토큰이다(RetainOnLoad — stream_의 청크 1).
+    ROCKS_NATIVE() SharedPtr<SoundStreamRetention> retention_;
     ROCKS_NATIVE() uint64 pcmRevision_ = 0;
     // 마지막으로 올린 PCM의 키다(SetPcm이 지운다). 쿠킹 데이터도 쓰므로 에디터 데이터 없는
     // 빌드에서도 읽힌다.

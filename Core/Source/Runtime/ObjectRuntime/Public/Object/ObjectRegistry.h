@@ -20,6 +20,7 @@
 namespace rocks {
 
 class ObjectBatchPublish;
+class EditObservers;
 class PreparedReferenceArray;
 class PreparedStructElements;
 struct BatchTargetCheck;
@@ -694,6 +695,28 @@ public:
     //   (void)registry.Notify(access, actor, NotifyTarget{healthId});
     //   group.Value().End(); // health 구독자는 한 번 받는다
     Result<NotifyGroup> BeginNotifyGroup(const ObjectAccessContext& access) noexcept;
+
+    // 편집 관찰자 목록을 건다(Docs/Design/ChangeNotification.ko.md CN-D18 — Object/EditObjects.h,
+    // 에디터 데이터 빌드의 편집 진입점이 쓴다). nullptr이면 뗀다. 목록은 걸린 동안 살아야 한다.
+    // 소유 스레드에서 부른다(게임 빌드에도 자리는 있다 — 쓰는 곳이 없을 뿐이다).
+    void SetEditObservers(EditObservers* observers) noexcept {
+        editObservers_ = observers;
+    }
+
+    EditObservers* GetEditObservers() const noexcept {
+        return editObservers_;
+    }
+
+    // 편집 진입점(EditObjects·InteractiveEdit — CN-D27)이 들어갈 수 있는지다: 접근(WrongThread·
+    // WrongContext), 종료 뒤 ShuttingDown, 처리 표시·묶음 게시 구간 안 Busy, 진행 중인 Interactive
+    // 편집이 있으면 Busy(allowInteractive면 그 검사를 뺀다 — Interactive 편집 자신의 갱신).
+    Result<void> CheckEditEntry(const ObjectAccessContext& access,
+                                bool allowInteractive = false) const noexcept;
+
+    // 진행 중인 Interactive 편집 수를 바꾼다(InteractiveEdit만 부른다 — 소유 스레드).
+    void AdjustInteractiveEdits(int32 delta) noexcept {
+        interactiveEdits_ = static_cast<uint32>(static_cast<int32>(interactiveEdits_) + delta);
+    }
 
     // 객체가 지금 클러스터 소속인지다(진단·시험용 — 장기 smoke가 경계 비율 안전장치의 해체를 모델에
     // 맞춘다). 클러스터를 켜지 않은 Registry는 언제나 false다. handle·접근 규칙과 오류는
@@ -1493,6 +1516,9 @@ private:
     };
 
     uint32 notifyGroupDepth_ = 0;
+    // 편집 관찰자 목록과 진행 중인 Interactive 편집 수다(CN-D18·CN-D27 — 소유 스레드만).
+    EditObservers* editObservers_ = nullptr;
+    uint32 interactiveEdits_ = 0;
     Array<PendingNotify> notifyPending_;
     // (슬롯 index << 32 | 통지 번호) → 모은 handle이다(중복 판정).
     HashMap<uint64, ObjectHandle> notifyPendingIndex_;

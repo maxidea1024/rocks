@@ -8,6 +8,7 @@
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Audio/AudioMixerTypes.h>
 #include <Audio/AudioDecoder.h>
 #include <AudioAssets/AudioAssetsTypes.h>
 #include <AudioAssets/SoundClip.generated.h>
@@ -760,8 +761,9 @@ TEST(SoundClipCook_OpusResamplesAndConvertsPositions) {
 }
 
 // 너겟(3.37.5절 AU5b): 미적중은 Put, 다시 연 캐시의 적중은 인코드 없이 같은 쿠킹 패키지 byte다.
-// Opus 품질·codec·loop는 새 키, 키에 넣지 않는 설정(looping·volume·cue 이름)은 적중하되 쿠킹
-// 패키지에 바뀐 값이 들어간다. PCM16은 품질만 바꾸면 적중이다.
+// Opus 품질·codec·loop는 새 키, 키에 넣지 않는 설정(volume·cue 이름·cue 위치·비활성 override 값)은
+// 적중하되 쿠킹 패키지에 바뀐 값이 들어간다. looping이 짧은 loop를 통째 디코드로 바꾸면 sidecar
+// 가능 여부가 바뀌어 첫 청크 frame(3.46.10절)이 키에 든다. PCM16은 품질만 바꾸면 적중이다.
 TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
     CookScene scene;
     REQUIRE(scene.ready);
@@ -789,10 +791,9 @@ TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
     CHECK(processor.Builds() == 1);
     CHECK(SameBytes(first.sink.Bytes(), second.sink.Bytes()));
 
-    // 키에 넣지 않는 설정(looping·volume·cue 이름·cue 위치·비활성 override 값): 적중이고 쿠킹
-    // 패키지에는 바뀐 값(위치는 48 kHz 환산)이 있다.
+    // 키에 넣지 않는 설정(volume·cue 이름·cue 위치·비활성 override 값): 적중이고 쿠킹 패키지에는
+    // 바뀐 값(위치는 48 kHz 환산)이 있다.
     REQUIRE(scene.Edit([](SoundClip& clip) noexcept {
-        clip.looping = true;
         clip.volume = 0.5f;
         clip.cues[0].frame = 200;
         clip.loopOverride.begin = 50;
@@ -806,7 +807,7 @@ TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
     REQUIRE(scene.Load(third.sink.Bytes(), loaded));
     SoundClip* cooked = scene.LoadedClip(loaded);
     REQUIRE(cooked != nullptr);
-    CHECK(cooked->looping && cooked->volume == 0.5f &&
+    CHECK(!cooked->looping && cooked->volume == 0.5f &&
           cooked->cues[0].name.View() == StringView("b"));
     auto cueAt = audio::CookResampledPosition(200, Rate44, Rate48);
     auto overrideAt = audio::CookResampledPosition(50, Rate44, Rate48);
@@ -816,6 +817,15 @@ TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
           cooked->loopOverride.begin == overrideAt.Value() && !cooked->loopOverride.enabled);
     CHECK(cooked->hasFileLoop && cooked->fileLoopEnd == loopAt.Value());
 
+    // looping: 파일 loop(1 s 미만)가 통째 디코드가 되어 sidecar 가능 여부가 바뀐다 — 새 키다.
+    REQUIRE(scene.Edit([](SoundClip& clip) noexcept {
+        clip.looping = true;
+        return true;
+    }));
+    CookOut looped(scene.allocator);
+    REQUIRE(scene.Cook(processor, looped, nuggets.cache.Get()));
+    CHECK(processor.Builds() == 2 && !(processor.LastNuggetKey() == firstKey));
+
     // 키에 드는 설정: Opus 품질, codec, loop.
     REQUIRE(scene.Edit([](SoundClip& clip) noexcept {
         clip.compressionQuality = 40;
@@ -823,7 +833,7 @@ TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
     }));
     CookOut fourth(scene.allocator);
     REQUIRE(scene.Cook(processor, fourth, nuggets.cache.Get()));
-    CHECK(processor.Builds() == 2 && !(processor.LastNuggetKey() == firstKey));
+    CHECK(processor.Builds() == 3);
     REQUIRE(scene.Edit([](SoundClip& clip) noexcept {
         clip.loopOverride.enabled = true;
         clip.loopOverride.begin = 10;
@@ -832,14 +842,14 @@ TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
     }));
     CookOut fifth(scene.allocator);
     REQUIRE(scene.Cook(processor, fifth, nuggets.cache.Get()));
-    CHECK(processor.Builds() == 3);
+    CHECK(processor.Builds() == 4);
     REQUIRE(scene.Edit([](SoundClip& clip) noexcept {
         clip.compression = SoundCompression::Pcm;
         return true;
     }));
     CookOut sixth(scene.allocator);
     REQUIRE(scene.Cook(processor, sixth, nuggets.cache.Get()));
-    CHECK(processor.Builds() == 4);
+    CHECK(processor.Builds() == 5);
     const Sha256Digest pcmKey = processor.LastNuggetKey();
 
     // PCM16은 품질만 바꾸면 같은 키다.
@@ -849,7 +859,7 @@ TEST(SoundClipCook_NuggetsHitAndKeyInputs) {
     }));
     CookOut seventh(scene.allocator);
     REQUIRE(scene.Cook(processor, seventh, nuggets.cache.Get()));
-    CHECK(processor.Builds() == 4 && processor.LastNuggetKey() == pcmKey);
+    CHECK(processor.Builds() == 5 && processor.LastNuggetKey() == pcmKey);
     // 패키지 byte는 compressionQuality 필드 값만큼 다르고, 플랫폼 데이터 byte는 같다.
     Loaded sixthLoaded;
     Loaded seventhLoaded;
@@ -1254,7 +1264,13 @@ TEST(SoundClipCook_LoadCookedStreamErrors) {
     REQUIRE(cooked->LoadCookedStream(scene.allocator, &ReadPackageBulk, owner, scene.decoders));
     REQUIRE(cooked->Stream());
     CHECK(!cooked->Pcm());
-    CHECK(cooked->Stream()->ByteCount() == scene.PlatformBytes(loaded).Size());
+    // 패키지 안 payload(이 쿠킹은 sidecar 출력이 없다)를 이어 붙인 전체 플랫폼 데이터를 넘겨받는다
+    // (3.46.10절 — 메타 + payload 영역).
+    const Array<uint8> prefixBytes = scene.PlatformBytes(loaded);
+    auto prefixView = audio::AudioPlatformDataView::Parse(prefixBytes.View());
+    REQUIRE(prefixView);
+    CHECK(cooked->Stream()->ByteCount() ==
+          prefixView.Value().MetaBytes() + prefixView.Value().Header().payloadBytes);
     const uint64 revision = cooked->PcmRevision();
     const SoundStreamData* first = cooked->Stream().Get();
     REQUIRE(cooked->LoadCookedStream(scene.allocator, &ReadPackageBulk, owner, scene.decoders));
@@ -1408,6 +1424,11 @@ TEST(SoundClipCook_SidecarPlacement) {
     CHECK(prefix.Value().Size() ==
           metaBytes + static_cast<usize>(chunk0.payloadOffset) + chunk0.payloadBytes);
     CHECK(!view.Value().HasAllPayload());
+    // 첫 청크는 시작 수위를 덮고 그보다 크게 넘지 않는다(3.46.10절 — PCM16 단위 하나 안).
+    const uint64 startFrames =
+        uint64{view.Value().Header().encoderDelay} + audio::StreamStartFrames;
+    CHECK(chunk0.frameCount >= startFrames);
+    CHECK(chunk0.frameCount < startFrames + audio::StreamStartFrames);
     Array<uint8> packageBytes(scene.allocator);
     REQUIRE(packageBytes.TryAppend(first.out.sink.Bytes()));
     Array<uint8> sidecarBytes(scene.allocator);
@@ -1570,7 +1591,8 @@ TEST(SoundClipCook_PackageOnlyClips) {
                                clip.loopOverride.begin = Rate48;
                                clip.loopOverride.end = Rate48 + Rate48 / 2;
                            }},
-                          {93, Rate48, [](SoundClip&) noexcept {}}};
+                          // 시작 수위보다 짧아 청크가 하나다(3.46.10절 — 첫 청크가 전체다).
+                          {93, audio::StreamStartFrames / 2, [](SoundClip&) noexcept {}}};
     for (const Case& entry : cases) {
         SidecarCook cook(scene);
         REQUIRE(scene.Make(entry.id, 1, entry.frames, Rate48));

@@ -41,6 +41,27 @@ struct AudioStreamDecoderDesc {
     uint32 loopEnd = 0;
 };
 
+// 청크 범위 도움의 입력이다(3.46.11절). 유효 frame [startFrame, startFrame + frames)를 재생 순서로
+// 본다(loop면 loop 끝에서 loop 시작으로 감고, non-loop는 clip 끝에서 멈춘다). loop 구간 규칙은
+// AudioStreamDecoderDesc와 같다.
+struct AudioStreamChunkRange {
+    uint32 startFrame = 0;
+    uint32 frames = 0;
+    bool loop = false;
+    uint32 loopBegin = 0;
+    uint32 loopEnd = 0;
+    // 참이면 범위의 마지막 청크 다음 청크(디코더가 청크를 열면 미리 청하는 청크)도 넣는다.
+    bool includeNext = false;
+};
+
+// range를 덮는 청크 번호를 재생 순서로 중복 없이 out에 채우고 그 수를 돌려준다(준비 티켓·
+// FailIfNotReady 검사 — 엔진이 쓴다). 청크 0도 덮으면 넣는다(상주 여부는 호출자가 본다).
+// 오류: 채널·startFrame·loop 구간이 AudioStreamDecoder::TryCreate 규칙 밖 InvalidArgument, out이
+// 모자람 CapacityExceeded, 청크 표가 그 frame을 덮지 못함 CorruptData.
+ROCKS_AUDIO_API Result<uint32> CollectStreamChunks(const AudioPlatformDataView& view,
+                                                   const AudioStreamChunkRange& range,
+                                                   Span<uint32> out) noexcept;
+
 class ROCKS_AUDIO_API AudioStreamDecoder {
 public:
     // 디코더를 Open하고 단위 scratch를 잡는다. 오류: view·chunks가 null, 채널이 2보다 많음,

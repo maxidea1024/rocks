@@ -332,6 +332,7 @@ Result<void> SoundClip::SetPcm(SharedPtr<const SoundPcm> pcm) noexcept {
     sampleRate = pcm ? pcm->SampleRate() : 0;
     frameCount = pcm ? pcm->FrameCount() : 0;
     pcm_ = Move(pcm);
+    retention_ = SharedPtr<SoundStreamRetention>{};
     stream_ = SharedPtr<const SoundStreamData>{};
     ++pcmRevision_;
     pcmKey_ = SoundPcmKey{};
@@ -360,6 +361,7 @@ Result<void> SoundClip::FillPlayable(SoundPlayable& playable) const noexcept {
 
     playable.looping = looping;
     EffectiveLoop(playable.loopBegin, playable.loopEnd);
+    playable.starvationPolicy = starvationPolicy;
     playable.revision = pcmRevision_;
     return Result<void>::Success();
 }
@@ -475,6 +477,7 @@ Result<void> SoundClip::LoadEditorPcm(Allocator& allocator, PackageBulkSource& b
     }
 
     pcm_ = SharedPtr<const SoundPcm>(Move(made.Value()));
+    retention_ = SharedPtr<SoundStreamRetention>{};
     stream_ = SharedPtr<const SoundStreamData>{};
     ++pcmRevision_;
     pcmKey_ = SoundPcmKey{SoundPcmOrigin::Editor, source.bulk, source.format,
@@ -558,6 +561,7 @@ Result<void> SoundClip::LoadPcmBytes(Allocator& allocator, Span<const uint8> byt
     }
 
     pcm_ = SharedPtr<const SoundPcm>(Move(made.Value()));
+    retention_ = SharedPtr<SoundStreamRetention>{};
     stream_ = SharedPtr<const SoundStreamData>{};
     ++pcmRevision_;
     pcmKey_ = SoundPcmKey{SoundPcmOrigin::Cooked, platformData, SoundSourceStorage::None,
@@ -587,6 +591,16 @@ Result<void> SoundClip::LoadCookedStream(Allocator& allocator, SoundBulkReader r
         return Result<void>::Failure(read.Error());
     }
 
+    if (!joined.IsEmpty()) {
+        // 이어 붙인 byte를 복사 없이 넘겨받는다(3.46.10절 — 검증은 TryCreate와 같다).
+        auto made = SoundStreamData::TryAdopt(allocator, Move(joined));
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        return AdoptStream(Move(made.Value()), decoders);
+    }
+
     return LoadStreamBytes(allocator, read.Value(), decoders);
 }
 
@@ -613,6 +627,7 @@ Result<void> SoundClip::AdoptStream(SharedPtr<SoundStreamData> made,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    retention_ = SharedPtr<SoundStreamRetention>{};
     stream_ = SharedPtr<const SoundStreamData>(Move(made));
     pcm_ = SharedPtr<const SoundPcm>{};
     ++pcmRevision_;

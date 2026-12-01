@@ -9,7 +9,8 @@
 
 // 교환 텍스처 원본 변환 시험이다(Docs/Design/UnrealExchange 4.6절 2번, 4.2절): 형식 9종(그대로
 // 옮기기, BGRA 교환, BGRE 해제의 UE FromRGBE 식과 지수 0), 감마 이름, 다층·UDIM·위도경도 거부,
-// 클래스 slice 규칙, 크기 상한, 형식·블록·mip·blob 배치 위반, 실패하면 빈 결과.
+// 클래스 slice 규칙, 크기 상한, 형식·블록·mip·blob 배치 위반, 원본 mip 사슬(개정 33 — mip별 크기·
+// 볼륨 깊이·사슬 길이·blob 배치, mip 0부터 잇는 결과), 실패하면 빈 결과.
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_texture_source_tests_file {
@@ -45,7 +46,18 @@ struct SourceSpec {
     // 첫 mip의 sizeY·numSlices다(0은 블록 값).
     uint32 mipY = 0;
     uint32 mipSlices = 0;
+    // mip 1의 sizeX·sizeY·numSlices·count다(0은 원본 mip 규칙 값).
+    uint32 mip1X = 0;
+    uint32 mip1Y = 0;
+    uint32 mip1Slices = 0;
+    uint64 mip1Count = 0;
 };
+
+// mip index의 한 축 크기다(max(1, n >> index)).
+uint64 MipExtent(uint64 extent, uint32 index) noexcept {
+    const uint64 shifted = extent >> index;
+    return shifted > 0 ? shifted : 1;
+}
 
 // spec과 pixels로 에셋 JSON을 만들어 읽고 변환한다.
 struct Converted {
@@ -66,16 +78,12 @@ uint64 ElementBytes(StringView layout) noexcept {
 }
 
 // 문서의 blob 참조는 리더 규칙(bytes = count × components × 원소 크기)을 지키고, pixels는 그와
-// 달라도 된다(변환의 byte 수 검사를 시험한다).
-void Convert(Allocator& allocator, const SourceSpec& spec, Span<const uint8> pixels,
+// 달라도 된다(변환의 byte 수 검사를 시험한다). mipPixels[m]은 mip m의 blob이다(목록보다 뒤 mip은
+// 마지막 원소를 가리킨다 — 서로 다른 byte여야 한다).
+void Convert(Allocator& allocator, const SourceSpec& spec, Span<const Span<const uint8>> mipPixels,
              Converted& out) noexcept {
-    const uint64 count =
-        spec.count != 0 ? spec.count : static_cast<uint64>(spec.sizeX) * spec.sizeY * spec.slices;
-    const uint64 referenced = count * spec.components * ElementBytes(spec.layout);
-    const Sha256Digest digest = Sha256::Hash(pixels);
-    char hex[Sha256Digest::HexBytes + 1];
-    digest.ToHex(hex);
-    StringBuilder<4096> text(allocator);
+    const bool volume = spec.className == "VolumeTexture";
+    StringBuilder<8192> text(allocator);
     const StringView layerFormat = spec.layerFormat.IsEmpty() ? spec.format : spec.layerFormat;
     const StringView longLat = spec.longLatText.IsEmpty()
                                    ? (spec.longLat ? StringView("true") : StringView("false"))
@@ -104,12 +112,29 @@ void Convert(Allocator& allocator, const SourceSpec& spec, Span<const uint8> pix
             "\"numMips\": {}, \"mips\": [",
             block == 0 ? "" : ", ", spec.blockX, spec.sizeX, spec.sizeY, spec.slices,
             spec.numMips));
-        // 첫 mip 말고는 쓰지 않는다(같은 blob을 가리킨다).
         for (uint32 mip = 0; mip < mipEntries; ++mip) {
-            const uint32 mipX = mip == 0 ? (spec.mipX != 0 ? spec.mipX : spec.sizeX) : 1;
-            const uint32 mipY = mip == 0 ? (spec.mipY != 0 ? spec.mipY : spec.sizeY) : 1;
-            const uint32 mipSlices =
-                mip == 0 ? (spec.mipSlices != 0 ? spec.mipSlices : spec.slices) : 1;
+            uint64 mipX = MipExtent(spec.sizeX, mip);
+            uint64 mipY = MipExtent(spec.sizeY, mip);
+            uint64 mipSlices = volume ? MipExtent(spec.slices, mip) : spec.slices;
+            const uint64 texels = mipX * mipY * mipSlices;
+            uint64 count = texels;
+            if (mip == 0) {
+                mipX = spec.mipX != 0 ? spec.mipX : mipX;
+                mipY = spec.mipY != 0 ? spec.mipY : mipY;
+                mipSlices = spec.mipSlices != 0 ? spec.mipSlices : mipSlices;
+                count = spec.count != 0 ? spec.count : count;
+            } else if (mip == 1) {
+                mipX = spec.mip1X != 0 ? spec.mip1X : mipX;
+                mipY = spec.mip1Y != 0 ? spec.mip1Y : mipY;
+                mipSlices = spec.mip1Slices != 0 ? spec.mip1Slices : mipSlices;
+                count = spec.mip1Count != 0 ? spec.mip1Count : count;
+            }
+
+            const usize last = mipPixels.Size() - 1;
+            const Sha256Digest digest = Sha256::Hash(mipPixels[mip < last ? mip : last]);
+            char hex[Sha256Digest::HexBytes + 1];
+            digest.ToHex(hex);
+            const uint64 referenced = count * spec.components * ElementBytes(spec.layout);
             REQUIRE(text.TryAppendFormat(
                 "{}{{\"sizeX\": {}, \"sizeY\": {}, \"numSlices\": {}, \"pixels\": [",
                 mip == 0 ? "" : ", ", mipX, mipY, mipSlices));
@@ -131,9 +156,25 @@ void Convert(Allocator& allocator, const SourceSpec& spec, Span<const uint8> pix
     const Span<const uint8> bytes(reinterpret_cast<const uint8*>(text.View().Data()),
                                   text.View().ByteCount());
     REQUIRE(ReadExchangeAssetDocument(bytes, allocator, out.asset, out.diagnostics));
-    const Span<const uint8> blobs[] = {pixels};
-    out.result = ConvertExchangeTextureSource(out.asset, Span<const Span<const uint8>>(blobs),
-                                              out.source, out.failure);
+    // blob byte는 asset.blobs 순서로 넘긴다(digest로 mipPixels에서 찾는다).
+    Array<Span<const uint8>> blobs(allocator);
+    for (const ExchangeBlobRef& blob : out.asset.blobs) {
+        for (const Span<const uint8>& pixels : mipPixels) {
+            if (Sha256::Hash(pixels) == blob.digest) {
+                REQUIRE(blobs.TryPushBack(pixels));
+                break;
+            }
+        }
+    }
+
+    REQUIRE(blobs.Size() == out.asset.blobs.Size());
+    out.result = ConvertExchangeTextureSource(out.asset, blobs.View(), out.source, out.failure);
+}
+
+void Convert(Allocator& allocator, const SourceSpec& spec, Span<const uint8> pixels,
+             Converted& out) noexcept {
+    const Span<const uint8> mips[] = {pixels};
+    Convert(allocator, spec, Span<const Span<const uint8>>(mips), out);
 }
 
 bool Rejected(const Converted& converted, AssetDiagnosticCode code, ErrorCode error) noexcept {
@@ -259,7 +300,8 @@ TEST(UnrealExchange_TextureSourceConversions) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 클래스 slice 규칙과 둘째 mip 무시: Cube 6, CubeArray 6의 배수, 2DArray·Volume 1 이상, 2D 1.
+// 클래스 slice 규칙(두 mip — 둘째 mip은 볼륨이면 깊이가 반): Cube 6, CubeArray 6의 배수,
+// 2DArray·Volume 1 이상, 2D 1.
 TEST(UnrealExchange_TextureSourceSlices) {
     SystemAllocator allocator;
     {
@@ -278,20 +320,248 @@ TEST(UnrealExchange_TextureSourceSlices) {
             SourceSpec spec;
             spec.className = item.className;
             spec.slices = item.slices;
-            spec.sizeX = 1;
-            spec.sizeY = 1;
+            spec.sizeX = 2;
+            spec.sizeY = 2;
             spec.numMips = 2;
-            Array<uint8> pixels(allocator);
-            REQUIRE(pixels.TryResize(item.slices));
+            const bool volume = item.className == "VolumeTexture";
+            const uint32 mip1Slices = volume ? item.slices / 2 : item.slices;
+            Array<uint8> mip0(allocator);
+            Array<uint8> mip1(allocator);
+            REQUIRE(mip0.TryResize(4 * item.slices));
+            REQUIRE(mip1.TryResize(mip1Slices));
+            const Span<const uint8> mips[] = {mip0.View(), mip1.View()};
             Converted converted(allocator);
-            Convert(allocator, spec, pixels.View(), converted);
+            Convert(allocator, spec, Span<const Span<const uint8>>(mips), converted);
             if (item.accepted) {
-                CHECK(converted.result && converted.source.numSlices == item.slices);
+                CHECK(converted.result && converted.source.numSlices == item.slices &&
+                      converted.source.numMips == 2 &&
+                      converted.source.pixels.Size() == 4 * item.slices + mip1Slices);
             } else {
                 CHECK(Rejected(converted, AssetDiagnosticCode::InvalidSource,
                                ErrorCode::CorruptData));
             }
         }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 원본 mip 사슬(개정 33): mip마다 형식 대응을 하고 mip 0부터 잇는다. 볼륨은 깊이도 줄고 배열은
+// slice가 그대로다. mip별 크기·slice·count·byte 수와 사슬 길이 위반은 CorruptBundle이다.
+TEST(UnrealExchange_TextureSourceMips) {
+    SystemAllocator allocator;
+    {
+        // mip m의 byte를 서로 다르게 채운다(값 = 10 × m + 순번).
+        auto fill = [](Array<uint8>& bytes, usize size, uint8 mip) noexcept {
+            REQUIRE(bytes.TryResize(size));
+            for (usize index = 0; index < size; ++index) {
+                bytes[index] = static_cast<uint8>(10 * mip + index);
+            }
+        };
+
+        // BGRA8 4×2 Texture2D 세 mip(4×2, 2×1, 1×1): mip마다 B·R 교환, 결과는 차례로 잇는다.
+        SourceSpec rgba;
+        rgba.format = "BGRA8";
+        rgba.components = 4;
+        rgba.numMips = 3;
+        Array<uint8> bgra0(allocator);
+        Array<uint8> bgra1(allocator);
+        Array<uint8> bgra2(allocator);
+        fill(bgra0, 8 * 4, 0);
+        fill(bgra1, 2 * 4, 1);
+        fill(bgra2, 1 * 4, 2);
+        const Span<const uint8> bgraMips[] = {bgra0.View(), bgra1.View(), bgra2.View()};
+        Converted converted(allocator);
+        Convert(allocator, rgba, Span<const Span<const uint8>>(bgraMips), converted);
+        REQUIRE(converted.result);
+        CHECK(converted.source.numMips == 3 && converted.source.sizeX == 4 &&
+              converted.source.sizeY == 2 && converted.source.numSlices == 1 &&
+              converted.source.format == TextureSourceFormat::RGBA8);
+        REQUIRE(converted.source.pixels.Size() == (8 + 2 + 1) * 4);
+        usize offset = 0;
+        for (const Span<const uint8>& mip : bgraMips) {
+            for (usize texel = 0; texel < mip.Size() / 4; ++texel) {
+                const uint8* in = mip.Data() + texel * 4;
+                const uint8* to = converted.source.pixels.Data() + offset + texel * 4;
+                CHECK(to[0] == in[2] && to[1] == in[1] && to[2] == in[0] && to[3] == in[3]);
+            }
+
+            offset += mip.Size();
+        }
+
+        // BGRE8 2×2 두 mip: blob은 texel당 4 byte, 출력은 16 byte(RGBA32F)라 mip 1은 4 × 16 byte
+        // 뒤에서 시작한다. 값은 UE FromRGBE(지수 136이면 성분 + 0.5, 지수 0이면 (0, 0, 0, 1)).
+        SourceSpec rgbe;
+        rgbe.format = "BGRE8";
+        rgbe.components = 4;
+        rgbe.sizeX = 2;
+        rgbe.sizeY = 2;
+        rgbe.numMips = 2;
+        const uint8 rgbe0[] = {1, 2, 3, 136, 4, 5, 6, 136, 7, 8, 9, 136, 9, 9, 9, 0};
+        const uint8 rgbe1[] = {20, 30, 40, 136};
+        const Span<const uint8> rgbeMips[] = {Span<const uint8>(rgbe0), Span<const uint8>(rgbe1)};
+        Converted decoded(allocator);
+        Convert(allocator, rgbe, Span<const Span<const uint8>>(rgbeMips), decoded);
+        REQUIRE(decoded.result);
+        REQUIRE(decoded.source.pixels.Size() == (4 + 1) * 16);
+        CHECK(decoded.source.format == TextureSourceFormat::RGBA32F && decoded.source.numMips == 2);
+        // mip 0 texel 0 = (3.5, 2.5, 1.5, 1), texel 3은 지수 0, mip 1 texel 0 = (40.5, 30.5, 20.5,
+        // 1).
+        CHECK(ReadFloat(decoded.source.pixels, 0) == 3.5f &&
+              ReadFloat(decoded.source.pixels, 1) == 2.5f &&
+              ReadFloat(decoded.source.pixels, 2) == 1.5f &&
+              ReadFloat(decoded.source.pixels, 3) == 1.0f);
+        CHECK(ReadFloat(decoded.source.pixels, 12) == 0.0f &&
+              ReadFloat(decoded.source.pixels, 15) == 1.0f);
+        CHECK(ReadFloat(decoded.source.pixels, 16) == 40.5f &&
+              ReadFloat(decoded.source.pixels, 17) == 30.5f &&
+              ReadFloat(decoded.source.pixels, 18) == 20.5f &&
+              ReadFloat(decoded.source.pixels, 19) == 1.0f);
+
+        // 볼륨 4×4×4 세 mip(깊이 4, 2, 1)과 2D 배열 2×2×3 두 mip(slice 3 그대로): byte를 차례로
+        // 잇는다.
+        struct Chain {
+            StringView className;
+            uint32 size;
+            uint32 slices;
+            uint32 mips;
+            usize bytes[3];
+        };
+        const Chain chains[] = {
+            {"VolumeTexture", 4, 4, 3, {64, 8, 1}},
+            {"Texture2DArray", 2, 3, 2, {12, 3, 0}},
+            // 볼륨 사슬 길이는 깊이도 본다(1×1×4 → 세 mip).
+            {"VolumeTexture", 1, 4, 3, {4, 2, 1}},
+        };
+        for (const Chain& chain : chains) {
+            SourceSpec spec;
+            spec.className = chain.className;
+            spec.sizeX = chain.size;
+            spec.sizeY = chain.size;
+            spec.slices = chain.slices;
+            spec.numMips = chain.mips;
+            Array<uint8> mip0(allocator);
+            Array<uint8> mip1(allocator);
+            Array<uint8> mip2(allocator);
+            fill(mip0, chain.bytes[0], 0);
+            fill(mip1, chain.bytes[1], 1);
+            fill(mip2, chain.bytes[2] != 0 ? chain.bytes[2] : 1, 2);
+            const Span<const uint8> mips[] = {mip0.View(), mip1.View(), mip2.View()};
+            Converted result(allocator);
+            Convert(allocator, spec, Span<const Span<const uint8>>(mips, chain.mips), result);
+            REQUIRE(result.result);
+            CHECK(result.source.numMips == chain.mips && result.source.numSlices == chain.slices);
+            usize total = 0;
+            for (uint32 mip = 0; mip < chain.mips; ++mip) {
+                CHECK(platform::MemoryCompare(result.source.pixels.Data() + total, mips[mip].Data(),
+                                              mips[mip].Size()) == 0);
+                total += mips[mip].Size();
+            }
+
+            CHECK(result.source.pixels.Size() == total);
+        }
+
+        // 위반: 사슬 길이 초과(4×2는 세 mip까지), mip 1의 너비·slice·count·byte 수.
+        auto rejects = [&](const SourceSpec& spec, Span<const Span<const uint8>> mips) noexcept {
+            Converted result(allocator);
+            Convert(allocator, spec, mips, result);
+            return Rejected(result, AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData);
+        };
+
+        Array<uint8> g0(allocator);
+        Array<uint8> g1(allocator);
+        Array<uint8> g2(allocator);
+        Array<uint8> g3(allocator);
+        Array<uint8> short1(allocator);
+        fill(g0, 8, 0);
+        fill(g1, 2, 1);
+        fill(g2, 1, 2);
+        fill(g3, 1, 3);
+        fill(short1, 1, 4);
+        const Span<const uint8> four[] = {g0.View(), g1.View(), g2.View(), g3.View()};
+        const Span<const uint8> two[] = {g0.View(), g1.View()};
+        const Span<const uint8> shortTwo[] = {g0.View(), short1.View()};
+        SourceSpec tooLong;
+        tooLong.numMips = 4;
+        CHECK(rejects(tooLong, Span<const Span<const uint8>>(four)));
+        SourceSpec mip1Width;
+        mip1Width.numMips = 2;
+        mip1Width.mip1X = 1;
+        CHECK(rejects(mip1Width, Span<const Span<const uint8>>(two)));
+        SourceSpec mip1Height;
+        mip1Height.numMips = 2;
+        mip1Height.mip1Y = 2;
+        CHECK(rejects(mip1Height, Span<const Span<const uint8>>(two)));
+        SourceSpec mip1Count;
+        mip1Count.numMips = 2;
+        mip1Count.mip1Count = 1;
+        CHECK(rejects(mip1Count, Span<const Span<const uint8>>(two)));
+        SourceSpec mip1Bytes;
+        mip1Bytes.numMips = 2;
+        CHECK(rejects(mip1Bytes, Span<const Span<const uint8>>(shortTwo)));
+
+        // 배열 mip은 slice가 그대로, 볼륨 mip은 깊이가 준다(반대면 위반).
+        Array<uint8> a0(allocator);
+        Array<uint8> a1(allocator);
+        fill(a0, 12, 0);
+        fill(a1, 3, 1);
+        const Span<const uint8> arrayMips[] = {a0.View(), a1.View()};
+        SourceSpec arrayShrunk;
+        arrayShrunk.className = "Texture2DArray";
+        arrayShrunk.sizeX = 2;
+        arrayShrunk.sizeY = 2;
+        arrayShrunk.slices = 3;
+        arrayShrunk.numMips = 2;
+        arrayShrunk.mip1Slices = 1;
+        CHECK(rejects(arrayShrunk, Span<const Span<const uint8>>(arrayMips)));
+        Array<uint8> v0(allocator);
+        Array<uint8> v1(allocator);
+        fill(v0, 16, 0);
+        fill(v1, 4, 1);
+        const Span<const uint8> volumeMips[] = {v0.View(), v1.View()};
+        SourceSpec volumeKept;
+        volumeKept.className = "VolumeTexture";
+        volumeKept.sizeX = 2;
+        volumeKept.sizeY = 2;
+        volumeKept.slices = 4;
+        volumeKept.numMips = 2;
+        volumeKept.mip1Slices = 4;
+        CHECK(rejects(volumeKept, Span<const Span<const uint8>>(volumeMips)));
+
+        // 사슬 길이: 배열은 slice를 넣지 않고(2×2×8 → 두 mip까지), 볼륨은 깊이를 넣는다(1×1×4 →
+        // 세 mip까지).
+        Array<uint8> l0(allocator);
+        Array<uint8> l1(allocator);
+        Array<uint8> l2(allocator);
+        Array<uint8> l3(allocator);
+        fill(l0, 32, 0);
+        fill(l1, 8, 1);
+        fill(l2, 7, 2);
+        fill(l3, 6, 3);
+        const Span<const uint8> arrayLong[] = {l0.View(), l1.View(), l2.View()};
+        SourceSpec arrayTooLong;
+        arrayTooLong.className = "Texture2DArray";
+        arrayTooLong.sizeX = 2;
+        arrayTooLong.sizeY = 2;
+        arrayTooLong.slices = 8;
+        arrayTooLong.numMips = 3;
+        CHECK(rejects(arrayTooLong, Span<const Span<const uint8>>(arrayLong)));
+        Array<uint8> d0(allocator);
+        Array<uint8> d1(allocator);
+        Array<uint8> d2(allocator);
+        Array<uint8> d3(allocator);
+        fill(d0, 4, 0);
+        fill(d1, 2, 1);
+        fill(d2, 1, 2);
+        fill(d3, 1, 3);
+        const Span<const uint8> volumeLong[] = {d0.View(), d1.View(), d2.View(), d3.View()};
+        SourceSpec volumeTooLong;
+        volumeTooLong.className = "VolumeTexture";
+        volumeTooLong.sizeX = 1;
+        volumeTooLong.sizeY = 1;
+        volumeTooLong.slices = 4;
+        volumeTooLong.numMips = 4;
+        CHECK(rejects(volumeTooLong, Span<const Span<const uint8>>(volumeLong)));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

@@ -2,6 +2,7 @@
 
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks::ui {
 
@@ -88,5 +89,9 @@ private:
 // UE 5.8 에디터 다크 테마 기본값이다(StyleColors.cpp — 기본 생성자와 같은 값). 테마를 지정하지 않은
 // 그리기 목록이 쓴다(Docs/Design/UiToolkit 9.1절 UW3b).
 ROCKS_UICORE_API const ThemeColors& DefaultThemeColors() noexcept;
+
+// slot의 이름이다(테마 파일 "colors" 키와 같다 — 예: ThemeSlot::AccentBlue → "AccentBlue"). 범위
+// 밖이면 빈 글자다. 정해진 색 콤보가 보이는 이름이다(Docs/Design/UiToolkit 25.9절).
+ROCKS_UICORE_API StringView ThemeSlotName(ThemeSlot slot) noexcept;
 
 } // namespace rocks::ui

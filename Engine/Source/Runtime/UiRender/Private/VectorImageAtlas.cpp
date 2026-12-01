@@ -78,6 +78,9 @@ struct VectorImageAtlas::State {
         VectorImageKey key{};
         Array<uint8> source;
         UniquePtr<RocksNanoSvgImage, ImageDeleter> parsed;
+        // 생성 이미지(25.2절)면 묶여 있고 parsed는 비어 있다.
+        VectorImageGenerator generator{};
+        Vec2 generatedSize{};
     };
 
     // atlas 페이지(guillotine 칸) 또는 큰 그림 하나의 단독 텍스처다(UE 비atlas 텍스처 — 여백 없이
@@ -150,7 +153,7 @@ Result<VectorImageKey> VectorImageAtlas::Register(StringView path, Span<const ui
         return Result<VectorImageKey>::Failure(ErrorCode::AlreadyExists);
     }
 
-    State::Image image{String(state.allocator), key, Array<uint8>(state.allocator), {}};
+    State::Image image{String(state.allocator), key, Array<uint8>(state.allocator), {}, {}, {}};
     if (auto copied = image.path.TryAppend(path); !copied) {
         return Result<VectorImageKey>::Failure(copied.Error());
     }
@@ -170,6 +173,43 @@ Result<VectorImageKey> VectorImageAtlas::Register(StringView path, Span<const ui
         return Result<VectorImageKey>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto inserted = state.lookup.Insert(key.hash, state.images.Size()); !inserted) {
+        return Result<VectorImageKey>::Failure(inserted.Error());
+    }
+
+    if (auto added = state.images.TryPushBack(Move(image)); !added) {
+        (void)state.lookup.Erase(key.hash);
+        return Result<VectorImageKey>::Failure(added.Error());
+    }
+
+    return Result<VectorImageKey>::Success(key);
+}
+
+Result<VectorImageKey>
+VectorImageAtlas::RegisterGenerated(StringView path, Vec2 logicalSize,
+                                    VectorImageGenerator&& generator) noexcept {
+    if (!state_) {
+        return Result<VectorImageKey>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (path.IsEmpty() || !logicalSize.IsFinite() || !(logicalSize.x > 0) || !(logicalSize.y > 0) ||
+        !generator.IsBound()) {
+        return Result<VectorImageKey>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    State& state = *state_;
+    const VectorImageKey key = VectorImageKey::FromPath(path);
+    if (state.lookup.Contains(key.hash)) {
+        return Result<VectorImageKey>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    State::Image image{String(state.allocator), key, Array<uint8>(state.allocator), {}, {}, {}};
+    if (auto copied = image.path.TryAppend(path); !copied) {
+        return Result<VectorImageKey>::Failure(copied.Error());
+    }
+
+    image.generator = Move(generator);
+    image.generatedSize = logicalSize;
     if (auto inserted = state.lookup.Insert(key.hash, state.images.Size()); !inserted) {
         return Result<VectorImageKey>::Failure(inserted.Error());
     }
@@ -327,11 +367,16 @@ VectorImageKey VectorImageAtlas::ImageKey(usize index) const noexcept {
 }
 
 Vec2 VectorImageAtlas::ImageSize(usize index) const noexcept {
-    if (!state_ || index >= state_->images.Size() || !state_->images[index].parsed) {
+    if (!state_ || index >= state_->images.Size()) {
         return {};
     }
 
-    return ParsedSize(*state_->images[index].parsed);
+    const State::Image& image = state_->images[index];
+    if (image.generator.IsBound()) {
+        return image.generatedSize;
+    }
+
+    return image.parsed ? ParsedSize(*image.parsed) : Vec2{};
 }
 
 Result<ResolvedVectorImage> VectorImageAtlas::Resolve(VectorImageKey key, uint32 width,
@@ -360,7 +405,7 @@ Result<ResolvedVectorImage> VectorImageAtlas::Resolve(VectorImageKey key, uint32
     // 인자로, 다르면 다시 파싱한 사본의 점에 곱한다. 그라데이션이 있는 그림은 비균등 변환을 하지
     // 않고 작은 배율로 가운데에 둔다(그라데이션 변환까지 늘리지 않는다 — 17.6절).
     const State::Image& image = state.images[*index];
-    if (state.rasterizer == nullptr) {
+    if (!image.generator.IsBound() && state.rasterizer == nullptr) {
         state.rasterizer = RocksNanoSvgCreateRasterizer();
         if (state.rasterizer == nullptr) {
             return Result<ResolvedVectorImage>::Failure(ErrorCode::OutOfMemory);
@@ -376,11 +421,13 @@ Result<ResolvedVectorImage> VectorImageAtlas::Resolve(VectorImageKey key, uint32
         byte = 0;
     }
 
-    const Vec2 source = ParsedSize(*image.parsed);
+    const int stride = static_cast<int>(width * RgbaBytes);
+    const Vec2 source = image.parsed ? ParsedSize(*image.parsed) : image.generatedSize;
     const float sx = static_cast<float>(width) / source.x;
     const float sy = static_cast<float>(height) / source.y;
-    const int stride = static_cast<int>(width * RgbaBytes);
-    if (sx == sy) {
+    if (image.generator.IsBound()) {
+        image.generator.Execute(width, height, pixels.View());
+    } else if (sx == sy) {
         RocksNanoSvgRasterize(state.rasterizer, image.parsed.Get(), 0, 0, sx, pixels.Data(),
                               static_cast<int>(width), static_cast<int>(height), stride);
     } else if (RocksNanoSvgHasGradient(image.parsed.Get()) != 0) {

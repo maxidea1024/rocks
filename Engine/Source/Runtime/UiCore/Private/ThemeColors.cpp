@@ -85,6 +85,10 @@ const ThemeColors& DefaultThemeColors() noexcept {
     return theme;
 }
 
+StringView ThemeSlotName(ThemeSlot slot) noexcept {
+    return slot < ThemeSlot::Count ? Defaults[static_cast<usize>(slot)].key : StringView{};
+}
+
 LinearColor ThemeColors::Get(ThemeSlot slot) const noexcept {
     return slot < ThemeSlot::Count ? values_[static_cast<usize>(slot)] : LinearColor{};
 }

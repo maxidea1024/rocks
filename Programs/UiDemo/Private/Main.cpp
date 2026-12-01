@@ -1,8 +1,9 @@
+#include "DemoColorThemes.h"
 #include "DemoLane.h"
 #include "DemoLog.h"
 #include "DemoFiles.h"
 #include "DemoShaders.h"
-#include "DemoWindowIcons.h"
+#include "DemoRasterImages.h"
 #include "DockWindows.h"
 #include "GameHud.h"
 #include "Gallery/GalleryCapture.h"
@@ -176,7 +177,11 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 11;
     }
 
-    gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons);
+    // 색 선택기 테마·최근 색이다(Docs/Design/UiToolkit 25.7절). 저장은 창을 열 때 켠다(자체
+    // 시험·캡처는 사용자 파일을 바꾸지 않는다).
+    DemoColorThemes colorThemes(allocator);
+    colorThemes.Load();
+    gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store());
     auto area = gallery.Create();
     if (!area) {
         return 6;
@@ -200,9 +205,17 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 창 아이콘은 Rocks 로고다(Docs/Design/UiToolkit 19.6절). 읽지 못하면 원인을 남기고 OS 기본
     // 아이콘으로 연다.
-    DemoWindowIcons windowIcons(allocator);
+    DemoRasterImages windowIcons(allocator, WindowIconPath, WindowIconSizes);
     if (auto loaded = windowIcons.Load(); !loaded) {
         Log::Warning(LogUiDemo, "Could not load the window icon ({Error}); using the default icon",
+                     loaded.Error());
+    }
+
+    // 스포이드 커서 그림이다(25.2절). 읽지 못하면 Crosshair로 보인다.
+    DemoRasterImages eyeDropperCursor(allocator, EyeDropperCursorPath, EyeDropperCursorSizes);
+    if (auto loaded = eyeDropperCursor.Load(); !loaded) {
+        Log::Warning(LogUiDemo,
+                     "Could not load the EyeDropper cursor ({Error}); using the Crosshair cursor",
                      loaded.Error());
     }
 
@@ -222,6 +235,12 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     if (!window) {
         return 8;
+    }
+
+    ApplyEyeDropperCursor(*window.Value(), eyeDropperCursor.Images());
+
+    if (auto saving = colorThemes.EnableSaving(); !saving) {
+        Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})", saving.Error());
     }
 
     auto& files = platform::PhysicalFileSystem();
@@ -255,7 +274,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
-        windows.SetWindowIcons(windowIcons.Images());
+        windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images());
         auto mainArea = area.Value();
         if (!windows.Run(Move(window.Value()), area.Value(), GalleryTitle,
                          DockWindows::MainMenuFactory::CreateLambda(

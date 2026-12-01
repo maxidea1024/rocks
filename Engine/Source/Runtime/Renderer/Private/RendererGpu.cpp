@@ -17,12 +17,19 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/VelocityLayout.h>
 
 namespace rocks::render {
+
+static_assert(RendererVelocityNotWrittenMarker == VelocityNotWrittenMarker &&
+                  RendererVelocityMaxMagnitude == VelocityMaxMagnitude &&
+                  RendererVelocityMinClipW == VelocityMinClipW,
+              "Renderer velocity constants must match Shared/VelocityLayout.h");
 
 namespace {
 
 TraceScopeName DepthPrepassName("Renderer.DepthPrepass");
+TraceScopeName VelocityPassName("Renderer.Velocity");
 // 장면 자원의 버퍼 view 이름(생성 HLSL — 포함 멤버 sceneResources)과 그 자리다.
 constexpr uint32 InstanceDataSlot = 0;
 constexpr uint32 InstanceIndicesSlot = 1;
@@ -35,7 +42,7 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     return names;
 }
 
-// 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음이 같은 메시를 다시 쓴다).
+// 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass가 같은 메시를 다시 쓴다).
 struct ImportedBuffer {
     RenderHandle handle;
     GraphBuffer buffer;
@@ -88,6 +95,53 @@ struct PassFailures {
     uint32 bindFailures = 0;
 };
 
+// 메시 pass 하나를 실행할 값이다(pass 람다가 값으로 잡는다).
+struct MeshPassRecord {
+    Span<const DrawBatch> draws;
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    const MeshPassParameters* parameters = nullptr;
+    graphics::Viewport viewport;
+    graphics::ScissorRect scissor;
+    PassFailures* failures = nullptr;
+    // 묶기 실패 Log Error의 pass 이름이다.
+    const char* passLabel = nullptr;
+};
+
+void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetViewport(record.viewport);
+    commands.SetScissor(record.scissor);
+    for (const DrawBatch& draw : record.draws) {
+        commands.SetPipeline(draw.pipeline);
+        // 상수·자원 묶기가 실패한 그리기는 건너뛴다(틀린 값을 조용히 쓰지 않는다).
+        if (!record.bindings.Apply(commands, record.slotMap) ||
+            !pass.SetParameters(*record.resourceMap, record.parameters)) {
+            if (platform::AtomicFetchAdd(&record.failures->bindFailures, 1u) == 0) {
+                Log::Error(LogRenderer,
+                           "Renderer {Pass} could not bind its constants or scene resources; "
+                           "the draw is skipped",
+                           record.passLabel);
+            }
+
+            continue;
+        }
+
+        const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, 0, 0};
+        (void)commands.SetDrawConstants(
+            Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(constants)));
+        const graphics::VertexBufferBinding binding[] = {
+            {pass.Buffer(draw.vertices), draw.vertexOffset}};
+        commands.SetVertexBuffers(0, binding);
+        commands.SetIndexBuffer(pass.Buffer(draw.indexBuffer), draw.indexFormat, draw.indexOffset);
+        for (uint32 index = 0; index < draw.sectionCount; ++index) {
+            commands.DrawIndexed(draw.sections[index].indexCount, draw.instanceCount,
+                                 draw.sections[index].firstIndex);
+        }
+    }
+}
+
 } // namespace
 
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer) noexcept
@@ -97,15 +151,19 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer) noexcept
 
 RendererGpu::~RendererGpu() = default;
 
-Result<void> RendererGpu::Open(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept {
-    auto vertex =
-        shaders.FindEntry(DepthPositionOnlyVertexType.hash, StaticMeshVertexInputName.hash);
-    auto pixel = shaders.FindEntry(DepthOnlyPixelType.hash);
+Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotTable& slots,
+                                   const shader::ShaderTypeName& vertexType,
+                                   const shader::ShaderTypeName& pixelType,
+                                   shader::VertexInputTypeId pixelVertexInput,
+                                   PassShaders& out) noexcept {
+    auto vertex = shaders.FindEntry(vertexType.hash, StaticMeshVertexInputName.hash);
+    auto pixel = shaders.FindEntry(pixelType.hash, pixelVertexInput);
     if (!vertex || !pixel) {
+        const ErrorCode error = !vertex ? vertex.Error() : pixel.Error();
         Log::Error(LogRenderer,
-                   "Renderer depth prepass shaders are missing from the engine shader set: {Error}",
-                   ErrorCodeName(!vertex ? vertex.Error() : pixel.Error()));
-        return Result<void>::Failure(!vertex ? vertex.Error() : pixel.Error());
+                   "Renderer shader {Type} is missing from the engine shader set: {Error}",
+                   !vertex ? vertexType.name : pixelType.name, ErrorCodeName(error));
+        return Result<void>::Failure(error);
     }
 
     const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(vertex.Value()),
@@ -113,8 +171,8 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, const SharedConstantSlotTable
     const char* reason = nullptr;
     auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
     if (!slotMap) {
-        Log::Error(LogRenderer, "Renderer depth prepass shared constant map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
+        Log::Error(LogRenderer, "Renderer {Type} shared constant map failed: {Reason}",
+                   vertexType.name, reason != nullptr ? reason : "no reason");
         return Result<void>::Failure(slotMap.Error());
     }
 
@@ -122,7 +180,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, const SharedConstantSlotTable
         ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
                                  stages, MeshPassBindingNames(), &reason);
     if (!resourceMap) {
-        Log::Error(LogRenderer, "Renderer depth prepass resource map failed: {Reason}",
+        Log::Error(LogRenderer, "Renderer {Type} resource map failed: {Reason}", vertexType.name,
                    reason != nullptr ? reason : "no reason");
         return Result<void>::Failure(resourceMap.Error());
     }
@@ -132,12 +190,34 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, const SharedConstantSlotTable
         return Result<void>::Failure(map.Error());
     }
 
+    out.vertexEntry = vertex.Value();
+    out.pixelEntry = pixel.Value();
+    out.slotMap = slotMap.Value();
+    out.resourceMap = Move(map.Value());
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::Open(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept {
+    // 깊이 픽셀 셰이더는 정점 입력 축이 없는 유틸리티 타입이고 velocity 픽셀은 메시 pass 타입이다.
+    PassShaders depth;
+    PassShaders velocity;
+    if (auto opened = OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
+                               shader::NoVertexInputType, depth);
+        !opened) {
+        return opened;
+    }
+
+    if (auto opened =
+            OpenPass(shaders, slots, VelocityPositionOnlyVertexType, VelocityPositionOnlyPixelType,
+                     StaticMeshVertexInputName.hash, velocity);
+        !opened) {
+        return opened;
+    }
+
     shaders_ = &shaders;
-    vertexEntry_ = vertex.Value();
-    pixelEntry_ = pixel.Value();
     slots_ = &slots;
-    slotMap_ = slotMap.Value();
-    resourceMap_ = Move(map.Value());
+    depthShaders_ = Move(depth);
+    velocityShaders_ = Move(velocity);
     pipelines_.Clear();
     return Result<void>::Success();
 }
@@ -262,10 +342,11 @@ Result<ConstantBlock*> RendererGpu::ViewConstantBlock(SceneBuffers& scene, usize
     return Result<ConstantBlock*>::Success(scene.viewConstants[index].Get());
 }
 
-Result<graphics::PipelineHandle>
-RendererGpu::PipelineFor(PipelineCache& cache, graphics::CullMode cull, uint32 stride) noexcept {
+Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass,
+                                                          graphics::CullMode cull,
+                                                          uint32 stride) noexcept {
     for (const PipelineKey& key : pipelines_) {
-        if (key.cull == cull && key.stride == stride) {
+        if (key.pass == pass && key.cull == cull && key.stride == stride) {
             return Result<graphics::PipelineHandle>::Success(key.pipeline);
         }
     }
@@ -277,27 +358,37 @@ RendererGpu::PipelineFor(PipelineCache& cache, graphics::CullMode cull, uint32 s
     attribute.format = graphics::VertexFormat::Float3;
     graphics::VertexStream stream;
     stream.stride = stride;
+    const bool velocity = pass == MeshPass::Velocity;
+    const PassShaders& shaders = velocity ? velocityShaders_ : depthShaders_;
     GraphicsPipelineRequest request;
     request.set = shaders_;
-    request.vertexEntry = vertexEntry_;
-    request.pixelEntry = pixelEntry_;
+    request.vertexEntry = shaders.vertexEntry;
+    request.pixelEntry = shaders.pixelEntry;
     request.state.layout.attributes = Span<const graphics::VertexAttribute>(&attribute, 1);
     request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
-    // 깊이 전용 pass다(색 attachment 없음 — 기본값 RGBA8 하나를 지운다).
-    request.state.colorTargetCount = 0;
+    // depth prepass는 깊이 전용이다(색 attachment 없음 — 기본값 RGBA8 하나를 지운다). velocity는
+    // RG16Float 하나에 쓰고 깊이를 GreaterEqual로 읽기만 한다(22.9절 RA8).
+    if (velocity) {
+        request.state.colorTargetCount = 1;
+        request.state.colorFormats[0] = RendererSceneVelocityFormat;
+        request.state.depthStencil = DepthRead();
+    } else {
+        request.state.colorTargetCount = 0;
+        request.state.depthStencil = DepthReadWrite();
+    }
+
     request.state.depthFormat = RendererSceneDepthFormat;
     request.state.raster = RasterFor(cull);
-    request.state.depthStencil = DepthReadWrite();
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
-        Log::Error(LogRenderer, "Renderer depth prepass pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
+        Log::Error(LogRenderer, "Renderer {Pass} pipeline could not be created: {Error}",
+                   velocity ? "velocity pass" : "depth prepass", ErrorCodeName(pipeline.Error()));
         return pipeline;
     }
 
-    if (auto pushed = pipelines_.TryPushBack(PipelineKey{cull, stride, pipeline.Value()});
+    if (auto pushed = pipelines_.TryPushBack(PipelineKey{pass, cull, stride, pipeline.Value()});
         !pushed) {
         return Result<graphics::PipelineHandle>::Failure(pushed.Error());
     }
@@ -380,10 +471,10 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
     return Result<void>::Success();
 }
 
-Result<void> RendererGpu::AddDepthPrepass(graphics::Device& device, RenderHandleTable& handles,
-                                          RenderGraph& graph, PipelineCache& cache,
-                                          RenderSceneId scene,
-                                          Array<RendererDepthOutput>& outputs) noexcept {
+Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
+                                         RenderGraph& graph, PipelineCache& cache,
+                                         RenderSceneId scene,
+                                         Array<RendererSceneOutput>& outputs) noexcept {
     if (shaders_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -397,7 +488,7 @@ Result<void> RendererGpu::AddDepthPrepass(graphics::Device& device, RenderHandle
 
     SceneBuffers& buffers = *found;
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
-    // typed SRV).
+    // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
     if (!instanceData) {
         return Result<void>::Failure(instanceData.Error());
@@ -406,7 +497,7 @@ Result<void> RendererGpu::AddDepthPrepass(graphics::Device& device, RenderHandle
     graphics::BufferViewDesc dataView;
     dataView.format = graphics::PixelFormat::RGBA32Float;
     auto instanceDataView = graph.CreateBufferView(instanceData.Value(), dataView);
-    // 가시 인스턴스가 없으면 0 하나를 올린다(view는 0원소일 수 없다 — pass는 깊이 clear만 한다).
+    // 가시 인스턴스가 없으면 0 하나를 올린다(view는 0원소일 수 없다 — pass는 clear만 한다).
     const Span<const uint32> indices = renderer_->InstanceIndices();
     const uint32 zeroIndex = 0;
     const Span<const uint32> uploadIndices =
@@ -432,42 +523,30 @@ Result<void> RendererGpu::AddDepthPrepass(graphics::Device& device, RenderHandle
     indexView.format = graphics::PixelFormat::R32Uint;
     auto instanceIndicesView = graph.CreateBufferView(instanceIndices.Value(), indexView);
     MeshPassParameters* parameters = graph.AllocateParameters<MeshPassParameters>();
-    auto failures = graph.Arena().TryNew<PassFailures>();
-    if (!instanceIndicesView || parameters == nullptr || !failures) {
+    auto depthFailures = graph.Arena().TryNew<PassFailures>();
+    auto velocityFailures = graph.Arena().TryNew<PassFailures>();
+    if (!instanceIndicesView || parameters == nullptr || !depthFailures || !velocityFailures) {
         return Result<void>::Failure(!instanceIndicesView ? instanceIndicesView.Error()
                                                           : ErrorCode::OutOfMemory);
     }
 
     parameters->sceneResources.instanceData.view = instanceDataView.Value();
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
-    PassFailures* passFailures = failures.Value();
-    const RenderMeshTable& meshes = renderer_->Meshes();
     const Span<const RenderViewResult> views = renderer_->Views();
     Array<ImportedBuffer> imported(*allocator_);
-    for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
-        const RenderViewResult& view = views[viewIndex];
-        auto viewBlock = ViewConstantBlock(buffers, viewIndex);
-        if (!viewBlock) {
-            return Result<void>::Failure(viewBlock.Error());
-        }
-
-        if (auto set = viewBlock.Value()->SetStruct(view.constants); !set) {
-            return set;
-        }
-
-        if (auto committed = viewBlock.Value()->Commit(device); !committed) {
-            return committed;
-        }
-
-        // 묶음마다 메시 버퍼를 import하고(Pending·Failed면 건너뛴다) 파이프라인을 고른다.
-        auto draws = graph.Arena().TryNewArray<DrawBatch>(view.batches.Size());
+    // 묶음마다 메시 버퍼를 import하고(Pending·Failed면 건너뛴다) 파이프라인을 고른다. 메시 값은
+    // 그래프 arena에 복사한다.
+    const auto recordDraws =
+        [&](MeshPass pass, Span<const InstanceBatch> batches,
+            GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
+        auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
-            return Result<void>::Failure(draws.Error());
+            return Result<Span<const DrawBatch>>::Failure(draws.Error());
         }
 
+        const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
-        GraphPassAccesses accesses(graph);
-        for (const InstanceBatch& batch : view.batches) {
+        for (const InstanceBatch& batch : batches) {
             const RenderMesh* mesh = meshes.Find(batch.mesh);
             const RenderVertexStreamDesc* position = nullptr;
             for (const RenderVertexStreamDesc& stream : mesh->streams) {
@@ -491,7 +570,7 @@ Result<void> RendererGpu::AddDepthPrepass(graphics::Device& device, RenderHandle
 
             auto vertices = ImportOnce(graph, imported, vertexHandle, "MeshVertices");
             auto indexBuffer = ImportOnce(graph, imported, indexHandle, "MeshIndices");
-            auto pipeline = PipelineFor(cache, batch.cull, position->stride);
+            auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride);
             auto sections = graph.Arena().TryNewArray<RenderMeshSection>(mesh->sections.Size());
             if (!vertices || !indexBuffer || !pipeline || !sections) {
                 Log::Error(LogRenderer,
@@ -519,6 +598,56 @@ Result<void> RendererGpu::AddDepthPrepass(graphics::Device& device, RenderHandle
                                                    batch.count};
         }
 
+        return Result<Span<const DrawBatch>>::Success(
+            Span<const DrawBatch>(draws.Value().Data(), drawCount));
+    };
+
+    for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
+        const RenderViewResult& view = views[viewIndex];
+        auto viewBlock = ViewConstantBlock(buffers, viewIndex);
+        if (!viewBlock) {
+            return Result<void>::Failure(viewBlock.Error());
+        }
+
+        if (auto set = viewBlock.Value()->SetStruct(view.constants); !set) {
+            return set;
+        }
+
+        if (auto committed = viewBlock.Value()->Commit(device); !committed) {
+            return committed;
+        }
+
+        SharedConstantBindings bindings(*slots_);
+        if (!bindings.Bind("View", viewBlock.Value()) ||
+            !bindings.Bind("Scene", buffers.sceneConstants.Get())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
+        MeshPassRecord record{{},
+                              bindings,
+                              depthShaders_.slotMap,
+                              depthShaders_.resourceMap.Get(),
+                              parameters,
+                              graphics::Viewport{static_cast<float>(view.view.viewRectMin.x),
+                                                 static_cast<float>(view.view.viewRectMin.y),
+                                                 static_cast<float>(view.view.renderSize.x),
+                                                 static_cast<float>(view.view.renderSize.y), 0.0f,
+                                                 1.0f},
+                              graphics::ScissorRect{static_cast<uint32>(view.view.viewRectMin.x),
+                                                    static_cast<uint32>(view.view.viewRectMin.y),
+                                                    static_cast<uint32>(view.view.renderSize.x),
+                                                    static_cast<uint32>(view.view.renderSize.y)},
+                              depthFailures.Value(),
+                              "depth prepass"};
+
+        // depth prepass: 깊이를 0(reversed-Z 먼 평면)으로 지우고 불투명 묶음을 쓴다.
+        GraphPassAccesses depthAccesses(graph);
+        auto depthDraws = recordDraws(MeshPass::DepthPrepass, view.batches.View(), depthAccesses);
+        if (!depthDraws) {
+            return Result<void>::Failure(depthDraws.Error());
+        }
+
         graphics::TextureDesc depthDesc;
         depthDesc.width = static_cast<uint32>(view.view.bufferSize.x);
         depthDesc.height = static_cast<uint32>(view.view.bufferSize.y);
@@ -532,72 +661,66 @@ Result<void> RendererGpu::AddDepthPrepass(graphics::Device& device, RenderHandle
         GraphDepthTarget depthTarget;
         depthTarget.texture = depth.Value();
         depthTarget.clearDepth = 0.0f;
-        accesses.DepthTarget(depthTarget)
+        depthAccesses.DepthTarget(depthTarget)
             .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
-
-        SharedConstantBindings bindings(*slots_);
-        if (!bindings.Bind("View", viewBlock.Value()) ||
-            !bindings.Bind("Scene", buffers.sceneConstants.Get())) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // view 사각형만 그린다(깊이 텍스처는 bufferSize, 투영은 renderSize — 22.4절).
-        const graphics::Viewport viewport{static_cast<float>(view.view.viewRectMin.x),
-                                          static_cast<float>(view.view.viewRectMin.y),
-                                          static_cast<float>(view.view.renderSize.x),
-                                          static_cast<float>(view.view.renderSize.y),
-                                          0.0f,
-                                          1.0f};
-        const graphics::ScissorRect scissor{static_cast<uint32>(view.view.viewRectMin.x),
-                                            static_cast<uint32>(view.view.viewRectMin.y),
-                                            static_cast<uint32>(view.view.renderSize.x),
-                                            static_cast<uint32>(view.view.renderSize.y)};
-        const Span<const DrawBatch> recorded(draws.Value().Data(), drawCount);
-        const ShaderResourceMap* map = resourceMap_.Get();
-        const SharedConstantSlotMap slotMap = slotMap_;
-        auto added = graph.AddPass(
-            DepthPrepassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
-            [recorded, bindings, slotMap, map, parameters, viewport, scissor,
-             passFailures](GraphPassContext& pass) noexcept {
-                graphics::CommandContext& commands = pass.Commands();
-                commands.SetViewport(viewport);
-                commands.SetScissor(scissor);
-                for (const DrawBatch& draw : recorded) {
-                    commands.SetPipeline(draw.pipeline);
-                    // 상수·자원 묶기가 실패한 그리기는 건너뛴다(틀린 깊이를 조용히 쓰지 않는다).
-                    if (!bindings.Apply(commands, slotMap) ||
-                        !pass.SetParameters(*map, parameters)) {
-                        if (platform::AtomicFetchAdd(&passFailures->bindFailures, 1u) == 0) {
-                            Log::Error(LogRenderer,
-                                       "Renderer depth prepass could not bind its constants or "
-                                       "scene resources; the draw is skipped");
-                        }
-
-                        continue;
-                    }
-
-                    const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, 0,
-                                                      0};
-                    (void)commands.SetDrawConstants(Span<const uint8>(
-                        reinterpret_cast<const uint8*>(&constants), sizeof(constants)));
-                    const graphics::VertexBufferBinding binding[] = {
-                        {pass.Buffer(draw.vertices), draw.vertexOffset}};
-                    commands.SetVertexBuffers(0, binding);
-                    commands.SetIndexBuffer(pass.Buffer(draw.indexBuffer), draw.indexFormat,
-                                            draw.indexOffset);
-                    for (uint32 index = 0; index < draw.sectionCount; ++index) {
-                        commands.DrawIndexed(draw.sections[index].indexCount, draw.instanceCount,
-                                             draw.sections[index].firstIndex);
-                    }
-                }
-            });
-        if (!added) {
+        record.draws = depthDraws.Value();
+        if (auto added = graph.AddPass(
+                DepthPrepassName, GraphPassKind::Raster, GraphPassFlags::None, depthAccesses,
+                [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+            !added) {
             return Result<void>::Failure(added.Error());
         }
 
-        if (auto pushed = outputs.TryPushBack(RendererDepthOutput{view.view.id, depth.Value()});
-            !pushed) {
+        RendererSceneOutput output{view.view.id, depth.Value(), GraphTexture{}};
+        // velocity: 이전 프레임이 이어지는 view만이다(historyReset이면 pass도 출력도 없다 — 22.9절
+        // RA8). 표지로 지우고 움직인 인스턴스만 depth prepass 깊이와 같은 표본에 쓴다.
+        if (!view.historyReset) {
+            GraphPassAccesses velocityAccesses(graph);
+            auto velocityDraws =
+                recordDraws(MeshPass::Velocity, view.velocityBatches.View(), velocityAccesses);
+            if (!velocityDraws) {
+                return Result<void>::Failure(velocityDraws.Error());
+            }
+
+            graphics::TextureDesc velocityDesc;
+            velocityDesc.width = depthDesc.width;
+            velocityDesc.height = depthDesc.height;
+            velocityDesc.format = RendererSceneVelocityFormat;
+            velocityDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto velocity = graph.CreateTexture(velocityDesc, "SceneVelocity");
+            if (!velocity) {
+                return Result<void>::Failure(velocity.Error());
+            }
+
+            GraphColorTarget colorTarget;
+            colorTarget.texture = velocity.Value();
+            colorTarget.clear =
+                graphics::ClearColor{RendererVelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
+            GraphDepthTarget readDepth;
+            readDepth.texture = depth.Value();
+            readDepth.depthLoad = GraphLoadAction::Load;
+            readDepth.readOnly = true;
+            velocityAccesses.ColorTarget(colorTarget)
+                .DepthTarget(readDepth)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+            record.draws = velocityDraws.Value();
+            record.slotMap = velocityShaders_.slotMap;
+            record.resourceMap = velocityShaders_.resourceMap.Get();
+            record.failures = velocityFailures.Value();
+            record.passLabel = "velocity pass";
+            if (auto added = graph.AddPass(
+                    VelocityPassName, GraphPassKind::Raster, GraphPassFlags::None, velocityAccesses,
+                    [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            output.velocity = velocity.Value();
+        }
+
+        if (auto pushed = outputs.TryPushBack(output); !pushed) {
             return pushed;
         }
     }

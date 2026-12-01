@@ -181,6 +181,11 @@ struct AudioStreamClipDesc {
     uint32 loopEnd = 0;
     uint32 startFrame = 0;
     bool loop = false;
+    // 굶음 정책(3.46.11절): skipStarvation이면 굶은 시간만큼 원본 위치를 건너뛴다(Skip). startNow면
+    // 시작 수위를 기다리지 않고 Play가 적용된 블록에서 시작하고, 처음 PCM이 올 때까지는
+    // skipStarvation과 상관없이 건너뛴다(SkipToNow).
+    bool skipStarvation = false;
+    bool startNow = false;
 };
 
 enum class AudioPanMode : uint8 {
@@ -311,6 +316,8 @@ struct AudioMixerCounters {
     // 수다(3.40.1절).
     uint64 streamStarvedFrames = 0;
     uint64 streamStartDelayFrames = 0;
+    // 굶음 Skip으로 버린 원본 frame 수다(3.46.11절).
+    uint64 streamSkippedFrames = 0;
     // 지금 일시정지로 원본을 읽지 않는(Paused·시작 미룸) voice 수다(누적이 아닌 현재값 — 3.44.5절).
     uint64 pausedVoices = 0;
     // 채택한 plan에 없는 버스로 가는 send를 건너뛴 수(계약 위반 방어 — 정상 0)와, send 칸이 넘쳐

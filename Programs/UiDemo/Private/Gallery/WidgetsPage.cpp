@@ -1,6 +1,7 @@
 #include "WidgetsPage.h"
 
 #include "../DemoTextShaper.h"
+#include "ColorRows.h"
 #include "NumericInputRows.h"
 
 #include <Core/Text/StringBuilder.h>
@@ -542,6 +543,9 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     // 숫자 입력 묶음(UE 1313–1328행 자리 — 24.8절).
     NumericInputSamples numeric;
     AddNumericInputRows(context, rows, status, numeric);
+
+    // 색 선택 묶음(25.12절 — UE 갤러리에 없음, 숫자 입력 다음).
+    AddColorRows(context, rows, status);
 
     // 편집 텍스트(UE 순서 — 숫자 입력 다음, 1365행).
     TextInputSamples textInput;

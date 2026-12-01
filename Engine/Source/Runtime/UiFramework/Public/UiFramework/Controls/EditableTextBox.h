@@ -36,6 +36,9 @@ public:
     Result<void> Initialize(StringView text, float fontSize) noexcept;
     bool IsInitialized() const noexcept;
     EditableText& Editor() const noexcept;
+    // 초점을 받으면 글자 전체를 고를지다(UE SelectAllTextWhenFocused — 22장). 한 줄 상자는 기본
+    // 켬(입력 칸은 대개 다시 입력한다), 여러 줄 상자는 기본 끔이다. Initialize 앞뒤 언제든 부른다.
+    void SetSelectAllTextWhenFocused(bool enabled) noexcept;
 
     // 오류를 표시한다(UE SEditableTextBox::SetError). 빈 Text로 지운다. 부를 때마다 오류가 있으면
     // 팝업을 열고(열려 있으면 문구를 바꾼다) 없으면 닫는다(UE SPopupErrorText::SetError). 팝업은
@@ -104,6 +107,8 @@ private:
     EditableTextBoxStyle style_ = DefaultEditableTextBoxStyle();
     uint32 hoverCount_ = 0;
     bool multiline_;
+    // 초점 받음의 전체 선택이다(22장 — 한 줄 기본 켬).
+    bool selectAllOnFocus_ = false;
     bool styleExplicit_ = false;
     // 프레임 동작 대기열에 팝업 열기가 들어 있다(한 상자에 하나). 넣은 묶음과 그 버림 세대를
     // 기억한다 — 대기열이 버려졌으면 다시 붙을 때 새로 넣는다(22.6절).

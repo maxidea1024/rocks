@@ -56,9 +56,13 @@
 ### 23.5 끄는 동안 커서 숨김·되돌림(UE `FReply::UseHighPrecisionMouseMovement`·`SetMousePos`)
 
 - **왜**: 숫자 입력 끌기(UE `SSpinBox`)와 편집 텍스트 오른쪽 끌기 스크롤(UE `SMultiLineEditableText` — 22.7a절)은 끄는 동안 커서를 숨기고, 화면 끝에 닿아도 계속 움직이며, 놓으면 누른 자리(또는 정한 자리)로 커서를 되돌린다.
-- **이동량은 창이 잰다**: 커서를 되돌리는 일(재중심)은 창 메시지를 바꾸는 자리에서 한다. UI가 큐를 처리하면서 되돌리면 이미 큐에 쌓인 절대 위치들이 옛 기준이라 이동을 두 번 센다. UE Windows high precision mouse는 raw input이지만 Rocks 창 입력은 raw mouse가 없어 재중심 방식이다. 창 메시지 처리와 UI는 같은 게임 lane이라 잠금 요청과 메시지 변환 사이에 경쟁이 없다.
+- **이동량은 창이 잰다**(개정 2026-11-30 — 사용자 확인 "스핀 상자 끌기가 제멋대로 변하는 느낌"): 잠근 동안 Win64는 Raw Input(WM_INPUT)의 마우스 이동량을 쓴다(UE Windows high precision mouse와 같다). 처음 방식(이동마다 `SetCursorPos`로 잠금 자리에 되돌리고 그 차이를 잼)은 OS 포인터 가속이 들어가 빠르기에 따라 비선형이고, 원격 데스크톱에서는 서버의 커서 되돌림이 클라이언트 커서와 다퉈 이동량이 튄다.
+  - 잠그면 마우스 Raw Input을 이 창에 등록하고(`RegisterRawInputDevices` — 사용 페이지 1·사용 2), 커서는 잠금 자리 1 px 사각형에 가둔다(`ClipCursor` — 이동마다 되돌리지 않는다). 잠근 동안 `WM_MOUSEMOVE`는 이동량을 내지 않는다(위치는 잠금 자리 그대로).
+  - `WM_INPUT` 상대 이동(`lLastX`·`lLastY`)은 가속 없는 원시 이동량 그대로다. 절대 좌표(`MOUSE_MOVE_ABSOLUTE` — 원격 데스크톱·펜 태블릿)는 화면 픽셀로 바꿔(`MOUSE_VIRTUAL_DESKTOP`면 가상 데스크톱 사각형) 직전 절대 좌표와의 차이다. 잠근 뒤 첫 절대 표본은 기준만 정한다. 이 계산은 플랫폼과 무관한 `RawMouseDelta`(Private/Common)가 하고 시험한다.
+  - 풀면 등록을 지우고(`RIDEV_REMOVE`) 커서 가두기를 `SetMouseLocked` 상태로 되돌린다.
+  - Raw Input 등록이 실패하면 원인을 경고 로그로 남기고 되돌림 방식으로 잰다(조용히 넘기지 않는다). 창 메시지 처리와 UI는 같은 게임 lane이라 잠금 요청과 메시지 변환 사이에 경쟁이 없다.
 - **창**(UE `ICursor::SetPosition`·`FWindowsCursor::SetPosition`)
-  - `Window::LockPointer(x, y)`: 커서를 숨기고(`SetCursorVisible` 값과 따로) 잠금 자리 (x, y)(client)를 정한다. 그 뒤 마우스 이동은 `MouseMove`에 `relative = true`·`deltaX`·`deltaY`(직전 기준에서 움직인 client 픽셀)를 싣고, 위치는 잠금 자리다. 이동을 받을 때마다 커서를 잠금 자리로 되돌린다(`ClientToScreen` + `SetCursorPos`). 첫 기준은 창이 마지막으로 바꾼 마우스 위치다 — 잠금 요청 전에 움직였지만 아직 받지 않은 이동을 잃지 않는다. 되돌림이 만든 이동(이동량 0)은 이벤트를 내지 않는다. 잠금 중 버튼 이벤트 위치도 잠금 자리다.
+  - `Window::LockPointer(x, y)`: 커서를 숨기고(`SetCursorVisible` 값과 따로) 잠금 자리 (x, y)(client)를 정한다. 그 뒤 마우스 이동은 `MouseMove`에 `relative = true`·`deltaX`·`deltaY`(Raw Input 이동량 — 위 항목)를 싣고, 위치는 잠금 자리다. 커서는 잠금 자리에 가둔다(`ClipCursor`). 첫 기준은 창이 마지막으로 바꾼 마우스 위치다 — 잠금 요청 전에 움직였지만 아직 받지 않은 이동을 잃지 않는다. 되돌림이 만든 이동(이동량 0)은 이벤트를 내지 않는다. 잠금 중 버튼 이벤트 위치도 잠금 자리다.
   - `Window::UnlockPointer()`: 잠금을 풀고 커서 보임을 `SetCursorVisible` 값으로 되돌린다. 잠그지 않았으면 아무것도 하지 않는다.
   - `Window::SetCursorPosition(x, y)`: 커서를 client (x, y)로 옮긴다. 창에 초점이 없으면 옮기지 않는다(다른 창을 쓰는 사람의 커서를 뺏지 않는다).
   - 창이 초점을 잃으면 잠금을 스스로 푼다(UI는 FocusLost로 capture를 푼다).

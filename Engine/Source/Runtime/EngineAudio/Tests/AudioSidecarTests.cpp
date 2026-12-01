@@ -1,6 +1,9 @@
 #include "../../AssetRuntime/Tests/ManagerTestSupport.h"
 #include "../Private/StreamedBulkPayload.h"
 #include "AudioEngineTestSupport.h"
+#include "SoundPayloadTestSupport.h"
+
+#include <Audio/AudioMixerTypes.h>
 
 #include <AssetRuntime/StreamedBulk.h>
 #include <AudioAssets/AudioAssetsTypes.h>
@@ -155,8 +158,12 @@ struct SidecarRig {
         : env(sceneEnv), rig(sceneEnv), io(sceneEnv.allocator), expected(sceneEnv.allocator) {
     }
 
-    bool Start() noexcept {
-        rig.scene.Add(SidecarAsset, SidecarBytes).sidecar = true;
+    // content가 비어 있지 않으면 sidecar 자산 내용으로 쓴다(실제 오디오 payload — 3.46.10절).
+    bool Start(Span<const uint8> content = {}) noexcept {
+        LoaderNode& node = rig.scene.Add(
+            SidecarAsset, content.IsEmpty() ? SidecarBytes : static_cast<uint32>(content.Size()));
+        node.sidecar = true;
+        node.bulkContent = content;
         rig.scene.Add(ResidentAsset, ResidentBytes);
         if (!rig.Cook()) {
             return false;
@@ -170,7 +177,12 @@ struct SidecarRig {
         }
 
         rig.config.streamedIo = &io;
-        FillCompressible(expected, SidecarBytes, static_cast<uint32>(SidecarAsset));
+        if (content.IsEmpty()) {
+            FillCompressible(expected, SidecarBytes, static_cast<uint32>(SidecarAsset));
+        } else if (!expected.TryAppend(content)) {
+            return false;
+        }
+
         return rig.Start();
     }
 
@@ -456,6 +468,311 @@ TEST(EngineAudio_LoadCookedClipOpensSidecar) {
     clip.streamedPayload = residentBulk;
     CHECK(fixture.audio->LoadCookedClip(clip, *package, assets, AssetLease()));
     CHECK(clip.Stream().Get() == loaded);
+}
+
+namespace {
+
+// 순음 mono PCM16 플랫폼 데이터다(첫 청크 = 시작 수위, 나머지는 작은 청크 여럿 — 3.46.10절).
+constexpr uint32 ToneFrames = SilentRate;
+constexpr uint32 ToneChunkBytes = 8192;
+constexpr uint32 TonePeriod = 97;
+
+Array<uint8> TonePlatformData(Allocator& allocator) noexcept {
+    Array<uint8> bytes(allocator);
+    Array<float> samples(allocator);
+    if (!samples.TryResize(ToneFrames)) {
+        return bytes;
+    }
+
+    for (uint32 frame = 0; frame < ToneFrames; ++frame) {
+        samples[frame] = static_cast<float>(frame % TonePeriod) / (2.0f * TonePeriod) - 0.25f;
+    }
+
+    audio::PlanarConstView view;
+    view.channelCount = 1;
+    view.frameCount = ToneFrames;
+    view.channels[0] = samples.Data();
+    audio::Pcm16AudioEncoder encoder;
+    audio::EncodedAudio encoded(allocator);
+    audio::AudioPlatformDataOptions options;
+    options.targetChunkBytes = ToneChunkBytes;
+    options.firstChunkFrames = audio::StreamStartFrames;
+    if (!encoder.Encode(view, SilentRate, audio::DefaultAudioChannelMask(1), {}, encoded) ||
+        !audio::WriteAudioPlatformData(encoded, options, bytes)) {
+        bytes.Clear();
+    }
+
+    return bytes;
+}
+
+// 플랫폼 데이터의 앞부분(메타 + 청크 0)과 payload 영역 byte 수다.
+struct PlatformSplit {
+    usize prefixBytes = 0;
+    usize metaBytes = 0;
+};
+
+PlatformSplit SplitOf(Span<const uint8> platform) noexcept {
+    PlatformSplit split;
+    auto view = audio::AudioPlatformDataView::Parse(platform);
+    if (view) {
+        const audio::AudioChunkEntry chunk0 = view.Value().Chunk(0);
+        split.metaBytes = view.Value().MetaBytes();
+        split.prefixBytes =
+            split.metaBytes + static_cast<usize>(chunk0.payloadOffset) + chunk0.payloadBytes;
+    }
+
+    return split;
+}
+
+// 재생 출력을 모을 frame 수다(clip + 시작·꼬리 여유).
+constexpr uint32 CaptureFrames = ToneFrames + 32 * engine_audio_test::PumpFrames;
+constexpr uint32 MaxPlayFrames = CaptureFrames / engine_audio_test::PumpFrames + 64;
+
+// data를 2D로 끝까지 재생해 출력을 capture에 모은다. 프레임마다 pump(IO·worker 비우기)를 먼저
+// 부른다. 자연 끝으로 끝나면 참이다.
+template <class Pump>
+bool PlayToEnd(engine_audio_test::AudioEngine& fixture,
+               const SharedPtr<const SoundStreamData>& data, Array<float>& capture,
+               Pump&& pump) noexcept {
+    if (!capture.TryResize(static_cast<usize>(CaptureFrames) * 2)) {
+        return false;
+    }
+
+    fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>(capture.Data(), capture.Size()));
+    SoundPlayable playable;
+    playable.stream = data;
+    auto sound = SoundSourceRef::TryCreate(fixture.allocator, playable);
+    if (!sound) {
+        return false;
+    }
+
+    engine_audio_test::EventLog log(fixture.allocator);
+    PlayOptions play;
+    play.onEvent = log.Callback(fixture.allocator);
+    if (!fixture.audio->Play2D(sound.Value(), Move(play))) {
+        return false;
+    }
+
+    for (uint32 frame = 0; frame < MaxPlayFrames && log.Count(PlaybackEventKind::Ended) == 0;
+         ++frame) {
+        pump();
+        if (!fixture.Frame()) {
+            return false;
+        }
+    }
+
+    return log.Count(PlaybackEventKind::Ended) == 1 &&
+           log.events[log.events.Size() - 1].reason == PlaybackEndReason::NaturalEnd;
+}
+
+} // namespace
+
+// 디스크 sidecar 재생(3.46.8·3.46.10절 — 실제 AssetManager·StreamedBulk·gate IO): payload를 sidecar
+// 자산에 두고 앞부분만 메모리에 둔 데이터를 끝까지 재생하면, 같은 플랫폼 데이터의 상주 재생과
+// 출력이 bit까지 같고 굶지 않는다. 읽기는 청크마다 한 번이다. 데이터·payload를 놓으면 다음 제어
+// 묶음의 Trim이 항목을 지운다.
+TEST(EngineAudio_SidecarDiskPlaybackMatchesResident) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const Array<uint8> platform = TonePlatformData(env.allocator);
+    REQUIRE(!platform.IsEmpty());
+    const PlatformSplit split = SplitOf(platform.View());
+    REQUIRE(split.prefixBytes != 0);
+    auto parsed = audio::AudioPlatformDataView::Parse(platform.View());
+    REQUIRE(parsed);
+    const uint32 chunks = parsed.Value().Header().chunkCount;
+    REQUIRE(chunks > 4);
+    SidecarRig stream(env);
+    REQUIRE(
+        stream.Start(platform.View().Slice(split.metaBytes, platform.Size() - split.metaBytes)));
+
+    Array<float> residentCapture(env.allocator);
+    {
+        engine_audio_test::AudioEngine fixture(engine_audio_test::DeterministicOptions(true));
+        REQUIRE(fixture.initialized);
+        auto resident = SoundStreamData::TryCreate(env.allocator, platform.View());
+        REQUIRE(resident);
+        const SharedPtr<const SoundStreamData> data(Move(resident.Value()));
+        REQUIRE(PlayToEnd(fixture, data, residentCapture, []() noexcept {}));
+    }
+
+    Array<float> sidecarCapture(env.allocator);
+    // lease는 엔진(캐시가 쥔 payload)보다 오래 산다.
+    AssetLease lease;
+    engine_audio_test::AudioEngine fixture(engine_audio_test::DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    {
+        SharedPtr<SoundStreamedPayload> payload = stream.OpenPayload(lease);
+        REQUIRE(payload);
+        auto made = SoundStreamData::TryCreateStreamed(
+            env.allocator, platform.View().Slice(0, split.prefixBytes), Move(payload));
+        REQUIRE(made);
+        const SharedPtr<const SoundStreamData> data(Move(made.Value()));
+        REQUIRE(PlayToEnd(fixture, data, sidecarCapture, [&]() noexcept { stream.Drain(); }));
+        const AudioChunkCacheStats stats = fixture.audio->ChunkCacheStats();
+        CHECK(stats.reads == chunks - 1 && stats.readFailures == 0);
+        CHECK(fixture.audio->Device()->Mixer().CountersSnapshot().streamStarvedFrames == 0);
+    }
+
+    REQUIRE(residentCapture.Size() == sidecarCapture.Size());
+    bool same = true;
+    for (usize index = 0; same && index < residentCapture.Size(); ++index) {
+        same = residentCapture[index] == sidecarCapture[index];
+    }
+
+    CHECK(same);
+    // 데이터·payload를 놓았다 — 재생이 놓이고 다음 묶음의 Trim이 항목을 지운다.
+    REQUIRE(fixture.RunUntilIdle());
+    REQUIRE(fixture.Frames(2));
+    CHECK(fixture.audio->ChunkCacheStats().entries == 0);
+    CHECK(fixture.audio->ChunkCacheStats().trimmed == chunks - 1);
+}
+
+// 로딩 동작 후크(3.46.5·3.46.10절 — 가짜 payload, 완료는 그 자리): Retain은 청크 1을 Normal로 읽어
+// 고정하고 토큰을 clip에 둔다. Prime은 읽기 하나에 토큰이 없다. OnDemand·Inherited(기본 OnDemand)는
+// 읽지 않는다. 원본을 다시 올리면 토큰이 먼저 풀리고, 앞 데이터의 항목은 다음 묶음 Trim이 지운다.
+TEST(EngineAudio_StreamLoadingBehaviorHooks) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SidecarRig stream(env);
+    REQUIRE(stream.Start());
+    engine_audio_test::AudioEngine fixture(engine_audio_test::DeterministicOptions(true));
+    REQUIRE(fixture.initialized && fixture.audio->ChunkCacheStats().limitBytes > 0);
+    AssetLease resident = stream.Load(ResidentAsset);
+    REQUIRE(resident.IsValid());
+    const BulkDataRef anyBulk = stream.PixelsOf(resident);
+    const Array<uint8> platform = TonePlatformData(env.allocator);
+    REQUIRE(!platform.IsEmpty());
+    const PlatformSplit split = SplitOf(platform.View());
+    Array<uint8> prefix(env.allocator);
+    REQUIRE(prefix.TryAppend(platform.View().Slice(0, split.prefixBytes)));
+
+    TypeRegistry types(env.allocator);
+    ModuleRegistration registration(types, env.allocator);
+    REQUIRE(RegisterAudioAssetsTypes(registration));
+    ObjectRegistry objects(env.allocator, types, {0x4155364232424C42ull, 1});
+    auto made = objects.NewObject<SoundClip>(objects.OwnerAccess(), TypeIdOf<SoundClip>());
+    REQUIRE(made);
+    auto borrowed =
+        objects.ResolveForWrite<SoundClip>(objects.OwnerAccess(), made.Value().Handle());
+    REQUIRE(borrowed);
+    SoundClip& clip = *borrowed.Value().Get().Value();
+    clip.platformData = anyBulk;
+    clip.streamedPayload = anyBulk;
+    clip.channelCount = 1;
+    clip.sampleRate = SilentRate;
+    clip.frameCount = ToneFrames;
+
+    // 가짜 payload로 sidecar 데이터를 올린다(같은 플랫폼 데이터, 새 번호).
+    const auto load = [&](SharedPtr<engine_audio_test::GatePayload>& payload) noexcept {
+        auto gate =
+            SharedPtr<engine_audio_test::GatePayload>::TryMake(env.allocator, env.allocator);
+        if (!gate || !gate.Value()->bytes.TryAppend(platform.View().Slice(
+                         split.metaBytes, platform.Size() - split.metaBytes))) {
+            return false;
+        }
+
+        gate.Value()->completeInline = true;
+        payload = gate.Value();
+        // 같은 키면 LoadCooked가 다시 올리지 않으므로 원본을 먼저 지운다(SetPcm(null) — 토큰도
+        // 놓는다).
+        if (!clip.SetPcm(SharedPtr<const SoundPcm>{})) {
+            return false;
+        }
+
+        clip.channelCount = 1;
+        clip.sampleRate = SilentRate;
+        clip.frameCount = ToneFrames;
+        return clip
+            .LoadCooked(env.allocator, &ReadFixed, &prefix, fixture.audio->DecoderTable(),
+                        fixture.audio->CookedLoadOptions(),
+                        SharedPtr<SoundStreamedPayload>(Move(gate.Value())))
+            .IsOk();
+    };
+
+    struct Case {
+        SoundLoadingBehavior behavior;
+        uint32 reads;
+        bool retained;
+    };
+    const Case cases[] = {{SoundLoadingBehavior::RetainOnLoad, 1, true},
+                          {SoundLoadingBehavior::PrimeOnLoad, 1, false},
+                          {SoundLoadingBehavior::LoadOnDemand, 0, false},
+                          {SoundLoadingBehavior::Inherited, 0, false}};
+    for (const Case& entry : cases) {
+        clip.loadingBehavior = entry.behavior;
+        SharedPtr<engine_audio_test::GatePayload> payload;
+        REQUIRE(load(payload));
+        REQUIRE(clip.Stream() && !clip.Stream()->HasAllPayload());
+        CHECK(!clip.HasStreamRetention());
+        REQUIRE(fixture.audio->ApplyStreamLoadingBehavior(clip));
+        CHECK(payload->reads == entry.reads);
+        CHECK(clip.HasStreamRetention() == entry.retained);
+        CHECK(fixture.audio->ChunkCacheStats().retainedEntries == (entry.retained ? 1u : 0u));
+        if (entry.reads != 0) {
+            CHECK(payload->priorities[0] == SoundReadPriority::Normal);
+        }
+
+        // 두 번 불러도 더 하지 않는다(토큰이 있거나 이미 청했다 — Prime은 같은 항목).
+        REQUIRE(fixture.audio->ApplyStreamLoadingBehavior(clip));
+        CHECK(payload->reads == entry.reads);
+    }
+
+    // 분류 로딩 동작(3.12절 clip → 분류 → CVar): Inherited clip은 분류 값이 Retain이면 고정한다.
+    {
+        clip.loadingBehavior = SoundLoadingBehavior::Inherited;
+        SharedPtr<engine_audio_test::GatePayload> payload;
+        REQUIRE(load(payload));
+        REQUIRE(
+            fixture.audio->ApplyStreamLoadingBehavior(clip, SoundLoadingBehavior::RetainOnLoad));
+        CHECK(payload->reads == 1 && clip.HasStreamRetention());
+    }
+
+    // 후크 실패 뒤 다시 부르면 다시 건다: LoadCookedClip은 같은 쿠킹 데이터라 올리기를
+    // 건너뛰지만 후크를 다시 본다(분류는 lease의 접근 범위에서 구한다 — 분류 없음은 Inherited).
+    {
+        clip.loadingBehavior = SoundLoadingBehavior::RetainOnLoad;
+        SharedPtr<engine_audio_test::GatePayload> payload;
+        REQUIRE(load(payload));
+        payload->failRead = ErrorCode::CorruptData;
+        CHECK(fixture.audio->ApplyStreamLoadingBehavior(clip).Error() == ErrorCode::CorruptData);
+        CHECK(!clip.HasStreamRetention());
+        payload->failRead = ErrorCode::None;
+        const Package* package = stream.PackageOf(ResidentAsset);
+        REQUIRE(package != nullptr && clip.HasCookedData());
+        const SoundStreamData* loaded = clip.Stream().Get();
+        REQUIRE(fixture.audio->LoadCookedClip(clip, *package, *stream.rig.manager, resident));
+        CHECK(clip.Stream().Get() == loaded && clip.HasStreamRetention());
+        CHECK(fixture.audio->ChunkCacheStats().retainedEntries == 1);
+    }
+
+    // Retain 뒤 원본을 다시 올리면 토큰이 먼저 풀린다. 앞 데이터의 항목은 묶음 Trim이 지운다.
+    clip.loadingBehavior = SoundLoadingBehavior::RetainOnLoad;
+    SharedPtr<engine_audio_test::GatePayload> first;
+    REQUIRE(load(first));
+    REQUIRE(fixture.audio->ApplyStreamLoadingBehavior(clip));
+    CHECK(fixture.audio->ChunkCacheStats().retainedEntries == 1);
+    SharedPtr<engine_audio_test::GatePayload> second;
+    REQUIRE(load(second));
+    CHECK(!clip.HasStreamRetention());
+    CHECK(fixture.audio->ChunkCacheStats().retainedEntries == 0);
+    REQUIRE(fixture.Frames(1));
+    CHECK(first.UseCount() == 1);
+    CHECK(fixture.audio->ChunkCacheStats().entries == 0);
+
+    // 상주 형태(streamed 없음)와 캐시 없음(장치 없음)은 아무것도 하지 않는다.
+    clip.streamedPayload = BulkDataRef{};
+    Array<uint8> whole(env.allocator);
+    REQUIRE(whole.TryAppend(platform.View()));
+    REQUIRE(clip.SetPcm(SharedPtr<const SoundPcm>{}));
+    clip.channelCount = 1;
+    clip.sampleRate = SilentRate;
+    clip.frameCount = ToneFrames;
+    REQUIRE(clip.LoadCooked(env.allocator, &ReadFixed, &whole, fixture.audio->DecoderTable(),
+                            fixture.audio->CookedLoadOptions()));
+    REQUIRE(clip.Stream() && clip.Stream()->HasAllPayload());
+    REQUIRE(fixture.audio->ApplyStreamLoadingBehavior(clip));
+    CHECK(!clip.HasStreamRetention());
 }
 
 namespace {

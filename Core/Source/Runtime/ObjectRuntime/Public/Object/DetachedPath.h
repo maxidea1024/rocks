@@ -142,6 +142,9 @@ private:
     const FieldSchema* field_ = nullptr;
     uint32 effectiveFlags_ = 0;
     bool acceptsReadOnly_ = false;
+    // 기록한 값의 되쓰기 상자인지다(Docs/Design/ChangeNotification.ko.md CN-D19 — Attach가 ReadOnly
+    // 자리를 막지 않는다. 편집 진입점만 detail::PathRunner::MarkRestore로 켠다).
+    bool restore_ = false;
     const EnumSchema* enumeration_ = nullptr;
     const EnumSchema* keyEnumeration_ = nullptr;
     StructView target_{};
