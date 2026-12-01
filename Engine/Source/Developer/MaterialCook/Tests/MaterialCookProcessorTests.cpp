@@ -2137,11 +2137,11 @@ TEST(MaterialCook_UsageDerivation) {
         auto wrote = entry ? processor.WriteDerivedKey(writer, *entry.Value(), project.index)
                            : Result<bool>::Failure(ErrorCode::NotFound);
         if (!wrote || !wrote.Value()) {
-            return Sha256Digest{};
+            return ContentHash{};
         }
 
         auto key = writer.Finish();
-        return key ? key.Value() : Sha256Digest{};
+        return key ? key.Value() : ContentHash{};
     };
 
     // 태그 없는 참조자(인스턴스가 아닌 머티리얼 사용자)는 유도에 들지 않는다 — 유도가 없으면 키도
@@ -2161,8 +2161,8 @@ TEST(MaterialCook_UsageDerivation) {
     Array<String> derived(allocator);
     REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
     CHECK(derived.IsEmpty());
-    CHECK(derivedKey() == Sha256Digest{});
-    const Sha256Digest before = derivedKey();
+    CHECK(derivedKey() == ContentHash{});
+    const ContentHash before = derivedKey();
 
     // 메시 하나는 인스턴스를, 다른 하나는 머티리얼을 직접 쓴다(같은 태그 — 목록에 한 번).
     const ObjectHandle mesh =
@@ -2187,8 +2187,8 @@ TEST(MaterialCook_UsageDerivation) {
     REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
     REQUIRE(derived.Size() == 1);
     CHECK(derived[0].View() == TestVertexInputName);
-    const Sha256Digest after = derivedKey();
-    CHECK(!(after == Sha256Digest{}));
+    const ContentHash after = derivedKey();
+    CHECK(!(after == ContentHash{}));
     CHECK(!(before == after));
 
     // Record 정점 입력 = 선언(없음) + 유도다.
