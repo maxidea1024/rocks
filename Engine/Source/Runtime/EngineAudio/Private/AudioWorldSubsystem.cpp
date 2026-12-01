@@ -198,6 +198,29 @@ Result<void> AudioWorldSubsystem::SetDefaultReverb(const ReverbSettingsValue& se
     return engine_ != nullptr ? engine_->SetDefaultReverb(settings) : Result<void>::Success();
 }
 
+Result<uint64> AudioWorldSubsystem::RegisterReverbZone(const VolumeShape& shape,
+                                                       const ReverbZoneValue& value) noexcept {
+    return engine_ != nullptr ? engine_->RegisterReverbZone(scene_, shape, value)
+                              : Result<uint64>::Failure(ErrorCode::InvalidArgument);
+}
+
+void AudioWorldSubsystem::UpdateReverbZoneShape(uint64 zone, const VolumeShape& shape) noexcept {
+    if (engine_ != nullptr) {
+        engine_->UpdateReverbZoneShape(zone, shape);
+    }
+}
+
+Result<void> AudioWorldSubsystem::UpdateReverbZone(uint64 zone,
+                                                   const ReverbZoneValue& value) noexcept {
+    return engine_ != nullptr ? engine_->UpdateReverbZone(zone, value) : Result<void>::Success();
+}
+
+void AudioWorldSubsystem::UnregisterReverbZone(uint64 zone) noexcept {
+    if (engine_ != nullptr) {
+        engine_->UnregisterReverbZone(zone);
+    }
+}
+
 Result<void> AudioWorldSubsystem::SetBaseMix(const MixSnapshotRef& mix) noexcept {
     if (engine_ == nullptr) {
         return Result<void>::Success();

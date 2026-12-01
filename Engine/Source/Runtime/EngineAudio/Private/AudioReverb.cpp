@@ -142,14 +142,8 @@ audio::AudioEffectHandle AudioDeviceContext::ReverbEffectHandle() const noexcept
                                                                : audio::AudioEffectHandle{};
 }
 
-void AudioDeviceContext::ApplyReverbTarget(const ControlBatch& batch, uint64 now) noexcept {
-    reverbMultichannel_ = batch.reverbMultichannel;
-    if (!batch.reverbChanged) {
-        return;
-    }
-
+void AudioDeviceContext::ApplyReverbTarget(const ReverbSettingsValue& next, uint64 now) noexcept {
     // UE SetReverbSettings: apply·프리셋·volume이 바뀔 때만 새 전환이다(fade만 바뀌면 아니다).
-    const ReverbSettingsValue& next = batch.reverbTarget;
     const uint64 nextKey = next.preset.HasValue() ? next.preset.Value().presetKey : 0u;
     const uint64 lastKey =
         reverbTarget_.preset.HasValue() ? reverbTarget_.preset.Value().presetKey : 0u;

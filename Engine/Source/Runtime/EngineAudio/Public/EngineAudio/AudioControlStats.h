@@ -81,6 +81,8 @@ struct AudioControlStats {
     uint64 reverbPresetKey = 0;
     uint32 reverbBypassHolds = 0;
     uint64 reverbTransitions = 0;
+    // 장치 리버브 영역 id(0 = 영역 없음 — 3.48.5절)다.
+    uint64 reverbZoneId = 0;
 };
 
 // sidecar 청크 캐시 계수다(Docs/Design/AudioSystem 3.46.9절 —
