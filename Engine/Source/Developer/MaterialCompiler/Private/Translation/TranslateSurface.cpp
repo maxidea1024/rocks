@@ -110,7 +110,8 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         }
 
         if (surface == NoIrValue) {
-            auto converted = ClassicSurfaceFromAttributes(context, attributeOutputs_.View());
+            auto converted = ClassicSurfaceFromAttributes(context, attributeOutputs_.View(),
+                                                          input_.traits.shadingModel);
             if (!converted) {
                 return Result<void>::Failure(converted.Error());
             }

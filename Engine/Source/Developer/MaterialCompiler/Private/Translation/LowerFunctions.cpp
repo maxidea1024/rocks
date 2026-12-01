@@ -278,7 +278,8 @@ Result<void> LowerFunctionInput(LoweringContext& context) noexcept {
 
                 const AttributeEntry entries[] = {{emissive->id, value}};
                 auto made = type == FunctionInputType::Surface
-                                ? ClassicSurfaceFromAttributes(context, entries)
+                                ? ClassicSurfaceFromAttributes(context, entries,
+                                                               ShadingModelPreset::DefaultLit)
                                 : context.MakeAttributes(entries);
                 if (!made) {
                     return Result<void>::Failure(made.Error());
