@@ -16,8 +16,8 @@ PH6은 열로 나눈다(크기 — "순서대로", PH6b는 셋, PH6c는 넷 — 
 | PH6b3 | weld 부분별 object type·응답·접촉 알림(UE `UpdatePhysicsFilterData`가 원래 body 값으로 형상마다 필터를 만든다) | PH6b2 |
 | PH6c1 | 공용 컴포넌트 에셋 로드(7.1.25절 — 엔진 런타임 33장 `ComponentAssetLoader`, 렌더 세션 동의 2026-11-28): StaticMeshComponent 메시 요청·로드 사본 `StaticMeshLoadInfo`·시작 준비 대기 | PH6b3 |
 | PH6c2 | `StaticMeshComponent` 단순 충돌(7.1.26절): 로드 사본의 충돌 몫(`SimpleCollision` 구·상자·캡슐·테이퍼드 캡슐 → 원소, UE 생성 순서), `complexity` 사본, 사본이 들어오면 body 생성·다시 만들기 | PH6c1 |
-| PH6c3 | convex 원소(점 → Jolt hull — 실행 중 만들기는 편집기·개발 빌드만, 계획 16.4절, 패키지 bulk 복사 — 엔진 런타임 33.5절) | PH6c2 |
-| PH6c4 | 메시 기본 충돌 값과 `useDefaultCollision`(UE `UseExternalCollisionProfile` — 메시 BodySetup `DefaultInstance`의 profile·충돌 켬·object type·응답): StaticMesh 형식 필드(Mesh 세션과 협의), UnrealExchange 읽기, 컴포넌트 실효 충돌 값 | PH6c3, Mesh 형식 |
+| PH6c3 | convex 원소(7.1.27절 — 점 → Jolt hull, 실행 중 만들기는 Debug·Development만 — 계획 16.4절, 패키지 bulk 복사 — 엔진 런타임 33.5절) | PH6c2 |
+| PH6c4 | 메시 기본 충돌 값과 `useDefaultCollision`(UE `UseExternalCollisionProfile` — 메시 BodySetup `DefaultInstance`의 profile·충돌 켬·object type·응답): StaticMesh 형식 필드(Mesh 세션과 협의), UnrealExchange 읽기, 컴포넌트 실효 충돌 값, 메시 인스턴스 사이 convex hull 공유(7.1.27절) | PH6c3, Mesh 형식 |
 | PH6d | complex-as-simple·`traceComplex` 삼각형 메시(Jolt `MeshShape` — 정적·Kinematic만, 어댑터 경계 4절), MTD의 complex 하위 형상 거르기(7.1.14절 한계), 뒷면 모드(7.1.7절 한계), PA06·PA09(메시)·PA11 | PH6c |
 | PH6e | 쿠킹 형상 너겟(계획 16.4절 cook — PC05: Jolt 판·schema·축 사상·단위 변환 판 불일치 거부), 장면 형상 공유(에셋 lease와 같은 수명 — 2.4절), 공유 형상 캐시 수명(7.1.1절 PH6 재검토) | PH6c·PH6d, 에셋 쿠킹 |
 
@@ -197,3 +197,27 @@ UE와 다른 점: UE는 메시가 하드 참조라 로드 대기가 없다. Rock
 - `BuildBodyGeometry`: 사본 없으면 원소 0, 있으면 사본 원소 그대로.
 - 물리 장면 World에서 로드: 대기 동안 body 없음 → 통지 뒤 body 생김·line trace hit(상자 윗면) → 다른 메시로 바꾸면 통지 전 body 없음·뒤 새 형상 → 지원 원소 없는 메시면 body 없음 → 메시를 비우면 body 없음.
 - 미룬 형상 Warning 수.
+
+### 7.1.27 PH6c3 구현 세부(2026-11-29)
+
+**World.** `BodyGeometryKind::Convex`와 `ConvexHullPoints`(`World/Physics/ConvexHullPoints.h` — 원소 공간 cm 점 배열)를 더한다. `BodyShapeElement::convex`는 `SharedPtr<ConvexHullPoints>`다. 만든 뒤 바꾸지 않는다. 물리 장면이 body 다시 만들기(weld·scale 변경)에 원소 사본을 들고 있으므로 점 버퍼는 공유 소유여야 한다. convex 원소의 `center`·`rotation`은 점에 먼저 적용한다(메시 경로는 0·단위 — 아래).
+
+**Physics(UE `CreateGeometry` convex — `ChaosInterfaceUtils.cpp:249–296`).**
+- 점: 원소 변환(`center + rotation·p`)을 적용해 hull을 만들고, 크기 scale(루트 ⊙ relative, 부호 유지, |축| < KindaSmallNumber면 KindaSmallNumber — UE NetScale)은 Jolt `ScaledShape`로 씌운다(UE `TImplicitObjectScaled` — 거울·비균일 scale을 hull이 받는다). 0 축 scale도 납작한 형상을 만든다(점에 곱하면 평면이 되어 hull이 실패하므로 씌운다). scale이 (1, 1, 1)이면 hull 그대로다. 밀도·원소 표지는 안 hull에 둔다(Jolt decorated 형상은 sub-shape user data를 안 형상에서 읽는다).
+- 자리: compound 자식 위치는 부분 원점(relative 이동 ⊙ 루트 scale), 회전은 부분 회전이다(UE `ConvexTransform` = (RelativeTM 회전, Scale·RelativeTM 이동, 1)). 루트면 원점·단위다.
+- 형상: Jolt `ConvexHullShapeSettings(점, convex radius)`. UE margin은 `min(scale한 점 bounds 크기의 최솟값 · collisionMarginFraction, collisionMarginMax)`다(상자와 같은 설정 — 7.1.15절). Jolt는 scale 전 radius에 최소 |scale|을 곱하므로 radius = margin / 최소 |scale|이다. Jolt가 hull에 맞게 줄인다(반폭 상한).
+- 거부: 점 4개 미만·비유한 점·회전 정규화 실패·hull 생성 실패는 `InvalidArgument`이고(한 평면 점은 Jolt가 납작한 hull을 만든다 — 거부하지 않는다), Release 구성은 `Unsupported`다(아래 실행 중 hull 금지 — 컴포넌트가 직접 준 convex도 같다). 거부마다 `LogPhysics` Warning(`Convex collision element with {Points} points was rejected: {Reason}`)을 남긴다. 원인이 body 생성 실패 경로에서 사라지지 않게 한다.
+- 질량은 Jolt hull 질량·관성(밀도 규칙은 다른 원소와 같다 — `contributeToMass` 거짓이면 밀도 0). 질의 normal 규칙은 다면체라 상자와 같다(`QueryKindOf`).
+- 점 유한성은 hull을 만들 때 본다(거부 Warning). convex는 원소 회전·scale 회전 계산을 하지 않는다(점이 이미 담는다).
+- hull은 body를 만들 때마다(크기 변경·인스턴스마다) 새로 만든다. 메시 인스턴스 사이 hull 공유(UE BodySetup 공유 convex)는 메시가 충돌 묶음을 소유하는 PH6c4에서 메시 쪽 캐시로 한다.
+
+**WorldIntegration.**
+- `ReadStaticMeshLoadInfo(mesh, package, info)`: convex마다 `LoadConvexGeometry(convex, package, …)`로 패키지 bulk를 읽는다(엔진 런타임 33.5절 — 통지 안 복사, 게임 lane IO 대기 없음 — 패키지는 이미 상주). 점은 UE 쿠킹처럼 원소 `transform`(이동·회전·scale)을 곱해 메시 공간으로 굽는다(UE `GetCookInfoConvex` — `BodySetup.cpp:285–296`). 원소는 상자·캡슐 뒤, 테이퍼드 캡슐 뒤에 놓는다(UE 순서 구·상자·캡슐·테이퍼드 캡슐·convex). `transform`이 유효하지 않으면 UE처럼 단위 transform과 Warning이다. bulk 손상은 그 오류로 로드 실패다(Warning, 사본 없음 — 33.4절).
+- bulk를 못 읽으면 `LoadConvexGeometry`의 진단(issue·관련 번호)을 Warning으로 남긴다(로드 실패 Warning은 통지가 따로 남긴다).
+- 통지는 에셋 범위 안에서 메시의 outermost Package를 찾아 넘긴다.
+- `ApplyLoadedMeshInfo`는 원소와 convex 점을 컴포넌트 할당기로 깊게 복사한다. 물리 장면이 원소 사본을 World 끝까지 쥐므로 loader 할당기 버퍼를 넘겨받지 않는다(33.4절 계약).
+- **Release 구성(UE Shipping)은 실행 중 hull을 만들지 않는다**(계획 16.4절 — 쿠킹 형상 너겟 PH6e 전까지 convex는 미룬 형상 Warning). Debug·Development는 만든다.
+
+**시험.**
+- Physics: convex body(정육면체 점 8개)의 line trace·질량(밀도 × 부피), 음수 scale 거울, 비균일 scale, 0 축 scale(납작한 body), weld 부분의 convex 자리(0이 아닌 center·루트 비균일 scale·relative 회전 — 이중 적용을 가린다), 점 3개·비유한 점 거부와 거부 Warning 수, 한 평면 점의 납작한 body. Release는 body 없음.
+- WorldIntegration: 사본 변환(점 수·transform 굽기·테이퍼드 캡슐 뒤 순서), convex가 있는데 package 없음 거부, 로드 뒤 convex body trace hit, bulk 손상 로드 실패(Warning 둘).

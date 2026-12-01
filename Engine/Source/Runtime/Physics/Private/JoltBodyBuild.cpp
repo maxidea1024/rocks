@@ -3,6 +3,7 @@
 
 #include "JoltConversions.h"
 #include "JoltLayers.h"
+#include "PhysicsLog.h"
 
 #include <Collision/CollisionTypes.h>
 #include <Core/Math/MathUtility.h>
@@ -13,8 +14,10 @@
 // clang-format off
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCapsuleShape.h>
@@ -75,6 +78,9 @@ bool IsFiniteShapeVector(const Vec3d& value) noexcept {
 // 대체)이다.
 struct LeafShape {
     JPH::Ref<JPH::Shape> shape;
+    // 밀도·원소 표지를 받는 볼록 형상이다. null이면 shape 자체다(convex는 ScaledShape 안의 hull —
+    // Jolt decorated 형상은 sub-shape user data를 안 형상에서 읽는다).
+    JPH::Ref<JPH::Shape> inner;
     Vec3d offset = Vec3d::Zero();
 };
 
@@ -166,6 +172,90 @@ Result<Quatd> ScaledElementRotation(const Quatd& rotation, const Vec3d& scale) n
     return mirrored.Value().TryNormalize();
 }
 
+// scale 한 축이다(부호 유지, |축| < KindaSmallNumber면 KindaSmallNumber — UE convex NetScale,
+// ChaosInterfaceUtils.cpp:255-257).
+double SignedScaleAxis(double axis) noexcept {
+    const double tiny = math::KindaSmallNumber<double>;
+    return math::Abs(axis) < tiny ? tiny : axis;
+}
+
+// convex 원소를 거부하고 원인을 남긴다(body는 생기지 않는다 — 7.1.27절).
+Result<LeafShape> RejectConvex(const char* reason, usize points, ErrorCode error) noexcept {
+    Log::Warning(LogPhysics, "Convex collision element with {Points} points was rejected: {Reason}",
+                 static_cast<uint64>(points), reason);
+    return Result<LeafShape>::Failure(error);
+}
+
+// convex hull이다(UE CreateGeometry convex — ChaosInterfaceUtils.cpp:249-296, 7.1.27절). 점에 원소
+// 변환(center + rotation·p)을 적용해 hull을 만들고 크기 scale은 ScaledShape로 씌운다(Jolt hull은
+// 비균일·거울 scale을 받는다 — 0 축은 KindaSmallNumber라 납작한 형상도 만든다). convex radius는 UE
+// margin(scale한 점 bounds 크기의 최솟값 × fraction, 상한 max)을 scale 전 공간으로 나눈
+// 값이다(Jolt가 최소 |scale|을 곱한다). 오류: Release 구성(실행 중 hull 금지 — Unsupported), 점
+// 부족·비유한 점·hull 생성 실패(InvalidArgument). 거부는 Warning을 남긴다.
+Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale,
+                             const BodyShapeOptions& options) noexcept {
+    const usize count = element.convex ? element.convex->points.Size() : 0;
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        return RejectConvex("runtime hull building is disabled in Release builds", count,
+                            ErrorCode::Unsupported);
+    }
+
+    if (count < ConvexHullMinPoints) {
+        return RejectConvex("too few points", count, ErrorCode::InvalidArgument);
+    }
+
+    auto rotation = element.rotation.TryNormalize();
+    if (!rotation) {
+        return RejectConvex("invalid rotation", count, ErrorCode::InvalidArgument);
+    }
+
+    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    JPH::Array<JPH::Vec3> points;
+    points.reserve(count);
+    Vec3d low = Vec3d::Zero();
+    Vec3d high = Vec3d::Zero();
+    bool first = true;
+    for (const Vec3d& point : element.convex->points) {
+        if (!math::IsFinite(point.x) || !math::IsFinite(point.y) || !math::IsFinite(point.z)) {
+            return RejectConvex("non-finite point", count, ErrorCode::InvalidArgument);
+        }
+
+        const Vec3d body = element.center + rotation.Value().RotateVector(point);
+        low = first ? body
+                    : Vec3d(math::Min(low.x, body.x), math::Min(low.y, body.y),
+                            math::Min(low.z, body.z));
+        high = first ? body
+                     : Vec3d(math::Max(high.x, body.x), math::Max(high.y, body.y),
+                             math::Max(high.z, body.z));
+        first = false;
+        points.push_back(ToJoltDisplacement(body));
+    }
+
+    const Vec3d size = high - low;
+    const Vec3d magnitude(math::Abs(net.x), math::Abs(net.y), math::Abs(net.z));
+    const double scaledMin =
+        math::Min(size.x * magnitude.x, math::Min(size.y * magnitude.y, size.z * magnitude.z));
+    const double margin =
+        math::Min(scaledMin * options.collisionMarginFraction, options.collisionMarginMax);
+    const double minScale = math::Min(magnitude.x, math::Min(magnitude.y, magnitude.z));
+    const JPH::ConvexHullShapeSettings settings(points, ToJoltLength(margin / minScale));
+    JPH::Shape::ShapeResult created = settings.Create();
+    if (created.HasError()) {
+        return RejectConvex(created.GetError().c_str(), count, ErrorCode::InvalidArgument);
+    }
+
+    LeafShape leaf;
+    leaf.inner = created.Get();
+    if (net == Vec3d(1.0, 1.0, 1.0)) {
+        leaf.shape = leaf.inner;
+        return Result<LeafShape>::Success(leaf);
+    }
+
+    // scale도 Jolt 축으로 옮긴다(성분 재배치 — 점과 같은 축 사상).
+    leaf.shape = new JPH::ScaledShape(leaf.inner, AxisToJolt(net));
+    return Result<LeafShape>::Success(leaf);
+}
+
 // 원소 하나의 잎 형상이다(UE GetFinalScaled — 7.1.21절). magnitude는 |scale|(0 축은
 // KindaSmallNumber)다.
 Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& scale,
@@ -211,6 +301,9 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
 
     case BodyGeometryKind::TaperedCapsule:
         return MakeTaperedCapsule(element, magnitude, scale.z < 0.0);
+
+    case BodyGeometryKind::Convex:
+        return MakeConvex(element, scale, options);
 
     case BodyGeometryKind::None:
         break;
@@ -312,15 +405,23 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             // 회전: relative scale 거울을 원소 축에, 루트 scale 거울을 relative 회전 뒤(루트 축)에
             // 적용한다(UE FKBoxElem: GetTransform() * RelativeTM * ScaleTransform(Scale3D) —
             // BodySetup.cpp:2048-2064, 7.1.22절). 루트만이면 7.1.21절 그대로다.
-            auto localRotation = ScaledElementRotation(normalized.Value(), relativeScale);
-            if (!localRotation) {
-                return Invalid();
-            }
+            // convex는 점이 원소 변환·scale을 이미 담으므로 자리가 부분 원점·부분 회전이다(UE
+            // ConvexTransform = (RelativeTM 회전, Scale·RelativeTM 이동) — 7.1.27절).
+            const bool convex = element.kind == BodyGeometryKind::Convex;
+            Quatd placedRotation = partRotation.Value();
+            if (!convex) {
+                auto localRotation = ScaledElementRotation(normalized.Value(), relativeScale);
+                if (!localRotation) {
+                    return Invalid();
+                }
 
-            auto rootRotation =
-                ScaledElementRotation(partRotation.Value() * localRotation.Value(), scale);
-            if (!rootRotation) {
-                return Invalid();
+                auto rootRotation =
+                    ScaledElementRotation(partRotation.Value() * localRotation.Value(), scale);
+                if (!rootRotation) {
+                    return Invalid();
+                }
+
+                placedRotation = rootRotation.Value();
             }
 
             auto leaf = MakeLeafShape(element, combined, magnitude, options);
@@ -341,11 +442,13 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             mixed = mixed || tag.enabled != firstEnabled;
             contributes = contributes || element.contributeToMass;
             JPH::Shape& shape = *leaf.Value().shape;
+            JPH::Shape& massShape = leaf.Value().inner ? *leaf.Value().inner : shape;
             // 질량에 넣지 않는 원소는 밀도 0이다(Jolt compound 질량은 자식 질량 합 — 어댑터 경계
-            // 4절 J21). 잎은 모두 볼록 형상이다.
-            static_cast<JPH::ConvexShape&>(shape).SetDensity(
+            // 4절 J21). 밀도는 볼록 형상(convex는 ScaledShape 안 hull)에 둔다.
+            static_cast<JPH::ConvexShape&>(massShape).SetDensity(
                 element.contributeToMass ? MaterialDensity() : 0.0f);
             shape.SetUserData(PackElementUserData(tag));
+            massShape.SetUserData(PackElementUserData(tag));
             // 루트 공간 중심: relative로 옮긴 중심 × 루트 scale(UE
             // RelativeTM.TransformPosition(Center)
             // * Scale3D). 잎 원점 이동은 원소 회전으로 돌린다. 부분 공간 자세는 루트 공간 자세에
@@ -354,14 +457,15 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             const Vec3d relativeCenter = part.relative.TransformPoint(element.center);
             const Vec3d rootCenter(relativeCenter.x * scale.x, relativeCenter.y * scale.y,
                                    relativeCenter.z * scale.z);
-            const Vec3d position = rootCenter + rootRotation.Value().RotateVector(offset);
+            const Vec3d position =
+                convex ? partOrigin : rootCenter + placedRotation.RotateVector(offset);
             if (elements != nullptr) {
                 ElementShape placed;
                 placed.shape = leaf.Value().shape;
                 placed.position = position;
-                placed.rotation = rootRotation.Value();
+                placed.rotation = placedRotation;
                 placed.partPosition = toPart.RotateVector(position - partOrigin);
-                placed.partRotation = toPart * rootRotation.Value();
+                placed.partRotation = toPart * placedRotation;
                 placed.kind = element.kind;
                 placed.index = static_cast<uint32>(index);
                 placed.part = static_cast<uint32>(partIndex);
@@ -372,10 +476,9 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             if (geometry.Size() == 1) {
                 single = leaf.Value().shape;
                 singlePosition = position;
-                singleRotation = rootRotation.Value();
+                singleRotation = placedRotation;
             } else {
-                compound.AddShape(ToJoltDisplacement(position),
-                                  ToJoltRotation(rootRotation.Value()),
+                compound.AddShape(ToJoltDisplacement(position), ToJoltRotation(placedRotation),
                                   leaf.Value().shape.GetPtr());
             }
         }
