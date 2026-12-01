@@ -37,7 +37,8 @@ public:
     static constexpr usize MarkdownTabSize = 4;
 
     // 그림 해석기다: src·alt를 받아 앱 데코레이터가 받을 RichText 마크업을 markup에 쓰고 참을
-    // 돌려준다 (예 "<mdimage id=\"7\"/>" — 마크업은 앱이 책임진다). 거짓이면 alt를 Muted로 넣는다.
+    // 돌려준다(예 "<mdimage id=\"7\"/>"). 거짓이면 alt를 Muted로 넣는다. markup은 그대로 들어가므로
+    // src·alt(신뢰하지 않는 원문 값)를 넣을 때는 앱이 마크업 이스케이프해야 한다(& < > ").
     using ImageResolver = Delegate<bool(StringView src, StringView alt, String& markup)>;
 
     explicit MarkdownDocument(Allocator& allocator) noexcept;
@@ -45,9 +46,14 @@ public:
     // 원문을 분석한다(앞 결과는 버린다). 앞 BOM은 뗀다. 잘못된 UTF-8·크기 초과는 InvalidArgument,
     // 할당 실패는 OutOfMemory다 — 실패하면 앞 결과를 둔다(원인은 경고 로그).
     Result<void> Parse(StringView markdown) noexcept;
+    // 다음 Parse부터 쓴다(빈 delegate면 모든 그림이 대체 글이다).
     void SetImageResolver(ImageResolver&& resolver) noexcept;
 
+    // 블록 목록이다(연 순서 — 다음 Parse까지 유효).
+
     Span<const MarkdownBlock> Blocks() const noexcept;
+    // 블록의 RichText 마크업·평문·제목 slug·코드 언어다(이 문서의 블록만 — 다음 Parse까지 유효,
+    // 없으면 빈 값).
     StringView Markup(const MarkdownBlock& block) const noexcept;
     StringView Plain(const MarkdownBlock& block) const noexcept;
     StringView Slug(const MarkdownBlock& block) const noexcept;

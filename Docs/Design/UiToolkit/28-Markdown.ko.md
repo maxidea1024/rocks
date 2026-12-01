@@ -1,6 +1,6 @@
 ## 28. 마크다운 뷰(UW4m — 9.1절)
 
-- 상태: 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 엔티티 주입 차단·입력 상한·ScrollView 안 높이·md4c 세부(엔티티 키·속성 조각·콜백 중단·빽빽한 목록·alt)·링크 인코딩·표 열 폭·slug·HTML 정책). 이 장이 UW4m의 기준이다.
+- 상태: 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 엔티티 주입 차단·입력 상한·ScrollView 안 높이·md4c 세부(엔티티 키·속성 조각·콜백 중단·빽빽한 목록·alt)·링크 인코딩·표 열 폭·slug·HTML 정책), 개정 3 구현 리뷰 반영: 바꾸지 않는 측정 `MeasureText`·로컬 표지 기준선·표 최소 폭 단어 정책·스타일 바뀜 재구성·자르기·원자적 재구성·slug base 접미사·HTML 상태·그림 경고 상한). 이 장이 UW4m의 기준이다.
 - UE 코어 Slate에는 마크다운 뷰가 없다(에디터 도움말은 UDN 문서·`SRichTextBlock` 손 마크업). Rocks는 에디터 도움말·설명 패널, 툴팁 본문, 변경 기록, 게임 패치 노트를 마크다운 원문 그대로 보인다.
 - 목표: UiFramework `MarkdownView` Element — CommonMark + GFM 표·취소선·작업 목록·자동 링크를 블록 배치로 그린다. 글자는 UW4r `RichText`(27장)를 블록마다 하나씩 써서 링크·아이콘·선택을 그대로 얻는다. 파서는 md4c(사용자 결정 2026-11-26 — 직접 짜지 않는다).
 
@@ -31,7 +31,7 @@
   - 줄바꿈: soft break → 공백 하나(COLLAPSEWHITESPACE와 같이 연속 공백은 하나), hard break → `\n`(RichText 강제 줄바꿈). 코드 블록 글은 줄바꿈을 그대로 두고 md4c가 붙이는 끝 줄바꿈 하나는 뗀다(4737행). 탭은 탭 정지 `MarkdownTabSize`(4)로 공백 펼침(TextLayout에 탭 정지가 없다 — 코드·인라인 코드·문단 모두).
   - 엔티티: 숫자(`&#123;`·`&#x7B;` — md4c는 10진 1–7자리·16진 1–6자리만 엔티티로 넘긴다)는 code point로, 0·서로게이트·U+10FFFF 초과는 U+FFFD(CommonMark §2.5, md4c-html 197행과 같다). 이름은 `RocksMd4cLookupEntity`로(두 code point 엔티티 — 예 `&ngE;` — 도 낸다), 모르는 이름은 원문 글자 그대로. NULLCHAR는 U+FFFD.
   - 원문 HTML(28.1절 정책): 주석 숨김, `<br>` 강제 줄바꿈, 그 밖은 이스케이프한 글자.
-- 제목은 GitHub식 조각 이름(slug — github-slugger 규칙)을 가진다: 유니코드 소문자(Core `SimpleCaseFold`), 유니코드 문장부호(P*)·기호(S*) 범주 글자 제거(Core `GetGeneralCategory` — 단 `-`·`_`는 남김), 공백은 `-`, 같은 이름이 또 나오면 `-1`, `-2`…(그 이름이 이미 있으면 다음 수로 건너뜀). `#조각` 링크는 percent-decode한 뒤 slug와 비교한다.
+- 제목은 GitHub식 조각 이름(slug — github-slugger 규칙)을 가진다: 유니코드 소문자(Core `SimpleCaseFold` — github-slugger의 `toLowerCase`와 다른 글자가 조금 있다: 끝 시그마 ς는 σ, 체로키 소문자는 대문자로 접힌다. Core에 소문자 표가 생기면 맞춘다), 유니코드 문장부호(P*)·기호(S*) 범주 글자 제거(Core `GetGeneralCategory` — 단 `-`·`_`는 남김), 공백은 `-`, 같은 이름이 또 나오면 `-1`, `-2`…(그 이름이 이미 있으면 다음 수로 건너뜀). `#조각` 링크는 percent-decode한 뒤 slug와 비교한다. 같은 base의 다음 접미사를 base마다 기억한다(같은 제목 수천 개도 후보를 처음부터 세지 않는다). 지원하지 않는 그림 경고는 src 16개까지(그 뒤는 한 번 알림).
 - 접근 글자: 블록마다 마크업을 벗긴 글(아이콘은 alt)을 줄바꿈으로 잇는다.
 - md4c가 지원하지 않는 GFM(알려진 차이 — 9.1절 후속 표): 각주 `[^1]`, 알림 `> [!NOTE]`, 이모지 short code. 순서 목록 `)` 구분자는 원문대로 `N)`로 보인다(GitHub HTML은 `N.` — Rocks는 원문을 보존한다).
 
@@ -45,14 +45,16 @@
 - 인용: 들여쓰기 12, 왼쪽 막대 3 px(White25), 글자색 `Foreground` 슬롯(본문 기본색과 구별되는 UE 보조 글자 — 개정 1의 `White75`는 없는 슬롯). 중첩은 들여쓰기·막대가 쌓인다(깊이 상한까지).
 - 목록: 표지 열 폭은 목록마다 그 목록 표지들의 최대 폭 + 간격 6(순서 목록 `100.`·9자리 시작 번호도 들어간다). 순서 없는 표지는 깊이마다 채운 원·빈 원·채운 사각(GitHub disc·circle·square — 글리프 대신 도형으로 그린다, 글꼴에 `◦`·`▪`가 없을 수 있다). 작업 항목은 표지 대신 체크 상자(1 px 테두리 + 체크면 `CoreWidgets/CheckBox/Check` 아이콘, 읽기 전용 — GitHub처럼 bullet을 숨긴다). 표지는 항목 첫 글자 블록의 첫 줄 기준선에 맞춘다(첫 블록이 코드면 코드 첫 줄).
 - 구분선: 1 px(White25), 위아래 간격은 블록 간격.
-- 표: CSS auto 열 폭 — 열마다 최소 폭(셀 `MeasureForWidth(0).x` 최댓값 — 가장 긴 단어)과 최대 폭(줄바꿈 없는 원하는 폭 최댓값)을 재서, 배치 폭이 최대 합 이상이면 최대, 최소 합 이상이면 남는 폭을 (최대 − 최소) 비례로 나누고, 최소 합보다 좁으면 최소로 두고 표 오른쪽이 넘친다(뷰 경계에서 잘린다 — 가로 스크롤은 후속). 셀 안쪽 여백 6·4, 머리 줄 굵게·바탕 `Header` 슬롯, 선 1 px(White25), 정렬은 열 정렬(없으면 왼쪽). md4c는 셀을 열 수에 맞춰 채우고 넘치는 셀은 버린다(4594–4600행), 붙은 `||`는 빈 셀이 아니다(4595행 — GFM과 다를 수 있음, 시험으로 고정).
+- 표: CSS auto 열 폭 — 열마다 최소 폭(셀을 단어 정책 `TextWrapPolicy::Word`·폭 1로 잰 폭 최댓값 — 가장 긴 단어)과 최대 폭(줄바꿈 없는 폭 최댓값)을 재서, 배치 폭이 최대 합 이상이면 최대, 최소 합 이상이면 남는 폭을 (최대 − 최소) 비례로 나누고, 최소 합보다 좁으면 최소로 두고 표 오른쪽이 넘친다(뷰 경계에서 잘린다 — 가로 스크롤은 후속). 셀 안쪽 여백 6·4, 머리 줄 굵게·바탕 `Header` 슬롯, 선 1 px(White25), 정렬은 열 정렬(없으면 왼쪽). md4c는 셀을 열 수에 맞춰 채우고 넘치는 셀은 버린다(4594–4600행), 붙은 `||`는 빈 셀이 아니다(4595행 — GFM과 다를 수 있음, 시험으로 고정).
+- 측정은 레이블을 바꾸지 않는다(개정 3 — `TextLabel::MeasureText`·`RichText::MeasureText`: 임시 배치 모델로 잰다. `MeasureForWidth`로 여러 폭을 재면 레이블 줄이 바뀌어 원하는 크기 무효화가 배치마다 되풀이된다). 블록 RichText의 실제 줄은 배치(`ArrangeIfNeeded`)가 한 번 나눈다. 표지 기준선은 배치 때 기록한 글 원점(로컬)으로 잰다(창 좌표 차이는 배율이 곱해져 있다).
 - 원하는 크기: `ComputeDesiredSize`는 마지막으로 배치한 폭 기준의 높이(TextLabel 규칙 — 처음에는 줄바꿈 없는 크기), `MeasureForWidth(width)`는 그 폭으로 블록을 줄바꿈한 높이다. 그래서 `GetDesiredSize`만 보는 세로 `ScrollView` 안에서도 다음 배치부터 줄바꿈 높이가 스크롤 범위가 된다(배치 폭이 바뀌면 `InvalidateLayout`). RichText도 `MeasureForWidth`를 레이블에 넘기도록 더한다(27.5절 보강).
 
 ### 28.4 API
 
 - `MarkdownView(Allocator&, SharedPtr<TextShaper>)`, `Initialize(const TextStyle&)`(기본 글꼴·색), `SetMarkdown(const Text&)`(원문 — `TextShaper::Resolve`로 번역문을 얻는다, 입력 검사·파싱·블록 Element를 모두 새로 만든 뒤 바꿔 끼운다 — 실패하면 앞 문서·화면을 그대로 둔다), `GetMarkdown`, `Refresh()`, `Document()`(마지막 문서 — 시험·진단).
-- `SetStyle(const MarkdownStyle&)`, `AddDecorator`(블록 RichText마다 단다 — `mdimage` 등 앱 객체), `SetImageResolver`, `SetOnLinkClicked`(RichText와 같은 모양 — 참이면 처리), `SetSelectable`·`SetPlatform`(블록마다 같은 값 — 28.6절).
-- 시험 접근: `BlockCount()`, `BlockKind(i)`, `BlockElement(i)`(그 블록의 RichText — 없으면 빈 포인터), `BlockBounds(i)`, `HeadingSlug(i)`.
+- `SetTextStyle(const TextStyle&)`(기본 글꼴·색을 바꾸고 다시 만든다), `SetStyle(const MarkdownStyle&)`(제목 비율·인용 글자색이 바뀌면 블록을 다시 만든다 — 앱 스타일 "Markdown"이 바뀔 때도 Prepass의 `ApplyStyles`에서 같다), `AddDecorator`(블록 RichText마다 단다 — `mdimage` 등 앱 객체), `SetImageResolver`, `SetOnLinkClicked`(RichText와 같은 모양 — 참이면 처리), `SetSelectable`·`SetPlatform`(블록마다 같은 값 — 28.6절).
+- 시험 접근: `BlockCount()`, `BlockKind(i)`, `BlockElement(i)`(그 블록의 RichText — 없으면 빈 포인터), `BlockBounds(i)`, `MarkerBounds(i)`, `HeadingSlug(i)`, `Document()`(Initialize 전 null). `ScrollToHeading(slug)`는 `#조각` 링크와 같다.
+- 뷰는 자기 경계로 잘라 그린다(넘친 표 — `SetClipToBounds`). 블록 마크업 Text 상한은 16 MiB다(이스케이프로 원문보다 커진다 — Text 기본 1 MiB). 원문을 바꿀 때 새 블록을 모두 붙인 뒤 앞 블록을 뗀다(붙이다 실패하면 새로 붙인 것만 뗀다).
 
 ### 28.5 링크
 
@@ -83,7 +85,7 @@
 ### 28.10 파일
 
 - ThirdParty `Engine/Source/ThirdParty/Md4c/`(28.1절).
-- UiFramework `Public/UiFramework/Text/Markdown/`: `MarkdownDocument.h`, `MarkdownBlock.h`, `MarkdownBlockKind.h`, `MarkdownAlignment.h`, `MarkdownStyle.h`, `MarkdownView.h`. `Private/Text/Markdown/`에 같은 이름 cpp와 `RocksMd4c.h`(glue 선언), `Md4cHooks.cpp`(할당 hook), `MarkdownTestAccess.h`(할당 실패 카운트다운), `MarkdownParse.cpp`(md4c 콜백 → 문서), `MarkdownInline.cpp`(글·엔티티·속성·이스케이프·percent-encoding·slug), `MarkdownLayout.cpp`(배치·그리기).
+- UiFramework `Public/UiFramework/Text/Markdown/`: `MarkdownDocument.h`, `MarkdownBlock.h`, `MarkdownBlockKind.h`, `MarkdownAlignment.h`, `MarkdownView.h`. UiCore `Styles/MarkdownStyle.h`(앱 스타일 키 "Markdown"). `Private/Text/Markdown/`에 같은 이름 cpp와 `RocksMd4c.h`(glue 선언), `Md4cHooks.cpp`(할당 hook), `MarkdownTestAccess.h`(할당 실패 카운트다운), `MarkdownParse.cpp`(md4c 콜백 → 문서), `MarkdownInline.cpp`(글·엔티티·속성·이스케이프·percent-encoding·slug), `MarkdownLayout.cpp`(배치·그리기).
 - UiWidget `Text/MarkdownWidget.h/.cpp`. UiDemo `Gallery/Markdown/MarkdownSection.h/.cpp`.
 
 ### 28.11 단계
@@ -91,5 +93,5 @@
 - **UW4m1 반입·문서 모델**: md4c 반입(ThirdParty.json·glue·hook·시험 카운트다운), `MarkdownDocument`(콜백 → 블록·마크업·엔티티·속성·slug·상한), 시험.
 - **UW4m2 MarkdownView**: 배치·장식 그리기·스타일, RichText `MeasureForWidth`·`SetSelectionTabStop`, 링크(`#조각` 스크롤), 그림 해석기, 선택 전달, 갤러리 묶음, self-test 230–235.
 - **UW4m3 Widget**: `MarkdownWidget`, 시험.
-- 진행(2026-12-02): UW4m1 2e991af27(md4c 0.5.2 반입·`MarkdownDocument`·인라인 처리·할당 hook과 시험 주입 `Md4cFaults.h`, 정책 예외: md4c.h의 쓰지 않는 Windows 분기·`Md4cFaults.h` export), UW4m2(이 커밋 — `MarkdownView`·`MarkdownStyle`(UiCore 스타일 "Markdown")·`Element::IsTabStop`·RichText `MeasureForWidth`·`SetSelectionTabStop`, 갤러리 MARKDOWN 견본, self-test 230–235), UW4m3(이 커밋 — `MarkdownWidget`(text·fontSize·selectable, 안정 ID 등록), `MarkdownView::SetTextStyle`). 다음 UW4m 리뷰.
+- 진행(2026-12-02): UW4m1 2e991af27(md4c 0.5.2 반입·`MarkdownDocument`·인라인 처리·할당 hook과 시험 주입 `Md4cFaults.h`, 정책 예외: md4c.h의 쓰지 않는 Windows 분기·`Md4cFaults.h` export), UW4m2(이 커밋 — `MarkdownView`·`MarkdownStyle`(UiCore 스타일 "Markdown")·`Element::IsTabStop`·RichText `MeasureForWidth`·`SetSelectionTabStop`, 갤러리 MARKDOWN 견본, self-test 230–235), UW4m3(이 커밋 — `MarkdownWidget`(text·fontSize·selectable, 안정 ID 등록), `MarkdownView::SetTextStyle`). UW4m 리뷰 반영(이 커밋 — 개정 3, 방향 탐색도 `IsTabStop`을 본다, 회귀 시험: 배율 2 표지·측정 뒤 줄 유지·표 비례·넘침·깊이 상한·긴 낱말·조각 percent 풀이·LinkService·크기·셀 상한·할당 실패).
 - 리뷰어 한 명이 UW4m 끝에 교차 검증한다. 사람 확인(견본 모양 — 제목 크기·코드 바탕·표 선·표지 도형)은 끝에 모아서 묻는다.

@@ -41,7 +41,7 @@
     "CommonMark markdown parser for the UI markdown view (Docs/Design/UiToolkit/28-Markdown.ko.md section 28.1). The only Rocks consumer is UiFramework, which keeps it a private dependency: MarkdownParse.cpp includes md4c.h (it has an extern \"C\" guard) and calls md_parse with its own callbacks.",
     "Allocation: Md4cGlue.c includes the standard headers and then renames malloc, realloc and free to RocksMd4cMalloc, RocksMd4cRealloc and RocksMd4cFree before it compiles entity.c and md4c.c, so every parser allocation goes through the Rocks library heap (Core LibraryHeap). The module that links Md4c defines the three hooks. qsort and bsearch do not allocate and are used as is.",
     "Entities: the parser hands entities to the callbacks undecoded (MD_TEXT_ENTITY); the HTML entity table entity.c (from the same repository, used there by md4c-html) is compiled into the glue and exposed as RocksMd4cLookupEntity, because entity.h has no extern \"C\" guard and an unprefixed name.",
-    "The parser runs with MD_FLAG_TABLES, MD_FLAG_STRIKETHROUGH, MD_FLAG_TASKLISTS, MD_FLAG_PERMISSIVEAUTOLINKS and MD_FLAG_NOHTML (raw HTML stays text). It keeps no global state; md_parse is reentrant.",
+    "The parser runs with MD_FLAG_TABLES, MD_FLAG_STRIKETHROUGH, MD_FLAG_TASKLISTS, MD_FLAG_PERMISSIVEAUTOLINKS and MD_FLAG_COLLAPSEWHITESPACE. Raw HTML is recognized but never interpreted: comments are hidden, <br> becomes a line break and every other tag stays escaped text. It keeps no global state; md_parse is reentrant.",
     "binaryNoticeRequired: the MIT license asks that the notice be included in all copies or substantial portions of the software, so a shipped binary carries it."
   ]
 }

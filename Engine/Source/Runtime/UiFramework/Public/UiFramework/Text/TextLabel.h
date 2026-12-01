@@ -79,6 +79,10 @@ public:
     // ArrangeForWidth처럼 그 폭으로 줄을 다시 나누고(배치 폭 기록도 바뀐다) 크기를 돌려준다. 실제로
     // 놓을 폭으로만 부른다 — 다른 폭으로 부르면 다음 Arrange까지 줄 배치가 그 폭을 따른다.
     Vec2 MeasureForWidth(float width) noexcept override;
+    // 폭 width로 줄을 나눈 크기를 잰다. 레이블의 줄·배치는 바꾸지 않는다(MeasureForWidth와 다르다 —
+    // 여러 폭을 견주는 부모가 쓴다, Docs/Design/UiToolkit 28.3절). policy가 없으면 레이블 정책이다.
+    // 폭이 유한하지 않거나 음수면 지금 크기다. 계산이 실패하면(할당) 지금 크기이고 경고 로그다.
+    Vec2 MeasureText(float width, Optional<text::TextWrapPolicy> policy = {}) const noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> SetParagraphStyle(const text::ParagraphMetrics& metrics, Vec2 shadowOffset,
                                    LinearColor shadowColor) noexcept;

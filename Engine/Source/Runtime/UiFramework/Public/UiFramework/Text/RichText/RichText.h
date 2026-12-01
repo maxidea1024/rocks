@@ -131,6 +131,8 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     // 그 폭으로 줄을 나눈 크기다(레이블 규칙 — 28.3절).
     Vec2 MeasureForWidth(float width) noexcept override;
+    // 레이블을 바꾸지 않고 폭 width로 줄을 나눈 크기를 잰다(TextLabel::MeasureText — 28.3절).
+    Vec2 MeasureText(float width, Optional<text::TextWrapPolicy> policy = {}) const noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
     input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;

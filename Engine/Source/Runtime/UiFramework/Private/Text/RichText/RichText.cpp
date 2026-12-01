@@ -852,6 +852,10 @@ Vec2 RichText::ComputeDesiredSize(float) const noexcept {
     return label_ ? label_->GetDesiredSize() : Vec2{};
 }
 
+Vec2 RichText::MeasureText(float width, Optional<text::TextWrapPolicy> policy) const noexcept {
+    return label_ ? label_->MeasureText(width, policy) : Vec2{};
+}
+
 Vec2 RichText::MeasureForWidth(float width) noexcept {
     return label_ ? label_->MeasureForWidth(width) : Vec2{};
 }

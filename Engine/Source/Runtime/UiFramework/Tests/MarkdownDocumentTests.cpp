@@ -14,6 +14,11 @@ namespace rocks::ui {
 
 namespace {
 
+// md4c가 표로 받는 열 수 상한이다(TABLE_MAXCOLCOUNT).
+constexpr usize MarkdownTestMd4cMaxColumns = 128;
+// 같은 제목을 되풀이하는 수다(slug 접미사가 base마다 이어지는지).
+constexpr usize MarkdownTestRepeatedHeadings = 300;
+
 struct MarkdownTestDocument {
     SystemAllocator allocator;
     MarkdownDocument document{allocator};
@@ -164,6 +169,28 @@ TEST(UiFramework_MarkdownTables) {
     CHECK(cells == 9);
     CHECK(doc.Markup(doc.Find(MarkdownBlockKind::TableCell, 5)).IsEmpty());
     CHECK(doc.Markup(doc.Find(MarkdownBlockKind::TableCell, 8)) == "5");
+
+    // 빈 셀, 이스케이프한 \|는 셀 글자다.
+    REQUIRE(doc.Parse("| a | b \\| c |\n|---|---|\n| | x |\n"));
+    CHECK(doc.Plain(doc.Find(MarkdownBlockKind::TableCell, 1)) == "b | c");
+    CHECK(doc.Plain(doc.Find(MarkdownBlockKind::TableCell, 2)).IsEmpty());
+    CHECK(doc.Plain(doc.Find(MarkdownBlockKind::TableCell, 3)) == "x");
+
+    // 열이 128개를 넘으면 md4c가 표로 보지 않는다(문단이다).
+    StringBuilder<> wide(doc.allocator);
+    for (usize i = 0; i < MarkdownTestMd4cMaxColumns + 1; ++i) {
+        REQUIRE(wide.TryAppend("|a"));
+    }
+
+    REQUIRE(wide.TryAppend("|\n"));
+    for (usize i = 0; i < MarkdownTestMd4cMaxColumns + 1; ++i) {
+        REQUIRE(wide.TryAppend("|-"));
+    }
+
+    REQUIRE(wide.TryAppend("|\n"));
+    REQUIRE(doc.Parse(wide.View()));
+    CHECK(doc.Find(MarkdownBlockKind::Table) == MaxSize);
+    CHECK(doc.Find(MarkdownBlockKind::Paragraph) != MaxSize);
 }
 
 // 코드 블록: 언어(md4c lang), md4c가 붙인 끝 줄바꿈은 떼고, 탭은 탭 정지로 펼친다.
@@ -231,6 +258,12 @@ TEST(UiFramework_MarkdownImages) {
         }));
     REQUIRE(doc.Parse("![pic](pic.png) ![other](other.png)"));
     CHECK(doc.Markup(0) == "<mdimage/> <Muted>other</>");
+
+    // src 속 엔티티는 풀고, 그림 안 그림의 alt는 평문으로 이어진다.
+    REQUIRE(
+        doc.Parse("![x](icon:Common&#47;Save) ![a ![b](icon:Common/Info) c](icon:Common/Info)"));
+    CHECK(doc.Markup(0) == "<icon src=\"Common/Save\" alt=\"x\"/> "
+                           "<icon src=\"Common/Info\" alt=\"a b c\"/>");
 }
 
 // slug: 소문자·문장부호·기호 제거(유니코드 포함), 중복 접미사, 접미사 충돌, percent-encoding 찾기.
@@ -249,6 +282,18 @@ TEST(UiFramework_MarkdownHeadingSlugs) {
     CHECK(doc.document.FindHeading("hello-world-1") == 1);
     CHECK(doc.document.FindHeading("%C3%BCn%C3%AFcode-title") == 4);
     CHECK(doc.document.FindHeading("missing") == MarkdownDocument::NoParent);
+
+    // 그림 문자(emoji)는 지운다(둘레 공백은 각각 '-'). 같은 제목이 많아도 접미사가 이어진다.
+    REQUIRE(doc.Parse("# Hi \xF0\x9F\x98\x80 there\n"));
+    CHECK(doc.document.Slug(doc.At(0)) == "hi--there");
+    StringBuilder<> same(doc.allocator);
+    for (usize i = 0; i < MarkdownTestRepeatedHeadings; ++i) {
+        REQUIRE(same.TryAppend("# A\n"));
+    }
+
+    REQUIRE(doc.Parse(same.View()));
+    CHECK(doc.document.Slug(doc.At(0)) == "a");
+    CHECK(doc.document.Slug(doc.At(MarkdownTestRepeatedHeadings - 1)) == "a-299");
 }
 
 // BOM은 떼고, 잘못된 UTF-8·크기 초과는 InvalidArgument이며 앞 문서를 둔다.
@@ -258,6 +303,13 @@ TEST(UiFramework_MarkdownInputChecks) {
     CHECK(doc.Count() == 1 && doc.At(0).kind == MarkdownBlockKind::Heading);
     CHECK(doc.document.Parse("bad \xFF").Error() == ErrorCode::InvalidArgument);
     CHECK(doc.Count() == 1);
+
+    // 원문 상한은 MaxMarkdownBytes다(같으면 받고 넘으면 InvalidArgument).
+    StringBuilder<> big(doc.allocator);
+    REQUIRE(big.TryAppendRepeated('a', MarkdownDocument::MaxMarkdownBytes));
+    REQUIRE(doc.Parse(big.View()));
+    REQUIRE(big.TryAppend("a"));
+    CHECK(doc.document.Parse(big.View()).Error() == ErrorCode::InvalidArgument);
 }
 
 // 상한: 블록 수를 넘으면 더 만들지 않고 끝에 "…" 문단, 깊이는 상한에서 멈춘다.
@@ -281,6 +333,23 @@ TEST(UiFramework_MarkdownLimits) {
     const usize text = doc.Find(MarkdownBlockKind::Paragraph);
     REQUIRE(text != MaxSize);
     CHECK(doc.At(text).depth == MarkdownDocument::MaxMarkdownDepth);
+
+    // 표 셀 상한을 넘는 표도 잘리고 셀은 상한을 넘지 않는다.
+    StringBuilder<> cells(doc.allocator);
+    REQUIRE(cells.TryAppend("| a | b | c | d |\n|---|---|---|---|\n"));
+    for (usize i = 0; i < MarkdownDocument::MaxMarkdownTableCells / 4 + 10; ++i) {
+        REQUIRE(cells.TryAppend("| 1 | 2 | 3 | 4 |\n"));
+    }
+
+    REQUIRE(doc.Parse(cells.View()));
+    CHECK(doc.document.IsTruncated());
+    usize count = 0;
+    for (usize i = 0; i < doc.Count(); ++i) {
+        count += doc.At(i).kind == MarkdownBlockKind::TableCell ? 1 : 0;
+    }
+
+    CHECK(count <= MarkdownDocument::MaxMarkdownTableCells);
+    CHECK(doc.document.AccessibleText().EndsWith("\xE2\x80\xA6"));
 }
 
 // 파서 할당이 실패하면 OutOfMemory이고 앞 문서를 두며, 파서 메모리가 남지 않는다.

@@ -258,9 +258,9 @@ public:
 
     // 키보드 focus를 받을 수 있는 Element만 재정의한다.
     virtual bool SupportsKeyboardFocus() const noexcept;
-    // Tab·방향 탐색의 정지인지다(SupportsKeyboardFocus가 참일 때만 뜻이 있다 — 기본 참). 거짓이면
-    // 누름·SetFocus로만 초점을 얻는다(예: 문단마다 선택을 켠 마크다운 뷰 — 문단 수백 개가 Tab에
-    // 걸리지 않게, Docs/Design/UiToolkit 28.6절).
+    // Tab·방향(키·게임패드) 탐색의 정지인지다(SupportsKeyboardFocus가 참일 때만 뜻이 있다 — 기본
+    // 참). 거짓이면 누름·SetFocus로만 초점을 얻는다(예: 문단마다 선택을 켠 마크다운 뷰 — 문단 수백
+    // 개가 Tab에 걸리지 않게, Docs/Design/UiToolkit 28.6절).
     virtual bool IsTabStop() const noexcept;
     // 초점을 직접 받지 않는 요소에 SetFocus하면 대신 초점을 받을 자손이다(UE SEditableTextBox가
     // OnFocusReceived에서 안쪽 편집기로 넘기는 것과 같은 결과 — Docs/Design/UiToolkit 22.2절). 이

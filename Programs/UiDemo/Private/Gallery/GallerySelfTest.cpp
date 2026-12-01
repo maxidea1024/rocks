@@ -9,6 +9,7 @@
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
 #include <UiCore/Styles/CoreStyles.h>
 
@@ -34,6 +35,7 @@ namespace rocks::ui::gallery {
 namespace {
 
 // self-test 창 크기다(갤러리 기본 창과 같다).
+constexpr LogCategory LogGallerySelfTest{"UiDemo.SelfTest"};
 constexpr Vec2 Viewport{1280, 800};
 // 탭 끌기 판정 거리(5)를 넘기는 중간 이동 거리다.
 constexpr float DragStep = 12;
@@ -110,6 +112,9 @@ enum Failure : int {
     MarkdownTaskFailed = 234,
     MarkdownScrollHeightFailed = 235
 };
+
+// 줄바꿈 없는 높이를 잴 때의 폭이다(self-test 235).
+constexpr float MarkdownSelfTestUnboundedWidth = 1.0e6f;
 
 // 선택 견본 복사를 받는 가짜 클립보드다(self-test는 OS 클립보드를 건드리지 않는다 — 함수 포인터라
 // 캡처가 없다).
@@ -870,7 +875,8 @@ int VerifyMarkdown(Application& app, GalleryRichTextSamples& samples,
                    const Geometry& viewport) noexcept {
     MarkdownView* view = samples.markdown.Get();
     ScrollView* scroll = samples.markdownScroll.Get();
-    if (!view || !scroll || !Reveal(app, *scroll, viewport) || !app.UpdatePaintCache(viewport, 1)) {
+    if (!view || !view->Document() || !scroll || !Reveal(app, *scroll, viewport) ||
+        !app.UpdatePaintCache(viewport, 1)) {
         return MarkdownBlocksFailed;
     }
 
@@ -894,7 +900,7 @@ int VerifyMarkdown(Application& app, GalleryRichTextSamples& samples,
     const MarkdownAlignment alignments[] = {MarkdownAlignment::Left, MarkdownAlignment::Center,
                                             MarkdownAlignment::Right};
     usize header = 0;
-    for (const MarkdownBlock& block : view->Document().Blocks()) {
+    for (const MarkdownBlock& block : view->Document()->Blocks()) {
         if (block.kind == MarkdownBlockKind::TableCell && block.header) {
             if (header >= 3 || block.alignment != alignments[header]) {
                 return MarkdownTableFailed;
@@ -918,7 +924,7 @@ int VerifyMarkdown(Application& app, GalleryRichTextSamples& samples,
     usize tasks = 0;
     for (usize i = 0; i < view->BlockCount(); ++i) {
         if (view->BlockKind(i) == MarkdownBlockKind::ListItem &&
-            view->Document().Blocks()[i].task) {
+            view->Document()->Blocks()[i].task) {
             const Optional<Box2<float>> box = view->MarkerBounds(i);
             if (!box || box->max.x - box->min.x != view->Style().taskBoxSize) {
                 return MarkdownTaskFailed;
@@ -932,9 +938,17 @@ int VerifyMarkdown(Application& app, GalleryRichTextSamples& samples,
         return MarkdownTaskFailed;
     }
 
-    // 235: 줄바꿈 높이가 스크롤 범위다(원하는 크기가 배치 폭 기준 — 28.3절).
-    if (scroll->GetMaxScrollOffset() <= 0 ||
-        view->GetDesiredSize().y <= scroll->GetGeometry().size.y) {
+    // 235: 원하는 높이가 배치 폭의 줄바꿈 높이이고(줄바꿈 없는 높이보다 크다), 그것이 스크롤 범위를
+    // 만든다(28.3절 — ScrollView는 GetDesiredSize만 본다).
+    const float wrapped = view->MeasureForWidth(view->GetGeometry().size.x).y;
+    const float unwrapped = view->MeasureForWidth(MarkdownSelfTestUnboundedWidth).y;
+    if (scroll->GetMaxScrollOffset() <= 0 || view->ComputeDesiredSize(1).y != wrapped ||
+        wrapped <= unwrapped) {
+        Log::Error(LogGallerySelfTest,
+                   "Markdown scroll height check failed: max offset {Offset}, desired {Desired}, "
+                   "wrapped {Wrapped} at width {Width}, unwrapped {Unwrapped}",
+                   scroll->GetMaxScrollOffset(), view->ComputeDesiredSize(1).y, wrapped,
+                   view->GetGeometry().size.x, unwrapped);
         return MarkdownScrollHeightFailed;
     }
 

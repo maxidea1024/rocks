@@ -2,13 +2,17 @@
 // 한 번 돌며 쌓는다(재귀 없음). 들여쓰기는 부모 값에 인용·목록 표지 열을 더한다.
 #include <UiFramework/Text/Markdown/MarkdownView.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
 
 namespace {
 
-// 표 열 최소 폭(가장 긴 단어)을 재는 폭과, 줄바꿈 없는 폭을 재는 폭이다.
+constexpr LogCategory LogMarkdownLayout{"UiFramework.Markdown"};
+// 아래 선을 긋는 제목 수준(H1·H2 — GitHub)이다.
+constexpr uint8 MarkdownRuledHeadingLevels = 2;
+// 표 열 최소 폭(가장 긴 단어 — 단어 정책으로 잰다)을 재는 폭과, 줄바꿈 없는 폭을 재는 폭이다.
 constexpr float MarkdownMinimumMeasure = 1.0f;
 constexpr float MarkdownUnboundedWidth = 1.0e6f;
 // 순서 없는 표지 도형은 깊이마다 채운 원 → 빈 원 → 채운 사각을 돈다(GitHub disc·circle·square).
@@ -67,8 +71,14 @@ float MarkdownView::LayoutTable(usize table, float x, float y, float width, bool
     const float padH = style_.cellPadding.x + style_.cellPadding.z;
     const float padV = style_.cellPadding.y + style_.cellPadding.w;
     tableWidth = 0;
-    if (columns == 0 || !columnMin_.TryResize(columns) || !columnMax_.TryResize(columns) ||
+    if (columns == 0) {
+        return 0;
+    }
+
+    if (!columnMin_.TryResize(columns) || !columnMax_.TryResize(columns) ||
         !columnWidth_.TryResize(columns)) {
+        Log::Warning(LogMarkdownLayout,
+                     "A markdown table with {Columns} columns could not be laid out", columns);
         return 0;
     }
 
@@ -86,11 +96,13 @@ float MarkdownView::LayoutTable(usize table, float x, float y, float width, bool
             continue;
         }
 
-        RichText& text = *records_[i].text;
-        columnMin_[block.column] = math::Max(columnMin_[block.column],
-                                             text.MeasureForWidth(MarkdownMinimumMeasure).x + padH);
-        columnMax_[block.column] = math::Max(columnMax_[block.column],
-                                             text.MeasureForWidth(MarkdownUnboundedWidth).x + padH);
+        // 레이블을 바꾸지 않는 측정이다(배치마다 줄을 다시 나눠 무효화가 되풀이되지 않게).
+        const RichText& text = *records_[i].text;
+        const float shortest =
+            text.MeasureText(MarkdownMinimumMeasure, text::TextWrapPolicy::Word).x + padH;
+        const float longest = text.MeasureText(MarkdownUnboundedWidth).x + padH;
+        columnMin_[block.column] = math::Max(columnMin_[block.column], shortest);
+        columnMax_[block.column] = math::Max(columnMax_[block.column], longest);
     }
 
     float sumMin = 0;
@@ -129,7 +141,7 @@ float MarkdownView::LayoutTable(usize table, float x, float y, float width, bool
             if (blocks[j].kind == MarkdownBlockKind::TableCell && blocks[j].column < columns &&
                 records_[j].text) {
                 const float inner = math::Max(0.0f, columnWidth_[blocks[j].column] - padH);
-                rowHeight = math::Max(rowHeight, records_[j].text->MeasureForWidth(inner).y + padV);
+                rowHeight = math::Max(rowHeight, records_[j].text->MeasureText(inner).y + padV);
             }
         }
 
@@ -154,10 +166,8 @@ float MarkdownView::LayoutTable(usize table, float x, float y, float width, bool
                 if (records_[j].text) {
                     const Vec2 size{math::Max(0.0f, cellWidth - padH),
                                     math::Max(0.0f, rowHeight - padV)};
-                    (void)records_[j].text->ArrangeIfNeeded(GetGeometry().MakeChild(
-                        size,
-                        {1, 0, 0, 1, cellX + style_.cellPadding.x, rowY + style_.cellPadding.y}, {},
-                        {}));
+                    ArrangeBlockText(j, {cellX + style_.cellPadding.x, rowY + style_.cellPadding.y},
+                                     size);
                 }
 
                 cellX += cellWidth;
@@ -169,6 +179,17 @@ float MarkdownView::LayoutTable(usize table, float x, float y, float width, bool
     }
 
     return rowY - y;
+}
+
+void MarkdownView::ArrangeBlockText(usize index, Vec2 origin, Vec2 size) noexcept {
+    BlockRecord& record = records_[index];
+    record.textOrigin = origin;
+    auto arranged = record.text->ArrangeIfNeeded(
+        GetGeometry().MakeChild(size, {1, 0, 0, 1, origin.x, origin.y}, {}, {}));
+    if (!arranged) {
+        Log::Warning(LogMarkdownLayout, "A markdown block could not be arranged: {Error}",
+                     ErrorCodeName(arranged.Error()));
+    }
 }
 
 Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
@@ -243,18 +264,20 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
         const float available = math::Max(0.0f, width - indent);
         float height = 0;
         float blockWidth = available;
+        Vec2 measured{};
         switch (block.kind) {
         case MarkdownBlockKind::Heading:
-            height = record.text ? record.text->MeasureForWidth(available).y : 0.0f;
-            if (block.level <= 2) {
+            measured = record.text ? record.text->MeasureText(available) : Vec2{};
+            height = measured.y;
+            if (block.level <= MarkdownRuledHeadingLevels) {
                 height += style_.headingRule + style_.ruleThickness;
             }
 
             break;
         case MarkdownBlockKind::CodeBlock: {
             const float inner = math::Max(0.0f, available - style_.codePadding * 2);
-            height = (record.text ? record.text->MeasureForWidth(inner).y : 0.0f) +
-                     style_.codePadding * 2;
+            measured = record.text ? record.text->MeasureText(inner) : Vec2{};
+            height = measured.y + style_.codePadding * 2;
             break;
         }
         case MarkdownBlockKind::ThematicBreak:
@@ -264,24 +287,14 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
             height = LayoutTable(i, indent, y, available, apply, blockWidth);
             break;
         default:
-            height = record.text ? record.text->MeasureForWidth(available).y : 0.0f;
+            measured = record.text ? record.text->MeasureText(available) : Vec2{};
+            height = measured.y;
             break;
         }
 
-        if (block.kind != MarkdownBlockKind::Table && record.text) {
-            blockWidth = math::Min(
-                available,
-                record.text->MeasureForWidth(available).x +
-                    (block.kind == MarkdownBlockKind::CodeBlock ? style_.codePadding * 2 : 0.0f));
-            // 코드 바탕·제목 선은 줄 끝까지다.
-            if (block.kind == MarkdownBlockKind::CodeBlock ||
-                block.kind == MarkdownBlockKind::Heading) {
-                blockWidth = available;
-            }
-        }
-
-        if (block.kind == MarkdownBlockKind::ThematicBreak) {
-            blockWidth = available;
+        // 문단은 글 폭, 코드 바탕·제목 선·구분선은 줄 끝까지다.
+        if (block.kind == MarkdownBlockKind::Paragraph) {
+            blockWidth = math::Min(available, measured.x);
         }
 
         if (apply) {
@@ -290,13 +303,13 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
             if (record.text) {
                 const float pad =
                     block.kind == MarkdownBlockKind::CodeBlock ? style_.codePadding : 0.0f;
-                const float rule = block.kind == MarkdownBlockKind::Heading && block.level <= 2
+                const float rule = block.kind == MarkdownBlockKind::Heading &&
+                                           block.level <= MarkdownRuledHeadingLevels
                                        ? style_.headingRule + style_.ruleThickness
                                        : 0.0f;
                 const Vec2 size{math::Max(0.0f, available - pad * 2),
                                 math::Max(0.0f, height - pad * 2 - rule)};
-                (void)record.text->ArrangeIfNeeded(
-                    GetGeometry().MakeChild(size, {1, 0, 0, 1, indent + pad, y + pad}, {}, {}));
+                ArrangeBlockText(i, {indent + pad, y + pad}, size);
             }
         }
 
@@ -353,9 +366,10 @@ void MarkdownView::PlaceMarkers(bool) noexcept {
             continue;
         }
 
+        // 글 원점은 배치 때 기록한 로컬 값이다(창 좌표의 차이에는 배율이 곱해져 있다).
         const RichText& text = *records_[first].text;
         const auto lines = text.Label()->Layout().Lines();
-        const float top = text.GetGeometry().layout.Apply({}).y - GetGeometry().layout.Apply({}).y;
+        const float top = records_[first].textOrigin.y;
         const float lineTop = top + (lines.IsEmpty() ? 0.0f : lines[0].y);
         const float lineHeight = lines.IsEmpty() ? text.GetDesiredSize().y : lines[0].height;
         const float baseline = lineTop + (lines.IsEmpty() ? lineHeight : lines[0].baseline);
@@ -368,8 +382,14 @@ void MarkdownView::PlaceMarkers(bool) noexcept {
                 markerLines.IsEmpty() ? size.y : markerLines[0].y + markerLines[0].baseline;
             record.markerBounds = Box2<float>({x, baseline - markerBaseline},
                                               {x + size.x, baseline - markerBaseline + size.y});
-            (void)record.marker->ArrangeIfNeeded(GetGeometry().MakeChild(
-                size, {1, 0, 0, 1, record.markerBounds.min.x, record.markerBounds.min.y}, {}, {}));
+            if (auto arranged = record.marker->ArrangeIfNeeded(GetGeometry().MakeChild(
+                    size, {1, 0, 0, 1, record.markerBounds.min.x, record.markerBounds.min.y}, {},
+                    {}));
+                !arranged) {
+                Log::Warning(LogMarkdownLayout,
+                             "A markdown list marker could not be arranged: {Error}",
+                             ErrorCodeName(arranged.Error()));
+            }
         } else {
             const float size = blocks[i].task ? style_.taskBoxSize : style_.bulletSize;
             const float centerY = lineTop + lineHeight * 0.5f;
@@ -499,7 +519,7 @@ Result<void> MarkdownView::OnPaint(PaintList& list, int32 layer) const noexcept 
             painted = addBox(box, style_.codeBackground.Resolve(list.Theme(), list.ColorContext()));
             break;
         case MarkdownBlockKind::Heading:
-            if (block.level <= 2) {
+            if (block.level <= MarkdownRuledHeadingLevels) {
                 painted = addBox(Box2<float>({box.min.x, box.max.y - style_.ruleThickness},
                                              {box.max.x, box.max.y}),
                                  rule);

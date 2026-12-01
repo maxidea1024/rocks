@@ -42,14 +42,15 @@ public:
     const Text& GetMarkdown() const noexcept;
     // 같은 원문으로 다시 만든다(로캘·데코레이터·선택 설정이 바뀐 뒤).
     Result<void> Refresh() noexcept;
-    // 마지막으로 그린 문서다(시험·진단).
-    const MarkdownDocument& Document() const noexcept;
+    // 마지막으로 그린 문서다(시험·진단). Initialize 전에는 null이다.
+    const MarkdownDocument* Document() const noexcept;
 
     // 스타일을 정한다(앱 스타일 "Markdown"보다 우선). 다음 배치부터 쓴다 — 글꼴 비율이 바뀌면
     // Refresh를 부른다.
     void SetStyle(const MarkdownStyle& style) noexcept;
     const MarkdownStyle& Style() const noexcept;
-    // 블록 RichText마다 다는 앱 데코레이터다(다음 Refresh·SetMarkdown부터).
+    // 블록 RichText마다 다는 앱 데코레이터다(다음 Refresh·SetMarkdown부터). 빈 포인터는
+    // InvalidArgument, 할당 실패는 OutOfMemory다.
     Result<void> AddDecorator(const SharedPtr<RichTextDecorator>& decorator) noexcept;
     // 아이콘이 아닌 그림의 해석기다(MarkdownDocument::ImageResolver — 다음
     // Refresh·SetMarkdown부터).
@@ -90,6 +91,8 @@ private:
         SharedPtr<RichText> marker{};
         Box2<float> bounds{};
         Box2<float> markerBounds{};
+        // 글 블록 RichText를 놓은 로컬 원점이다(표지 기준선 — 배율과 무관).
+        Vec2 textOrigin{};
         float indent = 0;
         // List 블록의 표지 열 폭이다.
         float markerColumn = 0;
@@ -100,6 +103,8 @@ private:
     };
 
     Result<void> Rebuild(StringView markdown) noexcept;
+    // 스타일을 바꾼다. 블록에 구운 값(제목 비율·인용 글자색)이 바뀌면 블록을 다시 만든다.
+    void ChangeStyle(const MarkdownStyle& style) noexcept;
     Result<void> BuildRecords(const MarkdownDocument& document,
                               Array<BlockRecord>& records) noexcept;
     Result<SharedPtr<RichText>> MakeBlockText(const MarkdownDocument& document,
@@ -109,6 +114,8 @@ private:
     float LayoutTable(usize table, float x, float y, float width, bool apply,
                       float& tableWidth) noexcept;
     void PlaceMarkers(bool apply) noexcept;
+    // 글 블록 RichText를 로컬 원점·크기로 놓는다(원점 기록, 실패는 경고 로그).
+    void ArrangeBlockText(usize index, Vec2 origin, Vec2 size) noexcept;
     float SpacingBefore(usize index, usize& lastItem) const noexcept;
     usize NearestListItem(usize index) const noexcept;
     Result<void> PaintMarker(PaintList& list, int32 layer, usize index) const noexcept;

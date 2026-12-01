@@ -15,6 +15,9 @@ constexpr StringView MarkdownStyleName = "Markdown";
 // 블록 RichText 스타일 집합에 더하는 이름이다(28.2절 — 문서 마크업이 쓴다).
 constexpr StringView MarkdownStrikeStyle = "Strike";
 constexpr StringView MarkdownCodeStyle = "Code";
+// 블록 마크업 Text 상한이다(원문 상한 1 MiB가 이스케이프로 최대 6배 — Text 기본 1 MiB로는
+// 모자란다).
+constexpr usize MarkdownMaxBlockMarkupBytes = usize{16} << 20;
 
 bool HasAncestor(Span<const MarkdownBlock> blocks, usize index, MarkdownBlockKind kind) noexcept {
     for (usize parent = blocks[index].parent; parent != MarkdownDocument::NoParent;
@@ -50,6 +53,8 @@ MarkdownView::MarkdownView(Allocator& allocator, SharedPtr<TextShaper> shaper) n
       decorators_(allocator), columnMin_(allocator), columnMax_(allocator),
       columnWidth_(allocator) {
     style_ = DefaultMarkdownStyle();
+    // 넘친 표는 뷰 경계에서 잘린다(28.3절 — 가로 스크롤은 후속).
+    SetClipToBounds(true);
 }
 
 MarkdownView::~MarkdownView() noexcept = default;
@@ -89,6 +94,8 @@ Result<void> MarkdownView::SetMarkdown(const Text& markdown) noexcept {
     String source(allocator_);
     if (markdown.IsValid()) {
         if (auto resolved = shaper_->Resolve(markdown, source); !resolved) {
+            Log::Warning(LogMarkdownView, "Markdown text could not be resolved: {Error}",
+                         ErrorCodeName(resolved.Error()));
             return resolved;
         }
     }
@@ -137,6 +144,8 @@ Result<void> MarkdownView::Refresh() noexcept {
     String source(allocator_);
     if (markdown_.IsValid()) {
         if (auto resolved = shaper_->Resolve(markdown_, source); !resolved) {
+            Log::Warning(LogMarkdownView, "Markdown text could not be resolved: {Error}",
+                         ErrorCodeName(resolved.Error()));
             return resolved;
         }
     }
@@ -144,15 +153,32 @@ Result<void> MarkdownView::Refresh() noexcept {
     return Rebuild(source.View());
 }
 
-const MarkdownDocument& MarkdownView::Document() const noexcept {
-    return *document_;
+const MarkdownDocument* MarkdownView::Document() const noexcept {
+    return document_.Get();
+}
+
+void MarkdownView::ChangeStyle(const MarkdownStyle& style) noexcept {
+    // 제목 비율·인용 글자색은 블록 RichText에 구워 두므로 다시 만든다(28.3절). 그 밖은 배치만 다시.
+    bool textChanged = !(style.quoteText == style_.quoteText);
+    for (usize i = 0; i < MarkdownStyle::HeadingLevels; ++i) {
+        textChanged = textChanged || style.headingScale[i] != style_.headingScale[i];
+    }
+
+    style_ = style;
+    arrangedWidth_ = 0;
+    InvalidateLayout();
+    if (textChanged && document_ && !records_.IsEmpty()) {
+        if (auto refreshed = Refresh(); !refreshed) {
+            Log::Warning(LogMarkdownView,
+                         "Markdown blocks could not be rebuilt for a new style: {Error}",
+                         ErrorCodeName(refreshed.Error()));
+        }
+    }
 }
 
 void MarkdownView::SetStyle(const MarkdownStyle& style) noexcept {
-    style_ = style;
     explicitStyle_ = true;
-    arrangedWidth_ = 0;
-    InvalidateLayout();
+    ChangeStyle(style);
 }
 
 const MarkdownStyle& MarkdownView::Style() const noexcept {
@@ -164,12 +190,11 @@ void MarkdownView::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
+    // Prepass는 자식 측정 전에 이것을 부르므로 여기서 블록을 다시 만들어도 새 블록이 바로 측정된다.
     const MarkdownStyle* found = host.FindStyle<MarkdownStyle>(MarkdownStyleName);
     const MarkdownStyle& next = found ? *found : DefaultMarkdownStyle();
     if (!(next == style_)) {
-        style_ = next;
-        arrangedWidth_ = 0;
-        InvalidateLayout();
+        ChangeStyle(next);
     }
 }
 
@@ -346,7 +371,9 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
         ready = text.SetLayoutOptions(0, alignment, true);
     }
 
-    auto markup = Text::Invariant(allocator_, document.Markup(block));
+    // 이스케이프로 블록 마크업이 원문보다 커질 수 있어 상한을 넓힌다(" → &quot; 6배 등).
+    auto markup = Text::Invariant(allocator_, document.Markup(block),
+                                  {.maxSourceBytes = MarkdownMaxBlockMarkupBytes});
     if (ready) {
         ready = markup ? text.SetText(markup.Value()) : Result<void>::Failure(markup.Error());
     }
@@ -447,18 +474,37 @@ Result<void> MarkdownView::Rebuild(StringView markdown) noexcept {
         return built;
     }
 
-    DetachRecords();
-    for (const BlockRecord& record : records) {
-        const SharedPtr<RichText>* children[] = {&record.text, &record.marker};
+    // 새 블록을 모두 붙인 뒤에 앞 블록을 뗀다 — 붙이다 실패하면 새로 붙인 것만 떼고 앞 화면
+    // 그대로다.
+    usize attached = 0;
+    Result<void> added = Result<void>::Success();
+    for (usize i = 0; added && i < records.Size(); ++i) {
+        const SharedPtr<RichText>* children[] = {&records[i].text, &records[i].marker};
         for (const SharedPtr<RichText>* child : children) {
-            if (*child) {
-                if (auto added = Element::TryAddChild(*child); !added) {
-                    Log::Warning(LogMarkdownView, "A markdown block could not be attached: {Error}",
-                                 ErrorCodeName(added.Error()));
+            if (*child && added) {
+                added = Element::TryAddChild(*child);
+            }
+        }
+
+        attached = i + 1;
+    }
+
+    if (!added) {
+        for (usize i = 0; i < attached; ++i) {
+            const SharedPtr<RichText>* children[] = {&records[i].text, &records[i].marker};
+            for (const SharedPtr<RichText>* child : children) {
+                if (*child && (*child)->Parent() == this) {
+                    (void)Element::RemoveChild(**child);
                 }
             }
         }
+
+        Log::Warning(LogMarkdownView, "Markdown blocks could not be attached: {Error}",
+                     ErrorCodeName(added.Error()));
+        return added;
     }
+
+    DetachRecords();
 
     UniquePtr<MarkdownDocument> previous = Move(document_);
     document_ = Move(staging_);

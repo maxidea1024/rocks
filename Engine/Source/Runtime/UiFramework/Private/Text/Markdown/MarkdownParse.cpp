@@ -29,6 +29,8 @@ constexpr StringView MarkdownHtmlCommentEnd = "-->";
 constexpr StringView MarkdownBreakTags[] = {"<br>", "<br/>", "<br />"};
 // 콜백이 멈출 때 md4c에 돌려주는 값이다(음수여야 멈춘다 — md4c.c 410행).
 constexpr int MarkdownAbort = -1;
+// 경고하는 지원하지 않는 그림 src 수 상한이다.
+constexpr usize MarkdownMaxImageWarnings = 16;
 
 } // namespace
 
@@ -37,9 +39,9 @@ class MarkdownBuilder {
 public:
     MarkdownBuilder(Allocator& allocator, MarkdownDocument::ImageResolver& resolver) noexcept
         : blocks_(allocator), storage_(allocator), accessible_(allocator), open_(allocator),
-          spans_(allocator), slugs_(allocator), warnedImages_(allocator), markup_(allocator),
-          plain_(allocator), alt_(allocator), imageSource_(allocator), scratch_(allocator),
-          resolver_(resolver), allocator_(allocator) {
+          spans_(allocator), slugs_(allocator), slugBases_(allocator), warnedImages_(allocator),
+          markup_(allocator), plain_(allocator), alt_(allocator), imageSource_(allocator),
+          scratch_(allocator), resolver_(resolver), allocator_(allocator) {
     }
 
     Result<void> Run(StringView markdown) noexcept {
@@ -193,6 +195,8 @@ private:
             markup_.Clear();
             plain_.Clear();
             column_ = 0;
+            // 새 글자 블록은 앞 블록의 HTML 주석 상태를 잇지 않는다.
+            inHtmlComment_ = false;
         }
 
         return Check(open_.TryPushBack({block, text && block != MaxSize}));
@@ -294,8 +298,11 @@ private:
             return Push(block, true);
         }
         case MD_BLOCK_HTML:
-        case MD_BLOCK_P:
-            return Push(AddBlock(MarkdownBlockKind::Paragraph), true);
+        case MD_BLOCK_P: {
+            const int pushed = Push(AddBlock(MarkdownBlockKind::Paragraph), true);
+            inHtmlBlock_ = type == MD_BLOCK_HTML;
+            return pushed;
+        }
         case MD_BLOCK_TABLE: {
             const usize block = AddBlock(MarkdownBlockKind::Table);
             if (block != MaxSize) {
@@ -366,13 +373,21 @@ private:
 
         const MarkdownBlockKind kind = blocks_[open.block].kind;
 
+        // HTML 블록이 끝나면 닫히지 않은 주석 상태도 끝난다(컨테이너가 블록을 끝낸 경우 — 뒤 글이
+        // 숨지 않게).
+        if (type == MD_BLOCK_HTML) {
+            inHtmlBlock_ = false;
+            inHtmlComment_ = false;
+        }
+
         // 해석하지 않은 HTML 블록이 주석뿐이면(공백만 남음) 블록을 남기지 않는다.
         if (type == MD_BLOCK_HTML && IsBlank(plain_.View()) && open.block + 1 == blocks_.Size()) {
             (void)blocks_.TryPopBack();
             return 0;
         }
 
-        return FinishTextBlock(open.block, kind, type == MD_BLOCK_CODE);
+        // 코드·HTML 블록은 md4c가 줄마다 붙인 끝 줄바꿈 하나를 뗀다.
+        return FinishTextBlock(open.block, kind, type == MD_BLOCK_CODE || type == MD_BLOCK_HTML);
     }
 
     // 모은 글을 저장소로 옮긴다. 코드 블록은 md4c가 줄마다 붙인 끝 줄바꿈 하나를 뗀다(4737행).
@@ -421,15 +436,34 @@ private:
             return made;
         }
 
-        String base(allocator_);
-        if (auto copied = base.TryAssign(scratch_.View()); !copied) {
-            return copied;
+        // base마다 다음 접미사를 기억한다(github-slugger occurrences — 같은 제목이 반복돼도 후보를
+        // 처음부터 다시 세지 않는다).
+        SlugBase* entry = nullptr;
+        for (SlugBase& candidate : slugBases_) {
+            if (candidate.base.View() == scratch_.View()) {
+                entry = &candidate;
+                break;
+            }
         }
 
-        for (uint32 suffix = 0;; ++suffix) {
+        if (!entry) {
+            SlugBase added(allocator_);
+            if (auto copied = added.base.TryAssign(scratch_.View()); !copied) {
+                return copied;
+            }
+
+            if (auto pushed = slugBases_.TryPushBack(Move(added)); !pushed) {
+                return pushed;
+            }
+
+            entry = &slugBases_[slugBases_.Size() - 1];
+        }
+
+        for (;;) {
+            const uint32 suffix = entry->next++;
             if (suffix > 0) {
                 scratch_.Clear();
-                auto formatted = scratch_.TryAppend(base.View());
+                auto formatted = scratch_.TryAppend(entry->base.View());
                 if (formatted) {
                     formatted = scratch_.TryAppendFormat("-{}", suffix);
                 }
@@ -663,11 +697,25 @@ private:
         return Check(appended);
     }
 
+    // src마다 한 번 경고한다. 경고한 src가 상한을 넘으면 더 세지 않고 한 번만 알린다(그림 수만 개인
+    // 원문에서 검색·로그가 폭증하지 않게).
     void WarnImageOnce(StringView source) noexcept {
         for (const String& seen : warnedImages_) {
             if (seen.View() == source) {
                 return;
             }
+        }
+
+        if (warnedImages_.Size() >= MarkdownMaxImageWarnings) {
+            if (!imageWarningsCapped_) {
+                imageWarningsCapped_ = true;
+                Log::Warning(LogMarkdown,
+                             "More than {Count} unsupported markdown images; the rest are not "
+                             "reported",
+                             MarkdownMaxImageWarnings);
+            }
+
+            return;
         }
 
         String copy(allocator_);
@@ -763,9 +811,24 @@ private:
             }
         }
 
-        auto appended = markdown::AppendEscaped(markup_, html);
+        // 인라인 HTML 안의 줄바꿈은 공백이다(soft break와 같다 — HTML 블록은 줄을 그대로 둔다).
+        scratch_.Clear();
+        auto appended = Result<void>::Success();
+        if (inHtmlBlock_) {
+            appended = scratch_.TryAppend(html);
+        } else {
+            for (usize i = 0; appended && i < html.ByteCount(); ++i) {
+                const char c = html.Data()[i];
+                appended = scratch_.TryAppendAscii(c == '\n' || c == '\r' ? ' ' : c);
+            }
+        }
+
         if (appended) {
-            appended = plain_.TryAppend(html);
+            appended = markdown::AppendEscaped(markup_, scratch_.View());
+        }
+
+        if (appended) {
+            appended = plain_.TryAppend(scratch_.View());
         }
 
         return Check(appended);
@@ -820,6 +883,15 @@ private:
             stored = blocks_.TryPushBack(block);
         }
 
+        // 접근 글자에도 잘렸음을 남긴다.
+        if (stored) {
+            stored = accessible_.TryAppend(accessible_.IsEmpty() ? StringView{} : StringView("\n"));
+        }
+
+        if (stored) {
+            stored = accessible_.TryAppend(MarkdownTruncatedPlain);
+        }
+
         return stored;
     }
 
@@ -830,6 +902,15 @@ private:
     // 열린 span마다 닫을 때 "</>"를 붙일지다.
     Array<bool> spans_;
     Array<String> slugs_;
+    // 제목 slug base마다 다음 접미사다(github-slugger occurrences).
+    struct SlugBase {
+        explicit SlugBase(Allocator& allocator) noexcept : base(allocator) {
+        }
+
+        String base;
+        uint32 next = 0;
+    };
+    Array<SlugBase> slugBases_;
     Array<String> warnedImages_;
     StringBuilder<> markup_;
     StringBuilder<> plain_;
@@ -847,6 +928,9 @@ private:
     bool inHead_ = false;
     // 여러 줄 HTML 주석 안인지다(HTML 블록 글은 줄마다 온다).
     bool inHtmlComment_ = false;
+    // 지금 글자 블록이 HTML 블록인지다(인라인 HTML만 줄바꿈을 공백으로 바꾼다).
+    bool inHtmlBlock_ = false;
+    bool imageWarningsCapped_ = false;
     bool implicitOpen_ = false;
 };
 
