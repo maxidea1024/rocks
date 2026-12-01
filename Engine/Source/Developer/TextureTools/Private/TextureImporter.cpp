@@ -24,7 +24,8 @@ constexpr Guid TextureImporterIds[TextureImportKindCount] = {
     Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a07ull},
     Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a08ull},
     Guid{0x7c1f4b2e9a3d4e51ull, 0x8b6a0d2c4f1e7a09ull}};
-constexpr uint32 TextureImporterVersion = 1;
+// 임포터 버전이다(2: DDS 원본 mip 사슬 보존·LeaveExistingMips — AssetSystem 12.18 TP5b).
+constexpr uint32 TextureImporterVersion = 2;
 
 // `texture`의 기본 확장자다(12.12절 표 — ImageCodec이 받는 형식).
 constexpr StringView TextureExtensions[] = {"png", "bmp", "tga", "icb",  "vda",
@@ -144,6 +145,8 @@ struct ComposedSource {
     uint32 sizeX = 0;
     uint32 sizeY = 0;
     uint32 numSlices = 0;
+    // 원본 mip 수다(12.18 TP5b — 파일 하나를 그대로 쓰는 갈래만 1보다 클 수 있다).
+    uint32 numMips = 1;
     image::ImageColorEncoding encoding = image::ImageColorEncoding::Unknown;
     bool allTgaGray8 = false;
     bool allTgaColorMapped8 = false;
@@ -532,10 +535,34 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
         composed.sizeY = tileY;
         composed.numSlices = slices;
     } else {
-        composed.pixels = rocks::Move(decoded[0].result.image.pixels);
+        // 파일 하나를 그대로 쓴다 — 원본 mip 사슬도 담는다(12.18 TP5b — mip 0 뒤에 lowerMips).
+        image::DecodedImage& single = decoded[0].result.image;
+        composed.pixels = rocks::Move(single.pixels);
+        if (single.storedMips > 1) {
+            if (auto appended = composed.pixels.TryAppend(single.lowerMips.View()); !appended) {
+                return appended;
+            }
+        }
+
         composed.sizeX = first.width;
         composed.sizeY = first.height;
         composed.numSlices = first.numSlices;
+        composed.numMips = single.storedMips;
+    }
+
+    // 묶음·펼침·타일 갈래는 mip 0만 쓴다 — 버린 mip을 알린다(12.18 TP5b).
+    if (composed.numMips == 1) {
+        for (usize slot = 0; slot < decoded.Size(); ++slot) {
+            const uint32 stored = decoded[slot].result.image.storedMips;
+            if (stored > 1) {
+                if (auto warned = context.Warn(
+                        AssetDiagnosticCode::IgnoredSourceMips,
+                        (uint64{decoded[slot].source} << WarningSourceShift) | (stored - 1));
+                    !warned) {
+                    return warned;
+                }
+            }
+        }
     }
 
     // 원본 저장.
@@ -568,9 +595,16 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
     texture.source.sizeX = sizeX;
     texture.source.sizeY = sizeY;
     texture.source.numSlices = numSlices;
-    texture.source.numMips = 1;
+    texture.source.numMips = composed.numMips;
     texture.source.numLayers = 1;
     texture.source.bulk = bulk.Value();
+    // 원본 mip이 있으면 그대로 쓴다(UE ImportDDS 3469–3473). 다시 임포트는 기존 값을 둔다(UE
+    // EditorFactories.cpp 3960·4150 — ExistingMipGenSettings를 되돌린다). 새 임포트 기본값은
+    // LeaveExistingMips를 건드리지 않는다.
+    if (composed.numMips > 1 && !context.IsReimport()) {
+        texture.mipGenSettings = TextureMipGenSettings::LeaveExistingMips;
+    }
+
     const bool isTexture2D = kind_ == TextureImportKind::Texture2D;
     if (context.IsReimport()) {
         ApplyReimportRule(texture, composed, isTexture2D);
