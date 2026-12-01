@@ -1,6 +1,6 @@
 # Sparks 엔진 연동 요구 목록
 
-기준일: 2026-11-26 · 개정 5 · 상태 확인 기준 커밋: `e8b36b31`(feature/engine-runtime)
+기준일: 2026-12-01 · 개정 9 · 상태 확인 기준 커밋: `9be53d77e`(feature/engine-runtime)
 
 이 문서는 [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL)를 엔진에 붙일 때 엔진·도구 쪽에 있어야 하는 것을 모아 둔 목록이다. Sparks는 엔진 요소와 무관한 **언어 코어**를 먼저 구현하고(SL 18.2절 LC0–LC9), 엔진 쪽이 준비되는 대로 **연동 단계**를 하나씩 더한다(3절 EI1–EI9). 언어 코어 LC0–LC7과 LC9는 이 목록의 어느 항목도 기다리지 않는다. LC8(CLI·언어 서버)만 표준 입출력 API(2.6절 SE-B7)를 기다린다. LC9(AOT)는 미루므로(SL SD77) LC8 다음은 이 목록의 항목이 갖춰진 연동 단계다.
 
@@ -20,11 +20,11 @@
 |---|---|---|---|---|---|
 | SE-R1 | 함수 리플렉션(CU2): `ROCKS_FUNCTION` 매크로, 인자·반환 schema, FunctionId 발급, 호출 thunk 생성 | 있음 | FR1 구현(`ROCKS_FUNCTION` — `Meta/Annotations.h`, 실행 schema `TypeSchema::functions`, 생성 frame·thunk, `Object/FunctionCall.h`, ID 명세 `function` kind — engine-runtime 28dc760e). 표시 메타·재정의·바인딩은 FR2–FR4 | EI1·EI2 | [함수 리플렉션](FunctionReflection.ko.md)(CU2 — 이 세션이 맡음, 2026-11-26), UiToolkit CU2, SL 10절 |
 | SE-R2 | 이벤트 필드(CU3): `Event<Args...>` 필드(안쪽이 Core `MulticastDelegate`)를 `FieldKind::Event`로 분류, 인자 이름 `Params` 지정자 — 설계 [이벤트 리플렉션](EventReflection.ko.md)(이 세션이 맡음, 2026-11-26) | 있음(EV1b–EV3a — `Event<Args...>`·`FieldKind::Event`·`Params`·저장), Sparks 노출은 EV4(EI1c — SparksBinding 9절) | `MetaSchema/Public/Meta/TypeSchema.h` `FieldKind::Event`, `Object/Event.h` | EI1·EI3 | UiToolkit CU3, SL 10.1절 |
-| SE-R3 | 스크립트 지정자: 클래스 `ScriptExtensible`, 필드 `ScriptName`·`ScriptWritable`, 함수의 lane·효과·자원 정책·파괴 지연·`NoFatalOnInput`·초당 값 인자, `TryX` → `X` 이름 규칙 | 일부 | 타입·필드 지정자는 있다(EI1a — `ScriptType`·`NotScriptType`·`ScriptExtensible`·`NotScriptExtensible`·`ScriptReadOnly`·`ScriptWritable`·`ScriptName`, `Programs/Rocks.MetaCompiler/Specifiers.cs`). 함수 지정자는 EI1b(`ScriptCallable`·`ScriptName`·`ScriptEffects`·`ScriptOneShot`·`ScriptPerSecond`, `TryX` → `X` — `ScriptCallable`이 `NoFatalOnInput`·Game lane을 약속, 파괴 대기 대상의 비 const 호출 건너뛰기는 EI2 host, SparksBinding 7절). lane·스레드 안전·결정성 등 실행 계약 key는 EI2 | EI1 | [SparksBinding](SparksBinding.ko.md) EI1a, SL 10.2·10.3절 |
-| SE-R4 | binding schema 출력: 메타 컴파일러가 모듈마다 `.sparkbind.json`을 생성한다(형식은 SL 10.2절 "binding schema 파일 형식", LC2a 확정 — 함수의 `overridable`(재정의 가능 가상 함수, SD65)은 LC2b, 문맥 이름의 타입 `World`·`PlaySession`·`InputSystem`·`Connection`(SL §3.10)은 LC2c, 효과·lane·자원 정책 key는 LC3 이후 더한다) | 일부 | 타입·필드·enum의 `.sparkbind.json` 생성은 있다(EI1a — `SparksBinding.cs`, `<out>/Metadata/<M>.sparkbind.json`, 시험 `Meta.SparksBinding*`·`SparksBinding_EngineSchemasCompile`). 함수·이벤트·계산 속성·`changed`는 EI1b–EI1d | EI1 | [SparksBinding](SparksBinding.ko.md) EI1a, SL 10.2절 |
+| SE-R3 | 스크립트 지정자: 클래스 `ScriptExtensible`, 필드 `ScriptName`·`ScriptWritable`, 함수의 lane·효과·자원 정책·파괴 지연·`NoFatalOnInput`·초당 값 인자, `TryX` → `X` 이름 규칙 | 일부 | 타입·필드 지정자는 있다(EI1a — `ScriptType`·`NotScriptType`·`ScriptExtensible`·`NotScriptExtensible`·`ScriptReadOnly`·`ScriptWritable`·`ScriptName`, `Programs/Rocks.MetaCompiler/Specifiers.cs`). 함수 지정자도 있다(EI1b — `ScriptCallable`·`ScriptName`·`ScriptEffects`·`ScriptOneShot`·`ScriptPerSecond`, `TryX` → `X` — `ScriptCallable`이 `NoFatalOnInput`·Game lane을 약속, 파괴 대기 대상의 비 const 호출 건너뛰기는 EI2 host, SparksBinding 7절). lane·스레드 안전·결정성 등 실행 계약 key는 EI2 | EI1 | [SparksBinding](SparksBinding.ko.md) EI1a, SL 10.2·10.3절 |
+| SE-R4 | binding schema 출력: 메타 컴파일러가 모듈마다 `.sparkbind.json`을 생성한다(형식은 SL 10.2절 "binding schema 파일 형식", LC2a 확정 — 함수의 `overridable`(재정의 가능 가상 함수, SD65)은 LC2b, 문맥 이름의 타입 `World`·`PlaySession`·`InputSystem`·`Connection`(SL §3.10)은 LC2c, 효과·lane·자원 정책 key는 LC3 이후 더한다) | 일부 | 타입·필드·enum의 `.sparkbind.json` 생성은 있다(EI1a — `SparksBinding.cs`, `<out>/Metadata/<M>.sparkbind.json`, 시험 `Meta.SparksBinding*`·`SparksBinding_EngineSchemasCompile`). 함수(EI1b — schema `functions`)·이벤트(EI1c — schema `events`)·필드 `changed`(CN4)도 있다. 남은 것은 EI1d의 계산 속성과 단위·범위(SE-R6) | EI1 | [SparksBinding](SparksBinding.ko.md) EI1a, SL 10.2절 |
 | SE-R5 | interface 표(CU9): `TypeInfo`의 interface 목록·slot 표, C++ `ROCKS_INTERFACE` | 없음 | 위 매크로 목록에 없다 | EI2 | SL 10.3절 |
 | SE-R6 | 편집 메타(CU1): 강제 범위(Min·Max), 편집 범위·단위·편집 조건 | 일부 | 필드 지정자 `Category`·`DisplayName`·`ReadOnly`·`MaxElements`는 있다(`Specifiers.cs`). 범위·단위·조건은 없다 | EI5 | UiToolkit CU1, SL 10.1절 |
-| SE-R7 | 변경 통지(CU5): native 필드의 `Changed`, 계산 속성(getter·setter 쌍) | 설계 | [변경 통지](ChangeNotification.ko.md) CN1–CN4(`Notify` 지정자·구독 API·생성 setter·schema `changed` — CN-D21·CN-D22). 구현 전 | EI3 | UiToolkit CU5, SL 5.3·10.2절 |
+| SE-R7 | 변경 통지(CU5): native 필드의 `Changed`, 계산 속성(getter·setter 쌍) | 일부 | native 필드의 `Changed`는 있다 — [변경 통지](ChangeNotification.ko.md) CN1a–CN4(`Notify` 지정자·구독 API·생성 setter·편집 진입점·schema `changed`, engine-runtime af1e62454). 계산 속성(getter·setter 쌍의 schema 칸)은 EI1d | EI3 | UiToolkit CU5, SL 5.3·10.2절 |
 | SE-R8 | 안정 ID 공유: Sparks 컴파일러를 `.rocksids.json`의 두 번째 발급자로 인정(모듈 경로 이름 키, subobject·function·rpc kind) | 파서 확장 완료(LC4d) | `StableIdManifest.cs`가 `subobject`·`function`·`rpc`·`enumCase` kind와 Sparks 이름 키 `<패키지>/<경로>.<선언>[.<멤버>]`(handler `on(<경로>)`)를 받는다(시험 `StableIds.SparksNamesAndKinds`). 컴파일러는 manifest를 읽어 발급 대기 목록·S1005를 내고, 발급(GUID 쓰기)은 CLI `sparks ids`(LC8)가 한다 | EI2(엔진 타입과 공유) | SL 12.2절, SparksBytecode 6.1절 |
 | SE-R9 | 엔진 공통 진단 코드 등록부(S·RMC·UI 코드 대역) | 있음(문서) | CompilerDiagnostics "진단 코드 등록부" 절(LC0에서 추가) | — | SL 8.1절 |
 
@@ -56,7 +56,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-W5 | 시작 뒤 Tick 설정 변경(reload 때 `TickSettings` 재등록) | 일부 | `Actor::SetTickEnabled`는 있다. 설정은 `OnStart` 때 한 번 등록한다 | EI6 | SL 12.4절 |
 | SE-W6 | UI 시계(`Clock.UI`) | 일부 | `Core/Time/GameClock.h`에 pause·배율과 무관한 `UnscaledTimeSeconds()`는 있다. 별도 UI 시계 타입은 없다 | EI5 | SL 6.1절 |
 | SE-W7 | 스트리밍 셀, `Teleport`의 prefetch, data layer, 셀 사이 영속 Actor 참조(SoftEntityId) | 없음 | World 공개 헤더에 없다 | EI4 | 전체 계획 10절, SL 7.6절 |
-| SE-W8 | 이벤트 slot 표: 이벤트 필드가 없는 확장 이벤트·native `Changed`·World 이벤트·Actor 물리 이벤트를 발행자 객체에 지연 할당해 저장 | 설계 일부 | 표 자체와 native `Changed` 몫은 [변경 통지](ChangeNotification.ko.md) CN-D4(CN1), 확장·World·물리 이벤트 칸은 EI3 | EI3 | SL 5.5절 |
+| SE-W8 | 이벤트 slot 표: 이벤트 필드가 없는 확장 이벤트·native `Changed`·World 이벤트·Actor 물리 이벤트를 발행자 객체에 지연 할당해 저장 | 일부 | 표 자체와 native `Changed` 몫은 있다([변경 통지](ChangeNotification.ko.md) CN-D4 — CN1a, 객체별 지연 구독 상태). 확장·World·물리 이벤트 칸은 EI3 | EI3 | SL 5.5절 |
 
 ### 2.4 에셋·Prefab
 
@@ -64,7 +64,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 |---|---|---|---|---|---|
 | SE-A1 | 로드 요청·lease API(LoadTicket·AssetLease 대응)와 준비 mask | 있음 | `AssetRuntime/AssetManager.h`의 `LoadTicket`·`AssetLease`·`ReadyMask`(AssetManager 단계) | EI4 | AssetSystem, SL 7절 |
 | SE-A2 | 클래스 기본값 레코드와 그 참조 의존 수집 | 일부 | 기본값 레코드는 있다(`ObjectSerialization/ClassDefaults.h`·`Object/ClassDefaults.h` — 에셋 A5a). 레코드의 객체 참조는 null만이라(non-null은 `NonNullReference`) 참조 의존 수집은 없다 | EI4 | RuntimeClassMetadata, SL 7.2절 |
-| SE-A3 | Prefab PF1(클래스 원형·default subobject), instancing, `World.Spawn(prefab, at)` | 설계만 | Prefab 개정 3 | EI4·EI6 | Prefab, SL 4.5·7.6절 |
+| SE-A3 | Prefab PF1(클래스 원형·default subobject), instancing, `World.Spawn(prefab, at)` | 일부 | PF1(클래스 원형·선언 subobject·subobject 기본값 레코드)은 있다(Prefab PF1a–PF1e). 원형 에셋(PF2)·실행 중 생성 `SpawnPrefab`(PF3)은 없다 | EI4·EI6 | Prefab, SL 4.5·7.6절 |
 | SE-A4 | 쿡: `.sparkc`의 패키지 포함, 하드 의존 예산, 소프트 대상 chunk 배정 | 없음 | — | EI9 | SL 12.3절 |
 | SE-A5 | 에셋 사전(`Asset(...)` 리터럴 대조), `DataAsset`, 데이터 테이블(`Row<T>`·`@tableRow`) | 없음 | 해당 타입·사전이 코드에 없다 | EI4 | SL 3.5·15절 |
 
@@ -130,3 +130,4 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 - 개정 6(2026-11-26): SE-R3·R4 정본에 EI1 설계 [SparksBinding](SparksBinding.ko.md)(노출 opt-in — 지정자 이름 `ScriptType`·`ScriptReadOnly` 등)을 걸었다.
 - 개정 7(2026-11-26): EI1a 구현 — SE-R3·R4를 일부로(타입·필드·enum 지정자와 schema 생성, 함수·이벤트는 EI1b·EI1c).
 - 개정 8(2026-11-26): CU2 FR1 구현으로 SE-R1을 있음으로, EI1b(함수 노출 지정자·schema `functions`)를 SE-R3에 적었다.
+- 개정 9(2026-12-01): 상태 재확인(`9be53d77e`) — EI1b·EI1c·CU5(CN1a–CN4) 끝을 반영해 SE-R3·R4의 함수·이벤트·`changed`를 있음으로, SE-R7·W8을 일부로(native `Changed` 있음, 계산 속성은 EI1d·확장 이벤트 칸은 EI3), SE-A3을 일부로(Prefab PF1 있음, PF2·PF3 없음). 머리말 개정 번호를 기록과 맞췄다.
