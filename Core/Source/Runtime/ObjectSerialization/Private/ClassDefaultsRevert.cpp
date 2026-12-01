@@ -1,5 +1,7 @@
 #include "GraphInternal.h"
 
+#include <Base/Compiler.h>
+
 #include <Core/Text/NamePool.h>
 #include <Object/ClassRef.h>
 #include <Object/DetachedPath.h>
@@ -435,31 +437,34 @@ Result<void> PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& acc
 
 namespace {
 
-// 되돌리기 연산들을 target에 차례로 적용한다(첫 실패에서 멈춘다).
+// 되돌리기 연산들을 target에 차례로 적용한다(첫 실패에서 멈춘다 — applied는 성공한 연산 수).
 Result<void> ApplyRevertOperations(ObjectRegistry& registry, const ObjectAccessContext& access,
                                    const PathTarget& target, const RevertPlan& plan,
-                                   PropertyPathFailure* failure) noexcept {
+                                   PropertyPathFailure* failure, usize& applied) noexcept {
+    applied = 0;
     for (const RevertOperation& operation : plan.operations) {
         const PropertyPath path = operation.Path();
-        Result<void> applied = Result<void>::Success();
+        Result<void> step = Result<void>::Success();
         switch (operation.kind) {
         case RevertOperation::Kind::Write:
-            applied = PathWrite(registry, access, target, path, operation.value, nullptr, failure);
+            step = PathWrite(registry, access, target, path, operation.value, nullptr, failure);
             break;
         case RevertOperation::Kind::ResetOptional:
-            applied = PathResetOptional(registry, access, target, path, failure);
+            step = PathResetOptional(registry, access, target, path, failure);
             break;
         case RevertOperation::Kind::EmplaceOptional:
-            applied = PathEmplaceOptional(registry, access, target, path, failure);
+            step = PathEmplaceOptional(registry, access, target, path, failure);
             break;
         case RevertOperation::Kind::ClearInstanced:
-            applied = PathClearInstanced(registry, access, target, path, failure);
+            step = PathClearInstanced(registry, access, target, path, failure);
             break;
         }
 
-        if (!applied) {
-            return applied;
+        if (!step) {
+            return step;
         }
+
+        ++applied;
     }
 
     return Result<void>::Success();
@@ -469,14 +474,31 @@ Result<void> ApplyRevertOperations(ObjectRegistry& registry, const ObjectAccessC
 
 Result<void> ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access,
                          const RevertPlan& plan, PropertyPathFailure* failure) noexcept {
+    usize applied = 0;
+    return detail::ApplyRevertCounted(registry, access, plan.object, plan, failure, applied);
+}
+
+Result<void> ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle object, const RevertPlan& plan,
+                         PropertyPathFailure* failure) noexcept {
+    usize applied = 0;
+    return detail::ApplyRevertCounted(registry, access, object, plan, failure, applied);
+}
+
+namespace detail {
+
+Result<void> ApplyRevertCounted(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle object, const RevertPlan& plan,
+                                PropertyPathFailure* failure, usize& applied) noexcept {
+    applied = 0;
     if (!plan.throughSetter || plan.operations.IsEmpty()) {
-        return ApplyRevertOperations(registry, access, plan.object, plan, failure);
+        return ApplyRevertOperations(registry, access, object, plan, failure, applied);
     }
 
     // 최상위 setter 필드(CN-D14 — CN2b2): 연산 전부를 그 필드의 상자 하나에 적용하고 setter를 한 번
     // 부른다(멤버마다 Apply하지 않는다). 분리 전에 변경 표지를 읽어 넣기 직전에 대조한다(분리 뒤의
     // 변경을 덮지 않는다 — Busy).
-    auto stamp = registry.MutationStamp(access, plan.object);
+    auto stamp = registry.MutationStamp(access, object);
     if (!stamp) {
         return Result<void>::Failure(stamp.Error());
     }
@@ -492,19 +514,77 @@ Result<void> ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& ac
     const PathStep top{topField, 0, PathSelector::None};
     const PropertyPath unit{Span<const PathStep>(&top, 1), {}};
     DetachedValue box(registry.ObjectAllocator());
-    if (auto detached = PathDetach(registry, access, plan.object, unit, box, failure); !detached) {
+    if (auto detached = PathDetach(registry, access, object, unit, box, failure); !detached) {
         return detached;
     }
 
     box.AcceptReadOnlyWrites();
-    if (auto applied =
-            ApplyRevertOperations(registry, access, PathTarget::Value(box), plan, failure);
-        !applied) {
-        return applied;
+    // 상자 위 연산은 객체를 바꾸지 않는다 — setter가 넣을 때 전부 바뀐다(원자).
+    usize boxed = 0;
+    if (auto replayed =
+            ApplyRevertOperations(registry, access, PathTarget::Value(box), plan, failure, boxed);
+        !replayed) {
+        return replayed;
     }
 
-    return PathCommitThroughSetter(registry, access, plan.object, box, stamp.Value(), failure);
+    if (auto committed =
+            PathCommitThroughSetter(registry, access, object, box, stamp.Value(), failure);
+        !committed) {
+        return committed;
+    }
+
+    applied = plan.operations.Size();
+    return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+
+bool RevertWouldChange(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle object, const RevertPlan& plan) noexcept {
+    for (const RevertOperation& operation : plan.operations) {
+        const PropertyPath path = operation.Path();
+        switch (operation.kind) {
+        case RevertOperation::Kind::Write:
+            // getter 필드면 메모리 값도 본다(EditField와 같은 같은 값 — CN-D25).
+            if (EditValueDiffers(registry, access, object, path, operation.value)) {
+                return true;
+            }
+
+            break;
+        case RevertOperation::Kind::ResetOptional: {
+            auto set = PathIsOptionalSet(registry, access, object, path);
+            if (!set || set.Value()) {
+                return true;
+            }
+
+            break;
+        }
+        case RevertOperation::Kind::EmplaceOptional: {
+            // set이면 뒤 멤버 Write가 판정한다.
+            auto set = PathIsOptionalSet(registry, access, object, path);
+            if (!set || !set.Value()) {
+                return true;
+            }
+
+            break;
+        }
+        case RevertOperation::Kind::ClearInstanced: {
+            auto contained = PathReadInstancedType(registry, access, object, path);
+            if (!contained || contained.Value().IsValid()) {
+                return true;
+            }
+
+            break;
+        }
+        }
+    }
+
+    return false;
+}
+
+#endif
+
+} // namespace detail
 
 Result<void> RevertToDefault(ObjectRegistry& registry, const ObjectAccessContext& access,
                              ObjectHandle object, const PropertyPathBuffer& path,

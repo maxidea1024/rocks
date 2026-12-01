@@ -752,6 +752,35 @@ TEST(InteractiveEdit_BeginRejections) {
                       &WriteLevel, &write));
 }
 
+// EditField의 같은 값 판정은 getter 필드면 getter 값과 메모리 값 둘 다다(CN-D25): title의 getter
+// 값(shownTitle)이 새 값과 같아도 메모리가 다르면 쓴다(메모리 쓰기 — setter 없는 getter 필드), 둘
+// 다 같으면 뺀다.
+TEST(EditField_GetterFieldComparesMemoryToo) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto a = fixture.Make<EditTarget>(1);
+    EditTarget* target = fixture.Get(a.Handle());
+    REQUIRE(target->title.TryAssign("memory"));
+    REQUIRE(target->shownTitle.TryAssign("shown"));
+    FieldValue shown(allocator);
+    shown.kind = ValueKind::Utf8String;
+    REQUIRE(shown.string.TryAssign("shown"));
+    const ObjectHandle objects[] = {a.Handle()};
+    CHECK(EditValueDiffers(fixture.registry, fixture.access, objects[0], fixture.titlePath.View(),
+                           shown));
+    auto edited = EditField(fixture.registry, fixture.access, objects, fixture.titlePath.View(),
+                            shown, EditChangeKind::Committed, EditOrigin::User);
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1 && edited.Value().unchanged == 0);
+    CHECK(target->title.View() == StringView("shown"));
+
+    auto again = EditField(fixture.registry, fixture.access, objects, fixture.titlePath.View(),
+                           shown, EditChangeKind::Committed, EditOrigin::User);
+    REQUIRE(again);
+    CHECK(again.Value().written == 0 && again.Value().unchanged == 1);
+}
+
 // 갱신 중 한 객체의 BeforeEdit 실패는 그 객체만 이번 갱신에서 쓰지 않는다(성공한 항목이 없으면
 // AfterEdit도 없다 — 짝이 닫힌 뒤라 Begin의 열린 짝이 아니다). Cancel은 Discard된 객체를 건너뛰고
 // 나머지를 되돌린다(Success).

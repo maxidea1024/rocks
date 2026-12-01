@@ -629,6 +629,45 @@ double Cos(double x) noexcept {
     return Canonical(result);
 }
 
+double Sin(double x) noexcept {
+    if (IsNaN(x) || IsInfinite(x)) {
+        return NaN();
+    }
+
+    // sin은 홀함수다. Cos와 같은 축소(n = round(|x|·2/π), r = |x| − n·π/2 double-double)로 4분면을
+    // 고른다. 축소 한도를 넘는 |x|는 SinPi(|x|/π)다.
+    const bool negative = (BitCast<uint64>(x) & SignBit) != 0;
+    const double magnitude = Magnitude(x);
+    const double n = RoundHalfEven(magnitude * InversePiOverTwo);
+    double result;
+    if (n > CosExactQuadrantLimit) {
+        result = SinPi(magnitude / Pi);
+    } else {
+        const double head = magnitude - n * PiOverTwoPart1;
+        DoubleDouble r = TwoSum(head, -n * PiOverTwoPart2);
+        r = Add(r, {-n * PiOverTwoPart3, 0.0});
+        r = Add(r, {-n * PiOverTwoPart3Tail, 0.0});
+        const int quadrant = static_cast<int>(n - 4.0 * Floor(0.25 * n));
+        // sin(r + e) ≈ sin r + e·cos r, cos(r + e) ≈ cos r − e·sin r(e = r.lo는 ulp 수준).
+        switch (quadrant) {
+        case 0:
+            result = SinKernel(r.hi) + r.lo * CosKernel(r.hi);
+            break;
+        case 1:
+            result = CosKernel(r.hi) - r.lo * SinKernel(r.hi);
+            break;
+        case 2:
+            result = -(SinKernel(r.hi) + r.lo * CosKernel(r.hi));
+            break;
+        default:
+            result = -(CosKernel(r.hi) - r.lo * SinKernel(r.hi));
+            break;
+        }
+    }
+
+    return Canonical(negative ? -result : result);
+}
+
 double Atan(double x) noexcept {
     if (IsNaN(x)) {
         return NaN();

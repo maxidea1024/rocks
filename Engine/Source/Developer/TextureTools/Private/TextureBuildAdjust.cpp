@@ -499,6 +499,46 @@ bool AlphaTransparent(const AdjustParams& params, bool bokeh, AlphaRange range) 
     return UeMinFloat(first, second) <= NonOpaqueAlpha;
 }
 
+void ApplyYCoCgBlockScale(Level& level) noexcept {
+    // UE 상수(float 식 그대로).
+    constexpr float Center = 128.f / 255.f;
+    constexpr float QuarterRange = 32.f / 255.f;
+    constexpr float HalfRange = 64.f / 255.f;
+    constexpr uint32 Block = 4;
+    const uint32 blocksX = level.width / Block;
+    const uint32 blocksY = level.height / Block;
+    const uint32 planes = level.layers * level.depth;
+    for (uint32 plane = 0; plane < planes; ++plane) {
+        const uint32 layer = plane / level.depth;
+        const uint32 z = plane % level.depth;
+        for (uint32 by = 0; by < blocksY; ++by) {
+            for (uint32 bx = 0; bx < blocksX; ++bx) {
+                float maxComponent = 0.f;
+                for (uint32 y = 0; y < Block; ++y) {
+                    const float* color = level.At(layer, z, by * Block + y, bx * Block);
+                    for (uint32 x = 0; x < Block; ++x, color += Channels) {
+                        maxComponent = UeMaxFloat(fabsf(color[Red] - Center), maxComponent);
+                        maxComponent = UeMaxFloat(fabsf(color[Green] - Center), maxComponent);
+                    }
+                }
+
+                const float scale = maxComponent < QuarterRange ? 4.f
+                                    : maxComponent < HalfRange  ? 2.f
+                                                                : 1.f;
+                const float outB = (scale - 1.f) * 8.f / 255.f;
+                for (uint32 y = 0; y < Block; ++y) {
+                    float* color = level.At(layer, z, by * Block + y, bx * Block);
+                    for (uint32 x = 0; x < Block; ++x, color += Channels) {
+                        color[Red] = (color[Red] - Center) * scale + Center;
+                        color[Green] = (color[Green] - Center) * scale + Center;
+                        color[Blue] = outB;
+                    }
+                }
+            }
+        }
+    }
+}
+
 } // namespace build_adjust
 
 } // namespace rocks::texture_build_detail

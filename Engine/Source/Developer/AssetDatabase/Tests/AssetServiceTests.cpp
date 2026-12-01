@@ -8,7 +8,9 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
+#include <Object/EditObjects.h>
 #include <Object/OverrideSet.h>
+#include <Object/PropertyPath.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 에셋 서비스 API 시험이다(Docs/Design/AssetSystem 13절·7.1절 15 A2c3): asset-new(타입 도구
@@ -486,6 +488,188 @@ TEST(AssetService_SetReset) {
     auto made = scene.service.New(lock, "TestAsset", "/Game/Fresh/Reset",
                                   Span<const TextAssignment>(fresh), diagnostics);
     CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+// asset-set 편집의 관찰 기록이다(앞 묶음 넷의 항목 kind·경로 단계 수, OnAfterEdit 때의 value).
+class SetObserver final : public EditObserver {
+public:
+    explicit SetObserver(AssetService& service_) noexcept : service(service_) {
+    }
+
+    void OnBeforeEdit(const EditBatch& batch) noexcept override {
+        ++before;
+        Keep(batch);
+        if (!labelInBefore.IsEmpty()) {
+            // 관찰자 안의 쓰기(재진입)가 객체를 바꾼다 — asset-set은 사전 준비를 다시 한다.
+            auto lease = service.Packages().Registry().AcquireType(service.Packages().Access(),
+                                                                   batch.objects[0]);
+            PropertyPathBuffer path;
+            FieldValue label(service.Packages().Registry().ObjectAllocator());
+            label.kind = ValueKind::Utf8String;
+            wroteInBefore = lease && ParsePropertyPath(lease.Value(), "label", path) &&
+                            label.string.TryAssign(labelInBefore) &&
+                            PathWrite(service.Packages().Registry(), service.Packages().Access(),
+                                      batch.objects[0], path.View(), label);
+        }
+    }
+
+    void OnAfterEdit(const EditBatch& batch) noexcept override {
+        ++after;
+        Keep(batch);
+        if (!batch.results.IsEmpty()) {
+            write = batch.results[0].write;
+        }
+
+        // 쓰기 콜백 안에서 게시·정규화가 끝났다 — 지금 값을 읽는다.
+        auto lease = service.Packages().Registry().AcquireType(service.Packages().Access(),
+                                                               batch.objects[0]);
+        PropertyPathBuffer path;
+        if (lease && ParsePropertyPath(lease.Value(), "value", path)) {
+            FieldValue current(service.Packages().Registry().ObjectAllocator());
+            if (PathRead(service.Packages().Registry(), service.Packages().Access(),
+                         batch.objects[0], path.View(), current)) {
+                valueAfter = current.signedInteger;
+            }
+        }
+    }
+
+    void OnEditCancelled(const EditBatch&) noexcept override {
+        ++cancelled;
+    }
+
+    AssetService& service;
+    uint32 before = 0;
+    uint32 after = 0;
+    uint32 cancelled = 0;
+    usize objects = 0;
+    usize items = 0;
+    EditOrigin origin = EditOrigin::User;
+    EditChangeKind kinds[4] = {};
+    usize steps[4] = {};
+    EditWriteState write = EditWriteState::NotWritten;
+    int64 valueAfter = -1;
+    // 비어 있지 않으면 OnBeforeEdit 안에서 label을 이 값으로 쓴다.
+    StringView labelInBefore{};
+    bool wroteInBefore = false;
+
+private:
+    void Keep(const EditBatch& batch) noexcept {
+        objects = batch.objects.Size();
+        items = batch.items.Size();
+        origin = batch.origin;
+        for (usize index = 0; index < batch.items.Size() && index < 4; ++index) {
+            kinds[index] = batch.items[index].kind;
+            steps[index] = batch.items[index].path.steps.Size();
+        }
+    }
+};
+
+} // namespace
+
+// asset-set은 편집 하나다(Docs/Design/ChangeNotification.ko.md CN-D29 — CN3c): 관찰자는
+// Before·After를 한 번씩 받고(origin Tool, 객체 하나, 항목은 대입마다 — Reset 먼저 Committed |
+// ResetToDefault, Set Committed, Erase ElementRemoved, 경로는 원소 단계 앞), After 때 값은 이미
+// 게시됐다. 대입이 없는 명령은 편집이 아니다. 관찰자 Before 안의 쓰기가 객체를 바꾸면 다시 준비해
+// 게시한다. 같은 Registry에 진행 중 Interactive가 있으면 Busy이고 아무것도 바꾸지 않는다.
+TEST(AssetService_SetIsOneEdit) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    TempProject root("service-set-edit");
+    ServiceScene scene(env, sources, env.allocator, root);
+    REQUIRE(scene.ready);
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(scene.project.layout, 0));
+    AssetService& service = scene.service;
+    TextDiagnostics diagnostics(env.allocator);
+    Array<TextAssignment> first(env.allocator);
+    const StringView firstTexts[] = {"value=5", "hardList=/Game/Base,/Game/Leaf"};
+    REQUIRE(MakeAssignments(firstTexts, first));
+    REQUIRE(service.Set(lock, "/Game/Hero", first.View(), false, diagnostics));
+
+    ObjectRegistry& registry = service.Packages().Registry();
+    EditObservers observers(env.allocator);
+    SetObserver observer(service);
+    REQUIRE(observers.Add(observer));
+    registry.SetEditObservers(&observers);
+
+    // Set·Erase·Reset이 섞인 명령 — 항목 순서는 Reset 먼저.
+    Array<TextAssignment> mixed(env.allocator);
+    const StringView mixedTexts[] = {"label=edited"};
+    REQUIRE(MakeAssignments(mixedTexts, mixed));
+    TextAssignment erase;
+    erase.kind = reflection_text::AssignmentKind::Erase;
+    erase.path = "hardList[0]";
+    erase.sourceIndex = 1;
+    TextAssignment reset;
+    reset.kind = reflection_text::AssignmentKind::Reset;
+    reset.path = "value";
+    reset.sourceIndex = 2;
+    REQUIRE(mixed.TryPushBack(erase));
+    REQUIRE(mixed.TryPushBack(reset));
+    REQUIRE(service.Set(lock, "/Game/Hero", mixed.View(), false, diagnostics));
+    CHECK(observer.before == 1 && observer.after == 1 && observer.cancelled == 0);
+    CHECK(observer.origin == EditOrigin::Tool && observer.objects == 1 && observer.items == 3);
+    CHECK(observer.kinds[0] == (EditChangeKind::Committed | EditChangeKind::ResetToDefault));
+    CHECK(observer.kinds[1] == EditChangeKind::Committed);
+    CHECK(observer.kinds[2] == EditChangeKind::ElementRemoved);
+    CHECK(observer.steps[0] == 1 && observer.steps[1] == 1 && observer.steps[2] == 1);
+    CHECK(observer.write == EditWriteState::Written && observer.valueAfter == 0);
+    String lines(env.allocator);
+    REQUIRE(ReadBack(env, scene.project, scene.hooks, "/Game/Hero", lines));
+    CHECK(Has(lines, "value=0\n") && Has(lines, "label=edited\n") &&
+          Has(lines, "hardList=/Game/Leaf\n"));
+
+    // 대입이 없는 명령은 편집이 아니다(재구성·정규화·저장만).
+    REQUIRE(service.Set(lock, "/Game/Hero", {}, false, diagnostics));
+    CHECK(observer.before == 1 && observer.after == 1);
+
+    // 관찰자 Before 안의 쓰기가 객체를 바꾸면 쓰기 콜백이 다시 준비해 게시한다(사전 준비는 Busy가
+    // 됐을 것이다).
+    observer.labelInBefore = "hooked";
+    Array<TextAssignment> again(env.allocator);
+    const StringView againTexts[] = {"value=3"};
+    REQUIRE(MakeAssignments(againTexts, again));
+    REQUIRE(service.Set(lock, "/Game/Hero", again.View(), false, diagnostics));
+    observer.labelInBefore = {};
+    CHECK(observer.wroteInBefore && observer.write == EditWriteState::Written);
+    lines.Clear();
+    REQUIRE(ReadBack(env, scene.project, scene.hooks, "/Game/Hero", lines));
+    CHECK(Has(lines, "value=3\n") && Has(lines, "label=hooked\n"));
+
+    // 진행 중 Interactive가 있으면 Busy — 아무것도 바꾸지 않는다.
+    auto package = service.Packages().Open(FixedId(HeroId));
+    REQUIRE(package);
+    auto asset = registry.FindChild(service.Packages().Access(), package.Value(), "");
+    REQUIRE(asset);
+    auto lease = registry.AcquireType(service.Packages().Access(), asset.Value());
+    REQUIRE(lease);
+    PropertyPathBuffer valuePath;
+    REQUIRE(ParsePropertyPath(lease.Value(), "value", valuePath));
+    const ObjectHandle editing[] = {asset.Value()};
+    const EditItem items[] = {{valuePath.View(), EditChangeKind::Committed}};
+    {
+        auto begun = InteractiveEdit::Begin(registry, service.Packages().Access(),
+                                            {editing, items, EditOrigin::User});
+        REQUIRE(begun);
+        Array<TextAssignment> blocked(env.allocator);
+        const StringView blockedTexts[] = {"value=8"};
+        REQUIRE(MakeAssignments(blockedTexts, blocked));
+        AssetDiagnostic why;
+        auto busy =
+            service.Set(lock, "/Game/Hero", blocked.View(), false, diagnostics, nullptr, &why);
+        CHECK(!busy && busy.Error() == ErrorCode::Busy);
+        REQUIRE(begun.Value().Cancel());
+    }
+
+    lines.Clear();
+    REQUIRE(ReadBack(env, scene.project, scene.hooks, "/Game/Hero", lines));
+    CHECK(Has(lines, "value=3\n"));
+    CHECK(observer.after == 2);
+    registry.SetEditObservers(nullptr);
 }
 
 // Weak 참조 대입(5.1절 — 같은 패키지 안만 보존): asset-set의 Weak은 대상 패키지 안의 객체만
