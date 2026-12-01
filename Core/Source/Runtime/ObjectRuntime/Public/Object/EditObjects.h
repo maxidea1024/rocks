@@ -69,8 +69,11 @@ public:
     // Before 뒤 쓰기 없이 끝났다(BeforeEdit 실패·Interactive Cancel — Cancel이면 되돌린 뒤).
     virtual void OnEditCancelled(const EditBatch& batch) noexcept = 0;
     // undo·redo 적용 뒤다(ApplyUndo — origin Undo, batch.undo에 객체마다 되쓴 필드. 기본은 아무것도
-    // 하지 않는다). undo에는 Before가 없으므로 그때 걸린 관찰자가 받는다.
-    virtual void OnUndoApplied(const EditBatch& batch) noexcept;
+    // 하지 않는다). undo에는 Before가 없으므로 그때 걸린 관찰자가 받는다. 인라인 기본 구현이다(클래스를
+    // export하지 않아 모듈 밖 파생 클래스 — 시험 — 가 기본 구현을 링크할 수 있게).
+    virtual void OnUndoApplied(const EditBatch& batch) noexcept {
+        (void)batch;
+    }
 
 protected:
     ~EditObserver() = default;

@@ -23,9 +23,6 @@ inline constexpr LogCategory LogObjectEdit{"Object.Edit"};
 
 } // namespace
 
-void EditObserver::OnUndoApplied(const EditBatch&) noexcept {
-}
-
 EditObservers::EditObservers(Allocator& allocator) noexcept : entries_(allocator) {
 }
 
