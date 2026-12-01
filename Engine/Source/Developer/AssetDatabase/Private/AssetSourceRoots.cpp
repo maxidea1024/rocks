@@ -108,6 +108,17 @@ usize CountComponents(StringView path) noexcept {
     return count;
 }
 
+// 대소문자 무시 키 pathKey가 rootKey 자신이거나 그 아래인지다(성분 단위 — `a/bc`는 `a/b` 아래가
+// 아니다).
+bool IsAtOrUnder(StringView rootKey, StringView pathKey) noexcept {
+    if (pathKey.ByteCount() < rootKey.ByteCount() || !pathKey.StartsWith(rootKey)) {
+        return false;
+    }
+
+    return pathKey.ByteCount() == rootKey.ByteCount() || rootKey.EndsWith("/") ||
+           pathKey.Data()[rootKey.ByteCount()] == '/';
+}
+
 // path의 대소문자 무시 키와 성분 수를 root에 채운다.
 Result<void> FillKey(Allocator& allocator, AssetSourceRoot& root) noexcept {
     StringBuilder<MaxImportRelativePathBytes> key(allocator);
@@ -152,6 +163,8 @@ Result<void> AssetSourceRoots::Load(platform::FileSystem& files,
 
     Array<AssetSourceRoot> roots(allocator);
     bool hasProject = false;
+    // 파일에서 읽은 루트 수다(roots 앞쪽 — 엔진 겹침 검사 대상).
+    usize fileRoots = 0;
     if (existed) {
         JsonDocument document(allocator);
         JsonReadOptions options;
@@ -211,6 +224,8 @@ Result<void> AssetSourceRoots::Load(platform::FileSystem& files,
             hasProject = hasProject || name == ProjectSourceRootName;
             (void)roots.TryPushBack(rocks::Move(root));
         }
+
+        fileRoots = roots.Size();
     }
 
     if (!hasProject) {
@@ -245,12 +260,20 @@ Result<void> AssetSourceRoots::Load(platform::FileSystem& files,
             step = FillKey(allocator, engine);
         }
 
-        if (step) {
-            step = roots.TryPushBack(rocks::Move(engine));
-        }
-
         if (!step) {
             return FailSource<void>(failure, step.Error());
+        }
+
+        // 엔진 디렉터리와 같거나 그 아래인 표 항목은 쓰일 수 없다(Locate가 `Engine`을 먼저 고른다 —
+        // 4.7절 "EC1b 구현 세부" 8).
+        for (usize index = 0; index < fileRoots; ++index) {
+            if (IsAtOrUnder(engine.key.View(), roots[index].key.View())) {
+                return FailSource<void>(failure, ErrorCode::InvalidArgument, index + 1);
+            }
+        }
+
+        if (auto pushed = roots.TryPushBack(rocks::Move(engine)); !pushed) {
+            return FailSource<void>(failure, pushed.Error());
         }
     }
 
@@ -286,13 +309,19 @@ Result<void> AssetSourceRoots::Locate(StringView osPath, AssetSourceLocation& ou
     }
 
     // 성분 단위 가장 긴 접두 루트(이름 순으로 보며 더 길 때만 바꾼다 — 같은 길이면 이름 순 첫째).
+    // 엔진 디렉터리 아래면 `Engine`이 이긴다(4.7절 "EC1b 구현 세부" 8 — 기본 Project가 엔진 안일
+    // 때).
     const AssetSourceRoot* best = nullptr;
     for (const AssetSourceRoot& root : roots_) {
         const StringView rootKey = root.key.View();
         const StringView pathKey = key.View();
-        if (pathKey.ByteCount() <= rootKey.ByteCount() || !pathKey.StartsWith(rootKey) ||
-            (!rootKey.EndsWith("/") && pathKey.Data()[rootKey.ByteCount()] != '/')) {
+        if (pathKey.ByteCount() == rootKey.ByteCount() || !IsAtOrUnder(rootKey, pathKey)) {
             continue;
+        }
+
+        if (root.name.View() == EngineSourceRootName) {
+            best = &root;
+            break;
         }
 
         if (best == nullptr || root.components > best->components) {

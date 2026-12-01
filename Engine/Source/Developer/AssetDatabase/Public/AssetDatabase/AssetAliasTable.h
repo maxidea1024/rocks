@@ -137,6 +137,12 @@ public:
         return mount_;
     }
 
+    // 표 파일이 있는 Config 디렉터리다(Load가 정한다 — Load 전이나 배치에 마운트가 없으면 빈 값).
+    // 명령 출력의 디렉터리 이름에 쓴다(4.7절 "EC1b 구현 세부" 8).
+    StringView ConfigDirectory() const noexcept {
+        return directory_.View();
+    }
+
     AssetAliasTable(const AssetAliasTable&) = delete;
     AssetAliasTable& operator=(const AssetAliasTable&) = delete;
 
