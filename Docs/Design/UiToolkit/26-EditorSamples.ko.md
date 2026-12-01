@@ -47,11 +47,11 @@
 
 ### 26.6 검색 상자(`SearchBox` — UE `SSearchBox`, UW4w5)
 
-- `EditableTextBox` 위에 왼쪽 돋보기(글자가 비었을 때)·지우기 X 버튼(글자가 있을 때 — UE `GetXVisibility`, 누르면 비우고 바뀜·확정 알림)을 둔다(UE 스타일: 아이콘 14, 여백 왼쪽 4, 돋보기·지우기 왼쪽 정렬, 힌트 "Search").
+- `EditableTextBox` 위에 왼쪽 돋보기(글자가 비었을 때)·지우기 X 버튼(글자가 있을 때 — UE `GetXVisibility`, 누르면 비우고 바뀜을 바로 알린 뒤 초점을 상자로 돌린다 — 확정은 아니다, UE `OnClearSearch`)을 둔다(UE 스타일: 아이콘 14, 여백 왼쪽 4, 돋보기·지우기 왼쪽 정렬, 힌트 "Search").
 - 글자 바뀜 알림은 초점이 있는 동안 0.25초 늦춘다(UE `DelayChangeNotificationsWhileTyping` 기본 켬·0.25초 — `Application::StartTimer`, 시험은 수동 시계). 확정이 오면 대기 중인 바뀜을 먼저 알린다(UE `HandleTextCommitted`). 초점 받을 때 전체 선택(기본 켬), Esc는 되돌림(UE `RevertTextOnEscape`).
 - 모양(UE "SearchBox" 1391행): 상자 바탕 Input, 외곽선 보통 Secondary·올림 Hover·초점 Primary, 읽기 전용 Header·InputOutline.
 - 검색 결과 이동(위·아래 화살표·"n / m")은 결과 정보가 주어질 때만 보인다 — 이 단계에 둔다(UE `SearchResultData`, Output Log·디테일 검색이 쓴다).
-- 시험: 돋보기·X 전환, X가 비우고 알림, 늦춘 알림(시계 0.24 → 없음, 0.25 → 한 번), 확정이 대기 알림을 먼저, 결과 이동 표시·콜백.
+- 시험: 돋보기·X 전환, X가 비우고 바뀜만 알림·초점 상자, 늦춘 알림(시계 0.24 → 없음, 0.25 → 한 번), 확정이 대기 알림을 먼저, 결과 이동 표시·콜백.
 
 ### 26.7 경로 표시(`Breadcrumb` — UE `SBreadcrumbTrail`, UW4w6)
 
@@ -61,10 +61,21 @@
 
 ### 26.8 제자리 이름 편집(`InlineEditableText` — UE `SInlineEditableTextBlock`, UW4w7)
 
-- 보통은 글자 레이블, 편집 중에는 한 줄 `EditableTextBox`(초점 받을 때 전체 선택, Esc 되돌림)로 바뀐다.
-- 편집 시작: F2(초점이 있을 때), 두 번 누르기(선택 질의가 없거나 참일 때), 이미 선택된 항목을 다시 누르고 0.5초(UE `DoubleSelectDelay`, 수동 시계로 시험 — 그 사이 두 번 누르기·끌기·Ctrl·Shift 누름이면 취소), `EnterEditingMode()`. 읽기 전용이면 시작하지 않는다. 포인터 capture가 있으면 시작하지 않는다(UE `HasAnyMouseCaptor`).
-- 끝: Enter = 검사(최대 길이·검사 콜백 — 오류면 상자 오류 표시이고 머문다) 뒤 확정. 초점 잃음 = 검사가 통과하면 확정, 아니면 취소(UE 422–437행 OnUserMovedFocus). Esc = 되돌린 뒤 취소. 확정·취소 모두 확정 콜백을 부른다(취소는 원래 글자 — UE와 같다). 편집 시작·끝 콜백.
-- 시험: 세 진입 방식(지연 타이머 포함)·읽기 전용·확정·검사 오류·초점 잃음 확정·Esc 취소·콜백 순서.
+- 보통은 글자 레이블(세로 가운데), 편집 중에는 한 줄 `EditableTextBox`(초점 받을 때 전체 선택)로 바뀐다. 편집기의 Esc 되돌림은 끄고 Esc를 이 요소가 받는다(UE는 Esc가 초점을 지워 `OnCleared` 확정이 된다 — 한 번에 취소).
+- 선택 질의(`isSelected`)를 묶으면 선택을 행이 관리한다 — 이 요소는 초점을 받지 않는다(UE `SupportsKeyboardFocus`). 행은 F2 명령에서 `EnterEditingMode(user)`를 부른다.
+- 편집 시작(UE 306–386행):
+  - F2: 이 요소에 초점이 있을 때.
+  - 선택 질의가 있으면: 누름 전에 이미 선택된 항목을 다시 누르고 0.5초(UE `DoubleSelectDelay` 기본 0.5 — `Application::StartTimer`, 수동 시계로 시험). 누름 순간 Ctrl·Shift가 눌려 있으면 예약하지 않는다(다중 선택). 그 사이 두 번 누르기와 끌기(5 px 넘게 움직임 — UE `OnDragOver`)는 예약을 취소한다. 누름은 처리하지 않아 행 선택·끌기가 이어진다. 자식이 먼저 받으므로 질의는 행 선택 전 상태다.
+  - 선택 질의가 없으면: 초점이 있을 때 누르기(처음 누름은 처리하지 않아 Application이 초점을 준다 — 두 번째 누름이 시작).
+  - 지연이 0이면 위 지연 대신 두 번 누르기(선택 질의가 참이거나, 없으면 초점이 있을 때). 지연이 있으면 두 번 누르기로 시작하지 않는다(UE와 같다 — Outliner·Content Browser의 두 번 누르기는 포커스·열기다).
+  - `EnterEditingMode(user)`. 읽기 전용이거나 어떤 포인터 capture가 있으면 시작하지 않는다(UE `HasAnyMouseCaptor` — `Application::HasAnyPointerCapture` 추가). 시작할 때 앞 초점을 기억하고 상자로 옮기며, 시작 글자도 검사한다(UE가 `OnTextChanged`를 다시 부른다).
+- 끝(UE 419–470행):
+  - Enter: 검사(최대 길이 코드 포인트 수 — UE 문구 "This text is too long. It uses {0} characters of {1} allowed.", 검사 콜백) — 실패하면 상자 오류이고 머문다. 통과하면 끝낸 뒤 확정 콜백(새 글자, Enter).
+  - 초점 잃음: 통과하면 확정(새 글자, FocusLost), 아니면 취소하고 확정 콜백(원래 글자, FocusLost).
+  - Esc: 취소하고 확정 콜백(원래 글자, `TextCommitReason::Cleared` — UE `OnCleared`, 이 값을 추가하고 Widget 층 미러도 늘린다. 편집기 자체는 보내지 않는다).
+  - 바뀜마다 검사해 오류를 바로 보이고 지운다. 끝나면 오류를 지운다. Enter·Esc로 끝나 초점이 아직 상자에 있으면 앞 초점으로 되돌린다(없거나 못 받으면 비우고 로그). 초점 잃음으로 끝나면 되돌리지 않는다.
+  - 원래 글자(`GetText`)는 확정 콜백이 `SetText`로 바꿀 때만 바뀐다(UE `Text` 속성 — 모델이 이름을 정하고, 이름 바꾸기를 거절하면 부르지 않는다). 편집 시작·끝 콜백이 있고 순서는 시작 → 끝 → 확정이다. `ExitEditingMode`·`CancelEditMode`는 확정 콜백 없이 끝낸다.
+- 시험: F2 진입·초점 상자·전체 선택, 검사 콜백·최대 길이 오류에 머묾, 확정 순서(E·X·C)·초점 복원, 거절하면 원래 글자, 읽기 전용, 초점 잃음 확정·취소, Esc Cleared, 초점 있을 때 누르기, 선택된 다시 누르기 지연(0.49 → 없음, 0.51 → 시작), 두 번 누르기·끌기·Ctrl 취소, 지연 0의 두 번 누르기.
 
 ### 26.9 지점 메뉴(UW4w8)
 
