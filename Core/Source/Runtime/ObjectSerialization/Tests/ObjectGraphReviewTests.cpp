@@ -39,8 +39,8 @@ Result<TypeRegistrationToken> RegisterHolder(TypeRegistry& types) noexcept {
                                    {ValueKind::ObjectReference, GeneratedType<Base>::Id()}}};
     const RuntimeFieldOps accessors[] = {
         {HolderEdge,
-         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle owner,
-            FieldValue& output) noexcept {
+         [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle owner, FieldValue& output) noexcept {
              return detail::ReadGeneratedField<BaseHolder>(registry, access, owner,
                                                            &BaseHolder::edge, output);
          },
@@ -49,7 +49,7 @@ Result<TypeRegistrationToken> RegisterHolder(TypeRegistry& types) noexcept {
              return detail::WriteGeneratedField<BaseHolder>(registry, access, owner,
                                                             &BaseHolder::edge, input);
          },
-         [](ConstructionContext& transaction, ObjectHandle owner,
+         [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle owner,
             const FieldValue& input) noexcept {
              return detail::WriteGeneratedStagedField<BaseHolder>(transaction, owner,
                                                                   &BaseHolder::edge, input);

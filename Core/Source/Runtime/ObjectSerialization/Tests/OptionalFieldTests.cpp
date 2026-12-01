@@ -48,10 +48,10 @@ TEST(OptionalField_FieldValueKindIsInnerAndPresentTracksSet) {
             // 단일 값 Optional도 경로 thunk를 싣는다(리플렉션 B9i3c0 — staged·Detach·Attach용).
             REQUIRE(count && count->read && count->write && count->writeStaged && count->path);
             FieldValue read(values);
-            REQUIRE(count->read(objects, access, handle, read));
+            REQUIRE(count->Read(objects, access, handle, read));
             CHECK(read.kind == ValueKind::UInt32 && !read.present);
             REQUIRE(count->write(objects, access, handle, U32Value(values, 5)));
-            REQUIRE(count->read(objects, access, handle, read));
+            REQUIRE(count->Read(objects, access, handle, read));
             CHECK(read.kind == ValueKind::UInt32 && read.present && read.unsignedInteger == 5);
             CHECK(ErrorOf(count->write(objects, access, handle,
                                        U32Value(values, uint64{1} << 40))) == ErrorCode::Overflow);
@@ -62,13 +62,13 @@ TEST(OptionalField_FieldValueKindIsInnerAndPresentTracksSet) {
                 CHECK(value.count.HasValue() && *value.count == 5u);
             });
             REQUIRE(count->write(objects, access, handle, U32Value(values, 99, false)));
-            REQUIRE(count->read(objects, access, handle, read));
+            REQUIRE(count->Read(objects, access, handle, read));
             CHECK(!read.present);
 
             // 생성자가 set으로 만든 값도 unset으로 되돌린다.
             const RuntimeFieldOps* preset = FindOps(lease.Value(), HolderField("preset"));
             REQUIRE(preset);
-            REQUIRE(preset->read(objects, access, handle, read));
+            REQUIRE(preset->Read(objects, access, handle, read));
             CHECK(read.present && read.unsignedInteger == 7);
             REQUIRE(preset->write(objects, access, handle, U32Value(values, 0, false)));
             With(objects, handle,
@@ -85,18 +85,18 @@ TEST(OptionalField_FieldValueKindIsInnerAndPresentTracksSet) {
                 CHECK(&value.text->GetAllocator() == &objects.ObjectAllocator());
             });
             REQUIRE(text->write(objects, access, handle, TextValue(values, "second")));
-            REQUIRE(text->read(objects, access, handle, read));
+            REQUIRE(text->Read(objects, access, handle, read));
             CHECK(read.kind == ValueKind::Utf8String && read.present &&
                   read.string.View() == "second");
             REQUIRE(text->write(objects, access, handle, TextValue(values, {}, false)));
-            REQUIRE(text->read(objects, access, handle, read));
+            REQUIRE(text->Read(objects, access, handle, read));
             CHECK(!read.present && read.string.View() == "");
 
             // enum: unset 읽기는 type만 싣는다. 미선언 값은 InvalidArgument, unset 쓰기는 ID를 보지
             // 않는다.
             const RuntimeFieldOps* mode = FindOps(lease.Value(), HolderField("mode"));
             REQUIRE(mode);
-            REQUIRE(mode->read(objects, access, handle, read));
+            REQUIRE(mode->Read(objects, access, handle, read));
             CHECK(read.kind == ValueKind::Enum && !read.present &&
                   read.type == TypeIdOf<OptionalMode>());
             FieldValue enumValue(values);
@@ -316,14 +316,14 @@ TEST(OptionalField_StagedWritesCheckNamesAndUseObjectAllocator) {
             FieldValue token(values);
             token.kind = ValueKind::Name;
             token.name = stranger.Value();
-            CHECK(ErrorOf(name->writeStaged(transaction, created.Value(), token)) ==
+            CHECK(ErrorOf(name->WriteStaged(transaction, created.Value(), token)) ==
                   ErrorCode::WrongContext);
             token.present = false;
-            REQUIRE(name->writeStaged(transaction, created.Value(), token));
+            REQUIRE(name->WriteStaged(transaction, created.Value(), token));
             token.present = true;
             token.name = own.Value();
-            REQUIRE(name->writeStaged(transaction, created.Value(), token));
-            REQUIRE(text->writeStaged(transaction, created.Value(), TextValue(values, "staged")));
+            REQUIRE(name->WriteStaged(transaction, created.Value(), token));
+            REQUIRE(text->WriteStaged(transaction, created.Value(), TextValue(values, "staged")));
             auto staged = transaction.Get<OptionalHolder>(created.Value());
             REQUIRE(staged);
             CHECK(staged.Value()->name.HasValue() && *staged.Value()->name == own.Value());
@@ -488,7 +488,8 @@ template <auto Member>
 RuntimeFieldOps ManualOps(Guid id) noexcept {
     RuntimeFieldOps ops;
     ops.fieldId = id;
-    ops.read = [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
+    ops.read = [](const RuntimeFieldOps&, ObjectRegistry& registry,
+                  const ObjectAccessContext& access, ObjectHandle object,
                   FieldValue& out) noexcept {
         return detail::ReadGeneratedField<ManualOptional>(registry, access, object, Member, out);
     };
@@ -498,8 +499,8 @@ RuntimeFieldOps ManualOps(Guid id) noexcept {
         return detail::WriteGeneratedField<ManualOptional>(registry, access, object, Member, value);
     };
 
-    ops.writeStaged = [](ConstructionContext& construction, ObjectHandle object,
-                         const FieldValue& value) noexcept {
+    ops.writeStaged = [](const RuntimeFieldOps&, ConstructionContext& construction,
+                         ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedStagedField<ManualOptional>(construction, object, Member,
                                                                  value);
     };

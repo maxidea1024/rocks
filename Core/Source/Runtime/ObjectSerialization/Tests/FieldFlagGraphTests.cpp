@@ -136,13 +136,12 @@ TEST(FieldFlagGraph_SchemaCarriesFlagsAndRegistryRejectsRequiredDuplicate) {
             field.value = ValueType{ValueKind::SoftObjectReference, {}};
             RuntimeFieldOps ops;
             ops.fieldId = field.id;
-            ops.read = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-                          FieldValue&) noexcept { return Result<void>::Success(); };
+            ops.read = [](const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&,
+                          ObjectHandle, FieldValue&) noexcept { return Result<void>::Success(); };
             ops.write = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
                            const FieldValue&) noexcept { return Result<void>::Success(); };
-            ops.writeStaged = [](ConstructionContext&, ObjectHandle, const FieldValue&) noexcept {
-                return Result<void>::Success();
-            };
+            ops.writeStaged = [](const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
+                                 const FieldValue&) noexcept { return Result<void>::Success(); };
             auto typeOps = MakeRuntimeTypeOps<FlagSaveAtom>();
             typeOps.fields = Span<const RuntimeFieldOps>(&ops, 1);
             auto token = types.Register(

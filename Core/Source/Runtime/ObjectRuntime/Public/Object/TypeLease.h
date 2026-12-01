@@ -261,6 +261,11 @@ public:
     const RuntimeFieldOps* FieldOps(usize schemaIndex) const& noexcept;
     const RuntimeFieldOps* FieldOps(usize schemaIndex) const&& = delete;
 
+    // Class lease에서 schemaIndex 필드가 객체 밖 필드인지다(Docs/Design/ExternalFieldStorage.ko.md
+    // XF-D1 — 함수표의 external이 있는 필드). 함수표 없는 필드는 false다. Class가 아니거나 범위
+    // 밖이면 Fatal이다.
+    bool IsExternalField(usize schemaIndex) const noexcept;
+
     // Class lease에서 schemaIndex 필드의 이벤트 연산표다(FieldKind::Event 필드 — Docs/Design/
     // EventReflection.ko.md ED16). 이벤트 필드가 아니면 nullptr이다. 반환 포인터는 이 lease 수명
     // 동안 유효하다. Class가 아닌 lease·빈 lease·범위 밖 index는 Fatal이다.
@@ -316,8 +321,9 @@ public:
     bool IsA(TypeId expected) const noexcept;
 
     // 두 클래스 레코드의 엔진 부분이 같은지다(Docs/Design/TypeRevision.ko.md TR-D5 — 같은 객체
-    // 저장소를 두 schema로 읽어도 되는가): 크기·정렬·native 타입, 필드 표(ID·종류·값 형식·flag),
-    // 선언 subobject 표, interface 구현 표, WorldOnly·Abstract flag와 Within. 빈 lease는 Fatal이다.
+    // 저장소를 두 schema로 읽어도 되는가): 크기·정렬·native 타입, 객체 안 필드 표(FieldId로 짝지은
+    // ID·종류·값 형식·flag — 객체 밖 필드는 비교하지 않는다, ExternalFieldStorage XF-D9), 선언
+    // subobject 표, interface 구현 표, WorldOnly·Abstract flag와 Within. 빈 lease는 Fatal이다.
     bool HasSameObjectLayout(const TypeLease& other) const noexcept;
 
     // 이 레코드의 revision 번호다(첫 등록 1 — Docs/Design/TypeRevision.ko.md TR-D1). 빈 lease는

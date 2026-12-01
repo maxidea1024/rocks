@@ -69,7 +69,7 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
         ConstructionContext construction(objects, objects.OwnerAccess());
         auto staged = construction.Create<PropertyNode>(GeneratedType<PropertyNode>::Id());
         REQUIRE(staged);
-        REQUIRE(Property(lease.Value(), 0x31).writeStaged(construction, staged.Value(), value));
+        REQUIRE(Property(lease.Value(), 0x31).WriteStaged(construction, staged.Value(), value));
         auto root = construction.Commit();
         REQUIRE(root);
         value.signedInteger = 456;
@@ -81,7 +81,7 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
                   .Error() == ErrorCode::WrongContext);
         FieldValue output(allocator);
         REQUIRE(Property(lease.Value(), 0x31)
-                    .read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
+                    .Read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
         CHECK(output.signedInteger == 123);
         auto saved =
             SaveObjectGraph(allocator, objects, objects.OwnerAccess(), root.Value().Handle());
@@ -91,7 +91,7 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
                                       {saved.Value().Data(), saved.Value().Size()});
         REQUIRE(loaded);
         REQUIRE(Property(lease.Value(), 0x31)
-                    .read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
+                    .Read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
         CHECK(output.signedInteger == 123);
     }
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -157,10 +157,10 @@ TEST(ReflectionTransientReferenceTracesButIsNotSavedAndDefaultsSurviveLoad) {
               1); // 저장 도달성에서는 transient-only 자식이 제외된다.
         FieldValue output(allocator);
         REQUIRE(Property(lease.Value(), 0x41)
-                    .read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
+                    .Read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
         CHECK(output.reference.IsNull());
         REQUIRE(Property(lease.Value(), 0x43)
-                    .read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
+                    .Read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
         CHECK(output.signedInteger == 73);
         value.kind = ValueKind::ObjectReference;
         value.reference = {};
@@ -289,7 +289,7 @@ TEST(ReflectionAutomaticIdentityProvidesPrivateFieldOperations) {
         REQUIRE(lease);
         FieldValue value(allocator);
         REQUIRE(Property(lease.Value(), 0x51)
-                    .read(objects, objects.OwnerAccess(), created.Value().Handle(), value));
+                    .Read(objects, objects.OwnerAccess(), created.Value().Handle(), value));
         CHECK(value.kind == ValueKind::Int32);
         CHECK(value.signedInteger == 41);
         value.signedInteger = 92;

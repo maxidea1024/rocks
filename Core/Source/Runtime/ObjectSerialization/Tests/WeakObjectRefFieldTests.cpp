@@ -122,7 +122,7 @@ TEST(WeakObjectRefField_WritesCheckLiveTargetAndExpectedType) {
             peer.Reset();
             REQUIRE(objects.Collect(access));
             FieldValue stale(allocator);
-            REQUIRE(targetOps->read(objects, access, handle, stale));
+            REQUIRE(targetOps->Read(objects, access, handle, stale));
             CHECK(stale.kind == ValueKind::WeakObjectReference && stale.reference == peerHandle);
         }
 
@@ -159,18 +159,18 @@ TEST(WeakObjectRefField_StagedWritesAcceptTransactionObjects) {
             auto owner = construction.Create<WeakHolder>(TypeIdOf<WeakHolder>());
             auto sibling = construction.Create<WeakHolder>(TypeIdOf<WeakHolder>());
             REQUIRE(owner && sibling);
-            CHECK(ErrorOf(targetOps->writeStaged(construction, owner.Value(),
+            CHECK(ErrorOf(targetOps->WriteStaged(construction, owner.Value(),
                                                  WeakValue(allocator, other.Handle()))) ==
                   ErrorCode::TypeMismatch);
-            CHECK(ErrorOf(targetOps->writeStaged(construction, owner.Value(),
+            CHECK(ErrorOf(targetOps->WriteStaged(construction, owner.Value(),
                                                  WeakValue(allocator, doomed.Handle()))) ==
                   ErrorCode::StaleHandle);
-            CHECK(ErrorOf(targetOps->writeStaged(construction, owner.Value(),
+            CHECK(ErrorOf(targetOps->WriteStaged(construction, owner.Value(),
                                                  WeakValue(allocator, stranger.Handle()))) ==
                   ErrorCode::WrongContext);
-            REQUIRE(targetOps->writeStaged(construction, owner.Value(),
+            REQUIRE(targetOps->WriteStaged(construction, owner.Value(),
                                            WeakValue(allocator, sibling.Value())));
-            REQUIRE(anyOps->writeStaged(construction, owner.Value(),
+            REQUIRE(anyOps->WriteStaged(construction, owner.Value(),
                                         WeakValue(allocator, live.Handle())));
             const ObjectHandle roots[] = {owner.Value(), sibling.Value()};
             RootRef<Object> held[2];

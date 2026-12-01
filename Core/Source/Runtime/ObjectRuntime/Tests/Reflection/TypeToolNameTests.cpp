@@ -204,13 +204,12 @@ TEST(TypeToolName_ClassReferenceFieldRegistration) {
     const TypeId owner{0x54544e, 0x21};
     RuntimeFieldOps fieldOps;
     fieldOps.fieldId = field.id;
-    fieldOps.read = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-                       FieldValue&) noexcept { return Result<void>::Success(); };
+    fieldOps.read = [](const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&,
+                       ObjectHandle, FieldValue&) noexcept { return Result<void>::Success(); };
     fieldOps.write = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
                         const FieldValue&) noexcept { return Result<void>::Success(); };
-    fieldOps.writeStaged = [](ConstructionContext&, ObjectHandle, const FieldValue&) noexcept {
-        return Result<void>::Success();
-    };
+    fieldOps.writeStaged = [](const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
+                              const FieldValue&) noexcept { return Result<void>::Success(); };
 
     auto typeOps = [&fieldOps] {
         auto ops = MakeRuntimeTypeOps<Holder>();
