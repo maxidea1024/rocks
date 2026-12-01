@@ -128,11 +128,13 @@ struct EditOutcome {
     ErrorCode firstError = ErrorCode::None;
 };
 
-// 객체 하나의 쓰기 콜백이다(경로 쓰기·대입 묶음 게시·되돌리기 — 무엇이든).
+// 객체 하나의 쓰기 콜백이다(경로 쓰기·대입 묶음 게시·되돌리기 — 무엇이든). objectIndex는 요청
+// objects의 색인이다(같은 값으로 빠진 객체가 있어도 EditDiffersFunction과 같은 색인 — Interactive는
+// Begin 요청의 색인).
 using EditWriteFunction = EditWrite (*)(void* user, ObjectHandle object,
                                         uint32 objectIndex) noexcept;
 // 객체 하나가 편집으로 바뀌는지다(거짓이면 그 객체를 편집에서 뺀다 — UE도 값이 다른 객체만
-// Pre·Post를 부른다). 판정할 수 없으면 참이다.
+// Pre·Post를 부른다). 판정할 수 없으면 참이다. objectIndex는 요청 objects의 색인이다.
 using EditDiffersFunction = bool (*)(void* user, ObjectHandle object, uint32 objectIndex) noexcept;
 
 // 다중 선택 편집 하나를 한다(Docs/Design/ChangeNotification.ko.md CN-D19 순서): (0) differs가
@@ -155,8 +157,9 @@ ROCKS_OBJECTRUNTIME_API Result<EditOutcome>
 EditObjects(ObjectRegistry& registry, const ObjectAccessContext& access, const EditRequest& request,
             EditWriteFunction write, void* user, EditDiffersFunction differs = nullptr) noexcept;
 
-// 항목 하나(path)를 value로 쓰는 편집이다(PathWrite — setter 경유, CN-D14). 지금 값(경로 읽기 —
-// getter 값)이 value와 같은 객체는 뺀다. 오류·결과는 EditObjects와 같다.
+// 항목 하나(path)를 value로 쓰는 편집이다(PathWrite — setter 경유, CN-D14). 지금 값이 value와 같은
+// 객체는 뺀다(EditValueDiffers — getter 필드는 getter 값과 메모리 값 둘 다). 오류·결과는
+// EditObjects와 같다.
 //
 // 사용 예(Inspector가 선택한 액터들의 health를 바꾼다):
 //   auto edited = EditField(registry, access, selected, healthPath, value,
@@ -226,6 +229,15 @@ private:
 
     State* state_ = nullptr;
 };
+
+// 객체의 path 값이 value와 다른지다(편집의 같은 값 판정 — EditField·클래스 기본값 되돌리기,
+// Docs/Design/ChangeNotification.ko.md CN-D19 (0)): 경로 읽기 값(getter 필드면 getter 값)과
+// SameFieldValue로 비교하고, 최상위 필드에 getter가 있으면 메모리 값도 같아야 같다(CN-D25 —
+// setter의 같은 값과 같은 기준). 읽기 실패는 다름이다(판정할 수 없으면 쓴다).
+ROCKS_OBJECTRUNTIME_API bool EditValueDiffers(ObjectRegistry& registry,
+                                              const ObjectAccessContext& access,
+                                              ObjectHandle object, PropertyPath path,
+                                              const FieldValue& value) noexcept;
 
 // undo 기록 하나다(객체 하나 — Docs/Design/ChangeNotification.ko.md CN-D28). fields는 최상위
 // FieldId 목록(한 대상 안에서 서로 달라야 한다), values는 fields와 같은 순서·길이의 상자

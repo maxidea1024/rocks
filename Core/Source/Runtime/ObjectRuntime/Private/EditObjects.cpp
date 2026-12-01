@@ -123,6 +123,8 @@ struct EditRun {
     Span<const EditItem> items;
     EditOrigin origin;
     Span<const ObjectHandle> objects;
+    // objects[i]의 원래 요청 색인이다(쓰기 콜백의 objectIndex — 같은 값 판정과 같은 색인).
+    Span<const uint32> requests;
     EditObservers* observers = nullptr;
     uint64 limit = 0;
 
@@ -335,7 +337,7 @@ EditOutcome WriteAndAfter(const EditRun& run, EditChangeKind kind, EditWriteFunc
             continue;
         }
 
-        const EditWrite written = write(user, run.objects[index], index);
+        const EditWrite written = write(user, run.objects[index], run.requests[index]);
         result.write = written.state;
         result.changed = written.changed;
         result.result = written.error;
@@ -365,9 +367,10 @@ bool ValidRequest(const EditRequest& request) noexcept {
     return true;
 }
 
-// (0) differs가 거짓인 객체를 뺀다.
+// (0) differs가 거짓인 객체를 뺀다(남은 객체의 원래 요청 색인을 indices에 둔다).
 Result<void> FilterObjects(const EditRequest& request, EditDiffersFunction differs, void* user,
-                           Array<ObjectHandle>& out, uint32& unchanged) noexcept {
+                           Array<ObjectHandle>& out, Array<uint32>& indices,
+                           uint32& unchanged) noexcept {
     unchanged = 0;
     for (uint32 index = 0; index < request.objects.Size(); ++index) {
         if (differs && !differs(user, request.objects[index], index)) {
@@ -376,6 +379,10 @@ Result<void> FilterObjects(const EditRequest& request, EditDiffersFunction diffe
         }
 
         if (auto pushed = out.TryPushBack(request.objects[index]); !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = indices.TryPushBack(index); !pushed) {
             return pushed;
         }
     }
@@ -549,12 +556,7 @@ struct FieldEdit {
 
 bool FieldDiffers(void* user, ObjectHandle object, uint32) noexcept {
     auto& edit = *static_cast<FieldEdit*>(user);
-    FieldValue current(edit.value.GetAllocator());
-    if (!PathRead(edit.registry, edit.access, object, edit.path, current)) {
-        return true;
-    }
-
-    return !SameFieldValue(current, edit.value);
+    return EditValueDiffers(edit.registry, edit.access, object, edit.path, edit.value);
 }
 
 EditWrite FieldWrite(void* user, ObjectHandle object, uint32) noexcept {
@@ -581,8 +583,10 @@ Result<EditOutcome> EditObjects(ObjectRegistry& registry, const ObjectAccessCont
     }
 
     Array<ObjectHandle> objects(registry.ObjectAllocator());
+    Array<uint32> requests(registry.ObjectAllocator());
     uint32 unchanged = 0;
-    if (auto filtered = FilterObjects(request, differs, user, objects, unchanged); !filtered) {
+    if (auto filtered = FilterObjects(request, differs, user, objects, requests, unchanged);
+        !filtered) {
         return Result<EditOutcome>::Failure(filtered.Error());
     }
 
@@ -593,13 +597,9 @@ Result<EditOutcome> EditObjects(ObjectRegistry& registry, const ObjectAccessCont
     }
 
     EditObservers* observers = registry.GetEditObservers();
-    const EditRun run{registry,
-                      access,
-                      request.items,
-                      request.origin,
-                      objects.View(),
-                      observers,
-                      EditDispatch::Limit(observers)};
+    const EditRun run{
+        registry,       access,          request.items, request.origin,
+        objects.View(), requests.View(), observers,     EditDispatch::Limit(observers)};
     if (auto allowed = run.CheckCanEdit(); !allowed) {
         return Result<EditOutcome>::Failure(allowed.Error());
     }
@@ -646,10 +646,10 @@ struct InteractiveEdit::State {
     State(ObjectRegistry& registry_, const ObjectAccessContext& access_,
           const EditRequest& request) noexcept
         : registry(registry_), access(access_), items(request.items), origin(request.origin),
-          objects(registry_.ObjectAllocator()), tops(registry_.ObjectAllocator()),
-          open(registry_.ObjectAllocator()), succeeded(registry_.ObjectAllocator()),
-          results(registry_.ObjectAllocator()), prepared(registry_.ObjectAllocator()),
-          boxPointers(registry_.ObjectAllocator()) {
+          objects(registry_.ObjectAllocator()), requests(registry_.ObjectAllocator()),
+          tops(registry_.ObjectAllocator()), open(registry_.ObjectAllocator()),
+          succeeded(registry_.ObjectAllocator()), results(registry_.ObjectAllocator()),
+          prepared(registry_.ObjectAllocator()), boxPointers(registry_.ObjectAllocator()) {
     }
 
     ~State() {
@@ -667,7 +667,8 @@ struct InteractiveEdit::State {
     }
 
     EditRun Run() const noexcept {
-        return EditRun{registry, access, items, origin, objects.View(), observers, limit};
+        return EditRun{registry,       access,          items,     origin,
+                       objects.View(), requests.View(), observers, limit};
     }
 
     // 진행 중 표시를 내린다(한 번만).
@@ -683,6 +684,8 @@ struct InteractiveEdit::State {
     Span<const EditItem> items;
     EditOrigin origin;
     Array<ObjectHandle> objects;
+    // objects[i]의 Begin 요청 색인이다(갱신·Commit 쓰기 콜백의 objectIndex).
+    Array<uint32> requests;
     Array<Guid> tops;
     Array<uint32> open;
     Array<uint32> succeeded;
@@ -835,7 +838,8 @@ Result<InteractiveEdit> InteractiveEdit::Begin(ObjectRegistry& registry,
     InteractiveEdit edit(::new (memory.Value()) State(registry, access, request));
     State& state = *edit.state_;
     uint32 unchanged = 0;
-    if (auto filtered = FilterObjects(request, differs, user, state.objects, unchanged);
+    if (auto filtered =
+            FilterObjects(request, differs, user, state.objects, state.requests, unchanged);
         !filtered) {
         return Result<InteractiveEdit>::Failure(filtered.Error());
     }
@@ -1029,6 +1033,36 @@ Result<void> CaptureUndoValue(ObjectRegistry& registry, const ObjectAccessContex
     // hook 없음). 대입 묶음 같은 다른 붙이기에 넘기지 않는다.
     detail::PathRunner::MarkRestore(out);
     return Result<void>::Success();
+}
+
+bool EditValueDiffers(ObjectRegistry& registry, const ObjectAccessContext& access,
+                      ObjectHandle object, PropertyPath path, const FieldValue& value) noexcept {
+    FieldValue current(registry.ObjectAllocator());
+    if (!PathRead(registry, access, object, path, current) || !SameFieldValue(current, value)) {
+        return true;
+    }
+
+    // getter 필드면 메모리 값도 같아야 같다(CN-D25 — setter의 같은 값은 메모리·getter 둘 다).
+    auto lease = registry.AcquireType(access, object);
+    if (!lease || path.steps.IsEmpty()) {
+        return true;
+    }
+
+    const usize position = lease.Value().FieldIndex(path.steps[0].fieldId);
+    const RuntimeFieldOps* ops =
+        position != TypeLease::NoField ? lease.Value().FieldOps(position) : nullptr;
+    if (!ops || !ops->getter) {
+        return false;
+    }
+
+    DetachedValue box(registry.ObjectAllocator());
+    if (!CaptureUndoValue(registry, access, object, path.steps[0].fieldId, box)) {
+        return true;
+    }
+
+    FieldValue memory(registry.ObjectAllocator());
+    return !PathRead(registry, access, PathTarget::Value(box), path, memory) ||
+           !SameFieldValue(memory, value);
 }
 
 namespace {

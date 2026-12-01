@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetClock.h>
@@ -264,11 +265,21 @@ public:
     // 바꾸지 않는다), Reset과 대입의 단위 겹침 InvalidArgument, 되돌리기 적용 중 자원 오류(일부만
     // 되돌아간 채 저장하지 않는다), 게시의 오류, EditorPackageSet::Save의 오류(바뀐 값은 집합에
     // 남는다), 할당 실패.
+    //
+    // 편집 통지(Docs/Design/ChangeNotification.ko.md CN-D29): 사전 단계(해석·계획·검증·override
+    // 예약)가 끝난 뒤 대입은 EditObjects 편집 하나다(origin Tool, 항목은 대입마다 — Reset
+    // Committed | ResetToDefault·Set·Unset Committed·Erase ElementRemoved). 쓰기 콜백이 되돌리기·
+    // 게시·override·원본 재구성·설정 정규화까지 하고 저장은 편집 뒤다. 편집의 CanEdit 거부
+    // Unsupported·BeforeEdit 오류·Busy(같은 Registry의 진행 중 Interactive 포함)는 아무것도 바꾸지
+    // 않는다. 대입이 없는 명령은 편집 없이 재구성·정규화·저장이다. 에셋 편집이라 에디터 데이터
+    // 빌드만 있다.
+#if ROCKS_WITH_EDITOR_DATA
     Result<void> Set(const AssetDatabaseLock& lock, StringView target,
                      Span<const reflection_text::TextAssignment> assignments, bool force,
                      reflection_text::TextDiagnostics& diagnostics,
                      Array<EditorWarning>* warnings = nullptr,
                      AssetDiagnostic* failure = nullptr) noexcept;
+#endif
 
     // asset-info <path|AssetId>: 대상을 열어 대표 에셋의 값을 out 뒤에 쓴다(options — 줄·JSON,
     // Edit·Report). 참조는 논리 경로로 쓴다. 잠금을 잡지 않는다.
