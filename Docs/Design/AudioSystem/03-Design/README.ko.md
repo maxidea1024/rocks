@@ -51,3 +51,4 @@
 - [3.47 AU7g — 버스 효과 DSP·효과 체인(개정 60)](03.47-Au7gEffects.ko.md)
 - [3.48 AU7h — 리버브(개정 66)](03.48-Au7hReverb.ko.md)
 - [3.49 AU8a — 진단(개정 71)](03.49-Au8Diagnostics.ko.md)
+- [3.50 AU9 — 다채널·장치 수명·품질·측정(개정 73)](03.50-Au9DevicesAndChannels.ko.md)
