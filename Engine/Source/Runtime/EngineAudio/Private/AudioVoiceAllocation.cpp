@@ -272,12 +272,12 @@ void AudioDeviceContext::AssignVoices(ControlBatch& batch, uint64 now) noexcept 
                });
 
     // 상한 밖을 먼저 처리한다(Deferred voice를 바로 놓아 자리 안 재생의 voice 여유를 늘린다).
-    for (usize rank = maxActiveVoices_; rank < candidates_.Size(); ++rank) {
+    for (usize rank = activeVoiceLimit_; rank < candidates_.Size(); ++rank) {
         DropVoice(candidates_[rank].slot, batch, now);
     }
 
     const usize inside =
-        candidates_.Size() < maxActiveVoices_ ? candidates_.Size() : maxActiveVoices_;
+        candidates_.Size() < activeVoiceLimit_ ? candidates_.Size() : activeVoiceLimit_;
     for (usize rank = 0; rank < inside; ++rank) {
         const uint32 slot = candidates_[rank].slot;
         // 자리를 받았는데 voice가 없으면 시작한다. 실패한 자리를 다음 순위가 받지 않는다(UE).

@@ -362,9 +362,11 @@ Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
 Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const noexcept {
     const AudioControlStats& stats = lastControlStats_;
     (void)out.TryAppendFormat(
-        "audio voices active={} stopping={} voiceless={} virtual={} releasing={} clips={}\n",
-        stats.activeVoices, stats.stoppingVoices, stats.voicelessPlaybacks, stats.virtualPlaybacks,
-        stats.releasingVoices, stats.registeredClips);
+        "audio voices active={} limit={} stopping={} voiceless={} virtual={} releasing={} "
+        "clips={}\n",
+        stats.activeVoices, stats.effectiveVoiceLimit, stats.stoppingVoices,
+        stats.voicelessPlaybacks, stats.virtualPlaybacks, stats.releasingVoices,
+        stats.registeredClips);
     (void)out.TryAppendFormat(
         "audio streams={} wideStreams={} buses={} effects={} draining={} reverbSends={} "
         "reverbWet={} zone={}\n",

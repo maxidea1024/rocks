@@ -118,6 +118,7 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
     }
 
     maxActiveVoices_ = maxActiveVoices;
+    activeVoiceLimit_ = maxActiveVoices;
     return Result<void>::Success();
 }
 
@@ -129,6 +130,12 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     focusInitializeOnFirstUpdate_ = batch.focusInitializeOnFirstUpdate;
     occlusion_ = batch.occlusion;
     userVolume_ = batch.userVolume;
+    // 실효 voice 상한이다(3.50.9절 — 0은 정하지 않은 묶음(Drain)이라 이전 상한을 둔다). 내리면 다음
+    // 배정에서 넘친 재생이 상한 밖 처리를 받는다(UE와 같다).
+    if (batch.voiceLimit != 0) {
+        activeVoiceLimit_ =
+            batch.voiceLimit > maxActiveVoices_ ? maxActiveVoices_ : batch.voiceLimit;
+    }
     ApplySnapshots(batch);
     ApplyBusSettings(batch);
     reverbMultichannel_ = batch.reverbMultichannel;
@@ -345,6 +352,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
 
 AudioControlStats AudioDeviceContext::StatsWithoutStreams() const noexcept {
     AudioControlStats stats = stats_;
+    stats.effectiveVoiceLimit = activeVoiceLimit_;
     stats.activeVoices = 0;
     stats.stoppingVoices = static_cast<uint32>(detached_.Size());
     stats.voicelessPlaybacks = 0;

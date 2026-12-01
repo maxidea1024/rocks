@@ -73,6 +73,26 @@ constinit cvar::BootCVar<int32> ReverbQuadVar =
               "quad with the rear pair flipped. Fixed after startup.")
         .Range(0, 2);
 
+// 실행 중 voice 상한(3.50.9절 AU9c — UE au.SetAudioChannelScaleCount·SetMaxChannelsScaled를 한
+// 값으로, au.SetAudioChannelCount)과 품질 묶음이다.
+constinit cvar::CVar<float> VoicesScaleVar =
+    cvar::Var("audio.voices.scale", 1.0f)
+        .Help("Scale of the active voice limit (0-1). The limit is at least one voice.")
+        .Range(0.0f, 1.0f);
+
+constinit cvar::CVar<int32> VoicesCountVar =
+    cvar::Var("audio.voices.count", int32{0})
+        .Help(
+            "Active voice limit override (0 uses audio.voices.max). Never above audio.voices.max.")
+        .Range(0, int32{MaxActiveVoicesSetting});
+
+constinit cvar::CVarGroup AudioQualityGroup = cvar::Group("quality.audio", 3)
+                                                  .Help("Audio scalability")
+                                                  .Level(0, {{VoicesScaleVar, 0.5f}})
+                                                  .Level(1, {{VoicesScaleVar, 0.75f}})
+                                                  .Level(2, {{VoicesScaleVar, 1.0f}})
+                                                  .Level(3, {{VoicesScaleVar, 1.0f}});
+
 // 장치 교체(3.50.8절): 멈춘 콜백 기준(UE au.OverrunTimeoutMSec)과 Null로 간 뒤 실 장치를 다시
 // 열어 보는 간격이다.
 constinit cvar::CVar<int32> DeviceStallMsVar =
@@ -251,15 +271,25 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     return context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
         MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, OutputChannelsVar,
-        DeviceStallMsVar, DeviceRetryMsVar, AudioDevicesCommand, AudioDeviceCommand,
-        AudioStatsCommand, AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand,
-        AudioCaptureCommand, AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar,
-        MaxVoicesVar, StreamRingFramesVar, StreamMaxStreamsVar, StreamWideStreamsVar,
-        StreamCacheKilobytesVar, StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar,
-        FocusInitializeOnFirstUpdateVar, MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar,
-        InterfaceVolumeVar, OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar,
-        VirtualEnabledVar, VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
+        DeviceStallMsVar, DeviceRetryMsVar, AudioDevicesCommand, AudioDeviceCommand, VoicesScaleVar,
+        VoicesCountVar, AudioQualityGroup, AudioStatsCommand, AudioPlaybacksCommand,
+        AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand, AudioStopCaptureCommand,
+        MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar, StreamRingFramesVar,
+        StreamMaxStreamsVar, StreamWideStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
+        ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar, MusicVolumeVar,
+        EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar, OcclusionCheckIntervalVar,
+        OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
+        VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar);
+}
+
+uint32 ComputeEffectiveVoiceLimit(uint32 maxVoices, int32 count, float scale) noexcept {
+    const uint32 ceiling = maxVoices < 1 ? 1u : maxVoices;
+    const float clampedScale = !(scale > 0.0f) ? 0.0f : (scale > 1.0f ? 1.0f : scale);
+    const uint32 base = count > 0 ? static_cast<uint32>(count) : ceiling;
+    // UE와 같은 버림이다.
+    const uint32 scaled = static_cast<uint32>(static_cast<float>(base) * clampedScale);
+    return scaled < 1 ? 1u : (scaled > ceiling ? ceiling : scaled);
 }
 
 } // namespace rocks

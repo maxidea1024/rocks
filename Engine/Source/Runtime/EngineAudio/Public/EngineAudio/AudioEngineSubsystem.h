@@ -621,6 +621,8 @@ private:
     Span<const float> CapturedSamples(usize count) const noexcept;
     Array<AudioBusMeterSample> busMeters_;
     bool busMetering_ = false;
+    // 연 때의 audio.voices.max다(실효 상한의 위 끝 — 3.50.9절).
+    uint32 maxVoices_ = 0;
     SharedPtr<AudioCaptureBuffer> capture_;
     bool captureStopRequested_ = false;
     // 장치 교체(3.50.8절): Null 복귀 재시도 시각이다.

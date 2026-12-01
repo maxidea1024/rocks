@@ -898,6 +898,8 @@ private:
     const audio::AudioDecoderTable* decoders_ = nullptr;
     SharedPtr<AudioChunkCache> chunkCache_;
     uint32 maxActiveVoices_ = 0;
+    // 지금 실효 상한이다(묶음의 voiceLimit — maxActiveVoices_ 이하, 3.50.9절).
+    uint32 activeVoiceLimit_ = 0;
     // 게임 재생 슬롯과 같은 색인이다(MaxPlaybacks).
     Array<Record> records_;
     // voice 색인 → 재생 슬롯 + 1(0 = 없음 — 분리 voice도 0이다).

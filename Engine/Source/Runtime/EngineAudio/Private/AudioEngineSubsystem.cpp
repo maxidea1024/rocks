@@ -15,6 +15,7 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <EngineAudio/AudioEngineSettings.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <ModuleLoader/HostServices.h>
 #include <Platform/Clock.h>
@@ -221,6 +222,7 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     }
 
     const uint32 maxVoices = static_cast<uint32>(voicesSetting < 1 ? 1 : voicesSetting);
+    maxVoices_ = maxVoices;
     audio::AudioMixerConfig mixerConfig;
     mixerConfig.sampleRate = sampleRate != 0 ? sampleRate : audio::DefaultMixSampleRate;
     mixerConfig.blockFrames = blockFrames;
@@ -480,6 +482,12 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
 
     current_->masterGain = MasterGainTarget(engine);
     current_->busMetering = busMetering_;
+    // 실효 voice 상한(3.50.9절): 설정 문맥이 없으면 audio.voices.max 그대로다.
+    current_->voiceLimit =
+        engine.Settings() != nullptr
+            ? ComputeEffectiveVoiceLimit(maxVoices_, engine_audio_detail::VoicesCountVar.Get(),
+                                         engine_audio_detail::VoicesScaleVar.Get())
+            : maxVoices_;
     if (device_ != nullptr) {
         UpdateAudioTraceCounters(lastControlStats_, device_->Mixer().CountersSnapshot(),
                                  device_->RingCountersSnapshot(), device_->Info().swaps);
