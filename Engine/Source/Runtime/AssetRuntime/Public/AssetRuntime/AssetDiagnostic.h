@@ -192,7 +192,10 @@ enum class AssetDiagnosticCode : uint16 {
     MaterialShaderJobsOverLimit,
     // 텍스처 빌드(AssetSystem 12.18 TP3): Downscale 값이 적용 조건(NoMipmaps·Texture2D)을 못 맞춰
     // 쓰지 않았다(DownscaleIgnored — 경고, detail = 이유: 1 mip 있음, 2 Texture2D 아님).
-    DownscaleIgnored
+    DownscaleIgnored,
+    // `/Engine` 패키지가 `/Game` 객체를 참조한다(오류 — 엔진 콘텐츠는 어느 프로젝트에도 들어가야
+    // 한다, AS 4.7절 5. asset = 저장 패키지, related = 참조 대상).
+    CrossMountReference
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

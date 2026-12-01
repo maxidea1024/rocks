@@ -231,6 +231,12 @@ public:
     // 공급자 없음 UnsupportedCapability, 집합 검사·공급 실패 DependencyFailed, 쿠킹 원천의 손상
     // (InvalidArgument)·읽기 오류, 팩 생성 오류(빠진 fallback 셰이더 NotFound). 실패는 Error 로그를
     // 남기고 Problem에 영어 설명을 둔다. 실패하면 만든 것을 Retire한다.
+    //
+    // 쿠킹 원천으로 열었으면 같은 형식의 Project 라이브러리(머티리얼 셰이더 묶음 — Docs/Design/
+    // Renderer 23.3절 RS0b1, RenderBase RR9)도 연다: 원천에 없으면(NotFound) Project 집합
+    // 없음(Warning 한 줄 — 머티리얼은 모두 대체로 간다), 손상·읽기 오류·집합 검사 실패는 위와 같은
+    // 실패다(엔진 라이브러리 손상과 같은 규칙 — 손상 쿠킹으로 실행하지 않는다). 공급자 경로는
+    // Project 집합이 없다(공급자는 엔진 셰이더만 — 런타임 머티리얼 컴파일 없음).
     Result<void> Open(graphics::Device& device, const EngineShaderHost& host) noexcept;
 
     // 팩 → 집합 순으로 Retire한다(5.5절 종료 4단계). lease가 남지 않았으면 집합 객체도
@@ -271,6 +277,14 @@ public:
         return slot_.Rejections();
     }
 
+    // Project 셰이더 집합(머티리얼 묶음 — FindMaterialEntry)이다(Ready이고 쿠킹 Project
+    // 라이브러리가 있을 때). 없으면 null이다. Retire까지 바뀌지 않는다. 파이프라인 캐시 lease는
+    // 엔진 집합과 같은 규칙이다(lease가 모두 풀린 뒤 파괴 — Retire 뒤 lease가 남으면 다음
+    // Open·파괴자가 회수 대기 목록에서 놓는다).
+    ShaderSet* ProjectShaders() noexcept {
+        return ready_ ? projectSlot_.Current() : nullptr;
+    }
+
     BuiltinResources& Builtins() noexcept {
         return builtins_;
     }
@@ -301,6 +315,9 @@ private:
     Allocator& allocator_;
     // 집합 교체 자리다(9.8절 — 첫 집합은 Install, 교체는 Propose·ApplyPending).
     ShaderSetSlot slot_;
+    // Project 셰이더 집합 자리다(교체 없음 — 쿠킹 라이브러리만, Install·Shutdown·CollectRetired로
+    // lease가 풀린 뒤에만 파괴한다).
+    ShaderSetSlot projectSlot_;
     BuiltinResources builtins_;
     // Open이 쓴 호스트(공급자 조회)와 revision: 지금 집합, 마지막으로 열어 본 revision.
     const EngineShaderHost* host_ = nullptr;

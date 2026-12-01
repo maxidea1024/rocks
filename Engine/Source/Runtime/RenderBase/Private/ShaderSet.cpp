@@ -349,13 +349,19 @@ Result<void> ShaderSet::Validate() noexcept {
 
 Result<uint32> ShaderSet::FindEntry(uint64 typeNameHash, shader::VertexInputTypeId vertexInputType,
                                     uint32 permutationId) const noexcept {
+    return FindMaterialEntry(0, typeNameHash, vertexInputType, permutationId);
+}
+
+Result<uint32> ShaderSet::FindMaterialEntry(uint64 bundleId, uint64 typeNameHash,
+                                            shader::VertexInputTypeId vertexInputType,
+                                            uint32 permutationId) const noexcept {
     platform::LockGuard lock(gate_);
     if (state_ != ShaderSetState::Ready) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 
     // 항목 표는 키 순이다(ShaderLibraryView 규칙) — 이진 탐색.
-    const shader::ShaderLibraryKey key{0, typeNameHash, vertexInputType, permutationId};
+    const shader::ShaderLibraryKey key{bundleId, typeNameHash, vertexInputType, permutationId};
     usize low = 0;
     usize high = entries_.Size();
     while (low < high) {

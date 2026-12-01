@@ -22,6 +22,15 @@ public:
 
     void Reset() noexcept override;
 
+    uint32 Channels() const noexcept override {
+        return channels_;
+    }
+
+    // biquad는 frame 수 제한이 없다(블록 상한까지).
+    uint32 MaxFrames() const noexcept override {
+        return MaxBlockFrames;
+    }
+
 private:
     void Apply(const EqEffectParams& params) noexcept;
 

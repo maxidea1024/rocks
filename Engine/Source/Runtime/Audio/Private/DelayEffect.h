@@ -27,6 +27,15 @@ public:
 
     void Reset() noexcept override;
 
+    uint32 Channels() const noexcept override {
+        return channels_;
+    }
+
+    // 지연선은 frame 수 제한이 없다(블록 상한까지).
+    uint32 MaxFrames() const noexcept override {
+        return MaxBlockFrames;
+    }
+
     // 지연선 칸 수다(UE AudioBufferSize = (int)(최대 s × fs) + 1).
     static uint32 CapacityFor(float maximumDelayMs, uint32 sampleRate) noexcept;
 

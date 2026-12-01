@@ -21,6 +21,15 @@ public:
 
     void Reset() noexcept override;
 
+    uint32 Channels() const noexcept override {
+        return processor_.ChannelCount();
+    }
+
+    // 처리기는 큰 블록을 나눠 처리한다(블록 상한까지).
+    uint32 MaxFrames() const noexcept override {
+        return MaxBlockFrames;
+    }
+
 private:
     DynamicsProcessor processor_;
     bool bypass_ = false;

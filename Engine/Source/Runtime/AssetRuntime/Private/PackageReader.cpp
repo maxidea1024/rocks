@@ -1231,6 +1231,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MaterialShaderJobsOverLimit";
     case AssetDiagnosticCode::DownscaleIgnored:
         return "DownscaleIgnored";
+    case AssetDiagnosticCode::CrossMountReference:
+        return "CrossMountReference";
     }
 
     return "Unknown";
