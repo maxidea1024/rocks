@@ -30,7 +30,7 @@ inline constexpr NuggetProcessorId MaterialShaderBundleNuggetId{
 inline constexpr StringView MaterialShaderBundleBucket = "material_shader_bundles";
 
 // 값 형식 버전·part 수다.
-inline constexpr uint32 MaterialShaderBundleRecordVersion = 2;
+inline constexpr uint32 MaterialShaderBundleRecordVersion = 3;
 inline constexpr uint32 MaterialShaderBundleRecordParts = 2;
 
 struct MaterialShaderBundleRecord {

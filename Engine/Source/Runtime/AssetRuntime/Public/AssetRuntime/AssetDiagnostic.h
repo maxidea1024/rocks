@@ -205,7 +205,11 @@ enum class AssetDiagnosticCode : uint16 {
     ParameterIdCollision,
     // 텍스처 쿠킹(AssetSystem 12.5.1절 7 SC2): `MipLoadOptions` = OnlyFirstMip인 Texture2D의 쿠킹
     // 상위 mip이 2의 거듭제곱이 아니라 mip을 줄이지 않았다(경고 — UE 쿠킹 경고와 같다).
-    OnlyFirstMipIgnored
+    OnlyFirstMipIgnored,
+    // 텍스처 쿠킹(AssetSystem 21.1 7 OP3): 그룹 DuplicateNonOptionalMips가 켜져 있지만 스트리밍
+    // mip이 패키지 안이라 선택 payload에 사본을 만들지 않았다(경고 — 사본은 스트리밍 mip을
+    // sidecar로 옮길 때 만든다).
+    NonOptionalMipsNotDuplicated
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

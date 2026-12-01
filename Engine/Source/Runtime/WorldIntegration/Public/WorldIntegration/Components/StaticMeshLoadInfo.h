@@ -27,11 +27,19 @@ enum class TriangleMeshDeferral : uint8 {
 // StaticMeshComponent의 로드 사본이다(Docs/Design/EngineRuntime 30.3·33.5절). 메시 에셋에서 값만
 // 복사하고 에셋 객체를 쥐지 않는다(Registry 수명이 다르다 — ERD61). 시스템마다 자기 몫 필드를
 // 더한다(물리 충돌 — PhysicsModule PH6c2, 렌더 메시 데이터·섹션 머티리얼 — RenderBase RS0b).
+// 같은 메시 객체를 읽은 컴포넌트들은 읽은 사본 하나를 나누고(33.5절 공유 값, ERD81), 넣을 때
+// 배열은 복사하지만 SharedPtr 원천(convex 점·삼각형)은 포인터를 나눈다 — 원천은 만든 뒤 바꾸지
+// 않는다(PhysicsModule 7.1.30절 PH6e2).
 //
-// 사용 예(로드 통지 — 에셋 범위 안에서 채우고, 범위를 나와 컴포넌트에 넣는다):
-//   StaticMeshLoadInfo info(*ready.allocator);
-//   if (ReadStaticMeshLoadInfo(mesh, &package, info)) { ... }  // 다음에 World::With 안에서
-//   // ApplyLoadedMeshInfo로 넣는다.
+// 공유 사본에는 메시 객체마다 정해지는 바꾸지 않는 값만 둔다. 컴포넌트별 몫(lease 복제본·바뀌는
+// 렌더 상태)은 ApplyLoadedMeshInfo나 컴포넌트 쪽에서 만든다(33.5절 — 공유 사본은 loader가 쥐고
+// 여러 컴포넌트가 읽는다).
+//
+// 사용 예(로드 통지 — 공유 사본을 찾고, 없으면 에셋 범위 안에서 읽어 넣고, 범위를 나와 컴포넌트에
+// 넣는다):
+//   auto shared = ready.loader->FindShared<SharedStaticMeshLoadInfo>(ready);
+//   // 없으면: ReadStaticMeshLoadInfo(mesh, &package, made->info) 뒤 AddShared(ready, made)
+//   // 다음에 World::With 안에서 ApplyLoadedMeshInfo(ready.asset, shared->info).
 struct StaticMeshLoadInfo {
     explicit StaticMeshLoadInfo(Allocator& allocator) noexcept
         : collisionElements(allocator), defaultCollision(allocator) {

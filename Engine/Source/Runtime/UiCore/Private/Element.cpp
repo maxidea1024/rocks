@@ -313,6 +313,28 @@ bool Element::SupportsKeyboardFocus() const noexcept {
     return false;
 }
 
+PointerReply Element::OnDragDetected(const PointerEvent&) noexcept {
+    return {};
+}
+
+void Element::OnDragEnter(const DragEvent&) noexcept {
+}
+
+void Element::OnDragLeave(const DragEvent&) noexcept {
+}
+
+DragOverReply Element::OnDragOver(const DragEvent&) noexcept {
+    return DragOverReply::Unhandled;
+}
+
+bool Element::OnDrop(const DragEvent&) noexcept {
+    return false;
+}
+
+bool Element::IsTabStop() const noexcept {
+    return true;
+}
+
 SharedPtr<Element> Element::FocusDelegate() const noexcept {
     return {};
 }

@@ -552,9 +552,9 @@ TEST(CompressionDictionary_BlockContainers) {
                    static_cast<unsigned long long>(container.Size()), crc);
             // 기준: Windows x64 clang 21.1.6, zstd 1.5.7, 사전 A·수준 3·4KiB 블록.
             CHECK(container.Size() == 126242u);
-            CHECK(crc == 0x30ac3eb8u);
+            CHECK(crc == 0x1e75c81eu);
 
-            // 헤더: flags bit0, 지문 = 사전 SHA-256 앞 8byte.
+            // 헤더: flags bit0, 지문 = 사전 콘텐츠 해시(BLAKE3) 앞 8byte.
             CHECK(LoadLittleEndian<uint32>(container.Data() + 20) == 1);
             CHECK(
                 Same(Slice(View(container), 32, 8), Span<const uint8>(encoding.Digest().bytes, 8)));

@@ -1,6 +1,7 @@
 #include "GallerySelfTest.h"
 
 #include "ContentBrowser/BrowserAssetRow.h"
+#include "DragDrop/GalleryDragOperation.h"
 #include "ContentBrowser/BrowserView.h"
 #include "Outliner/OutlinerRow.h"
 #include "Outliner/OutlinerView.h"
@@ -9,7 +10,9 @@
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 
 #include <Core/Math/MathUtility.h>
@@ -34,6 +37,7 @@ namespace rocks::ui::gallery {
 namespace {
 
 // self-test 창 크기다(갤러리 기본 창과 같다).
+constexpr LogCategory LogGallerySelfTest{"UiDemo.SelfTest"};
 constexpr Vec2 Viewport{1280, 800};
 // 탭 끌기 판정 거리(5)를 넘기는 중간 이동 거리다.
 constexpr float DragStep = 12;
@@ -102,8 +106,29 @@ enum Failure : int {
     RichTextLinkFocusFailed = 226,
     RichTextSelectionDragFailed = 227,
     RichTextSelectionCopyFailed = 228,
-    RichTextSelectionEscapeFailed = 229
+    RichTextSelectionEscapeFailed = 229,
+    MarkdownBlocksFailed = 230,
+    MarkdownTableFailed = 231,
+    MarkdownAnchorFailed = 232,
+    MarkdownCodeBackgroundFailed = 233,
+    MarkdownTaskFailed = 234,
+    MarkdownScrollHeightFailed = 235,
+    DragDetectFailed = 236,
+    DragHighlightFailed = 237,
+    DragDropResultFailed = 238,
+    DragRejectFailed = 239,
+    DragCancelFailed = 240,
+    ThemeBarDragFailed = 241
 };
+
+// 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
+constexpr float DragDropStep = 10.0f;
+constexpr float DragDropSmallStep = 3.0f;
+// 테마 막대에서 옮길 자리다(맨 앞 견본을 넷째 자리로).
+constexpr usize ThemeBarDragTarget = 3;
+
+// 줄바꿈 없는 높이를 잴 때의 폭이다(self-test 235).
+constexpr float MarkdownSelfTestUnboundedWidth = 1.0e6f;
 
 // 선택 견본 복사를 받는 가짜 클립보드다(self-test는 OS 클립보드를 건드리지 않는다 — 함수 포인터라
 // 캡처가 없다).
@@ -781,6 +806,9 @@ bool HasOutline(const CacheRoot& cache, const Element& within, LinearColor outli
     return false;
 }
 
+int VerifyMarkdown(Application& app, GalleryRichTextSamples& samples,
+                   const Geometry& viewport) noexcept;
+
 // 리치 텍스트 선택(27.13절 — 227–229): 첫 단어를 끌어 고르고, Ctrl+A·C가 전체(아이콘은 alt)를
 // 가짜 클립보드에 쓰고, Esc가 선택을 지운다.
 int VerifyRichTextSelection(Allocator& allocator, Application& app, GalleryRichTextSamples& samples,
@@ -848,7 +876,116 @@ int VerifyRichTextSelection(Allocator& allocator, Application& app, GalleryRichT
     usize begin = 0;
     usize end = 0;
     rich->GetSelection(begin, end);
-    return begin == end ? 0 : RichTextSelectionEscapeFailed;
+    if (begin != end) {
+        return RichTextSelectionEscapeFailed;
+    }
+
+    return VerifyMarkdown(app, samples, viewport);
+}
+
+// 마크다운 견본(28.8절 — 230–235): 블록 종류, 표 열 정렬·머리 줄, "#조각" 링크 스크롤, 코드 바탕
+// 상자, 작업 목록 체크 상자 자리, ScrollView 안 줄바꿈 높이.
+int VerifyMarkdown(Application& app, GalleryRichTextSamples& samples,
+                   const Geometry& viewport) noexcept {
+    MarkdownView* view = samples.markdown.Get();
+    ScrollView* scroll = samples.markdownScroll.Get();
+    if (!view || !view->Document() || !scroll || !Reveal(app, *scroll, viewport) ||
+        !app.UpdatePaintCache(viewport, 1)) {
+        return MarkdownBlocksFailed;
+    }
+
+    // 230: 견본의 블록 종류가 모두 있다.
+    const MarkdownBlockKind kinds[] = {
+        MarkdownBlockKind::Heading,      MarkdownBlockKind::Paragraph, MarkdownBlockKind::List,
+        MarkdownBlockKind::CodeBlock,    MarkdownBlockKind::Quote,     MarkdownBlockKind::Table,
+        MarkdownBlockKind::ThematicBreak};
+    for (const MarkdownBlockKind kind : kinds) {
+        bool found = false;
+        for (usize i = 0; i < view->BlockCount(); ++i) {
+            found = found || view->BlockKind(i) == kind;
+        }
+
+        if (!found) {
+            return MarkdownBlocksFailed;
+        }
+    }
+
+    // 231: 머리 줄 셀 정렬이 왼쪽·가운데·오른쪽이다.
+    const MarkdownAlignment alignments[] = {MarkdownAlignment::Left, MarkdownAlignment::Center,
+                                            MarkdownAlignment::Right};
+    usize header = 0;
+    for (const MarkdownBlock& block : view->Document()->Blocks()) {
+        if (block.kind == MarkdownBlockKind::TableCell && block.header) {
+            if (header >= 3 || block.alignment != alignments[header]) {
+                return MarkdownTableFailed;
+            }
+
+            ++header;
+        }
+    }
+
+    if (header != 3) {
+        return MarkdownTableFailed;
+    }
+
+    // 233: 코드 블록 바탕(Input 슬롯) 상자가 그려졌다(위로 맞춘 상태).
+    auto cache = app.UpdatePaintCache(viewport, 1);
+    if (!cache || !HasBox(*cache.Value(), *scroll, app.Theme().Get(ThemeSlot::Input))) {
+        return MarkdownCodeBackgroundFailed;
+    }
+
+    // 234: 작업 항목 둘은 체크 상자 크기의 표지 자리다.
+    usize tasks = 0;
+    for (usize i = 0; i < view->BlockCount(); ++i) {
+        if (view->BlockKind(i) == MarkdownBlockKind::ListItem &&
+            view->Document()->Blocks()[i].task) {
+            const Optional<Box2<float>> box = view->MarkerBounds(i);
+            if (!box || box->max.x - box->min.x != view->Style().taskBoxSize) {
+                return MarkdownTaskFailed;
+            }
+
+            ++tasks;
+        }
+    }
+
+    if (tasks != 2) {
+        return MarkdownTaskFailed;
+    }
+
+    // 235: 원하는 높이가 배치 폭의 줄바꿈 높이이고(줄바꿈 없는 높이보다 크다), 그것이 스크롤 범위를
+    // 만든다(28.3절 — ScrollView는 GetDesiredSize만 본다).
+    const float wrapped = view->MeasureForWidth(view->GetGeometry().size.x).y;
+    const float unwrapped = view->MeasureForWidth(MarkdownSelfTestUnboundedWidth).y;
+    if (scroll->GetMaxScrollOffset() <= 0 || view->ComputeDesiredSize(1).y != wrapped ||
+        wrapped <= unwrapped) {
+        Log::Error(LogGallerySelfTest,
+                   "Markdown scroll height check failed: max offset {Offset}, desired {Desired}, "
+                   "wrapped {Wrapped} at width {Width}, unwrapped {Unwrapped}",
+                   scroll->GetMaxScrollOffset(), view->ComputeDesiredSize(1).y, wrapped,
+                   view->GetGeometry().size.x, unwrapped);
+        return MarkdownScrollHeightFailed;
+    }
+
+    // 232: "#table" 링크가 표 제목으로 스크롤한다.
+    if (!scroll->SetScrollOffset(0) || !app.UpdatePaintCache(viewport, 1)) {
+        return MarkdownAnchorFailed;
+    }
+
+    bool clicked = false;
+    for (usize i = 0; i < view->BlockCount() && !clicked; ++i) {
+        const SharedPtr<RichText> text = view->BlockElement(i);
+        for (usize link = 0; text && link < text->LinkCount() && !clicked; ++link) {
+            if (text->Link(link).Href() == "#table") {
+                clicked = static_cast<bool>(text->ActivateLink(link));
+            }
+        }
+    }
+
+    if (!clicked || scroll->GetScrollOffset() <= 0) {
+        return MarkdownAnchorFailed;
+    }
+
+    return 0;
 }
 
 // 링크 견본의 index번 링크 첫 조각 가운데(창 좌표)다.
@@ -938,6 +1075,150 @@ int VerifyRichTextLinks(Allocator& allocator, Application& app, GalleryRichTextS
 // 리치 텍스트(Docs/Design/UiToolkit 27.13절): 한 줄의 크기가 다른 글자는 같은 기준선(배치 데이터 —
 // 줄 기준선 − 클러스터 ascent + ascent), 인라인 버튼은 자식으로 누름을 받고, 아이콘은 글자 사이
 // 자리에 놓인다.
+// 끌어 놓기 견본(29.6절 — 236–241): 문턱 전 놓기는 클릭, 놓을 곳 강조·장식 아이콘, 놓기 결과(이동·
+// Ctrl 복사), 받지 않는 곳(거부 → NotHandled), Escape 취소(장식 떼기), 테마 막대 끌어 옮기기·취소.
+int VerifyDragDrop(Application& app, DockManager& area, const DragDropPage& page,
+                   const Geometry& viewport) noexcept {
+    DragDropSample* sample = page.sample.Get();
+    if (!sample || !sample->chips[2] || !sample->colorZone || !sample->anyZone || !sample->list ||
+        !page.themeBar || !page.themes || !area.ActivateTab(GalleryWindow::DragDropTab) ||
+        !app.UpdatePaintCache(viewport, 1) || !Reveal(app, *sample->list, viewport)) {
+        return DragDetectFailed;
+    }
+
+    const auto pointer = [&app](PointerEventType type, Vec2 at) noexcept {
+        return static_cast<bool>(app.RoutePointer({type, at}));
+    };
+    const auto paint = [&app, &viewport]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+
+    // 236: 문턱 전에 놓으면 끌기가 아니라 클릭이다.
+    DragChip& red = *sample->chips[0];
+    const Optional<Vec2> redAt = Center(&red);
+    const Vec2 small{DragDropSmallStep, 0};
+    if (!redAt || !pointer(PointerEventType::Down, *redAt) ||
+        !pointer(PointerEventType::Move, *redAt + small) || app.IsDragging(0) ||
+        !pointer(PointerEventType::Up, *redAt + small) ||
+        !sample->status->Text().StartsWith("Clicked Red", StringComparison::CaseSensitive)) {
+        return DragDetectFailed;
+    }
+
+    // 237: 받는 곳 위에서는 테두리가 받음이고 장식 아이콘이 확인이다.
+    const Vec2 step{DragDropStep, 0};
+    const Optional<Vec2> colorAt = Center(sample->colorZone.Get());
+    const Optional<Vec2> anyAt = Center(sample->anyZone.Get());
+    if (!colorAt || !anyAt || !pointer(PointerEventType::Down, *redAt) ||
+        !pointer(PointerEventType::Move, *redAt + step) || !app.IsDragging(0) || !paint() ||
+        !pointer(PointerEventType::Move, *colorAt)) {
+        return DragHighlightFailed;
+    }
+
+    const auto* operation = DragOperationCast<GalleryDragOperation>(app.ActiveDrag(0));
+    const Optional<bool> verdict = sample->colorZone->Verdict();
+    const Optional<VectorImageKey> icon = operation && operation->Decorator()
+                                              ? operation->Decorator()->GetIcon()
+                                              : Optional<VectorImageKey>{};
+    if (!verdict || !verdict.Value() || !icon || !(icon.Value() == icons::MenuCheck)) {
+        return DragHighlightFailed;
+    }
+
+    // 238: 놓으면 받은 곳에 이름이 들고 칩이 빠진다(이동). Ctrl이면 칩이 남는다(복사).
+    if (!pointer(PointerEventType::Up, *colorAt) || app.IsDragging(0) ||
+        sample->colorZone->DropCount() != 1 || red.GetVisibility() != Visibility::Collapsed) {
+        return DragDropResultFailed;
+    }
+
+    DragChip& green = *sample->chips[1];
+    const Optional<Vec2> greenAt = Center(&green);
+    if (!greenAt || !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)) ||
+        !pointer(PointerEventType::Down, *greenAt) ||
+        !pointer(PointerEventType::Move, *greenAt + step) || !paint() ||
+        !pointer(PointerEventType::Move, *anyAt) || !pointer(PointerEventType::Up, *anyAt) ||
+        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)) ||
+        sample->anyZone->DropCount() != 1 || green.GetVisibility() != Visibility::Visible ||
+        !sample->status->Text().EndsWith("(copy)", StringComparison::CaseSensitive)) {
+        return DragDropResultFailed;
+    }
+
+    // 239: 행은 "Colors only"가 거부하고, 놓으면 아무도 받지 않는다(NotHandled).
+    ReorderList& list = *sample->list;
+    const Vec2 rowAt = list.RowCenter(0);
+    if (!pointer(PointerEventType::Down, rowAt) || !pointer(PointerEventType::Move, rowAt + step) ||
+        !app.IsDragging(0) || !paint() || !pointer(PointerEventType::Move, *colorAt)) {
+        return DragRejectFailed;
+    }
+
+    const Optional<bool> rejected = sample->colorZone->Verdict();
+    if (!rejected || rejected.Value() || !pointer(PointerEventType::Up, *colorAt) ||
+        app.IsDragging(0) || sample->colorZone->DropCount() != 1 || list.RowCount() != 5 ||
+        list.RowName(0) != "Alpha" ||
+        !sample->status->Text().StartsWith("Not handled: Alpha", StringComparison::CaseSensitive)) {
+        return DragRejectFailed;
+    }
+
+    // 240: Escape는 끌기를 취소하고(키 소비) 장식 층을 뗀다.
+    DragChip& blue = *sample->chips[2];
+    const Optional<Vec2> blueAt = Center(&blue);
+    const SharedPtr<Element> root = app.GetRoot();
+    const usize layers = root ? root->ChildCount() : 0;
+    if (!blueAt || !pointer(PointerEventType::Down, *blueAt) ||
+        !pointer(PointerEventType::Move, *blueAt + step) || !app.IsDragging(0) || !root ||
+        root->ChildCount() != layers + 1) {
+        return DragCancelFailed;
+    }
+
+    auto escaped = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+    if (!escaped || !escaped.Value() || app.IsDragging(0) || root->ChildCount() != layers ||
+        blue.GetVisibility() != Visibility::Visible ||
+        !sample->status->Text().StartsWith("Cancelled Blue", StringComparison::CaseSensitive)) {
+        return DragCancelFailed;
+    }
+
+    // 241: 테마 막대 — 맨 앞 견본을 넷째 자리로 옮기고, 취소는 그대로 둔다.
+    ColorThemeBar& bar = *page.themeBar;
+    const Optional<usize> theme = page.themes->CurrentTheme();
+    if (!theme || !Reveal(app, bar, viewport) || bar.SwatchCount() <= ThemeBarDragTarget) {
+        return ThemeBarDragFailed;
+    }
+
+    const auto swatchAt = [&bar](usize index) noexcept {
+        const Box2<float> bounds = bar.SwatchBounds(index);
+        return bar.GetGeometry().render.Apply((bounds.min + bounds.max) * 0.5f);
+    };
+    const auto& colors = page.themes->Theme(theme.Value()).colors;
+    const usize count = colors.Size();
+    const float firstHue = colors[0].hsv.r;
+    const Vec2 from = swatchAt(0);
+    const Vec2 to = swatchAt(ThemeBarDragTarget);
+    if (!pointer(PointerEventType::Down, from) || !pointer(PointerEventType::Move, from + step) ||
+        !app.IsDragging(0) || !paint() || !pointer(PointerEventType::Move, to) ||
+        !pointer(PointerEventType::Up, to) || !paint()) {
+        return ThemeBarDragFailed;
+    }
+
+    const auto& moved = page.themes->Theme(theme.Value()).colors;
+    if (moved.Size() != count || moved[ThemeBarDragTarget].hsv.r != firstHue) {
+        return ThemeBarDragFailed;
+    }
+
+    const float frontHue = moved[0].hsv.r;
+    const Vec2 front = swatchAt(0);
+    if (!pointer(PointerEventType::Down, front) || !pointer(PointerEventType::Move, front + step) ||
+        !app.IsDragging(0) || !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)) ||
+        app.IsDragging(0)) {
+        return ThemeBarDragFailed;
+    }
+
+    const auto& restored = page.themes->Theme(theme.Value()).colors;
+    if (restored.Size() != count || restored[0].hsv.r != frontHue) {
+        return ThemeBarDragFailed;
+    }
+
+    sample->Reset();
+    return paint() ? 0 : ThemeBarDragFailed;
+}
+
 int VerifyRichText(Allocator& allocator, Application& app, DockManager& area,
                    GalleryRichTextSamples& samples, const Geometry& viewport) noexcept {
     if (!area.ActivateTab(GalleryWindow::TextTab) || !app.UpdatePaintCache(viewport, 1) ||
@@ -1050,6 +1331,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     if (int checked = VerifyRichText(allocator, app, *area, gallery.RichText(), viewport);
         checked != 0) {
+        return checked;
+    }
+
+    if (int checked = VerifyDragDrop(app, *area, gallery.DragDrop(), viewport); checked != 0) {
         return checked;
     }
 

@@ -142,7 +142,7 @@ struct NuggetProcessorId {
 };
 
 // 키 형식 버전이다(태그·공통 머리 배치가 바뀌면 올린다).
-inline constexpr uint32 NuggetKeyFormatVersion = 1;
+inline constexpr uint32 NuggetKeyFormatVersion = 2;
 
 // 엔진 세대 Guid다(9.1절 결정 4 — 엔진 결함으로 오염된 항목을 회수하려면 이 값을 바꾼다. 모든 키가
 // 바뀐다).

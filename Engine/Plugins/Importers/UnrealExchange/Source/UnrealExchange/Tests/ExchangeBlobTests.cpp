@@ -25,11 +25,11 @@ constexpr uint32 CollisionMeshAsset = 7;
 constexpr uint32 SharedTextureAsset = 8;
 constexpr uint32 RockTextureAsset = 9;
 
-constexpr StringView PixelsHex = "0334fbb141542de36bbfbced8364565fcdbdb4cbf754b7ac48badeebd9eebba8";
+constexpr StringView PixelsHex = "b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369";
 constexpr StringView PositionsHex =
-    "4fb8f2852abd9d09c1bffa387cb002163d2be61141df31898e80fe15aaf76148";
+    "405dd74323b1f86fc4f7dd910534638a304221c21785b4b32f433d3fc5d52aee";
 constexpr StringView InfluencesHex =
-    "1b078469a70f9e779ea345e02680569039df190587576cf015d8982f000083ad";
+    "94915209b40db356bbe873bd6ed0a9058bd1c79ef0362f236ae1cef7a5ec806f";
 
 // fixture blob 파일의 메모리 경로다.
 bool FixtureBlobPath(StringView hex, StringBuilderBase& out) noexcept {
@@ -181,7 +181,7 @@ TEST(UnrealExchange_FixtureBlobTampering) {
         StringBuilder<256> path(allocator);
         REQUIRE(FixtureFile("assets/Game/Meshes/SM_Rock.json", path));
         REQUIRE(files.ReplaceOnce(
-            path.View(), "0f88646c73f1452bd75860b1581d665ce9d289117aa4da99bc4e27a237467769",
+            path.View(), "67963a6ab09b18f2b4b5b88c20074d272f0a3001c2c40820db2cb22488a07b3a",
             "4fb8f2852abd9d09d75860b1581d665ce9d289117aa4da99bc4e27a237467769"));
         ExchangeReadOptions options;
         options.verifyBlobs = false;
@@ -270,8 +270,8 @@ TEST(UnrealExchange_LoadBlob) {
             failing.FailOnAttempt(attempt);
             auto result = LoadExchangeBlob(bundle, RockMeshAsset, positions, target, quiet);
             if (!result) {
-                CHECK(result.Error() == ErrorCode::OutOfMemory && target.IsEmpty() &&
-                      quiet.Items().IsEmpty());
+                REQUIRE(result.Error() == ErrorCode::OutOfMemory && target.IsEmpty() &&
+                        quiet.Items().IsEmpty());
                 ++failures;
                 continue;
             }

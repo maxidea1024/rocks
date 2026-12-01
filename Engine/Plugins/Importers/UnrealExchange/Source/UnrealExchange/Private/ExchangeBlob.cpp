@@ -7,7 +7,7 @@
 #include <ContentHashing/ContentHasher.h>
 
 // blob 파일 검사와 읽기다(Docs/Design/UnrealExchange 3.3절, 10.4절 12번). 크기를 먼저 보고,
-// 읽는 모든 byte를 SHA-256에 넣으면서 가변 배치(MeshAnimationAssets 3.4.1절)를 함께 파싱한다.
+// 읽는 모든 byte를 BLAKE3에 넣으면서 가변 배치(MeshAnimationAssets 3.4.1절)를 함께 파싱한다.
 
 namespace rocks {
 
@@ -25,7 +25,7 @@ constexpr StringView BlobFileSuffix = ".bin";
 constexpr usize BlobRelativePathBytes = BlobDirectoryPrefix.ByteCount() + BlobHexPrefixChars + 1 +
                                         ContentHash::HexBytes + BlobFileSuffix.ByteCount();
 
-// 검사할 byte를 차례로 내주는 원천이다. 내준 모든 byte는 SHA-256에 들어간다. 할당하지 않으므로
+// 검사할 byte를 차례로 내주는 원천이다. 내준 모든 byte는 BLAKE3에 들어간다. 할당하지 않으므로
 // 실패는 "끝·읽기 실패"(false) 하나다.
 class BlobSource {
 public:

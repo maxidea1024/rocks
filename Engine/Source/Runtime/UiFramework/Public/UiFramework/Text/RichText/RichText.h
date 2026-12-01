@@ -107,6 +107,9 @@ public:
     // 읽기 전용 선택을 켜고 끈다(27.8절 — 기본 끔). 끄면 선택을 지운다.
     void SetSelectable(bool selectable) noexcept;
     bool IsSelectable() const noexcept;
+    // 선택이 켜졌을 때 이 요소가 Tab 정지인지다(기본 참 — 끄면 누름으로만 초점을 얻는다, 링크 초점
+    // 자식은 그대로 Tab 정지다 — 28.6절).
+    void SetSelectionTabStop(bool stop) noexcept;
     // 클립보드 쓰기 등 OS 서비스다(편집 텍스트와 같다). 쓰기가 없으면 복사가 NotReady다.
     void SetPlatform(const Platform& platform) noexcept;
     // 선택 원문 byte 구간 [begin, end)다(begin == end면 없음).
@@ -126,6 +129,10 @@ public:
     StringView DefaultAccessibleText() const noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    // 그 폭으로 줄을 나눈 크기다(레이블 규칙 — 28.3절).
+    Vec2 MeasureForWidth(float width) noexcept override;
+    // 레이블을 바꾸지 않고 폭 width로 줄을 나눈 크기를 잰다(TextLabel::MeasureText — 28.3절).
+    Vec2 MeasureText(float width, Optional<text::TextWrapPolicy> policy = {}) const noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
     input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
@@ -133,6 +140,7 @@ public:
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
+    bool IsTabStop() const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
@@ -273,6 +281,7 @@ private:
     // 선택(27.8절): 기준점·끝(원문 byte), 끄는 중인지와 단위, 링크 누름 자리(문턱을 넘으면 거기서
     // 선택을 시작한다).
     bool selectable_ = false;
+    bool selectionTabStop_ = true;
     usize selectionAnchor_ = 0;
     usize selectionCaret_ = 0;
     bool selecting_ = false;

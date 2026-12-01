@@ -231,6 +231,26 @@ Result<void> ColorThemeStore::MoveColorToFront(usize theme, usize index) noexcep
     return Result<void>::Success();
 }
 
+Result<void> ColorThemeStore::InsertColor(usize theme, usize index, LinearColor hsv,
+                                          StringView label) noexcept {
+    if (theme >= themes_.Size() || index > themes_[theme].colors.Size() || !hsv.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ColorThemeColor color(allocator_);
+    color.hsv = hsv;
+    auto inserted = color.label.TryAssign(label);
+    if (inserted) {
+        inserted = themes_[theme].colors.TryInsert(Move(color), index);
+    }
+
+    if (inserted) {
+        Changed();
+    }
+
+    return inserted;
+}
+
 Result<void> ColorThemeStore::SetColorLabel(usize theme, usize index, StringView label) noexcept {
     if (theme >= themes_.Size() || index >= themes_[theme].colors.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

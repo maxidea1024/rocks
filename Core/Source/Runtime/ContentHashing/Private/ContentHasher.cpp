@@ -1,12 +1,8 @@
 #include <ContentHashing/ContentHasher.h>
 
 #include <Core/FileError.h>
-#include <Platform/Memory.h>
 
 namespace rocks {
-
-static_assert(Sha256Digest::Bytes == ContentHash::Bytes,
-              "ContentHasher keeps the 32-byte content hash during switch batch A");
 
 void ContentHasher::Reset() noexcept {
     algorithm_.Reset();
@@ -17,10 +13,7 @@ void ContentHasher::Update(Span<const uint8> data) noexcept {
 }
 
 ContentHash ContentHasher::Finish() noexcept {
-    const Sha256Digest digest = algorithm_.Finish();
-    ContentHash hash;
-    platform::MemoryCopy(hash.bytes, digest.bytes, ContentHash::Bytes);
-    return hash;
+    return algorithm_.Finish();
 }
 
 Result<void> HashFileContent(platform::File& file, Span<uint8> buffer, ContentHash& hash,

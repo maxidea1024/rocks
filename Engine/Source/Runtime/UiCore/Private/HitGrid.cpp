@@ -430,7 +430,8 @@ FocusSearchResult HitGrid::FindNextFocusable(const Element& start, FocusDirectio
                     return;
                 }
 
-                if (!candidate->IsEnabled() || !candidate->SupportsKeyboardFocus()) {
+                if (!candidate->IsEnabled() || !candidate->SupportsKeyboardFocus() ||
+                    !candidate->IsTabStop()) {
                     return;
                 }
 

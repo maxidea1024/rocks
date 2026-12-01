@@ -25,7 +25,7 @@ namespace rocks {
 inline constexpr Guid CookerProcessorGuid{0x524f434b434f4f4bull, 0x0000000000000001ull};
 inline constexpr Guid CookerKeyVersion{0x524f434b4b455931ull, 0x0000000000000001ull};
 // 쿠커 버전이다(매니페스트 cookerVersion — 출력 의미가 바뀌면 올린다).
-inline constexpr uint32 CookerVersion = 1;
+inline constexpr uint32 CookerVersion = 2;
 // SCC 외부 튜플의 역할 이름이다.
 inline constexpr StringView CookBuildRole = "Build";
 inline constexpr StringView CookHardRole = "Hard";

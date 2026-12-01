@@ -159,7 +159,7 @@ struct ExchangeExporter {
 };
 
 struct ExchangeReadOptions {
-    // 참이면 읽는 동안 모든 blob 파일의 크기·SHA-256·가변 배치를 확인한다(10.4절 12번). 거짓이면
+    // 참이면 읽는 동안 모든 blob 파일의 크기·BLAKE3·가변 배치를 확인한다(10.4절 12번). 거짓이면
     // 참조 형식만 보고 파일은 LoadExchangeBlob 때 확인한다.
     bool verifyBlobs = true;
     // 묶음의 JSON 파일(bundle.json + 에셋 JSON) 크기 합 상한이다(10.4절 18번). 넘는 파일부터는 읽지
@@ -237,7 +237,7 @@ ROCKS_UNREALEXCHANGE_API Result<void> ReadExchangeBundle(platform::FileSystem& f
                                                          ExchangeBundle& out,
                                                          ExchangeDiagnostics& diagnostics) noexcept;
 
-// asset 번호 에셋의 blob 참조 하나를 out에 읽는다(out은 먼저 비운다). 크기·SHA-256·가변 배치를 다시
+// asset 번호 에셋의 blob 참조 하나를 out에 읽는다(out은 먼저 비운다). 크기·BLAKE3·가변 배치를 다시
 // 확인한다(읽기와 임포트 사이에 파일이 바뀌어도 잡는다). 실패하면 diagnostics에 CorruptBundle(asset
 // 번호, 파일 Blob)을 더하고 CorruptData 또는 파일 오류를 돌려주며 out은 빈 상태다. 할당 실패는
 // 진단 없이 그 오류다. const 묶음을 여러 스레드가 함께 써도 된다(diagnostics·out은 호출마다 따로).
@@ -266,7 +266,7 @@ ROCKS_UNREALEXCHANGE_API Result<void>
 ReadExchangeAssetDocument(Span<const uint8> bytes, Allocator& allocator, ExchangeAsset& out,
                           ExchangeDiagnostics& diagnostics) noexcept;
 
-// blob byte가 참조와 맞는지 본다(10.6절 5번): 크기, 가변 배치, SHA-256(LoadExchangeBlob과 같은
+// blob byte가 참조와 맞는지 본다(10.6절 5번): 크기, 가변 배치, BLAKE3(LoadExchangeBlob과 같은
 // 검사). 실패하면 issue(null 가능)에 세부 규칙(BlobSize·BlobHash·BlobLayout)을 쓰고
 // CorruptData다.
 ROCKS_UNREALEXCHANGE_API Result<void> VerifyExchangeBlob(const ExchangeBlobRef& blob,

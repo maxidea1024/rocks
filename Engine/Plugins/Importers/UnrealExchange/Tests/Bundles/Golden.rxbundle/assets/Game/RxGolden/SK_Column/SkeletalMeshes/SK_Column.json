@@ -348,49 +348,49 @@
           },
           "topology": [
             {
-              "blob": "291c2c6b53cc12f0d15d7a3361ea6dc7b2784a7745f8a866765e0e3df0f22950",
+              "blob": "159373af1dca5ad380c9aac5fe7ed2038e79c286844fe0a27dac74ee599bc681",
               "bytes": 192,
               "layout": "u32",
               "components": 1,
               "count": 48
             },
             {
-              "blob": "755bd1c87a886e885ac2b39b32d228e12453a682a92436b4e18b0562423cc0e1",
+              "blob": "299605ef8554bf34fa0c61ad2a69514981f8489bc16c3eacd7ebcb90e862067f",
               "bytes": 224,
               "layout": "u32",
               "components": 2,
               "count": 28
             },
             {
-              "blob": "b9e30c742be6e04c7f503c71d9737c1cbdde2520b6dcab7f8d93dae0f5d7e4c1",
+              "blob": "c64c4debfa8336cc615b19296c9455166d8fdadfc456c9e12518a4bae2fed4ba",
               "bytes": 68,
               "layout": "u32",
               "components": 1,
               "count": 17
             },
             {
-              "blob": "80fc1615f9fb52112da4a5b41f0221f733d159c4a413f5f31a6d87f9d2f62d56",
+              "blob": "b4aa4cd42ba5942d5889393e0d9900a2fc005e97b1499d1a386c8eaa3ddd6b13",
               "bytes": 192,
               "layout": "u32",
               "components": 1,
               "count": 48
             },
             {
-              "blob": "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b",
+              "blob": "4d006976636a8696d909a630a4081aad4d7c50f81afdee04020bf05086ab6a55",
               "bytes": 64,
               "layout": "u32",
               "components": 1,
               "count": 16
             },
             {
-              "blob": "80fc1615f9fb52112da4a5b41f0221f733d159c4a413f5f31a6d87f9d2f62d56",
+              "blob": "b4aa4cd42ba5942d5889393e0d9900a2fc005e97b1499d1a386c8eaa3ddd6b13",
               "bytes": 192,
               "layout": "u32",
               "components": 3,
               "count": 16
             },
             {
-              "blob": "5d85718ec594b982c252d0279e5966ffca33a5eaf2a455038d3ab331fde70cea",
+              "blob": "e36ebe69761584d128d30bde8fba31cbaa95f887d4a0663545a5133f6bdbfff9",
               "bytes": 64,
               "layout": "u32",
               "components": 1,
@@ -404,7 +404,7 @@
               "type": "SparseVec3",
               "channels": 1,
               "data": {
-                "blob": "8d9dbc881ea0b5640a7f27e12523c7fef76d1d0587667318a7a9e6da3bf2b910",
+                "blob": "922f08356312ef2b37a4f3b04f9365a4097ee93b51d8d64174a6a8254a083fbe",
                 "bytes": 68,
                 "layout": "sparseVec3",
                 "components": 1,
@@ -417,7 +417,7 @@
               "type": "Vec3",
               "channels": 1,
               "data": {
-                "blob": "8705bed91e5f2dc0017f3afca7ec0775f3d3377a3b192885592573b94a64829e",
+                "blob": "42401b678d1b17271c510728a3990a80f82f80835bfbece004398c1a10b9bba3",
                 "bytes": 144,
                 "layout": "f32",
                 "components": 3,
@@ -430,7 +430,7 @@
               "type": "BoneInfluences",
               "channels": 1,
               "data": {
-                "blob": "429d18764f96c9ddcfc1e48d2a59220cdd81ec7decc2e115b2b702375c24c32e",
+                "blob": "ef6b604850637582a76cabd99873274fa7eacd438ac59d4e0fe8d51109c4b4c0",
                 "bytes": 116,
                 "layout": "boneInfluences",
                 "components": 1,
@@ -443,7 +443,7 @@
               "type": "Float",
               "channels": 1,
               "data": {
-                "blob": "a0e0a99094ef1251987881c0c4684415a2b0596942a658fdd0cf27144ad8779f",
+                "blob": "78ebd96c90ec1598e406814aeda39138a7b7a77e3be73309d33a3a650568bf9f",
                 "bytes": 192,
                 "layout": "f32",
                 "components": 1,
@@ -456,7 +456,7 @@
               "type": "Vec4",
               "channels": 1,
               "data": {
-                "blob": "5ce183e97a10e7aeeeecc15c49c055053961896c1d5d514d6e4c59dfd0544310",
+                "blob": "8d09ee4bfbde186dd2c85a331936f9694128c6566a076042af2a185ac2f785ff",
                 "bytes": 768,
                 "layout": "f32",
                 "components": 4,
@@ -469,7 +469,7 @@
               "type": "Vec3",
               "channels": 1,
               "data": {
-                "blob": "9c6e47a28c4ba4f4bc463870ef3e13ad72d7d22e39825984f042ec0c847e6d04",
+                "blob": "4f95fccfd8fb25b2259fae777ab7bd985d45ab96f63526dee32030de11527452",
                 "bytes": 576,
                 "layout": "f32",
                 "components": 3,
@@ -482,7 +482,7 @@
               "type": "Vec3",
               "channels": 1,
               "data": {
-                "blob": "ae7872a119d1275934c59023ae31afeabac9175a6e9aa3eac9864aa2a7fe6245",
+                "blob": "2786648d0ce8f6257934cec3ce920fe563f62291a41c7f7d59c80fd7e2921676",
                 "bytes": 576,
                 "layout": "f32",
                 "components": 3,
@@ -495,7 +495,7 @@
               "type": "Vec2",
               "channels": 1,
               "data": {
-                "blob": "62861ae66fdc25f55d32e25839655c2aac33bd67e467bf316e1bd4afa2b6c3e2",
+                "blob": "2fa11eae78f922536d96209278238e7ba9bcb6ea9965d9a252e56de4ea434325",
                 "bytes": 384,
                 "layout": "f32",
                 "components": 2,
@@ -508,7 +508,7 @@
               "type": "Bool",
               "channels": 1,
               "data": {
-                "blob": "3addfb141cd7c9c4c6543a82191a3707ac29c7a041217782e61d4d91c691aee8",
+                "blob": "d1a671ca8e59e06f6ed9dd68b604f8b1135fbfc4b5fef16c02e803104a25fe1b",
                 "bytes": 28,
                 "layout": "u8",
                 "components": 1,
@@ -521,7 +521,7 @@
               "type": "Name",
               "channels": 1,
               "data": {
-                "blob": "07b2e5c71edc4b99f31bc4c17d64f84f6a6a894b75387b9faf46419e0671708e",
+                "blob": "bccb0fbd2eb14ef0786d49a413d43a5bb004e4e4dd28bbbe0b56eedb2766e290",
                 "bytes": 208,
                 "layout": "names",
                 "components": 1,
@@ -534,7 +534,7 @@
               "type": "Name",
               "channels": 1,
               "data": {
-                "blob": "332860140f110cf4269facf2cf64a18af345fa3b07697e7d4d3d70691f2f1dcb",
+                "blob": "8d4dd6ae963ffa4a86119a4d759212b5f1ac7e4cd3ba47044bf283a732c2ee0d",
                 "bytes": 6,
                 "layout": "names",
                 "components": 1,

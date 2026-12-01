@@ -1,5 +1,6 @@
 #include "TextPage.h"
 
+#include "Markdown/MarkdownSection.h"
 #include "RichText/RichTextSection.h"
 
 #include <Core/Text/StringBuilder.h>
@@ -474,6 +475,10 @@ Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context,
     }
 
     if (auto result = section("RICH TEXT", MakeRichTextTable(context, richText)); !result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    if (auto result = section("MARKDOWN", MakeMarkdownSample(context, richText)); !result) {
         return Result<SharedPtr<Element>>::Failure(result.Error());
     }
 
