@@ -196,7 +196,8 @@ struct ControlAdState {
     bool ended = false;
 };
 
-// 설정 범위를 검사한다(시간 ≥ 0, 곡선 > 0). 오류: InvalidArgument.
+// 설정 범위를 검사한다(시간 ≥ 0, 곡선 > 0, looping이면 attack + decay > 0 — UE는 그때 첫 값 1을
+// 유지하는 뜻 없는 설정이라 거부한다). 오류: InvalidArgument.
 ROCKS_AUDIO_API Result<void> ValidateControlAd(const ControlAdSettings& settings) noexcept;
 
 // dt초 진행하고 값을 돌려준다(진행한 뒤 시각의 값).
@@ -220,7 +221,8 @@ inline constexpr float ControlCurveDefaultScalar = 2.5f;
 inline constexpr float ControlCurveMinScalar = 0.1f;
 inline constexpr float ControlCurveMaxScalar = 10.0f;
 
-// 곡선 식을 적용한다(입력·출력 자르지 않음 — Log의 x ≤ 0은 유한하지 않은 값). Custom은 x 그대로다.
+// 곡선 식을 적용한다(입력·출력 자르지 않음 — Log의 x ≤ 0은 유한하지 않은 값). Custom은 호출자가
+// 평탄화 곡선으로 평가하며 여기에 넘기면 계약 위반(assert)이다.
 ROCKS_AUDIO_API float ApplyControlCurve(ControlCurveKind kind, float scalar, float x) noexcept;
 
 // 버스 address 패턴이 올바른지다(OSC 1.0 — `[`·`{`는 닫혀야 하고 겹칠 수 없으며, `/`·공백·`#`은

@@ -319,7 +319,6 @@ TEST(ControlModulation_Curves) {
     CHECK(Near(ApplyControlCurve(ControlCurveKind::SCurve, B, 0.5f), 0.5f));
     CHECK(Near(ApplyControlCurve(ControlCurveKind::SCurve, B, 0.0f), 0.0f));
     CHECK(Near(ApplyControlCurve(ControlCurveKind::SinFull, B, 0.25f), 1.0f));
-    CHECK(ApplyControlCurve(ControlCurveKind::Custom, B, 0.3f) == 0.3f);
 }
 
 // address 패턴(OSC 1.0 전체 일치).
@@ -353,6 +352,78 @@ TEST(ControlModulation_AddressPattern) {
     CHECK(!IsValidControlAddressPattern("a/b"));
     CHECK(!IsValidControlAddressPattern("a,b"));
     CHECK(!MatchControlAddress("[ab", "a"));
+}
+
+// 리뷰 반영 빈틈: RandomSampleHold 긴 시간 주기, Override 음수 근처, one-shot 정지 값(offset 포함),
+// 큰 dt, AD 0 길이·여러 번 감기, 잘못된 패턴·빈 선택지·부정 범위.
+TEST(ControlModulation_ReviewEdges) {
+    // 2 Hz를 dt 0.2 s(Nyquist 2.5 Hz 안)로 100 s 돌리면 뽑기는 200번 안팎이다(남은 시간을 이어 간다).
+    ControlLfoSettings random;
+    random.shape = ControlLfoShape::RandomSampleHold;
+    random.frequency = 2.0f;
+    ControlLfoState state;
+    ResetControlLfo(state, 7);
+    uint32 draws = 0;
+    float last = -1.0f;
+    for (uint32 step = 0; step < 500; ++step) {
+        const float value = StepControlLfo(random, state, 0.2);
+        draws += value != last ? 1u : 0u;
+        last = value;
+    }
+
+    CHECK(draws >= 195 && draws <= 201);
+
+    // Override −1e-6은 0으로 보지 않는다(UE IsNearlyZero 1e-8) — 지금 보간 시간을 유지한다.
+    ControlMixValue stage;
+    stage.Reset(0.0f, 1.0f, 1.0f);
+    stage.target = 1.0f;
+    stage.SetFade(ControlFade::Override, -1e-6f);
+    stage.Update(0.5);
+    CHECK(Near(stage.Current(), 0.5f));
+
+    // one-shot 정지 뒤 값은 마지막 값(offset 포함) 그대로다.
+    ControlLfoSettings once;
+    once.shape = ControlLfoShape::UpSaw;
+    once.frequency = 1.0f;
+    once.offset = 0.25f;
+    once.looping = false;
+    ResetControlLfo(state, 1);
+    (void)StepControlLfo(once, state, 0.5);
+    CHECK(Near(StepControlLfo(once, state, 0.5), 0.75f));
+    CHECK(Near(StepControlLfo(once, state, 0.5), 0.75f));
+
+    // 큰 dt는 Nyquist로 잘린 뒤 위상 0.5씩이다(여러 주기를 건너뛰지 않는다).
+    ControlLfoSettings saw;
+    saw.shape = ControlLfoShape::UpSaw;
+    saw.frequency = 20.0f;
+    ResetControlLfo(state, 1);
+    (void)StepControlLfo(saw, state, 2.0);
+    CHECK(Near(StepControlLfo(saw, state, 2.0), 0.5f));
+
+    // AD attack 0: 첫 값부터 decay 1, 큰 dt로 여러 번 감는다(t = 7 → 7 mod 2 = 1).
+    ControlAdSettings ad;
+    ad.attackSeconds = 0.0f;
+    ad.decaySeconds = 2.0f;
+    ControlAdState adState;
+    CHECK(StepControlAd(ad, adState, 7.0) == 1.0f);
+    CHECK(Near(StepControlAd(ad, adState, 0.0), 0.5f));
+    ad.decaySeconds = 0.0f;
+    CHECK(ValidateControlAd(ad).Error() == ErrorCode::InvalidArgument);
+    ad.looping = false;
+    CHECK(ValidateControlAd(ad));
+    ControlAdState zero;
+    CHECK(StepControlAd(ad, zero, 0.1) == 0.0f && zero.ended);
+
+    CHECK(!MatchControlAddress("{}", ""));
+    CHECK(!MatchControlAddress("[*]", "*"));
+    CHECK(!IsValidControlAddressPattern("{a*,b}"));
+    CHECK(MatchControlAddress("{a,}b", "b"));
+    CHECK(MatchControlAddress("{a,}b", "ab"));
+    CHECK(!MatchControlAddress("[!a-c]x", "bx"));
+    CHECK(MatchControlAddress("[!a-c]x", "dx"));
+    CHECK(MatchControlAddress("*{Bus,Mix}", "MusicBusMix"));
+    CHECK(MatchControlAddress("*u*{c,x}", "Music"));
+    CHECK(!MatchControlAddress("*u*{s,x}", "Music"));
 }
 
 } // namespace control_modulation_math_tests_file

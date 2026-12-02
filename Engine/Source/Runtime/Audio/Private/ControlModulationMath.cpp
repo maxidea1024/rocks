@@ -1,5 +1,6 @@
 #include <Audio/ControlModulationMath.h>
 
+#include <Core/Assert.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::audio {
@@ -13,8 +14,6 @@ constexpr double ControlPi = 3.141592653589793;
 constexpr float ControlHalf = 0.5f;
 // UE SMALL_NUMBER(분모 보호·로그 바닥)다.
 constexpr float ControlSmallNumber = 1e-8f;
-// UE KINDA_SMALL_NUMBER(fade 시간 ≈ 0 판정)다.
-constexpr float ControlKindaSmall = 1e-4f;
 constexpr float ControlDecibelsPerDecade = 20.0f;
 constexpr double ControlLnTen = 2.302585092994046;
 // UE 엔진 대상 대체 매개변수다(AudioModulationSettings.cpp:44–73).
@@ -412,7 +411,7 @@ void ControlMixValue::SetFade(ControlFade next, float seconds) noexcept {
         break;
     case ControlFade::Override:
     default:
-        if (seconds > 0.0f || PlatformMath::Abs(seconds) <= ControlKindaSmall) {
+        if (seconds > 0.0f || PlatformMath::Abs(seconds) <= ControlSmallNumber) {
             lerpSeconds = PlatformMath::Max(seconds, 0.0f);
         } else if (lerpSeconds < 0.0f) {
             lerpSeconds = PlatformMath::Max(attackSeconds, 0.0f);
@@ -534,8 +533,10 @@ float StepControlLfo(const ControlLfoSettings& settings, ControlLfoState& state,
         state.sinceRandom += seconds;
         if (!state.randomDrawn || state.sinceRandom >= 1.0 / frequency) {
             state.randomValue = RandomUnit(state.random);
+            // 남은 시간을 이어 간다(평균 주기가 1/frequency — 걸음 길이만큼 늘어지지 않게).
+            state.sinceRandom =
+                state.randomDrawn ? PlatformMath::Fmod(state.sinceRandom, 1.0 / frequency) : 0.0;
             state.randomDrawn = true;
-            state.sinceRandom = 0.0;
         }
 
         shape = state.randomValue;
@@ -560,7 +561,8 @@ Result<void> ValidateControlAd(const ControlAdSettings& settings) noexcept {
     if (!Finite(settings.attackSeconds) || !Finite(settings.decaySeconds) ||
         !Finite(settings.attackCurve) || !Finite(settings.decayCurve) ||
         settings.attackSeconds < 0.0f || settings.decaySeconds < 0.0f ||
-        !(settings.attackCurve > 0.0f) || !(settings.decayCurve > 0.0f)) {
+        !(settings.attackCurve > 0.0f) || !(settings.decayCurve > 0.0f) ||
+        (settings.looping && !(settings.attackSeconds + settings.decaySeconds > 0.0f))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -601,6 +603,9 @@ float StepControlAd(const ControlAdSettings& settings, ControlAdState& state,
 }
 
 float ApplyControlCurve(ControlCurveKind kind, float scalar, float x) noexcept {
+    // Custom은 호출자가 평탄화 곡선으로 평가한다(여기로 오면 계약 위반 — 조용히 선형으로 대신하지
+    // 않는다).
+    ROCKS_ASSERT(kind != ControlCurveKind::Custom);
     const double value = x;
     const double b = scalar;
     switch (kind) {
