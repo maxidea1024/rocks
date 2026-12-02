@@ -3,6 +3,7 @@
 #include "ControlBatch.h"
 
 #include <Audio/AudioPlatformData.h>
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Config/CVarCommand.h>
 #include <Config/CVarGroup.h>
@@ -52,19 +53,19 @@ extern cvar::CVar<float> UnfocusedVolumeVar;
 extern cvar::BootCVar<int32> MixerBlockFramesVar;
 extern cvar::BootCVar<int32> MixerBufferCountVar;
 extern cvar::BootCVar<int32> MixerSampleRateVar;
-extern cvar::BootCVar<int32> MaxVoicesVar;
+ROCKS_ENGINEAUDIO_API extern cvar::BootCVar<int32> MaxVoicesVar;
 extern cvar::BootCVar<int32> MixerMaxBusesVar;
 extern cvar::BootCVar<int32> MixerMaxEffectsVar;
 extern cvar::BootCVar<int32> ReverbQuadVar;
 extern cvar::BootCVar<int32> OutputChannelsVar;
 extern cvar::CVar<int32> DeviceStallMsVar;
-extern cvar::CVar<float> VoicesScaleVar;
+ROCKS_ENGINEAUDIO_API extern cvar::CVar<float> VoicesScaleVar;
 extern cvar::CVar<int32> VoicesCountVar;
-extern cvar::CVarGroup AudioQualityGroup;
+ROCKS_ENGINEAUDIO_API extern cvar::CVarGroup AudioQualityGroup;
 extern cvar::CVar<int32> DeviceRetryMsVar;
 extern cvar::ConsoleCommand AudioDevicesCommand;
 extern cvar::ConsoleCommand AudioDeviceCommand;
-extern cvar::BootCVar<int32> StreamWideStreamsVar;
+ROCKS_ENGINEAUDIO_API extern cvar::BootCVar<int32> StreamWideStreamsVar;
 extern cvar::CVar<int32> ReverbMultichannelVar;
 // 진단 콘솔 명령(3.49.5절 — AudioDiagnostics.cpp)이다.
 extern cvar::ConsoleCommand AudioStatsCommand;
@@ -77,7 +78,7 @@ extern cvar::ConsoleCommand AudioStopCaptureCommand;
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept;
 extern cvar::BootCVar<int32> StreamRingFramesVar;
 extern cvar::BootCVar<int32> StreamMaxStreamsVar;
-extern cvar::BootCVar<int32> StreamCacheKilobytesVar;
+ROCKS_ENGINEAUDIO_API extern cvar::BootCVar<int32> StreamCacheKilobytesVar;
 extern cvar::CVar<int32> StreamDefaultLoadingVar;
 extern cvar::CVar<float> ConcurrencyMinDistanceDeltaVar;
 extern cvar::CVar<int32> FocusInitializeOnFirstUpdateVar;

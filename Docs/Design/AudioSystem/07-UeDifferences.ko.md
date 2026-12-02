@@ -8,6 +8,12 @@
 | 임포트 디코더 | libsndfile | 형식별 참조 구현 + minimp3, SIMD 고정 | LGPL 회피, 기기 간 결정성 |
 | 원본 bulk | 16비트 교차 WAV byte(헤더 포함) | 24비트·float 정밀도 유지 planar PCM | 고해상도 원본 보존 |
 | 소스 렌더 병렬 | 기본으로 소스별 step을 task로 띄우고 `Wait`(`FAudioRenderScheduler` — `au.UseRenderScheduler` 1, `au.DisableParallelSourceProcessing` 0) | 단일 AudioRT가 차례로 렌더 | AU9d2 측정(3.50.11절)에서 voice 128 + 스트림 8도 p99.9 19%·over50 0이라 필요 없고, task 대기로 생기는 AudioRT 지연 변동을 피한다. 모바일 측정에서 기준을 넘으면 다시 연다 |
+| 박자 시계 위치 | Quartz 시계를 렌더 블록마다 tick | 제어 쪽 해석적 상태(tempo 구간 목록), 명령은 mix frame으로 믹서 정렬 pending에 | AudioRT 일을 늘리지 않고 같은 frame 정밀도, 오프라인 재현(3.52.2절) |
+| 박자 대기 명령의 tempo 변경 | 기한을 다시 계산하지 않음(비율이 늘 1 — 결함) | 확정 전 대기 명령은 다시 계산, 확정 뒤는 고정 | UE 결함 수정 |
+| 박자 재생의 voice | 기본으로 즉시 voice를 잡고 일시정지(`au.Quartz.bAlwaysTakeVoiceSlot` 1) | 기한까지 voice 없음(BeatPending), 확정 때 평소 수락 | voice 상한을 대기 재생이 차지하지 않게 |
+| 박자 재생 준비 늦음 | 준비 뒤의 경계로 조용히 밀림 | 준비 티켓을 미리 쥐고, 늦으면 `Rescheduled`(사유)·notReady 정책 | 조용한 대체 금지 |
+| 박자 통지 | 메트로놈 선행 통지 없음, 시계 쪽 AboutToStart 고정 40 ms | 구독별 선행 통지·이동 정정 `Moved`, AboutToStart는 확정 여유 | 화면·게임 반응을 박자에 맞추기 |
+| 박자 시계 상한·headless | 시계·명령·큐 무제한, 장치 없으면 게임 시간 시계 | 시계 32·명령 256·구독 64, 오디오 출력 없는 실행은 NotReady | 고정 용량·할당 없음, mix clock 없는 시계는 박자 재생과 맞지 않음 |
 | 장치 backend | 플랫폼별 직접 구현 | miniaudio 저수준 장치 IO(같은 인터페이스로 직접 구현 추가 가능) | 초기 구현·검증 비용 |
 | 기본 블록 | 1024 frame, 블록 = 콜백 크기 | 256 frame, 콜백 크기와 다를 수 있고 링 칸 수를 계산 | 계획 §18 지연 목표, backend가 콜백 크기를 정하는 경우 |
 | 렌더 깨우기 | `FEvent` | 잠금 없는 `RealtimeWakeSignal` | 장치 콜백과 AudioRT의 우선순위 역전 방지 |
