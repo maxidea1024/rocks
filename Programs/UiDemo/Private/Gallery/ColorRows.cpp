@@ -1,5 +1,5 @@
 #include "ColorRows.h"
-#include "../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorPaletteCombo.h>
@@ -147,7 +147,7 @@ struct ColorRowBuilder {
 
 void AddColorRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status) noexcept {
     Allocator& allocator = context.allocator;
-    auto made = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto made = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     if (!status.Take(made, "Color shaper")) {
         return;
     }

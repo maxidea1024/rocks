@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DemoTextInputClient.h"
+#include <UiWindowHost/Services/WindowTextInputClient.h>
 
 #include <PlatformWindow/Window.h>
 #include <UiCore/TextInputService.h>
@@ -13,14 +13,14 @@ namespace rocks::ui {
 // 오래 쥘 수 있다).
 //
 // 사용 예:
-//   auto service = SharedPtr<DemoTextInput>::TryMake(allocator, *window);
+//   auto service = SharedPtr<WindowTextInput>::TryMake(allocator, *window);
 //   (void)app.SetTextInputService(service.Value());
 //   ...
 //   service.Value()->Detach();   // 창을 부수기 전
-class DemoTextInput final : public TextInputService {
+class ROCKS_UIWINDOWHOST_API WindowTextInput final : public TextInputService {
 public:
-    explicit DemoTextInput(platform::Window& window) noexcept;
-    ~DemoTextInput() noexcept override;
+    explicit WindowTextInput(platform::Window& window) noexcept;
+    ~WindowTextInput() noexcept override;
 
     // 활성 문맥을 끄고 창과의 연결을 끊는다. 그 뒤 호출은 아무것도 하지 않는다.
     void Detach() noexcept;
@@ -33,7 +33,7 @@ public:
 
 private:
     platform::Window* window_;
-    DemoTextInputClient client_;
+    WindowTextInputClient client_;
 };
 
 } // namespace rocks::ui
