@@ -131,6 +131,9 @@ constexpr uint32 PlaneVertices = 3;
 // PH6d1b). 단순 형상이 있는 SimpleAsComplex가 아니면 complex 충돌이 비어 알린다.
 constexpr uint32 NoRenderLodWarnings = 1;
 constexpr double HitTolerance = 1.0e-3;
+// 원기둥 시험 값이다(CY2): 읽기 시험 원기둥의 옆 자리 y, 기본 CollisionCylinder(length 1)의 반높이.
+constexpr double CylinderSideY = 20.0;
+constexpr double DefaultCylinderHalf = 0.5;
 // 변환 시험의 회전 반각(라디안 — yaw 45도, pitch 90도)과 쿼터니언 비교 허용치다.
 constexpr double YawHalfRadians = math::DegreesToRadians(22.5);
 constexpr double PitchHalfRadians = math::DegreesToRadians(45.0);
@@ -536,7 +539,7 @@ struct LoadRig {
     }
 
     // 메시 단순 충돌이다(PhysicsModule 7.1.26·7.1.27절 시험): A는 ±half 상자, B는 반경 half 구, C는
-    // 실린더 하나(아직 원소로 만들지 않는다 — body 없음·Warning), D는 ±half 정육면체 convex(bulk —
+    // 기본 실린더 하나(CY2 원기둥 원소 — 반경 1, 반높이 0.5), D는 ±half 정육면체 convex(bulk —
     // 원소 transform이 ConvexLiftD 올린다).
     bool AddCollision(uint64 id, double half, SimpleCollision& collision,
                       MemoryBulkSource& bulk) noexcept {
@@ -1311,11 +1314,16 @@ TEST(MeshCollision_ReadConvertsSimpleShapes) {
     sphere.center = Vec3d(7.0, 0.0, 0.0);
     sphere.radius = 5.0f;
     REQUIRE(mesh.simpleCollision.spheres.TryPushBack(sphere));
-    REQUIRE(mesh.simpleCollision.cylinders.TryPushBack(CollisionCylinder{}));
+    CollisionCylinder cylinder;
+    cylinder.center = Vec3d(0.0, CylinderSideY, 0.0);
+    cylinder.radius = 3.0f;
+    cylinder.length = 8.0f;
+    cylinder.contributeToMass = false;
+    REQUIRE(mesh.simpleCollision.cylinders.TryPushBack(cylinder));
 
     StaticMeshLoadInfo info(allocator);
     REQUIRE(ReadStaticMeshLoadInfo(mesh, nullptr, info));
-    REQUIRE(info.collisionElements.Size() == 4);
+    REQUIRE(info.collisionElements.Size() == 5);
     const BodyShapeElement& first = info.collisionElements[0];
     CHECK(first.kind == BodyGeometryKind::Sphere && first.radius == 5.0 &&
           first.center == Vec3d(7.0, 0.0, 0.0));
@@ -1336,7 +1344,12 @@ TEST(MeshCollision_ReadConvertsSimpleShapes) {
           fourth.radius1 == 3.0 && fourth.halfHeight == 7.5 &&
           fourth.center == Vec3d(0.0, 0.0, 5.0));
     CHECK(fourth.collisionEnabled == CollisionEnabled::QueryOnly && fourth.contributeToMass);
-    CHECK(info.deferredConvexes == 0 && info.deferredCylinders == 1);
+    // 원기둥(CY2): 반높이는 length/2, 테이퍼드 캡슐 뒤다.
+    const BodyShapeElement& fifth = info.collisionElements[4];
+    CHECK(fifth.kind == BodyGeometryKind::Cylinder && fifth.radius == 3.0 &&
+          fifth.halfHeight == 4.0 && fifth.center == Vec3d(0.0, CylinderSideY, 0.0) &&
+          !fifth.contributeToMass);
+    CHECK(info.deferredConvexes == 0);
     CHECK(info.complexity == CollisionComplexity::SimpleAsComplex);
 
     // convex가 있는데 package가 없으면 거부한다(Release는 convex를 읽지 않아 미룬 형상이다).
@@ -1351,7 +1364,7 @@ TEST(MeshCollision_ReadConvertsSimpleShapes) {
 
     StaticMesh empty(allocator);
     REQUIRE(ReadStaticMeshLoadInfo(empty, nullptr, info));
-    CHECK(info.collisionElements.IsEmpty() && info.deferredCylinders == 0);
+    CHECK(info.collisionElements.IsEmpty() && info.deferredConvexes == 0);
     CHECK(info.complexity == CollisionComplexity::Default);
 }
 
@@ -1385,12 +1398,16 @@ TEST(MeshCollision_LoadCreatesAndReplacesBody) {
     REQUIRE(rig.TraceDown(hit));
     CHECK(fabs(hit.location.z - HalfB) <= HitTolerance);
 
+    // 원기둥 메시(CY2 — 반경 1, length 1 → 윗면 0.5)는 원기둥 body다.
     const uint32 before = logs.Warnings();
     REQUIRE(rig.SetMesh(mesh, MeshC));
     REQUIRE(rig.Settle());
-    CHECK(rig.View(mesh).loaded && !rig.HasBody(mesh) && !rig.TraceDown(hit));
-    CHECK(rig.Elements(mesh, first) == 0);
-    CHECK(logs.Warnings() == before + 1 + NoRenderLodWarnings);
+    CHECK(rig.View(mesh).loaded && rig.HasBody(mesh));
+    REQUIRE(rig.Elements(mesh, first) == 1);
+    CHECK(first.kind == BodyGeometryKind::Cylinder && first.halfHeight == DefaultCylinderHalf);
+    REQUIRE(rig.TraceDown(hit));
+    CHECK(fabs(hit.location.z - DefaultCylinderHalf) <= HitTolerance);
+    CHECK(logs.Warnings() == before + NoRenderLodWarnings);
 
     REQUIRE(rig.SetMesh(mesh, MeshB));
     REQUIRE(rig.Settle());

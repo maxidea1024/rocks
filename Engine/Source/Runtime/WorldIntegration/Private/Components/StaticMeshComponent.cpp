@@ -454,7 +454,8 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision,
     }
 
     const usize elements = collision.spheres.Size() + collision.boxes.Size() +
-                           collision.capsules.Size() + collision.taperedCapsules.Size() + convexes;
+                           collision.capsules.Size() + collision.taperedCapsules.Size() +
+                           collision.cylinders.Size() + convexes;
     if (auto reserved = out.collisionElements.TryReserve(elements); !reserved) {
         return reserved;
     }
@@ -504,6 +505,18 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision,
         }
     }
 
+    // 원기둥(Rocks 추가 — CylinderShape 4.5절 CY2): length는 끝면 사이 전체 길이다.
+    for (const CollisionCylinder& cylinder : collision.cylinders) {
+        BodyShapeElement element = BodyShapeElement::Cylinder(
+            static_cast<double>(cylinder.radius), static_cast<double>(cylinder.length) * 0.5);
+        element.center = cylinder.center;
+        element.rotation = cylinder.rotation.ToQuaternion();
+        if (auto added = out.collisionElements.TryPushBack(WithShapeFlags(element, cylinder));
+            !added) {
+            return added;
+        }
+    }
+
     Allocator& allocator = out.collisionElements.GetAllocator();
     for (usize index = 0; index < collision.convexes.Size(); ++index) {
         const CollisionConvex& convex = collision.convexes[index];
@@ -532,7 +545,6 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision,
     }
 
     out.deferredConvexes = collision.convexes.Size() - convexes;
-    out.deferredCylinders = collision.cylinders.Size();
     return Result<void>::Success();
 }
 
@@ -635,7 +647,6 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.materialSlotCount = info.materialSlotCount;
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
-    loadedMesh_.deferredCylinders = info.deferredCylinders;
     loadedMesh_.deferredTriangles = info.deferredTriangles;
     loadedMesh_.doubleSidedGeometry = info.doubleSidedGeometry;
     if (auto copied =
@@ -845,13 +856,12 @@ void StaticMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcept
             }
 
             // 아직 원소로 만들지 않는 형상은 조용히 빠지지 않게 넣은 컴포넌트마다 알린다(7.1.26절).
-            if (info.deferredConvexes != 0 || info.deferredCylinders != 0) {
+            if (info.deferredConvexes != 0) {
                 Log::Warning(
                     LogStaticMeshLoad,
-                    "Static mesh {Asset} collision skips {Convexes} convex and {Cylinders} "
-                    "cylinder shapes that are not supported yet",
-                    ready.asset, static_cast<uint64>(info.deferredConvexes),
-                    static_cast<uint64>(info.deferredCylinders));
+                    "Static mesh {Asset} collision skips {Convexes} convex shapes that have "
+                    "no cooked shape in this build",
+                    ready.asset, static_cast<uint64>(info.deferredConvexes));
             }
 
             if (info.deferredTriangles != TriangleMeshDeferral::None) {

@@ -55,13 +55,12 @@ QueryFilter ResolveFilter(const World& world, const QueryFilter& filter) noexcep
 }
 
 // 질의할 형상 trace다: 끝점·형상 값이 유한하고 회전을 정규화할 수 있다(0·비유한 quaternion은 hit
-// 없음 — 장면이 정규화한다). 길이 0은 질의한다(UE SceneQuery.cpp:515). Cylinder는 CY2 전이라 hit
-// 없음이다.
+// 없음 — 장면이 정규화한다). 길이 0은 질의한다(UE SceneQuery.cpp:515).
 bool IsTraceableShape(const Vec3d& start, const Vec3d& end, const Quatd& rotation,
                       const CollisionShape& shape) noexcept {
-    return shape.kind != CollisionShapeKind::Cylinder && IsFinite(start) && IsFinite(end) &&
-           rotation.TryNormalize().IsOk() && IsFinite(shape.halfExtent) &&
-           math::IsFinite(shape.radius) && math::IsFinite(shape.halfHeight);
+    return IsFinite(start) && IsFinite(end) && rotation.TryNormalize().IsOk() &&
+           IsFinite(shape.halfExtent) && math::IsFinite(shape.radius) &&
+           math::IsFinite(shape.halfHeight);
 }
 
 // 컴포넌트 질의에 쓰는 body 값이다.
