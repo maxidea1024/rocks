@@ -15,7 +15,7 @@ public static partial class PolicyChecks
         // Core SHA-256 구현·시험, 16진수·SeededHash 공용 틀, 공유 PCH.
         "Core/Source/Runtime/Core/Public/Core/Hash/Sha256.h", "Core/Source/Runtime/Core/Public/Core/Hash/Sha256File.h",
         "Core/Source/Runtime/Core/Public/Core/Hash/TypeHash.h", "Core/Source/Runtime/Core/Public/Core/CoreSharedPch.h",
-        "Core/Source/Runtime/Core/Private/Hash/", "Core/Source/Runtime/Core/Tests/Sha256Tests.cpp",
+        "Core/Source/Runtime/Core/Private/Hash/Sha256", "Core/Source/Runtime/Core/Tests/Sha256Tests.cpp",
         "Core/Source/Runtime/Core/Tests/Sha256FileTests.cpp", "Core/Source/Runtime/Core/Tests/SeededHashTests.cpp",
         // (2) Crypto 프로토콜 알고리즘과 콘텐츠 서명 scope.
         "Core/Source/Runtime/Crypto/", "Engine/Source/Runtime/AssetRuntime/Private/ContentSignature.cpp",
@@ -34,13 +34,17 @@ public static partial class PolicyChecks
 
     private static readonly Regex Sha256Api = Pattern("\\b(?:Sha256Digest|Sha256File|HashFileSha256|Sha256)\\b");
 
+    // 따옴표 include는 리터럴 제거가 지우므로 원문에서 따로 본다.
+    private static readonly Regex Sha256Include = Pattern("^\\s*#\\s*include\\s*[<\"][^>\"]*\\bSha256");
+
     /// <summary>
-    /// Core SHA-256 API를 쓰는 C++ 파일이 CH5 목록 안에 있는지 본다(주석·문자열 리터럴 안은 보지 않는다, include 줄은 본다).
+    /// Core SHA-256 API를 쓰는 C++ 파일이 CH5 목록 안에 있는지 본다(주석·문자열 리터럴 안은 보지 않는다, 각괄호·따옴표 include 줄은
+    /// 본다). 대상 폴더는 Core·Engine·Programs·Templates·Tools다(Extras는 UE 플러그인).
     /// </summary>
     public static IReadOnlyList<CheckFailure> Sha256Usage(string root)
     {
         List<CheckFailure> failures = [];
-        foreach (string path in Files(root, ["Core", "Engine", "Programs"]))
+        foreach (string path in Files(root, ["Core", "Engine", "Programs", "Templates", "Tools"]))
         {
             string relative = Relative(root, path);
             string extension = Path.GetExtension(path).ToLowerInvariant();
@@ -57,9 +61,15 @@ public static partial class PolicyChecks
             }
 
             var (code, _) = StripCommentsAndLiterals(text);
+            string[] lines = text.Split('\n');
             for (int index = 0; index < code.Length; ++index)
             {
                 Match use = Sha256Api.Match(code[index]);
+                if (!use.Success && index < lines.Length)
+                {
+                    use = Sha256Include.Match(lines[index]);
+                }
+
                 if (use.Success)
                 {
                     failures.Add(new(relative, index + 1, Sha256UsageRule,

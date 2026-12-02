@@ -233,17 +233,23 @@ internal static partial class SelfTests
             temporary.Write("Engine/Source/Runtime/Asset/Private/Hash.cpp", "#include <Core/Hash/Sha256.h>\nSha256Digest digest;\n");
             temporary.Write("Engine/Source/Developer/Tool/Private/File.cpp", "int x;\nauto d = HashFileSha256(file, buffer);\n");
             temporary.Write("Programs/Probe/Private/Main.h", "rocks::Sha256 hasher;\n");
+            temporary.Write("Engine/Source/Runtime/Quoted/Private/Q.cpp", "#include \"Core/Hash/Sha256File.h\"\nint x;\n");
+            temporary.Write("Engine/Source/Runtime/Inline/Public/I.inl", "int y;\nSha256Digest Get();\n");
+            temporary.Write("Engine/Source/Runtime/EngineAssets/Tests/EngineAssetsTestSupportExtra.cpp", "Sha256 hasher;\n");
             // 음성: CH5 허용 경로, 주석·문자열 안, 이름이 다른 식별자, 제3자 폴더.
             temporary.Write("Core/Source/Runtime/Crypto/Private/Hkdf.cpp", "#include <Core/Hash/Sha256.h>\nSha256 hasher;\n");
             temporary.Write("Engine/Source/Runtime/RenderBase/Tests/NoiseTexturesTests.cpp", "Sha256Digest digest;\n");
             temporary.Write("Engine/Source/Runtime/Other/Private/Ok.cpp",
                 "// Sha256Digest was renamed\nconst char* text = \"Sha256\";\nint preprocessedSha256Count = 0;\n");
             temporary.Write("Engine/Source/ThirdParty/Lib/lib/sha.h", "struct Sha256 {};\n");
+            temporary.Write("Engine/Source/Runtime/Other/Private/Block.cpp", "/* Sha256Digest\n   Sha256 */\nconst char* raw = R\"(Sha256)\";\n");
             var failures = PolicyChecks.Sha256Usage(temporary.Root);
             var expected = new HashSet<(string, int)>
             {
                 ("Engine/Source/Runtime/Asset/Private/Hash.cpp", 1), ("Engine/Source/Developer/Tool/Private/File.cpp", 2),
-                ("Programs/Probe/Private/Main.h", 1),
+                ("Programs/Probe/Private/Main.h", 1), ("Engine/Source/Runtime/Quoted/Private/Q.cpp", 1),
+                ("Engine/Source/Runtime/Inline/Public/I.inl", 2),
+                ("Engine/Source/Runtime/EngineAssets/Tests/EngineAssetsTestSupportExtra.cpp", 1),
             };
             Verify.That(failures.Select(failure => (failure.Path, failure.Line)).ToHashSet().SetEquals(expected),
                 "sha256-usage lines: " + string.Join("; ", failures));

@@ -185,10 +185,10 @@ CH11을 이렇게 구현한다.
 
 ### 4.1.5 콘텐츠 다시 만들기(CH-B5)
 
-- **TestContent.** `Programs/Sandbox/TestContent`의 텍스처 20개는 패키지 v3라 새 리더가 읽지 못한다. 옛 id는 `asset-index-verify`가 판 검사 전에 읽은 헤더 id(줄 끝 ` asset <id>`)에서, 설정은 B3b1 직전 커밋(2685b1fca)으로 빌드한 Commandlet의 `asset-info`에서 얻었다. 원본은 옛 패키지의 원본 bulk SHA-256과 원본 파일을 풀어 구한 SHA-256을 맞춰 정했다(추측 없음 — `TCA_Cubes`는 Face 큐브 다음 FaceGray 큐브, `TC_Faces`는 Face 면 여섯). 옛 파일을 지우고 `asset-import <경로> <원본> --asset-id=<옛 id>`(AssetSystem 7.1절 22항)로 만든 뒤, 원본 정보·파생 데이터·bulk 정체를 뺀 설정 줄을 옛 출력과 비교해 다른 값만 `asset-set`으로 맞췄고 다시 비교해 같음을 확인했다. 맞춘 설정은 RenderBase 18장 기록과 같다(Alpha·BC7·Nearest+Clamp·CPU·Displacementmap·Grayscale·HalfFloat·HDR·HDR_F32·Masks·Normalmap·sRGB 끔).
+- **TestContent.** `Programs/Sandbox/TestContent`의 텍스처 20개는 패키지 v3라 새 리더가 읽지 못한다. 옛 id는 `asset-index-verify`가 판 검사 전에 읽은 헤더 id(줄 끝 ` asset <id>`)에서, 설정은 B3b1 직전 커밋(2685b1fca)으로 빌드한 Commandlet의 `asset-info`에서 얻었다. 원본은 옛 패키지의 원본 bulk SHA-256과 원본 파일을 풀어 구한 SHA-256을 맞춰 정했다(8 bit PNG — `TCA_Cubes`는 Face 큐브 다음 FaceGray 큐브, `TC_Faces`는 Face 면 여섯). 16 bit PNG(`T_Mask16`)와 HDR(`T_Hdr*` 넷)은 후보가 하나뿐인 원본이다(`Mask16.png`·`Radiance.hdr`). 옛 파일을 지우고 `asset-import <경로> <원본> --asset-id=<옛 id>`(AssetSystem 7.1절 22항)로 만든 뒤, 원본 정보·파생 데이터·bulk 정체를 뺀 설정 줄을 옛 출력과 비교해 다른 값만 `asset-set`으로 맞췄고 다시 비교해 같음을 확인했다. 맞춘 설정은 RenderBase 18장 기록과 같다(Alpha·BC7·Nearest+Clamp·CPU·Displacementmap·Grayscale·HalfFloat·HDR·HDR_F32·Masks·Normalmap·sRGB 끔).
 - **엔진 기본 머티리얼.** B3b1에서 새 id(740a1bef-…)로 만들었다. 앞으로 판을 올릴 때는 같은 id로 다시 임포트한다(`--asset-id`, MaterialSystem 11.3절 EC4b 개정 62).
 - **정책 `sha256-usage`.** `PolicyChecks.Sha256Usage`는 Core SHA-256 API(`Sha256`·`Sha256Digest`·`Sha256File`·`HashFileSha256`)를 쓰는 C++ 파일이 CH5 목록(`Sha256Users`) 안에 있는지 본다(주석·문자열 리터럴 제외). 목록 밖에서 쓰면 실패하고, 목록에 더할 때 CH5의 이유를 함께 적는다.
-- **남은 것.** 엔진·TestContent 재쿠킹과 Sandbox self-test(여덟 장치). 엔진 쿠킹이 기본 머티리얼 완결 검사에서 실패한다 — 기본 머티리얼의 셰이더 job 계획이 정점 입력 0개(MS3g의 태그 유도 — 엔진 쿠킹에는 참조 메시가 없다)이고, 검사가 엔진 내장 `BuiltinVertexInput`까지 요구한다. B3b1 이전 빌드에서도 같으므로 이 전환과 무관하며 머티리얼 세션(rocks-55)에 보고했다.
+- **남은 것.** 엔진·TestContent 재쿠킹과 Sandbox self-test(여덟 장치). 엔진 쿠킹이 기본 머티리얼 완결 검사에서 실패한다. 원인은 두 규칙의 충돌이다: 렌더러 머티리얼 pass 거르기(`MaterialPassShouldCompile` — StaticMesh 정점 입력만)와 EC3 완결 검사(머티리얼 셰이더 타입 × 등록 정점 입력 전부 — RenderBase fallback 전용 `BuiltinVertexInput` 포함). B3b1 이전 빌드에서도 같으므로 이 전환과 무관하다. UE처럼 정점 입력 단계 거르기를 통과한 조합만 요구하도록 고친다(정점 입력 desc의 "머티리얼 정점 입력 아님" 표지 — 렌더·머티리얼 세션 분담, rocks-55와 협의 중).
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
 
