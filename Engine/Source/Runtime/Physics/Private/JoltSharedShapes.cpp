@@ -19,7 +19,7 @@ uint64 SharedShapeKeyHash::operator()(const SharedShapeKey& key) const noexcept 
 
     hash = HashCombine(hash, static_cast<uint64>(key.kind));
     hash = HashCombine(hash, key.convexRadius);
-    return HashCombine(hash, key.contributesToMass ? 1u : 0u);
+    return HashCombine(hash, key.density);
 }
 
 SharedShapeKey MakeSharedShapeKey(const BodyShapeElement& element) noexcept {

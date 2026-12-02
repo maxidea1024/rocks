@@ -9,6 +9,7 @@
 #include <World/Lights/LightingChannels.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyGeometry.h>
+#include <World/Physics/BodyMaterial.h>
 #include <World/Physics/BodyMotion.h>
 #include <World/Physics/BodySettingsChange.h>
 #include <World/Physics/ComponentPhysicsStateChange.h>
@@ -418,6 +419,22 @@ public:
     const BodySettings& GetBodySettings() const noexcept {
         return bodySettings_;
     }
+
+    // body 물리 재질 값이다(PhysicsModule 7.1.31절 PH7a1 — 해석한 값, 기본은 UE 기본 재질).
+    const BodyMaterial& GetBodyMaterial() const noexcept {
+        return bodyMaterial_;
+    }
+
+    // body 물리 재질 값을 둔다(PhysicsModule 7.1.31절 PH7a1 — 재질 에셋 해석은 컴포넌트 쪽이 하고
+    // 그 값을 넣는다, PH7a2). body를 만들 때·weld할 때 쓰고, body가 있으면 장면에
+    // 반영한다(밀도·질량을 다시 계산하고 다음 접촉부터 결합에 쓴다 — weld면 루트 body의 이 부분).
+    //
+    // 사용 예:
+    //   BodyMaterial ice;
+    //   ice.friction = 0.05;
+    //   ice.source = iceAsset;   // 재질 에셋에서 해석한 값(결합 방식 — BodyMaterial 설명)
+    //   box.SetBodyMaterial(ice);
+    void SetBodyMaterial(const BodyMaterial& material) noexcept;
 
     // --- 물리 body(Docs/Design/PhysicsModule 2.3–2.5절, 7.1.3절) ---
 
@@ -1029,6 +1046,8 @@ private:
     // 빈 값 = 클래스 기본(DefaultCollisionProfileName).
     ROCKS_PROPERTY(ReadOnly, Name = "collisionProfileName") String collisionProfileName_;
     ROCKS_PROPERTY(ReadOnly, Name = "bodySettings") BodySettings bodySettings_;
+    // 해석한 body 물리 재질 값이다(실행 상태 — 원천은 재질 에셋 참조, PH7a2).
+    ROCKS_NATIVE() BodyMaterial bodyMaterial_;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse") bool ignoreRadialImpulse_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce") bool ignoreRadialForce_ = false;
     // 물리 body다(실행 상태 — 저장하지 않는다).

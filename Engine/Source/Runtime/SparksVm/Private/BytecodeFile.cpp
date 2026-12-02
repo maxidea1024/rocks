@@ -24,7 +24,7 @@ constexpr usize StringHeaderBytes = 4;
 constexpr usize RefBytes = 13;
 constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
-constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4;
+constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16;
 constexpr usize HookBytes = 1 + 4;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
 constexpr usize HandlerPathBytes = 4;
@@ -33,7 +33,7 @@ constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
 constexpr usize WordBytes = 4;
 // 형식 v4 표지 u8, v5 타입·옛 이름, v6 형태.
-constexpr usize ClassFieldBytes = TypeFieldBytes + 1 + 4 + 4 + 4;
+constexpr usize ClassFieldBytes = TypeFieldBytes + 1 + 4 + 4 + 4 + 16 + 4;
 constexpr usize SwitchBytes = 12;
 constexpr usize CaseBytes = 12;
 constexpr usize AwaitBytes = 12;
@@ -180,6 +180,8 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             }
 
             writer.WriteU32LE(entry.initializer);
+            writer.WriteU64LE(entry.id.high);
+            writer.WriteU64LE(entry.id.low);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.classFields.Size()));
@@ -192,6 +194,9 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(field.type);
             writer.WriteU32LE(field.formerName);
             writer.WriteU32LE(field.shape);
+            writer.WriteU64LE(field.id.high);
+            writer.WriteU64LE(field.id.low);
+            writer.WriteU32LE(field.attributes);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.hooks.Size()));
@@ -536,6 +541,8 @@ private:
             }
 
             entry.initializer = reader.ReadU32LE();
+            entry.id.high = reader.ReadU64LE();
+            entry.id.low = reader.ReadU64LE();
         }
 
         if (!Count(reader, ClassFieldBytes, count) || !Resize(out_.classFields, count)) {
@@ -551,6 +558,9 @@ private:
             field.type = reader.ReadU32LE();
             field.formerName = reader.ReadU32LE();
             field.shape = reader.ReadU32LE();
+            field.id.high = reader.ReadU64LE();
+            field.id.low = reader.ReadU64LE();
+            field.attributes = reader.ReadU32LE();
         }
 
         if (!Count(reader, HookBytes, count) || !Resize(out_.hooks, count)) {

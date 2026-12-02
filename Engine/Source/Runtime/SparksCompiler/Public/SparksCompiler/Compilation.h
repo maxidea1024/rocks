@@ -392,6 +392,9 @@ private:
     // 없음).
     Array<uint8> lowered_;
     Array<PendingIdRef> pendingIds_;
+    // 심볼마다 manifest로 푼 안정 ID다(type·field·subobject — 발급 대기·그 밖은 0, bytecode 형식 8
+    // CLAS가 싣는다 — ScriptRuntime SR-D3).
+    Array<BytecodeStableId> symbolIds_;
     CompilationStage lastStage_ = CompilationStage::All;
     bool checked_ = false;
 };

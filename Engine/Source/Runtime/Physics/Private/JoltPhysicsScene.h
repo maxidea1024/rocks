@@ -96,6 +96,8 @@ public:
     Result<void> WeldBody(PhysicsBodyHandle root, const BodyWeldDesc& child) noexcept override;
     void UnweldBody(PhysicsBodyHandle root, ObjectHandle child) noexcept override;
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
+    void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
+                         const BodyMaterial& material) noexcept override;
     bool ComputePenetration(PhysicsBodyHandle body, const CollisionShape& shape,
                             const Vec3d& position, const Quatd& rotation,
                             MtdResult& out) const noexcept override;
@@ -188,7 +190,10 @@ private:
         Weld,
         // 운동이 Dynamic과 그 밖 사이에서 바뀌어 운동 규칙 원소의 역할이 바뀜(7.1.29절 PH6d1b —
         // 깨우지 않고 질량을 늘 다시 계산, 진단은 운동 전환이 남긴다).
-        Motion
+        Motion,
+        // 부분 물리 재질이 바뀜(7.1.31절 PH7a1 — 밀도, 깨우지 않고 질량을 늘 다시 계산, 진단
+        // 없음).
+        Material
     };
 
     // body 칸이다. 세대 0은 쓰지 않는다(PhysicsBodyHandle의 "없음").
@@ -442,6 +447,17 @@ private:
                           CollisionEnabled& effective) const noexcept;
     // 접촉한 원소의 실효 값이 probe인지다.
     bool IsProbeElement(const JPH::Body& body, const JPH::SubShapeID& subShape) const noexcept;
+
+    // 접촉 하위 형상의 부분 물리 재질이다(7.1.31절 PH7a1 — 원소 표지의 부분, 표지가 없으면 루트).
+    // 우리 body가 아니면 null이다. 접촉 listener(job 스레드)가 step 동안 읽는다 — 부분 표는 step
+    // 밖에서만 바뀐다.
+    const BodyMaterial* ContactMaterial(const JPH::Body& body,
+                                        const JPH::SubShapeID& subShape) const noexcept;
+
+    // 두 접촉 재질로 UE 결합을 계산해 settings에 넣는다(UE PBDCollisionConstraints — 결합 방식은 두
+    // 값의 큰 것, 기본 재질은 장면 결합 설정). 한쪽만 재질이면 그 값이다.
+    void CombineContactMaterials(const BodyMaterial* first, const BodyMaterial* second,
+                                 JPH::ContactSettings& settings) const noexcept;
     // 원소가 시뮬레이션 접촉을 만드는지다(UE bEnableSim |= bEnableProbe). 잎이 아니면 참이다.
     bool ElementSimulates(const JPH::Body& body, const JPH::Shape* shape) const noexcept;
     // 부분 층·body 층(부분이 둘 이상이면 compound)·알림 표지 합을 다시 만든다(7.1.24절).
@@ -656,6 +672,9 @@ private:
     // 물리 설정 각속도 상한(도/s — DefaultMaxAngularVelocityDegrees가 그대로 돌려준다).
     double maxAngularVelocityDegrees_ = 0.0;
     float maxAngularVelocityRadians_ = 0.0f;
+    // 기본 재질(원천 에셋 없음)의 결합 방식이다(물리 설정 — 7.1.31절 PH7a1).
+    CombineMode defaultFrictionCombine_ = CombineMode::Average;
+    CombineMode defaultRestitutionCombine_ = CombineMode::Average;
     float maxLinearVelocityMeters_ = 0.0f;
     // 반발 문턱(cm/s² — 물리 설정)과 그 값을 Jolt에 넣은 step dt(초 — 0이면 아직)다.
     double restitutionThreshold_ = 0.0;

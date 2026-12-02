@@ -99,7 +99,7 @@ type0 = struct Stats s4 r0 b0
   field0 Level s0 x1
   field1 Offset s1 x3
 class0 = Door : ScriptableComponent s2 r2 b3 init Door.$init
-  field Cue r0 x1 SoundAsset
+  field Cue r0 x1 SoundAsset edit
   field Open s0 x1 bool
   field Info b0 x1 Stats shape Stats{Level:int,Offset:vec3}
   field State s1 x1 Mode shape Mode{Idle,Busy,Done}

@@ -108,13 +108,6 @@
     },
     {
       "kind": "type",
-      "name": "rocks::CombineMode",
-      "id": "c0477cc5793d4c83a18f0f6395d978b8",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
       "name": "rocks::PhysicsSettings",
       "id": "8d5be02abef64362bd881f6a871a5eb4",
       "aliases": [],
