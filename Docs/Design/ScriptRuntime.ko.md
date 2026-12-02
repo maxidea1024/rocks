@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 5 · 상태: EI2a 구현
+기준일: 2026-12-02 · 개정 6 · 상태: EI2a·EI2b 구현
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 6(2026-12-02): EI2b 구현(6절).
 - 개정 5(2026-12-02): EI2a 리뷰 반영 — subobject attribute bit, verifier의 ID 중복·모르는 attribute 거부, 초기값 캡처의 전제(SL은 변경 가능한 전역이 없다, 결정성은 두 번 캡처해 대조, Buf는 attach마다 깊은 복사, 로드 객체는 `$init` 없음, 임시 instance용 VM API).
 - 개정 3(2026-12-02): 상수 초기값 표 대신 초기값 캡처(SR-D10) — host가 등록 때(처리 표시 밖) 엔진 객체 없는 임시 instance에서 `$init`을 한 번 돌려 slot 값을 캡처하고, attach와 raw load가 그 캡처를 쓴다(XF-D11이 구조로 성립 — struct·문자열·컨테이너 기본값도 된다). 컴파일러가 상수식을 판정하지 않아도 된다. `$init`이 엔진을 건드려 캡처가 실패하는 클래스만 `NeedsInit`(생성 뒤 `$init`, 레코드 없음). 형식 8은 ID와 attribute만(SR-D3).
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — attach는 instance 저장소와 상수 초기값 표만, `$init`은 처리 표시 밖 새 spawn에서만(SR-D10, 형식 8에 상수 초기값 표 — SR-D3), TypeSchema 합성의 앞부분 규칙(subobject·interface 구현 표·이벤트 연산·상속 flag·Within을 싣고 함수 표는 싣지 않는다 — SR-D8), session은 Registry 하나에 묶이고 먼저 닫힌다(SR-D2), VmHost 함수별 대응표와 FieldId 묶기·계산 속성(SR-D4), SETF 알림은 바뀐 값만·변경 표지·통지 묶음(SR-D7), ID 발급 역할 분담(SR-D3), 모듈 로드·session 소유와 시험 fixture(4절).
@@ -119,3 +120,11 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **컴파일러:** `Compilation::symbolIds_`(심볼별 안정 ID) — `CheckPackageIds`가 manifest 항목과 이은 선언(Direct·Renamed·Carried의 type·field·subobject)의 `id`를 푼다. CLAS 인코더가 클래스·필드 ID와 attribute(`HasAttribute`·`SymbolFlags::Let`)를 쓴다.
 - **시험:** `SparksStableIds_BytecodeCarriesClassIds`(manifest로 TypeId·FieldId·attribute, 파일 왕복, manifest 없으면 0), `SparksStableIds_BytecodeIdsAttributesAndRejections`(high가 0이 아닌 ID 분할, `@formerly`로 이은 필드의 옛 항목 ID, `@edit`·`@net`·`let`·subobject attribute, 발급 대기만 0, verifier의 ID 중복·모르는 bit 거부). corpus golden 4개는 `@edit`·`@net` 필드 줄에 attribute 낱말이 붙었다.
 - **리뷰 반영:** `BytecodeFieldSubobject`(컴파일러가 manifest kind `subobject`로 판정 — host가 subobject 표를 만들 때 쓴다), verifier가 같은 모듈 안 0이 아닌 ID 중복(클래스·필드 사이 포함)과 모르는 attribute bit를 거부한다.
+
+## 6. 구현(EI2b)
+
+- **모듈:** `Engine/Source/Runtime/ScriptRuntime`(공개 의존 Core·ObjectRuntime·SparksVm, Unity on, 진입점 `ScriptRuntimeModule.cpp`). EngineTests 시험 목록과 시험 묶음 가시성(`TestGroupModules` — SparksCompiler·SparksTestHost·ReflectionTestFixtures·ObjectSerialization, 시험만)에 넣었다.
+- **`ObjectRegistry::HandleDomain`:** handle의 registry 칸 값(VM Ref 값에서 handle을 되살린다).
+- **`ScriptHost`(VmHost):** `ToVm`(다른 Registry WrongContext, null 0)·`FromVm`, `IsAlive`(AcquireType 성공 — 파괴 요청·회수는 거짓), `SetContext`·`GetContext`. Bind는 EI2c 전까지 사유("not available yet")와 함께 Unsupported, 호출은 ContractViolation, 로드는 0·NotRequest.
+- **`ScriptRuntime`:** host·링크한 모듈·VmSession을 가진다(session이 마지막 멤버라 먼저 소멸 — Registry보다 먼저 닫는다). `AddModule`은 링크 → 새 모듈의 import만 새 모듈과 앞선 모듈 안에서 풀기(앞선 모듈은 바꾸지 않아 실패한 새 모듈을 가리키는 import가 남지 않는다) → session에 더하기.
+- **시험:** `ScriptRuntimeHostTests.cpp` — handle 왕복·null·생존·파괴 요청·다른 Registry·문맥, 시험에서 컴파일한 모듈의 함수 실행과 같은 경로 모듈 재추가 거부, runtime을 Registry보다 먼저 닫음.
