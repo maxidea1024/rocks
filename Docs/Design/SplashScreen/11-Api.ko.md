@@ -9,7 +9,7 @@ SP1에서 구현한 부분(`SplashTypes.h`·`SplashImage.h`·`SplashLayout.h`·`
 ```cpp
 namespace rocks::splash {
 
-enum class SplashKind : uint8 { Game, Studio };
+enum class SplashKind : uint8 { Game, Strata };
 enum class SplashSkipReason : uint8 {
     None, UnsupportedPlatform, NotInteractiveHost, NoMainWindow, DisabledByCommandLine, Headless, Unattended,
     DisabledBySettings, NoDesktopSession, NoMainThreadHost, ImageNotFound, ImageInvalid, WindowFailed,

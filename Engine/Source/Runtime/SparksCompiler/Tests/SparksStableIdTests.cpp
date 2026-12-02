@@ -4,6 +4,7 @@
 #include <SparksCompiler/Compilation.h>
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Source.h>
+#include <SparksVm/BytecodeFile.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -174,6 +175,47 @@ TEST(SparksStableIds_FullManifestResolvesEverything) {
 
     CHECK(fixture.diagnostics.Count() == 0);
     CHECK(fixture.compilation.PendingIdCount() == 0);
+}
+
+// bytecode 형식 8(ScriptRuntime SR-D3): CLAS가 manifest로 푼 TypeId·FieldId와 필드 attribute를
+// 싣고 파일 왕복이 같다. manifest가 없으면 ID는 0이다.
+TEST(SparksStableIds_BytecodeCarriesClassIds) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Program, FullManifest));
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        REQUIRE(module->classes.Size() == 1);
+        const BytecodeClass& door = module->classes[0];
+        CHECK(door.id.high == 0);
+        CHECK(door.id.low == 6);
+        REQUIRE(door.fieldCount == 2);
+        const BytecodeTypeField& open = module->classFields[door.firstField];
+        const BytecodeTypeField& info = module->classFields[door.firstField + 1];
+        CHECK(open.id.low == 7);
+        CHECK(open.attributes == BytecodeFieldSave);
+        CHECK(info.id.low == 8);
+        CHECK(info.attributes == 0);
+
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        BytecodeModule read(allocator);
+        BytecodeRejection rejection;
+        REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
+        CHECK(read.classes[0].id.low == 6);
+        CHECK(read.classFields[read.classes[0].firstField].id.low == 7);
+        CHECK(read.classFields[read.classes[0].firstField].attributes == BytecodeFieldSave);
+    }
+
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Program));
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        CHECK(module->classes[0].id.IsZero());
+        CHECK(module->classFields[module->classes[0].firstField].id.IsZero());
+    }
 }
 
 TEST(SparksStableIds_LostDataIdsS1005) {

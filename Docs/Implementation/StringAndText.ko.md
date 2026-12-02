@@ -13,7 +13,7 @@
 | `Path`/플랫폼 adapter | OS 경로 및 외부 API 변환 | Windows UTF-16, macOS 경로 정책을 명시 변환 | 후속 PlatformFile |
 | UI text layout | grapheme, BiDi, 글꼴 fallback, shaping | 검증된 외부 text 라이브러리를 adapter로 격리 | 후속 UI |
 
-상위 소비자가 의존하는 방향은 `UI/Studio → Localization → Core.Text`다. Core가 번역 파일·폰트·UI에 의존하지 않는다. 문자열 자체가 GC Object일 필요는 없다. Core는 지역화와 관계없는 UTF-8 버퍼 수명만 책임진다.
+상위 소비자가 의존하는 방향은 `UI/Strata → Localization → Core.Text`다. Core가 번역 파일·폰트·UI에 의존하지 않는다. 문자열 자체가 GC Object일 필요는 없다. Core는 지역화와 관계없는 UTF-8 버퍼 수명만 책임진다.
 
 ## String/StringView 계약
 

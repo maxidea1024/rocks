@@ -123,6 +123,12 @@ protected:
         return RejectNonNull();
     }
 
+    void ReportExternalDefaultsUnavailable() noexcept override {
+        PathStep steps[MaxPropertyPathSteps];
+        diagnostic_.reason = ClassDefaultsReason::ExternalDefaults;
+        diagnostic_.SetFieldPath(BuildPath(steps));
+    }
+
 private:
     // 참조 기본값은 null만이다(생성자는 강한 참조를 세울 수 없지만 handle 값을 직접 넣는 계약
     // 위반을 잡는다).

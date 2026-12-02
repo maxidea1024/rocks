@@ -71,11 +71,36 @@ void DetachedValue::ResetToDefault() noexcept {
     ops_->construct(storage_, *allocator_);
 }
 
+PreparedAttach::~PreparedAttach() {
+    if (external_ == nullptr) {
+        return;
+    }
+
+    // 준비에 남은 것(넣지 않은 준비, 또는 확정 뒤 옛 host 값)을 거두고(묶음 게시 구간 밖), 옛 값
+    // 사본(게시 뒤에는 상자에서 맞바꾼 새 값)을 소멸·반환한다.
+    external_->discardStore(*external_, externalPrepared_);
+
+    if (externalPrevious_ != nullptr) {
+        external_->slot->value->destroy(externalPrevious_);
+        (void)externalAllocator_->Deallocate(externalPrevious_);
+    }
+}
+
 void PreparedAttach::Publish(ObjectBatchPublish& batch) noexcept {
     if (!IsReady() || kind_ != PathTarget::Kind::Object || !batch.IsActive() ||
         !(batch.Owner() == owner_) || box_->storage_ != boxStorage_ ||
         box_->generation_ != boxGeneration_) {
         platform::Fatal("Prepared attach needs the open batch of its owner and its detached value");
+    }
+
+    // 객체 밖 자리는 host 확정(실패 없음) 뒤 준비 때 읽은 지금 값을 상자와 맞바꾼다(옛 값이 상자에
+    // 남는다 — 객체 안 자리의 교환과 같은 결과).
+    if (externalPending_) {
+        batch.PublishExternal();
+        external_->commitStore(*external_, externalPrepared_);
+        externalPending_ = false;
+        swap_(externalPrevious_, boxStorage_);
+        return;
     }
 
     batch.PublishValue(location_, bytes_, inElement_ ? &element_ : nullptr);
@@ -102,6 +127,13 @@ Result<void> PreparedAttach::Publish() noexcept {
         if (auto writable = transaction_->CheckStagedWrite(); !writable) {
             return writable;
         }
+    }
+
+    if (externalPending_) {
+        external_->commitStore(*external_, externalPrepared_);
+        externalPending_ = false;
+        swap_(externalPrevious_, boxStorage_);
+        return Result<void>::Success();
     }
 
     swap_(location_, boxStorage_);
@@ -166,8 +198,16 @@ Result<void> PathCursor::DetachValue(const RuntimeValueOps& ops, const void* val
     // ChangeNotification.ko.md CN-D25 — 읽기 Borrow·고정 아래, 호출자 문맥을 실행 scope로). 하위
     // 경로의 분리는 PathRunner::Run이 이 분리 위에서 한다.
     Result<void> copied = Result<void>::Success();
-    if (root_ == PathTarget::Kind::Object && current_ == 0 && fillFromGetter_ && topOps_ &&
-        topOps_->getter) {
+    if ((root_ == PathTarget::Kind::Object || root_ == PathTarget::Kind::Staged) && current_ == 0 &&
+        topOps_ && topOps_->external) {
+        // 객체 밖 최상위 필드는 host load로 채운다(XF-D7 — 원래 자리의 주소가 없다).
+        const RuntimeExternalFieldOps& external = *topOps_->external;
+        const ExternalFieldTarget where{&registry_, &access_,
+                                        root_ == PathTarget::Kind::Staged ? construction_ : nullptr,
+                                        owner_};
+        copied = external.load(external, where, storage);
+    } else if (root_ == PathTarget::Kind::Object && current_ == 0 && fillFromGetter_ && topOps_ &&
+               topOps_->getter) {
         ObjectAccessScope scope(access_);
         copied = topOps_->getter(*object_, storage, allocator);
     } else {
@@ -227,6 +267,66 @@ Result<void> PathCursor::AttachValue(const RuntimeValueOps& ops, void* value) no
     out.transaction_ = construction_;
     out.inElement_ = inElement_;
     out.element_ = inElement_ ? element_ : StructElementLocation{};
+    return Result<void>::Success();
+}
+
+Result<void> PathCursor::DetachExternal() noexcept {
+    const RuntimeExternalFieldOps& external = *topOps_->external;
+    return DetachValue(*external.slot->value, nullptr, external.enter);
+}
+
+Result<void> PathCursor::AttachExternal() noexcept {
+    const RuntimeExternalFieldOps& external = *topOps_->external;
+    const RuntimeValueOps& ops = *external.slot->value;
+    DetachedValue& box = *box_;
+    if (box.ops_->nativeType != ops.nativeType || box.ops_->size != ops.size) {
+        return Fail(ErrorCode::TypeMismatch, PropertyPathError::StaticTypeMismatch);
+    }
+
+    if (!ops.swap) {
+        return Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
+    }
+
+    // 지금 값을 읽어 둔다(게시 때 상자와 맞바꿔 옛 값을 상자에 남긴다). 그 다음 상자 값의 host
+    // 준비다 — 둘 다 할당할 수 있고 실패할 수 있다(게시는 실패하지 않는다).
+    const ExternalFieldTarget where{
+        &registry_, &access_, root_ == PathTarget::Kind::Staged ? construction_ : nullptr, owner_};
+    Allocator& allocator = box.GetAllocator();
+    auto memory = allocator.Allocate(ops.size, ops.alignment);
+    if (!memory) {
+        return Fail(memory.Error());
+    }
+
+    ops.construct(memory.Value(), allocator);
+    const auto release = [&]() noexcept {
+        ops.destroy(memory.Value());
+        (void)allocator.Deallocate(memory.Value());
+    };
+    if (auto loaded = external.load(external, where, memory.Value()); !loaded) {
+        release();
+        return Fail(loaded.Error());
+    }
+
+    PreparedAttach& out = *attach_;
+    if (auto ready = external.prepareStore(external, where, box.storage_, out.externalPrepared_);
+        !ready) {
+        release();
+        return Fail(ready.Error());
+    }
+
+    out.external_ = &external;
+    out.externalPrevious_ = memory.Value();
+    out.externalAllocator_ = &allocator;
+    out.externalPending_ = true;
+    out.swap_ = ops.swap;
+    out.bytes_ = ops.size;
+    out.box_ = box_;
+    out.boxStorage_ = box.storage_;
+    out.boxGeneration_ = box.generation_;
+    out.owner_ = owner_;
+    out.kind_ = root_;
+    out.transaction_ = construction_;
+    out.inElement_ = false;
     return Result<void>::Success();
 }
 

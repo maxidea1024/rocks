@@ -3,7 +3,7 @@
 #include "GalleryGrid.h"
 
 #include <Core/Memory/UniquePtr.h>
-#include <UiFramework/Docking/DockManager.h>
+#include <ToolElements/Docking/DockManager.h>
 
 // 배치 탭이다(Docs/Design/UiToolkit 16.6절). 배치 부품마다 테두리를 그린 무대 안에 색 상자를 놓아
 // 배치 규칙(Auto·Fill 비율, 칸 합치기, 줄바꿈, 앵커, 비율 맞춤, 스크롤, 전환)이 보이게 하고,

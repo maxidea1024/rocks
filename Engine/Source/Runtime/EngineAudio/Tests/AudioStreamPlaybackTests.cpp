@@ -8,6 +8,7 @@
 #include <AudioTools/AudioEncoder.h>
 #include <AudioTools/AudioPlatformDataWriter.h>
 #include <AudioTools/OpusAudioEncoder.h>
+#include <EngineAudio/AudioBeatClock.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -1020,6 +1021,188 @@ TEST(EngineAudio_ReadyTicketRefreshEachFrame) {
     looped.starvationPolicy = static_cast<SoundStarvationPolicy>(2);
     CHECK(SoundSourceRef::TryCreate(fixture.allocator, looped).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+// 박자 sidecar 재생 시험의 tempo(tick당 frame — bar 3200 frame)다.
+constexpr double BeatTickFrames = 100.0;
+
+// 박자 명령 이벤트 기록이다.
+struct BeatEvents {
+    explicit BeatEvents(Allocator& allocator) noexcept : events(allocator) {
+    }
+
+    BeatCommandCallback Callback(Allocator& allocator) noexcept {
+        auto made = BeatCommandCallback::TryCreate(
+            allocator,
+            [this](const BeatCommandEvent& event) noexcept { (void)events.TryPushBack(event); });
+        return made ? Move(made.Value()) : BeatCommandCallback{};
+    }
+
+    const BeatCommandEvent* Find(BeatCommandEventKind kind) const noexcept {
+        for (const BeatCommandEvent& event : events) {
+            if (event.kind == kind) {
+                return &event;
+            }
+        }
+
+        return nullptr;
+    }
+
+    Array<BeatCommandEvent> events;
+};
+
+// 시계를 만들어 시작하고 청크 1 시작 위치의 sidecar 재생을 다음 bar에 맞춰 청한다(청크 1은 아직
+// 읽지 않았다 — 확정 때 준비 상태가 정책을 가른다).
+bool PlaySidecarOnBar(SidecarPlay& play, BeatEvents& beat, PlayNotReadyPolicy policy) noexcept {
+    AudioEngine& fixture = play.fixture;
+    if (!play.data) {
+        return false;
+    }
+
+    BeatClockSettings settings;
+    settings.tempo = audio::BeatTempo::Frames(BeatTickFrames);
+    auto clock = fixture.audio->CreateBeatClock(AudioSceneId{}, settings);
+    if (!clock || !fixture.audio->StartBeatClock(clock.Value())) {
+        return false;
+    }
+
+    play.sound = StreamSound(fixture.allocator, play.data);
+    PlayOptions options;
+    options.startFrame = ChunkStartFrame(*play.data, 1);
+    options.notReady = policy;
+    options.onEvent = play.log.Callback(fixture.allocator);
+    BeatPlay request;
+    request.clock = clock.Value();
+    request.boundary.quantization = audio::BeatQuantization::Bar;
+    request.boundary.fireOnClockStart = false;
+    request.onBeat = beat.Callback(fixture.allocator);
+    options.beat = Move(request);
+    return play.sound.IsValid() && fixture.audio->Play2D(play.sound, Move(options)).IsOk();
+}
+
+const PlaybackEvent* FindPlayback(const EventLog& log, PlaybackEventKind kind) noexcept {
+    for (const PlaybackEvent& event : log.events) {
+        if (event.kind == kind) {
+            return &event;
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace
+
+// 박자 sidecar 재생 StartWhenReady(3.52.4절): 확정 때 시작 청크가 없으면 다음 경계로 미룬다
+// (Rescheduled NotReady — 새 기한). 청크가 오면 그 새 경계 frame에 시작한다.
+TEST(EngineAudio_BeatSidecarStartWhenReadyReschedules) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    BeatEvents beat(fixture.allocator);
+    REQUIRE(PlaySidecarOnBar(play, beat, PlayNotReadyPolicy::StartWhenReady));
+    for (uint32 frame = 0;
+         frame < MaxStreamFrames && beat.Find(BeatCommandEventKind::Rescheduled) == nullptr;
+         ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    const BeatCommandEvent* queued = beat.Find(BeatCommandEventKind::Queued);
+    const BeatCommandEvent* rescheduled = beat.Find(BeatCommandEventKind::Rescheduled);
+    REQUIRE(queued != nullptr && rescheduled != nullptr);
+    CHECK(rescheduled->reason == BeatRescheduleReason::NotReady);
+    const uint64 bar = static_cast<uint64>(32.0 * BeatTickFrames);
+    CHECK(rescheduled->mixFrame == queued->mixFrame + 2 * bar);
+    CHECK(play.log.Count(PlaybackEventKind::Started) == 0);
+    play.payload->completeInline = true;
+    play.payload->CompleteAll();
+    for (uint32 frame = 0;
+         frame < MaxStreamFrames && play.log.Count(PlaybackEventKind::Started) == 0; ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    const PlaybackEvent* started = FindPlayback(play.log, PlaybackEventKind::Started);
+    REQUIRE(started != nullptr);
+    CHECK(started->mixFrame == rescheduled->mixFrame);
+    CHECK(beat.Find(BeatCommandEventKind::Started) != nullptr);
+    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, play.log));
+    CHECK(FindPlayback(play.log, PlaybackEventKind::Ended)->reason ==
+          PlaybackEndReason::NaturalEnd);
+}
+
+// FailIfNotReady 박자 재생은 수락 때 거절하지 않고(경계까지 읽을 시간이 있다) 확정 때 시작 청크가
+// 없으면 Ended(NotReady)로 끝내며 박자 명령은 Canceled다.
+TEST(EngineAudio_BeatSidecarFailIfNotReadyEnds) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    BeatEvents beat(fixture.allocator);
+    REQUIRE(PlaySidecarOnBar(play, beat, PlayNotReadyPolicy::FailIfNotReady));
+    for (uint32 frame = 0; frame < MaxStreamFrames && play.log.Count(PlaybackEventKind::Ended) == 0;
+         ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    const PlaybackEvent* ended = FindPlayback(play.log, PlaybackEventKind::Ended);
+    REQUIRE(ended != nullptr);
+    CHECK(ended->reason == PlaybackEndReason::NotReady);
+    CHECK(play.log.Count(PlaybackEventKind::Started) == 0);
+    CHECK(beat.Find(BeatCommandEventKind::Canceled) != nullptr);
+    CHECK(beat.Find(BeatCommandEventKind::Started) == nullptr);
+    play.payload->CompleteAll();
+    REQUIRE(RunUntilStreamsIdle(fixture));
+}
+
+// SkipToNow 박자 재생은 시작 청크가 없어도 경계 frame에 시작한다(굶은 만큼은 스트림이 건너뛴다).
+TEST(EngineAudio_BeatSidecarSkipToNowStartsOnBoundary) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    BeatEvents beat(fixture.allocator);
+    REQUIRE(PlaySidecarOnBar(play, beat, PlayNotReadyPolicy::SkipToNow));
+    for (uint32 frame = 0;
+         frame < MaxStreamFrames && play.log.Count(PlaybackEventKind::Started) == 0; ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    const BeatCommandEvent* queued = beat.Find(BeatCommandEventKind::Queued);
+    const PlaybackEvent* started = FindPlayback(play.log, PlaybackEventKind::Started);
+    REQUIRE(queued != nullptr && started != nullptr);
+    CHECK(started->mixFrame == queued->mixFrame + static_cast<uint64>(32.0 * BeatTickFrames));
+    CHECK(beat.Find(BeatCommandEventKind::Rescheduled) == nullptr);
+    play.payload->completeInline = true;
+    play.payload->CompleteAll();
+    REQUIRE(RunUntilEnded(fixture, AudioControlMode::Inline, play.log));
+    CHECK(fixture.audio->Device()->Mixer().CountersSnapshot().streamSkippedFrames > 0);
+}
+
+// 확정 전 청크 읽기가 실패하면 끝없이 미루지 않고 Ended(Failed)로 끝내며 박자 명령은 Canceled다.
+TEST(EngineAudio_BeatSidecarReadFailureEnds) {
+    OpusRegistryScope opus;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    SidecarPlay play(fixture);
+    BeatEvents beat(fixture.allocator);
+    REQUIRE(PlaySidecarOnBar(play, beat, PlayNotReadyPolicy::StartWhenReady));
+    REQUIRE(fixture.Frame());
+    play.payload->CompleteAll(ErrorCode::CorruptData);
+    for (uint32 frame = 0; frame < MaxStreamFrames && play.log.Count(PlaybackEventKind::Ended) == 0;
+         ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    const PlaybackEvent* ended = FindPlayback(play.log, PlaybackEventKind::Ended);
+    REQUIRE(ended != nullptr);
+    CHECK(ended->reason == PlaybackEndReason::Failed);
+    CHECK(play.log.Count(PlaybackEventKind::Started) == 0);
+    CHECK(beat.Find(BeatCommandEventKind::Canceled) != nullptr);
+    CHECK(fixture.audio->ControlStats().beatCommandsPending == 0);
+    REQUIRE(RunUntilStreamsIdle(fixture));
+    CHECK(fixture.audio->ChunkCacheStats().entries == 0);
 }
 
 } // namespace audio_stream_playback_tests_file

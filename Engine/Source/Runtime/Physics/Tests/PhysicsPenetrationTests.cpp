@@ -436,8 +436,8 @@ TEST(PhysicsPenetration_ComputePenetrationFollowsRotation) {
     CHECK(Near(capsule.distance, CapsuleDepth, DepthTolerance));
 }
 
-// 장면 접점의 오류 경로는 거짓이고 out을 건드리지 않는다: 옛 handle, 0 회전, 비유한 위치,
-// Cylinder(CY2 전).
+// 장면 접점의 오류 경로는 거짓이고 out을 건드리지 않는다: 옛 handle, 0 회전, 비유한 위치.
+// Cylinder 질의(CY2)는 침투를 계산한다.
 TEST(PhysicsPenetration_SceneRejectsInvalidQueries) {
     PenetrationWorld scene;
     REQUIRE(scene.started);
@@ -457,9 +457,10 @@ TEST(PhysicsPenetration_SceneRejectsInvalidQueries) {
     CHECK(!physics.ComputePenetration(body, probe, inside, Quatd(0.0, 0.0, 0.0, 0.0), out));
     const double infinity = platform::PlatformMath::Infinity<double>();
     CHECK(!physics.ComputePenetration(body, probe, Vec3d(infinity, 0.0, 0.0), Quatd(), out));
-    CHECK(!physics.ComputePenetration(body, CollisionShape::Cylinder(ProbeRadius, ProbeRadius),
-                                      inside, Quatd(), out));
     CHECK(out.distance == -1.0);
+    CHECK(physics.ComputePenetration(body, CollisionShape::Cylinder(ProbeRadius, ProbeRadius),
+                                     inside, Quatd(), out));
+    CHECK(out.distance > 0.0);
 }
 
 // 박히지 않았으면 보통 sweep이다: 벽 앞에서 막히고 hit는 시작 겹침이 아니다.

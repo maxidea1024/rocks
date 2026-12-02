@@ -3,7 +3,7 @@
 #include "../../DemoTextShaper.h"
 
 #include <Core/Math/MathUtility.h>
-#include <UiFramework/Charts/Histogram.h>
+#include <ToolElements/Charts/Histogram.h>
 
 namespace rocks::ui::gallery {
 

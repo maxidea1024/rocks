@@ -14,7 +14,9 @@
 // 채우기 → 기본 처리기처럼 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체 되돌리기(성공·실패
 // 모두). 쿠킹하지 못한 물리 형상(실행 중과 같은 거부)은 경고(InvalidSource — setting은 convex 번호,
 // 삼각형은 StaticMeshCookedTriangleWarningSetting)와 빈 ref이고, 무효 convex transform은
-// InvalidSetting 경고(setting = convex 번호 — 단위 transform으로 굽는다)다.
+// InvalidSetting 경고(setting = convex 번호 — 단위 transform으로 굽는다)다. complexCollisionMesh가
+// 다른 패키지 메시면 그 메시 충돌 LOD의 삼각형을 굽는다(PhysicsModule 7.1.30절 PH6e5a — 열 수
+// 없으면 MissingDependency).
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   StaticMeshCookProcessor meshCook;
@@ -41,12 +43,12 @@ inline constexpr float StaticMeshAutoLodPowerBase = 0.75f;
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x0000000000000002ull}};
+    Guid{0x524f434b4d455356ull, 0x0000000000000003ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d45534eull, 0x0000000000000002ull}};
+    Guid{0x524f434b4d45534eull, 0x0000000000000003ull}};
 
 // 대상 프로파일의 쿠킹 정점 색 형식이다(graphicsBackends에 OpenGL이 있으면 UByte4Unorm — 5.5.2절
 // 2).

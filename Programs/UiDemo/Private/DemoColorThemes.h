@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <UiFramework/Colors/ColorThemeStore.h>
+#include <ToolElements/Colors/ColorThemeStore.h>
 
 namespace rocks::ui {
 

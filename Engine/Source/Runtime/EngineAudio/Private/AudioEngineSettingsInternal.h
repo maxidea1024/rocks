@@ -69,6 +69,7 @@ ROCKS_ENGINEAUDIO_API extern cvar::BootCVar<int32> StreamWideStreamsVar;
 extern cvar::CVar<int32> ReverbMultichannelVar;
 // 진단 콘솔 명령(3.49.5절 — AudioDiagnostics.cpp)이다.
 extern cvar::ConsoleCommand AudioStatsCommand;
+extern cvar::ConsoleCommand AudioBeatClocksCommand;
 extern cvar::ConsoleCommand AudioPlaybacksCommand;
 extern cvar::ConsoleCommand AudioPlaybackCommand;
 extern cvar::ConsoleCommand AudioBusesCommand;

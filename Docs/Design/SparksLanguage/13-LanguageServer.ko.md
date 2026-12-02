@@ -1,6 +1,6 @@
 ## 13. 언어 서버와 편집기
 
-LSP 서버 `sparks-lsp`를 VS Code 확장과 Rocks Studio Script Editor가 공유한다.[R15] CLI·Rocks Build·언어 서버·런타임 eval이 같은 컴파일러 라이브러리를 사용하므로 같은 입력에서 같은 진단이 도출된다(전체 계획 §23.4). 서버는 엔진 없이 binding schema와 사전 파일만으로 동작하고 별도 process이며 문서 버전별 arena를 사용한다. 디버깅은 DAP adapter가 VM 디버거에 연결한다.[R16][R17]
+LSP 서버 `sparks-lsp`를 VS Code 확장과 Rocks Strata Script Editor가 공유한다.[R15] CLI·Rocks Build·언어 서버·런타임 eval이 같은 컴파일러 라이브러리를 사용하므로 같은 입력에서 같은 진단이 도출된다(전체 계획 §23.4). 서버는 엔진 없이 binding schema와 사전 파일만으로 동작하고 별도 process이며 문서 버전별 arena를 사용한다. 디버깅은 DAP adapter가 VM 디버거에 연결한다.[R16][R17]
 
 자동완성 위치(`|` = 커서):
 
@@ -17,7 +17,7 @@ class DoorLogic : ScriptableComponent {
 
 - 리터럴 자동완성은 컴파일 검증과 같은 사전을 사용한다. Unity 이름(`Update`, `FixedUpdate`, `LateUpdate`, `OnEnable`, `GetComponent`)을 입력하면 Rocks 이름(`Tick`, `FixedTick`, `LateTick`, `Enable`, `Find<T>`)을 제시한다. core 패키지에서는 full 후보를 표시하지 않는다.
 - hover는 타입·단위·문서 주석·native 선언 위치·하드 의존 크기·bundle·이벤트의 발행 측을 표시한다. 빠른 수정: `?` 추가, `?? return`, 누락 import, handler 골격(`@save`·`@net` 필드의 Changed 골격은 `on Enable`에 같은 반영 호출을 함께 생성), 재진입 정책 표시(`@skipWhileBusy`·`@restart`), `Soft`→`try await X.Load()`, `@formerly`, 이름 충돌 시 이름 변경.
-- **편집기 명령 채널(LevelScript LD14):** 편집기(Rocks Studio)는 `sparks-lsp`에 LSP `workspace/executeCommand`(서버 명령 `sparks.levelScript.addReference`·`sparks.levelScript.addEvent`)로 "레벨 스크립트에 참조 추가"·"이벤트 추가"를 요청하고, 서버는 넣을 위치를 정해 `workspace/applyEdit`로 VS Code·Script Editor에 편집을 보낸다(서버는 파일을 직접 쓰지 않는다). 편집기는 새 revision의 컴파일 완료 통지를 받은 뒤 필드 값을 지정한다. "레벨 스크립트 열기"의 생성 경로 `<패키지>/Levels/<레벨 경로 이름>.spark`와 이름 변환 규칙은 [LevelScript](../LevelScript.ko.md) 4.8절이다.
+- **편집기 명령 채널(LevelScript LD14):** 편집기(Rocks Strata)는 `sparks-lsp`에 LSP `workspace/executeCommand`(서버 명령 `sparks.levelScript.addReference`·`sparks.levelScript.addEvent`)로 "레벨 스크립트에 참조 추가"·"이벤트 추가"를 요청하고, 서버는 넣을 위치를 정해 `workspace/applyEdit`로 VS Code·Script Editor에 편집을 보낸다(서버는 파일을 직접 쓰지 않는다). 편집기는 새 revision의 컴파일 완료 통지를 받은 뒤 필드 값을 지정한다. "레벨 스크립트 열기"의 생성 경로 `<패키지>/Levels/<레벨 경로 이름>.spark`와 이름 변환 규칙은 [LevelScript](../LevelScript.ko.md) 4.8절이다.
 - 도입 단계: L1 진단·의미 강조, L2 자동완성(멤버·hook·attribute·리터럴·경로)·hover·정의 이동·빠른 수정·서식·추론 타입 표시, L3 ID를 유지하는 rename·참조 찾기·VS Code 디버거.
 - **디버거(DAP, L3):** `await`를 넘는 step(같은 실행의 다음 조각으로), 조건 breakpoint(Pure 문맥으로 평가), watch는 고정된 버퍼를 읽음(§9.4), breakpoint 중 저장은 재개 후 첫 reload 경계에 적용(§12.4), Tryout의 여러 process 동시 연결, pause 중 큐 상한(§9.4), 출시 빌드의 오프라인 위치 변환(§8.3·§12.5).
 

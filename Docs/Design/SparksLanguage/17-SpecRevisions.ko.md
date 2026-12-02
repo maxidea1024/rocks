@@ -18,7 +18,7 @@
 | UiToolkit CU2·CU3·CU5·CU8, CU9 신설 | UI 사용처 중심 | 언어 L1 선행. CU3은 `MulticastDelegate` 필드와 `FieldKind::Event`. CU9는 §10.3에서 정의 |
 | 입력 상세안 §22.3 | subscription이 module/script lease 보유, VM reload 시 해제 | 연결 항목은 handler ID만 보유, Disable은 비활성 표시, 선언이 바뀌는 reload에서만 재구성 |
 | Core `Delegate.h`·`NamePool.h`(구현) | 약한 바인딩은 `SharedPtr`만, TryAdd compact 없음 | C1–C4(C5 `TryFind`는 구현됨) |
-| §23.3·§2.4 | Studio language service, 언어 경계 명명 보류 | LSP·DAP, 패키지 `Rocks`, 필드 첫 글자 대문자 변환 |
+| §23.3·§2.4 | Strata language service, 언어 경계 명명 보류 | LSP·DAP, 패키지 `Rocks`, 필드 첫 글자 대문자 변환 |
 | §2.4 C++ 오버로드(개정 1.8) | 서로 다른 `ScriptName`이 있어야 노출 | 노출 함수의 오버로드에 서로 다른 `ScriptName`이 없으면 메타 컴파일 오류 |
 | §5.2·§20.2·§23.2(개정 1.8) | 스크립트가 요청한 파괴만 지연, 연쇄 단계당 16회, Enable·Start fault는 instance 비활성화 | 스크립트 단계 동안의 모든 파괴 요청 지연, 인과 깊이 16, 격리, 종료 경로별 hook(SD20), 재진입 정책 표시(SD11) |
 | §22.6 session 구성(개정 1.8) | VM globals·coroutine·root | 스크립트 실행·연결 표·대기(전역 변수와 GC root 없음) |

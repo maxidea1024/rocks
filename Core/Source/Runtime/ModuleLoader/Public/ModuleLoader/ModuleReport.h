@@ -51,7 +51,7 @@ ROCKS_MODULELOADER_API const char* ModuleLoadCodeName(ModuleLoadCode code) noexc
 ROCKS_MODULELOADER_API const char* ModuleUnloadCodeName(ModuleUnloadCode code) noexcept;
 
 // 적재 요청 하나의 결과다(3.4절, DeviceCreateReport와 같은 힙 없는 관례). 로더는 report를 돌려줄 뿐
-// 로그를 남기지 않는다. 실패를 확정하는 계층(Launch·엔진 호스트·Rocks Studio)이 영어로 한 번
+// 로그를 남기지 않는다. 실패를 확정하는 계층(Launch·엔진 호스트·Rocks Strata)이 영어로 한 번
 // 기록한다. 문자열 칸은 NUL 종료 UTF-8이며 넘치면 자르고 truncated를 켠다. 복사해 로더보다 오래 둘
 // 수 있다.
 //

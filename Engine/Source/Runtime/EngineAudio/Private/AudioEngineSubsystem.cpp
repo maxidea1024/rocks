@@ -487,6 +487,29 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
         return;
     }
 
+    // 박자 재생의 내부 준비 티켓이 실패했으면 확정 전 재생을 Failed로 끝낸다(기다려도 오지 않는
+    // 청크로 끝없이 미루지 않게 — 3.52.4절).
+    for (uint32 slot = 0; beatTickets_ != 0 && slot < playbacks_.Size(); ++slot) {
+        GamePlayback& playback = playbacks_[slot];
+        if (!playback.live || !playback.beatTicket.IsValid()) {
+            continue;
+        }
+
+        const AudioReadyState state = Query(playback.beatTicket);
+        if (state != AudioReadyState::Failed && state != AudioReadyState::Unavailable) {
+            continue;
+        }
+
+        ReleaseReadyTicket(playback.beatTicket);
+        playback.beatTicket = AudioReadyTicket{};
+        --beatTickets_;
+        ControlCommand command;
+        command.type = ControlCommandType::Stop;
+        command.handle = PlaybackHandle{slot, playback.generation};
+        command.beatTicketFailed = true;
+        (void)current_->commands.TryPushBack(Move(command));
+    }
+
     current_->masterGain = MasterGainTarget(engine);
     current_->busMetering = busMetering_;
     // 실효 voice 상한(3.50.9절): 설정 문맥이 없으면 audio.voices.max 그대로다.
@@ -1632,7 +1655,13 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
         return Accepted::Failure(valid.Error());
     }
 
-    if (options.notReady == PlayNotReadyPolicy::FailIfNotReady) {
+    // 박자 재생은 notReady를 확정 때 본다(3.52.4절).
+    const bool beat = options.beat.HasValue();
+    if (beat) {
+        if (auto valid = ValidateBeatPlay(options.beat.Value()); !valid) {
+            return Accepted::Failure(valid.Error());
+        }
+    } else if (options.notReady == PlayNotReadyPolicy::FailIfNotReady) {
         if (auto ready = CheckStartReady(sound, options.startFrame); !ready) {
             return Accepted::Failure(ready.Error());
         }
@@ -1690,7 +1719,7 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
         command.priority =
             options.priority.HasValue() ? options.priority.Value() : sound.Get()->priority;
         command.remainActiveIfDropped = options.remainActiveIfDropped;
-        command.startNow = options.notReady == PlayNotReadyPolicy::SkipToNow;
+        command.startNow = !beat && options.notReady == PlayNotReadyPolicy::SkipToNow;
         command.owner = options.owner;
         const SoundPlayable& playable = *sound.Get();
         const SoundConcurrencyEntry* entries =
@@ -1706,11 +1735,49 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
             command.busSends[index] = Move(options.busSends[index]);
         }
 
+        AudioReadyTicket beatTicket;
+        if (beat) {
+            // 박자 명령 칸과(sidecar면) 내부 준비 티켓을 잡는다(확정 때 처음 청크를 청하면 늦다 —
+            // 3.52.4절). 실패하면 아무것도 남기지 않는다.
+            BeatPlay& request = options.beat.Value();
+            auto reserved = ReserveBeatCommand(request.clock, Move(request.onBeat));
+            if (!reserved) {
+                return Accepted::Failure(reserved.Error());
+            }
+
+            if (chunkCache_ != nullptr && sound.Get()->stream &&
+                !sound.Get()->stream->HasAllPayload()) {
+                AudioReadyOptions ready;
+                ready.scene = scene;
+                auto ticket = PreparePlayback(sound, options.startFrame, 0, ready);
+                if (!ticket) {
+                    ReleaseBeatCommand(reserved.Value());
+                    return Accepted::Failure(ticket.Error());
+                }
+
+                beatTicket = ticket.Value();
+            }
+
+            command.hasBeat = true;
+            command.beatClock = request.clock;
+            command.beatCommand = reserved.Value();
+            command.beatBoundary = request.boundary;
+            command.beatNotReady = options.notReady;
+        }
+
+        const BeatCommandId beatCommand = command.beatCommand;
         if (!current_->commands.TryPushBack(Move(command))) {
+            if (beat) {
+                ReleaseBeatCommand(beatCommand);
+                ReleaseReadyTicket(beatTicket);
+            }
+
             return Accepted::Failure(ErrorCode::OutOfMemory);
         }
 
         playback.status = PlaybackStatus::Pending;
+        playback.beatTicket = beatTicket;
+        beatTickets_ += beatTicket.IsValid() ? 1u : 0u;
     }
 
     (void)freeSlots_.TryPopBack();
@@ -1748,6 +1815,13 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
     GamePlayback* playback = FindLive(event.handle);
     if (playback == nullptr) {
         return;
+    }
+
+    // 박자 재생의 내부 준비 티켓은 시작·끝에 놓는다(3.52.4절).
+    if (playback->beatTicket.IsValid()) {
+        ReleaseReadyTicket(playback->beatTicket);
+        playback->beatTicket = AudioReadyTicket{};
+        --beatTickets_;
     }
 
     // 진단(3.49절): trace와 마지막 결과다.
@@ -1947,7 +2021,10 @@ void AudioEngineSubsystem::Drain() noexcept {
     for (GamePlayback& playback : playbacks_) {
         playback.onEvent = PlaybackEventCallback{};
         playback.live = false;
+        playback.beatTicket = AudioReadyTicket{};
     }
+
+    beatTickets_ = 0;
 
     ignored_.Clear();
     delivering_.Clear();

@@ -245,6 +245,8 @@ public:
     // - BusMeters: 마지막 묶음의 버스 meter(Master 키 0 먼저 — meter가 꺼져 있으면 빈 목록).
     // - IsOutputCaptureActive: 시작한 캡처의 파일을 아직 쓰지 않았으면 참이다.
     Result<void> DescribeStats(StringBuilderBase& out) const noexcept;
+    // 박자 시계 표(시계마다 tempo·박자표·상태·transport — audio.beatclocks, 3.52.5절)다.
+    Result<void> DescribeBeatClocks(StringBuilderBase& out) const noexcept;
     Result<void> DescribePlaybacks(StringBuilderBase& out) const noexcept;
     Result<void> DescribePlayback(uint32 slot, StringBuilderBase& out) const noexcept;
     Result<void> DescribeBuses(StringBuilderBase& out) const noexcept;
@@ -504,6 +506,9 @@ private:
         PlaybackEventKind lastKind = PlaybackEventKind::Started;
         PlaybackEndReason lastReason = PlaybackEndReason::None;
         uint64 lastMixFrame = 0;
+        // 박자 재생의 내부 준비 티켓(sidecar 청크를 미리 쥔다 — Started·Ended에
+        // 놓는다, 3.52.4절)이다.
+        AudioReadyTicket beatTicket;
     };
 
     struct GameReadyTicket {
@@ -634,10 +639,16 @@ private:
                                            const audio::BeatBoundary& boundary,
                                            const audio::BeatTempo* tempo, BeatClockId other,
                                            BeatCommandCallback callback) noexcept;
+    Result<void> ValidateBeatPlay(const BeatPlay& beat) const noexcept;
+    Result<BeatCommandId> ReserveBeatCommand(BeatClockId clock,
+                                             BeatCommandCallback callback) noexcept;
+    void ReleaseBeatCommand(BeatCommandId command) noexcept;
     Result<void> SendBeatClockCommand(BeatClockId clock,
                                       engine_audio_detail::BeatControlCommandType type,
                                       bool cancelPending) noexcept;
     Array<GamePlayback> playbacks_;
+    // 내부 준비 티켓을 쥔 박자 재생 수다(0이면 프레임 끝 실패 검사를 건너뛴다 — 3.52.4절).
+    uint32 beatTickets_ = 0;
     Array<uint32> freeSlots_;
     Array<PlaybackHandle> ignored_;
     Array<PlaybackEvent> delivering_;

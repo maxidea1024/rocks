@@ -1,0 +1,84 @@
+## 8. 선행 작업
+
+Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서의 단계 코드로 가리키고, 상태는 2026-12-02에 문서와 코드로 확인한 값이다(교차 검증에서 코드로 다시 확인한 것 포함 — 14.1절). "미확인"은 확인하지 못한 것이고 ST0에서 소유 세션에 물어 채운다.
+
+상태 표기: **완료** · **진행 중** · **미착수** · **없음**(코드도 스펙도 없음) · **미확인**.
+
+### 8.1 빌드·모듈 적재
+
+| ID | 항목 | 소유 문서·단계 | 상태 | 막는 단계 |
+|---|---|---|---|---|
+| SP-B0 | Modular 링크 기반, 엔진 플러그인 Modular 적재 | 빌드 타깃 BS8, 모듈 로더 ML0–ML5a | 완료 | — |
+| SP-B1 | 엔진 저장소 Editor 타깃(첫 실행 파일) | 빌드 타깃 BS5 → BS5a(6.2절) | 미착수. 선행은 모두 완료 | ST3 |
+| SP-B2 | 그래픽 모듈을 포함한 Modular 링크 | 빌드 타깃 3.8절 | 일부 검증. `EngineModular`가 UiRender·VulkanGraphics·Renderer·Graphics를 Modular로 링크한다. D3D11·D3D12와 장치 생성·present는 Modular에서 돌려 보지 않았다 | ST3(검증하며 진행) |
+| SP-B3 | 설치 SDK Editor 변형, 게임 Editor 타깃, 공유 빌드 환경 검사 | 빌드 타깃 BS5 → BS5b | 미착수 | ST7 |
+| SP-B4 | Strata의 프로젝트·플러그인 모듈 적재, 빌드 목록 대조 | 모듈 로더 ML5b(MD19) | 미착수 | ST7 |
+| SP-B5 | 실행 중 모듈 해제(플러그인 끄기) | 모듈 로더 ML6 | 미착수 | ST7 뒤(플러그인 관리 화면) |
+| SP-B6 | macOS 빌드와 창·입력. 자체 제목줄 창(`WindowFrame::Custom`)은 macOS에서 Unsupported다 | [Mac 플랫폼](../MacPlatform.ko.md), `PlatformWindow/Window.h` | 미빌드(사람 확인 대기) | ST11 |
+
+### 8.2 UI 툴킷(UI 세션)
+
+| ID | 항목 | 소유 문서·단계 | 상태 | 막는 단계 |
+|---|---|---|---|---|
+| SP-UI0 | 도구 부품 이동 시점 합의(같은 파일을 UI 세션이 고치는 중) | UI 툴킷 9.1절 UW 단계 경계 | 조율 필요 | ST2 |
+| SP-UI1 | 독·탭·분할, 지점 메뉴, 목록·트리, 편집 텍스트, 숫자 입력, 색 선택, 끌어 놓기, 차트 | UW3·UW4(a·b·f·g·h·n·p·w), 26장 | 완료(갤러리 수준) | — |
+| SP-UI2 | 렌더 경계와 viewport 합성 계약(`UiRenderer`·`ViewportSource`) | UW6(18장) | 완료(UiDemo·Sandbox 연결) | — |
+| SP-UI3 | 창·입력 계약(스레드, 영역 판정, DPI, 텍스트 입력 문맥) | UW7(19장) | 완료로 적혀 있음(UW7h). 남은 것: IME 누름 확정·TSF(UW4f3a·b) | ST5(IME 품질) |
+| SP-UI4 | 에디터 기본 부품(구분선·알림 상자·`ActionButton`·`SegmentedControl`·펼침 영역·콤보 가족) | UW4c(31장) | 완료(UI 세션 공지 2026-12-02, `0ab817fae`). 이 문서의 코드 기준 커밋 뒤라 새 부품 13개의 분류는 ST2a에서 더한다 | — |
+| SP-UI5 | 메뉴·툴바 빌더와 메뉴 스택 | UW4d1 | 미착수 | ST5 |
+| SP-UI6 | 디테일 패널 부품(이름·값 행, 범주 접기, 열 나눔) | UW4d3 | 미착수 | ST6 |
+| SP-UI7 | 알림(토스트)·modal 대화상자 | UI 툴킷 15장 1.7절 빈칸 | 없음 | ST5 |
+| SP-UI8 | OS 파일 대화상자 | PlatformWindow | 없음 | ST5(열기·저장) |
+| SP-UI9 | 창 소유 관계·종류(떠 있는 독 창, 팝업 창), OS 끌어 놓기, 접근성 provider | UI 툴킷 7.2절 PW1·PW6·PW8 | 독립 OS 창 여럿은 동작한다(UiDemo `DockWindows`). `WindowDesc`에 소유·종류 칸이 없고, OS 끌어 놓기와 접근성 provider는 없음 | ST5(떠 있는 창), ST8(OS 끌어 놓기) |
+| SP-UI10 | Element 동작 정렬과 Widget 층 정렬, UT1 완료 판정 | UW8·UW9(20·21장) | 산출물이 코드에 있다(`StyleSet`, 형 변환 정책, `EditableText`, UD12 이름). UT1 완료 판정은 미확인 | ST12(Widget Designer) |
+| SP-UI11 | `StyleSet`의 형식 확장 장치(다른 모듈이 스타일 형식을 더한다) | UI 툴킷 4장 | 없음. 지금은 형식마다 칸이 박힌 닫힌 구조다 | 도구 스타일 형식의 이동(ST2 뒤 후속). ST2 자체는 막지 않는다 |
+
+### 8.3 리플렉션·Core
+
+| ID | 항목 | 소유 문서·단계 | 상태 | 막는 단계 |
+|---|---|---|---|---|
+| SP-RF1 | 속성 경로 | UI 툴킷 7장 CU4 | 구현 있음(`PropertyPath*`). 범위는 미확인 | ST4 |
+| SP-RF2 | 편집 통지(변경 전·후·종류) | UI 툴킷 CU5, [변경 통지](../ChangeNotification.ko.md) CN1a–CN4 | 완료 | — |
+| SP-RF3 | 편집 메타데이터(범위·단위·편집 조건·도움말·편집 위치) | UI 툴킷 CU1·7.3절 | 미착수. 필드 `category`·`displayName`만 있다(`TypeSchema.h:543-545`) | ST6 |
+| SP-RF4 | 함수 리플렉션(Inspector 버튼, 에디터 명령) | UI 툴킷 CU2, [함수 리플렉션](../FunctionReflection.ko.md) FR1–FR4 | FR1 구현(`FunctionBinding`). FR2(표시 메타)는 SP-RF3 대기, FR3은 Sparks 대기 | ST6 일부 |
+| SP-RF5 | 동적 속성(스크립트 정의 속성, 머티리얼 parameter) | UI 툴킷 CU6 | 미확인 | ST6 일부, ST12 |
+| SP-RF6 | 에디터 전용 데이터 조건 블록과 생성 규칙 | 빌드 타깃 BS2, [타입 개정](../TypeRevision.ko.md) | 완료 | — |
+| SP-RF7 | 편집 일련번호 `EditBatch::serial`(관찰자가 Interactive·재진입 편집의 짝을 가른다 — 15.4절) | [변경 통지](../ChangeNotification.ko.md) 개정, ObjectRuntime | 없음(이 문서 세션이 ST4b와 같은 묶음에서 더한다) | ST4b |
+| SP-RF8 | 상자 값 트리의 바이트 추정(바이트 단위 undo 예산 — 15.5절) | ObjectRuntime | 없음(그 전에는 상자 수 예산) | 없음(열린 항목) |
+| SP-AP1 | 선언형 명령줄, 실행 종류 | [앱 정보·명령줄](../AppInfoCommandLine/README.ko.md) AP·CL | 미구현(`ProcessCommandLine`과 `ApplicationKind`만 있다). 착수 시점은 사용자 결정으로 적혀 있다 | 없음(있으면 ST7의 인자 처리가 그것을 쓴다) |
+| SP-AP2 | 설정 사용자 층 저장 | [설정 시스템](../ConfigSystem.ko.md) CF3 | 완료 | — |
+| SP-AP3 | 진행 보고의 화면 소비자 | [진행 보고](../ProgressReporting/13-Stages.ko.md) PG5·PG6 | 미착수(에디터 단계로 미뤄 둠) | ST5·ST8 |
+| SP-AP4 | 에디터 문자열의 지역화 규칙(원문 영어, 표·키 위치) | [문자열과 텍스트](../../Implementation/StringAndText.ko.md), Localization | 미확인 | ST3(셸 문자열부터 규칙을 따른다) |
+
+### 8.4 렌더(렌더 세션)
+
+| ID | 항목 | 소유 문서·단계 | 상태 | 막는 단계 |
+|---|---|---|---|---|
+| SP-RN1 | 장면을 render target에 그리는 경로(화면 마일스톤과 정식 렌더러) | [렌더 기반](../RenderBase/18-ScreenMilestone.ko.md) 18장, [렌더러](../Renderer/README.ko.md) | 진행 중(화면 마일스톤) | ST9b |
+| SP-RN2 | 편집용 그리기(격자·선택 외곽선·gizmo)와 picking 방식 | 없음 | 없음 | ST9b·ST9c |
+| SP-RN3 | 한 프레임에 여러 view(viewport 여러 개, 에셋 편집기 미리보기) | 렌더러 | 미확인 | ST9b, ST12 |
+| SP-RN4 | 에셋 thumbnail 렌더와 캐시 | 없음 | 없음 | ST8b |
+
+### 8.5 에셋·World·그 밖
+
+| ID | 항목 | 소유 문서·단계 | 상태 | 막는 단계 |
+|---|---|---|---|---|
+| SP-AS1 | 에셋 색인 조회·변경 감시, 에셋 조작(Import·Reimport·Move·Delete·Duplicate), 에디터 패키지 만들기·저장 | [에셋 시스템](../AssetSystem/07-AssetIndex.ko.md), `AssetDatabase`(`AssetService`·`AssetIndexWatch`·`EditorPackageSet`) | 구현 있음 | — |
+| SP-AS2 | 레벨 패키지: World·Level을 에디터 패키지로 저장하고 다시 연다 | [엔진 런타임](../EngineRuntime/README.ko.md) 14장, 에셋 시스템 | 없음. `AdoptLevel`만 있고 레벨 패키지 형식이 없다(에셋 Registry가 World 전용 객체를 거부한다) | ST4e(World 문서), ST9a |
+| SP-AS4 | `/Engine` 마운트에서 `Editor` 하위를 게임 쿠킹에서 빼는 규칙 | 에셋 시스템(`/Engine` 마운트) | 없음 | ST3 |
+| SP-WD1 | World 객체의 영속 안정 ID(편집 명령·Transaction·저장이 객체를 가리키는 수단) | 전체 계획 22.1절(`actorGuid`·`componentGuid`), 엔진 런타임 | 찾지 못함. Spawn·Destroy·AddComponent·AttachTo 연산은 있다 | ST4c·ST4d, ST9 |
+| SP-WD2 | World 필드의 편집 경로. 예: `SceneComponent` 변환 필드가 `ReadOnly`이고 엔진 런타임 헤더에 `ROCKS_SETTER`가 없다 | [컴포넌트 도입](../ComponentCatalog/README.ko.md), 엔진 런타임 | 없음(속성 경로 편집이 거부될 것으로 보인다 — 실행으로 확인하지 않았다) | ST6(실제 컴포넌트), ST9 |
+| SP-WD3 | 편집 World 복제와 session 격리(입력 scope·clock) | 전체 계획 22.6절 | 복제 표지·접근 문맥 조각만 있다. World 복제 API는 미확인 | ST10 |
+| SP-NG1 | 노드 그래프의 Transaction 연결과 그래프 화면 | [노드 그래프](../NodeGraph/14-Stages.ko.md) NG4–NG7 | 미착수(NG0–NG3 완료) | ST12 |
+| SP-SK1 | 스크립트 재적재, 언어 서버 연결, 레벨 스크립트 명령 | [Sparks 재적재](../SparksReload.ko.md), [언어 서버](../SparksLanguage/13-LanguageServer.ko.md), [레벨 스크립트](../LevelScript.ko.md) | 미확인 | ST12 |
+
+### 8.6 막힘 요약
+
+- **선행 없이 시작할 수 있다:** ST0, ST1, ST3(SP-B1은 ST3 자체가 수행), ST4a·ST4b(값 변경 Transaction — 시험 객체로), ST4e 중 에셋 문서, ST8a·ST8c.
+- **조율만 필요하다:** ST2(SP-UI0).
+- **UI 세션 작업을 기다린다:** ST5의 메뉴·툴바(SP-UI5)·알림(SP-UI7), ST6(SP-UI6).
+- **Core 작업을 기다린다:** ST6(SP-RF3 편집 메타데이터).
+- **World 쪽 작업을 기다린다:** ST4c·ST4d(SP-WD1 안정 ID), ST4e 중 World 문서와 ST9a(SP-AS2 레벨 패키지), ST6·ST9의 실제 컴포넌트 편집(SP-WD2).
+- **빌드·모듈 로더 후속이 먼저다:** ST7(SP-B3·SP-B4).
+- **렌더 세션을 기다린다:** ST9b·ST9c(SP-RN1·SP-RN2), ST8b(SP-RN4).
+- **스펙이 아예 없어 새로 써야 한다:** SP-UI7(알림·modal), SP-UI8(파일 대화상자), SP-UI11(`StyleSet` 확장), SP-RN2(편집용 그리기·picking), SP-RN4(thumbnail), SP-AS2(레벨 패키지), SP-AS4(에디터 콘텐츠 쿠킹 제외), SP-WD1(객체 안정 ID), SP-WD2(World 필드 편집 경로).

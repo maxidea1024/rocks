@@ -42,7 +42,31 @@ enum class BeatQuantizedKind : uint8 {
     Notify,
     TempoChange,
     TransportReset,
-    StartOther
+    StartOther,
+    // 박자 재생(AU10a3 — 확정은 BeatPlayHooks::commit이 정한다).
+    Play
+};
+
+// 박자 재생 확정 결과다(제어 문맥이 정한다 — 3.52.4절).
+enum class BeatPlayDecision : uint8 {
+    // 기한 frame에 시작하도록 넘겼다.
+    Started,
+    // 다음 경계로 미룬다(사유).
+    RescheduleNotReady,
+    ReschedulePaused,
+    RescheduleLate,
+    // 재생이 끝났다(FailIfNotReady 등 — 재생 결과는 문맥이 냈다).
+    Ended
+};
+
+// 박자 재생을 제어 문맥에 넘기는 hook이다. commit은 확정 때(frame = 기한 또는 늦으면 일정 기준
+// frame, deadline = 원래 기한), cancel은 스케줄러가 대기 재생을 취소할 때(시계 정지·삭제·scene
+// 제거) 부른다.
+struct BeatPlayHooks {
+    void* context = nullptr;
+    BeatPlayDecision (*commit)(void* context, uint32 playSlot, uint64 frame,
+                               uint64 deadline) = nullptr;
+    void (*cancel)(void* context, uint32 playSlot) = nullptr;
 };
 
 struct BeatControlCommand {
@@ -105,9 +129,32 @@ public:
 
     // 묶음 하나를 처리한다: 명령 적용 → 대기 기한 갱신 → 확정 → 시작 통지 → 메트로놈 → 스냅숏.
     // events에 이벤트를 더하고(메트로놈은 MaxBeatEventsPerBatch까지), snapshots에 시계 상태를 쓴다.
+    // (재생 hook이 없는 형태 — 시험. 엔진은 아래 세 단계를 나눠 부른다.)
     void Process(Span<const BeatControlCommand> commands, const BeatFrameContext& frames,
                  Array<BeatEventRecord>& events,
                  BeatClockSnapshot (&snapshots)[MaxBeatClocks]) noexcept;
+
+    // 묶음 앞: 일정 기준 frame·확정 여유, scene 일시정지, 게임 명령. hooks는 이 묶음 동안 쓴다.
+    void BeginBatch(Span<const BeatControlCommand> commands, const BeatFrameContext& frames,
+                    const BeatPlayHooks& hooks, Array<BeatEventRecord>& events) noexcept;
+    // 재생 하나를 대기에 넣는다(BeginBatch 뒤, CommitBatch 앞 — 재생 수락 때). 시계가 없거나
+    // cancelIfClockNotRunning으로 거부되면 false다(FailedToQueue를 냈다).
+    bool QueuePlay(uint32 playSlot, BeatClockId clock, BeatCommandId command,
+                   const audio::BeatBoundary& boundary, Array<BeatEventRecord>& events) noexcept;
+    // 확정할 명령을 확정한다(재생은 hooks.commit — voice 배정 전).
+    void CommitBatch(Array<BeatEventRecord>& events) noexcept;
+    // 묶음 끝: 시작 통지·무효화·메트로놈·정리·스냅숏.
+    void EndBatch(const BeatFrameContext& frames, Array<BeatEventRecord>& events,
+                  BeatClockSnapshot (&snapshots)[MaxBeatClocks]) noexcept;
+    // 재생이 대기 중에 끝났다(Stop·scene 제거 등): 그 박자 명령을 Canceled로 끝낸다(hook을 부르지
+    // 않는다).
+    void CancelPlay(uint32 playSlot, Array<BeatEventRecord>& events) noexcept;
+
+    // 진단(3.52.5절)이다.
+    uint32 ClockCount() const noexcept;
+    uint64 Reschedules() const noexcept {
+        return reschedules_;
+    }
 
     // scene을 지운다: 그 scene 소유 시계를 지우고 대기 명령을 Canceled로 낸다.
     void RemoveScene(uint32 scene, uint32 epoch, Array<BeatEventRecord>& events) noexcept;
@@ -175,6 +222,12 @@ private:
         audio::BeatBoundary boundary;
         audio::BeatTempo tempo;
         BeatClockId other;
+        // Play: 재생 기록 칸과 다시 찾을 때의 가장 이른 frame(미룬 뒤 같은 경계를 다시 고르지
+        // 않게)이다.
+        uint32 playSlot = 0;
+        uint64 minFrom = 0;
+        // 이번 묶음에 미뤘다(같은 묶음에서 다시 고르지 않는다 — BeginBatch가 푼다).
+        bool held = false;
         uint64 sequence = 0;
         bool deadlineValid = false;
         uint64 deadline = 0;
@@ -203,8 +256,9 @@ private:
     Clock* FindClock(BeatClockId id) noexcept;
     uint32 SlotOf(const Clock& clock) const noexcept;
     void ApplyCommand(const BeatControlCommand& command, Array<BeatEventRecord>& events) noexcept;
-    void ApplyQuantized(const BeatControlCommand& command, Clock& clock,
-                        Array<BeatEventRecord>& events) noexcept;
+    bool ApplyQuantized(const BeatControlCommand& command, Clock& clock,
+                        Array<BeatEventRecord>& events, uint32 playSlot = 0) noexcept;
+    void CancelPending(Pending& pending, Array<BeatEventRecord>& events, uint64 frame) noexcept;
     void StartClock(Clock& clock, uint64 frame) noexcept;
     void PauseClock(Clock& clock, uint64 frame, Array<BeatEventRecord>& events) noexcept;
     void ResumeClock(Clock& clock, uint64 frame) noexcept;
@@ -266,6 +320,8 @@ private:
     uint64 lastLateCommands_ = 0;
     uint64 deferredEvents_ = 0;
     uint64 droppedEvents_ = 0;
+    uint64 reschedules_ = 0;
+    BeatPlayHooks hooks_;
 };
 
 } // namespace rocks::engine_audio_detail

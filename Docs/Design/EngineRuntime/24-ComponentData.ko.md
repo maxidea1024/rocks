@@ -92,7 +92,7 @@
 | `attenuationRadius` | 1000 cm | 영향 반경(물리 값이 아니라 경계), 0 이상(음수는 경계 구가 뒤집힌다 — UE UIMin 8) |
 | `inverseExposureBlend` | 0 | 노출 무관 밝기로 섞는 비율 [0, 1] |
 
-UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUnits`(기본 Candelas)로 단위를 바꾼다(`Editor/UnrealEd/Private/Factories/ActorFactoryPointLight.cpp:23`). 이는 편집기 배치 동작이라 컴포넌트 기본값이 아니다. 실행 중 Spawn한 UE 광원은 5000 Unitless 그대로다. Rocks도 컴포넌트·Actor 기본은 5000 Unitless이고, 편집기 배치 단위는 Studio의 배치 도구가 정한다.
+UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUnits`(기본 Candelas)로 단위를 바꾼다(`Editor/UnrealEd/Private/Factories/ActorFactoryPointLight.cpp:23`). 이는 편집기 배치 동작이라 컴포넌트 기본값이 아니다. 실행 중 Spawn한 UE 광원은 5000 Unitless 그대로다. Rocks도 컴포넌트·Actor 기본은 5000 Unitless이고, 편집기 배치 단위는 Strata의 배치 도구가 정한다.
 
 `PointLightComponent`(`PointLightComponent.cpp:14–35`):
 
@@ -218,7 +218,7 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 | Directional 구름·대기 세부(`bPerPixelAtmosphereTransmittance`·`bCastShadowsOnClouds`·`bCastShadowsOnAtmosphere`·`bCastCloudShadows`·`CloudShadow*`·`CloudScatteredLuminanceScale`) | 대기·볼륨 구름(D5·RS9) |
 | Sky 거리장 AO(`OcclusionMaxDistance`·`Contrast`·`OcclusionExponent`·`MinOcclusion`·`OcclusionTint`·`OcclusionCombineMode`)·구름 AO(`bCloudAmbientOcclusion`·`CloudAmbientOcclusion*`) | distance field AO·볼륨 구름 |
 | Rect `bLightRequiresBrokenEVMath` | 옛 콘텐츠 호환(하위호환 없음 원칙) |
-| 편집기 아이콘(`StaticEditorTexture` 등)·`ADirectionalLight` scale 2.5·화살표 컴포넌트·`EditorApplyScale` | 편집기 표시(Studio) |
+| 편집기 아이콘(`StaticEditorTexture` 등)·`ADirectionalLight` scale 2.5·화살표 컴포넌트·`EditorApplyScale` | 편집기 표시(Strata) |
 | Spot 원뿔 경계 구(`ComputeBoundingSphereForCone`)·원뿔 `AffectsBounds` | 렌더 culling(RS1)과 함께 |
 | 색온도 색(`GetColorTemperature`·`GetColoredLightBrightness`) | 작업 색 공간(color management)이 생길 때 — 필드는 지금 넣는다 |
 | `ALight` `bEnabled` 복제 | 네트워크 단계(CR24) |

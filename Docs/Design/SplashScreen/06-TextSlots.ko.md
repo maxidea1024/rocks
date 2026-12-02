@@ -8,7 +8,7 @@
 
 | 칸 `SplashTextSlot` | 내용 | UE |
 |---|---|---|
-| `Title` | Studio: `Rocks Studio — <프로젝트>`(프로젝트 없으면 `Rocks Studio`). 게임: 설정 `title`, 비면 프로젝트 이름(`AppInfo::ProjectName`), 엔진 프로그램은 앱 이름 | `GameName` |
+| `Title` | Strata: `Rocks Strata — <프로젝트>`(프로젝트 없으면 `Rocks Strata`). 게임: 설정 `title`, 비면 프로젝트 이름(`AppInfo::ProjectName`), 엔진 프로그램은 앱 이름 | `GameName` |
 | `Version` | `Rocks Engine <버전>`. 비출시 구성은 ` (<branch> <commit 8자>)`를 붙인다(`build::Description()`) | `VersionInfo1` |
 | `Progress` | 진행 문구(7.3절) | `StartupProgress` |
 | `Copyright` | 설정 `copyright` | `CopyrightInfo` |
@@ -30,11 +30,11 @@
 
 - **이미지 약속.** 아래 96 논리 px는 글자 띠다. 이미지는 이 띠를 어둡고 고요하게 둔다(기본 이미지 셋이 지킨다 — 12절). 밝은 이미지를 쓰는 프로젝트는 설정으로 색을 바꾼다.
 - 글꼴: Windows Segoe UI(SemiBold는 `Segoe UI Semibold`), ClearType, 높이는 모니터 배율로 키운다. CJK는 GDI 글꼴 연결에 맡긴다. macOS는 시스템 글꼴(`NSFont systemFontOfSize`·`weight`). UE의 8방향 외곽선은 두지 않는다(띠가 어둡다는 약속으로 대신 — 외곽선이 필요한 프로젝트는 칸 설정 `outline`).
-- 게임과 Studio의 모의 화면: [Studio](../img/SplashScreen/studio-mock.png), [엔진 기본 게임](../img/SplashScreen/game-mock.png), [템플릿](../img/SplashScreen/template-mock.png).
+- 게임과 Strata의 모의 화면: [Strata](../img/SplashScreen/strata-mock.png), [엔진 기본 게임](../img/SplashScreen/game-mock.png), [템플릿](../img/SplashScreen/template-mock.png).
 
 ### 6.3 칸별 기본 표시
 
-| 칸 | Studio | 게임·엔진 프로그램 | 근거 |
+| 칸 | Strata | 게임·엔진 프로그램 | 근거 |
 |---|---|---|---|
 | `Title` | 켬 | 켬 | UE는 사용자 정의 이미지면 게임 이름을 끈다 — Rocks는 설정 하나(`showTitle`)로 둔다 |
 | `Version` | 켬 | 끔 | UE와 같다 |
@@ -50,7 +50,7 @@
 
 ### 6.5 배치 덮어쓰기와 Custom 칸(SP1b, 개정 5)
 
-- **코드 API로만 연다.** 호스트(게임 실행 파일·Studio)가 `SplashShowDesc::placements`·`bar`로 넘긴다. UE도 `RegisterUserSplashText`·`RegisterUserSplashImage`(`GPS` — Show 전에만)처럼 코드로만 연다. 설정(CVar)으로 열지 않는 이유는 칸 10개 × 필드 9개로 이름이 90개가 되고, 배치를 바꿀 만큼 이미지를 손보는 프로젝트는 자기 호스트 코드를 가지기 때문이다.
+- **코드 API로만 연다.** 호스트(게임 실행 파일·Strata)가 `SplashShowDesc::placements`·`bar`로 넘긴다. UE도 `RegisterUserSplashText`·`RegisterUserSplashImage`(`GPS` — Show 전에만)처럼 코드로만 연다. 설정(CVar)으로 열지 않는 이유는 칸 10개 × 필드 9개로 이름이 90개가 되고, 배치를 바꿀 만큼 이미지를 손보는 프로젝트는 자기 호스트 코드를 가지기 때문이다.
 - `SplashTextPlacement` 하나가 칸 하나의 배치 **전체**를 정한다(빠진 필드를 기본 배치에서 가져오지 않는다 — 덮어쓴 결과를 읽는 그대로 알 수 있게).
 
 | 필드 | 뜻 | 범위 |

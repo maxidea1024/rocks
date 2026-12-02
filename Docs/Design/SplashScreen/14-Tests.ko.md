@@ -18,4 +18,4 @@
 8a. **최소 표시 시간**: 주입 시계로 창이 뜬 뒤 1.9초에는 `CanHide()` 거짓, 2.0초에는 참, 최소 0이면 뜨자마자 참, 생성 실패면 참, `Starting` 동안 거짓.
 9. **대화상자 hook**: 등록·해제, 두 번째 등록 `AlreadyExists`, Show 전·Hide 뒤 `NotifySystemDialogOpening`이 아무 일 없음, 가짜 presenter에서 숨김 요청 기록.
 10. **창 연기 시험(Windows, 대화형 데스크톱만)**: `Sandbox --splash-self-test`(창을 띄우는 시험은 Sandbox 자체 시험에 둔다 — PlatformWindow 시험과 같은 관례). 실제 presenter로 `Show`(최소 표시 0)→`Shown`→`SetText`·`Suspend`·`Resume`→`Hide`를 세 번 되풀이한다(창 클래스 등록·해제 반복). 데스크톱 세션이 `Disconnected`이거나 창을 만들 수 없으면 NOT RUN(종료 코드 2). GDI·USER 객체 수 누수 검사는 플랫폼 조회 API가 생길 때(후속).
-11. **사람 확인**: `Sandbox --engine --window`에서 스플래시·막대·주 창 전환, `--no-splash`, 배율 100·150·200%, 다중 모니터, 시작 중 다른 앱으로 옮기기, macOS Retina·다른 앱 전환, Studio(생기면) 작업 표시줄 진행.
+11. **사람 확인**: `Sandbox --engine --window`에서 스플래시·막대·주 창 전환, `--no-splash`, 배율 100·150·200%, 다중 모니터, 시작 중 다른 앱으로 옮기기, macOS Retina·다른 앱 전환, Strata(생기면) 작업 표시줄 진행.

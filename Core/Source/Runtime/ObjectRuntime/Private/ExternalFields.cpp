@@ -70,6 +70,7 @@ Result<void> StoreBox(const RuntimeExternalFieldOps& external, const ExternalFie
     }
 
     external.commitStore(external, prepared);
+    external.discardStore(external, prepared);
     return Result<void>::Success();
 }
 
@@ -260,6 +261,12 @@ Result<uint32> ExternalEncode(const RuntimeFieldOps& self, ObjectRegistry* regis
     }
 
     if (auto loaded = external.load(external, target, made.Value()); !loaded) {
+        // 원본 모드(클래스 기본값 레코드)에서 host가 초기값을 주지 못하면 레코드 없는 타입이다
+        // (XF-D10 — 문맥이 이유를 남긴다).
+        if (context.RawSource() != nullptr && loaded.Error() == ErrorCode::Unsupported) {
+            context.ReportExternalDefaultsUnavailable();
+        }
+
         return Result<uint32>::Failure(loaded.Error());
     }
 
@@ -270,22 +277,26 @@ Result<void> ExternalDecode(const RuntimeFieldOps& self, ConstructionContext* co
                             ObjectHandle handle, const FieldView& field,
                             FieldDecodeContext& context) noexcept {
     const RuntimeExternalFieldOps& external = *self.external;
-    // 1단계(construction 없음)는 임시 상자에 해석·검증만 하고, 2단계는 해석한 값을 staged 객체에
-    // 넣는다.
-    Allocator& allocator =
-        construction != nullptr ? construction->Registry().ObjectAllocator() : context.Scratch();
-    ExternalBox box(*external.slot->value, allocator);
+    // 1단계(construction 없음)는 값 없이 해석·검증만 하고(host를 부르지 않는다), 2단계는 그
+    // 트랜잭션 기준으로 상자에 해석한 값을 staged 객체에 넣는다.
+    if (construction == nullptr) {
+        return external.decodeValue(external, nullptr, handle, nullptr, field, context);
+    }
+
+    if (auto staged = construction->GetForWrite<Object>(handle); !staged) {
+        return Result<void>::Failure(staged.Error());
+    }
+
+    ExternalBox box(*external.slot->value, construction->Registry().ObjectAllocator());
     auto made = box.Make();
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
-    if (auto decoded = external.decodeValue(external, made.Value(), field, context); !decoded) {
+    if (auto decoded =
+            external.decodeValue(external, construction, handle, made.Value(), field, context);
+        !decoded) {
         return decoded;
-    }
-
-    if (construction == nullptr) {
-        return Result<void>::Success();
     }
 
     if (auto staged = construction->GetForWrite<Object>(handle); !staged) {
@@ -344,6 +355,8 @@ Result<void> ExternalWrite(const RuntimeFieldOps& self, ObjectRegistry& registry
 
     external.commitStore(external, prepared);
     pin.Value().Reset();
+    // 옛 host 값(확정이 prepared로 옮겼다)은 고정 밖에서 거둔다.
+    external.discardStore(external, prepared);
     return Result<void>::Success();
 }
 

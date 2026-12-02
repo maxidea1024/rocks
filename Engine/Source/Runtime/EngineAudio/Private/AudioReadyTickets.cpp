@@ -1,4 +1,5 @@
 #include "AudioChunkCache.h"
+#include "AudioReadyChunks.h"
 #include <Audio/AudioMixer.h>
 #include <Audio/AudioStreamDecoder.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
@@ -6,7 +7,7 @@
 // 재생 준비 티켓과 FailIfNotReady 검사다(Docs/Design/AudioSystem 3.12.4·3.46.11절).
 namespace rocks {
 
-namespace {
+namespace engine_audio_detail {
 
 // 청크 0(상주)까지 담을 수 있게 하나 더 잡는다.
 constexpr uint32 ReadyChunkScratch = MaxReadyTicketChunks + 1;
@@ -51,7 +52,34 @@ bool IsSidecarPlayable(const SoundPlayable& playable) noexcept {
     return playable.stream && !playable.stream->HasAllPayload();
 }
 
-} // namespace
+SidecarStart SidecarStartState(const SoundPlayable& playable, uint32 startFrame,
+                               const AudioChunkCache& cache) noexcept {
+    if (!IsSidecarPlayable(playable)) {
+        return SidecarStart::Ready;
+    }
+
+    uint32 chunks[MaxReadyTicketChunks] = {};
+    auto collected =
+        CollectSidecarChunks(playable, startFrame, audio::StreamStartFrames, false, chunks);
+    if (!collected) {
+        return SidecarStart::Failed;
+    }
+
+    SidecarStart state = SidecarStart::Ready;
+    for (uint32 at = 0; at < collected.Value(); ++at) {
+        if (cache.IsFailed(*playable.stream, chunks[at])) {
+            return SidecarStart::Failed;
+        }
+
+        if (!cache.IsReady(*playable.stream, chunks[at])) {
+            state = SidecarStart::Pending;
+        }
+    }
+
+    return state;
+}
+
+} // namespace engine_audio_detail
 
 uint64 AudioEngineSubsystem::CompletedMixFrame() const noexcept {
     return device_ != nullptr ? device_->Mixer().CompletedMixFrame() : audio::UnsetMixFrame;
@@ -61,13 +89,14 @@ Result<void> AudioEngineSubsystem::CheckStartReady(const SoundSourceRef& sound,
                                                    uint32 startFrame) const noexcept {
     const SoundPlayable& playable = *sound.Get();
     // 장치 없음(Ignored)·상주 재생은 검사하지 않는다.
-    if (control_ == nullptr || chunkCache_ == nullptr || !IsSidecarPlayable(playable)) {
+    if (control_ == nullptr || chunkCache_ == nullptr ||
+        !engine_audio_detail::IsSidecarPlayable(playable)) {
         return Result<void>::Success();
     }
 
     uint32 chunks[MaxReadyTicketChunks] = {};
-    auto collected =
-        CollectSidecarChunks(playable, startFrame, audio::StreamStartFrames, false, chunks);
+    auto collected = engine_audio_detail::CollectSidecarChunks(
+        playable, startFrame, audio::StreamStartFrames, false, chunks);
     if (!collected) {
         return Result<void>::Failure(collected.Error());
     }
@@ -113,13 +142,14 @@ AudioEngineSubsystem::PreparePlayback(const SoundSourceRef& sound, uint32 startF
     if (control_ == nullptr || chunkCache_ == nullptr ||
         (sceneOwned && !IsLiveScene(options.scene))) {
         ticket.state = AudioReadyState::Unavailable;
-    } else if (!IsSidecarPlayable(*playable)) {
+    } else if (!engine_audio_detail::IsSidecarPlayable(*playable)) {
         ticket.state = AudioReadyState::Ready;
     } else {
         const uint32 frames =
             preRollFrames > audio::StreamStartFrames ? preRollFrames : audio::StreamStartFrames;
         uint32 chunks[MaxReadyTicketChunks] = {};
-        auto collected = CollectSidecarChunks(*playable, startFrame, frames, true, chunks);
+        auto collected =
+            engine_audio_detail::CollectSidecarChunks(*playable, startFrame, frames, true, chunks);
         if (!collected) {
             return Made::Failure(collected.Error());
         }

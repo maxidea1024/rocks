@@ -7,7 +7,7 @@
 #include "FrameStats.h"
 
 #include <PlatformWindow/Window.h>
-#include <UiFramework/Docking/DockManager.h>
+#include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/InputAdapter.h>
 #include <UiFramework/Window/WindowChrome.h>
 #include <UiCore/DrawBatch.h>
