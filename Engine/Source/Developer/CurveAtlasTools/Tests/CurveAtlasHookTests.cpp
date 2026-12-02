@@ -42,7 +42,7 @@ public:
         BulkDataRef ref;
         ref.bulkId = adds;
         ref.rawBytes = raw.Size();
-        ref.sha256 = ContentHasher::Hash(raw.View());
+        ref.hash = ContentHasher::Hash(raw.View());
         added = Move(raw);
         return Result<BulkDataRef>::Success(ref);
     }
@@ -294,7 +294,7 @@ TEST(CurveAtlasHooks_RebuildBakesOnlyWhenChanged) {
     ColorCurveAtlasPixels fresh(scene.env.allocator);
     REQUIRE(scene.Expected(Span<const ObjectHandle>(rows), 3, false, fresh));
     CHECK(SameBytes(open.added.View(), fresh.bytes.View()));
-    CHECK(scene.Source().bulk.sha256 == ContentHasher::Hash(fresh.bytes.View()));
+    CHECK(scene.Source().bulk.hash == ContentHasher::Hash(fresh.bytes.View()));
 
     // 커브 조정(밝기)을 바꾸면 조정 적용 값으로 다시 굽고, disableAdjustments를 켜면 원값으로 다시
     // 굽는다.

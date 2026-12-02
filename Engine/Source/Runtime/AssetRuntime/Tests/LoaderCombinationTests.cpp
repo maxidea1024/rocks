@@ -148,7 +148,7 @@ bool Expected(const AssetLoadStatus& status, uint64 base, const Combination& com
         return status.state == AssetLoadState::Failed &&
                status.diagnostic.code == AssetDiagnosticCode::CorruptPackage &&
                status.diagnostic.asset == FixedId(base) &&
-               status.diagnostic.section == static_cast<uint32>(CookedManifestField::PackageSha256);
+               status.diagnostic.section == static_cast<uint32>(CookedManifestField::PackageHash);
     case Fault::Sibling:
     case Fault::Dependency:
         if (combination.dependency == DependencyShape::Soft &&

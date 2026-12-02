@@ -47,7 +47,7 @@ inline CookedManifestEntry* AddEntry(CookedManifest& manifest, uint64 low, Strin
     constexpr uint64 BaseBytes = 1000;
     entry.packageBytes = BaseBytes + low;
     entry.bulkRawBytes = low;
-    entry.packageSha256 = ManifestDigestOf(static_cast<uint8>(low));
+    entry.packageHash = ManifestDigestOf(static_cast<uint8>(low));
     entry.cookKey = ManifestDigestOf(static_cast<uint8>(low + 1));
     entry.flags = flags;
     bool ok = entry.pathHint.TryAppend("/Game/").IsOk() && entry.pathHint.TryAppend(name).IsOk();
@@ -94,7 +94,7 @@ inline bool AddBackend(CookedManifest& manifest, StringView name,
     return true;
 }
 
-// artifact를 끝에 더한다(셰이더 라이브러리, sha256 = digest 값 v, cookKey = v + 1).
+// artifact를 끝에 더한다(셰이더 라이브러리, hash = digest 값 v, cookKey = v + 1).
 inline CookedManifestArtifact* AddArtifact(CookedManifest& manifest, StringView name,
                                            StringView formatId, uint64 bytes,
                                            uint8 digest) noexcept {
@@ -106,7 +106,7 @@ inline CookedManifestArtifact* AddArtifact(CookedManifest& manifest, StringView 
     CookedManifestArtifact& artifact = *added.Value();
     artifact.kind = CookArtifactKind::ShaderLibrary;
     artifact.bytes = bytes;
-    artifact.sha256 = ManifestDigestOf(digest);
+    artifact.hash = ManifestDigestOf(digest);
     artifact.cookKey = ManifestDigestOf(static_cast<uint8>(digest + 1));
     const bool ok =
         artifact.name.TryAssign(name).IsOk() && artifact.formatId.TryAssign(formatId).IsOk();
@@ -202,12 +202,12 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
         const bool first = index == 0;
         ok = ok && out.WriteGuid(entry.asset.value).IsOk() && out.WriteGuid(entry.type).IsOk() &&
              out.WriteString(entry.pathHint.View()).IsOk() &&
-             out.WriteRaw(Span<const uint8>(entry.packageSha256.bytes, 32)).IsOk() &&
+             out.WriteRaw(Span<const uint8>(entry.packageHash.bytes, 32)).IsOk() &&
              out.WriteU64(entry.packageBytes).IsOk() && out.WriteU64(entry.bulkRawBytes).IsOk() &&
              out.WriteU64(entry.sidecarBytes).IsOk() &&
-             out.WriteRaw(Span<const uint8>(entry.sidecarSha256.bytes, 32)).IsOk() &&
+             out.WriteRaw(Span<const uint8>(entry.sidecarHash.bytes, 32)).IsOk() &&
              out.WriteU64(entry.optionalSidecarBytes).IsOk() &&
-             out.WriteRaw(Span<const uint8>(entry.optionalSidecarSha256.bytes, 32)).IsOk() &&
+             out.WriteRaw(Span<const uint8>(entry.optionalSidecarHash.bytes, 32)).IsOk() &&
              out.WriteRaw(Span<const uint8>(entry.cookKey.bytes, 32)).IsOk() &&
              out.WriteU32(entry.flags).IsOk();
         ok = ok && out.WriteU32(first && raw.overrideBundleCount
@@ -244,7 +244,7 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
              out.WriteString(artifact.name.View()).IsOk() &&
              out.WriteString(artifact.formatId.View()).IsOk() &&
              out.WriteU64(artifact.bytes).IsOk() &&
-             out.WriteRaw(Span<const uint8>(artifact.sha256.bytes, 32)).IsOk() &&
+             out.WriteRaw(Span<const uint8>(artifact.hash.bytes, 32)).IsOk() &&
              out.WriteRaw(Span<const uint8>(artifact.cookKey.bytes, 32)).IsOk();
     }
 

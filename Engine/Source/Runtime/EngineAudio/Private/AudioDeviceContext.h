@@ -96,6 +96,9 @@ public:
     // 않는다(종료 drain은 수거·회수만 — 3.41.4절).
     void StopAll(uint32 fadeFrames) noexcept;
 
+    // 박자 시계 스케줄러를 묶음 하나만큼 돌린다(Process 끝 — 3.52절).
+    void ProcessBeats(ControlBatch& batch) noexcept;
+
     // 살아 있는 재생·분리 voice·놓기 대기 voice·등록 clip이 모두 없다.
     bool IsIdle() const noexcept;
 
@@ -906,6 +909,8 @@ private:
     Array<uint32> voiceOwners_;
     Array<ClipEntry> clips_;
     Array<ControlScene> scenes_;
+    // 박자 시계 스케줄러(3.52절 AU10a2)다.
+    engine_audio_detail::BeatScheduler beats_;
     Array<ControlEmitter> emitters_;
     Array<ReleasingVoice> releasing_;
     Array<DetachedVoice> detached_;

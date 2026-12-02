@@ -189,7 +189,7 @@ RawRecord SourceItem(Allocator& allocator, StringView role, StringView root, Str
     item.SetText(ImportSourceRoleField, role);
     item.SetText(ImportSourceRootField, root);
     item.SetText(ImportSourcePathField, path);
-    item.Set(ImportSourceSha256Field, WireType::Bytes, Digest(seed).bytes);
+    item.Set(ImportSourceHashField, WireType::Bytes, Digest(seed).bytes);
     item.SetU64(ImportSourceBytesField, bytes);
     return item;
 }
@@ -568,12 +568,12 @@ TEST(ImportRecord_RoundTripAndLayout) {
         CHECK(SameText(record.sources[0].role, "source"));
         CHECK(SameText(record.sources[0].root, "Raw"));
         CHECK(SameText(record.sources[0].relativePath, "Textures/Rock.png"));
-        CHECK(record.sources[0].sha256 == Digest(1));
+        CHECK(record.sources[0].hash == Digest(1));
         CHECK(record.sources[0].bytes == 4096);
         CHECK(SameText(record.sources[1].role, "px"));
         CHECK(record.sources[1].root.IsEmpty());
         CHECK(SameText(record.sources[1].relativePath, "/Cube/px.png"));
-        CHECK(record.sources[1].sha256 == Digest(2));
+        CHECK(record.sources[1].hash == Digest(2));
         CHECK(record.sources[1].bytes == 17);
         CHECK(record.options.Size() == scene.options.Size() &&
               memcmp(record.options.Data(), scene.options.Data(), scene.options.Size()) == 0);
@@ -1197,7 +1197,7 @@ Array<uint8> BuildBroken(RawScene& scene, ReadBreak kind) noexcept {
         source.Remove(ImportSourcePathField);
         break;
     case ReadBreak::SourceMissingSha:
-        source.Remove(ImportSourceSha256Field);
+        source.Remove(ImportSourceHashField);
         break;
     case ReadBreak::SourceMissingBytes:
         source.Remove(ImportSourceBytesField);
@@ -1215,10 +1215,10 @@ Array<uint8> BuildBroken(RawScene& scene, ReadBreak kind) noexcept {
         source.Set(ImportSourcePathField, WireType::Bytes, FourBytes);
         break;
     case ReadBreak::SourceShaWire:
-        source.Set(ImportSourceSha256Field, WireType::String, Digest(1).bytes);
+        source.Set(ImportSourceHashField, WireType::String, Digest(1).bytes);
         break;
     case ReadBreak::SourceShaSize:
-        source.Set(ImportSourceSha256Field, WireType::Bytes,
+        source.Set(ImportSourceHashField, WireType::Bytes,
                    Span<const uint8>(Digest(1).bytes).Left(ContentHash::Bytes - 1));
         break;
     case ReadBreak::SourceBytesWire:

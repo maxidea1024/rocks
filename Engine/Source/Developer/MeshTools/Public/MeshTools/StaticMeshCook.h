@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Span.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/StaticMeshNuggetHeader.h>
@@ -8,14 +9,21 @@
 
 // 정적 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 5.5.2절 — MA2b2). StaticMesh의 쿠킹
 // 패키지를 만든다: LOD 입력 고르기(생성 LOD·baked 원본) → 너겟 조회(bucket mesh, SCC Record) →
-// 미적중이면 원본 로드·빌드(BuildStaticMeshLod)·패킹(PackStaticMeshLod)·Put → renderData와 대상
-// 프로파일 값 채우기 → 기본 처리기처럼 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체
-// 되돌리기(성공·실패 모두).
+// 미적중이면 원본 로드·빌드(BuildStaticMeshLod)·패킹(PackStaticMeshLod)·물리 쿠킹 형상(convex·충돌
+// LOD 삼각형 — PhysicsModule 7.1.30절 PH6e3b)·Put → renderData·cookedCollision과 대상 프로파일 값
+// 채우기 → 기본 처리기처럼 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체 되돌리기(성공·실패
+// 모두). 쿠킹하지 못한 물리 형상(실행 중과 같은 거부)은 경고(InvalidSource — setting은 convex 번호,
+// 삼각형은 StaticMeshCookedTriangleWarningSetting)와 빈 ref이고, 무효 convex transform은
+// InvalidSetting 경고(setting = convex 번호 — 단위 transform으로 굽는다)다.
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   StaticMeshCookProcessor meshCook;
 //   context.cookProcessors = {&RegisterStaticMeshCookProcessors, &meshCook};
 namespace rocks {
+
+// 쿠킹하지 못한 충돌 삼각형 경고의 setting 값이다(convex 경고는 convex 번호 —
+// PhysicsModule 7.1.30절 PH6e3b).
+inline constexpr uint32 StaticMeshCookedTriangleWarningSetting = NumericLimits<uint32>::Max();
 
 // 패킹·LOD 입력 규칙의 버전이다(텍스처 TextureBuildVersion과 같은 역할 — 바뀌면 올린다. 너겟 키에
 // 들어간다).
@@ -33,12 +41,12 @@ inline constexpr float StaticMeshAutoLodPowerBase = 0.75f;
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x0000000000000001ull}};
+    Guid{0x524f434b4d455356ull, 0x0000000000000002ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d45534eull, 0x0000000000000001ull}};
+    Guid{0x524f434b4d45534eull, 0x0000000000000002ull}};
 
 // 대상 프로파일의 쿠킹 정점 색 형식이다(graphicsBackends에 OpenGL이 있으면 UByte4Unorm — 5.5.2절
 // 2).

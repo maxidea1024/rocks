@@ -13,7 +13,9 @@
 #include <Core/Text/NamePool.h>
 #include <GraphicsTypes/VertexFormat.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <Physics/PhysicsShapeCook.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -134,6 +136,25 @@ struct CookScene {
         });
     }
 
+    // convex 원소 하나를 더한다(점은 원본 bulk — 물리 쿠킹 형상 시험, PhysicsModule 7.1.30절
+    // PH6e3b).
+    bool AddConvex(Span<const Vec3d> points, const Transform& transform) noexcept {
+        ConvexGeometry geometry(allocator);
+        if (!geometry.vertices.TryAppend(points)) {
+            return false;
+        }
+
+        CollisionConvex convex;
+        convex.transform = transform;
+        if (!StoreConvexGeometry(geometry, sourceBulk, convex)) {
+            return false;
+        }
+
+        return Edit([&](StaticMesh& value) noexcept {
+            return value.simpleCollision.convexes.TryPushBack(convex).IsOk();
+        });
+    }
+
     template <class Fn>
     bool Edit(Fn&& fn) noexcept {
         auto borrowed = editor->ResolveForWrite<StaticMesh>(EditorAccess(), mesh);
@@ -149,6 +170,7 @@ struct CookScene {
     bool EditorUntouched(int32 minLod = 0, int32 lodForCollision = 0) noexcept {
         return Edit([&](StaticMesh& value) noexcept {
             return value.renderData.lods.IsEmpty() && value.renderData.sphereRadius == 0.0 &&
+                   !value.cookedCollision.IsPresent() && value.cookedCollision.convexes.IsEmpty() &&
                    value.minLod.defaultValue == minLod &&
                    value.numStreamedLods.defaultValue == StaticMeshGroupStreamedLods &&
                    value.lodForCollision == lodForCollision;
@@ -555,7 +577,15 @@ TEST(StaticMeshCook_Nuggets) {
     CHECK(rebuilt.sink.Bytes().Size() == first.sink.Bytes().Size());
 }
 
-// 너겟 머리 왕복과 손상(버전·LOD 수·남는 byte·flag 값).
+// 너겟 머리 물리 꼬리 시험 값이다: convex 둘(byte 수 HeaderConvexBytes·0)과 삼각형
+// HeaderTriangleBytes. 꼬리는 convex 수 u32 + convex마다 u64 + 삼각형 u64이고, convex 수 칸의
+// 최상위 byte 자리가 HeaderConvexCountHighByte다.
+constexpr uint64 HeaderConvexBytes = 16;
+constexpr uint64 HeaderTriangleBytes = 32;
+constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8;
+constexpr usize HeaderConvexCountHighByte = 3;
+
+// 너겟 머리 왕복과 손상(버전·LOD 수·남는 byte·flag 값·물리 꼬리).
 TEST(StaticMeshCook_NuggetHeader) {
     SystemAllocator allocator;
     StaticMeshRenderData data(allocator);
@@ -573,31 +603,46 @@ TEST(StaticMeshCook_NuggetHeader) {
     data.box = Box<double>(Vec3d(-1.0, -2.0, -3.0), Vec3d(1.0, 2.0, 3.0));
     data.sphereRadius = 4.0;
     const MeshCookWarning warnings[1] = {{AssetDiagnosticCode::MaterialSlotFallback, 0}};
+    StaticMeshNuggetPhysics physics(allocator);
+    REQUIRE(physics.convexBytes.TryPushBack(HeaderConvexBytes));
+    REQUIRE(physics.convexBytes.TryPushBack(0));
+    physics.triangleBytes = HeaderTriangleBytes;
     Array<uint8> header(allocator);
-    REQUIRE(WriteStaticMeshNuggetHeader(data, Span<const MeshCookWarning>(warnings), header));
+    REQUIRE(
+        WriteStaticMeshNuggetHeader(data, Span<const MeshCookWarning>(warnings), physics, header));
     StaticMeshRenderData read(allocator);
     Array<MeshCookWarning> readWarnings(allocator);
-    REQUIRE(ReadStaticMeshNuggetHeader(header.View(), read, readWarnings));
+    StaticMeshNuggetPhysics readPhysics(allocator);
+    REQUIRE(ReadStaticMeshNuggetHeader(header.View(), read, readWarnings, readPhysics));
     REQUIRE(read.lods.Size() == 1 && readWarnings.Size() == 1);
+    REQUIRE(readPhysics.convexBytes.Size() == 2);
+    CHECK(readPhysics.convexBytes[0] == HeaderConvexBytes && readPhysics.convexBytes[1] == 0 &&
+          readPhysics.triangleBytes == HeaderTriangleBytes);
     CHECK(readWarnings[0].code == AssetDiagnosticCode::MaterialSlotFallback);
     CHECK(read.box.min.z == -3.0 && read.sphereRadius == 4.0 && read.lods[0].vertexCount == 4 &&
           read.lods[0].data.rawBytes == 128 && read.lods[0].texCoords.Size() == 1 &&
           read.lods[0].texCoords[0].offset == 80 && read.lods[0].sections[0].forceOpaque);
-    // 손상: 버전, LOD 수(9), 마지막 byte 더함·뺌, 섹션 flag 2.
+    // 손상: 버전(판 1 포함), LOD 수(9), 마지막 byte 더함·뺌, 섹션 flag 2(물리 꼬리 앞 마지막 byte),
+    // convex 수 상한 초과.
     auto rejects = [&](void (*mutate)(Array<uint8>&) noexcept) noexcept {
         Array<uint8> broken(allocator);
         CHECK(broken.TryAppend(header.View()));
         mutate(broken);
         StaticMeshRenderData out(allocator);
         Array<MeshCookWarning> outWarnings(allocator);
-        return ReadStaticMeshNuggetHeader(broken.View(), out, outWarnings).Error() ==
+        StaticMeshNuggetPhysics outPhysics(allocator);
+        return ReadStaticMeshNuggetHeader(broken.View(), out, outWarnings, outPhysics).Error() ==
                ErrorCode::CorruptData;
     };
     CHECK(rejects([](Array<uint8>& b) noexcept { b[0] = 9; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[0] = 1; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { b[4] = 9; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { (void)b.TryPushBack(0); }));
     CHECK(rejects([](Array<uint8>& b) noexcept { (void)b.TryPopBack(); }));
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - 1] = 2; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderPhysicsTailBytes - 1] = 2; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept {
+        b[b.Size() - HeaderPhysicsTailBytes + HeaderConvexCountHighByte] = 0xff;
+    }));
 }
 
 // 자동 화면 크기(UE 식 — 2.0, 0.75^i)와 색·장치 판정, 처리기 등록.
@@ -621,7 +666,7 @@ TEST(StaticMeshCook_HelpersAndRegistration) {
 
 // 너겟 키: 슬롯 이름·섹션 정보·빌드 설정·장치 유무는 키를 바꾸고, 화면 크기·minLod·bounds 확장은
 // 바꾸지 않는다. 적중에서도 빌드 경고(슬롯 대체)가 미적중과 같은 순서로 나온다. 서버 프로파일도
-// 적중한다(값은 머리 하나).
+// 적중한다(값은 머리와 물리 쿠킹 형상 — LOD 값 없음).
 TEST(StaticMeshCook_NuggetKeysAndWarnings) {
     CookScene scene;
     REQUIRE(scene.ready);
@@ -691,6 +736,238 @@ TEST(StaticMeshCook_NuggetKeysAndWarnings) {
     REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 1);
     CHECK(mesh->renderData.lods[0].data.IsEmpty() &&
           mesh->renderData.lods[0].sections[0].forceOpaque);
+}
+
+namespace {
+
+// 반폭 half 정육면체 점 여덟이다.
+void CubeCorners(double half, Vec3d (&out)[8]) noexcept {
+    for (int corner = 0; corner < 8; ++corner) {
+        out[corner] = Vec3d((corner & 1) != 0 ? half : -half, (corner & 2) != 0 ? half : -half,
+                            (corner & 4) != 0 ? half : -half);
+    }
+}
+
+constexpr double PhysicsCubeHalf = 10.0;
+constexpr double PhysicsCubeLift = 5.0;
+
+bool SameBytes(Span<const uint8> a, Span<const uint8> b) noexcept {
+    return a.Size() == b.Size() && platform::MemoryEquals(a.Data(), b.Data(), a.Size());
+}
+
+} // namespace
+
+// PhysicsModule 7.1.30절 PH6e3b: convex 둘(정육면체 — transform이 위로 올림, 한 점에 모인 점 넷 —
+// hull 거부)과 충돌 섹션이 있는 메시를 쿠킹하면 cookedCollision 형식이 기본 설정 값이고 convex
+// ref는 [있음, 빔], 삼각형 ref가 있다. byte는 Physics 쿠킹 API에 같은 원천(구운 점·쿠킹 LOD
+// 삼각형)을 준 결과와 같고 해시도 같다. 거부한 convex는 경고 하나다(setting = convex 번호). 장치
+// 없는 프로파일도 삼각형 ref가 있다. 너겟 적중이 같은 패키지를 주고 verify가 통과하며, 머리 판 1
+// 값은 미적중이다. 에디터 객체는 되돌려진다.
+TEST(StaticMeshCook_PhysicsShapes) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    StaticMeshCookProcessor processor;
+    REQUIRE(scene.Make(11, 1));
+    Vec3d cube[8];
+    CubeCorners(PhysicsCubeHalf, cube);
+    const Transform lift(Quatd::Identity(), Vec3d(0.0, 0.0, PhysicsCubeLift), Vec3d(1.0, 1.0, 1.0));
+    const Vec3d collapsed[4] = {Vec3d::Zero(), Vec3d::Zero(), Vec3d::Zero(), Vec3d::Zero()};
+    REQUIRE(scene.AddConvex(Span<const Vec3d>(cube, 8), lift));
+    REQUIRE(scene.AddConvex(Span<const Vec3d>(collapsed, 4), Transform::Identity()));
+
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr);
+    const Package* package = scene.LoadedPackage(loaded);
+    REQUIRE(package != nullptr);
+    const StaticMeshCookedCollision& cooked = mesh->cookedCollision;
+    const PhysicsSettings settings;
+    const CookedShapeFormat current =
+        CurrentCookedShapeFormat(settings.collisionMarginFraction, settings.collisionMarginMax);
+    REQUIRE(cooked.IsPresent() && cooked.convexes.Size() == 2);
+    CHECK(CookedShapeFormatMismatch(cooked.format, current, true) == nullptr);
+    CHECK(!cooked.convexes[0].IsEmpty() && cooked.convexes[1].IsEmpty());
+    REQUIRE(!cooked.triangles.IsEmpty());
+    REQUIRE(out.warnings.Size() >= 1);
+    usize physicsWarnings = 0;
+    for (const CookDiagnostic& warning : out.warnings) {
+        if (warning.code == AssetDiagnosticCode::InvalidSource) {
+            ++physicsWarnings;
+            CHECK(warning.warning && warning.setting == 1);
+        }
+    }
+
+    CHECK(physicsWarnings == 1);
+
+    // 같은 원천으로 Physics 쿠킹 API를 부른 결과와 byte·해시가 같다.
+    Vec3d lifted[8];
+    for (int corner = 0; corner < 8; ++corner) {
+        lifted[corner] = lift.TransformPoint(cube[corner]);
+    }
+
+    CookedShape expectedHull(scene.allocator);
+    REQUIRE(CookConvexShape(Span<const Vec3d>(lifted, 8), settings, expectedHull));
+    auto hullBytes = package->BulkBytes(cooked.convexes[0]);
+    REQUIRE(hullBytes);
+    CHECK(SameBytes(hullBytes.Value(), expectedHull.bytes.View()));
+    CHECK(cooked.convexes[0].hash == expectedHull.hash);
+    const StaticMeshRenderLod& lod = mesh->renderData.lods[0];
+    auto lodBytes = package->BulkBytes(lod.data);
+    REQUIRE(lodBytes);
+    Array<Vec3d> vertices(scene.allocator);
+    Array<uint32> indices(scene.allocator);
+    REQUIRE(ExtractStaticMeshCollisionTriangles(lod, lodBytes.Value(), vertices, indices));
+    CookedShape expectedTriangles(scene.allocator);
+    REQUIRE(CookTriangleMeshShape(vertices.View(), indices.View(), settings, expectedTriangles));
+    auto triangleBytes = package->BulkBytes(cooked.triangles);
+    REQUIRE(triangleBytes);
+    CHECK(SameBytes(triangleBytes.Value(), expectedTriangles.bytes.View()));
+    CHECK(scene.EditorUntouched());
+
+    // 너겟: 미적중 → 적중(빌드 없음, 같은 패키지) → verify. 머리 판 1 값은 미적중이다.
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-physics");
+    REQUIRE(nuggets.ready);
+    CookOut miss(scene.allocator);
+    REQUIRE(scene.Cook(processor, miss, nuggets.cache.Get()));
+    const uint64 builds = processor.Builds();
+    const ContentHash key = processor.LastNuggetKey();
+    CookOut hit(scene.allocator);
+    REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get()));
+    CHECK(processor.Builds() == builds);
+    CHECK(SameBytes(miss.sink.Bytes(), hit.sink.Bytes()));
+    CHECK(CountWarnings(hit, AssetDiagnosticCode::InvalidSource) == 1);
+    CookOut verify(scene.allocator);
+    REQUIRE(scene.Cook(processor, verify, nuggets.cache.Get(), true));
+
+    Array<NuggetValue> old(scene.allocator);
+    NuggetValue head(scene.allocator);
+    head.id = NuggetSccValueId(0, 0);
+    StaticMeshRenderData shape(scene.allocator);
+    StaticMeshNuggetPhysics none(scene.allocator);
+    REQUIRE(WriteStaticMeshNuggetHeader(shape, Span<const MeshCookWarning>(), none, head.bytes));
+    head.bytes[0] = 1;
+    REQUIRE(old.TryPushBack(Move(head)));
+    REQUIRE(nuggets.Replace(key, scene.asset, old));
+    const uint64 beforeOld = processor.Builds();
+    CookOut rebuilt(scene.allocator);
+    REQUIRE(scene.Cook(processor, rebuilt, nuggets.cache.Get()));
+    CHECK(processor.Builds() == beforeOld + 1);
+    CHECK(SameBytes(miss.sink.Bytes(), rebuilt.sink.Bytes()));
+
+    // 머리는 맞고 물리 부분 크기가 다른 적중(마지막 부분 — 삼각형 byte 하나 뺌)은 미적중이다.
+    NuggetCacheGetResult stored = nuggets.cache->GetSccMember(NuggetBucketMesh, key, scene.asset);
+    REQUIRE(stored.status == NuggetStatus::Hit && stored.values.Size() >= 2);
+    Array<NuggetValue> shortened(scene.allocator);
+    for (const NuggetValue& value : stored.values) {
+        NuggetValue copy(scene.allocator);
+        copy.id = value.id;
+        REQUIRE(copy.bytes.TryAppend(value.bytes.View()));
+        REQUIRE(shortened.TryPushBack(Move(copy)));
+    }
+
+    REQUIRE(shortened[shortened.Size() - 1].bytes.TryPopBack());
+    REQUIRE(nuggets.Replace(key, scene.asset, shortened));
+    const uint64 beforeShort = processor.Builds();
+    CookOut reshaped(scene.allocator);
+    REQUIRE(scene.Cook(processor, reshaped, nuggets.cache.Get()));
+    CHECK(processor.Builds() == beforeShort + 1);
+    CHECK(SameBytes(miss.sink.Bytes(), reshaped.sink.Bytes()));
+
+    // 지역 키: convex transform·convex bulk·lodForCollision·complex 삼각형 사용이 키를 바꾼다.
+    auto keyAfter = [&](auto&& change) noexcept {
+        CHECK(scene.Edit(change));
+        CookOut changed(scene.allocator);
+        CHECK(scene.Cook(processor, changed, nuggets.cache.Get()));
+        return processor.LastNuggetKey();
+    };
+    const ContentHash moved = keyAfter([](StaticMesh& value) noexcept {
+        value.simpleCollision.convexes[0].transform.translation.z += 1.0;
+        return true;
+    });
+    CHECK(moved != key);
+    const ContentHash swapped = keyAfter([](StaticMesh& value) noexcept {
+        CollisionConvex& first = value.simpleCollision.convexes[0];
+        const CollisionConvex& second = value.simpleCollision.convexes[1];
+        first.vertices = second.vertices;
+        first.indices = second.indices;
+        return true;
+    });
+    CHECK(swapped != moved);
+    const ContentHash lodKey = keyAfter([](StaticMesh& value) noexcept {
+        value.lodForCollision = 1;
+        return true;
+    });
+    CHECK(lodKey != swapped);
+    const ContentHash sacKey = keyAfter([](StaticMesh& value) noexcept {
+        value.complexity = CollisionComplexity::SimpleAsComplex;
+        return true;
+    });
+    CHECK(sacKey != lodKey);
+    // 아래 서버 프로파일 시험을 위해 complex 삼각형 사용을 되돌린다.
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.complexity = CollisionComplexity::Default;
+        value.lodForCollision = 0;
+        return true;
+    }));
+
+    // 장치 없는 프로파일: LOD stream은 비어도 삼각형 쿠킹 형상은 있다.
+    scene.profile.graphicsBackends.Clear();
+    CookOut server(scene.allocator);
+    Loaded serverLoaded;
+    REQUIRE(scene.Cook(processor, server));
+    REQUIRE(scene.Load(server.sink.Bytes(), serverLoaded));
+    const StaticMesh* serverMesh = scene.LoadedMesh(serverLoaded);
+    REQUIRE(serverMesh != nullptr);
+    CHECK(serverMesh->renderData.lods[0].data.IsEmpty());
+    CHECK(!serverMesh->cookedCollision.triangles.IsEmpty() &&
+          serverMesh->cookedCollision.triangles.hash == cooked.triangles.hash);
+}
+
+// PhysicsModule 7.1.30절 PH6e3b: SimpleAsComplex에 단순 형상이 있으면 삼각형을 굽지 않는다(실행
+// 중이 쓰지 않는다 — UE GetCookInfo) — 삼각형 ref가 비고 삼각형 경고가 없다. 무효 convex
+// transform은 InvalidSetting 경고이고 단위 transform으로 굽는다(적중도 같은 경고).
+TEST(StaticMeshCook_PhysicsSkipsAndTransformWarning) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    StaticMeshCookProcessor processor;
+    REQUIRE(scene.Make(12, 1));
+    Vec3d cube[8];
+    CubeCorners(PhysicsCubeHalf, cube);
+    Transform broken = Transform::Identity();
+    broken.rotation = Quatd(0.0, 0.0, 0.0, 2.0);
+    REQUIRE(scene.AddConvex(Span<const Vec3d>(cube, 8), broken));
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.complexity = CollisionComplexity::SimpleAsComplex;
+        return true;
+    }));
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-physics-skip");
+    REQUIRE(nuggets.ready);
+    CookOut miss(scene.allocator);
+    REQUIRE(scene.Cook(processor, miss, nuggets.cache.Get()));
+    CookOut hit(scene.allocator);
+    REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get()));
+    const CookOut* outs[] = {&miss, &hit};
+    for (const CookOut* out : outs) {
+        CHECK(CountWarnings(*out, AssetDiagnosticCode::InvalidSetting) == 1);
+        CHECK(CountWarnings(*out, AssetDiagnosticCode::InvalidSource) == 0);
+    }
+
+    Loaded loaded;
+    REQUIRE(scene.Load(miss.sink.Bytes(), loaded));
+    const StaticMesh* mesh = scene.LoadedMesh(loaded);
+    const Package* package = scene.LoadedPackage(loaded);
+    REQUIRE(mesh != nullptr && package != nullptr);
+    const StaticMeshCookedCollision& cooked = mesh->cookedCollision;
+    REQUIRE(cooked.IsPresent() && cooked.convexes.Size() == 1 && !cooked.convexes[0].IsEmpty());
+    CHECK(cooked.triangles.IsEmpty());
+    // 단위 transform으로 구운 점이다.
+    const PhysicsSettings settings;
+    CookedShape expected(scene.allocator);
+    REQUIRE(CookConvexShape(Span<const Vec3d>(cube, 8), settings, expected));
+    auto bytes = package->BulkBytes(cooked.convexes[0]);
+    REQUIRE(bytes);
+    CHECK(SameBytes(bytes.Value(), expected.bytes.View()));
 }
 
 } // namespace static_mesh_cook_tests_file

@@ -253,8 +253,8 @@ struct SampleEntries {
         ShaderLibraryBuildDesc desc;
         desc.kind = ShaderLibraryKind::Project;
         desc.facts = SampleFacts();
-        desc.formatDefinitionSha256 = Digest(0x11);
-        desc.typeSetSha256 = Digest(0x22);
+        desc.formatDefinitionHash = Digest(0x11);
+        desc.typeSetHash = Digest(0x22);
         desc.entries = entries;
         return desc;
     }
@@ -819,12 +819,12 @@ TEST(ShaderCore_LibraryRoundTrip) {
           view.Facts().deviceRequirements == facts.deviceRequirements &&
           view.Facts().platformClasses == facts.platformClasses);
     CHECK(memcmp(&view.Facts().limits, &facts.limits, sizeof(facts.limits)) == 0);
-    CHECK(view.FormatDefinitionSha256() == Digest(0x11) && view.TypeSetSha256() == Digest(0x22));
+    CHECK(view.FormatDefinitionHash() == Digest(0x11) && view.TypeSetHash() == Digest(0x22));
     // 파일 SHA는 자기 칸을 0으로 둔 byte의 SHA다.
     Array<uint8> zeroed(TestAllocator());
     REQUIRE(zeroed.TryAppend(bytes.View()));
     memset(zeroed.Data() + FileShaAt, 0, ContentHash::Bytes);
-    CHECK(view.FileSha256() == ContentHasher::Hash(zeroed.View()));
+    CHECK(view.FileHash() == ContentHasher::Hash(zeroed.View()));
     // 머리 golden 몇 칸.
     CHECK(memcmp(bytes.Data(), "RSHL", 4) == 0 &&
           LoadLittleEndian<uint32>(bytes.Data() + 4) == ShaderLibraryVersion);

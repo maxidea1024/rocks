@@ -68,6 +68,7 @@ internal static class ThirdPartyStoreTests
         suite.Add("ThirdPartyStore.SdkAndSystemOrigins", () => SdkAndSystemOrigins());
         suite.Add("ThirdPartyStore.BootstrapRepository", () => BootstrapRepository());
         suite.Add("ThirdPartyStore.QuarantineAttribute", QuarantineAttribute);
+        suite.Add("ThirdPartyStore.RecordBlake3", () => RecordBlake3());
     }
 
     private static async Task InstallVerifyAndOffline()
@@ -309,6 +310,64 @@ internal static class ThirdPartyStoreTests
         entries = await ThirdPartyStore.BootstrapAsync(fixture.Root, Host, new() { StoreRoot = store, Offline = true });
         Verify.That(entries.Single().Status == ThirdPartyStoreStatus.Present, "offline bootstrap from the store");
         await Verify.ThrowsAsync<FormatException>(() => ThirdPartyStore.BootstrapAsync(fixture.Root, Host, new() { StoreRoot = store }, "Missing"));
+    }
+
+    // record-blake3(ContentHash 4.1.3절): 모두 맞을 때만 쓴다, 파일마다 다른 값, 다시 읽어 검사, 저장소 검사의 blake3 대조, --library 대상 없음.
+    private static async Task RecordBlake3()
+    {
+        using TemporaryDirectory fixture = new();
+        (ThirdPartyManifest manifest, string mirror) = WriteFixture(fixture);
+        string store = fixture.FilePath("store");
+        await ThirdPartyStore.InstallAsync(manifest, Host, new() { StoreRoot = store, Mirror = mirror });
+        string path = fixture.FilePath(Library + "/ThirdParty.json");
+        string original = File.ReadAllText(path);
+
+        // 이름 순으로 뒤에 오는 두 번째 라이브러리의 저장소 검사가 실패하면 앞 라이브러리도 쓰지 않는다.
+        string second = original.Replace("FakeTool", "FakeToolB", StringComparison.Ordinal)
+            .Replace(manifest.Binary!.Host(Host).Files[0].Sha256!, new string('d', 64), StringComparison.Ordinal);
+        fixture.Write("Engine/Source/ThirdParty/FakeToolB/ThirdParty.json", second);
+        var lines = new List<string>();
+        IReadOnlyList<string> problems = ThirdPartyBlake3Record.Record(fixture.Root, store, Host, null, lines.Add);
+        Verify.That(problems.Any(problem => problem.Contains("FakeToolB", StringComparison.Ordinal)) && lines.Count == 0,
+            "a store mismatch in a later library must fail the run: " + string.Join("; ", problems));
+        Verify.Equal(original, File.ReadAllText(path), "an earlier manifest was written although the run failed");
+        Directory.Delete(fixture.FilePath("Engine/Source/ThirdParty/FakeToolB"), recursive: true);
+
+        // 모두 맞으면 파일마다 자기 내용의 BLAKE3가 들어간다.
+        problems = ThirdPartyBlake3Record.Record(fixture.Root, store, Host, null, lines.Add);
+        Verify.That(problems.Count == 0 && lines.SequenceEqual(["FakeTool (windows-x64): 3 files"]), "record: " + string.Join("; ", problems.Concat(lines)));
+        ThirdPartyHost recorded = ThirdPartyManifest.Read(fixture.FilePath(Library)).Binary!.Host(Host);
+        foreach ((string file, string text, _) in ArchiveFiles)
+        {
+            using var hasher = Blake3.Hasher.New();
+            hasher.Update(Encoding.UTF8.GetBytes(text));
+            Verify.Equal(hasher.Finalize().ToString(), recorded.Files.Single(entry => entry.Path == file).Blake3, "recorded blake3 of " + file);
+        }
+
+        Verify.That(recorded.Files.Select(entry => entry.Blake3).Distinct().Count() == ArchiveFiles.Length, "files must get their own blake3");
+        Verify.Equal(0, ThirdPartyStore.Verify(store, ThirdPartyManifest.Read(fixture.FilePath(Library)), recorded).Count, "recorded store must verify");
+        lines.Clear();
+        Verify.Equal(0, ThirdPartyBlake3Record.Record(fixture.Root, store, Host, "FakeTool", lines.Add).Count, "second record");
+        Verify.That(lines.SequenceEqual(["FakeTool (windows-x64): 3 files (unchanged)"]), "second record must leave the manifest unchanged");
+
+        // sha256은 맞는데 blake3가 다르면 저장소 검사가 record-blake3를 안내한다.
+        string recordedText = File.ReadAllText(path);
+        File.WriteAllText(path, recordedText.Replace(recorded.Files[0].Blake3!, new string('c', 64), StringComparison.Ordinal));
+        ThirdPartyManifest stale = ThirdPartyManifest.Read(fixture.FilePath(Library));
+        IReadOnlyList<string> verify = ThirdPartyStore.Verify(store, stale, stale.Binary!.Host(Host));
+        Verify.That(verify.Count == 1 && verify[0].Contains("record-blake3", StringComparison.Ordinal), "stale blake3 escaped the store check");
+
+        // 낡은 blake3는 설치를 막지 않는다(저장소 신뢰는 SHA-256 사슬): 새 기기에서 bootstrap → record-blake3로 풀린다.
+        Directory.Delete(store, recursive: true);
+        ThirdPartyStoreEntry? reinstalled = await ThirdPartyStore.InstallAsync(stale, Host, new() { StoreRoot = store, Mirror = mirror });
+        Verify.Equal(ThirdPartyStoreStatus.Installed, reinstalled!.Status, "stale blake3 must not block the install");
+        Verify.Equal(ThirdPartyStoreStatus.Present,
+            (await ThirdPartyStore.InstallAsync(stale, Host, new() { StoreRoot = store, Offline = true }))!.Status, "stale blake3 must not fail Present");
+        Verify.Equal(0, ThirdPartyBlake3Record.Record(fixture.Root, store, Host, "FakeTool", lines.Add).Count, "record-blake3 after a fresh bootstrap");
+        Verify.Equal(recordedText, File.ReadAllText(path), "record-blake3 must restore the blake3 values");
+
+        // --library가 대상이 아니면 실패다.
+        Verify.That(ThirdPartyBlake3Record.Record(fixture.Root, store, Host, "Missing", lines.Add).Count == 1, "--library without a target must fail");
     }
 
     private static void QuarantineAttribute()

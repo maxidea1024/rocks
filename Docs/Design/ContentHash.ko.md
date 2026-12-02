@@ -1,6 +1,6 @@
 # 콘텐츠 해시 BLAKE3 전환 설계
 
-기준일: 2026-12-02, 개정 8(개정 8: B3b2 셰이더 도구 BLAKE3 세부 — 4.1.3절. 개정 7: B3b1이 교환 fixture 네 개의 blob 이름·참조를 BLAKE3로 다시 계산해 일괄 B와 CH-B3c 사이의 실패 구간을 없앰, CH-B3c는 플러그인 전환과 재내보내기 대조로 줄임, 노이즈 텍스처 대조 시험을 CH5에 더함. 개정 6: 일괄 B를 B3b1(알고리즘·형식 버전·골든)·B3b2(셰이더 도구 manifest blake3, CH11)·B3b3(필드 이름)으로 나눔, 4.1.2절 형식 버전 표. 개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
+기준일: 2026-12-02, 개정 9(개정 9: B3b3 이름 표 — 4.1.4절. 개정 8: B3b2 셰이더 도구 BLAKE3 세부 — 4.1.3절. 개정 7: B3b1이 교환 fixture 네 개의 blob 이름·참조를 BLAKE3로 다시 계산해 일괄 B와 CH-B3c 사이의 실패 구간을 없앰, CH-B3c는 플러그인 전환과 재내보내기 대조로 줄임, 노이즈 텍스처 대조 시험을 CH5에 더함. 개정 6: 일괄 B를 B3b1(알고리즘·형식 버전·골든)·B3b2(셰이더 도구 manifest blake3, CH11)·B3b3(필드 이름)으로 나눔, 4.1.2절 형식 버전 표. 개정 3: UE 교환 fixture 재생성 단계 CH-B3c, rocks-10 담당. 개정 4: CH-B2를 B2a·B2b·B2c로 나누고 4.1절 구현 세부를 더함. 개정 5: B2c를 일괄 A로 합침).
 
 개정 1은 같은 날 사용자 지시로 썼다: "BLAKE3 전환 스펙으로 잡아둬", "왜 Encoding이라는 폴더에 있는거지". 개정 2는 교차 리뷰(막는 문제 3, 중요 9, 경미 7)를 모두 반영했다.
 
@@ -57,8 +57,8 @@
 
 | 영역 | 모듈(참조 수) | 내용 |
 |---|---|---|
-| 에셋 | AssetRuntime(111), AssetNugget(109), AssetCooker(81), AssetDatabase(41), AssetCommandlets, AssetTestFixtures, MeshSource | 소스·쿠킹 패키지 해시와 `BulkDataRef`, 쿠킹 매니페스트(`ArtifactSha256` 등), sidecar, 너겟 키·값(`NuggetKey` `WriteDigest`는 모든 쿠커가 같이 쓴다), cookKey, 원본 해시, AssetIndex(`AssetIndex::ContentHash()` 이름 정리) |
-| 셰이더 | ShaderCore(57), ShaderCompiler(56), ShaderCompilerCommon(30), ShaderWorker, ShaderToolLoader(CH11), RenderBase(5) | job 키, 셰이더 집합 id(묶음 id = 앞 8 byte 규칙은 그대로), 라이브러리 형식, 형식 정의 digest, `TypeSetSha256`, 도구 적재 검사 |
+| 에셋 | AssetRuntime(111), AssetNugget(109), AssetCooker(81), AssetDatabase(41), AssetCommandlets, AssetTestFixtures, MeshSource | 소스·쿠킹 패키지 해시와 `BulkDataRef`, 쿠킹 매니페스트(`ArtifactHash` 등), sidecar, 너겟 키·값(`NuggetKey` `WriteDigest`는 모든 쿠커가 같이 쓴다), cookKey, 원본 해시, AssetIndex(`AssetIndex::ContentHash()` 이름 정리) |
+| 셰이더 | ShaderCore(57), ShaderCompiler(56), ShaderCompilerCommon(30), ShaderWorker, ShaderToolLoader(CH11), RenderBase(5) | job 키, 셰이더 집합 id(묶음 id = 앞 8 byte 규칙은 그대로), 라이브러리 형식, 형식 정의 digest, `TypeSetHash`, 도구 적재 검사 |
 | 머티리얼 | MaterialCompiler(13), MaterialCook | 번역 너겟 키, layout 서명(MSR14), 셰이더 집합 id 입력 |
 | 리플렉션 | ObjectRuntime(32), MetaSchema, ObjectSerialization, Rocks.MetaCompiler | CH13 |
 | 서명 | ContentSigning, ContentSignCommandlet(Programs/Commandlet) | 서명 체인의 매니페스트 패키지 해시는 BLAKE3로 바꾸고, `MakeContentScope`는 남긴다(CH5). ContentSigning 문서 버전을 올린다 |
@@ -87,7 +87,7 @@
 | CH-B3b2 | 셰이더 도구 적재 검사를 BLAKE3로(CH11): 제3자 manifest tool 파일의 `blake3` 칸, refresh 도구 기록(C# BLAKE3 패키지 — CH8), ShaderToolTable·ShaderToolLoader 대조 | 도구 표 시험, 적재 시험 |
 | CH-B3b3 | 필드·함수 이름의 `sha256`을 목적 이름(`hash`·`contentHash`)으로 바꾸고 `.rocksids.json`에 이름 변경을 등록한다(CH13). stable id라 binary 형식은 그대로다 | 리플렉션 왕복, ids 검사 |
 | CH-B3c(완료 2026-12-02 — 다시 내보낸 golden 세 묶음이 B3b1 fixture와 byte 단위로 같음) | UE 교환(rocks-43 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환과 묶음 형식 v2 쓰기, 플러그인 자기 시험, Golden·GoldenSubstrate·GoldenBaked를 UE 5.8 플러그인으로 다시 내보내 B3b1이 다시 계산한 fixture와 같은지 대조(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요). Basic(손으로 만든 fixture)과 Rocks 리더는 B3b1에서 끝냈다 | UnrealExchange 시험, 플러그인 자기 시험. fixture는 B3b1에서 v2라 그 사이 실패 구간이 없다 |
-| CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage` | 여덟 장치 self-test, 정책 통과 |
+| CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage`. 진행(2026-12-02): TestContent 20개를 같은 id로 다시 임포트했고(4.1.5절) 정책 `sha256-usage`를 더했다. 재쿠킹·self-test는 엔진 기본 머티리얼 완결 검사 실패(B3b1 이전부터 — 머티리얼 세션에 보고) 해소를 기다린다 | 여덟 장치 self-test, 정책 통과 |
 | CH-L1 | 큰 입력 병렬 해시(Task subtree) | 측정 뒤 |
 | CH-L2 | Rockpile C#·Rocks.Build BLAKE3 구현(Rockpile R0 코드 단계에 포함) | C++ ↔ C# 골든 byte 일치(RT01) |
 
@@ -118,7 +118,7 @@
 
 - **바꾼 것.** `Sha256Digest` → `ContentHash`, 계산기 `Sha256` → `ContentHasher`(`Sha256::Hash` → `ContentHasher::Hash`), `HashFileSha256` → `HashFileContent`, include, 계산기를 쓰는 모듈의 `ContentHashing` 의존. 리플렉션은 `ContentHash`만 반사한다(CH13 — MetaCompiler 형식 표 `rocks::ContentHash` → Digest256, 안내문). 내부는 SHA-256이라 출력 byte는 같다.
 - **남긴 것(CH5).** Core `Sha256`·`Sha256Digest`·`HashFileSha256` 자체, Crypto, ShaderToolTable·ShaderToolLoader(제3자 manifest 대조·Metal 도구 정체 — 도구 적재 검사는 일괄 B의 CH11), 콘텐츠 서명 scope(`MakeContentScope`·`ContentSignCommandlet`), UE 교환 `ExchangeMaterialGraph.cpp`(`FixedParameterId`는 해시 일괄과 상관없이 SHA-256 고정 — UnrealExchange 8.7절 14번 7. 같은 파일의 노드·그래프 id `ContentGuid`는 CH-B3c에서 `ContentHasher`로 옮겼다), UE 플러그인 `RocksExport`(CH-B3c), 외부 모델 대조 시험 `NoiseTexturesTests`(B3b1에서 되돌림 — 4.1.2절).
-- **일괄 B로 미룬 것.** 필드·함수 이름의 `sha256`(`BulkDataRef::sha256`, `preprocessedSha256` 등 — 텍스트 형식의 이름이 바뀌어 출력 byte가 달라지므로 형식 버전을 올리는 일괄 B에서 `.rocksids.json` 이름 변경 등록과 함께 한다).
+- **일괄 B로 미룬 것.** 필드·함수 이름의 `sha256`(`BulkDataRef::sha256`, `preprocessedHash` 등 — 텍스트 형식의 이름이 바뀌어 출력 byte가 달라지므로 형식 버전을 올리는 일괄 B에서 `.rocksids.json` 이름 변경 등록과 함께 한다).
 
 ### 4.1.2 일괄 B 형식 버전(CH-B3b1)
 
@@ -156,12 +156,39 @@ B3b1에서 함께 한 것:
 CH11을 이렇게 구현한다.
 
 1. **manifest 칸.** `kind: binary` manifest의 `hosts.<호스트>.files[]` 항목 가운데 `sha256`이 있는 것(출처 build·sdk)에 `blake3`(64자 소문자 hex — 파일 byte의 BLAKE3-256)를 둔다. system 출처 항목에는 없다. `sha256`은 그대로 둔다(bootstrap이 upstream 게시 archive와 대조하는 신뢰 사슬 — CH5 (1)).
-2. **기록 도구.** `Rocks.Build.Cli record-blake3 [--root] [--library] [--store]`. 현재 호스트의 저장소 디렉터리가 manifest의 크기·SHA-256과 맞는지 먼저 확인한다(`ThirdPartyStore.Verify` — 맞지 않으면 bootstrap을 안내하고 실패, manifest를 건드리지 않는다). 맞으면 각 파일의 BLAKE3를 계산해 `"sha256": "<hex>"` 줄 다음에 `"blake3": "<hex>"` 줄을 넣거나 바꾼다. 다른 줄과 들여쓰기는 그대로다(JSON 재직렬화를 하지 않아 notes 등 다른 칸의 표기가 바뀌지 않는다). C# BLAKE3는 NuGet `Blake3` 3.0.2(xoofx Blake3.NET, BSD-2-Clause)이고 `Rocks.Build.Cli`만 쓴다. 3.x는 SIMD를 쓰는 완전 managed 구현이라 네이티브 의존이 없다(CH8이 예상한 Rust 바인딩은 `Blake3.Native` 패키지로 갈라졌다). 패키지 라이선스는 `Programs/Rocks.Build.Cli/Licenses/Blake3/LICENSE.txt`로 출력 폴더에 함께 간다. 도구 빌드 스크립트(`Build/ThirdPartyTools/ToolBuild.ps1`)가 만든 새 호스트 항목에는 `blake3`가 없으므로, 게시·bootstrap 뒤 이 명령을 돌려 커밋한다.
-3. **파서.** `ThirdPartyHostFile.Blake3`(선택 칸 — 기록 도구가 없는 manifest를 읽어야 하므로). 형식은 64자 소문자 hex이고, system 항목에 있으면 오류다.
+2. **기록 도구.** `Rocks.Build.Cli record-blake3 [--root] [--library] [--store]`(본체 `ThirdPartyBlake3Record.Record`). 두 단계다. 먼저 모든 대상 라이브러리에서 현재 호스트의 저장소 디렉터리가 manifest의 파일 집합·크기·SHA-256과 맞는지 확인하고, 같은 읽기에서 각 파일의 BLAKE3를 구한다(`ThirdPartyStore.VerifyAndHash`). 고친 원문(`"sha256": "<hex>"` 줄 다음에 `"blake3": "<hex>"` 줄을 넣거나 바꿈)은 다시 읽어 모든 파일의 blake3가 계산값과 같은지 본다. 어느 라이브러리에서든 문제가 있으면 어떤 manifest도 쓰지 않고 실패한다(B3b2 리뷰 반영 — 처음 구현은 앞 라이브러리를 이미 쓴 뒤 실패할 수 있었다). 모두 맞으면 바뀐 파일만 임시 파일에 쓰고 이름을 바꾼다. `--library`로 고른 라이브러리가 대상이 아니면 실패다. 다른 줄과 들여쓰기는 그대로다(JSON 재직렬화를 하지 않아 notes 등 다른 칸의 표기가 바뀌지 않는다). C# BLAKE3는 NuGet `Blake3` 3.0.2(xoofx Blake3.NET, BSD-2-Clause)이고 `Rocks.Build.Cli`만 쓴다. 3.x는 SIMD를 쓰는 완전 managed 구현이라 네이티브 의존이 없다(CH8이 예상한 Rust 바인딩은 `Blake3.Native` 패키지로 갈라졌다). 패키지 라이선스는 `Programs/Rocks.Build.Cli/Licenses/Blake3/LICENSE.txt`로 출력 폴더에 함께 간다. 도구 빌드 스크립트(`Build/ThirdPartyTools/ToolBuild.ps1`)가 만든 새 호스트 항목에는 `blake3`가 없으므로, 게시·bootstrap 뒤 이 명령을 돌려 커밋한다.
+3. **파서와 저장소 검사.** `ThirdPartyHostFile.Blake3`(선택 칸 — 기록 도구가 없는 manifest를 읽어야 하므로). 형식은 64자 소문자 hex이고, system 항목에 있으면 오류다. `ThirdPartyStore.Verify`(bootstrap·빌드가 쓰는 C# 저장소 검사)는 blake3가 있는 파일의 BLAKE3도 같은 읽기에서 대조한다. SHA-256은 맞는데 blake3가 다르면 manifest의 두 값이 어긋난 것이라(손 편집·병합 충돌) `record-blake3`를 안내한다. 그래서 어긋남이 엔진 적재의 `DigestMismatch`까지 늦어지지 않는다.
 4. **도구 표.** 생성 TU의 `ShaderToolFile`은 `sha256` 대신 `ContentHash hash`(manifest `blake3`)를 가진다. build·sdk 파일에 `blake3`가 없으면 생성이 실패한다(`FormatException` — `record-blake3`를 안내). 그래서 엔진 C++ 쪽 도구 표는 SHA-256을 갖지 않는다. `storeKey`(저장소 디렉터리 이름 = archive SHA-256)는 bootstrap의 저장소 주소라 그대로다.
-5. **적재 검사.** `ShaderToolLoader`는 파일 크기와 `ContentHasher`(BLAKE3)로 `hash`를 대조한다(불일치 `DigestMismatch`). job 키의 도구 지문(`ShaderJobKey` — 출력에 영향을 주는 파일)과 워커 머리의 도구 표 해시(`ShaderToolTableHash`, 옛 이름 `ShaderToolTableHash`)도 `hash`를 쓴다. 값만 바뀌고 형식은 같으므로 판을 올리지 않는다(job 키·표 해시는 메인과 워커가 같은 생성 표에서 계산한다 — 옛 job 키는 새 키와 맞지 않아 다시 컴파일된다).
+5. **적재 검사.** `ShaderToolLoader`는 파일 크기와 `ContentHasher`(BLAKE3)로 `hash`를 대조한다(불일치 `DigestMismatch`). job 키의 도구 지문(`ShaderJobKey` — 출력에 영향을 주는 파일)과 워커 머리의 도구 표 해시(`ShaderToolTableHash`, 옛 이름 `ShaderToolTableSha256`)도 `hash`를 쓴다. 값만 바뀌고 형식은 같으므로 판을 올리지 않는다(job 키·표 해시는 메인과 워커가 같은 생성 표에서 계산한다 — 옛 job 키는 새 키와 맞지 않아 다시 컴파일된다).
 6. **Metal system 도구.** `MetalToolchain`의 실행 파일 정체 해시는 CH5 (5)대로 SHA-256으로 둔다.
 7. **시험.** C#: 파서(`blake3` 형식·system 거부), 표 생성(누락 시 실패, `ContentHash` 초기화식), 기록 도구(삽입·교체·다른 줄 보존·저장소 불일치 시 실패). C++: `ShaderToolLoaderTests`의 불일치 판정, `ShaderJobKeyTests`의 도구 지문 변화.
+
+### 4.1.4 이름 바꾸기(CH-B3b3)
+
+`ContentHash`(BLAKE3) 값을 담는 C++ 이름에서 `sha256`을 뺀다. 값·형식·byte는 바뀌지 않고, 이름만 바뀐다.
+
+| 옛 이름 | 새 이름 | 곳 |
+|---|---|---|
+| 멤버 `sha256`(ContentHash 값) | `hash` | `BulkDataRef`(리플렉션), 패키지 bulk·sidecar 항목, 쿠킹 매니페스트 artifact, ImportRecord 원본, CookRun·CookProject 결과, 셰이더 전처리 include·소스 캐시·형식 정의, 도구 표(B3b2). 같은 값의 다른 표기도 포함: `CookReportArtifact::sha256`(String hex, 리플렉션 — 쿠킹 보고서 JSON 키도 `hash`), 오디오 청크 `sha256[AudioChunkHashBytes]`(앞부분 byte) |
+| `packageSha256`·`sidecarSha256`·`optionalSidecarSha256` | `packageHash`·`sidecarHash`·`optionalSidecarHash` | 쿠킹 매니페스트·PackageWriter·CookRun |
+| `preprocessedSha256`·`fileSha256`·`formatDefinitionSha256`·`typeSetSha256`(뒤 `_` 포함) | `preprocessedHash`·`fileHash`·`formatDefinitionHash`·`typeSetHash` | 셰이더 job 입력·라이브러리 쿠킹·`ShaderLibrary` |
+| `sourceBulkSha256`·`optionalSha256` | `sourceBulkHash`·`optionalHash` | 너겟 키 예, 시험 |
+| `FormatDefinitionSha256()`·`TypeSetSha256()`·`FileSha256()`·`CodeSha256()` | `FormatDefinitionHash()`·`TypeSetHash()`·`FileHash()`·`CodeHash()` | `ShaderLibrary` 접근자 |
+| 불일치 코드 `PackageSha256`·`SidecarSha256`·`OptionalSidecarSha256`·`ArtifactSha256` | `PackageHash`·`SidecarHash`·`OptionalSidecarHash`·`ArtifactHash` | 쿠킹 매니페스트 대조 진단(이름 문자열도) |
+| `ImportSourceSha256Field` | `ImportSourceHashField` | ImportRecord Record 필드 Guid(값 그대로) |
+
+- **리플렉션.** `rocks::BulkDataRef::sha256` → `rocks::BulkDataRef::hash`와 `rocks::CookReportArtifact::sha256` → `rocks::CookReportArtifact::hash`는 `meta ids rename --kind field`로 같은 안정 id를 지킨다(binary 패키지 그대로, 옛 이름은 aliases). 텍스트 경로·출력(`asset-info`·`asset-set`의 필드 이름)은 `hash`가 된다.
+- **남기는 이름.** `Sha256Digest` 타입의 멤버(`MetalToolchain::sha256[]` — CH5 (5)), Core `Sha256`·`Sha256Digest`·`HashFileSha256`과 그 시험, Crypto, 콘텐츠 서명 scope, C# 제3자 manifest의 `sha256` 칸(CH5 (1)).
+- **실행 메시지.** 콘텐츠 해시를 "SHA-256"이라 부르는 오류 문구(셰이더 라이브러리 검사, 도구 적재 불일치, 셰이더 집합 id 충돌)는 "hash"로 고친다.
+- **문서.** 설계 문서에 쓴 위 식별자는 새 이름으로 바꾼다. 콘텐츠 해시를 "SHA-256"이라 쓴 본문 서술은 각 문서 담당 세션이 개정 때 고친다(CH-B0 머리 예고가 이미 있다).
+- **방법.** 이 문서는 치환 대상에서 뺀다(표가 옛 이름을 기록한다). 선언을 바꾸고 단어 경계 치환(경계는 ASCII 단어 문자 — 한글 조사가 붙은 이름도 잡는다)으로 쓰는 곳을 바꾼 뒤, 컴파일러가 남은 곳·지나친 곳(`Sha256Digest` 멤버)을 찾게 한다. 편집 중지를 공지한다.
+
+### 4.1.5 콘텐츠 다시 만들기(CH-B5)
+
+- **TestContent.** `Programs/Sandbox/TestContent`의 텍스처 20개는 패키지 v3라 새 리더가 읽지 못한다. 옛 id는 `asset-index-verify`가 판 검사 전에 읽은 헤더 id(줄 끝 ` asset <id>`)에서, 설정은 B3b1 직전 커밋(2685b1fca)으로 빌드한 Commandlet의 `asset-info`에서 얻었다. 원본은 옛 패키지의 원본 bulk SHA-256과 원본 파일을 풀어 구한 SHA-256을 맞춰 정했다(8 bit PNG — `TCA_Cubes`는 Face 큐브 다음 FaceGray 큐브, `TC_Faces`는 Face 면 여섯). 16 bit PNG(`T_Mask16`)와 HDR(`T_Hdr*` 넷)은 후보가 하나뿐인 원본이다(`Mask16.png`·`Radiance.hdr`). 옛 파일을 지우고 `asset-import <경로> <원본> --asset-id=<옛 id>`(AssetSystem 7.1절 22항)로 만든 뒤, 원본 정보·파생 데이터·bulk 정체를 뺀 설정 줄을 옛 출력과 비교해 다른 값만 `asset-set`으로 맞췄고 다시 비교해 같음을 확인했다. 맞춘 설정은 RenderBase 18장 기록과 같다(Alpha·BC7·Nearest+Clamp·CPU·Displacementmap·Grayscale·HalfFloat·HDR·HDR_F32·Masks·Normalmap·sRGB 끔).
+- **엔진 기본 머티리얼.** B3b1에서 새 id(740a1bef-…)로 만들었다. 앞으로 판을 올릴 때는 같은 id로 다시 임포트한다(`--asset-id`, MaterialSystem 11.3절 EC4b 개정 62).
+- **정책 `sha256-usage`.** `PolicyChecks.Sha256Usage`는 Core SHA-256 API(`Sha256`·`Sha256Digest`·`Sha256File`·`HashFileSha256`)를 쓰는 C++ 파일이 CH5 목록(`Sha256Users`) 안에 있는지 본다(주석·문자열 리터럴 제외). 목록 밖에서 쓰면 실패하고, 목록에 더할 때 CH5의 이유를 함께 적는다.
+- **남은 것.** 엔진·TestContent 재쿠킹과 Sandbox self-test(여덟 장치). 엔진 쿠킹이 기본 머티리얼 완결 검사에서 실패한다. 원인은 두 규칙의 충돌이다: 렌더러 머티리얼 pass 거르기(`MaterialPassShouldCompile` — StaticMesh 정점 입력만)와 EC3 완결 검사(머티리얼 셰이더 타입 × 등록 정점 입력 전부 — RenderBase fallback 전용 `BuiltinVertexInput` 포함). B3b1 이전 빌드에서도 같으므로 이 전환과 무관하다. UE처럼 정점 입력 단계 거르기를 통과한 조합만 요구하도록 고친다(정점 입력 desc의 "머티리얼 정점 입력 아님" 표지 — 렌더·머티리얼 세션 분담, rocks-55와 협의 중).
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
 

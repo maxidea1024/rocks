@@ -44,7 +44,7 @@ struct CookArtifactRequest {
     // 재사용한 것, 부분 쿠킹이면 이전 매니페스트에서 바뀌지도 지워지지도 않은 것. AssetId 엄격
     // 오름차순이다(엔진 전용 쿠킹은 엔진 필수 에셋 — AssetSystem 10.4절). 단계가 도는 때 패키지
     // 파일은 이미 게시 위치에 있다 — cookedRoot + "/" + AppendCookedPackagePath(asset,
-    // packageSha256). 머티리얼 셰이더 묶음 원천이 쿠킹 머티리얼 패키지를 읽는 데 쓴다(재사용 대상도
+    // packageHash). 머티리얼 셰이더 묶음 원천이 쿠킹 머티리얼 패키지를 읽는 데 쓴다(재사용 대상도
     // 같은 길).
     Span<const CookedManifestEntry* const> packages{};
     // packages 중 부분 쿠킹이 이전 매니페스트에서 그대로 옮긴 항목의 AssetId다(엄격 오름차순 —

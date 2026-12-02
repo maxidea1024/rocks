@@ -185,7 +185,7 @@ TEST(AssetPackage_PrepareCrossChecks) {
         entries[1].storedBytes = replacement.Size();
         entries[1].codec = BulkCodec::None;
         entries[1].crc32 = Crc32(replacement.View());
-        entries[1].sha256 = ContentHasher::Hash(replacement.View());
+        entries[1].hash = ContentHasher::Hash(replacement.View());
         EditablePackage edit(allocator);
         REQUIRE(edit.Parse(loaded.cooked.View()));
         EditableSection* bulk = edit.Find(PackageSectionKind::Bulk);
@@ -201,7 +201,7 @@ TEST(AssetPackage_PrepareCrossChecks) {
         REQUIRE(bulk->bytes.TryResize(static_cast<usize>(entries[1].offset + entries[1].rawBytes)));
         entries[1].crc32 = Crc32(bulk->bytes.View().Slice(static_cast<usize>(entries[1].offset),
                                                           static_cast<usize>(entries[1].rawBytes)));
-        entries[1].sha256 = ContentHasher::Hash(bulk->bytes.View().Slice(
+        entries[1].hash = ContentHasher::Hash(bulk->bytes.View().Slice(
             static_cast<usize>(entries[1].offset), static_cast<usize>(entries[1].rawBytes)));
         Array<uint8> sameSize = BulkIndexBytes(allocator, entries.View(), 2);
         REQUIRE(edit.Replace(PackageSectionKind::BulkIndex, sameSize.View()));

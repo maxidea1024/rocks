@@ -1,13 +1,12 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
-#include <Base/Endian.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAssets/ComponentAssetLoader.h>
-#include <GraphicsTypes/IndexFormat.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
-#include <Meta/GeneratedType.h>
+#include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
+#include <Meta/GeneratedType.h>
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>
 #include <World/Actor.generated.h>
@@ -39,11 +38,41 @@ BodyShapeElement WithShapeFlags(BodyShapeElement element, const Shape& shape) no
 // 전까지 미룬다, 7.1.27절).
 constexpr bool RuntimeConvexHulls = !ROCKS_BUILD_RELEASE;
 
+// 쿠킹 형상 하나를 읽는다(PhysicsModule 7.1.30절 PH6e3b — 형식·byte 사본·해시 = bulk 해시).
+// 오류: bulk를 못 읽음(그 오류 — Warning), 할당 실패.
+Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& cooked,
+                                               const BulkDataRef& ref, const Package& package,
+                                               Allocator& allocator, const char* what,
+                                               usize index) noexcept {
+    using ShapeResult = Result<SharedPtr<CookedShape>>;
+    auto bytes = package.BulkBytes(ref);
+    if (!bytes) {
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh cooked {What} shape {Index} bulk could not be read: {Error}",
+                     what, static_cast<uint64>(index), ErrorCodeName(bytes.Error()));
+        return ShapeResult::Failure(bytes.Error());
+    }
+
+    auto made = SharedPtr<CookedShape>::TryMake(allocator, allocator);
+    if (!made) {
+        return ShapeResult::Failure(made.Error());
+    }
+
+    if (auto copied = made.Value()->bytes.TryAppend(bytes.Value()); !copied) {
+        return ShapeResult::Failure(copied.Error());
+    }
+
+    made.Value()->format = cooked.format;
+    made.Value()->hash = ref.hash;
+    return ShapeResult::Success(Move(made.Value()));
+}
+
 // convex 하나를 원소로 바꾼다. 점은 bulk에서 읽고 UE 쿠킹처럼 원소 transform을 구워 메시 공간으로
-// 둔다(UE GetCookInfoConvex — BodySetup.cpp:285-296). transform이 유효하지 않으면 UE처럼 단위
-// transform이고 Warning이다.
+// 둔다(UE GetCookInfoConvex — BodySetup.cpp:285-296, 쿠킹과 같은 BakeConvexPoints). transform이
+// 유효하지 않으면 UE처럼 단위 transform이고 Warning이다. shape는 그 convex의 쿠킹 형상(없으면
+// 빈다 — 7.1.30절 PH6e3b)이고 원천 점과 함께 원소에 붙는다(개발 구성 — 불일치 대체 원천).
 Result<void> ReadConvexElement(const CollisionConvex& convex, usize index, const Package& package,
-                               StaticMeshLoadInfo& out) noexcept {
+                               SharedPtr<CookedShape> shape, StaticMeshLoadInfo& out) noexcept {
     Allocator& allocator = out.collisionElements.GetAllocator();
     ConvexGeometry geometry(allocator);
     CollisionDiagnostic failure;
@@ -57,45 +86,28 @@ Result<void> ReadConvexElement(const CollisionConvex& convex, usize index, const
         return loaded;
     }
 
-    Transform transform = convex.transform;
-    if (!transform.IsValid()) {
-        Log::Warning(LogStaticMeshLoad,
-                     "Static mesh convex element has an invalid transform; using identity");
-        transform = Transform::Identity();
-    }
-
     auto points = SharedPtr<ConvexHullPoints>::TryMake(allocator, allocator);
     if (!points) {
         return Result<void>::Failure(points.Error());
     }
 
-    Array<Vec3d>& target = points.Value()->points;
-    if (auto reserved = target.TryReserve(geometry.vertices.Size()); !reserved) {
-        return reserved;
+    bool identity = false;
+    if (auto baked = BakeConvexPoints(convex, geometry, points.Value()->points, identity); !baked) {
+        return baked;
     }
 
-    for (const Vec3d& vertex : geometry.vertices) {
-        // 용량을 앞에서 잡았으므로 실패하지 않는다.
-        (void)target.TryPushBack(transform.TransformPoint(vertex));
+    if (identity) {
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh convex element has an invalid transform; using identity");
     }
 
-    return out.collisionElements.TryPushBack(
-        WithShapeFlags(BodyShapeElement::Convex(Move(points.Value())), convex));
+    BodyShapeElement element = BodyShapeElement::Convex(Move(points.Value()));
+    element.cooked = Move(shape);
+    return out.collisionElements.TryPushBack(WithShapeFlags(element, convex));
 }
-
-// 프로젝트 기본 complexity다(UE UPhysicsSettings DefaultShapeComplexity의 기본값 — 7.1.29절).
-constexpr CollisionComplexity DefaultShapeComplexity = CollisionComplexity::SimpleAndComplex;
 
 // Release 구성은 실행 중 메시 형상을 만들지 않으므로 삼각형도 읽지 않는다(7.1.29절 PH6d1b).
 constexpr bool RuntimeTriangleMeshes = !ROCKS_BUILD_RELEASE;
-
-// 렌더 LOD 위치 원소(Float3)의 성분 수·byte 수다(StaticMeshRenderLod 배치).
-constexpr usize PositionComponents = 3;
-constexpr usize PositionBytes = PositionComponents * sizeof(float);
-
-CollisionComplexity ResolveComplexity(CollisionComplexity complexity) noexcept {
-    return complexity == CollisionComplexity::Default ? DefaultShapeComplexity : complexity;
-}
 
 const char* TriangleMeshDeferralName(TriangleMeshDeferral deferral) noexcept {
     switch (deferral) {
@@ -127,20 +139,10 @@ Result<void> ReportCorruptRenderData(Result<void> failed, uint32 collisionLod,
 }
 
 // 충돌 LOD의 충돌 켠 섹션 삼각형을 읽는다(7.1.29절 PH6d1b — UE GetPhysicsTriMeshData). 정점은
-// LOD 위치 전부, 삼각형은 v0·v1을 바꾼 기하 앞면 순서다(UE bFlipNormals — StaticMesh.cpp:9343).
-Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
-                              StaticMeshLoadInfo& out) noexcept {
-    // SimpleAsComplex에 단순 형상이 있으면 complex 형상을 만들지 않는다(UE bMakeComplexGeometry
-    // — ChaosInterfaceUtils.cpp:95).
-    const SimpleCollision& collision = mesh.simpleCollision;
-    const usize simpleShapes = collision.spheres.Size() + collision.boxes.Size() +
-                               collision.capsules.Size() + collision.taperedCapsules.Size() +
-                               collision.convexes.Size();
-    if (ResolveComplexity(mesh.complexity) == CollisionComplexity::SimpleAsComplex &&
-        simpleShapes != 0) {
-        return Result<void>::Success();
-    }
-
+// LOD 위치 전부, 삼각형은 v0·v1을 바꾼 기하 앞면 순서다(쿠킹과 같은
+// ExtractStaticMeshCollisionTriangles — UE bFlipNormals, StaticMesh.cpp:9343).
+Result<void> ReadTriangleSource(const StaticMesh& mesh, const Package* package,
+                                StaticMeshLoadInfo& out) noexcept {
     const Array<StaticMeshRenderLod>& lods = mesh.renderData.lods;
     if (lods.IsEmpty()) {
         out.deferredTriangles = TriangleMeshDeferral::NoRenderLods;
@@ -148,26 +150,13 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
     }
 
     MeshDiagnostic failure;
-    // [0, LOD 수 − 1]로 자른다(UE GetPhysicsTriMeshData의 LODForCollision 자르기).
-    const auto lastLod = static_cast<uint32>(lods.Size() - 1);
-    const uint32 lodIndex = mesh.lodForCollision <= 0
-                                ? 0
-                                : (static_cast<uint32>(mesh.lodForCollision) > lastLod
-                                       ? lastLod
-                                       : static_cast<uint32>(mesh.lodForCollision));
+    const uint32 lodIndex = StaticMeshCollisionLod(mesh.lodForCollision, lods.Size());
     if (auto valid = ValidateStaticMeshRenderData(mesh.renderData, &failure); !valid) {
         return ReportCorruptRenderData(Move(valid), lodIndex, failure);
     }
 
     const StaticMeshRenderLod& lod = lods[lodIndex];
-    usize triangleCount = 0;
-    for (const MeshRenderSection& section : lod.sections) {
-        if (section.enableCollision) {
-            triangleCount += section.triangleCount;
-        }
-    }
-
-    if (triangleCount == 0) {
+    if (StaticMeshCollisionTriangleCount(lod) == 0) {
         return Result<void>::Success();
     }
 
@@ -187,7 +176,7 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
 
     auto bytes = package->BulkBytes(lod.data);
     if (!bytes) {
-        // 스트리밍 bulk는 메모리에 없다(범위 읽기·쿠킹 형상은 PH6e).
+        // 스트리밍 bulk는 메모리에 없다(쿠킹 삼각형이 없을 때 — 범위 읽기는 PH6e4).
         if (bytes.Error() == ErrorCode::Unsupported) {
             out.deferredTriangles = TriangleMeshDeferral::StreamedLod;
             return Result<void>::Success();
@@ -211,54 +200,51 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
     }
 
     TriangleMeshData& triangles = *made.Value();
-    if (auto reserved = triangles.vertices.TryReserve(lod.vertexCount); !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved =
-            triangles.indices.TryReserve(triangleCount * TriangleMeshIndicesPerTriangle);
-        !reserved) {
-        return reserved;
-    }
-
-    // 검증이 구간·형식을 보았으므로 위치는 정점 수만큼, index는 섹션 범위 안에 있다.
-    const uint8* positions = data.Data() + lod.positions.offset;
-    for (uint32 vertex = 0; vertex < lod.vertexCount; ++vertex) {
-        const uint8* at = positions + static_cast<usize>(vertex) * PositionBytes;
-        const auto x = platform::BitCast<float>(LoadLittleEndian<uint32>(at));
-        const auto y = platform::BitCast<float>(LoadLittleEndian<uint32>(at + sizeof(float)));
-        const auto z = platform::BitCast<float>(
-            LoadLittleEndian<uint32>(at + (PositionComponents - 1) * sizeof(float)));
-        // 용량을 앞에서 잡았으므로 실패하지 않는다.
-        (void)triangles.vertices.TryPushBack(
-            Vec3d(static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)));
-    }
-
-    const bool wide =
-        graphics::IndexFormatFromNumber(lod.indexFormat).Value() == graphics::IndexFormat::UInt32;
-    const usize width = wide ? sizeof(uint32) : sizeof(uint16);
-    const uint8* indices = data.Data() + lod.indices.offset;
-    const auto readIndex = [&](usize position) noexcept {
-        const uint8* at = indices + position * width;
-        return wide ? LoadLittleEndian<uint32>(at) : uint32{LoadLittleEndian<uint16>(at)};
-    };
-
-    for (const MeshRenderSection& section : lod.sections) {
-        if (!section.enableCollision) {
-            continue;
-        }
-
-        for (uint32 triangle = 0; triangle < section.triangleCount; ++triangle) {
-            const usize first =
-                section.firstIndex + static_cast<usize>(triangle) * TriangleMeshIndicesPerTriangle;
-            // 용량을 앞에서 잡았으므로 실패하지 않는다.
-            (void)triangles.indices.TryPushBack(readIndex(first + 1));
-            (void)triangles.indices.TryPushBack(readIndex(first));
-            (void)triangles.indices.TryPushBack(readIndex(first + 2));
-        }
+    if (auto extracted =
+            ExtractStaticMeshCollisionTriangles(lod, data, triangles.vertices, triangles.indices);
+        !extracted) {
+        return extracted;
     }
 
     out.triangles = Move(made.Value());
+    return Result<void>::Success();
+}
+
+// 메시 complex 삼각형을 읽는다(7.1.29절 PH6d1b, 쿠킹 형상 7.1.30절 PH6e3b). 쿠킹 삼각형이 있으면
+// 쿠킹 형상을 붙이고 미룸이 없다(스트리밍 LOD·stream 없는 LOD·Release에서도). 개발 구성은 LOD
+// 삼각형을 읽을 수 있으면 원천으로 함께 둔다(못 읽는 미룸 이유는 원천 없음으로 끝난다).
+Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
+                              StaticMeshLoadInfo& out) noexcept {
+    // SimpleAsComplex에 단순 형상이 있으면 complex 형상을 만들지 않는다(쿠킹과 같은 판정).
+    if (!StaticMeshUsesComplexTriangles(mesh.complexity, mesh.simpleCollision)) {
+        return Result<void>::Success();
+    }
+
+    const StaticMeshCookedCollision& cooked = mesh.cookedCollision;
+    if (!cooked.IsPresent() || cooked.triangles.IsEmpty()) {
+        return ReadTriangleSource(mesh, package, out);
+    }
+
+    if (package == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto shape = ReadCookedShape(cooked, cooked.triangles, *package,
+                                 out.collisionElements.GetAllocator(), "triangle mesh", 0);
+    if (!shape) {
+        return Result<void>::Failure(shape.Error());
+    }
+
+    out.cookedTriangles = Move(shape.Value());
+    if constexpr (!RuntimeTriangleMeshes) {
+        return Result<void>::Success();
+    }
+
+    if (auto read = ReadTriangleSource(mesh, package, out); !read) {
+        return read;
+    }
+
+    out.deferredTriangles = TriangleMeshDeferral::None;
     return Result<void>::Success();
 }
 
@@ -295,8 +281,37 @@ Result<void> ShareOrCopyTriangles(const SharedPtr<TriangleMeshData>& source, All
     return Result<void>::Success();
 }
 
-// 원소 배열을 target 할당기로 복사한다. convex 점은 삼각형과 같은 규칙이다(target 할당기 것이면
-// 포인터를 나누고, 아니면 깊게 복사한다).
+// 쿠킹 형상을 target에 넣는다(삼각형과 같은 규칙 — allocator 것이면 포인터를 나누고, 아니면
+// 형식·byte·해시를 깊게 복사한다, PhysicsModule 7.1.30절 PH6e3b). source가 비면 target도 빈다.
+Result<void> ShareOrCopyCooked(const SharedPtr<CookedShape>& source, Allocator& allocator,
+                               SharedPtr<CookedShape>& target) noexcept {
+    target.Reset();
+    if (!source) {
+        return Result<void>::Success();
+    }
+
+    if (&source->bytes.GetAllocator() == &allocator) {
+        target = source;
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<CookedShape>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto copied = made.Value()->bytes.TryAppend(source->bytes.View()); !copied) {
+        return copied;
+    }
+
+    made.Value()->format = source->format;
+    made.Value()->hash = source->hash;
+    target = Move(made.Value());
+    return Result<void>::Success();
+}
+
+// 원소 배열을 target 할당기로 복사한다. convex 점·쿠킹 형상은 삼각형과 같은 규칙이다(target
+// 할당기 것이면 포인터를 나누고, 아니면 깊게 복사한다).
 Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
                                    Array<BodyShapeElement>& target) noexcept {
     if (auto reserved = target.TryReserve(source.Size()); !reserved) {
@@ -318,6 +333,10 @@ Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
             }
 
             copy.convex = Move(points.Value());
+        }
+
+        if (auto cooked = ShareOrCopyCooked(element.cooked, allocator, copy.cooked); !cooked) {
+            return cooked;
         }
 
         // 용량을 앞에서 잡았으므로 실패하지 않는다.
@@ -403,9 +422,33 @@ ReadSharedMeshLoadInfo(const ComponentAssetReady& ready) noexcept {
 }
 
 // 메시 단순 충돌을 원소로 바꾼다(UE CreateGeometry 순서 — ChaosInterfaceUtils.cpp:137–296).
-Result<void> ReadCollisionElements(const SimpleCollision& collision, const Package* package,
+// 쿠킹 형상이 있는 convex는 형상을 붙이고(Release는 쿠킹 형상만 — 7.1.30절 PH6e3b), 없는 convex는
+// 개발 구성에서 점으로 만들고 Release에서 미룬다. 쿠킹 convex 수가 다르면 CorruptData다.
+Result<void> ReadCollisionElements(const SimpleCollision& collision,
+                                   const StaticMeshCookedCollision& cooked, const Package* package,
                                    StaticMeshLoadInfo& out) noexcept {
-    const usize convexes = RuntimeConvexHulls ? collision.convexes.Size() : 0;
+    const bool hasCooked = cooked.IsPresent();
+    if (!hasCooked && (!cooked.convexes.IsEmpty() || !cooked.triangles.IsEmpty())) {
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh cooked collision has shapes but no cooked format");
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (hasCooked && cooked.convexes.Size() != collision.convexes.Size()) {
+        Log::Warning(LogStaticMeshLoad,
+                     "Static mesh cooked collision has {Cooked} convex shapes for {Convexes} "
+                     "convex elements",
+                     static_cast<uint64>(cooked.convexes.Size()),
+                     static_cast<uint64>(collision.convexes.Size()));
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    usize convexes = 0;
+    for (usize index = 0; index < collision.convexes.Size(); ++index) {
+        const bool cookedConvex = hasCooked && !cooked.convexes[index].IsEmpty();
+        convexes += cookedConvex || RuntimeConvexHulls ? 1 : 0;
+    }
+
     if (convexes != 0 && package == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -461,9 +504,30 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision, const Packa
         }
     }
 
-    for (usize index = 0; index < convexes; ++index) {
-        if (auto read = ReadConvexElement(collision.convexes[index], index, *package, out); !read) {
-            return read;
+    Allocator& allocator = out.collisionElements.GetAllocator();
+    for (usize index = 0; index < collision.convexes.Size(); ++index) {
+        const CollisionConvex& convex = collision.convexes[index];
+        SharedPtr<CookedShape> shape;
+        if (hasCooked && !cooked.convexes[index].IsEmpty()) {
+            auto read = ReadCookedShape(cooked, cooked.convexes[index], *package, allocator,
+                                        "convex", index);
+            if (!read) {
+                return Result<void>::Failure(read.Error());
+            }
+
+            shape = Move(read.Value());
+        }
+
+        if constexpr (RuntimeConvexHulls) {
+            if (auto read = ReadConvexElement(convex, index, *package, Move(shape), out); !read) {
+                return read;
+            }
+        } else if (shape) {
+            if (auto added = out.collisionElements.TryPushBack(
+                    WithShapeFlags(BodyShapeElement::CookedConvex(Move(shape)), convex));
+                !added) {
+                return added;
+            }
         }
     }
 
@@ -492,7 +556,8 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
         return copied;
     }
 
-    if (auto read = ReadCollisionElements(mesh.simpleCollision, package, out); !read) {
+    if (auto read = ReadCollisionElements(mesh.simpleCollision, mesh.cookedCollision, package, out);
+        !read) {
         return read;
     }
 
@@ -551,6 +616,15 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
 
     if (auto copied = ShareOrCopyTriangles(
             info.triangles, loadedMesh_.collisionElements.GetAllocator(), loadedMesh_.triangles);
+        !copied) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
+    if (auto copied =
+            ShareOrCopyCooked(info.cookedTriangles, loadedMesh_.collisionElements.GetAllocator(),
+                              loadedMesh_.cookedTriangles);
         !copied) {
         loadedMesh_.Reset();
         ClearLoadedMeshInfo();
@@ -653,8 +727,9 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
     // 동적 body에서 시뮬레이션하지 않으므로, 단순 형상은 Dynamic body에서만 쓰고 그때 메시는 단순
     // 역할이 없다(운동 규칙 — Physics가 body 운동으로 적용, weld면 루트 body, UE는 PIE 경고
     // SimComplexAsSimple — BodyInstance.cpp:2702).
-    const CollisionComplexity complexity = ResolveComplexity(loadedMesh_.complexity);
-    const bool triangles = static_cast<bool>(loadedMesh_.triangles);
+    const CollisionComplexity complexity = ResolveCollisionComplexity(loadedMesh_.complexity);
+    const bool triangles =
+        static_cast<bool>(loadedMesh_.triangles) || static_cast<bool>(loadedMesh_.cookedTriangles);
     const bool complexAsSimple = complexity == CollisionComplexity::ComplexAsSimple && triangles;
     for (const BodyShapeElement& element : loadedMesh_.collisionElements) {
         BodyShapeElement simple = element;
@@ -668,7 +743,13 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
     }
 
     if (triangles) {
-        BodyShapeElement mesh = BodyShapeElement::TriangleMesh(loadedMesh_.triangles);
+        // 원천 삼각형이 없으면 쿠킹 형상만, 있으면 쿠킹 형상을 함께 붙인다(원천은 개발 구성의
+        // 불일치 대체 — 7.1.30절 PH6e3b).
+        BodyShapeElement mesh =
+            loadedMesh_.triangles
+                ? BodyShapeElement::TriangleMesh(loadedMesh_.triangles)
+                : BodyShapeElement::CookedTriangleMesh(loadedMesh_.cookedTriangles);
+        mesh.cooked = loadedMesh_.cookedTriangles;
         mesh.simpleQuery = complexAsSimple;
         mesh.complexQuery = true;
         mesh.doubleSided = loadedMesh_.doubleSidedGeometry;

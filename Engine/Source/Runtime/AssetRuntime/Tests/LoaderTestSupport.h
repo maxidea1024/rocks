@@ -23,7 +23,7 @@ inline bool FillLoaderEntry(Allocator& allocator, CookedManifestEntry& entry,
     entry.asset = read.Value().header.assetId;
     entry.type = read.Value().exports[0].type;
     entry.packageBytes = file.Size();
-    entry.packageSha256 = ContentHasher::Hash(file.View());
+    entry.packageHash = ContentHasher::Hash(file.View());
     entry.cookKey = ManifestDigestOf(static_cast<uint8>(id));
     entry.bulkRawBytes = 0;
     for (const PackageBulkEntry& bulk : read.Value().bulkEntries) {
@@ -245,11 +245,10 @@ public:
             String streamedPath(env_.allocator);
             if (!streamed.IsEmpty()) {
                 added.Value()->sidecarBytes = streamed.Size();
-                added.Value()->sidecarSha256 = ContentHasher::Hash(streamed.View());
+                added.Value()->sidecarHash = ContentHasher::Hash(streamed.View());
                 StringBuilder<128> path(env_.allocator);
                 if (!path.TryAppend(root) || !path.TryAppendAscii('/') ||
-                    !AppendCookedSidecarPath(path, FixedId(node.id),
-                                             added.Value()->sidecarSha256) ||
+                    !AppendCookedSidecarPath(path, FixedId(node.id), added.Value()->sidecarHash) ||
                     !streamedPath.TryAssign(path.View())) {
                     return false;
                 }
@@ -265,11 +264,11 @@ public:
             String optionalPath(env_.allocator);
             if (!optionalBytes.IsEmpty()) {
                 added.Value()->optionalSidecarBytes = optionalBytes.Size();
-                added.Value()->optionalSidecarSha256 = ContentHasher::Hash(optionalBytes.View());
+                added.Value()->optionalSidecarHash = ContentHasher::Hash(optionalBytes.View());
                 StringBuilder<128> path(env_.allocator);
                 if (!path.TryAppend(root) || !path.TryAppendAscii('/') ||
                     !AppendCookedOptionalSidecarPath(path, FixedId(node.id),
-                                                     added.Value()->optionalSidecarSha256) ||
+                                                     added.Value()->optionalSidecarHash) ||
                     !optionalPath.TryAssign(path.View())) {
                     return false;
                 }
@@ -281,7 +280,7 @@ public:
             }
 
             StringBuilder<128> path(env_.allocator);
-            if (!LoaderPackagePath(path, root, node.id, added.Value()->packageSha256)) {
+            if (!LoaderPackagePath(path, root, node.id, added.Value()->packageHash)) {
                 return false;
             }
 
@@ -858,9 +857,9 @@ struct LoaderRig {
     bool Republish(uint64 id) noexcept {
         Array<uint8>& file = scene.FileOf(id);
         CookedManifestEntry& entry = scene.EntryOf(id);
-        entry.packageSha256 = ContentHasher::Hash(file.View());
+        entry.packageHash = ContentHasher::Hash(file.View());
         StringBuilder<128> path(env.allocator);
-        return LoaderPackagePath(path, scene.root, id, entry.packageSha256) &&
+        return LoaderPackagePath(path, scene.root, id, entry.packageHash) &&
                io.Add(path.View(), file.View());
     }
 

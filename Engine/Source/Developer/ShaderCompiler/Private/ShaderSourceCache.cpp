@@ -102,7 +102,7 @@ const ShaderSourceCacheEntry* ShaderSourceCache::Get(StringView virtualPath) noe
     Array<uint8> bytes(allocator_);
     entry->value.loadStatus = tree_.Load(entry->path.View(), bytes, fileBytes_);
     if (entry->value.loadStatus) {
-        entry->value.sha256 = ContentHasher::Hash(bytes.View());
+        entry->value.hash = ContentHasher::Hash(bytes.View());
         entry->value.normalizeStatus = preprocess_detail::NormalizeSource(
             bytes.View(), entry->path.View(), entry->arena, entry->value.text);
     }

@@ -191,7 +191,7 @@ private:
 struct SourceFile {
     StringView path;
     StringView text;
-    ContentHash sha256;
+    ContentHash hash;
     bool once = false;
 };
 
@@ -366,10 +366,10 @@ private:
                 return false;
             }
 
-            file.sha256 = cached->sha256;
+            file.hash = cached->hash;
             file.text = cached->text;
         } else {
-            file.sha256 = ContentHasher::Hash(bytes.View());
+            file.hash = ContentHasher::Hash(bytes.View());
             if (const ShaderSourceStatus normalized =
                     NormalizeSource(bytes.View(), file.path, context_.persistent, file.text);
                 !normalized) {
@@ -869,7 +869,7 @@ bool Run(Context& context, StringView entryPath, Span<const ShaderDefine> define
             return context.OutOfMemory(0);
         }
 
-        entry->sha256 = file.sha256;
+        entry->hash = file.hash;
         if (!entry->virtualPath.TryAssign(file.path)) {
             return context.OutOfMemory(0);
         }

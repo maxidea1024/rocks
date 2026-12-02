@@ -113,11 +113,11 @@ Result<void> WriteShaderJobKeyBody(NuggetKeyWriter& writer,
 
     // 3–5행.
     writer.WriteString(input.format->Id());
-    writer.WriteDigest(input.format->sha256);
+    writer.WriteDigest(input.format->hash);
     writer.WriteU32(input.stage);
     writer.WriteString(input.entry);
     writer.WriteU32(input.requiredFeatures);
-    writer.WriteDigest(input.preprocessedSha256);
+    writer.WriteDigest(input.preprocessedHash);
 
     // 6행: 옵션(리플렉션 기록 — 기본값 포함 전체)과 레이아웃 서명.
     auto lease = reflection.types->AcquireValueType(GeneratedType<ShaderCompileOptions>::Id(),

@@ -99,7 +99,7 @@ public:
         BulkDataRef ref;
         ref.bulkId = 1;
         ref.rawBytes = raw.Size();
-        ref.sha256 = ContentHasher::Hash(raw.View());
+        ref.hash = ContentHasher::Hash(raw.View());
         bulk = Move(raw);
         return Result<BulkDataRef>::Success(ref);
     }

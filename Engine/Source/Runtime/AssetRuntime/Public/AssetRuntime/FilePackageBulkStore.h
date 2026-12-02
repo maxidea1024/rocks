@@ -147,7 +147,7 @@ public:
     // 저장 성공 뒤 새 파일에 다시 잇는다: remap(옛 id → 새 파일 id)의 옛 id는 새 파일 entry를
     // 가리키고, remap에 없는 id는 표에서 빠진다(이미 푼 raw는 이 저장소 수명까지 둔다 — span 유효).
     // 이전 경로의 캐시 핸들을 닫는다. 오류: remap의 옛 id가 표에 없거나 새 id가 entries에 없거나
-    // rawBytes·sha256이 다르면 InvalidArgument(바꾸지 않는다), 할당 실패(바꾸지 않는다).
+    // rawBytes·hash이 다르면 InvalidArgument(바꾸지 않는다), 할당 실패(바꾸지 않는다).
     Result<void> Rebind(StringView path, const PackageFingerprint& fingerprint,
                         uint64 bulkSectionOffset, Span<const PackageBulkEntry> entries,
                         Span<const BulkRemapEntry> remap) noexcept;

@@ -3,4 +3,11 @@
     <!-- Verified toolchain table (Docs/Design/ClangVersionSupport.ko.md section 6.1). Embedded so installed SDK tools carry it. -->
     <EmbeddedResource Include="../../Build/Toolchain.json" LogicalName="Rocks.Toolchain.json" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Managed BLAKE3 for the third-party store check and record-blake3 (Docs/Design/ContentHash.ko.md CH8, section 4.1.3; xoofx Blake3.NET,
+         BSD-2-Clause). -->
+    <PackageReference Include="Blake3" Version="3.0.2" />
+    <!-- Copied into every referencing tool output (Rocks.Build.Cli, Rocks.MetaCompiler, ...) that ships Blake3.dll. -->
+    <None Include="Licenses/Blake3/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

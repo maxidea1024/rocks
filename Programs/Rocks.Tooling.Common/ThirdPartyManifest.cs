@@ -320,6 +320,17 @@ public sealed partial record ThirdPartyManifest(
             throw new FormatException($"{path}: manifest is not valid UTF-8", error);
         }
 
+        return ParseText(text, path);
+    }
+
+    /// <summary>
+    /// manifest 원문을 읽는다(<see cref="Read"/>와 같은 규칙 — 파일을 쓰기 전에 고친 원문을 검사할 때 쓴다).
+    /// </summary>
+    /// <param name="text">manifest 원문.</param>
+    /// <param name="label">오류 문구 앞에 붙일 이름(보통 파일 경로).</param>
+    /// <exception cref="FormatException">형식·값이 계약과 다르다.</exception>
+    public static ThirdPartyManifest ParseText(string text, string label)
+    {
         try
         {
             using JsonDocument document = JsonDocument.Parse(text, new JsonDocumentOptions
@@ -332,7 +343,7 @@ public sealed partial record ThirdPartyManifest(
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException)
         {
-            throw new FormatException($"{path}: {error.Message}", error);
+            throw new FormatException($"{label}: {error.Message}", error);
         }
     }
 

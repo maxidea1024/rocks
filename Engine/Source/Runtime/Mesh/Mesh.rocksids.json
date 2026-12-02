@@ -1494,6 +1494,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::cookedCollision",
+      "id": "7012a7de95d043ddb9758798e85bdf87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::defaultCollision",
       "id": "3034d00ef31943d8b9dbcc0634a0b31e",
       "aliases": [],
@@ -1615,6 +1622,27 @@
       "kind": "field",
       "name": "rocks::StaticMesh::virtualGeometry",
       "id": "799d832dd6f7488e86f1f2844b13dd15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::convexes",
+      "id": "3ccc27ce55324ba6882e4e4968c8ae28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::format",
+      "id": "3435100f2e3946f6a25e4f8fd52af396",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangles",
+      "id": "08137a2318364ec98ab3dace56f43459",
       "aliases": [],
       "retired": false
     },
@@ -2140,6 +2168,13 @@
       "kind": "type",
       "name": "rocks::StaticMesh",
       "id": "f592ecd4c98c480180a0df95bfe3fed4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshCookedCollision",
+      "id": "1ce4048e0cd94680b1032b5bafd078f8",
       "aliases": [],
       "retired": false
     },

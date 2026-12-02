@@ -166,7 +166,7 @@ struct ShaderLibraryCookFormat {
     ShaderLibraryCookOutcome outcome = ShaderLibraryCookOutcome::BuildFailed;
     // 라이브러리 파일 경로(Written·Unchanged·CorruptEntry)다.
     String path;
-    ContentHash fileSha256{};
+    ContentHash fileHash{};
     uint32 jobs = 0;
     uint32 failedJobs = 0;
     uint32 entries = 0;

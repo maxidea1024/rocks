@@ -1,0 +1,48 @@
+#pragma once
+
+#include <AssetRuntime/BulkData.h>
+#include <Collision/CookedShapeFormat.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Meta/Annotations.h>
+
+namespace rocks {
+
+// 정적 메시의 쿠킹 물리 형상이다(Docs/Design/PhysicsModule 7.1.30절 PH6e3b — UE BodySetup
+// CookedFormatData). 쿠킹 처리기가 convex·충돌 LOD 삼각형을 물리 쿠킹 API로 구워 패키지 안 bulk로
+// 싣고, 로드 경로가 형식·byte를 원소의 쿠킹 형상(CookedShape)으로 붙인다. 에디터 패키지는 비어
+// 있다(format.libraryVersion 0).
+//
+// 사용 예(로드):
+//   if (mesh.cookedCollision.IsPresent()) {
+//       const BulkDataRef& ref = mesh.cookedCollision.convexes[index];
+//       if (!ref.IsEmpty()) { auto bytes = package.BulkBytes(ref); ... }
+//   }
+ROCKS_STRUCT()
+struct StaticMeshCookedCollision {
+    ROCKS_GENERATED_BODY()
+
+    explicit StaticMeshCookedCollision(Allocator& allocator) noexcept : convexes(allocator) {
+    }
+
+    // 쿠킹 형상이 있는지다(쿠킹 패키지).
+    bool IsPresent() const noexcept {
+        return format.libraryVersion != 0;
+    }
+
+    // 비운다(할당기는 그대로).
+    void Reset() noexcept {
+        format = CookedShapeFormat{};
+        convexes.Clear();
+        triangles = BulkDataRef{};
+    }
+
+    // 쿠킹 형식이다(모든 형상이 같다 — PC05).
+    ROCKS_PROPERTY() CookedShapeFormat format;
+    // simpleCollision.convexes와 같은 순서·같은 수의 쿠킹 hull이다(쿠킹하지 못한 convex는 빈 ref).
+    ROCKS_PROPERTY() Array<BulkDataRef> convexes;
+    // 충돌 LOD의 complex 삼각형 쿠킹 메시다(충돌 삼각형이 없으면 빈 ref).
+    ROCKS_PROPERTY() BulkDataRef triangles;
+};
+
+} // namespace rocks

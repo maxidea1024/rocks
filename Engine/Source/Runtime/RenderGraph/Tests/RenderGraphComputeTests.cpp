@@ -394,7 +394,7 @@ struct ComputeSetBench {
         }
 
         desc.facts.backend = shader::ShaderBackend::D3D12;
-        desc.typeSetSha256 = registry.TypeSetDigest();
+        desc.typeSetHash = registry.TypeSetDigest();
         desc.entries = Span<const shader::ShaderLibraryBuildEntry>(&entry, 1);
         Array<uint8> bytes(graph.allocator);
         ready =

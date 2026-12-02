@@ -172,8 +172,8 @@ struct ShaderLibraryBuildEntry {
 struct ShaderLibraryBuildDesc {
     ShaderLibraryKind kind = ShaderLibraryKind::Engine;
     ShaderFormatFacts facts;
-    ContentHash formatDefinitionSha256{};
-    ContentHash typeSetSha256{};
+    ContentHash formatDefinitionHash{};
+    ContentHash typeSetHash{};
     // 순서는 상관없다(만들기가 정렬한다).
     Span<const ShaderLibraryBuildEntry> entries;
 };
@@ -232,16 +232,16 @@ public:
         return facts_;
     }
 
-    const ContentHash& FormatDefinitionSha256() const noexcept {
-        return formatDefinitionSha256_;
+    const ContentHash& FormatDefinitionHash() const noexcept {
+        return formatDefinitionHash_;
     }
 
-    const ContentHash& TypeSetSha256() const noexcept {
-        return typeSetSha256_;
+    const ContentHash& TypeSetHash() const noexcept {
+        return typeSetHash_;
     }
 
-    const ContentHash& FileSha256() const noexcept {
-        return fileSha256_;
+    const ContentHash& FileHash() const noexcept {
+        return fileHash_;
     }
 
     uint32 EntryCount() const noexcept {
@@ -266,7 +266,7 @@ public:
     Span<const uint8> Value(const ShaderLibraryEntry& entry, uint32 valueId) const noexcept;
 
     // 코드의 SHA-256(코드 표)이다. codeIndex < CodeCount()여야 한다.
-    ContentHash CodeSha256(uint32 codeIndex) const noexcept;
+    ContentHash CodeHash(uint32 codeIndex) const noexcept;
 
     // nameHash의 타입 이름이다(원본을 가리킨다). 없으면 빈 문자열이다.
     StringView TypeName(uint64 nameHash) const noexcept;
@@ -277,9 +277,9 @@ private:
     Span<const uint8> bytes_;
     ShaderLibraryKind kind_ = ShaderLibraryKind::Engine;
     ShaderFormatFacts facts_;
-    ContentHash formatDefinitionSha256_{};
-    ContentHash typeSetSha256_{};
-    ContentHash fileSha256_{};
+    ContentHash formatDefinitionHash_{};
+    ContentHash typeSetHash_{};
+    ContentHash fileHash_{};
     uint32 entryCount_ = 0;
     uint32 codeCount_ = 0;
     uint32 nameCount_ = 0;

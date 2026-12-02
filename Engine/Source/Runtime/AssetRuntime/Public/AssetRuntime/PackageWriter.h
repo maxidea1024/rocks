@@ -85,7 +85,7 @@ struct PackageStoredBulk {
     BulkCodec codec = BulkCodec::None;
     uint32 crc32 = 0;
     uint64 rawBytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
     Span<const uint8> stored{};
 };
 
@@ -108,7 +108,7 @@ public:
     virtual Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept = 0;
 
     // ref가 이전 패키지 파일의 entry면 그 저장 byte와 표 값을 준다(12.12절). writer는 codec이 쓰기
-    // codec과 같고 rawBytes·sha256이 ref와 같으면 crc32를 확인하고(다르면 CorruptPackage — 원래
+    // codec과 같고 rawBytes·hash이 ref와 같으면 crc32를 확인하고(다르면 CorruptPackage — 원래
     // CRC를 옮기므로 손상이 세탁되지 않는다) 그대로 복사한다. 그 밖(codec이 다르거나 이 함수가
     // 실패하면)은 ReadBulk로 raw를 얻어 부호화한다. 반환 span의 수명은 ReadBulk와 같다. 기본은
     // NotFound(메모리 raw만 있는 저장소). 오류: 파일 entry가 아님 NotFound, 읽기 오류.
@@ -196,10 +196,10 @@ struct PackageWriteResult {
     Array<BulkRemapEntry> bulkRemap;
     // 쓴 sidecar 파일의 크기·SHA-256이다(Sidecar bulk가 없으면 0 — 매니페스트 sidecar 칸).
     uint64 sidecarBytes = 0;
-    ContentHash sidecarSha256{};
+    ContentHash sidecarHash{};
     // 쓴 선택 sidecar 파일의 크기·SHA-256이다(Optional bulk가 없으면 0 — AS 21.1 4).
     uint64 optionalSidecarBytes = 0;
-    ContentHash optionalSidecarSha256{};
+    ContentHash optionalSidecarHash{};
 };
 
 // package(패키지 정책 Registry의 Package)와 소속 객체를 패키지 포맷 v1로 sink에

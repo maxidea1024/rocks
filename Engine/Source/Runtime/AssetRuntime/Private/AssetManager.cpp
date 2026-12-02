@@ -695,10 +695,9 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
     }
 
     if (built) {
-        built = AppendCookedSidecarPath(path, entry->asset,
-                                        kind == SidecarKind::Optional ? entry->optionalSidecarSha256
-                                                                      : entry->sidecarSha256,
-                                        kind);
+        built = AppendCookedSidecarPath(
+            path, entry->asset,
+            kind == SidecarKind::Optional ? entry->optionalSidecarHash : entry->sidecarHash, kind);
     }
 
     if (!built) {

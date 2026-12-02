@@ -29,7 +29,7 @@
 // (7행 — 프로필 id·byte SHA는 개정 32에서 지웠다: 형식 정의 SHA가 3행에 있고 프로필의 형식
 // 목록·순서는 출력 byte에 영향이 없다, 12.3.1절 SSD24.)
 //
-// 입력은 세션 시작 때 한 번 읽어 둔 snapshot이다(형식 정의의 sha256은 워커에 보내는 그 byte의
+// 입력은 세션 시작 때 한 번 읽어 둔 snapshot이다(형식 정의의 hash은 워커에 보내는 그 byte의
 // 것). 키 함수는 디스크를 읽지 않고 도구를 열지 않는다.
 //
 // 사용 예:
@@ -38,7 +38,7 @@
 //   input.format = &format;                     // 형식 정의 snapshot
 //   input.stage = ShaderStagePixel;
 //   input.entry = "PSMain";
-//   input.preprocessedSha256 = ContentHasher::Hash(...preprocessed text bytes...);
+//   input.preprocessedHash = ContentHasher::Hash(...preprocessed text bytes...);
 //   input.options = &options;
 //   input.reflection = {&registry, access, &types, &allocator};
 //   auto key = BuildShaderJobKey(input);        // Result<ContentHash>
@@ -96,7 +96,7 @@ struct ShaderJobKeyInput {
     // 셰이더 타입 요구 기능(ShaderFeatureBits)이다.
     uint32 requiredFeatures = 0;
     // PreprocessShader 결과 text byte의 SHA-256이다.
-    ContentHash preprocessedSha256{};
+    ContentHash preprocessedHash{};
     const ShaderCompileOptions* options = nullptr;
     ShaderKeyReflection reflection{};
     // 파라미터 레이아웃 서명(정규 인코딩 byte SHA-256)이다. 레이아웃이 없는 job은 null(WriteNone).

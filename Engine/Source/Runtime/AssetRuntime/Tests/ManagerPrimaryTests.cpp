@@ -242,13 +242,13 @@ TEST(AssetManager_EstimatePrimaryAsset) {
     constexpr uint64 OneSidecar = 7000;
     constexpr uint64 ThreeSidecar = 500;
     rig.scene.EntryOf(1).sidecarBytes = OneSidecar;
-    rig.scene.EntryOf(1).sidecarSha256 = ManifestDigestOf(0x71);
+    rig.scene.EntryOf(1).sidecarHash = ManifestDigestOf(0x71);
     rig.scene.EntryOf(3).sidecarBytes = ThreeSidecar;
-    rig.scene.EntryOf(3).sidecarSha256 = ManifestDigestOf(0x73);
+    rig.scene.EntryOf(3).sidecarHash = ManifestDigestOf(0x73);
     // 선택 sidecar는 optionalSidecarBytes로 따로 센다(AS 21.1 5).
     constexpr uint64 ThreeOptional = 900;
     rig.scene.EntryOf(3).optionalSidecarBytes = ThreeOptional;
-    rig.scene.EntryOf(3).optionalSidecarSha256 = ManifestDigestOf(0x74);
+    rig.scene.EntryOf(3).optionalSidecarHash = ManifestDigestOf(0x74);
     REQUIRE(rig.Start());
     const CookedManifestEntry& one = rig.scene.EntryOf(1);
     const CookedManifestEntry& two = rig.scene.EntryOf(2);

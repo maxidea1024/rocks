@@ -151,7 +151,7 @@ bool AddLibrary(CookedManifest& manifest, const CookedRoot& root, StringView for
     CookedManifestArtifact& artifact = manifest.artifacts[manifest.artifacts.Size() - 1];
     artifact.kind = CookArtifactKind::ShaderLibrary;
     artifact.bytes = bytes.Size();
-    artifact.sha256 = ContentHasher::Hash(bytes);
+    artifact.hash = ContentHasher::Hash(bytes);
     return artifact.name.TryAssign(CookedArtifactEngineName) &&
            artifact.formatId.TryAssign(formatId) && root.Write(artifact, bytes);
 }
@@ -183,7 +183,7 @@ bool Corrupt(const CookedRoot& root, const CookedManifestArtifact& artifact,
     CookedManifestArtifact same(Allocator_());
     same.kind = artifact.kind;
     same.bytes = artifact.bytes;
-    same.sha256 = artifact.sha256;
+    same.hash = artifact.hash;
     return same.name.TryAssign(artifact.name.View()) &&
            same.formatId.TryAssign(artifact.formatId.View()) && root.Write(same, bytes.View());
 }
@@ -228,14 +228,13 @@ TEST(RenderBase_CookedManifestShaderLibrariesReadsAndChecks) {
     CHECK(source.ReadLibrary("D3D11_SM5", shader::ShaderLibraryKind::Engine, read).Error() ==
           ErrorCode::NotFound);
 
-    // SHA-256 불일치(같은 크기) → CorruptPackage(ArtifactSha256).
+    // SHA-256 불일치(같은 크기) → CorruptPackage(ArtifactHash).
     const CookedManifestArtifact& d3d12Artifact = manifest.artifacts[0];
     REQUIRE(Corrupt(root, d3d12Artifact, Move(d3d12)));
     const Result<void> corrupt =
         source.ReadLibrary("D3D12_SM6", shader::ShaderLibraryKind::Engine, read);
     CHECK(!corrupt && corrupt.Error() == ErrorCode::CorruptData);
-    CHECK(source.Problem().Contains(StringView("CorruptPackage (ArtifactSha256)")) &&
-          read.IsEmpty());
+    CHECK(source.Problem().Contains(StringView("CorruptPackage (ArtifactHash)")) && read.IsEmpty());
 
     // 크기 불일치(매니페스트보다 큼) → CorruptPackage(ArtifactBytes).
     Array<uint8> longer(Allocator_());
@@ -381,7 +380,7 @@ TEST(RenderBase_EngineRenderResourcesOpenCookedManifest) {
     {
         EngineRenderResources resources(Allocator_());
         CHECK(resources.Open(device, host).Error() == ErrorCode::CorruptData);
-        CHECK(resources.Problem().Contains(StringView("CorruptPackage (ArtifactSha256)")));
+        CHECK(resources.Problem().Contains(StringView("CorruptPackage (ArtifactHash)")));
         CHECK(!resources.IsReady());
     }
 

@@ -13,6 +13,9 @@
 | 박자 재생의 voice | 기본으로 즉시 voice를 잡고 일시정지(`au.Quartz.bAlwaysTakeVoiceSlot` 1) | 기한까지 voice 없음(BeatPending), 확정 때 평소 수락 | voice 상한을 대기 재생이 차지하지 않게 |
 | 박자 재생 준비 늦음 | 준비 뒤의 경계로 조용히 밀림 | 준비 티켓을 미리 쥐고, 늦으면 `Rescheduled`(사유)·notReady 정책 | 조용한 대체 금지 |
 | 박자 통지 | 메트로놈 선행 통지 없음, 시계 쪽 AboutToStart 고정 40 ms | 구독별 선행 통지·이동 정정 `Moved`, AboutToStart는 확정 여유 | 화면·게임 반응을 박자에 맞추기 |
+| 복합 박자 pulse | 넘쳐도 Warning만 남기고 자르지 않음, bar를 덜 채운 자투리는 남겨 beat 격자가 bar에서 어긋남 | 넘치면 bar에서 자르고, 자투리는 짧은 pulse 하나로 채워 bar를 정확히 채움(칸 64 넘으면 CapacityExceeded) | UE 결함·경고 문구와 동작 불일치 수정 |
+| bar보다 긴 길이의 BarRelative | bar 단위로 바꾸며 tick과 bar 단위가 섞인 식 | 지금부터 세기(CurrentTimeRelative)와 같음 | UE 식이 단위가 맞지 않음 |
+| 박자표 변경 뒤 격자 | 각 길이의 남은 frame을 이어 감(bar와 맞지 않는 길이는 transport 시작 격자 유지) | 다음 bar부터 새 박자표, 모든 격자를 그 bar 시작에서 다시 셈 | 박자표 구간 기준점 하나로 계산 |
 | 박자 시계 상한·headless | 시계·명령·큐 무제한, 장치 없으면 게임 시간 시계 | 시계 32·명령 256·구독 64, 오디오 출력 없는 실행은 NotReady | 고정 용량·할당 없음, mix clock 없는 시계는 박자 재생과 맞지 않음 |
 | 장치 backend | 플랫폼별 직접 구현 | miniaudio 저수준 장치 IO(같은 인터페이스로 직접 구현 추가 가능) | 초기 구현·검증 비용 |
 | 기본 블록 | 1024 frame, 블록 = 콜백 크기 | 256 frame, 콜백 크기와 다를 수 있고 링 칸 수를 계산 | 계획 §18 지연 목표, backend가 콜백 크기를 정하는 경우 |

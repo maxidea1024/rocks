@@ -46,7 +46,7 @@ public:
     Span<const StringView> Formats(graphics::Backend backend) const noexcept override;
 
     // 오류: 항목 없음 NotFound, 파일 없음·크기·SHA-256 불일치 CorruptData(Problem에
-    // "CorruptPackage" 과 칸 ArtifactBytes·ArtifactSha256), 경로·읽기 오류는 그 오류, 할당 실패.
+    // "CorruptPackage" 과 칸 ArtifactBytes·ArtifactHash), 경로·읽기 오류는 그 오류, 할당 실패.
     Result<void> ReadLibrary(StringView formatId, shader::ShaderLibraryKind library,
                              Array<uint8>& out) noexcept override;
     StringView Problem() const noexcept override;

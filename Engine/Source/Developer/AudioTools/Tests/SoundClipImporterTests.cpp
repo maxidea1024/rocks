@@ -251,7 +251,7 @@ TEST(SoundClipImport_LossyAndFlacSources) {
         SoundClip* clip = run.context.Imported();
         CHECK(clip->sourceCodec == SoundSourceCodec::Mp3);
         CHECK(clip->source.format == SoundSourceStorage::Float32);
-        CHECK(clip->source.bulk.sha256 ==
+        CHECK(clip->source.bulk.hash ==
               DecodedFloatDigest(env, "mono.mp3", Span<const uint8>(Mp3MonoLame)));
         CHECK(clip->source.bulk.rawBytes == static_cast<uint64>(clip->frameCount) * 4);
     }
@@ -271,8 +271,8 @@ TEST(SoundClipImport_LossyAndFlacSources) {
         REQUIRE(ogg.result);
         CHECK(ogg.context.Imported()->sourceCodec == SoundSourceCodec::Opus);
         CHECK(ogg.context.Imported()->frameCount == opus.context.Imported()->frameCount);
-        CHECK(ogg.context.Imported()->source.bulk.sha256 ==
-              opus.context.Imported()->source.bulk.sha256);
+        CHECK(ogg.context.Imported()->source.bulk.hash ==
+              opus.context.Imported()->source.bulk.hash);
     }
 }
 
@@ -598,7 +598,7 @@ TEST(SoundClipImport_LossySourcesMatchDecoderReference) {
 #if ROCKS_ARCH_X64
     // 손실 원본 bulk(Float32 planar LE)의 SHA가 디코더 고정 SHA와 같다(디코드 SHA 고정값 기준).
     const auto hex = [](ImportRun& run, char (&out)[ContentHash::HexBytes + 1]) {
-        run.context.Imported()->source.bulk.sha256.ToHex(out);
+        run.context.Imported()->source.bulk.hash.ToHex(out);
     };
     char digest[ContentHash::HexBytes + 1];
     hex(vorbis, digest);

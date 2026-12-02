@@ -151,7 +151,7 @@ struct KeyCase {
         input.format = &format;
         input.stage = ShaderStagePixel;
         input.entry = "PSMain";
-        input.preprocessedSha256 = Digest(0x80);
+        input.preprocessedHash = Digest(0x80);
         input.options = &options;
         input.reflection = env.Reflection();
     }
@@ -273,9 +273,9 @@ TEST(ShaderJobKey_EveryInputChangesTheKey) {
     CHECK(changes([](KeyCase& c) noexcept { c.options.warningsAsErrors = false; },
                   [](KeyCase& c) noexcept { c.options.warningsAsErrors = true; }));
     // 형식 정의(byte SHA, id).
-    CHECK(changes([](KeyCase& c) noexcept { c.format.sha256 = Digest(0x01); },
+    CHECK(changes([](KeyCase& c) noexcept { c.format.hash = Digest(0x01); },
                   [](KeyCase& c) noexcept {
-                      c.format.sha256 = ContentHasher::Hash(
+                      c.format.hash = ContentHasher::Hash(
                           Span<const uint8>(reinterpret_cast<const uint8*>(FixtureVulkan),
                                             sizeof(FixtureVulkan) - 1));
                   }));
@@ -310,8 +310,8 @@ TEST(ShaderJobKey_EveryInputChangesTheKey) {
         },
         [](KeyCase& c) noexcept { c.input.requiredFeatures = 0; }));
     // 전처리 결과.
-    CHECK(changes([](KeyCase& c) noexcept { c.input.preprocessedSha256 = Digest(0x81); },
-                  [](KeyCase& c) noexcept { c.input.preprocessedSha256 = Digest(0x80); }));
+    CHECK(changes([](KeyCase& c) noexcept { c.input.preprocessedHash = Digest(0x81); },
+                  [](KeyCase& c) noexcept { c.input.preprocessedHash = Digest(0x80); }));
     // 레이아웃 서명: 없음 → 있음, 값.
     static const ContentHash layoutA = Digest(0xa0);
     static const ContentHash layoutB = Digest(0xa1);
@@ -423,8 +423,8 @@ TEST(ShaderJobKey_TraceGolden) {
     GuidText(ShaderJobProcessor.version, version);
     char formatSha[ContentHash::HexBytes + 1];
     char preprocessed[ContentHash::HexBytes + 1];
-    Hex(test.format.sha256, formatSha);
-    Hex(test.input.preprocessedSha256, preprocessed);
+    Hex(test.format.hash, formatSha);
+    Hex(test.input.preprocessedHash, preprocessed);
     char expected[4096];
     const int written = snprintf(
         expected, sizeof(expected),
