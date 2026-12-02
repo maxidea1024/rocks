@@ -54,3 +54,4 @@
 - [3.50 AU9 — 다채널·장치 수명·품질·측정(개정 73)](03.50-Au9DevicesAndChannels.ko.md)
 - [3.51 AU10 — 나눔과 순서(개정 84)](03.51-Au10Overview.ko.md)
 - [3.52 AU10a — BeatClock(개정 84)](03.52-Au10aBeatClock.ko.md)
+- [3.53 AU10b — 모듈레이션(개정 87)](03.53-Au10bModulation.ko.md)

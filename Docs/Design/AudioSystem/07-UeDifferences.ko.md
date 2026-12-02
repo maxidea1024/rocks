@@ -17,6 +17,16 @@
 | bar보다 긴 길이의 BarRelative | bar 단위로 바꾸며 tick과 bar 단위가 섞인 식 | 지금부터 세기(CurrentTimeRelative)와 같음 | UE 식이 단위가 맞지 않음 |
 | 박자표 변경 뒤 격자 | 각 길이의 남은 frame을 이어 감(bar와 맞지 않는 길이는 transport 시작 격자 유지) | 다음 bar부터 새 박자표, 모든 격자를 그 bar 시작에서 다시 셈 | 박자표 구간 기준점 하나로 계산 |
 | 박자 시계 상한·headless | 시계·명령·큐 무제한, 장치 없으면 게임 시간 시계 | 시계 32·명령 256·구독 64, 오디오 출력 없는 실행은 NotReady | 고정 용량·할당 없음, mix clock 없는 시계는 박자 재생과 맞지 않음 |
+| 모듈레이션 갱신 위치 | 렌더 콜백마다 렌더 스레드(`ProcessModulators`), 버퍼마다 선형 fade | 제어 쪽 묶음마다, 모듈레이터가 걸린 값은 묶음 간격 길이로 ramp, dt 상한 0.1 s | AudioRT 일을 늘리지 않음. 게임 스레드가 멈추면 LFO·fade가 그만큼 늦다(3.53.5절) |
+| bypass·없는 모듈레이터 | 대상에서 1.0으로 읽어 섞음(HPF면 20 kHz, Bipolar면 +6 반음) | 건너뜀 | UE 결함 수정 |
+| patch 기본값 | sample-and-hold 자리로 한 번 더 섞음(동작하지 않는 S&H 코드) | 한 번만, S&H 필드 없음 | UE 결함 수정 — 항등 기본값이면 같다 |
+| AD 엔벨로프 | attack 곡선 인자 무시(늘 선형), 표본 수를 int(1/dt)로 셈, loop 경계 한 갱신 유지 | attack 곡선 적용, 시간으로 셈 | UE 결함 수정 |
+| LFO RandomSampleHold | `FRand`, 걸음 수로 다시 뽑음 | 생성기 키 씨앗의 결정적 난수, 1/frequency초마다 | 오프라인 재현 |
+| 전역 버스 값 해제 fade | 준 fade를 무시하고 단계의 옛 release 사용 | 준 fade로 release | UE 결함 수정 |
+| `IsControlBusMixActive` | duration으로 스스로 꺼져도 참 | 제어 쪽 통지로 거짓 | UE 결함 수정 |
+| 모듈레이터 설정 변경 | 기존 proxy는 고치지 않음(`UpdateModulator` 따로) | 새 revision 스냅숏이 오면 상태를 두고 설정 교체 | 스냅숏 원칙과 맞춤 |
+| 버스 address 필터 | 한쪽이 끝나면 맞음(접두 일치), 괄호 판정 색인 결함 | OSC 1.0 전체 일치 | UE 결함 수정 |
+| 모듈레이션 매개변수 등록 | 짧은 이름 전역 등록부(같은 이름이면 덮어씀), 엔진 대상 매개변수를 설정에서 교체 | `ObjectRef`·값 복사, 엔진 대상 매개변수 고정 | 이름 충돌 제거 |
 | 장치 backend | 플랫폼별 직접 구현 | miniaudio 저수준 장치 IO(같은 인터페이스로 직접 구현 추가 가능) | 초기 구현·검증 비용 |
 | 기본 블록 | 1024 frame, 블록 = 콜백 크기 | 256 frame, 콜백 크기와 다를 수 있고 링 칸 수를 계산 | 계획 §18 지연 목표, backend가 콜백 크기를 정하는 경우 |
 | 렌더 깨우기 | `FEvent` | 잠금 없는 `RealtimeWakeSignal` | 장치 콜백과 AudioRT의 우선순위 역전 방지 |
