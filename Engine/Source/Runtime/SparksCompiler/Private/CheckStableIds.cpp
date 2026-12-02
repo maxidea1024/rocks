@@ -4,6 +4,7 @@
 
 #include "CompilationChecker.h"
 #include "SchemaInput.h"
+#include "StableIdText.h"
 #include "StringLiteralReader.h"
 #include "TypeChecker.h"
 
@@ -97,24 +98,6 @@ StringView IdOwnerKey(StringView name) noexcept {
     }
 
     return member < name.ByteCount() ? StringView(name.Data(), member) : name;
-}
-
-// manifest `id`(32자리 소문자 hex — 읽을 때 검사했다)를 high·low로 푼다. 형식이 다르면 0이다.
-BytecodeStableId ParseStableIdHex(StringView text) noexcept {
-    BytecodeStableId id;
-    if (text.ByteCount() != StableIdHexDigits) {
-        return id;
-    }
-
-    constexpr usize HalfDigits = StableIdHexDigits / 2;
-    for (usize index = 0; index < StableIdHexDigits; ++index) {
-        const char c = text.Data()[index];
-        const uint64 digit = c >= 'a' ? uint64(c - 'a' + 10) : uint64(c - '0');
-        uint64& half = index < HalfDigits ? id.high : id.low;
-        half = (half << 4) | digit;
-    }
-
-    return id;
 }
 
 // 맞춤 상태다.
@@ -763,7 +746,8 @@ void TypeChecker::CheckPackageIds(uint32 package, Span<const uint8> unstable,
                 continue;
             }
 
-            c.symbolIds_[symbol] = ParseStableIdHex(items.At(entry.entry).Find("id").GetString());
+            c.symbolIds_[symbol] =
+                detail::ParseStableIdHex(items.At(entry.entry).Find("id").GetString());
         }
     }
 

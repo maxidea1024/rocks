@@ -1,5 +1,6 @@
 #include "AudioAssetsValidation.h"
 
+#include <AudioAssets/Modulation/ControlModulator.h>
 #include <AudioAssets/AudioObjectKey.h>
 #include <AudioAssets/BusEffectPreset.generated.h>
 #include <AudioAssets/MixBus.generated.h>
@@ -28,6 +29,8 @@ bool IsSendFilterHz(float hz) noexcept {
 
 // 선형 레벨 범위다([−96, 0] dB의 선형 값 — 검사 오차를 위해 위·아래를 조금 연다).
 constexpr float MixBusLinearSlack = 1.0e-6f;
+// 출력 버스 모듈레이션 대상 수(출력·wet·dry)다.
+constexpr uint32 MixBusModulationTargets = 3;
 
 bool IsMixBusLinear(float value) noexcept {
     return audio_assets_detail::IsFiniteWithin(value, 0.0f, 1.0f + MixBusLinearSlack);
@@ -51,6 +54,18 @@ Result<void> FillMixBusLink(const MixBus& bus, MixBusLinkValue& link, Allocator&
         }
 
         link.effects = chain.Value();
+    }
+
+    const ObjectRefArray<ControlModulator>* modulators[] = {
+        &bus.outputVolumeModulators, &bus.wetLevelModulators, &bus.dryLevelModulators};
+    ControlModulatorList* lists[] = {&link.outputVolumeModulators, &link.wetLevelModulators,
+                                     &link.dryLevelModulators};
+    for (uint32 index = 0; index < MixBusModulationTargets; ++index) {
+        if (auto flattened = MakeControlModulatorList(*modulators[index], *lists[index], allocator,
+                                                      registry, access);
+            !flattened) {
+            return flattened;
+        }
     }
 
     link.key = AudioObjectKey(bus.Handle());

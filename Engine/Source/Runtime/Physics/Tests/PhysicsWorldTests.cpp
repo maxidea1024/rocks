@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
+#include <World/Physics/BodyMaterialResolver.h>
 #include <World/Physics/PhysicsScene.h>
 #include <World/World.h>
 
@@ -245,6 +246,39 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
     CHECK(world.SetPhysicsScene(&second));
     REQUIRE(world.Shutdown());
     CHECK(world.GetPhysicsScene() == nullptr);
+}
+
+// 재질 해석 접점 규칙(PhysicsModule 7.1.31절 PH7a2): 장면 접점과 같다 — Created는 InvalidArgument,
+// 다른 접점을 겹쳐 꽂으면 AlreadyExists, 종료가 비운다.
+TEST(Physics_WorldSetBodyMaterialResolverRules) {
+    struct NullResolver final : BodyMaterialResolver {
+        Result<void> Request(ObjectHandle, AssetId) noexcept override {
+            return Result<void>::Success();
+        }
+
+        void Release(ObjectHandle) noexcept override {
+        }
+
+        bool IsPending(ObjectHandle) const noexcept override {
+            return false;
+        }
+    };
+
+    NullResolver first;
+    NullResolver second;
+    WorldFixture fixture({}, WorldKind::Game);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    CHECK(world.SetBodyMaterialResolver(&first).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(world.Initialize());
+    CHECK(world.SetBodyMaterialResolver(&first));
+    CHECK(world.SetBodyMaterialResolver(&first));
+    CHECK(world.SetBodyMaterialResolver(&second).Error() == ErrorCode::AlreadyExists);
+    CHECK(world.GetBodyMaterialResolver() == &first);
+    REQUIRE(world.BeginPlay());
+    CHECK(world.SetBodyMaterialResolver(nullptr).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(world.Shutdown());
+    CHECK(world.GetBodyMaterialResolver() == nullptr);
 }
 
 } // namespace physics_world_tests_file

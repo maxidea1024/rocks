@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <AudioAssets/Modulation/SoundModulationDestination.h>
 #include <AudioAssets/BusEffectPreset.h>
 #include <AudioAssets/MixBusData.h>
 #include <Object/ObjectRefArray.h>
@@ -26,7 +27,9 @@ class ROCKS_AUDIOASSETS_API MixBus final : public Asset {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit MixBus(Allocator& allocator) noexcept : effects(allocator) {
+    explicit MixBus(Allocator& allocator) noexcept
+        : outputVolumeModulators(allocator), wetLevelModulators(allocator),
+          dryLevelModulators(allocator), effects(allocator) {
     }
 
     // 부모 버스다(UE ParentSubmix). null이면 Master에 붙는다. 순환은 MakeRef가 거부한다.
@@ -38,6 +41,12 @@ public:
     ROCKS_PROPERTY() float dryLevelDb = DefaultMixBusDryLevelDb;
     // 실효 마스터 gain이 0이면 출력을 0으로 한다(UE bMuteWhenBackgrounded — 3.45.8절).
     ROCKS_PROPERTY() bool muteWhenBackgrounded = false;
+    // 출력·wet·dry 볼륨 모듈레이터다(UE OutputVolumeModulation·WetLevelModulation·
+    // DryLevelModulation의 Modulators — 기본값은 위 dB, routing 없음, 최대
+    // MaxDestinationModulators, 3.53.4절).
+    ROCKS_PROPERTY() ObjectRefArray<ControlModulator> outputVolumeModulators;
+    ROCKS_PROPERTY() ObjectRefArray<ControlModulator> wetLevelModulators;
+    ROCKS_PROPERTY() ObjectRefArray<ControlModulator> dryLevelModulators;
     // 효과 체인(UE SubmixEffectChain — audio::MaxBusEffects 이하, 3.47.6절)과 자동 비활성(UE
     // bAutoDisable·AutoDisableTime — [0, MaxBusAutoDisableTime] s)이다.
     ROCKS_PROPERTY() ObjectRefArray<BusEffectPreset> effects;
