@@ -6,6 +6,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
+#include <Material/MaterialPhysicalMaterial.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
 #include <Meta/GeneratedType.h>
 #include <Platform/Atomics.h>
@@ -348,6 +349,52 @@ Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
     return Result<void>::Success();
 }
 
+// 메시 슬롯 머티리얼마다 사슬의 물리 재질 값을 읽는다(PhysicsModule 7.1.32절 PH7b1b — 슬롯
+// 머티리얼·사슬·물리 재질은 hard라 메시와 함께 상주). 머티리얼·물리 재질이 없으면 기본 재질이고,
+// 쓸 수 없으면(다른 클래스·범위 밖 값) 그 슬롯만 기본 재질과 Warning이다. 오류: 할당 실패.
+Result<void> ReadSlotMaterials(ObjectRegistry& registry, const StaticMesh& mesh, AssetId asset,
+                               StaticMeshLoadInfo& info) noexcept {
+    info.slotMaterials.Clear();
+    if (!info.slotMaterials.TryReserve(mesh.materialSlots.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < mesh.materialSlots.Size(); ++index) {
+        BodyMaterial value;
+        const ObjectHandle material = mesh.materialSlots[index].material.Handle();
+        if (!material.IsNull()) {
+            ErrorCode error = ErrorCode::None;
+            auto physical =
+                ResolveMaterialPhysicalMaterial(registry, registry.OwnerAccess(), material);
+            if (!physical) {
+                error = physical.Error();
+            } else if (!physical.Value().IsNull()) {
+                BodyMaterial read;
+                if (auto made = ReadPhysicalBodyMaterial(registry, registry.OwnerAccess(),
+                                                         physical.Value(), read);
+                    made) {
+                    value = read;
+                } else {
+                    error = made.Error();
+                }
+            }
+
+            if (error != ErrorCode::None) {
+                Log::Warning(LogStaticMeshLoad,
+                             "Static mesh {Asset} material slot {Slot} physical material is not "
+                             "used: {Error} ({Code})",
+                             asset, static_cast<uint64>(index), ErrorCodeName(error),
+                             DiagPhysMaterialUnresolved);
+            }
+        }
+
+        // 용량을 앞에서 잡았으므로 실패하지 않는다.
+        (void)info.slotMaterials.TryPushBack(value);
+    }
+
+    return Result<void>::Success();
+}
+
 // 같은 메시 객체를 읽은 통지들이 나누는 로드 사본이다(33.5절 공유 값, PhysicsModule 7.1.30절
 // PH6e2 — UE 컴포넌트들이 메시의 BodySetup 하나를 쓰는 자리). 넣은 뒤 바꾸지 않는다.
 struct SharedStaticMeshLoadInfo final : ComponentAssetShared {
@@ -405,6 +452,11 @@ ReadSharedMeshLoadInfo(const ComponentAssetReady& ready) noexcept {
 
         if (auto read = ReadStaticMeshLoadInfo(*value.Value(), packageValue.Value(), info); !read) {
             error = read.Error();
+            return;
+        }
+
+        if (auto slots = ReadSlotMaterials(registry, *value.Value(), ready.asset, info); !slots) {
+            error = slots.Error();
             return;
         }
 
@@ -666,6 +718,11 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.deferredTriangles = info.deferredTriangles;
     loadedMesh_.doubleSidedGeometry = info.doubleSidedGeometry;
     loadedMesh_.bodyMaterial = info.bodyMaterial;
+    if (!loadedMesh_.slotMaterials.TryAppend(info.slotMaterials.View())) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
     if (auto copied =
             CopyBodyCollisionDefaults(info.defaultCollision, loadedMesh_.defaultCollision);
         !copied) {
@@ -687,6 +744,24 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
 
     OnLoadedMeshChanged();
     return Result<void>::Success();
+}
+
+BodyMaterial StaticMeshComponent::FallbackBodyMaterial() const noexcept {
+    if (!loadedMeshInfo_) {
+        return BodyMaterial{};
+    }
+
+    // 메시 물리 재질(원천이 있으면 재질이 있다 — 기본 재질은 원천 null)이 먼저다.
+    if (!loadedMesh_.bodyMaterial.source.IsNull()) {
+        return loadedMesh_.bodyMaterial;
+    }
+
+    // 머티리얼 슬롯 0이다(UE GetMaterial(0) — override 머티리얼, 없으면 메시 슬롯 머티리얼).
+    if (const BodyMaterial* overridden = OverrideSlotBodyMaterial(0)) {
+        return *overridden;
+    }
+
+    return loadedMesh_.slotMaterials.IsEmpty() ? BodyMaterial{} : loadedMesh_.slotMaterials[0];
 }
 
 void StaticMeshComponent::ClearLoadedMeshInfo() noexcept {

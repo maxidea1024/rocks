@@ -62,7 +62,15 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 - 다시 만들기 실패(Busy 등)는 Warning이다(조용히 넘기지 않는다).
 - 다른 시스템도 같은 함수(`MarkSystemStateDirty`·`RecreateSystemStateNow` — 23.2절, 종류 무관)로 붙는다.
 
-한 컴포넌트가 slot 여럿을 쓴다(키가 (component, slot)). 예 — 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + 머티리얼 slot n개(섹션별 `overrideMaterials`와 메시 슬롯 기본 머티리얼 — 모두 `SoftObjectRef`). 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 기본 머티리얼로 그린다(Warning). 메시 slot이 바뀌면 메시 슬롯 기본 머티리얼 slot도 다시 요청한다.
+한 컴포넌트가 slot 여럿을 쓴다(키가 (component, slot)). slot 번호는 한 헤더(EngineAssets `ComponentAssetSlots.h` — 물리·렌더 합의 2026-12-02)에 모은다:
+
+| slot | 상수 | 쓰는 곳 |
+|---|---|---|
+| 0 | `ComponentMeshAssetSlot` | StaticMeshComponent 메시 |
+| 1 | `ComponentBodyMaterialAssetSlot` | body 물리 재질 override(PhysicsModule 7.1.31절 PH7a2 — `BodyMaterialResolverSubsystem`) |
+| 16 + i (i < 64) | `ComponentMaterialSlotFirst`·`ComponentMaterialSlotCount` | MeshComponent override 머티리얼 슬롯 i(PhysicsModule 7.1.32절 PH7b1b) — 준비 통지 하나에 시스템별 몫이 붙는다(물리: 머티리얼 사슬의 물리 재질 값, 렌더: RS0b3 섹션 머티리얼). override 수가 64를 넘으면 등록을 거부한다(오류 로그) |
+
+메시 슬롯 기본 머티리얼(`MeshMaterialSlot::material`)은 hard 참조라 메시와 함께 상주한다(따로 요청하지 않는다 — 메시 통지에서 읽는다). 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + override 머티리얼 범위. 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 메시 슬롯 머티리얼로 그린다(Warning).
 
 붙을 자리(이 단계 밖): 타임라인은 트랙마다 slot 하나(32장 `ApplyLoaded…Curve`). 오디오 `AudioComponent`의 영속 사운드 참조(AU6)는 ready 안에서 `AudioEngineSubsystem::LoadCookedClip(clip, package, manager, lease)`(Game 스레드 — 같은 쿠킹 데이터면 무동작, sidecar는 스스로 `OpenStreamedBulk`)를 부른 뒤 준비로 친다(오디오 세션 2026-11-28).
 

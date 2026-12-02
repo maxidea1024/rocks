@@ -176,6 +176,7 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
         desc.responses = resolved.Value().responses;
         desc.settings = &bodySettings_;
         desc.material = bodyMaterial_;
+        sceneMaterial_ = bodyMaterial_;
         welded = scene->WeldBody(rootBody, desc);
     }
 
