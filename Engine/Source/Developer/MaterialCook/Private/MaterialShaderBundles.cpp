@@ -67,7 +67,8 @@ const shader::ShaderFormatFacts* FormatFacts(Span<const shader::ShaderFormatFact
 }
 
 // 엔진 기본 머티리얼 묶음이 형식 facts에서 완결인가(11.3절 EC3 — 머티리얼 셰이더 타입 전부(개발
-// 전용 제외, 요구 기능을 형식이 갖춘 것) × 정점 입력 전부). 빠진 조합은 영어 Log로 남긴다.
+// 전용 제외, 요구 기능을 형식이 갖춘 것) × 머티리얼 정점 입력 전부(usedWithMaterials — 개정 63)).
+// 빠진 조합은 영어 Log로 남긴다.
 Result<bool> DefaultMaterialComplete(Allocator& allocator,
                                      const shader::ShaderTypeRegistry& shaderTypes,
                                      const shader::ShaderFormatFacts& facts,
@@ -91,6 +92,10 @@ Result<bool> DefaultMaterialComplete(Allocator& allocator,
         const bool axis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
         const usize inputs = axis ? shaderTypes.VertexInputTypes().Size() : 1;
         for (usize index = 0; index < inputs; ++index) {
+            if (axis && !shaderTypes.VertexInputTypes()[index].usedWithMaterials) {
+                continue;
+            }
+
             const shader::VertexInputTypeId input =
                 axis ? shaderTypes.VertexInputTypes()[index].id : shader::NoVertexInputType;
             bool found = false;
@@ -348,9 +353,14 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
     Allocator& allocator = *request.allocator;
     const TargetProfile& profile = *request.profile;
     const TypeId materialType = GeneratedType<Material>::Id();
-    // 엔진 기본 머티리얼 묶음이 넘길 정점 입력 전부다(11.3절 EC3 — 사용 대상 거르기를 받지 않는다).
+    // 엔진 기본 머티리얼 묶음이 넘길 머티리얼 정점 입력 전부다(11.3절 EC3 — 사용 대상 거르기를 받지
+    // 않는다, 엔진 셰이더 전용 입력은 뺀다 — 개정 63).
     Array<shader::VertexInputTypeId> allInputs(allocator);
     for (const shader::ShaderVertexInputType& input : shaderTypes.VertexInputTypes()) {
+        if (!input.usedWithMaterials) {
+            continue;
+        }
+
         if (auto pushed = allInputs.TryPushBack(input.id); !pushed) {
             return pushed;
         }

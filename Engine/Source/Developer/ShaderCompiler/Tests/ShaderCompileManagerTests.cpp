@@ -862,10 +862,10 @@ constexpr ShaderTypeDesc CookEngine =
 
 // 정점 입력 타입이다(등록부가 id 순으로 정렬한다 — 등록 순서와 무관, RenderBase 10.6절 1항).
 constexpr ShaderVertexInputType CookVertexInputs[] = {
-    MakeShaderVertexInputType(VertexInputBName, "/Project/CookVertexB.rsh",
-                              ShaderTypeOwner::Project, &CookVertexBFilter),
-    MakeShaderVertexInputType(VertexInputAName, "/Project/CookVertexA.rsh",
-                              ShaderTypeOwner::Project)};
+    MakeMaterialVertexInputType(VertexInputBName, "/Project/CookVertexB.rsh",
+                                ShaderTypeOwner::Project, &CookVertexBFilter),
+    MakeMaterialVertexInputType(VertexInputAName, "/Project/CookVertexA.rsh",
+                                ShaderTypeOwner::Project)};
 
 // 쿠킹 결과 파일을 연다.
 bool OpenCooked(const ShaderLibraryCookFormat& line, Array<uint8>& bytes,
@@ -1089,10 +1089,10 @@ constexpr ShaderTypeDesc VertexAxisPixel =
 constexpr ShaderTypeDesc VertexAxisFlat = MakeVertexAxisPixel(VertexAxisFlatName, 0);
 
 constexpr ShaderVertexInputType VertexAxisInputs[] = {
-    MakeShaderVertexInputType(VertexInputAName, "/Project/CookVertexA.rsh",
-                              ShaderTypeOwner::Project),
-    MakeShaderVertexInputType(VertexInputBName, "/Project/CookVertexB.rsh",
-                              ShaderTypeOwner::Project)};
+    MakeMaterialVertexInputType(VertexInputAName, "/Project/CookVertexA.rsh",
+                                ShaderTypeOwner::Project),
+    MakeMaterialVertexInputType(VertexInputBName, "/Project/CookVertexB.rsh",
+                                ShaderTypeOwner::Project)};
 
 } // namespace
 

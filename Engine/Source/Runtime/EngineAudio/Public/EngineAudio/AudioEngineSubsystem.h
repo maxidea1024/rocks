@@ -5,6 +5,7 @@
 #include <Audio/AudioStreamService.h>
 #include <AudioAssets/SoundClip.h>
 #include <EngineAudio/AudioAttenuation.h>
+#include <EngineAudio/AudioBeatClock.h>
 #include <EngineAudio/AudioOcclusionQuery.h>
 #include <AudioAssets/MixBusData.h>
 #include <AudioAssets/MixSnapshotData.h>
@@ -39,6 +40,14 @@
 //   auto played = audio->Play2D(clickSound);   // 엔진 소유 2D 재생
 //
 // 스레드: 공개 함수는 모두 게임 스레드에서 부른다.
+namespace rocks::engine_audio_detail {
+
+// 박자 시계 제어 명령 종류다(정의는 Private/AudioBeatScheduler.h — 불투명 선언).
+enum class BeatControlCommandType : uint8;
+enum class BeatQuantizedKind : uint8;
+
+} // namespace rocks::engine_audio_detail
+
 namespace rocks {
 
 namespace config {
@@ -346,6 +355,67 @@ public:
     // audio::UnsetMixFrame).
     uint64 CompletedMixFrame() const noexcept;
 
+    // --- 박자 시계(3.52절 AU10a — UE Quartz 대응) ---
+    //
+    // 시계는 제어 쪽이 mix frame 위에서 해석적으로 든다. 명령은 다음 프레임 끝 묶음에 실리고 결과·
+    // 박자 이벤트는 그다음 게임 프레임에 콜백으로 온다. 공통 오류: 무효 id(generation 0)
+    // InvalidArgument, 낡은 id의 명령은 아무 일도 하지 않음(성공 — id를 돌려주는 명령은 무효 id),
+    // 조회는 NotFound, 오디오 출력이 없는 실행(mix clock 없음)은 NotReady, BeginShutdown 뒤
+    // ShuttingDown, 할당 실패.
+
+    // scene 소유 시계를 만든다(scene이 무효면 엔진 소유 — scene 해제가 시계를 지운다, 엔진 소유는
+    // 남는다). 정지 상태로 시작한다. 오류: 같은 scene에 같은 이름 AlreadyExists, 이름 길이·tempo
+    // (FramesPerTick < 1·비유한)·박자표 InvalidArgument(pulse 칸 넘침 CapacityExceeded), 시계 수
+    // MaxBeatClocks 초과 CapacityExceeded, scene이 유효 id인데 죽었으면 NotFound.
+    Result<BeatClockId> CreateBeatClock(AudioSceneId scene,
+                                        const BeatClockSettings& settings) noexcept;
+    // 시계를 지운다(대기 명령은 Canceled, 구독은 끊긴다).
+    Result<void> DestroyBeatClock(BeatClockId clock) noexcept;
+    // 일정 기준 frame에 시작·일시정지·재개·정지한다(박자 경계에 맞추지 않는다 — UE와 같다). 정지는
+    // transport를 0으로 되돌리고, cancelPending이면 대기 명령을 Canceled로 끝낸다(아니면 기한이
+    // 멈춘다).
+    Result<void> StartBeatClock(BeatClockId clock) noexcept;
+    Result<void> PauseBeatClock(BeatClockId clock) noexcept;
+    Result<void> ResumeBeatClock(BeatClockId clock) noexcept;
+    Result<void> StopBeatClock(BeatClockId clock, bool cancelPending) noexcept;
+    // 박자표를 바꾼다: 지금 bar는 옛 길이로 끝나고 다음 bar부터다(UE
+    // bOverrideSettingsIfClockExists).
+    Result<void> SetBeatClockTimeSignature(BeatClockId clock,
+                                           const audio::BeatTimeSignature& signature) noexcept;
+    // 경계에 맞춘 명령이다(callback은 단계 이벤트 — 비어도 된다). 오류에 더해: multiplier 비유한·
+    // MaxBeatMultiplier 초과 InvalidArgument, 대기 명령 MaxBeatCommands 초과 CapacityExceeded.
+    Result<BeatCommandId> SetBeatClockTempo(BeatClockId clock, const audio::BeatTempo& tempo,
+                                            const audio::BeatBoundary& boundary,
+                                            BeatCommandCallback callback = {}) noexcept;
+    Result<BeatCommandId> ResetBeatClockTransport(BeatClockId clock,
+                                                  const audio::BeatBoundary& boundary,
+                                                  BeatCommandCallback callback = {}) noexcept;
+    // other가 정지해 있으면 경계 frame에 시작한다(돌고 있으면 아무 일도 하지 않는다 — UE와 같다).
+    Result<BeatCommandId> StartOtherBeatClock(BeatClockId clock, BeatClockId other,
+                                              const audio::BeatBoundary& boundary,
+                                              BeatCommandCallback callback = {}) noexcept;
+    // 경계에 Started를 받는다(UE Notify).
+    Result<BeatCommandId> NotifyAtBeat(BeatClockId clock, const audio::BeatBoundary& boundary,
+                                       BeatCommandCallback callback) noexcept;
+    // 메트로놈 구독이다(durationMask는 audio::BeatQuantization 비트 — None 제외). anticipation만큼
+    // 경계보다 앞선 묶음에 알린다. 이미 알린 경계가 바뀌면 revoked 이벤트 뒤 다시 알린다. 오류:
+    // mask 0·None 비트 InvalidArgument, 구독 MaxBeatSubscriptions 초과 CapacityExceeded.
+    Result<BeatSubscriptionId> SubscribeBeatClock(BeatClockId clock, uint32 durationMask,
+                                                  const BeatOffset& anticipation,
+                                                  BeatMetronomeCallback callback) noexcept;
+    void UnsubscribeBeatClock(BeatSubscriptionId subscription) noexcept;
+    // 이름으로 시계를 찾는다(여러 시스템이 한 음악 시계를 함께 쓴다 — 없으면 NotFound).
+    Result<BeatClockId> FindBeatClock(AudioSceneId scene, StringView name) const noexcept;
+    // 마지막 돌아온 묶음 기준 시계 상태다(외삽 없음 — 묶음이 아직 없으면 정지 상태 기본값).
+    Result<BeatClockInfo> BeatClockInfoOf(BeatClockId clock) const noexcept;
+    // 들리는 추정 frame + 게임 시계 외삽으로 본 quantization 위상 [0, 1)이다(UE
+    // GetBeatProgressPercent — phaseOffset·msOffset을 더한다). None은 InvalidArgument.
+    Result<float> BeatPhase(BeatClockId clock, audio::BeatQuantization quantization,
+                            float phaseOffset = 0.0f, double msOffset = 0.0) const noexcept;
+    // quantization 하나의 길이(초)다(UE GetDurationOfQuantizationTypeInSeconds).
+    Result<double> BeatDurationSeconds(BeatClockId clock,
+                                       audio::BeatQuantization quantization) const noexcept;
+
     // 호스트가 창 포커스 사건에서 부른다(audio.unfocused.volume — 3.35.9절). 기본은 true다.
     void SetApplicationForeground(bool foreground) noexcept {
         foreground_ = foreground;
@@ -552,6 +622,21 @@ private:
     // DedicatedLane은 Task 모듈(Private 의존)이라 불투명하게 둔다.
     struct Control;
     UniquePtr<Control> control_;
+    // 박자 시계 게임 쪽 표(private 타입 — AudioBeatClockApi.cpp)다.
+    struct BeatState;
+    UniquePtr<BeatState> beat_;
+    Result<void> StartBeatState() noexcept;
+    void CollectBeatEvents(ControlBatch& batch) noexcept;
+    void DeliverBeatEvents() noexcept;
+    void RemoveBeatClocksOf(AudioSceneId scene) noexcept;
+    Result<BeatCommandId> QueueBeatCommand(BeatClockId clock,
+                                           engine_audio_detail::BeatQuantizedKind kind,
+                                           const audio::BeatBoundary& boundary,
+                                           const audio::BeatTempo* tempo, BeatClockId other,
+                                           BeatCommandCallback callback) noexcept;
+    Result<void> SendBeatClockCommand(BeatClockId clock,
+                                      engine_audio_detail::BeatControlCommandType type,
+                                      bool cancelPending) noexcept;
     Array<GamePlayback> playbacks_;
     Array<uint32> freeSlots_;
     Array<PlaybackHandle> ignored_;

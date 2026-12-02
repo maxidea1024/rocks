@@ -1,17 +1,10 @@
 #include <UiWidget/Controls/ExpandableAreaWidget.generated.h>
 #include <UiWidget/Controls/ExpandableAreaSlot.generated.h>
-#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/SizeBox.h>
-#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
-
-namespace {
-
-// 펼침 머리 버튼의 안쪽 여백이다.
-constexpr Vec4 ExpanderHeaderPadding{4, 4, 4, 4};
-
-} // namespace
 
 ExpandableAreaWidget::ExpandableAreaWidget(Allocator& allocator) noexcept
     : PanelWidget(allocator), changed_(allocator) {
@@ -73,23 +66,19 @@ Result<ObjectHandle> ExpandableAreaWidget::AddChild(ObjectRegistry& objects,
 }
 
 Result<SharedPtr<Element>> ExpandableAreaWidget::CreatePanel(Allocator& allocator) noexcept {
-    auto body = SharedPtr<SizeBox>::TryMake(allocator, allocator);
-    if (!body) {
-        return Result<SharedPtr<Element>>::Failure(body.Error());
+    // UiFramework ExpandableArea Element를 감싼다(Docs/Design/UiToolkit 31.6절). 머리·본문은 자식
+    // 위젯이고 제목 글자는 쓰지 않는다(셰이퍼 없음). 위젯은 접힘이 기본이다.
+    auto area = SharedPtr<ExpandableArea>::TryMake(allocator, allocator, SharedPtr<TextShaper>{});
+    if (!area) {
+        return Result<SharedPtr<Element>>::Failure(area.Error());
     }
 
-    ElementBuildScope scope(allocator);
-    const StackPanel::SlotArgs slots[] = {
-        {.content = Make<Button>(
-             {.style = NoBorderButtonStyle(), .contentPadding = ExpanderHeaderPadding})},
-        {.content = body.Value()},
-    };
-    auto root = Build<VerticalStack>({.slots = slots});
-    if (!root) {
-        return Result<SharedPtr<Element>>::Failure(root.Error());
+    auto ready = area.Value()->Initialize({.initiallyCollapsed = !expanded_});
+    if (!ready) {
+        return Result<SharedPtr<Element>>::Failure(ready.Error());
     }
 
-    return Result<SharedPtr<Element>>::Success(root.Value().AsSharedPtr());
+    return Result<SharedPtr<Element>>::Success(area.Value());
 }
 
 Result<SharedPtr<Element>> ExpandableAreaWidget::BuildElement(ObjectRegistry& objects) noexcept {
@@ -99,20 +88,25 @@ Result<SharedPtr<Element>> ExpandableAreaWidget::BuildElement(ObjectRegistry& ob
     }
 
     auto* panel = root.Value().Get();
-    auto& header = StaticElementCast<Button>(*panel->ChildAt(0));
-    header.SetOnClicked(Delegate<void()>::CreateLambda([&objects, owner = Handle(),
-                                                        panel]() noexcept {
-        auto widget = objects.ResolveForWrite<ExpandableAreaWidget>(objects.OwnerAccess(), owner);
-        if (widget) {
-            auto* area = widget.Value().Get().Value();
-            if (area->CachedElement().Get() == panel) {
-                area->SetExpanded(!area->IsExpanded());
-                // 사용자가 머리를 눌렀다(UE SExpandableArea OnAreaExpansionChanged).
-                area->changed_.Broadcast({objects, objects.OwnerAccess(), owner},
-                                         area->IsExpanded());
+    auto& area = StaticElementCast<ExpandableArea>(*panel);
+    // 위젯의 SetExpanded는 알리지 않으므로(notify = false) 이 콜백은 사용자 누름뿐이다 — 이중 통지
+    // 없음(UE SExpandableArea OnAreaExpansionChanged).
+    area.SetOnExpansionChanged(ExpandableArea::ExpansionHandler::CreateLambda(
+        [&objects, owner = Handle(), panel](bool expanded) noexcept {
+            auto widget =
+                objects.ResolveForWrite<ExpandableAreaWidget>(objects.OwnerAccess(), owner);
+            if (!widget) {
+                return;
             }
-        }
-    }));
+
+            auto* self = widget.Value().Get().Value();
+            if (self->CachedElement().Get() != panel) {
+                return;
+            }
+
+            self->SetExpanded(expanded);
+            self->changed_.Broadcast({objects, objects.OwnerAccess(), owner}, expanded);
+        }));
     return root;
 }
 
@@ -120,13 +114,17 @@ Result<void> ExpandableAreaWidget::AttachChild(ObjectRegistry& objects, ObjectHa
                                                Element& panel,
                                                const SharedPtr<Element>& child) noexcept {
     auto slot = objects.Resolve<ExpandableAreaSlot>(objects.OwnerAccess(), id);
-    return slot ? panel.ChildAt(slot.Value().Get().Value()->IsHeader() ? 0 : 1)->TryAddChild(child)
-                : Result<void>::Failure(slot.Error());
+    if (!slot) {
+        return Result<void>::Failure(slot.Error());
+    }
+
+    auto& area = StaticElementCast<ExpandableArea>(panel);
+    SizeBox* target = slot.Value().Get().Value()->IsHeader() ? area.HeaderSlot() : area.BodySlot();
+    return target ? target->TryAddChild(child) : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 void ExpandableAreaWidget::ApplyProperties(Element& element) noexcept {
-    element.ChildAt(1)->SetVisibility(expanded_ ? Visibility::SelfHitTestInvisible
-                                                : Visibility::Collapsed);
+    StaticElementCast<ExpandableArea>(element).SetExpanded(expanded_, false);
 }
 
 bool ExpandableAreaWidget::IsExpanded() const noexcept {

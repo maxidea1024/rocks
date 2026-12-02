@@ -49,6 +49,8 @@ public:
     bool IsCombo() const noexcept;
     // 아이콘 요소다(아이콘이 없으면 nullptr — 시험).
     Frame* Icon() const noexcept;
+    // 지금 고른 버튼 스타일 종류에 맞는 여백이다(시험).
+    Vec4 ContentPadding() const noexcept;
     TextLabel* Label() const noexcept;
 
     StringView DefaultAccessibleText() const noexcept override;
@@ -57,10 +59,16 @@ protected:
     void OnActivated() noexcept override;
 
 private:
+    // 글자 유무·아이콘·콤보에 맞춰 버튼 스타일·여백·간격을 고른다(UE MakeButtonContent는 여백을
+    // 람다로 매번 다시 평가한다).
+    Result<void> ApplyLook() noexcept;
+
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     SharedPtr<Frame> icon_;
     SharedPtr<TextLabel> label_;
+    SharedPtr<Element> gap_;
+    Vec4 padding_{};
     Delegate<void()> onClicked_;
     ActionButtonKind kind_ = ActionButtonKind::Default;
     float fontSize_ = 0;

@@ -2,6 +2,7 @@
 
 #include "AudioChunkCache.h"
 
+#include <Platform/Clock.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -63,15 +64,15 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
                                        SharedPtr<AudioChunkCache> chunkCache) noexcept
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
-      voiceOwners_(allocator), clips_(allocator), scenes_(allocator), emitters_(allocator),
-      releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
-      terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
-      groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
-      categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
-      busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
-      loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
-      presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
-      keyVisited_(allocator), reverbZones_(allocator) {
+      voiceOwners_(allocator), clips_(allocator), scenes_(allocator), beats_(allocator),
+      emitters_(allocator), releasing_(allocator), detached_(allocator), deferred_(allocator),
+      awaitingStart_(allocator), terminalScratch_(allocator), candidates_(allocator),
+      groups_(allocator), groupScratch_(allocator), mixes_(allocator), overrides_(allocator),
+      adjustments_(allocator), categoryScales_(allocator), categoryCache_(allocator),
+      passive_(allocator), busEntries_(allocator), voiceBusRefs_(allocator),
+      busModifiers_(allocator), loggedBusFallbacks_(allocator), busLinks_(allocator),
+      chainOverrides_(allocator), presetUpdates_(allocator), releasingEffects_(allocator),
+      keyWalk_(allocator), keyVisited_(allocator), reverbZones_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -119,6 +120,7 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
 
     maxActiveVoices_ = maxActiveVoices;
     activeVoiceLimit_ = maxActiveVoices;
+    beats_.Initialize(mixer_.Config().sampleRate);
     return Result<void>::Success();
 }
 
@@ -249,8 +251,35 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         streams_->PumpAll();
     }
 
+    ProcessBeats(batch);
     // 게임 스레드가 원자값 없이 읽도록 사본을 묶음에 싣는다.
     batch.stats = Stats();
+}
+
+void AudioDeviceContext::ProcessBeats(ControlBatch& batch) noexcept {
+    // 박자 시계(3.52.2절): mix frame 문맥은 명령을 만들기 직전(지금)에 읽는다.
+    engine_audio_detail::BeatFrameContext frames;
+    frames.completedMixFrame = mixer_.CompletedMixFrame();
+    // 들리는 추정은 렌더 frame에서 아직 장치가 읽지 않은 링 블록을 뺀 값이다(소비 frame 누계는
+    // underrun 무음·링 재생성으로 mix frame과 어긋난다 — AU10a2 리뷰).
+    const audio::AudioOutputRing& ring = device_.Ring();
+    const uint64 buffered =
+        (ring.WrittenBlocks() - ring.ReadBlocks()) * mixer_.Config().blockFrames;
+    frames.audibleMixFrame =
+        frames.completedMixFrame > buffered ? frames.completedMixFrame - buffered : 0;
+    frames.controlNanoseconds = platform::MonotonicNanoseconds();
+    frames.blockFrames = mixer_.Config().blockFrames;
+    frames.callbackFrames = device_.Info().format.callbackFrames;
+    frames.lateCommands = mixer_.CountersSnapshot().lateCommands;
+    frames.isScenePaused = [](void* context, uint32 scene, uint32 epoch) noexcept {
+        const auto& self = *static_cast<const AudioDeviceContext*>(context);
+        return scene < self.scenes_.Size() && self.scenes_[scene].epoch == epoch &&
+               self.scenes_[scene].paused;
+    };
+    frames.sceneContext = this;
+    beats_.Process(Span<const engine_audio_detail::BeatControlCommand>(batch.beatCommands.Data(),
+                                                                       batch.beatCommands.Size()),
+                   frames, batch.beatEvents, batch.beatClocks);
 }
 
 void AudioDeviceContext::StopAll(uint32 fadeFrames) noexcept {
@@ -665,6 +694,9 @@ void AudioDeviceContext::ApplyRemoveScene(const ControlCommand& command,
     if (scenes_[command.scene].epoch == command.sceneEpoch) {
         scenes_[command.scene] = ControlScene{};
     }
+
+    // 그 scene의 박자 시계를 지운다(대기 명령은 Canceled — 3.52.3절).
+    beats_.RemoveScene(command.scene, command.sceneEpoch, batch.beatEvents);
 
     RemoveReverbZonesOf(command.scene, command.sceneEpoch);
 
