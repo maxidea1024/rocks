@@ -4,9 +4,9 @@
 #include "ChartsStatus.h"
 
 #include <Core/Memory/UniquePtr.h>
-#include <UiFramework/Charts/FlameChart.h>
-#include <UiFramework/Charts/Sparkline.h>
-#include <UiFramework/Charts/XYChart.h>
+#include <ToolElements/Charts/FlameChart.h>
+#include <ToolElements/Charts/Sparkline.h>
+#include <ToolElements/Charts/XYChart.h>
 
 // 차트 탭이다(Docs/Design/UiToolkit 16.2·30.5절 — Rocks 추가, UE Trace Insights 대응). 행: 선·영역
 // (사인 + 잡음 10만 점 — 화소 열 줄이기), 막대·히스토그램(정규 분포 1만 표본 → 40칸), 산점(2천 점)·

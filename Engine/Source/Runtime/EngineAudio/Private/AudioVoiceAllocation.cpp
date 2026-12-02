@@ -141,7 +141,8 @@ bool AudioDeviceContext::VoiceUnreadAt(audio::AudioVoiceHandle voice, uint64 now
 void AudioDeviceContext::UpdateEstimates(ControlBatch& batch, uint64 now) noexcept {
     for (uint32 slot = 0; slot < records_.Size(); ++slot) {
         Record& record = records_[slot];
-        if (record.state == RecordState::Inactive) {
+        // 확정 전 박자 재생은 시작 전이라 커서·재생 시간이 멈춰 있다(3.52.4절).
+        if (record.state == RecordState::Inactive || record.state == RecordState::BeatPending) {
             continue;
         }
 
@@ -244,7 +245,7 @@ void AudioDeviceContext::AssignVoices(ControlBatch& batch, uint64 now) noexcept 
         Record& record = records_[slot];
         // 정지·steal fade 중인 재생은 경쟁하지 않고 voice를 끝까지 쥔다. 가상 재생은 후보가 아니다.
         if (record.state == RecordState::Inactive || record.state == RecordState::Virtual ||
-            record.stopRequested) {
+            record.state == RecordState::BeatPending || record.stopRequested) {
             continue;
         }
 
@@ -321,6 +322,7 @@ void AudioDeviceContext::HandleSilent(uint32 slot, ControlBatch& batch, uint64 n
         break;
     case RecordState::Virtual:
     case RecordState::Inactive:
+    case RecordState::BeatPending:
         break;
     }
 }
@@ -359,6 +361,7 @@ void AudioDeviceContext::DropVoice(uint32 slot, ControlBatch& batch, uint64 now)
         break;
     case RecordState::Virtual:
     case RecordState::Inactive:
+    case RecordState::BeatPending:
         break;
     }
 }
@@ -436,6 +439,13 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     (void)retained;
     record.route = route;
     record.routeDirty = routePending;
+    // 박자 재생의 첫 시작은 확정한 기한 frame이다(믹서가 그 frame에 블록 안 offset으로 시작 —
+    // 3.52.2절).
+    if (record.beatStartFrame != NoBeatStartFrame) {
+        play.Value().mixFrame = record.beatStartFrame;
+        record.beatStartFrame = NoBeatStartFrame;
+    }
+
     record.play = play.Value();
     record.state = RecordState::Deferred;
     record.started = false;
@@ -516,6 +526,7 @@ void AudioDeviceContext::DetachVoice(uint32 slot, ControlBatch& batch, uint64 no
             voiceStarted = true;
             if (!record.everStarted) {
                 record.everStarted = true;
+                record.beatCommitted = false;
                 Emit(batch, PlaybackHandle{slot, record.generation}, PlaybackEventKind::Started,
                      PlaybackEndReason::None, status.Value().startMixFrame);
             }
@@ -673,6 +684,11 @@ void AudioDeviceContext::EndVoiceless(uint32 slot, PlaybackEndReason reason,
     LeaveConcurrencyGroups(slot, mixer_.CompletedMixFrame());
     // 한 번도 소리를 내지 않았으면 끝 frame이 없다(3.41.4절).
     const uint64 mixFrame = record.everStarted ? mixer_.CompletedMixFrame() : audio::UnsetMixFrame;
+    // 기한 전에 끝난 박자 재생은 박자 명령을 Canceled로 끝낸다.
+    if (record.beatCommitted) {
+        beats_.CancelPlay(slot, batch.beatEvents);
+    }
+
     Emit(batch, PlaybackHandle{slot, record.generation}, PlaybackEventKind::Ended, reason,
          mixFrame);
     record = Record{};

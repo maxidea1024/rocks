@@ -80,6 +80,12 @@ struct ControlCommand {
     bool remainActiveIfDropped = false;
     // SkipToNow(3.46.11절 — 스트림 시작 대기 없이 시작)다.
     bool startNow = false;
+    // 박자 재생(3.52.4절 AU10a3): 시계·박자 명령 id·경계와 확정 때 볼 notReady 정책이다.
+    bool hasBeat = false;
+    BeatClockId beatClock;
+    BeatCommandId beatCommand;
+    audio::BeatBoundary beatBoundary;
+    PlayNotReadyPolicy beatNotReady = PlayNotReadyPolicy::StartWhenReady;
     // Play: 분류 사슬과 재생 옵션(3.43.1절 — 사슬은 옵션 > 사운드 > 엔진 기본).
     SoundCategoryChainRef category;
     bool alwaysPlay = false;
@@ -117,6 +123,9 @@ struct ControlCommand {
     SharedPtr<AudioCaptureBuffer> capture;
     // Stop.
     uint32 fadeFrames = 0;
+    // Stop: 확정 전 박자 재생의 내부 준비 티켓이 실패했다(그 재생만 Ended(Failed) — 이미 확정됐으면
+    // 무시, 3.52.4절).
+    bool beatTicketFailed = false;
     // SetParameter.
     PlaybackParameter parameter = PlaybackParameter::Volume;
     float value = 0.0f;

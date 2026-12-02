@@ -18,12 +18,12 @@
 | 8 | `NoDesktopSession` | `platform::QueryDesktopSessionState()`가 `Disconnected`(원격 연결을 끊었거나 사용자를 전환함). `Unknown`(조회 실패·macOS)은 띄운다 | — |
 | 9 | `NoMainThreadHost` | macOS에서 `ApplicationSettings::mainThreadHost`가 없음(본문이 메인 스레드를 막는다 — 9.3절) | — |
 
-호스트별 입력은 아래와 같다. `HostKind`에는 Studio가 따로 없으므로(AppInfo 8.1절 — 실행 종류이지 대상 종류가 아니다) Studio인지는 호스트가 `SplashKind`로 정한다.
+호스트별 입력은 아래와 같다. `HostKind`에는 Strata가 따로 없으므로(AppInfo 8.1절 — 실행 종류이지 대상 종류가 아니다) Strata인지는 호스트가 `SplashKind`로 정한다.
 
 | 실행 | `HostKind` | `opensMainWindow` | `SplashKind` |
 |---|---|---|---|
 | 게임(Game 대상, 패키지 포함) | Game | headless가 아니면 true | Game |
-| Rocks Studio | Game | true | Studio |
+| Rocks Strata | Game | true | Strata |
 | Sandbox `--engine --window` | Game | true | Game |
 | Sandbox `--engine`(창 없음 — 자체 시험이 띄우는 `--frames N` 자식 포함) | Game | false | — |
 | RocksCommandlet·도구 | Commandlet·Tool | false | — |
@@ -32,4 +32,4 @@
 - `HostKind`·`RunTraits`는 AppInfo([앱 정보와 명령줄](../AppInfoCommandLine/README.ko.md) 8절) 값이다. AppInfo 구현 전에는 호스트가 같은 뜻의 값을 채워 넘긴다(Sandbox는 자기 명령줄에서).
 - Server 대상에는 `SplashScreen` 모듈이 없으므로 판정 자체를 하지 않는다.
 - 판정 뒤 이미지 찾기 실패(`ImageNotFound`·`ImageInvalid`)와 창 생성 실패(`WindowFailed`)도 같은 enum으로 보고한다. 로그 수준은 1–3·9가 Debug, 4–8이 Info, 이미지·창 실패가 Warning이다(요구 6). 범주는 `LogSplash`(`"Splash"`).
-- Studio의 Tryout을 별도 프로세스로 띄울 때(나중)는 자식에 `--no-splash`를 넘긴다.
+- Strata의 Tryout을 별도 프로세스로 띄울 때(나중)는 자식에 `--no-splash`를 넘긴다.

@@ -14,7 +14,7 @@
 
 | 들인다 | 미룬다(이유) | 들이지 않는다(이유) |
 |---|---|---|
-| 스칼라·벡터·색 커브 에셋, 색 조정, 인라인·에셋 원천 셋, 커브 표(Plain·Tangent 모드), 표 행 참조, 색 커브 atlas, CSV·JSON 표 임포트, CSV 단일 커브 임포트, 쿠킹 중복 키 제거, 진동·입력 응답 커브 연결 | 편집기(커브 편집기·표 편집기·썸네일 — Studio), 표 내보내기(CSV·JSON — 도구가 필요해질 때, UE JSON 내보내기 결함은 7.2절), 합성 표(`UCompositeCurveTable` — 요구 시), 표 변경 이벤트(`OnCurveTableChanged` — 편집기·캐시 소비자가 생길 때), 타임라인 컴포넌트(CM5) | `.as` 진폭 커브 임포트(UE 실험 기능 — `EditorFactories.cpp:7239-7329`), 리플렉션 JSON 전체 덮어쓰기(`UCurveBase::ImportFromJSONString` — Rocks 리플렉션 텍스트·asset-set이 같은 일을 한다), 핫픽스 경로(네트워크 단계) |
+| 스칼라·벡터·색 커브 에셋, 색 조정, 인라인·에셋 원천 셋, 커브 표(Plain·Tangent 모드), 표 행 참조, 색 커브 atlas, CSV·JSON 표 임포트, CSV 단일 커브 임포트, 쿠킹 중복 키 제거, 진동·입력 응답 커브 연결 | 편집기(커브 편집기·표 편집기·썸네일 — Strata), 표 내보내기(CSV·JSON — 도구가 필요해질 때, UE JSON 내보내기 결함은 7.2절), 합성 표(`UCompositeCurveTable` — 요구 시), 표 변경 이벤트(`OnCurveTableChanged` — 편집기·캐시 소비자가 생길 때), 타임라인 컴포넌트(CM5) | `.as` 진폭 커브 임포트(UE 실험 기능 — `EditorFactories.cpp:7239-7329`), 리플렉션 JSON 전체 덮어쓰기(`UCurveBase::ImportFromJSONString` — Rocks 리플렉션 텍스트·asset-set이 같은 일을 한다), 핫픽스 경로(네트워크 단계) |
 
 ### 1.3 대응표
 

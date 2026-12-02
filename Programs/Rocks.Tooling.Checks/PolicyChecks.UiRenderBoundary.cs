@@ -10,6 +10,7 @@ public static partial class PolicyChecks
     [
         "Engine/Source/Runtime/UiCore/Public",
         "Engine/Source/Runtime/UiFramework/Public",
+        "Engine/Source/Developer/ToolElements/Public",
         "Engine/Source/Runtime/UiWidget/Public",
         "Engine/Source/Runtime/UiScreens/Public",
     ];
@@ -26,6 +27,7 @@ public static partial class PolicyChecks
     [
         "Engine/Source/Runtime/UiCore/UiCore.Build.cs",
         "Engine/Source/Runtime/UiFramework/UiFramework.Build.cs",
+        "Engine/Source/Developer/ToolElements/ToolElements.Build.cs",
         "Engine/Source/Runtime/UiWidget/UiWidget.Build.cs",
         "Engine/Source/Runtime/UiScreens/UiScreens.Build.cs",
     ];

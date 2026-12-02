@@ -456,9 +456,13 @@ void BeatScheduler::UncommitFuture(uint32 slot, uint64 frame, bool cancel,
             continue;
         }
 
+        // 재생은 이미 믹서에 넘겼다(일시정지는 재생 기록의 일시정지가 맡는다).
+        if (pending.kind == BeatQuantizedKind::Play) {
+            continue;
+        }
+
         if (cancel) {
-            PushCommandEvent(events, pending, BeatCommandEventKind::Canceled, frame);
-            pending = Pending{};
+            CancelPending(pending, events, frame);
             continue;
         }
 
@@ -549,8 +553,7 @@ void BeatScheduler::StopClock(uint32 slot, bool cancelPending,
         }
 
         if (cancelPending) {
-            PushCommandEvent(events, pending, BeatCommandEventKind::Canceled, schedulingFrame_);
-            pending = Pending{};
+            CancelPending(pending, events, schedulingFrame_);
         } else {
             pending.hasTarget = false;
             if (pending.boundary.quantization != audio::BeatQuantization::None) {
@@ -563,8 +566,7 @@ void BeatScheduler::StopClock(uint32 slot, bool cancelPending,
 void BeatScheduler::DestroyClock(uint32 slot, Array<BeatEventRecord>& events) noexcept {
     for (Pending& pending : pending_) {
         if (pending.live && pending.clock == slot) {
-            PushCommandEvent(events, pending, BeatCommandEventKind::Canceled, schedulingFrame_);
-            pending = Pending{};
+            CancelPending(pending, events, schedulingFrame_);
         }
     }
 
@@ -645,12 +647,31 @@ void BeatScheduler::UpdateScenePause(const BeatFrameContext& frames,
 
 // --- 대기 기한 ---
 
+void BeatScheduler::CancelPending(Pending& pending, Array<BeatEventRecord>& events,
+                                  uint64 frame) noexcept {
+    // 확정된(믹서에 넘긴) 재생은 시계가 사라져도 기한에 시작한다: 박자 명령은 Started로 끝낸다.
+    if (pending.kind == BeatQuantizedKind::Play && pending.committed) {
+        PushCommandEvent(events, pending, BeatCommandEventKind::Started, pending.effectiveFrame);
+        pending = Pending{};
+        return;
+    }
+
+    // 대기 재생이면 문맥에 알려 재생을 끝내게 한다(Stopped).
+    if (pending.kind == BeatQuantizedKind::Play && hooks_.cancel != nullptr) {
+        hooks_.cancel(hooks_.context, pending.playSlot);
+    }
+
+    PushCommandEvent(events, pending, BeatCommandEventKind::Canceled, frame);
+    pending = Pending{};
+}
+
 void BeatScheduler::AssignDeadline(Pending& pending) noexcept {
     const Clock& clock = clocks_[pending.clock];
+    // 미룬 재생은 그 기한 뒤에서 다시 찾는다.
+    const uint64 from = pending.minFrom > schedulingFrame_ ? pending.minFrom : schedulingFrame_;
     if (pending.boundary.quantization == audio::BeatQuantization::None) {
         pending.deadlineValid = true;
-        pending.deadline =
-            pending.deadline > schedulingFrame_ ? pending.deadline : schedulingFrame_;
+        pending.deadline = pending.deadline > from ? pending.deadline : from;
         return;
     }
 
@@ -660,7 +681,7 @@ void BeatScheduler::AssignDeadline(Pending& pending) noexcept {
         pending.hasTarget && pending.targetEpoch == clock.transportEpoch &&
         clock.state == BeatClockRunState::Running) {
         uint64 frame = 0;
-        if (FrameAtTicks(clock, pending.targetTicks, schedulingFrame_, frame)) {
+        if (FrameAtTicks(clock, pending.targetTicks, from, frame)) {
             pending.deadlineValid = true;
             pending.deadline = frame;
             return;
@@ -669,7 +690,7 @@ void BeatScheduler::AssignDeadline(Pending& pending) noexcept {
 
     // 그 밖은 바뀐 시계로 일정 기준 frame부터 같은 boundary의 다음 경계다(3.52.2절).
     uint64 deadline = 0;
-    pending.deadlineValid = NextBoundary(clock, pending.boundary, schedulingFrame_, deadline);
+    pending.deadlineValid = NextBoundary(clock, pending.boundary, from, deadline);
     pending.deadline = deadline;
     if (pending.deadlineValid &&
         pending.boundary.reference == audio::BeatReference::CurrentTimeRelative) {
@@ -682,6 +703,8 @@ void BeatScheduler::AssignDeadline(Pending& pending) noexcept {
 void BeatScheduler::RecomputeDeadlines(uint32 slot) noexcept {
     for (Pending& pending : pending_) {
         if (pending.live && pending.clock == slot && !pending.committed) {
+            // 시계가 바뀌면 미룬 하한을 지운다(새 tempo에서 더 이른 경계를 막지 않게).
+            pending.minFrom = 0;
             AssignDeadline(pending);
         }
     }
@@ -781,7 +804,7 @@ void BeatScheduler::ApplyCommand(const BeatControlCommand& command,
         return;
     }
     case BeatControlCommandType::Quantized:
-        ApplyQuantized(command, *clock, events);
+        (void)ApplyQuantized(command, *clock, events);
         return;
     case BeatControlCommandType::Create:
     case BeatControlCommandType::Unsubscribe:
@@ -789,14 +812,20 @@ void BeatScheduler::ApplyCommand(const BeatControlCommand& command,
     }
 }
 
-void BeatScheduler::ApplyQuantized(const BeatControlCommand& command, Clock& clock,
-                                   Array<BeatEventRecord>& events) noexcept {
+bool BeatScheduler::ApplyQuantized(const BeatControlCommand& command, Clock& clock,
+                                   Array<BeatEventRecord>& events, uint32 playSlot) noexcept {
     const uint32 index = command.command.slot;
     if (index >= MaxBeatCommands) {
-        return;
+        return false;
     }
 
     const uint32 slot = SlotOf(clock);
+    // 게임이 같은 칸을 이미 다시 썼다(scene 해제가 칸을 먼저 놓았다): 앞 명령을 취소한다(대기
+    // 재생이면 hook이 재생을 끝낸다 — 영구히 남지 않게).
+    if (pending_[index].live) {
+        CancelPending(pending_[index], events, schedulingFrame_);
+    }
+
     Pending& pending = pending_[index];
     pending = Pending{};
     pending.live = true;
@@ -806,6 +835,7 @@ void BeatScheduler::ApplyQuantized(const BeatControlCommand& command, Clock& clo
     pending.boundary = command.boundary;
     pending.tempo = command.tempo;
     pending.other = command.other;
+    pending.playSlot = playSlot;
     pending.sequence = ++sequence_;
     const bool immediate = command.boundary.quantization == audio::BeatQuantization::None;
     if (!immediate) {
@@ -813,7 +843,7 @@ void BeatScheduler::ApplyQuantized(const BeatControlCommand& command, Clock& clo
             PushCommandEvent(events, pending, BeatCommandEventKind::FailedToQueue,
                              schedulingFrame_);
             pending = Pending{};
-            return;
+            return false;
         }
 
         if (command.boundary.resetClockOnQueued) {
@@ -835,6 +865,7 @@ void BeatScheduler::ApplyQuantized(const BeatControlCommand& command, Clock& clo
 
     PushCommandEvent(events, pending, BeatCommandEventKind::Queued, schedulingFrame_);
     AssignDeadline(pending);
+    return true;
 }
 
 // --- 확정·시작 ---
@@ -844,6 +875,7 @@ void BeatScheduler::ApplyCommitted(Pending& pending, Array<BeatEventRecord>& eve
     const uint64 at = pending.effectiveFrame;
     switch (pending.kind) {
     case BeatQuantizedKind::Notify:
+    case BeatQuantizedKind::Play:
         break;
     case BeatQuantizedKind::TempoChange:
     case BeatQuantizedKind::TransportReset: {
@@ -914,7 +946,7 @@ void BeatScheduler::CommitDue(Array<BeatEventRecord>& events) noexcept {
     for (uint32 round = 0; round < MaxBeatCommands; ++round) {
         Pending* best = nullptr;
         for (Pending& pending : pending_) {
-            if (!pending.live || pending.committed || !pending.deadlineValid ||
+            if (!pending.live || pending.committed || pending.held || !pending.deadlineValid ||
                 pending.deadline > commitHorizon_) {
                 continue;
             }
@@ -939,6 +971,44 @@ void BeatScheduler::CommitDue(Array<BeatEventRecord>& events) noexcept {
         // 표시한다(3.52.2절).
         best->late = best->deadline < schedulingFrame_;
         best->effectiveFrame = best->late ? schedulingFrame_ : best->deadline;
+        if (best->kind == BeatQuantizedKind::Play && hooks_.commit != nullptr) {
+            const BeatPlayDecision decision =
+                hooks_.commit(hooks_.context, best->playSlot, best->effectiveFrame, best->deadline);
+            if (decision == BeatPlayDecision::Ended) {
+                // 재생은 문맥이 끝냈다(재생 결과는 문맥이 냈다).
+                best->late = false;
+                PushCommandEvent(events, *best, BeatCommandEventKind::Canceled,
+                                 best->effectiveFrame);
+                *best = Pending{};
+                continue;
+            }
+
+            if (decision != BeatPlayDecision::Started) {
+                // 같은 boundary의 다음 경계로 미룬다(늦음은 일정 기준 frame 뒤, 그 밖은 이 기한
+                // 뒤).
+                const BeatRescheduleReason reason = decision == BeatPlayDecision::RescheduleNotReady
+                                                        ? BeatRescheduleReason::NotReady
+                                                    : decision == BeatPlayDecision::ReschedulePaused
+                                                        ? BeatRescheduleReason::Paused
+                                                        : BeatRescheduleReason::Late;
+                best->minFrom = best->late ? schedulingFrame_ : best->deadline + 1;
+                best->late = false;
+                best->hasTarget = false;
+                // CurrentTimeRelative는 길이 하나 뒤다(M개를 다시 세지 않는다).
+                if (best->boundary.reference == audio::BeatReference::CurrentTimeRelative) {
+                    best->boundary.multiplier = 1.0f;
+                }
+
+                AssignDeadline(*best);
+                ++reschedules_;
+                // 이번 묶음에는 다시 고르지 않는다(다음 묶음이 새 기한으로 다시 본다).
+                best->held = true;
+                PushCommandEvent(events, *best, BeatCommandEventKind::Rescheduled, best->deadline,
+                                 reason);
+                continue;
+            }
+        }
+
         PushCommandEvent(events, *best, BeatCommandEventKind::AboutToStart, best->effectiveFrame);
         ApplyCommitted(*best, events);
     }
@@ -1112,6 +1182,18 @@ void BeatScheduler::WriteSnapshots(const BeatFrameContext& frames,
 void BeatScheduler::Process(Span<const BeatControlCommand> commands, const BeatFrameContext& frames,
                             Array<BeatEventRecord>& events,
                             BeatClockSnapshot (&snapshots)[MaxBeatClocks]) noexcept {
+    BeginBatch(commands, frames, BeatPlayHooks{}, events);
+    CommitBatch(events);
+    EndBatch(frames, events, snapshots);
+}
+
+void BeatScheduler::BeginBatch(Span<const BeatControlCommand> commands,
+                               const BeatFrameContext& frames, const BeatPlayHooks& hooks,
+                               Array<BeatEventRecord>& events) noexcept {
+    hooks_ = hooks;
+    for (Pending& pending : pending_) {
+        pending.held = false;
+    }
     // 일정 기준 여유: 콜백이 블록 여럿이면 AudioRT가 한 번에 그만큼 렌더한다. lateCommands가 늘면
     // 한 블록 올린다(3.52.2절).
     uint32 leadBlocks = MinBeatScheduleLeadBlocks;
@@ -1156,8 +1238,37 @@ void BeatScheduler::Process(Span<const BeatControlCommand> commands, const BeatF
     for (const BeatControlCommand& command : commands) {
         ApplyCommand(command, events);
     }
+}
 
+bool BeatScheduler::QueuePlay(uint32 playSlot, BeatClockId clock, BeatCommandId command,
+                              const audio::BeatBoundary& boundary,
+                              Array<BeatEventRecord>& events) noexcept {
+    BeatControlCommand queued;
+    queued.type = BeatControlCommandType::Quantized;
+    queued.clock = clock;
+    queued.command = command;
+    queued.quantized = BeatQuantizedKind::Play;
+    queued.boundary = boundary;
+    Clock* target = FindClock(clock);
+    if (target == nullptr) {
+        BeatEventRecord record;
+        record.command.command = command;
+        record.command.clock = clock;
+        record.command.kind = BeatCommandEventKind::FailedToQueue;
+        record.command.mixFrame = schedulingFrame_;
+        Push(events, record);
+        return false;
+    }
+
+    return ApplyQuantized(queued, *target, events, playSlot);
+}
+
+void BeatScheduler::CommitBatch(Array<BeatEventRecord>& events) noexcept {
     CommitDue(events);
+}
+
+void BeatScheduler::EndBatch(const BeatFrameContext& frames, Array<BeatEventRecord>& events,
+                             BeatClockSnapshot (&snapshots)[MaxBeatClocks]) noexcept {
     DeliverStarted(events);
     EmitRevocations(events);
     EmitMetronome(events);
@@ -1172,6 +1283,26 @@ void BeatScheduler::Process(Span<const BeatControlCommand> commands, const BeatF
     }
 
     WriteSnapshots(frames, snapshots);
+    hooks_ = BeatPlayHooks{};
+}
+
+void BeatScheduler::CancelPlay(uint32 playSlot, Array<BeatEventRecord>& events) noexcept {
+    for (Pending& pending : pending_) {
+        if (pending.live && pending.kind == BeatQuantizedKind::Play &&
+            pending.playSlot == playSlot) {
+            PushCommandEvent(events, pending, BeatCommandEventKind::Canceled, schedulingFrame_);
+            pending = Pending{};
+        }
+    }
+}
+
+uint32 BeatScheduler::ClockCount() const noexcept {
+    uint32 count = 0;
+    for (const Clock& clock : clocks_) {
+        count += clock.live ? 1u : 0u;
+    }
+
+    return count;
 }
 
 void BeatScheduler::RemoveScene(uint32 scene, uint32 epoch,

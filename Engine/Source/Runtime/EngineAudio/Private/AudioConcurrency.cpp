@@ -425,7 +425,8 @@ void AudioDeviceContext::StealPlayback(uint32 slot, bool evict, ControlBatch& ba
     switch (record.state) {
     case RecordState::Voiceless:
     case RecordState::Virtual:
-        // voice가 없는 희생자는 바로 끝낸다.
+    case RecordState::BeatPending:
+        // voice가 없는 희생자는 바로 끝낸다(확정 전 박자 재생은 그룹에 들지 않아 오지 않는다).
         EndVoiceless(slot, PlaybackEndReason::Stolen, batch);
         return;
     case RecordState::Deferred:

@@ -10,10 +10,10 @@
 #include <PlatformWindow/Clipboard.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
-#include <UiFramework/Controls/Breadcrumb.h>
+#include <ToolElements/Controls/Breadcrumb.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
-#include <UiFramework/Controls/InlineEditableText.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>

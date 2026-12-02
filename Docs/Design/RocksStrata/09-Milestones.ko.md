@@ -1,0 +1,113 @@
+## 9. 마일스톤
+
+각 단계는 Debug 빌드, format, policy, 바뀐 부분의 시험으로 검증한다. 선행 ID(SP-*)는 8장이다.
+
+분류: **가능**(선행이 모두 끝나 지금 착수할 수 있다) · **조율**(착수할 수 있으나 다른 세션이 고치는 코드를 건드린다) · **대기**(선행이 남았다) · **일부 가능**(하위 단계 중 일부만 가능).
+
+### 9.1 한눈에
+
+| 단계 | 내용 | 분류 | 지금 가능한 부분 | 남은 선행 |
+|---|---|---|---|---|
+| ST0 | 스펙 확정: 사용자 확인 결정, 다른 문서 개정, 미확인 선행 채우기 | 가능 | 전부 | — |
+| ST1 | 빌드·정책 준비: Editor 그룹 정책 목록, `EditorTests` 타깃 | 가능 | 전부 | — |
+| ST2 | 도구 부품 분리: `ToolElements` 신설과 이동 | 조율 | 전부(시점 합의 뒤) | SP-UI0 |
+| ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
+| ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
+| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장, ST5b 로그 패널 | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
+| ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
+| ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
+| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작, ST8c 임포트(진행 표시 제외) | SP-RN4(b), SP-AP3(c의 진행 표시) |
+| ST9 | Level 편집: Outliner, viewport, gizmo | 대기 | — | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
+| ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
+| ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
+| ST12 | 에셋 편집기(머티리얼·Widget·곡선·스크립트 등) | 대기 | — | 종류별(묶음 F) |
+
+### 9.2 의존 관계
+
+```text
+ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ─────────────┐
+     │       │       ├─ ST7 ──────────────┤
+     ├─ ST2 ─┘       │                    │
+     │               │                    ├─ ST11 ── ST12
+     └─ ST4 ─────────┼─ ST6 ─┐            │
+                     ├─ ST8 ─┤            │
+                     └─ ST9a ┴─ ST9b·c ── ST10
+```
+
+- ST2와 ST3은 순서를 바꿀 수 있다. ST2가 먼저면 셸이 처음부터 `ToolElements` 경로를 쓴다. UI 세션 조율이 늦어지면 ST3을 먼저 하고, 이동 커밋에서 include 경로만 바꾼다.
+- ST4a·ST4b는 화면이 없어 ST1만 끝나면 ST2·ST3과 나란히 갈 수 있다. 다만 메인 트리 구현자는 한 번에 하나이므로 실제로는 차례로 한다.
+- World 쪽 선행 셋(SP-AS2 레벨 패키지, SP-WD1 객체 안정 ID, SP-WD2 필드 편집 경로)이 ST4 후반·ST6·ST9를 함께 막는다. 화면보다 먼저 풀어야 할 가장 큰 매듭이다.
+
+### 9.3 단계 상세
+
+#### 묶음 A — 구조(지금 착수)
+
+| 단계 | 하위 단계와 산출물 | 완료 기준 |
+|---|---|---|
+| ST0 스펙 확정 | **ST0a** 사용자 확인: STD1(폴더 위치)·STD3·STD5(도구 부품을 Developer로)·STD9(타깃 위치). **ST0b** 8장의 "미확인" 항목을 소유 세션에 물어 채우고, World 쪽 선행(SP-AS2·SP-WD1·SP-WD2)을 맡을 세션과 순서를 정한다. **ST0c** 12장의 다른 문서 개정 반영 | 결정 상태가 "확정"이고 8장에 미확인이 없다 |
+| ST1 빌드·정책 준비 | **ST1a** 정책 목록에 `Engine/Source/Editor` 추가(1.3절 1–3). **ST1b** `EditorTests` Program 타깃(`CompileWithEditor`, Editor 그룹 모듈 시험만 모음 — 6.4절)과 빌드 시험(Editor 모듈이 Game·일반 Program에 닿으면 거부, `CompileWithEditor` Program에는 들어감). **ST1c** scaffold 템플릿에 Editor 그룹, Editor 그룹 모듈의 시작 단계 규칙(6.3절). 첫 Editor 모듈이 생기기 전이라 **ST1b의 실제 모듈 연결은 ST3·ST4의 첫 모듈과 같은 커밋**이다 | `Rocks.Build.Tests`·`Rocks.ToolTests` 통과, 정책 음성 시험(Editor 모듈의 한국어 메시지·금지 수 변환을 잡는다) |
+| ST2 도구 부품 분리 | **ST2a** 분류 감사: 5.3절 감사 항목을 의존 그래프로 확정하고 표를 고친다. **ST2b** `Engine/Source/Developer/ToolElements` 모듈 생성과 범주별 이동 커밋(독 → 색 → 차트 → 메뉴 막대 → 나머지), 경로가 박힌 정책·시험 include 루트 갱신(5.4절). **ST2c** 시험 이동, 도구 스타일 집합의 등록을 `ToolElements` Startup으로 옮김(스타일 형식은 `UiCore`에 남는다). **ST2d** UiDemo 의존 갱신, [UI 툴킷](../UiToolkit/README.ko.md) 2·6장 개정 | 동작 불변: UiDemo `--self-test` 캡처가 이동 전과 같다. `EngineTests`의 옮긴 시험 통과. `UiFramework` 공개 헤더에 5.3절 "옮긴다" 항목이 없다. Release Game 타깃 도달 집합에 `ToolElements`가 없다(기존 Release 배제 정책) |
+| ST3 Strata 뼈대 | **ST3a** `Engine/Source/RocksStrata.Target.cs`(Editor·Modular)와 `Programs/RocksStrata` 호스트(진입점·모듈 소스, 에디터 모듈을 `DynamicModules`로), 선행 타깃 ShaderCompileWorker, 정책의 플랫폼 폴더 등록. **ST3b** `Engine/Source/Editor/EditorFramework` 첫 모듈: 주 창, 메뉴 막대(고정 항목), 주 독 영역, 상태 표시줄, 패널 등록, 빈 패널 둘(로그 자리·부품 갤러리 자리). **ST3c** Strata 전용 스타일 추가분(`EditorFramework/Style`), 셸 문자열의 지역화 규칙(SP-AP4). **ST3d** 부트·종료 순서(6.3절), 시작 화면 `SplashKind::Strata` 연결([시작 화면](../SplashScreen/15-Stages.ko.md) SP4), `--self-test` 캡처. **ST3e** `Engine/Content/Editor/`와 쿠킹 제외 규칙(SP-AS4), CI에 Editor Development 빌드 추가 | `RocksStrata`가 프로젝트 없이 부트해 빈 셸을 그리고 정상 종료한다(Windows, Debug·Development). 종료 때 남은 객체·GPU 자원 0. self-test 캡처 기준 그림 일치. Game·Program 타깃 빌드 결과가 바뀌지 않는다 |
+
+#### 묶음 B — 편집 기반(화면 없음)
+
+| 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
+|---|---|---|---|
+| ST4 편집 기반 | **ST4a** 상세 스펙(이 폴더에 장 추가, 교차 검증): Transaction 기록 형식, 묶음, 메모리 예산, 문서·revision, 저장과 자동 저장·journal 복구 — 가능. **ST4b** `Engine/Source/Editor/EditorBackend` 모듈과 값 변경 Transaction(속성 경로 + 이전·새 값, undo/redo, drag 묶음), 정책 `editor-backend-headless` — 가능(리플렉션 시험 객체와 에셋 객체로 검증). **ST4c** 구조 변경 patch(생성·삭제·부모 바꾸기·컴포넌트 추가·프리팹 구조 override) — 대기(SP-WD1). **ST4d** 선택 집합, typed 명령과 검증기(revision 충돌 응답) — 대기(SP-WD1. 에셋 대상 부분은 가능). **ST4e** 편집 문서(열기·수정 표시·원자 저장·외부 변경 감지·자동 저장) — 에셋 문서는 가능, World 문서는 대기(SP-AS2). **ST4f** 노드 그래프 patch 연결 — 대기(노드 그래프 NG4와 함께) | 일부 가능 | `EditorTests`에서 창·장치 없이: 값·구조 변경의 undo/redo 왕복 뒤 객체 그래프가 원래와 같다(직렬화 비교), 묶음은 undo 하나, 예산 초과 때 오래된 기록부터 버린다, 삭제 객체가 예산 밖에서 root로 남지 않는다, revision 충돌이 `Conflict`로 돌아온다 |
+
+#### 묶음 C — 셸과 속성 편집
+
+| 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
+|---|---|---|---|
+| ST5 셸 기능 | **ST5a** 배치 저장·복원(이름 + 버전, 사용자 층)과 패널 메뉴 — 가능(ST3 뒤). **ST5b** 로그 패널(로그 sink 연결, 필터·검색) — 가능(ST3 뒤). **ST5c** `MenuRegistry`와 툴바(확장 지점·소유자 해제) — 대기(SP-UI5). **ST5d** 에디터 명령 집합, 단축키 재지정 저장, 전역 명령 — ST5c 뒤. **ST5e** 알림·modal·파일 대화상자 — 대기(SP-UI7·SP-UI8, 스펙부터). **ST5f** 설정 화면, 진행 표시(SP-AP3), UI 트리 검사기, 자동 저장 복구 화면 | 일부 가능 | 배치가 재시작 뒤 복원되고 버전을 올리면 기본 배치로 돌아간다. 모듈이 내려가면 그 모듈이 등록한 메뉴·패널이 사라진다. 단축키 충돌을 알린다 |
+| ST6 Inspector | **ST6a** 상세 스펙(행 생성, `FieldHandle`, 다중 객체, 형식별 편집기 등록). **ST6b** `Engine/Source/Editor/Inspector` 모듈: 기본 형식(bool·수·문자열·enum·벡터·색·객체 참조·배열·구조체). **ST6c** 범주·고급 표시·편집 조건·검색·기본값 복원. **ST6d** 클래스별 배치 사용자 정의, 단일 속성 view. **ST6e** 부품 갤러리 패널에 노출 | 대기 | 리플렉션 fixture 객체의 모든 필드 형식을 편집하고 각 편집이 Transaction 하나다. 여러 객체의 다른 값 표시. 편집 메타데이터(범위·단위·조건)가 화면에 반영된다. 실제 컴포넌트(변환 등)를 편집한다(SP-WD2) |
+
+#### 묶음 D — 프로젝트와 콘텐츠
+
+| 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
+|---|---|---|---|
+| ST7 프로젝트 열기 | **ST7a** 빌드 타깃 BS5b: SDK Editor 변형, `Templates/Game`의 `<게임>Editor.Target.cs`, 공유 빌드 환경 검사. **ST7b** 모듈 로더 ML5b: 프로젝트·플러그인 모듈 적재, 빌드 목록 대조. **ST7c** 프로젝트 인자와 프로젝트 선택 화면, 최근 프로젝트. **ST7d** 적재 실패 때 "다시 빌드" 안내. **ST7e** 프로젝트 콘텐츠 마운트 | 대기 | 템플릿으로 만든 게임 프로젝트를 Strata가 열고 닫는다. 게임 모듈의 리플렉션 타입이 Inspector에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 안내한다 |
+| ST8 Asset Browser | **ST8a** `Engine/Source/Editor/AssetBrowser` 모듈: 폴더 트리·목록·타일·검색·필터를 실제 색인에 연결(UiDemo 견본 이전), 이름 바꾸기·이동·삭제·복제를 backend 명령으로 — 가능(ST3·ST4b 뒤). **ST8b** thumbnail — 대기(SP-RN4). **ST8c** 임포트·재임포트 화면 — 가능(`AssetService`에 연산이 있다). 진행 표시만 대기(SP-AP3). **ST8d** 에셋 선택기, 종류별 동작 등록, 참조 찾기 | 일부 가능 | 프로젝트 콘텐츠와 `/Engine` 콘텐츠를 탐색한다. 외부에서 파일이 바뀌면 목록이 갱신된다. 에셋 조작이 undo된다 |
+
+#### 묶음 E — 장면과 실행
+
+| 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
+|---|---|---|---|
+| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 대기(SP-AS2·SP-WD1·SP-WD2, ST4c·d). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 대기(SP-RN1·SP-RN3). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
+| ST10 Tryout | **ST10a** 상세 스펙(전체 계획 22.6절 배정). **ST10b** World 복제와 session, Play·Stop. **ST10c** Pause·Resume·SingleStep, 입력 초점 전환. **ST10d** 복수 session 격리, 변경 반영 | 대기 | 전체 계획 PI01–PI06 |
+| ST11 통합 gate | Windows·macOS에서 import → edit → save → cook → run 한 줄 흐름. 쿠킹은 Strata가 쿠커 프로그램(Commandlet)을 별도 프로세스로 띄운다([빌드 타깃](../BuildTargets/03-Design/03.10-CookerModuleSet.ko.md) 3.10절). macOS 창·IME·DPI 확인 | 대기 | 전체 계획 M3 gate, UI 툴킷 UT4 완료 판정 |
+
+#### 묶음 F — 에셋 편집기
+
+ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문서가 정하고, 이 문서는 모듈 자리와 선행만 적는다. 모듈 이름은 기존 문서의 `EditorMaterial`을 따라 `Editor<종류>`다(4.3절).
+
+| 편집기 | 모듈 | 선행 |
+|---|---|---|
+| 그래프 화면(공용) | `GraphView` | 노드 그래프 NG4–NG6, ST4f |
+| 머티리얼 | `EditorMaterial` | `GraphView`, [머티리얼](../MaterialSystem/README.ko.md) 단계, 미리보기 viewport(ST9b) |
+| UI Designer | `WidgetDesigner` | UI 툴킷 UT5, SP-UI10, ST6 |
+| 곡선 | `EditorCurve` | [곡선 데이터](../CurveData/README.ko.md), 차트 primitive |
+| 스크립트·레벨 스크립트 명령 | `EditorScript` | SP-SK1, 코드 편집 Element(UI 툴킷 UT6) |
+| 메시·애니메이션 | `EditorMesh`·`EditorAnimation` | 미리보기 viewport(ST9b), [메시·애니메이션 에셋](../MeshAnimationAssets/README.ko.md) |
+| 오디오 | `EditorAudio` | `GraphView`(SoundGraph), [오디오](../AudioSystem/README.ko.md) |
+| 컷씬 | `EditorSequence` | 전체 계획 25절, `EditorCurve` |
+| 입력 액션 | `EditorInputActions` | [입력 액션](../InputActions/07-StagesDecisions.ko.md) IA6c, ST6 |
+| Rocks Lens(별도 프로그램) | `Programs/RocksLens` | `ToolElements`(차트·독), [계측](../TraceSystem.ko.md) |
+
+### 9.4 전체 계획 M 단계와의 대응
+
+| 전체 계획 | 요구 | 이 문서 단계 |
+|---|---|---|
+| M3(22.2절) | Outliner, Inspector, Asset Browser, 3D viewport, gizmo, log, save/load, undo/redo, Tryout 기본 실행 | ST3–ST9, ST10b, ST11 |
+| M3·M4(22.2절) | 머티리얼 에디터 MAT0–MAT2 | ST12(`GraphView`·`EditorMaterial`) |
+| M4·M5(22.2·22.6절) | 컴포넌트 트리, 프리팹 계층·override, 다중 편집, 참조 찾기, Tryout 전체 | ST9 확장, ST8d, ST10c·d |
+| M5·M6(21.5절) | UI Designer 완성 | ST12(`WidgetDesigner`) |
+
+### 9.5 권하는 착수 순서
+
+1. ST0(스펙 확정) — 사용자 확인 네 가지, 미확인 선행 채우기, World 쪽 선행 셋의 담당과 순서.
+2. ST1 + ST3(빌드·정책과 Strata 뼈대) — 폴더가 실제로 생기고 빈 셸이 뜬다.
+3. ST2(도구 부품 분리) — UI 세션의 단계 경계에 맞춘다. 조율이 빠르면 2번보다 먼저 한다.
+4. ST4a·ST4b(편집 기반 스펙과 값 변경 Transaction) — 화면 선행이 없어 다른 세션을 기다리지 않는다.
+5. ST5a·ST5b(배치 저장, 로그 패널), ST8a·ST8c(Asset Browser 탐색·임포트) — 선행이 끝난 화면부터.
+6. 나머지는 8.6절의 막힘이 풀리는 순서대로다. World 쪽 선행 셋이 풀리면 ST4c–e → ST9a, 편집 메타데이터가 생기면 ST6, 렌더 세션의 장면 그리기가 나오면 ST9b·c 순이다.

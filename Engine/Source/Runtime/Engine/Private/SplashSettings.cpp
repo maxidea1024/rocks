@@ -37,14 +37,14 @@ constinit BootCVar<String> SplashGameCopyrightVar =
     cvar::Boot("ui.splash.game.copyright", "")
         .Help("Copyright text of the game splash. Empty hides it.");
 
-constinit BootCVar<String> SplashStudioImageVar =
-    cvar::Boot("ui.splash.studio.image", "")
-        .Help("Rocks Studio splash image path. Empty searches Content/Splash of the project and "
+constinit BootCVar<String> SplashStrataImageVar =
+    cvar::Boot("ui.splash.strata.image", "")
+        .Help("Rocks Strata splash image path. Empty searches Content/Splash of the project and "
               "then of the engine.");
 
-constinit BootCVar<String> SplashStudioCopyrightVar =
-    cvar::Boot("ui.splash.studio.copyright", "")
-        .Help("Copyright text of the Rocks Studio splash. Empty hides it.");
+constinit BootCVar<String> SplashStrataCopyrightVar =
+    cvar::Boot("ui.splash.strata.copyright", "")
+        .Help("Copyright text of the Rocks Strata splash. Empty hides it.");
 
 constinit BootCVar<float> SplashMinimumSecondsVar =
     cvar::Boot("ui.splash.min_seconds", 2.0f)
@@ -59,7 +59,7 @@ Result<void> RegisterSplashSettings(config::ConfigContext& context) noexcept {
     return context.Register(
         SplashEnabledVar, SplashGameImageVar, SplashGameShowTitleVar, SplashGameTitleVar,
         SplashGameShowProgressTextVar, SplashGameShowProgressBarVar, SplashGameCopyrightVar,
-        SplashStudioImageVar, SplashStudioCopyrightVar, SplashMinimumSecondsVar);
+        SplashStrataImageVar, SplashStrataCopyrightVar, SplashMinimumSecondsVar);
 }
 
 SplashSettingValues ReadSplashSettings() noexcept {
@@ -72,8 +72,8 @@ SplashSettingValues ReadSplashSettings() noexcept {
     values.gameShowProgressText = SplashGameShowProgressTextVar.Get();
     values.gameShowProgressBar = SplashGameShowProgressBarVar.Get();
     values.gameCopyright = SplashGameCopyrightVar.Get();
-    values.studioImage = SplashStudioImageVar.Get();
-    values.studioCopyright = SplashStudioCopyrightVar.Get();
+    values.strataImage = SplashStrataImageVar.Get();
+    values.strataCopyright = SplashStrataCopyrightVar.Get();
     values.minimumSeconds = SplashMinimumSecondsVar.Get();
     return values;
 }

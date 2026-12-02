@@ -167,7 +167,7 @@ Result<void> ContentBase(String& out, StringView directory, StringView name) noe
 } // namespace
 
 StringView SplashImageName(SplashKind kind) noexcept {
-    return kind == SplashKind::Studio ? StringView("StudioSplash") : StringView("Splash");
+    return kind == SplashKind::Strata ? StringView("StrataSplash") : StringView("Splash");
 }
 
 Result<SplashImagePaths> ResolveSplashImage(Allocator& allocator, platform::FileSystem& files,

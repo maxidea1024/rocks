@@ -20,9 +20,9 @@
 | `ui.splash.game.show_progress_text` | bool | false | 게임 진행 문구 칸(6.3절) |
 | `ui.splash.game.show_progress_bar` | bool | true | 게임 진행 막대 |
 | `ui.splash.game.copyright` | String | "" | 게임 저작권 칸 글자. 비면 숨김 |
-| `ui.splash.studio.image` | String | "" | Studio 이미지 경로 |
-| `ui.splash.studio.copyright` | String | "" | Studio 저작권 칸 글자 |
-| `ui.splash.min_seconds` | float, 0–10 | 2.0 | 최소 표시 시간(초, 9.7절). 0이면 기다리지 않는다. 게임·Studio 공통 |
+| `ui.splash.strata.image` | String | "" | Strata 이미지 경로 |
+| `ui.splash.strata.copyright` | String | "" | Strata 저작권 칸 글자 |
+| `ui.splash.min_seconds` | float, 0–10 | 2.0 | 최소 표시 시간(초, 9.7절). 0이면 기다리지 않는다. 게임·Strata 공통 |
 
 ```json5
 // <Project>/Config/Engine.json
@@ -34,7 +34,7 @@
 
 - 호스트가 부트에서 `ReadSplashSettings()`로 읽어 `SplashShowDesc`에 복사해 넘긴다. `SplashScreen` 모듈은 Config를 모른다.
 - 부팅 값이므로 `CompleteStartup` 뒤 값이 고정되고 실행 중 바꿔도 반영하지 않는다.
-- Studio 칸 표시는 6.3절로 고정한다(엔진 도구의 일관성). `ui.splash.enabled`는 둘 다에 적용한다.
+- Strata 칸 표시는 6.3절로 고정한다(엔진 도구의 일관성). `ui.splash.enabled`는 둘 다에 적용한다.
 - 사용자 층이 없는 봉인 모드(Sandbox)는 명령줄로만 끈다.
 
 ### 10.2 명령줄
