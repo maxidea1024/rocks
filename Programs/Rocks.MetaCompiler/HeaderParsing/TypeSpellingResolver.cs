@@ -15,7 +15,7 @@ namespace Rocks.MetaCompiler;
 internal sealed class TypeSpellingResolver(IReadOnlySet<string> knownTypes, IReadOnlySet<string> knownTemplates, CoreKeywordTable.DataModel dataModel,
     IReadOnlyDictionary<string, string>? usingDeclarations = null)
 {
-    // namespace 범위 using 선언(그 namespace 안 한정 이름 → 대상 철자 — 5절). 대상은 전역부터, 없으면 선언한 namespace 사슬에서 찾는다.
+    // namespace 범위 using 선언(그 namespace 안 한정 이름 → 대상 철자 — 5절). 대상은 C++처럼 선언한 namespace부터 바깥으로, 마지막에 전역에서 찾는다.
     private readonly IReadOnlyDictionary<string, string> usings = usingDeclarations ?? new Dictionary<string, string>(StringComparer.Ordinal);
 
     private static readonly HashSet<string> BuiltinWords = new(StringComparer.Ordinal)
@@ -251,11 +251,13 @@ internal sealed class TypeSpellingResolver(IReadOnlySet<string> knownTypes, IRea
             // using X::Y; 가 이 범위에 Y를 더한다(C++ 이름 찾기 — 같은 범위에서 멈춘다).
             if (depth < MaxUsingDepth && usings.TryGetValue(candidate, out string? target))
             {
-                List<string> targetScopes = [""];
+                List<string> targetScopes = [];
                 for (string prefix = scope; prefix.Length != 0; prefix = prefix.Contains("::", StringComparison.Ordinal) ? prefix[..prefix.LastIndexOf("::", StringComparison.Ordinal)] : "")
                 {
                     targetScopes.Add(prefix);
                 }
+
+                targetScopes.Add("");
 
                 if (Lookup(target, targetScopes, template, depth + 1) is string resolved)
                 {

@@ -2030,7 +2030,7 @@ internal static partial class CppEmitter
     // 리플렉션 enum의 GeneratedType 특수화다: Id, Schema(EnumSchema), constexpr IsDeclared(쓰기·복원 검증),
     // Register. C++ underlying이 스키마와 같은지 컴파일 시 확인한다.
     // Binds 미러 enum(CurveData CV9 — Core enum)은 실제 enum(NativeName)의 특수화를 내고 열거자 이름·값을 실제 enum과
-    // 대조한다(미러가 나열한 열거자만 선언 값이다 — 실제 enum의 다른 열거자는 저장·쓰기에서 거부된다). 스키마 이름은
+    // 대조한다(미러와 실제 enum은 1:1 — 아래 switch 검사, RMC2401). 스키마 이름은
     // 미러 이름이다. 헤더에는 Id·IsDeclared(둘 다 constexpr로 쓰인다)와 선언만 두고, Schema·Register와 정적 검사는 생성 소스에 둔다.
     private static void EmitEnum(ClassModel type, string module, Action<string> Line, Action<string> Body)
     {
@@ -2049,6 +2049,7 @@ internal static partial class CppEmitter
         // Binds enum 미러는 실제 enum과 1:1이다(RMC2401 — Docs/Design/ReflectionHeaderParser.ko.md HPD14). 실제 enum 값을 미러 값마다 case 하나로 switch하고
         // default를 두지 않는다: 미러에 없는 실제 열거자는 -Wswitch(빌드는 경고를 오류로 본다), 실제 enum에 없는 이름은 컴파일 오류다. 값이 같은 열거자
         // 별칭은 첫 이름만 case로 쓴다(중복 case가 되지 않게). 조건이 상수인 switch에는 clang이 -Wswitch를 내지 않으므로 lambda 매개변수로 switch한다.
+        // 빌드 컴파일러는 clang·clang-cl이다(-Wswitch 기본 켜짐, 경고를 오류로). MSVC cl.exe는 빌드 대상이 아니다(C4062는 /W4에서도 꺼져 있다).
         if (type.Binds.Length != 0 && type.Enumerators.Count != 0)
         {
             string cases = string.Concat(type.Enumerators.DistinctBy(value => value.Value).Select(value => $"case {native}::{value.Name}: "));
