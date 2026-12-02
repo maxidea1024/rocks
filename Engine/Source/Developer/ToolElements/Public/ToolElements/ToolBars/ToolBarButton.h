@@ -47,11 +47,12 @@ public:
     bool IsToggle() const noexcept;
     // 토글 체크 상태다(마지막 속성 갱신 값 — 토글이 아니면 false).
     bool IsChecked() const noexcept;
-    // 툴팁 글자를 만든다(설명 + 명령이면 " (단축키)").
+    // 툴팁 글자를 만든다(블록 툴팁 + 명령이면 " (단축키)").
     Result<void> BuildToolTipText(String& out) const noexcept;
 
     AccessibleState GetAccessibleState() const noexcept override;
     StringView DefaultAccessibleText() const noexcept override;
+    ColorRef GetForegroundColor() const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 protected:

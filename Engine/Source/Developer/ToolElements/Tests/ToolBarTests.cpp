@@ -2,7 +2,10 @@
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Tests/BasicsBench.h>
 
 // 툴바 시험이다(Docs/Design/UiToolkit 32.4절 — UE FToolBarBuilder·SToolBarButtonBlock): 블록 구성과
@@ -71,19 +74,21 @@ struct ToolBarFixture {
 
 } // namespace
 
-TEST(ToolElements_ToolBarBuilderMergesSeparatorsAndKeepsTrailingOne) {
+TEST(ToolElements_ToolBarBuilderAppliesSectionsLikeUnreal) {
     ToolBarFixture fixture;
     REQUIRE(fixture.MakeCommands());
     ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
                            ToolBarKind::Slim);
-    builder.AddSeparator();
+    // 첫 묶음 구분선은 앞 블록이 없어 넣지 않는다(UE ApplySectionBeginning).
+    builder.BeginSection("File");
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
-    builder.AddSeparator();
     builder.BeginSection("Edit");
     builder.AddCommand(GridId);
     // 라벨도 아이콘도 없는 버튼은 로그와 함께 빠진다.
     builder.AddButton({}, {}, {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+    // 명시한 구분선은 늘 들어가고, 빈 묶음은 아무것도 남기지 않는다.
     builder.AddSeparator();
+    builder.BeginSection("Empty");
     auto made = builder.MakeToolBar();
     REQUIRE(made);
     const ToolBar& toolbar = *made.Value();
@@ -93,6 +98,16 @@ TEST(ToolElements_ToolBarBuilderMergesSeparatorsAndKeepsTrailingOne) {
     CHECK(toolbar.BlockAt(2)->kind == ToolBarBlockKind::Toggle);
     CHECK(toolbar.BlockAt(3)->kind == ToolBarBlockKind::Separator);
     CHECK(toolbar.GetAccessibleRole() == AccessibleRole::Toolbar);
+
+    // 맨 앞 명시 구분선도 남는다(UE와 같다).
+    ToolBarBuilder leading(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    leading.AddSeparator();
+    leading.AddCommand(SaveId);
+    auto leadingMade = leading.MakeToolBar();
+    REQUIRE(leadingMade);
+    REQUIRE(leadingMade.Value()->BlockCount() == 2);
+    CHECK(leadingMade.Value()->BlockAt(0)->kind == ToolBarBlockKind::Separator);
 
     // 정의에 없는 명령은 첫 실패로 남는다.
     ToolBarBuilder missing(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
@@ -251,6 +266,216 @@ TEST(ToolElements_ToolBarArrowKeysMoveBetweenBlocks) {
     CHECK(app.GetFocus(0).Get() == save);
     // 아이콘만 보여도 접근 이름은 명령 이름이다.
     CHECK(save->DefaultAccessibleText() == "Save");
+}
+
+TEST(ToolElements_ToolBarLabelVisibilityAndIconPadding) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    const auto saveWidth = [&fixture](Optional<bool> labels, const ToolBarStyle& style) noexcept {
+        ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                               ToolBarKind::Slim, style);
+        builder.SetLabelVisibility(labels);
+        builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+        auto made = builder.MakeToolBar();
+        if (!made || !fixture.bench.Make(made.Value())) {
+            return -1.0f;
+        }
+
+        fixture.toolbar = made.Value();
+        return fixture.Button(0)->GetDesiredSize().x;
+    };
+    const ToolBarStyle slim = DefaultSlimToolBarStyle();
+    ToolBarStyle hidden = slim;
+    hidden.showLabels = false;
+    ToolBarStyle padded = slim;
+    padded.iconPadding = {5.0f, 0.0f, 5.0f, 0.0f};
+    const float shown = saveWidth({}, slim);
+    const float overrideHidden = saveWidth(false, slim);
+    const float styleHidden = saveWidth({}, hidden);
+    const float overrideShown = saveWidth(true, hidden);
+    const float withPadding = saveWidth(false, padded);
+    REQUIRE(shown > 0 && overrideHidden > 0);
+    // 덮어쓰기 > 스타일 showLabels > 보임(32.4절).
+    CHECK(shown > overrideHidden);
+    CHECK(styleHidden == overrideHidden);
+    CHECK(overrideShown == shown);
+    // 글자가 안 보이면 iconPadding이 그대로 더해진다.
+    CHECK(withPadding == overrideHidden + 10.0f);
+}
+
+TEST(ToolElements_ToolBarOverflowMenuMapsBlockKinds) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    int widgets = 0;
+    bool playing = false;
+    // Normal(아이콘 40)이라 100 폭에서 첫 블록 뒤는 잘린다.
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Normal);
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddToggle(
+        "Play", icons::Search,
+        Delegate<bool()>::CreateLambda([&playing]() noexcept { return playing; }),
+        Delegate<void(bool)>::CreateLambda([&playing](bool value) noexcept { playing = value; }));
+    builder.AddComboButton("Options", icons::Ellipsis,
+                           MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+                               menu.AddEntry("Inner", {});
+                               return Result<void>::Success();
+                           }));
+    builder.AddWidget("Search",
+                      ToolBarWidgetFactory::CreateLambda(
+                          [&widgets](Allocator& allocator) noexcept -> Result<SharedPtr<Element>> {
+                              ++widgets;
+                              auto box = SharedPtr<Frame>::TryMake(allocator, allocator);
+                              if (!box) {
+                                  return Result<SharedPtr<Element>>::Failure(box.Error());
+                              }
+
+                              box.Value()->SetDesiredSize({60.0f, 20.0f});
+                              return Result<SharedPtr<Element>>::Success(box.Value());
+                          }));
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    REQUIRE(fixture.bench.Frame());
+    ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(!toolbar.IsBlockClipped(0) && toolbar.IsBlockClipped(1));
+    CHECK(widgets == 1);
+    ToolBarComboButton* overflow = toolbar.OverflowButton();
+    REQUIRE(overflow && fixture.Click(*overflow));
+    REQUIRE(fixture.bench.Frame());
+    auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
+    REQUIRE(panel);
+    // 명령 → 명령 항목, 토글 → 체크 항목, 콤보 → 하위 메뉴, 위젯 → 위젯 항목(factory 두 번째 호출).
+    REQUIRE(panel->ChildCount() == 4);
+    auto* save = panel->FindRow(panel->ChildAt(0));
+    auto* play = panel->FindRow(panel->ChildAt(1));
+    auto* options = panel->FindRow(panel->ChildAt(2));
+    REQUIRE(save && play && options);
+    CHECK(save->LabelText() == "Save" && !save->HasSubMenu());
+    CHECK(save->GetAccessibleRole() == AccessibleRole::MenuItem);
+    CHECK(play->LabelText() == "Play" && play->GetAccessibleState().checked);
+    CHECK(options->HasSubMenu());
+    CHECK(panel->FindRow(panel->ChildAt(3)) == nullptr);
+    CHECK(widgets == 2);
+}
+
+TEST(ToolElements_ToolBarClosesClippedMenus) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddComboButton("Options", icons::Ellipsis,
+                           MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
+                               menu.AddEntry("Inner", {});
+                               return Result<void>::Success();
+                           }),
+                           "Toolbar options");
+    auto made = builder.MakeToolBar();
+    auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
+    REQUIRE(made && box);
+    fixture.toolbar = made.Value();
+    REQUIRE(box.Value()->SetWidthOverride(100.0f));
+    // 시험대 Overlay가 폭 상자를 늘리지 않게 왼쪽에 둔다.
+    REQUIRE(box.Value()->SetSlotPlacement({.horizontal = StackAlignment::Start}));
+    REQUIRE(box.Value()->TryAddChild(fixture.toolbar));
+    REQUIRE(fixture.bench.Make(box.Value()));
+    REQUIRE(fixture.bench.Frame());
+    ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(!toolbar.IsOverflowing());
+    auto* options = ElementCast<ToolBarComboButton>(toolbar.BlockElement(1));
+    REQUIRE(options && fixture.Click(*options));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(options->IsOpen());
+    CHECK(options->GetAccessibleState().expanded && *options->GetAccessibleState().expanded);
+
+    // 열린 콤보가 잘리면 다음 프레임 정리가 메뉴를 닫는다.
+    REQUIRE(box.Value()->SetWidthOverride(40.0f));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(toolbar.IsBlockClipped(1));
+    REQUIRE(fixture.bench.Frame());
+    CHECK(!options->IsOpen());
+
+    // 넘침 메뉴를 연 채 넓히면 넘침 버튼이 사라지며 메뉴도 닫힌다.
+    ToolBarComboButton* overflow = toolbar.OverflowButton();
+    REQUIRE(overflow && fixture.Click(*overflow));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(overflow->IsOpen());
+    REQUIRE(box.Value()->SetWidthOverride(100.0f));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(!toolbar.IsOverflowing());
+    REQUIRE(fixture.bench.Frame());
+    CHECK(!overflow->IsOpen());
+}
+
+TEST(ToolElements_ToolBarLeavesArrowKeysToWidgetBlocks) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    SharedPtr<Button> inner;
+    ToolBarStyle style = DefaultToolBarStyle();
+    style.iconSize = 8;
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Normal, style);
+    builder.SetLabelVisibility(false);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddWidget({},
+                      ToolBarWidgetFactory::CreateLambda(
+                          [&inner](Allocator& allocator) noexcept -> Result<SharedPtr<Element>> {
+                              auto button = SharedPtr<Button>::TryMake(allocator, allocator);
+                              if (!button) {
+                                  return Result<SharedPtr<Element>>::Failure(button.Error());
+                              }
+
+                              button.Value()->SetDesiredSize({20.0f, 20.0f});
+                              if (!inner) {
+                                  inner = button.Value();
+                              }
+
+                              return Result<SharedPtr<Element>>::Success(button.Value());
+                          }),
+                      true);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    REQUIRE(fixture.bench.Frame());
+    REQUIRE(inner && !fixture.toolbar->IsOverflowing());
+    Application& app = fixture.bench.app;
+    // 위젯 칸 안 초점의 ↑는 툴바가 가로채지 않는다(위젯이 받는다 — 위에 갈 곳이 없어 그대로).
+    REQUIRE(app.SetFocus(0, *inner, FocusCause::Navigation));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Up)));
+    CHECK(app.GetFocus(0).Get() == inner.Get());
+}
+
+TEST(ToolElements_ToolBarToggleUsesCheckedForeground) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.AddCommand(GridId, MenuCheckKind::None, icons::Search);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* grid = fixture.Button(0);
+    REQUIRE(grid);
+    const CheckBoxStyle& toggle = DefaultSlimToolBarStyle().toggleButton;
+    CHECK(grid->GetForegroundColor() == toggle.foreground);
+    REQUIRE(fixture.commands->Execute(GridId));
+    REQUIRE(fixture.bench.Frame());
+    CHECK(grid->GetForegroundColor() == toggle.checkedForeground);
+    // 툴팁이 없는 비명령 버튼은 툴팁을 만들지 않는다(UE와 같다).
+    ToolBarBuilder plain(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                         ToolBarKind::Slim);
+    plain.AddButton("Plain", icons::Plus,
+                    {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+    auto plainMade = plain.MakeToolBar();
+    REQUIRE(plainMade);
+    CHECK(!plainMade.Value()->BlockElement(0)->HasToolTip());
 }
 
 } // namespace rocks::ui

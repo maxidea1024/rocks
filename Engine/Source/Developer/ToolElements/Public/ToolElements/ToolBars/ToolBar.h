@@ -19,7 +19,9 @@ class TextShaper;
 // → 체크 항목, 콤보 → 하위 메뉴, 구분선 → 구분선, 위젯 → 위젯 항목(factory의 메뉴용 인스턴스). 블록
 // 칸 여백: 버튼·토글은 buttonPadding 좌우, 콤보는 comboButtonPadding 네 변, 위젯은
 // blockPadding(들여 쓰면 indentedBlockPadding). 키보드: ←·→는 일반 방향 이동, ↑·↓는 이전·다음
-// 블록(UE OnKeyDown — 잘린·숨은·비활성 블록은 건너뛴다). 접근성 역할은 Toolbar다.
+// 블록(UE OnKeyDown — 잘린·숨은·비활성 블록은 건너뛴다). 초점이 버튼·콤보 블록 자신에 있을 때만
+// 받고(위젯 칸 안 입력은 위젯이 받는다), 끝 블록에서는 받지 않아 일반 방향 이동으로 툴바 밖으로
+// 나간다 (UE ToNextFocusedPath). 접근성 역할은 Toolbar다.
 class ROCKS_TOOLELEMENTS_API ToolBar final : public Element {
     ROCKS_UI_ELEMENT(ToolBar, Element)
 
@@ -65,6 +67,9 @@ private:
     Result<SharedPtr<Element>> MakeBlockElement(const SharedPtr<ToolBarBlock>& block,
                                                 bool noIndent) noexcept;
     Result<void> MakeOverflowButton() noexcept;
+    // ClippingRow 정리 콜백이다(다음 프레임): 잘린 콤보 블록의 열린 메뉴와, 사라진 넘침 버튼
+    // (IndexNone)의 열린 넘침 메뉴를 닫는다(32.3절 — 메뉴 막대와 같은 규칙).
+    void CloseClipped(usize index) noexcept;
     // from 블록에서 step 방향으로 초점을 받을 수 있는 다음 블록이다(없으면 IndexNone).
     usize NextFocusableBlock(usize from, int32 step) const noexcept;
 
@@ -77,6 +82,8 @@ private:
     Array<SharedPtr<ToolBarBlock>> blocks_;
     SharedPtr<ClippingRow> row_;
     SharedPtr<ToolBarComboButton> overflow_;
+    // 넘침 칸(구분선 + 넘침 버튼 — wrapButton.includeSeparator면 묶음, 아니면 버튼 자체)이다.
+    SharedPtr<Element> overflowSlot_;
 };
 
 } // namespace rocks::ui

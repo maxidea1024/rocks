@@ -13,16 +13,14 @@ namespace {
 
 // 토글 해제 이미지로 만든 버튼 스타일이다(체크 이미지는 OnPaint가 고른다). 여백은 토글 여백이다.
 ButtonStyle ToggleButtonStyle(const CheckBoxStyle& toggle, const ButtonStyle& button) noexcept {
+    // 여백은 토글 여백 그대로다(UE SCheckBox Padding — 0이어도 대체하지 않고 눌림 이동도 없다).
     ButtonStyle style = button;
     style.normal = toggle.uncheckedImage;
     style.hovered = toggle.uncheckedHoveredImage;
     style.pressed = toggle.uncheckedPressedImage;
     style.disabled = StyleBrush::None();
-    if (!(toggle.padding == Vec4{})) {
-        style.normalPadding = toggle.padding;
-        style.pressedPadding = toggle.padding;
-    }
-
+    style.normalPadding = toggle.padding;
+    style.pressedPadding = toggle.padding;
     return style;
 }
 
@@ -91,7 +89,12 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
             [block]() noexcept { return block->isChecked.Execute(); }));
     }
 
-    // 툴팁은 보일 때 만든다(바인딩이 실행 중에 바뀐다).
+    // 툴팁은 보일 때 만든다(바인딩이 실행 중에 바뀐다). 설명도 명령도 없으면 툴팁이 없다(UE와
+    // 같다).
+    if (block->toolTip.IsEmpty() && !block->command) {
+        return Result<void>::Success();
+    }
+
     return SetToolTipFactory(
         ToolTipFactory::CreateLambda([this]() noexcept { return MakeToolTipElement(); }));
 }
@@ -114,9 +117,8 @@ Result<void> ToolBarButton::BuildToolTipText(String& out) const noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    const StringView description =
-        block_->toolTip.IsEmpty() ? block_->label.View() : block_->toolTip.View();
-    auto appended = out.TryAppend(description);
+    // 설명은 블록 툴팁이다(명령이면 명령 설명 — UE ToolTip 속성, 라벨로 대체하지 않는다).
+    auto appended = out.TryAppend(block_->toolTip.View());
     if (!appended || !block_->command || !commands_) {
         return appended;
     }
@@ -199,12 +201,30 @@ StringView ToolBarButton::DefaultAccessibleText() const noexcept {
     return block_->label.IsEmpty() ? block_->toolTip.View() : block_->label.View();
 }
 
+ColorRef ToolBarButton::GetForegroundColor() const noexcept {
+    if (!IsToggle() || !IsEnabled()) {
+        return Button::GetForegroundColor();
+    }
+
+    // 토글 전경색은 체크 스타일 값이다(UE SCheckBox::OnGetForegroundColor — 체크·해제 × 눌림·올림).
+    if (checked_.Get()) {
+        return IsPressed()       ? toggleStyle_.checkedPressedForeground
+               : IsHighlighted() ? toggleStyle_.checkedHoveredForeground
+                                 : toggleStyle_.checkedForeground;
+    }
+
+    return IsPressed()       ? toggleStyle_.pressedForeground
+           : IsHighlighted() ? toggleStyle_.hoveredForeground
+                             : toggleStyle_.foreground;
+}
+
 Result<void> ToolBarButton::OnPaint(PaintList& list, int32 layer) const noexcept {
-    if (!IsToggle() || !checked_.Get() || !IsEnabled() || list.IsDisabled()) {
+    if (!IsToggle() || !checked_.Get()) {
         return Button::OnPaint(list, layer);
     }
 
-    // 체크된 토글: 눌림 > 올림 > 보통 체크 이미지(UE SCheckBox::OnGetCheckImage).
+    // 체크된 토글: 눌림 > 올림 > 보통 체크 이미지(UE SCheckBox::OnGetCheckImage — 비활성이어도 체크
+    // 이미지를 쓰고 비활성 효과는 PaintList가 덧씌운다).
     const StyleBrush& brush = IsPressed()       ? toggleStyle_.checkedPressedImage
                               : IsHighlighted() ? toggleStyle_.checkedHoveredImage
                                                 : toggleStyle_.checkedImage;

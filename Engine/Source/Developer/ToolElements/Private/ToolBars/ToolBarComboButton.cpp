@@ -86,6 +86,11 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
 
     SetFocusable(args.focusable);
     block_ = Move(args.block);
+    // 설명이 없으면 툴팁이 없다(UE와 같다 — 라벨로 대체하지 않는다).
+    if (block_->toolTip.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
     return SetToolTipFactory(
         ToolTipFactory::CreateLambda([this]() noexcept { return MakeToolTipElement(); }));
 }
@@ -117,9 +122,7 @@ Result<SharedPtr<Element>> ToolBarComboButton::MakeMenu() noexcept {
 }
 
 Result<SharedPtr<Element>> ToolBarComboButton::MakeToolTipElement() noexcept {
-    const StringView text = !block_                     ? StringView{}
-                            : block_->toolTip.IsEmpty() ? block_->label.View()
-                                                        : block_->toolTip.View();
+    const StringView text = block_ ? block_->toolTip.View() : StringView{};
     auto label = MakePlainLabel(allocator_, *shaper_, text, DefaultToolTipStyle().text.font.size);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {

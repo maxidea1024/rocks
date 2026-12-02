@@ -2,7 +2,6 @@
 
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
-#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -28,6 +27,25 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator, TextShaper& 
     }
 
     label.Value()->SetVisibility(showLabel ? Visibility::HitTestInvisible : Visibility::Collapsed);
+    label.Value()->SetColor(style.label.color);
+    // 글자 여백(labelPadding 네 변)은 글자를 감싼 Frame으로 준다(UE STextBlock 슬롯 Padding —
+    // Normal도).
+    auto labelHolder = SharedPtr<Frame>::TryMake(allocator, allocator);
+    if (!labelHolder) {
+        return Result<SharedPtr<Element>>::Failure(labelHolder.Error());
+    }
+
+    auto held = labelHolder.Value()->SetPadding(style.labelPadding);
+    if (held) {
+        held = labelHolder.Value()->TryAddChild(label.Value());
+    }
+
+    if (!held) {
+        return Result<SharedPtr<Element>>::Failure(held.Error());
+    }
+
+    labelHolder.Value()->SetVisibility(showLabel ? Visibility::HitTestInvisible
+                                                 : Visibility::Collapsed);
 
     // 아이콘 칸: 아이콘 Frame을 여백 Frame으로 감싼다(여백 네 변 — UE IconPadding).
     SharedPtr<Element> iconHolder;
@@ -76,7 +94,7 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator, TextShaper& 
 
         StackPanel::SlotArgs slots[2] = {
             {.align = StackAlignment::Center, .content = iconHolder},
-            {.align = StackAlignment::Center, .content = label.Value()}};
+            {.align = StackAlignment::Center, .content = labelHolder.Value()}};
         const usize first = iconHolder ? 0u : 1u;
         auto built = column.Value()->Construct(
             {.slots = Span<const StackPanel::SlotArgs>(slots + first, 2 - first)});
@@ -87,22 +105,18 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator, TextShaper& 
         return Result<SharedPtr<Element>>::Success(column.Value());
     }
 
-    // Slim: 아이콘 · 글자 여백(labelPadding 왼쪽) · 글자.
+    // Slim: 아이콘 · 글자(여백 labelPadding — Slim (4, 0, 0, 0)).
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
-    auto gap = SharedPtr<SizeBox>::TryMake(allocator, allocator);
-    if (!row || !gap || !gap.Value()->SetWidthOverride(style.labelPadding.x) ||
-        !gap.Value()->SetHeightOverride(0)) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+    if (!row) {
+        return Result<SharedPtr<Element>>::Failure(row.Error());
     }
 
-    gap.Value()->SetVisibility(showLabel && iconHolder ? Visibility::HitTestInvisible
-                                                       : Visibility::Collapsed);
-    StackPanel::SlotArgs slots[3] = {{.align = StackAlignment::Center, .content = iconHolder},
-                                     {.align = StackAlignment::Center, .content = gap.Value()},
-                                     {.align = StackAlignment::Center, .content = label.Value()}};
+    StackPanel::SlotArgs slots[2] = {
+        {.align = StackAlignment::Center, .content = iconHolder},
+        {.align = StackAlignment::Center, .content = labelHolder.Value()}};
     const usize first = iconHolder ? 0u : 1u;
     auto built = row.Value()->Construct(
-        {.slots = Span<const StackPanel::SlotArgs>(slots + first, 3 - first)});
+        {.slots = Span<const StackPanel::SlotArgs>(slots + first, 2 - first)});
     if (!built) {
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }

@@ -50,6 +50,26 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
         return;
     }
 
+    // 묶음의 첫 블록이면 앞 블록이 있을 때 묶음 구분선을 먼저 넣는다(UE ApplySectionBeginning).
+    if (sectionPending_) {
+        sectionPending_ = false;
+        if (sectionSeparator_ && !blocks_.IsEmpty()) {
+            auto separator = NewBlock(ToolBarBlockKind::Separator, {}, {}, {});
+            if (!separator) {
+                return;
+            }
+
+            status_ = blocks_.TryPushBack(Move(separator));
+            if (status_) {
+                status_ = noIndent_.TryPushBack(false);
+            }
+
+            if (!status_) {
+                return;
+            }
+        }
+    }
+
     status_ = blocks_.TryPushBack(Move(block));
     if (status_) {
         status_ = noIndent_.TryPushBack(noIndent);
@@ -195,18 +215,14 @@ void ToolBarBuilder::AddSeparator() noexcept {
         return;
     }
 
-    // 맨 앞·이어진 구분선은 넣지 않는다.
-    if (blocks_.IsEmpty() || blocks_[blocks_.Size() - 1]->kind == ToolBarBlockKind::Separator) {
-        return;
-    }
-
+    // 명시한 구분선은 늘 넣는다(UE FToolBarBuilder::AddSeparator).
     Push(NewBlock(ToolBarBlockKind::Separator, {}, {}, {}));
 }
 
 void ToolBarBuilder::BeginSection(StringView, bool separator) noexcept {
-    if (separator) {
-        AddSeparator();
-    }
+    // 구분선은 묶음의 첫 블록이 들어올 때 넣는다(빈 묶음은 아무것도 남기지 않는다).
+    sectionPending_ = true;
+    sectionSeparator_ = separator;
 }
 
 void ToolBarBuilder::SetLabelVisibility(Optional<bool> visible) noexcept {

@@ -1,15 +1,21 @@
 #include "ToolBarContent.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <ToolElements/ToolBars/ToolBarSeparator.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogToolBar{"ToolElements.ToolBar"};
 // 넘침 버튼 접근 이름이다(Docs/Design/UiToolkit 32.4절).
 constexpr StringView OverflowAccessibleName = "More";
 
@@ -58,6 +64,8 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
     }
 
     row_ = row.Value();
+    row_->SetOnClippedCleanup(
+        Delegate<void(usize)>::CreateLambda([this](usize index) noexcept { CloseClipped(index); }));
     for (usize i = 0; i < args.blocks->Size(); ++i) {
         const SharedPtr<ToolBarBlock>& block = (*args.blocks)[i];
         const bool noIndent = args.noIndent && !args.noIndent->IsEmpty() && (*args.noIndent)[i];
@@ -147,10 +155,43 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
             return ElementResult::Failure(widget ? ErrorCode::InvalidArgument : widget.Error());
         }
 
+        // 라벨이 있으면 위젯 왼쪽에 툴바 글자 스타일로 둔다(UE SWidgetBlock 41–80행).
+        SharedPtr<Element> cell = widget.Value();
+        if (!block->label.IsEmpty()) {
+            auto label =
+                MakePlainLabel(allocator_, *shaper_, block->label.View(), style_.label.font.size);
+            auto padded = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+            auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+            if (!label || !padded || !row) {
+                return ElementResult::Failure(ErrorCode::OutOfMemory);
+            }
+
+            label.Value()->SetColor(style_.label.color);
+            label.Value()->SetVisibility(Visibility::HitTestInvisible);
+            auto built = padded.Value()->SetPadding(style_.labelPadding);
+            if (built) {
+                built = padded.Value()->TryAddChild(label.Value());
+            }
+
+            StackPanel::SlotArgs slots[2] = {
+                {.align = StackAlignment::Center, .content = padded.Value()},
+                {.align = StackAlignment::Center, .content = widget.Value()}};
+            if (built) {
+                built =
+                    row.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 2)});
+            }
+
+            if (!built) {
+                return ElementResult::Failure(built.Error());
+            }
+
+            cell = row.Value();
+        }
+
         // 위젯 칸 여백이다(UE SWidgetBlock 106행 — bNoIndent면 BlockPadding, 아니면 Indented).
-        auto made = widget.Value()->SetSlotPlacement(
+        auto made = cell->SetSlotPlacement(
             {.padding = noIndent ? style_.blockPadding : style_.indentedBlockPadding});
-        return made ? ElementResult::Success(widget.Value()) : ElementResult::Failure(made.Error());
+        return made ? ElementResult::Success(cell) : ElementResult::Failure(made.Error());
     }
     }
 
@@ -180,12 +221,19 @@ Result<void> ToolBar::MakeOverflowButton() noexcept {
     }
 
     data.fill = fill.Value();
-    const ComboButtonStyle* comboStyle =
-        style_.wrapButton.comboButton ? &*style_.wrapButton.comboButton : &style_.comboButton;
+    // wrap 콤보가 없으면 콤보 스타일에 툴바 버튼 스타일(바탕 없음·선택 색)을 덮는다(UE
+    // SClippingHorizontalBox 486–493행).
+    ComboButtonStyle comboStyle = style_.comboButton;
+    if (style_.wrapButton.comboButton) {
+        comboStyle = *style_.wrapButton.comboButton;
+    } else {
+        comboStyle.button = style_.button;
+    }
+
     auto made = combo.Value()->Initialize({.block = block.Value(),
                                            .kind = kind_,
                                            .style = &style_,
-                                           .comboStyle = comboStyle,
+                                           .comboStyle = &comboStyle,
                                            .showLabel = false,
                                            .hasDownArrow = style_.wrapButton.hasDownArrow,
                                            .focusable = true,
@@ -196,7 +244,49 @@ Result<void> ToolBar::MakeOverflowButton() noexcept {
     }
 
     overflow_ = combo.Value();
-    return row_->SetOverflowButton(overflow_, style_.wrapButton.padding);
+    overflowSlot_ = overflow_;
+    // 넘침 버튼 앞 구분선이다(UE SClippingHorizontalBox 515–548행 — wrap 값, 없으면 툴바 값).
+    const ToolBarWrapButtonStyle& wrap = style_.wrapButton;
+    if (wrap.includeSeparator) {
+        auto separator = SharedPtr<ToolBarSeparator>::TryMake(allocator_, allocator_);
+        auto group = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+        if (!separator || !group) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto look = separator.Value()->SetLook(
+            wrap.separatorBrush ? *wrap.separatorBrush : style_.separator,
+            wrap.separatorThickness ? *wrap.separatorThickness : style_.separatorThickness,
+            wrap.separatorPadding ? *wrap.separatorPadding : style_.separatorPadding);
+        StackPanel::SlotArgs slots[2] = {{.content = separator.Value()},
+                                         {.align = StackAlignment::Fill, .content = overflow_}};
+        if (look) {
+            look = group.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 2)});
+        }
+
+        if (!look) {
+            return look;
+        }
+
+        overflowSlot_ = group.Value();
+    }
+
+    return row_->SetOverflowButton(overflowSlot_, wrap.padding, overflow_);
+}
+
+void ToolBar::CloseClipped(usize index) noexcept {
+    if (index == IndexNone) {
+        if (overflow_ && overflow_->IsOpen()) {
+            overflow_->Close();
+        }
+
+        return;
+    }
+
+    if (auto* combo = ElementCast<ToolBarComboButton>(BlockElement(index));
+        combo && combo->IsOpen()) {
+        combo->Close();
+    }
 }
 
 ToolBarKind ToolBar::Kind() const noexcept {
@@ -262,13 +352,22 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
                 return Result<void>::Failure(widget.Error());
             }
 
-            menu.AddWidget(block->label.View(), widget.Value());
+            // 메뉴에서는 라벨 없이 넣는다(UE SWidgetBlock — 빈 라벨, 들여쓰기 없음).
+            menu.AddWidget({}, widget.Value());
             break;
         }
         case ToolBarBlockKind::Button:
         case ToolBarBlockKind::Toggle: {
             if (block->command && commands_) {
                 menu.AddCommand(*block->command, *commands_, block->check, block->icon);
+                break;
+            }
+
+            if (block->label.IsEmpty()) {
+                // UE FToolBarButtonBlock::CreateMenuEntry(97–126행)도 라벨 없는 동작은 뺀다.
+                Log::Warning(
+                    LogToolBar,
+                    "Toolbar block {Index} has no label and is left out of the overflow menu", i);
                 break;
             }
 
@@ -335,19 +434,24 @@ bool ToolBar::OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
     }
 
     // ↑·↓는 이전·다음 블록이다(UE SMultiBoxWidget::OnKeyDown, MultiBox.cpp 1887–1900행). 초점이
-    // 블록 안에 있을 때만 받는다(열린 콤보 메뉴 안이면 메뉴가 받는다).
+    // 버튼· 콤보 블록 자신에 있을 때만 받는다 — 위젯 칸 안(검색 제안·숫자 칸)은 그 위젯이 받는다.
+    // 끝 블록이면 받지 않아 일반 방향 이동이 툴바 밖으로 옮긴다(UE ToNextFocusedPath).
     const auto focus = app->GetFocus(user);
     for (usize i = 0; focus && i < blocks_.Size(); ++i) {
         Element* element = BlockElement(i);
-        if (!element || !focus->IsWithin(*element)) {
+        const ToolBarBlockKind kind = blocks_[i]->kind;
+        if (!element || focus.Get() != element ||
+            (kind != ToolBarBlockKind::Button && kind != ToolBarBlockKind::Toggle &&
+             kind != ToolBarBlockKind::ComboButton)) {
             continue;
         }
 
         const usize next = NextFocusableBlock(i, up ? -1 : 1);
-        if (next != IndexNone) {
-            (void)app->SetFocus(user, *BlockElement(next), FocusCause::Navigation);
+        if (next == IndexNone) {
+            break;
         }
 
+        (void)app->SetFocus(user, *BlockElement(next), FocusCause::Navigation);
         return true;
     }
 

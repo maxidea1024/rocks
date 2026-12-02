@@ -1424,10 +1424,6 @@ int VerifyCharts(Application& app, DockManager& area, const ChartsPage& page, Ma
     return paint() ? 0 : FlameMergeFailed;
 }
 
-// 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
-// 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
-// 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
-// 콤보(이름 바꾸기 확인).
 // 툴바 견본 블록 번호다(EditorPartsPage — Save, 구분선, Undo, Redo, 구분선, Grid, Play, Options,
 // 구분선, Search).
 constexpr usize ToolBarSaveBlock = 0;
@@ -1449,6 +1445,9 @@ bool ClickFirstMenuRow(Application& app, const MenuAnchor& anchor) noexcept {
     return row && Click(app, *row);
 }
 
+// 툴바(Docs/Design/UiToolkit 32.5절): 명령 버튼(누름·비활성·툴팁 단축키), 체크 명령 토글(누름·실제
+// 단축키 Ctrl+G로 모양이 따라옴), 콤보 메뉴 항목, 좁은 툴바 넘침 메뉴(항목 실행·넓히면 사라짐),
+// 키보드(↓·↑ 블록 이동·Space 실행·→·← 방향 이동·Slim은 초점 없음).
 int VerifyEditorParts(Allocator& allocator, Application& app, DockManager& area,
                       EditorPartsPage& page, const Geometry& viewport) noexcept {
     if (!page.data || !page.toolbar || !page.slim || !page.narrow || !page.narrowBox ||
@@ -1483,12 +1482,22 @@ int VerifyEditorParts(Allocator& allocator, Application& app, DockManager& area,
         return ToolBarCommandFailed;
     }
 
-    // 259: 체크 명령 토글 → 모양, 단축키(명령 실행) 토글 → 툴바 모양이 따라온다.
+    // 259: 체크 명령 토글 → 모양, 단축키(Ctrl+G — 툴바 범위 명령 목록, 실제 키 경로) 토글 → 툴바
+    // 모양이 따라온다.
     auto* grid = ElementCast<ToolBarButton>(bar.BlockElement(ToolBarGridBlock));
     const Optional<Vec2> gridPoint = Center(grid);
     if (!grid || !gridPoint || !Click(app, *gridPoint) || !paint() || !data.grid ||
-        !grid->IsChecked() || !data.commands->Execute(EditorPartsGridId) || !paint() || data.grid ||
-        grid->IsChecked()) {
+        !grid->IsChecked()) {
+        return ToolBarToggleFailed;
+    }
+
+    if (!app.SetCommands(page.toolbar, data.commands) ||
+        !app.SetFocus(0, *grid, FocusCause::Navigation) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::G)) ||
+        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::G)) ||
+        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)) || !paint() ||
+        data.grid || grid->IsChecked()) {
         return ToolBarToggleFailed;
     }
 
@@ -1537,9 +1546,25 @@ int VerifyEditorParts(Allocator& allocator, Application& app, DockManager& area,
         return ToolBarKeyboardFailed;
     }
 
+    // Space는 초점 버튼을 실행하고(누름 → 뗌), →·←는 일반 방향 이동으로 옆 블록에 간다.
+    const int savesBefore = data.saves;
+    if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Space)) ||
+        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Space)) ||
+        data.saves != savesBefore + 1 ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Right)) ||
+        app.GetFocus(0).Get() != undo ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Left)) ||
+        app.GetFocus(0).Get() != save) {
+        return ToolBarKeyboardFailed;
+    }
+
     return 0;
 }
 
+// 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
+// 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
+// 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
+// 콤보(이름 바꾸기 확인).
 int VerifyEditorBasics(Application& app, DockManager& area, const WidgetsPage& page,
                        OutlinerView* outliner, ManualClock& clock,
                        const Geometry& viewport) noexcept {

@@ -35,9 +35,14 @@ public:
     // 항목을 끝에 더한다(넘침 버튼 앞). TryAddChild도 같다. null이면 InvalidArgument다.
     Result<void> TryAddItem(const SharedPtr<Element>& item) noexcept;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
-    // 넘침 버튼을 정한다(옛 버튼은 뗀다). padding은 버튼 바깥 여백(왼·위·오른·아래 — UE
-    // WrapButtonStyle Padding)이다. null이면 넘침 버튼을 없앤다(잘린 항목은 그냥 숨는다).
-    Result<void> SetOverflowButton(const SharedPtr<Element>& button, Vec4 padding = {}) noexcept;
+    // 넘침 버튼을 정한다(옛 버튼은 뗀다). padding은 UE WrapButtonStyle
+    // Padding(왼·위·오른·아래)이다: 넘침 자리는 버튼 폭 + 왼·오른 여백이고, 버튼은 배정 폭 − 버튼
+    // 폭 − 오른 여백에 줄 높이로 놓이며 음수 여백만 경계를 밖으로 넓힌다(Slim (0, −6, −4, −6) —
+    // 위·아래·오른쪽으로 늘어남). null이면 넘침 버튼을 없앤다(잘린 항목은 그냥 숨는다).
+    // focusTarget은 잘린 항목의 초점을 옮길 요소다(넘침 칸이 구분선 + 버튼 묶음이면 그 버튼 —
+    // 비우면 button 자체).
+    Result<void> SetOverflowButton(const SharedPtr<Element>& button, Vec4 padding = {},
+                                   const SharedPtr<Element>& focusTarget = {}) noexcept;
     bool RemoveChild(Element& child) noexcept override;
 
     usize ItemCount() const noexcept;
@@ -66,6 +71,7 @@ private:
 
     Array<SharedPtr<Element>> active_;
     SharedPtr<Element> overflow_;
+    SharedPtr<Element> overflowFocus_;
     Vec4 overflowPadding_{};
     // 잘린 첫 항목 번호다(없으면 항목 수).
     usize firstClipped_ = 0;

@@ -9,13 +9,18 @@ ToolBarSeparator::ToolBarSeparator(Allocator& allocator) noexcept : Element(allo
 }
 
 Result<void> ToolBarSeparator::SetStyle(const ToolBarStyle& style) noexcept {
-    if (!math::IsFinite(style.separatorThickness) || style.separatorThickness < 0) {
+    return SetLook(style.separator, style.separatorThickness, style.separatorPadding);
+}
+
+Result<void> ToolBarSeparator::SetLook(const StyleBrush& brush, float thickness,
+                                       Vec4 padding) noexcept {
+    if (!math::IsFinite(thickness) || thickness < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    brush_ = style.separator;
-    thickness_ = style.separatorThickness;
-    padding_ = style.separatorPadding;
+    brush_ = brush;
+    thickness_ = thickness;
+    padding_ = padding;
     InvalidateLayout();
     return Result<void>::Success();
 }

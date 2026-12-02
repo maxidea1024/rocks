@@ -45,8 +45,9 @@ Result<void> ClippingRow::TryAddChild(const SharedPtr<Element>& child) noexcept 
     return TryAddItem(child);
 }
 
-Result<void> ClippingRow::SetOverflowButton(const SharedPtr<Element>& button,
-                                            Vec4 padding) noexcept {
+Result<void> ClippingRow::SetOverflowButton(const SharedPtr<Element>& button, Vec4 padding,
+                                            const SharedPtr<Element>& focusTarget) noexcept {
+    overflowFocus_ = focusTarget ? focusTarget : button;
     if (overflow_ == button) {
         overflowPadding_ = padding;
         InvalidateLayout();
@@ -89,6 +90,7 @@ bool ClippingRow::RemoveChild(Element& child) noexcept {
 
     if (isOverflow) {
         overflow_.Reset();
+        overflowFocus_.Reset();
     } else if (index != IndexNone && index < firstClipped_) {
         --firstClipped_;
     }
@@ -191,9 +193,11 @@ Result<void> ClippingRow::Arrange(const Geometry& geometry) noexcept {
 
     const bool needsClip = ExceedsWidth(total, geometry.size.x);
     const float overflowWidth = overflow_ ? overflow_->SlotDesiredSize().x : 0.0f;
-    const float limit =
-        needsClip ? geometry.size.x - overflowWidth - overflowPadding_.x - overflowPadding_.z
-                  : geometry.size.x;
+    // 넘침 버튼 자리는 폭 + 왼·오른 여백이다(UE PaddedWidthOfWrapButton). 버튼이 없으면 남기지
+    // 않는다.
+    const float overflowSpace =
+        overflow_ ? overflowWidth + overflowPadding_.x + overflowPadding_.z : 0.0f;
+    const float limit = needsClip ? geometry.size.x - overflowSpace : geometry.size.x;
 
     float x = 0;
     usize first = count;
@@ -229,11 +233,30 @@ Result<void> ClippingRow::Arrange(const Geometry& geometry) noexcept {
     }
 
     if (overflowing && overflow_) {
-        const float height =
-            math::Max(0.0f, geometry.size.y - overflowPadding_.y - overflowPadding_.w);
-        const float at = geometry.size.x - overflowWidth - overflowPadding_.z;
-        auto placed = overflow_->ArrangeInSlot(GetGeometry().MakeChild(
-            {overflowWidth, height}, {1, 0, 0, 1, at, overflowPadding_.y}, {}, {}));
+        // UE SClippingHorizontalBox 364–398행: 오른쪽 끝(배정 폭 − 폭 − 여백 오른쪽)에 줄 높이로
+        // 두고, 음수 여백만 경계를 밖으로 넓힌다(양수 위·아래 여백은 쓰지 않는다).
+        Vec2 size{overflowWidth, geometry.size.y};
+        Vec2 at{geometry.size.x - overflowWidth - overflowPadding_.z, 0.0f};
+        if (overflowPadding_.x < 0) {
+            size.x -= overflowPadding_.x;
+            at.x -= overflowPadding_.x;
+        }
+
+        if (overflowPadding_.z < 0) {
+            size.x -= overflowPadding_.z;
+        }
+
+        if (overflowPadding_.y < 0) {
+            size.y -= overflowPadding_.y;
+            at.y += overflowPadding_.y;
+        }
+
+        if (overflowPadding_.w < 0) {
+            size.y -= overflowPadding_.w;
+        }
+
+        auto placed = overflow_->ArrangeInSlot(
+            GetGeometry().MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}));
         if (!placed) {
             return placed;
         }
@@ -320,14 +343,14 @@ void ClippingRow::Cleanup() noexcept {
     Application* app = Application::Find(*this);
     for (usize i = firstClipped_; i < count; ++i) {
         onClippedCleanup_.ExecuteIfBound(i);
-        if (!app || !overflow_) {
+        if (!app || !overflowFocus_) {
             continue;
         }
 
         // 잘린 항목이 든 초점은 넘침 버튼으로 옮긴다(넘침 메뉴에서 다시 고른다).
         const auto focus = app->GetFocus(FocusUser);
         if (focus && focus->IsWithin(*ChildAt(i))) {
-            (void)app->SetFocus(FocusUser, overflow_, app->GetFocusCause(FocusUser));
+            (void)app->SetFocus(FocusUser, overflowFocus_, app->GetFocusCause(FocusUser));
         }
     }
 }

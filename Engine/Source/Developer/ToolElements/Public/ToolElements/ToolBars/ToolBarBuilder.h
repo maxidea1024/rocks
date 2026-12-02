@@ -8,11 +8,15 @@ namespace rocks::ui {
 // 툴바를 짓는다(Docs/Design/UiToolkit 32.4절 — UE FToolBarBuilder·FSlimHorizontalToolBarBuilder).
 // 블록을 차례로 더하고 MakeToolBar로 툴바를 만든다. 첫 실패를 보존하고 그 뒤 호출은 아무것도 하지
 // 않는다 — MakeToolBar가 그 오류를 돌려준다. 명령 목록은 툴바가 공유 소유한다(오래 사는 툴바 —
-// MenuBuilder의 빌림과 다르다). shaper는 글자·툴팁을 셰이핑한다.
+// MenuBuilder의 빌림과 다르다). 단 CommandList는 정의(CommandSet)·바인딩(BindingManager)을 빌리므로
+// 그 둘은 툴바보다 오래 살아야 한다(독 트리처럼 툴바를 다른 곳이 쥐면 정의를 그보다 늦게 푼다).
+// shaper는 글자·툴팁을 셰이핑한다.
 //
-// 구분선: 이어진 구분선은 하나로 합치고 맨 앞 구분선은 넣지 않는다. 맨 끝 구분선은 지우지 않는다
-// (UE와 같다 — MenuBuilder는 지운다). BeginSection(separator = true)은 앞 블록이 있으면 구분선을
-// 둔다. 명령도 라벨도 아이콘도 없는 버튼은 원인 로그와 함께 뺀다(UE는 조용히 빠뜨림 — 97–126행).
+// 구분선(UE FToolBarBuilder와 같다): AddSeparator는 늘 넣는다(맨 앞·이어진 구분선도). BeginSection
+// (separator = true)의 구분선은 그 묶음의 첫 블록이 들어올 때 앞 블록이 있으면 넣는다 — 빈 묶음은
+// 아무것도 남기지 않는다(ApplySectionBeginning). 맨 끝 구분선은 지우지 않는다(MenuBuilder는
+// 지운다). 라벨도 아이콘도 없는 버튼은 툴바에 둘 수 없어 원인 로그와 함께 뺀다(아이콘만 있는 버튼은
+// 된다 — 넘침 메뉴에서는 라벨 없는 비명령 버튼을 로그와 함께 뺀다, UE CreateMenuEntry 97–126행).
 //
 // 사용 예:
 //   ToolBarBuilder bar(allocator, shaper, commands, ToolBarKind::Normal);
@@ -67,6 +71,9 @@ private:
     Optional<bool> labelVisibility_{};
     Array<SharedPtr<ToolBarBlock>> blocks_;
     Array<bool> noIndent_;
+    // BeginSection 뒤 첫 블록 앞에 구분선을 넣을지다(UE bSectionNeedsToBeApplied).
+    bool sectionPending_ = false;
+    bool sectionSeparator_ = false;
     Result<void> status_ = Result<void>::Success();
 };
 

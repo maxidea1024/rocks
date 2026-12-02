@@ -17,6 +17,9 @@ public:
 
     // 두께가 음수·비유한이면 InvalidArgument다.
     Result<void> SetStyle(const ToolBarStyle& style) noexcept;
+    // brush·두께·여백을 직접 준다(넘침 버튼 앞 구분선 — wrapButton 값, 없으면 툴바 값). 두께가
+    // 음수·비유한이면 InvalidArgument다.
+    Result<void> SetLook(const StyleBrush& brush, float thickness, Vec4 padding) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;

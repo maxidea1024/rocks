@@ -33,7 +33,7 @@
 
 - `ToolBarBuilder(Allocator&, SharedPtr<TextShaper>, SharedPtr<const CommandList>, ToolBarKind, Optional<ToolBarStyle>)`(글자·툴팁 셰이핑에 shaper)(오래 사는 툴바라 명령 목록을 공유 소유 — MenuBuilder의 raw 포인터와 다름): `AddCommand(id, MenuCheckKind check = None, VectorImageKey icon = {}, StringView labelOverride = {})`, `AddButton(label, icon, MenuAction, toolTip)`, `AddToggle(label, icon, isChecked getter, onChanged, toolTip)`, `AddComboButton(label, icon, MenuFill, toolTip)`, `AddWidget(label, WidgetFactory, noIndent = false)`(factory는 툴바용·넘침 메뉴용으로 두 번 부른다 — 한 요소는 두 부모에 붙지 않는다; UE는 같은 인스턴스를 메뉴에 옮긴다), `AddSeparator()`, `BeginSection(name, separator = true)`(UE BeginSection — 묶음 앞 구분선, 연속 구분선 하나로; 맨 끝 구분선은 툴바에서 지우지 않는다 — MenuBuilder는 지움, 차이 기록), `SetLabelVisibility(Optional<bool>)`, `MakeToolBar()`. 첫 실패를 보존한다. 명령도 라벨도 없는 버튼은 원인 로그와 함께 빼고(UE는 조용히 빠뜨림 — 97–126행), 넘침 메뉴에서도 같은 규칙.
 - 글자 보이기(UE 178–191·254–276행): 덮어쓰기 → 스타일 `showLabels`가 거짓이면 숨김 → 그 밖에는 보임, 빈 글자는 늘 숨김. 아이콘 여백(Normal만 — 330–348행): 글자가 보이면 `IconPaddingWithVisibleLabel`, 아니면 `IconPadding`, 글자가 비면 아래를 위와 같게(두 스타일 모두 값 0이라 지금은 효과 없음 — 시험은 값을 바꿔 본다).
-- 블록 자료는 `ToolBarBlock`(종류·라벨·툴팁·아이콘·명령 id·체크 종류·실행·활성·체크·보이기 delegate·토글 알림·콤보 채우기·위젯 factory)을 툴바가 공유 소유하고, 툴바 버튼과 넘침 메뉴 항목이 같은 블록을 부른다. 토글은 `ToolBarButton`이 맡는다(Button 파생 — 해제 이미지로 버튼 스타일을 만들고 체크면 체크 이미지로 그린다, 활성·보이기·체크는 블록 delegate 묶음). 넘침 버튼도 `ToolBarComboButton`이다(펼침 아이콘 16, 글자 없음, 접근 이름 "More", 콤보 스타일은 wrapButton.comboButton 없으면 툴바 콤보).
+- 블록 자료는 `ToolBarBlock`(종류·라벨·툴팁·아이콘·명령 id·체크 종류·실행·활성·체크·보이기 delegate·토글 알림·콤보 채우기·위젯 factory)을 툴바가 공유 소유하고, 툴바 버튼과 넘침 메뉴 항목이 같은 블록을 부른다. 토글은 `ToolBarButton`이 맡는다(Button 파생 — 해제 이미지로 버튼 스타일을 만들고 체크면 체크 이미지로 그린다, 활성·보이기·체크는 블록 delegate 묶음). 넘침 버튼도 `ToolBarComboButton`이다(펼침 아이콘 16, 글자 없음, 접근 이름 "More", 콤보 스타일은 wrapButton.comboButton, 없으면 툴바 콤보에 툴바 버튼 스타일을 덮은 것 — UE SClippingHorizontalBox 486–493행).
 - 버튼 내용: Normal은 세로(아이콘 40 · 그 아래 가운데 글자), Slim은 가로(아이콘 20 · 글자 여백 (4, 0, 0, 0)). 칸 여백: 버튼·토글은 `ButtonPadding`(UE 508행 — 블록 묶음(BeginBlockGroup) 안이면 좌우를 자른다: MultiBoxDefs.h 176–202, MultiBox.cpp 1365–1415행), 콤보는 `ComboButtonPadding` 네 변(378행), 위젯 칸은 블록 여백(SWidgetBlock 106행). 콤보 아래 화살표는 `DefaultSimpleComboButtonStyle`·ActionButton 방식을 재사용한다.
 - 초점·키보드: Normal 버튼은 초점을 받고 Slim은 받지 않는다(UE 값 — 공개 FToolBarBuilder true, Slim 등 protected 생성자 false, MultiBoxBuilder.h 559–567·773–781행; 넘침 버튼은 늘 받는다). ←·→는 일반 방향 navigation(Rocks NavigationConfig — UE와 같음), ↑·↓는 이전·다음 블록(UE SMultiBoxWidget::OnKeyDown, MultiBox.cpp 1887–1900행). 잘린 블록은 건너뛴다.
 - 접근성: `AccessibleRole`에 Toolbar·MenuItem을 더한다. 툴바는 Toolbar, 아이콘만 보이는 버튼도 이름은 라벨, 토글은 `checked`, 콤보·넘침 버튼은 `expanded`, 넘침 버튼 이름은 "More" (툴팁 "Click to expand toolbar").
@@ -51,3 +51,22 @@
 - `MenuBuilder::AddCommand`는 `AddCommand(id, commands, check, icon)` 하나다(정의·바인딩은 `commands.Definitions()`·`Bindings()` — UW4d1a에서 옛 서명을 지우고 UiDemo `MainMenu`를 옮김).
 - 순서: UW4d1a 기반(속성 묶음·명령 변환·접근자·접근성 역할·아이콘 키·스타일) → d1b ClippingRow·MenuBar 이전 → d1c ToolBar·빌더·블록 → d1d 넘침 메뉴·MenuBuilder AddWidget → d1e 갤러리 Editor Parts 탭·self-test. ToolElements 이동(rocks-e8)이 끝난 뒤 d1c를 시작한다(d1a·d1b는 UiCore·UiFramework라 이동 대상 밖 — 이동 push 뒤에 시작). 단계마다 빌드·시험, 리뷰어 한 명은 UW4d1 끝에.
 - 사람 확인(끝에 모아서): 툴바 모양(Normal·Slim), 선택 색, 넘침 메뉴, 키보드 이동.
+
+### 32.7 UW4d1 리뷰 반영(2026-12-02)
+
+리뷰어 한 명의 지적 15건을 반영했다.
+1. 툴바도 ClippingRow 정리 콜백을 단다 — 잘린 콤보 블록의 열린 메뉴, 사라진 넘침 버튼의 넘침 메뉴를 다음 프레임에 닫는다.
+2. ↑·↓는 초점이 버튼·콤보 블록 자신에 있을 때만 미리보기에서 받는다(위젯 칸 안 입력은 위젯이 받는다). 끝 블록에서는 받지 않아 일반 방향 이동이 툴바 밖으로 옮긴다(UE ToNextFocusedPath).
+3. 체크된 토글은 비활성이어도 체크 이미지로 그리고 비활성 효과만 덧씌운다(UE SCheckBox).
+4. 넘침 버튼 앞 구분선(wrapButton.includeSeparator·brush·두께·여백, 없으면 툴바 값)을 넣는다 — 넘침 칸은 [구분선][넘침 버튼] 묶음이고 초점 정리는 그 안 버튼으로 간다(`SetOverflowButton(slot, padding, focusTarget)`).
+5. Normal 넘침 버튼 콤보 스타일은 툴바 버튼 스타일을 덮는다.
+6. 툴바는 라벨이나 아이콘이 있으면 버튼을 둔다(아이콘만 가능). 넘침 메뉴에서는 라벨 없는 비명령 버튼을 Warning 로그와 함께 뺀다(UE CreateMenuEntry).
+7. 시험 보강: 넘침 메뉴 항목 종류(명령·체크·하위 메뉴·위젯, factory 두 번), 글자 보이기 셋·아이콘 여백, 콤보 expanded·정리 콜백, 위젯 칸 방향키, 토글 체크 전경색, 툴팁 없는 버튼. self-test 259는 실제 Ctrl+G(툴바 범위 명령 목록), 262는 Space·→·←를 더했다.
+8. 넘침 버튼 배치는 UE 식이다(자리 = 폭 + 왼·오른 여백, 오른쪽 끝, 음수 여백만 경계를 넓힘, 버튼이 없으면 자리를 남기지 않음). 차이: UE는 버튼이 배정 폭보다 넓으면 넘침 버튼을 두지 않는데 Rocks는 둔다(그 폭의 툴바는 쓸 수 없다 — 필요해지면 맞춘다).
+9. 묶음 구분선은 첫 블록이 들어올 때 넣는다(빈 묶음은 남기지 않는다). 명시한 구분선은 맨 앞·이어진 것도 그대로 둔다(UE와 같다).
+10. 토글 여백은 토글 스타일 값 그대로(0이어도 대체하지 않음, 눌림 이동 없음 — UE와 같다), 전경색은 체크 스타일 값(체크·해제 × 눌림·올림).
+11. 위젯 칸 라벨은 툴바에서 위젯 왼쪽(글자 스타일·labelPadding), 넘침 메뉴에서는 라벨 없이 넣는다(UE SWidgetBlock).
+12. 버튼 글자 여백은 labelPadding 네 변(Normal·Slim), 글자 색은 label.color다. 툴팁은 블록 툴팁만 쓰고(라벨로 대체하지 않음) 설명도 명령도 없으면 툴팁이 없다. 차이: 글자 글꼴은 크기만 쓴다(일반 라벨 — 두 UE 스타일 모두 Regular라 같다), 아이콘 없는 버튼에 UE 일반 아이콘(`MultiBox.GenericToolBarIcon` — EditToolbar)을 대신 그리지 않는다(Rocks 아이콘이 없다 — 아이콘 칸 없이 둔다).
+13. `MenuRow`·`MenuBarButton`의 접근 역할은 MenuItem이고, 체크 항목은 checked 상태를 알린다.
+14. 수명 계약: 툴바는 명령 목록을 공유 소유하지만 CommandList가 정의·바인딩을 빌리므로 그 둘은 툴바보다 오래 살아야 한다(빌더 주석·견본 페이지에 적음).
+15. self-test 주석 자리를 바로잡고 VerifyEditorParts 설명을 달았다.
