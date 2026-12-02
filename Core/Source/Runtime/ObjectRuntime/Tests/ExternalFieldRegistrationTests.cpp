@@ -174,7 +174,8 @@ TEST(ExternalField_RegistersAndBindsDispatch) {
         CHECK(bound->decode != nullptr);
         CHECK(bound->path == nullptr);
 
-        // 본체는 XF3 — 지금은 Unsupported다(조용히 성공하지 않는다).
+        // dispatcher는 host 연산을 부른다(이 host의 load는 상자를 그대로 두어 기본값 0을 읽는다 —
+        // 값 흐름은 ExternalFieldAccessTests).
         ObjectRegistry objects(allocator, types, {0x584631, 1});
         const ObjectAccessContext access = objects.OwnerAccess();
         {
@@ -182,10 +183,11 @@ TEST(ExternalField_RegistersAndBindsDispatch) {
             REQUIRE(object);
             const ObjectHandle handle = object.Value().Handle();
             FieldValue value(allocator);
-            CHECK(bound->Read(objects, access, handle, value).Error() == ErrorCode::Unsupported);
-            value.kind = ValueKind::Int32;
+            REQUIRE(bound->Read(objects, access, handle, value));
+            CHECK(value.kind == ValueKind::Int32);
+            CHECK(value.signedInteger == 0);
             value.signedInteger = 3;
-            CHECK(bound->write(objects, access, handle, value).Error() == ErrorCode::Unsupported);
+            CHECK(bound->write(objects, access, handle, value));
         }
 
         lease.Value().Reset();

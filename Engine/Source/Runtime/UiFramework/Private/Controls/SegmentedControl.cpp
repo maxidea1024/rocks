@@ -1,0 +1,434 @@
+#include "../Text/PlainLabel.h"
+#include "SegmentButton.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/SegmentedControl.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/UniformGrid.h>
+#include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogSegmentedControl{"UiFramework.SegmentedControl"};
+
+bool Contains(Span<const uint64> values, uint64 value) noexcept {
+    for (uint64 candidate : values) {
+        if (candidate == value) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+SegmentedControl::SegmentedControl(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)),
+      style_(DefaultSegmentedControlStyle()), entries_(allocator), values_(allocator) {
+}
+
+SegmentedControl::~SegmentedControl() noexcept = default;
+
+Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
+    if (frame_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!shaper_ || args.options.IsEmpty() || !math::IsFinite(args.fontSize) || args.fontSize < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize i = 0; i < args.options.Size(); ++i) {
+        for (usize j = i + 1; j < args.options.Size(); ++j) {
+            if (args.options[i].value == args.options[j].value) {
+                Log::Warning(LogSegmentedControl, "Segment value {Value} is used twice",
+                             args.options[i].value);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
+    multi_ = args.multiSelect;
+    allowEmpty_ = args.allowEmpty;
+    if (args.fontSize > 0) {
+        style_.text.font.size = args.fontSize;
+    }
+
+    auto frame = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+    auto grid = SharedPtr<UniformGrid>::TryMake(allocator_, allocator_);
+    if (!frame || !grid) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // UE RebuildChildren: 칸 여백은 UniformPadding(오른쪽 0), 바탕 오른쪽 여백이 마지막 칸 오른쪽을
+    // 채운다.
+    Vec4 cellPadding = style_.uniformPadding;
+    cellPadding.z = 0;
+    auto built = grid.Value()->SetCellPadding(cellPadding);
+    if (built) {
+        built = frame.Value()->Construct(
+            {.content = grid.Value(), .padding = {0, 0, style_.uniformPadding.z, 0}});
+    }
+
+    if (built) {
+        built = frame.Value()->SetStyleBrush(style_.background);
+    }
+
+    if (built) {
+        built = TryAddChild(frame.Value());
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    frame_ = frame.Value();
+    grid_ = grid.Value();
+    const uint32 perLine = args.maxSegmentsPerLine;
+    for (usize i = 0; built && i < args.options.Size(); ++i) {
+        built = MakeSegment(args.options[i], i, args.options.Size());
+        if (built) {
+            const auto column = static_cast<uint32>(perLine > 0 ? i % perLine : i);
+            const auto row = static_cast<uint32>(perLine > 0 ? i / perLine : 0);
+            built = grid_->TryAddSlot(entries_[i].button, row, column);
+        }
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    Span<const uint64> initial = args.initial;
+    if (!multi_ && initial.Size() > 1) {
+        initial = initial.Slice(0, 1);
+    }
+
+    if (initial.IsEmpty() && !allowEmpty_) {
+        const uint64 first = entries_[0].value;
+        return SetValues(Span<const uint64>(&first, 1));
+    }
+
+    return SetValues(initial);
+}
+
+Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize index,
+                                           usize count) noexcept {
+    Entry entry(allocator_);
+    entry.value = option.value;
+    entry.visible = option.visible;
+    auto tip = entry.toolTip.TryAssign(option.toolTip);
+    auto button = SharedPtr<SegmentButton>::TryMake(allocator_, allocator_, !multi_);
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+    auto label = MakePlainLabel(allocator_, *shaper_, option.text, style_.text.font.size);
+    if (!tip || !button || !row || !label) {
+        return Result<void>::Failure(!tip     ? tip.Error()
+                                     : !label ? label.Error()
+                                              : ErrorCode::OutOfMemory);
+    }
+
+    label.Value()->SetVisibility(option.text.IsEmpty() ? Visibility::Collapsed
+                                                       : Visibility::HitTestInvisible);
+    SharedPtr<Frame> icon;
+    if (option.icon) {
+        auto made = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+        if (!made ||
+            !made.Value()->SetStyleBrush(StyleBrush::SvgForeground(*option.icon, icons::Icon16))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        made.Value()->SetDesiredSize(icons::Icon16);
+        made.Value()->SetVisibility(Visibility::HitTestInvisible);
+        icon = made.Value();
+    }
+
+    StackSlot textSlot = Auto;
+    textSlot.before = icon && !option.text.IsEmpty() ? SegmentIconTextSpacing : 0.0f;
+    StackPanel::SlotArgs slots[2] = {
+        {.align = StackAlignment::Center, .content = icon},
+        {.size = textSlot, .align = StackAlignment::Center, .content = label.Value()}};
+    auto built =
+        row.Value()->Construct({.slots = icon ? Span<const StackPanel::SlotArgs>(slots, 2)
+                                              : Span<const StackPanel::SlotArgs>(slots + 1, 1)});
+    const CheckBoxStyle& check = index == 0           ? style_.first
+                                 : index + 1 == count ? style_.last
+                                                      : style_.control;
+    if (built) {
+        built = button.Value()->SetCheckBoxStyle(check);
+    }
+
+    if (built) {
+        built = button.Value()->Construct({.content = row.Value()});
+    }
+
+    if (built && !entry.toolTip.IsEmpty()) {
+        built = button.Value()->SetToolTipFactory(ToolTipFactory::CreateLambda(
+            [this, index]() noexcept { return MakeSegmentToolTip(index); }));
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    button.Value()->SetVisibility(option.visible ? Visibility::Visible : Visibility::Collapsed);
+    CheckBox* raw = button.Value().Get();
+    button.Value()->SetOnChanged(
+        Delegate<void(CheckState)>::CreateLambda([this, index, raw](CheckState state) noexcept {
+            // 수정키는 누른 사용자의 것이다(키보드 활성도 같은 규칙).
+            const Application* app = Application::Find(*this);
+            const uint32 user = raw->ActivatingUser();
+            const bool modifier =
+                multi_ && app && (app->IsShiftDown(user) || app->IsControlDown(user));
+            Commit(index, state, modifier);
+        }));
+    entry.button = button.Value();
+    return entries_.TryPushBack(Move(entry));
+}
+
+usize SegmentedControl::IndexOf(uint64 value) const noexcept {
+    for (usize i = 0; i < entries_.Size(); ++i) {
+        if (entries_[i].value == value) {
+            return i;
+        }
+    }
+
+    return IndexNone;
+}
+
+void SegmentedControl::Commit(usize index, CheckState state, bool modifier) noexcept {
+    if (index >= entries_.Size()) {
+        return;
+    }
+
+    const uint64 value = entries_[index].value;
+    const bool checked = state == CheckState::Checked;
+    Array<uint64> previous(allocator_);
+    Array<uint64> next(allocator_);
+    if (!previous.TryAppend(values_.View()) || !next.TryAppend(values_.View())) {
+        Log::Warning(LogSegmentedControl, "The segment selection could not be copied");
+        SyncChecks();
+        return;
+    }
+
+    // 마지막 하나는 끄지 못한다(allowEmpty면 여럿 고름에서 수정키로만 — UE CommitValue 499–506행).
+    if (!checked && next.Size() == 1 && next[0] == value && !(allowEmpty_ && modifier)) {
+        SyncChecks();
+        return;
+    }
+
+    if (modifier) {
+        if (checked && !Contains(next.View(), value)) {
+            if (!next.TryPushBack(value)) {
+                SyncChecks();
+                return;
+            }
+        } else if (!checked) {
+            for (usize i = 0; i < next.Size(); ++i) {
+                if (next[i] == value) {
+                    (void)next.TryRemoveAt(i);
+                    break;
+                }
+            }
+        }
+    } else {
+        next.Clear();
+        (void)next.TryPushBack(value);
+    }
+
+    values_ = Move(next);
+    SyncChecks();
+    bool changed = values_.Size() != previous.Size();
+    for (usize i = 0; !changed && i < values_.Size(); ++i) {
+        changed = !Contains(previous.View(), values_[i]);
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    // 실제로 바뀐 값만 정확한 상태로 알린다(빠진 값 Unchecked, 들어온 값 Checked).
+    for (uint64 old : previous) {
+        if (!Contains(values_.View(), old)) {
+            onValueChecked_.ExecuteIfBound(old, CheckState::Unchecked);
+        }
+    }
+
+    for (uint64 now : values_) {
+        if (!Contains(previous.View(), now)) {
+            onValueChecked_.ExecuteIfBound(now, CheckState::Checked);
+        }
+    }
+
+    if (!modifier) {
+        onValueChanged_.ExecuteIfBound(value);
+    }
+
+    onValuesChanged_.ExecuteIfBound(values_.View());
+}
+
+void SegmentedControl::SyncChecks() noexcept {
+    for (Entry& entry : entries_) {
+        const CheckState state =
+            Contains(values_.View(), entry.value) ? CheckState::Checked : CheckState::Unchecked;
+        if (entry.button->GetState() != state) {
+            (void)entry.button->SetState(state);
+        }
+    }
+}
+
+Optional<uint64> SegmentedControl::Value() const noexcept {
+    return values_.IsEmpty() ? Optional<uint64>{} : Optional<uint64>(values_[0]);
+}
+
+Span<const uint64> SegmentedControl::Values() const noexcept {
+    return values_.View();
+}
+
+bool SegmentedControl::HasValue(uint64 value) const noexcept {
+    return Contains(values_.View(), value);
+}
+
+Result<void> SegmentedControl::SetValues(Span<const uint64> values) noexcept {
+    if ((values.IsEmpty() && !allowEmpty_) || (!multi_ && values.Size() > 1)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<uint64> next(allocator_);
+    for (uint64 value : values) {
+        if (IndexOf(value) == IndexNone) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!Contains(next.View(), value)) {
+            auto added = next.TryPushBack(value);
+            if (!added) {
+                return added;
+            }
+        }
+    }
+
+    values_ = Move(next);
+    SyncChecks();
+    return Result<void>::Success();
+}
+
+void SegmentedControl::SetOnValueChanged(ValueHandler&& handler) noexcept {
+    onValueChanged_ = Move(handler);
+}
+
+void SegmentedControl::SetOnValuesChanged(ValuesHandler&& handler) noexcept {
+    onValuesChanged_ = Move(handler);
+}
+
+void SegmentedControl::SetOnValueChecked(CheckedHandler&& handler) noexcept {
+    onValueChecked_ = Move(handler);
+}
+
+usize SegmentedControl::SegmentCount() const noexcept {
+    return entries_.Size();
+}
+
+CheckBox* SegmentedControl::Segment(usize index) const noexcept {
+    return index < entries_.Size() ? entries_[index].button.Get() : nullptr;
+}
+
+usize SegmentedControl::FocusedSegment() const noexcept {
+    return focus_;
+}
+
+Result<SharedPtr<Element>> SegmentedControl::MakeSegmentToolTip(usize index) noexcept {
+    if (index >= entries_.Size() || entries_[index].toolTip.IsEmpty()) {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    auto label = MakePlainLabel(allocator_, *shaper_, entries_[index].toolTip.View(),
+                                DefaultToolTipStyle().text.font.size);
+    auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
+    if (!label || !tip) {
+        return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
+    }
+
+    auto built = tip.Value()->Construct({.text = label.Value()});
+    if (!built) {
+        return Result<SharedPtr<Element>>::Failure(built.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(tip.Value());
+}
+
+Vec2 SegmentedControl::ComputeDesiredSize(float) const noexcept {
+    return frame_ ? frame_->SlotDesiredSize() : Vec2{};
+}
+
+Result<void> SegmentedControl::Arrange(const Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!frame_) {
+        return Result<void>::Success();
+    }
+
+    return frame_->ArrangeInSlot(GetGeometry().MakeChild(geometry.size, {}, {}, {}));
+}
+
+bool SegmentedControl::SupportsKeyboardFocus() const noexcept {
+    return true;
+}
+
+KeyReply SegmentedControl::OnKeyEvent(const KeyEvent& key) noexcept {
+    if (key.input.type != input::InputEventType::KeyDown || entries_.IsEmpty()) {
+        return Element::OnKeyEvent(key);
+    }
+
+    const input::Key pressed = key.input.key;
+    if (pressed == input::Key::Left || pressed == input::Key::Right) {
+        // 보이는 이웃 칸으로 옮긴다(끝에서 멈춘다).
+        const bool forward = pressed == input::Key::Right;
+        usize index = focus_ < entries_.Size() ? focus_ : 0;
+        for (usize step = 0; step < entries_.Size(); ++step) {
+            if ((forward && index + 1 >= entries_.Size()) || (!forward && index == 0)) {
+                return KeyReply::Handled();
+            }
+
+            index = forward ? index + 1 : index - 1;
+            if (entries_[index].visible) {
+                break;
+            }
+        }
+
+        if (!entries_[index].visible) {
+            return KeyReply::Handled();
+        }
+
+        focus_ = index;
+        if (!multi_) {
+            Commit(index, CheckState::Checked, false);
+        }
+
+        return KeyReply::Handled();
+    }
+
+    if (multi_ && (pressed == input::Key::Space || pressed == input::Key::Enter) &&
+        focus_ < entries_.Size()) {
+        const bool modifier = key.chord.shift || key.chord.control;
+        const CheckState next =
+            HasValue(entries_[focus_].value) ? CheckState::Unchecked : CheckState::Checked;
+        Commit(focus_, next, modifier);
+        return KeyReply::Handled();
+    }
+
+    return Element::OnKeyEvent(key);
+}
+
+AccessibleRole SegmentedControl::GetAccessibleRole() const noexcept {
+    return multi_ ? AccessibleRole::Group : AccessibleRole::RadioGroup;
+}
+
+} // namespace rocks::ui

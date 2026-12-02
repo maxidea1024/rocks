@@ -52,3 +52,5 @@
 - [3.48 AU7h — 리버브(개정 66)](03.48-Au7hReverb.ko.md)
 - [3.49 AU8a — 진단(개정 71)](03.49-Au8Diagnostics.ko.md)
 - [3.50 AU9 — 다채널·장치 수명·품질·측정(개정 73)](03.50-Au9DevicesAndChannels.ko.md)
+- [3.51 AU10 — 나눔과 순서(개정 84)](03.51-Au10Overview.ko.md)
+- [3.52 AU10a — BeatClock(개정 84)](03.52-Au10aBeatClock.ko.md)

@@ -31,7 +31,7 @@
 - 아이콘(자체 SVG, CoreIcons): Warning·Error·Info(16·24, 색 있는 판 — UE *WithColor 대응), Plus·Cross·Ellipsis·Check(12 — 콤보 버튼용). c1이 쓰므로 c0에서 더한다. UE 그림을 베끼지 않는다.
 - 스타일(UiCore CoreStyles·StyleSet): `ButtonTextStyle`·`SmallButtonTextStyle`(UE SmallButtonText — Normal 10 + 말줄임, 작은 글꼴이 아니다), `SimpleButtonLabelAndIconStyle`((4, 1) — 기존 `SimpleButtonStyle()`은 아이콘 전용 (2, 1)), `PrimaryButtonIconStyle`(아이콘 있을 때 여백 (4, 1.5)·눌림 (4, 2.5, 4, 0.5)), `HyperlinkStyle`, `SegmentedControlStyle`, `ExpandableAreaStyle`, `NoticeBoxStyle`.
 - 키 가로채기: `EditableText`·`EditableTextBox`에 `SetOnKeyPreview(Delegate<KeyReply(const KeyEvent&)>)`(UE OnKeyDownHandler) — 편집기가 키를 보기 전에 부르고 Handled면 편집기는 그 키를 무시한다. `SuggestionTextBox`가 ↑·↓·Tab·Enter·Escape를 먼저 받는다.
-- 오류 표시 주입: 공통 인터페이스 `ErrorReporter`(SetError·HasError·AsElement — UE IErrorReportingWidget), `EditableTextBox::SetErrorReporter(SharedPtr<ErrorReporter>)`는 내장 오류 팝업 대신 그것에 알린다(UE SEditableTextBox ErrorReporting 인자). 없으면 지금의 내장 팝업이다.
+- 오류 표시 주입: 공통 인터페이스 `ErrorReporter`(SetError·HasError — UE IErrorReportingWidget; AsWidget은 두지 않는다 — 화면 요소는 만든 쪽이 들고 있다), `EditableTextBox::SetErrorReporter(SharedPtr<ErrorReporter>)`는 내장 오류 팝업 대신 그것에 알린다(UE SEditableTextBox ErrorReporting 인자). 없으면 지금의 내장 팝업이다.
 - self-test 종료 코드: POSIX 종료 코드는 8비트라 256 이상은 잘린다(256 → 0 성공). UiDemo `Main`은 self-test 실패 번호를 Error 로그("Self-test failed with code {Code} ({Name})")로 남기고, 종료 코드는 번호가 255 이하면 그대로, 넘으면 255로 한다(번호는 로그가 진실). 이 장의 번호는 250–257이다.
 
 ### 31.3 UW4c1 표시 부품
@@ -53,7 +53,7 @@
 
 ### 31.5 UW4c3 SegmentedControl
 
-- 선택지 `SegmentOption{value(uint64), text, icon(선택), toolTip, visible}`. 내용은 아이콘 + 간격 8(둘 다 있을 때) + 글자(SmallButtonText). `UniformGrid` 칸마다 체크 상자 하나 — 체크 상자 여백 (8, 3), 상태 색 Dropdown(평소)·Hover(올림)·Header(눌림)·Primary(고름 — UE 1751–1776행), 첫·가운데·끝 스타일 셋(UE Starship은 같다). 바탕 Input 둥근 InputFocusRadius, 칸 여백 UniformPadding 1(오른쪽 0 — 바탕 오른쪽 여백으로), 줄당 칸 수(0 = 한 줄). 칸 체크 상자는 초점을 받지 않는다(초점은 컨트롤 하나).
+- 선택지 `SegmentOption{value(uint64), text, icon(선택), toolTip, visible}`. 내용은 아이콘 + 간격 8(둘 다 있을 때) + 글자(SmallButtonText). `UniformGrid` 칸마다 체크 상자 하나 — 체크 상자 여백 (8, 3), 상태 색 없음(평소)·Hover(올림)·Header(눌림)·Dropdown(고름 — 고른 칸의 올림·눌림도 Hover·Header, UE 1751–1776행), 첫·가운데·끝 스타일 셋(UE Starship은 같다). 바탕 Input 둥근 InputFocusRadius, 칸 여백 UniformPadding 1(오른쪽 0 — 바탕 오른쪽 여백으로), 줄당 칸 수(0 = 한 줄). 칸 체크 상자는 초점을 받지 않는다(초점은 컨트롤 하나).
 - 고름: 하나(기본) 또는 여럿(`multiSelect` — Shift·Ctrl+누름이 더하기·빼기, 그냥 누름은 그것 하나만). `allowEmpty`는 여럿 고름에서 수정키로 마지막 하나를 뺄 때만 의미가 있다(UE CommitValue 499–535행 — 수정키 없이 누르면 다시 고른다).
 - 콜백: `OnValueChanged(value)`(고름이 바뀐 그냥 누름), `OnValuesChanged(values)`(고름 집합이 바뀔 때마다), `OnValueChecked(value, state)` — Rocks는 실제로 바뀐 값만 정확한 상태로 알린다(UE는 여럿 고름에서 고른 칸을 그냥 누르면 선택이 남는데도 Unchecked를 보낸다 — 557행, 개선).
 - 키보드(Rocks 개선 — UE는 체크 상자마다 초점): 컨트롤이 초점을 받고 ←·→가 하나 고름을 옮긴다(여럿 고름이면 초점 칸만 옮기고 Space가 토글, Shift·Ctrl+Space는 수정키 규칙). 접근성 역할 RadioGroup(하나)·Group(여럿), 칸은 RadioButton·CheckBox와 체크 상태.
@@ -89,3 +89,6 @@
 - 순서: UW4c0 기반 → c1 → c2 → c3 → c4 → c5 → c6(갤러리 행·self-test·16장 표 갱신). 단계마다 빌드·시험, 리뷰어 한 명은 UW4c 끝에.
 - 사람 확인(끝에 모아서): 링크 밑줄 모양·Hand 커서, 펼침 애니메이션 느낌, 세그먼트 모양, 제안 팝업 위치·키 느낌, 새 아이콘 모양.
 - 진행(2026-12-02): UW4c0(이 커밋 — `AccessibleRole` Link·RadioButton·RadioGroup·ComboBox·TreeItem, `AccessibleState`(펼침·체크)와 `Element::GetAccessibleState`·`AccessibleNode::state`, CheckBox·ComboBox 상태, easing은 Core `EaseInAlpha`·`EaseOutAlpha`(지수 3)를 쓴다, `RolloutBox`·`RolloutEasing`(타이머는 배치 때 진행 — 시험은 프레임마다 배치), CoreIcons `Warning`·`Error`·`Info`·`Icon12`·`Icon24`(아이콘 SVG는 이미 있어 키만 — 색은 tint), `SimpleLabelButtonStyle`·`PrimaryIconButtonStyle`·`ButtonTextStyle`·`PrimaryButtonTextStyle`, `EditableText::SetOnKeyPreview`(IME 조합 밖에서만), `ErrorReporter`·`EditableTextBox::SetErrorReporter`, UiDemo self-test 종료 코드 255 자르기 + "Self-test failed with code" 로그(번호 이름은 로그에 없다), 시험 `EditorBasicsTests.cpp` 3개·`EditableTextTests` 2개). 다음 UW4c1.
+- 진행(2026-12-02): UW4c1(이 커밋 — Layout `Orientation`·`Separator`·`SectionHeader`·`SectionHeaderAlignment`, Controls `Hyperlink`(Button 파생 — 밑줄은 레이블 아래에 직접 그린다: 실선·1 px 점선, 눌림 없음), `InlineErrorText`·`ErrorHint`(ErrorReporter 구현, RolloutBox 0.15초 선형 — UE FCurveSequence 기본), `NoticeKind`·`NoticeBox`(아이콘은 StyleBrush::Svg 종류 색 tint), Private `Text/PlainLabel`(평문 셰이핑 공용), 시험 `EditorBasicsTests.cpp` 6개). 다음 UW4c2.
+- 진행(2026-12-02): UW4c2(이 커밋 — UiCore `ActionButtonKind`·`ActionButtonStyle`·`DefaultActionButtonStyle`(종류 표 — 값 순서 static_assert), UiFramework `ActionButton`(MenuAnchor 파생 — onClicked가 있으면 누름, 없으면 콤보, 아래 화살표 선택, 아이콘 없으면 0×16 빈칸, Simple 아이콘 전용 SimpleButtonStyle), 시험 2개). 다음 UW4c3.
+- 진행(2026-12-02): UW4c3(이 커밋 — UiCore `SegmentedControlStyle`·`DefaultSegmentedControlStyle`, UiFramework `SegmentOption`·`SegmentedControl`(UniformGrid + Private `SegmentButton`(초점 없음·하나 고름이면 RadioButton 역할)), 수정키는 `ActivatingUser`의 Shift·Ctrl, 키보드 ←→·Space(숨긴 칸 건너뜀), 시험 3개). 다음 UW4c4.
