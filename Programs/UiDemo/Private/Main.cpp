@@ -34,8 +34,8 @@ using namespace rocks::ui;
 constexpr StringView GalleryTitle = "Rocks UI Gallery";
 constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
-// 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올린다).
-constexpr uint32 LayoutVersion = 2;
+// 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올린다 — 3: Editor Parts 탭).
+constexpr uint32 LayoutVersion = 3;
 constexpr StringView LayoutDirectory = "Saved/UiDemo";
 // 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다.
 constexpr StringView LayoutFile = "GalleryLayout.json";

@@ -332,6 +332,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::overridePhysicalMaterial",
+      "id": "ee82bdd2be0940499464053f1894a528",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::overridesLayerStack",
       "id": "4783056a85404d58b1d154f25d455ab5",
       "aliases": [],
@@ -341,6 +348,13 @@
       "kind": "field",
       "name": "rocks::MaterialInstance::parent",
       "id": "d349231820a549b1a089a6a9b6f9c08a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::physicalMaterial",
+      "id": "eee59ae581b84a30bea286cbe6d52628",
       "aliases": [],
       "retired": false
     },
@@ -363,7 +377,7 @@
       "name": "rocks::MaterialInstance::physicalMaterialOverride",
       "id": "c929966bce8348cd9b0a1423cae73999",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",

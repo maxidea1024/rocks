@@ -1,0 +1,35 @@
+#pragma once
+
+#include <Core/Memory/SharedPtr.h>
+#include <ToolElements/ToolBars/ToolBarKind.h>
+#include <UiCore/Element.h>
+#include <UiCore/Styles/ToolBarStyle.h>
+
+namespace rocks::ui {
+
+class TextShaper;
+
+// 툴바 버튼 내용(아이콘 + 글자)이다(Docs/Design/UiToolkit 32.4절 — UE SToolBarButtonBlock
+// BuildMultiBlockWidget). Normal은 아이콘 아래 가운데 글자(세로), Slim은 아이콘 옆 글자(가로, 글자
+// 여백 labelPadding 왼쪽). 아이콘 여백은 글자가 보이면 iconPaddingWithVisibleLabel(없으면
+// iconPadding), 아니면 iconPadding이다. icon이 비면 아이콘 칸을 두지 않는다. 글자가 비거나
+// showLabel이 거짓이면 글자를 접는다.
+struct ToolBarContentArgs {
+    ToolBarKind kind = ToolBarKind::Normal;
+    VectorImageKey icon{};
+    StringView label{};
+    bool showLabel = true;
+    // 아이콘 크기 덮어쓰기다(넘침 버튼 펼침 아이콘 16 — 비우면 스타일 iconSize).
+    Optional<float> iconSize{};
+};
+
+Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator, TextShaper& shaper,
+                                              const ToolBarStyle& style,
+                                              const ToolBarContentArgs& args) noexcept;
+
+// 글자 보이기 규칙이다(UE 178–191·254–276행): 덮어쓰기가 있으면 그것, 스타일 showLabels가 거짓이면
+// 숨김, 그 밖에는 보임. 빈 글자는 늘 숨김.
+bool ResolveToolBarLabelVisibility(Optional<bool> override, const ToolBarStyle& style,
+                                   StringView label) noexcept;
+
+} // namespace rocks::ui

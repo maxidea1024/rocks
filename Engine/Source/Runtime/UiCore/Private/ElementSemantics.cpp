@@ -1,3 +1,4 @@
+#include "EnabledAttribute.h"
 #include "VisibilityAttribute.h"
 
 #include <Core/Memory/UniquePtr.h>
@@ -24,6 +25,8 @@ public:
     UniquePtr<VisibilityAttribute> visibility;
     // 평가 중에 풀린 묶음이다(그 갱신이 끝나면 해제한다 — 루프가 잡은 다음 묶음일 수 있다).
     UniquePtr<VisibilityAttribute> retiredVisibility;
+    UniquePtr<EnabledAttribute> enabled;
+    UniquePtr<EnabledAttribute> retiredEnabled;
     Optional<SlotPlacement> slot{};
 };
 
@@ -126,9 +129,50 @@ void Element::UnbindVisibility() noexcept {
     semantics_->visibility.Reset();
 }
 
-void Element::ReleaseRetiredVisibility() noexcept {
+Result<void> Element::BindEnabled(Delegate<bool()>&& getter) noexcept {
+    if (!getter.IsBound()) {
+        UnbindEnabled();
+        return Result<void>::Success();
+    }
+
+    auto ready = EnsureSemantics();
+    if (!ready) {
+        return ready;
+    }
+
+    auto made = UniquePtr<EnabledAttribute>::TryMake(children_.GetAllocator(), *this, Move(getter));
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    UnbindEnabled();
+    semantics_->enabled = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void Element::UnbindEnabled() noexcept {
+    if (!semantics_ || !semantics_->enabled) {
+        return;
+    }
+
+    if (updatingBindings_) {
+        // 갱신 루프가 이 묶음을 다음으로 잡았거나 지금 실행 중일 수 있다 — 목록에서만 빼고 미룬다.
+        semantics_->enabled->Retire();
+        semantics_->retiredEnabled = Move(semantics_->enabled);
+        return;
+    }
+
+    semantics_->enabled.Reset();
+}
+
+bool Element::HasEnabledBinding() const noexcept {
+    return semantics_ && semantics_->enabled;
+}
+
+void Element::ReleaseRetiredBindings() noexcept {
     if (semantics_) {
         semantics_->retiredVisibility.Reset();
+        semantics_->retiredEnabled.Reset();
     }
 }
 
