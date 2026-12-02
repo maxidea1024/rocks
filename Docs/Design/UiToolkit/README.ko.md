@@ -59,3 +59,4 @@ Rocks의 게임 UI와 에디터(Rocks Studio)는 하나의 UI 툴킷을 사용�
 - [30. 차트·그래프·flame chart(UW4h 상세 설계)](30-Charts.ko.md)
 - [31. 에디터 기본 부품(UW4c 상세 설계)](31-EditorBasics.ko.md)
 - [32. 메뉴·툴바 빌더(UW4d1 상세 설계)](32-ToolBars.ko.md)
+- [34. 회전·변환 입력과 명령 단축키 표(UW4d2 상세 설계)](34-EditorInputs.ko.md)
