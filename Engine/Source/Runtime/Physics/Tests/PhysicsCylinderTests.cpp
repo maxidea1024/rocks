@@ -153,7 +153,7 @@ struct CylinderScene {
 
 // UE 질량 규칙이다(재질 RaiseMassToPower, 하한 1 g — 7.1.15절).
 double UnrealMass(double raw) noexcept {
-    return math::Max(deterministic::Pow(raw, physics::DefaultPhysicalMaterialRaiseMassToPower),
+    return math::Max(deterministic::Pow(raw, DefaultPhysicalMaterialRaiseMassToPower),
                      physics::MinBodyMassKilograms);
 }
 
@@ -204,7 +204,7 @@ TEST(PhysicsCylinder_MassAndDynamicWarning) {
     CHECK(logs.Warnings() == 1);
     const double volume = math::Pi<double> * CylinderRadius * CylinderRadius * (2.0 * CylinderHalf);
     const double raw =
-        volume * static_cast<double>(physics::DefaultPhysicalMaterialDensity) * KilogramsPerGram;
+        volume * static_cast<double>(DefaultPhysicalMaterialDensity) * KilogramsPerGram;
     const double expected = UnrealMass(raw);
     CHECK(Near(scene.Mass(dynamic), expected, MassTolerance * expected));
 

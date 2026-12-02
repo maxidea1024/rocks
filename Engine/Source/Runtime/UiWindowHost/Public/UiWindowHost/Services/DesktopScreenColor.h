@@ -9,9 +9,9 @@ namespace rocks::ui {
 // 수 없는 플랫폼에서는 창 호스트가 달지 않는다(platform::CanReadScreenPixels).
 //
 // 사용 예:
-//   auto screen = SharedPtr<DemoScreenColor>::TryMake(allocator);
+//   auto screen = SharedPtr<DesktopScreenColor>::TryMake(allocator);
 //   (void)app.SetScreenColorService(screen.Value());
-class DemoScreenColor final : public ScreenColorService {
+class ROCKS_UIWINDOWHOST_API DesktopScreenColor final : public ScreenColorService {
 public:
     Result<ScreenColorSample> ReadUnderCursor() noexcept override;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Collision/BodySettings.h>
+#include <Collision/CombineMode.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <Object/ModuleRegistration.h>
@@ -46,16 +47,6 @@ enum class SettingsDof : uint8 {
     YZPlane,
     XZPlane,
     XYPlane
-};
-
-// 접촉 마찰·반발의 두 body 값 결합 방식이다(UE EFrictionCombineMode — PhysicsSettingsEnums.h:14-19,
-// PhysicsModule 6.6절).
-ROCKS_ENUM()
-enum class CombineMode : uint8 {
-    Average,
-    Min,
-    Multiply,
-    Max
 };
 
 ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Physics"))

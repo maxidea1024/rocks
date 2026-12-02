@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../DemoText.h"
+#include <UiWindowHost/Text/FontText.h>
 #include "GalleryStrings.h"
 #include "GalleryTextures.h"
 
@@ -24,7 +24,7 @@ namespace rocks::ui::gallery {
 // 탭 내용보다 오래 산다).
 struct GalleryContext {
     Allocator& allocator;
-    DemoText& text;
+    FontText& text;
     const GalleryStrings& strings;
     // 이미지·9분할·장면 견본용 절차 생성 텍스처다.
     const GalleryTextures& textures;

@@ -116,8 +116,7 @@ double RawSphereMass(double radiusCentimeters) noexcept {
 
 // UE 질량 규칙이다(재질 RaiseMassToPower, 배율, 하한 1 g).
 double UnrealMass(double raw, double scale) noexcept {
-    return math::Max(scale *
-                         deterministic::Pow(raw, physics::DefaultPhysicalMaterialRaiseMassToPower),
+    return math::Max(scale * deterministic::Pow(raw, DefaultPhysicalMaterialRaiseMassToPower),
                      physics::MinBodyMassKilograms);
 }
 
@@ -376,15 +375,15 @@ TEST(Physics_BodyMaterialCombineAndBounceThreshold) {
         BodySettings plain(scene.allocator);
         const PhysicsBodyHandle ball = scene.Sphere(Vec3d::Zero(), plain);
         scene.Read(ball, [](const JPH::Body& body) noexcept {
-            CHECK(body.GetFriction() == physics::DefaultPhysicalMaterialFriction);
-            CHECK(body.GetRestitution() == physics::DefaultPhysicalMaterialRestitution);
+            CHECK(body.GetFriction() == static_cast<float>(DefaultPhysicalMaterialFriction));
+            CHECK(body.GetRestitution() == static_cast<float>(DefaultPhysicalMaterialRestitution));
         });
     }
 
     {
         ValueScene scene;
         REQUIRE(scene.scene);
-        CHECK(Near(BounceRatio(scene, DropHeight), physics::DefaultPhysicalMaterialRestitution,
+        CHECK(Near(BounceRatio(scene, DropHeight), DefaultPhysicalMaterialRestitution,
                    RestitutionTolerance));
     }
 
@@ -400,7 +399,7 @@ TEST(Physics_BodyMaterialCombineAndBounceThreshold) {
     {
         ValueScene scene;
         REQUIRE(scene.scene);
-        CHECK(Near(BounceRatio(scene, LowDropHeight), physics::DefaultPhysicalMaterialRestitution,
+        CHECK(Near(BounceRatio(scene, LowDropHeight), DefaultPhysicalMaterialRestitution,
                    RestitutionTolerance));
         const double expected = static_cast<double>(DefaultPhysicsRestitutionThreshold) *
                                 StepSeconds / CentimetersPerMeter;

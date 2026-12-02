@@ -1,15 +1,15 @@
-#include "DemoTextInput.h"
+#include <UiWindowHost/Services/WindowTextInput.h>
 
 namespace rocks::ui {
 
-DemoTextInput::DemoTextInput(platform::Window& window) noexcept : window_(&window) {
+WindowTextInput::WindowTextInput(platform::Window& window) noexcept : window_(&window) {
 }
 
-DemoTextInput::~DemoTextInput() noexcept {
+WindowTextInput::~WindowTextInput() noexcept {
     Detach();
 }
 
-void DemoTextInput::Detach() noexcept {
+void WindowTextInput::Detach() noexcept {
     if (window_ && client_.context) {
         window_->DeactivateTextInput(client_);
     }
@@ -18,7 +18,7 @@ void DemoTextInput::Detach() noexcept {
     window_ = nullptr;
 }
 
-void DemoTextInput::Activate(TextInputContext& context) noexcept {
+void WindowTextInput::Activate(TextInputContext& context) noexcept {
     if (!window_) {
         return;
     }
@@ -33,7 +33,7 @@ void DemoTextInput::Activate(TextInputContext& context) noexcept {
     window_->ActivateTextInput(client_);
 }
 
-void DemoTextInput::Deactivate(TextInputContext& context) noexcept {
+void WindowTextInput::Deactivate(TextInputContext& context) noexcept {
     if (client_.context != &context) {
         return;
     }
@@ -45,19 +45,19 @@ void DemoTextInput::Deactivate(TextInputContext& context) noexcept {
     client_.context = nullptr;
 }
 
-void DemoTextInput::CancelComposition(TextInputContext& context) noexcept {
+void WindowTextInput::CancelComposition(TextInputContext& context) noexcept {
     if (window_ && client_.context == &context) {
         window_->CancelTextComposition(client_);
     }
 }
 
-void DemoTextInput::NotifyLayoutChanged(TextInputContext& context) noexcept {
+void WindowTextInput::NotifyLayoutChanged(TextInputContext& context) noexcept {
     if (window_ && client_.context == &context) {
         window_->NotifyTextInputLayoutChanged(client_);
     }
 }
 
-void DemoTextInput::Process(uint32 record) noexcept {
+void WindowTextInput::Process(uint32 record) noexcept {
     if (window_) {
         window_->ProcessTextInput(record);
     }

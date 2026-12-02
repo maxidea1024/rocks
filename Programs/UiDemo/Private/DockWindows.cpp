@@ -68,14 +68,14 @@ DockWindows::Surface::Surface(Allocator& allocator, UiRenderer& uiRenderer,
             return true;
         }));
     // 편집 칸은 이 창의 IME 문맥이 된다(Docs/Design/UiToolkit 19.2절).
-    auto service = SharedPtr<DemoTextInput>::TryMake(allocator, *window);
+    auto service = SharedPtr<WindowTextInput>::TryMake(allocator, *window);
     if (service) {
         textInput = Move(service.Value());
         (void)app.SetTextInputService(textInput);
     }
 
     // 끄는 동안 커서를 숨기고 놓으면 되돌린다(23.5절). 만들지 못하면 잠금은 capture만 한다.
-    auto pointer = SharedPtr<DemoCursor>::TryMake(allocator, *window);
+    auto pointer = SharedPtr<WindowCursor>::TryMake(allocator, *window);
     if (pointer) {
         cursor = Move(pointer.Value());
         (void)app.SetCursorService(cursor);
@@ -84,7 +84,7 @@ DockWindows::Surface::Surface(Allocator& allocator, UiRenderer& uiRenderer,
     // 스포이드가 OS 커서 아래 화소를 읽는다(25.8절). 읽을 수 없는 플랫폼은 달지 않는다(버튼
     // 비활성).
     if (platform::CanReadScreenPixels()) {
-        auto screen = SharedPtr<DemoScreenColor>::TryMake(allocator);
+        auto screen = SharedPtr<DesktopScreenColor>::TryMake(allocator);
         Result<void> attached =
             screen ? Result<void>::Success() : Result<void>::Failure(screen.Error());
         if (attached) {
@@ -101,7 +101,7 @@ DockWindows::Surface::Surface(Allocator& allocator, UiRenderer& uiRenderer,
     }
 
     // 리치 텍스트 링크가 href를 OS 기본 처리기로 연다(27.10절). 없으면 링크가 경고만 남긴다.
-    auto linkService = SharedPtr<DemoLinkService>::TryMake(allocator, allocator);
+    auto linkService = SharedPtr<SystemLinkService>::TryMake(allocator, allocator);
     Result<void> linked =
         linkService ? Result<void>::Success() : Result<void>::Failure(linkService.Error());
     if (linked) {

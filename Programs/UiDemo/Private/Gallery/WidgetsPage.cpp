@@ -1,6 +1,6 @@
 #include "WidgetsPage.h"
 
-#include "../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 #include "ColorRows.h"
 #include "NumericInputRows.h"
 
@@ -241,7 +241,7 @@ void AddCheckTypeRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
 void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status,
                       TextInputSamples& samples) noexcept {
     Allocator& allocator = context.allocator;
-    auto made = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto made = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     if (!status.Take(made, "Text Input shaper")) {
         return;
     }

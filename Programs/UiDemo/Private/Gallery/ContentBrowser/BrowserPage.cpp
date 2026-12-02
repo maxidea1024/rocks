@@ -1,12 +1,12 @@
 #include "BrowserPage.h"
 
-#include "../../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
 
 Result<SharedPtr<BrowserView>> BuildContentBrowserPage(GalleryContext& context) noexcept {
     auto shaper =
-        SharedPtr<DemoTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+        SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
     if (!shaper) {
         return Result<SharedPtr<BrowserView>>::Failure(shaper.Error());
     }

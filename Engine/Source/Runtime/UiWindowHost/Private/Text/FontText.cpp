@@ -1,64 +1,16 @@
-#include "DemoText.h"
+#include <UiWindowHost/Text/FontText.h>
 
-#include "DemoLog.h"
-
-#include "DemoFiles.h"
-
-#include <Core/Diagnostics/Log.h>
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/TextShaper.h>
-#include <TextLayoutBackend/TextLayoutBackend.h>
 
-// 데모 레이블 텍스트다(Docs/Design/UiToolkit 9.1절 UW2).
 namespace rocks::ui {
 
 namespace {
 
 // 짝·홀 두 수준만 쓰는 BiDi 수준이다(RTL 글자, RTL 문단 안의 LTR 글자 —
 // Docs/Design/UiToolkit 27.6절).
-constexpr uint8 DemoRightToLeftLevel = 1;
-constexpr uint8 DemoLeftToRightInRightToLeftLevel = 2;
-
-// 엔진 폴더 기준 ICU 데이터·시험 글꼴 경로다(Engine/Source/ThirdParty).
-constexpr char IcuDataPath[] = "Source/ThirdParty/IcuData/icudata-79.1-rocks/icudt79l.dat";
-// UE 기본 합성 글꼴의 typeface다(LegacySlateFontInfoCache.cpp 111–122행과 같은 이름). VeryLight는
-// UE처럼 Light 파일이고(UE는 hinting만 다르다), BoldCondensed는 Roboto 3의 RobotoCondensed-Bold다.
-struct LatinFace {
-    const char* typeface;
-    const char* path;
-};
-constexpr char RobotoDirectory[] =
-    "Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/";
-constexpr LatinFace LatinFaces[] = {{"Regular", "Roboto-Regular.ttf"},
-                                    {"Medium", "Roboto-Medium.ttf"},
-                                    {"Light", "Roboto-Light.ttf"},
-                                    {"VeryLight", "Roboto-Light.ttf"},
-                                    {"Bold", "Roboto-Bold.ttf"},
-                                    {"Black", "Roboto-Black.ttf"},
-                                    {"Italic", "Roboto-Italic.ttf"},
-                                    {"BoldItalic", "Roboto-BoldItalic.ttf"},
-                                    {"BlackItalic", "Roboto-BlackItalic.ttf"},
-                                    {"BoldCondensed", "RobotoCondensed-Bold.ttf"},
-                                    {"BoldCondensedItalic", "RobotoCondensed-BoldItalic.ttf"}};
-// UE Mono typeface(DroidSansMono)다.
-constexpr char MonoFontPath[] =
-    "Source/ThirdParty/TestFontDroidSansMono/aosp-android-4.4_r1/DroidSansMono.ttf";
-constexpr usize LatinFaceCount = sizeof(LatinFaces) / sizeof(LatinFaces[0]);
-// 경로 버퍼 byte 수다.
-constexpr usize FacePathBytes = 256;
-constexpr char HangulFontPath[] = "Source/ThirdParty/TestFontNanumGothic/google-fonts-06bfe0d62a98/"
-                                  "ofl/nanumgothic/NanumGothic-Regular.ttf";
-constexpr char ArabicFontPath[] = "Source/ThirdParty/TestFontNotoNaskhArabic/"
-                                  "google-fonts-06bfe0d62a98/ofl/notonaskharabic/"
-                                  "NotoNaskhArabic-wght.ttf";
-constexpr char EmojiFontPath[] =
-    "Source/ThirdParty/TestFontGenerated/generated-2026-11-24/NotoColorEmoji-U1F600.ttf";
-
-// 보조 typeface의 code point 구간이다(한글 자모·호환 자모·음절, 아랍 문자 기본·보충·표시형).
-constexpr text::CodePointRange HangulRanges[] = {
-    {0x1100, 0x11FF}, {0x3130, 0x318F}, {0xA960, 0xA97F}, {0xAC00, 0xD7AF}, {0xD7B0, 0xD7FF}};
-constexpr text::CodePointRange ArabicRanges[] = {
-    {0x0600, 0x06FF}, {0x0750, 0x077F}, {0x08A0, 0x08FF}, {0xFB50, 0xFDFF}, {0xFE70, 0xFEFF}};
+constexpr uint8 RightToLeftLevel = 1;
+constexpr uint8 LeftToRightInRightToLeftLevel = 2;
 
 // 줄바꿈 code point다(강제 줄바꿈 클러스터).
 constexpr char LineFeed = '\n';
@@ -100,121 +52,44 @@ usize ClusterOf(Span<const usize> ends, usize offset) noexcept {
 
 } // namespace
 
-DemoText::DemoText(Allocator& allocator, UiRenderer& renderer) noexcept
-    : allocator_(allocator), textures_(allocator, renderer), icuData_(allocator) {
+FontText::FontText(Allocator& allocator, UiRenderer& renderer) noexcept
+    : allocator_(allocator), textures_(allocator, renderer) {
 }
 
-DemoText::~DemoText() noexcept {
+FontText::~FontText() noexcept {
     // 텍스처를 먼저 놓고 cache·글꼴·backend 순으로 파괴한다(cache가 face를 가리킨다).
     textures_.Reset();
     cache_ = UniquePtr<text::GlyphCache>();
     font_ = UniquePtr<text::ResolvedCompositeFont>();
 }
 
-Result<void> DemoText::LoadFace(StringView relativePath,
-                                SharedPtr<const text::FontFaceData>& out) noexcept {
-    Array<uint8> bytes(allocator_);
-    if (!ReadEngineFile(relativePath, bytes)) {
-        Log::Error(LogUiDemo, "Font file not found: {Path}", relativePath);
-        return Result<void>::Failure(ErrorCode::NotFound);
+Result<void> FontText::Initialize(UniquePtr<text::TextBackend> backend,
+                                  const text::CompositeFontSpec& spec) noexcept {
+    if (backend_.Get() != nullptr) {
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    auto data = text::FontFaceData::TryCreate(allocator_, bytes.View());
-    if (!data) {
-        return Result<void>::Failure(data.Error());
+    if (backend.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    out = Move(data.Value());
-    return Result<void>::Success();
-}
-
-Result<void> DemoText::Initialize() noexcept {
-    // ICU 데이터는 프로세스 끝까지 살아야 한다(InitializeTextLibraries 계약) — 이 객체가 main
-    // 수명이다.
-    if (!ReadEngineFile(IcuDataPath, icuData_) || icuData_.Size() == 0) {
-        Log::Error(LogUiDemo, "ICU data not found: {Path}", StringView(IcuDataPath));
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    if (auto ready = text::InitializeTextLibraries(icuData_.View()); !ready) {
-        return ready;
-    }
-
-    auto backend = text::CreateTextBackend({.allocator = &allocator_});
-    if (!backend) {
-        return Result<void>::Failure(backend.Error());
-    }
-
-    backend_ = Move(backend.Value());
-    SharedPtr<const text::FontFaceData> latin[LatinFaceCount];
-    SharedPtr<const text::FontFaceData> mono;
-    SharedPtr<const text::FontFaceData> hangul;
-    SharedPtr<const text::FontFaceData> arabic;
-    SharedPtr<const text::FontFaceData> emoji;
-    for (usize i = 0; i < LatinFaceCount; ++i) {
-        char path[FacePathBytes] = {};
-        usize length = 0;
-        const char* parts[] = {RobotoDirectory, LatinFaces[i].path};
-        for (const char* part : parts) {
-            for (const char* c = part; *c != '\0' && length + 1 < FacePathBytes; ++c) {
-                path[length++] = *c;
-            }
-        }
-
-        if (auto loaded = LoadFace(StringView(path, length), latin[i]); !loaded) {
-            return loaded;
-        }
-    }
-
-    if (auto loaded = LoadFace(MonoFontPath, mono); !loaded) {
-        return loaded;
-    }
-
-    if (auto loaded = LoadFace(HangulFontPath, hangul); !loaded) {
-        return loaded;
-    }
-
-    if (auto loaded = LoadFace(ArabicFontPath, arabic); !loaded) {
-        return loaded;
-    }
-
-    if (auto loaded = LoadFace(EmojiFontPath, emoji); !loaded) {
-        return loaded;
-    }
-
-    text::CompositeTypefaceEntry latinFace[LatinFaceCount + 1];
-    for (usize i = 0; i < LatinFaceCount; ++i) {
-        latinFace[i] = {LatinFaces[i].typeface, {.data = latin[i]}};
-    }
-
-    latinFace[LatinFaceCount] = {"Mono", {.data = mono}};
-
-    const text::CompositeTypefaceEntry hangulFace[] = {{"Regular", {.data = hangul}}};
-    const text::CompositeTypefaceEntry arabicFace[] = {{"Regular", {.data = arabic}}};
-    const text::CompositeSubTypeface subTypefaces[] = {
-        {.typeface = hangulFace, .ranges = HangulRanges},
-        {.typeface = arabicFace, .ranges = ArabicRanges}};
-    text::CompositeFontSpec spec;
-    spec.defaultTypeface = latinFace;
-    spec.fallbackTypeface = hangulFace;
-    spec.subTypefaces = subTypefaces;
-    spec.lastResort = {.data = emoji};
-    auto font = text::ResolvedCompositeFont::TryCreate(allocator_, *backend_, spec);
+    auto font = text::ResolvedCompositeFont::TryCreate(allocator_, *backend, spec);
     if (!font) {
         return Result<void>::Failure(font.Error());
     }
 
-    font_ = Move(font.Value());
-    auto cache = text::GlyphCache::TryCreate(allocator_, {}, backend_.Get());
+    auto cache = text::GlyphCache::TryCreate(allocator_, {}, backend.Get());
     if (!cache) {
         return Result<void>::Failure(cache.Error());
     }
 
+    backend_ = Move(backend);
+    font_ = Move(font.Value());
     cache_ = Move(cache.Value());
     return Result<void>::Success();
 }
 
-Result<void> DemoText::SetText(TextLabel& label, StringView value, int32 pixelHeight) noexcept {
+Result<void> FontText::SetText(TextLabel& label, StringView value, int32 pixelHeight) noexcept {
     if (pixelHeight <= 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -226,7 +101,7 @@ Result<void> DemoText::SetText(TextLabel& label, StringView value, int32 pixelHe
     return Shape(label, value, size, "Regular", 0);
 }
 
-Result<void> DemoText::SetText(TextLabel& label, StringView value, const FontStyle& font) noexcept {
+Result<void> FontText::SetText(TextLabel& label, StringView value, const FontStyle& font) noexcept {
     if (!(font.size > 0)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -234,7 +109,7 @@ Result<void> DemoText::SetText(TextLabel& label, StringView value, const FontSty
     return Shape(label, value, font.size, TypefaceName(font.typeface), font.letterSpacing);
 }
 
-Result<void> DemoText::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {
+Result<void> FontText::FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept {
     out.Clear();
     if (backend_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -243,7 +118,7 @@ Result<void> DemoText::FindWordBoundaries(StringView utf8, Array<usize>& out) no
     return backend_->FindBoundaries(text::TextBoundaryKind::Word, utf8, "", out);
 }
 
-Result<void> DemoText::Shape(TextLabel& label, StringView value, float size, StringView typeface,
+Result<void> FontText::Shape(TextLabel& label, StringView value, float size, StringView typeface,
                              int32 letterSpacing) noexcept {
     if (font_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -294,14 +169,14 @@ Result<void> DemoText::Shape(TextLabel& label, StringView value, float size, Str
     }
 
     // LTR 글자의 수준이다(RTL 문단 안이면 2 — UAX #9).
-    const uint8 baseLevel = rightToLeft ? DemoLeftToRightInRightToLeftLevel : 0;
+    const uint8 baseLevel = rightToLeft ? LeftToRightInRightToLeftLevel : 0;
     usize start = 0;
     for (const usize end : graphemes) {
         uint8 level = baseLevel;
         for (const text::BidiRun& run : runs) {
             if (start >= run.start && start < run.start + run.length) {
                 // RTL 문단 안의 LTR 글자는 수준 2다(UAX #9 — 문단 수준보다 낮을 수 없다).
-                level = run.rightToLeft ? DemoRightToLeftLevel : baseLevel;
+                level = run.rightToLeft ? RightToLeftLevel : baseLevel;
             }
         }
 
@@ -362,7 +237,7 @@ Result<void> DemoText::Shape(TextLabel& label, StringView value, float size, Str
                                rightToLeft);
 }
 
-Result<bool> DemoText::RasterGlyph(const text::ShapedGlyph& glyph, float size, float penX,
+Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, float penX,
                                    float top, usize cluster, PendingGlyph& out) noexcept {
     auto cached = cache_->FindOrAdd(
         {.face = glyph.face, .glyphIndex = glyph.glyphIndex, .size = size, .scale = 1.0f});
@@ -394,7 +269,7 @@ Result<bool> DemoText::RasterGlyph(const text::ShapedGlyph& glyph, float size, f
     return Result<bool>::Success(true);
 }
 
-Result<void> DemoText::PublishGlyphs(Span<PendingGlyph> pending, Array<LabelGlyph>& out) noexcept {
+Result<void> FontText::PublishGlyphs(Span<PendingGlyph> pending, Array<LabelGlyph>& out) noexcept {
     // 새 글리프가 든 cache 텍스처를 GPU에 맞춘 뒤 브러시 handle을 채운다.
     if (auto synced = textures_.Upload(*cache_); !synced) {
         return synced;
@@ -428,7 +303,7 @@ Result<void> DemoText::PublishGlyphs(Span<PendingGlyph> pending, Array<LabelGlyp
     return Result<void>::Success();
 }
 
-Result<void> DemoText::ShapeRuns(TextLabel& label, StringView plain, Span<const TextShapeRun> runs,
+Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const TextShapeRun> runs,
                                  const ParagraphShapeOptions& options) noexcept {
     if (font_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);

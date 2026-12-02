@@ -223,6 +223,9 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
     // 따라 Step이 넣는다.
     system_.SetCombineFriction(CombineFunctionOf<true>(settings.frictionCombineMode));
     system_.SetCombineRestitution(CombineFunctionOf<false>(settings.restitutionCombineMode));
+    // 기본 재질(원천 에셋 없음)의 결합 방식이다(접촉 listener 재질 결합 — 7.1.31절 PH7a1).
+    defaultFrictionCombine_ = settings.frictionCombineMode;
+    defaultRestitutionCombine_ = settings.restitutionCombineMode;
 }
 
 JoltPhysicsScene::~JoltPhysicsScene() {
@@ -281,6 +284,15 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
         return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 재질 값은 Jolt 마찰·반발·밀도·질량에 바로 들어간다(7.1.31절 — 계약 위반은 크게 알린다).
+    if (!IsValidBodyMaterial(desc.material)) {
+        Log::Warning(LogPhysics,
+                     "Physics body was not created: its physical material values are out of range "
+                     "({Code})",
+                     DiagInvalidBodyMaterial);
+        return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 형상과 칸에 둘 원소 값·부분 표·잎 형상을 먼저 만든다(Jolt body를 만든 뒤 할당이 실패하지
     // 않게). 부분은 루트 자신 하나다(7.1.22절).
     Array<BodyShapeElement> geometry(slots_.GetAllocator());
@@ -304,6 +316,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     root.collisionEnabled = desc.collision.collisionEnabled;
     root.objectType = desc.collision.objectType;
     root.notifyContacts = desc.settings != nullptr && desc.settings->notifyRigidBodyCollision;
+    root.material = desc.material;
     if (auto pushed = parts.TryPushBack(root); !pushed) {
         return Result<PhysicsBodyHandle>::Failure(pushed.Error());
     }
@@ -372,9 +385,9 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     // 질량·관성은 UE 규칙으로 계산해 넣는다(7.1.15절 — Jolt 형상 기본 계산 대신).
     settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
     settings.mMassPropertiesOverride = bodyMass.properties;
-    // 기본 물리 재질(6.6절 — 재질 에셋 전).
-    settings.mFriction = DefaultPhysicalMaterialFriction;
-    settings.mRestitution = DefaultPhysicalMaterialRestitution;
+    // 루트 재질 값이다(접촉 결합은 listener가 부분 재질로 다시 계산한다 — 7.1.31절 PH7a1).
+    settings.mFriction = static_cast<float>(desc.material.friction);
+    settings.mRestitution = static_cast<float>(desc.material.restitution);
     // 속도 상한·solver·그 밖(6.5절 표).
     settings.mMaxAngularVelocity = maxAngularVelocityRadians_;
     if (desc.settings != nullptr && desc.settings->overrideMaxAngularVelocity) {
@@ -989,8 +1002,9 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
     ReleaseElementShapes(&sharedShapes_, previous);
     slot.massShift = bodyMass.shift;
     slot.scale = scale;
-    // 운동 전환의 교체는 전환이 알린다.
-    if (slot.motion == BodyMotion::Dynamic && change != ShapeChange::Motion) {
+    // 운동 전환의 교체는 전환이 알린다(재질 교체는 형상 역할이 그대로라 알리지 않는다).
+    if (slot.motion == BodyMotion::Dynamic && change != ShapeChange::Motion &&
+        change != ShapeChange::Material) {
         WarnSimulatedTriangleMesh(slot);
         WarnComplexAsSimpleDynamic(slot);
     }
@@ -1008,6 +1022,14 @@ Result<void> JoltPhysicsScene::WeldBody(PhysicsBodyHandle root,
     }
 
     BodySlot& slot = slots_[root.index];
+    if (!IsValidBodyMaterial(child.material)) {
+        Log::Warning(LogPhysics,
+                     "Physics body #{Slot} did not weld a child: its physical material values are "
+                     "out of range ({Code})",
+                     static_cast<uint64>(root.index), DiagInvalidBodyMaterial);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (child.component.IsNull() || child.component == slot.parts[0].component ||
         child.geometry.IsEmpty() || !child.relative.IsValid() ||
         !AreMassValuesValid(MassValuesOf(child.settings))) {
@@ -1060,6 +1082,7 @@ Result<void> JoltPhysicsScene::WeldBody(PhysicsBodyHandle root,
     part.relative = child.relative;
     part.welded = true;
     part.collisionEnabled = child.collisionEnabled;
+    part.material = child.material;
     if (auto reserved = values.TryEnsureCapacity(values.Size() + child.geometry.Size());
         !reserved) {
         responseSets_.Release(responseSet.Value());
@@ -1363,6 +1386,122 @@ bool JoltPhysicsScene::ElementEffective(const JPH::Body& body, JPH::uint64 shape
     return true;
 }
 
+const BodyMaterial*
+JoltPhysicsScene::ContactMaterial(const JPH::Body& body,
+                                  const JPH::SubShapeID& subShape) const noexcept {
+    const JPH::uint64 userData = body.GetUserData();
+    const BodySlot* slot = FindSlot({UserDataIndex(userData), UserDataGeneration(userData)});
+    if (slot == nullptr || slot->parts.IsEmpty()) {
+        return nullptr;
+    }
+
+    // 부분이 하나면 하위 형상을 따라 내려가지 않는다(모든 접촉·step마다 부른다).
+    if (slot->parts.Size() == 1) {
+        return &slot->parts[0].material;
+    }
+
+    const uint32 part = ContactPart(body, subShape);
+    return &slot->parts[part < slot->parts.Size() ? part : 0].material;
+}
+
+void JoltPhysicsScene::CombineContactMaterials(const BodyMaterial* first,
+                                               const BodyMaterial* second,
+                                               JPH::ContactSettings& settings) const noexcept {
+    if (first == nullptr && second == nullptr) {
+        return;
+    }
+
+    if (first == nullptr || second == nullptr) {
+        const BodyMaterial& only = first != nullptr ? *first : *second;
+        settings.mCombinedFriction = static_cast<float>(only.friction);
+        settings.mCombinedRestitution = static_cast<float>(only.restitution);
+        return;
+    }
+
+    // 기본 재질(원천 에셋 없음)은 장면 결합 설정이다(Rocks 확장 — UE 5.8 기본 재질은 늘 Average,
+    // 장면 기본값이 Average면 같다). 두 방식 가운데 큰 값을 쓴다(UE ChooseCombineMode — Average <
+    // Min < Multiply < Max).
+    const auto frictionMode = [&](const BodyMaterial& material) noexcept {
+        return material.source.IsNull() ? defaultFrictionCombine_ : material.frictionCombineMode;
+    };
+    const auto restitutionMode = [&](const BodyMaterial& material) noexcept {
+        return material.source.IsNull() ? defaultRestitutionCombine_
+                                        : material.restitutionCombineMode;
+    };
+    const auto larger = [](CombineMode a, CombineMode b) noexcept {
+        return static_cast<uint8>(a) < static_cast<uint8>(b) ? b : a;
+    };
+    settings.mCombinedFriction =
+        CombineValues(larger(frictionMode(*first), frictionMode(*second)),
+                      static_cast<float>(first->friction), static_cast<float>(second->friction));
+    settings.mCombinedRestitution = CombineValues(
+        larger(restitutionMode(*first), restitutionMode(*second)),
+        static_cast<float>(first->restitution), static_cast<float>(second->restitution));
+}
+
+void JoltPhysicsScene::SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
+                                       const BodyMaterial& material) noexcept {
+    AssertNotStepping();
+    if (FindSlot(body) == nullptr || part.IsNull()) {
+        return;
+    }
+
+    if (!IsValidBodyMaterial(material)) {
+        Log::Warning(LogPhysics,
+                     "Physics body #{Slot} kept its previous physical material; the new values are "
+                     "out of range ({Code})",
+                     static_cast<uint64>(body.index), DiagInvalidBodyMaterial);
+        return;
+    }
+
+    BodySlot& slot = slots_[body.index];
+    usize index = 0;
+    while (index < slot.parts.Size() && slot.parts[index].component != part) {
+        ++index;
+    }
+
+    if (index == slot.parts.Size() || slot.parts[index].material == material) {
+        return;
+    }
+
+    // 밀도·질량 거듭제곱이 바뀌면 형상을 다시 만들고 질량을 다시 계산한다(UE
+    // UpdatePhysicalMaterials → UpdateMassProperties). 접촉 값만 바뀌면 값만 바꾼다(다음 접촉부터
+    // listener가 쓴다).
+    const BodyMaterial& previous = slot.parts[index].material;
+    Result<void> applied = Result<void>::Success();
+    if (previous.density != material.density ||
+        previous.raiseMassToPower != material.raiseMassToPower) {
+        Array<BodyShapeElement> values(slots_.GetAllocator());
+        Array<BodyPart> parts(slots_.GetAllocator());
+        applied = CopyParts(slot, IndexNone, nullptr, values, parts);
+        if (applied) {
+            parts[index].material = material;
+            applied =
+                ApplyShape(slot, Move(values), Move(parts), slot.scale, ShapeChange::Material);
+        }
+    } else {
+        slot.parts[index].material = material;
+        // 접촉 값이 부분마다 다르면 manifold reduction을 끈다(RefreshPartLayers).
+        RefreshPartLayers(slot);
+    }
+
+    if (!applied) {
+        Log::Warning(
+            LogPhysics,
+            "Physics body #{Slot} kept its previous physical material; rebuilding its shape "
+            "failed: {Error} ({Code})",
+            static_cast<uint64>(body.index), ErrorCodeName(applied.Error()),
+            DiagBodyShapeRebuildFailed);
+        return;
+    }
+
+    if (index == 0) {
+        JPH::BodyInterface& bodies = system_.GetBodyInterface();
+        bodies.SetFriction(slot.body, static_cast<float>(material.friction));
+        bodies.SetRestitution(slot.body, static_cast<float>(material.restitution));
+    }
+}
+
 bool JoltPhysicsScene::IsProbeElement(const JPH::Body& body,
                                       const JPH::SubShapeID& subShape) const noexcept {
     CollisionEnabled effective = CollisionEnabled::NoCollision;
@@ -1415,6 +1554,15 @@ void JoltPhysicsScene::RefreshPartLayers(BodySlot& slot) noexcept {
 
             mixed = mixed || effective != reference;
         }
+
+        // 부분 접촉 재질(마찰·반발·결합 방식)이 다르면 합친 manifold가 한 부분 재질로 결합하지
+        // 않게 reduction을 끈다(7.1.31절 PH7a1 — UE는 형상 쌍마다 구속이다).
+        const BodyMaterial& first = slot.parts[0].material;
+        mixed = mixed || part.material.friction != first.friction ||
+                part.material.restitution != first.restitution ||
+                part.material.frictionCombineMode != first.frictionCombineMode ||
+                part.material.restitutionCombineMode != first.restitutionCombineMode ||
+                part.material.source != first.source;
     }
 
     // compound 층: 시뮬레이션하는 부분이 없으면 QueryOnly 묶음이다(쌍 필터·broadphase가 바로
@@ -1463,6 +1611,10 @@ void JoltPhysicsScene::ContactCollector::OnContactPersisted(const JPH::Body& bod
 void JoltPhysicsScene::ContactCollector::Record(const JPH::Body& body1, const JPH::Body& body2,
                                                 const JPH::ContactManifold& manifold,
                                                 JPH::ContactSettings& settings) noexcept {
+    // 부분 물리 재질로 마찰·반발을 다시 결합한다(7.1.31절 PH7a1 — Jolt 결합 함수는 재질 결합
+    // 방식을 볼 수 없다).
+    scene_.CombineContactMaterials(scene_.ContactMaterial(body1, manifold.mSubShapeID1),
+                                   scene_.ContactMaterial(body2, manifold.mSubShapeID2), settings);
     // probe는 접촉 데이터만 내고 밀어내지 않는다(Jolt는 콜백마다 설정을 새로 채운다 — 6.4절).
     // 원소의 실효 probe(body 값과 교집합 — 7.1.21절)도 같다.
     const bool probe = IsProbeBody(body1) || IsProbeBody(body2) ||
