@@ -270,6 +270,10 @@ void ObjectRegistry::PublishBatchEdge(ObjectHandle& field, ObjectHandle target,
     field = value;
 }
 
+void ObjectRegistry::PublishBatchExternal() noexcept {
+    batchPublished_ = true;
+}
+
 void ObjectRegistry::PublishBatchValue(void* location, usize bytes,
                                        const detail::StructElementLocation* element) noexcept {
     if (element != nullptr) {

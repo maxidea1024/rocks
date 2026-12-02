@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 5 · 상태: XF1·XF2·XF3a 구현
+기준일: 2026-12-02 · 개정 6 · 상태: XF1·XF2·XF3 구현
 
 ## 개정 이력
 
+- 개정 6(2026-12-02): XF3b 구현(9절) — 경로의 객체 밖 분기는 getter·hook 상자 흐름의 일반화(읽기는 상자 경유, 하위 변경은 최상위 hook 상자, staged 최상위 단일 값은 dispatcher), 붙이기는 준비 때 지금 값을 읽어 두고 게시 때 host 확정 뒤 상자와 맞바꾼다(옛 값이 상자에 남는다), decodeValue에 construction·owner 인자(1단계는 host를 부르지 않는다), `detail::MakeExternalFieldOps<T, Target>`(Object/ExternalFieldOps.h). 복제: 지금 객체 복제 API는 없고 패키지 로드는 그래프, spawn은 생성 트랜잭션이라 메모리 복사 경로가 없다.
 - 개정 5(2026-12-02): XF3을 XF3a(값 단위 dispatcher)·XF3b(경로·편집)로 나눔, XF3a 구현(8절). 스레드 규칙(XF-D14)은 Registry의 접근 검사가 늘 소유 스레드를 요구해 dispatcher의 Resolve가 WrongThread를 낸다.
 - 개정 4(2026-12-02): XF2 구현과 리뷰 반영(7절) — hook은 host instance 수명이라 객체 밖 필드가 없는 클래스도 둘 수 있다(attach·release 함께, context만 금지), 붙음 여부와 새 revision의 hook 유무가 다르면 ReplaceRevision TypeMismatch, attach·release 안의 Registry 호출은 Busy(헤더 명시).
 - 개정 3(2026-12-02): XF1 구현과 리뷰 반영(6절) — EditorOnly 거부, bitfield는 path가 비어 자연히 막힘, instance hook 판정은 기반 사슬까지, 상속 객체 밖 필드는 상자 형식(값 ops native 타입)도 같아야, 쓰기 dispatch는 대상 객체 실제 타입의 함수표, XF3 완료 조건에 Required 검사의 staged load.
@@ -205,3 +206,15 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **통지·같은 값:** 게시 쓰기는 FieldWriteOperation이 dispatcher를 부르므로 객체 안 쓰기와 같은 자리에서 Notify 필드 통지와 같은 값 무통지(등록된 read로 비교)가 된다.
 - **시험:** `ExternalFieldAccessTests.cpp` — 가짜 host(handle별 int32, attach 초기값 5) 게시 읽기·쓰기·형식 검증·통지·같은 값 무통지, prepare 실패 시 값 불변·확정 없음, staged 쓰기·읽기와 공개 뒤 읽기, host 준비 안의 같은 객체 쓰기 Busy, 같은 트랜잭션 공개 전 객체를 가리키는 weak 객체 밖 필드의 staged 쓰기·공개 뒤 읽기.
 - **시험하지 않은 것:** encode·decode 왕복·decode 단계별 host 호출(엔진 형식 codec helper와 함께 XF3b), Required 검사의 staged load(XF3b), 64 byte를 넘는 상자(allocator 경로), 할당 중 파괴 요청(read 미게시·write discard).
+
+## 9. 구현(XF3b)
+
+- **경로 실행기(PropertyPathRunner.cpp):** 최상위 단계 가용성에 객체 밖 필드(path 없이). 객체(게시·staged) 시작 위치의 읽기는 getter 경유처럼 최상위 값을 상자로 분리해 같은 연산을 상자에 한다(`PathCursor::externalRead_` — InstancedStruct 단계 해석 포함). staged 객체의 최상위 단일 값 읽기·쓰기는 등록된 dispatcher(`RunTopStagedExternal` — readStaged·writeStaged). 하위 변경(게시·staged)은 최상위 hook 상자(hook 0 — setter 없는 getter 필드와 같은 자리)라 분리 → 상자 위 연산·검증 → 붙이기다. 최상위 하나의 Detach·Attach는 생성 thunk 대신 `DetachExternal`·`AttachExternal`.
+- **분리·붙이기(PropertyPathDetached.cpp):** `DetachValue`가 객체 밖 최상위 필드면 host load로 상자를 채운다(SkipGetter와 무관 — 원래 자리가 없다). `AttachExternal`은 상자 형식 대조, 지금 값 사본 load(상자 allocator), 상자 값의 prepareStore를 `PreparedAttach`에 둔다. 게시(묶음 게시 안 — `ObjectBatchPublish::PublishExternal`이 변경 표지를 올리게 기록, 또는 staged)는 commitStore 뒤 사본과 상자를 맞바꿔 옛 값을 상자에 남긴다(undo의 redo 값). 게시하지 않은 준비는 소멸자가 discardStore, 사본은 소멸자가 반환한다.
+- **FieldWriteOperation:** bool 변환이 등록된 객체 밖 필드에도 참이다(최상위 단일 값 쓰기 가용성). 게시 객체의 최상위 단일 값 경로 쓰기는 hook 상자보다 앞의 최상위 값 분기에서 등록된 write로 가므로 같은 값 비교(무통지)가 그대로다.
+- **확정·버림 계약(리뷰 반영):** commitStore는 교환만 하고(옛 host 값을 prepared로 옮긴다 — 묶음 게시 구간 안, 할당·해제 없음), 성공한 준비마다 discardStore가 정확히 한 번(확정했으면 구간 밖에서) 남은 것을 거둔다(`StoreBox`·`ExternalWrite`·`PreparedAttach` 소멸자). 객체 안 자리가 옛 값을 상자에 남겨 구간 밖에서 반환하는 것과 같은 모양이다.
+- **할당 주의:** 객체 밖 필드의 되쓰기(Interactive Cancel·ApplyUndo — CN-D27·CN-D28)는 붙이기 준비가 host 준비와 지금 값 사본을 할당할 수 있다. 실패는 그 객체의 실패이고 원자성은 지켜진다(앞 필드의 준비는 PreparedAttach 소멸이 거둔다).
+- **진입점:** 변경의 상자 경유는 hook을 돌리는 공개 경로 진입점(RunOperation)만 켠다. 다른 변경 진입점이 객체 밖 필드에 오면 NoPathAccess로 명시 실패한다. 상자 경로를 타지 않는 참조 준비·준비 사본·원소 준비물은 강한 참조·Registry 컨테이너 전용이라 객체 밖 필드에 오지 않는다(XF-D5).
+- **codec helper(Object/ExternalFieldOps.h):** `EncodeExternalValue<T>`(생성 encode의 `EncodeMemberValue`), `DecodeExternalValue<T>`(aggregate는 생성 decode 템플릿에 상자를 대상으로, 단일 값은 해석 뒤 slot 변환 — weak는 트랜잭션 기준), `MakeExternalFieldOps<T, Target>`(slot 정적 표·`PathEnterDetached` 진입). decodeValue는 construction·box가 null이면 1단계(검증만 — dispatcher는 1단계에 상자를 만들지 않는다).
+- **시험:** `ExternalFieldPathGraphTests.cpp`(ObjectSerialization) — 가짜 host(int32 Count·int32 배열 Items)로 게시 하위 경로 읽기·쓰기·원소 삽입·최상위 쓰기, 최상위 쓰기의 같은 값 무통지, ReadOnly 경로 쓰기 거부와 undo 되쓰기 허용, staged 최상위·하위 쓰기와 읽기, 분리·붙이기(옛 값이 상자에 남음·준비 실패 시 host 그대로·게시하지 않은 준비 버림), 그래프 저장·로드 왕복(새 Registry의 attach 저장소로), undo·redo(`CaptureUndoValue`·`ApplyUndo`).
+- **시험하지 않은 것:** ReflectionText 대입·export(대입 묶음의 setter 없는 필드는 같은 PreparedAttach 붙이기, export는 같은 경로 읽기), Interactive 취소(같은 SwapTarget), Required 객체 밖 필드의 생성 끝 검사(readStaged dispatcher), 읽기 연산별(Length·Contains·ReadKeys·QueryInstanced)·InsertKey 무변경·SetInstancedType(상자 경로가 같은 코드), 섞인 대상의 둘째 필드 준비 실패(SwapTarget 원자성), decode 2단계의 같은 그래프 weak·1단계 Name·enum 거부(생성 decode 템플릿 그대로), struct 필드(같은 상자 경로 — 시험 host는 int32·배열), revision 교체 뒤 객체 밖 필드 추가·삭제와 통지 재매김(대상 ID 재매김 — TR2 시험이 본다).
