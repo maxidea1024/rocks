@@ -591,6 +591,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CombineMode",
+      "id": "c0477cc5793d4c83a18f0f6395d978b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CookedShapeFormat",
       "id": "77e26d9e179045158ce1e86f40f16c7b",
       "aliases": [],

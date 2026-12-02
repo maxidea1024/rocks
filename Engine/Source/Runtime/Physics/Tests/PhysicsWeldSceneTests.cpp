@@ -116,7 +116,7 @@ double RawCubeMass(double half) noexcept {
 }
 
 double UnrealMass(double raw) noexcept {
-    return math::Max(deterministic::Pow(raw, physics::DefaultPhysicalMaterialRaiseMassToPower),
+    return math::Max(deterministic::Pow(raw, DefaultPhysicalMaterialRaiseMassToPower),
                      physics::MinBodyMassKilograms);
 }
 

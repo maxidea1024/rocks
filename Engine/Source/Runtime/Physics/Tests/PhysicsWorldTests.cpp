@@ -160,6 +160,10 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
         void SetBodyNotifyContacts(PhysicsBodyHandle, bool) noexcept override {
         }
 
+        void SetBodyMaterial(PhysicsBodyHandle, ObjectHandle,
+                             const BodyMaterial&) noexcept override {
+        }
+
         bool ComputePenetration(PhysicsBodyHandle, const CollisionShape&, const Vec3d&,
                                 const Quatd&, MtdResult&) const noexcept override {
             return false;

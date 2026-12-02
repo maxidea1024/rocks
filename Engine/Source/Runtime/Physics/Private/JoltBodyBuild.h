@@ -17,6 +17,7 @@
 #include <Object/ObjectHandle.h>
 #include <Physics/PhysicsSettings.h>
 #include <World/Physics/BodyGeometry.h>
+#include <World/Physics/BodyMaterial.h>
 #include <World/Physics/BodyMotion.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/BodyWeldDesc.h>
@@ -42,12 +43,6 @@ namespace rocks::physics {
 inline constexpr double MinCapsuleDimension = 0.1;
 inline constexpr double MinCapsuleCylinderLength = 0.1;
 
-// UE UPhysicalMaterial 기본값이다(PhysicalMaterial.cpp:45-49 — 재질 에셋 전 모든 body, 7.1.15절):
-// 마찰·반발·밀도(g/cm³)·질량 거듭제곱(RaiseMassToPower).
-inline constexpr float DefaultPhysicalMaterialFriction = 0.7f;
-inline constexpr float DefaultPhysicalMaterialRestitution = 0.3f;
-inline constexpr double DefaultPhysicalMaterialDensity = 1.0;
-inline constexpr double DefaultPhysicalMaterialRaiseMassToPower = 0.75;
 // UE 질량 하한(kg — 1 g, BodyUtils.cpp:67·71)과 관성 배율을 적용하는 차이(성분, :88)다.
 inline constexpr double MinBodyMassKilograms = 0.001;
 inline constexpr double InertiaScaleTolerance = 1.0e-3;
@@ -240,6 +235,8 @@ struct ShapePart {
     uint32 responseSet = 0;
     bool notifyContacts = false;
     JPH::ObjectLayer layer = 0;
+    // 부분 물리 재질 값이다(7.1.31절 PH7a1 — 밀도·질량 거듭제곱·접촉 결합).
+    BodyMaterial material;
 };
 
 // body 형상이다: inner는 원소 묶음(질량 중심 감싸기 전), mixedCollision은 잎의 충돌 켬이 서로

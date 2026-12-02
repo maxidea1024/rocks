@@ -95,6 +95,20 @@ public:
     virtual Result<void> SetBodyGeometry(PhysicsBodyHandle body,
                                          Span<const BodyShapeElement> geometry) noexcept = 0;
 
+    // 부분(part — body의 컴포넌트 또는 weld 자식 컴포넌트, 7.1.22절)의 물리 재질 값을 바꾼다
+    // (PhysicsModule 7.1.31절 PH7a1 — 형상을 다시 만들어 밀도·질량을 고치고 다음 접촉부터 결합에
+    // 쓴다 — 밀도·질량 거듭제곱이 같으면 형상을 다시 만들지 않는다). 없는 handle·옛 세대·body에
+    // 없는 부분은 무시한다. 값이 IsValidBodyMaterial이 아니거나 형상 다시 만들기가 실패하면
+    // Warning을 남기고 옛 재질을 둔다.
+    //
+    // 사용 예:
+    //   BodyMaterial ice;
+    //   ice.friction = 0.05;
+    //   ice.source = iceAsset;   // 재질 에셋의 결합 방식을 쓴다(null이면 장면 설정)
+    //   scene.SetBodyMaterial(body, component, ice);
+    virtual void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
+                                 const BodyMaterial& material) noexcept = 0;
+
     // 시뮬레이션 접촉 hit를 모을지 바꾼다(BodySettings::notifyRigidBodyCollision — 7.1.12절).
     // 다음 step부터 적용된다. 없는 handle·옛 세대는 무시한다.
     virtual void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept = 0;

@@ -5,6 +5,7 @@
 #include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
 #include <World/Physics/BodyGeometry.h>
+#include <World/Physics/BodyMaterial.h>
 #include <World/Physics/BodyMotion.h>
 
 namespace rocks {
@@ -28,6 +29,8 @@ struct BodyCreateDesc {
     const BodySettings* settings = nullptr;
     // 깨어서 시작할지다(Dynamic만 의미가 있다 — 2.3절 시작 잠듦).
     bool startAwake = true;
+    // 물리 재질 값이다(PhysicsModule 7.1.31절 PH7a1 — 밀도·질량 거듭제곱·접촉 결합).
+    BodyMaterial material;
 };
 
 } // namespace rocks

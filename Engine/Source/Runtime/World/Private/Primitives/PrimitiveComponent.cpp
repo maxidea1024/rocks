@@ -561,6 +561,7 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     desc.worldTransform = BodyWorldTransform();
     desc.collision = resolved.Value();
     desc.settings = &bodySettings_;
+    desc.material = bodyMaterial_;
     desc.motion = PhysicsBodyMotion();
     if (desc.motion == BodyMotion::Static && bodySettings_.simulatePhysics) {
         LogContextScope context("World", GetWorld().Name());
@@ -718,6 +719,24 @@ void PrimitiveComponent::SetNotifyRigidBodyCollision(bool notify) noexcept {
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
         scene->SetBodyNotifyContacts(bodyHandle_, notify);
+    }
+}
+
+void PrimitiveComponent::SetBodyMaterial(const BodyMaterial& material) noexcept {
+    if (bodyMaterial_ == material) {
+        return;
+    }
+
+    bodyMaterial_ = material;
+    // weld면 루트 body의 이 부분, 아니면 자기 body다(7.1.31절 PH7a1). body가 없으면(등록 전·World
+    // 밖) 값만 쥐고 body를 만들 때 쓴다.
+    const PhysicsBodyHandle body = PhysicsBody();
+    if (body.IsNull() || !HasWorld()) {
+        return;
+    }
+
+    if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
+        scene->SetBodyMaterial(body, Handle(), material);
     }
 }
 
