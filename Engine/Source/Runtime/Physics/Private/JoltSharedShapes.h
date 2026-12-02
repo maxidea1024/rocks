@@ -37,7 +37,7 @@ struct SharedShapeKey {
     uint64 center[3] = {};
     uint64 rotation[4] = {};
     uint64 convexRadius = 0;
-    bool contributesToMass = false;
+    uint32 density = 0;
 
     bool operator==(const SharedShapeKey&) const noexcept = default;
 };
@@ -46,7 +46,8 @@ struct SharedShapeKeyHash {
     uint64 operator()(const SharedShapeKey& key) const noexcept;
 };
 
-// 원소의 원천·변환으로 키를 만든다(convexRadius·density는 호출자가 hull에만 채운다). 원천이 없으면
+// 원소의 원천·변환으로 키를 만든다(convexRadius·density는 호출자가 hull에만 채운다 — density는
+// 안쪽 hull의 Jolt 밀도 bit 값, 질량에 넣지 않으면 0, 7.1.31절 PH7a1). 원천이 없으면
 // source가 null이다.
 SharedShapeKey MakeSharedShapeKey(const BodyShapeElement& element) noexcept;
 

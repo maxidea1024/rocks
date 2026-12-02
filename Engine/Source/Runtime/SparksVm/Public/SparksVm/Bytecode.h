@@ -113,6 +113,11 @@ inline constexpr uint32 BytecodeFieldEdit = 1u << 0;
 inline constexpr uint32 BytecodeFieldSave = 1u << 1;
 inline constexpr uint32 BytecodeFieldNet = 1u << 2;
 inline constexpr uint32 BytecodeFieldLet = 1u << 3;
+// 소유 subobject 필드(`let Hinge = Hinge()` — manifest kind `subobject`, SparksBytecode 6.1절)다.
+inline constexpr uint32 BytecodeFieldSubobject = 1u << 4;
+inline constexpr uint32 BytecodeFieldAttributes = BytecodeFieldEdit | BytecodeFieldSave |
+                                                  BytecodeFieldNet | BytecodeFieldLet |
+                                                  BytecodeFieldSubobject;
 
 // 이 모듈이 참조하는 Sparks struct·enum의 배치다. struct 값 버퍼는 bank 묶음
 // 순(Scalar·Ref·Buf)이다.

@@ -136,6 +136,7 @@ public:
                 out_.Append((field.attributes & BytecodeFieldSave) != 0 ? " save" : "");
                 out_.Append((field.attributes & BytecodeFieldNet) != 0 ? " net" : "");
                 out_.Append((field.attributes & BytecodeFieldLet) != 0 ? " let" : "");
+                out_.Append((field.attributes & BytecodeFieldSubobject) != 0 ? " subobject" : "");
                 AppendStableId(field.id);
 
                 out_.Append("\n");

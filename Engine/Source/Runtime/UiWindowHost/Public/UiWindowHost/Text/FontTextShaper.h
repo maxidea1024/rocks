@@ -1,0 +1,34 @@
+#pragma once
+
+#include <UiWindowHost/Text/FontText.h>
+
+#include <UiFramework/Text/TextShaper.h>
+
+// FontText로 구현한 텍스트 셰이퍼다(Docs/Design/UiToolkit 22.4·22.9·33.4절). Text는 카탈로그
+// 없이 원문으로 풀고, fontSize를 96 DPI 포인트 크기(UE FSlateFontInfo Size — FontStyle과 같은
+// 단위)의 Regular로 셰이핑한다. 단어 경계는 ICU(text::TextBackend FindBoundaries(Word) — UE
+// FTextBreakIterator)다. FontText는 이 셰이퍼를 쥔 Element보다 오래 살아야 한다.
+//
+// 사용 예:
+//   auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, fontText);
+//   auto box = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, shaper.Value(), platform,
+//                                                  false);
+namespace rocks::ui {
+
+class ROCKS_UIWINDOWHOST_API FontTextShaper final : public TextShaper {
+public:
+    FontTextShaper(Allocator& allocator, FontText& text) noexcept;
+
+    Result<void> Shape(TextLabel& label, const Text& text, float fontSize) noexcept override;
+    // 글꼴이 섞인 문단이다(Docs/Design/UiToolkit 27.6절 — FontText::ShapeRuns).
+    Result<void> ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
+                           Span<const TextShapeRun> runs,
+                           const ParagraphShapeOptions& options) noexcept override;
+    Result<void> FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept override;
+
+private:
+    Allocator& allocator_;
+    FontText& text_;
+};
+
+} // namespace rocks::ui

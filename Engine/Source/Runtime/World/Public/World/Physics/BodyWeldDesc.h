@@ -6,6 +6,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
+#include <World/Physics/BodyMaterial.h>
 #include <World/Physics/BodyShapeElement.h>
 
 namespace rocks {
@@ -39,6 +40,8 @@ struct BodyWeldDesc {
     // 자식 body 값이다(질량 칸 — UE는 weld body의 질량을 원래 body별로 계산해 합친다 — 와 접촉 알림
     // 표지). nullptr이면 기본값이다. WeldBody 호출 동안만 읽는다.
     const BodySettings* settings = nullptr;
+    // 자식 물리 재질 값이다(7.1.31절 PH7a1 — 부분 재질: 밀도·질량 거듭제곱·접촉).
+    BodyMaterial material;
 };
 
 } // namespace rocks

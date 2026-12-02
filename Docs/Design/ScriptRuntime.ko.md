@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 4 · 상태: EI2a 구현
+기준일: 2026-12-02 · 개정 5 · 상태: EI2a 구현
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 5(2026-12-02): EI2a 리뷰 반영 — subobject attribute bit, verifier의 ID 중복·모르는 attribute 거부, 초기값 캡처의 전제(SL은 변경 가능한 전역이 없다, 결정성은 두 번 캡처해 대조, Buf는 attach마다 깊은 복사, 로드 객체는 `$init` 없음, 임시 instance용 VM API).
 - 개정 3(2026-12-02): 상수 초기값 표 대신 초기값 캡처(SR-D10) — host가 등록 때(처리 표시 밖) 엔진 객체 없는 임시 instance에서 `$init`을 한 번 돌려 slot 값을 캡처하고, attach와 raw load가 그 캡처를 쓴다(XF-D11이 구조로 성립 — struct·문자열·컨테이너 기본값도 된다). 컴파일러가 상수식을 판정하지 않아도 된다. `$init`이 엔진을 건드려 캡처가 실패하는 클래스만 `NeedsInit`(생성 뒤 `$init`, 레코드 없음). 형식 8은 ID와 attribute만(SR-D3).
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — attach는 instance 저장소와 상수 초기값 표만, `$init`은 처리 표시 밖 새 spawn에서만(SR-D10, 형식 8에 상수 초기값 표 — SR-D3), TypeSchema 합성의 앞부분 규칙(subobject·interface 구현 표·이벤트 연산·상속 flag·Within을 싣고 함수 표는 싣지 않는다 — SR-D8), session은 Registry 하나에 묶이고 먼저 닫힌다(SR-D2), VmHost 함수별 대응표와 FieldId 묶기·계산 속성(SR-D4), SETF 알림은 바뀐 값만·변경 표지·통지 묶음(SR-D7), ID 발급 역할 분담(SR-D3), 모듈 로드·session 소유와 시험 fixture(4절).
 - 개정 1(2026-12-02): 첫 설계.
@@ -87,9 +88,10 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - VmSession에 host용 instance 필드 접근 API를 더한다(지금 `FieldSlots`는 private).
 
 - **SR-D10 instance 수명.**
-  - 초기값 캡처(등록 때 — 처리 표시 밖): host는 클래스마다 `VmSession::CaptureInitialValues(module, classIndex)`로 엔진 객체 없는 임시 instance(this는 null handle)에서 기반 먼저 `$init`을 돌려 slot 값(Scalar·Ref·Buf — Buf는 참조를 쥔다)을 캡처한다. `$init`이 host를 부르면(엔진 읽기·native 호출 — null this) 캡처가 실패하고 그 클래스는 `NeedsInit`이다.
-  - attach(처리 표시 아래): `VmSession::CreateInstance(handle, module, classIndex, init: false)`로 저장소를 만들고 캡처로 채운다(Buf는 복제 — 인스턴스마다 독립). 코드는 실행하지 않는다. 그래서 attach 결과 = raw load(레코드) — XF-D11이 구조로 성립한다.
-  - `$init`(`NeedsInit` 클래스): 새 spawn에서만, 처리 표시 밖의 정해진 단계에서 host가 `VmSession::RunInit(instance)`로 부른다(EI3 OnConstruct 앞 — EI2는 host API `ScriptHost::Initialize(handle)`). 로드한 객체는 부르지 않는다(값은 decode가 채운다).
+  - 초기값 캡처(등록 때 — 처리 표시 밖): host는 클래스마다 `VmSession::CaptureInitialValues(module, classIndex)`로 엔진 객체 없는 임시 instance(this는 null handle — `CreateInstance`는 살아 있는 handle을 요구하므로 별도 API)에서 기반 먼저 `$init`을 돌려 slot 값(Scalar·Ref·Buf — Buf는 참조를 쥔다)을 캡처한다. `$init`이 host를 부르면(엔진 읽기·native 호출 — null this) 캡처가 실패하고 그 클래스는 `NeedsInit`이다.
+  - 캡처의 전제: SL은 변경 가능한 전역 변수가 없다(01-Requirements 제외 항목) — 모듈 상태로 instance마다 다른 값을 만들 수 없다. 남는 비결정(난수 등 라이브러리 상태)은 캡처를 두 번 돌려 slot이 다르면 `NeedsInit`으로 잡는다(클래스 기본값의 NonDeterministic 검사와 같은 방식).
+  - attach(처리 표시 아래): `VmSession::CreateInstance(handle, module, classIndex, init: false)`로 저장소를 만들고 캡처로 채운다(Buf는 깊은 복사 — instance 사이 공유 금지). `NeedsInit` 클래스는 0 값으로 채운다(레코드는 `ExternalDefaults`). 코드는 실행하지 않는다. 그래서 attach 결과 = raw load(레코드) — XF-D11이 구조로 성립한다.
+  - `$init`(`NeedsInit` 클래스): 새 spawn에서만, 처리 표시 밖의 정해진 단계에서 host가 `VmSession::RunInit(instance)`로 부른다(EI3 OnConstruct 앞 — EI2는 host API `ScriptHost::Initialize(handle)`). 로드한 객체는 부르지 않는다(값은 decode가 채운다 — 부작용 포함, SL 수명 규칙의 "생성"은 새 spawn이다).
   - release: `VmSession::Detach(instance)`.
 
 - **SR-D11 스레드.** host와 session은 Registry 소유 스레드(게임 스레드)에서만 쓴다.
@@ -115,4 +117,5 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 
 - **형식 8(SparksVm):** `BytecodeFormatVersion` 8, `BytecodeStableId`(high·low), `BytecodeClass::id`, CLAS 필드의 `id`·`attributes`(`BytecodeFieldEdit`·`Save`·`Net`·`Let`), 파일 읽기·쓰기(클래스 +16 byte, 필드 +20 byte), 덤프(attribute 낱말, 0이 아닌 ` id <32자리 hex>`).
 - **컴파일러:** `Compilation::symbolIds_`(심볼별 안정 ID) — `CheckPackageIds`가 manifest 항목과 이은 선언(Direct·Renamed·Carried의 type·field·subobject)의 `id`를 푼다. CLAS 인코더가 클래스·필드 ID와 attribute(`HasAttribute`·`SymbolFlags::Let`)를 쓴다.
-- **시험:** `SparksStableIds_BytecodeCarriesClassIds`(manifest로 TypeId·FieldId·attribute, 파일 왕복, manifest 없으면 0). corpus golden 4개는 `@edit`·`@net` 필드 줄에 attribute 낱말이 붙었다.
+- **시험:** `SparksStableIds_BytecodeCarriesClassIds`(manifest로 TypeId·FieldId·attribute, 파일 왕복, manifest 없으면 0), `SparksStableIds_BytecodeIdsAttributesAndRejections`(high가 0이 아닌 ID 분할, `@formerly`로 이은 필드의 옛 항목 ID, `@edit`·`@net`·`let`·subobject attribute, 발급 대기만 0, verifier의 ID 중복·모르는 bit 거부). corpus golden 4개는 `@edit`·`@net` 필드 줄에 attribute 낱말이 붙었다.
+- **리뷰 반영:** `BytecodeFieldSubobject`(컴파일러가 manifest kind `subobject`로 판정 — host가 subobject 표를 만들 때 쓴다), verifier가 같은 모듈 안 0이 아닌 ID 중복(클래스·필드 사이 포함)과 모르는 attribute bit를 거부한다.

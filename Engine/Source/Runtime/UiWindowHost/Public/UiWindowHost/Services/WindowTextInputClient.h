@@ -5,10 +5,10 @@
 
 namespace rocks::ui {
 
-// 활성 UI 문맥을 플랫폼 문맥으로 보이는 어댑터다(Docs/Design/UiToolkit 19.2절 — DemoTextInput이
+// 활성 UI 문맥을 플랫폼 문맥으로 보이는 어댑터다(Docs/Design/UiToolkit 19.2절 — WindowTextInput이
 // 창마다 하나 둔다). 문맥이 없으면 빈 글자로 답한다. UI 창 좌표가 client 물리 픽셀이라 사각형은
 // 바꾸지 않는다.
-class DemoTextInputClient final : public platform::TextInputClient {
+class ROCKS_UIWINDOWHOST_API WindowTextInputClient final : public platform::TextInputClient {
 public:
     TextInputContext* context = nullptr;
 

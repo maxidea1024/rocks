@@ -10,11 +10,11 @@ namespace rocks::ui {
 // 로그로 남긴다).
 //
 // 사용 예:
-//   auto links = SharedPtr<DemoLinkService>::TryMake(allocator, allocator);
+//   auto links = SharedPtr<SystemLinkService>::TryMake(allocator, allocator);
 //   (void)app.SetLinkService(links.Value());
-class DemoLinkService final : public LinkService {
+class ROCKS_UIWINDOWHOST_API SystemLinkService final : public LinkService {
 public:
-    explicit DemoLinkService(Allocator& allocator) noexcept;
+    explicit SystemLinkService(Allocator& allocator) noexcept;
 
     Result<void> OpenLink(StringView url) noexcept override;
 

@@ -1,5 +1,5 @@
 #include "LayoutPage.h"
-#include "../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <Core/Text/StringBuilder.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
@@ -314,7 +314,7 @@ Result<SharedPtr<Element>> MakeSplitter(GalleryContext& context) noexcept {
 // 누르면 정렬 상태가 오름 → 내림 ↔ 오름으로 바뀌고(다른 열은 없음), 경계를 끌면 폭이 바뀐다.
 Result<SharedPtr<Element>> MakeHeaderRow(GalleryContext& context) noexcept {
     auto shaper =
-        SharedPtr<DemoTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+        SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
     if (!shaper) {
         return Result<SharedPtr<Element>>::Failure(shaper.Error());
     }

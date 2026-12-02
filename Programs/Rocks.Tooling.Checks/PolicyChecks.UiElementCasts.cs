@@ -14,6 +14,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiScreens",
         "Engine/Source/Runtime/UiWorld",
         "Engine/Source/Runtime/UiRender",
+        "Engine/Source/Runtime/UiWindowHost",
         "Programs/UiDemo",
     ];
 

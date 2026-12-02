@@ -176,7 +176,7 @@ ObjectHandle ComponentOf(uint32 tag) noexcept {
 
 // UE 질량 규칙이다(재질 RaiseMassToPower, 하한 1 g — 7.1.15절).
 double UnrealMass(double raw) noexcept {
-    return math::Max(deterministic::Pow(raw, physics::DefaultPhysicalMaterialRaiseMassToPower),
+    return math::Max(deterministic::Pow(raw, DefaultPhysicalMaterialRaiseMassToPower),
                      physics::MinBodyMassKilograms);
 }
 

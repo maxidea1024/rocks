@@ -1,10 +1,10 @@
-#include "DemoScreenColor.h"
+#include <UiWindowHost/Services/DesktopScreenColor.h>
 
 #include <PlatformWindow/ScreenPixel.h>
 
 namespace rocks::ui {
 
-Result<ScreenColorSample> DemoScreenColor::ReadUnderCursor() noexcept {
+Result<ScreenColorSample> DesktopScreenColor::ReadUnderCursor() noexcept {
     auto pixel = platform::ReadScreenPixelUnderCursor();
     if (!pixel) {
         return Result<ScreenColorSample>::Failure(pixel.Error());

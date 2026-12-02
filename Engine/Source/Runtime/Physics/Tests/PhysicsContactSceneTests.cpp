@@ -276,11 +276,10 @@ TEST(Physics_ContactHitContinuousCollisionUsesEstimate) {
         // body 질량은 균일 밀도 질량^0.75다(UE RaiseMassToPower — 7.1.15절).
         const double mass = deterministic::Pow(4.0 / 3.0 * math::Pi<double> * radius * radius *
                                                    radius * JoltDefaultDensity,
-                                               physics::DefaultPhysicalMaterialRaiseMassToPower);
+                                               DefaultPhysicalMaterialRaiseMassToPower);
         // 기본 재질 반발 0.3(7.1.15절)이라 충격량은 (1 + e)·m·v다.
-        const double momentum =
-            (1.0 + static_cast<double>(physics::DefaultPhysicalMaterialRestitution)) * mass *
-            BulletSpeed; // kg·cm/s
+        const double momentum = (1.0 + static_cast<double>(DefaultPhysicalMaterialRestitution)) *
+                                mass * BulletSpeed; // kg·cm/s
         CHECK(other == FakeHandle(1));
         CHECK(math::Abs(impulse.x + momentum) <= momentum * EstimateTolerance);
         CHECK(normal.x < 0.0);

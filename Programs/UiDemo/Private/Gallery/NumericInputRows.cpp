@@ -1,6 +1,6 @@
 #include "NumericInputRows.h"
 
-#include "../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
@@ -262,7 +262,7 @@ void AddEntryRows(NumericRowBuilder& builder) noexcept {
 void AddNumericInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status,
                          NumericInputSamples& samples) noexcept {
     Allocator& allocator = context.allocator;
-    auto made = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto made = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     if (!status.Take(made, "Numeric Input shaper")) {
         return;
     }

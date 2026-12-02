@@ -1,9 +1,9 @@
 #pragma once
 
-#include "DemoCursor.h"
-#include "DemoLinkService.h"
-#include "DemoScreenColor.h"
-#include "DemoTextInput.h"
+#include <UiWindowHost/Services/WindowCursor.h>
+#include <UiWindowHost/Services/SystemLinkService.h>
+#include <UiWindowHost/Services/DesktopScreenColor.h>
+#include <UiWindowHost/Services/WindowTextInput.h>
 #include "FrameStats.h"
 
 #include <PlatformWindow/Window.h>
@@ -70,12 +70,12 @@ private:
         // 크기 조절 modal 루프 안의 실시간 그리기가 실패한 원인이다(Run이 다음 차례에 돌려준다).
         ErrorCode liveResizeError = ErrorCode::None;
         // 창의 텍스트 입력 서비스다(19.2절 — 만들지 못하면 IME 글자가 Text 이벤트로 온다).
-        SharedPtr<DemoTextInput> textInput;
+        SharedPtr<WindowTextInput> textInput;
         // 창의 커서 서비스다(23.5절 — 끄는 동안 커서 숨김·되돌림).
-        SharedPtr<DemoCursor> cursor;
-        SharedPtr<DemoScreenColor> screenColor;
+        SharedPtr<WindowCursor> cursor;
+        SharedPtr<DesktopScreenColor> screenColor;
         // 리치 텍스트 링크의 href를 연다(27.10절).
-        SharedPtr<DemoLinkService> links;
+        SharedPtr<SystemLinkService> links;
         // --frame-stats 단계별 시간이다(제출은 모든 창을 한 번에 하므로 DockWindows가 센다).
         FrameStats stats;
         // 로그에서 창을 가르는 번호다(만든 순서 — 0은 주 창).
