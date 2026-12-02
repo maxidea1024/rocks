@@ -191,6 +191,7 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
         const Symbol& entry = c_.symbols_[symbol];
         BytecodeClass stored;
         stored.name = AddString(entry.name);
+        stored.id = symbol < c_.symbolIds_.Size() ? c_.symbolIds_[symbol] : BytecodeStableId{};
         if (entry.base != NoSymbol) {
             const Symbol& base = c_.symbols_[entry.base];
             usize found = classes.Size();
@@ -265,6 +266,15 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                 field.shape = AddString(shape.View());
                 const StringView former = checker_.FormerName(module_, member, formerScratch);
                 field.formerName = former.IsEmpty() ? NoBytecodeIndex : AddString(former);
+                // 형식 8(ScriptRuntime SR-D3): FieldId와 attribute.
+                field.id = memberSymbol < c_.symbolIds_.Size() ? c_.symbolIds_[memberSymbol]
+                                                               : BytecodeStableId{};
+                field.attributes =
+                    (checker_.HasAttribute(module_, member, "edit") ? BytecodeFieldEdit : 0u) |
+                    (checker_.HasAttribute(module_, member, "save") ? BytecodeFieldSave : 0u) |
+                    (checker_.HasAttribute(module_, member, "net") ? BytecodeFieldNet : 0u) |
+                    ((c_.symbols_[memberSymbol].flags & SymbolFlags::Let) != 0 ? BytecodeFieldLet
+                                                                               : 0u);
                 stored.slots[bank] = static_cast<uint16>(stored.slots[bank] + layout.slots);
                 if (!out_.classFields.TryPushBack(field)) {
                     Fail(ErrorCode::OutOfMemory);

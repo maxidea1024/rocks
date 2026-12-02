@@ -321,7 +321,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 
 **명령**(EIP 22.1절 편집기 backend 명령, transaction 하나):
 
-- **레벨 스크립트 열기**: Level에 LevelScript가 없으면 아래 규칙의 경로에 템플릿 파일을 만들고(이미 그 경로에 LevelScript 파생 클래스가 있으면 그 파일을 쓴다 — LD19), 컴파일이 끝났다는 통지를 받은 뒤 `World::SetLevelScript`로 instance를 만들고 VS Code(또는 Rocks Studio Script Editor)로 연다. 있으면 그 클래스 파일을 연다.
+- **레벨 스크립트 열기**: Level에 LevelScript가 없으면 아래 규칙의 경로에 템플릿 파일을 만들고(이미 그 경로에 LevelScript 파생 클래스가 있으면 그 파일을 쓴다 — LD19), 컴파일이 끝났다는 통지를 받은 뒤 `World::SetLevelScript`로 instance를 만들고 VS Code(또는 Rocks Strata Script Editor)로 연다. 있으면 그 클래스 파일을 연다.
 - **레벨 스크립트에 참조 추가**: Outliner에서 Actor를 우클릭해 고르면 언어 서버가 `@edit var <이름>: <타입>?;` 줄을 클래스에 넣고, 편집기가 새 revision 컴파일 완료 통지를 받은 뒤 그 필드에 해당 Actor를 지정한다. `<이름>`은 Actor 표시 이름을 아래 이름 규칙으로 바꾼 것이며 기존 멤버와 겹치면 아래 생성 경로의 충돌 규칙대로 번호 접미(`Door2`)를 붙인다. `<타입>`은 Actor 클래스이고 Sparks에 노출되지 않은 클래스면 노출된 가장 가까운 기반이다. 같은 Level의 Actor에만 켜진다(LD6). UE의 "레벨 BP에 액터 참조 추가"에 해당한다.
 - **이벤트 추가**: 같은 메뉴에서 그 Actor 필드 타입의 이벤트(엔진 Actor 물리 이벤트 포함)를 고르면 `on <필드>.<이벤트>(<인자>) { }` 틀을 넣는다. 필드가 없으면 참조 추가를 먼저 한다.
 - **레벨 스크립트 제거**: `World::SetLevelScript(level, null)`. 파일은 지우지 않는다.
@@ -331,7 +331,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 
 **생성 경로**: `<패키지>/Levels/<레벨 경로 이름>.spark`.
 
-- `<패키지>`는 그 레벨의 콘텐츠 폴더를 소유한 Sparks 패키지이고, 없으면 프로젝트의 기본 스크립트 패키지(Studio "새 스크립트"가 쓰는 패키지 — SL 1.3절)다.
+- `<패키지>`는 그 레벨의 콘텐츠 폴더를 소유한 Sparks 패키지이고, 없으면 프로젝트의 기본 스크립트 패키지(Strata "새 스크립트"가 쓰는 패키지 — SL 1.3절)다.
 - `<레벨 경로 이름>`은 레벨 에셋의 콘텐츠 루트 기준 경로(폴더 + 이름, 확장자 제외)를 마디마다 Sparks 경로 이름 규칙(SL 3.1절 — 대문자로 시작하는 ASCII 영문자·숫자, `_` 없음, SL 3.4절)으로 바꾼 것이다. 바꾸는 규칙:
   1. 마디를 ASCII 영문자·숫자가 아닌 문자(`_`·`-`·공백·`.` 등)에서 나눈다.
   2. 조각마다 첫 글자를 대문자로 바꾸고 이어 붙인다(`stage_01` → `Stage01`, `forest-night` → `ForestNight`).

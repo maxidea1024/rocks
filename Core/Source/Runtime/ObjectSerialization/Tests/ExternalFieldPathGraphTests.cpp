@@ -9,6 +9,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
+#include <ObjectSerialization/ClassDefaults.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
@@ -43,6 +44,10 @@ struct Host {
     Instance instances[MaxInstances];
     usize count = 0;
     bool failPrepare = false;
+    // 참이면 원본 모드(클래스 기본값 레코드)에서 초기값을 주지 못한다(상수식이 아닌 초기값).
+    bool rawUnsupported = false;
+    // attach가 채우는 Count 초기값이다(원본 모드 초기값 5와 다르게 주면 XF-D11 계약 위반).
+    int32 attachCount = 5;
     uint32 commits = 0;
     uint32 discards = 0;
 
@@ -70,7 +75,7 @@ Result<void> Attach(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
     Instance& instance = host.instances[host.count++];
     instance = Instance{};
     instance.handle = handle;
-    instance.count = 5;
+    instance.count = host.attachCount;
     instance.items[0] = 1;
     instance.items[1] = 2;
     instance.items[2] = 3;
@@ -102,8 +107,22 @@ struct PreparedItems {
 
 static_assert(sizeof(PreparedItems) <= PreparedExternalStoreBytes);
 
+// 원본 모드(클래스 기본값 레코드 — 모든 대상 칸이 null)인지다.
+bool IsRaw(const ExternalFieldTarget& target) noexcept {
+    return target.registry == nullptr && target.construction == nullptr;
+}
+
 Result<void> LoadCount(const RuntimeExternalFieldOps& self, const ExternalFieldTarget& target,
                        void* box) noexcept {
+    if (IsRaw(target)) {
+        if (HostOf(self.context).rawUnsupported) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        *static_cast<int32*>(box) = 5;
+        return Result<void>::Success();
+    }
+
     Instance* instance = HostOf(self.context).Find(target.handle);
     if (instance == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -136,13 +155,27 @@ void CommitCount(const RuntimeExternalFieldOps& self, PreparedExternalStore& pre
 
 Result<void> LoadItems(const RuntimeExternalFieldOps& self, const ExternalFieldTarget& target,
                        void* box) noexcept {
+    Array<int32>& items = *static_cast<Array<int32>*>(box);
+    items.Clear();
+    if (IsRaw(target)) {
+        if (HostOf(self.context).rawUnsupported) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        for (int32 value = 1; value <= 3; ++value) {
+            if (auto pushed = items.TryPushBack(value); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Instance* instance = HostOf(self.context).Find(target.handle);
     if (instance == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    Array<int32>& items = *static_cast<Array<int32>*>(box);
-    items.Clear();
     for (usize index = 0; index < instance->itemCount; ++index) {
         if (auto pushed = items.TryPushBack(instance->items[index]); !pushed) {
             return pushed;
@@ -223,6 +256,8 @@ struct World {
         auto ops = MakeRuntimeTypeOps<Scripted>();
         ops.fields = fieldOps;
         ops.completeFieldLayout = true;
+        // 객체 밖 필드만 있다 — dispatcher encode가 원본 모드를 지원한다(XF-D10).
+        ops.generatedFieldCodecs = true;
         ops.externalInstance.context = &host;
         ops.externalInstance.attach = &Attach;
         ops.externalInstance.release = &Release;
@@ -495,6 +530,142 @@ TEST(ExternalFieldPath_ReadOnlyRejectsPathWrite) {
         }
 
         REQUIRE(registry.Shutdown(access));
+    }
+}
+
+// 클래스 기본값 레코드(XF4 — XF-D10): host가 원본 모드에서 준 초기값으로 레코드를 만들고, 차이
+// 쓰기는 레코드와 같은 객체 밖 값을 쓰지 않는다(바뀐 값은 쓰고 로드가 되살린다).
+TEST(ExternalFieldDefaults_RecordAndDifferentialSave) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        REQUIRE(world.Register());
+        auto lease = world.types.Acquire(ScriptedType);
+        REQUIRE(lease);
+        auto status = ClassifyClassDefaults(lease.Value(), allocator);
+        REQUIRE(status);
+        CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+
+        ObjectRegistry source(allocator, world.types, {0x58466a, 1});
+        const ObjectAccessContext access = source.OwnerAccess();
+        auto plain = source.NewObject<Scripted>(access, ScriptedType);
+        auto changed = source.NewObject<Scripted>(access, ScriptedType);
+        REQUIRE(plain);
+        REQUIRE(changed);
+        world.host.Find(changed.Value().Handle())->count = 9;
+        ObjectGraphSaveOptions options;
+        options.baseline = GraphBaseline::Editor;
+        auto plainBytes =
+            SaveObjectGraph(allocator, source, access, plain.Value().Handle(), options);
+        auto changedBytes =
+            SaveObjectGraph(allocator, source, access, changed.Value().Handle(), options);
+        REQUIRE(plainBytes);
+        REQUIRE(changedBytes);
+        CHECK(changedBytes.Value().Size() > plainBytes.Value().Size());
+
+        ObjectRegistry target(allocator, world.types, {0x58466b, 1});
+        {
+            auto loaded = LoadObjectGraph(allocator, target, world.types, target.OwnerAccess(),
+                                          changedBytes.Value().View());
+            REQUIRE(loaded);
+            Instance* copy = world.host.Find(loaded.Value().Handle());
+            REQUIRE(copy);
+            CHECK(copy->count == 9);
+            CHECK(copy->itemCount == 3);
+        }
+
+        REQUIRE(target.Shutdown(target.OwnerAccess()));
+        plain.Value().Reset();
+        changed.Value().Reset();
+        lease.Value().Reset();
+        REQUIRE(source.Shutdown(access));
+    }
+}
+
+// host가 초기값을 주지 못하면 레코드 없는 타입(ExternalDefaults — 경로가 그 필드)이고 기억된다.
+TEST(ExternalFieldDefaults_UnavailableWithoutRecord) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        world.host.rawUnsupported = true;
+        REQUIRE(world.Register());
+        auto lease = world.types.Acquire(ScriptedType);
+        REQUIRE(lease);
+        auto status = ClassifyClassDefaults(lease.Value(), allocator);
+        REQUIRE(status);
+        CHECK(status.Value().availability == ClassDefaultsAvailability::WithoutRecord);
+        CHECK(status.Value().diagnostic.reason == ClassDefaultsReason::ExternalDefaults);
+        CHECK(status.Value().diagnostic.fieldPathSteps == 1);
+        CHECK(status.Value().diagnostic.fieldPath[0].fieldId == CountId);
+        CHECK(IsRememberedClassDefaultsFailure(status.Value().diagnostic));
+        lease.Value().Reset();
+    }
+}
+
+// XF-D11: 생성 직후 객체 밖 필드는 레코드와 같다(FindChangedFields가 비었다). host의 attach
+// 초기값이 원본 모드 초기값과 다르면 그 대조가 차이를 잡는다(host가 revision마다 한 번 하는
+// 대조 — ScriptRuntime SR-D13).
+TEST(ExternalFieldDefaults_FreshObjectMatchesRecord) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        REQUIRE(world.Register());
+        ObjectRegistry registry(allocator, world.types, {0x58466c, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        {
+            auto fresh = registry.NewObject<Scripted>(access, ScriptedType);
+            REQUIRE(fresh);
+            Array<PropertyPathBuffer> changed(allocator);
+            REQUIRE(
+                FindChangedFields(registry, access, fresh.Value().Handle(), allocator, changed));
+            CHECK(changed.Size() == 0);
+
+            world.host.attachCount = 6;
+            auto mismatched = registry.NewObject<Scripted>(access, ScriptedType);
+            REQUIRE(mismatched);
+            Array<PropertyPathBuffer> differs(allocator);
+            REQUIRE(FindChangedFields(registry, access, mismatched.Value().Handle(), allocator,
+                                      differs));
+            REQUIRE(differs.Size() == 1);
+            CHECK(differs[0].steps[0].fieldId == CountId);
+        }
+
+        REQUIRE(registry.Shutdown(access));
+    }
+}
+
+// 레코드 없는 타입(ExternalDefaults)은 차이 저장에서도 전부 저장하고 왕복이 같다.
+TEST(ExternalFieldDefaults_WithoutRecordSavesAll) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        world.host.rawUnsupported = true;
+        REQUIRE(world.Register());
+        ObjectRegistry source(allocator, world.types, {0x58466d, 1});
+        const ObjectAccessContext access = source.OwnerAccess();
+        auto object = source.NewObject<Scripted>(access, ScriptedType);
+        REQUIRE(object);
+        world.host.Find(object.Value().Handle())->items[2] = 30;
+        ObjectGraphSaveOptions options;
+        options.baseline = GraphBaseline::Editor;
+        auto bytes = SaveObjectGraph(allocator, source, access, object.Value().Handle(), options);
+        REQUIRE(bytes);
+        ObjectRegistry target(allocator, world.types, {0x58466e, 1});
+        {
+            world.host.attachCount = 0;
+            auto loaded = LoadObjectGraph(allocator, target, world.types, target.OwnerAccess(),
+                                          bytes.Value().View());
+            REQUIRE(loaded);
+            Instance* copy = world.host.Find(loaded.Value().Handle());
+            REQUIRE(copy);
+            CHECK(copy->count == 5);
+            CHECK(copy->itemCount == 3);
+            CHECK(copy->items[2] == 30);
+        }
+
+        REQUIRE(target.Shutdown(target.OwnerAccess()));
+        object.Value().Reset();
+        REQUIRE(source.Shutdown(access));
     }
 }
 

@@ -16,10 +16,10 @@
 ### 9.2 Windows
 
 - **Show는 기다리지 않는다**(UE `WPS` 780–787행과 같다). 호스트 스레드에서는 설명 검사·복사와 이미지 찾기(파일 존재 확인뿐 — `ImageNotFound`는 여기서 바로 돌려준다)만 하고, `platform::Thread`(`ThreadOptions` — 이름 `"Splash"`, 스택 `kSplashThreadStackBytes` 256 KiB)를 띄운 뒤 돌아온다. 디코딩·배율 맞춤이 시작 경로에 들어가지 않는다(요구 4).
-- 스플래시 스레드: `SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)` → `CoInitializeEx(APARTMENTTHREADED)` → 이미지 디코딩·배율 맞춤 → 글꼴 → `CreateWindowExW(WS_POPUP)`(게임 `WS_EX_TOOLWINDOW`, Studio `WS_EX_APPWINDOW` + 창 제목 = Title 칸) → DWM 둥근 모서리 → 생성 완료 이벤트 → 루프. 실패하면 스플래시 스레드가 `LogSplash` Warning(사유·원본 OS 오류·실패한 호출 이름)을 남기고 상태를 `Failed`로 한 뒤 끝난다. 시작은 계속된다.
+- 스플래시 스레드: `SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)` → `CoInitializeEx(APARTMENTTHREADED)` → 이미지 디코딩·배율 맞춤 → 글꼴 → `CreateWindowExW(WS_POPUP)`(게임 `WS_EX_TOOLWINDOW`, Strata `WS_EX_APPWINDOW` + 창 제목 = Title 칸) → DWM 둥근 모서리 → 생성 완료 이벤트 → 루프. 실패하면 스플래시 스레드가 `LogSplash` Warning(사유·원본 OS 오류·실패한 호출 이름)을 남기고 상태를 `Failed`로 한 뒤 끝난다. 시작은 계속된다.
 - **DPI는 스레드 단위다.** 스레드 DPI 문맥은 그 스레드가 만든 창에만 적용되므로, 프로세스의 DPI 모드와 무관하게 스플래시가 선명하고 주 창 동작을 바꾸지 않는다. 프로세스 per-monitor v2와 `Window`의 `WM_DPICHANGED` 처리는 PlatformWindow의 별도 작업이다(18절).
 - 루프는 `MsgWaitForMultipleObjectsEx(0개, 제한 시간 = 다음 갱신까지, QS_ALLINPUT, MWMO_INPUTAVAILABLE)` → 메시지 처리 → 시각이 되면 `poll`·모델 갱신·바뀐 영역 무효화다. UE의 1/60 s 고정 Sleep을 쓰지 않는다.
-- Studio 창은 끌어서 옮길 수 있다(`WM_NCHITTEST` → `HTCAPTION`, UE와 같다). 게임은 옮기지 않는다.
+- Strata 창은 끌어서 옮길 수 있다(`WM_NCHITTEST` → `HTCAPTION`, UE와 같다). 게임은 옮기지 않는다.
 - `Hide`: 생성 완료 이벤트를 기다리고(창이 생기기 전 Hide의 교착 방지 — UE와 같다), 창이 있으면 `WM_CLOSE`를 보낸 뒤 스레드를 join하고 원천의 `release`를 부른다. 창·DIB·글꼴은 스플래시 스레드가 지운다. 멱등이다.
 - `Suspend`·`Resume`: 창을 숨기고 다시 보인다(`SW_HIDE`·`SW_SHOWNA` 메시지). 갱신은 계속한다.
 - **시험 seam.** presenter(창·디코딩·그리기)는 인터페이스 뒤에 있고, 시험은 시험 접근 헤더(TestAccess 규칙)로 가짜 presenter를 넣는다. 가짜 presenter는 생성 gate·그리기 기록을 가져 14절 시험 8이 OS 창 없이 돈다.
@@ -49,7 +49,7 @@
   - Windows: hook은 창을 숨기는 메시지를 `PostMessage`한다(잠금 없음, 크래시 경로에서도 부를 수 있다).
   - macOS: hook은 원자 표시만 세운다. 크래시 경로에서 AppKit을 만지지 않는다. 다음 타이머가 표시를 보고 창을 숨긴다.
   - 대화상자 뒤 다시 보이지 않는다(대개 종료 경로다).
-- 호스트가 띄우는 일반 모달 UI(Studio 자동 저장 복구 등)는 `Suspend`·`Resume`으로 감싼다(UE `UEM` 371–378행과 같은 자리).
+- 호스트가 띄우는 일반 모달 UI(Strata 자동 저장 복구 등)는 `Suspend`·`Resume`으로 감싼다(UE `UEM` 371–378행과 같은 자리).
 - 스플래시 창은 맨 위(`TOPMOST`)로 두지 않는다(UE와 같다 — 사용자가 다른 창으로 옮길 수 있다).
 
 ### 9.6 크래시·종료

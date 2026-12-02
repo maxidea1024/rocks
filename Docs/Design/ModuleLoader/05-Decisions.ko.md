@@ -20,7 +20,7 @@
 | MD16 | 로더가 모듈마다 실제 `ModuleLease`(원자적 수)를 발급하고, 생성 등록 함수와 모듈 코드를 가리키는 등록(CVar·trace 채널·delegate·서브시스템 클래스)이 그것을 잡는다. lease는 공유 라이브러리 해제 시점만 정한다 | 권장안 |
 | MD17 | 모듈 이름은 대소문자를 구분해 비교하고, 대소문자만 다른 이름은 빌드가 거부한다 | 권장안 |
 | MD18 | 형식 있는 조회는 `Find<T>(name)`이고 UE `GetModuleChecked<T>`처럼 검사 없는 `static_cast`다. `HostServices` 형식 키는 소유 모듈 cpp에 out-of-line으로 정의해 export한다. 키 형식·매크로는 Core에 둔다(개정 6 — Core의 `LogSystem`도 서비스가 되게) | 권장안 |
-| MD19 | Rocks Studio는 프로젝트 기술자·플러그인 조건으로 켤 모듈을 정하고, 빌드가 게임 manifest에 실은 플러그인 목록과 다르면 `Incompatible`이다 | 권장안 |
+| MD19 | Rocks Strata는 프로젝트 기술자·플러그인 조건으로 켤 모듈을 정하고, 빌드가 게임 manifest에 실은 플러그인 목록과 다르면 `Incompatible`이다 | 권장안 |
 | MD20 | 시험·도구 실행 파일도 모듈 표를 가지고 로더로 모듈을 시작한다. 시험 `TEST` 정적 등록은 예외를 유지하고, Modular에서 등록 목록 머리는 시험 호스트 모듈에 한 벌(BS8d5), 시험 묶음 공유 라이브러리는 해제하지 않는다 | 권장안 |
 | MD21 | Modular 실행 파일은 부트 모듈만 import하고, 본문은 타깃의 호스트 모듈에 두어 로더가 적재한다. 부트 모듈 누락만 report 계약의 예외다 | 권장안 |
 | MD22 | 로더는 시작 전에 manifest의 모든 모듈 바이너리를 준비(`Prepare`)한다. HostSettings는 설정 확정 전에 모든 모듈의 `registerSettings`를 의존 순서로 부른다 | 권장안 |

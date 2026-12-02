@@ -55,7 +55,7 @@ ref6 = event Actor.Destroyed args "x>void"
 ref7 = native LoopHandle.Pause args "x>void"
 ref8 = event Actor.Pinged args "x,i64>void"
 class0 = Beacon : Actor s0 r2 b0
-  field Cue r0 x1 SoundAsset
+  field Cue r0 x1 SoundAsset edit
   field Target r1 x1 Actor?
   handler this.Pinged Beacon.on this.Pinged await skipWhileBusy -> ref8
 

@@ -1,7 +1,7 @@
 #include "ChartsStatus.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <UiFramework/Charts/ChartTicks.h>
+#include <ToolElements/Charts/ChartTicks.h>
 
 namespace rocks::ui::gallery {
 

@@ -142,4 +142,4 @@ Developer `CurveAssetTools`가 다섯 임포터를 등록한다. UE `UCSVImportF
 - `asset-new FloatCurveAsset <path>` 등은 빈 커브를 만든다(2.4.4절 기본 키 — CAD4).
 - 키 편집은 지금 `asset-set` 경로 텍스트(리플렉션 텍스트 — 키 배열)로 한다.
   - 전용 키 편집 명령은 두지 않는다.
-  - 커브 편집기는 Studio다.
+  - 커브 편집기는 Strata다.

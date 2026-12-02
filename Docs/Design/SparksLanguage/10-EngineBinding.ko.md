@@ -29,7 +29,7 @@ public:
 };
 ~~~
 
-Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Current: int32`, `event Died(killer: Actor?)`, `fn ApplyDamage(amount: int32, instigator: Actor?): Result<void>`로 보인다(Studio hover 표기, 소스 문법이 아님).
+Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Current: int32`, `event Died(killer: Actor?)`, `fn ApplyDamage(amount: int32, instigator: Actor?): Result<void>`로 보인다(Strata hover 표기, 소스 문법이 아님).
 
 | 예시의 이름 | 현재 상태 | 선행 |
 |---|---|---|

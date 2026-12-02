@@ -261,6 +261,12 @@ Result<uint32> ExternalEncode(const RuntimeFieldOps& self, ObjectRegistry* regis
     }
 
     if (auto loaded = external.load(external, target, made.Value()); !loaded) {
+        // 원본 모드(클래스 기본값 레코드)에서 host가 초기값을 주지 못하면 레코드 없는 타입이다
+        // (XF-D10 — 문맥이 이유를 남긴다).
+        if (context.RawSource() != nullptr && loaded.Error() == ErrorCode::Unsupported) {
+            context.ReportExternalDefaultsUnavailable();
+        }
+
         return Result<uint32>::Failure(loaded.Error());
     }
 

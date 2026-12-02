@@ -179,14 +179,14 @@ TEST(SplashScreen_ImageLookupOrder) {
         CHECK(found.Value().doubled.IsEmpty());
     }
 
-    // Studio는 StudioSplash를 찾는다. @2x만 있어도 찾는다.
-    REQUIRE(engine.Touch("Content/Splash/StudioSplash@2x.png"));
-    query.kind = SplashKind::Studio;
+    // Strata는 StrataSplash를 찾는다. @2x만 있어도 찾는다.
+    REQUIRE(engine.Touch("Content/Splash/StrataSplash@2x.png"));
+    query.kind = SplashKind::Strata;
     {
         auto found = ResolveSplashImage(allocator, platform::PhysicalFileSystem(), query);
         REQUIRE(found);
         CHECK(found.Value().standard.IsEmpty());
-        CHECK(EndsWith(found.Value().doubled.View(), "StudioSplash@2x.png"));
+        CHECK(EndsWith(found.Value().doubled.View(), "StrataSplash@2x.png"));
     }
 
     // 어디에도 없으면 NotFound다.

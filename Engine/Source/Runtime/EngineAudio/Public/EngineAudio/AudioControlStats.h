@@ -61,6 +61,14 @@ struct AudioControlStats {
     uint64 wideStreamSlotRejects = 0;
     // 지금 일시정지된 재생 수다(3.44.2절 — 현재값).
     uint32 pausedPlaybacks = 0;
+    // 박자 시계(3.52.5절): 시계 수·대기 박자 명령 수·확정 전 박자 재생 수(현재값), 미룬 수·
+    // 다음 묶음으로 넘긴 메트로놈 이벤트 묶음 수·묶음 용량이 차서 잃은 박자 이벤트 수(누계).
+    uint32 beatClocks = 0;
+    uint32 beatCommandsPending = 0;
+    uint32 beatPendingPlays = 0;
+    uint64 beatReschedules = 0;
+    uint64 beatEventsDeferred = 0;
+    uint64 beatEventsDropped = 0;
     // 믹서의 읽지 않은 누적을 읽지 못해 커서 진행을 다음 묶음으로 미룬 수다(누계 — 3.44.6절).
     uint64 cursorUnreadRetries = 0;
     // 버스(3.45.8절): 지금 plan에 든 버스 수(Master 제외), plan 게시 수·미채택이 차서 미룬 수,

@@ -183,7 +183,7 @@ struct SavedEntry {
     double engine = -1.0;
     double firstFrame = -1.0;
     uint64 samples = 0;
-    bool hasStudio = false;
+    bool hasStrata = false;
 };
 
 SavedEntry ReadSaved(Fixture& fixture) noexcept {
@@ -224,7 +224,7 @@ SavedEntry ReadSaved(Fixture& fixture) noexcept {
         }
     }
 
-    saved.hasStudio = document.Root().Find("Studio").IsValid();
+    saved.hasStrata = document.Root().Find("Strata").IsValid();
     return saved;
 }
 
@@ -328,9 +328,9 @@ TEST(StartupProfile_InvalidFilesAndFailedRuns) {
     }
 
     CHECK(ReadSaved(fixture).samples == 1);
-    const StringView withStudio = "{\"v\":1,\"Studio\":{\"Engine\":4,\"samples\":7},\"Sandbox\":{"
+    const StringView withStrata = "{\"v\":1,\"Strata\":{\"Engine\":4,\"samples\":7},\"Sandbox\":{"
                                   "\"Engine\":2,\"samples\":3}}";
-    REQUIRE(fixture.WriteProfile(withStudio));
+    REQUIRE(fixture.WriteProfile(withStrata));
     {
         auto startup = fixture.Begin();
         REQUIRE(startup);
@@ -340,7 +340,7 @@ TEST(StartupProfile_InvalidFilesAndFailedRuns) {
     Array<uint8> bytes(fixture.allocator);
     bool existed = false;
     REQUIRE(fixture.ReadProfile(bytes, existed));
-    CHECK(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()) == withStudio);
+    CHECK(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()) == withStrata);
     {
         auto startup = fixture.Begin();
         REQUIRE(startup);
@@ -348,7 +348,7 @@ TEST(StartupProfile_InvalidFilesAndFailedRuns) {
     }
 
     const SavedEntry merged = ReadSaved(fixture);
-    CHECK(merged.hasStudio);
+    CHECK(merged.hasStrata);
     CHECK(Near(merged.engine, 3.0));
     CHECK(merged.samples == 4);
 
@@ -377,7 +377,7 @@ TEST(StartupProfile_BrokenTargetEntryKeepsOtherTargets) {
     }
 
     REQUIRE(fixture.WriteProfile(
-        "{\"v\":1,\"Studio\":{\"Engine\":4,\"samples\":7},\"Sandbox\":{\"Engine\":-1}}"));
+        "{\"v\":1,\"Strata\":{\"Engine\":4,\"samples\":7},\"Sandbox\":{\"Engine\":-1}}"));
     {
         auto startup = fixture.Begin();
         REQUIRE(startup);
@@ -385,7 +385,7 @@ TEST(StartupProfile_BrokenTargetEntryKeepsOtherTargets) {
     }
 
     const SavedEntry saved = ReadSaved(fixture);
-    CHECK(saved.hasStudio);
+    CHECK(saved.hasStrata);
     CHECK(Near(saved.engine, 2.0));
     CHECK(saved.samples == 1);
 }

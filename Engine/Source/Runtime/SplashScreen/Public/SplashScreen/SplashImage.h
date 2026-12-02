@@ -27,7 +27,7 @@ inline constexpr StringView SplashDoubleSuffix = "@2x";
 // 찾는 확장자 순서다(UE GetSplashFilename과 같다 — .png → .jpg → .bmp).
 inline constexpr StringView SplashImageExtensions[] = {".png", ".jpg", ".bmp"};
 
-// 스플래시 이미지 이름이다(Game "Splash", Studio "StudioSplash").
+// 스플래시 이미지 이름이다(Game "Splash", Strata "StrataSplash").
 ROCKS_SPLASHSCREEN_API StringView SplashImageName(SplashKind kind) noexcept;
 
 // 찾기 입력이다. 경로는 UTF-8이고 '/'·'\\' 구분자를 모두 받는다.

@@ -96,8 +96,19 @@ public:
     // 않는다(종료 drain은 수거·회수만 — 3.41.4절).
     void StopAll(uint32 fadeFrames) noexcept;
 
-    // 박자 시계 스케줄러를 묶음 하나만큼 돌린다(Process 끝 — 3.52절).
-    void ProcessBeats(ControlBatch& batch) noexcept;
+    // 박자 재생 hook(3.52.4절 — 스케줄러가 확정·취소 때 부른다).
+    engine_audio_detail::BeatPlayDecision CommitBeatPlay(uint32 slot, uint64 frame,
+                                                         uint64 deadline) noexcept;
+    void CancelBeatPlay(uint32 slot) noexcept;
+
+    // 박자 시계 스케줄러 묶음 앞·끝이다(3.52절 — 확정은 voice 배정 앞의 CommitBatch).
+    engine_audio_detail::BeatFrameContext BeatFrames() const noexcept;
+    void BeginBeats(ControlBatch& batch) noexcept;
+    void EndBeats(ControlBatch& batch) noexcept;
+    // voice 없는 재생을 끝낸다(확정 전 박자 재생이면 박자 명령 Canceled — 3.52.4절).
+    void EndWithoutVoice(uint32 slot, PlaybackEndReason reason, ControlBatch& batch) noexcept;
+    // 수락의 남은 판정(가청·가상화·동시 발음)이다(박자 재생은 확정 때 부른다).
+    void FinishAccept(uint32 slot, ControlBatch& batch, uint64 now) noexcept;
 
     // 살아 있는 재생·분리 voice·놓기 대기 voice·등록 clip이 모두 없다.
     bool IsIdle() const noexcept;
@@ -110,6 +121,9 @@ public:
     AudioControlStats StatsWithoutStreams() const noexcept;
 
 private:
+    // 박자 재생 시작 frame이 없음을 뜻한다.
+    static constexpr uint64 NoBeatStartFrame = NumericLimits<uint64>::Max();
+
     enum class RecordState : uint8 {
         Inactive,
         // voice와 Play 명령을 만들었지만 명령 링이 차서 아직 보내지 못했다.
@@ -119,7 +133,10 @@ private:
         Voiceless,
         // 가상이다(3.41.3절 — 가청 거리 밖 loop, 동시 발음 거부·빼앗김). voice 경쟁에 나가지 않고
         // 검사 간격마다 실현을 시도한다.
-        Virtual
+        Virtual,
+        // 박자 재생의 확정 전이다(3.52.4절 AU10a3 — voice·동시 발음·가상화 밖, 커서 멈춤). 확정 때
+        // 남은 수락 판정을 거쳐 Voiceless가 된다.
+        BeatPending
     };
 
     // 동시 발음 그룹 모드다(UE FSoundConcurrencyManager 맵 넷 — SoundConcurrency.h:439–450).
@@ -341,6 +358,12 @@ private:
         bool remainActive = false;
         // SkipToNow로 수락했는지다(voice를 다시 시작할 때도 그대로 — 3.46.11절).
         bool startNow = false;
+        // 박자 재생: 확정 때의 notReady 정책과 첫 voice 시작 mix frame(NoBeatStartFrame =
+        // 없음)이다.
+        PlayNotReadyPolicy beatNotReady = PlayNotReadyPolicy::StartWhenReady;
+        uint64 beatStartFrame = NoBeatStartFrame;
+        // 확정됐고 아직 Started를 내지 않은 박자 재생이다(그 전에 끝나면 박자 명령을 Canceled로).
+        bool beatCommitted = false;
         // 요청한 시작 위치와 지금 voice가 시작한 위치(원본 frame)다.
         uint32 startFrame = 0;
         uint32 voiceStartFrame = 0;
@@ -911,6 +934,8 @@ private:
     Array<ControlScene> scenes_;
     // 박자 시계 스케줄러(3.52절 AU10a2)다.
     engine_audio_detail::BeatScheduler beats_;
+    // 박자 묶음 동안의 지금 묶음(hook이 재생 결과를 싣는다)이다.
+    ControlBatch* beatBatch_ = nullptr;
     Array<ControlEmitter> emitters_;
     Array<ReleasingVoice> releasing_;
     Array<DetachedVoice> detached_;

@@ -9,7 +9,8 @@ public static partial class PolicyChecks
     // 주석 밖의 한글만 금지한다. Build/ 아래 파일은 빌드 설정이라 주석까지 영어다(IsEnglishBuildFile). Tools/는 편집기 연동(VS Code
     // 확장 — Docs/Design/SparksTools.ko.md 12.5절)이다.
     private static readonly string[] EnglishMessageRoots =
-        ["Core/Source/Runtime", "Core/Source/Developer", "Engine/Source/Runtime", "Engine/Source/Developer", "Engine/Plugins", "Programs", "Build", ToolsRoot];
+        ["Core/Source/Runtime", "Core/Source/Developer", "Engine/Source/Runtime", "Engine/Source/Developer", "Engine/Source/Editor", "Engine/Plugins", "Programs",
+            "Build", ToolsRoot];
 
     // 편집기 연동 루트다. 그 아래 .ts는 주석 밖 한글을, .json(확장 manifest·문법·설정)은 파일 전체 한글을 금지한다.
     private const string ToolsRoot = "Tools";
