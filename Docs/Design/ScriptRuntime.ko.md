@@ -1,9 +1,10 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 2 · 상태: 설계
+기준일: 2026-12-02 · 개정 3 · 상태: 설계
 
 ## 개정 이력
 
+- 개정 3(2026-12-02): 상수 초기값 표 대신 초기값 캡처(SR-D10) — host가 등록 때(처리 표시 밖) 엔진 객체 없는 임시 instance에서 `$init`을 한 번 돌려 slot 값을 캡처하고, attach와 raw load가 그 캡처를 쓴다(XF-D11이 구조로 성립 — struct·문자열·컨테이너 기본값도 된다). 컴파일러가 상수식을 판정하지 않아도 된다. `$init`이 엔진을 건드려 캡처가 실패하는 클래스만 `NeedsInit`(생성 뒤 `$init`, 레코드 없음). 형식 8은 ID와 attribute만(SR-D3).
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — attach는 instance 저장소와 상수 초기값 표만, `$init`은 처리 표시 밖 새 spawn에서만(SR-D10, 형식 8에 상수 초기값 표 — SR-D3), TypeSchema 합성의 앞부분 규칙(subobject·interface 구현 표·이벤트 연산·상속 flag·Within을 싣고 함수 표는 싣지 않는다 — SR-D8), session은 Registry 하나에 묶이고 먼저 닫힌다(SR-D2), VmHost 함수별 대응표와 FieldId 묶기·계산 속성(SR-D4), SETF 알림은 바뀐 값만·변경 표지·통지 묶음(SR-D7), ID 발급 역할 분담(SR-D3), 모듈 로드·session 소유와 시험 fixture(4절).
 - 개정 1(2026-12-02): 첫 설계.
 
@@ -32,11 +33,10 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **SR-D2 handle 표현과 session 수명.** VM의 Ref 값(u64)은 한 Registry 안의 handle이다: 상위 32비트 slot, 하위 32비트 generation(0은 null). host 하나와 그 VmSession은 Registry 하나에 묶이고, **Registry보다 먼저 닫힌다**(모든 Ref 값이 함께 사라진다 — 새 Registry는 slot·generation을 다시 쓰므로 옛 Ref가 남으면 다른 객체를 가리킨다). 편집기 World와 Tryout World는 session을 공유하지 않는다(EI3·EI6에 적는다). 다른 Registry의 handle은 VM에 넘기지 않는다(WrongContext).
 
 - **SR-D3 bytecode 형식 8.** CLAS에 다음을 더한다.
-  - 클래스: TypeId(16 byte), 엔진 클래스 flag(u32).
-  - 필드: FieldId(16 byte), 엔진 필드 flag(u32 — Transient·SaveGame·Replicated·Notify·ReadOnly·편집 노출 등, SL 10.1 attribute 대응), 상수 초기값(종류 u8 + 값 — 없음·Scalar 상수 번호·문자열 번호·null 참조, slot마다).
-  - 클래스의 `$init`은 상수가 아닌 초기화식만 담는다(상수 초기값 표의 필드는 빠진다). 상수가 아닌 초기화식이 하나라도 있으면 클래스 flag `NeedsInit`이다.
+  - 클래스: TypeId(16 byte).
+  - 필드: FieldId(16 byte), attribute bit(u32 — `@edit`·`@save`·`@net`·`let`, SL 10.1). 엔진 FieldFlags로의 대응은 host가 한다(SR-D8): attribute 없는 `var`는 Transient, `@edit`은 영속(편집 노출은 CU1), `@save`는 SaveGame, `@net`은 네트워크 단계, 모든 스크립트 필드는 Notify(SL 5.3 Changed를 엔진 구독자도 받는다).
   - ID 값은 컴파일러가 ID manifest로 푼 것이다(SparksBytecode 6.1). 발급 대기 선언은 0이다. 편집기·개발 빌드의 compile action은 발급 대기를 manifest에 자동 발급해 기록하고 다시 컴파일한다(EI6 — LC8 `sparks ids`와 같은 발급). CI·쿠킹은 발급 누락을 오류로 낸다(C++ RMC2100과 같은 역할 분담). host는 ID가 0인 클래스·필드를 등록하지 않는다(진단).
-  - 덤프는 0이 아닌 ID·flag·상수 초기값만 쓴다(기존 corpus 덤프 줄은 상수 초기값 줄만 더해진다 — EI2a에서 golden 갱신).
+  - 덤프는 0이 아닌 ID와 attribute만 쓴다(attribute를 쓴 corpus 필드 줄이 바뀐다 — EI2a에서 golden 갱신).
 
 - **SR-D4 VmHost 대응표.**
 
@@ -79,14 +79,15 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - FR3(스크립트 재정의)는 다른 native(대리 클래스)가 필요하므로 그때 이 결정을 다시 본다.
 
 - **SR-D9 스크립트 필드 함수표.** 필드 형식 T마다 `detail::MakeExternalFieldOps<T, Target>()`에 host 저장소 연산을 채운다.
-  - load: 게시·staged는 handle → instance → 필드 slot → 상자. raw(레코드)는 상수 초기값 표 → 상자(표가 없는 필드 — 상수가 아닌 초기화식 — 면 Unsupported → `ExternalDefaults`).
+  - load: 게시·staged는 handle → instance → 필드 slot → 상자. raw(레코드)는 초기값 캡처(SR-D10) → 상자(캡처가 없는 `NeedsInit` 클래스면 Unsupported → `ExternalDefaults`).
   - prepareStore: 상자 → slot 값 준비(문자열은 VM 버퍼를 미리 만든다).
   - commitStore: 준비한 slot 값과 지금 값을 교환한다(옛 버퍼는 prepared로).
   - discardStore: prepared에 남은 버퍼를 놓는다.
   - VmSession에 host용 instance 필드 접근 API를 더한다(지금 `FieldSlots`는 private).
 
 - **SR-D10 instance 수명.**
-  - attach(처리 표시 아래): `VmSession::CreateInstance(handle, module, classIndex, init: false)`로 저장소를 만들고 상수 초기값 표로 채운다. 코드는 실행하지 않는다. 그래서 attach 결과 = raw load(레코드) — XF-D11이 구조로 성립한다.
+  - 초기값 캡처(등록 때 — 처리 표시 밖): host는 클래스마다 `VmSession::CaptureInitialValues(module, classIndex)`로 엔진 객체 없는 임시 instance(this는 null handle)에서 기반 먼저 `$init`을 돌려 slot 값(Scalar·Ref·Buf — Buf는 참조를 쥔다)을 캡처한다. `$init`이 host를 부르면(엔진 읽기·native 호출 — null this) 캡처가 실패하고 그 클래스는 `NeedsInit`이다.
+  - attach(처리 표시 아래): `VmSession::CreateInstance(handle, module, classIndex, init: false)`로 저장소를 만들고 캡처로 채운다(Buf는 복제 — 인스턴스마다 독립). 코드는 실행하지 않는다. 그래서 attach 결과 = raw load(레코드) — XF-D11이 구조로 성립한다.
   - `$init`(`NeedsInit` 클래스): 새 spawn에서만, 처리 표시 밖의 정해진 단계에서 host가 `VmSession::RunInit(instance)`로 부른다(EI3 OnConstruct 앞 — EI2는 host API `ScriptHost::Initialize(handle)`). 로드한 객체는 부르지 않는다(값은 decode가 채운다).
   - release: `VmSession::Detach(instance)`.
 
@@ -102,9 +103,9 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
-| EI2a 형식 8 | CLAS 클래스 TypeId·flag, 필드 FieldId·flag·상수 초기값, `$init`에서 상수 필드 제외·`NeedsInit`, 컴파일러가 manifest로 ID를 채움, verifier·덤프 | 컴파일러 시험(manifest로 CLAS ID 왕복, 상수 초기값 표·`NeedsInit`), corpus golden 갱신 |
+| EI2a 형식 8 | CLAS 클래스 TypeId, 필드 FieldId·attribute, 컴파일러가 manifest로 ID를 채움, 읽기·쓰기·덤프 | 컴파일러 시험(manifest로 CLAS ID·attribute 왕복), corpus golden 갱신 |
 | EI2b 모듈·session | 모듈 뼈대, `ScriptHost`(VmHost) — handle 변환·IsAlive·GetContext, 모듈 로드·링크·session 소유(누가 만들고 닫는지 — Registry보다 먼저), 시험 fixture(시험에서 SparksCompiler로 소스 컴파일, SparksTestHost 재사용, 엔진 fixture는 ReflectionTestFixtures + 생성 binding schema) | handle 왕복·죽은 handle·session 수명 시험 |
 | EI2c 엔진 묶기·호출 | Bind(NativeFunction·Field(FieldId)·Type·계산 속성), CallNative, GetField·SetField, IsA, AppendEnumName, 미지원 함수의 진단 | Sparks 모듈이 엔진 fixture 함수 호출·필드 읽기·쓰기·`is`·`as?` |
-| EI2d 클래스 등록 | VmSession `CreateInstance(init: false)`·`RunInit`·host 필드 접근 API·SETF hook, `ObjectRegistry::MarkExternalWrite`, TypeSchema 합성(SR-D8), 객체 밖 함수표(SR-D9), attach·release·Initialize, 레코드 대조(SR-D13) | 등록·생성(상수 초기값)·Initialize(`$init`)·엔진 경로 읽기·쓰기·그래프 왕복·VM 쓰기 통지·소멸 시험 |
+| EI2d 클래스 등록 | VmSession `CaptureInitialValues`·`CreateInstance(init: false)`·`RunInit`·host 필드 접근 API·SETF hook, `ObjectRegistry::MarkExternalWrite`, TypeSchema 합성(SR-D8), 객체 밖 함수표(SR-D9), attach·release·Initialize, 레코드 대조(SR-D13) | 등록·생성(캡처 초기값)·Initialize(`$init` — NeedsInit)·엔진 경로 읽기·쓰기·그래프 왕복·VM 쓰기 통지·소멸 시험 |
 | EI2e 정리 | 연동 목록 SE 항목 상태, 문서 | — |
 | EI2f 값 확장 | 엔진 struct·배열·Name·Soft 값 대응 | 형식별 왕복 시험 |
