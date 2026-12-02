@@ -230,9 +230,19 @@ void TypeChecker::CheckStableIds() noexcept {
 
     MarkInterfaceImplementations(implementations);
     c.symbolIds_.Clear();
+    c.subobjectSymbols_.Clear();
     if (auto resized = c.symbolIds_.TryResize(c.symbols_.Size()); !resized) {
         binder_.error_ = resized.Error();
         return;
+    }
+
+    if (auto resized = c.subobjectSymbols_.TryResize(c.symbols_.Size()); !resized) {
+        binder_.error_ = resized.Error();
+        return;
+    }
+
+    for (usize index = 0; index < c.subobjectSymbols_.Size(); ++index) {
+        c.subobjectSymbols_[index] = 0;
     }
 
     for (uint32 package = 0; package < c.packages_.Size() && binder_.error_ == ErrorCode::None;
@@ -719,6 +729,18 @@ void TypeChecker::CheckPackageIds(uint32 package, Span<const uint8> unstable,
             } else if (pass == 3 && member && former) {
                 tryCarried(index);
             }
+        }
+    }
+
+    // 소유 subobject 필드를 표시한다(manifest와 무관한 판정 — CLAS attribute).
+    for (const WantedId& entry : wanted) {
+        if (entry.kind != SubobjectKind) {
+            continue;
+        }
+
+        const uint32 symbol = c.NodeSymbol(entry.module, entry.node);
+        if (symbol != NoSymbol && symbol < c.subobjectSymbols_.Size()) {
+            c.subobjectSymbols_[symbol] = 1;
         }
     }
 

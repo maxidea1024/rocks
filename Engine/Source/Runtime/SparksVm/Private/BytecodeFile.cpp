@@ -866,6 +866,12 @@ public:
                 }
             }
 
+            // 0이 아닌 안정 ID는 모듈 안에서 하나다(클래스·필드 사이 포함 — 형식 8, 모듈 사이는
+            // host 등록이 본다).
+            if (!UniqueStableIds(index)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
             // 필드는 선언 순으로 bank마다 빈틈없이 놓이고, bank별 합이 클래스 slot 수다(LC6a 리뷰
             // S3 — 필드 없는 큰 slot 수로 instance 저장소를 부풀리지 못한다).
             uint32 running[BytecodeBankCount] = {};
@@ -876,6 +882,7 @@ public:
                 if (field.name >= strings || field.bank >= BytecodeBankCount || field.slots == 0 ||
                     (field.bank != 0 && field.slots != 1) || field.offset != running[field.bank] ||
                     (field.flags & ~BytecodeFieldHeld) != 0 || field.type >= strings ||
+                    (field.attributes & ~BytecodeFieldAttributes) != 0 ||
                     (field.formerName != NoBytecodeIndex && field.formerName >= strings) ||
                     field.shape >= strings ||
                     (held && field.bank != static_cast<uint8>(BytecodeBank::Ref))) {
@@ -977,6 +984,44 @@ public:
     }
 
 private:
+    static bool SameId(const BytecodeStableId& left, const BytecodeStableId& right) noexcept {
+        return !left.IsZero() && left.high == right.high && left.low == right.low;
+    }
+
+    // index 클래스와 그 필드의 0이 아닌 ID가 앞선 클래스·필드와 겹치지 않는지다(형식 8).
+    bool UniqueStableIds(uint32 index) const noexcept {
+        const BytecodeClass& entry = module_.classes[index];
+        for (uint32 before = 0; before <= index; ++before) {
+            const BytecodeClass& other = module_.classes[before];
+            if (before < index && SameId(entry.id, other.id)) {
+                return false;
+            }
+
+            for (uint32 at = other.firstField; at < other.firstField + other.fieldCount; ++at) {
+                if (SameId(entry.id, module_.classFields[at].id)) {
+                    return false;
+                }
+            }
+        }
+
+        for (uint32 at = entry.firstField; at < entry.firstField + entry.fieldCount; ++at) {
+            const BytecodeStableId& id = module_.classFields[at].id;
+            for (uint32 before = 0; before < index; ++before) {
+                if (SameId(id, module_.classes[before].id)) {
+                    return false;
+                }
+            }
+
+            for (uint32 prior = 0; prior < at; ++prior) {
+                if (SameId(id, module_.classFields[prior].id)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     BytecodeRejection Reject(BytecodeLoadError error, uint32 address = NoBytecodeIndex) noexcept {
         return BytecodeRejection{
             error, error == BytecodeLoadError::BadTable ? NoBytecodeIndex : function_, address};
