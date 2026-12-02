@@ -1,6 +1,6 @@
 ## 34. 회전·변환 입력과 명령 단축키 표(UW4d2 — 9.1절)
 
-- 상태: 설계 개정 2(2026-12-02 — 교차 검증 지적 20건 반영, 34.9). 이 장이 UW4d2의 기준이다(33장은 창 호스트 UiWindowHost — rocks-e8).
+- 상태: 설계 개정 3(2026-12-02 — 개정 2: 교차 검증 지적 20건 반영, 34.9. 개정 3: 35장 검증에 따라 TransformInputBox 행별 값 API·ResetToDefaultButton 자리 맞춤 모드·Relative/World·Mirror를 Strata ST6c로). 이 장이 UW4d2의 기준이다(33장은 창 호스트 UiWindowHost — rocks-e8).
 - 목표: 디테일 패널(UW4d3)이 그대로 쓸 값 입력 조합 부품(회전 입력, 변환 입력, 기본값 되돌리기 버튼)과, 16.7이 "지금 가능"으로 적은 명령·단축키 표를 Element로 만든다. 갤러리 Editor Parts 탭에 행을 둔다. 숫자·벡터 입력과 컬러 피커는 이미 있다(UW4n·UW4p) — 이 단계는 그 위 조합이다.
 - 바탕(이미 있음): `SpinBox`·`NumericEntryBox`·`VectorInputBox`(성분 2–4, 툴팁 성분 이름·축 색 막대·성분 토글·단위·값 범위·슬라이더 범위·`ConstrainVector` — UW4n), `ColorPickerButton`·`ColorPicker`(UW4p), `InputKeySelector`(UW4b2), `CommandSet`·`BindingManager`·`CommandList`(UW7c), `HeaderRow`·`ListView`·`SearchBox`(UW4w), `ErrorHint`(UW4c), 아이콘 `Lock`·`Unlock`·`Close`. 없는 것: 회전 입력, 변환 입력, 기본값 되돌리기 버튼과 아이콘, chord 편집 칸, 명령 표와 그 기반(명령 나열·범주·역조회·바뀜 알림).
 
@@ -37,7 +37,7 @@
 ### 34.3 TransformInputBox(ToolElements)
 
 - 값·모양은 UE 디테일 패널 Transform 행(ComponentTransformDetails) 기준이다(SAdvancedTransformInputBox가 아니다 — 사용자가 보는 레벨 에디터 행이 그것이다).
-- 행 셋: 위치(VectorInputBox 3), 회전(RotatorInputBox), 배율(VectorInputBox 3). 행 구성 플래그 `showLocation`·`showRotation`·`showScale`(UE ConstructLocation/Rotation/Scale — 행 자체를 두지 않음). 성분 토글은 행 안 성분별(UE DisplayToggle)이고 다른 것이다. 행 이름 "Location"·"Rotation"·"Scale"은 이름 칸에 둔다(UE 디테일 패널), `showInlineLabels`는 기본 false(SAdvanced 100–109행).
+- 행 셋: 위치(VectorInputBox 3), 회전(RotatorInputBox), 배율(VectorInputBox 3). 행 구성 플래그 `showLocation`·`showRotation`·`showScale`(UE ConstructLocation/Rotation/Scale — 행 자체를 두지 않음). 성분 토글은 행 안 성분별(UE DisplayToggle)이고 다른 것이다. 행 이름 "Location"·"Rotation"·"Scale"은 이름 칸에 둔다(UE 디테일 패널), `showInlineLabels`는 기본 false(SAdvanced 100–109행). 디테일 격자(35장) 안에서는 행별 값 부품 API `MakeRowValue(TransformRow, allocator)`로 세 격자 행에 놓고(이름은 격자 공유 분할선, 되돌리기는 격자 오른쪽 열 — 35.6), 자기 이름 칸은 격자 밖에서 혼자 쓸 때만 그린다.
 - 이름 있는 상수(UE 값):
 
   | 상수 | 값 | UE 출처 |
@@ -59,12 +59,12 @@
 - 기본값 되돌리기: 행마다 `ResetToDefaultButton`. 보임 = "기본과 다르거나 값이 섞였을 때"(UE 1046–1113행 — 섞인 값도 보인다). 판단과 동작은 행 콜백 `DiffersFromDefault(row)`·`ResetToDefault(row)`로 받는다(UE `FResetToDefaultOverride` — 기본값은 호출자가 안다, 없으면 위치·회전 0, 배율 1을 쓰는 기본 구현).
 - 단위: 저장 cm·°. 위치 단위 표시는 옵션 `displayLocationUnits` 기본 false(UE `bDisplayUnitsOnComponentTransforms` 기본 false — `EditorProjectSettings.cpp` 77행, ComponentTransformDetails 147행), 회전 °는 기본 표시. UE보다 낫게: 표시를 끈 상태에서도 "1m"·"30cm" 입력을 cm로 바꿔 받는다(NumericUnitOptions 길이 변환).
 - 행 메뉴(이름 칸 오른쪽 클릭 — UE 495–496행): Copy·Paste. 형식은 UE `FVector::ToString`·`FRotator::ToString`과 같은 글자("X=1.000 Y=2.000 Z=3.000", "P=0.000 Y=90.000 R=0.000")이고 붙여넣기는 UE `InitFromString`처럼 키 순서 무관·빠진 키 실패. 클립보드는 Platform.
-- 미룸(이름을 적어 둔다): 행별 Relative/World 전환(UE 200–245행 — 대상 객체·부모가 필요, UW4d3), 배율 축 "Mirror {0} Axis"(UE 1129–1160행 — Transaction 뒤, UW4d3), 회전 표현 고르기 Euler 6종·Rotator·Quaternion·Axis And Angle(SAdvanced 918–978행 — 애니메이션 도구 단계).
+- 미룸(이름을 적어 둔다): 행별 Relative/World 전환(UE 200–245행 — 대상 객체·부모가 필요, Strata ST6c), 배율 축 "Mirror {0} Axis"(UE 1129–1160행 — Transaction 뒤, Strata ST6c), 회전 표현 고르기 Euler 6종·Rotator·Quaternion·Axis And Angle(SAdvanced 918–978행 — 애니메이션 도구 단계).
 
 ### 34.4 ResetToDefaultButton(ToolElements)
 
 - UE `SResetToDefaultPropertyEditor`: 초점 받지 않음, 버튼 스타일 `SimpleButton`, 여백 0, 안 보일 때 Hidden(자리 유지), 툴팁 "Reset to Default", 아이콘 16 `ResetToDefault`(UE Starship/Common/ResetToDefault 16 — Rocks `Engine/Content/Ui/Icons/Common/ResetToDefault.svg`를 이 단계에서 그려 더하고 CoreIcons에 등록). 접근성 Button, 이름 "Reset to Default".
-- `SetDiffers(bool)`로 보임을 바꾸고 `OnReset` 콜백. 변환 행·명령 표·디테일 패널(UW4d3)이 같이 쓴다(15장 147행 "없음"을 이 단계에서 채움).
+- `SetDiffers(bool)`로 보임을 바꾸고 `OnReset` 콜백. 자리 맞춤 모드(`SetKeepSlot(true)` — 디테일 격자 오른쪽 열, 35.3): 기본과 같으면 Hidden 대신 빈 아이콘·비활성으로 두고, 툴팁은 "Reset this property to its default value."(UE `SDetailSingleItemRow.cpp` 739–757행). 변환 행·명령 표·디테일 패널(UW4d3)이 같이 쓴다(15장 147행 "없음"을 이 단계에서 채움).
 
 ### 34.5 명령 기반 보강(UiFramework Application — UW4d2c0)
 
