@@ -12,6 +12,7 @@
 #include "Materials/MaterialExpressionComment.h"
 #include "Materials/MaterialExpressionSubstrate.h"
 #include "Materials/MaterialInstanceConstant.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "MeshDescription.h"
 #include "SkeletalMeshAttributes.h"
 #include "StaticMeshAttributes.h"
@@ -989,6 +990,77 @@ void RocksExportSelfTest::RunAnimationExtraction(TArray<FString>& Errors)
 	IFileManager::Get().DeleteDirectory(*Root, false, true);
 }
 
+void RocksExportSelfTest::RunPhysicalMaterialExtraction(TArray<FString>& Errors)
+{
+	using namespace RocksExportSelfTestPrivate;
+
+	static const TCHAR* const MaterialPath = TEXT("/Engine/EngineMaterials/DefaultPhysicalMaterial.DefaultPhysicalMaterial");
+	static const TCHAR* const MaskClassPath = TEXT("/Script/Engine.PhysicalMaterialMask");
+	static const TCHAR* const MappedKeys[] = {TEXT("Friction"), TEXT("StaticFriction"), TEXT("FrictionCombineMode"), TEXT("Restitution"),
+		TEXT("RestitutionCombineMode"), TEXT("Density"), TEXT("RaiseMassToPower"), TEXT("SleepLinearVelocityThreshold"),
+		TEXT("SleepAngularVelocityThreshold"), TEXT("SleepCounterThreshold")};
+
+	bool bInScope = false;
+	Expect(Errors, RocksExchangeClassName(UPhysicalMaterial::StaticClass(), bInScope) == TEXT("PhysicalMaterial") && bInScope, TEXT("UPhysicalMaterial is not in scope"));
+	const UClass* MaskClass = FindObject<UClass>(nullptr, MaskClassPath);
+	Expect(Errors, MaskClass != nullptr, TEXT("cannot find the UPhysicalMaterialMask class"));
+	if (MaskClass != nullptr)
+	{
+		RocksExchangeClassName(MaskClass, bInScope);
+		Expect(Errors, !bInScope, TEXT("UPhysicalMaterialMask is in scope"));
+	}
+
+	IAssetRegistry::GetChecked().SearchAllAssets(true);
+	UPhysicalMaterial* Material = LoadObject<UPhysicalMaterial>(nullptr, MaterialPath);
+	Expect(Errors, Material != nullptr, TEXT("cannot load the default physical material"));
+	if (Material == nullptr)
+	{
+		return;
+	}
+
+	const auto Dump = [](UObject& Object)
+	{
+		FRocksPropertyDumper Dumper(&Object);
+		FRocksJsonWriter Writer(FRocksJsonWriter::EStyle::Compact);
+		Dumper.DumpObject(&Object, Writer);
+		return Utf8ToString(Writer.Finish());
+	};
+
+	const FString Before = Dump(*Material);
+	const FString Root = SelfTestDirectory() / TEXT("PhysicalMaterial");
+	IFileManager::Get().DeleteDirectory(*Root, false, true);
+	const FString Output = Root / TEXT("PhysicalMaterial.rxbundle");
+	FRocksExportOptions Options;
+	Options.OutputDirectory = Output;
+	Options.bClosure = false;
+	Options.Selections = {MaterialPath};
+	FRocksExportResult Result;
+	Expect(Errors, FRocksExporter::Export(Options, Result), FString::Printf(TEXT("physical material export: %s"), *Result.Error));
+	Expect(Errors, Dump(*Material) == Before, TEXT("physical material extraction changed the asset"));
+
+	TArray<uint8> Json;
+	const TSharedPtr<FJsonObject> Asset = LoadBytes(Output / FRocksBundleWriter::AssetFileForPackage(FSoftObjectPath(MaterialPath).GetLongPackageName()), Json) ? ParseJson(Json) : nullptr;
+	Expect(Errors, Asset.IsValid(), TEXT("physical material JSON missing"));
+	if (!Asset.IsValid())
+	{
+		return;
+	}
+
+	Expect(Errors, Asset->GetStringField(TEXT("class")) == TEXT("PhysicalMaterial"), TEXT("physical material class"));
+	const TSharedPtr<FJsonObject> Settings = Asset->GetObjectField(TEXT("settings"));
+	for (const TCHAR* Key : MappedKeys)
+	{
+		Expect(Errors, Settings->HasField(Key), FString::Printf(TEXT("physical material settings miss %s"), Key));
+	}
+
+	FString Surface;
+	Expect(Errors, Settings->TryGetStringField(TEXT("SurfaceType"), Surface) && Surface.StartsWith(TEXT("SurfaceType")),
+		FString::Printf(TEXT("physical material SurfaceType is '%s'"), *Surface));
+	Expect(Errors, float(Settings->GetNumberField(TEXT("Friction"))) == Material->Friction, TEXT("physical material Friction value"));
+	Expect(Errors, Asset->GetObjectField(TEXT("data"))->Values.IsEmpty(), TEXT("physical material data is not empty"));
+	IFileManager::Get().DeleteDirectory(*Root, false, true);
+}
+
 void RocksExportSelfTest::RunMaterialExtraction(TArray<FString>& Errors)
 {
 	using namespace RocksExportSelfTestPrivate;
@@ -1691,6 +1763,7 @@ bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 	RunStaticMeshExtraction(Errors);
 	RunSkeletalExtraction(Errors);
 	RunAnimationExtraction(Errors);
+	RunPhysicalMaterialExtraction(Errors);
 	RunMaterialExtraction(Errors);
 	RunSubstrateExtraction(Errors);
 	RunMaterialBaking(Errors);

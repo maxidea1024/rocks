@@ -73,7 +73,7 @@
 - 같은 Entity ID가 둘이면: Spawn은 `AlreadyExists`(살아 있는 Actor를 덮어쓰지 않는다), 편입은 그 Level 전체를 거부하고 겹친 값·두 Actor를 로그로 남긴다(인스턴스 Guid 없이 같은 레벨을 두 번 편입하는 실수를 드러낸다 — 조용히 새로 발급하지 않는다, WE-D3).
 - **색인 제거 시점:** 파괴 **요청** 때 뺀다(파괴는 프레임 끝까지 미뤄지지만, 같은 ID로 다시 만들기 — 삭제 undo·Unpack 되돌리기 — 가 그 사이에 오면 `AlreadyExists`가 되면 안 된다). Spawn 실패 되감기, `AdoptLevel`의 실패 Actor 정리, `DestroyLevel`, World 종료도 색인에서 뺀다.
 - Tryout World는 별도 World라 색인이 따로다. Guid 0은 어느 Actor도 갖지 않고, 빈 값 조회는 빈 handle이다.
-- Level마다 **원래 값 색인**(`entityGuid` → Actor)도 둔다(같은 레벨 패키지 안 참조를 레벨 인스턴스에서 풀 때 — 2.5절).
+- Level 레코드는 편입 때 받은 `levelInstanceGuid`를 기억한다(단독 편입·`CreateLevel`은 빈 값). 같은 레벨 패키지 안 참조를 레벨 인스턴스에서 풀 때 원래 값과 이 값으로 Entity ID를 계산해 World 색인 하나로 찾는다(2.5절 — 색인을 둘 두지 않는다).
 
 ### 2.4 Component와 그 밖의 객체
 
@@ -92,7 +92,7 @@
 - **범위 규칙**(WE-D19 — 레벨 인스턴스): 저장되는 참조 값은 참조하는 객체(필드 주인)가 속한 Level을 기준으로 해석한다.
   - 대상이 **같은 Level**에 있으면 대상의 원래 값(`entityGuid`)을 쓴다. 그래서 같은 레벨 패키지를 인스턴스로 여러 번 편입해도 패키지 안 참조는 그 인스턴스 안의 Actor로 풀린다.
   - 대상이 **다른 Level**이면 대상의 Entity ID(인스턴스 결합 값)를 쓴다. 중첩 인스턴스는 편입이 결합 사슬을 한 Guid로 계산해 두므로(바깥부터 `DeriveGuid`를 거듭) 형식은 같다.
-- 풀기: `World::Resolve(const EntityRef&, ObjectHandle referrerLevel) → ObjectHandle` — 먼저 그 Level의 원래 값 색인을, 없으면 World Entity ID 색인을 찾고 `subPath`를 `FindChild`로 내려간다. 상주하지 않으면 빈 handle(약한 풀기 — EIP 957행). 편집 명령·Transaction 기록처럼 Level 문맥이 없는 값은 늘 Entity ID로 만들고 `referrerLevel` 없이 푼다.
+- 풀기: `World::Resolve(const EntityRef&, ObjectHandle referrerLevel) → ObjectHandle` — 먼저 그 Level의 인스턴스 Guid로 결합한 Entity ID를 찾아 그 Level의 Actor면 그것을, 아니면 값 그대로 World Entity ID 색인을 찾고 `subPath`를 `FindChild`로 내려간다. 상주하지 않으면 빈 handle(약한 풀기 — EIP 957행). 편집 명령·Transaction 기록처럼 Level 문맥이 없는 값은 늘 Entity ID로 만들고 `referrerLevel` 없이 푼다.
 - 만들기: `World::MakeEntityRef(ObjectHandle target, ObjectHandle referrerLevel = {}) → Result<EntityRef>` — 위 범위 규칙대로 값을 고르고, Actor 아래 객체면 가장 가까운 Actor까지 올라가며 경로를 만든다. World 밖 객체·Level은 `InvalidArgument`.
 - **다시 매기기와 참조**: `ReissueEntityGuids`(메모리 그래프)는 옛 값 → 새 값 대응표를 만들고, 그 그래프 안의 `SoftEntityId`·`EntityRef` 값 중 대응표에 든 것을 함께 고친다. 레벨 에셋 복제는 결정적 함수(2.2절)라 같은 패키지 안 참조를 같은 함수로 바꾼다. 서로 가리키는 두 Actor를 복제하면 새 쌍끼리 풀린다(WE2 시험).
 - **패키지 의존**: `SoftEntityId`는 패키지 정보를 담지 않아 에셋 색인 참조·쿠킹 폐포를 만들지 않는다. 대상 레벨을 힌트로 담을지(`levelAssetId` — 정체성 아님)는 레벨 패키지 스펙에서 정한다(UE 액터 Soft 경로는 레벨 패키지 경로를 담아 쿠킹이 따라간다).
@@ -172,7 +172,7 @@
 |---|---|---|
 | WE1a | Core `DeriveGuid`(ContentHashing). `entityGuid` 필드·안정 ID 등록, Spawn 발급·`SpawnParams::entityGuid`·발급 실패, World 색인(Entity ID — 레벨 인스턴스 결합 포함)·`FindActorByEntityId`·`GetEntityId`, 편입 유일성 검사·값 없음 거부·`AdoptLevel(levelInstanceGuid)`, 색인 제거(파괴 요청·편입 실패 되감기·World API 밖 정리) | `DeriveGuid` 기준값·경계 시험, World 시험: 발급·이어받기·중복 `AlreadyExists`·파괴 요청 직후 같은 값으로 다시 Spawn·옛 Actor 정리가 새 항목을 지우지 않음·인스턴스 없이 다시 편입하면 거부·인스턴스 둘로 같은 Level 편입·값 없음 `CorruptData`·Level 안 겹침 거부·graph 왕복 값 유지. 기존 편입 시험은 원본이 살아 있는 World에 다시 편입하므로 인스턴스 편입으로 바꿨다 |
 | WE1b | `ReissueEntityGuids`(메모리 그래프 — 복제 기능과 함께), `World::RestoreComponent`(이름 지정 복원 — Strata ST4c 구조 기록과 함께), Spawn 발급 비용 측정 | 쓰는 곳과 함께 시험 |
-| WE2 | `EntityRef`와 `Resolve`·`MakeEntityRef`(범위 규칙), Level 원래 값 색인, `SoftEntityId` 리플렉션 값 형식(`ids add --type`, 직렬화·경로·값 같음), `ReissueEntityGuids`의 참조 고치기 | 시험: Actor·Component·하위 객체 왕복, 상주하지 않으면 빈 handle, World 밖 객체 거부, 저장 왕복, 같은 레벨을 인스턴스 둘로 편입했을 때 패키지 안 참조가 각 인스턴스 안으로 풀림, 다른 Level에서 인스턴스 안 Actor 참조, 서로 가리키는 두 Actor를 복제한 뒤 새 쌍끼리 풀림 |
+| WE2 | `EntityRef`와 `Resolve`·`MakeEntityRef`(범위 규칙), Level 레코드의 인스턴스 Guid, `SoftEntityId` 리플렉션 값 형식(`ids add --type`, 직렬화·경로·값 같음) — `ReissueEntityGuids`의 참조 고치기는 WE1b와 함께 | 시험: Actor·Component·하위 객체 왕복, 상주하지 않으면 빈 handle, World 밖 객체 거부, 저장 왕복, 같은 레벨을 인스턴스 둘로 편입했을 때 패키지 안 참조가 각 인스턴스 안으로 풀림, 다른 Level에서 인스턴스 안 Actor 참조, 서로 가리키는 두 Actor를 복제한 뒤 새 쌍끼리 풀림 |
 | WE3 | 3.2절 공통 필드 setter·`Apply`·통지 필드, 실행 중 API가 검사 뒤 setter를 부르게, Transform `Validate`, `BeforeEdit` 상태 검사, 사후 처리 대기열(overlap·활성 전환), `tickSettings` 다시 등록 | 시험: `EditField`로 변환을 바꾸면 실행 중 API와 같은 dirty·Render·물리 결과, undo(`ApplyUndo`)가 되돌리고 같은 전파, 멤버 경로(이동만)가 setter·`Validate`를 지남, 비유한 값 거부, 대입 묶음(`PathCommitThroughSetter`)·Interactive Cancel의 `Apply`, Static·Movable 섞인 다중 선택의 결과, Registry 참조 필드 쓰기 거부, Tryout World의 Static 편집 거부, 실행 중 이동의 통지 |
 | WE4 | 레벨 패키지(4장) — 에셋 쪽과 별도 스펙 | 그 스펙 |
 

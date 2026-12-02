@@ -1,0 +1,199 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <MaterialRuntime/MaterialConstantWorkspace.h>
+#include <MaterialRuntime/MaterialRenderState.h>
+#include <MaterialRuntime/MaterialTextureExtent.h>
+#include <MaterialSchema/MaterialQualityLevel.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RenderMaterialDesc.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <ShaderCore/ShaderFormatFacts.h>
+
+// 렌더 머티리얼 표다(Docs/Design/Renderer 23.4절). 렌더 lane 소유이고 장면들이 같이 쓴다(메시 표와
+// 같다). 행 = RenderMaterialId.slot.index다. 머티리얼마다 artifact를 (장치 형식, 품질)로 고르고,
+// 쿠킹 데이터를 한 번 검증하고(ValidateCookedMaterial — 머티리얼 EC4c), 렌더 상태·상수 바이트(렌더
+// lane에서 EvaluateMaterialConstants)·판정을 만든다.
+//
+// 판정(머티리얼 단위 — section 판정의 재료):
+//   - Draw: 지원(RendererSupportsMaterial)·컬렉션 미사용·묶음 완결·자원 Ready.
+//   - Skip: 미지원·컬렉션 사용·묶음 불완전·자원 Failed(RS0b5부터 기본 머티리얼로 대체).
+//   - Wait: 자원 Pending(문맥 없음 포함 — 그리지 않고 대체하지 않는다).
+//
+// 판정 문맥(RendererMaterialContext)이 장치·셰이더 라이브러리에 닿는 부분을 hook으로 준다. 문맥을
+// 바꾸면 모든 머티리얼을 다시 판정한다. 판정·렌더 상태가 바뀐 머티리얼은 Changed()에
+// 남는다(렌더러가 쓰는 장면 행의 그리기 항목을 다시 만든다 — 다음 TakeChanged까지).
+//
+// 사용 예(렌더러 적용 중):
+//   if (auto added = materials.Add(change.id, change.desc); !added) { ... }
+//   const RenderMaterial* material = materials.Find(id);
+//
+// 스레드: 렌더 lane 전용이다(동기화 없음).
+namespace rocks::render {
+
+// 머티리얼 단위 판정이다.
+enum class RenderMaterialVerdict : uint8 {
+    Draw,
+    Skip,
+    Wait
+};
+
+// Skip·Wait 원인이다(로그·시험).
+enum class RenderMaterialReason : uint8 {
+    None,
+    // 렌더러가 지원하지 않는다(영역·블렌드·shading model·형식 등급 — 21.4절).
+    Unsupported,
+    // 파라미터 컬렉션을 쓴다(RS0b 미지원).
+    Collections,
+    // 셰이더 묶음이 traits가 요구하는 pass를 갖추지 않았다(23.3절).
+    Incomplete,
+    // 쿠킹 데이터 손상·형식 artifact 없음·상수 평가 실패·텍스처 Failed.
+    Failed,
+    // 텍스처가 아직 Pending이다.
+    PendingTexture,
+    // 판정 문맥이 없다(장치를 열기 전).
+    NoContext,
+    // section에 머티리얼이 없다(section 판정만 — 머티리얼 표에는 없다).
+    NoMaterial
+};
+
+// Skip·Wait 원인 이름이다(영어 — 로그).
+ROCKS_RENDERER_API const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept;
+
+// 판정 문맥이다(23.4절 개정 32). hook이 null이면 기본값을 쓴다.
+struct RendererMaterialContext {
+    // 장치 셰이더 형식이다(RendererSupportsMaterial과 artifact 고르기 — formatId 필수).
+    shader::ShaderFormatFacts format;
+    material::MaterialQualityLevel quality = material::MaterialQualityLevel::None;
+    void* user = nullptr;
+    // 묶음 완결 판정이다(RS0b3은 Project 셰이더 집합의 MaterialBundlePasses). null이면
+    // Incomplete다.
+    MaterialBundleState (*bundleState)(void* user, uint64 bundleId,
+                                       const material::MaterialShaderTraitsFixed& traits) = nullptr;
+    // 텍스처 자원 상태다. null이면 Ready다.
+    RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
+    // 텍스처 크기다(상수 평가 입력 — MaterialTextureExtent). null이면 {0, 0, 0}이다.
+    material::MaterialTextureExtent (*textureExtent)(void* user,
+                                                     RenderTextureRef texture) = nullptr;
+};
+
+// 표 안의 머티리얼 하나다. 빌린 칸(parameters·artifacts·formatArtifacts)은 게임 lane lease가
+// 살린다(RenderMaterialDesc 수명 규칙).
+struct RenderMaterial {
+    explicit RenderMaterial(Allocator& allocator) noexcept
+        : textures(allocator), constants(allocator) {
+    }
+
+    Span<const material::MaterialParameterInfo> parameters;
+    Span<const material::MaterialArtifact> artifacts;
+    Span<const material::MaterialFormatArtifact> formatArtifacts;
+    uint32 referencedTextureCount = 0;
+    uint32 parameterCollectionCount = 0;
+    // Material::referencedTextures 순(복사본)이다.
+    Array<RenderTextureRef> textures;
+    // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
+    // nullptr)다.
+    const material::MaterialArtifact* artifact = nullptr;
+    material::MaterialShaderTraitsFixed traits;
+    material::MaterialRenderState state;
+    // 셰이더 묶음 id(MaterialShaderBundleId(artifact.shaderSetId))다.
+    uint64 bundleId = 0;
+    // 상수 블록 float(floatVectors × 4 — 상수 블록 byte 그대로)다.
+    Array<float> constants;
+    RenderMaterialVerdict verdict = RenderMaterialVerdict::Wait;
+    RenderMaterialReason reason = RenderMaterialReason::NoContext;
+    // 판정·렌더 상태·상수가 바뀔 때마다 오른다(관찰 — 시험).
+    uint64 revision = 0;
+};
+
+class ROCKS_RENDERER_API RenderMaterialTable {
+public:
+    explicit RenderMaterialTable(Allocator& allocator) noexcept;
+
+    RenderMaterialTable(const RenderMaterialTable&) = delete;
+    RenderMaterialTable& operator=(const RenderMaterialTable&) = delete;
+
+    // 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(context가 null이면 문맥 없음 — 모두 Wait).
+    void SetContext(const RendererMaterialContext* context) noexcept;
+
+    bool HasContext() const noexcept {
+        return hasContext_;
+    }
+
+    // adds의 머티리얼을 넣을 행 용량을 확보한다(RenderIdIndexLimit를 넘는 index는 세지 않는다).
+    // 오류: 할당 실패(표는 그대로).
+    Result<void> Reserve(Span<const RenderMaterialAdd> adds) noexcept;
+
+    // 머티리얼을 넣고 판정한다. 오류: InvalidArgument(null id, RenderIdIndexLimit 이상 index,
+    // textures 수가 referencedTextureCount와 다름), AlreadyExists(같은 index가 살아 있음),
+    // StaleHandle(그 index의 지난 generation 이하), 할당 실패(표는 그대로). 쿠킹 데이터 손상은
+    // 오류가 아니라 자원 Failed(판정 Skip, Log Error 한 번)다.
+    Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
+
+    // 파라미터·텍스처를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id), InvalidArgument
+    // (textures 수가 referencedTextureCount와 다름), 할당 실패(머티리얼은 그대로).
+    Result<void> Update(const RenderMaterialUpdate& update) noexcept;
+
+    // 머티리얼을 지운다. 오류: StaleHandle(살아 있지 않은 id), Busy(section 사용자가 남음 —
+    // 남는다).
+    Result<void> Remove(RenderMaterialId id) noexcept;
+
+    // 판정이 Wait인 머티리얼을 다시 판정한다(텍스처 Pending → Ready 등 — 렌더러가 프레임마다
+    // 부른다).
+    void RefreshWaiting() noexcept;
+
+    // 살아 있는 머티리얼이다(없으면 nullptr).
+    const RenderMaterial* Find(RenderMaterialId id) const noexcept;
+
+    bool Contains(RenderMaterialId id) const noexcept {
+        return Find(id) != nullptr;
+    }
+
+    // section 사용자 수를 올리고 내린다(살아 있는 id 전제 — 아니면 Fatal).
+    void AddUser(RenderMaterialId id) noexcept;
+    void RemoveUser(RenderMaterialId id) noexcept;
+
+    uint32 UserCount(RenderMaterialId id) const noexcept;
+
+    uint32 LiveCount() const noexcept {
+        return liveCount_;
+    }
+
+    // 마지막 TakeChanged 뒤 판정·렌더 상태가 바뀐 머티리얼이다(추가 포함, 순서는 바뀐 순).
+    Span<const RenderMaterialId> Changed() const noexcept {
+        return changed_.View();
+    }
+
+    void ClearChanged() noexcept {
+        changed_.Clear();
+    }
+
+private:
+    bool IsLive(RenderMaterialId id) const noexcept;
+    // 머티리얼 하나를 다시 판정한다(판정·렌더 상태·상수가 바뀌면 Changed에 넣는다).
+    void Evaluate(uint32 row) noexcept;
+    void SetVerdict(uint32 row, RenderMaterialVerdict verdict,
+                    RenderMaterialReason reason) noexcept;
+    Result<void> CopyTextures(RenderMaterial& material,
+                              Span<const RenderTextureRef> textures) noexcept;
+
+    Allocator* allocator_;
+    RendererMaterialContext context_;
+    bool hasContext_ = false;
+    Array<uint32> generations_;
+    Array<bool> alive_;
+    Array<uint32> users_;
+    Array<RenderMaterial> materials_;
+    Array<RenderMaterialId> changed_;
+    Array<material::MaterialTextureExtent> extents_;
+    material::MaterialConstantWorkspace workspace_;
+    uint32 liveCount_ = 0;
+};
+
+} // namespace rocks::render

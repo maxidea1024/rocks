@@ -17,6 +17,11 @@
 #   so the clip is not loaded and keeps its saved path) consolidates that copy into SK_SoftTarget, which leaves a
 #   redirector at the old path.
 # - M_Golden / MI_Golden: small material (constant base color, scalar parameter) and an instance overriding it.
+# - PM_Golden: physical material with non-default values in every field Rocks maps (section 19.1), a dropped field
+#   (BaseFrictionImpulse) and SurfaceType1. M_Golden.PhysMaterial and MI_Golden.PhysMaterial (with the override flag)
+#   point at it. SurfaceType1 must be named in the project (Config/DefaultEngine.ini
+#   [/Script/Engine.PhysicsSettings] +PhysicalSurfaces=(Type=SurfaceType1,Name="RxGolden")): UE keeps unnamed surface
+#   types hidden, and Python does not expose hidden enum entries.
 #
 # Substrate step (/Game/RxGoldenSubstrate):
 # - M_GoldenSubstrate: two Slab BSDFs stacked with Vertical Layering into FrontMaterial; BaseColor is also connected
@@ -87,7 +92,34 @@ def make_degenerate_mesh():
         log("degenerate mesh %s" % path)
 
 
-def make_material(root=ROOT, with_instance=True):
+def make_physical_material(root=ROOT):
+    if not hasattr(unreal.PhysicalSurface, "SURFACE_TYPE1"):
+        raise RuntimeError("SurfaceType1 is hidden: name it in the project physics settings (see the header)")
+
+    physical = tools.create_asset("PM_Golden", root, unreal.PhysicalMaterial, unreal.PhysicalMaterialFactoryNew())
+    values = {
+        "friction": 0.45,
+        "static_friction": 0.65,
+        "friction_combine_mode": unreal.FrictionCombineMode.MAX,
+        "restitution": 0.15,
+        "restitution_combine_mode": unreal.FrictionCombineMode.MIN,
+        "density": 2.5,
+        "raise_mass_to_power": 0.8,
+        "sleep_linear_velocity_threshold": 2.0,
+        "sleep_angular_velocity_threshold": 0.1,
+        "sleep_counter_threshold": 6,
+        "surface_type": unreal.PhysicalSurface.SURFACE_TYPE1,
+        "base_friction_impulse": 10.0,
+    }
+    for name, value in values.items():
+        physical.set_editor_property(name, value)
+
+    save(physical.get_path_name())
+    log("physical material %s" % physical.get_path_name())
+    return physical
+
+
+def make_material(root=ROOT, with_instance=True, physical=None):
     material = tools.create_asset("M_Golden", root, unreal.Material, unreal.MaterialFactoryNew())
     color = materials.create_material_expression(material, unreal.MaterialExpressionConstant3Vector, -300, 0)
     color.set_editor_property("constant", unreal.LinearColor(0.5, 0.4, 0.3, 1.0))
@@ -96,6 +128,9 @@ def make_material(root=ROOT, with_instance=True):
     roughness.set_editor_property("parameter_name", "Roughness")
     roughness.set_editor_property("default_value", 0.6)
     materials.connect_material_property(roughness, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    if physical is not None:
+        material.set_editor_property("phys_material", physical)
+
     materials.recompile_material(material)
     save(material.get_path_name())
     if not with_instance:
@@ -105,6 +140,10 @@ def make_material(root=ROOT, with_instance=True):
     instance = tools.create_asset("MI_Golden", root, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
     materials.set_material_instance_parent(instance, material)
     materials.set_material_instance_scalar_parameter_value(instance, "Roughness", 0.25)
+    if physical is not None:
+        instance.set_editor_property("override_phys_material", True)
+        instance.set_editor_property("phys_material", physical)
+
     save(instance.get_path_name())
     log("material %s, instance %s" % (material.get_path_name(), instance.get_path_name()))
 
@@ -189,7 +228,7 @@ if step == "content" and len(sys.argv) > 2:
         raise RuntimeError("expected one imported clip, got %s" % clips)
 
     make_degenerate_mesh()
-    make_material()
+    make_material(physical=make_physical_material())
     make_soft_targets(clips[0].split(".")[0])
 elif step == "redirect":
     redirect_soft_target()

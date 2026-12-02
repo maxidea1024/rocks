@@ -1,5 +1,6 @@
 #include <Object/ConstructionContext.h>
 #include <Base/InitializerList.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Guid.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
@@ -624,6 +625,115 @@ ObjectHandle World::FindActorByEntityId(Guid entityId) const noexcept {
 Guid World::GetEntityId(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record != nullptr ? record->entityId : Guid{};
+}
+
+Result<EntityRef> World::MakeEntityRef(Allocator& allocator, ObjectHandle target,
+                                       ObjectHandle referrerLevel) noexcept {
+    ObjectAccessScope scope(Access());
+    // target에서 Outer를 올라가며 Actor를 찾고, 지나온 이름을 모은다(Actor 아래 객체 경로).
+    ObjectHandle names[MaxEntityRefDepth];
+    usize depth = 0;
+    ObjectHandle current = target;
+    const ActorRecord* actor = FindActorRecord(current);
+    while (actor == nullptr) {
+        if (depth == MaxEntityRefDepth) {
+            return Result<EntityRef>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        names[depth++] = current;
+        auto outer = objects_.GetOuter(Access(), current);
+        if (!outer) {
+            return Result<EntityRef>::Failure(outer.Error());
+        }
+
+        if (outer.Value().IsNull()) {
+            return Result<EntityRef>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        current = outer.Value();
+        actor = FindActorRecord(current);
+    }
+
+    EntityRef ref(allocator);
+    if (!referrerLevel.IsNull() && referrerLevel == actor->level) {
+        auto stored =
+            With<Actor>(actor->handle, [](Actor& value) noexcept { return value.entityGuid_; });
+        if (!stored) {
+            return Result<EntityRef>::Failure(stored.Error());
+        }
+
+        ref.entity = stored.Value();
+    } else {
+        ref.entity = actor->entityId;
+    }
+
+    String name(allocator);
+    for (usize index = depth; index > 0; --index) {
+        if (auto got = objects_.GetName(Access(), names[index - 1], name); !got) {
+            return Result<EntityRef>::Failure(got.Error());
+        }
+
+        if (index != depth) {
+            if (auto dot = ref.subPath.TryAppend(EntityRefPathSeparator); !dot) {
+                return Result<EntityRef>::Failure(dot.Error());
+            }
+        }
+
+        if (auto appended = ref.subPath.TryAppend(name.View()); !appended) {
+            return Result<EntityRef>::Failure(appended.Error());
+        }
+    }
+
+    return Result<EntityRef>::Success(Move(ref));
+}
+
+ObjectHandle World::Resolve(const EntityRef& ref, ObjectHandle referrerLevel) noexcept {
+    if (ref.entity == Guid{}) {
+        return ObjectHandle{};
+    }
+
+    ObjectHandle actor;
+    if (const LevelRecord* level = FindLevelRecord(referrerLevel); level != nullptr) {
+        const Guid local =
+            level->instanceGuid == Guid{}
+                ? ref.entity
+                : DeriveGuid(LevelInstanceEntityDomain, level->instanceGuid, ref.entity);
+        if (const ObjectHandle* found = entityIndex_.Find(local)) {
+            const ActorRecord* record = FindActorRecord(*found);
+            if (record != nullptr && record->level == referrerLevel) {
+                actor = *found;
+            }
+        }
+    }
+
+    if (actor.IsNull()) {
+        actor = FindActorByEntityId(ref.entity);
+        if (actor.IsNull()) {
+            return ObjectHandle{};
+        }
+    }
+
+    // subPath를 이름마다 내려간다.
+    ObjectAccessScope scope(Access());
+    ObjectHandle current = actor;
+    const StringView path = ref.subPath.View();
+    usize start = 0;
+    while (start < path.ByteCount()) {
+        usize end = start;
+        while (end < path.ByteCount() && path.Data()[end] != EntityRefPathSeparator.Data()[0]) {
+            ++end;
+        }
+
+        auto child = objects_.FindChild(Access(), current, path.SliceBytes(start, end - start));
+        if (!child || child.Value().IsNull()) {
+            return ObjectHandle{};
+        }
+
+        current = child.Value();
+        start = end + 1;
+    }
+
+    return current;
 }
 
 void World::ForgetEntityId(const ActorRecord& record) noexcept {

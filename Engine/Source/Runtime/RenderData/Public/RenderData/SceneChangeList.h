@@ -5,12 +5,15 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 
-// 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 4.2절). 게임 lane이 프레임마다 프레임
-// arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: 메시 추가 →
-// 인스턴스 제거 → 인스턴스 추가 → 변환 갱신 → 플래그 갱신 → 메시 제거. 같은 목록 안 같은 id 명령은
-// 목록 순서다.
+// 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
+// 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: 머티리얼
+// 추가 → 머티리얼 갱신 → 메시 추가 → 인스턴스 제거 → 인스턴스 추가 → 변환 갱신 → 플래그 갱신 →
+// 머티리얼 배정 → 메시 제거 → 머티리얼 제거(23.4절 표 — 같은 packet에서 인스턴스를 지우거나 다른
+// 머티리얼로 다시 묶은 뒤 옛 머티리얼을 지울 수 있다). 같은 목록 안 같은 id 명령은 목록 순서다.
+// 머티리얼·메시는 장면이 아니라 렌더러 전역 표다(장면 여럿이 같이 쓴다).
 //
 // 변환은 행 벡터 p·M(cm)이다(UE와 같다 — Renderer 1절).
 namespace rocks::render {
@@ -39,6 +42,10 @@ struct RenderInstanceDesc {
     uint32 flags = RenderInstanceVisible;
     // 최대 그리기 거리(cm — bounds 원점과 카메라 거리, 0 = 무한)다.
     double maxDrawDistance = 0.0;
+    // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
+    // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
+    // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명).
+    Span<const RenderMaterialId> sectionMaterials;
 };
 
 struct RenderMeshAdd {
@@ -65,12 +72,16 @@ struct RenderInstanceFlagsUpdate {
 };
 
 struct SceneChangeList {
+    Span<const RenderMaterialAdd> materialAdds;
+    Span<const RenderMaterialUpdate> materialUpdates;
     Span<const RenderMeshAdd> meshAdds;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
+    Span<const RenderMaterialAssignment> materialAssignments;
     Span<const RenderMeshId> meshRemoves;
+    Span<const RenderMaterialId> materialRemoves;
 };
 
 } // namespace rocks::render

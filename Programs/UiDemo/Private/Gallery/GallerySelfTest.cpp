@@ -759,6 +759,32 @@ bool HasFocusOutline(const CacheRoot& cache, const Element& within,
     return false;
 }
 
+// within 안에 텍스처 없는 흰 단색 상자가 있는지 본다(바탕 brush를 주지 않은 Frame이 그리는 기본
+// 상자 — 툴바 여백 Frame 결함을 잡는다).
+bool HasPlainWhiteBox(const CacheRoot& cache, const Element& within) noexcept {
+    auto bounds = within.GetGeometry().WindowBounds();
+    if (!bounds) {
+        return false;
+    }
+
+    constexpr LinearColor White{1, 1, 1, 1};
+    for (const PaintBox& box : cache.List().Boxes()) {
+        auto boxBounds = box.geometry.WindowBounds();
+        if (!boxBounds || box.kind != PaintBoxKind::Box || box.roundedBox ||
+            !box.resource.IsNull() || !(box.color == White)) {
+            continue;
+        }
+
+        const Vec2 middle = (boxBounds.Value().min + boxBounds.Value().max) * 0.5f;
+        if (middle.x >= bounds.Value().min.x && middle.x <= bounds.Value().max.x &&
+            middle.y >= bounds.Value().min.y && middle.y <= bounds.Value().max.y) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // bounds 안에 color(알파까지 같은) 상자가 있는지 본다.
 bool HasBox(const CacheRoot& cache, const Element& within, LinearColor color) noexcept {
     auto bounds = within.GetGeometry().WindowBounds();
@@ -1462,7 +1488,14 @@ int VerifyEditorParts(Allocator& allocator, Application& app, DockManager& area,
     EditorPartsData& data = *page.data;
     ToolBar& bar = *page.toolbar;
 
-    // 258: 명령 버튼 누름 실행, 실행 불가 명령 비활성, 툴팁 단축키.
+    // 258: 흰 단색 상자 없음(여백 Frame은 바탕을 그리지 않는다), 명령 버튼 누름 실행, 실행 불가
+    // 명령 비활성, 툴팁 단축키.
+    auto painted = app.UpdatePaintCache(viewport, 1);
+    if (!painted || HasPlainWhiteBox(*painted.Value(), bar) ||
+        HasPlainWhiteBox(*painted.Value(), *page.slim)) {
+        return ToolBarCommandFailed;
+    }
+
     auto* save = ElementCast<ToolBarButton>(bar.BlockElement(ToolBarSaveBlock));
     const Optional<Vec2> savePoint = Center(save);
     if (!save || bar.IsBlockClipped(ToolBarSaveBlock) || !savePoint || !Click(app, *savePoint) ||

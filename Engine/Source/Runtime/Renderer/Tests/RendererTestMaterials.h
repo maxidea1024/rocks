@@ -1,0 +1,173 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/MaterialFormatArtifact.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
+#include <Platform/Memory.h>
+#include <RenderData/RenderMaterialDesc.h>
+#include <Renderer/RenderMaterialTable.h>
+
+// Renderer 시험의 쿠킹 머티리얼과 판정 문맥이다(Docs/Design/Renderer 23.4절). 장치·셰이더
+// 라이브러리 없이 머티리얼 표·section 판정을 시험한다: 형식 id TestFormatId 하나의 artifact, 묶음
+// 판정과 텍스처 상태는 TestMaterialContext 칸이 정한다.
+//
+// 사용 예:
+//   renderer_test::TestMaterial unlit(allocator, {});
+//   renderer_test::TestMaterialContext context;
+//   materials.SetContext(&context.Make());
+//   REQUIRE(materials.Add(MaterialId(1), unlit.Desc()));
+namespace rocks::renderer_test {
+
+inline constexpr StringView TestFormatId = "TEST_SM6";
+
+struct TestMaterialOptions {
+    BlendMode blendMode = BlendMode::Opaque;
+    bool twoSided = false;
+    bool usesOpacityMask = false;
+    bool usesWpo = false;
+    bool usesPdo = false;
+    uint32 shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
+    // 파라미터 컬렉션 하나를 쓴다(RS0b 미지원 — Skip Collections).
+    bool usesCollection = false;
+    // (형식, 품질) 표가 범위 밖 artifact를 가리킨다(쿠킹 데이터 손상 — Failed).
+    bool corrupt = false;
+    // artifact가 이 형식 id만 갖는다(다르면 형식 artifact 없음 — Failed).
+    StringView formatId = TestFormatId;
+    // 텍스처 slot 하나를 referencedTextures 0번으로 잇는다.
+    bool usesTexture = false;
+    // float4 하나를 이 값으로 채우는 상수 프로그램이다.
+    float constant[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+};
+
+// 쿠킹 머티리얼 하나(Material의 parameters·artifacts·formatArtifacts)다.
+struct TestMaterial {
+    TestMaterial(Allocator& allocator, const TestMaterialOptions& options) noexcept
+        : parameters(allocator), artifacts(allocator), formatArtifacts(allocator),
+          textures(allocator) {
+        material::MaterialShaderTraits traits(allocator);
+        traits.blendMode = options.blendMode;
+        traits.twoSided = options.twoSided;
+        traits.shadingModels = options.shadingModels;
+        traits.usesOpacityMask = options.usesOpacityMask;
+        traits.usesWpo = options.usesWpo;
+        traits.usesPdo = options.usesPdo;
+        ready = artifacts.TryEmplaceBack(allocator).IsOk();
+        material::MaterialArtifact& artifact = artifacts[0];
+        ready = ready && material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk();
+        artifact.shaderSetId.bytes[0] = 0x5A;
+        material::MaterialConstantInstruction constant;
+        constant.op = material::MaterialConstantOp::Constant;
+        constant.components = 4;
+        for (usize index = 0; index < 4; ++index) {
+            uint32 bits = 0;
+            platform::MemoryCopy(&bits, &options.constant[index], sizeof(bits));
+            constant.immediates[index] = bits;
+        }
+
+        material::MaterialConstantSlot slot;
+        slot.vector = 0;
+        slot.components = 4;
+        slot.instruction = 0;
+        artifact.floatVectors = 1;
+        ready = ready && artifact.program.TryPushBack(constant).IsOk() &&
+                artifact.constants.TryPushBack(slot).IsOk();
+        if (options.usesCollection) {
+            ready = ready && artifact.collections.TryPushBack(0).IsOk();
+            collectionCount = 1;
+        }
+
+        if (options.usesTexture) {
+            material::MaterialTextureSlot texture;
+            texture.texture = 0;
+            ready = ready && artifact.textures.TryPushBack(texture).IsOk();
+            referencedTextureCount = 1;
+            ready =
+                ready && textures.TryPushBack(render::RenderTextureRef{SlotHandle{7, 1}}).IsOk();
+        }
+
+        ready = ready && formatArtifacts.TryEmplaceBack(allocator).IsOk() &&
+                formatArtifacts[0].formatId.TryAppend(options.formatId).IsOk();
+        if (ready) {
+            formatArtifacts[0].artifact = options.corrupt ? 5u : 0u;
+        }
+    }
+
+    render::RenderMaterialDesc Desc() const noexcept {
+        render::RenderMaterialDesc desc;
+        desc.parameters = parameters.View();
+        desc.artifacts = artifacts.View();
+        desc.formatArtifacts = formatArtifacts.View();
+        desc.referencedTextureCount = referencedTextureCount;
+        desc.parameterCollectionCount = collectionCount;
+        desc.textures = textures.View();
+        return desc;
+    }
+
+    Array<material::MaterialParameterInfo> parameters;
+    Array<material::MaterialArtifact> artifacts;
+    Array<material::MaterialFormatArtifact> formatArtifacts;
+    Array<render::RenderTextureRef> textures;
+    uint32 referencedTextureCount = 0;
+    uint32 collectionCount = 0;
+    bool ready = false;
+};
+
+// 판정 문맥이다(묶음 판정·텍스처 상태를 시험이 정한다).
+struct TestMaterialContext {
+    TestMaterialContext() noexcept {
+        (void)shader::SetShaderFormatFactsId(context.format, TestFormatId);
+        context.user = this;
+        context.bundleState = [](void* user, uint64,
+                                 const material::MaterialShaderTraitsFixed&) noexcept {
+            return static_cast<TestMaterialContext*>(user)->bundle;
+        };
+        context.textureState = [](void* user, render::RenderTextureRef) noexcept {
+            return static_cast<TestMaterialContext*>(user)->texture;
+        };
+        context.textureExtent = [](void* user, render::RenderTextureRef) noexcept {
+            return static_cast<TestMaterialContext*>(user)->extent;
+        };
+    }
+
+    TestMaterialContext(const TestMaterialContext&) = delete;
+    TestMaterialContext& operator=(const TestMaterialContext&) = delete;
+
+    render::RendererMaterialContext context;
+    render::MaterialBundleState bundle = render::MaterialBundleState::Complete;
+    render::RenderResourceState texture = render::RenderResourceState::Ready;
+    material::MaterialTextureExtent extent;
+};
+
+// 시험이 쓰는 Draw 머티리얼 id와 section 한 개짜리 목록이다(ReadyMaterials가 넣는다).
+inline constexpr render::RenderMaterialId DrawMaterialId{SlotHandle{0, 1}};
+inline constexpr render::RenderMaterialId DrawSectionMaterials[1] = {DrawMaterialId};
+// 머티리얼 없는 section 하나다(판정 Skip — 그리기 항목이 없다, 장면 표만 보는 시험).
+inline constexpr render::RenderMaterialId NullSectionMaterials[1] = {render::RenderMaterialId{}};
+
+// 판정 문맥을 둔 머티리얼 표와 Draw 머티리얼(DrawMaterialId — Unlit·Opaque·단면) 하나다. 장면을
+// 직접 적용하는 시험이 쓴다(옮기지 않는다 — 문맥이 이 객체 칸을 가리킨다).
+struct ReadyMaterials {
+    explicit ReadyMaterials(Allocator& allocator) noexcept
+        : material(allocator, TestMaterialOptions{}), table(allocator) {
+        table.SetContext(&context.context);
+        ready = material.ready && table.Add(DrawMaterialId, material.Desc()).IsOk();
+    }
+
+    ReadyMaterials(const ReadyMaterials&) = delete;
+    ReadyMaterials& operator=(const ReadyMaterials&) = delete;
+
+    operator render::RenderMaterialTable&() noexcept {
+        return table;
+    }
+
+    TestMaterial material;
+    TestMaterialContext context;
+    render::RenderMaterialTable table;
+    bool ready = false;
+};
+
+} // namespace rocks::renderer_test

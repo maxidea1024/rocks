@@ -2684,6 +2684,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoftEntityId::entity",
+      "id": "090439d34d4744978bf07f3385507613",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoftEntityId::subPath",
+      "id": "594b79ffa12d415da050f1b2744dcd26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SphereComponent::sphereRadius_",
       "id": "cfd3211c564443eb807ffb5dd5ef85ac",
       "aliases": [],
@@ -3498,6 +3512,13 @@
       "kind": "type",
       "name": "rocks::SkyLightSourceType",
       "id": "09d0bf86b8674425b7a1312b3cc66acb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoftEntityId",
+      "id": "bdb6a12c7e1649f696554921e8aa7993",
       "aliases": [],
       "retired": false
     },

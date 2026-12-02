@@ -7,18 +7,25 @@
       "objectPath": "/Game/RxGolden/M_Golden.M_Golden",
       "class": "Material",
       "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGolden/PM_Golden.PM_Golden",
+      "class": "PhysicalMaterial",
+      "kind": "hard"
     }
   ],
   "diagnostics": [],
   "settings": {
     "ParameterStateId": {
-      "A": 382124714,
-      "B": 1222152401,
-      "C": -408886087,
-      "D": -1165143731
+      "A": 516332145,
+      "B": 1078987326,
+      "C": -1688047982,
+      "D": -844789533
     },
     "PhysMaterialMask": null,
-    "PhysMaterial": null,
+    "PhysMaterial": {
+      "objectPath": "/Game/RxGolden/PM_Golden.PM_Golden"
+    },
     "PhysicalMaterialMap": [
       null,
       null,
@@ -46,7 +53,7 @@
     "bOverrideToonProfile": false,
     "bOverrideBlendableLocation": false,
     "bOverrideBlendablePriority": false,
-    "bOverridePhysMaterial": false,
+    "bOverridePhysMaterial": true,
     "BlendableLocationOverride": "BL_SceneColorAfterTonemapping",
     "BlendablePriorityOverride": 0,
     "ScalarParameterValues": [
@@ -63,10 +70,10 @@
         },
         "ParameterValue": 0.25,
         "ExpressionGUID": {
-          "A": 771328588,
-          "B": 1203031128,
-          "C": -685321836,
-          "D": 613332944
+          "A": -1411924973,
+          "B": 1142335838,
+          "C": 273459098,
+          "D": -584260576
         }
       }
     ],
@@ -174,10 +181,10 @@
     "ParameterOverviewExpansion": [],
     "AssetImportData": null,
     "LightingGuid": {
-      "A": 64354395,
-      "B": 1283711782,
-      "C": 2119756421,
-      "D": -1014003464
+      "A": -1986932020,
+      "B": 1230610436,
+      "C": -675765853,
+      "D": 1658166163
     }
   },
   "data": {

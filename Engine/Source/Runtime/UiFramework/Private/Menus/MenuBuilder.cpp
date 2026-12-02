@@ -140,7 +140,12 @@ void MenuBuilder::AddWidget(StringView label, const SharedPtr<Element>& widget) 
             return;
         }
 
-        status_ = padded.Value()->SetPadding(style.labelPadding);
+        // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
+        status_ = padded.Value()->SetStyleBrush(StyleBrush::None());
+        if (status_) {
+            status_ = padded.Value()->SetPadding(style.labelPadding);
+        }
+
         if (status_) {
             status_ = padded.Value()->TryAddChild(text.Value());
         }
@@ -158,6 +163,10 @@ void MenuBuilder::AddWidget(StringView label, const SharedPtr<Element>& widget) 
     const usize first = caption ? 0u : 1u;
     status_ = row.Value()->Construct(
         {.slots = Span<const StackPanel::SlotArgs>(slots + first, 2 - first)});
+    if (status_) {
+        status_ = holder.Value()->SetStyleBrush(StyleBrush::None());
+    }
+
     if (status_) {
         status_ = holder.Value()->SetPadding(style.rowPadding);
     }

@@ -10,7 +10,7 @@
     "substrate": false,
     "retainJpegFormat": true
   },
-  "createdUtc": "2026-11-27T04:48:44Z",
+  "createdUtc": "2026-12-02T05:47:15Z",
   "assets": [
     {
       "objectPath": "/Engine/BasicShapes/Cube.Cube",
@@ -36,6 +36,11 @@
       "objectPath": "/Game/RxGolden/M_Golden.M_Golden",
       "class": "Material",
       "file": "assets/Game/RxGolden/M_Golden.json"
+    },
+    {
+      "objectPath": "/Game/RxGolden/PM_Golden.PM_Golden",
+      "class": "PhysicalMaterial",
+      "file": "assets/Game/RxGolden/PM_Golden.json"
     },
     {
       "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column.SK_Column",
