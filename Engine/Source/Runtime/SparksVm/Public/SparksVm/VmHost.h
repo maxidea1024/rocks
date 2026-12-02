@@ -32,6 +32,9 @@ struct VmBindRequest {
     StringView literal;        // Literal의 글자(`"Game.Door"`의 내용)
     StringView namedArguments; // Literal의 이름 지정 인자 표(`이름=bank글자;…`, 없으면 빈 글자)
     StringView typeArgument;   // 타입 인자를 단 호출의 첫 타입 인자 이름(`Find<Hp>` → `Hp`)
+    // 엔진 선언 참조의 선언 ID와 주인 TypeId(BytecodeRef::id·owner — 형식 8, Sparks 선언은 0).
+    BytecodeStableId id{};
+    BytecodeStableId owner{};
 };
 
 // host가 돌려준 묶음이다. id는 host가 정하는 번호이고 VM은 해석하지 않는다. bank·slots는

@@ -16,6 +16,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -382,6 +383,7 @@ SandboxGame::SandboxGame() noexcept {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
+    worldSubsystems[3] = rocks::BodyMaterialResolverSubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

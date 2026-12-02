@@ -12,8 +12,9 @@ namespace sandbox {
 // Docs/Design/PhysicsModule 1.2절: Gameplay는 Physics에 의존하지 않으므로 호스트가 넣는다)과 오디오
 // scene(AudioWorldSubsystem — 키 1–3 오디오 확인, Docs/Design/AudioSystem 3.35.11절)이 있다.
 struct SandboxGame {
-    // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader)다.
-    static constexpr rocks::usize WorldSubsystemCount = 3;
+    // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
+    // BodyMaterialResolverSubsystem — 물리 재질 override 해석)다.
+    static constexpr rocks::usize WorldSubsystemCount = 4;
 
     SandboxGame() noexcept;
 

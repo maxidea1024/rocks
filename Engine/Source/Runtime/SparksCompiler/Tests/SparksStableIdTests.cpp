@@ -206,6 +206,25 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
         CHECK(read.classes[0].id.low == 6);
         CHECK(read.classFields[read.classes[0].firstField].id.low == 7);
         CHECK(read.classFields[read.classes[0].firstField].attributes == BytecodeFieldSave);
+
+        // 엔진 참조는 binding schema의 선언 ID와 주인 TypeId를 싣는다(EI2c1 — `on
+        // Owner.Destroyed`의 Component.Owner 필드와 Actor.Destroyed 이벤트). Sparks 선언 참조는
+        // 0이다.
+        bool field = false;
+        bool event = false;
+        for (const BytecodeRef& ref : read.refs) {
+            if (ref.kind == BytecodeRefKind::Field && ref.id.low == 0x201) {
+                field = ref.id.high == 0x5a7e000000000000ull && ref.owner.low == 0x2;
+            } else if (ref.kind == BytecodeRefKind::Event && ref.id.low == 0x104) {
+                event = ref.owner.low == 0x1;
+            } else if (ref.kind == BytecodeRefKind::Function) {
+                CHECK(ref.id.IsZero());
+                CHECK(ref.owner.IsZero());
+            }
+        }
+
+        CHECK(field);
+        CHECK(event);
     }
 
     {

@@ -1,10 +1,13 @@
-// Physics 모듈 PH7a1 물리 재질 시험이다(Docs/Design/PhysicsModule 7.1.31절): 접촉 마찰 결합(두
+// Physics 모듈 PH7a 물리 재질 시험이다(Docs/Design/PhysicsModule 7.1.31절): 접촉 마찰 결합(두
 // 재질 결합 방식의 큰 값, 기본 재질은 장면 설정), 밀도·질량 거듭제곱이 질량에, SetBodyMaterial이
-// 질량·마찰을 바꿈, weld 부분 재질, 공유 hull이 밀도별 항목.
+// 질량·마찰을 바꿈, weld 부분 재질, 공유 hull이 밀도별 항목, 컴포넌트 override 재질 해석(PH7a2 —
+// World 해석 접점).
 #include "../Private/JoltBodyBuild.h"
 #include "../Private/JoltPhysicsScene.h"
 #include "PhysicsBodyFixture.h"
 
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -15,7 +18,8 @@
 #include <TestSupport/Test.h>
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyKinematics.h>
-#include <World/Physics/BodyMaterial.h>
+#include <World/Physics/BodyMaterialResolver.h>
+#include <Collision/BodyMaterial.h>
 #include <World/Physics/BodyWeldDesc.h>
 #include <World/Physics/ConvexHullPoints.h>
 
@@ -68,6 +72,89 @@ constexpr double DeadBounce = 0.1;
 
 // 원천 에셋이 있는 재질(결합 방식을 재질 값으로 쓴다)의 표지 id다.
 constexpr AssetId MaterialAsset{Guid{0x504d415445524941ull, 1}};
+constexpr AssetId OtherMaterialAsset{Guid{0x504d415445524941ull, 2}};
+
+// 시험용 해석 접점이다(요청·놓기를 세고, 대기 표지는 시험이 값을 넣을 때 내린다).
+struct FakeMaterialResolver final : BodyMaterialResolver {
+    Result<void> Request(ObjectHandle component, AssetId material) noexcept override {
+        if (failure != ErrorCode::None) {
+            ++requests;
+            return Result<void>::Failure(failure);
+        }
+
+        requested = component;
+        asset = material;
+        pending = true;
+        ++requests;
+        return Result<void>::Success();
+    }
+
+    void Release(ObjectHandle) noexcept override {
+        pending = false;
+        ++releases;
+    }
+
+    bool IsPending(ObjectHandle) const noexcept override {
+        return pending;
+    }
+
+    ObjectHandle requested;
+    AssetId asset{};
+    bool pending = false;
+    uint32 requests = 0;
+    uint32 releases = 0;
+    // None이 아니면 요청을 이 오류로 거부한다.
+    ErrorCode failure = ErrorCode::None;
+};
+
+// 재질 asset의 soft 참조다(null이면 빈 참조).
+SoftObjectRef<Object> MaterialRef(Allocator& allocator, AssetId asset) noexcept {
+    SoftObjectRef<Object> value(allocator);
+    if (!asset.IsNull()) {
+        (void)value.TryAssign(asset, {});
+    }
+
+    return value;
+}
+
+// override 재질을 쓰지 못한 Warning(PhysMaterialUnresolved) 수를 센다.
+class MaterialWarnings final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning &&
+            StringView(event.message)
+                .Contains("physical material override", StringComparison::CaseSensitive)) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+struct MaterialLogs {
+    MaterialLogs() noexcept : logs(allocator, MakeConfig()) {
+        started = logs.Start().IsOk() && logs.AddSink(warnings).IsOk();
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Warnings() noexcept {
+        (void)logs.Pump();
+        return warnings.count;
+    }
+
+    SystemAllocator allocator;
+    MaterialWarnings warnings;
+    LogSystem logs;
+    bool started = false;
+};
 
 PhysicsSettings TestSettings() noexcept {
     PhysicsSettings settings;
@@ -293,32 +380,140 @@ TEST(PhysicsMaterial_InvalidValuesRejected) {
     CHECK(scene.Read(body).mass == mass);
 }
 
-// 컴포넌트 전달: 등록 전에 둔 재질(밀도 2·거듭제곱 1)로 body가 만들어지고, 등록 뒤 기본 재질로
-// 바꾸면 질량이 기본 재질 값이 된다.
-TEST(PhysicsMaterial_ComponentSetBodyMaterial) {
+// 컴포넌트 override 재질(PH7a2): 등록 때 접점에 요청하고 값을 처음 기다리는 동안은 body를 만들지
+// 않으며 시작 준비가 아니다. 옛 요청·범위 밖 값·원천이 다른 값은 거부하고, 값(밀도 2·거듭제곱 1)이
+// 들어오면 그 재질로 body를 만든다. 실패 통지(null)는 기본 재질로 되돌린다. override를 바꾸면 놓고
+// 다시 요청하며 새 값이 올 때까지 지금 값을 둔다. null이면 놓고 기본 재질로 바꾼다. 등록 해제가
+// 요청을 놓는다.
+TEST(PhysicsMaterial_ComponentOverrideResolution) {
+    // 접점은 World 정리(컴포넌트 해제가 놓는다)보다 오래 산다.
+    FakeMaterialResolver resolver;
     BodyWorldFixture fixture;
-    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize() &&
-            fixture.world->BeginPlay());
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    REQUIRE(fixture.world->SetBodyMaterialResolver(&resolver));
+    REQUIRE(fixture.world->BeginPlay());
     BodyMaterial dense;
     dense.density = DenseDensity;
     dense.raiseMassToPower = LinearPower;
+    dense.source = MaterialAsset;
     const ObjectHandle box = fixture.SpawnShape<BoxComponent>([&](BoxComponent& shape) noexcept {
         (void)shape.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf));
         shape.SetSimulatePhysics(true);
-        shape.SetBodyMaterial(dense);
+        CHECK(shape.SetPhysMaterialOverride(MaterialRef(fixture.allocator, MaterialAsset)));
     });
     REQUIRE(!box.IsNull());
+    CHECK(resolver.requests == 1u && resolver.requested == box && resolver.asset == MaterialAsset);
     const double volume = CubeVolumeFactor * BoxHalf * BoxHalf * BoxHalf;
     const double denseMass = volume * DenseDensity * KilogramsPerGram;
-    CHECK(math::Abs(fixture.Kinematics(box).mass - denseMass) <= MassTolerance * denseMass);
-    REQUIRE(fixture.world->With<PrimitiveComponent>(box, [](PrimitiveComponent& shape) noexcept {
-        shape.SetBodyMaterial(BodyMaterial{});
-        return Result<void>::Success();
-    }));
     const double defaultMass =
         deterministic::Pow(volume * DefaultPhysicalMaterialDensity * KilogramsPerGram,
                            DefaultPhysicalMaterialRaiseMassToPower);
+    const auto withBox = [&](auto&& body) noexcept {
+        return fixture.world->With<PrimitiveComponent>(box,
+                                                       [&](PrimitiveComponent& shape) noexcept {
+                                                           body(shape);
+                                                           return Result<void>::Success();
+                                                       });
+    };
+    REQUIRE(withBox([&](PrimitiveComponent& shape) noexcept {
+        CHECK(shape.IsBodyMaterialPending() && !shape.IsReadyToStart());
+        CHECK(shape.BodyHandle().IsNull());
+        CHECK(shape.ApplyOverrideBodyMaterial(OtherMaterialAsset, &dense).Error() ==
+              ErrorCode::InvalidArgument);
+        BodyMaterial negative = dense;
+        negative.density = -1.0;
+        CHECK(shape.ApplyOverrideBodyMaterial(MaterialAsset, &negative).Error() ==
+              ErrorCode::InvalidArgument);
+        BodyMaterial foreign = dense;
+        foreign.source = OtherMaterialAsset;
+        CHECK(shape.ApplyOverrideBodyMaterial(MaterialAsset, &foreign).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(shape.BodyHandle().IsNull());
+        resolver.pending = false;
+        CHECK(shape.ApplyOverrideBodyMaterial(MaterialAsset, &dense));
+        CHECK(shape.HasOverrideBodyMaterial() && shape.GetBodyMaterial() == dense);
+        CHECK(!shape.IsBodyMaterialPending() && !shape.BodyHandle().IsNull());
+    }));
+    CHECK(math::Abs(fixture.Kinematics(box).mass - denseMass) <= MassTolerance * denseMass);
+
+    REQUIRE(withBox([&](PrimitiveComponent& shape) noexcept {
+        CHECK(shape.ApplyOverrideBodyMaterial(MaterialAsset, nullptr));
+        CHECK(!shape.HasOverrideBodyMaterial() && shape.GetBodyMaterial() == BodyMaterial{});
+    }));
     CHECK(math::Abs(fixture.Kinematics(box).mass - defaultMass) <= MassTolerance * defaultMass);
+
+    REQUIRE(withBox([&](PrimitiveComponent& shape) noexcept {
+        CHECK(shape.ApplyOverrideBodyMaterial(MaterialAsset, &dense));
+        CHECK(shape.SetPhysMaterialOverride(MaterialRef(fixture.allocator, OtherMaterialAsset)));
+        // 바꾸면 옛 요청을 놓고 새 재질을 요청한다. 새 값이 올 때까지 지금 값을 둔다.
+        CHECK(shape.HasOverrideBodyMaterial() && shape.GetBodyMaterial() == dense);
+        CHECK(resolver.releases == 1u && resolver.requests == 2u &&
+              resolver.asset == OtherMaterialAsset);
+        // 옛 재질의 늦은 값은 거부한다.
+        CHECK(shape.ApplyOverrideBodyMaterial(MaterialAsset, &dense).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(shape.SetPhysMaterialOverride(MaterialRef(fixture.allocator, AssetId{})));
+        CHECK(!shape.HasOverrideBodyMaterial() && shape.GetBodyMaterial() == BodyMaterial{});
+        CHECK(resolver.releases == 2u && resolver.requests == 2u);
+        CHECK(shape.SetPhysMaterialOverride(MaterialRef(fixture.allocator, MaterialAsset)));
+        CHECK(resolver.requests == 3u);
+    }));
+    CHECK(math::Abs(fixture.Kinematics(box).mass - defaultMass) <= MassTolerance * defaultMass);
+    REQUIRE(fixture.world->Shutdown());
+    CHECK(resolver.releases == 4u);
+}
+
+// 접점 없는 World·요청 실패: override가 있어도 컴포넌트는 기본 재질로 body를 만들고 대기하지 않으며
+// Warning PhysMaterialUnresolved를 남긴다(조용히 넘기지 않는다). 하위 객체 경로도 같다.
+TEST(PhysicsMaterial_UnresolvedOverrideUsesDefaultWithWarning) {
+    MaterialLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    const double volume = CubeVolumeFactor * BoxHalf * BoxHalf * BoxHalf;
+    const double defaultMass =
+        deterministic::Pow(volume * DefaultPhysicalMaterialDensity * KilogramsPerGram,
+                           DefaultPhysicalMaterialRaiseMassToPower);
+    const auto spawnUnresolved = [&](BodyWorldFixture& fixture, StringView path) noexcept {
+        const ObjectHandle box =
+            fixture.SpawnShape<BoxComponent>([&](BoxComponent& shape) noexcept {
+                (void)shape.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf));
+                shape.SetSimulatePhysics(true);
+                SoftObjectRef<Object> material(fixture.allocator);
+                CHECK(material.TryAssign(MaterialAsset, path));
+                CHECK(shape.SetPhysMaterialOverride(material));
+            });
+        REQUIRE(!box.IsNull());
+        CHECK(math::Abs(fixture.Kinematics(box).mass - defaultMass) <= MassTolerance * defaultMass);
+        CHECK(fixture.world
+                  ->With<PrimitiveComponent>(
+                      box,
+                      [](PrimitiveComponent& shape) noexcept {
+                          CHECK(!shape.IsBodyMaterialPending() && shape.IsReadyToStart());
+                          CHECK(shape.GetPhysMaterialOverride().asset == MaterialAsset);
+                          return Result<void>::Success();
+                      })
+                  .IsOk());
+    };
+
+    {
+        BodyWorldFixture fixture;
+        REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize() &&
+                fixture.world->BeginPlay());
+        spawnUnresolved(fixture, {});
+        CHECK(logs.Warnings() == 1u);
+    }
+
+    FakeMaterialResolver resolver;
+    resolver.failure = ErrorCode::NotFound;
+    BodyWorldFixture fixture;
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    REQUIRE(fixture.world->SetBodyMaterialResolver(&resolver));
+    REQUIRE(fixture.world->BeginPlay());
+    spawnUnresolved(fixture, {});
+    CHECK(logs.Warnings() == 2u && resolver.requests == 1u);
+    spawnUnresolved(fixture, "Part");
+    CHECK(logs.Warnings() == 3u && resolver.requests == 1u);
+    REQUIRE(fixture.world->Shutdown());
 }
 
 // 접촉 마찰 결합: 마찰 0·Min 재질 바닥과 기본 재질 상자는 Min(장면 기본 Average보다 크다)이라 결합

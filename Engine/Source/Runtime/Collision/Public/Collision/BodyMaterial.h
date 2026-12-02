@@ -7,7 +7,7 @@
 
 namespace rocks {
 
-// UE UPhysicalMaterial 기본값이다(PhysicalMaterial.cpp:41-57 — 재질이 없는 body, PhysicsModule
+// UE UPhysicalMaterial 기본값이다(PhysicalMaterial.cpp:42-60 — 재질이 없는 body, PhysicsModule
 // 7.1.15·7.1.31절): 마찰·정지 마찰·반발·밀도(g/cm³)·질량 거듭제곱(RaiseMassToPower).
 inline constexpr double DefaultPhysicalMaterialFriction = 0.7;
 inline constexpr double DefaultPhysicalMaterialStaticFriction = 0.0;
@@ -22,10 +22,11 @@ inline constexpr double MinRaiseMassToPower = 0.1;
 inline constexpr double MaxRaiseMassToPower = 1.0;
 
 // body 부분의 물리 재질 값이다(Docs/Design/PhysicsModule 7.1.31절 PH7a1 — UE UPhysicalMaterial
-// 가운데 물리가 쓰는 값). 물리 장면은 에셋을 모르고 이 값만 받는다(재질 에셋 해석은 컴포넌트 쪽 —
-// PH7a2). 기본값은 UE 기본 물리 재질이다. source가 null이면 엔진 기본 재질로 보고 결합 방식은
-// 장면 물리 설정 값을 쓴다(두 mode 칸은 보지 않는다 — Rocks 확장, UE 5.8 기본 재질은 늘 Average).
-// 재질 에셋에서 해석한 값은 source가 그 에셋이고 자기 결합 방식을 쓴다.
+// 가운데 물리가 쓰는 값). 물리 장면은 에셋을 모르고 이 값만 받는다(재질 에셋은 PhysicsAssets
+// PhysicalMaterial이 이 값을 만들고 컴포넌트가 해석한다 — PH7a2, 둘이 함께 쓰도록 Collision에
+// 둔다). 기본값은 UE 기본 물리 재질이다. source가 null이면 엔진 기본 재질로 보고 결합 방식은 장면
+// 물리 설정 값을 쓴다(두 mode 칸은 보지 않는다 — Rocks 확장, UE 5.8 기본 재질은 늘 Average). 재질
+// 에셋에서 해석한 값은 source가 그 에셋이고 자기 결합 방식을 쓴다.
 //
 // 사용 예(재질 에셋에서 해석한 값 — source가 있어야 결합 방식이 쓰인다):
 //   BodyMaterial ice;

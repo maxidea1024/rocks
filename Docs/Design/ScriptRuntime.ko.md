@@ -1,10 +1,14 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 5 · 상태: EI2a 구현
+기준일: 2026-12-02 · 개정 9 · 상태: EI2a·EI2b·EI2c1 구현
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 9(2026-12-02): EI2c1 구현(7절).
+- 개정 8(2026-12-02): EI2b 리뷰 반영 — 종료 순서 계약(SR-D2 — 객체 회수 → 타입 해제 → runtime → Registry, 남은 instance는 Fatal), IsAlive는 Alive·DestroyRequested(lease 없는 InspectLifecycle).
+- 개정 7(2026-12-02): 엔진 참조를 이름이 아니라 안정 ID로 묶는다(SR-D3·SR-D4) — 형식 8의 REFS 항목에 엔진 선언 ID(FunctionId·FieldId·TypeId)와 주인 TypeId를 싣고, host는 TypeRegistry에서 ID로 찾는다(런타임은 binding schema 파일도 컴파일러도 읽지 않는다, 엔진 이름 바꾸기에도 안전하다). EI2c를 EI2c1(형식·컴파일러·VM 묶기 요청)과 EI2c2(host 묶기·호출)로 나눈다.
+- 개정 6(2026-12-02): EI2b 구현(6절).
 - 개정 5(2026-12-02): EI2a 리뷰 반영 — subobject attribute bit, verifier의 ID 중복·모르는 attribute 거부, 초기값 캡처의 전제(SL은 변경 가능한 전역이 없다, 결정성은 두 번 캡처해 대조, Buf는 attach마다 깊은 복사, 로드 객체는 `$init` 없음, 임시 instance용 VM API).
 - 개정 3(2026-12-02): 상수 초기값 표 대신 초기값 캡처(SR-D10) — host가 등록 때(처리 표시 밖) 엔진 객체 없는 임시 instance에서 `$init`을 한 번 돌려 slot 값을 캡처하고, attach와 raw load가 그 캡처를 쓴다(XF-D11이 구조로 성립 — struct·문자열·컨테이너 기본값도 된다). 컴파일러가 상수식을 판정하지 않아도 된다. `$init`이 엔진을 건드려 캡처가 실패하는 클래스만 `NeedsInit`(생성 뒤 `$init`, 레코드 없음). 형식 8은 ID와 attribute만(SR-D3).
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — attach는 instance 저장소와 상수 초기값 표만, `$init`은 처리 표시 밖 새 spawn에서만(SR-D10, 형식 8에 상수 초기값 표 — SR-D3), TypeSchema 합성의 앞부분 규칙(subobject·interface 구현 표·이벤트 연산·상속 flag·Within을 싣고 함수 표는 싣지 않는다 — SR-D8), session은 Registry 하나에 묶이고 먼저 닫힌다(SR-D2), VmHost 함수별 대응표와 FieldId 묶기·계산 속성(SR-D4), SETF 알림은 바뀐 값만·변경 표지·통지 묶음(SR-D7), ID 발급 역할 분담(SR-D3), 모듈 로드·session 소유와 시험 fixture(4절).
@@ -32,10 +36,11 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 
 - **SR-D1 모듈.** `Engine/Source/Runtime/ScriptRuntime`이다. 의존은 SparksVm·ObjectRuntime·ObjectSerialization(SR-D13)·Core다. 컴파일러(SparksCompiler)에는 의존하지 않는다 — 실행에 필요한 것은 bytecode에 싣는다(SR-D3). 시험만 컴파일러를 쓴다(4절).
 
-- **SR-D2 handle 표현과 session 수명.** VM의 Ref 값(u64)은 한 Registry 안의 handle이다: 상위 32비트 slot, 하위 32비트 generation(0은 null). host 하나와 그 VmSession은 Registry 하나에 묶이고, **Registry보다 먼저 닫힌다**(모든 Ref 값이 함께 사라진다 — 새 Registry는 slot·generation을 다시 쓰므로 옛 Ref가 남으면 다른 객체를 가리킨다). 편집기 World와 Tryout World는 session을 공유하지 않는다(EI3·EI6에 적는다). 다른 Registry의 handle은 VM에 넘기지 않는다(WrongContext).
+- **SR-D2 handle 표현과 session 수명.** VM의 Ref 값(u64)은 한 Registry 안의 handle이다: 상위 32비트 slot, 하위 32비트 generation(0은 null). host 하나와 그 VmSession은 Registry 하나에 묶인다. 종료 순서는 계약이다(개정 8): (1) 스크립트 클래스 객체를 모두 파괴·회수한다(Registry Shutdown 포함 — release hook이 session Detach를 부른다), (2) 이 묶음이 등록한 스크립트 타입을 해제한다, (3) ScriptRuntime을 소멸한다(붙은 instance가 남아 있으면 Fatal — 엔진 객체의 attach 표지가 남아 이중 release가 된다), (4) Registry를 소멸한다. 새 Registry는 slot·generation을 다시 쓰므로 옛 Registry의 Ref를 다른 Registry에 쓰지 않는다. 생존(IsAlive)은 Alive와 DestroyRequested다(파괴 요청 대상은 같은 프레임에 null이 아니다 — SparksBinding B12, 비 const 호출·setter 건너뛰기는 호출이 생명 주기로 정한다). 조회는 lease 없는 `InspectLifecycle`이다. 편집기 World와 Tryout World는 session을 공유하지 않는다(EI3·EI6에 적는다). 다른 Registry의 handle은 VM에 넘기지 않는다(WrongContext).
 
 - **SR-D3 bytecode 형식 8.** CLAS에 다음을 더한다.
   - 클래스: TypeId(16 byte).
+  - REFS 항목: 엔진 선언 참조(NativeFunction·Field·StructField·Type·Event가 엔진 schema를 가리킬 때)의 선언 ID(16 byte — FunctionId·FieldId·TypeId, 이벤트는 그 필드 ID)와 주인 TypeId(16 byte — 타입 참조는 0). 컴파일러가 binding schema의 `id`에서 채운다(Sparks 선언 참조는 0). 계산 속성 필드는 getter·setter FunctionId가 필요하므로 선언 ID 자리에 getter, 별도 칸에 setter를 둔다(EI2c2에서 정한다 — 그 전에는 0).
   - 필드: FieldId(16 byte), attribute bit(u32 — `@edit`·`@save`·`@net`·`let`, SL 10.1). 엔진 FieldFlags로의 대응은 host가 한다(SR-D8): attribute 없는 `var`는 Transient, `@edit`은 영속(편집 노출은 CU1), `@save`는 SaveGame, `@net`은 네트워크 단계, 모든 스크립트 필드는 Notify(SL 5.3 Changed를 엔진 구독자도 받는다).
   - ID 값은 컴파일러가 ID manifest로 푼 것이다(SparksBytecode 6.1). 발급 대기 선언은 0이다. 편집기·개발 빌드의 compile action은 발급 대기를 manifest에 자동 발급해 기록하고 다시 컴파일한다(EI6 — LC8 `sparks ids`와 같은 발급). CI·쿠킹은 발급 누락을 오류로 낸다(C++ RMC2100과 같은 역할 분담). host는 ID가 0인 클래스·필드를 등록하지 않는다(진단).
   - 덤프는 0이 아닌 ID와 attribute만 쓴다(attribute를 쓴 corpus 필드 줄이 바뀐다 — EI2a에서 golden 갱신).
@@ -44,9 +49,9 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 
   | VmHost 함수 | EI2 |
   |---|---|
-  | Bind — NativeFunction(`Type.Function`) | 엔진 타입 도구 이름 → 레코드 → 함수 이름(자기와 기반 사슬), 서술자는 함수 schema 시그니처와 대조 |
-  | Bind — Field(`Type.Field`) | binding schema의 FieldId로 찾는다(index는 revision·파생에서 밀린다). 계산 속성(SparksBinding B30–B35)은 getter·setter FunctionId로 묶는다 |
-  | Bind — Type | 묶음 번호 ↔ TypeId 표(엔진 클래스·interface·enum·struct) |
+  | Bind — NativeFunction | REFS의 주인 TypeId·FunctionId로 TypeRegistry에서 함수를 찾는다(자기와 기반 사슬·구현 interface — IF1c `FindFunctionLocked`와 같은 규칙), 서술자는 함수 schema 시그니처와 대조 |
+  | Bind — Field | 주인 TypeId·FieldId로 찾는다(index는 revision·파생에서 밀린다). 계산 속성(SparksBinding B30–B35)은 getter·setter FunctionId로 묶는다 |
+  | Bind — Type | TypeId → 묶음 번호 ↔ TypeId 표(엔진 클래스·interface·enum·struct) |
   | Bind — Context·Literal | Context는 host 문맥(EI3), Literal은 숫자·문자열만(Tag·Asset 등은 EI4·EI5) |
   | IsAlive | Registry 조회(살아 있고 파괴 요청 전) |
   | GetContext | host 문맥 handle(EI2는 시험이 정한다) |
@@ -108,7 +113,8 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 |---|---|---|
 | EI2a 형식 8 | CLAS 클래스 TypeId, 필드 FieldId·attribute, 컴파일러가 manifest로 ID를 채움, 읽기·쓰기·덤프 | 컴파일러 시험(manifest로 CLAS ID·attribute 왕복), corpus golden 갱신 |
 | EI2b 모듈·session | 모듈 뼈대, `ScriptHost`(VmHost) — handle 변환·IsAlive·GetContext, 모듈 로드·링크·session 소유(누가 만들고 닫는지 — Registry보다 먼저), 시험 fixture(시험에서 SparksCompiler로 소스 컴파일, SparksTestHost 재사용, 엔진 fixture는 ReflectionTestFixtures + 생성 binding schema) | handle 왕복·죽은 handle·session 수명 시험 |
-| EI2c 엔진 묶기·호출 | Bind(NativeFunction·Field(FieldId)·Type·계산 속성), CallNative, GetField·SetField, IsA, AppendEnumName, 미지원 함수의 진단 | Sparks 모듈이 엔진 fixture 함수 호출·필드 읽기·쓰기·`is`·`as?` |
+| EI2c1 참조 ID | 형식 8 REFS의 선언 ID·주인 TypeId, 컴파일러가 binding schema `id`로 채움, VM 묶기 요청(`VmBindRequest`)에 실음, 덤프 | 컴파일러 시험(엔진 함수·필드·타입·이벤트 참조의 ID), corpus golden 갱신 |
+| EI2c2 엔진 묶기·호출 | Bind(NativeFunction·Field·Type·계산 속성 — ID로), CallNative, GetField·SetField, IsA, AppendEnumName, 미지원 함수의 진단 | Sparks 모듈이 엔진 fixture 함수 호출·필드 읽기·쓰기·`is`·`as?` |
 | EI2d 클래스 등록 | VmSession `CaptureInitialValues`·`CreateInstance(init: false)`·`RunInit`·host 필드 접근 API·SETF hook, `ObjectRegistry::MarkExternalWrite`, TypeSchema 합성(SR-D8), 객체 밖 함수표(SR-D9), attach·release·Initialize, 레코드 대조(SR-D13) | 등록·생성(캡처 초기값)·Initialize(`$init` — NeedsInit)·엔진 경로 읽기·쓰기·그래프 왕복·VM 쓰기 통지·소멸 시험 |
 | EI2e 정리 | 연동 목록 SE 항목 상태, 문서 | — |
 | EI2f 값 확장 | 엔진 struct·배열·Name·Soft 값 대응 | 형식별 왕복 시험 |
@@ -119,3 +125,18 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **컴파일러:** `Compilation::symbolIds_`(심볼별 안정 ID) — `CheckPackageIds`가 manifest 항목과 이은 선언(Direct·Renamed·Carried의 type·field·subobject)의 `id`를 푼다. CLAS 인코더가 클래스·필드 ID와 attribute(`HasAttribute`·`SymbolFlags::Let`)를 쓴다.
 - **시험:** `SparksStableIds_BytecodeCarriesClassIds`(manifest로 TypeId·FieldId·attribute, 파일 왕복, manifest 없으면 0), `SparksStableIds_BytecodeIdsAttributesAndRejections`(high가 0이 아닌 ID 분할, `@formerly`로 이은 필드의 옛 항목 ID, `@edit`·`@net`·`let`·subobject attribute, 발급 대기만 0, verifier의 ID 중복·모르는 bit 거부). corpus golden 4개는 `@edit`·`@net` 필드 줄에 attribute 낱말이 붙었다.
 - **리뷰 반영:** `BytecodeFieldSubobject`(컴파일러가 manifest kind `subobject`로 판정 — host가 subobject 표를 만들 때 쓴다), verifier가 같은 모듈 안 0이 아닌 ID 중복(클래스·필드 사이 포함)과 모르는 attribute bit를 거부한다.
+
+## 6. 구현(EI2b)
+
+- **모듈:** `Engine/Source/Runtime/ScriptRuntime`(공개 의존 Core·ObjectRuntime·SparksVm, Unity on, 진입점 `ScriptRuntimeModule.cpp`). EngineTests 시험 목록과 시험 묶음 가시성(`TestGroupModules` — SparksCompiler·SparksTestHost·ReflectionTestFixtures·ObjectSerialization, 시험만)에 넣었다.
+- **`ObjectRegistry::HandleDomain`:** handle의 registry 칸 값(VM Ref 값에서 handle을 되살린다).
+- **`ScriptHost`(VmHost):** `ToVm`(다른 Registry WrongContext, null 0)·`FromVm`, `IsAlive`(AcquireType 성공 — 파괴 요청·회수는 거짓), `SetContext`·`GetContext`. Bind는 EI2c 전까지 사유("not available yet")와 함께 Unsupported, 호출은 ContractViolation, 로드는 0·NotRequest.
+- **`ScriptRuntime`:** host·링크한 모듈·VmSession을 가진다(session이 마지막 멤버라 먼저 소멸 — Registry보다 먼저 닫는다). `AddModule`은 링크 → 새 모듈의 import만 새 모듈과 앞선 모듈 안에서 풀기(앞선 모듈은 바꾸지 않아 실패한 새 모듈을 가리키는 import가 남지 않는다) → session에 더하기.
+- **시험:** `ScriptRuntimeHostTests.cpp` — handle 왕복·null·생존·파괴 요청·다른 Registry·문맥, 시험에서 컴파일한 모듈의 함수 실행과 같은 경로 모듈 재추가 거부, runtime을 Registry보다 먼저 닫음.
+
+## 7. 구현(EI2c1)
+
+- **형식 8 REFS(SparksVm):** `BytecodeRef::id`·`owner`(엔진 선언 ID·주인 TypeId), 파일 읽기·쓰기(항목 +32 byte), 덤프(` id`·` owner`), `VmBindRequest::id`·`owner`(링크가 참조에서 옮긴다).
+- **컴파일러:** `BytecodeEncoder::EngineIds` — 엔진 타입 심볼은 schema 타입 `id`, 필드·함수·이벤트 심볼은 그 `id`와 주인 타입 `id`. 심볼 참조(`SymbolRef`)와 타입 참조(`TypeRef`)가 싣는다. 안정 ID 글자 해석은 공유 헤더 `StableIdText.h`(`detail::ParseStableIdHex` — manifest·schema 공통).
+- **시험:** `SparksStableIds_BytecodeCarriesClassIds`에 엔진 필드·이벤트 참조의 ID·주인과 Sparks 함수 참조의 0을 더했다. corpus golden 6개는 엔진 참조 줄에 ID가 붙었다.
+- **남은 것:** 계산 속성 필드의 getter·setter FunctionId는 EI2c2(선언 ID 자리는 schema 필드 `id`가 비어 0이다).

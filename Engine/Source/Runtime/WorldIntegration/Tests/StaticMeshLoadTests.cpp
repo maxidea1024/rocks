@@ -20,8 +20,11 @@
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -35,6 +38,7 @@
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <math.h>
 
@@ -88,6 +92,17 @@ constexpr uint64 MeshCookedStale = 39;
 constexpr uint64 MeshCookedCount = 40;
 constexpr uint64 MeshCookedTriStale = 41;
 constexpr uint64 MeshCookedSac = 42;
+// 물리 재질 시험 패키지다(PhysicsModule 7.1.31절 PH7a2). MaterialIce: PhysicalMaterial(마찰
+// 0.05·Min, 밀도 2, 거듭제곱 1). MaterialBad: 반발 2(범위 밖). MeshIce·MeshBadMaterial: ±HalfA 상자
+// 메시이고 메시 물리 재질이 각각 MaterialIce·MaterialBad다(hard 참조 — 재질 패키지가 의존으로 함께
+// 로드).
+constexpr uint64 MaterialIce = 43;
+constexpr uint64 MaterialBad = 44;
+constexpr uint64 MeshIce = 45;
+constexpr uint64 MeshBadMaterial = 46;
+constexpr float IceFriction = 0.05f;
+constexpr float IceDensity = 2.0f;
+constexpr float BadRestitution = 2.0f;
 // 매니페스트에 없는 id다.
 constexpr uint64 MissingMesh = 99;
 // 메시마다 다른 슬롯 수·반 크기로 어느 사본인지 가린다.
@@ -274,6 +289,14 @@ public:
             ++count;
         }
 
+        // override 재질 해석 Warning(PhysicsModule 7.1.31절 PH7a2)은 따로 센다.
+        if (event.level == LogLevel::Warning &&
+            (event.category == "WorldIntegration.BodyMaterialLoad" ||
+             StringView(event.message)
+                 .Contains("physical material override", StringComparison::CaseSensitive))) {
+            ++materials;
+        }
+
         // 물리 장면 Warning(ComplexAsSimple 동적 body·메시 시뮬레이션 — 7.1.29절)은 따로 센다.
         if (event.level == LogLevel::Warning && event.category == "Physics") {
             ++physics;
@@ -283,6 +306,7 @@ public:
     }
 
     uint32 count = 0;
+    uint32 materials = 0;
     uint32 physics = 0;
 };
 
@@ -312,6 +336,12 @@ struct MeshLoadLogs {
     uint32 Warnings() noexcept {
         (void)logs.Pump();
         return warnings.count;
+    }
+
+    // 쌓인 기록을 sink로 보낸 뒤 override 재질 해석 Warning 수다.
+    uint32 MaterialWarnings() noexcept {
+        (void)logs.Pump();
+        return warnings.materials;
     }
 
     // 쌓인 기록을 sink로 보낸 뒤 물리 장면 Warning 수다.
@@ -447,10 +477,16 @@ struct LoadRig {
         ready = ready && source.Get() != nullptr;
         subsystemTypes[0] = ComponentAssetLoader::Type();
         subsystemTypes[1] = PhysicsWorldSubsystem::Type();
+        subsystemTypes[2] = BodyMaterialResolverSubsystem::Type();
     }
 
     ~LoadRig() noexcept {
         Close();
+        // 재질 패키지 root는 source Registry보다 먼저 놓는다.
+        for (RootRef<Package>& package : materialPackages) {
+            package.Reset();
+        }
+
         source.Reset();
         for (usize index = 0; index < tokenCount; ++index) {
             CHECK(types.Unregister(tokens[index]).IsOk());
@@ -468,6 +504,60 @@ struct LoadRig {
 
         tokens[tokenCount++] = token.Value();
         return true;
+    }
+
+    // 쿠킹 패키지 file을 매니페스트·IO 목록에 더한다.
+    bool AddFile(uint64 id, Array<uint8> file) noexcept {
+        if (file.IsEmpty()) {
+            return false;
+        }
+
+        auto added = manifest.entries.TryEmplaceBack(allocator);
+        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id)) {
+            return false;
+        }
+
+        StringBuilder<128> path(allocator);
+        String copy(allocator);
+        return LoaderPackagePath(path, root, id, added.Value()->packageHash) &&
+               copy.TryAssign(path.View()).IsOk() && paths.TryPushBack(Move(copy)).IsOk() &&
+               files.TryPushBack(Move(file)).IsOk();
+    }
+
+    // 물리 재질 패키지를 쓴다(위 MaterialIce·MaterialBad 설명). 패키지는 메시가 참조하도록 쥔다.
+    bool AddPhysicalMaterial(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material = Make<PhysicalMaterial>(
+            registry, GeneratedType<PhysicalMaterial>::Id(), package.Value().Handle(), "");
+        const bool filled =
+            !material.IsNull() &&
+            WithBorrow<PhysicalMaterial>(registry, material, [&](PhysicalMaterial& value) {
+                if (id == MaterialBad) {
+                    value.restitution = BadRestitution;
+                    return true;
+                }
+
+                value.friction = IceFriction;
+                value.frictionCombineMode = CombineMode::Min;
+                value.density = IceDensity;
+                value.raiseMassToPower = 1.0f;
+                return true;
+            });
+        if (!filled) {
+            return false;
+        }
+
+        const usize slot = id == MaterialIce ? 0 : 1;
+        (id == MaterialIce ? iceMaterial : badMaterial) = material;
+        materialPackages[slot] = Move(package.Value());
+        return AddFile(
+            id, Write(allocator, registry, materialPackages[slot].Handle(), CookedOptions()));
     }
 
     // 메시 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다(렌더 bounds 상자 ±half, 슬롯
@@ -513,6 +603,14 @@ struct LoadRig {
                     }
                 }
 
+                // 메시 물리 재질(다른 패키지의 hard 참조 — 7.1.31절 PH7a2)이다.
+                if (id == MeshIce || id == MeshBadMaterial) {
+                    const ObjectHandle target = id == MeshIce ? iceMaterial : badMaterial;
+                    return registry
+                        .SetReference(registry.OwnerAccess(), mesh, value.physicalMaterial, target)
+                        .IsOk();
+                }
+
                 return true;
             });
         if (!filled) {
@@ -521,21 +619,7 @@ struct LoadRig {
 
         PackageWriteOptions options = CookedOptions();
         options.bulkSource = &bulk;
-        Array<uint8> file = Write(allocator, registry, package.Value().Handle(), options);
-        if (file.IsEmpty()) {
-            return false;
-        }
-
-        auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id)) {
-            return false;
-        }
-
-        StringBuilder<128> path(allocator);
-        String copy(allocator);
-        return LoaderPackagePath(path, root, id, added.Value()->packageHash) &&
-               copy.TryAssign(path.View()).IsOk() && paths.TryPushBack(Move(copy)).IsOk() &&
-               files.TryPushBack(Move(file)).IsOk();
+        return AddFile(id, Write(allocator, registry, package.Value().Handle(), options));
     }
 
     // 메시 단순 충돌이다(PhysicsModule 7.1.26·7.1.27절 시험): A는 ±half 상자, B는 반경 half 구, C는
@@ -590,7 +674,8 @@ struct LoadRig {
         }
 
         if (id == MeshA || id == MeshF || id == MeshG || id == MeshH ||
-            (id >= MeshTri && id <= MeshTriBare) || id == MeshCookedSac) {
+            (id >= MeshTri && id <= MeshTriBare) || id == MeshCookedSac || id == MeshIce ||
+            id == MeshBadMaterial) {
             CollisionBox box;
             box.size = Vec3d(half, half, half) * 2.0;
             return collision.boxes.TryPushBack(box).IsOk();
@@ -677,7 +762,7 @@ struct LoadRig {
     // 쿠킹 물리 형상이다(위 CookedHull·CookedTri·CookedStale·CookedCount 설명 — Physics 쿠킹 API가
     // 실행 중 로드와 같은 원천으로 굽는다).
     bool AddCooked(uint64 id, double half, StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
-        if (id < MeshCookedHull) {
+        if (id < MeshCookedHull || id > MeshCookedSac) {
             return true;
         }
 
@@ -763,6 +848,11 @@ struct LoadRig {
             }
         }
 
+        if (!AddPhysicalMaterial(MaterialIce) || !AddPhysicalMaterial(MaterialBad) ||
+            !AddMesh(MeshIce, SlotsA, HalfA) || !AddMesh(MeshBadMaterial, SlotsA, HalfA)) {
+            return false;
+        }
+
         FillManifestHeader(manifest);
         if (!ValidateCookedManifest(manifest, allocator)) {
             return false;
@@ -796,7 +886,8 @@ struct LoadRig {
     }
 
     // Game World를 만들고 시작한다. withLoader면 ComponentAssetLoader를 넣고, bind면 manager에
-    // 묶는다. withPhysics면 물리 장면(PhysicsWorldSubsystem)도 넣는다(loader와 함께만).
+    // 묶는다. withPhysics면 물리 장면(PhysicsWorldSubsystem)과 재질 해석 접점
+    // (BodyMaterialResolverSubsystem)도 넣는다(loader와 함께만).
     bool StartWorld(bool withLoader = true, bool bind = true, bool withPhysics = false) noexcept {
         WorldDesc desc;
         desc.name = "MeshLoads";
@@ -804,7 +895,7 @@ struct LoadRig {
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = WorldKind::Game;
         if (withLoader) {
-            desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, withPhysics ? 2 : 1);
+            desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, withPhysics ? 3 : 1);
         }
 
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -867,9 +958,11 @@ struct LoadRig {
         return value;
     }
 
-    // 지연 Spawn한 actor에 T를 붙여 메시(0이면 없음)를 정하고 FinishSpawning한다(등록이 요청한다).
+    // 지연 Spawn한 actor에 T를 붙여 메시(0이면 없음)와 물리 재질 override(0이면 없음)를 정하고
+    // FinishSpawning한다(등록이 요청한다).
     template <class T = StaticMeshComponent>
-    bool Spawn(uint64 mesh, ObjectHandle& actor, ObjectHandle& component) noexcept {
+    bool Spawn(uint64 mesh, ObjectHandle& actor, ObjectHandle& component,
+               uint64 materialOverride = 0) noexcept {
         auto spawned = world->SpawnActorDeferred<EmptyActor>();
         if (!spawned) {
             return false;
@@ -886,7 +979,45 @@ struct LoadRig {
             return false;
         }
 
+        if (materialOverride != 0 && !SetOverride(component, materialOverride)) {
+            return false;
+        }
+
         return world->FinishSpawning(actor).IsOk();
+    }
+
+    // 물리 재질 override를 바꾼다(0이면 없음).
+    bool SetOverride(ObjectHandle component, uint64 material) noexcept {
+        SoftObjectRef<Object> value(allocator);
+        if (material != 0 && !value.TryAssign(FixedId(material), {})) {
+            return false;
+        }
+
+        return world
+            ->With<PrimitiveComponent>(component,
+                                       [&](PrimitiveComponent& target) noexcept {
+                                           return target.SetPhysMaterialOverride(value);
+                                       })
+            .IsOk();
+    }
+
+    // 컴포넌트의 실효 물리 재질 값과 override 상태다.
+    struct MaterialView {
+        BodyMaterial material;
+        bool overridden = false;
+        bool pending = false;
+    };
+
+    MaterialView Material(ObjectHandle component) noexcept {
+        auto viewed =
+            world->With<PrimitiveComponent>(component, [](PrimitiveComponent& target) noexcept {
+                MaterialView view;
+                view.material = target.GetBodyMaterial();
+                view.overridden = target.HasOverrideBodyMaterial();
+                view.pending = target.IsBodyMaterialPending();
+                return view;
+            });
+        return viewed ? viewed.Value() : MaterialView{};
     }
 
     bool SetMesh(ObjectHandle component, uint64 mesh) noexcept {
@@ -998,6 +1129,10 @@ struct LoadRig {
     usize tokenCount = 0;
     NamePool names;
     UniquePtr<ObjectRegistry> source;
+    // 물리 재질 패키지(메시가 참조하는 동안 쥔다)와 그 대표 에셋이다.
+    RootRef<Package> materialPackages[2];
+    ObjectHandle iceMaterial;
+    ObjectHandle badMaterial;
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
@@ -1006,8 +1141,8 @@ struct LoadRig {
     TestLoaderWorker worker;
     AssetManagerConfig managerConfig;
     UniquePtr<AssetManager> manager;
-    // [0] loader, [1] 물리 장면(StartWorld의 withPhysics).
-    WorldSubsystemType subsystemTypes[2];
+    // [0] loader, [1] 물리 장면, [2] 재질 해석 접점(StartWorld의 withPhysics).
+    WorldSubsystemType subsystemTypes[3];
     UniquePtr<World> world;
     bool ready = false;
 };
@@ -2141,6 +2276,162 @@ TEST(MeshCooked_SharedAcrossComponents) {
     REQUIRE(rig.Elements(triMeshes[0], first) == 1 && rig.Elements(triMeshes[1], second) == 1);
     CHECK(first.cooked && first.cooked.Get() == second.cooked.Get());
     CHECK(SceneSharedShapes(rig) == 2);
+}
+
+// 얼음 재질 값(MaterialIce — 원천은 그 패키지)이다.
+bool IsIce(const BodyMaterial& material) noexcept {
+    return material.friction == static_cast<double>(IceFriction) &&
+           material.frictionCombineMode == CombineMode::Min &&
+           material.density == static_cast<double>(IceDensity) &&
+           material.raiseMassToPower == 1.0 && material.source == FixedId(MaterialIce);
+}
+
+// PhysicsModule 7.1.31절 PH7a2 에셋: 기본값은 UE UPhysicalMaterial 생성자 값이다. 범위 밖 값(음수
+// 마찰·반발 1 초과·거듭제곱 0.1 미만·비유한 밀도·음수 잠듦 문턱·표면 62 초과)은 Validate가
+// InvalidArgument다. 원천 id가 없는 객체(로드하지 않은 source Registry — assetId는 로드가 넣는다)는
+// 값이 맞아도 body 재질로 바꾸지 않고 out을 바꾸지 않는다(원천 id가 붙은 변환은 loader 시험이
+// 본다).
+TEST(MeshMaterial_PhysicalMaterialDefaultsAndValidation) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.StartAssets());
+    ObjectRegistry& registry = *rig.source;
+    BodyMaterial untouched;
+    CHECK(ReadPhysicalBodyMaterial(registry, registry.OwnerAccess(), rig.iceMaterial, untouched)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(ReadPhysicalBodyMaterial(registry, registry.OwnerAccess(), rig.badMaterial, untouched)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(untouched == BodyMaterial{});
+
+    REQUIRE(WithBorrow<PhysicalMaterial>(registry, rig.badMaterial, [&](PhysicalMaterial& value) {
+        value.restitution = static_cast<float>(DefaultPhysicalMaterialRestitution);
+        // UE 기본값(PhysicalMaterial.cpp:42–60)이다.
+        CHECK(value.friction == 0.7f && value.staticFriction == 0.0f && value.restitution == 0.3f &&
+              value.density == 1.0f && value.raiseMassToPower == 0.75f);
+        CHECK(value.frictionCombineMode == CombineMode::Average &&
+              value.restitutionCombineMode == CombineMode::Average);
+        CHECK(value.sleepLinearVelocityThreshold == 1.0f &&
+              value.sleepAngularVelocityThreshold == 0.05f && value.sleepCounterThreshold == 4);
+        CHECK(value.surfaceType == DefaultPhysicalSurface);
+        CHECK(value.Validate());
+        BodyMaterial made;
+        CHECK(value.MakeBodyMaterial(made).Error() == ErrorCode::InvalidArgument);
+        CHECK(made == BodyMaterial{});
+
+        const auto rejects = [&](auto&& edit) noexcept {
+            edit(value);
+            const bool rejected = value.Validate().Error() == ErrorCode::InvalidArgument;
+            value.friction = static_cast<float>(DefaultPhysicalMaterialFriction);
+            value.restitution = static_cast<float>(DefaultPhysicalMaterialRestitution);
+            value.raiseMassToPower = static_cast<float>(DefaultPhysicalMaterialRaiseMassToPower);
+            value.density = static_cast<float>(DefaultPhysicalMaterialDensity);
+            value.sleepCounterThreshold = DefaultSleepCounterThreshold;
+            value.surfaceType = DefaultPhysicalSurface;
+            return rejected;
+        };
+        CHECK(rejects([](PhysicalMaterial& edited) noexcept { edited.friction = -0.1f; }));
+        CHECK(rejects([](PhysicalMaterial& edited) noexcept { edited.restitution = 1.5f; }));
+        CHECK(rejects([](PhysicalMaterial& edited) noexcept { edited.raiseMassToPower = 0.05f; }));
+        CHECK(rejects([](PhysicalMaterial& edited) noexcept {
+            edited.density = platform::PlatformMath::Infinity<float>();
+        }));
+        CHECK(
+            rejects([](PhysicalMaterial& edited) noexcept { edited.sleepCounterThreshold = -1; }));
+        CHECK(rejects([](PhysicalMaterial& edited) noexcept {
+            edited.surfaceType = MaxPhysicalSurface + 1;
+        }));
+        value.restitution = BadRestitution;
+        return true;
+    }));
+}
+
+// PhysicsModule 7.1.31절 PH7a2 메시 물리 재질: 메시가 hard 참조한 재질이 메시와 함께 로드되어 로드
+// 사본과 실효 재질이 된다(원천은 재질 패키지 id). 쓸 수 없는 재질(범위 밖 값)은 메시 로드를
+// 막지 않고 기본 재질로 두며 Warning이다. 메시를 바꾸면 실효 재질도 바뀐다.
+TEST(MeshMaterial_MeshPhysicalMaterialLoadsWithMesh) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshIce, actor, mesh));
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.HasBody(mesh));
+    CHECK(IsIce(rig.Material(mesh).material) && !rig.Material(mesh).overridden);
+
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.SetMesh(mesh, MeshBadMaterial));
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.HasBody(mesh));
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+    CHECK(logs.Warnings() == before + 1 + NoRenderLodWarnings);
+
+    REQUIRE(rig.SetMesh(mesh, MeshIce));
+    REQUIRE(rig.Settle());
+    CHECK(IsIce(rig.Material(mesh).material));
+    REQUIRE(rig.SetMesh(mesh, 0));
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+}
+
+// PhysicsModule 7.1.31절 PH7a2 override 해석: 등록이 해석 접점(loader slot
+// BodyMaterialAssetSlot)으로 재질을 요청하고 대기 동안 Actor 시작을 미룬다. 로드되면 override 값이
+// 메시 재질보다 앞선다. 범위 밖 재질·다른 클래스(메시 에셋)는 Warning 뒤 다음 우선순위(메시
+// 재질 → 기본 재질)다. override를 지우면 메시 재질로 돌아간다.
+TEST(MeshMaterial_OverrideResolvesThroughLoader) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle box;
+    REQUIRE(rig.Spawn(MeshA, actor, box, MaterialIce));
+    CHECK(rig.world->GetBodyMaterialResolver() ==
+          rig.world->GetSubsystem<BodyMaterialResolverSubsystem>());
+    CHECK(rig.Material(box).pending && !rig.Playing(actor));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.world->Tick(FrameSeconds));
+    const LoadRig::MaterialView loaded = rig.Material(box);
+    CHECK(!loaded.pending && loaded.overridden && IsIce(loaded.material));
+    CHECK(rig.Playing(actor));
+    CHECK(rig.Loader()->FindLease(box, BodyMaterialResolverSubsystem::BodyMaterialAssetSlot) !=
+          nullptr);
+
+    // 범위 밖 재질: 메시 A는 재질이 없어 기본 재질이다.
+    uint32 before = logs.MaterialWarnings();
+    REQUIRE(rig.SetOverride(box, MaterialBad));
+    REQUIRE(rig.Settle());
+    CHECK(!rig.Material(box).overridden && rig.Material(box).material == BodyMaterial{});
+    CHECK(logs.MaterialWarnings() == before + 1);
+
+    // override 실패면 메시 재질이다(우선순위 override → 메시 → 기본).
+    REQUIRE(rig.SetMesh(box, MeshIce));
+    REQUIRE(rig.Settle());
+    CHECK(!rig.Material(box).overridden && IsIce(rig.Material(box).material));
+
+    // 다른 클래스(메시 에셋)는 TypeMismatch 실패 통지다.
+    before = logs.MaterialWarnings();
+    REQUIRE(rig.SetOverride(box, MeshA));
+    REQUIRE(rig.Settle());
+    CHECK(!rig.Material(box).overridden && IsIce(rig.Material(box).material));
+    CHECK(logs.MaterialWarnings() == before + 1);
+
+    // 매니페스트에 없는 재질은 요청이 실패해 기다리지 않는다(Warning — 실효 재질은 메시 재질).
+    before = logs.MaterialWarnings();
+    REQUIRE(rig.SetOverride(box, MissingMesh));
+    CHECK(!rig.Material(box).pending && IsIce(rig.Material(box).material));
+    CHECK(logs.MaterialWarnings() == before + 1);
+
+    // override가 메시 재질보다 앞서고, 지우면 메시 재질로 돌아간다.
+    REQUIRE(rig.SetOverride(box, MaterialIce));
+    REQUIRE(rig.SetMesh(box, MeshBadMaterial));
+    REQUIRE(rig.Settle());
+    CHECK(rig.Material(box).overridden && IsIce(rig.Material(box).material));
+    REQUIRE(rig.SetOverride(box, 0));
+    CHECK(!rig.Material(box).overridden && rig.Material(box).material == BodyMaterial{});
+    CHECK(rig.Loader()->FindLease(box, BodyMaterialResolverSubsystem::BodyMaterialAssetSlot) ==
+          nullptr);
 }
 
 } // namespace static_mesh_load_tests_file

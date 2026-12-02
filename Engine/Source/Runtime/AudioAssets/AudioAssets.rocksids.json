@@ -766,6 +766,307 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ControlAdEnvelope::attackCurve",
+      "id": "9f2036d046894fcb985c3f07bcc9af7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlAdEnvelope::attackTime",
+      "id": "0c7f3500419a4b2faef54cbb1ebc6c3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlAdEnvelope::decayCurve",
+      "id": "d3b7a03bdada4f8bb97c3c23c73f18c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlAdEnvelope::decayTime",
+      "id": "8e5885001a754fbc8b6bd21a2c506b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlAdEnvelope::looping",
+      "id": "4d5a89f4e6da4f77889b3d7f93ccbb6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlAdditiveParameter::unitMax",
+      "id": "23a0220f311b45159f25dfcb74512a2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlAdditiveParameter::unitMin",
+      "id": "8dbfbbc9503c4765985c3b57d6a22dba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlBipolarParameter::unitRange",
+      "id": "f4446b1008c448818d342119241f2f77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlBus::address",
+      "id": "69d41fdaca8a41b5a9a038b0f75dcd92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlBus::bypass",
+      "id": "b05b05101b954c5fad6c23dda378736d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlBus::generators",
+      "id": "b869edbe3a544dbd9f3f1b363b6f2882",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlBus::parameter",
+      "id": "e74aa6a447604013b7321febc9419845",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlFrequencyParameter::unitMax",
+      "id": "0781f368439a41ab8d3723e53e908504",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlFrequencyParameter::unitMin",
+      "id": "33703fe5a8f14f99b1e15a6d7a5c21b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlGenerator::bypass",
+      "id": "9a14ea1acb6b401fa753a5b08315135a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlLfo::amplitude",
+      "id": "79baffcc6a9c46a0b15fa112a23f4a84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlLfo::exponentialFactor",
+      "id": "74379cb889b14d729f20167917c34a3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlLfo::frequency",
+      "id": "2018f45269cd4330b0e8ea4582c30248",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlLfo::looping",
+      "id": "71064234ded8431e89b758de9f7d4102",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlLfo::offset",
+      "id": "5bdfda49f39748209ad22d446303f836",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlLfo::phase",
+      "id": "f49ecfd19c614dad85368fab381ae7c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlLfo::shape",
+      "id": "6415878ff96a4d95adf343037fca5924",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlLfo::width",
+      "id": "69b15c3380f64755a219c5809b2d5555",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMix::duration",
+      "id": "a15ecb7e4a5d4d82858aa2ee06019fb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMix::retriggerOnActivation",
+      "id": "20ef015c7ac545a389e8e10a764970e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMix::stages",
+      "id": "398bd4a1fef944998aa395dfb92b4b5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixStage::attackTime",
+      "id": "cda1f0e5ea5a49dc907ce639c9eb0689",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixStage::bus",
+      "id": "1b945b18065d4bb5b562f2b8a94023c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixStage::releaseTime",
+      "id": "7312ea7bfc3540caa85a0360de861786",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlMixStage::value",
+      "id": "e1fe2bea013b415481d117ccc618b267",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlParameter::clampToNormalizedRange",
+      "id": "d41a8ea20b84420bad162be524bd442f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlParameter::defaultNormalized",
+      "id": "fc6f8014f0ae4fd19d8cd970ab6e043e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlPatch::bypass",
+      "id": "1597f6f45c8e4899bcdc735d81946919",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlPatch::inputs",
+      "id": "42e879a19f5d4bf2b6b4f0b0eef9a636",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlPatch::outputParameter",
+      "id": "c7cbd7b7de1742069200e0371d2018b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlPatchInput::bus",
+      "id": "4fdee33f3f384534a7ada178aedeba9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlPatchInput::curve",
+      "id": "3d628d05d3054d17b768947c7dfd60a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlPatchInput::custom",
+      "id": "35daba0da8e6472f8911ecac0ae7ed34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlPatchInput::scalar",
+      "id": "392df6255fa0435f925c25be4505310d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlScaledParameter::unitMax",
+      "id": "b42db469105740e789d50e4cb9e649c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlScaledParameter::unitMin",
+      "id": "3a7bf9be8bf942849ba007bf67875634",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlVolumeParameter::minVolumeDb",
+      "id": "11b4f79edde94614aafae19a99232a4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlVolumeParameter::volumeLimitDb",
+      "id": "76368578fc444b95bbc8e6aca04fdec3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MixBus::autoDisable",
       "id": "f9d6b992759e45f9871c49a2f635d714",
       "aliases": [],
@@ -782,6 +1083,13 @@
       "kind": "field",
       "name": "rocks::MixBus::dryLevelDb",
       "id": "bc566f6af7404c6b9370c5e0b54e094b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBus::dryLevelModulators",
+      "id": "86ee783207194fcbace8386621dab451",
       "aliases": [],
       "retired": false
     },
@@ -808,6 +1116,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MixBus::outputVolumeModulators",
+      "id": "3d33dfb803eb4718bf83e7c617ed05cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MixBus::parent",
       "id": "b475ec0967fa41dba525ddd37127584e",
       "aliases": [],
@@ -817,6 +1132,13 @@
       "kind": "field",
       "name": "rocks::MixBus::wetLevelDb",
       "id": "724e232043ac4daf93b58ab15114e9da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBus::wetLevelModulators",
+      "id": "2032525d6027494d9590d2aec34fc85a",
       "aliases": [],
       "retired": false
     },
@@ -1153,6 +1475,13 @@
       "kind": "field",
       "name": "rocks::SoundCategory::lowPassFrequency",
       "id": "fa939a7fca404f57875a30c85e46105b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundCategory::modulation",
+      "id": "c674532d534f4d80a83129fa682d678c",
       "aliases": [],
       "retired": false
     },
@@ -1515,6 +1844,104 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundModulationDefaults::highPass",
+      "id": "d51a725e49204e48a76256572aa64139",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationDefaults::lowPass",
+      "id": "f490ee3856ea4789983841f496e26156",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationDefaults::pitch",
+      "id": "962baa47c20d46e6b0254e70fbc0603c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationDefaults::volume",
+      "id": "20a2cc7d6eda482bbf2799bfe8d973d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationDestination::modulators",
+      "id": "4191b9aaa0dc4d03b331791e7861987a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationDestination::value",
+      "id": "e00465febc344dc4a0e4609492194418",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationSettings::highPass",
+      "id": "ee297b02cdeb4e9594cea025215ee6de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationSettings::highPassRouting",
+      "id": "d8940201d3c0492d8d441d3ec7830de6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationSettings::lowPass",
+      "id": "6e77e10164e240e88bc963b00f6a933a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationSettings::lowPassRouting",
+      "id": "f2c12e11fcf1443aaf403dd9718a5682",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationSettings::pitch",
+      "id": "535582d2384a4b89a3f775409f85e827",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationSettings::pitchRouting",
+      "id": "71c64a83707f4c9da4bca974f93d7a6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationSettings::volume",
+      "id": "af021db628b941cca5a665b18e1b7864",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundModulationSettings::volumeRouting",
+      "id": "194ea3fb32724114be660743b61dc7b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundSource::attenuation",
       "id": "b700ebe2f6cc413a88b48ce65f378770",
       "aliases": [],
@@ -1573,6 +2000,13 @@
       "kind": "field",
       "name": "rocks::SoundSource::enableBusSends",
       "id": "6849a884aa934132aef83e0e268be9d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundSource::modulation",
+      "id": "5ddce4d5b841409d8b46b7f3c271cae8",
       "aliases": [],
       "retired": false
     },
@@ -1711,6 +2145,146 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ControlAdEnvelope",
+      "id": "a8384bae80a44389bddedf888b599aa2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlAdditiveParameter",
+      "id": "1586783bc8c64c678f5a53d748161193",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlBipolarParameter",
+      "id": "91539033230843d19fca483dc517a64a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlBus",
+      "id": "5b6906abb25149fca5c1c792f1f99836",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlCurveType",
+      "id": "4c9142601921407185c2083221c5f18f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlFilterFrequencyParameter",
+      "id": "f80d9a5c02054eeebeacb8519f3b6706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlFrequencyParameter",
+      "id": "3ac535c72d9d4a4eb6caac82de31125d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlGenerator",
+      "id": "5f4f7be41c78490fab9855aa1f901665",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlHighPassParameter",
+      "id": "64a0ce471b324b389a46cc8ae4618825",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlLfo",
+      "id": "528ac5ea1a4f4373896bff311553fb20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlLowPassParameter",
+      "id": "9420c42190b847b493904228fb76952d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlMix",
+      "id": "5517cea738f64b53989d4cdca9ada644",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlMixStage",
+      "id": "c6e56a95a0734bdfad1f24ca54ec9a50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlModulator",
+      "id": "6712ec7c1f96405899293c46a248dbff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlParameter",
+      "id": "08765af617cd4fcc9f3e828371062628",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlPatch",
+      "id": "9df7fad5e53d4253bd573007010385b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlPatchInput",
+      "id": "33958bbee26c4e35b293b074ff53f346",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlScaledParameter",
+      "id": "8706d16ad3884bf9858d581044cc9e58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlVolumeParameter",
+      "id": "89762ff6add5419b9dc2b2fcd4fe641a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LfoShape",
+      "id": "bb31b78eef9e4a428ff8938acfef5c86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::MixBus",
       "id": "b9d5fcc2efec4eebbbf2c0b83e3bd170",
       "aliases": [],
@@ -1748,6 +2322,13 @@
       "kind": "type",
       "name": "rocks::MixSnapshot",
       "id": "96978f8b73c14e87b9c0bba0f5f538ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ModulationRouting",
+      "id": "c4c17902841342cf855e8b0b4233cb43",
       "aliases": [],
       "retired": false
     },
@@ -1881,6 +2462,27 @@
       "kind": "type",
       "name": "rocks::SoundLoopOverride",
       "id": "2f8d9fb256de4debbaba5479eeed38e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundModulationDefaults",
+      "id": "d534e2c3694e474ba7ce76ccf75366d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundModulationDestination",
+      "id": "4bb0f5b67c944e55a7510af905e4bc33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundModulationSettings",
+      "id": "7975ff8e310c4ed69bb9936832bd6523",
       "aliases": [],
       "retired": false
     },
