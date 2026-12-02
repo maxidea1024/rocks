@@ -259,4 +259,47 @@ TEST(EngineAudio_ModulationMixBusDestination) {
     REQUIRE(fixture.audio->Stop(handle.Value()));
 }
 
+// 리뷰 반영: AddModulationRouting은 재생 층을 Union으로 바꿔 사운드 모듈레이터와 곱한다. 재생이
+// 끝나고 전역 값을 지우면 모듈레이터 칸이 모두 빠진다(기록 해제 경로).
+TEST(EngineAudio_ModulationAddRoutingAndLifetime) {
+    SystemAllocator allocator;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    Array<float> capture(fixture.allocator);
+    REQUIRE(capture.TryResize(static_cast<usize>(CaptureBlocks) * PumpFrames * 2));
+    fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>(capture.Data(), capture.Size()));
+    const ControlModulatorRef soundBus = MakeBus(allocator, 71);
+    const ControlModulatorRef playBus = MakeBus(allocator, 72);
+    REQUIRE(soundBus && playBus);
+    REQUIRE(fixture.audio->SetGlobalControlBusValue(soundBus, 0.5f, 0.0f));
+    REQUIRE(fixture.audio->SetGlobalControlBusValue(playBus, 0.5f, 0.0f));
+    SoundPlayable playable;
+    playable.pcm = MakeConstantPcm(fixture.allocator, 0.25f, TestRate);
+    playable.looping = true;
+    playable.modulation[audio::ControlDestination::Volume] =
+        Layer(0.0f, ModulationRouting::Override, soundBus);
+    auto sound = SoundSourceRef::TryCreate(fixture.allocator, playable);
+    REQUIRE(sound);
+    auto handle = fixture.audio->Play2D(sound.Value());
+    REQUIRE(handle);
+    REQUIRE(fixture.Frames(6));
+    usize written = 6 * PumpFrames;
+    const float half = LastLevel(capture, written);
+    REQUIRE(half > 0.01f);
+    REQUIRE(fixture.audio->AddModulationRouting(handle.Value(), audio::ControlDestination::Volume,
+                                                Span<const ControlModulatorRef>(&playBus, 1)));
+    REQUIRE(fixture.Frames(6));
+    written += 6 * PumpFrames;
+    CHECK(math::Abs(LastLevel(capture, written) / half - 0.5f) < Tolerance);
+
+    REQUIRE(fixture.audio->Stop(handle.Value(), 0));
+    REQUIRE(fixture.audio->ClearAllGlobalControlBusValues(0.0f));
+    for (uint32 frame = 0;
+         frame < MaxTestFrames && fixture.audio->ControlStats().controlModulators != 0; ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    CHECK(fixture.audio->ControlStats().controlModulators == 0);
+}
+
 } // namespace audio_modulation_target_tests_file

@@ -2,6 +2,7 @@
 #include "AudioModulationRouting.h"
 
 #include <Audio/Decibels.h>
+#include <AudioAssets/MixBusTypes.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -231,8 +232,11 @@ float AudioDeviceContext::ModulatedBusGain(const BusModulation& modulation, uint
     // Volume 대상(UE AudioMixerSubmix.cpp:381–390 — 기본 dB를 정규화해 모듈레이터와 곱한다).
     const audio::ControlParameterValues parameter =
         audio::EngineDestinationParameter(audio::ControlDestination::Volume);
+    // 기본 dB는 UE처럼 [MinMixBusLevelDb, 0]으로 자른다(AudioMixerSubmix.cpp:388–390 — 바닥 아래는
+    // 바닥, 증폭은 0 dB).
+    const float floorLinear = audio::DecibelsToLinear(MinMixBusLevelDb);
     const float baseDb =
-        linear > 0.0f ? audio::LinearToDecibels(linear, linear) : parameter.minVolumeDb;
+        math::Clamp(audio::LinearToDecibels(linear, floorLinear), MinMixBusLevelDb, 0.0f);
     return modulation_.EvaluateDestination(parameter, baseDb, modulation.entries[target],
                                            modulation.counts[target]);
 }
