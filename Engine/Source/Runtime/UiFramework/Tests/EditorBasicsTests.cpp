@@ -10,12 +10,16 @@
 #include <UiFramework/Controls/ActionButton.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/EditableComboBox.h>
+#include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/ErrorHint.h>
 #include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Controls/InlineErrorText.h>
 #include <UiFramework/Controls/NoticeBox.h>
 #include <UiFramework/Controls/SegmentedControl.h>
+#include <UiFramework/Controls/SuggestionTextBox.h>
+#include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/RolloutBox.h>
@@ -777,6 +781,180 @@ TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
     REQUIRE(bare);
     CHECK(bare.Value()->Initialize({.title = "No shaper"}).Error() == ErrorCode::InvalidArgument);
     CHECK(capped.Value()->GetAccessibleState().expanded.HasValue());
+}
+
+namespace {
+
+bool TypeText(BasicsBench& bench, StringView text) noexcept {
+    for (char c : text) {
+        if (!bench.app.RouteKey(0, input::InputEvent::Text(static_cast<uint32>(c)))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool PressKey(BasicsBench& bench, input::Key key) noexcept {
+    return static_cast<bool>(bench.app.RouteKey(0, input::InputEvent::KeyDown(key))) &&
+           static_cast<bool>(bench.app.RouteKey(0, input::InputEvent::KeyUp(key)));
+}
+
+} // namespace
+
+// 문자열 콤보: 고름은 (자리, 글자, 까닭)으로 알리고, 선택지를 바꾸면 같은 글자를 따라가거나 푼다.
+TEST(UiFramework_TextComboBoxTracksTextSelection) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto combo = SharedPtr<TextComboBox>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && combo);
+    const StringView options[] = {"Low", "Medium", "High"};
+    int32 lastIndex = -2;
+    String lastText(allocator);
+    CHECK(combo.Value()->Initialize({.options = options, .selected = 3}).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(combo.Value()->Initialize(
+        {.options = options,
+         .selected = 1,
+         .onSelectionChanged = TextComboBox::SelectionHandler::CreateLambda(
+             [&](int32 index, StringView text, SelectionCause) noexcept {
+                 lastIndex = index;
+                 (void)lastText.TryAssign(text);
+             })}));
+    CHECK(combo.Value()->SelectedText() == "Medium" && combo.Value()->OptionCount() == 3);
+    REQUIRE(combo.Value()->Select(2));
+    CHECK(lastIndex == 2 && lastText.View() == "High");
+    const StringView renamed[] = {"High", "Ultra"};
+    REQUIRE(combo.Value()->SetOptions(renamed));
+    CHECK(combo.Value()->SelectedIndex() == 0 && combo.Value()->SelectedText() == "High");
+    const StringView gone[] = {"Ultra"};
+    REQUIRE(combo.Value()->SetOptions(gone));
+    CHECK(combo.Value()->SelectedIndex() == -1 && lastIndex == -1 && lastText.IsEmpty());
+}
+
+// 편집 콤보: 고른 항목이 없으면 지우기·이름 바꾸기가 꺼지고, 이름 바꾸기 중에는 더하기도 꺼진다.
+// 확인은 OnRenamed로 알리고 Escape는 알리지 않는다.
+TEST(UiFramework_EditableComboBoxRenamesWithConfirmAndEscape) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto combo = SharedPtr<EditableComboBox>::TryMake(bench.allocator, bench.allocator,
+                                                      bench.shaper, Platform{});
+    REQUIRE(bench.shaper && combo);
+    const StringView options[] = {"One", "Two"};
+    uint32 adds = 0;
+    uint32 renames = 0;
+    String renamed(bench.allocator);
+    REQUIRE(combo.Value()->Initialize(
+        {.options = options,
+         .fontSize = TestFontSize,
+         .onAdd = Delegate<void()>::CreateLambda([&adds]() noexcept { ++adds; }),
+         .onGetEditableText =
+             EditableComboBox::EditableTextFactory::CreateLambda([&](String& out) noexcept {
+                 return static_cast<bool>(out.TryAssign(combo.Value()->Combo()->SelectedText()));
+             }),
+         .onRenamed = EditableComboBox::RenameHandler::CreateLambda(
+             [&](StringView text, TextCommitReason) noexcept {
+                 ++renames;
+                 (void)renamed.TryAssign(text);
+             })}));
+    REQUIRE(bench.Make(combo.Value()));
+    CHECK(!combo.Value()->RemoveButton()->IsEnabled() &&
+          !combo.Value()->RenameButton()->IsEnabled());
+    CHECK(combo.Value()->BeginRename().Error() == ErrorCode::NotReady);
+    REQUIRE(combo.Value()->Combo()->Select(0));
+    CHECK(combo.Value()->RemoveButton()->IsEnabled() && combo.Value()->RenameButton()->IsEnabled());
+    REQUIRE(combo.Value()->BeginRename());
+    CHECK(combo.Value()->IsRenaming() && !combo.Value()->AddButton()->IsEnabled());
+    CHECK(combo.Value()->RenameBox()->Editor().GetText() == "One");
+    REQUIRE(bench.Frame());
+    const Vec2 confirm = BasicsBench::Center(*combo.Value()->ConfirmButton());
+    REQUIRE(bench.Pointer(PointerEventType::Down, confirm));
+    REQUIRE(bench.Pointer(PointerEventType::Up, confirm));
+    CHECK(!combo.Value()->IsRenaming() && renames == 1 && renamed.View() == "One");
+    REQUIRE(bench.Frame());
+    REQUIRE(combo.Value()->BeginRename());
+    REQUIRE(PressKey(bench, input::Key::Escape));
+    CHECK(!combo.Value()->IsRenaming() && renames == 1);
+    REQUIRE(bench.Frame());
+    const Vec2 add = BasicsBench::Center(*combo.Value()->AddButton());
+    REQUIRE(bench.Pointer(PointerEventType::Down, add));
+    REQUIRE(bench.Pointer(PointerEventType::Up, add));
+    CHECK(adds == 1);
+}
+
+// 제안 상자: 타자는 목록을 열고, ↓·↑는 고름과 상자 글자를 옮기며 끝 다음은 원문, Tab은 고르기만 →
+// 확정, Escape는 원문, 닫힌 팝업의 ↑는 이력 마지막, Enter는 지금 글자로 확정한다(한 번씩).
+TEST(UiFramework_SuggestionTextBoxKeyboard) {
+    // 기록은 시험대보다 먼저 만들어 나중에 풀린다 — 시험대가 풀릴 때 초점을 잃은 편집기가
+    // FocusLost로 확정해 기록에 쓴다.
+    SystemAllocator logAllocator;
+    uint32 commits = 0;
+    String committed(logAllocator);
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto box = SharedPtr<SuggestionTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                     Platform{});
+    REQUIRE(bench.shaper && box);
+    REQUIRE(box.Value()->Initialize(
+        {.fontSize = TestFontSize,
+         .onShowingSuggestions = SuggestionTextBox::SuggestionFactory::CreateLambda(
+             [&bench](StringView text, Array<String>& out) noexcept {
+                 if (!text.StartsWith("a", StringComparison::CaseSensitive)) {
+                     return;
+                 }
+
+                 const StringView words[] = {"apple", "apricot"};
+                 for (StringView word : words) {
+                     String copy(bench.allocator);
+                     if (copy.TryAssign(word)) {
+                         (void)out.TryPushBack(Move(copy));
+                     }
+                 }
+             }),
+         .onShowingHistory =
+             SuggestionTextBox::HistoryFactory::CreateLambda([&bench](Array<String>& out) noexcept {
+                 const StringView past[] = {"first", "last"};
+                 for (StringView word : past) {
+                     String copy(bench.allocator);
+                     if (copy.TryAssign(word)) {
+                         (void)out.TryPushBack(Move(copy));
+                     }
+                 }
+             }),
+         .onTextCommitted = SuggestionTextBox::CommitHandler::CreateLambda(
+             [&](StringView text, TextCommitReason) noexcept {
+                 ++commits;
+                 (void)committed.TryAssign(text);
+             })}));
+    REQUIRE(bench.Make(box.Value()));
+    REQUIRE(bench.app.SetFocus(0, *box.Value()->Box()));
+    REQUIRE(TypeText(bench, "a"));
+    CHECK(box.Value()->IsShowingSuggestions() && box.Value()->Suggestions().Size() == 2);
+    CHECK(box.Value()->SelectedSuggestion() == -1);
+    REQUIRE(PressKey(bench, input::Key::Down));
+    CHECK(box.Value()->SelectedSuggestion() == 0 && box.Value()->GetText() == "apple");
+    REQUIRE(PressKey(bench, input::Key::Down));
+    REQUIRE(PressKey(bench, input::Key::Down));
+    CHECK(box.Value()->SelectedSuggestion() == -1 && box.Value()->GetText() == "a");
+    // Tab: 고른 것이 없으면 첫 제안을 고르기만 하고, 다시 누르면 확정한다.
+    REQUIRE(PressKey(bench, input::Key::Tab));
+    CHECK(box.Value()->SelectedSuggestion() == 0 && commits == 0 &&
+          box.Value()->IsShowingSuggestions());
+    REQUIRE(PressKey(bench, input::Key::Tab));
+    CHECK(commits == 1 && committed.View() == "apple" && !box.Value()->IsShowingSuggestions());
+    // Escape는 팝업을 닫고 입력한 원문으로 돌린다(확정 없음).
+    REQUIRE(TypeText(bench, "x"));
+    REQUIRE(box.Value()->IsShowingSuggestions());
+    REQUIRE(PressKey(bench, input::Key::Down));
+    REQUIRE(PressKey(bench, input::Key::Escape));
+    CHECK(box.Value()->GetText() == "applex" && commits == 1 &&
+          !box.Value()->IsShowingSuggestions());
+    // 닫힌 팝업의 ↑는 이력의 마지막을 고른다.
+    REQUIRE(PressKey(bench, input::Key::Up));
+    CHECK(box.Value()->IsShowingSuggestions() && box.Value()->GetText() == "last");
+    // Enter는 지금 글자로 한 번 확정하고 닫는다.
+    REQUIRE(PressKey(bench, input::Key::Enter));
+    CHECK(commits == 2 && committed.View() == "last" && !box.Value()->IsShowingSuggestions());
 }
 
 } // namespace rocks::ui
