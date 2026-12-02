@@ -194,6 +194,12 @@ public:
     // value 자리를 출력 PreparedAttach에 둔다(값은 바꾸지 않는다).
     Result<void> AttachValue(const RuntimeValueOps& ops, void* value) noexcept;
 
+    // 객체 밖 최상위 필드의 Detach·Attach 끝 지점이다(Docs/Design/ExternalFieldStorage.ko.md
+    // XF-D7·XF-D13): Detach는 host load로 상자를 채우고, Attach는 상자 값의 host 준비
+    // (prepareStore)와 지금 값(게시 뒤 상자에 남길 옛 값)을 출력 PreparedAttach에 둔다.
+    Result<void> DetachExternal() noexcept;
+    Result<void> AttachExternal() noexcept;
+
     // PathPrepareReference(리플렉션 B9i3c2)인지다: 참조 쓰기 끝 지점이 값을 바꾸지 않고 자리를
     // 찾는다(Write 연산 — 검증은 PathWrite와 같다).
     bool LocatesReference() const noexcept {
@@ -499,6 +505,11 @@ private:
     FieldGetterFunction getter_ = nullptr;
     // 최상위 필드의 게시된 객체 분리가 getter 값을 담는지다(PathRunner::SkipGetter가 끈다).
     bool fillFromGetter_ = true;
+    // 객체(게시·staged) 시작 위치의 읽기 연산이 객체 밖 최상위 필드(RuntimeFieldOps::external)를
+    // 지나면 연산하지 않고 돌아온다(Docs/Design/ExternalFieldStorage.ko.md XF-D7).
+    // PathRunner::Run이 최상위 값을 host load로 상자에 받아 같은 연산을 상자에 한다(getter 경유와
+    // 같은 흐름).
+    bool externalRead_ = false;
 };
 
 } // namespace rocks::detail
