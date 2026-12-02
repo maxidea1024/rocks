@@ -7,7 +7,6 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
-#include <UiFramework/Controls/ActionButton.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
@@ -17,7 +16,6 @@
 #include <UiFramework/Controls/ErrorHint.h>
 #include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Controls/InlineErrorText.h>
-#include <UiFramework/Controls/NoticeBox.h>
 #include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/SuggestionTextBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
@@ -31,6 +29,7 @@
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Text/TextLabel.h>
 
+#include "BasicsBench.h"
 #include "RichTextTestSupport.h"
 
 // 에디터 기본 부품 시험이다(Docs/Design/UiToolkit 31장 UW4c). c0 기반: RolloutBox 배율 애니메이션
@@ -48,7 +47,6 @@ namespace rocks::ui {
 
 namespace {
 
-constexpr Vec2 EditorBasicsViewport{100, 100};
 constexpr float RolloutBodyHeight = 40;
 constexpr double RolloutSeconds = 0.1;
 constexpr double RolloutHalfStep = 0.05;
@@ -71,46 +69,6 @@ public:
     String last;
     uint32 calls = 0;
 };
-
-// 루트 Overlay에 요소 하나를 두고 주입 시계로 프레임을 돌리는 시험대다.
-struct BasicsBench {
-    SystemAllocator allocator;
-    ManualClock clock;
-    Application app{allocator};
-    SharedPtr<Overlay> host;
-    SharedPtr<RichTestShaper> shaper;
-
-    bool Make(const SharedPtr<Element>& child) noexcept {
-        app.SetClock(clock.Function());
-        auto made = SharedPtr<Overlay>::TryMake(allocator, allocator);
-        if (!made || !made.Value()->TryAddChild(child)) {
-            return false;
-        }
-
-        host = made.Value();
-        app.SetRoot(host);
-        return Frame();
-    }
-
-    bool Frame(double seconds = 0) noexcept {
-        clock.Advance(seconds);
-        app.BeginFrame();
-        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(EditorBasicsViewport, {}), 1));
-    }
-
-    bool Pointer(PointerEventType type, Vec2 at) noexcept {
-        return static_cast<bool>(app.RoutePointer({type, at}));
-    }
-
-    static Vec2 Center(const Element& element) noexcept {
-        return element.GetGeometry().render.Apply(element.GetGeometry().size * 0.5f);
-    }
-};
-
-SharedPtr<RichTestShaper> MakeShaper(Allocator& allocator) noexcept {
-    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
-    return shaper ? shaper.Value() : SharedPtr<RichTestShaper>{};
-}
 
 } // namespace
 
@@ -331,30 +289,6 @@ TEST(UiFramework_ErrorHintKeepsSpaceAndShowsToolTip) {
     CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
 }
 
-// 알림 상자: 크기는 여백 16·아이콘 24·간격 16·글자·내용이고, 내용은 오른쪽 끝, 종류는 바꿀 수 있다.
-TEST(UiFramework_NoticeBoxLaysOutIconTextAndContent) {
-    BasicsBench bench;
-    bench.shaper = MakeShaper(bench.allocator);
-    auto notice = SharedPtr<NoticeBox>::TryMake(bench.allocator, bench.allocator, bench.shaper);
-    auto content = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
-    REQUIRE(bench.shaper && notice && content);
-    REQUIRE(content.Value()->SetWidthOverride(30));
-    REQUIRE(content.Value()->SetHeightOverride(20));
-    REQUIRE(notice.Value()->Initialize({.kind = NoticeKind::Error,
-                                        .message = "Failed",
-                                        .content = content.Value(),
-                                        .autoWrap = false,
-                                        .fontSize = TestFontSize}));
-    REQUIRE(bench.Make(notice.Value()));
-    const Geometry& box = notice.Value()->GetGeometry();
-    const Geometry& placed = content.Value()->GetGeometry();
-    CHECK(box.size.y >= NoticeBoxPadding * 2 + icons::Icon24.y);
-    CHECK(placed.render.tx - box.render.tx == box.size.x - NoticeBoxPadding - 30);
-    CHECK(notice.Value()->Kind() == NoticeKind::Error && notice.Value()->Message() == "Failed");
-    REQUIRE(notice.Value()->SetKind(NoticeKind::Info));
-    CHECK(notice.Value()->Kind() == NoticeKind::Info);
-}
-
 // 종류별 기본 스타일(UE ToolWidgetsStyle.cpp 45–147행): 내용 여백은 (2, 3)의 위·아래를 버튼 스타일
 // NormalPadding 위 값으로 바꾼 것, Positive는 Plus·AccentGreen, Negative는 Warning·Error 색,
 // Simple은 왼쪽 정렬, Primary는 아이콘 버튼 여백이 다르다.
@@ -373,68 +307,6 @@ TEST(UiFramework_ActionButtonStylesFollowUe) {
     const ActionButtonStyle& primary = DefaultActionButtonStyle(ActionButtonKind::Primary);
     CHECK(primary.iconButton == PrimaryIconButtonStyle() && primary.button == PrimaryButtonStyle());
     CHECK(primary.text == PrimaryButtonTextStyle());
-}
-
-// 누름 콜백이 있으면 누름 버튼, 없으면 메뉴를 여는 콤보다. 둘 다 없으면 거부한다. 비활성이면 누르지
-// 않는다. Simple 아이콘 전용은 SimpleButtonStyle이다.
-TEST(UiFramework_ActionButtonClicksOrOpensMenu) {
-    BasicsBench bench;
-    bench.shaper = MakeShaper(bench.allocator);
-    REQUIRE(bench.shaper);
-    auto none = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
-    REQUIRE(none);
-    CHECK(none.Value()->Initialize({.text = "Nothing"}).Error() == ErrorCode::InvalidArgument);
-
-    auto add = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
-    auto menu = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
-    REQUIRE(add && menu && menu.Value()->SetWidthOverride(40) &&
-            menu.Value()->SetHeightOverride(20));
-    REQUIRE(add.Value()->Initialize(
-        {.kind = ActionButtonKind::Positive,
-         .text = "Add",
-         .makeMenu = MenuAnchor::MenuFactory::CreateLambda([menu = menu.Value()]() noexcept {
-             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>(menu));
-         }),
-         .fontSize = TestFontSize}));
-    CHECK(add.Value()->IsCombo() && add.Value()->Icon() != nullptr);
-    CHECK(add.Value()->GetText() == "Add");
-    REQUIRE(bench.Make(add.Value()));
-    const Vec2 at = BasicsBench::Center(*add.Value());
-    REQUIRE(bench.Pointer(PointerEventType::Down, at));
-    REQUIRE(bench.Pointer(PointerEventType::Up, at));
-    CHECK(add.Value()->IsOpen());
-    add.Value()->Close();
-
-    uint32 clicks = 0;
-    auto save = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
-    REQUIRE(save);
-    REQUIRE(save.Value()->Initialize(
-        {.kind = ActionButtonKind::Primary,
-         .text = "Save",
-         .onClicked = Delegate<void()>::CreateLambda([&clicks]() noexcept { ++clicks; }),
-         .fontSize = TestFontSize}));
-    CHECK(!save.Value()->IsCombo() && save.Value()->Icon() == nullptr);
-    CHECK(save.Value()->GetStyle() == PrimaryButtonStyle());
-    REQUIRE(bench.host->TryAddChild(save.Value()));
-    REQUIRE(bench.Frame());
-    const Vec2 saveAt = BasicsBench::Center(*save.Value());
-    REQUIRE(bench.Pointer(PointerEventType::Down, saveAt));
-    REQUIRE(bench.Pointer(PointerEventType::Up, saveAt));
-    CHECK(clicks == 1 && !save.Value()->IsOpen());
-    save.Value()->SetEnabled(false);
-    REQUIRE(bench.Frame());
-    REQUIRE(bench.Pointer(PointerEventType::Down, saveAt));
-    REQUIRE(bench.Pointer(PointerEventType::Up, saveAt));
-    CHECK(clicks == 1);
-
-    auto icon = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
-    REQUIRE(icon);
-    REQUIRE(
-        icon.Value()->Initialize({.kind = ActionButtonKind::Simple,
-                                  .icon = icons::Search,
-                                  .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
-    CHECK(icon.Value()->GetStyle() == SimpleButtonStyle());
-    CHECK(icon.Value()->Label()->GetVisibility() == Visibility::Collapsed);
 }
 
 namespace {
@@ -1132,30 +1004,6 @@ TEST(UiFramework_EditableComboBoxReturnsFocusAfterRename) {
     REQUIRE(PressKey(bench, input::Key::Enter));
     CHECK(!combo.Value()->IsRenaming());
     CHECK(bench.app.GetFocus(0).Get() == static_cast<Element*>(combo.Value()->Combo()->Combo()));
-}
-
-// 동작 버튼: Simple 아이콘 버튼에 글자를 주면 아이콘·글자 간격과 글자 버튼 여백으로 바뀐다. Simple
-// 콤보는 SimpleComboButton 스타일이다.
-TEST(UiFramework_ActionButtonReappliesLookOnText) {
-    SystemAllocator allocator;
-    auto shaper = MakeShaper(allocator);
-    auto simple = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
-    auto combo = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
-    REQUIRE(shaper && simple && combo);
-    REQUIRE(simple.Value()->Initialize(
-        {.kind = ActionButtonKind::Simple,
-         .icon = icons::Search,
-         .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
-    CHECK(simple.Value()->GetStyle() == SimpleButtonStyle());
-    REQUIRE(simple.Value()->SetText("Browse"));
-    CHECK(simple.Value()->GetStyle() == SimpleLabelButtonStyle());
-    CHECK(simple.Value()->Label()->GetVisibility() != Visibility::Collapsed);
-    REQUIRE(combo.Value()->Initialize(
-        {.kind = ActionButtonKind::Simple,
-         .text = "Options",
-         .makeMenu = MenuAnchor::MenuFactory::CreateLambda(
-             []() noexcept { return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound); })}));
-    CHECK(combo.Value()->GetStyle() == DefaultSimpleComboButtonStyle().button);
 }
 
 } // namespace rocks::ui

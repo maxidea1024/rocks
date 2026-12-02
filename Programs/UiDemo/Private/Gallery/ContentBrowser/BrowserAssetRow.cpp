@@ -5,7 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/PaintList.h>
-#include <UiFramework/Controls/InlineEditableText.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
 

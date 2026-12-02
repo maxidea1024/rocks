@@ -1,4 +1,4 @@
-#include "../Text/PlainLabel.h"
+#include <UiFramework/Text/PlainLabel.h>
 
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>

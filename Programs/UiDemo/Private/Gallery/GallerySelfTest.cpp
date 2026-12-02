@@ -17,7 +17,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 
 #include <Core/Math/MathUtility.h>
-#include <UiFramework/Controls/Breadcrumb.h>
+#include <ToolElements/Controls/Breadcrumb.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
@@ -25,7 +25,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SearchBox.h>
-#include <UiFramework/Controls/InlineEditableText.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Lists/TreeView.h>
