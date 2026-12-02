@@ -37,6 +37,11 @@ Result<void> AppendTypeCombinations(const ShaderTypeDesc& type,
     const bool axis = (type.flags & ShaderTypeVertexInputAxis) != 0;
     const usize inputCount = axis ? inputs.Size() : 1;
     for (usize input = 0; input < inputCount; ++input) {
+        // 머티리얼 셰이더는 머티리얼 정점 입력만 곱한다(UE UsedWithMaterials).
+        if (axis && material != nullptr && !inputs[input].usedWithMaterials) {
+            continue;
+        }
+
         const VertexInputTypeId vertexInput = axis ? inputs[input].id : NoVertexInputType;
         for (uint32 permutation = 0; permutation < size.Value(); ++permutation) {
             const bool development = typeDevelopment || IsDevelopmentOnlyShaderPermutation(

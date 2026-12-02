@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 63(초안) | 2026-12-02 | 11.3절 EC3 머티리얼 정점 입력 표지 `usedWithMaterials`(UE UsedWithMaterials) — 머티리얼 조합·기본 머티리얼 완결 검사는 이것만, `BuiltinVertexInput` 제외 |
 | 62(초안) | 2026-12-02 | 11.3절 EC4b 형식 판 올림 때 기본 머티리얼은 `--asset-id`로 같은 id 재임포트(AssetSystem A2g) |
 | 61(초안) | 2026-12-02 | 12.8절 MS3g 한계 1(부분 쿠킹에 이전 Record) 해소 확인 — 기존 매니페스트 뿌리로 유도 키 재계산, 확인 시험 둘 |
 | 60(초안) | 2026-12-02 | 8.4절 정점 입력 이름 `SkinnedMesh`·`SkinnedMeshMorph`(메시 세션과 정함 — VertexInputType 태그 값) |

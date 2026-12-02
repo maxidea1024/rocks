@@ -72,6 +72,7 @@ void RolloutBox::AnimateTo(float target, double seconds, RolloutEasing easing) n
     if (!math::IsFinite(seconds) || seconds <= 0 || target_ == scale_) {
         timer_.Reset();
         Apply(target_);
+        onFinished_.ExecuteIfBound();
         return;
     }
 
@@ -89,6 +90,7 @@ void RolloutBox::AnimateTo(float target, double seconds, RolloutEasing easing) n
     const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     if (!app || !self) {
         Apply(target_);
+        onFinished_.ExecuteIfBound();
         return;
     }
 
@@ -98,6 +100,7 @@ void RolloutBox::AnimateTo(float target, double seconds, RolloutEasing easing) n
         Log::Warning(LogRolloutBox, "The rollout animation timer could not start: {Error}",
                      ErrorCodeName(timer.Error()));
         Apply(target_);
+        onFinished_.ExecuteIfBound();
         return;
     }
 
@@ -106,6 +109,10 @@ void RolloutBox::AnimateTo(float target, double seconds, RolloutEasing easing) n
 
 bool RolloutBox::IsAnimating() const noexcept {
     return static_cast<bool>(timer_);
+}
+
+void RolloutBox::SetOnFinished(Delegate<void()>&& callback) noexcept {
+    onFinished_ = Move(callback);
 }
 
 void RolloutBox::Step(double delta) noexcept {
@@ -117,6 +124,7 @@ void RolloutBox::Step(double delta) noexcept {
         Apply(target_);
         // 콜백 안에서 자기 타이머를 놓는다 — Application은 약한 참조로 들고 있다.
         timer_.Reset();
+        onFinished_.ExecuteIfBound();
     }
 }
 

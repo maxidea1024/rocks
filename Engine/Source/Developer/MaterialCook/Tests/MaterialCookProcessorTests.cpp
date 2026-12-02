@@ -2352,6 +2352,8 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
 }
 
 ROCKS_SHADER_TYPE_NAME(NeverMaterialName, "MaterialCookNeverMaterial");
+// 엔진 셰이더 전용 정점 입력 이름이다(머티리얼 정점 입력이 아니다 — 완결 검사가 세지 않는다).
+ROCKS_SHADER_TYPE_NAME(EngineOnlyVertexInputName, "MaterialCookEngineOnlyVertexInput");
 
 // 늘 거르는 머티리얼 타입이다(엔진 기본 머티리얼 완결 검사의 음성 — 이 타입 조합이 없다).
 bool NeverCompile(Span<const uint8>, shader::VertexInputTypeId, uint32,
@@ -2401,11 +2403,17 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
     request.packages = Span<const CookedManifestEntry* const>(packages);
     const shader::ShaderFormatFacts formats[] = {facts};
 
-    // 완결: 렌더러 타입 넷 × StaticMesh — 사용 대상이 비어도 정점 입력 전부로 넘긴다.
+    // 완결: 렌더러 타입 넷 × StaticMesh — 사용 대상이 비어도 머티리얼 정점 입력 전부로 넘긴다.
+    // 엔진 셰이더 전용 정점 입력(usedWithMaterials 거짓 — RenderBase BuiltinVertexInput 모양)은
+    // 세지 않는다(개정 63).
     {
         shader::ShaderTypeRegistry registry(allocator);
         REQUIRE(registry.Register(render::RendererShaderTypes()));
         REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+        const shader::ShaderVertexInputType engineOnly[] = {shader::MakeShaderVertexInputType(
+            EngineOnlyVertexInputName, "/Engine/Private/VertexInput/MaterialCookEngineOnly.rsh",
+            shader::ShaderTypeOwner::Engine)};
+        REQUIRE(registry.RegisterVertexInputTypes(engineOnly));
         REQUIRE(registry.Freeze());
         MaterialShaderBundles source;
         Array<MaterialShaderJobCounts> jobs(scene.env.allocator);
@@ -2416,9 +2424,9 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         source.Unbind();
         CHECK(sink.reports == 0);
         REQUIRE(sink.bundles.Size() == 1);
-        // MS3e: 기본 머티리얼의 job은 사용 대상이 비어도 등록부 정점 입력 전부로 센다.
+        // MS3e: 기본 머티리얼의 job은 사용 대상이 비어도 등록부 머티리얼 정점 입력 전부로 센다.
         REQUIRE(jobs.Size() == 1);
-        CHECK(jobs[0].vertexInputs == registry.VertexInputTypes().Size());
+        CHECK(jobs[0].vertexInputs == render::RendererVertexInputTypes().Size());
         REQUIRE(sink.inputs.Size() == 1);
         CHECK(sink.inputs[0] == render::StaticMeshVertexInputName.hash);
     }

@@ -14,9 +14,7 @@ namespace rocks::ui::gallery {
 namespace {
 
 constexpr LogCategory LogOutlinerRow{"UiDemo.Outliner"};
-// 행 칸 수치다(UE SSceneOutliner 행 — 들여쓰기·화살표·아이콘·눈).
-constexpr float OutlinerIndentPerDepth = 14.0f;
-constexpr Vec2 OutlinerExpanderSize{14, 14};
+// 행 칸 수치다(UE SSceneOutliner 행 — 아이콘·눈. 들여쓰기·화살표는 ExpanderArrow — UE 10·16).
 constexpr Vec2 OutlinerIconSize{16, 16};
 constexpr Vec2 OutlinerEyeSize{16, 16};
 constexpr float OutlinerCellGap = 4.0f;
@@ -25,8 +23,6 @@ constexpr float OutlinerHiddenOpacity = 0.5f;
 
 constexpr VectorImageKey VisibleIcon = VectorImageKey::FromPath("Common/Visible");
 constexpr VectorImageKey HiddenIcon = VectorImageKey::FromPath("Common/Hidden");
-constexpr VectorImageKey ExpandedIcon = VectorImageKey::FromPath("Common/CaretDown");
-constexpr VectorImageKey CollapsedIcon = VectorImageKey::FromPath("Common/CaretRight");
 constexpr VectorImageKey OpenFolderIcon = VectorImageKey::FromPath("Common/FolderOpen");
 
 Result<void> PlaceCentered(Element& child, const Geometry& row, float x, Vec2 size) noexcept {
@@ -74,22 +70,19 @@ Result<void> OutlinerRow::Initialize(GalleryContext& context,
     }
 
     auto eyeIcon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto expanderIcon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+    auto expander = SharedPtr<ExpanderArrow>::TryMake(allocator_, allocator_);
     auto classIcon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto label = SharedPtr<InlineEditableText>::TryMake(allocator_, allocator_, shaper, Platform{});
     auto type = MakeText(context, {}, NormalFont, ColorRef::FromTheme(ThemeSlot::White25));
-    if (!eyeIcon || !expanderIcon || !classIcon || !label || !type) {
+    if (!eyeIcon || !expander || !classIcon || !label || !type) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     eyeIcon.Value()->SetDesiredSize(OutlinerEyeSize);
-    expanderIcon.Value()->SetDesiredSize(OutlinerExpanderSize);
     classIcon.Value()->SetDesiredSize(OutlinerIconSize);
     auto eye = MakeIconButton(eyeIcon.Value());
-    auto expander = eye ? MakeIconButton(expanderIcon.Value())
-                        : Result<SharedPtr<Button>>::Failure(eye.Error());
-    if (!expander) {
-        return Result<void>::Failure(expander.Error());
+    if (!eye) {
+        return Result<void>::Failure(eye.Error());
     }
 
     OutlinerRow* self = this;
@@ -106,6 +99,10 @@ Result<void> OutlinerRow::Initialize(GalleryContext& context,
              [self](StringView text, TextCommitReason reason) noexcept {
                  self->view_.CommitRename(self->Key(), text, reason);
              })});
+    if (ready) {
+        ready = TryAddChild(expander.Value());
+    }
+
     if (ready) {
         ready = TryAddChild(classIcon.Value());
     }
@@ -125,8 +122,9 @@ Result<void> OutlinerRow::Initialize(GalleryContext& context,
     context_ = &context;
     eyeIcon_ = eyeIcon.Value();
     eye_ = eye.Value();
-    expanderIcon_ = expanderIcon.Value();
     expander_ = expander.Value();
+    // 계층 선을 그린다(UE SSceneOutliner — SExpanderArrow ShouldDrawWires).
+    expander_->SetDrawWires(true);
     classIcon_ = classIcon.Value();
     label_ = label.Value();
     type_ = type.Value();
@@ -134,8 +132,6 @@ Result<void> OutlinerRow::Initialize(GalleryContext& context,
     type_->SetVisibility(Visibility::HitTestInvisible);
     eye_->SetOnClicked(Delegate<void()>::CreateLambda(
         [self]() noexcept { self->view_.ToggleVisibility(self->Key()); }));
-    expander_->SetOnClicked(Delegate<void()>::CreateLambda(
-        [self]() noexcept { self->view_.ToggleExpansion(self->Key()); }));
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -157,22 +153,16 @@ Result<void> OutlinerRow::Bind(TableItem item) noexcept {
     item_ = item;
     // World는 이름을 바꾸지 않는다(UE 월드 항목).
     label_->SetReadOnly(entry->kind == OutlinerItemKind::World);
-    const bool branch = model.ChildCount(entry->id) > 0;
-    const bool expanded = branch && tree->IsExpanded(item.key);
+    const bool expanded = item.hasChildren && item.expanded;
     const bool hidden = model.IsHidden(entry->id);
     const bool hasEye = entry->kind == OutlinerItemKind::Actor || model.HasActorsBelow(entry->id);
     // 빈 폴더(아래 액터 없음)는 눈이 없다(D10). 자식이 없으면 화살표 자리만 비운다.
     eye_->SetVisibility(hasEye ? Visibility::Visible : Visibility::Hidden);
-    expander_->SetVisibility(branch ? Visibility::Visible : Visibility::Hidden);
+    expander_->Bind(item);
     const VectorImageKey icon =
         entry->kind == OutlinerItemKind::Folder && expanded ? OpenFolderIcon : entry->type->icon;
     auto styled = eyeIcon_->SetStyleBrush(
         StyleBrush::Svg(hidden ? HiddenIcon : VisibleIcon, OutlinerEyeSize, ThemeSlot::Foreground));
-    if (styled) {
-        styled = expanderIcon_->SetStyleBrush(StyleBrush::Svg(
-            expanded ? ExpandedIcon : CollapsedIcon, OutlinerExpanderSize, ThemeSlot::Foreground));
-    }
-
     if (styled) {
         styled =
             classIcon_->SetStyleBrush(StyleBrush::Svg(icon, OutlinerIconSize, entry->type->tint));
@@ -219,8 +209,18 @@ Button* OutlinerRow::EyeButton() const noexcept {
     return eye_.Get();
 }
 
-Button* OutlinerRow::ExpanderButton() const noexcept {
+ExpanderArrow* OutlinerRow::Expander() const noexcept {
     return expander_.Get();
+}
+
+Optional<Vec2> OutlinerRow::ExpanderPoint() const noexcept {
+    if (!expander_ || !expander_->Item().hasChildren) {
+        return {};
+    }
+
+    const Geometry& geometry = expander_->GetGeometry();
+    return geometry.render.Apply(
+        {expander_->ArrowOffset() + ExpanderArrowSize * 0.5f, geometry.size.y * 0.5f});
 }
 
 InlineEditableText* OutlinerRow::Label() const noexcept {
@@ -245,13 +245,13 @@ Result<void> OutlinerRow::Arrange(const Geometry& geometry) noexcept {
     auto arranged =
         PlaceCentered(*eye_, geometry, eyeColumn.x + (eyeColumn.width - OutlinerEyeSize.x) * 0.5f,
                       OutlinerEyeSize);
-    float x =
-        labelColumn.x + OutlinerCellGap + OutlinerIndentPerDepth * static_cast<float>(item_.depth);
+    float x = labelColumn.x + OutlinerCellGap;
+    const Vec2 expanderSize = expander_->ComputeDesiredSize(1);
     if (arranged) {
-        arranged = PlaceCentered(*expander_, geometry, x, OutlinerExpanderSize);
+        arranged = PlaceCentered(*expander_, geometry, x, expanderSize);
     }
 
-    x += OutlinerExpanderSize.x + OutlinerCellGap;
+    x += expanderSize.x + OutlinerCellGap;
     if (arranged) {
         arranged = PlaceCentered(*classIcon_, geometry, x, OutlinerIconSize);
     }

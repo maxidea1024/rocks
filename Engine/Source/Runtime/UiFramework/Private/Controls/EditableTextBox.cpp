@@ -308,36 +308,53 @@ Result<void> EditableTextBox::SetErrorReporter(SharedPtr<ErrorReporter> reporter
         return Result<void>::Success();
     }
 
-    // 지금 오류를 새 쪽으로 옮긴다: 새 reporter에 먼저 알리고(실패하면 아무것도 바꾸지 않는다), 옛
-    // reporter는 지우고, 내장 표지는 뗀다.
-    if (reporter && errorText_.IsValid()) {
-        auto reported = reporter->SetError(errorText_);
-        if (!reported) {
-            return reported;
+    SharedPtr<ErrorReporter> previous = Move(reporter_);
+    if (reporter) {
+        // 지금 오류를 새 reporter에 먼저 알린다(실패하면 아무것도 바꾸지 않는다).
+        if (errorText_.IsValid()) {
+            auto reported = reporter->SetError(errorText_);
+            if (!reported) {
+                reporter_ = Move(previous);
+                return reported;
+            }
+        }
+
+        if (marker_) {
+            marker_->DisconnectMenu();
+            if (!RemoveChild(*marker_)) {
+                Log::Warning(LogEditableTextBox, "The built-in error marker could not be detached");
+            }
+
+            marker_ = {};
+            InvalidateLayout();
+        }
+
+        reporter_ = Move(reporter);
+    } else if (errorText_.IsValid()) {
+        // 내장 팝업으로 돌아간다 — 지금 오류로 표지를 다시 만든다. 실패하면 앞 reporter와 오류를
+        // 그대로 둔다(헤더 약속).
+        auto current = errorText_.DeepClone(allocator_);
+        if (!current) {
+            reporter_ = Move(previous);
+            return Result<void>::Failure(current.Error());
+        }
+
+        errorText_ = {};
+        auto restored = SetError(current.Value());
+        if (!restored) {
+            reporter_ = Move(previous);
+            errorText_ = Move(current.Value());
+            return restored;
         }
     }
 
-    if (reporter_ && reporter_->HasError()) {
-        if (auto cleared = reporter_->SetError({}); !cleared) {
+    // 새 쪽이 자리를 잡은 뒤에만 옛 reporter를 지운다.
+    if (previous && previous->HasError()) {
+        if (auto cleared = previous->SetError({}); !cleared) {
             Log::Warning(LogEditableTextBox,
                          "The previous error reporter could not be cleared: {Error}",
                          ErrorCodeName(cleared.Error()));
         }
-    }
-
-    if (reporter && marker_) {
-        marker_->DisconnectMenu();
-        (void)RemoveChild(*marker_);
-        marker_ = {};
-        InvalidateLayout();
-    }
-
-    reporter_ = Move(reporter);
-    if (!reporter_ && errorText_.IsValid()) {
-        // 내장 팝업으로 돌아간다 — 지금 오류로 표지를 다시 만든다.
-        Text current = Move(errorText_);
-        errorText_ = {};
-        return SetError(current);
     }
 
     return Result<void>::Success();

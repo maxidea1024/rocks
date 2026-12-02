@@ -3,6 +3,7 @@
 #include "../GalleryParts.h"
 
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
 namespace rocks::ui {
@@ -44,7 +45,10 @@ public:
 
     // self-test 접근자다(26.14절).
     Button* EyeButton() const noexcept;
-    Button* ExpanderButton() const noexcept;
+    // 펼침 화살표다(UiFramework ExpanderArrow — 31.6절).
+    ExpanderArrow* Expander() const noexcept;
+    // 화살표 가운데의 창 좌표다(배치 전이거나 자식이 없으면 비어 있다 — self-test).
+    Optional<Vec2> ExpanderPoint() const noexcept;
     InlineEditableText* Label() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -59,8 +63,7 @@ private:
     GalleryContext* context_ = nullptr;
     SharedPtr<Frame> eyeIcon_;
     SharedPtr<Button> eye_;
-    SharedPtr<Frame> expanderIcon_;
-    SharedPtr<Button> expander_;
+    SharedPtr<ExpanderArrow> expander_;
     SharedPtr<Frame> classIcon_;
     SharedPtr<InlineEditableText> label_;
     SharedPtr<TextLabel> type_;
