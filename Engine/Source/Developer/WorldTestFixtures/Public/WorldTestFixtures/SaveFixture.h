@@ -37,7 +37,7 @@ public:
     ROCKS_PROPERTY() int32 score = 0;
     ROCKS_PROPERTY() String label;
     ROCKS_PROPERTY() SoftObjectRef<> asset;
-    ROCKS_NATIVE() LeaseSlot lease;
+    ROCKS_NATIVE(WorldOnly) LeaseSlot lease;
 };
 
 // 영속 상태를 더한 SceneComponent 파생이다. 같은 Actor의 형제 Component를 가리키는 강한 참조(새

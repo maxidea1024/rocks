@@ -1,4 +1,6 @@
 #include "WorldInternal.h"
+#include <ContentHashing/DeriveGuid.h>
+#include <Core/Diagnostics/Log.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -9,6 +11,7 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldLog.h>
 
 // 레벨 편입이다(Docs/Design/EngineRuntime 29절): 로드한 Level 그래프를 장부에 넣고 수명 단계로
 // 진행한다. 순서: 검증(바꾸지 않음) → 용량 → 장부·타입 규칙(실패하면 되돌림) → 정리 → 부착
@@ -37,11 +40,14 @@ struct AdoptedActor {
     bool hasNull = false;
     // rootComponent가 components 밖이다(비운다).
     bool clearRoot = false;
+    // 저장된 영속 Entity ID와 World 안 Entity ID다(Docs/Design/WorldEditing.ko.md 2.3절).
+    Guid entityGuid;
+    Guid entityId;
 };
 
 } // namespace
 
-Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded) noexcept {
+Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded, Guid levelInstanceGuid) noexcept {
     RootRef<Object> root = Move(loaded);
     if (!CanMutate()) {
         return Result<LevelAdoption>::Failure(
@@ -109,6 +115,7 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded) noexcept {
                 }
 
                 rootComponent = value.RootComponent();
+                entry.entityGuid = value.entityGuid_;
                 return owned.TryAppend(value.Components());
             });
             if (!read) {
@@ -217,6 +224,39 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded) noexcept {
         }
     }
 
+    // 영속 Entity ID(Docs/Design/WorldEditing.ko.md 2.3절 — 바꾸지 않는다): 값이 없는 Actor는
+    // CorruptData, 이 Level 안이나 World에 같은 Entity ID가 있으면 AlreadyExists다. 조용히 새로
+    // 발급하지 않는다(WE-D3 — 인스턴스 Guid 없이 같은 레벨을 두 번 편입하는 실수를 드러낸다).
+    {
+        HashMap<Guid, uint32> adoptedIds(allocator_);
+        for (usize position = 0; position < actors.Size(); ++position) {
+            AdoptedActor& actor = actors[position];
+            if (actor.entityGuid == Guid{}) {
+                Log::Error(LogWorld, "Level adoption rejected: actor {Index} has no entity guid",
+                           position);
+                return Result<LevelAdoption>::Failure(ErrorCode::CorruptData);
+            }
+
+            actor.entityId =
+                levelInstanceGuid == Guid{}
+                    ? actor.entityGuid
+                    : DeriveGuid(LevelInstanceEntityDomain, levelInstanceGuid, actor.entityGuid);
+            auto seen = adoptedIds.Insert(actor.entityId, static_cast<uint32>(position));
+            if (!seen) {
+                return Result<LevelAdoption>::Failure(seen.Error());
+            }
+
+            if (seen.Value() != InsertOutcome::Inserted || entityIndex_.Contains(actor.entityId)) {
+                Log::Error(LogWorld,
+                           "Level adoption rejected: actor {Index} repeats an entity id already "
+                           "in the level or the world (adopt the level as an instance to place "
+                           "it more than once)",
+                           position);
+                return Result<LevelAdoption>::Failure(ErrorCode::AlreadyExists);
+            }
+        }
+    }
+
     // --- 2. 용량(뒤 단계가 할당 실패로 멈추지 않게 — 29.2절 4) ---
     const usize actorTotal = actors_.Size() + actors.Size();
     const usize componentTotal = componentCount_ + components.Size();
@@ -224,7 +264,8 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded) noexcept {
         !pendingStart_.TryEnsureCapacity(actorTotal) ||
         !destroyActors_.TryEnsureCapacity(actorTotal) ||
         !destroyComponents_.TryEnsureCapacity(componentTotal) ||
-        !pendingComponentStart_.TryEnsureCapacity(componentTotal)) {
+        !pendingComponentStart_.TryEnsureCapacity(componentTotal) ||
+        !entityIndex_.Reserve(entityIndex_.Count() + actors.Size())) {
         return Result<LevelAdoption>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -292,6 +333,11 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded) noexcept {
         }
 
         for (const AdoptedActor& actor : actors) {
+            if (const ObjectHandle* indexed = entityIndex_.Find(actor.entityId);
+                indexed != nullptr && *indexed == actor.handle) {
+                entityIndex_.Erase(actor.entityId);
+            }
+
             actorIndex_.Erase(actor.handle.slot);
             (void)With<Actor>(actor.handle, [](Actor& value) noexcept {
                 value.world_ = nullptr;
@@ -332,6 +378,9 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded) noexcept {
         // 정리는 순서를 지키므로 이 자리가 정리 뒤 Level 배열의 자리다.
         record.levelPosition = static_cast<uint32>(position);
         record.spawnOrder = ++spawnedTotal_;
+        record.entityId = actor.entityId;
+        // 용량을 위에서 확보했으므로 실패하지 않는다.
+        (void)entityIndex_.Insert(actor.entityId, actor.handle);
         if (!record.components.TryEnsureCapacity(actor.componentCount)) {
             return rollback(ErrorCode::OutOfMemory);
         }

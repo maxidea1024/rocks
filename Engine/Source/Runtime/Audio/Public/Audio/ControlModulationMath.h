@@ -105,7 +105,7 @@ enum class ControlFade : uint8 {
 
 // 믹스 단계 값이다(UE FSoundModulationMixValue — 정규화 영역 선형 보간). 기본은 목표 1, attack·
 // release 0.1 s, 현재 값 1이다.
-struct ControlMixValue {
+struct ROCKS_AUDIO_API ControlMixValue {
     // 목표와 현재 값을 value로 둔다.
     void Reset(float value, float attackSeconds, float releaseSeconds) noexcept;
     // fade 종류를 바꾼다(같은 종류 재지정은 무시 — Override는 예외). seconds > 0이면 Attack·

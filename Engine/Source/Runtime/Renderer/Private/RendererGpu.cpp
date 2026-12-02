@@ -774,7 +774,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto vertices = ImportOnce(graph, imported, vertexHandle, "MeshVertices");
             auto indexBuffer = ImportOnce(graph, imported, indexHandle, "MeshIndices");
             auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride);
-            auto sections = graph.Arena().TryNewArray<RenderMeshSection>(mesh->sections.Size());
+            // 묶음은 메시 section 하나다(23.4절 개정 32 — section 단위 항목).
+            auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
             if (!vertices || !indexBuffer || !pipeline || !sections) {
                 Log::Error(LogRenderer,
                            "Render mesh {Index}:{Generation} draw could not be recorded; skipped",
@@ -782,9 +783,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            for (usize index = 0; index < mesh->sections.Size(); ++index) {
-                sections.Value()[index] = mesh->sections[index];
-            }
+            sections.Value()[0] = mesh->sections[batch.section];
 
             accesses.Buffer(vertices.Value(), graphics::ResourceAccess::VertexOrIndex)
                 .Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
@@ -796,7 +795,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                    mesh->indices.format,
                                                    mesh->texCoordCount,
                                                    sections.Value().Data(),
-                                                   static_cast<uint32>(mesh->sections.Size()),
+                                                   1u,
                                                    batch.offset,
                                                    batch.count};
         }
@@ -846,7 +845,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // depth prepass: 깊이를 0(reversed-Z 먼 평면)으로 지우고 불투명 묶음을 쓴다.
         GraphPassAccesses depthAccesses(graph);
-        auto depthDraws = recordDraws(MeshPass::DepthPrepass, view.batches.View(), depthAccesses);
+        auto depthDraws = recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses);
         if (!depthDraws) {
             return Result<void>::Failure(depthDraws.Error());
         }

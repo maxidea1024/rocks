@@ -9,26 +9,30 @@
 #include <RenderData/RenderIds.h>
 #include <Renderer/DrawItemKey.h>
 
-// InstanceIndices 묶음이다(Docs/Design/Renderer 22.7절). view·pass마다 가시 행을 그리기 항목
-// 키(메시, 컬 방향)로 묶고 묶음마다 GPU 행 번호 목록(R32Uint)을 이어 붙인다. 묶음 순서는 (메시
-// index·generation, 컬 방향), 묶음 안 순서는 장면 행 순이다. GPU 행이 없는(대기 중) 행은 그리지
+// InstanceIndices 묶음이다(Docs/Design/Renderer 22.7절, 23.4절 개정 32). view·pass마다 가시 행의 그
+// pass 그리기 항목을 키(메시, 컬 방향, 머티리얼, section)로 묶고 묶음마다 GPU 행 번호
+// 목록(R32Uint)을 이어 붙인다. 묶음 순서는 (메시 index·generation, 컬 방향, 머티리얼
+// index·generation, section), 묶음 안 순서는 장면 행 순이다. GPU 행이 없는(대기 중) 행은 그리지
 // 않는다. 목록 합계가 상한을 넘으면 넘는 묶음을 그리지 않고 건너뛴 수를 돌려준다(렌더러가
 // 프레임마다 Log Error).
 //
 // 사용 예(view마다, pass마다):
 //   auto skipped = render::AppendInstanceBatches(scene, gpuScene, visibleRows,
-//   MeshPass::DepthPrepass,
+//   MeshPass::PositionDepth,
 //                                                limit, scratch, indices, batches);
 namespace rocks::render {
 
 class GpuScene;
 class RenderScene;
 
-// 묶음 하나다. 그리기는 section마다 같은 목록을 쓴다(instanceListOffset = offset).
+// 묶음 하나다(메시 section 하나를 그린다 — instanceListOffset = offset).
 struct InstanceBatch {
-    MeshPass pass = MeshPass::DepthPrepass;
+    MeshPass pass = MeshPass::PositionDepth;
     RenderMeshId mesh;
     graphics::CullMode cull = graphics::CullMode::Back;
+    // 머티리얼 pass(MaterialDepth·BasePass)의 section 머티리얼이다(위치 전용 pass는 null).
+    RenderMaterialId material;
+    uint32 section = 0;
     // indices 안 시작과 인스턴스 수다.
     uint32 offset = 0;
     uint32 count = 0;

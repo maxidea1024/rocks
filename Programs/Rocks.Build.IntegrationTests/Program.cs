@@ -158,6 +158,7 @@ try
     await IdeScriptsTests.RunAsync(root);
     await GameProjectTests.RunAsync();
     MetadataTemporaryCleanupTests.Run();
+    MetadataFrontEndTests.Run();
     await PlatformPrivateHeaderTests.RunAsync(toolchain, Path.Combine(fixture, "platform-header"));
     await PublicHeaderCheckTests.RunAsync(toolchain, Path.Combine(fixture, "public-header-checks"));
     await UnityProfileCommandTests.RunAsync(root, Directory.CreateDirectory(Path.Combine(fixture, "unity-profile-command")).FullName,

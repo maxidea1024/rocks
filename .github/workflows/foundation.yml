@@ -29,6 +29,9 @@ jobs:
     env:
       # Rocks.proj passes --require-verified-toolchain on: a compiler outside Build/Toolchain.json's verified list fails the build.
       RequireVerifiedToolchain: 'on'
+      # Reflection metadata runs both front ends and compares their outputs byte for byte; the clang front end keeps its checks until they move to
+      # generated checks (Docs/Design/ReflectionHeaderParser.ko.md HP5b, HPD15). Local builds use the header front end by default.
+      ROCKS_META_FRONTEND: shadow
     defaults:
       run:
         shell: pwsh

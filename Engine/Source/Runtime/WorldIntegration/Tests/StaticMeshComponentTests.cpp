@@ -616,12 +616,13 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(Primitive 62, Actor 8 — 태그 ER 31.4절·물리 이벤트 PH4e·PH5d
-    // 포함). MeshComponent가 4, StaticMeshComponent가 27, StaticMeshActor가 선언 root 1을 더한다.
+    // 필드 수는 상속분을 포함한다(Primitive 62, Actor 9 — 영속 Entity ID·태그 ER 31.4절·물리 이벤트
+    // PH4e·PH5d 포함). MeshComponent가 4, StaticMeshComponent가 27, StaticMeshActor가 선언 root 1을
+    // 더한다.
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 66, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 93, false},
-        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 9, false},
+        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 10, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

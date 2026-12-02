@@ -1,28 +1,41 @@
 #pragma once
 
 #include <Object/ObjectAccessContext.h>
+#include <Core/Containers/Array.h>
+#include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
+#include <Object/TypeLease.h>
 #include <SparksVm/VmHost.h>
 
 namespace rocks {
 
 class ObjectRegistry;
+struct FieldValue;
+struct RuntimeFunctionOps;
 
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime.ko.md — EI2). ObjectRegistry 하나에 묶이고 그
 // Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든 함수는
 // Registry 소유 스레드에서만 부른다(SR-D11).
 //
 // handle 표현(SR-D2): VM Ref 값(u64) = 상위 32비트 slot, 하위 32비트 generation. 0은 null이다.
-// 생존(IsAlive): Alive와 DestroyRequested는 살아 있다(파괴 요청 대상은 같은 프레임에 null이 아니다
-// — SparksBinding B12, 비 const 호출·setter 건너뛰기는 호출이 생명 주기로 정한다).
+// 생존(IsAlive): Registry에서 Alive인 객체만 살아 있다. 파괴 요청·Discard·cutoff·회수는
+// 죽었다(null로 읽힌다 — Registry 접근도 Destroyed다, FunctionReflection FD8). World의 파괴
+// 지연(SparksBinding B12 PendingDestroy — Registry로는 아직 Alive)은 SetPendingDestroyQuery가 알려
+// 준다.
 //
-// 지금(EI2b) 하는 것: handle 변환, IsAlive, GetContext. 엔진 묶기·호출(Bind·GetField·SetField·
-// CallNative·IsA)은 EI2c, 로드·유지 자원은 EI4 — 그 전에는 묶기가 거부되고(사유를 남긴다) 호출은
-// ContractViolation이다.
+// 엔진 묶기(SR-D4): 엔진 참조는 REFS의 선언 ID·주인 TypeId로 TypeRegistry에서 찾고, 서술자는 런타임
+// schema로 만든 서술자와 글자로 대조한다. 값 대응(SR-D6)은 Bool·정수·실수(Scalar — 실수는 f64
+// 비트), enum(Scalar — Hidden을 뺀 case 번호, SparksBinding B4), 객체 참조(Ref — Sparks `T?`라
+// `?<x>`), 문자열(Buf)이고 그 밖의 형식·Result 반환 함수·계산 속성·문맥·리터럴은 묶기를
+// 거부한다(사유를 남긴다 — EI2f·EI3·EI5). 로드·유지 자원은 EI4. 필드 읽기·쓰기는
+// PathRead·PathWrite(변경 통지·객체 밖 필드 포함), 함수 호출은 FunctionCall이다. 파괴 지연 대상에는
+// Const 함수와 읽기만 하고, 그 밖의 호출·쓰기는 효과 없이 건너뛴다(결과 자리는 0 값 — SparksBinding
+// B12).
 class ROCKS_SCRIPTRUNTIME_API ScriptHost final : public sparks::VmHost {
 public:
     // registry·access는 이 host보다 오래 산다.
-    ScriptHost(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept;
+    ScriptHost(Allocator& allocator, ObjectRegistry& registry,
+               const ObjectAccessContext& access) noexcept;
 
     ScriptHost(const ScriptHost&) = delete;
     ScriptHost& operator=(const ScriptHost&) = delete;
@@ -47,6 +60,22 @@ public:
     // (GetContext가 ContractViolation). 이 Registry의 handle이어야 한다(아니면 WrongContext).
     Result<void> SetContext(ObjectHandle context) noexcept;
 
+    // World의 파괴 지연 대상인지 묻는 함수다(SparksBinding B12 PendingDestroy — Registry로는 Alive,
+    // FunctionReflection FD8). 할당하지 않고 사용자 코드를 부르지 않는 조회여야 한다. EI3가 World로
+    // 채운다. null(기본)이면 파괴 지연 대상이 없다. context는 query와 함께 넘기는 사용자 값이다.
+    //
+    // 사용 예:
+    //   host.SetPendingDestroyQuery(
+    //       [](void* world, ObjectHandle object) noexcept {
+    //           return static_cast<World*>(world)->IsPendingDestroy(object);
+    //       },
+    //       &world);
+    using PendingDestroyQuery = bool (*)(void* context, ObjectHandle object) noexcept;
+    void SetPendingDestroyQuery(PendingDestroyQuery query, void* context) noexcept {
+        pendingQuery_ = query;
+        pendingContext_ = context;
+    }
+
     // ---- VmHost ----
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;
@@ -59,11 +88,67 @@ public:
     sparks::VmFaultKind SetField(sparks::VmHostCall& call, uint64 object) noexcept override;
     sparks::VmFaultKind CallNative(sparks::VmHostCall& call) noexcept override;
     sparks::VmFaultKind MakeLiteral(sparks::VmHostCall& call) noexcept override;
+    bool IsA(uint64 handle, uint64 type) noexcept override;
+    bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
+
+    // 지금까지 묶은 수다. 실패한 모듈 추가가 그 모듈의 묶음을 되돌린다(TruncateBindings).
+    usize BindingCount() const noexcept {
+        return bindings_.Size();
+    }
+
+    // 묶음 표를 count개로 줄인다(그 뒤에 묶은 것을 버린다 — ScriptRuntime::AddModule 실패).
+    void TruncateBindings(usize count) noexcept;
 
 private:
+    // 묶음 하나다(VmHostBinding::id가 이 표의 번호 — SR-D4). 필드는 ID로 기억하고 쓸 때마다 실제
+    // 타입에서 찾는다(파생·객체 밖 필드). 엔진 함수는 묶을 때 찾은 함수 표를 주인 lease와 함께
+    // 쥔다(엔진 C++ 타입은 reload하지 않고, lease는 runtime이 TypeRegistry보다 먼저 소멸하는 종료
+    // 순서와 맞다 — SR-D2).
+    struct Binding {
+        sparks::BytecodeRefKind kind = sparks::BytecodeRefKind::Type;
+        TypeId owner{};
+        Guid member{};
+        // 필드 값 형식(Field), 함수 flag(NativeFunction).
+        ValueType value{};
+        uint32 flags = 0;
+        // 진단 로그의 표시 이름이다(모듈 문자열 — 모듈은 runtime보다 오래 산다).
+        StringView name;
+        // NativeFunction: 함수를 찾은 타입의 lease와 그 함수 schema·연산표.
+        TypeLease functionOwner;
+        const FunctionSchema* function = nullptr;
+        const RuntimeFunctionOps* functionOps = nullptr;
+    };
+
+    // 창의 bank별 다음 자리다(인자는 bank마다 앞에서부터 — SparksVm 6.2절, 수신자는 Ref 0번).
+    struct WindowCursor {
+        usize scalar = 0;
+        usize ref = 0;
+        usize buf = 0;
+    };
+
+    // 창의 다음 값을 type의 FieldValue로 옮긴다. 창이 모자라거나 값이 형식에 맞지 않으면 거짓이고,
+    // 할당 실패는 call.Fail(OutOfMemory)까지 하고 거짓이다.
+    bool ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,
+                      FieldValue& out) noexcept;
+    // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열 버퍼).
+    sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
+                                    const FieldValue& value) noexcept;
+    // World 파괴 지연 대상인지다(query가 없으면 거짓).
+    bool IsPendingDestroy(ObjectHandle object) const noexcept;
+    // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).
+    sparks::VmFaultKind WriteZero(sparks::VmHostCall& call, const ValueType& type) noexcept;
+    // 엔진 오류를 host 반환으로 바꾸고 원인을 남긴다: 할당 실패는 call.Fail(OutOfMemory), 그 밖은
+    // 원인 오류 로그(멤버 이름·연산·오류 코드) 뒤 ContractViolation이다(조용히 넘기지 않는다).
+    sparks::VmFaultKind Fault(sparks::VmHostCall& call, const Binding& binding,
+                              const char* operation, ErrorCode error) noexcept;
+
+    Allocator* allocator_;
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
     ObjectHandle context_{};
+    PendingDestroyQuery pendingQuery_ = nullptr;
+    void* pendingContext_ = nullptr;
+    Array<Binding> bindings_;
 };
 
 } // namespace rocks

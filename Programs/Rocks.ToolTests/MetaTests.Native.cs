@@ -214,8 +214,8 @@ internal static partial class MetaTests
         const string lease = "namespace probe { struct Lease { static constexpr bool RocksRequiresWorldOnlyOwner = true; };\n" +
             "struct Wrapper { Lease inner; };\n";
         AddRejectGroup(context, "Meta.WorldOnlyOwnerTraitNeedsWorldOnlyClass", [
-            Declaration(extra: "ROCKS_NATIVE() Lease lease;").Replace("namespace probe {", lease, StringComparison.Ordinal),
-            Declaration(extra: "ROCKS_NATIVE() Wrapper lease;").Replace("namespace probe {", lease, StringComparison.Ordinal)],
+            Declaration(extra: "ROCKS_NATIVE(WorldOnly) Lease lease;").Replace("namespace probe {", lease, StringComparison.Ordinal),
+            Declaration(extra: "ROCKS_NATIVE(WorldOnly) Wrapper lease;").Replace("namespace probe {", lease, StringComparison.Ordinal)],
             "RMC2206", "WorldOnly owner");
         // private NATIVE 멤버는 GENERATED_BODY가 있으면 생성 static_assert가 friend로 접근해 컴파일된다(검증 컴파일).
         suite.Add("Meta.PrivateNativeMemberCompilesWithGeneratedBody", async () =>
