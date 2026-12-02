@@ -12,6 +12,7 @@
 #include <Mesh/Common/MeshSocket.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <Mesh/SimpleCollision.h>
+#include <Mesh/StaticMesh/StaticMeshCookedCollision.h>
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <Object/ObjectRefs.h>
@@ -55,7 +56,7 @@ public:
 #endif
           materialSlots(allocator), sockets(allocator), simpleCollision(allocator),
           defaultCollision(allocator), minLod(allocator), numStreamedLods(allocator),
-          renderData(allocator) {
+          renderData(allocator), cookedCollision(allocator) {
         numStreamedLods.defaultValue = StaticMeshGroupStreamedLods;
     }
 
@@ -99,6 +100,8 @@ public:
 
     // ---- 쿠킹 데이터(쿠킹 처리기가 채운다 — MA2b2) ----
     ROCKS_PROPERTY() StaticMeshRenderData renderData;
+    // 쿠킹 물리 형상이다(쿠킹 처리기가 채운다 — PhysicsModule 7.1.30절 PH6e3b).
+    ROCKS_PROPERTY() StaticMeshCookedCollision cookedCollision;
 };
 
 // Mesh 모듈 리플렉션 타입 등록은 RegisterMeshTypes(Mesh/MeshBuildSettings.h)다.

@@ -17,6 +17,8 @@
 // 4절), StaticMesh 필드 연결은 MA2b다.
 namespace rocks {
 
+class PackageBulkSource;
+
 // 형상 수 합의 상한이다(compound 자식 번호를 16비트로 담는다 — 4.8절 4).
 inline constexpr uint32 CollisionMaxElements = 65535;
 
@@ -283,6 +285,13 @@ ROCKS_MESH_API Result<void> StoreConvexGeometry(const ConvexGeometry& geometry,
 // 그대로다. 스레드: package를 읽으므로 그 Registry 소유 스레드에서 부른다.
 ROCKS_MESH_API Result<void> LoadConvexGeometry(const CollisionConvex& convex,
                                                const Package& package, ConvexGeometry& out,
+                                               CollisionDiagnostic* failure = nullptr) noexcept;
+
+// 같은 판정으로 bulk 원본에서 읽는다(쿠킹 문맥 — CookContext::bulkSource, PhysicsModule 7.1.30절
+// PH6e3b). bulk를 못 읽으면 CorruptPackage(BulkUnreadable)와 ReadBulk의 오류다. 스레드: bulk
+// 원본의 규칙을 따른다.
+ROCKS_MESH_API Result<void> LoadConvexGeometry(const CollisionConvex& convex,
+                                               PackageBulkSource& bulk, ConvexGeometry& out,
                                                CollisionDiagnostic* failure = nullptr) noexcept;
 
 // collision의 볼록 형상마다 LoadConvexGeometry로 bulk를 본다(진단 index = 볼록 형상 번호).
