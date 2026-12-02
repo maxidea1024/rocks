@@ -1,0 +1,40 @@
+# Rocks Strata — 에디터 구조와 착수 계획
+
+기준일: 2026-12-02 · 개정 2 · 상태: **설계 초안**(결정 STD1–STD16은 권장안, STD1·STD3·STD5·STD9는 사용자 확인 대기. 교차 검증 1회 반영 — 14.1절). 구현은 없다.
+
+Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이티브 에디터다([전체 계획](../EngineImplementationPlan.ko.md) 22절). 이 문서는 에디터 코드를 **어디에 두고**(폴더·모듈), **무엇이 먼저 끝나야 하며**(선행 작업), **어떤 순서로 짓는지**(마일스톤)를 정한다. 에디터 기능 하나하나의 상세 설계(Transaction, Inspector, viewport 등)는 각 마일스톤 착수 때 이 폴더에 장을 더한다.
+
+| 항목 | 내용 |
+|---|---|
+| 기준 문서 | [전체 계획](../EngineImplementationPlan.ko.md) 2.5·3.1·3.2·21·22절 · [UI 툴킷](../UiToolkit/README.ko.md) 2·6·9장 · [빌드 타깃](../BuildTargets/README.ko.md) 3.1·3.3·3.8절·BS5 · [모듈 로더](../ModuleLoader/README.ko.md) ML5b·ML6 · [저장소 구성](../../Guides/RepositoryLayout.ko.md) |
+| UE 기준 | 로컬 클론 `C:\github\UnrealEngine` 5.8.4 `release`(commit `f45729c0b6f0`). UE 경로는 `Engine/Source/` 기준 |
+| 코드 기준 | `origin/feature/engine-runtime` `ae626c695`(2026-12-02) |
+| 이름 | 제품·실행 파일은 Rocks Strata(`RocksStrata`), 코드 층 이름은 Editor(폴더 `Source/Editor`, 모듈 type `Editor`, 매크로 `ROCKS_WITH_EDITOR`). UE 이름은 대응표에만 적는다 |
+| 식별자 | 단계 ST0–ST12(Strata), 결정 STD1–STD16, 선행 항목 SP-*(8장), 열린 항목 SO*(13장) |
+
+## 요약
+
+1. **문제.** `Engine/Source/Editor/`는 문서에만 있고 모듈이 하나도 없다. 그래서 에디터·도구에서만 쓰는 UI 부품(독, 색 선택기, 차트, 메뉴 막대 등 약 2만 줄)이 런타임 모듈 `UiFramework`·`UiCore`에 쌓였고, Outliner·Content Browser 견본은 `Programs/UiDemo` 안에 있다(1장).
+2. **폴더.** UE와 같은 세 그룹을 쓴다. 출시 게임에 들어가는 `Engine/Source/Runtime`, 도구용 `Engine/Source/Developer`, 에디터 전용 `Engine/Source/Editor`. 실행 파일은 `Programs/RocksStrata`, 타깃 규칙은 `Engine/Source/RocksStrata.Target.cs`다(3장).
+3. **UI 경계.** 부품이 갈 곳은 질문 두 개로 정한다. 출시 게임 화면이 쓰는가(아니면 Runtime 밖), Object 모델(리플렉션·Transaction·에셋)에 닿는가(닿으면 Editor, 아니면 Developer의 새 모듈 `ToolElements`). 지금 `UiFramework`에 있는 도구 부품은 `ToolElements`로 옮긴다(5장).
+4. **모듈.** UI 없는 편집 기반 `EditorBackend`와 셸 `EditorFramework`를 나누고, 기능은 모듈 하나씩(`Inspector`·`AssetBrowser`·`LevelEditor`·`EditorViewport`·`GraphView`)으로 둔다. 코드가 없는 모듈은 미리 만들지 않는다(4장). 제품 이름은 2026-12-02에 Rocks Studio에서 Rocks Strata로 바뀌었다(2장).
+5. **빌드 준비 상태.** 빌드 도구는 Editor 그룹·type·타깃 종류·매크로·Modular 링크를 이미 구현했다. 남은 것은 정책 검사의 폴더 목록 세 곳, 에디터 시험 타깃, 그리고 첫 Editor 타깃 자체(BS5)다(1.3절).
+6. **마일스톤.** 지금 착수할 수 있는 것은 ST0(스펙 확정), ST1(빌드·정책), ST2(도구 부품 분리 — UI 세션과 조율), ST3(Strata 뼈대 실행 파일), ST4a·ST4b(편집 기반 스펙과 값 변경 Transaction — 화면 없이 진행), ST5a·ST5b(배치 저장·로그 패널), ST8a·ST8c(Asset Browser 탐색·임포트)다. Inspector·프로젝트 열기·Level 편집·3D viewport·Tryout은 선행 작업이 남아 있다(8·9장).
+7. **가장 큰 매듭.** 화면보다 World 쪽 기반이 먼저다. 레벨 패키지(World 저장), 객체의 영속 안정 ID, 컴포넌트 필드의 편집 경로가 아직 없어서 구조 변경 Transaction·Outliner·실제 컴포넌트 Inspector가 여기에 걸린다(8.5절 SP-AS2·SP-WD1·SP-WD2).
+
+## 장 목록
+
+- [1. 현재 상태](01-CurrentState.ko.md)
+- [2. 이름과 용어](02-Terminology.ko.md)
+- [3. 폴더 구조](03-FolderLayout.ko.md)
+- [4. 모듈](04-Modules.ko.md)
+- [5. UI 부품 경계와 이동](05-UiBoundary.ko.md)
+- [6. 실행 파일·타깃·부트](06-HostAndBoot.ko.md)
+- [7. 편집 기반 요약](07-EditingCore.ko.md)
+- [8. 선행 작업](08-Prerequisites.ko.md)
+- [9. 마일스톤](09-Milestones.ko.md)
+- [10. 결정](10-Decisions.ko.md)
+- [11. UE와 다른 점](11-DifferencesFromUnreal.ko.md)
+- [12. 다른 문서 개정](12-OtherDocRevisions.ko.md)
+- [13. 범위 밖과 열린 항목](13-OutOfScope.ko.md)
+- [14. 개정 기록](14-Revisions.ko.md)
