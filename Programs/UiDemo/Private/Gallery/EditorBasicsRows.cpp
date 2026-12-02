@@ -1,6 +1,6 @@
 #include "EditorBasicsRows.h"
 
-#include "../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Layout/SizeBox.h>
@@ -32,7 +32,7 @@ constexpr Vec2 SuggestionBoxSize{220, 22};
 void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status,
                          EditorBasicsSamples& samples) noexcept {
     Allocator& allocator = context.allocator;
-    auto shaper = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     auto navigations = SharedPtr<uint32>::TryMake(allocator, 0u);
     auto renames = SharedPtr<uint32>::TryMake(allocator, 0u);
     auto adds = SharedPtr<uint32>::TryMake(allocator, 0u);

@@ -10,14 +10,14 @@ namespace rocks::ui {
 // capture가 서비스를 더 오래 쥘 수 있다).
 //
 // 사용 예:
-//   auto cursor = SharedPtr<DemoCursor>::TryMake(allocator, *window);
+//   auto cursor = SharedPtr<WindowCursor>::TryMake(allocator, *window);
 //   (void)app.SetCursorService(cursor.Value());
 //   ...
 //   cursor.Value()->Detach();   // 창을 부수기 전
-class DemoCursor final : public CursorService {
+class ROCKS_UIWINDOWHOST_API WindowCursor final : public CursorService {
 public:
-    explicit DemoCursor(platform::Window& window) noexcept;
-    ~DemoCursor() noexcept override;
+    explicit WindowCursor(platform::Window& window) noexcept;
+    ~WindowCursor() noexcept override;
 
     // 잠금을 풀고 창과의 연결을 끊는다. 그 뒤 LockPointer는 NotReady, UnlockPointer는 아무것도 하지
     // 않는다.

@@ -3,7 +3,7 @@
 #include "GalleryButtonDecorator.h"
 
 #include "../../DemoLog.h"
-#include "../../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
@@ -76,7 +76,7 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
                                              GalleryRichTextSamples& samples) noexcept {
     Allocator& allocator = context.allocator;
     auto grid = SharedPtr<Grid>::TryMake(allocator, allocator);
-    auto shaper = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     auto buttons = SharedPtr<GalleryButtonDecorator>::TryMake(allocator, context, samples);
     if (!grid || !shaper || !buttons) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);

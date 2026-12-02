@@ -1,15 +1,15 @@
-#include "DemoCursor.h"
+#include <UiWindowHost/Services/WindowCursor.h>
 
 namespace rocks::ui {
 
-DemoCursor::DemoCursor(platform::Window& window) noexcept : window_(&window) {
+WindowCursor::WindowCursor(platform::Window& window) noexcept : window_(&window) {
 }
 
-DemoCursor::~DemoCursor() noexcept {
+WindowCursor::~WindowCursor() noexcept {
     Detach();
 }
 
-void DemoCursor::Detach() noexcept {
+void WindowCursor::Detach() noexcept {
     if (window_) {
         window_->UnlockPointer();
     }
@@ -17,7 +17,7 @@ void DemoCursor::Detach() noexcept {
     window_ = nullptr;
 }
 
-Result<void> DemoCursor::LockPointer(Vec2 at) noexcept {
+Result<void> WindowCursor::LockPointer(Vec2 at) noexcept {
     if (!window_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -25,7 +25,7 @@ Result<void> DemoCursor::LockPointer(Vec2 at) noexcept {
     return window_->LockPointer(at.x, at.y);
 }
 
-void DemoCursor::UnlockPointer(Vec2 releaseAt) noexcept {
+void WindowCursor::UnlockPointer(Vec2 releaseAt) noexcept {
     if (!window_) {
         return;
     }
