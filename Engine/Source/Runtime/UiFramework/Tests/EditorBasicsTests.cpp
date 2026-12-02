@@ -15,6 +15,7 @@
 #include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Controls/InlineErrorText.h>
 #include <UiFramework/Controls/NoticeBox.h>
+#include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Layout/SectionHeader.h>
@@ -30,7 +31,8 @@
 // 상태·Hand 커서·역할), 오류 글자(접힘·펼침 애니메이션·EditableTextBox 주입), 오류 아이콘(Hidden
 // 자리 유지·툴팁), 알림 상자(크기·종류·오른쪽 내용). c2 동작 버튼: 종류별 스타일
 // 값(ModifyContentPadding· 아이콘·색), 누름 버튼과 콤보(메뉴 열림), 둘 다 없음 거부, Simple 아이콘
-// 전용 스타일, 비활성.
+// 전용 스타일, 비활성. c3 세그먼트: 하나 고름(누름·다시 누름 유지·←→·알림), 여럿 고름(Shift
+// 더하기·그냥 누름 하나·정확한 알림·마지막 거부·allowEmpty), 검사, 역할.
 
 namespace rocks::ui {
 
@@ -423,6 +425,172 @@ TEST(UiFramework_ActionButtonClicksOrOpensMenu) {
                                   .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
     CHECK(icon.Value()->GetStyle() == SimpleButtonStyle());
     CHECK(icon.Value()->Label()->GetVisibility() == Visibility::Collapsed);
+}
+
+namespace {
+
+constexpr uint64 SegmentA = 10;
+constexpr uint64 SegmentB = 20;
+constexpr uint64 SegmentC = 30;
+
+// 세그먼트 알림을 기록한다(값 바뀜·집합 바뀜 수·체크 알림 목록).
+struct SegmentLog {
+    explicit SegmentLog(Allocator& allocator) noexcept : checks(allocator) {
+    }
+
+    Optional<uint64> changed{};
+    uint32 sets = 0;
+    Array<Vec2> checks;
+};
+
+void Watch(SegmentedControl& control, SegmentLog& log) noexcept {
+    control.SetOnValueChanged(SegmentedControl::ValueHandler::CreateLambda(
+        [&log](uint64 value) noexcept { log.changed = value; }));
+    control.SetOnValuesChanged(SegmentedControl::ValuesHandler::CreateLambda(
+        [&log](Span<const uint64>) noexcept { ++log.sets; }));
+    control.SetOnValueChecked(SegmentedControl::CheckedHandler::CreateLambda(
+        [&log](uint64 value, CheckState state) noexcept {
+            (void)log.checks.TryPushBack(
+                {static_cast<float>(value), state == CheckState::Checked ? 1.0f : 0.0f});
+        }));
+}
+
+bool ClickSegment(BasicsBench& bench, SegmentedControl& control, usize index) noexcept {
+    const Vec2 at = BasicsBench::Center(*control.Segment(index));
+    return bench.Pointer(PointerEventType::Down, at) && bench.Pointer(PointerEventType::Up, at);
+}
+
+} // namespace
+
+// 하나 고름: 처음은 첫 칸, 누르면 그 칸 하나(빠진 값 Unchecked·들어온 값 Checked·값 바뀜), 고른
+// 칸을 다시 눌러도 그대로(알림 없음), ←·→는 고름을 옮긴다. 역할은 RadioGroup·RadioButton이다.
+TEST(UiFramework_SegmentedControlSingleSelection) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto control =
+        SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(bench.shaper && control);
+    const SegmentOption options[] = {{.value = SegmentA, .text = "A"},
+                                     {.value = SegmentB, .text = "B", .toolTip = "Bee"},
+                                     {.value = SegmentC, .text = "C"}};
+    REQUIRE(control.Value()->Initialize({.options = options, .fontSize = TestFontSize}));
+    CHECK(*control.Value()->Value() == SegmentA);
+    CHECK(control.Value()->GetAccessibleRole() == AccessibleRole::RadioGroup);
+    CHECK(control.Value()->Segment(0)->GetAccessibleRole() == AccessibleRole::RadioButton);
+    CHECK(control.Value()->Segment(1)->HasToolTip() && !control.Value()->Segment(0)->HasToolTip());
+    SegmentLog log(bench.allocator);
+    Watch(*control.Value(), log);
+    REQUIRE(bench.Make(control.Value()));
+    REQUIRE(ClickSegment(bench, *control.Value(), 1));
+    CHECK(*control.Value()->Value() == SegmentB && control.Value()->Values().Size() == 1);
+    REQUIRE(log.changed.HasValue() && log.checks.Size() == 2);
+    CHECK(*log.changed == SegmentB && log.sets == 1);
+    CHECK(log.checks[0] == Vec2(SegmentA, 0) && log.checks[1] == Vec2(SegmentB, 1));
+    CHECK(control.Value()->Segment(1)->GetState() == CheckState::Checked);
+    CHECK(control.Value()->Segment(0)->GetState() == CheckState::Unchecked);
+    REQUIRE(ClickSegment(bench, *control.Value(), 1));
+    CHECK(*control.Value()->Value() == SegmentB && log.sets == 1);
+    CHECK(control.Value()->Segment(1)->GetState() == CheckState::Checked);
+    REQUIRE(bench.app.SetFocus(0, *control.Value()));
+    // 초점은 첫 칸에서 시작한다 — → 두 번이면 C다.
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    CHECK(*control.Value()->Value() == SegmentC && *log.changed == SegmentC);
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Left)});
+    CHECK(*control.Value()->Value() == SegmentB);
+}
+
+// 여럿 고름: Shift+누름은 더하기·빼기, 그냥 누름은 그 칸 하나(남는 값은 알리지 않는다 — UE보다
+// 정확), 마지막 하나는 수정키로도 빼지 못하고, allowEmpty면 뺄 수 있다. Space는 초점 칸 토글이다.
+TEST(UiFramework_SegmentedControlMultiSelection) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto control =
+        SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(bench.shaper && control);
+    const SegmentOption options[] = {{.value = SegmentA, .text = "A"},
+                                     {.value = SegmentB, .icon = icons::Search},
+                                     {.value = SegmentC, .text = "C", .visible = false}};
+    const uint64 initial[] = {SegmentA};
+    REQUIRE(control.Value()->Initialize(
+        {.options = options, .multiSelect = true, .initial = initial, .fontSize = TestFontSize}));
+    CHECK(control.Value()->GetAccessibleRole() == AccessibleRole::Group);
+    CHECK(control.Value()->Segment(2)->GetVisibility() == Visibility::Collapsed);
+    SegmentLog log(bench.allocator);
+    Watch(*control.Value(), log);
+    REQUIRE(bench.Make(control.Value()));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(ClickSegment(bench, *control.Value(), 1));
+    CHECK(control.Value()->Values().Size() == 2 && control.Value()->HasValue(SegmentB));
+    REQUIRE(log.checks.Size() == 1);
+    CHECK(log.checks[0] == Vec2(SegmentB, 1) && !log.changed.HasValue());
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    log.checks.Clear();
+    // 고른 칸 A를 그냥 누르면 A 하나가 남는다 — B만 Unchecked다.
+    REQUIRE(ClickSegment(bench, *control.Value(), 0));
+    CHECK(control.Value()->Values().Size() == 1 && *control.Value()->Value() == SegmentA);
+    REQUIRE(log.checks.Size() == 1);
+    CHECK(log.checks[0] == Vec2(SegmentB, 0));
+    // 마지막 하나는 Shift로도 빼지 못한다.
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(ClickSegment(bench, *control.Value(), 0));
+    CHECK(control.Value()->HasValue(SegmentA));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    // Space는 초점 칸(→ B)을 토글한다.
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    CHECK(control.Value()->FocusedSegment() == 1 && control.Value()->Values().Size() == 1);
+    control.Value()->OnKeyEvent(
+        KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Space), .chord = {.shift = true}});
+    CHECK(control.Value()->HasValue(SegmentB) && control.Value()->HasValue(SegmentA));
+    // 숨긴 칸은 건너뛴다(끝에서 멈춤).
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    CHECK(control.Value()->FocusedSegment() == 1);
+
+    auto empty =
+        SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(empty);
+    REQUIRE(empty.Value()->Initialize({.options = options,
+                                       .multiSelect = true,
+                                       .allowEmpty = true,
+                                       .initial = initial,
+                                       .fontSize = TestFontSize}));
+    REQUIRE(bench.host->TryAddChild(empty.Value()));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(ClickSegment(bench, *empty.Value(), 0));
+    CHECK(empty.Value()->Values().IsEmpty() && !empty.Value()->Value().HasValue());
+}
+
+// 검사: 선택지 없음·값 겹침·없는 처음 값·없는 SetValues 값·하나 고름에 여럿·빈 집합(allowEmpty
+// 아님).
+TEST(UiFramework_SegmentedControlValidates) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    REQUIRE(shaper);
+    const SegmentOption twice[] = {{.value = SegmentA}, {.value = SegmentA}};
+    const SegmentOption options[] = {{.value = SegmentA}, {.value = SegmentB}};
+    const uint64 missing[] = {SegmentC};
+    const uint64 both[] = {SegmentA, SegmentB};
+    auto make = [&]() noexcept {
+        auto made = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, shaper);
+        return made ? made.Value() : SharedPtr<SegmentedControl>{};
+    };
+    auto none = make();
+    auto dup = make();
+    auto bad = make();
+    auto good = make();
+    REQUIRE(none && dup && bad && good);
+    CHECK(none->Initialize({}).Error() == ErrorCode::InvalidArgument);
+    CHECK(dup->Initialize({.options = twice}).Error() == ErrorCode::InvalidArgument);
+    CHECK(bad->Initialize({.options = options, .initial = missing}).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(good->Initialize({.options = options}));
+    CHECK(good->Initialize({.options = options}).Error() == ErrorCode::AlreadyExists);
+    CHECK(good->SetValues(missing).Error() == ErrorCode::InvalidArgument);
+    CHECK(good->SetValues(both).Error() == ErrorCode::InvalidArgument);
+    CHECK(good->SetValues({}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(good->SetValues(Span<const uint64>(both + 1, 1)));
+    CHECK(*good->Value() == SegmentB);
 }
 
 } // namespace rocks::ui
