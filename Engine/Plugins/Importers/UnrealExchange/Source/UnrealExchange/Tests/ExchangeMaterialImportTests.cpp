@@ -44,6 +44,8 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
               tool.Out("type=Material.SurfaceFromShadingModel") &&
               tool.Out("type=Material.ScalarParameter") && tool.Out("type=Material.Constant3") &&
               tool.Out("type=Material.Output") && tool.Out("toPin=Roughness"));
+        // 물리 재질 Hard 참조(19.3절 — 같은 실행의 PM_Golden).
+        CHECK(tool.Out("physicalMaterial=/Game/Unreal/Game/RxGolden/PM_Golden"));
         const StringView importInfo[] = {GoldenMaterialAsset, "--import", scene.project.View()};
         CHECK(tool.Info(importInfo) == 0);
         CHECK(tool.Out("import.importer=unreal_material 1 current") &&

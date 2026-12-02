@@ -193,6 +193,45 @@ private:
     const OrderedMap<String, AssetId>& references_;
 };
 
+// text(Rocks 리플렉션 JSON 객체 하나)를 output에 ImportJson하고 게시한다. 참조는
+// options.references의 AssetId로 연다. 진단을 남긴 거부(값 형식·범위·모르는 키·참조 대상 불일치)는
+// 덤프 내용의 문제라 InvalidSource / CorruptData다(10.3절 오류 값). 진단이 없는 InvalidArgument는
+// 호출 오류라 그대로다.
+Result<void> ImportTranslatedJson(AssetImportContext& context,
+                                  const UnrealExchangeImportOptions& options, StringView text,
+                                  ObjectHandle output, Allocator& allocator) noexcept {
+    JsonDocument document(allocator);
+    const JsonError parsed = document.Parse(text);
+    if (parsed.code == JsonErrorCode::OutOfMemory) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!parsed.Succeeded()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ReferenceResolver resolver(context, options.references);
+    reflection_text::TextCodecOptions codec;
+    codec.resolver = &resolver;
+    reflection_text::TextDiagnostics diagnostics(allocator);
+    auto prepared = reflection_text::ImportJson(
+        document.Root(),
+        reflection_text::AssignmentTarget::Live(context.Registry(), context.Access(), output),
+        codec, diagnostics);
+    if (!prepared) {
+        const bool content =
+            prepared.Error() == ErrorCode::InvalidArgument && diagnostics.Count() != 0;
+        return content ? context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData)
+                       : Result<void>::Failure(prepared.Error());
+    }
+
+    if (auto published = prepared.Value().Publish(); !published) {
+        return Result<void>::Failure(published.Error());
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAsset& asset,
@@ -219,35 +258,9 @@ Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAs
         return Result<void>::Failure(finished.Error());
     }
 
-    JsonDocument document(allocator);
-    const JsonError parsed = document.Parse(text.View());
-    if (parsed.code == JsonErrorCode::OutOfMemory) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    if (!parsed.Succeeded()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    ReferenceResolver resolver(context, options.references);
-    reflection_text::TextCodecOptions codec;
-    codec.resolver = &resolver;
-    reflection_text::TextDiagnostics diagnostics(allocator);
-    auto prepared = reflection_text::ImportJson(
-        document.Root(),
-        reflection_text::AssignmentTarget::Live(context.Registry(), context.Access(), output),
-        codec, diagnostics);
-    if (!prepared) {
-        // 진단을 남긴 거부(값 형식·범위·모르는 키)는 덤프 내용의 문제다(10.3절 오류 값). 진단이
-        // 없는 InvalidArgument는 호출 오류라 그대로다.
-        const bool content =
-            prepared.Error() == ErrorCode::InvalidArgument && diagnostics.Count() != 0;
-        return content ? context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData)
-                       : Result<void>::Failure(prepared.Error());
-    }
-
-    if (auto published = prepared.Value().Publish(); !published) {
-        return Result<void>::Failure(published.Error());
+    if (auto imported = ImportTranslatedJson(context, options, text.View(), output, allocator);
+        !imported) {
+        return imported;
     }
 
     for (const ExchangeSettingWarning& warning : warnings) {
@@ -257,6 +270,38 @@ Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAs
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ImportReferenceField(AssetImportContext& context,
+                                  const UnrealExchangeImportOptions& options, ObjectHandle output,
+                                  StringView field, StringView objectPath,
+                                  Allocator& allocator) noexcept {
+    // 대상이 없거나(빈 objectPath — UE null) references에 없으면 비운다(재임포트가 옛 참조를 남기지
+    // 않게 — 누락 진단은 계획이 냈다).
+    const bool linked = !objectPath.IsEmpty() && options.references.Find(objectPath) != nullptr;
+    StringBuilder<> text(allocator);
+    JsonWriter writer(text);
+    if (auto written = writer.BeginObject(); !written) {
+        return written;
+    }
+
+    if (auto key = writer.Key(field); !key) {
+        return key;
+    }
+
+    if (auto value = linked ? writer.String(objectPath) : writer.Null(); !value) {
+        return value;
+    }
+
+    if (auto ended = writer.EndObject(); !ended) {
+        return ended;
+    }
+
+    if (auto finished = writer.Finish(); !finished) {
+        return Result<void>::Failure(finished.Error());
+    }
+
+    return ImportTranslatedJson(context, options, text.View(), output, allocator);
 }
 
 } // namespace rocks::exchange_detail

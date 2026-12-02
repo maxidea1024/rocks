@@ -116,28 +116,9 @@ struct Attempt {
     bool prepared = false;
 };
 
-// golden M_Golden은 PM_Golden을 가리킨다(19.1절 6번). PhysMaterial 행은 UX9c 전이라 경고 행이므로,
-// 다른 칸을 보는 시험의 기준 사본에서는 null로 둔다. PhysMaterial을 직접 편집하는 시험은 그 편집을
-// 쓴다(같은 경로를 두 번 편집하지 않는다).
-constexpr StringView PhysicalMaterialSetting = "settings.PhysMaterial";
-constexpr usize MaxRunEdits = 64;
-
 void Run(MaterialEnv& env, Allocator& allocator, const ExchangeAsset& base,
          Span<const JsonEdit> edits, Attempt& attempt, bool substrate = false) noexcept {
-    JsonEdit all[MaxRunEdits + 1] = {{PhysicalMaterialSetting, "null"}};
-    REQUIRE(edits.Size() <= MaxRunEdits);
-    usize count = 1;
-    for (const JsonEdit& item : edits) {
-        if (item.path == PhysicalMaterialSetting) {
-            count = 0;
-        }
-    }
-
-    for (const JsonEdit& item : edits) {
-        all[count++] = item;
-    }
-
-    attempt.prepared = Edit(allocator, base, {}, Span<const JsonEdit>(all, count), attempt.edited);
+    attempt.prepared = Edit(allocator, base, {}, edits, attempt.edited);
     if (!attempt.prepared) {
         return;
     }
@@ -519,37 +500,6 @@ TEST(UnrealExchange_MaterialSettingsEnumValues) {
 
 // enum 표의 값 전부: EnumMap 멤버마다 대응 이름이 Rocks enum에 있고(ImportJson 통과·경고 없음),
 // Rocks에 없는 값은 그 행 번호의 경고 하나다. 접두만 다른 enum은 UE 5.8 값 이름 전부가 통과한다.
-// golden M_Golden 그대로(기준 사본의 PhysMaterial null 없이)는 PhysMaterial 행 경고 하나다(UX9c 전
-// — 19.3절). UX9c가 그 행을 참조 대입으로 바꾸면 이 시험과 Run의 기준 null을 함께 거둔다.
-TEST(UnrealExchange_MaterialSettingsGoldenPhysicalMaterial) {
-    SystemAllocator allocator;
-    {
-        MaterialEnv env(allocator);
-        REQUIRE(env.registered);
-        ExchangeBundle bundle(allocator);
-        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
-        const uint32 asset = FindAsset(bundle, GoldenMaterialPath);
-        REQUIRE(asset != ExchangeNoIndex);
-        const ExchangeAsset& golden = bundle.Assets()[asset];
-        REQUIRE(golden.settings.Find("PhysMaterial").IsObject());
-        Attempt attempt(allocator);
-        attempt.prepared = Edit(allocator, golden, {}, {}, attempt.edited);
-        REQUIRE(attempt.prepared);
-        ExchangeMaterialSettingsInput input;
-        input.asset = &attempt.edited.asset;
-        input.registry = &env.objects;
-        input.access = env.access;
-        REQUIRE(TranslateExchangeMaterialSettings(input, attempt.traits, attempt.usage,
-                                                  attempt.preview, attempt.warnings,
-                                                  attempt.failure));
-        REQUIRE(attempt.warnings.Size() == 1);
-        CHECK(attempt.warnings[0].code == AssetDiagnosticCode::UnsupportedSetting);
-        CHECK(attempt.warnings[0].detail == RowOf("PhysMaterial"));
-    }
-
-    CHECK(allocator.Stats().liveAllocations == 0);
-}
-
 TEST(UnrealExchange_MaterialSettingsEnumTables) {
     SystemAllocator allocator;
     {
@@ -616,7 +566,6 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
         const ExchangeAsset& base = bundle.Assets()[asset];
         {
             const JsonEdit edits[] = {
-                {"settings.PhysMaterial", R"({"objectPath": "/Game/P/PM.PM"})"},
                 {"settings.bEnableTessellation", "true"},
                 {"settings.bUsedWithNanite", "true"},
                 {"settings.LightmassSettings.EmissiveBoost", "2"},
@@ -630,10 +579,9 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             REQUIRE(attempt.prepared);
             REQUIRE(attempt.error == ErrorCode::None);
             // 최상위 경고(설정 순서) 뒤에 묶음 행(postProcess의 UserTextureDivisor)의 경고가 온다.
-            const uint64 expected[] = {RowOf("PhysMaterial"),        RowOf("BlendMode"),
-                                       RowOf("bEnableTessellation"), RowOf("bUsedWithNanite"),
-                                       RowOf("LightmassSettings"),   ExchangeUnknownSettingDetail,
-                                       RowOf("UserTextureDivisor")};
+            const uint64 expected[] = {RowOf("BlendMode"),           RowOf("bEnableTessellation"),
+                                       RowOf("bUsedWithNanite"),     RowOf("LightmassSettings"),
+                                       ExchangeUnknownSettingDetail, RowOf("UserTextureDivisor")};
             REQUIRE(attempt.warnings.Size() == sizeof(expected) / sizeof(expected[0]));
             for (usize index = 0; index < attempt.warnings.Size(); ++index) {
                 CHECK(attempt.warnings[index].code == AssetDiagnosticCode::UnsupportedSetting);

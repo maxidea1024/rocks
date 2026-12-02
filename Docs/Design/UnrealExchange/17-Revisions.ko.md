@@ -42,3 +42,4 @@
 - 개정 40(2026-12-02): 물리 세션(rocks-06) 요청으로 물리 재질 단계 UX9a(UE 추출)·UX9b(임포터 `unreal_physical_material`)·UX9c(머티리얼 `physicalMaterial` 참조 — PH7b1a 뒤)를 더했다(14장). 교환이 받은 요청이라 UXR(교환이 거는 요구)이 아니라 단계 번호다.
 - 개정 41(2026-12-02): UX9a 물리 재질 추출 명세(19장 신설 — 19.1절, 2장 범위, 9.3절 누락 규칙에 물리 재질 경고, golden `PM_Golden`, 자기 시험 `PhysicalMaterialExtraction`). UE 5.8 Chaos가 `bOverride…CombineMode`를 읽지 않음을 확인해 combine mode는 재질 값 그대로 옮긴다(19.1절 3번).
 - 개정 42(2026-12-02): UX9b 착수 세부(19.2절 — 설정 표·`SurfaceType` 번호 규칙·검증·시험). 텍스처 임포터의 설정 적용(번역 → ImportJson → 경고)과 참조 resolver를 공용 `exchange_detail::ApplyExchangeSettings`로 옮긴다. 구현 리뷰 반영: 검증 실패는 `CorruptData`, `SurfaceType`은 출력 전에 보고 번역 전에 출력을 기본값으로 되돌린다(재임포트도 새 임포트와 같은 결과), 임포터 id·버전을 1번에 적었다.
+- 개정 43(2026-12-02): UX9c(19.3절) — 머티리얼 `PhysMaterial` → `physicalMaterial` Hard 참조(임포터가 옮김, 설정 행 `Ignore`), 공용 `exchange_detail::ImportReferenceField`, 인스턴스 쪽은 UX4b2.

@@ -124,7 +124,8 @@ constexpr ExchangeSettingRow UserTextureDivisorMembers[] = {
 
 // UMaterial 덤프 최상위 키(덤프 순서 — MaterialSystem 19.9–19.11절 대응).
 constexpr ExchangeSettingRow MaterialRows[] = {
-    UnsupportedRow("PhysMaterial", "null"),
+    // UX9c(19.3절): 임포터가 physicalMaterial로 옮긴다(PreviewMesh와 같은 모양).
+    Row("PhysMaterial", Kind::Ignore),
     UnsupportedRow("PhysMaterialMask", "null"),
     UnsupportedRow("PhysicalMaterialMap", "[null, null, null, null, null, null, null, null]"),
     UnsupportedRow("RenderTracePhysicalMaterialOutputs", "[]"),

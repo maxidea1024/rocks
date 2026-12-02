@@ -43,4 +43,14 @@ Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAs
                                    Span<const ExchangeSettingRow> rows, ObjectHandle output,
                                    Allocator& allocator) noexcept;
 
+// output의 참조 필드 field 하나를 objectPath 대상에 Hard로 건다(19.3절): {field: objectPath}를
+// ImportJson하고 게시한다(참조는 ApplyExchangeSettings와 같은 resolver — options.references의
+// AssetId). objectPath가 비었거나(UE null) references에 없으면 필드를 비운다(재임포트가 옛 참조를
+// 남기지 않게 — 누락 진단은 계획이 냈다). 실패: 대상 클래스가 필드 타입이 아님 등 ImportJson 거부
+// InvalidSource / CorruptData, 그 밖은 진단 없이 그 오류다.
+Result<void> ImportReferenceField(AssetImportContext& context,
+                                  const UnrealExchangeImportOptions& options, ObjectHandle output,
+                                  StringView field, StringView objectPath,
+                                  Allocator& allocator) noexcept;
+
 } // namespace rocks::exchange_detail
