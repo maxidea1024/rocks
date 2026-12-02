@@ -12,10 +12,10 @@
 // 가져온다(라디오 — 지금 앞에 있는 탭).
 namespace rocks::ui::gallery {
 
-// definitions·bindings·commands·window·area는 메뉴 막대보다 오래 살아야 한다.
+// definitions·commands(바인딩은 commands가 가리킨다)·window·area는 메뉴 막대보다 오래 살아야 한다.
 Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& app,
-                                         CommandSet& definitions, const BindingManager& bindings,
-                                         CommandList& commands, platform::Window& window,
+                                         CommandSet& definitions, CommandList& commands,
+                                         platform::Window& window,
                                          const SharedPtr<DockManager>& area) noexcept;
 
 } // namespace rocks::ui::gallery

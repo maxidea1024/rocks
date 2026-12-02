@@ -651,7 +651,7 @@ TEST(ToolElements_MenuBarOverflowHidesMenusThatDoNotFit) {
     CHECK(!bench.bar->IsMenuHidden(0) && bench.bar->IsMenuHidden(1) && bench.bar->IsMenuHidden(2));
     MenuBarButton* overflow = bench.bar->OverflowButton();
     REQUIRE(overflow);
-    CHECK(overflow->GetVisibility() == Visibility::Visible);
+    CHECK(bench.bar->IsOverflowing());
     // 넘침 메뉴는 숨은 메뉴들(Edit·View)을 하위 메뉴로 보인다.
     REQUIRE(bench.Click(*overflow));
     REQUIRE(bench.Frame());
@@ -666,7 +666,7 @@ TEST(ToolElements_MenuBarOverflowHidesMenusThatDoNotFit) {
     REQUIRE(bench.Frame());
     CHECK(!bench.bar->IsMenuHidden(1) && !bench.bar->IsMenuHidden(2));
     REQUIRE(bench.Frame());
-    CHECK(overflow->GetVisibility() == Visibility::Collapsed && !overflow->IsOpen());
+    CHECK(!bench.bar->IsOverflowing() && !overflow->IsOpen());
 }
 
 TEST(ToolElements_MenuBarOverflowInTitleBarRecoversWhenWidened) {

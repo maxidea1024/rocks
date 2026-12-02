@@ -67,14 +67,15 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
       voiceOwners_(allocator), clips_(allocator), scenes_(allocator), beats_(allocator),
-      emitters_(allocator), releasing_(allocator), detached_(allocator), deferred_(allocator),
-      awaitingStart_(allocator), terminalScratch_(allocator), candidates_(allocator),
-      groups_(allocator), groupScratch_(allocator), mixes_(allocator), overrides_(allocator),
-      adjustments_(allocator), categoryScales_(allocator), categoryCache_(allocator),
-      passive_(allocator), busEntries_(allocator), voiceBusRefs_(allocator),
-      busModifiers_(allocator), loggedBusFallbacks_(allocator), busLinks_(allocator),
-      chainOverrides_(allocator), presetUpdates_(allocator), releasingEffects_(allocator),
-      keyWalk_(allocator), keyVisited_(allocator), reverbZones_(allocator) {
+      modulation_(allocator), emitters_(allocator), releasing_(allocator), detached_(allocator),
+      deferred_(allocator), awaitingStart_(allocator), terminalScratch_(allocator),
+      candidates_(allocator), groups_(allocator), groupScratch_(allocator), mixes_(allocator),
+      overrides_(allocator), adjustments_(allocator), categoryScales_(allocator),
+      categoryCache_(allocator), passive_(allocator), busEntries_(allocator),
+      voiceBusRefs_(allocator), busModifiers_(allocator), loggedBusFallbacks_(allocator),
+      busLinks_(allocator), chainOverrides_(allocator), presetUpdates_(allocator),
+      releasingEffects_(allocator), keyWalk_(allocator), keyVisited_(allocator),
+      reverbZones_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -123,6 +124,10 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
     maxActiveVoices_ = maxActiveVoices;
     activeVoiceLimit_ = maxActiveVoices;
     beats_.Initialize(mixer_.Config().sampleRate);
+    if (auto started = modulation_.Initialize(mixer_.Config().sampleRate); !started) {
+        return started;
+    }
+
     return Result<void>::Success();
 }
 
@@ -161,9 +166,18 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         }
     }
 
+    // 모듈레이션 명령을 적용한다(3.53.5절 — 갱신 앞).
+    modulation_.SetSettings(batch.modulation);
+    for (const engine_audio_detail::ModulationCommand& command : batch.modulationCommands) {
+        modulation_.Apply(command);
+    }
+
     // 박자 시계 묶음 앞(일정 기준 frame·게임 박자 명령 — 재생 수락·scene 제거보다 먼저).
     BeginBeats(batch);
     UpdateMixes(now);
+    // 모듈레이터 갱신(UE ProcessModulators 순서 — 생성기 → 버스 → 믹스 → patch)이다. 재생·버스
+    // 대상은 그 뒤에 이 값을 읽는다.
+    modulation_.Update(now);
     for (ControlCommand& command : batch.commands) {
         switch (command.type) {
         case ControlCommandType::Play:
@@ -264,6 +278,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     }
 
     EndBeats(batch);
+    // 모듈레이션 조회 값·믹스 끝 통지(3.53.5절)다.
+    modulation_.FillValues(batch.modulationValues, batch.modulationNames);
+    modulation_.TakeMixEnded(batch.modulationMixEnded);
     // 게임 스레드가 원자값 없이 읽도록 사본을 묶음에 싣는다.
     batch.stats = Stats();
 }
@@ -519,6 +536,10 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.activeStreams = streams_ != nullptr ? streams_->AcquiredSlots() : 0u;
     stats.activeWideStreams = streams_ != nullptr ? streams_->AcquiredWideSlots() : 0u;
     stats.beatClocks = beats_.ClockCount();
+    stats.controlModulators = modulation_.LiveModulators();
+    stats.controlMixes = modulation_.LiveMixes();
+    stats.modulationDropped = modulation_.Dropped();
+    stats.modulationNonFinite = modulation_.NonFinite();
     stats.beatCommandsPending = beats_.PendingCount();
     stats.beatReschedules = beats_.Reschedules();
     stats.beatEventsDeferred = beats_.DeferredEvents();

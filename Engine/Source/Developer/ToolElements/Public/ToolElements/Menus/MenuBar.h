@@ -1,6 +1,7 @@
 #pragma once
 
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/ClippingRow.h>
 #include <ToolElements/Menus/MenuBarButton.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
@@ -23,7 +24,7 @@ namespace rocks::ui {
 // 사용 예:
 //   auto bar = SharedPtr<MenuBar>::TryMake(allocator, allocator, context);
 //   bar.Value()->AddMenu("File", MenuFill::CreateLambda([&](MenuBuilder& menu) noexcept {
-//       menu.AddCommand(NewId, definitions, commands, bindings);
+//       menu.AddCommand(NewId, commands);
 //       return Result<void>::Success();
 //   }));
 //   bar.Value()->RegisterAccelerators();
@@ -42,8 +43,10 @@ public:
     MenuBarButton* Button(usize index) const noexcept;
     // 넘침 버튼이다(메뉴가 하나도 없으면 null). 다 들어가면 접혀 있다.
     MenuBarButton* OverflowButton() const noexcept;
-    // index 메뉴가 넘쳐 숨었는지다.
+    // index 메뉴가 넘쳐 잘렸는지다(ClippingRow 잘림 — 보이기는 그대로다).
     bool IsMenuHidden(usize index) const noexcept;
+    // 잘린 메뉴가 있어 넘침 버튼이 보이는지다.
+    bool IsOverflowing() const noexcept;
     // 열린 막대 메뉴의 번호다. 없으면 IndexNone이다.
     usize OpenIndex() const noexcept;
     // index 메뉴를 연다. keyboard면 첫 항목에 키보드 초점, 아니면 패널에 초점(외곽선 없음)을 둔다.
@@ -81,14 +84,16 @@ private:
     void OnMenuOpenChanged(bool open) noexcept;
     // F10이다. 막대가 초점을 들고 메뉴가 닫혀 있으면 나가고, 아니면 첫 버튼에 초점을 둔다.
     void ToggleMenuMode() noexcept;
-    // 숨은 버튼이 메뉴를 열고 있거나 초점을 들고 있으면 다음 프레임에 정리한다(배치 중에 메뉴를
-    // 닫거나 초점을 옮기지 않는다 — R16).
-    void ScheduleHiddenCleanup() noexcept;
-    void CleanupHidden() noexcept;
+    // 잘린 메뉴·사라진 넘침 버튼의 열린 메뉴를 닫는다(ClippingRow 정리 콜백 — 다음 프레임, R16).
+    void CloseClipped(usize index) noexcept;
+    // 보이는(잘리지 않은) 다음 버튼 번호다(넘침 버튼 포함). 없으면 from이다.
+    usize NextVisible(usize from, int32 step) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<MenuContext> context_;
     MenuBarStyle style_;
+    // 버튼을 담는 넘침 줄이다(첫 AddMenu에서 만든다 — 32.3절).
+    SharedPtr<ClippingRow> row_;
     // 메뉴 버튼들이고, 메뉴가 있으면 마지막이 넘침 버튼이다.
     Array<SharedPtr<MenuBarButton>> buttons_;
     Array<String> labels_;
@@ -100,7 +105,6 @@ private:
     BindingManager acceleratorBindings_;
     SharedPtr<CommandList> accelerators_;
     bool switching_ = false;
-    SharedPtr<UiTimer> cleanup_;
 };
 
 } // namespace rocks::ui

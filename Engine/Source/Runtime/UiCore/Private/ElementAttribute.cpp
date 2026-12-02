@@ -96,7 +96,7 @@ void Element::UpdateBoundAttributes() noexcept {
     EvaluateVisibilityBinding(bindingPass_);
     if (visibility_ == Visibility::Collapsed) {
         updatingBindings_ = false;
-        ReleaseRetiredVisibility();
+        ReleaseRetiredBindings();
         return;
     }
 
@@ -110,7 +110,7 @@ void Element::UpdateBoundAttributes() noexcept {
 
     // 자식으로 내려가기 전에 끝낸다 — 자식 갱신은 이 요소의 묶음 목록을 돌지 않는다.
     updatingBindings_ = false;
-    ReleaseRetiredVisibility();
+    ReleaseRetiredBindings();
 
     for (const auto& child : ActiveChildren()) {
         if (child->subtreeBindings_) {

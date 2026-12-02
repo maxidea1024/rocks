@@ -16,6 +16,8 @@ class ROCKS_TOOLELEMENTS_API MenuBarButton final : public MenuAnchor {
     ROCKS_UI_ELEMENT(MenuBarButton, MenuAnchor)
 
 public:
+    // 메뉴 막대 항목은 메뉴 항목 역할이다(Docs/Design/UiToolkit 32.4절).
+    AccessibleRole GetAccessibleRole() const noexcept override;
     MenuBarButton(Allocator& allocator, MenuBar& bar,
                   const MenuBarStyle& style = DefaultMenuBarStyle()) noexcept;
 
