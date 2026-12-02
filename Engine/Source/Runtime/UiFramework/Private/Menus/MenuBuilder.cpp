@@ -1,6 +1,8 @@
 #include <UiFramework/Menus/MakeCommandAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuHeading.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Menus/MenuSeparator.h>
 
 namespace rocks::ui {
@@ -107,6 +109,68 @@ void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind
                       .icon = icon,
                       .toolTip = info->description.View()};
     AddEntry(info->label.View(), Move(action), FirstValidChord(commands.Bindings().Chords(*info)));
+}
+
+void MenuBuilder::AddWidget(StringView label, const SharedPtr<Element>& widget) noexcept {
+    FlushSeparator();
+    if (!status_) {
+        return;
+    }
+
+    if (!widget) {
+        status_ = Result<void>::Failure(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    const MenuStyle& style = context_->Style();
+    Allocator& allocator = context_->GetAllocator();
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto holder = SharedPtr<Frame>::TryMake(allocator, allocator);
+    if (!row || !holder) {
+        status_ = Result<void>::Failure(ErrorCode::OutOfMemory);
+        return;
+    }
+
+    SharedPtr<Element> caption;
+    if (!label.IsEmpty()) {
+        auto text = context_->MakeLabel(label, style.label.font);
+        auto padded = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!text || !padded) {
+            status_ = Result<void>::Failure(!text ? text.Error() : padded.Error());
+            return;
+        }
+
+        status_ = padded.Value()->SetPadding(style.labelPadding);
+        if (status_) {
+            status_ = padded.Value()->TryAddChild(text.Value());
+        }
+
+        if (!status_) {
+            return;
+        }
+
+        caption = padded.Value();
+    }
+
+    StackPanel::SlotArgs slots[2] = {
+        {.align = StackAlignment::Center, .content = caption},
+        {.size = Fill(1.0f), .align = StackAlignment::Center, .content = widget}};
+    const usize first = caption ? 0u : 1u;
+    status_ = row.Value()->Construct(
+        {.slots = Span<const StackPanel::SlotArgs>(slots + first, 2 - first)});
+    if (status_) {
+        status_ = holder.Value()->SetPadding(style.rowPadding);
+    }
+
+    if (status_) {
+        status_ = holder.Value()->TryAddChild(row.Value());
+    }
+
+    if (status_) {
+        status_ = panel_->AddItem(holder.Value());
+    }
+
+    hasItems_ = hasItems_ || static_cast<bool>(status_);
 }
 
 void MenuBuilder::AddSeparator() noexcept {

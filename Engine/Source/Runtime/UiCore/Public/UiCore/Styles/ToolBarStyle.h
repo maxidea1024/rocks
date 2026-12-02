@@ -23,9 +23,10 @@ inline constexpr float ToolBarSelectionCornerRadius = 4.0f;
 inline constexpr float ToolBarSeparatorThickness = 2.0f;
 
 // 툴바 스타일이다(UE FToolBarStyle — SlateCore ToolBarStyle.h 71–290행, Docs/Design/UiToolkit
-// 32.2절). buttonPadding·comboButtonPadding·checkBoxPadding은 UE 필드이고 UE MultiBox도 쓰지 않는다
-// (Rocks 툴바도 쓰지 않는다 — 값만 같게 둔다). 블록 바깥 여백은 위젯 칸 블록이 blockPadding(들여쓴
-// 블록은 indentedBlockPadding)을 쓴다.
+// 32.2절). 칸 여백: 버튼·토글은 buttonPadding 좌우(UE SToolBarButtonBlock 508행), 콤보는
+// comboButtonPadding 네 변(SToolBarComboButtonBlock 378행), 위젯 칸은 blockPadding(들여쓰면
+// indentedBlockPadding — SWidgetBlock 106행). checkBoxPadding은 UE 필드이고 UE MultiBox가 쓰지
+// 않는다(값만 같게 둔다).
 struct ToolBarStyle {
     StyleBrush background{};
     Vec4 backgroundPadding{};

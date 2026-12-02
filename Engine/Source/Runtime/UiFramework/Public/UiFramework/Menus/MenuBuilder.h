@@ -29,11 +29,10 @@ public:
 
     // 글자 항목이다. shortcut은 표시만 한다(실행은 명령 목록의 몫).
     void AddEntry(StringView label, MenuAction action, KeyChord shortcut = {}) noexcept;
-    // 명령 항목이다(라벨·단축키는 정의와 바인딩, 설명은 항목 툴팁, 실행·사용 가능·체크는 명령
-    // 목록에서 — UE FMenuBuilder::AddMenuEntry(FUICommandInfo)). 명령 목록은 메뉴보다 오래 살아야
-    // 한다.
-    // 이름·설명·단축키는 commands의 정의·바인딩에서 찾고(단축키는 FirstValidChord), 질의는
-    // MakeCommandAction으로 묶는다. id가 정의에 없으면 빌더 상태가 NotFound다.
+    // 명령 항목이다(UE FMenuBuilder::AddMenuEntry(FUICommandInfo)). 이름·설명(항목 툴팁)·단축키는
+    // commands의 정의·바인딩에서 찾고(단축키는 FirstValidChord — 주 chord가 없으면 보조), 실행·사용
+    // 가능·체크는 MakeCommandAction으로 그때그때 묻는다. 명령 목록은 메뉴보다 오래 살아야 한다.
+    // id가 정의에 없으면 빌더 상태가 NotFound다.
     void AddCommand(Guid id, const CommandList& commands, MenuCheckKind check = MenuCheckKind::None,
                     VectorImageKey icon = {}) noexcept;
     void AddSeparator() noexcept;
@@ -41,6 +40,11 @@ public:
     // 제목의 ASCII 글자는 대문자로 보인다(UE SHeadingBlock ToUpper).
     void BeginSection(StringView heading = {}) noexcept;
     void AddSubMenu(StringView label, MenuFill fill) noexcept;
+    // 위젯 항목이다(UE FMenuBuilder::AddWidget — Docs/Design/UiToolkit 32.4절, 툴바 넘침 메뉴의
+    // 위젯 칸). [라벨(비어 있으면 없음)][위젯(남은 폭)]을 항목 여백(rowPadding) 안에 둔다. 항목
+    // 판정(글자 점프·끌어 놓기)에는 들지 않는다 — 위젯이 자기 입력을 받는다. widget이 null이면 빌더
+    // 상태가 InvalidArgument다.
+    void AddWidget(StringView label, const SharedPtr<Element>& widget) noexcept;
 
     Result<SharedPtr<MenuPanel>> MakePanel() noexcept;
 
