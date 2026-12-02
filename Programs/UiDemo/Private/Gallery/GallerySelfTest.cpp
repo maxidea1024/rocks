@@ -399,7 +399,7 @@ int VerifyOutliner(Application& app, DockManager& area, OutlinerView* view,
 
     // 펼침 화살표 누름은 접기만 하고 선택은 바꾸지 않는다.
     const bool folderSelectedBefore = tree.IsSelected(geometry);
-    auto arrow = Center(view->RowFor(geometry)->ExpanderButton());
+    auto arrow = view->RowFor(geometry)->ExpanderPoint();
     if (!arrow || !Click(app, *arrow) || !app.UpdatePaintCache(viewport, 1) ||
         tree.IsExpanded(geometry) || tree.IsSelected(geometry) != folderSelectedBefore ||
         tree.FindIndex(lighthouse)) {

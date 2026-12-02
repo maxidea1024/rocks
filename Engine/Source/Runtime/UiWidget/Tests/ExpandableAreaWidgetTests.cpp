@@ -1,5 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Layout/ExpandableArea.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiWidget/Controls/ExpandableAreaWidget.generated.h>
 #include <UiWidget/Layout/SpacerWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -49,15 +51,18 @@ TEST(UiWidget_ExpandableAreaKeepsRolesAndOverridesAcrossRebuild) {
     CHECK(native.Value()->ChildAt(1)->GetVisibility() == Visibility::Collapsed);
     area->SetExpanded(true);
     REQUIRE(area->RemoveChild(objects, header.Value().Handle()));
-    CHECK(native.Value()->ChildAt(0)->ChildCount() == 0);
-    CHECK(native.Value()->ChildAt(1)->ChildCount() == 1);
+    // 머리·본문 자식은 ExpandableArea Element의 칸에 붙는다(31.6절).
+    auto& element = StaticElementCast<ExpandableArea>(*native.Value());
+    CHECK(element.HeaderSlot()->ChildCount() == 0);
+    CHECK(element.BodySlot()->ChildCount() == 1);
     REQUIRE(area->AddHeader(objects, header.Value().Handle()));
     area->SetForceVolatile(true);
     area->SetClipToBounds(true);
     REQUIRE(area->SetVisibility(Visibility::HitTestInvisible));
     area->ReleaseElements();
     auto rebuilt = area->TakeElement(objects);
-    REQUIRE(rebuilt && rebuilt.Value()->ChildAt(0)->ChildCount() == 1);
+    REQUIRE(rebuilt);
+    CHECK(StaticElementCast<ExpandableArea>(*rebuilt.Value()).HeaderSlot()->ChildCount() == 1);
     CHECK(rebuilt.Value()->IsVolatile() && rebuilt.Value()->ClipsToBounds());
     CHECK(rebuilt.Value()->GetVisibility() == Visibility::HitTestInvisible);
     rebuilt.Value()->SetVolatile(true);

@@ -16,11 +16,14 @@
 #include <UiFramework/Controls/InlineErrorText.h>
 #include <UiFramework/Controls/NoticeBox.h>
 #include <UiFramework/Controls/SegmentedControl.h>
+#include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Layout/SectionHeader.h>
 #include <UiFramework/Layout/Separator.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Lists/ExpanderArrow.h>
+#include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Text/TextLabel.h>
 
 #include "RichTextTestSupport.h"
@@ -32,7 +35,9 @@
 // 자리 유지·툴팁), 알림 상자(크기·종류·오른쪽 내용). c2 동작 버튼: 종류별 스타일
 // 값(ModifyContentPadding· 아이콘·색), 누름 버튼과 콤보(메뉴 열림), 둘 다 없음 거부, Simple 아이콘
 // 전용 스타일, 비활성. c3 세그먼트: 하나 고름(누름·다시 누름 유지·←→·알림), 여럿 고름(Shift
-// 더하기·그냥 누름 하나·정확한 알림·마지막 거부·allowEmpty), 검사, 역할.
+// 더하기·그냥 누름 하나·정확한 알림·마지막 거부·allowEmpty), 검사, 역할. c4 트리 항목 정보(자식·
+// 펼침·마지막·선 bit), 펼침 화살표(누름 토글·Shift 재귀·들여쓰기 칸 밖 무시), 펼침 영역(누름·통지·
+// 애니메이션·notify 끔·최대 높이·검사).
 
 namespace rocks::ui {
 
@@ -591,6 +596,187 @@ TEST(UiFramework_SegmentedControlValidates) {
     CHECK(good->SetValues({}).Error() == ErrorCode::InvalidArgument);
     REQUIRE(good->SetValues(Span<const uint64>(both + 1, 1)));
     CHECK(*good->Value() == SegmentB);
+}
+
+namespace {
+
+// 트리 시험 원본이다: 1(자식 11, 12(자식 121)), 2. 행은 펼침 화살표 자체다.
+class ExpanderSource final : public TableRowSource {
+public:
+    uint32 RootCount() const noexcept override {
+        return 2;
+    }
+
+    uint64 RootKey(uint32 index) const noexcept override {
+        return index + 1;
+    }
+
+    uint32 ChildCount(uint64 parent) const noexcept override {
+        return parent == 1 ? 2 : (parent == 12 ? 1 : 0);
+    }
+
+    uint64 ChildKey(uint64 parent, uint32 index) const noexcept override {
+        return parent * 10 + index + 1;
+    }
+
+    Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
+        auto arrow = SharedPtr<ExpanderArrow>::TryMake(allocator, allocator);
+        if (!arrow) {
+            return Result<SharedPtr<Element>>::Failure(arrow.Error());
+        }
+
+        arrow.Value()->SetDrawWires(true);
+        return Result<SharedPtr<Element>>::Success(arrow.Value());
+    }
+
+    Result<void> BindRow(Element& row, TableItem item) noexcept override {
+        StaticElementCast<ExpanderArrow>(row).Bind(item);
+        return Result<void>::Success();
+    }
+};
+
+const TableItem* FindRow(const TreeView& tree, uint64 key) noexcept {
+    static TableItem found;
+    for (usize row = 0; row < 16; ++row) {
+        const TableItem item = tree.ItemAtRow(row);
+        if (item.key == key) {
+            found = item;
+            return &found;
+        }
+    }
+
+    return nullptr;
+}
+
+ExpanderArrow* RowArrow(TreeView& tree, uint64 key) noexcept {
+    for (usize i = 0; i < tree.ChildCount(); ++i) {
+        auto* arrow = ElementCast<ExpanderArrow>(tree.ChildAt(i));
+        if (arrow && arrow->Item().key == key && arrow->GetVisibility() != Visibility::Collapsed) {
+            return arrow;
+        }
+    }
+
+    return nullptr;
+}
+
+Vec2 ArrowPoint(const ExpanderArrow& arrow) noexcept {
+    const Geometry& geometry = arrow.GetGeometry();
+    return geometry.render.Apply(
+        {arrow.ArrowOffset() + ExpanderArrowSize * 0.5f, geometry.size.y * 0.5f});
+}
+
+} // namespace
+
+// 트리 항목 정보: 자식 있음·펼침·마지막 자식·선 bit(조상에 뒤 형제가 있는 깊이)다.
+TEST(UiFramework_TreeViewFillsExpanderItemInfo) {
+    BasicsBench bench;
+    ExpanderSource source;
+    auto tree = SharedPtr<TreeView>::TryMake(bench.allocator, bench.allocator, source);
+    REQUIRE(tree && tree.Value()->ExpandAll());
+    REQUIRE(bench.Make(tree.Value()));
+    const TableItem* one = FindRow(*tree.Value(), 1);
+    REQUIRE(one);
+    CHECK(one->hasChildren && one->expanded && !one->lastChild && one->wires == 1);
+    const TableItem* second = FindRow(*tree.Value(), 12);
+    REQUIRE(second);
+    CHECK(second->depth == 1 && second->lastChild && second->hasChildren);
+    // 12의 조상 1에는 뒤 형제 2가 있다(bit 0), 12 자신은 마지막(bit 1 없음).
+    CHECK(second->wires == 1);
+    const TableItem* leaf = FindRow(*tree.Value(), 121);
+    REQUIRE(leaf);
+    CHECK(leaf->depth == 2 && leaf->lastChild && !leaf->hasChildren && leaf->wires == 1);
+    const TableItem* two = FindRow(*tree.Value(), 2);
+    REQUIRE(two);
+    CHECK(two->lastChild && !two->hasChildren && two->wires == 0);
+}
+
+// 펼침 화살표: 화살표 칸 누름은 그 키를 접고 펼치며(선택은 그대로), Shift면 자손까지, 들여쓰기 칸
+// 누름은 화살표가 처리하지 않는다. 들여쓰기는 깊이 × 10이다.
+TEST(UiFramework_ExpanderArrowTogglesTree) {
+    BasicsBench bench;
+    ExpanderSource source;
+    auto tree = SharedPtr<TreeView>::TryMake(bench.allocator, bench.allocator, source);
+    REQUIRE(tree && tree.Value()->ExpandAll());
+    REQUIRE(bench.Make(tree.Value()));
+    ExpanderArrow* nested = RowArrow(*tree.Value(), 12);
+    REQUIRE(nested);
+    CHECK(nested->ArrowOffset() == ExpanderDefaultIndent);
+    CHECK(nested->ComputeDesiredSize(1).x == ExpanderDefaultIndent + ExpanderArrowSize);
+    REQUIRE(nested->GetAccessibleState().expanded.HasValue());
+    CHECK(*nested->GetAccessibleState().expanded);
+    const Vec2 at = ArrowPoint(*nested);
+    REQUIRE(bench.Pointer(PointerEventType::Down, at));
+    REQUIRE(bench.Pointer(PointerEventType::Up, at));
+    CHECK(!tree.Value()->IsExpanded(12) && tree.Value()->IsExpanded(1));
+    REQUIRE(bench.Frame());
+    // Shift+누름은 1과 모든 자손을 토글한다(1이 펼쳐져 있으니 모두 접는다).
+    ExpanderArrow* top = RowArrow(*tree.Value(), 1);
+    REQUIRE(top);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    const Vec2 topAt = ArrowPoint(*top);
+    REQUIRE(bench.Pointer(PointerEventType::Down, topAt));
+    REQUIRE(bench.Pointer(PointerEventType::Up, topAt));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    CHECK(!tree.Value()->IsExpanded(1) && !tree.Value()->IsExpanded(12));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Pointer(PointerEventType::Down, topAt));
+    REQUIRE(bench.Pointer(PointerEventType::Up, topAt));
+    CHECK(tree.Value()->IsExpanded(1) && !tree.Value()->IsExpanded(12));
+}
+
+// 펼침 영역: 머리 누름은 토글하고 알린다(펼침 0.1초 CubicOut — 주입 시계), notify를 끄면 알리지
+// 않는다, 접힘이 끝나면 본문은 Collapsed다. 최대 높이는 전체를 자르고, 제목에는 셰이퍼가 있어야
+// 한다.
+TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto area = SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto body = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(bench.shaper && area && body);
+    REQUIRE(body.Value()->SetWidthOverride(50));
+    REQUIRE(body.Value()->SetHeightOverride(RolloutBodyHeight));
+    REQUIRE(area.Value()->Initialize(
+        {.title = "Details", .body = body.Value(), .initiallyCollapsed = true}));
+    CHECK(area.Value()->Initialize({}).Error() == ErrorCode::AlreadyExists);
+    uint32 notified = 0;
+    area.Value()->SetOnExpansionChanged(
+        ExpandableArea::ExpansionHandler::CreateLambda([&notified](bool) noexcept { ++notified; }));
+    REQUIRE(bench.Make(area.Value()));
+    CHECK(!area.Value()->IsExpanded());
+    CHECK(area.Value()->Rollout()->GetVisibility() == Visibility::Collapsed);
+    const float collapsed = area.Value()->ComputeDesiredSize(1).y;
+    const Vec2 head = BasicsBench::Center(*area.Value()->HeaderButton());
+    REQUIRE(bench.Pointer(PointerEventType::Down, head));
+    REQUIRE(bench.Pointer(PointerEventType::Up, head));
+    CHECK(area.Value()->IsExpanded() && notified == 1);
+    REQUIRE(area.Value()->Rollout()->IsAnimating());
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame(ExpandableRolloutSeconds * 0.5));
+    CHECK(math::Abs(area.Value()->Rollout()->Scale() - CubicOutHalf) < 1e-4f);
+    REQUIRE(bench.Frame(ExpandableRolloutSeconds * 0.5));
+    REQUIRE(bench.Frame());
+    CHECK(area.Value()->ComputeDesiredSize(1).y ==
+          collapsed + RolloutBodyHeight + ExpandableBodyPadding.y + ExpandableBodyPadding.w);
+    area.Value()->SetExpanded(false, false);
+    CHECK(notified == 1 && area.Value()->Rollout()->IsAnimating());
+    REQUIRE(bench.Frame(ExpandableRolloutSeconds));
+    REQUIRE(bench.Frame(ExpandableRolloutSeconds));
+    CHECK(area.Value()->Rollout()->GetVisibility() == Visibility::Collapsed);
+
+    auto capped =
+        SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto tall = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(capped && tall && tall.Value()->SetHeightOverride(500));
+    REQUIRE(capped.Value()->Initialize(
+        {.title = "Capped", .body = tall.Value(), .animate = false, .maxHeight = 60}));
+    REQUIRE(bench.host->TryAddChild(capped.Value()));
+    REQUIRE(bench.Frame());
+    CHECK(capped.Value()->ComputeDesiredSize(1).y == 60);
+    auto bare = SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator,
+                                                   SharedPtr<TextShaper>{});
+    REQUIRE(bare);
+    CHECK(bare.Value()->Initialize({.title = "No shaper"}).Error() == ErrorCode::InvalidArgument);
+    CHECK(capped.Value()->GetAccessibleState().expanded.HasValue());
 }
 
 } // namespace rocks::ui

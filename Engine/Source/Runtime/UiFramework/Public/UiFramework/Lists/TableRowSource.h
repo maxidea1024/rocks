@@ -4,9 +4,20 @@
 
 namespace rocks::ui {
 
+// 선(wire) bit를 담는 깊이 수다(Docs/Design/UiToolkit 31.6절 — 넘는 깊이는 선 없음).
+inline constexpr uint32 MaxTableWireDepth = 64;
+
+// 목록 항목이다. 트리(TreeView)는 깊이·자식 있음·펼침·마지막 자식·선 bit를 채운다(UE ITableRow의
+// DoesItemHaveChildren·IsItemExpanded·IsLastChild·GetWiresNeededByDepth — 펼침 화살표가 쓴다).
+// 평평한 목록은 key와 depth 0만 쓴다. wires의 bit L은 깊이 L의 조상(L == depth면 자기 자신)에게 뒤
+// 형제가 있다는 뜻이다.
 struct TableItem {
-    uint64 key;
-    uint32 depth;
+    uint64 key = 0;
+    uint32 depth = 0;
+    bool hasChildren = false;
+    bool expanded = false;
+    bool lastChild = false;
+    uint64 wires = 0;
 };
 
 // 키는 모델 안에서 유일해야 한다. 원본이 바뀌면 뷰의 Refresh를 호출한다.
