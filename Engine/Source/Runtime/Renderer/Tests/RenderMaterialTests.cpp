@@ -9,10 +9,10 @@
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
+#include <Base/InitializerList.h>
 #include <Renderer/Renderer.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 
 // RS0b2 시험이다(Docs/Design/Renderer 23.4절): 적용 순서(다시 묶은 뒤 옛 머티리얼 제거, 사용 중
 // 제거 거부), 머티리얼·section 판정, section 수 불일치 거부, Skip section이 모든 pass에서 빠짐,
