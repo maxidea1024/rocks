@@ -63,7 +63,7 @@ UE는 모든 body가 `FKAggregateGeom` 원소들의 형상 묶음이다(shape �
 **질량 변경.** 칸은 원소 묶음(감싸기 전)과 원소 잎 형상을 쥔다. 질량 setter(7.1.18절)는 원소 묶음에 질량 중심 감싸기만 다시 씌우므로 형상을 다시 만들지 않는다(실패 경로가 없어 Warning `BodyMassUpdateFailed`를 뺐다). scale·형상 값 변경은 원소 값·잎 형상·묶음을 모두 새로 만든 뒤 한 번에 바꾼다(실패하면 이전 것을 둔다).
 
 **한계·나중.**
-- 원소 종류 Cylinder(CY2)·Convex(PH6c)는 이 단계에 없다(`BodyGeometryKind`에 없음 — 들어오면 원소를 만들지 않고 `InvalidArgument`).
+- 원소 종류 Cylinder(CY2)·Convex(PH6c)는 이 단계에 없다(`BodyGeometryKind`에 없음 — 들어오면 원소를 만들지 않고 `InvalidArgument`). (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
 - 원소 `restOffset`은 받지 않는다(어댑터 경계 4절 — Jolt 대응 없음).
 - 형상 공유는 PH6e다(지금은 body마다 만든다).
 
@@ -177,7 +177,7 @@ UE와 다른 점: UE는 메시가 하드 참조라 로드 대기가 없다. Rock
 **로드 사본의 충돌 몫.** `StaticMeshLoadInfo`(엔진 런타임 33.5절)가 할당기 생성이 되고 필드 셋을 더한다.
 - `collisionElements`: `BodyShapeElement` 배열(scale 전 cm, 메시 공간). UE `CreateGeometry`(`E/Private/PhysicsEngine/Experimental/ChaosInterfaceUtils.cpp:137–229`) 순서대로 구 → 상자 → 캡슐 → 테이퍼드 캡슐이다. 원소 번호(`elementIndex`)가 이 순서다.
 - `complexity`: 메시 `CollisionComplexity` 그대로.
-- `deferredConvexes`·`deferredCylinders`: 아직 원소로 만들지 않는 형상 수(convex — PH6c3, 실린더 — CY2).
+- `deferredConvexes`·`deferredCylinders`: 아직 원소로 만들지 않는 형상 수(convex — PH6c3, 실린더 — CY2). (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
 
 변환(UE `FK…Elem` → 7.1.21절 원소):
 - 구: `center`·`radius`.
@@ -193,7 +193,7 @@ UE와 다른 점: UE는 메시가 하드 참조라 로드 대기가 없다. Rock
 **`useDefaultCollision`.** UE는 이 표지가 켜지면 메시 BodySetup `DefaultInstance`의 충돌 값을 쓴다(`StaticMeshComponent.cpp:2175–2189`). Rocks StaticMesh에는 그 값이 아직 없다. 그래서 PH6c4로 미룬다. 그때까지는 컴포넌트 자기 값을 쓴다. UE 새 메시의 기본 profile은 "BlockAll"(`StaticMesh.cpp:9541`)이고 StaticMeshActor가 같은 값을 넣으므로 기본 경우의 결과는 같다.
 
 **시험(`WorldIntegration/Tests/StaticMeshLoadTests.cpp`의 `MeshCollision_` — 로드 시험 장치를 물리 장면과 함께 쓴다. 시험 묶음 의존에 Physics).**
-- 사본 변환: 형상 넷과 실린더가 섞인 메시에서 원소 순서·값(반높이·반폭·손 계산 쿼터니언·충돌 켬·질량 포함)·미룬 수·complexity, 다시 읽기의 비움.
+- 사본 변환: 형상 넷과 실린더가 섞인 메시에서 원소 순서·값(반높이·반폭·손 계산 쿼터니언·충돌 켬·질량 포함)·미룬 수·complexity, 다시 읽기의 비움. (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
 - `BuildBodyGeometry`: 사본 없으면 원소 0, 있으면 사본 원소 그대로.
 - 물리 장면 World에서 로드: 대기 동안 body 없음 → 통지 뒤 body 생김·line trace hit(상자 윗면) → 다른 메시로 바꾸면 통지 전 body 없음·뒤 새 형상 → 지원 원소 없는 메시면 body 없음 → 메시를 비우면 body 없음.
 - 미룬 형상 Warning 수.
@@ -332,7 +332,7 @@ UE 근거: `ChaosInterface::CreateGeometry`(`ChaosInterfaceUtils.cpp:264–326`)
 - 원천 할당기: 공유 사본은 loader 할당기(World Subsystem 할당기 = World 할당기)다. World 할당기는 World보다 오래 살므로 loader가 먼저 사라져도 컴포넌트·물리 장면이 쥔 원천은 유효하다(PH6c2의 깊은 복사 이유가 사라진다).
 - 키·수명: (대표 에셋 객체 handle, 값 타입). 에셋을 다시 로드하면 객체 handle이 바뀌어 새 값이다. 값은 그 객체 lease를 쥔 loader 항목이 하나라도 있는 동안 산다(UE BodySetup이 메시와 함께 사는 것과 같은 자리 — 마지막 항목이 놓이면 값을 놓는다. 컴포넌트가 이미 가져간 원천은 컴포넌트가 쥔 동안 산다).
 - 실패 통지(로드 실패·읽기 실패)는 공유하지 않는다(통지마다 그 오류 — 읽기 실패 값을 넣지 않는다). 공유 값 넣기가 실패하면(할당 실패) Warning을 남기고 읽은 사본으로 계속한다(그 통지만 공유 못 함).
-- 미룬 형상 Warning(convex·실린더·삼각형)·로드 실패 Warning은 지금처럼 넣은 컴포넌트마다 남는다. 읽기 중 Warning(convex bulk 손상·convex transform 무효로 단위 transform)은 읽기 한 번에 하나다(공유되면 메시 객체마다 한 번).
+- 미룬 형상 Warning(convex·실린더·삼각형)·로드 실패 Warning은 지금처럼 넣은 컴포넌트마다 남는다. 읽기 중 Warning(convex bulk 손상·convex transform 무효로 단위 transform)은 읽기 한 번에 하나다(공유되면 메시 객체마다 한 번). (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
 - 공유 사본에는 메시 객체마다 정해지는 바꾸지 않는 값만 둔다. 렌더 몫(RS0b)이 컴포넌트별 lease 복제본·바뀌는 상태를 더할 때는 공유 사본이 아니라 컴포넌트가 넣을 때 만든다(엔진 런타임 33.5절 — 렌더 세션에 알림).
 
 **PH6e2 시험.** loader 공유 값 규칙(`SlotProbe` 통지): 같은 에셋 두 slot은 값 하나(뒤 통지가 찾음), 다른 타입 키는 못 찾음, 같은 키 두 번 넣기 `AlreadyExists`, 한 slot을 놓아도 값이 남고 모두 놓으면 0, 교체(같은 slot 다른 에셋 요청)는 옛 객체 holder를 놓음(마지막이면 값도), 실패 통지는 넣기 `InvalidArgument`, 자기 slot을 놓은 통지 안의 넣기는 `NotFound`, ReleaseAll도 놓음. 메시: 같은 메시 컴포넌트 둘(convex 메시·삼각형 메시 각각)은 공유 값 하나, 원천 포인터가 같고 물리 장면 공유 형상 항목이 메시마다 하나, 공유 실패 Warning 없음(Warning 수가 컴포넌트별 미룸 Warning뿐 — Release에서도 공유 증거), 하나를 파괴해도 남고 모두 파괴하면 공유 값·공유 형상 0, 그 뒤 같은 메시를 다시 넣으면 새로 읽음(공유 값 하나·body). convex 손상 메시 둘은 공유 값 0·컴포넌트마다 손상·로드 실패 Warning. Release 구성은 convex·삼각형을 읽지 않으므로 공유 형상 0(공유 값은 그대로 메시마다 하나).

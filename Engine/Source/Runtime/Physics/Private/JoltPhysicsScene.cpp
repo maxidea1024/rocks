@@ -435,6 +435,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     slot.parts = Move(parts);
     slot.parts[0].responseSet = slot.responseSet;
     if (slot.motion == BodyMotion::Dynamic) {
+        WarnSimulatedCylinder(slot);
         WarnSimulatedTriangleMesh(slot);
         WarnComplexAsSimpleDynamic(slot);
     }
@@ -640,6 +641,7 @@ void JoltPhysicsScene::SetBodyMotion(PhysicsBodyHandle body, BodyMotion motion,
     ApplyMotionRoles(slot);
     // 전환의 깨움은 이벤트가 아니고 쌓인 이벤트를 지운다(UE SetInstanceSimulatePhysics →
     // WakeInstance — 7.1.19절).
+    WarnSimulatedCylinder(slot);
     WarnSimulatedTriangleMesh(slot);
     WarnComplexAsSimpleDynamic(slot);
     WithoutWakeEvents(slot, wake, [&]() noexcept {
@@ -701,6 +703,27 @@ void JoltPhysicsScene::ApplyMotionRoles(BodySlot& slot) noexcept {
                      "motion failed: {Error} ({Code})",
                      static_cast<uint64>(&slot - slots_.Data()), ErrorCodeName(applied.Error()),
                      DiagBodyShapeRebuildFailed);
+    }
+}
+
+void JoltPhysicsScene::WarnSimulatedCylinder(const BodySlot& slot) const noexcept {
+    // 원기둥은 Jolt에서 가장 불안정한 형상이다(CylinderShape 4.3절 — 캡슐·convex를 권한다).
+    // 시뮬레이션에 드는 원기둥만 본다(부분 충돌 켬과 원소 값의 교집합에 Physics — 질의·trigger
+    // 원기둥은 아님).
+    for (const BodyPart& part : slot.parts) {
+        for (usize index = part.first; index < part.first + part.count; ++index) {
+            const BodyShapeElement& element = slot.geometry[index];
+            const CollisionEnabled effective =
+                CollisionEnabledIntersection(part.collisionEnabled, element.collisionEnabled);
+            if (element.kind == BodyGeometryKind::Cylinder &&
+                CollisionEnabledHasPhysics(effective)) {
+                Log::Warning(LogPhysics,
+                             "Physics body #{Slot} simulates a cylinder element; cylinders are the "
+                             "least stable simulated shape, prefer a capsule or convex hull",
+                             static_cast<uint64>(&slot - slots_.Data()));
+                return;
+            }
+        }
     }
 }
 

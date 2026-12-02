@@ -12,7 +12,7 @@ enum class CollisionShapeKind : uint8 {
     Sphere,
     // 축은 형상 로컬 +Z다.
     Capsule,
-    // Rocks 추가(CY2 — 그 전에는 질의가 hit 없음이다). 축은 형상 로컬 +Z다.
+    // Rocks 추가(CylinderShape 4.5절 CY2 — 정확한 원기둥 질의). 축은 형상 로컬 +Z다.
     Cylinder
 };
 

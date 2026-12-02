@@ -52,7 +52,6 @@ struct StaticMeshLoadInfo {
         collisionElements.Clear();
         complexity = CollisionComplexity::Default;
         deferredConvexes = 0;
-        deferredCylinders = 0;
         triangles.Reset();
         cookedTriangles.Reset();
         deferredTriangles = TriangleMeshDeferral::None;
@@ -67,7 +66,8 @@ struct StaticMeshLoadInfo {
 
     // ---- 물리 몫(PhysicsModule 7.1.26절) ----
     // 단순 충돌 원소다(scale 전 cm, 메시 공간). UE CreateGeometry 순서(구·상자·캡슐·테이퍼드
-    // 캡슐·convex)이고 이 순서가 원소 번호다. convex 점은 원소 transform을 구운 메시 공간이다.
+    // 캡슐·원기둥(Rocks 추가 — CylinderShape 4.5절)·convex)이고 이 순서가 원소 번호다. convex 점은
+    // 원소 transform을 구운 메시 공간이다.
     Array<BodyShapeElement> collisionElements;
     // 메시의 단순·복잡 충돌 쓰임이다(컴포넌트가 원소 질의 역할을 정한다 — 7.1.29절 PH6d1b).
     CollisionComplexity complexity = CollisionComplexity::Default;
@@ -80,10 +80,9 @@ struct StaticMeshLoadInfo {
     TriangleMeshDeferral deferredTriangles = TriangleMeshDeferral::None;
     // 삼각형을 양면으로 다룬다(StaticMesh doubleSidedGeometry — 7.1.29절 PH6d2).
     bool doubleSidedGeometry = false;
-    // 아직 원소로 만들지 않는 형상 수다(convex — Release 구성에서 쿠킹 형상이 없는 것(7.1.30절
-    // PH6e3b), 실린더 — CY2). 넣은 뒤 Warning을 남긴다.
+    // 원소로 만들지 않은 convex 수다(Release 구성에서 쿠킹 형상이 없는 것 — 7.1.30절 PH6e3b). 넣은
+    // 뒤 Warning을 남긴다.
     usize deferredConvexes = 0;
-    usize deferredCylinders = 0;
     // 메시 기본 충돌 값이다(PhysicsModule 7.1.28절 — useDefaultCollision 컴포넌트가 쓴다).
     BodyCollisionDefaults defaultCollision;
 };

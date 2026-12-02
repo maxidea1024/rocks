@@ -276,7 +276,7 @@ PH3c는 둘로 나눈다(크기 — "순서대로").
 - 파일 둘이다. `CollisionShapeKind.h`는 `{ Line, Box, Sphere, Capsule, Cylinder }`이고, `CollisionShape.h`는 값(cm)과 만들기 함수 `Box(halfExtent)`·`Sphere(radius)`·`Capsule(radius, halfHeight)`·`CapsuleFromExtent(extent)`(반경 = max(x, y), 반높이 = z — UE `SetCapsule`)를 가진다.
 - `IsNearlyZero()`는 UE와 같다(`CollisionShape.h:139–158`): 상자는 세 반폭이 모두 `KindaSmallNumber` 이하, 구·캡슐은 반경이 `KindaSmallNumber` 이하(캡슐은 높이를 보지 않는다), Line은 참.
 - Jolt 형상: 상자는 convex radius 0(질의 형상은 모서리를 둥글리지 않는다 — UE 질의도 정확한 상자다). 구는 그대로다. 캡슐은 원통 반길이 = max(반높이 − 반경, `KindaSmallNumber`)이다(UE `GetCapsuleAxisHalfLength` — `:185–189`).
-- Cylinder 질의는 CY2(Jolt 실린더 convex radius 정책 — Cylinder 4.2절) 전에는 `Unsupported`로 hit 없음이다.
+- Cylinder 질의는 CY2(Jolt 실린더 convex radius 정책 — Cylinder 4.2절) 전에는 `Unsupported`로 hit 없음이다. (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
 
 **함수**(`WorldCollision.h`): `ShapeTraceTest(world, start, end, rotation, shape, filter, params)`, `ShapeTraceFirst(…, HitResult&)`, `Result<bool> ShapeTraceAll(…, Array<HitResult>&)`.
 - 형상이 Line이거나 `IsNearlyZero`면 같은 인자의 line trace다(UE `WorldCollision.cpp:151–155`). 이때 길이 0이면 hit 없음이다.
@@ -310,7 +310,7 @@ PH3c는 둘로 나눈다(크기 — "순서대로").
 - Jolt 허용 오차 안의 분리(fraction 0, 부호 있는 깊이 < 0)는 시작 겹침이 아니라 time 0의 일반 hit다.
 - MTD가 없을 때의 대체 법선은 UE와 같다: 겹침은 −trace 방향, 막음은 +Z다.
 - 질의 형상은 stack에 만든다(질의마다 힙에 할당하지 않는다).
-- Cylinder는 World가 hit 없음으로 돌려준다(All도 오류가 아니다).
+- Cylinder는 World가 hit 없음으로 돌려준다(All도 오류가 아니다). (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
 - 삼각형(메시) 형상의 back-face 모드는 메시 body가 들어오는 PH6에서 정한다(PH6d2 — 7.1.29절: 단면 메시는 ray·길이 있는 sweep이 뒷면을 거른다).
 - 시험을 보강했다: 구가 상자 모서리를 맞힌 `impactNormal`, 시작 겹침만 있는 All의 반환 값, 길이 0의 값·버리기, ObjectTypes All과 시작 겹침, `ignoreTouches`와 막는 시작 겹침, Test의 시작 겹침, 이름 있는 상수.
 
@@ -322,7 +322,7 @@ PH3c는 둘로 나눈다(크기 — "순서대로").
 - `bool OverlapBlocking(world, position, rotation, shape, filter, params)`는 막는 겹침이 있는지다. 겹침은 보지 않는다(UE `GeomOverlapBlockingTest` — `bIgnoreTouches`).
 - `bool OverlapAny(…)`는 겹침이든 막음이든 하나라도 있는지다(UE `GeomOverlapAnyTest` — AnyHit).
 - `Result<bool> OverlapAll(…, Array<OverlapResult>&)`는 겹친 컴포넌트를 모두 모은다. 같은 컴포넌트는 하나로 합치고 막음은 OR이다(UE `ConvertOverlapResults`). 순서는 body handle 순(PMD10)이다. 반환 값은 막는 겹침이 있는지다.
-- Line 형상은 겹침이 없다(UE는 구·캡슐·상자·convex만 받는다 — `SceneQuery.cpp:1113–1115`). 비유한 값, 0 quaternion, Cylinder는 hit 없음이다(shape trace와 같다). 크기가 거의 0인 형상은 바꾸지 않고 작은 형상으로 질의한다.
+- Line 형상은 겹침이 없다(UE는 구·캡슐·상자·convex만 받는다 — `SceneQuery.cpp:1113–1115`). 비유한 값, 0 quaternion, Cylinder는 hit 없음이다(shape trace와 같다). 크기가 거의 0인 형상은 바꾸지 않고 작은 형상으로 질의한다. (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
 - 판정은 4.4절 그대로이고, 두 표지는 UE `GeomOverlapMultiImp`(`SceneQuery.cpp:1120–1123`)와 같다. 겹침을 버리는 것(`bIgnoreTouches`)은 Blocking만이고, ObjectTypes 일치를 겹침으로 바꾸는 것(multitrace)은 Any만 끈다.
   - Blocking: 겹침을 버린다. ObjectTypes 일치는 겹침이 되어 버려지므로 Blocking + ObjectTypes는 늘 거짓이다(UE와 같다).
   - Any: 겹침을 남기고 ObjectTypes 일치는 막음이다(`ignoreBlocks`가 버리고 `ignoreTouches`는 상관없다).
@@ -353,7 +353,7 @@ PH3c는 둘로 나눈다(크기 — "순서대로").
 **시험**(`PhysicsOverlapTests.cpp`):
 - Blocking·Any·All의 차이를 확인한다. 막는 상자·겹치는 상자·Ignore 상자·떨어진 상자를 두고, 무시 목록으로 막음을 빼면 Blocking은 거짓, Any는 참이다.
 - ObjectTypes All은 모두 막음이고, `ignoreTouches`면 비어 있다.
-- 회전한 상자만 닿는 배치에서 회전을 확인한다. Line·Cylinder·0 quaternion·장면 없는 World는 거짓이다.
+- 회전한 상자만 닿는 배치에서 회전을 확인한다. Line·Cylinder·0 quaternion·장면 없는 World는 거짓이다. (CY2에서 바뀜 — 원기둥 질의·원소를 만든다, Cylinder 형상 4.5절.)
 - 컴포넌트 trace:
   - 자기 Actor의 자식 컴포넌트를 지나 벽에 맞는다.
   - 컴포넌트 object type·응답을 쓴다(벽이 그 type을 Ignore하거나, 컴포넌트가 벽 type을 Ignore하면 hit 없음).

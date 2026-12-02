@@ -36,6 +36,8 @@ enum class BodyElementMotionRule : uint8 {
 //   Radius), 축은 원소 +Z.
 // - TaperedCapsule: radius(+Z 끝 — UE Radius0), radius1(−Z 끝 — UE Radius1), halfHeight((Length +
 //   Radius0 + Radius1)/2 — 반구 포함), 축은 원소 +Z.
+// - Cylinder: radius와 halfHeight(끝면 중심 사이 거리의 절반 — 반구 없음), 축은 원소 +Z. Rocks
+//   추가다(CylinderShape 4.5절 CY2).
 // - Convex: convex(원소 공간 점 — 7.1.27절). center·rotation은 점에 먼저 적용한다(메시 경로는
 //   0·단위 — 점이 이미 메시 공간이다).
 // - TriangleMesh: triangles(원소 공간 정점·삼각형 — 7.1.29절). center·rotation은 점에 먼저
@@ -109,6 +111,14 @@ struct BodyShapeElement {
         element.kind = BodyGeometryKind::TaperedCapsule;
         element.radius = radius0;
         element.radius1 = radius1;
+        element.halfHeight = halfHeight;
+        return element;
+    }
+
+    static BodyShapeElement Cylinder(double radius, double halfHeight) noexcept {
+        BodyShapeElement element;
+        element.kind = BodyGeometryKind::Cylinder;
+        element.radius = radius;
         element.halfHeight = halfHeight;
         return element;
     }
