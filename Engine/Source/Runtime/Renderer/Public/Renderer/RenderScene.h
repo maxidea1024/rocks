@@ -11,14 +11,20 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/RenderMaterialTable.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 표이고 행 =
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
 //
-// 적용(ApplyInstanceChanges)은 22.2절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → 플래그
-// 갱신, 각 목록은 순서대로. 메시 추가·제거는 렌더러가 앞뒤에서 메시 표에 한다. 계약 위반(없는
-// id·다른 generation, 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬, 잘못된 kind)은 그
-// 명령만 무시하고 Log Error다.
+// 적용(ApplyInstanceChanges)은 23.4절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → 플래그
+// 갱신 → 머티리얼 배정, 각 목록은 순서대로. 메시·머티리얼 추가·제거는 렌더러가 앞뒤에서 표에 한다.
+// 계약 위반(없는 id·다른 generation, 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬, 잘못된
+// kind, section 머티리얼 수가 메시 section 수와 다름, 살아 있지 않은 머티리얼, 범위 밖 section)은
+// 그 명령만 무시하고 Log Error다.
+//
+// section 판정(23.4절): section마다 Draw(머티리얼 판정 Draw)·Skip(머티리얼 없음·머티리얼 Skip)·
+// Wait(머티리얼 Wait)다. Draw가 아닌 section은 모든 pass에서 빠진다. 상태가 바뀔 때 Warning(Skip)·
+// Info(Wait) 한 번이다.
 //
 // 이전 변환(22.3절 리뷰 B1): 변환 갱신을 받은 행은 이전 = 그 프레임 시작의 현재, 현재 = 새 값이고
 // 이번 프레임 이동 목록에 들어간다(같은 프레임 갱신이 둘이면 뒤가 이기고 이전은 프레임 시작 값).
@@ -36,6 +42,12 @@ class ROCKS_RENDERER_API RenderScene {
 public:
     RenderScene(Allocator& allocator, RenderSceneId id) noexcept;
 
+    // section 하나의 판정이다.
+    struct SectionState {
+        RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
+        RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
+    };
+
     RenderScene(const RenderScene&) = delete;
     RenderScene& operator=(const RenderScene&) = delete;
 
@@ -49,14 +61,20 @@ public:
     Result<void> Reserve(const SceneChangeList& changes) noexcept;
 
     // 인스턴스 명령을 적용한다(frame은 렌더러 프레임 번호 — 1부터, 적용마다 커진다). 변경 행·제거
-    // 행 목록을 이번 프레임 것으로 바꾼다. 오류: InvalidArgument(frame이 지난 적용 번호 이하 — 0
+    // 행 목록을 이번 프레임 것으로 바꾼다. 머티리얼 배정은 GPU Scene 행을 바꾸지 않으므로 변경 행이
+    // 아니다(그리기 항목만 다시 만든다). 오류: InvalidArgument(frame이 지난 적용 번호 이하 — 0
     // 포함), 할당 실패(적용 전에 용량을 확보하므로 장면은 그대로다).
     Result<void> ApplyInstanceChanges(const SceneChangeList& changes, RenderMeshTable& meshes,
-                                      uint64 frame) noexcept;
+                                      RenderMaterialTable& materials, uint64 frame) noexcept;
 
-    // 모든 인스턴스를 지운다(메시 사용자 수를 내린다 — 장면을 버리기 전에 부른다). 제거 행 목록은
-    // 지운 행이다.
-    void Clear(RenderMeshTable& meshes) noexcept;
+    // changed 머티리얼을 쓰는 살아 있는 행의 section 판정·그리기 항목을 다시 만든다(머티리얼
+    // 판정·렌더 상태가 바뀐 뒤 — 렌더러가 부른다).
+    void RebuildRowsUsing(Span<const RenderMaterialId> changed,
+                          const RenderMaterialTable& materials) noexcept;
+
+    // 모든 인스턴스를 지운다(메시·머티리얼 사용자 수를 내린다 — 장면을 버리기 전에 부른다). 제거 행
+    // 목록은 지운 행이다.
+    void Clear(RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
     // 행 수(가장 큰 index + 1)와 살아 있는 인스턴스 수다.
     uint32 RowCount() const noexcept {
@@ -113,8 +131,24 @@ public:
         return dirtyFrame_[row];
     }
 
-    const DrawItemKey& DrawItem(uint32 row, MeshPass pass) const noexcept {
-        return drawItems_[row * MeshPassCount + static_cast<uint32>(pass)];
+    // 행의 그리기 항목이다(Draw section마다 pass별 — section 순, 같은 section 안은 PositionDepth·
+    // MaterialDepth·Velocity·BasePass 순).
+    Span<const DrawItemKey> DrawItems(uint32 row) const noexcept {
+        return rows_[row].items.View();
+    }
+
+    // section 순 머티리얼과 판정이다.
+    Span<const RenderMaterialId> SectionMaterials(uint32 row) const noexcept {
+        return rows_[row].materials.View();
+    }
+
+    Span<const SectionState> SectionStates(uint32 row) const noexcept {
+        return rows_[row].states.View();
+    }
+
+    // 지금 velocity에서 빠진 Draw section 수다(마스크·WPO·PDO — 결정 RB7, 렌더러가 Info 한 번).
+    uint64 VelocityExcludedSections() const noexcept {
+        return velocityExcluded_;
     }
 
     // 이번 적용에서 바뀐 살아 있는 행(오름차순)과 지운 행(오름차순)이다. 다음 적용 전까지 유효하다.
@@ -151,9 +185,23 @@ private:
     void Violation(const char* command, RenderInstanceId id, const char* reason) noexcept;
     void MarkDirty(uint32 row, uint64 frame) noexcept;
     void UpdateWorldState(uint32 row, const RenderMeshTable& meshes) noexcept;
-    void RebuildDrawItems(uint32 row) noexcept;
-    void RemoveRow(uint32 row, RenderMeshTable& meshes) noexcept;
+    void RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
+    void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
+    // 행 하나의 section 머티리얼·판정·그리기 항목이다(Reserve가 용량을 확보한다).
+    struct RowSections {
+        explicit RowSections(Allocator& allocator) noexcept
+            : materials(allocator), states(allocator), items(allocator) {
+        }
+
+        Array<RenderMaterialId> materials;
+        Array<SectionState> states;
+        Array<DrawItemKey> items;
+        // 지금 velocity에서 빠진 section 수다.
+        uint32 velocityExcluded = 0;
+    };
+
+    Allocator* allocator_;
     RenderSceneId id_;
     Array<uint32> generation_;
     Array<bool> alive_;
@@ -170,7 +218,7 @@ private:
     Array<uint64> transformFrame_;
     // teleport 갱신을 받은 마지막 프레임이다(그 프레임 동안 이전 = 현재).
     Array<uint64> teleportFrame_;
-    Array<DrawItemKey> drawItems_;
+    Array<RowSections> rows_;
     Array<uint32> dirtyRows_;
     Array<uint32> removedRows_;
     Array<uint32> movedThisFrame_;
@@ -180,6 +228,7 @@ private:
     uint64 applyCount_ = 0;
     uint64 contractViolations_ = 0;
     uint64 drawItemRebuilds_ = 0;
+    uint64 velocityExcluded_ = 0;
 };
 
 } // namespace rocks::render

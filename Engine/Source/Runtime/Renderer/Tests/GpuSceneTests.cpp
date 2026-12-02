@@ -1,5 +1,6 @@
 #include "../../../../Shaders/Shared/GpuSceneLayout.h"
 #include "../../RenderBase/Tests/RecordingDevice.h"
+#include "RendererTestMaterials.h"
 
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Hash/Crc32.h>
@@ -69,25 +70,27 @@ render::RenderInstanceDesc InstanceAt(const Mat4d& localToWorld,
     desc.mesh = mesh;
     desc.localToWorld = localToWorld;
     desc.actorWorldPosition = localToWorld.GetTranslation();
+    // Draw 머티리얼 section 하나(23.4절 — 묶음 시험이 그리기 항목을 본다).
+    desc.sectionMaterials = renderer_test::DrawSectionMaterials;
     return desc;
 }
 
 // 장면·메시 표·GPU Scene 묶음이다(프레임마다 Apply → Update).
 struct Bench {
     explicit Bench(uint32 capacity = 64) noexcept
-        : meshes(allocator), scene(allocator, Scene),
+        : meshes(allocator), materials(allocator), scene(allocator, Scene),
           gpu(allocator, GpuSceneDesc{capacity, FrameSlots}) {
         (void)meshes.Add(MeshId(), mesh.desc);
         (void)meshes.Add(MeshId(1), mesh.desc);
     }
 
     ~Bench() {
-        scene.Clear(meshes);
+        scene.Clear(meshes, materials);
     }
 
     bool Apply(const SceneChangeList& changes) noexcept {
         ++frame;
-        return scene.ApplyInstanceChanges(changes, meshes, frame).IsOk() &&
+        return scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk() &&
                gpu.Update(scene, meshes, frame).IsOk() && Uploaded();
     }
 
@@ -110,6 +113,7 @@ struct Bench {
     SystemAllocator allocator;
     TestMesh mesh;
     render::RenderMeshTable meshes;
+    renderer_test::ReadyMaterials materials;
     RenderScene scene;
     GpuScene gpu;
     uint64 frame = 0;
@@ -290,7 +294,7 @@ TEST(GpuScene_InstanceBatchesGroupByKey) {
     Array<uint32> indices(bench.allocator);
     Array<render::InstanceBatch> batches(bench.allocator);
     auto skipped = render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
-                                                 render::MeshPass::DepthPrepass, 64,
+                                                 render::MeshPass::PositionDepth, 64,
                                                  bench.allocator, indices, batches);
     REQUIRE(skipped && skipped.Value() == 0);
     // 묶음: (메시 0, Back) = 행 1, (메시 0, Front) = 행 2, (메시 1, Back) = 행 0.
@@ -391,6 +395,8 @@ TEST(GpuScene_ResyncAfterAllocationFailure) {
     TestMesh mesh;
     render::RenderMeshTable meshes(system);
     REQUIRE(meshes.Add(MeshId(), mesh.desc));
+    renderer_test::ReadyMaterials materials(system);
+    REQUIRE(materials.ready);
     RenderScene scene(system, Scene);
     GpuScene gpu(failing, GpuSceneDesc{256, FrameSlots});
 
@@ -398,7 +404,7 @@ TEST(GpuScene_ResyncAfterAllocationFailure) {
                                        {Instance(1), InstanceAt(Mat4d::Identity())}};
     SceneChangeList firstChanges;
     firstChanges.adds = first;
-    REQUIRE(scene.ApplyInstanceChanges(firstChanges, meshes, 1));
+    REQUIRE(scene.ApplyInstanceChanges(firstChanges, meshes, materials, 1));
     REQUIRE(gpu.Update(scene, meshes, 1));
     gpu.MarkUploaded();
 
@@ -412,7 +418,7 @@ TEST(GpuScene_ResyncAfterAllocationFailure) {
     SceneChangeList secondChanges;
     secondChanges.adds = adds.View();
     secondChanges.removes = removes;
-    REQUIRE(scene.ApplyInstanceChanges(secondChanges, meshes, 2));
+    REQUIRE(scene.ApplyInstanceChanges(secondChanges, meshes, materials, 2));
     failing.FailOnAttempt(1);
     CHECK(gpu.Update(scene, meshes, 2).Error() == ErrorCode::OutOfMemory);
     CHECK(gpu.NeedsResync());
@@ -420,7 +426,7 @@ TEST(GpuScene_ResyncAfterAllocationFailure) {
 
     // 프레임 3: 변경 목록이 비어도 재동기화가 맞춘다.
     failing.DisableFailure();
-    REQUIRE(scene.ApplyInstanceChanges(SceneChangeList{}, meshes, 3));
+    REQUIRE(scene.ApplyInstanceChanges(SceneChangeList{}, meshes, materials, 3));
     REQUIRE(gpu.Update(scene, meshes, 3));
     gpu.MarkUploaded();
     CHECK(!gpu.NeedsResync());
@@ -435,7 +441,7 @@ TEST(GpuScene_ResyncAfterAllocationFailure) {
     // 해제 행 0, 행 1(다시 올림), 새 행 2–99 → 구간 하나 [0, 100).
     REQUIRE(gpu.UploadRanges().Size() == 1);
     CHECK(gpu.UploadRanges()[0].firstRow == 0 && gpu.UploadRanges()[0].rowCount == 100);
-    scene.Clear(meshes);
+    scene.Clear(meshes, materials);
 }
 
 // 시험 9: 이전 행렬 열의 w는 이전 위치 상위 기준이다(큰 월드 이동 프레임).
@@ -471,8 +477,8 @@ TEST(GpuScene_InstanceBatchesGreedyLimit) {
     Array<render::InstanceBatch> batches(bench.allocator);
     // 상한 2: 메시 0 묶음(3개)은 넘어서 건너뛰고 메시 2 묶음(1개)은 들어간다.
     auto skipped = render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
-                                                 render::MeshPass::DepthPrepass, 2, bench.allocator,
-                                                 indices, batches);
+                                                 render::MeshPass::PositionDepth, 2,
+                                                 bench.allocator, indices, batches);
     REQUIRE(skipped && skipped.Value() == 1);
     REQUIRE(batches.Size() == 1);
     CHECK(batches[0].mesh == (RenderMeshId{SlotHandle{2, 1}}) && batches[0].count == 1);
@@ -526,6 +532,12 @@ TEST(Renderer_GpuSceneAndInstanceIndices) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     render::Renderer renderer(allocator, {&scheduler, FrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial material(allocator, {});
+    REQUIRE(material.ready);
+    const render::RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, material.Desc()}};
     TestMesh mesh;
     const render::RenderMeshAdd meshAdds[] = {{MeshId(), mesh.desc}};
     const RenderInstanceAdd adds[] = {
@@ -540,6 +552,7 @@ TEST(Renderer_GpuSceneAndInstanceIndices) {
 
     render::RendererFramePacket other;
     other.scene = render::RenderSceneId{9, 2, 0};
+    other.changes.materialAdds = materialAdds;
     other.changes.meshAdds = meshAdds;
     other.changes.adds = Span<const RenderInstanceAdd>(adds, 1);
     REQUIRE(renderer.ApplyFrame(other, renderer.FrameNumber() + 1));
