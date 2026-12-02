@@ -14,7 +14,7 @@ class Package;
 // 컴포넌트마다 Warning을 남긴다.
 enum class TriangleMeshDeferral : uint8 {
     None = 0,
-    // Release 구성 — 실행 중 메시 형상을 만들지 않는다(쿠킹 형상 PH6e).
+    // Release 구성 — 실행 중 메시 형상을 만들지 않는다(쿠킹 삼각형이 없을 때 — 7.1.30절 PH6e3b).
     RuntimeCooking = 1,
     // 충돌 LOD bulk가 스트리밍(sidecar)이라 메모리에 없다.
     StreamedLod = 2,
@@ -54,6 +54,7 @@ struct StaticMeshLoadInfo {
         deferredConvexes = 0;
         deferredCylinders = 0;
         triangles.Reset();
+        cookedTriangles.Reset();
         deferredTriangles = TriangleMeshDeferral::None;
         doubleSidedGeometry = false;
         defaultCollision.Reset();
@@ -72,12 +73,15 @@ struct StaticMeshLoadInfo {
     CollisionComplexity complexity = CollisionComplexity::Default;
     // complex 충돌 삼각형이다(메시 공간 cm, 기하 앞면 순서 — 7.1.29절 PH6d1b). 없으면 비어 있다.
     SharedPtr<TriangleMeshData> triangles;
+    // complex 충돌 쿠킹 메시다(쿠킹 패키지 — 7.1.30절 PH6e3b). 있으면 삼각형이
+    // 없어도(Release·스트리밍 LOD·stream 없는 LOD) 메시 원소를 만든다.
+    SharedPtr<CookedShape> cookedTriangles;
     // 삼각형을 미룬 이유다(None이면 미루지 않았다).
     TriangleMeshDeferral deferredTriangles = TriangleMeshDeferral::None;
     // 삼각형을 양면으로 다룬다(StaticMesh doubleSidedGeometry — 7.1.29절 PH6d2).
     bool doubleSidedGeometry = false;
-    // 아직 원소로 만들지 않는 형상 수다(convex — Release 구성은 쿠킹 형상 PH6e 전까지, 실린더 —
-    // CY2). 넣은 뒤 Warning을 남긴다.
+    // 아직 원소로 만들지 않는 형상 수다(convex — Release 구성에서 쿠킹 형상이 없는 것(7.1.30절
+    // PH6e3b), 실린더 — CY2). 넣은 뒤 Warning을 남긴다.
     usize deferredConvexes = 0;
     usize deferredCylinders = 0;
     // 메시 기본 충돌 값이다(PhysicsModule 7.1.28절 — useDefaultCollision 컴포넌트가 쓴다).

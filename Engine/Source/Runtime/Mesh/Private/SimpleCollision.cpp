@@ -1,3 +1,4 @@
+#include <AssetRuntime/PackageWriter.h>
 #include <Base/Endian.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/SimpleCollision.h>
@@ -401,10 +402,11 @@ Result<void> StoreConvexGeometry(const ConvexGeometry& geometry, MemoryBulkSourc
 
 namespace {
 
-Result<Span<const uint8>> ReadConvexBulk(const Package& package, const BulkDataRef& ref,
-                                         usize element, uint32 component,
-                                         CollisionDiagnostic* failure) noexcept {
-    auto bytes = package.BulkBytes(ref);
+// read는 ref의 byte를 주는 함수다(Package::BulkBytes 또는 PackageBulkSource::ReadBulk).
+template <class Read>
+Result<Span<const uint8>> ReadConvexBulk(Read&& read, const BulkDataRef& ref, usize element,
+                                         uint32 component, CollisionDiagnostic* failure) noexcept {
+    auto bytes = read(ref);
     if (!bytes) {
         (void)Fail(failure, AssetDiagnosticCode::CorruptPackage, bytes.Error(),
                    CollisionIssue::BulkUnreadable, SimpleCollisionShapeKind::Convex,
@@ -422,16 +424,16 @@ Result<Span<const uint8>> ReadConvexBulk(const Package& package, const BulkDataR
     return bytes;
 }
 
-} // namespace
-
-Result<void> LoadConvexGeometry(const CollisionConvex& convex, const Package& package,
-                                ConvexGeometry& out, CollisionDiagnostic* failure) noexcept {
-    auto points = ReadConvexBulk(package, convex.vertices, CollisionVertexBytes, 0, failure);
+// convex 점·index bulk를 read로 읽어 out을 다시 만든다(LoadConvexGeometry 두 판의 몸통).
+template <class Read>
+Result<void> DecodeConvexGeometry(const CollisionConvex& convex, Read&& read, ConvexGeometry& out,
+                                  CollisionDiagnostic* failure) noexcept {
+    auto points = ReadConvexBulk(read, convex.vertices, CollisionVertexBytes, 0, failure);
     if (!points) {
         return Result<void>::Failure(points.Error());
     }
 
-    auto triangles = ReadConvexBulk(package, convex.indices, CollisionIndexBytes, 1, failure);
+    auto triangles = ReadConvexBulk(read, convex.indices, CollisionIndexBytes, 1, failure);
     if (!triangles) {
         return Result<void>::Failure(triangles.Error());
     }
@@ -477,6 +479,21 @@ Result<void> LoadConvexGeometry(const CollisionConvex& convex, const Package& pa
 
     out = Move(loaded);
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> LoadConvexGeometry(const CollisionConvex& convex, const Package& package,
+                                ConvexGeometry& out, CollisionDiagnostic* failure) noexcept {
+    return DecodeConvexGeometry(
+        convex, [&](const BulkDataRef& ref) noexcept { return package.BulkBytes(ref); }, out,
+        failure);
+}
+
+Result<void> LoadConvexGeometry(const CollisionConvex& convex, PackageBulkSource& bulk,
+                                ConvexGeometry& out, CollisionDiagnostic* failure) noexcept {
+    return DecodeConvexGeometry(
+        convex, [&](const BulkDataRef& ref) noexcept { return bulk.ReadBulk(ref); }, out, failure);
 }
 
 Result<void> ValidateSimpleCollisionBulk(const SimpleCollision& collision, const Package& package,

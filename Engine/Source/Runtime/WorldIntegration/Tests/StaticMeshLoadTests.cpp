@@ -18,6 +18,7 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Physics/PhysicsShapeCook.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
@@ -75,6 +76,18 @@ constexpr uint64 MeshTriCorrupt = 33;
 constexpr uint64 MeshTriServer = 34;
 constexpr uint64 MeshTriExplicit = 35;
 constexpr uint64 MeshTriBare = 36;
+// 쿠킹 물리 형상 메시다(PhysicsModule 7.1.30절 PH6e3b). CookedHull: D의 convex(점·transform)와 그
+// 쿠킹 hull(렌더 LOD 없음). CookedTri: stream 없는 LOD(TriServer와 같다)와 Tri 평면 삼각형의 쿠킹
+// 메시(Default, 단순 형상 없음). CookedStale: CookedHull과 같고 쿠킹 형식 patch 판이 다르다.
+// CookedCount: convex 하나에 쿠킹 convex ref 둘(로드 실패). CookedTriStale: Tri의 렌더 LOD(원천
+// 있음, 단순 형상 없음)와 형식 patch 판이 다른 쿠킹 삼각형. CookedSac: SimpleAsComplex — 상자 +
+// Tri의 렌더 LOD + 쿠킹 삼각형(complex 삼각형을 쓰지 않는다).
+constexpr uint64 MeshCookedHull = 37;
+constexpr uint64 MeshCookedTri = 38;
+constexpr uint64 MeshCookedStale = 39;
+constexpr uint64 MeshCookedCount = 40;
+constexpr uint64 MeshCookedTriStale = 41;
+constexpr uint64 MeshCookedSac = 42;
 // 매니페스트에 없는 id다.
 constexpr uint64 MissingMesh = 99;
 // 메시마다 다른 슬롯 수·반 크기로 어느 사본인지 가린다.
@@ -487,7 +500,7 @@ struct LoadRig {
                 }
 
                 if (!AddCollision(id, half, value.simpleCollision, bulk) ||
-                    !AddTriangles(id, value, bulk)) {
+                    !AddTriangles(id, value, bulk) || !AddCooked(id, half, value, bulk)) {
                     return false;
                 }
 
@@ -527,7 +540,9 @@ struct LoadRig {
     // 원소 transform이 ConvexLiftD 올린다).
     bool AddCollision(uint64 id, double half, SimpleCollision& collision,
                       MemoryBulkSource& bulk) noexcept {
-        if (id == MeshD || id == MeshE) {
+        const bool cookedHull =
+            id == MeshCookedHull || id == MeshCookedStale || id == MeshCookedCount;
+        if (id == MeshD || id == MeshE || cookedHull) {
             ConvexGeometry cube(allocator);
             for (uint32 corner = 0; corner < CubeCorners; ++corner) {
                 const Vec3d point((corner & 1) != 0 ? half : -half,
@@ -543,6 +558,10 @@ struct LoadRig {
                 Transform(Quatd::Identity(), Vec3d(0.0, 0.0, ConvexLiftD), Vec3d(1.0, 1.0, 1.0));
             if (!StoreConvexGeometry(cube, bulk, convex)) {
                 return false;
+            }
+
+            if (cookedHull) {
+                return collision.convexes.TryPushBack(convex).IsOk();
             }
 
             if (id == MeshE) {
@@ -562,11 +581,13 @@ struct LoadRig {
                    collision.taperedCapsules.TryPushBack(tapered).IsOk();
         }
 
-        if (id == MeshTriOnly || id == MeshTriBare) {
+        if (id == MeshTriOnly || id == MeshTriBare || id == MeshCookedTri ||
+            id == MeshCookedTriStale) {
             return true;
         }
 
-        if (id == MeshA || id == MeshF || id == MeshG || id == MeshH || id >= MeshTri) {
+        if (id == MeshA || id == MeshF || id == MeshG || id == MeshH ||
+            (id >= MeshTri && id <= MeshTriBare) || id == MeshCookedSac) {
             CollisionBox box;
             box.size = Vec3d(half, half, half) * 2.0;
             return collision.boxes.TryPushBack(box).IsOk();
@@ -583,15 +604,18 @@ struct LoadRig {
 
     // 삼각형 메시 시험 메시의 complexity·렌더 LOD다(MeshTri 위 — 위 상수 설명).
     bool AddTriangles(uint64 id, StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
-        if (id < MeshTri) {
+        const bool cookedTriangles =
+            id == MeshCookedTri || id == MeshCookedTriStale || id == MeshCookedSac;
+        if (id < MeshTri || (id > MeshTriBare && !cookedTriangles)) {
             return true;
         }
 
-        mesh.complexity =
-            id == MeshTriWide || id == MeshTriBare  ? CollisionComplexity::ComplexAsSimple
-            : id == MeshTriSac || id == MeshTriOnly ? CollisionComplexity::SimpleAsComplex
-            : id == MeshTriExplicit                 ? CollisionComplexity::SimpleAndComplex
-                                                    : CollisionComplexity::Default;
+        mesh.complexity = id == MeshTriWide || id == MeshTriBare
+                              ? CollisionComplexity::ComplexAsSimple
+                          : id == MeshTriSac || id == MeshTriOnly || id == MeshCookedSac
+                              ? CollisionComplexity::SimpleAsComplex
+                          : id == MeshTriExplicit ? CollisionComplexity::SimpleAndComplex
+                                                  : CollisionComplexity::Default;
         if (id == MeshTriOnly) {
             mesh.lodForCollision = LodBelowFirst;
         }
@@ -600,7 +624,7 @@ struct LoadRig {
         mesh.doubleSidedGeometry = id == MeshTriExplicit;
         Vec3d positions[2 * PlaneVertices];
         const uint32 sequence[2 * PlaneVertices] = {0, 1, 2, 3, 4, 5};
-        if (id == MeshTriServer) {
+        if (id == MeshTriServer || id == MeshCookedTri) {
             // 장치 없는 프로파일 쿠킹: stream·bulk 없이 섹션 삼각형 수만 남는다.
             auto added = mesh.renderData.lods.TryEmplaceBack(mesh.renderData.lods.GetAllocator());
             if (!added) {
@@ -647,6 +671,72 @@ struct LoadRig {
                             Span<const bool>(visibleFirst, count / PlaneVertices), false);
     }
 
+    // 쿠킹 물리 형상이다(위 CookedHull·CookedTri·CookedStale·CookedCount 설명 — Physics 쿠킹 API가
+    // 실행 중 로드와 같은 원천으로 굽는다).
+    bool AddCooked(uint64 id, double half, StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
+        if (id < MeshCookedHull) {
+            return true;
+        }
+
+        const PhysicsSettings settings;
+        CookedShape shape(allocator);
+        StaticMeshCookedCollision& cooked = mesh.cookedCollision;
+        if (id == MeshCookedTri || id == MeshCookedTriStale || id == MeshCookedSac) {
+            Vec3d positions[PlaneVertices];
+            PlaneTriangle(TriangleX, positions);
+            // 기하 앞면 순서(렌더 v0·v1 교환 — 7.1.29절).
+            const uint32 geometric[PlaneVertices] = {1, 0, 2};
+            if (!CookTriangleMeshShape(Span<const Vec3d>(positions, PlaneVertices),
+                                       Span<const uint32>(geometric, PlaneVertices), settings,
+                                       shape)) {
+                return false;
+            }
+
+            auto ref = bulk.Add(Move(shape.bytes));
+            if (!ref) {
+                return false;
+            }
+
+            cooked.format = shape.format;
+            if (id == MeshCookedTriStale) {
+                ++cooked.format.libraryPatch;
+            }
+
+            cooked.triangles = ref.Value();
+            return true;
+        }
+
+        Vec3d points[CubeCorners];
+        for (uint32 corner = 0; corner < CubeCorners; ++corner) {
+            points[corner] =
+                Vec3d((corner & 1) != 0 ? half : -half, (corner & 2) != 0 ? half : -half,
+                      ((corner & 4) != 0 ? half : -half) + ConvexLiftD);
+        }
+
+        if (!CookConvexShape(Span<const Vec3d>(points, CubeCorners), settings, shape)) {
+            return false;
+        }
+
+        auto ref = bulk.Add(Move(shape.bytes));
+        if (!ref) {
+            return false;
+        }
+
+        cooked.format = shape.format;
+        if (id == MeshCookedStale) {
+            ++cooked.format.libraryPatch;
+        }
+
+        const usize refs = id == MeshCookedCount ? 2 : 1;
+        for (usize index = 0; index < refs; ++index) {
+            if (!cooked.convexes.TryPushBack(ref.Value())) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // 세 메시를 쓰고 AssetManager를 시작한다.
     bool StartAssets() noexcept {
         if (!ready || !AddMesh(MeshA, SlotsA, HalfA) || !AddMesh(MeshB, SlotsB, HalfB) ||
@@ -658,6 +748,14 @@ struct LoadRig {
 
         for (uint64 id = MeshTri; id <= MeshTriBare; ++id) {
             if (!AddMesh(id, SlotsF, HalfTri)) {
+                return false;
+            }
+        }
+
+        for (uint64 id = MeshCookedHull; id <= MeshCookedSac; ++id) {
+            const bool triangles =
+                id == MeshCookedTri || id == MeshCookedTriStale || id == MeshCookedSac;
+            if (!AddMesh(id, SlotsD, triangles ? HalfTri : HalfD)) {
                 return false;
             }
         }
@@ -1910,6 +2008,122 @@ TEST(MeshShare_FailedReadIsNotShared) {
     CHECK(logs.Warnings() == before + 2 * PerComponent);
     CHECK(rig.Loader()->Stats().sharedValues == ExpectedShared);
     CHECK(!rig.HasBody(meshes[0]) && !rig.HasBody(meshes[1]));
+}
+
+// PhysicsModule 7.1.30절 PH6e3b: 쿠킹 hull이 있는 convex 메시와 쿠킹 삼각형이 있는 stream 없는 LOD
+// 메시는 모든 구성에서 body가 생기고 hit가 원천 형상 자리다. convex 원소는 쿠킹 형상을 갖고(개발
+// 구성은 원천 점도), Release는 미룬 형상 Warning이 없다. 쿠킹 삼각형은 원천이 없어도 미룸이 없다.
+TEST(MeshCooked_HullAndTrianglesInEveryBuild) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    {
+        LoadRig rig;
+        REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+        ObjectHandle actor;
+        ObjectHandle mesh;
+        REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedHull, actor, mesh));
+        const uint32 before = logs.Warnings();
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.View(mesh).loaded && rig.HasBody(mesh));
+        // 렌더 LOD가 없는 Default 메시라 삼각형 미룸 Warning 하나뿐이다.
+        CHECK(logs.Warnings() == before + NoRenderLodWarnings);
+        BodyShapeElement first;
+        REQUIRE(rig.Elements(mesh, first) == 1);
+        CHECK(first.kind == BodyGeometryKind::Convex && first.cooked);
+        CHECK(static_cast<bool>(first.convex) == (ROCKS_BUILD_RELEASE == 0));
+        HitResult hit;
+        REQUIRE(rig.TraceDown(hit));
+        CHECK(fabs(hit.location.z - (HalfD + ConvexLiftD)) <= HitTolerance);
+    }
+
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedTri, actor, mesh));
+    const uint32 before = logs.Warnings();
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.View(mesh).loaded && rig.HasBody(mesh));
+    CHECK(logs.Warnings() == before);
+    BodyShapeElement first;
+    REQUIRE(rig.Elements(mesh, first) == 1);
+    CHECK(first.kind == BodyGeometryKind::TriangleMesh && first.cooked && !first.triangles);
+    HitResult hit;
+    REQUIRE(rig.TraceAlongX(hit, true));
+    CHECK(fabs(hit.location.x - TriangleX) <= HitTolerance);
+    CHECK(hit.impactNormal.x < 0.0);
+}
+
+// PhysicsModule 7.1.30절 PH6e3b: 형식이 다른 쿠킹 hull은 개발 구성에서 원천 점으로 대체되고(불일치
+// Warning) Release에서 거부된다(body 없음). 쿠킹 convex 수가 convex 원소 수와 다르면 로드 실패다.
+TEST(MeshCooked_StaleFormatAndCountMismatch) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[2];
+    ObjectHandle meshes[2];
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedStale, actors[0], meshes[0]));
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedCount, actors[1], meshes[1]));
+    const uint32 physicsBefore = logs.PhysicsWarnings();
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(meshes[0]).loaded);
+    CHECK(rig.HasBody(meshes[0]) == (ROCKS_BUILD_RELEASE == 0));
+    // 불일치 Warning 하나(개발 구성은 대체), Release는 거부 Warning도 하나.
+    CHECK(logs.PhysicsWarnings() == physicsBefore + (ROCKS_BUILD_RELEASE == 0 ? 1u : 2u));
+    CHECK(!rig.View(meshes[1]).loaded && !rig.HasBody(meshes[1]));
+}
+
+// PhysicsModule 7.1.30절 PH6e3b: 형식이 다른 쿠킹 삼각형은 개발 구성에서 원천 삼각형(렌더 LOD)으로
+// 대체되고 Release에서 거부된다. SimpleAsComplex에 단순 형상이 있으면 쿠킹 삼각형이 있어도 메시
+// 원소가 없다(상자 하나 — UE GetCookInfo·bMakeComplexGeometry).
+TEST(MeshCooked_StaleTrianglesAndSimpleAsComplex) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[2];
+    ObjectHandle meshes[2];
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedTriStale, actors[0], meshes[0]));
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedSac, actors[1], meshes[1]));
+    const uint32 physicsBefore = logs.PhysicsWarnings();
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(meshes[0]).loaded);
+    CHECK(rig.HasBody(meshes[0]) == (ROCKS_BUILD_RELEASE == 0));
+    CHECK(logs.PhysicsWarnings() == physicsBefore + (ROCKS_BUILD_RELEASE == 0 ? 1u : 2u));
+    BodyShapeElement first;
+    REQUIRE(rig.Elements(meshes[0], first) == 1);
+    CHECK(first.kind == BodyGeometryKind::TriangleMesh && first.cooked);
+    CHECK(static_cast<bool>(first.triangles) == (ROCKS_BUILD_RELEASE == 0));
+    REQUIRE(rig.Elements(meshes[1], first) == 1);
+    CHECK(first.kind == BodyGeometryKind::Box && rig.HasBody(meshes[1]));
+}
+
+// PhysicsModule 7.1.30절 PH6e3b: 같은 쿠킹 hull 메시 컴포넌트 둘은 쿠킹 형상 하나를 나눠 물리 장면
+// 공유 항목이 하나다(쿠킹 형상 주소 키).
+TEST(MeshCooked_SharedAcrossComponents) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actors[2];
+    ObjectHandle meshes[2];
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedHull, actors[0], meshes[0]));
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedHull, actors[1], meshes[1]));
+    REQUIRE(rig.Settle());
+    CHECK(rig.HasBody(meshes[0]) && rig.HasBody(meshes[1]));
+    BodyShapeElement first;
+    BodyShapeElement second;
+    REQUIRE(rig.Elements(meshes[0], first) == 1 && rig.Elements(meshes[1], second) == 1);
+    CHECK(first.cooked && first.cooked.Get() == second.cooked.Get());
+    CHECK(SceneSharedShapes(rig) == 1);
+    // 쿠킹 삼각형도 같다(공유 항목 하나 더).
+    ObjectHandle triActors[2];
+    ObjectHandle triMeshes[2];
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedTri, triActors[0], triMeshes[0]));
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshCookedTri, triActors[1], triMeshes[1]));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Elements(triMeshes[0], first) == 1 && rig.Elements(triMeshes[1], second) == 1);
+    CHECK(first.cooked && first.cooked.Get() == second.cooked.Get());
+    CHECK(SceneSharedShapes(rig) == 2);
 }
 
 } // namespace static_mesh_load_tests_file
