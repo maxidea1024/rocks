@@ -21,7 +21,10 @@ UE `UPhysicalMaterial`(PhysicsCore — 마찰·정지 마찰·반발·밀도·�
 |---|---|
 | PH7a1 | body 재질 값(`BodyMaterial` — World), Jolt 사상(밀도·질량 거듭제곱·접촉 결합 — 접촉 listener, 부분별 재질), `CombineMode`를 Collision으로, 장면 접점 `SetBodyMaterial`, `PrimitiveComponent`의 재질 값 전달(`SetBodyMaterial` — 해석은 PH7a2) |
 | PH7a2 | 물리 재질 에셋(`PhysicalMaterial` — 새 Runtime 모듈 `PhysicsAssets`), body override(`BodySettings::physMaterialOverride`)·메시 물리 재질(`StaticMesh::physicalMaterial` — UE BodySetup `PhysMaterial`) 해석과 로드 |
-| PH7b | 머티리얼의 물리 재질(`Material::physicalMaterial` — 컴포넌트 머티리얼 슬롯 0), 삼각형별 물리 재질(섹션 머티리얼 — PH6e5에서 옮김), `HitResult::physicalMaterial`·표면 종류 이름 표 |
+| PH7b1a | Material 모듈: 물리 재질 필드를 hard 참조로(MPQ-PhysicalMaterial을 텍셀 재질 몫으로 좁힘 — `Material::physicalMaterial`, `MaterialInstance` override 표지·참조), 선행 검사 항목 제거, stable id, 머티리얼 사슬 해석 함수, 재쿠킹(머티리얼·렌더 세션과 맞춤) |
+| PH7b1b | 물리 쪽: 메시 슬롯 머티리얼의 물리 재질을 로드 사본에, 단순 형상 우선순위에 머티리얼 슬롯 0, 컴포넌트 override 머티리얼(MeshComponent 머티리얼 slot 범위 — 렌더 RS0b와 공유), slot 번호 상수 한 곳 |
+| PH7b2 | 삼각형별 물리 재질(섹션 머티리얼 슬롯 — PH6e5에서 옮김): 삼각형 슬롯 번호, Jolt 메시 삼각형 재질 index, 접촉 결합·manifold reduction, 쿠킹 삼각형 형식 |
+| PH7b3 | hit 재질(`HitResult::physicalMaterial`·`surfaceType` — `QueryParams::returnPhysicalMaterial`, 접촉 hit), 표면 종류 이름 표(UE `UPhysicsSettings::PhysicalSurfaces`) |
 
 **PH7a 구현 세부(PH7a1 — 재질 값·물리 사상·전달, PH7a2 — 에셋·해석·로드).**
 
@@ -43,9 +46,51 @@ UE `UPhysicalMaterial`(PhysicsCore — 마찰·정지 마찰·반발·밀도·�
   - 컴포넌트: `PrimitiveComponent`는 등록 때 override가 있으면 접점에 요청하고(접점이 없는 World·요청 실패면 Warning `PhysMaterialUnresolved` — 조용히 무시하지 않는다), 등록 해제 때 놓고 받은 값을 지운다. `SetPhysMaterialOverride(softRef)`(UE `SetPhysMaterialOverride`)는 등록된 동안이면 옛 요청을 놓고 다시 요청한다. null이면 받은 값을 지우고 다음 우선순위로 바꾸고, 아니면 새 값이 올 때까지 지금 실효 재질을 둔다(UE는 재질이 이미 로드돼 있어 곧바로 바뀐다 — Rocks는 비동기라 다음 우선순위를 거쳐 질량이 두 번 바뀌지 않게 한다). `ApplyOverrideBodyMaterial`은 requested가 지금 override(경로 없는 대표 에셋)와 다르면(늦은 옛 요청)·범위 밖 값·원천이 requested가 아니면(null 원천은 결합 방식을 무시한다) `InvalidArgument`다. 요청이 대기 중이면 `IsReadyToStart`가 거짓이다(메시 로드와 같다 — 소유 Actor 시작을 미룬다). override 값을 처음 기다리는 동안(받은 값 없음)은 body를 만들지 않는다(`WantsSystemState` — 메시 형상처럼, 다음 우선순위 재질로 시뮬레이션하지 않는다). 값이 오면(실패 통지 포함) `ApplyOverrideBodyMaterial`이 body를 만든다. 실효 재질 = override 값이 있으면 그것, 없으면 `FallbackBodyMaterial()`(가상 — 기본 재질, `StaticMeshComponent`는 로드 사본의 메시 재질)이고 `RefreshBodyMaterial`이 바뀐 값을 body에 반영한다. 곧 물리 상태를 다시 만들거나 이미 지운 자리(메시 사본 변경, 등록 해제)는 값만 정한다(`UpdateBodyMaterialValue` — 곧 지울 body의 형상·질량을 다시 계산하지 않는다).
   - 한계(PH7b 전): body 재질은 메시 삼각형 원소에도 쓰인다. UE `GetComplexPhysicalMaterials`(BodyInstance.cpp:3301–3330)는 BodySetup `PhysMaterial`을 건너뛰고 섹션 머티리얼의 물리 재질을 쓴다 — 삼각형별 재질(PH7b)에서 맞춘다.
   - PH7a1의 값 setter `PrimitiveComponent::SetBodyMaterial`은 없앤다(UE에도 재질 값 setter는 없고 재질 에셋 override만 있다 — 실효 값이 해석과 어긋나지 않게). 메시 물리 재질을 쓸 수 없으면(다른 클래스·범위 밖 값) 메시 로드는 계속하고 기본 재질로 두며 Warning이다.
-- 해석(우선순위 높은 것부터, UE와 같다): `BodySettings::physMaterialOverride`(PhysicalMaterial 에셋 id — 대상 클래스는 해석 때 검사, UE `PhysMaterialOverride`) → 메시 `StaticMesh::physicalMaterial`(UE BodySetup `PhysMaterial` — 정적 메시 컴포넌트) → (PH7b 머티리얼) → 기본 재질. 컴포넌트 override(`GetPhysicsMaterialOverride`)는 UE 기본 구현이 null이라 두지 않는다.
+- 해석(우선순위 높은 것부터, UE와 같다): `BodySettings::physMaterialOverride`(PhysicalMaterial 에셋 id — 대상 클래스는 해석 때 검사, UE `PhysMaterialOverride`) → 메시 `StaticMesh::physicalMaterial`(UE BodySetup `PhysMaterial` — 정적 메시 컴포넌트) → (PH7b 머티리얼) → 기본 재질. 컴포넌트 override(`GetPhysicsMaterialOverride` — `PrimitiveComponentPhysics.cpp:1634–1637`)는 body의 `PhysMaterialOverride`를 다시 돌려줄 뿐이라 따로 두지 않는다(결과가 같다).
 - 로드: 재질 에셋은 `ComponentAssetLoader`의 별도 slot으로 요청한다(메시 slot과 같은 방식 — 33장). 통지가 에셋 값을 `BodyMaterial`로 읽어 컴포넌트에 넣고 body 재질을 바꾼다. 로드 전·실패면 다음 우선순위(실패는 Warning — 조용히 넘기지 않는다), 대상이 `PhysicalMaterial`이 아니면 `TypeMismatch` Warning이다. override·메시 재질이 바뀌면 다시 요청한다.
 
 - 컴포넌트 전달(PH7a1, PH7a2에서 바꿈): 실효 재질 값(`GetBodyMaterial`)을 body를 만들 때·weld할 때 desc에 넣고, 값이 바뀌면 body가 있을 때(World 안 — 등록 전에는 값만 쥔다) 장면 `SetBodyMaterial`을 부른다. 기본은 UE 기본 재질 값이다.
 
 **PH7a 시험.** 에셋(PH7a2): 기본값이 UE 값, 검증 거부. 물리(PH7a1): 마찰 결합(Min·Average·Max — 미끄러짐 감속 μ g t), 반발 결합(Max·Min·Multiply — 튀는 속도 비), weld 부분 재질 접촉(미끄러운 자식 + 기본 루트는 그 사이 — manifold reduction 끔), 밀도·질량 거듭제곱이 질량에(상자 질량 식, weld 자식 부분), 공유 hull이 밀도별 항목, `SetBodyMaterial`이 질량을 바꾸고 접촉 값만 바꾸면 질량 그대로, 범위 밖 재질 거부, 해석(PH7a2): World 접점 규칙, 컴포넌트 override(가짜 접점 — 등록 요청·대기 중 시작 안 함·옛 요청·범위 밖 거부·값이 질량에·실패 통지는 기본·바꾸면 놓고 다시 요청·해제가 놓음), 접점 없는 World는 기본 재질과 Warning, loader 경로(메시 재질이 메시와 함께 로드, 쓸 수 없는 메시 재질은 기본과 Warning, override > 메시 재질 > 기본, 범위 밖·타입 불일치 Warning 뒤 다음 우선순위, override를 지우면 메시 재질). 시험 위치: 장면·컴포넌트는 `PhysicsMaterialTests.cpp`·`PhysicsWorldTests.cpp`, 에셋·로드는 `StaticMeshLoadTests.cpp`(쿠킹 패키지 LoadRig — 재질 패키지와 hard 참조 메시를 더했다).
+
+### 7.1.32 PH7b 머티리얼 물리 재질·삼각형별 재질·hit 재질(2026-12-02)
+
+**UE 근거(5.8).**
+
+- 머티리얼 물리 재질: `UMaterial::PhysMaterial`(hard `TObjectPtr<UPhysicalMaterial>` — `Material.h:463`, MIC `PhysMaterial`·`bOverridePhysMaterial` — `MaterialInstance.h:639`·`:705`), `GetPhysicalMaterial`은 없으면 엔진 기본 물리 재질(`Material.cpp:2380–2386`). `UMaterialInstance`는 `bOverridePhysMaterial`이면 자기 `PhysMaterial`(null이면 엔진 기본), 아니면 부모 값, 부모가 없으면 엔진 기본이다(재진입이면 기본 머티리얼의 값 — `MaterialInstance.cpp:2148–2179`). Mask·Map(`PhysMaterialMask`·`PhysicalMaterialMap`)은 Chaos 텍셀 재질(마스크 텍스처)이고 RenderTrace 출력은 플러그인이다.
+- 단순 형상(`GetSimplePhysicalMaterial` — `BodyInstance.cpp:3178–3247`): body override → 컴포넌트 override(기본 null) → BodySetup `PhysMaterial` → 컴포넌트 머티리얼 슬롯 0(`GetMaterial(0)` — 컴포넌트 override 머티리얼, 없으면 메시 슬롯 머티리얼)의 `GetPhysicalMaterial` → 엔진 기본.
+- 복잡 형상(`GetComplexPhysicalMaterials` — `BodyInstance.cpp:3290–3360`): body override면 그 하나(모든 삼각형), 아니면 컴포넌트 머티리얼 슬롯마다(`GetNumMaterials`) 그 머티리얼의 물리 재질(없으면 엔진 기본) — BodySetup `PhysMaterial`은 건너뛴다. 슬롯이 없거나 목록이 비면 단순 형상 재질이다(`BodyInstance.cpp:4596–4602`). 삼각형은 섹션 머티리얼 슬롯 번호를 face 재질 index로 쓴다(쿠킹 `FTriMeshCollisionData::MaterialIndices` — `uint16`, Chaos 사상은 `uint8` 256개 — `PhysInterface_Chaos.cpp:85`, 범위 밖 face index는 null — `:87–90`). `ComplexCollisionMesh`의 섹션 번호도 소유 컴포넌트 머티리얼 슬롯으로 읽는다(UE와 같다).
+- 접촉 재질: Chaos는 constraint 하나에 재질 하나다 — manifold 점 0의 face 재질(`PBDCollisionConstraints.cpp:447–457` "only support one material shared by all manifold points", 접촉 이벤트도 같다 — `EventDefaults.cpp:45–53`). 런타임 `UMeshComponent::SetMaterial`은 `UpdatePhysicalMaterials`만 부르고 질량은 다시 계산하지 않는다(`MeshComponent.cpp:123–127`, `BodyInstance.cpp:551–562` — `SetPhysMaterialOverride`는 질량도 — `:3143–3153`).
+- hit 재질: `FHitResult::PhysMaterial`(`TWeakObjectPtr` — `HitResult.h:123`)은 `FCollisionQueryParams::bReturnPhysicalMaterial`일 때 채운다. 삼각형이면 그 face 재질, 아니면 형상 재질이다. 접촉 `NotifyHit`의 hit 재질은 상대 body 재질이다(`Actor.cpp:5710` `PhysMaterial[1]` — `FRigidBodyContactInfo`는 둘 다 쥔다). 표면 종류 이름은 `UPhysicsSettings::PhysicalSurfaces`(`PhysicsSettings.h:361` — `FPhysicalSurfaceName` 표면 번호·이름 표, 0 = Default)다.
+
+**PH7b1a 구현 세부(Material 모듈 — 머티리얼·렌더 세션과 맞춤).**
+
+- 필드(MaterialSystem 4장·19.9절 개정 — 그 스펙의 "hard로 바꾸지 않는다" 결정을 뒤집는다: 메시 슬롯 머티리얼이 hard라 물리 재질도 hard면 메시와 함께 상주하고 UE와 같다): `Material::physicalMaterial`을 `ObjectRef<PhysicalMaterial>`로, `MaterialInstance::physicalMaterialOverride`(`Optional<MaterialAssetReference>`)를 `overridePhysicalMaterial`(bool — UE `bOverridePhysMaterial`)·`physicalMaterial`(`ObjectRef<PhysicalMaterial>` — UE `PhysMaterial`)로 바꾼다. stable id는 `ids add --field`. Material 모듈이 PhysicsAssets에 의존한다(PhysicsAssets는 AssetRuntime·Collision만 — 순환 없음). hard 참조라 쿠킹 의존(Hard)이 기록된다.
+- `MaterialPrerequisiteCheck`에서 `physicalMaterial`·`physicalMaterialOverride` 항목을 뺀다(풀린 선행). Mask·Map·RenderTrace 출력은 TODO로 남기고 선행 이름을 텍셀 재질 몫으로 좁힌다(마스크 텍스처 재질은 Jolt에 대응이 없다).
+- 물리 재질은 번역·셰이더 job 키에 들어가지 않아야 한다(재질 값만 바꿔 셰이더를 다시 컴파일하지 않게 — 번역 너겟 키(`MaterialTranslationNugget`)가 traits만 해시하는지 확인하고 시험으로 고정).
+- 해석 함수(Material — 머티리얼 사슬을 안다): `ResolveMaterialPhysicalMaterial(registry, access, material) → Result<ObjectHandle>`(null = 엔진 기본 — UE `GetPhysicalMaterial`). 인스턴스 사슬은 UE 순서대로 걷고, 순환은 사슬 길이 상한(이름 있는 상수)·방문 표로 막아 엔진 기본 머티리얼(EC4)의 물리 재질(없으면 null)로 둔다(Warning — UE 재진입 표지 대응).
+- 옛 값은 이어받지 않는다(하위호환 없음 — 머티리얼 패키지 재쿠킹, 렌더 세션에 알림).
+
+**PH7b1b 구현 세부(물리 쪽 — 슬롯 0·override 머티리얼).**
+
+- slot 번호: loader slot 상수는 한 헤더에 모은다(EngineAssets `ComponentAssetSlots.h` — 메시 0, body 재질 override 1, MeshComponent 머티리얼 범위 시작·크기). 엔진 런타임 33장에 slot 표를 둔다.
+- 메시 슬롯 재질: `StaticMeshLoadInfo::slotMaterials`(`Array<BodyMaterial>` — 메시 슬롯마다 메시 슬롯 머티리얼 사슬의 물리 재질 값, 없으면 기본 재질)를 메시 범위에서 읽는다(머티리얼·사슬·물리 재질이 hard라 상주). 읽기 실패(다른 클래스·범위 밖 값)는 그 슬롯만 기본 재질과 Warning.
+- 컴포넌트 override 머티리얼(`MeshComponent::overrideMaterials` — soft): MeshComponent가 머티리얼 slot 범위를 하나 갖고(override 슬롯 i → slot 시작 + i) 준비 통지가 시스템별 몫을 채운다 — 지금은 물리(머티리얼 사슬 물리 재질 값), RS0b에서 렌더가 같은 통지에 붙는다(같은 머티리얼을 두 범위로 이중 요청하지 않는다). 렌더 세션과 PH7b1b 전에 맞춘다. 등록 때 대기면 `IsReadyToStart`가 거짓이고 body는 override 재질 첫 대기 규칙을 따른다. 게임 중 `SetMaterial`의 다시 요청은 시작을 막지 않고 새 값까지 지금 값을 둔다.
+- 머티리얼 슬롯 재질 변경은 접촉 값만 바꾸고 질량은 다시 계산하지 않는다(UE `SetMaterial` → `UpdatePhysicalMaterials` — 밀도·질량 거듭제곱이 달라도 질량 유지, 다음 물리 상태 재생성 때 반영). 장면 접점에 접촉 값만 바꾸는 경로를 둔다.
+- 단순 형상 우선순위(`FallbackBodyMaterial` — `StaticMeshComponent`): 메시 물리 재질 → 슬롯 0 실효 재질(override 머티리얼 슬롯 0의 값, 없으면 메시 슬롯 0 값) → 기본 재질. 슬롯이 없으면 기본 재질이다. 사슬 끝의 "엔진 기본"은 기본 재질(source null)이다.
+- 스켈레탈 메시는 범위 밖이다(UE도 `GetMaterial(0)`·BodySetup 사슬 — 스켈레탈 물리 단계에서 같은 규칙).
+
+**PH7b2 구현 세부(삼각형별 재질).**
+
+- Jolt 한도: `MeshShape` 재질은 32개까지다(`FLAGS_MATERIAL_BITS = 5` — `MeshShape.h:212`, 넘으면 "Supporting max 32 materials per mesh" — `MeshShape.cpp:161–164`). Rocks 슬롯은 65535까지라, 충돌 켠 섹션이 쓰는 슬롯만 압축 번호(0부터)로 바꾸고 압축 번호 → 슬롯 표(`TriangleMeshData::slotRemap`)를 둔다. 32개를 넘으면 메시를 압축 번호 32개씩 나눈 `MeshShape` 여럿으로 만들어 StaticCompound에 담는다(한 슬롯으로 접지 않는다 — 조용한 대체 금지, 한도 시험).
+- 삼각형 번호: `TriangleMeshData::materialIndices`(삼각형마다 압축 번호 — 섹션 `materialIndex`에서, 렌더 LOD에서 읽을 때 채운다). Jolt 삼각형 `mMaterialIndex`에 넣고 `PhysicsMaterialList`는 압축 번호 수만큼의 자리 표(Jolt 재질 객체는 쓰지 않는다 — `GetMaterialIndex`만 쓴다)다. 공유 메시 키(7.1.30절)에 재질 번호 유무를 넣는다.
+- 부분 재질 표: 메시 원소가 슬롯별 재질 배열을 받는다(UE 복잡 재질 목록: body override면 하나, 아니면 컴포넌트 슬롯마다, 비면 단순 형상 재질). 접촉 결합(`ContactMaterial`)은 맞은 하위 형상이 메시면 `MeshShape::GetMaterialIndex(subShapeID)` → 슬롯 표로 재질을 고른다(단일 부분 빠른 경로에도 메시 갈래). 범위 밖 번호는 단순 형상 재질(UE null → 기본 — Rocks는 그 body 재질)과 진단 Warning 없음(데이터 손상은 쿠킹·로드 검사가 거른다).
+- manifold reduction은 끄지 않는다(UE는 constraint 하나에 manifold 점 0의 face 재질 하나 — Jolt 합친 manifold가 첫 하위 형상 ID를 남기는 것과 같다. 정적 레벨 메시에서 끄면 닿는 모든 body가 꺼진다). 7.1.31절 weld 부분 규칙은 그대로다(UE weld 부분은 따로 constraint).
+- 쿠킹 삼각형(7.1.30절 PH6e3b): 삼각형 재질 index는 Jolt 직렬화 `mTree` flag에 남고(`MeshShape.cpp:1214–1226`) 재질 목록은 남지 않는다 — 복원 뒤 `GetMaterialIndex`는 쓰이고 `GetMaterial`은 기본값이다. 쿠킹은 자리 표를 넘기고 압축 → 슬롯 표를 함께 굽는다(쿠킹 형식 schema 판 올림 — 재쿠킹). MeshTools 쿠킹이 섹션 `materialIndex`를 넘긴다(MeshAnimationAssets 5.6절 hook 갱신 — rocks-33 요청).
+
+**PH7b3 구현 세부(hit 재질·표면 이름).**
+
+- `HitResult::physicalMaterial`(`AssetId` — World는 에셋 객체를 쥐지 않는다, 기본 재질이면 null)과 `surfaceType`(`uint8` — Rocks 추가, UE는 `GetSurfaceType(Hit)`로 재질에서 읽는다)을 `QueryParams::returnPhysicalMaterial`일 때 채운다(삼각형이면 그 슬롯 재질, 아니면 맞은 부분 재질 — 단순 형상 hit는 PH7b2에 기대지 않는다). 접촉 hit(`PhysicsContactHit`)의 `hit` 재질은 상대 body 재질이다(UE `NotifyHit` — `Actor.cpp:5710`). 자기 재질은 따로 `selfPhysicalMaterial`로 둔다.
+- 표면 이름 표: Collision에 둔다(PhysicsAssets·World가 Physics에 기대지 않게 — `CombineMode`와 같은 이유): `CollisionSettings::physicalSurfaces`(`Array<PhysicalSurfaceName>` — 번호 1–62·이름, UE `PhysicalSurfaces`), `PhysicalSurfaceNameOf(settings, type) → StringView`(0은 "Default", 없는 번호는 빈 이름). 중복 번호·범위 밖은 설정 검증이 거부한다.
+
+**PH7b 시험.** PH7b1: 머티리얼·인스턴스 사슬 해석(override·부모·없음·순환), 메시 슬롯 재질 사본, 슬롯 0 우선순위(메시 재질 > 슬롯 0 > 기본, override 머티리얼 슬롯 0), override 머티리얼 요청·실패 Warning. PH7b2: 슬롯이 다른 두 삼각형 위 미끄러짐이 슬롯 재질 마찰을 따름, body override가 모든 삼각형에, 쿠킹 삼각형 재질 index 왕복, 공유 메시 키. PH7b3: 반환 표지 끄면 null, 삼각형·형상 hit 재질, 접촉 hit 재질, 표면 이름 표 검증.
