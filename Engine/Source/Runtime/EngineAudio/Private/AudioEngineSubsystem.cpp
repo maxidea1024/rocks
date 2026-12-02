@@ -1,3 +1,4 @@
+#include "AudioBeatState.h"
 #include "AudioChunkCache.h"
 #include "AudioDeviceContext.h"
 #include "AudioEngineSettingsInternal.h"
@@ -381,6 +382,8 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
     control_ = Move(control.Value());
     for (ControlBatch& batch : control_->batches) {
         if (!batch.events.TryReserve(EventsPerBatch) ||
+            !batch.beatEvents.TryReserve(MaxBeatEventsPerBatch + MaxBeatCommands * 4) ||
+            !batch.beatCommands.TryReserve(MaxBeatCommands) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
             !batch.occlusionRequests.TryReserve(OcclusionRequestsPerBatch)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -440,6 +443,8 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
                 AnswerOcclusion(request);
             }
 
+            CollectBeatEvents(*batch);
+
             lastControlStats_ = batch->stats;
             CollectDiagnostics(*batch);
 
@@ -470,6 +475,8 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
     }
 
     delivering_.Clear();
+    // 박자 시계 결과·메트로놈(3.52절)은 재생 결과 다음이다.
+    DeliverBeatEvents();
 }
 
 void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
@@ -666,6 +673,8 @@ void AudioEngineSubsystem::UnregisterScene(AudioSceneId scene) noexcept {
 
     // 그 scene의 준비 티켓을 해제한다(Query는 Cancelled — 3.46.11절).
     ReleaseReadyTickets(&scene);
+    // 그 scene의 박자 시계를 지운다(콜백은 이 자리에서 끊는다 — 3.52.3절).
+    RemoveBeatClocksOf(scene);
     scenes_[scene.index] = GameScene{};
     // 콜백을 이 자리에서 끊는다. 슬롯은 제어 쪽 Ended(또는 Ignored 끝)가 온 뒤 놓는다.
     for (GamePlayback& playback : playbacks_) {

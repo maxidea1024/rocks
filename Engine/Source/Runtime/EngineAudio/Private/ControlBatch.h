@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioBeatScheduler.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
@@ -232,7 +233,7 @@ struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
           zoneUpdates(allocator), busMeters(allocator), events(allocator),
-          occlusionRequests(allocator) {
+          occlusionRequests(allocator), beatCommands(allocator), beatEvents(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -282,6 +283,10 @@ struct ControlBatch {
     // 차폐 질의 요청이다(용량은 미리 잡고 넘치면 다음 묶음에 다시 낸다).
     Array<OcclusionRequest> occlusionRequests;
     AudioControlStats stats;
+    // 박자 시계(3.52절 AU10a2): 게임 명령과 제어 쪽 이벤트·시계 스냅숏(묶음마다 전부 다시 쓴다).
+    Array<engine_audio_detail::BeatControlCommand> beatCommands;
+    Array<engine_audio_detail::BeatEventRecord> beatEvents;
+    engine_audio_detail::BeatClockSnapshot beatClocks[MaxBeatClocks];
 
     // 돌려받은 묶음을 다음 프레임에 쓰도록 비운다(용량은 둔다 — 사운드 참조는 여기서 놓는다).
     void Recycle() noexcept {
@@ -302,6 +307,8 @@ struct ControlBatch {
         baseDefaultBus = MixBusRef{};
         events.Clear();
         voiceLimit = 0;
+        beatCommands.Clear();
+        beatEvents.Clear();
         occlusionRequests.Clear();
     }
 };
