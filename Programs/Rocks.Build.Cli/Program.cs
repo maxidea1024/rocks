@@ -79,6 +79,8 @@ namespace Rocks.Build.Cli
                 "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", MetadataLayout.VerifySourcesOption, PlanOnlyOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
                 "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "windows-sdk"], StringComparer.Ordinal),
+                // bootstrap한 도구 파일의 BLAKE3를 manifest에 기록한다(Docs/Design/ContentHash.ko.md 4.1.3절).
+                ThirdPartyRecordBlake3Command.Name => new HashSet<string>(["root", "library", "store"], StringComparer.Ordinal),
                 // 출력 디렉터리 하나를 비운다(Docs/Design/ProjectFiles.ko.md 7.3절 — Visual Studio Clean·Rebuild가 부른다).
                 CleanCommand.Name => new HashSet<string>(["root", "project", "target", "configuration", "platform", "android-abi", "output"], StringComparer.Ordinal),
                 // 설치 SDK 등록부와 게임 프로젝트 연결(Docs/Design/ProjectFiles.ko.md 10.1·10.2절).
@@ -141,6 +143,11 @@ namespace Rocks.Build.Cli
             if (args[0] == "bootstrap")
             {
                 return await ThirdPartyBootstrapCommand.RunAsync(options, cancellationToken);
+            }
+
+            if (args[0] == ThirdPartyRecordBlake3Command.Name)
+            {
+                return ThirdPartyRecordBlake3Command.Run(options);
             }
 
             if (args[0] is not ("build" or "test" or "sdk"))

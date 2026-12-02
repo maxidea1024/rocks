@@ -10,7 +10,7 @@ class TextLabel;
 // 차트 범례 항목이다(Docs/Design/UiToolkit 30.4절 — XYChart만 쓴다): 색 견본(점선 시리즈는 틈 있는
 // 견본) + 이름. 초점을 받고 누름·Space·Enter로 숨김·보임을 바꾼다(콜백). 숨긴 시리즈는 흐리게
 // 그린다.
-class ChartLegendItem final : public Element {
+class ROCKS_UIFRAMEWORK_API ChartLegendItem final : public Element {
     ROCKS_UI_ELEMENT(ChartLegendItem, Element)
 
 public:

@@ -211,4 +211,12 @@ AccessibleRole CheckBox::GetAccessibleRole() const noexcept {
     return AccessibleRole::CheckBox;
 }
 
+AccessibleState CheckBox::GetAccessibleState() const noexcept {
+    AccessibleState state;
+    state.checked = state_ == CheckState::Checked     ? AccessibleCheck::Checked
+                    : state_ == CheckState::Unchecked ? AccessibleCheck::Unchecked
+                                                      : AccessibleCheck::Mixed;
+    return state;
+}
+
 } // namespace rocks::ui

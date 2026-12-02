@@ -11,7 +11,7 @@ class TextLabel;
 // 자식이고, 세로 커서 선(Primary)과 판독 판(툴팁 바탕 + 글자)을 그린다. hover가 바뀌면 이것만 다시
 // 그려 차트 시리즈 기록은 그대로다. 판독 글자 레이블은 트리에 넣지 않고 직접 배치·그린다(글자가
 // 바뀌어 원하는 크기가 달라져도 창 그리기 계획을 다시 만들지 않게).
-class ChartOverlay final : public Element {
+class ROCKS_UIFRAMEWORK_API ChartOverlay final : public Element {
     ROCKS_UI_ELEMENT(ChartOverlay, Element)
 
 public:

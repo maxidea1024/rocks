@@ -527,11 +527,13 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     // 객체 밖 필드가 있는 구체 클래스는 instance 수명 hook이 둘 다 있어야 한다(XF-D6 — 사슬의 객체
     // 밖 필드는 한 host instance라 가장 파생된 레코드의 hook만 부른다). 기반 사슬까지 본 판정은
     // 기반을 찾은 뒤 잠금 안에서 한다.
+    // hook은 attach·release가 함께다(host instance 수명 — 객체 밖 필드가 없는 스크립트 클래스도
+    // VM instance가 붙으므로 둘 수 있다). context만 둔 표는 거부한다.
     const RuntimeExternalInstanceOps& instance = ops.externalInstance;
     const bool instanceHooks = instance.attach != nullptr && instance.release != nullptr;
-    const bool noInstanceHooks =
-        instance.attach == nullptr && instance.release == nullptr && instance.context == nullptr;
-    if (hasExternalField && ops.construct != nullptr && !instanceHooks) {
+    const bool partialHooks = (instance.attach == nullptr) != (instance.release == nullptr) ||
+                              (instance.attach == nullptr && instance.context != nullptr);
+    if (partialHooks || (hasExternalField && ops.construct != nullptr && !instanceHooks)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -651,8 +653,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         }
 
         // 사슬(이 함수표 + 기반 레코드들)에 객체 밖 필드가 있으면 구체 클래스는 hook이 둘 다 있어야
-        // 하고, 없으면 hook·context를 두지 않는다(XF-D6 — 파생 함수표가 상속 필드 항목을 싣지
-        // 않아도 기반의 객체 밖 필드는 같은 host instance다).
+        // 한다(XF-D6 — 기반의 객체 밖 필드도 같은 host instance다).
         bool chainExternal = hasExternalField;
         for (const Record* ancestor = base; ancestor != nullptr && !chainExternal;
              ancestor = ancestor->base) {
@@ -661,7 +662,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
             }
         }
 
-        if (chainExternal ? (ops.construct != nullptr && !instanceHooks) : !noInstanceHooks) {
+        if (chainExternal && ops.construct != nullptr && !instanceHooks) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 

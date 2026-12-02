@@ -14,6 +14,7 @@
           "path": "d3dcompiler_47.dll",
           "sdkPath": "bin/10.0.22621.0/x64/d3dcompiler_47.dll",
           "sha256": "289767b49dc8525bce262ea06fee4ef9fced2e131a55b25654ce871c1f0498b2",
+          "blake3": "4b2eba407708d99fc4c523e3a5761d88c9f6d1e01c98d1dd3545012d9ac14838",
           "size": 4916728,
           "role": "runtime"
         }

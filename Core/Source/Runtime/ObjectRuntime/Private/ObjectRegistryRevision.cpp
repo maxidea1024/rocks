@@ -69,6 +69,13 @@ Result<uint32> ObjectRegistry::ReplaceRevision(const ObjectAccessContext& access
             return Result<uint32>::Failure(ErrorCode::TypeMismatch);
         }
 
+        // host instance가 붙은 객체는 새 revision도 release hook을 가져야 하고, 붙지 않은 객체는
+        // hook 없는 revision으로만 바꾼다(교체는 attach를 다시 부르지 않는다 — ExternalFieldStorage
+        // XF-D6·XF-D9).
+        if (slot->externalAttached != (revision.Ops().externalInstance.release != nullptr)) {
+            return Result<uint32>::Failure(ErrorCode::TypeMismatch);
+        }
+
         firstForRecord = recorded == TypeLease::NoObjectOffset;
         processing_ = true;
     }

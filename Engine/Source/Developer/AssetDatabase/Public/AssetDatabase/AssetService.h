@@ -87,6 +87,27 @@ struct AssetImportResult {
     Array<AssetImportOutput> edited;
 };
 
+// 추가 출력 키 하나의 지정 id다(7.1절 22 A2g). key는 출력 키 규칙(1–MaxImportOutputKeyBytes
+// byte의 `[A-Za-z0-9_]`)이고 id는 0이 아니다. 임포터는 이 키를 정확히 그 이름으로 만들어야 한다.
+struct AssetImportOutputId {
+    StringView key{};
+    AssetId id{};
+};
+
+// id 지정 임포트의 id다(7.1절 22 A2g): 형식 판을 올린 뒤 옛 에셋을 원본에서 같은 id로 다시
+// 만든다. main이 0이면 주 출력은 새 id, outputs에 없는 추가 출력 키도 새 id다. 새 임포트만 받는다
+// (재임포트는 id를 이미 지킨다). 지정 id는 색인·열린 패키지·색인 진단(읽지 못하는 옛 파일)·같은
+// 요청의 다른 지정 id와 겹치면 안 된다. 목록은 호출 동안 산다.
+//
+// 사용 예:
+//   const AssetImportOutputId outputs[] = {{"normal", normalId}};
+//   service.Import(lock, "/Game/Rock", sources, {}, {}, diagnostics, result, &warnings, &failure,
+//                  AssetImportIds{rockId, outputs});
+struct AssetImportIds {
+    AssetId main{};
+    Span<const AssetImportOutputId> outputs{};
+};
+
 // 묶음 임포트 구성원 하나다(7.1절 19 A2f3d UXR11 — AssetService::ImportGroup). 새 임포트면
 // sources·importer가 Import와 같고(replaceSources는 거짓이어야 한다), 재임포트(reimport)면
 // sources는 원본 바꾸기(Reimport overrides — replaceSources면 새 원본 전체)이고 importer는 비어야
@@ -98,6 +119,8 @@ struct AssetImportGroupMember {
     Span<const reflection_text::TextAssignment> assignments{};
     bool reimport = false;
     bool replaceSources = false;
+    // 지정 id(7.1절 22 A2g — 새 구성원만, 재임포트 구성원이 주면 InvalidImportOption)다.
+    AssetImportIds ids{};
 };
 
 // 묶음 하나의 구성원 수 상한이다(Unreal 교환의 Hard 순환 단위 — 7.1절 19 A2f3d).
@@ -363,14 +386,19 @@ public:
     // 쓰지 않고, 중간 저장 실패면 이번에 쓴 출력 파일을 지운다(못 지우면 경고 OrphanNotDeleted).
     // 경고: ImportWarning(AbsoluteSourcePath·임포터 경고)·NotDurable·OrphanNotDeleted. 이번에 연
     // 패키지(출력·그 의존·OpenAsset 대상)는 성공·실패 모두 닫는다. 구성원 하나짜리 ImportGroup과
-    // 같은 본문이다(진단 detail은 원본 번호 등 원래 뜻 — 7.1절 19 A2f3d).
+    // 같은 본문이다(진단 detail은 원본 번호 등 원래 뜻 — 7.1절 19 A2f3d). ids는 지정 id다(7.1절
+    // 22 A2g — AssetImportIds, 기본은 모두 새 id).
     //
     // 오류(failure 진단): Initialize 전·잠금 아님·원본 없음 InvalidArgument, 경로 규칙 InvalidPath,
-    // 별칭·점유 DuplicatePath / AlreadyExists, 임포터 없음(이름·확장자·표 없음)·원본 확장자의
-    // 기본이 다름 UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터 roles와 다름·옵션
-    // 대입 오류 InvalidImportOption / InvalidArgument, 원본 루트 표·원본 위치(상대 경로 등)·읽기
-    // 오류 InvalidSource / 그 오류, 원본 없음 MissingSource / NotFound, 원본 합 상한 InvalidSource
-    // / CapacityExceeded, 옵션도 설정도 아닌 이름 UnknownProperty / InvalidArgument(detail = 대입
+    // 별칭·점유(색인 밖 디스크 파일 포함 — 원본을 읽기 전) DuplicatePath / AlreadyExists, 지정
+    // 출력 항목 규칙(키·0 id·같은 키·상한 MaxImportOutputs - 1) InvalidImportOption /
+    // InvalidArgument(detail = 항목 번호), 지정 id 점유 DuplicateAssetId / AlreadyExists(related =
+    // 그 id), 지정 출력 키를 임포터가 만들지 않음 InvalidImportOption / InvalidArgument(detail =
+    // 항목 번호), 임포터 없음(이름·확장자·표 없음)·원본 확장자의 기본이 다름
+    // UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터 roles와 다름·옵션 대입 오류
+    // InvalidImportOption / InvalidArgument, 원본 루트 표·원본 위치(상대 경로 등)·읽기 오류
+    // InvalidSource / 그 오류, 원본 없음 MissingSource / NotFound, 원본 합 상한 InvalidSource /
+    // CapacityExceeded, 옵션도 설정도 아닌 이름 UnknownProperty / InvalidArgument(detail = 대입
     // 번호), 임포터 실패(Fail로 남긴 진단 또는 None), 주 출력을 만들지 않음 InvalidArgument, 설정
     // 대입 오류 InvalidArgument(진단 None — diagnostics), 기록 쓰기·저장의 오류, 할당 실패.
     //
@@ -384,7 +412,8 @@ public:
                         Span<const reflection_text::TextAssignment> assignments,
                         reflection_text::TextDiagnostics& diagnostics, AssetImportResult& result,
                         Array<EditorWarning>* warnings = nullptr,
-                        AssetDiagnostic* failure = nullptr) noexcept;
+                        AssetDiagnostic* failure = nullptr,
+                        const AssetImportIds& ids = {}) noexcept;
 
     // asset-reimport <path> [--source=<파일> | --source.<역할>=<파일>…] [설정…](7.1절 18 A2f2a):
     // path(지금 이름 — 별칭으로 풀지 않는다)의 소유 기록대로 원본을 다시 읽어 기록의 임포터로
@@ -431,8 +460,11 @@ public:
     //
     // 오류(failure 진단 — detail = 실패한 구성원 번호, asset이 비면 그 구성원의 주 출력):
     // Initialize 전·잠금 아님·구성원 0개 또는 MaxImportGroupMembers 초과·results 수가 다름·구성원
-    // 입력 규칙(AssetImportGroupMember)·같은 경로 둘 InvalidArgument, 구성원의 Import·Reimport
-    // 오류(다른 구성원의 주 경로를 추가 출력이 청함 DuplicatePath / AlreadyExists 포함), 할당 실패.
+    // 입력 규칙(AssetImportGroupMember)·같은 경로 둘 InvalidArgument, 재임포트 구성원의 지정 id
+    // InvalidImportOption / InvalidArgument, 구성원 사이 지정 id·주 id 겹침 DuplicateAssetId /
+    // AlreadyExists(related = 그 id — 7.1절 22 A2g), 구성원의 Import·Reimport 오류(다른 구성원의
+    // 주 경로를 추가 출력이 청함 DuplicatePath / AlreadyExists 포함 — 지정 출력 경로도 그 단계에서
+    // 본다), 할당 실패.
     //
     // 사용 예(Hard 순환 둘 — 임포터는 OpenAsset(MemberAsset(1 - GroupIndex()))로 상대를 건다):
     //   const AssetImportGroupMember members[] = {{"/Game/A", sourcesA}, {"/Game/B", sourcesB}};
@@ -548,6 +580,14 @@ private:
                                 Span<AssetImportResult> results, Array<EditorWarning>* warnings,
                                 AssetDiagnostic* failure, bool group) noexcept;
     Result<void> PrepareImport(ImportRun& run, AssetDiagnostic* failure) noexcept;
+    // 새 임포트 경로의 디스크 파일 점유(색인 밖 — 7.1절 22 A2g)다. 있으면 DuplicatePath /
+    // AlreadyExists(detail), Stat 오류는 그 오류다.
+    Result<void> DiskPathFree(const LogicalPath& path, uint64 detail,
+                              AssetDiagnostic* failure) noexcept;
+    // 지정 id 판정(7.1절 22 A2g — 원본을 읽기 전)이다.
+    Result<void> CheckRequestedIds(const ImportRun& run, const LogicalPath& path,
+                                   const AssetAliasTable& aliases,
+                                   AssetDiagnostic* failure) noexcept;
     Result<void> PrepareReimport(ImportRun& run, Span<const AssetId> before,
                                  Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
     Result<void> StageImport(ImportRun& run,

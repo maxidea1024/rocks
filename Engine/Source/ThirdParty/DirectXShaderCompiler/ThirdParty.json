@@ -75,36 +75,42 @@
         {
           "path": "bin/dxc.exe",
           "sha256": "2428f8709201b54cc3ebcb2651e615006a9b515174582357a675082d5d00c8bb",
+          "blake3": "0612dfd2bf2b6878b2a270560344c873460cdb79104a0701596b5d2c2f58fbdb",
           "size": 1085952,
           "role": "tool"
         },
         {
           "path": "bin/dxc.pdb",
           "sha256": "c48a6075469abee8f74a47669074a14a918ed70319758c49ea36586d6f7a18fc",
+          "blake3": "4f2c4ee58120ceced088f76a2a5cdd6d4d5e3da1b2a677391ab3c1f72a043ba1",
           "size": 16084992,
           "role": "symbols"
         },
         {
           "path": "bin/dxcompiler.dll",
           "sha256": "a0f75767be8ec0ca732af29668524707b6ccee78ec45547e163267d82899783b",
+          "blake3": "cbd090910e623c00bd9f617f0b1bbc7a1bee00ccf142f00d4f5f0ee2e31018b3",
           "size": 21943296,
           "role": "runtime"
         },
         {
           "path": "bin/dxcompiler.pdb",
           "sha256": "c9b60e7df79d6dbc58992eb992ec40c964df7ea5062ddd41e40a6f1556d4c48e",
+          "blake3": "09cf1fbc06047073edbc1461b5607431a282020a15d42cf824bbbd81ebb288fc",
           "size": 238145536,
           "role": "symbols"
         },
         {
           "path": "LICENSE.TXT",
           "sha256": "27a49e35d1da96eba18fba54bc882667ff0ff8c0254f16f2b6e165d605ba7df8",
+          "blake3": "3b96288b07e7bf523f840a86ecbaef9134ff69513bdc9502c4aa7727ad6cea5d",
           "size": 29241,
           "role": "notice"
         },
         {
           "path": "ThirdPartyNotices.txt",
           "sha256": "19512a5d0a015ef16d167272c164da49a604614a786206212a80ad486ed0be6d",
+          "blake3": "2162078ff35ec1ee9b3376eabacb1d4385e8a6cd915d6781ce5062f6c79571f2",
           "size": 11256,
           "role": "notice"
         }

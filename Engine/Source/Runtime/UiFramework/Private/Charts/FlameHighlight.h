@@ -8,7 +8,7 @@ namespace rocks::ui {
 // flame chart 고름 오버레이다(Docs/Design/UiToolkit 30.4절 — FlameChart만 쓴다). 차트 전체를 덮는
 // 맞힘 없는 자식이고, 고른 시간 범위 띠(Primary × 0.2)와 고른 구간 외곽선(Primary 2 px)을 그림 영역
 // 안에 그린다. 고름·범위 끌기가 바뀌면 이것만 다시 그려 구간 상자·글자 기록은 그대로다.
-class FlameHighlight final : public Element {
+class ROCKS_UIFRAMEWORK_API FlameHighlight final : public Element {
     ROCKS_UI_ELEMENT(FlameHighlight, Element)
 
 public:

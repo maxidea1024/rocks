@@ -67,6 +67,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
+        "Engine/Source/Runtime/UiFramework/Private/Charts/ChartLegendItem.h",
+        "Engine/Source/Runtime/UiFramework/Private/Charts/ChartOverlay.h",
+        "Engine/Source/Runtime/UiFramework/Private/Charts/FlameHighlight.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h"
     ];
 
