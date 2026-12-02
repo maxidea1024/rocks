@@ -217,11 +217,12 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     if (snapshot) {
         const StringView tabs[] = {
-            gallery::GalleryWindow::ColorsTab,        gallery::GalleryWindow::TextTab,
-            gallery::GalleryWindow::WidgetsTab,       gallery::GalleryWindow::LayoutTab,
-            gallery::GalleryWindow::BehaviorTab,      gallery::GalleryWindow::EffectsTab,
-            gallery::GalleryWindow::IconsTab,         gallery::GalleryWindow::OutlinerTab,
-            gallery::GalleryWindow::ContentBrowserTab};
+            gallery::GalleryWindow::ColorsTab,   gallery::GalleryWindow::TextTab,
+            gallery::GalleryWindow::WidgetsTab,  gallery::GalleryWindow::LayoutTab,
+            gallery::GalleryWindow::BehaviorTab, gallery::GalleryWindow::EffectsTab,
+            gallery::GalleryWindow::IconsTab,    gallery::GalleryWindow::DragDropTab,
+            gallery::GalleryWindow::ChartsTab,   gallery::GalleryWindow::EditorPartsTab,
+            gallery::GalleryWindow::OutlinerTab, gallery::GalleryWindow::ContentBrowserTab};
         return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tabs, GalleryWidth,
                                        snapshotHeight)
                    ? 0
