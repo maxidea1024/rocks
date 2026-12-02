@@ -111,7 +111,7 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 | 단계 | 내용 | 필요한 항목 | 먼저 끝나야 하는 언어 코어 |
 |---|---|---|---|
 | EI1 binding 생성 | 실제 엔진 선언에서 `.sparkbind.json`을 생성하고 컴파일러가 실제 엔진 API로 타입을 검사한다 | SE-R1·R2·R3·R4 | LC2 |
-| EI2 ScriptRuntime | 모듈 `ScriptRuntime`(ObjectRuntime 위의 host 구현): Ref bank와 객체 handle 연결, native call thunk, Sparks 클래스의 타입 등록 | SE-R1·R5·R8, SE-O1·O2(등록)·O3 | LC5 |
+| EI2 ScriptRuntime | 모듈 `ScriptRuntime`(ObjectRuntime 위의 host 구현): Ref bank와 객체 handle 연결, native call thunk, Sparks 클래스의 타입 등록 — 설계 [ScriptRuntime](ScriptRuntime.ko.md)(EI2a–EI2f) | SE-R1·R5·R8, SE-O1·O2(등록)·O3 | LC5 |
 | EI3 World bridge | `ScriptableComponent`, 수명 hook, 스크립트 단계, 이벤트 연결, 파괴·활성 지연, 격리 | SE-R2·R7, SE-C1–C4, SE-W1–W4·W8, SE-B8 | LC6 |
 | EI4 에셋·생성 | `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍 | SE-A1·A2·A3·A5, SE-W7 | LC6 |
 | EI5 게임 시스템 | 입력·Tag·`Loc`·CVar·물리·UI·오디오·게임 프레임 | 시스템별로 SE-G1–G7·G11–G13, SE-R6, SE-W6 | LC6 |
