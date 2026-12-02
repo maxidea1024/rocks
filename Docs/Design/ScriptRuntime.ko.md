@@ -1,9 +1,10 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 3 · 상태: 설계
+기준일: 2026-12-02 · 개정 4 · 상태: EI2a 구현
 
 ## 개정 이력
 
+- 개정 4(2026-12-02): EI2a 구현(5절).
 - 개정 3(2026-12-02): 상수 초기값 표 대신 초기값 캡처(SR-D10) — host가 등록 때(처리 표시 밖) 엔진 객체 없는 임시 instance에서 `$init`을 한 번 돌려 slot 값을 캡처하고, attach와 raw load가 그 캡처를 쓴다(XF-D11이 구조로 성립 — struct·문자열·컨테이너 기본값도 된다). 컴파일러가 상수식을 판정하지 않아도 된다. `$init`이 엔진을 건드려 캡처가 실패하는 클래스만 `NeedsInit`(생성 뒤 `$init`, 레코드 없음). 형식 8은 ID와 attribute만(SR-D3).
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — attach는 instance 저장소와 상수 초기값 표만, `$init`은 처리 표시 밖 새 spawn에서만(SR-D10, 형식 8에 상수 초기값 표 — SR-D3), TypeSchema 합성의 앞부분 규칙(subobject·interface 구현 표·이벤트 연산·상속 flag·Within을 싣고 함수 표는 싣지 않는다 — SR-D8), session은 Registry 하나에 묶이고 먼저 닫힌다(SR-D2), VmHost 함수별 대응표와 FieldId 묶기·계산 속성(SR-D4), SETF 알림은 바뀐 값만·변경 표지·통지 묶음(SR-D7), ID 발급 역할 분담(SR-D3), 모듈 로드·session 소유와 시험 fixture(4절).
 - 개정 1(2026-12-02): 첫 설계.
@@ -109,3 +110,9 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 | EI2d 클래스 등록 | VmSession `CaptureInitialValues`·`CreateInstance(init: false)`·`RunInit`·host 필드 접근 API·SETF hook, `ObjectRegistry::MarkExternalWrite`, TypeSchema 합성(SR-D8), 객체 밖 함수표(SR-D9), attach·release·Initialize, 레코드 대조(SR-D13) | 등록·생성(캡처 초기값)·Initialize(`$init` — NeedsInit)·엔진 경로 읽기·쓰기·그래프 왕복·VM 쓰기 통지·소멸 시험 |
 | EI2e 정리 | 연동 목록 SE 항목 상태, 문서 | — |
 | EI2f 값 확장 | 엔진 struct·배열·Name·Soft 값 대응 | 형식별 왕복 시험 |
+
+## 5. 구현(EI2a)
+
+- **형식 8(SparksVm):** `BytecodeFormatVersion` 8, `BytecodeStableId`(high·low), `BytecodeClass::id`, CLAS 필드의 `id`·`attributes`(`BytecodeFieldEdit`·`Save`·`Net`·`Let`), 파일 읽기·쓰기(클래스 +16 byte, 필드 +20 byte), 덤프(attribute 낱말, 0이 아닌 ` id <32자리 hex>`).
+- **컴파일러:** `Compilation::symbolIds_`(심볼별 안정 ID) — `CheckPackageIds`가 manifest 항목과 이은 선언(Direct·Renamed·Carried의 type·field·subobject)의 `id`를 푼다. CLAS 인코더가 클래스·필드 ID와 attribute(`HasAttribute`·`SymbolFlags::Let`)를 쓴다.
+- **시험:** `SparksStableIds_BytecodeCarriesClassIds`(manifest로 TypeId·FieldId·attribute, 파일 왕복, manifest 없으면 0). corpus golden 4개는 `@edit`·`@net` 필드 줄에 attribute 낱말이 붙었다.
