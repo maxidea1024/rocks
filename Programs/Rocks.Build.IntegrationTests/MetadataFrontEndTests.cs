@@ -11,6 +11,10 @@ internal static class MetadataFrontEndTests
         Require(MetadataFrontEnds.Parse(null) == MetadataFrontEnds.Default && MetadataFrontEnds.Parse("") == MetadataFrontEnds.Default, "default front end");
         Require(MetadataFrontEnds.Parse("clang") == MetadataFrontEnd.Clang && MetadataFrontEnds.Parse("header") == MetadataFrontEnd.Header &&
             MetadataFrontEnds.Parse("shadow") == MetadataFrontEnd.Shadow, "front end names");
+        // 빌드 기본은 새 앞단, 검증(test) 기본은 shadow다(HPD15). 값이 있으면 기본보다 앞선다.
+        Require(MetadataFrontEnds.Default == MetadataFrontEnd.Header && MetadataFrontEnds.VerificationDefault == MetadataFrontEnd.Shadow, "defaults");
+        Require(MetadataFrontEnds.Parse(null, MetadataFrontEnds.VerificationDefault) == MetadataFrontEnd.Shadow &&
+            MetadataFrontEnds.Parse("header", MetadataFrontEnds.VerificationDefault) == MetadataFrontEnd.Header, "fallback");
         try
         {
             MetadataFrontEnds.Parse("Header");

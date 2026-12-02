@@ -27,15 +27,20 @@ public static class MetadataFrontEnds
     /// </summary>
     public const MetadataFrontEnd Default = MetadataFrontEnd.Header;
 
-    /// <summary>환경 변수의 모드다. 모르는 값은 조용히 넘기지 않고 거부한다.</summary>
-    /// <exception cref="InvalidOperationException">값이 clang·header·shadow가 아니다.</exception>
-    public static MetadataFrontEnd FromEnvironment() => Parse(Environment.GetEnvironmentVariable(Variable));
+    /// <summary>
+    /// 검증(test 명령 — 로컬 검증 체인)의 기본 모드다: shadow(clang 검사 유지 + 두 앞단 대조 — HP5b·HPD15). 빌드는 <see cref="Default"/>다.
+    /// </summary>
+    public const MetadataFrontEnd VerificationDefault = MetadataFrontEnd.Shadow;
 
-    /// <summary>값(없거나 빈 문자열이면 기본)의 모드다.</summary>
+    /// <summary>환경 변수의 모드다(없으면 fallback). 모르는 값은 조용히 넘기지 않고 거부한다.</summary>
     /// <exception cref="InvalidOperationException">값이 clang·header·shadow가 아니다.</exception>
-    public static MetadataFrontEnd Parse(string? value) => value switch
+    public static MetadataFrontEnd FromEnvironment(MetadataFrontEnd fallback = Default) => Parse(Environment.GetEnvironmentVariable(Variable), fallback);
+
+    /// <summary>값(없거나 빈 문자열이면 fallback)의 모드다.</summary>
+    /// <exception cref="InvalidOperationException">값이 clang·header·shadow가 아니다.</exception>
+    public static MetadataFrontEnd Parse(string? value, MetadataFrontEnd fallback = Default) => value switch
     {
-        null or "" => Default,
+        null or "" => fallback,
         "clang" => MetadataFrontEnd.Clang,
         "header" => MetadataFrontEnd.Header,
         "shadow" => MetadataFrontEnd.Shadow,

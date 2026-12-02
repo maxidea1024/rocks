@@ -407,6 +407,7 @@ internal static partial class ModuleMetaTests
                 arguments.Add("--clang-arg=-D" + macro + "=" + ApiValues.GetValueOrDefault(macro, ""));
             }
 
+            arguments.AddRange(MetaCompilerArguments.FrontEndArguments());
             return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: MetaTests.ProbeTimeout));
         }
 

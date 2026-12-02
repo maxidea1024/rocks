@@ -4,8 +4,8 @@ namespace Rocks.ToolTests;
 
 internal static partial class MetaTests
 {
-    // meta 시험의 앞단을 고르는 환경 변수다(clang·header — Probe가 --frontend로 넘긴다, Docs/Design/ReflectionHeaderParser.ko.md HP5).
-    private const string FrontEndVariable = "ROCKS_META_FRONTEND";
+    // 시험 하나가 앞단을 고정하는 Probe 환경 key다(MetaCompilerArguments.FrontEndOverride).
+    private const string FrontEndVariable = MetaCompilerArguments.FrontEndOverride;
 
     private const string Preamble = "#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\n#include <Core/Text/String.h>\nnamespace probe {\n";
 
@@ -60,6 +60,14 @@ internal static partial class MetaTests
     {
         string compiler = options.Required("compiler");
         string generator = Path.GetFullPath(options.Required("metacompiler"));
+        // 묶음 앞단(--meta-frontend — Docs/Design/ReflectionHeaderParser.ko.md HP5). 모르는 값은 거부한다.
+        MetaCompilerArguments.FrontEnd = options.Optional("meta-frontend") switch
+        {
+            null => null,
+            "clang" => "clang",
+            "header" => "header",
+            string other => throw new ArgumentException($"--meta-frontend={other}: use clang or header")
+        };
         if (!File.Exists(generator))
         {
             throw new FileNotFoundException("MetaCompiler executable missing", generator);

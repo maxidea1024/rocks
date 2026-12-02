@@ -12,8 +12,12 @@ namespace Rocks.MetaCompiler;
 /// <item>모르는 이름·지원하지 않는 구성은 실패다(<see cref="TryResolve"/>가 이유를 돌려준다 — 추정하지 않는다).</item>
 /// </list>
 /// </summary>
-internal sealed class TypeSpellingResolver(IReadOnlySet<string> knownTypes, IReadOnlySet<string> knownTemplates, CoreKeywordTable.DataModel dataModel)
+internal sealed class TypeSpellingResolver(IReadOnlySet<string> knownTypes, IReadOnlySet<string> knownTemplates, CoreKeywordTable.DataModel dataModel,
+    IReadOnlyDictionary<string, string>? usingDeclarations = null)
 {
+    // namespace 범위 using 선언(그 namespace 안 한정 이름 → 대상 철자 — 5절). 대상은 전역부터, 없으면 선언한 namespace 사슬에서 찾는다.
+    private readonly IReadOnlyDictionary<string, string> usings = usingDeclarations ?? new Dictionary<string, string>(StringComparer.Ordinal);
+
     private static readonly HashSet<string> BuiltinWords = new(StringComparer.Ordinal)
     {
         "unsigned", "signed", "short", "long", "int", "char", "bool", "float", "double", "void", "wchar_t", "char8_t", "char16_t", "char32_t"
@@ -231,7 +235,7 @@ internal sealed class TypeSpellingResolver(IReadOnlySet<string> knownTypes, IRea
     }
 
     // 찾기 범위마다 접두 + 이름을 알려진 이름 표·Core 표에서 찾는다(처음 찾은 것). template은 템플릿 이름 표에서 찾는다.
-    private string? Lookup(string written, IReadOnlyList<string> scopes, bool template)
+    private string? Lookup(string written, IReadOnlyList<string> scopes, bool template, int depth = 0)
     {
         foreach (string scope in scopes)
         {
@@ -243,10 +247,28 @@ internal sealed class TypeSpellingResolver(IReadOnlySet<string> knownTypes, IRea
             {
                 return candidate;
             }
+
+            // using X::Y; 가 이 범위에 Y를 더한다(C++ 이름 찾기 — 같은 범위에서 멈춘다).
+            if (depth < MaxUsingDepth && usings.TryGetValue(candidate, out string? target))
+            {
+                List<string> targetScopes = [""];
+                for (string prefix = scope; prefix.Length != 0; prefix = prefix.Contains("::", StringComparison.Ordinal) ? prefix[..prefix.LastIndexOf("::", StringComparison.Ordinal)] : "")
+                {
+                    targetScopes.Add(prefix);
+                }
+
+                if (Lookup(target, targetScopes, template, depth + 1) is string resolved)
+                {
+                    return resolved;
+                }
+            }
         }
 
         return null;
     }
+
+    // using 선언이 다른 using 선언을 가리킬 때 따라가는 깊이 상한이다(순환을 끊는다).
+    private const int MaxUsingDepth = 8;
 
     // 내장 형식 낱말 조합 → clang 정규 이름이다(순서 무관 — C++ 규칙).
     private static string Builtin(List<string> words)

@@ -148,6 +148,7 @@ internal static class CompilerDriver
             Dictionary<string, ClassModel> declared = headerFrontEnd
                 ? HeaderFrontEnd.Build(options.Inputs, manifest, imported, options.Module, options.RequireGeneratedBody, DataModelOf(clangCl, clangArguments))
                 : parser.Parse(compiled.StdOut, "parse");
+            CheckBindsModule(declared, options.Module);
             long placementStart = System.Diagnostics.Stopwatch.GetTimestamp();
             // EditorOnly 필드와 #if ROCKS_WITH_EDITOR_DATA 블록의 양방향 일치(RMC2502)와 두 변형 비교(RMC2503 — 어휘 스캔을 빠져나간 조건을 잡는다).
             CheckEditorOnlyPlacement(declared, scan);
@@ -816,19 +817,24 @@ internal static class CompilerDriver
         }
     }
 
+    // Binds 미러는 CoreTypeBindings 모듈에서만 받는다(RMC2004 — 앞단과 무관한 규칙, 두 앞단 모두 모델을 지은 직후에 본다).
+    private static void CheckBindsModule(Dictionary<string, ClassModel> declared, string module)
+    {
+        ClassModel? mirror = declared.Values.Where(model => model.BindsSpelling.Length != 0).OrderBy(model => model.Name, StringComparer.Ordinal).FirstOrDefault();
+        if (mirror is not null && !string.Equals(module, StructRules.BindingModule, StringComparison.Ordinal))
+        {
+            throw new MetadataException($"{mirror.Name}: Binds is allowed only in module {StructRules.BindingModule} (this module is {module})", "RMC2004",
+                $"Use the real type through the {StructRules.BindingModule} module (depend on it) instead of binding it again; two modules binding one type would define its metadata twice.")
+                .At(mirror.BindsSite ?? mirror.Site);
+        }
+    }
+
     private static async Task ResolveBindsAsync(Dictionary<string, ClassModel> declared, string module, int baseLines, Func<string, Task<ProcessResult>> run)
     {
         ClassModel[] mirrors = declared.Values.Where(model => model.BindsSpelling.Length != 0).OrderBy(model => model.Name, StringComparer.Ordinal).ToArray();
         if (mirrors.Length == 0)
         {
             return;
-        }
-
-        if (!string.Equals(module, StructRules.BindingModule, StringComparison.Ordinal))
-        {
-            throw new MetadataException($"{mirrors[0].Name}: Binds is allowed only in module {StructRules.BindingModule} (this module is {module})", "RMC2004",
-                $"Use the real type through the {StructRules.BindingModule} module (depend on it) instead of binding it again; two modules binding one type would define its metadata twice.")
-                .At(mirrors[0].BindsSite ?? mirrors[0].Site);
         }
 
         // 철자는 번역 단위 끝 전역 범위에서 해석하므로 ::로 시작하지 않으면 붙인다(전역 기준 완전 한정 이름 — 같은 이름의

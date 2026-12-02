@@ -1244,6 +1244,8 @@ internal static partial class CppEmitter
         Line($"static constexpr uint32 Depth = {type.Depth}u;");
         EmitNativeKey(module, self, Line, Body);
         checks.Add($"static_assert(Depth <= ::rocks::MaxStructDepth, \"ROCKS_STRUCT {type.Name} nesting depth exceeds MaxStructDepth (RMC2303)\");");
+        // 리플렉션 struct는 다형적이지 않다(Docs/Design/ReflectionHeaderParser.ko.md 2.3절 — base의 virtual 함수까지 본다).
+        checks.Add($"static_assert(!::rocks::IsPolymorphicV<{native}>, \"RMC2301: ROCKS_STRUCT {type.Name} cannot have virtual functions; hold polymorphic values in rocks::InstancedStruct<Base>\");");
         // struct 상속(리플렉션 B9k): 리플렉션 base는 C++ base여야 하고, 비리플렉션 base는 필드가 없고 다형적이지 않아야 한다.
         if (type.Base.Length != 0)
         {
@@ -2042,6 +2044,15 @@ internal static partial class CppEmitter
         foreach (EnumeratorModel value in type.Enumerators)
         {
             checks.Add($"static_assert(static_cast<int64>({native}::{value.Name}) == {Int64(value.Value)}, \"ROCKS_ENUM {type.Name}::{value.Name} value changed; regenerate metadata\");");
+        }
+
+        // Binds enum 미러는 실제 enum과 1:1이다(RMC2401 — Docs/Design/ReflectionHeaderParser.ko.md HPD14). 실제 enum 값을 미러 값마다 case 하나로 switch하고
+        // default를 두지 않는다: 미러에 없는 실제 열거자는 -Wswitch(빌드는 경고를 오류로 본다), 실제 enum에 없는 이름은 컴파일 오류다. 값이 같은 열거자
+        // 별칭은 첫 이름만 case로 쓴다(중복 case가 되지 않게). 조건이 상수인 switch에는 clang이 -Wswitch를 내지 않으므로 lambda 매개변수로 switch한다.
+        if (type.Binds.Length != 0 && type.Enumerators.Count != 0)
+        {
+            string cases = string.Concat(type.Enumerators.DistinctBy(value => value.Value).Select(value => $"case {native}::{value.Name}: "));
+            checks.Add($"/* RMC2401: every enumerator of {type.Binds} must be mirrored by {type.Name} */ [[maybe_unused]] auto rocksMirrorCovers = []({native} value) noexcept {{ switch (value) {{ {cases}break; }} }};");
         }
 
         Line($"static constexpr TypeId Id() noexcept {{ return {GuidValue(type.Id)}; }}");
