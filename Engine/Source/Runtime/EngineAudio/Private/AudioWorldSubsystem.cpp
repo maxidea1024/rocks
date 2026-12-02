@@ -164,6 +164,42 @@ Result<void> AudioWorldSubsystem::SetBusSend(PlaybackHandle handle, const MixBus
     return engine_->SetBusSend(handle, bus, level);
 }
 
+Result<void> AudioWorldSubsystem::SetModulationRouting(PlaybackHandle handle,
+                                                       audio::ControlDestination destination,
+                                                       Span<const ControlModulatorRef> modulators,
+                                                       ModulationRouting routing) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->SetModulationRouting(handle, destination, modulators, routing);
+}
+
+Result<void>
+AudioWorldSubsystem::AddModulationRouting(PlaybackHandle handle,
+                                          audio::ControlDestination destination,
+                                          Span<const ControlModulatorRef> modulators) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->AddModulationRouting(handle, destination, modulators);
+}
+
+Result<void>
+AudioWorldSubsystem::RemoveModulationRouting(PlaybackHandle handle,
+                                             audio::ControlDestination destination,
+                                             Span<const ControlModulatorRef> modulators) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->RemoveModulationRouting(handle, destination, modulators);
+}
+
 PlaybackStatus AudioWorldSubsystem::Status(PlaybackHandle handle) const noexcept {
     if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
         return PlaybackStatus::Finished;

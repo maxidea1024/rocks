@@ -47,6 +47,7 @@ enum class ExchangeClass : uint8 {
     MaterialFunction,
     MaterialFunctionInstance,
     MaterialParameterCollection,
+    PhysicalMaterial, // 19.1절(개정 41)
     Unsupported
 };
 
@@ -65,7 +66,8 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 
 // 묶음·기존 에셋에 없는 Hard 대상을 엔진 기본값으로 비워 둘 수 있는 클래스(텍스처 5종·머티리얼
 // 계열 — Material·MaterialInstanceConstant·MaterialFunction·MaterialFunctionInstance·
-// MaterialParameterCollection)면 참이다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
+// MaterialParameterCollection, 물리 재질 — 19.1절 5번)면 참이다(9.3절·10.5절 8번 — 그 밖의
+// 대상은 MissingDependency).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept;
 
 // blob 배치다(3.3절). 앞 7개는 고정 크기 원소, 뒤 3개는 가변 길이 배치(MeshAnimationAssets

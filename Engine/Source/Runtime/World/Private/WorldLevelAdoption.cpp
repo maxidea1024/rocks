@@ -311,6 +311,9 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded, Guid levelInst
     auto levelEntry = levels_.TryEmplaceBack();
     levelEntry.Value()->root = Move(pinned.Value());
     levelEntry.Value()->handle = level;
+    // 레벨 인스턴스 Guid다(같은 레벨 패키지 안 참조를 이 인스턴스 안으로 푼다 —
+    // WorldEditing 2.5절).
+    levelEntry.Value()->instanceGuid = levelInstanceGuid;
     root.Reset();
     (void)With<Level>(level, [this](Level& value) noexcept {
         value.world_ = this;

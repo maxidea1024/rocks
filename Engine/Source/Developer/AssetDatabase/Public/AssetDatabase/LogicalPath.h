@@ -149,4 +149,27 @@ ROCKS_ASSETDATABASE_API Result<LogicalPath>
 ParseLogicalPath(Allocator& allocator, StringView text,
                  LogicalPathFailure* failure = nullptr) noexcept;
 
+// 에디터 전용 엔진 콘텐츠 폴더 `/Engine/Editor/`의 비교 키 접두다(Docs/Design/AssetSystem 10.5절
+// EE1). 키 꼴(LogicalPath::Key — 앞 '/' 없음, 구성 요소마다 대소문자 접기)이다.
+inline constexpr StringView EngineEditorContentKeyPrefix = "engine/editor/";
+
+// 비교 키 key가 `/Engine/Editor/` 폴더 아래 패키지인지다(10.5절 결정 1 — 경로 구성 요소 단위라
+// `/Engine/EditorIcons/...`와 패키지 `/Engine/Editor` 자신은 거짓). 그 아래 패키지는 어느 게임
+// 쿠킹에도 들지 않는다. 키가 아닌 텍스트(`/Engine/...`)를 넘기면 늘 거짓이므로 텍스트는
+// ParseLogicalPath로 키를 얻어 넘기거나 LogicalPath overload를 쓴다.
+//
+// 예:
+//   IsEngineEditorContentKey("engine/editor/icons/add");  // true
+//   IsEngineEditorContentKey("engine/editor");            // false(폴더가 아니라 패키지)
+//   IsEngineEditorContentKey("engine/editoricons/add");   // false(형제 이름)
+inline bool IsEngineEditorContentKey(StringView key) noexcept {
+    return key.ByteCount() > EngineEditorContentKeyPrefix.ByteCount() &&
+           key.StartsWith(EngineEditorContentKeyPrefix, StringComparison::CaseSensitive);
+}
+
+// path가 `/Engine/Editor/` 폴더 아래 패키지인지다(IsEngineEditorContentKey(path.Key())).
+inline bool IsEngineEditorContent(const LogicalPath& path) noexcept {
+    return IsEngineEditorContentKey(path.Key());
+}
+
 } // namespace rocks

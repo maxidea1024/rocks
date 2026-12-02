@@ -38,6 +38,7 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
 
     options.remainActiveIfDropped = remainActiveIfDropped;
     options.category = category_;
+    options.modulation = modulation_;
     // 재생 전에 건 send는 이번 Play에 쓰고 비운다(UE PendingSubmixSends).
     options.busSendCount = busSendCount_;
     for (uint32 index = 0; index < busSendCount_; ++index) {
@@ -158,6 +159,110 @@ Result<void> AudioComponent::SetVolumeMultiplier(float value) noexcept {
     volumeMultiplier = value;
     if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
         return audio->SetParameter(playback_, PlaybackParameter::Volume, value);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AudioComponent::SetModulation(Optional<SoundModulationValue> modulation) noexcept {
+    if (modulation) {
+        if (auto valid = ValidateSoundModulationValue(modulation.Value()); !valid) {
+            return valid;
+        }
+    }
+
+    modulation_ = Move(modulation);
+    return Result<void>::Success();
+}
+
+Result<void> AudioComponent::SetModulationRouting(audio::ControlDestination destination,
+                                                  Span<const ControlModulatorRef> modulators,
+                                                  ModulationRouting routing) noexcept {
+    if (static_cast<uint32>(destination) >= audio::ControlDestinationCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ControlModulatorList list;
+    for (const ControlModulatorRef& modulator : modulators) {
+        if (!modulator) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!list.AddUnique(modulator)) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+    }
+
+    if (!modulation_) {
+        modulation_ = SoundModulationValue{};
+    }
+
+    modulation_.Value()[destination].modulators = list;
+    modulation_.Value()[destination].routing = routing;
+    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
+        return audio->SetModulationRouting(playback_, destination, modulators, routing);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+AudioComponent::AddModulationRouting(audio::ControlDestination destination,
+                                     Span<const ControlModulatorRef> modulators) noexcept {
+    if (static_cast<uint32>(destination) >= audio::ControlDestinationCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!modulation_) {
+        modulation_ = SoundModulationValue{};
+    }
+
+    SoundModulationDestinationValue& target = modulation_.Value()[destination];
+    for (const ControlModulatorRef& modulator : modulators) {
+        if (!modulator) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!target.modulators.AddUnique(modulator)) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+    }
+
+    target.routing = ModulationRouting::Union;
+    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
+        return audio->AddModulationRouting(playback_, destination, modulators);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+AudioComponent::RemoveModulationRouting(audio::ControlDestination destination,
+                                        Span<const ControlModulatorRef> modulators) noexcept {
+    if (static_cast<uint32>(destination) >= audio::ControlDestinationCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (modulation_) {
+        SoundModulationDestinationValue& target = modulation_.Value()[destination];
+        ControlModulatorList kept;
+        for (uint32 index = 0; index < target.modulators.count; ++index) {
+            bool removed = false;
+            for (const ControlModulatorRef& modulator : modulators) {
+                removed =
+                    removed || (modulator && modulator->key == target.modulators.items[index]->key);
+            }
+
+            if (!removed) {
+                (void)kept.AddUnique(target.modulators.items[index]);
+            }
+        }
+
+        target.modulators = kept;
+    }
+
+    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
+        return audio->RemoveModulationRouting(playback_, destination, modulators);
     }
 
     return Result<void>::Success();

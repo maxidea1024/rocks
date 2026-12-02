@@ -359,7 +359,7 @@ private:
 
     // seqlock 내용 word 수다: generation, 순번 하위·상위, 파라미터 9개(비트 패턴). AudioMixer.cpp의
     // SeqlockWord 열거와 static_assert로 묶는다.
-    static constexpr uint32 SeqlockWords = 12;
+    static constexpr uint32 SeqlockWords = 13;
 
     // 라우팅 seqlock 내용 word 수다: generation, 순번 하위·상위, send 수, send마다 RouteSendWords.
     static constexpr uint32 RouteSendWords = 6;
@@ -410,7 +410,7 @@ private:
     };
 
     // 버스 seqlock 내용 word 수다: generation, output, wet, dry.
-    static constexpr uint32 BusSeqlockWords = 4;
+    static constexpr uint32 BusSeqlockWords = 5;
 
     // 제어와 RT가 원자값으로만 주고받는 버스 칸이다.
     struct SharedBus {

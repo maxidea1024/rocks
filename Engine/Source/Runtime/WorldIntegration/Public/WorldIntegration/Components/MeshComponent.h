@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <Material/Material.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -8,9 +10,20 @@
 
 namespace rocks {
 
+struct ComponentAssetReady;
+
 // 머티리얼을 가진 메시 컴포넌트의 기반이다(UE UMeshComponent — Docs/Design/EngineRuntime 30.2절).
 // 데이터만 있다: 머티리얼 해석(override → 메시 슬롯 머티리얼, overlay 우선순위)은 메시 슬롯 정보를
 // 아는 렌더 proxy(RS1) 몫이다. 머티리얼 참조는 SoftObjectRef다(World 객체 → 에셋 — 30.1절).
+//
+// override 머티리얼 로드(PhysicsModule 7.1.32절 PH7b1b, 엔진 런타임 33장 slot 표): 등록된 동안
+// override 슬롯 i의 머티리얼을 ComponentAssetLoader slot ComponentMaterialSlotFirst + i로 요청하고,
+// 준비 통지가 시스템별 몫을 채운다 — 지금은 물리(머티리얼 사슬의 물리 재질 값), 렌더는 RS0b3에서
+// 같은 통지에 붙는다. null이 아닌 override가 ComponentMaterialSlotCount 번호 밖에 있으면 등록을
+// 거부한다(오류 로그 — 조용히 자르지 않는다, 뒤쪽 null은 세지 않는다). 등록 때 요청이 대기 중이면
+// 시작을 미루고 body를 만들지 않는다(다음 우선순위 재질로 시뮬레이션하지 않는다). 등록 뒤
+// SetMaterial은 다시 요청하고 새 값이 올 때까지 지금 값을 두며, 값이 오면 body에 접촉 값만
+// 보낸다(UE SetMaterial — 질량은 다시 계산하지 않는다).
 //
 // 규약(24.3.5절과 같다): setter는 Mobility를 보지 않는다(UE SetMaterial·SetOverlayMaterial). 값
 // 검증 실패는 InvalidArgument이고 값을 바꾸지 않는다. 바뀌면 Render 다시 보내기를 표시한다. 할당
@@ -36,7 +49,8 @@ public:
     // UE MeshComponent.cpp:27 — 메시 계열은 그림자와 occluder를 켠다.
     explicit MeshComponent(Allocator& allocator) noexcept
         : PrimitiveComponent(allocator), overrideMaterials_(allocator), overlayMaterial_(allocator),
-          materialSlotsOverlayMaterial_(allocator) {
+          materialSlotsOverlayMaterial_(allocator), overrideSlotMaterials_(allocator),
+          overrideSlotStates_(allocator) {
         castShadow_ = true;
         useAsOccluder_ = true;
     }
@@ -52,8 +66,10 @@ public:
     const SoftObjectRef<MaterialBase>* OverrideMaterial(int32 index) const noexcept;
 
     // 슬롯 index의 override를 정한다(UE SetMaterial — 짧으면 null로 늘린다, MeshComponent.cpp:76).
-    // 오류: index < 0 또는 ≥ MaxMaterialSlots, 잘못된 soft 참조 값(InvalidArgument), 할당 실패.
-    // 같은 값이면 아무것도 하지 않는다.
+    // 등록된 동안이면 그 슬롯을 다시 요청한다(위 설명). 오류: index < 0 또는 ≥ MaxMaterialSlots,
+    // 잘못된 soft 참조 값(InvalidArgument), 등록된 동안 null이 아닌 머티리얼을
+    // index ≥ ComponentMaterialSlotCount에 둠(CapacityExceeded — 오류 로그, 값 유지), 할당
+    // 실패(값 유지). 같은 값이면 아무것도 하지 않는다.
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
     // 메시 슬롯 수다(UE GetNumMaterials — 기반은 0, StaticMeshComponent는 로드 정보의 슬롯 수).
@@ -61,6 +77,25 @@ public:
     virtual usize NumMaterials() const noexcept {
         return 0;
     }
+
+    // --- override 머티리얼 로드(물리 몫 — PhysicsModule 7.1.32절 PH7b1b) ---
+
+    // override 슬롯 index 머티리얼의 물리 재질 값이다(받은 값이 있을 때만 — override가 없거나 아직
+    // 받지 않았거나 로드에 실패했으면 nullptr이고 메시 슬롯 머티리얼을 쓴다, UE GetMaterial).
+    const BodyMaterial* OverrideSlotBodyMaterial(usize index) const noexcept;
+
+    // 준비 통지가 override 슬롯 index의 물리 재질 값을 넣는다(성공이면 material — 머티리얼에 물리
+    // 재질이 없으면 기본 재질 값, 로드·해석 실패면 nullptr). 오류: index가 범위 밖이거나
+    // requested가 지금 override(경로 없는 대표 에셋)와 다름(InvalidArgument — 늦은 옛 요청, 값
+    // 유지), 범위 밖 값(InvalidArgument).
+    Result<void> ApplyOverrideMaterialPhysics(usize index, AssetId requested,
+                                              const BodyMaterial* material) noexcept;
+
+    // override 머티리얼 요청이 통지를 기다리는지다(World 밖·등록 전이면 거짓).
+    bool IsMaterialLoadPending() const noexcept;
+
+    // override 머티리얼 요청이 대기 중이면 거짓이다(소유 Actor 시작을 미룬다).
+    bool IsReadyToStart() const noexcept override;
 
     // --- overlay ---
 
@@ -93,6 +128,16 @@ public:
     Result<void> SetOverlayMaterialMaxDrawDistance(float distance) noexcept;
 
 protected:
+    // override 수를 검사하고(넘으면 거부) override 머티리얼을 요청한다. 파생이 재정의하면 이것을
+    // 먼저 부른다.
+    Result<void> OnRegister() noexcept override;
+
+    // override 머티리얼 요청을 놓는다. 파생이 재정의하면 이것을 부른다.
+    void OnUnregister() noexcept override;
+
+    // 등록 때 낸 override 머티리얼 요청이 대기 중이면 물리 body를 만들지 않는다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+
     // 슬롯 overlay 배열을 늘릴 수 있는 슬롯 수 상한(배타)이다(기반은 NumMaterials — UE와 같다).
     virtual usize SlotOverlayLimit() const noexcept {
         return NumMaterials();
@@ -103,6 +148,17 @@ private:
     Result<void> AssignSlot(Array<SoftObjectRef<MaterialBase>>& slots, usize index,
                             const SoftObjectRef<MaterialBase>& material) noexcept;
 
+    // override 슬롯 index를 요청·놓는다(null override면 요청하지 않는다, 실패는 Warning).
+    void RequestMaterialSlot(usize index) noexcept;
+    void ReleaseMaterialSlot(usize index) noexcept;
+    // 상태 배열을 count 이상으로 늘린다. 오류: 할당 실패.
+    Result<void> SizeMaterialSlots(usize count) noexcept;
+    // 상태가 바뀐 뒤 부른다: 등록 때 요청을 기다리는 중이면 끝났는지 보고, 아니면 접촉 값을 보낸다.
+    void OnMaterialSlotChanged() noexcept;
+    // 등록 때 요청이 모두 끝났으면 기다림을 풀고 body를 만든다.
+    void FinishMaterialSettling() noexcept;
+    static void OnMaterialReady(const ComponentAssetReady& ready) noexcept;
+
     ROCKS_PROPERTY(ReadOnly, Name = "overrideMaterials")
     Array<SoftObjectRef<MaterialBase>> overrideMaterials_;
     ROCKS_PROPERTY(ReadOnly, Name = "overlayMaterial") SoftObjectRef<MaterialBase> overlayMaterial_;
@@ -110,6 +166,12 @@ private:
     float overlayMaterialMaxDrawDistance_ = 0.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "materialSlotsOverlayMaterial")
     Array<SoftObjectRef<MaterialBase>> materialSlotsOverlayMaterial_;
+    // override 슬롯마다의 물리 재질 값과 상태다(실행 상태 — 상태 값은 MeshComponent.cpp
+    // MaterialSlotState).
+    ROCKS_NATIVE() Array<BodyMaterial> overrideSlotMaterials_;
+    ROCKS_NATIVE() Array<uint8> overrideSlotStates_;
+    // 등록 때 낸 요청을 기다리는 중이다(body를 만들지 않는다).
+    ROCKS_NATIVE() bool materialsSettling_ = false;
 };
 
 } // namespace rocks

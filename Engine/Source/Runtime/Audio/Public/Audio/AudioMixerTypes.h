@@ -47,6 +47,8 @@ inline constexpr float MaxPitch = 2.0f;
 // 제어 쪽 기본값이다. stop fade는 UE au.SourceFadeMin(512 frame)이다.
 inline constexpr uint32 DefaultStopFadeFrames = 512;
 inline constexpr uint32 DefaultParamRampFrames = 256;
+// 게시 ramp 길이 상한(frame — 0.1 s × 192 kHz, 모듈레이션 묶음 간격 ramp — 3.53.5절)이다.
+inline constexpr uint32 MaxParamRampFrames = 19200;
 
 // 장면 일시정지의 fade 길이다(3.44.5절 — 0에서 1까지 전체 길이, 중간에서 바뀌면 남은 비율만큼).
 inline constexpr uint32 PauseFadeFrames = 64;
@@ -159,6 +161,9 @@ struct AudioBusParams {
     float outputGain = 1.0f;
     float wetGain = 1.0f;
     float dryGain = 0.0f;
+    // 이 값으로 옮기는 ramp 길이(frame — 0이면 한 블록)다. 모듈레이터가 걸린 버스는 묶음 간격으로
+    // 둬 계단 없이 잇는다(3.53.5절). 상한 MaxParamRampFrames로 자른다.
+    uint32 rampFrames = 0;
 };
 
 // 버스 효과 칸 수의 기본값과 상한이다(3.47.6절).
@@ -275,6 +280,9 @@ struct AudioVoiceParams {
     // mono clip의 2D 재생을 center 칸에만 보낸다(center가 있는 출력에서 — UE SoundClass
     // bCenterChannelOnly, 3.50.4절). 방위각 패닝·2채널 이상 clip에는 영향이 없다.
     bool centerChannelOnly = false;
+    // 이 값으로 옮기는 ramp 길이(frame — 0이면 DefaultParamRampFrames)다. 모듈레이터가 걸린 재생은
+    // 묶음 간격으로 둬 계단 없이 잇는다(3.53.5절). 상한 MaxParamRampFrames로 자른다.
+    uint32 rampFrames = 0;
     // 장면 일시정지다(3.44.5절). 켜지면 PauseFadeFrames 동안 줄인 뒤 원본을 읽지 않고(출력 0),
     // 꺼지면 같은 길이로 이어 낸다. 시작 전 voice는 시작을 미룬다. 정지 중 voice는 일시정지되면
     // 소리 없이 정지 fade만 마친다.

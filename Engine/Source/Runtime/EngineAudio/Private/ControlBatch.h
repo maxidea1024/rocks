@@ -49,7 +49,17 @@ enum class ControlCommandType : uint8 {
     SetBusEffectChainOverride,
     ClearBusEffectChainOverride,
     // 프리셋 값 갱신(3.47.6절 — effectChain의 entries[0]·effectSerial).
-    UpdateBusEffectPreset
+    UpdateBusEffectPreset,
+    // 재생 중 모듈레이션 routing(3.53.4절 — handle·modulationDestination·modulationEdit, 바꿀 값은
+    // modulation의 그 대상).
+    SetModulationRouting
+};
+
+// 재생 중 모듈레이션 routing 바꾸기 방식이다(UE SetModulationRouting·Add·Remove).
+enum class ModulationRoutingEdit : uint8 {
+    Set,
+    Add,
+    Remove
 };
 
 // 출력 캡처 버퍼다(3.49.4절 — 게임이 잡아 0으로 채운 뒤 넘기고, 다 차면 돌려받아 WAV로 쓴다).
@@ -87,6 +97,11 @@ struct ControlCommand {
     BeatCommandId beatCommand;
     audio::BeatBoundary beatBoundary;
     PlayNotReadyPolicy beatNotReady = PlayNotReadyPolicy::StartWhenReady;
+    // Play: 재생 층 모듈레이션(3.53.4절). SetModulationRouting: 대상 하나·방식(값은 modulation).
+    bool hasModulation = false;
+    SoundModulationValue modulation;
+    audio::ControlDestination modulationDestination = audio::ControlDestination::Volume;
+    ModulationRoutingEdit modulationEdit = ModulationRoutingEdit::Set;
     // Play: 분류 사슬과 재생 옵션(3.43.1절 — 사슬은 옵션 > 사운드 > 엔진 기본).
     SoundCategoryChainRef category;
     bool alwaysPlay = false;

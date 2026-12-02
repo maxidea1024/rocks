@@ -14,6 +14,7 @@
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.h>
 #include <World/Component.h>
+#include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/Subsystem.h>
 
@@ -479,6 +480,17 @@ public:
     // 붙인다. 21.3절 전환 정리가 이 순서에 기댄다).
     Result<void> DestroyActor(ObjectHandle actor) noexcept;
 
+    // 편집·undo 쓰기가 미뤄 둔 부수 효과를 지금 한다(Docs/Design/WorldEditing.ko.md 3.1절 3항 —
+    // relativeTransform 같은 setter의 Apply는 쓰기 borrow 안이라 전파를 대기열에 넣는다). 편집
+    // 명령· undo 적용 뒤(묶음이 닫힌 뒤) 편집 기반이 부르고, Tick 시작에서도 돈다. 대기열이 비면
+    // 아무것도 하지 않는다. 처리 중 다시 쌓인 항목도 같은 호출에서 돈다.
+    void FlushDeferredEditEffects() noexcept;
+
+    // 대기 중인 미룬 부수 효과 수다(시험·진단).
+    usize DeferredEditEffectCount() const noexcept {
+        return pendingTransformUpdates_.Size();
+    }
+
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
     // 넣고 파괴 요청이 뺀다. 없으면(빈 값·파괴 요청된 Actor·다른 World) null handle이다.
     //
@@ -492,9 +504,34 @@ public:
     // entityGuid)다(2.3절). 이 World 장부의 Actor가 아니면 빈 Guid다.
     Guid GetEntityId(ObjectHandle actor) const noexcept;
 
+    // target(Actor 또는 Actor 아래 객체)을 가리키는 EntityRef를
+    // 만든다(Docs/Design/WorldEditing.ko.md 2.5절). referrerLevel이 target Actor의 Level이면
+    // entity는 그 Actor의 원래 entityGuid(같은 레벨 패키지 안 참조 — 레벨 인스턴스마다 그 인스턴스
+    // 안으로 풀린다), 아니면(빈 handle 포함) World 안 Entity ID다(WE-D19). subPath는 Actor 아래
+    // 객체 경로('.'로 이은 이름 — Actor면 빈 값)다. 오류: target이 이 World 장부의 Actor나 그 아래
+    // 객체가 아니면(Level·World 밖 객체) InvalidArgument, 객체 접근 오류(StaleHandle 등)는 그 오류,
+    // 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto ref = world.MakeEntityRef(allocator, component);
+    //   const ObjectHandle same = ref ? world.Resolve(ref.Value()) : ObjectHandle{};
+    Result<EntityRef> MakeEntityRef(Allocator& allocator, ObjectHandle target,
+                                    ObjectHandle referrerLevel = {}) noexcept;
+
+    // ref가 가리키는 객체다(2.5절 — 약한 풀기). referrerLevel을 주면 먼저 그 Level의 인스턴스
+    // Guid로 결합한 Entity ID를 찾아 그 Level의 Actor면 그것을 쓰고, 아니면 값 그대로 World 색인을
+    // 찾는다. 그 Actor 아래로 subPath를 이름마다 내려간다. 없으면(상주하지 않음·파괴 요청됨·경로
+    // 없음) null handle이다.
+    ObjectHandle Resolve(const EntityRef& ref, ObjectHandle referrerLevel = {}) noexcept;
+
     // 레벨 인스턴스 Entity ID 결합의 도메인이다(Docs/Design/WorldEditing.ko.md WE-D15·WE-D18 —
     // 형식을 바꾸면 새 판 이름을 쓴다).
     static constexpr StringView LevelInstanceEntityDomain = "Rocks.World.LevelInstanceEntity.v1";
+
+    // EntityRef subPath의 이름 구분자와 Actor 아래 경로의 최대 깊이다(MakeEntityRef — 더 깊으면
+    // InvalidArgument).
+    static constexpr StringView EntityRefPathSeparator = ".";
+    static constexpr usize MaxEntityRefDepth = 16;
 
     // 이 World에 레코드가 있는 Actor인지다(Constructed·파괴 대기 포함, 정리 완료 후 false).
     bool HasActor(ObjectHandle actor) const noexcept;
@@ -901,6 +938,8 @@ private:
         bool pendingDestroy = false;
         // Level이 클러스터 루트다(Level 타입이 완전한 필드 배치일 때 — GC-S7).
         bool clustered = false;
+        // 레벨 인스턴스로 편입했으면 그 Guid다(단독 편입·CreateLevel은 빈 값 — WorldEditing 2.3절).
+        Guid instanceGuid;
     };
 
     // hook 실행 깊이를 세는 범위다. 깊이가 0이 아니면 Initialize·BeginPlay·Tick·Shutdown은 Busy다.
@@ -981,6 +1020,9 @@ private:
     void DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
+    // SceneComponent relativeTransform Apply가 변환 전파를 미룬다(FlushDeferredEditEffects가
+    // 끝낸다). 넣지 못하면(할당 실패) 원인을 로그로 남기고 다음 실행 중 이동이나 Tick이 전파한다.
+    void QueueTransformUpdate(ObjectHandle component) noexcept;
     // record의 Entity 색인 항목을 뺀다(그 Actor의 항목일 때만 — WorldEditing 2.3절).
     void ForgetEntityId(const ActorRecord& record) noexcept;
     void StepGarbageCollection() noexcept;
@@ -1141,6 +1183,8 @@ private:
     HashMap<uint32, SlotHandle> actorIndex_;
     // 영속 Entity ID → Actor 색인이다(WorldEditing 2.3절 — Spawn·편입이 넣고 파괴 요청이 뺀다).
     HashMap<Guid, ObjectHandle> entityIndex_;
+    // 편집·undo가 미룬 변환 전파 대상이다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
+    Array<ObjectHandle> pendingTransformUpdates_{allocator_};
     Array<LevelRecord> levels_;
     // Level 객체의 슬롯 번호 집합이다(값은 쓰지 않는다). 파괴 요청 목록에서 Level을 Level 수에
     // 비례하는 훑기 없이 가려낸다(RepairBypassedObjects).

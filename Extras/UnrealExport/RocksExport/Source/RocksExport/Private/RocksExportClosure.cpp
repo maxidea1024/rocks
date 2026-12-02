@@ -23,6 +23,7 @@ namespace RocksExportClosurePrivate
 		TEXT("MaterialFunction"),
 		TEXT("MaterialFunctionInstance"),
 		TEXT("MaterialParameterCollection"),
+		TEXT("PhysicalMaterial"),
 	};
 
 	// 범위 안 클래스를 상속하지만 2절이 범위 밖으로 둔 클래스다(IES 프로파일은 UTexture2D 파생).

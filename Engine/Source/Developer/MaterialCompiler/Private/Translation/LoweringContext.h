@@ -97,6 +97,15 @@ public:
     const MaterialStaticParameterValue*
     FindStaticParameter(Guid id, MaterialStaticParameterKind kind) const noexcept;
 
+    // 도달 판정 모드인가다(MaterialTranslationInput::allStaticBranches — 5.4절 V12 개정 65).
+    bool AllStaticBranches() const noexcept;
+    // 도달 판정 모드에서 고르지 않은 값 alternative를 고른 값 chosen에 묶는다(Translator
+    // AddStaticAlternative — 타입과 무관하게 alternative 위쪽이 조건부로 닿는다).
+    Result<void> KeepStaticAlternative(IrValueId chosen, IrValueId alternative) noexcept;
+    // 입력 key에 이어진 원본 값이다(static 전용·타입 검사 없음 — 연결이 없으면 NoIrValue). 도달
+    // 판정이 static 입력 위쪽을 따라가는 데 쓴다.
+    Result<IrValueId> RawInput(StringView key) noexcept;
+
     // 번역 입력의 컬렉션 layout이다. 없으면 nullptr이다.
     const MaterialCollectionLayout* FindCollection(Guid asset) const noexcept;
 

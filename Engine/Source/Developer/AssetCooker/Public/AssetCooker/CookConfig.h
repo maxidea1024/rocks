@@ -201,9 +201,10 @@ ROCKS_ASSETCOOKER_API Result<ContentHash> HashCookSettings(const CookConfigConte
 // 엔진 콘텐츠 설정을 읽는다(`<engineConfigDirectory>/EngineContent.json` — 10.4절 결정 1). 파일은
 // 필수다: 없으면 NotFound(failure: code InvalidSetting, file EngineContent, field None — 조용히 빈
 // 목록으로 대체하지 않는다). 거부(InvalidSetting): JSON 문법·대입 진단(CookSettings와 같다),
-// RequiredAsset(index = 항목, item = 칸): path가 `/Engine` 논리 경로가 아님, id 문법·null id, 같은
-// 경로 키·같은 id의 뒤 항목, type이 등록된 Asset 파생 클래스 도구 이름이 아님. 그 밖 오류는
-// ReadCookSettings와 같다.
+// RequiredAsset(index = 항목, item = 칸): path가 `/Engine` 논리 경로가 아님·에디터 콘텐츠
+// `/Engine/Editor/` 아래(10.5절 결정 4 — 영어 Log Error 한 줄), id 문법·null id, 같은 경로 키·같은
+// id의 뒤 항목, type이 등록된 Asset 파생 클래스 도구 이름이 아님. 그 밖 오류는 ReadCookSettings와
+// 같다.
 //
 // 사용 예:
 //   EngineContentSettings content(allocator);

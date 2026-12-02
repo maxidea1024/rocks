@@ -10,6 +10,7 @@
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <Renderer/RendererLog.h>
 #include <ShaderCore/ShaderLibrary.h>
 
@@ -34,7 +35,7 @@ bool SameFloats(Span<const float> left, Span<const float> right) noexcept {
 
     for (usize index = 0; index < left.Size(); ++index) {
         // 비트 비교다(NaN도 같은 비트면 같다 — 결정적 평가).
-        if (__builtin_bit_cast(uint32, left[index]) != __builtin_bit_cast(uint32, right[index])) {
+        if (platform::BitCast<uint32>(left[index]) != platform::BitCast<uint32>(right[index])) {
             return false;
         }
     }

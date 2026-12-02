@@ -8,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialReachedNode.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialIrModule.h>
@@ -128,6 +129,12 @@ public:
     const MaterialTranslationInput& Input() const noexcept {
         return input_;
     }
+
+    // 도달 판정 모드의 static 선택에서 고르지 않은 값 alternative를 고른 값 chosen에 묶는다(5.4절
+    // V12 개정 65): CheckPending이 chosen에 닿으면 alternative도 조건부로 따라간다. chosen이
+    // NoIrValue면 alternative를 뿌리로 삼는다(위쪽 근사). alternative가 NoIrValue면 아무것도 하지
+    // 않는다.
+    Result<void> AddStaticAlternative(IrValueId chosen, IrValueId alternative) noexcept;
 
     // 번역이 읽은 다른 에셋을 의존 목록에 더한다(같은 (역할, 에셋)은 한 번 — 6.12절 MS2e2).
     // 오류: 할당 실패.
@@ -348,6 +355,8 @@ private:
     Result<void> CheckDeferred() noexcept;
     // 결과에서 닿는 Pending 자리 값의 늦은 진단이다(6.10절 MS2c1 — DCE 뒤, 조건 값 가지는 경고).
     Result<void> CheckPending() noexcept;
+    // 자리 노드(펼친 사본이면 원본)의 문서 위치다(도달 판정 결과).
+    MaterialReachedNode ReachedLocation(Guid node) const noexcept;
     // node의 pin 출력 자리 값을 만든다(처음 요청 때).
     Result<IrValueId> PendingOutput(const nodegraph::GraphNode& node, Name pin) noexcept;
 
@@ -475,6 +484,13 @@ private:
     Array<const MaterialGraphSnapshot*> snapshots_;
     // 레이어 합성 호출 → 그 레이어 노드다(진단 위치).
     HashMap<Guid, Guid> syntheticOwners_;
+    // 도달 판정 모드의 static 선택 묶음(고른 값, 고르지 않은 값)과 뿌리 값이다(5.4절 V12 개정 65).
+    struct StaticAlternative {
+        IrValueId chosen;
+        IrValueId alternative;
+    };
+    Array<StaticAlternative> staticAlternatives_;
+    Array<IrValueId> staticRoots_;
     // 레이어 합성 호출 → (layerId, 혼합 함수인가)다(파라미터 출처의 레이어 scope).
     struct SyntheticLayer {
         Guid layer;

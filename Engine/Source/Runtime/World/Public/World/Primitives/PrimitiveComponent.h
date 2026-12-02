@@ -972,6 +972,15 @@ protected:
     // 자리, 다시 만드는 body가 이 값을 쓴다).
     void UpdateBodyMaterialValue() noexcept;
 
+    // 실효 재질을 다시 정해 body에는 접촉 값만 보낸다(PhysicsModule 7.1.32절 PH7b1b — UE
+    // UMeshComponent::SetMaterial → UpdatePhysicalMaterials, 질량은 다시 계산하지 않는다).
+    // 밀도·질량 거듭제곱은 body에 들어간 값을 두고 다음 물리 상태 재생성 때 새 값이 들어간다.
+    void RefreshBodyContactMaterial() noexcept;
+
+    // 재질을 기다리느라 만들지 않은 body를 만든다(등록돼 있고 상태가 없으며 이제 원할 때 — 실패는
+    // Warning SystemStateRecreateFailed). 만들면 루트로서 자손을 합친다(UE ApplyWeldOnChildren).
+    void CreateDeferredBody() noexcept;
+
     // 물리 시스템 상태(2.3절): World에 장면이 있고 형상이 있으며 실효 충돌 켬이 NoCollision이
     // 아니면 body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반 동작이다. 파생이 재정의하면
     // 이것을 부른다.
@@ -1108,6 +1117,8 @@ private:
     // 있다).
     ROCKS_NATIVE() BodyMaterial overrideMaterial_;
     ROCKS_NATIVE() bool hasOverrideMaterial_ = false;
+    // body(또는 weld 부분)에 들어간 재질 값이다(접촉 값만 바꿀 때 질량 값을 두려고 쥔다).
+    ROCKS_NATIVE() BodyMaterial sceneMaterial_;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse") bool ignoreRadialImpulse_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce") bool ignoreRadialForce_ = false;
     // 물리 body다(실행 상태 — 저장하지 않는다).

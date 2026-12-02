@@ -533,9 +533,9 @@ TEST(UnrealExchange_MaterialGraphGolden) {
         auto roughness = env.names.TryFind("Roughness");
         CHECK(roughness && properties.parameterName == roughness.Value());
         CHECK(properties.defaultValue > 0.59f && properties.defaultValue < 0.61f);
-        // ExpressionGUID {771328588, 1203031128, -685321836, 613332944}.
-        const Guid expected{(uint64{771328588} << 32) | 1203031128u,
-                            (uint64{static_cast<uint32>(-685321836)} << 32) | 613332944u};
+        // ExpressionGUID {-1411924973, 1142335838, 273459098, -584260576}.
+        const Guid expected{(uint64{static_cast<uint32>(-1411924973)} << 32) | 1142335838u,
+                            (uint64{273459098} << 32) | static_cast<uint32>(-584260576)};
         CHECK(properties.parameterId == expected);
         CHECK(first.layout.graphs[0].nodes.Size() == 4);
 

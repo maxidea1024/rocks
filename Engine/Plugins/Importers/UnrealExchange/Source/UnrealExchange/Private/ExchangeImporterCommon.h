@@ -2,10 +2,11 @@
 
 #include <AssetDatabase/AssetImporter.h>
 #include <UnrealExchange/ExchangeBundle.h>
+#include <UnrealExchange/ExchangeSettings.h>
 #include <UnrealExchange/UnrealExchangeImportOptions.h>
 
-// 교환 A2f 임포터들(텍스처·정적 메시)이 같이 쓰는 검사 단계다(Docs/Design/UnrealExchange 10.6절
-// 5–7번). UnrealExchange 모듈 안에서만 쓴다.
+// 교환 A2f 임포터들이 같이 쓰는 검사 단계와 설정 적용이다(Docs/Design/UnrealExchange 10.6절
+// 5–8번). UnrealExchange 모듈 안에서만 쓴다.
 namespace rocks::exchange_detail {
 
 // 오류가 할당 실패면 그대로, 아니면 진단 code로 실패한다.
@@ -31,5 +32,15 @@ Result<void> CollectImportBlobs(AssetImportContext& context, const ExchangeAsset
 // 10.6절 7번: ObjectPath, FormerPaths = 옵션 ∪ 옛 FormerPaths ∪ 옛 ObjectPath(지금과 다르면).
 Result<void> AddExchangeTags(AssetImportContext& context,
                              const UnrealExchangeImportOptions& options) noexcept;
+
+// 10.6절 8번: asset.settings를 rows로 번역해(TranslateExchangeSettings) output에
+// ImportJson·게시하고 번역 경고를 context.Warn으로 남긴다(텍스처·물리 재질). 참조 텍스트는
+// options.references의 AssetId로 열어 Hard로 건다. 실패: 번역의 CorruptData와 진단을 남긴
+// ImportJson 거부는 덤프 내용이라 InvalidSource / CorruptData, 행 표 결함·writer·Publish 오류와
+// 할당 실패는 진단 없이 그 오류다.
+Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAsset& asset,
+                                   const UnrealExchangeImportOptions& options,
+                                   Span<const ExchangeSettingRow> rows, ObjectHandle output,
+                                   Allocator& allocator) noexcept;
 
 } // namespace rocks::exchange_detail

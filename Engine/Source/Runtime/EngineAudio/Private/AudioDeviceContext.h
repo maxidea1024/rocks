@@ -286,6 +286,19 @@ private:
         bool seen = false;
     };
 
+    // 재생 하나의 모듈레이션 대상(3.53.4절)이다: 대상마다 기본 단위 값·모듈레이터 칸과 계산한 값.
+    struct RecordModulation {
+        bool active = false;
+        uint32 counts[audio::ControlDestinationCount] = {};
+        uint32 entries[audio::ControlDestinationCount][MaxDestinationModulators] = {};
+        float baseUnit[audio::ControlDestinationCount] = {};
+        float volume = 1.0f;
+        float pitch = 1.0f;
+        float lowPassHz = audio::ControlMaxFilterFrequency;
+        float highPassHz = audio::ControlMinFilterFrequency;
+        uint64 version = 0;
+    };
+
     struct Record {
         uint32 generation = 0;
         RecordState state = RecordState::Inactive;
@@ -365,6 +378,10 @@ private:
         uint64 beatStartFrame = NoBeatStartFrame;
         // 확정됐고 아직 Started를 내지 않은 박자 재생이다(그 전에 끝나면 박자 명령을 Canceled로).
         bool beatCommitted = false;
+        // 모듈레이션(3.53.4절): 재생 층 설정(SetModulationRouting이 고친다)과 풀린 대상·값이다.
+        bool hasPlaybackModulation = false;
+        SoundModulationValue playbackModulation;
+        RecordModulation modulation;
         // 요청한 시작 위치와 지금 voice가 시작한 위치(원본 frame)다.
         uint32 startFrame = 0;
         uint32 voiceStartFrame = 0;
@@ -499,6 +516,22 @@ private:
     };
 
     // 버스 표(AudioBuses.cpp — 3.45.8절)의 칸이다. key 0은 빈 칸이다.
+    // 출력 버스 세 볼륨(출력·wet·dry)의 모듈레이터 칸이다(3.53.4절).
+    static constexpr uint32 BusModulationTargets = 3;
+    static constexpr uint32 BusOutputTarget = 0;
+    static constexpr uint32 BusWetTarget = 1;
+    static constexpr uint32 BusDryTarget = 2;
+
+    struct BusModulation {
+        uint32 counts[BusModulationTargets] = {};
+        uint32 entries[BusModulationTargets][MaxDestinationModulators] = {};
+
+        bool Any() const noexcept {
+            return counts[BusOutputTarget] != 0 || counts[BusWetTarget] != 0 ||
+                   counts[BusDryTarget] != 0;
+        }
+    };
+
     struct BusEntry {
         uint64 key = 0;
         // 에셋의 부모 키(0 = 루트)다. 칸 대응(parent)은 Master 키에 따라 바뀔 수 있다.
@@ -520,6 +553,8 @@ private:
         BusEffectState effects;
         bool effectsDirty = false;
         bool draining = false;
+        // 출력 버스 모듈레이터 칸(3.53.4절)이다.
+        BusModulation modulation;
     };
 
     // 버스 실행 배수다(키마다 — 버스가 아직 없어도 남는다).
@@ -685,6 +720,24 @@ private:
     float CategoryDistanceScale(uint64 key, const SoundCategoryProperties& properties,
                                 uint64 now) const noexcept;
     void UpdateCategories(uint64 now) noexcept;
+    // 모듈레이션 대상(3.53.4절 — AudioModulationTargets.cpp).
+    struct ResolvedDestination {
+        float baseUnit = 0.0f;
+        ControlModulatorList modulators;
+    };
+    ResolvedDestination ResolveDestination(const Record& record,
+                                           audio::ControlDestination destination,
+                                           uint64& dropped) const noexcept;
+    void AcquireRecordModulation(Record& record) noexcept;
+    void ReleaseRecordModulation(Record& record) noexcept;
+    bool ComputeRecordModulation(Record& record) noexcept;
+    void UpdateModulationTargets() noexcept;
+    void ApplySetModulationRouting(const ControlCommand& command) noexcept;
+    float ModulatedEstimateScale(const Record& record) const noexcept;
+    void AcquireBusModulation(BusModulation& modulation, const MixBusLinkValue& value) noexcept;
+    void ReleaseBusModulation(BusModulation& modulation) noexcept;
+    float ModulatedBusGain(const BusModulation& modulation, uint32 target,
+                           float linear) const noexcept;
     void ApplySetCategoryDistanceScale(const ControlCommand& command, uint64 now) noexcept;
     // 믹스(AudioMixes.cpp — 3.43.6·3.43.7절).
     uint64 MixFrames(float seconds) const noexcept;
@@ -793,7 +846,8 @@ private:
     // 사슬을 등록하고 그 버스 칸(Master면 MasterBusEntry)을 돌려준다. 칸이 모자라면 fallback을
     // 켜고 가장 가까운 등록 조상을 돌려준다.
     uint32 RegisterBus(const MixBusRef& ref, bool& fallback) noexcept;
-    audio::AudioBusParams BusParamsFor(const MixBusLinkValue& value) const noexcept;
+    audio::AudioBusParams BusParamsFor(const MixBusLinkValue& value,
+                                       const BusModulation& modulation) const noexcept;
     MixBusLinkValue MasterBusValue() const noexcept;
     bool PublishPlan() noexcept;
     void ApplyBusSettings(const ControlBatch& batch) noexcept;
@@ -937,6 +991,15 @@ private:
     engine_audio_detail::BeatScheduler beats_;
     // 모듈레이션 상태(3.53절 AU10b3)다.
     engine_audio_detail::ModulationSystem modulation_;
+    // Master 버스 모듈레이터 칸(3.53.4절)이다.
+    BusModulation masterModulation_;
+    // 모듈레이터가 걸린 값의 게시 ramp 길이(지난 묶음 간격, frame — 0이면 기본)와 그 계산용
+    // frame이다.
+    uint32 modulationRampFrames_ = 0;
+    uint64 lastProcessMixFrame_ = 0;
+    bool haveLastProcessMixFrame_ = false;
+    // 재생 routing 합집합이 넘쳐 뺀 모듈레이터 수(누계)다.
+    uint64 modulationRoutingDropped_ = 0;
     // 박자 묶음 동안의 지금 묶음(hook이 재생 결과를 싣는다)이다.
     ControlBatch* beatBatch_ = nullptr;
     Array<ControlEmitter> emitters_;
