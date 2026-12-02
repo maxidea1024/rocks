@@ -10,8 +10,8 @@
 
 #include <UiFramework/Application/Commands.h>
 #include <PlatformWindow/Window.h>
-#include <UiFramework/Docking/DockManager.h>
-#include <UiFramework/Menus/MenuBar.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Menus/MenuBar.h>
 
 // UI 갤러리 창이다(UE SStarshipGallery, Docs/Design/UiToolkit 16장). 탭 묶음 하나에 "Colors"·
 // "Text"·"Widgets"·"Layout"·"Behavior"·"Effects"를 두고 UE처럼 "Widgets"를 앞에 연다. 창이 열려
@@ -45,7 +45,7 @@ public:
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
     // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
-    GalleryWindow(Allocator& allocator, DemoText& text, const GalleryTextures& textures,
+    GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                   const VectorImageAtlas* icons = nullptr,
                   ColorThemeStore* colorThemes = nullptr) noexcept;
 

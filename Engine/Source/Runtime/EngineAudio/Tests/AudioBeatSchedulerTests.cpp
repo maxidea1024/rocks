@@ -58,6 +58,32 @@ struct Harness {
         completed += advance;
     }
 
+    // 재생 hook과 함께 묶음 하나를 처리한다(queuePlay면 재생 하나를 대기에 넣는다).
+    void RunHooked(const BeatPlayHooks& hooks, bool queuePlay = false, uint32 playSlot = 0,
+                   BeatCommandId command = {}, BeatClockId clock = {},
+                   const audio::BeatBoundary& boundary = {}) noexcept {
+        BeatFrameContext frames;
+        frames.completedMixFrame = completed;
+        frames.audibleMixFrame = completed;
+        frames.blockFrames = Block;
+        frames.callbackFrames = callbackFrames;
+        events.Clear();
+        scheduler.BeginBatch(Span<const BeatControlCommand>(commands.Data(), commands.Size()),
+                             frames, hooks, events);
+        commands.Clear();
+        if (queuePlay) {
+            (void)scheduler.QueuePlay(playSlot, clock, command, boundary, events);
+        }
+
+        scheduler.CommitBatch(events);
+        scheduler.EndBatch(frames, events, snapshots);
+        for (const BeatEventRecord& record : events) {
+            (void)log.TryPushBack(record);
+        }
+
+        completed += Step;
+    }
+
     void Push(const BeatControlCommand& command) noexcept {
         REQUIRE(commands.TryPushBack(command));
     }
@@ -595,6 +621,77 @@ TEST(EngineAudio_BeatSchedulerStartOther) {
 
     CHECK(firstBeat == Lead + Bar120);
     CHECK(harness.snapshots[1].info.state == BeatClockRunState::Running);
+}
+
+// 박자 재생 확정 결정: 준비 안 됨은 다음 경계로 미루고(Rescheduled NotReady — 새 기한), 시작은
+// AboutToStart·Started, 끝남은 Canceled, 시계 정지(cancel)는 대기 재생을 hook으로 취소한다.
+TEST(EngineAudio_BeatSchedulerPlayDecisions) {
+    struct Hook {
+        BeatPlayDecision next = BeatPlayDecision::RescheduleNotReady;
+        uint32 commits = 0;
+        uint32 canceled = 0;
+        uint64 lastFrame = 0;
+    };
+
+    SystemAllocator allocator;
+    Harness harness(allocator);
+    Hook hook;
+    BeatPlayHooks hooks;
+    hooks.context = &hook;
+    hooks.commit = [](void* context, uint32, uint64 frame, uint64) noexcept {
+        Hook& self = *static_cast<Hook*>(context);
+        ++self.commits;
+        self.lastFrame = frame;
+        return self.next;
+    };
+    hooks.cancel = [](void* context, uint32) noexcept { ++static_cast<Hook*>(context)->canceled; };
+    harness.Push(harness.Create(ClockA));
+    harness.Push(harness.Simple(BeatControlCommandType::Start, ClockA));
+    audio::BeatBoundary bar;
+    bar.quantization = audio::BeatQuantization::Bar;
+    bar.fireOnClockStart = false;
+    harness.RunHooked(hooks, true, 7, CommandA, ClockA, bar);
+    uint64 frame = 0;
+    for (uint32 step = 0; step < MaxSteps && hook.commits == 0; ++step) {
+        harness.RunHooked(hooks);
+    }
+
+    CHECK(hook.lastFrame == Lead + Bar120);
+    CHECK(harness.Find(CommandA, BeatCommandEventKind::Rescheduled, frame) &&
+          frame == Lead + 2 * Bar120);
+    CHECK(harness.scheduler.Reschedules() == 1);
+    hook.next = BeatPlayDecision::Started;
+    for (uint32 step = 0;
+         step < MaxSteps && !harness.Find(CommandA, BeatCommandEventKind::Started, frame); ++step) {
+        harness.RunHooked(hooks);
+    }
+
+    CHECK(harness.Find(CommandA, BeatCommandEventKind::AboutToStart, frame) &&
+          frame == Lead + 2 * Bar120);
+    CHECK(harness.Find(CommandA, BeatCommandEventKind::Started, frame));
+
+    // 끝남 → Canceled.
+    hook.next = BeatPlayDecision::Ended;
+    harness.RunHooked(hooks, true, 8, CommandB, ClockA, bar);
+    for (uint32 step = 0;
+         step < MaxSteps && !harness.Find(CommandB, BeatCommandEventKind::Canceled, frame);
+         ++step) {
+        harness.RunHooked(hooks);
+    }
+
+    CHECK(harness.Find(CommandB, BeatCommandEventKind::Canceled, frame));
+
+    // 시계 정지(cancel)는 대기 재생을 hook으로 취소한다.
+    // (확정돼도 대기에 남도록 미룸을 돌려준다.)
+    hook.next = BeatPlayDecision::RescheduleNotReady;
+    const BeatCommandId third{2, 1};
+    harness.RunHooked(hooks, true, 9, third, ClockA, bar);
+    BeatControlCommand stop = harness.Simple(BeatControlCommandType::Stop, ClockA);
+    stop.cancelPending = true;
+    harness.Push(stop);
+    harness.RunHooked(hooks);
+    CHECK(hook.canceled == 1);
+    CHECK(harness.Find(third, BeatCommandEventKind::Canceled, frame));
 }
 
 } // namespace audio_beat_scheduler_tests_file

@@ -1,4 +1,4 @@
-#include "PlainLabel.h"
+#include <UiFramework/Text/PlainLabel.h>
 
 #include <Localization/Text.h>
 #include <UiFramework/Text/TextLabel.h>

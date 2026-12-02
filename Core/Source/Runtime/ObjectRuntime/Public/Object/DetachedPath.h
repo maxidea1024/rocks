@@ -168,9 +168,12 @@ public:
     PreparedAttach() noexcept = default;
     PreparedAttach(const PreparedAttach&) = delete;
     PreparedAttach& operator=(const PreparedAttach&) = delete;
+    // 객체 밖 자리(host prepareStore)는 소멸 때 준비에 남은 것을 거둔다(discardStore — 넣지 않은
+    // 준비 또는 확정 뒤 옛 host 값, 옛 값 사본도 반환한다).
+    ~PreparedAttach();
 
     bool IsReady() const noexcept {
-        return location_ != nullptr;
+        return location_ != nullptr || externalPending_;
     }
 
     // 게시된 객체의 자리를 batch(같은 owner의 열린 묶음 게시 구간) 안에서 상자와 맞바꾼다. 할당·
@@ -211,6 +214,15 @@ private:
     // StructRefArray 원소 안 자리면 그 원소 위치다(게시 구간의 위치 검사).
     detail::StructElementLocation element_{};
     bool inElement_ = false;
+    // 객체 밖 최상위 필드의 자리다(Docs/Design/ExternalFieldStorage.ko.md XF-D13 — location_ 대신):
+    // host 연산, 상자 값의 준비, 준비 때 읽은 지금 값의 사본(게시 때 상자와 맞바꿔 옛 값을 상자에
+    // 남긴다 — 객체 안 자리의 교환과 같은 결과). 사본 저장소는 상자 allocator로 얻었다.
+    const RuntimeExternalFieldOps* external_ = nullptr;
+    PreparedExternalStore externalPrepared_{};
+    void* externalPrevious_ = nullptr;
+    Allocator* externalAllocator_ = nullptr;
+    // 준비를 아직 넣지도 버리지도 않았는지다(게시가 끈다).
+    bool externalPending_ = false;
 };
 
 // PathPrepareReference가 찾아 둔 단일 강한 참조 위치 하나다(리플렉션 B9i3c2 — 대입 묶음의 간선

@@ -43,7 +43,7 @@ struct SplashShowDesc {
     StringView engineDirectory;
     // 처음 칸 글자다.
     Span<const SplashTextValue> texts;
-    // 칸 표시다(Game만 본다 — Studio는 모두 보인다, 6.3절). 글자가 빈 칸은 그려지지 않는다.
+    // 칸 표시다(Game만 본다 — Strata는 모두 보인다, 6.3절). 글자가 빈 칸은 그려지지 않는다.
     bool showTitle = true;
     bool showVersion = false;
     bool showProgressText = false;

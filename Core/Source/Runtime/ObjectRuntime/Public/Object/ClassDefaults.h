@@ -39,6 +39,10 @@ enum class ClassDefaultsReason : uint8 {
     NonNullReference,
     // 그 밖의 codec 오류(error에 원본 오류 코드).
     EncodeFailed,
+    // 객체 밖 필드의 host가 클래스 초기값(원본 모드 load)을 주지 못한다 — 초기값이 상수식이 아닌
+    // 스크립트 필드(Docs/Design/ExternalFieldStorage.ko.md XF-D10 — fieldPath가 그 필드). 레코드
+    // 없는 정상 타입이다(전부 저장).
+    ExternalDefaults,
 };
 
 // 레코드 진단이다. 복사할 수 있는 고정 크기 값이라 실패 기억과 함께 등록 레코드에 남는다.
@@ -126,6 +130,8 @@ constexpr const char* ClassDefaultsReasonName(ClassDefaultsReason reason) noexce
         return "NonNullReference";
     case ClassDefaultsReason::EncodeFailed:
         return "EncodeFailed";
+    case ClassDefaultsReason::ExternalDefaults:
+        return "ExternalDefaults";
     }
 
     return "Unknown";
@@ -137,7 +143,8 @@ constexpr const char* ClassDefaultsReasonName(ClassDefaultsReason reason) noexce
 constexpr bool IsClassWithoutDefaults(ClassDefaultsReason reason) noexcept {
     return reason == ClassDefaultsReason::Abstract ||
            reason == ClassDefaultsReason::IncompleteLayout ||
-           reason == ClassDefaultsReason::ManualFields;
+           reason == ClassDefaultsReason::ManualFields ||
+           reason == ClassDefaultsReason::ExternalDefaults;
 }
 
 // 등록 세대 동안 기억하는 실패인지다: 결정적 이유(같은 타입이면 늘 같은 실패)만 기억한다. 일시

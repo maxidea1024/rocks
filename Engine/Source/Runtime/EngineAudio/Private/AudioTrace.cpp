@@ -76,6 +76,8 @@ TraceCounter NonFiniteCounter{"audio.mixer.nonfinite", TraceCounterKind::Integer
 TraceCounter StarvedCounter{"audio.mixer.starvedframes", TraceCounterKind::Integer};
 TraceCounter UnderrunCounter{"audio.output.underruns", TraceCounterKind::Integer};
 // 지난 프레임 이후 블록 렌더 시간의 구간 최대(블록 기간 %, 칸 위 끝 — 넘침은 201)다(3.50.10절).
+// 대기 박자 명령 수다(3.52.5절).
+TraceCounter BeatPendingCounter{"audio.beat.pending", TraceCounterKind::Integer};
 TraceCounter RenderMaxPercentCounter{"audio.render.maxpercent", TraceCounterKind::Integer};
 
 } // namespace
@@ -160,6 +162,7 @@ void UpdateAudioTraceCounters(const AudioControlStats& stats,
     StarvedCounter.Set(static_cast<int64>(mixer.streamStarvedFrames));
     UnderrunCounter.Set(static_cast<int64>(ring.underrunCallbacks));
     RenderMaxPercentCounter.Set(static_cast<int64>(renderMaxPercent));
+    BeatPendingCounter.Set(static_cast<int64>(stats.beatCommandsPending));
 }
 
 } // namespace rocks

@@ -19,6 +19,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
@@ -47,8 +48,8 @@ Result<JPH::RefConst<JPH::Shape>> Invalid() noexcept {
 // 형상 밀도다(재질 밀도 g/cm³ → kg/m³, 하한 수소 0.09 kg/m³ — UE BodyUtils.cpp:37-45).
 constexpr float MinDensityKilogramsPerCubicMeter = 0.09f;
 
-float MaterialDensity() noexcept {
-    const float density = ToJoltDensity(DefaultPhysicalMaterialDensity);
+float MaterialDensity(double gramsPerCubicCentimeter) noexcept {
+    const float density = ToJoltDensity(gramsPerCubicCentimeter);
     return density > MinDensityKilogramsPerCubicMeter ? density : MinDensityKilogramsPerCubicMeter;
 }
 
@@ -284,11 +285,11 @@ CookedDecision DecideCooked(const BodyShapeElement& element, bool hasSource,
 
 // 쿠킹 형상 원소의 공유 키다(7.1.30절 PH6e3a — 원천은 CookedShape 주소, convex radius는 byte에
 // 고정이라 0, scale은 감싸기).
-SharedShapeKey CookedSharedShapeKey(const BodyShapeElement& element, bool contributes) noexcept {
+SharedShapeKey CookedSharedShapeKey(const BodyShapeElement& element, float density) noexcept {
     SharedShapeKey key = MakeSharedShapeKey(element);
     key.source = element.cooked.Get();
     key.convexRadius = 0;
-    key.contributesToMass = contributes;
+    key.density = platform::BitCast<uint32>(density);
     return key;
 }
 
@@ -301,7 +302,7 @@ SharedShapeKey CookedSharedShapeKey(const BodyShapeElement& element, bool contri
 // (Unsupported)·변환 있음(InvalidArgument)·복원 실패(CorruptData), 점 부족·비유한 점·hull 생성
 // 실패(InvalidArgument). 거부는 Warning을 남긴다.
 Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale,
-                             const BodyShapeOptions& options, bool contributes,
+                             const BodyShapeOptions& options, float density,
                              SharedShapeCache* cache) noexcept {
     const usize count = element.convex ? element.convex->points.Size() : 0;
     const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
@@ -314,7 +315,7 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
 
         if (decision.use == CookedUse::Restore) {
             // 밀도는 원소 질량 기여로 다시 넣는다(쿠킹 byte의 밀도는 쓰지 않는다 — 키에 든다).
-            const SharedShapeKey key = CookedSharedShapeKey(element, contributes);
+            const SharedShapeKey key = CookedSharedShapeKey(element, density);
             return WrapSharedInner(
                 element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
                     auto restored =
@@ -326,8 +327,7 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
                     }
 
                     JPH::Ref<JPH::Shape> hull = restored.Value();
-                    static_cast<JPH::ConvexShape&>(*hull).SetDensity(contributes ? MaterialDensity()
-                                                                                 : 0.0f);
+                    static_cast<JPH::ConvexShape&>(*hull).SetDensity(density);
                     return Result<JPH::RefConst<JPH::Shape>>::Success(
                         JPH::RefConst<JPH::Shape>(hull));
                 });
@@ -348,7 +348,7 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
     // 키: 원천·원소 변환·convex radius·밀도(7.1.30절 — radius는 scale에 따른다).
     SharedShapeKey key = MakeSharedShapeKey(element);
     key.convexRadius = platform::BitCast<uint32>(input.Value().convexRadius);
-    key.contributesToMass = contributes;
+    key.density = platform::BitCast<uint32>(density);
     return WrapSharedInner(
         element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
             auto created = CreateHull(input.Value(), count);
@@ -359,8 +359,7 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
             // 질량에 넣지 않는 원소는 밀도 0이다(Jolt compound 질량은 자식 질량 합 — 어댑터 경계
             // 4절 J21). 밀도는 안쪽 hull에 있어 키에 든다.
             JPH::Ref<JPH::Shape> hull = created.Value();
-            static_cast<JPH::ConvexShape&>(*hull).SetDensity(contributes ? MaterialDensity()
-                                                                         : 0.0f);
+            static_cast<JPH::ConvexShape&>(*hull).SetDensity(density);
             return Result<JPH::RefConst<JPH::Shape>>::Success(JPH::RefConst<JPH::Shape>(hull));
         });
 }
@@ -436,7 +435,7 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
 // KindaSmallNumber)다.
 Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& scale,
                                 const Vec3d& magnitude, const BodyShapeOptions& options,
-                                bool contributes, SharedShapeCache* cache) noexcept {
+                                float density, SharedShapeCache* cache) noexcept {
     // 쿠킹 형상은 hull·삼각형 메시 원소만 받는다(BodyShapeElement 계약 — 조용히 무시하지 않는다).
     if (element.cooked && element.kind != BodyGeometryKind::Convex &&
         element.kind != BodyGeometryKind::TriangleMesh) {
@@ -490,8 +489,29 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
     case BodyGeometryKind::TaperedCapsule:
         return MakeTaperedCapsule(element, magnitude, scale.z < 0.0);
 
+    case BodyGeometryKind::Cylinder: {
+        // CY2(CylinderShape 4.5절): 캡슐과 같은 scale 근사 — 반높이 × |Z|, 반경 × max(|X|, |Y|),
+        // 둘 다 KindaSmallNumber 이상. convex radius는 상자와 같은 UE margin(min(2 × 작은 치수 ×
+        // 비율, 상한), 작은 치수 = min(반높이, 반경))이고, 시뮬레이션하지 않는 원소(질의·trigger)는
+        // 0이다(정확한 원기둥 — 4.2절). 축: Rocks +Z → Jolt +Y(A)라 형상 회전이 없다(어댑터 경계
+        // 4절).
+        const double halfHeight = math::Max(math::Abs(element.halfHeight) * magnitude.z, tiny);
+        const double radius =
+            math::Max(math::Abs(element.radius) * math::Max(magnitude.x, magnitude.y), tiny);
+        const double smaller = math::Min(halfHeight, radius);
+        const double margin =
+            CollisionEnabledHasPhysics(element.collisionEnabled)
+                ? math::Min(math::Min(2.0 * smaller * options.collisionMarginFraction,
+                                      options.collisionMarginMax),
+                            smaller)
+                : 0.0;
+        leaf.shape = new JPH::CylinderShape(ToJoltLength(halfHeight), ToJoltLength(radius),
+                                            ToJoltLength(margin));
+        return Result<LeafShape>::Success(leaf);
+    }
+
     case BodyGeometryKind::Convex:
-        return MakeConvex(element, scale, options, contributes, cache);
+        return MakeConvex(element, scale, options, density, cache);
 
     case BodyGeometryKind::TriangleMesh:
         return MakeTriangleMesh(element, scale, options, cache);
@@ -636,8 +656,10 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             }
 
             const ElementRoles roles = EffectiveElementRoles(element, motion);
-            auto leaf = MakeLeafShape(element, combined, magnitude, options, roles.contributeToMass,
-                                      shared);
+            // 형상 밀도는 그 부분 재질 값이다(질량에 넣지 않는 원소는 0 — 7.1.31절 PH7a1).
+            const float density =
+                roles.contributeToMass ? MaterialDensity(part.material.density) : 0.0f;
+            auto leaf = MakeLeafShape(element, combined, magnitude, options, density, shared);
             if (!leaf) {
                 return Result<JPH::RefConst<JPH::Shape>>::Failure(leaf.Error());
             }
@@ -666,8 +688,7 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             if (massShape.GetType() == JPH::EShapeType::Convex) {
                 contributes = contributes || roles.contributeToMass;
                 if (inner == nullptr) {
-                    static_cast<JPH::ConvexShape&>(shape).SetDensity(
-                        roles.contributeToMass ? MaterialDensity() : 0.0f);
+                    static_cast<JPH::ConvexShape&>(shape).SetDensity(density);
                 }
             }
 
@@ -1046,14 +1067,15 @@ void AddParallelAxis(Matrix3& inertia, double mass, const Vec3d& offset, double 
 
 // 원시 질량(raw — 질량 중심 기준 관성)에 UE 수정자를 적용한다(UE ApplyMassPropertiesModifiers).
 // nudge는 질량 중심 이동을 body(루트) 공간 cm로 옮긴 값이다.
-void ApplyMassModifiers(PartMass& part, const BodyMassValues& mass, const Vec3d& nudge) noexcept {
+void ApplyMassModifiers(PartMass& part, const BodyMassValues& mass, const Vec3d& nudge,
+                        double raiseMassToPower) noexcept {
     const double raw = part.mass;
     double target = 0.0;
     if (!mass.overrideMass) {
         // 균일 밀도 질량을 거듭제곱해 표면 쪽이 무거운 물체를 흉내 낸다(UE RaiseMassToPower —
         // 결정적 Pow라 모든 플랫폼이 같은 질량이다).
-        const double power = math::Clamp(DefaultPhysicalMaterialRaiseMassToPower,
-                                         math::KindaSmallNumber<double>, 1.0);
+        // 거듭제곱은 부분 재질 값이다(UE PhysMat->RaiseMassToPower — 7.1.31절 PH7a1).
+        const double power = math::Clamp(raiseMassToPower, math::KindaSmallNumber<double>, 1.0);
         target = math::Max(mass.massScale * deterministic::Pow(raw, power), MinBodyMassKilograms);
     } else {
         target = math::Max(mass.massOverride, MinBodyMassKilograms);
@@ -1207,7 +1229,8 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
                 continue;
             }
 
-            ApplyMassModifiers(part, parts[index].mass, MassNudge(parts[index], scale));
+            ApplyMassModifiers(part, parts[index].mass, MassNudge(parts[index], scale),
+                               parts[index].material.raiseMassToPower);
             mass += part.mass;
             moment = moment + part.center * part.mass;
             ++combined;
@@ -1222,7 +1245,8 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
                     continue;
                 }
 
-                ApplyMassModifiers(part, parts[index].mass, MassNudge(parts[index], scale));
+                ApplyMassModifiers(part, parts[index].mass, MassNudge(parts[index], scale),
+                                   parts[index].material.raiseMassToPower);
                 for (int row = 0; row < 3; ++row) {
                     for (int column = 0; column < 3; ++column) {
                         total.inertia[row][column] += part.inertia[row][column];
@@ -1254,7 +1278,8 @@ BodyMass ComputeBodyMass(const JPH::RefConst<JPH::Shape>& inner, Span<const Elem
         }
 
         const ShapePart root = parts.IsEmpty() ? ShapePart{} : parts[0];
-        ApplyMassModifiers(total, root.mass, MassNudge(root, scale));
+        ApplyMassModifiers(total, root.mass, MassNudge(root, scale),
+                           root.material.raiseMassToPower);
     }
 
     // 0이 된 주축(관성 배율 0 등)은 아주 작은 값으로 둔다(Jolt 역관성 무한대 방지 — 위 상수).

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <UiFramework/Docking/DockManager.h>
+#include <ToolElements/Docking/DockManager.h>
 #include <UiRender/VectorImageAtlas.h>
 
 // 갤러리 탭 캡처다(Docs/Design/UiToolkit 16.8절 `--snapshot`). tabs의 탭을 하나씩 앞에 띄워 그리고

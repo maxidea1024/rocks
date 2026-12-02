@@ -765,6 +765,21 @@ bool AudioChunkCache::IsReady(const SoundStreamData& data, uint32 index) const n
     return false;
 }
 
+bool AudioChunkCache::IsFailed(const SoundStreamData& data, uint32 index) const noexcept {
+    if (index == 0) {
+        return false;
+    }
+
+    CacheLock lock(mutex_);
+    for (const Entry* entry = head_; entry != nullptr; entry = entry->next) {
+        if (entry->serial == data.Serial() && entry->index == index) {
+            return entry->state == EntryState::Failed;
+        }
+    }
+
+    return false;
+}
+
 AudioChunkCacheStats AudioChunkCache::Stats() const noexcept {
     CacheLock lock(mutex_);
     return stats_;

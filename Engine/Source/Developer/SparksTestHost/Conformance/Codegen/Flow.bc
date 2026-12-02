@@ -64,8 +64,8 @@ ref12 = event Actor.Pushed args "x,x>void"
 ref13 = native LoopHandle.Pause args "x>void"
 ref14 = event Actor.Damaged args "x,f64>void"
 class0 = Mover : ScriptableComponent s1 r1 b0 init Mover.$init
-  field Cue r0 x1 SoundAsset
-  field Speed s0 x1 float
+  field Cue r0 x1 SoundAsset edit
+  field Speed s0 x1 float net
   handler Owner.Damaged Mover.on Owner.Damaged await skipWhileBusy ref11 -> ref14
 
 function Wrap  scalar=8/8 ref=0/0 buf=0/0 params=1/0/0 returns sx4

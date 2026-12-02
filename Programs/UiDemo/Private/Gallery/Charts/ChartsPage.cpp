@@ -1,9 +1,9 @@
 #include "ChartsPage.h"
 
-#include "../../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <Core/Math/MathUtility.h>
-#include <UiFramework/Charts/Histogram.h>
+#include <ToolElements/Charts/Histogram.h>
 
 namespace rocks::ui::gallery {
 
@@ -232,7 +232,7 @@ Result<ChartsPage> BuildChartsPage(GalleryContext& context) noexcept {
     auto grid = UniquePtr<GalleryGrid>::TryMake(allocator, context, 1u);
     auto data = UniquePtr<ChartsData>::TryMake(allocator, allocator);
     auto status = SharedPtr<ChartsStatus>::TryMake(allocator, context);
-    auto shaper = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     if (const ErrorCode error = FirstError(grid, data, status, shaper); error != ErrorCode::None) {
         return Result<ChartsPage>::Failure(error);
     }

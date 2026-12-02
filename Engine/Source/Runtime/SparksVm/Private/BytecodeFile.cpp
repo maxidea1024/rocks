@@ -24,7 +24,7 @@ constexpr usize StringHeaderBytes = 4;
 constexpr usize RefBytes = 13;
 constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
-constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4;
+constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16;
 constexpr usize HookBytes = 1 + 4;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
 constexpr usize HandlerPathBytes = 4;
@@ -33,7 +33,7 @@ constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
 constexpr usize WordBytes = 4;
 // 형식 v4 표지 u8, v5 타입·옛 이름, v6 형태.
-constexpr usize ClassFieldBytes = TypeFieldBytes + 1 + 4 + 4 + 4;
+constexpr usize ClassFieldBytes = TypeFieldBytes + 1 + 4 + 4 + 4 + 16 + 4;
 constexpr usize SwitchBytes = 12;
 constexpr usize CaseBytes = 12;
 constexpr usize AwaitBytes = 12;
@@ -180,6 +180,8 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             }
 
             writer.WriteU32LE(entry.initializer);
+            writer.WriteU64LE(entry.id.high);
+            writer.WriteU64LE(entry.id.low);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.classFields.Size()));
@@ -192,6 +194,9 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(field.type);
             writer.WriteU32LE(field.formerName);
             writer.WriteU32LE(field.shape);
+            writer.WriteU64LE(field.id.high);
+            writer.WriteU64LE(field.id.low);
+            writer.WriteU32LE(field.attributes);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.hooks.Size()));
@@ -536,6 +541,8 @@ private:
             }
 
             entry.initializer = reader.ReadU32LE();
+            entry.id.high = reader.ReadU64LE();
+            entry.id.low = reader.ReadU64LE();
         }
 
         if (!Count(reader, ClassFieldBytes, count) || !Resize(out_.classFields, count)) {
@@ -551,6 +558,9 @@ private:
             field.type = reader.ReadU32LE();
             field.formerName = reader.ReadU32LE();
             field.shape = reader.ReadU32LE();
+            field.id.high = reader.ReadU64LE();
+            field.id.low = reader.ReadU64LE();
+            field.attributes = reader.ReadU32LE();
         }
 
         if (!Count(reader, HookBytes, count) || !Resize(out_.hooks, count)) {
@@ -856,6 +866,12 @@ public:
                 }
             }
 
+            // 0이 아닌 안정 ID는 모듈 안에서 하나다(클래스·필드 사이 포함 — 형식 8, 모듈 사이는
+            // host 등록이 본다).
+            if (!UniqueStableIds(index)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
             // 필드는 선언 순으로 bank마다 빈틈없이 놓이고, bank별 합이 클래스 slot 수다(LC6a 리뷰
             // S3 — 필드 없는 큰 slot 수로 instance 저장소를 부풀리지 못한다).
             uint32 running[BytecodeBankCount] = {};
@@ -866,6 +882,7 @@ public:
                 if (field.name >= strings || field.bank >= BytecodeBankCount || field.slots == 0 ||
                     (field.bank != 0 && field.slots != 1) || field.offset != running[field.bank] ||
                     (field.flags & ~BytecodeFieldHeld) != 0 || field.type >= strings ||
+                    (field.attributes & ~BytecodeFieldAttributes) != 0 ||
                     (field.formerName != NoBytecodeIndex && field.formerName >= strings) ||
                     field.shape >= strings ||
                     (held && field.bank != static_cast<uint8>(BytecodeBank::Ref))) {
@@ -967,6 +984,44 @@ public:
     }
 
 private:
+    static bool SameId(const BytecodeStableId& left, const BytecodeStableId& right) noexcept {
+        return !left.IsZero() && left.high == right.high && left.low == right.low;
+    }
+
+    // index 클래스와 그 필드의 0이 아닌 ID가 앞선 클래스·필드와 겹치지 않는지다(형식 8).
+    bool UniqueStableIds(uint32 index) const noexcept {
+        const BytecodeClass& entry = module_.classes[index];
+        for (uint32 before = 0; before <= index; ++before) {
+            const BytecodeClass& other = module_.classes[before];
+            if (before < index && SameId(entry.id, other.id)) {
+                return false;
+            }
+
+            for (uint32 at = other.firstField; at < other.firstField + other.fieldCount; ++at) {
+                if (SameId(entry.id, module_.classFields[at].id)) {
+                    return false;
+                }
+            }
+        }
+
+        for (uint32 at = entry.firstField; at < entry.firstField + entry.fieldCount; ++at) {
+            const BytecodeStableId& id = module_.classFields[at].id;
+            for (uint32 before = 0; before < index; ++before) {
+                if (SameId(id, module_.classes[before].id)) {
+                    return false;
+                }
+            }
+
+            for (uint32 prior = 0; prior < at; ++prior) {
+                if (SameId(id, module_.classFields[prior].id)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     BytecodeRejection Reject(BytecodeLoadError error, uint32 address = NoBytecodeIndex) noexcept {
         return BytecodeRejection{
             error, error == BytecodeLoadError::BadTable ? NoBytecodeIndex : function_, address};

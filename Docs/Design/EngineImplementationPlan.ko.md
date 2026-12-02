@@ -183,13 +183,13 @@ C ABI는 fixed-width POD·opaque handle·status code·명시 release 함수를 �
 
 정책 확정 Gate는 C++ public header·C harness·커스텀 언어 prototype의 생성/호출/파괴, 동명 외부 SDK symbol과의 link, 두 plugin 공존, symbol export 목록, 오류 stack/source map, rename 후 과거 asset 호환을 포함한다. 작은 API에서 namespace 중심·경계 prefix·함수 테이블을 비교하고 생성 코드량·개발자 탐색·호출 비용을 기록한다. 아직 구현하지 않은 glue의 편의성을 사실로 가정하여 전 타입을 일괄 개명하지 않는다.
 
-도구 표시는 Rocks Studio(UI 툴킷 기반 네이티브 에디터), Rocks Build(build driver), Rocks Meta(메타 생성기), Rocks Lens(로그·프로파일러·상태 분석)로 통일한다. 명령은 `rocks build`, `rocks meta`, `rocks cook`, `rocks inspect`처럼 제품 이름 아래에 배치한다. 도구 브랜드의 Rocks 표시는 C++ 타입 분류 접두사와 별개다.
+도구 표시는 Rocks Strata(UI 툴킷 기반 네이티브 에디터), Rocks Build(build driver), Rocks Meta(메타 생성기), Rocks Lens(로그·프로파일러·상태 분석)로 통일한다. 명령은 `rocks build`, `rocks meta`, `rocks cook`, `rocks inspect`처럼 제품 이름 아래에 배치한다. 도구 브랜드의 Rocks 표시는 C++ 타입 분류 접두사와 별개다.
 
 ### 2.5 Windows·macOS 개발 환경의 동등 지원
 
-Windows와 macOS는 모두 **정식 개발 플랫폼**이다. 두 OS에 전체 Rocks Studio(UI 툴킷 제작 화면과 3D viewport), 프로젝트 생성, 빌드·메타 컴파일러·셰이더 cook·에셋 너겟·에셋 편집·Tryout·테스트·headless를 제공한다. macOS를 Metal runtime 시험 전용으로 한정하지 않는다. Linux의 runtime·DedicatedServer·headless baseline은 별도 지원표로 관리하며, Linux 전체 Studio는 이 요구에서 자동 확정하지 않는다.
+Windows와 macOS는 모두 **정식 개발 플랫폼**이다. 두 OS에 전체 Rocks Strata(UI 툴킷 제작 화면과 3D viewport), 프로젝트 생성, 빌드·메타 컴파일러·셰이더 cook·에셋 너겟·에셋 편집·Tryout·테스트·headless를 제공한다. macOS를 Metal runtime 시험 전용으로 한정하지 않는다. Linux의 runtime·DedicatedServer·headless baseline은 별도 지원표로 관리하며, Linux 전체 Strata는 이 요구에서 자동 확정하지 않는다.
 
-공통 Studio 기능과 데이터 계약은 유지하고 OS 통합부만 교체한다. Studio 화면은 게임 UI와 같은 UI 툴킷으로 구성하며 두 OS가 같은 widget·명령·transaction·selection·undo 스키마를 사용한다. OS별 차이는 PlatformWindow adapter(Windows는 Win32 창·TSF, macOS는 AppKit 창·NSTextInputClient)에 한정하고 플랫폼마다 다른 frontend를 별도로 제작하지 않는다. 툴킷의 구조와 계약은 [UI 툴킷 설계](UiToolkit/README.ko.md)를 따른다.
+공통 Strata 기능과 데이터 계약은 유지하고 OS 통합부만 교체한다. Strata 화면은 게임 UI와 같은 UI 툴킷으로 구성하며 두 OS가 같은 widget·명령·transaction·selection·undo 스키마를 사용한다. OS별 차이는 PlatformWindow adapter(Windows는 Win32 창·TSF, macOS는 AppKit 창·NSTextInputClient)에 한정하고 플랫폼마다 다른 frontend를 별도로 제작하지 않는다. 툴킷의 구조와 계약은 [UI 툴킷 설계](UiToolkit/README.ko.md)를 따른다.
 
 3D viewport는 UI 트리 안의 viewport Element이며 해당 OS의 실제 graphics surface에 렌더링한 결과를 합성하여 표시한다. focus·IME·단축키·clipboard·drag/drop·gamepad·고해상도 배율·다중 monitor·window 재배치·Tryout input capture를 공통 acceptance로 검증한다. 외부 자동화·원격 도구와의 메시지는 versioned value/handle만 전달하고 raw pointer·native 객체 소유권을 전달하지 않는다. viewport close·Tryout 종료 시 session/generation을 검사하여 늦은 요청을 폐기한다. OS UI thread와 Render owner lane의 경계를 유지한다.
 
@@ -198,7 +198,7 @@ Windows와 macOS는 모두 **정식 개발 플랫폼**이다. 두 OS에 전체 R
 | Core·Object·Task | 동일 소스의 CPU-only build/test, allocator·handle·GC·shutdown 검증 | 각 OS의 native compiler·sanitizer/진단 도구로 시험하고 미지원 검사를 NOT RUN으로 기록 |
 | Build·MetaCompiler | 같은 manifest/action graph·진단 스키마·증분 무효화 규약 | Windows SDK와 Apple SDK를 독립 toolchain으로 고정; host 실행 파일과 target 산출물 분리 |
 | Asset·Shader·에셋 너겟 | 같은 import/cook API·content identity·원자적 게시·취소·복구 | target compiler worker를 명시 선택; host 간 결과 동등성은 시험한 artifact만 공유 |
-| Studio·Tryout | World/Session 분리, material/UI/cutscene/prefab 등 완성된 편집 기능의 양OS 제공 | 창·text service 차이를 PlatformWindow adapter에 한정; macOS Metal viewport와 Windows native RHI 각각 검증 |
+| Strata·Tryout | World/Session 분리, material/UI/cutscene/prefab 등 완성된 편집 기능의 양OS 제공 | 창·text service 차이를 PlatformWindow adapter에 한정; macOS Metal viewport와 Windows native RHI 각각 검증 |
 | Headless·CI | `rocks build`, `rocks cook`, `rocks test` 등 동일 CLI 계약, exit code·JSON·timeout·graceful shutdown | CPU-only는 window/GPU가 없는 환경에서 수행; offscreen GPU suite는 별도 실행 |
 | 배포·디버깅 | version·symbol·crash artifact·지원 manifest 일치 | Windows 서명·설치 검증과 macOS app bundle·서명·notarization 검증을 각각 native CI에서 수행 |
 
@@ -206,7 +206,7 @@ Toolhost와 target ABI는 `OS × CPU(x64/ARM64) × compiler/SDK × configuration
 
 경로의 대소문자 충돌·Unicode 정규화·separator·symlink·긴 경로·파일 잠금·원자적 교체 차이를 Platform/FileSystem에서 검증한다. 공통 에셋 ID는 절대 경로에 의존하지 않으며 저장소에는 대소문자로만 구분되는 경로를 허용하지 않는다. 코드 생성은 target ABI·define을 명시 입력으로 받고 native host 구조체의 offset을 타 target의 값으로 재사용하지 않는다. 에셋 너겟·action key에는 target·compiler/translator digest·SDK·옵션·binding/layout·schema 및 실제 입력 closure를 포함한다. host가 다르면 우선 분리하고, 정규화한 artifact의 byte 동일성을 검증한 변환만 공용 cache namespace를 사용한다. 영상의 허용 오차 비교를 cache 산출물의 동일성으로 대체하지 않는다.
 
-**셰이더 target과 compiler host의 구분.** 5개 RHI의 첫 정식 renderer gate는 모두 필수지만, 모든 API를 모든 OS에서 실행한다는 의미는 아니다. Core/Foundation은 GPU·window·shader SDK에 의존하지 않는다. Studio 양OS 동등 지원은 제작 작업과 데이터의 동등 지원이며 hardware capability 차이의 은폐가 아니다.
+**셰이더 target과 compiler host의 구분.** 5개 RHI의 첫 정식 renderer gate는 모두 필수지만, 모든 API를 모든 OS에서 실행한다는 의미는 아니다. Core/Foundation은 GPU·window·shader SDK에 의존하지 않는다. Strata 양OS 동등 지원은 제작 작업과 데이터의 동등 지원이며 hardware capability 차이의 은폐가 아니다.
 
 | target | 산출물·기준 compiler 경로 | Windows·macOS host 처리 | 필수 target 검증 |
 |---|---|---|---|
@@ -225,11 +225,11 @@ Apple은 Windows용 Metal 제작 도구와 macOS/Windows용 Metal Shader Convert
 | PL01 · C00–Foundation | Windows·macOS native CPU-only Core/Object suite; 실패 주입·잔존 allocation/lease·thread 종료, GPU/window link dependency 0건 |
 | PL02 · M3 도구 | 양OS clean checkout→project→build/meta/cook/test, 공백·Unicode·대소문자 충돌 fixture, cold/warm 에셋 너겟과 취소/재시작 |
 | PL03 · M3/M4 renderer | 5개 backend의 §11.5 기본 profile·Deferred/Forward·offscreen·실장비 검증; SDK/장비 미확보는 미완료 |
-| PL04 · M3/M4 Studio | 양OS UI 툴킷 Studio·viewport, asset 편집/undo·기본 material·Tryout·저장/재개·input/IME/DPI·프로세스 실패 복구 |
+| PL04 · M3/M4 Strata | 양OS UI 툴킷 Strata·viewport, asset 편집/undo·기본 material·Tryout·저장/재개·input/IME/DPI·프로세스 실패 복구 |
 | PL05 · 해당 기능 첫 정식 단계 | UI Designer·컷씬 등 후속 편집기의 같은 기능을 양OS에서 검증; Windows만 통과한 결과로 공통 기능 완료 선언 금지 |
 | PL06 · 배포 | 양OS native CI의 CPU/headless/GPU 결과 구분, 서명된 패키지의 깨끗한 장비 실행, symbol 복원·crash 수집·종료 후 자원 누수 0건 |
 
-양OS 제작 환경과 5개 RHI의 추가 비용은 기존 단일 Windows/D3D12 중심 일정에 별도로 반영한다. Foundation 완료 뒤 toolchain·surface·shader 변환 위험을 확인하고, PL01–06과 API01–06의 실제 통과 범위에 따라 M3 이후 인력·장비·일정을 재산정한다. 기간 단축을 위해 macOS Studio나 5개 backend를 선택 후속으로 재분류하지 않는다. 성능 최적화 전에 양OS 정확성·실패 복구·누수 검증을 완료한다.
+양OS 제작 환경과 5개 RHI의 추가 비용은 기존 단일 Windows/D3D12 중심 일정에 별도로 반영한다. Foundation 완료 뒤 toolchain·surface·shader 변환 위험을 확인하고, PL01–06과 API01–06의 실제 통과 범위에 따라 M3 이후 인력·장비·일정을 재산정한다. 기간 단축을 위해 macOS Strata나 5개 backend를 선택 후속으로 재분류하지 않는다. 성능 최적화 전에 양OS 정확성·실패 복구·누수 검증을 완료한다.
 
 ## 3. 모듈 구조와 의존성
 
@@ -1188,7 +1188,7 @@ RenderInstanceId·scene snapshot·shadow/GI cache·temporal view key는 SessionI
 | Metal | macOS 우선; typed IR→SPIR-V/MSL 변환→Apple offline library | Objective-C++ private adapter·command buffer completion·storage/resource usage |
 | OpenGL | Windows/Linux desktop core 4.5급 후보; IR→SPIR-V→GLSL | context owner lane·GL sync·state cache·필요 memory barrier; SPIR-V 직접 입력은 필수 가정하지 않음 |
 
-버전·feature level 수치는 초기 profile 제안이며 실제 최소 OS/GPU/SDK와 format/limit conformance를 고정한 뒤 승인한다. macOS Metal용 Core/PlatformBase·window surface adapter와 toolchain worker도 최초 backend 범위에 포함한다. macOS는 전체 Studio·build/meta/cook·Tryout·test를 포함한 정식 개발 환경이다. Metal runtime만 성공한 상태를 macOS 개발 지원 완료로 판정하지 않는다. D3D11 SM5 target과 context thread 계약, DXC·SPIRV-Cross·Apple precompile 도구를 공식 자료로 확인한다. 변환기가 존재한다는 이유만으로 모든 shader 의미의 동등성을 가정하지 않는다. [S69](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/specifying-compiler-targets), [S70](https://github.com/microsoft/DirectXShaderCompiler), [S71](https://github.com/KhronosGroup/SPIRV-Cross), [S72](https://developer.apple.com/documentation/metal/building-a-shader-library-by-precompiling-source-files), [S73](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-intro)
+버전·feature level 수치는 초기 profile 제안이며 실제 최소 OS/GPU/SDK와 format/limit conformance를 고정한 뒤 승인한다. macOS Metal용 Core/PlatformBase·window surface adapter와 toolchain worker도 최초 backend 범위에 포함한다. macOS는 전체 Strata·build/meta/cook·Tryout·test를 포함한 정식 개발 환경이다. Metal runtime만 성공한 상태를 macOS 개발 지원 완료로 판정하지 않는다. D3D11 SM5 target과 context thread 계약, DXC·SPIRV-Cross·Apple precompile 도구를 공식 자료로 확인한다. 변환기가 존재한다는 이유만으로 모든 shader 의미의 동등성을 가정하지 않는다. [S69](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/specifying-compiler-targets), [S70](https://github.com/microsoft/DirectXShaderCompiler), [S71](https://github.com/KhronosGroup/SPIRV-Cross), [S72](https://developer.apple.com/documentation/metal/building-a-shader-library-by-precompiling-source-files), [S73](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-intro)
 
 기본 공통 profile은 conventional mesh, opaque/masked PBR, depth/shadow/velocity, texture streaming, 기본 post/upscale 입력과 built-in resource를 포함한다. bindless·mesh shader·ray tracing·sparse residency·async compute·timeline은 capability 확장이다. 하위 backend가 고급 경로를 지원하지 않으면 기존 mesh/descriptor·일반 shadow·명시 GI 대체 profile을 사용한다. 모든 기능을 최저 사양으로 제한하거나 동일 고급 기능 지원으로 표시하지 않는다.
 
@@ -1864,7 +1864,7 @@ VFX는 System/Emitter/Module/Parameter로 구성하고 CPU 입자 baseline 이�
 
 VFX Graph는 typed module IR에서 CPU bytecode·GPU shader를 생성한다. parameter snapshot과 per-emitter state를 분리하고 async compute 결과의 queue dependency를 RenderGraph에 선언한다. particle motion vector·reactive mask·bounds를 제공하여 Deferred·Forward·temporal upscaling에서 ghosting·잘림을 검증한다. simulation budget, scalability LOD, warmup, pooling, preview scrubber를 포함한다.
 
-게임 UI와 에디터(Rocks Studio)는 같은 UI 툴킷을 사용한다. 구조는 UE 5.8과 같은 두 층이다. 비객체 Element 층이 레이아웃·무효화·그리기 목록·hit grid·입력 라우팅·focus·텍스트·스타일을 처리하고, Object Widget 층이 Element를 감싸 에셋·리플렉션·바인딩·Designer 편집을 제공한다. 에디터는 Element 층을, 게임 UI는 Widget 층을 사용한다. 한국어 IME·Unicode·fallback font·localization·DPI scale을 지원한다. 텍스트 library는 UE와 같은 구성(FreeType·HarfBuzz·ICU·msdfgen·nanosvg)으로 두고 adapter로 격리하며 engine API에 해당 타입을 노출하지 않는다. 최초 기본 스타일과 룩은 UE 5.8 기본값을 따른다. 툴킷의 구조·계약·Core 선행 항목·검증 방식은 [UI 툴킷 설계](UiToolkit/README.ko.md)를 따른다.
+게임 UI와 에디터(Rocks Strata)는 같은 UI 툴킷을 사용한다. 구조는 UE 5.8과 같은 두 층이다. 비객체 Element 층이 레이아웃·무효화·그리기 목록·hit grid·입력 라우팅·focus·텍스트·스타일을 처리하고, Object Widget 층이 Element를 감싸 에셋·리플렉션·바인딩·Designer 편집을 제공한다. 에디터는 Element 층을, 게임 UI는 Widget 층을 사용한다. 한국어 IME·Unicode·fallback font·localization·DPI scale을 지원한다. 텍스트 library는 UE와 같은 구성(FreeType·HarfBuzz·ICU·msdfgen·nanosvg)으로 두고 adapter로 격리하며 engine API에 해당 타입을 노출하지 않는다. 최초 기본 스타일과 룩은 UE 5.8 기본값을 따른다. 툴킷의 구조·계약·Core 선행 항목·검증 방식은 [UI 툴킷 설계](UiToolkit/README.ko.md)를 따른다.
 
 UI render는 출력 해상도에서 업스케일 이후 실행한다. Widget Object·Element와 그리기 목록을 분리하고 atlas page는 GPU fence 후 회수한다. large list virtualization·dirty layout·draw invalidation을 계측한다. native HUD·world-space UI·editor overlay의 hit test 경로를 구분한다.
 
@@ -1892,7 +1892,7 @@ widget instance는 UI World/LocalPlayer scope의 owner를 갖고, dynamic 생성
 
 ### 21.3 전용 UI Designer와 preview
 
-UI Designer는 Studio의 UI 툴킷 화면으로 구현하며 widget palette·hierarchy·drag/drop canvas·선택/정렬/분배·anchor gizmo·property Inspector(에디터 공통 Inspector 재사용)·스타일·binding panel·animation timeline·미리보기 장치를 제공한다. Undo/Redo·복제·reparent·다중 선택·copy/paste·asset reference·수정 충돌을 공통 Transaction에 연결한다.
+UI Designer는 Strata의 UI 툴킷 화면으로 구현하며 widget palette·hierarchy·drag/drop canvas·선택/정렬/분배·anchor gizmo·property Inspector(에디터 공통 Inspector 재사용)·스타일·binding panel·animation timeline·미리보기 장치를 제공한다. Undo/Redo·복제·reparent·다중 선택·copy/paste·asset reference·수정 충돌을 공통 Transaction에 연결한다.
 
 Designer canvas는 게임과 같은 UI runtime이 직접 계산한 layout/shaping/render 결과이며 별도의 근사 미리보기를 두지 않는다. viewport 좌표·DPI 변환을 고정하여 drag/hit test가 동일 widget을 선택해야 한다. design-time sample ViewModel·상태·해상도·언어·gamepad focus를 바꿔 preview한다. 동작 이벤트는 binding된 자체 언어 source/함수로 이동한다.
 
@@ -1916,9 +1916,9 @@ Element 층 기반(UI 툴킷 설계의 UT1)은 창·GPU 없이 시험할 수 있
 
 ### 22.1 에디터 구성과 명령 경계
 
-Rocks Studio는 게임과 같은 UI 툴킷으로 구성한 프로세스 내 네이티브 에디터다. 셸·독·Inspector·Asset Browser·전문 편집기는 Element 층으로 작성하며 EditorFramework 모듈에 둔다. 3D viewport는 UI 트리 안의 viewport Element이며 RHI 출력을 render target으로 받아 합성한다(packaged game은 back buffer 직접 출력). 별도 웹 프로세스·child window 겹침 구성을 사용하지 않는다. 팝업은 OS 창과 현재 창 overlay를 모두 지원하며(UI 툴킷 설계 UD4), 두 OS의 차이는 PlatformWindow adapter에 한정한다. 창 위치·크기·DPI·focus·IME·접근성은 플랫폼별로 독립 검증한다.
+Rocks Strata는 게임과 같은 UI 툴킷으로 구성한 프로세스 내 네이티브 에디터다. 셸·독·Inspector·Asset Browser·전문 편집기는 Element 층으로 작성하며 EditorFramework 모듈에 둔다. 3D viewport는 UI 트리 안의 viewport Element이며 RHI 출력을 render target으로 받아 합성한다(packaged game은 back buffer 직접 출력). 별도 웹 프로세스·child window 겹침 구성을 사용하지 않는다. 팝업은 OS 창과 현재 창 overlay를 모두 지원하며(UI 툴킷 설계 UD4), 두 OS의 차이는 PlatformWindow adapter에 한정한다. 창 위치·크기·DPI·focus·IME·접근성은 플랫폼별로 독립 검증한다.
 
-Studio 화면 ↔ EditorBackend ↔ World/Asset/Transaction 구조를 사용한다. 화면은 backend 명령을 typed 호출로 사용하고 객체 상태를 직접 변경하지 않는다. 명령에는 document/world ID, expected revision, object stable ID, 속성 경로(UI 툴킷 설계 CU4)가 있다. 같은 명령 schema를 외부 자동화·원격 도구용 RPC로 노출할 수 있으며, 이 경우 JSON schema 메시지·protocol version·request ID를 사용하고 대형 thumbnail·trace는 blob/shared memory handle로 전달한다. raw pointer·임의 native function name·임의 파일 경로 실행은 제공하지 않는다.
+Strata 화면 ↔ EditorBackend ↔ World/Asset/Transaction 구조를 사용한다. 화면은 backend 명령을 typed 호출로 사용하고 객체 상태를 직접 변경하지 않는다. 명령에는 document/world ID, expected revision, object stable ID, 속성 경로(UI 툴킷 설계 CU4)가 있다. 같은 명령 schema를 외부 자동화·원격 도구용 RPC로 노출할 수 있으며, 이 경우 JSON schema 메시지·protocol version·request ID를 사용하고 대형 thumbnail·trace는 blob/shared memory handle로 전달한다. raw pointer·임의 native function name·임의 파일 경로 실행은 제공하지 않는다.
 
 ~~~text
 SetProperty(requestId, worldId, actorGuid, componentGuid,
@@ -2101,7 +2101,7 @@ class DoorLogic : ScriptableComponent {
 
 MetaCompiler는 native binding schema를 먼저 생성하고 Sparks 컴파일러는 이를 읽어 TypeId/FieldId/SubobjectGuid/FunctionId/RpcId와 bytecode를 생성한다. 두 compiler는 같은 schema registry를 사용하고 서로의 generated source를 다시 입력하는 cycle을 만들지 않는다. native API는 lane·최대 작업·취소 가능 여부에 더해 스레드 안전성·결정성·부수 효과·safepoint 가능 여부·권한·자원 종류·파괴 지연 준수·고립 완료 해제 경로를 선언한다. 이벤트는 별도 매크로 없이 Core `MulticastDelegate` 필드에 `ROCKS_PROPERTY(Params = ...)`를 붙여 선언하고 메타 컴파일러가 `FieldKind::Event`로 분류한다. 타입·함수·이벤트 이름은 C++와 같고, 리플렉션 필드(이벤트 필드 포함)는 첫 글자를 대문자로 바꾸고 끝의 `_`를 제거해 노출하며 변환한 이름이 중복되거나 예약 이름과 같으면 메타 컴파일 오류다(2.4절). ScriptRuntime은 opaque script class·field storage를 다루며 World 관련 native API는 WorldIntegration이 등록한다.
 
-Studio Script Editor와 VS Code 확장은 컴파일러 라이브러리를 공유하는 LSP 언어 서버를 사용하므로 같은 입력에서 CLI와 같은 진단을 얻는다. 자동완성은 멤버·hook·attribute와 태그·action·에셋 경로 리터럴을 포함한다. [S96](https://microsoft.github.io/language-server-protocol/) debugger는 Debug Adapter Protocol로 연결하고 breakpoint·step·call stack·watch·native boundary와 멀티플레이의 process·World를 표시한다. 중단 시 physics/audio/Render와의 pause 정책을 명시하고, pause 중 쌓이는 큐에는 상한과 병합을 적용한다.
+Strata Script Editor와 VS Code 확장은 컴파일러 라이브러리를 공유하는 LSP 언어 서버를 사용하므로 같은 입력에서 CLI와 같은 진단을 얻는다. 자동완성은 멤버·hook·attribute와 태그·action·에셋 경로 리터럴을 포함한다. [S96](https://microsoft.github.io/language-server-protocol/) debugger는 Debug Adapter Protocol로 연결하고 breakpoint·step·call stack·watch·native boundary와 멀티플레이의 process·World를 표시한다. 중단 시 physics/audio/Render와의 pause 정책을 명시하고, pause 중 쌓이는 큐에는 상한과 병합을 적용한다.
 
 reload는 함수 본문 교체부터 지원한다. 실행 중 frame은 이전 code revision을 유지하고 종료 시 반환하며, frame을 새 코드로 자동 이전하지 않고 편집기가 이전 코드로 실행 중인 handler와 재시작 명령을 표시한다. 필드·`on` 선언 변경은 실행 중인 실행 조각이 없는 스크립트 단계 경계에서 FieldId migration과 연결 재구성 후 교체하며 바뀐 필드를 참조하거나 삭제된 handler에 속한 대기 중 실행은 취소하고, `@net`·`@rpc` 배치와 클래스 계층 변경은 Tryout을 재시작한다. 데이터가 연결된 ID의 소실은 매 컴파일의 오류이며 `@formerly`로 이전 이름을 표시한다. 변경된 script가 오래된 serialized prefab·save·RPC와 호환되는지 cooker가 검사한다. reload는 code와 함께 TypeInfo·binding table·source map의 revision lease를 유지한다.
 
@@ -2484,7 +2484,7 @@ PR은 Core/Object·메타·언어·헤드리스 sample·schema·증분 cook·금
 | DedicatedServer | World·script·physics(Jolt)/nav·network·game data | Renderer/RHI backend·window·게임 UI·audio device |
 | Commandlet | 작업별 asset/schema/cook/build·선택 World | 기본 window·GPU·audio. 필요 capability는 명시 요청 |
 | Simulation/Replay | fixed clock·gameplay/AI/physics·state snapshot | presentation device, 선택 network |
-| EditorBackend | asset·transaction·prefab/script schema·자동화 API | Studio UI·native window. renderer는 별도 선택 |
+| EditorBackend | asset·transaction·prefab/script schema·자동화 API | Strata UI·native window. renderer는 별도 선택 |
 | OffscreenRender | Renderer·GPU·texture target·readback·offline audio | visible window·swapchain present·physical audio device |
 
 DedicatedServer는 PlatformBase와 필요한 library만 링크한다. PlatformWindow·Renderer·UI를 한 공통 DLL의 강제 import로 포함하지 않는다. NullRHI는 resource/state validation 또는 renderer smoke test를 위한 선택 backend이며 CPU-only target의 필수 dependency가 아니다. Asset 요청·World activation mask도 해당 profile에 맞게 검사한다.
@@ -2666,7 +2666,7 @@ line coverage는 누락 후보 탐색 수단이며 안정성 증명이 아니다
 
 ### 30.1 일정 가정
 
-기존 일정은 **Core Foundation 선행 6개월, 전체 48개월의 미측정 참고선**이다. 5종 RHI·macOS full Studio·bake·템플릿·진단 요구가 추가된 현재 범위의 확정 일정으로 사용하지 않는다. Foundation 결과와 각 전문 기능 spike를 근거로 인력·기간을 다시 산정한다. 첫 작업은 Core/Object 전담 3–5명이 수행하며 후속 전문 인력은 gate 이후 단계적으로 합류한다. 완전 확장 단계는 전담 16–22명과 별도 콘텐츠/TA·QA 지원을 가정한다. Core/Object 3–4, Renderer 3–4, Asset/Editor/UI 3–4, Gameplay/Network/Physics/Animation 3–4, Language 2, Build/Infra 2, QA automation 1–2의 역할을 일부 겸임한다. 실제 인력 배치·콘텐츠 검증 능력에 따라 기간을 재산정한다.
+기존 일정은 **Core Foundation 선행 6개월, 전체 48개월의 미측정 참고선**이다. 5종 RHI·macOS full Strata·bake·템플릿·진단 요구가 추가된 현재 범위의 확정 일정으로 사용하지 않는다. Foundation 결과와 각 전문 기능 spike를 근거로 인력·기간을 다시 산정한다. 첫 작업은 Core/Object 전담 3–5명이 수행하며 후속 전문 인력은 gate 이후 단계적으로 합류한다. 완전 확장 단계는 전담 16–22명과 별도 콘텐츠/TA·QA 지원을 가정한다. Core/Object 3–4, Renderer 3–4, Asset/Editor/UI 3–4, Gameplay/Network/Physics/Animation 3–4, Language 2, Build/Infra 2, QA automation 1–2의 역할을 일부 겸임한다. 실제 인력 배치·콘텐츠 검증 능력에 따라 기간을 재산정한다.
 
 아래 개월은 순차 gate를 설명하는 기준선이다. 추가 요구를 반영하여 1.0의 36개월 가정을 48개월로 개정한다. 범위·인력·콘텐츠 난도에 따라 42–60개월 이상으로 재산정할 수 있으며 UE5 전체 동등성의 달성 시한이 아니다. 1–3명 규모는 M4의 작은 제품까지 범위를 축소하고 고급 연구를 장기로 분리하는 별도 일정이 필요하다. 승인된 예산이나 인력 확정으로 해석하지 않는다.
 
@@ -2677,7 +2677,7 @@ line coverage는 누락 후보 탐색 수단이며 안정성 증명이 아니다
 | M0 · 1개월 | 착수 | Core bootstrap·PlatformBase·allocator·Array/Span·assert/trace·CPU runner, 최소 객체 계약 | F0–F2 초기 fixture, GPU/UI/언어 VM 의존 0 |
 | M1 · 2–3개월 | M0 | Core library·thread/task/IO·Registry·handle/reference·manual TypeInfo·Object 생성/파괴 | F1–F4 정확성·stress·no-op baseline |
 | M2 · 4–6개월 | M1 | ClassDefaults/instancing·full GC·barrier API·Archive·Clang 최소 생성기·UI용 리플렉션 계약 CU1–CU9·Core 보강 CB1–CB3·Foundation 통합 | CF01–CF12·B0/B1 정확성 통과, 후속 착수 gate |
-| M3 · 기존 7–9개월 참고 | Foundation Gate | Rocks Build/local cache·asset/에셋 너겟·5종 RHI/RG 기본 개발·Deferred/Forward·texture/builtin·Material MAT0/MAT1·UI 툴킷 UT1–UT4(Studio 기초)·UT5 착수·script L0/L1·spatial upscale | import→edit→save→cook→run, Win/Mac Studio·CPU headless·기본 Tryout·UI 기준값 UV1–UV6·UV8·iteration trace |
+| M3 · 기존 7–9개월 참고 | Foundation Gate | Rocks Build/local cache·asset/에셋 너겟·5종 RHI/RG 기본 개발·Deferred/Forward·texture/builtin·Material MAT0/MAT1·UI 툴킷 UT1–UT4(Strata 기초)·UT5 착수·script L0/L1·spatial upscale | import→edit→save→cook→run, Win/Mac Strata·CPU headless·기본 Tryout·UI 기준값 UV1–UV6·UV8·iteration trace |
 | M4 · 기존 10–12개월 참고 | M3 | 5종 RHI 기본 Gate·lightmap/probe·정식 Tryout·템플릿·애니메이션·물리/audio/input/AI·게임 UI runtime/Designer·Material MAT2·ScriptableComponent·TAAU·기본 nested 컷씬·post, Incredibuild/분산 worker | gameplay+2분 컷씬, 두 렌더 경로·API/TX/BR/PI 전체 기본 profile 및 LT/TT/MT의 단계별 필수 subset·offscreen·UI callback·build adapter |
 | M5 · 13–16개월 | M4 | replication/subobject·travel·nested prefab·능력 기초·script debugger/async·FSR·UI binding/animation·Material layer MAT3·adaptive probe/scenario·고급 post | B3/B5/B6/B8·I0–I6, GC 병렬/점진 최적화·agent 장애·headless server |
 | M6 · 17–20개월 | M5 | 컷씬/capture·EXR/AOV·HDR/post·DLSS/XeSS·ability/feature·UI 전문 Designer·Material MAT3·기본 고급 재질 | B7·UI/headless GPU 회귀·script reload·feature teardown·link profile |
@@ -2706,7 +2706,7 @@ RHI·UI 툴킷·언어·전문 빌드 도구의 본격 구현은 Foundation Gate
 | R05 · P0 | task capture·module unload·cancel 완료 누락 | owning capture·root token·drain gate·exactly-once terminal stress |
 | R06 · P1 | Deferred/Forward 기능 차이·shader permutation 증가 | 공통 IR·기능 manifest·cooker 오류·pairwise/full 주요 matrix. M3부터 회귀 |
 | R07 · P1 | temporal upscale·DOF·motion blur·렌즈 효과 ghosting | motion 규약·보조 buffer·cut reset·temporal 시퀀스. M4부터 영상 검토 |
-| R08 · P1 | UI 툴킷이 에디터 일정의 임계 경로에 포함되어 Studio 기능이 지연 | UT1을 CPU-only로 RHI와 병행 착수·UT3 Element를 M3 기능 순서로 구현·UE 5.8 근거 기준값(UV1–UV9) 회귀. M3 초기 진척으로 범위·인력 재산정 |
+| R08 · P1 | UI 툴킷이 에디터 일정의 임계 경로에 포함되어 Strata 기능이 지연 | UT1을 CPU-only로 RHI와 병행 착수·UT3 Element를 M3 기능 순서로 구현·UE 5.8 근거 기준값(UV1–UV9) 회귀. M3 초기 진척으로 범위·인력 재산정 |
 | R09 · P1 | 컷씬 seek/skip의 side effect·상태 복원 누락 | pure evaluation·event ledger·control token·prefetch. M4 필수 데모 |
 | R10 · P1 | 오디오 deadline·physics/nav lock 경합 | RT 무할당·audio mailbox·physics read gate·nav context 격리·callback 지연 추적. B3 장시간 테스트 |
 | R11 · P1 | streaming·GC·render·audio의 해제 순서 불일치 | lease/root/epoch/fence를 각 도메인별로 완료 확인. 강제 unload stress |
@@ -2903,7 +2903,7 @@ Snowdrop, IW 관련 Call of Duty 기술, RAGE의 공개 개발 자료를 비교�
 
 **선택 확장**은 별도로 유지한다. [Snowdrop GPU 음향, GDC 2025](https://gdcvault.com/play/1035485/GPU-Raytracing-for-Audio-in)는 M8 이후 비동기 AcousticScene 연구이며 CPU/volume 경로와 DedicatedServer의 RHI 독립성을 보존한다. [Modern Warfare software VRS, 2020-09-21](https://research.activision.com/publications/2020-09/software-based-variable-rate-shading-in-call-of-duty--modern-war)는 M7 이후 고급 shading 선택이며 hardware VRS·upscale과 동등 기능으로 합치지 않는다. 장르별 자연 지형 traversal, 실측 재질 저작, ML 성능 예측은 기본 계약 이후의 선택 기능이다. 이 선택 기능의 미구현으로 Core나 기본 renderer 완료를 지연하지 않으며, 연구 결과를 실제 기기 검증으로 표시하지 않는다.
 
-각 보완 항목의 첫 구현에는 unit·contract·fault·concurrency 하네스와 종료 후 자원 검사를 함께 배치한다. Core R0/R1/Foundation은 allocator·container·Object 수명·직렬 기준 GC·trace·test를 먼저 완성한다. AAA 비교 항목은 이 기반 위의 모듈에 추가하며 Foundation에 renderer·Studio·전문 asset tool의 역의존을 발생시키지 않는다. 공개 기능의 이름 수보다 실패 경로·수명·편집과 headless의 일치 여부를 완료 기준으로 사용한다. C++23/STL 비사용, `rocks::Object/Entity/Component`, 자체 게임플레이 언어, Blueprint 제외 원칙을 유지한다.
+각 보완 항목의 첫 구현에는 unit·contract·fault·concurrency 하네스와 종료 후 자원 검사를 함께 배치한다. Core R0/R1/Foundation은 allocator·container·Object 수명·직렬 기준 GC·trace·test를 먼저 완성한다. AAA 비교 항목은 이 기반 위의 모듈에 추가하며 Foundation에 renderer·Strata·전문 asset tool의 역의존을 발생시키지 않는다. 공개 기능의 이름 수보다 실패 경로·수명·편집과 headless의 일치 여부를 완료 기준으로 사용한다. C++23/STL 비사용, `rocks::Object/Entity/Component`, 자체 게임플레이 언어, Blueprint 제외 원칙을 유지한다.
 
 ### 33.7 Rocks 추가 요구의 구현·검증 추적
 
@@ -2914,7 +2914,7 @@ Snowdrop, IW 관련 Call of Duty 기술, RAGE의 공개 개발 자료를 비교�
 | 가독성·빈 줄·스페이스 4칸·clang-format | 3.4·상세 4.3·C00/CT01 | 버전 고정 설정·탭 0·포맷 재실행 동일성·리뷰 |
 | Rocks 자체 명명·접두사 비교 | 2.4·Core 상세 4절, C++ namespace·외부 ABI 실험 | public header·C/custom-language glue·symbol 충돌·과거 asset ID |
 | 검증된 수학·자체 API·SIMD | 3절 수학 정책·상세 C15 | MX 시험, 양 ISA·정확성/성능/컴파일 측정·vendor 타입 경계 |
-| Windows/macOS 개발·다중 플랫폼 | 2.5·상세 플랫폼/입력 작업 | 두 OS checkout→build→Studio→Tryout→cook→test; native Mac CI |
+| Windows/macOS 개발·다중 플랫폼 | 2.5·상세 플랫폼/입력 작업 | 두 OS checkout→build→Strata→Tryout→cook→test; native Mac CI |
 | 5종 RHI와 Deferred/Forward | 11.5·14.1·M3/M4 | API01–06, actual GPU 영상·지원 manifest |
 | 가변/고정 tick·dilation·멀티스레딩 | 8.3/8.4·Core C15/C17 | TK01–06, pause/step·debt·replay·직렬/병렬 결과 |
 | texture streaming·내장 리소스 | 9.5/9.6·M3/M4 | TX01–08·BR01–05, 실제 memory·resident mip·device 실패 |

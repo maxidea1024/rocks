@@ -139,6 +139,48 @@ AudioEngineSubsystem::CreateBeatClock(AudioSceneId scene,
     return Created::Success(command.clock);
 }
 
+Result<void> AudioEngineSubsystem::ValidateBeatPlay(const BeatPlay& beat) const noexcept {
+    if (!beat.clock.IsValid() || !ValidBoundary(beat.boundary)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 재생은 낡은 시계로 조용히 시작하지 않는다(NotFound).
+    if (beat_ == nullptr || beat.clock.slot >= MaxBeatClocks ||
+        !beat_->clocks[beat.clock.slot].live ||
+        beat_->clocks[beat.clock.slot].generation != beat.clock.generation) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<BeatCommandId>
+AudioEngineSubsystem::ReserveBeatCommand(BeatClockId clock, BeatCommandCallback callback) noexcept {
+    uint32 free = MaxBeatCommands;
+    for (uint32 slot = 0; slot < MaxBeatCommands && free == MaxBeatCommands; ++slot) {
+        free = beat_->commands[slot].live ? free : slot;
+    }
+
+    if (free == MaxBeatCommands) {
+        return Result<BeatCommandId>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    BeatState::Command& entry = beat_->commands[free];
+    entry.live = true;
+    entry.generation = NextGeneration(entry.generation);
+    entry.clock = clock;
+    entry.callback = Move(callback);
+    return Result<BeatCommandId>::Success(BeatCommandId{free, entry.generation});
+}
+
+void AudioEngineSubsystem::ReleaseBeatCommand(BeatCommandId command) noexcept {
+    if (beat_ != nullptr && command.slot < MaxBeatCommands && beat_->commands[command.slot].live &&
+        beat_->commands[command.slot].generation == command.generation) {
+        beat_->commands[command.slot].live = false;
+        beat_->commands[command.slot].callback = BeatCommandCallback{};
+    }
+}
+
 Result<void> AudioEngineSubsystem::SendBeatClockCommand(BeatClockId clock,
                                                         BeatControlCommandType type,
                                                         bool cancelPending) noexcept {
@@ -499,6 +541,40 @@ Result<float> AudioEngineSubsystem::BeatPhase(BeatClockId clock,
 
     phase -= platform::PlatformMath::Floor(phase);
     return Result<float>::Success(static_cast<float>(phase));
+}
+
+Result<void> AudioEngineSubsystem::DescribeBeatClocks(StringBuilderBase& out) const noexcept {
+    uint32 live = 0;
+    if (beat_ != nullptr) {
+        for (uint32 slot = 0; slot < MaxBeatClocks; ++slot) {
+            const BeatState::Clock& clock = beat_->clocks[slot];
+            if (!clock.live) {
+                continue;
+            }
+
+            ++live;
+            const BeatClockInfo info = clock.haveSnapshot ? clock.snapshot.info : BeatClockInfo{};
+            const char* state = info.state == BeatClockRunState::Running  ? "running"
+                                : info.state == BeatClockRunState::Paused ? "paused"
+                                                                          : "stopped";
+            (void)out.TryAppendFormat(
+                "beatclock {}:{} name={} state={} bpm={} signature={}/{} bar={} beat={} "
+                "seconds={}\n",
+                slot, clock.generation, StringView(clock.name, clock.nameBytes), StringView(state),
+                info.beatsPerMinute, info.signature.beats,
+                static_cast<uint32>(32.0 / audio::BeatNoteTicks(info.signature.beatType)),
+                info.renderTransport.bars, info.renderTransport.beat, info.secondsSinceStart);
+        }
+    }
+
+    uint32 pending = 0;
+    if (beat_ != nullptr) {
+        for (const BeatState::Command& command : beat_->commands) {
+            pending += command.live ? 1u : 0u;
+        }
+    }
+
+    return out.TryAppendFormat("{} beat clocks, {} pending beat commands\n", live, pending);
 }
 
 void AudioEngineSubsystem::CollectBeatEvents(ControlBatch& batch) noexcept {

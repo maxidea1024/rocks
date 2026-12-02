@@ -4,8 +4,8 @@
 #include "DragDropSample.h"
 
 #include <Core/Memory/UniquePtr.h>
-#include <UiFramework/Colors/ColorThemeBar.h>
-#include <UiFramework/Colors/ColorThemeStore.h>
+#include <ToolElements/Colors/ColorThemeBar.h>
+#include <ToolElements/Colors/ColorThemeStore.h>
 
 // 끌어 놓기 탭이다(Docs/Design/UiToolkit 16.2·29.6절 — Rocks 추가). 행: 색 칩(끌기·Ctrl 복사·문턱
 // 전 클릭, Reset), 놓을 곳(색만·모두 — 받음·거부 테두리, 장식 아이콘), 순서 바꾸기 목록(끼울 자리

@@ -332,12 +332,12 @@ TEST(PhysicsSweep_DegenerateShapesAndLengths) {
     const Vec3d apart(WallX - BoxHalf - SweepRadius - DeepDepth, 0.0, 0.0);
     CHECK(!ShapeTraceTest(world, apart, apart, Quatd(), sphere, Visibility, {}));
 
-    // Cylinder 질의는 CY2 전에는 hit 없음이다(All도 오류가 아니다).
+    // Cylinder 질의(CY2 — 정확한 원기둥, convex radius 0)는 벽에 맞는다.
     const CollisionShape cylinder = CollisionShape::Cylinder(SweepRadius, SweepRadius);
-    CHECK(!ShapeTraceTest(world, XStart, XEnd, Quatd(), cylinder, Visibility, {}));
+    CHECK(ShapeTraceTest(world, XStart, XEnd, Quatd(), cylinder, Visibility, {}));
     auto cylinderAll = ShapeTraceAll(world, XStart, XEnd, Quatd(), cylinder, Visibility, {}, hits);
     REQUIRE(cylinderAll);
-    CHECK(!cylinderAll.Value());
+    CHECK(cylinderAll.Value());
     // 0 quaternion은 hit 없음이다(정규화할 수 없다). 정규화되지 않은 회전은 정규화해 쓴다.
     CHECK(!ShapeTraceTest(world, XStart, XEnd, Quatd(0.0, 0.0, 0.0, 0.0), sphere, Visibility, {}));
     CHECK(ShapeTraceTest(world, XStart, XEnd, Quatd(0.0, 0.0, 0.0, DeepDepth), sphere, Visibility,

@@ -4,7 +4,7 @@
 
 ## 25. SplineComponent(D3)
 
-설계일 2026-11-25. [24장](24-ComponentData.ko.md) 데이터 먼저 묶음의 D3다. 24장이 길어져 묶음마다 장을 나눈다(D4는 26장, D5는 27장). 스플라인은 렌더·물리 없이 완결되므로 **끝까지 동작**한다. 디버그 그리기와 편집기 시각화만 RS·Studio 몫이다. UE 경로 약어: `SC` = `Engine/Source/Runtime/Engine/Private/Components/SplineComponent.cpp`, `SC.h` = `Classes/Components/SplineComponent.h`, `IC.h` = `Core/Public/Math/InterpCurve.h`.
+설계일 2026-11-25. [24장](24-ComponentData.ko.md) 데이터 먼저 묶음의 D3다. 24장이 길어져 묶음마다 장을 나눈다(D4는 26장, D5는 27장). 스플라인은 렌더·물리 없이 완결되므로 **끝까지 동작**한다. 디버그 그리기와 편집기 시각화만 RS·Strata 몫이다. UE 경로 약어: `SC` = `Engine/Source/Runtime/Engine/Private/Components/SplineComponent.cpp`, `SC.h` = `Classes/Components/SplineComponent.h`, `IC.h` = `Core/Public/Math/InterpCurve.h`.
 
 ### 25.1 기준 경로
 

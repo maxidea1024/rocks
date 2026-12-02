@@ -99,6 +99,24 @@ StringView IdOwnerKey(StringView name) noexcept {
     return member < name.ByteCount() ? StringView(name.Data(), member) : name;
 }
 
+// manifest `id`(32자리 소문자 hex — 읽을 때 검사했다)를 high·low로 푼다. 형식이 다르면 0이다.
+BytecodeStableId ParseStableIdHex(StringView text) noexcept {
+    BytecodeStableId id;
+    if (text.ByteCount() != StableIdHexDigits) {
+        return id;
+    }
+
+    constexpr usize HalfDigits = StableIdHexDigits / 2;
+    for (usize index = 0; index < StableIdHexDigits; ++index) {
+        const char c = text.Data()[index];
+        const uint64 digit = c >= 'a' ? uint64(c - 'a' + 10) : uint64(c - '0');
+        uint64& half = index < HalfDigits ? id.high : id.low;
+        half = (half << 4) | digit;
+    }
+
+    return id;
+}
+
 // 맞춤 상태다.
 enum class WantedState : uint8 {
     Unresolved,
@@ -211,6 +229,22 @@ void TypeChecker::CheckStableIds() noexcept {
     }
 
     MarkInterfaceImplementations(implementations);
+    c.symbolIds_.Clear();
+    c.subobjectSymbols_.Clear();
+    if (auto resized = c.symbolIds_.TryResize(c.symbols_.Size()); !resized) {
+        binder_.error_ = resized.Error();
+        return;
+    }
+
+    if (auto resized = c.subobjectSymbols_.TryResize(c.symbols_.Size()); !resized) {
+        binder_.error_ = resized.Error();
+        return;
+    }
+
+    for (usize index = 0; index < c.subobjectSymbols_.Size(); ++index) {
+        c.subobjectSymbols_[index] = 0;
+    }
+
     for (uint32 package = 0; package < c.packages_.Size() && binder_.error_ == ErrorCode::None;
          ++package) {
         if (c.packages_[package].valid) {
@@ -695,6 +729,41 @@ void TypeChecker::CheckPackageIds(uint32 package, Span<const uint8> unstable,
             } else if (pass == 3 && member && former) {
                 tryCarried(index);
             }
+        }
+    }
+
+    // 소유 subobject 필드를 표시한다(manifest와 무관한 판정 — CLAS attribute).
+    for (const WantedId& entry : wanted) {
+        if (entry.kind != SubobjectKind) {
+            continue;
+        }
+
+        const uint32 symbol = c.NodeSymbol(entry.module, entry.node);
+        if (symbol != NoSymbol && symbol < c.subobjectSymbols_.Size()) {
+            c.subobjectSymbols_[symbol] = 1;
+        }
+    }
+
+    // 이은 선언(type·field·subobject)의 안정 ID를 심볼에 남긴다(bytecode 형식 8 CLAS —
+    // ScriptRuntime SR-D3). manifest의 `id`는 형식 검사를 마친 32자리 소문자 hex다(앞 16자리 high).
+    if (manifestValid) {
+        const JsonValue items = document.Root().Find("entries");
+        for (const WantedId& entry : wanted) {
+            const bool linked = entry.state == WantedState::Direct ||
+                                entry.state == WantedState::Renamed ||
+                                entry.state == WantedState::Carried;
+            if (!linked || entry.entry == NoEntry ||
+                (entry.kind != TypeKind && entry.kind != FieldKind &&
+                 entry.kind != SubobjectKind)) {
+                continue;
+            }
+
+            const uint32 symbol = c.NodeSymbol(entry.module, entry.node);
+            if (symbol == NoSymbol || symbol >= c.symbolIds_.Size()) {
+                continue;
+            }
+
+            c.symbolIds_[symbol] = ParseStableIdHex(items.At(entry.entry).Find("id").GetString());
         }
     }
 

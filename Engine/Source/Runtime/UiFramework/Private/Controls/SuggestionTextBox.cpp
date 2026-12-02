@@ -1,4 +1,4 @@
-#include "../Text/PlainLabel.h"
+#include <UiFramework/Text/PlainLabel.h>
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>

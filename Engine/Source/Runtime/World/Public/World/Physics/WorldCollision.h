@@ -49,7 +49,7 @@ ROCKS_WORLD_API Result<bool> LineTraceAll(const World& world, const Vec3d& start
 // 7.1.8절). rotation으로 놓은 shape를 start에서 end로 쓸고 간다. shape가 Line이거나 거의 0이면
 // 같은 인자의 line trace다(UE WorldCollision.cpp:151-155). 형상 trace는 길이 0도 질의한다(시작
 // 겹침만 나온다). 끝점·형상 값이 비유한이거나 회전이 0·비유한 quaternion이면 hit 없음이다(회전은
-// 정규화해 쓴다). Cylinder는 CY2(Jolt 실린더) 전에는 hit 없음이다.
+// 정규화해 쓴다). Cylinder 질의는 정확한 원기둥(convex radius 0 — CylinderShape 4.5절 CY2)이다.
 //
 // 시작 겹침: params.findInitialOverlaps가 참이면 시작점에서 겹친 body를 time 0·startPenetrating
 // hit로 돌려준다(location = start, normal = 형상을 밀어낼 방향, penetrationDepth = MTD 깊이).
@@ -80,8 +80,8 @@ ROCKS_WORLD_API Result<bool> ShapeTraceAll(const World& world, const Vec3d& star
 
 // overlap이다(UE OverlapBlockingTest·OverlapAnyTest·OverlapMulti — Docs/Design/PhysicsModule 4.1절,
 // 7.1.9절). rotation으로 position에 놓은 shape와 겹치는 body를 찾는다. Line 형상은 겹침이 없고(UE는
-// 구·캡슐·상자·convex만 받는다), 값이 비유한이거나 회전이 0 quaternion이거나 Cylinder(CY2 전)이면
-// hit 없음이다. 닿기만 한 형상도 겹침이다.
+// 구·캡슐·상자·convex만 받는다 — Cylinder는 Rocks 추가, CY2), 값이 비유한이거나 회전이 0
+// quaternion이면 hit 없음이다. 닿기만 한 형상도 겹침이다.
 //
 // 사용 예:
 //   Array<OverlapResult> found(allocator);

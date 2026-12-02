@@ -17,6 +17,7 @@
 #include <Object/ObjectHandle.h>
 #include <Physics/PhysicsSettings.h>
 #include <World/Physics/BodyGeometry.h>
+#include <World/Physics/BodyMaterial.h>
 #include <World/Physics/BodyMotion.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/BodyWeldDesc.h>
@@ -29,6 +30,7 @@
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Body/AllowedDOFs.h>
@@ -41,12 +43,6 @@ namespace rocks::physics {
 inline constexpr double MinCapsuleDimension = 0.1;
 inline constexpr double MinCapsuleCylinderLength = 0.1;
 
-// UE UPhysicalMaterial 기본값이다(PhysicalMaterial.cpp:45-49 — 재질 에셋 전 모든 body, 7.1.15절):
-// 마찰·반발·밀도(g/cm³)·질량 거듭제곱(RaiseMassToPower).
-inline constexpr float DefaultPhysicalMaterialFriction = 0.7f;
-inline constexpr float DefaultPhysicalMaterialRestitution = 0.3f;
-inline constexpr double DefaultPhysicalMaterialDensity = 1.0;
-inline constexpr double DefaultPhysicalMaterialRaiseMassToPower = 0.75;
 // UE 질량 하한(kg — 1 g, BodyUtils.cpp:67·71)과 관성 배율을 적용하는 차이(성분, :88)다.
 inline constexpr double MinBodyMassKilograms = 0.001;
 inline constexpr double InertiaScaleTolerance = 1.0e-3;
@@ -239,6 +235,8 @@ struct ShapePart {
     uint32 responseSet = 0;
     bool notifyContacts = false;
     JPH::ObjectLayer layer = 0;
+    // 부분 물리 재질 값이다(7.1.31절 PH7a1 — 밀도·질량 거듭제곱·접촉 결합).
+    BodyMaterial material;
 };
 
 // body 형상이다: inner는 원소 묶음(질량 중심 감싸기 전), mixedCollision은 잎의 충돌 켬이 서로
@@ -347,8 +345,9 @@ MakeJoltShape(Span<const BodyShapeElement> geometry, BodyMotion motion, Span<con
 // (PhysicsModule 7.1.8절 — 질의마다 힙에 할당하지 않는다, Jolt SetEmbedded). UE FCollisionShape
 // 그대로다: 상자는 convex radius 0(정확한 상자), 구는 반경, 캡슐은 원통 반길이 max(반높이 − 반경,
 // KindaSmallNumber)(UE GetCapsuleAxisHalfLength). 상자 반폭·반경은 KindaSmallNumber 이상으로
-// 올린다. 형상은 body 호출 동안만 산다. 오류(body를 부르지 않는다): Line·비유한
-// 값(InvalidArgument), Cylinder(CY2 전 — Unsupported).
+// 올린다. 원기둥(Rocks 추가 — CylinderShape 4.5절 CY2)은 convex radius 0(정확한 원기둥)이고 반경·
+// 반높이를 KindaSmallNumber 이상으로 올린다. 형상은 body 호출 동안만 산다. 오류(body를 부르지
+// 않는다): Line·비유한 값(InvalidArgument).
 template <class Body>
 Result<bool> WithJoltQueryShape(const CollisionShape& shape, Body&& body) noexcept {
     const bool finite = math::IsFinite(shape.halfExtent.x) && math::IsFinite(shape.halfExtent.y) &&
@@ -385,8 +384,13 @@ Result<bool> WithJoltQueryShape(const CollisionShape& shape, Body&& body) noexce
         return body(static_cast<const JPH::Shape&>(capsule));
     }
 
-    case CollisionShapeKind::Cylinder:
-        return Result<bool>::Failure(ErrorCode::Unsupported);
+    case CollisionShapeKind::Cylinder: {
+        // 질의 원기둥은 모서리를 둥글리지 않는다(convex radius 0). 축: Rocks +Z → Jolt +Y(A).
+        JPH::CylinderShape cylinder(ToJoltLength(math::Max(shape.halfHeight, tiny)),
+                                    ToJoltLength(math::Max(shape.radius, tiny)), 0.0f);
+        cylinder.SetEmbedded();
+        return body(static_cast<const JPH::Shape&>(cylinder));
+    }
 
     case CollisionShapeKind::Line:
         break;

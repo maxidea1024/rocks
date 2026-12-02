@@ -56,7 +56,7 @@ R0/R1은 첫 4주의 prototype 목표이며 production Foundation 완료 선언�
 
 내부 C++ 타입은 namespace `rocks` 아래의 Object/Entity/Component/TransformComponent/Allocator/InputBackend처럼 역할로 명명한다. 분류용 U/F/A/I/T/E/R 접두사를 추가하지 않으며 예제에서는 namespace 내부 표기를 생략한다. 외국 SDK의 고유 명칭은 변환하지 않는다. macro에는 ROCKS_를 사용할 수 있고, foreign C ABI의 `rocks_` symbol/opaque handle 또는 소수 export+versioned function table은 실제 C/커스텀 언어 glue의 충돌·생성/해제·진단 시험 후 확정할 후보다. namespace만으로 C linkage 충돌이 해결된다고 가정하지 않는다. TypeId/FieldId는 이름 변경과 독립이다.
 
-도구 이름은 Rocks Build·Rocks Meta·Rocks Lens이며 전체 에디터는 Rocks Studio다. 이번 계획은 구현 코드가 아닌 산출물·계약·검증 순서다. Windows x64와 macOS ARM64를 필수 개발 기준으로 두고, Intel Mac 또는 Windows ARM64는 별도 target 지원표로 검증한다. 선택 target의 부재와 두 필수 OS의 미검증을 같은 완료 상태로 처리하지 않는다.
+도구 이름은 Rocks Build·Rocks Meta·Rocks Lens이며 전체 에디터는 Rocks Strata다. 이번 계획은 구현 코드가 아닌 산출물·계약·검증 순서다. Windows x64와 macOS ARM64를 필수 개발 기준으로 두고, Intel Mac 또는 Windows ARM64는 별도 target 지원표로 검증한다. 선택 target의 부재와 두 필수 OS의 미검증을 같은 완료 상태로 처리하지 않는다.
 
 ## 2. 모듈 의존성과 조립 위치
 
@@ -1198,7 +1198,7 @@ callback 수신→Input lane drain→action publish→simulation 소비의 p50/p
 초기 성능 예산은 4 local user·16 device·1,000 compiled binding에서 action 평가 0.2 ms p95, InputCore heap의 frame 중 allocation 0회를 탐색 목표로 둔다. 기준 CPU·build·tick·profile을 고정한 뒤 실측하여 확정한다. 목표 미달이면 profiler 기반으로 최적화하며 입력 손실이나 critical section 생략으로 개선하지 않는다.
 
 
-I13은 standalone composition/route-token 시험과 실제 Studio/Tryout 시험을 분리한다. standalone 성공 시 실제 IT19는 NOT RUN으로 남길 수 있으며 I13 전체 완료를 뜻하지 않는다. 실제 subset에는 양OS Studio(UI 툴킷)·viewport·UI/text focus·Tryout fixture가 필요하다. I15/I16은 이 외부 조건에 World/VM/cutscene 조건을 누적한다. Foundation/I0의 시작을 상위 Studio 완료에 의존시키지 않는다.
+I13은 standalone composition/route-token 시험과 실제 Strata/Tryout 시험을 분리한다. standalone 성공 시 실제 IT19는 NOT RUN으로 남길 수 있으며 I13 전체 완료를 뜻하지 않는다. 실제 subset에는 양OS Strata(UI 툴킷)·viewport·UI/text focus·Tryout fixture가 필요하다. I15/I16은 이 외부 조건에 World/VM/cutscene 조건을 누적한다. Foundation/I0의 시작을 상위 Strata 완료에 의존시키지 않는다.
 
 
 ### 24.4 입력 작업별 선행 관계
@@ -1218,7 +1218,7 @@ I13은 standalone composition/route-token 시험과 실제 Studio/Tryout 시험�
 | I10 | I1 / I09 | Win/Mac window·mouse 연결 — DPI/backing scale·relative/capture·focus·wheel·main-thread 규약 | IT06;IT09 |
 | I11 | I1 / I09 | Win/Mac 기본 gamepad — calibration·glyph origin·hotplug·user pairing·플랫폼 capability | IT05;IT10;IT11;IT12 |
 | I12 | I1 / I10;I11 | Win/Mac DeviceProbe·실물 matrix — 두 필수 OS의 capability/latency/loss·지원 패드·장치 검증 | IT24 |
-| I13 | I2 / I12 | Win/Mac text·IME·UI route — TSF/NSTextInputClient·composition·selection/caret·web/native focus | IT08;IT19(standalone/Studio subset 구분) |
+| I13 | I2 / I12 | Win/Mac text·IME·UI route — TSF/NSTextInputClient·composition·selection/caret·web/native focus | IT08;IT19(standalone/Strata subset 구분) |
 | I14 | I2 / I12 | haptics·output — finite TTL·mixer·stop mailbox·ticket terminal | IT17 |
 | I15 | I2 / I13;I14 | 게임/VM/컷씬 bridge — weak subscription·context token·side-effect ledger | IT19;IT20;IT22 |
 | I16 | I2 / I07;I15 | InputProfileEditor — schema 기반 편집·undo·검증·preview | IT15;IT16;IT19 |
@@ -1299,7 +1299,7 @@ Core 단계에서는 stable Guid·versioned schema·Archive·Task 취소/termina
 | material·lightmap bake·probe 조명 | schema/Task/IO·math adapter·revision·cancel/publish | material M3/M4, lightmap/probe M4 이후; CPU 기준/실제 renderer 검증 |
 | texture streaming·기본 콘텐츠 | allocation budget·lease·IO/decode·stable ID | 최소 mip residency/손상·취소, built-in lifetime/baseline을 실제 asset/renderer Gate에서 검증 |
 | 5개 graphics API·Deferred/Forward·upscale·고급 post | immutable snapshot·backend completion·capability·시간 history ID | D3D11/D3D12/Vulkan/OpenGL/Metal 각각 지원표·실장비 conformance; 기능별 일정은 전체 계획 |
-| UI 툴킷 Studio·viewport·인게임 UI 편집·컷씬 | Win/Mac focus/IME·transaction·schema·CU1–CU9·clock·Tryout scope | 단일 UI 툴킷의 designer/runtime·UE 5.8 근거 기준값 UV1–UV9·sequence authoring/capture 필수; 자체 언어 이벤트 |
+| UI 툴킷 Strata·viewport·인게임 UI 편집·컷씬 | Win/Mac focus/IME·transaction·schema·CU1–CU9·clock·Tryout scope | 단일 UI 툴킷의 designer/runtime·UE 5.8 근거 기준값 UV1–UV9·sequence authoring/capture 필수; 자체 언어 이벤트 |
 | Build/Cook/에셋 너겟·분산/반복 최적화 | C00 manifest·C20 내용 동일 유지·C31 action/cache 계약 | Rocks Build·분산 executor·로컬 fallback·compile/link/cook 측정; headless 필수 |
 | 전체 gameplay/AI/VFX/network/audio/nav/physics | Object/Schema/Task/context·ownership·테스트 하네스 | 각 subsystem 최초 구현부터 unit/contract/fault/concurrency·관측·누수 Gate |
 

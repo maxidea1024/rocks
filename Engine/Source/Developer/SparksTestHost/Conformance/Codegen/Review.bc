@@ -100,7 +100,7 @@ class0 = Hp : ScriptableComponent s3 r2 b2 init Hp.$init
   field Shield s0 x2 int?
   field Points b0 x1 Array<vec3>
   field Names b1 x1 Array<string>
-  field Cue r0 x1 SoundAsset
+  field Cue r0 x1 SoundAsset edit
   field Hum r1 x1 LoopHandle? held
   field Cursor s2 x1 int
   handler Owner.Damaged Hp.on Owner.Damaged await skipWhileBusy ref16 -> ref23

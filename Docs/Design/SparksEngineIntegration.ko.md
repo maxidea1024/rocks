@@ -41,7 +41,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-C5 | NamePool 검색 전용 `TryFind` | 있음 | `Core/Text/NamePool.h` | — | SL 9.5절 |
 | SE-O1 | 객체 회수 전 정확히 1회 실행되는 cleanup hook | 있음 | [회수 관찰자](ReclaimObserver.ko.md) RO1 — `Object/ReclaimObserver.h`, `ObjectRegistry::SetReclaimObserver`·`WatchReclaim`·`UnwatchReclaim`(표지한 객체만 회수 직전 1회) | EI2 | SL 5.1절, ReclaimObserver |
 | SE-O2 | 타입 revision: 같은 TypeId 아래 revision 공존, instance별 revision, 경계에서 교체, 마지막 lease 반환 때 retire | 있음 | [타입 revision](TypeRevision.ko.md) TR1·TR2(2026-12-02): `TypeRegistry::RegisterRevision`·`CollectRetired`, `ObjectRegistry::ReplaceRevision`, GC 타입 항목 공유. host 연결(TR3 — reload 경계 적용·undo 정리·교체 알림)은 EI2·EI6 | EI2(등록)·EI6(reload) | RuntimeClassMetadata, SL 12.4절 |
-| SE-O3 | 스크립트 클래스의 런타임 타입 등록: 런타임에 만든 TypeSchema, 필드 저장소가 객체 밖(VM instance 저장소)인 필드의 접근 경로, 기본값 레코드 합성 | 일부 | 런타임 `Register` API는 있다. `RuntimeFieldOps`의 `read`·`writeStaged`는 필드별 문맥 인자가 없는 함수 포인터라 객체 밖 저장소를 가리킬 수 없다(`Object/RuntimeTypeOps.h`). 설계: [객체 밖 필드 저장소](ExternalFieldStorage.ko.md)(2026-12-02, XF1 등록·XF2 수명·XF3 접근·XF4 레코드) | EI2 | RuntimeClassMetadata, SL 10.1절 |
+| SE-O3 | 스크립트 클래스의 런타임 타입 등록: 런타임에 만든 TypeSchema, 필드 저장소가 객체 밖(VM instance 저장소)인 필드의 접근 경로, 기본값 레코드 합성 | 있음 | 런타임 `Register` API는 있다. `RuntimeFieldOps`의 `read`·`writeStaged`는 필드별 문맥 인자가 없는 함수 포인터라 객체 밖 저장소를 가리킬 수 없다(`Object/RuntimeTypeOps.h`). [객체 밖 필드 저장소](ExternalFieldStorage.ko.md) XF1–XF4 구현(2026-12-02): `RuntimeFieldOps::external`·instance hook·값 단위 dispatcher·경로·분리·붙이기·`detail::MakeExternalFieldOps`·레코드(`ExternalDefaults`). host 등록은 EI2 | EI2 | RuntimeClassMetadata, SL 10.1절 |
 | SE-O4 | 약한 객체 참조 이름 `WeakObjectRef` | 있음 | 커밋 `e0e78953` | — | SL SD23 |
 | SE-C6 | lane 사이 해제용 `IntrusiveMpscQueue`(실패하지 않는 되돌림) | 있음 | `Core/Containers/IntrusiveMpscQueue.h`(시험 `ConcurrentContainerTests`) | EI7 | Synchronization 12.2절, SL 9.4절 |
 
@@ -111,7 +111,7 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 | 단계 | 내용 | 필요한 항목 | 먼저 끝나야 하는 언어 코어 |
 |---|---|---|---|
 | EI1 binding 생성 | 실제 엔진 선언에서 `.sparkbind.json`을 생성하고 컴파일러가 실제 엔진 API로 타입을 검사한다 | SE-R1·R2·R3·R4 | LC2 |
-| EI2 ScriptRuntime | 모듈 `ScriptRuntime`(ObjectRuntime 위의 host 구현): Ref bank와 객체 handle 연결, native call thunk, Sparks 클래스의 타입 등록 | SE-R1·R5·R8, SE-O1·O2(등록)·O3 | LC5 |
+| EI2 ScriptRuntime | 모듈 `ScriptRuntime`(ObjectRuntime 위의 host 구현): Ref bank와 객체 handle 연결, native call thunk, Sparks 클래스의 타입 등록 — 설계 [ScriptRuntime](ScriptRuntime.ko.md)(EI2a–EI2f) | SE-R1·R5·R8, SE-O1·O2(등록)·O3 | LC5 |
 | EI3 World bridge | `ScriptableComponent`, 수명 hook, 스크립트 단계, 이벤트 연결, 파괴·활성 지연, 격리 | SE-R2·R7, SE-C1–C4, SE-W1–W4·W8, SE-B8 | LC6 |
 | EI4 에셋·생성 | `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍 | SE-A1·A2·A3·A5, SE-W7 | LC6 |
 | EI5 게임 시스템 | 입력·Tag·`Loc`·CVar·물리·UI·오디오·게임 프레임 | 시스템별로 SE-G1–G7·G11–G13, SE-R6, SE-W6 | LC6 |

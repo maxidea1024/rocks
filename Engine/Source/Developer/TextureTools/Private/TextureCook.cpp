@@ -4,6 +4,7 @@
 #include <AssetNugget/NuggetReflected.h>
 #include <AssetNugget/NuggetScc.h>
 #include <AssetRuntime/BulkStore.h>
+#include <AssetRuntime/OutermostPackage.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Encoding/ByteReader.h>
@@ -836,7 +837,7 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
     // 1333–1337).
     PackageBulkSource* compositeSource = nullptr;
     if (settings.compositeMode != TextureCompositeMode::Disabled) {
-        auto packageId = texture_import::OutermostPackageId(registry, access, facts.composite);
+        auto packageId = OutermostPackageId(registry, access, facts.composite);
         if (!packageId) {
             return CookFail(context, AssetDiagnosticCode::None, packageId.Error());
         }

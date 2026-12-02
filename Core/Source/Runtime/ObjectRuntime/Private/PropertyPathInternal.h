@@ -26,6 +26,8 @@ struct PathRunner {
 
     static Result<void> RunTopRead(PathCursor& cursor) noexcept;
     static Result<void> RunTopWrite(PathCursor& cursor) noexcept;
+    // 객체 밖 최상위 단일 값의 staged 읽기·쓰기다(등록된 readStaged·writeStaged — XF-D7).
+    static Result<void> RunTopStagedExternal(PathCursor& cursor) noexcept;
 
     // key 단계(frame — 필드·키 enum을 채운 뒤)의 키를 해석한다(리플렉션 B9f3): 종류(TypeMismatch
     // (InvalidKey)), wire 정규형·미선언 enum 키(InvalidArgument(InvalidKey)), Name 키의 pool

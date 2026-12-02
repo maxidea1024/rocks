@@ -1,5 +1,7 @@
 #include "AudioDeviceContext.h"
 
+#include "AudioReadyChunks.h"
+
 #include "AudioChunkCache.h"
 
 #include <Platform/Clock.h>
@@ -159,6 +161,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         }
     }
 
+    // 박자 시계 묶음 앞(일정 기준 frame·게임 박자 명령 — 재생 수락·scene 제거보다 먼저).
+    BeginBeats(batch);
     UpdateMixes(now);
     for (ControlCommand& command : batch.commands) {
         switch (command.type) {
@@ -224,12 +228,20 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     UpdateInterior(now);
 
     if (!shuttingDown_) {
+        // 박자 재생·명령 확정(3.52.4절 — voice 배정 앞이라 확정한 재생이 이번 묶음에 voice를
+        // 받는다).
+        beats_.CommitBatch(batch.beatEvents);
         UpdateOcclusion(batch, now);
         UpdateEstimates(batch, now);
         UpdateVirtualization(batch, now);
         UpdateConcurrency(batch, now);
         UpdateWeights(now);
         AssignVoices(batch, now);
+        // 확정 묶음에 voice를 받지 못한 박자 재생은 기한을 버린다(뒤에 voice를 받으면 바로 시작 —
+        // 지난 기한을 늦은 명령으로 보내지 않게).
+        for (Record& record : records_) {
+            record.beatStartFrame = NoBeatStartFrame;
+        }
         // passive 믹스는 배정 뒤에 본다(UE UpdatePassiveSoundMixModifiers — 다음 묶음
         // 반영, 3.43.7절).
         UpdatePassiveMixes(now);
@@ -251,12 +263,12 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         streams_->PumpAll();
     }
 
-    ProcessBeats(batch);
+    EndBeats(batch);
     // 게임 스레드가 원자값 없이 읽도록 사본을 묶음에 싣는다.
     batch.stats = Stats();
 }
 
-void AudioDeviceContext::ProcessBeats(ControlBatch& batch) noexcept {
+engine_audio_detail::BeatFrameContext AudioDeviceContext::BeatFrames() const noexcept {
     // 박자 시계(3.52.2절): mix frame 문맥은 명령을 만들기 직전(지금)에 읽는다.
     engine_audio_detail::BeatFrameContext frames;
     frames.completedMixFrame = mixer_.CompletedMixFrame();
@@ -276,10 +288,139 @@ void AudioDeviceContext::ProcessBeats(ControlBatch& batch) noexcept {
         return scene < self.scenes_.Size() && self.scenes_[scene].epoch == epoch &&
                self.scenes_[scene].paused;
     };
-    frames.sceneContext = this;
-    beats_.Process(Span<const engine_audio_detail::BeatControlCommand>(batch.beatCommands.Data(),
-                                                                       batch.beatCommands.Size()),
-                   frames, batch.beatEvents, batch.beatClocks);
+    frames.sceneContext = const_cast<AudioDeviceContext*>(this);
+    return frames;
+}
+
+void AudioDeviceContext::BeginBeats(ControlBatch& batch) noexcept {
+    beatBatch_ = &batch;
+    engine_audio_detail::BeatPlayHooks hooks;
+    hooks.context = this;
+    hooks.commit = [](void* context, uint32 slot, uint64 frame,
+                      uint64 deadline) noexcept -> engine_audio_detail::BeatPlayDecision {
+        return static_cast<AudioDeviceContext*>(context)->CommitBeatPlay(slot, frame, deadline);
+    };
+    hooks.cancel = [](void* context, uint32 slot) noexcept {
+        static_cast<AudioDeviceContext*>(context)->CancelBeatPlay(slot);
+    };
+    beats_.BeginBatch(Span<const engine_audio_detail::BeatControlCommand>(
+                          batch.beatCommands.Data(), batch.beatCommands.Size()),
+                      BeatFrames(), hooks, batch.beatEvents);
+}
+
+void AudioDeviceContext::EndBeats(ControlBatch& batch) noexcept {
+    beats_.EndBatch(BeatFrames(), batch.beatEvents, batch.beatClocks);
+    beatBatch_ = nullptr;
+}
+
+engine_audio_detail::BeatPlayDecision AudioDeviceContext::CommitBeatPlay(uint32 slot, uint64 frame,
+                                                                         uint64 deadline) noexcept {
+    const bool late = frame > deadline;
+    using engine_audio_detail::BeatPlayDecision;
+    Record& record = records_[slot];
+    if (record.state != RecordState::BeatPending || beatBatch_ == nullptr) {
+        return BeatPlayDecision::Ended;
+    }
+
+    // 일시정지된 scene의 비 UI 재생은 다음 경계로 미룬다(3.52.4절).
+    if (record.paused) {
+        return BeatPlayDecision::ReschedulePaused;
+    }
+
+    if (late && record.beatNotReady != PlayNotReadyPolicy::SkipToNow) {
+        return BeatPlayDecision::RescheduleLate;
+    }
+
+    const SoundPlayable& playable = *record.sound.Get();
+    const engine_audio_detail::SidecarStart start =
+        chunkCache_ == nullptr
+            ? engine_audio_detail::SidecarStart::Ready
+            : engine_audio_detail::SidecarStartState(playable, record.startFrame, *chunkCache_);
+    if (start == engine_audio_detail::SidecarStart::Failed) {
+        // 읽기 실패는 기다려도 오지 않는다: 끝없이 미루지 않고 끝낸다(조용한 대체 금지).
+        record.state = RecordState::Voiceless;
+        ++stats_.failedPlays;
+        EndVoiceless(slot, PlaybackEndReason::Failed, *beatBatch_);
+        return BeatPlayDecision::Ended;
+    }
+
+    if (start == engine_audio_detail::SidecarStart::Pending) {
+        if (record.beatNotReady == PlayNotReadyPolicy::FailIfNotReady) {
+            record.state = RecordState::Voiceless;
+            EndVoiceless(slot, PlaybackEndReason::NotReady, *beatBatch_);
+            return BeatPlayDecision::Ended;
+        }
+
+        if (record.beatNotReady == PlayNotReadyPolicy::StartWhenReady) {
+            return BeatPlayDecision::RescheduleNotReady;
+        }
+
+        // SkipToNow: 기한에 시작하고 밀린 frame을 건너뛴다(3.46.11절 startNow).
+        record.startNow = true;
+    }
+
+    // 늦은 확정(SkipToNow만 여기 온다)은 늦은 만큼 원본 위치를 건너뛰어 박자 위상을
+    // 맞춘다(3.52.2절).
+    if (late) {
+        const uint64 lateMixFrames = frame - deadline;
+        // 확정 때의 실효 pitch만큼 원본이 빠르게 지나간다(pitch 2면 두 배를 건너뛴다).
+        const double pitch = static_cast<double>(EffectivePitch(record, RecordNow(record, frame)));
+        const uint64 skip = static_cast<uint64>(static_cast<double>(lateMixFrames) * pitch *
+                                                playable.SampleRate() / mixer_.Config().sampleRate);
+        uint64 position = uint64{record.startFrame} + skip;
+        if (playable.looping) {
+            const uint64 loopBegin = playable.loopEnd > playable.loopBegin ? playable.loopBegin : 0;
+            const uint64 loopEnd =
+                playable.loopEnd > playable.loopBegin ? playable.loopEnd : playable.FrameCount();
+            if (position >= loopEnd && loopEnd > loopBegin) {
+                position = loopBegin + (position - loopBegin) % (loopEnd - loopBegin);
+            }
+        } else if (position >= playable.FrameCount()) {
+            record.state = RecordState::Voiceless;
+            EndVoiceless(slot, PlaybackEndReason::NaturalEnd, *beatBatch_);
+            return BeatPlayDecision::Ended;
+        }
+
+        record.startFrame = static_cast<uint32>(position);
+        record.voiceStartFrame = record.startFrame;
+        record.cursor = static_cast<double>(position);
+    }
+
+    record.state = RecordState::Voiceless;
+    record.beatCommitted = true;
+    record.beatStartFrame = frame;
+    // 커서는 시작 frame에서 시작한다(확정 전에는 멈춰 있었다).
+    record.cursorMixFrame = frame;
+    record.playbackMixFrame = frame;
+    FinishAccept(slot, *beatBatch_, mixer_.CompletedMixFrame());
+    // 가상으로 시작했으면 기한 frame을 쓰지 않는다(실현 때 바로 시작).
+    if (record.state == RecordState::Virtual) {
+        record.beatStartFrame = NoBeatStartFrame;
+    }
+
+    return record.state == RecordState::Inactive ? BeatPlayDecision::Ended
+                                                 : BeatPlayDecision::Started;
+}
+
+void AudioDeviceContext::CancelBeatPlay(uint32 slot) noexcept {
+    Record& record = records_[slot];
+    if (record.state != RecordState::BeatPending || beatBatch_ == nullptr) {
+        return;
+    }
+
+    record.state = RecordState::Voiceless;
+    EndVoiceless(slot, PlaybackEndReason::Stopped, *beatBatch_);
+}
+
+void AudioDeviceContext::EndWithoutVoice(uint32 slot, PlaybackEndReason reason,
+                                         ControlBatch& batch) noexcept {
+    // 확정 전 박자 재생이면 그 박자 명령을 Canceled로 끝낸다.
+    if (records_[slot].state == RecordState::BeatPending) {
+        beats_.CancelPlay(slot, batch.beatEvents);
+        records_[slot].state = RecordState::Voiceless;
+    }
+
+    EndVoiceless(slot, reason, batch);
 }
 
 void AudioDeviceContext::StopAll(uint32 fadeFrames) noexcept {
@@ -289,7 +430,8 @@ void AudioDeviceContext::StopAll(uint32 fadeFrames) noexcept {
     // 비운다(그룹에서도 뺀다 — voice를 쥔 재생은 terminal에서 뺀다).
     for (uint32 slot = 0; slot < records_.Size(); ++slot) {
         if (records_[slot].state == RecordState::Voiceless ||
-            records_[slot].state == RecordState::Virtual) {
+            records_[slot].state == RecordState::Virtual ||
+            records_[slot].state == RecordState::BeatPending) {
             LeaveConcurrencyGroups(slot, mixer_.CompletedMixFrame());
             records_[slot] = Record{};
         }
@@ -376,6 +518,11 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     AudioControlStats stats = StatsWithoutStreams();
     stats.activeStreams = streams_ != nullptr ? streams_->AcquiredSlots() : 0u;
     stats.activeWideStreams = streams_ != nullptr ? streams_->AcquiredWideSlots() : 0u;
+    stats.beatClocks = beats_.ClockCount();
+    stats.beatCommandsPending = beats_.PendingCount();
+    stats.beatReschedules = beats_.Reschedules();
+    stats.beatEventsDeferred = beats_.DeferredEvents();
+    stats.beatEventsDropped = beats_.DroppedEvents();
     return stats;
 }
 
@@ -389,6 +536,8 @@ AudioControlStats AudioDeviceContext::StatsWithoutStreams() const noexcept {
     for (const Record& record : records_) {
         if (record.state == RecordState::Voiceless) {
             ++stats.voicelessPlaybacks;
+        } else if (record.state == RecordState::BeatPending) {
+            ++stats.beatPendingPlays;
         } else if (record.state == RecordState::Virtual) {
             ++stats.virtualPlaybacks;
         } else if (record.state != RecordState::Inactive) {
@@ -564,6 +713,32 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.concurrencyScale = 1.0f;
     record.stealing = false;
     record.state = RecordState::Voiceless;
+    record.owner = command.owner;
+    record.concurrencyCount = command.concurrencyCount;
+    for (uint32 index = 0; index < command.concurrencyCount; ++index) {
+        record.concurrency[index] = command.concurrency[index];
+    }
+
+    if (command.hasBeat) {
+        // 박자 재생: 남은 수락 판정(가청·가상화·동시 발음)은 확정 때 한다(3.52.4절).
+        record.state = RecordState::BeatPending;
+        record.beatNotReady = command.beatNotReady;
+        if (!beats_.QueuePlay(slot, command.beatClock, command.beatCommand, command.beatBoundary,
+                              batch.beatEvents)) {
+            record.state = RecordState::Voiceless;
+            ++stats_.failedPlays;
+            EndVoiceless(slot, PlaybackEndReason::Failed, batch);
+        }
+
+        return;
+    }
+
+    FinishAccept(slot, batch, now);
+}
+
+void AudioDeviceContext::FinishAccept(uint32 slot, ControlBatch& batch, uint64 now) noexcept {
+    Record& record = records_[slot];
+    const SoundPlayable& playable = *record.sound.Get();
     // 가청 거리 밖의 짧은 one-shot은 만들지 않는다(UE au.SoundDistanceOptimizationLength
     // — 3.41.1절).
     const uint64 shortFrames = static_cast<uint64>(playable.SampleRate()) * ShortSoundSeconds;
@@ -571,12 +746,6 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
         ++stats_.inaudibleEnds;
         EndVoiceless(slot, PlaybackEndReason::Inaudible, batch);
         return;
-    }
-
-    record.owner = command.owner;
-    record.concurrencyCount = command.concurrencyCount;
-    for (uint32 index = 0; index < command.concurrencyCount; ++index) {
-        record.concurrency[index] = command.concurrency[index];
     }
 
     // 가청 거리 밖의 가상화 가능한 loop는 voice 없이 가상으로 시작한다(UE AD 5387–5400 — 동시
@@ -588,7 +757,7 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
 
     // 동시 발음 그룹(3.41.2절): 하나라도 거부하면 시작하지 못한다(Ended(Concurrency)). 가상화
     // 가능한 loop는 거부 대신 가상으로 둔다(UE AD 5412–5432).
-    if (command.concurrencyCount != 0) {
+    if (record.concurrencyCount != 0) {
         const ConcurrencyOutcome outcome = EvaluateConcurrency(slot, batch, now, false);
         if (outcome == ConcurrencyOutcome::Rejected && IsVirtualizable(record)) {
             ++stats_.concurrencyRejects;
@@ -609,9 +778,21 @@ void AudioDeviceContext::ApplyStop(const ControlCommand& command, ControlBatch& 
         return;
     }
 
+    // 박자 재생 준비 실패: 확정 전이면 Ended(Failed)로 끝내고, 이미 확정됐으면 스트림 쪽이 실패를
+    // 낸다(3.52.4절).
+    if (command.beatTicketFailed) {
+        if (record->state == RecordState::BeatPending) {
+            ++stats_.failedPlays;
+            EndWithoutVoice(command.handle.slot, PlaybackEndReason::Failed, batch);
+        }
+
+        return;
+    }
+
     // voice가 없으면 믹서를 부르지 않고 바로 끝낸다(3.41.4절).
-    if (record->state == RecordState::Voiceless || record->state == RecordState::Virtual) {
-        EndVoiceless(command.handle.slot, PlaybackEndReason::Stopped, batch);
+    if (record->state == RecordState::Voiceless || record->state == RecordState::Virtual ||
+        record->state == RecordState::BeatPending) {
+        EndWithoutVoice(command.handle.slot, PlaybackEndReason::Stopped, batch);
         return;
     }
 
@@ -707,8 +888,9 @@ void AudioDeviceContext::ApplyRemoveScene(const ControlCommand& command,
             continue;
         }
 
-        if (record.state == RecordState::Voiceless || record.state == RecordState::Virtual) {
-            EndVoiceless(slot, PlaybackEndReason::SceneRemoved, batch);
+        if (record.state == RecordState::Voiceless || record.state == RecordState::Virtual ||
+            record.state == RecordState::BeatPending) {
+            EndWithoutVoice(slot, PlaybackEndReason::SceneRemoved, batch);
         } else {
             RequestStop(record, SceneRemoveFadeFrames, PlaybackEndReason::SceneRemoved);
         }
@@ -752,8 +934,9 @@ void AudioDeviceContext::ApplyRemoveEmitter(const ControlCommand& command,
             continue;
         }
 
-        if (record.state == RecordState::Voiceless || record.state == RecordState::Virtual) {
-            EndVoiceless(slot, PlaybackEndReason::EmitterRemoved, batch);
+        if (record.state == RecordState::Voiceless || record.state == RecordState::Virtual ||
+            record.state == RecordState::BeatPending) {
+            EndWithoutVoice(slot, PlaybackEndReason::EmitterRemoved, batch);
         } else {
             RequestStop(record, audio::DefaultStopFadeFrames, PlaybackEndReason::EmitterRemoved);
         }
@@ -906,6 +1089,8 @@ void AudioDeviceContext::CollectStarted(ControlBatch& batch) noexcept {
             // voice를 잃었다 되찾는 일은 이벤트를 내지 않는다(Started는 재생마다 한 번).
             if (!record.everStarted) {
                 record.everStarted = true;
+                // 박자 재생이 실제로 시작했다(그 뒤 끝나도 박자 명령은 Started로 나간다).
+                record.beatCommitted = false;
                 Emit(batch, PlaybackHandle{slot, record.generation}, PlaybackEventKind::Started,
                      PlaybackEndReason::None, startMixFrame);
             }
@@ -953,6 +1138,7 @@ void AudioDeviceContext::CollectTerminals(ControlBatch& batch) noexcept {
                 auto status = mixer_.QueryVoice(record.voice);
                 if (!record.everStarted && status &&
                     status.Value().startMixFrame != audio::UnsetMixFrame) {
+                    record.beatCommitted = false;
                     Emit(batch, handle, PlaybackEventKind::Started, PlaybackEndReason::None,
                          status.Value().startMixFrame);
                 }
@@ -984,6 +1170,11 @@ void AudioDeviceContext::CollectTerminals(ControlBatch& batch) noexcept {
             (void)releasing_.TryPushBack(ReleasingVoice{record.voice, record.clip});
             voiceOwners_[terminal.voice.index] = 0;
             LeaveConcurrencyGroups(slot, mixer_.CompletedMixFrame());
+            // 기한 전에 끝난 박자 재생은 박자 명령을 Canceled로 끝낸다.
+            if (record.beatCommitted) {
+                beats_.CancelPlay(slot, batch.beatEvents);
+            }
+
             record = Record{};
         }
 
@@ -1301,6 +1492,13 @@ void AudioDeviceContext::RequestStop(Record& record, uint32 fadeFrames,
 bool AudioDeviceContext::TrySubmitPlay(uint32 slot) noexcept {
     Record& record = records_[slot];
     ROCKS_ASSERT(record.state == RecordState::Deferred);
+    // 링이 차서 미룬 박자 재생의 기한이 이미 지났으면 즉시 시작으로 바꾼다(늦은 명령으로 세지
+    // 않게).
+    if (record.play.mixFrame != audio::ImmediateMixFrame &&
+        record.play.mixFrame < mixer_.CompletedMixFrame()) {
+        record.play.mixFrame = audio::ImmediateMixFrame;
+    }
+
     if (!device_.Submit(record.play)) {
         return false;
     }

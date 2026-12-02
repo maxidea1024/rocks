@@ -35,9 +35,9 @@ struct SplashSettingValues {
     bool gameShowProgressBar = true;
     // 게임 저작권 칸 글자다. 비면 보이지 않는다.
     StringView gameCopyright;
-    // Studio 스플래시 이미지 경로와 저작권 글자다. Studio 칸 표시는 고정이다(설계 6.3절).
-    StringView studioImage;
-    StringView studioCopyright;
+    // Strata 스플래시 이미지 경로와 저작권 글자다. Strata 칸 표시는 고정이다(설계 6.3절).
+    StringView strataImage;
+    StringView strataCopyright;
     // 최소 표시 시간(초, `ui.splash.min_seconds`, 기본 2, 0–10)이다. 0이면 기다리지 않는다
     // (Docs/Design/SplashScreen 9.7절).
     float minimumSeconds = 2.0f;
