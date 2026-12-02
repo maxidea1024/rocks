@@ -170,7 +170,8 @@ ROCKS_AUDIO_API double FramesPerTickOf(const BeatTempo& tempo, uint32 sampleRate
 // transport tick t 뒤의 다음 경계 tick이다(UE FQuartzMetronome::GetFramesUntilBoundary를 tick
 // 영역으로). transportZero(시작 뒤 아직 진행 없음)이고 fireOnClockStart면 t 그대로다. 격자는
 // transport 시작에 맞춘 q 길이의 배수(Beat의 복합 pulse는 bar마다 pulse 순서)이고, t가 격자
-// 위이면 그다음 점이다. multiplier·기준점은 BeatBoundary 주석과 같다. None은 t다.
+// 위이면 그다음 점이다. multiplier·기준점은 BeatBoundary 주석과 같다. None은 t다. t가 박자표
+// 기준점(anchorTicks) 앞이면 기준점을 첫 격자점으로 포함해 센다(기준점은 bar 시작).
 ROCKS_AUDIO_API double NextBoundaryTicks(const BeatSignatureInfo& info,
                                          const BeatBoundary& boundary, double transportTicks,
                                          bool transportZero) noexcept;

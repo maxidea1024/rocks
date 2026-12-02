@@ -217,6 +217,14 @@ TEST(Audio_BeatClock_TransportAndAnchor) {
     transport = BeatTransportAt(three, 56.0);
     CHECK(transport.bars == 3 && transport.beat == 1);
     CHECK(Near(Next(three, BeatQuantization::Bar, 1.0f, BeatReference::BarRelative, 40.0), 56.0));
+    // 기준점 앞(옛 박자표 위치)이면 기준점을 첫 격자점으로 포함해 센다.
+    CHECK(Near(Next(three, BeatQuantization::Bar, 1.0f, BeatReference::BarRelative, 20.0), 32.0));
+    CHECK(Near(Next(three, BeatQuantization::Beat, 3.0f, BeatReference::BarRelative, 20.0), 48.0));
+    CHECK(Near(Next(three, BeatQuantization::Beat, 2.0f, BeatReference::CurrentTimeRelative, 20.0),
+               40.0));
+    // 기준점의 전체 순번은 3(bar 1개 × 3칸)이라 TransportRelative ×4(순번 ≡ 3)는 기준점이다.
+    CHECK(Near(Next(three, BeatQuantization::Beat, 4.0f, BeatReference::TransportRelative, 20.0),
+               32.0));
     CHECK(Near(Next(three, BeatQuantization::Beat, 1.0f, BeatReference::CurrentTimeRelative, 41.0),
                48.0));
 }

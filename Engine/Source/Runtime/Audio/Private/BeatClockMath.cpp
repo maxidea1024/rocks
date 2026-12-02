@@ -247,7 +247,9 @@ double NextBoundaryTicks(const BeatSignatureInfo& info, const BeatBoundary& boun
     const bool pulses = boundary.quantization == BeatQuantization::Beat && info.pulseCount > 0;
     const double length = BeatQuantizationTicks(info, boundary.quantization);
     const double bar = info.barTicks;
-    // 격자는 박자표 기준점에서 센다(그 앞 위치는 기준점으로 본다 — 엔진이 박자표 구간을 고른다).
+    // 격자는 박자표 기준점에서 센다. 기준점 앞이면 기준점을 첫 격자점으로 포함해 센다(기준점은 모든
+    // 길이의 격자점 — 구간 시작 frame의 경계를 건너뛰지 않게, AU10a2 리뷰).
+    const bool beforeAnchor = t < info.anchorTicks - BeatTickEpsilon;
     const double local = t > info.anchorTicks ? t - info.anchorTicks : 0.0;
 
     // 기준점 뒤 첫 격자점과 그 순번(transport 시작부터 — 기준 bar 순번 × bar당 칸 + 기준점 뒤
@@ -256,7 +258,12 @@ double NextBoundaryTicks(const BeatSignatureInfo& info, const BeatBoundary& boun
     uint64 index = 0;
     uint32 pulseIndex = 0;
     const uint64 barIndex = static_cast<uint64>(PlatformMath::Floor(local / bar + BeatTickEpsilon));
-    if (pulses) {
+    if (beforeAnchor) {
+        next = info.anchorTicks;
+        index = pulses ? info.anchorBar * info.pulseCount
+                       : static_cast<uint64>(static_cast<double>(info.anchorBar) * (bar / length) +
+                                             BeatTickEpsilon);
+    } else if (pulses) {
         const double inBar = local - static_cast<double>(barIndex) * bar;
         pulseIndex = NextPulseIndex(info, inBar);
         index = (info.anchorBar + barIndex) * info.pulseCount + pulseIndex;
@@ -294,7 +301,7 @@ double NextBoundaryTicks(const BeatSignatureInfo& info, const BeatBoundary& boun
             // bar 안 multiplier번째(1부터)다. 지났으면 다음 bar의 같은 자리다(UE와 같다).
             const uint64 perBarWhole = static_cast<uint64>(perBar + BeatTickEpsilon);
             uint64 nextInBar = 0;
-            if (boundary.quantization == BeatQuantization::Bar) {
+            if (boundary.quantization == BeatQuantization::Bar || beforeAnchor) {
                 nextInBar = 0;
             } else if (pulses) {
                 nextInBar = pulseIndex == 0 ? perBarWhole : pulseIndex;
