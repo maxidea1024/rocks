@@ -518,6 +518,9 @@ private:
     // 동적 body가 시뮬레이션 역할의 삼각형 메시 원소를 가지면 Warning을 남긴다(7.1.29절 — 메시는
     // 정적·Kinematic용, Jolt 메시끼리 충돌 없음).
     void WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept;
+    // 동적 body가 시뮬레이션하는 원기둥 원소를 가지면 Warning 하나를 남긴다(CylinderShape 4.5절 —
+    // body를 만들 때와 Dynamic으로 바꿀 때만, 크기·weld·형상 교체는 다시 알리지 않는다).
+    void WarnSimulatedCylinder(const BodySlot& slot) const noexcept;
 
     // Dynamic body에 운동 규칙 원소가 있으면(ComplexAsSimple 메시) Warning을 남긴다 — 단순 형상이
     // 삼각형 메시 대신 시뮬레이션하거나, 단순 형상이 없으면 시뮬레이션 충돌이 없다(UE PIE 경고

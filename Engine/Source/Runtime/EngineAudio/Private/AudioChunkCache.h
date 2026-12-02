@@ -70,6 +70,9 @@ public:
     // 3.46.11절). 그 순간의 값이다(곧 내보내질 수 있다).
     bool IsReady(const SoundStreamData& data, uint32 index) const noexcept;
 
+    // pin 없이 index 청크의 항목이 읽기 실패(Failed)인지다(박자 재생 확정 — 3.52.4절).
+    bool IsFailed(const SoundStreamData& data, uint32 index) const noexcept;
+
     // 미리 읽기다. pin이 참이면 미리 읽기 pin 하나를 쥐고 true를 돌려준다(그 뒤 ConvertPrefetch나
     // ReleasePrefetch로 놓는다). 거부(상한)·실패·Shutdown 뒤는 false다(pin 없음).
     bool Prefetch(const SharedPtr<const SoundStreamData>& data, uint32 index, bool pin) noexcept;

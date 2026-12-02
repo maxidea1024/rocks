@@ -53,6 +53,7 @@ void AudioDeviceContext::Virtualize(uint32 slot, ControlBatch& batch, uint64 now
     case RecordState::Voiceless:
     case RecordState::Virtual:
     case RecordState::Inactive:
+    case RecordState::BeatPending:
         break;
     }
 

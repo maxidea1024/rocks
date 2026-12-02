@@ -29,6 +29,7 @@
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Body/AllowedDOFs.h>
@@ -347,8 +348,9 @@ MakeJoltShape(Span<const BodyShapeElement> geometry, BodyMotion motion, Span<con
 // (PhysicsModule 7.1.8절 — 질의마다 힙에 할당하지 않는다, Jolt SetEmbedded). UE FCollisionShape
 // 그대로다: 상자는 convex radius 0(정확한 상자), 구는 반경, 캡슐은 원통 반길이 max(반높이 − 반경,
 // KindaSmallNumber)(UE GetCapsuleAxisHalfLength). 상자 반폭·반경은 KindaSmallNumber 이상으로
-// 올린다. 형상은 body 호출 동안만 산다. 오류(body를 부르지 않는다): Line·비유한
-// 값(InvalidArgument), Cylinder(CY2 전 — Unsupported).
+// 올린다. 원기둥(Rocks 추가 — CylinderShape 4.5절 CY2)은 convex radius 0(정확한 원기둥)이고 반경·
+// 반높이를 KindaSmallNumber 이상으로 올린다. 형상은 body 호출 동안만 산다. 오류(body를 부르지
+// 않는다): Line·비유한 값(InvalidArgument).
 template <class Body>
 Result<bool> WithJoltQueryShape(const CollisionShape& shape, Body&& body) noexcept {
     const bool finite = math::IsFinite(shape.halfExtent.x) && math::IsFinite(shape.halfExtent.y) &&
@@ -385,8 +387,13 @@ Result<bool> WithJoltQueryShape(const CollisionShape& shape, Body&& body) noexce
         return body(static_cast<const JPH::Shape&>(capsule));
     }
 
-    case CollisionShapeKind::Cylinder:
-        return Result<bool>::Failure(ErrorCode::Unsupported);
+    case CollisionShapeKind::Cylinder: {
+        // 질의 원기둥은 모서리를 둥글리지 않는다(convex radius 0). 축: Rocks +Z → Jolt +Y(A).
+        JPH::CylinderShape cylinder(ToJoltLength(math::Max(shape.halfHeight, tiny)),
+                                    ToJoltLength(math::Max(shape.radius, tiny)), 0.0f);
+        cylinder.SetEmbedded();
+        return body(static_cast<const JPH::Shape&>(cylinder));
+    }
 
     case CollisionShapeKind::Line:
         break;

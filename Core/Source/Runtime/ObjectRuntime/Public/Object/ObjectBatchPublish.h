@@ -212,6 +212,13 @@ private:
         Registry().PublishBatchValue(location, bytes, element);
     }
 
+    // 객체 밖 필드 값 하나(host 저장소 — 위치 검사 없음)를 게시함을 기록한다(End가 변경 표지를
+    // 올린다 — Docs/Design/ExternalFieldStorage.ko.md XF-D13). host 확정은 호출자
+    // (PreparedAttach::Publish)가 한다.
+    void PublishExternal() noexcept {
+        Registry().PublishBatchExternal();
+    }
+
     ObjectBatchPublish(ObjectRegistry* registry, ObjectHandle owner) noexcept
         : registry_(registry), owner_(owner) {
     }

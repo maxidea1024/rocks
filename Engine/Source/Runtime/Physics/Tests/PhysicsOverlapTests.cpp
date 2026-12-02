@@ -150,7 +150,8 @@ TEST(PhysicsOverlap_ObjectTypes) {
 }
 
 // 회전: yaw 45° 상자만 꼭짓점이 옆 상자에 닿는다. 맞닿기만 한 형상(깊이 0)도 겹침이다.
-// Line·Cylinder·0 quaternion·장면 없는 World는 겹침이 없다.
+// Line·0 quaternion·장면 없는 World는 겹침이 없다. Cylinder 질의(CY2)는 옆 상자 앞면에 걸치면
+// 겹친다.
 TEST(PhysicsOverlap_RotationAndDegenerateInputs) {
     constexpr double TargetFace = BoxHalf * TargetFaceScale;
     BodyWorldFixture fixture;
@@ -167,7 +168,9 @@ TEST(PhysicsOverlap_RotationAndDegenerateInputs) {
 
     CHECK(!OverlapAny(world, Vec3d(TargetFace + BoxHalf, 0.0, 0.0), Quatd(), CollisionShape(),
                       Visibility, {}));
-    CHECK(!OverlapAny(world, Vec3d::Zero(), yaw, CollisionShape::Cylinder(ProbeRadius, ProbeRadius),
+    const CollisionShape cylinder = CollisionShape::Cylinder(ProbeRadius, ProbeRadius);
+    CHECK(OverlapAny(world, Vec3d(TargetFace, 0.0, 0.0), yaw, cylinder, Visibility, {}));
+    CHECK(!OverlapAny(world, Vec3d(TargetFace - 2.0 * ProbeRadius, 0.0, 0.0), Quatd(), cylinder,
                       Visibility, {}));
     CHECK(!OverlapAny(world, Vec3d::Zero(), Quatd(0.0, 0.0, 0.0, 0.0), cube, Visibility, {}));
 

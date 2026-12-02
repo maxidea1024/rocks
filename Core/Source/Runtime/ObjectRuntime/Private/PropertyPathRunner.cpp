@@ -142,6 +142,31 @@ Result<void> PathRunner::RunTopRead(PathCursor& cursor) noexcept {
     return cursor.PublishRead(candidate);
 }
 
+Result<void> PathRunner::RunTopStagedExternal(PathCursor& cursor) noexcept {
+    cursor.current_ = 0;
+    const RuntimeFieldOps& ops = *cursor.topOps_;
+    FieldValue captured(cursor.output_ ? cursor.output_->GetAllocator()
+                                       : cursor.registry_.ObjectAllocator());
+    if (cursor.output_) {
+        if (auto read = ops.ReadStaged(*cursor.construction_, cursor.owner_, captured); !read) {
+            return cursor.Fail(read.Error());
+        }
+    }
+
+    if (cursor.operation_ == PathOperation::Write) {
+        if (auto written = ops.WriteStaged(*cursor.construction_, cursor.owner_, *cursor.input_);
+            !written) {
+            return cursor.Fail(written.Error(),
+                               WriteReason(written.Error(), cursor.frames_[0].effectiveFlags));
+        }
+
+        cursor.PublishOutput(captured);
+        return Result<void>::Success();
+    }
+
+    return cursor.PublishRead(captured);
+}
+
 Result<void> PathRunner::RunTopWrite(PathCursor& cursor) noexcept {
     cursor.current_ = 0;
     FieldValue captured(cursor.output_ ? cursor.output_->GetAllocator()
@@ -333,7 +358,7 @@ Result<void> PathRunner::ResolveInstancedStep(PathCursor& cursor, PropertyPath p
 
 Result<void> PathRunner::Run(PathCursor& cursor, PropertyPath path) noexcept {
     Result<void> result = RunSteps(cursor, path);
-    if (!result || !cursor.getter_) {
+    if (!result || (!cursor.getter_ && !cursor.externalRead_)) {
         return result;
     }
 
@@ -614,6 +639,20 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
                     }
                 }
 
+                // 객체 밖 최상위 필드 아래도 상자 위에서 해석한다(XF-D7 — 게시·staged).
+                if ((cursor.root_ == PathTarget::Kind::Object ||
+                     cursor.root_ == PathTarget::Kind::Staged) &&
+                    !cursor.reference_ && !cursor.stage_ && !cursor.elements_ &&
+                    ReadsThroughGetter(operation, steps.Size())) {
+                    const RuntimeFieldOps* top =
+                        cursor.ownerType_.FieldOps(cursor.frames_[0].schemaIndex);
+                    if (top && top->external) {
+                        cursor.current_ = 0;
+                        cursor.externalRead_ = true;
+                        return Result<void>::Success();
+                    }
+                }
+
                 if (auto resolved = ResolveInstancedStep(cursor, path, index); !resolved) {
                     return resolved;
                 }
@@ -798,7 +837,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
                                         ? ops->read != nullptr || ops->getter != nullptr
                                         : ops->write && (!cursor.output_ || ops->read != nullptr ||
                                                          ops->getter != nullptr))
-                                 : ops->path != nullptr);
+                                 : ops->path != nullptr || ops->external != nullptr);
             if (!available) {
                 return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
             }
@@ -819,6 +858,25 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         !cursor.elements_ && ReadsThroughGetter(operation, steps.Size())) {
         cursor.current_ = 0;
         cursor.getter_ = cursor.topOps_->getter;
+        return Result<void>::Success();
+    }
+
+    // 객체 밖 최상위 필드(Docs/Design/ExternalFieldStorage.ko.md XF-D7): staged 객체의 최상위 단일
+    // 값 읽기·쓰기는 등록된 dispatcher(readStaged·writeStaged)로 하고, 그 밖의 읽기는 최상위 값을
+    // host load로 상자에 받아 같은 연산을 상자에 한다(getter 경유와 같은 흐름 — 게시·staged).
+    const bool externalTop =
+        (cursor.root_ == PathTarget::Kind::Object || cursor.root_ == PathTarget::Kind::Staged) &&
+        cursor.topOps_ && cursor.topOps_->external != nullptr && !cursor.reference_ &&
+        !cursor.stage_ && !cursor.elements_;
+    if (externalTop && cursor.root_ == PathTarget::Kind::Staged && steps.Size() == 1 &&
+        !FieldIsAggregate(*end.field) &&
+        (operation == PathOperation::Read || operation == PathOperation::Write)) {
+        return RunTopStagedExternal(cursor);
+    }
+
+    if (externalTop && ReadsThroughGetter(operation, steps.Size())) {
+        cursor.current_ = 0;
+        cursor.externalRead_ = true;
         return Result<void>::Success();
     }
 
@@ -1023,6 +1081,12 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             hook = 0;
         }
 
+        // 객체 밖 최상위 필드(XF-D7)의 변경도 최상위 값을 host load로 분리한 상자에서 연산해 host
+        // 준비·확정으로 넣는다(게시·staged — 상자 경로가 분리·붙이기를 한다).
+        if (cursor.topOps_ && cursor.topOps_->external) {
+            hook = 0;
+        }
+
         if (hook == IndexNone) {
             // Registry 컨테이너(StructRefArray — 참조 struct 원소)는 상자로 분리할 수 없으므로 원소
             // 기본값은 제자리로 만든다(그 원소의 hook 멤버는 대입 묶음의 추가 원소 검증과 뒤 쓰기가
@@ -1109,6 +1173,16 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         const RuntimeStructFieldOps& member =
             cursor.rootView_.FieldOps(cursor.frames_[0].schemaIndex);
         result = member.path(member, cursor, cursor.rootValue_);
+    } else if (cursor.topOps_->external != nullptr) {
+        // 객체 밖 최상위 필드는 경로 thunk가 없다 — 여기에 오는 것은 최상위 하나의 Detach·Attach다
+        // (읽기·변경은 위에서 상자 경유로 돌렸다).
+        if (steps.Size() != 1 ||
+            (operation != PathOperation::Detach && operation != PathOperation::Attach)) {
+            return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
+        }
+
+        result =
+            operation == PathOperation::Detach ? cursor.DetachExternal() : cursor.AttachExternal();
     } else {
         result = cursor.topOps_->path(*cursor.topOps_, cursor);
     }

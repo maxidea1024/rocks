@@ -30,8 +30,8 @@ Result<uint32> EncodeBox(const RuntimeExternalFieldOps&, const void*, ArchiveWri
     return Result<uint32>::Failure(ErrorCode::Unsupported);
 }
 
-Result<void> DecodeBox(const RuntimeExternalFieldOps&, void*, const FieldView&,
-                       FieldDecodeContext&) noexcept {
+Result<void> DecodeBox(const RuntimeExternalFieldOps&, ConstructionContext*, ObjectHandle, void*,
+                       const FieldView&, FieldDecodeContext&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 

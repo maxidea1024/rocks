@@ -96,8 +96,8 @@ Result<uint32> EncodeCount(const RuntimeExternalFieldOps&, const void*, ArchiveW
     return Result<uint32>::Failure(ErrorCode::Unsupported);
 }
 
-Result<void> DecodeCount(const RuntimeExternalFieldOps&, void*, const FieldView&,
-                         FieldDecodeContext&) noexcept {
+Result<void> DecodeCount(const RuntimeExternalFieldOps&, ConstructionContext*, ObjectHandle, void*,
+                         const FieldView&, FieldDecodeContext&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 

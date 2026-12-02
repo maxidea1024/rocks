@@ -86,6 +86,7 @@ struct CookScene {
 
     ~CookScene() noexcept {
         package.Reset();
+        otherPackage.Reset();
         editor.Reset();
         cooked.Reset();
         CHECK(registration.Unregister());
@@ -155,6 +156,105 @@ struct CookScene {
         });
     }
 
+    // complex 충돌 메시 시험의 다른 에디터 패키지 메시다(PhysicsModule 7.1.30절 PH6e5a): 사각형
+    // 원본 LOD scales.Size()개, LOD i의 buildScale은 scales[i](균일)다.
+    bool MakeOther(uint64 id, Span<const double> scales) noexcept {
+        otherPackage.Reset();
+        otherAsset = MeshId(id);
+        auto made = NewPackage(*editor, EditorAccess(), otherAsset, PackageKind::Editor);
+        if (!made) {
+            return false;
+        }
+
+        otherPackage = Move(made.Value());
+        auto created = editor->NewObject<StaticMesh>(EditorAccess(), TypeIdOf<StaticMesh>(),
+                                                     otherPackage.Handle(), "");
+        if (!created) {
+            return false;
+        }
+
+        otherMesh = created.Value().Handle();
+        MeshSource quad(allocator);
+        if (!mesh_source_test::BuildQuad(quad)) {
+            return false;
+        }
+
+        return EditOther([&](StaticMesh& value) noexcept {
+            if (!editor->AddElement(EditorAccess(), otherMesh, value.materialSlots)) {
+                return false;
+            }
+
+            for (const double scale : scales) {
+                StaticMeshSourceLod lod(allocator);
+                lod.hasSource = true;
+                lod.build.buildScale = Vec3d(scale, scale, scale);
+                if (!quad.Store(otherBulk, names, lod.source) ||
+                    !value.sourceLods.TryPushBack(Move(lod))) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+    }
+
+    // 같은 패키지의 다른 StaticMesh(대표 메시의 하위 객체 Collision — 패키지당 대표 에셋 하나)다:
+    // 사각형 원본 LOD 하나, buildScale scale(균일).
+    ObjectHandle MakeSibling(double scale) noexcept {
+        auto created = editor->NewObject<StaticMesh>(EditorAccess(), TypeIdOf<StaticMesh>(), mesh,
+                                                     "Collision");
+        MeshSource quad(allocator);
+        if (!created || !mesh_source_test::BuildQuad(quad)) {
+            return ObjectHandle{};
+        }
+
+        const ObjectHandle sibling = created.Value().Handle();
+        auto borrowed = editor->ResolveForWrite<StaticMesh>(EditorAccess(), sibling);
+        if (!borrowed) {
+            return ObjectHandle{};
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value || !editor->AddElement(EditorAccess(), sibling, value.Value()->materialSlots)) {
+            return ObjectHandle{};
+        }
+
+        StaticMeshSourceLod lod(allocator);
+        lod.hasSource = true;
+        lod.build.buildScale = Vec3d(scale, scale, scale);
+        if (!quad.Store(sourceBulk, names, lod.source) ||
+            !value.Value()->sourceLods.TryPushBack(Move(lod))) {
+            return ObjectHandle{};
+        }
+
+        return sibling;
+    }
+
+    template <class Fn>
+    bool EditOther(Fn&& fn) noexcept {
+        auto borrowed = editor->ResolveForWrite<StaticMesh>(EditorAccess(), otherMesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value && fn(*value.Value());
+    }
+
+    // 메시의 complexCollisionMesh를 target으로 둔다.
+    bool SetComplex(ObjectHandle target) noexcept {
+        auto borrowed = editor->ResolveForWrite<StaticMesh>(EditorAccess(), mesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value &&
+               editor
+                   ->SetReference(EditorAccess(), mesh, value.Value()->complexCollisionMesh, target)
+                   .IsOk();
+    }
+
     template <class Fn>
     bool Edit(Fn&& fn) noexcept {
         auto borrowed = editor->ResolveForWrite<StaticMesh>(EditorAccess(), mesh);
@@ -178,7 +278,8 @@ struct CookScene {
     }
 
     Result<void> Cook(const StaticMeshCookProcessor& processor, CookOut& out,
-                      NuggetCache* nuggets = nullptr, bool verify = false) noexcept {
+                      NuggetCache* nuggets = nullptr, bool verify = false,
+                      CookDependencyOpener* dependencies = nullptr) noexcept {
         entry.id = asset;
         CookContext context;
         context.allocator = &allocator;
@@ -194,6 +295,7 @@ struct CookScene {
         context.sink = &out.sink;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
+        context.dependencies = dependencies;
         return processor.Cook(context);
     }
 
@@ -263,6 +365,10 @@ struct CookScene {
     ObjectHandle mesh{};
     AssetId asset{};
     MemoryBulkSource sourceBulk;
+    RootRef<Package> otherPackage;
+    ObjectHandle otherMesh{};
+    AssetId otherAsset{};
+    MemoryBulkSource otherBulk{allocator};
     TargetProfile profile;
     AssetIndexEntry entry;
     bool ready = false;
@@ -578,11 +684,11 @@ TEST(StaticMeshCook_Nuggets) {
 }
 
 // 너겟 머리 물리 꼬리 시험 값이다: convex 둘(byte 수 HeaderConvexBytes·0)과 삼각형
-// HeaderTriangleBytes. 꼬리는 convex 수 u32 + convex마다 u64 + 삼각형 u64이고, convex 수 칸의
-// 최상위 byte 자리가 HeaderConvexCountHighByte다.
+// HeaderTriangleBytes. 꼬리는 convex 수 u32 + convex마다 u64 + 삼각형 u64 + 삼각형 기대 u8이고,
+// convex 수 칸의 최상위 byte 자리가 HeaderConvexCountHighByte다.
 constexpr uint64 HeaderConvexBytes = 16;
 constexpr uint64 HeaderTriangleBytes = 32;
-constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8;
+constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8 + 1;
 constexpr usize HeaderConvexCountHighByte = 3;
 
 // 너겟 머리 왕복과 손상(버전·LOD 수·남는 byte·flag 값·물리 꼬리).
@@ -607,6 +713,7 @@ TEST(StaticMeshCook_NuggetHeader) {
     REQUIRE(physics.convexBytes.TryPushBack(HeaderConvexBytes));
     REQUIRE(physics.convexBytes.TryPushBack(0));
     physics.triangleBytes = HeaderTriangleBytes;
+    physics.trianglesExpected = true;
     Array<uint8> header(allocator);
     REQUIRE(
         WriteStaticMeshNuggetHeader(data, Span<const MeshCookWarning>(warnings), physics, header));
@@ -617,7 +724,7 @@ TEST(StaticMeshCook_NuggetHeader) {
     REQUIRE(read.lods.Size() == 1 && readWarnings.Size() == 1);
     REQUIRE(readPhysics.convexBytes.Size() == 2);
     CHECK(readPhysics.convexBytes[0] == HeaderConvexBytes && readPhysics.convexBytes[1] == 0 &&
-          readPhysics.triangleBytes == HeaderTriangleBytes);
+          readPhysics.triangleBytes == HeaderTriangleBytes && readPhysics.trianglesExpected);
     CHECK(readWarnings[0].code == AssetDiagnosticCode::MaterialSlotFallback);
     CHECK(read.box.min.z == -3.0 && read.sphereRadius == 4.0 && read.lods[0].vertexCount == 4 &&
           read.lods[0].data.rawBytes == 128 && read.lods[0].texCoords.Size() == 1 &&
@@ -643,6 +750,7 @@ TEST(StaticMeshCook_NuggetHeader) {
     CHECK(rejects([](Array<uint8>& b) noexcept {
         b[b.Size() - HeaderPhysicsTailBytes + HeaderConvexCountHighByte] = 0xff;
     }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - 1] = 2; }));
 }
 
 // 자동 화면 크기(UE 식 — 2.0, 0.75^i)와 색·장치 판정, 처리기 등록.
@@ -968,6 +1076,206 @@ TEST(StaticMeshCook_PhysicsSkipsAndTransformWarning) {
     auto bytes = package->BulkBytes(cooked.convexes[0]);
     REQUIRE(bytes);
     CHECK(SameBytes(bytes.Value(), expected.bytes.View()));
+}
+
+namespace {
+
+// 시험 장면의 다른 패키지를 여는 의존 opener다(쿠킹 실행기의 EditorDependencyOpener 자리 — 패키지는
+// 이미 Registry에 있고 Open은 그 handle을 준다, bulk 원본은 Open 뒤에만 준다).
+class SceneDependencies final : public CookDependencyOpener {
+public:
+    explicit SceneDependencies(CookScene& scene) noexcept : scene_(scene) {
+    }
+
+    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
+        (void)failure;
+        if (id != scene_.otherAsset) {
+            return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+        }
+
+        ++opens;
+        return Result<ObjectHandle>::Success(scene_.otherPackage.Handle());
+    }
+
+    PackageBulkSource* BulkSource(AssetId id) noexcept override {
+        return opens != 0 && id == scene_.otherAsset ? &scene_.otherBulk : nullptr;
+    }
+
+    uint32 opens = 0;
+
+private:
+    CookScene& scene_;
+};
+
+// 쿠킹 패키지의 삼각형 쿠킹 byte다(없으면 빈 배열).
+Array<uint8> CookedTriangleBytes(CookScene& scene, Span<const uint8> package) noexcept {
+    Array<uint8> bytes(scene.allocator);
+    Loaded loaded;
+    if (!scene.Load(package, loaded)) {
+        return bytes;
+    }
+
+    const StaticMesh* mesh = scene.LoadedMesh(loaded);
+    const Package* owner = scene.LoadedPackage(loaded);
+    if (mesh == nullptr || owner == nullptr || mesh->cookedCollision.triangles.IsEmpty()) {
+        return bytes;
+    }
+
+    auto read = owner->BulkBytes(mesh->cookedCollision.triangles);
+    if (read) {
+        (void)bytes.TryAppend(read.Value());
+    }
+
+    return bytes;
+}
+
+// 이 메시 쿠킹 LOD 0의 삼각형을 scale배 한 Physics 쿠킹 byte다(대상 메시 = 같은 사각형의 buildScale
+// 배 — 2의 거듭제곱 scale이라 float 곱이 정확하다).
+Array<uint8> ScaledTriangleBytes(CookScene& scene, Span<const uint8> package,
+                                 double scale) noexcept {
+    Array<uint8> bytes(scene.allocator);
+    Loaded loaded;
+    if (!scene.Load(package, loaded)) {
+        return bytes;
+    }
+
+    const StaticMesh* mesh = scene.LoadedMesh(loaded);
+    const Package* owner = scene.LoadedPackage(loaded);
+    if (mesh == nullptr || owner == nullptr || mesh->renderData.lods.IsEmpty()) {
+        return bytes;
+    }
+
+    const StaticMeshRenderLod& lod = mesh->renderData.lods[0];
+    auto data = owner->BulkBytes(lod.data);
+    Array<Vec3d> vertices(scene.allocator);
+    Array<uint32> indices(scene.allocator);
+    if (!data || !ExtractStaticMeshCollisionTriangles(lod, data.Value(), vertices, indices)) {
+        return bytes;
+    }
+
+    for (Vec3d& vertex : vertices) {
+        vertex = vertex * scale;
+    }
+
+    const PhysicsSettings settings;
+    CookedShape shape(scene.allocator);
+    if (CookTriangleMeshShape(vertices.View(), indices.View(), settings, shape)) {
+        bytes = Move(shape.bytes);
+    }
+
+    return bytes;
+}
+
+constexpr double ComplexLod0Scale = 2.0;
+constexpr double ComplexLod1Scale = 4.0;
+
+} // namespace
+
+// PhysicsModule 7.1.30절 PH6e5a(UE ComplexCollisionMesh): 다른 패키지 메시를 가리키면 쿠킹 삼각형은
+// 그 메시 충돌 LOD의 삼각형이다(buildScale 2 — 이 메시 LOD가 아니다). 대상의 lodForCollision을
+// 따른다(LOD 1 — scale 4). 대상 빌드 설정·lodForCollision을 바꾸면 지역 키가 바뀌고, 적중은 대상을
+// 다시 빌드하지 않으며 verify가 통과한다. dependencies가 없으면 MissingDependency(related = 대상
+// 패키지), complex 삼각형을 쓰지 않는 메시는 대상을 풀지 않는다. 같은 패키지의 다른 메시는 이
+// 패키지 bulk로 읽고, 자기 참조는 이 메시 LOD다.
+TEST(StaticMeshCook_ComplexCollisionMesh) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    StaticMeshCookProcessor processor;
+    const double scales[] = {ComplexLod0Scale, ComplexLod1Scale};
+    REQUIRE(scene.MakeOther(21, Span<const double>(scales, 2)));
+    REQUIRE(scene.Make(20, 1));
+    CookOut own(scene.allocator);
+    REQUIRE(scene.Cook(processor, own));
+    const Array<uint8> ownTriangles = CookedTriangleBytes(scene, own.sink.Bytes());
+    REQUIRE(!ownTriangles.IsEmpty());
+
+    REQUIRE(scene.SetComplex(scene.otherMesh));
+    CookOut missing(scene.allocator);
+    CHECK(!scene.Cook(processor, missing));
+    CHECK(missing.failure.code == AssetDiagnosticCode::MissingDependency &&
+          missing.failure.related == scene.otherAsset);
+
+    SceneDependencies dependencies(scene);
+    CookOut complex(scene.allocator);
+    REQUIRE(scene.Cook(processor, complex, nullptr, false, &dependencies));
+    CHECK(dependencies.opens == 1);
+    const Array<uint8> complexTriangles = CookedTriangleBytes(scene, complex.sink.Bytes());
+    const Array<uint8> expected0 = ScaledTriangleBytes(scene, own.sink.Bytes(), ComplexLod0Scale);
+    REQUIRE(!complexTriangles.IsEmpty() && !expected0.IsEmpty());
+    CHECK(SameBytes(complexTriangles.View(), expected0.View()));
+    CHECK(!SameBytes(complexTriangles.View(), ownTriangles.View()));
+    CHECK(scene.EditorUntouched());
+
+    // 대상 lodForCollision 1(scale 4).
+    REQUIRE(scene.EditOther([](StaticMesh& value) noexcept {
+        value.lodForCollision = 1;
+        return true;
+    }));
+    CookOut second(scene.allocator);
+    REQUIRE(scene.Cook(processor, second, nullptr, false, &dependencies));
+    const Array<uint8> expected1 = ScaledTriangleBytes(scene, own.sink.Bytes(), ComplexLod1Scale);
+    CHECK(SameBytes(CookedTriangleBytes(scene, second.sink.Bytes()).View(), expected1.View()));
+
+    // 지역 키: 대상 빌드 설정이 키를 바꾼다.
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-complex");
+    REQUIRE(nuggets.ready);
+    CookOut keyed(scene.allocator);
+    REQUIRE(scene.Cook(processor, keyed, nuggets.cache.Get(), false, &dependencies));
+    const ContentHash before = processor.LastNuggetKey();
+    REQUIRE(scene.EditOther([](StaticMesh& value) noexcept {
+        value.sourceLods[1].build.useFullPrecisionUVs = true;
+        return true;
+    }));
+    CookOut rekeyed(scene.allocator);
+    REQUIRE(scene.Cook(processor, rekeyed, nuggets.cache.Get(), false, &dependencies));
+    const ContentHash settingKey = processor.LastNuggetKey();
+    CHECK(settingKey != before);
+    // 적중: 대상도 다시 빌드하지 않고 같은 패키지다. verify도 통과한다.
+    const uint64 builds = processor.Builds();
+    CookOut hit(scene.allocator);
+    REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get(), false, &dependencies));
+    CHECK(processor.Builds() == builds);
+    CHECK(SameBytes(hit.sink.Bytes(), rekeyed.sink.Bytes()));
+    CookOut verified(scene.allocator);
+    REQUIRE(scene.Cook(processor, verified, nuggets.cache.Get(), true, &dependencies));
+    // 대상 lodForCollision도 키를 바꾼다.
+    REQUIRE(scene.EditOther([](StaticMesh& value) noexcept {
+        value.lodForCollision = 0;
+        return true;
+    }));
+    CookOut lodKeyed(scene.allocator);
+    REQUIRE(scene.Cook(processor, lodKeyed, nuggets.cache.Get(), false, &dependencies));
+    CHECK(processor.LastNuggetKey() != settingKey);
+
+    // complex 삼각형을 쓰지 않는 메시(SimpleAsComplex + 상자)는 대상을 풀지 않는다 — 의존 없이
+    // 성공하고 삼각형 ref가 없다.
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.complexity = CollisionComplexity::SimpleAsComplex;
+        CollisionBox box;
+        box.size = Vec3d(1.0, 1.0, 1.0);
+        return value.simpleCollision.boxes.TryPushBack(box).IsOk();
+    }));
+    CookOut simple(scene.allocator);
+    REQUIRE(scene.Cook(processor, simple));
+    CHECK(CookedTriangleBytes(scene, simple.sink.Bytes()).IsEmpty());
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.complexity = CollisionComplexity::Default;
+        value.simpleCollision.boxes.Clear();
+        return true;
+    }));
+
+    // 같은 패키지의 다른 메시는 이 패키지 bulk로 읽는다(의존 없이 — buildScale 2).
+    const ObjectHandle sibling = scene.MakeSibling(ComplexLod0Scale);
+    REQUIRE(!sibling.IsNull() && scene.SetComplex(sibling));
+    CookOut sameFile(scene.allocator);
+    REQUIRE(scene.Cook(processor, sameFile));
+    CHECK(SameBytes(CookedTriangleBytes(scene, sameFile.sink.Bytes()).View(), expected0.View()));
+
+    // 자기 참조는 이 메시 LOD다(의존 없이).
+    REQUIRE(scene.SetComplex(scene.mesh));
+    CookOut self(scene.allocator);
+    REQUIRE(scene.Cook(processor, self));
+    CHECK(SameBytes(CookedTriangleBytes(scene, self.sink.Bytes()).View(), ownTriangles.View()));
 }
 
 } // namespace static_mesh_cook_tests_file
