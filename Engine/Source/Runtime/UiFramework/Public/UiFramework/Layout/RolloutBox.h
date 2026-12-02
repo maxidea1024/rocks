@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Layout/RolloutEasing.h>
 
@@ -35,6 +36,9 @@ public:
     // 바로 끝값이다. target은 0..1로 자른다.
     void AnimateTo(float target, double seconds, RolloutEasing easing) noexcept;
     bool IsAnimating() const noexcept;
+    // AnimateTo가 끝값에 닿으면 부른다(애니메이션 없이 바로 끝나도 — 접힘 뒤 자식 접기 등).
+    // SetScale은 부르지 않는다.
+    void SetOnFinished(Delegate<void()>&& callback) noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
@@ -49,6 +53,7 @@ private:
     double duration_ = 0;
     double elapsed_ = 0;
     RolloutEasing easing_ = RolloutEasing::Linear;
+    Delegate<void()> onFinished_;
     SharedPtr<UiTimer> timer_;
 };
 

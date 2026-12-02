@@ -97,29 +97,20 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
         arrow = made.Value();
     }
 
-    // 글자 앞 간격은 아이콘이 있을 때만 3이다(UE IconTextPadding).
-    StackSlot textSlot = Auto;
-    textSlot.before = icon && !args.text.IsEmpty() ? ActionButtonIconLabelSpacing : 0.0f;
-    StackPanel::SlotArgs slots[3] = {
-        {.align = StackAlignment::Center, .content = lead},
-        {.size = textSlot, .align = StackAlignment::Center, .content = label.Value()},
-        {.align = StackAlignment::Center, .content = arrow}};
-    const usize slotCount = arrow ? 3u : 2u;
+    // 아이콘·글자 사이 3 px 빈칸이다(UE IconTextPadding — 아이콘과 글자가 둘 다 있을 때만 보인다).
+    auto gap = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
+    if (!gap || !gap.Value()->SetWidthOverride(ActionButtonIconLabelSpacing) ||
+        !gap.Value()->SetHeightOverride(0)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    StackPanel::SlotArgs slots[4] = {{.align = StackAlignment::Center, .content = lead},
+                                     {.align = StackAlignment::Center, .content = gap.Value()},
+                                     {.align = StackAlignment::Center, .content = label.Value()},
+                                     {.align = StackAlignment::Center, .content = arrow}};
+    const usize slotCount = arrow ? 4u : 3u;
     auto built =
         row.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, slotCount)});
-    if (built) {
-        // Simple은 글자가 없으면 아이콘 전용 스타일이다(UE SSimpleButton 34행).
-        const bool iconOnlySimple = args.kind == ActionButtonKind::Simple && args.text.IsEmpty();
-        const ButtonStyle& button = iconOnlySimple ? SimpleButtonStyle()
-                                    : icon         ? style.iconButton
-                                                   : style.button;
-        built = SetStyle(button);
-    }
-
-    if (built) {
-        built = SetContentPadding(style.contentPadding);
-    }
-
     if (built) {
         SetContentAlignment(style.horizontalAlignment, StackAlignment::Center);
         built = Construct({.content = row.Value(), .makeMenu = Move(args.makeMenu)});
@@ -131,9 +122,44 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
 
     label_ = label.Value();
     icon_ = iconFrame;
+    gap_ = gap.Value();
     onClicked_ = Move(args.onClicked);
     kind_ = args.kind;
-    return Result<void>::Success();
+    return ApplyLook();
+}
+
+Result<void> ActionButton::ApplyLook() noexcept {
+    const ActionButtonStyle& style = DefaultActionButtonStyle(kind_);
+    const bool text = !GetText().IsEmpty();
+    gap_->SetVisibility(icon_ && text ? Visibility::HitTestInvisible : Visibility::Collapsed);
+    label_->SetVisibility(text ? Visibility::HitTestInvisible : Visibility::Collapsed);
+    ButtonStyle button = icon_ ? style.iconButton : style.button;
+    padding_ = style.contentPadding;
+    if (kind_ == ActionButtonKind::Simple) {
+        if (IsCombo()) {
+            // Simple 콤보는 SimpleComboButton 스타일이다(UE SActionButton
+            // 18행·ModifyContentPadding).
+            button = DefaultSimpleComboButtonStyle().button;
+            padding_ = {ActionButtonHorizontalPadding, button.normalPadding.y,
+                        ActionButtonHorizontalPadding, button.normalPadding.y};
+        } else if (!text) {
+            // 글자 없는 Simple은 아이콘 전용 스타일이다(UE SSimpleButton 34행).
+            button = SimpleButtonStyle();
+            padding_ = {ActionButtonHorizontalPadding, button.normalPadding.y,
+                        ActionButtonHorizontalPadding, button.normalPadding.y};
+        }
+    }
+
+    auto applied = SetStyle(button);
+    if (applied) {
+        applied = SetContentPadding(padding_);
+    }
+
+    return applied;
+}
+
+Vec4 ActionButton::ContentPadding() const noexcept {
+    return padding_;
 }
 
 Result<void> ActionButton::SetText(StringView text) noexcept {
@@ -142,12 +168,11 @@ Result<void> ActionButton::SetText(StringView text) noexcept {
     }
 
     auto shaped = ShapePlainLabel(allocator_, *shaper_, *label_, text, fontSize_);
-    if (shaped) {
-        label_->SetVisibility(text.IsEmpty() ? Visibility::Collapsed
-                                             : Visibility::HitTestInvisible);
+    if (!shaped) {
+        return shaped;
     }
 
-    return shaped;
+    return ApplyLook();
 }
 
 StringView ActionButton::GetText() const noexcept {

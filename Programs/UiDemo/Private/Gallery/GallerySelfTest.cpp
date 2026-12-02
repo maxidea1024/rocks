@@ -27,6 +27,7 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/InlineEditableText.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -125,7 +126,17 @@ enum Failure : int {
     ChartPanFailed = 244,
     ChartLegendFailed = 245,
     FlameHoverFailed = 246,
-    FlameMergeFailed = 247
+    FlameMergeFailed = 247,
+    // 248은 LinePixelsFailed(LineSelfTest.cpp)다. 250–257은 에디터 기본 부품(31.8절 — 255를 넘는
+    // 번호는 종료 코드가 255로 잘리고 로그에 남는다).
+    SegmentedFailed = 250,
+    HyperlinkFailed = 251,
+    ErrorTextFailed = 252,
+    ActionButtonFailed = 253,
+    ExpandableFailed = 254,
+    ExpanderFailed = 255,
+    SuggestionFailed = 256,
+    EditableComboFailed = 257
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -143,6 +154,9 @@ constexpr double ChartFrameStepSeconds = 1.0 / 60.0;
 constexpr int ChartPullFrames = 64;
 constexpr double ChartCursorTolerance = 1e-9;
 constexpr double MillisecondsPerNanosecond = 1e-6;
+
+// 에디터 기본 부품 애니메이션 프레임 걸음(초 — self-test 252·254)이다.
+constexpr double BasicsFrameStepSeconds = 1.0 / 60.0;
 
 // 줄바꿈 없는 높이를 잴 때의 폭이다(self-test 235).
 constexpr float MarkdownSelfTestUnboundedWidth = 1.0e6f;
@@ -399,7 +413,7 @@ int VerifyOutliner(Application& app, DockManager& area, OutlinerView* view,
 
     // 펼침 화살표 누름은 접기만 하고 선택은 바꾸지 않는다.
     const bool folderSelectedBefore = tree.IsSelected(geometry);
-    auto arrow = Center(view->RowFor(geometry)->ExpanderButton());
+    auto arrow = view->RowFor(geometry)->ExpanderPoint();
     if (!arrow || !Click(app, *arrow) || !app.UpdatePaintCache(viewport, 1) ||
         tree.IsExpanded(geometry) || tree.IsSelected(geometry) != folderSelectedBefore ||
         tree.FindIndex(lighthouse)) {
@@ -1402,6 +1416,160 @@ int VerifyCharts(Application& app, DockManager& area, const ChartsPage& page, Ma
     return paint() ? 0 : FlameMergeFailed;
 }
 
+// 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
+// 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
+// 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
+// 콤보(이름 바꾸기 확인).
+int VerifyEditorBasics(Application& app, DockManager& area, const WidgetsPage& page,
+                       OutlinerView* outliner, ManualClock& clock,
+                       const Geometry& viewport) noexcept {
+    const EditorBasicsSamples& basics = page.editorBasics;
+    const auto paint = [&app, &viewport]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto frame = [&](double seconds) noexcept {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        return paint();
+    };
+    // 애니메이션을 끝까지 돌린다(Application이 프레임 간격을 자르므로 작은 걸음으로).
+    const auto settle = [&](double seconds) noexcept {
+        for (double done = 0; done <= seconds; done += BasicsFrameStepSeconds) {
+            if (!frame(BasicsFrameStepSeconds)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const auto pointer = [&app](PointerEventType type, Vec2 at) noexcept {
+        return static_cast<bool>(app.RoutePointer({type, at}));
+    };
+    const auto press = [&](Vec2 at) noexcept {
+        return pointer(PointerEventType::Down, at) && pointer(PointerEventType::Up, at);
+    };
+    const auto key = [&app](input::Key pressed) noexcept {
+        return static_cast<bool>(app.RouteKey(0, input::InputEvent::KeyDown(pressed))) &&
+               static_cast<bool>(app.RouteKey(0, input::InputEvent::KeyUp(pressed)));
+    };
+    if (!basics.segmented || !basics.hyperlink || !basics.errorText || !basics.actions[2] ||
+        !basics.expandable || !basics.suggestion || !basics.editableCombo || !outliner ||
+        !area.ActivateTab(GalleryWindow::WidgetsTab) || !paint()) {
+        return SegmentedFailed;
+    }
+
+    // 250: 둘째 칸 누름 → 그 값, 다시 눌러도 그대로, 초점을 받고 → 는 셋째 칸.
+    SegmentedControl& segmented = *basics.segmented;
+    const auto segmentAt = [&segmented](usize index) noexcept {
+        return Center(segmented.Segment(index));
+    };
+    const auto valueIs = [&segmented](uint64 value) noexcept {
+        return segmented.Value().HasValue() && *segmented.Value() == value;
+    };
+    if (!Reveal(app, segmented, viewport) || !segmentAt(1) || !press(*segmentAt(1)) ||
+        !valueIs(1) || !press(*segmentAt(1)) || !valueIs(1) || !app.SetFocus(0, segmented) ||
+        !key(input::Key::Right) || !valueIs(2)) {
+        return SegmentedFailed;
+    }
+
+    // 251: 올림 실선 밑줄·Hand 커서, 누름은 콜백을 부른다.
+    Hyperlink& link = *basics.hyperlink;
+    const Optional<Vec2> linkAt = Center(&link);
+    const uint32 navigations = *basics.navigations;
+    if (!Reveal(app, link, viewport) || !linkAt ||
+        link.CurrentUnderline() != LabelUnderline::Dotted ||
+        !pointer(PointerEventType::Move, *Center(&link)) ||
+        link.CurrentUnderline() != LabelUnderline::Solid ||
+        app.QueryMouseCursor(*Center(&link)) != input::MouseCursor::Hand ||
+        !press(*Center(&link)) || *basics.navigations != navigations + 1) {
+        return HyperlinkFailed;
+    }
+
+    // 252: 오류를 지웠다 다시 정하면 0.15초 펼친다. 오류 아이콘은 지워도 자리를 둔다(Hidden).
+    InlineErrorText& error = *basics.errorText;
+    ErrorHint& hint = *basics.errorHint;
+    if (!error.SetErrorText({}) || error.GetVisibility() != Visibility::Collapsed ||
+        !error.SetErrorText("Name is required") || !error.Rollout()->IsAnimating() || !frame(0) ||
+        !settle(ErrorRolloutSeconds) || error.Rollout()->Scale() != 1 || !hint.SetErrorText({}) ||
+        hint.GetVisibility() != Visibility::Hidden || !hint.SetErrorText("Invalid character") ||
+        hint.GetVisibility() != Visibility::Visible) {
+        return ErrorTextFailed;
+    }
+
+    // 253: Positive 버튼은 메뉴를 여는 콤보다.
+    ActionButton& add = *basics.actions[2];
+    if (!Reveal(app, add, viewport) || !add.IsCombo() || !add.Icon() || !Center(&add) ||
+        !press(*Center(&add)) || !add.IsOpen()) {
+        return ActionButtonFailed;
+    }
+
+    add.Close();
+    // 254: 머리 누름은 접고(애니메이션 끝에 본문 접힘), Space는 다시 펼친다.
+    ExpandableArea& expandable = *basics.expandable;
+    if (!paint() || !Reveal(app, expandable, viewport) || !expandable.IsExpanded() ||
+        !Center(expandable.HeaderButton()) || !press(*Center(expandable.HeaderButton())) ||
+        expandable.IsExpanded() || !frame(0) || !settle(ExpandableRolloutSeconds) ||
+        expandable.Rollout()->GetVisibility() != Visibility::Collapsed ||
+        !app.SetFocus(0, *expandable.HeaderButton()) || !key(input::Key::Space) ||
+        !expandable.IsExpanded() || !frame(0) || !settle(ExpandableRolloutSeconds) ||
+        expandable.Rollout()->Scale() != 1) {
+        return ExpandableFailed;
+    }
+
+    // 256: 'S'를 치면 목록이 열리고, ↓는 첫 제안, Escape는 원문으로 닫는다.
+    SuggestionTextBox& suggestion = *basics.suggestion;
+    if (!paint() || !Reveal(app, suggestion, viewport) || !app.SetFocus(0, *suggestion.Box()) ||
+        !app.RouteKey(0, input::InputEvent::Text('S')) || !suggestion.IsShowingSuggestions() ||
+        !key(input::Key::Down) || suggestion.GetText() != "Stat FPS" || !key(input::Key::Escape) ||
+        suggestion.GetText() != "S" || suggestion.IsShowingSuggestions()) {
+        return SuggestionFailed;
+    }
+
+    // 257: 이름 바꾸기 버튼 → 편집 상자, 확인 버튼 → 알림 한 번.
+    EditableComboBox& presets = *basics.editableCombo;
+    const uint32 renames = *basics.renames;
+    if (!suggestion.SetText({}) || !paint() || !Reveal(app, presets, viewport) ||
+        !Center(presets.RenameButton()) || !press(*Center(presets.RenameButton())) ||
+        !presets.IsRenaming() || !paint() || !Center(presets.ConfirmButton()) ||
+        !press(*Center(presets.ConfirmButton())) || presets.IsRenaming() ||
+        *basics.renames != renames + 1) {
+        return EditableComboFailed;
+    }
+
+    // 255: Outliner의 World 화살표 — Shift+누름은 World와 모든 자손을 접고, 다시 누르면 World만
+    // 펼친다.
+    if (!area.ActivateTab(GalleryWindow::OutlinerTab) || !paint()) {
+        return ExpanderFailed;
+    }
+
+    TreeView& tree = *outliner->Tree();
+    const uint64 world = outliner->Model().WorldId();
+    const uint64 lighting = OutlinerKey(*outliner, "Lighting");
+    OutlinerRow* worldRow = outliner->RowFor(world);
+    const Optional<Vec2> arrow = worldRow ? worldRow->ExpanderPoint() : Optional<Vec2>{};
+    if (!arrow || !tree.IsExpanded(world) || !tree.IsExpanded(lighting) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)) || !press(*arrow) ||
+        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)) ||
+        tree.IsExpanded(world) || tree.IsExpanded(lighting) || !paint()) {
+        return ExpanderFailed;
+    }
+
+    worldRow = outliner->RowFor(world);
+    const Optional<Vec2> again = worldRow ? worldRow->ExpanderPoint() : Optional<Vec2>{};
+    if (!again || !press(*again) || !tree.IsExpanded(world) || tree.IsExpanded(lighting) ||
+        !tree.SetExpandedRecursive(world, true) || !paint()) {
+        return ExpanderFailed;
+    }
+
+    // 뒤 Widgets 시험(행 0 비활성)이 보는 자리로 스크롤을 되돌린다.
+    const SharedPtr<Element> firstToggle =
+        page.grid ? page.grid->RowToggle(0) : SharedPtr<Element>{};
+    return area.ActivateTab(GalleryWindow::WidgetsTab) && paint() && firstToggle &&
+                   Reveal(app, *firstToggle, viewport) && paint()
+               ? 0
+               : ExpanderFailed;
+}
+
 int VerifyRichText(Allocator& allocator, Application& app, DockManager& area,
                    GalleryRichTextSamples& samples, const Geometry& viewport) noexcept {
     if (!area.ActivateTab(GalleryWindow::TextTab) || !app.UpdatePaintCache(viewport, 1) ||
@@ -1522,6 +1690,12 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     }
 
     if (int checked = VerifyCharts(app, *area, gallery.Charts(), clock, viewport); checked != 0) {
+        return checked;
+    }
+
+    if (int checked = VerifyEditorBasics(app, *area, gallery.WidgetsSamples(), gallery.Outliner(),
+                                         clock, viewport);
+        checked != 0) {
         return checked;
     }
 

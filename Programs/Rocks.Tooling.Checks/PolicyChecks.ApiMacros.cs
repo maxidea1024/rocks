@@ -55,6 +55,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
         // 시험이 부팅 값·품질 묶음 CVar를 직접 읽는다(AU9c — EngineModular 링크).
         "Engine/Source/Runtime/EngineAudio/Private/AudioEngineSettingsInternal.h",
+        // 시험이 박자 스케줄러를 직접 돌린다(AU10a2).
+        "Engine/Source/Runtime/EngineAudio/Private/AudioBeatScheduler.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",

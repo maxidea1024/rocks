@@ -50,10 +50,11 @@ ROCKS_SHADERCORE_API Result<void> EnumerateShaderLibraryCombinations(
 
 // 머티리얼 묶음 하나의 조합을 out 뒤에 더한다(16.5절 SSD86·SSD88 — 기존 내용은 둔다). types 가운데
 // 머티리얼 셰이더 타입만, 정점 입력 축 타입은 inputs(그 머티리얼의 사용 대상 정점 입력 타입 —
-// 등록부의 desc, id 순)마다, 축이 없는 타입은 정점 입력 타입 없음 하나로 곱한다. 거르기 순서는
-// EnumerateShaderLibraryCombinations와 같고 (3)이 materialShouldCompile(materialTraits, …)이다.
-// 순서는 타입 → 정점 입력 타입 → 퍼뮤테이션 ID이고 조합의 묶음 id는 bundleId다. MaterialCook의 job
-// 목록· 퍼뮤테이션 보고와 셰이더 라이브러리 단계가 이 함수를 함께 써 수가 같다.
+// 등록부의 desc, id 순 — 가운데 usedWithMaterials인 것)마다, 축이 없는 타입은 정점 입력 타입 없음
+// 하나로 곱한다. 거르기 순서는 EnumerateShaderLibraryCombinations와 같고 (3)이
+// materialShouldCompile(materialTraits, …)이다. 순서는 타입 → 정점 입력 타입 → 퍼뮤테이션 ID이고
+// 조합의 묶음 id는 bundleId다. MaterialCook의 job 목록· 퍼뮤테이션 보고와 셰이더 라이브러리 단계가
+// 이 함수를 함께 써 수가 같다.
 //
 // 사용 예(MaterialCook — 형식 하나):
 //   Array<ShaderLibraryCombination> plans(allocator);

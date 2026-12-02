@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorBasicsRows.h"
 #include "GalleryGrid.h"
 #include "NumericInputRows.h"
 
@@ -41,6 +42,8 @@ struct WidgetsPage {
     NumericInputSamples numeric;
     // "Combo Box" 행의 콤보다(23.7절 — self-test가 펼친 행 올림 바탕을 본다).
     SharedPtr<ComboBox> combo;
+    // 에디터 기본 부품 행이다(31.8절 — self-test 250–257).
+    EditorBasicsSamples editorBasics;
 };
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept;

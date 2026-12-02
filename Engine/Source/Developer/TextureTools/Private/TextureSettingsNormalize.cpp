@@ -1,6 +1,6 @@
 #include "TextureImportInternal.h"
 
-#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/OutermostPackage.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
@@ -142,39 +142,6 @@ void NormalizeTextureSettings(Texture& texture, TextureDimension dimension,
     }
 }
 
-namespace texture_import {
-
-Result<AssetId> OutermostPackageId(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle object) noexcept {
-    auto outermost = registry.GetOutermost(access, object);
-    if (!outermost) {
-        return Result<AssetId>::Failure(outermost.Error());
-    }
-
-    auto type = registry.AcquireType(access, outermost.Value());
-    if (!type) {
-        return Result<AssetId>::Failure(type.Error());
-    }
-
-    if (!type.Value().IsA(TypeIdOf<Package>())) {
-        return Result<AssetId>::Success(AssetId{});
-    }
-
-    auto package = registry.Resolve<Package>(access, outermost.Value());
-    if (!package) {
-        return Result<AssetId>::Failure(package.Error());
-    }
-
-    auto value = package.Value().Get();
-    if (!value) {
-        return Result<AssetId>::Failure(value.Error());
-    }
-
-    return Result<AssetId>::Success(value.Value()->Id());
-}
-
-} // namespace texture_import
-
 namespace {
 
 // 합성 참조 텍스처의 패키지를 Build 의존으로 더한다(12.18 TP4 — 합성은 참조 원본을 읽는다, 자기
@@ -216,7 +183,7 @@ Result<void> TextureBuildDependencies(const AssetTypeHookContext& context,
         return Result<void>::Success();
     }
 
-    auto id = texture_import::OutermostPackageId(context.registry, context.access, composite);
+    auto id = OutermostPackageId(context.registry, context.access, composite);
     if (!id) {
         return Result<void>::Failure(id.Error());
     }

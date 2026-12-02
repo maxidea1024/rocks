@@ -11,12 +11,9 @@ namespace rocks::ui::gallery {
 namespace {
 
 constexpr LogCategory LogBrowserFolderRow{"UiDemo.ContentBrowser"};
-constexpr float FolderIndentPerDepth = 12.0f;
+// 들여쓰기·화살표는 ExpanderArrow(UE 10·16)다.
 constexpr float FolderRowGap = 4.0f;
-constexpr Vec2 FolderExpanderSize{14, 14};
 constexpr Vec2 FolderIconSize{16, 16};
-constexpr VectorImageKey FolderExpandedIcon = VectorImageKey::FromPath("Common/CaretDown");
-constexpr VectorImageKey FolderCollapsedIcon = VectorImageKey::FromPath("Common/CaretRight");
 constexpr VectorImageKey FolderOpenIcon = VectorImageKey::FromPath("Common/FolderOpen");
 
 Result<void> PlaceFolderCell(Element& child, const Geometry& row, float x, Vec2 size) noexcept {
@@ -41,27 +38,15 @@ Result<void> BrowserFolderRow::Initialize(GalleryContext& context) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    auto expanderIcon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto expander = SharedPtr<Button>::TryMake(allocator_, allocator_);
+    auto expander = SharedPtr<ExpanderArrow>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto name = MakeText(context, {});
-    if (!expanderIcon || !expander || !icon || !name) {
+    if (!expander || !icon || !name) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    expanderIcon.Value()->SetDesiredSize(FolderExpanderSize);
     icon.Value()->SetDesiredSize(FolderIconSize);
-    ButtonStyle style = SimpleButtonStyle();
-    style.normalPadding = {};
-    style.pressedPadding = {};
-    auto ready = expander.Value()->Construct({.content = expanderIcon.Value(),
-                                              .style = style,
-                                              .horizontalAlignment = StackAlignment::Center,
-                                              .verticalAlignment = StackAlignment::Center,
-                                              .focusable = false});
-    if (ready) {
-        ready = TryAddChild(expander.Value());
-    }
+    auto ready = TryAddChild(expander.Value());
 
     if (ready) {
         ready = TryAddChild(icon.Value());
@@ -76,15 +61,11 @@ Result<void> BrowserFolderRow::Initialize(GalleryContext& context) noexcept {
     }
 
     context_ = &context;
-    expanderIcon_ = expanderIcon.Value();
     expander_ = expander.Value();
     icon_ = icon.Value();
     name_ = name.Value();
     icon_->SetVisibility(Visibility::HitTestInvisible);
     name_->SetVisibility(Visibility::HitTestInvisible);
-    BrowserFolderRow* self = this;
-    expander_->SetOnClicked(Delegate<void()>::CreateLambda(
-        [self]() noexcept { self->view_.ToggleFolderExpansion(self->Key()); }));
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -97,17 +78,11 @@ Result<void> BrowserFolderRow::Bind(TableItem item) noexcept {
     }
 
     item_ = item;
-    const bool branch = view_.Model().FolderCount(folder->id) > 0;
-    const bool expanded = branch && tree->IsExpanded(item.key);
-    expander_->SetVisibility(branch ? Visibility::Visible : Visibility::Hidden);
-    auto styled = expanderIcon_->SetStyleBrush(
-        StyleBrush::Svg(expanded ? FolderExpandedIcon : FolderCollapsedIcon, FolderExpanderSize,
-                        ThemeSlot::Foreground));
-    if (styled) {
-        styled = icon_->SetStyleBrush(
-            StyleBrush::Svg(expanded ? FolderOpenIcon : browser_types::Folder.icon, FolderIconSize,
-                            browser_types::Folder.tint));
-    }
+    const bool expanded = item.hasChildren && item.expanded;
+    expander_->Bind(item);
+    auto styled =
+        icon_->SetStyleBrush(StyleBrush::Svg(expanded ? FolderOpenIcon : browser_types::Folder.icon,
+                                             FolderIconSize, browser_types::Folder.tint));
 
     if (styled) {
         styled = context_->text.SetText(*name_, folder->name.View(), NormalFont);
@@ -133,7 +108,7 @@ uint64 BrowserFolderRow::Key() const noexcept {
     return item_.key;
 }
 
-Button* BrowserFolderRow::ExpanderButton() const noexcept {
+ExpanderArrow* BrowserFolderRow::Expander() const noexcept {
     return expander_.Get();
 }
 
@@ -147,9 +122,10 @@ Result<void> BrowserFolderRow::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    float x = FolderRowGap + FolderIndentPerDepth * static_cast<float>(item_.depth);
-    auto arranged = PlaceFolderCell(*expander_, geometry, x, FolderExpanderSize);
-    x += FolderExpanderSize.x + FolderRowGap;
+    float x = FolderRowGap;
+    const Vec2 expanderSize = expander_->ComputeDesiredSize(1);
+    auto arranged = PlaceFolderCell(*expander_, geometry, x, expanderSize);
+    x += expanderSize.x + FolderRowGap;
     if (arranged) {
         arranged = PlaceFolderCell(*icon_, geometry, x, FolderIconSize);
     }
