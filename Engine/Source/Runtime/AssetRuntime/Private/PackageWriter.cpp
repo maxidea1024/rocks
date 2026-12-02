@@ -89,7 +89,7 @@ public:
         const BulkDataRef& value = *static_cast<const BulkDataRef*>(in);
         if (value.IsEmpty()) {
             // 빈 값은 크기·해시도 0이어야 한다(로드가 손상으로 거부하는 값을 쓰지 않는다).
-            if (IsMalformedEmptyBulkRef(value.rawBytes, value.sha256)) {
+            if (IsMalformedEmptyBulkRef(value.rawBytes, value.hash)) {
                 return Result<const void*>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -722,7 +722,7 @@ public:
     }
 
     // 마지막 짧은 블록을 닫고 Sidecar 섹션 byte를 만든다.
-    Result<void> Finish(Array<uint8>& section, ContentHash& sha256) noexcept {
+    Result<void> Finish(Array<uint8>& section, ContentHash& hash) noexcept {
         if (blockFill_ != 0) {
             if (auto pushed = blocks_.TryPushBack(block_.Finish()); !pushed) {
                 return pushed;
@@ -731,7 +731,7 @@ public:
             blockFill_ = 0;
         }
 
-        sha256 = whole_.Finish();
+        hash = whole_.Finish();
         const usize bytes = SidecarSectionFixedBytes + ContentHash::Bytes * blocks_.Size();
         if (auto sized = section.TryResize(bytes); !sized) {
             return sized;
@@ -740,7 +740,7 @@ public:
         uint8* out = section.Data();
         StoreLittleEndian<uint64>(out, position_);
         for (usize i = 0; i < ContentHash::Bytes; ++i) {
-            out[8 + i] = sha256.bytes[i];
+            out[8 + i] = hash.bytes[i];
         }
 
         StoreLittleEndian<uint32>(out + 40, SidecarHashBlockBytes);
@@ -775,7 +775,7 @@ struct SidecarOutcome {
 
     Array<uint8> section;
     uint64 fileBytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
 };
 
 // 배치 표 값이다(0 = 패키지 안, 그 밖은 1 + SidecarKind).
@@ -836,7 +836,7 @@ Result<void> WriteSidecar(Allocator& allocator, PackageSink* sink, SidecarKind k
         }
 
         if (raw.Value().Size() != draft.original.rawBytes ||
-            !(ContentHasher::Hash(raw.Value()) == draft.original.sha256)) {
+            !(ContentHasher::Hash(raw.Value()) == draft.original.hash)) {
             return FailAsset<void>(
                 failure, AssetDiagnosticCode::CorruptPackage, ErrorCode::CorruptData, self,
                 static_cast<uint32>(SidecarSectionKind(kind)), draft.original.bulkId);
@@ -852,7 +852,7 @@ Result<void> WriteSidecar(Allocator& allocator, PackageSink* sink, SidecarKind k
         entry.offset = out.Position();
         entry.rawBytes = raw.Value().Size();
         entry.storedBytes = raw.Value().Size();
-        entry.sha256 = draft.original.sha256;
+        entry.hash = draft.original.hash;
         entry.codec = BulkCodec::None;
         entry.crc32 = Crc32(raw.Value());
         if (auto appended = out.Append(raw.Value()); !appended) {
@@ -863,7 +863,7 @@ Result<void> WriteSidecar(Allocator& allocator, PackageSink* sink, SidecarKind k
     // 미리 센 파일 크기와 실제로 쓴 크기는 같다(같은 rawBytes·정렬).
     ROCKS_ASSERT(out.Position() == fileBytes);
     outcome.fileBytes = fileBytes;
-    return out.Finish(outcome.section, outcome.sha256);
+    return out.Finish(outcome.section, outcome.hash);
 }
 
 // bulk entry를 Bulk 섹션에 쓰고 BulkIndex 항목을 모은다. Zstd는 entry마다 블록 컨테이너(RCBK —
@@ -965,7 +965,7 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
         const BulkCodec wanted = draft.original.rawBytes == 0 ? BulkCodec::None : options.bulkCodec;
         if (stored && stored.Value().codec == wanted &&
             stored.Value().rawBytes == draft.original.rawBytes &&
-            stored.Value().sha256 == draft.original.sha256) {
+            stored.Value().hash == draft.original.hash) {
             const PackageStoredBulk& copy = stored.Value();
             if (Crc32(copy.stored) != copy.crc32) {
                 return FailAsset<void>(
@@ -985,7 +985,7 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
             entry.flags = draft.editorOnly ? static_cast<uint32>(BulkEntryFlags::EditorOnly) : 0;
             entry.offset = out.Position() - start;
             entry.rawBytes = copy.rawBytes;
-            entry.sha256 = copy.sha256;
+            entry.hash = copy.hash;
             entry.storedBytes = copy.stored.Size();
             entry.codec = copy.codec;
             entry.crc32 = copy.crc32;
@@ -1003,7 +1003,7 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
         }
 
         if (raw.Value().Size() != draft.original.rawBytes ||
-            !(ContentHasher::Hash(raw.Value()) == draft.original.sha256)) {
+            !(ContentHasher::Hash(raw.Value()) == draft.original.hash)) {
             return FailAsset<void>(
                 failure, AssetDiagnosticCode::CorruptPackage, ErrorCode::CorruptData, self,
                 static_cast<uint32>(PackageSectionKind::Bulk), draft.original.bulkId);
@@ -1023,7 +1023,7 @@ Result<void> WriteBulk(Allocator& allocator, SectionWriter& out, const PackageWr
         entry.flags = draft.editorOnly ? static_cast<uint32>(BulkEntryFlags::EditorOnly) : 0;
         entry.offset = out.Position() - start;
         entry.rawBytes = bytes.Size();
-        entry.sha256 = draft.original.sha256;
+        entry.hash = draft.original.hash;
         // 0 byte entry는 압축할 것이 없어 언제나 None이다.
         if (options.bulkCodec == BulkCodec::Zstd && !bytes.IsEmpty()) {
             auto writer = CompressedBlocksWriter::TryBegin(blocks.Value(), bytes.Size(), allocator);
@@ -1823,8 +1823,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
             }
 
             if (step) {
-                step =
-                    indexBytes.WriteRaw(Span<const uint8>(entry.sha256.bytes, ContentHash::Bytes));
+                step = indexBytes.WriteRaw(Span<const uint8>(entry.hash.bytes, ContentHash::Bytes));
             }
         }
 
@@ -1897,9 +1896,9 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     PackageWriteResult result(allocator);
     result.fileBytes = out.Position();
     result.sidecarBytes = sidecar.fileBytes;
-    result.sidecarSha256 = sidecar.sha256;
+    result.sidecarHash = sidecar.hash;
     result.optionalSidecarBytes = optionalSidecar.fileBytes;
-    result.optionalSidecarSha256 = optionalSidecar.sha256;
+    result.optionalSidecarHash = optionalSidecar.hash;
     ContentHasher fingerprint;
     fingerprint.Update(Span<const uint8>(header, PackageHeaderBytes));
     fingerprint.Update(table.View());

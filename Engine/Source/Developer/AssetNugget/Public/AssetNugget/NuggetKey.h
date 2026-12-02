@@ -17,7 +17,7 @@
 //   WriteNuggetKeyHeader(writer, TextureProcessor, projectGeneration);
 //   writer.WriteList(0);                       // 인코더 목록(비압축 — 없음)
 //   writer.WriteGuid(typeId.value);
-//   writer.WriteDigest(sourceBulkSha256);
+//   writer.WriteDigest(sourceBulkHash);
 //   auto settings = WriteReflected(writer, settingsTarget);   // NuggetReflected.h
 //   auto key = writer.Finish();                // Result<ContentHash>
 namespace rocks {

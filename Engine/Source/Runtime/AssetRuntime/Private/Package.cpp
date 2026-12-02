@@ -23,7 +23,7 @@ Result<Span<const uint8>> Package::BulkBytes(const BulkDataRef& ref,
     }
 
     const PackageBulkSlot& slot = bulkSlots_[ref.bulkId - 1];
-    if (slot.rawBytes != ref.rawBytes || !(slot.sha256 == ref.sha256)) {
+    if (slot.rawBytes != ref.rawBytes || !(slot.hash == ref.hash)) {
         return Result<Span<const uint8>>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -49,7 +49,7 @@ Result<PackageBulkSlot> Package::BulkSlot(const BulkDataRef& ref) const noexcept
     }
 
     const PackageBulkSlot& slot = bulkSlots_[ref.bulkId - 1];
-    if (slot.rawBytes != ref.rawBytes || !(slot.sha256 == ref.sha256)) {
+    if (slot.rawBytes != ref.rawBytes || !(slot.hash == ref.hash)) {
         return Result<PackageBulkSlot>::Failure(ErrorCode::TypeMismatch);
     }
 

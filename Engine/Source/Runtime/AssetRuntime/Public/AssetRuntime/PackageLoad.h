@@ -44,7 +44,7 @@ public:
     struct BulkUse {
         uint32 bulkId = 0;
         uint64 rawBytes = 0;
-        ContentHash sha256{};
+        ContentHash hash{};
     };
 
     Array<SoftUse> softUses;

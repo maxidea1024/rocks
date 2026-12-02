@@ -180,7 +180,7 @@ public:
         for (usize index = 0; index < files_.Size(); ++index) {
             StringBuilder<PathCapacity> path(env_.allocator);
             if (!asset_test::LoaderPackagePath(path, Root, ids_[index],
-                                               manifest.entries[index].packageSha256) ||
+                                               manifest.entries[index].packageHash) ||
                 !io.Add(path.View(), files_[index].View())) {
                 return false;
             }

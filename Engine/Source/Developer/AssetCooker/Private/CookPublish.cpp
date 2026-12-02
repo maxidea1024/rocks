@@ -66,13 +66,13 @@ Result<void> CopyEntry(const CookedManifestEntry& source, CookedManifestEntry& o
                        Allocator& allocator) noexcept {
     out.asset = source.asset;
     out.type = source.type;
-    out.packageSha256 = source.packageSha256;
+    out.packageHash = source.packageHash;
     out.packageBytes = source.packageBytes;
     out.bulkRawBytes = source.bulkRawBytes;
     out.sidecarBytes = source.sidecarBytes;
-    out.sidecarSha256 = source.sidecarSha256;
+    out.sidecarHash = source.sidecarHash;
     out.optionalSidecarBytes = source.optionalSidecarBytes;
-    out.optionalSidecarSha256 = source.optionalSidecarSha256;
+    out.optionalSidecarHash = source.optionalSidecarHash;
     out.cookKey = source.cookKey;
     out.flags = source.flags;
     if (auto assigned = out.pathHint.TryAssign(source.pathHint.View()); !assigned) {
@@ -171,7 +171,7 @@ Result<void> CopyArtifact(const CookedManifestArtifact& source, Array<CookedMani
     CookedManifestArtifact copy(allocator);
     copy.kind = source.kind;
     copy.bytes = source.bytes;
-    copy.sha256 = source.sha256;
+    copy.hash = source.hash;
     copy.cookKey = source.cookKey;
     if (auto assigned = copy.name.TryAssign(source.name.View()); !assigned) {
         return assigned;
@@ -370,13 +370,13 @@ Result<void> CookPublisher::AddEntry(const CookedPackage& package) noexcept {
     CookedManifestEntry entry(*allocator_);
     entry.asset = package.asset;
     entry.type = package.type;
-    entry.packageSha256 = package.sha256;
+    entry.packageHash = package.hash;
     entry.packageBytes = package.bytes.Size();
     entry.bulkRawBytes = package.bulkRawBytes;
     entry.sidecarBytes = package.sidecar.Size();
-    entry.sidecarSha256 = package.sidecarSha256;
+    entry.sidecarHash = package.sidecarHash;
     entry.optionalSidecarBytes = package.optionalSidecar.Size();
-    entry.optionalSidecarSha256 = package.optionalSidecarSha256;
+    entry.optionalSidecarHash = package.optionalSidecarHash;
     entry.cookKey = package.cookKey;
     entry.flags = package.flags;
     if (auto assigned = entry.pathHint.TryAssign(package.pathHint); !assigned) {
@@ -417,13 +417,13 @@ Result<void> CookPublisher::Put(const CookedPackage& package) noexcept {
     if (!package.optionalSidecar.IsEmpty()) {
         PathBuilder optional(*allocator_);
         if (auto built = AppendCookedOptionalSidecarPath(optional, package.asset,
-                                                         package.optionalSidecarSha256);
+                                                         package.optionalSidecarHash);
             !built) {
             return built;
         }
 
         if (auto put = PutFile(optional.View(), package.optionalSidecar,
-                               package.optionalSidecarSha256, package.asset);
+                               package.optionalSidecarHash, package.asset);
             !put) {
             return put;
         }
@@ -431,24 +431,23 @@ Result<void> CookPublisher::Put(const CookedPackage& package) noexcept {
 
     if (!package.sidecar.IsEmpty()) {
         PathBuilder sidecar(*allocator_);
-        if (auto built = AppendCookedSidecarPath(sidecar, package.asset, package.sidecarSha256);
+        if (auto built = AppendCookedSidecarPath(sidecar, package.asset, package.sidecarHash);
             !built) {
             return built;
         }
 
-        if (auto put =
-                PutFile(sidecar.View(), package.sidecar, package.sidecarSha256, package.asset);
+        if (auto put = PutFile(sidecar.View(), package.sidecar, package.sidecarHash, package.asset);
             !put) {
             return put;
         }
     }
 
     PathBuilder relative(*allocator_);
-    if (auto built = AppendCookedPackagePath(relative, package.asset, package.sha256); !built) {
+    if (auto built = AppendCookedPackagePath(relative, package.asset, package.hash); !built) {
         return built;
     }
 
-    if (auto put = PutFile(relative.View(), package.bytes, package.sha256, package.asset); !put) {
+    if (auto put = PutFile(relative.View(), package.bytes, package.hash, package.asset); !put) {
         return put;
     }
 
@@ -597,7 +596,7 @@ Result<void> CookPublisher::PutArtifact(CookArtifactKind kind, StringView name, 
     CookedManifestArtifact artifact(*allocator_);
     artifact.kind = kind;
     artifact.cookKey = cookKey;
-    if (auto hashed = HashPath(files, stagingFile, *allocator_, artifact.sha256, artifact.bytes);
+    if (auto hashed = HashPath(files, stagingFile, *allocator_, artifact.hash, artifact.bytes);
         !hashed) {
         discard();
         return hashed;
@@ -641,7 +640,7 @@ Result<void> CookPublisher::PutArtifact(CookArtifactKind kind, StringView name, 
         root_.View().ByteCount() + 1 + CookShadersDirectoryName.ByteCount();
     bool wrote = false;
     if (auto moved = PlaceStaged(stagingFile, target.View(), directoryBytes, artifact.bytes,
-                                 artifact.sha256, {}, wrote);
+                                 artifact.hash, {}, wrote);
         !moved) {
         return moved;
     }
@@ -698,7 +697,7 @@ Result<bool> CookPublisher::ArtifactFileMatches(const CookedManifestArtifact& ar
                                                         : Result<bool>::Success(false);
     }
 
-    return Result<bool>::Success(bytes == artifact.bytes && digest == artifact.sha256);
+    return Result<bool>::Success(bytes == artifact.bytes && digest == artifact.hash);
 }
 
 Result<void> CookPublisher::Reuse(const CookedManifestEntry& existing, const CookTarget& target,
@@ -710,13 +709,13 @@ Result<void> CookPublisher::Reuse(const CookedManifestEntry& existing, const Coo
     CookedManifestEntry entry(*allocator_);
     entry.asset = existing.asset;
     entry.type = existing.type;
-    entry.packageSha256 = existing.packageSha256;
+    entry.packageHash = existing.packageHash;
     entry.packageBytes = existing.packageBytes;
     entry.bulkRawBytes = existing.bulkRawBytes;
     entry.sidecarBytes = existing.sidecarBytes;
-    entry.sidecarSha256 = existing.sidecarSha256;
+    entry.sidecarHash = existing.sidecarHash;
     entry.optionalSidecarBytes = existing.optionalSidecarBytes;
-    entry.optionalSidecarSha256 = existing.optionalSidecarSha256;
+    entry.optionalSidecarHash = existing.optionalSidecarHash;
     entry.cookKey = existing.cookKey;
     entry.flags = target.primary ? static_cast<uint32>(CookedManifestFlags::PrimaryAsset) : 0u;
     if (auto assigned = entry.pathHint.TryAssign(pathHint); !assigned) {
@@ -791,7 +790,7 @@ Result<void> CookPublisher::RemoveUnreferenced(const CookedManifest& manifest) n
 
     for (const CookedManifestEntry& entry : manifest.entries) {
         PathBuilder path(*allocator_);
-        if (auto built = AppendCookedPackagePath(path, entry.asset, entry.packageSha256); !built) {
+        if (auto built = AppendCookedPackagePath(path, entry.asset, entry.packageHash); !built) {
             return built;
         }
 
@@ -814,8 +813,8 @@ Result<void> CookPublisher::RemoveUnreferenced(const CookedManifest& manifest) n
 
             PathBuilder sidecar(*allocator_);
             if (auto built = AppendCookedSidecarPath(
-                    sidecar, entry.asset,
-                    optional ? entry.optionalSidecarSha256 : entry.sidecarSha256, kind);
+                    sidecar, entry.asset, optional ? entry.optionalSidecarHash : entry.sidecarHash,
+                    kind);
                 !built) {
                 return built;
             }
@@ -1106,7 +1105,7 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
         const StringView pieces[] = {request.cookedRoot, "/"};
         Result<void> built = AppendAll(path, pieces);
         if (built) {
-            built = AppendCookedPackagePath(path, entry->asset, entry->packageSha256);
+            built = AppendCookedPackagePath(path, entry->asset, entry->packageHash);
         }
 
         if (!built) {
@@ -1121,7 +1120,7 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
         }
 
         // 없거나 읽을 수 없거나 다르면 다시 쿠킹한다(시나리오 27).
-        bool same = hashed && bytes == entry->packageBytes && digest == entry->packageSha256;
+        bool same = hashed && bytes == entry->packageBytes && digest == entry->packageHash;
         // sidecar·선택 sidecar도 같아야 한다(AS 20.5 5·21.1 6 — 그 파일만 지워지거나 바뀌어도 다시
         // 쿠킹, 쿠킹 루트는 만드는 쪽이라 선택 파일도 있어야 한다).
         for (uint32 file = 0; same && file < SidecarKindCount; ++file) {
@@ -1130,7 +1129,7 @@ Result<void> PlanCookReuse(Allocator& allocator, const CookReuseRequest& request
             const uint64 expectedBytes =
                 optional ? entry->optionalSidecarBytes : entry->sidecarBytes;
             const ContentHash& expectedSha =
-                optional ? entry->optionalSidecarSha256 : entry->sidecarSha256;
+                optional ? entry->optionalSidecarHash : entry->sidecarHash;
             if (expectedBytes == 0) {
                 continue;
             }

@@ -977,7 +977,7 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
     if (out.state == ShaderFormatState::Placeholder) {
         static const char* const PlaceholderKeys[] = {"schema", "id", "status", "backend"};
         (void)reader.CheckKeys(root, Span<const char* const>(PlaceholderKeys), "");
-        out.sha256 = ContentHasher::Hash(bytes);
+        out.hash = ContentHasher::Hash(bytes);
         return status;
     }
 
@@ -1047,7 +1047,7 @@ ShaderFormatStatus ParseShaderFormatDefinition(Span<const uint8> bytes, StringVi
         return status;
     }
 
-    out.sha256 = ContentHasher::Hash(bytes);
+    out.hash = ContentHasher::Hash(bytes);
     return status;
 }
 

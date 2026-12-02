@@ -8,7 +8,7 @@ namespace rocks::shader {
 
 namespace {
 
-// 파일 SHA-256을 계산할 때 한 번에 읽는 byte 수다.
+// 파일 해시(BLAKE3)를 계산할 때 한 번에 읽는 byte 수다.
 constexpr usize DigestReadBytes = 64 * 1024;
 
 ShaderToolLoadStatus Failure(ShaderToolLoadCode code, const ShaderTool* tool,
@@ -162,7 +162,7 @@ const char* ShaderToolLoadMessage(ShaderToolLoadCode code) noexcept {
         return "the tool is not in the third-party store; run the bootstrap command from the "
                "repository root: dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap";
     case ShaderToolLoadCode::DigestMismatch:
-        return "the stored tool file differs from the manifest (size or SHA-256); delete its store "
+        return "the stored tool file differs from the manifest (size or hash); delete its store "
                "directory and run the bootstrap command from the repository root: dotnet msbuild "
                "Rocks.proj /t:ThirdPartyBootstrap";
     case ShaderToolLoadCode::ReadFailed:

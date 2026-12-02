@@ -32,7 +32,7 @@ struct ShaderSourceCacheEntry {
     // 정규화한 원문(앞 UTF-8 BOM 제거, 줄 끝 LF)이다.
     StringView text;
     // 원래 파일 byte의 SHA-256이다.
-    ContentHash sha256{};
+    ContentHash hash{};
     ShaderSourceStatus loadStatus;
     ShaderSourceStatus normalizeStatus;
 };

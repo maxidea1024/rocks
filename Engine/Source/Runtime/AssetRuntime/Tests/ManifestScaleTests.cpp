@@ -418,9 +418,9 @@ bool MakeGolden(CookedManifest& manifest) noexcept {
     constexpr uint64 SilverSidecarBytes = 9096;
     constexpr uint64 SilverOptionalBytes = 12345;
     b->sidecarBytes = SilverSidecarBytes;
-    b->sidecarSha256 = ManifestDigestOf(0x5C);
+    b->sidecarHash = ManifestDigestOf(0x5C);
     b->optionalSidecarBytes = SilverOptionalBytes;
-    b->optionalSidecarSha256 = ManifestDigestOf(0x5D);
+    b->optionalSidecarHash = ManifestDigestOf(0x5D);
     return AddDependency(*b, 20, PackageDependencyKind::Hard);
 }
 

@@ -561,7 +561,7 @@ TEST(Clip_DeterministicBuild) {
         ClipPlaybackData da(env.allocator);
         ClipPlaybackData db(env.allocator);
         REQUIRE(StoreClipPlayback(first, a, da) && StoreClipPlayback(flushed, b, db));
-        CHECK(da.tracks.sha256 == db.tracks.sha256);
+        CHECK(da.tracks.hash == db.tracks.hash);
     }
 }
 
@@ -622,7 +622,7 @@ TEST(Clip_AllocationFailures) {
                 continue;
             }
 
-            CHECK(data.tracks.sha256 == referenceData.tracks.sha256);
+            CHECK(data.tracks.hash == referenceData.tracks.hash);
             if (failing.Attempts() < attempt) {
                 break;
             }
@@ -645,8 +645,8 @@ TEST(Clip_AllocationFailures) {
 
         REQUIRE(data.boneTracks.Size() == referenceData.boneTracks.Size());
         for (usize at = 0; at < data.boneTracks.Size(); ++at) {
-            CHECK(data.boneTracks[at].translation.sha256 ==
-                  referenceData.boneTracks[at].translation.sha256);
+            CHECK(data.boneTracks[at].translation.hash ==
+                  referenceData.boneTracks[at].translation.hash);
         }
 
         if (failing.Attempts() < attempt) {

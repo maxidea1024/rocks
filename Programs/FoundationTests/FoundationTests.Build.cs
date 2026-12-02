@@ -169,7 +169,8 @@ public abstract class TestsModule : ModuleRules
         ["Mesh"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         ["MeshSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Mesh"],
         // The mesh type hook tests check the vertex input tag key and names (Docs/Design/MeshAnimationAssets section 5.6 MA8).
-        ["MeshTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves", "MaterialSchema"],
+        // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API.
+        ["MeshTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves", "MaterialSchema", "Physics"],
         // The lane transfer tests check the reflected fixture structs (Object references, weak references) against the schema rule.
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],

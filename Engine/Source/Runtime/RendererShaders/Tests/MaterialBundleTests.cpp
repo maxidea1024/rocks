@@ -78,7 +78,7 @@ struct BundleSet {
         }
 
         library.facts.backend = shader::ShaderBackend::D3D12;
-        library.typeSetSha256 = registry.TypeSetDigest();
+        library.typeSetHash = registry.TypeSetDigest();
         library.entries = entries.View();
         Array<uint8> bytes(Allocator_());
         if (!shader::BuildShaderLibrary(library, Allocator_(), bytes)) {

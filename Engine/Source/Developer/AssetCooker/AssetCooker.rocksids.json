@@ -101,6 +101,15 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CookReportArtifact::hash",
+      "id": "d4b6b95b0d5749b6a1a2aaff07cecc14",
+      "aliases": [
+        "rocks::CookReportArtifact::sha256"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CookReportArtifact::kind",
       "id": "286e784688b841f8937f2d45b24c6710",
       "aliases": [],
@@ -117,13 +126,6 @@
       "kind": "field",
       "name": "rocks::CookReportArtifact::reused",
       "id": "ac405ac5ef39445793c0efa78e6b8aaf",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::CookReportArtifact::sha256",
-      "id": "d4b6b95b0d5749b6a1a2aaff07cecc14",
       "aliases": [],
       "retired": false
     },

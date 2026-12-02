@@ -195,7 +195,7 @@ inline constexpr uint32 SidecarHeaderBytes = 64;
 inline constexpr uint32 SidecarHashBlockBytes = 64 * 1024;
 inline constexpr uint32 SidecarMinHashBlockBytes = 4 * 1024;
 inline constexpr uint32 SidecarMaxHashBlockBytes = 1024 * 1024;
-// Sidecar 섹션의 고정 앞부분 크기다(fileBytes u64, sha256 32, hashBlockBytes u32, hashCount u32 —
+// Sidecar 섹션의 고정 앞부분 크기다(fileBytes u64, hash 32, hashBlockBytes u32, hashCount u32 —
 // 그 뒤 블록 SHA-256 × hashCount).
 inline constexpr uint32 SidecarSectionFixedBytes = 48;
 
@@ -214,7 +214,7 @@ struct SidecarHeaderExpectation {
 // 패키지 Sidecar 섹션 값이다(검증을 지난 것 — sidecar 파일 크기·SHA-256과 블록 해시 표).
 struct PackageSidecarInfo {
     uint64 fileBytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
     uint32 hashBlockBytes = SidecarHashBlockBytes;
     // 블록 SHA-256 표다(ceil(fileBytes / hashBlockBytes)개 — 소유자의 저장소를 가리킨다).
     Span<const ContentHash> blockHashes{};
@@ -276,7 +276,7 @@ constexpr bool IsKnownPackageSection(uint32 kind) noexcept {
 struct PackageBulkSlot {
     uint64 offset = 0;
     uint64 rawBytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
     bool streamed = false;
     uint32 crc32 = 0;
     SidecarKind file = SidecarKind::Streaming;

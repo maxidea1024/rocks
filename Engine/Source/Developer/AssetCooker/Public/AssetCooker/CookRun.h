@@ -44,14 +44,14 @@ struct CookedPackage {
     Span<const CookedManifestDependency> dependencies{};
     // 쿠킹 패키지 byte와 SHA-256, 패키지 안 BulkIndex rawBytes 합이다(Sidecar 항목 제외).
     Span<const uint8> bytes{};
-    ContentHash sha256{};
+    ContentHash hash{};
     uint64 bulkRawBytes = 0;
     // sidecar 파일 byte와 SHA-256이다(AssetSystem 20.5 3 — 없으면 비어 있고 SHA는 0).
     Span<const uint8> sidecar{};
-    ContentHash sidecarSha256{};
+    ContentHash sidecarHash{};
     // 선택 sidecar 파일 byte와 SHA-256이다(AssetSystem 21.1 6 — 없으면 비어 있고 SHA는 0).
     Span<const uint8> optionalSidecar{};
-    ContentHash optionalSidecarSha256{};
+    ContentHash optionalSidecarHash{};
     ContentHash cookKey{};
 };
 

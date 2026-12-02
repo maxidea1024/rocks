@@ -48,13 +48,13 @@ struct OutputRecord {
     AssetId asset{};
     TypeId type{};
     Array<uint8> bytes;
-    ContentHash sha256{};
+    ContentHash hash{};
     ContentHash cookKey{};
     uint64 bulkRawBytes = 0;
     Array<uint8> sidecar;
-    ContentHash sidecarSha256{};
+    ContentHash sidecarHash{};
     Array<uint8> optional;
-    ContentHash optionalSha256{};
+    ContentHash optionalHash{};
     uint32 flags = 0;
     String path;
     Array<CookedManifestDependency> dependencies;
@@ -76,11 +76,11 @@ public:
         OutputRecord record(records.GetAllocator());
         record.asset = package.asset;
         record.type = package.type;
-        record.sha256 = package.sha256;
+        record.hash = package.hash;
         record.cookKey = package.cookKey;
         record.bulkRawBytes = package.bulkRawBytes;
-        record.sidecarSha256 = package.sidecarSha256;
-        record.optionalSha256 = package.optionalSidecarSha256;
+        record.sidecarHash = package.sidecarHash;
+        record.optionalHash = package.optionalSidecarHash;
         record.flags = package.flags;
         record.bundles = package.bundles.Size();
         if (!record.bytes.TryAppend(package.bytes) || !record.sidecar.TryAppend(package.sidecar) ||
@@ -468,7 +468,7 @@ TEST(CookRun_CooksAllTargets) {
         REQUIRE(contents);
         CHECK(contents.Value().summary.profileId.View() == "Windows");
         CHECK(contents.Value().summary.cookerVersion == CookerVersion);
-        CHECK(record.sha256 == ContentHasher::Hash(record.bytes.View()));
+        CHECK(record.hash == ContentHasher::Hash(record.bytes.View()));
         bool keyed = false;
         for (const CookKey& key : scene.keys.keys) {
             keyed = keyed || (key.asset == record.asset && key.cookKey == record.cookKey);
@@ -847,13 +847,13 @@ TEST(CookRun_SidecarPlacement) {
     const OutputRecord* hero = output.Of(HeroId);
     REQUIRE(hero != nullptr);
     CHECK(hero->bulkRawBytes == 0 && !hero->sidecar.IsEmpty());
-    CHECK(hero->sidecarSha256 == ContentHasher::Hash(hero->sidecar.View()));
+    CHECK(hero->sidecarHash == ContentHasher::Hash(hero->sidecar.View()));
     PackageReadOptions read;
     auto contents = ReadPackage(env.allocator, hero->bytes.View(), read);
     REQUIRE(contents);
     CHECK(contents.Value().sidecarPresent && !contents.Value().bulkSectionPresent);
     CHECK(contents.Value().sidecar.fileBytes == hero->sidecar.Size() &&
-          contents.Value().sidecar.sha256 == hero->sidecarSha256);
+          contents.Value().sidecar.hash == hero->sidecarHash);
     for (const PackageBulkEntry& entry : contents.Value().bulkEntries) {
         CHECK(entry.flags == static_cast<uint32>(BulkEntryFlags::Sidecar));
     }
@@ -865,7 +865,7 @@ TEST(CookRun_SidecarPlacement) {
     // bulk 없는 대상은 sidecar도 없다.
     const OutputRecord* leaf = output.Of(LeafId);
     REQUIRE(leaf != nullptr);
-    CHECK(leaf->sidecar.IsEmpty() && leaf->sidecarSha256 == ContentHash{});
+    CHECK(leaf->sidecar.IsEmpty() && leaf->sidecarHash == ContentHash{});
 
     // 두 번째 쿠킹은 같은 byte다.
     RunScene again(env, false, &streamed);
@@ -907,13 +907,13 @@ TEST(CookRun_OptionalPlacement) {
     const OutputRecord* hero = output.Of(HeroId);
     REQUIRE(hero != nullptr);
     CHECK(hero->bulkRawBytes == 0 && hero->sidecar.IsEmpty() && !hero->optional.IsEmpty());
-    CHECK(hero->optionalSha256 == ContentHasher::Hash(hero->optional.View()));
+    CHECK(hero->optionalHash == ContentHasher::Hash(hero->optional.View()));
     PackageReadOptions read;
     auto contents = ReadPackage(env.allocator, hero->bytes.View(), read);
     REQUIRE(contents);
     CHECK(contents.Value().optionalSidecarPresent && !contents.Value().sidecarPresent);
     CHECK(contents.Value().optionalSidecar.fileBytes == hero->optional.Size() &&
-          contents.Value().optionalSidecar.sha256 == hero->optionalSha256);
+          contents.Value().optionalSidecar.hash == hero->optionalHash);
     for (const PackageBulkEntry& entry : contents.Value().bulkEntries) {
         CHECK(entry.flags == static_cast<uint32>(BulkEntryFlags::Optional));
     }

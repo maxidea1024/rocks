@@ -97,13 +97,13 @@ struct ShaderGeneratedInclude {
     StringView contents;
 };
 
-// include 폐포의 파일 하나다. sha256은 원래 파일 byte(BOM·CRLF 정규화 전)의 SHA-256이다.
+// include 폐포의 파일 하나다. hash은 원래 파일 byte(BOM·CRLF 정규화 전)의 SHA-256이다.
 struct ShaderIncludeFile {
     explicit ShaderIncludeFile(Allocator& allocator) noexcept : virtualPath(allocator) {
     }
 
     String virtualPath;
-    ContentHash sha256;
+    ContentHash hash;
 };
 
 // 전처리 결과다. includes는 이번 전처리가 읽은 모든 파일(엔트리·Platform.rsh 포함, 비활성 구역의

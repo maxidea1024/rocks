@@ -383,8 +383,8 @@ Result<void> BuildShaderLibrary(const ShaderLibraryBuildDesc& desc, Allocator& a
     writer.WriteBytes(
         Span<const uint8>(reinterpret_cast<const uint8*>(formatId.Data()), formatId.ByteCount()));
     writer.WriteZeros(MaxShaderFormatIdBytes - formatId.ByteCount());
-    writer.WriteBytes(Span<const uint8>(desc.formatDefinitionSha256.bytes));
-    writer.WriteBytes(Span<const uint8>(desc.typeSetSha256.bytes));
+    writer.WriteBytes(Span<const uint8>(desc.formatDefinitionHash.bytes));
+    writer.WriteBytes(Span<const uint8>(desc.typeSetHash.bytes));
     writer.WriteU8(static_cast<uint8>(desc.facts.backend));
     writer.WriteU8(desc.facts.shaderModel.major);
     writer.WriteU8(desc.facts.shaderModel.minor);
@@ -497,7 +497,7 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
         hasher.Update(Span<const uint8>(zeros));
         hasher.Update(bytes.RightChop(ShaderLibraryHeaderBytes));
         if (!(hasher.Finish() == LoadDigest(bytes.Data() + FileShaAt))) {
-            return ShaderReadStatus::Corrupt("shader library file SHA-256 does not match");
+            return ShaderReadStatus::Corrupt("shader library file hash does not match");
         }
     }
 
@@ -559,14 +559,14 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
 
         if (index > 0 && !DigestLess(LoadDigest(row - ShaderLibraryCodeStride + CodeShaAt),
                                      LoadDigest(row + CodeShaAt))) {
-            return ShaderReadStatus::Corrupt("shader library code table is not in strict SHA-256 "
+            return ShaderReadStatus::Corrupt("shader library code table is not in strict hash "
                                              "order");
         }
 
         const Span<const uint8> code(blob + offset, static_cast<usize>(size));
         if (!(ContentHasher::Hash(code) == LoadDigest(row + CodeShaAt)) || !IsValidFrame(code) ||
             !IsZero(blob + offset + size, static_cast<usize>(AlignUp(size) - size))) {
-            return ShaderReadStatus::Corrupt("shader library code bytes do not match their SHA-256 "
+            return ShaderReadStatus::Corrupt("shader library code bytes do not match their hash "
                                              "or value framing");
         }
 
@@ -666,9 +666,9 @@ ShaderReadStatus ShaderLibraryView::Open(Span<const uint8> bytes) noexcept {
     limits.uniformVectors[0] = limitValues[10];
     limits.uniformVectors[1] = limitValues[11];
     limits.uniformVectors[2] = limitValues[12];
-    formatDefinitionSha256_ = LoadDigest(bytes.Data() + FormatShaAt);
-    typeSetSha256_ = LoadDigest(bytes.Data() + TypeSetShaAt);
-    fileSha256_ = LoadDigest(bytes.Data() + FileShaAt);
+    formatDefinitionHash_ = LoadDigest(bytes.Data() + FormatShaAt);
+    typeSetHash_ = LoadDigest(bytes.Data() + TypeSetShaAt);
+    fileHash_ = LoadDigest(bytes.Data() + FileShaAt);
     entryCount_ = entryCount;
     codeCount_ = codeCount;
     entryOffset_ = static_cast<usize>(entryOffset);
@@ -753,7 +753,7 @@ Span<const uint8> ShaderLibraryView::Value(const ShaderLibraryEntry& entry,
     return {};
 }
 
-ContentHash ShaderLibraryView::CodeSha256(uint32 codeIndex) const noexcept {
+ContentHash ShaderLibraryView::CodeHash(uint32 codeIndex) const noexcept {
     using namespace library_detail;
     return LoadDigest(bytes_.Data() + codeOffset_ +
                       static_cast<usize>(codeIndex) * ShaderLibraryCodeStride + CodeShaAt);

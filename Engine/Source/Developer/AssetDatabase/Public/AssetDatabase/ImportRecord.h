@@ -25,7 +25,7 @@
 // 내용):
 //   Record(ImportRecordSchema){ 1 importerId Guid, 2 importerName String, 3 importerVersion U32,
 //     4 sources RecordList[Record(ImportSourceSchema){ 1 role String, 2 root String,
-//       3 relativePath String, 4 sha256 Bytes(32), 5 bytes U64 }],
+//       3 relativePath String, 4 hash Bytes(32), 5 bytes U64 }],
 //     5 options Record(임포터 스키마), 6 outputs RecordList[Record(ImportOutputSchema){
 //       1 outputKey String, 2 assetId Guid, 3 typeId Guid }], 7 ownerAssetId Guid,
 //     8 tags RecordList[Record(ImportTagSchema){ 1 key String, 2 value String }] (소유 기록, 태그가
@@ -68,7 +68,7 @@ inline constexpr Guid ImportTagValueField{0, 2};
 inline constexpr Guid ImportSourceRoleField{0, 1};
 inline constexpr Guid ImportSourceRootField{0, 2};
 inline constexpr Guid ImportSourcePathField{0, 3};
-inline constexpr Guid ImportSourceSha256Field{0, 4};
+inline constexpr Guid ImportSourceHashField{0, 4};
 inline constexpr Guid ImportSourceBytesField{0, 5};
 
 inline constexpr Guid ImportOutputKeyField{0, 1};
@@ -77,7 +77,7 @@ inline constexpr Guid ImportOutputTypeField{0, 3};
 
 // 문자열 byte 상한이다(하한: 임포터 이름·role·relativePath는 1, root·outputKey는 0).
 inline constexpr usize MaxImporterNameBytes = 256;
-// 역할은 128 byte다(교환 역할 `blob:<sha256 hex>`이 69 byte — A2f3b).
+// 역할은 128 byte다(교환 역할 `blob:<hash hex>`이 69 byte — A2f3b).
 inline constexpr usize MaxImportRoleBytes = 128;
 inline constexpr usize MaxImportRootBytes = 256;
 inline constexpr usize MaxImportRelativePathBytes = 1024;
@@ -90,12 +90,12 @@ inline constexpr usize MaxImportTags = 256;
 
 // 쓰기 입력의 원본 하나다(호출 동안만 빌린다). role은 원본의 역할(2D "source", Cube 면 "px" 등 —
 // 5.4절), root는 원본 루트 이름(빈 값은 루트 없음), relativePath는 그 루트 기준 `/` 상대 경로,
-// sha256·bytes는 임포트 때 원본 내용의 해시와 크기다.
+// hash·bytes는 임포트 때 원본 내용의 해시와 크기다.
 struct ImportSourceInput {
     StringView role;
     StringView root;
     StringView relativePath;
-    ContentHash sha256{};
+    ContentHash hash{};
     uint64 bytes = 0;
 };
 
@@ -139,7 +139,7 @@ struct ImportSource {
     String role;
     String root;
     String relativePath;
-    ContentHash sha256{};
+    ContentHash hash{};
     uint64 bytes = 0;
 };
 

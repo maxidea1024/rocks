@@ -320,7 +320,7 @@ TEST(PackageBulkEntry_Decode) {
             Array<uint8> raw(env.allocator);
             REQUIRE(raw.TryResize(static_cast<usize>(entry.rawBytes)));
             REQUIRE(DecodePackageBulkEntry(entry, stored, raw.View(), env.allocator));
-            CHECK(ContentHasher::Hash(raw.View()) == entry.sha256);
+            CHECK(ContentHasher::Hash(raw.View()) == entry.hash);
             // 크기 불일치.
             CHECK(DecodePackageBulkEntry(entry, stored.Slice(0, stored.Size() - 1), raw.View(),
                                          env.allocator)
@@ -330,7 +330,7 @@ TEST(PackageBulkEntry_Decode) {
                       .Error() == ErrorCode::InvalidArgument);
             // SHA-256 불일치.
             PackageBulkEntry wrongHash = entry;
-            wrongHash.sha256.bytes[0] = static_cast<uint8>(wrongHash.sha256.bytes[0] ^ 1);
+            wrongHash.hash.bytes[0] = static_cast<uint8>(wrongHash.hash.bytes[0] ^ 1);
             CHECK(DecodePackageBulkEntry(wrongHash, stored, raw.View(), env.allocator).Error() ==
                   ErrorCode::CorruptData);
             if (entry.codec == BulkCodec::Zstd) {

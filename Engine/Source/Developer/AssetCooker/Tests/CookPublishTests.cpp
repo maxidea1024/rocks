@@ -48,7 +48,7 @@ struct FakePackage {
             bytes[index] = static_cast<uint8>(id * 31 + revision * 7 + index);
         }
 
-        sha256 = ContentHasher::Hash(bytes.View());
+        hash = ContentHasher::Hash(bytes.View());
         cookKey = ContentHasher::Hash(Span<const uint8>(bytes.Data(), 8));
     }
 
@@ -64,7 +64,7 @@ struct FakePackage {
             sidecar[index] = static_cast<uint8>(asset.value.low * 13 + revision * 5 + index);
         }
 
-        sidecarSha256 = ContentHasher::Hash(sidecar.View());
+        sidecarHash = ContentHasher::Hash(sidecar.View());
         return true;
     }
 
@@ -79,7 +79,7 @@ struct FakePackage {
             optional[index] = static_cast<uint8>(asset.value.low * 17 + revision * 3 + index + 1);
         }
 
-        optionalSha256 = ContentHasher::Hash(optional.View());
+        optionalHash = ContentHasher::Hash(optional.View());
         return true;
     }
 
@@ -92,12 +92,12 @@ struct FakePackage {
         package.dependencies = dependencies.View();
         package.bundles = bundles.View();
         package.bytes = bytes.View();
-        package.sha256 = sha256;
+        package.hash = hash;
         package.bulkRawBytes = 3;
         package.sidecar = sidecar.View();
-        package.sidecarSha256 = sidecarSha256;
+        package.sidecarHash = sidecarHash;
         package.optionalSidecar = optional.View();
-        package.optionalSidecarSha256 = optionalSha256;
+        package.optionalSidecarHash = optionalHash;
         package.cookKey = cookKey;
         return package;
     }
@@ -105,13 +105,13 @@ struct FakePackage {
     AssetId asset{};
     Array<uint8> bytes;
     Array<uint8> sidecar;
-    ContentHash sidecarSha256{};
+    ContentHash sidecarHash{};
     Array<uint8> optional;
-    ContentHash optionalSha256{};
+    ContentHash optionalHash{};
     String path;
     Array<CookedManifestDependency> dependencies;
     Array<CookTargetBundle> bundles;
-    ContentHash sha256{};
+    ContentHash hash{};
     ContentHash cookKey{};
     uint32 flags = 0;
     bool ready = false;
@@ -176,19 +176,19 @@ struct PublishScene {
 
     String PackageName(const FakePackage& package) noexcept {
         StringBuilder<256> path(env.allocator);
-        CHECK(AppendCookedPackagePath(path, package.asset, package.sha256));
+        CHECK(AppendCookedPackagePath(path, package.asset, package.hash));
         return Relative(path.View());
     }
 
     String SidecarName(const FakePackage& package) noexcept {
         StringBuilder<256> path(env.allocator);
-        CHECK(AppendCookedSidecarPath(path, package.asset, package.sidecarSha256));
+        CHECK(AppendCookedSidecarPath(path, package.asset, package.sidecarHash));
         return Relative(path.View());
     }
 
     String OptionalName(const FakePackage& package) noexcept {
         StringBuilder<256> path(env.allocator);
-        CHECK(AppendCookedOptionalSidecarPath(path, package.asset, package.optionalSha256));
+        CHECK(AppendCookedOptionalSidecarPath(path, package.asset, package.optionalHash));
         return Relative(path.View());
     }
 
@@ -321,7 +321,7 @@ TEST(CookPublish_FullCookAndCleanup) {
           manifest.Value().entries[2].asset == a.asset);
     const CookedManifestEntry* aEntry = manifest.Value().Find(a.asset);
     REQUIRE(aEntry != nullptr);
-    CHECK(aEntry->pathHint.View() == "/Game/A" && aEntry->packageSha256 == a.sha256 &&
+    CHECK(aEntry->pathHint.View() == "/Game/A" && aEntry->packageHash == a.hash &&
           aEntry->packageBytes == a.bytes.Size() && aEntry->bulkRawBytes == 3 &&
           aEntry->cookKey == a.cookKey && aEntry->dependencies.Size() == 2);
     const FakePackage* all[] = {&a, &b, &c};
@@ -508,7 +508,7 @@ TEST(CookPublish_PartialMerge) {
     for (StringView format : libraryFormats) {
         CookedManifestArtifact artifact(env.allocator);
         artifact.bytes = 100;
-        artifact.sha256 = DigestOf("library");
+        artifact.hash = DigestOf("library");
         REQUIRE(artifact.name.TryAssign(CookedArtifactEngineName) &&
                 artifact.formatId.TryAssign(format));
         REQUIRE(existing.Value().artifacts.TryPushBack(Move(artifact)));
@@ -530,12 +530,12 @@ TEST(CookPublish_PartialMerge) {
     CHECK(aEntry->pathHint.View() == "/Game/Moved/A" &&
           aEntry->flags == static_cast<uint32>(CookedManifestFlags::PrimaryAsset) &&
           aEntry->bundles.Size() == 1 && aEntry->bundles[0].members.Size() == 1 &&
-          aEntry->packageSha256 == a.sha256 && aEntry->cookKey == a.cookKey);
-    CHECK(bEntry->packageSha256 == b2.sha256);
+          aEntry->packageHash == a.hash && aEntry->cookKey == a.cookKey);
+    CHECK(bEntry->packageHash == b2.hash);
     const Span<const CookedManifestArtifact> kept = merged.Value().Artifacts();
     CHECK(kept.Size() == 2 && kept[0].formatId.View() == "D3D12_SM6" &&
           kept[1].formatId.View() == "VULKAN_SM5" && kept[0].bytes == 100 &&
-          kept[0].sha256 == DigestOf("library") &&
+          kept[0].hash == DigestOf("library") &&
           merged.Value().FindArtifact(CookArtifactKind::ShaderLibrary, CookedArtifactEngineName,
                                       "VULKAN_SM5") == &kept[1]);
     // PrimaryAsset이 아닌 재사용 대상은 flags 0·bundle 없음이다(이번 판정).
@@ -987,8 +987,8 @@ TEST(CookPublish_Sidecar) {
     const CookedManifestEntry* aEntry = manifest.Value().Find(a.asset);
     const CookedManifestEntry* plainEntry = manifest.Value().Find(plain.asset);
     REQUIRE(aEntry != nullptr && plainEntry != nullptr);
-    CHECK(aEntry->sidecarBytes == a.sidecar.Size() && aEntry->sidecarSha256 == a.sidecarSha256);
-    CHECK(plainEntry->sidecarBytes == 0 && plainEntry->sidecarSha256 == ContentHash{});
+    CHECK(aEntry->sidecarBytes == a.sidecar.Size() && aEntry->sidecarHash == a.sidecarHash);
+    CHECK(plainEntry->sidecarBytes == 0 && plainEntry->sidecarHash == ContentHash{});
 
     // 같은 내용은 쓰지 않는다. 같은 이름의 손상 sidecar는 경고 뒤 교체한다.
     {
@@ -1065,7 +1065,7 @@ TEST(CookPublish_Sidecar) {
     REQUIRE(merged);
     const CookedManifestEntry* a2Entry = merged.Value().Find(a.asset);
     REQUIRE(a2Entry != nullptr && merged.Value().Find(plain.asset) != nullptr);
-    CHECK(a2Entry->sidecarBytes == a2.sidecar.Size() && a2Entry->sidecarSha256 == a2.sidecarSha256);
+    CHECK(a2Entry->sidecarBytes == a2.sidecar.Size() && a2Entry->sidecarHash == a2.sidecarHash);
 
     // 재사용 항목은 sidecar 칸을 옮긴다. 전체 쿠킹은 옛 sidecar만 지운다.
     {
@@ -1086,7 +1086,7 @@ TEST(CookPublish_Sidecar) {
     const CookedManifestEntry* reusedEntry = reused.Value().Find(a.asset);
     REQUIRE(reusedEntry != nullptr);
     CHECK(reusedEntry->sidecarBytes == a2.sidecar.Size() &&
-          reusedEntry->sidecarSha256 == a2.sidecarSha256);
+          reusedEntry->sidecarHash == a2.sidecarHash);
 }
 
 // 재사용 판정의 sidecar(AS 20.5 5): 패키지가 같아도 sidecar가 없거나 바뀌면 다시 쿠킹하고, 같으면
@@ -1170,7 +1170,7 @@ TEST(CookPublish_OptionalSidecar) {
     const CookedManifestEntry* entry = manifest.Value().Find(a.asset);
     REQUIRE(entry != nullptr);
     CHECK(entry->optionalSidecarBytes == a.optional.Size() &&
-          entry->optionalSidecarSha256 == a.optionalSha256);
+          entry->optionalSidecarHash == a.optionalHash);
 
     // 재사용 판정: 그대로면 재사용, 선택 파일을 지우거나 바꾸면 다시 쿠킹.
     auto plan = [&](const CookedManifest& existing) noexcept {

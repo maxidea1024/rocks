@@ -12,7 +12,7 @@ namespace rocks {
 // - bulkId: 1부터의 패키지 안 번호다. 0은 "bulk 없음"(빈 값)이다. 저장마다 객체·필드 순서로
 //   1부터 다시 매긴다(PackageWriter가 SubstituteStruct로 바꿔 쓰고 옛 id → 새 id 표를 돌려준다,
 //   AS 5.5절).
-// - rawBytes·sha256: 압축 전 데이터의 크기와 SHA-256이다. 로드는 BulkIndex 항목과 같은지 대조한다
+// - rawBytes·hash: 압축 전 데이터의 크기와 SHA-256이다. 로드는 BulkIndex 항목과 같은지 대조한다
 //   (다르면 CorruptPackage).
 //
 // 사용 예(에셋 필드와 로드 뒤 읽기):
@@ -27,16 +27,16 @@ struct BulkDataRef {
 
     ROCKS_PROPERTY() uint32 bulkId = 0;
     ROCKS_PROPERTY() uint64 rawBytes = 0;
-    ROCKS_PROPERTY() ContentHash sha256 {};
+    ROCKS_PROPERTY() ContentHash hash {};
 
     bool IsEmpty() const noexcept {
         return bulkId == 0;
     }
 
-    // 내용이 같은지다(rawBytes·sha256 — bulkId는 패키지 저장소의 지역 핸들이라 보지 않는다, AS
+    // 내용이 같은지다(rawBytes·hash — bulkId는 패키지 저장소의 지역 핸들이라 보지 않는다, AS
     // 7.1절 15). 저장 뒤·다른 패키지·다시 연 값을 비교할 때 쓴다.
     bool SameContent(const BulkDataRef& other) const noexcept {
-        return rawBytes == other.rawBytes && sha256 == other.sha256;
+        return rawBytes == other.rawBytes && hash == other.hash;
     }
 
     friend bool operator==(const BulkDataRef&, const BulkDataRef&) noexcept = default;

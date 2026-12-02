@@ -178,12 +178,12 @@ Result<void> PackageLoadHooks::ObserveStruct(const FieldCodecFrame& frame, TypeI
     const BulkDataRef& ref = *static_cast<const BulkDataRef*>(value);
     if (ref.IsEmpty()) {
         // 빈 값의 크기·해시는 0이다(AS 5.7절 14 — writer가 쓰지 않는 값이라 Objects 손상).
-        return IsMalformedEmptyBulkRef(ref.rawBytes, ref.sha256)
+        return IsMalformedEmptyBulkRef(ref.rawBytes, ref.hash)
                    ? Result<void>::Failure(ErrorCode::CorruptData)
                    : Result<void>::Success();
     }
 
-    return bulkUses.TryPushBack(BulkUse{ref.bulkId, ref.rawBytes, ref.sha256});
+    return bulkUses.TryPushBack(BulkUse{ref.bulkId, ref.rawBytes, ref.hash});
 }
 
 } // namespace detail
@@ -311,7 +311,7 @@ Result<void> PackageLoadState::PrepareContents(AssetDiagnostic* failure) noexcep
 
         PackageSidecarState& state = *sidecar.Value();
         state.fileBytes = info.fileBytes;
-        state.sha256 = info.sha256;
+        state.hash = info.hash;
         state.hashBlockBytes = info.hashBlockBytes;
         state.header = ExpectedSidecarHeader(contents_, kind);
         if (auto copied = state.blockHashes.TryAppend(info.blockHashes); !copied) {
@@ -397,7 +397,7 @@ Result<void> PackageLoadState::CrossCheck(AssetDiagnostic* failure,
         }
 
         const PackageBulkEntry& entry = contents_.bulkEntries[use.bulkId - 1];
-        if (entry.rawBytes != use.rawBytes || !(entry.sha256 == use.sha256)) {
+        if (entry.rawBytes != use.rawBytes || !(entry.hash == use.hash)) {
             return corrupt(PackageSectionKind::BulkIndex, use.bulkId);
         }
 

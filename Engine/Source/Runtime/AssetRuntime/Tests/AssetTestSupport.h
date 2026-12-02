@@ -147,7 +147,7 @@ struct TestBulkSource final : PackageBulkSource {
         BulkDataRef ref;
         ref.bulkId = id;
         ref.rawBytes = bytes.Size();
-        ref.sha256 = ContentHasher::Hash(bytes);
+        ref.hash = ContentHasher::Hash(bytes);
         entries[count++] = Entry{ref, bytes, placement};
         return ref;
     }

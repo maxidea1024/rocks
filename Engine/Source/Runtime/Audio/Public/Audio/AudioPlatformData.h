@@ -114,7 +114,7 @@ struct AudioChunkEntry {
     uint64 firstFrame = 0;
     uint32 frameCount = 0;
     uint32 preRollFrames = 0;
-    uint8 sha256[AudioChunkHashBytes] = {};
+    uint8 hash[AudioChunkHashBytes] = {};
 };
 
 // 머리·청크 줄을 byte로 쓴다(쓰기 도구용 — 형식의 byte 배치는 이 두 함수와 Parse가 정한다).

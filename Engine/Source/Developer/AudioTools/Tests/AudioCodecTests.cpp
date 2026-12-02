@@ -1214,7 +1214,7 @@ TEST(Audio_Codec_HugeFrameCountRejectedBeforeAllocation) {
     chunk.frameCount = 0xFFFFFFFFu;
     const ContentHash digest =
         ContentHasher::Hash(Span<const uint8>(bytes.Data() + meta, PayloadBytes));
-    platform::MemoryCopy(chunk.sha256, digest.bytes, AudioChunkHashBytes);
+    platform::MemoryCopy(chunk.hash, digest.bytes, AudioChunkHashBytes);
     StoreAudioChunkEntry(chunk, bytes.Data() + AudioPlatformDataHeaderBytes);
     auto view = AudioPlatformDataView::Parse(bytes.View());
     REQUIRE(view);

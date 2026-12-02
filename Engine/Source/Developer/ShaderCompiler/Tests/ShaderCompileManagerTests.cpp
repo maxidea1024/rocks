@@ -960,7 +960,7 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     CHECK(d3d12.codes == 4 && vulkan.codes == 3);
 
     char hex[ContentHash::HexBytes + 1];
-    d3d12.fileSha256.ToHex(hex);
+    d3d12.fileHash.ToHex(hex);
     char expectedName[ManagerPathBytes];
     snprintf(expectedName, sizeof(expectedName), "%s/Project-D3D12_SM6-%.16s.rshl", output, hex);
     CHECK(d3d12.path.View() == StringView(expectedName));
@@ -968,12 +968,12 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     Array<uint8> bytes(TestAllocator());
     ShaderLibraryView view;
     REQUIRE(OpenCooked(d3d12, bytes, view));
-    CHECK(view.Kind() == ShaderLibraryKind::Project && view.FileSha256() == d3d12.fileSha256);
+    CHECK(view.Kind() == ShaderLibraryKind::Project && view.FileHash() == d3d12.fileHash);
     CHECK(view.Facts().FormatId() == StringView("D3D12_SM6") &&
           view.Facts().backend == ShaderBackend::D3D12 &&
           view.Facts().features == test.d3d12.definition.features);
-    CHECK(view.FormatDefinitionSha256() == test.d3d12.definition.sha256);
-    CHECK(view.TypeSetSha256() == registry.TypeSetDigest());
+    CHECK(view.FormatDefinitionHash() == test.d3d12.definition.hash);
+    CHECK(view.TypeSetHash() == registry.TypeSetDigest());
     ShaderLibraryEntry entry;
     for (uint32 permutation = 0; permutation < 3; ++permutation) {
         CHECK(HasEntry(view, CookComputeName, NoVertexInputType, permutation, entry));
@@ -1014,7 +1014,7 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     CHECK(again.formats[0].outcome == ShaderLibraryCookOutcome::Unchanged &&
           again.formats[1].outcome == ShaderLibraryCookOutcome::Unchanged);
     CHECK(again.formats[0].path.View() == d3d12.path.View() &&
-          again.formats[0].fileSha256 == d3d12.fileSha256);
+          again.formats[0].fileHash == d3d12.fileHash);
 
     // 같은 이름의 다른 byte는 손대지 않고 CorruptEntry다.
     bytes[bytes.Size() - 1] ^= 0x01;

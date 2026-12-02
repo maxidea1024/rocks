@@ -1646,10 +1646,6 @@ public:
         return hasError;
     }
 
-    SharedPtr<Element> AsElement() noexcept override {
-        return {};
-    }
-
     uint32 calls = 0;
     bool hasError = false;
 };

@@ -19,7 +19,7 @@ Result<BulkDataRef> MemoryBulkSource::Add(Array<uint8>&& bytes) noexcept {
     BulkDataRef ref;
     ref.bulkId = static_cast<uint32>(entries_.Size() + 1);
     ref.rawBytes = bytes.Size();
-    ref.sha256 = ContentHasher::Hash(bytes.View());
+    ref.hash = ContentHasher::Hash(bytes.View());
     auto pushed = entries_.TryPushBack(Move(bytes));
     ROCKS_ASSERT(pushed.IsOk());
     return Result<BulkDataRef>::Success(ref);

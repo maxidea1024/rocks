@@ -48,7 +48,7 @@ BulkDataRef RefOf(const PackageBulkEntry& entry) noexcept {
     BulkDataRef ref;
     ref.bulkId = entry.bulkId;
     ref.rawBytes = entry.rawBytes;
-    ref.sha256 = entry.sha256;
+    ref.hash = entry.hash;
     return ref;
 }
 
@@ -112,7 +112,7 @@ TEST(FilePackageBulkStore_LazyRead) {
         wrong.rawBytes += 1;
         CHECK(store.Read(wrong).Error() == ErrorCode::TypeMismatch);
         wrong = RefOf(attached.bulk.entries[0]);
-        wrong.sha256.bytes[3] = static_cast<uint8>(wrong.sha256.bytes[3] ^ 1);
+        wrong.hash.bytes[3] = static_cast<uint8>(wrong.hash.bytes[3] ^ 1);
         CHECK(store.Read(wrong).Error() == ErrorCode::TypeMismatch);
         CHECK(store
                   .Attach(ScenePath, attached.bulk.fingerprint, attached.bulk.asset,
@@ -163,7 +163,7 @@ TEST(FilePackageBulkStore_LazyFailures) {
         FilePackageBulkStore other(env.allocator, attached.cache);
         Array<PackageBulkEntry> entries(env.allocator);
         REQUIRE(entries.TryAppend(attached.bulk.entries.View()));
-        entries[0].sha256.bytes[0] = static_cast<uint8>(entries[0].sha256.bytes[0] ^ 1);
+        entries[0].hash.bytes[0] = static_cast<uint8>(entries[0].hash.bytes[0] ^ 1);
         REQUIRE(other.Attach(ScenePath, attached.bulk.fingerprint, attached.bulk.asset,
                              attached.bulk.bulkOffset, entries.View()));
         AssetDiagnostic failure;
@@ -366,7 +366,7 @@ TEST(FilePackageBulkStore_UnsavedAndCopy) {
     REQUIRE(first && second);
     CHECK(first.Value().bulkId == (UnsavedBulkIdBit | 1u));
     CHECK(second.Value().bulkId == (UnsavedBulkIdBit | 2u));
-    CHECK(first.Value().sha256 == ContentHasher::Hash(scene.data.View()));
+    CHECK(first.Value().hash == ContentHasher::Hash(scene.data.View()));
     CHECK(first.Value().rawBytes == scene.data.Size());
     auto bytes = fresh.Read(second.Value());
     CHECK(bytes && bytes.Value().Size() == scene.pixels.Size());
@@ -476,7 +476,7 @@ TEST(FilePackageBulkStore_RebindAfterSave) {
         } else if (variant == 1) {
             crafted[at].rawBytes += 1;
         } else {
-            crafted[at].sha256.bytes[0] = static_cast<uint8>(crafted[at].sha256.bytes[0] ^ 1);
+            crafted[at].hash.bytes[0] = static_cast<uint8>(crafted[at].hash.bytes[0] ^ 1);
         }
 
         CHECK(store
@@ -524,7 +524,7 @@ TEST(FilePackageBulkStore_RebindAfterSave) {
         auto fileId = store.FileBulkId(ref);
         REQUIRE(fileId);
         CHECK(fileId.Value() >= 1 && fileId.Value() <= 2);
-        CHECK(newBulk.entries[fileId.Value() - 1].sha256 == ref.sha256);
+        CHECK(newBulk.entries[fileId.Value() - 1].hash == ref.hash);
     }
 
     CHECK(store.Read(oldSource).Error() == ErrorCode::NotFound);
@@ -614,7 +614,7 @@ TEST(FilePackageBulkStore_StoredReuse) {
     REQUIRE(stored);
     CHECK(stored.Value().codec == BulkCodec::Zstd && stored.Value().crc32 == first.crc32 &&
           stored.Value().stored.Size() == first.storedBytes &&
-          stored.Value().rawBytes == first.rawBytes && stored.Value().sha256 == first.sha256);
+          stored.Value().rawBytes == first.rawBytes && stored.Value().hash == first.hash);
     BulkDataRef missing = RefOf(first);
     missing.bulkId = 9;
     CHECK(store.ReadStoredBulk(missing).Error() == ErrorCode::NotFound);
@@ -648,7 +648,7 @@ TEST(FilePackageBulkStore_StoredReuse) {
         const PackageBulkEntry& before = attached.bulk.entries[index];
         const PackageBulkEntry& after = reusedBulk.entries[index];
         CHECK(after.codec == BulkCodec::Zstd && after.crc32 == before.crc32 &&
-              after.storedBytes == before.storedBytes && after.sha256 == before.sha256);
+              after.storedBytes == before.storedBytes && after.hash == before.hash);
         CHECK(memcmp(reused.Data() + reusedBulk.bulkOffset + after.offset,
                      scene.zstd.Data() + attached.bulk.bulkOffset + before.offset,
                      static_cast<usize>(after.storedBytes)) == 0);

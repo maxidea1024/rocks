@@ -62,6 +62,9 @@ public static class ThirdPartyStore
     /// <summary>임시 디렉터리 이름 접두사다. 잠금을 잡은 bootstrap만 만들고 지운다.</summary>
     public const string PartialPrefix = ".partial-";
 
+    // 파일 해시를 구할 때 한 번에 읽는 byte 수다.
+    private const int HashReadBytes = 1 << 20;
+
     /// <summary>저장소 잠금 파일 이름이다.</summary>
     public const string LockFileName = ".lock";
 
@@ -95,7 +98,9 @@ public static class ThirdPartyStore
         Path.Combine(storeRoot, host.StoreKey ?? throw new ArgumentException($"host '{host.Key}' is a system tool and has no store directory", nameof(host)));
 
     /// <summary>
-    /// 저장소 디렉터리의 파일 집합·SHA-256·크기가 manifest와 같은지 본다. 받지 않는다(워커·빌드가 쓰는 확인).
+    /// 저장소 디렉터리의 파일 집합·SHA-256·크기가 manifest와 같은지 본다. manifest에 <c>blake3</c>가 있는 파일은 같은 읽기에서 BLAKE3도
+    /// 대조한다(SHA-256은 맞는데 blake3가 다르면 manifest의 두 값이 어긋난 것이라 <c>record-blake3</c>를 안내한다 — ContentHash 4.1.3절).
+    /// 받지 않는다(워커·빌드가 쓰는 확인).
     /// </summary>
     /// <returns>문제 목록. 비어 있으면 그대로 쓸 수 있다. 디렉터리가 없으면 bootstrap을 안내하는 항목 하나다.</returns>
     public static IReadOnlyList<string> Verify(string storeRoot, ThirdPartyManifest manifest, ThirdPartyHost host)
@@ -103,11 +108,34 @@ public static class ThirdPartyStore
         string directory = DirectoryOf(storeRoot, host);
         if (!Directory.Exists(directory))
         {
-            return [$"{manifest.Name}: {directory} is missing (run the bootstrap command: Rocks.Build.Cli bootstrap --root <repository>)"];
+            return [Missing(manifest, directory)];
         }
 
         return VerifyFiles(manifest.Name, directory, host.Files);
     }
+
+    /// <summary>
+    /// <see cref="Verify"/>처럼 파일 집합·SHA-256·크기를 확인하고(기록된 blake3는 보지 않는다), 같은 읽기에서 각 파일의 BLAKE3-256을
+    /// 구한다(<c>record-blake3</c>가 쓴다).
+    /// </summary>
+    /// <param name="blake3ByPath">문제가 없으면 manifest 파일 경로 → BLAKE3(64자 소문자 hex).</param>
+    /// <returns>문제 목록(<see cref="Verify"/>와 같다).</returns>
+    public static IReadOnlyList<string> VerifyAndHash(string storeRoot, ThirdPartyManifest manifest, ThirdPartyHost host,
+        out IReadOnlyDictionary<string, string> blake3ByPath)
+    {
+        var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        blake3ByPath = hashes;
+        string directory = DirectoryOf(storeRoot, host);
+        if (!Directory.Exists(directory))
+        {
+            return [Missing(manifest, directory)];
+        }
+
+        return VerifyFiles(manifest.Name, directory, host.Files, hashes);
+    }
+
+    private static string Missing(ThirdPartyManifest manifest, string directory) =>
+        $"{manifest.Name}: {directory} is missing (run the bootstrap command: Rocks.Build.Cli bootstrap --root <repository>)";
 
     /// <summary>
     /// 저장소 루트의 binary 라이브러리(두 외부 라이브러리 루트, 루트·이름 순)를 모두, 또는 <paramref name="library"/> 하나를 bootstrap한다.
@@ -208,7 +236,7 @@ public static class ThirdPartyStore
                 CopyFromSdk(manifest, host, content, options);
             }
 
-            IReadOnlyList<string> problems = VerifyFiles(manifest.Name, content, host.Files);
+            IReadOnlyList<string> problems = VerifyFiles(manifest.Name, content, host.Files, checkBlake3: false);
             if (problems.Count != 0)
             {
                 throw new InvalidOperationException(string.Join('\n', problems));
@@ -228,7 +256,7 @@ public static class ThirdPartyStore
 
     private static ThirdPartyStoreEntry Present(ThirdPartyManifest manifest, ThirdPartyHost host, string directory)
     {
-        IReadOnlyList<string> problems = VerifyFiles(manifest.Name, directory, host.Files);
+        IReadOnlyList<string> problems = VerifyFiles(manifest.Name, directory, host.Files, checkBlake3: false);
         if (problems.Count != 0)
         {
             // 내용 주소 디렉터리의 내용이 다르면 손상·변조다. 고치지 않고 알린다(지우면 다음 bootstrap이 다시 받는다).
@@ -378,6 +406,23 @@ public static class ThirdPartyStore
         return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
+    // 한 번 읽어 SHA-256과(원하면) BLAKE3-256을 함께 구한다(64자 소문자 hex).
+    private static (string Sha256, string? Blake3) HashFile(string path, bool blake3)
+    {
+        using FileStream stream = File.OpenRead(path);
+        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using Blake3.Hasher? hasher = blake3 ? Blake3.Hasher.New() : null;
+        byte[] buffer = new byte[HashReadBytes];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            sha256.AppendData(buffer, 0, read);
+            hasher?.Update(buffer.AsSpan(0, read));
+        }
+
+        return (Convert.ToHexStringLower(sha256.GetHashAndReset()), hasher?.Finalize().ToString());
+    }
+
     // tar.gz를 푼다. 일반 파일과 디렉터리만 받고, 절대 경로·'..'·링크는 거부한다(manifest가 일반 파일만 적는다).
     private static void Extract(string library, string archive, string destination)
     {
@@ -467,7 +512,11 @@ public static class ThirdPartyStore
         return Directory.Exists(fallback) ? fallback : null;
     }
 
-    private static IReadOnlyList<string> VerifyFiles(string library, string directory, IReadOnlyList<ThirdPartyHostFile> files)
+    // computed가 있으면 기록된 blake3 대신 모든 파일의 BLAKE3를 구해 넣는다(record-blake3). 없으면 checkBlake3일 때 기록된 blake3를 대조한다.
+    // 설치·Present는 대조하지 않는다: 저장소 신뢰는 SHA-256 사슬이고, 낡은 blake3가 설치를 막으면 record-blake3가 쓸 저장소가 생기지 않는다
+    // (bootstrap과 record-blake3가 서로를 기다림 — B3b3 리뷰). 어긋남은 공개 Verify가 진단한다.
+    private static IReadOnlyList<string> VerifyFiles(string library, string directory, IReadOnlyList<ThirdPartyHostFile> files,
+        Dictionary<string, string>? computed = null, bool checkBlake3 = true)
     {
         List<string> problems = [];
         var expected = files.ToDictionary(file => file.Path, StringComparer.Ordinal);
@@ -483,10 +532,20 @@ public static class ThirdPartyStore
 
             seen.Add(relative);
             long size = new FileInfo(path).Length;
-            string sha256 = Sha256File(path);
+            bool wantBlake3 = computed is not null || (checkBlake3 && file.Blake3 is not null);
+            (string sha256, string? blake3) = HashFile(path, wantBlake3);
             if (size != file.Size || sha256 != file.Sha256)
             {
                 problems.Add($"{library}: {relative} SHA-256/size mismatch (expected {file.Sha256}/{file.Size}, got {sha256}/{size})");
+            }
+            else if (computed is not null)
+            {
+                computed[relative] = blake3!;
+            }
+            else if (checkBlake3 && file.Blake3 is not null && blake3 != file.Blake3)
+            {
+                problems.Add($"{library}: {relative} matches the manifest sha256 but not its blake3 (expected {file.Blake3}, got {blake3}); " +
+                    "the manifest sha256 and blake3 disagree, run Rocks.Build.Cli record-blake3 --root <repository>");
             }
         }
 

@@ -29,7 +29,7 @@ struct MeshSourceBulkReader {
 
         auto bytes = source->ReadBulk(ref);
         if (bytes && (bytes.Value().Size() != ref.rawBytes ||
-                      ContentHasher::Hash(bytes.Value()) != ref.sha256)) {
+                      ContentHasher::Hash(bytes.Value()) != ref.hash)) {
             return Result<Span<const uint8>>::Failure(ErrorCode::TypeMismatch);
         }
 
