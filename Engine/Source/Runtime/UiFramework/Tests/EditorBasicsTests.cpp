@@ -3,9 +3,11 @@
 #include <TestSupport/Test.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
+#include <UiCore/Styles/ActionButtonStyle.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/ActionButton.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -26,7 +28,9 @@
 // (주입 시계·루트 끝값·비유한 무시), 접근성 상태(체크·펼침), 버튼 글자·단순 글자 버튼 스타일 값.
 // c1 표시 부품: 구분선 크기·두께 검사, 머리글 선 배치(정렬 셋), 링크(누름 콜백·LinkService·밑줄
 // 상태·Hand 커서·역할), 오류 글자(접힘·펼침 애니메이션·EditableTextBox 주입), 오류 아이콘(Hidden
-// 자리 유지·툴팁), 알림 상자(크기·종류·오른쪽 내용).
+// 자리 유지·툴팁), 알림 상자(크기·종류·오른쪽 내용). c2 동작 버튼: 종류별 스타일
+// 값(ModifyContentPadding· 아이콘·색), 누름 버튼과 콤보(메뉴 열림), 둘 다 없음 거부, Simple 아이콘
+// 전용 스타일, 비활성.
 
 namespace rocks::ui {
 
@@ -337,6 +341,88 @@ TEST(UiFramework_NoticeBoxLaysOutIconTextAndContent) {
     CHECK(notice.Value()->Kind() == NoticeKind::Error && notice.Value()->Message() == "Failed");
     REQUIRE(notice.Value()->SetKind(NoticeKind::Info));
     CHECK(notice.Value()->Kind() == NoticeKind::Info);
+}
+
+// 종류별 기본 스타일(UE ToolWidgetsStyle.cpp 45–147행): 내용 여백은 (2, 3)의 위·아래를 버튼 스타일
+// NormalPadding 위 값으로 바꾼 것, Positive는 Plus·AccentGreen, Negative는 Warning·Error 색,
+// Simple은 왼쪽 정렬, Primary는 아이콘 버튼 여백이 다르다.
+TEST(UiFramework_ActionButtonStylesFollowUe) {
+    const ActionButtonStyle& normal = DefaultActionButtonStyle(ActionButtonKind::Default);
+    CHECK(normal.contentPadding == Vec4(2, ButtonPadding.y, 2, ButtonPadding.y));
+    CHECK(!normal.icon.HasValue() && normal.horizontalAlignment == StackAlignment::Center);
+    const ActionButtonStyle& positive = DefaultActionButtonStyle(ActionButtonKind::Positive);
+    REQUIRE(positive.icon.HasValue() && positive.iconTint.HasValue());
+    CHECK(*positive.icon == icons::Plus && *positive.iconTint == ThemeSlot::AccentGreen);
+    CHECK(*DefaultActionButtonStyle(ActionButtonKind::NegativeError).iconTint == ThemeSlot::Error);
+    CHECK(*DefaultActionButtonStyle(ActionButtonKind::NegativeWarning).icon == icons::Warning);
+    const ActionButtonStyle& simple = DefaultActionButtonStyle(ActionButtonKind::Simple);
+    CHECK(simple.horizontalAlignment == StackAlignment::Start && !simple.iconTint.HasValue());
+    CHECK(simple.contentPadding == Vec4(2, 1, 2, 1));
+    const ActionButtonStyle& primary = DefaultActionButtonStyle(ActionButtonKind::Primary);
+    CHECK(primary.iconButton == PrimaryIconButtonStyle() && primary.button == PrimaryButtonStyle());
+    CHECK(primary.text == PrimaryButtonTextStyle());
+}
+
+// 누름 콜백이 있으면 누름 버튼, 없으면 메뉴를 여는 콤보다. 둘 다 없으면 거부한다. 비활성이면 누르지
+// 않는다. Simple 아이콘 전용은 SimpleButtonStyle이다.
+TEST(UiFramework_ActionButtonClicksOrOpensMenu) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto none = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(none);
+    CHECK(none.Value()->Initialize({.text = "Nothing"}).Error() == ErrorCode::InvalidArgument);
+
+    auto add = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto menu = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(add && menu && menu.Value()->SetWidthOverride(40) &&
+            menu.Value()->SetHeightOverride(20));
+    REQUIRE(add.Value()->Initialize(
+        {.kind = ActionButtonKind::Positive,
+         .text = "Add",
+         .makeMenu = MenuAnchor::MenuFactory::CreateLambda([menu = menu.Value()]() noexcept {
+             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>(menu));
+         }),
+         .fontSize = TestFontSize}));
+    CHECK(add.Value()->IsCombo() && add.Value()->Icon() != nullptr);
+    CHECK(add.Value()->GetText() == "Add");
+    REQUIRE(bench.Make(add.Value()));
+    const Vec2 at = BasicsBench::Center(*add.Value());
+    REQUIRE(bench.Pointer(PointerEventType::Down, at));
+    REQUIRE(bench.Pointer(PointerEventType::Up, at));
+    CHECK(add.Value()->IsOpen());
+    add.Value()->Close();
+
+    uint32 clicks = 0;
+    auto save = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(save);
+    REQUIRE(save.Value()->Initialize(
+        {.kind = ActionButtonKind::Primary,
+         .text = "Save",
+         .onClicked = Delegate<void()>::CreateLambda([&clicks]() noexcept { ++clicks; }),
+         .fontSize = TestFontSize}));
+    CHECK(!save.Value()->IsCombo() && save.Value()->Icon() == nullptr);
+    CHECK(save.Value()->GetStyle() == PrimaryButtonStyle());
+    REQUIRE(bench.host->TryAddChild(save.Value()));
+    REQUIRE(bench.Frame());
+    const Vec2 saveAt = BasicsBench::Center(*save.Value());
+    REQUIRE(bench.Pointer(PointerEventType::Down, saveAt));
+    REQUIRE(bench.Pointer(PointerEventType::Up, saveAt));
+    CHECK(clicks == 1 && !save.Value()->IsOpen());
+    save.Value()->SetEnabled(false);
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Pointer(PointerEventType::Down, saveAt));
+    REQUIRE(bench.Pointer(PointerEventType::Up, saveAt));
+    CHECK(clicks == 1);
+
+    auto icon = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(icon);
+    REQUIRE(
+        icon.Value()->Initialize({.kind = ActionButtonKind::Simple,
+                                  .icon = icons::Search,
+                                  .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    CHECK(icon.Value()->GetStyle() == SimpleButtonStyle());
+    CHECK(icon.Value()->Label()->GetVisibility() == Visibility::Collapsed);
 }
 
 } // namespace rocks::ui
