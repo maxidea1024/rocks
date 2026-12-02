@@ -1,0 +1,61 @@
+#pragma once
+
+#include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/CheckBoxStyle.h>
+#include <UiCore/Styles/ComboButtonStyle.h>
+#include <UiCore/Styles/TextStyle.h>
+#include <UiCore/Styles/ToolBarWrapButtonStyle.h>
+
+namespace rocks::ui {
+
+// 툴바 아이콘 크기다(UE "ToolBar" Icon40x40·"SlimToolBar" Icon20x20, 넘침 아이콘 Icon16x16 —
+// StarshipCoreStyle.cpp 2357·2360·2440행).
+inline constexpr float ToolBarIconSize = 40.0f;
+inline constexpr float SlimToolBarIconSize = 20.0f;
+inline constexpr float ToolBarWrapIconSize = 16.0f;
+// 툴바 선택 색이다(테마 칸 아님 — UE SelectionColor #18A0FB(sRGB)·SelectionColor_Pressed (0.701,
+// 0.225, 0.003)(선형), StarshipCoreStyle.cpp 60–63행).
+inline constexpr uint32 ToolBarSelectionRgba = 0x18A0FBFFu;
+inline constexpr LinearColor ToolBarSelectionPressedColor{0.701f, 0.225f, 0.003f, 1.0f};
+// 툴바 선택 강조 반경이다(UE "Common/RoundedSelection_16x" 9분할 4/16 → 4).
+inline constexpr float ToolBarSelectionCornerRadius = 4.0f;
+// 구분선 두께 기본값이다(UE FToolBarStyle SeparatorThickness 2 — ToolBarStyle.cpp 51행).
+inline constexpr float ToolBarSeparatorThickness = 2.0f;
+
+// 툴바 스타일이다(UE FToolBarStyle — SlateCore ToolBarStyle.h 71–290행, Docs/Design/UiToolkit
+// 32.2절). buttonPadding·comboButtonPadding·checkBoxPadding은 UE 필드이고 UE MultiBox도 쓰지 않는다
+// (Rocks 툴바도 쓰지 않는다 — 값만 같게 둔다). 블록 바깥 여백은 위젯 칸 블록이 blockPadding(들여쓴
+// 블록은 indentedBlockPadding)을 쓴다.
+struct ToolBarStyle {
+    StyleBrush background{};
+    Vec4 backgroundPadding{};
+    ButtonStyle button{};
+    CheckBoxStyle toggleButton{};
+    ComboButtonStyle comboButton{};
+    Vec4 buttonPadding{};
+    Vec4 comboButtonPadding{};
+    Vec4 checkBoxPadding{};
+    Vec4 blockPadding{};
+    Vec4 indentedBlockPadding{};
+    StyleBrush separator{};
+    float separatorThickness = ToolBarSeparatorThickness;
+    Vec4 separatorPadding{};
+    TextStyle label{};
+    Vec4 labelPadding{};
+    float iconSize = 16.0f;
+    Vec4 iconPadding{};
+    // 글자가 보일 때의 아이콘 여백이다(UE IconPaddingWithVisibleLabel — 비우면 iconPadding).
+    Optional<Vec4> iconPaddingWithVisibleLabel{};
+    bool showLabels = true;
+    ToolBarWrapButtonStyle wrapButton{};
+    bool operator==(const ToolBarStyle&) const noexcept = default;
+};
+
+// 보통 툴바다(UE "ToolBar" — StarshipCoreStyle.cpp 2314–2362행: 바탕 Panel·여백 (0, 4), 버튼은
+// 바탕 없음·올림 선택 색·눌림 눌림 선택 색, 토글은 체크가 눌림 색, 아이콘 40, 넘침 구분선 없음).
+ROCKS_UICORE_API const ToolBarStyle& DefaultToolBarStyle() noexcept;
+// 얇은 툴바다(UE "SlimToolBar" — 2364–2440행: 바탕 Panel·여백 (4, 6), SimpleButton 기반 버튼,
+// SimpleComboButton 콤보, ToggleButtonCheckbox 토글, 아이콘 20, 넘침 버튼은 단색 콤보).
+ROCKS_UICORE_API const ToolBarStyle& DefaultSlimToolBarStyle() noexcept;
+
+} // namespace rocks::ui

@@ -64,8 +64,8 @@ Delegate<void()> LogCommand(StringView label) noexcept {
 } // namespace
 
 Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& app,
-                                         CommandSet& definitions, const BindingManager& bindings,
-                                         CommandList& commands, platform::Window& window,
+                                         CommandSet& definitions, CommandList& commands,
+                                         platform::Window& window,
                                          const SharedPtr<DockManager>& area) noexcept {
     Allocator& allocator = context.allocator;
     // 명령 정의(UE UI_COMMAND — 라벨·설명·기본 단축키)다.
@@ -165,13 +165,10 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
         return bar;
     }
 
-    const CommandSet* set = &definitions;
-    const BindingManager* binds = &bindings;
     CommandList* list = &commands;
-    const auto command = [set, binds, list](MenuBuilder& menu, MenuCommand id,
-                                            VectorImageKey icon = {},
-                                            MenuCheckKind check = MenuCheckKind::None) noexcept {
-        menu.AddCommand(CommandId(id), *set, *list, *binds, check, icon);
+    const auto command = [list](MenuBuilder& menu, MenuCommand id, VectorImageKey icon = {},
+                                MenuCheckKind check = MenuCheckKind::None) noexcept {
+        menu.AddCommand(CommandId(id), *list, check, icon);
     };
 
     auto added = bar.Value()->AddMenu(

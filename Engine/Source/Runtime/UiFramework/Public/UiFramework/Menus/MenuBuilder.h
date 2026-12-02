@@ -18,7 +18,7 @@ using MenuFill = Delegate<Result<void>(MenuBuilder&)>;
 //
 // 사용 예(MenuAnchor 메뉴 factory 안에서):
 //   MenuBuilder menu(context, anchor);
-//   menu.AddCommand(SaveId, definitions, commands, bindings);
+//   menu.AddCommand(SaveId, commands);
 //   menu.AddSeparator();
 //   menu.AddSubMenu("Recent Files", MenuFill::CreateLambda(...));
 //   return menu.MakePanel();
@@ -32,8 +32,9 @@ public:
     // 명령 항목이다(라벨·단축키는 정의와 바인딩, 설명은 항목 툴팁, 실행·사용 가능·체크는 명령
     // 목록에서 — UE FMenuBuilder::AddMenuEntry(FUICommandInfo)). 명령 목록은 메뉴보다 오래 살아야
     // 한다.
-    void AddCommand(Guid id, const CommandSet& definitions, const CommandList& commands,
-                    const BindingManager& bindings, MenuCheckKind check = MenuCheckKind::None,
+    // 이름·설명·단축키는 commands의 정의·바인딩에서 찾고(단축키는 FirstValidChord), 질의는
+    // MakeCommandAction으로 묶는다. id가 정의에 없으면 빌더 상태가 NotFound다.
+    void AddCommand(Guid id, const CommandList& commands, MenuCheckKind check = MenuCheckKind::None,
                     VectorImageKey icon = {}) noexcept;
     void AddSeparator() noexcept;
     // 묶음을 시작한다. heading이 비어 있지 않으면 묶음 제목을 둔다(앞 묶음과는 구분선으로 나눈다).

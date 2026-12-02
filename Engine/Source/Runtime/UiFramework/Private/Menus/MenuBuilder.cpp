@@ -1,3 +1,4 @@
+#include <UiFramework/Menus/MakeCommandAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuHeading.h>
 #include <UiFramework/Menus/MenuSeparator.h>
@@ -86,10 +87,9 @@ void MenuBuilder::AddEntry(StringView label, MenuAction action, KeyChord shortcu
     }
 }
 
-void MenuBuilder::AddCommand(Guid id, const CommandSet& definitions, const CommandList& commands,
-                             const BindingManager& bindings, MenuCheckKind check,
+void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind check,
                              VectorImageKey icon) noexcept {
-    const CommandInfo* info = definitions.Find(id);
+    const CommandInfo* info = commands.Definitions().Find(id);
     if (!info) {
         if (status_) {
             status_ = Result<void>::Failure(ErrorCode::NotFound);
@@ -99,18 +99,14 @@ void MenuBuilder::AddCommand(Guid id, const CommandSet& definitions, const Comma
     }
 
     // 명령 목록은 메뉴보다 오래 산다(문서 계약). 실행·사용 가능·체크는 그때그때 묻는다.
-    const CommandList* list = &commands;
-    MenuAction action{
-        .execute =
-            Delegate<void()>::CreateLambda([list, id]() noexcept { (void)list->Execute(id); }),
-        .canExecute =
-            Delegate<bool()>::CreateLambda([list, id]() noexcept { return list->IsEnabled(id); }),
-        .isChecked =
-            Delegate<bool()>::CreateLambda([list, id]() noexcept { return list->IsChecked(id); }),
-        .check = check,
-        .icon = icon,
-        .toolTip = info->description.View()};
-    AddEntry(info->label.View(), Move(action), bindings.Chords(*info).primary);
+    CommandDelegates delegates = MakeCommandAction(commands, id);
+    MenuAction action{.execute = Move(delegates.execute),
+                      .canExecute = Move(delegates.canExecute),
+                      .isChecked = Move(delegates.isChecked),
+                      .check = check,
+                      .icon = icon,
+                      .toolTip = info->description.View()};
+    AddEntry(info->label.View(), Move(action), FirstValidChord(commands.Bindings().Chords(*info)));
 }
 
 void MenuBuilder::AddSeparator() noexcept {

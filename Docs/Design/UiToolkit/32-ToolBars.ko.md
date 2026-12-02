@@ -47,5 +47,6 @@
 ### 32.6 파일·단계
 
 - UiCore: `ToolBarStyle.h`·`ToolBarWrapButtonStyle.h`(+ CoreStyles 함수·상수), `AccessibleRole` Toolbar·MenuItem, CoreIcons `Menu`(Common/Menu.svg는 있다). UiFramework: `Element::BindEnabled`, `CheckBox::BindState`, `Menus/MakeCommandAction`, `CommandList` 접근자·`IsCheckable`, `Layout/ClippingRow`, `MenuBuilder::AddWidget`·secondary chord, MenuBar의 ClippingRow 이전. ToolElements: `ToolBarKind`·`ToolBarBuilder`·`ToolBar`·`ToolBarButton`·`ToolBarComboButton`·`ToolBarSeparator`(클래스당 파일). 상수: `ToolBarIconSize` 40·`SlimToolBarIconSize` 20·`ToolBarWrapIconSize` 16·`NarrowToolBarWidth` 160.
+- `MenuBuilder::AddCommand`는 `AddCommand(id, commands, check, icon)` 하나다(정의·바인딩은 `commands.Definitions()`·`Bindings()` — UW4d1a에서 옛 서명을 지우고 UiDemo `MainMenu`를 옮김).
 - 순서: UW4d1a 기반(속성 묶음·명령 변환·접근자·접근성 역할·아이콘 키·스타일) → d1b ClippingRow·MenuBar 이전 → d1c ToolBar·빌더·블록 → d1d 넘침 메뉴·MenuBuilder AddWidget → d1e 갤러리 Editor Parts 탭·self-test. ToolElements 이동(rocks-e8)이 끝난 뒤 d1c를 시작한다(d1a·d1b는 UiCore·UiFramework라 이동 대상 밖 — 이동 push 뒤에 시작). 단계마다 빌드·시험, 리뷰어 한 명은 UW4d1 끝에.
 - 사람 확인(끝에 모아서): 툴바 모양(Normal·Slim), 선택 색, 넘침 메뉴, 키보드 이동.

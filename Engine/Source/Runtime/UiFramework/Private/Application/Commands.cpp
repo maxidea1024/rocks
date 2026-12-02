@@ -320,6 +320,25 @@ bool CommandList::IsVisible(Guid id) const noexcept {
     return action && (!action->isVisible || action->isVisible.Execute());
 }
 
+bool CommandList::IsCheckable(Guid id) const noexcept {
+    auto action = Action(id);
+    return action && action->isChecked.IsBound();
+}
+
+const CommandSet& CommandList::Definitions() const noexcept {
+    return commands_;
+}
+
+const BindingManager& CommandList::Bindings() const noexcept {
+    return bindings_;
+}
+
+KeyChord FirstValidChord(const CommandChords& chords) noexcept {
+    // IsValid는 형식만 본다(빈 chord도 유효) — 비어 있지 않은 주 chord만 고른다.
+    const bool primarySet = chords.primary.IsValid() && chords.primary != KeyChord{};
+    return primarySet ? chords.primary : chords.secondary;
+}
+
 bool CommandList::Process(KeyChord chord, bool repeat) const noexcept {
     if (chord.key == input::Key::None) {
         return false;

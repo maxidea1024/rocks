@@ -6,7 +6,7 @@
 |---|---|---|
 | `StyleSet` · `StyleRegistry` | `ISlateStyle` · `FSlateStyleSet` · `FSlateStyleRegistry` | 이름(+지정자)으로 Element 스타일·brush·색·실수·여백·글꼴을 조회하는 형식별 표. 부모 style 이름, content root. 등록부는 전역이 아니라 `ui::Application`이 소유한다 |
 | 활성 앱 스타일 | `FAppStyle` | 앱 스타일 집합 이름을 바꿔 끼우는 간접 참조. 에디터는 에디터 스타일로 교체 |
-| 스타일 집합 등록 위치 | `FCoreStyle`(SlateCore) · `FStarshipEditorStyle`(EditorStyle) | 코어 스타일(게임도 쓰는 버튼·텍스트·편집 등)은 `UiCore`가 등록한다. 도구 스타일 집합(독 탭·메뉴 막대·툴바·차트·디테일 격자 등 — `EditorStyleName`·`AddEditorStyles`)의 등록은 `ToolElements`가 한다([Rocks Strata](../RocksStrata/05-UiBoundary.ko.md) 5장 — 이전은 창 호스트 WH1, 33장). 도구 모듈이 자기 스타일 형식을 `StyleSet`에 더하는 형식 확장 장치는 후속(SP-UI11) |
+| 스타일 집합 등록 위치 | `FCoreStyle`(SlateCore) · `FStarshipEditorStyle`(EditorStyle) | 코어 스타일(게임도 쓰는 버튼·텍스트·편집 등)은 `UiCore`가 등록한다. 도구 스타일 집합(독 탭·메뉴 막대·툴바·차트·디테일 격자 등 — `EditorStyleName`·`AddEditorStyles`)의 등록은 `ToolElements`가 한다([Rocks Strata](../RocksStrata/05-UiBoundary.ko.md) 5장 — 이전은 툴바(UW4d1) 이후 도구 스타일 값이 늘 때. 그전까지 메뉴 여백 값 둘은 UiCore 기본 등록부에 남는다). 도구 모듈이 자기 스타일 형식을 `StyleSet`에 더하는 형식 확장 장치는 후속(SP-UI11) |
 | `Brush` | `FSlateBrush`(`SlateCore/Public/Styling/SlateBrush.h:235`) | 그리기 방식(없음·9분할 box·border·image·rounded box), UV 여백, 이미지 크기, tint, 반복, 반전, 이미지 종류(full color·linear·vector), 외곽선(모서리 반경 4개·색·두께·반경 방식) |
 | `ColorRef` | `FSlateColor`(`SlateColor.h:17-126`) | 지정 색·테마 색 slot·상속 전경색·약한 전경색·스타일 색 |
 | 테마 색 slot · `ThemeColors` | `EStyleColor` · `USlateThemeManager`(`StyleColors.h:31-358`) | 의미 slot(배경·패널·주색·전경 등 + 사용자 16개). UE의 테마 관리자는 UObject이므로 Rocks는 비객체 설정 객체와 JSON 테마 파일(엔진·프로젝트·사용자 3단계)로 구현한다 |

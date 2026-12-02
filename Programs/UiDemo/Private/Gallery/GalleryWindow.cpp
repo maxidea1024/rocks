@@ -40,7 +40,7 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
         return Result<SharedPtr<MenuBar>>::Failure(ErrorCode::NotReady);
     }
 
-    return gallery::BuildMainMenu(context_, app, definitions_, bindings_, *commands_, window, area);
+    return gallery::BuildMainMenu(context_, app, definitions_, *commands_, window, area);
 }
 
 const SharedPtr<CommandList>& GalleryWindow::Commands() const noexcept {

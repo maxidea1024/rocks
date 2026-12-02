@@ -23,7 +23,7 @@ namespace rocks::ui {
 // 사용 예:
 //   auto bar = SharedPtr<MenuBar>::TryMake(allocator, allocator, context);
 //   bar.Value()->AddMenu("File", MenuFill::CreateLambda([&](MenuBuilder& menu) noexcept {
-//       menu.AddCommand(NewId, definitions, commands, bindings);
+//       menu.AddCommand(NewId, commands);
 //       return Result<void>::Success();
 //   }));
 //   bar.Value()->RegisterAccelerators();
