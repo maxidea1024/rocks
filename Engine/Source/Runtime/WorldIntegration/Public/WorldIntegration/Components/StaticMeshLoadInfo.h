@@ -43,7 +43,7 @@ enum class TriangleMeshDeferral : uint8 {
 //   // 다음에 World::With 안에서 ApplyLoadedMeshInfo(ready.asset, shared->info).
 struct StaticMeshLoadInfo {
     explicit StaticMeshLoadInfo(Allocator& allocator) noexcept
-        : collisionElements(allocator), defaultCollision(allocator) {
+        : collisionElements(allocator), defaultCollision(allocator), slotMaterials(allocator) {
     }
 
     // 값을 비운다(할당기는 그대로).
@@ -59,6 +59,7 @@ struct StaticMeshLoadInfo {
         doubleSidedGeometry = false;
         defaultCollision.Reset();
         bodyMaterial = BodyMaterial{};
+        slotMaterials.Clear();
     }
 
     // 메시 지역 공간의 확장 bounds다(UE GetBounds = ExtendedBounds — 원점·extent·반지름, cm).
@@ -90,6 +91,9 @@ struct StaticMeshLoadInfo {
     // 메시 물리 재질 값이다(StaticMesh physicalMaterial — UE BodySetup PhysMaterial, PhysicsModule
     // 7.1.31절 PH7a2). 재질이 없거나 쓸 수 없으면 기본 재질(source null)이다.
     BodyMaterial bodyMaterial;
+    // 메시 슬롯마다 슬롯 머티리얼 사슬의 물리 재질 값이다(PhysicsModule 7.1.32절 PH7b1b — 머티리얼·
+    // 물리 재질이 없거나 쓸 수 없으면 기본 재질). 길이는 materialSlotCount다.
+    Array<BodyMaterial> slotMaterials;
 };
 
 // mesh에서 사본을 채운다(30.3절 — StaticMeshExtendedBounds와 슬롯 수, PhysicsModule 7.1.26·7.1.27절

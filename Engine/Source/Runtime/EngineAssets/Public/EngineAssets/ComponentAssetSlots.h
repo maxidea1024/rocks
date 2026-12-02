@@ -1,0 +1,22 @@
+#pragma once
+
+#include <Base/Types.h>
+
+// ComponentAssetLoader slot 표다(Docs/Design/EngineRuntime 33장 slot 표, PhysicsModule 7.1.32절
+// PH7b1b — 렌더 세션과 합의 2026-12-02). 한 컴포넌트의 (component, slot) 키가 겹치지 않게 모든
+// 시스템이 이 상수를 쓴다.
+namespace rocks {
+
+// 메시 에셋 slot이다(StaticMeshComponent — 33장).
+inline constexpr uint32 ComponentMeshAssetSlot = 0;
+// body 물리 재질 override slot이다(PhysicsModule 7.1.31절 PH7a2 — BodyMaterialResolverSubsystem).
+inline constexpr uint32 ComponentBodyMaterialAssetSlot = 1;
+// MeshComponent override 머티리얼 slot 범위다(override 슬롯 i → 시작 + i). 준비 통지 하나에
+// 시스템별 몫이 붙는다(물리 PH7b1b, 렌더 RS0b3). override 수가 크기를 넘으면 등록을 거부한다.
+inline constexpr uint32 ComponentMaterialSlotFirst = 16;
+inline constexpr uint32 ComponentMaterialSlotCount = 64;
+
+static_assert(ComponentMaterialSlotFirst > ComponentBodyMaterialAssetSlot,
+              "material slots must not overlap the fixed component asset slots");
+
+} // namespace rocks

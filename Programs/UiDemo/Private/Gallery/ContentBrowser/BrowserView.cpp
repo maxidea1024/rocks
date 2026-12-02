@@ -338,7 +338,8 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
         ready = filterBar.Value()->TryAddSlot(search.Value(), Fill(1));
     }
 
-    // 목록 보기 열 머리: Name(채움)·Type(고정)·Path(채움) — UE SAssetView 열.
+    // 목록 보기 열 머리: Name(채움)·Type(사용자 조절 고정 폭)·Path(채움) — UE SAssetView 열(모든
+    // 열을 끌 수 있다).
     if (ready) {
         ready = header.Value()->Initialize(NormalFontSize);
     }
@@ -347,7 +348,7 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
         {.id = "Name", .label = "Name", .width = BrowserNameColumnWeight, .hideable = false},
         {.id = "Type",
          .label = "Type",
-         .sizing = HeaderColumnSizing::Fixed,
+         .sizing = HeaderColumnSizing::Manual,
          .width = BrowserTypeColumnWidth},
         {.id = "Path", .label = "Path", .width = BrowserPathColumnWeight},
     };

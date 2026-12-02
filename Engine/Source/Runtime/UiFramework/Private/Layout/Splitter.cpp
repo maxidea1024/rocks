@@ -358,10 +358,16 @@ Optional<usize> Splitter::HandleAt(Vec2 local) const noexcept {
 }
 
 Optional<usize> Splitter::ResizableBefore(usize handle) const noexcept {
+    // 손잡이 바로 앞의 보이는 칸만 끈다(Rocks — UE FindResizeableSlotBeforeHandle은 앞 칸이
+    // 고정이면 더 앞 칸을 찾아 키워 손잡이 쪽 칸이 통째로 밀려난다: 열 머리
+    // Name|Type(고정)|Path에서 Type 오른쪽 경계를 끌면 Name이 커졌다). 바로 앞 칸이 고정이면
+    // 손잡이가 아니다(커서도 바뀌지 않는다).
     for (usize i = handle + 1; i > 0; --i) {
-        if (!IsCollapsed(i - 1) && CanResize(i - 1)) {
-            return i - 1;
+        if (IsCollapsed(i - 1)) {
+            continue;
         }
+
+        return CanResize(i - 1) ? Optional<usize>(i - 1) : Optional<usize>{};
     }
 
     return {};
@@ -486,7 +492,53 @@ void Splitter::ResizeByPointer(usize handle, Vec2 local) noexcept {
 
     const usize axis = Axis();
     const float handleCenter = offsets_[next.Value()] - style_.handleSize * 0.5f;
-    ResizeByDelta(handle, Component(local, axis) - handleCenter);
+    ResizeByDelta(handle, Component(local, axis) - grabOffset_ - handleCenter);
+}
+
+PointerReply Splitter::OnPreviewPointerDown(const PointerEvent& event) noexcept {
+    const bool primary =
+        event.source == PointerSource::Touch || event.button == input::MouseButton::Left;
+    AffineTransform2D inverse;
+    if (!primary || resizing_ || !GetGeometry().render.TryInverse(inverse)) {
+        return Element::OnPreviewPointerDown(event);
+    }
+
+    // 커서(QueryMouseCursor)와 같은 판정이다 — 판정 띠가 이웃 칸과 겹쳐도 손잡이가 먼저 받는다.
+    const Vec2 local = inverse.Apply(event.position);
+    const Optional<usize> handle = HandleAt(local);
+    if (!handle || !ResizableBefore(handle.Value()) || !ResizableAfter(handle.Value())) {
+        return Element::OnPreviewPointerDown(event);
+    }
+
+    hovered_ = handle;
+    // 두 번 누르기는 묶인 최대 크기로 앞 칸을 맞춘다(UE OnMouseButtonDoubleClick).
+    if (event.clickCount >= 2 && maxSlotSize_.IsBound()) {
+        if (const Optional<Vec2> wanted = maxSlotSize_.Execute(handle.Value())) {
+            const Optional<usize> before = ResizableBefore(handle.Value());
+            if (before) {
+                ResizeByDelta(handle.Value(),
+                              Component(wanted.Value(), Axis()) - lengths_[before.Value()]);
+            }
+
+            return {.handled = true};
+        }
+    }
+
+    // 누른 자리와 손잡이 가운데의 차이를 기억한다(다음 보이는 칸 앞이 손잡이 끝이다).
+    grabOffset_ = 0.0f;
+    for (usize i = handle.Value() + 1; i < slots_.Size(); ++i) {
+        if (!IsCollapsed(i)) {
+            grabOffset_ = Component(local, Axis()) - (offsets_[i] - style_.handleSize * 0.5f);
+            break;
+        }
+    }
+
+    resizing_ = true;
+    resizeSource_ = event.source;
+    resizeUser_ = event.userId;
+    resizePointer_ = event.pointerId;
+    InvalidatePaint();
+    return {.handled = true, .capture = true};
 }
 
 PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
@@ -505,8 +557,6 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
 
         return handle;
     };
-    const bool primary =
-        event.source == PointerSource::Touch || event.button == input::MouseButton::Left;
     switch (event.type) {
     case PointerEventType::Move:
         if (resizing_) {
@@ -523,37 +573,6 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
             InvalidatePaint();
         }
         break;
-    case PointerEventType::Down: {
-        if (!primary) {
-            break;
-        }
-
-        const Optional<usize> handle = handleUnder();
-        if (!handle) {
-            break;
-        }
-
-        hovered_ = handle;
-        // 두 번 누르기는 묶인 최대 크기로 앞 칸을 맞춘다(UE OnMouseButtonDoubleClick).
-        if (event.clickCount >= 2 && maxSlotSize_.IsBound()) {
-            if (const Optional<Vec2> wanted = maxSlotSize_.Execute(handle.Value())) {
-                const Optional<usize> before = ResizableBefore(handle.Value());
-                if (before) {
-                    ResizeByDelta(handle.Value(),
-                                  Component(wanted.Value(), Axis()) - lengths_[before.Value()]);
-                }
-
-                return {.handled = true};
-            }
-        }
-
-        resizing_ = true;
-        resizeSource_ = event.source;
-        resizeUser_ = event.userId;
-        resizePointer_ = event.pointerId;
-        InvalidatePaint();
-        return {.handled = true, .capture = true};
-    }
     case PointerEventType::Up:
     case PointerEventType::Cancel:
         if (resizing_ && event.source == resizeSource_ && event.userId == resizeUser_ &&
