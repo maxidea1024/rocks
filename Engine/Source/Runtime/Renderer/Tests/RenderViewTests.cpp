@@ -1,3 +1,5 @@
+#include "RendererTestMaterials.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Matrix4.h>
@@ -99,6 +101,7 @@ render::RenderInstanceDesc InstanceAt(const Mat4d& localToWorld,
     desc.localToWorld = localToWorld;
     desc.actorWorldPosition = localToWorld.GetTranslation();
     desc.maxDrawDistance = maxDrawDistance;
+    desc.sectionMaterials = renderer_test::DrawSectionMaterials;
     return desc;
 }
 
@@ -394,6 +397,8 @@ TEST(SceneVisibility_HandCases) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     render::RenderMeshTable meshes(allocator);
+    renderer_test::ReadyMaterials materials(allocator);
+    REQUIRE(materials.ready);
     RenderScene scene(allocator, Scene);
     TestMesh mesh;
     REQUIRE(meshes.Add(RenderMeshId{SlotHandle{0, 1}}, mesh.desc));
@@ -419,7 +424,7 @@ TEST(SceneVisibility_HandCases) {
          InstanceAt(Mat4d::Translation(Vec3d(1000.0, 0.0, 0.0)), 1000.0)}};
     render::SceneChangeList changes;
     changes.adds = adds;
-    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, 1));
+    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, materials, 1));
 
     Array<uint32> visible(allocator);
     const RenderView perspective = render::MakeRenderView(PerspectiveView()).Value();
@@ -440,7 +445,7 @@ TEST(SceneVisibility_HandCases) {
                                        scheduler, allocator, visible));
     CHECK(visible.Contains(0) && visible.Contains(1) && visible.Contains(7));
     CHECK(!visible.Contains(5) && !visible.Contains(6));
-    scene.Clear(meshes);
+    scene.Clear(meshes, materials);
 }
 
 // 시험 7(22.11절 (b)): 무작위 장면(위치·회전·비균일·음수 scale·거리 상한·플래그)에서 ParallelFor
@@ -452,6 +457,8 @@ TEST(SceneVisibility_ParallelMatchesSerialReference) {
     config.workerCount = 3;
     REQUIRE(scheduler.Start(config));
     render::RenderMeshTable meshes(allocator);
+    renderer_test::ReadyMaterials materials(allocator);
+    REQUIRE(materials.ready);
     RenderScene scene(allocator, Scene);
     TestMesh mesh;
     REQUIRE(meshes.Add(RenderMeshId{SlotHandle{0, 1}}, mesh.desc));
@@ -482,7 +489,7 @@ TEST(SceneVisibility_ParallelMatchesSerialReference) {
 
     render::SceneChangeList changes;
     changes.adds = adds.View();
-    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, 1));
+    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, materials, 1));
 
     ViewDesc views[4] = {PerspectiveView(), PerspectiveView(), OrthographicView(),
                          OrthographicView()};
@@ -561,7 +568,7 @@ TEST(SceneVisibility_ParallelMatchesSerialReference) {
         CHECK(checkedInside > 0 && checkedOutside > 0);
     }
 
-    scene.Clear(meshes);
+    scene.Clear(meshes, materials);
 }
 
 // 시험 8(22.9절 RA8, 개정 29): velocity 묶음은 이어지는 view의 움직인 행만이다. 처음 프레임은 없다.
@@ -571,6 +578,12 @@ TEST(Renderer_VelocityBatchesHoldMovingRowsOnly) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial material(allocator, {});
+    REQUIRE(material.ready);
+    const render::RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, material.Desc()}};
     TestMesh mesh;
     const RenderMeshAdd meshAdd{RenderMeshId{SlotHandle{0, 1}}, mesh.desc};
     const RenderInstanceAdd adds[] = {{RenderInstanceId{SlotHandle{0, 1}},
@@ -583,6 +596,7 @@ TEST(Renderer_VelocityBatchesHoldMovingRowsOnly) {
     RendererFramePacket packet;
     packet.scene = Scene;
     packet.views = Span<const ViewDesc>(&view, 1);
+    packet.changes.materialAdds = materialAdds;
     packet.changes.meshAdds = Span<const RenderMeshAdd>(&meshAdd, 1);
     packet.changes.adds = adds;
     REQUIRE(renderer.ApplyFrame(packet, 1));
@@ -641,6 +655,12 @@ TEST(Renderer_VelocityBatchBoundaries) {
     render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
     desc.gpuSceneCapacity = 3;
     Renderer renderer(allocator, desc);
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial material(allocator, {});
+    REQUIRE(material.ready);
+    const render::RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, material.Desc()}};
     TestMesh mesh;
     const RenderMeshAdd meshAdd{RenderMeshId{SlotHandle{0, 1}}, mesh.desc};
     const RenderInstanceAdd adds[] = {{RenderInstanceId{SlotHandle{0, 1}},
@@ -655,6 +675,7 @@ TEST(Renderer_VelocityBatchBoundaries) {
     RendererFramePacket packet;
     packet.scene = Scene;
     packet.views = Span<const ViewDesc>(&view, 1);
+    packet.changes.materialAdds = materialAdds;
     packet.changes.meshAdds = Span<const RenderMeshAdd>(&meshAdd, 1);
     packet.changes.adds = adds;
     REQUIRE(renderer.ApplyFrame(packet, 1));

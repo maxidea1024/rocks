@@ -108,6 +108,7 @@ internal static partial class MetaTests
                 arguments.AddRange(extra);
             }
 
+            arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
             var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
             LastStdErr = result.StdErr;
             if (expectedCode is null)
@@ -173,6 +174,7 @@ internal static partial class MetaTests
                     arguments.Add("--clang-arg=" + argument);
                 }
 
+                arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
                 return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
             }
 
@@ -241,6 +243,7 @@ internal static partial class MetaTests
                     arguments.Add("--clang-arg=" + argument);
                 }
 
+                arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
                 return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
             }
 
@@ -282,6 +285,7 @@ internal static partial class MetaTests
                 arguments.Add("--clang-arg=" + argument);
             }
 
+            arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
             var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
             Verify.That(result.ExitCode != 0, "throwing constructor was accepted");
             Verify.Contains("RMC3000", result.StdErr, "generated contract failure");
@@ -332,6 +336,7 @@ internal static partial class MetaTests
                     arguments.Add("--clang-arg=" + argument);
                 }
 
+                arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
                 var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
                 Verify.That(result.ExitCode != 0, "invalid nested declaration was accepted");
                 Verify.Contains($"{bad}:{line}: error RMC2000".Replace('\\', '/'), result.StdErr.Replace('\\', '/'), "nested source file and physical line");

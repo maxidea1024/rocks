@@ -27,7 +27,7 @@ internal static partial class MetaTests
                 "ROCKS_NATIVE() rocks::WeakObjectRef<Value> weak;\n" +
                 "ROCKS_NATIVE() int* raw = nullptr;\n" +
                 "ROCKS_NATIVE() Cache* borrowed = nullptr;\n" +
-                "ROCKS_NATIVE() Lease lease;\n" +
+                "ROCKS_NATIVE(WorldOnly) Lease lease;\n" +
                 // 소프트 참조는 대상을 담지 않으므로 인자(Holder)의 강한 참조를 따라가지 않는다(RMC2205 아님).
                 "ROCKS_NATIVE() rocks::SoftObjectRef<Holder> soft;\n" +
                 "explicit Value(rocks::Allocator& allocator) noexcept : soft(allocator) {}\n};\n}\n";

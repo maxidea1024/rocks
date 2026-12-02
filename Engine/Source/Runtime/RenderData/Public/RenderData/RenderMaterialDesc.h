@@ -1,0 +1,68 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <RenderData/RenderIds.h>
+
+// 렌더 머티리얼 기술이다(Docs/Design/Renderer 23.4절). 게임 lane이 머티리얼 에셋을 lease한 뒤
+// 머티리얼 추가 명령으로 넘긴다. RenderData는 MaterialSchema에 의존할 수 없으므로(MaterialSchema가
+// RenderData에 의존한다) 머티리얼 타입은 전방 선언으로만 받는다 — 정의는 렌더러가 include한다.
+//
+// 수명: parameters·artifacts·formatArtifacts는 쿠킹 Material 데이터를 빌린다. 게임 lane의 머티리얼
+// lease가 그 머티리얼의 materialRemoves가 적용되고 그 프레임 GPU가 끝날 때까지 살린다(메시 bulk와
+// 같은 규칙 — 22.2절). textures는 packet arena이고 렌더러가 복사한다.
+// RenderMaterialUpdate::parameters도 같은 lease 규칙이다(다음 갱신이 적용되고 GPU가 끝날 때까지).
+//
+// 사용 예(게임 lane):
+//   render::RenderMaterialDesc desc;
+//   desc.parameters = material.parameters.View();
+//   desc.artifacts = material.artifacts.View();
+//   desc.formatArtifacts = material.formatArtifacts.View();
+//   desc.referencedTextureCount = static_cast<uint32>(material.referencedTextures.Size());
+//   desc.parameterCollectionCount = static_cast<uint32>(material.parameterCollections.Size());
+//   desc.textures = textureRefs;   // referencedTextures 순
+namespace rocks::material {
+
+struct MaterialArtifact;
+struct MaterialFormatArtifact;
+struct MaterialParameterInfo;
+
+} // namespace rocks::material
+
+namespace rocks::render {
+
+struct RenderMaterialDesc {
+    // 파라미터 값 표다(Material::parameters 순 — RS0b는 머티리얼 기본값, 인스턴스 재정의는 MS6).
+    Span<const material::MaterialParameterInfo> parameters;
+    // 번역 결과 표다(Material::artifacts). 렌더러가 formatArtifacts에서 (장치 형식, 품질)로 고른다.
+    Span<const material::MaterialArtifact> artifacts;
+    Span<const material::MaterialFormatArtifact> formatArtifacts;
+    // 쿠킹 데이터 검증의 표 크기다(Material::referencedTextures·parameterCollections 수).
+    uint32 referencedTextureCount = 0;
+    uint32 parameterCollectionCount = 0;
+    // Material::referencedTextures 순 텍스처다(수가 referencedTextureCount와 같아야 한다 — 없는
+    // 텍스처는 null로 둔다).
+    Span<const RenderTextureRef> textures;
+};
+
+struct RenderMaterialAdd {
+    RenderMaterialId id;
+    RenderMaterialDesc desc;
+};
+
+// 파라미터·텍스처 교체다(artifact가 바뀌면 제거 + 추가). 빈 span은 "바꾸지 않음"이 아니라 그대로
+// 새 값이다(파라미터 표가 비어 있는 머티리얼). 수는 추가 때와 같아야 한다.
+struct RenderMaterialUpdate {
+    RenderMaterialId id;
+    Span<const material::MaterialParameterInfo> parameters;
+    Span<const RenderTextureRef> textures;
+};
+
+// 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).
+struct RenderMaterialAssignment {
+    RenderInstanceId instance;
+    uint32 section = 0;
+    RenderMaterialId material;
+};
+
+} // namespace rocks::render

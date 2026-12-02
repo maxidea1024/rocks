@@ -152,5 +152,63 @@ internal static partial class MetaTests
                 "editor combination: negated editor conditions are false, unknown chains are skipped entirely");
             return Task.CompletedTask;
         });
+
+        // 리플렉션 상수(6.2절): namespace 범위 선언의 한정 이름·형식 토큰·식 토큰·이름 줄. 클래스 범위·형식 누락은 RMC2000이다.
+        suite.Add("Meta.HeaderParserReadsReflectedConstants", () =>
+        {
+            const string text = """
+                namespace rocks::sample {
+                ROCKS_CONSTANT inline constexpr uint32 Slots = 4;
+                namespace detail {
+                ROCKS_CONSTANT inline constexpr usize Doubled =
+                    Slots * 2;
+                }
+                }
+                """;
+            IReadOnlyList<ParsedConstant> constants = ReflectionHeaderParser.ParseHeader("Constants.h", text).Constants;
+            Verify.Equal("rocks::sample::Slots|rocks::sample::detail::Doubled", string.Join("|", constants.Select(constant => constant.QualifiedName)), "qualified names");
+            Verify.Equal("rocks::sample::detail", constants[1].Scope, "namespace scope");
+            Verify.Equal("usize", string.Join(" ", constants[1].TypeTokens.Select(token => token.Text)), "type tokens");
+            Verify.Equal("Slots * 2", string.Join(" ", constants[1].Initializer.Select(token => token.Text)), "initializer tokens");
+            Verify.Equal(4, constants[1].Line, "name line");
+            Verify.That(Rejects("ROCKS_STRUCT() struct S { ROCKS_GENERATED_BODY()\nROCKS_CONSTANT inline constexpr int32 N = 1; };").Message.Contains("namespace scope",
+                StringComparison.Ordinal), "class scope constant");
+            Verify.That(Rejects("ROCKS_CONSTANT constexpr int32 N = 1;").Message.Contains("inline constexpr", StringComparison.Ordinal), "missing inline");
+            Verify.That(Rejects("ROCKS_CONSTANT inline constexpr N = 1;").Message.Contains("ROCKS_CONSTANT must be", StringComparison.Ordinal), "missing type");
+            return Task.CompletedTask;
+        });
+
+        // interface(2.6절): ROCKS_INTERFACE 종류, 멤버 함수의 virtual·= 0·소멸자(~로 시작하는 선언), 같은 헤더의 비리플렉션 레코드·클래스 템플릿 이름(2.3절).
+        suite.Add("Meta.HeaderParserReadsInterfacesAndPlainRecords", () =>
+        {
+            const string text = """
+                namespace rocks::sample {
+                struct Marker {};
+                template <class T> struct Tag {};
+                template <> struct Tag<int> {};
+                ROCKS_INTERFACE(NativeOnly)
+                class IUse {
+                    ROCKS_GENERATED_BODY()
+                public:
+                    virtual int32 Use() noexcept = 0;
+                    void Helper() noexcept {}
+                protected:
+                    ~IUse() = default;
+                };
+                }
+                """;
+            ParsedHeader header = ReflectionHeaderParser.ParseAll("Interface.h", text);
+            ParsedType type = header.Types.Single();
+            Verify.Equal(ParsedTypeKind.Interface, type.Kind, "interface kind");
+            ParsedMemberFunction use = type.OtherFunctions.Single(function => function.Name == "Use");
+            Verify.That(use.Virtual && use.Pure && !use.Destructor && use.Access == "public", "pure virtual function");
+            ParsedMemberFunction helper = type.OtherFunctions.Single(function => function.Name == "Helper");
+            Verify.That(!helper.Virtual && !helper.Pure, "inline nonvirtual function");
+            ParsedMemberFunction destructor = type.OtherFunctions.Single(function => function.Destructor);
+            Verify.That(destructor.Access == "protected" && !destructor.Virtual, "protected nonvirtual destructor");
+            Verify.Equal("rocks::sample::Marker", string.Join("|", header.PlainRecords), "plain records");
+            Verify.Equal("rocks::sample::Tag", string.Join("|", header.PlainTemplates), "primary class templates only");
+            return Task.CompletedTask;
+        });
     }
 }

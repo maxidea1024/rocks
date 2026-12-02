@@ -37,6 +37,10 @@ using world_fixture::SubobjectSceneComponent;
 
 namespace {
 
+// 원본 Level이 살아 있는 World에 저장본을 다시 편입하므로 레벨 인스턴스로 편입한다(Entity ID가
+// 겹치지 않게 — Docs/Design/WorldEditing.ko.md 2.3절).
+constexpr Guid ReloadInstance{0x5B0B1EC700000000ull, 1};
+
 // 리플렉션 World 시험 환경이다(WorldReflectionTests와 같은 수명 순서).
 struct SubobjectWorld {
     explicit SubobjectWorld(uint64 context) noexcept : types(allocator), modules(types, allocator) {
@@ -360,7 +364,7 @@ TEST(DefaultSubobject_LevelRoundTripAdoptsDeclaredSubobjects) {
                                   bytes.Value().View());
     REQUIRE(loaded);
     const ObjectHandle level = loaded.Value().Handle();
-    auto adopted = world.AdoptLevel(Move(loaded.Value()));
+    auto adopted = world.AdoptLevel(Move(loaded.Value()), ReloadInstance);
     REQUIRE(adopted);
     CHECK(adopted.Value().droppedEntries == 0);
 
@@ -460,7 +464,7 @@ TEST(DefaultSubobject_EngineActorRootSavedAsSubobject) {
                                   bytes.Value().View());
     REQUIRE(loaded);
     const ObjectHandle level = loaded.Value().Handle();
-    auto adopted = world.AdoptLevel(Move(loaded.Value()));
+    auto adopted = world.AdoptLevel(Move(loaded.Value()), ReloadInstance);
     REQUIRE(adopted);
     CHECK(adopted.Value().failedActors == 0);
 

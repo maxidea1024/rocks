@@ -3,6 +3,7 @@
 #include <Base/TypeTraits.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Config/CVarDefinition.h>
+#include <Base/Guid.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
@@ -13,6 +14,7 @@
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.h>
 #include <World/Component.h>
+#include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/Subsystem.h>
 
@@ -177,6 +179,11 @@ struct SpawnParams {
     // 소유 Actor·원인(Actor::SetOwner·SetInstigator와 같은 검사 — 실패하면 Spawn이 실패한다).
     ObjectHandle owner;
     ObjectHandle instigator;
+    // 영속 Entity ID다(Docs/Design/WorldEditing.ko.md 2.2절). 비어 있으면 새 무작위 값을
+    // 발급한다(발급 실패는 Spawn 실패). 값을 주면 그 값을 쓴다 — 액터 교체·삭제 undo·네트워크
+    // 수신처럼 옛 값을 이어받을 때다. 이 World의 살아 있는 Actor(파괴 요청 전)와 겹치면
+    // AlreadyExists다.
+    Guid entityGuid;
 
     // 위치·회전만 정한 Spawn 인자다(scale 1).
     static SpawnParams At(const Transform& at, ObjectHandle level = {}) noexcept {
@@ -473,6 +480,48 @@ public:
     // 붙인다. 21.3절 전환 정리가 이 순서에 기댄다).
     Result<void> DestroyActor(ObjectHandle actor) noexcept;
 
+    // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
+    // 넣고 파괴 요청이 뺀다. 없으면(빈 값·파괴 요청된 Actor·다른 World) null handle이다.
+    //
+    // 사용 예(편집 명령이 대상을 찾는다):
+    //   const ObjectHandle target = world.FindActorByEntityId(command.entity);
+    //   if (target.IsNull()) { return Result<void>::Failure(ErrorCode::StaleHandle); }
+    ObjectHandle FindActorByEntityId(Guid entityId) const noexcept;
+
+    // Actor의 World 안 Entity ID다. 단독 Spawn·편입이면 Actor::GetEntityGuid와 같고, 레벨
+    // 인스턴스로 편입했으면 DeriveGuid(LevelInstanceEntityDomain, levelInstanceGuid,
+    // entityGuid)다(2.3절). 이 World 장부의 Actor가 아니면 빈 Guid다.
+    Guid GetEntityId(ObjectHandle actor) const noexcept;
+
+    // target(Actor 또는 Actor 아래 객체)을 가리키는 EntityRef를
+    // 만든다(Docs/Design/WorldEditing.ko.md 2.5절). referrerLevel이 target Actor의 Level이면
+    // entity는 그 Actor의 원래 entityGuid(같은 레벨 패키지 안 참조 — 레벨 인스턴스마다 그 인스턴스
+    // 안으로 풀린다), 아니면(빈 handle 포함) World 안 Entity ID다(WE-D19). subPath는 Actor 아래
+    // 객체 경로('.'로 이은 이름 — Actor면 빈 값)다. 오류: target이 이 World 장부의 Actor나 그 아래
+    // 객체가 아니면(Level·World 밖 객체) InvalidArgument, 객체 접근 오류(StaleHandle 등)는 그 오류,
+    // 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto ref = world.MakeEntityRef(allocator, component);
+    //   const ObjectHandle same = ref ? world.Resolve(ref.Value()) : ObjectHandle{};
+    Result<EntityRef> MakeEntityRef(Allocator& allocator, ObjectHandle target,
+                                    ObjectHandle referrerLevel = {}) noexcept;
+
+    // ref가 가리키는 객체다(2.5절 — 약한 풀기). referrerLevel을 주면 먼저 그 Level의 인스턴스
+    // Guid로 결합한 Entity ID를 찾아 그 Level의 Actor면 그것을 쓰고, 아니면 값 그대로 World 색인을
+    // 찾는다. 그 Actor 아래로 subPath를 이름마다 내려간다. 없으면(상주하지 않음·파괴 요청됨·경로
+    // 없음) null handle이다.
+    ObjectHandle Resolve(const EntityRef& ref, ObjectHandle referrerLevel = {}) noexcept;
+
+    // 레벨 인스턴스 Entity ID 결합의 도메인이다(Docs/Design/WorldEditing.ko.md WE-D15·WE-D18 —
+    // 형식을 바꾸면 새 판 이름을 쓴다).
+    static constexpr StringView LevelInstanceEntityDomain = "Rocks.World.LevelInstanceEntity.v1";
+
+    // EntityRef subPath의 이름 구분자와 Actor 아래 경로의 최대 깊이다(MakeEntityRef — 더 깊으면
+    // InvalidArgument).
+    static constexpr StringView EntityRefPathSeparator = ".";
+    static constexpr usize MaxEntityRefDepth = 16;
+
     // 이 World에 레코드가 있는 Actor인지다(Constructed·파괴 대기 포함, 정리 완료 후 false).
     bool HasActor(ObjectHandle actor) const noexcept;
 
@@ -591,7 +640,13 @@ public:
     //   auto root = LoadObjectGraph(allocator, world.Objects(), types, world.Access(), bytes);
     //   auto adopted = world.AdoptLevel(Move(root.Value()));
     //   // adopted.Value().level은 CreateLevel로 만든 Level처럼 쓴다
-    Result<LevelAdoption> AdoptLevel(RootRef<Object>&& loaded) noexcept;
+    // levelInstanceGuid를 주면 레벨 인스턴스로 편입한다: Actor의 World 안 Entity ID가
+    // DeriveGuid(LevelInstanceEntityDomain, levelInstanceGuid, entityGuid)가 되어 같은 레벨
+    // 패키지를 여러 번 편입할 수 있다(Docs/Design/WorldEditing.ko.md 2.3절). Actor의 entityGuid가
+    // 비어 있으면 CorruptData, 같은 Entity ID가 이 Level 안이나 World에 이미 있으면
+    // AlreadyExists다(둘 다 아무것도 바꾸지 않고 원인을 로그로 남긴다).
+    Result<LevelAdoption> AdoptLevel(RootRef<Object>&& loaded,
+                                     Guid levelInstanceGuid = {}) noexcept;
 
     // 이 World에 레코드가 있는 Level인지다(파괴 대기 포함).
     bool HasLevel(ObjectHandle level) const noexcept;
@@ -830,6 +885,8 @@ private:
         Transform spawnTransform;
         // Spawn 순번이다(GetSpawnOrder — spawnedTotal_로 매긴다).
         uint64 spawnOrder = 0;
+        // World 안 Entity ID다(entityIndex_의 key — 레벨 인스턴스면 결합 값, WorldEditing 2.3절).
+        Guid entityId;
         // 마지막 SetLifeSpan의 번호다(0이면 없음 — 힙의 오래된 항목은 번호가 달라 무시한다).
         uint64 lifeSpanSequence = 0;
         // 시작 전에 건 LifeSpan(초)이다. 시작할 때 건다(0이면 없음).
@@ -870,6 +927,8 @@ private:
         bool pendingDestroy = false;
         // Level이 클러스터 루트다(Level 타입이 완전한 필드 배치일 때 — GC-S7).
         bool clustered = false;
+        // 레벨 인스턴스로 편입했으면 그 Guid다(단독 편입·CreateLevel은 빈 값 — WorldEditing 2.3절).
+        Guid instanceGuid;
     };
 
     // hook 실행 깊이를 세는 범위다. 깊이가 0이 아니면 Initialize·BeginPlay·Tick·Shutdown은 Busy다.
@@ -950,6 +1009,8 @@ private:
     void DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
+    // record의 Entity 색인 항목을 뺀다(그 Actor의 항목일 때만 — WorldEditing 2.3절).
+    void ForgetEntityId(const ActorRecord& record) noexcept;
     void StepGarbageCollection() noexcept;
     // STW 병렬 전체 수집(회수는 미룸)을 한다. 진행 중인 증분 cycle은 Marking이면 취소하고, 그
     // 뒤면 회수 없이 끝낸다. 수집하지 못했으면(Busy) 거짓이다.
@@ -1106,6 +1167,8 @@ private:
     TimeStepPolicy timeStep_;
     SlotArray<ActorRecord> actors_;
     HashMap<uint32, SlotHandle> actorIndex_;
+    // 영속 Entity ID → Actor 색인이다(WorldEditing 2.3절 — Spawn·편입이 넣고 파괴 요청이 뺀다).
+    HashMap<Guid, ObjectHandle> entityIndex_;
     Array<LevelRecord> levels_;
     // Level 객체의 슬롯 번호 집합이다(값은 쓰지 않는다). 파괴 요청 목록에서 Level을 Level 수에
     // 비례하는 훑기 없이 가려낸다(RepairBypassedObjects).

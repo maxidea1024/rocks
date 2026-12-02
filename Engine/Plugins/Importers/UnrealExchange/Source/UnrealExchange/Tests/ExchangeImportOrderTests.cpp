@@ -252,13 +252,14 @@ private:
     Span<const StringView> paths_;
 };
 
-// 묶음에 없는 Hard 대상: 텍스처·머티리얼 계열(인스턴스·함수 포함 — UnrealExchange 개정 36)은 경고,
-// 그 밖(스켈레톤 등)은 오류(단위 실패와 전파), 범위 밖 클래스·Soft는 무시, 기존 에셋 조회에
-// 있으면(redirect를 푼 경로) 진단 없음.
+// 묶음에 없는 Hard 대상: 텍스처·머티리얼 계열(인스턴스·함수 포함 — UnrealExchange 개정 36)·물리
+// 재질(개정 41)은 경고, 그 밖(스켈레톤 등)은 오류(단위 실패와 전파), 범위 밖 클래스·Soft는 무시,
+// 기존 에셋 조회에 있으면(redirect를 푼 경로) 진단 없음.
 TEST(UnrealExchange_PlanMissingDependencies) {
     SystemAllocator allocator;
     const SyntheticDependency meshDependencies[] = {
         {"/Game/Ext/MI.MI", "MaterialInstanceConstant"},
+        {"/Game/Ext/PA.PA", "PhysicsAsset"},
         {"/Game/Ext/Phys.Phys", "PhysicalMaterial"},
         {"/Game/Ext/SKEL.SKEL", "Skeleton"},
         {"/Game/Ext/T.T", "TextureCube"},
@@ -277,7 +278,7 @@ TEST(UnrealExchange_PlanMissingDependencies) {
         ExchangeDiagnostics diagnostics(allocator);
         REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), {}, bundle, plan,
                               diagnostics, Span<const SyntheticRedirect>(redirects)));
-        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 3);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 4);
         CHECK(CountIssues(diagnostics, AssetDiagnosticCode::MissingDependency,
                           ExchangeIssue::MissingTarget) == 1);
         // 함수 의존은 redirect를 푼 경로로 보고한다.
@@ -308,7 +309,7 @@ TEST(UnrealExchange_PlanMissingDependencies) {
         REQUIRE(PlanSynthetic(allocator, Span<const SyntheticAsset>(assets), options, bundle, plan,
                               diagnostics, Span<const SyntheticRedirect>(redirects)));
         CHECK(diagnostics.Count(AssetDiagnosticCode::MissingDependency) == 0);
-        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 1);
+        CHECK(diagnostics.Count(AssetDiagnosticCode::MissingUnrealDependency) == 2);
         CHECK(UnitOfAsset(plan, 0).state == ExchangeUnitState::Ready);
         CHECK(UnitOfAsset(plan, 1).state == ExchangeUnitState::Ready &&
               UnitOfAsset(plan, 1).depth == 1);

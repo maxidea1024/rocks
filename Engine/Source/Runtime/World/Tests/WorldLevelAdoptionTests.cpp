@@ -2,6 +2,7 @@
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionTypes.generated.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -28,6 +29,7 @@
 #include <World/Primitives/TriggerBox.generated.h>
 #include <World/Primitives/TriggerBox.h>
 #include <World/SceneComponent.generated.h>
+#include <World/SoftEntityId.h>
 #include <World/Private/LevelGraphTestAccess.h>
 #include <World/World.h>
 #include <math.h>
@@ -90,6 +92,14 @@ struct AdoptionFixture {
         return root ? root.Value() : ObjectHandle{};
     }
 
+    // 같은 World에 저장본을 다시 편입하는 시험은 원본이 살아 있어 같은 Entity ID가 겹치므로 레벨
+    // 인스턴스로 편입한다(Docs/Design/WorldEditing.ko.md 2.3절). 편입마다 다른 값이다.
+    Guid Instance() noexcept {
+        return Guid{InstanceGuidHigh, ++instanceCount};
+    }
+
+    static constexpr uint64 InstanceGuidHigh = 0x1A57A1CE00000000ull;
+    uint64 instanceCount = 0;
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
@@ -231,7 +241,7 @@ TEST(LevelAdoption_RoundTripMatchesSpawnedLevel) {
     REQUIRE(reloaded);
     const ObjectHandle loadedLevel = reloaded.Value().Handle();
     CHECK(loadedLevel != source.Value());
-    auto adopted = world.AdoptLevel(Move(reloaded.Value()));
+    auto adopted = world.AdoptLevel(Move(reloaded.Value()), fixture.Instance());
     REQUIRE(adopted);
     CHECK(adopted.Value().level == loadedLevel);
     CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0);
@@ -331,7 +341,7 @@ TEST(LevelAdoption_FailedActorIsCountedAndRemoved) {
                                    [](Level& level) noexcept { return level.Actors()[0]; });
     REQUIRE(first);
     REQUIRE(detail::LevelGraphTestAccess::SetTickInterval(world, first.Value(), -1.0));
-    auto adopted = world.AdoptLevel(Move(reloaded.Value()));
+    auto adopted = world.AdoptLevel(Move(reloaded.Value()), fixture.Instance());
     REQUIRE(adopted);
     CHECK(adopted.Value().actors == 2);
     CHECK(adopted.Value().failedActors == 1);
@@ -369,24 +379,24 @@ TEST(LevelAdoption_RejectsInvalidRoots) {
     auto notLevel = fixture.SaveAndReload(actor.Value());
     REQUIRE(notLevel);
     const ObjectHandle loadedActor = notLevel.Value().Handle();
-    auto mismatched = world.AdoptLevel(Move(notLevel.Value()));
+    auto mismatched = world.AdoptLevel(Move(notLevel.Value()), fixture.Instance());
     CHECK(!mismatched && mismatched.Error() == ErrorCode::TypeMismatch);
     CHECK(!world.GetActorState(loadedActor));
 
     // 이미 장부에 있는 Level(만든 Level 자체).
     auto pinned = world.Objects().TryPin<Object>(world.Access(), source.Value());
     REQUIRE(pinned);
-    auto duplicate = world.AdoptLevel(Move(pinned.Value()));
+    auto duplicate = world.AdoptLevel(Move(pinned.Value()), fixture.Instance());
     CHECK(!duplicate && duplicate.Error() == ErrorCode::AlreadyExists);
 
     // 한 번 편입한 Level을 다시 편입할 수 없다.
     auto reloaded = fixture.SaveAndReload(source.Value());
     REQUIRE(reloaded);
     const ObjectHandle loadedLevel = reloaded.Value().Handle();
-    REQUIRE(world.AdoptLevel(Move(reloaded.Value())));
+    REQUIRE(world.AdoptLevel(Move(reloaded.Value()), fixture.Instance()));
     auto again = world.Objects().TryPin<Object>(world.Access(), loadedLevel);
     REQUIRE(again);
-    auto twice = world.AdoptLevel(Move(again.Value()));
+    auto twice = world.AdoptLevel(Move(again.Value()), fixture.Instance());
     CHECK(!twice && twice.Error() == ErrorCode::AlreadyExists);
     REQUIRE(world.Shutdown());
 
@@ -394,7 +404,7 @@ TEST(LevelAdoption_RejectsInvalidRoots) {
     AdoptionFixture created;
     REQUIRE(created.registered);
     RootRef<Object> empty;
-    auto early = created.world->AdoptLevel(Move(empty));
+    auto early = created.world->AdoptLevel(Move(empty), created.Instance());
     CHECK(!early && early.Error() == ErrorCode::InvalidArgument);
 }
 
@@ -413,7 +423,7 @@ TEST(LevelAdoption_CleansNullsAndOutsideRoot) {
     REQUIRE(Access::AppendComponent(world, graph.actorA, ObjectHandle{}));
     REQUIRE(Access::SetRoot(world, graph.actorB, graph.s2));
 
-    auto adopted = world.AdoptLevel(Move(graph.root));
+    auto adopted = world.AdoptLevel(Move(graph.root), fixture.Instance());
     REQUIRE(adopted);
     CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0);
     CHECK(adopted.Value().droppedEntries == 3);
@@ -455,7 +465,7 @@ TEST(LevelAdoption_AttachmentRulesOnLoad) {
     REQUIRE(outsiderScene);
     REQUIRE(Access::SetAttachParent(world, graph.s2, outsiderScene.Value(), ""));
 
-    auto adopted = world.AdoptLevel(Move(graph.root));
+    auto adopted = world.AdoptLevel(Move(graph.root), fixture.Instance());
     REQUIRE(adopted);
     CHECK(adopted.Value().droppedEntries == 1);
     CHECK(world.With<SceneComponent>(graph.s3, [&](SceneComponent& c) noexcept {
@@ -480,7 +490,7 @@ TEST(LevelAdoption_AttachmentRulesOnLoad) {
     REQUIRE(other.With<SceneComponent>(
         mobility.s2, [](SceneComponent& c) noexcept { c.SetMobility(ComponentMobility::Static); }));
     REQUIRE(Access::SetAttachParent(other, mobility.s3, ObjectHandle{}, "Stray"));
-    auto moved = other.AdoptLevel(Move(mobility.root));
+    auto moved = other.AdoptLevel(Move(mobility.root), second.Instance());
     REQUIRE(moved);
     CHECK(moved.Value().droppedEntries == 1);
     CHECK(other.With<SceneComponent>(
@@ -535,7 +545,7 @@ TEST(LevelAdoption_RejectsCorruptGraphsUnchanged) {
         // 거부 뒤에도 그래프를 살펴보려고 루트를 하나 더 잡아 둔다.
         auto keep = world.Objects().TryPin<Object>(world.Access(), graph.level);
         REQUIRE(keep);
-        auto adopted = world.AdoptLevel(Move(graph.root));
+        auto adopted = world.AdoptLevel(Move(graph.root), fixture.Instance());
         CHECK(!adopted && adopted.Error() == ErrorCode::InvalidArgument);
         CHECK(StillUnadopted(world, graph));
         CHECK(world.With<Level>(graph.level, [&](Level& level) noexcept {
@@ -555,7 +565,7 @@ TEST(LevelAdoption_WhilePlaying) {
     LoadedGraph graph;
     REQUIRE(BuildLoadedGraph(fixture, graph));
     REQUIRE(world.BeginPlay());
-    auto adopted = world.AdoptLevel(Move(graph.root));
+    auto adopted = world.AdoptLevel(Move(graph.root), fixture.Instance());
     REQUIRE(adopted);
     auto initialized = world.GetActorState(graph.actorA);
     CHECK(initialized && initialized.Value() == ActorState::Initialized);
@@ -564,6 +574,201 @@ TEST(LevelAdoption_WhilePlaying) {
     CHECK(playing && playing.Value() == ActorState::Playing);
     auto component = world.GetComponentState(graph.s2);
     CHECK(component && component.Value() == ComponentState::Playing);
+    REQUIRE(world.Shutdown());
+}
+
+// 영속 Entity ID(Docs/Design/WorldEditing.ko.md 2.2·2.3절): Spawn 발급·이어받기, 살아 있는 값과
+// 겹친 이어받기 거부, 파괴 요청 때 색인에서 빠져 같은 값으로 다시 만들 수 있음.
+TEST(EntityId_SpawnIssuesInheritsAndForgetsOnDestroyRequest) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto first = world.SpawnActor<Actor>();
+    auto second = world.SpawnActor<Actor>();
+    REQUIRE(first && second);
+    Guid firstGuid;
+    Guid secondGuid;
+    REQUIRE(world.With<Actor>(first.Value(),
+                              [&](Actor& a) noexcept { firstGuid = a.GetEntityGuid(); }));
+    REQUIRE(world.With<Actor>(second.Value(),
+                              [&](Actor& a) noexcept { secondGuid = a.GetEntityGuid(); }));
+    CHECK(!(firstGuid == Guid{}) && !(firstGuid == secondGuid));
+    CHECK(world.GetEntityId(first.Value()) == firstGuid);
+    CHECK(world.FindActorByEntityId(firstGuid) == first.Value());
+    CHECK(world.FindActorByEntityId(Guid{}).IsNull());
+
+    SpawnParams inherit;
+    inherit.entityGuid = firstGuid;
+    auto clash = world.SpawnActor<Actor>(inherit);
+    CHECK(!clash && clash.Error() == ErrorCode::AlreadyExists);
+
+    // 파괴는 프레임 끝까지 미뤄지지만 색인에서는 요청 때 빠진다 — 같은 값으로 바로 다시 만든다.
+    REQUIRE(world.DestroyActor(first.Value()));
+    CHECK(world.FindActorByEntityId(firstGuid).IsNull());
+    auto revived = world.SpawnActor<Actor>(inherit);
+    REQUIRE(revived);
+    CHECK(world.FindActorByEntityId(firstGuid) == revived.Value());
+    REQUIRE(world.With<Actor>(revived.Value(),
+                              [&](Actor& a) noexcept { CHECK(a.GetEntityGuid() == firstGuid); }));
+    // 옛 Actor의 정리가 새 Actor의 항목을 지우지 않는다.
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(world.FindActorByEntityId(firstGuid) == revived.Value());
+    REQUIRE(world.Shutdown());
+}
+
+// 편입(2.3절): 저장 값이 그래프 왕복에 남고, 인스턴스 Guid 없이 원본이 살아 있는 World에 다시
+// 편입하면 AlreadyExists, 인스턴스로 편입하면 결합 값으로 찾는다. 값 없음은 CorruptData, Level 안
+// 겹침은 AlreadyExists이고 둘 다 아무것도 바꾸지 않는다.
+TEST(EntityId_AdoptionKeepsChecksAndCombinesInstanceIds) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto source = world.CreateLevel("Ids");
+    REQUIRE(source);
+    SpawnParams params;
+    params.level = source.Value();
+    auto a = world.SpawnActor<Actor>(params);
+    auto b = world.SpawnActor<Actor>(params);
+    REQUIRE(a && b);
+    const Guid aGuid = world.GetEntityId(a.Value());
+    const Guid bGuid = world.GetEntityId(b.Value());
+
+    auto loadedActors = [&](ObjectHandle level, ObjectHandle(&out)[2]) noexcept {
+        return world.With<Level>(level, [&](Level& value) noexcept {
+            out[0] = value.Actors()[0];
+            out[1] = value.Actors()[1];
+        });
+    };
+
+    // 인스턴스 없이 다시 편입 — 원본과 겹친다.
+    auto same = fixture.SaveAndReload(source.Value());
+    REQUIRE(same);
+    ObjectHandle sameActors[2];
+    REQUIRE(loadedActors(same.Value().Handle(), sameActors));
+    REQUIRE(world.With<Actor>(sameActors[0],
+                              [&](Actor& v) noexcept { CHECK(v.GetEntityGuid() == aGuid); }));
+    auto clash = world.AdoptLevel(Move(same.Value()));
+    CHECK(!clash && clash.Error() == ErrorCode::AlreadyExists);
+    CHECK(world.FindActorByEntityId(aGuid) == a.Value());
+
+    // 값 없음과 Level 안 겹침.
+    auto missing = fixture.SaveAndReload(source.Value());
+    REQUIRE(missing);
+    ObjectHandle missingActors[2];
+    REQUIRE(loadedActors(missing.Value().Handle(), missingActors));
+    REQUIRE(detail::LevelGraphTestAccess::SetEntityGuid(world, missingActors[1], Guid{}));
+    auto corrupt = world.AdoptLevel(Move(missing.Value()), fixture.Instance());
+    CHECK(!corrupt && corrupt.Error() == ErrorCode::CorruptData);
+
+    auto repeated = fixture.SaveAndReload(source.Value());
+    REQUIRE(repeated);
+    ObjectHandle repeatedActors[2];
+    REQUIRE(loadedActors(repeated.Value().Handle(), repeatedActors));
+    REQUIRE(detail::LevelGraphTestAccess::SetEntityGuid(world, repeatedActors[1], aGuid));
+    auto doubled = world.AdoptLevel(Move(repeated.Value()), fixture.Instance());
+    CHECK(!doubled && doubled.Error() == ErrorCode::AlreadyExists);
+
+    // 인스턴스 둘로 같은 Level을 두 번 편입한다.
+    const Guid firstInstance = fixture.Instance();
+    const Guid secondInstance = fixture.Instance();
+    ObjectHandle placed[2][2];
+    const Guid instances[2] = {firstInstance, secondInstance};
+    for (usize copy = 0; copy < 2; ++copy) {
+        auto reloaded = fixture.SaveAndReload(source.Value());
+        REQUIRE(reloaded);
+        REQUIRE(loadedActors(reloaded.Value().Handle(), placed[copy]));
+        REQUIRE(world.AdoptLevel(Move(reloaded.Value()), instances[copy]));
+    }
+
+    for (usize copy = 0; copy < 2; ++copy) {
+        const Guid aId = DeriveGuid(World::LevelInstanceEntityDomain, instances[copy], aGuid);
+        const Guid bId = DeriveGuid(World::LevelInstanceEntityDomain, instances[copy], bGuid);
+        CHECK(world.GetEntityId(placed[copy][0]) == aId);
+        CHECK(world.FindActorByEntityId(aId) == placed[copy][0]);
+        CHECK(world.FindActorByEntityId(bId) == placed[copy][1]);
+        REQUIRE(world.With<Actor>(placed[copy][0],
+                                  [&](Actor& v) noexcept { CHECK(v.GetEntityGuid() == aGuid); }));
+    }
+
+    CHECK(world.FindActorByEntityId(aGuid) == a.Value());
+    REQUIRE(world.Shutdown());
+}
+
+// Entity 참조(Docs/Design/WorldEditing.ko.md 2.5절): Actor·Component 왕복, 파괴 요청 뒤 null,
+// Level· World 밖 객체 거부, 같은 레벨을 인스턴스 둘로 편입했을 때 그 Level 기준 참조(원래 값)가 각
+// 인스턴스 안으로 풀리고, 다른 Level 기준 참조(Entity ID)는 그 인스턴스의 Actor로 풀린다.
+TEST(EntityRef_MakeAndResolveFollowLevelScope) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto source = world.CreateLevel("Refs");
+    REQUIRE(source);
+    SpawnParams params;
+    params.level = source.Value();
+    auto holder = world.SpawnActor<Actor>(params);
+    REQUIRE(holder);
+    auto scene = world.AddComponent<SceneComponent>(holder.Value());
+    REQUIRE(scene);
+
+    // 단독 Level: Actor는 빈 경로, Component는 이름 경로.
+    auto actorRef = world.MakeEntityRef(fixture.allocator, holder.Value());
+    auto sceneRef = world.MakeEntityRef(fixture.allocator, scene.Value());
+    REQUIRE(actorRef && sceneRef);
+    CHECK(actorRef.Value().subPath.IsEmpty());
+    CHECK(!sceneRef.Value().subPath.IsEmpty());
+    CHECK(world.Resolve(actorRef.Value()) == holder.Value());
+    CHECK(world.Resolve(sceneRef.Value()) == scene.Value());
+    auto levelRef = world.MakeEntityRef(fixture.allocator, source.Value());
+    CHECK(!levelRef && levelRef.Error() == ErrorCode::InvalidArgument);
+
+    // 같은 Level을 인스턴스 둘로 편입한다.
+    const Guid instances[2] = {fixture.Instance(), fixture.Instance()};
+    ObjectHandle levels[2];
+    ObjectHandle placedScenes[2];
+    for (usize copy = 0; copy < 2; ++copy) {
+        auto reloaded = fixture.SaveAndReload(source.Value());
+        REQUIRE(reloaded);
+        levels[copy] = reloaded.Value().Handle();
+        auto adopted = world.AdoptLevel(Move(reloaded.Value()), instances[copy]);
+        REQUIRE(adopted);
+        auto actor = world.With<Level>(levels[copy],
+                                       [](Level& level) noexcept { return level.Actors()[0]; });
+        REQUIRE(actor);
+        ObjectHandle components[1];
+        auto count = world.GetComponents(actor.Value(), Span<ObjectHandle>(components, 1));
+        REQUIRE(count && count.Value() == 1);
+        placedScenes[copy] = components[0];
+    }
+
+    // 인스턴스 0의 Level 기준 참조는 원래 값이고, 같은 값이 각 인스턴스 Level 기준으로 그 안의
+    // Component로 풀린다. Level 문맥 없이 풀면 원래 값과 같은 Entity ID인 단독 원본이다.
+    auto local = world.MakeEntityRef(fixture.allocator, placedScenes[0], levels[0]);
+    REQUIRE(local);
+    CHECK(local.Value().entity == world.GetEntityId(holder.Value()));
+    CHECK(world.Resolve(local.Value(), levels[0]) == placedScenes[0]);
+    CHECK(world.Resolve(local.Value(), levels[1]) == placedScenes[1]);
+    CHECK(world.Resolve(local.Value()) == scene.Value());
+
+    // 다른 Level(원본) 기준 참조는 인스턴스 1의 Entity ID다.
+    auto foreign = world.MakeEntityRef(fixture.allocator, placedScenes[1], source.Value());
+    REQUIRE(foreign);
+    CHECK(world.Resolve(foreign.Value(), source.Value()) == placedScenes[1]);
+    CHECK(world.Resolve(foreign.Value()) == placedScenes[1]);
+
+    // SoftEntityId 값 왕복.
+    SoftEntityId stored(fixture.allocator);
+    REQUIRE(stored.Assign(foreign.Value()));
+    auto back = stored.ToRef(fixture.allocator);
+    REQUIRE(back);
+    CHECK(world.Resolve(back.Value()) == placedScenes[1]);
+
+    // 파괴 요청 뒤에는 풀리지 않는다.
+    REQUIRE(world.DestroyActor(holder.Value()));
+    CHECK(world.Resolve(actorRef.Value()).IsNull());
+    CHECK(world.Resolve(sceneRef.Value()).IsNull());
     REQUIRE(world.Shutdown());
 }
 

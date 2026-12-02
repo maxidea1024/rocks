@@ -55,6 +55,9 @@ public:
 
 namespace rocks {
 
+// SaveActor target 필드에 쓰는 Entity ID다(SoftEntityId 저장 왕복 — WorldEditing 2.5절).
+constexpr Guid SavedEntityTarget{0x5AFE0000E7717100ull, 0x0000000000000042ull};
+
 template <>
 struct GeneratedType<NullSlotProbe> {
     static Result<void> InsertNull(World& world, ObjectHandle actor, usize index) noexcept {
@@ -262,12 +265,12 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
         // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다).
         {ObjectTypeIdOf<Level>(), TypeId{}, 2},
-        {ObjectTypeIdOf<Actor>(), TypeId{}, 8},
+        {ObjectTypeIdOf<Actor>(), TypeId{}, 9},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 상속
         // tickSettings·enabled·componentTags.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 12},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 11},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 13},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 14},
     };
     for (const Expected& entry : expected) {
@@ -614,6 +617,12 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
             return soft;
         }
 
+        // World 객체 영속 참조(WorldEditing 2.5절)도 그래프 왕복에 남는다.
+        actor.target.entity = SavedEntityTarget;
+        if (auto path = actor.target.subPath.TryAssign("SceneComponent_0"); !path) {
+            return path;
+        }
+
         if (auto disabled = actor.SetEnabled(false); !disabled) {
             return disabled;
         }
@@ -692,6 +701,8 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
                 CHECK(actor->label.View() == StringView("저장 시험"));
                 CHECK(actor->asset.asset == asset);
                 CHECK(actor->asset.objectPath.View() == StringView("Body.Socket"));
+                CHECK(actor->target.entity == SavedEntityTarget);
+                CHECK(actor->target.subPath.View() == StringView("SceneComponent_0"));
                 CHECK(!actor->IsEnabled());
                 // NATIVE 멤버는 저장하지 않으므로 기본값이다.
                 CHECK(actor->lease.token == 0);

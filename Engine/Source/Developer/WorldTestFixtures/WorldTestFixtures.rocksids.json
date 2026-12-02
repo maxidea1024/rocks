@@ -24,6 +24,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SaveActor::target",
+      "id": "4767c25d3a5143cfa830957cb8b5256d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SaveComponent::sibling",
       "id": "499ad4cb15cc4c60aafde3572f7bd838",
       "aliases": [],

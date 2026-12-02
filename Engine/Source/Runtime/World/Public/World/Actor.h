@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Text/Name.h>
@@ -141,6 +142,14 @@ public:
     // 소속 Level이다(Spawn 시 정해지며 바뀌지 않는다). World 연결 전이면 null handle이다.
     ObjectHandle GetLevel() const noexcept {
         return level_;
+    }
+
+    // 영속 Entity ID의 저장 값이다(Docs/Design/WorldEditing.ko.md 2.1절). Spawn이
+    // 발급하고(SpawnParams:: entityGuid로 이어받기), 레벨 로드가 유지한다. 바꿀 수 없다. 레벨
+    // 인스턴스로 편입한 Actor의 World 안 식별은 이 값이 아니라 World::GetEntityId다(인스턴스 결합
+    // — 2.3절).
+    Guid GetEntityGuid() const noexcept {
+        return entityGuid_;
     }
 
     // World에 기록된 현재 수명 단계다. World 연결 전이면 Constructed다.
@@ -371,6 +380,9 @@ private:
     // 값을 생략하므로 기본값 변경이 인스턴스에 반영된다. 9.1절).
     ROCKS_PROPERTY(Name = "tickSettings") TickSettings tickSettings_;
     ROCKS_PROPERTY(ReadOnly, Name = "enabled", ScriptReadOnly) bool enabled_ = true;
+    // 영속 Entity ID의 저장 값이다(WorldEditing 2.1절 — ReadOnly·setter 없음, World가 Spawn 때
+    // 쓴다).
+    ROCKS_PROPERTY(ReadOnly, Name = "entityGuid") Guid entityGuid_;
     // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags).
     ROCKS_PROPERTY(ReadOnly, Name = "tags") Array<Name> tags_;
     ROCKS_NATIVE() bool tickEnabled_ = true;

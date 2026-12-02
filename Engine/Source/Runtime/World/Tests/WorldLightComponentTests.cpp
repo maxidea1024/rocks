@@ -872,9 +872,10 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 8 — 태그 ER 31.4절·hit·overlap 이벤트
-    // PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase 11·LightComponent 14·LocalLight
-    // 3·Point 5·Spot 2·Rect 4·Directional 15·Sky 8, 광원 Actor 1(선언 root — Prefab 10.7절)이다.
+    // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 9 — 영속 Entity ID·태그
+    // ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase
+    // 11·LightComponent 14·LocalLight 3·Point 5·Spot 2·Rect 4·Directional 15·Sky 8, 광원 Actor
+    // 1(선언 root — Prefab 10.7절)이다.
     const Expected expected[] = {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 23, true},
         {ObjectTypeIdOf<LightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 37, true},
@@ -884,9 +885,9 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 44, false},
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 52, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 31, false},
-        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 8, true},
-        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 9, false},
-        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 9, false},
+        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 9, true},
+        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 10, false},
+        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 10, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

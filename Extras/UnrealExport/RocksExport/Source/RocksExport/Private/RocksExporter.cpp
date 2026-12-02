@@ -15,9 +15,11 @@
 #include "RocksExportClosure.h"
 #include "RocksExportCommon.h"
 #include "RocksJsonWriter.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "RocksAnimSequenceExtractor.h"
 #include "RocksMaterialBaker.h"
 #include "RocksMaterialExtractor.h"
+#include "RocksPhysicalMaterialExtractor.h"
 #include "RocksSkeletalMeshExtractor.h"
 #include "RocksSkeletonExtractor.h"
 #include "RocksStaticMeshExtractor.h"
@@ -110,14 +112,14 @@ namespace RocksExporterPrivate
 		}
 	}
 
-	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열). 로드 실패는 에셋 수준
+	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질). 로드 실패는 에셋 수준
 	// error 진단이다. blob 쓰기 실패만 false다.
 	static bool ExtractBody(FRocksExportAsset& Asset, const TArray<FRocksExportRedirect>& Redirects, int32 BakeSize, FRocksBundleWriter& Bundle,
 		FRocksAssetBody& OutBody, FString& OutError)
 	{
 		const bool bTexture = FRocksTextureExtractor::IsTextureClass(Asset.ClassName);
 		const bool bKnown = bTexture || Asset.ClassName == TEXT("StaticMesh") || Asset.ClassName == TEXT("Skeleton") || Asset.ClassName == TEXT("SkeletalMesh")
-			|| Asset.ClassName == TEXT("AnimSequence") || FRocksMaterialExtractor::IsMaterialClass(Asset.ClassName);
+			|| Asset.ClassName == TEXT("AnimSequence") || FRocksMaterialExtractor::IsMaterialClass(Asset.ClassName) || Asset.ClassName == TEXT("PhysicalMaterial");
 		if (!Asset.bInScope || !bKnown)
 		{
 			return true;
@@ -148,6 +150,10 @@ namespace RocksExporterPrivate
 		else if (Object != nullptr && FRocksMaterialExtractor::IsMaterialClass(Asset.ClassName))
 		{
 			bExtracted = FRocksMaterialExtractor::Extract(*Object, BakeSize, Bundle, OutBody, OutError);
+		}
+		else if (UPhysicalMaterial* PhysicalMaterial = Cast<UPhysicalMaterial>(Object))
+		{
+			FRocksPhysicalMaterialExtractor::Extract(*PhysicalMaterial, OutBody);
 		}
 		else
 		{
