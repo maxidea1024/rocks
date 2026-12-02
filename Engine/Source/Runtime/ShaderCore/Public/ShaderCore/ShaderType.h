@@ -169,6 +169,10 @@ struct ShaderVertexInputType {
     ShaderTypeOwner owner = ShaderTypeOwner::Engine;
     // 거르기(null이면 늘 참)다.
     ShaderVertexInputShouldCompileFunction shouldCompile = nullptr;
+    // 머티리얼 셰이더가 이 정점 입력으로 컴파일되는가다(UE EVertexFactoryFlags::UsedWithMaterials).
+    // 거짓이면 엔진 셰이더 전용이다(예: RenderBase BuiltinVertexInput) — 머티리얼 조합
+    // (EnumerateMaterialShaderCombinations)과 엔진 기본 머티리얼 완결 검사가 건너뛴다.
+    bool usedWithMaterials = false;
 };
 
 // 이름·해시 상수에서 정점 입력 타입 desc를 만든다.
@@ -181,6 +185,15 @@ MakeShaderVertexInputType(ShaderTypeName name, StringView sourcePath, ShaderType
     input.sourcePath = sourcePath;
     input.owner = owner;
     input.shouldCompile = shouldCompile;
+    return input;
+}
+
+// 머티리얼 정점 입력 타입 desc를 만든다(usedWithMaterials 참 — 메시 정점 입력, 예: StaticMesh).
+constexpr ShaderVertexInputType MakeMaterialVertexInputType(
+    ShaderTypeName name, StringView sourcePath, ShaderTypeOwner owner,
+    ShaderVertexInputShouldCompileFunction shouldCompile = nullptr) noexcept {
+    ShaderVertexInputType input = MakeShaderVertexInputType(name, sourcePath, owner, shouldCompile);
+    input.usedWithMaterials = true;
     return input;
 }
 

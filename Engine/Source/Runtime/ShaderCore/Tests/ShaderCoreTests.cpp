@@ -364,7 +364,8 @@ ROCKS_SHADER_TYPE_NAME(InputAName, "TestVertexInputA");
 ROCKS_SHADER_TYPE_NAME(InputBName, "TestVertexInputB");
 ROCKS_SHADER_TYPE_NAME(InputCaseName, "TESTVERTEXINPUTA");
 
-constexpr ShaderVertexInputType InputA = MakeShaderVertexInputType(
+// A는 머티리얼 정점 입력(usedWithMaterials), B는 엔진 셰이더 전용이다.
+constexpr ShaderVertexInputType InputA = MakeMaterialVertexInputType(
     InputAName, "/Engine/Private/VertexInput/A.rsh", ShaderTypeOwner::Engine);
 constexpr ShaderVertexInputType InputB = MakeShaderVertexInputType(
     InputBName, "/Plugin/Sample/VertexInput/B.rsh", ShaderTypeOwner::EnginePlugin);
@@ -558,6 +559,20 @@ TEST(ShaderCore_MaterialShaderTypesFilterWithTraits) {
                                                 Span<const ShaderVertexInputType>(inputA, 1), facts,
                                                 allPermutations, Bundle, false, plans));
     REQUIRE(plans.Size() == 3);
+    // 머티리얼 정점 입력이 아닌 B는 머티리얼 열거가 건너뛴다(UE UsedWithMaterials) — A·B를 줘도
+    // 같다.
+    {
+        Array<ShaderLibraryCombination> both(TestAllocator());
+        REQUIRE(EnumerateMaterialShaderCombinations(registry.Types(), registry.VertexInputTypes(),
+                                                    facts, allPermutations, Bundle, false, both));
+        REQUIRE(both.Size() == plans.Size());
+        for (usize index = 0; index < both.Size(); ++index) {
+            CHECK(both[index].type == plans[index].type &&
+                  both[index].vertexInputType == plans[index].vertexInputType &&
+                  both[index].permutationId == plans[index].permutationId);
+        }
+    }
+
     usize axisCombinations = 0;
     for (const ShaderLibraryCombination& plan : plans) {
         CHECK(plan.bundleId == Bundle && (plan.type->flags & ShaderTypeMaterialShader) != 0);
@@ -572,11 +587,12 @@ TEST(ShaderCore_MaterialShaderTypesFilterWithTraits) {
 
     CHECK(axisCombinations == 2u);
 
-    // traits가 거르기를 바꾼다(첫 byte 0이면 퍼뮤테이션 0만). 결과는 덧붙는다.
+    // traits가 거르기를 바꾼다(첫 byte 0이면 퍼뮤테이션 0만 — 축 타입은 머티리얼 정점 입력 A 하나).
+    // 결과는 덧붙는다.
     const uint8 firstPermutation[] = {0};
     REQUIRE(EnumerateMaterialShaderCombinations(registry.Types(), registry.VertexInputTypes(),
                                                 facts, firstPermutation, Bundle + 1, false, plans));
-    REQUIRE(plans.Size() == 3u + 3u);
+    REQUIRE(plans.Size() == 3u + 2u);
     for (usize index = 3; index < plans.Size(); ++index) {
         CHECK(plans[index].bundleId == Bundle + 1 && plans[index].permutationId == 0);
     }
