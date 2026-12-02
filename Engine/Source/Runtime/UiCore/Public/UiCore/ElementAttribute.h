@@ -66,6 +66,11 @@ public:
         return value_;
     }
 
+    // getter가 묶여 있으면 true다(값은 속성 갱신 단계에서 getter가 정한다).
+    bool IsBound() const noexcept {
+        return getter_.IsBound();
+    }
+
     void Set(T value) noexcept {
         getter_.Unbind();
         SetRegistered(false);

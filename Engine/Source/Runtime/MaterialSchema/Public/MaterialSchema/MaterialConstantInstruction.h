@@ -18,8 +18,8 @@
 namespace rocks::material {
 
 // 명령 하나의 피연산자·즉시값 칸 수다(IR과 같다).
-inline constexpr usize MaterialConstantOperands = 4;
-inline constexpr usize MaterialConstantImmediates = 4;
+ROCKS_CONSTANT inline constexpr usize MaterialConstantOperands = 4;
+ROCKS_CONSTANT inline constexpr usize MaterialConstantImmediates = 4;
 
 ROCKS_STRUCT()
 struct MaterialConstantInstruction {

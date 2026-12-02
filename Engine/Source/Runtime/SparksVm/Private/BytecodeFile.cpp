@@ -780,7 +780,12 @@ public:
             // 같은 모듈 함수 참조는 함수 표 번호가 있어야 한다(CALL이 그 함수로 간다).
             const bool functionOk =
                 ref.kind != BytecodeRefKind::Function || ref.detail != NoBytecodeIndex;
-            if (ref.name >= strings || !detailOk || !argumentsOk || !functionOk) {
+            // 엔진 선언 ID는 그 종류에만 있고 타입 참조에는 주인이 없다(형식 8 — ScriptRuntime
+            // SR-D3).
+            const bool idsOk = BytecodeRefCarriesStableId(ref.kind)
+                                   ? ref.kind != BytecodeRefKind::Type || ref.owner.IsZero()
+                                   : ref.id.IsZero() && ref.owner.IsZero();
+            if (ref.name >= strings || !detailOk || !argumentsOk || !functionOk || !idsOk) {
                 return Reject(BytecodeLoadError::BadTable);
             }
         }
