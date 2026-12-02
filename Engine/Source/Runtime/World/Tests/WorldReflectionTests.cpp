@@ -55,6 +55,9 @@ public:
 
 namespace rocks {
 
+// SaveActor target 필드에 쓰는 Entity ID다(SoftEntityId 저장 왕복 — WorldEditing 2.5절).
+constexpr Guid SavedEntityTarget{0x5AFE0000E7717100ull, 0x0000000000000042ull};
+
 template <>
 struct GeneratedType<NullSlotProbe> {
     static Result<void> InsertNull(World& world, ObjectHandle actor, usize index) noexcept {
@@ -267,7 +270,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 상속
         // tickSettings·enabled·componentTags.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 12},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 12},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 13},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 14},
     };
     for (const Expected& entry : expected) {
@@ -334,7 +337,8 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         REQUIRE(relative != nullptr && enabled != nullptr);
         CHECK(relative->value.kind == ValueKind::Struct);
         CHECK(relative->value.type == GeneratedType<Transform>::Id());
-        CHECK(relative->flags == readOnly);
+        // ReadOnly 통지 필드다(setter가 쓰기를 받는다 — WorldEditing 3.1절).
+        CHECK(relative->flags == (readOnly | static_cast<uint32>(FieldFlags::Notify)));
         CHECK(enabled->id == enabledId);
     }
 
@@ -614,6 +618,12 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
             return soft;
         }
 
+        // World 객체 영속 참조(WorldEditing 2.5절)도 그래프 왕복에 남는다.
+        actor.target.entity = SavedEntityTarget;
+        if (auto path = actor.target.subPath.TryAssign("SceneComponent_0"); !path) {
+            return path;
+        }
+
         if (auto disabled = actor.SetEnabled(false); !disabled) {
             return disabled;
         }
@@ -692,6 +702,8 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
                 CHECK(actor->label.View() == StringView("저장 시험"));
                 CHECK(actor->asset.asset == asset);
                 CHECK(actor->asset.objectPath.View() == StringView("Body.Socket"));
+                CHECK(actor->target.entity == SavedEntityTarget);
+                CHECK(actor->target.subPath.View() == StringView("SceneComponent_0"));
                 CHECK(!actor->IsEnabled());
                 // NATIVE 멤버는 저장하지 않으므로 기본값이다.
                 CHECK(actor->lease.token == 0);
@@ -985,13 +997,14 @@ TEST(WorldReflection_PathReadsWorldFieldsAndWritesOnlyFixtureFields) {
     REQUIRE(PathRead(objects, access, root.Value(), path.View(), read));
     CHECK(read.kind == ValueKind::Float64 && read.float64 == 4.5);
 
-    // World 필드 쓰기는 ReadOnly로 막힌다(World 장부·MarkDirty를 우회하지 않게).
+    // setter를 단 World 필드(relativeTransform)는 경로 쓰기가 setter를 지난다(WorldEditing 3.1절 —
+    // 전파는 World 대기열로 미룬다). setter 없는 ReadOnly 필드는 막힌다(아래 enabled).
     FieldValue x(allocator);
     x.kind = ValueKind::Float64;
     x.float64 = 9.0;
-    CHECK(ErrorOf(PathWrite(objects, access, root.Value(), path.View(), x, nullptr, &failure)) ==
-          ErrorCode::Unsupported);
-    CHECK(failure.reason == PropertyPathError::ReadOnly);
+    REQUIRE(PathWrite(objects, access, root.Value(), path.View(), x, nullptr, &failure));
+    REQUIRE(PathRead(objects, access, root.Value(), path.View(), read));
+    CHECK(read.kind == ValueKind::Float64 && read.float64 == 9.0);
     REQUIRE(ParsePropertyPath(actorType.Value(), StringView("enabled"), path));
     CHECK(ErrorOf(PathWrite(objects, access, actor.Value(), path.View(),
                             BoolValue(allocator, false), nullptr, &failure)) ==

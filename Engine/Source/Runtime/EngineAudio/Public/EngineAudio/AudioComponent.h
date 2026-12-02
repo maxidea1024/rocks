@@ -82,6 +82,20 @@ public:
         category_ = Move(chain);
     }
 
+    // 다음 Play부터 쓸 재생 층 모듈레이션 대상·routing이다(UE ModulationRouting — 3.53.4절). 빈
+    // Optional이면 모든 대상 Inherit다. 값은 ValidateSoundModulationValue를 거친다(오류
+    // InvalidArgument).
+    Result<void> SetModulation(Optional<SoundModulationValue> modulation) noexcept;
+    // 재생 층 routing을 고치고 재생 중이면 그 재생에도 낸다(UE SetModulationRouting·Add·Remove —
+    // 오류는 AudioEngineSubsystem의 같은 함수와 같다).
+    Result<void> SetModulationRouting(audio::ControlDestination destination,
+                                      Span<const ControlModulatorRef> modulators,
+                                      ModulationRouting routing) noexcept;
+    Result<void> AddModulationRouting(audio::ControlDestination destination,
+                                      Span<const ControlModulatorRef> modulators) noexcept;
+    Result<void> RemoveModulationRouting(audio::ControlDestination destination,
+                                         Span<const ControlModulatorRef> modulators) noexcept;
+
     // 버스 send(UE SetSubmixSend — 3.45.9절)다. 재생 중이면 그 재생에만 내고, 아니면 다음 Play
     // 한 번에 쓸 send로 둔다(같은 버스면 level만 바꾼다 — UE PendingSubmixSends). 빈 ref·음수·
     // 비유한은 InvalidArgument, 서로 다른 버스가 MaxVoiceSends를 넘으면 CapacityExceeded다.
@@ -133,6 +147,8 @@ private:
     ROCKS_NATIVE() uint32 concurrencyCount_ = 0;
     ROCKS_NATIVE() SoundConcurrencyEntry concurrency_[MaxConcurrencyGroups];
     ROCKS_NATIVE() SoundCategoryChainRef category_;
+    // 재생 층 모듈레이션(3.53.4절)이다.
+    ROCKS_NATIVE() Optional<SoundModulationValue> modulation_;
     // 다음 Play에 쓸 버스 send다(UE PendingSubmixSends).
     ROCKS_NATIVE() uint32 busSendCount_ = 0;
     ROCKS_NATIVE() PlayBusSend busSends_[audio::MaxVoiceSends];

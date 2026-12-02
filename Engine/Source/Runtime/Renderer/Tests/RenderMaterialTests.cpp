@@ -1,0 +1,495 @@
+#include "RendererTestMaterials.h"
+
+#include <Core/Math/Matrix4.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <MaterialRuntime/MaterialConstantInputs.h>
+#include <MaterialRuntime/MaterialRuntime.h>
+#include <RenderData/RendererFramePacket.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/InstanceBatches.h>
+#include <Renderer/RenderMeshTable.h>
+#include <Renderer/RenderScene.h>
+#include <Base/InitializerList.h>
+#include <Renderer/Renderer.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+
+// RS0b2 시험이다(Docs/Design/Renderer 23.4절): 적용 순서(다시 묶은 뒤 옛 머티리얼 제거, 사용 중
+// 제거 거부), 머티리얼·section 판정, section 수 불일치 거부, Skip section이 모든 pass에서 빠짐,
+// 양면·단면 컬 분리, 마스크 section의 velocity 제외, 묶음 정렬 결정성, 렌더 lane 상수, 문맥·텍스처
+// 변화의 다시 만들기.
+using namespace rocks;
+
+namespace render_material_tests_file {
+
+using render::DrawItemKey;
+using render::MeshPass;
+using render::RenderInstanceAdd;
+using render::RenderInstanceId;
+using render::RenderMaterialId;
+using render::RenderMaterialReason;
+using render::RenderMaterialVerdict;
+using render::RenderMeshId;
+using render::RenderScene;
+using render::RenderSceneId;
+using render::SceneChangeList;
+
+constexpr RenderSceneId Scene{11, 1, 0};
+constexpr uint32 FrameSlots = 2;
+
+RenderInstanceId Instance(uint32 index, uint32 generation = 1) noexcept {
+    return RenderInstanceId{SlotHandle{index, generation}};
+}
+
+RenderMaterialId Material(uint32 index, uint32 generation = 1) noexcept {
+    return RenderMaterialId{SlotHandle{index, generation}};
+}
+
+constexpr RenderMeshId Mesh{SlotHandle{0, 1}};
+
+// section 둘인 메시다(위치 stream 하나).
+struct TwoSectionMesh {
+    TwoSectionMesh() noexcept {
+        stream.buffer = render::RenderBufferRef{SlotHandle{0, 1}};
+        stream.stride = 12;
+        sections[0] = render::RenderMeshSection{0, 36};
+        sections[1] = render::RenderMeshSection{36, 36};
+        desc.streams = Span<const render::RenderVertexStreamDesc>(&stream, 1);
+        desc.indices.buffer = render::RenderBufferRef{SlotHandle{1, 1}};
+        desc.sections = Span<const render::RenderMeshSection>(sections, 2);
+        desc.bounds.extent = Vec3d(50.0, 50.0, 50.0);
+        desc.bounds.sphereRadius = 86.6;
+    }
+
+    render::RenderVertexStreamDesc stream;
+    render::RenderMeshSection sections[2];
+    render::RenderMeshDesc desc;
+};
+
+render::RenderInstanceDesc InstanceWith(Span<const RenderMaterialId> materials,
+                                        const Mat4d& localToWorld = Mat4d::Identity()) noexcept {
+    render::RenderInstanceDesc desc;
+    desc.mesh = Mesh;
+    desc.localToWorld = localToWorld;
+    desc.actorWorldPosition = localToWorld.GetTranslation();
+    desc.sectionMaterials = materials;
+    return desc;
+}
+
+// 머티리얼 표·메시 표·장면·GPU Scene 묶음이다(장면을 직접 적용한다).
+struct Bench {
+    Bench() noexcept
+        : meshes(allocator), materials(allocator), scene(allocator, Scene),
+          gpu(allocator, render::GpuSceneDesc{64, FrameSlots}) {
+        materials.SetContext(&context.context);
+        ready = meshes.Add(Mesh, mesh.desc).IsOk();
+    }
+
+    ~Bench() {
+        scene.Clear(meshes, materials);
+    }
+
+    bool AddMaterial(RenderMaterialId id, const renderer_test::TestMaterial& material) noexcept {
+        return material.ready && materials.Add(id, material.Desc()).IsOk();
+    }
+
+    bool Apply(const SceneChangeList& changes) noexcept {
+        ++frame;
+        const bool applied = scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk() &&
+                             gpu.Update(scene, meshes, frame).IsOk();
+        scene.RebuildRowsUsing(materials.Changed(), materials);
+        materials.ClearChanged();
+        gpu.MarkUploaded();
+        return applied;
+    }
+
+    bool Add(Span<const RenderInstanceAdd> adds) noexcept {
+        SceneChangeList changes;
+        changes.adds = adds;
+        return Apply(changes);
+    }
+
+    // pass의 묶음이다(가시 목록 = 살아 있는 모든 행).
+    Array<render::InstanceBatch> Batches(MeshPass pass) noexcept {
+        Array<uint32> rows(allocator);
+        for (uint32 row = 0; row < scene.RowCount(); ++row) {
+            if (scene.IsRowAlive(row)) {
+                (void)rows.TryPushBack(row);
+            }
+        }
+
+        Array<uint32> indices(allocator);
+        Array<render::InstanceBatch> batches(allocator);
+        (void)render::AppendInstanceBatches(scene, gpu, rows.View(), pass, 1024, allocator, indices,
+                                            batches);
+        return batches;
+    }
+
+    SystemAllocator allocator;
+    TwoSectionMesh mesh;
+    renderer_test::TestMaterialContext context;
+    render::RenderMeshTable meshes;
+    render::RenderMaterialTable materials;
+    RenderScene scene;
+    render::GpuScene gpu;
+    uint64 frame = 0;
+    bool ready = false;
+};
+
+// 시험 1(23.4절 적용 순서): 같은 packet에서 section을 다른 머티리얼로 다시 묶은 뒤 옛 머티리얼을
+// 지울 수 있다. 사용 중인 머티리얼 제거는 계약 위반(무시 — 머티리얼은 남는다)이다. 인스턴스 제거와
+// 그 머티리얼 제거도 같은 packet에서 된다.
+TEST(RenderMaterial_ApplyOrderRebindThenRemove) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, {&scheduler, FrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial unlit(allocator, {});
+    REQUIRE(unlit.ready);
+    TwoSectionMesh mesh;
+    const render::RenderMaterialAdd materialAdds[] = {{Material(0), unlit.Desc()},
+                                                      {Material(1), unlit.Desc()}};
+    const render::RenderMeshAdd meshAdds[] = {{Mesh, mesh.desc}};
+    const RenderMaterialId first[] = {Material(0), Material(0)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(first)}};
+    render::RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.changes.materialAdds = materialAdds;
+    packet.changes.meshAdds = meshAdds;
+    packet.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+    CHECK(renderer.Materials().UserCount(Material(0)) == 2);
+
+    // 다시 묶고 같은 packet에서 옛 머티리얼을 지운다.
+    const render::RenderMaterialAssignment rebind[] = {{Instance(0), 0, Material(1)},
+                                                       {Instance(0), 1, Material(1)}};
+    const RenderMaterialId removeFirst[] = {Material(0)};
+    render::RendererFramePacket rebound;
+    rebound.scene = Scene;
+    rebound.changes.materialAssignments = rebind;
+    rebound.changes.materialRemoves = removeFirst;
+    REQUIRE(renderer.ApplyFrame(rebound, 2));
+    CHECK(!renderer.Materials().Contains(Material(0)));
+    CHECK(renderer.Materials().UserCount(Material(1)) == 2);
+    CHECK(renderer.MaterialContractViolations() == 0);
+
+    // 사용 중 제거는 무시된다.
+    const RenderMaterialId removeSecond[] = {Material(1)};
+    render::RendererFramePacket busy;
+    busy.scene = Scene;
+    busy.changes.materialRemoves = removeSecond;
+    REQUIRE(renderer.ApplyFrame(busy, 3));
+    CHECK(renderer.Materials().Contains(Material(1)));
+    CHECK(renderer.MaterialContractViolations() == 1);
+
+    // 인스턴스 제거(순서 4) 뒤 머티리얼 제거(순서 10)는 같은 packet에서 된다.
+    const RenderInstanceId removes[] = {Instance(0)};
+    render::RendererFramePacket cleared;
+    cleared.scene = Scene;
+    cleared.changes.removes = removes;
+    cleared.changes.materialRemoves = removeSecond;
+    REQUIRE(renderer.ApplyFrame(cleared, 4));
+    CHECK(!renderer.Materials().Contains(Material(1)));
+    CHECK(renderer.MaterialContractViolations() == 1);
+}
+
+// 시험 2: 머티리얼 판정(Draw, Skip — 미지원·컬렉션·손상·형식 artifact 없음·텍스처 Failed·묶음
+// 불완전, Wait — 텍스처 Pending·문맥 없음)과 section 판정(머티리얼 없음은 Skip NoMaterial).
+TEST(RenderMaterial_VerdictsAndSectionStates) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions defaultLit;
+    defaultLit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    renderer_test::TestMaterialOptions collection;
+    collection.usesCollection = true;
+    renderer_test::TestMaterialOptions corrupt;
+    corrupt.corrupt = true;
+    renderer_test::TestMaterialOptions otherFormat;
+    otherFormat.formatId = "OTHER_FORMAT";
+    renderer_test::TestMaterialOptions textured;
+    textured.usesTexture = true;
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    renderer_test::TestMaterial lit(bench.allocator, defaultLit);
+    renderer_test::TestMaterial collected(bench.allocator, collection);
+    renderer_test::TestMaterial broken(bench.allocator, corrupt);
+    renderer_test::TestMaterial missing(bench.allocator, otherFormat);
+    renderer_test::TestMaterial texture(bench.allocator, textured);
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    REQUIRE(bench.AddMaterial(Material(1), lit));
+    REQUIRE(bench.AddMaterial(Material(2), collected));
+    REQUIRE(bench.AddMaterial(Material(3), broken));
+    REQUIRE(bench.AddMaterial(Material(4), missing));
+    const auto verdict = [&](RenderMaterialId id) noexcept {
+        return bench.materials.Find(id)->verdict;
+    };
+    const auto reason = [&](RenderMaterialId id) noexcept {
+        return bench.materials.Find(id)->reason;
+    };
+    CHECK(verdict(Material(0)) == RenderMaterialVerdict::Draw);
+    CHECK(reason(Material(1)) == RenderMaterialReason::Unsupported);
+    CHECK(reason(Material(2)) == RenderMaterialReason::Collections);
+    CHECK(reason(Material(3)) == RenderMaterialReason::Failed);
+    CHECK(reason(Material(4)) == RenderMaterialReason::Failed);
+
+    // 텍스처 상태: Pending은 Wait, 그 뒤 Ready면 RefreshWaiting이 Draw로, Failed는 Skip.
+    bench.context.texture = render::RenderResourceState::Pending;
+    REQUIRE(bench.AddMaterial(Material(5), texture));
+    CHECK(verdict(Material(5)) == RenderMaterialVerdict::Wait);
+    CHECK(reason(Material(5)) == RenderMaterialReason::PendingTexture);
+    bench.context.texture = render::RenderResourceState::Ready;
+    bench.materials.RefreshWaiting();
+    CHECK(verdict(Material(5)) == RenderMaterialVerdict::Draw);
+    bench.context.texture = render::RenderResourceState::Failed;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(reason(Material(5)) == RenderMaterialReason::Failed);
+    bench.context.texture = render::RenderResourceState::Ready;
+
+    // 묶음 불완전과 문맥 없음.
+    bench.context.bundle = render::MaterialBundleState::Incomplete;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(reason(Material(0)) == RenderMaterialReason::Incomplete);
+    bench.materials.SetContext(nullptr);
+    CHECK(verdict(Material(0)) == RenderMaterialVerdict::Wait);
+    CHECK(reason(Material(0)) == RenderMaterialReason::NoContext);
+    bench.context.bundle = render::MaterialBundleState::Complete;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(verdict(Material(0)) == RenderMaterialVerdict::Draw);
+
+    // section 판정: section 0 = Draw 머티리얼, section 1 = 머티리얼 없음.
+    const RenderMaterialId sections[] = {Material(0), RenderMaterialId{}};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    REQUIRE(bench.scene.SectionStates(0).Size() == 2);
+    CHECK(bench.scene.SectionStates(0)[0].verdict == RenderMaterialVerdict::Draw);
+    CHECK(bench.scene.SectionStates(0)[1].verdict == RenderMaterialVerdict::Skip);
+    CHECK(bench.scene.SectionStates(0)[1].reason == RenderMaterialReason::NoMaterial);
+}
+
+// 시험 3: section 머티리얼 수가 메시 section 수와 다르거나 살아 있지 않은 머티리얼이면 그 추가를
+// 거부한다(계약 위반). 범위 밖 section 배정도 거부한다.
+TEST(RenderMaterial_SectionContractViolations) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const RenderMaterialId one[] = {Material(0)};
+    const RenderMaterialId dead[] = {Material(0), Material(9)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(one)},
+                                      {Instance(1), InstanceWith(dead)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(!bench.scene.IsAlive(Instance(0)) && !bench.scene.IsAlive(Instance(1)));
+    CHECK(bench.scene.ContractViolations() == 2);
+    CHECK(bench.materials.UserCount(Material(0)) == 0);
+
+    const RenderMaterialId two[] = {Material(0), Material(0)};
+    const RenderInstanceAdd good[] = {{Instance(2), InstanceWith(two)}};
+    REQUIRE(bench.Add(good));
+    const render::RenderMaterialAssignment outside[] = {{Instance(2), 2, Material(0)}};
+    SceneChangeList changes;
+    changes.materialAssignments = outside;
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.scene.ContractViolations() == 3);
+    CHECK(bench.materials.UserCount(Material(0)) == 2);
+}
+
+// 시험 4: Draw가 아닌 section은 depth·velocity·base pass 모두에서 빠진다(23.4절 — 보이지 않는
+// occluder·HZB·velocity 오염 방지).
+TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    renderer_test::TestMaterialOptions defaultLit;
+    defaultLit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    renderer_test::TestMaterial lit(bench.allocator, defaultLit);
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    REQUIRE(bench.AddMaterial(Material(1), lit));
+    const RenderMaterialId sections[] = {Material(0), Material(1)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    // section 0만 항목이 있다(위치 전용 depth·velocity·base pass).
+    REQUIRE(bench.scene.DrawItems(0).Size() == 3);
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.section == 0);
+    }
+
+    for (const MeshPass pass : {MeshPass::PositionDepth, MeshPass::Velocity, MeshPass::BasePass,
+                                MeshPass::MaterialDepth}) {
+        const Array<render::InstanceBatch> batches = bench.Batches(pass);
+        for (const render::InstanceBatch& batch : batches) {
+            CHECK(batch.section == 0);
+        }
+
+        CHECK(batches.Size() == (pass == MeshPass::MaterialDepth ? 0u : 1u));
+    }
+}
+
+// 시험 5: 양면 section과 단면 section인 메시는 위치 전용 depth 묶음이 컬마다 따로다(None·Back).
+// base pass 키는 section 머티리얼을 담는다.
+TEST(RenderMaterial_CullSplitsTwoSidedSections) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions twoSidedOptions;
+    twoSidedOptions.twoSided = true;
+    renderer_test::TestMaterial twoSided(bench.allocator, twoSidedOptions);
+    renderer_test::TestMaterial oneSided(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), twoSided));
+    REQUIRE(bench.AddMaterial(Material(1), oneSided));
+    const RenderMaterialId sections[] = {Material(0), Material(1)};
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), InstanceWith(sections)},
+        {Instance(1), InstanceWith(sections, Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0)))}};
+    REQUIRE(bench.Add(adds));
+    const Array<render::InstanceBatch> depth = bench.Batches(MeshPass::PositionDepth);
+    // 양면 section은 두 인스턴스가 한 묶음(None), 단면 section은 행렬식마다(Back·Front).
+    REQUIRE(depth.Size() == 3);
+    CHECK(depth[0].cull == graphics::CullMode::None && depth[0].section == 0 &&
+          depth[0].count == 2);
+    CHECK(depth[1].cull == graphics::CullMode::Back && depth[1].section == 1 &&
+          depth[1].count == 1);
+    CHECK(depth[2].cull == graphics::CullMode::Front && depth[2].section == 1 &&
+          depth[2].count == 1);
+    const Array<render::InstanceBatch> base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(base.Size() == 3);
+    CHECK(base[0].material == Material(0) && base[1].material == Material(1));
+}
+
+// 시험 6: 마스크 section은 머티리얼 depth로 가고 velocity에서 빠진다(결정 RB7).
+TEST(RenderMaterial_MaskedSectionLeavesVelocity) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions maskedOptions;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    renderer_test::TestMaterial opaque(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), masked));
+    REQUIRE(bench.AddMaterial(Material(1), opaque));
+    const RenderMaterialId sections[] = {Material(0), Material(1)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    const Span<const DrawItemKey> items = bench.scene.DrawItems(0);
+    REQUIRE(items.Size() == 5);
+    CHECK(items[0] ==
+          (DrawItemKey{MeshPass::MaterialDepth, Mesh, graphics::CullMode::Back, Material(0), 0}));
+    CHECK(items[1].pass == MeshPass::BasePass && items[1].section == 0);
+    CHECK(items[2].pass == MeshPass::PositionDepth && items[3].pass == MeshPass::Velocity &&
+          items[3].section == 1);
+    CHECK(bench.scene.VelocityExcludedSections() == 1);
+    CHECK(bench.Batches(MeshPass::Velocity).Size() == 1);
+}
+
+// 시험 7: 같은 packet 열이면 같은 묶음이다(키 순 — 메시·컬·머티리얼·section, 묶음 안 장면 행 순).
+TEST(RenderMaterial_BatchOrderIsDeterministic) {
+    const auto run = [](Array<render::InstanceBatch>& out, Array<uint32>& indices,
+                        Allocator& keep) noexcept {
+        Bench bench;
+        renderer_test::TestMaterial unlit(bench.allocator, {});
+        renderer_test::TestMaterialOptions twoSidedOptions;
+        twoSidedOptions.twoSided = true;
+        renderer_test::TestMaterial twoSided(bench.allocator, twoSidedOptions);
+        (void)bench.AddMaterial(Material(1), unlit);
+        (void)bench.AddMaterial(Material(0), twoSided);
+        const RenderMaterialId a[] = {Material(1), Material(0)};
+        const RenderMaterialId b[] = {Material(0), Material(1)};
+        const RenderInstanceAdd adds[] = {{Instance(3), InstanceWith(a)},
+                                          {Instance(0), InstanceWith(b)},
+                                          {Instance(1), InstanceWith(a)}};
+        (void)bench.Add(adds);
+        Array<uint32> rows(bench.allocator);
+        const uint32 visible[] = {0u, 1u, 3u};
+        (void)rows.TryAppend(Span<const uint32>(visible, 3));
+        Array<render::InstanceBatch> batches(bench.allocator);
+        (void)render::AppendInstanceBatches(bench.scene, bench.gpu, rows.View(), MeshPass::BasePass,
+                                            1024, bench.allocator, indices, batches);
+        (void)out.TryAppend(batches.View());
+        (void)keep;
+    };
+
+    SystemAllocator allocator;
+    Array<render::InstanceBatch> first(allocator);
+    Array<render::InstanceBatch> second(allocator);
+    Array<uint32> firstIndices(allocator);
+    Array<uint32> secondIndices(allocator);
+    run(first, firstIndices, allocator);
+    run(second, secondIndices, allocator);
+    REQUIRE(first.Size() == 4 && first.Size() == second.Size());
+    for (usize index = 0; index < first.Size(); ++index) {
+        CHECK(first[index].material == second[index].material &&
+              first[index].section == second[index].section &&
+              first[index].offset == second[index].offset &&
+              first[index].count == second[index].count);
+    }
+
+    // 키 순: 머티리얼 0(index 0)이 머티리얼 1보다 앞, 같은 키 안은 행 순.
+    CHECK(first[0].material == Material(0) && first[0].section == 0);
+    REQUIRE(firstIndices.Size() == secondIndices.Size());
+    for (usize index = 0; index < firstIndices.Size(); ++index) {
+        CHECK(firstIndices[index] == secondIndices[index]);
+    }
+}
+
+// 시험 8: 상수는 렌더 lane이 EvaluateMaterialConstants로 채운다 — 게임 lane 없이 같은 입력의 평가와
+// byte가 같다.
+TEST(RenderMaterial_ConstantsEvaluatedOnRenderLane) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const render::RenderMaterial* material = bench.materials.Find(Material(0));
+    REQUIRE(material != nullptr && material->constants.Size() == 4);
+    material::MaterialConstantWorkspace workspace(bench.allocator);
+    REQUIRE(workspace.Prepare(unlit.artifacts[0].program.Size()));
+    float expected[4] = {};
+    REQUIRE(material::EvaluateMaterialConstants(unlit.artifacts[0], {unlit.parameters.View(), {}},
+                                                workspace, Span<float>(expected, 4)));
+    for (usize index = 0; index < 4; ++index) {
+        CHECK(material->constants[index] == expected[index]);
+    }
+
+    CHECK(material->constants[0] == 0.25f && material->constants[3] == 1.0f);
+}
+
+// 시험 9: 텍스처 Pending → Ready는 다음 프레임 적용이 다시 판정해 항목을 만들고, 문맥을 바꾸면(묶음
+// 불완전) 다음 적용에서 모든 장면의 항목이 빠진다.
+TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, {&scheduler, FrameSlots});
+    renderer_test::TestMaterialContext context;
+    context.texture = render::RenderResourceState::Pending;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterialOptions textured;
+    textured.usesTexture = true;
+    renderer_test::TestMaterial material(allocator, textured);
+    REQUIRE(material.ready);
+    TwoSectionMesh mesh;
+    const render::RenderMaterialAdd materialAdds[] = {{Material(0), material.Desc()}};
+    const render::RenderMeshAdd meshAdds[] = {{Mesh, mesh.desc}};
+    const RenderMaterialId sections[] = {Material(0), Material(0)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    render::RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.changes.materialAdds = materialAdds;
+    packet.changes.meshAdds = meshAdds;
+    packet.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+    const RenderScene* scene = renderer.FindScene(Scene);
+    REQUIRE(scene != nullptr);
+    CHECK(scene->DrawItems(0).IsEmpty());
+    CHECK(scene->SectionStates(0)[0].verdict == RenderMaterialVerdict::Wait);
+
+    context.texture = render::RenderResourceState::Ready;
+    render::RendererFramePacket next;
+    next.scene = Scene;
+    REQUIRE(renderer.ApplyFrame(next, 2));
+    CHECK(scene->DrawItems(0).Size() == 6);
+
+    context.bundle = render::MaterialBundleState::Incomplete;
+    renderer.SetMaterialContext(&context.context);
+    REQUIRE(renderer.ApplyFrame(next, 3));
+    CHECK(scene->DrawItems(0).IsEmpty());
+    CHECK(scene->SectionStates(0)[1].reason == RenderMaterialReason::Incomplete);
+}
+
+} // namespace render_material_tests_file

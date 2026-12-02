@@ -11,9 +11,9 @@ namespace rocks::render {
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
-      meshes_(allocator), scenes_(allocator), gpuScenes_(allocator), instanceIndices_(allocator),
-      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
-      views_(allocator), history_(allocator) {
+      meshes_(allocator), materials_(allocator), scenes_(allocator), gpuScenes_(allocator),
+      instanceIndices_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
+      maxInstanceIndices_(desc.maxInstanceIndices), views_(allocator), history_(allocator) {
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
         desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
         desc.maxInstanceIndices == 0) {
@@ -24,9 +24,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
 }
 
 Renderer::~Renderer() {
-    // 장면이 먼저 메시 사용자 수를 내린다(메시 표 검사와 맞춘다).
+    // 장면이 먼저 메시·머티리얼 사용자 수를 내린다(표 검사와 맞춘다).
     for (UniquePtr<RenderScene>& scene : scenes_) {
-        scene->Clear(meshes_);
+        scene->Clear(meshes_, materials_);
     }
 }
 
@@ -58,16 +58,32 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return reserved;
     }
 
+    if (auto reserved = materials_.Reserve(packet.changes.materialAdds); !reserved) {
+        return reserved;
+    }
+
+    // 23.4절 적용 순서: 머티리얼 추가·갱신 → 메시 추가 → 장면(인스턴스
+    // 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거.
     const uint64 frame = frameNumber;
+    if (auto updated = AddAndUpdateMaterials(packet.changes); !updated) {
+        return updated;
+    }
+
+    // 텍스처 Pending → Ready 등 기다리던 머티리얼을 다시 판정한다(인스턴스 적용 전 — 이번 프레임
+    // 항목이 새 판정을 쓴다).
+    materials_.RefreshWaiting();
     if (auto added = AddMeshes(packet.changes); !added) {
         return added;
     }
 
-    if (auto applied = scene.ApplyInstanceChanges(packet.changes, meshes_, frame); !applied) {
+    if (auto applied = scene.ApplyInstanceChanges(packet.changes, meshes_, materials_, frame);
+        !applied) {
         return applied;
     }
 
     RemoveMeshes(packet.changes);
+    RemoveMaterials(packet.changes);
+    ApplyMaterialChanges();
     frame_ = frame;
     lastScene_ = packet.scene;
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
@@ -89,7 +105,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->Id() == id) {
-            scenes_[index]->Clear(meshes_);
+            scenes_[index]->Clear(meshes_, materials_);
             (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;
             for (usize entry = 0; entry < history_.Size(); ++entry) {
@@ -198,6 +214,79 @@ void Renderer::RemoveMeshes(const SceneChangeList& changes) noexcept {
     }
 }
 
+void Renderer::SetMaterialContext(const RendererMaterialContext* context) noexcept {
+    materials_.SetContext(context);
+}
+
+Result<void> Renderer::AddAndUpdateMaterials(const SceneChangeList& changes) noexcept {
+    for (const RenderMaterialAdd& add : changes.materialAdds) {
+        auto added = materials_.Add(add.id, add.desc);
+        if (added) {
+            continue;
+        }
+
+        if (added.Error() == ErrorCode::OutOfMemory) {
+            return added;
+        }
+
+        ++materialContractViolations_;
+        Log::Error(LogRenderer,
+                   "Render material add ignored for material {Index}:{Generation}: {Error}",
+                   add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
+    }
+
+    for (const RenderMaterialUpdate& update : changes.materialUpdates) {
+        auto updated = materials_.Update(update);
+        if (updated) {
+            continue;
+        }
+
+        if (updated.Error() == ErrorCode::OutOfMemory) {
+            return updated;
+        }
+
+        ++materialContractViolations_;
+        Log::Error(LogRenderer,
+                   "Render material update ignored for material {Index}:{Generation}: {Error}",
+                   update.id.slot.index, update.id.slot.generation, ErrorCodeName(updated.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {
+    for (const RenderMaterialId id : changes.materialRemoves) {
+        if (auto removed = materials_.Remove(id); !removed) {
+            // Busy = section이 쓰는 머티리얼(남는다), StaleHandle = 없는 id.
+            ++materialContractViolations_;
+            Log::Error(LogRenderer,
+                       "Render material remove ignored for material {Index}:{Generation}: {Error}",
+                       id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
+        }
+    }
+}
+
+void Renderer::ApplyMaterialChanges() noexcept {
+    // 머티리얼은 렌더러 전역이라 모든 장면의 행을 다시 만든다(이번 packet 장면만이 아니다).
+    for (UniquePtr<RenderScene>& scene : scenes_) {
+        scene->RebuildRowsUsing(materials_.Changed(), materials_);
+    }
+
+    materials_.ClearChanged();
+    if (!velocityExclusionLogged_) {
+        for (const UniquePtr<RenderScene>& scene : scenes_) {
+            if (scene->VelocityExcludedSections() != 0) {
+                velocityExclusionLogged_ = true;
+                Log::Info(LogRenderer,
+                          "Masked, world position offset or pixel depth offset sections are left "
+                          "out of the velocity pass until material velocity shaders exist (RS1); "
+                          "their pixels keep the camera motion");
+                break;
+            }
+        }
+    }
+}
+
 bool Renderer::CheckView(const RendererFramePacket& packet, usize index) noexcept {
     const ViewDesc& desc = packet.views[index];
     const char* reason = ValidateViewDesc(desc);
@@ -281,7 +370,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         result.batches.Clear();
         result.velocityBatches.Clear();
         auto appended = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
-                                              MeshPass::DepthPrepass, maxInstanceIndices_,
+                                              MeshPass::PositionDepth, maxInstanceIndices_,
                                               *allocator_, instanceIndices_, result.batches);
         if (!appended) {
             return Result<void>::Failure(appended.Error());

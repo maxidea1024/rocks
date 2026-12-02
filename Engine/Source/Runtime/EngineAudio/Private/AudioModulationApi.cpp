@@ -446,6 +446,82 @@ Result<void> AudioEngineSubsystem::ReleaseControlModulator(uint64 modulatorKey) 
     return Result<void>::Success();
 }
 
+Result<void> AudioEngineSubsystem::PushModulationRouting(PlaybackHandle handle,
+                                                         audio::ControlDestination destination,
+                                                         Span<const ControlModulatorRef> modulators,
+                                                         ModulationRouting routing,
+                                                         uint8 edit) noexcept {
+    if (!handle.IsValid() || static_cast<uint32>(destination) >= audio::ControlDestinationCount ||
+        static_cast<uint32>(routing) > static_cast<uint32>(ModulationRouting::Union)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (modulators.Size() > MaxDestinationModulators) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ControlModulatorList list;
+    for (const ControlModulatorRef& modulator : modulators) {
+        if (!modulator) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto valid = ValidateControlModulatorData(*modulator); !valid) {
+            return valid;
+        }
+
+        (void)list.AddUnique(modulator);
+    }
+
+    if (!accepting_) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    // 끝난 재생·장치 없는 실행은 할 일이 없다(SetBusSend와 같다).
+    GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_ || current_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::SetModulationRouting;
+    command.handle = handle;
+    command.modulationDestination = destination;
+    command.modulationEdit = static_cast<ModulationRoutingEdit>(edit);
+    command.modulation[destination].modulators = list;
+    command.modulation[destination].routing = routing;
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::SetModulationRouting(PlaybackHandle handle,
+                                                        audio::ControlDestination destination,
+                                                        Span<const ControlModulatorRef> modulators,
+                                                        ModulationRouting routing) noexcept {
+    return PushModulationRouting(handle, destination, modulators, routing,
+                                 static_cast<uint8>(ModulationRoutingEdit::Set));
+}
+
+Result<void>
+AudioEngineSubsystem::AddModulationRouting(PlaybackHandle handle,
+                                           audio::ControlDestination destination,
+                                           Span<const ControlModulatorRef> modulators) noexcept {
+    return PushModulationRouting(handle, destination, modulators, ModulationRouting::Union,
+                                 static_cast<uint8>(ModulationRoutingEdit::Add));
+}
+
+Result<void>
+AudioEngineSubsystem::RemoveModulationRouting(PlaybackHandle handle,
+                                              audio::ControlDestination destination,
+                                              Span<const ControlModulatorRef> modulators) noexcept {
+    return PushModulationRouting(handle, destination, modulators, ModulationRouting::Inherit,
+                                 static_cast<uint8>(ModulationRoutingEdit::Remove));
+}
+
 void AudioEngineSubsystem::CollectModulation(ControlBatch& batch) noexcept {
     if (modulation_ == nullptr) {
         return;

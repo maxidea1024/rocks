@@ -638,6 +638,50 @@ TEST(AssetCookCommand_EngineContentRejects) {
           !scene.engine.Exists("Content/Materials/Outside.rasset"));
 }
 
+// 에디터 전용 엔진 콘텐츠(10.5절 EE1): 엔진 필수 목록이 `/Engine/Editor` 아래를 가리키면 설정
+// 오류(`invalid requiredAssets[0].path`), `/Engine/` 전체 지정은 에디터 콘텐츠를 진단 없이 빼고
+// (매니페스트에 없음), 직접 지정은 경고 NeverCookReferenced다. 엔진 전용 쿠킹도 같다.
+TEST(AssetCookCommand_EngineEditorContent) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RequiredScene scene(env, "cook-editor-content", "cook-editor-content-engine");
+    REQUIRE(scene.ready);
+    CookScene& cook = scene.cook;
+    StringBuilder<512> source(env.allocator);
+    REQUIRE(source.TryAppendFormat("{}/Rock.trock", scene.engine.root.Root()));
+    const StringView importArgs[] = {"/Engine/Editor/Tool", source.View(), cook.project.View()};
+    REQUIRE(cook.run.Import(importArgs) == 0);
+    REQUIRE(scene.engine.Exists("Content/Editor/Tool.rasset"));
+
+    REQUIRE(scene.Require("/Engine/Editor/Tool", scene.id.View(), "TestAsset"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("invalid requiredAssets[0].path"));
+    REQUIRE(scene.Require("/Engine/Materials/Rock", scene.id.View(), "TestAsset"));
+
+    REQUIRE(cook.Settings("{\"alwaysCook\": [\"/Game/\", \"/Engine/\"]}"));
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.Out("published targets 4 ") && !cook.run.Error("NeverCookReferenced"));
+    auto manifest = ReadCooked(env.allocator, cook);
+    REQUIRE(manifest);
+    bool editorEntry = false;
+    for (const CookedManifestEntry& entry : manifest.Value().entries) {
+        editorEntry = editorEntry || entry.pathHint.View().StartsWith("/Engine/Editor/");
+    }
+
+    CHECK(!editorEntry);
+
+    REQUIRE(cook.Settings("{\"alwaysCook\": [\"/Game/\", \"/Engine/Editor/Tool\"]}"));
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.Error("NeverCookReferenced: /Engine/Editor/Tool: warning") &&
+          cook.run.Out("published targets 4 "));
+
+    REQUIRE(scene.engine.WriteFile("Config/CookSettings.json", "{\"alwaysCook\": [\"/Engine/\"]}"));
+    const StringView engineArgs[] = {"--engine", "--profile=Windows"};
+    CHECK(cook.run.Cook(engineArgs) == 0);
+    CHECK(cook.run.Out("asset-cook: Windows published targets 2 ") &&
+          !cook.run.Error("NeverCookReferenced"));
+}
+
 // 쿠킹 함수 오류: 쿠킹 루트의 Packages 자리가 파일이면 게시가 실패한다(실패 줄 1 — 보고서 없음).
 TEST(AssetCookCommand_CookFailure) {
     AssetEnv env;

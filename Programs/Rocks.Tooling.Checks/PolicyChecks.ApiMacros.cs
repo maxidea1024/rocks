@@ -57,6 +57,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/AudioEngineSettingsInternal.h",
         // 시험이 박자 스케줄러를 직접 돌린다(AU10a2).
         "Engine/Source/Runtime/EngineAudio/Private/AudioBeatScheduler.h",
+        // 시험이 모듈레이션 routing 표를 직접 푼다(AU10b4).
+        "Engine/Source/Runtime/EngineAudio/Private/AudioModulationRouting.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",

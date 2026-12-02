@@ -134,6 +134,31 @@ Result<void> EmitSwitch(LoweringContext& context, Result<IrValueId> value) noexc
 
 // UE StaticSwitch(MaterialExpressions.cpp:8889–8914, HLSLMaterialTranslator.cpp:9018–9025).
 Result<void> LowerStaticSwitch(LoweringContext& context) noexcept {
+    // 도달 판정(5.4절 V12 개정 65): A를 내고(없으면 B) B와 Value 위쪽을 그 값에 묶는다 — Value가
+    // static이 아니어도(자리 노드) 진단하지 않는다.
+    if (context.AllStaticBranches()) {
+        auto condition = context.RawInput("Value");
+        auto whenTrue = context.RawInput("A");
+        auto whenFalse = context.RawInput("B");
+        if (!condition || !whenTrue || !whenFalse) {
+            return Result<void>::Failure(!condition  ? condition.Error()
+                                         : !whenTrue ? whenTrue.Error()
+                                                     : whenFalse.Error());
+        }
+
+        const IrValueId chosen =
+            whenTrue.Value() != NoIrValue ? whenTrue.Value() : whenFalse.Value();
+        if (auto kept = context.KeepStaticAlternative(chosen, whenFalse.Value()); !kept) {
+            return kept;
+        }
+
+        if (auto kept = context.KeepStaticAlternative(chosen, condition.Value()); !kept) {
+            return kept;
+        }
+
+        return chosen == NoIrValue ? Result<void>::Success() : context.Output("Result", chosen);
+    }
+
     bool value = false;
     auto read = context.ReadBool("defaultValue", false, value);
     if (!read || !read.Value()) {

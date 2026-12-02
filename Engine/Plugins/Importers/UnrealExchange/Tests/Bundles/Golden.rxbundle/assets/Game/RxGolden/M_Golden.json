@@ -2,10 +2,18 @@
   "objectPath": "/Game/RxGolden/M_Golden.M_Golden",
   "class": "Material",
   "ueClass": "/Script/Engine.Material",
-  "dependencies": [],
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGolden/PM_Golden.PM_Golden",
+      "class": "PhysicalMaterial",
+      "kind": "hard"
+    }
+  ],
   "diagnostics": [],
   "settings": {
-    "PhysMaterial": null,
+    "PhysMaterial": {
+      "objectPath": "/Game/RxGolden/PM_Golden.PM_Golden"
+    },
     "PhysMaterialMask": null,
     "PhysicalMaterialMap": [
       null,
@@ -165,10 +173,10 @@
     "MaxWorldPositionOffsetDisplacement": 0,
     "bAlwaysEvaluateWorldPositionOffset": false,
     "StateId": {
-      "A": 1753861567,
-      "B": 1092030689,
-      "C": 184327300,
-      "D": -190111740
+      "A": 1068800340,
+      "B": 1167509592,
+      "C": 770282156,
+      "D": -1197746320
     },
     "ReferencedTextureGuids": [],
     "EditorOnlyData": {
@@ -207,16 +215,16 @@
     "ParameterOverviewExpansion": [],
     "AssetImportData": null,
     "LightingGuid": {
-      "A": -1726791909,
-      "B": 1180263430,
-      "C": 1553571987,
-      "D": -1284347958
+      "A": -1996011891,
+      "B": 1268587481,
+      "C": 344989072,
+      "D": -832501291
     }
   },
   "data": {
     "nodes": [
       {
-        "guid": "206162b0-4e51-1bd1-2ca8-36941a99d8ee",
+        "guid": "f165139c-4b51-04a1-f716-2285a7df1eb8",
         "name": "MaterialExpressionConstant3Vector_0",
         "class": "MaterialExpressionConstant3Vector",
         "position": [
@@ -288,7 +296,7 @@
         }
       },
       {
-        "guid": "a6197713-4ec3-8b2d-c8b2-968b183b8d27",
+        "guid": "7f70afff-4997-f185-84b7-d3883ad76fc1",
         "name": "MaterialExpressionScalarParameter_0",
         "class": "MaterialExpressionScalarParameter",
         "position": [
@@ -313,10 +321,10 @@
           "PrimitiveDataIndex": 0,
           "ParameterName": "Roughness",
           "ExpressionGUID": {
-            "A": 771328588,
-            "B": 1203031128,
-            "C": -685321836,
-            "D": 613332944
+            "A": -1411924973,
+            "B": 1142335838,
+            "C": 273459098,
+            "D": -584260576
           },
           "Group": "None",
           "SortPriority": 32,

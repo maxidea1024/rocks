@@ -237,8 +237,10 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
                     break;
                 }
 
-                read = entries.TryPushBack(
-                    LayerEntry{layerId.Value(), layer.Value(), blend.Value(), visible.Value()});
+                // 도달 판정 모드는 숨긴 레이어도 번역한다(인스턴스가 표시를 바꾼 변형 — 5.4절 V12
+                // 개정 65).
+                read = entries.TryPushBack(LayerEntry{layerId.Value(), layer.Value(), blend.Value(),
+                                                      visible.Value() || input_.allStaticBranches});
             }
         }
 

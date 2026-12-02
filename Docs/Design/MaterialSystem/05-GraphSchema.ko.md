@@ -70,10 +70,12 @@
 | V9 | 텍스처·샘플러 수, 보간 벡터 수, 상수 블록 크기, 컬렉션 수의 형식·pass 예산 초과(7.4절 4항·13절, (pass, 퍼뮤테이션, 형식)별 텍스처 예산은 Renderer 7.4절) | 번역(프로필 형식마다 진단)·job(형식별 상한, 넘는 형식만 쿠킹 오류) |
 | V10 | 텍스처 샘플 종류와 텍스처 설정 불일치(예: sRGB 텍스처를 `Normal`로 샘플) | 번역. 텍스처 메타데이터는 진단용으로만 읽고 키에 넣지 않는다 |
 | V11 | NaN·Inf 상수 금지 | 연결·번역 |
-| V12 | 등록되지 않은 노드 타입이 출력에 닿음 | 번역(에디터는 열 수 있고, 쿠킹은 실패) |
+| V12 | 등록되지 않은 노드 타입이 출력에 닿음(아래 "자리 노드 도달 판정") | 번역(에디터는 열 수 있고, 쿠킹은 실패) |
 | V13 | 임의 HLSL 노드 규칙(7.5절) | 번역·job |
 | V14 | 레이어 스택: 레이어 함수는 `MaterialAttributes` 출력 하나, 혼합 함수는 두 입력과 알파, 레이어 수 상한(MAT3 착수 때 정함) | 번역 |
 | V15 | Render Path Switch가 `WorldPositionOffset`·`OpacityMask`·`PixelDepthOffset`에 닿으면 오류다. 공통 depth pass(Default 입력)와 경로 전용 base pass(경로 입력)의 깊이가 달라져 base pass 깊이 `Equal`이 깨지기 때문이다(Renderer 14.3절 "깊이 일치") | 번역(IR 분석) |
+
+**자리 노드 도달 판정(개정 65 — Unreal 교환 UXR14).** (a) 자리 노드는 NodeGraph GD14의 미등록 종류 노드다 — 핀 목록이 없어 간선 끝의 핀 키를 검사하지 않으므로, 교환은 UE 클래스 이름 같은 미등록 종류와 내보낸 입출력 이름을 핀 키로 써서 간선을 그대로 잇는다(따로 만드는 API가 없다). (b) `FindReachingUnknownNodes(allocator, input, targets, out)`(MaterialCompiler `MaterialReachQuery.h`)가 번역 대상(엔진 컴파일 프로필의 형식·품질 — MaterialCook `MakeMaterialCookTarget`)마다 번역해 정적 해석·DCE 뒤 결과에 닿는 자리 노드를 `MaterialReachedNode`(asset, graph, node — 펼친 함수·MaterialSample 안이면 그 원본 문서 위치)로 (asset, graph, node) 순 중복 없이 준다(번역 결과 `reachedUnknownNodes`). 대상이 가르는 스위치(FeatureLevel·Quality·ShadingPath·형식 사실)는 대상으로, pass가 가르는 스위치(ShadowPass 등)는 번역이 남기는 조건 분기로 함께 본다. (c) 판정 번역(`MaterialTranslationInput::allStaticBranches`)은 static 선택에서 고른 값을 그대로 내고 고르지 않은 쪽을 그 값에 묶는다 — StaticSwitch·StaticSwitchParameter의 다른 가지, StaticSwitch `Value` 입력의 원본 값(static이 아니어도 진단하지 않는다). `CheckPending`은 고른 값에 닿으면 묶인 값도 조건부로 따라가고, 고른 값이 비면 묶인 값을 뿌리로 삼는다 — 값 타입을 맞추지 않으므로 폭·텍스처·속성·Surface 값의 가지도 놓치지 않는다. 숨긴 레이어(`visible` 거짓)도 번역한다. 인스턴스가 static 값·레이어 표시를 바꾼 변형을 포함한다(교환 8.7절 10번). 위쪽 근사다: 판정 번역은 static 값으로 아래쪽을 접지 않으므로 실제 변형에서는 닿지 않는 노드도 닿음으로 볼 수 있다. static bool이 static 스위치 밖(DynamicBranch 조건 등)으로 가는 경우의 접기는 보통 번역과 같다. 이 번역의 IR은 셰이더로 쓰지 않는다. 시험 `MaterialReach_*`.
 
 오류가 있는 그래프도 draft로 저장·재열기할 수 있다(계획 14.8절). 쿠킹은 오류가 하나라도 있으면 게시하지 않는다.
 

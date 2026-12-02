@@ -212,6 +212,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                                                                    : ErrorCode::ShuttingDown);
     }
 
+    // 편집·undo가 미룬 변환 전파를 먼저 끝낸다(Docs/Design/WorldEditing.ko.md 3.1절 3항).
+    FlushDeferredEditEffects();
     auto plan = clock_.Advance(realDeltaSeconds);
     if (!plan) {
         return Result<void>::Failure(plan.Error());
