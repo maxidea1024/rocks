@@ -7,6 +7,7 @@
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiCore/Styles/CoreStyles.h>
 
 // 열 머리 시험이다(Docs/Design/UiToolkit 26.5절 — UE SHeaderRow): 고정·채움·수동 열 배치, 정렬 요청
 // 순환(없음 → 오름, 내림 ↔ 오름)·정렬 불가 열, 숨기기·숨길 수 없는 열, 경계 끌기(Fill)와 열 바뀜
@@ -186,6 +187,53 @@ TEST(UiFramework_HeaderRowOpensColumnMenuOnRightReleaseAndTogglesAll) {
     REQUIRE(header.OpenColumnMenu({50, 5}));
     header.SetCanSelectColumns(false);
     CHECK(!header.ColumnMenu()->IsOpen());
+    app.SetRoot({});
+}
+
+// 경계는 바로 앞 열만 끈다(Rocks — UE는 앞 열이 고정이면 더 앞 열을 키워 경계 쪽 열이 밀려난다).
+// 판정 띠가 머리 칸(정렬 버튼)과 겹친 자리의 누름도 끌기를 시작한다(미리보기 — 커서와 같은 판정).
+TEST(UiFramework_HeaderRowBoundaryResizesOnlyTheColumnBeforeIt) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Name", .label = "Name", .width = 1.0f}));
+    REQUIRE(header.AddColumn(
+        {.id = "Type", .label = "Type", .sizing = HeaderColumnSizing::Fixed, .width = 80}));
+    REQUIRE(header.AddColumn({.id = "Path", .label = "Path", .width = 1.0f}));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    const auto layout = [&]() noexcept {
+        auto updated = app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 40}, {}), 1);
+        return static_cast<bool>(updated);
+    };
+    REQUIRE(layout());
+    const float name = header.ColumnLayout(0).width;
+    const float path = header.ColumnLayout(2).width;
+    const float typeEnd = header.ColumnLayout(1).x + header.ColumnLayout(1).width;
+
+    // Type(고정) | Path 경계는 손잡이가 아니다 — 끌어도 Name이 커지지 않는다.
+    (void)app.RoutePointer({.type = PointerEventType::Down, .position = {typeEnd + 0.5f, 10}});
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = {typeEnd + 30.5f, 10}});
+    (void)app.RoutePointer({.type = PointerEventType::Up, .position = {typeEnd + 30.5f, 10}});
+    REQUIRE(layout());
+    CHECK(HeaderNear(header.ColumnLayout(0).width, name));
+    CHECK(HeaderNear(header.ColumnLayout(1).width, 80));
+
+    // Name | Type 경계를 Type 칸 쪽으로 2 px 들어간 자리(판정 띠 안)에서 누르면 끌기가 시작된다 —
+    // Name이 20 줄고 고정 Type은 그대로, 뒤 채움 열 Path가 받는다.
+    const float nameEnd = header.ColumnLayout(0).x + header.ColumnLayout(0).width;
+    const float press = nameEnd + HeaderColumnBoundarySize + 1.5f;
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Down, .position = {press, 10}}));
+    (void)app.RoutePointer({.type = PointerEventType::Move, .position = {press - 20, 10}});
+    (void)app.RoutePointer({.type = PointerEventType::Up, .position = {press - 20, 10}});
+    REQUIRE(layout());
+    CHECK(HeaderNear(header.ColumnLayout(0).width, name - 20));
+    CHECK(HeaderNear(header.ColumnLayout(1).width, 80));
+    CHECK(HeaderNear(header.ColumnLayout(2).width, path + 20));
     app.SetRoot({});
 }
 
