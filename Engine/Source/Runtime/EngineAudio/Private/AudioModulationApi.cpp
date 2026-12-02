@@ -37,7 +37,8 @@ Result<void> AudioEngineSubsystem::StartModulationState() noexcept {
         return Result<void>::Failure(made.Error());
     }
 
-    if (!made.Value()->values.TryReserve(engine_audio_detail::MaxControlModulators)) {
+    if (!made.Value()->values.TryReserve(engine_audio_detail::MaxControlModulators) ||
+        !made.Value()->names.TryReserve(engine_audio_detail::MaxControlModulators)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -165,6 +166,10 @@ Result<void> AudioEngineSubsystem::SoloControlMix(const ControlMixRef& mix) noex
     bool kept = false;
     for (ModulationState::ActiveMix& active : modulation_->mixes) {
         if (active.live && active.key == mix->key) {
+            // 제어 쪽이 해제 중인 믹스를 새 번호로 되살리므로 번호를 맞춘다(끝 통지가 이 번호로
+            // 온다).
+            active.activation = command.activation;
+            active.data = mix;
             kept = true;
             continue;
         }
@@ -368,7 +373,7 @@ Optional<float> AudioEngineSubsystem::ControlValue(uint64 modulatorKey) const no
     }
 
     for (const engine_audio_detail::ModulationValueRecord& record : modulation_->values) {
-        if (record.modulator && record.modulator->key == modulatorKey) {
+        if (record.key == modulatorKey) {
             return record.value;
         }
     }
@@ -452,6 +457,34 @@ void AudioEngineSubsystem::CollectModulation(ControlBatch& batch) noexcept {
         (void)modulation_->values.TryPushBack(record);
     }
 
+    // 이름 스냅숏: 새로 온 것은 키로 바꾸거나 더하고, 조회 값에 없는 키는 뺀다.
+    for (const engine_audio_detail::ModulationNameRecord& name : batch.modulationNames) {
+        bool replaced = false;
+        for (ControlModulatorRef& known : modulation_->names) {
+            if (known->key == name.modulator->key) {
+                known = name.modulator;
+                replaced = true;
+                break;
+            }
+        }
+
+        if (!replaced) {
+            (void)modulation_->names.TryPushBack(name.modulator);
+        }
+    }
+
+    for (usize index = modulation_->names.Size(); index > 0; --index) {
+        const uint64 key = modulation_->names[index - 1]->key;
+        bool present = false;
+        for (const engine_audio_detail::ModulationValueRecord& record : modulation_->values) {
+            present = present || record.key == key;
+        }
+
+        if (!present) {
+            (void)modulation_->names.TryRemoveAt(index - 1, 1);
+        }
+    }
+
     // 스스로 끝난 믹스는 같은 활성화일 때만 표에서 뺀다(그 뒤 다시 켠 것은 남는다).
     for (const engine_audio_detail::ModulationMixEnded& ended : batch.modulationMixEnded) {
         for (ModulationState::ActiveMix& active : modulation_->mixes) {
@@ -467,7 +500,20 @@ Result<void> AudioEngineSubsystem::DescribeModulation(StringBuilderBase& out) co
     uint32 globals = 0;
     if (modulation_ != nullptr) {
         for (const engine_audio_detail::ModulationValueRecord& record : modulation_->values) {
-            const ControlModulatorData& data = *record.modulator;
+            const ControlModulatorData* found = nullptr;
+            for (const ControlModulatorRef& known : modulation_->names) {
+                if (known->key == record.key) {
+                    found = known.Get();
+                    break;
+                }
+            }
+
+            if (found == nullptr) {
+                (void)out.TryAppendFormat("modulator {} value={}\n", record.key, record.value);
+                continue;
+            }
+
+            const ControlModulatorData& data = *found;
             (void)out.TryAppendFormat(
                 "modulator {} name={} kind={} value={} bypass={} address={}\n", data.key,
                 data.Name(), StringView(ModulatorKindLabel(data.kind)), record.value,

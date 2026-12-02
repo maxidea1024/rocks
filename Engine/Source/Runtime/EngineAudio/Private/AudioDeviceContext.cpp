@@ -279,7 +279,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
 
     EndBeats(batch);
     // 모듈레이션 조회 값·믹스 끝 통지(3.53.5절)다.
-    modulation_.FillValues(batch.modulationValues);
+    modulation_.FillValues(batch.modulationValues, batch.modulationNames);
     modulation_.TakeMixEnded(batch.modulationMixEnded);
     // 게임 스레드가 원자값 없이 읽도록 사본을 묶음에 싣는다.
     batch.stats = Stats();

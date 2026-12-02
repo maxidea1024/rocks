@@ -388,6 +388,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
             !batch.modulationCommands.TryReserve(
                 engine_audio_detail::MaxModulationCommandsPerBatch) ||
             !batch.modulationValues.TryReserve(engine_audio_detail::MaxControlModulators) ||
+            !batch.modulationNames.TryReserve(engine_audio_detail::MaxControlModulators) ||
             !batch.modulationMixEnded.TryReserve(engine_audio_detail::MaxControlMixes +
                                                  engine_audio_detail::MaxGlobalBusValues) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||

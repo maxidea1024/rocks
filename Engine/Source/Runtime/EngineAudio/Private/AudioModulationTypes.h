@@ -70,10 +70,16 @@ struct ModulationCommand {
     audio::ControlParameterKind parameterKind = audio::ControlParameterKind::Linear;
 };
 
-// 묶음 반환 값 하나다(조회 표 — 버스(bypass 포함)·생성기·bypass 아닌 patch, 3.53.5절).
+// 묶음 반환 값 하나다(조회 표 — 버스(bypass 포함)·생성기·bypass 아닌 patch, 3.53.5절). 참조를 싣지
+// 않는다(묶음마다 원자 증감을 피한다 — 이름은 ModulationNameRecord로 한 번만 보낸다).
 struct ModulationValueRecord {
-    ControlModulatorRef modulator;
+    uint64 key = 0;
     float value = 1.0f;
+};
+
+// 칸이 생기거나 설정이 바뀐 모듈레이터의 스냅숏이다(진단 이름·종류 — 게임 쪽이 키로 쥔다).
+struct ModulationNameRecord {
+    ControlModulatorRef modulator;
 };
 
 // 자산 믹스 하나가 스스로(duration·release 끝) 사라졌다는 통지다.

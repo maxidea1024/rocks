@@ -12,6 +12,9 @@ inline constexpr LogCategory LogAudioModulation{"AudioModulation"};
 
 // 믹스 단계가 목표에 닿았는지 보는 허용 오차다(UE FMath::IsNearlyEqual 기본 — SMALL_NUMBER).
 constexpr float ModulationStageEpsilon = 1e-8f;
+// 표 가득 Warning을 다시 낼 수 있는 점유율(9/10 아래)이다.
+constexpr uint32 FullWarningResetNumerator = 9;
+constexpr uint32 FullWarningResetDenominator = 10;
 
 float ClampUnit(float value) noexcept {
     return math::Clamp(value, 0.0f, 1.0f);
@@ -107,6 +110,7 @@ uint32 ModulationSystem::Acquire(const ControlModulatorRef& modulator) noexcept 
     entry.key = modulator->key;
     entry.data = modulator;
     entry.refs = 1;
+    ++liveEntries_;
     // 첫 값(갱신 전): 생성기 1(UE 초기값), 버스 기본값, patch 출력 기본값.
     if (modulator->kind == ControlModulatorKind::Lfo) {
         audio::ResetControlLfo(entry.lfo, modulator->key);
@@ -155,6 +159,7 @@ void ModulationSystem::ReplaceData(uint32 index, const ControlModulatorRef& modu
     }
 
     entry.warnedNonFinite = false;
+    entry.announced = false;
     for (uint32 child = 0; child < oldCount; ++child) {
         Release(oldChildren[child]);
     }
@@ -177,7 +182,12 @@ void ModulationSystem::Release(uint32 index) noexcept {
     }
 
     entries_[index] = Entry{};
-    warnedFull_ = false;
+    --liveEntries_;
+    // 가득에서 충분히 벗어난 뒤에만 다시 경고한다(가득·여유를 오가며 묶음마다 반복하지 않게).
+    if (warnedFull_ && liveEntries_ * FullWarningResetDenominator <
+                           MaxControlModulators * FullWarningResetNumerator) {
+        warnedFull_ = false;
+    }
     for (uint32 child = 0; child < count; ++child) {
         Release(children[child]);
     }
@@ -261,6 +271,9 @@ void ModulationSystem::SetMixData(Mix& mix, const ControlMixData& data) noexcept
                 mix.stages[old].bus = InvalidModulatorEntry;
                 start = mix.stages[old].value.Current();
                 kept = true;
+                // 더 새 버스 스냅숏이면 칸 설정을 바꾼다(참조 하나를 잡았다가 놓는다 — 수는
+                // 그대로).
+                Release(Acquire(stage.bus));
                 break;
             }
         }
@@ -332,6 +345,11 @@ void ModulationSystem::ActivateMix(const ControlMixRef& data, uint64 activation)
     if (mix == nullptr) {
         mix = AllocateMix();
         if (mix == nullptr) {
+            // 버려진 활성화도 끝 통지로 돌려보낸다(게임 표가 영구히 참으로 남지 않게).
+            if (ended_.Size() < ended_.Capacity()) {
+                (void)ended_.TryPushBack(ModulationMixEnded{data->key, activation});
+            }
+
             return;
         }
 
@@ -462,8 +480,10 @@ void ModulationSystem::ApplyFilter(const ModulationCommand& command) noexcept {
             (bus.addressBytes != 0 && audio::MatchControlAddress(pattern, bus.Address()));
         const bool parameterMatch =
             command.parameterKey == 0 || bus.parameterKey == command.parameterKey;
+        // 매개변수가 없는 버스는 클래스 조건에 맞지 않는다(UE ParamClassId INDEX_NONE).
         const bool kindMatch =
-            !command.hasParameterKind || bus.parameter.kind == command.parameterKind;
+            !command.hasParameterKind ||
+            (bus.parameterKey != 0 && bus.parameter.kind == command.parameterKind);
         if (!addressMatch || !parameterMatch || !kindMatch) {
             continue;
         }
@@ -738,7 +758,13 @@ void ModulationSystem::Update(uint64 mixFrame) noexcept {
             MixIn(stage.bus, current);
         }
 
-        if (mix.status == MixStatus::Stopping && allFinished) {
+        // 유효 단계가 없는 믹스는 켜져 있어도 제거한다(UE bRequestStop 초깃값 — Update:236–268).
+        uint32 validStages = 0;
+        for (uint32 index = 0; index < mix.stageCount; ++index) {
+            validStages += mix.stages[index].bus != InvalidModulatorEntry ? 1u : 0u;
+        }
+
+        if ((mix.status == MixStatus::Stopping && allFinished) || validStages == 0) {
             RemoveMix(mix, true);
         }
     }
@@ -781,11 +807,16 @@ void ModulationSystem::Update(uint64 mixFrame) noexcept {
     }
 }
 
-void ModulationSystem::FillValues(Array<ModulationValueRecord>& out) const noexcept {
+void ModulationSystem::FillValues(Array<ModulationValueRecord>& out,
+                                  Array<ModulationNameRecord>& names) noexcept {
     out.Clear();
-    for (const Entry& entry : entries_) {
+    for (Entry& entry : entries_) {
         if (entry.refs == 0) {
             continue;
+        }
+
+        if (!entry.announced && names.TryPushBack(ModulationNameRecord{entry.data})) {
+            entry.announced = true;
         }
 
         // bypass patch는 조회에서 뺀다(UE 스냅숏 — AudioModulationSystem.cpp:612–625).
@@ -793,7 +824,7 @@ void ModulationSystem::FillValues(Array<ModulationValueRecord>& out) const noexc
             continue;
         }
 
-        if (!out.TryPushBack(ModulationValueRecord{entry.data, entry.value})) {
+        if (!out.TryPushBack(ModulationValueRecord{entry.key, entry.value})) {
             return;
         }
     }
@@ -808,12 +839,7 @@ void ModulationSystem::TakeMixEnded(Array<ModulationMixEnded>& out) noexcept {
 }
 
 uint32 ModulationSystem::LiveModulators() const noexcept {
-    uint32 live = 0;
-    for (const Entry& entry : entries_) {
-        live += entry.refs != 0 ? 1u : 0u;
-    }
-
-    return live;
+    return liveEntries_;
 }
 
 uint32 ModulationSystem::LiveMixes() const noexcept {

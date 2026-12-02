@@ -1,6 +1,7 @@
 #include "AudioEngineTestSupport.h"
 
 #include <AudioAssets/AudioAssetsTypes.h>
+#include <Base/InitializerList.h>
 #include <AudioAssets/AudioObjectKey.h>
 #include <AudioAssets/Modulation/ControlBus.generated.h>
 #include <AudioAssets/Modulation/ControlGenerator.generated.h>
@@ -327,6 +328,76 @@ TEST(EngineAudio_ModulationFilterStagesPatchSolo) {
     REQUIRE(fixture.audio->DescribeStats(stats));
     CHECK(stats.View().Find(StringView("audio modulation modulators="),
                             StringComparison::CaseSensitive) != IndexNone);
+}
+
+// 리뷰 반영: duration으로 해제 중인 믹스를 Solo로 되살린 뒤 다시 스스로 끝나면 IsControlMixActive가
+// 거짓이 된다(활성화 번호 일치). 해제 중 믹스는 UpdateControlMix가 무시한다. 매개변수 없는 버스는
+// 클래스 필터에 맞지 않는다. 한 생성기를 두 버스가 공유해도 갱신당 한 번 진행한다.
+TEST(EngineAudio_ModulationReviewEdges) {
+    SystemAllocator allocator;
+    ModulationRig rig(allocator);
+    REQUIRE(rig.registered);
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const ObjectHandle bus = rig.Make<ControlBus>();
+    const ObjectHandle mixHandle = rig.Make<ControlMix>();
+    const ObjectHandle buses[] = {bus};
+    // release 0.3 s라 해제가 여러 묶음 이어진다.
+    const ControlMixRef mix = rig.Mix(allocator, mixHandle, buses, 0.0f, 0.0f, 0.3f, 0.02f);
+    REQUIRE(mix);
+    REQUIRE(fixture.audio->ActivateControlMix(mix));
+    // duration이 지나 release가 시작될 때까지 돈다(아직 끝 통지 전 — 게임 표는 참).
+    for (uint32 frame = 0; frame < MaxTestFrames && ValueOr(fixture, bus) <= 0.0f; ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    CHECK(fixture.audio->IsControlMixActive(mix->key));
+    const float releasing = ValueOr(fixture, bus);
+    CHECK(releasing > 0.0f && releasing < 1.0f);
+    REQUIRE(fixture.audio->UpdateControlMix(mix, 0.0f));
+    REQUIRE(fixture.Frames(2));
+    CHECK(ValueOr(fixture, bus) > releasing);
+    REQUIRE(fixture.audio->SoloControlMix(mix));
+    for (uint32 frame = 0; frame < MaxTestFrames && fixture.audio->IsControlMixActive(mix->key);
+         ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    CHECK(!fixture.audio->IsControlMixActive(mix->key));
+
+    // 매개변수 없는 버스는 Linear 클래스 필터에 맞지 않는다.
+    const ControlMixRef steady = rig.Mix(allocator, mixHandle, buses, 1.0f, 0.0f, 0.0f);
+    REQUIRE(steady);
+    REQUIRE(fixture.audio->ActivateControlMix(steady));
+    REQUIRE(fixture.Frames(2));
+    ControlMixFilter filter;
+    filter.parameterKind = audio::ControlParameterKind::Linear;
+    REQUIRE(fixture.audio->SetControlMixByFilter(steady->key, filter, 0.3f, 0.0f));
+    REQUIRE(fixture.Frames(2));
+    CHECK(math::Abs(ValueOr(fixture, bus) - 1.0f) < Tolerance);
+
+    // 한 LFO를 두 버스가 공유: 갱신당 한 번 진행(두 버스 값이 같고 한 묶음 증가가 dt).
+    const ObjectHandle lfo = rig.Make<ControlLfo>();
+    const ObjectHandle first = rig.Make<ControlBus>();
+    const ObjectHandle second = rig.Make<ControlBus>();
+    ControlLfo* lfoAsset = rig.Get<ControlLfo>(lfo);
+    REQUIRE(lfoAsset != nullptr);
+    lfoAsset->shape = LfoShape::UpSaw;
+    for (const ObjectHandle owner : {first, second}) {
+        auto borrow = rig.objects.Resolve<ControlBus>(rig.objects.OwnerAccess(), owner);
+        REQUIRE(borrow);
+        REQUIRE(rig.objects.AddReference(rig.objects.OwnerAccess(), owner,
+                                         borrow.Value().Get().Value()->generators, lfo));
+    }
+
+    REQUIRE(fixture.audio->RetainControlModulator(rig.Ref(allocator, first)));
+    REQUIRE(fixture.audio->RetainControlModulator(rig.Ref(allocator, second)));
+    REQUIRE(fixture.Frames(4));
+    const float before = ValueOr(fixture, first);
+    REQUIRE(fixture.Frame());
+    CHECK(ValueOr(fixture, first) == ValueOr(fixture, second));
+    CHECK(math::Abs((ValueOr(fixture, first) - before) - static_cast<float>(StepSeconds)) <
+          Tolerance);
 }
 
 } // namespace audio_modulation_engine_tests_file

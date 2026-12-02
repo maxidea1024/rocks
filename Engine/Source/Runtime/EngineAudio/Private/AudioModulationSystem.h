@@ -48,7 +48,7 @@ public:
                               const uint32* entries, uint32 count) const noexcept;
 
     // 조회 표·믹스 끝 통지를 묶음에 싣는다(통지는 꺼내며 비운다).
-    void FillValues(Array<ModulationValueRecord>& out) const noexcept;
+    void FillValues(Array<ModulationValueRecord>& out, Array<ModulationNameRecord>& names) noexcept;
     void TakeMixEnded(Array<ModulationMixEnded>& out) noexcept;
 
     uint32 LiveModulators() const noexcept;
@@ -81,6 +81,8 @@ private:
         float mixValue = 1.0f;
         bool mixTouched = false;
         bool warnedNonFinite = false;
+        // 게임 쪽에 스냅숏(이름)을 보냈는지다(칸이 생기거나 설정이 바뀌면 다시 보낸다).
+        bool announced = false;
         audio::ControlLfoState lfo;
         audio::ControlAdState ad;
         uint32 childCount = 0;
@@ -151,6 +153,7 @@ private:
     uint64 lastMixFrame_ = 0;
     bool haveLastMixFrame_ = false;
     bool warnedFull_ = false;
+    uint32 liveEntries_ = 0;
     uint64 dropped_ = 0;
     uint64 nonFinite_ = 0;
     uint64 valuesVersion_ = 0;

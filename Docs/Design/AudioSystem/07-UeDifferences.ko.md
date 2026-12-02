@@ -24,6 +24,8 @@
 | LFO RandomSampleHold | `FRand`, 걸음 수로 다시 뽑음 | 생성기 키 씨앗의 결정적 난수, 1/frequency초마다 | 오프라인 재현 |
 | 전역 버스 값 해제 fade | 준 fade를 무시하고 단계의 옛 release 사용 | 준 fade로 release | UE 결함 수정 |
 | `IsControlBusMixActive` | duration으로 스스로 꺼져도 참 | 제어 쪽 통지로 거짓 | UE 결함 수정 |
+| 모듈레이션 Solo·전역 값 재설정 | Solo는 해제 중 믹스를 되살리지 않음, ClearGlobal 뒤 SetGlobal은 새 믹스(옛 것은 release 계속) | 해제 중 믹스·전역 값 믹스를 현재 값에서 되살림 | 같은 버스에 믹스 둘이 겹쳐 값이 튀지 않게 |
+| 모듈레이션 hitch | 렌더 시간으로 계속 진행 | 묶음 dt 상한 0.1 s — 넘는 시간은 버려 믹스 duration·fade·LFO가 그만큼 늦게 끝남 | 묶음 주기 갱신(3.53.5절) |
 | 모듈레이터 설정 변경 | 기존 proxy는 고치지 않음(`UpdateModulator` 따로) | 새 revision 스냅숏이 오면 상태를 두고 설정 교체 | 스냅숏 원칙과 맞춤 |
 | 버스 address 필터 | 한쪽이 끝나면 맞음(접두 일치), 괄호 판정 색인 결함 | OSC 1.0 전체 일치 | UE 결함 수정 |
 | 모듈레이션 매개변수 등록 | 짧은 이름 전역 등록부(같은 이름이면 덮어씀), 엔진 대상 매개변수를 설정에서 교체 | `ObjectRef`·값 복사, 엔진 대상 매개변수 고정 | 이름 충돌 제거 |

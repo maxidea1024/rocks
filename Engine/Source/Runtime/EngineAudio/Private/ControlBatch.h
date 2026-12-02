@@ -244,7 +244,7 @@ struct ControlBatch {
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
           zoneUpdates(allocator), busMeters(allocator), events(allocator),
           occlusionRequests(allocator), beatCommands(allocator), beatEvents(allocator),
-          modulationCommands(allocator), modulationValues(allocator),
+          modulationCommands(allocator), modulationValues(allocator), modulationNames(allocator),
           modulationMixEnded(allocator) {
     }
 
@@ -303,6 +303,7 @@ struct ControlBatch {
     Array<engine_audio_detail::ModulationCommand> modulationCommands;
     engine_audio_detail::ModulationSettings modulation;
     Array<engine_audio_detail::ModulationValueRecord> modulationValues;
+    Array<engine_audio_detail::ModulationNameRecord> modulationNames;
     Array<engine_audio_detail::ModulationMixEnded> modulationMixEnded;
 
     // 돌려받은 묶음을 다음 프레임에 쓰도록 비운다(용량은 둔다 — 사운드 참조는 여기서 놓는다).
@@ -329,6 +330,7 @@ struct ControlBatch {
         occlusionRequests.Clear();
         modulationCommands.Clear();
         modulationValues.Clear();
+        modulationNames.Clear();
         modulationMixEnded.Clear();
     }
 };

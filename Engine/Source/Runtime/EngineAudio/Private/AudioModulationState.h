@@ -10,7 +10,7 @@
 namespace rocks {
 
 struct AudioEngineSubsystem::ModulationState {
-    explicit ModulationState(Allocator& allocator) noexcept : values(allocator) {
+    explicit ModulationState(Allocator& allocator) noexcept : values(allocator), names(allocator) {
     }
 
     struct ActiveMix {
@@ -35,6 +35,8 @@ struct AudioEngineSubsystem::ModulationState {
     Retained retained[engine_audio_detail::MaxRetainedModulators];
     // 지난 묶음의 조회 값이다(키 순서 아님 — 칸 순서).
     Array<engine_audio_detail::ModulationValueRecord> values;
+    // 진단 이름·종류용 스냅숏(키마다 최신 — 조회 값에 없는 키는 묶음마다 뺀다)이다.
+    Array<ControlModulatorRef> names;
     uint64 nextActivation = 1;
 };
 
