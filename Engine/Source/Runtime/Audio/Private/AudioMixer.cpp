@@ -59,6 +59,7 @@ enum SeqlockWord : uint32 {
     SeqlockLowPass,
     SeqlockHighPass,
     SeqlockAttenuation,
+    SeqlockRampFrames,
     SeqlockWordCount
 };
 
@@ -606,7 +607,8 @@ Result<void> AudioMixer::PublishParams(AudioVoiceHandle voice,
         FloatBits(params.nonSpatializedAmount),
         FloatBits(params.lowPassCutoffHz),
         FloatBits(params.highPassCutoffHz),
-        FloatBits(params.attenuationGain)};
+        FloatBits(params.attenuationGain),
+        params.rampFrames};
     for (uint32 word = 0; word < SeqlockWords; ++word) {
         AtomicStore<MemoryOrder::Relaxed>(&shared.contents[word], words[word]);
     }
@@ -973,6 +975,7 @@ bool AudioMixer::ReadSeqlock(uint32 index, uint32& generation, uint64& sequence,
     params.lowPassCutoffHz = BitsFloat(words[SeqlockLowPass]);
     params.highPassCutoffHz = BitsFloat(words[SeqlockHighPass]);
     params.attenuationGain = BitsFloat(words[SeqlockAttenuation]);
+    params.rampFrames = words[SeqlockRampFrames];
     params.paused = ((words[SeqlockPanMode] >> PausedShift) & 1u) != 0;
     params.centerChannelOnly = ((words[SeqlockPanMode] >> CenterOnlyShift) & 1u) != 0;
     return true;
@@ -998,7 +1001,12 @@ void AudioMixer::ApplySeqlock(uint32 index, VoiceSlot& slot, bool immediate) noe
         return;
     }
 
-    ApplyParams(slot, params, immediate ? 0u : DefaultParamRampFrames, immediate);
+    // 게시 값이 ramp 길이를 실으면 그 길이로 옮긴다(모듈레이션 묶음 간격 — 3.53.5절).
+    const uint32 ramp =
+        params.rampFrames == 0
+            ? DefaultParamRampFrames
+            : (params.rampFrames < MaxParamRampFrames ? params.rampFrames : MaxParamRampFrames);
+    ApplyParams(slot, params, immediate ? 0u : ramp, immediate);
 }
 
 void AudioMixer::ProcessSeqlocks() noexcept {

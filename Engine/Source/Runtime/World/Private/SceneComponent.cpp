@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -53,11 +54,57 @@ Result<void> SceneComponent::SetRelativeTransform(const Transform& transform) no
         return movable;
     }
 
-    relative_ = transform;
-    MarkDirty();
-    NotifyTransformUpdated();
+    // 생성 setter(같은 값이면 끝 → 대입 → Apply → 통지)를 지나고, 실행 중 API는 전파를 바로
+    // 끝낸다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
+    if (auto assigned = AssignRelativeTransform(transform); !assigned) {
+        return assigned;
+    }
+
+    FlushTransformUpdate();
     return Result<void>::Success();
 }
+
+void SceneComponent::OnRelativeTransformAssigned() noexcept {
+    // 편집 경로는 무효 값을 받는다(UE SceneComponent.cpp SetRelativeLocationAndRotation의
+    // NaN·비정규 회전 진단과 같다 — Docs/Design/WorldEditing.ko.md WE-D8). 받은 사실은 경고로
+    // 남긴다.
+    if (!relative_.IsValid()) {
+        Log::Warning(LogWorld,
+                     "Scene component #{Slot} was assigned an invalid relative transform "
+                     "(non-finite component or unnormalized rotation)",
+                     Handle().slot);
+    }
+
+    if (transformUpdatePending_) {
+        return;
+    }
+
+    transformUpdatePending_ = true;
+    if (HasWorld()) {
+        GetWorld().QueueTransformUpdate(Handle());
+    }
+}
+
+void SceneComponent::FlushTransformUpdate() noexcept {
+    if (!transformUpdatePending_) {
+        return;
+    }
+
+    transformUpdatePending_ = false;
+    MarkDirty();
+    NotifyTransformUpdated();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SceneComponent::BeforeEdit(const EditChange& change) noexcept {
+    if (change.memberField ==
+        GeneratedType<SceneComponent>::NotifyId<&SceneComponent::relative_>()) {
+        return CheckMovable("move");
+    }
+
+    return Result<void>::Success();
+}
+#endif
 
 bool SceneComponent::IsPastGameInitialization() const noexcept {
     // 등록된 게임 World Component이고 소유 Actor가 초기화된 뒤다(Spawn·OnAwake 안은 아니다).

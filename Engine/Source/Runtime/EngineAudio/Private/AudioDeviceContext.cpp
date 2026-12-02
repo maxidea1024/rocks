@@ -168,6 +168,17 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
 
     // 모듈레이션 명령을 적용한다(3.53.5절 — 갱신 앞).
     modulation_.SetSettings(batch.modulation);
+    // 모듈레이터가 걸린 값의 게시 ramp는 지난 묶음 간격이다(3.53.5절 — 계단 없이 꺾은선으로).
+    if (haveLastProcessMixFrame_ && now > lastProcessMixFrame_) {
+        const uint64 interval = now - lastProcessMixFrame_;
+        modulationRampFrames_ = interval < audio::MaxParamRampFrames ? static_cast<uint32>(interval)
+                                                                     : audio::MaxParamRampFrames;
+    } else {
+        modulationRampFrames_ = 0;
+    }
+
+    lastProcessMixFrame_ = now;
+    haveLastProcessMixFrame_ = true;
     for (const engine_audio_detail::ModulationCommand& command : batch.modulationCommands) {
         modulation_.Apply(command);
     }
@@ -218,6 +229,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::UpdateBusEffectPreset:
             ApplyUpdateBusEffectPreset(command);
             break;
+        case ControlCommandType::SetModulationRouting:
+            ApplySetModulationRouting(command);
+            break;
         case ControlCommandType::StartCapture:
             ApplyStartCapture(command, batch);
             break;
@@ -228,6 +242,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     }
 
     UpdateCategories(now);
+    // 모듈레이션 대상 값(3.53.4절 — 값이 바뀐 재생만 다시 게시한다).
+    UpdateModulationTargets();
     // 가상 재생은 검사 때만 갱신한다(UE FAudioVirtualLoop::UpdateFocusData — AVL 275–295).
     for (Record& record : records_) {
         if (record.state != RecordState::Inactive && record.state != RecordState::Virtual &&
@@ -450,6 +466,7 @@ void AudioDeviceContext::StopAll(uint32 fadeFrames) noexcept {
             records_[slot].state == RecordState::Virtual ||
             records_[slot].state == RecordState::BeatPending) {
             LeaveConcurrencyGroups(slot, mixer_.CompletedMixFrame());
+            ReleaseRecordModulation(records_[slot]);
             records_[slot] = Record{};
         }
     }
@@ -479,6 +496,7 @@ bool AudioDeviceContext::IsIdle() const noexcept {
 
 void AudioDeviceContext::Abandon() noexcept {
     for (Record& record : records_) {
+        ReleaseRecordModulation(record);
         record = Record{};
     }
 
@@ -502,6 +520,7 @@ void AudioDeviceContext::Abandon() noexcept {
     // 버스 칸·효과는 믹서와 함께 사라진다(3.45.8·3.47.6절 — 재정의·프리셋 갱신 표는 게임 의도라
     // 남긴다).
     for (BusEntry& entry : busEntries_) {
+        ReleaseBusModulation(entry.modulation);
         entry = BusEntry{};
     }
 
@@ -538,7 +557,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.beatClocks = beats_.ClockCount();
     stats.controlModulators = modulation_.LiveModulators();
     stats.controlMixes = modulation_.LiveMixes();
-    stats.modulationDropped = modulation_.Dropped();
+    stats.modulationDropped = modulation_.Dropped() + modulationRoutingDropped_;
     stats.modulationNonFinite = modulation_.NonFinite();
     stats.beatCommandsPending = beats_.PendingCount();
     stats.beatReschedules = beats_.Reschedules();
@@ -666,6 +685,10 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     // 분류(3.43.2절): 수락 판정(짧은 소리·가상·동시 발음)도 이번 묶음 분류 값을 본다.
     record.category = Move(command.category);
     record.categoryValues = ComputeCategory(record.category.Get(), now);
+    // 모듈레이션 대상(3.53.4절 — 수락 판정이 이번 값을 본다).
+    record.hasPlaybackModulation = command.hasModulation;
+    record.playbackModulation = Move(command.modulation);
+    AcquireRecordModulation(record);
     record.optionAlwaysPlay = command.alwaysPlay;
     record.optionUiSound = command.isUiSound;
     record.alwaysPlay = command.alwaysPlay || record.categoryValues.alwaysPlay;
@@ -1196,6 +1219,7 @@ void AudioDeviceContext::CollectTerminals(ControlBatch& batch) noexcept {
                 beats_.CancelPlay(slot, batch.beatEvents);
             }
 
+            ReleaseRecordModulation(record);
             record = Record{};
         }
 
@@ -1275,8 +1299,8 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
         playable.normalizeStereo && playable.ChannelCount() == 2 ? StereoNormalizationGain : 1.0f;
     params.gain =
         ClampGain(record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
-                  record.focus.volume * record.resume.At(at) * record.concurrencyScale *
-                  record.stealFader.At(frame) * record.interiorVolume);
+                  record.modulation.volume * record.focus.volume * record.resume.At(at) *
+                  record.concurrencyScale * record.stealFader.At(frame) * record.interiorVolume);
     // 거리 감쇠 × 차폐 볼륨은 필터 뒤에 건다(UE GetDistanceAndOcclusionAttenuation — 3.45.5절).
     params.attenuationGain =
         math::Clamp(record.spatial.attenuationGain * record.occlusionVolume.At(at), 0.0f,
@@ -1289,6 +1313,13 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
                   math::Min(record.categoryValues.lowPassFrequency, record.playbackLowPass)),
         record.interiorLowPass);
     params.highPassCutoffHz = math::Max(record.spatial.highPassHz, record.playbackHighPass);
+    // 모듈레이션 대상 LPF는 min, HPF는 max로 합친다(UE AudioMixerSourceManager.cpp:3562–3590).
+    if (record.modulation.active) {
+        params.lowPassCutoffHz = math::Min(params.lowPassCutoffHz, record.modulation.lowPassHz);
+        params.highPassCutoffHz = math::Max(params.highPassCutoffHz, record.modulation.highPassHz);
+        params.rampFrames = modulationRampFrames_;
+    }
+
     params.pitch = EffectivePitch(record, at);
     params.paused = record.paused;
     params.centerChannelOnly = record.categoryValues.centerChannelOnly;

@@ -107,6 +107,7 @@ void AudioDeviceContext::RetireBus(uint32 entry) noexcept {
     // 칸을 쓰지 않게).
     if (!bus.inPlan && mixer_.ReleaseBus(bus.handle)) {
         const uint32 parent = bus.parent;
+        ReleaseBusModulation(bus.modulation);
         bus = BusEntry{};
         ReleaseBusRef(parent);
         return;
@@ -202,6 +203,7 @@ uint32 AudioDeviceContext::RegisterBus(const MixBusRef& ref, bool& fallback) noe
             created.parentKey = parentKey;
             created.serial = chain.serial;
             created.value = link;
+            AcquireBusModulation(created.modulation, link);
             created.handle = acquired.Value();
             created.parent = parent;
             created.effectsDirty = true;
@@ -248,6 +250,7 @@ uint32 AudioDeviceContext::RegisterBus(const MixBusRef& ref, bool& fallback) noe
             if (chain.serial > existing.serial) {
                 existing.serial = chain.serial;
                 existing.value = link;
+                AcquireBusModulation(existing.modulation, link);
                 existing.effectsDirty = true;
                 effectsSyncNeeded_ = true;
             }
@@ -264,7 +267,8 @@ uint32 AudioDeviceContext::RegisterBus(const MixBusRef& ref, bool& fallback) noe
 }
 
 audio::AudioBusParams
-AudioDeviceContext::BusParamsFor(const MixBusLinkValue& value) const noexcept {
+AudioDeviceContext::BusParamsFor(const MixBusLinkValue& value,
+                                 const BusModulation& modulation) const noexcept {
     // 에셋 값 × 실행 배수(UE SetSubmixOutputVolume 등), background mute(UE — 실효 마스터 gain 0).
     float volume = 1.0f;
     float wet = 1.0f;
@@ -280,10 +284,14 @@ AudioDeviceContext::BusParamsFor(const MixBusLinkValue& value) const noexcept {
 
     const bool muted = value.muteWhenBackgrounded && masterGain_ <= audio::NegligibleBusGain;
     audio::AudioBusParams params;
-    params.outputGain =
-        muted ? 0.0f : math::Clamp(value.outputVolume * volume, 0.0f, audio::MaxBusGain);
-    params.wetGain = math::Clamp(value.wetLevel * wet, 0.0f, audio::MaxBusGain);
-    params.dryGain = math::Clamp(value.dryLevel * dry, 0.0f, audio::MaxBusGain);
+    // 모듈레이터가 걸린 볼륨은 Volume 대상으로 계산한다(3.53.4절 — 걸리지 않으면 에셋 값 그대로).
+    const float output = ModulatedBusGain(modulation, BusOutputTarget, value.outputVolume);
+    const float wetLevel = ModulatedBusGain(modulation, BusWetTarget, value.wetLevel);
+    const float dryLevel = ModulatedBusGain(modulation, BusDryTarget, value.dryLevel);
+    params.outputGain = muted ? 0.0f : math::Clamp(output * volume, 0.0f, audio::MaxBusGain);
+    params.wetGain = math::Clamp(wetLevel * wet, 0.0f, audio::MaxBusGain);
+    params.dryGain = math::Clamp(dryLevel * dry, 0.0f, audio::MaxBusGain);
+    params.rampFrames = modulation.Any() ? modulationRampFrames_ : 0;
     return params;
 }
 
@@ -313,7 +321,7 @@ bool AudioDeviceContext::PublishPlan() noexcept {
         audio::AudioBusLink link;
         link.bus = entry.handle;
         link.parent = BusHandleOf(entry.parent);
-        link.initialParams = BusParamsFor(entry.value);
+        link.initialParams = BusParamsFor(entry.value, entry.modulation);
         link.effects = EffectsLinkOf(entry.effects);
         (void)busLinks_.TryPushBack(link);
     }
@@ -355,6 +363,8 @@ bool AudioDeviceContext::PublishPlan() noexcept {
 void AudioDeviceContext::ApplyBusSettings(const ControlBatch& batch) noexcept {
     if (batch.busSettingsChanged) {
         masterBus_ = batch.masterBus;
+        // Master 모듈레이터 칸을 새 설정으로 맞춘다(3.53.4절).
+        AcquireBusModulation(masterModulation_, MasterBusValue());
         baseDefaultBus_ = batch.baseDefaultBus;
         // Master 효과도 새 설정으로 맞춘다(3.47.6절).
         masterEffectsDirty_ = true;
@@ -710,6 +720,7 @@ void AudioDeviceContext::UpdateBuses() noexcept {
     (void)PublishPlan();
     for (BusEntry& entry : busEntries_) {
         if (entry.key != 0 && entry.retiring && !entry.inPlan && mixer_.ReleaseBus(entry.handle)) {
+            ReleaseBusModulation(entry.modulation);
             entry = BusEntry{};
         }
     }
@@ -725,7 +736,7 @@ void AudioDeviceContext::UpdateBuses() noexcept {
         // ReverbReturn은 엔진 버스라 세지 않는다(3.48.3절).
         live += entry.inPlan && entry.key != ReverbReturnBusKey ? 1u : 0u;
         draining += entry.draining ? 1u : 0u;
-        const audio::AudioBusParams params = BusParamsFor(entry.value);
+        const audio::AudioBusParams params = BusParamsFor(entry.value, entry.modulation);
         if ((!entry.sentValid || !SameBusParams(params, entry.sent)) &&
             mixer_.PublishBusParams(entry.handle, params)) {
             entry.sent = params;
@@ -737,7 +748,7 @@ void AudioDeviceContext::UpdateBuses() noexcept {
     stats_.drainingBuses = draining;
     // ReverbReturn 리버브는 엔진 효과라 세지 않는다(3.48.3절).
     stats_.liveEffects = liveEffects_ - (ReverbEffectHandle().IsValid() ? 1u : 0u);
-    const audio::AudioBusParams master = BusParamsFor(MasterBusValue());
+    const audio::AudioBusParams master = BusParamsFor(MasterBusValue(), masterModulation_);
     if ((!masterBusSentValid_ || !SameBusParams(master, masterBusSent_)) &&
         mixer_.PublishBusParams(audio::AudioMixer::MasterBus(), master)) {
         masterBusSent_ = master;

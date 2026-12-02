@@ -7,6 +7,7 @@
 #include <Object/SoftObjectRef.h>
 #include <World/Actor.h>
 #include <World/SceneComponent.h>
+#include <World/SoftEntityId.h>
 
 namespace rocks::world_fixture {
 
@@ -24,19 +25,21 @@ struct LeaseSlot {
 };
 
 // 영속 상태를 더한 Actor 파생이다(WorldOnly는 Actor에서 물려받는다). 상속 필드에 int32·String·
-// SoftObjectRef<> 필드를 더하고, WorldOnly 소유자 형질 NATIVE 멤버를 둔다.
+// SoftObjectRef<>·SoftEntityId 필드를 더하고, WorldOnly 소유자 형질 NATIVE 멤버를 둔다.
 ROCKS_CLASS()
 class SaveActor final : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
     explicit SaveActor(Allocator& allocator) noexcept
-        : Actor(allocator), label(allocator), asset(allocator) {
+        : Actor(allocator), label(allocator), asset(allocator), target(allocator) {
     }
 
     ROCKS_PROPERTY() int32 score = 0;
     ROCKS_PROPERTY() String label;
     ROCKS_PROPERTY() SoftObjectRef<> asset;
+    // World 객체 영속 참조다(Docs/Design/WorldEditing.ko.md 2.5절 — 저장 왕복 시험).
+    ROCKS_PROPERTY() SoftEntityId target;
     ROCKS_NATIVE(WorldOnly) LeaseSlot lease;
 };
 

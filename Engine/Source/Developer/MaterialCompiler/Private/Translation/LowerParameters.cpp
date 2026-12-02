@@ -475,6 +475,22 @@ Result<void> LowerStaticSwitchParameter(LoweringContext& context) noexcept {
         return Result<void>::Success();
     }
 
+    // 도달 판정(5.4절 V12 개정 65): 고른 가지를 내고 다른 가지를 그 값에 묶는다(인스턴스 static
+    // 변형).
+    if (context.AllStaticBranches()) {
+        auto chosen = context.RawInput(value.Value() ? keys[0] : keys[1]);
+        auto other = context.RawInput(value.Value() ? keys[1] : keys[0]);
+        if (!chosen || !other) {
+            return Result<void>::Failure(!chosen ? chosen.Error() : other.Error());
+        }
+
+        if (auto kept = context.KeepStaticAlternative(chosen.Value(), other.Value()); !kept) {
+            return kept;
+        }
+
+        return EmitParameter(context, "Result", Result<IrValueId>::Success(chosen.Value()));
+    }
+
     return EmitParameter(context, "Result", context.Input(value.Value() ? keys[0] : keys[1]));
 }
 
