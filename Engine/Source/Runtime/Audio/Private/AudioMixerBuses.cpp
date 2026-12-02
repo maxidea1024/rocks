@@ -63,6 +63,7 @@ enum BusSeqlockWord : uint32 {
     BusSeqlockOutput,
     BusSeqlockWet,
     BusSeqlockDry,
+    BusSeqlockRampFrames,
     BusSeqlockWordCount
 };
 
@@ -249,7 +250,8 @@ Result<void> AudioMixer::PublishBusParams(AudioBusHandle bus,
                   "Bus seqlock contents must match the BusSeqlockWord layout");
     SharedBus& shared = sharedBuses_[bus.index];
     const uint32 words[BusSeqlockWords] = {bus.generation, FloatBits(params.outputGain),
-                                           FloatBits(params.wetGain), FloatBits(params.dryGain)};
+                                           FloatBits(params.wetGain), FloatBits(params.dryGain),
+                                           params.rampFrames};
     const uint32 version = AtomicLoad<MemoryOrder::Relaxed>(&shared.version);
     AtomicStore<MemoryOrder::Relaxed>(&shared.version, version + 1);
     AtomicThreadFence<MemoryOrder::Release>();
@@ -786,10 +788,15 @@ void AudioMixer::ProcessBusSeqlocks() noexcept {
             bus.wet.Reset(wet);
             bus.dry.Reset(dry);
         } else {
-            // UE ArrayFade처럼 한 블록에 걸쳐 바꾼다.
-            bus.output.SetTarget(output, config_.blockFrames);
-            bus.wet.SetTarget(wet, config_.blockFrames);
-            bus.dry.SetTarget(dry, config_.blockFrames);
+            // UE ArrayFade처럼 한 블록에 걸쳐 바꾼다(게시 값이 ramp 길이를 실으면 그 길이 —
+            // 모듈레이션 묶음 간격, 3.53.5절).
+            const uint32 requested = words[BusSeqlockRampFrames];
+            const uint32 ramp =
+                requested == 0 ? config_.blockFrames
+                               : (requested < MaxParamRampFrames ? requested : MaxParamRampFrames);
+            bus.output.SetTarget(output, ramp);
+            bus.wet.SetTarget(wet, ramp);
+            bus.dry.SetTarget(dry, ramp);
         }
     }
 }
