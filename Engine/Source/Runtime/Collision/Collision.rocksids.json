@@ -241,6 +241,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BodySettings::physMaterialOverride",
+      "id": "3b94284679904daa8b2efc8b1df18ebe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BodySettings::positionIterations",
       "id": "7cdb100bea164ac7af61b22ef4503ca7",
       "aliases": [],
@@ -586,6 +593,13 @@
       "kind": "type",
       "name": "rocks::CollisionSettings",
       "id": "26b569189a53487992c0215db7dc302c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CombineMode",
+      "id": "c0477cc5793d4c83a18f0f6395d978b8",
       "aliases": [],
       "retired": false
     },

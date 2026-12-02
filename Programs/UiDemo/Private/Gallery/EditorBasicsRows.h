@@ -2,12 +2,12 @@
 
 #include "GalleryGrid.h"
 
-#include <UiFramework/Controls/ActionButton.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <UiFramework/Controls/EditableComboBox.h>
 #include <UiFramework/Controls/ErrorHint.h>
 #include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Controls/InlineErrorText.h>
-#include <UiFramework/Controls/NoticeBox.h>
+#include <ToolElements/Controls/NoticeBox.h>
 #include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/SuggestionTextBox.h>
 #include <UiFramework/Controls/TextComboBox.h>

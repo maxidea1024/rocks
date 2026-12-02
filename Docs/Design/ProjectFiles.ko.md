@@ -72,7 +72,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`, f45729c
 - 게임 프로젝트는 SDK 연결만으로 솔루션을 만든다. 엔진 저장소가 없어도 된다(SDK가 `Tools/Rocks.Build.Cli`를 싣는다, `InstalledSdk.cs:174-177`).
 - 템플릿으로 새 게임 프로젝트를 만든다.
 
-범위 밖: VS Code·Rider·Xcode 생성(13절), Visual Studio가 직접 컴파일하는 MSBuild 프로젝트(18절), `.sln` 출력, 원격·Linux 디버깅, 에디터(Rocks Studio) 안의 새 프로젝트 UI.
+범위 밖: VS Code·Rider·Xcode 생성(13절), Visual Studio가 직접 컴파일하는 MSBuild 프로젝트(18절), `.sln` 출력, 원격·Linux 디버깅, 에디터(Rocks Strata) 안의 새 프로젝트 UI.
 
 ## 4. 측정: 논리 명령과 Visual Studio 속성
 

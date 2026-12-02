@@ -18,7 +18,7 @@ def render(repo, out, kind):
         logo_height = 188
         center = (150, 144)
 
-    stem = "StudioSplash" if kind == "studio" else "Splash"
+    stem = "StrataSplash" if kind == "strata" else "Splash"
     out.mkdir(parents=True, exist_ok=True)
     with Image.open(branding / "Splash/Obsidian.png") as background, \
             Image.open(branding / "PNG" / logo_file) as master:
@@ -37,6 +37,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("kind", choices=("studio", "game", "template"))
+    parser.add_argument("kind", choices=("strata", "game", "template"))
     args = parser.parse_args()
     render(args.repo, args.out, args.kind)

@@ -1,6 +1,6 @@
 #include "WidgetsPage.h"
 
-#include "../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 #include "ColorRows.h"
 #include "NumericInputRows.h"
 
@@ -8,11 +8,11 @@
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Controls/ActivityIndicator.h>
-#include <UiFramework/Controls/Breadcrumb.h>
+#include <ToolElements/Controls/Breadcrumb.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/Image.h>
-#include <UiFramework/Controls/InlineEditableText.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Controls/InputKeySelector.h>
 #include <UiFramework/Controls/ProgressBar.h>
 #include <UiFramework/Controls/RadialSlider.h>
@@ -21,7 +21,7 @@
 #include <UiFramework/Controls/Slider.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
-#include <UiFramework/Controls/Timeline.h>
+#include <ToolElements/Controls/Timeline.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Layout/VerticalStack.h>
 
@@ -241,7 +241,7 @@ void AddCheckTypeRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
 void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status,
                       TextInputSamples& samples) noexcept {
     Allocator& allocator = context.allocator;
-    auto made = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto made = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     if (!status.Take(made, "Text Input shaper")) {
         return;
     }

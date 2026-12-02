@@ -12,7 +12,7 @@
 | `SplashTextSlot::Title`·`Version`·`Progress`·`Copyright`·`Custom1–6` | `GameName`·`VersionInfo1`·`StartupProgress`·`CopyrightInfo`·`User1–6` |
 | 막대 + 작업 표시줄 진행 | `SetProgress`(작업 표시줄만) |
 | `SplashSettings::<종류>.image` | `SetCustomSplashImage`, 프로젝트 설정 Splash 범주 |
-| `StudioSplash` | `EdSplash` |
+| `StrataSplash` | `EdSplash` |
 | `--no-splash` | `-NOSPLASH` |
 | `Splash.enabled` | CVar `WindowsApplication.ShowSplash` |
 | `StartupProgress`·`StartupStep` | `EditorInit`의 `FScopedSlowTask(100)` |

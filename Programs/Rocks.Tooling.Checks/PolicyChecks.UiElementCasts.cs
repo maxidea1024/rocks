@@ -9,10 +9,12 @@ public static partial class PolicyChecks
     [
         "Engine/Source/Runtime/UiCore",
         "Engine/Source/Runtime/UiFramework",
+        "Engine/Source/Developer/ToolElements",
         "Engine/Source/Runtime/UiWidget",
         "Engine/Source/Runtime/UiScreens",
         "Engine/Source/Runtime/UiWorld",
         "Engine/Source/Runtime/UiRender",
+        "Engine/Source/Runtime/UiWindowHost",
         "Programs/UiDemo",
     ];
 

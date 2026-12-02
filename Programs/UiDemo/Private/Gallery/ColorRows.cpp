@@ -1,15 +1,15 @@
 #include "ColorRows.h"
-#include "../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <UiFramework/Colors/ColorBlock.h>
-#include <UiFramework/Colors/ColorPaletteCombo.h>
-#include <UiFramework/Colors/ColorPicker.h>
-#include <UiFramework/Colors/ColorPickerButton.h>
+#include <ToolElements/Colors/ColorPaletteCombo.h>
+#include <ToolElements/Colors/ColorPicker.h>
+#include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiFramework/Colors/ColorPickerMath.h>
-#include <UiFramework/Colors/ColorSlider.h>
-#include <UiFramework/Colors/ColorSpectrum.h>
-#include <UiFramework/Colors/ColorSquare.h>
-#include <UiFramework/Colors/ColorWheel.h>
+#include <ToolElements/Colors/ColorSlider.h>
+#include <ToolElements/Colors/ColorSpectrum.h>
+#include <ToolElements/Colors/ColorSquare.h>
+#include <ToolElements/Colors/ColorWheel.h>
 
 namespace rocks::ui::gallery {
 
@@ -147,7 +147,7 @@ struct ColorRowBuilder {
 
 void AddColorRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status) noexcept {
     Allocator& allocator = context.allocator;
-    auto made = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto made = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     if (!status.Take(made, "Color shaper")) {
         return;
     }

@@ -22,7 +22,7 @@
 
 <text x="20" y="28" class="col">작성 경로</text>
 <rect x="20" y="40" width="380" height="70" rx="4" class="box"/>
-<text x="36" y="66" class="t">에디터 · 도구 (Rocks Studio, Rocks Lens)</text>
+<text x="36" y="66" class="t">에디터 · 도구 (Rocks Strata, Rocks Lens)</text>
 <text x="36" y="90" class="s">EditorFramework: 메뉴 등록 · Inspector · 자산 편집기</text>
 <rect x="420" y="40" width="380" height="70" rx="4" class="box"/>
 <text x="436" y="66" class="t">게임 UI (HUD · 메뉴 · 인벤토리)</text>

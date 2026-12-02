@@ -5,6 +5,7 @@
 #include <Meta/Annotations.h>
 #include <Collision/CollisionSettings.h>
 #include <Collision/CollisionTypes.h>
+#include <Object/SoftObjectRef.h>
 
 // body 값이다(Docs/Design/CollisionData.ko.md 6절). UE FBodyInstance·FBodyInstanceCore의 영속 필드
 // 중 Jolt에서 의미가 있는 것이다(E/Classes/PhysicsEngine/BodyInstance.h,
@@ -74,7 +75,8 @@ ROCKS_STRUCT()
 struct BodySettings {
     ROCKS_GENERATED_BODY()
 
-    explicit BodySettings(Allocator& allocator) noexcept : customResponses(allocator) {
+    explicit BodySettings(Allocator& allocator) noexcept
+        : customResponses(allocator), physMaterialOverride(allocator) {
     }
 
     // 사용자 지정 충돌(profile 이름이 "Custom"이거나 표에 없을 때만 쓰인다 — 6.1절).
@@ -126,6 +128,12 @@ struct BodySettings {
     ROCKS_PROPERTY() Vec3d customDofPlaneNormal = Vec3d(0.0, 0.0, 0.0);
     ROCKS_PROPERTY() bool overrideWalkableSlope = false;
     ROCKS_PROPERTY() WalkableSlope walkableSlope;
+    // body 물리 재질 override다(UE FBodyInstance::PhysMaterialOverride — PhysicalMaterial 에셋의
+    // soft 참조, 없으면 null). World 객체의 에셋 참조는 soft 참조라(EngineRuntime 30.1절) 패키지
+    // 의존·redirect에 잡힌다. Collision은 PhysicalMaterial을 모르므로 타입 없는 참조이고 대상
+    // 클래스는 해석 때 검사한다(PhysicsModule 7.1.31절 PH7a2 — 컴포넌트가 World 해석 접점으로
+    // 로드한다, 하위 객체 경로는 받지 않는다).
+    ROCKS_PROPERTY() SoftObjectRef<Object> physMaterialOverride;
 };
 
 } // namespace rocks

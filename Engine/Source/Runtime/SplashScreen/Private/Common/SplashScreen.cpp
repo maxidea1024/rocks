@@ -294,11 +294,11 @@ Result<SplashScreen> SplashScreen::ShowWith(Allocator& allocator, const SplashSh
     shared.kind = desc.kind;
     shared.paths.standard.Swap(paths.Value().standard);
     shared.paths.doubled.Swap(paths.Value().doubled);
-    const bool studio = desc.kind == SplashKind::Studio;
-    shared.visible[SlotIndex(SplashTextSlot::Title)] = studio || desc.showTitle;
-    shared.visible[SlotIndex(SplashTextSlot::Version)] = studio || desc.showVersion;
-    shared.visible[SlotIndex(SplashTextSlot::Progress)] = studio || desc.showProgressText;
-    shared.visible[SlotIndex(SplashTextSlot::Copyright)] = studio || desc.showCopyright;
+    const bool strata = desc.kind == SplashKind::Strata;
+    shared.visible[SlotIndex(SplashTextSlot::Title)] = strata || desc.showTitle;
+    shared.visible[SlotIndex(SplashTextSlot::Version)] = strata || desc.showVersion;
+    shared.visible[SlotIndex(SplashTextSlot::Progress)] = strata || desc.showProgressText;
+    shared.visible[SlotIndex(SplashTextSlot::Copyright)] = strata || desc.showCopyright;
     for (usize index = SlotIndex(SplashTextSlot::Custom1); index < SplashTextSlotCount; ++index) {
         shared.visible[index] = true;
     }
@@ -311,7 +311,7 @@ Result<SplashScreen> SplashScreen::ShowWith(Allocator& allocator, const SplashSh
         shared.bar = *desc.bar;
         shared.hasBar = true;
     }
-    shared.barVisible = studio || desc.showProgressBar;
+    shared.barVisible = strata || desc.showProgressBar;
     for (const SplashTextValue& value : desc.texts) {
         shared.StorePending(value.slot, value.text);
         if (value.slot == SplashTextSlot::Title) {

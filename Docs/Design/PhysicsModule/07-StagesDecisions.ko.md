@@ -18,7 +18,7 @@
 | PH7 | 물리 재질 에셋(UE `UPhysicalMaterial` — 마찰·반발·밀도·결합 방식·표면 종류, 6.6절), 머티리얼 `physicalMaterial` 해석(MPQ-PhysicalMaterial), body 재질·override, 삼각형별 물리 재질(메시 섹션 머티리얼 — PH6e5에서 옮김), `HitResult::physicalMaterial` | PH6, Material 에셋 | 재질 값 사상·결합 시험, 삼각형 hit 재질 |
 | (후속) | 캐릭터 이동(CM13), constraint 등(CM14), 지형 heightfield(CM18), ragdoll(CM7), 큰 월드 PhysicsRegion(계획 16.5절 — PC07), 플랫폼 결정성(PC04·PC08) | | |
 
-PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md)에 있다.
+PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다.
 
 ## 7.2 시험 원칙
 
@@ -69,6 +69,9 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 39(2026-12-02): PH7a2 완료(19d637085). PH7b를 PH7b1a(Material 모듈 — 머티리얼 스펙의 "hard로 바꾸지 않는다"를 뒤집음, UE와 같고 메시와 함께 상주)·PH7b1b·PH7b2·PH7b3으로 나눔. 삼각형 재질은 Jolt 32개 한도라 압축 번호와 메시 나눔, manifold reduction은 끄지 않는다(UE constraint 재질 하나). 머티리얼 슬롯 변경은 질량을 다시 계산하지 않는다(UE `SetMaterial`).
+- 개정 38(2026-12-02): PH7a1 완료(294148803). PH7a2: World 모듈은 에셋을 못 읽으므로 override 재질은 World 해석 접점(`BodyMaterialResolver` — 물리 장면 접점과 같은 규칙)으로 요청하고 WorldIntegration이 `ComponentAssetLoader`로 구현한다. 메시 물리 재질은 hard 참조(UE BodySetup `PhysMaterial`). `BodyMaterial`은 Collision으로 옮기고 컴포넌트 값 setter는 없앤다(UE에 없다).
+- 개정 37(2026-12-02): CY2 완료(24f03f9e3), PH7을 PH7a(물리 재질 에셋·body 재질·접촉 결합·override·메시 재질)와 PH7b(머티리얼 물리 재질·삼각형별 재질·hit 재질)로 나눔(7.1.31절 — 07e). UE 5.8 결합은 두 재질 결합 방식의 큰 값이고 override 플래그는 효과가 없다.
 - 개정 36(2026-12-02): PH6e5a 완료(58085b0ee), CY2 착수(Cylinder 형상 4.5절 — 실린더 원소·질의 형상, 메시 `CollisionCylinder`).
 - 개정 35(2026-12-02): PH6e5를 PH6e5a(`ComplexCollisionMesh` — 쿠킹 Build 의존)로 줄이고, 삼각형별 물리 재질은 물리 재질 에셋이 먼저 있어야 하므로 새 PH7(물리 재질 에셋)로 옮긴다.
 - 개정 34(2026-12-02): PH6e3b 완료(5264576c7), PH6e4를 결정으로 닫음(7.1.30절 — 전용 서버·스트리밍 LOD의 complex 충돌은 쿠킹 삼각형이 맡고 원천 범위 읽기는 하지 않는다, UE 쿠킹 빌드도 쿠킹 데이터만 쓴다. 에디터 패키지 삼각형은 에디터 렌더 데이터 단계가 renderData를 채우면 생긴다).

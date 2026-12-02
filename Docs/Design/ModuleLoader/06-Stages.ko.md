@@ -8,5 +8,5 @@
 | ML3 | `DynamicModules`(MD11)와 Monolithic 링크 규칙, type 검사, 링크 의존만의 순환 거부(동적 관계는 참조 사슬 아님), 표에 행이 없는 모듈 거부 | 실행 중 적재 모듈을 `Load`·`Find<T>(name)`으로 쓰는 시험 |
 | ML4 | Modular 적재 — 선행: [빌드 타깃](../BuildTargets/README.ko.md) BS8. manifest 쓰기·읽기(원자적 쓰기, 모르는 키 거부), `ModuleBuildId` 재사용·SDK manifest, 파일 크기 대조, export 진입점과 강제 참조, `Prepare`, 실행 파일의 부트 모듈 import와 호스트 모듈(MD21), Linux `-soname`, OS 적재·report, `Modular` FoundationTests를 로더로 실행 | `Modular` FoundationTests가 Windows·macOS에서 로더로 모듈을 적재해 통과한다. `buildId` 불일치·크기 불일치·의존 DLL 누락·진입점 없음·모르는 키의 report 시험. 증분 빌드에서 `buildId`가 바뀌지 않는 시험 |
 | ML5a | 엔진 플러그인 Modular(3.15절): 플러그인 binaries 폴더·플러그인 manifest(MD23), 실행 파일 manifest의 `plugins`(schema 4), manifest 사이 빌드 식별 대조, 합친 행의 의존 정렬, 빌드의 rpath | `EngineModular`가 UnrealExchange 플러그인을 Modular로 적재해 그 시험이 Windows·macOS에서 통과한다. 플러그인 manifest 불일치·없음·중복·순환의 report 시험 |
-| ML5b | Rocks Studio 적재 — BS4·BS5와 함께: 프로젝트 플러그인, 플러그인 조건 해석, 빌드 목록 대조(MD19) | 게임·플러그인 모듈이 있는 프로젝트를 Rocks Studio가 열고 닫는다 |
+| ML5b | Rocks Strata 적재 — BS4·BS5와 함께: 프로젝트 플러그인, 플러그인 조건 해석, 빌드 목록 대조(MD19) | 게임·플러그인 모듈이 있는 프로젝트를 Rocks Strata가 열고 닫는다 |
 | ML6 | 실행 중 해제(MD10)와 플러그인 끄기, 공유 라이브러리 지연 해제 | `Busy`(의존 모듈·살아 있는 인스턴스)·`Unsupported` 시험(아무것도 바뀌지 않음), 해제 뒤 다시 적재 시험(Modular), lease가 남은 경우의 지연 해제 시험 |

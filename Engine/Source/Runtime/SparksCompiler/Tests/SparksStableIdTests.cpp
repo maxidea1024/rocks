@@ -4,6 +4,7 @@
 #include <SparksCompiler/Compilation.h>
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Source.h>
+#include <SparksVm/BytecodeFile.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -174,6 +175,136 @@ TEST(SparksStableIds_FullManifestResolvesEverything) {
 
     CHECK(fixture.diagnostics.Count() == 0);
     CHECK(fixture.compilation.PendingIdCount() == 0);
+}
+
+// bytecode 형식 8(ScriptRuntime SR-D3): CLAS가 manifest로 푼 TypeId·FieldId와 필드 attribute를
+// 싣고 파일 왕복이 같다. manifest가 없으면 ID는 0이다.
+TEST(SparksStableIds_BytecodeCarriesClassIds) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Program, FullManifest));
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        REQUIRE(module->classes.Size() == 1);
+        const BytecodeClass& door = module->classes[0];
+        CHECK(door.id.high == 0);
+        CHECK(door.id.low == 6);
+        REQUIRE(door.fieldCount == 2);
+        const BytecodeTypeField& open = module->classFields[door.firstField];
+        const BytecodeTypeField& info = module->classFields[door.firstField + 1];
+        CHECK(open.id.low == 7);
+        CHECK(open.attributes == BytecodeFieldSave);
+        CHECK(info.id.low == 8);
+        CHECK(info.attributes == 0);
+
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        BytecodeModule read(allocator);
+        BytecodeRejection rejection;
+        REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
+        CHECK(read.classes[0].id.low == 6);
+        CHECK(read.classFields[read.classes[0].firstField].id.low == 7);
+        CHECK(read.classFields[read.classes[0].firstField].attributes == BytecodeFieldSave);
+
+        // 엔진 참조는 binding schema의 선언 ID와 주인 TypeId를 싣는다(EI2c1 — `on
+        // Owner.Destroyed`의 Component.Owner 필드와 Actor.Destroyed 이벤트). Sparks 선언 참조는
+        // 0이다.
+        bool field = false;
+        bool event = false;
+        for (const BytecodeRef& ref : read.refs) {
+            if (ref.kind == BytecodeRefKind::Field && ref.id.low == 0x201) {
+                field = ref.id.high == 0x5a7e000000000000ull && ref.owner.low == 0x2;
+            } else if (ref.kind == BytecodeRefKind::Event && ref.id.low == 0x104) {
+                event = ref.owner.low == 0x1;
+            } else if (ref.kind == BytecodeRefKind::Function) {
+                CHECK(ref.id.IsZero());
+                CHECK(ref.owner.IsZero());
+            }
+        }
+
+        CHECK(field);
+        CHECK(event);
+    }
+
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(Program));
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        CHECK(module->classes[0].id.IsZero());
+        CHECK(module->classFields[module->classes[0].firstField].id.IsZero());
+    }
+}
+
+// 형식 8 보강(EI2a 리뷰): high가 0이 아닌 ID의 high·low 분할(엔진 Guid와 같은 앞 16자리 high),
+// `@formerly`로 이은 필드는 옛 항목의 ID, attribute(`@edit`·`@net`·`let`·subobject), 발급 대기가
+// 섞이면 그 선언만 0, 같은 ID가 두 번이면 verifier가 거부한다.
+TEST(SparksStableIds_BytecodeIdsAttributesAndRejections) {
+    SystemAllocator allocator;
+    constexpr StringView Source = R"(class Door : ScriptableComponent {
+    @edit @net var Speed = 1.0;
+    let Hinge = Part();
+    @save @formerly("Open") var IsOpen = false;
+    var Pending = 0;
+}
+
+class Part : ScriptableComponent {
+}
+)";
+    constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Doors/Door.Door", "id": "0123456789abcdeffedcba9876543210", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Speed", "id": "00000000000000010000000000000002", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Doors/Door.Door.Hinge", "id": "00000000000000000000000000000003", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Door.Open", "id": "00000000000000000000000000000004", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Doors/Door.Part", "id": "00000000000000000000000000000005", "aliases": [], "retired": false }
+] })json";
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Build(Source, Manifest));
+    if (fixture.diagnostics.Count() != 0) {
+        fixture.Print();
+    }
+
+    CHECK(fixture.diagnostics.Count() == 0);
+    const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+    REQUIRE(module);
+    REQUIRE(module->classes.Size() == 2);
+    const BytecodeClass& door = module->classes[0];
+    CHECK(door.id.high == 0x0123456789abcdefull);
+    CHECK(door.id.low == 0xfedcba9876543210ull);
+    REQUIRE(door.fieldCount == 4);
+    const BytecodeTypeField* fields = &module->classFields[door.firstField];
+    CHECK(fields[0].id.high == 1);
+    CHECK(fields[0].id.low == 2);
+    CHECK(fields[0].attributes == (BytecodeFieldEdit | BytecodeFieldNet));
+    CHECK(fields[1].id.low == 3);
+    CHECK(fields[1].attributes == (BytecodeFieldLet | BytecodeFieldSubobject));
+    CHECK(fields[2].id.low == 4);
+    CHECK(fields[2].attributes == BytecodeFieldSave);
+    CHECK(fields[3].id.IsZero());
+    CHECK(fields[3].attributes == 0);
+
+    // 같은 ID(클래스와 필드)를 담은 모듈은 verifier가 거부한다.
+    BytecodeModule copy(allocator);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBytecodeFile(*module, bytes));
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(bytes.View(), copy, rejection));
+    copy.classFields[copy.classes[0].firstField].id = copy.classes[0].id;
+    Array<uint8> duplicated(allocator);
+    REQUIRE(WriteBytecodeFile(copy, duplicated));
+    BytecodeModule rejected(allocator);
+    CHECK(ReadBytecodeFile(duplicated.View(), rejected, rejection).Error() ==
+          ErrorCode::CorruptData);
+
+    // 모르는 attribute bit도 거부한다.
+    copy.classFields[copy.classes[0].firstField].id = BytecodeStableId{};
+    copy.classFields[copy.classes[0].firstField].attributes = 1u << 20;
+    Array<uint8> unknown(allocator);
+    REQUIRE(WriteBytecodeFile(copy, unknown));
+    BytecodeModule rejectedBits(allocator);
+    CHECK(ReadBytecodeFile(unknown.View(), rejectedBits, rejection).Error() ==
+          ErrorCode::CorruptData);
 }
 
 TEST(SparksStableIds_LostDataIdsS1005) {

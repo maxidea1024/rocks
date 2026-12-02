@@ -7,10 +7,10 @@
 // 시작 화면(스플래시)의 공용 타입과 표시 판정이다(Docs/Design/SplashScreen 4·7·11절).
 namespace rocks::splash {
 
-// 스플래시 종류다. 이미지 이름(Splash·StudioSplash)과 칸 표시·창 성질이 다르다.
+// 스플래시 종류다. 이미지 이름(Splash·StrataSplash)과 칸 표시·창 성질이 다르다.
 enum class SplashKind : uint8 {
     Game,   // 게임·엔진 창 프로그램(Sandbox)
-    Studio, // Rocks Studio(에디터)
+    Strata, // Rocks Strata(에디터)
 };
 
 // 띄우지 않은(또는 못 띄운) 사유다. None이면 띄운다. 4절 표의 순서다.
@@ -67,7 +67,7 @@ inline constexpr usize MaxSplashLineBytes = 512;
 struct SplashVisibilityInput {
     // 스플래시 구현이 있는 플랫폼(Windows·macOS)인지다.
     bool platformSupported = false;
-    // 게임 호스트(AppInfo HostKind::Game — 게임·Studio·Sandbox 엔진 실행)인지다.
+    // 게임 호스트(AppInfo HostKind::Game — 게임·Strata·Sandbox 엔진 실행)인지다.
     bool interactiveHost = false;
     // 이 실행이 주 창을 여는지다(4절 호스트별 표 — Sandbox는 --window일 때만).
     bool opensMainWindow = false;

@@ -55,17 +55,17 @@ ref3 = function Mover.Check #3
 ref4 = language Delay args "f64,e>w"
 ref5 = language All args "w,w>w"
 ref6 = context World
-ref7 = field World.Audio args ">x"
+ref7 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
 ref8 = field Mover.Cue args ">x"
-ref9 = native AudioSystem.StartLoop args "x,x>?<x>"
+ref9 = native AudioSystem.StartLoop args "x,x>?<x>" id 5a7e00000000000000000000000002f2 owner 5a7e000000000000000000000000000f
 ref10 = rpc Mover.SetSpeed
-ref11 = field Component.Owner args ">x"
+ref11 = field Component.Owner args ">x" id 5a7e0000000000000000000000000131 owner 5a7e0000000000000000000000000005
 ref12 = event Actor.Pushed args "x,x>void"
-ref13 = native LoopHandle.Pause args "x>void"
-ref14 = event Actor.Damaged args "x,f64>void"
+ref13 = native LoopHandle.Pause args "x>void" id 5a7e00000000000000000000000002e1 owner 5a7e00000000000000000000000002e0
+ref14 = event Actor.Damaged args "x,f64>void" id 5a7e0000000000000000000000000208 owner 5a7e0000000000000000000000000001
 class0 = Mover : ScriptableComponent s1 r1 b0 init Mover.$init
-  field Cue r0 x1 SoundAsset
-  field Speed s0 x1 float
+  field Cue r0 x1 SoundAsset edit
+  field Speed s0 x1 float net
   handler Owner.Damaged Mover.on Owner.Damaged await skipWhileBusy ref11 -> ref14
 
 function Wrap  scalar=8/8 ref=0/0 buf=0/0 params=1/0/0 returns sx4

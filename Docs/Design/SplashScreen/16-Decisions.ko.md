@@ -7,7 +7,7 @@
 | 번호 | 결정 | 근거 |
 |---|---|---|
 | SPD1 | OS 창 스플래시를 새 ClientOnly 모듈 `SplashScreen`에 둔다 | UE ApplicationCore 자리. Progress 의존을 PlatformWindow에 넣지 않는다 |
-| SPD2 | 이름 `Splash`·`StudioSplash`, 위치 `Content/Splash`, 찾는 순서 설정→프로젝트→엔진, `.png`→`.jpg`→`.bmp` | UE와 같다(`EdSplash`만 Rocks 이름) |
+| SPD2 | 이름 `Splash`·`StrataSplash`, 위치 `Content/Splash`, 찾는 순서 설정→프로젝트→엔진, `.png`→`.jpg`→`.bmp` | UE와 같다(`EdSplash`만 Rocks 이름) |
 | SPD3 | `@2x` 변형 + 모니터 배율, 스레드 단위 DPI 문맥 | UE Windows의 DPI 무시 개선. 프로세스 DPI 모드를 스플래시가 바꾸지 않는다 |
 | SPD4 | 게임도 진행 막대 기본 켬, 진행 문구는 기본 끔 | 요구 2 + UE의 문구 끔 근거 유지 |
 | SPD5 | 스플래시 스레드가 진행 중계를 당기고, 시작 경로는 시작 작업의 Primary 구간과 단계 계수로만 보고한다(하위 작업 안 씀) | 호스트 스레드가 막혀도 갱신. 하위 작업 합성은 단계 가중치를 무력화한다 |

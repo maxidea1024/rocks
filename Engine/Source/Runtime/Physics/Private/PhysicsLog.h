@@ -20,5 +20,8 @@ inline constexpr char DiagNonFiniteBodyInput[] = "NonFiniteBodyInput";
 // - BodyShapeRebuildFailed: body scale이 바뀌었지만 형상을 다시 만들지 못해(할당·Jolt 형상 실패)
 //   이전 형상을 두었다(Warning — 7.1.21절).
 inline constexpr char DiagBodyShapeRebuildFailed[] = "BodyShapeRebuildFailed";
+// - InvalidBodyMaterial: 물리 재질 값이 범위 밖이다(비유한·음수 마찰·밀도, [0, 1] 밖 반발, [0.1, 1]
+//   밖 질량 거듭제곱, 62 초과 표면 — body를 만들지 않거나 옛 재질을 둔다, Warning — 7.1.31절).
+inline constexpr char DiagInvalidBodyMaterial[] = "InvalidBodyMaterial";
 
 } // namespace rocks::physics

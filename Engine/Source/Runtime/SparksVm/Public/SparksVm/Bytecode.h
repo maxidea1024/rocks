@@ -51,6 +51,17 @@ ROCKS_SPARKSVM_API const char* BytecodeRefKindName(BytecodeRefKind kind) noexcep
 
 // 참조 표 항목이다. 이름은 표시 이름이며 다른 모듈의 Sparks 선언은 `<import 경로>:` 접두를 붙인다
 // (같은 이름의 두 모듈 선언을 구별한다 — LC4d가 안정 ID를 더한다).
+// 선언의 안정 ID다(SparksBytecode 6.1절 — manifest `id`의 32자리 hex 앞 16자리가 high, 뒤 16자리가
+// low — 엔진 Guid와 같다). 발급 대기 선언은 0이다(형식 8 — ScriptRuntime SR-D3).
+struct BytecodeStableId {
+    uint64 high = 0;
+    uint64 low = 0;
+
+    bool IsZero() const noexcept {
+        return high == 0 && low == 0;
+    }
+};
+
 struct BytecodeRef {
     BytecodeRefKind kind = BytecodeRefKind::Function;
     uint32 name = NoBytecodeIndex; // 표시 이름(`Owner.Name`)의 문자열 번호
@@ -59,6 +70,11 @@ struct BytecodeRef {
     uint32 detail = NoBytecodeIndex;
     // Literal: 이름 지정 인자 표(문자열 번호 — `이름=bank글자;…`, 창에 놓는 순서), 없으면 NoIndex.
     uint32 arguments = NoBytecodeIndex;
+    // 엔진 선언 참조(NativeFunction·Field·StructField·Type·Event가 엔진 schema를 가리킬 때)의 선언
+    // ID(FunctionId·FieldId·TypeId)와 주인 TypeId(타입 참조는 0)다 — host가 ID로 묶는다(형식 8 —
+    // ScriptRuntime SR-D3·SR-D4). Sparks 선언 참조는 0이다.
+    BytecodeStableId id{};
+    BytecodeStableId owner{};
 };
 
 // 명령 단어 하나의 원문 위치다(분리 디버그 정보 — 1부터 센 줄·열).
@@ -97,6 +113,17 @@ enum class BytecodeTypeKind : uint8 {
     Enum
 };
 
+// CLAS 필드의 attribute bit다(형식 8 — SL 10.1절, 엔진 FieldFlags 대응은 host가 한다).
+inline constexpr uint32 BytecodeFieldEdit = 1u << 0;
+inline constexpr uint32 BytecodeFieldSave = 1u << 1;
+inline constexpr uint32 BytecodeFieldNet = 1u << 2;
+inline constexpr uint32 BytecodeFieldLet = 1u << 3;
+// 소유 subobject 필드(`let Hinge = Hinge()` — manifest kind `subobject`, SparksBytecode 6.1절)다.
+inline constexpr uint32 BytecodeFieldSubobject = 1u << 4;
+inline constexpr uint32 BytecodeFieldAttributes = BytecodeFieldEdit | BytecodeFieldSave |
+                                                  BytecodeFieldNet | BytecodeFieldLet |
+                                                  BytecodeFieldSubobject;
+
 // 이 모듈이 참조하는 Sparks struct·enum의 배치다. struct 값 버퍼는 bank 묶음
 // 순(Scalar·Ref·Buf)이다.
 struct BytecodeType {
@@ -118,6 +145,9 @@ struct BytecodeTypeField {
     // 인자까지 `<경로>:` 접두)와
     // `@formerly` 옛 이름의 문자열 번호(없으면 NoIndex). reload의 필드 대응이 쓴다.
     uint32 type = NoBytecodeIndex;
+    // CLASS 필드만(형식 8 — ScriptRuntime SR-D3): FieldId와 attribute bit.
+    BytecodeStableId id{};
+    uint32 attributes = 0;
     uint32 formerName = NoBytecodeIndex;
     // CLASS 필드만(형식 v6 — SparksReload 5절): 형태 표기(타입 표기의 Sparks struct·enum 뒤에
     // `{…}`로 배치·case를 펼친 글자 — 펼칠 것이 없으면 타입 표기와 같은 번호). reload는 타입과
@@ -172,6 +202,7 @@ struct BytecodeClass {
     uint32 eventCount = 0;
     uint16 slots[BytecodeBankCount] = {}; // 자기 필드의 bank별 slot 수
     uint32 initializer = NoBytecodeIndex; // `<Class>.$init` 함수 번호
+    BytecodeStableId id{};                // TypeId(형식 8 — 발급 대기면 0)
 };
 
 struct BytecodeHook {

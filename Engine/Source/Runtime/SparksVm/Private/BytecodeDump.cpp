@@ -70,6 +70,9 @@ public:
                 Quoted(module_.String(ref.arguments));
             }
 
+            AppendStableId(ref.id);
+            AppendStableId(ref.owner, " owner ");
+
             out_.Append("\n");
         }
 
@@ -114,6 +117,7 @@ public:
                                   module_.String(module_.functions[entry.initializer].name));
             }
 
+            AppendStableId(entry.id);
             out_.Append("\n");
             for (uint32 at = entry.firstField; at < entry.firstField + entry.fieldCount; ++at) {
                 const BytecodeTypeField& field = module_.classFields[at];
@@ -129,6 +133,14 @@ public:
                 if (module_.String(field.shape) != module_.String(field.type)) {
                     out_.AppendFormat(" shape {}", module_.String(field.shape));
                 }
+
+                // 형식 8: attribute와 0이 아닌 FieldId.
+                out_.Append((field.attributes & BytecodeFieldEdit) != 0 ? " edit" : "");
+                out_.Append((field.attributes & BytecodeFieldSave) != 0 ? " save" : "");
+                out_.Append((field.attributes & BytecodeFieldNet) != 0 ? " net" : "");
+                out_.Append((field.attributes & BytecodeFieldLet) != 0 ? " let" : "");
+                out_.Append((field.attributes & BytecodeFieldSubobject) != 0 ? " subobject" : "");
+                AppendStableId(field.id);
 
                 out_.Append("\n");
             }
@@ -181,6 +193,23 @@ public:
     }
 
 private:
+    // 0이 아닌 안정 ID를 ` id <32자리 hex>`로 쓴다(형식 8 — manifest `id`와 같은 글자).
+    void AppendStableId(const BytecodeStableId& id, const char* label = " id ") noexcept {
+        if (id.IsZero()) {
+            return;
+        }
+
+        constexpr char Digits[] = "0123456789abcdef";
+        char text[32];
+        for (uint32 index = 0; index < 16; ++index) {
+            text[index] = Digits[(id.high >> (60 - index * 4)) & 0xf];
+            text[16 + index] = Digits[(id.low >> (60 - index * 4)) & 0xf];
+        }
+
+        out_.Append(label);
+        out_.Append(StringView(text, sizeof(text)));
+    }
+
     void Quoted(StringView text) noexcept {
         out_.Append("\"");
         for (usize index = 0; index < text.ByteCount(); ++index) {

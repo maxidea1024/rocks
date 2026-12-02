@@ -288,7 +288,7 @@ public static partial class PolicyChecks
     /// <item>Programs/Commandlet/Private/Win64/</item>
     /// <item>Programs/AudioBench/Private/{Win64,Mac}/: 오디오 부하 측정 도구의 기기 설명(CPU 이름·OS·주파수·전원).</item>
     /// <item>Programs/LaunchTests/Private/{Win64,Posix}/: Launch 내장 모드 시험 호스트(호스트 진입점·처리되지 않은 예외 처리).</item>
-    /// <item>Engine/Source/{Runtime,Developer}/&lt;Module&gt;/Private/{Win64,Mac,Posix,Apple,Android}/: 창·그래픽
+    /// <item>Engine/Source/{Runtime,Developer,Editor}/&lt;Module&gt;/Private/{Win64,Mac,Posix,Apple,Android}/: 창·그래픽
     /// backend처럼 OS SDK를 직접 쓰는 엔진 모듈 구현. 공개 헤더(Public/)와 공통 구현은 여전히 금지다.</item>
     /// </list>
     /// </summary>
@@ -313,7 +313,7 @@ public static partial class PolicyChecks
         }
 
         if (parts.Length >= 7 && parts[0] == "Engine" && parts[1] == "Source" &&
-            parts[2] is "Runtime" or "Developer" && parts[4] == "Private")
+            parts[2] is "Runtime" or "Developer" or "Editor" && parts[4] == "Private")
         {
             return parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android";
         }

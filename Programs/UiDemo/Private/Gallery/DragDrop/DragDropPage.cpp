@@ -1,6 +1,6 @@
 #include "DragDropPage.h"
 
-#include "../../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <UiCore/Styles/CoreStyles.h>
 
@@ -49,7 +49,7 @@ Result<DragDropPage> BuildDragDropPage(GalleryContext& context) noexcept {
     auto themes = UniquePtr<ColorThemeStore>::TryMake(allocator, allocator);
     auto sample = SharedPtr<DragDropSample>::TryMake(allocator);
     auto status = SharedPtr<DragDropStatus>::TryMake(allocator, context);
-    auto shaper = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     if (const ErrorCode error = FirstError(grid, themes, sample, status, shaper);
         error != ErrorCode::None) {
         return Result<DragDropPage>::Failure(error);

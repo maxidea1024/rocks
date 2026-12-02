@@ -1,12 +1,12 @@
 #include "OutlinerPage.h"
 
-#include "../../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
 
 Result<SharedPtr<OutlinerView>> BuildOutlinerPage(GalleryContext& context) noexcept {
     auto shaper =
-        SharedPtr<DemoTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+        SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
     if (!shaper) {
         return Result<SharedPtr<OutlinerView>>::Failure(shaper.Error());
     }

@@ -37,7 +37,7 @@ ref2 = type Pair type0
 ref3 = struct-field Pair.First field0
 ref4 = struct-field Pair.Second field1
 ref5 = literal Tag "Game.Door"
-ref6 = field Actor.Location args ">v3"
+ref6 = field Actor.Location args ">v3" owner 5a7e0000000000000000000000000001
 type0 = struct Pair s2 r0 b0
   field0 First s0 x1
   field1 Second s1 x1

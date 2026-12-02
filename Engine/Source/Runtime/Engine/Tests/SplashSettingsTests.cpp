@@ -21,8 +21,8 @@ TEST(SplashSettings_DefaultsMatchTheDesign) {
     CHECK(values.gameImage.IsEmpty());
     CHECK(values.gameTitle.IsEmpty());
     CHECK(values.gameCopyright.IsEmpty());
-    CHECK(values.studioImage.IsEmpty());
-    CHECK(values.studioCopyright.IsEmpty());
+    CHECK(values.strataImage.IsEmpty());
+    CHECK(values.strataCopyright.IsEmpty());
     CHECK(values.minimumSeconds == 2.0f);
 }
 

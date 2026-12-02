@@ -1,4 +1,5 @@
 #include "DemoColorThemes.h"
+#include "DemoFonts.h"
 #include "DemoLane.h"
 #include "DemoLog.h"
 #include "DemoFiles.h"
@@ -179,8 +180,10 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    DemoText font(allocator, renderer);
-    if (!font.Initialize()) {
+    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다.
+    DemoFonts fonts(allocator);
+    FontText font(allocator, renderer);
+    if (!fonts.Initialize(font)) {
         return 4;
     }
 

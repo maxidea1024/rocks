@@ -199,7 +199,7 @@
     - `Slider`(722–731행): 막대는 단색 흰색(비활성 회색 0.5 — Color.cpp 18행), 두께 2, 손잡이 크기 8×14. 손잡이 그림("Common/Button" PNG)은 옮기지 않고 코어 손잡이 brush를 쓴다.
     - UE PNG 자원(`Common/*`·`Old/*`)으로만 정의된 키(`Checkbox`·`ProgressBar`·`Scrollbar`·`ToolTip.Background`·`Window`·`Docking.*`·`Menu.*`·`WindowMenuBar.*`)는 넣지 않는다. UE 콘텐츠는 재배포할 수 없어서다. 이 키들은 부품 기본값(코어 값)으로 떨어진다. 15장 2절 빈칸 목록에 남긴다.
   - **Widget 기본값(UE `DefaultStyleCache` — SlateCore DefaultStyleCache.cpp 25–75행).** 게임 UMG 위젯은 생성 때 `FUMGCoreStyle`의 값을 받는다. 그래서 `ButtonWidget`의 기본 스타일은 `GameWidgetStyle`의 `Button`이고, `SliderWidget`은 `Slider`를 넘긴다. 나머지 Widget(`CheckBox`·`ProgressBar`·`ScrollBar`)은 위 PNG 빈칸 때문에 코어 값이다.
-    - 에디터 위젯(UE `IsEditorWidget` → 코어 `EditorUtilityButton`, 80행)의 구분은 Studio 단계에서 한다.
+    - 에디터 위젯(UE `IsEditorWidget` → 코어 `EditorUtilityButton`, 80행)의 구분은 Strata 단계에서 한다.
     - `UTextBlock`은 캐시를 쓰지 않고 생성자에서 글꼴을 정한다(TextBlock.cpp 36행) — `TextLabelWidget`은 UW9에서 맞춘다.
   - **호스트.** UiDemo 창(편집기 룩)은 표준 등록부를 받고 앱 스타일을 `EditorStyle`로 둔다(UE 에디터 `FAppStyle`). 게임 화면 Application은 `CoreStyle`이다(UE 게임의 Slate 위젯도 코어 스타일을 받는다).
   - **시험.** `StyleTests`가 두 집합 값을 출처 행과 대조하고, 등록부 시험이 부모 사슬(에디터 → 코어)과 부모 없는 게임 집합을 본다.

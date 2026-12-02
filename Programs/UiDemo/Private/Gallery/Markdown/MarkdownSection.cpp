@@ -1,6 +1,6 @@
 #include "MarkdownSection.h"
 
-#include "../../DemoTextShaper.h"
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <PlatformWindow/Clipboard.h>
 #include <UiFramework/Layout/SizeBox.h>
@@ -66,7 +66,7 @@ constexpr StringView MarkdownSampleText =
 Result<SharedPtr<Element>> MakeMarkdownSample(GalleryContext& context,
                                               GalleryRichTextSamples& samples) noexcept {
     Allocator& allocator = context.allocator;
-    auto shaper = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
     auto view = shaper ? SharedPtr<MarkdownView>::TryMake(allocator, allocator, shaper.Value())
                        : Result<SharedPtr<MarkdownView>>::Failure(shaper.Error());
     auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);

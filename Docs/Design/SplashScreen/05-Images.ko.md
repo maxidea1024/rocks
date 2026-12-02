@@ -9,9 +9,9 @@
 | 종류 | 이름 | 엔진 기본(이 개정에서 넣음) |
 |---|---|---|
 | 게임·엔진 창 프로그램 | `Splash` | `Engine/Content/Splash/Splash.png`, `Splash@2x.png` |
-| Studio | `StudioSplash` | `Engine/Content/Splash/StudioSplash.png`, `StudioSplash@2x.png` |
+| Strata | `StrataSplash` | `Engine/Content/Splash/StrataSplash.png`, `StrataSplash@2x.png` |
 
-UE의 `EdSplash`는 Rocks 이름(Studio)에 맞춰 `StudioSplash`로 한다.
+UE의 `EdSplash`는 Rocks 이름(Strata)에 맞춰 `StrataSplash`로 한다.
 
 ### 5.2 찾는 순서(`ResolveSplashImage`)
 
@@ -37,5 +37,5 @@ UE의 `EdSplash`는 Rocks 이름(Studio)에 맞춰 `StudioSplash`로 한다.
 
 ### 5.5 배포
 
-- 스플래시는 에셋 시스템이 서기 전에 떠야 하므로 쿠킹 패키지가 아니라 낱개 파일로 싣는다(UE `EngineExtraStageFiles`와 같다). 게임 패키지는 `{EngineDir}/Content/Splash`의 `Splash*` 파일(프로젝트가 자기 것을 가지면 생략)과 `{ProjectDir}/Content/Splash`를 싣고, `StudioSplash*`는 싣지 않는다. 패키징 단계 설계가 이 규칙을 가져간다(18절).
+- 스플래시는 에셋 시스템이 서기 전에 떠야 하므로 쿠킹 패키지가 아니라 낱개 파일로 싣는다(UE `EngineExtraStageFiles`와 같다). 게임 패키지는 `{EngineDir}/Content/Splash`의 `Splash*` 파일(프로젝트가 자기 것을 가지면 생략)과 `{ProjectDir}/Content/Splash`를 싣고, `StrataSplash*`는 싣지 않는다. 패키징 단계 설계가 이 규칙을 가져간다(18절).
 - 설치형 SDK(`InstalledSdk`)는 아직 엔진 데이터 폴더(`Engine/Config`도)를 싣지 않는다. 엔진 데이터를 싣는 패키징 단계(SP6)에서 `Engine/Content/Splash`도 함께 싣는다(개정 2 — SP1에서 옮김).

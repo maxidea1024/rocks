@@ -13,7 +13,7 @@ namespace Rocks.Build.Rules;
 /// <item>Program: 개발 도구·시험·벤치마크 실행 파일이다(셰이더 워커, 시험 runner, Commandlet). UE처럼 Release에서도 Developer
 /// 모듈을 쓸 수 있다(UE <c>bBuildDeveloperTools</c>는 Program 타깃이면 구성과 관계없이 켜진다). 플러그인은 타깃·프로젝트가 명시한
 /// 것만 켜진다(enabledByDefault를 적용하지 않는다 — Docs/Design/BuildTargets BD34).</item>
-/// <item>Editor: Rocks Studio(프로세스 안 에디터). 기본 링크 방식은 Modular다. Windows·macOS.</item>
+/// <item>Editor: Rocks Strata(프로세스 안 에디터). 기본 링크 방식은 Modular다. Windows·macOS.</item>
 /// <item>Client: 서버 코드를 뺀 출시 실행 파일(<c>ROCKS_WITH_SERVER_CODE=0</c>).</item>
 /// <item>Server: 클라이언트 코드를 뺀 전용 서버 실행 파일(<c>ROCKS_WITH_CLIENT_CODE=0</c>). Windows·macOS(Linux는 BS6).</item>
 /// </list>

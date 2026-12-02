@@ -26,6 +26,7 @@ namespace rocks {
 
 class ConstructionContext;
 class PhysicsScene;
+class BodyMaterialResolver;
 class World;
 
 // World 수명과 같이하는 Subsystem의 기반이다(SubsystemCollection 참고).
@@ -387,6 +388,18 @@ public:
     // 컴포넌트는 body 지우기를 건너뛴다(PhysicsModule 7.1.5절). 장면은 뗄 때까지 살아 있어야 한다.
     // PhysicsModule 7.1.1절.
     Result<void> SetPhysicsScene(PhysicsScene* scene) noexcept;
+
+    // body 물리 재질 해석 접점이다(PhysicsModule 7.1.31절 PH7a2 — PrimitiveComponent가 override
+    // 재질 에셋을 요청한다). WorldIntegration의 BodyMaterialResolverSubsystem이 꽂고, 없으면
+    // nullptr이다(재질 에셋을 읽지 않는 World — override가 있는 컴포넌트는 Warning).
+    BodyMaterialResolver* GetBodyMaterialResolver() const noexcept {
+        return bodyMaterialResolver_;
+    }
+
+    // 해석 접점을 꽂거나(resolver) 뗀다(nullptr). 규칙은 SetPhysicsScene과 같다: Initialized·
+    // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
+    // 접점은 뗄 때까지 살아 있어야 한다.
+    Result<void> SetBodyMaterialResolver(BodyMaterialResolver* resolver) noexcept;
 
     WorldState State() const noexcept {
         return state_;
@@ -1111,6 +1124,8 @@ private:
     config::ConfigContext* settings_ = nullptr;
     // 물리 장면 접점이다(빌림 — PhysicsWorldSubsystem이 소유).
     PhysicsScene* physicsScene_ = nullptr;
+    // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).
+    BodyMaterialResolver* bodyMaterialResolver_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
     cvar::CVarScopeId cvarScope_{};
