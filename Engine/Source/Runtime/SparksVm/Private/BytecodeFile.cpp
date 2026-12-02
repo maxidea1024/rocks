@@ -21,7 +21,7 @@ constexpr uint8 DebugTag[TagBytes] = {'D', 'B', 'U', 'G'};
 // 표 원소의 최소 byte 수다(개수를 믿기 전에 남은 byte와 비교한다 — 큰 할당 막기).
 constexpr usize ScalarBytes = 8;
 constexpr usize StringHeaderBytes = 4;
-constexpr usize RefBytes = 13;
+constexpr usize RefBytes = 13 + 32;
 constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
 constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16;
@@ -142,6 +142,10 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(ref.name);
             writer.WriteU32LE(ref.detail);
             writer.WriteU32LE(ref.arguments);
+            writer.WriteU64LE(ref.id.high);
+            writer.WriteU64LE(ref.id.low);
+            writer.WriteU64LE(ref.owner.high);
+            writer.WriteU64LE(ref.owner.low);
         }
     });
     WriteSection(writer, TypesTag, [&]() noexcept {
@@ -481,6 +485,10 @@ private:
             ref.name = reader.ReadU32LE();
             ref.detail = reader.ReadU32LE();
             ref.arguments = reader.ReadU32LE();
+            ref.id.high = reader.ReadU64LE();
+            ref.id.low = reader.ReadU64LE();
+            ref.owner.high = reader.ReadU64LE();
+            ref.owner.low = reader.ReadU64LE();
         }
 
         return Result<void>::Success();

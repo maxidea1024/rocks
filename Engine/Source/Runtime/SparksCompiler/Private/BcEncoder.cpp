@@ -6,6 +6,7 @@
 
 #include "CompilationChecker.h"
 #include "IrBuilder.h"
+#include "StableIdText.h"
 #include "StringLiteralReader.h"
 
 // typed IR → bytecode(Docs/Design/SparksBytecode.ko.md 4절, LC4b): 모듈 표, 생존 분석과 선형 스캔
@@ -201,8 +202,8 @@ uint32 BytecodeEncoder::AddDecodedString(StringView text, bool piece) noexcept {
     return AddString(StringView(decoded.Data(), decoded.Size()));
 }
 
-uint32 BytecodeEncoder::AddRef(BytecodeRefKind kind, uint32 name, uint32 detail,
-                               uint32 arguments) noexcept {
+uint32 BytecodeEncoder::AddRef(BytecodeRefKind kind, uint32 name, uint32 detail, uint32 arguments,
+                               BytecodeStableId id, BytecodeStableId owner) noexcept {
     if (checker_.binder_.error_ != ErrorCode::None) {
         return 0;
     }
@@ -215,7 +216,8 @@ uint32 BytecodeEncoder::AddRef(BytecodeRefKind kind, uint32 name, uint32 detail,
     }
 
     const uint32 index = static_cast<uint32>(out_.refs.Size());
-    if (auto pushed = out_.refs.TryPushBack(BytecodeRef{kind, name, detail, arguments}); !pushed) {
+    if (auto pushed = out_.refs.TryPushBack(BytecodeRef{kind, name, detail, arguments, id, owner});
+        !pushed) {
         Fail(pushed.Error());
         return 0;
     }
@@ -317,7 +319,49 @@ uint32 BytecodeEncoder::SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 ty
         arguments = HostDescriptor(kind, symbol);
     }
 
-    return AddRef(kind, AddString(name.View()), detail, arguments);
+    BytecodeStableId id;
+    BytecodeStableId owner;
+    EngineIds(symbol, id, owner);
+    return AddRef(kind, AddString(name.View()), detail, arguments, id, owner);
+}
+
+void BytecodeEncoder::EngineIds(uint32 symbol, BytecodeStableId& id,
+                                BytecodeStableId& owner) const noexcept {
+    id = BytecodeStableId{};
+    owner = BytecodeStableId{};
+    if (symbol >= c_.symbols_.Size()) {
+        return;
+    }
+
+    const Symbol& entry = c_.symbols_[symbol];
+    if (entry.index >= c_.schemas_.Size()) {
+        return;
+    }
+
+    const BindingSchema& schema = c_.schemas_[entry.index].schema;
+    switch (entry.kind) {
+    case SymbolKind::EngineType:
+        id = detail::ParseStableIdHex(schema.Text(schema.Types()[entry.item].id));
+        return;
+    case SymbolKind::EngineField:
+    case SymbolKind::EngineFunction:
+    case SymbolKind::EngineEvent: {
+        if (entry.owner >= c_.symbols_.Size()) {
+            return;
+        }
+
+        const Symbol& type = c_.symbols_[entry.owner];
+        owner = detail::ParseStableIdHex(schema.Text(schema.Types()[type.item].id));
+        const SchemaText text =
+            entry.kind == SymbolKind::EngineField      ? schema.Fields()[entry.item].id
+            : entry.kind == SymbolKind::EngineFunction ? schema.Functions()[entry.item].id
+                                                       : schema.Events()[entry.item].id;
+        id = detail::ParseStableIdHex(schema.Text(text));
+        return;
+    }
+    default:
+        return;
+    }
 }
 
 uint32 BytecodeEncoder::HostDescriptor(BytecodeRefKind kind, uint32 symbol) noexcept {
@@ -503,8 +547,12 @@ uint32 BytecodeEncoder::TypeRef(uint32 type) noexcept {
         return 0;
     }
 
-    return AddRef(BytecodeRefKind::Type, AddString(name.View()),
-                  TypeTable(checker_.SymbolOf(checker_.NonOptional(type))));
+    const uint32 symbol = checker_.SymbolOf(checker_.NonOptional(type));
+    BytecodeStableId id;
+    BytecodeStableId owner;
+    EngineIds(symbol, id, owner);
+    return AddRef(BytecodeRefKind::Type, AddString(name.View()), TypeTable(symbol), NoBytecodeIndex,
+                  id, owner);
 }
 
 uint32 BytecodeEncoder::TypeTable(uint32 symbol) noexcept {

@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 8 · 상태: EI2a·EI2b 구현
+기준일: 2026-12-02 · 개정 9 · 상태: EI2a·EI2b·EI2c1 구현
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 9(2026-12-02): EI2c1 구현(7절).
 - 개정 8(2026-12-02): EI2b 리뷰 반영 — 종료 순서 계약(SR-D2 — 객체 회수 → 타입 해제 → runtime → Registry, 남은 instance는 Fatal), IsAlive는 Alive·DestroyRequested(lease 없는 InspectLifecycle).
 - 개정 7(2026-12-02): 엔진 참조를 이름이 아니라 안정 ID로 묶는다(SR-D3·SR-D4) — 형식 8의 REFS 항목에 엔진 선언 ID(FunctionId·FieldId·TypeId)와 주인 TypeId를 싣고, host는 TypeRegistry에서 ID로 찾는다(런타임은 binding schema 파일도 컴파일러도 읽지 않는다, 엔진 이름 바꾸기에도 안전하다). EI2c를 EI2c1(형식·컴파일러·VM 묶기 요청)과 EI2c2(host 묶기·호출)로 나눈다.
 - 개정 6(2026-12-02): EI2b 구현(6절).
@@ -132,3 +133,10 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **`ScriptHost`(VmHost):** `ToVm`(다른 Registry WrongContext, null 0)·`FromVm`, `IsAlive`(AcquireType 성공 — 파괴 요청·회수는 거짓), `SetContext`·`GetContext`. Bind는 EI2c 전까지 사유("not available yet")와 함께 Unsupported, 호출은 ContractViolation, 로드는 0·NotRequest.
 - **`ScriptRuntime`:** host·링크한 모듈·VmSession을 가진다(session이 마지막 멤버라 먼저 소멸 — Registry보다 먼저 닫는다). `AddModule`은 링크 → 새 모듈의 import만 새 모듈과 앞선 모듈 안에서 풀기(앞선 모듈은 바꾸지 않아 실패한 새 모듈을 가리키는 import가 남지 않는다) → session에 더하기.
 - **시험:** `ScriptRuntimeHostTests.cpp` — handle 왕복·null·생존·파괴 요청·다른 Registry·문맥, 시험에서 컴파일한 모듈의 함수 실행과 같은 경로 모듈 재추가 거부, runtime을 Registry보다 먼저 닫음.
+
+## 7. 구현(EI2c1)
+
+- **형식 8 REFS(SparksVm):** `BytecodeRef::id`·`owner`(엔진 선언 ID·주인 TypeId), 파일 읽기·쓰기(항목 +32 byte), 덤프(` id`·` owner`), `VmBindRequest::id`·`owner`(링크가 참조에서 옮긴다).
+- **컴파일러:** `BytecodeEncoder::EngineIds` — 엔진 타입 심볼은 schema 타입 `id`, 필드·함수·이벤트 심볼은 그 `id`와 주인 타입 `id`. 심볼 참조(`SymbolRef`)와 타입 참조(`TypeRef`)가 싣는다. 안정 ID 글자 해석은 공유 헤더 `StableIdText.h`(`detail::ParseStableIdHex` — manifest·schema 공통).
+- **시험:** `SparksStableIds_BytecodeCarriesClassIds`에 엔진 필드·이벤트 참조의 ID·주인과 Sparks 함수 참조의 0을 더했다. corpus golden 6개는 엔진 참조 줄에 ID가 붙었다.
+- **남은 것:** 계산 속성 필드의 getter·setter FunctionId는 EI2c2(선언 ID 자리는 schema 필드 `id`가 비어 0이다).

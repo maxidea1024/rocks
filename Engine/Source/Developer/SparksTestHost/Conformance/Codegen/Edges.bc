@@ -46,13 +46,13 @@ t35 = "Pinged"
 t36 = "sparks 0.4.0"
 t37 = "Main"
 ref0 = context World
-ref1 = field World.Audio args ">x"
+ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
 ref2 = field Beacon.Cue args ">x"
-ref3 = native AudioSystem.StartLoop args "x,x>?<x>"
+ref3 = native AudioSystem.StartLoop args "x,x>?<x>" id 5a7e00000000000000000000000002f2 owner 5a7e000000000000000000000000000f
 ref4 = language NextTick args ">w"
 ref5 = field Beacon.Target args ">?<x>"
-ref6 = event Actor.Destroyed args "x>void"
-ref7 = native LoopHandle.Pause args "x>void"
+ref6 = event Actor.Destroyed args "x>void" id 5a7e0000000000000000000000000207 owner 5a7e0000000000000000000000000001
+ref7 = native LoopHandle.Pause args "x>void" id 5a7e00000000000000000000000002e1 owner 5a7e00000000000000000000000002e0
 ref8 = event Actor.Pinged args "x,i64>void"
 class0 = Beacon : Actor s0 r2 b0
   field Cue r0 x1 SoundAsset edit
