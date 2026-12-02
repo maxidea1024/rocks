@@ -986,11 +986,12 @@ struct RuntimeTypeOps {
     // 방문해야 한다 — 패키지 정책 ObjectRegistry는 이 선언이 있는 타입만 만든다(관찰자 계수가
     // 편집은 Registry API로, Commit·Discard는 trace로 센다).
     bool completeFieldLayout = false;
-    // 모든 필드 encode thunk가 생성 코드(detail::EncodeGeneratedField·EncodeBitfieldField)인지다 —
-    // 문맥의 원본 모드(FieldEncodeContext::RawSource)로 Registry 밖 인스턴스를 읽을 수 있다. 메타
-    // 생성 코드만 true로 두고, 손으로 만든 함수표는 false다(클래스 기본값 레코드가 없어 전부
-    // 저장한다 — Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드', 판정은 base 사슬 전체 —
-    // TypeLease::HasGeneratedFieldCodecs).
+    // 모든 필드 encode thunk가 생성 코드(detail::EncodeGeneratedField·EncodeBitfieldField)이거나
+    // 객체 밖 필드(엔진 dispatcher — 원본 모드에서 host 초기값을 읽는다, ExternalFieldStorage
+    // XF-D10)인지다 — 문맥의 원본 모드(FieldEncodeContext::RawSource)로 Registry 밖 인스턴스를 읽을
+    // 수 있다. 메타 생성 코드만 true로 두고, 손으로 만든 함수표는 false다(클래스 기본값 레코드가
+    // 없어 전부 저장한다 — Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드', 판정은 base 사슬
+    // 전체 — TypeLease::HasGeneratedFieldCodecs).
     bool generatedFieldCodecs = false;
     // 참조 위치 표(M3, Docs/Design/GarbageCollectionScale.ko.md 3.4절)를 만드는 함수다(선택). 객체
     // 하나를 받아 강한 간선 칸(ObjectRef·ObjectRefArray 멤버)의 위치를 builder에 알린다. 있으면

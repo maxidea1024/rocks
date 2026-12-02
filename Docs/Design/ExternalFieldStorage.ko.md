@@ -1,9 +1,11 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 6 · 상태: XF1·XF2·XF3 구현
+기준일: 2026-12-02 · 개정 8 · 상태: XF1–XF4 구현
 
 ## 개정 이력
 
+- 개정 8(2026-12-02): XF4 리뷰 반영 — XF-D11 대조는 host가 revision마다 한 번(ScriptRuntime SR-D13), reload 기본값 전파·쿠커 표 경계, 시험 추가.
+- 개정 7(2026-12-02): XF4 구현(10절) — 레코드는 기존 빌더 그대로(객체 밖 필드의 encode가 원본 모드에서 host 초기값을 읽는다), host가 초기값을 주지 못하면 `FieldEncodeContext::ReportExternalDefaultsUnavailable`로 이유 `ExternalDefaults`(레코드 없는 정상 타입·기억), `generatedFieldCodecs`는 객체 밖 필드를 생성 codec과 같이 센다. XF-D11의 Debug 대조는 C++ 생성자 대조가 아직 없어 그것과 함께 후속.
 - 개정 6(2026-12-02): XF3b 구현(9절) — 경로의 객체 밖 분기는 getter·hook 상자 흐름의 일반화(읽기는 상자 경유, 하위 변경은 최상위 hook 상자, staged 최상위 단일 값은 dispatcher), 붙이기는 준비 때 지금 값을 읽어 두고 게시 때 host 확정 뒤 상자와 맞바꾼다(옛 값이 상자에 남는다), decodeValue에 construction·owner 인자(1단계는 host를 부르지 않는다), `detail::MakeExternalFieldOps<T, Target>`(Object/ExternalFieldOps.h). 복제: 지금 객체 복제 API는 없고 패키지 로드는 그래프, spawn은 생성 트랜잭션이라 메모리 복사 경로가 없다.
 - 개정 5(2026-12-02): XF3을 XF3a(값 단위 dispatcher)·XF3b(경로·편집)로 나눔, XF3a 구현(8절). 스레드 규칙(XF-D14)은 Registry의 접근 검사가 늘 소유 스레드를 요구해 dispatcher의 Resolve가 WrongThread를 낸다.
 - 개정 4(2026-12-02): XF2 구현과 리뷰 반영(7절) — hook은 host instance 수명이라 객체 밖 필드가 없는 클래스도 둘 수 있다(attach·release 함께, context만 금지), 붙음 여부와 새 revision의 hook 유무가 다르면 ReplaceRevision TypeMismatch, attach·release 안의 Registry 호출은 Busy(헤더 명시).
@@ -146,7 +148,7 @@ Sparks 클래스의 필드는 C++ 멤버가 아니라 VM instance 저장소에 �
 
   스크립트를 재컴파일해 초기값이 바뀌면 레코드와 그 지문(쿡 키)도 바뀐다. 이것은 의도다.
 
-- **XF-D11 attach의 초기값과 레코드의 관계.** attach가 채우는 초기값과 raw `load`가 주는 값은 같은 컴파일 결과에서 나와야 한다. 그래야 생성 직후 객체가 레코드와 같다. Debug는 생성 직후 객체 밖 필드를 레코드와 대조한다(C++ 타입의 생성자 대조와 같은 자리).
+- **XF-D11 attach의 초기값과 레코드의 관계.** attach가 채우는 초기값과 raw `load`가 주는 값은 같은 컴파일 결과에서 나와야 한다. 그래야 생성 직후 객체가 레코드와 같다. C++ 타입은 레코드가 곧 생성자 결과라 어긋날 수 없지만, 객체 밖 필드는 두 host 경로(attach·raw load)에서 나오므로 어긋나면 차이 저장이 레코드와 같은 값을 생략하고 로드가 attach 초기값으로 두어 값이 조용히 바뀐다. 그래서 host가 revision마다 첫 객체 생성 뒤 한 번 `FindChangedFields`로 객체 밖 필드를 레코드와 대조하고, 다르면 원인 로그와 함께 계약 위반으로 멈춘다(ScriptRuntime SR-D13 — EI2 착수 조건). 엔진 시험은 그 대조가 차이를 잡는지 본다(개정 8).
 
 - **XF-D12 시험 host.** 엔진 시험은 가짜 host(handle → 필드별 값 map, 호출 횟수·순서 기록, 실패 주입)를 쓴다. VM 없이 수명·접근·저장·레코드를 결정적으로 단언한다.
 
@@ -218,3 +220,13 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **codec helper(Object/ExternalFieldOps.h):** `EncodeExternalValue<T>`(생성 encode의 `EncodeMemberValue`), `DecodeExternalValue<T>`(aggregate는 생성 decode 템플릿에 상자를 대상으로, 단일 값은 해석 뒤 slot 변환 — weak는 트랜잭션 기준), `MakeExternalFieldOps<T, Target>`(slot 정적 표·`PathEnterDetached` 진입). decodeValue는 construction·box가 null이면 1단계(검증만 — dispatcher는 1단계에 상자를 만들지 않는다).
 - **시험:** `ExternalFieldPathGraphTests.cpp`(ObjectSerialization) — 가짜 host(int32 Count·int32 배열 Items)로 게시 하위 경로 읽기·쓰기·원소 삽입·최상위 쓰기, 최상위 쓰기의 같은 값 무통지, ReadOnly 경로 쓰기 거부와 undo 되쓰기 허용, staged 최상위·하위 쓰기와 읽기, 분리·붙이기(옛 값이 상자에 남음·준비 실패 시 host 그대로·게시하지 않은 준비 버림), 그래프 저장·로드 왕복(새 Registry의 attach 저장소로), undo·redo(`CaptureUndoValue`·`ApplyUndo`).
 - **시험하지 않은 것:** ReflectionText 대입·export(대입 묶음의 setter 없는 필드는 같은 PreparedAttach 붙이기, export는 같은 경로 읽기), Interactive 취소(같은 SwapTarget), Required 객체 밖 필드의 생성 끝 검사(readStaged dispatcher), 읽기 연산별(Length·Contains·ReadKeys·QueryInstanced)·InsertKey 무변경·SetInstancedType(상자 경로가 같은 코드), 섞인 대상의 둘째 필드 준비 실패(SwapTarget 원자성), decode 2단계의 같은 그래프 weak·1단계 Name·enum 거부(생성 decode 템플릿 그대로), struct 필드(같은 상자 경로 — 시험 host는 int32·배열), revision 교체 뒤 객체 밖 필드 추가·삭제와 통지 재매김(대상 ID 재매김 — TR2 시험이 본다).
+
+## 10. 구현(XF4)
+
+- **레코드 빌더:** 바꾸지 않았다. 레코드는 Registry 밖 임시 인스턴스(native 생성자)를 원본 모드로 encode한다. 객체 안 필드는 생성 thunk가 임시 인스턴스를 읽고, 객체 밖 필드는 엔진 dispatcher가 원본 대상(모든 칸 null)으로 host load를 부른다 — host는 필드 `context`로 클래스를 알아 컴파일된 상수 초기값을 준다. 차이 쓰기(A5b)는 그 레코드와 같은 wire byte를 생략한다(객체 밖 필드도 같은 비교).
+- **`generatedFieldCodecs`:** 객체 밖 필드는 생성 codec과 같이 센다(RuntimeTypeOps 주석). host는 객체 안 필드에 생성 함수표를 쓰면 표지를 켠다.
+- **`ExternalDefaults`:** host load가 원본 모드에서 Unsupported면 dispatcher가 `FieldEncodeContext::ReportExternalDefaultsUnavailable`를 부르고, 레코드 문맥(`DefaultsEncodeContext`)이 이유와 경로(그 필드)를 남긴다. `IsClassWithoutDefaults`(레코드 없는 정상 타입 — 전부 저장)이고 Unsupported 오류라 기억된다(`IsRememberedClassDefaultsFailure`).
+- **시험:** `ExternalFieldPathGraphTests.cpp` — 레코드 Present, Editor 기준 차이 저장이 초기값과 같은 객체를 더 작게 쓰고 바뀐 값은 로드가 되살림, host가 초기값을 주지 못하면 WithoutRecord·ExternalDefaults·경로·기억.
+- **XF-D11 대조(리뷰 반영):** C++ 생성자 대조는 실제로 없다(빌더는 임시 인스턴스 두 벌의 결정성만 본다). 객체 밖 필드 대조는 host가 revision마다 한 번 한다(ScriptRuntime SR-D13). 시험 `ExternalFieldDefaults_FreshObjectMatchesRecord`가 생성 직후 `FindChangedFields`가 비고, attach 초기값을 다르게 준 host에서 그 필드가 잡히는지 본다.
+- **경계:** `ExternalDefaults` 클래스는 `FindChangedFields`가 Unsupported라 reload 경계의 기본값 전파(SL 12.4)를 엔진 비교로 할 수 없다 — host가 자기 쓰기 bit(SparksReload K5)로 한다(TypeRevision TR-D10). 쿠커 표(`CookClassDefaultsTable`·`ForEachClassDefaults`)는 등록된 타입만 보므로 스크립트 클래스 인스턴스를 쿠킹하려면 host 등록(EI2)이 먼저다(빠지면 레코드 없음으로 전부 저장 — 정확성은 유지).
+- **시험(리뷰 반영 추가):** 레코드 없는 타입의 Editor 기준 저장이 전부 저장되고 왕복이 같음(`ExternalFieldDefaults_WithoutRecordSavesAll` — 이 시험이 GraphSave의 레코드 없음 판정이 이유를 직접 나열해 `ExternalDefaults`를 실패로 본 것을 잡았다, `IsClassWithoutDefaults`로 고침).

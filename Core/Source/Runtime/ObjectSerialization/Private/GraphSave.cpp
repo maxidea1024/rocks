@@ -662,8 +662,8 @@ Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& re
         return Out::Success({true, defaults.Value()->Record(configuration)});
     }
 
-    if (why.reason != ClassDefaultsReason::IncompleteLayout &&
-        why.reason != ClassDefaultsReason::ManualFields) {
+    // 레코드 없는 타입(불완전 레이아웃·손 함수표·객체 밖 필드 초기값 없음)은 전부 저장한다.
+    if (!IsClassWithoutDefaults(why.reason)) {
         return Out::Failure(defaults.Error());
     }
 
