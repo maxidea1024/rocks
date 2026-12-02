@@ -187,7 +187,8 @@ TEST(EngineAudio_ModulationPatchAssets) {
     CHECK(patchAsset.MakeRef(allocator, rig.objects, access).Error() == ErrorCode::InvalidArgument);
 }
 
-// 믹스: 단계 평탄화, 같은 버스 둘·빈 버스 InvalidArgument, 단계 33개 CapacityExceeded.
+// 믹스: 단계 평탄화, 같은 버스 둘 InvalidArgument, 빈 버스 단계 건너뛰기, 단계 33개
+// CapacityExceeded.
 TEST(EngineAudio_ModulationMixAssets) {
     SystemAllocator allocator;
     ModulationRig rig(allocator);
@@ -224,7 +225,13 @@ TEST(EngineAudio_ModulationMixAssets) {
     CHECK(mixAsset.MakeRef(allocator, rig.objects, access).Error() == ErrorCode::InvalidArgument);
     REQUIRE(rig.objects.SetElementReference(access, mix, mixAsset.stages, second.Value(),
                                             mixAsset.stages[second.Value()].bus, ObjectHandle{}));
-    CHECK(mixAsset.MakeRef(allocator, rig.objects, access).Error() == ErrorCode::InvalidArgument);
+    {
+        // 빈 버스 단계는 Warning과 함께 건너뛴다(UE).
+        auto skipped = mixAsset.MakeRef(allocator, rig.objects, access);
+        REQUIRE(skipped);
+        CHECK(skipped.Value()->stageCount == 1);
+    }
+
     REQUIRE(rig.objects.SetElementReference(access, mix, mixAsset.stages, second.Value(),
                                             mixAsset.stages[second.Value()].bus, busB));
     for (uint32 index = 2; index <= MaxControlMixStages; ++index) {

@@ -7,11 +7,18 @@
 #include <AudioAssets/Modulation/ControlMix.h>
 #include <AudioAssets/Modulation/ControlMix.generated.h>
 #include <AudioAssets/Modulation/ControlMixStage.generated.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRegistry.h>
 
 // 제어 버스 믹스 스냅숏이다(Docs/Design/AudioSystem 3.53.2절 AU10b2).
 namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogControlMixAssets{"ControlMixAssets"};
+
+} // namespace
 
 Result<ControlMixRef> ControlMix::MakeRef(Allocator& allocator, ObjectRegistry& registry,
                                           const ObjectAccessContext& access) const noexcept {
@@ -42,14 +49,16 @@ Result<ControlMixRef> ControlMix::MakeRef(Allocator& allocator, ObjectRegistry& 
 
     for (usize index = 0; index < stages.Size(); ++index) {
         const ControlMixStage& stage = stages[index];
-        // 빈 버스 단계는 오류다(믹스는 단계마다 버스가 있어야 뜻이 있다 — 3.53.2절).
-        if (stage.bus.Handle().IsNull()) {
-            return Made::Failure(ErrorCode::InvalidArgument);
-        }
-
-        auto resolved = registry.Resolve<ControlBus>(access, stage.bus.Handle());
+        auto resolved = stage.bus.Handle().IsNull()
+                            ? decltype(registry.Resolve<ControlBus>(
+                                  access, stage.bus.Handle()))::Failure(ErrorCode::InvalidArgument)
+                            : registry.Resolve<ControlBus>(access, stage.bus.Handle());
         if (!resolved || !resolved.Value().Get()) {
-            return Made::Failure(ErrorCode::InvalidArgument);
+            // UE도 버스 없는 단계를 건너뛴다(SoundControlBusMixProxy.cpp:58–60 — 원인을 남긴다).
+            Log::Warning(LogControlMixAssets,
+                         "Control mix stage {Index} has no bus or it is not loaded; it is skipped",
+                         index);
+            continue;
         }
 
         auto bus = resolved.Value().Get().Value()->MakeRef(allocator, registry, access);

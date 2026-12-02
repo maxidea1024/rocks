@@ -28,7 +28,8 @@ public:
     }
 
     // 값 스냅숏이다(key = 이 객체의 AudioObjectKey, serial = 새 생성 번호, 하위 참조도 스냅숏으로
-    // 평탄화한다). allocator는 스레드 안전해야 한다(제어 쪽이 마지막 참조를 놓는다). 오류: 범위 밖
+    // 평탄화한다). allocator는 스레드 안전하고 엔진(제어 쪽)보다 오래 살아야 한다(제어 쪽이 마지막
+    // 참조를 놓는다 — 프레임·스택 allocator 금지). 오류: 범위 밖
     // 값·참조 대상을 찾지 못함 InvalidArgument, 개수 초과 CapacityExceeded, 할당 실패.
     Result<ControlModulatorRef> MakeRef(Allocator& allocator, ObjectRegistry& registry,
                                         const ObjectAccessContext& access) const noexcept;

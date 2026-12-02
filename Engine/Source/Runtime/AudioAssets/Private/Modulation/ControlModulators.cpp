@@ -122,12 +122,23 @@ Result<void> ControlBus::FillModulator(ControlModulatorData& out, Allocator& all
         out.addressBytes = static_cast<uint32>(address.View().ByteCount());
     } else {
         String name(allocator);
-        if (registry.GetName(access, Handle(), name) && IsValidControlAddress(name.View())) {
-            for (usize index = 0; index < name.View().ByteCount(); ++index) {
-                out.address[index] = name.View().Data()[index];
-            }
+        if (registry.GetName(access, Handle(), name) && !name.View().IsEmpty()) {
+            if (IsValidControlAddress(name.View())) {
+                for (usize index = 0; index < name.View().ByteCount(); ++index) {
+                    out.address[index] = name.View().Data()[index];
+                }
 
-            out.addressBytes = static_cast<uint32>(name.View().ByteCount());
+                out.addressBytes = static_cast<uint32>(name.View().ByteCount());
+            } else {
+                // 이름이 address 규칙에 맞지 않으면 address는 비고 필터 패턴과 맞지 않는다(원인을
+                // 남긴다 — 3.53.2절).
+                Log::Warning(
+                    LogControlModulationAssets,
+                    "Control bus '{Name}' cannot use its name as address (over {Max} bytes or "
+                    "a space, '/', '#' or pattern character); set address explicitly to "
+                    "filter it",
+                    out.Name(), MaxControlAddressBytes);
+            }
         }
     }
 

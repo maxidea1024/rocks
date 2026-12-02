@@ -34,8 +34,9 @@ public:
     // bRetriggerOnActivation).
     ROCKS_PROPERTY() bool retriggerOnActivation = false;
 
-    // 값 스냅숏이다(단계 버스는 MakeRef로 평탄화). 오류: 빈 버스·찾지 못함·같은 버스 둘·범위 밖
-    // InvalidArgument, 단계 수 초과 CapacityExceeded, 할당 실패.
+    // 값 스냅숏이다(단계 버스는 MakeRef로 평탄화, 빈 버스 단계는 Warning과 함께 건너뛴다 — UE).
+    // allocator는 스레드 안전하고 엔진(제어 쪽)보다 오래 살아야 한다(스냅숏은 제어 표가 쥔다).
+    // 오류: 같은 버스 둘·범위 밖 InvalidArgument, 단계 수 초과 CapacityExceeded, 할당 실패.
     Result<ControlMixRef> MakeRef(Allocator& allocator, ObjectRegistry& registry,
                                   const ObjectAccessContext& access) const noexcept;
 };

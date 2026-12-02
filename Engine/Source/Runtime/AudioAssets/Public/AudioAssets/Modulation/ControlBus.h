@@ -27,6 +27,7 @@ public:
     // 금지).
     ROCKS_PROPERTY() String address;
     // 버스 값에 곱하는 생성기다(최대 MaxControlBusGenerators, 빈 칸은 Warning과 함께 건너뛴다).
+    // 같은 생성기를 두 번 넣으면 UE처럼 두 번 곱한다(제곱).
     ROCKS_PROPERTY() ObjectRefArray<ControlGenerator> generators;
 
 protected:
