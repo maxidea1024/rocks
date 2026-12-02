@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 6 · 상태: EI2a·EI2b 구현
+기준일: 2026-12-02 · 개정 7 · 상태: EI2a·EI2b 구현
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 7(2026-12-02): 엔진 참조를 이름이 아니라 안정 ID로 묶는다(SR-D3·SR-D4) — 형식 8의 REFS 항목에 엔진 선언 ID(FunctionId·FieldId·TypeId)와 주인 TypeId를 싣고, host는 TypeRegistry에서 ID로 찾는다(런타임은 binding schema 파일도 컴파일러도 읽지 않는다, 엔진 이름 바꾸기에도 안전하다). EI2c를 EI2c1(형식·컴파일러·VM 묶기 요청)과 EI2c2(host 묶기·호출)로 나눈다.
 - 개정 6(2026-12-02): EI2b 구현(6절).
 - 개정 5(2026-12-02): EI2a 리뷰 반영 — subobject attribute bit, verifier의 ID 중복·모르는 attribute 거부, 초기값 캡처의 전제(SL은 변경 가능한 전역이 없다, 결정성은 두 번 캡처해 대조, Buf는 attach마다 깊은 복사, 로드 객체는 `$init` 없음, 임시 instance용 VM API).
 - 개정 3(2026-12-02): 상수 초기값 표 대신 초기값 캡처(SR-D10) — host가 등록 때(처리 표시 밖) 엔진 객체 없는 임시 instance에서 `$init`을 한 번 돌려 slot 값을 캡처하고, attach와 raw load가 그 캡처를 쓴다(XF-D11이 구조로 성립 — struct·문자열·컨테이너 기본값도 된다). 컴파일러가 상수식을 판정하지 않아도 된다. `$init`이 엔진을 건드려 캡처가 실패하는 클래스만 `NeedsInit`(생성 뒤 `$init`, 레코드 없음). 형식 8은 ID와 attribute만(SR-D3).
@@ -37,6 +38,7 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 
 - **SR-D3 bytecode 형식 8.** CLAS에 다음을 더한다.
   - 클래스: TypeId(16 byte).
+  - REFS 항목: 엔진 선언 참조(NativeFunction·Field·StructField·Type·Event가 엔진 schema를 가리킬 때)의 선언 ID(16 byte — FunctionId·FieldId·TypeId, 이벤트는 그 필드 ID)와 주인 TypeId(16 byte — 타입 참조는 0). 컴파일러가 binding schema의 `id`에서 채운다(Sparks 선언 참조는 0). 계산 속성 필드는 getter·setter FunctionId가 필요하므로 선언 ID 자리에 getter, 별도 칸에 setter를 둔다(EI2c2에서 정한다 — 그 전에는 0).
   - 필드: FieldId(16 byte), attribute bit(u32 — `@edit`·`@save`·`@net`·`let`, SL 10.1). 엔진 FieldFlags로의 대응은 host가 한다(SR-D8): attribute 없는 `var`는 Transient, `@edit`은 영속(편집 노출은 CU1), `@save`는 SaveGame, `@net`은 네트워크 단계, 모든 스크립트 필드는 Notify(SL 5.3 Changed를 엔진 구독자도 받는다).
   - ID 값은 컴파일러가 ID manifest로 푼 것이다(SparksBytecode 6.1). 발급 대기 선언은 0이다. 편집기·개발 빌드의 compile action은 발급 대기를 manifest에 자동 발급해 기록하고 다시 컴파일한다(EI6 — LC8 `sparks ids`와 같은 발급). CI·쿠킹은 발급 누락을 오류로 낸다(C++ RMC2100과 같은 역할 분담). host는 ID가 0인 클래스·필드를 등록하지 않는다(진단).
   - 덤프는 0이 아닌 ID와 attribute만 쓴다(attribute를 쓴 corpus 필드 줄이 바뀐다 — EI2a에서 golden 갱신).
@@ -45,9 +47,9 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 
   | VmHost 함수 | EI2 |
   |---|---|
-  | Bind — NativeFunction(`Type.Function`) | 엔진 타입 도구 이름 → 레코드 → 함수 이름(자기와 기반 사슬), 서술자는 함수 schema 시그니처와 대조 |
-  | Bind — Field(`Type.Field`) | binding schema의 FieldId로 찾는다(index는 revision·파생에서 밀린다). 계산 속성(SparksBinding B30–B35)은 getter·setter FunctionId로 묶는다 |
-  | Bind — Type | 묶음 번호 ↔ TypeId 표(엔진 클래스·interface·enum·struct) |
+  | Bind — NativeFunction | REFS의 주인 TypeId·FunctionId로 TypeRegistry에서 함수를 찾는다(자기와 기반 사슬·구현 interface — IF1c `FindFunctionLocked`와 같은 규칙), 서술자는 함수 schema 시그니처와 대조 |
+  | Bind — Field | 주인 TypeId·FieldId로 찾는다(index는 revision·파생에서 밀린다). 계산 속성(SparksBinding B30–B35)은 getter·setter FunctionId로 묶는다 |
+  | Bind — Type | TypeId → 묶음 번호 ↔ TypeId 표(엔진 클래스·interface·enum·struct) |
   | Bind — Context·Literal | Context는 host 문맥(EI3), Literal은 숫자·문자열만(Tag·Asset 등은 EI4·EI5) |
   | IsAlive | Registry 조회(살아 있고 파괴 요청 전) |
   | GetContext | host 문맥 handle(EI2는 시험이 정한다) |
@@ -109,7 +111,8 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 |---|---|---|
 | EI2a 형식 8 | CLAS 클래스 TypeId, 필드 FieldId·attribute, 컴파일러가 manifest로 ID를 채움, 읽기·쓰기·덤프 | 컴파일러 시험(manifest로 CLAS ID·attribute 왕복), corpus golden 갱신 |
 | EI2b 모듈·session | 모듈 뼈대, `ScriptHost`(VmHost) — handle 변환·IsAlive·GetContext, 모듈 로드·링크·session 소유(누가 만들고 닫는지 — Registry보다 먼저), 시험 fixture(시험에서 SparksCompiler로 소스 컴파일, SparksTestHost 재사용, 엔진 fixture는 ReflectionTestFixtures + 생성 binding schema) | handle 왕복·죽은 handle·session 수명 시험 |
-| EI2c 엔진 묶기·호출 | Bind(NativeFunction·Field(FieldId)·Type·계산 속성), CallNative, GetField·SetField, IsA, AppendEnumName, 미지원 함수의 진단 | Sparks 모듈이 엔진 fixture 함수 호출·필드 읽기·쓰기·`is`·`as?` |
+| EI2c1 참조 ID | 형식 8 REFS의 선언 ID·주인 TypeId, 컴파일러가 binding schema `id`로 채움, VM 묶기 요청(`VmBindRequest`)에 실음, 덤프 | 컴파일러 시험(엔진 함수·필드·타입·이벤트 참조의 ID), corpus golden 갱신 |
+| EI2c2 엔진 묶기·호출 | Bind(NativeFunction·Field·Type·계산 속성 — ID로), CallNative, GetField·SetField, IsA, AppendEnumName, 미지원 함수의 진단 | Sparks 모듈이 엔진 fixture 함수 호출·필드 읽기·쓰기·`is`·`as?` |
 | EI2d 클래스 등록 | VmSession `CaptureInitialValues`·`CreateInstance(init: false)`·`RunInit`·host 필드 접근 API·SETF hook, `ObjectRegistry::MarkExternalWrite`, TypeSchema 합성(SR-D8), 객체 밖 함수표(SR-D9), attach·release·Initialize, 레코드 대조(SR-D13) | 등록·생성(캡처 초기값)·Initialize(`$init` — NeedsInit)·엔진 경로 읽기·쓰기·그래프 왕복·VM 쓰기 통지·소멸 시험 |
 | EI2e 정리 | 연동 목록 SE 항목 상태, 문서 | — |
 | EI2f 값 확장 | 엔진 struct·배열·Name·Soft 값 대응 | 형식별 왕복 시험 |
