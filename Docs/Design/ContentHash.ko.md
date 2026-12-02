@@ -87,7 +87,7 @@
 | CH-B3b2 | 셰이더 도구 적재 검사를 BLAKE3로(CH11): 제3자 manifest tool 파일의 `blake3` 칸, refresh 도구 기록(C# BLAKE3 패키지 — CH8), ShaderToolTable·ShaderToolLoader 대조 | 도구 표 시험, 적재 시험 |
 | CH-B3b3 | 필드·함수 이름의 `sha256`을 목적 이름(`hash`·`contentHash`)으로 바꾸고 `.rocksids.json`에 이름 변경을 등록한다(CH13). stable id라 binary 형식은 그대로다 | 리플렉션 왕복, ids 검사 |
 | CH-B3c(완료 2026-12-02 — 다시 내보낸 golden 세 묶음이 B3b1 fixture와 byte 단위로 같음) | UE 교환(rocks-43 담당, 일괄 B push 직후): 플러그인 `FRocksSha256` → UE `FBlake3` 전환과 묶음 형식 v2 쓰기, 플러그인 자기 시험, Golden·GoldenSubstrate·GoldenBaked를 UE 5.8 플러그인으로 다시 내보내 B3b1이 다시 계산한 fixture와 같은지 대조(GoldenBaked는 GPU 굽기라 UE 작업 환경 필요). Basic(손으로 만든 fixture)과 Rocks 리더는 B3b1에서 끝냈다 | UnrealExchange 시험, 플러그인 자기 시험. fixture는 B3b1에서 v2라 그 사이 실패 구간이 없다 |
-| CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage` | 여덟 장치 self-test, 정책 통과 |
+| CH-B5 | 소스 에셋 다시 import(TestContent 20개 포함), 엔진·TestContent 재쿠킹, Sandbox self-test, 정책 `sha256-usage`. 진행(2026-12-02): TestContent 20개를 같은 id로 다시 임포트했고(4.1.5절) 정책 `sha256-usage`를 더했다. 재쿠킹·self-test는 엔진 기본 머티리얼 완결 검사 실패(B3b1 이전부터 — 머티리얼 세션에 보고) 해소를 기다린다 | 여덟 장치 self-test, 정책 통과 |
 | CH-L1 | 큰 입력 병렬 해시(Task subtree) | 측정 뒤 |
 | CH-L2 | Rockpile C#·Rocks.Build BLAKE3 구현(Rockpile R0 코드 단계에 포함) | C++ ↔ C# 골든 byte 일치(RT01) |
 
@@ -182,6 +182,13 @@ CH11을 이렇게 구현한다.
 - **실행 메시지.** 콘텐츠 해시를 "SHA-256"이라 부르는 오류 문구(셰이더 라이브러리 검사, 도구 적재 불일치, 셰이더 집합 id 충돌)는 "hash"로 고친다.
 - **문서.** 설계 문서에 쓴 위 식별자는 새 이름으로 바꾼다. 콘텐츠 해시를 "SHA-256"이라 쓴 본문 서술은 각 문서 담당 세션이 개정 때 고친다(CH-B0 머리 예고가 이미 있다).
 - **방법.** 이 문서는 치환 대상에서 뺀다(표가 옛 이름을 기록한다). 선언을 바꾸고 단어 경계 치환(경계는 ASCII 단어 문자 — 한글 조사가 붙은 이름도 잡는다)으로 쓰는 곳을 바꾼 뒤, 컴파일러가 남은 곳·지나친 곳(`Sha256Digest` 멤버)을 찾게 한다. 편집 중지를 공지한다.
+
+### 4.1.5 콘텐츠 다시 만들기(CH-B5)
+
+- **TestContent.** `Programs/Sandbox/TestContent`의 텍스처 20개는 패키지 v3라 새 리더가 읽지 못한다. 옛 id는 `asset-index-verify`가 판 검사 전에 읽은 헤더 id(줄 끝 ` asset <id>`)에서, 설정은 B3b1 직전 커밋(2685b1fca)으로 빌드한 Commandlet의 `asset-info`에서 얻었다. 원본은 옛 패키지의 원본 bulk SHA-256과 원본 파일을 풀어 구한 SHA-256을 맞춰 정했다(8 bit PNG — `TCA_Cubes`는 Face 큐브 다음 FaceGray 큐브, `TC_Faces`는 Face 면 여섯). 16 bit PNG(`T_Mask16`)와 HDR(`T_Hdr*` 넷)은 후보가 하나뿐인 원본이다(`Mask16.png`·`Radiance.hdr`). 옛 파일을 지우고 `asset-import <경로> <원본> --asset-id=<옛 id>`(AssetSystem 7.1절 22항)로 만든 뒤, 원본 정보·파생 데이터·bulk 정체를 뺀 설정 줄을 옛 출력과 비교해 다른 값만 `asset-set`으로 맞췄고 다시 비교해 같음을 확인했다. 맞춘 설정은 RenderBase 18장 기록과 같다(Alpha·BC7·Nearest+Clamp·CPU·Displacementmap·Grayscale·HalfFloat·HDR·HDR_F32·Masks·Normalmap·sRGB 끔).
+- **엔진 기본 머티리얼.** B3b1에서 새 id(740a1bef-…)로 만들었다. 앞으로 판을 올릴 때는 같은 id로 다시 임포트한다(`--asset-id`, MaterialSystem 11.3절 EC4b 개정 62).
+- **정책 `sha256-usage`.** `PolicyChecks.Sha256Usage`는 Core SHA-256 API(`Sha256`·`Sha256Digest`·`Sha256File`·`HashFileSha256`)를 쓰는 C++ 파일이 CH5 목록(`Sha256Users`) 안에 있는지 본다(주석·문자열 리터럴 제외). 목록 밖에서 쓰면 실패하고, 목록에 더할 때 CH5의 이유를 함께 적는다.
+- **남은 것.** 엔진·TestContent 재쿠킹과 Sandbox self-test(여덟 장치). 엔진 쿠킹이 기본 머티리얼 완결 검사에서 실패한다. 원인은 두 규칙의 충돌이다: 렌더러 머티리얼 pass 거르기(`MaterialPassShouldCompile` — StaticMesh 정점 입력만)와 EC3 완결 검사(머티리얼 셰이더 타입 × 등록 정점 입력 전부 — RenderBase fallback 전용 `BuiltinVertexInput` 포함). B3b1 이전 빌드에서도 같으므로 이 전환과 무관하다. UE처럼 정점 입력 단계 거르기를 통과한 조합만 요구하도록 고친다(정점 입력 desc의 "머티리얼 정점 입력 아님" 표지 — 렌더·머티리얼 세션 분담, rocks-55와 협의 중).
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
 

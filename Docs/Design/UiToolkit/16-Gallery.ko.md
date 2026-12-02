@@ -69,30 +69,30 @@ UE 갤러리 행 순서(824–1480행)를 따르고, UE 갤러리에 없는 Rock
 | Default/Secondary Button | "Button" | `Button` + `DefaultButtonStyle()` | 있음 |
 | Simple Button | "SimpleButton" | `Button` + `SimpleButtonStyle()` | 있음 |
 | Toggle Button | `SCheckBox` "ToggleButtonCheckbox"·"ToggleButtonCheckboxAlt"·"TransparentCheckBox" | `CheckBox` + `DefaultToggleButtonCheckBoxStyle()`·`...AltStyle()`·`DefaultTransparentCheckBoxStyle()` | 있음(UW4b2b) |
-| SegmentedControl / Alt | `SSegmentedControl` | 없음 | UW4c |
+| Segmented Control | `SSegmentedControl` | `SegmentedControl`(하나·여럿) | 있음(UW4c3) |
 | Check Box | `SCheckBox` "Checkbox" | `CheckBox` + `DefaultCheckBoxStyle()` | 있음 |
 | Radio Button | "RadioButton" | `CheckBox` + `DefaultRadioButtonStyle()`(묶음은 호출자) | 있음(UW4b2b) |
 | SimpleComboBox / ComboBox | `SComboBox`·`STextComboBox` | `ComboBox`, Widget: `ComboBoxStringWidget`·`ComboBoxKeyWidget` | UW4b 스타일 |
-| SHeader | `SHeader` | 없음 | UW4c |
-| SHyperlink | `SHyperlink` | 없음 | UW4c |
-| SBreadcrumbTrail | `SBreadcrumbTrail` | 없음 | UW4c |
+| Section Header | `SHeader` | `SectionHeader` | 있음(UW4c1) |
+| Hyperlink | `SHyperlink` | `Hyperlink` | 있음(UW4c1) |
+| Breadcrumb | `SBreadcrumbTrail` | `Breadcrumb` | 있음(UW4w) |
 | SCircularThrobber / SThrobber | `SCircularThrobber`·`SThrobber` | `ActivityIndicator`(원형 `circular = true`·선형) | UW4b 스타일 |
-| SColorBlock | `SColorBlock` | 없음 | UW4c |
+| Color Block | `SColorBlock` | `ColorBlock` | 있음(UW4p) |
 | SProgressBar / marquee | `SProgressBar` | `ProgressBar` | UW4b 스타일 |
-| SSeparator | `SSeparator` | 없음 | UW4c |
+| Separator | `SSeparator` | `Separator` | 있음(UW4c1) |
 | SSlider / no indentation | `SSlider` | `Slider` | UW4b 스타일 |
 | SSpacer | `SSpacer` | `SizeBox` | 있음 |
 | SSpinBox | `SSpinBox` | `SpinBox` | UW4b 스타일 |
-| SNumericEntryBox / No Spin | `SNumericEntryBox` | 없음 | UW4c |
+| Numeric Entry Box | `SNumericEntryBox` | `NumericEntryBox` | 있음(UW4n) |
 | SEditableText / Box, MultiLine / Box | `SEditableText(Box)` | UiFramework `EditableText`·`EditableTextBox`(여러 줄 포함 — Widget: `EditableTextWidget`·`EditableTextBoxWidget`·`MultiLineEditableText(Box)Widget`) | Widgets 탭 "Text Input" 행(UW4f2d — 22.9절): 힌트·값 레이블·읽기 전용·비밀번호·오류 팝업·여러 줄·스크롤 막대 |
-| SInlineEditableText | `SInlineEditableTextBlock` | 없음 | UW4c |
-| SSearchBox | `SSearchBox` | 없음 | UW4c |
+| Inline Editable Text | `SInlineEditableTextBlock` | `InlineEditableText` | 있음(UW4w) |
+| Search Box | `SSearchBox` | `SearchBox` | 있음(UW4w) |
 | Menu Bar / Toolbar / Toolbar 2 | `FMenuBarBuilder`·`FToolBarBuilder` | 없음 — Editor Parts 탭 16.7절 | UW4d1 |
 | (Rocks) Combo Button / Simple Combo Button | `SComboButton`·`SSimpleComboButton` | `MenuAnchor`(UE 콤보 버튼 스타일은 없음) | UW4b 스타일 |
-| (Rocks) Primary·Positive Action Button | `SPrimaryButton`·`SPositiveActionButton`("+ Add") | 없음 | UW4c |
+| (Rocks) Action Buttons | `SPrimaryButton`·`SPositiveActionButton`("+ Add")·`SNegativeActionButton`·`SSimpleButton` | `ActionButton`(종류 여섯) | 있음(UW4c2) |
 | (Rocks) Icon + Label Button | UE 갤러리 `LeftRightLabel` 아이콘 변형 | 없음(SVG 의존) | SVG 단계 |
-| (Rocks) Editable / Text Combo, Suggestion Text Box | `SEditableComboBox`·`STextComboBox`·`SSuggestionTextBox` | 없음 | UW4c |
-| (Rocks) Error Text / Warning Box | `SErrorText`·`SWarningOrErrorBox` | 없음 | UW4c |
+| (Rocks) Text Combo / Editable Combo, Suggestion Text Box | `STextComboBox`·`SEditableComboBox`·`SSuggestionTextBox` | `TextComboBox`·`EditableComboBox`·`SuggestionTextBox` | 있음(UW4c5) |
+| (Rocks) Error Text / Error Hint / Notice Box | `SErrorText`·`SErrorHint`·`SWarningOrErrorBox` | `InlineErrorText`·`ErrorHint`·`NoticeBox` | 있음(UW4c1) |
 | (Rocks) Focus Rectangle | "FocusRectangle"·InputFocus 4/1 | 없음(초점 표시 없음 — `FocusOutlineRadius`·`ControlOutlineThickness` 상수만 있다) | UW4b |
 | (Rocks) No Border Button | "NoBorder" | `Button` + `NoBorderButtonStyle()` | 있음 |
 | (Rocks) Button Click Methods | `EButtonClickMethod`·`EButtonPressMethod` | `Button` 클릭·터치·누름 방식(누른 횟수 레이블) | 있음 |
@@ -151,6 +151,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 | `--self-test`(리치 텍스트 — 27.13절) | 220 RichTextBaselineFailed, 221 RichTextElementFailed, 222 RichTextIconFailed(UW4r3), 223 RichTextLinkHoverFailed, 224 RichTextLinkCallbackFailed, 225 RichTextLinkServiceFailed(가짜 서비스), 226 RichTextLinkFocusFailed(UW4r4), 227 RichTextSelectionDragFailed, 228 RichTextSelectionCopyFailed(가짜 클립보드), 229 RichTextSelectionEscapeFailed(UW4r5), 230 MarkdownBlocksFailed, 231 MarkdownTableFailed, 232 MarkdownAnchorFailed, 233 MarkdownCodeBackgroundFailed, 234 MarkdownTaskFailed, 235 MarkdownScrollHeightFailed(UW4m2 — 28.8절) | Text 탭 RICH TEXT·MARKDOWN 묶음 |
 | `--self-test`(끌어 놓기 — 29.6절) | 236 DragDetectFailed(문턱 전 놓기 = 클릭), 237 DragHighlightFailed(받음 테두리·장식 확인 아이콘), 238 DragDropResultFailed(이동·Ctrl 복사), 239 DragRejectFailed(거부 → NotHandled), 240 DragCancelFailed(Escape·장식 떼기), 241 ThemeBarDragFailed(테마 막대 옮기기·취소 되돌리기)(UW4g2) | Drag & Drop 탭 |
 | `--self-test`(차트 — 30.5절) | 242 ChartLineFailed, 243 ChartZoomFailed, 244 ChartPanFailed, 245 ChartLegendFailed, 246 FlameHoverFailed, 247 FlameMergeFailed(UW4h5) | Charts 탭 |
+| `--self-test`(에디터 기본 부품 — 31.8절) | 250 SegmentedFailed, 251 HyperlinkFailed, 252 ErrorTextFailed, 253 ActionButtonFailed, 254 ExpandableFailed, 255 ExpanderFailed, 256 SuggestionFailed, 257 EditableComboFailed(UW4c6 — 255를 넘는 번호는 종료 코드가 255로 잘리고 "Self-test failed with code" 로그에 남는다) | Widgets·Outliner 탭 |
 | 뷰포트 self-test | 121–128 | `ViewportSelfTest.cpp` |
 | 월드 위젯 self-test | 141–152, 156, 159–161 | `WorldWidgetSelfTest.cpp` |
 | 셰이더 다시 읽기 self-test | 170 | `ShaderReloadSelfTest.cpp` |

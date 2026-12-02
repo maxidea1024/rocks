@@ -59,6 +59,8 @@ public:
 
     // 탭의 행 격자와 배치 탭의 도킹 영역이다(Create 뒤에만 유효하다 — self-test가 쓴다).
     const GalleryGrid* Widgets() const noexcept;
+    // Widgets 탭 견본 전체다(에디터 기본 부품 self-test — 31.8절).
+    const WidgetsPage& WidgetsSamples() const noexcept;
     // 견본 Outliner 본체다(26.14절 — self-test 접근자).
     OutlinerView* Outliner() const noexcept;
     // 견본 Content Browser 본체다(26.14절 — self-test 접근자).

@@ -51,6 +51,10 @@ const GalleryGrid* GalleryWindow::Widgets() const noexcept {
     return widgets_.grid.Get();
 }
 
+const WidgetsPage& GalleryWindow::WidgetsSamples() const noexcept {
+    return widgets_;
+}
+
 const DragDropPage& GalleryWindow::DragDrop() const noexcept {
     return dragDrop_;
 }
