@@ -77,6 +77,14 @@ struct BytecodeRef {
     BytecodeStableId owner{};
 };
 
+// 참조 종류가 엔진 선언 ID를 실을 수 있는지다(BytecodeRef::id·owner — 그 밖의 종류는 둘 다 0이고,
+// Type은 owner가 0이다. 컴파일러가 이 규칙으로 채우고 verifier가 본다).
+constexpr bool BytecodeRefCarriesStableId(BytecodeRefKind kind) noexcept {
+    return kind == BytecodeRefKind::NativeFunction || kind == BytecodeRefKind::Field ||
+           kind == BytecodeRefKind::StructField || kind == BytecodeRefKind::Type ||
+           kind == BytecodeRefKind::Event;
+}
+
 // 명령 단어 하나의 원문 위치다(분리 디버그 정보 — 1부터 센 줄·열).
 struct BytecodeLocation {
     uint32 line = 0;

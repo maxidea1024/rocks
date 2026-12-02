@@ -4,15 +4,14 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptRuntime.h>
-#include <SparksCompiler/Compilation.h>
-#include <SparksCompiler/Diagnostic.h>
-#include <SparksCompiler/Source.h>
 #include <TestSupport/Test.h>
+#include "ScriptRuntimeTestSupport.h"
 
 // ScriptRuntime EI2b(Docs/Design/ScriptRuntime.ko.md SR-D2·4절)의 시험이다: VM Ref 값과 handle의
 // 왕복(slot·generation, null 0, 다른 Registry WrongContext), 생존 판정(파괴 요청·0), 문맥 handle,
 // 시험에서 컴파일한 Sparks 모듈을 runtime에 더해 실행하고 runtime을 Registry보다 먼저 닫는다.
 using namespace rocks;
+using namespace rocks::test::script_runtime;
 namespace script_runtime_host_tests_file {
 
 namespace {
@@ -26,47 +25,6 @@ bool RegisterThing(TypeRegistry& types) noexcept {
         .IsOk();
 }
 
-// 시험 안에서 Sparks 소스 하나를 컴파일한다(SparksCompiler는 시험만 쓴다 — SR-D1).
-class Compiled {
-public:
-    explicit Compiled(Allocator& allocator) noexcept
-        : sources_(allocator), diagnostics_(allocator), compilation_(allocator, sources_) {
-    }
-
-    const sparks::BytecodeModule* Build(StringView program) noexcept {
-        auto package =
-            sources_.TryAdd("Game/SparksPackage.json5",
-                            R"({ name: "Game", sparks: 1, profile: "full" })", diagnostics_);
-        auto main = sources_.TryAdd("Game/Main.spark", program, diagnostics_);
-        if (!package || !main) {
-            return nullptr;
-        }
-
-        auto added = compilation_.AddPackage(package.Value());
-        if (!added || !compilation_.AddModule(added.Value(), main.Value(), "Main.spark") ||
-            !compilation_.Check(diagnostics_) || diagnostics_.Count() != 0) {
-            return nullptr;
-        }
-
-        return compilation_.ModuleBytecode(0);
-    }
-
-private:
-    sparks::SourceSet sources_;
-    sparks::DiagnosticList diagnostics_;
-    sparks::Compilation compilation_;
-};
-
-uint32 FunctionNamed(const sparks::BytecodeModule& module, StringView name) noexcept {
-    for (uint32 index = 0; index < module.functions.Size(); ++index) {
-        if (module.String(module.functions[index].name) == name) {
-            return index;
-        }
-    }
-
-    return sparks::NoBytecodeIndex;
-}
-
 } // namespace
 
 // VM Ref 값 ↔ handle 왕복과 생존 판정, 다른 Registry의 handle 거부, 문맥 handle.
@@ -78,7 +36,7 @@ TEST(ScriptHost_HandleRoundTripAndLiveness) {
         ObjectRegistry registry(allocator, types, {0x5352, 1});
         ObjectRegistry other(allocator, types, {0x5352, 2});
         const ObjectAccessContext access = registry.OwnerAccess();
-        ScriptHost host(registry, access);
+        ScriptHost host(allocator, registry, access);
         {
             auto thing = registry.NewObject<Thing>(access, ThingType);
             auto stranger = other.NewObject<Thing>(other.OwnerAccess(), ThingType);
@@ -97,9 +55,13 @@ TEST(ScriptHost_HandleRoundTripAndLiveness) {
             CHECK(host.SetContext(stranger.Value().Handle()).Error() == ErrorCode::WrongContext);
             REQUIRE(host.SetContext(handle));
 
-            // 파괴 요청 대상은 같은 프레임에 아직 살아 있다(B12 — const 읽기만 된다).
-            REQUIRE(registry.RequestDestroy(access, handle));
+            // World 파괴 지연(Registry로는 Alive)은 살아 있고, Registry 파괴 요청은 죽었다(FD8 —
+            // Registry 접근도 Destroyed).
+            host.SetPendingDestroyQuery([](void*, ObjectHandle) noexcept { return true; }, nullptr);
             CHECK(host.IsAlive(encoded.Value()));
+            host.SetPendingDestroyQuery(nullptr, nullptr);
+            REQUIRE(registry.RequestDestroy(access, handle));
+            CHECK(!host.IsAlive(encoded.Value()));
             thing.Value().Reset();
             REQUIRE(registry.Collect(access));
             CHECK(!host.IsAlive(encoded.Value()));
@@ -117,12 +79,12 @@ TEST(ScriptHost_HandleRoundTripAndLiveness) {
             REQUIRE(packed);
             CHECK(host.FromVm(packed.Value()) == extreme);
 
-            // 엔진 묶기는 EI2c2 전까지 사유와 함께 거부한다(조용히 0을 묶지 않는다).
+            // ID 없는 엔진 참조는 사유와 함께 거부한다(이름으로 대신 묶지 않는다 — EI2c2).
             sparks::VmBindRequest request;
             request.kind = sparks::BytecodeRefKind::NativeFunction;
             request.name = "Thing.Ping";
             StringBuilder<256> reason(allocator);
-            CHECK(host.Bind(request, reason).Error() == ErrorCode::Unsupported);
+            CHECK(host.Bind(request, reason).Error() == ErrorCode::InvalidArgument);
             CHECK(reason.View().Find("Thing.Ping", StringComparison::CaseSensitive) !=
                   StringView::NotFound);
         }
@@ -141,7 +103,7 @@ TEST(ScriptRuntime_RunsModuleBeforeRegistryCloses) {
     {
         ObjectRegistry registry(allocator, types, {0x5352, 3});
         Compiled compiled(allocator);
-        const sparks::BytecodeModule* module = compiled.Build(R"(fn Answer(): int {
+        const sparks::BytecodeModule* module = compiled.Build({}, R"(fn Answer(): int {
     return 40 + 2;
 }
 )");
