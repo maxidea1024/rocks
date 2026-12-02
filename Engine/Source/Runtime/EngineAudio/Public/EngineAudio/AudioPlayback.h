@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AudioAssets/Modulation/SoundModulationData.h>
 #include <Audio/AudioMixerTypes.h>
 #include <Base/Types.h>
 #include <Core/Function.h>
@@ -182,6 +183,9 @@ struct PlayOptions {
     // (StartWhenReady는 다음 경계로 미룸·Rescheduled, FailIfNotReady는 Ended(NotReady), SkipToNow는
     // 기한에 시작하고 건너뜀). 실제 시작 frame은 재생 결과 Started의 mixFrame이다.
     Optional<BeatPlay> beat;
+    // 재생 층 모듈레이션 대상·routing이다(UE UAudioComponent::ModulationRouting — 3.53.4절). 없으면
+    // 모든 대상이 Inherit(사운드 설정을 따른다)다.
+    Optional<SoundModulationValue> modulation;
     // 결과 콜백이다(게임 스레드의 OnFrameBegin — 비어도 된다). 잡은 대상의 수명은 호출자 책임이다.
     // 엔진 종료 뒤에는 부르지 않는다.
     PlaybackEventCallback onEvent;

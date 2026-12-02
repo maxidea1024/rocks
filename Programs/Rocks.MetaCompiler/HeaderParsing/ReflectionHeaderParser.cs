@@ -23,6 +23,16 @@ internal sealed partial class ReflectionHeaderParser
 
     private readonly List<ParsedType> types = [];
 
+    private readonly List<ParsedConstant> constants = [];
+
+    // 리플렉션 헤더 안 비리플렉션 레코드(한정 이름)와 클래스 템플릿(한정 이름)이다(ROCKS_STRUCT의 비리플렉션 빈 base 해석 — 2.3절).
+    private readonly List<string> plainRecords = [];
+
+    private readonly List<string> plainTemplates = [];
+
+    // namespace 범위 using 선언(using X::Y;)이다: (그 namespace 안 한정 이름 '범위::Y', 쓴 대상 철자 'X::Y' — 앞 '::' 없이).
+    private readonly List<(string Name, string Target)> usingDeclarations = [];
+
     // 한정 이름 마디(namespace·바깥 클래스)다.
     private readonly List<string> scope = [];
 
@@ -36,7 +46,19 @@ internal sealed partial class ReflectionHeaderParser
 
     /// <summary>헤더 text(경로 file)의 리플렉션 타입을 선언 순서로 돌려준다.</summary>
     /// <exception cref="MetadataException">토큰화·전처리·선언 구조 오류(RMC2000).</exception>
-    public static IReadOnlyList<ParsedType> Parse(string file, string text)
+    public static IReadOnlyList<ParsedType> Parse(string file, string text) => ParseHeader(file, text).Types;
+
+    /// <summary>헤더 text(경로 file)의 리플렉션 타입과 리플렉션 상수(<c>ROCKS_CONSTANT</c>)를 선언 순서로 돌려준다.</summary>
+    /// <exception cref="MetadataException">토큰화·전처리·선언 구조 오류(RMC2000).</exception>
+    public static (IReadOnlyList<ParsedType> Types, IReadOnlyList<ParsedConstant> Constants) ParseHeader(string file, string text)
+    {
+        ParsedHeader header = ParseAll(file, text);
+        return (header.Types, header.Constants);
+    }
+
+    /// <summary>헤더 text(경로 file)의 리플렉션 타입·리플렉션 상수와 비리플렉션 레코드·클래스 템플릿 이름(한정 이름)이다.</summary>
+    /// <exception cref="MetadataException">토큰화·전처리·선언 구조 오류(RMC2000).</exception>
+    public static ParsedHeader ParseAll(string file, string text)
     {
         var parser = new ReflectionHeaderParser(file, HeaderPreprocessor.Filter(file, CppTokenizer.Tokenize(file, text)));
         parser.ParseScope(null);
@@ -45,7 +67,7 @@ internal sealed partial class ReflectionHeaderParser
             throw parser.Error(parser.Current.Line, "unbalanced '}'");
         }
 
-        return parser.types;
+        return new(parser.types, parser.constants, parser.plainRecords, parser.plainTemplates, parser.usingDeclarations);
     }
 
     [GeneratedRegex(@"^ROCKS_[A-Z0-9_]+_API$", RegexOptions.CultureInvariant)]
@@ -88,6 +110,13 @@ internal sealed partial class ReflectionHeaderParser
                 continue;
             }
 
+            // 리플렉션 본문의 소멸자(~이름)는 멤버 함수로 읽는다(interface 소멸자 규칙 — RMC3306).
+            if (owner is not null && classScope && token.IsPunctuator("~"))
+            {
+                ParseOtherMember(owner, access);
+                continue;
+            }
+
             if (token.Kind != CppTokenKind.Identifier)
             {
                 SkipDeclaration();
@@ -108,9 +137,17 @@ internal sealed partial class ReflectionHeaderParser
                     ParseScope(null);
                     Expect("}");
                     continue;
-                case "ROCKS_CLASS" or "ROCKS_STRUCT" or "ROCKS_ENUM":
+                case "ROCKS_CLASS" or "ROCKS_STRUCT" or "ROCKS_ENUM" or "ROCKS_INTERFACE":
                     ParseReflectedType(token, classScope ? access : "public", owner);
                     continue;
+                case "ROCKS_CONSTANT" when !classScope:
+                    ParseConstant();
+                    continue;
+                case "using" when !classScope && !At(1).IsIdentifier("namespace"):
+                    ParseNamespaceUsing();
+                    continue;
+                case "ROCKS_CONSTANT":
+                    throw Error(token.Line, "ROCKS_CONSTANT must be at namespace scope (Docs/Design/ReflectionHeaderParser.ko.md section 6.2)");
                 case "ROCKS_GENERATED_BODY" when owner is not null:
                     ++index;
                     ReadArguments(token);
@@ -207,6 +244,7 @@ internal sealed partial class ReflectionHeaderParser
         {
             "ROCKS_CLASS" => ParsedTypeKind.Class,
             "ROCKS_STRUCT" => ParsedTypeKind.Struct,
+            "ROCKS_INTERFACE" => ParsedTypeKind.Interface,
             _ => ParsedTypeKind.Enum
         };
         if (AtEnd)
@@ -443,6 +481,11 @@ internal sealed partial class ReflectionHeaderParser
             ++index;
         }
 
+        if (name != "(anonymous)")
+        {
+            plainRecords.Add(Qualify(name));
+        }
+
         Expect("{");
         scope.Add(name);
         ParseScope(null, classScope: true, access: keyword == "class" ? "private" : "public");
@@ -613,8 +656,11 @@ internal sealed partial class ReflectionHeaderParser
         List<CppToken> prefix = [.. tokens.Take(declaration.ParameterOpen - 1)];
         bool deleted = tokens.Skip(declaration.ParameterClose + 1).Select(token => token.Text).SequenceEqual(["=", "delete"]) ||
             tokens.Skip(declaration.ParameterClose + 1).SkipWhile(token => !token.IsPunctuator("=")).Skip(1).FirstOrDefault().IsIdentifier("delete");
+        List<CppToken> trailing = [.. tokens.Skip(declaration.ParameterClose + 1)];
+        bool pure = trailing.Count >= 2 && trailing[^2].IsPunctuator("=") && trailing[^1].Kind == CppTokenKind.Number && trailing[^1].Text == "0";
+        bool destructor = declaration.FunctionNameIndex > 0 && tokens[declaration.FunctionNameIndex - 1].IsPunctuator("~");
         owner.OtherFunctions.Add(new(name.Text, name.Line, prefix.Any(token => token.IsIdentifier("static")), template,
-            prefix.Any(token => token.IsIdentifier("consteval")), deleted, access, tokens));
+            prefix.Any(token => token.IsIdentifier("consteval")), deleted, access, tokens, prefix.Any(token => token.IsIdentifier("virtual")), pure, destructor));
     }
 
     // 리플렉션 본문의 멤버 템플릿: template<…> 뒤 선언이 함수면 이름을 모은다(오버로드·hook 검사 — 함수 템플릿 Validate는 RMC2309).
@@ -740,6 +786,12 @@ internal sealed partial class ReflectionHeaderParser
         // 템플릿 선언 안의 리플렉션 표지는 지금 규칙상 없다(템플릿 리플렉션 타입 거부). 정의는 통째로 건너뛴다.
         if (!AtEnd && Current.Kind == CppTokenKind.Identifier && Current.Text is "class" or "struct" or "union" && IsDefinitionAhead())
         {
+            // 주 템플릿 이름(특수화 '<'가 바로 뒤에 없는 이름)을 모은다.
+            if (At(1).Kind == CppTokenKind.Identifier && !At(2).IsPunctuator("<") && !ApiMacro().IsMatch(At(1).Text))
+            {
+                plainTemplates.Add(Qualify(At(1).Text));
+            }
+
             while (!AtEnd && !Current.IsPunctuator("{"))
             {
                 ++index;
@@ -752,6 +804,61 @@ internal sealed partial class ReflectionHeaderParser
     }
 
     private void SkipDeclaration() => ReadDeclaration();
+
+    // namespace 범위 using 선언(5절 — 'using X::Y;'는 그 namespace에 Y를 더한다). 별칭 선언(using A = B;)은 리플렉션 헤더에서 해석에 쓰지 않으므로 건너뛴다.
+    private void ParseNamespaceUsing()
+    {
+        Declaration declaration = ReadDeclaration();
+        List<CppToken> words = declaration.Tokens;
+        if (words.Count < 4 || words.Any(token => token.IsPunctuator("=")) || words[^1].Kind != CppTokenKind.Identifier)
+        {
+            return;
+        }
+
+        string target = string.Concat(words.Skip(1).Select(token => token.Text)).TrimStart(':');
+        if (!target.Contains("::", StringComparison.Ordinal) || words.Skip(1).Any(token => !(token.Kind == CppTokenKind.Identifier || token.IsPunctuator("::"))))
+        {
+            return;
+        }
+
+        usingDeclarations.Add((Qualify(words[^1].Text), target));
+    }
+
+    // ROCKS_CONSTANT inline constexpr <정수 형식> 이름 = <정수 상수식>; (6.2절). 형식이 정수인지와 식 값은 HeaderFrontEnd가 판정한다.
+    private void ParseConstant()
+    {
+        int line = Current.Line;
+        ++index;
+        Expect("inline", line, "ROCKS_CONSTANT must be followed by 'inline constexpr <integer type> Name = <constant expression>;'");
+        Expect("constexpr", line, "ROCKS_CONSTANT must be followed by 'inline constexpr <integer type> Name = <constant expression>;'");
+        var declaration = new List<CppToken>();
+        int equals = -1;
+        while (!AtEnd && !Current.IsPunctuator(";"))
+        {
+            if (Current.IsPunctuator("{") || Current.IsPunctuator("}"))
+            {
+                throw Error(Current.Line, "ROCKS_CONSTANT initializer must be '= <integer constant expression>' (no braces)");
+            }
+
+            if (equals < 0 && Current.IsPunctuator("="))
+            {
+                equals = declaration.Count;
+            }
+
+            declaration.Add(Current);
+            ++index;
+        }
+
+        Expect(";", line);
+        if (equals < 2 || equals == declaration.Count - 1 || declaration[equals - 1].Kind != CppTokenKind.Identifier)
+        {
+            throw Error(line, "ROCKS_CONSTANT must be 'inline constexpr <integer type> Name = <constant expression>;'");
+        }
+
+        CppToken name = declaration[equals - 1];
+        constants.Add(new ParsedConstant(Qualify(name.Text), string.Join("::", scope), declaration.Take(equals - 1).ToList(),
+            declaration.Skip(equals + 1).ToList(), file, name.Line));
+    }
 
     private void SkipBalanced()
     {

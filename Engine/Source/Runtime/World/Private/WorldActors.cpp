@@ -1,5 +1,7 @@
 #include <Object/ConstructionContext.h>
 #include <Base/InitializerList.h>
+#include <ContentHashing/DeriveGuid.h>
+#include <Core/Guid.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <Core/Math/MathUtility.h>
@@ -51,10 +53,25 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
         }
     }
 
+    // 영속 Entity ID(Docs/Design/WorldEditing.ko.md 2.2절). 이어받기 값이 살아 있는 Actor와 겹치면
+    // 덮어쓰지 않는다. 무작위 값이 겹칠 확률(2^-122)은 따로 다루지 않는다.
+    Guid entityGuid = params.entityGuid;
+    if (entityGuid == Guid{}) {
+        auto issued = TryNewGuid();
+        if (!issued) {
+            return Result<ObjectHandle>::Failure(issued.Error());
+        }
+
+        entityGuid = issued.Value();
+    } else if (entityIndex_.Contains(entityGuid)) {
+        return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
+    }
+
     // 정리·시작 단계에서 할당 실패로 큐에 넣지 못하는 일이 없도록 여유를 먼저 확보한다. Actor
-    // 하나는 각 큐에 많아야 한 번 들어간다.
+    // 하나는 각 큐에 많아야 한 번 들어간다. Entity 색인도 넣기가 실패하지 않게 미리 늘린다.
     if (!pendingStart_.TryEnsureCapacity(actors_.Size() + 1) ||
-        !destroyActors_.TryEnsureCapacity(actors_.Size() + 1)) {
+        !destroyActors_.TryEnsureCapacity(actors_.Size() + 1) ||
+        !entityIndex_.Reserve(entityIndex_.Count() + 1)) {
         return Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -117,9 +134,10 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
         return Result<ObjectHandle>::Failure(error);
     };
 
-    auto attached = With<Actor>(handle, [this, level](Actor& actor) noexcept {
+    auto attached = With<Actor>(handle, [this, level, entityGuid](Actor& actor) noexcept {
         actor.world_ = this;
         actor.level_ = level;
+        actor.entityGuid_ = entityGuid;
     });
     if (!attached) {
         return rollback(attached.Error());
@@ -171,6 +189,9 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     record.levelPosition = levelPosition;
     record.hasSpawnTransform = params.hasTransform;
     record.spawnTransform = params.transform;
+    record.entityId = entityGuid;
+    // 용량을 위에서 확보했으므로 실패하지 않는다.
+    (void)entityIndex_.Insert(entityGuid, handle);
     created.Value().Reset();
     FindLevelRecord(level)->actorCount += 1;
     record.spawnOrder = ++spawnedTotal_;
@@ -592,6 +613,137 @@ Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
     return DestroyActorFor(actor, EndPlayReason::Destroyed);
 }
 
+ObjectHandle World::FindActorByEntityId(Guid entityId) const noexcept {
+    if (entityId == Guid{}) {
+        return ObjectHandle{};
+    }
+
+    const ObjectHandle* found = entityIndex_.Find(entityId);
+    return found != nullptr ? *found : ObjectHandle{};
+}
+
+Guid World::GetEntityId(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr ? record->entityId : Guid{};
+}
+
+Result<EntityRef> World::MakeEntityRef(Allocator& allocator, ObjectHandle target,
+                                       ObjectHandle referrerLevel) noexcept {
+    ObjectAccessScope scope(Access());
+    // target에서 Outer를 올라가며 Actor를 찾고, 지나온 이름을 모은다(Actor 아래 객체 경로).
+    ObjectHandle names[MaxEntityRefDepth];
+    usize depth = 0;
+    ObjectHandle current = target;
+    const ActorRecord* actor = FindActorRecord(current);
+    while (actor == nullptr) {
+        if (depth == MaxEntityRefDepth) {
+            return Result<EntityRef>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        names[depth++] = current;
+        auto outer = objects_.GetOuter(Access(), current);
+        if (!outer) {
+            return Result<EntityRef>::Failure(outer.Error());
+        }
+
+        if (outer.Value().IsNull()) {
+            return Result<EntityRef>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        current = outer.Value();
+        actor = FindActorRecord(current);
+    }
+
+    EntityRef ref(allocator);
+    if (!referrerLevel.IsNull() && referrerLevel == actor->level) {
+        auto stored =
+            With<Actor>(actor->handle, [](Actor& value) noexcept { return value.entityGuid_; });
+        if (!stored) {
+            return Result<EntityRef>::Failure(stored.Error());
+        }
+
+        ref.entity = stored.Value();
+    } else {
+        ref.entity = actor->entityId;
+    }
+
+    String name(allocator);
+    for (usize index = depth; index > 0; --index) {
+        if (auto got = objects_.GetName(Access(), names[index - 1], name); !got) {
+            return Result<EntityRef>::Failure(got.Error());
+        }
+
+        if (index != depth) {
+            if (auto dot = ref.subPath.TryAppend(EntityRefPathSeparator); !dot) {
+                return Result<EntityRef>::Failure(dot.Error());
+            }
+        }
+
+        if (auto appended = ref.subPath.TryAppend(name.View()); !appended) {
+            return Result<EntityRef>::Failure(appended.Error());
+        }
+    }
+
+    return Result<EntityRef>::Success(Move(ref));
+}
+
+ObjectHandle World::Resolve(const EntityRef& ref, ObjectHandle referrerLevel) noexcept {
+    if (ref.entity == Guid{}) {
+        return ObjectHandle{};
+    }
+
+    ObjectHandle actor;
+    if (const LevelRecord* level = FindLevelRecord(referrerLevel); level != nullptr) {
+        const Guid local =
+            level->instanceGuid == Guid{}
+                ? ref.entity
+                : DeriveGuid(LevelInstanceEntityDomain, level->instanceGuid, ref.entity);
+        if (const ObjectHandle* found = entityIndex_.Find(local)) {
+            const ActorRecord* record = FindActorRecord(*found);
+            if (record != nullptr && record->level == referrerLevel) {
+                actor = *found;
+            }
+        }
+    }
+
+    if (actor.IsNull()) {
+        actor = FindActorByEntityId(ref.entity);
+        if (actor.IsNull()) {
+            return ObjectHandle{};
+        }
+    }
+
+    // subPath를 이름마다 내려간다.
+    ObjectAccessScope scope(Access());
+    ObjectHandle current = actor;
+    const StringView path = ref.subPath.View();
+    usize start = 0;
+    while (start < path.ByteCount()) {
+        usize end = start;
+        while (end < path.ByteCount() && path.Data()[end] != EntityRefPathSeparator.Data()[0]) {
+            ++end;
+        }
+
+        auto child = objects_.FindChild(Access(), current, path.SliceBytes(start, end - start));
+        if (!child || child.Value().IsNull()) {
+            return ObjectHandle{};
+        }
+
+        current = child.Value();
+        start = end + 1;
+    }
+
+    return current;
+}
+
+void World::ForgetEntityId(const ActorRecord& record) noexcept {
+    // 같은 값으로 이어받아 새로 만든 Actor의 항목을 지우지 않게 handle이 같을 때만 뺀다.
+    const ObjectHandle* found = entityIndex_.Find(record.entityId);
+    if (found != nullptr && *found == record.handle) {
+        entityIndex_.Erase(record.entityId);
+    }
+}
+
 Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
@@ -612,6 +764,9 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
     ObjectAccessScope scope(Access());
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
+    // 파괴는 프레임 끝까지 미뤄지지만 Entity 색인에서는 요청 때 뺀다 — 같은 값으로 다시 만들기(삭제
+    // undo·Unpack 되돌리기)가 그 사이에 와도 겹치지 않게(Docs/Design/WorldEditing.ko.md 2.3절).
+    ForgetEntityId(*record);
     // 실행 중 Tick에서도 즉시 빠진다(스케줄러가 저장소 정리를 단계 경계까지 미룬다).
     UnregisterTicks(record->ticks);
     for (usize index = 0;; ++index) {

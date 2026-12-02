@@ -33,4 +33,4 @@ UE 객체 경로 `/<Mount>/<경로>/<이름>.<이름>` → Rocks 논리 경로 `
   - Build 참조가 낀 순환(머티리얼 함수 상호 호출, 인스턴스 부모 사슬 순환)은 `UnsupportedCycle`이다(MaterialSystem 4.4절).
   - 참조 깊이가 `UnrealImportMaxDepth`(= 256)를 넘으면 `UnsupportedCycle`과 같이 실패한다(조작된 묶음 방어).
 - 저장 묶음(SCC 하나 또는 에셋 하나) 단위로 원자적으로 저장한다. 하나가 실패하면 그것을 Hard로 참조하는 묶음은 `MissingDependency`로 실패한다. 묶음 전체를 한 transaction으로 묶지 않는다(부분 결과로도 시험 콘텐츠를 쓸 수 있게).
-- 묶음에 없는 객체를 Hard로 참조할 때: 같은 objectPath 태그의 Rocks 에셋이 이미 있으면 그것에 잇는다. 없으면 머티리얼·텍스처 참조는 비우고(엔진 기본 머티리얼·텍스처로 대체) `MissingUnrealDependency` 경고, 그 밖의 참조(스켈레톤 등)는 `MissingDependency` 오류다.
+- 묶음에 없는 객체를 Hard로 참조할 때: 같은 objectPath 태그의 Rocks 에셋이 이미 있으면 그것에 잇는다. 없으면 머티리얼·텍스처·물리 재질(개정 41) 참조는 비우고(엔진 기본 머티리얼·텍스처·물리 재질로 대체) `MissingUnrealDependency` 경고, 그 밖의 참조(스켈레톤 등)는 `MissingDependency` 오류다.

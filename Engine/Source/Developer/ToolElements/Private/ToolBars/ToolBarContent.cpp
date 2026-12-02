@@ -35,7 +35,12 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator, TextShaper& 
         return Result<SharedPtr<Element>>::Failure(labelHolder.Error());
     }
 
-    auto held = labelHolder.Value()->SetPadding(style.labelPadding);
+    // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
+    auto held = labelHolder.Value()->SetStyleBrush(StyleBrush::None());
+    if (held) {
+        held = labelHolder.Value()->SetPadding(style.labelPadding);
+    }
+
     if (held) {
         held = labelHolder.Value()->TryAddChild(label.Value());
     }
@@ -73,7 +78,12 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator, TextShaper& 
             padding.w = padding.y;
         }
 
-        auto padded = holder.Value()->SetPadding(padding);
+        // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
+        auto padded = holder.Value()->SetStyleBrush(StyleBrush::None());
+        if (padded) {
+            padded = holder.Value()->SetPadding(padding);
+        }
+
         if (padded) {
             padded = holder.Value()->TryAddChild(icon.Value());
         }

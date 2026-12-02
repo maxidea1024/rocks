@@ -14,6 +14,7 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRefs.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <Texture/Texture.h>
 
 // 그래프를 가진 머티리얼 에셋이다(Docs/Design/MaterialSystem 4.2·4.6·19.9절, UE UMaterial).
@@ -63,9 +64,13 @@ public:
     // 채우고 쿠킹이 번역 결과의 텍스처가 이 안에 있는지 대조한다. 그래프 텍스처가 쿠킹 대상과
     // cookKey에 드는 길이다.
     ROCKS_PROPERTY() ObjectRefArray<Texture> referencedTextures;
-    // TODO(MPQ-PhysicalMaterial): 물리 재질 에셋이 생기면 Hard 참조로 바꾸지 않고 대상 클래스를
-    // 검사한다 (UE PhysMaterial·PhysMaterialMask·RenderTracePhysicalMaterialOutputs).
-    ROCKS_PROPERTY() material::MaterialAssetReference physicalMaterial;
+    // 물리 재질이다(UE PhysMaterial — hard 참조라 머티리얼과 함께 로드, null이면 엔진 기본 물리
+    // 재질, PhysicsModule 7.1.32절 PH7b1a). 셰이더 번역·셰이더 job 키에는 들어가지 않는다(번역 키
+    // 입력에 머티리얼 객체가 없다). Hard 의존이라 물리 재질을 바꾸면 이 머티리얼(과 그것을 쓰는
+    // 인스턴스·메시)의 cookKey가 바뀌어 다시 쿠킹된다 — 셰이더는 캐시에서 다시 쓴다.
+    ROCKS_PROPERTY() ObjectRef<PhysicalMaterial> physicalMaterial;
+    // TODO(MPQ-PhysicalMaterial): 물리 재질 마스크(텍셀 재질 — UE PhysMaterialMask·
+    // RenderTracePhysicalMaterialOutputs) 에셋이 생기면 대상 클래스를 검사한다.
     ROCKS_PROPERTY() material::MaterialAssetReference physicalMaterialMask;
     ROCKS_PROPERTY() Array<material::MaterialAssetReference> renderTracePhysicalMaterials;
     // UE PhysicalMaterialMap[8](물리 재질 마스크 색 칸마다)이다.

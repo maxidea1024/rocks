@@ -1089,6 +1089,19 @@ internal sealed partial class ClangAstParser
                     .At(native.Site);
             }
 
+            // WorldOnly 소유자 형질은 지정(ROCKS_NATIVE(WorldOnly))과 같아야 한다(새 앞단이 그 지정으로 형질을 정한다 — ReflectionHeaderParser 6.3절).
+            if (worldOnly is not null && !native.DeclaredWorldOnly)
+            {
+                throw new MetadataException($"{symbol}: NATIVE member requires a WorldOnly owner ({worldOnly}) but is not declared ROCKS_NATIVE(WorldOnly)", "RMC2206",
+                    "Write ROCKS_NATIVE(WorldOnly) on the member (and keep it in a WorldOnly class), or hold a type that needs no WorldOnly owner.").At(native.Site);
+            }
+
+            if (worldOnly is null && native.DeclaredWorldOnly)
+            {
+                throw new MetadataException($"{symbol}: ROCKS_NATIVE(WorldOnly) member holds no type that requires a WorldOnly owner", "RMC2206",
+                    "Remove WorldOnly from ROCKS_NATIVE; it states that the member type requires a WorldOnly owner.").At(native.Site);
+            }
+
             if (worldOnly is not null)
             {
                 model.WorldOnlyNatives.Add((symbol, worldOnly, native.Site));

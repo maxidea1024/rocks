@@ -18,7 +18,7 @@
 namespace rocks::material {
 
 // 수 기본값 성분 수다(Vector·DoubleVector 넷).
-inline constexpr usize MaterialParameterComponents = 4;
+ROCKS_CONSTANT inline constexpr usize MaterialParameterComponents = 4;
 
 // custom primitive data를 쓰지 않음을 뜻하는 primitiveDataIndex 값이다(UE INDEX_NONE).
 inline constexpr int32 NoPrimitiveDataIndex = -1;

@@ -13,5 +13,6 @@ public sealed class Material : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["AssetRuntime", "MaterialSchema", "Texture"];
+    // PhysicsAssets: the material physical material (hard reference, UE PhysMaterial — Docs/Design/PhysicsModule section 7.1.32).
+    protected override string[] PublicDependencies => ["AssetRuntime", "MaterialSchema", "Texture", "PhysicsAssets"];
 }

@@ -65,6 +65,11 @@ internal sealed class CompilerOptions
     // <디렉터리>/<모듈>.<앞단>.json에 쓴다(진단 자료 — 생성물에 영향 없음).
     public string? FrontEndDump { get; init; }
 
+    // 앞단이다(--frontend=clang|header — Docs/Design/ReflectionHeaderParser.ko.md HP5). clang은 clang AST JSON과 탐침, header는 리플렉션 헤더만 읽는
+    // 새 앞단(UHT식)이다. header는 생성 헤더 검증 컴파일을 --verify-sources일 때만 한다(빌드는 생성 소스의 본 컴파일이 자기 생성 헤더를 맨 앞에 include해
+    // 같은 것을 확인한다 — 같은 문서 2.7절). 두 앞단 비교(shadow)는 빌드가 같은 모듈을 두 앞단으로 돌려 출력을 대조한다.
+    public MetaFrontEnd FrontEnd { get; init; } = MetaFrontEnd.Clang;
+
     public List<string> Imports { get; } = [];
 
     public List<string> IncludeDirectories { get; } = [];
@@ -153,7 +158,7 @@ internal sealed class CompilerOptions
             string key = equals < 0 ? argument : argument[..equals];
             if (key is not ("--module" or "--input" or "--include" or "--private" or "--output-root" or "--descriptor" or "--binding-schema" or "--import" or
                 "--compiler" or "--include-dir" or "--clang-arg" or "--identity-manifest" or "--identity-inventory" or "--jobs" or "--definitions-header" or
-                "--clang-format" or "--dependency-record" or "--phase-report" or "--frontend-dump"))
+                "--clang-format" or "--dependency-record" or "--phase-report" or "--frontend-dump" or "--frontend"))
             {
                 throw new MetadataException($"unknown option {key}", "RMC1000", "Use --module, paired --input/--include, --output-root, --descriptor and documented optional arguments.");
             }
@@ -368,8 +373,20 @@ internal sealed class CompilerOptions
             throw new MetadataException("clang-format not found: " + clangFormat, "RMC1000", "Pass the pinned clang-format executable the build resolved.");
         }
 
+        MetaFrontEnd frontEnd = MetaFrontEnd.Clang;
+        if (single.TryGetValue("--frontend", out string? frontEndText))
+        {
+            frontEnd = frontEndText switch
+            {
+                "clang" => MetaFrontEnd.Clang,
+                "header" => MetaFrontEnd.Header,
+                _ => throw new MetadataException("invalid --frontend " + frontEndText, "RMC1000", "Pass --frontend=clang or --frontend=header.")
+            };
+        }
+
         CompilerOptions options = new()
         {
+            FrontEnd = frontEnd,
             DefinitionsHeader = definitionsHeader,
             ClangFormat = clangFormat,
             DependencyRecord = single.TryGetValue("--dependency-record", out string? recordText) ? Path.GetFullPath(recordText) : null,

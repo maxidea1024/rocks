@@ -1615,6 +1615,13 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         }
     }
 
+    // 재생 층 모듈레이션(3.53.4절)이다.
+    if (options.modulation) {
+        if (auto valid = ValidateSoundModulationValue(options.modulation.Value()); !valid) {
+            return valid;
+        }
+    }
+
     // 재생 필터·차폐 간격·분류 사슬(3.43.1절).
     if ((options.lowPassFrequency.HasValue() &&
          !engine_audio_detail::IsFiniteInRange(options.lowPassFrequency.Value(), 0.0f,
@@ -1724,6 +1731,11 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
                                        : MaxAttenuationFilterFrequency;
         command.highPassFrequency =
             options.highPassFrequency.HasValue() ? options.highPassFrequency.Value() : 0.0f;
+        command.hasModulation = options.modulation.HasValue();
+        if (options.modulation) {
+            command.modulation = Move(options.modulation.Value());
+        }
+
         command.hasOcclusionInterval = options.occlusionCheckInterval.HasValue();
         command.occlusionInterval =
             command.hasOcclusionInterval ? options.occlusionCheckInterval.Value() : 0.0f;

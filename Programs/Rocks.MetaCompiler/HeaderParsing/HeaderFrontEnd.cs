@@ -26,9 +26,17 @@ internal sealed partial class HeaderFrontEnd
 
     private readonly TypeSpellingResolver resolver;
 
+    private TypeSpellingResolver? baseResolver;
+
     private readonly Dictionary<string, string> identifiers = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, ClassModel> classes = new(StringComparer.Ordinal);
+
+    // 이 모듈 리플렉션 타입의 종류다(NATIVE raw pointer 대상 판정 — 6.4절).
+    private readonly Dictionary<string, ParsedTypeKind> moduleKinds = new(StringComparer.Ordinal);
+
+    // 이 모듈의 리플렉션 상수(한정 이름 → 값 — 6.2절)다.
+    private readonly Dictionary<string, BigInteger> constants = new(StringComparer.Ordinal);
 
     private HeaderFrontEnd(StableIdManifest? manifest, IReadOnlyDictionary<string, ClassModel> imported, string module, bool requireGeneratedBody,
         TypeSpellingResolver resolver)
@@ -49,11 +57,37 @@ internal sealed partial class HeaderFrontEnd
         IReadOnlyDictionary<string, ClassModel> imported, string module, bool requireGeneratedBody, CoreKeywordTable.DataModel dataModel)
     {
         var parsed = new List<(ModuleInput Input, ParsedType Type)>();
+        var parsedConstants = new List<ParsedConstant>();
+        var constantHeaders = new HashSet<string>(StringComparer.Ordinal);
+        var plainRecords = new HashSet<string>(StringComparer.Ordinal);
+        var plainTemplates = new HashSet<string>(StringComparer.Ordinal);
+        var usingDeclarations = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (ModuleInput input in inputs)
         {
-            foreach (ParsedType type in ReflectionHeaderParser.Parse(input.Path, File.ReadAllText(input.Path)))
+            ParsedHeader header = ReflectionHeaderParser.ParseAll(input.Path, File.ReadAllText(input.Path));
+            foreach (ParsedType type in header.Types)
             {
                 parsed.Add((input, type));
+            }
+
+            parsedConstants.AddRange(header.Constants);
+            if (header.Constants.Count != 0)
+            {
+                constantHeaders.Add(input.Path);
+            }
+
+            plainRecords.UnionWith(header.PlainRecords);
+            plainTemplates.UnionWith(header.PlainTemplates);
+            // 모듈 리플렉션 헤더의 using 선언을 합친다. 같은 이름이 다른 대상을 가리키면 어느 쪽인지 정할 수 없으므로 오류다.
+            foreach ((string name, string target) in header.UsingDeclarations)
+            {
+                if (usingDeclarations.TryGetValue(name, out string? earlier) && earlier != target)
+                {
+                    throw new MetadataException($"using declaration {name} names {target} here but {earlier} in another reflected header of the module", "RMC2001",
+                        "Give the using declarations of one name the same target in every reflected header of the module, or qualify the type.").At(new(input.Path, 1));
+                }
+
+                usingDeclarations[name] = target;
             }
         }
 
@@ -94,7 +128,22 @@ internal sealed partial class HeaderFrontEnd
             AddBinds(type.Binds);
         }
 
-        var frontEnd = new HeaderFrontEnd(manifest, imported, module, requireGeneratedBody, new TypeSpellingResolver(knownTypes, knownTemplates, dataModel));
+        var frontEnd = new HeaderFrontEnd(manifest, imported, module, requireGeneratedBody, new TypeSpellingResolver(knownTypes, knownTemplates, dataModel, usingDeclarations))
+        {
+            // struct base 해석은 같은 리플렉션 헤더의 비리플렉션 레코드·템플릿도 본다(비리플렉션 빈 base — 2.3절, 생성 IsEmptyV 검사가 대조한다).
+            baseResolver = new TypeSpellingResolver(new HashSet<string>(knownTypes.Concat(plainRecords), StringComparer.Ordinal),
+                new HashSet<string>(knownTemplates.Concat(plainTemplates), StringComparer.Ordinal), dataModel, usingDeclarations)
+        };
+        foreach (ParsedConstant constant in parsedConstants)
+        {
+            frontEnd.BuildConstant(constant);
+        }
+
+        foreach ((ModuleInput _, ParsedType type) in parsed)
+        {
+            frontEnd.moduleKinds[type.QualifiedName] = type.Kind;
+        }
+
         foreach ((ModuleInput input, ParsedType type) in parsed)
         {
             SourceSite site = new(type.File, type.Line);
@@ -103,6 +152,10 @@ internal sealed partial class HeaderFrontEnd
                 if (type.Kind == ParsedTypeKind.Enum)
                 {
                     frontEnd.BuildEnum(input, type);
+                }
+                else if (type.Kind == ParsedTypeKind.Interface)
+                {
+                    frontEnd.BuildInterface(input, type);
                 }
                 else
                 {
@@ -131,12 +184,13 @@ internal sealed partial class HeaderFrontEnd
 
         foreach (string file in inputs.Select(input => input.Path))
         {
-            if (!parsed.Any(item => item.Input.Path == file))
+            // 리플렉션 상수만 둔 헤더(6.2절)도 리플렉션 헤더다.
+            if (!parsed.Any(item => item.Input.Path == file) && !constantHeaders.Contains(file))
             {
                 ModuleInput input = inputs.First(candidate => candidate.Path == file);
-                throw new MetadataException($"reflected header declares no ROCKS_CLASS, ROCKS_STRUCT or ROCKS_ENUM: {input.Include}", "RMC2000",
-                    "The build found ROCKS_CLASS/ROCKS_STRUCT/ROCKS_ENUM markup in this header (a markup line inside #if 0 or a disabled branch still counts); " +
-                    "remove the markup line or make the declaration compile.").At(new(input.Path, 1));
+                throw new MetadataException($"reflected header declares no ROCKS_CLASS, ROCKS_STRUCT, ROCKS_ENUM, ROCKS_INTERFACE or ROCKS_CONSTANT: {input.Include}", "RMC2000",
+                    "The build found ROCKS_CLASS/ROCKS_STRUCT/ROCKS_ENUM/ROCKS_CONSTANT markup in this header (a markup line inside #if 0 or a disabled branch " +
+                    "still counts); remove the markup line or make the declaration compile.").At(new(input.Path, 1));
             }
         }
 
@@ -161,6 +215,67 @@ internal sealed partial class HeaderFrontEnd
 
         scopes.Add("");
         return scopes;
+    }
+
+    // 리플렉션 상수 하나를 평가해 등록한다(6.2절): 형식은 정수 키워드, 식은 정수 상수식(앞 상수를 그 namespace 범위로 찾는다), 값은 형식 범위 안.
+    private void BuildConstant(ParsedConstant constant)
+    {
+        SourceSite site = new(constant.File, constant.Line);
+        const string Form = "Write 'ROCKS_CONSTANT inline constexpr <integer type> Name = <integer constant expression>;' (Docs/Design/ReflectionHeaderParser.ko.md section 6.2).";
+        List<string> scopes = Scopes(constant.QualifiedName, []);
+        scopes.RemoveAt(0);
+        if (!resolver.TryResolve(constant.TypeTokens, scopes, out string type, out _) ||
+            !IntegerConstantEvaluator.TryGetRange(type, out BigInteger min, out BigInteger max) || type == "bool")
+        {
+            throw new MetadataException($"{constant.QualifiedName}: a ROCKS_CONSTANT must have an integer type", "RMC2307", Form).At(site);
+        }
+
+        if (!IntegerConstantEvaluator.TryEvaluate(constant.Initializer, new Dictionary<string, BigInteger>(), ResolveForConstant, out BigInteger value,
+            out string? error, name => FindConstant(name, scopes)))
+        {
+            throw new MetadataException($"{constant.QualifiedName}: ROCKS_CONSTANT value is not an integer constant expression the metadata compiler can evaluate ({error})",
+                "RMC2307", Form).At(site);
+        }
+
+        if (value < min || value > max)
+        {
+            throw new MetadataException($"{constant.QualifiedName}: ROCKS_CONSTANT value {value} is outside its type {type}", "RMC2307", Form).At(site);
+        }
+
+        if (!constants.TryAdd(constant.QualifiedName, value))
+        {
+            throw new MetadataException($"{constant.QualifiedName}: ROCKS_CONSTANT declared twice", "RMC2307", "Declare each reflected constant once.").At(site);
+        }
+    }
+
+    // 리플렉션 상수 이름 찾기: 범위 순서대로 '범위::이름'을 보고 처음 찾은 것이다(앞 '::'면 전역만 — 5절 이름 찾기와 같은 순서).
+    private BigInteger? FindConstant(string name, IReadOnlyList<string> scopes)
+    {
+        if (name.StartsWith("::", StringComparison.Ordinal))
+        {
+            return constants.TryGetValue(name[2..], out BigInteger global) ? global : null;
+        }
+
+        foreach (string scope in scopes)
+        {
+            if (constants.TryGetValue(scope.Length == 0 ? name : scope + "::" + name, out BigInteger value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    // ROCKS_STRUCT base: 리플렉션 타입이거나 같은 리플렉션 헤더의 비리플렉션 레코드(빈 base — 2.3절)다.
+    private string ResolveStructBase(IReadOnlyList<CppToken> tokens, IReadOnlyList<string> scopes, string symbol)
+    {
+        if (resolver.TryResolve(tokens, scopes, out string spelling, out _) || baseResolver!.TryResolve(tokens, scopes, out spelling, out _))
+        {
+            return spelling;
+        }
+
+        return Resolve(tokens, scopes, symbol);
     }
 
     private string Resolve(IReadOnlyList<CppToken> tokens, IReadOnlyList<string> scopes, string symbol)

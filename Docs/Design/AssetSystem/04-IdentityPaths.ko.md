@@ -53,7 +53,7 @@
 
 ### 4.7 엔진 콘텐츠 마운트 `/Engine`(설계 — 2026-11-29, EC1a·EC1b)
 
-엔진이 제공하는 에셋(기본 머티리얼·기본 글꼴 등 — 쿠킹은 [10.4절](10-Cooker/10.4-EngineContent.ko.md))을 프로젝트 밖 엔진 폴더에 둔다. 요청: rocks-d5(머티리얼)·rocks-80(렌더) 기본 머티리얼, Font FP7. UE 대조(UE 5.8): `/Engine/` 마운트가 `FPaths::EngineContentDir()`이고 읽기 전용이 아니다(`CoreUObject/Private/Misc/PackageName.cpp:804`·`:812` 경로, `:900` `LocalInsertMountPoint(EngineRootPath, EngineContentPath, EMountFlags::NotReadOnly)`). 설계 교차 검증 1차(치명 1·중요 9·사소 5, 2026-11-29)를 반영했다.
+엔진이 제공하는 에셋(기본 머티리얼·기본 글꼴 등 — 쿠킹은 [10.4절](10-Cooker/10.4-EngineContent.ko.md))을 프로젝트 밖 엔진 폴더에 둔다. 요청: rocks-d5(머티리얼)·rocks-80(렌더) 기본 머티리얼, Font FP7. UE 대조(UE 5.8): `/Engine/` 마운트가 `FPaths::EngineContentDir()`이고 읽기 전용이 아니다(`CoreUObject/Private/Misc/PackageName.cpp:804`·`:812` 경로, `:900` `LocalInsertMountPoint(EngineRootPath, EngineContentPath, EMountFlags::NotReadOnly)`). 설계 교차 검증 1차(치명 1·중요 9·사소 5, 2026-11-29)를 반영했다. 에디터 전용 엔진 콘텐츠 `/Engine/Editor`의 쿠킹 제외는 [10.5절](10-Cooker/10.5-EditorContent.ko.md)이다(EE1).
 
 1. **위치와 엔진 디렉터리**: `/Engine/<Dir>/.../<Name>` = `<엔진 디렉터리>/Content/<Dir>/.../<Name>.rasset`.
    - 엔진 디렉터리는 HostConfig `FindEngineDirectory`(실행 파일 위쪽에서 `Engine/Config`를 가진 첫 폴더의 `Engine`)다. 명령줄 `--engine-dir=<경로>`는 **프로세스 전역 재정의**(HostConfig `SetEngineDirectoryOverride` — `FindEngineDirectory`가 따른다)라 콘텐츠·셰이더·형식 정의·설정이 모두 같은 엔진을 본다(셰이더 단계·MaterialCook·ShaderNugget·DevelopmentShaderProvider·ShaderCompileCommandlet이 각자 `FindEngineDirectory`를 부르므로 콘텐츠만 바꾸면 갈라진다). 10.3.1절 A4f4 4번("제품 호스트는 엔진 디렉터리를 정하지 않는다")은 "`--engine-dir`일 때만 재정의한다"로 고친다.

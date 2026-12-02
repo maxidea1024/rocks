@@ -14,6 +14,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
+#include <Material/MaterialPhysicalMaterial.h>
 #include <Material/MaterialPrerequisiteCheck.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
@@ -30,6 +31,8 @@
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
 #include <ObjectSerialization/StructRecord.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -438,8 +441,8 @@ TEST(Material_InstanceOverridesRoundTrip) {
             instance.traitOverrides.maxWorldPositionOffset = 12.5f;
             instance.traitOverrides.blendablePriority = -3;
             instance.lightBakeOverrides.diffuseBoost = 2.0f;
-            // 없음으로 덮기(값이 있는 null 참조).
-            instance.physicalMaterialOverride = material::MaterialAssetReference{};
+            // 엔진 기본 물리 재질로 덮기(표지 참 + null 참조 — UE bOverridePhysMaterial).
+            instance.overridePhysicalMaterial = true;
 #if ROCKS_WITH_EDITOR_DATA
             // 레이어 스택의 참조 아닌 칸(함수 참조 왕복은 다른 시험이 본다).
             instance.overridesLayerStack = true;
@@ -500,8 +503,7 @@ TEST(Material_InstanceOverridesRoundTrip) {
     CHECK(copy->lightBakeOverrides.diffuseBoost.HasValue() &&
           copy->lightBakeOverrides.diffuseBoost.Value() == 2.0f);
     CHECK(!copy->lightBakeOverrides.emissiveBoost.HasValue());
-    CHECK(copy->physicalMaterialOverride.HasValue() &&
-          copy->physicalMaterialOverride.Value().IsNull());
+    CHECK(copy->overridePhysicalMaterial && copy->physicalMaterial.Handle().IsNull());
     CHECK(copy->physicalMaterialMask.IsNull());
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(copy->overridesLayerStack);
@@ -1156,8 +1158,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {[](Material& m) noexcept { m.traits.relaxVirtualTextureRestrictions = true; },
          MaterialPrerequisite::VirtualTexture, "traits.relaxVirtualTextureRestrictions"},
-        {[](Material& m) noexcept { m.physicalMaterial.assetId = asset_test::FixedId(1); },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterial"},
         {[](Material& m) noexcept { m.physicalMaterialMask.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMask"},
         {[](Material& m) noexcept {
@@ -1226,10 +1226,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
          },
          MaterialPrerequisite::Font, "fontOverrides"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.physicalMaterialOverride = material::MaterialAssetReference{};
-         },
-         MaterialPrerequisite::PhysicalMaterial, "physicalMaterialOverride"},
         {[](MaterialInstance& i, Allocator&) noexcept {
              i.physicalMaterialMask.assetId = asset_test::FixedId(1);
          },
@@ -1347,6 +1343,82 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
         REQUIRE(CollectUsedPrerequisites(instance, uses));
         CHECK(ExactlyOne(uses, MaterialPrerequisite::PhysicalMaterial, "physicalMaterialMap"));
     }
+}
+
+// 물리 재질 사슬(PhysicsModule 7.1.32절 PH7b1a, UE GetPhysicalMaterial): 머티리얼은 자기 값(없으면
+// null = 엔진 기본), 인스턴스는 override 표지가 참이면 자기 값(null이면 엔진 기본), 거짓이면 부모,
+// 부모가 없으면 엔진 기본이다. 순환 사슬은 상한에서 멈춰 엔진 기본이다. 다른 클래스는
+// TypeMismatch, null은 InvalidArgument다. 물리 재질 참조는 Hard 의존이고 저장·로드 왕복이 이어진다.
+TEST(Material_PhysicalMaterialChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> icePackage;
+    const ObjectHandle ice = MakeAsset<PhysicalMaterial>(env, 0x6a0, icePackage);
+    RootRef<Package> rubberPackage;
+    const ObjectHandle rubber = MakeAsset<PhysicalMaterial>(env, 0x6a1, rubberPackage);
+    RootRef<Package> rootPackage;
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6a2, rootPackage);
+    RootRef<Package> bareRootPackage;
+    const ObjectHandle bareRoot = MakeAsset<Material>(env, 0x6a3, bareRootPackage);
+    RootRef<Package> inheritPackage;
+    const ObjectHandle inherit = MakeAsset<MaterialInstance>(env, 0x6a4, inheritPackage);
+    RootRef<Package> ownPackage;
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x6a5, ownPackage);
+    RootRef<Package> defaultPackage;
+    const ObjectHandle toDefault = MakeAsset<MaterialInstance>(env, 0x6a6, defaultPackage);
+    RootRef<Package> orphanPackage;
+    const ObjectHandle orphan = MakeAsset<MaterialInstance>(env, 0x6a7, orphanPackage);
+    RootRef<Package> loopPackage;
+    const ObjectHandle loop = MakeAsset<MaterialInstance>(env, 0x6a8, loopPackage);
+    REQUIRE(!ice.IsNull() && !rubber.IsNull() && !root.IsNull() && !bareRoot.IsNull() &&
+            !inherit.IsNull() && !own.IsNull() && !toDefault.IsNull() && !orphan.IsNull() &&
+            !loop.IsNull());
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        return source.SetReference(access, root, value.physicalMaterial, ice).IsOk();
+    }));
+    const auto instance = [&](ObjectHandle target, ObjectHandle parent, bool override,
+                              ObjectHandle physical) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.overridePhysicalMaterial = override;
+                return source.SetReference(access, target, value.parent, parent).IsOk() &&
+                       source.SetReference(access, target, value.physicalMaterial, physical).IsOk();
+            });
+    };
+    REQUIRE(instance(inherit, root, false, rubber));
+    REQUIRE(instance(own, inherit, true, rubber));
+    REQUIRE(instance(toDefault, root, true, ObjectHandle{}));
+    REQUIRE(instance(orphan, ObjectHandle{}, false, ObjectHandle{}));
+    REQUIRE(instance(loop, loop, false, ObjectHandle{}));
+
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialPhysicalMaterial(source, access, material);
+    };
+    CHECK(resolve(root) && resolve(root).Value() == ice);
+    CHECK(resolve(bareRoot) && resolve(bareRoot).Value().IsNull());
+    CHECK(resolve(inherit) && resolve(inherit).Value() == ice);
+    CHECK(resolve(own) && resolve(own).Value() == rubber);
+    CHECK(resolve(toDefault) && resolve(toDefault).Value().IsNull());
+    CHECK(resolve(orphan) && resolve(orphan).Value().IsNull());
+    CHECK(resolve(loop) && resolve(loop).Value().IsNull());
+    CHECK(resolve(ice).Error() == ErrorCode::TypeMismatch);
+    CHECK(resolve(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
+
+    const Array<uint8> files[2] = {
+        asset_test::Write(env.allocator, source, icePackage.Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, rootPackage.Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty());
+    CHECK(HasDependency(env, files[1], asset_test::FixedId(0x6a0), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const Material* rootCopy = asset_test::Pointer<Material>(*env.target, loaded.assets[1]);
+    REQUIRE(rootCopy != nullptr);
+    CHECK(rootCopy->physicalMaterial.Handle() == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[1], loaded.packages[1]));
 }
 
 } // namespace material_asset_tests_file
