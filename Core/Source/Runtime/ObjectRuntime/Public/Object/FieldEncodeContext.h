@@ -61,6 +61,13 @@ public:
         return nullptr;
     }
 
+    // 원본 모드에서 객체 밖 필드(지금 위치)의 host가 클래스 초기값을 주지 못했음을 알린다
+    // (Docs/Design/ExternalFieldStorage.ko.md XF-D10 — 엔진 dispatcher가 load의 Unsupported 직후
+    // 부른다). 클래스 기본값 레코드 문맥이 이유(ExternalDefaults)와 경로를 남긴다. 기본은
+    // 무동작이다.
+    virtual void ReportExternalDefaultsUnavailable() noexcept {
+    }
+
     // 차이 쓰기(Docs/Design/RuntimeClassMetadata.ko.md 'A5b')의 기준 비교 자리다. 기본 문맥은 전부
     // 쓴다(모두 거짓·0). 그래프 저장 문맥이 기준 구성이 있을 때 구현한다.
     //

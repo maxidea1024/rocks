@@ -2,6 +2,7 @@
 
 #include "../GalleryParts.h"
 
+#include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
@@ -25,7 +26,8 @@ public:
     Result<void> Bind(TableItem item) noexcept;
     void SetSelected(bool selected) noexcept;
     uint64 Key() const noexcept;
-    Button* ExpanderButton() const noexcept;
+    // 펼침 화살표다(UiFramework ExpanderArrow — 31.6절).
+    ExpanderArrow* Expander() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
@@ -35,8 +37,7 @@ private:
     Allocator& allocator_;
     BrowserView& view_;
     GalleryContext* context_ = nullptr;
-    SharedPtr<Frame> expanderIcon_;
-    SharedPtr<Button> expander_;
+    SharedPtr<ExpanderArrow> expander_;
     SharedPtr<Frame> icon_;
     SharedPtr<TextLabel> name_;
     TableItem item_{};

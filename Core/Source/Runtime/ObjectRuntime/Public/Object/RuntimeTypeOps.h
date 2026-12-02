@@ -348,9 +348,8 @@ public:
         : callback_(static_cast<Callback>(value)) {
     }
 
-    explicit constexpr operator bool() const noexcept {
-        return callback_ != nullptr;
-    }
+    // 쓸 수 있는지다(callback이 있거나, 등록된 객체 밖 필드 — 엔진 dispatcher로 쓴다, XF-D4).
+    explicit operator bool() const noexcept;
 
     Result<void> operator()(ObjectRegistry& registry, const ObjectAccessContext& access,
                             ObjectHandle handle, const FieldValue& value) const noexcept;
@@ -527,6 +526,10 @@ struct RuntimeFieldOps {
                           : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 };
+
+inline FieldWriteOperation::operator bool() const noexcept {
+    return callback_ != nullptr || (bound_ && self_ != nullptr && self_->external != nullptr);
+}
 
 // 리플렉션 enum 등록의 실행 정보다(TypeRegistry::RegisterEnum). nativeType은 NativeTypeKey<E>()이며
 // Enum 필드의 valueNativeType과 대조한다. 동적 모듈이 등록하면 module로 그 키(정적 객체 주소)의
@@ -777,14 +780,18 @@ struct PreparedExternalStore {
 // slot: 상자 형식 연산(값 ops + FieldValue 변환 — 함수 칸과 같다, FunctionReflection FD9). 단일 값
 //   필드는 read·write가 있고 aggregate(struct·배열·Map·Set·Optional<값 struct>)는 둘 다 null이다.
 // enter: 상자 아래 경로(struct 멤버·원소)로 들어가는 함수다. aggregate 필드에 필수.
-// encodeValue·decodeValue: 상자 값의 wire codec이다(encode는 wire tag를 돌려준다).
+// encodeValue·decodeValue: 상자 값의 wire codec이다(encode는 wire tag를 돌려준다). decode는
+//   construction·box가 null이면 1단계(검증만 — 값을 만들지 않는다), 아니면 2단계(그 트랜잭션의
+//   owner 객체용 값을 box에 만든다 — Name 토큰·weak 대상은 트랜잭션 기준)다. 엔진 형식 T의 표준
+//   구현은 Object/ExternalFieldOps.h의 detail::MakeExternalFieldOps<T, Target>다.
 // load: target의 값을 box(slot->value로 만든 기본 값)에 넣는다. 실패하면 box는 정해지지 않는다.
 // prepareStore: box 값을 host 표현으로 바꿀 준비를 prepared에 한다(할당·검사 — 실패할 수 있다).
 //   상자는 dispatcher가 소멸하므로 host는 상자 안 버퍼를 보관하지 않고 복사한다. 실패한 준비는
 //   prepared에 거둘 것을 남기지 않는다(discardStore를 부르지 않는다).
-// commitStore: 준비한 값을 넣는다(교환 — 실패하지 않는다). discardStore: 넣지 않은 준비를 버린다.
-//   성공한 prepareStore 하나에는 commitStore 또는 discardStore가 정확히 한 번 불리고, 둘 다
-//   prepared가 가리키는 host 할당을 거둔다(상한을 넘는 준비).
+// commitStore: 준비한 값을 넣는다(교환 — 옛 host 값은 prepared로 옮긴다, 실패·할당·해제가 없다
+//   — 묶음 게시 구간 안에서 불린다). discardStore: prepared에 남은 것(넣지 않은 준비, 또는 확정 뒤
+//   옛 값)을 거둔다. 성공한 prepareStore 하나에는 discardStore가 정확히 한 번(확정했으면 확정 뒤 —
+//   구간 밖) 불린다. 객체 안 자리가 옛 값을 상자에 남겨 구간 밖에서 반환하는 것과 같은 모양이다.
 struct RuntimeExternalFieldOps {
     const void* context = nullptr;
     const RuntimeParameterOps* slot = nullptr;
@@ -792,7 +799,8 @@ struct RuntimeExternalFieldOps {
     Result<uint32> (*encodeValue)(const RuntimeExternalFieldOps& self, const void* box,
                                   ArchiveWriter& payload,
                                   FieldEncodeContext& context) noexcept = nullptr;
-    Result<void> (*decodeValue)(const RuntimeExternalFieldOps& self, void* box,
+    Result<void> (*decodeValue)(const RuntimeExternalFieldOps& self,
+                                ConstructionContext* construction, ObjectHandle owner, void* box,
                                 const FieldView& field,
                                 FieldDecodeContext& context) noexcept = nullptr;
     Result<void> (*load)(const RuntimeExternalFieldOps& self, const ExternalFieldTarget& target,
@@ -978,11 +986,12 @@ struct RuntimeTypeOps {
     // 방문해야 한다 — 패키지 정책 ObjectRegistry는 이 선언이 있는 타입만 만든다(관찰자 계수가
     // 편집은 Registry API로, Commit·Discard는 trace로 센다).
     bool completeFieldLayout = false;
-    // 모든 필드 encode thunk가 생성 코드(detail::EncodeGeneratedField·EncodeBitfieldField)인지다 —
-    // 문맥의 원본 모드(FieldEncodeContext::RawSource)로 Registry 밖 인스턴스를 읽을 수 있다. 메타
-    // 생성 코드만 true로 두고, 손으로 만든 함수표는 false다(클래스 기본값 레코드가 없어 전부
-    // 저장한다 — Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드', 판정은 base 사슬 전체 —
-    // TypeLease::HasGeneratedFieldCodecs).
+    // 모든 필드 encode thunk가 생성 코드(detail::EncodeGeneratedField·EncodeBitfieldField)이거나
+    // 객체 밖 필드(엔진 dispatcher — 원본 모드에서 host 초기값을 읽는다, ExternalFieldStorage
+    // XF-D10)인지다 — 문맥의 원본 모드(FieldEncodeContext::RawSource)로 Registry 밖 인스턴스를 읽을
+    // 수 있다. 메타 생성 코드만 true로 두고, 손으로 만든 함수표는 false다(클래스 기본값 레코드가
+    // 없어 전부 저장한다 — Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드', 판정은 base 사슬
+    // 전체 — TypeLease::HasGeneratedFieldCodecs).
     bool generatedFieldCodecs = false;
     // 참조 위치 표(M3, Docs/Design/GarbageCollectionScale.ko.md 3.4절)를 만드는 함수다(선택). 객체
     // 하나를 받아 강한 간선 칸(ObjectRef·ObjectRefArray 멤버)의 위치를 builder에 알린다. 있으면

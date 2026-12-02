@@ -19,6 +19,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
@@ -489,6 +490,27 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
 
     case BodyGeometryKind::TaperedCapsule:
         return MakeTaperedCapsule(element, magnitude, scale.z < 0.0);
+
+    case BodyGeometryKind::Cylinder: {
+        // CY2(CylinderShape 4.5절): 캡슐과 같은 scale 근사 — 반높이 × |Z|, 반경 × max(|X|, |Y|),
+        // 둘 다 KindaSmallNumber 이상. convex radius는 상자와 같은 UE margin(min(2 × 작은 치수 ×
+        // 비율, 상한), 작은 치수 = min(반높이, 반경))이고, 시뮬레이션하지 않는 원소(질의·trigger)는
+        // 0이다(정확한 원기둥 — 4.2절). 축: Rocks +Z → Jolt +Y(A)라 형상 회전이 없다(어댑터 경계
+        // 4절).
+        const double halfHeight = math::Max(math::Abs(element.halfHeight) * magnitude.z, tiny);
+        const double radius =
+            math::Max(math::Abs(element.radius) * math::Max(magnitude.x, magnitude.y), tiny);
+        const double smaller = math::Min(halfHeight, radius);
+        const double margin =
+            CollisionEnabledHasPhysics(element.collisionEnabled)
+                ? math::Min(math::Min(2.0 * smaller * options.collisionMarginFraction,
+                                      options.collisionMarginMax),
+                            smaller)
+                : 0.0;
+        leaf.shape = new JPH::CylinderShape(ToJoltLength(halfHeight), ToJoltLength(radius),
+                                            ToJoltLength(margin));
+        return Result<LeafShape>::Success(leaf);
+    }
 
     case BodyGeometryKind::Convex:
         return MakeConvex(element, scale, options, contributes, cache);

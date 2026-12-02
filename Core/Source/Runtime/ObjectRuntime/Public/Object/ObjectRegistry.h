@@ -1461,6 +1461,7 @@ private:
                            const void* nativeType) noexcept;
     // 값 부분 트리 자리 하나의 위치를 확인하고 게시를 기록한다(리플렉션 B9i3c0 — 교환은
     // PreparedAttach가 한다).
+    void PublishBatchExternal() noexcept;
     void PublishBatchValue(void* location, usize bytes,
                            const detail::StructElementLocation* element) noexcept;
     // 열린 구간과 컨테이너 위치(owner 저장소 안)를 확인한다.

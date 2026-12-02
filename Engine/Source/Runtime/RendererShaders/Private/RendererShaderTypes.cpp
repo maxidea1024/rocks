@@ -159,7 +159,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ForwardOpaquePixelDesc,        &DepthPositionOnlyVertexDesc, &VelocityPositionOnlyVertexDesc,
     &VelocityPositionOnlyPixelDesc, &HzbBuildComputeDesc};
 
-constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeShaderVertexInputType(
+constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVertexInputType(
     StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};
 
 } // namespace

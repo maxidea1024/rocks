@@ -3,6 +3,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -60,6 +61,10 @@ Result<void> SegmentedControl::Initialize(Args&& args) noexcept {
 
     multi_ = args.multiSelect;
     allowEmpty_ = args.allowEmpty;
+    if (args.style) {
+        style_ = *args.style;
+    }
+
     if (args.fontSize > 0) {
         style_.text.font.size = args.fontSize;
     }
@@ -188,6 +193,8 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
             const uint32 user = raw->ActivatingUser();
             const bool modifier =
                 multi_ && app && (app->IsShiftDown(user) || app->IsControlDown(user));
+            // 누른 칸이 키보드 자리가 된다(이어서 ←·→가 그 칸에서 옮긴다).
+            focus_ = index;
             Commit(index, state, modifier);
         }));
     entry.button = button.Value();
@@ -228,12 +235,15 @@ void SegmentedControl::Commit(usize index, CheckState state, bool modifier) noex
     if (modifier) {
         if (checked && !Contains(next.View(), value)) {
             if (!next.TryPushBack(value)) {
+                Log::Warning(LogSegmentedControl, "Segment value {Value} could not be added",
+                             value);
                 SyncChecks();
                 return;
             }
         } else if (!checked) {
             for (usize i = 0; i < next.Size(); ++i) {
                 if (next[i] == value) {
+                    // 범위 안 자리다 — 실패하지 않는다.
                     (void)next.TryRemoveAt(i);
                     break;
                 }
@@ -241,48 +251,91 @@ void SegmentedControl::Commit(usize index, CheckState state, bool modifier) noex
         }
     } else {
         next.Clear();
-        (void)next.TryPushBack(value);
+        if (!next.TryPushBack(value)) {
+            Log::Warning(LogSegmentedControl, "Segment value {Value} could not be selected", value);
+            SyncChecks();
+            return;
+        }
+    }
+
+    // 알림용 사본(빠진 값·들어온 값·최종 집합)을 먼저 만든다 — 콜백이 SetValues로 멤버 배열을
+    // 바꿔도 반복자·Span이 낡지 않는다.
+    Array<uint64> removed(allocator_);
+    Array<uint64> added(allocator_);
+    Array<uint64> latest(allocator_);
+    bool copied = static_cast<bool>(latest.TryAppend(next.View()));
+    for (usize i = 0; copied && i < previous.Size(); ++i) {
+        if (!Contains(next.View(), previous[i])) {
+            copied = static_cast<bool>(removed.TryPushBack(previous[i]));
+        }
+    }
+
+    for (usize i = 0; copied && i < next.Size(); ++i) {
+        if (!Contains(previous.View(), next[i])) {
+            copied = static_cast<bool>(added.TryPushBack(next[i]));
+        }
     }
 
     values_ = Move(next);
     SyncChecks();
-    bool changed = values_.Size() != previous.Size();
-    for (usize i = 0; !changed && i < values_.Size(); ++i) {
-        changed = !Contains(previous.View(), values_[i]);
+    if (!copied) {
+        Log::Warning(LogSegmentedControl, "The segment change could not be reported");
+        return;
     }
 
-    if (!changed) {
+    if (removed.IsEmpty() && added.IsEmpty()) {
         return;
     }
 
     // 실제로 바뀐 값만 정확한 상태로 알린다(빠진 값 Unchecked, 들어온 값 Checked).
-    for (uint64 old : previous) {
-        if (!Contains(values_.View(), old)) {
-            onValueChecked_.ExecuteIfBound(old, CheckState::Unchecked);
-        }
+    for (uint64 old : removed) {
+        onValueChecked_.ExecuteIfBound(old, CheckState::Unchecked);
     }
 
-    for (uint64 now : values_) {
-        if (!Contains(previous.View(), now)) {
-            onValueChecked_.ExecuteIfBound(now, CheckState::Checked);
-        }
+    for (uint64 now : added) {
+        onValueChecked_.ExecuteIfBound(now, CheckState::Checked);
     }
 
     if (!modifier) {
         onValueChanged_.ExecuteIfBound(value);
     }
 
-    onValuesChanged_.ExecuteIfBound(values_.View());
+    onValuesChanged_.ExecuteIfBound(latest.View());
 }
 
 void SegmentedControl::SyncChecks() noexcept {
     for (Entry& entry : entries_) {
         const CheckState state =
             Contains(values_.View(), entry.value) ? CheckState::Checked : CheckState::Unchecked;
-        if (entry.button->GetState() != state) {
-            (void)entry.button->SetState(state);
+        if (entry.button->GetState() == state) {
+            continue;
+        }
+
+        if (auto set = entry.button->SetState(state); !set) {
+            Log::Warning(LogSegmentedControl, "Segment {Value} could not show its state: {Error}",
+                         entry.value, ErrorCodeName(set.Error()));
         }
     }
+
+    InvalidatePaint();
+}
+
+void SegmentedControl::SyncFocus() noexcept {
+    // 키보드 자리는 첫 고른 칸이고, 없으면 첫 보이는 칸이다.
+    const usize chosen = values_.IsEmpty() ? IndexNone : IndexOf(values_[0]);
+    if (chosen != IndexNone) {
+        focus_ = chosen;
+        return;
+    }
+
+    for (usize i = 0; i < entries_.Size(); ++i) {
+        if (entries_[i].visible) {
+            focus_ = i;
+            return;
+        }
+    }
+
+    focus_ = 0;
 }
 
 Optional<uint64> SegmentedControl::Value() const noexcept {
@@ -318,6 +371,7 @@ Result<void> SegmentedControl::SetValues(Span<const uint64> values) noexcept {
 
     values_ = Move(next);
     SyncChecks();
+    SyncFocus();
     return Result<void>::Success();
 }
 
@@ -408,6 +462,7 @@ KeyReply SegmentedControl::OnKeyEvent(const KeyEvent& key) noexcept {
         }
 
         focus_ = index;
+        InvalidatePaint();
         if (!multi_) {
             Commit(index, CheckState::Checked, false);
         }
@@ -425,6 +480,29 @@ KeyReply SegmentedControl::OnKeyEvent(const KeyEvent& key) noexcept {
     }
 
     return Element::OnKeyEvent(key);
+}
+
+Result<void> SegmentedControl::OnPaint(PaintList& list, int32 layer) const noexcept {
+    // 여럿 고름의 키보드 자리 칸에 초점 외곽선을 그린다(Space가 토글할 칸 — 칸은 초점을 받지
+    // 않으므로 컨트롤이 대신 그린다). 하나 고름은 고른 칸이 자리라 컨트롤 외곽선으로 충분하다.
+    if (!multi_ || !IsFocusOutlineVisible() || focus_ >= entries_.Size()) {
+        return Result<void>::Success();
+    }
+
+    const Element& segment = *entries_[focus_].button;
+    const StyleBrush* outline = FocusOutlineBrush();
+    if (!outline || segment.GetVisibility() == Visibility::Collapsed) {
+        return Result<void>::Success();
+    }
+
+    return list.TryAddBrush(segment.GetGeometry(),
+                            outline->Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor(1, 1, 1, 1), layer + 1);
+}
+
+StringView SegmentedControl::DefaultAccessibleText() const noexcept {
+    // 키보드 자리 칸의 툴팁(없으면 비움)을 이름으로 알린다(칸은 초점을 받지 않는다).
+    return focus_ < entries_.Size() ? entries_[focus_].toolTip.View() : StringView{};
 }
 
 AccessibleRole SegmentedControl::GetAccessibleRole() const noexcept {

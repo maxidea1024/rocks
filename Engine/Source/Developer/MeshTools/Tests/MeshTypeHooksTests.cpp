@@ -172,6 +172,73 @@ TEST(MeshTypeHooks_StaticMeshTag) {
     CHECK(SameInputs(sink, expected));
 }
 
+// PhysicsModule 7.1.30절 PH6e5a: StaticMesh는 다른 패키지의 complex 충돌 메시를 Build 의존 하나로
+// 선언한다. 비었거나 자기 자신·같은 패키지의 다른 메시이거나 complex 삼각형을 쓰지 않는 메시면
+// 없다.
+TEST(MeshTypeHooks_StaticMeshComplexCollisionDependency) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle mesh = scene.Make<StaticMesh>(2);
+    const ObjectHandle other = scene.Make<StaticMesh>(3);
+    REQUIRE(!mesh.IsNull() && !other.IsNull());
+    auto collect = [&](usize& count, AssetId& first) noexcept {
+        AssetDependencySink sink(scene.allocator);
+        const bool collected =
+            scene.table
+                .CollectBuildDependencies(*scene.registry, scene.Access(), mesh,
+                                          TypeIdOf<StaticMesh>(), MeshId(2), sink)
+                .IsOk();
+        count = sink.Dependencies().Size();
+        first = count != 0 ? sink.Dependencies()[0].asset : AssetId{};
+        return collected;
+    };
+    usize count = 0;
+    AssetId first{};
+    REQUIRE(collect(count, first));
+    CHECK(count == 0);
+    auto setComplex = [&](ObjectHandle target) noexcept {
+        auto borrowed = scene.registry->ResolveForWrite<StaticMesh>(scene.Access(), mesh);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value &&
+               scene.registry
+                   ->SetReference(scene.Access(), mesh, value.Value()->complexCollisionMesh, target)
+                   .IsOk();
+    };
+    REQUIRE(setComplex(other));
+    REQUIRE(collect(count, first));
+    CHECK(count == 1 && first == MeshId(3));
+    REQUIRE(setComplex(mesh));
+    REQUIRE(collect(count, first));
+    CHECK(count == 0);
+
+    // 같은 패키지의 다른 메시(대표 메시의 하위 객체)는 의존이 아니다(쿠킹이 이 패키지 bulk로
+    // 읽는다).
+    auto sibling = scene.registry->NewObject<StaticMesh>(scene.Access(), TypeIdOf<StaticMesh>(),
+                                                         mesh, "Collision");
+    REQUIRE(sibling);
+    REQUIRE(setComplex(sibling.Value().Handle()));
+    REQUIRE(collect(count, first));
+    CHECK(count == 0);
+
+    // complex 삼각형을 쓰지 않는 메시(SimpleAsComplex + 상자)는 다른 패키지 대상도 의존이 아니다.
+    REQUIRE(setComplex(other));
+    {
+        auto borrowed = scene.registry->ResolveForWrite<StaticMesh>(scene.Access(), mesh);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        value.Value()->complexity = CollisionComplexity::SimpleAsComplex;
+        REQUIRE(value.Value()->simpleCollision.boxes.TryPushBack(CollisionBox{}));
+    }
+
+    REQUIRE(collect(count, first));
+    CHECK(count == 0);
+}
+
 TEST(MeshTypeHooks_SkeletalMeshTags) {
     HookScene scene;
     REQUIRE(scene.ready);

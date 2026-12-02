@@ -786,13 +786,6 @@ void BrowserView::UpdateFooter() noexcept {
     }
 }
 
-void BrowserView::ToggleFolderExpansion(uint64 key) noexcept {
-    if (auto set = folders_->SetExpanded(key, !folders_->IsExpanded(key)); !set) {
-        Log::Warning(LogBrowser, "Folder {Key} could not be expanded: {Error}", key,
-                     ErrorCodeName(set.Error()));
-    }
-}
-
 bool BrowserView::ValidateName(uint64 key, StringView text, Text& error) noexcept {
     StringBuilder<> scratch(allocator_);
     const StringView message = model_.ValidateName(static_cast<uint32>(key), text, scratch);

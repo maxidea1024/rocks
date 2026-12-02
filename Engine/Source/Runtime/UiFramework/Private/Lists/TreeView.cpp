@@ -141,13 +141,24 @@ Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
             return Result<void>::Failure(ErrorCode::AlreadyExists);
         }
 
-        auto stored = ordered.TryPushBack({key, depth});
+        // 펼침 화살표용 정보다(31.6절): 자식 있음·펼침·마지막 자식·깊이별 선 bit(그 깊이의 커서에
+        // 뒤 형제가 남았으면 선이 이어진다).
+        const uint32 children = source_.ChildCount(key);
+        const bool open = children != 0 && (expandAll || expanded_.Contains(key));
+        uint64 wires = 0;
+        for (usize level = 0; level < stack.Size() && level < MaxTableWireDepth; ++level) {
+            if (stack[level].next < stack[level].count) {
+                wires |= uint64{1} << level;
+            }
+        }
+
+        const bool last = stack[stack.Size() - 1].next == stack[stack.Size() - 1].count;
+        auto stored = ordered.TryPushBack({key, depth, children != 0, open, last, wires});
         if (!stored) {
             return stored;
         }
 
         if (expandAll || expanded_.Contains(key)) {
-            const auto children = source_.ChildCount(key);
             if (children) {
                 if (expandAll) {
                     auto marked = allExpanded.Add(key);

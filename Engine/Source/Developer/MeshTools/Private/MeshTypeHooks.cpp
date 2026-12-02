@@ -1,14 +1,17 @@
 #include <MeshTools/MeshTypeHooks.h>
 
+#include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <Object/ObjectRegistry.h>
 
 // 메시 에셋 정점 입력 태그 hook이다(Docs/Design/MeshAnimationAssets 5.6절 MA8, MaterialSystem
-// 12.8절 MS3g).
+// 12.8절 MS3g). StaticMesh는 complex 충돌 메시 Build 의존도 선언한다(PhysicsModule 7.1.30절
+// PH6e5a).
 namespace rocks {
 namespace {
 
@@ -98,6 +101,60 @@ Result<void> SkeletalMeshTags(const AssetTypeHookContext& context, AssetTagSink&
                          : Result<void>::Success();
 }
 
+// complex 충돌 메시(EditorOnly 참조)의 패키지를 Build 의존으로 선언한다(쿠킹이 그 메시 충돌 LOD를
+// 굽는다 — UE GetPhysicsTriMeshDataCheckComplex). 비었거나 같은 패키지(자기 참조 포함 — 쿠킹은 이
+// 패키지 bulk로 읽는다)거나 complex 삼각형을 쓰지 않는 메시면 없다. 같은 패키지는 바깥 끝 객체로
+// 판정한다(복제 사본의 context.asset은 사본 id다).
+Result<void> StaticMeshBuildDependencies(const AssetTypeHookContext& context,
+                                         AssetDependencySink& sink) noexcept {
+    if (auto base = context.CallBaseBuildDependencies(sink); !base) {
+        return base;
+    }
+
+    ObjectHandle complex;
+    {
+        auto borrowed = context.registry.Resolve<StaticMesh>(context.access, context.object);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        // complex 삼각형을 쓰지 않는 메시(SimpleAsComplex에 단순 형상)는 쿠킹이 대상을 읽지 않는다.
+        const StaticMesh& mesh = *value.Value();
+        if (!StaticMeshUsesComplexTriangles(mesh.complexity, mesh.simpleCollision)) {
+            return Result<void>::Success();
+        }
+
+        complex = mesh.complexCollisionMesh.Handle();
+    }
+
+    if (complex.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto self = context.registry.GetOutermost(context.access, context.object);
+    auto target = context.registry.GetOutermost(context.access, complex);
+    if (!self || !target) {
+        return Result<void>::Failure(!self ? self.Error() : target.Error());
+    }
+
+    if (self.Value() == target.Value()) {
+        return Result<void>::Success();
+    }
+
+    auto id = OutermostPackageId(context.registry, context.access, complex);
+    if (!id) {
+        return Result<void>::Failure(id.Error());
+    }
+
+    return id.Value() == context.asset || id.Value().IsNull() ? Result<void>::Success()
+                                                              : sink.Add(id.Value());
+}
+
 } // namespace
 
 Result<void> RegisterMeshTypeHooks(void* state, AssetTypeHookTable& table,
@@ -109,6 +166,7 @@ Result<void> RegisterMeshTypeHooks(void* state, AssetTypeHookTable& table,
 
     AssetTypeHooks staticHooks;
     staticHooks.tags = &StaticMeshTags;
+    staticHooks.buildDependencies = &StaticMeshBuildDependencies;
     auto first = table.Register(TypeIdOf<StaticMesh>(), staticHooks);
     if (!first) {
         return Result<void>::Failure(first.Error());

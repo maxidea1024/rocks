@@ -859,6 +859,9 @@ CollisionShapeKind QueryKindOf(BodyGeometryKind kind) noexcept {
     case BodyGeometryKind::Convex:
     case BodyGeometryKind::TriangleMesh:
         return CollisionShapeKind::Box;
+    // 원기둥은 원기둥 질의 규칙이다(normal 그대로 — CY2).
+    case BodyGeometryKind::Cylinder:
+        return CollisionShapeKind::Cylinder;
     case BodyGeometryKind::None:
         break;
     }

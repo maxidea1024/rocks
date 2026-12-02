@@ -1,8 +1,8 @@
 # Rocks Cylinder 형상 설계
 
-기준일: 2026-11-25, 개정 5.
+기준일: 2026-12-02, 개정 6.
 
-이 문서는 기본 형상에 cylinder(원기둥)를 더하는 설계다. Core 수학의 형상·판정(CY1)과 물리 어댑터의 충돌·질의 형상(CY2) 두 층을 정한다. 문서 전체가 설계이며 구현된 항목은 없다.
+이 문서는 기본 형상에 cylinder(원기둥)를 더하는 설계다. Core 수학의 형상·판정(CY1)과 물리 어댑터의 충돌·질의 형상(CY2) 두 층을 정한다. CY1(Core)과 CY2(물리 — 4.5절)를 구현했다.
 
 - 사용자 결정(2026-11-19): cylinder를 넣는다. UE 5.8.4는 엔진 쪽 기본 충돌·질의 형상에 cylinder가 없으므로(2절), Rocks가 UE보다 형상을 하나 더 갖는다.
 - 관련 문서: [수학 구현](../Implementation/Math.ko.md) 2.1절(기본 도형과 판정 계약), [Core 상세 명세](CoreDetailedSpec.ko.md) G04·G05·G06, [물리 어댑터 경계](PhysicsJoltAdapter.ko.md) 2·4·5·8절, [전체 구현 계획](EngineImplementationPlan.ko.md) 16절.
@@ -141,7 +141,7 @@ struct Cylinder {
 
 ## 4. 물리 어댑터(CY2)
 
-물리는 아직 구현되지 않았으므로 이 절은 계약이다. 구현은 물리 어댑터 단계에서 한다.
+4.1–4.4절은 계약이고 구현 세부는 4.5절이다(4.5절이 4.1절 scale 항목과 4.2절 body convex radius를 바꾼다).
 
 ### 4.1 형상 사상
 
@@ -172,13 +172,26 @@ struct Cylinder {
 | J18 | 반높이·반경과 convex radius의 관계(잘림인지 거부인지), 0 근처 동작, 얇은 cylinder 접촉 품질(v5.3.0 이후), convex radius 0 sensor의 침투 깊이 안정성 |
 | J19 | 질량·관성 계산식과 단위 변환, 부력(`GetSubmergedVolume`) 근사, 캐릭터(`CharacterVirtual`) 형상으로 쓸 수 있는지 |
 
+### 4.5 CY2 구현 세부(2026-12-02, 개정 6)
+
+4.1–4.3절 계약을 Rocks 물리 모듈 구조에 맞춰 정한다(PhysicsModule 7.1.21절 원소 규칙).
+
+- 원소: `BodyGeometryKind::Cylinder`, `BodyShapeElement::Cylinder(radius, halfHeight)` — `radius`, `halfHeight`(끝면 중심 사이 거리의 절반 — 캡슐과 달리 반구가 없다), 원소 `center`·`rotation`, 축은 원소 +Z.
+- scale(4.1절 개정): Jolt XZ 균일 조건을 거부로 다루지 않고 캡슐과 같은 규칙으로 크기에 굽는다 — 반높이 × |Sz|, 반경 × max(|Sx|, |Sy|), 둘 다 KindaSmallNumber 이상(UE 캡슐 `GetFinalScaled`와 같은 근사 — 비균일 XY는 큰 쪽). 굽은 크기라 Jolt `ScaledShape`가 필요 없고, 거울 scale은 다른 단순 형상처럼 원소 회전(`ScaledElementRotation`)이 맡는다.
+- convex radius(4.2절 개정): 시뮬레이션하는 body 원소는 상자와 같은 UE margin이다 — min(2 × 작은 치수 × `collisionMarginFraction`, `collisionMarginMax`, 작은 치수), 작은 치수 = min(반높이, 반경)(얇은 원기둥이 캡슐처럼 둥글어지지 않게 — Jolt 기본 5 cm 대신). 시뮬레이션하지 않는 원소(질의·trigger — 원소 충돌 켬에 Physics 없음)와 질의 형상은 0이다(정확한 원기둥). 컴포넌트 자기 sweep·overlap은 body 잎을 쓰므로 margin이 있는 모서리다(상자 margin과 같다).
+- 질의 형상(`CollisionShapeKind::Cylinder` — 반경·반높이): `WithJoltQueryShape`가 Jolt `CylinderShape`(convex radius 0, 반경·반높이 KindaSmallNumber 이상)로 sweep·overlap에 쓴다(CY2 전 `Unsupported`를 없앤다).
+- 안정성 경고(4.3절): Dynamic body가 시뮬레이션하는 cylinder 원소(부분 충돌 켬 ∩ 원소 충돌 켬에 Physics)를 가지면 body를 만들 때와 Dynamic으로 바꿀 때 Warning 하나(크기 변경·weld·형상 교체는 다시 알리지 않는다 — 바퀴처럼 허용된 용도에 로그가 넘치지 않게, 질의·trigger·정적·Kinematic은 경고 없음). 캡슐·convex로 대신하라는 뜻이다.
+- 메시 단순 충돌: `CollisionCylinder`(center, rotation, radius, length — length는 끝면 사이 전체 길이)를 원소로 바꾼다(halfHeight = length / 2, UE CreateGeometry 순서의 테이퍼드 캡슐 뒤·convex 앞). 미룬 실린더(`deferredCylinders`) Warning을 없앤다.
+- 질량: Jolt `CylinderShape` 부피(π r² · 2h — convex radius 무관)에 재질 밀도(J19).
+- 4.1절의 "작은 cylinder 경고"는 에셋 도구(Studio) 몫으로 둔다(실행 중 경고 아님).
+
 ## 5. 단계
 
 | 단계 | 내용 | 시점 | 완료 기준 |
 |---|---|---|---|
 | CY0 | 이 문서 | 지금 | 교차검증 반영(개정 2) |
 | CY1 | Core `Cylinder<T>`와 3.2절 판정, Capsule 보강, 시험, `Intersection.h` 기능별 분리 — **구현**(2026-11-19) | 지금(별도 브랜치 `feature/cylinder-shape`) | 시험 통과, Foundation·format·policy, 수학 구현 2.1절·Core 상세 명세 G04·G05·G06 갱신 |
-| CY2 | 물리 어댑터 cylinder 충돌·질의 형상 | 물리 어댑터 구현 단계 | J16–J19 확인(완료, 2026-11-25), 어댑터 시험 |
+| CY2 | 물리 어댑터 cylinder 충돌·질의 형상 — 구현 세부 4.5절 | 물리 어댑터 구현 단계 | J16–J19 확인(완료, 2026-11-25), 어댑터 시험 |
 
 ## 6. 결정 사항
 
@@ -202,3 +215,4 @@ struct Cylinder {
 - 개정 3(2026-11-19): CY1 구현을 반영했다. `TryBounds`(Result 반환)와 크기 조정·비정규 보정을 포함한 반폭 오차 예산, 끝면 중심 거리 기반 support, 원판 거부가 실제로는 `start == end`와 overflow뿐이라는 점, 판정 사이 일관성 시험, 정확 산술 독립 검증 결과, `Intersection.h` 파일 배치(8절)를 적었다.
 - 개정 4(2026-11-19): CY1 리뷰 반영 결과로 판정 사이 일관성 계약, radius 0 포함 식, 최근접점 안쪽 보정, 언더플로 진입, 접선 법선 근사, 공용 시험 도구 위치를 3.6절에 적었다.
 - 개정 5(2026-11-25): 물리 어댑터 경계 개정 3의 Jolt v5.7.0 확인 결과(J2·J6·J8·J12·J16–J19)를 4절에 반영했다. 형상 회전 불필요, 거울 scale 그대로, convex radius 잘림, ray가 convex radius를 무시하는 점.
+- 개정 6(2026-12-02): CY2 구현 세부(4.5절) — scale은 캡슐처럼 굽고(비균일 XY 거부 대신), body convex radius는 Jolt 기본값을 잘라, 질의는 0, Dynamic body 경고, 메시 `CollisionCylinder` 원소.
