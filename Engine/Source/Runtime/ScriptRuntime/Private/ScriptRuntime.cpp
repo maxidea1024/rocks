@@ -7,7 +7,7 @@ namespace rocks {
 
 ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                              const ObjectAccessContext& access) noexcept
-    : allocator_(&allocator), host_(registry, access), modules_(allocator),
+    : allocator_(&allocator), host_(allocator, registry, access), modules_(allocator),
       session_(allocator, &host_) {
 }
 
@@ -30,19 +30,25 @@ Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::Byt
         return Out::Failure(linked.Error());
     }
 
+    // 실패하면 이 모듈이 더한 host 묶음을 되돌린다.
+    const usize bindings = host_.BindingCount();
+    const auto fail = [&](ErrorCode error) noexcept {
+        host_.TruncateBindings(bindings);
+        return Out::Failure(error);
+    };
     if (auto bound = sparks::LinkModule(module, &host_, *linked.Value(), reason); !bound) {
-        return Out::Failure(bound.Error());
+        return fail(bound.Error());
     }
 
     if (auto reserved = modules_.TryReserve(modules_.Size() + 1); !reserved) {
-        return Out::Failure(reserved.Error());
+        return fail(reserved.Error());
     }
 
     // 새 모듈의 다른 모듈 참조만 새 모듈과 지금까지의 모듈 안에서 푼다(앞선 모듈은 바꾸지 않는다 —
     // 실패한 새 모듈을 놓아도 그것을 가리키는 import가 남지 않는다).
     Array<const sparks::VmLinkedModule*> targets(*allocator_);
     if (auto reserved = targets.TryReserve(modules_.Size()); !reserved) {
-        return Out::Failure(reserved.Error());
+        return fail(reserved.Error());
     }
 
     for (const UniquePtr<sparks::VmLinkedModule>& existing : modules_) {
@@ -51,11 +57,11 @@ Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::Byt
 
     sparks::VmLinkedModule* const fresh[] = {linked.Value().Get()};
     if (auto resolved = sparks::LinkImports(fresh, targets.View(), reason); !resolved) {
-        return Out::Failure(resolved.Error());
+        return fail(resolved.Error());
     }
 
     if (auto added = session_.AddModule(*linked.Value()); !added) {
-        return Out::Failure(added.Error());
+        return fail(added.Error());
     }
 
     const sparks::VmLinkedModule* result = linked.Value().Get();

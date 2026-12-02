@@ -321,7 +321,10 @@ uint32 BytecodeEncoder::SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 ty
 
     BytecodeStableId id;
     BytecodeStableId owner;
-    EngineIds(symbol, id, owner);
+    if (BytecodeRefCarriesStableId(kind)) {
+        EngineIds(symbol, id, owner);
+    }
+
     return AddRef(kind, AddString(name.View()), detail, arguments, id, owner);
 }
 
@@ -333,25 +336,30 @@ void BytecodeEncoder::EngineIds(uint32 symbol, BytecodeStableId& id,
         return;
     }
 
+    // 종류를 먼저 본다(엔진 심볼만 index가 schema 번호다). 주인 TypeId는 주인 타입 심볼의
+    // schema에서 읽는다(멤버와 주인은 같은 schema지만 각자의 index로 읽는다 — EI2c1 리뷰).
     const Symbol& entry = c_.symbols_[symbol];
-    if (entry.index >= c_.schemas_.Size()) {
-        return;
-    }
+    const auto typeId = [&](const Symbol& type) noexcept {
+        if (type.kind != SymbolKind::EngineType || type.index >= c_.schemas_.Size()) {
+            return BytecodeStableId{};
+        }
 
-    const BindingSchema& schema = c_.schemas_[entry.index].schema;
+        const BindingSchema& schema = c_.schemas_[type.index].schema;
+        return detail::ParseStableIdHex(schema.Text(schema.Types()[type.item].id));
+    };
     switch (entry.kind) {
     case SymbolKind::EngineType:
-        id = detail::ParseStableIdHex(schema.Text(schema.Types()[entry.item].id));
+        id = typeId(entry);
         return;
     case SymbolKind::EngineField:
     case SymbolKind::EngineFunction:
     case SymbolKind::EngineEvent: {
-        if (entry.owner >= c_.symbols_.Size()) {
+        if (entry.owner >= c_.symbols_.Size() || entry.index >= c_.schemas_.Size()) {
             return;
         }
 
-        const Symbol& type = c_.symbols_[entry.owner];
-        owner = detail::ParseStableIdHex(schema.Text(schema.Types()[type.item].id));
+        owner = typeId(c_.symbols_[entry.owner]);
+        const BindingSchema& schema = c_.schemas_[entry.index].schema;
         const SchemaText text =
             entry.kind == SymbolKind::EngineField      ? schema.Fields()[entry.item].id
             : entry.kind == SymbolKind::EngineFunction ? schema.Functions()[entry.item].id
