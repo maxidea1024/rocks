@@ -808,6 +808,13 @@ public:
         return handle.registry != 0 && handle.registry == domain_;
     }
 
+    // 이 Registry가 낸 handle의 registry 칸 값이다(0이 아니다 — 다른 Registry와 겹치지 않는다).
+    // 다른 표현(Sparks VM의 u64 Ref — Docs/Design/ScriptRuntime.ko.md SR-D2)에서 handle을 되살릴 때
+    // 쓴다. 잠금·스레드 검사 없이 부를 수 있다.
+    uint64 HandleDomain() const noexcept {
+        return domain_;
+    }
+
     Result<BackendLease> AcquireBackendLease(const ObjectAccessContext&, ObjectHandle) noexcept;
     // 읽기용 불변 metadata/code lease를 복제한다. 객체 수명이나 접근권은 따로 보존해야 한다.
     // cutoff·논리 파괴 뒤에는 새 조회를 거부하며 호출자의 context/owner thread를 검사한다.

@@ -70,6 +70,9 @@ public:
                 Quoted(module_.String(ref.arguments));
             }
 
+            AppendStableId(ref.id);
+            AppendStableId(ref.owner, " owner ");
+
             out_.Append("\n");
         }
 
@@ -136,6 +139,7 @@ public:
                 out_.Append((field.attributes & BytecodeFieldSave) != 0 ? " save" : "");
                 out_.Append((field.attributes & BytecodeFieldNet) != 0 ? " net" : "");
                 out_.Append((field.attributes & BytecodeFieldLet) != 0 ? " let" : "");
+                out_.Append((field.attributes & BytecodeFieldSubobject) != 0 ? " subobject" : "");
                 AppendStableId(field.id);
 
                 out_.Append("\n");
@@ -190,7 +194,7 @@ public:
 
 private:
     // 0이 아닌 안정 ID를 ` id <32자리 hex>`로 쓴다(형식 8 — manifest `id`와 같은 글자).
-    void AppendStableId(const BytecodeStableId& id) noexcept {
+    void AppendStableId(const BytecodeStableId& id, const char* label = " id ") noexcept {
         if (id.IsZero()) {
             return;
         }
@@ -202,7 +206,7 @@ private:
             text[16 + index] = Digits[(id.low >> (60 - index * 4)) & 0xf];
         }
 
-        out_.Append(" id ");
+        out_.Append(label);
         out_.Append(StringView(text, sizeof(text)));
     }
 

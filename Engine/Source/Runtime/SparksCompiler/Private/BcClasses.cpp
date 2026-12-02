@@ -274,7 +274,11 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                     (checker_.HasAttribute(module_, member, "save") ? BytecodeFieldSave : 0u) |
                     (checker_.HasAttribute(module_, member, "net") ? BytecodeFieldNet : 0u) |
                     ((c_.symbols_[memberSymbol].flags & SymbolFlags::Let) != 0 ? BytecodeFieldLet
-                                                                               : 0u);
+                                                                               : 0u) |
+                    (memberSymbol < c_.subobjectSymbols_.Size() &&
+                             c_.subobjectSymbols_[memberSymbol] != 0
+                         ? BytecodeFieldSubobject
+                         : 0u);
                 stored.slots[bank] = static_cast<uint16>(stored.slots[bank] + layout.slots);
                 if (!out_.classFields.TryPushBack(field)) {
                     Fail(ErrorCode::OutOfMemory);
