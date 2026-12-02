@@ -264,6 +264,12 @@ ROCKS_OBJECTRUNTIME_API Result<void> ValidateWeakTarget(ObjectRegistry& registry
                                                         ObjectHandle target,
                                                         const void* staticNative) noexcept;
 
+// staged 쓰기의 weak 대상 검사다(ValidateWeakTarget과 같되 그 트랜잭션의 공개 전 객체도 받는다 —
+// ConstructionContext::AcquireType, 생성 staged 쓰기 WriteGeneratedStagedField와 같은 규칙).
+ROCKS_OBJECTRUNTIME_API Result<void> ValidateStagedWeakTarget(ConstructionContext& construction,
+                                                              ObjectHandle target,
+                                                              const void* staticNative) noexcept;
+
 // ClassRef 값(ValueKind::ClassReference — 리플렉션 B9d2)의 쓰기 검사다(Docs/Design/
 // ReflectionExtensions.ko.md 5.2절 표의 "쓰기"). value가 0(null)이면 성공이고, 아니면
 // registry.AcquireRegisteredType(access, value)로 연 클래스가 base(스키마의 Base 클래스 ID — 0이면
@@ -731,6 +737,12 @@ struct RuntimeParameterOps {
     Result<void> (*write)(ObjectRegistry& registry, const ObjectAccessContext& access, void* slot,
                           const FieldValue& value, Allocator& valueAllocator) noexcept = nullptr;
     Result<void> (*read)(const void* slot, FieldValue& value) noexcept = nullptr;
+    // staged 객체에 쓸 값의 변환이다(객체 밖 필드의 staged 쓰기 — Docs/Design/
+    // ExternalFieldStorage.ko.md XF3a). weak 참조 칸만 둔다(그 트랜잭션의 공개 전 대상도 받는다 —
+    // ValidateStagedWeakTarget). 비어 있으면 write를 그 트랜잭션 Registry로 부른다.
+    Result<void> (*writeStaged)(ConstructionContext& construction, void* slot,
+                                const FieldValue& value,
+                                Allocator& valueAllocator) noexcept = nullptr;
 };
 
 namespace detail {
@@ -768,6 +780,8 @@ struct PreparedExternalStore {
 // encodeValue·decodeValue: 상자 값의 wire codec이다(encode는 wire tag를 돌려준다).
 // load: target의 값을 box(slot->value로 만든 기본 값)에 넣는다. 실패하면 box는 정해지지 않는다.
 // prepareStore: box 값을 host 표현으로 바꿀 준비를 prepared에 한다(할당·검사 — 실패할 수 있다).
+//   상자는 dispatcher가 소멸하므로 host는 상자 안 버퍼를 보관하지 않고 복사한다. 실패한 준비는
+//   prepared에 거둘 것을 남기지 않는다(discardStore를 부르지 않는다).
 // commitStore: 준비한 값을 넣는다(교환 — 실패하지 않는다). discardStore: 넣지 않은 준비를 버린다.
 //   성공한 prepareStore 하나에는 commitStore 또는 discardStore가 정확히 한 번 불리고, 둘 다
 //   prepared가 가리키는 host 할당을 거둔다(상한을 넘는 준비).

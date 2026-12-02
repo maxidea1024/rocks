@@ -305,6 +305,35 @@ Result<void> WriteParameter(ObjectRegistry& registry, const ObjectAccessContext&
     }
 }
 
+// weak 참조 칸 T에 staged 객체용 값을 쓴다(RuntimeParameterOps::writeStaged — 대상이 그
+// 트랜잭션의 공개 전 객체여도 된다, ValidateStagedWeakTarget).
+template <class T>
+Result<void> WriteParameterStaged(ConstructionContext& construction, void* slot,
+                                  const FieldValue& value, Allocator&) noexcept {
+    if (value.kind != ValueKind::ObjectReference && value.kind != ValueKind::WeakObjectReference) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if constexpr (IsSameV<T, ObjectHandle>) {
+        if (auto valid = ValidateStagedWeakTarget(construction, value.reference, nullptr); !valid) {
+            return valid;
+        }
+
+        *static_cast<T*>(slot) = value.reference;
+    } else {
+        if (auto valid =
+                ValidateStagedWeakTarget(construction, value.reference,
+                                         NativeTypeKey<typename WeakReferenceField<T>::Target>());
+            !valid) {
+            return valid;
+        }
+
+        *static_cast<T*>(slot) = T(value.reference);
+    }
+
+    return Result<void>::Success();
+}
+
 // 매개변수·반환 칸 형식 T를 FieldValue로 읽는다(RuntimeParameterOps::read). ObjectHandle은
 // ObjectReference 값이다.
 template <class T>
@@ -375,6 +404,10 @@ RuntimeParameterOps ParameterOpsOf() noexcept {
     if constexpr (!IsAggregateParameter<T>()) {
         ops.write = &WriteParameter<T>;
         ops.read = &ReadParameter<T>;
+    }
+
+    if constexpr (IsSameV<T, ObjectHandle> || WeakReferenceField<T>::Supported) {
+        ops.writeStaged = &WriteParameterStaged<T>;
     }
 
     return ops;

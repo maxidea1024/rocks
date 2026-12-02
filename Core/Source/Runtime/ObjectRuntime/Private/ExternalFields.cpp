@@ -1,8 +1,79 @@
 #include "ExternalFields.h"
 
+#include <Object/ConstructionContext.h>
+#include <Object/FieldCodec.h>
+#include <Object/FieldEncodeContext.h>
+#include <Object/ObjectRegistry.h>
+
 // 객체 밖 필드의 등록 검증과 값 단위 dispatcher다(Docs/Design/ExternalFieldStorage.ko.md XF-D4·
-// XF-D5). dispatcher 본체(host load·store 상자 흐름)는 XF3이 채운다 — 그 전에는 Unsupported다.
+// XF-D5·XF-D7·XF-D13). dispatcher는 필드 형식 상자를 만들어 host load·store로 주고받는다(XF3a).
 namespace rocks::detail {
+
+namespace {
+
+// 상자 내장 저장소 크기다(넘는 형식은 allocator로 할당한다).
+constexpr usize ExternalBoxInlineBytes = 64;
+constexpr usize ExternalBoxInlineAlignment = 16;
+
+// 필드 형식 값 하나의 임시 상자다(slot->value로 만들고 소멸한다).
+class ExternalBox {
+public:
+    ExternalBox(const RuntimeValueOps& ops, Allocator& allocator) noexcept
+        : ops_(ops), allocator_(allocator) {
+    }
+
+    ExternalBox(const ExternalBox&) = delete;
+    ExternalBox& operator=(const ExternalBox&) = delete;
+
+    ~ExternalBox() {
+        if (value_ == nullptr) {
+            return;
+        }
+
+        ops_.destroy(value_);
+        if (heap_) {
+            static_cast<void>(allocator_.Deallocate(value_));
+        }
+    }
+
+    Result<void*> Make() noexcept {
+        if (ops_.size <= ExternalBoxInlineBytes && ops_.alignment <= ExternalBoxInlineAlignment) {
+            value_ = inline_;
+        } else {
+            auto memory = allocator_.Allocate(ops_.size, ops_.alignment);
+            if (!memory) {
+                return Result<void*>::Failure(memory.Error());
+            }
+
+            value_ = memory.Value();
+            heap_ = true;
+        }
+
+        ops_.construct(value_, allocator_);
+        return Result<void*>::Success(value_);
+    }
+
+private:
+    const RuntimeValueOps& ops_;
+    Allocator& allocator_;
+    alignas(ExternalBoxInlineAlignment) uint8 inline_[ExternalBoxInlineBytes] = {};
+    void* value_ = nullptr;
+    bool heap_ = false;
+};
+
+// 상자 값을 준비·확정 두 단계로 넣는다(XF-D13 — 단일 쓰기는 두 단계를 바로 잇는다).
+Result<void> StoreBox(const RuntimeExternalFieldOps& external, const ExternalFieldTarget& target,
+                      void* box) noexcept {
+    PreparedExternalStore prepared;
+    if (auto ready = external.prepareStore(external, target, box, prepared); !ready) {
+        return ready;
+    }
+
+    external.commitStore(external, prepared);
+    return Result<void>::Success();
+}
+
+} // namespace
 
 bool IsValidExternalField(const FieldSchema& field, const RuntimeFieldOps& ops) noexcept {
     const RuntimeExternalFieldOps* external = ops.external;
@@ -48,34 +119,232 @@ void BindExternalDispatch(RuntimeFieldOps& ops) noexcept {
     ops.decode = &ExternalDecode;
 }
 
-Result<void> ExternalRead(const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&,
-                          ObjectHandle, FieldValue&) noexcept {
-    return Result<void>::Failure(ErrorCode::Unsupported);
+Result<void> ExternalRead(const RuntimeFieldOps& self, ObjectRegistry& registry,
+                          const ObjectAccessContext& access, ObjectHandle handle,
+                          FieldValue& out) noexcept {
+    const RuntimeExternalFieldOps& external = *self.external;
+    // 읽기 Borrow와 encode 고정 아래에서 host가 상자를 채운다(생성 read와 같은 규칙 — 소유
+    // 스레드·문맥은 Resolve가 본다).
+    auto borrowed = registry.Resolve<Object>(access, handle);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    if (auto live = borrowed.Value().Get(); !live) {
+        return Result<void>::Failure(live.Error());
+    }
+
+    auto pin = registry.PinForEncode(access, handle);
+    if (!pin) {
+        return Result<void>::Failure(pin.Error());
+    }
+
+    ExternalBox box(*external.slot->value, registry.ObjectAllocator());
+    auto made = box.Make();
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const ExternalFieldTarget target{&registry, &access, nullptr, handle};
+    if (auto loaded = external.load(external, target, made.Value()); !loaded) {
+        return loaded;
+    }
+
+    FieldValue candidate(out.GetAllocator());
+    if (auto read = external.slot->read(made.Value(), candidate); !read) {
+        return read;
+    }
+
+    // 할당 콜백이 owner를 파괴 요청했다면 out을 게시하지 않는다(생성 read와 같다).
+    if (auto still = borrowed.Value().Get(); !still) {
+        return Result<void>::Failure(still.Error());
+    }
+
+    pin.Value().Reset();
+    out = Move(candidate);
+    return Result<void>::Success();
 }
 
-Result<void> ExternalReadStaged(const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
-                                FieldValue&) noexcept {
-    return Result<void>::Failure(ErrorCode::Unsupported);
+Result<void> ExternalReadStaged(const RuntimeFieldOps& self, ConstructionContext& construction,
+                                ObjectHandle handle, FieldValue& out) noexcept {
+    const RuntimeExternalFieldOps& external = *self.external;
+    if (auto staged = construction.Get<Object>(handle); !staged) {
+        return Result<void>::Failure(staged.Error());
+    }
+
+    ObjectRegistry& registry = construction.Registry();
+    ExternalBox box(*external.slot->value, registry.ObjectAllocator());
+    auto made = box.Make();
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const ExternalFieldTarget target{&registry, &construction.Access(), &construction, handle};
+    if (auto loaded = external.load(external, target, made.Value()); !loaded) {
+        return loaded;
+    }
+
+    return external.slot->read(made.Value(), out);
 }
 
-Result<void> ExternalWriteStaged(const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
-                                 const FieldValue&) noexcept {
-    return Result<void>::Failure(ErrorCode::Unsupported);
+Result<void> ExternalWriteStaged(const RuntimeFieldOps& self, ConstructionContext& construction,
+                                 ObjectHandle handle, const FieldValue& value) noexcept {
+    const RuntimeExternalFieldOps& external = *self.external;
+    if (auto staged = construction.GetForWrite<Object>(handle); !staged) {
+        return Result<void>::Failure(staged.Error());
+    }
+
+    ObjectRegistry& registry = construction.Registry();
+    ExternalBox box(*external.slot->value, registry.ObjectAllocator());
+    auto made = box.Make();
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    // 값 변환·검사(정수 폭·Name 토큰 등)는 함수 칸과 같은 slot write가 한다. weak 참조 칸은
+    // 그 트랜잭션의 공개 전 대상도 받는 staged 변환이다(slot writeStaged).
+    Result<void> converted =
+        external.slot->writeStaged != nullptr
+            ? external.slot->writeStaged(construction, made.Value(), value,
+                                         registry.ObjectAllocator())
+            : external.slot->write(registry, construction.Access(), made.Value(), value,
+                                   registry.ObjectAllocator());
+    if (!converted) {
+        return converted;
+    }
+
+    const ExternalFieldTarget target{&registry, &construction.Access(), &construction, handle};
+    return StoreBox(external, target, made.Value());
 }
 
-Result<uint32> ExternalEncode(const RuntimeFieldOps&, ObjectRegistry*, const ObjectAccessContext&,
-                              ObjectHandle, ArchiveWriter&, FieldEncodeContext&) noexcept {
-    return Result<uint32>::Failure(ErrorCode::Unsupported);
+Result<uint32> ExternalEncode(const RuntimeFieldOps& self, ObjectRegistry* registry,
+                              const ObjectAccessContext& access, ObjectHandle handle,
+                              ArchiveWriter& payload, FieldEncodeContext& context) noexcept {
+    const RuntimeExternalFieldOps& external = *self.external;
+    // 대상 모드: 원본(클래스 기본값 레코드 — Registry 밖, handle null), staged(그래프 로드의
+    // Required 실효 값 검사), 게시.
+    ExternalFieldTarget target;
+    Allocator* allocator = nullptr;
+    if (context.RawSource() != nullptr) {
+        allocator = &context.Scratch();
+    } else if (ConstructionContext* staged = context.StagedSource()) {
+        if (auto live = staged->Get<Object>(handle); !live) {
+            return Result<uint32>::Failure(live.Error());
+        }
+
+        target = {&staged->Registry(), &staged->Access(), staged, handle};
+        allocator = &staged->Registry().ObjectAllocator();
+    } else {
+        // 게시 대상의 encode 고정은 호출자(그래프 저장·FindChangedFields)가 쥔다.
+        if (registry == nullptr) {
+            return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto borrowed = registry->Resolve<Object>(access, handle);
+        if (!borrowed) {
+            return Result<uint32>::Failure(borrowed.Error());
+        }
+
+        if (auto live = borrowed.Value().Get(); !live) {
+            return Result<uint32>::Failure(live.Error());
+        }
+
+        target = {registry, &access, nullptr, handle};
+        allocator = &registry->ObjectAllocator();
+    }
+
+    ExternalBox box(*external.slot->value, *allocator);
+    auto made = box.Make();
+    if (!made) {
+        return Result<uint32>::Failure(made.Error());
+    }
+
+    if (auto loaded = external.load(external, target, made.Value()); !loaded) {
+        return Result<uint32>::Failure(loaded.Error());
+    }
+
+    return external.encodeValue(external, made.Value(), payload, context);
 }
 
-Result<void> ExternalDecode(const RuntimeFieldOps&, ConstructionContext*, ObjectHandle,
-                            const FieldView&, FieldDecodeContext&) noexcept {
-    return Result<void>::Failure(ErrorCode::Unsupported);
+Result<void> ExternalDecode(const RuntimeFieldOps& self, ConstructionContext* construction,
+                            ObjectHandle handle, const FieldView& field,
+                            FieldDecodeContext& context) noexcept {
+    const RuntimeExternalFieldOps& external = *self.external;
+    // 1단계(construction 없음)는 임시 상자에 해석·검증만 하고, 2단계는 해석한 값을 staged 객체에
+    // 넣는다.
+    Allocator& allocator =
+        construction != nullptr ? construction->Registry().ObjectAllocator() : context.Scratch();
+    ExternalBox box(*external.slot->value, allocator);
+    auto made = box.Make();
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto decoded = external.decodeValue(external, made.Value(), field, context); !decoded) {
+        return decoded;
+    }
+
+    if (construction == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto staged = construction->GetForWrite<Object>(handle); !staged) {
+        return Result<void>::Failure(staged.Error());
+    }
+
+    const ExternalFieldTarget target{&construction->Registry(), &construction->Access(),
+                                     construction, handle};
+    return StoreBox(external, target, made.Value());
 }
 
-Result<void> ExternalWrite(const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&,
-                           ObjectHandle, const FieldValue&) noexcept {
-    return Result<void>::Failure(ErrorCode::Unsupported);
+Result<void> ExternalWrite(const RuntimeFieldOps& self, ObjectRegistry& registry,
+                           const ObjectAccessContext& access, ObjectHandle handle,
+                           const FieldValue& value) noexcept {
+    const RuntimeExternalFieldOps& external = *self.external;
+    // 쓰기 Borrow(encode 고정 중이면 Busy, 변경 표지를 올린다)를 얻은 뒤 encode 고정을 쥐고
+    // 변환·준비·확정한다 — 할당 콜백·host 준비 안의 같은 객체 쓰기는 Busy다(생성 쓰기와 같다). 상자
+    // 소멸(옛 값 반환)은 고정을 푼 뒤다.
+    auto borrowed = registry.ResolveForWrite<Object>(access, handle);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    if (auto live = borrowed.Value().Get(); !live) {
+        return Result<void>::Failure(live.Error());
+    }
+
+    ExternalBox box(*external.slot->value, registry.ObjectAllocator());
+    auto pin = registry.PinForEncode(access, handle);
+    if (!pin) {
+        return Result<void>::Failure(pin.Error());
+    }
+
+    auto made = box.Make();
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto converted =
+            external.slot->write(registry, access, made.Value(), value, registry.ObjectAllocator());
+        !converted) {
+        return converted;
+    }
+
+    const ExternalFieldTarget target{&registry, &access, nullptr, handle};
+    PreparedExternalStore prepared;
+    if (auto ready = external.prepareStore(external, target, made.Value(), prepared); !ready) {
+        return ready;
+    }
+
+    // 할당 콜백이 owner를 파괴 요청했다면 넣지 않는다(준비를 버린다).
+    if (auto still = borrowed.Value().Get(); !still) {
+        external.discardStore(external, prepared);
+        return Result<void>::Failure(still.Error());
+    }
+
+    external.commitStore(external, prepared);
+    pin.Value().Reset();
+    return Result<void>::Success();
 }
 
 } // namespace rocks::detail

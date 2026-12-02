@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 4 · 상태: XF1·XF2 구현
+기준일: 2026-12-02 · 개정 5 · 상태: XF1·XF2·XF3a 구현
 
 ## 개정 이력
 
+- 개정 5(2026-12-02): XF3을 XF3a(값 단위 dispatcher)·XF3b(경로·편집)로 나눔, XF3a 구현(8절). 스레드 규칙(XF-D14)은 Registry의 접근 검사가 늘 소유 스레드를 요구해 dispatcher의 Resolve가 WrongThread를 낸다.
 - 개정 4(2026-12-02): XF2 구현과 리뷰 반영(7절) — hook은 host instance 수명이라 객체 밖 필드가 없는 클래스도 둘 수 있다(attach·release 함께, context만 금지), 붙음 여부와 새 revision의 hook 유무가 다르면 ReplaceRevision TypeMismatch, attach·release 안의 Registry 호출은 Busy(헤더 명시).
 - 개정 3(2026-12-02): XF1 구현과 리뷰 반영(6절) — EditorOnly 거부, bitfield는 path가 비어 자연히 막힘, instance hook 판정은 기반 사슬까지, 상속 객체 밖 필드는 상자 형식(값 ops native 타입)도 같아야, 쓰기 dispatch는 대상 객체 실제 타입의 함수표, XF3 완료 조건에 Required 검사의 staged load.
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — 값 단위 칸만 dispatcher로 채우고 경로·상자·게시는 경로 실행기의 명시 분기(XF-D4·XF-D7), store를 준비·확정 두 단계로(CN3b 원자 교환 — XF-D13), attach 표지 bit·staged 생성 attach·host 문맥 수명(XF-D6), 스레드 규칙(XF-D14), ReflectionText를 XF3에, revision 비교는 FieldId 기준·교체는 attach를 다시 부르지 않음(XF-D9), 재컴파일과 레코드 지문(XF-D10), 객체 필드는 약한 참조(XF-D5), 복제 경로 확인(XF3).
@@ -56,7 +57,7 @@ Sparks 클래스의 필드는 C++ 멤버가 아니라 VM instance 저장소에 �
 - **XF-D3 문맥과 대상.** 콜백은 `self`(그 `RuntimeExternalFieldOps`)를 받고, 그 안의 `context`(`const void*`)는 host가 소유한 필드 서술자다(session·클래스·bank·slot 위치). 대상은 `ExternalFieldTarget`이며 세 모드 중 하나다.
   - 게시: `registry`+`handle`. 게시된 객체의 읽기·쓰기다.
   - staged: `construction`+`handle`. 공개 전 객체의 로드·override·spawn 값이다.
-  - raw: `handle` null. 클래스 기본값 레코드용이며, host는 클래스 초기값을 준다(XF-D10).
+  - raw: 모든 칸이 null이다. 클래스 기본값 레코드용이며, host는 필드 `context`로 클래스를 알아 초기값을 준다(XF-D10).
 
   콜백은 noexcept이고 Registry 잠금 밖에서 불린다. 재진입 규칙은 getter·setter와 같다.
   - `load`: 읽기 Borrow(또는 staged 접근)와 encode 고정 아래.
@@ -167,7 +168,8 @@ Sparks 클래스의 필드는 C++ 멤버가 아니라 VM instance 저장소에 �
 |---|---|---|
 | XF1 등록 | `RuntimeExternalFieldOps`·`PreparedExternalStore`, `RuntimeTypeOps::externalInstance`, `read`·`readStaged`·`writeStaged` self 인자(생성 템플릿·수동 함수표·시험 함께), 등록 검증(XF-D4·D5·D6), 값 단위 dispatcher 채우기(본체는 Unsupported 자리), `TypeLease::IsExternalField`, `HasSameObjectLayout` 개정(XF-D9), `detail::MakeExternalFieldOps<T>` | 등록 수락·거부 시험, 기존 시험 전부 통과 |
 | XF2 수명 | `externalAttached` bit, 슬롯 생성 helper의 attach(공개·staged), `DestroyReclaimed`의 release, 관찰자 순서 | attach 실패 rollback(release 없음)·staged 생성 attach·Rollback release 1회·GC 회수·종료 release·관찰자 → release 순서 시험 |
-| XF3 접근 | dispatcher 본체(read·write·encode·decode·변경 비교), 경로 실행기 분기(`DetachExternal`·`CommitExternal` — 게시·staged·Detach·Attach·`PathCommitThroughSetter`), 두 단계 store와 CN3b 교환, ReflectionText 대입·export, Changed·변경 표지·같음 비교, 스레드 규칙(XF-D14), 복제 경로(spawn·prefab 인스턴스·Duplicate)가 그래프 encode·decode를 지나는지 확인(메모리 복사 경로가 있으면 같은 분기 추가) | 가짜 host로 읽기·쓰기, 게시 하위 경로(struct 멤버·배열 원소), staged 로드·prefab override, undo·Interactive Cancel, 텍스트 대입·export, 그래프 왕복, 통지·같은 값 쓰기 무통지, prepare 실패 시 아무것도 안 바뀜, Required 객체 밖 필드의 생성 끝 검사(staged load), WrongThread, revision 교체 뒤 객체 밖 필드 추가·삭제와 통지 재매김 시험 |
+| XF3a 값 단위 | dispatcher 본체(read·write·readStaged·writeStaged·encode·decode — 상자·host load·두 단계 store), 변경 표지(쓰기 Borrow)·Changed·같은 값 무통지(FieldWriteOperation 경유), 스레드 규칙(Resolve의 소유 스레드 검사) | 가짜 host로 게시 읽기·쓰기, 값 검증이 host보다 먼저, 통지·같은 값 무통지, staged 쓰기·읽기와 공개, prepare 실패 시 값 불변 |
+| XF3b 경로·편집 | 경로 실행기 분기(`DetachExternal`·`CommitExternal` — 게시·staged·Detach·Attach·`PathCommitThroughSetter`), CN3b 교환의 두 단계 store, ReflectionText 대입·export, `detail::MakeExternalFieldOps<T>`(엔진 형식 codec·경로 진입), 복제 경로(spawn·prefab 인스턴스·Duplicate)가 그래프 encode·decode를 지나는지 확인 | 게시 하위 경로(struct 멤버·배열 원소), staged 로드·prefab override, undo·Interactive Cancel, 텍스트 대입·export, 그래프 왕복, Required 객체 밖 필드의 생성 끝 검사(staged load), revision 교체 뒤 객체 밖 필드 추가·삭제와 통지 재매김 시험 |
 | XF4 레코드 | raw 대상 load, 분류의 객체 밖 필드 취급, `ExternalDefaults` 이유(기억되는 실패), A5b 차이 쓰기, Debug 대조(XF-D11) | 레코드·차이 저장·기억 시험 |
 
 host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·migration은 EI6(TypeRevision TR3)이다.
@@ -195,3 +197,11 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **ReplaceRevision:** 붙음 여부와 새 revision의 release 유무가 다르면 TypeMismatch.
 - **시험:** `ExternalInstanceLifecycleTests.cpp` — 회수 순서(관찰자 → release → 소멸자), 다시 수집해도 한 번, attach 실패(release 없음·소멸자 돎·슬롯 재사용), 같은 부모·이름 재생성과 상태 계수, 트랜잭션 안 둘째 attach 실패(첫 객체만 release), attach 안 Registry 호출 Busy, Rollback·Shutdown·Registry 소멸 release, revision 교체 두 방향.
 - **시험하지 않은 것:** 클러스터를 켠 Registry의 attach 실패(가입 지정 해제 — Rollback과 같은 helper), 시간 한도로 미뤄진 회수의 release(같은 함수 경로).
+
+## 8. 구현(XF3a)
+
+- **dispatcher(ExternalFields.cpp):** 상자(`ExternalBox` — 64 byte·16 정렬 안이면 내장, 넘으면 allocator)를 slot 값 ops로 만들고 소멸한다. read는 읽기 Borrow·encode 고정 아래 load → slot read. write는 쓰기 Borrow(encode 고정 중이면 Busy, 변경 표지를 올림) 아래 slot write(값 변환·검사) → prepareStore → commitStore. readStaged·writeStaged는 staged 객체(`ConstructionContext::Get`·`GetForWrite`)로 같은 흐름. encode는 원본(레코드 — scratch allocator, handle null)·staged·게시 대상 중 하나로 load → encodeValue. decode 1단계는 임시 상자에 decodeValue, 2단계는 staged 객체에 두 단계 store.
+- **리뷰 반영:** 게시 쓰기는 쓰기 Borrow 뒤 encode 고정을 쥐고 변환·준비·확정한다(할당 콜백·host 준비 안의 같은 객체 쓰기는 Busy — 생성 쓰기와 같다, 상자 소멸은 고정 밖). read는 게시 전, write는 확정 전에 owner 생존을 다시 보고(실패하면 discardStore). staged 쓰기의 weak 참조 칸은 트랜잭션 인지 변환(`RuntimeParameterOps::writeStaged` — `detail::ValidateStagedWeakTarget`, 그 트랜잭션의 공개 전 대상도 받는다). staged encode는 대상 객체를 먼저 확인한다. 헤더에 상자 보관 금지·실패한 준비는 거둘 것이 없음을 적었다.
+- **통지·같은 값:** 게시 쓰기는 FieldWriteOperation이 dispatcher를 부르므로 객체 안 쓰기와 같은 자리에서 Notify 필드 통지와 같은 값 무통지(등록된 read로 비교)가 된다.
+- **시험:** `ExternalFieldAccessTests.cpp` — 가짜 host(handle별 int32, attach 초기값 5) 게시 읽기·쓰기·형식 검증·통지·같은 값 무통지, prepare 실패 시 값 불변·확정 없음, staged 쓰기·읽기와 공개 뒤 읽기, host 준비 안의 같은 객체 쓰기 Busy, 같은 트랜잭션 공개 전 객체를 가리키는 weak 객체 밖 필드의 staged 쓰기·공개 뒤 읽기.
+- **시험하지 않은 것:** encode·decode 왕복·decode 단계별 host 호출(엔진 형식 codec helper와 함께 XF3b), Required 검사의 staged load(XF3b), 64 byte를 넘는 상자(allocator 경로), 할당 중 파괴 요청(read 미게시·write discard).
