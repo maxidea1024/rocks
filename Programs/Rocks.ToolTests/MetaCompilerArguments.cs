@@ -37,6 +37,18 @@ internal static class MetaCompilerArguments
     public static string ModuleSourcePath(string directory, string module = Module) =>
         Path.Combine(OutputRoot(directory), "Source", module + ".module.generated.cpp");
 
+    // 시험 묶음의 메타 앞단이다(--meta-frontend=clang|header — Docs/Design/ReflectionHeaderParser.ko.md HP5). null이면 MetaCompiler 기본(clang)이다.
+    // 시험 환경은 허용 목록으로 걸러지므로(NativeEnvironment) 환경 변수가 아니라 인자로 넘긴다.
+    public static string? FrontEnd { get; set; }
+
+    // 시험 하나가 앞단을 고정할 때 Probe 환경 사전에 두는 key다(새 앞단만 내는 진단).
+    public const string FrontEndOverride = "ROCKS_META_FRONTEND";
+
+    // MetaCompiler 생성 실행에 붙일 앞단 인자다: 시험의 고정(overrides) → 묶음 옵션 → 없음.
+    public static IEnumerable<string> FrontEndArguments(IReadOnlyDictionary<string, string?>? overrides = null) =>
+        (overrides is not null && overrides.TryGetValue(FrontEndOverride, out string? fixedFrontEnd) && fixedFrontEnd is { Length: > 0 } ? fixedFrontEnd : FrontEnd)
+            is string value ? ["--frontend=" + value] : [];
+
     // module은 생성할 모듈 이름이다(Binds 시험은 CoreTypeBindings로 실행한다). descriptor 경로는 모듈과 무관하게 같다.
     public static string[] Single(string directory, string input, string include, string module = Module) =>
         ["--module", module, "--input", input, "--include", include, "--output-root", OutputRoot(directory), "--descriptor", Descriptor(directory),

@@ -120,7 +120,7 @@ interface 리플렉션(CU9)은 지금 clang 앞단에 먼저 들어가고(IF1a·
 | 항목 | 대체 |
 |---|---|
 | 게임 조합 재실행·비교(RMC2503) | 없앤다(HPD9). 리플렉션 선언의 직접 `#if`는 파서가 잡는다(RMC2501·2502 — ConditionalScan을 파서에 합침). 블록 밖 EditorOnly 사용은 게임 타깃 본 컴파일이 잡는다. **지연이 생긴다**: 에디터 타깃만 빌드하면 게임 타깃 빌드(검증 체인·CI)에서야 드러난다. 그래서 검증 체인은 게임 타깃 하나를 반드시 빌드한다(HP6 완료 조건) |
-| 생성 헤더별 검증 컴파일 | 없앤다. 생성 소스가 자기 생성 헤더를 맨 앞에 include하므로 본 컴파일이 헤더 자립성과 생성 검사를 확인한다 |
+| 생성 헤더별 검증 컴파일 | 없앤다. 생성 소스가 자기 생성 헤더를 맨 앞에 include하므로 본 컴파일이 생성 검사를 확인한다. **헤더 자립성은 확인되지 않는다**(리뷰 2026-12-02): 생성 소스는 유니티로 묶이고(UnityBuildPch UD5) 공유 PCH가 강제 include되어, 묶음 안 뒤 소스의 생성 헤더는 앞 include에 기대도 통과한다. 그래서 HP6 완료 조건에 검증 체인의 비유니티·PCH 없는 생성 헤더 단독 컴파일(헤더마다 `#include` 한 줄 TU)을 넣는다. 그 전까지는 검증 체인 shadow의 clang 실행이 검증 컴파일을 한다 |
 | 의존 기록(depfile) | 8절 |
 | 셰이더 파라미터 앞단(레이아웃) | 범위 밖 — clang 유지(HPD12, HP8) |
 
@@ -316,10 +316,35 @@ NATIVE 멤버의 직접 형식과 템플릿 인자에서 값으로 만나는 레
 | HP4 | 생성 검사: 2절 C 항목 전부, 6.3·6.4절의 Core 템플릿·매크로(`NativeContainsStrongReferenceV`·집합체 멤버 열거·`ROCKS_NATIVE_MEMBERS`·`ROCKS_NATIVE_OPAQUE`·`ROCKS_NATIVE_POINTEE`·`ROCKS_NATIVE(WorldOnly)`)와 기존 헤더 선언 추가. 이 단계부터 지금 clang 앞단도 새 emitter를 쓴다 | 음성 시험마다 본 컴파일이 RMC 코드가 든 메시지로 실패한다. 기존 빌드가 모두 통과한다 |
 | HP5 | **shadow 비교**: 두 앞단을 함께 돌려 SchemaModel·descriptor·생성 텍스트를 비교한다(`ROCKS_META_FRONTEND=shadow`). **구현(2026-12-02)**: MetaCompiler `--frontend=clang\|header`(시험용 환경 변수 대신 — 인자라 메타 key에 든다), 빌드 `ROCKS_META_FRONTEND=clang\|header\|shadow`(모르는 값은 오류). shadow는 clang 출력을 게시하고 같은 모듈을 새 앞단으로 한 번 더 돌려 생성 헤더·생성 소스·descriptor·binding schema·inventory를 byte 단위로 대조한다(다르면 RMC3400, shadow 기록은 clang 기록과 key가 다르다). 새 앞단은 빌드 경로에서 NATIVE 탐침과 생성 헤더 검증 컴파일을 하지 않는다(2.7절·HPD15) | EngineModular·Sandbox·Commandlet·UIDemo·시험 fixture 전부 차이 0 |
 | | **HP5 준비 결과(2026-12-02)**: 새 clang 덤프(EngineModular 37개 모듈)에 새 앞단 replay — 실패 0, 차이는 생성물에 들지 않는 범주뿐(NATIVE 철자 108·원소 5, WorldOnly 경로 문구 2). 그 전에 고친 것: 리플렉션 상수(HP3), interface(2.6절), struct 빈 base 해석(2.3절), `ROCKS_NATIVE(WorldOnly)`(6.3절) | |
-| HP5b | **로컬 기본 전환(HPD15)**: HP5 차이 0이면 빌드 기본을 새 앞단으로 바꾸고, 검증 체인·CI는 shadow로 돈다(clang 검사 유지 + 두 앞단 일치). HP4·HP6은 그 뒤 | 기본 header, CI `ROCKS_META_FRONTEND=shadow` |
+| HP5b | **로컬 기본 전환(HPD15)**: HP5 차이 0이면 빌드 기본을 새 앞단으로 바꾸고, 검증 체인·CI는 shadow로 돈다(clang 검사 유지 + 두 앞단 일치). HP4·HP6은 그 뒤. **구현(2026-12-02)**: 빌드(build) 기본 header, 검증(test 명령 — 로컬 검증 체인) 기본 shadow, CI `ROCKS_META_FRONTEND=shadow`. EngineModular shadow 차이 0(37개 모듈), header 메타 단계 578.6 → 86.4초. 새 앞단은 NATIVE 탐침을 늘 하지 않고(--verify-sources와 무관), 생성 헤더 검증 컴파일은 --verify-sources일 때만 한다. meta 시험의 앞단은 시험 옵션 `--meta-frontend=clang\|header`다(시험 환경은 허용 목록으로 걸러져 환경 변수가 닿지 않는다 — HP2d의 "header 424 통과"는 실제로는 clang 실행이었다) | 기본 header, 검증·CI shadow |
+| HP4a | **로컬 빈틈 우선 메움(리뷰 2026-12-02)**: NATIVE raw pointer·참조 대상이 리플렉션 클래스(또는 `rocks::Object`)면 새 앞단이 메타 때 RMC2205(6.4절 첫 항목 — clang NativeMemberProbe와 같은 문구). Binds enum 미러 완전성은 생성 `switch`(HPD14, 두 앞단 공통 생성물). 리플렉션이 아닌 Object 파생 대상과 NATIVE 값 레코드 닫힘은 HP4 나머지 | |
 | HP6 | 전환: 기본을 새 앞단으로 바꾸고 clang 리플렉션 경로를 지운다. 지우는 것은 해석부·탐침·게임 조합·검증 컴파일·`ArrayElementFailure`다. 메타 key·의존 기록 단순화(8절) | 모든 meta 시험 통과(옮긴 검사는 본 컴파일 실패 시험으로), 생성물 동일. 검증 체인이 게임 타깃 하나를 빌드한다 |
 | HP7 | 모듈 병렬 또는 타깃당 한 세션(8절) | 측정으로 정한다 |
 | HP8 | 셰이더 파라미터 앞단 전환(자체 배치 규칙 + 생성 `offsetof` static_assert) | 셰이더 파라미터 생성물 byte 동일 |
+
+### 9.1 HP5 남은 진단 차이(2026-12-02 첫 실측 — header 모드 meta 457건 중 73건 실패, 아래 [끝] 반영 뒤 68건)
+
+HP2d의 "header 모드 424건 통과"는 시험 환경 허용 목록이 `ROCKS_META_FRONTEND`를 걸러 실제로는 clang으로 돈 결과였다. 시험 옵션 `--meta-frontend`로 고친 뒤의 첫 실측이 아래다. 실제 저장소 헤더(EngineModular 37개 모듈)의 생성물은 shadow로 byte 동일하므로 차이는 모두 잘못된 입력의 진단이다. 고친 것은 [끝]으로 표시한다.
+
+- 새 앞단에 없던 규칙
+  - namespace 범위 `using X::Y;`(5절) [끝]
+  - Binds는 CoreTypeBindings에서만(RMC2004 — clang 탐침 함수 안에 있던 앞단 무관 규칙) [끝]
+  - struct virtual 함수 금지(RMC2301 — 본문은 메타 때, base는 생성 `!IsPolymorphicV`) [끝]
+  - Binds enum 미러 완전성(생성 `switch` — 상수 조건 switch에는 clang이 -Wswitch를 내지 않아 lambda 매개변수로) [끝]
+  - 리플렉션이 아닌 enum의 `ROCKS_ENUMERATOR`(RMC2000)
+  - `ROCKS_GENERATED_BODY` 위조·감싼 표지, 매크로로 감싼 표지(접두 경계)
+  - Event 멤버를 표지 없이 둠(RMC2801 — 지금은 RMC2000 "every nonstatic field")
+  - Within 철자가 타입을 이름하지 않음(RMC2208 — 지금은 RMC2003)
+  - 중첩 리플렉션 struct의 public 검사가 identity 조회보다 먼저(지금은 RMC2100이 먼저)
+- 진단 코드·문구만 다름(입력은 거부)
+  - 미리플렉션 base·참조 대상: clang RMC2003, 새 앞단 RMC2001(해석 실패) → 같은 헤더의 비리플렉션 이름이면 RMC2003으로
+  - 표지 위치 오류(ROCKS_FUNCTION·SETTER·PROPERTY+NATIVE·static 멤버·ROCKS_ENUM 뒤 정의 없음·표지 겹침): 파서 RMC2000 문구 → clang과 같은 코드(RMC2701·2903·2204·2401)와 문구
+  - 생성 static_assert 문구에 RMC 코드가 없는 것(Validate hook RMC2309, NATIVE 참조 struct·배열 RMC2205, Binds 대상 "does not name a complete class type"·"does not name an enum type")
+  - 컨테이너 원소 실패: 새 앞단은 메타 때 RMC2304·2305·2306을 바로 낸다(2.4절) — 시험의 기대 문구("strong object reference")와 맞춘다
+  - interface 두 번 구현: 새 앞단 RMC3308(정확), clang RMC3000 — 시험 기대를 앞단별로
+  - Float32 bitfield 클래스 필드: 새 앞단 RMC2207(정확), clang RMC3000
+- HP4 몫(새 앞단은 탐침을 돌리지 않는다): NATIVE 값 레코드 닫힘·raw pointer 대상(리플렉션이 아닌 Object 파생)·atomic·WeakPtr·공개 헤더 탐침 — CanonicalClosure 8건·Native 약 12건
+- clang 전용 시험(HP6에서 바꾸거나 지운다): 게임 조합 비교 2건(HPD9), clang 실행 의존 기록(phase game-ast), clang 문법 오류 보존(RMC3000), 앞 열거자 밖 이름을 쓰는 열거자 식(6.1절 — 새 앞단은 RMC2001이 맞다), 템플릿 인자 안 C 배열(`Array<int[2]>`)
 
 측정은 단계마다 [MetaCompilerSpeed](MetaCompilerSpeed.ko.md) 8절 S1–S3을 다시 잰다. 목표는 EngineModular 처음 빌드의 메타 단계 1분 안이다.
 

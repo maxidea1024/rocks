@@ -32,6 +32,9 @@ internal sealed partial class HeaderFrontEnd
 
     private readonly Dictionary<string, ClassModel> classes = new(StringComparer.Ordinal);
 
+    // 이 모듈 리플렉션 타입의 종류다(NATIVE raw pointer 대상 판정 — 6.4절).
+    private readonly Dictionary<string, ParsedTypeKind> moduleKinds = new(StringComparer.Ordinal);
+
     // 이 모듈의 리플렉션 상수(한정 이름 → 값 — 6.2절)다.
     private readonly Dictionary<string, BigInteger> constants = new(StringComparer.Ordinal);
 
@@ -58,6 +61,7 @@ internal sealed partial class HeaderFrontEnd
         var constantHeaders = new HashSet<string>(StringComparer.Ordinal);
         var plainRecords = new HashSet<string>(StringComparer.Ordinal);
         var plainTemplates = new HashSet<string>(StringComparer.Ordinal);
+        var usingDeclarations = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (ModuleInput input in inputs)
         {
             ParsedHeader header = ReflectionHeaderParser.ParseAll(input.Path, File.ReadAllText(input.Path));
@@ -74,6 +78,10 @@ internal sealed partial class HeaderFrontEnd
 
             plainRecords.UnionWith(header.PlainRecords);
             plainTemplates.UnionWith(header.PlainTemplates);
+            foreach ((string name, string target) in header.UsingDeclarations)
+            {
+                usingDeclarations[name] = target;
+            }
         }
 
         // 알려진 이름: 이 모듈과 import의 리플렉션 타입, Binds 실제 타입(템플릿이면 이름).
@@ -113,15 +121,20 @@ internal sealed partial class HeaderFrontEnd
             AddBinds(type.Binds);
         }
 
-        var frontEnd = new HeaderFrontEnd(manifest, imported, module, requireGeneratedBody, new TypeSpellingResolver(knownTypes, knownTemplates, dataModel))
+        var frontEnd = new HeaderFrontEnd(manifest, imported, module, requireGeneratedBody, new TypeSpellingResolver(knownTypes, knownTemplates, dataModel, usingDeclarations))
         {
             // struct base 해석은 같은 리플렉션 헤더의 비리플렉션 레코드·템플릿도 본다(비리플렉션 빈 base — 2.3절, 생성 IsEmptyV 검사가 대조한다).
             baseResolver = new TypeSpellingResolver(new HashSet<string>(knownTypes.Concat(plainRecords), StringComparer.Ordinal),
-                new HashSet<string>(knownTemplates.Concat(plainTemplates), StringComparer.Ordinal), dataModel)
+                new HashSet<string>(knownTemplates.Concat(plainTemplates), StringComparer.Ordinal), dataModel, usingDeclarations)
         };
         foreach (ParsedConstant constant in parsedConstants)
         {
             frontEnd.BuildConstant(constant);
+        }
+
+        foreach ((ModuleInput _, ParsedType type) in parsed)
+        {
+            frontEnd.moduleKinds[type.QualifiedName] = type.Kind;
         }
 
         foreach ((ModuleInput input, ParsedType type) in parsed)

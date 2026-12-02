@@ -108,13 +108,7 @@ internal static partial class MetaTests
                 arguments.AddRange(extra);
             }
 
-            // 앞단 선택(Docs/Design/ReflectionHeaderParser.ko.md HP5): 시험 환경의 ROCKS_META_FRONTEND(clang·header)를 --frontend로 넘긴다(시험 묶음 전체를
-            // 새 앞단으로 돌리거나, 새 앞단만 내는 진단을 고정한다).
-            if (environment.TryGetValue(FrontEndVariable, out string? frontEnd) && frontEnd is { Length: > 0 })
-            {
-                arguments.Add("--frontend=" + frontEnd);
-            }
-
+            arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
             var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
             LastStdErr = result.StdErr;
             if (expectedCode is null)
@@ -180,6 +174,7 @@ internal static partial class MetaTests
                     arguments.Add("--clang-arg=" + argument);
                 }
 
+                arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
                 return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
             }
 
@@ -248,6 +243,7 @@ internal static partial class MetaTests
                     arguments.Add("--clang-arg=" + argument);
                 }
 
+                arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
                 return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
             }
 
@@ -289,6 +285,7 @@ internal static partial class MetaTests
                 arguments.Add("--clang-arg=" + argument);
             }
 
+            arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
             var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
             Verify.That(result.ExitCode != 0, "throwing constructor was accepted");
             Verify.Contains("RMC3000", result.StdErr, "generated contract failure");
@@ -339,7 +336,8 @@ internal static partial class MetaTests
                     arguments.Add("--clang-arg=" + argument);
                 }
 
-                var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
+                arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
+            var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
                 Verify.That(result.ExitCode != 0, "invalid nested declaration was accepted");
                 Verify.Contains($"{bad}:{line}: error RMC2000".Replace('\\', '/'), result.StdErr.Replace('\\', '/'), "nested source file and physical line");
                 Verify.Contains("hint:", result.StdErr, "nested declaration correction guidance");

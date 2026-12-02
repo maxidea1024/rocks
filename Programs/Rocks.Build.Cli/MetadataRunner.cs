@@ -33,7 +33,7 @@ public static class MetadataRunner
     /// </summary>
     public static async Task<int> GenerateAsync(BuildContext context, NativeToolchain toolchain, MetadataPlan plan,
         TargetRules target, string compilerTool, CancellationToken cancellationToken, IReadOnlyList<string>? roots = null,
-        int? jobs = null, bool verifySources = false, MetadataSession? session = null)
+        int? jobs = null, bool verifySources = false, MetadataSession? session = null, bool verification = false)
     {
         // ActionGraph와 같이 모듈 이름은 대소문자를 무시해 비교한다.
         var byName = plan.Modules.ToDictionary(module => module.Name, StringComparer.OrdinalIgnoreCase);
@@ -132,7 +132,8 @@ public static class MetadataRunner
         var skipped = new HashSet<string>(StringComparer.Ordinal);
         string? toolId = session?.Records == true ? session.ToolId(compilerTool) : null;
         // 앞단 모드(Docs/Design/ReflectionHeaderParser.ko.md HP5 — ROCKS_META_FRONTEND). shadow는 clang 출력을 게시하고 새 앞단 출력과 대조한다.
-        MetadataFrontEnd frontEnd = MetadataFrontEnds.FromEnvironment();
+        // 검증(test 명령)은 shadow가 기본이다(HPD15 — 로컬 검증 체인이 clang 검사를 유지한다).
+        MetadataFrontEnd frontEnd = MetadataFrontEnds.FromEnvironment(verification ? MetadataFrontEnds.VerificationDefault : MetadataFrontEnds.Default);
         // 이번 메타 단계가 리플렉션 뒤에 쓰는 출력 루트다(셰이더 파라미터). 리플렉션 판정은 그 아래를 입력 메모로 보지 않는다.
         string[] producedLater = [.. plan.ShaderParameters.Select(module => Path.GetFullPath(module.OutputRoot))];
         var manifests = new List<(string Path, byte[] Snapshot)>();
@@ -269,7 +270,7 @@ public static class MetadataRunner
                         keyArguments.Add("frontend-mode=shadow");
                     }
 
-                    keyParts = ReflectionKey(session, run, keyArguments, stage, toolId!, definitionsPath, producedLater);
+                    keyParts = ReflectionKey(session, run, keyArguments, stage, toolId!, definitionsPath, producedLater, frontEnd == MetadataFrontEnd.Header);
                     judgement = store.Judge(actionId, keyParts, session.Memo, MetadataActions.Redirect(stagePairs, producedLater));
                 }
 
@@ -521,10 +522,12 @@ public static class MetadataRunner
     // produced는 이번 메타 단계가 나중에 쓰는 출력 루트다 — 그 이름 목록은 단계 안에서 바뀌므로 key에 넣지 않는다(그 아래 연 파일은 의존 기록이
     // 직접 해시한다).
     private static IReadOnlyList<StepKeyPart> ReflectionKey(MetadataSession session, MetadataModule run, IReadOnlyList<string> arguments, string stage,
-        string toolId, string? definitions, IReadOnlyList<string> produced)
+        string toolId, string? definitions, IReadOnlyList<string> produced, bool headerFrontEnd)
     {
+        // include 디렉터리 목록은 clang이 헤더를 찾는 문맥이다. 새 앞단은 모듈 리플렉션 헤더와 import descriptor만 읽으므로(Docs/Design/ReflectionHeaderParser.ko.md
+        // 8절) 목록을 key에 넣지 않는다 — 의존 모듈 include 폴더에 파일이 생기거나 지워져도 메타를 다시 돌리지 않는다.
         var listings = new List<string>();
-        for (int index = 0; index + 1 < arguments.Count; ++index)
+        for (int index = 0; !headerFrontEnd && index + 1 < arguments.Count; ++index)
         {
             if (arguments[index] == "--include-dir" && !DirectoryPath.IsAtOrUnder(arguments[index + 1], stage) && Directory.Exists(arguments[index + 1]) &&
                 !produced.Any(root => DirectoryPath.IsAtOrUnder(arguments[index + 1], root)))

@@ -30,6 +30,9 @@ internal sealed partial class ReflectionHeaderParser
 
     private readonly List<string> plainTemplates = [];
 
+    // namespace 범위 using 선언(using X::Y;)이다: (그 namespace 안 한정 이름 '범위::Y', 쓴 대상 철자 'X::Y' — 앞 '::' 없이).
+    private readonly List<(string Name, string Target)> usingDeclarations = [];
+
     // 한정 이름 마디(namespace·바깥 클래스)다.
     private readonly List<string> scope = [];
 
@@ -64,7 +67,7 @@ internal sealed partial class ReflectionHeaderParser
             throw parser.Error(parser.Current.Line, "unbalanced '}'");
         }
 
-        return new(parser.types, parser.constants, parser.plainRecords, parser.plainTemplates);
+        return new(parser.types, parser.constants, parser.plainRecords, parser.plainTemplates, parser.usingDeclarations);
     }
 
     [GeneratedRegex(@"^ROCKS_[A-Z0-9_]+_API$", RegexOptions.CultureInvariant)]
@@ -139,6 +142,9 @@ internal sealed partial class ReflectionHeaderParser
                     continue;
                 case "ROCKS_CONSTANT" when !classScope:
                     ParseConstant();
+                    continue;
+                case "using" when !classScope && !At(1).IsIdentifier("namespace"):
+                    ParseNamespaceUsing();
                     continue;
                 case "ROCKS_CONSTANT":
                     throw Error(token.Line, "ROCKS_CONSTANT must be at namespace scope (Docs/Design/ReflectionHeaderParser.ko.md section 6.2)");
@@ -798,6 +804,25 @@ internal sealed partial class ReflectionHeaderParser
     }
 
     private void SkipDeclaration() => ReadDeclaration();
+
+    // namespace 범위 using 선언(5절 — 'using X::Y;'는 그 namespace에 Y를 더한다). 별칭 선언(using A = B;)은 리플렉션 헤더에서 해석에 쓰지 않으므로 건너뛴다.
+    private void ParseNamespaceUsing()
+    {
+        Declaration declaration = ReadDeclaration();
+        List<CppToken> words = declaration.Tokens;
+        if (words.Count < 4 || words.Any(token => token.IsPunctuator("=")) || words[^1].Kind != CppTokenKind.Identifier)
+        {
+            return;
+        }
+
+        string target = string.Concat(words.Skip(1).Select(token => token.Text)).TrimStart(':');
+        if (!target.Contains("::", StringComparison.Ordinal) || words.Skip(1).Any(token => !(token.Kind == CppTokenKind.Identifier || token.IsPunctuator("::"))))
+        {
+            return;
+        }
+
+        usingDeclarations.Add((Qualify(words[^1].Text), target));
+    }
 
     // ROCKS_CONSTANT inline constexpr <정수 형식> 이름 = <정수 상수식>; (6.2절). 형식이 정수인지와 식 값은 HeaderFrontEnd가 판정한다.
     private void ParseConstant()

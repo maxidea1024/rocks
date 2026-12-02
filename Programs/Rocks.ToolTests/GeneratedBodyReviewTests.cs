@@ -115,6 +115,7 @@ internal static class GeneratedBodyReviewTests
                 arguments.Add("--clang-arg=" + argument);
             }
 
+            arguments.AddRange(MetaCompilerArguments.FrontEndArguments());
             return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment,
                 Timeout: TimeSpan.FromSeconds(60)));
         }
