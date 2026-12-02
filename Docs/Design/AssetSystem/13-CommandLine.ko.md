@@ -6,6 +6,7 @@
 asset-import <path> <source> [--cube-layout=<배치>|--volume-tile=<W>x<H>] [설정…]
 asset-import <path> (--cube=<cube 지정>|--array=<파일 목록>|--cube-array=<cube 지정>;…|--volume=<파일 목록>) [설정…]
 asset-import <path> --source.<역할>=<파일>… [--importer=<이름>] [설정…]
+asset-import … [--asset-id=<AssetId>] [--output-asset-id.<key>=<AssetId>…]   (7.1절 22 A2g — id 지정)
 asset-reimport <path> [--source=<파일> | --source.<역할>=<파일>…] [설정…]
 asset-new <Type> <path> [<속성>=<값>…]
 asset-set <path> <속성>=<값> [<속성>=<값>…]

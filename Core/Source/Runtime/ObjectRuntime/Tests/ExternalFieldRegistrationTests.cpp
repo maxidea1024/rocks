@@ -174,7 +174,8 @@ TEST(ExternalField_RegistersAndBindsDispatch) {
         CHECK(bound->decode != nullptr);
         CHECK(bound->path == nullptr);
 
-        // 본체는 XF3 — 지금은 Unsupported다(조용히 성공하지 않는다).
+        // dispatcher는 host 연산을 부른다(이 host의 load는 상자를 그대로 두어 기본값 0을 읽는다 —
+        // 값 흐름은 ExternalFieldAccessTests).
         ObjectRegistry objects(allocator, types, {0x584631, 1});
         const ObjectAccessContext access = objects.OwnerAccess();
         {
@@ -182,10 +183,11 @@ TEST(ExternalField_RegistersAndBindsDispatch) {
             REQUIRE(object);
             const ObjectHandle handle = object.Value().Handle();
             FieldValue value(allocator);
-            CHECK(bound->Read(objects, access, handle, value).Error() == ErrorCode::Unsupported);
-            value.kind = ValueKind::Int32;
+            REQUIRE(bound->Read(objects, access, handle, value));
+            CHECK(value.kind == ValueKind::Int32);
+            CHECK(value.signedInteger == 0);
             value.signedInteger = 3;
-            CHECK(bound->write(objects, access, handle, value).Error() == ErrorCode::Unsupported);
+            CHECK(bound->write(objects, access, handle, value));
         }
 
         lease.Value().Reset();
@@ -256,14 +258,29 @@ TEST(ExternalField_RejectsInvalidTables) {
                   ErrorCode::InvalidArgument);
         }
 
-        // 객체 밖 필드가 있는 구체 클래스는 instance hook이 있어야 하고, 없는 클래스는 hook을
-        // 두지 않는다.
+        // 객체 밖 필드가 있는 구체 클래스는 instance hook이 있어야 하고, hook은 attach·release가
+        // 함께다(context만·한쪽만은 안 된다).
         {
             const RuntimeExternalFieldOps external = MakeExternal(intSlot);
             const RuntimeFieldOps ops = ExternalOps(CountId, external);
             CHECK(RegisterHost(types, scalar, {&ops, 1}, false).Error() ==
                   ErrorCode::InvalidArgument);
-            CHECK(RegisterHost(types, {}, {}, true).Error() == ErrorCode::InvalidArgument);
+            auto attachOnly = HostOps({}, false);
+            attachOnly.externalInstance.attach = &Attach;
+            CHECK(types.Register({HostType, 1, {}, {"Host", 4}}, Move(attachOnly)).Error() ==
+                  ErrorCode::InvalidArgument);
+            static const int marker = 0;
+            auto contextOnly = HostOps({}, false);
+            contextOnly.externalInstance.context = &marker;
+            CHECK(types.Register({HostType, 1, {}, {"Host", 4}}, Move(contextOnly)).Error() ==
+                  ErrorCode::InvalidArgument);
+        }
+
+        // 객체 밖 필드가 없는 클래스도 hook을 둘 수 있다(필드 없는 스크립트 클래스의 VM instance).
+        {
+            auto hooked = RegisterHost(types, {}, {}, true);
+            REQUIRE(hooked);
+            CHECK(types.Unregister(hooked.Value()));
         }
 
         CHECK(types.Stats().registeredTypes == 0);

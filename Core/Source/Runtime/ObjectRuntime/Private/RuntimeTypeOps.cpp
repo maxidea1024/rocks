@@ -2,6 +2,7 @@
 #include "ExternalFields.h"
 #include "PropertyPathInternal.h"
 #include <Object/ClassRef.h>
+#include <Object/ConstructionContext.h>
 #include <Object/NameField.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/SoftObjectRef.h>
@@ -461,6 +462,28 @@ Result<void> ValidateWeakTarget(ObjectRegistry& registry, const ObjectAccessCont
     }
 
     auto type = registry.AcquireType(access, target);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    if (staticNative && !type.Value().IsNativeA(staticNative)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ValidateStagedWeakTarget(ConstructionContext& construction, ObjectHandle target,
+                                      const void* staticNative) noexcept {
+    if (target.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (!construction.Registry().OwnsHandle(target)) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    auto type = construction.AcquireType(target);
     if (!type) {
         return Result<void>::Failure(type.Error());
     }

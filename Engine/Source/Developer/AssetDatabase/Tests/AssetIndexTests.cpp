@@ -1210,7 +1210,8 @@ TEST(AssetIndex_RebuildFailures) {
 
 // 진단 줄(13절 명령 출력): 코드마다 `<코드>: Content/<파일>: <설명>` 한 줄이다 — 코드 None은 원본
 // 오류 이름, InvalidPath는 사유 이름, 같은 id·경로는 상대 파일, 의존은 대상 id, 패키지 판정은
-// 칸·위치·원본 오류. 줄 저장소의 모든 할당 실패는 그 오류다.
+// 칸·위치·원본 오류(헤더 id가 있으면 끝에 그 id — 7.1절 22 A2g). 줄 저장소의 모든 할당 실패는
+// 그 오류다.
 TEST(AssetIndex_DiagnosticLines) {
     SystemAllocator allocator;
     struct LineCase {
@@ -1242,7 +1243,7 @@ TEST(AssetIndex_DiagnosticLines) {
          "different representative type\n"},
         {C::CorruptPackage, ErrorCode::CorruptData,
          "CorruptPackage: Content/Dir/A.rasset: package check failed (section 3, detail 40, "
-         "CorruptData)\n"},
+         "CorruptData) asset 5e570000-a55e-7000-0000-000000000834\n"},
     };
     test::NFailAllocator failing(allocator);
     // 줄 앞에 0 … LinePrefixBytes byte를 미리 채워 저장소가 자라는 지점을 줄의 모든 조각(코드·
@@ -1294,6 +1295,17 @@ TEST(AssetIndex_DiagnosticLines) {
         CHECK(line.View() == one.expected);
         sweep(diagnostic, one.expected.ByteCount());
     }
+
+    // 헤더 id가 없는 패키지 판정 진단은 id를 붙이지 않는다.
+    AssetIndexDiagnostic anonymous(allocator);
+    anonymous.code = AssetDiagnosticCode::CorruptPackage;
+    anonymous.error = ErrorCode::CorruptData;
+    REQUIRE(anonymous.fileName.TryAssign("Junk.rasset"));
+    StringBuilder<LineInlineBytes> line(allocator);
+    REQUIRE(AppendAssetIndexDiagnosticLine(line, anonymous));
+    CHECK(line.View() ==
+          "CorruptPackage: Content/Junk.rasset: package check failed (section 0, detail 0, "
+          "CorruptData)\n");
 }
 
 // 할당 실패(7.1절 13): 진단 장면의 Rebuild와 모든 조회를 이어 부르며 모든 할당 지점에서 실패시키면

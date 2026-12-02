@@ -2158,10 +2158,23 @@ Result<void> AppendAssetIndexDiagnosticLine(StringBuilderBase& line,
         return line.TryAppendFormat("warning the owning import {} {}\n", diagnostic.relatedAsset,
                                     why);
     }
-    default:
-        return line.TryAppendFormat("package check failed (section {}, detail {}, {})\n",
-                                    diagnostic.section, diagnostic.detail,
-                                    ErrorCodeName(diagnostic.error));
+    default: {
+        if (auto formatted = line.TryAppendFormat(
+                "package check failed (section {}, detail {}, {})", diagnostic.section,
+                diagnostic.detail, ErrorCodeName(diagnostic.error));
+            !formatted) {
+            return formatted;
+        }
+
+        // 헤더에서 읽은 id(옛 판 파일도 — 7.1절 22 A2g, 같은 id로 다시 임포트할 때 쓴다).
+        if (!diagnostic.asset.IsNull()) {
+            if (auto formatted = line.TryAppendFormat(" asset {}", diagnostic.asset); !formatted) {
+                return formatted;
+            }
+        }
+
+        return line.TryAppend("\n");
+    }
     }
 }
 

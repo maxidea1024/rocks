@@ -404,11 +404,43 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
     object->handle_ = handle;
     // 그 타입의 첫 객체면 참조 위치 표를 정한다(M3 — 처리 표시 아래라 marker와 겹치지 않는다).
     PrepareReferenceLayout(gcType.Value(), *object, firstForRecord);
+    // 객체 밖 필드의 host 저장소를 붙인다(Docs/Design/ExternalFieldStorage.ko.md XF-D6 — native
+    // 생성자 직후, 선언 subobject·기본값·decode보다 먼저, 처리 표시 아래라 콜백은 Registry를 바꾸지
+    // 못한다). 실패하면 이 생성을 되돌린다 — 표지가 꺼져 있어 release는 불리지 않는다.
+    const RuntimeExternalInstanceOps& external = freeSlot->type.Ops().externalInstance;
+    Result<void> attached = Result<void>::Success();
+    if (external.attach != nullptr) {
+        attached = external.attach(external, handle, *object);
+    }
+
+    ReclaimWork undo;
+    bool reclaim = false;
     {
         platform::LockGuard lock(gate_);
         freeSlot->object = object;
         HotOf(freeSlot->index).object = object;
-        processing_ = false;
+        if (attached) {
+            freeSlot->externalAttached = external.attach != nullptr;
+        } else {
+            reclaim = RetirePendingLocked(*freeSlot, undo);
+        }
+
+        processing_ = reclaim;
+    }
+
+    if (!attached) {
+        // 방금 만든 객체는 보유 계수·자식이 없어 늘 바로 회수된다.
+        if (!reclaim) {
+            platform::Fatal("A new object whose external attach failed was not reclaimable");
+        }
+
+        FinishReclaim(undo);
+        {
+            platform::LockGuard lock(gate_);
+            processing_ = false;
+        }
+
+        return Result<ObjectHandle>::Failure(attached.Error());
     }
 
     return Result<ObjectHandle>::Success(handle);
@@ -774,6 +806,25 @@ Result<void> ObjectRegistry::Commit(const ObjectAccessContext& access, uint64 tr
     return Result<void>::Success();
 }
 
+bool ObjectRegistry::RetirePendingLocked(Slot& slot, ReclaimWork& work) noexcept {
+    // 클러스터 가입 지정을 지운다(공개 전 객체만 가진다).
+    if (clustersEnabled_) {
+        ClearClusterSlotLocked(slot.index);
+    }
+
+    slot.SetState(tally_, SlotState::Retired);
+    DetachIdentityLocked(slot);
+    if (!IsReclaimable(slot)) {
+        // 공개 전 객체는 보유 계수가 없고 자식(같은 트랜잭션)은 먼저 회수되어 여기에 오지 않는다.
+        // 그래도 남으면 회수 대상 목록에 넣어 DrainRetired·GC가 회수하게 한다.
+        LinkRetiredLocked(slot, RetiredQueue::Pending);
+        return false;
+    }
+
+    work = TakeForReclaimLocked(slot);
+    return true;
+}
+
 void ObjectRegistry::Rollback(uint64 transaction, Span<const ObjectHandle> staged) noexcept {
     if (platform::CurrentThreadId() != ownerThread_) {
         platform::Fatal("Construction rollback on another thread");
@@ -801,22 +852,10 @@ void ObjectRegistry::Rollback(uint64 transaction, Span<const ObjectHandle> stage
                 platform::Fatal("Corrupt construction journal");
             }
 
-            // 클러스터 가입 지정을 지운다(공개 전 객체만 가진다).
-            if (clustersEnabled_) {
-                ClearClusterSlotLocked(slot->index);
-            }
-
             // 역순이라 같은 트랜잭션 자식이 먼저 떨어지므로 부모는 자식이 없을 때 회수된다.
-            slot->SetState(tally_, SlotState::Retired);
-            DetachIdentityLocked(*slot);
-            if (!IsReclaimable(*slot)) {
-                // 공개 전 객체는 보유 계수가 없고 자식(같은 트랜잭션)은 먼저 회수되어 여기에 오지
-                // 않는다. 그래도 남으면 회수 대상 목록에 넣어 DrainRetired·GC가 회수하게 한다.
-                LinkRetiredLocked(*slot, RetiredQueue::Pending);
+            if (!RetirePendingLocked(*slot, work)) {
                 continue;
             }
-
-            work = TakeForReclaimLocked(*slot);
         }
 
         FinishReclaim(work);
