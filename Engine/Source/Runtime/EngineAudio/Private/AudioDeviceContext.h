@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioModulationSystem.h"
 #include "ControlBatch.h"
 
 #include <Audio/AudioMixer.h>
@@ -934,6 +935,8 @@ private:
     Array<ControlScene> scenes_;
     // 박자 시계 스케줄러(3.52절 AU10a2)다.
     engine_audio_detail::BeatScheduler beats_;
+    // 모듈레이션 상태(3.53절 AU10b3)다.
+    engine_audio_detail::ModulationSystem modulation_;
     // 박자 묶음 동안의 지금 묶음(hook이 재생 결과를 싣는다)이다.
     ControlBatch* beatBatch_ = nullptr;
     Array<ControlEmitter> emitters_;

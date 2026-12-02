@@ -53,6 +53,9 @@ inline constexpr VectorImageKey RocksLogo = VectorImageKey::FromPath("Common/Roc
 inline constexpr VectorImageKey Plus = VectorImageKey::FromPath("Common/Plus");
 inline constexpr VectorImageKey Delete = VectorImageKey::FromPath("Common/Delete");
 inline constexpr VectorImageKey Recent = VectorImageKey::FromPath("Common/Recent");
+// 툴바 넘침 버튼의 펼침 아이콘이다(UE WrapButtonStyle ExpandBrush "Common/menu" — Docs/Design/
+// UiToolkit 32.2절 ToolBarWrapButtonStyle).
+inline constexpr VectorImageKey Menu = VectorImageKey::FromPath("Common/Menu");
 // 알림 아이콘이다(UE "Icons.Warning"·"Icons.Error"·"Icons.Info" — 흰 판, 색은 brush tint로 입힌다:
 // UE *WithColor 판 대응, Docs/Design/UiToolkit 31.2절).
 inline constexpr VectorImageKey Warning = VectorImageKey::FromPath("Common/Warning");

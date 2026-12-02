@@ -132,7 +132,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 |---|---|---|
 | `IDetailsView`·`SDetailsView` (`PE/Public/IDetailsView.h`, `PE/Private/SDetailsView.cpp`) | Details 패널 본체: 검색, 여러 객체 동시 편집, 고급 펼침 | **없음** |
 | `SDetailCategoryTableRow`·`SDetailSingleItemRow`·`SDetailExpanderArrow`·`SDetailRowIndent` (`PE/Private/`) | 범주 머리 행, 속성 행, 들여쓰기 | **없음** |
-| `SDetailsSplitter`·`FDetailColumnSizeData` (`PE/Public/SDetailsSplitter.h`, `DetailColumnSizeData.h`) | 이름·값 열 경계를 모든 행이 함께 씀 | **없음**. Splitter도 없다 |
+| `FDetailColumnSizeData` + 행마다 `SSplitter` (`PE/Public/DetailColumnSizeData.h`, `PE/Private/SDetailSingleItemRow.cpp` 456–461행 — `SDetailsSplitter`는 좌우 비교 패널용이라 관계없다) | 이름·값 열 경계를 모든 행이 함께 씀 | Splitter는 있음(UW4w), 공유 장치는 UW4d3a1(35.2) |
 | `SPropertyEditorNumeric` (`PE/Private/UserInterface/PropertyEditor/`) → `SNumericEntryBox` | 숫자 속성(ClampMin·UIMin·Delta·Units) | **없음** |
 | `SPropertyEditorBool` | bool 속성 | **없음**. `CheckBox`는 있다 |
 | `SPropertyEditorCombo`·`SPropertyComboBox`, `SEnumCombo` (`EW/SEnumCombo.h`) | enum 속성 | **없음**. `ComboBox`는 있다 |

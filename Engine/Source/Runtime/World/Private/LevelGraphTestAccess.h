@@ -37,6 +37,12 @@ struct LevelGraphTestAccess {
         });
     }
 
+    // 저장된 영속 Entity ID를 검사 없이 정한다(옛 데이터·중복 편입 시험 — WorldEditing 2.3절).
+    static Result<void> SetEntityGuid(World& world, ObjectHandle actor, Guid value) noexcept {
+        return world.With<Actor>(
+            actor, [value](Actor& actorValue) noexcept { actorValue.entityGuid_ = value; });
+    }
+
     // rootComponent를 검사 없이 정한다(components 밖도).
     static Result<void> SetRoot(World& world, ObjectHandle actor, ObjectHandle component) noexcept {
         return world.With<Actor>(actor, [&](Actor& value) noexcept {

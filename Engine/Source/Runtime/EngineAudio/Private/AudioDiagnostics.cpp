@@ -197,6 +197,20 @@ Result<void> RunBeatClocks(cvar::CommandContext& context) noexcept {
     return Report(context, text);
 }
 
+Result<void> RunModulation(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    if (auto described = audio->DescribeModulation(text); !described) {
+        return described;
+    }
+
+    return Report(context, text);
+}
+
 Result<void> RunPlaybacks(cvar::CommandContext& context) noexcept {
     AudioEngineSubsystem* audio = TargetOf(context);
     if (audio == nullptr) {
@@ -356,6 +370,11 @@ constinit cvar::ConsoleCommand AudioStopCaptureCommand =
     cvar::Command<&RunStopCapture>("audio.stopcapture")
         .Help("Stop the running output capture early and write what was captured");
 
+constinit cvar::ConsoleCommand AudioModulationCommand =
+    cvar::Command<&RunModulation>("audio.modulation")
+        .Help("Print modulators (control buses, generators, patches) with values and active "
+              "control mixes");
+
 constinit cvar::ConsoleCommand AudioBeatClocksCommand =
     cvar::Command<&RunBeatClocks>("audio.beatclocks")
         .Help("Print beat clocks: tempo, time signature, transport and pending commands");
@@ -368,9 +387,10 @@ constinit cvar::ConsoleCommand AudioDeviceCommand =
 
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
     static cvar::ConsoleCommand* const Commands[] = {
-        &AudioStatsCommand,   &AudioPlaybacksCommand, &AudioPlaybackCommand,
-        &AudioBusesCommand,   &AudioCaptureCommand,   &AudioStopCaptureCommand,
-        &AudioDevicesCommand, &AudioDeviceCommand,    &AudioBeatClocksCommand};
+        &AudioStatsCommand,     &AudioPlaybacksCommand, &AudioPlaybackCommand,
+        &AudioBusesCommand,     &AudioCaptureCommand,   &AudioStopCaptureCommand,
+        &AudioDevicesCommand,   &AudioDeviceCommand,    &AudioBeatClocksCommand,
+        &AudioModulationCommand};
     return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
 }
 
@@ -427,6 +447,9 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         "audio beat clocks={} pending={} pendingPlays={} reschedules={} deferred={} dropped={}\n",
         stats.beatClocks, stats.beatCommandsPending, stats.beatPendingPlays, stats.beatReschedules,
         stats.beatEventsDeferred, stats.beatEventsDropped);
+    (void)out.TryAppendFormat("audio modulation modulators={} mixes={} dropped={} nonFinite={}\n",
+                              stats.controlModulators, stats.controlMixes, stats.modulationDropped,
+                              stats.modulationNonFinite);
     return out.TryAppendFormat("audio output underrunCallbacks={} underrunFrames={}\n",
                                ring.underrunCallbacks, ring.underrunFrames);
 }
