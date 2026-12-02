@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRegistry.h>
@@ -96,8 +97,34 @@ TEST(ScriptHost_HandleRoundTripAndLiveness) {
             CHECK(host.SetContext(stranger.Value().Handle()).Error() == ErrorCode::WrongContext);
             REQUIRE(host.SetContext(handle));
 
+            // 파괴 요청 대상은 같은 프레임에 아직 살아 있다(B12 — const 읽기만 된다).
             REQUIRE(registry.RequestDestroy(access, handle));
+            CHECK(host.IsAlive(encoded.Value()));
+            thing.Value().Reset();
+            REQUIRE(registry.Collect(access));
             CHECK(!host.IsAlive(encoded.Value()));
+
+            // 회수한 slot을 새 객체가 다시 써도 옛 Ref 값(generation 다름)은 죽었다.
+            auto reused = registry.NewObject<Thing>(access, ThingType);
+            REQUIRE(reused);
+            CHECK(!host.IsAlive(encoded.Value()));
+            CHECK(host.IsAlive(host.ToVm(reused.Value().Handle()).Value()));
+
+            // slot·generation 최댓값도 왕복한다.
+            const ObjectHandle extreme{registry.HandleDomain(), NumericLimits<uint32>::Max(),
+                                       NumericLimits<uint32>::Max()};
+            auto packed = host.ToVm(extreme);
+            REQUIRE(packed);
+            CHECK(host.FromVm(packed.Value()) == extreme);
+
+            // 엔진 묶기는 EI2c2 전까지 사유와 함께 거부한다(조용히 0을 묶지 않는다).
+            sparks::VmBindRequest request;
+            request.kind = sparks::BytecodeRefKind::NativeFunction;
+            request.name = "Thing.Ping";
+            StringBuilder<256> reason(allocator);
+            CHECK(host.Bind(request, reason).Error() == ErrorCode::Unsupported);
+            CHECK(reason.View().Find("Thing.Ping", StringComparison::CaseSensitive) !=
+                  StringView::NotFound);
         }
 
         REQUIRE(other.Shutdown(other.OwnerAccess()));

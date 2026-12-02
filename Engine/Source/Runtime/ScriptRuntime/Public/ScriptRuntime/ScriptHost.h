@@ -13,6 +13,8 @@ class ObjectRegistry;
 // Registry 소유 스레드에서만 부른다(SR-D11).
 //
 // handle 표현(SR-D2): VM Ref 값(u64) = 상위 32비트 slot, 하위 32비트 generation. 0은 null이다.
+// 생존(IsAlive): Alive와 DestroyRequested는 살아 있다(파괴 요청 대상은 같은 프레임에 null이 아니다
+// — SparksBinding B12, 비 const 호출·setter 건너뛰기는 호출이 생명 주기로 정한다).
 //
 // 지금(EI2b) 하는 것: handle 변환, IsAlive, GetContext. 엔진 묶기·호출(Bind·GetField·SetField·
 // CallNative·IsA)은 EI2c, 로드·유지 자원은 EI4 — 그 전에는 묶기가 거부되고(사유를 남긴다) 호출은
@@ -37,7 +39,8 @@ public:
     // WrongContext다 (VM에 다른 Registry의 handle을 넘기지 않는다).
     Result<uint64> ToVm(ObjectHandle handle) const noexcept;
 
-    // VM Ref 값을 이 Registry의 handle로 되살린다(0은 null handle). 살아 있는지는 IsAlive가 본다.
+    // VM Ref 값을 이 Registry의 handle로 되살린다(0은 null handle). 검증 전 값이다 — 쓰는 쪽은 늘
+    // Registry의 생존·문맥 검사를 거친다(살아 있는지는 IsAlive가 본다).
     ObjectHandle FromVm(uint64 value) const noexcept;
 
     // GetContext가 돌려줄 문맥 객체다(EI3가 ScriptableComponent를 준다). null이면 문맥이 없다

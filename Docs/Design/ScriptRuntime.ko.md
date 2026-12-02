@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 7 · 상태: EI2a·EI2b 구현
+기준일: 2026-12-02 · 개정 8 · 상태: EI2a·EI2b 구현
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 8(2026-12-02): EI2b 리뷰 반영 — 종료 순서 계약(SR-D2 — 객체 회수 → 타입 해제 → runtime → Registry, 남은 instance는 Fatal), IsAlive는 Alive·DestroyRequested(lease 없는 InspectLifecycle).
 - 개정 7(2026-12-02): 엔진 참조를 이름이 아니라 안정 ID로 묶는다(SR-D3·SR-D4) — 형식 8의 REFS 항목에 엔진 선언 ID(FunctionId·FieldId·TypeId)와 주인 TypeId를 싣고, host는 TypeRegistry에서 ID로 찾는다(런타임은 binding schema 파일도 컴파일러도 읽지 않는다, 엔진 이름 바꾸기에도 안전하다). EI2c를 EI2c1(형식·컴파일러·VM 묶기 요청)과 EI2c2(host 묶기·호출)로 나눈다.
 - 개정 6(2026-12-02): EI2b 구현(6절).
 - 개정 5(2026-12-02): EI2a 리뷰 반영 — subobject attribute bit, verifier의 ID 중복·모르는 attribute 거부, 초기값 캡처의 전제(SL은 변경 가능한 전역이 없다, 결정성은 두 번 캡처해 대조, Buf는 attach마다 깊은 복사, 로드 객체는 `$init` 없음, 임시 instance용 VM API).
@@ -34,7 +35,7 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 
 - **SR-D1 모듈.** `Engine/Source/Runtime/ScriptRuntime`이다. 의존은 SparksVm·ObjectRuntime·ObjectSerialization(SR-D13)·Core다. 컴파일러(SparksCompiler)에는 의존하지 않는다 — 실행에 필요한 것은 bytecode에 싣는다(SR-D3). 시험만 컴파일러를 쓴다(4절).
 
-- **SR-D2 handle 표현과 session 수명.** VM의 Ref 값(u64)은 한 Registry 안의 handle이다: 상위 32비트 slot, 하위 32비트 generation(0은 null). host 하나와 그 VmSession은 Registry 하나에 묶이고, **Registry보다 먼저 닫힌다**(모든 Ref 값이 함께 사라진다 — 새 Registry는 slot·generation을 다시 쓰므로 옛 Ref가 남으면 다른 객체를 가리킨다). 편집기 World와 Tryout World는 session을 공유하지 않는다(EI3·EI6에 적는다). 다른 Registry의 handle은 VM에 넘기지 않는다(WrongContext).
+- **SR-D2 handle 표현과 session 수명.** VM의 Ref 값(u64)은 한 Registry 안의 handle이다: 상위 32비트 slot, 하위 32비트 generation(0은 null). host 하나와 그 VmSession은 Registry 하나에 묶인다. 종료 순서는 계약이다(개정 8): (1) 스크립트 클래스 객체를 모두 파괴·회수한다(Registry Shutdown 포함 — release hook이 session Detach를 부른다), (2) 이 묶음이 등록한 스크립트 타입을 해제한다, (3) ScriptRuntime을 소멸한다(붙은 instance가 남아 있으면 Fatal — 엔진 객체의 attach 표지가 남아 이중 release가 된다), (4) Registry를 소멸한다. 새 Registry는 slot·generation을 다시 쓰므로 옛 Registry의 Ref를 다른 Registry에 쓰지 않는다. 생존(IsAlive)은 Alive와 DestroyRequested다(파괴 요청 대상은 같은 프레임에 null이 아니다 — SparksBinding B12, 비 const 호출·setter 건너뛰기는 호출이 생명 주기로 정한다). 조회는 lease 없는 `InspectLifecycle`이다. 편집기 World와 Tryout World는 session을 공유하지 않는다(EI3·EI6에 적는다). 다른 Registry의 handle은 VM에 넘기지 않는다(WrongContext).
 
 - **SR-D3 bytecode 형식 8.** CLAS에 다음을 더한다.
   - 클래스: TypeId(16 byte).

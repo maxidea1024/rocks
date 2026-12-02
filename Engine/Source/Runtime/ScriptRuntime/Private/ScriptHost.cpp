@@ -63,8 +63,13 @@ bool ScriptHost::IsAlive(uint64 handle) noexcept {
         return false;
     }
 
-    // 살아 있고 파괴 요청 전이면 타입을 얻는다(파괴 요청·회수·재사용은 실패).
-    return registry_->AcquireType(access_, FromVm(handle)).IsOk();
+    // 살아 있거나 파괴 요청된 객체는 살아 있다(SparksBinding B12·B33 — 파괴 요청 대상도 같은
+    // 프레임의 스크립트에는 null이 아니고 const 읽기만 된다, 구분은 호출이 생명 주기로 한다).
+    // cutoff(Unreachable)·회수·재사용·다른 Registry는 죽었다. lease를 쥐지 않는 조회다(필드 접근·
+    // ISSOME마다 불린다).
+    auto lifecycle = registry_->InspectLifecycle(access_, FromVm(handle));
+    return lifecycle && (lifecycle.Value() == ObjectLifecycle::Alive ||
+                         lifecycle.Value() == ObjectLifecycle::DestroyRequested);
 }
 
 void ScriptHost::ReleaseHeld(uint64) noexcept {

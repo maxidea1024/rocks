@@ -1,5 +1,7 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
+#include <Platform/Fatal.h>
+
 // Sparks 실행 묶음(host·모듈·session)이다(Docs/Design/ScriptRuntime.ko.md SR-D2·4절 EI2b).
 namespace rocks {
 
@@ -10,7 +12,14 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
 }
 
 ScriptRuntime::~ScriptRuntime() noexcept {
-    // session(마지막 멤버)이 먼저 소멸하며 남은 instance를 Detach한다 — 모듈은 그 뒤에 놓인다.
+    // 종료 순서(SR-D2): 스크립트 클래스 객체를 먼저 회수해 release가 instance를 떼야 한다. 남은
+    // instance는 엔진 객체 쪽 attach 표지가 남은 것이라 뒤의 회수가 해제된 문맥으로 release를
+    // 부른다.
+    if (session_.AttachedCount() != 0) {
+        platform::Fatal("ScriptRuntime destroyed while script instances are attached");
+    }
+
+    // session(마지막 멤버)이 먼저 소멸하고 모듈은 그 뒤에 놓인다.
 }
 
 Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::BytecodeModule& module,
