@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Function.h>
 #include <Core/Optional.h>
+#include <EngineAudio/AudioBeatClock.h>
 #include <AudioAssets/MixBusData.h>
 #include <AudioAssets/SoundCategoryChain.h>
 #include <AudioAssets/SoundConcurrencyEntry.h>
@@ -76,7 +77,9 @@ enum class PlaybackEndReason : uint8 {
     // 엔진 종료가 끊었다.
     ShuttingDown,
     // clip 등록 실패 등 시작할 수 없었다.
-    Failed
+    Failed,
+    // 박자 재생 확정 때 sidecar 청크가 준비되지 않았고 notReady가 FailIfNotReady다(3.52.4절).
+    NotReady
 };
 
 enum class PlaybackEventKind : uint8 {
@@ -118,6 +121,14 @@ enum class PlayNotReadyPolicy : uint8 {
 };
 
 // 재생 옵션이다(AU3, 우선순위 AU7a, 동시 발음 AU7b, 버스 AU7f). 시작 시각 지정은 AU10.
+// 박자 재생 지정이다(PlayOptions::beat). onBeat는 박자 명령 단계(Queued·AboutToStart·Rescheduled·
+// Started·Canceled — 비어도 된다)다.
+struct BeatPlay {
+    BeatClockId clock;
+    audio::BeatBoundary boundary;
+    BeatCommandCallback onBeat;
+};
+
 struct PlayOptions {
     // 사운드 값에 곱하는 배수다. volume [0, MaxVoiceGain], pitch [MinPitch, MaxPitch](곱한 결과도
     // 같은 범위로 자른다).
@@ -166,6 +177,11 @@ struct PlayOptions {
     // 시작 청크가 아직 없을 때의 정책이다(스트림 재생만 — 3.46.11절). FailIfNotReady는 수락 때만
     // 보고, 가상화 실현·재시작은 StartWhenReady처럼 기다린다.
     PlayNotReadyPolicy notReady = PlayNotReadyPolicy::StartWhenReady;
+    // 박자 재생이다(3.52.4절 AU10a3 — UE PlayQuantized). 있으면 시계의 경계에 시작한다. 기한까지
+    // voice를 잡지 않고, 확정 때 sidecar 청크가 없으면 notReady를 박자 재생 규칙으로 본다
+    // (StartWhenReady는 다음 경계로 미룸·Rescheduled, FailIfNotReady는 Ended(NotReady), SkipToNow는
+    // 기한에 시작하고 건너뜀). 실제 시작 frame은 재생 결과 Started의 mixFrame이다.
+    Optional<BeatPlay> beat;
     // 결과 콜백이다(게임 스레드의 OnFrameBegin — 비어도 된다). 잡은 대상의 수명은 호출자 책임이다.
     // 엔진 종료 뒤에는 부르지 않는다.
     PlaybackEventCallback onEvent;
