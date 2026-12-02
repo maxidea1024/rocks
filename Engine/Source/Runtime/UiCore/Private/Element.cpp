@@ -879,6 +879,11 @@ Visibility Element::GetVisibility() const noexcept {
 }
 
 void Element::SetEnabled(bool enabled) noexcept {
+    UnbindEnabled();
+    ApplyEnabled(enabled);
+}
+
+void Element::ApplyEnabled(bool enabled) noexcept {
     if (enabled_ == enabled) {
         return;
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <UiCore/ElementAttribute.h>
 #include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {
@@ -37,7 +38,18 @@ public:
     ColorRef GetForegroundColor() const noexcept override;
 
     CheckState GetState() const noexcept;
+    // 상태를 준다. 묶음(BindState)이 있으면 푼다. Count 같은 잘못된 값이면 InvalidArgument다.
     Result<void> SetState(CheckState state) noexcept;
+    // 상태를 묶는다(Docs/Design/UiToolkit 32.3절 — UE SCheckBox IsChecked 속성). getter는 속성 갱신
+    // 단계에서 평가되고 바뀌면 다시 그린다. 묶인 동안 누르면 상태를 직접 바꾸지 않고 바뀔 값으로
+    // OnChanged만 부른다 — 모델이 바뀌면 getter가 따라온다(UE와 같다). getter가 잘못된 값(Count)을
+    // 돌려주면 Indeterminate로 그리고 Error 로그를 남긴다. 빈 delegate면 풀고 지금 값을 유지한다.
+    // 툴바 토글이 CommandList::IsChecked를 묶는 데 쓴다.
+    //
+    // 사용 예:
+    //   check->BindState(Delegate<CheckState()>::CreateLambda([&commands, id]() noexcept {
+    //       return commands.IsChecked(id) ? CheckState::Checked : CheckState::Unchecked; }));
+    void BindState(Delegate<CheckState()>&& getter) noexcept;
     void SetOnChanged(Delegate<void(CheckState)>&& callback) noexcept;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
@@ -54,7 +66,12 @@ private:
 
     CheckBoxStyle checkStyle_ = DefaultCheckBoxStyle();
     bool checkStyleExplicit_ = false;
-    CheckState state_ = CheckState::Unchecked;
+    // 묶음 getter 값을 거른다(잘못된 값은 Indeterminate, 처음 한 번 Error 로그).
+    CheckState EvaluateBoundState() noexcept;
+
+    ElementAttribute<CheckState, InvalidateReason::Paint> state_;
+    Delegate<CheckState()> stateGetter_;
+    bool invalidStateLogged_ = false;
     Delegate<void(CheckState)> onChanged_;
 };
 

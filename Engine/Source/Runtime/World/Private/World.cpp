@@ -132,11 +132,11 @@ Result<void> RegisterWorldTypes(ModuleRegistration& registration) noexcept {
 World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) noexcept
     : allocator_(allocator), objects_(allocator, types, desc.context, WorldRegistryOptions(desc)),
       name_(allocator), ticks_(allocator), subsystems_(allocator), subsystemTypes_(desc.subsystems),
-      timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), levels_(allocator),
-      levelSlots_(allocator), componentRecords_(allocator), pendingStart_(allocator),
-      pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
-      gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler), settings_(desc.settings),
-      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
+      timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), entityIndex_(allocator),
+      levels_(allocator), levelSlots_(allocator), componentRecords_(allocator),
+      pendingStart_(allocator), pendingComponentStart_(allocator), destroyActors_(allocator),
+      destroyComponents_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
+      settings_(desc.settings), collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     // 이름은 진단용이다. 복사에 실패하면 빈 이름으로 둔다.
@@ -156,6 +156,22 @@ Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {
     }
 
     physicsScene_ = scene;
+    return Result<void>::Success();
+}
+
+Result<void> World::SetBodyMaterialResolver(BodyMaterialResolver* resolver) noexcept {
+    // 물리 장면 접점과 같은 규칙이다(PhysicsModule 7.1.31절 PH7a2 — 진행 중에 바뀌면 요청이 다른
+    // 접점에 남는다).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (resolver != nullptr && bodyMaterialResolver_ != nullptr &&
+        bodyMaterialResolver_ != resolver) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    bodyMaterialResolver_ = resolver;
     return Result<void>::Success();
 }
 
@@ -292,6 +308,7 @@ Result<void> World::Initialize() noexcept {
         persistentLevel_ = {};
         ReleaseCVarScope();
         physicsScene_ = nullptr;
+        bodyMaterialResolver_ = nullptr;
         outerOpen_ = false;
         state_ = WorldState::Created;
         return initialized;
@@ -598,6 +615,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
 
         // 장면을 소유한 Subsystem이 정리됐으므로 남은 접점은 빌린 포인터일 뿐이다.
         physicsScene_ = nullptr;
+        bodyMaterialResolver_ = nullptr;
         outerOpen_ = false;
 
         // 모든 Actor가 정리됐으므로 영구 Level을 포함한 모든 Level 루트를 반환한다.

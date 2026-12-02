@@ -69,6 +69,12 @@ struct AudioControlStats {
     uint64 beatReschedules = 0;
     uint64 beatEventsDeferred = 0;
     uint64 beatEventsDropped = 0;
+    // 모듈레이션(3.53.7절): 살아 있는 모듈레이터 칸·믹스 수(현재값), 표가 차서 빠진 참조
+    // 수·유한하지 않은 patch 입력 수(누계).
+    uint32 controlModulators = 0;
+    uint32 controlMixes = 0;
+    uint64 modulationDropped = 0;
+    uint64 modulationNonFinite = 0;
     // 믹서의 읽지 않은 누적을 읽지 못해 커서 진행을 다음 묶음으로 미룬 수다(누계 — 3.44.6절).
     uint64 cursorUnreadRetries = 0;
     // 버스(3.45.8절): 지금 plan에 든 버스 수(Master 제외), plan 게시 수·미채택이 차서 미룬 수,

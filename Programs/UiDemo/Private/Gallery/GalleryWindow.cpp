@@ -40,7 +40,7 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
         return Result<SharedPtr<MenuBar>>::Failure(ErrorCode::NotReady);
     }
 
-    return gallery::BuildMainMenu(context_, app, definitions_, bindings_, *commands_, window, area);
+    return gallery::BuildMainMenu(context_, app, definitions_, *commands_, window, area);
 }
 
 const SharedPtr<CommandList>& GalleryWindow::Commands() const noexcept {
@@ -61,6 +61,10 @@ const DragDropPage& GalleryWindow::DragDrop() const noexcept {
 
 const ChartsPage& GalleryWindow::Charts() const noexcept {
     return charts_;
+}
+
+EditorPartsPage& GalleryWindow::EditorParts() noexcept {
+    return editorParts_;
 }
 
 BrowserView* GalleryWindow::ContentBrowser() const noexcept {
@@ -211,6 +215,16 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
 
         charts_ = Move(charts.Value());
         result = AddTab(dock, ChartsTab, charts_.root);
+    }
+
+    if (result) {
+        auto editorParts = BuildEditorPartsPage(context_);
+        if (!editorParts) {
+            return Fail("editor parts page", editorParts);
+        }
+
+        editorParts_ = Move(editorParts.Value());
+        result = AddTab(dock, EditorPartsTab, editorParts_.root);
     }
 
     if (result) {

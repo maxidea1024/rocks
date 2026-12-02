@@ -11,6 +11,7 @@
 #include <World/Physics/HitResult.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Physics/BodyCreateDesc.h>
+#include <World/Physics/BodyMaterialResolver.h>
 #include <World/Physics/PhysicsScene.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/PrimitiveComponent.h>
@@ -506,6 +507,13 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
         return false;
     }
 
+    // override 재질을 처음 기다리는 동안은 body를 만들지 않는다(PhysicsModule 7.1.31절 PH7a2 —
+    // 메시 형상처럼, 다음 우선순위 재질로 시뮬레이션하지 않는다). 값이 오면
+    // ApplyOverrideBodyMaterial이 만든다.
+    if (!hasOverrideMaterial_ && OverrideRequestPending()) {
+        return false;
+    }
+
     // 할당 실패면 상태를 원한다(만들기가 그 오류를 낸다 — 조용히 body 없이 두지 않는다).
     BodyGeometry geometry(overlappingComponents_.GetAllocator());
     if (auto built = BuildBodyGeometry(geometry); built && geometry.IsEmpty()) {
@@ -722,7 +730,7 @@ void PrimitiveComponent::SetNotifyRigidBodyCollision(bool notify) noexcept {
     }
 }
 
-void PrimitiveComponent::SetBodyMaterial(const BodyMaterial& material) noexcept {
+void PrimitiveComponent::ApplyBodyMaterial(const BodyMaterial& material) noexcept {
     if (bodyMaterial_ == material) {
         return;
     }
@@ -737,6 +745,147 @@ void PrimitiveComponent::SetBodyMaterial(const BodyMaterial& material) noexcept 
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
         scene->SetBodyMaterial(body, Handle(), material);
+    }
+}
+
+// UE GetSimplePhysicalMaterial 우선순위(BodyInstance.cpp:3178–3247): body override → (컴포넌트
+// override — UE 기본 null) → BodySetup 재질 → (머티리얼 — PH7b) → 기본 재질(7.1.31절 PH7a2).
+void PrimitiveComponent::RefreshBodyMaterial() noexcept {
+    ApplyBodyMaterial(hasOverrideMaterial_ ? overrideMaterial_ : FallbackBodyMaterial());
+}
+
+void PrimitiveComponent::UpdateBodyMaterialValue() noexcept {
+    bodyMaterial_ = hasOverrideMaterial_ ? overrideMaterial_ : FallbackBodyMaterial();
+}
+
+Result<void>
+PrimitiveComponent::SetPhysMaterialOverride(const SoftObjectRef<Object>& material) noexcept {
+    if (auto valid = material.Validate(); !valid) {
+        return valid;
+    }
+
+    if (bodySettings_.physMaterialOverride == material) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = bodySettings_.physMaterialOverride.TryAssign(material); !assigned) {
+        return assigned;
+    }
+
+    // 요청은 등록된 동안만 있다(등록 전 값은 OnRegister가 요청한다). 옛 요청을 놓아 늦은 통지가
+    // 오지 않는다.
+    const bool registered = IsRegistered();
+    if (registered) {
+        ReleaseOverrideMaterial();
+    }
+
+    // null이면 다음 우선순위로 바꾼다. 아니면 새 값이 올 때까지 지금 값을 둔다(위 설명).
+    if (material.IsNull()) {
+        hasOverrideMaterial_ = false;
+        overrideMaterial_ = BodyMaterial{};
+        RefreshBodyMaterial();
+    }
+
+    if (registered) {
+        RequestOverrideMaterial();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrimitiveComponent::ApplyOverrideBodyMaterial(AssetId requested,
+                                                           const BodyMaterial* material) noexcept {
+    // 늦게 끝난 옛 요청이 새 override에 옛 값을 넣지 않게 지금 값과 대조한다(메시 사본과 같다).
+    const SoftObjectRef<Object>& current = bodySettings_.physMaterialOverride;
+    if (requested.IsNull() || requested != current.asset || current.objectPath.ByteCount() != 0) {
+        return component_checks::Invalid();
+    }
+
+    // 원천이 다르면 장면이 결합 방식을 잘못 읽는다(null 원천은 기본 재질로 본다 — BodyMaterial).
+    if (material != nullptr && (!IsValidBodyMaterial(*material) || material->source != requested)) {
+        return component_checks::Invalid();
+    }
+
+    hasOverrideMaterial_ = material != nullptr;
+    overrideMaterial_ = material != nullptr ? *material : BodyMaterial{};
+    RefreshBodyMaterial();
+    // 값을 기다리느라 만들지 않은 body를 만든다(WantsSystemState — 받은 값이 오면 원한다).
+    if (IsRegistered() && !HasSystemState(SystemStateKind::Physics) &&
+        WantsSystemState(SystemStateKind::Physics)) {
+        if (auto created = RecreateSystemStateNow(SystemStateKind::Physics); !created) {
+            LogContextScope context("World", GetWorld().Name());
+            Log::Warning(LogWorld,
+                         "Primitive component #{Slot} body was not created after its physical "
+                         "material arrived: {Error} ({Code})",
+                         Handle().slot, ErrorCodeName(created.Error()),
+                         DiagSystemStateRecreateFailed);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool PrimitiveComponent::IsBodyMaterialPending() const noexcept {
+    return IsRegistered() && OverrideRequestPending();
+}
+
+bool PrimitiveComponent::OverrideRequestPending() const noexcept {
+    if (!HasWorld() || bodySettings_.physMaterialOverride.IsNull()) {
+        return false;
+    }
+
+    const BodyMaterialResolver* resolver = GetWorld().GetBodyMaterialResolver();
+    return resolver != nullptr && resolver->IsPending(Handle());
+}
+
+bool PrimitiveComponent::IsReadyToStart() const noexcept {
+    return !IsBodyMaterialPending() && SceneComponent::IsReadyToStart();
+}
+
+void PrimitiveComponent::RequestOverrideMaterial() noexcept {
+    const AssetId material = bodySettings_.physMaterialOverride.asset;
+    if (bodySettings_.physMaterialOverride.IsNull()) {
+        return;
+    }
+
+    if (bodySettings_.physMaterialOverride.objectPath.ByteCount() != 0) {
+        LogContextScope context("World", GetWorld().Name());
+        Log::Warning(LogWorld,
+                     "Primitive component #{Slot} physical material override {Asset} is not "
+                     "resolved: sub-object paths are not supported ({Code})",
+                     Handle().slot, material, DiagPhysMaterialUnresolved);
+        return;
+    }
+
+    BodyMaterialResolver* resolver = GetWorld().GetBodyMaterialResolver();
+    if (resolver == nullptr) {
+        // 재질 에셋을 읽지 않는 World다(호스트 구성 — 조용히 넘기지 않는다).
+        LogContextScope context("World", GetWorld().Name());
+        Log::Warning(LogWorld,
+                     "Primitive component #{Slot} physical material override {Asset} is not "
+                     "resolved: the world has no body material resolver ({Code})",
+                     Handle().slot, material, DiagPhysMaterialUnresolved);
+        return;
+    }
+
+    if (auto requested = resolver->Request(Handle(), material); !requested) {
+        LogContextScope context("World", GetWorld().Name());
+        Log::Warning(LogWorld,
+                     "Primitive component #{Slot} physical material override {Asset} could not be "
+                     "requested: {Error} ({Code})",
+                     Handle().slot, material, ErrorCodeName(requested.Error()),
+                     DiagPhysMaterialUnresolved);
+    }
+}
+
+void PrimitiveComponent::ReleaseOverrideMaterial() noexcept {
+    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (BodyMaterialResolver* resolver = GetWorld().GetBodyMaterialResolver()) {
+        resolver->Release(Handle());
     }
 }
 
@@ -1418,10 +1567,23 @@ Result<void> PrimitiveComponent::OnRegister() noexcept {
                      "Primitive component #{Slot} collision profile '{Profile}' is not in the "
                      "profile table; using its custom collision values ({Code})",
                      Handle().slot, CollisionProfileName(), DiagCollisionProfileMissing);
-        return Result<void>::Success();
+    } else if (auto copied = CopyResolvedProfile(table, resolved, bodySettings_); !copied) {
+        return copied;
     }
 
-    return CopyResolvedProfile(table, resolved, bodySettings_);
+    // override 재질을 요청한다(7.1.31절 PH7a2 — 값은 나중 통지가 넣는다, 그 전 body는 다음
+    // 우선순위 재질).
+    RequestOverrideMaterial();
+    return Result<void>::Success();
+}
+
+void PrimitiveComponent::OnUnregister() noexcept {
+    ReleaseOverrideMaterial();
+    hasOverrideMaterial_ = false;
+    overrideMaterial_ = BodyMaterial{};
+    // body는 이미 지웠다(물리 상태 정리가 먼저다) — 값만 다음 우선순위로 맞춘다.
+    UpdateBodyMaterialValue();
+    SceneComponent::OnUnregister();
 }
 
 } // namespace rocks

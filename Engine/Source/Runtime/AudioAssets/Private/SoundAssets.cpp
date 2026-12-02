@@ -1,3 +1,4 @@
+#include <AudioAssets/Modulation/ControlModulator.h>
 #include <AudioAssets/AudioObjectKey.h>
 
 #include <AudioAssets/AttenuationSettings.generated.h>
@@ -258,6 +259,13 @@ Result<SoundSourceRef> SoundSource::MakePlayable(Allocator& allocator, ObjectReg
 
     if (auto flattened = FlattenBusSends(busSends, false, allocator, registry, access,
                                          playable.busSendCount, playable.busSends);
+        !flattened) {
+        return Made::Failure(flattened.Error());
+    }
+
+    // 모듈레이션 대상(3.53.2절)이다.
+    if (auto flattened =
+            MakeSoundModulationValue(modulation, playable.modulation, allocator, registry, access);
         !flattened) {
         return Made::Failure(flattened.Error());
     }

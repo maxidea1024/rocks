@@ -241,6 +241,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BodySettings::physMaterialOverride",
+      "id": "3b94284679904daa8b2efc8b1df18ebe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BodySettings::positionIterations",
       "id": "7cdb100bea164ac7af61b22ef4503ca7",
       "aliases": [],

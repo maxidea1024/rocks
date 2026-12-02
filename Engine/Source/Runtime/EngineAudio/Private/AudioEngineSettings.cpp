@@ -205,6 +205,29 @@ constinit cvar::CVar<int32> OcclusionFilterScaleVar =
         .Help("1 scales the occlusion low-pass frequency by 0.25. Read every frame.")
         .Range(0, 1);
 
+// 모듈레이션(3.53.7절, UE au.EnableAudioModulation·au.Modulation.ForceClampAllModulationValues·
+// au.Concurrency.IncludeVolumeModulation).
+constinit cvar::CVar<int32> ModulationEnabledVar =
+    cvar::Var("audio.modulation.enable", 1)
+        .Help("0 freezes modulators (generators, mixes, patches); destinations keep their last "
+              "values. "
+              "Read every frame.")
+        .Range(0, 1);
+
+constinit cvar::CVar<int32> ModulationForceClampVar =
+    cvar::Var("audio.modulation.forceclamp", 0)
+        .Help("1 clamps every control bus value to [0, 1] even when its parameter does not. Read "
+              "every "
+              "frame.")
+        .Range(0, 1);
+
+constinit cvar::CVar<int32> ConcurrencyIncludeVolumeModulationVar =
+    cvar::Var("audio.concurrency.includevolumemodulation", 0)
+        .Help(
+            "Volume modulation in loudness estimates for concurrency and voice priority: 0 off, 1 "
+            "one-shots only, 2 all sounds. Read every frame.")
+        .Range(0, 2);
+
 // 가상화(3.41.3절, UE au.VirtualLoops.* — AudioVirtualLoop.cpp:9–42, au.MaxWorldDistance).
 constinit cvar::CVar<int32> VirtualEnabledVar =
     cvar::Var("audio.virtual.enabled", 1)
@@ -273,14 +296,15 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
         MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, OutputChannelsVar,
         DeviceStallMsVar, DeviceRetryMsVar, AudioDevicesCommand, AudioDeviceCommand, VoicesScaleVar,
         VoicesCountVar, AudioQualityGroup, AudioStatsCommand, AudioBeatClocksCommand,
-        AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand,
-        AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar,
-        StreamRingFramesVar, StreamMaxStreamsVar, StreamWideStreamsVar, StreamCacheKilobytesVar,
-        StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar,
-        MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar,
-        OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
-        VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
-        VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar);
+        AudioModulationCommand, AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand,
+        AudioCaptureCommand, AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar,
+        MaxVoicesVar, StreamRingFramesVar, StreamMaxStreamsVar, StreamWideStreamsVar,
+        StreamCacheKilobytesVar, StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar,
+        FocusInitializeOnFirstUpdateVar, MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar,
+        InterfaceVolumeVar, OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar,
+        VirtualEnabledVar, VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
+        VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar,
+        ModulationEnabledVar, ModulationForceClampVar, ConcurrencyIncludeVolumeModulationVar);
 }
 
 uint32 ComputeEffectiveVoiceLimit(uint32 maxVoices, int32 count, float scale) noexcept {

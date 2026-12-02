@@ -70,6 +70,7 @@ extern cvar::CVar<int32> ReverbMultichannelVar;
 // 진단 콘솔 명령(3.49.5절 — AudioDiagnostics.cpp)이다.
 extern cvar::ConsoleCommand AudioStatsCommand;
 extern cvar::ConsoleCommand AudioBeatClocksCommand;
+extern cvar::ConsoleCommand AudioModulationCommand;
 extern cvar::ConsoleCommand AudioPlaybacksCommand;
 extern cvar::ConsoleCommand AudioPlaybackCommand;
 extern cvar::ConsoleCommand AudioBusesCommand;
@@ -89,6 +90,9 @@ extern cvar::CVar<float> DialogueVolumeVar;
 extern cvar::CVar<float> InterfaceVolumeVar;
 extern cvar::CVar<float> OcclusionCheckIntervalVar;
 extern cvar::CVar<int32> OcclusionDisableVar;
+extern cvar::CVar<int32> ModulationEnabledVar;
+extern cvar::CVar<int32> ModulationForceClampVar;
+extern cvar::CVar<int32> ConcurrencyIncludeVolumeModulationVar;
 extern cvar::CVar<int32> OcclusionFilterScaleVar;
 extern cvar::CVar<int32> VirtualEnabledVar;
 extern cvar::CVar<int32> VirtualAllowPlayWhenSilentVar;

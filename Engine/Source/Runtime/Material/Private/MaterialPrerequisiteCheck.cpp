@@ -104,8 +104,6 @@ Result<void> CollectUsedPrerequisites(const Material& material,
     const BlendMode blend = material.traits.blendMode;
     const MaterialPrerequisite blendPrerequisite = BlendModePrerequisite(blend);
     const Use uses[] = {
-        {!material.physicalMaterial.IsNull(), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterial"},
         {!material.physicalMaterialMask.IsNull(), MaterialPrerequisite::PhysicalMaterial,
          "physicalMaterialMask"},
         {!material.renderTracePhysicalMaterials.IsEmpty(), MaterialPrerequisite::PhysicalMaterial,
@@ -150,8 +148,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         {!instance.sparseVolumeTextureOverrides.IsEmpty(),
          MaterialPrerequisite::SparseVolumeTexture, "sparseVolumeTextureOverrides"},
         {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
-        {HasOverride(instance.physicalMaterialOverride), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialOverride"},
         {!instance.physicalMaterialMask.IsNull(), MaterialPrerequisite::PhysicalMaterial,
          "physicalMaterialMask"},
         {AnySet(instance.physicalMaterialMap), MaterialPrerequisite::PhysicalMaterial,
