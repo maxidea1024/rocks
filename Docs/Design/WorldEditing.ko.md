@@ -170,12 +170,13 @@
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| WE1 | Core `DeriveGuid`. `entityGuid` 필드·안정 ID 등록, Spawn 발급·`SpawnParams::entityGuid`·발급 실패, World 색인(Entity ID — 레벨 인스턴스 결합 포함)·`FindActorByEntityId`·`Actor::EntityId()`, 편입 유일성 검사·값 없음 거부·`AdoptLevel(levelInstanceGuid)`, 색인 제거(파괴 요청·Spawn 되감기·편입 실패 정리·`DestroyLevel`·종료), `ReissueEntityGuids`, `World::RestoreComponent`, Spawn 비용 측정 | World 시험: 발급·이어받기·발급 실패·중복 `AlreadyExists`·파괴 요청 직후 같은 ID 다시 Spawn·편입 중복 거부·인스턴스 Guid로 두 번 편입·옛 데이터 거부·Spawn 되감기와 편입 실패의 색인 정리·`DestroyLevel` 뒤 조회 빈 handle·graph 왕복 값 유지·`ReissueEntityGuids` 뒤 편입·`RestoreComponent` 이름 유지와 점유 거부 |
+| WE1a | Core `DeriveGuid`(ContentHashing). `entityGuid` 필드·안정 ID 등록, Spawn 발급·`SpawnParams::entityGuid`·발급 실패, World 색인(Entity ID — 레벨 인스턴스 결합 포함)·`FindActorByEntityId`·`GetEntityId`, 편입 유일성 검사·값 없음 거부·`AdoptLevel(levelInstanceGuid)`, 색인 제거(파괴 요청·편입 실패 되감기·World API 밖 정리) | `DeriveGuid` 기준값·경계 시험, World 시험: 발급·이어받기·중복 `AlreadyExists`·파괴 요청 직후 같은 값으로 다시 Spawn·옛 Actor 정리가 새 항목을 지우지 않음·인스턴스 없이 다시 편입하면 거부·인스턴스 둘로 같은 Level 편입·값 없음 `CorruptData`·Level 안 겹침 거부·graph 왕복 값 유지. 기존 편입 시험은 원본이 살아 있는 World에 다시 편입하므로 인스턴스 편입으로 바꿨다 |
+| WE1b | `ReissueEntityGuids`(메모리 그래프 — 복제 기능과 함께), `World::RestoreComponent`(이름 지정 복원 — Strata ST4c 구조 기록과 함께), Spawn 발급 비용 측정 | 쓰는 곳과 함께 시험 |
 | WE2 | `EntityRef`와 `Resolve`·`MakeEntityRef`(범위 규칙), Level 원래 값 색인, `SoftEntityId` 리플렉션 값 형식(`ids add --type`, 직렬화·경로·값 같음), `ReissueEntityGuids`의 참조 고치기 | 시험: Actor·Component·하위 객체 왕복, 상주하지 않으면 빈 handle, World 밖 객체 거부, 저장 왕복, 같은 레벨을 인스턴스 둘로 편입했을 때 패키지 안 참조가 각 인스턴스 안으로 풀림, 다른 Level에서 인스턴스 안 Actor 참조, 서로 가리키는 두 Actor를 복제한 뒤 새 쌍끼리 풀림 |
 | WE3 | 3.2절 공통 필드 setter·`Apply`·통지 필드, 실행 중 API가 검사 뒤 setter를 부르게, Transform `Validate`, `BeforeEdit` 상태 검사, 사후 처리 대기열(overlap·활성 전환), `tickSettings` 다시 등록 | 시험: `EditField`로 변환을 바꾸면 실행 중 API와 같은 dirty·Render·물리 결과, undo(`ApplyUndo`)가 되돌리고 같은 전파, 멤버 경로(이동만)가 setter·`Validate`를 지남, 비유한 값 거부, 대입 묶음(`PathCommitThroughSetter`)·Interactive Cancel의 `Apply`, Static·Movable 섞인 다중 선택의 결과, Registry 참조 필드 쓰기 거부, Tryout World의 Static 편집 거부, 실행 중 이동의 통지 |
 | WE4 | 레벨 패키지(4장) — 에셋 쪽과 별도 스펙 | 그 스펙 |
 
-WE1이 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE2·WE3은 WE1 뒤 차례로 한다.
+WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1b는 쓰는 곳(복제 기능·구조 undo)과 같이 한다. WE2·WE3은 WE1 뒤 차례로 한다.
 
 ## 7. 다른 문서 개정
 
