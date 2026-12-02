@@ -26,6 +26,7 @@ public class RocksExport : ModuleRules
 				"MaterialBaking",
 				"MeshBuilder",
 				"MeshDescription",
+				"PhysicsCore",
 				"Projects",
 				"RHI",
 				"SkeletalMeshDescription",

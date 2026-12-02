@@ -204,7 +204,7 @@ private:
     };
 
     struct PipelineKey {
-        MeshPass pass = MeshPass::DepthPrepass;
+        MeshPass pass = MeshPass::PositionDepth;
         graphics::CullMode cull = graphics::CullMode::Back;
         uint32 stride = 0;
         graphics::PipelineHandle pipeline;

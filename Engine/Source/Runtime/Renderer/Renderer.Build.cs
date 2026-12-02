@@ -15,7 +15,7 @@ public sealed class Renderer : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["RenderData", "RendererShaders", "RenderBase", "RenderGraph", "Graphics", "Task", "Core"];
+    protected override string[] PublicDependencies => ["RenderData", "RendererShaders", "MaterialSchema", "MaterialRuntime", "ShaderCore", "RenderBase", "RenderGraph", "Graphics", "Task", "Core"];
 
     // The module lifetime object registers the View and Scene shared constant slots (ModuleLoader start context); its RegisterSettings
     // registers the renderer CVars (Config).

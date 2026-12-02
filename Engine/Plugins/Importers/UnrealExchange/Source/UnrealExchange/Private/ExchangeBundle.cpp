@@ -61,6 +61,7 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::MaterialFunction, "MaterialFunction"},
     {ExchangeClass::MaterialFunctionInstance, "MaterialFunctionInstance"},
     {ExchangeClass::MaterialParameterCollection, "MaterialParameterCollection"},
+    {ExchangeClass::PhysicalMaterial, "PhysicalMaterial"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {
@@ -1224,7 +1225,8 @@ bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
            type == ExchangeClass::MaterialInstanceConstant ||
            type == ExchangeClass::MaterialFunction ||
            type == ExchangeClass::MaterialFunctionInstance ||
-           type == ExchangeClass::MaterialParameterCollection;
+           type == ExchangeClass::MaterialParameterCollection ||
+           type == ExchangeClass::PhysicalMaterial;
 }
 
 ExchangeBundle::ExchangeBundle(Allocator& allocator) noexcept

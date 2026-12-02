@@ -168,7 +168,12 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
 
             label.Value()->SetColor(style_.label.color);
             label.Value()->SetVisibility(Visibility::HitTestInvisible);
-            auto built = padded.Value()->SetPadding(style_.labelPadding);
+            // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
+            auto built = padded.Value()->SetStyleBrush(StyleBrush::None());
+            if (built) {
+                built = padded.Value()->SetPadding(style_.labelPadding);
+            }
+
             if (built) {
                 built = padded.Value()->TryAddChild(label.Value());
             }

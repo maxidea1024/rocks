@@ -4,24 +4,36 @@
 #include <Graphics/PipelineState.h>
 #include <RenderData/RenderIds.h>
 
-// 그리기 항목 키다(Docs/Design/Renderer 22.3절, 4.2절). 인스턴스마다 pass별로 추가·행렬식 부호가
-// 바뀔 때만 다시 만든다(캐시). 프레임마다 묶음은 가시 목록과 이 키로 만든다(22.7절). RS0a2의 키는
-// (pass, 메시, 컬 방향)이고 머티리얼이 오면 셰이더 집합·상태 묶음이 더해진다(RS0b).
+// 그리기 항목 키다(Docs/Design/Renderer 22.3절, 23.4절 개정 32, 4.2절). 인스턴스의 section마다
+// pass별로 만들고, 인스턴스 추가·행렬식 부호 변화·머티리얼 배정·쓰는 머티리얼의 판정 변화 때만 다시
+// 만든다(캐시). 프레임마다 묶음은 가시 목록과 이 키로 만든다(22.7절).
 namespace rocks::render {
 
-// 렌더러 메시 pass다(RS0a2 — 위치 전용 두 pass).
+// 렌더러 메시 pass다(23.4절 pass 분류 — UE FDepthPassMeshProcessor·FBasePassMeshProcessor).
 enum class MeshPass : uint8 {
-    DepthPrepass = 0,
-    Velocity = 1
+    // 위치 전용 depth다(WPO·PDO·마스크를 쓰지 않는 section — DepthPositionOnly*).
+    PositionDepth = 0,
+    // 머티리얼 depth다(WPO·PDO·마스크 section — DepthPassVertex·DepthPassPixel).
+    MaterialDepth = 1,
+    // 위치 전용 velocity다(마스크·WPO·PDO section은 빠진다 — 결정 RB7).
+    Velocity = 2,
+    // base pass다(모든 Draw section — ForwardOpaque*).
+    BasePass = 3
 };
 
-inline constexpr uint32 MeshPassCount = 2;
+inline constexpr uint32 MeshPassCount = 4;
 
 struct DrawItemKey {
-    MeshPass pass = MeshPass::DepthPrepass;
+    MeshPass pass = MeshPass::PositionDepth;
     RenderMeshId mesh;
-    // 물체 행렬식이 음수면 Front다(ShaderSystem 7.2절 8항 — 감김이 뒤집힌다).
+    // section 머티리얼이 양면이면 None, 아니면 물체 행렬식이 음수면 Front(ShaderSystem 7.2절 8항 —
+    // 감김이 뒤집힌다), 양수면 Back이다.
     graphics::CullMode cull = graphics::CullMode::Back;
+    // 머티리얼을 묶는 pass(MaterialDepth·BasePass)의 section 머티리얼이다. 위치 전용 pass는
+    // null이라 머티리얼이 달라도 같은 묶음이 된다.
+    RenderMaterialId material;
+    // 메시 section 번호다.
+    uint32 section = 0;
 
     bool operator==(const DrawItemKey&) const noexcept = default;
 };
