@@ -62,6 +62,8 @@ UE는 독(`Runtime/Slate`)과 색 선택기(`Runtime/AppFramework`)를 런타임
 
 **Runtime에 남는다(확정).** 기본 컨트롤(버튼·체크·콤보·슬라이더·`SpinBox`·진행·편집 텍스트·이미지·하이퍼링크), 배치(격자·stack·overlay·분할 막대·크기 상자·wrap·anchor canvas), 스크롤, 목록·트리·타일·carousel, 텍스트·리치 텍스트·마크다운, 효과(blur·offscreen), 툴팁·`MenuAnchor`·지점 메뉴(`MenuPanel`·`MenuRow`·`MenuBuilder`·`MenuContext`), 끌어 놓기, 색 견본 `ColorBlock`, `UiWidget`·`UiScreens`·`UiRender`·`UiWorld` 전체.
 
+**UW4c 부품(2026-12-02 확정).** UI 세션이 이 문서의 코드 기준 커밋 뒤에 더한 에디터 기본 부품(UI 툴킷 31장)은 게임 UI도 쓰는 범용 부품이라 Runtime에 남긴다: `SegmentedControl`·`ExpandableArea`·`ExpanderArrow`·`Hyperlink`·`SectionHeader`·`Separator`·`InlineErrorText`·`ErrorHint`·`TextComboBox`·`SuggestionTextBox`·`RolloutBox`, 그리고 `EditableComboBox`(UE에서도 런타임 Slate 부품이다). UI 세션(rocks-51)과 합의했다. 같은 묶음의 `ActionButton`·`NoticeBox`만 옮긴다.
+
 **감사 항목(ST2a에서 확정).**
 
 | 부품 | 기본값 | 확인할 것 |
@@ -71,15 +73,17 @@ UE는 독(`Runtime/Slate`)과 색 선택기(`Runtime/AppFramework`)를 런타임
 | 열 머리(`HeaderRow`·열 정렬·폭 끌기) | Runtime에 남긴다 | 목록·트리의 여러 열 행이 열 머리 없이 설 수 있는지. 설 수 있으면 `ToolElements`로 |
 | 검색 상자 `SearchBox` | Runtime에 남긴다(게임 인벤토리·설정 검색) | Widget 래퍼 계획 |
 | 창 제목줄(`WindowTitleBar`·`WindowChrome`·`WindowControlButton`·`AppIcon`) | Runtime에 남긴다(게임 창도 자체 제목줄을 쓸 수 있다) | — |
-| 오류 표시 `ErrorHint`·`InlineErrorText`, `SectionHeader`, `TextEntryPopup`, `SegmentedControl`, `ExpandableArea` | Runtime에 남긴다 | 편집 텍스트·콤보가 기대는지 |
+| 오류 표시 `ErrorHint`·`InlineErrorText`, `SectionHeader`, `TextEntryPopup`, `SegmentedControl`, `ExpandableArea` | Runtime에 남긴다 | 확정(2026-12-02, 아래 UW4c 부품 문단) |
 | 키 선택 `InputKeySelector` | Runtime에 남긴다(게임 키 재지정, `UiWidget` 래퍼 있음) | — |
 
 ### 5.4 이동 방법
 
-- 범주마다 **동작이 바뀌지 않는 이동 커밋** 하나로 한다(독 → 색 → 차트 → 메뉴 막대 → 나머지). 내용 수정과 섞지 않는다. 도구 스타일 집합의 등록 이전은 등록 시점이 바뀌므로 이동 커밋과 따로 한다.
+- **동작이 바뀌지 않는 이동 커밋** 하나로 한다(2026-12-02 — UI 세션이 코드 편집을 멈춘 동안 끝내려고 범주별이 아니라 한 커밋으로 했다). 내용 수정과 섞지 않는다.
+- 도구 스타일 집합의 등록 이전(`EditorStyleName`·`AddEditorStyles` → ToolElements)은 등록 시점이 바뀌는 동작 변경이라 이동 커밋과 따로 하고, UiDemo가 그 집합을 쓰는 곳을 함께 고쳐야 해서 창 호스트 WH1([UI 툴킷](../UiToolkit/33-WindowHost.ko.md) 33.10절 — UiDemo 편집 구간)과 같은 묶음에서 한다.
 - namespace는 `rocks::ui`를 유지한다. 바뀌는 것은 모듈 소속과 include 경로다(`<UiFramework/Docking/DockManager.h>` → `<ToolElements/Docking/DockManager.h>`). 모듈 API 매크로는 `ROCKS_TOOLELEMENTS_API`가 된다.
-- 시험도 함께 옮긴다(`UiFramework/Tests`의 해당 시험 → `ToolElements/Tests`). `EngineTests`는 Program이라 Developer 모듈 시험을 넣을 수 있다. 시험 include 루트가 지금 `Engine/Source/Runtime`뿐이라(`FoundationTests.Build.cs:330-331`) Developer 루트를 더한다. 차트 시험은 private 헤더를 include한다(`XYChartTests.cpp:9-10`, `FlameChartTests.cpp:7`).
-- 경로가 박힌 정책을 함께 고친다: `PolicyChecks.UiElementCasts.cs:8-17`(Element 형 변환 검사 루트), `PolicyChecks.UiRenderBoundary.cs:9-31`(UI 공개 헤더의 그래픽 이름 검사 루트), `PolicyChecks.ApiMacros.cs:70-72`(Charts private 헤더 경로).
+- 시험도 함께 옮긴다(`UiFramework/Tests`의 해당 시험 → `ToolElements/Tests`). 파일 통째로 옮기는 것: Breadcrumb·ChartData·Color(ColorBlock 제외)·EyeDropperButton·FlameChart·InlineEditableText·MenuBar·XYChart 시험. 파일 안에서 갈라 옮기는 것: `EditorBasicsTests.cpp`의 `ActionButton`·`NoticeBox` 시험(→ `ToolButtonsTests.cpp`), `FrameTests.cpp`의 독 시험 둘(→ `DockManagerTests.cpp`). 옮긴 시험은 UiFramework 시험 도우미(`RichTextTestSupport.h`·`RegionMapCheck.h`)를 `<UiFramework/Tests/...>` 철자로 include한다(시험 include 소유 규칙이 허용하는 "보이는 모듈의 Tests 영역"). 시험 이름 접두는 `ToolElements_`로 바꾼다. `EngineTests`는 Program이라 Developer 모듈 시험을 넣을 수 있다. 시험 include 루트가 지금 `Engine/Source/Runtime`뿐이라(`FoundationTests.Build.cs:330-331`) Developer 루트를 더한다. 차트 시험은 private 헤더를 include한다(`XYChartTests.cpp:9-10`, `FlameChartTests.cpp:7`).
+- 경로가 박힌 정책을 함께 고친다: `PolicyChecks.UiElementCasts.cs:8-17`(Element 형 변환 검사 루트), `PolicyChecks.UiRenderBoundary.cs:9-31`(UI 공개 헤더의 그래픽 이름 검사 루트), `PolicyChecks.ApiMacros.cs:70-72`(Charts private 헤더 경로 — 시험이 부르는 `ChartOverlay`·`ChartLegendItem`·`FlameHighlight`는 매크로가 `ROCKS_TOOLELEMENTS_API`로 바뀐다).
+- `ActionButton`·`NoticeBox`가 쓰는 `UiFramework` private 헤더 `Text/PlainLabel.h`는 공개 헤더 `UiFramework/Text/PlainLabel.h`로 올리고 함수에 `ROCKS_UIFRAMEWORK_API`를 붙인다. 평문 글자를 레이블에 셰이핑하는 작은 도우미라 다른 모듈의 부품도 쓸 만하다(복사본을 두지 않는다).
 - UiDemo는 `ToolElements` 의존을 더한다. 갤러리 탭 구성은 바뀌지 않는다.
 - 리플렉션 타입이 섞여 있으면 안정 ID는 그대로 두고 모듈 소속만 바꾼다(ID 등록 파일의 모듈 칸 갱신).
 - 옮긴 뒤 `UiFramework`·`UiCore`가 `ToolElements`를 참조하는 곳이 남으면 type 의존 검사가 규칙 로드에서 거부한다. 따로 정책을 더할 필요는 없다.

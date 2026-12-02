@@ -1,6 +1,6 @@
 # Rocks Strata — 에디터 구조와 착수 계획
 
-기준일: 2026-12-02 · 개정 2 · 상태: **설계 초안**(결정 STD1–STD16은 권장안, STD1·STD3·STD5·STD9는 사용자 확인 대기. 교차 검증 1회 반영 — 14.1절). 구현은 없다.
+기준일: 2026-12-02 · 개정 2 · 상태: **설계 초안**(결정 STD1–STD16 권장안으로 확정. 교차 검증 반영 — 14.1절·15.10절). 구현은 없다.
 
 Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이티브 에디터다([전체 계획](../EngineImplementationPlan.ko.md) 22절). 이 문서는 에디터 코드를 **어디에 두고**(폴더·모듈), **무엇이 먼저 끝나야 하며**(선행 작업), **어떤 순서로 짓는지**(마일스톤)를 정한다. 에디터 기능 하나하나의 상세 설계(Transaction, Inspector, viewport 등)는 각 마일스톤 착수 때 이 폴더에 장을 더한다.
 
@@ -38,3 +38,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [12. 다른 문서 개정](12-OtherDocRevisions.ko.md)
 - [13. 범위 밖과 열린 항목](13-OutOfScope.ko.md)
 - [14. 개정 기록](14-Revisions.ko.md)
+- [15. Transaction(ST4a 상세 설계)](15-Transactions.ko.md)
