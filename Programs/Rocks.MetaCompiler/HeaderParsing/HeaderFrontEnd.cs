@@ -78,8 +78,15 @@ internal sealed partial class HeaderFrontEnd
 
             plainRecords.UnionWith(header.PlainRecords);
             plainTemplates.UnionWith(header.PlainTemplates);
+            // 모듈 리플렉션 헤더의 using 선언을 합친다. 같은 이름이 다른 대상을 가리키면 어느 쪽인지 정할 수 없으므로 오류다.
             foreach ((string name, string target) in header.UsingDeclarations)
             {
+                if (usingDeclarations.TryGetValue(name, out string? earlier) && earlier != target)
+                {
+                    throw new MetadataException($"using declaration {name} names {target} here but {earlier} in another reflected header of the module", "RMC2001",
+                        "Give the using declarations of one name the same target in every reflected header of the module, or qualify the type.").At(new(input.Path, 1));
+                }
+
                 usingDeclarations[name] = target;
             }
         }

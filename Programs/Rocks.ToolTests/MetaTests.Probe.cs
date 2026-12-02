@@ -337,7 +337,7 @@ internal static partial class MetaTests
                 }
 
                 arguments.AddRange(MetaCompilerArguments.FrontEndArguments(environment));
-            var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
+                var result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
                 Verify.That(result.ExitCode != 0, "invalid nested declaration was accepted");
                 Verify.Contains($"{bad}:{line}: error RMC2000".Replace('\\', '/'), result.StdErr.Replace('\\', '/'), "nested source file and physical line");
                 Verify.Contains("hint:", result.StdErr, "nested declaration correction guidance");
