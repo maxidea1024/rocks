@@ -225,6 +225,29 @@ internal static partial class SelfTests
             Verify.That(failures.Any(failure => failure.Message.Contains("more than one catalog entry", StringComparison.Ordinal)),
                 "duplicate catalog class: " + string.Join("; ", failures));
         });
+        suite.Add("Policy.Sha256Usage", () =>
+        {
+            NoFailures(PolicyChecks.Sha256Usage(options.Root));
+            using TemporaryDirectory temporary = new();
+            // 양성: 허용 밖 파일의 include·타입·함수(파일마다 첫 줄 하나).
+            temporary.Write("Engine/Source/Runtime/Asset/Private/Hash.cpp", "#include <Core/Hash/Sha256.h>\nSha256Digest digest;\n");
+            temporary.Write("Engine/Source/Developer/Tool/Private/File.cpp", "int x;\nauto d = HashFileSha256(file, buffer);\n");
+            temporary.Write("Programs/Probe/Private/Main.h", "rocks::Sha256 hasher;\n");
+            // 음성: CH5 허용 경로, 주석·문자열 안, 이름이 다른 식별자, 제3자 폴더.
+            temporary.Write("Core/Source/Runtime/Crypto/Private/Hkdf.cpp", "#include <Core/Hash/Sha256.h>\nSha256 hasher;\n");
+            temporary.Write("Engine/Source/Runtime/RenderBase/Tests/NoiseTexturesTests.cpp", "Sha256Digest digest;\n");
+            temporary.Write("Engine/Source/Runtime/Other/Private/Ok.cpp",
+                "// Sha256Digest was renamed\nconst char* text = \"Sha256\";\nint preprocessedSha256Count = 0;\n");
+            temporary.Write("Engine/Source/ThirdParty/Lib/lib/sha.h", "struct Sha256 {};\n");
+            var failures = PolicyChecks.Sha256Usage(temporary.Root);
+            var expected = new HashSet<(string, int)>
+            {
+                ("Engine/Source/Runtime/Asset/Private/Hash.cpp", 1), ("Engine/Source/Developer/Tool/Private/File.cpp", 2),
+                ("Programs/Probe/Private/Main.h", 1),
+            };
+            Verify.That(failures.Select(failure => (failure.Path, failure.Line)).ToHashSet().SetEquals(expected),
+                "sha256-usage lines: " + string.Join("; ", failures));
+        });
         suite.Add("Policy.NodeGraphBoundary", () =>
         {
             NoFailures(PolicyChecks.NodeGraphBoundary(options.Root));
