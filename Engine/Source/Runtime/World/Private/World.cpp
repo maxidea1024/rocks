@@ -132,11 +132,11 @@ Result<void> RegisterWorldTypes(ModuleRegistration& registration) noexcept {
 World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) noexcept
     : allocator_(allocator), objects_(allocator, types, desc.context, WorldRegistryOptions(desc)),
       name_(allocator), ticks_(allocator), subsystems_(allocator), subsystemTypes_(desc.subsystems),
-      timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), levels_(allocator),
-      levelSlots_(allocator), componentRecords_(allocator), pendingStart_(allocator),
-      pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
-      gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler), settings_(desc.settings),
-      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
+      timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), entityIndex_(allocator),
+      levels_(allocator), levelSlots_(allocator), componentRecords_(allocator),
+      pendingStart_(allocator), pendingComponentStart_(allocator), destroyActors_(allocator),
+      destroyComponents_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
+      settings_(desc.settings), collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     // 이름은 진단용이다. 복사에 실패하면 빈 이름으로 둔다.
