@@ -1578,6 +1578,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::physicalMaterial",
+      "id": "1ed50e01804243fc84882ead33512968",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::positiveBoundsExtension",
       "id": "241c17f83de1480ebc4d70ab2acfa003",
       "aliases": [],

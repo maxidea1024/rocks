@@ -6,6 +6,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <Meta/GeneratedType.h>
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>
@@ -14,6 +15,7 @@
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldLog.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
@@ -403,6 +405,20 @@ ReadSharedMeshLoadInfo(const ComponentAssetReady& ready) noexcept {
 
         if (auto read = ReadStaticMeshLoadInfo(*value.Value(), packageValue.Value(), info); !read) {
             error = read.Error();
+            return;
+        }
+
+        // 메시 물리 재질이다(hard 참조라 메시와 함께 상주 — PhysicsModule 7.1.31절 PH7a2). 쓸 수
+        // 없으면(다른 클래스·범위 밖 값) 메시 로드는 계속하고 기본 재질로 둔다(Warning).
+        const ObjectHandle material = value.Value()->physicalMaterial.Handle();
+        if (!material.IsNull()) {
+            if (auto read = ReadPhysicalBodyMaterial(registry, registry.OwnerAccess(), material,
+                                                     info.bodyMaterial);
+                !read) {
+                Log::Warning(LogStaticMeshLoad,
+                             "Static mesh {Asset} physical material is not used: {Error} ({Code})",
+                             ready.asset, ErrorCodeName(read.Error()), DiagPhysMaterialUnresolved);
+            }
         }
     });
     if (!opened) {
@@ -649,6 +665,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredTriangles = info.deferredTriangles;
     loadedMesh_.doubleSidedGeometry = info.doubleSidedGeometry;
+    loadedMesh_.bodyMaterial = info.bodyMaterial;
     if (auto copied =
             CopyBodyCollisionDefaults(info.defaultCollision, loadedMesh_.defaultCollision);
         !copied) {
@@ -686,7 +703,10 @@ void StaticMeshComponent::OnLoadedMeshChanged() noexcept {
     // UE SetStaticMesh(StaticMeshComponent.cpp:2407·2414·2418·2427): bounds 갱신, 렌더 상태가
     // 있으면 표시·없으면 다시 만들기, 물리 상태 다시 만들기(없던 상태도 원하면 만든다 — 메시가
     // 들어와 형상이 생긴 경우, 33.4절). 등록 전·해제 뒤에는 RecreateSystemStateNow가 무동작이다.
+    // 메시 물리 재질이 바뀌었을 수 있으므로 실효 재질 값을 먼저 다시 정한다(PhysicsModule 7.1.31절
+    // PH7a2 — 곧 지울 옛 body에는 보내지 않고, 다시 만드는 body가 새 재질을 쓴다).
     InvalidateBounds();
+    UpdateBodyMaterialValue();
     if (HasSystemState(SystemStateKind::Render) || !WantsSystemState(SystemStateKind::Render)) {
         MarkRenderStateDirtyIfPresent();
     } else {

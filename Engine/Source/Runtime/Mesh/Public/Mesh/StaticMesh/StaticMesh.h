@@ -17,6 +17,7 @@
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <Object/ObjectRefs.h>
 #include <Object/StructRefArray.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 
 // 정적 메시 에셋 클래스다(Docs/Design/MeshAnimationAssets 5.1절·5.5.1절 3, UE UStaticMesh). 필드
 // 이름은 Rocks 규칙(camelCase, bool에 b 접두 없음)이고 기본값은 UE 생성자 값이다. EditorOnly 구분은
@@ -88,6 +89,9 @@ public:
     ROCKS_PROPERTY() int32 lodForCollision = 0;
     // 충돌을 양면으로 다룬다(UE BodySetup bDoubleSidedGeometry).
     ROCKS_PROPERTY() bool doubleSidedGeometry = false;
+    // 메시 body 물리 재질이다(UE BodySetup PhysMaterial — hard 참조라 메시와 함께 로드, 없으면
+    // null). body override 다음 우선순위다(PhysicsModule 7.1.31절 PH7a2).
+    ROCKS_PROPERTY() ObjectRef<PhysicalMaterial> physicalMaterial;
     // lightmap 설정이다(보존 — 라이트맵 단계).
     ROCKS_PROPERTY() int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
     ROCKS_PROPERTY() int32 lightMapCoordinateIndex = 0;

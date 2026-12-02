@@ -159,6 +159,22 @@ Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::SetBodyMaterialResolver(BodyMaterialResolver* resolver) noexcept {
+    // 물리 장면 접점과 같은 규칙이다(PhysicsModule 7.1.31절 PH7a2 — 진행 중에 바뀌면 요청이 다른
+    // 접점에 남는다).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (resolver != nullptr && bodyMaterialResolver_ != nullptr &&
+        bodyMaterialResolver_ != resolver) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    bodyMaterialResolver_ = resolver;
+    return Result<void>::Success();
+}
+
 Result<void> World::BuildWorldCollisionProfiles() noexcept {
     if (settings_ == nullptr) {
         collisionProfiles_ = CollisionProfileTable(allocator_);
@@ -292,6 +308,7 @@ Result<void> World::Initialize() noexcept {
         persistentLevel_ = {};
         ReleaseCVarScope();
         physicsScene_ = nullptr;
+        bodyMaterialResolver_ = nullptr;
         outerOpen_ = false;
         state_ = WorldState::Created;
         return initialized;
@@ -598,6 +615,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
 
         // 장면을 소유한 Subsystem이 정리됐으므로 남은 접점은 빌린 포인터일 뿐이다.
         physicsScene_ = nullptr;
+        bodyMaterialResolver_ = nullptr;
         outerOpen_ = false;
 
         // 모든 Actor가 정리됐으므로 영구 Level을 포함한 모든 Level 루트를 반환한다.

@@ -12,6 +12,7 @@ using Rocks.Build.Rules;
 // Mesh/StaticMesh (source LOD, cooked render LOD and render data, load validation), depending on MeshSource, Material and GraphicsTypes.
 // Stage MA5b1 (section 6.7.1) adds Mesh/SkeletalMesh (SkinnedAsset, SkeletalMesh, source LOD, skin weight profile info, cooked skinned
 // render LOD with morph targets and profiles, render data, load validation), depending on Animation for Skeleton and BoneHierarchy.
+// PhysicsAssets: the mesh physical material (StaticMesh physicalMaterial — UE BodySetup PhysMaterial, Docs/Design/PhysicsModule section 7.1.31).
 // Engine Runtime module: ObjectRuntime for reflection, CoreTypeBindings for the Vec3d, Rotator<double> and Transform mirrors and
 // AssetRuntime for BulkDataRef, Package and diagnostics. Generated headers are <Mesh/MeshBuildSettings.generated.h> and
 // <Mesh/SimpleCollision.generated.h>, module registration is rocks::generated::Mesh::RegisterModuleTypes (called by RegisterMeshTypes),
@@ -23,5 +24,5 @@ public sealed class Mesh : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Collision", "MeshSource", "Material", "GraphicsTypes", "Animation"];
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Collision", "PhysicsAssets", "MeshSource", "Material", "GraphicsTypes", "Animation"];
 }

@@ -20,5 +20,7 @@ public sealed class WorldIntegration : EngineModuleRules
     // texture render cache uploads; AssetRuntime comes through it). RenderBase: the render lane, render handles and cooked texture uploads.
     // EngineAssets: ComponentAssetLoader, the shared component asset load system (Docs/Design/EngineRuntime chapter 33) that requests the
     // static mesh and delivers its load copy. CurveAssets: the timeline track curves (inline values and curve asset soft references — Docs/Design/EngineRuntime chapter 32).
-    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "CurveAssets", "EngineAssets"];
+    // PhysicsAssets: PhysicalMaterial, read by the body material resolver (BodyMaterialResolverSubsystem) and the mesh load copy
+    // (Docs/Design/PhysicsModule section 7.1.31, PH7a2).
+    protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "CurveAssets", "EngineAssets", "PhysicsAssets"];
 }
