@@ -338,6 +338,12 @@ public:
     Result<void> SetStreamingDistanceMultiplier(float multiplier) noexcept;
 
 protected:
+    // 로드 사본의 메시 물리 재질이다(PhysicsModule 7.1.31절 PH7a2 — UE BodySetup PhysMaterial,
+    // 사본이 없으면 기본 재질). override 값이 없을 때 쓴다.
+    BodyMaterial FallbackBodyMaterial() const noexcept override {
+        return loadedMeshInfo_ ? loadedMesh_.bodyMaterial : BodyMaterial{};
+    }
+
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
     usize SlotOverlayLimit() const noexcept override {
         return loadedMeshInfo_ ? loadedMesh_.materialSlotCount

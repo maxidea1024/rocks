@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::density",
+      "id": "75d419227fe5417686b5a58cd2d041b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::friction",
+      "id": "76bb8f258d9d485aaa05d4842c08722e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::frictionCombineMode",
+      "id": "f9bb770c6e184cf8915af4df47a61cc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::raiseMassToPower",
+      "id": "37e1d9feafe9438985c363682a838ea2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::restitution",
+      "id": "c8726af41978438f957679db1b9f5906",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::restitutionCombineMode",
+      "id": "e7186b0bbebb4b5a8d533098c17de31d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::sleepAngularVelocityThreshold",
+      "id": "3d4d0579cfa9457ebc401720eaee1c55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::sleepCounterThreshold",
+      "id": "2274ba1af7124e07a40e380a5b0c78a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::sleepLinearVelocityThreshold",
+      "id": "aa6b34f2ff144fd390b4ef19e645fc44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::staticFriction",
+      "id": "fafb4b1499f44689922501d329233364",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalMaterial::surfaceType",
+      "id": "c924b223585146bd8c08b808f012fb90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicalMaterial",
+      "id": "379aa9a78fa640ca9f31c3e12010db10",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

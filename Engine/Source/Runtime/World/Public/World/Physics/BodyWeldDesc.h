@@ -6,7 +6,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
-#include <World/Physics/BodyMaterial.h>
+#include <Collision/BodyMaterial.h>
 #include <World/Physics/BodyShapeElement.h>
 
 namespace rocks {

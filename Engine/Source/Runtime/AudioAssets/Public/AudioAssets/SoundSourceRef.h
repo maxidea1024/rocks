@@ -3,6 +3,7 @@
 #include <Audio/DistanceAttenuation.h>
 #include <AudioAssets/AttenuationTypes.h>
 #include <AudioAssets/MixBusData.h>
+#include <AudioAssets/Modulation/SoundModulationData.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
@@ -146,6 +147,8 @@ struct SoundPlayable {
     bool enableBusSends = true;
     uint32 busSendCount = 0;
     MixBusSendValue busSends[MaxMixBusSends];
+    // 모듈레이션 대상(사운드 층 — 3.53.4절)이다.
+    SoundModulationValue modulation;
     // 진단용 원본 에셋과 revision이다(메모리 생성이면 빈 값).
     AssetId asset;
     uint64 revision = 0;

@@ -69,6 +69,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 39(2026-12-02): PH7a2 완료(19d637085). PH7b를 PH7b1a(Material 모듈 — 머티리얼 스펙의 "hard로 바꾸지 않는다"를 뒤집음, UE와 같고 메시와 함께 상주)·PH7b1b·PH7b2·PH7b3으로 나눔. 삼각형 재질은 Jolt 32개 한도라 압축 번호와 메시 나눔, manifold reduction은 끄지 않는다(UE constraint 재질 하나). 머티리얼 슬롯 변경은 질량을 다시 계산하지 않는다(UE `SetMaterial`).
+- 개정 38(2026-12-02): PH7a1 완료(294148803). PH7a2: World 모듈은 에셋을 못 읽으므로 override 재질은 World 해석 접점(`BodyMaterialResolver` — 물리 장면 접점과 같은 규칙)으로 요청하고 WorldIntegration이 `ComponentAssetLoader`로 구현한다. 메시 물리 재질은 hard 참조(UE BodySetup `PhysMaterial`). `BodyMaterial`은 Collision으로 옮기고 컴포넌트 값 setter는 없앤다(UE에 없다).
 - 개정 37(2026-12-02): CY2 완료(24f03f9e3), PH7을 PH7a(물리 재질 에셋·body 재질·접촉 결합·override·메시 재질)와 PH7b(머티리얼 물리 재질·삼각형별 재질·hit 재질)로 나눔(7.1.31절 — 07e). UE 5.8 결합은 두 재질 결합 방식의 큰 값이고 override 플래그는 효과가 없다.
 - 개정 36(2026-12-02): PH6e5a 완료(58085b0ee), CY2 착수(Cylinder 형상 4.5절 — 실린더 원소·질의 형상, 메시 `CollisionCylinder`).
 - 개정 35(2026-12-02): PH6e5를 PH6e5a(`ComplexCollisionMesh` — 쿠킹 Build 의존)로 줄이고, 삼각형별 물리 재질은 물리 재질 에셋이 먼저 있어야 하므로 새 PH7(물리 재질 에셋)로 옮긴다.

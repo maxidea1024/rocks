@@ -206,6 +206,10 @@ Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,
         }
     }
 
+    if (auto valid = ValidateSoundModulationValue(playable.modulation); !valid) {
+        return Created::Failure(valid.Error());
+    }
+
     // 동시 발음 항목: 수 ≤ MaxConcurrencyGroups, 키가 있고, 설정이 범위 안이다(3.41.2절).
     if (playable.concurrencyCount > MaxConcurrencyGroups) {
         return Created::Failure(ErrorCode::CapacityExceeded);

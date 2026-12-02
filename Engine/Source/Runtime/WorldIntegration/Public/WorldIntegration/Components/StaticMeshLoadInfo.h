@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -57,6 +58,7 @@ struct StaticMeshLoadInfo {
         deferredTriangles = TriangleMeshDeferral::None;
         doubleSidedGeometry = false;
         defaultCollision.Reset();
+        bodyMaterial = BodyMaterial{};
     }
 
     // 메시 지역 공간의 확장 bounds다(UE GetBounds = ExtendedBounds — 원점·extent·반지름, cm).
@@ -85,6 +87,9 @@ struct StaticMeshLoadInfo {
     usize deferredConvexes = 0;
     // 메시 기본 충돌 값이다(PhysicsModule 7.1.28절 — useDefaultCollision 컴포넌트가 쓴다).
     BodyCollisionDefaults defaultCollision;
+    // 메시 물리 재질 값이다(StaticMesh physicalMaterial — UE BodySetup PhysMaterial, PhysicsModule
+    // 7.1.31절 PH7a2). 재질이 없거나 쓸 수 없으면 기본 재질(source null)이다.
+    BodyMaterial bodyMaterial;
 };
 
 // mesh에서 사본을 채운다(30.3절 — StaticMeshExtendedBounds와 슬롯 수, PhysicsModule 7.1.26·7.1.27절

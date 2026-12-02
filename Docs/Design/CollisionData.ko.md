@@ -1,6 +1,6 @@
 # Rocks 충돌 데이터: 채널·응답·profile·body 값
 
-기준일: 2026-11-25, 개정 2(CD1 구현). 개정 2: CD1 구현과 리뷰어 1명의 UE 대조(치명 0, 중요 4, 경미 9) 반영 — 새 모듈 `Collision`(CDD1), redirect 우선순위·중복 규칙을 UE와 맞춤, 없는 profile 해석의 UE 차이와 CD2 의무, UE와 다른 점 표(4.1절), CD3 항목 보강.
+기준일: 2026-12-02, 개정 3(CD1 구현). 개정 3: body 값에 `physMaterialOverride`(6.3절 — PhysicsModule PH7a2). 개정 2: CD1 구현과 리뷰어 1명의 UE 대조(치명 0, 중요 4, 경미 9) 반영 — 새 모듈 `Collision`(CDD1), redirect 우선순위·중복 규칙을 UE와 맞춤, 없는 profile 해석의 UE 차이와 CD2 의무, UE와 다른 점 표(4.1절), CD3 항목 보강.
 
 이 문서는 물리 시스템 없이 정할 수 있는 충돌 데이터를 정한다. 다루는 것은 충돌 채널·응답·충돌 켬 상태, profile 표(UE `UCollisionProfile`), 컴포넌트의 body 값(UE `FBodyInstance`의 영속 필드)이다. 물리 모듈(CR16)과 Jolt 어댑터는 이 데이터를 읽기만 한다. 상태 표기는 **설계**(코드 없음)와 **구현**(단계 표 9절)이다. UE 경로 약어는 `E/` = `Engine/Source/Runtime/Engine/`, `PC/` = `Engine/Source/Runtime/PhysicsCore/`, `Config/` = UE `Engine/Config/`(UE 5.8.4)다.
 
@@ -189,6 +189,7 @@
 | `customDofPlaneNormal` | (0, 0, 0) | `CustomDOFPlaneNormal`(`:403`) | CustomPlane 모드 |
 | `walkableSlope` | {`Default`, 0도} | `WalkableSlopeOverride`(`FWalkableSlopeOverride` — `EngineTypes.h:3694-3757`, struct `:3724`: Default·Increase·Decrease·Unwalkable, 각도 도) | 물리가 아니라 캐릭터 이동(CM13)이 읽는다 |
 | `overrideWalkableSlope` | 거짓 | `bOverrideWalkableSlopeOnInstance`(`:388`) | 위와 같다 |
+| `physMaterialOverride` | null | `PhysMaterialOverride`(`UPhysicalMaterial*` — Rocks는 타입 없는 `SoftObjectRef` — World 객체의 에셋 참조, 패키지 의존·redirect에 잡힌다) | body 재질 우선순위 첫째(PhysicsModule 7.1.31절 PH7a2 — 컴포넌트가 World 해석 접점으로 로드) |
 
 - `Default` DOF 모드는 프로젝트 물리 설정의 기본 모드(UE `UPhysicsSettings::DefaultDegreesOfFreedom`)를 따른다. 그 설정은 물리 설정 struct(CR16)에 둔다.
 - UE DOF 잠금 축이 월드 축인지 body 초기 방향 축인지는 물리 단계에서 확인한다(미확인 — 8절).

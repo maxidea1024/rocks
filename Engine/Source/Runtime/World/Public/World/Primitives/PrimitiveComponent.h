@@ -9,7 +9,7 @@
 #include <World/Lights/LightingChannels.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyGeometry.h>
-#include <World/Physics/BodyMaterial.h>
+#include <Collision/BodyMaterial.h>
 #include <World/Physics/BodyMotion.h>
 #include <World/Physics/BodySettingsChange.h>
 #include <World/Physics/ComponentPhysicsStateChange.h>
@@ -420,21 +420,49 @@ public:
         return bodySettings_;
     }
 
-    // body 물리 재질 값이다(PhysicsModule 7.1.31절 PH7a1 — 해석한 값, 기본은 UE 기본 재질).
+    // 실효 body 물리 재질 값이다(PhysicsModule 7.1.31절 PH7a2 — UE GetSimplePhysicalMaterial
+    // 우선순위: 받은 override 값, 없으면 FallbackBodyMaterial — 정적 메시는 메시 재질, 그 밖은 UE
+    // 기본 재질). body를 만들 때·weld할 때 쓰고, 바뀌면 body에 반영한다(밀도·질량을 다시 계산하고
+    // 다음 접촉부터 결합에 쓴다 — weld면 루트 body의 이 부분).
     const BodyMaterial& GetBodyMaterial() const noexcept {
         return bodyMaterial_;
     }
 
-    // body 물리 재질 값을 둔다(PhysicsModule 7.1.31절 PH7a1 — 재질 에셋 해석은 컴포넌트 쪽이 하고
-    // 그 값을 넣는다, PH7a2). body를 만들 때·weld할 때 쓰고, body가 있으면 장면에
-    // 반영한다(밀도·질량을 다시 계산하고 다음 접촉부터 결합에 쓴다 — weld면 루트 body의 이 부분).
+    // body 물리 재질 override 참조다(bodySettings.physMaterialOverride — 없으면 null).
+    const SoftObjectRef<Object>& GetPhysMaterialOverride() const noexcept {
+        return bodySettings_.physMaterialOverride;
+    }
+
+    // override 재질 참조를 바꾼다(UE SetPhysMaterialOverride — 같은 값이면 아무것도 하지 않는다).
+    // 등록된 동안이면 옛 요청을 놓고 World 해석 접점에 새 재질을 요청한다. null이면 받은 값을
+    // 지우고 다음 우선순위로 바꾼다. null이 아니면 새 값이 올 때까지 지금 실효 재질을 둔다(UE는
+    // 재질이 이미 로드돼 있어 곧바로 바뀐다 — 다음 우선순위를 거쳐 질량이 두 번 바뀌지 않게).
+    // 오류: 잘못된 soft 참조 값·할당 실패(값 유지).
     //
     // 사용 예:
-    //   BodyMaterial ice;
-    //   ice.friction = 0.05;
-    //   ice.source = iceAsset;   // 재질 에셋에서 해석한 값(결합 방식 — BodyMaterial 설명)
-    //   box.SetBodyMaterial(ice);
-    void SetBodyMaterial(const BodyMaterial& material) noexcept;
+    //   SoftObjectRef<Object> ice(allocator);
+    //   (void)ice.TryAssign(iceAsset, {});
+    //   (void)box.SetPhysMaterialOverride(ice);   // 얼음 재질이 로드되면 body 마찰이 바뀐다
+    Result<void> SetPhysMaterialOverride(const SoftObjectRef<Object>& material) noexcept;
+
+    // 해석 접점이 override 재질 값을 넣는다(성공이면 material, 로드·해석 실패면 nullptr — 실효
+    // 재질은 다음 우선순위). requested는 요청한 에셋이다. 값을 기다리느라 body를 만들지 않았으면
+    // 넣은 뒤 만든다. 오류: requested가 지금 override(경로 없는 대표 에셋)와 다름(InvalidArgument
+    // — 늦게 끝난 옛 요청, 값 유지), 범위 밖 값이거나 원천이 requested가 아님(InvalidArgument —
+    // 값 유지, IsValidBodyMaterial).
+    Result<void> ApplyOverrideBodyMaterial(AssetId requested,
+                                           const BodyMaterial* material) noexcept;
+
+    // 받은 override 값이 있는지다.
+    bool HasOverrideBodyMaterial() const noexcept {
+        return hasOverrideMaterial_;
+    }
+
+    // override 재질 요청이 통지를 기다리는지다(World 밖·등록 전·접점 없음이면 거짓).
+    bool IsBodyMaterialPending() const noexcept;
+
+    // override 재질 요청이 대기 중이면 거짓이다(소유 Actor 시작을 미룬다 — 메시 로드와 같다).
+    bool IsReadyToStart() const noexcept override;
 
     // --- 물리 body(Docs/Design/PhysicsModule 2.3–2.5절, 7.1.3절) ---
 
@@ -926,6 +954,24 @@ protected:
     // (CollisionProfileMissing — CollisionData 9절 CD2). 파생이 재정의하면 이것을 먼저 부른다.
     Result<void> OnRegister() noexcept override;
 
+    // override 재질 요청을 놓고 받은 값을 지운다(PhysicsModule 7.1.31절 PH7a2). 파생이 재정의하면
+    // 이것을 부른다.
+    void OnUnregister() noexcept override;
+
+    // override 값이 없을 때의 재질이다(PhysicsModule 7.1.31절 PH7a2 — UE BodySetup PhysMaterial
+    // 다음의 기본 재질). 기본은 UE 기본 재질이고 StaticMeshComponent는 메시 물리 재질이다. 값이
+    // 바뀌면 파생이 RefreshBodyMaterial을 부른다.
+    virtual BodyMaterial FallbackBodyMaterial() const noexcept {
+        return BodyMaterial{};
+    }
+
+    // 실효 재질(override 값 또는 FallbackBodyMaterial)을 다시 정해 바뀌면 body에 반영한다.
+    void RefreshBodyMaterial() noexcept;
+
+    // 실효 재질 값만 다시 정한다(body에 보내지 않는다 — 곧 물리 상태를 다시 만들거나 이미 지운
+    // 자리, 다시 만드는 body가 이 값을 쓴다).
+    void UpdateBodyMaterialValue() noexcept;
+
     // 물리 시스템 상태(2.3절): World에 장면이 있고 형상이 있으며 실효 충돌 켬이 NoCollision이
     // 아니면 body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반 동작이다. 파생이 재정의하면
     // 이것을 부른다.
@@ -962,6 +1008,16 @@ protected:
     void UpdateBodyGeometry() noexcept;
 
 private:
+    // 재질 값을 실효 값으로 두고 body가 있으면 장면에 반영한다(weld면 루트 body의 이 부분).
+    void ApplyBodyMaterial(const BodyMaterial& material) noexcept;
+    // override 재질을 해석 접점에 요청한다(override가 없으면 무동작, 접점이 없거나 요청이 실패하면
+    // Warning PhysMaterialUnresolved). 놓기는 World 연결로 판단한다(OnUnregister에서도 부른다).
+    void RequestOverrideMaterial() noexcept;
+    void ReleaseOverrideMaterial() noexcept;
+    // 접점이 override 요청을 기다리는지다(등록 표지를 보지 않는다 — 등록 중 body 생성 판정이
+    // 쓴다, 등록 해제가 요청을 놓는다).
+    bool OverrideRequestPending() const noexcept;
+
     // weld(7.1.23절)다. WeldToImplementation은 UE 같은 이름(부모가 지금 부모일 때 루트를 찾아 합침
     // — 합쳤으면 참). WeldInto는 root(그 body·월드 transform)에 바로 합친다(자기 body를 지움).
     // 실패하면 Warning WeldFailed와 자기 body를 다시 만든다. UnWeldInternal은 recreateBody면 자기
@@ -1046,8 +1102,12 @@ private:
     // 빈 값 = 클래스 기본(DefaultCollisionProfileName).
     ROCKS_PROPERTY(ReadOnly, Name = "collisionProfileName") String collisionProfileName_;
     ROCKS_PROPERTY(ReadOnly, Name = "bodySettings") BodySettings bodySettings_;
-    // 해석한 body 물리 재질 값이다(실행 상태 — 원천은 재질 에셋 참조, PH7a2).
+    // 실효 body 물리 재질 값이다(실행 상태 — 원천은 재질 에셋 참조, PH7a2).
     ROCKS_NATIVE() BodyMaterial bodyMaterial_;
+    // 해석 접점이 넣은 override 재질 값이다(실행 상태 — hasOverrideMaterial_이 참일 때만 뜻이
+    // 있다).
+    ROCKS_NATIVE() BodyMaterial overrideMaterial_;
+    ROCKS_NATIVE() bool hasOverrideMaterial_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse") bool ignoreRadialImpulse_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce") bool ignoreRadialForce_ = false;
     // 물리 body다(실행 상태 — 저장하지 않는다).
