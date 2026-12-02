@@ -130,7 +130,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 
 ### 16.7 Editor Parts
 
-에디터 화면을 이루는 조합 부품이다. UW4d1–UW4d3에서 Element 부품으로 만들고 이 탭에 둔다. UW4d1은 메뉴·툴바 빌더와 메뉴 스택, UW4d2는 회전·변환 입력, 기본값 되돌리기 버튼, 명령 단축키 표(34장 — 숫자·벡터 입력과 컬러 피커는 UW4n·UW4p에 이미 있다), UW4d3은 디테일 패널의 이름·값 격자다(35장 — 겉모습만 ToolElements, 리플렉션·Transaction 연결은 Strata ST6 Inspector).
+에디터 화면을 이루는 조합 부품이다. UW4d1–UW4d3에서 ToolElements 부품으로 만들고 이 탭에 둔다. Object 모델에 닿는 Editor 모듈 부품(Inspector 등)은 이 갤러리가 아니라 Strata 부품 갤러리 패널([Rocks Strata](../RocksStrata/10-Decisions.ko.md) STD12)에 둔다. UW4d1은 메뉴·툴바 빌더와 메뉴 스택, UW4d2는 회전·변환 입력, 기본값 되돌리기 버튼, 명령 단축키 표(34장 — 숫자·벡터 입력과 컬러 피커는 UW4n·UW4p에 이미 있다), UW4d3은 디테일 패널의 이름·값 격자다(35장 — 겉모습만 ToolElements, 리플렉션·Transaction 연결은 Strata ST6 Inspector).
 
 - **디테일 패널**(UE `SDetailsView`·`IDetailCustomization`): 검색 상자, 범주 머리(펼침), 이름·값 두 열과 그 사이 분할선, 행 종류(bool 체크 상자, 정수·실수 숫자 입력, 벡터·회전(축 색 띠 X 빨강·Y 초록·Z 파랑), 색(색 막대 + 컬러 피커 열기), 열거(콤보), 문자열(편집 상자), 객체 참조(이름 + 고르기 단추), 배열 머리(개수, 더하기·비우기)), 값을 기본값으로 되돌리기 화살표, 여러 객체 값이 다를 때 표시(Undetermined).
 - **컬러 피커**(UE `SColorPicker`): 색 바퀴·색 스펙트럼, 명도·알파 막대, RGB·HSV 숫자 입력, sRGB 16진 입력, 이전·새 색 견본, 확인·취소. 스포이트는 화면 캡처가 필요해 빈칸으로 둔다.
