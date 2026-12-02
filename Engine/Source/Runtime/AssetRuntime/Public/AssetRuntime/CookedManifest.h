@@ -362,14 +362,14 @@ ROCKS_ASSETRUNTIME_API Result<void> CheckCookedPackage(const CookedManifest& man
                                                        AssetDiagnostic* failure = nullptr) noexcept;
 
 // 파일 쪽 대조다(AS 11.6절 3 — 로더가 해석 전에 부른다): file 길이 = packageBytes(PackageBytes),
-// SHA-256 = packageHash(PackageHash). 오류는 CheckCookedPackage와 같다.
+// 해시 = packageHash(PackageHash). 오류는 CheckCookedPackage와 같다.
 ROCKS_ASSETRUNTIME_API Result<void>
 CheckCookedPackageFile(const CookedManifestEntry& entry, Span<const uint8> file,
                        AssetDiagnostic* failure = nullptr) noexcept;
 
 // 내용 쪽 대조다(AS 11.6절 3 — 로더가 Prepare 뒤에 부른다): contents의 종류(PackageKind)·
 // assetId(AssetId)·대표 에셋 타입(TypeId)·패키지 안 BulkIndex rawBytes 합(BulkRawBytes — sidecar
-// entry는 빼고, 합이 u64를 넘으면 불일치)·Sidecar 섹션 fileBytes·sha256(SidecarBytes·SidecarHash
+// entry는 빼고, 합이 u64를 넘으면 불일치)·Sidecar 섹션 fileBytes·hash(SidecarBytes·SidecarHash
 // — 섹션이 없으면 sidecarBytes 0)·OptionalSidecar 섹션(OptionalSidecarBytes·OptionalSidecarHash —
 // AS 21.1 4)·Summary 프로파일
 // 칸(PackageProfile)·Dependencies(PackageDependencies — (asset, kind) 순서 배열이 같아야 한다)를
@@ -410,7 +410,7 @@ ROCKS_ASSETRUNTIME_API Result<void> AppendCookedSidecarPath(StringBuilderBase& o
                                                             const ContentHash& hash,
                                                             SidecarKind kind) noexcept;
 
-// 쿠킹 루트 기준 artifact 파일 경로(`Shaders/<이름>-<formatId>-<sha256 앞 16 hex>.rshl` — 10.3절
+// 쿠킹 루트 기준 artifact 파일 경로(`Shaders/<이름>-<formatId>-<hash 앞 16 hex>.rshl` — 10.3절
 // 4항)를 out 뒤에 붙인다. kind·이름·formatId 칸 규칙을 다시 본다(경로 조각이라 검증하지 않은 항목도
 // 쿠킹 루트 밖을 가리키지 못한다).
 //
@@ -420,7 +420,7 @@ ROCKS_ASSETRUNTIME_API Result<void>
 AppendCookedArtifactPath(StringBuilderBase& out, const CookedManifestArtifact& artifact) noexcept;
 
 // 연 artifact 파일을 항목과 대조한다(10.3절 8항): 길이 = bytes(ArtifactBytes)를 먼저, 그다음
-// SHA-256 = sha256(ArtifactHash)을 본다.
+// 해시 = hash(ArtifactHash)를 본다.
 //
 // 오류: 다르면 CorruptPackage / CorruptData(section = 그 칸, detail = CookedManifestNoEntry,
 // asset null)다.

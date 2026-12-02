@@ -169,19 +169,19 @@ CH11을 이렇게 구현한다.
 
 | 옛 이름 | 새 이름 | 곳 |
 |---|---|---|
-| 멤버 `sha256`(ContentHash 타입만) | `hash` | `BulkDataRef`(리플렉션), 패키지 bulk·sidecar 항목, 쿠킹 매니페스트 artifact, ImportRecord 원본, CookRun·CookProject 결과, 셰이더 전처리 include·소스 캐시·형식 정의, 도구 표(B3b2) |
-| `packageHash`·`sidecarHash`·`optionalSidecarHash` | `packageHash`·`sidecarHash`·`optionalSidecarHash` | 쿠킹 매니페스트·PackageWriter·CookRun |
-| `preprocessedHash`·`fileHash`·`formatDefinitionHash`·`typeSetHash`(뒤 `_` 포함) | `preprocessedHash`·`fileHash`·`formatDefinitionHash`·`typeSetHash` | 셰이더 job 입력·라이브러리 쿠킹·`ShaderLibrary` |
-| `sourceBulkHash`·`optionalHash` | `sourceBulkHash`·`optionalHash` | 너겟 키 예, 시험 |
-| `FormatDefinitionHash()`·`TypeSetHash()`·`FileHash()`·`CodeHash()` | `FormatDefinitionHash()`·`TypeSetHash()`·`FileHash()`·`CodeHash()` | `ShaderLibrary` 접근자 |
-| 불일치 코드 `PackageHash`·`SidecarHash`·`OptionalSidecarHash`·`ArtifactHash` | `PackageHash`·`SidecarHash`·`OptionalSidecarHash`·`ArtifactHash` | 쿠킹 매니페스트 대조 진단(이름 문자열도) |
-| `ImportSourceHashField` | `ImportSourceHashField` | ImportRecord Record 필드 Guid(값 그대로) |
+| 멤버 `sha256`(ContentHash 값) | `hash` | `BulkDataRef`(리플렉션), 패키지 bulk·sidecar 항목, 쿠킹 매니페스트 artifact, ImportRecord 원본, CookRun·CookProject 결과, 셰이더 전처리 include·소스 캐시·형식 정의, 도구 표(B3b2). 같은 값의 다른 표기도 포함: `CookReportArtifact::sha256`(String hex, 리플렉션 — 쿠킹 보고서 JSON 키도 `hash`), 오디오 청크 `sha256[AudioChunkHashBytes]`(앞부분 byte) |
+| `packageSha256`·`sidecarSha256`·`optionalSidecarSha256` | `packageHash`·`sidecarHash`·`optionalSidecarHash` | 쿠킹 매니페스트·PackageWriter·CookRun |
+| `preprocessedSha256`·`fileSha256`·`formatDefinitionSha256`·`typeSetSha256`(뒤 `_` 포함) | `preprocessedHash`·`fileHash`·`formatDefinitionHash`·`typeSetHash` | 셰이더 job 입력·라이브러리 쿠킹·`ShaderLibrary` |
+| `sourceBulkSha256`·`optionalSha256` | `sourceBulkHash`·`optionalHash` | 너겟 키 예, 시험 |
+| `FormatDefinitionSha256()`·`TypeSetSha256()`·`FileSha256()`·`CodeSha256()` | `FormatDefinitionHash()`·`TypeSetHash()`·`FileHash()`·`CodeHash()` | `ShaderLibrary` 접근자 |
+| 불일치 코드 `PackageSha256`·`SidecarSha256`·`OptionalSidecarSha256`·`ArtifactSha256` | `PackageHash`·`SidecarHash`·`OptionalSidecarHash`·`ArtifactHash` | 쿠킹 매니페스트 대조 진단(이름 문자열도) |
+| `ImportSourceSha256Field` | `ImportSourceHashField` | ImportRecord Record 필드 Guid(값 그대로) |
 
-- **리플렉션.** `rocks::BulkDataRef::sha256` → `rocks::BulkDataRef::hash`는 `meta ids rename --kind field`로 같은 안정 id를 지킨다(binary 패키지 그대로). 텍스트 경로·출력(`asset-info`·`asset-set`의 필드 이름)은 `hash`가 된다.
+- **리플렉션.** `rocks::BulkDataRef::sha256` → `rocks::BulkDataRef::hash`와 `rocks::CookReportArtifact::sha256` → `rocks::CookReportArtifact::hash`는 `meta ids rename --kind field`로 같은 안정 id를 지킨다(binary 패키지 그대로, 옛 이름은 aliases). 텍스트 경로·출력(`asset-info`·`asset-set`의 필드 이름)은 `hash`가 된다.
 - **남기는 이름.** `Sha256Digest` 타입의 멤버(`MetalToolchain::sha256[]` — CH5 (5)), Core `Sha256`·`Sha256Digest`·`HashFileSha256`과 그 시험, Crypto, 콘텐츠 서명 scope, C# 제3자 manifest의 `sha256` 칸(CH5 (1)).
 - **실행 메시지.** 콘텐츠 해시를 "SHA-256"이라 부르는 오류 문구(셰이더 라이브러리 검사, 도구 적재 불일치, 셰이더 집합 id 충돌)는 "hash"로 고친다.
 - **문서.** 설계 문서에 쓴 위 식별자는 새 이름으로 바꾼다. 콘텐츠 해시를 "SHA-256"이라 쓴 본문 서술은 각 문서 담당 세션이 개정 때 고친다(CH-B0 머리 예고가 이미 있다).
-- **방법.** 선언을 바꾸고 단어 경계 치환으로 쓰는 곳을 바꾼 뒤, 컴파일러가 남은 곳·지나친 곳(`Sha256Digest` 멤버)을 찾게 한다. 편집 중지를 공지한다.
+- **방법.** 이 문서는 치환 대상에서 뺀다(표가 옛 이름을 기록한다). 선언을 바꾸고 단어 경계 치환(경계는 ASCII 단어 문자 — 한글 조사가 붙은 이름도 잡는다)으로 쓰는 곳을 바꾼 뒤, 컴파일러가 남은 곳·지나친 곳(`Sha256Digest` 멤버)을 찾게 한다. 편집 중지를 공지한다.
 
 ### 4.2 처리량(2026-12-02, Windows x64 i5-13600KF, clang-cl, 단일 스레드)
 

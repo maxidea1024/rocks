@@ -195,7 +195,7 @@ inline constexpr uint32 SidecarHeaderBytes = 64;
 inline constexpr uint32 SidecarHashBlockBytes = 64 * 1024;
 inline constexpr uint32 SidecarMinHashBlockBytes = 4 * 1024;
 inline constexpr uint32 SidecarMaxHashBlockBytes = 1024 * 1024;
-// Sidecar 섹션의 고정 앞부분 크기다(fileBytes u64, sha256 32, hashBlockBytes u32, hashCount u32 —
+// Sidecar 섹션의 고정 앞부분 크기다(fileBytes u64, hash 32, hashBlockBytes u32, hashCount u32 —
 // 그 뒤 블록 SHA-256 × hashCount).
 inline constexpr uint32 SidecarSectionFixedBytes = 48;
 

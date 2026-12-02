@@ -638,7 +638,7 @@ Result<uint64> ValidateImports(Allocator& allocator, const PackageContents& cont
 }
 
 // Dependencies 항목 하나({assetId Guid, kind u32, expectedType Guid, flags u32})와 BulkIndex 항목
-// 하나({bulkId, flags, offset u64, storedBytes u64, rawBytes u64, codec, crc32, sha256})의 byte다.
+// 하나({bulkId, flags, offset u64, storedBytes u64, rawBytes u64, codec, crc32, hash})의 byte다.
 constexpr uint64 DependencyEntryBytes = 2 * sizeof(Guid) + 2 * sizeof(uint32);
 constexpr uint64 BulkIndexEntryBytes = 4 * sizeof(uint32) + 3 * sizeof(uint64) + ContentHash::Bytes;
 static_assert(DependencyEntryBytes == 40, "Dependencies entry layout changed");
@@ -761,7 +761,7 @@ Result<void> ReadBulkIndex(Span<const uint8> bytes, PackageContents& contents) n
     return Result<void>::Success();
 }
 
-// Sidecar·OptionalSidecar 섹션을 읽는다(AS 20.1 4·21.1 3): { fileBytes u64, sha256, hashBlockBytes
+// Sidecar·OptionalSidecar 섹션을 읽는다(AS 20.1 4·21.1 3): { fileBytes u64, hash, hashBlockBytes
 // u32, hashCount u32, 블록 SHA-256 × hashCount }. 크기 = 48 + 32 × hashCount, hashBlockBytes는 4
 // KiB–1 MiB의 2의 거듭제곱, hashCount = ceil(fileBytes / hashBlockBytes), fileBytes는 머리보다
 // 크다.

@@ -5,7 +5,9 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Managed BLAKE3 for the third-party store check and record-blake3 (Docs/Design/ContentHash.ko.md CH8, section 4.1.3; xoofx Blake3.NET,
-         BSD-2-Clause; the license ships with Rocks.Build.Cli, Programs/Rocks.Build.Cli/Licenses/Blake3). -->
+         BSD-2-Clause). -->
     <PackageReference Include="Blake3" Version="3.0.2" />
+    <!-- Copied into every referencing tool output (Rocks.Build.Cli, Rocks.MetaCompiler, ...) that ships Blake3.dll. -->
+    <None Include="Licenses/Blake3/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

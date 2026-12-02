@@ -31,7 +31,7 @@
 ### 20.2 API
 
 1. **AssetRuntime 형식**(`PackageFormat.h`·`PackageReader.h`·`PackageWriter.h`·`CookedManifest.h`):
-   - `BulkEntryFlags::Sidecar`, `PackageSection::Sidecar`, `PackageSidecarInfo{ fileBytes, sha256, hashBlockBytes, blockHashes }`.
+   - `BulkEntryFlags::Sidecar`, `PackageSection::Sidecar`, `PackageSidecarInfo{ fileBytes, hash, hashBlockBytes, blockHashes }`.
    - writer: `PackageBulkSource::Placement(ref)`로 Sidecar 항목을 고르고, sidecar 출력(staging 파일)을 쓰기 옵션으로 받는다(쿠킹만).
    - reader: Sidecar 항목은 Bulk 섹션 범위 대신 `Sidecar` 섹션 fileBytes 안인지·정렬·증가를 본다. `Sidecar` 섹션 크기 = 48 + 32 × hashCount, hashCount = ceil(fileBytes / hashBlockBytes), hashBlockBytes는 2의 거듭제곱(4 KiB–1 MiB).
    - sidecar 머리: `ReadSidecarHeader`(magic·판·정렬·entryCount·fileBytes·대표 AssetId·crc32 — 다르면 `CorruptData`). 런타임은 첫 열기 때 머리 64 byte를 비동기로 읽어 본다(첫 Read 앞에).

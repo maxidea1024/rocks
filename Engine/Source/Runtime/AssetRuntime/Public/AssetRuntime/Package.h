@@ -93,7 +93,7 @@ public:
     // 저장소에 묻는다(지연 읽기).
     //
     // 오류: 빈 ref(bulkId 0)는 InvalidArgument, 이 패키지에 없는 bulkId는 NotFound,
-    // rawBytes·sha256이 entry와 다르면 TypeMismatch(다른 패키지의 값)다. 스트리밍 bulk(sidecar — AS
+    // rawBytes·hash이 entry와 다르면 TypeMismatch(다른 패키지의 값)다. 스트리밍 bulk(sidecar — AS
     // 20.1 7)는 메모리에 없으므로 Unsupported다(범위 읽기 손잡이로 읽는다). 저장소가 있으면 그
     // 지연 읽기의 오류(PackageBulkStore::Read — 손상 CorruptPackage, 외부 변경
     // ExternalModification, IO 오류)도 failure에 진단과 함께 온다.
@@ -101,7 +101,7 @@ public:
                                         AssetDiagnostic* failure = nullptr) const noexcept;
 
     // ref가 가리키는 entry의 자리다(스트리밍 bulk의 sidecar 위치 — AS 20.6 3). 오류: 빈 ref
-    // InvalidArgument, 없는 bulkId NotFound, rawBytes·sha256이 다르면 TypeMismatch, bulk 저장소가
+    // InvalidArgument, 없는 bulkId NotFound, rawBytes·hash이 다르면 TypeMismatch, bulk 저장소가
     // 있는 에디터 패키지 Unsupported.
     Result<PackageBulkSlot> BulkSlot(const BulkDataRef& ref) const noexcept;
 

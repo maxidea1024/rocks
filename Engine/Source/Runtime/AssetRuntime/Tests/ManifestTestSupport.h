@@ -94,7 +94,7 @@ inline bool AddBackend(CookedManifest& manifest, StringView name,
     return true;
 }
 
-// artifact를 끝에 더한다(셰이더 라이브러리, sha256 = digest 값 v, cookKey = v + 1).
+// artifact를 끝에 더한다(셰이더 라이브러리, hash = digest 값 v, cookKey = v + 1).
 inline CookedManifestArtifact* AddArtifact(CookedManifest& manifest, StringView name,
                                            StringView formatId, uint64 bytes,
                                            uint8 digest) noexcept {

@@ -236,7 +236,7 @@ public static class ThirdPartyStore
                 CopyFromSdk(manifest, host, content, options);
             }
 
-            IReadOnlyList<string> problems = VerifyFiles(manifest.Name, content, host.Files);
+            IReadOnlyList<string> problems = VerifyFiles(manifest.Name, content, host.Files, checkBlake3: false);
             if (problems.Count != 0)
             {
                 throw new InvalidOperationException(string.Join('\n', problems));
@@ -256,7 +256,7 @@ public static class ThirdPartyStore
 
     private static ThirdPartyStoreEntry Present(ThirdPartyManifest manifest, ThirdPartyHost host, string directory)
     {
-        IReadOnlyList<string> problems = VerifyFiles(manifest.Name, directory, host.Files);
+        IReadOnlyList<string> problems = VerifyFiles(manifest.Name, directory, host.Files, checkBlake3: false);
         if (problems.Count != 0)
         {
             // 내용 주소 디렉터리의 내용이 다르면 손상·변조다. 고치지 않고 알린다(지우면 다음 bootstrap이 다시 받는다).
@@ -512,9 +512,11 @@ public static class ThirdPartyStore
         return Directory.Exists(fallback) ? fallback : null;
     }
 
-    // computed가 있으면 기록된 blake3 대신 모든 파일의 BLAKE3를 구해 넣는다(record-blake3). 없으면 기록된 blake3를 대조한다.
+    // computed가 있으면 기록된 blake3 대신 모든 파일의 BLAKE3를 구해 넣는다(record-blake3). 없으면 checkBlake3일 때 기록된 blake3를 대조한다.
+    // 설치·Present는 대조하지 않는다: 저장소 신뢰는 SHA-256 사슬이고, 낡은 blake3가 설치를 막으면 record-blake3가 쓸 저장소가 생기지 않는다
+    // (bootstrap과 record-blake3가 서로를 기다림 — B3b3 리뷰). 어긋남은 공개 Verify가 진단한다.
     private static IReadOnlyList<string> VerifyFiles(string library, string directory, IReadOnlyList<ThirdPartyHostFile> files,
-        Dictionary<string, string>? computed = null)
+        Dictionary<string, string>? computed = null, bool checkBlake3 = true)
     {
         List<string> problems = [];
         var expected = files.ToDictionary(file => file.Path, StringComparer.Ordinal);
@@ -530,7 +532,7 @@ public static class ThirdPartyStore
 
             seen.Add(relative);
             long size = new FileInfo(path).Length;
-            bool wantBlake3 = computed is not null || file.Blake3 is not null;
+            bool wantBlake3 = computed is not null || (checkBlake3 && file.Blake3 is not null);
             (string sha256, string? blake3) = HashFile(path, wantBlake3);
             if (size != file.Size || sha256 != file.Sha256)
             {
@@ -540,7 +542,7 @@ public static class ThirdPartyStore
             {
                 computed[relative] = blake3!;
             }
-            else if (file.Blake3 is not null && blake3 != file.Blake3)
+            else if (checkBlake3 && file.Blake3 is not null && blake3 != file.Blake3)
             {
                 problems.Add($"{library}: {relative} matches the manifest sha256 but not its blake3 (expected {file.Blake3}, got {blake3}); " +
                     "the manifest sha256 and blake3 disagree, run Rocks.Build.Cli record-blake3 --root <repository>");

@@ -233,7 +233,7 @@ Array<uint8> WithFormatVersion(Allocator& allocator, const Array<uint8>& file,
 
 // Sidecar 항목만: Bulk 섹션이 없고 BulkIndex·Sidecar 섹션만 있다. 두 entry가 머리 뒤 4096 정렬로
 // 이어지고(4096·12288), sidecar 끝 = fileBytes, 머리·여백 0·본문·블록 해시가 맞다. 쓰기 결과의
-// sidecarBytes·sidecarSha256이 파일과 섹션과 같다.
+// sidecarBytes·sidecarHash이 파일과 섹션과 같다.
 TEST(AssetSidecar_SidecarOnlyLayout) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -826,7 +826,7 @@ TEST(AssetSidecar_VerifyFile) {
           ErrorCode::InvalidArgument);
 }
 
-// 매니페스트 v3(AS 20.1 5): sidecarBytes·sidecarSha256이 왕복한다. sidecarBytes 0인데 SHA-256이 0이
+// 매니페스트 v3(AS 20.1 5): sidecarBytes·sidecarHash이 왕복한다. sidecarBytes 0인데 SHA-256이 0이
 // 아니면 모델 검증·쓰기는 InvalidArgument, 읽기는 CorruptData(둘 다 SidecarHash 칸·항목 번호)다.
 // sidecarBytes가 있으면 SHA-256 값은 칸 규칙이 아니다(패키지 대조가 본다).
 TEST(AssetSidecar_ManifestFields) {

@@ -357,6 +357,15 @@ internal static class ThirdPartyStoreTests
         IReadOnlyList<string> verify = ThirdPartyStore.Verify(store, stale, stale.Binary!.Host(Host));
         Verify.That(verify.Count == 1 && verify[0].Contains("record-blake3", StringComparison.Ordinal), "stale blake3 escaped the store check");
 
+        // 낡은 blake3는 설치를 막지 않는다(저장소 신뢰는 SHA-256 사슬): 새 기기에서 bootstrap → record-blake3로 풀린다.
+        Directory.Delete(store, recursive: true);
+        ThirdPartyStoreEntry? reinstalled = await ThirdPartyStore.InstallAsync(stale, Host, new() { StoreRoot = store, Mirror = mirror });
+        Verify.Equal(ThirdPartyStoreStatus.Installed, reinstalled!.Status, "stale blake3 must not block the install");
+        Verify.Equal(ThirdPartyStoreStatus.Present,
+            (await ThirdPartyStore.InstallAsync(stale, Host, new() { StoreRoot = store, Offline = true }))!.Status, "stale blake3 must not fail Present");
+        Verify.Equal(0, ThirdPartyBlake3Record.Record(fixture.Root, store, Host, "FakeTool", lines.Add).Count, "record-blake3 after a fresh bootstrap");
+        Verify.Equal(recordedText, File.ReadAllText(path), "record-blake3 must restore the blake3 values");
+
         // --library가 대상이 아니면 실패다.
         Verify.That(ThirdPartyBlake3Record.Record(fixture.Root, store, Host, "Missing", lines.Add).Count == 1, "--library without a target must fail");
     }

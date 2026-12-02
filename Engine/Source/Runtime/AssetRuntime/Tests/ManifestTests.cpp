@@ -1847,7 +1847,7 @@ TEST(CookedManifest_ArtifactPath) {
 }
 
 // artifact 파일 대조(10.3절 8항): 맞는 파일은 받고, 길이가 다르면 ArtifactBytes, 같은 길이에서
-// 내용이 다르면 ArtifactSha256이다(detail 없음·asset null). 둘 다 다르면 길이를 먼저 본다.
+// 내용이 다르면 ArtifactHash이다(detail 없음·asset null). 둘 다 다르면 길이를 먼저 본다.
 TEST(CookedManifest_ArtifactFileCheck) {
     AssetEnv env;
     REQUIRE(env.Ready());
