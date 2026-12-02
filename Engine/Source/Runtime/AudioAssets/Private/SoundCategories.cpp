@@ -1,5 +1,6 @@
 #include "AudioAssetsValidation.h"
 
+#include <AudioAssets/Modulation/ControlModulator.h>
 #include <AudioAssets/AudioObjectKey.h>
 #include <AudioAssets/SoundSource.generated.h>
 #include <AudioAssets/MixSnapshot.generated.h>
@@ -211,6 +212,12 @@ SoundCategory::MakeChain(Allocator& allocator, ObjectRegistry& registry,
     SoundCategoryChain& chain = *made.Value().Get();
     if (auto filled = FillLink(*this, allocator, registry, access, chain.links[0]); !filled) {
         return Made::Failure(filled.Error());
+    }
+
+    if (auto flattened = MakeSoundModulationValue(modulation, chain.links[0].modulation, allocator,
+                                                  registry, access);
+        !flattened) {
+        return Made::Failure(flattened.Error());
     }
 
     chain.depth = 1;

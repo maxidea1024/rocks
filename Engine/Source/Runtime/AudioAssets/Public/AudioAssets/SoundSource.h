@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <AudioAssets/Modulation/SoundModulationSettings.h>
 #include <AudioAssets/AttenuationSettings.h>
 #include <AudioAssets/ConcurrencyGroup.h>
 #include <AudioAssets/MixBus.h>
@@ -27,7 +28,7 @@ class ROCKS_AUDIOASSETS_API SoundSource : public Asset {
 
 public:
     explicit SoundSource(Allocator& allocator) noexcept
-        : concurrency(allocator), busSends(allocator) {
+        : concurrency(allocator), busSends(allocator), modulation(allocator) {
     }
 
     // [0, MaxVoiceGain]다.
@@ -63,6 +64,8 @@ public:
     // 버스 send다(UE SoundSubmixSends·bEnableSubmixSends — 최대 MaxMixBusSends).
     ROCKS_PROPERTY() StructRefArray<MixBusSend> busSends;
     ROCKS_PROPERTY() bool enableBusSends = true;
+    // 볼륨·pitch·LPF·HPF 모듈레이션 대상과 routing이다(UE USoundWave::ModulationSettings — 3.53절).
+    ROCKS_PROPERTY() SoundModulationSettings modulation;
 
     // 재생 스냅숏을 만든다(3.35.3절): 파생 클래스의 PCM·loop와 이 클래스의 volume·pitch, 감쇠
     // 참조·동시 발음 그룹이 가리키는 값을 복사한다. registry·access는 이 객체와 감쇠·그룹 객체를

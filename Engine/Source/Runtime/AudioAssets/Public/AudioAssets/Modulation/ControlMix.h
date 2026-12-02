@@ -1,0 +1,43 @@
+#pragma once
+
+#include <AssetRuntime/Package.h>
+#include <AudioAssets/Modulation/ControlMixData.h>
+#include <AudioAssets/Modulation/ControlMixStage.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/StructRefArray.h>
+
+// 제어 버스 믹스다(Docs/Design/AudioSystem 3.53.2·3.53.3절, UE USoundControlBusMix). 활성화하면
+// 단계마다 버스 값을 attack으로 목표까지 옮기고, 끄면 release로 버스 기본값까지 되돌린다.
+//
+// 스레드: 에셋 객체 Registry의 소유 스레드(게임 스레드) 전용이다.
+//
+// 사용 예:
+//   auto ref = mix.MakeRef(allocator, registry, registry.OwnerAccess());
+//   if (ref) { (void)audio.ActivateControlMix(ref.Value()); }
+namespace rocks {
+
+class ObjectRegistry;
+
+ROCKS_CLASS()
+class ROCKS_AUDIOASSETS_API ControlMix final : public Asset {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ControlMix(Allocator& allocator) noexcept : stages(allocator) {
+    }
+
+    // 최대 MaxControlMixStages, 같은 버스 둘은 거부한다.
+    ROCKS_PROPERTY() StructRefArray<ControlMixStage> stages;
+    // 초(음수 = 무한, attack 포함·release 제외, 0 = 켜자마자 끔 — UE Duration)다.
+    ROCKS_PROPERTY() float duration = -1.0f;
+    // 다시 활성화하면 모든 단계를 버스 기본값에서 attack으로 다시 시작한다(UE
+    // bRetriggerOnActivation).
+    ROCKS_PROPERTY() bool retriggerOnActivation = false;
+
+    // 값 스냅숏이다(단계 버스는 MakeRef로 평탄화). 오류: 빈 버스·찾지 못함·같은 버스 둘·범위 밖
+    // InvalidArgument, 단계 수 초과 CapacityExceeded, 할당 실패.
+    Result<ControlMixRef> MakeRef(Allocator& allocator, ObjectRegistry& registry,
+                                  const ObjectAccessContext& access) const noexcept;
+};
+
+} // namespace rocks
