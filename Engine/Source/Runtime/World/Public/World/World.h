@@ -480,6 +480,17 @@ public:
     // 붙인다. 21.3절 전환 정리가 이 순서에 기댄다).
     Result<void> DestroyActor(ObjectHandle actor) noexcept;
 
+    // 편집·undo 쓰기가 미뤄 둔 부수 효과를 지금 한다(Docs/Design/WorldEditing.ko.md 3.1절 3항 —
+    // relativeTransform 같은 setter의 Apply는 쓰기 borrow 안이라 전파를 대기열에 넣는다). 편집
+    // 명령· undo 적용 뒤(묶음이 닫힌 뒤) 편집 기반이 부르고, Tick 시작에서도 돈다. 대기열이 비면
+    // 아무것도 하지 않는다. 처리 중 다시 쌓인 항목도 같은 호출에서 돈다.
+    void FlushDeferredEditEffects() noexcept;
+
+    // 대기 중인 미룬 부수 효과 수다(시험·진단).
+    usize DeferredEditEffectCount() const noexcept {
+        return pendingTransformUpdates_.Size();
+    }
+
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
     // 넣고 파괴 요청이 뺀다. 없으면(빈 값·파괴 요청된 Actor·다른 World) null handle이다.
     //
@@ -1009,6 +1020,9 @@ private:
     void DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
+    // SceneComponent relativeTransform Apply가 변환 전파를 미룬다(FlushDeferredEditEffects가
+    // 끝낸다). 넣지 못하면(할당 실패) 원인을 로그로 남기고 다음 실행 중 이동이나 Tick이 전파한다.
+    void QueueTransformUpdate(ObjectHandle component) noexcept;
     // record의 Entity 색인 항목을 뺀다(그 Actor의 항목일 때만 — WorldEditing 2.3절).
     void ForgetEntityId(const ActorRecord& record) noexcept;
     void StepGarbageCollection() noexcept;
@@ -1169,6 +1183,8 @@ private:
     HashMap<uint32, SlotHandle> actorIndex_;
     // 영속 Entity ID → Actor 색인이다(WorldEditing 2.3절 — Spawn·편입이 넣고 파괴 요청이 뺀다).
     HashMap<Guid, ObjectHandle> entityIndex_;
+    // 편집·undo가 미룬 변환 전파 대상이다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
+    Array<ObjectHandle> pendingTransformUpdates_{allocator_};
     Array<LevelRecord> levels_;
     // Level 객체의 슬롯 번호 집합이다(값은 쓰지 않는다). 파괴 요청 목록에서 Level을 Level 수에
     // 비례하는 훑기 없이 가려낸다(RepairBypassedObjects).

@@ -736,6 +736,26 @@ ObjectHandle World::Resolve(const EntityRef& ref, ObjectHandle referrerLevel) no
     return current;
 }
 
+void World::QueueTransformUpdate(ObjectHandle component) noexcept {
+    if (auto queued = pendingTransformUpdates_.TryPushBack(component); !queued) {
+        Log::Error(LogWorld,
+                   "Scene component #{Slot} could not queue its transform update ({Error}); the "
+                   "next move or tick propagates it",
+                   component.slot, ErrorCodeName(queued.Error()));
+    }
+}
+
+void World::FlushDeferredEditEffects() noexcept {
+    // 처리 중 더해진 항목도 돈다(앞에서부터 — 자리 index로 걷는다).
+    for (usize index = 0; index < pendingTransformUpdates_.Size(); ++index) {
+        const ObjectHandle component = pendingTransformUpdates_[index];
+        (void)With<SceneComponent>(
+            component, [](SceneComponent& value) noexcept { value.FlushTransformUpdate(); });
+    }
+
+    pendingTransformUpdates_.Clear();
+}
+
 void World::ForgetEntityId(const ActorRecord& record) noexcept {
     // 같은 값으로 이어받아 새로 만든 Actor의 항목을 지우지 않게 handle이 같을 때만 뺀다.
     const ObjectHandle* found = entityIndex_.Find(record.entityId);

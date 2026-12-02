@@ -337,7 +337,8 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         REQUIRE(relative != nullptr && enabled != nullptr);
         CHECK(relative->value.kind == ValueKind::Struct);
         CHECK(relative->value.type == GeneratedType<Transform>::Id());
-        CHECK(relative->flags == readOnly);
+        // ReadOnly 통지 필드다(setter가 쓰기를 받는다 — WorldEditing 3.1절).
+        CHECK(relative->flags == (readOnly | static_cast<uint32>(FieldFlags::Notify)));
         CHECK(enabled->id == enabledId);
     }
 
@@ -996,13 +997,14 @@ TEST(WorldReflection_PathReadsWorldFieldsAndWritesOnlyFixtureFields) {
     REQUIRE(PathRead(objects, access, root.Value(), path.View(), read));
     CHECK(read.kind == ValueKind::Float64 && read.float64 == 4.5);
 
-    // World 필드 쓰기는 ReadOnly로 막힌다(World 장부·MarkDirty를 우회하지 않게).
+    // setter를 단 World 필드(relativeTransform)는 경로 쓰기가 setter를 지난다(WorldEditing 3.1절 —
+    // 전파는 World 대기열로 미룬다). setter 없는 ReadOnly 필드는 막힌다(아래 enabled).
     FieldValue x(allocator);
     x.kind = ValueKind::Float64;
     x.float64 = 9.0;
-    CHECK(ErrorOf(PathWrite(objects, access, root.Value(), path.View(), x, nullptr, &failure)) ==
-          ErrorCode::Unsupported);
-    CHECK(failure.reason == PropertyPathError::ReadOnly);
+    REQUIRE(PathWrite(objects, access, root.Value(), path.View(), x, nullptr, &failure));
+    REQUIRE(PathRead(objects, access, root.Value(), path.View(), read));
+    CHECK(read.kind == ValueKind::Float64 && read.float64 == 9.0);
     REQUIRE(ParsePropertyPath(actorType.Value(), StringView("enabled"), path));
     CHECK(ErrorOf(PathWrite(objects, access, actor.Value(), path.View(),
                             BoolValue(allocator, false), nullptr, &failure)) ==
