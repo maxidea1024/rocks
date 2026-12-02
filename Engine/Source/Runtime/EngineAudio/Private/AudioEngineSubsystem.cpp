@@ -1,4 +1,5 @@
 #include "AudioBeatState.h"
+#include "AudioModulationState.h"
 #include "AudioChunkCache.h"
 #include "AudioDeviceContext.h"
 #include "AudioEngineSettingsInternal.h"
@@ -384,6 +385,11 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
         if (!batch.events.TryReserve(EventsPerBatch) ||
             !batch.beatEvents.TryReserve(MaxBeatEventsPerBatch + MaxBeatCommands * 4) ||
             !batch.beatCommands.TryReserve(MaxBeatCommands) ||
+            !batch.modulationCommands.TryReserve(
+                engine_audio_detail::MaxModulationCommandsPerBatch) ||
+            !batch.modulationValues.TryReserve(engine_audio_detail::MaxControlModulators) ||
+            !batch.modulationMixEnded.TryReserve(engine_audio_detail::MaxControlMixes +
+                                                 engine_audio_detail::MaxGlobalBusValues) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
             !batch.occlusionRequests.TryReserve(OcclusionRequestsPerBatch)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -444,6 +450,7 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
             }
 
             CollectBeatEvents(*batch);
+            CollectModulation(*batch);
 
             lastControlStats_ = batch->stats;
             CollectDiagnostics(*batch);
@@ -560,6 +567,14 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
             InterfaceVolumeVar.Get();
     }
 
+    current_->modulation.enabled =
+        engine.Settings() == nullptr || engine_audio_detail::ModulationEnabledVar.Get() != 0;
+    current_->modulation.forceClamp =
+        engine.Settings() != nullptr && engine_audio_detail::ModulationForceClampVar.Get() != 0;
+    current_->modulation.includeVolumeInConcurrency =
+        engine.Settings() != nullptr
+            ? static_cast<uint8>(engine_audio_detail::ConcurrencyIncludeVolumeModulationVar.Get())
+            : uint8{0};
     current_->occlusion.disabled = OcclusionDisabled(engine);
     current_->occlusion.muted = traits_.audioMuted;
     occlusionEnabled_ = !current_->occlusion.disabled && !current_->occlusion.muted;

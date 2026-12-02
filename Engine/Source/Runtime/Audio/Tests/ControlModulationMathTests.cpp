@@ -357,7 +357,8 @@ TEST(ControlModulation_AddressPattern) {
 // 리뷰 반영 빈틈: RandomSampleHold 긴 시간 주기, Override 음수 근처, one-shot 정지 값(offset 포함),
 // 큰 dt, AD 0 길이·여러 번 감기, 잘못된 패턴·빈 선택지·부정 범위.
 TEST(ControlModulation_ReviewEdges) {
-    // 2 Hz를 dt 0.2 s(Nyquist 2.5 Hz 안)로 100 s 돌리면 뽑기는 200번 안팎이다(남은 시간을 이어 간다).
+    // 2 Hz를 dt 0.2 s(Nyquist 2.5 Hz 안)로 100 s 돌리면 뽑기는 200번 안팎이다(남은 시간을 이어
+    // 간다).
     ControlLfoSettings random;
     random.shape = ControlLfoShape::RandomSampleHold;
     random.frequency = 2.0f;

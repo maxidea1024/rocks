@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioModulationTypes.h"
 #include "AudioBeatScheduler.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
@@ -242,7 +243,9 @@ struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
           zoneUpdates(allocator), busMeters(allocator), events(allocator),
-          occlusionRequests(allocator), beatCommands(allocator), beatEvents(allocator) {
+          occlusionRequests(allocator), beatCommands(allocator), beatEvents(allocator),
+          modulationCommands(allocator), modulationValues(allocator),
+          modulationMixEnded(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -296,6 +299,11 @@ struct ControlBatch {
     Array<engine_audio_detail::BeatControlCommand> beatCommands;
     Array<engine_audio_detail::BeatEventRecord> beatEvents;
     engine_audio_detail::BeatClockSnapshot beatClocks[MaxBeatClocks];
+    // 모듈레이션(3.53.5절): 게임 → 제어 명령·CVar 값, 제어 → 게임 조회 값·믹스 끝 통지.
+    Array<engine_audio_detail::ModulationCommand> modulationCommands;
+    engine_audio_detail::ModulationSettings modulation;
+    Array<engine_audio_detail::ModulationValueRecord> modulationValues;
+    Array<engine_audio_detail::ModulationMixEnded> modulationMixEnded;
 
     // 돌려받은 묶음을 다음 프레임에 쓰도록 비운다(용량은 둔다 — 사운드 참조는 여기서 놓는다).
     void Recycle() noexcept {
@@ -319,6 +327,9 @@ struct ControlBatch {
         beatCommands.Clear();
         beatEvents.Clear();
         occlusionRequests.Clear();
+        modulationCommands.Clear();
+        modulationValues.Clear();
+        modulationMixEnded.Clear();
     }
 };
 
