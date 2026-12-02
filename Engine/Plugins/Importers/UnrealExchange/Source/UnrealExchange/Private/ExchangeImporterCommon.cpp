@@ -1,9 +1,10 @@
 #include "ExchangeImporterCommon.h"
 
 #include <Core/Text/StringBuilder.h>
+#include <ReflectionText/TextJson.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
 
-// 교환 A2f 임포터 공용 검사 단계다(Docs/Design/UnrealExchange 10.6절 5–7번).
+// 교환 A2f 임포터 공용 검사 단계와 설정 적용이다(Docs/Design/UnrealExchange 10.6절 5–8번).
 
 namespace rocks::exchange_detail {
 
@@ -139,6 +140,119 @@ Result<void> AddExchangeTags(AssetImportContext& context,
                 !added) {
                 return added;
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+namespace {
+
+// 설정의 참조 텍스트(UE objectPath)를 옵션 references의 AssetId로 열어 Hard로 건다(10.6절 8번).
+class ReferenceResolver final : public reflection_text::TextReferenceResolver {
+public:
+    ReferenceResolver(AssetImportContext& context,
+                      const OrderedMap<String, AssetId>& references) noexcept
+        : context_(context), references_(references) {
+    }
+
+    Result<void> Resolve(StringView text, TypeId expected, reflection_text::TextReferenceKind kind,
+                         FieldValue& out) noexcept override {
+        const AssetId* id = references_.Find(text);
+        if (kind != reflection_text::TextReferenceKind::Hard || id == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto opened = context_.OpenAsset(*id);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        if (!(expected == TypeId{})) {
+            auto lease = context_.Registry().AcquireType(context_.Access(), opened.Value());
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            if (!lease.Value().IsA(expected)) {
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+        }
+
+        out.reference = opened.Value();
+        return Result<void>::Success();
+    }
+
+    Result<void> Format(reflection_text::TextReferenceKind, const FieldValue&,
+                        StringBuilderBase&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+private:
+    AssetImportContext& context_;
+    const OrderedMap<String, AssetId>& references_;
+};
+
+} // namespace
+
+Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAsset& asset,
+                                   const UnrealExchangeImportOptions& options,
+                                   Span<const ExchangeSettingRow> rows, ObjectHandle output,
+                                   Allocator& allocator) noexcept {
+    StringBuilder<> text(allocator);
+    JsonWriter writer(text);
+    Array<ExchangeSettingWarning> warnings(allocator);
+    ExchangeSettingInput input;
+    input.settings = asset.settings;
+    input.rows = rows;
+    input.output = asset.exchangeClass;
+    input.references = &options.references;
+    // 번역의 CorruptData만 덤프 내용이다. 행 표 결함·writer 오류는 진단 코드 없이 그대로다
+    // (UnrealExchange 5.5절 4번 — 정적 메시와 같은 분담).
+    if (auto translated = TranslateExchangeSettings(input, writer, warnings); !translated) {
+        return translated.Error() == ErrorCode::CorruptData
+                   ? context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData)
+                   : Result<void>::Failure(translated.Error());
+    }
+
+    if (auto finished = writer.Finish(); !finished) {
+        return Result<void>::Failure(finished.Error());
+    }
+
+    JsonDocument document(allocator);
+    const JsonError parsed = document.Parse(text.View());
+    if (parsed.code == JsonErrorCode::OutOfMemory) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!parsed.Succeeded()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ReferenceResolver resolver(context, options.references);
+    reflection_text::TextCodecOptions codec;
+    codec.resolver = &resolver;
+    reflection_text::TextDiagnostics diagnostics(allocator);
+    auto prepared = reflection_text::ImportJson(
+        document.Root(),
+        reflection_text::AssignmentTarget::Live(context.Registry(), context.Access(), output),
+        codec, diagnostics);
+    if (!prepared) {
+        // 진단을 남긴 거부(값 형식·범위·모르는 키)는 덤프 내용의 문제다(10.3절 오류 값). 진단이
+        // 없는 InvalidArgument는 호출 오류라 그대로다.
+        const bool content =
+            prepared.Error() == ErrorCode::InvalidArgument && diagnostics.Count() != 0;
+        return content ? context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData)
+                       : Result<void>::Failure(prepared.Error());
+    }
+
+    if (auto published = prepared.Value().Publish(); !published) {
+        return Result<void>::Failure(published.Error());
+    }
+
+    for (const ExchangeSettingWarning& warning : warnings) {
+        if (auto warned = context.Warn(warning.code, warning.detail); !warned) {
+            return warned;
         }
     }
 
