@@ -15,6 +15,7 @@
 | PH4 | (하위 단계 PH4a–PH4e — 7.1.10절) `MoveComponent` sweep·침투 해소(5.1–5.2절), overlap(5.3절), hit(5.4절, sweep·시뮬레이션), probe(6.4절) | PH3, CR7(구독형 이벤트 — 없으면 가상 hook만) | UE 순서 시험(발행 순서·대칭 장부·재진입), pullback 수치 |
 | PH5 | 힘·속도·질량·잠듦 API(2.6–2.7절), DOF·CCD·body 값 사상(6.5절), 기본 물리 재질·결합 방식(6.6절) | PH2 | PA04·PA05와 API 왕복, 잠듦 이벤트 |
 | PH6 | (하위 단계 PH6a–PH6e — 7.1.20절) weld(2.8절), 메시 단순 충돌·complex-as-simple(StaticMesh — D2b 뒤), 쿠킹 형상 너겟(계획 16.4절 cook — PC05) | PH2, StaticMesh 에셋(MA2b), 에셋 쿠킹 | weld 질량·질의 결과 컴포넌트, PC05 |
+| PH7 | 물리 재질 에셋(UE `UPhysicalMaterial` — 마찰·반발·밀도·결합 방식·표면 종류, 6.6절), 머티리얼 `physicalMaterial` 해석(MPQ-PhysicalMaterial), body 재질·override, 삼각형별 물리 재질(메시 섹션 머티리얼 — PH6e5에서 옮김), `HitResult::physicalMaterial` | PH6, Material 에셋 | 재질 값 사상·결합 시험, 삼각형 hit 재질 |
 | (후속) | 캐릭터 이동(CM13), constraint 등(CM14), 지형 heightfield(CM18), ragdoll(CM7), 큰 월드 PhysicsRegion(계획 16.5절 — PC07), 플랫폼 결정성(PC04·PC08) | | |
 
 PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md)에 있다.
@@ -68,6 +69,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 35(2026-12-02): PH6e5를 PH6e5a(`ComplexCollisionMesh` — 쿠킹 Build 의존)로 줄이고, 삼각형별 물리 재질은 물리 재질 에셋이 먼저 있어야 하므로 새 PH7(물리 재질 에셋)로 옮긴다.
 - 개정 34(2026-12-02): PH6e3b 완료(5264576c7), PH6e4를 결정으로 닫음(7.1.30절 — 전용 서버·스트리밍 LOD의 complex 충돌은 쿠킹 삼각형이 맡고 원천 범위 읽기는 하지 않는다, UE 쿠킹 빌드도 쿠킹 데이터만 쓴다. 에디터 패키지 삼각형은 에디터 렌더 데이터 단계가 renderData를 채우면 생긴다).
 - 개정 33(2026-12-02): PH6e3a 완료(ce0674c02), PH6e3b 구현 세부(7.1.30절 — StaticMesh 쿠킹 패키지에 물리 쿠킹 형상을 싣고 로드가 원소에 붙인다. 물리 byte는 메시 너겟 값에 함께, 쿠킹 물리 설정은 기본값 — 프로젝트 설정 전달은 후속).
 - 개정 32(2026-12-02): PH6e2 완료(7bd012be8), PH6e3을 둘로 나눔(7.1.30절 — PH6e3a 물리 쿠킹·복원, PH6e3b StaticMesh 쿠킹·로드). PH6e3a: 쿠킹 형상 형식(`CookedShapeFormat` — Jolt 판·commit·patch·schema·축·단위·margin 설정)이 장면 값과 다르면 거부하고(개발 구성은 원천이 있으면 원인 Warning 뒤 실행 중 만들기), 쿠킹 hull은 scale 1 margin으로 굽는다(Jolt radius는 안쪽 hull 값 — UE 감싸기 margin과의 차이는 한계).

@@ -310,7 +310,7 @@ UE 근거: 형상 질의 표지(`FBodyInstance::BuildBodyFilterData` — `BodyIn
 | PH6e2 | StaticMesh 인스턴스 사이 충돌 사본 공유(UE BodySetup 공유 — 같은 에셋 객체를 읽은 컴포넌트가 원천 하나를 나눈다, 엔진 런타임 33장) |
 | PH6e3 | 쿠킹 형상 너겟(계획 16.4절 cook — PC05: Jolt 판·commit·cook parameter·adapter schema·축 사상·단위 변환 판 불일치 거부), Release의 hull·메시. 둘로 나눈다: PH6e3a 물리 쿠킹·복원(형식 식별, 쿠킹 API, 원소의 쿠킹 형상, 불일치 거부), PH6e3b StaticMesh 쿠킹·로드(쿠킹 패키지 속성, 쿠킹 처리기·너겟, 로드 경로, Release 연결) |
 | PH6e4 | 미룬 삼각형: 스트리밍 LOD(범위 읽기), stream 없는 LOD(전용 서버), 렌더 LOD 없는 에디터 패키지 |
-| PH6e5 | 다른 메시를 complex 충돌로 쓰기(`ComplexCollisionMesh`), 삼각형별 물리 재질 |
+| PH6e5 | 다른 메시를 complex 충돌로 쓰기(`ComplexCollisionMesh` — PH6e5a). 삼각형별 물리 재질은 물리 재질 에셋이 있어야 하므로 물리 재질 에셋 단계(PH7)로 옮긴다(2026-12-02) |
 
 UE 근거: `ChaosInterface::CreateGeometry`(`ChaosInterfaceUtils.cpp:264–326`)는 단순 형상(구·상자·캡슐)을 body마다 새로 만들고, convex(`GetChaosConvexMesh`)·삼각형 메시(`TriMeshGeometries`)는 BodySetup이 쥔 공유 implicit을 scale 1이면 `TImplicitObjectInstanced`, 아니면 `TImplicitObjectScaled`로 감싸 body마다 쓴다(margin은 감싸기에 — "inner convex는 공유한다").
 
@@ -365,3 +365,12 @@ UE 근거: `ChaosInterface::CreateGeometry`(`ChaosInterfaceUtils.cpp:264–326`)
 - stream 없는 LOD(전용 서버)·스트리밍 LOD: 쿠킹 패키지는 쿠킹 삼각형(패키지 안 bulk)을 싣으므로 두 경우 모두 미룸 없이 complex 충돌이 생긴다(PH6e3b — 장치 없는 프로파일도 삼각형을 쿠킹한다). 남는 것은 쿠킹 삼각형이 없는 패키지(PH6e3b 전 쿠킹 — 다시 쿠킹한다)와 개발 구성의 형식 불일치 대체 원천뿐이다. UE 쿠킹 빌드도 BodySetup 쿠킹 데이터만 쓰고 형식이 바뀌면 다시 쿠킹한다(실행 중 쿠킹은 에디터 몫). 그래서 스트리밍 LOD 범위 읽기로 원천 삼각형을 만드는 일은 하지 않는다(게임 스레드 로드 통지 안의 IO가 되고, 쿠킹 형상이 같은 결과를 준다). 미룸 Warning(`StreamedLod`·`NoRenderStreams`)은 그대로 남는다 — 그 메시를 다시 쿠킹하라는 뜻이다.
 - 렌더 LOD 없음(에디터 패키지): 원본 LOD에서 렌더 데이터를 빌드하는 것은 에디터(Studio)의 렌더 데이터 단계다(UE 에디터가 로드 때 render data를 DDC로 빌드하는 자리 — 렌더 세션 몫). 물리 로드는 `renderData.lods`를 읽으므로 그 단계가 채우면 바로 삼각형이 생기고, 쿠킹 형상이 없으면 개발 구성 실행 중 만들기로 body를 만든다. 그 전까지 `NoRenderLods` 미룸 Warning이다(물리에서 할 일 없음 — 원본 LOD 빌드를 Runtime 모듈에 두지 않는다, MeshTools는 Developer).
 - Release 구성(`RuntimeCooking`): 쿠킹 삼각형이 없는 패키지만 남는다(다시 쿠킹).
+
+**PH6e5a `ComplexCollisionMesh`(2026-12-02).** 다른 메시의 삼각형을 이 메시의 complex 충돌로 쓴다(UE `UStaticMesh::ComplexCollisionMesh` — EditorOnly).
+
+- UE 근거: `GetPhysicsTriMeshDataCheckComplex`(`StaticMesh.cpp:9264–9270`)는 `WITH_EDITORONLY_DATA`에서 `ComplexCollisionMesh`가 있고 자기 자신이 아니면 그 메시의 삼각형을 쓴다(한 단계 — 그 메시의 `ComplexCollisionMesh`는 따라가지 않는다). 삼각형은 그 메시 자신의 `LODForCollision`과 섹션 충돌 켬으로 고른다. 쿠킹 데이터(BodySetup)는 이 메시 것이고, 단순 형상·complexity(`CTF_UseSimpleAsComplex`)도 이 메시 값이다.
+- Build 의존: StaticMesh 타입 hook(MeshTools `MeshTypeHooks`)이 `complexCollisionMesh`의 패키지를 Build 의존으로 선언한다(같은 패키지·자기 참조는 아님 — 텍스처 합성 참조와 같은 방식, complex 삼각형을 쓰지 않는 메시도 아님 — 쿠킹이 대상을 읽지 않는다). 바깥 끝 Package id를 구하는 도우미는 텍스처 쿠킹의 사본을 AssetRuntime `OutermostPackageId`로 옮겨 함께 쓴다(공용 유틸 한 곳).
+- 쿠킹(`StaticMeshCookProcessor`): complex 삼각형을 쓰는 메시이고 `complexCollisionMesh`가 이 메시가 아닌 StaticMesh이면(UE `!= this` — 패키지와 무관) 그 메시(EditorOnly 닫힘으로 이미 열렸다)의 LOD 입력을 같은 규칙으로 고르고, 그 메시의 충돌 LOD(그 `lodForCollision`을 쿠킹 LOD 번호로 옮겨 자름) 하나를 그 패키지 bulk 원본(같은 패키지 — 대표 메시의 하위 객체, 패키지당 대표 에셋 하나 — 면 이 패키지 원본, 다른 패키지면 `CookContext::dependencies` — 없으면 Open, 주 메시 읽기 Borrow 밖에서 연다)으로 읽어 빌드·패킹한 뒤 충돌 삼각형을 꺼내 쿠킹한다(그 메시의 섹션 정보·빌드 설정·장치 무관 — 물리용이라 색 형식은 이 처리기 값). 이 메시의 complex 삼각형 사용 판정(위 PH6e3b)은 그대로 이 메시 값이다. 지역 키에 그 메시의 정체성(asset id)과 충돌 LOD 입력(원본 정체성·유효 빌드 설정·섹션 키·`lodForCollision`)을 더한다. 의존을 열 수 없거나(`dependencies` 없음 포함) 대상이 StaticMesh가 아니거나 패키지 밖 객체면 `MissingDependency`, 대상 원본 LOD 수 상한 초과는 `InvalidSetting`, 대상 LOD 입력이 없으면 `InvalidSource`, 대상 원본 로드·빌드 실패는 그 진단 코드다 — 대상 쪽 실패는 진단 `related`가 대상 패키지 id다(참조를 조용히 무시하지 않는다). 참조가 비었거나 자기 자신이면 지금처럼 이 메시 LOD다. 대상 LOD 빌드도 처리기 빌드 수에 센다.
+- 실행 중: 필드가 EditorOnly라 쿠킹 패키지에는 없다(쿠킹 삼각형에 들어 있다). 에디터 패키지 실행 중 경로는 렌더 LOD가 없어 삼각형을 미룬다(PH6e4 — 에디터 렌더 데이터 단계가 생기면 그때 대상 메시를 쓴다).
+
+**PH6e5a 시험.** hook: 다른 패키지 메시를 가리키면 Build 의존 하나, 비었거나 자기 자신·같은 패키지의 다른 메시·complex 삼각형을 쓰지 않는 메시면 없음. 쿠킹: 대상 메시(빌드 scale이 달라 삼각형이 다르다)를 가리키면 쿠킹 삼각형 byte가 대상 삼각형의 Physics 쿠킹 결과와 같다(이 메시 LOD가 아니다), 대상의 `lodForCollision`을 따른다, 대상 빌드 설정·`lodForCollision`이 지역 키를 바꾼다, 적중은 대상을 다시 빌드하지 않고 verify가 통과한다, `dependencies`가 없으면 `MissingDependency`(related = 대상 패키지), complex 삼각형을 쓰지 않는 메시는 의존 없이 성공·삼각형 없음, 같은 패키지의 다른 메시는 의존 없이 그 메시 삼각형, 자기 참조는 이 메시 LOD.

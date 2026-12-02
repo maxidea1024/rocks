@@ -47,11 +47,6 @@ ROCKS_TEXTURETOOLS_API Result<bool> ExtractVolumeTiles(const image::DecodedImage
                                                        uint32 tileX, uint32 tileY, uint32 maxSlices,
                                                        Array<uint8>& out, uint32& slices) noexcept;
 
-// object의 바깥 끝 패키지 AssetId다(패키지 밖 객체면 Null — writer의 import 판정과 같다, 12.18 TP4
-// 합성 참조의 Build 의존과 쿠킹이 같이 쓴다). 오류: Registry 조회 오류.
-Result<AssetId> OutermostPackageId(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle object) noexcept;
-
 // Texture2DArray·TextureCubeArray·VolumeTexture의 원본 재구성 hook을
 // 등록한다(Docs/Design/AssetSystem 12.14절 A5j2 — RegisterTextureTypeHooks가 부른다). 오류: 표
 // 등록의 오류, 할당 실패.
