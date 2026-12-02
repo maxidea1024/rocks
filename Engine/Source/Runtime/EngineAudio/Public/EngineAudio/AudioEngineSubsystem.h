@@ -464,6 +464,18 @@ public:
     // CapacityExceeded.
     Result<void> RetainControlModulator(const ControlModulatorRef& modulator) noexcept;
     Result<void> ReleaseControlModulator(uint64 modulatorKey) noexcept;
+    // 재생 중 모듈레이션 routing이다(UE UAudioComponent::SetModulationRouting·AddModulationRouting·
+    // RemoveModulationRouting — 3.53.4절). Set은 그 대상의 모듈레이터와 routing을 바꾸고, Add는
+    // 덧붙이고 Union으로, Remove는 빼고 routing은 둔다. 끝난 재생은 성공(아무 일 없음)이다. 오류:
+    // null 모듈레이터 InvalidArgument, MaxDestinationModulators보다 많으면 CapacityExceeded.
+    Result<void> SetModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,
+                                      Span<const ControlModulatorRef> modulators,
+                                      ModulationRouting routing) noexcept;
+    Result<void> AddModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,
+                                      Span<const ControlModulatorRef> modulators) noexcept;
+    Result<void> RemoveModulationRouting(PlaybackHandle handle,
+                                         audio::ControlDestination destination,
+                                         Span<const ControlModulatorRef> modulators) noexcept;
     // 모듈레이션 표(버스·생성기·patch 값, 켜진 믹스 — audio.modulation)다.
     Result<void> DescribeModulation(StringBuilderBase& out) const noexcept;
 
@@ -683,6 +695,9 @@ private:
     Result<void>
     PushModulationCommand(const engine_audio_detail::ModulationCommand& command) noexcept;
     void CollectModulation(ControlBatch& batch) noexcept;
+    Result<void> PushModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,
+                                       Span<const ControlModulatorRef> modulators,
+                                       ModulationRouting routing, uint8 edit) noexcept;
     // 박자 시계 게임 쪽 표(private 타입 — AudioBeatClockApi.cpp)다.
     struct BeatState;
     UniquePtr<BeatState> beat_;

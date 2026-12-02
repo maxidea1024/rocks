@@ -11,6 +11,9 @@ namespace {
 
 constexpr LogCategory LogCookTargets{"AssetCooker"};
 
+// 에디터 전용 엔진 콘텐츠 폴더 자신의 비교 키다(디렉터리 지정 `/Engine/Editor/` 판정 — 10.5절).
+constexpr StringView EngineEditorContentDirectoryKey = "engine/editor";
+
 bool AssetIdLess(AssetId left, AssetId right) noexcept {
     return GuidLess(left.value, right.value);
 }
@@ -189,12 +192,13 @@ private:
         Keep(out_.diagnostics.TryPushBack(CookDiagnostic{code, warning, asset, related, setting}));
     }
 
-    // NeverCook 경로이거나 대표 타입이 EditorOnly 클래스인지다(EditorOnly 에셋은 NeverCook과 같은
-    // 규칙 — 결정 4, A4e2b). 대표 타입이 이 프로세스에 없으면(NotFound — 로드되지 않은 모듈)
-    // 판정하지 않는다(키 단계가 UnsupportedVersion 오류를 낸다). 그 밖의 조회 오류는 함수 오류로
-    // 남긴다.
+    // 에디터 전용 엔진 콘텐츠(`/Engine/Editor/` 아래 — 10.5절 EE1)이거나 NeverCook 경로이거나 대표
+    // 타입이 EditorOnly 클래스인지다(EditorOnly 에셋은 NeverCook과 같은 규칙 — 결정 4, A4e2b). 대표
+    // 타입이 이 프로세스에 없으면(NotFound — 로드되지 않은 모듈) 판정하지 않는다(키 단계가
+    // UnsupportedVersion 오류를 낸다). 그 밖의 조회 오류는 함수 오류로 남긴다.
     bool IsNever(const AssetIndexEntry& entry) noexcept {
-        if (AnyMatches(never_.View(), entry.key.View())) {
+        if (IsEngineEditorContentKey(entry.key.View()) ||
+            AnyMatches(never_.View(), entry.key.View())) {
             return true;
         }
 
@@ -347,8 +351,8 @@ private:
             // 프로젝트가 엔진 필수 에셋을 뺄 수 없다(10.4절 결정 2).
             Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, entry.id, {}, setting);
             Log::Error(LogCookTargets,
-                       "Engine required asset {Path} ({Id}) is excluded by neverCook or is "
-                       "editor-only",
+                       "Engine required asset {Path} ({Id}) is excluded by neverCook, an "
+                       "editor-only class, or /Engine/Editor",
                        required.path.View(), entry.id);
             return Result<void>::Success();
         }
@@ -358,7 +362,10 @@ private:
     }
 
     // text가 가리키는 항목을 뿌리로 더한다. 아무것도 가리키지 않으면 alwaysCook은 경고·인자는
-    // 오류 InvalidPath, 에셋 경로가 같은 경로 키 파일 둘 이상이면 오류 DuplicatePath다.
+    // 오류 InvalidPath, 에셋 경로가 같은 경로 키 파일 둘 이상이면 오류 DuplicatePath다. 제외 대상
+    // 항목은 경고 NeverCookReferenced다 — 다만 항목 자신이 에디터 콘텐츠가 아닌 더 넓은 지정(예:
+    // `/Engine/`)이 품은 에디터 콘텐츠는 진단 없이 뺀다(10.5절 결정 3). 부분 쿠킹 인자의 제외
+    // 대상은 자신은 넣지 않고 역방향 Build만 넓힌다(원천만 고친 뒤의 부분 쿠킹 — 10.5절 결정 3).
     Result<void> AddRoots(StringView text, uint32 setting, bool fromSettings) noexcept {
         PathMatcher matcher(allocator_);
         if (auto made = MakeMatcher(allocator_, text, matcher); !made) {
@@ -395,12 +402,25 @@ private:
             return Result<void>::Success();
         }
 
+        // 항목 자신이 에디터 콘텐츠인지다: 에셋은 그 키, 디렉터리는 `/Engine/Editor/` 자신이거나 그
+        // 아래다(마운트 전체 지정은 아니다).
+        const StringView itemKey = matcher.key.View();
+        const bool editorItem =
+            IsEngineEditorContentKey(itemKey) ||
+            (matcher.kind == CookPathKind::Directory && itemKey == EngineEditorContentDirectoryKey);
         for (const AssetIndexEntry* entry : entries) {
             if (entry->duplicateId) {
                 Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry->id, {}, setting);
             } else if (IsNever(*entry)) {
-                // 명시한 에셋이 NeverCook이다 — NeverCook이 이긴다(UE와 같다).
-                Diagnose(AssetDiagnosticCode::NeverCookReferenced, true, entry->id, {}, setting);
+                if (editorItem || !IsEngineEditorContentKey(entry->key.View())) {
+                    // 명시한 에셋이 NeverCook이다 — NeverCook이 이긴다(UE와 같다).
+                    Diagnose(AssetDiagnosticCode::NeverCookReferenced, true, entry->id, {},
+                             setting);
+                }
+
+                if (!fromSettings) {
+                    ExpandReverse(*entry);
+                }
             } else {
                 // 부분 쿠킹의 인자 뿌리는 역방향 Build를 넓힌다(alwaysCook은 아니다).
                 if (fromSettings) {
@@ -459,6 +479,12 @@ private:
     // 들어온 에셋이 뒤에 역방향으로 닿아도 넓힌다).
     void MarkReverse(const AssetIndexEntry& entry) noexcept {
         Enqueue(entry);
+        ExpandReverse(entry);
+    }
+
+    // entry 자신은 대상에 넣지 않고 그것을 Build로 쓰는 에셋만 넓힌다(제외 대상 인자 뿌리 — 10.5절
+    // 결정 3).
+    void ExpandReverse(const AssetIndexEntry& entry) noexcept {
         auto added = reversed_.Add(entry.id);
         if (!added) {
             Keep(Result<void>::Failure(added.Error()));
@@ -495,7 +521,9 @@ private:
         }
     }
 
-    // entry를 Build로 의존하는 에셋도 다시 쿠킹한다(원본을 고치면 그것을 묶는 에셋도 — 10절).
+    // entry를 Build로 의존하는 에셋도 다시 쿠킹한다(원본을 고치면 그것을 묶는 에셋도 — 10절). 제외
+    // 대상 참조자는 대상에 넣지 않지만 그 너머로 역방향을 잇는다(제외 대상 중간 단계 — 10.5절 결정
+    // 3).
     Result<void> Expand(const AssetIndexEntry& entry) noexcept {
         const AssetId id = entry.id;
         Array<const AssetIndexEntry*> referencers(allocator_);
@@ -508,7 +536,9 @@ private:
         for (const AssetIndexEntry* referencer : referencers) {
             if (referencer->duplicateId) {
                 Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, id, referencer->id);
-            } else if (!IsNever(*referencer)) {
+            } else if (IsNever(*referencer)) {
+                ExpandReverse(*referencer);
+            } else {
                 MarkReverse(*referencer);
             }
         }

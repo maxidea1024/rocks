@@ -172,6 +172,30 @@ LoweringContext::FindStaticParameter(Guid id, MaterialStaticParameterKind kind) 
     return nullptr;
 }
 
+bool LoweringContext::AllStaticBranches() const noexcept {
+    return translator_.Input().allStaticBranches;
+}
+
+Result<void> LoweringContext::KeepStaticAlternative(IrValueId chosen,
+                                                    IrValueId alternative) noexcept {
+    return translator_.AddStaticAlternative(chosen, alternative);
+}
+
+Result<IrValueId> LoweringContext::RawInput(StringView key) noexcept {
+    auto name = PinName(key);
+    if (!name) {
+        return Result<IrValueId>::Failure(name.Error());
+    }
+
+    bool connected = false;
+    auto value = Connected(name.Value(), connected);
+    if (!value) {
+        return value;
+    }
+
+    return Result<IrValueId>::Success(connected ? value.Value() : NoIrValue);
+}
+
 const MaterialCollectionLayout* LoweringContext::FindCollection(Guid asset) const noexcept {
     for (const MaterialCollectionLayout& layout : translator_.Input().collections) {
         if (layout.asset == asset) {
