@@ -573,6 +573,10 @@ internal sealed class NativeMemberModel
 
     public required SourceSite Site { get; init; }
 
+    // ROCKS_NATIVE(WorldOnly) 지정이다(Docs/Design/ReflectionHeaderParser.ko.md 6.3절). 새 앞단은 이 지정으로 WorldOnly 소유자 형질을 정하고, clang 앞단은
+    // 탐침이 찾은 형질과 다르면 RMC2206이다.
+    public bool DeclaredWorldOnly { get; init; }
+
     // C 배열 멤버의 모든 차원을 벗긴 원소 정규 철자다(정규 형식 탐침 — 리플렉션 B9g). 배열이 아니면 null이다.
     public string? ElementSpelling { get; set; }
 

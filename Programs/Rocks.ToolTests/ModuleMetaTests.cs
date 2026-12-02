@@ -39,7 +39,7 @@ internal static partial class ModuleMetaTests
         "struct Lease { static constexpr bool RocksRequiresWorldOnlyOwner = true; };\n" +
         "ROCKS_STRUCT()\nstruct Point {\nROCKS_PROPERTY() rocks::uint16 x = 0;\n};\n" +
         "ROCKS_STRUCT()\nstruct Link {\nROCKS_PROPERTY() rocks::ObjectRef<Parent> target;\nROCKS_PROPERTY() Point at;\n};\n" +
-        "ROCKS_STRUCT()\nstruct WorldBits {\nROCKS_NATIVE() Lease lease;\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n" +
+        "ROCKS_STRUCT()\nstruct WorldBits {\nROCKS_NATIVE(WorldOnly) Lease lease;\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n" +
         "ROCKS_STRUCT()\nstruct Outer {\nROCKS_PROPERTY() WorldBits inner;\n};\n" +
         "ROCKS_CLASS()\nstruct ROCKS_LOWER_API Parent : public rocks::Object {\nROCKS_PROPERTY() rocks::int32 value = 0;\nROCKS_PROPERTY() Point origin;\n};\n}\n";
 

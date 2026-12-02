@@ -19,7 +19,7 @@ internal static partial class MetaTests
         "rocks::uint8 Flag() const noexcept { return flag; }\nROCKS_PROPERTY(Required) rocks::ObjectRef<Value> target;\nROCKS_PROPERTY() Middle middle;\n" +
         "private:\nROCKS_PROPERTY() rocks::uint8 flag = 0;\n};\n" +
         "ROCKS_STRUCT()\nstruct Outer {\nexplicit Outer(rocks::Allocator& allocator) noexcept : holder(allocator) {}\nROCKS_PROPERTY() Holder holder;\n};\n" +
-        "ROCKS_STRUCT()\nstruct WorldBits {\nROCKS_NATIVE() Lease lease;\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n" +
+        "ROCKS_STRUCT()\nstruct WorldBits {\nROCKS_NATIVE(WorldOnly) Lease lease;\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n" +
         "ROCKS_CLASS()\nstruct Value : public rocks::Object {\n" +
         "explicit Value(rocks::Allocator& allocator) noexcept : holder(allocator),\n#if ROCKS_WITH_EDITOR_DATA\nextra(allocator),\n#endif\nscratch(allocator) {}\n" +
         "ROCKS_PROPERTY() Holder holder;\nROCKS_PROPERTY() rocks::uint32 plain = 0;\n#if ROCKS_WITH_EDITOR_DATA\nROCKS_PROPERTY(EditorOnly) Leaf extra;\n#endif\nROCKS_NATIVE() Leaf scratch;\n};\n" +
@@ -28,7 +28,7 @@ internal static partial class MetaTests
     private const string StructLeaf = "ROCKS_STRUCT()\nstruct Leaf {\nROCKS_PROPERTY() rocks::int32 count = 0;\n};\n";
 
     private const string StructWorldBits = "struct Lease { static constexpr bool RocksRequiresWorldOnlyOwner = true; };\n" +
-        "ROCKS_STRUCT()\nstruct WorldBits {\nROCKS_NATIVE() Lease lease;\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n";
+        "ROCKS_STRUCT()\nstruct WorldBits {\nROCKS_NATIVE(WorldOnly) Lease lease;\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n";
 
     // 깊이 depth의 struct 사슬이다(Chain1 ← Chain2 ← … ← Chain<depth>).
     private static string ChainSource(int depth) => Preamble + "ROCKS_STRUCT()\nstruct Chain1 {\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n" +

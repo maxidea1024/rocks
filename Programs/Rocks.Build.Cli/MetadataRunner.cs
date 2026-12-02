@@ -131,6 +131,8 @@ public static class MetadataRunner
         // on에서 hit라 건너뛴 모듈이다(게시본이 그대로 맞다 — ids verify·게시·기록을 하지 않는다, Docs/Design/BuildReuse 2.7절).
         var skipped = new HashSet<string>(StringComparer.Ordinal);
         string? toolId = session?.Records == true ? session.ToolId(compilerTool) : null;
+        // 앞단 모드(Docs/Design/ReflectionHeaderParser.ko.md HP5 — ROCKS_META_FRONTEND). shadow는 clang 출력을 게시하고 새 앞단 출력과 대조한다.
+        MetadataFrontEnd frontEnd = MetadataFrontEnds.FromEnvironment();
         // 이번 메타 단계가 리플렉션 뒤에 쓰는 출력 루트다(셰이더 파라미터). 리플렉션 판정은 그 아래를 입력 메모로 보지 않는다.
         string[] producedLater = [.. plan.ShaderParameters.Select(module => Path.GetFullPath(module.OutputRoot))];
         var manifests = new List<(string Path, byte[] Snapshot)>();
@@ -233,6 +235,8 @@ public static class MetadataRunner
 
                 // 리플렉션 클래스·struct의 표지(ROCKS_GENERATED_BODY)를 요구한다(Docs/Design/ReflectionGeneratedSources.ko.md 8.1절).
                 arguments.Add("--require-generated-body");
+                // 앞단(인자라 메타 key에 든다). shadow의 게시 출력은 clang 앞단 것이다.
+                arguments.Add(frontEnd == MetadataFrontEnd.Header ? "--frontend=header" : "--frontend=clang");
                 // clang-format은 빌드가 한 번 푼 실행 파일을 넘긴다(Docs/Design/BuildReuse 2.3절). 계측·의존 기록은 stage 바로 아래에 받는다.
                 string phaseReport = Path.Combine(stage, run.Name + ".phase.json");
                 string dependencyRecord = Path.Combine(stage, run.Name + ".meta.deps.json");
@@ -258,7 +262,14 @@ public static class MetadataRunner
                 IReadOnlyList<StepKeyPart> keyParts = [];
                 if (session?.Store is StepRecordStore store)
                 {
-                    keyParts = ReflectionKey(session, run, arguments.Skip(1).ToList(), stage, toolId!, definitionsPath, producedLater);
+                    // shadow 기록은 clang 기록과 key가 다르다(clang 기록의 hit가 두 앞단 대조를 건너뛰지 않게).
+                    List<string> keyArguments = [.. arguments.Skip(1)];
+                    if (frontEnd == MetadataFrontEnd.Shadow)
+                    {
+                        keyArguments.Add("frontend-mode=shadow");
+                    }
+
+                    keyParts = ReflectionKey(session, run, keyArguments, stage, toolId!, definitionsPath, producedLater);
                     judgement = store.Judge(actionId, keyParts, session.Memo, MetadataActions.Redirect(stagePairs, producedLater));
                 }
 
@@ -315,6 +326,41 @@ public static class MetadataRunner
                 {
                     throw new InvalidOperationException($"Module '{run.Name}': Rocks.MetaCompiler did not produce the Sparks binding schema. " +
                         "Rebuild the host tools so that Rocks.Build.Cli and Rocks.MetaCompiler match.");
+                }
+
+                // shadow: 같은 모듈을 새 앞단으로 한 번 더 돌려(clang 실행 없음) 출력을 byte 단위로 대조한다. 다르면 실패한다(HP5 완료 조건 — 차이 0).
+                if (frontEnd == MetadataFrontEnd.Shadow)
+                {
+                    string shadowRoot = Path.Combine(stage, ".frontend-shadow", run.Name);
+                    string shadowDescriptor = shadowRoot + MetadataModule.DescriptorSuffix;
+                    string shadowBinding = shadowRoot + MetadataModule.BindingSchemaSuffix;
+                    string shadowInventory = shadowRoot + ".inventory.json";
+                    List<string> shadowArguments = MetadataFrontEnds.ShadowArguments(arguments, shadowRoot, shadowDescriptor, shadowBinding, shadowInventory);
+                    string shadowResponse = Path.Combine(stage, run.Name + ".frontend-shadow.rsp");
+                    File.WriteAllText(shadowResponse, string.Join('\n', shadowArguments.Skip(1)) + "\n", new System.Text.UTF8Encoding(false));
+                    long shadowStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var shadowRun = await ProcessRunner.RunAsync(new("dotnet", [compilerTool, "@" + shadowResponse], context.RootDirectory,
+                        toolchain.Environment, Timeout: MetaCompilerModuleTimeout), cancellationToken);
+                    if (reports.TryGetValue(run.Name, out System.Text.Json.Nodes.JsonObject? shadowEntry))
+                    {
+                        shadowEntry["headerFrontEndMilliseconds"] = (long)System.Diagnostics.Stopwatch.GetElapsedTime(shadowStart).TotalMilliseconds;
+                    }
+
+                    string? difference = shadowRun.ExitCode != 0
+                        ? "the header front end failed:\n" + shadowRun.StdErr + shadowRun.StdOut
+                        : MetadataFrontEnds.FirstDifference(
+                            [(Path.Combine(StageRoot(run.Name), "Public"), Path.Combine(shadowRoot, "Public")),
+                                (Path.Combine(StageRoot(run.Name), "Private"), Path.Combine(shadowRoot, "Private")),
+                                (Path.Combine(StageRoot(run.Name), MetadataModule.SourceDirectoryName), Path.Combine(shadowRoot, MetadataModule.SourceDirectoryName))],
+                            [(StageDescriptor(run.Name), shadowDescriptor), (StageBindingSchema(run.Name), shadowBinding), (Inventory(run.Name), shadowInventory)]);
+                    if (difference is not null)
+                    {
+                        Console.Error.WriteLine($"error RMC3400: module {run.Name}: the header front end output differs from the clang front end: {difference}");
+                        Console.Error.WriteLine("hint: Fix the header front end (Programs/Rocks.MetaCompiler/HeaderParsing) or the reflected header so both front ends agree " +
+                            "(Docs/Design/ReflectionHeaderParser.ko.md HP5).");
+                        commandFailed = true;
+                        return 1;
+                    }
                 }
 
                 stagePairs.AddRange(PairsOf(run));

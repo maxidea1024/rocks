@@ -25,7 +25,7 @@ internal static partial class MetaTests
         "struct Lease { static constexpr bool RocksRequiresWorldOnlyOwner = true; };\n" +
         "ROCKS_ENUM()\nenum class Mode : rocks::uint8 { Off = 0, On = 1 };\n" + ArrayStructs +
         "ROCKS_STRUCT()\nstruct WorldBundle {\nexplicit WorldBundle(rocks::Allocator& allocator) noexcept : inner(allocator) {}\n" +
-        "ROCKS_NATIVE() Lease lease;\nROCKS_PROPERTY() Bundle inner;\n};\n" +
+        "ROCKS_NATIVE(WorldOnly) Lease lease;\nROCKS_PROPERTY() Bundle inner;\n};\n" +
         "ROCKS_CLASS()\nstruct Value : public rocks::Object {\n" +
         "explicit Value(rocks::Allocator& allocator) noexcept : ints(allocator), names(allocator), modes(allocator), softs(allocator), " +
         "leaves(allocator), refs(allocator), anyRefs(allocator), holders(allocator), bundle(allocator) {}\n" +

@@ -100,7 +100,7 @@ ROCKS_STRUCT()
 struct InstancedWorldBound {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_NATIVE() InstancedWorldToken token;
+    ROCKS_NATIVE(WorldOnly) InstancedWorldToken token;
     ROCKS_PROPERTY() int32 v = 0;
 };
 

@@ -153,7 +153,7 @@ struct NotifyCached {
 // 클래스를 export한다(Modular 빌드 — 생성 setter는 모듈 생성 소스에 정의된다). 생성자가 setter를
 // 불러 Registry 없는 경로를 남긴다(NATIVE 기록).
 // NotifyWidget::grid의 칸 수다(상자 인라인 저장소 64 byte보다 크다 — Object/DetachedPath.h).
-inline constexpr usize GridCells = 24;
+ROCKS_CONSTANT inline constexpr usize GridCells = 24;
 
 ROCKS_CLASS()
 class ROCKS_REFLECTIONTESTFIXTURES_API NotifyWidget : public Object {
