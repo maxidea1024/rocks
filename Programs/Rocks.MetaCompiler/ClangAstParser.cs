@@ -84,13 +84,15 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
             throw new MetadataException("no ROCKS_CLASS, ROCKS_STRUCT, ROCKS_ENUM or ROCKS_INTERFACE definitions found in the module's reflected headers");
         }
 
+        // 리플렉션 상수만 둔 헤더(ROCKS_CONSTANT — Docs/Design/ReflectionHeaderParser.ko.md 6.2절)도 리플렉션 헤더다.
         foreach (ModuleInput input in inputs)
         {
-            if (!classes.Values.Any(model => model.Header == input.Include))
+            if (!classes.Values.Any(model => model.Header == input.Include) &&
+                ReflectionHeaderParser.ParseHeader(input.Path, File.ReadAllText(input.Path)).Constants.Count == 0)
             {
-                throw new MetadataException($"reflected header declares no ROCKS_CLASS, ROCKS_STRUCT, ROCKS_ENUM or ROCKS_INTERFACE: {input.Include}", "RMC2000",
-                    "The build found ROCKS_CLASS/ROCKS_STRUCT/ROCKS_ENUM markup in this header (a markup line inside #if 0 or a disabled branch still counts); " +
-                    "remove the markup line or make the declaration compile.").At(new(input.Path, 1));
+                throw new MetadataException($"reflected header declares no ROCKS_CLASS, ROCKS_STRUCT, ROCKS_ENUM, ROCKS_INTERFACE or ROCKS_CONSTANT: {input.Include}", "RMC2000",
+                    "The build found ROCKS_CLASS/ROCKS_STRUCT/ROCKS_ENUM/ROCKS_CONSTANT markup in this header (a markup line inside #if 0 or a disabled branch " +
+                    "still counts); remove the markup line or make the declaration compile.").At(new(input.Path, 1));
             }
         }
 
@@ -1091,7 +1093,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                             throw new MetadataException($"{symbol}: invalid ROCKS_NATIVE annotation arguments");
                         }
 
-                        Specifiers.Native(nativeSpecifiers, symbol);
+                        bool declaredWorldOnly = Specifiers.Native(nativeSpecifiers, symbol);
                         if (memberName.Length == 0)
                         {
                             throw new MetadataException($"{symbol}: only named members are supported");
@@ -1114,7 +1116,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                         // 강한 참조(RMC2205)·WorldOnly 소유자 형질 경로는 정규 형식 탐침 뒤 레코드 닫힘이 본다(VerifyNativeMembersAsync —
                         // Docs/Design/ClangVersionSupport.ko.md 4.4절). 여기 철자는 탐침이 정규 철자로 바꾼다.
                         string nativeType = TypeSpelling(member);
-                        model.NativeMembers.Add(new NativeMemberModel { Name = memberName, Spelling = nativeType, Site = currentSite, Bitfield = nativeBitfield });
+                        model.NativeMembers.Add(new NativeMemberModel { Name = memberName, Spelling = nativeType, Site = currentSite, Bitfield = nativeBitfield, DeclaredWorldOnly = declaredWorldOnly });
                         continue;
                     }
 

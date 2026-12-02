@@ -569,11 +569,14 @@ internal static partial class CppEmitter
             checks.Add($"static_assert(::rocks::IsBaseOfV<::{type.Base}, {native}>, \"reflected base must be a C++ base\");");
         }
 
-        // interface를 구현하는 클래스는 Abstract 지정이 없으면 구체 타입이어야 한다(Docs/Design/InterfaceReflection.ko.md IR-D10 — 누락 구현을
-        // clang 앞단의 isAbstract 추론에 맡기지 않는다, IR-D13). VerifyGenerated는 함수표(construct thunk)보다 앞에 정의되어 첫 진단이 된다.
-        if (type.Interfaces.Count != 0 && !type.DeclaredAbstract)
+        // Abstract 지정이 없는 클래스는 구체 타입이어야 한다(Docs/Design/ReflectionHeaderParser.ko.md 4절 — 추상성은 지정자로만 정하고 생성 검사가 실제
+        // 추상성과 대조한다, RMC3313). interface를 구현하는 클래스는 누락 구현 진단(InterfaceReflection IR-D10·IR-D13 — RMC3310)이다. VerifyGenerated는
+        // 함수표(construct thunk)보다 앞에 정의되어 첫 진단이 된다.
+        if (!type.DeclaredAbstract)
         {
-            checks.Add($"static_assert(!::rocks::IsAbstractV<{native}>, \"{type.Name} is abstract: implement every interface function and remaining pure virtual, or declare ROCKS_CLASS(Abstract) (RMC3310)\");");
+            checks.Add(type.Interfaces.Count != 0
+                ? $"static_assert(!::rocks::IsAbstractV<{native}>, \"{type.Name} is abstract: implement every interface function and remaining pure virtual, or declare ROCKS_CLASS(Abstract) (RMC3310)\");"
+                : $"static_assert(!::rocks::IsAbstractV<{native}>, \"RMC3313: {type.Name} is abstract (it has a pure virtual function); declare ROCKS_CLASS(Abstract)\");");
         }
 
         // 구현 interface 함수와 같은 C++ 이름의 리플렉션 함수는 그 override라 시그니처(반환·매개변수·const·noexcept)가 같다(IF1c — RMC3311,
@@ -1056,6 +1059,18 @@ internal static partial class CppEmitter
         {
             string value = $"GeneratedType<::{schema.Find(field.Reference!).NativeName}>";
             Line($"static_assert(!{value}::ContainsStrongReference, \"Map field {field.Owner}::{field.Name} holds reference struct {field.Reference}; regenerate metadata (RMC2305)\");");
+        }
+
+        // 정적 배열 크기는 메타가 정한 값(리터럴 또는 ROCKS_CONSTANT — Docs/Design/ReflectionHeaderParser.ko.md 6.2절)이 실제 C++ 크기와 같아야 한다.
+        // 자기 필드만 본다(상속 필드는 base 타입의 생성 소스가 본다).
+        foreach (FieldModel field in type.OwnFields.Where(field => field.IsStaticArray))
+        {
+            if (StaticArrayRules.Split(field.CanonicalSpelling ?? field.NativeSpelling) is (string _, string bound))
+            {
+                string member = $"::{type.NativeName}::{field.Name}";
+                Line(Guard(field, $"static_assert(sizeof({member}) / sizeof({member}[0]) == {bound}u, \"RMC2307: static array field {field.Owner}::{field.Name} " +
+                    $"has an extent other than the metadata value {bound}; regenerate metadata\");"));
+            }
         }
 
         // 정적 배열의 원소 struct는 Registry 컨테이너를 담지 않는다(리플렉션 B9g — RMC2307, 참조 struct 원소는 받는다).

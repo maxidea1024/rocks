@@ -12,7 +12,7 @@
 namespace rocks {
 
 // 물리 재질 표 칸 수다(UE PhysicalMaterialMap[8] — EPhysicalMaterialMaskColor 수).
-inline constexpr usize MaterialPhysicalMaterialMapSize = 8;
+ROCKS_CONSTANT inline constexpr usize MaterialPhysicalMaterialMapSize = 8;
 
 // 메시 슬롯은 이 타입을 Hard로 참조한다(비면 엔진 기본 머티리얼).
 //

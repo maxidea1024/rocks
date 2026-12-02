@@ -4,6 +4,9 @@ namespace Rocks.ToolTests;
 
 internal static partial class MetaTests
 {
+    // meta 시험의 앞단을 고르는 환경 변수다(clang·header — Probe가 --frontend로 넘긴다, Docs/Design/ReflectionHeaderParser.ko.md HP5).
+    private const string FrontEndVariable = "ROCKS_META_FRONTEND";
+
     private const string Preamble = "#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\n#include <Core/Text/String.h>\nnamespace probe {\n";
 
     // MetaCompiler·Clang probe 프로세스 하나의 제한 시간이다. meta 시험은 CPU 수만큼 병렬로 돌고, 코어가 적은
@@ -85,6 +88,7 @@ internal static partial class MetaTests
         RegisterMaps(context);
         RegisterObjectRefMaps(context);
         RegisterStaticArrays(context);
+        RegisterReflectedConstants(context);
         RegisterInstancedStructs(context);
         RegisterStructInheritance(context);
         RegisterTextFields(context);

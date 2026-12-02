@@ -40,14 +40,21 @@ internal sealed partial class HeaderFrontEnd
             }
         }
 
-        if (!isStruct && (type.Bases.Count != 1 || type.Bases[0].Access != "public" || type.Bases[0].Virtual))
+        if (!isStruct && (type.Bases.Count == 0 || type.Bases[0].Access != "public" || type.Bases[0].Virtual))
         {
             throw new MetadataException($"{qualified}: exactly one public nonvirtual Object/reflected base is required").At(classSite);
         }
 
+        // 데이터 base 뒤 base는 구현 interface다(Docs/Design/InterfaceReflection.ko.md IR-D4 — 모양만, interface인지는 SchemaValidator가 이름으로 본다).
+        if (!isStruct && type.Bases.Skip(1).Any(item => item.Access != "public" || item.Virtual))
+        {
+            throw new MetadataException($"{qualified}: an interface base after the reflected data base must be public and nonvirtual", "RMC3307",
+                "List implemented interfaces after the data base: class C : public Base, public IFoo, public IBar { ... }.").At(classSite);
+        }
+
         // base는 클래스를 둘러싼 범위에서 찾는다.
         List<string> enclosing = Scopes(qualified, []);
-        List<string> baseSpellings = [.. type.Bases.Select(item => Resolve(item.TypeTokens, enclosing, qualified))];
+        List<string> baseSpellings = [.. type.Bases.Select(item => isStruct ? ResolveStructBase(item.TypeTokens, enclosing, qualified) : Resolve(item.TypeTokens, enclosing, qualified))];
         bool exported = false;
         if (!isStruct && type.ApiMacro is string api)
         {
@@ -71,6 +78,7 @@ internal sealed partial class HeaderFrontEnd
             Base = isStruct ? "" : baseSpellings[0],
             // 추상성은 지정자로만 정한다(HPD5 — 생성 static_assert가 실제 추상성과 대조한다).
             Abstract = classSpec?.Abstract ?? false,
+            DeclaredAbstract = classSpec?.Abstract ?? false,
             Exported = exported,
             WorldOnly = classSpec?.WorldOnly ?? false,
             Transient = classSpec?.Transient ?? false,
@@ -95,6 +103,10 @@ internal sealed partial class HeaderFrontEnd
         {
             model.StructBaseSpellings.AddRange(baseSpellings);
         }
+        else
+        {
+            model.InterfaceBaseSpellings.AddRange(baseSpellings.Skip(1));
+        }
 
         // clang 앞단의 Binds·Within 해석과 같다: 완전 한정 철자의 정규형(같은 문서 2.5절 — 생성 IsSameV가 실제 형식과 대조한다).
         if (model.BindsSpelling.Length != 0)
@@ -117,7 +129,7 @@ internal sealed partial class HeaderFrontEnd
         }
 
         CheckHooks(model, type, isStruct, generatedBody);
-        List<string> memberScopes = Scopes(qualified, isStruct ? baseSpellings : [model.Base]);
+        List<string> memberScopes = Scopes(qualified, baseSpellings);
         foreach ((string name, int line) in type.UnannotatedDataMembers)
         {
             throw new MetadataException($"{qualified}::{name}: every nonstatic field requires a PROPERTY or NATIVE annotation").At(new(type.File, line));
@@ -141,7 +153,7 @@ internal sealed partial class HeaderFrontEnd
         {
             if (member.Native)
             {
-                Specifiers.Native(member.Arguments, symbol);
+                bool declaredWorldOnly = Specifiers.Native(member.Arguments, symbol);
                 bool resolved = resolver.TryResolve(member.TypeTokens, scopes, out string native, out _);
                 bool nativeBitfield = member.BitfieldWidth is not null;
                 if (nativeBitfield && !(resolved && IsIntegerSpelling(native)))
@@ -155,16 +167,24 @@ internal sealed partial class HeaderFrontEnd
                     throw new MetadataException($"{symbol}: private/protected NATIVE requires ROCKS_GENERATED_BODY");
                 }
 
-                // 비리플렉션 형식은 해석하지 않는다(같은 문서 5절 — 철자가 생성물에 들지 않는다). 쓴 철자를 그대로 둔다.
+                // 비리플렉션 형식은 해석하지 않는다(같은 문서 5절 — 철자가 생성물에 들지 않는다). 쓴 철자를 그대로 둔다. 배열 크기도 같은 이유로 쓴
+                // 철자 그대로다(6.2절 — 계산하는 크기는 PROPERTY만, 원소 판정은 ElementSpelling).
                 string element = resolved ? native : string.Join(" ", member.TypeTokens.Select(token => token.Text));
                 model.NativeMembers.Add(new NativeMemberModel
                 {
                     Name = member.Name,
-                    Spelling = element + string.Concat(member.Extents.Select(extent => "[" + Extent(extent, symbol) + "]")),
+                    Spelling = element + string.Concat(member.Extents.Select(extent => "[" + extent + "]")),
                     ElementSpelling = member.Extents.Count != 0 ? element : null,
                     Site = site,
-                    Bitfield = nativeBitfield
+                    Bitfield = nativeBitfield,
+                    DeclaredWorldOnly = declaredWorldOnly
                 });
+                // WorldOnly 소유자 형질은 지정으로 정한다(6.3절 — 비리플렉션 레코드는 메타가 읽지 않는다). 경로는 쓴 형식 철자다.
+                if (declaredWorldOnly)
+                {
+                    model.WorldOnlyNatives.Add((symbol, element, site));
+                }
+
                 return;
             }
 
@@ -188,7 +208,7 @@ internal sealed partial class HeaderFrontEnd
                     "Derived classes select inherited subobjects with &Base::field in InitSubobjectDefaults; declare the field protected.");
             }
 
-            string extents = string.Concat(member.Extents.Select(extent => "[" + Extent(extent, symbol) + "]"));
+            string extents = string.Concat(member.Extents.Select(extent => "[" + Extent(extent, symbol, scopes) + "]"));
             model.OwnFields.Add(new FieldModel
             {
                 Id = Identity(spec.Subobject ? "subobject" : "field", symbol),
@@ -207,11 +227,12 @@ internal sealed partial class HeaderFrontEnd
         }
     }
 
-    // C 배열 크기: 정수 상수식(리터럴 — 이름 있는 상수는 HP3의 리플렉션 상수).
-    private string Extent(string text, string symbol)
+    // PROPERTY C 배열 크기: 정수 상수식(리터럴과 리플렉션 상수 — 6.2절). 상수 이름은 멤버 선언의 찾기 범위(scopes)로 찾는다.
+    private string Extent(string text, string symbol, IReadOnlyList<string> scopes)
     {
         IReadOnlyList<CppToken> tokens = CppTokenizer.Tokenize(symbol, text);
-        if (!IntegerConstantEvaluator.TryEvaluate(tokens, new Dictionary<string, BigInteger>(), ResolveForConstant, out BigInteger value, out string? error))
+        if (!IntegerConstantEvaluator.TryEvaluate(tokens, new Dictionary<string, BigInteger>(), ResolveForConstant, out BigInteger value, out string? error,
+            name => FindConstant(name, scopes)))
         {
             throw new MetadataException($"{symbol}: array extent '{text}' is not an integer constant expression the metadata compiler can evaluate ({error})", "RMC2307",
                 "Write the extent as an integer literal or a ROCKS_CONSTANT reflected constant (Docs/Design/ReflectionHeaderParser.ko.md section 6.2).");
