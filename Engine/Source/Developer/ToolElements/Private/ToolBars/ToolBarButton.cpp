@@ -1,0 +1,239 @@
+#include "ToolBarContent.h"
+
+#include <ToolElements/ToolBars/ToolBarButton.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::ui {
+
+namespace {
+
+// 토글 해제 이미지로 만든 버튼 스타일이다(체크 이미지는 OnPaint가 고른다). 여백은 토글 여백이다.
+ButtonStyle ToggleButtonStyle(const CheckBoxStyle& toggle, const ButtonStyle& button) noexcept {
+    // 여백은 토글 여백 그대로다(UE SCheckBox Padding — 0이어도 대체하지 않고 눌림 이동도 없다).
+    ButtonStyle style = button;
+    style.normal = toggle.uncheckedImage;
+    style.hovered = toggle.uncheckedHoveredImage;
+    style.pressed = toggle.uncheckedPressedImage;
+    style.disabled = StyleBrush::None();
+    style.normalPadding = toggle.padding;
+    style.pressedPadding = toggle.padding;
+    return style;
+}
+
+} // namespace
+
+ToolBarButton::ToolBarButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
+    : Button(allocator), allocator_(allocator), shaper_(Move(shaper)), checked_(*this, false) {
+}
+
+Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
+    if (block_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!args.block || !args.style || !shaper_ ||
+        (args.block->kind != ToolBarBlockKind::Button &&
+         args.block->kind != ToolBarBlockKind::Toggle)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ToolBarStyle& style = *args.style;
+    auto content = MakeToolBarContent(allocator_, *shaper_, style,
+                                      {.kind = args.kind,
+                                       .icon = args.block->icon,
+                                       .label = args.block->label.View(),
+                                       .showLabel = args.showLabel});
+    if (!content) {
+        return Result<void>::Failure(content.Error());
+    }
+
+    const bool toggle =
+        args.block->kind == ToolBarBlockKind::Toggle || args.block->check != MenuCheckKind::None;
+    toggleStyle_ = style.toggleButton;
+    auto built = Construct(
+        {.content = content.Value(),
+         .style = toggle ? ToggleButtonStyle(style.toggleButton, style.button) : style.button,
+         .horizontalAlignment = StackAlignment::Center,
+         .verticalAlignment = StackAlignment::Center,
+         .focusable = args.kind == ToolBarKind::Normal});
+    if (!built) {
+        return built;
+    }
+
+    block_ = Move(args.block);
+    commands_ = Move(args.commands);
+    ToolBarBlock* block = block_.Get();
+    if (block->canExecute.IsBound()) {
+        auto bound = BindEnabled(Delegate<bool()>::CreateLambda(
+            [block]() noexcept { return block->canExecute.Execute(); }));
+        if (!bound) {
+            return bound;
+        }
+    }
+
+    if (block->isVisible.IsBound()) {
+        auto bound = BindVisibility(Delegate<Visibility()>::CreateLambda([block]() noexcept {
+            return block->isVisible.Execute() ? Visibility::Visible : Visibility::Collapsed;
+        }));
+        if (!bound) {
+            return bound;
+        }
+    }
+
+    if (toggle && block->isChecked.IsBound()) {
+        checked_.Assign(Delegate<bool()>::CreateLambda(
+            [block]() noexcept { return block->isChecked.Execute(); }));
+    }
+
+    // 툴팁은 보일 때 만든다(바인딩이 실행 중에 바뀐다). 설명도 명령도 없으면 툴팁이 없다(UE와
+    // 같다).
+    if (block->toolTip.IsEmpty() && !block->command) {
+        return Result<void>::Success();
+    }
+
+    return SetToolTipFactory(
+        ToolTipFactory::CreateLambda([this]() noexcept { return MakeToolTipElement(); }));
+}
+
+const ToolBarBlock* ToolBarButton::Block() const noexcept {
+    return block_.Get();
+}
+
+bool ToolBarButton::IsToggle() const noexcept {
+    return block_ &&
+           (block_->kind == ToolBarBlockKind::Toggle || block_->check != MenuCheckKind::None);
+}
+
+bool ToolBarButton::IsChecked() const noexcept {
+    return IsToggle() && checked_.Get();
+}
+
+Result<void> ToolBarButton::BuildToolTipText(String& out) const noexcept {
+    if (!block_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 설명은 블록 툴팁이다(명령이면 명령 설명 — UE ToolTip 속성, 라벨로 대체하지 않는다).
+    auto appended = out.TryAppend(block_->toolTip.View());
+    if (!appended || !block_->command || !commands_) {
+        return appended;
+    }
+
+    const CommandInfo* info = commands_->Definitions().Find(*block_->command);
+    if (!info) {
+        return Result<void>::Success();
+    }
+
+    const KeyChord chord = FirstValidChord(commands_->Bindings().Chords(*info));
+    if (chord == KeyChord{}) {
+        return Result<void>::Success();
+    }
+
+    // UE "{ToolTipDescription} ({Keybinding})"(MultiBox.cpp 109–117행).
+    appended = out.TryAppend(" (");
+    if (appended) {
+        appended = FormatKeyChord(chord, out);
+    }
+
+    if (appended) {
+        appended = out.TryAppend(")");
+    }
+
+    return appended;
+}
+
+Result<SharedPtr<Element>> ToolBarButton::MakeToolTipElement() noexcept {
+    String text(allocator_);
+    auto built = BuildToolTipText(text);
+    if (!built) {
+        return Result<SharedPtr<Element>>::Failure(built.Error());
+    }
+
+    auto label =
+        MakePlainLabel(allocator_, *shaper_, text.View(), DefaultToolTipStyle().text.font.size);
+    auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
+    if (!label || !tip) {
+        return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
+    }
+
+    auto constructed = tip.Value()->Construct({.text = label.Value()});
+    if (!constructed) {
+        return Result<SharedPtr<Element>>::Failure(constructed.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(tip.Value());
+}
+
+void ToolBarButton::OnActivated() noexcept {
+    Button::OnActivated();
+    if (!block_) {
+        return;
+    }
+
+    // 명령 토글과 버튼은 실행, Toggle 블록은 바뀔 값을 알린다(상태는 getter가 정한다).
+    if (block_->kind == ToolBarBlockKind::Toggle && block_->onToggled.IsBound()) {
+        block_->onToggled.Execute(!checked_.Get());
+        return;
+    }
+
+    block_->execute.ExecuteIfBound();
+}
+
+AccessibleState ToolBarButton::GetAccessibleState() const noexcept {
+    AccessibleState state;
+    if (IsToggle()) {
+        state.checked = checked_.Get() ? AccessibleCheck::Checked : AccessibleCheck::Unchecked;
+    }
+
+    return state;
+}
+
+StringView ToolBarButton::DefaultAccessibleText() const noexcept {
+    // 아이콘만 보여도 이름은 라벨이다(라벨이 비면 툴팁).
+    if (!block_) {
+        return {};
+    }
+
+    return block_->label.IsEmpty() ? block_->toolTip.View() : block_->label.View();
+}
+
+ColorRef ToolBarButton::GetForegroundColor() const noexcept {
+    if (!IsToggle() || !IsEnabled()) {
+        return Button::GetForegroundColor();
+    }
+
+    // 토글 전경색은 체크 스타일 값이다(UE SCheckBox::OnGetForegroundColor — 체크·해제 × 눌림·올림).
+    if (checked_.Get()) {
+        return IsPressed()       ? toggleStyle_.checkedPressedForeground
+               : IsHighlighted() ? toggleStyle_.checkedHoveredForeground
+                                 : toggleStyle_.checkedForeground;
+    }
+
+    return IsPressed()       ? toggleStyle_.pressedForeground
+           : IsHighlighted() ? toggleStyle_.hoveredForeground
+                             : toggleStyle_.foreground;
+}
+
+Result<void> ToolBarButton::OnPaint(PaintList& list, int32 layer) const noexcept {
+    if (!IsToggle() || !checked_.Get()) {
+        return Button::OnPaint(list, layer);
+    }
+
+    // 체크된 토글: 눌림 > 올림 > 보통 체크 이미지(UE SCheckBox::OnGetCheckImage — 비활성이어도 체크
+    // 이미지를 쓰고 비활성 효과는 PaintList가 덧씌운다).
+    const StyleBrush& brush = IsPressed()       ? toggleStyle_.checkedPressedImage
+                              : IsHighlighted() ? toggleStyle_.checkedHoveredImage
+                                                : toggleStyle_.checkedImage;
+    if (brush.mode == BrushMode::None) {
+        return Result<void>::Success();
+    }
+
+    return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
+                            CurrentColor(), layer);
+}
+
+} // namespace rocks::ui

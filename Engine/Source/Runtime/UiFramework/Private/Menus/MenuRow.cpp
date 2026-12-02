@@ -401,4 +401,17 @@ void MenuRow::OnActivated() noexcept {
     execute_.ExecuteIfBound();
 }
 
+AccessibleRole MenuRow::GetAccessibleRole() const noexcept {
+    return AccessibleRole::MenuItem;
+}
+
+AccessibleState MenuRow::GetAccessibleState() const noexcept {
+    AccessibleState state;
+    if (check_ != MenuCheckKind::None) {
+        state.checked = IsChecked() ? AccessibleCheck::Checked : AccessibleCheck::Unchecked;
+    }
+
+    return state;
+}
+
 } // namespace rocks::ui
