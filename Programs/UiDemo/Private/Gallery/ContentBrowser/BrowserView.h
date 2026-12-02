@@ -90,7 +90,6 @@ public:
     Result<void> OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept;
 
     // 행이 부르는 동작이다.
-    void ToggleFolderExpansion(uint64 key) noexcept;
     bool ValidateName(uint64 key, StringView text, Text& error) noexcept;
     void CommitRename(uint64 key, StringView text, TextCommitReason reason) noexcept;
 

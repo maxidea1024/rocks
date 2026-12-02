@@ -188,6 +188,8 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
             const uint32 user = raw->ActivatingUser();
             const bool modifier =
                 multi_ && app && (app->IsShiftDown(user) || app->IsControlDown(user));
+            // 누른 칸이 키보드 자리가 된다(이어서 ←·→가 그 칸에서 옮긴다).
+            focus_ = index;
             Commit(index, state, modifier);
         }));
     entry.button = button.Value();

@@ -701,6 +701,10 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         }
     }
 
+    // 에디터 기본 부품(31.8절)이다.
+    EditorBasicsSamples editorBasics;
+    AddEditorBasicsRows(context, rows, status, editorBasics);
+
     // 툴팁: 글자 툴팁(밝은 바탕)과 내용 툴팁(어두운 바탕, 제목·단축키·설명).
     {
         auto plain = MakeTextButton(context, "Hover me", DefaultButtonStyle());
@@ -739,7 +743,8 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     }
 
     return Result<WidgetsPage>::Success({root.Value(), Move(grid.Value()), Move(textInput),
-                                         Move(checks), Move(numeric), Move(comboSample)});
+                                         Move(checks), Move(numeric), Move(comboSample),
+                                         Move(editorBasics)});
 }
 
 } // namespace rocks::ui::gallery
