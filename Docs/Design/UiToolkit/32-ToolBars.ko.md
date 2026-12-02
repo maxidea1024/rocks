@@ -41,7 +41,7 @@
 
 ### 32.5 갤러리·self-test
 
-- Editor Parts 탭(16.7 — 이 단계는 툴바 네 행만, 문맥 메뉴·명령 표 행은 UW4d2·d3과 함께): "Menu Bar"(File·Edit·View 견본), "Toolbar"(Normal — Save·Undo·Redo 명령, Play 토글, Options 콤보, 검색 위젯 칸), "Slim Toolbar"(같은 명령), "Narrow Toolbar"(폭 `NarrowToolBarWidth` 160 — 넘침 버튼과 메뉴).
+- Editor Parts 탭(16.7 — 이 단계는 툴바 세 행만, 문맥 메뉴·명령 표 행은 UW4d2·d3과 함께. 메뉴 막대 견본은 창 위 주 메뉴 막대가 맡는다 — 탭 안 메뉴 막대는 Application 문맥이 필요해 따로 두지 않는다. 탭 추가로 UiDemo 배치 판 LayoutVersion 3): "Toolbar"(Normal — Save·Undo·Redo 명령, Play 토글, Options 콤보, 검색 위젯 칸), "Slim Toolbar"(같은 명령), "Narrow Toolbar"(폭 `NarrowToolBarWidth` 160 — 넘침 버튼과 메뉴).
 - self-test 258–262(16.8 표에 더한다 — 255 넘김은 로그): 258 ToolBarCommandFailed(명령 버튼 누름 실행·사용 불가 명령 비활성·툴팁 단축키), 259 ToolBarToggleFailed(체크 명령 토글 → 모양, 단축키 토글 → 툴바 모양 따라옴), 260 ToolBarComboFailed(콤보 → 메뉴 항목 실행), 261 ToolBarOverflowFailed(좁은 툴바 넘침 버튼 → 숨긴 블록 메뉴 항목 실행·폭 늘리면 넘침 버튼 사라짐·연쇄 접힘 없음), 262 ToolBarKeyboardFailed(Normal 초점 ←·→·↑·↓·Space, Slim은 초점 없음).
 - 단위 시험: 스타일 값(UE), 선택 색 상수, 섹션 구분선(연속 하나·맨 끝 유지), 글자 보이기 셋·아이콘 여백(값 바꿔), 툴팁 첫 유효 chord·바인딩 바뀜, 명령 상태 묶음(활성·체크·보이기), ClippingRow(경계 ceil·잘림이 visibility 안 바꿈·초점 정리·되살림), MenuBar 기존 넘침 시험 유지, 넘침 메뉴 항목 종류·위젯 factory, 명령·라벨 없는 버튼 로그, 접근성 역할·상태, 첫 실패 보존.
 

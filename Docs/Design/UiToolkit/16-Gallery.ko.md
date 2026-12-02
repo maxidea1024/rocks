@@ -152,7 +152,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 | `--self-test`(끌어 놓기 — 29.6절) | 236 DragDetectFailed(문턱 전 놓기 = 클릭), 237 DragHighlightFailed(받음 테두리·장식 확인 아이콘), 238 DragDropResultFailed(이동·Ctrl 복사), 239 DragRejectFailed(거부 → NotHandled), 240 DragCancelFailed(Escape·장식 떼기), 241 ThemeBarDragFailed(테마 막대 옮기기·취소 되돌리기)(UW4g2) | Drag & Drop 탭 |
 | `--self-test`(차트 — 30.5절) | 242 ChartLineFailed, 243 ChartZoomFailed, 244 ChartPanFailed, 245 ChartLegendFailed, 246 FlameHoverFailed, 247 FlameMergeFailed(UW4h5) | Charts 탭 |
 | `--self-test`(에디터 기본 부품 — 31.8절) | 250 SegmentedFailed, 251 HyperlinkFailed, 252 ErrorTextFailed, 253 ActionButtonFailed, 254 ExpandableFailed, 255 ExpanderFailed, 256 SuggestionFailed, 257 EditableComboFailed(UW4c6 — 255를 넘는 번호는 종료 코드가 255로 잘리고 "Self-test failed with code" 로그에 남는다) | Widgets·Outliner 탭 |
-| `--self-test`(메뉴·툴바 — 32장) | 258–262(UW4d1e 예약) | Editor Parts 탭 |
+| `--self-test`(툴바 — 32.5절) | 258 ToolBarCommandFailed, 259 ToolBarToggleFailed, 260 ToolBarComboFailed, 261 ToolBarOverflowFailed, 262 ToolBarKeyboardFailed(UW4d1e) | Editor Parts 탭 |
 | `--self-test`(회전·변환 입력·명령 표 — 34.8절) | 263 RotatorInputFailed, 264 TransformInputFailed, 265 ColorPropertyFailed, 266 BindingTableFailed, 267 BindingConflictFailed(UW4d2d) | Editor Parts 탭 |
 | `--self-test`(이름·값 격자 — 35.7절) | 268 PropertyGridLayoutFailed, 269 PropertyGridSearchFailed, 270 PropertyGridResetFailed, 271 PropertyGridAdvancedFailed, 272 PropertyGridArrayFailed(UW4d3d) | Editor Parts 탭 |
 | 뷰포트 self-test | 121–128 | `ViewportSelfTest.cpp` |
