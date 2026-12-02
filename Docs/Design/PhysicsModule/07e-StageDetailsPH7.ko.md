@@ -67,9 +67,10 @@ UE `UPhysicalMaterial`(PhysicsCore — 마찰·정지 마찰·반발·밀도·�
 
 - 필드(MaterialSystem 4장·19.9절 개정 — 그 스펙의 "hard로 바꾸지 않는다" 결정을 뒤집는다: 메시 슬롯 머티리얼이 hard라 물리 재질도 hard면 메시와 함께 상주하고 UE와 같다): `Material::physicalMaterial`을 `ObjectRef<PhysicalMaterial>`로, `MaterialInstance::physicalMaterialOverride`(`Optional<MaterialAssetReference>`)를 `overridePhysicalMaterial`(bool — UE `bOverridePhysMaterial`)·`physicalMaterial`(`ObjectRef<PhysicalMaterial>` — UE `PhysMaterial`)로 바꾼다. stable id는 `ids add --field`. Material 모듈이 PhysicsAssets에 의존한다(PhysicsAssets는 AssetRuntime·Collision만 — 순환 없음). hard 참조라 쿠킹 의존(Hard)이 기록된다.
 - `MaterialPrerequisiteCheck`에서 `physicalMaterial`·`physicalMaterialOverride` 항목을 뺀다(풀린 선행). Mask·Map·RenderTrace 출력은 TODO로 남기고 선행 이름을 텍셀 재질 몫으로 좁힌다(마스크 텍스처 재질은 Jolt에 대응이 없다).
-- 물리 재질은 번역·셰이더 job 키에 들어가지 않아야 한다(재질 값만 바꿔 셰이더를 다시 컴파일하지 않게 — 번역 너겟 키(`MaterialTranslationNugget`)가 traits만 해시하는지 확인하고 시험으로 고정).
-- 해석 함수(Material — 머티리얼 사슬을 안다): `ResolveMaterialPhysicalMaterial(registry, access, material) → Result<ObjectHandle>`(null = 엔진 기본 — UE `GetPhysicalMaterial`). 인스턴스 사슬은 UE 순서대로 걷고, 순환은 사슬 길이 상한(이름 있는 상수)·방문 표로 막아 엔진 기본 머티리얼(EC4)의 물리 재질(없으면 null)로 둔다(Warning — UE 재진입 표지 대응).
-- 옛 값은 이어받지 않는다(하위호환 없음 — 머티리얼 패키지 재쿠킹, 렌더 세션에 알림).
+- 물리 재질은 번역·셰이더 job 키에 들어가지 않는다(번역 키 입력 `MaterialTranslationKeyDesc`는 그래프·traits·static·대상·원천뿐이라 머티리얼 객체가 없다 — 구조적으로 밖, `MaterialTranslationKey.cpp:349–389`). Hard 의존이라 물리 재질을 바꾸면 그것을 쓰는 머티리얼·인스턴스·메시의 cookKey(Hard SCC)가 바뀌어 다시 쿠킹된다(셰이더는 캐시 재사용).
+- 해석 함수(Material — 머티리얼 사슬을 안다): `ResolveMaterialPhysicalMaterial(registry, access, material) → Result<ObjectHandle>`(null = 엔진 기본 — UE `GetPhysicalMaterial`). 인스턴스 사슬은 UE 순서대로 걷고, 순환(검증 V3 오류라 로드된 데이터에는 없어야 한다)은 사슬 길이 상한(`MaxMaterialPhysicalMaterialChain`)으로 막아 null(엔진 기본)로 둔다(Warning — 처음 인스턴스 에셋 id, UE 재진입이면 기본 Surface 머티리얼의 값이고 EC4 기본 머티리얼은 물리 재질이 없어 같다).
+- 옛 값은 이어받지 않는다(하위호환 없음 — 머티리얼 패키지 재쿠킹, 렌더 세션에 알림). `MaterialInstance::physicalMaterialOverride` stable id는 은퇴(retire)하고 두 필드를 새로 등록한다. 엔진 기본 머티리얼(`/Engine/Materials/M_DefaultSurface`)은 같은 id로 다시 임포트한다.
+- 협의(2026-12-02): 머티리얼 소유 rocks-55 승인(MaterialSystem 스펙 필드 설명은 rocks-55가 맞춤), 렌더 rocks-23 동의(번역·셰이더 키 밖, slot 범위 — 시작 16·크기 64·넘으면 등록 거부). UE 물리 재질 임포트는 교환 rocks-43의 UX9b(`unreal_physical_material` 임포터 — 열 필드 1:1, 나머지 UnsupportedSetting)·UX9c(머티리얼 PhysMaterial 행·MIC override 두 칸을 참조 대입 — PH7b1a 뒤)다(UnrealExchange 개정 40 14장).
 
 **PH7b1b 구현 세부(물리 쪽 — 슬롯 0·override 머티리얼).**
 
