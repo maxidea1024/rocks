@@ -138,8 +138,8 @@ UE의 두 체계는 서로 이어지지 않는다: Details 편집은 setter·Fie
     - **사전 계획:** 계획 값은 타입 레코드에서만 나오므로(대상 값을 읽지 않는다) 서로 다른 타입마다 `PlanRevert`를 한 번 한다(ReadOnly·범위·레코드 오류는 hook 전 Failure). 재생은 `ApplyRevert(registry, access, object, plan)`(계획의 object와 떼어 객체마다 — 1M 선택에서도 계획 메모리는 타입 수만큼).
     - **같은 값 판정(계획 기준):** 객체마다 계획 연산을 지금 값과 비교한다 — Write는 `PathRead` + `SameFieldValue`(CN-D15·`EditField`와 같은 같음), ResetOptional은 지금 set이면 다름(`PathIsOptionalSet`), EmplaceOptional은 지금 unset이면 다름(set이면 뒤 멤버 Write가 판정), ClearInstanced는 지금 비어 있지 않으면 다름(`PathReadInstancedType`). 읽기 실패는 다름이다(판정할 수 없으면 쓴다 — `EditDiffersFunction` 계약). `ApplyRevert`가 쓸 값 그 자체와 비교하므로 정확하고 비용은 경로 범위만큼이다(UE도 기본값과 다른 노드만 되돌리고 값이 같은 객체는 쓰지 않는다 — `PropertyHandleImpl.cpp:543-698`).
     - **편집:** 항목 하나(path, `Committed | ResetToDefault`), 쓰기는 그 객체 타입의 계획 `ApplyRevert`. 결과·오류는 `EditObjects`와 같다. `RevertToDefault`·`PlanRevert`·`ApplyRevert`는 편집이 아닌 경로용으로 남는다.
-  - **편집이 아닌 쓰기(분류):** 로드·쿠킹·저장(CN-D20)에 더해 asset-new의 staged 초기값 대입(구성), Import·Reimport의 설정 대입(임포트 파이프라인 — UE도 reimport는 property editor 편집이 아니다), Move·Duplicate·FixDuplicateId는 편집이 아니다. Reimport가 Studio에서 열린 에셋을 바꿀 때 Inspector 갱신은 CN1 필드 통지에 맡긴다.
-  - **후속:** Studio Inspector의 `EditField`로 에셋 설정을 바꿀 때 원본 재구성·설정 정규화를 어디서 할지(EditorAssetSet의 편집 진입점 또는 관찰자 — UE는 `PostEditChangeProperty`에서 정규화해 모든 편집 경로가 거친다)는 Studio 편집 단계에서 정한다. CU4 계약(CN-D28 (b))에 asset-set 콜백의 부수 쓰기(override 집합·재구성·정규화가 바꾼 항목 밖 필드)를 포함한다.
+  - **편집이 아닌 쓰기(분류):** 로드·쿠킹·저장(CN-D20)에 더해 asset-new의 staged 초기값 대입(구성), Import·Reimport의 설정 대입(임포트 파이프라인 — UE도 reimport는 property editor 편집이 아니다), Move·Duplicate·FixDuplicateId는 편집이 아니다. Reimport가 Strata에서 열린 에셋을 바꿀 때 Inspector 갱신은 CN1 필드 통지에 맡긴다.
+  - **후속:** Strata Inspector의 `EditField`로 에셋 설정을 바꿀 때 원본 재구성·설정 정규화를 어디서 할지(EditorAssetSet의 편집 진입점 또는 관찰자 — UE는 `PostEditChangeProperty`에서 정규화해 모든 편집 경로가 거친다)는 Strata 편집 단계에서 정한다. CU4 계약(CN-D28 (b))에 asset-set 콜백의 부수 쓰기(override 집합·재구성·정규화가 바꾼 항목 밖 필드)를 포함한다.
 
 ### 3.4 Sparks·UI·World
 

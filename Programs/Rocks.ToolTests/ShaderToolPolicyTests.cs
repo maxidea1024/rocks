@@ -250,11 +250,11 @@ internal static class ShaderToolPolicyTests
 
         // Release 출시 타깃이 Editor 모듈에 닿으면 release-editor-module이다(BD20).
         NativeModuleInput[] withEditor = [.. modules.Where(module => module.Name != "Game"),
-            modules.Single(module => module.Name == "Game") with { PrivateDependencies = ["Studio"] },
-            new() { Name = "Studio", Type = Rocks.Build.Descriptors.ModuleType.Editor }];
+            modules.Single(module => module.Name == "Game") with { PrivateDependencies = ["Strata"] },
+            new() { Name = "Strata", Type = Rocks.Build.Descriptors.ModuleType.Editor }];
         IReadOnlyList<ReleaseViolation> editor = ReleaseExclusion.Analyze(withEditor, ReleaseExclusion.DeveloperModules(withEditor), [("Game", ["Game"])],
             NativePlatform.Windows);
-        Verify.That(editor.Any(violation => violation.Rule == "release-editor-module" && violation.Module == "Studio"),
+        Verify.That(editor.Any(violation => violation.Rule == "release-editor-module" && violation.Module == "Strata"),
             "an Editor module reached by a Release target escaped: " + string.Join('\n', editor));
     }
 

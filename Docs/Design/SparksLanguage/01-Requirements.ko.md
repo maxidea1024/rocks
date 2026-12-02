@@ -31,7 +31,7 @@
 
 ### 1.3 core 프로필과 full 프로필
 
-언어는 하나다. 패키지 manifest의 `profile: core | full`이 사용할 수 있는 문법을 정한다. 콘텐츠 패키지와 Studio의 "새 스크립트"는 core가 기본값이다.
+언어는 하나다. 패키지 manifest의 `profile: core | full`이 사용할 수 있는 문법을 정한다. 콘텐츠 패키지와 Strata의 "새 스크립트"는 core가 기본값이다.
 
 | 프로필 | 포함 |
 |---|---|

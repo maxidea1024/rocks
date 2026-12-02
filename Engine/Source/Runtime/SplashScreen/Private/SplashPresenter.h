@@ -16,7 +16,7 @@ struct SplashPresenterSetup {
     SplashKind kind = SplashKind::Game;
     StringView standardPath;
     StringView doublePath;
-    // 창 제목(작업 표시줄·Alt+Tab에 보이는 이름 — Studio)이다.
+    // 창 제목(작업 표시줄·Alt+Tab에 보이는 이름 — Strata)이다.
     StringView windowTitle;
     // 배치 덮어쓰기다(검사를 통과한 값). Create 동안 유효하다.
     Span<const SplashTextPlacement> placements;

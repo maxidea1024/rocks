@@ -52,7 +52,7 @@ enum class StartupStep : uint8 {
     Assets,
     // 셰이더 라이브러리·전역 셰이더
     Shaders,
-    // 게임: GameInstance·기본 맵, Studio: 에디터 모듈·UI·기본 레벨
+    // 게임: GameInstance·기본 맵, Strata: 에디터 모듈·UI·기본 레벨
     Content,
     // 주 창 첫 프레임 렌더·표시
     FirstFrame,

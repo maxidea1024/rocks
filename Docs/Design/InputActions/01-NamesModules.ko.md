@@ -37,4 +37,4 @@ UE 접두(U·F·E)는 쓰지 않는다. "Enhanced"·"Mappable" 같은 UE 고유 
   - 모듈 유형은 Runtime이다. 전용 서버도 액션 데이터를 읽을 수 있어야 한다(로컬 입력 평가는 클라이언트에서만 돈다).
 - **`Gameplay`**: `PlayerController`가 `PlayerActionInput`과 `InputActionBindings`를 갖고 평가·전달·햅틱 재생을 돌린다(5절, 6절).
 - **`PlatformWindow`**: `GamepadBackend::SetMotors`(6.4절)로 진동을 출력한다(Windows XInput).
-- 에셋 타입은 IA6a(2.8절), PlayerController의 에셋 컨텍스트는 IA6b(5.4절), 편집기는 IA6c(Studio 단계)다. 감싸는 클래스(`InputContextAsset` 등)는 두지 않는다 — `InputAction`·`InputContext`가 바로 에셋이다(IAD13).
+- 에셋 타입은 IA6a(2.8절), PlayerController의 에셋 컨텍스트는 IA6b(5.4절), 편집기는 IA6c(Strata 단계)다. 감싸는 클래스(`InputContextAsset` 등)는 두지 않는다 — `InputAction`·`InputContext`가 바로 에셋이다(IAD13).

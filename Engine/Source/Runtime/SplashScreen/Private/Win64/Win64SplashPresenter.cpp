@@ -227,7 +227,7 @@ public:
         (void)platform::windows::ConvertUtf8ToWide(
             setup.windowTitle.Data(), setup.windowTitle.ByteCount(), title, MaxSplashLineBytes + 1,
             platform::windows::TextFit::Truncate);
-        // 주 모니터 작업 영역 가운데에 둔다(UE와 같다). Studio는 작업 표시줄에 보이고(Alt+Tab
+        // 주 모니터 작업 영역 가운데에 둔다(UE와 같다). Strata는 작업 표시줄에 보이고(Alt+Tab
         // 대상), 게임은 보이지 않는다.
         const RECT& work = workArea_;
         const LONG width = static_cast<LONG>(layout_.window.width);
@@ -235,10 +235,10 @@ public:
         const LONG x = work.left + ((work.right - work.left) - width) / 2;
         const LONG y = work.top + ((work.bottom - work.top) - height) / 2;
         const DWORD extendedStyle =
-            setup.kind == SplashKind::Studio ? WS_EX_APPWINDOW : WS_EX_TOOLWINDOW;
-        // Studio만 작업 표시줄 진행을 보인다(게임 스플래시는 작업 표시줄에 없다). 단추가 생긴 뒤
+            setup.kind == SplashKind::Strata ? WS_EX_APPWINDOW : WS_EX_TOOLWINDOW;
+        // Strata만 작업 표시줄 진행을 보인다(게임 스플래시는 작업 표시줄에 없다). 단추가 생긴 뒤
         // 등록 메시지가 오면 ITaskbarList3을 만든다(그 전 값은 들고 있다가 적용한다).
-        if (setup.kind == SplashKind::Studio) {
+        if (setup.kind == SplashKind::Strata) {
             taskbarButtonMessage_ = RegisterWindowMessageW(TaskbarButtonCreatedMessageName);
         }
 
@@ -272,7 +272,7 @@ public:
         DrawBar(model);
         DrawTexts(model);
         InvalidateRect(window_, nullptr, FALSE);
-        if (kind_ == SplashKind::Studio) {
+        if (kind_ == SplashKind::Strata) {
             taskbarMode_ = model.BarMode();
             taskbarValue_ = static_cast<ULONGLONG>(
                 platform::PlatformMath::Round(model.BarValue() * TaskbarProgressScale));
@@ -697,8 +697,8 @@ private:
         case WM_ERASEBKGND:
             return 1;
         case WM_NCHITTEST:
-            // Studio 스플래시는 끌어서 옮길 수 있다(UE WITH_EDITOR와 같다).
-            if (self->kind_ == SplashKind::Studio) {
+            // Strata 스플래시는 끌어서 옮길 수 있다(UE WITH_EDITOR와 같다).
+            if (self->kind_ == SplashKind::Strata) {
                 return HTCAPTION;
             }
 
@@ -727,7 +727,7 @@ private:
     SplashLayout layout_{};
     RECT workArea_{};
     SplashKind kind_ = SplashKind::Game;
-    // 작업 표시줄 진행(Studio만)이다.
+    // 작업 표시줄 진행(Strata만)이다.
     UINT taskbarButtonMessage_ = 0;
     ComRef<ITaskbarList3> taskbar_;
     SplashBarMode taskbarMode_ = SplashBarMode::Indeterminate;

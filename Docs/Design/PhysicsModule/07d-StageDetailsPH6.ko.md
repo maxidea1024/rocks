@@ -363,5 +363,5 @@ UE 근거: `ChaosInterface::CreateGeometry`(`ChaosInterfaceUtils.cpp:264–326`)
 **PH6e4 미룬 삼각형 정리(2026-12-02 — 결정, 코드 변경 없음).** PH6e3b 뒤 미룸 넷의 남은 몫을 정한다.
 
 - stream 없는 LOD(전용 서버)·스트리밍 LOD: 쿠킹 패키지는 쿠킹 삼각형(패키지 안 bulk)을 싣으므로 두 경우 모두 미룸 없이 complex 충돌이 생긴다(PH6e3b — 장치 없는 프로파일도 삼각형을 쿠킹한다). 남는 것은 쿠킹 삼각형이 없는 패키지(PH6e3b 전 쿠킹 — 다시 쿠킹한다)와 개발 구성의 형식 불일치 대체 원천뿐이다. UE 쿠킹 빌드도 BodySetup 쿠킹 데이터만 쓰고 형식이 바뀌면 다시 쿠킹한다(실행 중 쿠킹은 에디터 몫). 그래서 스트리밍 LOD 범위 읽기로 원천 삼각형을 만드는 일은 하지 않는다(게임 스레드 로드 통지 안의 IO가 되고, 쿠킹 형상이 같은 결과를 준다). 미룸 Warning(`StreamedLod`·`NoRenderStreams`)은 그대로 남는다 — 그 메시를 다시 쿠킹하라는 뜻이다.
-- 렌더 LOD 없음(에디터 패키지): 원본 LOD에서 렌더 데이터를 빌드하는 것은 에디터(Studio)의 렌더 데이터 단계다(UE 에디터가 로드 때 render data를 DDC로 빌드하는 자리 — 렌더 세션 몫). 물리 로드는 `renderData.lods`를 읽으므로 그 단계가 채우면 바로 삼각형이 생기고, 쿠킹 형상이 없으면 개발 구성 실행 중 만들기로 body를 만든다. 그 전까지 `NoRenderLods` 미룸 Warning이다(물리에서 할 일 없음 — 원본 LOD 빌드를 Runtime 모듈에 두지 않는다, MeshTools는 Developer).
+- 렌더 LOD 없음(에디터 패키지): 원본 LOD에서 렌더 데이터를 빌드하는 것은 에디터(Strata)의 렌더 데이터 단계다(UE 에디터가 로드 때 render data를 DDC로 빌드하는 자리 — 렌더 세션 몫). 물리 로드는 `renderData.lods`를 읽으므로 그 단계가 채우면 바로 삼각형이 생기고, 쿠킹 형상이 없으면 개발 구성 실행 중 만들기로 body를 만든다. 그 전까지 `NoRenderLods` 미룸 Warning이다(물리에서 할 일 없음 — 원본 LOD 빌드를 Runtime 모듈에 두지 않는다, MeshTools는 Developer).
 - Release 구성(`RuntimeCooking`): 쿠킹 삼각형이 없는 패키지만 남는다(다시 쿠킹).
