@@ -47,6 +47,17 @@ struct RenderMeshId {
     bool operator==(const RenderMeshId&) const noexcept = default;
 };
 
+// 렌더 머티리얼 id다(렌더러의 머티리얼 표 — 장면들이 같이 쓴다, 23.4절).
+struct RenderMaterialId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderMaterialId&) const noexcept = default;
+};
+
 // view id다(ViewHistory 키 — 장면 id와 함께).
 struct ViewId {
     SlotHandle slot;
@@ -69,6 +80,17 @@ struct RenderBufferRef {
     }
 
     bool operator==(const RenderBufferRef&) const noexcept = default;
+};
+
+// 렌더 lane 텍스처 참조다(RenderBufferRef와 같은 규칙 — RenderHandle의 slot 값, 23.4절).
+struct RenderTextureRef {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderTextureRef&) const noexcept = default;
 };
 
 } // namespace rocks::render

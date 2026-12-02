@@ -1,4 +1,5 @@
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/ClippingRow.h>
 #include <ToolElements/Menus/MenuBar.h>
 
 namespace rocks::ui {
@@ -11,8 +12,6 @@ constexpr uint64 MenuAcceleratorDomain = 0x4D454E5542415221ull;
 constexpr uint64 FocusMenuBarIndex = 0;
 // 넘침 버튼 글자다(UE 툴바 넘침 표시처럼 오른쪽 겹화살괄호).
 constexpr StringView OverflowLabel = "\xC2\xBB";
-// 접힌 넘침 버튼의 원하는 크기를 직접 잴 때의 배율이다(배치 배율과 같다 — 1).
-constexpr float MeasureScale = 1.0f;
 
 } // namespace
 
@@ -74,6 +73,22 @@ Result<void> MenuBar::EnsureOverflow() noexcept {
         return Result<void>::Success();
     }
 
+    if (!row_) {
+        auto row = SharedPtr<ClippingRow>::TryMake(allocator_, allocator_);
+        if (!row) {
+            return Result<void>::Failure(row.Error());
+        }
+
+        auto attached = Element::TryAddChild(row.Value());
+        if (!attached) {
+            return attached;
+        }
+
+        row.Value()->SetOnClippedCleanup(Delegate<void(usize)>::CreateLambda(
+            [this](usize index) noexcept { CloseClipped(index); }));
+        row_ = Move(row.Value());
+    }
+
     auto text = context_->MakeLabel(OverflowLabel, style_.label.font);
     auto button = SharedPtr<MenuBarButton>::TryMake(allocator_, allocator_, *this, style_);
     if (!text || !button) {
@@ -109,8 +124,7 @@ Result<void> MenuBar::EnsureOverflow() noexcept {
         }));
     button.Value()->SetOnOpenChanged(Delegate<void(bool)>::CreateLambda(
         [this](bool open) noexcept { OnMenuOpenChanged(open); }));
-    button.Value()->SetVisibility(Visibility::Collapsed);
-    auto added = TryAddChild(button.Value());
+    auto added = row_->SetOverflowButton(button.Value());
     if (added) {
         added = buttons_.TryPushBack(Move(button.Value()));
     }
@@ -143,7 +157,11 @@ MenuBarButton* MenuBar::OverflowButton() const noexcept {
 }
 
 bool MenuBar::IsMenuHidden(usize index) const noexcept {
-    return index < MenuCount() && buttons_[index]->GetVisibility() == Visibility::Hidden;
+    return index < MenuCount() && row_ && row_->IsClipped(index);
+}
+
+bool MenuBar::IsOverflowing() const noexcept {
+    return row_ && row_->IsOverflowing();
 }
 
 Result<void> MenuBar::AddMenu(StringView label, MenuFill fill) noexcept {
@@ -209,7 +227,7 @@ Result<void> MenuBar::AddMenu(StringView label, MenuFill fill) noexcept {
         [this](bool open) noexcept { OnMenuOpenChanged(open); }));
     // 넘침 버튼 앞에 넣는다(넘침 버튼은 늘 마지막이다).
     const usize at = MenuCount();
-    auto added = TryAddChild(button.Value());
+    auto added = row_->TryAddItem(button.Value());
     if (added) {
         added = buttons_.TryInsert(Move(button.Value()), at);
     }
@@ -383,16 +401,16 @@ bool MenuBar::ReleaseOverMenu(Vec2 windowPoint) noexcept {
     return true;
 }
 
-namespace {
-
-// 보이는(접히지 않은) 다음 버튼 번호다. 모두 접혔으면 from이다.
-usize NextVisible(const Array<SharedPtr<MenuBarButton>>& buttons, usize from, int32 step) noexcept {
-    const usize count = buttons.Size();
+usize MenuBar::NextVisible(usize from, int32 step) const noexcept {
+    const usize count = buttons_.Size();
+    const usize menus = MenuCount();
     usize index = from;
     for (usize tried = 0; tried < count; ++tried) {
         index = step > 0 ? (index + 1) % count : (index + count - 1) % count;
-        const Visibility visibility = buttons[index]->GetVisibility();
-        if (visibility != Visibility::Collapsed && visibility != Visibility::Hidden) {
+        // 잘린 메뉴와 접힌 넘침 버튼은 건너뛴다(보이기로 접힌 버튼도).
+        const bool clipped = index < menus ? IsMenuHidden(index) : !IsOverflowing();
+        const Visibility visibility = buttons_[index]->GetVisibility();
+        if (!clipped && visibility != Visibility::Collapsed && visibility != Visibility::Hidden) {
             return index;
         }
     }
@@ -400,15 +418,13 @@ usize NextVisible(const Array<SharedPtr<MenuBarButton>>& buttons, usize from, in
     return from;
 }
 
-} // namespace
-
 bool MenuBar::Navigate(int32 step) noexcept {
     const usize open = OpenIndex();
     if (open == IndexNone || buttons_.IsEmpty()) {
         return false;
     }
 
-    return static_cast<bool>(OpenMenu(NextVisible(buttons_, open, step), true));
+    return static_cast<bool>(OpenMenu(NextVisible(open, step), true));
 }
 
 void MenuBar::FocusNeighbor(const MenuBarButton& from, int32 step) noexcept {
@@ -418,7 +434,7 @@ void MenuBar::FocusNeighbor(const MenuBarButton& from, int32 step) noexcept {
     }
 
     // 초점 콜백 중(Busy)이면 그대로 둔다.
-    (void)context_->GetApplication().SetFocus(0, buttons_[NextVisible(buttons_, index, step)],
+    (void)context_->GetApplication().SetFocus(0, buttons_[NextVisible(index, step)],
                                               FocusCause::Navigation);
 }
 
@@ -523,122 +539,34 @@ Result<void> MenuBar::RegisterAccelerators() noexcept {
     return added;
 }
 
-void MenuBar::ScheduleHiddenCleanup() noexcept {
-    if (cleanup_ || !context_) {
+void MenuBar::CloseClipped(usize index) noexcept {
+    // 잘린 메뉴는 닫는다(넘침 메뉴에서 다시 연다). 초점은 ClippingRow가 넘침 버튼으로 옮긴다.
+    if (index == IndexNone) {
+        MenuBarButton* overflow = OverflowButton();
+        if (overflow && overflow->IsOpen()) {
+            overflow->Close();
+        }
+
         return;
     }
 
-    auto self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
-    if (!self) {
-        return;
-    }
-
-    // 다음 프레임 시작에 한 번 정리한다(StartTimer는 간격 0을 거부한다 — 19.5절). CleanupHidden이
-    // 토큰을 놓아 한 번으로 끝난다.
-    auto timer = context_->GetApplication().StartFrameTimer(
-        self, Delegate<void(double)>::CreateLambda([this](double) noexcept { CleanupHidden(); }));
-    // 타이머를 못 만들면(메모리 부족) 숨은 메뉴가 열린 채 남는다 — 다음 배치가 다시 시도한다.
-    cleanup_ = timer ? Move(timer.Value()) : SharedPtr<UiTimer>{};
-}
-
-void MenuBar::CleanupHidden() noexcept {
-    cleanup_.Reset();
-    const usize count = MenuCount();
-    if (count == 0) {
-        return;
-    }
-
-    MenuBarButton& overflow = *buttons_[count];
-    Application& app = context_->GetApplication();
-    for (usize i = 0; i < count; ++i) {
-        if (!IsMenuHidden(i)) {
-            continue;
-        }
-
-        // 숨은 메뉴는 닫고(넘침 메뉴에서 다시 연다), 키보드 초점은 넘침 버튼으로 옮긴다.
-        if (buttons_[i]->IsOpen()) {
-            buttons_[i]->Close();
-        }
-
-        if (app.GetFocus(0).Get() == buttons_[i].Get()) {
-            (void)app.SetFocus(0, buttons_[count], app.GetFocusCause(0));
-        }
-    }
-
-    if (overflow.GetVisibility() == Visibility::Collapsed && overflow.IsOpen()) {
-        overflow.Close();
+    if (index < MenuCount() && buttons_[index]->IsOpen()) {
+        buttons_[index]->Close();
     }
 }
 
 Vec2 MenuBar::ComputeDesiredSize(float) const noexcept {
-    // 원하는 크기는 모든 메뉴가 보일 때다(넘침 버튼은 넣지 않는다). 숨은(Hidden) 버튼도 재므로
-    // 넓혀지면 다시 보인다.
-    Vec2 size{};
-    for (usize i = 0; i < MenuCount(); ++i) {
-        const Vec2 desired = buttons_[i]->GetDesiredSize();
-        size.x += desired.x;
-        size.y = math::Max(size.y, desired.y);
-    }
-
-    return size;
+    // 원하는 크기는 모든 메뉴가 보일 때다(넘침 줄 — 넘침 버튼은 넣지 않는다).
+    return row_ ? row_->GetDesiredSize() : Vec2{};
 }
 
 Result<void> MenuBar::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    const usize count = MenuCount();
-    if (count == 0) {
+    if (!row_) {
         return Result<void>::Success();
     }
 
-    // 다 들어가면 넘침 버튼을 접고, 아니면 넘침 버튼 자리를 남기고 들어가는 앞 메뉴만 보인다.
-    // 숨는 메뉴는 Hidden이다(Collapsed면 원하는 크기가 0이 되어 막대가 받는 폭이 줄고 다음
-    // 프레임에 앞 메뉴까지 연쇄로 접힌다). 넘침 버튼은 막대 원하는 크기에 넣지 않으므로 접어도
-    // 된다.
-    MenuBarButton& overflow = *buttons_[count];
-    const float overflowWidth = overflow.ComputeDesiredSize(MeasureScale).x;
-    float total = 0;
-    for (usize i = 0; i < count; ++i) {
-        total += buttons_[i]->GetDesiredSize().x;
-    }
-
-    const bool overflowing = total > geometry.size.x;
-    const float limit = overflowing ? geometry.size.x - overflowWidth : geometry.size.x;
-    float x = 0;
-    bool fits = true;
-    for (usize i = 0; i < count; ++i) {
-        MenuBarButton& button = *buttons_[i];
-        const float width = button.GetDesiredSize().x;
-        fits = fits && x + width <= limit;
-        button.SetVisibility(fits ? Visibility::Visible : Visibility::Hidden);
-        if (!fits) {
-            // 숨는 메뉴가 열려 있거나 초점을 들고 있으면 다음 프레임에 정리한다.
-            if (button.IsOpen() || context_->GetApplication().GetFocus(0).Get() == &button) {
-                ScheduleHiddenCleanup();
-            }
-
-            continue;
-        }
-
-        auto placed = button.ArrangeIfNeeded(
-            GetGeometry().MakeChild({width, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}));
-        if (!placed) {
-            return placed;
-        }
-
-        x += width;
-    }
-
-    if (!overflowing && overflow.IsOpen()) {
-        ScheduleHiddenCleanup();
-    }
-
-    overflow.SetVisibility(overflowing ? Visibility::Visible : Visibility::Collapsed);
-    if (!overflowing) {
-        return Result<void>::Success();
-    }
-
-    return overflow.ArrangeIfNeeded(
-        GetGeometry().MakeChild({overflowWidth, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}));
+    return row_->ArrangeIfNeeded(GetGeometry().MakeChild(geometry.size, {}, {}, {}));
 }
 
 } // namespace rocks::ui

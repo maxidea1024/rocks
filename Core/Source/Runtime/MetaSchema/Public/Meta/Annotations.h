@@ -17,6 +17,16 @@
     };
 #define ROCKS_PROPERTY(...) [[clang::annotate("rocks", "rocks.field.arguments", #__VA_ARGS__)]]
 
+// 리플렉션 상수다(Docs/Design/ReflectionHeaderParser.ko.md 6.2절). 메타가 값을 알아야 하는 정수
+// 상수(지금은 ROCKS_PROPERTY C 배열 크기)를 namespace 범위에 이 형식으로 둔다. 쓰는 리플렉션 타입과
+// 같은 모듈의 리플렉션 헤더에 둔다. 메타가 값을 계산하고, 생성 코드가 실제 배열 크기와 같은지
+// static_assert로 확인한다.
+//
+// 사용 예:
+//   ROCKS_CONSTANT inline constexpr uint32 MeshUvDensityChannels = 4;
+//   ROCKS_PROPERTY() float localUvDensities[MeshUvDensityChannels] = {};
+#define ROCKS_CONSTANT
+
 // 리플렉션 interface다(UE UINTERFACE 대응 — Docs/Design/InterfaceReflection.ko.md IR-D1).
 // class/struct 정의 바로 앞에 둔다. interface는 비정적 데이터 멤버가 없고(가상 함수와 비가상 inline
 // 함수만), base는 다른 ROCKS_INTERFACE 하나까지이며, 소멸자는 protected 비가상이다(객체 소멸은 타입

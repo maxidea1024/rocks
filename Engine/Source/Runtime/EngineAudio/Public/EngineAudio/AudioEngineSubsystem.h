@@ -5,7 +5,9 @@
 #include <Audio/AudioStreamService.h>
 #include <AudioAssets/SoundClip.h>
 #include <EngineAudio/AudioAttenuation.h>
+#include <AudioAssets/Modulation/ControlMixData.h>
 #include <EngineAudio/AudioBeatClock.h>
+#include <EngineAudio/AudioModulation.h>
 #include <EngineAudio/AudioOcclusionQuery.h>
 #include <AudioAssets/MixBusData.h>
 #include <AudioAssets/MixSnapshotData.h>
@@ -44,6 +46,8 @@ namespace rocks::engine_audio_detail {
 
 // 박자 시계 제어 명령 종류다(정의는 Private/AudioBeatScheduler.h — 불투명 선언).
 enum class BeatControlCommandType : uint8;
+// 모듈레이션 제어 명령이다(정의는 Private/AudioModulationTypes.h — 불투명 선언).
+struct ModulationCommand;
 enum class BeatQuantizedKind : uint8;
 
 } // namespace rocks::engine_audio_detail
@@ -418,6 +422,51 @@ public:
     Result<double> BeatDurationSeconds(BeatClockId clock,
                                        audio::BeatQuantization quantization) const noexcept;
 
+    // --- 모듈레이션(3.53.6절 — UE UAudioModulationStatics) ---
+    // 공통: 오디오 출력이 없으면 NotReady, 종료 중 ShuttingDown, 무효 ref InvalidArgument다. 명령은
+    // 다음 묶음에 적용한다.
+    //
+    // 믹스를 켠다(UE ActivateBusMix — 이미 켜져 있으면 자산 값으로 다시 짓고 남는 단계는 현재 값을
+    // 둔다). 켜진 믹스가 MaxControlMixes(128)면 CapacityExceeded.
+    Result<void> ActivateControlMix(const ControlMixRef& mix) noexcept;
+    // release로 끈다(UE DeactivateBusMix). 켜지 않은 키는 성공(아무 일 없음)이다.
+    Result<void> DeactivateControlMix(uint64 mixKey) noexcept;
+    // 전역 값 믹스까지 모두 끈다(UE DeactivateAllBusMixes).
+    Result<void> DeactivateAllControlMixes() noexcept;
+    // 나머지(전역 값 포함)를 끄고 이것을 켠다(UE SoloBusMix).
+    Result<void> SoloControlMix(const ControlMixRef& mix) noexcept;
+    // 켜진 믹스를 자산 값으로 다시 짓고 모든 단계를 fadeSeconds로 옮긴다(UE UpdateMix(mix, fade) —
+    // 해제 중이면 아무 일 없음).
+    Result<void> UpdateControlMix(const ControlMixRef& mix, float fadeSeconds) noexcept;
+    // 켜진 믹스의 같은 버스 단계만 목표·attack·release를 바꾸고 fadeSeconds로 옮긴다(UE UpdateMix
+    // (stages) — 없는 버스는 Warning). duration을 주면 남은 시간을 다시 센다. 단계가
+    // MaxControlMixStages보다 많으면 CapacityExceeded.
+    Result<void> SetControlMixStages(uint64 mixKey, Span<const ControlMixStageValue> stages,
+                                     float fadeSeconds, Optional<float> duration = {}) noexcept;
+    // 필터에 맞는 단계의 목표를 value로 바꾼다(UE UpdateMixByFilter). 비유한 값·잘못된 패턴은
+    // InvalidArgument.
+    Result<void> SetControlMixByFilter(uint64 mixKey, const ControlMixFilter& filter, float value,
+                                       float fadeSeconds) noexcept;
+    // 버스의 전역 값이다(UE SetGlobalBusMixValue — 버스마다 내부 믹스 하나, 첫 호출의 attack은
+    // fadeSeconds ≥ 0이면 그 값 아니면 0.1 s). 전역 값이 MaxGlobalBusValues(64)면 CapacityExceeded.
+    Result<void> SetGlobalControlBusValue(const ControlModulatorRef& bus, float value,
+                                          float fadeSeconds) noexcept;
+    // 전역 값을 fadeSeconds로 release한다(음수면 단계 release — UE는 fade를 무시한다, 07장).
+    Result<void> ClearGlobalControlBusValue(uint64 busKey, float fadeSeconds) noexcept;
+    Result<void> ClearAllGlobalControlBusValues(float fadeSeconds) noexcept;
+    // 켜져 있는지다: Activate에 참, Deactivate에 바로 거짓, duration으로 스스로 꺼지면 제어 쪽
+    // 통지로 거짓(UE는 참으로 남는다 — 07장).
+    bool IsControlMixActive(uint64 mixKey) const noexcept;
+    // 지난 묶음의 값이다(버스(bypass 포함)·생성기·bypass 아닌 patch — 참조되지 않으면 비어 있다).
+    Optional<float> ControlValue(uint64 modulatorKey) const noexcept;
+    // 대상 없이 참조를 하나 더한다(UE ActivateBus·ActivateGenerator·UAudioModulationDestination —
+    // ControlValue로 읽는다). 같은 키는 수를 센다. 키가 MaxRetainedModulators(64)면
+    // CapacityExceeded.
+    Result<void> RetainControlModulator(const ControlModulatorRef& modulator) noexcept;
+    Result<void> ReleaseControlModulator(uint64 modulatorKey) noexcept;
+    // 모듈레이션 표(버스·생성기·patch 값, 켜진 믹스 — audio.modulation)다.
+    Result<void> DescribeModulation(StringBuilderBase& out) const noexcept;
+
     // 호스트가 창 포커스 사건에서 부른다(audio.unfocused.volume — 3.35.9절). 기본은 true다.
     void SetApplicationForeground(bool foreground) noexcept {
         foreground_ = foreground;
@@ -627,6 +676,13 @@ private:
     // DedicatedLane은 Task 모듈(Private 의존)이라 불투명하게 둔다.
     struct Control;
     UniquePtr<Control> control_;
+    // 모듈레이션 게임 쪽 표(private 타입 — AudioModulationApi.cpp)다.
+    struct ModulationState;
+    UniquePtr<ModulationState> modulation_;
+    Result<void> StartModulationState() noexcept;
+    Result<void>
+    PushModulationCommand(const engine_audio_detail::ModulationCommand& command) noexcept;
+    void CollectModulation(ControlBatch& batch) noexcept;
     // 박자 시계 게임 쪽 표(private 타입 — AudioBeatClockApi.cpp)다.
     struct BeatState;
     UniquePtr<BeatState> beat_;

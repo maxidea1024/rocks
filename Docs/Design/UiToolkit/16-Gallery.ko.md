@@ -130,14 +130,14 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 
 ### 16.7 Editor Parts
 
-에디터 화면을 이루는 조합 부품이다. UW4d1–UW4d3에서 Element 부품으로 만들고 이 탭에 둔다. UW4d1은 메뉴·툴바 빌더와 메뉴 스택, UW4d2는 숫자·벡터·회전 입력과 컬러 피커, UW4d3은 디테일 패널이다(선행: d1, d2, 열 머리·분할선(UW4c), 속성 handle(리플렉션), Transaction — 15장).
+에디터 화면을 이루는 조합 부품이다. UW4d1–UW4d3에서 ToolElements 부품으로 만들고 이 탭에 둔다. Object 모델에 닿는 Editor 모듈 부품(Inspector 등)은 이 갤러리가 아니라 Strata 부품 갤러리 패널([Rocks Strata](../RocksStrata/10-Decisions.ko.md) STD12)에 둔다. UW4d1은 메뉴·툴바 빌더와 메뉴 스택, UW4d2는 회전·변환 입력, 기본값 되돌리기 버튼, 명령 단축키 표(34장 — 숫자·벡터 입력과 컬러 피커는 UW4n·UW4p에 이미 있다), UW4d3은 디테일 패널의 이름·값 격자다(35장 — 겉모습만 ToolElements, 리플렉션·Transaction 연결은 Strata ST6 Inspector).
 
 - **디테일 패널**(UE `SDetailsView`·`IDetailCustomization`): 검색 상자, 범주 머리(펼침), 이름·값 두 열과 그 사이 분할선, 행 종류(bool 체크 상자, 정수·실수 숫자 입력, 벡터·회전(축 색 띠 X 빨강·Y 초록·Z 파랑), 색(색 막대 + 컬러 피커 열기), 열거(콤보), 문자열(편집 상자), 객체 참조(이름 + 고르기 단추), 배열 머리(개수, 더하기·비우기)), 값을 기본값으로 되돌리기 화살표, 여러 객체 값이 다를 때 표시(Undetermined).
 - **컬러 피커**(UE `SColorPicker`): 색 바퀴·색 스펙트럼, 명도·알파 막대, RGB·HSV 숫자 입력, sRGB 16진 입력, 이전·새 색 견본, 확인·취소. 스포이트는 화면 캡처가 필요해 빈칸으로 둔다.
 - **메뉴·툴바**: 메뉴 막대(펼침 메뉴, 하위 메뉴, 단축키 표시, 체크 항목, 구분선, 머리글), 툴바(아이콘·레이블 단추, 토글, 콤보 단추, 구분선), 오른쪽 클릭 문맥 메뉴.
-- **명령·단축키(지금 가능)**: `CommandSet`·`BindingManager`·`CommandList`로 명령 표(주·보조 chord, 실행 횟수), `InputKeySelector`로 다시 지정, 기본값 되돌리기, 저장·불러오기 — UE `SInputChord`·단축키 편집기의 앞 단계다.
+- **명령·단축키(UW4d2 — 34.5–34.7절)**: `CommandBindingTable`(범주·bundle 머리, 주·보조 chord `ChordEditBox`, 충돌 팝업·Override, 검색 토큰, 기본값 되돌리기, Reset All, JSON5 즉시 저장) — UE 단축키 편집기(`SChordEditBox`) 대응. 실행 횟수는 갤러리 행이 표 아래 상태 글자로 보인다.
 - Content Browser 조각과 열 있는 Outliner 트리는 견본 탭(Outliner·Content Browser — 26.11·26.12절)으로 옮겼다(UW4w).
-- **예약 행(부품이 생기면 이 자리)**: Output Log(Mono, 수준별 색, 필터, 자동 완성 콘솔 입력), 알림 toast(진행·성공·실패, 버튼·하이퍼링크 — ProgressReporting 설계), 모달 대화상자(`SCustomDialog`·`SMessageDialog`), Transform 행(`SAdvancedTransformInputBox` — 잠금·기본값 되돌리기), 객체·클래스 고르기(`SObjectPropertyEntryBox` — 썸네일·드롭다운 picker), 단축키 편집(`SInputChord` — 충돌 표시), 창 틀(제목 표시줄, 상태 표시줄·drawer `SStatusBar`·`SWidgetDrawer`, 탭 sidebar `STabDrawer`, Major 탭 스타일 `Docking.MajorTab` 1902–1923행·탭 문맥 메뉴), viewport 위 도구 모음, 커브 편집기·NodeGraph `GraphView`(NG5–NG7)·시간 막대(각 설계 문서를 가리킨다).
+- **예약 행(부품이 생기면 이 자리)**: Output Log(Mono, 수준별 색, 필터, 자동 완성 콘솔 입력), 알림 toast(진행·성공·실패, 버튼·하이퍼링크 — ProgressReporting 설계), 모달 대화상자(`SCustomDialog`·`SMessageDialog`), 객체·클래스 고르기(`SObjectPropertyEntryBox` — 썸네일·드롭다운 picker), 창 틀(제목 표시줄, 상태 표시줄·drawer `SStatusBar`·`SWidgetDrawer`, 탭 sidebar `STabDrawer`, Major 탭 스타일 `Docking.MajorTab` 1902–1923행·탭 문맥 메뉴), viewport 위 도구 모음, 커브 편집기·NodeGraph `GraphView`(NG5–NG7)·시간 막대(각 설계 문서를 가리킨다).
 
 ### 16.8 확인
 
@@ -152,6 +152,9 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 | `--self-test`(끌어 놓기 — 29.6절) | 236 DragDetectFailed(문턱 전 놓기 = 클릭), 237 DragHighlightFailed(받음 테두리·장식 확인 아이콘), 238 DragDropResultFailed(이동·Ctrl 복사), 239 DragRejectFailed(거부 → NotHandled), 240 DragCancelFailed(Escape·장식 떼기), 241 ThemeBarDragFailed(테마 막대 옮기기·취소 되돌리기)(UW4g2) | Drag & Drop 탭 |
 | `--self-test`(차트 — 30.5절) | 242 ChartLineFailed, 243 ChartZoomFailed, 244 ChartPanFailed, 245 ChartLegendFailed, 246 FlameHoverFailed, 247 FlameMergeFailed(UW4h5) | Charts 탭 |
 | `--self-test`(에디터 기본 부품 — 31.8절) | 250 SegmentedFailed, 251 HyperlinkFailed, 252 ErrorTextFailed, 253 ActionButtonFailed, 254 ExpandableFailed, 255 ExpanderFailed, 256 SuggestionFailed, 257 EditableComboFailed(UW4c6 — 255를 넘는 번호는 종료 코드가 255로 잘리고 "Self-test failed with code" 로그에 남는다) | Widgets·Outliner 탭 |
+| `--self-test`(툴바 — 32.5절) | 258 ToolBarCommandFailed, 259 ToolBarToggleFailed, 260 ToolBarComboFailed, 261 ToolBarOverflowFailed, 262 ToolBarKeyboardFailed(UW4d1e) | Editor Parts 탭 |
+| `--self-test`(회전·변환 입력·명령 표 — 34.8절) | 263 RotatorInputFailed, 264 TransformInputFailed, 265 ColorPropertyFailed, 266 BindingTableFailed, 267 BindingConflictFailed(UW4d2d) | Editor Parts 탭 |
+| `--self-test`(이름·값 격자 — 35.7절) | 268 PropertyGridLayoutFailed, 269 PropertyGridSearchFailed, 270 PropertyGridResetFailed, 271 PropertyGridAdvancedFailed, 272 PropertyGridArrayFailed(UW4d3d) | Editor Parts 탭 |
 | 뷰포트 self-test | 121–128 | `ViewportSelfTest.cpp` |
 | 월드 위젯 self-test | 141–152, 156, 159–161 | `WorldWidgetSelfTest.cpp` |
 | 셰이더 다시 읽기 self-test | 170 | `ShaderReloadSelfTest.cpp` |

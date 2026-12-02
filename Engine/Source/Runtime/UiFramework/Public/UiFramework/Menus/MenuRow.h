@@ -21,6 +21,9 @@ class ROCKS_UIFRAMEWORK_API MenuRow final : public MenuAnchor {
     ROCKS_UI_ELEMENT(MenuRow, MenuAnchor)
 
 public:
+    // 메뉴 항목 역할이다(Docs/Design/UiToolkit 32.4절 — 체크 항목은 checked 상태를 함께 알린다).
+    AccessibleRole GetAccessibleRole() const noexcept override;
+    AccessibleState GetAccessibleState() const noexcept override;
     struct Args {
         SharedPtr<TextLabel> label{};
         // 단축키 글자(Small)다. 없으면 칸을 비운다.

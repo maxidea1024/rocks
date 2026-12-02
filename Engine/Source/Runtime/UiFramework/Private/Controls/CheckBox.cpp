@@ -1,10 +1,23 @@
 #include <UiFramework/Controls/CheckBox.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/UiHostServices.h>
 
 namespace rocks::ui {
 
-CheckBox::CheckBox(Allocator& allocator) noexcept : Button(allocator) {
+namespace {
+
+constexpr LogCategory LogCheckBox{"UiFramework.CheckBox"};
+
+bool IsValidCheckState(CheckState state) noexcept {
+    return state == CheckState::Unchecked || state == CheckState::Checked ||
+           state == CheckState::Indeterminate;
+}
+
+} // namespace
+
+CheckBox::CheckBox(Allocator& allocator) noexcept
+    : Button(allocator), state_(*this, CheckState::Unchecked) {
     // 상자는 CheckBoxStyle로 그리므로 버튼 brush·여백은 쓰지 않는다.
     (void)SetStyle(ButtonStyle{});
     UpdateContentPadding();
@@ -97,7 +110,7 @@ const StyleBrush& CheckBox::CurrentStateImage() const noexcept {
     // UE SCheckBox::OnGetCheckImage(335–356행): 상태 × 눌림 > 올림 > 보통.
     const bool pressed = IsPressed();
     const bool hovered = IsHovered();
-    switch (state_) {
+    switch (state_.Get()) {
     case CheckState::Checked:
         return pressed   ? checkStyle_.checkedPressedImage
                : hovered ? checkStyle_.checkedHoveredImage
@@ -122,11 +135,11 @@ ColorRef CheckBox::GetForegroundColor() const noexcept {
     }
 
     // UE SCheckBox::GetForegroundColor: 상태(체크·미정·보통)와 눌림·올림에 따른 스타일 색이다.
-    if (state_ == CheckState::Indeterminate) {
+    if (state_.Get() == CheckState::Indeterminate) {
         return checkStyle_.undeterminedForeground;
     }
 
-    const bool checked = state_ == CheckState::Checked;
+    const bool checked = state_.Get() == CheckState::Checked;
     if (IsPressed()) {
         return checked ? checkStyle_.checkedPressedForeground : checkStyle_.pressedForeground;
     }
@@ -139,21 +152,46 @@ ColorRef CheckBox::GetForegroundColor() const noexcept {
 }
 
 CheckState CheckBox::GetState() const noexcept {
-    return state_;
+    return state_.Get();
 }
 
 Result<void> CheckBox::SetState(CheckState state) noexcept {
-    if (state != CheckState::Unchecked && state != CheckState::Checked &&
-        state != CheckState::Indeterminate) {
+    if (!IsValidCheckState(state)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (state_ != state) {
-        state_ = state;
-        InvalidatePaint();
+    stateGetter_.Unbind();
+    state_.Set(state);
+    return Result<void>::Success();
+}
+
+void CheckBox::BindState(Delegate<CheckState()>&& getter) noexcept {
+    if (!getter.IsBound()) {
+        stateGetter_.Unbind();
+        state_.Set(state_.Get());
+        return;
     }
 
-    return Result<void>::Success();
+    // 사용자 getter는 멤버에 두고 속성에는 이 요소를 가리키는 getter를 건다(값을 거른다).
+    stateGetter_ = Move(getter);
+    invalidStateLogged_ = false;
+    state_.Assign(
+        Delegate<CheckState()>::CreateLambda([this]() noexcept { return EvaluateBoundState(); }));
+}
+
+CheckState CheckBox::EvaluateBoundState() noexcept {
+    const CheckState state = stateGetter_.Execute();
+    if (IsValidCheckState(state)) {
+        return state;
+    }
+
+    if (!invalidStateLogged_) {
+        invalidStateLogged_ = true;
+        Log::Error(LogCheckBox, "Bound check state getter returned invalid value {Value}",
+                   static_cast<uint32>(state));
+    }
+
+    return CheckState::Indeterminate;
 }
 
 void CheckBox::SetOnChanged(Delegate<void(CheckState)>&& callback) noexcept {
@@ -203,8 +241,16 @@ Result<void> CheckBox::OnPaint(PaintList& list, int32 layer) const noexcept {
 }
 
 void CheckBox::OnActivated() noexcept {
-    (void)SetState(state_ == CheckState::Checked ? CheckState::Unchecked : CheckState::Checked);
-    onChanged_.ExecuteIfBound(state_);
+    const CheckState next =
+        state_.Get() == CheckState::Checked ? CheckState::Unchecked : CheckState::Checked;
+    if (state_.IsBound()) {
+        // 묶인 상태는 모델이 정한다 — 바뀔 값만 알린다(UE SCheckBox ToggleCheckedState).
+        onChanged_.ExecuteIfBound(next);
+        return;
+    }
+
+    (void)SetState(next);
+    onChanged_.ExecuteIfBound(next);
 }
 
 AccessibleRole CheckBox::GetAccessibleRole() const noexcept {
@@ -213,9 +259,9 @@ AccessibleRole CheckBox::GetAccessibleRole() const noexcept {
 
 AccessibleState CheckBox::GetAccessibleState() const noexcept {
     AccessibleState state;
-    state.checked = state_ == CheckState::Checked     ? AccessibleCheck::Checked
-                    : state_ == CheckState::Unchecked ? AccessibleCheck::Unchecked
-                                                      : AccessibleCheck::Mixed;
+    state.checked = state_.Get() == CheckState::Checked     ? AccessibleCheck::Checked
+                    : state_.Get() == CheckState::Unchecked ? AccessibleCheck::Unchecked
+                                                            : AccessibleCheck::Mixed;
     return state;
 }
 

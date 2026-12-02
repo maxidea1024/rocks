@@ -49,7 +49,7 @@ struct Node final : Base {
 };
 
 // CLASS/PROPERTY fixture는 private 상속 필드와 저장 정책을 실제 generated 접근기로 검증한다.
-ROCKS_CLASS()
+ROCKS_CLASS(Abstract)
 class AbstractBase : public Object {
     ROCKS_GENERATED_BODY()
 

@@ -1,23 +1,152 @@
 #include <ScriptRuntime/ScriptHost.h>
 
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
 
-// Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime.ko.md SR-D2·SR-D4). EI2b는 handle 변환과 생존
-// 판정만 하고, 엔진 묶기·호출은 EI2c가 채운다.
+// Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime.ko.md SR-D2·SR-D4–SR-D6): handle 변환·생존,
+// 엔진 함수·필드·타입을 안정 ID로 묶고 서술자를 대조하며, 창의 값과 FieldValue를 오가며 부른다.
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogScriptHost{"ScriptHost"};
 
 // VM Ref 값의 slot 칸 위치다(상위 32비트 — SR-D2).
 constexpr uint32 SlotShift = 32;
 constexpr uint64 GenerationMask = NumericLimits<uint32>::Max();
 
+// VM bank 번호다(BytecodeBank 순 — Scalar·Ref·Buf). NoBank는 대응하지 않는 형식이다.
+constexpr uint8 ScalarBank = 0;
+constexpr uint8 RefBank = 1;
+constexpr uint8 BufBank = 2;
+constexpr uint8 NoBank = NumericLimits<uint8>::Max();
+
+// 서술자 글자를 만드는 임시 버퍼 크기다(함수 시그니처 하나 — 넘치면 builder가 늘린다).
+constexpr usize DescriptorBytes = 128;
+
+Guid GuidOf(const sparks::BytecodeStableId& id) noexcept {
+    return Guid{id.high, id.low};
+}
+
+bool HasFunctionFlag(uint32 flags, FunctionFlags flag) noexcept {
+    return (flags & static_cast<uint32>(flag)) != 0;
+}
+
+// 엔진 값 형식의 VM 서술자 글자다(SR-D6 — SparksVm 6a절, 컴파일러 AppendDescriptor와 같다). 객체
+// 참조는 Sparks에서 늘 `T?`라(SparksBinding B4·B14·B23) `?<x>`다. 대응하지 않으면 null이다.
+const char* LetterOf(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Bool:
+        return "b";
+    case ValueKind::Int8:
+        return "i8";
+    case ValueKind::Int16:
+        return "i16";
+    case ValueKind::Int32:
+        return "i32";
+    case ValueKind::Int64:
+        return "i64";
+    case ValueKind::UInt8:
+        return "u8";
+    case ValueKind::UInt16:
+        return "u16";
+    case ValueKind::UInt32:
+        return "u32";
+    case ValueKind::UInt64:
+        return "u64";
+    case ValueKind::Float32:
+        return "f32";
+    case ValueKind::Float64:
+        return "f64";
+    case ValueKind::Enum:
+        return "e";
+    case ValueKind::ObjectReference:
+    case ValueKind::WeakObjectReference:
+        return "?<x>";
+    case ValueKind::Utf8String:
+        return "s";
+    default:
+        return nullptr;
+    }
+}
+
+uint8 BankOf(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::ObjectReference:
+    case ValueKind::WeakObjectReference:
+        return RefBank;
+    case ValueKind::Utf8String:
+        return BufBank;
+    default:
+        return LetterOf(kind) == nullptr ? NoBank : ScalarBank;
+    }
+}
+
+bool IsUnsignedKind(ValueKind kind) noexcept {
+    return kind == ValueKind::UInt8 || kind == ValueKind::UInt16 || kind == ValueKind::UInt32 ||
+           kind == ValueKind::UInt64;
+}
+
+bool IsHidden(const EnumeratorSchema& entry) noexcept {
+    return (entry.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0;
+}
+
+// 엔진 enum 값의 Sparks case 번호다(Hidden을 뺀 선언 순 — SparksBinding B4, binding schema
+// `cases`와 같은 순). Hidden 값·없는 값이면 거짓이다(Sparks에 그 case가 없다).
+bool CaseOfValue(const EnumSchema& schema, int64 value, uint64& index) noexcept {
+    uint64 at = 0;
+    for (const EnumeratorSchema& entry : schema.values) {
+        if (IsHidden(entry)) {
+            continue;
+        }
+
+        if (entry.value == value) {
+            index = at;
+            return true;
+        }
+
+        ++at;
+    }
+
+    return false;
+}
+
+// Sparks case 번호의 엔진 enum 열거자다(없으면 null).
+const EnumeratorSchema* EnumeratorOfCase(const EnumSchema& schema, uint64 index) noexcept {
+    uint64 at = 0;
+    for (const EnumeratorSchema& entry : schema.values) {
+        if (IsHidden(entry)) {
+            continue;
+        }
+
+        if (at == index) {
+            return &entry;
+        }
+
+        ++at;
+    }
+
+    return nullptr;
+}
+
+// ReadArgument가 거짓일 때의 반환이다(할당 실패를 이미 알렸으면 None).
+sparks::VmFaultKind StopOf(const sparks::VmHostCall& call) noexcept {
+    return call.Error() != ErrorCode::None ? sparks::VmFaultKind::None
+                                           : sparks::VmFaultKind::ContractViolation;
+}
+
 } // namespace
 
-ScriptHost::ScriptHost(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept
-    : registry_(&registry), access_(access) {
+ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
+                       const ObjectAccessContext& access) noexcept
+    : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
@@ -50,12 +179,171 @@ Result<void> ScriptHost::SetContext(ObjectHandle context) noexcept {
     return Result<void>::Success();
 }
 
+void ScriptHost::TruncateBindings(usize count) noexcept {
+    if (count < bindings_.Size()) {
+        // 끝 구간 제거는 실패하지 않는다(범위 안 — capacity 유지).
+        (void)bindings_.TryRemoveAt(count, bindings_.Size() - count);
+    }
+}
+
 Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& request,
                                                StringBuilderBase& reason) noexcept {
-    // 엔진 묶기는 EI2c다 — 그 전에는 명시적으로 거부한다(조용히 0을 묶지 않는다).
-    reason.AppendFormat("Engine binding of '{}' is not available yet (ScriptRuntime EI2c).",
-                        request.name);
-    return Result<sparks::VmHostBinding>::Failure(ErrorCode::Unsupported);
+    using Out = Result<sparks::VmHostBinding>;
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        reason.AppendFormat("'{}': {}", request.name, why);
+        return Out::Failure(error);
+    };
+
+    Binding binding;
+    binding.kind = request.kind;
+    binding.name = request.name;
+    sparks::VmHostBinding out;
+    TypeRegistry& types = registry_->Types();
+    switch (request.kind) {
+    case sparks::BytecodeRefKind::NativeFunction: {
+        // 엔진 함수는 주인 TypeId·FunctionId로 찾는다(이름으로 대신 찾지 않는다 — ID가 없으면
+        // 거부). 조회는 자기·기반 사슬·구현 interface다(FindFunction).
+        if (request.id.IsZero() || request.owner.IsZero()) {
+            return refuse(ErrorCode::InvalidArgument, "the engine function has no stable ID");
+        }
+
+        auto function = types.FindFunction(GuidOf(request.owner), GuidOf(request.id));
+        if (!function) {
+            return refuse(function.Error(), "no engine function with this stable ID");
+        }
+
+        const FunctionSchema& schema = function.Value().Schema();
+        if (HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult)) {
+            return refuse(ErrorCode::Unsupported,
+                          "engine functions returning Result are not bound yet (EI2f)");
+        }
+
+        // 함수 schema 시그니처를 같은 문법으로 만들어 글자로 대조한다(수신자 `x` 먼저 — static은
+        // 없음, SparksVm 6.1절).
+        StringBuilder<DescriptorBytes> expected(*allocator_);
+        const bool isStatic = HasFunctionFlag(schema.flags, FunctionFlags::Static);
+        bool first = isStatic;
+        if (!isStatic) {
+            expected.Append("x");
+        }
+
+        for (const ParameterSchema& parameter : schema.parameters) {
+            const char* letter = LetterOf(parameter.value.kind);
+            if (letter == nullptr) {
+                return refuse(ErrorCode::Unsupported,
+                              "a parameter type has no script value mapping yet (EI2f)");
+            }
+
+            expected.Append(first ? "" : ",").Append(letter);
+            first = false;
+        }
+
+        expected.Append(">");
+        if (schema.result.value.kind == ValueKind::Opaque) {
+            expected.Append("void");
+        } else if (const char* letter = LetterOf(schema.result.value.kind); letter != nullptr) {
+            expected.Append(letter);
+        } else {
+            return refuse(ErrorCode::Unsupported,
+                          "the result type has no script value mapping yet (EI2f)");
+        }
+
+        if (expected.HasFailed()) {
+            return Out::Failure(expected.Status().Error());
+        }
+
+        if (expected.View() != request.descriptor) {
+            reason.AppendFormat("'{}': descriptor '{}' differs from the engine signature '{}'",
+                                request.name, request.descriptor, expected.View());
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 찾은 함수 표를 주인 lease와 함께 쥔다(부를 때마다 다시 찾지 않는다 — Binding 설명).
+        auto lease = function.Value().Owner().Clone();
+        if (!lease) {
+            return Out::Failure(lease.Error());
+        }
+
+        binding.owner = GuidOf(request.owner);
+        binding.member = GuidOf(request.id);
+        binding.flags = schema.flags;
+        binding.functionOwner = Move(lease.Value());
+        binding.function = &schema;
+        binding.functionOps = &function.Value().Ops();
+        break;
+    }
+    case sparks::BytecodeRefKind::Field: {
+        // 계산 속성(schema 필드 id 없음 — getter·setter)은 EI2f다.
+        if (request.id.IsZero() || request.owner.IsZero()) {
+            return refuse(ErrorCode::Unsupported,
+                          "the engine field has no stable ID (computed properties arrive in EI2f)");
+        }
+
+        auto owner = types.Acquire(GuidOf(request.owner));
+        if (!owner) {
+            return refuse(owner.Error(), "no engine class with the owner stable ID");
+        }
+
+        const usize index = owner.Value().FieldIndex(GuidOf(request.id));
+        if (index == TypeLease::NoField) {
+            return refuse(ErrorCode::NotFound, "no engine field with this stable ID");
+        }
+
+        const FieldSchema& field = owner.Value().Schema().fields[index];
+        const char* letter = LetterOf(field.value.kind);
+        if (letter == nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "the field type has no script value mapping yet (EI2f)");
+        }
+
+        StringBuilder<DescriptorBytes> expected(*allocator_);
+        expected.Append(">").Append(letter);
+        if (expected.HasFailed()) {
+            return Out::Failure(expected.Status().Error());
+        }
+
+        if (expected.View() != request.descriptor) {
+            reason.AppendFormat("'{}': descriptor '{}' differs from the engine field '{}'",
+                                request.name, request.descriptor, expected.View());
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        binding.owner = GuidOf(request.owner);
+        binding.member = GuidOf(request.id);
+        binding.value = field.value;
+        out.bank = BankOf(field.value.kind);
+        out.slots = 1;
+        break;
+    }
+    case sparks::BytecodeRefKind::Type: {
+        // TYPE 구역 없는 타입 참조만 host에 온다(Sparks 타입은 VM이 모듈 안에서 묶는다).
+        if (request.id.IsZero()) {
+            return refuse(ErrorCode::Unsupported, "the engine type has no stable ID");
+        }
+
+        const TypeId id = GuidOf(request.id);
+        const bool known = types.Acquire(id) || types.AcquireValueType(id, TypeKind::Enum) ||
+                           types.AcquireValueType(id, TypeKind::Interface);
+        if (!known) {
+            return types.AcquireValueType(id, TypeKind::Struct)
+                       ? refuse(ErrorCode::Unsupported, "engine struct types arrive in EI2f")
+                       : refuse(ErrorCode::NotFound, "no engine type with this stable ID");
+        }
+
+        binding.owner = id;
+        break;
+    }
+    default:
+        return refuse(ErrorCode::Unsupported,
+                      "this reference kind is not bound by the host yet (EI2f, EI3, EI5)");
+    }
+
+    if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    out.id = bindings_.Size() - 1;
+    return Out::Success(out);
 }
 
 bool ScriptHost::IsAlive(uint64 handle) noexcept {
@@ -63,13 +351,16 @@ bool ScriptHost::IsAlive(uint64 handle) noexcept {
         return false;
     }
 
-    // 살아 있거나 파괴 요청된 객체는 살아 있다(SparksBinding B12·B33 — 파괴 요청 대상도 같은
-    // 프레임의 스크립트에는 null이 아니고 const 읽기만 된다, 구분은 호출이 생명 주기로 한다).
-    // cutoff(Unreachable)·회수·재사용·다른 Registry는 죽었다. lease를 쥐지 않는 조회다(필드 접근·
+    // Registry에서 Alive인 객체만 살아 있다: 파괴 요청·Discard·cutoff(Unreachable)·회수·재사용·다른
+    // Registry는 죽었다(Registry 접근도 Destroyed — FunctionReflection FD8). World의 파괴 지연은
+    // Registry로는 Alive라 살아 있다(B12 — IsPendingDestroy). lease를 쥐지 않는 조회다(필드 접근·
     // ISSOME마다 불린다).
     auto lifecycle = registry_->InspectLifecycle(access_, FromVm(handle));
-    return lifecycle && (lifecycle.Value() == ObjectLifecycle::Alive ||
-                         lifecycle.Value() == ObjectLifecycle::DestroyRequested);
+    return lifecycle && lifecycle.Value() == ObjectLifecycle::Alive;
+}
+
+bool ScriptHost::IsPendingDestroy(ObjectHandle object) const noexcept {
+    return pendingQuery_ != nullptr && pendingQuery_(pendingContext_, object);
 }
 
 void ScriptHost::ReleaseHeld(uint64) noexcept {
@@ -95,19 +386,322 @@ sparks::VmFaultKind ScriptHost::GetContext(sparks::VmHostCall& call) noexcept {
     return sparks::VmFaultKind::None;
 }
 
-sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall&, uint64) noexcept {
-    return sparks::VmFaultKind::ContractViolation;
+sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object) noexcept {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Field) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    // 필드는 ID 경로 한 단계로 읽는다(실제 타입에서 다시 찾는다 — 파생·revision, 객체 밖 필드).
+    const Binding& binding = bindings_[call.Binding()];
+    const PathStep step{binding.member};
+    FieldValue value(*allocator_);
+    auto read = PathRead(*registry_, access_, FromVm(object),
+                         PropertyPath{Span<const PathStep>(&step, 1)}, value);
+    if (!read) {
+        return Fault(call, binding, "read the field", read.Error());
+    }
+
+    return WriteResult(call, binding.value, value);
 }
 
-sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall&, uint64) noexcept {
-    return sparks::VmFaultKind::ContractViolation;
+sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object) noexcept {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Field) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    const Binding& binding = bindings_[call.Binding()];
+    const ObjectHandle handle = FromVm(object);
+    // World 파괴 지연 대상의 쓰기는 효과 없이 건너뛴다(SparksBinding B12).
+    if (IsPendingDestroy(handle)) {
+        return sparks::VmFaultKind::None;
+    }
+
+    FieldValue value(*allocator_);
+    WindowCursor cursor;
+    if (!ReadArgument(call, binding.value, cursor, value)) {
+        return StopOf(call);
+    }
+
+    // 쓰기는 경로 쓰기 규칙 그대로다(쓰기 검사·Busy·변경 통지·객체 밖 필드).
+    const PathStep step{binding.member};
+    auto written =
+        PathWrite(*registry_, access_, handle, PropertyPath{Span<const PathStep>(&step, 1)}, value);
+    if (written) {
+        return sparks::VmFaultKind::None;
+    }
+
+    // 값 거부(setter·값 검증의 InvalidArgument — 정상 실행 중에 생긴다)는 원인 경고 뒤 값을 두고
+    // 실행을 이어 간다(SparksBinding B33과 같다 — UE식). 대상·형식·접근 오류는 계약 위반이다.
+    if (written.Error() == ErrorCode::InvalidArgument) {
+        Log::Warning(LogScriptHost,
+                     "Script assignment to engine field '{Member}' was rejected ({Error}); the "
+                     "field keeps its value",
+                     binding.name, ErrorCodeName(written.Error()));
+        return sparks::VmFaultKind::None;
+    }
+
+    return Fault(call, binding, "write the field", written.Error());
 }
 
-sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall&) noexcept {
-    return sparks::VmFaultKind::ContractViolation;
+sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::NativeFunction) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    // 묶을 때 찾은 함수 표로 부른다(호출은 주인 lease 사본을 쥔다).
+    const Binding& binding = bindings_[call.Binding()];
+    auto owner = binding.functionOwner.Clone();
+    if (!owner) {
+        return Fault(call, binding, "hold the function owner", owner.Error());
+    }
+
+    FunctionCall invocation(
+        *allocator_, FunctionHandle(Move(owner.Value()), *binding.function, *binding.functionOps));
+    const FunctionSchema& schema = invocation.Function().Schema();
+    WindowCursor cursor;
+    ObjectHandle self{};
+    if (!HasFunctionFlag(schema.flags, FunctionFlags::Static)) {
+        if (call.Refs().Size() == 0) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        self = FromVm(call.Refs()[cursor.ref++]);
+        // World 파괴 지연 대상에는 Const 함수만 부르고 그 밖은 효과 없이 건너뛴다(SparksBinding B12
+        // — 결과 자리는 0 값).
+        if (!HasFunctionFlag(schema.flags, FunctionFlags::Const) && IsPendingDestroy(self)) {
+            return schema.result.value.kind == ValueKind::Opaque
+                       ? sparks::VmFaultKind::None
+                       : WriteZero(call, schema.result.value);
+        }
+    }
+
+    if (auto prepared = invocation.Prepare(); !prepared) {
+        return Fault(call, binding, "prepare the call", prepared.Error());
+    }
+
+    for (usize index = 0; index < schema.parameters.Size(); ++index) {
+        FieldValue argument(*allocator_);
+        if (!ReadArgument(call, schema.parameters[index].value, cursor, argument)) {
+            return StopOf(call);
+        }
+
+        if (auto set = invocation.SetArgument(*registry_, access_, index, argument); !set) {
+            return Fault(call, binding, "set an argument", set.Error());
+        }
+    }
+
+    if (auto invoked = invocation.Invoke(*registry_, access_, self); !invoked) {
+        return Fault(call, binding, "invoke", invoked.Error());
+    }
+
+    if (schema.result.value.kind == ValueKind::Opaque) {
+        return sparks::VmFaultKind::None;
+    }
+
+    FieldValue result(*allocator_);
+    if (auto read = invocation.ReadResult(result); !read) {
+        return Fault(call, binding, "read the result", read.Error());
+    }
+
+    return WriteResult(call, schema.result.value, result);
 }
 
 sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall&) noexcept {
+    // 리터럴은 묶지 않으므로(EI5) 불리지 않는다.
+    return sparks::VmFaultKind::ContractViolation;
+}
+
+bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {
+    if (type >= bindings_.Size() || bindings_[type].kind != sparks::BytecodeRefKind::Type) {
+        return false;
+    }
+
+    // 엔진 클래스는 기반 사슬, 엔진 interface는 구현 표다(SR-D4).
+    auto lease = registry_->AcquireType(access_, FromVm(handle));
+    if (!lease) {
+        return false;
+    }
+
+    const TypeId expected = bindings_[type].owner;
+    return lease.Value().IsA(expected) || lease.Value().Implements(expected);
+}
+
+bool ScriptHost::AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept {
+    if (type >= bindings_.Size() || bindings_[type].kind != sparks::BytecodeRefKind::Type) {
+        return false;
+    }
+
+    auto lease = registry_->Types().AcquireValueType(bindings_[type].owner, TypeKind::Enum);
+    if (!lease) {
+        return false;
+    }
+
+    // case 이름은 binding schema `cases`와 같은 실효 도구 이름이다(도구 이름이 없으면 C++ 이름).
+    const EnumeratorSchema* entry = EnumeratorOfCase(lease.Value().Enum(), value);
+    if (entry == nullptr) {
+        return false;
+    }
+
+    const Span<const char> name = entry->toolName.IsEmpty() ? entry->name : entry->toolName;
+    out.Append(StringView(name.Data(), name.Size()));
+    return true;
+}
+
+bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,
+                              FieldValue& out) noexcept {
+    out.kind = type.kind;
+    switch (BankOf(type.kind)) {
+    case ScalarBank: {
+        if (cursor.scalar >= call.Scalars().Size()) {
+            return false;
+        }
+
+        const uint64 slot = call.Scalars()[cursor.scalar++];
+        if (type.kind == ValueKind::Bool) {
+            out.boolean = slot != 0;
+        } else if (type.kind == ValueKind::Float32) {
+            out.float32 = static_cast<float>(platform::BitCast<double>(slot));
+        } else if (type.kind == ValueKind::Float64) {
+            out.float64 = platform::BitCast<double>(slot);
+        } else if (type.kind == ValueKind::Enum) {
+            // case 번호 → 엔진 열거자 값(Hidden을 뺀 순).
+            auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Enum);
+            const EnumeratorSchema* entry =
+                lease ? EnumeratorOfCase(lease.Value().Enum(), slot) : nullptr;
+            if (entry == nullptr) {
+                return false;
+            }
+
+            out.signedInteger = entry->value;
+            out.type = type.type;
+        } else if (IsUnsignedKind(type.kind)) {
+            out.unsignedInteger = slot;
+        } else {
+            out.signedInteger = static_cast<int64>(slot);
+        }
+
+        return true;
+    }
+    case RefBank:
+        if (cursor.ref >= call.Refs().Size()) {
+            return false;
+        }
+
+        // 죽은 handle은 null로 읽힌다(VM 계약 — 생존은 쓸 때 판정, SparksVm 6.2절). non-null을
+        // 요구하는 대상(Required)만 엔진이 거부한다.
+        {
+            const uint64 value = call.Refs()[cursor.ref++];
+            out.reference = value != 0 && IsAlive(value) ? FromVm(value) : ObjectHandle{};
+        }
+        return true;
+    case BufBank: {
+        if (cursor.buf >= call.Buffers().Size()) {
+            return false;
+        }
+
+        const sparks::VmBuffer* buffer = call.Buffers()[cursor.buf++];
+        auto assigned =
+            out.string.TryAssign(buffer == nullptr ? StringView() : sparks::VmStringOf(buffer));
+        if (!assigned) {
+            call.Fail(assigned.Error());
+            return false;
+        }
+
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+sparks::VmFaultKind ScriptHost::WriteResult(sparks::VmHostCall& call, const ValueType& type,
+                                            const FieldValue& value) noexcept {
+    switch (BankOf(type.kind)) {
+    case ScalarBank: {
+        if (call.Scalars().Size() == 0) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        uint64 slot = 0;
+        if (type.kind == ValueKind::Bool) {
+            slot = value.boolean ? 1 : 0;
+        } else if (type.kind == ValueKind::Float32) {
+            slot = platform::BitCast<uint64>(static_cast<double>(value.float32));
+        } else if (type.kind == ValueKind::Float64) {
+            slot = platform::BitCast<uint64>(value.float64);
+        } else if (type.kind == ValueKind::Enum) {
+            // 엔진 열거자 값 → case 번호(Hidden·선언 밖 값은 Sparks에 없다 — 계약 위반).
+            auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Enum);
+            if (!lease || !CaseOfValue(lease.Value().Enum(), value.signedInteger, slot)) {
+                return sparks::VmFaultKind::ContractViolation;
+            }
+        } else if (IsUnsignedKind(type.kind)) {
+            slot = value.unsignedInteger;
+        } else {
+            slot = static_cast<uint64>(value.signedInteger);
+        }
+
+        call.Scalars()[0] = slot;
+        return sparks::VmFaultKind::None;
+    }
+    case RefBank: {
+        auto encoded = ToVm(value.reference);
+        if (call.Refs().Size() == 0 || !encoded) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        call.Refs()[0] = encoded.Value();
+        return sparks::VmFaultKind::None;
+    }
+    case BufBank: {
+        auto buffer = call.Execution().NewString(value.string.View());
+        if (!buffer) {
+            // 문자열 버퍼 할당 실패다(실행이 OutOfMemory로 끝난다).
+            call.Fail(buffer.Error());
+            return sparks::VmFaultKind::None;
+        }
+
+        return call.PutBuffer(0, buffer.Value()) ? sparks::VmFaultKind::None
+                                                 : sparks::VmFaultKind::ContractViolation;
+    }
+    default:
+        return sparks::VmFaultKind::ContractViolation;
+    }
+}
+
+sparks::VmFaultKind ScriptHost::WriteZero(sparks::VmHostCall& call,
+                                          const ValueType& type) noexcept {
+    // 0 값: 수는 0, enum은 첫 case(번호 0), 객체는 null, 문자열은 빈 글자다.
+    FieldValue zero(*allocator_);
+    zero.kind = type.kind;
+    if (type.kind == ValueKind::Enum) {
+        auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Enum);
+        const EnumeratorSchema* first = lease ? EnumeratorOfCase(lease.Value().Enum(), 0) : nullptr;
+        if (first == nullptr) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        zero.signedInteger = first->value;
+    }
+
+    return WriteResult(call, type, zero);
+}
+
+sparks::VmFaultKind ScriptHost::Fault(sparks::VmHostCall& call, const Binding& binding,
+                                      const char* operation, ErrorCode error) noexcept {
+    if (error == ErrorCode::OutOfMemory) {
+        call.Fail(error);
+        return sparks::VmFaultKind::None;
+    }
+
+    // 계약 위반(schema와 모듈이 어긋났거나 대상이 맞지 않다 — SL 8.4절)의 원인을 남긴다(VM fault는
+    // 위치만 안다).
+    Log::Error(LogScriptHost,
+               "Script use of engine member '{Member}' failed to {Operation}: {Error}",
+               binding.name, StringView(operation), ErrorCodeName(error));
     return sparks::VmFaultKind::ContractViolation;
 }
 

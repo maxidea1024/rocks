@@ -42,6 +42,7 @@ internal static class TypeConvenienceCompilerTests
                 generate.Add("--clang-arg=" + argument);
             }
 
+            generate.AddRange(MetaCompilerArguments.FrontEndArguments());
             var generated = await ProcessRunner.RunAsync(new(executable, generate, options.Root, environment,
                 Timeout: TimeSpan.FromSeconds(60)));
             Verify.Equal(0, generated.ExitCode, "metadata generation: " + generated.StdOut + generated.StdErr);

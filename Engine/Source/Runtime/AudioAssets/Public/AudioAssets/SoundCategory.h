@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <AudioAssets/Modulation/SoundModulationDefaults.h>
 #include <AudioAssets/SoundCategoryChain.h>
 #include <AudioAssets/SoundCategoryPassiveMix.h>
 #include <AudioAssets/AttenuationTypes.h>
@@ -30,7 +31,8 @@ class ROCKS_AUDIOASSETS_API SoundCategory final : public Asset {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit SoundCategory(Allocator& allocator) noexcept : passiveMixes(allocator) {
+    explicit SoundCategory(Allocator& allocator) noexcept
+        : passiveMixes(allocator), modulation(allocator) {
     }
 
     // 부모 분류다(UE ParentClass). null이면 루트다. 순환은 MakeChain이 거부한다.
@@ -67,6 +69,9 @@ public:
     ROCKS_PROPERTY() ObjectRef<MixBus> defaultBus;
     // passive 믹스다(UE PassiveSoundMixModifiers — 최대 MaxCategoryPassiveMixes).
     ROCKS_PROPERTY() StructRefArray<SoundCategoryPassiveMix> passiveMixes;
+    // 모듈레이션 대상이다(UE FSoundClassProperties::ModulationSettings — routing 없음, 재생 분류인
+    // 잎의 값만 쓴다, 3.53.4절).
+    ROCKS_PROPERTY() SoundModulationDefaults modulation;
 
     // 이 분류부터 루트까지의 사슬 스냅숏이다(passive 믹스는 MixSnapshot::MakeRef로 평탄화).
     // allocator는 스레드 안전해야 한다(제어 pipe가 마지막 참조를 놓는다). 오류: 깊이·passive 수

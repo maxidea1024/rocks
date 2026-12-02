@@ -9,6 +9,10 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/FrameArena.h>
+#include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/MaterialFormatArtifact.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
@@ -384,12 +388,52 @@ VelocityTally CompareVelocity(const char* label, const render::RenderView& view,
     return tally;
 }
 
+// self-test 머티리얼이다(Renderer 23.4절 — section 판정이 Draw여야 그린다). Unlit·Opaque·단면이고
+// 상수·텍스처가 없다. RS0a pass(위치 전용 depth·velocity·HZB)는 머티리얼 셰이더를 쓰지 않으므로
+// 묶음 판정 hook은 늘 Complete다. 형식 id는 이 self-test 안에서만 쓰는 이름이다.
+constexpr StringView SelfTestMaterialFormat = "SANDBOX_SELF_TEST";
+constexpr render::RenderMaterialId SelfTestMaterialId{SlotHandle{0, 1}};
+constexpr render::RenderMaterialId SelfTestSectionMaterials[1] = {SelfTestMaterialId};
+
+struct SelfTestMaterial {
+    explicit SelfTestMaterial(Allocator& allocator) noexcept
+        : parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
+        material::MaterialShaderTraits traits(allocator);
+        traits.shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
+        ready = artifacts.TryEmplaceBack(allocator).IsOk() &&
+                material::WriteMaterialShaderTraits(traits, artifacts[0].traits).IsOk() &&
+                formatArtifacts.TryEmplaceBack(allocator).IsOk() &&
+                formatArtifacts[0].formatId.TryAppend(SelfTestMaterialFormat).IsOk();
+        (void)shader::SetShaderFormatFactsId(context.format, SelfTestMaterialFormat);
+        context.bundleState = [](void*, uint64,
+                                 const material::MaterialShaderTraitsFixed&) noexcept {
+            return render::MaterialBundleState::Complete;
+        };
+    }
+
+    render::RenderMaterialAdd Add() const noexcept {
+        render::RenderMaterialAdd add;
+        add.id = SelfTestMaterialId;
+        add.desc.parameters = parameters.View();
+        add.desc.artifacts = artifacts.View();
+        add.desc.formatArtifacts = formatArtifacts.View();
+        return add;
+    }
+
+    Array<material::MaterialParameterInfo> parameters;
+    Array<material::MaterialArtifact> artifacts;
+    Array<material::MaterialFormatArtifact> formatArtifacts;
+    render::RendererMaterialContext context;
+    bool ready = false;
+};
+
 render::RenderInstanceDesc InstanceDesc(render::RenderMeshId mesh,
                                         const Mat4d& localToWorld) noexcept {
     render::RenderInstanceDesc desc;
     desc.mesh = mesh;
     desc.localToWorld = localToWorld;
     desc.actorWorldPosition = localToWorld.GetTranslation();
+    desc.sectionMaterials = SelfTestSectionMaterials;
     return desc;
 }
 
@@ -907,6 +951,10 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
         desc.frameSlots = render::DefaultFrameSlots;
         desc.gpuSceneCapacity = 64;
         render::Renderer renderer(allocator, desc);
+        SelfTestMaterial selfTestMaterial(allocator);
+        Check(selfTestMaterial.ready, "the self-test material is built");
+        renderer.SetMaterialContext(&selfTestMaterial.context);
+        const render::RenderMaterialAdd materialAdd = selfTestMaterial.Add();
         render::RendererGpu gpu(allocator, renderer);
         Check(gpu.Open(*set, shaders::Host().SharedConstantSlots()).IsOk(),
               "the scene pass shaders and maps are found in the engine shader set");
@@ -1001,6 +1049,8 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
             packetB.views = Span<const render::ViewDesc>(views, 1);
             render::RenderInstanceTransform moved[1];
             if (frame == 1) {
+                packetA.changes.materialAdds =
+                    Span<const render::RenderMaterialAdd>(&materialAdd, 1);
                 packetA.changes.meshAdds = meshAdds;
                 packetA.changes.adds = addsA;
                 packetB.changes.adds = addsB;

@@ -58,7 +58,10 @@ enum class AccessibleRole : uint8 {
     RadioButton,
     RadioGroup,
     ComboBox,
-    TreeItem
+    TreeItem,
+    // Docs/Design/UiToolkit 32.4절(UW4d1a)에서 더한 역할이다: 툴바 묶음과 메뉴 항목.
+    Toolbar,
+    MenuItem
 };
 // 접근성 체크 상태다(체크 상자·라디오·토글 세그먼트).
 enum class AccessibleCheck : uint8 {
@@ -469,7 +472,21 @@ protected:
     virtual void OnUiHostServicesChanged() noexcept;
 
 public:
+    // 활성 값을 준다. 묶음(BindEnabled)이 있으면 푼다.
     void SetEnabled(bool enabled) noexcept;
+    // 활성을 묶는다(Docs/Design/UiToolkit 32.3절 — UE IsEnabled 속성). getter는 보이는 트리의 속성
+    // 갱신 단계(UpdateBoundAttributes)에서 평가되고, 값이 바뀌면 다시 그린다. 툴바 버튼이 명령
+    // 목록의 실행 가능 질의(CommandList::IsEnabled)를 묶는 데 쓴다 — 명령 목록에는 바뀜 알림이 없어
+    // 프레임마다 묻는다. getter는 UI 트리를 바꾸면 안 된다. 빈 delegate면 푼다. 이 요소의 묶음을
+    // 평가하는 중에 부르면 옛 묶음은 그 갱신이 끝난 뒤 해제된다. 할당 실패면 그 오류이고 옛 묶음은
+    // 그대로다.
+    //
+    // 사용 예:
+    //   (void)button->BindEnabled(Delegate<bool()>::CreateLambda(
+    //       [&commands, id]() noexcept { return commands.IsEnabled(id); }));
+    Result<void> BindEnabled(Delegate<bool()>&& getter) noexcept;
+    // 활성 묶음이 있으면 true다.
+    bool HasEnabledBinding() const noexcept;
 
     bool IsEnabled() const noexcept;
 
@@ -523,8 +540,11 @@ private:
     void ApplyVisibility(Visibility visibility) noexcept;
     void UnbindVisibility() noexcept;
     void EvaluateVisibilityBinding(uint64 pass) noexcept;
-    // 갱신 중에 풀린 보이기 묶음을 해제한다(UpdateBoundAttributes 끝).
-    void ReleaseRetiredVisibility() noexcept;
+    // 묶음 없이 활성을 바꾼다(SetEnabled·활성 묶음 평가가 쓴다).
+    void ApplyEnabled(bool enabled) noexcept;
+    void UnbindEnabled() noexcept;
+    // 갱신 중에 풀린 보이기·활성 묶음을 해제한다(UpdateBoundAttributes 끝).
+    void ReleaseRetiredBindings() noexcept;
     bool updatingBindings_ = false;
     SharedPtr<ElementSemantics> semantics_;
     Guid navigationIdentity_{};
@@ -532,6 +552,7 @@ private:
     friend class CacheRoot;
     friend class AttributeBinding;
     friend class VisibilityAttribute;
+    friend class EnabledAttribute;
     friend class HitGrid;
     AttributeBinding* bindings_ = nullptr;
     usize subtreeBindings_ = 0;

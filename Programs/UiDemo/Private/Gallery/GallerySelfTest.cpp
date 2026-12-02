@@ -26,6 +26,8 @@
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <ToolElements/ToolBars/ToolBarButton.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -136,7 +138,13 @@ enum Failure : int {
     ExpandableFailed = 254,
     ExpanderFailed = 255,
     SuggestionFailed = 256,
-    EditableComboFailed = 257
+    EditableComboFailed = 257,
+    // 258–262는 툴바(32.5절)다.
+    ToolBarCommandFailed = 258,
+    ToolBarToggleFailed = 259,
+    ToolBarComboFailed = 260,
+    ToolBarOverflowFailed = 261,
+    ToolBarKeyboardFailed = 262
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -744,6 +752,32 @@ bool HasFocusOutline(const CacheRoot& cache, const Element& within,
         if (box.roundedBox && box.color.a == 0 && outlined && boxBounds &&
             boxBounds.Value().min.x >= bounds.Value().min.x &&
             boxBounds.Value().max.x <= bounds.Value().max.x) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// within 안에 텍스처 없는 흰 단색 상자가 있는지 본다(바탕 brush를 주지 않은 Frame이 그리는 기본
+// 상자 — 툴바 여백 Frame 결함을 잡는다).
+bool HasPlainWhiteBox(const CacheRoot& cache, const Element& within) noexcept {
+    auto bounds = within.GetGeometry().WindowBounds();
+    if (!bounds) {
+        return false;
+    }
+
+    constexpr LinearColor White{1, 1, 1, 1};
+    for (const PaintBox& box : cache.List().Boxes()) {
+        auto boxBounds = box.geometry.WindowBounds();
+        if (!boxBounds || box.kind != PaintBoxKind::Box || box.roundedBox ||
+            !box.resource.IsNull() || !(box.color == White)) {
+            continue;
+        }
+
+        const Vec2 middle = (boxBounds.Value().min + boxBounds.Value().max) * 0.5f;
+        if (middle.x >= bounds.Value().min.x && middle.x <= bounds.Value().max.x &&
+            middle.y >= bounds.Value().min.y && middle.y <= bounds.Value().max.y) {
             return true;
         }
     }
@@ -1416,6 +1450,150 @@ int VerifyCharts(Application& app, DockManager& area, const ChartsPage& page, Ma
     return paint() ? 0 : FlameMergeFailed;
 }
 
+// 툴바 견본 블록 번호다(EditorPartsPage — Save, 구분선, Undo, Redo, 구분선, Grid, Play, Options,
+// 구분선, Search).
+constexpr usize ToolBarSaveBlock = 0;
+constexpr usize ToolBarUndoBlock = 2;
+constexpr usize ToolBarGridBlock = 5;
+constexpr usize ToolBarOptionsBlock = 7;
+// 좁은 툴바를 넓혀 넘침이 사라지는지 볼 폭이다(블록 전부가 드는 폭).
+constexpr float ToolBarWideWidth = 1000.0f;
+
+// 열린 메뉴의 첫 항목을 누른다(메뉴 내용이 MenuPanel이어야 한다).
+bool ClickFirstMenuRow(Application& app, const MenuAnchor& anchor) noexcept {
+    auto* panel =
+        anchor.MenuContent() ? StaticElementCast<MenuPanel>(anchor.MenuContent()) : nullptr;
+    if (!panel || panel->ChildCount() == 0) {
+        return false;
+    }
+
+    const Optional<Vec2> row = Center(panel->ChildAt(0));
+    return row && Click(app, *row);
+}
+
+// 툴바(Docs/Design/UiToolkit 32.5절): 명령 버튼(누름·비활성·툴팁 단축키), 체크 명령 토글(누름·실제
+// 단축키 Ctrl+G로 모양이 따라옴), 콤보 메뉴 항목, 좁은 툴바 넘침 메뉴(항목 실행·넓히면 사라짐),
+// 키보드(↓·↑ 블록 이동·Space 실행·→·← 방향 이동·Slim은 초점 없음).
+int VerifyEditorParts(Allocator& allocator, Application& app, DockManager& area,
+                      EditorPartsPage& page, const Geometry& viewport) noexcept {
+    if (!page.data || !page.toolbar || !page.slim || !page.narrow || !page.narrowBox ||
+        !area.ActivateTab(GalleryWindow::EditorPartsTab) || !app.UpdatePaintCache(viewport, 1) ||
+        !Reveal(app, *page.toolbar, viewport)) {
+        return ToolBarCommandFailed;
+    }
+
+    const auto paint = [&app, &viewport]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    EditorPartsData& data = *page.data;
+    ToolBar& bar = *page.toolbar;
+
+    // 258: 흰 단색 상자 없음(여백 Frame은 바탕을 그리지 않는다), 명령 버튼 누름 실행, 실행 불가
+    // 명령 비활성, 툴팁 단축키.
+    auto painted = app.UpdatePaintCache(viewport, 1);
+    if (!painted || HasPlainWhiteBox(*painted.Value(), bar) ||
+        HasPlainWhiteBox(*painted.Value(), *page.slim)) {
+        return ToolBarCommandFailed;
+    }
+
+    auto* save = ElementCast<ToolBarButton>(bar.BlockElement(ToolBarSaveBlock));
+    const Optional<Vec2> savePoint = Center(save);
+    if (!save || bar.IsBlockClipped(ToolBarSaveBlock) || !savePoint || !Click(app, *savePoint) ||
+        data.saves != 1) {
+        return ToolBarCommandFailed;
+    }
+
+    data.canSave = false;
+    if (!paint() || save->IsEnabled()) {
+        return ToolBarCommandFailed;
+    }
+
+    data.canSave = true;
+    String tip(allocator);
+    if (!paint() || !save->IsEnabled() || !save->BuildToolTipText(tip) ||
+        tip.View() != "Save the current level (Ctrl+S)") {
+        return ToolBarCommandFailed;
+    }
+
+    // 259: 체크 명령 토글 → 모양, 단축키(Ctrl+G — 툴바 범위 명령 목록, 실제 키 경로) 토글 → 툴바
+    // 모양이 따라온다.
+    auto* grid = ElementCast<ToolBarButton>(bar.BlockElement(ToolBarGridBlock));
+    const Optional<Vec2> gridPoint = Center(grid);
+    if (!grid || !gridPoint || !Click(app, *gridPoint) || !paint() || !data.grid ||
+        !grid->IsChecked()) {
+        return ToolBarToggleFailed;
+    }
+
+    if (!app.SetCommands(page.toolbar, data.commands) ||
+        !app.SetFocus(0, *grid, FocusCause::Navigation) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::G)) ||
+        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::G)) ||
+        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)) || !paint() ||
+        data.grid || grid->IsChecked()) {
+        return ToolBarToggleFailed;
+    }
+
+    // 260: 콤보 → 메뉴 항목 실행.
+    auto* options = ElementCast<ToolBarComboButton>(bar.BlockElement(ToolBarOptionsBlock));
+    const Optional<Vec2> optionsPoint = Center(options);
+    if (!options || !optionsPoint || !Click(app, *optionsPoint) || !paint() || !paint() ||
+        !options->IsOpen() || !ClickFirstMenuRow(app, *options) || !paint() || data.options != 1) {
+        return ToolBarComboFailed;
+    }
+
+    // 261: 좁은 툴바 넘침 버튼 → 숨긴 블록 메뉴 항목 실행, 넓히면 넘침 버튼이 사라진다(연쇄 접힘
+    // 없음).
+    ToolBar& narrow = *page.narrow;
+    ToolBarComboButton* overflow = narrow.OverflowButton();
+    if (!Reveal(app, narrow, viewport) || !narrow.IsOverflowing() || !overflow) {
+        return ToolBarOverflowFailed;
+    }
+
+    const int before = data.saves + data.undos + data.redos + data.options + (data.grid ? 1 : 0) +
+                       (data.playing ? 1 : 0);
+    const Optional<Vec2> overflowPoint = Center(overflow);
+    if (!overflowPoint || !Click(app, *overflowPoint) || !paint() || !paint() ||
+        !overflow->IsOpen() || !ClickFirstMenuRow(app, *overflow) || !paint()) {
+        return ToolBarOverflowFailed;
+    }
+
+    const int after = data.saves + data.undos + data.redos + data.options + (data.grid ? 1 : 0) +
+                      (data.playing ? 1 : 0);
+    if (after == before || !page.narrowBox->SetWidthOverride(ToolBarWideWidth) || !paint() ||
+        !paint() || narrow.IsOverflowing() ||
+        !page.narrowBox->SetWidthOverride(NarrowToolBarWidth) || !paint() || !paint() ||
+        !narrow.IsOverflowing()) {
+        return ToolBarOverflowFailed;
+    }
+
+    // 262: Normal은 초점을 받고 ↓·↑로 블록을 옮긴다(구분선 건너뜀), Slim은 초점을 받지 않는다.
+    Element* undo = bar.BlockElement(ToolBarUndoBlock);
+    Element* slimSave = page.slim->BlockElement(ToolBarSaveBlock);
+    if (!Reveal(app, bar, viewport) || !undo || !slimSave || !save->SupportsKeyboardFocus() ||
+        slimSave->SupportsKeyboardFocus() || !app.SetFocus(0, *save, FocusCause::Navigation) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Down)) ||
+        app.GetFocus(0).Get() != undo ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Up)) ||
+        app.GetFocus(0).Get() != save) {
+        return ToolBarKeyboardFailed;
+    }
+
+    // Space는 초점 버튼을 실행하고(누름 → 뗌), →·←는 일반 방향 이동으로 옆 블록에 간다.
+    const int savesBefore = data.saves;
+    if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Space)) ||
+        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Space)) ||
+        data.saves != savesBefore + 1 ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Right)) ||
+        app.GetFocus(0).Get() != undo ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Left)) ||
+        app.GetFocus(0).Get() != save) {
+        return ToolBarKeyboardFailed;
+    }
+
+    return 0;
+}
+
 // 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
 // 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
 // 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
@@ -1695,6 +1873,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     if (int checked = VerifyEditorBasics(app, *area, gallery.WidgetsSamples(), gallery.Outliner(),
                                          clock, viewport);
+        checked != 0) {
+        return checked;
+    }
+
+    if (int checked = VerifyEditorParts(allocator, app, *area, gallery.EditorParts(), viewport);
         checked != 0) {
         return checked;
     }

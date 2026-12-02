@@ -1,5 +1,8 @@
+#include <UiFramework/Menus/MakeCommandAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuHeading.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Menus/MenuSeparator.h>
 
 namespace rocks::ui {
@@ -86,10 +89,9 @@ void MenuBuilder::AddEntry(StringView label, MenuAction action, KeyChord shortcu
     }
 }
 
-void MenuBuilder::AddCommand(Guid id, const CommandSet& definitions, const CommandList& commands,
-                             const BindingManager& bindings, MenuCheckKind check,
+void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind check,
                              VectorImageKey icon) noexcept {
-    const CommandInfo* info = definitions.Find(id);
+    const CommandInfo* info = commands.Definitions().Find(id);
     if (!info) {
         if (status_) {
             status_ = Result<void>::Failure(ErrorCode::NotFound);
@@ -99,18 +101,85 @@ void MenuBuilder::AddCommand(Guid id, const CommandSet& definitions, const Comma
     }
 
     // 명령 목록은 메뉴보다 오래 산다(문서 계약). 실행·사용 가능·체크는 그때그때 묻는다.
-    const CommandList* list = &commands;
-    MenuAction action{
-        .execute =
-            Delegate<void()>::CreateLambda([list, id]() noexcept { (void)list->Execute(id); }),
-        .canExecute =
-            Delegate<bool()>::CreateLambda([list, id]() noexcept { return list->IsEnabled(id); }),
-        .isChecked =
-            Delegate<bool()>::CreateLambda([list, id]() noexcept { return list->IsChecked(id); }),
-        .check = check,
-        .icon = icon,
-        .toolTip = info->description.View()};
-    AddEntry(info->label.View(), Move(action), bindings.Chords(*info).primary);
+    CommandDelegates delegates = MakeCommandAction(commands, id);
+    MenuAction action{.execute = Move(delegates.execute),
+                      .canExecute = Move(delegates.canExecute),
+                      .isChecked = Move(delegates.isChecked),
+                      .check = check,
+                      .icon = icon,
+                      .toolTip = info->description.View()};
+    AddEntry(info->label.View(), Move(action), FirstValidChord(commands.Bindings().Chords(*info)));
+}
+
+void MenuBuilder::AddWidget(StringView label, const SharedPtr<Element>& widget) noexcept {
+    FlushSeparator();
+    if (!status_) {
+        return;
+    }
+
+    if (!widget) {
+        status_ = Result<void>::Failure(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    const MenuStyle& style = context_->Style();
+    Allocator& allocator = context_->GetAllocator();
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto holder = SharedPtr<Frame>::TryMake(allocator, allocator);
+    if (!row || !holder) {
+        status_ = Result<void>::Failure(ErrorCode::OutOfMemory);
+        return;
+    }
+
+    SharedPtr<Element> caption;
+    if (!label.IsEmpty()) {
+        auto text = context_->MakeLabel(label, style.label.font);
+        auto padded = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!text || !padded) {
+            status_ = Result<void>::Failure(!text ? text.Error() : padded.Error());
+            return;
+        }
+
+        // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
+        status_ = padded.Value()->SetStyleBrush(StyleBrush::None());
+        if (status_) {
+            status_ = padded.Value()->SetPadding(style.labelPadding);
+        }
+
+        if (status_) {
+            status_ = padded.Value()->TryAddChild(text.Value());
+        }
+
+        if (!status_) {
+            return;
+        }
+
+        caption = padded.Value();
+    }
+
+    StackPanel::SlotArgs slots[2] = {
+        {.align = StackAlignment::Center, .content = caption},
+        {.size = Fill(1.0f), .align = StackAlignment::Center, .content = widget}};
+    const usize first = caption ? 0u : 1u;
+    status_ = row.Value()->Construct(
+        {.slots = Span<const StackPanel::SlotArgs>(slots + first, 2 - first)});
+    if (status_) {
+        status_ = holder.Value()->SetStyleBrush(StyleBrush::None());
+    }
+
+    if (status_) {
+        status_ = holder.Value()->SetPadding(style.rowPadding);
+    }
+
+    if (status_) {
+        status_ = holder.Value()->TryAddChild(row.Value());
+    }
+
+    if (status_) {
+        status_ = panel_->AddItem(holder.Value());
+    }
+
+    hasItems_ = hasItems_ || static_cast<bool>(status_);
 }
 
 void MenuBuilder::AddSeparator() noexcept {

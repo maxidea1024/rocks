@@ -15,6 +15,7 @@
 #include <AssetRuntime/PackageWriter.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Material/Material.generated.h>
@@ -70,6 +71,8 @@
 #include <MaterialSchema/Nodes/Switches/SamplerBudgetSwitchProperties.generated.h>
 #include <MaterialSchema/Nodes/Switches/SamplerBudgetSwitchProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.h>
 #include <MaterialSchema/StaticSwitchOverride.h>
@@ -314,6 +317,69 @@ struct ProcessorScene {
             return !texture ||
                    (AddNode(value.graph, SampleNodeId, "Material.TextureSample", &sample) &&
                     Connect(value.graph, SampleNodeId, "RGB", UnlitNodeId, "EmissiveColor"));
+        });
+    }
+
+    // 텍스처 예산 그래프(12.8절 MS3f2): Unlit EmissiveColor = 텍스처 파라미터 count개(같은 Brick,
+    // 공유 Wrap 샘플러 — 자기 샘플러 상한 밖, 이름이 달라 slot도 count개)의 RGB 합이다. 기존
+    // 그래프는 지운다.
+    bool BuildBudgetGraph(ObjectHandle target, uint32 count) noexcept {
+        constexpr uint64 BudgetSampleBase = 0x200;
+        constexpr uint64 BudgetAddBase = 0x300;
+        return asset_test::WithBorrow<Material>(Editing(), target, [&](Material& value) noexcept {
+            ObjectRegistry& registry = Editing();
+            value.graph.graphs.Clear();
+            value.graph.domain = registry.Names()->TryIntern("Material").Value();
+            value.graph.mainGraph = MainGraphId;
+            nodegraph::Graph main(registry.ObjectAllocator());
+            main.id = MainGraphId;
+            if (!value.graph.graphs.TryPushBack(Move(main)) ||
+                !AddNode<material::ScalarParameterProperties>(value.graph, OutputNodeId,
+                                                              "Material.Output", nullptr) ||
+                !AddNode<material::ScalarParameterProperties>(value.graph, UnlitNodeId,
+                                                              "Material.SurfaceUnlit", nullptr) ||
+                !Connect(value.graph, UnlitNodeId, "Result", OutputNodeId, "Surface")) {
+                return false;
+            }
+
+            Guid sum{};
+            for (uint32 index = 0; index < count; ++index) {
+                material::TextureSampleParameter2DProperties sample(registry.ObjectAllocator());
+                sample.texture.assetId = asset_test::FixedId(BrickIdValue);
+                sample.samplerSource = material::SamplerSourceMode::WrapWorldGroupSettings;
+                StringBuilder<32> name(env.allocator);
+                auto interned = name.TryAppendFormat("Layer{}", index)
+                                    ? registry.Names()->TryIntern(name.View())
+                                    : Result<Name>::Failure(ErrorCode::OutOfMemory);
+                if (!interned) {
+                    return false;
+                }
+
+                sample.parameterName = interned.Value();
+                sample.parameterId = Guid{BudgetSampleBase, index + 1};
+                const Guid node{BudgetSampleBase, index};
+                if (!AddNode(value.graph, node, "Material.TextureSampleParameter2D", &sample)) {
+                    return false;
+                }
+
+                if (index == 0) {
+                    sum = node;
+                    continue;
+                }
+
+                const Guid add{BudgetAddBase, index};
+                if (!AddNode<material::ScalarParameterProperties>(value.graph, add, "Material.Add",
+                                                                  nullptr) ||
+                    !Connect(value.graph, sum, index == 1 ? "RGB" : "Result", add, "A") ||
+                    !Connect(value.graph, node, "RGB", add, "B")) {
+                    return false;
+                }
+
+                sum = add;
+            }
+
+            return count > 0 && Connect(value.graph, sum, count == 1 ? "RGB" : "Result",
+                                        UnlitNodeId, "EmissiveColor");
         });
     }
 
@@ -2349,6 +2415,152 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
     }
 
     tokens.Clear();
+}
+
+// MS3f2(12.8절, MS-T10 — Renderer 7.4절): 공유 샘플러 텍스처 파라미터 17개를 쓰는 머티리얼은
+// 형식마다 번역을 지나고(자기 샘플러 상한 밖), SRV 상한이 넓은 형식(D3D12_SM6)에서는 컴파일되며
+// 상한 16 형식(D3D11_SM5)에서만 그 머티리얼의 텍스처를 쓰는 pixel pass job이 실패한다. 실패 줄에
+// 형식·pass·정점 입력·머티리얼이 있고 진단에 상한·사용 수 문구가 있다(셰이더 워커 형식별 상한
+// 검사).
+TEST(MaterialCook_TextureBudgetPerFormat) {
+    constexpr uint32 BudgetTextures = 17;
+    char worker[manager_test::ManagerPathBytes];
+    if (!manager_test::WorkerExecutable(worker)) {
+        printf("[SKIP] MaterialCook_TextureBudgetPerFormat: no ShaderCompileWorker\n");
+        return;
+    }
+
+    shader_source_test::Fixture work;
+    REQUIRE(work.Make("materialcookbudget"));
+    if (!manager_test::ToolsReady(worker, work)) {
+        printf("[SKIP] MaterialCook_TextureBudgetPerFormat: shader tool store is not "
+               "bootstrapped\n");
+        return;
+    }
+
+    struct Case {
+        StringView format;
+        StringView backend;
+        bool fits;
+    };
+    const Case cases[] = {{"D3D12_SM6", "D3D12", true}, {"D3D11_SM5", "D3D11", false}};
+    Allocator& allocator = manager_test::TestAllocator();
+    for (const Case& one : cases) {
+        shader::ShaderFormatSnapshot snapshot(allocator);
+        REQUIRE(
+            shader::LoadShaderFormatSnapshot(shader::ShaderFormatDirectory, one.format, snapshot));
+        ProcessorScene scene;
+        REQUIRE(scene.ready);
+        REQUIRE(scene.UseFormat(shader::MakeShaderFormatFacts(snapshot.definition), one.backend));
+        REQUIRE(scene.BuildBudgetGraph(scene.material, BudgetTextures));
+        REQUIRE(asset_test::WithBorrow<Material>(
+            *scene.env.source, scene.material, [&](Material& value) noexcept {
+                auto name =
+                    scene.env.source->Names()->TryIntern(material::StaticMeshVertexInputName);
+                return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+            }));
+        MaterialShaderBundleTable table(scene.env.allocator);
+        CookOut out(scene.env.allocator);
+        REQUIRE(scene.Cook(out, nullptr, false, &table));
+
+        CookedManifestEntry entry(scene.env.allocator);
+        entry.asset = asset_test::FixedId(MaterialIdValue);
+        entry.type = GeneratedType<Material>::Id();
+        entry.cookKey = ContentHasher::Hash(Span<const uint8>());
+        const CookedManifestEntry* packages[] = {&entry};
+        CookArtifactRequest request;
+        request.allocator = &scene.env.allocator;
+        request.profile = &scene.profile;
+        request.packages = Span<const CookedManifestEntry* const>(packages);
+        shader::ShaderTypeRegistry registry(allocator);
+        REQUIRE(registry.Register(render::RendererShaderTypes()));
+        REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+        REQUIRE(registry.Freeze());
+        MaterialShaderBundles source;
+        REQUIRE(source.Bind(&table, nullptr, Span<const shader::ShaderFormatFacts>(scene.formats)));
+        KeepBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, registry, sink));
+        source.Unbind();
+        REQUIRE(sink.bundles.Size() == 1);
+
+        char engine[manager_test::ManagerPathBytes];
+        REQUIRE(shader_source_test::RepositoryShaderDirectory(engine, sizeof(engine)));
+        shader::ShaderSourceTree tree(allocator);
+        REQUIRE(tree.Mount("/Engine", StringView(engine)));
+        manager_test::KeyEnv keys;
+        REQUIRE(keys.registered);
+        char workRoot[manager_test::ManagerPathBytes];
+        REQUIRE(snprintf(workRoot, sizeof(workRoot), "%s/Work%.*s", work.Path(),
+                         static_cast<int>(one.backend.ByteCount()), one.backend.Data()) > 0);
+        shader::ShaderCompileManagerConfig config;
+        config.allocator = &allocator;
+        config.tree = &tree;
+        config.reflection = keys.Reflection();
+        config.workerExecutable = StringView(worker);
+        config.workRoot = StringView(workRoot);
+        shader::ShaderCompileManager manager(config);
+        REQUIRE(manager.Start());
+        const shader::ShaderFormatSnapshot* const formats[] = {&snapshot};
+        shader::ShaderLibraryCookDesc desc;
+        desc.allocator = &allocator;
+        desc.registry = &registry;
+        desc.formats = Span<const shader::ShaderFormatSnapshot* const>(formats);
+        desc.library = shader::ShaderLibraryKind::Project;
+        desc.manager = &manager;
+        desc.materialBundles = sink.bundles.View();
+        shader::ShaderLibraryCookReport report(allocator);
+        Array<uint8> library(allocator);
+        const Result<void> compiled = shader::CompileShaderLibrary(desc, report, library);
+        bool unsupported = false;
+        for (const shader::ShaderLibraryCookJobFailure& failure : report.failures) {
+            unsupported =
+                unsupported || failure.status == shader::ShaderCompileStatus::UnsupportedCapability;
+        }
+
+        if (unsupported) {
+            printf("[SKIP] MaterialCook_TextureBudgetPerFormat: this host cannot build %.*s\n",
+                   static_cast<int>(one.format.ByteCount()), one.format.Data());
+            continue;
+        }
+
+        if (one.fits) {
+            for (const shader::ShaderLibraryCookJobFailure& failure : report.failures) {
+                fprintf(stderr, "%s %s: %.*s\n", failure.formatId, failure.typeName,
+                        static_cast<int>(failure.diagnostics.ByteCount()),
+                        failure.diagnostics.Data());
+            }
+
+            REQUIRE(compiled);
+            CHECK(report.failures.IsEmpty());
+            continue;
+        }
+
+        // 상한 16 형식: 텍스처를 읽는 pixel pass job만 실패하고, 실패마다 이 머티리얼·형식이다.
+        REQUIRE(!report.failures.IsEmpty());
+        REQUIRE(report.formats.Size() == 1);
+        CHECK(report.formats[0].outcome == shader::ShaderLibraryCookOutcome::JobsFailed);
+        const auto mentions = [](StringView text, StringView part) noexcept {
+            for (usize at = 0; at + part.ByteCount() <= text.ByteCount(); ++at) {
+                if (StringView(text.Data() + at, part.ByteCount()) == part) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        bool forwardPixel = false;
+        for (const shader::ShaderLibraryCookJobFailure& failure : report.failures) {
+            const StringView type(failure.typeName);
+            forwardPixel = forwardPixel || type == "ForwardOpaquePixel";
+            CHECK(StringView(failure.formatId) == one.format);
+            CHECK(failure.asset == asset_test::FixedId(MaterialIdValue));
+            CHECK(failure.vertexInputType == render::StaticMeshVertexInputName.hash);
+            CHECK(type == "ForwardOpaquePixel" || type == "DepthPassPixel");
+            CHECK(mentions(failure.diagnostics.View(), "sampled texture count"));
+        }
+
+        CHECK(forwardPixel);
+    }
 }
 
 ROCKS_SHADER_TYPE_NAME(NeverMaterialName, "MaterialCookNeverMaterial");

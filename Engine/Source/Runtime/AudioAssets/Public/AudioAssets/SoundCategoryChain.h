@@ -2,6 +2,7 @@
 
 #include <AudioAssets/MixBusData.h>
 #include <AudioAssets/MixSnapshotData.h>
+#include <AudioAssets/Modulation/SoundModulationData.h>
 #include <AudioAssets/AttenuationTypes.h>
 #include <AudioAssets/SoundCategoryTypes.h>
 #include <AudioAssets/SoundClipData.h>
@@ -49,6 +50,8 @@ struct SoundCategoryLink {
     SoundCategoryPassiveMixValue passive[MaxCategoryPassiveMixes];
     // 기본 출력 버스다(UE DefaultSubmix — 재생 분류인 links[0]의 값만 쓴다, 3.45.7절).
     MixBusRef defaultBus;
+    // 모듈레이션 대상이다(links[0]만 채운다 — UE는 재생 분류만 본다, 3.53.4절).
+    SoundModulationValue modulation;
 };
 
 // links[0]이 재생 분류(잎), links[depth − 1]이 루트다.

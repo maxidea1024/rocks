@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::entityGuid_",
+      "id": "278b039096a943e4b4087cca3e9a2c3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::rootComponent_",
       "id": "06236ce14a9d469c8b716839fa781447",
       "aliases": [],

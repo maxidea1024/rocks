@@ -103,4 +103,8 @@ void MenuBarButton::OnActivated() noexcept {
     bar_.OnButtonActivated(*this);
 }
 
+AccessibleRole MenuBarButton::GetAccessibleRole() const noexcept {
+    return AccessibleRole::MenuItem;
+}
+
 } // namespace rocks::ui

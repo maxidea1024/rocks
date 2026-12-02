@@ -508,19 +508,19 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 8 — 태그 ER 31.4절·물리 이벤트 PH4e
-    // 포함). Primitive가 50(bodySettings 포함 — CD2, 물리 이벤트 PH4e·PH5d), Shape가 3, Box·Sphere
-    // 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root 1이다(Prefab 10.7절).
+    // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 9 — 영속 Entity ID·태그 ER 31.4절·물리
+    // 이벤트 PH4e 포함). Primitive가 50(bodySettings 포함 — CD2, 물리 이벤트 PH4e·PH5d), Shape가 3,
+    // Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root 1이다(Prefab 10.7절).
     const Expected expected[] = {
         {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(), 62, true},
         {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 65, true},
         {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(), 66, false},
         {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(), 66, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(), 67, false},
-        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 8, true},
-        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 9, false},
-        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 9, false},
-        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 9, false},
+        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 9, true},
+        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 10, false},
+        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 10, false},
+        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 10, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

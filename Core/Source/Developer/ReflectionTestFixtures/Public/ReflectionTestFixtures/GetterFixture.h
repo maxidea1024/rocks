@@ -24,7 +24,7 @@
 // 클래스를 export한다.
 namespace rocks::reflection_fixture {
 
-inline constexpr usize GetterCorners = 4;
+ROCKS_CONSTANT inline constexpr usize GetterCorners = 4;
 
 ROCKS_CLASS()
 class ROCKS_REFLECTIONTESTFIXTURES_API GetterWidget : public Object {

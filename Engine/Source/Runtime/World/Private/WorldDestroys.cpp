@@ -222,6 +222,11 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     }
 
     RequestDestroyOwned(actor);
+    // 파괴 요청을 거치지 않은 정리(World API 밖 파괴·종료)도 Entity 색인에서 뺀다.
+    if (const ActorRecord* forgotten = FindActorRecord(actor)) {
+        ForgetEntityId(*forgotten);
+    }
+
     const SlotHandle slot = *actorIndex_.Find(actor.slot);
     actorIndex_.Erase(actor.slot);
     auto removed = actors_.TryRemove(slot);
