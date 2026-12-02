@@ -1,4 +1,4 @@
-#include <Core/Hash/Sha256.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Platform/File.h>
 #include <Platform/Path.h>
 #include <ShaderToolLoader/ShaderToolLoader.h>
@@ -8,7 +8,7 @@ namespace rocks::shader {
 
 namespace {
 
-// 파일 SHA-256을 계산할 때 한 번에 읽는 byte 수다.
+// 파일 해시(BLAKE3)를 계산할 때 한 번에 읽는 byte 수다.
 constexpr usize DigestReadBytes = 64 * 1024;
 
 ShaderToolLoadStatus Failure(ShaderToolLoadCode code, const ShaderTool* tool,
@@ -88,7 +88,7 @@ ShaderToolLoadStatus VerifyFile(const ShaderTool& tool, const ShaderToolFile& fi
         return Failure(ShaderToolLoadCode::DigestMismatch, &tool);
     }
 
-    Sha256 hasher;
+    ContentHasher hasher;
     static constexpr usize BufferBytes = DigestReadBytes;
     uint8 buffer[BufferBytes];
     uint64 total = 0;
@@ -112,7 +112,7 @@ ShaderToolLoadStatus VerifyFile(const ShaderTool& tool, const ShaderToolFile& fi
     }
 
     // 크기를 본 뒤 파일이 바뀌었으면 읽은 양이 다르다.
-    if (total != file.size || !(hasher.Finish() == file.sha256)) {
+    if (total != file.size || !(hasher.Finish() == file.hash)) {
         return Failure(ShaderToolLoadCode::DigestMismatch, &tool);
     }
 
@@ -162,7 +162,7 @@ const char* ShaderToolLoadMessage(ShaderToolLoadCode code) noexcept {
         return "the tool is not in the third-party store; run the bootstrap command from the "
                "repository root: dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap";
     case ShaderToolLoadCode::DigestMismatch:
-        return "the stored tool file differs from the manifest (size or SHA-256); delete its store "
+        return "the stored tool file differs from the manifest (size or hash); delete its store "
                "directory and run the bootstrap command from the repository root: dotnet msbuild "
                "Rocks.proj /t:ThirdPartyBootstrap";
     case ShaderToolLoadCode::ReadFailed:

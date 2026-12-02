@@ -7,6 +7,13 @@
 | 기본 코덱 | `ProjectDefined` → 모든 플랫폼 BINKA(`PlatformSpecific`이면 ini 형식) | Opus(짧은 clip ADPCM) | 위와 같음 |
 | 임포트 디코더 | libsndfile | 형식별 참조 구현 + minimp3, SIMD 고정 | LGPL 회피, 기기 간 결정성 |
 | 원본 bulk | 16비트 교차 WAV byte(헤더 포함) | 24비트·float 정밀도 유지 planar PCM | 고해상도 원본 보존 |
+| 소스 렌더 병렬 | 기본으로 소스별 step을 task로 띄우고 `Wait`(`FAudioRenderScheduler` — `au.UseRenderScheduler` 1, `au.DisableParallelSourceProcessing` 0) | 단일 AudioRT가 차례로 렌더 | AU9d2 측정(3.50.11절)에서 voice 128 + 스트림 8도 p99.9 19%·over50 0이라 필요 없고, task 대기로 생기는 AudioRT 지연 변동을 피한다. 모바일 측정에서 기준을 넘으면 다시 연다 |
+| 박자 시계 위치 | Quartz 시계를 렌더 블록마다 tick | 제어 쪽 해석적 상태(tempo 구간 목록), 명령은 mix frame으로 믹서 정렬 pending에 | AudioRT 일을 늘리지 않고 같은 frame 정밀도, 오프라인 재현(3.52.2절) |
+| 박자 대기 명령의 tempo 변경 | 기한을 다시 계산하지 않음(비율이 늘 1 — 결함) | 확정 전 대기 명령은 다시 계산, 확정 뒤는 고정 | UE 결함 수정 |
+| 박자 재생의 voice | 기본으로 즉시 voice를 잡고 일시정지(`au.Quartz.bAlwaysTakeVoiceSlot` 1) | 기한까지 voice 없음(BeatPending), 확정 때 평소 수락 | voice 상한을 대기 재생이 차지하지 않게 |
+| 박자 재생 준비 늦음 | 준비 뒤의 경계로 조용히 밀림 | 준비 티켓을 미리 쥐고, 늦으면 `Rescheduled`(사유)·notReady 정책 | 조용한 대체 금지 |
+| 박자 통지 | 메트로놈 선행 통지 없음, 시계 쪽 AboutToStart 고정 40 ms | 구독별 선행 통지·이동 정정 `Moved`, AboutToStart는 확정 여유 | 화면·게임 반응을 박자에 맞추기 |
+| 박자 시계 상한·headless | 시계·명령·큐 무제한, 장치 없으면 게임 시간 시계 | 시계 32·명령 256·구독 64, 오디오 출력 없는 실행은 NotReady | 고정 용량·할당 없음, mix clock 없는 시계는 박자 재생과 맞지 않음 |
 | 장치 backend | 플랫폼별 직접 구현 | miniaudio 저수준 장치 IO(같은 인터페이스로 직접 구현 추가 가능) | 초기 구현·검증 비용 |
 | 기본 블록 | 1024 frame, 블록 = 콜백 크기 | 256 frame, 콜백 크기와 다를 수 있고 링 칸 수를 계산 | 계획 §18 지연 목표, backend가 콜백 크기를 정하는 경우 |
 | 렌더 깨우기 | `FEvent` | 잠금 없는 `RealtimeWakeSignal` | 장치 콜백과 AudioRT의 우선순위 역전 방지 |
@@ -30,7 +37,7 @@
 | 다채널 임포트 순서 | 채널 수로만 정함(마스크 무시), 7.1은 출력 칸 순서(BL BR SL SR)와 상쇄해 맞음 | 마스크·표준 순서로 위치를 정해 내부 순서로 바꿈, 배치 밖 위치 마스크는 표준 순서 + 경고, AIFF 다채널 거부(3.50.5절) | 위치 기반 장치 대응과 맞춤, 표준 7.1 파일의 side·back 뒤바뀜 방지 |
 | 4채널 ambiX·FuMa | 앰비소닉으로 다룸 | Quad로 봄(앰비소닉은 AU10 soundfield) | 범위 |
 | 장치 채널 상한 | 장치 칸 수 그대로(위치 배열) | 앞 16칸만 위치를 보고 나머지 0(3.50.3절) | 고정 표·무할당 콜백 |
-| 다채널 Opus·스트리밍(AU9a2 전) | multistream·다채널 스트리밍 | AU9a2 전까지 ADPCM으로 쿠킹, 런타임 통째 디코드(경고에 MB)(3.50.5절) | 단계 순서 — AU9a2에서 해제 |
+| 다채널 스트림 슬롯 | 소스마다 디코드 버퍼를 따로 잡아 다채널 동시 재생 수는 voice 상한만 따름 | 2채널 풀과 8채널 넓은 풀(`audio.stream.widestreams`, 기본 16)을 미리 잡아 넓은 풀 크기가 다채널 동시 재생의 상한(3.50.7절 — AU9a1의 ADPCM·통째 디코드 임시 대체는 해제) | AudioRT·디코드 무할당, 링 메모리 |
 | HPF 계수 | `FastTan` 근사 | `PlatformMath::Tan` | 정확한 기준값 대조 |
 | 다채널 분리 임포트 | `_L`·`_R` 파일 묶음 임포트 | 받지 않음 | 수요 생기면 |
 | 파일 loop 구간 | `USoundWave` looping은 늘 파형 전체, `smpl` loop는 cue point(loop region)로만 남고 믹서가 쓰지 않는다 | looping이면 사용자 `loopOverride` > 파일 loop > 전체(개정 33, 3.36.2절) | intro + loop 음악을 그래프 없이 |
@@ -115,3 +122,6 @@
 | 출력 녹음 | StartRecordingOutput(ExpectedDuration, Submix) — Reserve 뒤 Stop까지 늘어남, 지정 submix, 16-bit PCM WAV | 고정 길이(초·256 MB 상한), 최종 출력만, float32 WAV(3.49.4절) | 무할당 RT 쓰기, 진단 정밀도 |
 | submix meter | envelope follower(attack·release) | 묶음 사이 최대 peak·RMS(3.49.3절) | 진단 단순형 |
 | 오디오 trace 기록 스레드 | 렌더 스레드에서도 기록 | 게임 스레드만(3.49.2절) | AudioRT 무대기 계약 |
+| 장치 교체의 채널 | 채널 수가 바뀌면 `UpdateDeviceChannelCount`로 믹서 채널 맵을 바로 다시 만듦 | 믹서 레이아웃은 엔진 시작까지 유지하고 다른 장치에는 콜백에서 AC-3 이득 행렬로 줄이거나 넓힘(3.50.8절) | 믹서·제어 상태 재전송 없이 교체 |
+| 장치 교체 스레드 | 오디오 렌더 스레드·플랫폼 스레드 | 게임 스레드는 gate만 닫고 장치 작업 스레드가 Stop·Close·Open(3.50.8절) | 게임 프레임 막힘 방지 |
+| 오디오 품질 | 시작 때 `AudioQualityLevel` → `QualityLevels[i].MaxChannels`(기본 32), 실행 중 배율 둘(CVar × API)과 `au.SetAudioChannelCount`(시작 때 MaxSources를 늘릴 수도 — 시험용) | 부팅 값은 기기 프로필, 실행 중 `audio.voices.scale`(배율 하나)·`audio.voices.count`(늘리지 않음)와 품질 묶음 `quality.audio`(Rocks 새 묶음)(3.50.9절) | Rocks 설정 층·품질 묶음 체계에 맞춤 |

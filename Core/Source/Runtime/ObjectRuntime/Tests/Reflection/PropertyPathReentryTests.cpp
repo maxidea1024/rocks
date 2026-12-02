@@ -116,16 +116,17 @@ RuntimeFieldOps ValueField(Guid id) noexcept {
     using O = typename detail::StructMemberPointer<decltype(Member)>::Owner;
     RuntimeFieldOps ops;
     ops.fieldId = id;
-    ops.read = +[](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-                   FieldValue& out) noexcept {
-        return detail::ReadGeneratedField<O>(registry, access, object, Member, out);
-    };
+    ops.read =
+        +[](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle object, FieldValue& out) noexcept {
+            return detail::ReadGeneratedField<O>(registry, access, object, Member, out);
+        };
     ops.write = +[](ObjectRegistry& registry, const ObjectAccessContext& access,
                     ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedField<O>(registry, access, object, Member, value);
     };
-    ops.writeStaged = +[](ConstructionContext& construction, ObjectHandle object,
-                          const FieldValue& value) noexcept {
+    ops.writeStaged = +[](const RuntimeFieldOps&, ConstructionContext& construction,
+                          ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedStagedField<O>(construction, object, Member, value);
     };
     return ops;
@@ -816,7 +817,7 @@ TEST(PropertyPathReentry_WritesDuringReadAreBusy) {
         REQUIRE(lease);
         FieldValue direct(outAllocator);
         outAllocator.ArmAllocation(&WriteDuringRead, &probe);
-        REQUIRE(lease.Value().Ops().fields[0].read(objects, access, owner, direct));
+        REQUIRE(lease.Value().Ops().fields[0].Read(objects, access, owner, direct));
         CHECK(probe.generated == ErrorCode::Busy);
         CHECK(direct.string.View() == original.string.View());
         probe = Probe{};

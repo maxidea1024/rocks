@@ -750,7 +750,7 @@ Result<void> ReadBulkIndex(Span<const uint8> bytes, PackageContents& contents) n
         entry.codec = static_cast<BulkCodec>(codec.Value());
         entry.crc32 = crc.Value();
         for (usize byte = 0; byte < ContentHash::Bytes; ++byte) {
-            entry.sha256.bytes[byte] = sha.Value()[byte];
+            entry.hash.bytes[byte] = sha.Value()[byte];
         }
 
         (void)contents.bulkEntries.TryPushBack(entry);
@@ -787,7 +787,7 @@ Result<void> ReadSidecarSection(Span<const uint8> bytes, PackageSidecarInfo& inf
     }
 
     for (usize byte = 0; byte < ContentHash::Bytes; ++byte) {
-        info.sha256.bytes[byte] = bytes[8 + byte];
+        info.hash.bytes[byte] = bytes[8 + byte];
     }
 
     for (uint32 block = 0; block < count; ++block) {
@@ -1914,7 +1914,7 @@ Result<void> DecodePackageBulkEntry(const PackageBulkEntry& entry, Span<const ui
         return decoded;
     }
 
-    if (!(ContentHasher::Hash(Span<const uint8>(raw.Data(), raw.Size())) == entry.sha256)) {
+    if (!(ContentHasher::Hash(Span<const uint8>(raw.Data(), raw.Size())) == entry.hash)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -1986,7 +1986,7 @@ Result<void> DecodePackageBulk(const PackageContents& contents, Array<uint8>& ou
     usize cursor = baseBytes;
     for (const PackageBulkEntry& entry : contents.bulkEntries) {
         if (IsBulkOutsidePackage(entry.flags)) {
-            PackageBulkSlot slot{entry.offset, entry.rawBytes, entry.sha256};
+            PackageBulkSlot slot{entry.offset, entry.rawBytes, entry.hash};
             slot.streamed = true;
             slot.crc32 = entry.crc32;
             slot.file = BulkSidecarKind(entry.flags);
@@ -2007,7 +2007,7 @@ Result<void> DecodePackageBulk(const PackageContents& contents, Array<uint8>& ou
             return Corrupt<void>(failure, asset, section, entry.bulkId);
         }
 
-        (void)slots.TryPushBack(PackageBulkSlot{cursor - baseBytes, entry.rawBytes, entry.sha256});
+        (void)slots.TryPushBack(PackageBulkSlot{cursor - baseBytes, entry.rawBytes, entry.hash});
         cursor += raw.Size();
     }
 
@@ -2261,7 +2261,7 @@ Result<void> VerifySidecarFile(PackageRangeReader& reader, const PackageContents
         }
     }
 
-    if (!(whole.Finish() == sidecar.sha256)) {
+    if (!(whole.Finish() == sidecar.hash)) {
         return Corrupt<void>(failure, asset, section, 0);
     }
 

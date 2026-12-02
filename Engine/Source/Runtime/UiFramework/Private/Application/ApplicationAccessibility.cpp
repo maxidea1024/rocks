@@ -35,6 +35,7 @@ Result<Array<AccessibleNode>> Application::AccessibleTree(uint32 user) const noe
             AccessibleNode node(allocator_);
             node.parent = parent;
             node.role = element.GetAccessibleRole();
+            node.state = element.GetAccessibleState();
             node.enabled = enabled;
             node.focusable = element.SupportsKeyboardFocus();
             node.focused = focus.Get() == &element;

@@ -6,6 +6,7 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/ErrorReporter.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/Switcher.h>
@@ -1628,6 +1629,79 @@ TEST(UiFramework_EditableTextBoxSelectsAllOnFocusAndClipsInsidePadding) {
     CHECK(clip.size == inner);
     CHECK(clip.render.Apply({}) == editor.GetGeometry().render.Apply(Vec2(padding.x, padding.y)));
     app.Shutdown();
+}
+
+namespace {
+
+// 받은 오류를 세는 가짜 reporter다(31.2절 주입 시험).
+class CountingErrorReporter final : public ErrorReporter {
+public:
+    Result<void> SetError(const Text& message) noexcept override {
+        ++calls;
+        hasError = message.IsValid();
+        return Result<void>::Success();
+    }
+
+    bool HasError() const noexcept override {
+        return hasError;
+    }
+
+    uint32 calls = 0;
+    bool hasError = false;
+};
+
+} // namespace
+
+// 키 가로채기(31.2절 — UE OnKeyDownHandler): Handled면 편집기는 그 키를 무시하고, Unhandled면
+// 평소대로 처리한다.
+TEST(UiFramework_EditableTextKeyPreviewRunsFirst) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.Initialize("ab", EditFontSize));
+    editor.OnFocusReceived(EditUser);
+    uint32 previewed = 0;
+    editor.SetOnKeyPreview(Delegate<KeyReply(const KeyEvent&)>::CreateLambda(
+        [&previewed](const KeyEvent& key) noexcept {
+            ++previewed;
+            return KeyReply::FromHandled(key.input.key == input::Key::Backspace);
+        }));
+    Press(editor, input::Key::Backspace);
+    CHECK(editor.GetText() == "ab" && previewed == 1);
+    Press(editor, input::Key::Delete);
+    Press(editor, input::Key::Left);
+    Press(editor, input::Key::Delete);
+    CHECK(editor.GetText() == "a" && previewed == 4);
+}
+
+// 오류 reporter 주입: 내장 표지 대신 reporter에 알리고, 빈 포인터로 돌리면 지금 오류로 표지를 다시
+// 만든다.
+TEST(UiFramework_EditableTextBoxErrorReporterReplacesPopup) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<FixedAdvanceShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, shaper.Value(),
+                                                    Platform{}, false);
+    auto reporter = SharedPtr<CountingErrorReporter>::TryMake(allocator);
+    REQUIRE(made && reporter);
+    auto& box = *made.Value();
+    REQUIRE(box.Initialize("abc", EditFontSize));
+    auto error = Text::Invariant(allocator, "Required");
+    REQUIRE(error);
+    REQUIRE(box.SetError(error.Value()));
+    REQUIRE(box.ErrorMarker() != nullptr);
+    // 바꾸면 지금 오류를 새 reporter로 옮기고 내장 표지를 뗀다.
+    REQUIRE(box.SetErrorReporter(reporter.Value()));
+    CHECK(reporter.Value()->calls == 1 && reporter.Value()->HasError());
+    CHECK(box.ErrorMarker() == nullptr && box.HasError());
+    auto empty = Text::Invariant(allocator, "");
+    REQUIRE(empty && box.SetError(empty.Value()));
+    CHECK(reporter.Value()->calls == 2 && !reporter.Value()->HasError() && !box.HasError());
+    REQUIRE(box.SetError(error.Value()));
+    REQUIRE(box.SetErrorReporter({}));
+    // 돌아오면 옛 reporter는 지우고 표지를 다시 만든다.
+    CHECK(!reporter.Value()->HasError() && box.ErrorMarker() != nullptr && box.HasError());
 }
 
 } // namespace rocks::ui

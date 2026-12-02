@@ -20,7 +20,7 @@ TEST(AssetPackage_MemoryBulkSourceEntries) {
     auto first = bulk.AddCopy(Span<const uint8>(data, 5));
     REQUIRE(first);
     CHECK(first.Value().bulkId == 1 && first.Value().rawBytes == 5);
-    CHECK(first.Value().sha256 == ContentHasher::Hash(Span<const uint8>(data, 5)));
+    CHECK(first.Value().hash == ContentHasher::Hash(Span<const uint8>(data, 5)));
     Array<uint8> empty(allocator);
     auto second = bulk.Add(Move(empty));
     REQUIRE(second);

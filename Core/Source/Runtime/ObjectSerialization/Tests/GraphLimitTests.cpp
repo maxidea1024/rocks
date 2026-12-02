@@ -198,16 +198,17 @@ template <auto Member>
 RuntimeFieldOps ValueField(Guid id) noexcept {
     using O = typename detail::StructMemberPointer<decltype(Member)>::Owner;
     RuntimeFieldOps ops = CodecField<Member>(id);
-    ops.read = +[](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-                   FieldValue& value) noexcept {
-        return detail::ReadGeneratedField<O>(registry, access, object, Member, value);
-    };
+    ops.read =
+        +[](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle object, FieldValue& value) noexcept {
+            return detail::ReadGeneratedField<O>(registry, access, object, Member, value);
+        };
     ops.write = +[](ObjectRegistry& registry, const ObjectAccessContext& access,
                     ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedField<O>(registry, access, object, Member, value);
     };
-    ops.writeStaged = +[](ConstructionContext& transaction, ObjectHandle object,
-                          const FieldValue& value) noexcept {
+    ops.writeStaged = +[](const RuntimeFieldOps&, ConstructionContext& transaction,
+                          ObjectHandle object, const FieldValue& value) noexcept {
         return detail::WriteGeneratedStagedField<O>(transaction, object, Member, value);
     };
     return ops;

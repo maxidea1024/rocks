@@ -14,6 +14,8 @@
   <ItemGroup>
     <!-- The installed SDK copies this output folder (Tools/Rocks.Build.Cli), so the package license and notices ship with it. -->
     <None Include="Licenses/Microsoft.VisualStudio.SolutionPersistence/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Blake3 comes through Rocks.Tooling.Common (third-party store check). -->
+    <None Include="Licenses/Blake3/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(NuGetPackageRoot)microsoft.visualstudio.solutionpersistence/1.0.52/NOTICE" Link="Licenses/Microsoft.VisualStudio.SolutionPersistence/NOTICE"
           CopyToOutputDirectory="PreserveNewest" Condition="'$(NuGetPackageRoot)' != ''" />
   </ItemGroup>

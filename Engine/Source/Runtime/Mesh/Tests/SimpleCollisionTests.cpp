@@ -481,8 +481,8 @@ TEST(Collision_AllocationFailures) {
             continue;
         }
 
-        CHECK(convex.vertices.sha256 == expected.vertices.sha256 &&
-              convex.indices.sha256 == expected.indices.sha256);
+        CHECK(convex.vertices.hash == expected.vertices.hash &&
+              convex.indices.hash == expected.indices.hash);
         if (failing.Attempts() < attempt) {
             break;
         }
@@ -622,8 +622,8 @@ TEST(Collision_FuzzValues) {
         CHECK(stored == ValidateConvexGeometry(geometry).IsOk());
         if (stored) {
             REQUIRE(StoreConvexGeometry(geometry, b, right));
-            CHECK(left.vertices.sha256 == right.vertices.sha256 &&
-                  left.indices.sha256 == right.indices.sha256);
+            CHECK(left.vertices.hash == right.vertices.hash &&
+                  left.indices.hash == right.indices.hash);
             ++valid;
         } else {
             ++invalid;

@@ -154,8 +154,8 @@ RegisterManual(TypeRegistry& types, TypeId type, bool completeLayout,
     const FieldSchema fields[] = {field};
     const RuntimeFieldOps accessors[] = {
         {ManualValueId,
-         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-            FieldValue& out) noexcept {
+         [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle object, FieldValue& out) noexcept {
              return detail::ReadGeneratedField<ManualThing>(registry, access, object,
                                                             &ManualThing::value, out);
          },
@@ -164,7 +164,8 @@ RegisterManual(TypeRegistry& types, TypeId type, bool completeLayout,
              return detail::WriteGeneratedField<ManualThing>(registry, access, object,
                                                              &ManualThing::value, in);
          },
-         [](ConstructionContext& transaction, ObjectHandle object, const FieldValue& in) noexcept {
+         [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle object,
+            const FieldValue& in) noexcept {
              return detail::WriteGeneratedStagedField<ManualThing>(transaction, object,
                                                                    &ManualThing::value, in);
          },

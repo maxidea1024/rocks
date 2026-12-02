@@ -75,7 +75,7 @@ FieldValue EnumValue(Allocator& allocator, TypeId type, int64 value) noexcept {
 bool ReadsAs(ObjectRegistry& objects, const RuntimeFieldOps& field, ObjectHandle handle,
              TypeId type, int64 expected, Allocator& allocator) noexcept {
     FieldValue read(allocator);
-    return field.read(objects, objects.OwnerAccess(), handle, read) &&
+    return field.Read(objects, objects.OwnerAccess(), handle, read) &&
            read.kind == ValueKind::Enum && read.type == type && read.signedInteger == expected;
 }
 
@@ -426,10 +426,10 @@ TEST(Enums_FieldWritesValidateTypeAndDeclaredValues) {
             REQUIRE(created);
             // staged 쓰기도 선언 값만 받는다.
             CHECK(group
-                      .writeStaged(construction, created.Value(),
+                      .WriteStaged(construction, created.Value(),
                                    EnumValue(allocator, TypeIdOf<TextureGroup>(), 8))
                       .Error() == ErrorCode::InvalidArgument);
-            REQUIRE(group.writeStaged(construction, created.Value(),
+            REQUIRE(group.WriteStaged(construction, created.Value(),
                                       EnumValue(allocator, TypeIdOf<TextureGroup>(), 13)));
             auto committed = construction.Commit();
             REQUIRE(committed);

@@ -164,7 +164,7 @@ bool FinalOutcome(const AssetLoadStatus& status, uint64 base, FaultStage stage) 
                status.diagnostic.code == AssetDiagnosticCode::None;
     case FaultStage::Worker:
         return failed && status.diagnostic.code == AssetDiagnosticCode::CorruptPackage &&
-               status.diagnostic.section == static_cast<uint32>(CookedManifestField::PackageSha256);
+               status.diagnostic.section == static_cast<uint32>(CookedManifestField::PackageHash);
     case FaultStage::Instantiate:
         return failed && status.error == ErrorCode::TypeMismatch &&
                status.diagnostic.related == FixedId(base + FaultDependencyOffset);

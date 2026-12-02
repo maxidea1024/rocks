@@ -96,8 +96,9 @@ Result<void> PathBitfield(PathCursor& cursor, Owner& owner) noexcept {
 }
 
 template <class Owner, auto Get, auto Set>
-Result<void> ReadBitfieldField(ObjectRegistry& registry, const ObjectAccessContext& access,
-                               ObjectHandle handle, FieldValue& out) noexcept {
+Result<void> ReadBitfieldField(const RuntimeFieldOps&, ObjectRegistry& registry,
+                               const ObjectAccessContext& access, ObjectHandle handle,
+                               FieldValue& out) noexcept {
     auto borrowed = registry.Resolve<Owner>(access, handle);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
@@ -156,8 +157,8 @@ Result<void> WriteBitfieldField(ObjectRegistry& registry, const ObjectAccessCont
 }
 
 template <class Owner, auto Get, auto Set>
-Result<void> WriteBitfieldStagedField(ConstructionContext& construction, ObjectHandle handle,
-                                      const FieldValue& value) noexcept {
+Result<void> WriteBitfieldStagedField(const RuntimeFieldOps&, ConstructionContext& construction,
+                                      ObjectHandle handle, const FieldValue& value) noexcept {
     if (value.kind != ValueKind::Bool) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
@@ -212,7 +213,7 @@ Result<uint32> EncodeBitfieldField(const RuntimeFieldOps&, ObjectRegistry* regis
 
 // 1단계(construction 없음)는 해석·검증만, 2단계는 같은 해석 뒤 staged 객체에 쓴다.
 template <class Owner, auto Get, auto Set>
-Result<void> DecodeBitfieldField(const RuntimeFieldOps&, ConstructionContext* construction,
+Result<void> DecodeBitfieldField(const RuntimeFieldOps& self, ConstructionContext* construction,
                                  ObjectHandle handle, const FieldView& field,
                                  FieldDecodeContext& context) noexcept {
     if (!construction) {
@@ -224,7 +225,7 @@ Result<void> DecodeBitfieldField(const RuntimeFieldOps&, ConstructionContext* co
         return parsed;
     }
 
-    return WriteBitfieldStagedField<Owner, Get, Set>(*construction, handle, value);
+    return WriteBitfieldStagedField<Owner, Get, Set>(self, *construction, handle, value);
 }
 
 template <class Owner, auto Get, auto Set>

@@ -53,6 +53,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
+        // 시험이 부팅 값·품질 묶음 CVar를 직접 읽는다(AU9c — EngineModular 링크).
+        "Engine/Source/Runtime/EngineAudio/Private/AudioEngineSettingsInternal.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
@@ -65,6 +67,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
+        "Engine/Source/Runtime/UiFramework/Private/Charts/ChartLegendItem.h",
+        "Engine/Source/Runtime/UiFramework/Private/Charts/ChartOverlay.h",
+        "Engine/Source/Runtime/UiFramework/Private/Charts/FlameHighlight.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h"
     ];
 

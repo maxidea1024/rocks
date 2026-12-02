@@ -41,8 +41,8 @@ const char* ArtifactSectionName(uint32 section) noexcept {
         return "ArtifactBytes";
     }
 
-    if (section == static_cast<uint32>(CookedManifestField::ArtifactSha256)) {
-        return "ArtifactSha256";
+    if (section == static_cast<uint32>(CookedManifestField::ArtifactHash)) {
+        return "ArtifactHash";
     }
 
     return "Artifact";
@@ -132,7 +132,7 @@ CookedManifestShaderLibraries::TryCreate(Allocator& allocator, platform::FileSys
         CookedManifestArtifact& copy = state.artifacts[state.artifacts.Size() - 1];
         copy.kind = artifact.kind;
         copy.bytes = artifact.bytes;
-        copy.sha256 = artifact.sha256;
+        copy.hash = artifact.hash;
         copy.cookKey = artifact.cookKey;
         if (!copy.name.TryAssign(artifact.name.View()) ||
             !copy.formatId.TryAssign(artifact.formatId.View())) {

@@ -58,7 +58,7 @@ Result<void> FillArtifactReport(Allocator& allocator, const CookProjectResult& r
         line.bytes = row.bytes;
         line.reused = row.reused;
         char hex[ContentHash::HexBytes + 1];
-        row.sha256.ToHex(hex);
+        row.hash.ToHex(hex);
         Result<void> filled = line.kind.TryAssign(ArtifactKindName(row.kind));
         if (filled) {
             filled = line.name.TryAssign(row.name.View());
@@ -69,7 +69,7 @@ Result<void> FillArtifactReport(Allocator& allocator, const CookProjectResult& r
         }
 
         if (filled) {
-            filled = line.sha256.TryAssign(StringView(hex));
+            filled = line.hash.TryAssign(StringView(hex));
         }
 
         if (!filled) {
@@ -130,7 +130,7 @@ Result<void> CopyArtifactTo(const CookedManifestArtifact& source,
     CookedManifestArtifact copy(allocator);
     copy.kind = source.kind;
     copy.bytes = source.bytes;
-    copy.sha256 = source.sha256;
+    copy.hash = source.hash;
     copy.cookKey = source.cookKey;
     if (auto assigned = copy.name.TryAssign(source.name.View()); !assigned) {
         return assigned;
@@ -218,7 +218,7 @@ public:
         for (const CookedManifestArtifact& offered : request_.reusable) {
             if (offered.kind == artifact.kind && offered.name.View() == artifact.name.View() &&
                 offered.formatId.View() == artifact.formatId.View() &&
-                offered.bytes == artifact.bytes && offered.sha256 == artifact.sha256 &&
+                offered.bytes == artifact.bytes && offered.hash == artifact.hash &&
                 offered.cookKey == artifact.cookKey) {
                 candidate = true;
                 break;
@@ -306,7 +306,7 @@ private:
         CookArtifactRow row(allocator_);
         row.kind = artifact.kind;
         row.bytes = artifact.bytes;
-        row.sha256 = artifact.sha256;
+        row.hash = artifact.hash;
         row.reused = reused;
         Result<void> added = row.name.TryAssign(artifact.name.View());
         if (added) {

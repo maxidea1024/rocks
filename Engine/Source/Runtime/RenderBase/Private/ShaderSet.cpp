@@ -276,7 +276,7 @@ Result<void> ShaderSet::Validate() noexcept {
         return FailWith(ShaderSetProblem::WrongFormat, detail);
     }
 
-    if (!(view_.TypeSetSha256() == desc_.registry->TypeSetDigest())) {
+    if (!(view_.TypeSetHash() == desc_.registry->TypeSetDigest())) {
         return FailWith(ShaderSetProblem::TypeSetMismatch,
                         "shader library was cooked for a different shader type set than this "
                         "executable registers");

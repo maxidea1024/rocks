@@ -138,7 +138,7 @@ Result<RootRef<UserWidget>> WidgetTemplate::Instantiate(ObjectRegistry& objects,
                 binding.animation ? clips[binding.nodeIndex] : graph.Nodes()[binding.nodeIndex];
         }
 
-        auto written = ops->writeStaged(transaction, owner.Value(), value);
+        auto written = ops->WriteStaged(transaction, owner.Value(), value);
         if (!written) {
             return Result<RootRef<UserWidget>>::Failure(written.Error());
         }

@@ -442,17 +442,16 @@ TEST(ArrayRegistry_ClassArrayFieldsAndInheritance) {
     };
     const RuntimeFieldOps arrayField{ItemsId, nullptr, {}, nullptr, &ClassEncode, &ClassDecode};
     RuntimeFieldOps withRead = arrayField;
-    withRead.read = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-                       FieldValue&) noexcept { return Result<void>::Success(); };
+    withRead.read = [](const RuntimeFieldOps&, ObjectRegistry&, const ObjectAccessContext&,
+                       ObjectHandle, FieldValue&) noexcept { return Result<void>::Success(); };
     CHECK(registerOwner(withRead, 0).Error() == ErrorCode::InvalidArgument);
     RuntimeFieldOps withWrite = arrayField;
     withWrite.write = [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
                          const FieldValue&) noexcept { return Result<void>::Success(); };
     CHECK(registerOwner(withWrite, 0).Error() == ErrorCode::InvalidArgument);
     RuntimeFieldOps withStaged = arrayField;
-    withStaged.writeStaged = [](ConstructionContext&, ObjectHandle, const FieldValue&) noexcept {
-        return Result<void>::Success();
-    };
+    withStaged.writeStaged = [](const RuntimeFieldOps&, ConstructionContext&, ObjectHandle,
+                                const FieldValue&) noexcept { return Result<void>::Success(); };
     CHECK(registerOwner(withStaged, 0).Error() == ErrorCode::InvalidArgument);
     RuntimeFieldOps noCodec{ItemsId, nullptr, {}, nullptr, nullptr, nullptr};
     CHECK(registerOwner(noCodec, 0).Error() == ErrorCode::InvalidArgument);

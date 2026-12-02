@@ -1,3 +1,4 @@
+#include "ExternalFields.h"
 #include "TypeRegistryFunctions.h"
 #include "TypeRegistryInternal.h"
 #include "TypeRegistryRegisterInternal.h"
@@ -440,7 +441,9 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
             bool coded = false;
             for (usize opsIndex = 0; opsIndex < ops.fields.Size(); ++opsIndex) {
                 if (ops.fields[opsIndex].fieldId == schemaField.id) {
-                    coded = ops.fields[opsIndex].encode != nullptr;
+                    // 객체 밖 필드의 codec은 등록이 dispatcher로 채운다(XF-D4).
+                    coded = ops.fields[opsIndex].encode != nullptr ||
+                            ops.fields[opsIndex].external != nullptr;
                     break;
                 }
             }
@@ -451,6 +454,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         }
     }
 
+    bool hasExternalField = false;
     for (usize index = 0; index < ops.fields.Size(); ++index) {
         const auto& field = ops.fields[index];
         const FieldSchema* matched = nullptr;
@@ -462,6 +466,23 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 matched = &schemaField;
                 break;
             }
+        }
+
+        // 객체 밖 필드(Docs/Design/ExternalFieldStorage.ko.md XF-D4·XF-D5)는 객체 안 접근 칸이 모두
+        // 비고 host 연산이 갖춰져야 한다. 아래 객체 안 규칙(접근 칸·저장소·setter)은 보지 않는다.
+        if (field.external != nullptr) {
+            if (!matched || !detail::IsValidExternalField(*matched, field)) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            hasExternalField = true;
+            for (usize previous = 0; previous < index; ++previous) {
+                if (field.fieldId == ops.fields[previous].fieldId) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::AlreadyExists);
+                }
+            }
+
+            continue;
         }
 
         // struct·배열 필드에는 read·write·writeStaged·readStaged가 없어야 하고(FieldValue로 통째
@@ -501,6 +522,19 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::AlreadyExists);
             }
         }
+    }
+
+    // 객체 밖 필드가 있는 구체 클래스는 instance 수명 hook이 둘 다 있어야 한다(XF-D6 — 사슬의 객체
+    // 밖 필드는 한 host instance라 가장 파생된 레코드의 hook만 부른다). 기반 사슬까지 본 판정은
+    // 기반을 찾은 뒤 잠금 안에서 한다.
+    // hook은 attach·release가 함께다(host instance 수명 — 객체 밖 필드가 없는 스크립트 클래스도
+    // VM instance가 붙으므로 둘 수 있다). context만 둔 표는 거부한다.
+    const RuntimeExternalInstanceOps& instance = ops.externalInstance;
+    const bool instanceHooks = instance.attach != nullptr && instance.release != nullptr;
+    const bool partialHooks = (instance.attach == nullptr) != (instance.release == nullptr) ||
+                              (instance.attach == nullptr && instance.context != nullptr);
+    if (partialHooks || (hasExternalField && ops.construct != nullptr && !instanceHooks)) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 
     // descriptor와 함수표 자체도 한 블록에 복사한다. 입력 배열/scratch 수명을 빌리지 않는다.
@@ -593,10 +627,11 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
             return Result<TypeRegistrationToken>::Failure(resolved.Error());
         }
 
-        // setter·getter 필드의 struct 대상(필드·원소·Optional 내부)은 강한 참조를 담지 않는다
-        // (CN-D14·CN-D25 — 상자 사본을 만들 수 없다).
+        // setter·getter 필드와 객체 밖 필드의 struct 대상(필드·원소·Optional 내부)은 강한 참조를
+        // 담지 않는다(CN-D14·CN-D25 — 상자 사본을 만들 수 없다, ExternalFieldStorage XF-D5 —
+        // 스크립트 상태는 GC root가 아니다).
         for (const RuntimeFieldOps& field : ops.fields) {
-            if (!field.setter && !field.getter) {
+            if (!field.setter && !field.getter && !field.external) {
                 continue;
             }
 
@@ -615,6 +650,20 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                     return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
                 }
             }
+        }
+
+        // 사슬(이 함수표 + 기반 레코드들)에 객체 밖 필드가 있으면 구체 클래스는 hook이 둘 다 있어야
+        // 한다(XF-D6 — 기반의 객체 밖 필드도 같은 host instance다).
+        bool chainExternal = hasExternalField;
+        for (const Record* ancestor = base; ancestor != nullptr && !chainExternal;
+             ancestor = ancestor->base) {
+            for (const RuntimeFieldOps& inherited : ancestor->ops.fields) {
+                chainExternal = chainExternal || inherited.external != nullptr;
+            }
+        }
+
+        if (chainExternal && ops.construct != nullptr && !instanceHooks) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 
         if (schema.baseType != TypeId{}) {
@@ -679,6 +728,25 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
             // 함수(Resolve<기반> 경유)를 파생 객체에 써도 같은 필드를 가리킨다.
             if (!ContainsInheritedFields(base->schema.fields, schema.fields)) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            // 상속 필드의 저장 모드(객체 안·밖)도 같다 — 기반의 객체 안 필드 thunk는 파생 객체
+            // 메모리를, 객체 밖 필드는 host 저장소를 본다(ExternalFieldStorage XF-D1).
+            for (const RuntimeFieldOps& inherited : base->ops.fields) {
+                for (const RuntimeFieldOps& field : ops.fields) {
+                    if (field.fieldId != inherited.fieldId) {
+                        continue;
+                    }
+
+                    // 객체 밖 필드는 host 상자 형식도 같다(같은 값 ops — 다른 형식의 상자를 같은
+                    // 필드로 주고받지 않는다).
+                    const bool external = field.external != nullptr;
+                    if (external != (inherited.external != nullptr) ||
+                        (external && field.external->slot->value->nativeType !=
+                                         inherited.external->slot->value->nativeType)) {
+                        return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+                    }
+                }
             }
 
             // 파생 스키마는 base의 선언 subobject 표를 앞부분으로 그대로 싣고 소유 구조 지정자를
@@ -953,9 +1021,14 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {
             if (fields[fieldIndex].id == fieldOps[index].fieldId) {
                 opsIndex[fieldIndex] = static_cast<uint32>(index);
-                // 원본 입력 함수표는 변경하지 않는다. 등록된 복사본에만 정책을 결합한다.
+                // 원본 입력 함수표는 변경하지 않는다. 등록된 복사본에만 정책을 결합한다. 객체 밖
+                // 필드는 값 단위 칸을 엔진 dispatcher로 채운다(XF-D4).
+                if (fieldOps[index].external != nullptr) {
+                    detail::BindExternalDispatch(fieldOps[index]);
+                }
+
                 fieldOps[index].write.Bind(*this, ops.nativeType, fields[fieldIndex],
-                                           fieldOps[index].setter);
+                                           fieldOps[index], fieldOps[index].setter);
                 break;
             }
         }

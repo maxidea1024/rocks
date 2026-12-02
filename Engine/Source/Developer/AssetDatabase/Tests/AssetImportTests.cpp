@@ -1,4 +1,5 @@
 #include "AssetDatabaseTestSupport.h"
+#include "AssetImportSceneTestSupport.h"
 #include "AssetImportTestSupport.h"
 #include "AssetIndexCompare.h"
 
@@ -27,160 +28,11 @@ using namespace rocks::asset_test;
 using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
 using namespace rocks::import_test;
+using namespace rocks::import_scene_test;
 using reflection_text::TextAssignment;
 using reflection_text::TextDiagnostics;
 
 namespace {
-
-constexpr StringView RockSource = "SourceArt/Rock.trock";
-
-PackageReadOptions ReadOptions() noexcept {
-    PackageReadOptions options;
-    options.expectedKind = PackageKind::Editor;
-    options.engineVersion = TestEngineVersion;
-    return options;
-}
-
-int64 StartTicks() noexcept {
-    auto parsed = TryParseIso8601("2026-11-22T00:00:00Z");
-    CHECK(parsed);
-    return parsed ? parsed.Value().Ticks() : 0;
-}
-
-Span<const uint8> Bytes(StringView text) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
-}
-
-// 임포트 장면이다: 디스크 임시 루트(잠금)에 놓인 메모리 파일 시스템(Content·Config·SourceArt),
-// Leaf 패키지, 임포터 표(TestImporter·CubeImporter).
-struct ImportScene {
-    ImportScene(AssetEnv& env, Sources& sources, const char* tag) noexcept
-        : root(tag), layout(env.allocator), files(env.allocator, Initialized(layout, root)),
-          hooks(env.allocator, env.types), clock(StartTicks()), importers(env.allocator, env.types),
-          test(TestImporterInfo()), cube(CubeImporterInfo()) {
-        ready = root.made && !layout.Root().IsEmpty() && files.Ready() &&
-                files.AddDirectory("Content") && files.AddDirectory("Config") &&
-                files.AddDirectory("SourceArt") &&
-                files.AddFile("Content/Leaf.rasset", sources.leaf.View()) &&
-                static_cast<bool>(lock.Acquire(layout, 0));
-        auto first = importers.Register(test);
-        auto second = importers.Register(cube);
-        ready = ready && first && second;
-        if (first && second) {
-            testToken = rocks::Move(first.Value());
-            cubeToken = rocks::Move(second.Value());
-        }
-    }
-
-    static StringView Initialized(ProjectLayout& layout, const TempProject& project) noexcept {
-        return layout.Initialize(project.Root(), StringView()) ? layout.Root() : project.Root();
-    }
-
-    AssetServiceConfig Config(AssetEnv& env) noexcept {
-        AssetServiceConfig config;
-        config.packages.types = &env.types;
-        config.packages.files = &files;
-        config.packages.hooks = &hooks;
-        config.packages.read.engineVersion = TestEngineVersion;
-        config.packages.registryContext = ContextId{0x494d5054ull, 1};
-        config.packages.registryOptions.names = &env.names;
-        config.clock = &clock;
-        config.importers = &importers;
-        return config;
-    }
-
-    // 원본 파일을 둔다(SourceArt 아래).
-    bool PutSource(StringView relative, StringView text) noexcept {
-        files.Remove(relative);
-        return files.AddFile(relative, Bytes(text));
-    }
-
-    // relative(루트 아래)의 절대 경로다.
-    String Absolute(Allocator& allocator, StringView relative) noexcept {
-        String out(allocator);
-        CHECK(out.TryAppend(layout.Root()) && out.TryAppend("/") && out.TryAppend(relative));
-        return out;
-    }
-
-    TempProject root;
-    ProjectLayout layout;
-    MemoryFileSystem files;
-    AssetTypeHookTable hooks;
-    ManualAssetClock clock;
-    AssetDatabaseLock lock;
-    AssetImporterTable importers;
-    TestImporter test;
-    TestImporter cube;
-    AssetImporterRegistration testToken;
-    AssetImporterRegistration cubeToken;
-    bool ready = false;
-};
-
-bool Matches(AssetEnv& env, ImportScene& scene, const AssetIndex& index) noexcept {
-    AssetIndex fresh(env.allocator, scene.layout);
-    return fresh.Rebuild(scene.files, ReadOptions()) && SameIndex(fresh, index);
-}
-
-// "<경로>=<값>" 대입 목록이다(번호는 순서).
-struct Assignments {
-    explicit Assignments(Allocator& allocator) noexcept : list(allocator) {
-    }
-
-    Assignments& Add(StringView text) noexcept {
-        TextAssignment assignment;
-        CHECK(reflection_text::MakeTextAssignment(text, static_cast<uint32>(list.Size()),
-                                                  assignment) &&
-              list.TryPushBack(assignment));
-        return *this;
-    }
-
-    Array<TextAssignment> list;
-};
-
-Result<PackageContents> ReadFile(AssetEnv& env, ImportScene& scene, StringView relative) noexcept {
-    return ReadPackage(env.allocator, scene.files.Bytes(relative), ReadOptions());
-}
-
-TestAsset* Representative(EditorPackageSet& set, AssetId id) noexcept {
-    const EditorPackageInfo* info = set.Find(id);
-    return info == nullptr ? nullptr : AssetOf(set, info->package);
-}
-
-bool HasText(Span<const uint8> bytes, StringView text) noexcept {
-    for (usize at = 0; at + text.ByteCount() <= bytes.Size(); ++at) {
-        if (StringView(reinterpret_cast<const char*>(bytes.Data()) + at, text.ByteCount()) ==
-            text) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 두 byte 열이 같은지다.
-bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.Size(); ++index) {
-        if (left[index] != right[index]) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// 메모리 파일 시스템의 Content 아래 .rasset 수다.
-usize PackageFiles(ImportScene& scene) noexcept {
-    usize count = 0;
-    for (usize at = 0; at < scene.files.NodeCount(); ++at) {
-        count += scene.files.NodeName(at).EndsWith(".rasset") ? 1 : 0;
-    }
-
-    return count;
-}
 
 // Tags hook: failTagsOn번째 호출이 Busy다(0이면 끔 — 저장 실패 시험).
 uint32 tagCalls = 0;
@@ -236,7 +88,7 @@ TEST(AssetImport_NewAsset) {
     CHECK(owned.sources[0].role.View() == DefaultImportSourceRole &&
           owned.sources[0].root.View() == ProjectSourceRootName &&
           owned.sources[0].relativePath.View() == RockSource &&
-          owned.sources[0].sha256 == ContentHasher::Hash(Bytes(Text)) &&
+          owned.sources[0].hash == ContentHasher::Hash(Bytes(Text)) &&
           owned.sources[0].bytes == Text.ByteCount());
     REQUIRE(owned.outputs.Size() == 1);
     CHECK(owned.outputs[0].outputKey.IsEmpty() && owned.outputs[0].asset == result.id &&
@@ -2101,7 +1953,8 @@ TEST(AssetImport_Rejects) {
         CHECK(outputRejects(text.View(), ErrorCode::InvalidArgument, AssetDiagnosticCode::None));
     }
 
-    // 주 경로 점유: 저장하지 않은 새 패키지(원본을 읽기 전에), 디스크에만 있는 파일(Create가).
+    // 주 경로 점유: 저장하지 않은 새 패키지·디스크에만 있는 파일(둘 다 원본을 읽기 전에 —
+    // DiskPathFree, 7.1절 22 A2g).
     REQUIRE(scene.PutSource(RockSource, "value=1"));
     {
         auto fresh = ParseLogicalPath(env.allocator, "/Game/Fresh");
@@ -2644,7 +2497,7 @@ TEST(AssetReimport_InPlace) {
     REQUIRE(read);
     auto record = ReadImportRecord(env.allocator, imported.id, read.Value().importRecord);
     REQUIRE(record);
-    CHECK(record.Value().sources[0].sha256 == ContentHasher::Hash(Bytes(Changed)) &&
+    CHECK(record.Value().sources[0].hash == ContentHasher::Hash(Bytes(Changed)) &&
           record.Value().sources[0].bytes == Changed.ByteCount() &&
           record.Value().outputs.Size() == 3);
     // 다른 패키지의 참조는 그대로 같은 에셋이다.

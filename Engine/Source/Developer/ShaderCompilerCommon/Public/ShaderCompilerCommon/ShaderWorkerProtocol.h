@@ -18,7 +18,7 @@
 // Record는 Serialization Record TLV다(schema·필드 Guid는 구현에 고정). 파일 하나는
 // MaxShaderWorkerFileBytes를 넘지 않는다.
 //
-// 요청 머리(워커가 자기 것과 대조 — SC5·SC6): 도구 표 SHA-256(ShaderToolTableSha256), 툴체인 지문,
+// 요청 머리(워커가 자기 것과 대조 — SC5·SC6): 도구 표 해시(ShaderToolTableHash), 툴체인 지문,
 // 결정적 수학 버전, 형식별 처리기 버전 표(형식 id → 형식 정의 processor.version). 다르면 워커는
 // 출력 없이 ShaderWorkerExit 코드로 끝난다.
 //
@@ -235,7 +235,7 @@ struct ShaderWorkerResponse {
 // tools(도구 표)의 정규 인코딩 SHA-256이다(이름·버전·출처·저장소 키·이 호스트 파일의 경로·SHA·크기·
 // role — 길이 접두 UTF-8, little-endian). 워커와 메인 프로세스가 같은 생성 표에서 같은 값을 낸다.
 ROCKS_SHADERCOMPILERCOMMON_API ContentHash
-ShaderToolTableSha256(Span<const ShaderTool> tools = ShaderTools()) noexcept;
+ShaderToolTableHash(Span<const ShaderTool> tools = ShaderTools()) noexcept;
 
 // 이 빌드의 요청 머리를 out에 채운다: 도구 표 SHA, build::ToolchainFingerprint(),
 // deterministic::Version, formats의 (id, moduleVersion). 오류: 할당 실패.

@@ -354,10 +354,10 @@ struct ScenarioScene {
     }
 
     // 쿠킹 패키지 하나를 쿠킹 Registry에 로드하고 대표 텍스처를 준다(null이면 실패).
-    const Texture* Load(AssetId asset, const ContentHash& sha256) noexcept {
+    const Texture* Load(AssetId asset, const ContentHash& hash) noexcept {
         StringBuilder<256> path(allocator);
         if (!path.TryAppend(CookedRoot) || !path.TryAppend("/") ||
-            !AppendCookedPackagePath(path, asset, sha256)) {
+            !AppendCookedPackagePath(path, asset, hash)) {
             return nullptr;
         }
 
@@ -536,7 +536,7 @@ TEST(TextureScenario_ImportEditCookLoad) {
     {
         const CookedManifestEntry* entry = EntryOf(manifest.Value(), wall.Value());
         REQUIRE(entry != nullptr);
-        const Texture* texture = scene.Load(entry->asset, entry->packageSha256);
+        const Texture* texture = scene.Load(entry->asset, entry->packageHash);
         REQUIRE(texture != nullptr);
         const TexturePlatformData& data = texture->platformData;
         CHECK(data.pixelFormat == static_cast<uint8>(graphics::PixelFormat::BGRA8Unorm) &&
@@ -569,7 +569,7 @@ TEST(TextureScenario_ImportEditCookLoad) {
     {
         const CookedManifestEntry* entry = EntryOf(manifest.Value(), wall2.Value());
         REQUIRE(entry != nullptr);
-        const Texture* texture = scene.Load(entry->asset, entry->packageSha256);
+        const Texture* texture = scene.Load(entry->asset, entry->packageHash);
         REQUIRE(texture != nullptr);
         // Default·sRGB·알파 200 → AutoDXT BC3 sRGB(12.17.5 2).
         CHECK(texture->platformData.pixelFormat ==
@@ -581,7 +581,7 @@ TEST(TextureScenario_ImportEditCookLoad) {
     {
         const CookedManifestEntry* entry = EntryOf(manifest.Value(), array.Value());
         REQUIRE(entry != nullptr);
-        const Texture* texture = scene.Load(entry->asset, entry->packageSha256);
+        const Texture* texture = scene.Load(entry->asset, entry->packageHash);
         REQUIRE(texture != nullptr);
         const TexturePlatformData& data = texture->platformData;
         CHECK(data.dimension == TextureDimension::Texture2DArray &&
@@ -776,7 +776,7 @@ TEST(TextureScenario_ProcessingStagesCook) {
 
         const CookedManifestEntry* entry = EntryOf(manifest.Value(), one.asset);
         REQUIRE(entry != nullptr);
-        const Texture* cooked = scene.Load(entry->asset, entry->packageSha256);
+        const Texture* cooked = scene.Load(entry->asset, entry->packageHash);
         REQUIRE(cooked != nullptr);
         const TexturePlatformData& data = cooked->platformData;
         REQUIRE(data.numMips == expected.mips.Size() && data.residentTailMips == data.numMips &&

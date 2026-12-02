@@ -133,8 +133,8 @@ Result<void> PathRunner::RunTopRead(PathCursor& cursor) noexcept {
     }
 
     FieldValue candidate(cursor.output_->GetAllocator());
-    if (auto read =
-            cursor.topOps_->read(cursor.registry_, cursor.access_, cursor.owner_, candidate);
+    if (auto read = cursor.topOps_->read(*cursor.topOps_, cursor.registry_, cursor.access_,
+                                         cursor.owner_, candidate);
         !read) {
         return cursor.Fail(read.Error());
     }
@@ -169,8 +169,8 @@ Result<void> PathRunner::RunTopWrite(PathCursor& cursor) noexcept {
             return pinned;
         }
 
-        if (auto read =
-                cursor.topOps_->read(cursor.registry_, cursor.access_, cursor.owner_, captured);
+        if (auto read = cursor.topOps_->read(*cursor.topOps_, cursor.registry_, cursor.access_,
+                                             cursor.owner_, captured);
             !read) {
             return cursor.Fail(read.Error());
         }

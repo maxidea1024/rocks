@@ -72,9 +72,6 @@ Result<void> CookWarn(const CookContext& context, AssetDiagnosticCode code,
         CookDiagnostic{code, true, asset, {}, detail, ErrorCode::None});
 }
 
-// 다채널 통째 디코드 경고의 크기 단위다(MB).
-constexpr uint64 CookBytesPerMegabyte = 1024ull * 1024ull;
-
 // 구간 [begin, end)가 frames 안의 올바른 loop인지다((0, 0)은 clip 전체라 올바르다).
 bool ValidLoop(uint32 begin, uint32 end, uint32 frames) noexcept {
     return (begin == 0 && end == 0) || (begin < end && end <= frames);
@@ -220,7 +217,7 @@ Result<ContentHash> CookLocalKey(const CookContext& context, const ClipFacts& fa
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, SoundNuggetProcessorId, context.nuggets->ProjectGeneration());
     writer.WriteGuid(TypeIdOf<SoundClip>());
-    writer.WriteDigest(facts.source.bulk.sha256);
+    writer.WriteDigest(facts.source.bulk.hash);
     writer.WriteU64(facts.source.bulk.rawBytes);
     writer.WriteU32(static_cast<uint32>(facts.source.format));
     writer.WriteU32(facts.channels);
@@ -711,20 +708,8 @@ Result<void> SoundClipCookProcessor::Cook(CookContext& context) const noexcept {
             return CookFail(context, AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData);
         }
 
-        AudioCodecId codec =
+        const AudioCodecId codec =
             ResolveSoundCompression(facts.compression, facts.sampleRate, facts.frames);
-        // AU9a2 전 다채널 임시 대체(3.50.5절): Opus 인코더·스트림 링이 2채널까지라 2채널 초과는
-        // ADPCM으로 쿠킹하고 채널 수와 함께 경고한다.
-        const bool wide = facts.channels > audio::MaxStreamChannels;
-        if (wide && codec == AudioCodecId::Opus) {
-            codec = AudioCodecId::Adpcm;
-            if (auto warned =
-                    CookWarn(context, AssetDiagnosticCode::UnsupportedSetting, facts.channels);
-                !warned) {
-                return warned;
-            }
-        }
-
         if (codec == AudioCodecId::None || facts.quality < audio::MinAudioCompressionQuality ||
             facts.quality > audio::MaxAudioCompressionQuality) {
             return CookFail(context, AssetDiagnosticCode::InvalidSetting,
@@ -757,21 +742,6 @@ Result<void> SoundClipCookProcessor::Cook(CookContext& context) const noexcept {
         facts.sidecar = clip.loadingBehavior != SoundLoadingBehavior::ForceInline &&
                         !SoundClip::IsWholeDecodeLoop(clip.looping, cookedLoopBegin, cookedLoopEnd,
                                                       layout.frames, layout.sampleRate);
-        // 2채널 초과는 런타임이 통째로 디코드한다(SoundClip::UsesWholeDecode — AU9a2까지). 스트리밍
-        // 대상(sidecar)이었으면 디코드 뒤 float PCM 크기(MB)와 함께 경고한다(긴 다채널 clip은
-        // 메모리가 크다 — 사용자가 AU9a2 전에 줄이거나 나눌 수 있게).
-        if (wide && facts.sidecar) {
-            facts.sidecar = false;
-            const uint64 decodedMegabytes =
-                (uint64{layout.frames} * facts.channels * sizeof(float) + CookBytesPerMegabyte -
-                 1) /
-                CookBytesPerMegabyte;
-            if (auto warned = CookWarn(context, AssetDiagnosticCode::UnsupportedSetting,
-                                       static_cast<uint32>(decodedMegabytes));
-                !warned) {
-                return warned;
-            }
-        }
     }
 
     CookedFields fields(*objectAllocator);

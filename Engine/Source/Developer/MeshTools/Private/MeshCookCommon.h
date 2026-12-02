@@ -394,7 +394,7 @@ inline Result<void> WriteSourceKey(NuggetKeyWriter& writer, NamePool& names,
     writer.WriteU32(data.polygonCount);
     writer.WriteU32(data.triangleCount);
     writer.WriteU32(data.polygonGroupCount);
-    writer.WriteDigest(data.topology.sha256);
+    writer.WriteDigest(data.topology.hash);
     writer.WriteU64(data.topology.rawBytes);
     writer.WriteList(data.attributes.Size());
     for (const MeshAttributeRecord& record : data.attributes) {
@@ -407,7 +407,7 @@ inline Result<void> WriteSourceKey(NuggetKeyWriter& writer, NamePool& names,
         writer.WriteU32(static_cast<uint32>(record.element));
         writer.WriteU32(static_cast<uint32>(record.type));
         writer.WriteU32(record.channels);
-        writer.WriteDigest(record.data.sha256);
+        writer.WriteDigest(record.data.hash);
         writer.WriteU64(record.data.rawBytes);
     }
 

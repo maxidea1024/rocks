@@ -214,6 +214,11 @@ const RuntimeFieldOps* TypeLease::FieldOps(usize schemaIndex) const& noexcept {
     return position == TypeRegistry::Record::NoOps ? nullptr : &record->ops.fields[position];
 }
 
+bool TypeLease::IsExternalField(usize schemaIndex) const noexcept {
+    const RuntimeFieldOps* ops = FieldOps(schemaIndex);
+    return ops != nullptr && ops->external != nullptr;
+}
+
 uint32 TypeLease::NotifyCount() const noexcept {
     const auto* record = static_cast<TypeRegistry::Record*>(record_);
     if (!record) {
@@ -660,6 +665,53 @@ bool TypeLease::RecordObjectOffset(usize offset) const noexcept {
     return expected == offset;
 }
 
+namespace {
+
+// 레코드 타입 이름(private)은 부르는 TypeLease 멤버(TypeRegistry의 friend)에서 접근 검사된다.
+template <class Record>
+bool IsExternalAt(const Record& record, usize index) noexcept {
+    const uint32 position = record.opsIndex[index];
+    return position != Record::NoOps && record.ops.fields[position].external != nullptr;
+}
+
+// 두 레코드의 객체 안 필드가 FieldId로 짝지어 같은지다(객체 밖 필드는 revision 사이에 달라도 된다 —
+// Docs/Design/ExternalFieldStorage.ko.md XF-D9). 색인이 아니라 ID로 짝짓는 것은 객체 밖 필드가
+// 사이에 끼면 색인이 revision마다 밀리기 때문이다.
+template <class Record>
+bool SameInObjectFields(const Record& left, const Record& right) noexcept {
+    usize leftCount = 0;
+    for (usize index = 0; index < left.schema.fields.Size(); ++index) {
+        if (IsExternalAt(left, index)) {
+            continue;
+        }
+
+        ++leftCount;
+        const FieldSchema& field = left.schema.fields[index];
+        bool matched = false;
+        for (usize other = 0; other < right.schema.fields.Size(); ++other) {
+            if (right.schema.fields[other].id == field.id) {
+                matched =
+                    !IsExternalAt(right, other) &&
+                    detail::ContainsInheritedFields({&field, 1}, {&right.schema.fields[other], 1});
+                break;
+            }
+        }
+
+        if (!matched) {
+            return false;
+        }
+    }
+
+    usize rightCount = 0;
+    for (usize index = 0; index < right.schema.fields.Size(); ++index) {
+        rightCount += IsExternalAt(right, index) ? 0 : 1;
+    }
+
+    return leftCount == rightCount;
+}
+
+} // namespace
+
 bool TypeLease::HasSameObjectLayout(const TypeLease& other) const noexcept {
     if (!record_ || !other.record_) {
         platform::Fatal("TypeLease::HasSameObjectLayout called on empty lease");
@@ -674,9 +726,7 @@ bool TypeLease::HasSameObjectLayout(const TypeLease& other) const noexcept {
            left.ops.size == right.ops.size && left.ops.alignment == right.ops.alignment &&
            left.ops.nativeType == right.ops.nativeType &&
            (left.schema.flags & LayoutFlags) == (right.schema.flags & LayoutFlags) &&
-           left.schema.withinType == right.schema.withinType &&
-           left.schema.fields.Size() == right.schema.fields.Size() &&
-           detail::ContainsInheritedFields(left.schema.fields, right.schema.fields) &&
+           left.schema.withinType == right.schema.withinType && SameInObjectFields(left, right) &&
            left.schema.subobjects.Size() == right.schema.subobjects.Size() &&
            detail::InheritsSubobjects(left.schema, right.schema) &&
            left.schema.interfaces.Size() == right.schema.interfaces.Size() &&

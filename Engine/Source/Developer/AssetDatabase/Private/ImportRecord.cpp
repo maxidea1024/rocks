@@ -262,7 +262,7 @@ Result<Array<uint8>> ImportBuildSource(Allocator& allocator,
     }
 
     if (step) {
-        step = item.AddField(ImportSourceSha256Field, WireType::Bytes, source.sha256.bytes);
+        step = item.AddField(ImportSourceHashField, WireType::Bytes, source.hash.bytes);
     }
 
     if (step) {
@@ -472,7 +472,7 @@ Result<void> ImportReadSources(Allocator& allocator, const RecordReader& record,
         auto role = item.Value().Find(ImportSourceRoleField);
         auto root = item.Value().Find(ImportSourceRootField);
         auto path = item.Value().Find(ImportSourcePathField);
-        auto sha = item.Value().Find(ImportSourceSha256Field);
+        auto sha = item.Value().Find(ImportSourceHashField);
         auto size = item.Value().Find(ImportSourceBytesField);
         if (!role || !root || !path || !sha || !size ||
             item.Value().FieldCount() != ImportSourceFields ||
@@ -501,7 +501,7 @@ Result<void> ImportReadSources(Allocator& allocator, const RecordReader& record,
         }
 
         for (usize at = 0; at < ContentHash::Bytes; ++at) {
-            source.sha256.bytes[at] = sha.Value().payload[at];
+            source.hash.bytes[at] = sha.Value().payload[at];
         }
 
         source.bytes = LoadLittleEndian<uint64>(size.Value().payload.Data());

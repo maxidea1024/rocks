@@ -636,7 +636,7 @@ TEST(TextureCook_Streaming) {
         for (uint32 index = 0; index < 2; ++index) {
             const Span<const uint8> bytes = scene.LoadedBulk(loaded, data->mips[index].bulk);
             CHECK(bytes.Size() == data->mips[index].byteSize &&
-                  ContentHasher::Hash(bytes) == data->mips[index].bulk.sha256);
+                  ContentHasher::Hash(bytes) == data->mips[index].bulk.hash);
         }
 
         uint64 offset = 0;

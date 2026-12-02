@@ -530,7 +530,7 @@ struct LoadRig {
 
         StringBuilder<128> path(allocator);
         String copy(allocator);
-        return LoaderPackagePath(path, root, id, added.Value()->packageSha256) &&
+        return LoaderPackagePath(path, root, id, added.Value()->packageHash) &&
                copy.TryAssign(path.View()).IsOk() && paths.TryPushBack(Move(copy)).IsOk() &&
                files.TryPushBack(Move(file)).IsOk();
     }

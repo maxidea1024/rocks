@@ -143,7 +143,7 @@ struct FilePackageBulkStore::Slot {
     uint32 fileId = 0;
     uint64 fileOffset = 0;
     uint64 rawBytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
     bool loaded = false;
     Array<uint8> raw;
 };
@@ -195,7 +195,7 @@ Result<void> FilePackageBulkStore::Attach(StringView path, const PackageFingerpr
         slot.Value()->fileId = entry.bulkId;
         slot.Value()->fileOffset = bulkSectionOffset + entry.offset;
         slot.Value()->rawBytes = entry.rawBytes;
-        slot.Value()->sha256 = entry.sha256;
+        slot.Value()->hash = entry.hash;
         (void)table_.Insert(entry.bulkId, slots_.Size());
         (void)slots_.TryPushBack(Move(slot.Value()));
     }
@@ -218,7 +218,7 @@ FilePackageBulkStore::FindSlot(const BulkDataRef& ref) noexcept {
     }
 
     Slot& slot = *slots_[*index];
-    if (slot.rawBytes != ref.rawBytes || !(slot.sha256 == ref.sha256)) {
+    if (slot.rawBytes != ref.rawBytes || !(slot.hash == ref.hash)) {
         return Result<Slot*>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -319,7 +319,7 @@ Result<PackageStoredBulk> FilePackageBulkStore::ReadStoredBulk(const BulkDataRef
     out.codec = found.entry.codec;
     out.crc32 = found.entry.crc32;
     out.rawBytes = found.rawBytes;
-    out.sha256 = found.sha256;
+    out.hash = found.hash;
     out.stored = stored_.View();
     return Result<Out>::Success(out);
 }
@@ -342,13 +342,13 @@ Result<BulkDataRef> FilePackageBulkStore::AddUnsaved(Array<uint8>&& raw) noexcep
     BulkDataRef ref;
     ref.bulkId = UnsavedBulkIdBit | nextUnsaved_;
     ref.rawBytes = bytes.Size();
-    ref.sha256 = ContentHasher::Hash(bytes.View());
+    ref.hash = ContentHasher::Hash(bytes.View());
     if (auto inserted = table_.Insert(ref.bulkId, slots_.Size()); !inserted) {
         return Result<BulkDataRef>::Failure(inserted.Error());
     }
 
     slot.Value()->rawBytes = ref.rawBytes;
-    slot.Value()->sha256 = ref.sha256;
+    slot.Value()->hash = ref.hash;
     slot.Value()->loaded = true;
     slot.Value()->raw = Move(bytes);
     (void)slots_.TryPushBack(Move(slot.Value()));
@@ -417,7 +417,7 @@ Result<void> FilePackageBulkStore::PrepareRebind(BulkRebindPlan& plan, StringVie
         const PackageBulkEntry& entry = entries[row.newId - 1];
         const Slot& slot = *slots_[*index];
         if (entry.bulkId != row.newId || entry.rawBytes != slot.rawBytes ||
-            !(entry.sha256 == slot.sha256)) {
+            !(entry.hash == slot.hash)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

@@ -631,7 +631,7 @@ TEST(AssetPackage_BulkValueRules) {
         Pointer<TestAsset>(registry, lone.asset)->pixels = malformed;
         CHECK(Write(allocator, registry, lone.package.Handle(), CookedOptions()).IsEmpty());
         malformed.rawBytes = 0;
-        malformed.sha256.bytes[31] = 1;
+        malformed.hash.bytes[31] = 1;
         Pointer<TestAsset>(registry, lone.asset)->pixels = malformed;
         CHECK(Write(allocator, registry, lone.package.Handle(), CookedOptions()).IsEmpty());
     }
@@ -676,7 +676,7 @@ TEST(AssetPackage_BulkValueRules) {
         extra.rawBytes = 3;
         const uint8 bytes[3] = {7, 8, 9};
         extra.crc32 = Crc32(Span<const uint8>(bytes, 3));
-        extra.sha256 = ContentHasher::Hash(Span<const uint8>(bytes, 3));
+        extra.hash = ContentHasher::Hash(Span<const uint8>(bytes, 3));
         (void)section->bytes.TryResize(static_cast<usize>(extra.offset));
         (void)section->bytes.TryAppend(Span<const uint8>(bytes, 3));
         (void)rows.TryPushBack(extra);

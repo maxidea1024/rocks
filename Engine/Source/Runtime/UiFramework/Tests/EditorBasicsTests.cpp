@@ -1,0 +1,596 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <UiCore/LinkService.h>
+#include <UiCore/ManualClock.h>
+#include <UiCore/Styles/ActionButtonStyle.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/ActionButton.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/ErrorHint.h>
+#include <UiFramework/Controls/Hyperlink.h>
+#include <UiFramework/Controls/InlineErrorText.h>
+#include <UiFramework/Controls/NoticeBox.h>
+#include <UiFramework/Controls/SegmentedControl.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/RolloutBox.h>
+#include <UiFramework/Layout/SectionHeader.h>
+#include <UiFramework/Layout/Separator.h>
+#include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Text/TextLabel.h>
+
+#include "RichTextTestSupport.h"
+
+// 에디터 기본 부품 시험이다(Docs/Design/UiToolkit 31장 UW4c). c0 기반: RolloutBox 배율 애니메이션
+// (주입 시계·루트 끝값·비유한 무시), 접근성 상태(체크·펼침), 버튼 글자·단순 글자 버튼 스타일 값.
+// c1 표시 부품: 구분선 크기·두께 검사, 머리글 선 배치(정렬 셋), 링크(누름 콜백·LinkService·밑줄
+// 상태·Hand 커서·역할), 오류 글자(접힘·펼침 애니메이션·EditableTextBox 주입), 오류 아이콘(Hidden
+// 자리 유지·툴팁), 알림 상자(크기·종류·오른쪽 내용). c2 동작 버튼: 종류별 스타일
+// 값(ModifyContentPadding· 아이콘·색), 누름 버튼과 콤보(메뉴 열림), 둘 다 없음 거부, Simple 아이콘
+// 전용 스타일, 비활성. c3 세그먼트: 하나 고름(누름·다시 누름 유지·←→·알림), 여럿 고름(Shift
+// 더하기·그냥 누름 하나·정확한 알림·마지막 거부·allowEmpty), 검사, 역할.
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr Vec2 EditorBasicsViewport{100, 100};
+constexpr float RolloutBodyHeight = 40;
+constexpr double RolloutSeconds = 0.1;
+constexpr double RolloutHalfStep = 0.05;
+// CubicOut 절반 = 1 − 0.5³이다.
+constexpr float CubicOutHalf = 0.875f;
+constexpr float HeaderWidth = 200;
+constexpr float TestFontSize = 8;
+
+// 연 URL을 기록하는 가짜 링크 서비스다.
+class EditorBasicsLinks final : public LinkService {
+public:
+    explicit EditorBasicsLinks(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    Result<void> OpenLink(StringView url) noexcept override {
+        ++calls;
+        return last.TryAssign(url);
+    }
+
+    String last;
+    uint32 calls = 0;
+};
+
+// 루트 Overlay에 요소 하나를 두고 주입 시계로 프레임을 돌리는 시험대다.
+struct BasicsBench {
+    SystemAllocator allocator;
+    ManualClock clock;
+    Application app{allocator};
+    SharedPtr<Overlay> host;
+    SharedPtr<RichTestShaper> shaper;
+
+    bool Make(const SharedPtr<Element>& child) noexcept {
+        app.SetClock(clock.Function());
+        auto made = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        if (!made || !made.Value()->TryAddChild(child)) {
+            return false;
+        }
+
+        host = made.Value();
+        app.SetRoot(host);
+        return Frame();
+    }
+
+    bool Frame(double seconds = 0) noexcept {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(EditorBasicsViewport, {}), 1));
+    }
+
+    bool Pointer(PointerEventType type, Vec2 at) noexcept {
+        return static_cast<bool>(app.RoutePointer({type, at}));
+    }
+
+    static Vec2 Center(const Element& element) noexcept {
+        return element.GetGeometry().render.Apply(element.GetGeometry().size * 0.5f);
+    }
+};
+
+SharedPtr<RichTestShaper> MakeShaper(Allocator& allocator) noexcept {
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    return shaper ? shaper.Value() : SharedPtr<RichTestShaper>{};
+}
+
+} // namespace
+
+// 배율 애니메이션은 Application 프레임 타이머·주입 시계로 진행하고 끝나면 타이머를 놓는다. 트리
+// 밖이면 끝값으로 바로 간다.
+TEST(UiFramework_RolloutBoxAnimatesWithInjectedClock) {
+    SystemAllocator allocator;
+    ManualClock clock;
+    Application app(allocator);
+    app.SetClock(clock.Function());
+    auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto rollout = SharedPtr<RolloutBox>::TryMake(allocator, allocator);
+    auto body = SharedPtr<SizeBox>::TryMake(allocator, allocator);
+    REQUIRE(host && rollout && body);
+    REQUIRE(body.Value()->SetHeightOverride(RolloutBodyHeight));
+    REQUIRE(body.Value()->SetWidthOverride(RolloutBodyHeight));
+    REQUIRE(rollout.Value()->TryAddChild(body.Value()));
+    CHECK(rollout.Value()->TryAddChild(body.Value()).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(host.Value()->TryAddChild(rollout.Value()));
+    app.SetRoot(host.Value());
+    const Geometry viewport = Geometry::Root(EditorBasicsViewport, {});
+    rollout.Value()->SetScale(0);
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(rollout.Value()->ComputeDesiredSize(1).y == 0);
+    rollout.Value()->AnimateTo(1, RolloutSeconds, RolloutEasing::CubicOut);
+    REQUIRE(rollout.Value()->IsAnimating());
+    // 타이머는 배치(PrepareLayout)에서 프레임마다 한 번 진행한다.
+    const auto frame = [&]() noexcept {
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    REQUIRE(frame());
+    clock.Advance(RolloutHalfStep);
+    REQUIRE(frame());
+    CHECK(math::Abs(rollout.Value()->Scale() - CubicOutHalf) < 1e-4f);
+    clock.Advance(RolloutHalfStep);
+    REQUIRE(frame());
+    CHECK(rollout.Value()->Scale() == 1 && !rollout.Value()->IsAnimating());
+    REQUIRE(frame());
+    CHECK(rollout.Value()->ComputeDesiredSize(1).y == RolloutBodyHeight);
+
+    auto lone = SharedPtr<RolloutBox>::TryMake(allocator, allocator);
+    REQUIRE(lone);
+    lone.Value()->SetScale(0);
+    lone.Value()->AnimateTo(1, RolloutSeconds, RolloutEasing::CubicIn);
+    CHECK(lone.Value()->Scale() == 1 && !lone.Value()->IsAnimating());
+    lone.Value()->SetScale(platform::PlatformMath::QuietNaN<float>());
+    CHECK(lone.Value()->Scale() == 1);
+    lone.Value()->SetScale(2);
+    CHECK(lone.Value()->Scale() == 1);
+}
+
+// 접근성 상태: 체크 상자는 체크 상태, 콤보는 펼침 상태와 ComboBox 역할이다.
+TEST(UiFramework_AccessibleStateReportsCheckAndExpansion) {
+    SystemAllocator allocator;
+    auto check = SharedPtr<CheckBox>::TryMake(allocator, allocator);
+    auto combo = SharedPtr<ComboBox>::TryMake(allocator, allocator);
+    REQUIRE(check && combo);
+    REQUIRE(check.Value()->SetState(CheckState::Checked));
+    CHECK(*check.Value()->GetAccessibleState().checked == AccessibleCheck::Checked);
+    REQUIRE(check.Value()->SetState(CheckState::Indeterminate));
+    CHECK(*check.Value()->GetAccessibleState().checked == AccessibleCheck::Mixed);
+    CHECK(!check.Value()->GetAccessibleState().expanded.HasValue());
+    CHECK(combo.Value()->GetAccessibleRole() == AccessibleRole::ComboBox);
+    REQUIRE(combo.Value()->GetAccessibleState().expanded.HasValue());
+    CHECK(!*combo.Value()->GetAccessibleState().expanded);
+}
+
+// 버튼 스타일 값(UE StarshipCoreStyle.cpp 1457–1458·1489–1491·1511행).
+TEST(UiFramework_ActionButtonBaseStyles) {
+    CHECK(SimpleLabelButtonStyle().normalPadding == Vec4(4, 1, 4, 1));
+    CHECK(SimpleLabelButtonStyle().pressedPadding == Vec4(4, 2, 4, 0));
+    CHECK(SimpleLabelButtonStyle().hovered == SimpleButtonStyle().hovered);
+    CHECK(PrimaryIconButtonStyle().normalPadding == Vec4(4, 1.5f, 4, 1.5f));
+    CHECK(PrimaryIconButtonStyle().normal == PrimaryButtonStyle().normal);
+    CHECK(PrimaryButtonTextStyle().font.typeface == Typeface::Bold);
+    CHECK(ButtonTextStyle() == NormalTextStyle());
+}
+
+// 구분선: 원하는 크기는 (16, 두께)/(두께, 16)이고 음수·비유한 두께는 거부한다.
+TEST(UiFramework_SeparatorSizesAndValidates) {
+    SystemAllocator allocator;
+    auto line = SharedPtr<Separator>::TryMake(allocator, allocator);
+    auto column = SharedPtr<Separator>::TryMake(allocator, allocator, Orientation::Vertical);
+    REQUIRE(line && column);
+    CHECK(line.Value()->ComputeDesiredSize(1) == Vec2(SeparatorDefaultLength, 3));
+    CHECK(column.Value()->ComputeDesiredSize(1) == Vec2(3, SeparatorDefaultLength));
+    CHECK(line.Value()->SetThickness(-1).Error() == ErrorCode::InvalidArgument);
+    CHECK(line.Value()->SetThickness(platform::PlatformMath::QuietNaN<float>()).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(line.Value()->SetThickness(1));
+    CHECK(line.Value()->ComputeDesiredSize(1).y == 1);
+    CHECK(line.Value()->GetVisibility() == Visibility::HitTestInvisible);
+}
+
+// 머리글: Left는 왼쪽 선 0·오른쪽 선이 남은 폭, Right는 반대, Center는 반씩이다(내용 좌우 여백 5).
+TEST(UiFramework_SectionHeaderPlacesLines) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    REQUIRE(shaper);
+    auto header = SharedPtr<SectionHeader>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(header && label);
+    auto text = Text::Invariant(allocator, "Title");
+    REQUIRE(text && shaper->Shape(*label.Value(), text.Value(), TestFontSize));
+    CHECK(header.Value()->Initialize({}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(header.Value()->Initialize(label.Value()));
+    CHECK(header.Value()->Initialize(label.Value()).Error() == ErrorCode::AlreadyExists);
+    const Vec2 size = header.Value()->ComputeDesiredSize(1);
+    const float content = label.Value()->SlotDesiredSize().x;
+    CHECK(size.x == content + SectionHeaderContentPadding * 2);
+    const auto arrange = [&](SectionHeaderAlignment alignment) noexcept {
+        header.Value()->SetAlignment(alignment);
+        return static_cast<bool>(
+            header.Value()->Arrange(Geometry::Root({HeaderWidth, size.y}, {})));
+    };
+    const float free = HeaderWidth - content - SectionHeaderContentPadding * 2;
+    REQUIRE(arrange(SectionHeaderAlignment::Left));
+    CHECK(header.Value()->LeadingLine()->GetGeometry().size.x == 0);
+    CHECK(header.Value()->TrailingLine()->GetGeometry().size.x == free);
+    REQUIRE(arrange(SectionHeaderAlignment::Right));
+    CHECK(header.Value()->LeadingLine()->GetGeometry().size.x == free);
+    CHECK(header.Value()->TrailingLine()->GetGeometry().size.x == 0);
+    REQUIRE(arrange(SectionHeaderAlignment::Center));
+    CHECK(header.Value()->LeadingLine()->GetGeometry().size.x == free * 0.5f);
+    CHECK(header.Value()->LeadingLine()->Color().Resolve(DefaultThemeColors(), {}).a ==
+          SectionHeaderLineAlpha);
+}
+
+// 링크: 누르면 OnNavigate, 콜백이 없으면 LinkService로 url을 연다. 밑줄은 평소 점선·올림 실선·눌림
+// 없음이고 커서는 Hand, 역할은 Link다.
+TEST(UiFramework_HyperlinkNavigatesAndUnderlines) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto link = SharedPtr<Hyperlink>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(link);
+    uint32 navigated = 0;
+    REQUIRE(link.Value()->Initialize(
+        {.text = "Docs",
+         .fontSize = TestFontSize,
+         .onNavigate = Delegate<void()>::CreateLambda([&navigated]() noexcept { ++navigated; })}));
+    REQUIRE(bench.Make(link.Value()));
+    const Vec2 at = BasicsBench::Center(*link.Value());
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::Dotted);
+    REQUIRE(bench.Pointer(PointerEventType::Move, at));
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::Solid);
+    CHECK(bench.app.QueryMouseCursor(at) == input::MouseCursor::Hand);
+    REQUIRE(bench.Pointer(PointerEventType::Down, at));
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::None);
+    REQUIRE(bench.Pointer(PointerEventType::Up, at));
+    CHECK(navigated == 1);
+    CHECK(link.Value()->GetAccessibleRole() == AccessibleRole::Link);
+    CHECK(link.Value()->DefaultAccessibleText() == "Docs");
+
+    auto links = SharedPtr<EditorBasicsLinks>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(links && bench.app.SetLinkService(links.Value()));
+    link.Value()->SetOnNavigate({});
+    REQUIRE(link.Value()->SetUrl("https://example.com/docs"));
+    REQUIRE(bench.Pointer(PointerEventType::Down, at));
+    REQUIRE(bench.Pointer(PointerEventType::Up, at));
+    CHECK(links.Value()->calls == 1 && links.Value()->last.View() == "https://example.com/docs");
+}
+
+// 오류 글자: 처음엔 접힘, 오류가 생기면 보이고 0.15초 펼친다(주입 시계), 지우면 접힌다.
+// EditableTextBox에 주입하면 상자 오류가 이것으로 온다.
+TEST(UiFramework_InlineErrorTextCollapsesAndRollsOut) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto error =
+        SharedPtr<InlineErrorText>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(error);
+    CHECK(error.Value()->SetErrorText("x").Error() == ErrorCode::NotReady);
+    REQUIRE(error.Value()->Initialize(TestFontSize));
+    REQUIRE(bench.Make(error.Value()));
+    CHECK(error.Value()->GetVisibility() == Visibility::Collapsed && !error.Value()->HasError());
+    REQUIRE(error.Value()->SetErrorText("Name is required"));
+    CHECK(error.Value()->GetVisibility() == Visibility::Visible);
+    REQUIRE(error.Value()->Rollout()->IsAnimating());
+    CHECK(error.Value()->Rollout()->Scale() == 0);
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame(ErrorRolloutSeconds * 0.5));
+    CHECK(math::Abs(error.Value()->Rollout()->Scale() - 0.5f) < 1e-4f);
+    REQUIRE(bench.Frame(ErrorRolloutSeconds * 0.5));
+    CHECK(error.Value()->Rollout()->Scale() == 1);
+    // 글자만 바뀌면 다시 펼치지 않는다.
+    REQUIRE(error.Value()->SetErrorText("Still required"));
+    CHECK(!error.Value()->Rollout()->IsAnimating() && error.Value()->Error() == "Still required");
+    REQUIRE(error.Value()->SetError({}));
+    CHECK(error.Value()->GetVisibility() == Visibility::Collapsed);
+
+    auto box = SharedPtr<EditableTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                   Platform{}, false);
+    REQUIRE(box && box.Value()->Initialize("", TestFontSize));
+    REQUIRE(box.Value()->SetErrorReporter(error.Value()));
+    auto message = Text::Invariant(bench.allocator, "Too long");
+    REQUIRE(message && box.Value()->SetError(message.Value()));
+    CHECK(error.Value()->Error() == "Too long" && box.Value()->ErrorMarker() == nullptr);
+}
+
+// 오류 아이콘: 빈 오류면 Hidden(자리 유지), 오류가 있으면 보이고 툴팁이 오류 글자다.
+TEST(UiFramework_ErrorHintKeepsSpaceAndShowsToolTip) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto hint = SharedPtr<ErrorHint>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(hint && hint.Value()->Initialize());
+    REQUIRE(bench.Make(hint.Value()));
+    CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
+    const Vec2 empty = hint.Value()->ComputeDesiredSize(1);
+    CHECK(empty.x == icons::Icon16.x + ErrorHintPadding.x + ErrorHintPadding.z);
+    CHECK(!hint.Value()->MakeToolTip());
+    REQUIRE(hint.Value()->SetErrorText("Invalid"));
+    CHECK(hint.Value()->GetVisibility() == Visibility::Visible && hint.Value()->HasError());
+    CHECK(static_cast<bool>(hint.Value()->MakeToolTip()));
+    REQUIRE(hint.Value()->SetErrorText({}));
+    CHECK(hint.Value()->GetVisibility() == Visibility::Hidden);
+}
+
+// 알림 상자: 크기는 여백 16·아이콘 24·간격 16·글자·내용이고, 내용은 오른쪽 끝, 종류는 바꿀 수 있다.
+TEST(UiFramework_NoticeBoxLaysOutIconTextAndContent) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto notice = SharedPtr<NoticeBox>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto content = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(bench.shaper && notice && content);
+    REQUIRE(content.Value()->SetWidthOverride(30));
+    REQUIRE(content.Value()->SetHeightOverride(20));
+    REQUIRE(notice.Value()->Initialize({.kind = NoticeKind::Error,
+                                        .message = "Failed",
+                                        .content = content.Value(),
+                                        .autoWrap = false,
+                                        .fontSize = TestFontSize}));
+    REQUIRE(bench.Make(notice.Value()));
+    const Geometry& box = notice.Value()->GetGeometry();
+    const Geometry& placed = content.Value()->GetGeometry();
+    CHECK(box.size.y >= NoticeBoxPadding * 2 + icons::Icon24.y);
+    CHECK(placed.render.tx - box.render.tx == box.size.x - NoticeBoxPadding - 30);
+    CHECK(notice.Value()->Kind() == NoticeKind::Error && notice.Value()->Message() == "Failed");
+    REQUIRE(notice.Value()->SetKind(NoticeKind::Info));
+    CHECK(notice.Value()->Kind() == NoticeKind::Info);
+}
+
+// 종류별 기본 스타일(UE ToolWidgetsStyle.cpp 45–147행): 내용 여백은 (2, 3)의 위·아래를 버튼 스타일
+// NormalPadding 위 값으로 바꾼 것, Positive는 Plus·AccentGreen, Negative는 Warning·Error 색,
+// Simple은 왼쪽 정렬, Primary는 아이콘 버튼 여백이 다르다.
+TEST(UiFramework_ActionButtonStylesFollowUe) {
+    const ActionButtonStyle& normal = DefaultActionButtonStyle(ActionButtonKind::Default);
+    CHECK(normal.contentPadding == Vec4(2, ButtonPadding.y, 2, ButtonPadding.y));
+    CHECK(!normal.icon.HasValue() && normal.horizontalAlignment == StackAlignment::Center);
+    const ActionButtonStyle& positive = DefaultActionButtonStyle(ActionButtonKind::Positive);
+    REQUIRE(positive.icon.HasValue() && positive.iconTint.HasValue());
+    CHECK(*positive.icon == icons::Plus && *positive.iconTint == ThemeSlot::AccentGreen);
+    CHECK(*DefaultActionButtonStyle(ActionButtonKind::NegativeError).iconTint == ThemeSlot::Error);
+    CHECK(*DefaultActionButtonStyle(ActionButtonKind::NegativeWarning).icon == icons::Warning);
+    const ActionButtonStyle& simple = DefaultActionButtonStyle(ActionButtonKind::Simple);
+    CHECK(simple.horizontalAlignment == StackAlignment::Start && !simple.iconTint.HasValue());
+    CHECK(simple.contentPadding == Vec4(2, 1, 2, 1));
+    const ActionButtonStyle& primary = DefaultActionButtonStyle(ActionButtonKind::Primary);
+    CHECK(primary.iconButton == PrimaryIconButtonStyle() && primary.button == PrimaryButtonStyle());
+    CHECK(primary.text == PrimaryButtonTextStyle());
+}
+
+// 누름 콜백이 있으면 누름 버튼, 없으면 메뉴를 여는 콤보다. 둘 다 없으면 거부한다. 비활성이면 누르지
+// 않는다. Simple 아이콘 전용은 SimpleButtonStyle이다.
+TEST(UiFramework_ActionButtonClicksOrOpensMenu) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto none = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(none);
+    CHECK(none.Value()->Initialize({.text = "Nothing"}).Error() == ErrorCode::InvalidArgument);
+
+    auto add = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto menu = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(add && menu && menu.Value()->SetWidthOverride(40) &&
+            menu.Value()->SetHeightOverride(20));
+    REQUIRE(add.Value()->Initialize(
+        {.kind = ActionButtonKind::Positive,
+         .text = "Add",
+         .makeMenu = MenuAnchor::MenuFactory::CreateLambda([menu = menu.Value()]() noexcept {
+             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>(menu));
+         }),
+         .fontSize = TestFontSize}));
+    CHECK(add.Value()->IsCombo() && add.Value()->Icon() != nullptr);
+    CHECK(add.Value()->GetText() == "Add");
+    REQUIRE(bench.Make(add.Value()));
+    const Vec2 at = BasicsBench::Center(*add.Value());
+    REQUIRE(bench.Pointer(PointerEventType::Down, at));
+    REQUIRE(bench.Pointer(PointerEventType::Up, at));
+    CHECK(add.Value()->IsOpen());
+    add.Value()->Close();
+
+    uint32 clicks = 0;
+    auto save = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(save);
+    REQUIRE(save.Value()->Initialize(
+        {.kind = ActionButtonKind::Primary,
+         .text = "Save",
+         .onClicked = Delegate<void()>::CreateLambda([&clicks]() noexcept { ++clicks; }),
+         .fontSize = TestFontSize}));
+    CHECK(!save.Value()->IsCombo() && save.Value()->Icon() == nullptr);
+    CHECK(save.Value()->GetStyle() == PrimaryButtonStyle());
+    REQUIRE(bench.host->TryAddChild(save.Value()));
+    REQUIRE(bench.Frame());
+    const Vec2 saveAt = BasicsBench::Center(*save.Value());
+    REQUIRE(bench.Pointer(PointerEventType::Down, saveAt));
+    REQUIRE(bench.Pointer(PointerEventType::Up, saveAt));
+    CHECK(clicks == 1 && !save.Value()->IsOpen());
+    save.Value()->SetEnabled(false);
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Pointer(PointerEventType::Down, saveAt));
+    REQUIRE(bench.Pointer(PointerEventType::Up, saveAt));
+    CHECK(clicks == 1);
+
+    auto icon = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(icon);
+    REQUIRE(
+        icon.Value()->Initialize({.kind = ActionButtonKind::Simple,
+                                  .icon = icons::Search,
+                                  .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    CHECK(icon.Value()->GetStyle() == SimpleButtonStyle());
+    CHECK(icon.Value()->Label()->GetVisibility() == Visibility::Collapsed);
+}
+
+namespace {
+
+constexpr uint64 SegmentA = 10;
+constexpr uint64 SegmentB = 20;
+constexpr uint64 SegmentC = 30;
+
+// 세그먼트 알림을 기록한다(값 바뀜·집합 바뀜 수·체크 알림 목록).
+struct SegmentLog {
+    explicit SegmentLog(Allocator& allocator) noexcept : checks(allocator) {
+    }
+
+    Optional<uint64> changed{};
+    uint32 sets = 0;
+    Array<Vec2> checks;
+};
+
+void Watch(SegmentedControl& control, SegmentLog& log) noexcept {
+    control.SetOnValueChanged(SegmentedControl::ValueHandler::CreateLambda(
+        [&log](uint64 value) noexcept { log.changed = value; }));
+    control.SetOnValuesChanged(SegmentedControl::ValuesHandler::CreateLambda(
+        [&log](Span<const uint64>) noexcept { ++log.sets; }));
+    control.SetOnValueChecked(SegmentedControl::CheckedHandler::CreateLambda(
+        [&log](uint64 value, CheckState state) noexcept {
+            (void)log.checks.TryPushBack(
+                {static_cast<float>(value), state == CheckState::Checked ? 1.0f : 0.0f});
+        }));
+}
+
+bool ClickSegment(BasicsBench& bench, SegmentedControl& control, usize index) noexcept {
+    const Vec2 at = BasicsBench::Center(*control.Segment(index));
+    return bench.Pointer(PointerEventType::Down, at) && bench.Pointer(PointerEventType::Up, at);
+}
+
+} // namespace
+
+// 하나 고름: 처음은 첫 칸, 누르면 그 칸 하나(빠진 값 Unchecked·들어온 값 Checked·값 바뀜), 고른
+// 칸을 다시 눌러도 그대로(알림 없음), ←·→는 고름을 옮긴다. 역할은 RadioGroup·RadioButton이다.
+TEST(UiFramework_SegmentedControlSingleSelection) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto control =
+        SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(bench.shaper && control);
+    const SegmentOption options[] = {{.value = SegmentA, .text = "A"},
+                                     {.value = SegmentB, .text = "B", .toolTip = "Bee"},
+                                     {.value = SegmentC, .text = "C"}};
+    REQUIRE(control.Value()->Initialize({.options = options, .fontSize = TestFontSize}));
+    CHECK(*control.Value()->Value() == SegmentA);
+    CHECK(control.Value()->GetAccessibleRole() == AccessibleRole::RadioGroup);
+    CHECK(control.Value()->Segment(0)->GetAccessibleRole() == AccessibleRole::RadioButton);
+    CHECK(control.Value()->Segment(1)->HasToolTip() && !control.Value()->Segment(0)->HasToolTip());
+    SegmentLog log(bench.allocator);
+    Watch(*control.Value(), log);
+    REQUIRE(bench.Make(control.Value()));
+    REQUIRE(ClickSegment(bench, *control.Value(), 1));
+    CHECK(*control.Value()->Value() == SegmentB && control.Value()->Values().Size() == 1);
+    REQUIRE(log.changed.HasValue() && log.checks.Size() == 2);
+    CHECK(*log.changed == SegmentB && log.sets == 1);
+    CHECK(log.checks[0] == Vec2(SegmentA, 0) && log.checks[1] == Vec2(SegmentB, 1));
+    CHECK(control.Value()->Segment(1)->GetState() == CheckState::Checked);
+    CHECK(control.Value()->Segment(0)->GetState() == CheckState::Unchecked);
+    REQUIRE(ClickSegment(bench, *control.Value(), 1));
+    CHECK(*control.Value()->Value() == SegmentB && log.sets == 1);
+    CHECK(control.Value()->Segment(1)->GetState() == CheckState::Checked);
+    REQUIRE(bench.app.SetFocus(0, *control.Value()));
+    // 초점은 첫 칸에서 시작한다 — → 두 번이면 C다.
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    CHECK(*control.Value()->Value() == SegmentC && *log.changed == SegmentC);
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Left)});
+    CHECK(*control.Value()->Value() == SegmentB);
+}
+
+// 여럿 고름: Shift+누름은 더하기·빼기, 그냥 누름은 그 칸 하나(남는 값은 알리지 않는다 — UE보다
+// 정확), 마지막 하나는 수정키로도 빼지 못하고, allowEmpty면 뺄 수 있다. Space는 초점 칸 토글이다.
+TEST(UiFramework_SegmentedControlMultiSelection) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto control =
+        SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(bench.shaper && control);
+    const SegmentOption options[] = {{.value = SegmentA, .text = "A"},
+                                     {.value = SegmentB, .icon = icons::Search},
+                                     {.value = SegmentC, .text = "C", .visible = false}};
+    const uint64 initial[] = {SegmentA};
+    REQUIRE(control.Value()->Initialize(
+        {.options = options, .multiSelect = true, .initial = initial, .fontSize = TestFontSize}));
+    CHECK(control.Value()->GetAccessibleRole() == AccessibleRole::Group);
+    CHECK(control.Value()->Segment(2)->GetVisibility() == Visibility::Collapsed);
+    SegmentLog log(bench.allocator);
+    Watch(*control.Value(), log);
+    REQUIRE(bench.Make(control.Value()));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(ClickSegment(bench, *control.Value(), 1));
+    CHECK(control.Value()->Values().Size() == 2 && control.Value()->HasValue(SegmentB));
+    REQUIRE(log.checks.Size() == 1);
+    CHECK(log.checks[0] == Vec2(SegmentB, 1) && !log.changed.HasValue());
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    log.checks.Clear();
+    // 고른 칸 A를 그냥 누르면 A 하나가 남는다 — B만 Unchecked다.
+    REQUIRE(ClickSegment(bench, *control.Value(), 0));
+    CHECK(control.Value()->Values().Size() == 1 && *control.Value()->Value() == SegmentA);
+    REQUIRE(log.checks.Size() == 1);
+    CHECK(log.checks[0] == Vec2(SegmentB, 0));
+    // 마지막 하나는 Shift로도 빼지 못한다.
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(ClickSegment(bench, *control.Value(), 0));
+    CHECK(control.Value()->HasValue(SegmentA));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    // Space는 초점 칸(→ B)을 토글한다.
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    CHECK(control.Value()->FocusedSegment() == 1 && control.Value()->Values().Size() == 1);
+    control.Value()->OnKeyEvent(
+        KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Space), .chord = {.shift = true}});
+    CHECK(control.Value()->HasValue(SegmentB) && control.Value()->HasValue(SegmentA));
+    // 숨긴 칸은 건너뛴다(끝에서 멈춤).
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    CHECK(control.Value()->FocusedSegment() == 1);
+
+    auto empty =
+        SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(empty);
+    REQUIRE(empty.Value()->Initialize({.options = options,
+                                       .multiSelect = true,
+                                       .allowEmpty = true,
+                                       .initial = initial,
+                                       .fontSize = TestFontSize}));
+    REQUIRE(bench.host->TryAddChild(empty.Value()));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(ClickSegment(bench, *empty.Value(), 0));
+    CHECK(empty.Value()->Values().IsEmpty() && !empty.Value()->Value().HasValue());
+}
+
+// 검사: 선택지 없음·값 겹침·없는 처음 값·없는 SetValues 값·하나 고름에 여럿·빈 집합(allowEmpty
+// 아님).
+TEST(UiFramework_SegmentedControlValidates) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    REQUIRE(shaper);
+    const SegmentOption twice[] = {{.value = SegmentA}, {.value = SegmentA}};
+    const SegmentOption options[] = {{.value = SegmentA}, {.value = SegmentB}};
+    const uint64 missing[] = {SegmentC};
+    const uint64 both[] = {SegmentA, SegmentB};
+    auto make = [&]() noexcept {
+        auto made = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, shaper);
+        return made ? made.Value() : SharedPtr<SegmentedControl>{};
+    };
+    auto none = make();
+    auto dup = make();
+    auto bad = make();
+    auto good = make();
+    REQUIRE(none && dup && bad && good);
+    CHECK(none->Initialize({}).Error() == ErrorCode::InvalidArgument);
+    CHECK(dup->Initialize({.options = twice}).Error() == ErrorCode::InvalidArgument);
+    CHECK(bad->Initialize({.options = options, .initial = missing}).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(good->Initialize({.options = options}));
+    CHECK(good->Initialize({.options = options}).Error() == ErrorCode::AlreadyExists);
+    CHECK(good->SetValues(missing).Error() == ErrorCode::InvalidArgument);
+    CHECK(good->SetValues(both).Error() == ErrorCode::InvalidArgument);
+    CHECK(good->SetValues({}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(good->SetValues(Span<const uint64>(both + 1, 1)));
+    CHECK(*good->Value() == SegmentB);
+}
+
+} // namespace rocks::ui

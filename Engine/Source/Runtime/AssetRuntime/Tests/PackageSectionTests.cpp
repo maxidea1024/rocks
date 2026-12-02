@@ -718,11 +718,11 @@ TEST(AssetPackage_BulkIndexFields) {
         rows[0].storedBytes = 5;
         rows[0].rawBytes = 5;
         rows[0].crc32 = Crc32(Span<const uint8>(five, 5));
-        rows[0].sha256 = ContentHasher::Hash(Span<const uint8>(five, 5));
+        rows[0].hash = ContentHasher::Hash(Span<const uint8>(five, 5));
         rows[1].bulkId = 2;
         rows[1].offset = AlignUp(5, PackageEditorBulkAlignment);
         rows[1].crc32 = Crc32(Span<const uint8>());
-        rows[1].sha256 = ContentHasher::Hash(Span<const uint8>());
+        rows[1].hash = ContentHasher::Hash(Span<const uint8>());
         Array<uint8> index = BulkIndexBytes(allocator, rows, 2);
         EditablePackage edit(allocator);
         REQUIRE(edit.Parse(base.editor.View()));
@@ -818,9 +818,9 @@ TEST(AssetPackage_DecodeBulk) {
     contents.bulkEntries[0].rawBytes -= 2;
     CHECK(expectCorrupt(contents));
     contents.bulkEntries[0].rawBytes += 1;
-    contents.bulkEntries[1].sha256.bytes[0] ^= 1;
+    contents.bulkEntries[1].hash.bytes[0] ^= 1;
     CHECK(expectCorrupt(contents));
-    contents.bulkEntries[1].sha256.bytes[0] ^= 1;
+    contents.bulkEntries[1].hash.bytes[0] ^= 1;
     // 같은 raw의 LZ4 블록 컨테이너(형식은 맞고 codec이 Zstd가 아니다): 해제 전에 거부한다.
     {
         auto lz4 = CompressionSettings::TryDefault(CompressionFormat::Lz4);

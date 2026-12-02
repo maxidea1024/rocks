@@ -782,7 +782,7 @@ private:
         input.stage = job.stage;
         input.entry = job.entryPoint;
         input.requiredFeatures = job.requiredFeatures;
-        input.preprocessedSha256 = ContentHasher::Hash(
+        input.preprocessedHash = ContentHasher::Hash(
             Span<const uint8>(reinterpret_cast<const uint8*>(result.preprocessed.text.Data()),
                               result.preprocessed.text.ByteCount()));
         input.options = &job.options;

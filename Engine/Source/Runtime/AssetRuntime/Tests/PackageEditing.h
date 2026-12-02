@@ -238,7 +238,7 @@ inline Array<uint8> BulkIndexBytes(Allocator& allocator, Span<const PackageBulkE
         (void)out.WriteU64(entry.rawBytes);
         (void)out.WriteU32(codecOverride != 0 ? codecOverride : static_cast<uint32>(entry.codec));
         (void)out.WriteU32(entry.crc32);
-        (void)out.WriteRaw(Span<const uint8>(entry.sha256.bytes, ContentHash::Bytes));
+        (void)out.WriteRaw(Span<const uint8>(entry.hash.bytes, ContentHash::Bytes));
     }
 
     return Copy(allocator, out.View());

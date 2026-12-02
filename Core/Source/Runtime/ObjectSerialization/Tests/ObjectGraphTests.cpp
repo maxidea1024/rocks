@@ -59,15 +59,15 @@ template <auto Member>
 RuntimeFieldOps FieldOps(Guid id) noexcept {
     return {
         id,
-        [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-           FieldValue& value) noexcept {
+        [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+           ObjectHandle object, FieldValue& value) noexcept {
             return detail::ReadGeneratedField<GraphNode>(registry, access, object, Member, value);
         },
         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
            const FieldValue& value) noexcept {
             return detail::WriteGeneratedField<GraphNode>(registry, access, object, Member, value);
         },
-        [](ConstructionContext& transaction, ObjectHandle object,
+        [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle object,
            const FieldValue& value) noexcept {
             return detail::WriteGeneratedStagedField<GraphNode>(transaction, object, Member, value);
         },

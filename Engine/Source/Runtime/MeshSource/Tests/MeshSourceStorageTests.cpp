@@ -572,14 +572,14 @@ TEST(MeshSource_LoadRejectsRefMismatch) {
     data.topology.rawBytes += 1;
     CHECK(expect(MeshElement::Invalid, MeshNoAttribute));
     data.topology = topology;
-    data.topology.sha256.bytes[0] ^= 1;
+    data.topology.hash.bytes[0] ^= 1;
     CHECK(expect(MeshElement::Invalid, MeshNoAttribute));
     data.topology = topology;
     data.topology.bulkId = package->BulkCount() + 1;
     CHECK(expect(MeshElement::Invalid, MeshNoAttribute));
     data.topology = topology;
     const BulkDataRef record = data.attributes[5].data;
-    data.attributes[5].data.sha256.bytes[31] ^= 0x80;
+    data.attributes[5].data.hash.bytes[31] ^= 0x80;
     CHECK(expect(data.attributes[5].element, 5));
     data.attributes[5].data = record;
     MeshSource out(env.allocator);

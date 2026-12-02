@@ -250,6 +250,16 @@ public:
 
     Result<void> StopOutputCapture() noexcept;
     bool IsOutputCaptureActive() const noexcept;
+
+    // 장치 교체(3.50.8절 AU9b): device(비면 기본 장치)로 출력 장치를 바꾼다(UE
+    // SwapAudioOutputDevice). 믹서·재생은 그대로이고 교체는 장치 작업 스레드가 한다(이 프레임은
+    // 막히지 않는다). 오류: 장치 없음·실 backend 없음 NotReady, 교체 중 Busy.
+    Result<void> SwapDevice(const audio::AudioDeviceId& device) noexcept;
+    // 출력 장치 목록을 out에 쓰고 전체 수를 돌려준다(콘솔 audio.devices — 열거는 ms 단위일 수
+    // 있다).
+    Result<uint32> EnumerateOutputDevices(Span<audio::AudioDeviceInfo> out) noexcept;
+    // 지금 출력 장치 정보다(교체 수·마지막 사유 포함). 장치가 없으면 nullptr이다.
+    const audio::AudioOutputDeviceInfo* OutputDeviceInfo() const noexcept;
     static constexpr float MaxCaptureSeconds = 600.0f;
     static constexpr uint64 MaxCaptureBytes = 256ull * 1024 * 1024;
 
@@ -603,14 +613,22 @@ private:
     // 진단(3.49절): 마지막 버스 meter, meter 켜기, 진행 중 캡처(버퍼·경로·형식), 묶인 설정
     // 문맥이다.
     void CollectDiagnostics(const ControlBatch& batch) noexcept;
+    // 장치 교체 계기를 보고 교체를 시작하거나 끝난 교체를 거둔다(OnFrameBegin — 3.50.8절).
+    void UpdateDeviceSwap(Engine& engine) noexcept;
     // 장치가 멈춰 끝나지 않을 캡처를 버리고 Warning을 남긴다(Drain).
     void DiscardOutputCapture() noexcept;
     // 완료한 캡처에서 파일로 쓸 표본이다(쓴 수를 버퍼·frame 경계로 자른다).
     Span<const float> CapturedSamples(usize count) const noexcept;
     Array<AudioBusMeterSample> busMeters_;
     bool busMetering_ = false;
+    // 연 때의 audio.voices.max다(실효 상한의 위 끝 — 3.50.9절).
+    uint32 maxVoices_ = 0;
     SharedPtr<AudioCaptureBuffer> capture_;
     bool captureStopRequested_ = false;
+    // 장치 교체(3.50.8절): Null 복귀 재시도 시각이다.
+    uint64 deviceRetryNanoseconds_ = 0;
+    // 재시도 간격(ms)이다. Null 재시도가 실패할 때마다 두 배(상한 MaxDeviceRetryMs)다.
+    uint32 deviceRetryMs_ = 0;
     String capturePath_;
     uint32 captureChannels_ = 0;
     uint32 captureRate_ = 0;
@@ -641,6 +659,8 @@ private:
     BoundedSpscQueue<ControlBatch*> returned_;
     uint64 batchSerial_ = 1;
     AudioControlStats lastControlStats_;
+    // 앞 프레임의 렌더 시간 스냅숏이다(trace 구간 최대 — 3.50.10절).
+    audio::AudioTimingHistogram lastRenderTiming_;
     bool foreground_ = true;
     bool accepting_ = false;
     // 엔진에 설정 문맥이 있었는지다(CVar를 읽을 수 있다).

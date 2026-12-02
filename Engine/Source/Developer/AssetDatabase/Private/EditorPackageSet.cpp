@@ -1568,7 +1568,7 @@ Result<void> EditorPackageSet::Duplicate(AssetId source, const LogicalPath& targ
 
             for (const ImportSource& one : old.sources) {
                 (void)sources.TryPushBack(ImportSourceInput{one.role.View(), one.root.View(),
-                                                            one.relativePath.View(), one.sha256,
+                                                            one.relativePath.View(), one.hash,
                                                             one.bytes});
             }
 
@@ -1774,7 +1774,7 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
 
             for (const ImportSource& one : old.sources) {
                 (void)sources.TryPushBack(ImportSourceInput{one.role.View(), one.root.View(),
-                                                            one.relativePath.View(), one.sha256,
+                                                            one.relativePath.View(), one.hash,
                                                             one.bytes});
             }
 

@@ -392,7 +392,7 @@ ContentHash LibraryCookKey(const ShaderLibraryCookDesc& desc, const ShaderFormat
     writer.U32(ShaderLibraryVersion);
     writer.U8(static_cast<uint8>(desc.library));
     writer.U8(desc.includeDevelopment ? 1 : 0);
-    writer.Digest(format.definition.sha256);
+    writer.Digest(format.definition.hash);
     writer.Digest(typeSet);
     writer.U32(static_cast<uint32>(entries.Size()));
     for (const ShaderLibraryBuildEntry& entry : entries) {
@@ -472,7 +472,7 @@ Result<void> AddBundleProblem(ShaderLibraryCookReport& report, StringView format
         Log::Error(LogShaderLibraryBuild,
                    "Material shader sets {Set} (material {Asset}) and {Other} (material "
                    "{OtherAsset}) share the shader library bundle id {Bundle} in {Format} (a "
-                   "64-bit prefix collision of SHA-256 shader set ids); change one of the "
+                   "64-bit prefix collision of hashed shader set ids); change one of the "
                    "materials so that its shader set id differs",
                    StringView(set), problem.asset, StringView(other), problem.otherAsset,
                    StringView(bundle), formatId);
@@ -913,8 +913,8 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
         ShaderLibraryBuildDesc build;
         build.kind = desc.library;
         build.facts = facts;
-        build.formatDefinitionSha256 = snapshot->definition.sha256;
-        build.typeSetSha256 = typeSet;
+        build.formatDefinitionHash = snapshot->definition.hash;
+        build.typeSetHash = typeSet;
         build.entries = entries.View();
         Array<uint8> bytes(allocator);
         if (auto built = BuildShaderLibrary(build, allocator, bytes, &line.reason); !built) {
@@ -936,7 +936,7 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
             continue;
         }
 
-        line.fileSha256 = view.FileSha256();
+        line.fileHash = view.FileHash();
         line.entries = view.EntryCount();
         line.codes = view.CodeCount();
         if (memory != nullptr) {
@@ -945,7 +945,7 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
             continue;
         }
 
-        if (auto pathed = BuildPath(desc, snapshot->definition.Id(), line.fileSha256, line.path);
+        if (auto pathed = BuildPath(desc, snapshot->definition.Id(), line.fileHash, line.path);
             !pathed) {
             return pathed;
         }

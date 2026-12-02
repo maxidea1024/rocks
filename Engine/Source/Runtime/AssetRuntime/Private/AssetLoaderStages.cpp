@@ -210,12 +210,12 @@ Result<void> AssetLoader::Impl::BeginPackage(uint32 unit, uint32 member,
     ErrorCode built = ErrorCode::None;
     LoaderKeepFirst(built, job->path.TryAppend(root.View()));
     LoaderKeepFirst(built, job->path.TryAppendAscii('/'));
-    LoaderKeepFirst(built, AppendCookedPackagePath(job->path, entry.asset, entry.packageSha256));
+    LoaderKeepFirst(built, AppendCookedPackagePath(job->path, entry.asset, entry.packageHash));
     if (entry.sidecarBytes != 0) {
         LoaderKeepFirst(built, job->sidecarPath.TryAppend(root.View()));
         LoaderKeepFirst(built, job->sidecarPath.TryAppendAscii('/'));
-        LoaderKeepFirst(
-            built, AppendCookedSidecarPath(job->sidecarPath, entry.asset, entry.sidecarSha256));
+        LoaderKeepFirst(built,
+                        AppendCookedSidecarPath(job->sidecarPath, entry.asset, entry.sidecarHash));
     }
 
     if (entry.optionalSidecarBytes != 0) {
@@ -223,7 +223,7 @@ Result<void> AssetLoader::Impl::BeginPackage(uint32 unit, uint32 member,
         LoaderKeepFirst(built, job->optionalSidecarPath.TryAppendAscii('/'));
         LoaderKeepFirst(built,
                         AppendCookedOptionalSidecarPath(job->optionalSidecarPath, entry.asset,
-                                                        entry.optionalSidecarSha256));
+                                                        entry.optionalSidecarHash));
     }
 
     if (built != ErrorCode::None) {

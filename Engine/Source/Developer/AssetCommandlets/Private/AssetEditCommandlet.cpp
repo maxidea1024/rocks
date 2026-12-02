@@ -90,6 +90,7 @@ constexpr StringView ImportUsage =
     "       asset-import <path> <source> [--cube-layout=<layout> | --volume-tile=<W>x<H>] ...\n"
     "       asset-import <path> (--cube=<faces> | --array=<files> | --cube-array=<cubes> |\n"
     "                            --volume=<files>) ...\n"
+    "       [--asset-id=<AssetId>] [--output-asset-id.<key>=<AssetId>...]\n"
     "       [--unset=<paths>] [--erase=<paths>] [--project=<dir>] [--wait=<seconds>]\n"
     "  Import a source file into a new asset at <path>. The importer is the default one for the\n"
     "  source file extension unless --importer names one. An importer with several sources takes\n"
@@ -103,7 +104,11 @@ constexpr StringView ImportUsage =
     "  Textures: --cube=px:<file>,nx:<file>,... (six faces), --array and --volume (one file per\n"
     "  slice, comma separated), --cube-array (cubes separated by ';', quote the argument),\n"
     "  --cube-layout (HorizontalCross, VerticalCross, Strip6) and --volume-tile split one image.\n"
-    "  A DDS cube, array or volume file picks the matching importer. '\\,' and '\\;' escape.\n";
+    "  A DDS cube, array or volume file picks the matching importer. '\\,' and '\\;' escape.\n"
+    "  --asset-id keeps a fixed id for the new asset and --output-asset-id.<key> one for an\n"
+    "  additional output, to rebuild an asset from its source with the same id after a format\n"
+    "  change. The id must not be in use (index, open package, unreadable package); the importer\n"
+    "  must make every named output.\n";
 
 constexpr StringView ReimportUsage =
     "usage: asset-reimport <path> [--source=<file> | [--replace-sources] "
@@ -700,7 +705,8 @@ Result<int32> RunAssetOrphansDeleteCommand(void* context, Span<const StringView>
 // asset-import의 인자다.
 struct ImportArgs {
     explicit ImportArgs(Allocator& allocator) noexcept
-        : positional(allocator), sources(allocator), assignments(allocator), reserved(allocator) {
+        : positional(allocator), sources(allocator), assignments(allocator), reserved(allocator),
+          outputIds(allocator) {
     }
 
     StringView project;
@@ -714,6 +720,9 @@ struct ImportArgs {
     Array<TextAssignment> assignments;
     // 번역기에 넘길 예약 인자(`--cube=` 등 — 12.12절, 새 임포트만)다.
     Array<AssetImportReservedArgument> reserved;
+    // 지정 id(`--asset-id=`·`--output-asset-id.<key>=` — 7.1절 22 A2g, 새 임포트만)다.
+    AssetId assetId{};
+    Array<AssetImportOutputId> outputIds;
 };
 
 // `--<name>=<value>`의 name이 번역기가 받는 예약 이름(ImportTranslatedNames)인지다.
@@ -774,6 +783,58 @@ bool ParseImport(Span<const StringView> args, bool reimport, ImportArgs& out) no
                 SingleSource.ByteCount(), argument.ByteCount() - SingleSource.ByteCount());
             if (value.IsEmpty() || !out.sources.IsEmpty() ||
                 !out.sources.TryPushBack(AssetImportSourceInput{{}, value})) {
+                return false;
+            }
+
+            continue;
+        }
+
+        // id 지정(7.1절 22 A2g — 새 임포트만, 이름은 예약 이름처럼 대소문자 무시). 값은 0이 아닌
+        // AssetId, 같은 인자 둘·빈 키는 사용법 오류다(키 규칙은 서비스가 본다).
+        constexpr StringView AssetIdName = "--asset-id=";
+        constexpr StringView OutputIdPrefix = "--output-asset-id.";
+        const auto parseId = [](StringView text, AssetId& id) noexcept {
+            auto parsed = AssetId::TryParse(text);
+            if (!parsed || parsed.Value().IsNull()) {
+                return false;
+            }
+
+            id = parsed.Value();
+            return true;
+        };
+        if (argument.StartsWith(AssetIdName, StringComparison::IgnoreAsciiCase)) {
+            if (reimport || !out.assetId.IsNull() ||
+                !parseId(argument.SliceBytes(AssetIdName.ByteCount(),
+                                             argument.ByteCount() - AssetIdName.ByteCount()),
+                         out.assetId)) {
+                return false;
+            }
+
+            continue;
+        }
+
+        if (argument.StartsWith(OutputIdPrefix, StringComparison::IgnoreAsciiCase)) {
+            const StringView rest = argument.SliceBytes(
+                OutputIdPrefix.ByteCount(), argument.ByteCount() - OutputIdPrefix.ByteCount());
+            usize equals = IndexNone;
+            for (usize index = 0; index < rest.ByteCount() && equals == IndexNone; ++index) {
+                equals = rest.Data()[index] == '=' ? index : IndexNone;
+            }
+
+            AssetImportOutputId output;
+            if (reimport || equals == IndexNone || equals == 0 ||
+                !parseId(rest.SliceBytes(equals + 1, rest.ByteCount() - equals - 1), output.id)) {
+                return false;
+            }
+
+            output.key = rest.SliceBytes(0, equals);
+            for (const AssetImportOutputId& other : out.outputIds) {
+                if (EqualsIgnoringAsciiCase(other.key, output.key)) {
+                    return false;
+                }
+            }
+
+            if (!out.outputIds.TryPushBack(output)) {
                 return false;
             }
 
@@ -1033,7 +1094,8 @@ Result<int32> RunImportCommand(void* context, Span<const StringView> args, Comma
                                         &session.warnings, &diagnostic, parsed.replaceSources)
             : session.service->Import(session.lock, parsed.positional[0], parsed.sources.View(),
                                       importer, parsed.assignments.View(), session.diagnostics,
-                                      result, &session.warnings, &diagnostic);
+                                      result, &session.warnings, &diagnostic,
+                                      AssetImportIds{parsed.assetId, parsed.outputIds.View()});
     if (auto warned = WriteWarnings(output, allocator, name, session.warnings); !warned) {
         return warned;
     }

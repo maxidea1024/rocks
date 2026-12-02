@@ -213,7 +213,7 @@ Result<void> WriteInto(const EncodedAudio& encoded, const AudioPlatformDataOptio
         chunk.preRollFrames = static_cast<uint32>(plan.preRollFrames);
         const ContentHash digest =
             ContentHasher::Hash(Span<const uint8>(payload + offset, written));
-        platform::MemoryCopy(chunk.sha256, digest.bytes, AudioChunkHashBytes);
+        platform::MemoryCopy(chunk.hash, digest.bytes, AudioChunkHashBytes);
         StoreAudioChunkEntry(chunk, table + index * AudioChunkEntryBytes);
         offset += written;
     }

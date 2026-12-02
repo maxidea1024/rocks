@@ -161,10 +161,10 @@ TEST(NameGraph_RegistryWithoutPoolKeepsOnlyNone) {
                 ConstructionContext construction(plain, access);
                 auto staged = construction.Create<NameFields>(TypeIdOf<NameFields>());
                 REQUIRE(staged);
-                CHECK(ErrorOf(labelOps->writeStaged(construction, staged.Value(),
+                CHECK(ErrorOf(labelOps->WriteStaged(construction, staged.Value(),
                                                     NameValue(allocator, token))) ==
                       ErrorCode::Unsupported);
-                CHECK(labelOps->writeStaged(construction, staged.Value(),
+                CHECK(labelOps->WriteStaged(construction, staged.Value(),
                                             NameValue(allocator, Name{})));
             }
 
@@ -311,18 +311,18 @@ TEST(NameGraph_WritesCheckPoolDomainAndContent) {
                 ConstructionContext construction(objects, access);
                 auto staged = construction.Create<NameFields>(TypeIdOf<NameFields>());
                 REQUIRE(staged);
-                CHECK(ErrorOf(otherOps->writeStaged(construction, staged.Value(),
+                CHECK(ErrorOf(otherOps->WriteStaged(construction, staged.Value(),
                                                     NameValue(allocator, stranger))) ==
                       ErrorCode::WrongContext);
-                CHECK(ErrorOf(otherOps->writeStaged(construction, staged.Value(),
+                CHECK(ErrorOf(otherOps->WriteStaged(construction, staged.Value(),
                                                     NameValue(allocator, decomposed))) ==
                       ErrorCode::InvalidArgument);
-                REQUIRE(otherOps->writeStaged(construction, staged.Value(),
+                REQUIRE(otherOps->WriteStaged(construction, staged.Value(),
                                               NameValue(allocator, grip)));
                 auto committed = construction.Commit();
                 REQUIRE(committed);
                 FieldValue read(allocator);
-                REQUIRE(otherOps->read(objects, access, committed.Value().Handle(), read));
+                REQUIRE(otherOps->Read(objects, access, committed.Value().Handle(), read));
                 CHECK(read.kind == ValueKind::Name && read.name == grip);
             }
 
@@ -393,7 +393,7 @@ TEST(NameGraph_FieldWriteOperationChecksTokens) {
             REQUIRE(labelOps->write(objects, objects.OwnerAccess(), handle,
                                     NameValue(allocator, grip)));
             FieldValue read(allocator);
-            REQUIRE(labelOps->read(objects, objects.OwnerAccess(), handle, read));
+            REQUIRE(labelOps->Read(objects, objects.OwnerAccess(), handle, read));
             CHECK(read.kind == ValueKind::Name && read.name == grip);
 
             const ObjectHandle looseHandle = loose.Value().Handle();

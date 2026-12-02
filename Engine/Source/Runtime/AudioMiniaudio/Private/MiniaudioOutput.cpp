@@ -1,3 +1,4 @@
+#include "MiniaudioDeviceWatcher.h"
 #include "MiniaudioSupport.h"
 
 #include <AudioMiniaudio/MiniaudioOutput.h>
@@ -96,6 +97,8 @@ public:
         config.wasapi.noAutoStreamRouting = MA_TRUE;
         config.aaudio.noAutoStartAfterReroute = MA_TRUE;
         config.dataCallback = &DataCallback;
+        // 장치 교체 계기(3.50.8절): 정지(Rocks가 멈추지 않은 것)·reroute 알림을 표지로 남긴다.
+        config.notificationCallback = &NotificationCallback;
         config.pUserData = this;
         callback_ = &callback;
         const ma_result initialized = ma_device_init(&context_, &config, &device_);
@@ -124,6 +127,23 @@ public:
         }
 
         channels_ = request.deviceChannels ? device_.playback.channels : layoutChannels;
+        // OS 장치 알림 감시자(3.50.8절 — Windows만, 그 밖은 빈 값): 열린 endpoint의 제거·비활성과
+        // 기본 장치로 열었을 때의 기본 재생 장치 변경을 본다.
+        events_.Store<MemoryOrder::Relaxed>(0);
+        intentionalStop_.Store<MemoryOrder::Relaxed>(0);
+        if (context_.backend == ma_backend_wasapi) {
+            constexpr usize Units =
+                sizeof(device_.playback.id.wasapi) / sizeof(device_.playback.id.wasapi[0]);
+            char16_t endpoint[Units];
+            for (usize index = 0; index < Units; ++index) {
+                endpoint[index] = static_cast<char16_t>(device_.playback.id.wasapi[index]);
+            }
+
+            endpoint[Units - 1] = 0;
+            watcher_ =
+                CreateMiniaudioDeviceWatcher(allocator_, endpoint, request.device.IsDefault());
+        }
+
         return Result<AudioOutputFormat>::Success(format);
     }
 
@@ -133,6 +153,8 @@ public:
         }
 
         accepting_.Store<MemoryOrder::SequentiallyConsistent>(1);
+        intentionalStop_.Store<MemoryOrder::Release>(0);
+        started_ = true;
         const ma_result started = ma_device_start(&device_);
         if (started != MA_SUCCESS) {
             // 시작 도중 실패해도 OS 스트림이 돌 수 있다(AAudio 상태 대기 시간 초과 등). gate를 닫아
@@ -152,6 +174,10 @@ public:
             return Result<void>::Success();
         }
 
+        // 의도한 정지 표지를 ma_device_stop보다 먼저 세운다(그 정지 알림을 장치 잃음으로 보지 않게
+        // — 3.50.8절 순서 계약).
+        intentionalStop_.Store<MemoryOrder::Release>(1);
+        started_ = false;
         ma_result stopped = MA_SUCCESS;
         if (ma_device_get_state(&device_) != ma_device_state_stopped) {
             stopped = ma_device_stop(&device_);
@@ -170,6 +196,7 @@ public:
     void Close() noexcept override {
         if (deviceOpen_) {
             (void)Stop();
+            watcher_.Reset();
             ma_device_uninit(&device_);
             deviceOpen_ = false;
         }
@@ -233,6 +260,23 @@ public:
         return native_;
     }
 
+    // 장치 이벤트(3.50.8절): miniaudio 알림·OS 감시자 표지와, Rocks가 멈추지 않았는데 장치가 돌지
+    // 않는지의 상태 확인이다(자동 reroute를 끈 miniaudio는 장치를 뽑아도 정지 알림을 내지 않을 수
+    // 있다).
+    uint32 PollDeviceEvents() noexcept override {
+        uint32 events = events_.Exchange<MemoryOrder::AcquireRelease>(0);
+        if (watcher_) {
+            events |= watcher_->TakeEvents();
+        }
+
+        if (deviceOpen_ && started_ && intentionalStop_.Load<MemoryOrder::Acquire>() == 0 &&
+            ma_device_get_state(&device_) != ma_device_state_started) {
+            events |= AudioDeviceEventLost;
+        }
+
+        return events;
+    }
+
 private:
     static void* Malloc(size_t bytes, void* userData) noexcept {
         return AllocateForMiniaudio(bytes, userData);
@@ -248,6 +292,17 @@ private:
 
     // 장치 콜백(miniaudio worker·OS 오디오 스레드)이다. 링 복사만 한다(할당·잠금·로그 없음). gate가
     // 닫혀 있으면 무음만 쓴다.
+    // miniaudio 알림(그 라이브러리 스레드): 정지는 Rocks가 멈추지 않은 것만, reroute는 늘 표지다.
+    static void NotificationCallback(const ma_device_notification* notification) noexcept {
+        auto& self = *static_cast<MiniaudioOutput*>(notification->pDevice->pUserData);
+        if (notification->type == ma_device_notification_type_stopped &&
+            self.intentionalStop_.Load<MemoryOrder::Acquire>() == 0) {
+            (void)self.events_.FetchOr<MemoryOrder::Release>(AudioDeviceEventLost);
+        } else if (notification->type == ma_device_notification_type_rerouted) {
+            (void)self.events_.FetchOr<MemoryOrder::Release>(AudioDeviceEventRerouted);
+        }
+    }
+
     static void DataCallback(ma_device* device, void* output, const void* input,
                              ma_uint32 frameCount) noexcept {
         (void)input;
@@ -359,6 +414,11 @@ private:
     int32 native_ = 0;
     bool contextOpen_ = false;
     bool deviceOpen_ = false;
+    // 장치 교체 계기(3.50.8절): 알림 표지, 의도한 정지, Rocks가 시작한 상태, OS 감시자다.
+    platform::Atomic<uint32> events_;
+    platform::Atomic<uint32> intentionalStop_;
+    bool started_ = false;
+    UniquePtr<miniaudio_support::MiniaudioDeviceWatcher> watcher_;
 };
 
 } // namespace

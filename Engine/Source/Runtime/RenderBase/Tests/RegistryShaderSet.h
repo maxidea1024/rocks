@@ -92,9 +92,9 @@ struct RegistryShaderSet {
             (void)entries.TryPushBack(entry);
         }
 
-        build.typeSetSha256 = registry.TypeSetDigest();
+        build.typeSetHash = registry.TypeSetDigest();
         if (wrongTypeSet) {
-            build.typeSetSha256.bytes[0] ^= 1;
+            build.typeSetHash.bytes[0] ^= 1;
         }
 
         build.kind = kind;

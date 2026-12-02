@@ -135,9 +135,9 @@ bool BuildLibrary(const Registry& types, const LibraryOptions& options,
     }
 
     desc.facts.backend = options.backend;
-    desc.typeSetSha256 = types.registry.TypeSetDigest();
+    desc.typeSetHash = types.registry.TypeSetDigest();
     if (options.wrongTypeSet) {
-        desc.typeSetSha256.bytes[0] ^= 1;
+        desc.typeSetHash.bytes[0] ^= 1;
     }
 
     desc.entries = Span<const ShaderLibraryBuildEntry>(entries, options.pixel ? 2 : 1);
@@ -263,7 +263,7 @@ TEST(ShaderSet_FindsMaterialBundleEntries) {
     library.kind = ShaderLibraryKind::Project;
     REQUIRE(SetShaderFormatFactsId(library.facts, "D3D12_SM6"));
     library.facts.backend = ShaderBackend::D3D12;
-    library.typeSetSha256 = types.registry.TypeSetDigest();
+    library.typeSetHash = types.registry.TypeSetDigest();
     library.entries = entries;
     Array<uint8> bytes(Allocator_());
     REQUIRE(BuildShaderLibrary(library, Allocator_(), bytes));

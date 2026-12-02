@@ -10,7 +10,8 @@ namespace Rocks.Tooling.Common;
 /// <c>NativeModuleInput.GeneratedSources</c>로 넘기고 빌드가 <c>&lt;out&gt;/GeneratedSources/ShaderToolTable/</c>에 쓴다(BuildInfo와 같은 방식).
 /// <list type="bullet">
 /// <item>표는 메타데이터만 담는다: 이름·버전(system은 최소 버전)·출처·저장소 디렉터리 이름(<see cref="ThirdPartyHost.StoreKey"/>)·
-/// 빌드 대상 호스트의 파일(경로·SHA-256·크기·role). 파일을 열거나 저장소를 보지 않는다.</item>
+/// 빌드 대상 호스트의 파일(경로·BLAKE3(manifest <c>blake3</c>)·크기·role). 파일을 열거나 저장소를 보지 않는다. SHA-256은 표에 넣지 않는다
+/// (bootstrap 전용 — ContentHash 4.1.3절).</item>
 /// <item>호스트는 빌드 대상 하나다. 대상이 개발 호스트가 아니면(Android) <paramref name="hostKey"/>가 null이고 모든 도구의 파일 목록이 빈다.
 /// manifest가 그 호스트를 적지 않은 도구도 파일 목록이 빈다(다른 호스트 산출물로 대신하지 않는다).</item>
 /// <item>출력은 입력이 같으면 byte 단위로 같다(도구 이름 ordinal 순, 파일은 manifest 순, 호스트 경로 없음).</item>
@@ -28,7 +29,8 @@ public static class ShaderToolTableSource
     /// <param name="repositoryRoot">저장소 루트.</param>
     /// <param name="hostKey">빌드 대상 호스트 키(<see cref="ThirdPartyManifest.HostKeys"/>). 개발 호스트가 아닌 대상은 null.</param>
     /// <returns>C++ 원문(ASCII, 줄 끝 <c>\n</c>).</returns>
-    /// <exception cref="FormatException">manifest 오류, 모르는 호스트 키, C 문자열로 옮길 수 없는 이름·경로(출력 가능한 ASCII가 아님).</exception>
+    /// <exception cref="FormatException">manifest 오류, 모르는 호스트 키, C 문자열로 옮길 수 없는 이름·경로(출력 가능한 ASCII가 아님),
+    /// build·sdk 파일에 <c>blake3</c>가 없음(<c>record-blake3</c>로 기록한다).</exception>
     public static string Generate(string repositoryRoot, string? hostKey)
     {
         if (hostKey is not null && !ThirdPartyManifest.HostKeys.Contains(hostKey, StringComparer.Ordinal))
@@ -77,7 +79,13 @@ public static class ShaderToolTableSource
             text.Append("constexpr ShaderToolFile ").Append(array).Append("[] = {\n");
             foreach (ThirdPartyHostFile file in host.Files)
             {
-                text.Append("    {").Append(Literal(file.Path)).Append(", ").Append(Digest(file.Sha256)).Append(", ")
+                if (file.Sha256 is not null && file.Blake3 is null)
+                {
+                    throw new FormatException(
+                        $"{manifest.Name}: hosts.{hostKey}.files '{file.Path}' has no blake3 (run Rocks.Build.Cli record-blake3 after bootstrap)");
+                }
+
+                text.Append("    {").Append(Literal(file.Path)).Append(", ").Append(Digest(file.Blake3)).Append(", ")
                     .Append((file.Size ?? 0).ToString(CultureInfo.InvariantCulture)).Append("u, ShaderToolFileRole::").Append(file.Role)
                     .Append(", ").Append(file.Sha256 is null ? "false" : "true").Append("},\n");
             }
@@ -113,15 +121,15 @@ public static class ShaderToolTableSource
         return text.ToString();
     }
 
-    // 64자 소문자 hex를 Sha256Digest 초기화식으로 바꾼다. 없으면(system) 0이다.
+    // 64자 소문자 hex를 ContentHash 초기화식으로 바꾼다. 없으면(system) 0이다.
     private static string Digest(string? hex)
     {
         if (hex is null)
         {
-            return "Sha256Digest{}";
+            return "ContentHash{}";
         }
 
-        var text = new StringBuilder("Sha256Digest{{");
+        var text = new StringBuilder("ContentHash{{");
         for (int index = 0; index < hex.Length; index += 2)
         {
             text.Append(index == 0 ? "0x" : ", 0x").Append(hex, index, 2);

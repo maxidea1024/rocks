@@ -48,7 +48,7 @@ struct PackageBulkEntry {
     uint64 rawBytes = 0;
     BulkCodec codec = BulkCodec::None;
     uint32 crc32 = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
 };
 
 // Summary 타입 스키마 버전 표 항목이다(TypeId 오름차순 — Guid (high, low) 부호 없는 수치 순).

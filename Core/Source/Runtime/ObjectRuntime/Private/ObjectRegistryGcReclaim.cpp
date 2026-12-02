@@ -225,6 +225,14 @@ void ObjectRegistry::DestroyReclaimed(ReclaimWork& work) noexcept {
         ReleaseNotifyState(work.slot->index);
     }
 
+    // 객체 밖 필드의 host 저장소를 뗀다(Docs/Design/ExternalFieldStorage.ko.md XF-D6 — attach가
+    // 성공한 객체만 소멸 직전 정확히 한 번, 관찰자·통지 상태 뒤, 그때의 revision의 hook).
+    if (work.slot->externalAttached) {
+        work.slot->externalAttached = false;
+        const RuntimeExternalInstanceOps& external = work.type.Ops().externalInstance;
+        external.release(external, work.object->Handle());
+    }
+
     // 사용자 소멸자와 allocator 콜백은 Registry 잠금 밖에서만 부른다.
     work.type.Ops().destroy(work.object);
     auto released = allocator_.Deallocate(work.storage);

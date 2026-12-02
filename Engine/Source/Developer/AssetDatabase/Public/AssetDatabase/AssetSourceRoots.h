@@ -129,7 +129,7 @@ inline constexpr usize ImportStatusReadBytes = 64 * 1024;
 //   Array<uint8> buffer(allocator);   // TryResize(ImportStatusReadBytes)
 //   ErrorCode error = ErrorCode::None;
 //   const AssetDiagnosticCode state =
-//       CheckImportSource(files, path, source.bytes, source.sha256, buffer.View(), error);
+//       CheckImportSource(files, path, source.bytes, source.hash, buffer.View(), error);
 ROCKS_ASSETDATABASE_API AssetDiagnosticCode CheckImportSource(platform::FileSystem& files,
                                                               StringView path, uint64 bytes,
                                                               const ContentHash& digest,

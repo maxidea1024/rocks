@@ -173,9 +173,8 @@ TEST(AssetOptional_LayoutAndHeaders) {
         CHECK(c.optionalSidecar.fileBytes == written.optional.Size() &&
               optional.offset + optional.rawBytes == c.optionalSidecar.fileBytes);
         CHECK(written.result.optionalSidecarBytes == written.optional.Size() &&
-              written.result.optionalSidecarSha256 ==
-                  ContentHasher::Hash(written.optional.View()) &&
-              c.optionalSidecar.sha256 == written.result.optionalSidecarSha256);
+              written.result.optionalSidecarHash == ContentHasher::Hash(written.optional.View()) &&
+              c.optionalSidecar.hash == written.result.optionalSidecarHash);
         CHECK(written.optional[0] == 'R' && written.optional[1] == 'B' &&
               written.optional[2] == 'S' && written.optional[3] == 'O');
         const SidecarHeaderExpectation optionalHeader =
@@ -322,8 +321,8 @@ TEST(AssetOptional_LoadKeepsOutside) {
 }
 
 // 매니페스트 v5(AS 21.1 4): 선택 sidecar 칸이 왕복하고, 0 byte인데 SHA가 0이 아니면
-// OptionalSidecarSha256 손상이다. 패키지 대조는 섹션 크기·SHA와 매니페스트 칸이 다르면
-// OptionalSidecarBytes·OptionalSidecarSha256 칸의 CorruptPackage다.
+// OptionalSidecarHash 손상이다. 패키지 대조는 섹션 크기·SHA와 매니페스트 칸이 다르면
+// OptionalSidecarBytes·OptionalSidecarHash 칸의 CorruptPackage다.
 TEST(AssetOptional_ManifestFields) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -342,17 +341,17 @@ TEST(AssetOptional_ManifestFields) {
     CookedManifestEntry& entry = *added;
     entry.packageBytes = written.package.Size();
     entry.optionalSidecarBytes = 1234;
-    entry.optionalSidecarSha256 = ContentHasher::Hash(written.optional.View());
+    entry.optionalSidecarHash = ContentHasher::Hash(written.optional.View());
     Array<uint8> bytes(env.allocator);
     REQUIRE(WriteCookedManifest(env.allocator, manifest, bytes));
     auto read = ReadCookedManifest(env.allocator, bytes.View());
     REQUIRE(read);
     CHECK(read.Value().entries[0].optionalSidecarBytes == 1234 &&
-          read.Value().entries[0].optionalSidecarSha256 == entry.optionalSidecarSha256);
+          read.Value().entries[0].optionalSidecarHash == entry.optionalSidecarHash);
     entry.optionalSidecarBytes = 0;
     AssetDiagnostic failure;
     CHECK(!ValidateCookedManifest(manifest, env.allocator, &failure) &&
-          ModelCorruptAt(failure, CookedManifestField::OptionalSidecarSha256, 0));
+          ModelCorruptAt(failure, CookedManifestField::OptionalSidecarHash, 0));
 
     // 패키지 대조.
     CookedManifest owner(env.allocator);
@@ -360,10 +359,10 @@ TEST(AssetOptional_ManifestFields) {
     CookedManifestEntry* base = AddEntry(owner, SceneId, "Optional");
     REQUIRE(base != nullptr);
     base->packageBytes = written.package.Size();
-    base->packageSha256 = ContentHasher::Hash(written.package.View());
+    base->packageHash = ContentHasher::Hash(written.package.View());
     base->bulkRawBytes = PartBytes;
     base->optionalSidecarBytes = written.result.optionalSidecarBytes;
-    base->optionalSidecarSha256 = written.result.optionalSidecarSha256;
+    base->optionalSidecarHash = written.result.optionalSidecarHash;
     REQUIRE(ValidateCookedManifest(owner, env.allocator));
     CHECK(CheckCookedPackage(owner, *base, written.package.View(), contents.Value()));
     auto expect = [&](auto&& change, CookedManifestField field) {
@@ -375,10 +374,10 @@ TEST(AssetOptional_ManifestFields) {
         }
 
         e->packageBytes = base->packageBytes;
-        e->packageSha256 = base->packageSha256;
+        e->packageHash = base->packageHash;
         e->bulkRawBytes = base->bulkRawBytes;
         e->optionalSidecarBytes = base->optionalSidecarBytes;
-        e->optionalSidecarSha256 = base->optionalSidecarSha256;
+        e->optionalSidecarHash = base->optionalSidecarHash;
         change(*e);
         AssetDiagnostic out;
         return CheckCookedPackageContents(copy, *e, contents.Value(), &out).Error() ==
@@ -390,9 +389,9 @@ TEST(AssetOptional_ManifestFields) {
                  F::OptionalSidecarBytes));
     CHECK(expect(
         [](CookedManifestEntry& e) {
-            e.optionalSidecarSha256 = ContentHasher::Hash(Span<const uint8>());
+            e.optionalSidecarHash = ContentHasher::Hash(Span<const uint8>());
         },
-        F::OptionalSidecarSha256));
+        F::OptionalSidecarHash));
     // 선택 payload는 bulkRawBytes에 들지 않는다.
     CHECK(expect([](CookedManifestEntry& e) { e.bulkRawBytes += PixelBytes; }, F::BulkRawBytes));
 }

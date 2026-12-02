@@ -105,7 +105,7 @@ enum class CookedManifestField : uint32 {
     AssetId,
     TypeId,
     PathHint,
-    PackageSha256,
+    PackageHash,
     PackageBytes,
     BulkRawBytes,
     CookKey,
@@ -135,16 +135,16 @@ enum class CookedManifestField : uint32 {
     FormatCount,
     ArtifactCount,
     // artifact SHA-256(reader 잘림·런타임 파일 대조)과 cookKey(reader 잘림)다.
-    ArtifactSha256,
+    ArtifactHash,
     ArtifactCookKey,
     // v3 항목의 sidecar 크기·SHA-256(reader 잘림·0 규칙·패키지 대조 — AS 20.1 5)이다.
     SidecarBytes,
-    SidecarSha256,
+    SidecarHash,
     // v4 헤더의 엔진 콘텐츠 설정 SHA-256(AS 10.4절)이다.
     EngineContentSettings,
     // v5 항목의 선택 sidecar 크기·SHA-256(reader 잘림·0 규칙·패키지 대조 — AS 21.1 4)이다.
     OptionalSidecarBytes,
-    OptionalSidecarSha256
+    OptionalSidecarHash
 };
 
 // 헤더 칸 진단의 detail 값이다(항목 번호가 없다).
@@ -189,17 +189,17 @@ struct CookedManifestEntry {
     TypeId type{};
     // 논리 경로 힌트다(AS 4.2절 — 영속 참조는 언제나 AssetId).
     String pathHint;
-    ContentHash packageSha256{};
+    ContentHash packageHash{};
     uint64 packageBytes = 0;
     // 패키지 안 bulk entry의 rawBytes 합이다(로더의 PackageLoadOptions::maxBulkRawBytes — AS 5.7절
     // 11). sidecar entry는 넣지 않는다(상주하지 않는다 — AS 20.1 4).
     uint64 bulkRawBytes = 0;
     // 패키지 sidecar 파일의 크기·SHA-256이다(없으면 0 — AS 20.1 5).
     uint64 sidecarBytes = 0;
-    ContentHash sidecarSha256{};
+    ContentHash sidecarHash{};
     // 패키지 선택 sidecar 파일의 크기·SHA-256이다(없으면 0 — AS 21.1 4, 런타임에는 없어도 된다).
     uint64 optionalSidecarBytes = 0;
-    ContentHash optionalSidecarSha256{};
+    ContentHash optionalSidecarHash{};
     ContentHash cookKey{};
     // CookedManifestFlags 비트 합이다.
     uint32 flags = 0;
@@ -242,7 +242,7 @@ struct CookedManifestArtifact {
     // backend 표에 있는 셰이더 형식 id다.
     String formatId;
     uint64 bytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
     // 만든 단계가 정의하는 재사용 키다(10.3절 6항).
     ContentHash cookKey{};
 };
@@ -362,15 +362,15 @@ ROCKS_ASSETRUNTIME_API Result<void> CheckCookedPackage(const CookedManifest& man
                                                        AssetDiagnostic* failure = nullptr) noexcept;
 
 // 파일 쪽 대조다(AS 11.6절 3 — 로더가 해석 전에 부른다): file 길이 = packageBytes(PackageBytes),
-// SHA-256 = packageSha256(PackageSha256). 오류는 CheckCookedPackage와 같다.
+// SHA-256 = packageHash(PackageHash). 오류는 CheckCookedPackage와 같다.
 ROCKS_ASSETRUNTIME_API Result<void>
 CheckCookedPackageFile(const CookedManifestEntry& entry, Span<const uint8> file,
                        AssetDiagnostic* failure = nullptr) noexcept;
 
 // 내용 쪽 대조다(AS 11.6절 3 — 로더가 Prepare 뒤에 부른다): contents의 종류(PackageKind)·
 // assetId(AssetId)·대표 에셋 타입(TypeId)·패키지 안 BulkIndex rawBytes 합(BulkRawBytes — sidecar
-// entry는 빼고, 합이 u64를 넘으면 불일치)·Sidecar 섹션 fileBytes·sha256(SidecarBytes·SidecarSha256
-// — 섹션이 없으면 sidecarBytes 0)·OptionalSidecar 섹션(OptionalSidecarBytes·OptionalSidecarSha256 —
+// entry는 빼고, 합이 u64를 넘으면 불일치)·Sidecar 섹션 fileBytes·sha256(SidecarBytes·SidecarHash
+// — 섹션이 없으면 sidecarBytes 0)·OptionalSidecar 섹션(OptionalSidecarBytes·OptionalSidecarHash —
 // AS 21.1 4)·Summary 프로파일
 // 칸(PackageProfile)·Dependencies(PackageDependencies — (asset, kind) 순서 배열이 같아야 한다)를
 // manifest·entry와 본다. 오류는 CheckCookedPackage와 같다.
@@ -384,7 +384,7 @@ CheckCookedPackageContents(const CookedManifest& manifest, const CookedManifestE
 // 오류: out의 할당 실패는 그 오류다(실패하면 out 길이는 그대로가 아닐 수 있다 — 호출자가 버린다).
 ROCKS_ASSETRUNTIME_API Result<void>
 AppendCookedPackagePath(StringBuilderBase& out, AssetId asset,
-                        const ContentHash& packageSha256) noexcept;
+                        const ContentHash& packageHash) noexcept;
 
 // 쿠킹 루트 기준 sidecar 파일 경로(AS 20.1 3 `Packages/<a>/<A>-<h>.rbsc` — h = sidecar SHA-256 앞
 // 16자, 패키지와 같은 디렉터리 규칙)를 out 뒤에 붙인다. 내용 주소라 다시 쿠킹하면 새 경로다.
@@ -392,22 +392,22 @@ AppendCookedPackagePath(StringBuilderBase& out, AssetId asset,
 // 사용 예:
 //   StringBuilder<128> path(allocator);
 //   path.TryAppend(root); path.TryAppendAscii('/');
-//   AppendCookedSidecarPath(path, entry.asset, entry.sidecarSha256);
+//   AppendCookedSidecarPath(path, entry.asset, entry.sidecarHash);
 //
 // 오류: out의 할당 실패는 그 오류다(실패하면 out 길이는 그대로가 아닐 수 있다 — 호출자가 버린다).
 ROCKS_ASSETRUNTIME_API Result<void>
 AppendCookedSidecarPath(StringBuilderBase& out, AssetId asset,
-                        const ContentHash& sidecarSha256) noexcept;
+                        const ContentHash& sidecarHash) noexcept;
 
 // 쿠킹 루트 기준 선택 sidecar 파일 경로(AS 21.1 2 `Packages/<a>/<A>-<h>.rbso` — h = 선택 sidecar
 // SHA-256 앞 16 hex)를 out에 덧붙인다. 오류: out 용량 부족.
 ROCKS_ASSETRUNTIME_API Result<void>
 AppendCookedOptionalSidecarPath(StringBuilderBase& out, AssetId asset,
-                                const ContentHash& optionalSidecarSha256) noexcept;
+                                const ContentHash& optionalSidecarHash) noexcept;
 
 // 파일 종류의 경로다(Streaming → .rbsc, Optional → .rbso).
 ROCKS_ASSETRUNTIME_API Result<void> AppendCookedSidecarPath(StringBuilderBase& out, AssetId asset,
-                                                            const ContentHash& sha256,
+                                                            const ContentHash& hash,
                                                             SidecarKind kind) noexcept;
 
 // 쿠킹 루트 기준 artifact 파일 경로(`Shaders/<이름>-<formatId>-<sha256 앞 16 hex>.rshl` — 10.3절
@@ -420,7 +420,7 @@ ROCKS_ASSETRUNTIME_API Result<void>
 AppendCookedArtifactPath(StringBuilderBase& out, const CookedManifestArtifact& artifact) noexcept;
 
 // 연 artifact 파일을 항목과 대조한다(10.3절 8항): 길이 = bytes(ArtifactBytes)를 먼저, 그다음
-// SHA-256 = sha256(ArtifactSha256)을 본다.
+// SHA-256 = sha256(ArtifactHash)을 본다.
 //
 // 오류: 다르면 CorruptPackage / CorruptData(section = 그 칸, detail = CookedManifestNoEntry,
 // asset null)다.

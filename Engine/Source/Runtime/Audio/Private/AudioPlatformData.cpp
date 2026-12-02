@@ -61,7 +61,7 @@ AudioChunkEntry LoadChunk(const uint8* bytes) noexcept {
     chunk.firstFrame = LoadLittleEndian<uint64>(bytes + ChunkFirstFrameOffset);
     chunk.frameCount = LoadLittleEndian<uint32>(bytes + ChunkFrameCountOffset);
     chunk.preRollFrames = LoadLittleEndian<uint32>(bytes + ChunkPreRollOffset);
-    platform::MemoryCopy(chunk.sha256, bytes + ChunkHashOffset, AudioChunkHashBytes);
+    platform::MemoryCopy(chunk.hash, bytes + ChunkHashOffset, AudioChunkHashBytes);
     return chunk;
 }
 
@@ -156,7 +156,7 @@ void StoreAudioChunkEntry(const AudioChunkEntry& chunk, uint8* out) noexcept {
     StoreLittleEndian<uint64>(out + ChunkFirstFrameOffset, chunk.firstFrame);
     StoreLittleEndian<uint32>(out + ChunkFrameCountOffset, chunk.frameCount);
     StoreLittleEndian<uint32>(out + ChunkPreRollOffset, chunk.preRollFrames);
-    platform::MemoryCopy(out + ChunkHashOffset, chunk.sha256, AudioChunkHashBytes);
+    platform::MemoryCopy(out + ChunkHashOffset, chunk.hash, AudioChunkHashBytes);
 }
 
 usize AudioPlatformDataMetaBytes(uint32 codecHeaderBytes, uint32 chunkCount) noexcept {
@@ -321,7 +321,7 @@ Result<void> VerifyAudioChunk(const AudioChunkEntry& chunk, Span<const uint8> pa
 
     const ContentHash digest = ContentHasher::Hash(payload);
     for (usize index = 0; index < AudioChunkHashBytes; ++index) {
-        if (digest.bytes[index] != chunk.sha256[index]) {
+        if (digest.bytes[index] != chunk.hash[index]) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
     }

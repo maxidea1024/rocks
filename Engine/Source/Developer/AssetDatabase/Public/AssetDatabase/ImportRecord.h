@@ -68,7 +68,7 @@ inline constexpr Guid ImportTagValueField{0, 2};
 inline constexpr Guid ImportSourceRoleField{0, 1};
 inline constexpr Guid ImportSourceRootField{0, 2};
 inline constexpr Guid ImportSourcePathField{0, 3};
-inline constexpr Guid ImportSourceSha256Field{0, 4};
+inline constexpr Guid ImportSourceHashField{0, 4};
 inline constexpr Guid ImportSourceBytesField{0, 5};
 
 inline constexpr Guid ImportOutputKeyField{0, 1};
@@ -95,7 +95,7 @@ struct ImportSourceInput {
     StringView role;
     StringView root;
     StringView relativePath;
-    ContentHash sha256{};
+    ContentHash hash{};
     uint64 bytes = 0;
 };
 
@@ -139,7 +139,7 @@ struct ImportSource {
     String role;
     String root;
     String relativePath;
-    ContentHash sha256{};
+    ContentHash hash{};
     uint64 bytes = 0;
 };
 

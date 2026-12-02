@@ -49,7 +49,7 @@ struct CookReportArtifact {
     ROCKS_GENERATED_BODY()
 
     explicit CookReportArtifact(Allocator& allocator) noexcept
-        : kind(allocator), name(allocator), format(allocator), sha256(allocator) {
+        : kind(allocator), name(allocator), format(allocator), hash(allocator) {
     }
 
     // "ShaderLibrary"다.
@@ -58,7 +58,7 @@ struct CookReportArtifact {
     ROCKS_PROPERTY() String format;
     ROCKS_PROPERTY() uint64 bytes = 0;
     // 소문자 hex다.
-    ROCKS_PROPERTY() String sha256;
+    ROCKS_PROPERTY() String hash;
     ROCKS_PROPERTY() bool reused = false;
 };
 
@@ -156,7 +156,7 @@ struct CookArtifactRow {
     String name;
     String formatId;
     uint64 bytes = 0;
-    ContentHash sha256{};
+    ContentHash hash{};
     bool reused = false;
 };
 
