@@ -42,6 +42,8 @@ public:
         Span<const uint64> initial{};
         // 0이면 스타일 글자 크기다.
         float fontSize = 0;
+        // 비우면 DefaultSegmentedControlStyle이다.
+        Optional<SegmentedControlStyle> style{};
     };
     using ValueHandler = Delegate<void(uint64)>;
     using ValuesHandler = Delegate<void(Span<const uint64>)>;
@@ -71,6 +73,8 @@ public:
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    StringView DefaultAccessibleText() const noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
@@ -92,6 +96,7 @@ private:
     // 칸이 상태를 바꿨다(누름·키) — 수정키로 더하기·빼기인지 정해 값 집합을 바꾸고 알린다.
     void Commit(usize index, CheckState state, bool modifier) noexcept;
     void SyncChecks() noexcept;
+    void SyncFocus() noexcept;
     Result<SharedPtr<Element>> MakeSegmentToolTip(usize index) noexcept;
 
     Allocator& allocator_;

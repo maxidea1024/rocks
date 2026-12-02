@@ -9,6 +9,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/ActionButton.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -501,7 +502,7 @@ TEST(UiFramework_SegmentedControlSingleSelection) {
     CHECK(*control.Value()->Value() == SegmentB && log.sets == 1);
     CHECK(control.Value()->Segment(1)->GetState() == CheckState::Checked);
     REQUIRE(bench.app.SetFocus(0, *control.Value()));
-    // 초점은 첫 칸에서 시작한다 — → 두 번이면 C다.
+    // 키보드 자리는 마지막으로 누른 칸(B)이다 — → 는 C, 끝에서 한 번 더는 그대로.
     control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
     control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
     CHECK(*control.Value()->Value() == SegmentC && *log.changed == SegmentC);
@@ -761,11 +762,25 @@ TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
     REQUIRE(bench.Frame());
     CHECK(area.Value()->ComputeDesiredSize(1).y ==
           collapsed + RolloutBodyHeight + ExpandableBodyPadding.y + ExpandableBodyPadding.w);
+    // 머리는 펼침 상태를 접근성으로 알린다(초점 노드).
+    REQUIRE(area.Value()->HeaderButton()->GetAccessibleState().expanded.HasValue());
+    CHECK(*area.Value()->HeaderButton()->GetAccessibleState().expanded);
+    // 프로그램 SetExpanded는 UE처럼 바로 바꾼다(애니메이션 없음), notify를 끄면 알리지 않는다.
     area.Value()->SetExpanded(false, false);
-    CHECK(notified == 1 && area.Value()->Rollout()->IsAnimating());
-    REQUIRE(bench.Frame(ExpandableRolloutSeconds));
-    REQUIRE(bench.Frame(ExpandableRolloutSeconds));
+    CHECK(notified == 1 && !area.Value()->Rollout()->IsAnimating());
     CHECK(area.Value()->Rollout()->GetVisibility() == Visibility::Collapsed);
+    CHECK(!*area.Value()->HeaderButton()->GetAccessibleState().expanded);
+    area.Value()->SetExpanded(true);
+    CHECK(notified == 2 && area.Value()->Rollout()->Scale() == 1);
+    // 본문에 초점이 있을 때 접으면 초점은 머리로 간다.
+    auto field = SharedPtr<EditableTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                     Platform{}, false);
+    REQUIRE(field && field.Value()->Initialize("", TestFontSize));
+    REQUIRE(area.Value()->SetBodyContent(field.Value()));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.app.SetFocus(0, *field.Value()));
+    area.Value()->SetExpanded(false);
+    CHECK(bench.app.GetFocus(0).Get() == area.Value()->HeaderButton());
 
     auto capped =
         SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator, bench.shaper);
@@ -955,6 +970,192 @@ TEST(UiFramework_SuggestionTextBoxKeyboard) {
     // Enter는 지금 글자로 한 번 확정하고 닫는다.
     REQUIRE(PressKey(bench, input::Key::Enter));
     CHECK(commits == 2 && committed.View() == "last" && !box.Value()->IsShowingSuggestions());
+}
+
+namespace {
+
+// 깊은 사슬 원본이다: 마디 k(1..DeepTreeDepth)는 자식 [k + 1, 잎]을 가진다 — 사슬 자식에는 늘 뒤
+// 형제(잎)가 있다.
+constexpr uint32 DeepTreeDepth = 70;
+constexpr uint64 DeepLeafKey = 1000000;
+
+class DeepSource final : public TableRowSource {
+public:
+    uint32 RootCount() const noexcept override {
+        return 1;
+    }
+
+    uint64 RootKey(uint32) const noexcept override {
+        return 1;
+    }
+
+    uint32 ChildCount(uint64 parent) const noexcept override {
+        return parent >= 1 && parent < DeepTreeDepth ? 2 : 0;
+    }
+
+    uint64 ChildKey(uint64 parent, uint32 index) const noexcept override {
+        return index == 0 ? parent + 1 : DeepLeafKey + parent;
+    }
+
+    Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
+        auto arrow = SharedPtr<ExpanderArrow>::TryMake(allocator, allocator);
+        if (!arrow) {
+            return Result<SharedPtr<Element>>::Failure(arrow.Error());
+        }
+
+        return Result<SharedPtr<Element>>::Success(arrow.Value());
+    }
+
+    Result<void> BindRow(Element& row, TableItem item) noexcept override {
+        StaticElementCast<ExpanderArrow>(row).Bind(item);
+        if (item.key == DeepTreeDepth) {
+            deepest = item;
+        }
+
+        return Result<void>::Success();
+    }
+
+    TableItem deepest{};
+};
+
+} // namespace
+
+// 키보드 자리는 처음 값·SetValues의 첫 칸을 따른다. 알림 콜백 안의 SetValues는 안전하다(알림은
+// 사본을 돈다).
+TEST(UiFramework_SegmentedControlFocusFollowsValuesAndSurvivesReentry) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto control = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && control);
+    const SegmentOption options[] = {{.value = SegmentA, .text = "A"},
+                                     {.value = SegmentB, .text = "B"},
+                                     {.value = SegmentC, .text = "C"}};
+    const uint64 last[] = {SegmentC};
+    REQUIRE(control.Value()->Initialize({.options = options, .initial = last}));
+    CHECK(control.Value()->FocusedSegment() == 2);
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    CHECK(*control.Value()->Value() == SegmentC);
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Left)});
+    CHECK(*control.Value()->Value() == SegmentB);
+    const uint64 first[] = {SegmentA};
+    REQUIRE(control.Value()->SetValues(first));
+    CHECK(control.Value()->FocusedSegment() == 0);
+    // 알림 안에서 다른 값으로 되돌려도 반복이 깨지지 않는다.
+    uint32 checks = 0;
+    SegmentedControl* raw = control.Value().Get();
+    control.Value()->SetOnValueChecked(SegmentedControl::CheckedHandler::CreateLambda(
+        [&checks, raw, &first](uint64, CheckState) noexcept {
+            ++checks;
+            (void)raw->SetValues(first);
+        }));
+    control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Right)});
+    CHECK(checks == 2 && *control.Value()->Value() == SegmentA);
+}
+
+// 깊이 64를 넘는 마디도 선 bit는 64단계까지만 채운다(사슬 자식마다 뒤 형제가 있어 bit 1..63이
+// 켜진다).
+TEST(UiFramework_TreeViewWireBitsStopAtMaxDepth) {
+    SystemAllocator allocator;
+    DeepSource source;
+    auto tree = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
+    REQUIRE(tree && tree.Value()->ExpandAll());
+    Application app(allocator);
+    app.SetRoot(tree.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({400, 4000}, {}), 1));
+    CHECK(source.deepest.depth == DeepTreeDepth - 1);
+    CHECK(source.deepest.wires == ~uint64{1});
+}
+
+// 제안 상자: 바깥 누름으로 초점을 잃으면 FocusLost로 한 번 확정하고 닫는다. 글자 바뀜 콜백이
+// SetText로 글자를 바꾸면 바뀐 글자로 제안을 찾는다.
+TEST(UiFramework_SuggestionTextBoxFocusLossAndReentry) {
+    SystemAllocator logAllocator;
+    uint32 commits = 0;
+    TextCommitReason reason = TextCommitReason::Enter;
+    String lastQuery(logAllocator);
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto box = SharedPtr<SuggestionTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                     Platform{});
+    REQUIRE(bench.shaper && box);
+    SuggestionTextBox* raw = box.Value().Get();
+    REQUIRE(box.Value()->Initialize(
+        {.fontSize = TestFontSize,
+         .onShowingSuggestions = SuggestionTextBox::SuggestionFactory::CreateLambda(
+             [&](StringView text, Array<String>& out) noexcept {
+                 (void)lastQuery.TryAssign(text);
+                 String copy(bench.allocator);
+                 if (copy.TryAssign("zeta")) {
+                     (void)out.TryPushBack(Move(copy));
+                 }
+             }),
+         .onTextChanged = Delegate<void(StringView)>::CreateLambda([raw](StringView text) noexcept {
+             // "q"를 치면 "z"로 바꾼다(콜백 재진입).
+             if (text == "q") {
+                 (void)raw->SetText("z");
+             }
+         }),
+         .onTextCommitted = SuggestionTextBox::CommitHandler::CreateLambda(
+             [&](StringView, TextCommitReason why) noexcept {
+                 ++commits;
+                 reason = why;
+             })}));
+    REQUIRE(bench.Make(box.Value()));
+    REQUIRE(bench.app.SetFocus(0, *box.Value()->Box()));
+    REQUIRE(TypeText(bench, "q"));
+    CHECK(lastQuery.View() == "z" && box.Value()->GetText() == "z");
+    CHECK(box.Value()->IsShowingSuggestions());
+    // 다른 초점 요소로 옮긴다(마우스로 밖을 누른 것과 같은 초점 잃음).
+    auto other = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(other && bench.host->TryAddChild(other.Value()) && bench.Frame());
+    REQUIRE(bench.app.SetFocus(0, *other.Value()));
+    CHECK(commits == 1 && reason == TextCommitReason::FocusLost);
+    CHECK(!box.Value()->IsShowingSuggestions());
+}
+
+// 편집 콤보: 이름 바꾸기를 Enter로 끝내면 초점은 콤보로 돌아간다(보이지 않는 상자에 남지 않는다).
+TEST(UiFramework_EditableComboBoxReturnsFocusAfterRename) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto combo = SharedPtr<EditableComboBox>::TryMake(bench.allocator, bench.allocator,
+                                                      bench.shaper, Platform{});
+    REQUIRE(bench.shaper && combo);
+    const StringView options[] = {"One"};
+    REQUIRE(combo.Value()->Initialize(
+        {.options = options,
+         .selected = 0,
+         .fontSize = TestFontSize,
+         .onGetEditableText = EditableComboBox::EditableTextFactory::CreateLambda(
+             [](String& out) noexcept { return static_cast<bool>(out.TryAssign("One")); })}));
+    REQUIRE(bench.Make(combo.Value()));
+    REQUIRE(combo.Value()->BeginRename());
+    REQUIRE(PressKey(bench, input::Key::Enter));
+    CHECK(!combo.Value()->IsRenaming());
+    CHECK(bench.app.GetFocus(0).Get() == static_cast<Element*>(combo.Value()->Combo()->Combo()));
+}
+
+// 동작 버튼: Simple 아이콘 버튼에 글자를 주면 아이콘·글자 간격과 글자 버튼 여백으로 바뀐다. Simple
+// 콤보는 SimpleComboButton 스타일이다.
+TEST(UiFramework_ActionButtonReappliesLookOnText) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto simple = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
+    auto combo = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && simple && combo);
+    REQUIRE(simple.Value()->Initialize(
+        {.kind = ActionButtonKind::Simple,
+         .icon = icons::Search,
+         .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    CHECK(simple.Value()->GetStyle() == SimpleButtonStyle());
+    REQUIRE(simple.Value()->SetText("Browse"));
+    CHECK(simple.Value()->GetStyle() == SimpleLabelButtonStyle());
+    CHECK(simple.Value()->Label()->GetVisibility() != Visibility::Collapsed);
+    REQUIRE(combo.Value()->Initialize(
+        {.kind = ActionButtonKind::Simple,
+         .text = "Options",
+         .makeMenu = MenuAnchor::MenuFactory::CreateLambda(
+             []() noexcept { return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound); })}));
+    CHECK(combo.Value()->GetStyle() == DefaultSimpleComboButtonStyle().button);
 }
 
 } // namespace rocks::ui

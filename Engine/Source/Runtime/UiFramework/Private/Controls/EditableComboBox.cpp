@@ -6,6 +6,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -239,11 +240,23 @@ void EditableComboBox::FinishRename(StringView text, TextCommitReason reason) no
     }
 
     renaming_ = false;
+    // 접힐 편집 상자·확인 버튼에 초점이 있었는지 먼저 본다(보이기를 되돌린 뒤 콤보로 옮긴다 —
+    // UE HandleAcceptButtonClicked, 보이지 않는 요소가 키를 받지 않게).
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> focus = app ? app->GetFocus(0) : SharedPtr<Element>{};
+    const bool focusInside = focus && (focus->IsWithin(*box_) || focus->IsWithin(*confirm_));
     box_->SetVisibility(Visibility::Collapsed);
     confirm_->SetVisibility(Visibility::Collapsed);
     combo_->SetVisibility(Visibility::Visible);
     rename_->SetVisibility(renameVisible_ ? Visibility::Visible : Visibility::Collapsed);
     UpdateButtons();
+    if (focusInside) {
+        if (auto moved = app->SetFocus(0, *combo_->Combo()); !moved) {
+            Log::Warning(LogEditableComboBox, "Focus could not return to the combo: {Error}",
+                         ErrorCodeName(moved.Error()));
+        }
+    }
+
     // 취소(Escape)는 알리지 않는다(UE SEditableComboBox 333행).
     if (reason != TextCommitReason::Cleared) {
         onRenamed_.ExecuteIfBound(text, reason);

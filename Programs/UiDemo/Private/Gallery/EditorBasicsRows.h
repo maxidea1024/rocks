@@ -38,6 +38,7 @@ struct EditorBasicsSamples {
     // 링크 누름·이름 바꾸기·제안 확정 횟수다(self-test가 본다).
     SharedPtr<uint32> navigations;
     SharedPtr<uint32> renames;
+    SharedPtr<uint32> adds;
 };
 
 void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& status,

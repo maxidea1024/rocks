@@ -64,6 +64,7 @@ Result<void> SuggestionTextBox::Initialize(Args&& args) noexcept {
     box_ = box.Value();
     anchor_ = anchor.Value();
     commitOnSelect_ = args.commitOnSuggestionSelected;
+    revertOnEscape_ = args.revertTextOnEscape;
     onShowingSuggestions_ = Move(args.onShowingSuggestions);
     onShowingHistory_ = Move(args.onShowingHistory);
     onTextChanged_ = Move(args.onTextChanged);
@@ -73,6 +74,8 @@ Result<void> SuggestionTextBox::Initialize(Args&& args) noexcept {
     anchor_->SetMenuFactory(
         MenuAnchor::MenuFactory::CreateLambda([this]() noexcept { return MakeList(); }));
     EditableText& editor = box_->Editor();
+    editor.SetSelectAllTextOnCommit(args.selectAllTextOnCommit);
+    editor.SetRevertTextOnEscape(args.revertTextOnEscape);
     editor.SetOnKeyPreview(Delegate<KeyReply(const KeyEvent&)>::CreateLambda(
         [this](const KeyEvent& key) noexcept { return PreviewKey(key); }));
     editor.SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
@@ -107,6 +110,16 @@ void SuggestionTextBox::HandleTextChanged(StringView text) noexcept {
         return;
     }
 
+    // 콜백이 SetText로 글자를 바꿨을 수 있다 — 지금 글자로 이어 간다(text는 낡았을 수 있다).
+    String current(allocator_);
+    if (auto copied = current.TryAssign(GetText()); !copied) {
+        Log::Warning(LogSuggestionTextBox, "The typed text could not be read: {Error}",
+                     ErrorCodeName(copied.Error()));
+        CloseList();
+        return;
+    }
+
+    text = current.View();
     selected_ = -1;
     if (auto copied = original_.TryAssign(text); !copied) {
         Log::Warning(LogSuggestionTextBox, "The typed text could not be remembered: {Error}",
@@ -209,6 +222,12 @@ KeyReply SuggestionTextBox::PreviewKey(const KeyEvent& key) noexcept {
 
             return KeyReply::Unhandled();
         case input::Key::Escape:
+            // revertTextOnEscape면 팝업만 닫고 편집기가 초점 받은 때의 글자로 되돌린다.
+            if (revertOnEscape_) {
+                CloseList();
+                return KeyReply::Unhandled();
+            }
+
             SetEditorText(original_.View());
             CloseList();
             return KeyReply::Handled();

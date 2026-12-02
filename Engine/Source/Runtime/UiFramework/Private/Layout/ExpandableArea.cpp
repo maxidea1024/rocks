@@ -1,6 +1,9 @@
+#include "ExpandableHeaderButton.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/PaintList.h>
+#include <UiFramework/Application/Application.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Button.h>
@@ -45,7 +48,7 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto header = SharedPtr<Button>::TryMake(allocator_, allocator_);
+    auto header = SharedPtr<ExpandableHeaderButton>::TryMake(allocator_, allocator_);
     auto arrow = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto headerSlot = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
@@ -142,8 +145,10 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
             rollout_->SetVisibility(Visibility::Collapsed);
         }
     }));
-    header_->SetOnClicked(
-        Delegate<void()>::CreateLambda([this]() noexcept { SetExpanded(!expanded_, true); }));
+    header.Value()->SetExpandedState(expanded_);
+    // 머리 누름은 애니메이션이다(UE OnHeaderClicked → SetExpanded_Animated).
+    header_->SetOnClicked(Delegate<void()>::CreateLambda(
+        [this]() noexcept { ChangeExpansion(!expanded_, true, animate_); }));
     return ApplyArrow();
 }
 
@@ -154,7 +159,10 @@ Result<void> ExpandableArea::ApplyArrow() noexcept {
 
 Result<void> ExpandableArea::ReplaceContent(SizeBox& slot, SharedPtr<Element> content) noexcept {
     while (slot.ChildCount() > 0) {
-        (void)slot.RemoveChild(*slot.ChildAt(0));
+        if (!slot.RemoveChild(*slot.ChildAt(0))) {
+            Log::Warning(LogExpandableArea, "The expandable area content could not be removed");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     return content ? slot.TryAddChild(content) : Result<void>::Success();
@@ -179,6 +187,28 @@ SizeBox* ExpandableArea::BodySlot() const noexcept {
 }
 
 void ExpandableArea::SetExpanded(bool expanded, bool notify) noexcept {
+    ChangeExpansion(expanded, notify, false);
+}
+
+void ExpandableArea::MoveFocusOutOfBody() noexcept {
+    // 접힌 본문에 초점이 남으면 보이지 않는 요소가 키를 받는다 — 머리로 옮긴다.
+    Application* app = Application::Find(*this);
+    if (!app) {
+        return;
+    }
+
+    const SharedPtr<Element> focus = app->GetFocus(0);
+    if (!focus || !focus->IsWithin(*rollout_)) {
+        return;
+    }
+
+    if (auto moved = app->SetFocus(0, *header_); !moved) {
+        Log::Warning(LogExpandableArea, "Focus could not leave the collapsed body: {Error}",
+                     ErrorCodeName(moved.Error()));
+    }
+}
+
+void ExpandableArea::ChangeExpansion(bool expanded, bool notify, bool animate) noexcept {
     if (!header_ || expanded_ == expanded) {
         return;
     }
@@ -189,12 +219,15 @@ void ExpandableArea::SetExpanded(bool expanded, bool notify) noexcept {
                      ErrorCodeName(arrowed.Error()));
     }
 
+    StaticElementCast<ExpandableHeaderButton>(*header_).SetExpandedState(expanded_);
     if (expanded_) {
         rollout_->SetVisibility(Visibility::Visible);
+    } else {
+        MoveFocusOutOfBody();
     }
 
     const float target = expanded_ ? 1.0f : 0.0f;
-    if (animate_) {
+    if (animate) {
         rollout_->AnimateTo(target, ExpandableRolloutSeconds,
                             expanded_ ? RolloutEasing::CubicOut : RolloutEasing::CubicIn);
     } else {

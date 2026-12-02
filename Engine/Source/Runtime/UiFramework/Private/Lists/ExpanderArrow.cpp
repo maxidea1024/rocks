@@ -34,6 +34,11 @@ ExpanderArrow::ExpanderArrow(Allocator& allocator) noexcept : Element(allocator)
 }
 
 void ExpanderArrow::Bind(const TableItem& item) noexcept {
+    // 다른 항목에 다시 묶이면 앞 누름은 잊는다.
+    if (item.key != item_.key) {
+        pressed_ = false;
+    }
+
     item_ = item;
     InvalidateLayout();
 }
@@ -172,13 +177,15 @@ PointerReply ExpanderArrow::OnPointerEvent(const PointerEvent& event) noexcept {
         return Element::OnPointerEvent(event);
     }
 
-    pressed_ = true;
     TreeView* tree = FindTree(*this);
     if (!tree) {
         Log::Warning(LogExpanderArrow, "The expander arrow for key {Key} is not inside a tree view",
                      item_.key);
         return {.handled = true};
     }
+
+    // 누름을 잡아 그 올림을 이 화살표가 받는다(밖에서 떼도 — 행이 엉뚱한 올림을 받지 않게).
+    pressed_ = true;
 
     const Application* app = Application::Find(*this);
     const bool shift = app && app->IsShiftDown(event.userId);
@@ -190,7 +197,13 @@ PointerReply ExpanderArrow::OnPointerEvent(const PointerEvent& event) noexcept {
                      item_.key, ErrorCodeName(toggled.Error()));
     }
 
-    return {.handled = true};
+    return {.handled = true, .capture = true};
+}
+
+void ExpanderArrow::OnPointerCaptureLost(PointerSource source, uint32 user,
+                                         uint32 pointer) noexcept {
+    Element::OnPointerCaptureLost(source, user, pointer);
+    pressed_ = false;
 }
 
 void ExpanderArrow::OnMouseEnter(uint32 user) noexcept {

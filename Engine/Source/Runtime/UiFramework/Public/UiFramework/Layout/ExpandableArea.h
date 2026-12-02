@@ -23,11 +23,12 @@ inline constexpr float ExpandableCornerRadius = 4;
 inline constexpr double ExpandableRolloutSeconds = 0.1;
 
 // 펼침 영역이다(Docs/Design/UiToolkit 31.6절 — UE SExpandableArea): 머리(NoBorder 버튼 — 화살표 +
-// 제목 또는 머리 내용)와 본문. 머리를 누르거나(Space·Enter 포함) SetExpanded로 펼치고 접는다 —
-// 펼침은 0.1초 CubicOut, 접힘은 CubicIn(animate를 끄면 바로)이고 접힘이 끝나면 본문은 Collapsed다.
-// UE처럼 프로그램 변경도 OnExpansionChanged를 부른다(notify = false로 끈다 — UMG 위젯은 끈다). 최대
-// 높이는 위젯 전체(머리 포함) 원하는 높이를 자른다(UE MaxHeight). 본문 brush를 따로 주면 머리만
-// 테두리 brush를 쓴다(UE bBodyDiffers). 자식 0은 머리 버튼, 1은 본문(펼침 상자)이다.
+// 제목 또는 머리 내용)와 본문. 머리 누름(Space·Enter 포함)은 애니메이션으로 펼치고 접는다(UE
+// SetExpanded_Animated — 펼침 0.1초 CubicOut, 접힘 CubicIn, animate를 끄면 바로). SetExpanded는
+// UE처럼 바로 바꾼다(JumpToEnd·JumpToStart). 접히면 본문은 Collapsed이고 본문 안 초점은 머리로
+// 옮긴다. UE처럼 프로그램 변경도 OnExpansionChanged를 부른다(notify = false로 끈다 — UMG 위젯은
+// 끈다). 최대 높이는 위젯 전체(머리 포함) 원하는 높이를 자른다(UE MaxHeight). 본문 brush를 따로
+// 주면 머리만 테두리 brush를 쓴다(UE bBodyDiffers). 자식 0은 머리 버튼, 1은 본문(펼침 상자)이다.
 //
 // 사용 예:
 //   auto area = SharedPtr<ExpandableArea>::TryMake(allocator, allocator, shaper);
@@ -67,6 +68,7 @@ public:
     // 내용을 담는 칸이다(UMG 위젯이 자식을 붙인다 — Initialize 전이면 nullptr).
     SizeBox* HeaderSlot() const noexcept;
     SizeBox* BodySlot() const noexcept;
+    // 바로 바꾼다(애니메이션 없음 — UE SExpandableArea::SetExpanded).
     void SetExpanded(bool expanded, bool notify = true) noexcept;
     bool IsExpanded() const noexcept;
     void SetOnExpansionChanged(ExpansionHandler&& handler) noexcept;
@@ -80,6 +82,8 @@ public:
 
 private:
     Result<void> ApplyArrow() noexcept;
+    void ChangeExpansion(bool expanded, bool notify, bool animate) noexcept;
+    void MoveFocusOutOfBody() noexcept;
     Result<void> ReplaceContent(SizeBox& slot, SharedPtr<Element> content) noexcept;
 
     Allocator& allocator_;

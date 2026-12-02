@@ -45,6 +45,11 @@ public:
         // 0이면 NormalFontSize다.
         float fontSize = 0;
         bool commitOnSuggestionSelected = false;
+        // EditableTextBox 인자다(UE SSuggestionTextBox SelectAllTextOnCommit·RevertTextOnEscape).
+        // Escape는 팝업이 열려 있으면 입력한 원문으로, revertTextOnEscape면 초점을 받은 때의 글자로
+        // 돌린다.
+        bool selectAllTextOnCommit = false;
+        bool revertTextOnEscape = false;
         SuggestionFactory onShowingSuggestions{};
         HistoryFactory onShowingHistory{};
         Delegate<void(StringView)> onTextChanged{};
@@ -96,6 +101,7 @@ private:
     int32 selected_ = -1;
     float fontSize_ = 0;
     bool commitOnSelect_ = false;
+    bool revertOnEscape_ = false;
     bool ignoreChanges_ = false;
     SuggestionFactory onShowingSuggestions_;
     HistoryFactory onShowingHistory_;

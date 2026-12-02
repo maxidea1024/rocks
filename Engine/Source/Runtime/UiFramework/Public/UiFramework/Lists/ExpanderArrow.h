@@ -45,6 +45,7 @@ public:
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
+    void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;

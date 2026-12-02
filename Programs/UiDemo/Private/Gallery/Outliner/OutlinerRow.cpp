@@ -123,6 +123,8 @@ Result<void> OutlinerRow::Initialize(GalleryContext& context,
     eyeIcon_ = eyeIcon.Value();
     eye_ = eye.Value();
     expander_ = expander.Value();
+    // 계층 선을 그린다(UE SSceneOutliner — SExpanderArrow ShouldDrawWires).
+    expander_->SetDrawWires(true);
     classIcon_ = classIcon.Value();
     label_ = label.Value();
     type_ = type.Value();

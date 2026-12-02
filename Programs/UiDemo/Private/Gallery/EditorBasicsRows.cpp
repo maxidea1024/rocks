@@ -35,14 +35,16 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
     auto shaper = SharedPtr<DemoTextShaper>::TryMake(allocator, allocator, context.text);
     auto navigations = SharedPtr<uint32>::TryMake(allocator, 0u);
     auto renames = SharedPtr<uint32>::TryMake(allocator, 0u);
+    auto adds = SharedPtr<uint32>::TryMake(allocator, 0u);
     if (!status.Take(shaper, "editor basics shaper") || !status.Take(navigations) ||
-        !status.Take(renames)) {
+        !status.Take(renames) || !status.Take(adds)) {
         return;
     }
 
     const SharedPtr<TextShaper> text = shaper.Value();
     samples.navigations = navigations.Value();
     samples.renames = renames.Value();
+    samples.adds = adds.Value();
 
     // 세그먼트 하나 고름·여럿 고름이다.
     {
@@ -158,10 +160,12 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
             auto ready = quality.Value()->Initialize({.options = QualityOptions, .selected = 2});
             EditableComboBox* raw = presets.Value().Get();
             const SharedPtr<uint32> counter = samples.renames;
+            const SharedPtr<uint32> added = samples.adds;
             if (ready) {
                 ready = presets.Value()->Initialize(
                     {.options = PresetOptions,
                      .selected = 0,
+                     .onAdd = Delegate<void()>::CreateLambda([added]() noexcept { ++*added; }),
                      .onGetEditableText = EditableComboBox::EditableTextFactory::CreateLambda(
                          [raw](String& out) noexcept {
                              return static_cast<bool>(out.TryAssign(raw->Combo()->SelectedText()));
