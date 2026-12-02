@@ -238,6 +238,8 @@ public static class MetadataRunner
 
                 // 리플렉션 클래스·struct의 표지(ROCKS_GENERATED_BODY)를 요구한다(Docs/Design/ReflectionGeneratedSources.ko.md 8.1절).
                 arguments.Add("--require-generated-body");
+                // inventory 대조는 생성 실행 안에서 한다(모듈마다 `ids verify` 프로세스를 띄우지 않는다 — ReflectionHeaderParser HP7c).
+                arguments.Add("--verify-inventory");
                 // 앞단(인자라 메타 key에 든다). shadow의 게시 출력은 clang 앞단 것이다.
                 arguments.Add(frontEnd == MetadataFrontEnd.Header ? "--frontend=header" : "--frontend=clang");
                 // clang-format은 빌드가 한 번 푼 실행 파일을 넘긴다(Docs/Design/BuildReuse 2.3절). 계측·의존 기록은 stage 바로 아래에 받는다.
@@ -245,7 +247,7 @@ public static class MetadataRunner
                 string dependencyRecord = Path.Combine(stage, run.Name + ".meta.deps.json");
                 if (session is not null)
                 {
-                    arguments.AddRange(["--clang-format", session.ClangFormat, "--phase-report", phaseReport]);
+                    arguments.AddRange(["--phase-report", phaseReport]);
                     // 앞단 모델 덤프(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 진단 자료, 인자라 메타 key에 든다).
                     if (Environment.GetEnvironmentVariable(FrontEndDumpVariable) is { Length: > 0 } dumpDirectory)
                     {
@@ -437,41 +439,7 @@ public static class MetadataRunner
                 return moduleCode;
             }
 
-            // 명세별 inventory 검증, 그 뒤 명세 사이 ID 중복 검증(SDK 동봉 명세 포함).
-            // 모듈마다 독립이라 모듈과 같은 병렬도로 함께 돌린다. 실패는 모듈 순서에서 가장 앞선 것을 알린다.
-            using (var idsSlots = new SemaphoreSlim(moduleParallelism))
-            {
-                MetadataModule[] verifiedRuns = [.. runs.Where(run => !skipped.Contains(run.Name))];
-                int[] verifiedCodes = await Task.WhenAll(verifiedRuns.Select(async run =>
-                {
-                    await idsSlots.WaitAsync(cancellationToken);
-                    try
-                    {
-                        long idsStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                        int verified = await RunIdsAsync(context, toolchain, compilerTool,
-                            ["ids", "verify", "--manifest", run.Manifest, "--inventory", Inventory(run.Name)], cancellationToken);
-                        lock (moduleGate)
-                        {
-                            if (reports.TryGetValue(run.Name, out System.Text.Json.Nodes.JsonObject? entry))
-                            {
-                                entry["idsMilliseconds"] = (long)System.Diagnostics.Stopwatch.GetElapsedTime(idsStart).TotalMilliseconds;
-                            }
-                        }
-
-                        return verified;
-                    }
-                    finally
-                    {
-                        idsSlots.Release();
-                    }
-                }));
-                if (verifiedCodes.FirstOrDefault(code => code != 0) is int failedIds and not 0)
-                {
-                    commandFailed = true;
-                    return failedIds;
-                }
-            }
-
+            // 명세별 inventory 검증은 생성 실행이 했다(--verify-inventory). 명세 사이 ID 중복 검증(SDK 동봉 명세 포함)만 여기서 한다.
             // 은퇴 항목만 남은 명세(ID 예약)도 넣어 예약된 ID·이름의 재사용을 막는다.
             var set = new List<string> { "ids", "verify-set" };
             foreach (string manifest in runs.Select(run => run.Manifest).Concat(plan.ReservedManifests)
@@ -609,7 +577,6 @@ public static class MetadataRunner
             new("format", MetadataSession.KeyFormat),
             new("tool", toolId),
             new("toolchain", session.ToolchainKey),
-            new("clang-format", session.ClangFormatDigest),
             new("arguments", MetadataActions.ArgumentsDigest(arguments, stage)),
             new("outputs", ToolchainIdentity.Digest([run.GeneratedPublic, run.GeneratedPrivate, run.GeneratedSource, run.Descriptor, run.BindingSchema,
                 run.Inventory])),
