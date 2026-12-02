@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 66(초안) | 2026-12-02 | 4장·19장 물리 재질 필드: `physicalMaterial` Hard `ObjectRef<PhysicalMaterial>`, 인스턴스 `overridePhysicalMaterial`·`physicalMaterial`(물리 PH7b1a 반영) |
+| 65(초안) | 2026-12-02 | 5.4절 V12 자리 노드 도달 판정 `FindReachingUnknownNodes`·`allStaticBranches`(교환 UXR14) |
 | 64(초안) | 2026-12-02 | 12.8절 MS3f2(MS-T10): 형식별 텍스처 예산은 셰이더 워커 상한 검사가 job에서 집행, D3D12 통과·D3D11만 실패 시험 |
 | 63(초안) | 2026-12-02 | 11.3절 EC3 머티리얼 정점 입력 표지 `usedWithMaterials`(UE UsedWithMaterials) — 머티리얼 조합·기본 머티리얼 완결 검사는 이것만, `BuiltinVertexInput` 제외 |
 | 62(초안) | 2026-12-02 | 11.3절 EC4b 형식 판 올림 때 기본 머티리얼은 `--asset-id`로 같은 id 재임포트(AssetSystem A2g) |

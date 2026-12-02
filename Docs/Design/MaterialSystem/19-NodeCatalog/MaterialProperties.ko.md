@@ -19,7 +19,7 @@
 
 | UE `UMaterial` 속성 | 줄 | Rocks | 상태 | 비고 |
 |---|---|---|---|---|
-| `PhysMaterial` | 462 | `physicalMaterial : SoftAssetRef` | 필드 + TODO | MPQ-PhysicalMaterial(PhysicsModule 물리 재질 에셋) |
+| `PhysMaterial` | 462 | `physicalMaterial : ObjectRef<PhysicalMaterial>`(Hard) | 구현(물리 PH7b1a — 개정 66) | — |
 | `PhysMaterialMask` | 466 | `physicalMaterialMask : MaterialAssetReference` | 필드 + TODO | MPQ-PhysicalMaterial |
 | `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaterialAssetReference[8]` | 필드 + TODO | MPQ-PhysicalMaterial |
 | `RenderTracePhysicalMaterialOutputs` | 474 | `renderTracePhysicalMaterials` | 필드 + TODO | MPQ-PhysicalMaterial, RenderTrace 플러그인 출력 노드와 짝 |
@@ -212,7 +212,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | (UE `LightmassSettings`의 `bOverride*`) | `lightBakeOverrides : MaterialLightBakeOverrides` | 필드 + TODO(MPQ-LightBake) |
 | (9.3절 Static Enum) | `staticEnumOverrides` | 필드 |
 | `PhysicalMaterialMap`(MIC) | `physicalMaterialMap : MaterialAssetReference[8]`(자기 값, 부모로 내려가지 않음 — UE `GetPhysicalMaterialFromMap`, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
-| `PhysMaterial`·`bOverridePhysMaterial` | `physicalMaterialOverride : Optional<MaterialAssetReference>`(값 없음 = 부모, null = 엔진 기본) | 필드 + TODO(MPQ-PhysicalMaterial) |
+| `PhysMaterial`·`bOverridePhysMaterial` | `overridePhysicalMaterial : bool`·`physicalMaterial : ObjectRef<PhysicalMaterial>`(거짓 = 부모, 참·null = 엔진 기본 — `ResolveMaterialPhysicalMaterial`) | 구현(물리 PH7b1a — 개정 66) |
 | MIC `PhysMaterialMask` | `physicalMaterialMask : MaterialAssetReference`(자기 값, 부모로 내려가지 않음, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
 | `NaniteOverrideMaterial` | `virtualizedGeometryOverride` | 필드 + TODO(MPQ-VirtualizedGeometry) |
 | `bOverrideSubsurfaceProfile`·`SpecularProfileOverride`·`ToonProfileOverride`와 bool들 | `subsurfaceProfileOverride`·`specularProfileOverride`·`toonProfileOverride : Optional<MaterialAssetReference>` | 필드 + TODO(profile MPQ) |
