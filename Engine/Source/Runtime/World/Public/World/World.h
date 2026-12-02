@@ -14,6 +14,7 @@
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.h>
 #include <World/Component.h>
+#include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/Subsystem.h>
 
@@ -492,9 +493,34 @@ public:
     // entityGuid)다(2.3절). 이 World 장부의 Actor가 아니면 빈 Guid다.
     Guid GetEntityId(ObjectHandle actor) const noexcept;
 
+    // target(Actor 또는 Actor 아래 객체)을 가리키는 EntityRef를
+    // 만든다(Docs/Design/WorldEditing.ko.md 2.5절). referrerLevel이 target Actor의 Level이면
+    // entity는 그 Actor의 원래 entityGuid(같은 레벨 패키지 안 참조 — 레벨 인스턴스마다 그 인스턴스
+    // 안으로 풀린다), 아니면(빈 handle 포함) World 안 Entity ID다(WE-D19). subPath는 Actor 아래
+    // 객체 경로('.'로 이은 이름 — Actor면 빈 값)다. 오류: target이 이 World 장부의 Actor나 그 아래
+    // 객체가 아니면(Level·World 밖 객체) InvalidArgument, 객체 접근 오류(StaleHandle 등)는 그 오류,
+    // 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto ref = world.MakeEntityRef(allocator, component);
+    //   const ObjectHandle same = ref ? world.Resolve(ref.Value()) : ObjectHandle{};
+    Result<EntityRef> MakeEntityRef(Allocator& allocator, ObjectHandle target,
+                                    ObjectHandle referrerLevel = {}) noexcept;
+
+    // ref가 가리키는 객체다(2.5절 — 약한 풀기). referrerLevel을 주면 먼저 그 Level의 인스턴스
+    // Guid로 결합한 Entity ID를 찾아 그 Level의 Actor면 그것을 쓰고, 아니면 값 그대로 World 색인을
+    // 찾는다. 그 Actor 아래로 subPath를 이름마다 내려간다. 없으면(상주하지 않음·파괴 요청됨·경로
+    // 없음) null handle이다.
+    ObjectHandle Resolve(const EntityRef& ref, ObjectHandle referrerLevel = {}) noexcept;
+
     // 레벨 인스턴스 Entity ID 결합의 도메인이다(Docs/Design/WorldEditing.ko.md WE-D15·WE-D18 —
     // 형식을 바꾸면 새 판 이름을 쓴다).
     static constexpr StringView LevelInstanceEntityDomain = "Rocks.World.LevelInstanceEntity.v1";
+
+    // EntityRef subPath의 이름 구분자와 Actor 아래 경로의 최대 깊이다(MakeEntityRef — 더 깊으면
+    // InvalidArgument).
+    static constexpr StringView EntityRefPathSeparator = ".";
+    static constexpr usize MaxEntityRefDepth = 16;
 
     // 이 World에 레코드가 있는 Actor인지다(Constructed·파괴 대기 포함, 정리 완료 후 false).
     bool HasActor(ObjectHandle actor) const noexcept;
@@ -901,6 +927,8 @@ private:
         bool pendingDestroy = false;
         // Level이 클러스터 루트다(Level 타입이 완전한 필드 배치일 때 — GC-S7).
         bool clustered = false;
+        // 레벨 인스턴스로 편입했으면 그 Guid다(단독 편입·CreateLevel은 빈 값 — WorldEditing 2.3절).
+        Guid instanceGuid;
     };
 
     // hook 실행 깊이를 세는 범위다. 깊이가 0이 아니면 Initialize·BeginPlay·Tick·Shutdown은 Busy다.

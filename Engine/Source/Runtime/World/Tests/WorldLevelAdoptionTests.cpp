@@ -29,6 +29,7 @@
 #include <World/Primitives/TriggerBox.generated.h>
 #include <World/Primitives/TriggerBox.h>
 #include <World/SceneComponent.generated.h>
+#include <World/SoftEntityId.h>
 #include <World/Private/LevelGraphTestAccess.h>
 #include <World/World.h>
 #include <math.h>
@@ -692,6 +693,82 @@ TEST(EntityId_AdoptionKeepsChecksAndCombinesInstanceIds) {
     }
 
     CHECK(world.FindActorByEntityId(aGuid) == a.Value());
+    REQUIRE(world.Shutdown());
+}
+
+// Entity 참조(Docs/Design/WorldEditing.ko.md 2.5절): Actor·Component 왕복, 파괴 요청 뒤 null,
+// Level· World 밖 객체 거부, 같은 레벨을 인스턴스 둘로 편입했을 때 그 Level 기준 참조(원래 값)가 각
+// 인스턴스 안으로 풀리고, 다른 Level 기준 참조(Entity ID)는 그 인스턴스의 Actor로 풀린다.
+TEST(EntityRef_MakeAndResolveFollowLevelScope) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto source = world.CreateLevel("Refs");
+    REQUIRE(source);
+    SpawnParams params;
+    params.level = source.Value();
+    auto holder = world.SpawnActor<Actor>(params);
+    REQUIRE(holder);
+    auto scene = world.AddComponent<SceneComponent>(holder.Value());
+    REQUIRE(scene);
+
+    // 단독 Level: Actor는 빈 경로, Component는 이름 경로.
+    auto actorRef = world.MakeEntityRef(fixture.allocator, holder.Value());
+    auto sceneRef = world.MakeEntityRef(fixture.allocator, scene.Value());
+    REQUIRE(actorRef && sceneRef);
+    CHECK(actorRef.Value().subPath.IsEmpty());
+    CHECK(!sceneRef.Value().subPath.IsEmpty());
+    CHECK(world.Resolve(actorRef.Value()) == holder.Value());
+    CHECK(world.Resolve(sceneRef.Value()) == scene.Value());
+    auto levelRef = world.MakeEntityRef(fixture.allocator, source.Value());
+    CHECK(!levelRef && levelRef.Error() == ErrorCode::InvalidArgument);
+
+    // 같은 Level을 인스턴스 둘로 편입한다.
+    const Guid instances[2] = {fixture.Instance(), fixture.Instance()};
+    ObjectHandle levels[2];
+    ObjectHandle placedScenes[2];
+    for (usize copy = 0; copy < 2; ++copy) {
+        auto reloaded = fixture.SaveAndReload(source.Value());
+        REQUIRE(reloaded);
+        levels[copy] = reloaded.Value().Handle();
+        auto adopted = world.AdoptLevel(Move(reloaded.Value()), instances[copy]);
+        REQUIRE(adopted);
+        auto actor = world.With<Level>(levels[copy],
+                                       [](Level& level) noexcept { return level.Actors()[0]; });
+        REQUIRE(actor);
+        ObjectHandle components[1];
+        auto count = world.GetComponents(actor.Value(), Span<ObjectHandle>(components, 1));
+        REQUIRE(count && count.Value() == 1);
+        placedScenes[copy] = components[0];
+    }
+
+    // 인스턴스 0의 Level 기준 참조는 원래 값이고, 같은 값이 각 인스턴스 Level 기준으로 그 안의
+    // Component로 풀린다. Level 문맥 없이 풀면 원래 값과 같은 Entity ID인 단독 원본이다.
+    auto local = world.MakeEntityRef(fixture.allocator, placedScenes[0], levels[0]);
+    REQUIRE(local);
+    CHECK(local.Value().entity == world.GetEntityId(holder.Value()));
+    CHECK(world.Resolve(local.Value(), levels[0]) == placedScenes[0]);
+    CHECK(world.Resolve(local.Value(), levels[1]) == placedScenes[1]);
+    CHECK(world.Resolve(local.Value()) == scene.Value());
+
+    // 다른 Level(원본) 기준 참조는 인스턴스 1의 Entity ID다.
+    auto foreign = world.MakeEntityRef(fixture.allocator, placedScenes[1], source.Value());
+    REQUIRE(foreign);
+    CHECK(world.Resolve(foreign.Value(), source.Value()) == placedScenes[1]);
+    CHECK(world.Resolve(foreign.Value()) == placedScenes[1]);
+
+    // SoftEntityId 값 왕복.
+    SoftEntityId stored(fixture.allocator);
+    REQUIRE(stored.Assign(foreign.Value()));
+    auto back = stored.ToRef(fixture.allocator);
+    REQUIRE(back);
+    CHECK(world.Resolve(back.Value()) == placedScenes[1]);
+
+    // 파괴 요청 뒤에는 풀리지 않는다.
+    REQUIRE(world.DestroyActor(holder.Value()));
+    CHECK(world.Resolve(actorRef.Value()).IsNull());
+    CHECK(world.Resolve(sceneRef.Value()).IsNull());
     REQUIRE(world.Shutdown());
 }
 
