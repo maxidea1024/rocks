@@ -33,6 +33,9 @@ protected:
     ColorRef PaintForegroundColor(bool disabled) const noexcept override;
 
 private:
+    // 선택되었거나 포인터가 올라온 탭에만 닫기 버튼을 표시한다.
+    void UpdateCloseButtonVisibility() noexcept;
+
     // 세로 배율을 곱한 탭 여백이다(UE SDockTab::GetTabPadding).
     Vec4 Padding() const noexcept;
 

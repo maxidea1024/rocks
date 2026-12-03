@@ -2,6 +2,7 @@
 #include <Core/Text/Json.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
 
 // 독 배치 시험이다(Docs/Design/RocksStrata 5장 — FrameTests에서 옮김): 탭 옮기기·복원과
@@ -9,6 +10,52 @@
 
 using namespace rocks;
 using namespace rocks::ui;
+
+TEST(ToolElements_DockTabCloseButtonFollowsSelectionAndPointer) {
+    SystemAllocator allocator;
+    auto manager = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto firstTitle = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto secondTitle = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto firstBody = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto secondBody = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(manager && firstTitle && secondTitle && firstBody && secondBody);
+    firstTitle.Value()->SetDesiredSize({100, 16});
+    secondTitle.Value()->SetDesiredSize({100, 16});
+    REQUIRE(manager.Value()->RegisterTab({"First", firstTitle.Value(), firstBody.Value()}));
+    REQUIRE(manager.Value()->RegisterTab({"Second", secondTitle.Value(), secondBody.Value()}));
+    REQUIRE(manager.Value()->OpenTab("First"));
+    REQUIRE(manager.Value()->Dock("Second", "First", DockSide::Center));
+
+    Application app(allocator);
+    app.SetRoot(manager.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({500, 300}, {}), 1));
+    Element* firstHeader = firstTitle.Value()->Parent()->Parent();
+    Element* secondHeader = secondTitle.Value()->Parent()->Parent();
+    Element* close = firstHeader->ChildAt(1);
+    Element* selectedClose = secondHeader->ChildAt(1);
+    REQUIRE(close && selectedClose);
+    CHECK(close->GetRenderOpacity() == 0.0f);
+    CHECK(!close->IsAccessible());
+    CHECK(selectedClose->GetRenderOpacity() == 1.0f);
+    CHECK(selectedClose->IsAccessible());
+    CHECK(selectedClose->SupportsKeyboardFocus());
+    REQUIRE(app.SetFocus(0, *selectedClose));
+    REQUIRE(manager.Value()->ActivateTab("First"));
+    CHECK(!app.GetFocus(0));
+    CHECK(close->IsAccessible());
+    REQUIRE(manager.Value()->ActivateTab("Second"));
+    const Geometry& bounds = close->GetGeometry();
+    const Vec2 point = bounds.render.Apply(bounds.size * 0.5f);
+    REQUIRE(app.RoutePointer({PointerEventType::Move, point}));
+    CHECK(close->GetRenderOpacity() == 1.0f);
+    REQUIRE(app.RoutePointer({PointerEventType::Down, point}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {0, 100}}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, point}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, point}));
+    CHECK(!manager.Value()->IsOpen("First"));
+    CHECK(manager.Value()->IsOpen("Second"));
+    app.SetRoot({});
+}
 
 TEST(ToolElements_DockTransferAndRestorePreserveOpenTabs) {
     SystemAllocator allocator;
