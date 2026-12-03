@@ -2,6 +2,8 @@
 
 #include "../SampleNames.h"
 
+#include <Core/Algorithms.h>
+
 namespace rocks::ui::gallery {
 
 namespace {
@@ -67,7 +69,7 @@ Result<void> BrowserModel::Seed() noexcept {
     // 26.12절 견본 폴더다(parent는 이 표의 번호, -1이면 Content).
     constexpr SeedFolder folders[] = {{"StarterContent", -1}, {"Materials", 0}, {"Textures", 0},
                                       {"Meshes", 0},          {"Maps", 0},      {"Characters", -1},
-                                      {"Audio", -1},          {"Curves", -1}};
+                                      {"Audio", -1},          {"Curves", -1},   {"Showcase", -1}};
     constexpr usize FolderCountSeed = sizeof(folders) / sizeof(folders[0]);
     uint32 ids[FolderCountSeed] = {};
     for (usize i = 0; i < FolderCountSeed; ++i) {
@@ -102,11 +104,101 @@ Result<void> BrowserModel::Seed() noexcept {
         {6, types::Sound, "S_Footstep"},
         {6, types::Sound, "S_Wind"},
         {7, types::Curve, "C_Falloff"},
+        {8, types::Material, "M_Stone"},
+        {8, types::MaterialInstance, "MI_Stone_Wet"},
+        {8, types::Texture, "T_Stone_BaseColor"},
+        {8, types::TextureCube, "TC_Sky"},
+        {8, types::RenderTarget, "RT_Portal"},
+        {8, types::StaticMesh, "SM_Column"},
+        {8, types::SkeletalMesh, "SK_Hero"},
+        {8, types::Skeleton, "SKEL_Hero"},
+        {8, types::AnimationSequence, "A_Hero_Run"},
+        {8, types::AnimationMontage, "AM_Hero_Attack"},
+        {8, types::BlendSpace, "BS_Hero_Locomotion"},
+        {8, types::AnimationGraph, "AG_Hero"},
+        {8, types::PhysicsAsset, "PA_Hero"},
+        {8, types::Level, "L_Courtyard"},
+        {8, types::Prefab, "PF_Lantern"},
+        {8, types::ParticleSystem, "FX_Sparks"},
+        {8, types::Sound, "S_Footstep"},
+        {8, types::SoundCue, "SC_Footsteps"},
+        {8, types::SoundAttenuation, "SA_Ambience"},
+        {8, types::Curve, "C_Jump"},
+        {8, types::Font, "F_Interface"},
+        {8, types::DataTable, "DT_Items"},
+        {8, types::DataAsset, "DA_Character"},
+        {8, types::UserInterface, "UI_Inventory"},
+        {8, types::Timeline, "TL_Door"},
+        {8, types::Sequence, "SEQ_Intro"},
+        {8, types::Landscape, "LS_Terrain"},
+        {8, types::PostProcess, "PP_Interior"},
     };
     for (const SeedAsset& asset : assets) {
         auto added = Add(ids[asset.folder], false, asset.type, asset.name, false);
         if (!added) {
             return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return SeedEnvironment(content.Value());
+}
+
+Result<void> BrowserModel::SeedEnvironment(uint32 content) noexcept {
+    namespace types = browser_types;
+    struct Series {
+        StringView stem;
+        const BrowserAssetType& type;
+    };
+    struct Collection {
+        StringView folder;
+        Span<const Series> series;
+        uint32 variants;
+    };
+
+    constexpr Series foliage[] = {{"SM_Fern", types::StaticMesh},
+                                  {"SM_Birch", types::StaticMesh},
+                                  {"M_Leaves", types::Material},
+                                  {"PF_ShrubCluster", types::Prefab}};
+    constexpr Series props[] = {{"SM_Crate", types::StaticMesh},
+                                {"SM_Lamp", types::StaticMesh},
+                                {"M_PaintedMetal", types::Material},
+                                {"PF_Workbench", types::Prefab}};
+    constexpr Series surfaces[] = {{"M_Granite", types::Material},
+                                   {"T_Granite_BaseColor", types::Texture},
+                                   {"T_Granite_Normal", types::Texture},
+                                   {"T_Granite_Roughness", types::Texture},
+                                   {"M_WeatheredWood", types::Material},
+                                   {"T_WeatheredWood_BaseColor", types::Texture},
+                                   {"T_WeatheredWood_Normal", types::Texture},
+                                   {"T_WeatheredWood_Roughness", types::Texture}};
+    const Collection collections[] = {
+        {"Foliage", foliage, 12}, {"Props", props, 64}, {"Surfaces", surfaces, 256}};
+
+    auto environment = Add(content, true, types::Folder, "Environment", false);
+    if (!environment) {
+        return Result<void>::Failure(environment.Error());
+    }
+
+    StringBuilder<> name(allocator_);
+    for (const Collection& collection : collections) {
+        auto folder = Add(environment.Value(), true, types::Folder, collection.folder, false);
+        if (!folder) {
+            return Result<void>::Failure(folder.Error());
+        }
+
+        for (uint32 variant = 1; variant <= collection.variants; ++variant) {
+            for (const Series& series : collection.series) {
+                name.Clear();
+                if (auto formatted = name.TryAppendFormat("{}_{:03}", series.stem, variant);
+                    !formatted) {
+                    return formatted;
+                }
+
+                auto added = Add(folder.Value(), false, series.type, name.View(), false);
+                if (!added) {
+                    return Result<void>::Failure(added.Error());
+                }
+            }
         }
     }
 
@@ -130,13 +222,16 @@ Span<const BrowserItem> BrowserModel::Items() const noexcept {
 }
 
 usize BrowserModel::IndexOf(uint32 id) const noexcept {
-    for (usize i = 0; i < items_.Size(); ++i) {
-        if (items_[i].id == id) {
-            return i;
-        }
+    if (id < items_.Size() && items_[id].id == id) {
+        return id;
     }
 
-    return items_.Size();
+    // ID는 추가할 때마다 증가하며 중간 항목을 지워도 정렬 순서는 유지된다.
+    const usize index =
+        algo::LowerBound(items_.View(), id, [](const BrowserItem& item, uint32 key) noexcept {
+            return item.id < key;
+        });
+    return index < items_.Size() && items_[index].id == id ? index : items_.Size();
 }
 
 const BrowserItem* BrowserModel::Find(uint32 id) const noexcept {
@@ -176,7 +271,7 @@ bool BrowserModel::Precedes(const BrowserItem& a, const BrowserItem& b, BrowserS
     int32 compared = 0;
     if (column == BrowserSortColumn::Type) {
         compared = CompareNamesNoCase(a.type->name, b.type->name);
-    } else if (column == BrowserSortColumn::Path) {
+    } else if (column == BrowserSortColumn::Path && (a.folder || a.parent != b.parent)) {
         StringBuilder<> left(allocator_);
         StringBuilder<> right(allocator_);
         if (AppendFolderPath(a.id, left) && AppendFolderPath(b.id, right)) {
@@ -299,17 +394,9 @@ Result<void> BrowserModel::Collect(uint32 folder, StringView query, uint32 typeM
         }
     }
 
-    // 견본 항목은 수십 개라 삽입 정렬이다.
-    for (usize i = 1; i < out.Size(); ++i) {
-        const uint32 moving = out[i];
-        usize slot = i;
-        while (slot > 0 && Precedes(*Find(moving), *Find(out[slot - 1]), column, ascending)) {
-            out[slot] = out[slot - 1];
-            --slot;
-        }
-
-        out[slot] = moving;
-    }
+    out.Sort([&](uint32 left, uint32 right) noexcept {
+        return Precedes(*Find(left), *Find(right), column, ascending);
+    });
 
     return Result<void>::Success();
 }

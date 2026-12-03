@@ -102,14 +102,14 @@ Result<void> ExpanderArrow::PaintWires(PaintList& list, int32 layer) const noexc
     const uint32 levels = item_.depth + 1;
     const float half = size.y * 0.5f;
     auto painted = Result<void>::Success();
-    for (uint32 level = 0; painted && level < levels && level < MaxTableWireDepth; ++level) {
+    for (uint32 level = 1; painted && level < levels && level < MaxTableWireDepth; ++level) {
         if ((item_.wires & (uint64{1} << level)) != 0) {
             painted = bar(indent_ * static_cast<float>(level) - ExpanderWireOffset, 0,
                           ExpanderWireThickness, size.y);
         }
     }
 
-    if (painted && item_.lastChild) {
+    if (painted && levels > 1 && item_.lastChild) {
         painted = bar(indent_ * static_cast<float>(levels - 1) - ExpanderWireOffset, 0,
                       ExpanderWireThickness, half + ExpanderWireThickness * 0.5f);
     }

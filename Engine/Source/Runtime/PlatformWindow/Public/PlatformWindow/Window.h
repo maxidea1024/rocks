@@ -8,6 +8,7 @@
 #include <Core/Math/Rect.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
+#include <Core/Text/String.h>
 #include <Core/Result.h>
 #include <Input/InputEvent.h>
 #include <Input/MotorValues.h>
@@ -15,6 +16,14 @@
 #include <PlatformWindow/WindowIconImage.h>
 
 namespace rocks::platform {
+
+// 외부 파일 드래그는 창 진입부터 이탈 또는 드롭까지 같은 창 스레드에서 전달된다.
+enum class FileDragPhase : uint8 {
+    Enter,
+    Over,
+    Leave,
+    Drop
+};
 
 // 창 테두리를 누가 그리는지다(UE FGenericWindowDefinition::HasOSWindowBorder). System은 OS 제목
 // 막대·버튼(게임 기본), Custom은 테두리 없이 UI가 제목 막대와 최소화·최대화·닫기를 그린다(에디터 —
@@ -149,6 +158,14 @@ enum class WindowMode : uint8 {
 // - 키는 스캔코드(물리 위치) 기준 input::Key이고, 입력 문자는 Text 이벤트(UTF-32)로 따로 온다.
 class ROCKS_PLATFORMWINDOW_API Window {
 public:
+    // Runs on the window thread while pumping OS messages. Paths are UTF-8 and valid for the
+    // callback.
+    using FileDropHandler = Delegate<void(IntVec2, Span<const String>)>;
+    virtual Result<void> SetFileDropHandler(FileDropHandler&& handler) noexcept;
+    // 좌표는 클라이언트 픽셀이다. Enter/Over의 반환값이 OS의 드롭 허용 커서를 결정한다.
+    // 경로는 Drop에서만 유효하며, 반환값은 실제 드롭 처리 성공 여부다.
+    using FileDragHandler = Delegate<bool(FileDragPhase, IntVec2, Span<const String>)>;
+    virtual Result<void> SetFileDragHandler(FileDragHandler&& handler) noexcept;
     // 창을 만든다. 크기 0·잘못된 UTF-8 제목은 InvalidArgument(창을 만들기 전에 거른다), 창
     // backend가 없는 플랫폼은 Unsupported, OS 실패는 DependencyFailed다. report가 null이 아니면
     // 결과를 채운다(OS 실패면 실패한 호출과 GetLastError). 실패 로그는 호출자가 남긴다.

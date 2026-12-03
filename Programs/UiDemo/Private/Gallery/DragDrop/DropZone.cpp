@@ -23,10 +23,12 @@ constexpr StringView ContentsSeparator = ", ";
 
 } // namespace
 
-DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status,
-                   bool colorsOnly) noexcept
+DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly,
+                   bool externalFilesOnly) noexcept
     : Element(context.allocator), context_(context), status_(Move(status)), colorsOnly_(colorsOnly),
-      title_(context.allocator), contents_(context.allocator) {
+      externalFilesOnly_(externalFilesOnly), title_(context.allocator),
+      contents_(context.allocator) {
+    SetClipToBounds(true);
 }
 
 Result<void> DropZone::Initialize(StringView title) noexcept {
@@ -59,6 +61,39 @@ void DropZone::Clear() noexcept {
     contents_.Clear();
     drops_ = 0;
     ShowContents();
+}
+
+void DropZone::ShowFiles(Span<const String> paths) noexcept {
+    contents_.Clear();
+    for (const String& path : paths) {
+        const StringView text = path.View();
+        usize start = 0;
+        for (usize i = 0; i < text.ByteCount(); ++i) {
+            if (text.Data()[i] == '/' || text.Data()[i] == '\\') {
+                start = i + 1;
+            }
+        }
+        if ((!contents_.IsEmpty() && !contents_.TryAppend(ContentsSeparator)) ||
+            !contents_.TryAppend(text.SliceBytes(start, text.ByteCount() - start))) {
+            Log::Warning(LogDropZone, "Dropped file names could not be displayed");
+            break;
+        }
+    }
+    drops_ += paths.Size();
+    ShowContents();
+    status_->Report(contents_.View());
+}
+
+void DropZone::SetExternalDragOver(bool over) noexcept {
+    if (!externalFilesOnly_) {
+        return;
+    }
+    if (over) {
+        verdict_ = true;
+    } else {
+        verdict_.Reset();
+    }
+    InvalidatePaint();
 }
 
 usize DropZone::DropCount() const noexcept {
@@ -98,14 +133,21 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
         width = DropZoneVerdictOutline;
     }
 
-    const Brush box =
-        Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), DropZoneRadius, outline, width);
+    LinearColor fill = theme.Get(ThemeSlot::Recessed);
+    if (externalFilesOnly_ && verdict_ && verdict_.Value()) {
+        const LinearColor accent = theme.Get(ThemeSlot::Primary);
+        fill.r = fill.r * 0.78f + accent.r * 0.22f;
+        fill.g = fill.g * 0.78f + accent.g * 0.22f;
+        fill.b = fill.b * 0.78f + accent.b * 0.22f;
+    }
+    const Brush box = Brush::RoundedBox(fill, DropZoneRadius, outline, width);
     return list.TryAddBrush(GetGeometry(), box, LinearColor{1, 1, 1, 1}, layer);
 }
 
 bool DropZone::Accepts(const DragOperation* operation) const noexcept {
-    return colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
-                       : DragOperationCast<GalleryDragOperation>(operation) != nullptr;
+    return !externalFilesOnly_ &&
+           (colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
+                        : DragOperationCast<GalleryDragOperation>(operation) != nullptr);
 }
 
 void DropZone::OnDragEnter(const DragEvent& event) noexcept {

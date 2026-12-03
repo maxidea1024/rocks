@@ -66,7 +66,9 @@ Delegate<void()> LogCommand(StringView label) noexcept {
 Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& app,
                                          CommandSet& definitions, CommandList& commands,
                                          platform::Window& window,
-                                         const SharedPtr<DockManager>& area) noexcept {
+                                         const SharedPtr<DockManager>& area,
+                                         const SharedPtr<DockManager>& browserDock,
+                                         const SharedPtr<DockManager>& layoutDock) noexcept {
     Allocator& allocator = context.allocator;
     // 명령 정의(UE UI_COMMAND — 라벨·설명·기본 단축키)다.
     const CommandSpec specs[] = {
@@ -226,17 +228,21 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
     if (added) {
         const DockManager* tabs = area.Get();
         DockManager* activate = area.Get();
+        DockManager* browser = browserDock.Get();
+        DockManager* layout = layoutDock.Get();
         added = bar.Value()->AddMenu(
-            "View", MenuFill::CreateLambda([command, tabs,
-                                            activate](MenuBuilder& menu) noexcept -> Result<void> {
+            "View", MenuFill::CreateLambda([command, tabs, activate, browser,
+                                            layout](MenuBuilder& menu) noexcept -> Result<void> {
                 // 탭 항목은 그 탭을 앞으로 가져온다(라디오 — 지금 앞에 있는 탭).
                 menu.BeginSection("Tabs");
                 constexpr StringView Tabs[] = {
-                    GalleryWindow::ColorsTab,        GalleryWindow::TextTab,
-                    GalleryWindow::WidgetsTab,       GalleryWindow::LayoutTab,
-                    GalleryWindow::BehaviorTab,      GalleryWindow::EffectsTab,
-                    GalleryWindow::IconsTab,         GalleryWindow::OutlinerTab,
-                    GalleryWindow::ContentBrowserTab};
+                    GalleryWindow::ColorsTab,   GalleryWindow::TextTab,
+                    GalleryWindow::WidgetsTab,  GalleryWindow::LayoutTab,
+                    GalleryWindow::BehaviorTab, GalleryWindow::EffectsTab,
+                    GalleryWindow::IconsTab,    GalleryWindow::DragDropTab,
+                    GalleryWindow::ChartsTab,   GalleryWindow::EditorPartsTab,
+                    GalleryWindow::OutlinerTab, GalleryWindow::ContentBrowserTab,
+                    GalleryWindow::OutputLogTab};
                 for (StringView id : Tabs) {
                     menu.AddEntry(id,
                                   {.execute = Delegate<void()>::CreateLambda(
@@ -244,6 +250,27 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
                                    .isChecked = Delegate<bool()>::CreateLambda(
                                        [tabs, id]() noexcept { return tabs->IsActive(id); }),
                                    .check = MenuCheckKind::Radio});
+                }
+
+                menu.AddEntry(
+                    "Content Browser Assets",
+                    {.execute = Delegate<void()>::CreateLambda([activate, browser]() noexcept {
+                         if (activate->OpenTab(GalleryWindow::ContentBrowserTab) && browser) {
+                             (void)browser->OpenTab(GalleryWindow::BrowserAssetsTab);
+                         }
+                     })});
+
+                menu.BeginSection("Layout Demo Panels");
+                constexpr StringView layoutTabs[] = {"Viewport", "Outliner", "Details",
+                                                     "Output Log", "Content"};
+                for (StringView id : layoutTabs) {
+                    menu.AddEntry(
+                        id, {.execute =
+                                 Delegate<void()>::CreateLambda([activate, layout, id]() noexcept {
+                                     if (activate->OpenTab(GalleryWindow::LayoutTab) && layout) {
+                                         (void)layout->OpenTab(id);
+                                     }
+                                 })});
                 }
 
                 menu.BeginSection("Window");

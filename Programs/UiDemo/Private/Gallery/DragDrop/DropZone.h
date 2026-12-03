@@ -14,7 +14,8 @@ class DropZone final : public Element {
     ROCKS_UI_ELEMENT(DropZone, Element)
 
 public:
-    DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly) noexcept;
+    DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly,
+             bool externalFilesOnly = false) noexcept;
 
     Result<void> Initialize(StringView title) noexcept;
     // 놓인 이름을 지운다(Reset).
@@ -30,6 +31,8 @@ public:
     void OnDragLeave(const DragEvent& event) noexcept override;
     DragOverReply OnDragOver(const DragEvent& event) noexcept override;
     bool OnDrop(const DragEvent& event) noexcept override;
+    void ShowFiles(Span<const String> paths) noexcept;
+    void SetExternalDragOver(bool over) noexcept;
 
 private:
     bool Accepts(const DragOperation* operation) const noexcept;
@@ -38,6 +41,7 @@ private:
     GalleryContext& context_;
     SharedPtr<DragDropStatus> status_;
     bool colorsOnly_;
+    bool externalFilesOnly_;
     String title_;
     String contents_;
     usize drops_ = 0;

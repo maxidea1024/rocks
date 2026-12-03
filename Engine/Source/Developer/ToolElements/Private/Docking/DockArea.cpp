@@ -609,6 +609,11 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
                     continue;
                 }
 
+                if (!middle && StaticElementCast<DockTabHeader>(*tabs_[i].header)
+                                   .IsCloseButtonAt(event.position)) {
+                    return {};
+                }
+
                 if (middle) {
                     return {.handled = static_cast<bool>(CloseTab(tabs_[i].id.View()))};
                 }

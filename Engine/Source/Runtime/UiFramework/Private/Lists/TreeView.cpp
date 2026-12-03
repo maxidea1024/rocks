@@ -153,7 +153,8 @@ Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
         }
 
         const bool last = stack[stack.Size() - 1].next == stack[stack.Size() - 1].count;
-        auto stored = ordered.TryPushBack({key, depth, children != 0, open, last, wires});
+        auto stored = ordered.TryPushBack(
+            {key, depth, children != 0, open, last, wires, static_cast<uint32>(ordered.Size())});
         if (!stored) {
             return stored;
         }

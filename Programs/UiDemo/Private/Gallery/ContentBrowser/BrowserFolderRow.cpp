@@ -14,7 +14,7 @@ constexpr LogCategory LogBrowserFolderRow{"UiDemo.ContentBrowser"};
 // 들여쓰기·화살표는 ExpanderArrow(UE 10·16)다.
 constexpr float FolderRowGap = 4.0f;
 constexpr Vec2 FolderIconSize{16, 16};
-constexpr VectorImageKey FolderOpenIcon = VectorImageKey::FromPath("Common/FolderOpen");
+constexpr VectorImageKey FolderOpenIcon = VectorImageKey::FromPath("UiDemo/Browser/FolderOpen");
 
 Result<void> PlaceFolderCell(Element& child, const Geometry& row, float x, Vec2 size) noexcept {
     if (child.GetVisibility() == Visibility::Collapsed) {

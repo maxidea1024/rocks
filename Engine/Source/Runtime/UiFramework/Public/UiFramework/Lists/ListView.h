@@ -39,6 +39,8 @@ public:
     Result<void> SelectIndex(uint32 index) noexcept;
     Result<void> SetItemSelection(uint64 key, bool selected) noexcept;
     void SetSelectionMode(ListSelectionMode mode) noexcept;
+    // 행에서 선택 배경을 직접 그릴 때 기본 선택 오버레이를 끌 수 있다.
+    void SetSelectionOverlayEnabled(bool enabled) noexcept;
     Span<const uint64> SelectedKeys() const noexcept;
     bool IsSelected(uint64 key) const noexcept;
     bool IsItemVisible(uint64 key) const noexcept;
@@ -87,6 +89,7 @@ protected:
     // Arrange 안(행 묶기·배치 콜백 포함)이면 참이다. 파생 뷰는 이때 항목 목록을 바꾸지 않는다.
     bool IsArranging() const noexcept;
     virtual uint32 Columns(float width) const noexcept;
+    virtual float ColumnWidth(float availableWidth, uint32 columns) const noexcept;
     virtual Result<void> PrepareItems() noexcept;
     virtual uint32 ItemCount() const noexcept;
     virtual TableItem ItemAt(uint32 index) const noexcept;
@@ -124,6 +127,7 @@ private:
     bool refreshDeferred_ = false;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
+    bool selectionOverlayEnabled_ = true;
     float wheelMultiplier_ = 1;
     Array<uint64> selected_;
     ListSelectionMode selectionMode_ = ListSelectionMode::Single;

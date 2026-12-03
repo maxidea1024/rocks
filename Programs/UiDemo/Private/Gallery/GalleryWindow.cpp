@@ -4,17 +4,38 @@
 
 #include "ColorsPage.h"
 #include "ContentBrowser/BrowserPage.h"
+#include "ContentBrowser/BrowserDetails.h"
 #include "IconsPage.h"
 #include "Outliner/OutlinerPage.h"
+#include "OutputLog/OutputLogView.h"
 #include "TextPage.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Lists/ListView.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
 
 namespace {
 
 inline constexpr LogCategory LogGallery{"UiDemo.Gallery"};
+
+bool IsActiveDropTarget(Element& root, const Element& target, Vec2 position) noexcept {
+    if (root.GetVisibility() == Visibility::Collapsed ||
+        root.GetVisibility() == Visibility::Hidden || !root.GetGeometry().Contains(position)) {
+        return false;
+    }
+    if (&root == &target) {
+        return true;
+    }
+    for (const auto& child : root.ActiveChildren()) {
+        if (IsActiveDropTarget(*child, target, position)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // 탭을 만들다 실패한 단계를 남긴다(self-test·실행 실패의 원인을 바로 알 수 있게).
 template <typename T>
@@ -27,10 +48,11 @@ Result<SharedPtr<DockManager>> Fail(StringView step, const Result<T>& failed) no
 } // namespace
 
 GalleryWindow::GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
-                             const VectorImageAtlas* icons, ColorThemeStore* colorThemes) noexcept
+                             const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
+                             SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config) noexcept
     : allocator_(allocator), strings_(allocator),
       context_{allocator, text, strings_, textures, icons, colorThemes}, definitions_(allocator),
-      bindings_(allocator) {
+      bindings_(allocator), logBuffer_(Move(logBuffer)), config_(config) {
 }
 
 Result<SharedPtr<MenuBar>>
@@ -40,7 +62,8 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
         return Result<SharedPtr<MenuBar>>::Failure(ErrorCode::NotReady);
     }
 
-    return gallery::BuildMainMenu(context_, app, definitions_, *commands_, window, area);
+    return gallery::BuildMainMenu(context_, app, definitions_, *commands_, window, area,
+                                  browserDock_, layout_.docking);
 }
 
 const SharedPtr<CommandList>& GalleryWindow::Commands() const noexcept {
@@ -69,6 +92,46 @@ EditorPartsPage& GalleryWindow::EditorParts() noexcept {
 
 BrowserView* GalleryWindow::ContentBrowser() const noexcept {
     return contentBrowser_.Get();
+}
+
+const SharedPtr<DockManager>& GalleryWindow::BrowserDocking() const noexcept {
+    return browserDock_;
+}
+
+bool GalleryWindow::HandleFileDrop(DockManager& area, Vec2 position,
+                                   Span<const String> paths) noexcept {
+    if (paths.IsEmpty()) {
+        return false;
+    }
+    if (contentBrowser_ && contentBrowser_->AssetView() &&
+        IsActiveDropTarget(area, *contentBrowser_->AssetView(), position)) {
+        contentBrowser_->DropFiles(paths);
+        return true;
+    }
+    if (dragDrop_.sample && dragDrop_.sample->fileZone &&
+        IsActiveDropTarget(area, *dragDrop_.sample->fileZone, position)) {
+        dragDrop_.sample->fileZone->ShowFiles(paths);
+        return true;
+    }
+    return false;
+}
+
+bool GalleryWindow::UpdateFileDrag(DockManager& area, Vec2 position, bool active) noexcept {
+    const bool browser = active && contentBrowser_ && contentBrowser_->AssetView() &&
+                         IsActiveDropTarget(area, *contentBrowser_->AssetView(), position);
+    const bool zone = active && dragDrop_.sample && dragDrop_.sample->fileZone &&
+                      IsActiveDropTarget(area, *dragDrop_.sample->fileZone, position);
+    if (contentBrowser_) {
+        contentBrowser_->SetFileDragOver(browser);
+    }
+    if (dragDrop_.sample && dragDrop_.sample->fileZone) {
+        dragDrop_.sample->fileZone->SetExternalDragOver(zone);
+    }
+    return browser || zone;
+}
+
+OutputLogView* GalleryWindow::OutputLog() const noexcept {
+    return outputLog_.Get();
 }
 
 GalleryRichTextSamples& GalleryWindow::RichText() noexcept {
@@ -112,7 +175,7 @@ Result<void> GalleryWindow::AddTab(DockManager& area, StringView id,
         return Result<void>::Failure(header.Error());
     }
 
-    auto registered = area.RegisterTab({id, header.Value(), content, DockRole::Panel, false});
+    auto registered = area.RegisterTab({id, header.Value(), content, DockRole::Panel, true});
     if (!registered) {
         return registered;
     }
@@ -244,7 +307,54 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
         }
 
         contentBrowser_ = browser.Value();
-        result = AddTab(dock, ContentBrowserTab, contentBrowser_);
+        auto browserDock = SharedPtr<DockManager>::TryMake(allocator_, allocator_);
+        auto assetsHeader = MakeText(context_, BrowserAssetsTab);
+        auto detailsHeader = MakeText(context_, DetailsTab);
+        if (!browserDock || !assetsHeader || !detailsHeader) {
+            return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
+        }
+        browserDock_ = browserDock.Value();
+        contentBrowser_->SetDetailsDock(browserDock_.Get());
+        result = browserDock_->RegisterTab(
+            {BrowserAssetsTab, assetsHeader.Value(), contentBrowser_, DockRole::Panel, true});
+        if (result) {
+            result = browserDock_->RegisterTab({DetailsTab, detailsHeader.Value(),
+                                                contentBrowser_->Details(), DockRole::Panel, true});
+        }
+        if (result) {
+            result = browserDock_->OpenTab(BrowserAssetsTab);
+        }
+        if (result) {
+            result = browserDock_->Dock(DetailsTab, BrowserAssetsTab, DockSide::Right, 0.25f);
+        }
+        if (result) {
+            result = AddTab(dock, ContentBrowserTab, browserDock_);
+        }
+    }
+
+    // Keep old saved layouts readable until the obsolete top-level Details tab is removed.
+    if (result) {
+        auto legacy = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+        auto header = MakeText(context_, DetailsTab);
+        if (!legacy || !header) {
+            return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
+        }
+        result =
+            dock.RegisterTab({DetailsTab, header.Value(), legacy.Value(), DockRole::Panel, true});
+    }
+
+    if (result) {
+        auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
+        auto output =
+            SharedPtr<OutputLogView>::TryMake(allocator_, allocator_, logBuffer_, config_);
+        if (!shaper || !output) {
+            return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
+        }
+        result = output.Value()->Initialize(shaper.Value());
+        if (result) {
+            outputLog_ = output.Value();
+            result = AddTab(dock, OutputLogTab, outputLog_);
+        }
     }
 
     // UE SetForegroundTab("Starship Widgets")다.

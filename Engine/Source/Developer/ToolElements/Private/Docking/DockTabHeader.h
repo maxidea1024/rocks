@@ -8,6 +8,8 @@
 // 그리지 않게 자른다. DockManager만 만든다.
 namespace rocks::ui {
 
+class Button;
+
 class DockTabHeader final : public Element {
     ROCKS_UI_ELEMENT(DockTabHeader, Element)
 
@@ -18,6 +20,8 @@ public:
     void SetForeground(bool foreground) noexcept;
     bool IsForeground() const noexcept;
     bool IsHovered() const noexcept;
+    Result<void> AddCloseButton(Delegate<void()>&& onClose) noexcept;
+    bool IsCloseButtonAt(Vec2 windowPoint) const noexcept;
 
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
@@ -32,7 +36,9 @@ private:
     // 세로 배율을 곱한 탭 여백이다(UE SDockTab::GetTabPadding).
     Vec4 Padding() const noexcept;
 
+    Allocator& allocator_;
     const DockTabStyle& style_;
+    SharedPtr<Button> closeButton_;
     uint32 hoverCount_ = 0;
     bool foreground_ = false;
 };

@@ -1,10 +1,12 @@
 #include "GallerySelfTest.h"
 
 #include "ContentBrowser/BrowserAssetRow.h"
+#include "ContentBrowser/BrowserDetails.h"
 #include "DragDrop/GalleryDragOperation.h"
 #include "ContentBrowser/BrowserView.h"
 #include "Outliner/OutlinerRow.h"
 #include "Outliner/OutlinerView.h"
+#include "OutputLog/OutputLogView.h"
 #include "RichText/GalleryRichTextSamples.h"
 
 #include <Platform/Clock.h>
@@ -18,6 +20,8 @@
 
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Controls/Breadcrumb.h>
+#include <ToolElements/Colors/ColorSpectrum.h>
+#include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
@@ -25,10 +29,12 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/SpinBox.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuPanel.h>
@@ -392,6 +398,23 @@ bool VerifyOutlinerMenus(Application& app, OutlinerView& view, const Geometry& v
            view.Tree()->IsExpanded(OutlinerKey(view, "Lighting"));
 }
 
+bool HasRowBackground(const CacheRoot& cache, const Element& row, LinearColor color) noexcept {
+    auto bounds = row.GetGeometry().WindowBounds();
+    if (!bounds) {
+        return false;
+    }
+
+    for (const PaintBox& box : cache.List().Boxes()) {
+        auto painted = box.geometry.WindowBounds();
+        if (painted && painted.Value().min == bounds.Value().min &&
+            painted.Value().max == bounds.Value().max && box.color == color) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 int VerifyOutliner(Application& app, DockManager& area, OutlinerView* view,
                    const Geometry& viewport) noexcept {
     if (!view || !area.ActivateTab(GalleryWindow::OutlinerTab) ||
@@ -407,6 +430,27 @@ int VerifyOutliner(Application& app, DockManager& area, OutlinerView* view,
     // 처음은 모두 펼침·이름 순(폴더 먼저)이고 바닥 줄은 액터 수다(26.11절).
     if (tree.ChildCount() < 3 || tree.ItemAtRow(0).key != world || tree.ItemAtRow(1).depth != 1 ||
         view->FooterText() != "11 actors" || !view->RowFor(lighthouse) || !view->RowFor(geometry)) {
+        return OutlinerHierarchyFailed;
+    }
+
+    OutlinerRow* hoveredRow = view->RowFor(lighthouse);
+    const Geometry& rowGeometry = hoveredRow->GetGeometry();
+    const Vec2 hoverPoint =
+        rowGeometry.render.Apply({rowGeometry.size.x - 10, rowGeometry.size.y * 0.5f});
+    if (!app.RoutePointer({PointerEventType::Move, hoverPoint})) {
+        return OutlinerHierarchyFailed;
+    }
+
+    auto hoverCache = app.UpdatePaintCache(viewport, 1);
+    LinearColor hoverColor = app.Theme().Get(ThemeSlot::Hover);
+    hoverColor.a *= 0.45f;
+    if (!hoverCache || !HasRowBackground(*hoverCache.Value(), *hoveredRow, hoverColor) ||
+        !app.RoutePointer({PointerEventType::Move, {0, 0}})) {
+        return OutlinerHierarchyFailed;
+    }
+
+    hoverCache = app.UpdatePaintCache(viewport, 1);
+    if (!hoverCache || HasRowBackground(*hoverCache.Value(), *hoveredRow, hoverColor)) {
         return OutlinerHierarchyFailed;
     }
 
@@ -522,7 +566,86 @@ bool PressBrowserItem(Application& app, BrowserView& view, uint64 key, const Geo
     return down && up && static_cast<bool>(app.UpdatePaintCache(viewport, 1));
 }
 
-int VerifyContentBrowser(Application& app, DockManager& dock, BrowserView* view, ManualClock& clock,
+bool VerifyBrowserColumnResize(Application& app, HeaderRow& header, const Geometry& viewport,
+                               usize resized, float delta) noexcept {
+    const HeaderColumnLayout before[] = {header.ColumnLayout(BrowserNameColumn),
+                                         header.ColumnLayout(BrowserTypeColumn),
+                                         header.ColumnLayout(BrowserPathColumn)};
+    const Geometry& geometry = header.GetGeometry();
+    const Vec2 edge{before[resized].x + before[resized].width, geometry.size.y * 0.5f};
+    if (!Drag(app, geometry.render.Apply(edge), geometry.render.Apply(edge + Vec2{delta, 0})) ||
+        !app.UpdatePaintCache(viewport, 1)) {
+        return false;
+    }
+
+    // 앞 열은 제자리에 있고, 뒤 열은 폭을 유지한 채 끈 거리만큼 이동해야 한다.
+    for (usize i = 0; i < sizeof(before) / sizeof(before[0]); ++i) {
+        const HeaderColumnLayout after = header.ColumnLayout(i);
+        const float expectedX = before[i].x + (i > resized ? delta : 0);
+        const float expectedWidth = before[i].width + (i == resized ? delta : 0);
+        if (math::Abs(after.x - expectedX) > BrowserPositionTolerance ||
+            math::Abs(after.width - expectedWidth) > BrowserPositionTolerance) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool VerifyBrowserColumnAutoFit(Application& app, HeaderRow& header, const Geometry& viewport,
+                                usize column) noexcept {
+    const auto doubleClickGrip = [&]() noexcept {
+        const Geometry& geometry = header.GetGeometry();
+        const HeaderColumnLayout cell = header.ColumnLayout(column);
+        const Vec2 grip = geometry.render.Apply({cell.x + cell.width, geometry.size.y * 0.5f});
+        if (!Click(app, grip)) {
+            return false;
+        }
+
+        PointerEvent event{PointerEventType::Down, grip};
+        event.clickCount = 2;
+        auto down = app.RoutePointer(event);
+        event.type = PointerEventType::Up;
+        auto up = app.RoutePointer(event);
+        return down && down.Value() && up && app.UpdatePaintCache(viewport, 1);
+    };
+
+    const float original = header.ColumnLayout(column).width;
+    const ColumnSortMode sortMode = header.GetSortMode(column);
+    if (!doubleClickGrip()) {
+        return false;
+    }
+
+    // 넓은 열을 내용에 맞춰 줄인 뒤, 다시 수동으로 조절해도 같은 내용 폭으로 돌아와야 한다.
+    const float fitted = header.ColumnLayout(column).width;
+    const float drag = column == BrowserNameColumn ? -16.0f : 16.0f;
+    return fitted < original && VerifyBrowserColumnResize(app, header, viewport, column, drag) &&
+           doubleClickGrip() &&
+           math::Abs(header.ColumnLayout(column).width - fitted) <= BrowserPositionTolerance &&
+           header.GetSortMode(column) == sortMode;
+}
+
+bool BrowserCellTextFits(Element& root) noexcept {
+    if (root.GetVisibility() == Visibility::Collapsed ||
+        root.GetVisibility() == Visibility::Hidden) {
+        return true;
+    }
+
+    if (auto* label = ElementCast<TextLabel>(&root)) {
+        return label->GetDesiredSize().x <= label->GetGeometry().size.x + BrowserPositionTolerance;
+    }
+
+    for (const auto& child : root.ActiveChildren()) {
+        if (!BrowserCellTextFits(*child)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+int VerifyContentBrowser(Allocator& allocator, Application& app, DockManager& dock,
+                         DockManager& browserDock, BrowserView* view, ManualClock& clock,
                          const Geometry& viewport) noexcept {
     const auto layout = [&]() noexcept {
         return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
@@ -536,10 +659,13 @@ int VerifyContentBrowser(Application& app, DockManager& dock, BrowserView* view,
     if (!view || !dock.ActivateTab(GalleryWindow::ContentBrowserTab) || !layout()) {
         return BrowserTabFailed;
     }
+    if (dock.IsOpen(GalleryWindow::DetailsTab) || !browserDock.IsOpen(GalleryWindow::DetailsTab)) {
+        return BrowserTabFailed;
+    }
 
     BrowserModel& model = view->Model();
     // 처음은 Content: 하위 폴더 넷, 경로 All › Content, 뒤로 없음(26.12절).
-    if (view->CurrentFolder() != model.ContentId() || view->FooterText() != "4 items" ||
+    if (view->CurrentFolder() != model.ContentId() || view->FooterText() != "6 items" ||
         view->Path()->CrumbCount() != 2 || view->BackButton()->IsEnabled() ||
         view->ViewMode() != BrowserViewMode::Tiles) {
         return BrowserTabFailed;
@@ -555,6 +681,36 @@ int VerifyContentBrowser(Application& app, DockManager& dock, BrowserView* view,
     // 이동: 폴더 두 번 누르기 → 경로·바닥 줄, 뒤로·앞으로, 경로 조각.
     const uint64 starter = BrowserKey(*view, "StarterContent");
     const uint64 materials = BrowserKey(*view, "Materials");
+    const uint64 audio = BrowserKey(*view, "Audio");
+    if (!PressBrowserItem(app, *view, audio, viewport)) {
+        return BrowserSelectionFailed;
+    }
+
+    BrowserAssetRow* audioRow = view->AssetRowFor(audio);
+    auto selectionCache = app.UpdatePaintCache(viewport, 1);
+    if (!audioRow || !selectionCache ||
+        HasRowBackground(*selectionCache.Value(), *audioRow, {0.18f, 0.42f, 0.78f, 0.18f})) {
+        return BrowserSelectionFailed;
+    }
+
+    auto rowBounds = audioRow->GetGeometry().WindowBounds();
+    bool selectedCard = false;
+    if (rowBounds) {
+        for (const PaintBox& box : selectionCache.Value()->List().Boxes()) {
+            auto bounds = box.geometry.WindowBounds();
+            if (bounds && box.color == app.Theme().Get(ThemeSlot::SelectInactive) &&
+                bounds.Value().min == rowBounds.Value().min + Vec2{4, 4} &&
+                bounds.Value().max == rowBounds.Value().max - Vec2{4, 4}) {
+                selectedCard = true;
+                break;
+            }
+        }
+    }
+
+    if (!selectedCard) {
+        return BrowserSelectionFailed;
+    }
+
     if (!PressBrowserItem(app, *view, starter, viewport) ||
         !PressBrowserItem(app, *view, starter, viewport, 2) || view->CurrentFolder() != starter ||
         view->Path()->CrumbCount() != 3 || view->FooterText() != "4 items" ||
@@ -706,11 +862,44 @@ int VerifyContentBrowser(Application& app, DockManager& dock, BrowserView* view,
     }
 
     // 목록 보기: 열 머리(Name·Type·Path)와 Type 정렬, 타일로 돌아가면 Name 오름차순(D14).
+    // 작은 창에서 모든 열 경계를 조작할 수 있도록 Details를 잠시 닫는다.
+    if (!browserDock.CloseTab(GalleryWindow::DetailsTab) || !layout()) {
+        return BrowserViewFailed;
+    }
     view->SetViewMode(BrowserViewMode::List);
     HeaderRow& header = *view->Header();
+    if (!layout() || view->AssetView()->ChildCount() < 2) {
+        return BrowserViewFailed;
+    }
+
+    ListView& list = *view->AssetView();
+    Element& firstRow = *list.ChildAt(0);
+    Element& secondRow = *list.ChildAt(1);
+    LinearColor alternate = app.Theme().Get(ThemeSlot::Header);
+    alternate.a *= 0.65f;
+    auto rowCache = app.UpdatePaintCache(viewport, 1);
+    if (!rowCache || HasRowBackground(*rowCache.Value(), firstRow, alternate) ||
+        !HasRowBackground(*rowCache.Value(), secondRow, alternate) ||
+        !list.SetItemSelection(list.ItemAtRow(1).key, true) || !layout()) {
+        return BrowserViewFailed;
+    }
+
+    rowCache = app.UpdatePaintCache(viewport, 1);
+    if (!rowCache ||
+        !HasRowBackground(*rowCache.Value(), secondRow, app.Theme().Get(ThemeSlot::Select))) {
+        return BrowserViewFailed;
+    }
+
+    list.ClearSelection();
     if (!layout() || view->AssetView() == nullptr ||
         !header.ColumnLayout(BrowserPathColumn).visible ||
-        header.ColumnLayout(BrowserTypeColumn).width <= 0) {
+        !VerifyBrowserColumnResize(app, header, viewport, BrowserNameColumn, -32) ||
+        !VerifyBrowserColumnResize(app, header, viewport, BrowserTypeColumn, 48) ||
+        !VerifyBrowserColumnResize(app, header, viewport, BrowserPathColumn, -24) ||
+        !VerifyBrowserColumnAutoFit(app, header, viewport, BrowserNameColumn) ||
+        !VerifyBrowserColumnAutoFit(app, header, viewport, BrowserTypeColumn) ||
+        !VerifyBrowserColumnAutoFit(app, header, viewport, BrowserPathColumn) ||
+        !BrowserCellTextFits(*view->AssetView())) {
         return BrowserHeaderFailed;
     }
 
@@ -725,12 +914,254 @@ int VerifyContentBrowser(Application& app, DockManager& dock, BrowserView* view,
         header.GetSortMode(BrowserTypeColumn) != ColumnSortMode::None) {
         return BrowserViewFailed;
     }
+    if (!browserDock.Dock(GalleryWindow::DetailsTab, GalleryWindow::BrowserAssetsTab,
+                          DockSide::Right, 0.25f) ||
+        !layout()) {
+        return BrowserViewFailed;
+    }
 
     // 경로 조각: Content로 간다.
     view->Path()->ClickCrumb(1);
     if (!layout() || view->CurrentFolder() != model.ContentId() ||
         !folders.IsSelected(model.ContentId())) {
         return BrowserFolderRowFailed;
+    }
+
+    view->Navigate(static_cast<uint32>(BrowserKey(*view, "Foliage")), true);
+    if (!layout() || view->FooterText() != "48 items") {
+        return BrowserNavigationFailed;
+    }
+
+    view->Navigate(static_cast<uint32>(BrowserKey(*view, "Props")), true);
+    if (!layout() || view->FooterText() != "256 items") {
+        return BrowserNavigationFailed;
+    }
+
+    view->Navigate(static_cast<uint32>(BrowserKey(*view, "Surfaces")), true);
+    constexpr BrowserViewMode modes[] = {BrowserViewMode::Tiles, BrowserViewMode::List};
+    for (BrowserViewMode mode : modes) {
+        view->SetViewMode(mode);
+        ListView* assets = view->AssetView();
+        ScrollBar* bar = view->AssetScrollBar();
+        if (!layout() || view->FooterText() != "2048 items" || !assets || !bar ||
+            bar->GetVisibility() != Visibility::Visible || bar->ThumbSize() >= 1 ||
+            !assets->SetScrollOffset(0) || !layout()) {
+            return BrowserViewFailed;
+        }
+
+        const Geometry& barGeometry = bar->GetGeometry();
+        const Vec2 top = barGeometry.render.Apply({barGeometry.size.x * 0.5f, 5});
+        const Vec2 bottom =
+            barGeometry.render.Apply({barGeometry.size.x * 0.5f, barGeometry.size.y - 5});
+        if (!Drag(app, top, bottom) || !layout() ||
+            !assets->IsItemVisible(BrowserKey(*view, "T_WeatheredWood_Roughness_256")) ||
+            assets->IsItemVisible(BrowserKey(*view, "M_Granite_001")) ||
+            math::Abs(assets->MaxScrollOffset() - assets->ScrollOffset()) > 1.0 ||
+            math::Abs(bar->Offset() + bar->ThumbSize() - 1.0f) > 0.001f) {
+            return BrowserViewFailed;
+        }
+
+        const Geometry& itemGeometry = assets->GetGeometry();
+        const Vec2 itemPoint = itemGeometry.render.Apply({itemGeometry.size.x * 0.5f, 5});
+        if (!app.RoutePointer(
+                {.type = PointerEventType::Wheel, .position = itemPoint, .wheel = 1}) ||
+            !layout() || assets->ScrollOffset() >= assets->MaxScrollOffset() ||
+            bar->Offset() + bar->ThumbSize() >= 1.0f) {
+            return BrowserViewFailed;
+        }
+    }
+
+    view->SetFilter(*materialBit, true);
+    if (!layout() || view->FooterText() != "512 items") {
+        return BrowserFilterFailed;
+    }
+
+    view->SetFilter(*materialBit, false);
+    view->Navigate(static_cast<uint32>(BrowserKey(*view, "Showcase")), true);
+    if (!layout() || view->Shown().Size() != browser_types::FilterableCount) {
+        return BrowserNavigationFailed;
+    }
+
+    for (const BrowserAssetType* type : browser_types::Filterable) {
+        const Optional<usize> bit = BrowserModel::FilterIndex(*type);
+        if (!bit) {
+            return BrowserFilterFailed;
+        }
+
+        view->SetFilter(*bit, true);
+        if (!layout() || view->Shown().Size() != 1 || model.Find(view->Shown()[0])->type != type) {
+            return BrowserFilterFailed;
+        }
+
+        view->SetFilter(*bit, false);
+    }
+
+    ListView* showcase = view->AssetView();
+    const uint64 mesh = BrowserKey(*view, "SM_Column");
+    const uint64 texture = BrowserKey(*view, "T_Stone_BaseColor");
+    if (!layout() || !showcase->SetItemSelection(mesh, true) || !layout() ||
+        !FindLabel(dock, "LOD Count") || !FindLabel(dock, "Material Slots")) {
+        return BrowserViewFailed;
+    }
+    BrowserDetails& details = *view->Details();
+    if (!FindLabel(details, "2 elements") || !FindLabel(details, "Element 0") ||
+        !FindLabel(details, "Element 1") || FindLabel(details, "Element 2")) {
+        return BrowserViewFailed;
+    }
+    const auto collapseArray = Center(FindLabel(details, "v"));
+    if (!collapseArray || !Click(app, *collapseArray) || !layout() ||
+        FindLabel(details, "Element 0")) {
+        return BrowserViewFailed;
+    }
+    const auto expandArray = Center(FindLabel(details, ">"));
+    if (!expandArray || !Click(app, *expandArray) || !layout() ||
+        !FindLabel(details, "Element 0")) {
+        return BrowserViewFailed;
+    }
+    const auto addElement = Center(FindLabel(details, "+"));
+    if (!addElement || !Click(app, *addElement) || !layout() || !FindLabel(details, "3 elements") ||
+        !FindLabel(details, "Element 2")) {
+        return BrowserViewFailed;
+    }
+    SearchBox* detailSearch = FindActive<SearchBox>(details);
+    SpinBox* detailNumber = FindActive<SpinBox>(details);
+    CheckBox* detailCheck = FindActive<CheckBox>(details);
+    if (!detailSearch || !detailNumber || !detailCheck || !detailNumber->SetValue(5) ||
+        detailNumber->Value() != 5) {
+        return BrowserViewFailed;
+    }
+    const CheckState previousState = detailCheck->GetState();
+    const auto checkPoint = Center(detailCheck);
+    if (!checkPoint || !Click(app, *checkPoint) || detailCheck->GetState() == previousState) {
+        return BrowserViewFailed;
+    }
+    const auto detailSearchPoint = Center(detailSearch->Box());
+    if (!detailSearchPoint || !Click(app, *detailSearchPoint)) {
+        return BrowserViewFailed;
+    }
+    for (char letter : StringView("LOD")) {
+        if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+            return BrowserViewFailed;
+        }
+    }
+    if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) || !layout() ||
+        !FindLabel(details, "LOD Count") || FindLabel(details, "Material Slots")) {
+        return BrowserViewFailed;
+    }
+    detailSearch->Clear(0);
+    if (!layout() || !FindLabel(details, "Material Slots")) {
+        return BrowserViewFailed;
+    }
+    showcase->ClearSelection();
+    const uint64 character = BrowserKey(*view, "DA_Character");
+    if (!showcase->SetItemSelection(character, true) || !layout() ||
+        !FindLabel(details, "Character Base") || !FindLabel(details, "Collision Settings") ||
+        !FindLabel(details, "Collision Responses") || !FindLabel(details, "Possessed Pickups") ||
+        !FindActive<ColorPickerButton>(details)) {
+        return BrowserViewFailed;
+    }
+    auto* collisionSettings = Ancestor<ExpandableArea>(FindLabel(details, "Collision Settings"));
+    if (!collisionSettings || !collisionSettings->IsExpanded()) {
+        return BrowserViewFailed;
+    }
+    collisionSettings->SetExpanded(false);
+    if (!layout() || collisionSettings->IsExpanded()) {
+        return BrowserViewFailed;
+    }
+    collisionSettings->SetExpanded(true);
+    if (!layout() || !collisionSettings->IsExpanded() ||
+        !FindLabel(details, "Collision Responses")) {
+        return BrowserViewFailed;
+    }
+    const auto searchColor = Center(detailSearch->Box());
+    if (!searchColor || !Click(app, *searchColor)) {
+        return BrowserViewFailed;
+    }
+    for (char letter : StringView("Display Color")) {
+        if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+            return BrowserViewFailed;
+        }
+    }
+    if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) || !layout()) {
+        return BrowserViewFailed;
+    }
+    ColorPickerButton* color = FindActive<ColorPickerButton>(details);
+    const auto colorPoint = Center(color);
+    if (!colorPoint || !Click(app, *colorPoint) || !layout() || !color->IsOpen() ||
+        !color->Picker()) {
+        return BrowserViewFailed;
+    }
+    if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)) || !layout()) {
+        return BrowserViewFailed;
+    }
+    detailSearch->Clear(0);
+    showcase->ClearSelection();
+    if (!showcase->SetItemSelection(texture, true) || !layout() || !FindLabel(dock, "Dimensions") ||
+        !FindLabel(dock, "Compression")) {
+        return BrowserViewFailed;
+    }
+    if (!browserDock.CloseTab(GalleryWindow::DetailsTab) ||
+        browserDock.IsOpen(GalleryWindow::DetailsTab) || !layout()) {
+        return BrowserViewFailed;
+    }
+    MenuAnchor& settings = *view->SettingsButton();
+    const auto settingsPoint = Center(&settings);
+    if (!settingsPoint || !Click(app, *settingsPoint) || !layout() || !settings.IsOpen() ||
+        !settings.MenuContent()) {
+        return BrowserViewFailed;
+    }
+    const auto detailsMenuPoint = Center(FindLabel(*settings.MenuContent(), "Details"));
+    if (!detailsMenuPoint || !Click(app, *detailsMenuPoint) || !layout() ||
+        !browserDock.IsOpen(GalleryWindow::DetailsTab) || !FindLabel(dock, "Compression")) {
+        return BrowserViewFailed;
+    }
+
+    const auto detailsHeader = Center(browserDock.TabHeader(GalleryWindow::DetailsTab));
+    if (!detailsHeader || !Drag(app, *detailsHeader, {20, 40}) || !layout() ||
+        !browserDock.IsOpen(GalleryWindow::DetailsTab) || dock.IsOpen(GalleryWindow::DetailsTab)) {
+        return BrowserViewFailed;
+    }
+
+    const auto assetsHeader = Center(browserDock.TabHeader(GalleryWindow::BrowserAssetsTab));
+    const auto currentDetailsHeader = Center(browserDock.TabHeader(GalleryWindow::DetailsTab));
+    if (!assetsHeader || !currentDetailsHeader ||
+        !Drag(app, *currentDetailsHeader, *assetsHeader) || !layout()) {
+        Log::Error(
+            LogGallerySelfTest,
+            "Details tab drag did not complete. Assets header: {Assets}, details header: {Details}",
+            assetsHeader.HasValue(), currentDetailsHeader.HasValue());
+        return BrowserViewFailed;
+    }
+    const auto movedHeader = Center(browserDock.TabHeader(GalleryWindow::DetailsTab));
+    if (!movedHeader || movedHeader->x >= detailsHeader->x ||
+        !browserDock.Dock(GalleryWindow::DetailsTab, GalleryWindow::BrowserAssetsTab,
+                          DockSide::Right, 0.18f) ||
+        !layout()) {
+        Log::Error(LogGallerySelfTest, "Details tab did not move into the assets stack");
+        return BrowserViewFailed;
+    }
+
+    Array<uint8> savedLayout(allocator);
+    if (!browserDock.SaveLayout(1, savedLayout) ||
+        !browserDock.CloseTab(GalleryWindow::DetailsTab) ||
+        !browserDock.RestoreLayout(1, savedLayout.View()) ||
+        !browserDock.IsOpen(GalleryWindow::DetailsTab) || !layout()) {
+        return BrowserViewFailed;
+    }
+
+    if (!dock.ActivateTab(GalleryWindow::WidgetsTab) || !layout() ||
+        FindActive<BrowserDetails>(dock) || !dock.ActivateTab(GalleryWindow::ContentBrowserTab) ||
+        !layout() || !FindActive<BrowserDetails>(dock)) {
+        return BrowserViewFailed;
+    }
+
+    Array<uint8> oldLayout(allocator);
+    if (!dock.OpenTab(GalleryWindow::DetailsTab) || !dock.SaveLayout(4, oldLayout) ||
+        !dock.CloseTab(GalleryWindow::DetailsTab) || !dock.RestoreLayout(4, oldLayout.View()) ||
+        !dock.IsOpen(GalleryWindow::DetailsTab) || !dock.CloseTab(GalleryWindow::DetailsTab) ||
+        dock.IsOpen(GalleryWindow::DetailsTab) || !browserDock.IsOpen(GalleryWindow::DetailsTab) ||
+        !dock.ActivateTab(GalleryWindow::ContentBrowserTab) || !layout()) {
+        return BrowserViewFailed;
     }
 
     return 0;
@@ -1344,8 +1775,8 @@ int VerifyCharts(Application& app, DockManager& area, const ChartsPage& page, Ma
         return ChartPanFailed;
     }
 
-    const Vec2 panFrom = plotPoint({width - ChartPanInset, ChartPanY});
-    const Vec2 panTo = plotPoint({ChartPanInset - width, ChartPanY});
+    const Vec2 panFrom = plotPoint({width * 0.5f, ChartPanY});
+    const Vec2 panTo = plotPoint({ChartPanInset - width * 1.5f, ChartPanY});
     const double before = line.XAxis().Start();
     if (!pointer(PointerEventType::Down, panFrom) || !pointer(PointerEventType::Move, panTo) ||
         !(line.XAxis().Start() > before) || !pointer(PointerEventType::Up, panTo)) {
@@ -1809,10 +2240,51 @@ int VerifyRichText(Allocator& allocator, Application& app, DockManager& area,
     return VerifyRichTextLinks(allocator, app, samples, viewport);
 }
 
+bool VerifySpectrumEdgeDrag(Allocator& allocator) noexcept {
+    auto spectrum = SharedPtr<ColorSpectrum>::TryMake(allocator, allocator);
+    if (!spectrum || !spectrum.Value()->SetSelectedColor({180, 1, 1, 0.5f})) {
+        return false;
+    }
+
+    Application app(allocator);
+    ROCKS_ON_SCOPE_EXIT {
+        app.Shutdown();
+    };
+    app.SetRoot(spectrum.Value());
+    if (!app.PrepareLayout(Geometry::Root(ColorSpectrumSize, {}), 1) ||
+        !app.RoutePointer({.type = PointerEventType::Down, .position = {128, 128}}) ||
+        !app.RoutePointer({.type = PointerEventType::Move, .position = {500, 128}})) {
+        return false;
+    }
+
+    PaintList rightPaint(allocator);
+    if (!spectrum.Value()->OnPaint(rightPaint, 0) || rightPaint.Boxes().IsEmpty()) {
+        return false;
+    }
+
+    const PaintBox& selector = rightPaint.Boxes()[rightPaint.Boxes().Size() - 1];
+    const Vec2 center = selector.geometry.render.Apply(selector.geometry.size * 0.5f);
+    if (math::Abs(center.x - ColorSpectrumSize.x) > BrowserPositionTolerance ||
+        math::Abs(spectrum.Value()->SelectedColor().r - HueSliderEnd) > 0.001f ||
+        spectrum.Value()->SelectedColor().a != 0.5f ||
+        !app.RoutePointer({.type = PointerEventType::Move, .position = {-100, 128}}) ||
+        math::Abs(spectrum.Value()->SelectedColor().r) > 0.001f ||
+        !app.RoutePointer({.type = PointerEventType::Up, .position = {-100, 128}}) ||
+        spectrum.Value()->IsDragging()) {
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                   const SharedPtr<DockManager>& area) noexcept {
+    if (!VerifySpectrumEdgeDrag(allocator)) {
+        Log::Error(LogGallerySelfTest, "Color spectrum edge drag failed");
+        return LayoutFailed;
+    }
     // 시험 전체가 수동 시계다(Docs/Design/UiToolkit 20.3절 — 툴팁 지연을 기다리지 않고 결정적으로).
     ManualClock clock;
     Application app(allocator);
@@ -1853,9 +2325,40 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return checked;
     }
 
-    if (int checked = VerifyContentBrowser(app, *area, gallery.ContentBrowser(), clock, viewport);
+    if (int checked = VerifyContentBrowser(allocator, app, *area, *gallery.BrowserDocking(),
+                                           gallery.ContentBrowser(), clock, viewport);
         checked != 0) {
         return checked;
+    }
+
+    String droppedFiles[] = {String(allocator), String(allocator), String(allocator),
+                             String(allocator)};
+    if (!droppedFiles[0].TryAssign("C:\\Samples\\T_Demo.PNG") ||
+        !droppedFiles[1].TryAssign("C:\\Samples\\SM_Demo.fbx") ||
+        !droppedFiles[2].TryAssign("C:\\Samples\\T_Demo.PNG") ||
+        !droppedFiles[3].TryAssign("C:\\Samples\\Readme")) {
+        return BrowserViewFailed;
+    }
+    BrowserView& browser = *gallery.ContentBrowser();
+    const auto assetPoint = Center(browser.AssetView());
+    if (!assetPoint || !gallery.UpdateFileDrag(*area, *assetPoint, true) ||
+        !browser.IsFileDragOver() || gallery.UpdateFileDrag(*area, {-100, -100}, true) ||
+        browser.IsFileDragOver() || !gallery.UpdateFileDrag(*area, *assetPoint, true) ||
+        gallery.UpdateFileDrag(*area, *assetPoint, false) || browser.IsFileDragOver() ||
+        !gallery.HandleFileDrop(*area, *assetPoint, droppedFiles) ||
+        BrowserKey(browser, "T_Demo") == BrowserNoItem ||
+        BrowserKey(browser, "T_Demo_1") == BrowserNoItem ||
+        BrowserKey(browser, "SM_Demo") == BrowserNoItem ||
+        BrowserKey(browser, "Readme") == BrowserNoItem) {
+        return BrowserViewFailed;
+    }
+    const BrowserItem* droppedTexture =
+        browser.Model().Find(static_cast<uint32>(BrowserKey(browser, "T_Demo")));
+    const BrowserItem* droppedMesh =
+        browser.Model().Find(static_cast<uint32>(BrowserKey(browser, "SM_Demo")));
+    if (!droppedTexture || droppedTexture->type != &browser_types::Texture || !droppedMesh ||
+        droppedMesh->type != &browser_types::StaticMesh) {
+        return BrowserViewFailed;
     }
 
     if (int checked = VerifyRichText(allocator, app, *area, gallery.RichText(), viewport);
@@ -1865,6 +2368,23 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     if (int checked = VerifyDragDrop(app, *area, gallery.DragDrop(), viewport); checked != 0) {
         return checked;
+    }
+
+    const auto& sample = gallery.DragDrop().sample;
+    if (!sample || !sample->fileZone || !Reveal(app, *sample->fileZone, viewport)) {
+        return DragDropResultFailed;
+    }
+    const auto dropPoint = Center(sample->fileZone.Get());
+    if (!dropPoint || !gallery.UpdateFileDrag(*area, *dropPoint, true) ||
+        !sample->fileZone->Verdict() || !sample->fileZone->Verdict().Value() ||
+        gallery.UpdateFileDrag(*area, {-100, -100}, true) || sample->fileZone->Verdict() ||
+        !gallery.UpdateFileDrag(*area, *dropPoint, true) ||
+        gallery.UpdateFileDrag(*area, *dropPoint, false) || sample->fileZone->Verdict() ||
+        !gallery.HandleFileDrop(*area, *dropPoint, droppedFiles) ||
+        sample->fileZone->DropCount() != 4 ||
+        sample->status->Text().Find("T_Demo.PNG", StringComparison::CaseSensitive) == IndexNone ||
+        gallery.HandleFileDrop(*area, {-100, -100}, droppedFiles)) {
+        return DragDropResultFailed;
     }
 
     if (int checked = VerifyCharts(app, *area, gallery.Charts(), clock, viewport); checked != 0) {
@@ -2167,6 +2687,108 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     if (docking->IsActive("Viewport") || !docking->IsActive("Outliner")) {
         return TabDragFailed;
+    }
+
+    constexpr StringView layoutTabs[] = {"Viewport", "Outliner", "Details", "Output Log",
+                                         "Content"};
+    for (StringView id : layoutTabs) {
+        if (!docking->OpenTab(id) || !app.UpdatePaintCache(viewport, 1)) {
+            return DockingMissing;
+        }
+        auto* header = const_cast<Element*>(docking->TabHeader(id));
+        Button* close = header ? FindActive<Button>(*header) : nullptr;
+        const auto point = Center(close);
+        if (!point || !Click(app, *point) || docking->IsOpen(id) || !docking->OpenTab(id)) {
+            return TabClickIgnored;
+        }
+    }
+
+    OutputLogView* outputLog = gallery.OutputLog();
+    if (!outputLog || !area->ActivateTab(GalleryWindow::OutputLogTab) ||
+        !app.UpdatePaintCache(viewport, 1)) {
+        return LayoutFailed;
+    }
+    outputLog->Execute("clear");
+    Log::Info(LogGallerySelfTest, "Output log sink verification");
+    clock.Advance(0.25);
+    app.BeginFrame();
+    if (!app.UpdatePaintCache(viewport, 1) ||
+        outputLog->Output()->Editor().GetText().Find(
+            "Output log sink verification", StringComparison::CaseSensitive) == IndexNone) {
+        return LayoutFailed;
+    }
+    auto inputPoint = Center(outputLog->Input());
+    if (!inputPoint || !Click(app, *inputPoint)) {
+        return LayoutFailed;
+    }
+    for (char letter : StringView("help")) {
+        if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+            return LayoutFailed;
+        }
+    }
+    if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) ||
+        outputLog->Output()->Editor().GetText().Find(
+            "Commands: help", StringComparison::CaseSensitive) == IndexNone) {
+        return LayoutFailed;
+    }
+
+    constexpr StringView tabs[] = {
+        GalleryWindow::ColorsTab,      GalleryWindow::TextTab,     GalleryWindow::WidgetsTab,
+        GalleryWindow::LayoutTab,      GalleryWindow::BehaviorTab, GalleryWindow::EffectsTab,
+        GalleryWindow::IconsTab,       GalleryWindow::DragDropTab, GalleryWindow::ChartsTab,
+        GalleryWindow::EditorPartsTab, GalleryWindow::OutlinerTab, GalleryWindow::ContentBrowserTab,
+        GalleryWindow::OutputLogTab};
+    for (StringView id : tabs) {
+        if (!area->OpenTab(id) || !app.UpdatePaintCache(viewport, 1)) {
+            return TabHeaderMissing;
+        }
+        auto* header = const_cast<Element*>(area->TabHeader(id));
+        Button* close = header ? FindActive<Button>(*header) : nullptr;
+        const auto point = Center(close);
+        if (!point || !Click(app, *point) || area->IsOpen(id) || !area->OpenTab(id)) {
+            return TabClickIgnored;
+        }
+    }
+
+    if (!area->ActivateTab(GalleryWindow::ContentBrowserTab) ||
+        !app.UpdatePaintCache(viewport, 1)) {
+        return BrowserTabFailed;
+    }
+    DockManager& nested = *gallery.BrowserDocking();
+    constexpr StringView nestedTabs[] = {GalleryWindow::DetailsTab,
+                                         GalleryWindow::BrowserAssetsTab};
+    for (StringView id : nestedTabs) {
+        if (!nested.OpenTab(id) || !app.UpdatePaintCache(viewport, 1)) {
+            return BrowserTabFailed;
+        }
+        auto* header = const_cast<Element*>(nested.TabHeader(id));
+        Button* close = header ? FindActive<Button>(*header) : nullptr;
+        const auto point = Center(close);
+        if (!point || !Click(app, *point) || nested.IsOpen(id) || !nested.OpenTab(id)) {
+            return BrowserViewFailed;
+        }
+    }
+
+    auto floating = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    if (!floating || !area->TransferTabTo(GalleryWindow::ColorsTab, *floating.Value())) {
+        return DockingMissing;
+    }
+    app.SetRoot(floating.Value());
+    if (!app.UpdatePaintCache(viewport, 1)) {
+        return DockingMissing;
+    }
+    auto* floatingHeader =
+        const_cast<Element*>(floating.Value()->TabHeader(GalleryWindow::ColorsTab));
+    Button* floatingClose = floatingHeader ? FindActive<Button>(*floatingHeader) : nullptr;
+    const auto floatingClosePoint = Center(floatingClose);
+    if (!floatingClosePoint || !Click(app, *floatingClosePoint) ||
+        floating.Value()->IsOpen(GalleryWindow::ColorsTab) ||
+        !floating.Value()->TransferTabTo(GalleryWindow::ColorsTab, *area)) {
+        return TabClickIgnored;
+    }
+    app.SetRoot(area);
+    if (!area->OpenTab(GalleryWindow::ColorsTab) || !app.UpdatePaintCache(viewport, 1)) {
+        return TabHeaderMissing;
     }
 
     return 0;

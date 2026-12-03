@@ -3,11 +3,13 @@
 #include "BrowserView.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/PaintList.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui::gallery {
 
@@ -18,8 +20,31 @@ constexpr LogCategory LogBrowserAssetRow{"UiDemo.ContentBrowser"};
 constexpr Vec2 TileIconSize{64, 64};
 constexpr Vec2 ListIconSize{16, 16};
 constexpr float AssetCellGap = 4.0f;
-constexpr float TilePadding = 6.0f;
+constexpr float TileOuterMargin = 4.0f;
+constexpr float TileInnerPadding = 7.0f;
+constexpr float TileCaptionGap = 3.0f;
+constexpr float TileNameHeight = 19.0f;
+constexpr float TileCornerRadius = 3.0f;
+constexpr float TileBorderWidth = 1.0f;
+constexpr float TileStatusDiameter = 8.0f;
+constexpr float TileStatusInset = 4.0f;
+constexpr float AlternateRowOpacity = 0.65f;
 constexpr StringView DirtyMark = "*";
+
+struct AssetTileGeometry {
+    Geometry card;
+    Geometry thumbnail;
+};
+
+AssetTileGeometry GetAssetTileGeometry(const Geometry& slot) noexcept {
+    const Vec2 cardSize{math::Max(0.0f, slot.size.x - 2 * TileOuterMargin),
+                        math::Max(0.0f, slot.size.y - 2 * TileOuterMargin)};
+    const Geometry card =
+        slot.MakeChild(cardSize, {1, 0, 0, 1, TileOuterMargin, TileOuterMargin}, {}, {});
+    const float side = math::Max(0.0f, cardSize.x - 2 * TileInnerPadding);
+    return {card,
+            card.MakeChild({side, side}, {1, 0, 0, 1, TileInnerPadding, TileInnerPadding}, {}, {})};
+}
 
 Result<void> PlaceAssetCell(Element& child, const Geometry& row, Vec2 at, Vec2 size) noexcept {
     if (child.GetVisibility() == Visibility::Collapsed) {
@@ -47,7 +72,9 @@ Result<void> BrowserAssetRow::Initialize(GalleryContext& context,
     auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto label = SharedPtr<InlineEditableText>::TryMake(allocator_, allocator_, shaper, Platform{});
     auto dirty = MakeText(context, DirtyMark);
-    auto type = MakeText(context, {}, SmallFont, ColorRef::FromTheme(ThemeSlot::White25));
+    const bool tile = mode_ == BrowserViewMode::Tiles;
+    auto type = MakeText(context, {}, tile ? SmallBoldFont : NormalFont,
+                         ColorRef::FromTheme(tile ? ThemeSlot::Foreground : ThemeSlot::White25));
     auto path = MakeText(context, {}, NormalFont, ColorRef::FromTheme(ThemeSlot::White25));
     if (!icon || !label || !dirty || !type || !path) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -68,6 +95,27 @@ Result<void> BrowserAssetRow::Initialize(GalleryContext& context,
              [self](StringView text, TextCommitReason reason) noexcept {
                  self->view_.CommitRename(self->Key(), text, reason);
              })});
+    if (ready && tile) {
+        TextLabel* name = label.Value()->Label();
+        auto marker = shaper->ShapeEllipsis(allocator_, NormalFontSize);
+        if (!marker) {
+            return Result<void>::Failure(marker.Error());
+        }
+
+        name->SetEllipsisMarker(marker.Value());
+        name->SetOverflow(TextOverflow::End);
+        name->SetClipToBounds(true);
+        ready = name->SetWrapping(0, text::TextAlignment::Center);
+        if (ready) {
+            ready = name->SetFullTextToolTip(true);
+        }
+
+        if (ready) {
+            type.Value()->SetClipToBounds(true);
+            ready = type.Value()->SetWrapping(0, text::TextAlignment::Center);
+        }
+    }
+
     SharedPtr<Element> parts[] = {icon.Value(), label.Value(), dirty.Value(), type.Value(),
                                   path.Value()};
     for (const SharedPtr<Element>& part : parts) {
@@ -117,8 +165,9 @@ Result<void> BrowserAssetRow::Bind(TableItem item) noexcept {
     }
 
     if (bound) {
-        bound = context_->text.SetText(*type_, entry->type->name,
-                                       mode_ == BrowserViewMode::Tiles ? SmallFont : NormalFont);
+        bound =
+            context_->text.SetText(*type_, entry->type->name,
+                                   mode_ == BrowserViewMode::Tiles ? SmallBoldFont : NormalFont);
     }
 
     StringBuilder<> path(allocator_);
@@ -129,7 +178,10 @@ Result<void> BrowserAssetRow::Bind(TableItem item) noexcept {
         }
     }
 
-    dirty_->SetVisibility(entry->dirty ? Visibility::HitTestInvisible : Visibility::Collapsed);
+    hasUnsavedChanges_ = entry->dirty;
+    dirty_->SetVisibility(hasUnsavedChanges_ && mode_ == BrowserViewMode::List
+                              ? Visibility::HitTestInvisible
+                              : Visibility::Collapsed);
     if (!bound) {
         Log::Warning(LogBrowserAssetRow, "Asset row {Key} could not be bound: {Error}", item.key,
                      ErrorCodeName(bound.Error()));
@@ -173,32 +225,77 @@ Result<void> BrowserAssetRow::Arrange(const Geometry& geometry) noexcept {
 }
 
 Result<void> BrowserAssetRow::ArrangeTile(const Geometry& geometry) noexcept {
-    // [큰 아이콘(가운데) / 이름 + * / 형식] — UE SAssetTileItem.
-    const float inner = geometry.size.x - 2 * TilePadding;
-    auto arranged = PlaceAssetCell(
-        *icon_, geometry, {(geometry.size.x - TileIconSize.x) * 0.5f, TilePadding}, TileIconSize);
-    float y = TilePadding + TileIconSize.y + AssetCellGap;
-    const float lineHeight = label_->GetDesiredSize().y;
-    const float dirtyWidth = dirty_->GetVisibility() == Visibility::Collapsed
-                                 ? 0.0f
-                                 : dirty_->GetDesiredSize().x + AssetCellGap;
-    const float labelWidth = inner > dirtyWidth ? inner - dirtyWidth : 0.0f;
+    const auto tile = GetAssetTileGeometry(geometry);
+    const float side = tile.thumbnail.size.x;
+    const float iconSide = math::Min(side, TileIconSize.x);
+    const float inset = (side - iconSide) * 0.5f;
+    auto arranged = PlaceAssetCell(*icon_, tile.thumbnail, {inset, inset}, {iconSide, iconSide});
+    const float nameTop = TileInnerPadding + side + TileCaptionGap;
     if (arranged) {
-        arranged = PlaceAssetCell(*label_, geometry, {TilePadding, y}, {labelWidth, lineHeight});
+        arranged =
+            PlaceAssetCell(*label_, tile.card, {TileInnerPadding, nameTop}, {side, TileNameHeight});
     }
 
     if (arranged) {
-        arranged = PlaceAssetCell(*dirty_, geometry, {TilePadding + labelWidth + AssetCellGap, y},
-                                  dirty_->GetDesiredSize());
-    }
-
-    y += lineHeight;
-    if (arranged) {
-        arranged = PlaceAssetCell(*type_, geometry, {TilePadding, y},
-                                  {inner > 0 ? inner : 0.0f, type_->GetDesiredSize().y});
+        arranged = PlaceAssetCell(*type_, tile.card, {TileInnerPadding, nameTop + TileNameHeight},
+                                  {side, type_->GetDesiredSize().y});
     }
 
     return arranged;
+}
+
+Result<float> BrowserAssetRow::MeasureListColumn(BrowserView& view, GalleryContext& context,
+                                                 usize column) noexcept {
+    if (column > BrowserPathColumn) {
+        return Result<float>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextLabel label(context.allocator);
+    float dirtyWidth = 0;
+    if (column == BrowserNameColumn) {
+        if (auto shaped = context.text.SetText(label, DirtyMark, NormalFont); !shaped) {
+            return Result<float>::Failure(shaped.Error());
+        }
+
+        dirtyWidth = label.ComputeDesiredSize(1).x + AssetCellGap;
+    }
+
+    const BrowserModel& model = view.Model();
+    StringBuilder<> path(context.allocator);
+    float widest = 0;
+    for (uint32 id : view.Shown()) {
+        const BrowserItem* item = model.Find(id);
+        if (!item) {
+            return Result<float>::Failure(ErrorCode::NotFound);
+        }
+
+        StringView text;
+        float padding = 2 * AssetCellGap;
+        if (column == BrowserNameColumn) {
+            text = item->name.View();
+            padding += ListIconSize.x + AssetCellGap;
+            if (item->dirty) {
+                padding += dirtyWidth;
+            }
+        } else if (column == BrowserTypeColumn) {
+            text = item->type->name;
+        } else {
+            path.Clear();
+            if (auto built = model.AppendFolderPath(id, path); !built) {
+                return Result<float>::Failure(built.Error());
+            }
+
+            text = path.View();
+        }
+
+        if (auto shaped = context.text.SetText(label, text, NormalFont); !shaped) {
+            return Result<float>::Failure(shaped.Error());
+        }
+
+        widest = math::Max(widest, padding + label.ComputeDesiredSize(1).x);
+    }
+
+    return Result<float>::Success(widest);
 }
 
 Result<void> BrowserAssetRow::ArrangeListRow(const Geometry& geometry) noexcept {
@@ -248,14 +345,43 @@ Result<void> BrowserAssetRow::ArrangeListRow(const Geometry& geometry) noexcept 
 }
 
 Result<void> BrowserAssetRow::OnPaint(PaintList& list, int32 layer) const noexcept {
-    if (!selected_) {
+    if (mode_ == BrowserViewMode::Tiles) {
+        const auto tile = GetAssetTileGeometry(GetGeometry());
+        const auto paint = [&](const Geometry& area, const StyleBrush& brush) noexcept {
+            return list.TryAddBrush(area, brush.Resolve(list.Theme(), list.ColorContext()),
+                                    LinearColor{1, 1, 1, 1}, layer);
+        };
+        const ThemeSlot cardColor = selected_ ? ThemeSlot::SelectInactive : ThemeSlot::Dropdown;
+        auto painted =
+            paint(tile.card, StyleBrush::RoundedBox(cardColor, TileCornerRadius,
+                                                    ThemeSlot::Recessed, TileBorderWidth));
+        if (painted) {
+            painted =
+                paint(tile.thumbnail, StyleBrush::RoundedBox(ThemeSlot::Header, TileCornerRadius,
+                                                             ThemeSlot::Recessed, TileBorderWidth));
+        }
+
+        if (painted && tile.thumbnail.size.x >= TileStatusDiameter + 2 * TileStatusInset) {
+            const Geometry dot =
+                tile.thumbnail.MakeChild({TileStatusDiameter, TileStatusDiameter},
+                                         {1, 0, 0, 1, TileStatusInset, TileStatusInset}, {}, {});
+            painted =
+                paint(dot, StyleBrush::RoundedBox(
+                               hasUnsavedChanges_ ? ThemeSlot::Warning : ThemeSlot::Success,
+                               TileStatusDiameter * 0.5f, ThemeSlot::Recessed, TileBorderWidth));
+        }
+
+        return painted;
+    }
+
+    if (!selected_ && item_.listIndex % 2 == 0) {
         return Result<void>::Success();
     }
 
-    return list.TryAddBrush(
-        GetGeometry(),
-        StyleBrush::Color(ThemeSlot::Select).Resolve(list.Theme(), list.ColorContext()),
-        LinearColor{1, 1, 1, 1}, layer);
+    StyleBrush background = StyleBrush::Color(selected_ ? ThemeSlot::Select : ThemeSlot::Header);
+    background.opacity = selected_ ? 1.0f : AlternateRowOpacity;
+    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
 }
 
 } // namespace rocks::ui::gallery

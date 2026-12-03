@@ -24,10 +24,16 @@
 //   auto area = gallery.Create();
 //   DockWindows windows(allocator, device, pipeline, textures, gallery.Commands());
 //   windows.Run(Move(window), area.Value());
+namespace rocks::config {
+class ConfigContext;
+}
+
 namespace rocks::ui::gallery {
 
 class BrowserView;
 class OutlinerView;
+class LogBuffer;
+class OutputLogView;
 
 class GalleryWindow {
 public:
@@ -44,12 +50,15 @@ public:
     static constexpr StringView EditorPartsTab = "Editor Parts";
     static constexpr StringView OutlinerTab = "Outliner";
     static constexpr StringView ContentBrowserTab = "Content Browser";
+    static constexpr StringView DetailsTab = "Details";
+    static constexpr StringView BrowserAssetsTab = "Assets";
+    static constexpr StringView OutputLogTab = "Output Log";
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
     // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
     GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
-                  const VectorImageAtlas* icons = nullptr,
-                  ColorThemeStore* colorThemes = nullptr) noexcept;
+                  const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
+                  SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config) noexcept;
 
     // 문자열 표를 읽고 탭을 만든다. 문자열 파일이 없으면 NotFound다.
     Result<SharedPtr<DockManager>> Create() noexcept;
@@ -67,6 +76,10 @@ public:
     OutlinerView* Outliner() const noexcept;
     // 견본 Content Browser 본체다(26.14절 — self-test 접근자).
     BrowserView* ContentBrowser() const noexcept;
+    const SharedPtr<DockManager>& BrowserDocking() const noexcept;
+    bool HandleFileDrop(DockManager& area, Vec2 position, Span<const String> paths) noexcept;
+    bool UpdateFileDrag(DockManager& area, Vec2 position, bool active) noexcept;
+    OutputLogView* OutputLog() const noexcept;
     // Text 탭 리치 텍스트 견본이다(Docs/Design/UiToolkit 27.13절 — self-test 접근자).
     GalleryRichTextSamples& RichText() noexcept;
     // 끌어 놓기 탭 견본이다(Docs/Design/UiToolkit 29.6절 — self-test 접근자).
@@ -101,6 +114,10 @@ private:
     EditorPartsPage editorParts_{};
     SharedPtr<OutlinerView> outliner_;
     SharedPtr<BrowserView> contentBrowser_;
+    SharedPtr<DockManager> browserDock_;
+    SharedPtr<LogBuffer> logBuffer_;
+    SharedPtr<OutputLogView> outputLog_;
+    config::ConfigContext* config_ = nullptr;
     GalleryRichTextSamples richText_;
 };
 

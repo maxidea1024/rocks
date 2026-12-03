@@ -133,6 +133,7 @@ DockWindows::Surface::~Surface() noexcept {
 
     area->SetOnExternalDrop({});
     area->SetWindowHitTest({});
+    (void)window->SetFileDropHandler({});
     // 루트를 떼고 미룬 해체 통지를 돌린다(Docs/Design/UiToolkit 21.4절 — Application 소멸 전).
     app.Shutdown();
     // 창 표면 파괴는 그 창의 프레임이 모두 처리될 때까지 기다린다. 그 뒤 native 창이 부서진다
@@ -258,6 +259,19 @@ Result<SlotHandle> DockWindows::Add(UniquePtr<platform::Window> window,
     }
 
     auto& host = *surface.Value();
+
+    if (fileDrag_) {
+        auto enabled =
+            host.window->SetFileDropHandler(platform::Window::FileDropHandler::CreateLambda(
+                [this, surface = &host](IntVec2 position, Span<const String> paths) noexcept {
+                    (void)fileDrag_.Execute(
+                        *surface->area, platform::FileDragPhase::Drop,
+                        Vec2(static_cast<float>(position.x), static_cast<float>(position.y)), paths);
+                }));
+        if (!enabled && enabled.Error() != ErrorCode::Unsupported) {
+            return Result<SlotHandle>::Failure(enabled.Error());
+        }
+    }
     host.stats.SetEnabled(frameStats_);
     host.statsIndex = nextStatsIndex_++;
     // 편집기 룩 창이라 UE 에디터처럼 앱 스타일이 EditorStyle이다(Docs/Design/UiToolkit 20.11절).
@@ -723,6 +737,10 @@ Result<bool> DockWindows::Render(Surface& host, bool refreshCursor, UiDrawBuffer
 void DockWindows::SetFrameStats(bool enabled) noexcept {
     frameStats_ = enabled;
     submitStats_.SetEnabled(enabled);
+}
+
+void DockWindows::SetFileDragHandler(FileDragHandler&& handler) noexcept {
+    fileDrag_ = Move(handler);
 }
 
 void DockWindows::SetWindowImages(Span<const platform::WindowIconImage> icons,

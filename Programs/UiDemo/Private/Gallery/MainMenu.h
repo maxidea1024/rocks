@@ -16,6 +16,8 @@ namespace rocks::ui::gallery {
 Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& app,
                                          CommandSet& definitions, CommandList& commands,
                                          platform::Window& window,
-                                         const SharedPtr<DockManager>& area) noexcept;
+                                         const SharedPtr<DockManager>& area,
+                                         const SharedPtr<DockManager>& browserDock,
+                                         const SharedPtr<DockManager>& layoutDock) noexcept;
 
 } // namespace rocks::ui::gallery

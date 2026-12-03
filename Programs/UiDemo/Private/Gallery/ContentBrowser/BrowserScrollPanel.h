@@ -1,0 +1,34 @@
+#pragma once
+
+#include <UiCore/Element.h>
+
+namespace rocks::ui {
+class ListView;
+class ScrollBar;
+class Frame;
+} // namespace rocks::ui
+
+namespace rocks::ui::gallery {
+
+// 가상 목록과 세로 스크롤바를 연결한다. content는 목록 또는 목록을 감싼 가로 스크롤 뷰다.
+class BrowserScrollPanel final : public Element {
+    ROCKS_UI_ELEMENT(BrowserScrollPanel, Element)
+
+public:
+    explicit BrowserScrollPanel(Allocator& allocator) noexcept;
+    Result<void> Initialize(const SharedPtr<Element>& content, ListView& list) noexcept;
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+    ScrollBar* Bar() const noexcept;
+    void SetFileDragOver(bool over) noexcept;
+    bool IsFileDragOver() const noexcept;
+
+private:
+    Allocator& allocator_;
+    SharedPtr<Element> content_;
+    SharedPtr<ScrollBar> bar_;
+    SharedPtr<Frame> dropHighlight_;
+    ListView* list_ = nullptr;
+};
+
+} // namespace rocks::ui::gallery

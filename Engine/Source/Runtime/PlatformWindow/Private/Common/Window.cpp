@@ -2,6 +2,14 @@
 
 namespace rocks::platform {
 
+Result<void> Window::SetFileDropHandler(FileDropHandler&&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> Window::SetFileDragHandler(FileDragHandler&&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 void Window::Minimize() noexcept {
 }
 

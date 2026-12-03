@@ -16,11 +16,14 @@ class Breadcrumb;
 class HeaderRow;
 class ListView;
 class MenuAnchor;
+class ScrollView;
+class ScrollBar;
 class SearchBox;
 class Splitter;
 class TextShaper;
 class TileView;
 class TreeView;
+class DockManager;
 class UiTimer;
 class VerticalStack;
 
@@ -31,6 +34,8 @@ namespace rocks::ui::gallery {
 class BrowserAssetRow;
 class BrowserAssetSource;
 class BrowserFolderSource;
+class BrowserDetails;
+class BrowserScrollPanel;
 
 // 목록 보기 열 머리의 열 번호다(26.12절 — Name, Type, Path).
 inline constexpr usize BrowserNameColumn = 0;
@@ -53,9 +58,14 @@ public:
     Result<void> Initialize() noexcept;
 
     BrowserModel& Model() noexcept;
+    const SharedPtr<BrowserDetails>& Details() const noexcept;
+    void SetDetailsDock(DockManager* dock) noexcept;
     TreeView* FolderTree() const noexcept;
     // 지금 보이는 자산 보기(타일이면 TileView, 목록이면 ListView)다.
     ListView* AssetView() const noexcept;
+    void SetFileDragOver(bool over) noexcept;
+    bool IsFileDragOver() const noexcept;
+    ScrollBar* AssetScrollBar() const noexcept;
     HeaderRow* Header() const noexcept;
     Breadcrumb* Path() const noexcept;
     SearchBox* Search() const noexcept;
@@ -84,6 +94,7 @@ public:
     // 지금 폴더에 type 항목을 만들고 고른 뒤 이름 편집을 연다(Add 메뉴).
     void CreateItem(const BrowserAssetType& type, uint32 user) noexcept;
     void Import() noexcept;
+    void DropFiles(Span<const String> paths) noexcept;
     void SaveAll() noexcept;
     void DeleteSelection() noexcept;
     void BeginRename(uint32 user, bool deferred) noexcept;
@@ -144,7 +155,11 @@ private:
     SharedPtr<MenuAnchor> filters_;
     SharedPtr<SearchBox> search_;
     SharedPtr<TileView> tiles_;
-    SharedPtr<VerticalStack> listColumn_;
+    SharedPtr<BrowserScrollPanel> tilePanel_;
+    SharedPtr<BrowserScrollPanel> listPanel_;
+    SharedPtr<BrowserDetails> details_;
+    DockManager* detailsDock_ = nullptr;
+    SharedPtr<ScrollView> listScroll_;
     SharedPtr<HeaderRow> header_;
     SharedPtr<ListView> list_;
     SharedPtr<TextLabel> footer_;
