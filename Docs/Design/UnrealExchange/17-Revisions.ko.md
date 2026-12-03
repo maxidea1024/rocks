@@ -43,3 +43,4 @@
 - 개정 41(2026-12-02): UX9a 물리 재질 추출 명세(19장 신설 — 19.1절, 2장 범위, 9.3절 누락 규칙에 물리 재질 경고, golden `PM_Golden`, 자기 시험 `PhysicalMaterialExtraction`). UE 5.8 Chaos가 `bOverride…CombineMode`를 읽지 않음을 확인해 combine mode는 재질 값 그대로 옮긴다(19.1절 3번).
 - 개정 42(2026-12-02): UX9b 착수 세부(19.2절 — 설정 표·`SurfaceType` 번호 규칙·검증·시험). 텍스처 임포터의 설정 적용(번역 → ImportJson → 경고)과 참조 resolver를 공용 `exchange_detail::ApplyExchangeSettings`로 옮긴다. 구현 리뷰 반영: 검증 실패는 `CorruptData`, `SurfaceType`은 출력 전에 보고 번역 전에 출력을 기본값으로 되돌린다(재임포트도 새 임포트와 같은 결과), 임포터 id·버전을 1번에 적었다.
 - 개정 43(2026-12-02): UX9c(19.3절) — 머티리얼 `PhysMaterial` → `physicalMaterial` Hard 참조(임포터가 옮김, 설정 행 `Ignore`), 공용 `exchange_detail::ImportReferenceField`, 인스턴스 쪽은 UX4b2.
+- 개정 44(2026-12-02): UXR14 충족, UX4b1b4b 착수 세부(8.7절 14번 UX4b1b4b) — 구조 도달이 닿는 번역 못 한 노드를 자리 노드로 둔 판정 문서를 `FindReachingUnknownNodes`로 판정(엔진 형식 정의마다 번역 대상), 출력 없는 번역 못 한 노드는 구조 도달 유지, 8의 잠정 판정을 대체.

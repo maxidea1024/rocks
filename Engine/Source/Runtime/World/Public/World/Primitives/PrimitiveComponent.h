@@ -977,6 +977,12 @@ protected:
     // 밀도·질량 거듭제곱은 body에 들어간 값을 두고 다음 물리 상태 재생성 때 새 값이 들어간다.
     void RefreshBodyContactMaterial() noexcept;
 
+    // 삼각형 슬롯별 재질 표를 out 끝에 더한다(PhysicsModule 7.1.32절 PH7b2 — UE
+    // GetComplexPhysicalMaterials: body override면 비운다, 아니면 컴포넌트 머티리얼 슬롯마다).
+    // body를 만들 때·weld할 때와 재질이 바뀔 때 부른다. 기본은 비움(삼각형이 없거나 슬롯 재질을
+    // 모르는 컴포넌트 — 모든 삼각형이 부분 재질). 오류: 할당 실패.
+    virtual Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept;
+
     // 재질을 기다리느라 만들지 않은 body를 만든다(등록돼 있고 상태가 없으며 이제 원할 때 — 실패는
     // Warning SystemStateRecreateFailed). 만들면 루트로서 자손을 합친다(UE ApplyWeldOnChildren).
     void CreateDeferredBody() noexcept;
@@ -1023,6 +1029,8 @@ private:
     // Warning PhysMaterialUnresolved). 놓기는 World 연결로 판단한다(OnUnregister에서도 부른다).
     void RequestOverrideMaterial() noexcept;
     void ReleaseOverrideMaterial() noexcept;
+    // body가 있으면 삼각형 슬롯별 재질 표를 장면에 보낸다(접촉 값만 — 할당 실패는 Warning).
+    void PushTriangleMaterials() noexcept;
     // 접점이 override 요청을 기다리는지다(등록 표지를 보지 않는다 — 등록 중 body 생성 판정이
     // 쓴다, 등록 해제가 요청을 놓는다).
     bool OverrideRequestPending() const noexcept;

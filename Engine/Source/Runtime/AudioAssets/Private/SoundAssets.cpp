@@ -190,6 +190,29 @@ Result<SoundSourceRef> SoundSource::MakePlayable(Allocator& allocator, ObjectReg
         return Made::Failure(filled.Error());
     }
 
+    if (auto filled = FillPlayableReferences(playable, allocator, registry, access); !filled) {
+        return Made::Failure(filled.Error());
+    }
+
+    // 신호 send 세 지점(3.54.2절 — 합 MaxSoundSignalBusSends).
+    playable.enableSignalBusSends = enableSignalBusSends;
+    const StructRefArray<SignalBusSend>* signalLists[] = {&preEffectSignalBusSends, &signalBusSends,
+                                                          &postAttenuationSignalBusSends};
+    const audio::AudioSignalStage signalStages[] = {audio::AudioSignalStage::PreEffect,
+                                                    audio::AudioSignalStage::PostEffect,
+                                                    audio::AudioSignalStage::PostAttenuation};
+    for (uint32 list = 0; list < 3; ++list) {
+        for (usize index = 0; index < signalLists[list]->Size(); ++index) {
+            if (auto appended = AppendSignalBusSendValues(
+                    (*signalLists[list])[index], signalStages[list], playable.signalBusSends,
+                    MaxSoundSignalBusSends, playable.signalBusSendCount, allocator, registry,
+                    access);
+                !appended) {
+                return Made::Failure(appended.Error());
+            }
+        }
+    }
+
     playable.volume = volume;
     playable.pitch = pitch;
     playable.priority = priority;
@@ -268,6 +291,14 @@ Result<SoundSourceRef> SoundSource::MakePlayable(Allocator& allocator, ObjectReg
             MakeSoundModulationValue(modulation, playable.modulation, allocator, registry, access);
         !flattened) {
         return Made::Failure(flattened.Error());
+    }
+
+    // 신호 버스 원본은 pitch를 쓰지 않는다(UE는 pitch 모듈레이션 routing을 끈다 —
+    // SoundSourceBus.cpp:85–89, 3.54.4절).
+    if (playable.signalSource) {
+        playable.pitch = 1.0f;
+        playable.modulation[audio::ControlDestination::Pitch] = SoundModulationDestinationValue{};
+        playable.modulation[audio::ControlDestination::Pitch].routing = ModulationRouting::Disable;
     }
 
     // 동시 발음: 재정의면 이 사운드만의 그룹 하나(키는 이 객체), 아니면 참조한 그룹들(3.41.2절).

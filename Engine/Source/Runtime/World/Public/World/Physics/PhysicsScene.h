@@ -109,6 +109,13 @@ public:
     virtual void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                                  const BodyMaterial& material) noexcept = 0;
 
+    // 부분의 삼각형 슬롯별 재질 표를 바꾼다(PhysicsModule 7.1.32절 PH7b2 — 접촉 값만, 형상·질량은
+    // 그대로 — UE UpdatePhysicalMaterials). 비우면 모든 삼각형이 부분 재질이다. 없는 handle·옛
+    // 세대·body에 없는 부분은 무시한다. 값 하나라도 IsValidBodyMaterial이 아니면 Warning을 남기고
+    // 옛 표를 둔다.
+    virtual void SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
+                                          Span<const BodyMaterial> materials) noexcept = 0;
+
     // 시뮬레이션 접촉 hit를 모을지 바꾼다(BodySettings::notifyRigidBodyCollision — 7.1.12절).
     // 다음 step부터 적용된다. 없는 handle·옛 세대는 무시한다.
     virtual void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept = 0;

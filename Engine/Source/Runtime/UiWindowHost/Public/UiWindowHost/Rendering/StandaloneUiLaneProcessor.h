@@ -6,20 +6,21 @@
 
 namespace rocks::ui {
 
-// UiDemo의 렌더 lane 처리기다(Docs/Design/UiToolkit 18.5절). lane 시작 때 엔진 셰이더 집합과 UI
-// 렌더러(UiLaneRenderer)를 열고, 정지 때 닫는다. 창 표면·텍스처·프레임은 LaneUiRenderer가 lane
-// 작업으로 보낸다.
+// 엔진 렌더러 없이 UI만 그리는 프로그램의 렌더 lane 처리기다(Docs/Design/UiToolkit 18.5절·33.7절).
+// lane 시작 때 엔진 셰이더 집합(StandaloneShaderHost::OpenShaders)과 UI 렌더러(UiLaneRenderer)를
+// 열고, 정지 때 닫는다. 창 표면·텍스처·프레임은 LaneUiRenderer가 lane 작업으로 보낸다.
+// StandaloneShaderHost가 Ready인 뒤에 lane을 시작한다.
 //
 // 사용 예:
-//   DemoLaneProcessor processor(allocator);
+//   StandaloneUiLaneProcessor processor(allocator);
 //   render::RenderLaneConfig config;
 //   config.processor = &processor;
-//   config.pump = DemoLaneProcessor::Pump();
+//   config.pump = StandaloneUiLaneProcessor::Pump();
 //   lane.Start(config);
 //   LaneUiRenderer renderer(allocator, lane, processor.Ui());
-class DemoLaneProcessor final : public render::RenderLaneProcessor {
+class ROCKS_UIWINDOWHOST_API StandaloneUiLaneProcessor final : public render::RenderLaneProcessor {
 public:
-    explicit DemoLaneProcessor(Allocator& allocator) noexcept;
+    explicit StandaloneUiLaneProcessor(Allocator& allocator) noexcept;
 
     Result<void> OnLaneStart(render::RenderLaneContext& context) noexcept override;
     void OnLaneStop(render::RenderLaneContext& context) noexcept override;

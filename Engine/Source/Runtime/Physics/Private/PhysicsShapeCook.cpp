@@ -8,6 +8,7 @@
 #include "PhysicsLog.h"
 
 #include <ContentHashing/ContentHasher.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
 
@@ -16,6 +17,7 @@
 #include <Jolt/Core/StreamOut.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 // clang-format on
 
 namespace rocks {
@@ -194,7 +196,8 @@ Result<void> CookTriangleMeshShape(Span<const Vec3d> vertices, Span<const uint32
         return Result<void>::Failure(runtime.Error());
     }
 
-    auto created = physics::CreateTriangleMesh(vertices, indices, Vec3d::Zero(), Quatd::Identity());
+    auto created = physics::CreateTriangleMesh(vertices, indices, Span<const uint16>(),
+                                               Vec3d::Zero(), Quatd::Identity());
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
@@ -278,7 +281,8 @@ Result<JPH::Ref<JPH::Shape>> CreateHull(const HullInput& input, usize count) noe
 }
 
 Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
-                                                Span<const uint32> indices, const Vec3d& center,
+                                                Span<const uint32> indices,
+                                                Span<const uint16> slots, const Vec3d& center,
                                                 const Quatd& rotation) noexcept {
     using MeshResult = Result<JPH::Ref<JPH::Shape>>;
     const usize vertexCount = vertexValues.Size();
@@ -293,6 +297,11 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
 
     if (indices.IsEmpty() || indices.Size() % TriangleMeshIndicesPerTriangle != 0) {
         return reject("index count is not a positive multiple of three");
+    }
+
+    const usize triangleCount = indices.Size() / TriangleMeshIndicesPerTriangle;
+    if (!slots.IsEmpty() && slots.Size() != triangleCount) {
+        return reject("material slot count differs from the triangle count");
     }
 
     auto unit = rotation.TryNormalize();
@@ -311,9 +320,28 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
         vertices.push_back(JPH::Float3(body.GetX(), body.GetY(), body.GetZ()));
     }
 
-    JPH::IndexedTriangleList triangles;
-    triangles.reserve(indices.Size() / TriangleMeshIndicesPerTriangle);
-    for (usize first = 0; first < indices.Size(); first += TriangleMeshIndicesPerTriangle) {
+    // 쓰는 슬롯을 처음 나온 순서로 압축 번호에 놓는다(7.1.32절 PH7b2 — Jolt 메시 재질 한도).
+    // 조회표는 슬롯 번호 전체(uint16)다.
+    constexpr uint32 Unassigned = NumericLimits<uint32>::Max();
+    JPH::Array<uint32> compactOf;
+    JPH::Array<uint16> distinct;
+    if (!slots.IsEmpty()) {
+        compactOf.resize(static_cast<usize>(NumericLimits<uint16>::Max()) + 1, Unassigned);
+        for (const uint16 slot : slots) {
+            if (compactOf[slot] == Unassigned) {
+                compactOf[slot] = static_cast<uint32>(distinct.size());
+                distinct.push_back(slot);
+            }
+        }
+    }
+
+    // 압축 번호 MaxMeshShapeMaterials개마다 메시 하나다(하나면 그 메시, 여럿이면 StaticCompound).
+    const usize groups =
+        distinct.empty() ? 1
+                         : (distinct.size() + MaxMeshShapeMaterials - 1) / MaxMeshShapeMaterials;
+    JPH::Array<JPH::IndexedTriangleList> grouped(groups);
+    for (usize triangle = 0; triangle < triangleCount; ++triangle) {
+        const usize first = triangle * TriangleMeshIndicesPerTriangle;
         const uint32 a = indices[first];
         const uint32 b = indices[first + 1];
         const uint32 c = indices[first + 2];
@@ -321,26 +349,77 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
             return reject("index out of range");
         }
 
-        triangles.push_back(JPH::IndexedTriangle(a, b, c));
+        const uint32 material = slots.IsEmpty() ? 0 : compactOf[slots[triangle]];
+        grouped[material / MaxMeshShapeMaterials].push_back(
+            JPH::IndexedTriangle(a, b, c, material % MaxMeshShapeMaterials));
     }
 
-    const usize given = triangles.size();
-    const JPH::MeshShapeSettings settings(Move(vertices), Move(triangles));
+    if (groups > 1) {
+        // 메시를 나누면 나뉜 경계 모서리를 이웃 없는 모서리로 본다(Jolt active edge는 메시 하나
+        // 안에서만 — 미끄러질 때 걸릴 수 있다, 7.1.32절 한계).
+        Log::Warning(LogPhysics,
+                     "Triangle mesh collision uses {Slots} material slots; it is split into "
+                     "{Meshes} meshes and edges between them may catch sliding bodies",
+                     static_cast<uint64>(distinct.size()), static_cast<uint64>(groups));
+    }
+
+    JPH::Array<JPH::Ref<JPH::MeshShapeSettings>> meshes;
+    meshes.reserve(groups);
+    usize given = 0;
+    usize kept = 0;
+    for (usize group = 0; group < groups; ++group) {
+        JPH::PhysicsMaterialList materials;
+        const usize firstMaterial = group * MaxMeshShapeMaterials;
+        for (usize index = firstMaterial;
+             index < distinct.size() && index < firstMaterial + MaxMeshShapeMaterials; ++index) {
+            materials.push_back(new SlotPhysicsMaterial(distinct[index]));
+        }
+
+        given += grouped[group].size();
+        JPH::Ref<JPH::MeshShapeSettings> settings =
+            new JPH::MeshShapeSettings(vertices, Move(grouped[group]), Move(materials));
+        kept += settings->mIndexedTriangles.size();
+        meshes.push_back(settings);
+    }
+
     // Jolt가 퇴화·중복 삼각형을 버린다(MeshShapeSettings::Sanitize) — 조용히 넘기지 않는다.
-    if (settings.mIndexedTriangles.size() != given) {
+    if (kept != given) {
         Log::Warning(LogPhysics,
                      "Triangle mesh collision element dropped {Dropped} degenerate or duplicate "
                      "triangles of {Triangles}",
-                     static_cast<uint64>(given - settings.mIndexedTriangles.size()),
-                     static_cast<uint64>(given));
+                     static_cast<uint64>(given - kept), static_cast<uint64>(given));
     }
 
-    JPH::Shape::ShapeResult created = settings.Create();
+    JPH::Shape::ShapeResult created;
+    if (meshes.size() == 1) {
+        created = meshes[0]->Create();
+    } else {
+        JPH::StaticCompoundShapeSettings compound;
+        for (const JPH::Ref<JPH::MeshShapeSettings>& mesh : meshes) {
+            compound.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), mesh);
+        }
+
+        created = compound.Create();
+    }
+
     if (created.HasError()) {
         return reject(created.GetError().c_str());
     }
 
     return MeshResult::Success(created.Get());
+}
+
+bool TriangleSlotAt(const JPH::Shape& root, const JPH::SubShapeID& subShape,
+                    uint16& slot) noexcept {
+    // Rocks 형상에서 기본이 아닌 Jolt 재질은 슬롯 재질뿐이다(볼록·기본 형상과 쿠킹 복원 메시는 기본
+    // 재질 — 7.1.32절 PH7b2).
+    const JPH::PhysicsMaterial* material = root.GetMaterial(subShape);
+    if (material == nullptr || material == JPH::PhysicsMaterial::sDefault.GetPtr()) {
+        return false;
+    }
+
+    slot = static_cast<const SlotPhysicsMaterial*>(material)->Slot();
+    return true;
 }
 
 Result<JPH::Ref<JPH::Shape>> RestoreCookedShape(const CookedShape& cooked,

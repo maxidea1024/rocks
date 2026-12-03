@@ -19,6 +19,8 @@ const char* ModulatorKindLabel(ControlModulatorKind kind) noexcept {
         return "lfo";
     case ControlModulatorKind::AdEnvelope:
         return "adenvelope";
+    case ControlModulatorKind::EnvelopeFollower:
+        return "envelopefollower";
     case ControlModulatorKind::Patch:
     default:
         return "patch";

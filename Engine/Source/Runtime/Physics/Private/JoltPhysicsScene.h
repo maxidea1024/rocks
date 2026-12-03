@@ -98,6 +98,8 @@ public:
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
+    void SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
+                                  Span<const BodyMaterial> materials) noexcept override;
     bool ComputePenetration(PhysicsBodyHandle body, const CollisionShape& shape,
                             const Vec3d& position, const Quatd& rotation,
                             MtdResult& out) const noexcept override;
@@ -451,6 +453,11 @@ private:
     // 접촉 하위 형상의 부분 물리 재질이다(7.1.31절 PH7a1 — 원소 표지의 부분, 표지가 없으면 루트).
     // 우리 body가 아니면 null이다. 접촉 listener(job 스레드)가 step 동안 읽는다 — 부분 표는 step
     // 밖에서만 바뀐다.
+    // 삼각형 슬롯별 재질 표를 만든다(비면 null). 오류: 값 하나라도 범위 밖(InvalidArgument — 부르는
+    // 쪽이 Warning), 할당 실패.
+    Result<SharedPtr<const TriangleMaterialTable>>
+    MakeTriangleMaterials(Span<const BodyMaterial> materials) const noexcept;
+
     const BodyMaterial* ContactMaterial(const JPH::Body& body,
                                         const JPH::SubShapeID& subShape) const noexcept;
 

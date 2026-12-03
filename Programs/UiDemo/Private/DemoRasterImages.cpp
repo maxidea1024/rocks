@@ -65,17 +65,4 @@ Span<const platform::WindowIconImage> DemoRasterImages::Images() const noexcept 
     return Span<const platform::WindowIconImage>(images_, count_);
 }
 
-void ApplyEyeDropperCursor(platform::Window& window,
-                           Span<const platform::WindowIconImage> images) noexcept {
-    if (images.IsEmpty()) {
-        return;
-    }
-
-    auto set =
-        window.SetCursorImages(input::MouseCursor::EyeDropper, images, EyeDropperCursorHotspot);
-    if (!set) {
-        Log::Info(LogUiDemo, "EyeDropper cursor image is not set ({Error})", set.Error());
-    }
-}
-
 } // namespace rocks::ui

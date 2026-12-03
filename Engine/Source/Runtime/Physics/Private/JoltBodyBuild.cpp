@@ -382,6 +382,11 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
                                    SharedShapeCache* cache) noexcept {
     const usize vertexCount = element.triangles ? element.triangles->vertices.Size() : 0;
     const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    // 원천 삼각형에 슬롯 번호가 있으면 복원 대신 원천으로 만든다 — 쿠킹 메시에는 아직 슬롯이
+    // 없다(7.1.32절 PH7b2b 전, 복원하면 슬롯 재질이 사라진다). 형식 판정·Warning은 그대로 한다.
+    // Release는 실행 중 만들지 않으므로 쿠킹 형상이다.
+    const bool sourceSlots =
+        RuntimeShapeBuilding && element.triangles && !element.triangles->materialSlots.IsEmpty();
     if (element.cooked) {
         const CookedDecision decision = DecideCooked(element, static_cast<bool>(element.triangles),
                                                      options, cache, "triangle mesh");
@@ -389,7 +394,7 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
             return RejectTriangleMesh("cooked shape cannot be used", vertexCount, decision.error);
         }
 
-        if (decision.use == CookedUse::Restore) {
+        if (decision.use == CookedUse::Restore && !sourceSlots) {
             const SharedShapeKey key = CookedSharedShapeKey(element, false);
             return WrapSharedInner(
                 element, key, net, cache, [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
@@ -421,7 +426,10 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
                 element.triangles ? element.triangles->vertices.View() : Span<const Vec3d>();
             const Span<const uint32> indices =
                 element.triangles ? element.triangles->indices.View() : Span<const uint32>();
-            auto created = CreateTriangleMesh(vertices, indices, element.center, element.rotation);
+            const Span<const uint16> slots =
+                element.triangles ? element.triangles->materialSlots.View() : Span<const uint16>();
+            auto created =
+                CreateTriangleMesh(vertices, indices, slots, element.center, element.rotation);
             if (!created) {
                 return Result<JPH::RefConst<JPH::Shape>>::Failure(created.Error());
             }

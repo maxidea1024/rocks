@@ -21,7 +21,8 @@ float ClampUnit(float value) noexcept {
 }
 
 bool IsGeneratorKind(ControlModulatorKind kind) noexcept {
-    return kind == ControlModulatorKind::Lfo || kind == ControlModulatorKind::AdEnvelope;
+    return kind == ControlModulatorKind::Lfo || kind == ControlModulatorKind::AdEnvelope ||
+           kind == ControlModulatorKind::EnvelopeFollower;
 }
 
 } // namespace
@@ -118,6 +119,9 @@ uint32 ModulationSystem::Acquire(const ControlModulatorRef& modulator) noexcept 
         entry.value = ClampUnit(modulator->parameter.defaultNormalized);
     } else if (modulator->kind == ControlModulatorKind::Patch) {
         entry.value = modulator->parameter.defaultNormalized;
+    } else if (modulator->kind == ControlModulatorKind::EnvelopeFollower) {
+        // 버스 값이 오기 전은 0(invert면 1)이다(UE SoundModulationEnvelopeFollower.cpp:66–69).
+        entry.value = modulator->follower.invert ? 1.0f : 0.0f;
     }
 
     uint32 children[MaxEntryChildren] = {};

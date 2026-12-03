@@ -25,7 +25,7 @@ enum class FrameStage : uint8 {
 //   stats.Mark(FrameStage::Input);
 //   ...
 //   stats.EndFrame(windowIndex);
-class FrameStats {
+class ROCKS_UIWINDOWHOST_API FrameStats {
 public:
     // 평균을 내는 프레임 수다.
     static constexpr uint32 ReportInterval = 60;
