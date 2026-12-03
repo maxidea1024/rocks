@@ -10,27 +10,30 @@ internal static class ProgramsPolicyReviewTests
         suite.Add("Policy.ProgramsRuntimeWarningsAndFormattingDiscovery", () =>
         {
             using TemporaryDirectory temporary = new();
+            var catalog = PolicyTestCatalog.ForModules();
             const string path = "Programs/Sample/Private/Main.cpp";
             temporary.Write(path, "int main() { return 0; }\n");
             Verify.That(PolicyChecks.NativeSources(temporary.Root).Any(source =>
                 Path.GetRelativePath(temporary.Root, source).Replace('\\', '/') == path),
                 "formatter source enumeration skipped Programs");
-            Verify.Equal(0, PolicyChecks.Runtime(temporary.Root).Count, "clean program rejected");
+            Verify.Equal(0, PolicyChecks.Runtime(temporary.Root, catalog).Count, "clean program rejected");
             Verify.Equal(0, PolicyChecks.SourceWarnings(temporary.Root).Count, "clean program warning rejected");
             temporary.Write(path, "#include <vector>\n");
-            Verify.Equal(1, PolicyChecks.Runtime(temporary.Root).Count, "program STL escaped policy");
+            Verify.Equal(1, PolicyChecks.Runtime(temporary.Root, catalog).Count, "program STL escaped policy");
             temporary.Write(path, "#pragma clang diagnostic ignored \"-Wunused-variable\"\n");
             Verify.Equal(1, PolicyChecks.SourceWarnings(temporary.Root).Count, "program warning suppression escaped policy");
         });
         suite.Add("Policy.ProgramsNativeBackendBoundaries", () =>
         {
             using TemporaryDirectory temporary = new();
+            var catalog = PolicyTestCatalog.ForModules("Engine/Source/Runtime/PlatformWindow", "Engine/Source/Developer/Tool",
+                "Engine/Source/Editor/EditorTool", "Core/Source/Runtime/Core");
             temporary.Write("Programs/Commandlet/Private/Win64/Main.cpp", "#include <Windows.h>\n");
             temporary.Write("Engine/Source/Runtime/PlatformWindow/Private/Win64/Window.cpp", "#include <Windows.h>\n");
             temporary.Write("Engine/Source/Developer/Tool/Private/Mac/Tool.cpp", "#if __APPLE__\n#endif\n");
             // 에디터 모듈도 OS 전용 구현을 Private/<플랫폼>/에 둔다(Docs/Design/RocksStrata 1.3절).
             temporary.Write("Engine/Source/Editor/EditorTool/Private/Win64/Tool.cpp", "#include <Windows.h>\n");
-            Verify.Equal(0, PolicyChecks.PlatformBoundary(temporary.Root).Count, "native backend entry rejected");
+            Verify.Equal(0, PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count, "native backend entry rejected");
             foreach (string path in new[] {
                 "Engine/Source/Runtime/PlatformWindow/Public/Window.h",
                 "Engine/Source/Runtime/PlatformWindow/Private/Window.cpp",
@@ -48,7 +51,7 @@ internal static class ProgramsPolicyReviewTests
                 "Core/Source/Runtime/Core/Tests/Private/Win64/Main.cpp" })
             {
                 temporary.Write(path, "#include <Windows.h>\n");
-                var failures = PolicyChecks.PlatformBoundary(temporary.Root);
+                var failures = PolicyChecks.PlatformBoundary(temporary.Root, catalog);
                 Verify.Equal(1, failures.Count, "lookalike or non-backend platform dependency accepted: " + path);
                 Verify.Equal(path, failures[0].Path, "wrong platform violation path");
                 File.Delete(temporary.FilePath(path));

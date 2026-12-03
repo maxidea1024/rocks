@@ -6,7 +6,7 @@ using Rocks.Build.Rules;
 /// Common rules that build paths from a single module folder (counterpart of UE ModuleRules.ModuleDirectory).
 /// Module folder layout:
 /// <code>
-/// &lt;Layer&gt;/Source/&lt;Group&gt;/&lt;Module&gt;/
+/// &lt;Layer&gt;/Source/&lt;Group&gt;/[&lt;Category&gt;/...]&lt;Module&gt;/
 ///   &lt;Module&gt;.Build.cs   rules for this module (derives from CoreModuleRules or EngineModuleRules)
 ///   Public/              headers that other modules include
 ///   Private/             implementation (.cpp) and module-internal headers
@@ -14,8 +14,12 @@ using Rocks.Build.Rules;
 /// </code>
 /// Layer is Core (foundation libraries) or Engine (game engine layer). Core modules never reference Engine modules.
 /// </summary>
-public abstract class SourceModuleRules : ModuleRules
+public abstract class SourceModuleRules : ModuleRules, IModuleRuleValidation
 {
+    private SourceLocation? sourceLocation;
+
+    private readonly record struct SourceLocation(string Directory, string Layer, string Group, string Name);
+
     /// <summary>Top-level layer folder the module belongs to (Core or Engine).</summary>
     protected abstract string Layer { get; }
 
@@ -133,8 +137,58 @@ public abstract class SourceModuleRules : ModuleRules
     /// <summary>The Unity setting to put into NativeModuleInput.Unity for this build context. Rules that build their own NativeModuleInput use it.</summary>
     protected UnityMode UnityFor(BuildContext context) => RepositoryUnity.Effective(Unity, context);
 
-    /// <summary>Module folder relative to the repository root. Example: Core/Source/Runtime/Core.</summary>
-    protected virtual string ModuleDirectory => $"{Layer}/Source/{Group}/{ModuleName}";
+    /// <summary>Module folder relative to the repository root, determined from its rules source.</summary>
+    protected virtual string ModuleDirectory => SourceDirectory();
+
+    private string SourceDirectory()
+    {
+        SourceLocation location = sourceLocation ??= ResolveSourceLocation();
+        if (location.Layer != Layer || location.Group != Group || location.Name != ModuleName)
+        {
+            throw new InvalidOperationException($"Module '{ModuleName}': its layer, group or name does not match its rule source.");
+        }
+
+        return location.Directory;
+    }
+
+    private SourceLocation ResolveSourceLocation()
+    {
+        string source = RocksRuleSourceMap.Find(GetType())
+            ?? throw new InvalidOperationException($"Module '{ModuleName}': no source location was generated for rule '{GetType().FullName}'.");
+        int separator = source.LastIndexOf('/');
+        string directory = separator >= 0 ? source[..separator] : "";
+        string[] parts = source.Split('/');
+        if (parts.Length < 5 || parts[1] != "Source" || parts[2] is not ("Runtime" or "Developer" or "Editor"))
+        {
+            throw new InvalidOperationException($"Module '{ModuleName}': rule '{source}' has an invalid source location.");
+        }
+
+        string name = parts[^2];
+        if (!string.Equals(parts[^1], name + ".Build.cs", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Module '{ModuleName}': rule '{source}' does not match its directory name.");
+        }
+
+        return new(directory, parts[0], parts[2], name);
+    }
+
+    void IModuleRuleValidation.ValidateModuleInput(BuildContext context, NativeModuleInput input)
+    {
+        string expectedDirectory = this is PluginModuleRules ? ModuleDirectory : SourceDirectory();
+        bool validGroupType = this is PluginModuleRules || Group switch
+        {
+            "Runtime" => ModuleType is ModuleType.Runtime or ModuleType.ClientOnly or ModuleType.ServerOnly,
+            "Developer" => ModuleType == ModuleType.Developer,
+            "Editor" => ModuleType == ModuleType.Editor,
+            _ => false
+        };
+        if (!string.Equals(input.Name, ModuleName, StringComparison.Ordinal) ||
+            !string.Equals(input.ModuleDirectory?.Replace('\\', '/'), expectedDirectory, StringComparison.Ordinal) ||
+            input.Type != ModuleType || input.ThirdParty || !validGroupType)
+        {
+            throw new InvalidOperationException($"Module '{ModuleName}': Configure returned a name, directory, type or third-party flag inconsistent with its rule.");
+        }
+    }
 
     /// <summary>
     /// Absolute path of the module entry point source <c>Private/&lt;ModuleName&gt;Module.cpp</c>, which holds the module's

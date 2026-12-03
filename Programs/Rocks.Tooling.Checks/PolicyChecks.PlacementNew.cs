@@ -35,14 +35,14 @@ public static partial class PolicyChecks
     /// <paramref name="allowances"/>를 주지 않으면 <see cref="PlacementNewAllowances"/>를 쓴다. 사용 예:
     /// <c>PolicyChecks.PlacementNewHeaders(root)</c>.
     /// </summary>
-    public static IReadOnlyList<CheckFailure> PlacementNewHeaders(string root, IReadOnlyDictionary<string, string>? allowances = null)
+    public static IReadOnlyList<CheckFailure> PlacementNewHeaders(string root, ModuleSourceCatalog catalog, IReadOnlyDictionary<string, string>? allowances = null)
     {
         allowances ??= PlacementNewAllowances;
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            bool newAllowed = IsTestSource(relative) || allowances.ContainsKey(relative);
+            bool newAllowed = IsTestSource(relative, catalog) || allowances.ContainsKey(relative);
             foreach (IncludeLine include in IncludeLines(File.ReadAllText(path, StrictUtf8)))
             {
                 if (include.Kind == IncludeKind.NonLiteral)

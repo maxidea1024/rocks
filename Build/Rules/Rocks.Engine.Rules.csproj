@@ -8,6 +8,7 @@
   -->
   <ItemGroup>
     <ProjectReference Include="../../Programs/Rocks.Build.Abstractions/Rocks.Build.Abstractions.csproj" />
+    <ProjectReference Include="../../Programs/Rocks.RuleSourceGenerator/Rocks.RuleSourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../Core/Source/**/*.Build.cs;../../Core/Source/**/*.Target.cs" />

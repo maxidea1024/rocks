@@ -33,7 +33,8 @@ public sealed class RuleSourceGenerator : IIncrementalGenerator
             INamedTypeSymbol? coreRules = input.Right.GetTypeByMetadataName("CoreModuleRules");
             INamedTypeSymbol? engineRules = input.Right.GetTypeByMetadataName("EngineModuleRules");
             INamedTypeSymbol? pluginRules = input.Right.GetTypeByMetadataName("PluginModuleRules");
-            if (sourceRules is null || coreRules is null || engineRules is null || pluginRules is null)
+            INamedTypeSymbol? validation = input.Right.GetTypeByMetadataName("Rocks.Build.Rules.IModuleRuleValidation");
+            if (sourceRules is null || coreRules is null || engineRules is null || pluginRules is null || validation is null)
             {
                 output.ReportDiagnostic(Diagnostic.Create(InvalidRule, Location.None, "Engine module rule base types are missing"));
                 return;
@@ -53,6 +54,13 @@ public sealed class RuleSourceGenerator : IIncrementalGenerator
             {
                 if (candidate is not INamedTypeSymbol symbol || symbol.IsAbstract)
                 {
+                    continue;
+                }
+
+                if (DerivesFrom(symbol, sourceRules) && ReimplementsValidation(symbol, sourceRules, validation))
+                {
+                    output.ReportDiagnostic(Diagnostic.Create(InvalidRule, symbol.Locations.FirstOrDefault() ?? Location.None,
+                        $"Rule '{symbol}' must not reimplement IModuleRuleValidation"));
                     continue;
                 }
 
@@ -166,6 +174,24 @@ public sealed class RuleSourceGenerator : IIncrementalGenerator
             if (SymbolEqualityComparer.Default.Equals(current, expected))
             {
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ReimplementsValidation(INamedTypeSymbol symbol, INamedTypeSymbol sourceRules, INamedTypeSymbol validation)
+    {
+        for (INamedTypeSymbol? current = symbol; current is not null && !SymbolEqualityComparer.Default.Equals(current, sourceRules);
+            current = current.BaseType)
+        {
+            foreach (INamedTypeSymbol declared in current.Interfaces)
+            {
+                if (SymbolEqualityComparer.Default.Equals(declared, validation) ||
+                    declared.AllInterfaces.Any(candidate => SymbolEqualityComparer.Default.Equals(candidate, validation)))
+                {
+                    return true;
+                }
             }
         }
 

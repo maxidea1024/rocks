@@ -36,12 +36,13 @@ internal static class ThirdPartyPolicyTests
         suite.Add("Policy.ThirdPartyPositiveFixture", () =>
         {
             using TemporaryDirectory temporary = new();
+            var catalog = PolicyTestCatalog.ForModules();
             WriteFixture(temporary);
             NoFailures(PolicyChecks.ThirdParty(temporary.Root));
             // 원본 디렉터리의 억제·강제 인라인·플랫폼 조건은 manifest 경계로 lexical 검사에서 빠진다.
             NoFailures(PolicyChecks.SourceWarnings(temporary.Root));
-            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root));
-            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root));
+            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root, catalog));
+            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root, catalog));
             Verify.That(PolicyChecks.NativeSources(temporary.Root).Any(path => path.EndsWith("Glue.c", StringComparison.Ordinal)),
                 "Rocks glue .c must remain an owned native source");
         });
@@ -206,10 +207,11 @@ internal static class ThirdPartyPolicyTests
             using (TemporaryDirectory fixture = new())
             {
                 WriteFixture(fixture);
+                var catalog = PolicyTestCatalog.ForModules();
                 fixture.Write(Library + "/Glue.c", "#pragma clang diagnostic ignored \"-Wunused-variable\"\n#include \"fake.c\"\n");
                 Verify.Equal(1, PolicyChecks.SourceWarnings(fixture.Root).Count, "glue suppression escaped audit");
                 fixture.Write(Library + "/Glue.c", "static __forceinline int F(void) { return 0; }\n#include \"fake.c\"\n");
-                Verify.Equal(1, PolicyChecks.OptimizationOverrides(fixture.Root).Count, "glue forced inline escaped audit");
+                Verify.Equal(1, PolicyChecks.OptimizationOverrides(fixture.Root, catalog).Count, "glue forced inline escaped audit");
             }
 
             using (TemporaryDirectory fixture = new())

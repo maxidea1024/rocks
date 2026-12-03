@@ -8,7 +8,8 @@ using Rocks.RuleSources;
 internal static class Program
 {
     private const string Bases = """
-        public abstract class SourceModuleRules { }
+        namespace Rocks.Build.Rules { public interface IModuleRuleValidation { } }
+        public abstract class SourceModuleRules : Rocks.Build.Rules.IModuleRuleValidation { }
         public abstract class CoreModuleRules : SourceModuleRules { }
         public abstract class EngineModuleRules : SourceModuleRules { }
         public abstract class PluginModuleRules : SourceModuleRules { }
@@ -80,6 +81,8 @@ internal static class Program
         {
             "public partial class A : EngineModuleRules { }",
             "public class A : SourceModuleRules { }",
+            "public class A : EngineModuleRules, Rocks.Build.Rules.IModuleRuleValidation { }",
+            "public interface IBypass : Rocks.Build.Rules.IModuleRuleValidation { } public class A : EngineModuleRules, IBypass { }",
             "file class A : EngineModuleRules { }",
             "public partial class A : EngineModuleRules { } public partial class A { }",
             "public class Outer { private class A : EngineModuleRules { } }",

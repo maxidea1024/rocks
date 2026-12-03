@@ -92,7 +92,7 @@ public static partial class PolicyChecks
     /// </summary>
     /// <param name="root">저장소 루트.</param>
     /// <returns>위반마다 한 항목(한글이 있는 줄마다 하나).</returns>
-    public static IReadOnlyList<CheckFailure> EnglishSourceLiterals(string root)
+    public static IReadOnlyList<CheckFailure> EnglishSourceLiterals(string root, ModuleSourceCatalog catalog)
     {
         List<CheckFailure> failures = [];
         IReadOnlyList<string> upstream = UpstreamDirectories(root);
@@ -102,7 +102,7 @@ public static partial class PolicyChecks
             string extension = Path.GetExtension(path).ToLowerInvariant();
             bool native = extension is ".h" or ".c" or ".cpp" or ".mm";
             bool typeScript = extension == ".ts";
-            if ((!native && !typeScript && extension != ".cs") || IsTestSource(relative) || IsCSharpTestProject(relative) ||
+            if ((!native && !typeScript && extension != ".cs") || IsTestSource(relative, catalog) || IsCSharpTestProject(relative) ||
                 IsTestFixtureSource(relative) || IsEnglishBuildFile(relative) || IsEnglishIgnored(relative) ||
                 upstream.Any(directory => relative.StartsWith(directory, StringComparison.Ordinal)))
             {

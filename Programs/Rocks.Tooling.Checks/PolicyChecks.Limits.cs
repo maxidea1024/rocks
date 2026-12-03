@@ -60,13 +60,13 @@ public static partial class PolicyChecks
     /// </list>
     /// 주석·문자열 안의 철자는 보지 않는다. 외부 라이브러리 원본은 <see cref="NativeSources"/>가 제외한다.
     /// </summary>
-    public static IReadOnlyList<CheckFailure> RawLimitLiterals(string root)
+    public static IReadOnlyList<CheckFailure> RawLimitLiterals(string root, ModuleSourceCatalog catalog)
     {
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            if (IsTestSource(relative))
+            if (IsTestSource(relative, catalog))
             {
                 continue;
             }

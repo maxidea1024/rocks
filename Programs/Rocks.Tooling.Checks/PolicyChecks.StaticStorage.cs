@@ -17,13 +17,13 @@ public static partial class PolicyChecks
     /// 변수·inline 함수 정적 지역 변수는 공개 헤더 검사의 Clang 진단(<c>-Wunique-object-duplication</c>)이 본다. 주석·문자열·문자 리터럴은 보지
     /// 않는다. 사용 예: <c>PolicyChecks.PublicHeaderStaticStorage(root)</c>.
     /// </summary>
-    public static IReadOnlyList<CheckFailure> PublicHeaderStaticStorage(string root)
+    public static IReadOnlyList<CheckFailure> PublicHeaderStaticStorage(string root, ModuleSourceCatalog catalog)
     {
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            if (!relative.EndsWith(".h", StringComparison.Ordinal) || !IsPublicModuleHeader(relative))
+            if (!relative.EndsWith(".h", StringComparison.Ordinal) || !IsPublicModuleHeader(relative, catalog))
             {
                 continue;
             }
@@ -44,7 +44,7 @@ public static partial class PolicyChecks
     private const string PublicHeaderTypeTagRule = "public-header-type-tag";
 
     // 타입 키를 두는 한 곳이다(Core/TypeKey.h — 선언한 export 키가 없는 타입의 inline 표지).
-    private const string TypeKeyHeader = "Core/Source/Runtime/Core/Public/Core/TypeKey.h";
+    private const string TypeKeyHeader = "Public/Core/TypeKey.h";
 
     // 변수 템플릿 선언이다: template <...> inline [constexpr|constinit] [const] 타입(여러 낱말 — unsigned char) 이름 = | { | ;
     private static readonly Regex VariableTemplateDeclaration = new(
@@ -59,13 +59,15 @@ public static partial class PolicyChecks
     /// <c>TypeKeyOf&lt;T&gt;()</c>를 쓴다(그 헤더만 예외). BS8c의 공개 헤더 검사(<c>-Wunique-object-duplication</c>)는 템플릿 문맥을 보지 못해 이
     /// 어휘 검사가 그 자리를 맡는다. 주석·리터럴은 보지 않는다. 사용 예: <c>PolicyChecks.PublicHeaderTypeTags(root)</c>.
     /// </summary>
-    public static IReadOnlyList<CheckFailure> PublicHeaderTypeTags(string root)
+    public static IReadOnlyList<CheckFailure> PublicHeaderTypeTags(string root, ModuleSourceCatalog catalog)
     {
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            if (!relative.EndsWith(".h", StringComparison.Ordinal) || !IsPublicModuleHeader(relative) || relative == TypeKeyHeader)
+            var owner = catalog.Locate(relative);
+            if (!relative.EndsWith(".h", StringComparison.Ordinal) || owner is not (string module, "Public", string directory) ||
+                (module == "Core" && relative[(directory.Length + 1)..] == TypeKeyHeader))
             {
                 continue;
             }
@@ -93,10 +95,5 @@ public static partial class PolicyChecks
     }
 
     // 엔진 소유 모듈의 공개 헤더인가: <루트>/Source/<그룹>/<모듈>/Public/… (그룹이 ThirdParty면 아니다) 또는 엔진 플러그인 모듈의 Public/ 아래.
-    private static bool IsPublicModuleHeader(string relative)
-    {
-        string[] parts = relative.Split('/');
-        return (parts.Length > 5 && parts[1] == "Source" && parts[2] != "ThirdParty" && parts[4] == "Public") ||
-               IsPluginModuleSubfolder(parts, "Public");
-    }
+    private static bool IsPublicModuleHeader(string relative, ModuleSourceCatalog catalog) => catalog.Find(relative) is (_, "Public");
 }

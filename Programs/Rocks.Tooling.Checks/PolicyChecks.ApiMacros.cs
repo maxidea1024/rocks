@@ -97,7 +97,7 @@ public static partial class PolicyChecks
     /// </list>
     /// 주석·문자열·문자 리터럴은 보지 않는다. 사용 예: <c>PolicyChecks.ModuleApiMacros(root)</c>.
     /// </summary>
-    public static IReadOnlyList<CheckFailure> ModuleApiMacros(string root, IReadOnlyList<string>? exportedPrivateHeaders = null,
+    public static IReadOnlyList<CheckFailure> ModuleApiMacros(string root, ModuleSourceCatalog catalog, IReadOnlyList<string>? exportedPrivateHeaders = null,
         IReadOnlyList<(string Path, string Class)>? requiredClassExports = null)
     {
         exportedPrivateHeaders ??= ExportedPrivateHeaders;
@@ -107,7 +107,7 @@ public static partial class PolicyChecks
         foreach ((string required, string className) in requiredClassExports)
         {
             string path = Path.Combine(root, required);
-            if (!File.Exists(path) || ModuleFolderOf(required) is not (string owner, _))
+            if (!File.Exists(path) || catalog.Find(required) is not (string owner, _))
             {
                 continue;
             }
@@ -125,7 +125,7 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            if (ModuleFolderOf(relative) is not (string module, string folder))
+            if (catalog.Find(relative) is not (string module, string folder))
             {
                 continue;
             }
@@ -158,27 +158,4 @@ public static partial class PolicyChecks
         return failures;
     }
 
-    // 엔진 소유 모듈 파일의 (모듈 이름, 모듈 아래 첫 폴더)다: <루트>/Source/<그룹>/<모듈>/<폴더>/… (그룹이 ThirdParty면 아니다) 또는 엔진 플러그인
-    // 모듈의 Source/<모듈>/<폴더>/…. 아니면 null이다.
-    private static (string Module, string Folder)? ModuleFolderOf(string relative)
-    {
-        string[] parts = relative.Split('/');
-        if (parts.Length > 5 && parts[1] == "Source" && parts[2] != "ThirdParty")
-        {
-            return (parts[3], parts[4]);
-        }
-
-        if (parts.Length >= 7 && parts[0] == "Engine" && parts[1] == "Plugins")
-        {
-            for (int index = 3; index + 3 < parts.Length; ++index)
-            {
-                if (parts[index] == "Source")
-                {
-                    return (parts[index + 1], parts[index + 2]);
-                }
-            }
-        }
-
-        return null;
-    }
 }
