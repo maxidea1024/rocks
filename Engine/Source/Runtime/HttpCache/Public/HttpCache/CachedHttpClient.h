@@ -58,6 +58,14 @@ public:
     // timeoutMs 동안 정책 작업을 시작할 수 없으면 cacheError=Busy로 네트워크 결과를
     // 반환하고 해당 세션의 디스크 재사용을 중지한다. 실행 중인 파일 작업은 종료까지 수거한다.
     bool Pump() noexcept;
+
+    // 수락 전에 시작된 미완료 요청을 취소하고 파일 작업을 모두 회수한 뒤 워커에서 전용
+    // 캐시를 비운다. 삭제 중 Submit 및 중복 Begin은 Busy다. Pump가 진행하며 이미 반환한
+    // 본문과 수거 대기 중인 완료는 계속 유효하다. 오류가 발생하면 다음 Begin에서 재시도한다.
+    Result<void> BeginClearCache() noexcept;
+    // 시작 전 NotReady, 진행 중 false, 완료 시 true 또는 파일·스케줄러 오류다.
+    // 최종 결과는 다음 삭제 요청이 수락될 때까지 유지한다.
+    Result<bool> PollClearCache() const noexcept;
     Result<CachedHttpCompletion> TryTakeCompletion() noexcept;
 
     // 처리 중인 파일 작업이 끝나야 반환한다. 이미 확정된 결과 및 취소 완료는 이후에도 소비할 수

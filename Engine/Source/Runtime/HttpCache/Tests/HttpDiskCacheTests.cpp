@@ -1,8 +1,11 @@
 #include <Core/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <HttpCache/CachedHttpClient.h>
 #include <HttpCache/HttpDiskCache.h>
+#include <Platform/Clock.h>
 #include <Platform/Path.h>
 #include <Platform/Thread.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <TestSupport/TestGate.h>
 
@@ -85,6 +88,19 @@ ErrorCode PublishMissing(HttpDiskCache& cache, Span<const uint8> bytes) noexcept
         }
     }
     return ErrorCode::Busy;
+}
+
+Result<bool> WaitForClear(CachedHttpClient& client) noexcept {
+    const uint64 start = platform::MonotonicNanoseconds();
+    while (platform::MonotonicNanoseconds() - start < 5'000'000'000ull) {
+        (void)client.Pump();
+        auto status = client.PollClearCache();
+        if (!status || status.Value()) {
+            return status;
+        }
+        platform::SleepFor(1);
+    }
+    return Result<bool>::Failure(ErrorCode::IoError);
 }
 
 } // namespace
@@ -203,6 +219,98 @@ TEST(HttpDiskCache_ConcurrentMissKeepsFirstPublication) {
     REQUIRE(record);
     CHECK(record.Value().body.Size() == sizeof(Original));
     CHECK(record.Value().body[0] == (result == ErrorCode::None ? Original[0] : Updated[0]));
+}
+
+TEST(HttpDiskCache_ClearOnlyOwnedRegularFiles) {
+    Fixture fixture;
+    REQUIRE(fixture.SetUp());
+    REQUIRE(fixture.cache.Clear());
+    REQUIRE(fixture.cache.Write("first", {}, Original, 0, 0));
+    REQUIRE(fixture.cache.Write("second", {}, Updated, 0, 0));
+    auto old = fixture.cache.Read("first");
+    REQUIRE(old);
+
+    auto staging = fixture.ManagedFile("replace.tmp");
+    auto unrelated = fixture.ManagedFile("notes.http");
+    auto subdirectory = fixture.ManagedFile("subfolder");
+    REQUIRE(staging && unrelated && subdirectory);
+    platform::File file;
+    REQUIRE(file.Open(staging.Value().CStr(), platform::FileOpenMode::CreateNew));
+    REQUIRE(file.Close());
+    REQUIRE(file.Open(unrelated.Value().CStr(), platform::FileOpenMode::CreateNew));
+    REQUIRE(file.Close());
+    REQUIRE(
+        fixture.files.MakeDirectory(subdirectory.Value().Data(), subdirectory.Value().ByteCount()));
+
+    REQUIRE(fixture.cache.Clear());
+    CHECK(fixture.cache.Read("first").Error() == ErrorCode::NotFound);
+    CHECK(fixture.cache.Read("second").Error() == ErrorCode::NotFound);
+    CHECK(old.Value().body.Size() == sizeof(Original) && old.Value().body[3] == Original[3]);
+    bool exists = true;
+    REQUIRE(fixture.files.FileExists(staging.Value().Data(), staging.Value().ByteCount(), exists));
+    CHECK(!exists);
+    REQUIRE(
+        fixture.files.FileExists(unrelated.Value().Data(), unrelated.Value().ByteCount(), exists));
+    CHECK(exists);
+    REQUIRE(fixture.files.DirectoryExists(subdirectory.Value().Data(),
+                                          subdirectory.Value().ByteCount(), exists));
+    CHECK(exists);
+    REQUIRE(fixture.cache.Clear());
+}
+
+TEST(HttpCache_ClearBarrierCancelsPriorRequestAndRetriesStarvedWorker) {
+    Fixture fixture;
+    REQUIRE(fixture.SetUp());
+    REQUIRE(fixture.cache.Write(Key, Bytes(Header), Original, 10, 2000));
+
+    WorkerScheduler io(fixture.allocator);
+    REQUIRE(io.Start({.workerCount = 1, .maxInFlight = 1}));
+    auto slot = io.TryCreateEvent();
+    REQUIRE(slot);
+    CachedHttpClient client(fixture.allocator);
+    HttpClientOptions options;
+    options.timeoutMs = 150;
+    auto initialized = client.Initialize(options, io, fixture.directory.View());
+    if (!initialized && initialized.Error() == ErrorCode::Unsupported) {
+        return;
+    }
+    REQUIRE(initialized);
+    CHECK(client.PollClearCache().Error() == ErrorCode::NotReady);
+    HttpRequest previous(fixture.allocator);
+    REQUIRE(previous.TrySetUrl(Key));
+    auto id = client.Submit(Move(previous));
+    REQUIRE(id);
+
+    // 앞선 GET은 디스크 읽기를 게시할 슬롯을 기다린다. 삭제가 이를 취소하고 새 제출을 막는다.
+    REQUIRE(client.BeginClearCache());
+    auto pending = client.PollClearCache();
+    REQUIRE(pending && !pending.Value());
+    CHECK(client.BeginClearCache().Error() == ErrorCode::Busy);
+    HttpRequest rejected(fixture.allocator);
+    REQUIRE(rejected.TrySetUrl(Key));
+    CHECK(client.Submit(Move(rejected)).Error() == ErrorCode::Busy);
+    CHECK(rejected.Url() == Key);
+    auto cancelled = client.TryTakeCompletion();
+    REQUIRE(cancelled);
+    CHECK(cancelled.Value().response.id == id.Value());
+    CHECK(cancelled.Value().response.outcome == HttpOutcome::Cancelled);
+    CHECK(WaitForClear(client).Error() == ErrorCode::Busy);
+    CHECK(client.PollClearCache().Error() == ErrorCode::Busy);
+    REQUIRE(fixture.cache.Read(Key));
+
+    REQUIRE(slot.Value().TryTrigger());
+    REQUIRE(client.BeginClearCache());
+    auto success = WaitForClear(client);
+    REQUIRE(success && success.Value());
+    success = client.PollClearCache();
+    REQUIRE(success && success.Value());
+    CHECK(fixture.cache.Read(Key).Error() == ErrorCode::NotFound);
+
+    // 결과가 전달된 뒤 같은 서비스에서 다시 삭제를 시작하고 종료할 수 있다.
+    REQUIRE(client.BeginClearCache());
+    client.Shutdown();
+    CHECK(client.PollClearCache().Error() == ErrorCode::Cancelled);
+    CHECK(!client.Pump());
 }
 
 } // namespace http_disk_cache_tests_file

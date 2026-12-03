@@ -54,6 +54,11 @@ public:
     Result<void> Remove(StringView key,
                         const ContentHash* expectedRevision = nullptr) const noexcept;
 
+    // 전용 저장소가 게시한 일반 레코드와 중단된 임시 파일을 삭제한다.
+    // 빈 저장소도 성공한다. 삭제 중 오류가 발생하면 일부 파일만 지워졌을 수 있으며 재시도할 수
+    // 있다.
+    Result<void> Clear() const noexcept;
+
 private:
     Result<void> WriteRecord(StringView key, Span<const uint8> headers, Span<const uint8> body,
                              uint64 storedUtcMs, uint64 freshMs,

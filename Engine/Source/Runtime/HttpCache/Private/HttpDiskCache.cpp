@@ -148,13 +148,14 @@ struct StoredFile {
 };
 
 struct DirectoryUsage {
-    explicit DirectoryUsage(Allocator& allocator, ContentHash replaced) noexcept
+    explicit DirectoryUsage(Allocator& allocator, const ContentHash* replaced = nullptr) noexcept
         : candidates(allocator), target(replaced) {
     }
 
     bool collectCandidates = false;
     Array<StoredFile> candidates;
-    ContentHash target;
+    const ContentHash* target;
+    bool hasStaging = false;
     uint64 bytes = 0;
     ErrorCode error = ErrorCode::None;
 };
@@ -162,15 +163,21 @@ struct DirectoryUsage {
 bool Collect(const platform::DirectoryEntry& entry, void* context) noexcept {
     auto& usage = *static_cast<DirectoryUsage*>(context);
     const StringView name(entry.name, entry.nameBytes);
-    if (entry.info.isLink || entry.info.type != FileType::File ||
-        name.ByteCount() != ContentHash::HexBytes + RecordSuffix.ByteCount() ||
+    if (entry.info.isLink || entry.info.type != FileType::File) {
+        return true;
+    }
+    if (name == StagingName) {
+        usage.hasStaging = true;
+        return true;
+    }
+    if (name.ByteCount() != ContentHash::HexBytes + RecordSuffix.ByteCount() ||
         !name.EndsWith(RecordSuffix)) {
         return true;
     }
     // 게시한 이름만 인식한다. 유사한 이름, 디렉터리, link, 임의 파일은 건드리지 않는다.
     const StringView hex = name.SliceBytes(0, ContentHash::HexBytes);
     auto hash = ContentHash::ParseHex(hex);
-    if (!hash || hash.Value() == usage.target) {
+    if (!hash || (usage.target && hash.Value() == *usage.target)) {
         return true;
     }
     char canonical[ContentHash::HexBytes + 1];
@@ -194,23 +201,32 @@ bool Collect(const platform::DirectoryEntry& entry, void* context) noexcept {
     return true;
 }
 
+ErrorCode EnumerateManaged(FileSystem& files, const String& directory,
+                           DirectoryUsage& usage) noexcept {
+    usage.bytes = 0;
+    const auto listed =
+        files.EnumerateDirectory(directory.Data(), directory.ByteCount(), &Collect, &usage);
+    return listed ? usage.error : FileErrorCode(listed);
+}
+
+Result<void> DeleteIfPresent(FileSystem& files, const String& path) noexcept {
+    const auto erased = files.Delete(path.Data(), path.ByteCount());
+    return erased || erased.code == FileCode::NotFound
+               ? Result<void>::Success()
+               : Result<void>::Failure(FileErrorCode(erased));
+}
+
 Result<void> MakeRoom(FileSystem& files, const String& directory, ContentHash key,
                       uint64 remaining) noexcept {
-    DirectoryUsage usage(directory.GetAllocator(), key);
-    auto scan = [&]() noexcept {
-        usage.bytes = 0;
-        auto listed =
-            files.EnumerateDirectory(directory.Data(), directory.ByteCount(), &Collect, &usage);
-        return listed ? usage.error : FileErrorCode(listed);
-    };
-    if (auto error = scan(); error != ErrorCode::None) {
+    DirectoryUsage usage(directory.GetAllocator(), &key);
+    if (auto error = EnumerateManaged(files, directory, usage); error != ErrorCode::None) {
         return Result<void>::Failure(error);
     }
     if (usage.bytes <= remaining) {
         return Result<void>::Success();
     }
     usage.collectCandidates = true;
-    if (auto error = scan(); error != ErrorCode::None) {
+    if (auto error = EnumerateManaged(files, directory, usage); error != ErrorCode::None) {
         return Result<void>::Failure(error);
     }
     usage.candidates.Sort(
@@ -220,9 +236,8 @@ Result<void> MakeRoom(FileSystem& files, const String& directory, ContentHash ke
         if (!path) {
             return Result<void>::Failure(path.Error());
         }
-        auto erased = files.Delete(path.Value().Data(), path.Value().ByteCount());
-        if (!erased && erased.code != FileCode::NotFound) {
-            return Result<void>::Failure(FileErrorCode(erased));
+        if (auto erased = DeleteIfPresent(files, path.Value()); !erased) {
+            return erased;
         }
         usage.bytes -= victim.bytes;
         if (usage.bytes <= remaining) {
@@ -470,10 +485,50 @@ Result<void> HttpDiskCache::Remove(StringView key,
     if (auto current = CheckRevision(files, path.Value(), expectedRevision); !current) {
         return current;
     }
-    auto erased = files.Delete(path.Value().Data(), path.Value().ByteCount());
-    return erased || erased.code == FileCode::NotFound
-               ? Result<void>::Success()
-               : Result<void>::Failure(FileErrorCode(erased));
+    return DeleteIfPresent(files, path.Value());
+}
+
+Result<void> HttpDiskCache::Clear() const noexcept {
+    if (directory_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto& files = platform::PhysicalFileSystem();
+    if (auto directory = CheckDirectory(files, directory_, false); !directory) {
+        return directory.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                        : Result<void>::Failure(directory.Error());
+    }
+
+    platform::FileLock lock;
+    if (auto held = LockWriter(files, directory_, lock); !held) {
+        return held;
+    }
+
+    // 열거 도중 파일을 삭제하면 OS에 따라 다음 항목을 건너뛸 수 있다. 잠금을 유지한 채
+    // 이름을 먼저 모으고 같은 스냅샷을 삭제한다. 호출자 디렉터리·하위 폴더에는 진입하지 않는다.
+    DirectoryUsage usage(directory_.GetAllocator());
+    usage.collectCandidates = true;
+    if (auto error = EnumerateManaged(files, directory_, usage); error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+    for (const auto& record : usage.candidates) {
+        auto path = RecordPath(directory_, record.key);
+        if (!path) {
+            return Result<void>::Failure(path.Error());
+        }
+        if (auto removed = DeleteIfPresent(files, path.Value()); !removed) {
+            return removed;
+        }
+    }
+    if (usage.hasStaging) {
+        auto staging = directory_ / StagingName;
+        if (!staging) {
+            return Result<void>::Failure(staging.Error());
+        }
+        return DeleteIfPresent(files, staging.Value());
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::http

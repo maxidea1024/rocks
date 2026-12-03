@@ -32,6 +32,13 @@ enum class CacheStage : uint8 {
     Complete
 };
 
+enum class ClearState : uint8 {
+    Idle,
+    Draining,
+    Deleting,
+    Finished
+};
+
 enum class IoResult : uint8 {
     Send,
     Deliver
@@ -86,9 +93,96 @@ struct CachedHttpState {
     usize requestBytes = 0;
     bool persistent = false;
     bool stopping = false;
+    bool diskConfigured = false;
+    ClearState clear = ClearState::Idle;
+    ErrorCode clearError = ErrorCode::None;
+    uint64 clearQueuedMs = 0;
+    WorkerTaskHandle clearTask;
 };
 
 namespace {
+
+bool IsClearing(const CachedHttpState& state) noexcept {
+    return state.clear == ClearState::Draining || state.clear == ClearState::Deleting;
+}
+
+void FinishClear(CachedHttpState& state, ErrorCode error) noexcept {
+    state.clear = ClearState::Finished;
+    state.clearError = error;
+    state.persistent = error == ErrorCode::None && state.diskConfigured;
+}
+
+void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcept {
+    if (state.clear == ClearState::Draining) {
+        if (requestsPending) {
+            return;
+        }
+        if (!state.diskConfigured) {
+            FinishClear(state, ErrorCode::None);
+            return;
+        }
+        state.clear = ClearState::Deleting;
+        state.clearQueuedMs = now;
+    }
+    if (state.clear != ClearState::Deleting) {
+        return;
+    }
+
+    const bool expired = now - state.clearQueuedMs >= state.options.timeoutMs;
+    if (!state.clearTask.IsValid()) {
+        if (expired) {
+            FinishClear(state, ErrorCode::Busy);
+            return;
+        }
+        auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+            state.jobs.GetAllocator(), [&disk = state.disk](WorkerTaskContext& context) noexcept {
+                if (context.IsCancellationRequested()) {
+                    return;
+                }
+                if (auto cleared = disk.Clear(); !cleared) {
+                    context.Fail(cleared.Error());
+                }
+            });
+        if (!body) {
+            FinishClear(state, body.Error());
+            return;
+        }
+        auto submitted = state.workers.Submit(Move(body.Value()));
+        if (!submitted) {
+            if (submitted.Error() != ErrorCode::Busy &&
+                submitted.Error() != ErrorCode::CapacityExceeded) {
+                FinishClear(state, submitted.Error());
+            }
+            return;
+        }
+        state.clearTask = Move(submitted.Value());
+    }
+
+    if (expired) {
+        // 아직 실행하지 않은 삭제만 회수한다. 진행 중인 삭제는 결과 확인 전에 새 GET과 겹치지
+        // 않는다.
+        auto revoked = state.clearTask.TryRevoke();
+        if (revoked && revoked.Value()) {
+            state.clearTask.Reset();
+            FinishClear(state, ErrorCode::Busy);
+            return;
+        }
+    }
+    auto status = state.clearTask.Status();
+    if (!status) {
+        // 유효한 핸들은 외부 스케줄러 종료 후에도 terminal을 조회할 수 있다.
+        // Status 실패가 작업 회수를 확인한 것은 아니므로 장벽을 유지한다.
+        return;
+    }
+    const auto phase = status.Value().state;
+    if (phase == WorkerTaskState::Succeeded || phase == WorkerTaskState::Failed ||
+        phase == WorkerTaskState::Cancelled) {
+        const ErrorCode error =
+            phase == WorkerTaskState::Cancelled ? ErrorCode::Cancelled : status.Value().error;
+        state.clearTask.Reset();
+        FinishClear(state, error);
+    }
+}
 
 bool Eligible(const HttpRequest& request) noexcept {
     if (request.Method() != "GET" || !request.Body().IsEmpty() || request.Headers().Count() > 2) {
@@ -486,6 +580,24 @@ void PollIo(CachedHttpState& state, CachedRequest& job) noexcept {
     }
 }
 
+void CancelRequest(CachedHttpState& state, CachedRequest& job) noexcept {
+    job.cancelled = true;
+    if (job.stage == CacheStage::Processing && RevokeWaitingIo(job)) {
+        SkipIo(state, job, ErrorCode::Cancelled);
+        return;
+    }
+    if (job.stage == CacheStage::Reading && RevokeWaitingIo(job)) {
+        Fail(job, ErrorCode::Cancelled);
+        return;
+    }
+    if (job.task.IsValid() && job.stage != CacheStage::Processing) {
+        (void)job.task.RequestCancel();
+    }
+    if (job.transportId) {
+        (void)state.transport.Cancel(job.transportId);
+    }
+}
+
 } // namespace
 } // namespace rocks::http::detail
 
@@ -520,6 +632,7 @@ Result<void> CachedHttpClient::Initialize(HttpClientOptions options, WorkerSched
             return disk;
         }
         state.persistent = true;
+        state.diskConfigured = true;
     }
     auto transport = state.transport.Initialize(options);
     if (!transport) {
@@ -534,6 +647,9 @@ Result<uint64> CachedHttpClient::Submit(HttpRequest&& request) noexcept {
         return Result<uint64>::Failure(state_ ? ErrorCode::ShuttingDown : ErrorCode::NotReady);
     }
     auto& state = *state_;
+    if (detail::IsClearing(state)) {
+        return Result<uint64>::Failure(ErrorCode::Busy);
+    }
     if (request.Method() != "GET") {
         return Result<uint64>::Failure(ErrorCode::Unsupported);
     }
@@ -592,22 +708,7 @@ Result<void> CachedHttpClient::Cancel(uint64 id) noexcept {
     if (state_) {
         for (auto& item : state_->jobs) {
             if (item->id == id && item->stage != detail::CacheStage::Complete) {
-                item->cancelled = true;
-                if (item->stage == detail::CacheStage::Processing &&
-                    detail::RevokeWaitingIo(*item)) {
-                    detail::SkipIo(*state_, *item, ErrorCode::Cancelled);
-                    return Result<void>::Success();
-                }
-                if (item->stage == detail::CacheStage::Reading && detail::RevokeWaitingIo(*item)) {
-                    detail::Fail(*item, ErrorCode::Cancelled);
-                    return Result<void>::Success();
-                }
-                if (item->task.IsValid() && item->stage != detail::CacheStage::Processing) {
-                    (void)item->task.RequestCancel();
-                }
-                if (item->transportId) {
-                    (void)state_->transport.Cancel(item->transportId);
-                }
+                detail::CancelRequest(*state_, *item);
                 return Result<void>::Success();
             }
         }
@@ -657,7 +758,38 @@ bool CachedHttpClient::Pump() noexcept {
         }
         pending |= job->stage != detail::CacheStage::Complete;
     }
-    return pending;
+    detail::PumpClear(state, pending, now);
+    return pending || detail::IsClearing(state);
+}
+
+Result<void> CachedHttpClient::BeginClearCache() noexcept {
+    if (!state_ || state_->stopping) {
+        return Result<void>::Failure(state_ ? ErrorCode::ShuttingDown : ErrorCode::NotReady);
+    }
+    auto& state = *state_;
+    if (detail::IsClearing(state)) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    state.clear = detail::ClearState::Draining;
+    state.clearError = ErrorCode::None;
+    for (auto& job : state.jobs) {
+        if (job->stage != detail::CacheStage::Complete && !job->cancelled) {
+            detail::CancelRequest(state, *job);
+        }
+    }
+    return Result<void>::Success();
+}
+
+Result<bool> CachedHttpClient::PollClearCache() const noexcept {
+    if (!state_ || state_->clear == detail::ClearState::Idle) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+    if (detail::IsClearing(*state_)) {
+        return Result<bool>::Success(false);
+    }
+    return state_->clearError == ErrorCode::None ? Result<bool>::Success(true)
+                                                 : Result<bool>::Failure(state_->clearError);
 }
 
 Result<CachedHttpCompletion> CachedHttpClient::TryTakeCompletion() noexcept {
@@ -682,6 +814,17 @@ void CachedHttpClient::Shutdown() noexcept {
     }
     auto& state = *state_;
     state.stopping = true;
+    if (detail::IsClearing(state)) {
+        if (state.clearTask.IsValid()) {
+            auto revoked = state.clearTask.TryRevoke();
+            if (!revoked || !revoked.Value()) {
+                (void)state.clearTask.RequestCancel();
+                (void)state.clearTask.Wait();
+            }
+            state.clearTask.Reset();
+        }
+        detail::FinishClear(state, ErrorCode::Cancelled);
+    }
     for (auto& job : state.jobs) {
         if (job->task.IsValid()) {
             (void)job->task.RequestCancel();
