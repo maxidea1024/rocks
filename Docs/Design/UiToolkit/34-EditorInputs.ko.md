@@ -66,17 +66,16 @@
 - UE `SResetToDefaultPropertyEditor`: 초점 받지 않음, 버튼 스타일 `SimpleButton`, 여백 0, 안 보일 때 Hidden(자리 유지), 툴팁 "Reset to Default", 아이콘 16 `ResetToDefault`(UE Starship/Common/ResetToDefault 16 — Rocks `Engine/Content/Ui/Icons/Common/ResetToDefault.svg`를 이 단계에서 그려 더하고 CoreIcons에 등록). 접근성 Button, 이름 "Reset to Default".
 - `SetDiffers(bool)`로 보임을 바꾸고 `OnReset` 콜백. 자리 맞춤 모드(`SetKeepSlot(true)` — 디테일 격자 오른쪽 열, 35.3): 기본과 같으면 Hidden 대신 빈 아이콘·비활성으로 두고, 툴팁은 "Reset this property to its default value."(UE `SDetailSingleItemRow.cpp` 739–757행). 변환 행·명령 표·디테일 패널(UW4d3)이 같이 쓴다(15장 147행 "없음"을 이 단계에서 채움).
 
-### 34.5 명령 기반 보강(UiFramework Application — UW4d2c0)
+### 34.5 명령 기반 보강(UiFramework Application — UW4d2c0, 구현 1eb6ba8d5 뒤)
 
-표를 만들 자료가 지금 `Commands.h`에 없다. 표보다 먼저 넣는다.
+표를 만들 자료가 `Commands.h`에 없었다. 표보다 먼저 넣었다.
 
-- `CommandSet::ForEach(callback)`(등록 순서) — 명령 나열.
-- `CommandInfo`에 `category`(범주 이름 — UE 문맥 BindingContext)와 `bundle`(하위 묶음, 빈 글자 허용 — UE bundle)을 더한다. 표의 범주 머리 행과 정렬(bundle → 이름, UE 77–126·288행)에 쓴다.
-- 문맥 범위: CommandSet마다 `parent`(선택)를 두고, 충돌 범위는 같은 문맥·부모 문맥·자식 문맥이다(UE 741–768행). `BindingManager::FindByChord(chord, set) → Optional<{commandId, slot}>`는 현재 바인딩만 본다(UE `bCheckDefaultChord=false`).
-- `CommandList::Process`가 한 chord에 맞는 명령이 둘 이상이면 첫 것을 실행하고 Warning 로그로 겹침을 알린다(지금은 조용히 첫 것 — 조용한 대체 금지 원칙).
-- 칸 단위 지정: `BindingManager::SetChord(commandId, slot, Optional<Chord>)`(slot 0 주·1 보조) — 지금 `Override`는 두 칸을 통째로 바꾼다. 결과가 기본과 같으면 덮어쓰기 항목을 지운다. "기본과 다름"은 `Chords(id)`와 `defaults`를 비교한다(`DiffersFromDefault(id)`).
-- 바뀜 알림: `BindingManager::AddOnChanged(Delegate<void()>)`(UE `FBindingContext::CommandsChanged`). 메뉴 단축키 열·32장 툴바 툴팁(첫 유효 chord)이 이 알림으로 다시 그린다.
-- 저장: 이진 `Save`·`Load`(magic 0x44484352)를 지우고 JSON5 글자로 바꾼다(하위호환 없음 원칙 — 사용자가 읽고 고칠 수 있는 설정 파일, UE `EditorKeyBindings.ini`도 글자). `Serialize() → String`(JSON)·`Deserialize(StringView)`(JSON5), 항목 `{ command: "<GUID>", slot: 0, chord: "Ctrl+Shift+S" }`(빈 chord는 `null` — 의도적 해제), 모르는 GUID는 Warning 로그 후 건너뜀. 파일 위치는 앱이 정한다(ColorThemeStore와 같은 방식). 저장 시점은 바뀔 때마다 즉시(UE는 패널 닫을 때 — 종료 사고에 잃지 않는다).
+- `CommandSet::Commands()` — 등록 순서의 명령 Span(나열). `CommandInfo`에 `category`(범주 — UE BindingContext)·`bundle`(하위 묶음)을 더했고 `Add(id, label, description, defaults, category, bundle)`로 준다. 표의 범주 머리 행과 정렬(bundle → 이름, UE 77–126·288행)에 쓴다.
+- 문맥 범위: `CommandSet::SetParent`(순환이면 InvalidArgument)·`IsRelatedTo`(같은 셋·조상·자손). `BindingManager::Register(set)`로 충돌 검사·설정 읽기에 쓸 셋을 알리고, `FindByChord(chord, context) → Optional<CommandChordMatch{set, command, slot}>`는 context와 관련 셋에서 현재 바인딩만 본다(UE `bCheckDefaultChord=false`, 741–768행).
+- `CommandList::Process`가 한 chord에 맞는 명령이 둘 이상이면 첫 것을 실행하고 Warning 로그로 겹침을 알린다.
+- 칸 단위 지정: `SetChord(const CommandInfo&, slot, KeyChord)`(slot `CommandPrimarySlot`·`CommandSecondarySlot`, 빈 `KeyChord{}`는 의도적 해제, 마우스·패드 chord와 두 칸 같은 값은 InvalidArgument). `Override(const CommandInfo&, CommandChords)`도 같은 규칙. 결과가 기본과 같으면 덮어쓰기 항목을 지운다(`DiffersFromDefault`가 항목 유무와 같다). `RestoreDefault(id)`·`RestoreAllDefaults()`.
+- 바뀜 알림: `AddOnChanged(handler) → 번호`·`RemoveOnChanged`(UE `FBindingContext::CommandsChanged`). 메뉴 단축키 열·툴바 툴팁은 열 때·보일 때 만들어 따로 묶지 않아도 따라온다.
+- 저장: 이진 `Save`·`Load`(magic 0x44484352)를 지우고 JSON5 글자로 바꿨다(하위호환 없음 — UE `EditorKeyBindings.ini`도 글자). `Serialize(String&)`는 `{ version: 1, bindings: [ { command: "<GUID 32자>", primary: { key, shift, control, alt, super } | null, secondary: ... } ] }`, `Deserialize(StringView)`는 JSON5(주석·끝 쉼표 허용)로 읽고 실패하면 지금 값을 둔다(CorruptData, 판이 다르면 Unsupported — Warning 로그). 등록된 셋이 있으면 거기 없는 명령은 Warning 로그 후 건너뛴다. 파일 위치는 앱이 정한다(ColorThemeStore와 같은 방식), 저장 시점은 바뀔 때마다(표가 바뀜 알림에서 저장).
 
 ### 34.6 ChordEditBox(ToolElements)
 

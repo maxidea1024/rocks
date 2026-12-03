@@ -24,7 +24,7 @@ constexpr StringView SubstrateClassicAsset = "/Game/Unreal/Game/RxGoldenSubstrat
 } // namespace
 
 // asset-import-unreal: golden M_Golden의 새 임포트(그래프 노드 넷·traits·태그·기록 옵션), 다시
-// 실행하면 재임포트. 닫힘에 든 PM_Golden은 UX9b 전이라 임포터 없음으로 건너뛴다.
+// 실행하면 재임포트. 닫힘에 든 PM_Golden도 함께 만든다(UX9b — 19.2절).
 TEST(UnrealExchangeMaterial_ImportCommand) {
     SystemAllocator allocator;
     {
@@ -36,7 +36,7 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
         REQUIRE(only.TryAppendFormat("--only={}", GoldenMaterialPath));
         const StringView run[] = {scene.bundle.View(), only.View(), scene.project.View()};
         CHECK(tool.Unreal(run) == 0);
-        CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 1 skipped"));
+        CHECK(tool.Out("asset-import-unreal: 2 created, 0 reimported, 0 failed, 0 skipped"));
         // 설정·그래프(노드 넷 — 상수·파라미터·표면·출력)다.
         const StringView info[] = {GoldenMaterialAsset, scene.project.View()};
         CHECK(tool.Info(info) == 0);
@@ -44,6 +44,8 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
               tool.Out("type=Material.SurfaceFromShadingModel") &&
               tool.Out("type=Material.ScalarParameter") && tool.Out("type=Material.Constant3") &&
               tool.Out("type=Material.Output") && tool.Out("toPin=Roughness"));
+        // 물리 재질 Hard 참조(19.3절 — 같은 실행의 PM_Golden).
+        CHECK(tool.Out("physicalMaterial=/Game/Unreal/Game/RxGolden/PM_Golden"));
         const StringView importInfo[] = {GoldenMaterialAsset, "--import", scene.project.View()};
         CHECK(tool.Info(importInfo) == 0);
         CHECK(tool.Out("import.importer=unreal_material 1 current") &&
@@ -58,7 +60,7 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
         String before(allocator);
         REQUIRE(Keep(tool, before));
         CHECK(tool.Unreal(run) == 0);
-        CHECK(tool.Out("asset-import-unreal: 0 created, 1 reimported, 0 failed, 1 skipped"));
+        CHECK(tool.Out("asset-import-unreal: 0 created, 2 reimported, 0 failed, 0 skipped"));
         CHECK(tool.Info(info) == 0);
         CHECK(StringView(tool.captured.out.View()) == before.View());
     }

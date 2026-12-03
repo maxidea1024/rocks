@@ -69,6 +69,9 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
+    // 손잡이 위 누름은 미리보기(루트부터)에서 받는다 — 판정 두께가 손잡이보다 넓어 이웃 칸(머리 칸
+    // 버튼 등)과 겹치는 자리에서도 커서가 보인 그대로 끌기가 시작된다.
+    PointerReply OnPreviewPointerDown(const PointerEvent& event) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 userId,
@@ -114,6 +117,9 @@ private:
     PointerSource resizeSource_ = PointerSource::Mouse;
     uint32 resizeUser_ = 0;
     uint32 resizePointer_ = 0;
+    // 누른 자리와 손잡이 가운데의 차이다(Rocks — UE는 가운데 기준이라 가운데가 아닌 자리를 누르면
+    // 첫 이동에 손잡이가 포인터로 뛴다). 끄는 동안 손잡이는 이 차이를 유지한 채 포인터를 따른다.
+    float grabOffset_ = 0.0f;
     Delegate<void()> finished_;
     MaxSlotSizeQuery maxSlotSize_;
 };

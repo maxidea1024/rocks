@@ -185,16 +185,19 @@ internal static class MetadataOutputTransaction
                 Directory.CreateDirectory(backupDirectory);
             }
 
+            // 명세 대조는 단계마다 한 번이다(백업 전·쓰기 전·끝). 파일마다 모든 명세를 다시 읽으면 생성 파일 수 × 명세 수만큼 읽는다(EngineModular 48초 —
+            // ReflectionHeaderParser HP7c). 끝의 대조가 실패하면 쓴 파일을 모두 되돌리므로 보장은 같다. 취소는 파일마다 본다.
             foreach (Item item in items.Where(item => item.Backup is not null && !Unchanged(item)))
             {
-                CheckManifests();
+                cancellationToken.ThrowIfCancellationRequested();
                 files.CreateBackup(item.Backup!, item.Original!);
                 createdBackups.Add(item.Backup!);
             }
 
+            CheckManifests();
             foreach (Item item in items)
             {
-                CheckManifests();
+                cancellationToken.ThrowIfCancellationRequested();
                 bool stillExists = files.Exists(item.Final);
                 if (stillExists != (item.Original is not null) ||
                     (stillExists && !files.Read(item.Final).AsSpan().SequenceEqual(item.Original)))
