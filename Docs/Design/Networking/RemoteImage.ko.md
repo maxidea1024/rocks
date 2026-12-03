@@ -78,7 +78,7 @@ HTTP 모듈과 런타임 디코더의 선행 검증을 통과하고, 서비스·
 | 디스크 사본을 다음 프로세스에서 사용하고 ETag·Last-Modified로 재검증한다. | [HttpCache 인수 테스트](HttpCache.ko.md) |
 | 텍스처가 실제로 그려졌는지 확인한다. | UiDemo의 `--web-image-test=<URL>`로 1×1 회색 JPEG의 WARP 렌더 타깃 픽셀을 판독한다. |
 
-UiDemo는 `Widgets > Web Image`에서 사용자가 입력한 URL을 열고 `Saved/UiDemo/Cache/WebImages`에 디스크 캐시를 둔다. CPU 디코드 완료와 GPU 표시 가능 상태는 별도로 관찰한다. 목표 상태인 stale-while-refresh, 가시성 기반 프리페치 우선순위 및 모든 플랫폼 검증은 위 인수 테스트 범위 밖이다.
+UiDemo의 `Widgets > Web Image` 입력란에는 NASA 아폴로 17호의 지구 사진(The Blue Marble) JPEG 주소를 기본값으로 표시한다. 사용자는 즉시 Load를 누르거나 URL을 바꾸고 Load 또는 Enter를 누를 수 있다. 화면을 여는 것만으로는 HTTP 요청을 보내지 않는다. UiDemo는 `Saved/UiDemo/Cache/WebImages`에 디스크 캐시를 둔다. CPU 디코드 완료와 GPU 표시 가능 상태는 별도로 관찰한다. 목표 상태인 stale-while-refresh, 가시성 기반 프리페치 우선순위 및 모든 플랫폼 검증은 위 인수 테스트 범위 밖이다.
 
 2026-12-03 Windows x64 Debug 단일 실행 파일 구성에서 `Native.RemoteImage` 26개를 세 차례 통과했다. 디코드 후 실제 픽셀, 동일 URL 전송 횟수, URL 교체 순서, HTTP 캐시의 프로세스 간 재사용을 검사했다. `UiRender_` 14개가 5회 반복 통과했고 UiDemo를 빌드했다.
 

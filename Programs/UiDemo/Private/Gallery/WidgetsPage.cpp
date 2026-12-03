@@ -44,6 +44,8 @@ constexpr Vec2 TimelineSize{240, 36};
 constexpr Vec2 HorizontalScrollSize{200, 12};
 constexpr Vec2 VerticalScrollSize{12, 64};
 constexpr Vec2 ImageSize{48, 48};
+constexpr StringView SampleImageUrl =
+    "https://images-assets.nasa.gov/image/as17-148-22727/as17-148-22727~small.jpg";
 constexpr Vec2 SpacerSize{40, 1};
 // UE 체크 상자 행의 상자 사이 여백이다(1037–1041행 Padding 8).
 constexpr float CheckBoxSpacing = 8;
@@ -711,7 +713,7 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         auto load = MakeTextButton(context, "Load", DefaultButtonStyle());
         auto caption = MakeText(context, "");
         if (status.Take(view) && status.Take(shaper) && status.Take(load) && status.Take(caption)) {
-            auto url = MakeBox(context, shaper.Value(), {}, false);
+            auto url = MakeBox(context, shaper.Value(), SampleImageUrl, false);
             if (status.Take(url)) {
                 auto hint = SetHint(context, url.Value()->Editor(), "PNG or JPEG URL");
                 auto field = Wide(context, url.Value(), EditWidth);
@@ -731,7 +733,7 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
                             }));
                     const SharedPtr<Element> parts[] = {field.Value(), load.Value(), view.Value(),
                                                         caption.Value()};
-                    rows.AddRow("Web Image", "Enter an image URL and press Load", parts);
+                    rows.AddRow("Web Image", "Load NASA's Blue Marble or enter an image URL", parts);
                     remoteImage = view.Value();
                     remoteImageStatus = caption.Value();
                 }
