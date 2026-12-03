@@ -34,6 +34,7 @@ public:
     // 이 항목만 선택돼 있는지다(UE IsSelectedExclusively — 26.8절).
     bool IsRowSelected() const noexcept;
     uint64 Key() const noexcept;
+    bool ContainsDropPoint(Vec2 window) const noexcept;
     InlineEditableText* Label() const noexcept;
     // 현재 목록 전체에서 해당 열에 필요한 폭을 잰다. 화면 밖의 항목도 행을 생성하지 않고 잰다.
     static Result<float> MeasureListColumn(BrowserView& view, GalleryContext& context,

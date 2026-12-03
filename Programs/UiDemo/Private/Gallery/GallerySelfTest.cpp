@@ -1,7 +1,9 @@
 #include "GallerySelfTest.h"
+#include "OsFileDragTest.h"
 
 #include "ContentBrowser/BrowserAssetRow.h"
 #include "ContentBrowser/BrowserDetails.h"
+#include "ContentBrowser/BrowserFolderRow.h"
 #include "DragDrop/GalleryDragOperation.h"
 #include "ContentBrowser/BrowserView.h"
 #include "Outliner/OutlinerRow.h"
@@ -17,6 +19,7 @@
 #include <Core/ScopeExit.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/OsFileDragOperation.h>
 
 #include <Core/Math/MathUtility.h>
 #include <ToolElements/Controls/Breadcrumb.h>
@@ -866,7 +869,40 @@ int VerifyContentBrowser(Allocator& allocator, Application& app, DockManager& do
     if (!browserDock.CloseTab(GalleryWindow::DetailsTab) || !layout()) {
         return BrowserViewFailed;
     }
+    // 뷰 전환은 선택을 바꾸지 않으며, 이전 뷰의 오래된 선택을 되살리지 않는다.
+    if (view->Shown().Size() < 2) {
+        return BrowserViewFailed;
+    }
+    const uint64 firstSelected = view->Shown()[0];
+    const uint64 secondSelected = view->Shown()[1];
+    view->AssetView()->ClearSelection();
+    if (!PressBrowserItem(app, *view, firstSelected, viewport)) {
+        return BrowserViewFailed;
+    }
     view->SetViewMode(BrowserViewMode::List);
+    if (!layout() || !view->AssetView()->IsSelected(firstSelected) ||
+        view->AssetView()->SelectedKeys().Size() != 1) {
+        return BrowserViewFailed;
+    }
+    auto shiftDown = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift));
+    const bool rangeSelected = shiftDown && PressBrowserItem(app, *view, secondSelected, viewport);
+    auto shiftUp = app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift));
+    if (!rangeSelected || !shiftUp || view->AssetView()->SelectedKeys().Size() != 2 ||
+        !view->AssetView()->IsSelected(firstSelected) ||
+        !view->AssetView()->IsSelected(secondSelected)) {
+        return BrowserViewFailed;
+    }
+    view->SetViewMode(BrowserViewMode::Tiles);
+    if (!view->AssetView()->IsSelected(firstSelected) ||
+        !view->AssetView()->IsSelected(secondSelected) ||
+        view->AssetView()->SelectedKeys().Size() != 2) {
+        return BrowserViewFailed;
+    }
+    view->AssetView()->ClearSelection();
+    view->SetViewMode(BrowserViewMode::List);
+    if (!view->AssetView()->SelectedKeys().IsEmpty()) {
+        return BrowserViewFailed;
+    }
     HeaderRow& header = *view->Header();
     if (!layout() || view->AssetView()->ChildCount() < 2) {
         return BrowserViewFailed;
@@ -1033,6 +1069,19 @@ int VerifyContentBrowser(Allocator& allocator, Application& app, DockManager& do
     const CheckState previousState = detailCheck->GetState();
     const auto checkPoint = Center(detailCheck);
     if (!checkPoint || !Click(app, *checkPoint) || detailCheck->GetState() == previousState) {
+        return BrowserViewFailed;
+    }
+    const CheckState editedState = detailCheck->GetState();
+    const BrowserViewMode originalMode = view->ViewMode();
+    view->SetViewMode(originalMode == BrowserViewMode::Tiles ? BrowserViewMode::List
+                                                             : BrowserViewMode::Tiles);
+    if (!layout() || !view->AssetView()->IsSelected(mesh) || detailNumber->Value() != 5 ||
+        detailCheck->GetState() != editedState || !FindLabel(details, "3 elements")) {
+        return BrowserViewFailed;
+    }
+    view->SetViewMode(originalMode);
+    if (!layout() || !view->AssetView()->IsSelected(mesh) || detailNumber->Value() != 5 ||
+        detailCheck->GetState() != editedState || !FindLabel(details, "3 elements")) {
         return BrowserViewFailed;
     }
     const auto detailSearchPoint = Center(detailSearch->Box());
@@ -2287,6 +2336,10 @@ bool VerifySpectrumEdgeDrag(Allocator& allocator) noexcept {
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                   const SharedPtr<DockManager>& area) noexcept {
+    if (!VerifyOsFileDrag(allocator)) {
+        Log::Error(LogGallerySelfTest, "Native file drag verification failed");
+        return DragDropResultFailed;
+    }
     if (!VerifySpectrumEdgeDrag(allocator)) {
         Log::Error(LogGallerySelfTest, "Color spectrum edge drag failed");
         return LayoutFailed;
@@ -2347,11 +2400,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     }
     BrowserView& browser = *gallery.ContentBrowser();
     const auto assetPoint = Center(browser.AssetView());
-    if (!assetPoint || !gallery.UpdateFileDrag(*area, *assetPoint, true) ||
-        !browser.IsFileDragOver() || gallery.UpdateFileDrag(*area, {-100, -100}, true) ||
-        browser.IsFileDragOver() || !gallery.UpdateFileDrag(*area, *assetPoint, true) ||
-        gallery.UpdateFileDrag(*area, *assetPoint, false) || browser.IsFileDragOver() ||
-        !gallery.HandleFileDrop(*area, *assetPoint, droppedFiles) ||
+    if (!assetPoint || !gallery.UpdateOsFileDrag(*area, *assetPoint, true) ||
+        !browser.IsOsFileDragOver() || gallery.UpdateOsFileDrag(*area, {-100, -100}, true) ||
+        browser.IsOsFileDragOver() || !gallery.UpdateOsFileDrag(*area, *assetPoint, true) ||
+        gallery.UpdateOsFileDrag(*area, *assetPoint, false) || browser.IsOsFileDragOver() ||
+        !gallery.HandleOsFileDrop(*area, *assetPoint, droppedFiles) ||
         BrowserKey(browser, "T_Demo") == BrowserNoItem ||
         BrowserKey(browser, "T_Demo_1") == BrowserNoItem ||
         BrowserKey(browser, "SM_Demo") == BrowserNoItem ||
@@ -2367,6 +2420,79 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return BrowserViewFailed;
     }
 
+    // 타일, 목록과 폴더 트리의 대상 폴더에 추가하고 그 위치로 이동한다.
+    const uint32 content = browser.Model().ContentId();
+    const uint32 folders[] = {static_cast<uint32>(BrowserKey(browser, "Audio")),
+                              static_cast<uint32>(BrowserKey(browser, "Curves"))};
+    const BrowserViewMode folderModes[] = {BrowserViewMode::Tiles, BrowserViewMode::List};
+    String folderFiles[] = {String(allocator), String(allocator), String(allocator)};
+    if (!folderFiles[0].TryAssign("C:\\Samples\\TileDrop.png") ||
+        !folderFiles[1].TryAssign("C:\\Samples\\ListDrop.png") ||
+        !folderFiles[2].TryAssign("C:\\Samples\\TreeDrop.png")) {
+        return BrowserViewFailed;
+    }
+    for (usize i = 0; i < 2; ++i) {
+        browser.Navigate(content, true);
+        browser.SetViewMode(folderModes[i]);
+        if (!app.UpdatePaintCache(viewport, 1)) {
+            return BrowserViewFailed;
+        }
+        const auto point = Center(browser.AssetRowFor(folders[i]));
+        bool repaint = false;
+        if (!point || !gallery.UpdateOsFileDrag(*area, *point, true, &repaint) || !repaint ||
+            browser.OsFileDropFolder() != folders[i]) {
+            return BrowserViewFailed;
+        }
+        if (i == 0) {
+            const auto other = Center(browser.AssetRowFor(folders[1]));
+            repaint = false;
+            if (!other || !gallery.UpdateOsFileDrag(*area, *other, true, &repaint) || !repaint ||
+                browser.OsFileDropFolder() != folders[1]) {
+                return BrowserViewFailed;
+            }
+            repaint = false;
+            if (!gallery.UpdateOsFileDrag(*area, *point, true, &repaint) || !repaint ||
+                browser.OsFileDropFolder() != folders[i]) {
+                return BrowserViewFailed;
+            }
+        }
+        if (!gallery.HandleOsFileDrop(*area, *point, Span<const String>(&folderFiles[i], 1)) ||
+            browser.CurrentFolder() != folders[i]) {
+            return BrowserViewFailed;
+        }
+        const uint64 created = BrowserKey(browser, i == 0 ? "TileDrop" : "ListDrop");
+        if (created == BrowserNoItem ||
+            browser.Model().ParentOf(static_cast<uint32>(created)) != folders[i]) {
+            return BrowserViewFailed;
+        }
+        (void)gallery.UpdateOsFileDrag(*area, *point, false);
+    }
+    browser.Navigate(content, true);
+    if (!app.UpdatePaintCache(viewport, 1)) {
+        return BrowserViewFailed;
+    }
+    BrowserFolderRow* treeRow = nullptr;
+    for (usize i = 0; i < browser.FolderTree()->ChildCount(); ++i) {
+        auto* row = ElementCast<BrowserFolderRow>(browser.FolderTree()->ChildAt(i));
+        if (row && row->Key() == folders[0]) {
+            treeRow = row;
+            break;
+        }
+    }
+    const auto treePoint = Center(treeRow);
+    if (!treePoint || !gallery.UpdateOsFileDrag(*area, *treePoint, true) ||
+        browser.OsFileDropFolder() != folders[0] ||
+        !gallery.HandleOsFileDrop(*area, *treePoint, Span<const String>(&folderFiles[2], 1)) ||
+        browser.CurrentFolder() != folders[0]) {
+        return BrowserViewFailed;
+    }
+    const uint64 treeDrop = BrowserKey(browser, "TreeDrop");
+    if (treeDrop == BrowserNoItem ||
+        browser.Model().ParentOf(static_cast<uint32>(treeDrop)) != folders[0]) {
+        return BrowserViewFailed;
+    }
+    (void)gallery.UpdateOsFileDrag(*area, *treePoint, false);
+
     if (int checked = VerifyRichText(allocator, app, *area, gallery.RichText(), viewport);
         checked != 0) {
         return checked;
@@ -2381,15 +2507,27 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return DragDropResultFailed;
     }
     const auto dropPoint = Center(sample->fileZone.Get());
-    if (!dropPoint || !gallery.UpdateFileDrag(*area, *dropPoint, true) ||
+    auto osFile = SharedPtr<OsFileDragOperation>::TryMake(allocator);
+    if (!osFile || !app.RegisterDragCandidate(sample->fileZone)) {
+        return DragDropResultFailed;
+    }
+    app.SetOsDragCandidate(osFile.Value());
+    if (!sample->fileZone->IsDragCandidate()) {
+        return DragDropResultFailed;
+    }
+    if (!dropPoint || !gallery.UpdateOsFileDrag(*area, *dropPoint, true) ||
         !sample->fileZone->Verdict() || !sample->fileZone->Verdict().Value() ||
-        gallery.UpdateFileDrag(*area, {-100, -100}, true) || sample->fileZone->Verdict() ||
-        !gallery.UpdateFileDrag(*area, *dropPoint, true) ||
-        gallery.UpdateFileDrag(*area, *dropPoint, false) || sample->fileZone->Verdict() ||
-        !gallery.HandleFileDrop(*area, *dropPoint, droppedFiles) ||
+        gallery.UpdateOsFileDrag(*area, {-100, -100}, true) || sample->fileZone->Verdict() ||
+        !gallery.UpdateOsFileDrag(*area, *dropPoint, true) ||
+        gallery.UpdateOsFileDrag(*area, *dropPoint, false) || sample->fileZone->Verdict() ||
+        !gallery.HandleOsFileDrop(*area, *dropPoint, droppedFiles) ||
         sample->fileZone->DropCount() != 4 ||
         sample->status->Text().Find("T_Demo.PNG", StringComparison::CaseSensitive) == IndexNone ||
-        gallery.HandleFileDrop(*area, {-100, -100}, droppedFiles)) {
+        gallery.HandleOsFileDrop(*area, {-100, -100}, droppedFiles)) {
+        return DragDropResultFailed;
+    }
+    app.SetOsDragCandidate({});
+    if (sample->fileZone->IsDragCandidate()) {
         return DragDropResultFailed;
     }
 

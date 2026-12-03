@@ -1,6 +1,7 @@
 #include "BrowserScrollPanel.h"
 
 #include <Core/Math/MathUtility.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
@@ -20,7 +21,7 @@ Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
     auto bar = SharedPtr<ScrollBar>::TryMake(allocator_, allocator_);
     auto highlight = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     if (!bar || !highlight) {
-        return Result<void>::Failure(bar.Error());
+        return Result<void>::Failure(!bar ? bar.Error() : highlight.Error());
     }
 
     auto added = TryAddChild(content);
@@ -100,14 +101,33 @@ ScrollBar* BrowserScrollPanel::Bar() const noexcept {
     return bar_.Get();
 }
 
-void BrowserScrollPanel::SetFileDragOver(bool over) noexcept {
-    if (dropHighlight_) {
-        dropHighlight_->SetVisibility(over ? Visibility::HitTestInvisible : Visibility::Collapsed);
-    }
+void BrowserScrollPanel::SetOsFileDragOver(bool over) noexcept {
+    SetOsFileDragState(over, over);
 }
 
-bool BrowserScrollPanel::IsFileDragOver() const noexcept {
-    return dropHighlight_ && dropHighlight_->GetVisibility() != Visibility::Collapsed;
+void BrowserScrollPanel::SetOsFileDragState(bool candidate, bool over) noexcept {
+    if (!dropHighlight_ || (fileCandidate_ == candidate && fileOver_ == over)) {
+        return;
+    }
+    fileCandidate_ = candidate;
+    fileOver_ = over;
+    auto brush = StyleBrush::RoundedBox(LinearColor{0.04f, 0.28f, 0.65f, over ? 0.22f : 0.08f}, 0,
+                                        LinearColor{0, 0, 0, 0}, over ? 2.0f : 1.0f);
+    brush.outlineColor = ColorRef::FromTheme(ThemeSlot::Primary);
+    (void)dropHighlight_->SetStyleBrush(brush);
+    dropHighlight_->SetVisibility(candidate ? Visibility::HitTestInvisible : Visibility::Collapsed);
+}
+
+bool BrowserScrollPanel::IsOsFileDragOver() const noexcept {
+    return fileOver_;
+}
+
+bool BrowserScrollPanel::CanAcceptDragCandidate(const DragOperation& operation) const noexcept {
+    return operation.IsA<OsFileDragOperation>();
+}
+
+void BrowserScrollPanel::OnDragCandidateChanged(bool candidate) noexcept {
+    SetOsFileDragState(candidate, candidate && fileOver_);
 }
 
 } // namespace rocks::ui::gallery

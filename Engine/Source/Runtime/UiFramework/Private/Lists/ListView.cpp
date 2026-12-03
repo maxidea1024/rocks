@@ -247,6 +247,22 @@ Result<void> ListView::SetItemSelection(uint64 key, bool selected) noexcept {
     return Result<void>::Success();
 }
 
+Optional<uint64> ListView::RangeAnchorKey() const noexcept {
+    if (!rangeAnchor_ || *rangeAnchor_ >= ItemCount()) {
+        return {};
+    }
+    return ItemAt(*rangeAnchor_).key;
+}
+
+Result<void> ListView::SetRangeAnchorKey(uint64 key) noexcept {
+    auto index = FindIndex(key);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+    rangeAnchor_ = index.Value();
+    return Result<void>::Success();
+}
+
 Result<void> ListView::SelectRange(uint32 first, uint32 last) noexcept {
     const uint32 begin = first < last ? first : last;
     const uint32 end = first < last ? last : first;

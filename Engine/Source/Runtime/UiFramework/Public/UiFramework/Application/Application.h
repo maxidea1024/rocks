@@ -56,6 +56,8 @@ public:
     // 사용 예(Element 안에서 메뉴를 열 때):
     //   if (Application* app = Application::Find(*this)) { app->SetFocus(0, *this); }
     static Application* Find(const Element& element) noexcept;
+    // 현재 창에서 입력을 받는 최상위 요소. 반환값은 UI 트리가 바뀔 때까지만 유효하다.
+    Element* HitTest(Vec2 position) const noexcept;
     void SetRoot(const SharedPtr<Element>& root) noexcept;
     // 지금 루트다(툴팁 임시 호스트로 감쌌으면 그 호스트). 없으면 빈 포인터다.
     const SharedPtr<Element>& GetRoot() const noexcept;
@@ -320,6 +322,8 @@ public:
     void UnregisterDragCandidate(const Element& element) noexcept;
     // 대상의 표시·활성 또는 수락 조건이 변경되었을 때 호출한다.
     void RefreshDragCandidates() noexcept;
+    // 외부 드래그 진입·이탈에 맞춰 후보 판정용 연산을 설정하거나 해제한다.
+    void SetOsDragCandidate(SharedPtr<DragOperation> operation) noexcept;
 
 private:
     // resolver revision이 바뀌었으면 테마 revision을 올려 캐시를 다시 만든다.
@@ -451,6 +455,7 @@ private:
         bool visible = false;
     };
     Array<DragCandidate> dragCandidates_;
+    SharedPtr<DragOperation> osDragCandidate_;
     bool refreshingDragCandidates_ = false;
     bool dragCandidatesDirty_ = false;
     Array<DragDetect> dragDetects_;

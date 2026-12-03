@@ -77,8 +77,9 @@ public:
     // 견본 Content Browser 본체다(26.14절 — self-test 접근자).
     BrowserView* ContentBrowser() const noexcept;
     const SharedPtr<DockManager>& BrowserDocking() const noexcept;
-    bool HandleFileDrop(DockManager& area, Vec2 position, Span<const String> paths) noexcept;
-    bool UpdateFileDrag(DockManager& area, Vec2 position, bool active) noexcept;
+    bool HandleOsFileDrop(DockManager& area, Vec2 position, Span<const String> paths) noexcept;
+    bool UpdateOsFileDrag(DockManager& area, Vec2 position, bool active,
+                          bool* repaint = nullptr) noexcept;
     OutputLogView* OutputLog() const noexcept;
     // Text 탭 리치 텍스트 견본이다(Docs/Design/UiToolkit 27.13절 — self-test 접근자).
     GalleryRichTextSamples& RichText() noexcept;

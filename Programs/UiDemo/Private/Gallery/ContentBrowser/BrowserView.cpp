@@ -1,4 +1,5 @@
 #include "BrowserView.h"
+#include <UiFramework/Application/Application.h>
 
 #include "BrowserAssetRow.h"
 #include "BrowserAssetSource.h"
@@ -455,8 +456,11 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     ListView* views[] = {tiles.Value().Get(), list.Value().Get()};
     for (ListView* view : views) {
         view->SetSelectionMode(ListSelectionMode::Multi);
-        view->SetOnSelectionChanged(
-            Delegate<void()>::CreateLambda([self]() noexcept { self->UpdateFooter(); }));
+        view->SetOnSelectionChanged(Delegate<void()>::CreateLambda([self]() noexcept {
+            if (!self->switchingView_) {
+                self->UpdateFooter();
+            }
+        }));
         // 두 번 누르기: 폴더면 그 폴더로 간다(자산은 편집기가 없어 아무것도 하지 않는다).
         view->SetOnItemDoubleClicked(
             Delegate<void(uint64)>::CreateLambda([self](uint64 key) noexcept {
@@ -504,18 +508,29 @@ ListView* BrowserView::AssetView() const noexcept {
     return list_.Get();
 }
 
-void BrowserView::SetFileDragOver(bool over) noexcept {
+void BrowserView::SetOsFileDragOver(bool over) noexcept {
+    SetOsFileDragState(over, over);
+}
+
+Result<void> BrowserView::RegisterOsFileDragCandidates(Application& app) noexcept {
+    auto result = app.RegisterDragCandidate(tilePanel_);
+    return result ? app.RegisterDragCandidate(listPanel_) : Move(result);
+}
+
+void BrowserView::SetOsFileDragState(bool candidate, bool over) noexcept {
     if (tilePanel_) {
-        tilePanel_->SetFileDragOver(over && mode_ == BrowserViewMode::Tiles);
+        tilePanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::Tiles,
+                                       over && mode_ == BrowserViewMode::Tiles);
     }
     if (listPanel_) {
-        listPanel_->SetFileDragOver(over && mode_ == BrowserViewMode::List);
+        listPanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::List,
+                                       over && mode_ == BrowserViewMode::List);
     }
 }
 
-bool BrowserView::IsFileDragOver() const noexcept {
+bool BrowserView::IsOsFileDragOver() const noexcept {
     const auto& panel = mode_ == BrowserViewMode::Tiles ? tilePanel_ : listPanel_;
-    return panel && panel->IsFileDragOver();
+    return panel && panel->IsOsFileDragOver();
 }
 
 ScrollBar* BrowserView::AssetScrollBar() const noexcept {
@@ -612,6 +627,54 @@ uint64 BrowserView::AssetKeyAt(Vec2 window) const noexcept {
     }
 
     return BrowserNoItem;
+}
+
+uint32 BrowserView::OsFileDropFolderAt(Vec2 window, const Element* hit) const noexcept {
+    // hit grid가 찾은 경로만 따라가므로 보이는 행 전체를 매 이동마다 순회하지 않는다.
+    for (const Element* current = hit; current && current != this; current = current->Parent()) {
+        if (const auto* row = ElementCast<BrowserAssetRow>(current)) {
+            const auto* item = model_.Find(static_cast<uint32>(row->Key()));
+            return row->ContainsDropPoint(window) && item && item->folder ? item->id
+                                                                          : BrowserNoItem;
+        }
+        if (const auto* row = ElementCast<BrowserFolderRow>(current)) {
+            const auto id = static_cast<uint32>(row->Key());
+            const auto* item = model_.Find(id);
+            return row->GetGeometry().Contains(window) && item && item->folder &&
+                           id != model_.RootId()
+                       ? id
+                       : BrowserNoItem;
+        }
+    }
+    return BrowserNoItem;
+}
+
+uint32 BrowserView::OsFileDropFolder() const noexcept {
+    return osFileDropFolder_;
+}
+
+bool BrowserView::SetOsFileDropFolder(uint32 folder) noexcept {
+    if (osFileDropFolder_ == folder) {
+        return false;
+    }
+    const uint32 previous = osFileDropFolder_;
+    osFileDropFolder_ = folder;
+    ListView* views[] = {AssetView(), folders_.Get()};
+    for (ListView* view : views) {
+        if (!view) {
+            continue;
+        }
+        for (usize i = 0; i < view->ChildCount(); ++i) {
+            Element* child = view->ChildAt(i);
+            const auto* asset = ElementCast<BrowserAssetRow>(child);
+            const auto* tree = ElementCast<BrowserFolderRow>(child);
+            const uint64 key = asset ? asset->Key() : tree ? tree->Key() : BrowserNoItem;
+            if (key == previous || key == folder) {
+                child->InvalidatePaint();
+            }
+        }
+    }
+    return true;
 }
 
 void BrowserView::Navigate(uint32 folder, bool record) noexcept {
@@ -754,19 +817,40 @@ void BrowserView::SyncPath() noexcept {
 }
 
 void BrowserView::SetViewMode(BrowserViewMode mode) noexcept {
+    ListView* previous = AssetView();
+    const bool changed = mode != mode_;
+    const Optional<uint64> anchor =
+        changed && previous ? previous->RangeAnchorKey() : Optional<uint64>{};
+    switchingView_ = changed;
     mode_ = mode;
     tilePanel_->SetVisibility(mode == BrowserViewMode::Tiles ? Visibility::Visible
                                                              : Visibility::Collapsed);
     listPanel_->SetVisibility(mode == BrowserViewMode::List ? Visibility::Visible
                                                             : Visibility::Collapsed);
+    if (changed && previous) {
+        ListView* current = AssetView();
+        current->ClearSelection();
+        for (const uint64 key : previous->SelectedKeys()) {
+            WarnBrowserFailure(current->SetItemSelection(key, true), "restore the selection");
+        }
+    }
     // 타일 보기는 Name 오름차순이다 — 그 밖의 정렬은 되돌린다(D14).
     if (mode == BrowserViewMode::Tiles &&
         (sortColumn_ != BrowserSortColumn::Name || !sortAscending_)) {
         ApplySort(BrowserNameColumn, ColumnSortMode::Ascending);
+        if (anchor) {
+            WarnBrowserFailure(AssetView()->SetRangeAnchorKey(*anchor),
+                               "restore the selection anchor");
+        }
+        switchingView_ = false;
         return;
     }
 
     RefreshAssets();
+    if (anchor) {
+        WarnBrowserFailure(AssetView()->SetRangeAnchorKey(*anchor), "restore the selection anchor");
+    }
+    switchingView_ = false;
 }
 
 void BrowserView::ApplySort(usize column, ColumnSortMode mode) noexcept {
@@ -835,7 +919,7 @@ void BrowserView::UpdateFooter() noexcept {
 
     const usize count = shown_.Size();
     const usize selected = view->SelectedKeys().Size();
-    if (details_) {
+    if (details_ && !switchingView_) {
         const BrowserItem* item =
             selected == 1 ? model_.Find(static_cast<uint32>(view->SelectedKeys()[0])) : nullptr;
         StringBuilder<> path(allocator_);
@@ -1026,7 +1110,12 @@ void BrowserView::Import() noexcept {
     RevealAsset(created.Value());
 }
 
-void BrowserView::DropFiles(Span<const String> paths) noexcept {
+bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
+    const uint32 destination = folder == BrowserNoItem ? current_ : folder;
+    const BrowserItem* target = model_.Find(destination);
+    if (!target || !target->folder || destination == model_.RootId()) {
+        return false;
+    }
     uint32 last = BrowserNoItem;
     usize imported = 0;
     for (const String& path : paths) {
@@ -1066,7 +1155,7 @@ void BrowserView::DropFiles(Span<const String> paths) noexcept {
         } else if (is("json")) {
             type = &browser_types::DataAsset;
         }
-        auto created = model_.Create(current_, *type);
+        auto created = model_.Create(destination, *type);
         if (!created) {
             Log::Warning(LogBrowser, "A dropped showcase item could not be created: {Error}",
                          ErrorCodeName(created.Error()));
@@ -1096,13 +1185,18 @@ void BrowserView::DropFiles(Span<const String> paths) noexcept {
         ++imported;
     }
     if (last != BrowserNoItem) {
-        RefreshAssets();
+        if (destination != current_) {
+            Navigate(destination, true);
+        } else {
+            RefreshAssets();
+        }
         ListView* view = AssetView();
         view->ClearSelection();
         WarnBrowserFailure(view->SetItemSelection(last, true), "select the dropped item");
         RevealAsset(last);
     }
     Log::Info(LogBrowser, "Added {Count} showcase items from dropped files", imported);
+    return imported != 0;
 }
 
 void BrowserView::SaveAll() noexcept {

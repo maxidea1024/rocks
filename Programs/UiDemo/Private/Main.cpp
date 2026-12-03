@@ -404,16 +404,16 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
-        windows.SetFileDragHandler(DockWindows::FileDragHandler::CreateLambda(
-            [&gallery](DockManager& target, platform::FileDragPhase phase, Vec2 position,
-                       Span<const String> paths) noexcept {
-                if (phase == platform::FileDragPhase::Drop) {
-                    const bool handled = gallery.HandleFileDrop(target, position, paths);
-                    (void)gallery.UpdateFileDrag(target, position, false);
+        windows.SetOsFileDragHandler(DockWindows::OsFileDragHandler::CreateLambda(
+            [&gallery](DockManager& target, platform::OsFileDragPhase phase, Vec2 position,
+                       Span<const String> paths, bool& repaint) noexcept {
+                if (phase == platform::OsFileDragPhase::Drop) {
+                    const bool handled = gallery.HandleOsFileDrop(target, position, paths);
+                    (void)gallery.UpdateOsFileDrag(target, position, false, &repaint);
                     return handled;
                 }
-                return gallery.UpdateFileDrag(target, position,
-                                              phase != platform::FileDragPhase::Leave);
+                return gallery.UpdateOsFileDrag(
+                    target, position, phase != platform::OsFileDragPhase::Leave, &repaint);
             }));
         windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images());
         auto mainArea = area.Value();

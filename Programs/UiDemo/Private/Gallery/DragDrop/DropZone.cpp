@@ -5,6 +5,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/DragEvent.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::ui::gallery {
@@ -24,10 +25,9 @@ constexpr StringView ContentsSeparator = ", ";
 } // namespace
 
 DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly,
-                   bool externalFilesOnly) noexcept
+                   bool osFilesOnly) noexcept
     : Element(context.allocator), context_(context), status_(Move(status)), colorsOnly_(colorsOnly),
-      externalFilesOnly_(externalFilesOnly), title_(context.allocator),
-      contents_(context.allocator) {
+      osFilesOnly_(osFilesOnly), title_(context.allocator), contents_(context.allocator) {
     SetClipToBounds(true);
 }
 
@@ -84,8 +84,11 @@ void DropZone::ShowFiles(Span<const String> paths) noexcept {
     status_->Report(contents_.View());
 }
 
-void DropZone::SetExternalDragOver(bool over) noexcept {
-    if (!externalFilesOnly_) {
+void DropZone::SetOsFileDragOver(bool over) noexcept {
+    if (!osFilesOnly_) {
+        return;
+    }
+    if (over == verdict_.HasValue() && (!over || verdict_.Value())) {
         return;
     }
     if (over) {
@@ -94,6 +97,13 @@ void DropZone::SetExternalDragOver(bool over) noexcept {
         verdict_.Reset();
     }
     InvalidatePaint();
+}
+
+void DropZone::SetOsFileDragCandidate(bool candidate) noexcept {
+    if (osFilesOnly_ && osCandidate_ != candidate) {
+        osCandidate_ = candidate;
+        InvalidatePaint();
+    }
 }
 
 usize DropZone::DropCount() const noexcept {
@@ -128,7 +138,7 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     const ThemeColors& theme = list.Theme();
     LinearColor outline = theme.Get(ThemeSlot::DropdownOutline);
     float width = DropZoneOutline;
-    if (candidate_) {
+    if (candidate_ || osCandidate_) {
         outline = theme.Get(ThemeSlot::Primary);
         outline.a *= 0.8f;
         width = DropZoneVerdictOutline;
@@ -139,7 +149,7 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     }
 
     LinearColor fill = theme.Get(ThemeSlot::Recessed);
-    if (candidate_ || (externalFilesOnly_ && verdict_ && verdict_.Value())) {
+    if (candidate_ || osCandidate_ || (osFilesOnly_ && verdict_ && verdict_.Value())) {
         const LinearColor accent = theme.Get(ThemeSlot::Primary);
         const float strength = verdict_ && verdict_.Value() ? 0.28f : 0.14f;
         fill.r = fill.r * (1.0f - strength) + accent.r * strength;
@@ -151,13 +161,13 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
 }
 
 bool DropZone::Accepts(const DragOperation* operation) const noexcept {
-    return !externalFilesOnly_ &&
+    return !osFilesOnly_ &&
            (colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
                         : DragOperationCast<GalleryDragOperation>(operation) != nullptr);
 }
 
 bool DropZone::CanAcceptDragCandidate(const DragOperation& operation) const noexcept {
-    return Accepts(&operation);
+    return osFilesOnly_ ? operation.IsA<OsFileDragOperation>() : Accepts(&operation);
 }
 
 void DropZone::OnDragCandidateChanged(bool candidate) noexcept {

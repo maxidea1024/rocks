@@ -42,6 +42,9 @@ public:
     // 행에서 선택 배경을 직접 그릴 때 기본 선택 오버레이를 끌 수 있다.
     void SetSelectionOverlayEnabled(bool enabled) noexcept;
     Span<const uint64> SelectedKeys() const noexcept;
+    // 범위 선택의 기준 항목을 키로 보관하고 다른 뷰에 복원한다.
+    Optional<uint64> RangeAnchorKey() const noexcept;
+    Result<void> SetRangeAnchorKey(uint64 key) noexcept;
     bool IsSelected(uint64 key) const noexcept;
     bool IsItemVisible(uint64 key) const noexcept;
     Result<uint32> FindIndex(uint64 key) noexcept;

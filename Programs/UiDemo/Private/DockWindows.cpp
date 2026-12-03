@@ -3,6 +3,7 @@
 #include "DockWindows.h"
 
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiCore/OsFileDragOperation.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
@@ -133,7 +134,8 @@ DockWindows::Surface::~Surface() noexcept {
 
     area->SetOnExternalDrop({});
     area->SetWindowHitTest({});
-    (void)window->SetFileDropHandler({});
+    (void)window->SetOsFileDropHandler({});
+    (void)window->SetOsFileDragHandler({});
     // 루트를 떼고 미룬 해체 통지를 돌린다(Docs/Design/UiToolkit 21.4절 — Application 소멸 전).
     app.Shutdown();
     // 창 표면 파괴는 그 창의 프레임이 모두 처리될 때까지 기다린다. 그 뒤 native 창이 부서진다
@@ -260,16 +262,61 @@ Result<SlotHandle> DockWindows::Add(UniquePtr<platform::Window> window,
 
     auto& host = *surface.Value();
 
-    if (fileDrag_) {
+    if (osFileDrag_) {
+        auto operation = SharedPtr<OsFileDragOperation>::TryMake(allocator_);
+        if (!operation) {
+            return Result<SlotHandle>::Failure(operation.Error());
+        }
+        host.osFileDrag = operation.Value();
         auto enabled =
-            host.window->SetFileDropHandler(platform::Window::FileDropHandler::CreateLambda(
+            host.window->SetOsFileDropHandler(platform::Window::OsFileDropHandler::CreateLambda(
                 [this, surface = &host](IntVec2 position, Span<const String> paths) noexcept {
-                    (void)fileDrag_.Execute(
-                        *surface->area, platform::FileDragPhase::Drop,
-                        Vec2(static_cast<float>(position.x), static_cast<float>(position.y)), paths);
+                    bool repaint = false;
+                    (void)osFileDrag_.Execute(
+                        *surface->area, platform::OsFileDragPhase::Drop,
+                        Vec2(static_cast<float>(position.x), static_cast<float>(position.y)), paths,
+                        repaint);
                 }));
         if (!enabled && enabled.Error() != ErrorCode::Unsupported) {
             return Result<SlotHandle>::Failure(enabled.Error());
+        }
+        auto tracked =
+            host.window->SetOsFileDragHandler(platform::Window::OsFileDragHandler::CreateLambda(
+                [this, surface = &host](platform::OsFileDragPhase phase, IntVec2 position,
+                                        Span<const String> paths) noexcept {
+                    if (phase == platform::OsFileDragPhase::Enter) {
+                        surface->app.SetOsDragCandidate(surface->osFileDrag);
+                    } else if (phase == platform::OsFileDragPhase::Leave ||
+                               phase == platform::OsFileDragPhase::Drop) {
+                        surface->app.SetOsDragCandidate({});
+                    }
+                    bool repaint = false;
+                    const bool accepted = osFileDrag_.Execute(
+                        *surface->area, phase,
+                        Vec2(static_cast<float>(position.x), static_cast<float>(position.y)), paths,
+                        repaint);
+                    const bool over = accepted && phase != platform::OsFileDragPhase::Leave &&
+                                      phase != platform::OsFileDragPhase::Drop;
+                    if (repaint || surface->osFileDragOver != over ||
+                        phase == platform::OsFileDragPhase::Enter ||
+                        phase == platform::OsFileDragPhase::Leave ||
+                        phase == platform::OsFileDragPhase::Drop) {
+                        surface->osFileDragOver = over;
+                        UiDrawBuffer buffer(allocator_);
+                        surface->app.BeginFrame();
+                        auto rendered = Render(*surface, false, buffer);
+                        if (rendered) {
+                            auto drawn = DrawFrame(buffer);
+                            if (drawn && rendered.Value()) {
+                                (void)renderer_.Flush();
+                            }
+                        }
+                    }
+                    return accepted;
+                }));
+        if (!tracked && tracked.Error() != ErrorCode::Unsupported) {
+            Log::Warning(LogUiDemo, "Live file drag feedback is unavailable: {Error}",
+                         ErrorCodeName(tracked.Error()));
         }
     }
     host.stats.SetEnabled(frameStats_);
@@ -739,8 +786,8 @@ void DockWindows::SetFrameStats(bool enabled) noexcept {
     submitStats_.SetEnabled(enabled);
 }
 
-void DockWindows::SetFileDragHandler(FileDragHandler&& handler) noexcept {
-    fileDrag_ = Move(handler);
+void DockWindows::SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept {
+    osFileDrag_ = Move(handler);
 }
 
 void DockWindows::SetWindowImages(Span<const platform::WindowIconImage> icons,

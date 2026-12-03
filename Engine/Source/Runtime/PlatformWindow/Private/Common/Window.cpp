@@ -2,11 +2,11 @@
 
 namespace rocks::platform {
 
-Result<void> Window::SetFileDropHandler(FileDropHandler&&) noexcept {
+Result<void> Window::SetOsFileDropHandler(OsFileDropHandler&&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
-Result<void> Window::SetFileDragHandler(FileDragHandler&&) noexcept {
+Result<void> Window::SetOsFileDragHandler(OsFileDragHandler&&) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 

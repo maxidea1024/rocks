@@ -144,6 +144,9 @@ void Application::RefreshDragCandidates() noexcept {
                 continue;
             }
             bool visible = false;
+            if (osDragCandidate_ && root_ && target->IsInputPathActive(*root_, true, true)) {
+                visible = target->CanAcceptDragCandidate(*osDragCandidate_);
+            }
             for (const auto& drag : drags_) {
                 const auto root = DragRoot(drag);
                 if (root && target->IsInputPathActive(*root, true, true) &&
@@ -163,6 +166,13 @@ void Application::RefreshDragCandidates() noexcept {
         }
     } while (dragCandidatesDirty_);
     refreshingDragCandidates_ = false;
+}
+
+void Application::SetOsDragCandidate(SharedPtr<DragOperation> operation) noexcept {
+    if (osDragCandidate_.Get() != operation.Get()) {
+        osDragCandidate_ = Move(operation);
+        RefreshDragCandidates();
+    }
 }
 
 DragOperation* Application::ActiveDrag(uint32 user) const noexcept {

@@ -12,6 +12,7 @@
 
 namespace rocks::ui {
 
+class Application;
 class Breadcrumb;
 class HeaderRow;
 class ListView;
@@ -63,8 +64,13 @@ public:
     TreeView* FolderTree() const noexcept;
     // 지금 보이는 자산 보기(타일이면 TileView, 목록이면 ListView)다.
     ListView* AssetView() const noexcept;
-    void SetFileDragOver(bool over) noexcept;
-    bool IsFileDragOver() const noexcept;
+    void SetOsFileDragOver(bool over) noexcept;
+    void SetOsFileDragState(bool candidate, bool over) noexcept;
+    Result<void> RegisterOsFileDragCandidates(Application& app) noexcept;
+    bool IsOsFileDragOver() const noexcept;
+    uint32 OsFileDropFolderAt(Vec2 window, const Element* hit) const noexcept;
+    uint32 OsFileDropFolder() const noexcept;
+    bool SetOsFileDropFolder(uint32 folder) noexcept;
     ScrollBar* AssetScrollBar() const noexcept;
     HeaderRow* Header() const noexcept;
     Breadcrumb* Path() const noexcept;
@@ -94,7 +100,7 @@ public:
     // 지금 폴더에 type 항목을 만들고 고른 뒤 이름 편집을 연다(Add 메뉴).
     void CreateItem(const BrowserAssetType& type, uint32 user) noexcept;
     void Import() noexcept;
-    void DropFiles(Span<const String> paths) noexcept;
+    bool DropFiles(Span<const String> paths, uint32 folder = BrowserNoItem) noexcept;
     void SaveAll() noexcept;
     void DeleteSelection() noexcept;
     void BeginRename(uint32 user, bool deferred) noexcept;
@@ -170,11 +176,13 @@ private:
     Array<uint32> history_;
     usize historyIndex_ = 0;
     uint32 current_ = BrowserNoItem;
+    uint32 osFileDropFolder_ = BrowserNoItem;
     uint32 typeMask_ = 0;
     BrowserViewMode mode_ = BrowserViewMode::Tiles;
     BrowserSortColumn sortColumn_ = BrowserSortColumn::Name;
     bool sortAscending_ = true;
     bool syncingFolders_ = false;
+    bool switchingView_ = false;
     uint64 menuKey_ = BrowserNoItem;
     uint32 menuUser_ = 0;
     // 미룬 일을 프레임마다 보는 타이머다(26.12절). 할 일이 없으면 놓는다.

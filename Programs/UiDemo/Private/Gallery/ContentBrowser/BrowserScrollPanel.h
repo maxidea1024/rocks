@@ -20,14 +20,19 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     ScrollBar* Bar() const noexcept;
-    void SetFileDragOver(bool over) noexcept;
-    bool IsFileDragOver() const noexcept;
+    void SetOsFileDragOver(bool over) noexcept;
+    void SetOsFileDragState(bool candidate, bool over) noexcept;
+    bool IsOsFileDragOver() const noexcept;
+    bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept override;
+    void OnDragCandidateChanged(bool candidate) noexcept override;
 
 private:
     Allocator& allocator_;
     SharedPtr<Element> content_;
     SharedPtr<ScrollBar> bar_;
     SharedPtr<Frame> dropHighlight_;
+    bool fileCandidate_ = false;
+    bool fileOver_ = false;
     ListView* list_ = nullptr;
 };
 

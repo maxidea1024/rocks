@@ -25,8 +25,8 @@ public:
     using TitleFactory = Delegate<Result<SharedPtr<TextLabel>>(StringView, const FontStyle&)>;
     // 주 창 제목 막대 왼쪽에 둘 주 메뉴를 만든다(그 창의 Application과 창 — UiToolkit 9.1절 UW7c).
     using MainMenuFactory = Delegate<Result<SharedPtr<Element>>(Application&, platform::Window&)>;
-    using FileDragHandler =
-        Delegate<bool(DockManager&, platform::FileDragPhase, Vec2, Span<const String>)>;
+    using OsFileDragHandler =
+        Delegate<bool(DockManager&, platform::OsFileDragPhase, Vec2, Span<const String>, bool&)>;
 
     // icons는 SVG brush를 래스터화할 atlas다(Docs/Design/UiToolkit 17.2절). renderer와 icons는
     // 창들보다 오래 살아야 한다.
@@ -39,7 +39,7 @@ public:
     // 창마다 단계별 프레임 시간을 로그로 남긴다(--frame-stats, Docs/Design/UiToolkit 19.5절). Run
     // 전에 부른다.
     void SetFrameStats(bool enabled) noexcept;
-    void SetFileDragHandler(FileDragHandler&& handler) noexcept;
+    void SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept;
     // 떠 있는 도킹 창의 OS 아이콘(19.6절)과 스포이드 커서 그림(25.2절)이다. 둘 다 이 객체보다 오래
     // 살아야 한다. Run 전에 부른다.
     void SetWindowImages(Span<const platform::WindowIconImage> icons,
@@ -72,7 +72,8 @@ private:
         input::WindowRegionMap regions;
         // 크기 조절 modal 루프 안의 실시간 그리기가 실패한 원인이다(Run이 다음 차례에 돌려준다).
         ErrorCode liveResizeError = ErrorCode::None;
-        bool fileDragOver = false;
+        bool osFileDragOver = false;
+        SharedPtr<DragOperation> osFileDrag;
         // 창의 텍스트 입력 서비스다(19.2절 — 만들지 못하면 IME 글자가 Text 이벤트로 온다).
         SharedPtr<WindowTextInput> textInput;
         // 창의 커서 서비스다(23.5절 — 끄는 동안 커서 숨김·되돌림).
@@ -109,7 +110,7 @@ private:
     VectorImageAtlas& icons_;
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
-    FileDragHandler fileDrag_;
+    OsFileDragHandler osFileDrag_;
     SlotArray<UniquePtr<Surface>> windows_;
     // --frame-stats이면 창마다·제출의 단계별 시간을 남긴다.
     bool frameStats_ = false;

@@ -140,7 +140,7 @@ Result<void> BrowserFolderRow::Arrange(const Geometry& geometry) noexcept {
 }
 
 Result<void> BrowserFolderRow::OnPaint(PaintList& list, int32 layer) const noexcept {
-    if (!selected_) {
+    if (!selected_ && item_.key != view_.OsFileDropFolder()) {
         return Result<void>::Success();
     }
 

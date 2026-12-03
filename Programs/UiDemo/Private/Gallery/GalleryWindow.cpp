@@ -13,6 +13,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Lists/TreeView.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
@@ -21,20 +22,8 @@ namespace {
 
 inline constexpr LogCategory LogGallery{"UiDemo.Gallery"};
 
-bool IsActiveDropTarget(Element& root, const Element& target, Vec2 position) noexcept {
-    if (root.GetVisibility() == Visibility::Collapsed ||
-        root.GetVisibility() == Visibility::Hidden || !root.GetGeometry().Contains(position)) {
-        return false;
-    }
-    if (&root == &target) {
-        return true;
-    }
-    for (const auto& child : root.ActiveChildren()) {
-        if (IsActiveDropTarget(*child, target, position)) {
-            return true;
-        }
-    }
-    return false;
+bool IsActiveDropTarget(Element& root, const Element& target, const Element* hit) noexcept {
+    return hit && hit->IsWithin(target) && target.IsInputPathActive(root, true, true);
 }
 
 // 탭을 만들다 실패한 단계를 남긴다(self-test·실행 실패의 원인을 바로 알 수 있게).
@@ -66,6 +55,12 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
         auto registered = app.RegisterDragCandidate(dragDrop_.sample->colorZone);
         if (registered) {
             registered = app.RegisterDragCandidate(dragDrop_.sample->anyZone);
+        }
+        if (registered) {
+            registered = app.RegisterDragCandidate(dragDrop_.sample->fileZone);
+        }
+        if (registered && contentBrowser_) {
+            registered = contentBrowser_->RegisterOsFileDragCandidates(app);
         }
         if (!registered) {
             return Result<SharedPtr<MenuBar>>::Failure(registered.Error());
@@ -108,34 +103,68 @@ const SharedPtr<DockManager>& GalleryWindow::BrowserDocking() const noexcept {
     return browserDock_;
 }
 
-bool GalleryWindow::HandleFileDrop(DockManager& area, Vec2 position,
-                                   Span<const String> paths) noexcept {
+bool GalleryWindow::HandleOsFileDrop(DockManager& area, Vec2 position,
+                                     Span<const String> paths) noexcept {
     if (paths.IsEmpty()) {
         return false;
     }
-    if (contentBrowser_ && contentBrowser_->AssetView() &&
-        IsActiveDropTarget(area, *contentBrowser_->AssetView(), position)) {
-        contentBrowser_->DropFiles(paths);
-        return true;
+    Application* app = Application::Find(area);
+    Element* hit = app ? app->HitTest(position) : nullptr;
+    const bool browserAssets = contentBrowser_ && contentBrowser_->AssetView() &&
+                               IsActiveDropTarget(area, *contentBrowser_->AssetView(), hit);
+    const bool browserTree = contentBrowser_ && contentBrowser_->FolderTree() &&
+                             IsActiveDropTarget(area, *contentBrowser_->FolderTree(), hit);
+    const uint32 folder = (browserAssets || browserTree)
+                              ? contentBrowser_->OsFileDropFolderAt(position, hit)
+                              : BrowserNoItem;
+    if (browserAssets || (browserTree && folder != BrowserNoItem)) {
+        return contentBrowser_->DropFiles(paths, folder);
     }
     if (dragDrop_.sample && dragDrop_.sample->fileZone &&
-        IsActiveDropTarget(area, *dragDrop_.sample->fileZone, position)) {
+        IsActiveDropTarget(area, *dragDrop_.sample->fileZone, hit)) {
         dragDrop_.sample->fileZone->ShowFiles(paths);
         return true;
     }
     return false;
 }
 
-bool GalleryWindow::UpdateFileDrag(DockManager& area, Vec2 position, bool active) noexcept {
-    const bool browser = active && contentBrowser_ && contentBrowser_->AssetView() &&
-                         IsActiveDropTarget(area, *contentBrowser_->AssetView(), position);
-    const bool zone = active && dragDrop_.sample && dragDrop_.sample->fileZone &&
-                      IsActiveDropTarget(area, *dragDrop_.sample->fileZone, position);
+bool GalleryWindow::UpdateOsFileDrag(DockManager& area, Vec2 position, bool active,
+                                     bool* repaint) noexcept {
+    Application* app = active ? Application::Find(area) : nullptr;
+    Element* hit = app ? app->HitTest(position) : nullptr;
+    const bool browserCandidate = active && contentBrowser_ && contentBrowser_->AssetView() &&
+                                  contentBrowser_->AssetView()->IsInputPathActive(area, true);
+    const bool zoneCandidate = active && dragDrop_.sample && dragDrop_.sample->fileZone &&
+                               dragDrop_.sample->fileZone->IsInputPathActive(area, true);
+    const bool assetArea =
+        browserCandidate && IsActiveDropTarget(area, *contentBrowser_->AssetView(), hit);
+    const bool treeArea = active && contentBrowser_ && contentBrowser_->FolderTree() &&
+                          IsActiveDropTarget(area, *contentBrowser_->FolderTree(), hit);
+    const uint32 folder = (assetArea || treeArea)
+                              ? contentBrowser_->OsFileDropFolderAt(position, hit)
+                              : BrowserNoItem;
+    const bool browser =
+        (assetArea && (folder != BrowserNoItem ||
+                       contentBrowser_->CurrentFolder() != contentBrowser_->Model().RootId())) ||
+        (treeArea && folder != BrowserNoItem);
+    const bool zone = zoneCandidate && IsActiveDropTarget(area, *dragDrop_.sample->fileZone, hit);
     if (contentBrowser_) {
-        contentBrowser_->SetFileDragOver(browser);
+        const bool overAssets = browser && assetArea && folder == BrowserNoItem;
+        if (repaint && contentBrowser_->IsOsFileDragOver() != overAssets) {
+            *repaint = true;
+        }
+        contentBrowser_->SetOsFileDragState(browserCandidate, overAssets);
+        if (contentBrowser_->SetOsFileDropFolder(browser ? folder : BrowserNoItem) && repaint) {
+            *repaint = true;
+        }
     }
     if (dragDrop_.sample && dragDrop_.sample->fileZone) {
-        dragDrop_.sample->fileZone->SetExternalDragOver(zone);
+        const auto previous = dragDrop_.sample->fileZone->Verdict();
+        if (repaint && previous.ValueOr(false) != zone) {
+            *repaint = true;
+        }
+        dragDrop_.sample->fileZone->SetOsFileDragCandidate(zoneCandidate);
+        dragDrop_.sample->fileZone->SetOsFileDragOver(zone);
     }
     return browser || zone;
 }

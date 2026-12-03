@@ -207,6 +207,12 @@ uint64 BrowserAssetRow::Key() const noexcept {
     return item_.key;
 }
 
+bool BrowserAssetRow::ContainsDropPoint(Vec2 window) const noexcept {
+    return mode_ == BrowserViewMode::Tiles
+               ? GetAssetTileGeometry(GetGeometry()).card.Contains(window)
+               : GetGeometry().Contains(window);
+}
+
 InlineEditableText* BrowserAssetRow::Label() const noexcept {
     return label_.Get();
 }
@@ -351,7 +357,10 @@ Result<void> BrowserAssetRow::OnPaint(PaintList& list, int32 layer) const noexce
             return list.TryAddBrush(area, brush.Resolve(list.Theme(), list.ColorContext()),
                                     LinearColor{1, 1, 1, 1}, layer);
         };
-        const ThemeSlot cardColor = selected_ ? ThemeSlot::SelectInactive : ThemeSlot::Dropdown;
+        const bool dropTarget = item_.key == view_.OsFileDropFolder();
+        const ThemeSlot cardColor = dropTarget  ? ThemeSlot::Select
+                                    : selected_ ? ThemeSlot::SelectInactive
+                                                : ThemeSlot::Dropdown;
         auto painted =
             paint(tile.card, StyleBrush::RoundedBox(cardColor, TileCornerRadius,
                                                     ThemeSlot::Recessed, TileBorderWidth));
@@ -374,12 +383,14 @@ Result<void> BrowserAssetRow::OnPaint(PaintList& list, int32 layer) const noexce
         return painted;
     }
 
-    if (!selected_ && item_.listIndex % 2 == 0) {
+    const bool dropTarget = item_.key == view_.OsFileDropFolder();
+    if (!selected_ && !dropTarget && item_.listIndex % 2 == 0) {
         return Result<void>::Success();
     }
 
-    StyleBrush background = StyleBrush::Color(selected_ ? ThemeSlot::Select : ThemeSlot::Header);
-    background.opacity = selected_ ? 1.0f : AlternateRowOpacity;
+    StyleBrush background =
+        StyleBrush::Color(selected_ || dropTarget ? ThemeSlot::Select : ThemeSlot::Header);
+    background.opacity = selected_ || dropTarget ? 1.0f : AlternateRowOpacity;
     return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
 }
