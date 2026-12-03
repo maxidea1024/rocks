@@ -1,5 +1,6 @@
 #pragma once
 
+#include <UiCore/FrameTime.h>
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiRemoteImage/RemoteImageView.h>
 
@@ -18,8 +19,10 @@ struct RemoteImageUploadLimits {
 // 초기화한 service와 renderer는 presenter보다 오래 살아야 한다. 모든 API는 UI 스레드용이다.
 class ROCKS_UIREMOTEIMAGE_API RemoteImagePresenter {
 public:
+    // 안내 지연은 실제 단조 시계로 잰다. 주입한 시계는 초 단위로 줄지 않아야 한다.
     RemoteImagePresenter(Allocator& allocator, image::RemoteImageService& service,
-                         UiRenderer& renderer, RemoteImageUploadLimits limits = {}) noexcept;
+                         UiRenderer& renderer, RemoteImageUploadLimits limits = {},
+                         ClockFunction clock = {}) noexcept;
     ~RemoteImagePresenter() noexcept;
 
     RemoteImagePresenter(const RemoteImagePresenter&) = delete;
@@ -33,8 +36,10 @@ public:
     bool Pump() noexcept;
 
 private:
-    Result<SharedPtr<detail::RemoteTexture>>
-    FindOrCreate(const image::RemoteImageHandle& source) noexcept;
+    friend class RemoteImageView;
+    double Now() const noexcept;
+    Result<SharedPtr<detail::RemoteTexture>> FindOrCreate(const image::RemoteImageHandle& source,
+                                                          StringView url) noexcept;
     bool Advance(detail::RemoteTexture& texture, uint32& uploadsLeft, uint64& bytesLeft) noexcept;
     void ResetViews(ErrorCode error) noexcept;
 
@@ -42,6 +47,7 @@ private:
     image::RemoteImageService& service_;
     UiRenderer& renderer_;
     RemoteImageUploadLimits limits_;
+    ClockFunction clock_;
     uint64 residentBytes_ = 0;
     Array<WeakPtr<detail::RemoteTexture>> textures_;
     Array<WeakPtr<detail::RemoteTexture>> pending_;

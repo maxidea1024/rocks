@@ -126,19 +126,15 @@ bool GalleryWindow::PumpRemoteImages() noexcept {
     }
     const bool pending = context_.remoteImages->Pump();
     if (widgets_.remoteImage && widgets_.remoteImageStatus) {
-        const auto state = widgets_.remoteImage->State();
-        const auto error = widgets_.remoteImage->Error();
-        if (state != remoteState_ || error != remoteError_) {
-            StringView caption;
-            if (state == image::RemoteImageState::Loading) {
-                caption = "Loading...";
-            } else if (state == image::RemoteImageState::Failed) {
-                caption = ErrorCodeName(error);
-            }
-            if (context_.text.SetText(*widgets_.remoteImageStatus, caption, NormalFont)) {
-                remoteState_ = state;
-                remoteError_ = error;
-            }
+        StringView caption;
+        if (widgets_.remoteImage->ShouldShowLoadingIndicator()) {
+            caption = "Loading...";
+        } else if (widgets_.remoteImage->State() == image::RemoteImageState::Failed) {
+            caption = ErrorCodeName(widgets_.remoteImage->Error());
+        }
+        if (caption != remoteCaption_ &&
+            context_.text.SetText(*widgets_.remoteImageStatus, caption, NormalFont)) {
+            remoteCaption_ = caption;
         }
     }
     return pending;

@@ -23,6 +23,8 @@ public:
     Result<void> SetPlaceholderBrushes(const Brush& loading, const Brush& failure) noexcept;
     image::RemoteImageState State() const noexcept;
     ErrorCode Error() const noexcept;
+    // 표시 중인 이미지 없이 150ms 이상 기다렸을 때 호스트의 로딩 안내를 표시한다.
+    bool ShouldShowLoadingIndicator() const noexcept;
 
     AccessibleRole GetAccessibleRole() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -31,12 +33,17 @@ public:
 
 private:
     friend class RemoteImagePresenter;
-    void SetState(image::RemoteImageState state, ErrorCode error = ErrorCode::None) noexcept;
+    void SetPresentation(image::RemoteImageState state,
+                         const SharedPtr<detail::RemoteTexture>& request,
+                         const SharedPtr<detail::RemoteTexture>& displayed,
+                         ErrorCode error = ErrorCode::None) noexcept;
 
     Vec2 size_{64, 64};
     Brush loading_;
     Brush failure_;
-    SharedPtr<detail::RemoteTexture> texture_;
+    SharedPtr<detail::RemoteTexture> request_;
+    SharedPtr<detail::RemoteTexture> displayed_;
+    double loadingStart_ = 0;
     image::RemoteImageState state_ = image::RemoteImageState::Empty;
     ErrorCode error_ = ErrorCode::None;
 };

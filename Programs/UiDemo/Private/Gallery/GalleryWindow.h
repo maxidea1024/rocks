@@ -112,8 +112,7 @@ private:
     BindingManager bindings_;
     SharedPtr<CommandList> commands_;
     WidgetsPage widgets_{};
-    image::RemoteImageState remoteState_ = image::RemoteImageState::Empty;
-    ErrorCode remoteError_ = ErrorCode::None;
+    StringView remoteCaption_;
     LayoutPage layout_{};
     BehaviorPage behavior_{};
     EffectsPage effects_{};

@@ -4,6 +4,7 @@
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
+#include <UiCore/ManualClock.h>
 #include <UiRemoteImage/RemoteImagePresenter.h>
 
 namespace rocks::test {
@@ -247,17 +248,336 @@ int UploadBudget(RemoteImageService& service, NullUiRenderer& renderer, Allocato
     return 0;
 }
 
+// Null 렌더러의 실제 리소스 테이블을 쓰고 초기 GPU 전송 완료 시점만 시험이 정한다.
+class UploadProbeRenderer final : public UiRenderer {
+public:
+    explicit UploadProbeRenderer(Allocator& allocator) noexcept
+        : UiRenderer(allocator), renderer(allocator) {
+    }
+
+    NullUiRenderer renderer;
+    bool hold = false;
+    bool lost = false;
+    uint32 uploads = 0;
+
+    Result<UiTextureId> CreateTexture(const UiTextureDesc& desc,
+                                      Span<const uint8> data) noexcept override {
+        auto result = renderer.CreateTexture(desc, data);
+        if (result) {
+            ++uploads;
+        }
+        return result;
+    }
+    void ReleaseTexture(UiTextureId id) noexcept override {
+        renderer.ReleaseTexture(id);
+    }
+    Result<UiTextureDesc> DescribeTexture(UiTextureId id) const noexcept override {
+        return renderer.DescribeTexture(id);
+    }
+    Result<bool> IsInitialUploadComplete(UiTextureId id) const noexcept override {
+        return hold ? Result<bool>::Success(false) : renderer.IsInitialUploadComplete(id);
+    }
+    bool IsDeviceLost() const noexcept override {
+        return lost;
+    }
+    Result<UiWindowSurfaceId>
+    CreateWindowSurface(const UiWindowSurfaceDesc& desc) noexcept override {
+        return renderer.CreateWindowSurface(desc);
+    }
+    Result<void> ResizeWindowSurface(UiWindowSurfaceId id, uint32 w, uint32 h) noexcept override {
+        return renderer.ResizeWindowSurface(id, w, h);
+    }
+    Result<void> DestroyWindowSurface(UiWindowSurfaceId id) noexcept override {
+        return renderer.DestroyWindowSurface(id);
+    }
+    Result<void> UpdateTexture(UiTextureId id, Span<const uint8> pixels) noexcept override {
+        return renderer.UpdateTexture(id, pixels);
+    }
+    Result<void> ResizeRenderTarget(UiTextureId id, uint32 w, uint32 h) noexcept override {
+        return renderer.ResizeRenderTarget(id, w, h);
+    }
+    Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override {
+        return renderer.DrawWindows(buffer);
+    }
+    Result<uint64> RequestCapture(UiTextureId id) noexcept override {
+        return renderer.RequestCapture(id);
+    }
+    Result<void> WaitCapture(uint64 id) noexcept override {
+        return renderer.WaitCapture(id);
+    }
+    Result<void> TakeCapture(uint64 id, Array<uint8>& rgba) noexcept override {
+        return renderer.TakeCapture(id, rgba);
+    }
+    Result<void> Flush() noexcept override {
+        return renderer.Flush();
+    }
+};
+
+template <typename Condition>
+bool PumpUntil(RemoteImagePresenter& presenter, Condition done) noexcept {
+    constexpr uint64 timeoutNs = 10'000'000'000ull;
+    const uint64 start = platform::MonotonicNanoseconds();
+    while (!done()) {
+        (void)presenter.Pump();
+        if (platform::MonotonicNanoseconds() - start >= timeoutNs) {
+            return false;
+        }
+        platform::SleepFor(1);
+    }
+    return true;
+}
+
+bool PaintsResource(const RemoteImageView& view, PaintList& list, UiTextureId id) noexcept {
+    return PaintOne(view, list) && list.Boxes()[0].resource == id;
+}
+
+int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView scenario,
+                const char* const* urls) noexcept {
+    UploadProbeRenderer renderer(allocator);
+    const bool budget = scenario == "ui-reload-budget";
+    const bool shared = scenario == "ui-reload-shared-budget";
+    RemoteImageUploadLimits limits;
+    if (budget || shared) {
+        limits.maxResidentBytes = 4;
+    }
+    ManualClock clock(10.0);
+    RemoteImagePresenter presenter(allocator, service, renderer, limits, clock.Function());
+    PaintList list(allocator);
+    auto made = MakeView(allocator);
+    auto peer = MakeView(allocator);
+    if (!made || !peer || !presenter.SetUrl(made.Value(), urls[0])) {
+        return 50;
+    }
+    auto& view = *made.Value();
+    if (shared && !presenter.SetUrl(peer.Value(), urls[0])) {
+        return 51;
+    }
+    if (!WaitForView(presenter, view)) {
+        return 52;
+    }
+    const auto previous = DrawnTexture(view, list);
+    if (previous.IsNull() || view.ShouldShowLoadingIndicator()) {
+        return 53;
+    }
+
+    if (scenario == "ui-reload-interrupt") {
+        // no-store A의 두 번째 전송을 GPU에서 잡는다. B로 바꾸는 즉시 이전 A를 내려야 한다.
+        renderer.hold = true;
+        if (!presenter.SetUrl(made.Value(), urls[0]) || !PaintsResource(view, list, previous) ||
+            !PumpUntil(presenter, [&]() noexcept { return renderer.uploads >= 2; }) ||
+            !PaintsResource(view, list, previous) || !presenter.SetUrl(made.Value(), urls[1]) ||
+            !ShowsPlaceholder(view, list, LoadingColor) || renderer.DescribeTexture(previous) ||
+            !PumpUntil(presenter, [&]() noexcept { return renderer.uploads >= 3; })) {
+            return 54;
+        }
+        // B도 아직 표시되기 전이다. A로 돌아와도 과거 A나 늦은 B를 다시 붙이지 않는다.
+        if (!presenter.SetUrl(made.Value(), urls[0]) ||
+            !ShowsPlaceholder(view, list, LoadingColor) ||
+            !PumpUntil(presenter, [&]() noexcept { return renderer.uploads >= 4; }) ||
+            !PaintsResource(view, list, {}) || !presenter.SetUrl(made.Value(), {})) {
+            return 68;
+        }
+        renderer.hold = false;
+        (void)presenter.Pump();
+        if (view.State() != RemoteImageState::Empty || !PaintsResource(view, list, {}) ||
+            renderer.renderer.LiveTextures() != 0 || !presenter.SetUrl(made.Value(), urls[1]) ||
+            !WaitForView(presenter, view) || DrawnTexture(view, list).IsNull()) {
+            return 69;
+        }
+        // 같은 URL도 다른 presenter에 유지용 GPU 자원을 넘기지 않는다.
+        RemoteImagePresenter other(allocator, service, renderer);
+        if (!other.SetUrl(made.Value(), urls[1]) || !ShowsPlaceholder(view, list, LoadingColor) ||
+            !WaitForView(other, view) || DrawnTexture(view, list).IsNull() ||
+            !other.SetUrl(made.Value(), {}) || view.State() != RemoteImageState::Empty ||
+            !PaintsResource(view, list, {}) || renderer.renderer.LiveTextures() != 0) {
+            return 55;
+        }
+        return 0;
+    }
+
+    if (scenario == "ui-reload-disk") {
+        // GPU에 A가 표시된 채 CPU 인덱스의 단 하나의 자리를 B로 교체한다.
+        auto second = service.Request(urls[1]);
+        if (!second ||
+            !PumpUntil(
+                presenter,
+                [&]() noexcept { return second.Value().State() != RemoteImageState::Loading; }) ||
+            second.Value().State() != RemoteImageState::Ready) {
+            return 56;
+        }
+    }
+
+    renderer.hold = true;
+    if (!presenter.SetUrl(made.Value(), urls[0]) || view.State() != RemoteImageState::Loading ||
+        !PaintsResource(view, list, previous) || view.ShouldShowLoadingIndicator()) {
+        return 57;
+    }
+    clock.Advance(1.0);
+    bool continuous = true;
+    const auto inspect = [&]() noexcept {
+        if (view.State() == RemoteImageState::Loading) {
+            if (budget && renderer.uploads == 2) {
+                // 단 한 장의 예산은 새 upload가 실제로 시작한 뒤에만 이전 텍스처를 비울 수 있다.
+                continuous &= PaintsResource(view, list, {}) && !renderer.DescribeTexture(previous);
+            } else {
+                continuous &=
+                    PaintsResource(view, list, previous) && !view.ShouldShowLoadingIndicator();
+            }
+        }
+        return !continuous || renderer.uploads == 2 || view.State() != RemoteImageState::Loading;
+    };
+    if (!PumpUntil(presenter, inspect) || !continuous) {
+        return 58;
+    }
+    if (shared || scenario == "ui-reload-failure") {
+        const ErrorCode expected = shared ? ErrorCode::CapacityExceeded : ErrorCode::NotFound;
+        if (view.State() != RemoteImageState::Failed || view.Error() != expected ||
+            !ShowsPlaceholder(view, list, FailureColor) || view.ShouldShowLoadingIndicator()) {
+            return 59;
+        }
+        return !shared || DrawnTexture(*peer.Value(), list) == previous ? 0 : 60;
+    }
+    if (scenario == "ui-reload-device-loss") {
+        renderer.lost = true;
+        (void)presenter.Pump();
+        return view.State() == RemoteImageState::Failed && !view.ShouldShowLoadingIndicator() &&
+                       ShowsPlaceholder(view, list, FailureColor) &&
+                       renderer.renderer.LiveTextures() == 0
+                   ? 0
+                   : 61;
+    }
+    if (view.State() != RemoteImageState::Loading ||
+        renderer.renderer.LiveTextures() != static_cast<usize>(budget ? 1 : 2)) {
+        return 62;
+    }
+    // 한 프레임을 더 잡아 둬도 화면에 그리는 리소스는 바뀌지 않는다.
+    if (scenario == "ui-reload-disk") {
+        // CPU에는 디스크에서 읽은 같은 결과가 있지만 GPU는 아직 준비되지 않았다.
+        for (usize repeat = 0; repeat < 16; ++repeat) {
+            if (!presenter.SetUrl(made.Value(), urls[0]) || !PaintsResource(view, list, previous) ||
+                view.ShouldShowLoadingIndicator() || renderer.uploads != 2) {
+                return 75;
+            }
+        }
+    }
+    (void)presenter.Pump();
+    (void)inspect();
+    renderer.hold = false;
+    (void)presenter.Pump();
+    const auto next = DrawnTexture(view, list);
+    const auto description = renderer.DescribeTexture(next);
+    const uint32 width = scenario == "ui-reload-changed" ? 256 : 1;
+    if (!continuous || next.IsNull() || next == previous || !description ||
+        description.Value().width != width || view.ShouldShowLoadingIndicator() ||
+        renderer.DescribeTexture(previous) || renderer.renderer.LiveTextures() != 1) {
+        return 63;
+    }
+    if (scenario == "ui-reload-disk") {
+        if (!presenter.SetUrl(made.Value(), {}) || !PaintsResource(view, list, {})) {
+            return 64;
+        }
+        auto second = service.Request(urls[1]);
+        if (!second ||
+            !PumpUntil(
+                presenter,
+                [&]() noexcept { return second.Value().State() != RemoteImageState::Loading; }) ||
+            second.Value().State() != RemoteImageState::Ready) {
+            return 65;
+        }
+        // 이번에는 유지할 GPU 이미지가 없다. 149ms 이내 디스크 적중을 모든 프레임에서 본다.
+        if (!presenter.SetUrl(made.Value(), urls[0]) || view.State() != RemoteImageState::Loading ||
+            !PaintsResource(view, list, {})) {
+            return 66;
+        }
+        clock.Advance(0.149);
+        if (!PumpUntil(presenter,
+                       [&]() noexcept {
+                           return view.ShouldShowLoadingIndicator() ||
+                                  view.State() != RemoteImageState::Loading;
+                       }) ||
+            view.ShouldShowLoadingIndicator() || DrawnTexture(view, list).IsNull()) {
+            return 67;
+        }
+    }
+    return 0;
+}
+
+int LoadingIndicator(RemoteImageService& service, NullUiRenderer& renderer, Allocator& allocator,
+                     const char* const* urls) noexcept {
+    ManualClock clock(10.0);
+    RemoteImagePresenter presenter(allocator, service, renderer, {}, clock.Function());
+    auto made = MakeView(allocator);
+    if (!made || !presenter.SetUrl(made.Value(), urls[0])) {
+        return 70;
+    }
+    auto& view = *made.Value();
+    if (view.ShouldShowLoadingIndicator()) {
+        return 71;
+    }
+
+    // 서버는 해제 요청까지 응답을 보류한다. 시계만 전진시켜 실제 대기 없이 경계를 검사한다.
+    clock.Advance(0.149);
+    (void)presenter.Pump();
+    if (view.ShouldShowLoadingIndicator()) {
+        return 72;
+    }
+    clock.Advance(0.002);
+    (void)presenter.Pump();
+    if (!view.ShouldShowLoadingIndicator()) {
+        return 72;
+    }
+    // 두 presenter의 시계 원점이 다르다. 같은 진행 중 요청에 새로 바인딩한 시점부터 다시 잰다.
+    ManualClock nextClock(1000.0);
+    RemoteImagePresenter other(allocator, service, renderer, {}, nextClock.Function());
+    if (!other.SetUrl(made.Value(), urls[0]) || view.ShouldShowLoadingIndicator()) {
+        return 76;
+    }
+    nextClock.Advance(0.149);
+    if (view.ShouldShowLoadingIndicator()) {
+        return 77;
+    }
+    nextClock.Advance(0.002);
+    if (!view.ShouldShowLoadingIndicator()) {
+        return 78;
+    }
+    auto release = service.Request(urls[2]);
+    if (!release || !WaitForView(other, view) || view.State() != RemoteImageState::Ready ||
+        view.ShouldShowLoadingIndicator()) {
+        return 73;
+    }
+    // 이미 표시 가능한 캐시는 SetUrl 직후부터 안내가 없어야 한다.
+    return other.SetUrl(made.Value(), urls[0]) && view.State() == RemoteImageState::Ready &&
+                   !view.ShouldShowLoadingIndicator()
+               ? 0
+               : 74;
+}
+
 int PresenterProbe(int argc, const char* const* argv) noexcept {
-    if (argc != 7) {
+    if (argc != 7 && argc != 8) {
         return 2;
     }
     SystemAllocator allocator;
     RemoteImageService service(allocator);
     NullUiRenderer renderer(allocator);
-    if (!service.Initialize()) {
+    const StringView scenario(argv[3]);
+    image::RemoteImageOptions options;
+    if (argc == 8) {
+        options.cacheDirectory = argv[7];
+    }
+    if (scenario == "ui-reload-disk") {
+        options.maxEntries = 1;
+        options.maxTransfers = 1;
+        options.decodeWorkers = 1;
+    }
+    if (!service.Initialize(options)) {
         return 3;
     }
-    const StringView scenario(argv[3]);
+    if (scenario == "ui-reload-slow") {
+        return LoadingIndicator(service, renderer, allocator, argv + 4);
+    }
+    if (scenario.StartsWith("ui-reload-")) {
+        return ReloadProbe(service, allocator, scenario, argv + 4);
+    }
     if (scenario == "ui-share") {
         return SharedTexture(service, renderer, allocator, argv[4]);
     }

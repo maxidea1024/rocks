@@ -38,7 +38,10 @@ internal static partial class RemoteImageTests
 
         foreach (string scenario in new[] { "shared-cache", "no-store", "out-of-order", "http-error", "corrupt",
                                             "shutdown", "bounded-entries", "encoded-limit", "pixel-limit",
-                                            "ui-share", "ui-replace", "ui-failure", "ui-upload-budget", "decode-budget" })
+                                            "ui-share", "ui-replace", "ui-failure", "ui-upload-budget", "decode-budget",
+                                            "ui-reload-disk", "ui-reload-304", "ui-reload-changed", "ui-reload-failure",
+                                            "ui-reload-budget", "ui-reload-shared-budget", "ui-reload-device-loss",
+                                            "ui-reload-interrupt", "ui-reload-slow" })
         {
             suite.Add("Native.RemoteImage." + scenario, () => RunAsync(scenario, options, environment, executable));
         }
@@ -55,12 +58,19 @@ internal static partial class RemoteImageTests
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         string origin = $"http://127.0.0.1:{port}";
         var server = new ImageServer(scenario);
+        using TemporaryDirectory? cache = scenario is "ui-reload-disk" or "ui-reload-304" or "ui-reload-changed" or "ui-reload-failure"
+            ? new() : null;
         Task serving = server.ServeAsync(listener, stop.Token);
         try
         {
             string probe = scenario.StartsWith("ui-", StringComparison.Ordinal) ? "ui-remote-image" : "remote-image";
+            string[] arguments = ["--process-probe", probe, scenario, origin + "/first", origin + "/second", origin + "/release"];
+            if (cache is not null)
+            {
+                arguments = [.. arguments, cache.Root];
+            }
             var child = await ProcessRunner.RunAsync(new(executable,
-                ["--process-probe", probe, scenario, origin + "/first", origin + "/second", origin + "/release"],
+                arguments,
                 options.Root, environment, Timeout: TimeSpan.FromSeconds(30)), stop.Token);
             Verify.Equal(0, child.ExitCode, $"remote image {scenario}: {child.StdOut} {child.StdErr}");
         }
@@ -70,10 +80,17 @@ internal static partial class RemoteImageTests
             await serving;
         }
 
-        int first = scenario is "http-error" or "corrupt" or "no-store" or "bounded-entries" or "decode-budget" ? 2 : 1;
+        int first = scenario switch
+        {
+            "ui-reload-interrupt" => 3,
+            "http-error" or "corrupt" or "no-store" or "bounded-entries" or "decode-budget"
+                or "ui-reload-304" or "ui-reload-changed" or "ui-reload-failure" or "ui-reload-budget"
+                or "ui-reload-shared-budget" or "ui-reload-device-loss" => 2,
+            _ => 1
+        };
         int second = scenario is "out-of-order" or "shutdown" or "bounded-entries" or "ui-replace" or "ui-failure"
-            or "ui-upload-budget" or "decode-budget" ? 1 : 0;
-        int release = scenario is "out-of-order" or "ui-replace" ? 1 : 0;
+            or "ui-upload-budget" or "decode-budget" or "ui-reload-disk" or "ui-reload-interrupt" ? 1 : 0;
+        int release = scenario is "out-of-order" or "ui-replace" or "ui-reload-slow" ? 1 : 0;
         Verify.Equal(first, server.Count("/first"), "HTTP requests for first image");
         Verify.Equal(second, server.Count("/second"), "HTTP requests for second image");
         Verify.Equal(release, server.Count("/release"), "HTTP requests releasing delayed image");
@@ -98,7 +115,7 @@ internal static partial class RemoteImageTests
             if (path == "/first")
             {
                 firstArrived.TrySetResult();
-                if (scenario is "out-of-order" or "shutdown" or "ui-replace")
+                if (scenario is "out-of-order" or "shutdown" or "ui-replace" or "ui-reload-slow")
                 {
                     await releaseFirst.Task.WaitAsync(stop);
                 }
@@ -112,13 +129,31 @@ internal static partial class RemoteImageTests
                 releaseFirst.TrySetResult();
             }
 
+            if (scenario is "ui-reload-304" or "ui-reload-changed" or "ui-reload-failure")
+            {
+                const string tag = "\"original\"";
+                if (ordinal == 1)
+                {
+                    return new("200 OK", "image/png", RgbaPng, $"ETag: {tag}\r\nCache-Control: no-cache\r\n");
+                }
+                Verify.Equal(tag, requestHeaders.GetValueOrDefault("If-None-Match"), "reload must revalidate");
+                return scenario switch
+                {
+                    "ui-reload-304" => new("304 Not Modified", "image/png", [], $"ETag: {tag}\r\n" + Fresh),
+                    "ui-reload-failure" => new("404 Not Found", "image/png", [], "Cache-Control: no-store\r\n"),
+                    _ => new("200 OK", "image/png", TransparentPng, Fresh)
+                };
+            }
             return path == DiskPath ? DiskReply(scenario, ordinal, requestHeaders, cacheDirectory!) : ReplyFor(path, ordinal);
         }
 
         private LoopbackReply ReplyFor(string path, int ordinal)
         {
             var (status, type, body) = Response(path, ordinal);
-            string cache = scenario == "no-store" ? "no-store, max-age=300" : "public, max-age=300";
+            bool noStore = scenario is "no-store" or "ui-reload-budget" or "ui-reload-shared-budget" or "ui-reload-device-loss" ||
+                (scenario == "ui-reload-interrupt" && path == "/first");
+            string cache = noStore
+                ? "no-store, max-age=300" : "public, max-age=300";
             return new(status, type, body, $"Cache-Control: {cache}\r\n");
         }
 

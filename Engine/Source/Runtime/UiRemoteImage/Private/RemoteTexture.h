@@ -1,15 +1,16 @@
 #pragma once
 
+#include <Core/Text/String.h>
 #include <UiRemoteImage/RemoteImagePresenter.h>
 
 namespace rocks::ui::detail {
 
 // 같은 결과를 보고 있는 뷰만 이 객체를 소유한다. presenter는 약한 참조를 유지한다.
 struct RemoteTexture {
-    RemoteTexture(Allocator& allocator, UiRenderer& owner, uint64& residentBytes,
-                  const image::RemoteImageHandle& handle) noexcept
-        : renderer(owner), resident(residentBytes), identity(handle.Identity()), source(handle),
-          views(allocator) {
+    RemoteTexture(Allocator& allocator, RemoteImagePresenter& owner, UiRenderer& renderer,
+                  uint64& residentBytes, const image::RemoteImageHandle& handle) noexcept
+        : presenter(owner), renderer(renderer), resident(residentBytes), url(allocator),
+          identity(handle.Identity()), source(handle), views(allocator) {
     }
 
     ~RemoteTexture() noexcept {
@@ -24,8 +25,10 @@ struct RemoteTexture {
         }
     }
 
+    RemoteImagePresenter& presenter;
     UiRenderer& renderer;
     uint64& resident;
+    String url;
     uint64 pixelBytes = 0;
     image::RemoteImageIdentity identity;
     image::RemoteImageHandle source;
