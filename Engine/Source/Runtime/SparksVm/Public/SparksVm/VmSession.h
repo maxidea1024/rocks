@@ -42,6 +42,44 @@ struct VmSessionBudgets {
 // instance 쓰기 bit 단어 하나의 bit 수다(SparksReload K5 — slot별 "spawn 뒤 쓰기 있음").
 inline constexpr usize VmWrittenWordBits = 64;
 
+// 한 클래스의 초기값 캡처다(ScriptRuntime SR-D10·9절 — CaptureInitialValues). 저장소 배치는 그
+// 클래스 instance와 같다(기반 사슬 전체, 기반 구역 먼저). Buf는 참조를 쥐므로 만든 session의
+// ReleaseInitialValues로 놓는다(session보다 먼저). 복사하지 않는다.
+struct VmInitialValues {
+    explicit VmInitialValues(Allocator& allocator) noexcept
+        : scalars(allocator), refs(allocator), buffers(allocator) {
+    }
+
+    VmInitialValues(const VmInitialValues&) = delete;
+    VmInitialValues& operator=(const VmInitialValues&) = delete;
+
+    const VmLinkedModule* module = nullptr; // 캡처한 클래스(비었으면 null)
+    uint32 classIndex = NoBytecodeIndex;
+    Array<uint64> scalars;
+    Array<uint64> refs;
+    Array<VmBuffer*> buffers;
+};
+
+// 초기값 캡처 결과다.
+enum class VmCaptureOutcome : uint8 {
+    Captured, // 엔진 없이 결정적으로 캡처했다
+    NeedsInit // `$init`이 host를 부르거나 fault·비결정이다 — 생성 뒤 RunInit으로 돌린다
+};
+
+// 클래스 필드 하나의 instance 저장소 위치다(FieldLocation).
+struct VmFieldLocation {
+    uint8 bank = 0;  // Scalar·Ref·Buf
+    uint8 slots = 0; // slot 수
+    uint32 at = 0;   // 그 bank 저장소 안 위치(기반 구역 포함)
+};
+
+// 붙은 instance의 저장소다(InstanceStorage — host의 객체 밖 필드 load·store).
+struct VmInstanceStorage {
+    Span<uint64> scalars;
+    Span<uint64> refs;
+    Span<VmBuffer*> buffers;
+};
+
 // reload의 정지 실행 처리다(Docs/Design/SparksReload.ko.md K6 — SL 12.4절 `ReloadExecutions`).
 enum class VmReloadExecutions : uint8 {
     Keep,  // 정지 실행은 이전 revision 코드로 끝까지 간다
@@ -132,6 +170,45 @@ public:
     // 있거나 handle이 살아 있지 않으면 InvalidArgument, 할당 실패는 OutOfMemory.
     Result<uint32> CreateInstance(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
                                   VmCallResult& init) noexcept;
+
+    // ---- host 연동(ScriptRuntime 9절 — EI2d1) ----
+    // classIndex 클래스의 초기값을 엔진 객체 없이(this = 0) 캡처한다: 기반 먼저 각 `$init`을 캡처
+    // 저장소에서 돌린다(사슬 클래스의 필드 명령은 그 저장소를 쓴다). 캡처 중 host 호출(host 필드·
+    // 문맥·native·리터럴·발행)은 막힌다. fault·막힌 호출·두 번 캡처한 값의 차이(비결정)는
+    // NeedsInit(out은 비운다)이다. 실패: 닫혔거나 실행 중이거나 모듈이 session에 없거나 클래스
+    // 번호가 범위 밖이면 InvalidArgument, 할당 실패는 OutOfMemory(out은 비운다). out의 이전 값은
+    // 놓는다.
+    //
+    // 사용 예:
+    //   VmInitialValues initial(allocator);
+    //   auto captured = session.CaptureInitialValues(linked, classIndex, initial);
+    //   ...
+    //   session.ReleaseInitialValues(initial);
+    Result<VmCaptureOutcome> CaptureInitialValues(const VmLinkedModule& module, uint32 classIndex,
+                                                  VmInitialValues& out) noexcept;
+
+    // values의 Buf를 놓고 비운다(이 session이 만든 캡처 — 실패하지 않는다).
+    void ReleaseInitialValues(VmInitialValues& values) noexcept;
+
+    // handle에 classIndex 클래스 instance를 `$init` 없이 붙인다. initial이 있으면 그 값으로 채우고
+    // (Buf는 참조를 더해 공유 — VM 값은 COW), null이면 0·null이다. 쓰기 bit·Changed는 없다. 실패:
+    // CreateInstance와 같고, initial이 그 클래스의 캡처가 아니면 InvalidArgument다.
+    Result<uint32> AttachInstance(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
+                                  const VmInitialValues* initial) noexcept;
+
+    // instance 클래스 사슬의 `$init`을 기반 먼저 돌린다(CreateInstance(init)의 초기화와 같다 — 쓰기
+    // bit·Changed·OnFieldWritten 없음, 명령 수 합산). fault여도 instance는 남는다(결과로 알린다).
+    // 실패: 닫혔거나 실행 중이거나 붙지 않은 instance면 InvalidArgument, 할당 실패는 OutOfMemory.
+    Result<VmCallResult> RunInit(uint32 instance) noexcept;
+
+    // classIndex 클래스의 CLAS 필드 field(classFields 절대 번호 — 그 클래스 범위 안)의 instance
+    // 저장소 위치다(기반 구역 포함). 범위 밖·모르는 클래스면 거짓이다.
+    bool FieldLocation(const VmLinkedModule& module, uint32 classIndex, uint32 field,
+                       VmFieldLocation& out) const noexcept;
+
+    // 붙은 instance의 저장소다(없으면 빈 span). host의 쓰기는 쓰기 bit·Changed를 내지 않고, Buf를
+    // 바꾸면 Execution().Retain·Release로 참조를 맞춘다. 다음 instance 생성·Detach까지 유효하다.
+    VmInstanceStorage InstanceStorage(uint32 instance) noexcept;
 
     // instance의 kind hook을 기반 사슬 순(기반 먼저)으로 부른다. scalars·refs는 this 뒤 인자(Tick의
     // dt 등)다. 첫 fault에서 멈추고 그 결과, 아니면 마지막 결과(hook이 없으면 Returned·0 steps)다.
@@ -827,10 +904,18 @@ private:
     // 리뷰 1). 따라간 모듈이 MaxReachModules를 넘으면 닿는다고 본다.
     static constexpr uint32 MaxReachModules = 256;
     bool ExecutionReaches(const Suspended& execution, const VmLinkedModule* link) const noexcept;
-    // reload 기본값 계산 중인 클래스 저장소다(SparksReload 5절 — 그 동안만 module이 있다).
+    // 엔진 객체 없이 `$init`을 돌리는 임시 저장소다(그 동안만 module이 있다). SingleClass는 reload
+    // 기본값 계산(SparksReload 5절 — 그 클래스 구역, 위치는 필드 offset 그대로), Chain은 초기값
+    // 캡처(ScriptRuntime 9절 — 기반 사슬 전체, 위치는 RegionStart + offset)다.
+    enum class StagingMode : uint8 {
+        SingleClass,
+        Chain
+    };
+
     struct Staging {
         const VmLinkedModule* module = nullptr;
         uint32 classIndex = NoBytecodeIndex;
+        StagingMode mode = StagingMode::SingleClass;
         uint64* scalars = nullptr;
         uint64* refs = nullptr;
         VmBuffer** buffers = nullptr;
@@ -838,10 +923,24 @@ private:
     };
 
     Staging staging_;
-    // (module, classIndex)의 필드 명령이 기본값 계산 저장소를 쓰는지다(host 생존 검사 없음).
-    bool IsStaging(const VmLinkedModule& module, uint32 classIndex) const noexcept {
-        return staging_.module == &module && staging_.classIndex == classIndex;
-    }
+    // (module, classIndex)의 필드 명령이 임시 저장소를 쓰는지다(host 생존 검사 없음). Chain이면
+    // 임시 저장소 클래스의 기반 사슬에 있는 클래스도 쓴다.
+    bool IsStaging(const VmLinkedModule& module, uint32 classIndex) const noexcept;
+    // 초기값 캡처 중인지다(host 호출·캡처 불가 언어 함수가 막힌다 — ScriptRuntime 9절).
+    bool capturing_ = false;
+
+    // module·classIndex 클래스 사슬(파생 → 기반)을 모은다(Chain과 같다 — instance 없이).
+    uint32 ChainOf(const VmLinkedModule& module, uint32 classIndex,
+                   const VmLinkedModule* (&modules)[MaxBaseDepth],
+                   uint32 (&classes)[MaxBaseDepth]) const noexcept;
+    // handle에 0·null 저장소의 instance를 만든다(CreateInstance·AttachInstance의 공통 — 검사 포함).
+    Result<uint32> NewInstance(uint64 handle, const VmLinkedModule& module,
+                               uint32 classIndex) noexcept;
+    // instance 사슬의 `$init`을 기반 먼저 돌린다(첫 fault에서 멈춘다 — 결과는 init).
+    Result<void> RunInitializers(uint32 instance, VmCallResult& init) noexcept;
+    // 캡처 한 번이다: 참이면 values에 캡처했고, 거짓이면 fault·막힌 호출(NeedsInit)이다.
+    Result<bool> CaptureOnce(const VmLinkedModule& module, uint32 classIndex,
+                             VmInitialValues& values) noexcept;
 
     // 필드 쓰기(SETF)가 instance 저장소 at부터 slots를 썼다: 쓰기 bit를 표시한다(`$init` 밖 —
     // SparksReload K5).
