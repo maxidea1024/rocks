@@ -59,7 +59,8 @@ public:
     // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
     GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                   const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
-                  SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config) noexcept;
+                  SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config,
+                  RemoteImagePresenter* remoteImages = nullptr) noexcept;
 
     // 문자열 표를 읽고 탭을 만든다. 문자열 파일이 없으면 NotFound다.
     Result<SharedPtr<DockManager>> Create() noexcept;
@@ -75,6 +76,7 @@ public:
     const GalleryGrid* Widgets() const noexcept;
     // Widgets 탭 견본 전체다(에디터 기본 부품 self-test — 31.8절).
     const WidgetsPage& WidgetsSamples() const noexcept;
+    bool PumpRemoteImages() noexcept;
     // 견본 Outliner 본체다(26.14절 — self-test 접근자).
     OutlinerView* Outliner() const noexcept;
     // 견본 Content Browser 본체다(26.14절 — self-test 접근자).
@@ -110,6 +112,8 @@ private:
     BindingManager bindings_;
     SharedPtr<CommandList> commands_;
     WidgetsPage widgets_{};
+    image::RemoteImageState remoteState_ = image::RemoteImageState::Empty;
+    ErrorCode remoteError_ = ErrorCode::None;
     LayoutPage layout_{};
     BehaviorPage behavior_{};
     EffectsPage effects_{};

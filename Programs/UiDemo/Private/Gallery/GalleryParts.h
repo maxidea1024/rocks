@@ -14,6 +14,7 @@
 namespace rocks::ui {
 
 class ColorThemeStore;
+class RemoteImagePresenter;
 class VectorImageAtlas;
 
 } // namespace rocks::ui
@@ -32,6 +33,7 @@ struct GalleryContext {
     const VectorImageAtlas* icons = nullptr;
     // 색 테마 저장소다(선택기 테마 막대 — 없으면 막대 없음). 갤러리보다 오래 산다.
     ColorThemeStore* colorThemes = nullptr;
+    RemoteImagePresenter* remoteImages = nullptr;
 };
 
 // UE 갤러리 이름표 색(AppStyle "Colors.White50" — 흰색 50%)이다.

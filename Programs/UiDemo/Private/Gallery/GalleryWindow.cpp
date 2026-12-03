@@ -15,6 +15,7 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiRemoteImage/RemoteImagePresenter.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 
 namespace rocks::ui::gallery {
@@ -39,10 +40,11 @@ Result<SharedPtr<DockManager>> Fail(StringView step, const Result<T>& failed) no
 
 GalleryWindow::GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                              const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
-                             SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config) noexcept
+                             SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config,
+                             RemoteImagePresenter* remoteImages) noexcept
     : allocator_(allocator), strings_(allocator),
-      context_{allocator, text, strings_, textures, icons, colorThemes}, definitions_(allocator),
-      bindings_(allocator), logBuffer_(Move(logBuffer)), config_(config) {
+      context_{allocator, text, strings_, textures, icons, colorThemes, remoteImages},
+      definitions_(allocator), bindings_(allocator), logBuffer_(Move(logBuffer)), config_(config) {
 }
 
 Result<SharedPtr<MenuBar>>
@@ -116,6 +118,30 @@ const SharedPtr<CommandList>& GalleryWindow::Commands() const noexcept {
 
 const GalleryGrid* GalleryWindow::Widgets() const noexcept {
     return widgets_.grid.Get();
+}
+
+bool GalleryWindow::PumpRemoteImages() noexcept {
+    if (!context_.remoteImages) {
+        return false;
+    }
+    const bool pending = context_.remoteImages->Pump();
+    if (widgets_.remoteImage && widgets_.remoteImageStatus) {
+        const auto state = widgets_.remoteImage->State();
+        const auto error = widgets_.remoteImage->Error();
+        if (state != remoteState_ || error != remoteError_) {
+            StringView caption;
+            if (state == image::RemoteImageState::Loading) {
+                caption = "Loading...";
+            } else if (state == image::RemoteImageState::Failed) {
+                caption = ErrorCodeName(error);
+            }
+            if (context_.text.SetText(*widgets_.remoteImageStatus, caption, NormalFont)) {
+                remoteState_ = state;
+                remoteError_ = error;
+            }
+        }
+    }
+    return pending;
 }
 
 const WidgetsPage& GalleryWindow::WidgetsSamples() const noexcept {

@@ -7,6 +7,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiRemoteImage/RemoteImageView.h>
 
 // 위젯 탭이다(UE SStarshipGallery::ConstructWidgetGallery, 716–1400행). UE 순서로
 // 버튼(Primary·기본· Simple), 체크 상자 세 상태, 그 밖의 기본 입력 위젯을 행마다 놓는다. 아직 UE
@@ -44,6 +45,8 @@ struct WidgetsPage {
     SharedPtr<ComboBox> combo;
     // 에디터 기본 부품 행이다(31.8절 — self-test 250–257).
     EditorBasicsSamples editorBasics;
+    SharedPtr<RemoteImageView> remoteImage;
+    SharedPtr<TextLabel> remoteImageStatus;
 };
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept;

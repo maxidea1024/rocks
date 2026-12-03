@@ -56,6 +56,7 @@ Result<void> NullUiRenderer::DestroyWindowSurface(UiWindowSurfaceId surface) noe
 Result<UiTextureId> NullUiRenderer::CreateTexture(const UiTextureDesc& desc,
                                                   Span<const uint8> pixels) noexcept {
     if (desc.width == 0 || desc.height == 0 || (!pixels.IsEmpty() && !PixelsMatch(desc, pixels)) ||
+        (desc.trackInitialUpload && desc.usage != UiTextureUsage::Static) ||
         (desc.usage == UiTextureUsage::RenderTarget &&
          (!pixels.IsEmpty() || desc.format != UiTextureFormat::Rgba8Srgb))) {
         return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
@@ -96,6 +97,16 @@ Result<void> NullUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
 
 void NullUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
     (void)textures_.TryRemove(texture);
+}
+
+Result<bool> NullUiRenderer::IsInitialUploadComplete(UiTextureId texture) const noexcept {
+    const auto* desc = textures_.Find(texture);
+    if (!desc) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    return desc->trackInitialUpload ? Result<bool>::Success(true)
+                                    : Result<bool>::Failure(ErrorCode::InvalidArgument);
 }
 
 Result<UiTextureDesc> NullUiRenderer::DescribeTexture(UiTextureId texture) const noexcept {

@@ -5,6 +5,14 @@ namespace rocks::ui {
 UiRenderer::UiRenderer(Allocator& allocator) noexcept : buffer_(allocator) {
 }
 
+bool UiRenderer::IsDeviceLost() const noexcept {
+    return false;
+}
+
+Result<bool> UiRenderer::IsInitialUploadComplete(UiTextureId) const noexcept {
+    return Result<bool>::Failure(ErrorCode::Unsupported);
+}
+
 Result<UiTextureId> UiRenderer::CreateRenderTarget(uint32 width, uint32 height,
                                                    UiTextureSampling sampling) noexcept {
     UiTextureDesc desc;

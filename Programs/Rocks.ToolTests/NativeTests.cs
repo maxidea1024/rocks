@@ -39,6 +39,7 @@ internal static class NativeTests
 
         HttpTransportTests.Register(suite, options, environment, executable);
         CachedHttpClientTests.Register(suite, options, environment, executable);
+        RemoteImageTests.Register(suite, options, environment, executable);
 
         Task<ProcessResult> Run(params string[] args) => ProcessRunner.RunAsync(new(executable, args, options.Root,
             environment, Timeout: TimeSpan.FromSeconds(20)));

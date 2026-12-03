@@ -22,10 +22,19 @@ struct UiSurfaceDestroyTask {
     UiWindowSurfaceId id{};
 };
 
+// 생성 작업이 결과를 쓴 후 handle을 Ready 또는 Failed로 게시한다. UI 쪽은
+// 같은 handle table의 보호된 상태 조회가 끝난 후에만 이 불변 결과를 읽는다.
+struct UiUploadFence {
+    graphics::Device* device = nullptr;
+    graphics::GpuFencePoint point{};
+    ErrorCode error = ErrorCode::None;
+};
+
 struct UiTextureCreateTask {
     render::RenderHandle handle{};
     graphics::TextureDesc desc{};
     render::RenderBlob pixels;
+    SharedPtr<UiUploadFence> upload;
 };
 
 struct UiCaptureTask {
@@ -90,7 +99,21 @@ void CreateTextureOnLane(render::RenderLaneContext& context, UiTextureCreateTask
     auto created = context.Device().CreateTexture(task.desc, task.pixels.View());
     render::RenderNotice notice;
     notice.handle = task.handle;
+    if (created && task.upload) {
+        auto submitted = context.Device().SubmitUploads();
+        if (submitted) {
+            task.upload->device = &context.Device();
+            task.upload->point = submitted.Value();
+        } else {
+            context.Device().Retire(created.Value());
+            created = Result<graphics::TextureHandle>::Failure(submitted.Error());
+        }
+    }
+
     if (!created) {
+        if (task.upload) {
+            task.upload->error = created.Error();
+        }
         (void)context.Handles().MarkFailed(task.handle, created.Error());
         notice.kind = render::RenderNoticeKind::ResourceFailed;
         notice.error = created.Error();
@@ -230,7 +253,8 @@ Result<void> LaneUiRenderer::DestroyWindowSurface(UiWindowSurfaceId surface) noe
 }
 
 Result<render::RenderHandle>
-LaneUiRenderer::CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels) noexcept {
+LaneUiRenderer::CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
+                                    SharedPtr<detail::UiUploadFence> upload) noexcept {
     auto reserved = lane_.ReserveHandle(render::RenderResourceKind::Texture);
     if (!reserved) {
         return reserved;
@@ -238,6 +262,7 @@ LaneUiRenderer::CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8>
 
     UiTextureCreateTask task;
     task.handle = reserved.Value();
+    task.upload = Move(upload);
     task.desc.width = desc.width;
     task.desc.height = desc.height;
     task.desc.format = ToPixelFormat(desc.format);
@@ -267,18 +292,28 @@ LaneUiRenderer::CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8>
 Result<UiTextureId> LaneUiRenderer::CreateTexture(const UiTextureDesc& desc,
                                                   Span<const uint8> pixels) noexcept {
     if (desc.width == 0 || desc.height == 0 ||
+        (desc.trackInitialUpload && desc.usage != UiTextureUsage::Static) ||
         (!pixels.IsEmpty() && pixels.Size() != PixelBytes(desc)) ||
         (desc.usage == UiTextureUsage::RenderTarget &&
          (!pixels.IsEmpty() || desc.format != UiTextureFormat::Rgba8Srgb))) {
         return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto handle = CreateDeviceTexture(desc, pixels);
+    SharedPtr<detail::UiUploadFence> upload;
+    if (desc.trackInitialUpload) {
+        auto made = SharedPtr<detail::UiUploadFence>::TryMake(allocator_);
+        if (!made) {
+            return Result<UiTextureId>::Failure(made.Error());
+        }
+        upload = Move(made.Value());
+    }
+
+    auto handle = CreateDeviceTexture(desc, pixels, upload);
     if (!handle) {
         return Result<UiTextureId>::Failure(handle.Error());
     }
 
-    auto added = textures_.TryAdd({handle.Value(), desc});
+    auto added = textures_.TryAdd({handle.Value(), desc, Move(upload)});
     if (!added) {
         (void)lane_.Retire(handle.Value());
     }
@@ -348,6 +383,41 @@ Result<UiTextureDesc> LaneUiRenderer::DescribeTexture(UiTextureId texture) const
     }
 
     return Result<UiTextureDesc>::Success(entry->desc);
+}
+
+bool LaneUiRenderer::IsDeviceLost() const noexcept {
+    return lane_.IsDeviceLost();
+}
+
+Result<bool> LaneUiRenderer::IsInitialUploadComplete(UiTextureId texture) const noexcept {
+    const auto* entry = textures_.Find(texture);
+    if (!entry) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+    if (!entry->initialUpload) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+    if (const auto failure = lane_.Failure(); failure != ErrorCode::None) {
+        return Result<bool>::Failure(failure);
+    }
+
+    auto state = lane_.Handles().State(entry->handle);
+    if (!state) {
+        return Result<bool>::Failure(state.Error());
+    }
+    switch (state.Value()) {
+    case render::RenderResourceState::Pending:
+        return Result<bool>::Success(false);
+    case render::RenderResourceState::Ready:
+        if (entry->initialUpload->device->IsLost()) {
+            return Result<bool>::Failure(ErrorCode::Destroyed);
+        }
+        return entry->initialUpload->device->IsFenceComplete(entry->initialUpload->point);
+    case render::RenderResourceState::Failed:
+        return Result<bool>::Failure(entry->initialUpload->error);
+    default:
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
 }
 
 render::RenderHandle LaneUiRenderer::HandleOf(UiTextureId texture) const noexcept {

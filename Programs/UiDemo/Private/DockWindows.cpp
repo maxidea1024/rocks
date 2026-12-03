@@ -38,6 +38,7 @@ constexpr LinearColor PreviewClear{0.025f, 0.03f, 0.04f, 1};
 constexpr uint8 PreviewAlpha = 170;
 // 기다릴 마감이 없을 때 쉬는 상한(ms)과 초 → ms 배율이다.
 constexpr uint32 MaxIdleWaitMilliseconds = 1000;
+constexpr uint32 BackgroundUpdateMilliseconds = 16;
 constexpr double MillisecondsPerSecond = 1000.0;
 
 } // namespace
@@ -843,6 +844,10 @@ void DockWindows::SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept {
     osFileDrag_ = Move(handler);
 }
 
+void DockWindows::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
+    backgroundUpdate_ = Move(update);
+}
+
 void DockWindows::SetWindowImages(Span<const platform::WindowIconImage> icons,
                                   Span<const platform::WindowIconImage> eyeDropperCursor) noexcept {
     windowIcons_ = icons;
@@ -897,6 +902,7 @@ Result<void> DockWindows::Run(UniquePtr<platform::Window> window,
     UiDrawBuffer frame(allocator_);
     Array<SlotHandle> closed(allocator_);
     while (!primary.window->IsCloseRequested()) {
+        const bool backgroundPending = backgroundUpdate_.IsBound() && backgroundUpdate_.Execute();
         bool painted = false;
         closed.Clear();
         // 이 스레드의 OS 메시지를 한 번에 처리해 창마다 나눈다(Docs/Design/UiToolkit 19.2절).
@@ -951,7 +957,10 @@ Result<void> DockWindows::Run(UniquePtr<platform::Window> window,
         if (!painted && !primary.window->IsCloseRequested()) {
             // 다음 타이머·툴팁 마감까지 기다린다(입력·깨움이 먼저 오면 바로 돈다). 다른 창 대기
             // 큐에 남은 이벤트가 있으면 바로 돌아온다.
-            platform::WaitForMessages(IdleWaitMilliseconds());
+            const uint32 wait = IdleWaitMilliseconds();
+            platform::WaitForMessages(backgroundPending && wait > BackgroundUpdateMilliseconds
+                                          ? BackgroundUpdateMilliseconds
+                                          : wait);
         }
     }
 

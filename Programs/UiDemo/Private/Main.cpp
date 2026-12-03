@@ -13,9 +13,11 @@
 #include "Gallery/ContentBrowser/BrowserView.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
+#include <UiRemoteImage/RemoteImagePresenter.h>
 #include "Gallery/OutputLog/LogBuffer.h"
 #include "LineSelfTest.h"
 #include "SurfaceSelfTest.h"
+#include "RemoteImageSelfTest.h"
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
@@ -85,9 +87,20 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool inlineLane = false;
     bool frameStats = false;
     StringView startTab;
+    StringView webImageTestUrl;
     for (StringView argument : context.Arguments()) {
         if (argument == "--surface-test") {
             surfaceTest = true;
+        }
+
+        constexpr StringView webImageTestArgument = "--web-image-test=";
+        if (argument.StartsWith(webImageTestArgument)) {
+            webImageTestUrl =
+                argument.SliceBytes(webImageTestArgument.ByteCount(),
+                                    argument.ByteCount() - webImageTestArgument.ByteCount());
+            if (webImageTestUrl.IsEmpty()) {
+                return 2;
+            }
         }
 
         if (argument == "--self-test") {
@@ -148,7 +161,7 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     };
 
-    if (!snapshot && !selfTest && !surfaceTest) {
+    if (!snapshot && !selfTest && !surfaceTest && webImageTestUrl.IsEmpty()) {
         (void)platform::EnableHighDpiAwareness();
     }
 
@@ -159,7 +172,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     auto created = graphics::CreateD3D11Device(
-        allocator, {.preferSoftware = snapshot || selfTest || surfaceTest});
+        allocator,
+        {.preferSoftware = snapshot || selfTest || surfaceTest || !webImageTestUrl.IsEmpty()});
     if (!created) {
         return 1;
     }
@@ -186,6 +200,9 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     };
     LaneUiRenderer renderer(allocator, lane, processor.Ui());
+    if (!webImageTestUrl.IsEmpty()) {
+        return VerifyRemoteImagePixels(allocator, renderer, webImageTestUrl);
+    }
     if (selfTest) {
         if (const int checked = RunGameHudSelfTest(allocator, renderer); checked != 0) {
             return checked;
@@ -255,8 +272,18 @@ int Run(launch::ApplicationContext& context) noexcept {
     DemoColorThemes colorThemes(allocator);
     colorThemes.Load();
     auto* config = context.Modules().Services().Find<config::ConfigContext>();
+    image::RemoteImageService remoteService(allocator);
+    image::RemoteImageOptions remoteOptions;
+    remoteOptions.cacheDirectory = "Saved/UiDemo/Cache/WebImages";
+    const auto remoteReady = remoteService.Initialize(remoteOptions);
+    RemoteImagePresenter remoteImages(allocator, remoteService, renderer);
+    if (!remoteReady) {
+        Log::Warning(LogUiDemo, "Web images are unavailable ({Error})",
+                     ErrorCodeName(remoteReady.Error()));
+    }
+
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
-                                   logBuffer.Value(), config);
+                                   logBuffer.Value(), config, &remoteImages);
     auto area = gallery.Create();
     if (!area) {
         return 6;
@@ -404,6 +431,8 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
+        windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda(
+            [&gallery]() noexcept { return gallery.PumpRemoteImages(); }));
         gallery.SetProjectSettingsOpen(
             Delegate<void()>::CreateLambda([&gallery, &windows]() noexcept {
                 if (windows.ActivateProjectSettings()) {

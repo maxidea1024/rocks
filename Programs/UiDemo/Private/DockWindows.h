@@ -39,6 +39,8 @@ public:
     // 창마다 단계별 프레임 시간을 로그로 남긴다(--frame-stats, Docs/Design/UiToolkit 19.5절). Run
     // 전에 부른다.
     void SetFrameStats(bool enabled) noexcept;
+    // 유휴 상태에서도 비동기 작업의 완료를 반영한다. 작업이 남으면 다음 프레임을 예약한다.
+    void SetBackgroundUpdate(Delegate<bool()>&& update) noexcept;
     void SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept;
     bool ActivateProjectSettings() noexcept;
     Result<void> OpenProjectSettings(const SharedPtr<DockManager>& area) noexcept;
@@ -113,6 +115,7 @@ private:
     VectorImageAtlas& icons_;
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
+    Delegate<bool()> backgroundUpdate_;
     OsFileDragHandler osFileDrag_;
     SlotArray<UniquePtr<Surface>> windows_;
     // --frame-stats이면 창마다·제출의 단계별 시간을 남긴다.

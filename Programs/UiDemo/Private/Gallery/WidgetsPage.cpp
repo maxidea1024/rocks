@@ -12,6 +12,7 @@
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/Image.h>
+#include <UiRemoteImage/RemoteImagePresenter.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Controls/InputKeySelector.h>
 #include <UiFramework/Controls/ProgressBar.h>
@@ -702,6 +703,42 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     }
 
     // 에디터 기본 부품(31.8절)이다.
+    SharedPtr<RemoteImageView> remoteImage;
+    SharedPtr<TextLabel> remoteImageStatus;
+    if (context.remoteImages && status.Ok()) {
+        auto view = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
+        auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
+        auto load = MakeTextButton(context, "Load", DefaultButtonStyle());
+        auto caption = MakeText(context, "");
+        if (status.Take(view) && status.Take(shaper) && status.Take(load) && status.Take(caption)) {
+            auto url = MakeBox(context, shaper.Value(), {}, false);
+            if (status.Take(url)) {
+                auto hint = SetHint(context, url.Value()->Editor(), "PNG or JPEG URL");
+                auto field = Wide(context, url.Value(), EditWidth);
+                if (status.Take(hint) && status.Take(field)) {
+                    auto* presenter = context.remoteImages;
+                    auto show = [presenter, image = view.Value()](StringView value) noexcept {
+                        (void)presenter->SetUrl(image, value);
+                    };
+                    load.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
+                        [show, box = url.Value()]() noexcept { show(box->Editor().GetText()); }));
+                    url.Value()->Editor().SetOnTextCommitted(
+                        Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+                            [show](StringView value, TextCommitReason reason) noexcept {
+                                if (reason == TextCommitReason::Enter) {
+                                    show(value);
+                                }
+                            }));
+                    const SharedPtr<Element> parts[] = {field.Value(), load.Value(), view.Value(),
+                                                        caption.Value()};
+                    rows.AddRow("Web Image", "Enter an image URL and press Load", parts);
+                    remoteImage = view.Value();
+                    remoteImageStatus = caption.Value();
+                }
+            }
+        }
+    }
+
     EditorBasicsSamples editorBasics;
     AddEditorBasicsRows(context, rows, status, editorBasics);
 
@@ -742,9 +779,9 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         return Result<WidgetsPage>::Failure(root.Error());
     }
 
-    return Result<WidgetsPage>::Success({root.Value(), Move(grid.Value()), Move(textInput),
-                                         Move(checks), Move(numeric), Move(comboSample),
-                                         Move(editorBasics)});
+    return Result<WidgetsPage>::Success(
+        {root.Value(), Move(grid.Value()), Move(textInput), Move(checks), Move(numeric),
+         Move(comboSample), Move(editorBasics), Move(remoteImage), Move(remoteImageStatus)});
 }
 
 } // namespace rocks::ui::gallery
