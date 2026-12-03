@@ -12,12 +12,13 @@ namespace {
 uint64 controlModulationSerial = 0;
 
 bool IsControlModulatorKindWithin(ControlModulatorKind kind) noexcept {
-    return static_cast<uint32>(kind) <= static_cast<uint32>(ControlModulatorKind::Patch);
+    return static_cast<uint32>(kind) <= static_cast<uint32>(ControlModulatorKind::EnvelopeFollower);
 }
 
 bool IsControlGeneratorRef(const ControlModulatorRef& ref) noexcept {
     return ref && (ref->kind == ControlModulatorKind::Lfo ||
-                   ref->kind == ControlModulatorKind::AdEnvelope);
+                   ref->kind == ControlModulatorKind::AdEnvelope ||
+                   ref->kind == ControlModulatorKind::EnvelopeFollower);
 }
 
 bool IsControlBusRef(const ControlModulatorRef& ref) noexcept {
@@ -112,6 +113,17 @@ Result<void> ValidateControlModulatorData(const ControlModulatorData& data) noex
         }
 
         break;
+    case ControlModulatorKind::EnvelopeFollower: {
+        const ControlEnvelopeFollowerValue& follower = data.follower;
+        if ((follower.bus.key != 0 && !IsSignalBusChannelCount(follower.bus.channels)) ||
+            !math::IsFinite(follower.gain) || follower.gain < 0.0f ||
+            !math::IsFinite(follower.attackSeconds) || !(follower.attackSeconds > 0.0f) ||
+            !math::IsFinite(follower.releaseSeconds) || !(follower.releaseSeconds > 0.0f)) {
+            return fail();
+        }
+
+        break;
+    }
     case ControlModulatorKind::Patch:
         if (!audio::ValidateControlParameter(data.parameter)) {
             return fail();
