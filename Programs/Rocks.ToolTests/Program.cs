@@ -1,6 +1,4 @@
 using System.Text;
-using Rocks.Build;
-using Rocks.Build.Rules;
 using Rocks.Tooling.Checks;
 using Rocks.Tooling.Common;
 
@@ -62,17 +60,14 @@ internal static class Program
                     parallelism = options.Jobs(Math.Max(1, Environment.ProcessorCount));
                     break;
                 case "policy":
-                    string rulesAssembly = options.Optional("rules") ?? ReleaseExclusion.DefaultRulesAssembly(root);
-                    var catalogContext = new BuildContext(root, Path.Combine(root, "out", "policy-ownership"), NativePlatform.Windows,
-                        NativeArchitecture.X64, NativeConfiguration.Debug);
-                    var catalog = ModuleSourceCatalog.FromRules(root, RuleLoader.LoadAll(rulesAssembly, catalogContext));
-                    var failures = PolicyChecks.ModuleSourceOwnership(root, catalog).Concat(PolicyChecks.Runtime(root, catalog)).Concat(PolicyChecks.ReflectionAnnotations(root)).Concat(PolicyChecks.ModuleGeneratedHeaderIncludes(root)).Concat(PolicyChecks.PlatformBoundary(root, catalog)).Concat(PolicyChecks.PlacementNewHeaders(root, catalog)).Concat(PolicyChecks.PublicHeaderStaticStorage(root, catalog)).Concat(PolicyChecks.PublicHeaderTypeTags(root, catalog)).Concat(PolicyChecks.ModuleApiMacros(root, catalog)).Concat(PolicyChecks.TargetMacros(root))
-                        .Concat(PolicyChecks.TargetIntrinsics(root)).Concat(PolicyChecks.TestAccess(root, catalog))
-                        .Concat(PolicyChecks.SourceWarnings(root)).Concat(PolicyChecks.OptimizationOverrides(root, catalog))
-                        .Concat(PolicyChecks.CompilerBuiltins(root)).Concat(PolicyChecks.RawLimitLiterals(root, catalog)).Concat(PolicyChecks.InitializerListDeductions(root)).Concat(PolicyChecks.CVarRegistrations(root, catalog)).Concat(PolicyChecks.CompileTimeMessages(root)).Concat(PolicyChecks.EnglishSourceLiterals(root, catalog)).Concat(PolicyChecks.EnglishBuildFiles(root)).Concat(PolicyChecks.DeterministicMathSources(root)).Concat(PolicyChecks.CrtNumberConversions(root, catalog)).Concat(UnicodeTables.Check(root)).Concat(Json5UnicodeTablesGenerator.Check(root)).Concat(MathTables.Check(root)).Concat(NumberTables.Check(root))
+                    var failures = PolicyChecks.Runtime(root).Concat(PolicyChecks.ReflectionAnnotations(root)).Concat(PolicyChecks.ModuleGeneratedHeaderIncludes(root)).Concat(PolicyChecks.PlatformBoundary(root)).Concat(PolicyChecks.PlacementNewHeaders(root)).Concat(PolicyChecks.PublicHeaderStaticStorage(root)).Concat(PolicyChecks.PublicHeaderTypeTags(root)).Concat(PolicyChecks.ModuleApiMacros(root)).Concat(PolicyChecks.TargetMacros(root))
+                        .Concat(PolicyChecks.TargetIntrinsics(root)).Concat(PolicyChecks.TestAccess(root))
+                        .Concat(PolicyChecks.SourceWarnings(root)).Concat(PolicyChecks.OptimizationOverrides(root))
+                        .Concat(PolicyChecks.CompilerBuiltins(root)).Concat(PolicyChecks.RawLimitLiterals(root)).Concat(PolicyChecks.InitializerListDeductions(root)).Concat(PolicyChecks.CVarRegistrations(root)).Concat(PolicyChecks.CompileTimeMessages(root)).Concat(PolicyChecks.EnglishSourceLiterals(root)).Concat(PolicyChecks.EnglishBuildFiles(root)).Concat(PolicyChecks.DeterministicMathSources(root)).Concat(PolicyChecks.CrtNumberConversions(root)).Concat(UnicodeTables.Check(root)).Concat(Json5UnicodeTablesGenerator.Check(root)).Concat(MathTables.Check(root)).Concat(NumberTables.Check(root))
                         .Concat(PolicyChecks.PythonFreeMainPath(root)).Concat(PolicyChecks.ThirdParty(root)).Concat(PolicyChecks.DerivedSources(root)).Concat(PolicyChecks.ForeignEngineBoundary(root)).Concat(PolicyChecks.UiRenderBoundary(root)).Concat(PolicyChecks.UiElementCasts(root)).Concat(PolicyChecks.UiDestructorUserCode(root)).Concat(PolicyChecks.PluginModuleRules(root))
                         .Concat(PolicyChecks.ShaderToolReferences(root)).Concat(PolicyChecks.ProcessEntryPoints(root)).Concat(PolicyChecks.NodeGraphBoundary(root)).Concat(PolicyChecks.MaterialNodeCatalog(root)).Concat(PolicyChecks.Sha256Usage(root)).ToList();
                     // Release 배제(셰이더 시스템 9절)는 규칙 어셈블리를 평가한다. 알려진 예외는 실패가 아니지만 조용히 넘기지 않고 출력한다.
+                    string rulesAssembly = options.Optional("rules") ?? ReleaseExclusion.DefaultRulesAssembly(root);
                     ReleaseExclusionResult release = ReleaseExclusion.Check(root, rulesAssembly);
                     failures.AddRange(release.Failures);
                     // 쿠커 모듈 집합(Docs/Design/BuildTargets 3.10절 BS10): Commandlet ⊇ 출시 타깃의 엔진 Runtime·ClientOnly 모듈.

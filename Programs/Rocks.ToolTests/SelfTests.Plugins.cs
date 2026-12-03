@@ -56,11 +56,10 @@ internal static partial class SelfTests
         suite.Add("Policy.PluginSourcesCrtNumberConversions", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules(PluginDirectory + "Source/Probe");
             // 플러그인 구현은 crt-number-conversion 대상이고, 플러그인 모듈의 Tests/는 시험 소스라 대상이 아니다.
             temporary.Write(PluginDirectory + "Source/Probe/Private/Reader.cpp", "double a = strtod(text, &end);\n");
             temporary.Write(PluginDirectory + "Source/Probe/Tests/ReaderTests.cpp", "double a = strtod(text, &end);\n");
-            var failures = PolicyChecks.CrtNumberConversions(temporary.Root, catalog);
+            var failures = PolicyChecks.CrtNumberConversions(temporary.Root);
             Verify.That(failures.Count == 1 && failures[0].Path == PluginDirectory + "Source/Probe/Private/Reader.cpp" && failures[0].Line == 1,
                 "plugin CRT number conversion classification: " + string.Join("; ", failures));
         });

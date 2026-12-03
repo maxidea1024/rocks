@@ -2,7 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <HttpRequest/HttpClient.h>
-#include <Networking/HttpRequest/Private/Win64/HttpCurlBackend.h>
+#include <HttpRequest/Private/Win64/HttpCurlBackend.h>
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
 #include <TestSupport/Test.h>

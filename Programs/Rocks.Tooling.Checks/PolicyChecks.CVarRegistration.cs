@@ -39,6 +39,7 @@ public static partial class PolicyChecks
 
     private static readonly Regex DefineDirective = Pattern("^\\s*#\\s*define\\b");
 
+    private const string CVarModuleDirectory = "Core/Source/Runtime/Config/";
 
     private enum BraceScope
     {
@@ -61,7 +62,7 @@ public static partial class PolicyChecks
     /// 주석·문자열 안의 철자는 보지 않는다. 시험 소스는 등록하지 않는 핸들·지역 핸들을 일부러 쓰므로 대상이 아니다. 전처리·이름
     /// 해석을 하지 않는 lexical 검사이므로 같은 모듈의 다른 문맥에서 이름이 같은 인자도 등록으로 센다.
     /// </summary>
-    public static IReadOnlyList<CheckFailure> CVarRegistrations(string root, ModuleSourceCatalog catalog)
+    public static IReadOnlyList<CheckFailure> CVarRegistrations(string root)
     {
         List<CheckFailure> failures = [];
         Dictionary<string, HashSet<string>> registered = new(StringComparer.Ordinal);
@@ -71,9 +72,8 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, [.. RuntimeRoots, "Templates"]))
         {
             string relative = Relative(root, path);
-            var owner = catalog.Find(relative);
             string original = File.ReadAllText(path, StrictUtf8);
-            if (owner is ("Config", _) &&
+            if (relative.StartsWith(CVarModuleDirectory, StringComparison.Ordinal) &&
                 Path.GetFileName(relative).StartsWith("CVar", StringComparison.Ordinal))
             {
                 string[] lines = WithoutComments(original).Split('\n');
@@ -86,13 +86,13 @@ public static partial class PolicyChecks
                 }
             }
 
-            if (IsTestSource(relative, owner))
+            if (IsTestSource(relative))
             {
                 continue;
             }
 
             string code = WithoutCommentsAndLiterals(original);
-            string module = owner is (string ownerName, _) ? "module:" + ownerName : ModuleOf(root, path, modules);
+            string module = ModuleOf(root, path, modules);
             if (!registered.TryGetValue(module, out HashSet<string>? names))
             {
                 names = new HashSet<string>(StringComparer.Ordinal);

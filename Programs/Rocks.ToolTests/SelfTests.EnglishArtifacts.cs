@@ -7,7 +7,7 @@ internal static partial class SelfTests
 {
     private static void RegisterEnglishArtifacts(TestSuite suite, Options options)
     {
-        suite.Add("Policy.RepositoryEnglishSourceLiterals", () => NoFailures(PolicyChecks.EnglishSourceLiterals(options.Root, options.PolicyCatalog)));
+        suite.Add("Policy.RepositoryEnglishSourceLiterals", () => NoFailures(PolicyChecks.EnglishSourceLiterals(options.Root)));
         suite.Add("Policy.RepositoryEnglishBuildFiles", () => NoFailures(PolicyChecks.EnglishBuildFiles(options.Root)));
         suite.Add("Policy.EnglishSourceLiteralControls", EnglishSourceLiteralControls);
         suite.Add("Policy.EnglishBuildFileControls", EnglishBuildFileControls);
@@ -16,12 +16,6 @@ internal static partial class SelfTests
     private static void EnglishSourceLiteralControls()
     {
         using TemporaryDirectory temporary = new();
-        var catalog = new ModuleSourceCatalog([
-            ("Core/Source/Runtime/Core", "Core"),
-            ("Engine/Source/Runtime/World", "World"),
-            ("Core/Source/Developer/ReflectionTestFixtures", "ReflectionTestFixtures"),
-            ("Engine/Source/Developer/DeveloperProbe", "DeveloperProbe")
-        ]);
 
         // 주석 안의 한국어(C++·C#의 //·/* */·///)와 영어 문자열은 허용한다. 문자열 안의 // 와 /* 는 주석이 아니므로 그 뒤의
         // 진짜 주석도 주석으로 읽어야 한다(축자 문자열의 끝 역슬래시, 원시 문자열, 문자 리터럴 포함).
@@ -60,7 +54,7 @@ internal static partial class SelfTests
             temporary.Write(file, "const char* text = \"한국어 문자열\";\n");
         }
 
-        NoFailures(PolicyChecks.EnglishSourceLiterals(temporary.Root, catalog));
+        NoFailures(PolicyChecks.EnglishSourceLiterals(temporary.Root));
 
         // 시험이 아닌 런타임·개발 도구·프로그램 소스의 한글 문자열은 어디서든 위반이다(Build/ 아래는 파일 전체 규칙이 맡는다. 모듈 Private/Tests/는 모듈에
         // 컴파일되어 출하되므로 시험 소스가 아니다).
@@ -73,7 +67,7 @@ internal static partial class SelfTests
             "string text = $\"{value} 한국어\";", "char c = '한';", "throw new InvalidOperationException($@\"{name} 한국어\");"];
         foreach ((string file, string[] sources) in new[] {
             ("Core/Source/Runtime/Core/Private/Probe.cpp", nativeSources), ("Core/Source/Runtime/Core/Private/Tests/Probe.cpp", nativeSources),
-            ("Engine/Source/Developer/DeveloperProbe/Public/Probe.h", nativeSources), ("Programs/Sandbox/Private/Probe.cpp", nativeSources),
+            ("Engine/Source/Developer/Probe/Public/Probe.h", nativeSources), ("Programs/Sandbox/Private/Probe.cpp", nativeSources),
             ("Programs/Rocks.Build/Probe.cs", csharpSources), ("Programs/Rocks.MetaCompiler/Probe.cs", csharpSources),
             ("Tools/VSCode/probe/src/probe.ts", new[] { "const text = \"한국어 메시지\";", "const text = 'a//b' + '한국어';", "const text = `see http://x 한국어`;",
                 "const text = `${name} 한국어`;" }) })
@@ -81,7 +75,7 @@ internal static partial class SelfTests
             foreach (string source in sources)
             {
                 temporary.Write(file, "// first line\n" + source + "\n");
-                var failures = PolicyChecks.EnglishSourceLiterals(temporary.Root, catalog);
+                var failures = PolicyChecks.EnglishSourceLiterals(temporary.Root);
                 Verify.That(failures.Count == 1 && failures[0].Line == 2 && failures[0].Path == file &&
                     failures[0].ToString().Contains("source-literal-english", StringComparison.Ordinal),
                     $"Korean string escaped audit in {file}: {source}: {string.Join('\n', failures)}");

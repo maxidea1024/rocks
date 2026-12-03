@@ -72,13 +72,12 @@ public static partial class PolicyChecks
     // Engine/Plugins/…/<플러그인>/Source/<모듈>/Tests/ 아래(FoundationTests.Build.cs가 모으는 곳 — BuildTargets 3.9절 BD40·BD42)이고
     // runner는 Programs/FoundationTests/다. 모듈 Private/ 아래의 Tests 디렉터리(UE의 Private/Tests 관례)는 모듈 소스로
     // 컴파일되어 출하되므로 시험 소스가 아니다.
-    private static bool IsTestSource(string relative, ModuleSourceCatalog catalog)
+    private static bool IsTestSource(string relative)
     {
-        return IsTestSource(relative, catalog.Find(relative));
+        string[] parts = relative.Split('/');
+        return (parts.Length > 5 && parts[1] == "Source" && parts[4] == "Tests") || IsPluginModuleSubfolder(parts, "Tests") ||
+               relative.StartsWith("Programs/FoundationTests/", StringComparison.Ordinal);
     }
-
-    private static bool IsTestSource(string relative, (string Module, string Folder)? owner) =>
-        owner is (_, "Tests") || relative.StartsWith("Programs/FoundationTests/", StringComparison.Ordinal);
 
     // Engine/Plugins/…/Source/<모듈>/<folder>/ 아래 파일인가(플러그인 모듈의 하위 폴더).
     private static bool IsPluginModuleSubfolder(string[] parts, string folder)
@@ -107,7 +106,7 @@ public static partial class PolicyChecks
     private static readonly Regex ReflectionTemplateInstantiation = Pattern(
         "\\btemplate\\s+(?:class|struct)\\s+(?:::\\s*)?(?:rocks\\s*::\\s*)?(?:Array|ObjectRefArray|StructRefArray|ObjectRefMap|ObjectRef|WeakObjectRef|SoftObjectRef|ClassRef)\\s*<");
 
-    public static IReadOnlyList<CheckFailure> Runtime(string root, ModuleSourceCatalog catalog)
+    public static IReadOnlyList<CheckFailure> Runtime(string root)
     {
         List<CheckFailure> failures = [];
         // 인스턴스화 금지는 리플렉션 헤더가 있을 수 있는 모든 소유 소스(Developer·시험·템플릿 포함)에 건다.
@@ -125,7 +124,7 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, RuntimeRoots))
         {
             string relative = Relative(root, path);
-            if (IsTestSource(relative, catalog))
+            if (IsTestSource(relative))
             {
                 continue;
             }
@@ -180,7 +179,7 @@ public static partial class PolicyChecks
     /// forced-inline). 인라인 판단은 Clang 최적화와 ThinLTO에 맡긴다.</item>
     /// </list>
     /// </summary>
-    public static IReadOnlyList<CheckFailure> OptimizationOverrides(string root, ModuleSourceCatalog catalog)
+    public static IReadOnlyList<CheckFailure> OptimizationOverrides(string root)
     {
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
@@ -209,7 +208,7 @@ public static partial class PolicyChecks
                 }
             }
 
-            if (IsTestSource(relative, catalog))
+            if (IsTestSource(relative))
             {
                 continue;
             }
@@ -227,23 +226,20 @@ public static partial class PolicyChecks
         return failures;
     }
 
-    public static IReadOnlyList<CheckFailure> PlatformBoundary(string root, ModuleSourceCatalog catalog)
+    public static IReadOnlyList<CheckFailure> PlatformBoundary(string root)
     {
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            var owner = catalog.Locate(relative);
-            string? windowsHeader = WindowsPublicHeaderName(relative, owner);
-            string? nativePlatform = NativeBackendPlatform(relative, owner, windowsHeader);
-            if (windowsHeader is not null)
+            if (IsUnderWindowsPublicHeaders(relative))
             {
-                if (!IsWindowsPublicHeader(windowsHeader))
+                if (!IsWindowsPublicHeader(relative))
                 {
                     failures.Add(new(relative, 1, "platform-boundary",
                         "Platform/Win64 holds only headers directly in the directory (no subdirectories or sources)"));
                 }
-                else if (windowsHeader is "WindowsHeadersBegin.h" or "WindowsHeadersEnd.h")
+                else if (ReincludedWindowsHeaders.Contains(relative, StringComparer.Ordinal))
                 {
                     if (!HasWindowsOnlyGuard(File.ReadAllText(path, StrictUtf8), reincluded: true))
                     {
@@ -260,13 +256,13 @@ public static partial class PolicyChecks
             }
 
             // Windows 전용 공개 헤더는 Windows native backend 소스만 포함한다(다른 플랫폼에서는 빈 헤더라 쓰면 선언이 없다).
-            if (nativePlatform != "Win64")
+            if (!IsWindowsNativeBackend(relative))
             {
                 ScanFile(path, relative, WindowsPublicHeaderInclude, "platform-boundary",
                     "Platform/Win64 header included outside a Windows native backend", failures);
             }
 
-            if (nativePlatform is not null)
+            if (IsNativeBackend(relative))
             {
                 continue;
             }
@@ -296,71 +292,52 @@ public static partial class PolicyChecks
     /// backend처럼 OS SDK를 직접 쓰는 엔진 모듈 구현. 공개 헤더(Public/)와 공통 구현은 여전히 금지다.</item>
     /// </list>
     /// </summary>
-    public static bool IsNativeBackend(string relative, ModuleSourceCatalog catalog)
+    public static bool IsNativeBackend(string relative)
     {
-        string path = relative.Replace('\\', '/');
-        var owner = catalog.Locate(path);
-        string? windowsHeader = WindowsPublicHeaderName(path, owner);
-        return NativeBackendPlatform(path, owner, windowsHeader) is not null;
-    }
-
-    private static string? NativeBackendPlatform(string relative, (string Module, string Folder, string Directory)? owner, string? windowsHeader)
-    {
-        string[] parts = relative.Split('/');
+        string[] parts = relative.Replace('\\', '/').Split('/');
         if (parts.Length >= 5 && parts[0] == "Programs" && parts[1] == "Commandlet" && parts[2] == "Private")
         {
-            return parts[3] == "Win64" ? "Win64" : null;
+            return parts[3] == "Win64";
         }
 
         // 오디오 부하 측정 도구의 기기 설명(CPU 이름·OS·주파수·전원 — Docs/Design/AudioSystem 3.50.10절)이다.
         if (parts.Length >= 5 && parts[0] == "Programs" && parts[1] == "AudioBench" && parts[2] == "Private")
         {
-            return parts[3] is "Win64" or "Mac" ? parts[3] : null;
+            return parts[3] is "Win64" or "Mac";
         }
 
         // Launch 시험 실행 파일의 내장 호스트(자기 진입점과 OS 크래시 처리를 가진 호스트, CrashHandlingAndLaunch.ko.md 8.8절).
         if (parts.Length >= 5 && parts[0] == "Programs" && parts[1] == "LaunchTests" && parts[2] == "Private")
         {
-            return parts[3] is "Win64" or "Posix" ? parts[3] : null;
+            return parts[3] is "Win64" or "Posix";
         }
 
         if (parts.Length >= 7 && parts[0] == "Engine" && parts[1] == "Source" &&
-            parts[2] is "Runtime" or "Developer" or "Editor" && owner is (_, "Private", string directory))
+            parts[2] is "Runtime" or "Developer" or "Editor" && parts[4] == "Private")
         {
-            return ModuleBackendPlatform(relative, directory);
+            return parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android";
         }
 
         // Windows 전용 공개 헤더(COM 참조·UTF-16 변환)다. 바로 아래 .h만이며 다른 모듈의 Private/Win64 구현만 포함한다.
-        if (windowsHeader is not null)
+        if (IsUnderWindowsPublicHeaders(relative))
         {
-            return IsWindowsPublicHeader(windowsHeader) ? "Win64" : null;
-        }
-
-        if (parts.Length >= 7 && parts[0] == "Core" && parts[1] == "Source" && parts[2] == "Runtime" &&
-            owner is ("PlatformBase", "Private", string platformDirectory))
-        {
-            return ModuleBackendPlatform(relative, platformDirectory);
+            return IsWindowsPublicHeader(relative);
         }
 
         if (parts.Length < 7 || parts[0] != "Core" || parts[1] != "Source" || parts[4] != "Private")
         {
-            return null;
+            return false;
         }
 
         bool platform = parts[5] is "Win64" or "Mac" or "Posix" or "Apple" or "Android";
-        return parts[2] == "Developer" && parts[3] == "TestSupport" && platform ? parts[5] : null;
-    }
-
-    private static string? ModuleBackendPlatform(string path, string directory)
-    {
-        string[] parts = path[(directory.Length + 1)..].Split('/');
-        return parts.Length >= 3 && parts[1] is "Win64" or "Mac" or "Posix" or "Apple" or "Android" ? parts[1] : null;
+        return (parts[2] == "Runtime" && parts[3] == "PlatformBase" && platform) ||
+               (parts[2] == "Developer" && parts[3] == "TestSupport" && platform);
     }
 
     // 플랫폼 진입점 매크로 헤더다(D3·D7). 진입 기호를 플랫폼마다 고르는 것이 이 헤더의 일이다.
     private const string LaunchEntryPointHeader = "Core/Source/Runtime/Launch/Public/Launch/EntryPoint.h";
 
-    private const string WindowsPublicHeaderDirectory = "Public/Platform/Win64/";
+    private const string WindowsPublicHeaderDirectory = "Core/Source/Runtime/PlatformBase/Public/Platform/Win64/";
 
     // Windows 전용 공개 헤더를 포함하는 줄이다(<Platform/Win64/...>, "Platform/Win64/...").
     private static readonly Regex WindowsPublicHeaderInclude = Pattern("^\\s*#\\s*include\\s*[<\"]Platform/Win64/");
@@ -372,21 +349,28 @@ public static partial class PolicyChecks
     private static readonly Regex WindowsGuardLine = Pattern("^#\\s*if\\s+ROCKS_PLATFORM_WINDOWS$");
     private static readonly Regex EndifLine = Pattern("^#\\s*endif$");
 
-    private static string? WindowsPublicHeaderName(string relative, (string Module, string Folder, string Directory)? owner)
-    {
-        if (!relative.StartsWith("Core/Source/Runtime/", StringComparison.Ordinal) ||
-            owner is not ("PlatformBase", "Public", string directory))
-        {
-            return null;
-        }
+    // Windows용 native backend(경로의 플랫폼 디렉터리가 Win64)인지다.
+    private static bool IsWindowsNativeBackend(string relative) =>
+        IsNativeBackend(relative) && relative.Replace('\\', '/').Split('/').Contains("Win64");
 
-        string inside = relative[(directory.Length + 1)..];
-        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return inside.StartsWith(WindowsPublicHeaderDirectory, comparison) ? inside[WindowsPublicHeaderDirectory.Length..] : null;
-    }
+    private static bool IsUnderWindowsPublicHeaders(string relative) =>
+        relative.Replace('\\', '/').StartsWith(WindowsPublicHeaderDirectory, StringComparison.Ordinal);
 
     // 디렉터리 바로 아래의 .h만 Windows 전용 공개 헤더다(하위 디렉터리·소스 파일은 아니다).
-    private static bool IsWindowsPublicHeader(string name) => name.Length > 2 && !name.Contains('/') && name.EndsWith(".h", StringComparison.Ordinal);
+    private static bool IsWindowsPublicHeader(string relative)
+    {
+        string normalized = relative.Replace('\\', '/');
+        string name = normalized[WindowsPublicHeaderDirectory.Length..];
+        return IsUnderWindowsPublicHeaders(normalized) && name.Length > 2 && !name.Contains('/') &&
+            name.EndsWith(".h", StringComparison.Ordinal);
+    }
+
+    // 여러 번 include하는 조각이라 #pragma once가 없는 Windows 전용 공개 헤더다: Windows SDK 헤더를 감싸는 쌍이다
+    // (Docs/Design/UnityBuildPch.ko.md 6.1절 "매크로를 남기는 헤더"). 나머지 틀은 다른 Windows 전용 공개 헤더와 같다.
+    private static readonly string[] ReincludedWindowsHeaders =
+    [
+        WindowsPublicHeaderDirectory + "WindowsHeadersBegin.h", WindowsPublicHeaderDirectory + "WindowsHeadersEnd.h"
+    ];
 
     // reincluded면 #pragma once 없이 #include <Base/Compiler.h>로 시작해야 한다(#pragma once가 있으면 두 번째 include가 비어
     // 매크로를 되돌리거나 숨기지 못한다). #pragma once는 어느 줄에 있어도(#if 안이어도) 파일 전체에 듣는다.

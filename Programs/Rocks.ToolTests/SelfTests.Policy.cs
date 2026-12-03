@@ -12,54 +12,52 @@ internal static partial class SelfTests
     // 등록한다.
     private static void RegisterPolicy(TestSuite suite, Options options)
     {
-        suite.Add("Policy.RepositoryModuleSourceOwnership", () => NoFailures(PolicyChecks.ModuleSourceOwnership(options.Root, options.PolicyCatalog)));
-        suite.Add("Policy.RepositoryRuntime", () => NoFailures(PolicyChecks.Runtime(options.Root, options.PolicyCatalog)));
+        suite.Add("Policy.RepositoryRuntime", () => NoFailures(PolicyChecks.Runtime(options.Root)));
         suite.Add("Policy.RepositoryReflectionAnnotations", () => NoFailures(PolicyChecks.ReflectionAnnotations(options.Root)));
         suite.Add("Policy.RepositoryModuleGeneratedHeaderIncludes", () => NoFailures(PolicyChecks.ModuleGeneratedHeaderIncludes(options.Root)));
         ThirdPartyPolicyTests.Register(suite, options);
         ThirdPartyKindTests.Register(suite);
         ThirdPartyStoreTests.Register(suite, options);
         ShaderToolPolicyTests.Register(suite, options);
-        suite.Add("Policy.RepositoryPlatform", () => NoFailures(PolicyChecks.PlatformBoundary(options.Root, options.PolicyCatalog)));
+        suite.Add("Policy.RepositoryPlatform", () => NoFailures(PolicyChecks.PlatformBoundary(options.Root)));
         suite.Add("Policy.RepositoryTargetMacros", () => NoFailures(PolicyChecks.TargetMacros(options.Root)));
         suite.Add("Policy.RepositoryTargetIntrinsics", () => NoFailures(PolicyChecks.TargetIntrinsics(options.Root)));
-        suite.Add("Policy.RepositoryTestAccess", () => NoFailures(PolicyChecks.TestAccess(options.Root, options.PolicyCatalog)));
+        suite.Add("Policy.RepositoryTestAccess", () => NoFailures(PolicyChecks.TestAccess(options.Root)));
         suite.Add("Policy.RepositoryWarnings", () => NoFailures(PolicyChecks.SourceWarnings(options.Root)));
-        suite.Add("Policy.RepositoryOptimizationOverrides", () => NoFailures(PolicyChecks.OptimizationOverrides(options.Root, options.PolicyCatalog)));
+        suite.Add("Policy.RepositoryOptimizationOverrides", () => NoFailures(PolicyChecks.OptimizationOverrides(options.Root)));
         suite.Add("Policy.OptimizationOverrideControls", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Base", "Core/Source/Runtime/Core", "Engine/Source/Runtime/Probe");
             // 정의 헤더와 테스트 소스는 허용한다.
             temporary.Write("Core/Source/Runtime/Base/Public/Base/Compiler.h", "#define ROCKS_DISABLE_OPTIMIZATION _Pragma(\"clang optimize off\")\n");
             temporary.Write("Core/Source/Runtime/Core/Tests/ProbeTests.cpp", "ROCKS_DISABLE_OPTIMIZATION\nvoid F() {}\nROCKS_ENABLE_OPTIMIZATION\n");
             temporary.Write("Engine/Source/Runtime/Probe/Private/Clean.cpp", "// ROCKS_DISABLE_OPTIMIZATIONS is a different name\nvoid G() {}\n");
-            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root, catalog));
+            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root));
             temporary.Write("Engine/Source/Runtime/Probe/Probe.Build.cs", "// CodeOptimization.Always\nOptimization => CodeOptimization.Always;\n");
-            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root, catalog));
+            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root));
             foreach (string source in new[] { "ROCKS_DISABLE_OPTIMIZATION", "ROCKS_ENABLE_OPTIMIZATION", "#pragma clang optimize off",
                 "#  pragma  clang optimize on", "_Pragma(\"clang optimize off\")", "#pragma optimize(\"\", off)",
                 "[[clang::optnone]] void F();", "__attribute__((optnone)) void F();" })
             {
                 temporary.Write("Engine/Source/Runtime/Probe/Private/Probe.cpp", source + "\n");
-                Verify.Equal(1, PolicyChecks.OptimizationOverrides(temporary.Root, catalog).Count, "optimization override escaped audit: " + source);
+                Verify.Equal(1, PolicyChecks.OptimizationOverrides(temporary.Root).Count, "optimization override escaped audit: " + source);
             }
 
             temporary.Write("Engine/Source/Runtime/Probe/Private/Probe.cpp", "void F();\n");
             temporary.Write("Engine/Source/Runtime/Probe/Probe.Build.cs", "protected override CodeOptimization Optimization => CodeOptimization.Never;\n");
-            Verify.Equal(1, PolicyChecks.OptimizationOverrides(temporary.Root, catalog).Count, "committed Never optimization rule escaped audit");
+            Verify.Equal(1, PolicyChecks.OptimizationOverrides(temporary.Root).Count, "committed Never optimization rule escaped audit");
             temporary.Write("Engine/Source/Runtime/Probe/Probe.Build.cs", "// rules\n");
 
             // 최적화 인자의 미리 정의 매크로는 시험 소스를 포함해 거부한다(IDE IntelliSense가 보지 못한다).
             foreach (string source in new[] { "#if __OPTIMIZE__\n#endif", "#ifdef __OPTIMIZE_SIZE__\n#endif", "#if defined(__NO_INLINE__)\n#endif" })
             {
                 temporary.Write("Engine/Source/Runtime/Probe/Private/Probe.cpp", source + "\n");
-                var failures = PolicyChecks.OptimizationOverrides(temporary.Root, catalog);
+                var failures = PolicyChecks.OptimizationOverrides(temporary.Root);
                 Verify.That(failures.Count == 1 && failures[0].ToString().Contains("ide-invisible-macro", StringComparison.Ordinal),
                     "optimization predefined macro escaped audit: " + source);
                 temporary.Write("Engine/Source/Runtime/Probe/Private/Probe.cpp", "void F();\n");
                 temporary.Write("Core/Source/Runtime/Core/Tests/ProbeTests.cpp", source + "\n");
-                failures = PolicyChecks.OptimizationOverrides(temporary.Root, catalog);
+                failures = PolicyChecks.OptimizationOverrides(temporary.Root);
                 Verify.That(failures.Count == 1 && failures[0].ToString().Contains("ide-invisible-macro", StringComparison.Ordinal),
                     "optimization predefined macro escaped audit in a test source: " + source);
                 temporary.Write("Core/Source/Runtime/Core/Tests/ProbeTests.cpp", "void G();\n");
@@ -67,12 +65,12 @@ internal static partial class SelfTests
 
             // 주석과 문자열 리터럴 안의 이름은 허용한다.
             temporary.Write("Engine/Source/Runtime/Probe/Private/Probe.cpp", "// __OPTIMIZE__ is not used\nconst char* Name = \"__NO_INLINE__\";\n");
-            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root, catalog));
+            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root));
             temporary.Write("Engine/Source/Runtime/Probe/Private/Probe.cpp", "void F();\n");
 
             // 강제 인라인은 테스트 소스에서도 거부한다. 단어만 언급한 주석은 허용한다.
             temporary.Write("Engine/Source/Runtime/Probe/Private/Probe.cpp", "// UE FORCEINLINE과 always_inline은 쓰지 않는다\nvoid F();\n");
-            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root, catalog));
+            NoFailures(PolicyChecks.OptimizationOverrides(temporary.Root));
             foreach (string source in new[] { "inline __attribute__((always_inline)) void F();", "__attribute__ ((__always_inline__)) void F();",
                 "[[clang::always_inline]] void F();", "[[gnu::always_inline]] void F();", "__forceinline void F();" })
             {
@@ -81,7 +79,7 @@ internal static partial class SelfTests
                     temporary.Write("Engine/Source/Runtime/Probe/Private/Probe.cpp", "void F();\n");
                     temporary.Write("Core/Source/Runtime/Core/Tests/ProbeTests.cpp", "void G();\n");
                     temporary.Write(file, source + "\n");
-                    var failures = PolicyChecks.OptimizationOverrides(temporary.Root, catalog);
+                    var failures = PolicyChecks.OptimizationOverrides(temporary.Root);
                     Verify.That(failures.Count == 1 && failures[0].ToString().Contains("forced-inline", StringComparison.Ordinal),
                         $"forced inline escaped audit in {file}: {source}");
                 }
@@ -119,9 +117,8 @@ internal static partial class SelfTests
         });
         suite.Add("Policy.CrtNumberConversions", () =>
         {
-            NoFailures(PolicyChecks.CrtNumberConversions(options.Root, options.PolicyCatalog));
+            NoFailures(PolicyChecks.CrtNumberConversions(options.Root));
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Fake", "Engine/Source/Developer/CleanFake");
             // 양성: 이름마다 한 줄(해석·wide·POSIX·MSVC 변형·scanf·locale·cvt, 전역 한정, 함수 포인터, 여러 줄 호출).
             string[] positives =
             [
@@ -135,12 +132,12 @@ internal static partial class SelfTests
             var positiveText = string.Join('\n', positives) + "\n    (text, nullptr);\n";
             temporary.Write("Core/Source/Runtime/Fake/Private/Parse.cpp", positiveText);
             // 음성: 정수 strtol, 정수·문자열 printf, 주석·문자열 안의 이름, 멤버·한정 이름, 시험 소스.
-            temporary.Write("Engine/Source/Developer/CleanFake/Private/Clean.cpp", string.Join('\n',
+            temporary.Write("Engine/Source/Developer/Fake/Private/Clean.cpp", string.Join('\n',
                 "long i = strtol(text, nullptr, 10);", "snprintf(b, n, \"[%s][%u] \", name, id);", "// strtod()와 달리 정확하다",
                 "/* atof(x) */ const char* s = \"atof(\";", "parser.strtod(text);", "value = Parser::atof(text);", "reader->sscanf(x);",
                 "int strtodCount = 0;") + "\n");
             temporary.Write("Core/Source/Runtime/Fake/Tests/ParseTests.cpp", "double a = strtod(text, &end);\n");
-            var failures = PolicyChecks.CrtNumberConversions(temporary.Root, catalog);
+            var failures = PolicyChecks.CrtNumberConversions(temporary.Root);
             var expected = Enumerable.Range(1, positives.Length).Select(line => ("Core/Source/Runtime/Fake/Private/Parse.cpp", line)).ToHashSet();
             var actual = failures.Select(failure => (failure.Path, failure.Line)).ToHashSet();
             Verify.That(actual.SetEquals(expected), "CRT number conversion lines: " + string.Join("; ", failures));
@@ -498,12 +495,10 @@ internal static partial class SelfTests
             Verify.That(CompilerTypeTraits.FirstGeneratedBuiltinUse("#if __has_builtin(x)\n#endif\n#if __is_identifier(x)\n#endif\n" +
                 "static_assert(::rocks::IsSameV<int, int>);\n") is null, "public helper or feature check rejected");
         });
-        suite.Add("Policy.RepositoryRawLimitLiterals", () => NoFailures(PolicyChecks.RawLimitLiterals(options.Root, options.PolicyCatalog)));
+        suite.Add("Policy.RepositoryRawLimitLiterals", () => NoFailures(PolicyChecks.RawLimitLiterals(options.Root)));
         suite.Add("Policy.RawLimitLiteralControls", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Core", "Core/Source/Runtime/PlatformBase",
-                "Engine/Source/Runtime/Probe", "Core/Source/Developer/ToolProbe");
             const string probe = "Core/Source/Runtime/Core/Private/Probe.cpp";
 
             // 이름 있는 한계, 비트 연산자 피연산자(마스크), 작은 폭 마스크, 해시 초기값, 실수 경계, 이름이 비슷한 매크로,
@@ -526,7 +521,7 @@ internal static partial class SelfTests
             temporary.Write("Core/Source/Runtime/Core/Tests/ProbeTests.cpp", "uint32 x = 0xffffffffu; usize y = SIZE_MAX;\n");
             temporary.Write("Core/Source/Runtime/PlatformBase/Public/Platform/Math/VectorRegisterSse.h",
                 "return _mm_and_ps(a, _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff)));\n");
-            NoFailures(PolicyChecks.RawLimitLiterals(temporary.Root, catalog));
+            NoFailures(PolicyChecks.RawLimitLiterals(temporary.Root));
 
             // 날 철자는 런타임·도구 소스 어디서든 위반이다. 허용 파일이라도 등록하지 않은 철자는 위반이다. &&·||의
             // 피연산자는 비트 마스크가 아니다.
@@ -540,11 +535,11 @@ internal static partial class SelfTests
                 "k = ~uint64{0};", "k = ~uint32{};", "k = ~static_cast<uint32>(0);" })
             {
                 foreach (string file in new[] { probe, "Engine/Source/Runtime/Probe/Private/Probe.h",
-                    "Programs/Sandbox/Private/Probe.cpp", "Core/Source/Developer/ToolProbe/Private/Probe.cpp",
+                    "Programs/Sandbox/Private/Probe.cpp", "Core/Source/Developer/Probe/Private/Probe.cpp",
                     "Core/Source/Runtime/PlatformBase/Public/Platform/Math/VectorRegisterSse.h" })
                 {
                     temporary.Write(file, "// first line\n" + source + "\n");
-                    var failures = PolicyChecks.RawLimitLiterals(temporary.Root, catalog);
+                    var failures = PolicyChecks.RawLimitLiterals(temporary.Root);
                     Verify.That(failures.Count == 1 && failures[0].Line == 2 &&
                         failures[0].ToString().Contains("raw-limit-literal", StringComparison.Ordinal),
                         $"raw limit literal escaped audit in {file}: {source}");
@@ -657,13 +652,12 @@ internal static partial class SelfTests
         suite.Add("Policy.RuntimePositiveAndNegativeControls", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Core");
             temporary.Write("Core/Source/Runtime/Core/Public/Probe.h", "#pragma once\nnamespace rocks { class Array; }\n");
-            NoFailures(PolicyChecks.Runtime(temporary.Root, catalog));
+            NoFailures(PolicyChecks.Runtime(temporary.Root));
             foreach (string banned in new[] { "#include <vector>", "# include \"string\"", "std :: vector<int> value;", "#include <filesystem>" })
             {
                 temporary.Write("Core/Source/Runtime/Core/Public/Probe.h", "// first line\n" + banned + "\n");
-                var failures = PolicyChecks.Runtime(temporary.Root, catalog);
+                var failures = PolicyChecks.Runtime(temporary.Root);
                 Verify.Equal(1, failures.Count, "runtime negative count");
                 Verify.Equal(2, failures[0].Line, "diagnostic line");
             }
@@ -672,21 +666,19 @@ internal static partial class SelfTests
         {
             // 모듈 Tests/와 테스트 runner는 STL 정책 밖이다(STL 호환 테스트가 STL을 쓴다).
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Core", "Engine/Plugins/Sample/Example/Source/Example");
             temporary.Write("Core/Source/Runtime/Core/Tests/StlProbe.cpp", "#include <vector>\n");
             temporary.Write("Programs/FoundationTests/Private/StlProbe.cpp", "#include <vector>\n");
-            NoFailures(PolicyChecks.Runtime(temporary.Root, catalog));
+            NoFailures(PolicyChecks.Runtime(temporary.Root));
             // 플러그인과 프로그램의 런타임 소스는 검사한다.
             temporary.Write("Engine/Plugins/Sample/Example/Source/Example/Private/Probe.cpp", "#include <vector>\n");
             temporary.Write("Programs/Commandlet/Private/Common/Probe.cpp", "#include <map>\n");
-            Verify.Equal(2, PolicyChecks.Runtime(temporary.Root, catalog).Count, "plugin or program STL escaped runtime policy");
+            Verify.Equal(2, PolicyChecks.Runtime(temporary.Root).Count, "plugin or program STL escaped runtime policy");
         });
         // 리플렉션 배열 컨테이너의 명시적 인스턴스화·extern template은 Clang이 필드를 작성 철자로 출력하게 할 수 있으므로
         // 시험·Developer 소스를 포함해 거부한다(Docs/Design/ReflectionFoundations.ko.md 5.6절). 특수화·일반 사용은 받는다.
         suite.Add("Policy.RuntimeRejectsReflectionContainerInstantiation", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Developer/Fixtures", "Core/Source/Runtime/Core");
             const string probe = "Core/Source/Developer/Fixtures/Public/Probe.h";
             // 특수화·부분 특수화·일반 사용, 이름만 비슷한 타입, 주석과 문자열·raw 문자열 안의 예시는 받는다.
             temporary.Write(probe, "#pragma once\ntemplate <> struct ArrayField<rocks::Array<int>> {};\n" +
@@ -695,7 +687,7 @@ internal static partial class SelfTests
                 "// template class rocks::Array<int>;\n/* extern template\n   class rocks::ObjectRef<Node>; */\n" +
                 "const char* text = \"template class rocks::Array<int>;\";\nconst char* raw = R\"x(template class rocks::SoftObjectRef<Node>;)x\";\n" +
                 "constexpr int big = 1'000; const char quote = '\"';\n");
-            NoFailures(PolicyChecks.Runtime(temporary.Root, catalog));
+            NoFailures(PolicyChecks.Runtime(temporary.Root));
             foreach (string banned in new[] { "template class rocks::Array<int>;", "extern template class rocks::Array<rocks::String>;",
                 "template struct ::rocks::ObjectRefArray<Node>;", "extern  template  class StructRefArray<Slot>;", "template class Array <float>;",
                 "template class rocks::ObjectRef<Node>;", "extern template class rocks::SoftObjectRef<>;",
@@ -705,7 +697,7 @@ internal static partial class SelfTests
                 "extern template\n    class\n    rocks::Array<int>;", "template class /* note */ rocks::StructRefArray<Slot>;" })
             {
                 temporary.Write(probe, "// first line\n" + banned + "\n");
-                var failures = PolicyChecks.Runtime(temporary.Root, catalog);
+                var failures = PolicyChecks.Runtime(temporary.Root);
                 Verify.Equal(1, failures.Count, "container instantiation escaped audit: " + banned);
                 Verify.Equal("reflection-container-instantiation", failures[0].Rule, "container instantiation rule");
                 Verify.Equal(2, failures[0].Line, "container instantiation line");
@@ -714,7 +706,7 @@ internal static partial class SelfTests
             // 시험 소스도 검사한다(리플렉션 헤더가 시험 모듈에 있을 수 있다).
             temporary.Write(probe, "#pragma once\n");
             temporary.Write("Core/Source/Runtime/Core/Tests/Probe.cpp", "template class rocks::Array<int>;\n");
-            Verify.Equal(1, PolicyChecks.Runtime(temporary.Root, catalog).Count, "test source container instantiation escaped audit");
+            Verify.Equal(1, PolicyChecks.Runtime(temporary.Root).Count, "test source container instantiation escaped audit");
         });
         // 손으로 쓴 헤더는 모듈 생성 헤더(*.module.generated.h — 타입 등록 함수의 선언)를 include하지 않는다. 등록은 .cpp가 하고,
         // 헤더는 쓰는 타입의 생성 헤더만 include한다(Docs/Design/ReflectionGeneratedSources.ko.md 8절 GSD6).
@@ -1041,53 +1033,50 @@ internal static partial class SelfTests
         suite.Add("Policy.RuntimeTupleProtocolAllowanceIsNarrow", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Core");
             const string tuple = "Core/Source/Runtime/Core/Public/Core/Tuple.h";
             temporary.Write(tuple, "#pragma once\n#include <utility>\n" +
                 "template <typename... T> struct std::tuple_size<rocks::Tuple<T...>> {};\n" +
                 "template <decltype(sizeof(0)) I, typename... T> struct std :: tuple_element<I, rocks::Tuple<T...>> {};\n");
-            NoFailures(PolicyChecks.Runtime(temporary.Root, catalog));
+            NoFailures(PolicyChecks.Runtime(temporary.Root));
             // 같은 파일이라도 다른 std 사용·다른 STL 헤더는 위반이다.
             foreach (string banned in new[] { "std::vector<int> value;", "#include <tuple>",
                 "struct std::tuple_size<X> : std::integral_constant<int, 1> {};" })
             {
                 temporary.Write(tuple, "#pragma once\n" + banned + "\n");
-                Verify.Equal(1, PolicyChecks.Runtime(temporary.Root, catalog).Count, "tuple allowance too wide: " + banned);
+                Verify.Equal(1, PolicyChecks.Runtime(temporary.Root).Count, "tuple allowance too wide: " + banned);
             }
             // 다른 파일에서는 tuple protocol 이름과 <utility>도 위반이다.
             temporary.Write(tuple, "#pragma once\n");
             temporary.Write("Core/Source/Runtime/Core/Public/Core/Other.h", "#include <utility>\nstruct std::tuple_size<int>;\n");
-            Verify.Equal(2, PolicyChecks.Runtime(temporary.Root, catalog).Count, "tuple allowance leaked to other file");
+            Verify.Equal(2, PolicyChecks.Runtime(temporary.Root).Count, "tuple allowance leaked to other file");
         });
         suite.Add("Policy.PlatformPreciseBackendBoundary", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Core", "Core/Source/Runtime/PlatformBase",
-                "Core/Source/Developer/TestSupport");
             foreach (string source in new[] { "#if defined(_WIN32)\n#endif", "#include <Windows.h>", "#include <pthread.h>", "void f(){CreateThread();}", "void f(){nanosleep();}" })
             {
                 temporary.Write("Core/Source/Runtime/Core/Tests/Probe.cpp", source);
-                Verify.That(PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count != 0, "public platform regression accepted");
+                Verify.That(PolicyChecks.PlatformBoundary(temporary.Root).Count != 0, "public platform regression accepted");
             }
 
             temporary.Write("Core/Source/Runtime/Core/Tests/Probe.cpp", "#pragma once\n");
             temporary.Write("Core/Source/Runtime/PlatformBase/Private/Win64/Probe.cpp", "#include <Windows.h>\n");
             temporary.Write("Core/Source/Developer/TestSupport/Private/Mac/Probe.mm", "#include <pthread.h>\n");
-            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root, catalog));
+            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root));
             temporary.Write("Core/Source/Runtime/PlatformBase/Private/Win64Wrong/Probe.cpp", "#include <Windows.h>\n");
-            Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count, "prefix lookalike must not be allowlisted");
+            Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root).Count, "prefix lookalike must not be allowlisted");
             // Windows 전용 공개 헤더 디렉터리는 허용하고, 다른 공개 디렉터리·유사 이름은 여전히 거부한다.
             temporary.Write("Core/Source/Runtime/PlatformBase/Private/Win64Wrong/Probe.cpp", "#pragma once\n");
             const string windowsHeader = "Core/Source/Runtime/PlatformBase/Public/Platform/Win64/Probe.h";
             const string guarded = "#pragma once\n\n#include <Base/Compiler.h>\n\n// Windows only.\n#if ROCKS_PLATFORM_WINDOWS\n\n" +
                 "#include <Windows.h>\n\n#endif\n";
             temporary.Write(windowsHeader, guarded);
-            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root, catalog));
+            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root));
             foreach (string lookalike in new[] { "Core/Source/Runtime/PlatformBase/Public/Platform/Win64Wrong/Probe.h",
                 "Core/Source/Runtime/PlatformBase/Public/Platform/Probe.h", "Core/Source/Runtime/Core/Public/Platform/Win64/Probe.h" })
             {
                 temporary.Write(lookalike, "#include <Windows.h>\n");
-                Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count, "public Windows header allowance too wide: " + lookalike);
+                Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root).Count, "public Windows header allowance too wide: " + lookalike);
                 temporary.Write(lookalike, "#pragma once\n");
             }
         });
@@ -1096,10 +1085,9 @@ internal static partial class SelfTests
         suite.Add("Policy.PublicHeaderRejectsThreadLocal", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Probe", "Engine/Plugins/Importers/Fake/Source/FakeImporter");
             HashSet<(string Path, int Line)> Check()
             {
-                var failures = PolicyChecks.PublicHeaderStaticStorage(temporary.Root, catalog);
+                var failures = PolicyChecks.PublicHeaderStaticStorage(temporary.Root);
                 Verify.That(failures.All(failure => failure.Rule == "public-header-static-storage"), "rule name");
                 return failures.Select(failure => (failure.Path, failure.Line)).ToHashSet();
             }
@@ -1128,11 +1116,9 @@ internal static partial class SelfTests
         suite.Add("Policy.PublicHeaderRejectsVariableTemplateTypeTags", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Core", "Core/Source/Runtime/Probe",
-                "Engine/Plugins/Importers/Fake/Source/FakeImporter");
             HashSet<(string Path, int Line)> Check()
             {
-                var failures = PolicyChecks.PublicHeaderTypeTags(temporary.Root, catalog);
+                var failures = PolicyChecks.PublicHeaderTypeTags(temporary.Root);
                 Verify.That(failures.All(failure => failure.Rule == "public-header-type-tag"), "rule name");
                 return failures.Select(failure => (failure.Path, failure.Line)).ToHashSet();
             }
@@ -1166,11 +1152,10 @@ internal static partial class SelfTests
         suite.Add("Policy.ModuleApiMacrosBelongToTheirModule", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Probe", "Engine/Plugins/Importers/Fake/Source/FakeImporter");
             const string exported = "Core/Source/Runtime/Probe/Private/ProbeShared.h";
             HashSet<(string Path, int Line)> Check()
             {
-                var failures = PolicyChecks.ModuleApiMacros(temporary.Root, catalog, [exported]);
+                var failures = PolicyChecks.ModuleApiMacros(temporary.Root, [exported]);
                 Verify.That(failures.All(failure => failure.Rule == "module-api-macro"), "rule name");
                 return failures.Select(failure => (failure.Path, failure.Line)).ToHashSet();
             }
@@ -1197,11 +1182,11 @@ internal static partial class SelfTests
             // 필수 클래스 export(BS8d3): 루트 클래스 선언부에 자기 모듈 매크로가 없으면 오류, 있으면 통과.
             const string root = "Core/Source/Runtime/Probe/Public/Probe/Root.h";
             temporary.Write(root, "#pragma once\nclass Root {};\n");
-            var missing = PolicyChecks.ModuleApiMacros(temporary.Root, catalog, [exported], [(root, "Root")]);
+            var missing = PolicyChecks.ModuleApiMacros(temporary.Root, [exported], [(root, "Root")]);
             Verify.That(missing.Any(failure => failure.Path == root && failure.Message.Contains("class ROCKS_PROBE_API Root", StringComparison.Ordinal)),
                 "a required class export without the macro was accepted");
             temporary.Write(root, "#pragma once\nclass ROCKS_PROBE_API Root {};\n");
-            Verify.That(!PolicyChecks.ModuleApiMacros(temporary.Root, catalog, [exported], [(root, "Root")]).Any(failure => failure.Path == root),
+            Verify.That(!PolicyChecks.ModuleApiMacros(temporary.Root, [exported], [(root, "Root")]).Any(failure => failure.Path == root),
                 "an exported required class was rejected");
         });
         // placement new 헤더(Docs/Design/UnityBuildPch.ko.md 8.4절): 시험 소스 밖에서는 <new> 대신 <Base/PlacementNew.h>를 쓴다. MSVC
@@ -1209,11 +1194,10 @@ internal static partial class SelfTests
         suite.Add("Policy.PlacementNewHeaderReplacesNew", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Base", "Core/Source/Runtime/Core", "Engine/Source/Runtime/Probe");
             const string header = "Core/Source/Runtime/Base/Public/Base/PlacementNew.h";
             HashSet<(string Path, int Line)> Check(IReadOnlyDictionary<string, string>? allowances = null)
             {
-                var failures = PolicyChecks.PlacementNewHeaders(temporary.Root, catalog, allowances);
+                var failures = PolicyChecks.PlacementNewHeaders(temporary.Root, allowances);
                 Verify.That(failures.All(failure => failure.Rule == "placement-new-header"), "rule name");
                 return failures.Select(failure => (failure.Path, failure.Line)).ToHashSet();
             }
@@ -1256,8 +1240,6 @@ internal static partial class SelfTests
         suite.Add("Policy.WindowsPublicHeadersStayNarrow", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/PlatformBase", "Core/Source/Runtime/Core",
-                "Core/Source/Developer/TestSupport", "Engine/Source/Runtime/Probe");
             const string directory = "Core/Source/Runtime/PlatformBase/Public/Platform/Win64/";
             const string guarded = "#pragma once\n#include <Base/Compiler.h>\n#if ROCKS_PLATFORM_WINDOWS\n#include <Windows.h>\n#endif\n";
             temporary.Write(directory + "Probe.h", guarded);
@@ -1265,14 +1247,14 @@ internal static partial class SelfTests
             temporary.Write("Engine/Source/Runtime/Probe/Private/Win64/Use.cpp", "#include <Platform/Win64/Probe.h>\n");
             temporary.Write("Core/Source/Developer/TestSupport/Private/Win64/Use.cpp", "#include \"Platform/Win64/Probe.h\"\n");
             temporary.Write("Engine/Source/Runtime/Probe/Private/Common.cpp", "// #include <Platform/Win64/Probe.h> is Windows only\n");
-            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root, catalog));
+            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root));
 
             // 1. Windows 전용 소스 밖의 포함은 거부한다(공통 구현·공개 헤더·시험·다른 플랫폼 backend).
             foreach (string user in new[] { "Engine/Source/Runtime/Probe/Private/Common.cpp", "Engine/Source/Runtime/Probe/Public/Probe/Probe.h",
                 "Core/Source/Runtime/Core/Tests/ProbeTests.cpp", "Core/Source/Runtime/PlatformBase/Private/Mac/Use.cpp" })
             {
                 temporary.Write(user, "#include <Platform/Win64/Probe.h>\n");
-                Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count, "Platform/Win64 include accepted outside Windows backend: " + user);
+                Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root).Count, "Platform/Win64 include accepted outside Windows backend: " + user);
                 temporary.Write(user, "#pragma once\n");
             }
 
@@ -1280,11 +1262,11 @@ internal static partial class SelfTests
             foreach (string misplaced in new[] { directory + "Nested/Probe.h", directory + "Probe.cpp" })
             {
                 temporary.Write(misplaced, guarded);
-                Verify.That(PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count != 0, "misplaced Platform/Win64 file accepted: " + misplaced);
+                Verify.That(PolicyChecks.PlatformBoundary(temporary.Root).Count != 0, "misplaced Platform/Win64 file accepted: " + misplaced);
                 File.Delete(Path.Combine(temporary.Root, misplaced));
             }
 
-            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root, catalog));
+            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root));
 
             // 3. 내용 전체를 #if ROCKS_PLATFORM_WINDOWS로 감싸야 한다.
             foreach (string unguarded in new[] { "#pragma once\n#include <Base/Compiler.h>\n#include <Windows.h>\n",
@@ -1293,7 +1275,7 @@ internal static partial class SelfTests
                 "#pragma once\n#if ROCKS_PLATFORM_WINDOWS\n#include <Base/Compiler.h>\n#endif\n" })
             {
                 temporary.Write(directory + "Probe.h", unguarded);
-                Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count, "unguarded Platform/Win64 header accepted: " + unguarded);
+                Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root).Count, "unguarded Platform/Win64 header accepted: " + unguarded);
             }
 
             // 4. Windows SDK 헤더를 감싸는 쌍은 여러 번 include하는 조각이다: #pragma once가 없어야 하고 나머지 틀은 같다.
@@ -1301,12 +1283,12 @@ internal static partial class SelfTests
             foreach (string fragment in new[] { "WindowsHeadersBegin.h", "WindowsHeadersEnd.h" })
             {
                 temporary.Write(directory + fragment, "#include <Base/Compiler.h>\n#if ROCKS_PLATFORM_WINDOWS\n#undef small\n#endif\n");
-                NoFailures(PolicyChecks.PlatformBoundary(temporary.Root, catalog));
+                NoFailures(PolicyChecks.PlatformBoundary(temporary.Root));
                 foreach (string wrong in new[] { guarded, "#include <Base/Compiler.h>\n#undef small\n",
                     "#include <Base/Compiler.h>\n#if ROCKS_PLATFORM_WINDOWS\n#pragma once\n#undef small\n#endif\n" })
                 {
                     temporary.Write(directory + fragment, wrong);
-                    Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count, "wrong repeatedly included header accepted: " + wrong);
+                    Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root).Count, "wrong repeatedly included header accepted: " + wrong);
                 }
 
                 File.Delete(Path.Combine(temporary.Root, directory + fragment));
@@ -1315,7 +1297,6 @@ internal static partial class SelfTests
         suite.Add("Policy.TargetMacroControls", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Base");
             // 정의 헤더는 원시 매크로로 ROCKS_ARCH_*·ROCKS_PLATFORM_*를 정하고 검증한다. 두 검사 모두 허용한다.
             temporary.Write("Core/Source/Runtime/Base/Public/Base/Compiler.h",
                 "#if defined(__x86_64__) || defined(_M_X64)\n#endif\n#if ROCKS_PLATFORM_MAC && !defined(__APPLE__)\n#endif\n");
@@ -1324,7 +1305,7 @@ internal static partial class SelfTests
             temporary.Write(probe, "#include <Base/Compiler.h>\n// __APPLE__ is decided by Compiler.h\n#if ROCKS_ARCH_ARM64 && \\\n" +
                 "    ROCKS_PLATFORM_MAC\n#endif\n#if defined(__ARM_FEATURE_AES)\n#endif\nif constexpr (rocks::IsMac) {}\n");
             NoFailures(PolicyChecks.TargetMacros(temporary.Root));
-            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root, catalog));
+            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root));
 
             foreach (string source in new[] { "#if defined(__aarch64__)\n#endif", "#ifdef _M_X64\n#endif", "#elif defined(__APPLE__)",
                 "#if !defined(_WIN32)\n#endif", "#if __ANDROID__ && 1\n#endif", "#ifndef __linux__\n#endif",
@@ -1356,7 +1337,7 @@ internal static partial class SelfTests
 
             // 정의 헤더라도 OS 헤더·API는 platform-boundary가 막는다(모든 번역 단위가 포함한다).
             temporary.Write("Core/Source/Runtime/Base/Public/Base/Compiler.h", "#if ROCKS_PLATFORM_WINDOWS && !defined(_WIN32)\n#endif\n#include <Windows.h>\n");
-            Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root, catalog).Count, "OS header accepted in Compiler.h");
+            Verify.Equal(1, PolicyChecks.PlatformBoundary(temporary.Root).Count, "OS header accepted in Compiler.h");
         });
         suite.Add("Policy.TargetIntrinsicControls", () =>
         {
@@ -1484,7 +1465,6 @@ internal static partial class SelfTests
         suite.Add("Policy.TestAccessControls", () =>
         {
             using TemporaryDirectory temporary = new();
-            var catalog = PolicyTestCatalog.ForModules("Core/Source/Runtime/Crypto", "Engine/Source/Runtime/Probe");
             const string access = "Core/Source/Runtime/Crypto/Private/AeadSequenceTestAccess.h";
             const string module = "Core/Source/Runtime/Crypto/Private/Aead.cpp";
             const string sodium = "Core/Source/Runtime/Crypto/Private/Sodium/SodiumRuntime.cpp";
@@ -1503,13 +1483,13 @@ internal static partial class SelfTests
                 "const char* raw = R\"(\n#include \"AeadSequenceTestAccess.h\"\n)\";\n");
             temporary.Write(sodium, "void Init() { randombytes_set_implementation(&impl); sodium_set_misuse_handler(&Misuse); }\n");
             temporary.Write(probe, "void Clean();\n");
-            NoFailures(PolicyChecks.TestAccess(temporary.Root, catalog));
+            NoFailures(PolicyChecks.TestAccess(temporary.Root));
 
             void ExpectOne(string file, string source, string rule)
             {
                 string original = File.Exists(temporary.FilePath(file)) ? File.ReadAllText(temporary.FilePath(file)) : "";
                 temporary.Write(file, original + source + "\n");
-                var failures = PolicyChecks.TestAccess(temporary.Root, catalog);
+                var failures = PolicyChecks.TestAccess(temporary.Root);
                 Verify.That(failures.Count == 1 && failures[0].Rule == rule &&
                     failures[0].Line == original.Count(character => character == '\n') + 1,
                     $"{rule} escaped audit in {file}: {source}\n{string.Join('\n', failures)}");
@@ -1532,7 +1512,7 @@ internal static partial class SelfTests
                 "Core/Source/Runtime/Crypto/Public/Crypto/Private/AeadTestAccess.h" })
             {
                 temporary.Write(header, "#pragma once\n");
-                var location = PolicyChecks.TestAccess(temporary.Root, catalog);
+                var location = PolicyChecks.TestAccess(temporary.Root);
                 Verify.That(location.Count == 1 && location[0].Rule == "test-access-location",
                     $"public test access header accepted: {header}\n{string.Join('\n', location)}");
                 File.Delete(temporary.FilePath(header));
@@ -1557,141 +1537,6 @@ internal static partial class SelfTests
                     ExpectOne(file, source, "global-hook");
                 }
             }
-        });
-        suite.Add("Policy.ModuleSourceOwnershipRejectsOrphans", () =>
-        {
-            using TemporaryDirectory temporary = new();
-            temporary.Write("Engine/Source/Runtime/Ghost/Public/Ghost.h", "#pragma once\n");
-            temporary.Write("Engine/Source/Other/Ghost/Public/Ghost.h", "#pragma once\n");
-            temporary.Write("Core/Source/Developer/TestSupport/Private/Probe.cpp", "void Probe();\n");
-            temporary.Write("Engine/Plugins/Source/Probe/Resources/Preview.cpp", "void Preview();\n");
-            temporary.Write("Engine/Plugins/Source/Probe/Public/Preview.cpp", "void Preview();\n");
-            temporary.Write("Engine/Plugins/Source/Probe/Source/Ghost/Public/Ghost.h", "#pragma once\n");
-            temporary.Write("Engine/Plugins/Orphan/Source/Ghost/Public/Ghost.h", "#pragma once\n");
-            temporary.Write("Engine/Plugins/Orphan/Source/Ghost/Other/Ghost.cpp", "void Ghost();\n");
-            temporary.Write("Engine/Plugins/Orphan/Source/Ghost/Ghost.cpp", "void Ghost();\n");
-            var catalog = new ModuleSourceCatalog([], ["Engine/Plugins/Source/Probe"]);
-            var failures = PolicyChecks.ModuleSourceOwnership(temporary.Root, catalog);
-            Verify.That(failures.Count == 6 && failures.All(failure => failure.Rule == "module-source-owner") &&
-                failures.Any(failure => failure.Path == "Engine/Source/Runtime/Ghost/Public/Ghost.h") &&
-                failures.Any(failure => failure.Path == "Engine/Source/Other/Ghost/Public/Ghost.h") &&
-                failures.Any(failure => failure.Path == "Engine/Plugins/Source/Probe/Source/Ghost/Public/Ghost.h") &&
-                failures.Any(failure => failure.Path == "Engine/Plugins/Orphan/Source/Ghost/Public/Ghost.h") &&
-                failures.Any(failure => failure.Path == "Engine/Plugins/Orphan/Source/Ghost/Other/Ghost.cpp") &&
-                failures.Any(failure => failure.Path == "Engine/Plugins/Orphan/Source/Ghost/Ghost.cpp"),
-                "unowned module source escaped the policy or a plugin resource was rejected: " + string.Join('\n', failures));
-        });
-        suite.Add("Policy.ModuleSourceCatalogFindsExactOwners", () =>
-        {
-            var catalog = new ModuleSourceCatalog([
-                ("Engine/Source/Runtime/Networking/HttpRequest", "HttpRequest"),
-                ("Engine/Source/Runtime/Networking/HttpRequestExtra", "HttpRequestExtra"),
-                ("Engine/Plugins/Tools/Probe/Source/Probe", "Probe")
-            ]);
-            Verify.That(catalog.Find("Engine/Source/Runtime/Networking/HttpRequest/Public/HttpRequest/Request.h") == ("HttpRequest", "Public"),
-                "nested public header has the wrong owner");
-            Verify.That(catalog.Find("Engine/Source/Runtime/Networking/HttpRequest/Private/Tests/Probe.cpp") == ("HttpRequest", "Private"),
-                "private Tests directory was mistaken for module Tests");
-            Verify.That(catalog.Find("Engine/Source/Runtime/Networking/HttpRequestExtra/Tests/Probe.cpp") == ("HttpRequestExtra", "Tests"),
-                "module with a shared prefix has the wrong owner");
-            Verify.That(catalog.Find("Engine/Plugins/Tools/Probe/Source/Probe/Public/Probe.h") == ("Probe", "Public"),
-                "plugin header has the wrong owner");
-            Verify.That(catalog.Find("Engine/Source/Runtime/Networking/Unknown/Tests/Probe.cpp") is null &&
-                catalog.Find("Engine/Source/Runtime/Networking/HttpRequest/../Other/Probe.cpp") is null,
-                "unknown or non-canonical path acquired a module owner");
-            if (OperatingSystem.IsWindows())
-            {
-                Verify.That(catalog.Find("engine/source/runtime/networking/httprequest/PRIVATE/Tests/Probe.cpp") == ("HttpRequest", "Private"),
-                    "Windows path case changed the module area");
-            }
-
-            bool duplicateRejected = false;
-            try
-            {
-                _ = new ModuleSourceCatalog([("Engine/Source/Runtime/A", "Probe"), ("Engine/Source/Runtime/B", "probe")]);
-            }
-            catch (ArgumentException)
-            {
-                duplicateRejected = true;
-            }
-
-            Verify.That(duplicateRejected, "case-insensitive duplicate module names were accepted");
-        });
-        suite.Add("Policy.NestedModuleBackendBoundaries", () =>
-        {
-            using TemporaryDirectory temporary = new();
-            const string engine = "Engine/Source/Runtime/Private/Networking/HttpRequest";
-            const string platform = "Core/Source/Runtime/Platform/PlatformBase";
-            var catalog = new ModuleSourceCatalog([(engine, "HttpRequest"), (platform, "PlatformBase")]);
-            temporary.Write(engine + "/Private/Win64/Probe.cpp", "#include <Windows.h>\n");
-            temporary.Write(platform + "/Private/Win64/Probe.cpp", "#include <Windows.h>\n");
-            temporary.Write(platform + "/Public/Platform/Win64/Probe.h",
-                "#pragma once\n#include <Base/Compiler.h>\n#if ROCKS_PLATFORM_WINDOWS\n#include <Windows.h>\n#endif\n");
-            NoFailures(PolicyChecks.PlatformBoundary(temporary.Root, catalog));
-
-            string[] invalid = [engine + "/Public/Private/TestAccess.h", engine + "/Tests/Private/Win64/Probe.cpp",
-                "Core/Source/Developer/TestSupport/Private/Mac/Win64/Probe.mm"];
-            temporary.Write(invalid[0], "#pragma once\n");
-            temporary.Write(invalid[1], "#include <Windows.h>\n");
-            temporary.Write(invalid[2], "#include <Platform/Win64/WideString.h>\n");
-            var access = PolicyChecks.TestAccess(temporary.Root, catalog);
-            Verify.That(access.Any(failure => failure.Path == invalid[0] && failure.Rule == "test-access-location"),
-                "nested public test access header was accepted");
-            var platformFailures = PolicyChecks.PlatformBoundary(temporary.Root, catalog);
-            Verify.That(platformFailures.Any(failure => failure.Path == invalid[1] && failure.Rule == "platform-boundary") &&
-                platformFailures.Any(failure => failure.Path == invalid[2] && failure.Rule == "platform-boundary"),
-                "nested non-Windows backend was accepted: " + string.Join('\n', platformFailures));
-        });
-        suite.Add("Policy.NestedModulePublicHeaderStorage", () =>
-        {
-            using TemporaryDirectory temporary = new();
-            const string module = "Engine/Source/Runtime/Networking/HttpRequest";
-            const string header = module + "/Public/HttpRequest/Request.h";
-            temporary.Write(module + "/HttpRequest.Build.cs", "public sealed class HttpRequest : EngineModuleRules { }\n");
-            temporary.Write(header, "extern thread_local int requestCount;\n");
-
-            var catalog = new ModuleSourceCatalog([(module, "HttpRequest")]);
-            var failures = PolicyChecks.PublicHeaderStaticStorage(temporary.Root, catalog);
-            Verify.That(failures.Count == 1 && failures[0].Path == header && failures[0].Rule == "public-header-static-storage",
-                "nested module public header escaped the static storage policy: " + string.Join('\n', failures));
-        });
-        suite.Add("Policy.NestedCoreTypeKeyExemption", () =>
-        {
-            using TemporaryDirectory temporary = new();
-            const string module = "Core/Source/Runtime/Foundation/Core";
-            var catalog = new ModuleSourceCatalog([(module, "Core")]);
-            const string tagged = "template<class T> inline char Tag = 0; const void* Key() { return &Tag<int>; }\n";
-            temporary.Write(module + "/Public/Core/TypeKey.h", tagged);
-            NoFailures(PolicyChecks.PublicHeaderTypeTags(temporary.Root, catalog));
-            temporary.Write(module + "/Public/Core/Other.h", tagged);
-            var failures = PolicyChecks.PublicHeaderTypeTags(temporary.Root, catalog);
-            Verify.That(failures.Count == 1 && failures[0].Path == module + "/Public/Core/Other.h",
-                "nested Core type tag exemption applied to the wrong header: " + string.Join('\n', failures));
-        });
-        suite.Add("Policy.NestedModuleBoundaries", () =>
-        {
-            using TemporaryDirectory temporary = new();
-            const string module = "Engine/Source/Runtime/Networking/HttpRequest";
-            const string header = module + "/Public/HttpRequest/Request.h";
-            const string tests = module + "/Tests/RequestTests.cpp";
-            const string privateTest = module + "/Private/Tests/Request.cpp";
-            temporary.Write(module + "/HttpRequest.Build.cs", "public sealed class HttpRequest : EngineModuleRules { }\n");
-            temporary.Write(header, "class ROCKS_HTTPREQUEST_API Request {};\n");
-            temporary.Write(tests, "#if ROCKS_TESTING\n#endif\n");
-            var catalog = new ModuleSourceCatalog([(module, "HttpRequest")]);
-            NoFailures(PolicyChecks.ModuleApiMacros(temporary.Root, catalog));
-            NoFailures(PolicyChecks.TestAccess(temporary.Root, catalog));
-
-            temporary.Write(header, "class ROCKS_NETWORKING_API Request {};\n");
-            var macroFailures = PolicyChecks.ModuleApiMacros(temporary.Root, catalog);
-            Verify.That(macroFailures.Count == 1 && macroFailures[0].Path == header,
-                "nested module accepted another module's export macro: " + string.Join('\n', macroFailures));
-            temporary.Write(header, "class ROCKS_HTTPREQUEST_API Request {};\n");
-
-            temporary.Write(privateTest, "#if ROCKS_TESTING\n#endif\n");
-            var accessFailures = PolicyChecks.TestAccess(temporary.Root, catalog);
-            Verify.That(accessFailures.Count == 1 && accessFailures[0].Path == privateTest && accessFailures[0].Rule == "testing-macro",
-                "nested Private/Tests escaped the testing macro policy: " + string.Join('\n', accessFailures));
         });
         suite.Add("Policy.CompilerFlagsAndResponseFileControls", () =>
         {

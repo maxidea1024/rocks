@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using Rocks.Tooling.Checks;
 using Rocks.Tooling.Common;
 
 namespace Rocks.ToolTests;
@@ -266,8 +265,6 @@ internal sealed class TestSuite
 internal sealed class Options
 {
     private readonly Dictionary<string, string> values = new(StringComparer.Ordinal);
-    private string? root;
-    private ModuleSourceCatalog? policyCatalog;
 
     public List<string> ClangArguments { get; } = [];
 
@@ -286,9 +283,7 @@ internal sealed class Options
     // third-party·표 생성·format 명령: 대상을 실제로 고친다(없으면 차이만 보고).
     public bool Write { get; private set; }
 
-    public string Root => root ??= Path.GetFullPath(Required("root"));
-
-    public ModuleSourceCatalog PolicyCatalog => policyCatalog ??= PolicyTestCatalog.ForRepository(Root);
+    public string Root => Path.GetFullPath(Required("root"));
 
     public string? Json => Optional("json");
 

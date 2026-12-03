@@ -49,14 +49,14 @@ public static partial class PolicyChecks
     /// NumberText·StringBuilder(정수 연산만 쓰는 변환)를 쓴다. 주석·문자열 안의 이름과 멤버(.·->)·한정 이름(X::)은 대상이
     /// 아니다. 이름 자체를 보므로 함수 포인터(&amp;strtod)·여러 줄 호출도 잡는다.
     /// </summary>
-    public static IReadOnlyList<CheckFailure> CrtNumberConversions(string root, ModuleSourceCatalog catalog)
+    public static IReadOnlyList<CheckFailure> CrtNumberConversions(string root)
     {
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, ["Core/Source/Runtime", "Core/Source/Developer", "Engine/Source/Runtime",
                      "Engine/Source/Developer", "Engine/Source/Editor", "Engine/Plugins"]))
         {
             string relative = Relative(root, path);
-            if (IsTestSource(relative, catalog))
+            if (IsTestSource(relative))
             {
                 continue;
             }

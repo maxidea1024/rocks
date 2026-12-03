@@ -61,21 +61,17 @@ public static partial class PolicyChecks
     /// lexical 검사의 한계: 매크로로 만든 include 경로(<c>#include MACRO</c>), 공개 헤더가 friend로 선언한 접근점 이름을 제품 코드가
     /// 직접 정의하는 형태, 일반 내부 헤더에 둔 가변 전역은 잡지 않는다(의도적 우회이거나 설계 규칙이므로 리뷰가 맡는다).
     /// </summary>
-    public static IReadOnlyList<CheckFailure> TestAccess(string root, ModuleSourceCatalog catalog)
+    public static IReadOnlyList<CheckFailure> TestAccess(string root)
     {
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            var owner = catalog.Find(relative);
-            bool testSource = IsTestSource(relative, owner);
+            bool testSource = IsTestSource(relative);
             bool accessHeader = relative.EndsWith("TestAccess.h", StringComparison.Ordinal);
             string text = File.ReadAllText(path, StrictUtf8);
             string code = WithoutCommentsAndLiterals(text);
-            bool privateArea = owner is (_, "Private") ||
-                (owner is null && (relative.StartsWith("Programs/", StringComparison.Ordinal) ||
-                    relative.StartsWith(TestSupportRoot, StringComparison.Ordinal)) && IsUnderPrivateDirectory(relative));
-            if (accessHeader && !privateArea)
+            if (accessHeader && !IsUnderPrivateDirectory(relative))
             {
                 failures.Add(new(relative, 0, "test-access-location",
                     "*TestAccess.h test access point must live in a module Private/ directory"));

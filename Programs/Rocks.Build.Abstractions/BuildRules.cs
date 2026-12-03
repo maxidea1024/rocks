@@ -41,13 +41,6 @@ public abstract class ModuleRules
     public abstract NativeModuleInput Configure(BuildContext context);
 }
 
-/// <summary>규칙이 반환한 모듈 입력과 규칙 자체의 계약을 대조한다.</summary>
-public interface IModuleRuleValidation
-{
-    /// <summary>규칙 평가 직후 호출하며 계약을 어겼으면 예외를 던진다.</summary>
-    void ValidateModuleInput(BuildContext context, NativeModuleInput input);
-}
-
 // 리플렉션 메타데이터는 모듈이 소유한다(ModuleDirectory — 리플렉션 헤더는 빌드가 표지로 찾는다, Docs/Design/ReflectionFoundations.ko.md 1.10절). 타깃은 모듈만 고른다.
 public abstract class TargetRules
 {

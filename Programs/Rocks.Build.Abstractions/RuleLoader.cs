@@ -424,14 +424,7 @@ public static class RuleLoader
     {
         try
         {
-            ModuleRules rules = Create<ModuleRules>(type);
-            NativeModuleInput input = rules.Configure(context);
-            if (rules is IModuleRuleValidation validation)
-            {
-                validation.ValidateModuleInput(context, input);
-            }
-
-            return input;
+            return Create<ModuleRules>(type).Configure(context);
         }
         catch (Exception error)
         {

@@ -10,16 +10,11 @@ internal static partial class SelfTests
 
     private static void RegisterCVarRegistration(TestSuite suite, Options options)
     {
-        suite.Add("Policy.RepositoryCVarRegistrations", () => NoFailures(PolicyChecks.CVarRegistrations(options.Root, options.PolicyCatalog)));
+        suite.Add("Policy.RepositoryCVarRegistrations", () => NoFailures(PolicyChecks.CVarRegistrations(options.Root)));
         suite.Add("Policy.CVarRegistrationControls", () =>
         {
             using TemporaryDirectory temporary = new();
             const string module = "Engine/Source/Runtime/Probe/";
-            var catalog = new ModuleSourceCatalog([
-                ("Engine/Source/Runtime/Probe", "Probe"),
-                ("Engine/Source/Runtime/Other", "Other"),
-                ("Core/Source/Runtime/Config", "Config")
-            ]);
             temporary.Write(module + "Probe.Build.cs", CVarModuleRule);
 
             // namespace 범위·클래스 밖 static 멤버 정의·클래스 안 inline static 멤버·묶음·명령 핸들이 같은 모듈의 다른 파일에서
@@ -60,7 +55,7 @@ internal static partial class SelfTests
             temporary.Write("Engine/Source/Runtime/Probe/Tests/ProbeTests.cpp",
                 "CVar<int32> Unregistered = cvar::Var(\"render.t\", 1).Help(\"x\");\n" +
                 "void Test() { CVar<int32> local = cvar::Var(\"render.l\", 1).Help(\"x\"); }\n");
-            NoFailures(PolicyChecks.CVarRegistrations(temporary.Root, catalog));
+            NoFailures(PolicyChecks.CVarRegistrations(temporary.Root));
 
             // 빠뜨린 등록(복사·직접·중괄호 초기화, 쉼표 뒤 선언자), 함수 본문(멤버 함수·함수 안 static 포함) 안의 정의, 다른
             // 모듈의 Register, 핸들 타입 별칭, const·constexpr·thread_local 핸들, 비정적 멤버 핸들은 위반이다.
@@ -90,7 +85,7 @@ internal static partial class SelfTests
             foreach (string source in rejected)
             {
                 temporary.Write(module + "Private/Extra.cpp", "// first line\n" + source + "\n");
-                var failures = PolicyChecks.CVarRegistrations(temporary.Root, catalog);
+                var failures = PolicyChecks.CVarRegistrations(temporary.Root);
                 Verify.That(failures.Count == 1 && failures[0].Line == 2 &&
                     failures[0].ToString().Contains("cvar-registration", StringComparison.Ordinal),
                     $"CVar registration escaped audit: {source}\n{string.Join('\n', failures)}");
@@ -101,9 +96,9 @@ internal static partial class SelfTests
             const string cvarHeader = "Core/Source/Runtime/Config/Public/Config/CVarProbe.h";
             temporary.Write("Core/Source/Runtime/Config/Config.Build.cs", CVarModuleRule);
             temporary.Write(cvarHeader, "#pragma once\n#include <Config/CVarDefinition.h>\n// #define X 1\n");
-            NoFailures(PolicyChecks.CVarRegistrations(temporary.Root, catalog));
+            NoFailures(PolicyChecks.CVarRegistrations(temporary.Root));
             temporary.Write(cvarHeader, "#pragma once\n#  define CVAR_HELPER(x) x\n");
-            var macro = PolicyChecks.CVarRegistrations(temporary.Root, catalog);
+            var macro = PolicyChecks.CVarRegistrations(temporary.Root);
             Verify.That(macro.Count == 1 && macro[0].Line == 2 && macro[0].ToString().Contains("cvar-macro", StringComparison.Ordinal),
                 "#define in a CVar source escaped audit: " + string.Join('\n', macro));
         });
