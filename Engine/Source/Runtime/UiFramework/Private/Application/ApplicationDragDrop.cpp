@@ -95,6 +95,76 @@ bool Application::IsDragging(uint32 user) const noexcept {
     return FindUserDrag(user) < drags_.Size();
 }
 
+Result<void> Application::RegisterDragCandidate(const SharedPtr<Element>& element) noexcept {
+    if (!element) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+    for (const auto& candidate : dragCandidates_) {
+        if (candidate.element.Lock().Get() == element.Get()) {
+            return Result<void>::Success();
+        }
+    }
+    auto added = dragCandidates_.TryPushBack({WeakPtr<Element>(element), false});
+    if (added) {
+        RefreshDragCandidates();
+    }
+    return added;
+}
+
+void Application::UnregisterDragCandidate(const Element& element) noexcept {
+    for (usize i = 0; i < dragCandidates_.Size();) {
+        auto target = dragCandidates_[i].element.Lock();
+        if (!target || target.Get() == &element) {
+            const bool notify = target && dragCandidates_[i].visible;
+            (void)dragCandidates_.TryRemoveAt(i);
+            if (notify) {
+                target->OnDragCandidateChanged(false);
+            }
+        } else {
+            ++i;
+        }
+    }
+    if (refreshingDragCandidates_) {
+        dragCandidatesDirty_ = true;
+    }
+}
+
+void Application::RefreshDragCandidates() noexcept {
+    if (refreshingDragCandidates_) {
+        dragCandidatesDirty_ = true;
+        return;
+    }
+    refreshingDragCandidates_ = true;
+    do {
+        dragCandidatesDirty_ = false;
+        for (usize i = 0; i < dragCandidates_.Size();) {
+            auto target = dragCandidates_[i].element.Lock();
+            if (!target) {
+                (void)dragCandidates_.TryRemoveAt(i);
+                continue;
+            }
+            bool visible = false;
+            for (const auto& drag : drags_) {
+                const auto root = DragRoot(drag);
+                if (root && target->IsInputPathActive(*root, true, true) &&
+                    target->CanAcceptDragCandidate(*drag.operation)) {
+                    visible = true;
+                    break;
+                }
+            }
+            if (dragCandidates_[i].visible != visible) {
+                dragCandidates_[i].visible = visible;
+                target->OnDragCandidateChanged(visible);
+                if (dragCandidatesDirty_) {
+                    break;
+                }
+            }
+            ++i;
+        }
+    } while (dragCandidatesDirty_);
+    refreshingDragCandidates_ = false;
+}
+
 DragOperation* Application::ActiveDrag(uint32 user) const noexcept {
     const usize index = FindUserDrag(user);
     return index < drags_.Size() ? drags_[index].operation.Get() : nullptr;
@@ -262,6 +332,7 @@ Result<void> Application::BeginDrag(const PointerEvent& event, SharedPtr<DragOpe
                               id,
                               scoped ? WeakPtr<Element>(root) : WeakPtr<Element>{},
                               scoped});
+    RefreshDragCandidates();
     // 장식을 붙이면 루트를 감쌀 수 있어(hit grid 무효) 경로를 먼저 구한다.
     UpdateDragPath(event.source, event.userId, event.pointerId, event.position);
     if (IsActiveDrag(event.source, event.userId, event.pointerId, id)) {
@@ -429,6 +500,7 @@ void Application::EndDrag(usize index, DragEndReason reason, const PointerEvent*
     // 상태를 먼저 비운다(UE 5616–5619행 — 콜백 안의 CancelDrag·새 끌기가 두 번 끝내지 않는다).
     DragState drag = Move(drags_[index]);
     (void)drags_.TryRemoveAt(index);
+    RefreshDragCandidates();
     ClearDragDetect(drag.source, drag.user, drag.pointer);
 
     Array<SharedPtr<Element>> path(allocator_);

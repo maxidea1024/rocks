@@ -304,6 +304,10 @@ public:
     virtual DragOverReply OnDragOver(const DragEvent& event) noexcept;
     // 여기에 놓았다. 처리하면 true(bubble이 멈추고 연산은 Dropped로 끝난다).
     virtual bool OnDrop(const DragEvent& event) noexcept;
+    // 후보 판정은 드래그 시작 시 호출되며 UI나 데이터를 변경하지 않아야 한다.
+    virtual bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept;
+    // 등록된 대상의 후보 상태가 변경되었을 때만 호출된다.
+    virtual void OnDragCandidateChanged(bool candidate) noexcept;
 
     // 키보드 focus를 받을 수 있는 Element만 재정의한다.
     virtual bool SupportsKeyboardFocus() const noexcept;

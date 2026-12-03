@@ -1581,6 +1581,10 @@ int VerifyDragDrop(Application& app, DockManager& area, const DragDropPage& page
         !app.UpdatePaintCache(viewport, 1) || !Reveal(app, *sample->list, viewport)) {
         return DragDetectFailed;
     }
+    if (!app.RegisterDragCandidate(sample->colorZone) ||
+        !app.RegisterDragCandidate(sample->anyZone)) {
+        return DragDetectFailed;
+    }
 
     const auto pointer = [&app](PointerEventType type, Vec2 at) noexcept {
         return static_cast<bool>(app.RoutePointer({type, at}));
@@ -1605,7 +1609,8 @@ int VerifyDragDrop(Application& app, DockManager& area, const DragDropPage& page
     const Optional<Vec2> colorAt = Center(sample->colorZone.Get());
     const Optional<Vec2> anyAt = Center(sample->anyZone.Get());
     if (!colorAt || !anyAt || !pointer(PointerEventType::Down, *redAt) ||
-        !pointer(PointerEventType::Move, *redAt + step) || !app.IsDragging(0) || !paint() ||
+        !pointer(PointerEventType::Move, *redAt + step) || !app.IsDragging(0) ||
+        !sample->colorZone->IsDragCandidate() || !sample->anyZone->IsDragCandidate() || !paint() ||
         !pointer(PointerEventType::Move, *colorAt)) {
         return DragHighlightFailed;
     }
@@ -1621,7 +1626,8 @@ int VerifyDragDrop(Application& app, DockManager& area, const DragDropPage& page
 
     // 238: 놓으면 받은 곳에 이름이 들고 칩이 빠진다(이동). Ctrl이면 칩이 남는다(복사).
     if (!pointer(PointerEventType::Up, *colorAt) || app.IsDragging(0) ||
-        sample->colorZone->DropCount() != 1 || red.GetVisibility() != Visibility::Collapsed) {
+        sample->colorZone->DropCount() != 1 || sample->colorZone->IsDragCandidate() ||
+        sample->anyZone->IsDragCandidate() || red.GetVisibility() != Visibility::Collapsed) {
         return DragDropResultFailed;
     }
 

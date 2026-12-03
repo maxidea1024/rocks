@@ -128,6 +128,10 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     const ThemeColors& theme = list.Theme();
     LinearColor outline = theme.Get(ThemeSlot::DropdownOutline);
     float width = DropZoneOutline;
+    if (candidate_) {
+        outline = theme.Get(ThemeSlot::Primary);
+        outline.a *= 0.45f;
+    }
     if (verdict_) {
         outline = theme.Get(verdict_.Value() ? ThemeSlot::Primary : ThemeSlot::Error);
         width = DropZoneVerdictOutline;
@@ -148,6 +152,17 @@ bool DropZone::Accepts(const DragOperation* operation) const noexcept {
     return !externalFilesOnly_ &&
            (colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
                         : DragOperationCast<GalleryDragOperation>(operation) != nullptr);
+}
+
+bool DropZone::CanAcceptDragCandidate(const DragOperation& operation) const noexcept {
+    return Accepts(&operation);
+}
+
+void DropZone::OnDragCandidateChanged(bool candidate) noexcept {
+    if (candidate_ != candidate) {
+        candidate_ = candidate;
+        InvalidatePaint();
+    }
 }
 
 void DropZone::OnDragEnter(const DragEvent& event) noexcept {

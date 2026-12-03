@@ -23,6 +23,9 @@ public:
     usize DropCount() const noexcept;
     // 끄는 것이 위에 있으면 판정(받음·거부)이다.
     Optional<bool> Verdict() const noexcept;
+    bool IsDragCandidate() const noexcept {
+        return candidate_;
+    }
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
@@ -31,6 +34,8 @@ public:
     void OnDragLeave(const DragEvent& event) noexcept override;
     DragOverReply OnDragOver(const DragEvent& event) noexcept override;
     bool OnDrop(const DragEvent& event) noexcept override;
+    bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept override;
+    void OnDragCandidateChanged(bool candidate) noexcept override;
     void ShowFiles(Span<const String> paths) noexcept;
     void SetExternalDragOver(bool over) noexcept;
 
@@ -42,6 +47,7 @@ private:
     SharedPtr<DragDropStatus> status_;
     bool colorsOnly_;
     bool externalFilesOnly_;
+    bool candidate_ = false;
     String title_;
     String contents_;
     usize drops_ = 0;

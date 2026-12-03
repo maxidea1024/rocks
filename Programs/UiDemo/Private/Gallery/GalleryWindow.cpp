@@ -62,6 +62,16 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
         return Result<SharedPtr<MenuBar>>::Failure(ErrorCode::NotReady);
     }
 
+    if (dragDrop_.sample) {
+        auto registered = app.RegisterDragCandidate(dragDrop_.sample->colorZone);
+        if (registered) {
+            registered = app.RegisterDragCandidate(dragDrop_.sample->anyZone);
+        }
+        if (!registered) {
+            return Result<SharedPtr<MenuBar>>::Failure(registered.Error());
+        }
+    }
+
     return gallery::BuildMainMenu(context_, app, definitions_, *commands_, window, area,
                                   browserDock_, layout_.docking);
 }
