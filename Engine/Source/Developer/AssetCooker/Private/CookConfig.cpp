@@ -4,6 +4,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetNugget/NuggetReflected.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Object/AssetId.h>
 #include <Object/TypeRegistry.h>
@@ -12,6 +13,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogCookConfig{"AssetCooker"};
 
 using reflection_text::AssignmentTarget;
 using reflection_text::TextDiagnostics;
@@ -360,6 +363,16 @@ Result<void> ReadEngineContentSettings(const CookConfigContext& context, EngineC
         }
 
         if (parsed.Value().GetMount() != AssetMount::Engine) {
+            return reject(index, EngineRequiredAssetField::Path);
+        }
+
+        // 엔진 필수 에셋은 모든 게임에 들어가야 하므로 에디터 콘텐츠일 수 없다(10.5절 결정 4 —
+        // 있는 정상 경로가 왜 거부되는지 줄에 드러나지 않으므로 원인을 Log로 남긴다).
+        if (IsEngineEditorContent(parsed.Value())) {
+            Log::Error(LogCookConfig,
+                       "EngineContent.json requiredAssets[{Index}].path {Path} is under "
+                       "/Engine/Editor; editor content is never cooked",
+                       index, entry.path.View());
             return reject(index, EngineRequiredAssetField::Path);
         }
 

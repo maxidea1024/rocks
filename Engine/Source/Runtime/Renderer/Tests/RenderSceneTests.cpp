@@ -1,3 +1,5 @@
+#include "RendererTestMaterials.h"
+
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/BoxSphereBounds.h>
@@ -142,11 +144,13 @@ struct TestMesh {
     RenderMeshDesc desc;
 };
 
+// section 하나(머티리얼 없음 — 장면 표만 보는 시험, 23.4절 판정 Skip)인 인스턴스다.
 render::RenderInstanceDesc InstanceDesc(RenderMeshId mesh, const Mat4d& localToWorld) noexcept {
     render::RenderInstanceDesc desc;
     desc.mesh = mesh;
     desc.localToWorld = localToWorld;
     desc.actorWorldPosition = localToWorld.GetTranslation();
+    desc.sectionMaterials = renderer_test::NullSectionMaterials;
     return desc;
 }
 
@@ -372,23 +376,38 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial material(allocator, {});
+    REQUIRE(material.ready);
+    const render::RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, material.Desc()}};
     TestMesh mesh;
     const Mat4d placed =
         Mat4d::Scale(Vec3d(2.0, 2.0, 2.0)) * Mat4d::Translation(Vec3d(100.0, 0.0, 0.0));
 
     const RenderMeshAdd meshAdds[] = {{MeshId(0), mesh.desc}};
-    const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), placed)}};
+    render::RenderInstanceDesc drawn = InstanceDesc(MeshId(0), placed);
+    drawn.sectionMaterials = renderer_test::DrawSectionMaterials;
+    const RenderInstanceAdd adds[] = {{Instance(0), drawn}};
     RendererFramePacket added = Packet(SceneA);
+    added.changes.materialAdds = materialAdds;
     added.changes.meshAdds = meshAdds;
     added.changes.adds = adds;
     REQUIRE(renderer.ApplyFrame(added, renderer.FrameNumber() + 1));
     const RenderScene* scene = renderer.FindScene(SceneA);
     REQUIRE(scene != nullptr);
-    CHECK(scene->DrawItemRebuilds() == 1);
-    CHECK(
-        scene->DrawItem(0, render::MeshPass::DepthPrepass) ==
-        (render::DrawItemKey{render::MeshPass::DepthPrepass, MeshId(0), graphics::CullMode::Back}));
-    CHECK(scene->DrawItem(0, render::MeshPass::Velocity).pass == render::MeshPass::Velocity);
+    // 추가 한 번 + 머티리얼 추가 뒤 다시 만들기 한 번(23.4절 — 바뀐 머티리얼을 쓰는 행).
+    CHECK(scene->DrawItemRebuilds() == 2);
+    // Draw section 하나: 위치 전용 depth·velocity·base pass 순(23.4절 개정 32).
+    REQUIRE(scene->DrawItems(0).Size() == 3);
+    CHECK(scene->DrawItems(0)[0] ==
+          (render::DrawItemKey{
+              render::MeshPass::PositionDepth, MeshId(0), graphics::CullMode::Back, {}, 0}));
+    CHECK(scene->DrawItems(0)[1].pass == render::MeshPass::Velocity);
+    CHECK(scene->DrawItems(0)[2] ==
+          (render::DrawItemKey{render::MeshPass::BasePass, MeshId(0), graphics::CullMode::Back,
+                               renderer_test::DrawMaterialId, 0}));
 
     const BoxSphereBounds<double>& bounds = scene->WorldBounds(0);
     CHECK(bounds.origin == Vec3d(100.0, 0.0, 100.0));
@@ -401,7 +420,7 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
     RendererFramePacket moved = Packet(SceneA);
     moved.changes.transforms = same;
     REQUIRE(renderer.ApplyFrame(moved, renderer.FrameNumber() + 1));
-    CHECK(scene->DrawItemRebuilds() == 1);
+    CHECK(scene->DrawItemRebuilds() == 2);
 
     // 음수 행렬식(x 반전)은 Front로 다시 만든다.
     const RenderInstanceTransform mirrored[] = {
@@ -410,8 +429,8 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
     flipped.changes.transforms = mirrored;
     REQUIRE(renderer.ApplyFrame(flipped, renderer.FrameNumber() + 1));
     CHECK(scene->NegativeDeterminant(0));
-    CHECK(scene->DrawItemRebuilds() == 2);
-    CHECK(scene->DrawItem(0, render::MeshPass::DepthPrepass).cull == graphics::CullMode::Front);
+    CHECK(scene->DrawItemRebuilds() == 3);
+    CHECK(scene->DrawItems(0)[0].cull == graphics::CullMode::Front);
 
     const RenderInstanceFlagsUpdate flags[] = {{Instance(0), render::RenderInstanceCastShadow}};
     RendererFramePacket flagged = Packet(SceneA);
@@ -537,10 +556,10 @@ TEST(Renderer_SamePacketsSameSceneState) {
             CHECK(a->WorldBounds(row).origin == b->WorldBounds(row).origin);
             CHECK(a->WorldBounds(row).boxExtent == b->WorldBounds(row).boxExtent);
             CHECK(a->WorldBounds(row).sphereRadius == b->WorldBounds(row).sphereRadius);
-            CHECK(a->DrawItem(row, render::MeshPass::DepthPrepass) ==
-                  b->DrawItem(row, render::MeshPass::DepthPrepass));
-            CHECK(a->DrawItem(row, render::MeshPass::Velocity) ==
-                  b->DrawItem(row, render::MeshPass::Velocity));
+            REQUIRE(a->DrawItems(row).Size() == b->DrawItems(row).Size());
+            for (usize item = 0; item < a->DrawItems(row).Size(); ++item) {
+                CHECK(a->DrawItems(row)[item] == b->DrawItems(row)[item]);
+            }
         }
 
         CHECK(a->ContractViolations() == 0);
@@ -661,22 +680,25 @@ TEST(RenderScene_MovedRowRemovedAndReaddedStaysClean) {
 TEST(RenderScene_FrameNumberMustIncrease) {
     SystemAllocator allocator;
     render::RenderMeshTable meshes(allocator);
+    renderer_test::ReadyMaterials materials(allocator);
+    REQUIRE(materials.ready);
     RenderScene scene(allocator, SceneA);
     TestMesh mesh;
     REQUIRE(meshes.Add(MeshId(0), mesh.desc));
     const RenderInstanceAdd adds[] = {{Instance(0), InstanceDesc(MeshId(0), Mat4d::Identity())}};
     render::SceneChangeList changes;
     changes.adds = adds;
-    CHECK(scene.ApplyInstanceChanges(changes, meshes, 0).Error() == ErrorCode::InvalidArgument);
-    CHECK(scene.LiveCount() == 0);
-    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, 2));
-    CHECK(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, 2).Error() ==
+    CHECK(scene.ApplyInstanceChanges(changes, meshes, materials, 0).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, 1).Error() ==
+    CHECK(scene.LiveCount() == 0);
+    REQUIRE(scene.ApplyInstanceChanges(changes, meshes, materials, 2));
+    CHECK(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, materials, 2).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, materials, 1).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(scene.DirtyRows().Size() == 1);
-    REQUIRE(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, 3));
-    scene.Clear(meshes);
+    REQUIRE(scene.ApplyInstanceChanges(render::SceneChangeList{}, meshes, materials, 3));
+    scene.Clear(meshes, materials);
     CHECK(meshes.UserCount(MeshId(0)) == 0);
 }
 

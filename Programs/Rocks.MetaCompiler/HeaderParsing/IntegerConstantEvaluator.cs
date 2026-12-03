@@ -33,12 +33,13 @@ internal static class IntegerConstantEvaluator
     };
 
     /// <summary>
-    /// tokens를 평가한다. names는 이름 → 값, resolveType은 형식 토큰 → 정규 철자(캐스트·NumericLimits 인자)다.
+    /// tokens를 평가한다. names는 이름 → 값, resolveType은 형식 토큰 → 정규 철자(캐스트·NumericLimits 인자)다. resolveName은 names에 없는 이름(토큰을 이은
+    /// 철자, 예: <c>detail::Count</c>)을 찾는다(리플렉션 상수 — 이름 찾기 범위는 호출자가 정한다, 없으면 null).
     /// </summary>
     public static bool TryEvaluate(IReadOnlyList<CppToken> tokens, IReadOnlyDictionary<string, BigInteger> names,
-        Func<IReadOnlyList<CppToken>, string?> resolveType, out BigInteger value, out string? error)
+        Func<IReadOnlyList<CppToken>, string?> resolveType, out BigInteger value, out string? error, Func<string, BigInteger?>? resolveName = null)
     {
-        var parser = new Parser(tokens, names, resolveType);
+        var parser = new Parser(tokens, names, resolveType, resolveName);
         try
         {
             value = parser.Expression(0);
@@ -58,7 +59,22 @@ internal static class IntegerConstantEvaluator
         }
     }
 
-    private sealed class Parser(IReadOnlyList<CppToken> tokens, IReadOnlyDictionary<string, BigInteger> names, Func<IReadOnlyList<CppToken>, string?> resolveType)
+    /// <summary>정수 형식 정규 철자의 값 범위다(정수 형식이 아니면 거짓).</summary>
+    public static bool TryGetRange(string spelling, out BigInteger min, out BigInteger max)
+    {
+        if (!IntegerTypes.TryGetValue(spelling, out (int Bits, bool Signed) type))
+        {
+            min = max = BigInteger.Zero;
+            return false;
+        }
+
+        min = type.Signed ? -(BigInteger.One << (type.Bits - 1)) : BigInteger.Zero;
+        max = type.Signed ? (BigInteger.One << (type.Bits - 1)) - 1 : (BigInteger.One << type.Bits) - 1;
+        return true;
+    }
+
+    private sealed class Parser(IReadOnlyList<CppToken> tokens, IReadOnlyDictionary<string, BigInteger> names, Func<IReadOnlyList<CppToken>, string?> resolveType,
+        Func<string, BigInteger?>? resolveName)
     {
         private int index;
 
@@ -222,6 +238,11 @@ internal static class IntegerConstantEvaluator
                 if (names.TryGetValue(name, out BigInteger known) || names.TryGetValue(spelled[^1].Text, out known))
                 {
                     return known;
+                }
+
+                if (resolveName?.Invoke(name) is BigInteger constant)
+                {
+                    return constant;
                 }
 
                 index = start;

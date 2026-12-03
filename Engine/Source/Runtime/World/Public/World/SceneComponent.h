@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
+#include <Object/EditChange.h>
 #include <Object/ObjectRefs.h>
 #include <Meta/Annotations.h>
 #include <World/Component.h>
@@ -98,9 +100,9 @@ TransformComponentBounds(const ComponentBounds& local, const Mat4d& localToWorld
 //
 // 리플렉션(Docs/Design/ReflectionFoundations.ko.md 9.1절): Component의 WorldOnly를 물려받는
 // 리플렉션 클래스다. 영속 필드는 relativeTransform(Core 값 타입 Transform — CoreTypeBindings 미러
-// 경유)이고 ReadOnly다: 경로·리플렉션 쓰기는 MarkDirty·검증을 거치지 않으므로
-// SetRelativeTransform만 쓴다(CU5 setter hook 전에는 에디터에서 경로로 편집할 수 없다 — UE
-// EditAnywhere와 다른 제약). 월드 행렬 캐시·부모·자식은 ROCKS_NATIVE다. 부착 부모는 영속
+// 경유)이고 ReadOnly 통지 필드다: 경로·리플렉션·편집 쓰기는 생성 setter(AssignRelativeTransform)를
+// 지나 전파를 World 대기열로 미룬다(Docs/Design/WorldEditing.ko.md 3.1절 — UE EditAnywhere와 같은
+// 편집 가능). 월드 행렬 캐시·부모·자식은 ROCKS_NATIVE다. 부착 부모는 영속
 // attachParent(WeakObjectRef — 같은 그래프 안 대상만 보존)·attachSocket으로 저장하고, 레벨 편입
 // (World::AdoptLevel — Docs/Design/EngineRuntime 29절)이 부모·자식 목록을 다시 만든다(children은
 // parent에서 유도되는 값이다).
@@ -403,14 +405,40 @@ private:
     // 링크만 바꾼다(검사·규칙 계산 뒤).
     Result<void> LinkParent(ObjectHandle parent, StringView socket) noexcept;
     void ApplyVisibility(bool visible, bool hidden, bool setVisible, bool propagate) noexcept;
+    // 가시성이 바뀐 뒤의 효과(Render 상태 dirty·OnVisibilityChanged)다.
+    void NotifyVisibilityChanged() noexcept;
 
     void MarkDirty() noexcept;
+    // relativeTransform·절대 플래그·가시성 setter의 Apply다. 쓰기 borrow·통지 묶음 안에서
+    // 불리므로 다른 객체·사용자 콜백을 건드리지 않고 미룬 편집 효과만 표시한다(WorldEditing 3.1절
+    // 3항). relativeTransform 값이 Transform::IsValid가 아니면 경고 로그를 남긴다(편집 경로는
+    // 받는다 — 3.1절 4항).
+    void OnRelativeTransformAssigned() noexcept;
+    void OnAbsoluteAssigned() noexcept;
+    void OnVisibilityAssigned() noexcept;
+    // 미룬 편집 효과 중 이 클래스 몫(EditEffect Transform·AbsoluteFlags·Visibility 비트)을 지금
+    // 한다. 실행 중 API는 setter 직후, 편집·undo는 World::FlushDeferredEditEffects가 부른다.
+    void ApplyEditEffects(uint8 effects) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 경로의 상태 검사다(WorldEditing 3.1절 5항): Tryout·게임 World에서 시작한 Static·
+    // Stationary Component의 변환·절대 플래그 편집을 거부한다(편집 World는 허용 — CheckMovable과
+    // 같은 규칙).
+    Result<void> BeforeEdit(const EditChange& change) noexcept;
+#endif
     // 부모 frame(부모 기준 socket Transform × 부모 월드) 행렬이다. 부모가 없으면 단위다.
     Mat4d ParentFrameMatrix() const noexcept;
     Result<void> AddChild(ObjectHandle child) noexcept;
     void RemoveChild(ObjectHandle child) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "relativeTransform", ScriptReadOnly) Transform relative_;
+    // 상대 Transform이다. ReadOnly를 유지하고 setter를 둔다(Docs/Design/WorldEditing.ko.md 3.1절 —
+    // 리플렉션·경로 쓰기·EditField·undo가 setter·Apply를 지난다). 실행 중 API
+    // SetRelativeTransform은 검사(무효 값·Mobility 거부) 뒤 같은 setter를 부른다(통지 지점 하나 —
+    // WE-D7·WE-D16). 편집 경로는 무효 값을 받고 Apply가 경고를 남긴다(UE와 같다 — WE-D8), Mobility
+    // 검사는 BeforeEdit다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnRelativeTransformAssigned",
+                   Name = "relativeTransform", ScriptReadOnly)
+    Transform relative_;
+    ROCKS_SETTER(AssignRelativeTransform, relative_)
     // 월드 행렬 캐시다(Component::world_를 가리지 않게 worldMatrix_라 한다).
     ROCKS_NATIVE() mutable Mat4d worldMatrix_;
     ROCKS_NATIVE() mutable bool worldDirty_ = true;
@@ -421,15 +449,33 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "attachParent", ScriptReadOnly)
     WeakObjectRef<SceneComponent> attachParent_;
     ROCKS_PROPERTY(ReadOnly, Name = "attachSocket") String attachSocket_;
-    ROCKS_PROPERTY(ReadOnly, Name = "absoluteLocation", ScriptReadOnly)
+    // 절대 플래그다(편집·경로 쓰기는 setter — Apply가 변환 전파를 미룬다, 실행 중 API SetAbsolute는
+    // 검사 뒤 같은 setter를 부른다. WorldEditing 3.2절).
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAbsoluteAssigned", Name = "absoluteLocation",
+                   ScriptReadOnly)
     bool absoluteLocation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "absoluteRotation", ScriptReadOnly)
+    ROCKS_SETTER(AssignAbsoluteLocation, absoluteLocation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAbsoluteAssigned", Name = "absoluteRotation",
+                   ScriptReadOnly)
     bool absoluteRotation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "absoluteScale", ScriptReadOnly) bool absoluteScale_ = false;
+    ROCKS_SETTER(AssignAbsoluteRotation, absoluteRotation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAbsoluteAssigned", Name = "absoluteScale",
+                   ScriptReadOnly)
+    bool absoluteScale_ = false;
+    ROCKS_SETTER(AssignAbsoluteScale, absoluteScale_)
+    // Mobility는 구조 명령이다(자식에도 쓴다 — WorldEditing 3.1절 6항).
     ROCKS_PROPERTY(ReadOnly, Name = "mobility", ScriptReadOnly)
     ComponentMobility mobility_ = ComponentMobility::Movable;
-    ROCKS_PROPERTY(ReadOnly, Name = "visible", ScriptReadOnly) bool visible_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "hiddenInGame", ScriptReadOnly) bool hiddenInGame_ = false;
+    // 가시성이다(편집·경로 쓰기는 setter — Apply가 Render 상태·OnVisibilityChanged를 미룬다, 실행
+    // 중 API SetVisibility·SetHiddenInGame은 같은 setter를 부른다).
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnVisibilityAssigned", Name = "visible",
+                   ScriptReadOnly)
+    bool visible_ = true;
+    ROCKS_SETTER(AssignVisible, visible_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnVisibilityAssigned", Name = "hiddenInGame",
+                   ScriptReadOnly)
+    bool hiddenInGame_ = false;
+    ROCKS_SETTER(AssignHiddenInGame, hiddenInGame_)
     ROCKS_NATIVE() Vec3d velocity_;
     ROCKS_NATIVE() mutable ComponentBounds bounds_;
     ROCKS_NATIVE() mutable bool boundsDirty_ = true;

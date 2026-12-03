@@ -15,11 +15,11 @@
 #include <string.h>
 
 // 마운트 시험이다(Docs/Design/AssetSystem 4.7절 EC1a): `/Engine` 논리 경로(정규 철자·키·접근자·
-// 마운트 판정), 두 루트 배치(엔진 전용·파일 경로 왕복·없는 마운트), 두 루트 색인(마운트마다 검색·
-// 조회·목록·마운트를 넘는 같은 id·진단 줄·한 파일 갱신), 엔진 루트 감시와 마운트 하나의 RootLost,
-// 캐시 키의 루트 칸(엔진 루트가 바뀌면 캐시 없음 — 다시 검색)과 마운트별 캐시 항목, `/Engine`
-// 패키지 편집(열기·저장·첫 저장 대상이 엔진 Content, `/Game` 디렉터리 이동이 열린 엔진 패키지를
-// 건드리지 않음, 마운트를 넘는 이동 거부).
+// 마운트 판정, 에디터 콘텐츠 판정 — 10.5절 EE1), 두 루트 배치(엔진 전용·파일 경로 왕복·없는
+// 마운트), 두 루트 색인(마운트마다 검색· 조회·목록·마운트를 넘는 같은 id·진단 줄·한 파일 갱신),
+// 엔진 루트 감시와 마운트 하나의 RootLost, 캐시 키의 루트 칸(엔진 루트가 바뀌면 캐시 없음 — 다시
+// 검색)과 마운트별 캐시 항목, `/Engine` 패키지 편집(열기·저장·첫 저장 대상이 엔진 Content, `/Game`
+// 디렉터리 이동이 열린 엔진 패키지를 건드리지 않음, 마운트를 넘는 이동 거부).
 using namespace rocks;
 namespace asset_mount_tests_file {
 
@@ -212,6 +212,36 @@ TEST(LogicalPath_EngineMount) {
         REQUIRE(parsed);
         CHECK(parsed.Value() == item.mount);
         CHECK(!item.mount || out == item.value);
+    }
+}
+
+// 에디터 전용 엔진 콘텐츠 판정(10.5절 EE1 결정 1): 키가 `engine/editor/`로 시작하고 그보다 길 때만
+// 참이다(구성 요소 경계 — 패키지 `/Engine/Editor`·형제 이름·`/Game/Editor`·텍스트 꼴은 거짓).
+// LogicalPath overload는 그 키의 판정과 같고, 대소문자를 바꾼 경로도 같은 키라 같다.
+TEST(LogicalPath_EngineEditorContent) {
+    struct KeyCase {
+        StringView key;
+        bool editor;
+    };
+    const KeyCase keys[] = {{"engine/editor/x", true},       {"engine/editor/sub/x", true},
+                            {"engine/editor", false},        {"engine/editor/", false},
+                            {"engine/editoricons/x", false}, {"game/editor/x", false},
+                            {"/Engine/Editor/X", false},     {"", false}};
+    for (const KeyCase& item : keys) {
+        CHECK(IsEngineEditorContentKey(item.key) == item.editor);
+    }
+
+    SystemAllocator allocator;
+    const KeyCase paths[] = {{"/Engine/Editor/Icons/Add", true},
+                             {"/engine/EDITOR/a", true},
+                             {"/Engine/Editor", false},
+                             {"/Engine/EditorIcons/A", false},
+                             {"/Game/Editor/A", false}};
+    for (const KeyCase& item : paths) {
+        auto parsed = ParseLogicalPath(allocator, item.key);
+        REQUIRE(parsed);
+        CHECK(IsEngineEditorContent(parsed.Value()) == item.editor);
+        CHECK(IsEngineEditorContentKey(parsed.Value().Key()) == item.editor);
     }
 }
 

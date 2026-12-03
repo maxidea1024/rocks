@@ -33,6 +33,7 @@ Result<void> RegisterUnrealExchangeImporters(void* state, AssetImporterTable& ta
     all[UnrealTextureImporterCount + 2] = &importers.SkeletalMeshImporter();
     all[UnrealTextureImporterCount + 3] = &importers.AnimSequenceImporter();
     all[UnrealTextureImporterCount + 4] = &importers.MaterialImporter();
+    all[UnrealTextureImporterCount + 5] = &importers.PhysicalMaterialImporter();
     for (AssetImporter* importer : all) {
         auto registered = table.Register(*importer);
         if (!registered) {

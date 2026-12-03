@@ -142,14 +142,15 @@ Translator::Translator(Allocator& allocator, const MaterialTranslationInput& inp
       flattenedGraphs_(allocator), flattenedSources_(allocator), collapsedOwners_(allocator),
       expanded_(allocator), origins_(allocator), calls_(allocator), callOutputs_(allocator),
       functionInputs_(allocator), snapshots_(allocator), syntheticOwners_(allocator),
-      syntheticLayers_(allocator), layers_(allocator), layerDiagnostics_(allocator),
-      nodes_(allocator), edges_(allocator), outputsVertex_(allocator), outputsPrevious_(allocator),
-      outputsPixel_(allocator), statesVertex_(allocator), statesPrevious_(allocator),
-      statesPixel_(allocator), outputsVirtualTexture_(allocator), statesVirtualTexture_(allocator),
-      lowerings_(allocator), lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator),
-      cutInputs_(allocator), results_(allocator), collections_(allocator), samplers_(allocator),
-      deferred_(allocator), surfaces_(allocator), attributeEntries_(allocator),
-      attributeRanges_(allocator), attributeOutputs_(allocator), defines_(allocator) {
+      staticAlternatives_(allocator), staticRoots_(allocator), syntheticLayers_(allocator),
+      layers_(allocator), layerDiagnostics_(allocator), nodes_(allocator), edges_(allocator),
+      outputsVertex_(allocator), outputsPrevious_(allocator), outputsPixel_(allocator),
+      statesVertex_(allocator), statesPrevious_(allocator), statesPixel_(allocator),
+      outputsVirtualTexture_(allocator), statesVirtualTexture_(allocator), lowerings_(allocator),
+      lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator), cutInputs_(allocator),
+      results_(allocator), collections_(allocator), samplers_(allocator), deferred_(allocator),
+      surfaces_(allocator), attributeEntries_(allocator), attributeRanges_(allocator),
+      attributeOutputs_(allocator), defines_(allocator) {
 }
 
 const nodegraph::GraphNode* Translator::FindNode(Guid id) const noexcept {
@@ -1803,6 +1804,43 @@ Result<IrValueId> Translator::PendingOutput(const nodegraph::GraphNode& node, Na
     return value;
 }
 
+Result<void> Translator::AddStaticAlternative(IrValueId chosen, IrValueId alternative) noexcept {
+    if (alternative == NoIrValue || alternative == chosen) {
+        return Result<void>::Success();
+    }
+
+    if (chosen == NoIrValue) {
+        return staticRoots_.TryPushBack(alternative);
+    }
+
+    return staticAlternatives_.TryPushBack(StaticAlternative{chosen, alternative});
+}
+
+MaterialReachedNode Translator::ReachedLocation(Guid node) const noexcept {
+    // 펼친 사본이면 그 원본 문서(함수·MaterialSample snapshot)의 노드다. 원본 노드를 담은 그래프를
+    // 찾고, 없으면(그 안에서 평탄화한 하위 그래프 사본) 그 문서의 주 그래프다.
+    if (const ExpandedOrigin* origin = origins_.Find(node)) {
+        const MaterialGraphSnapshot* snapshot =
+            origin->snapshot < snapshots_.Size() ? snapshots_[origin->snapshot] : nullptr;
+        if (snapshot != nullptr && snapshot->document != nullptr) {
+            const nodegraph::GraphDocument& document = *snapshot->document;
+            for (const nodegraph::Graph& graph : document.graphs) {
+                for (const nodegraph::GraphNode& candidate : graph.nodes) {
+                    if (candidate.id == origin->original) {
+                        return MaterialReachedNode{snapshot->asset, graph.id, origin->original};
+                    }
+                }
+            }
+
+            return MaterialReachedNode{snapshot->asset, document.mainGraph, origin->original};
+        }
+    }
+
+    // 주 문서의 노드다(하위 그래프에서 옮긴 노드는 원래 그래프).
+    const Guid* owner = collapsedOwners_.Find(node);
+    return MaterialReachedNode{input_.asset, owner != nullptr ? *owner : graph_->id, node};
+}
+
 Result<void> Translator::CheckPending() noexcept {
     // 결과에서 닿는 Pending마다 진단한다. 조건 값(Bool 문맥 값)을 조건으로 한 Select의 가지로만
     // 닿으면 경고다(19.2.1절 — 그 가지를 고르는 조합의 거부는 쿠킹이 한다).
@@ -1831,6 +1869,13 @@ Result<void> Translator::CheckPending() noexcept {
         }
     }
 
+    // 도달 판정 모드의 static 선택 뿌리(고른 값이 빈 선택의 다른 쪽)는 조건부로 닿는다.
+    for (const IrValueId root : staticRoots_) {
+        if (auto pushed = stack.TryPushBack(Visit{root, true}); !pushed) {
+            return pushed;
+        }
+    }
+
     while (!stack.IsEmpty()) {
         auto popped = stack.TryPopBack();
         if (!popped) {
@@ -1845,6 +1890,17 @@ Result<void> Translator::CheckPending() noexcept {
         }
 
         reached[visit.value] |= bit;
+        // 도달 판정 모드: 이 값을 고른 static 선택의 고르지 않은 쪽도 조건부로 닿는다.
+        for (const StaticAlternative& alternative : staticAlternatives_) {
+            if (alternative.chosen != visit.value) {
+                continue;
+            }
+
+            if (auto pushed = stack.TryPushBack(Visit{alternative.alternative, true}); !pushed) {
+                return pushed;
+            }
+        }
+
         const IrValue& value = builder_.Value(visit.value);
         if (value.op == IrOp::Pending) {
             continue;
@@ -1875,6 +1931,13 @@ Result<void> Translator::CheckPending() noexcept {
         const auto severity = plain ? nodegraph::GraphDiagnosticSeverity::Error
                                     : nodegraph::GraphDiagnosticSeverity::Warning;
         if (value.immediate[0] == static_cast<uint64>(IrPendingKind::UnknownNode)) {
+            if (input_.allStaticBranches) {
+                if (auto pushed = out_.reachedUnknownNodes.TryPushBack(ReachedLocation(node));
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
             if (auto reported = Report(severity, MaterialDiagnosticCode::UnknownNode, node, Name(),
                                        "Node type is not registered");
                 !reported) {

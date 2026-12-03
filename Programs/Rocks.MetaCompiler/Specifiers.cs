@@ -609,13 +609,20 @@ internal static class Specifiers
         };
     }
 
-    // ROCKS_NATIVE는 지정자를 받지 않는다.
-    public static void Native(string text, string symbol)
+    // ROCKS_NATIVE 지정자는 WorldOnly 하나다(Docs/Design/ReflectionHeaderParser.ko.md 6.3절 — 비리플렉션 레코드를 거쳐 WorldOnly 소유자를 요구하는 멤버를
+    // 적는다. 메타가 그 형질을 이 지정으로 정한다). 돌려주는 값은 WorldOnly 지정 여부다.
+    public static bool Native(string text, string symbol)
     {
-        if (Parse(text, symbol).Count != 0)
+        Dictionary<string, Value?> values = Parse(text, symbol);
+        foreach ((string key, Value? value) in values)
         {
-            throw new MetadataException($"{symbol}: ROCKS_NATIVE takes no specifiers");
+            if (key != "WorldOnly" || value is not null)
+            {
+                throw new MetadataException($"{symbol}: unsupported NATIVE specifier {key}", hint: "ROCKS_NATIVE takes only WorldOnly (a member that requires a WorldOnly owner).");
+            }
         }
+
+        return values.ContainsKey("WorldOnly");
     }
 
     public static EnumSpec Enum(string text, string symbol)

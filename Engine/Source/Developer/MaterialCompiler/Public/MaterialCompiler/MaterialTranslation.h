@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialReachedNode.h>
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationDependency.h>
@@ -18,7 +19,7 @@ namespace rocks::material {
 struct MaterialTranslation {
     explicit MaterialTranslation(Allocator& allocator) noexcept
         : module(allocator), diagnostics(allocator), userSceneTextures(allocator),
-          customOutputs(allocator), dependencies(allocator) {
+          customOutputs(allocator), dependencies(allocator), reachedUnknownNodes(allocator) {
     }
 
     MaterialTranslation(const MaterialTranslation&) = delete;
@@ -42,6 +43,9 @@ struct MaterialTranslation {
     uint8 virtualTextureOutputMask = 0;
     // 번역이 읽은 snapshot이다(6.12절 MS2e2 — 처음 읽은 순, 중복 없음).
     Array<MaterialTranslationDependency> dependencies;
+    // 도달 판정 모드(입력 allStaticBranches)에서 결과에 닿는 자리 노드다(5.4절 V12 개정 65 — 값
+    // 번호 순, 원본 문서 위치). 보통 번역은 비어 있다.
+    Array<MaterialReachedNode> reachedUnknownNodes;
     bool succeeded = false;
 };
 

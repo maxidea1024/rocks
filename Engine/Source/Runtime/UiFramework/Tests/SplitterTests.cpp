@@ -129,9 +129,9 @@ TEST(UiFramework_SplitterDragsHandlesInEachResizeMode) {
         bench.Pointer(PointerEventType::Move, 101);
         CHECK(split.HoveredHandle() && split.HoveredHandle().Value() == 0);
         CHECK(bench.app.QueryMouseCursor({101, 50}) == input::MouseCursor::ResizeHorizontal);
-        bench.Pointer(PointerEventType::Down, 101);
+        // 손잡이 가운데(101.5)를 눌러 121까지 = 19.5(끄는 동안 누른 자리와의 차이를 유지한다).
+        bench.Pointer(PointerEventType::Down, 101.5f);
         CHECK(split.IsResizing());
-        // 손잡이 가운데(101.5)에서 121까지 = 19.5.
         bench.Pointer(PointerEventType::Move, 121);
         REQUIRE(bench.Layout(405));
         CHECK(SplitterNear(split.SlotLength(0), 118.25f));
@@ -155,6 +155,28 @@ TEST(UiFramework_SplitterDragsHandlesInEachResizeMode) {
         bench.app.SetRoot({});
     }
 
+    // 손잡이 가운데가 아닌 자리(판정 띠 안 +2)를 눌러도 첫 이동에 뛰지 않고 차이를 유지한다(Rocks).
+    {
+        SplitterBench bench(allocator);
+        auto made = SharedPtr<Splitter>::TryMake(allocator, allocator);
+        auto a = bench.Pane(allocator);
+        auto b = bench.Pane(allocator);
+        REQUIRE(made && a && b);
+        bench.splitter = made.Value();
+        Splitter& split = *bench.splitter;
+        REQUIRE(split.AddSlot(a.Value()));
+        REQUIRE(split.AddSlot(b.Value()));
+        REQUIRE(bench.Layout(205));
+        const float start = split.SlotLength(0);
+        bench.Pointer(PointerEventType::Down, 101.5f);
+        REQUIRE(split.IsResizing());
+        bench.Pointer(PointerEventType::Move, 111.5f);
+        REQUIRE(bench.Layout(205));
+        CHECK(SplitterNear(split.SlotLength(0), start + 10.0f));
+        bench.Pointer(PointerEventType::Up, 111.5f);
+        bench.app.SetRoot({});
+    }
+
     // Fill: 뒤 칸 모두에 고르게, 최소에 막힌 몫은 다른 칸이 받는다.
     {
         SplitterBench bench(allocator);
@@ -172,7 +194,7 @@ TEST(UiFramework_SplitterDragsHandlesInEachResizeMode) {
         // 310 - 10 = 300 → 100씩. 손잡이 0을 +30: 뒤 둘이 15씩 내려다 b가 90에서 막혀 남은 몫을
         // 다시 나눈다 — 나누기는 뒤 칸 수만큼만 돌아(UE) 2.5가 남고 앞 칸이 그만큼 덜 는다.
         REQUIRE(bench.Layout(310));
-        bench.Pointer(PointerEventType::Down, 102);
+        bench.Pointer(PointerEventType::Down, 102.5f);
         bench.Pointer(PointerEventType::Move, 132.5f);
         REQUIRE(bench.Layout(310));
         CHECK(SplitterNear(split.SlotLength(0), 127.5f));
@@ -197,7 +219,7 @@ TEST(UiFramework_SplitterDragsHandlesInEachResizeMode) {
         REQUIRE(split.AddSlot(b.Value()));
         REQUIRE(split.AddSlot(c.Value()));
         REQUIRE(bench.Layout(310));
-        bench.Pointer(PointerEventType::Down, 102);
+        bench.Pointer(PointerEventType::Down, 102.5f);
         bench.Pointer(PointerEventType::Move, 122.5f);
         REQUIRE(bench.Layout(310));
         CHECK(SplitterNear(split.SlotLength(0), 120.0f));

@@ -42,7 +42,7 @@ class ROCKS_WORLDINTEGRATION_API StaticMeshComponent : public MeshComponent {
 
 public:
     // 메시 로드 slot이다(ComponentAssetLoader 키 — 33.3절).
-    static constexpr uint32 StaticMeshAssetSlot = 0;
+    static constexpr uint32 StaticMeshAssetSlot = ComponentMeshAssetSlot;
     // 클래스 기본 충돌 profile(UE StaticMeshComponent.cpp:206 BlockAllDynamic)이다.
     static constexpr const char* StaticMeshCollisionProfileName = "BlockAllDynamic";
     // UE 생성자 기본값(StaticMeshComponent.cpp:208–231)이다.
@@ -338,11 +338,11 @@ public:
     Result<void> SetStreamingDistanceMultiplier(float multiplier) noexcept;
 
 protected:
-    // 로드 사본의 메시 물리 재질이다(PhysicsModule 7.1.31절 PH7a2 — UE BodySetup PhysMaterial,
-    // 사본이 없으면 기본 재질). override 값이 없을 때 쓴다.
-    BodyMaterial FallbackBodyMaterial() const noexcept override {
-        return loadedMeshInfo_ ? loadedMesh_.bodyMaterial : BodyMaterial{};
-    }
+    // override 값이 없을 때의 단순 형상 재질이다(PhysicsModule 7.1.31절 PH7a2·7.1.32절 PH7b1b — UE
+    // GetSimplePhysicalMaterial): 메시 물리 재질(UE BodySetup PhysMaterial) → 머티리얼 슬롯 0의
+    // 물리 재질(override 머티리얼 슬롯 0의 값, 없으면 메시 슬롯 0 값) → 기본 재질. 사본이 없으면
+    // 기본 재질이다.
+    BodyMaterial FallbackBodyMaterial() const noexcept override;
 
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
     usize SlotOverlayLimit() const noexcept override {

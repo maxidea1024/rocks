@@ -1,15 +1,52 @@
 #include <Collision/BodySettings.generated.h>
+#include <Core/Diagnostics/Log.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialPhysicalMaterial.h>
+#include <Meta/GeneratedType.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
+#include <Platform/Atomics.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldLog.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 
 // 메시 컴포넌트 기반이다(Docs/Design/EngineRuntime 30.2절, D2b). 머티리얼 override 데이터만 있고
-// 해석은 렌더 proxy(RS1)다.
+// 해석은 렌더 proxy(RS1)다. override 머티리얼 로드는 물리 몫부터다(PhysicsModule 7.1.32절 PH7b1b).
 namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogMaterialLoad{"WorldIntegration.MaterialLoad"};
+
+// override 슬롯 상태다(overrideSlotStates_ 값).
+enum class MaterialSlotState : uint8 {
+    // override가 없거나 요청하지 않았다(메시 슬롯 머티리얼).
+    Unset = 0,
+    // 첫 값을 기다린다.
+    Pending = 1,
+    // 값을 받았다.
+    Resolved = 2,
+    // 다시 요청했고 새 값까지 옛 값을 쓴다(SetMaterial).
+    PendingKeep = 3,
+    // 로드·해석에 실패했다(메시 슬롯 머티리얼 — Warning).
+    Failed = 4
+};
+
+uint8 StateValue(MaterialSlotState state) noexcept {
+    return static_cast<uint8>(state);
+}
+
+bool IsPendingState(uint8 state) noexcept {
+    return state == StateValue(MaterialSlotState::Pending) ||
+           state == StateValue(MaterialSlotState::PendingKeep);
+}
+
+} // namespace
 
 const SoftObjectRef<MaterialBase>* MeshComponent::OverrideMaterial(int32 index) const noexcept {
     if (index < 0 || static_cast<usize>(index) >= overrideMaterials_.Size()) {
@@ -25,7 +62,302 @@ Result<void> MeshComponent::SetMaterial(int32 index,
         return component_checks::Invalid();
     }
 
-    return AssignSlot(overrideMaterials_, static_cast<usize>(index), material);
+    const usize slot = static_cast<usize>(index);
+    const bool registered = IsRegistered();
+    if (registered && slot >= ComponentMaterialSlotCount && !material.IsNull()) {
+        LogContextScope context("World", GetWorld().Name());
+        Log::Error(LogMaterialLoad,
+                   "Mesh component #{Slot} material override {Index} exceeds the {Limit} loadable "
+                   "material slots",
+                   Handle().slot, static_cast<uint64>(slot),
+                   static_cast<uint64>(ComponentMaterialSlotCount));
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const bool changed =
+        slot >= overrideMaterials_.Size() || !(overrideMaterials_[slot] == material);
+    // 상태 배열을 먼저 늘린다(할당 실패면 값을 바꾸지 않는다).
+    if (registered && changed) {
+        if (auto sized = SizeMaterialSlots(slot + 1); !sized) {
+            return sized;
+        }
+    }
+
+    if (auto assigned = AssignSlot(overrideMaterials_, slot, material); !assigned) {
+        return assigned;
+    }
+
+    if (!registered || !changed || slot >= ComponentMaterialSlotCount) {
+        return Result<void>::Success();
+    }
+
+    // 옛 요청을 놓고 새 머티리얼을 요청한다. 받은 값은 새 값이 올 때까지 둔다(질량은 그대로).
+    ReleaseMaterialSlot(slot);
+    const uint8 previous = overrideSlotStates_[slot];
+    const bool hadValue = previous == StateValue(MaterialSlotState::Resolved) ||
+                          previous == StateValue(MaterialSlotState::PendingKeep);
+    if (overrideMaterials_[slot].IsNull()) {
+        overrideSlotStates_[slot] = StateValue(MaterialSlotState::Unset);
+        overrideSlotMaterials_[slot] = BodyMaterial{};
+    } else {
+        overrideSlotStates_[slot] =
+            StateValue(hadValue ? MaterialSlotState::PendingKeep : MaterialSlotState::Pending);
+        RequestMaterialSlot(slot);
+    }
+
+    // null로 지웠거나 요청이 곧바로 실패했으면 기다림을 풀거나 접촉 값을 바꾼다.
+    OnMaterialSlotChanged();
+    return Result<void>::Success();
+}
+
+void MeshComponent::OnMaterialSlotChanged() noexcept {
+    if (materialsSettling_) {
+        FinishMaterialSettling();
+    } else {
+        RefreshBodyContactMaterial();
+    }
+}
+
+const BodyMaterial* MeshComponent::OverrideSlotBodyMaterial(usize index) const noexcept {
+    if (index >= overrideSlotStates_.Size()) {
+        return nullptr;
+    }
+
+    const uint8 state = overrideSlotStates_[index];
+    if (state == StateValue(MaterialSlotState::Resolved) ||
+        state == StateValue(MaterialSlotState::PendingKeep)) {
+        return &overrideSlotMaterials_[index];
+    }
+
+    return nullptr;
+}
+
+Result<void> MeshComponent::ApplyOverrideMaterialPhysics(usize index, AssetId requested,
+                                                         const BodyMaterial* material) noexcept {
+    // 늦은 옛 요청이 새 override에 옛 값을 넣지 않게 지금 참조와 대조한다.
+    if (index >= overrideMaterials_.Size() || index >= overrideSlotStates_.Size() ||
+        requested.IsNull() || overrideMaterials_[index].asset != requested ||
+        overrideMaterials_[index].objectPath.ByteCount() != 0) {
+        return component_checks::Invalid();
+    }
+
+    if (material != nullptr && !IsValidBodyMaterial(*material)) {
+        return component_checks::Invalid();
+    }
+
+    overrideSlotStates_[index] =
+        StateValue(material != nullptr ? MaterialSlotState::Resolved : MaterialSlotState::Failed);
+    overrideSlotMaterials_[index] = material != nullptr ? *material : BodyMaterial{};
+    OnMaterialSlotChanged();
+    return Result<void>::Success();
+}
+
+bool MeshComponent::IsMaterialLoadPending() const noexcept {
+    if (!HasWorld() || !IsRegistered()) {
+        return false;
+    }
+
+    for (const uint8 state : overrideSlotStates_) {
+        if (IsPendingState(state)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool MeshComponent::IsReadyToStart() const noexcept {
+    return !IsMaterialLoadPending() && PrimitiveComponent::IsReadyToStart();
+}
+
+Result<void> MeshComponent::OnRegister() noexcept {
+    // 기반 등록(override 물리 재질 요청)보다 먼저 거부한다 — 등록 실패는 OnUnregister 없이
+    // 정리되므로 요청을 남기지 않는다. 뒤쪽 null은 세지 않는다.
+    usize used = overrideMaterials_.Size();
+    while (used > 0 && overrideMaterials_[used - 1].IsNull()) {
+        --used;
+    }
+
+    if (used > ComponentMaterialSlotCount) {
+        LogContextScope context("World", GetWorld().Name());
+        Log::Error(LogMaterialLoad,
+                   "Mesh component #{Slot} has {Count} material overrides; at most {Limit} can be "
+                   "loaded, so the component is not registered",
+                   Handle().slot, static_cast<uint64>(used),
+                   static_cast<uint64>(ComponentMaterialSlotCount));
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (auto sized = SizeMaterialSlots(overrideMaterials_.Size()); !sized) {
+        return sized;
+    }
+
+    if (auto registered = PrimitiveComponent::OnRegister(); !registered) {
+        return registered;
+    }
+
+    for (usize index = 0; index < overrideMaterials_.Size(); ++index) {
+        overrideSlotMaterials_[index] = BodyMaterial{};
+        if (overrideMaterials_[index].IsNull()) {
+            overrideSlotStates_[index] = StateValue(MaterialSlotState::Unset);
+            continue;
+        }
+
+        overrideSlotStates_[index] = StateValue(MaterialSlotState::Pending);
+        RequestMaterialSlot(index);
+        if (IsPendingState(overrideSlotStates_[index])) {
+            materialsSettling_ = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void MeshComponent::OnUnregister() noexcept {
+    for (usize index = 0; index < overrideSlotStates_.Size(); ++index) {
+        ReleaseMaterialSlot(index);
+    }
+
+    overrideSlotStates_.Clear();
+    overrideSlotMaterials_.Clear();
+    materialsSettling_ = false;
+    PrimitiveComponent::OnUnregister();
+}
+
+bool MeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    if (kind == SystemStateKind::Physics && materialsSettling_) {
+        return false;
+    }
+
+    return PrimitiveComponent::WantsSystemState(kind);
+}
+
+Result<void> MeshComponent::SizeMaterialSlots(usize count) noexcept {
+    while (overrideSlotStates_.Size() < count) {
+        if (!overrideSlotStates_.TryPushBack(StateValue(MaterialSlotState::Unset)) ||
+            !overrideSlotMaterials_.TryPushBack(BodyMaterial{})) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void MeshComponent::FinishMaterialSettling() noexcept {
+    for (const uint8 state : overrideSlotStates_) {
+        if (IsPendingState(state)) {
+            return;
+        }
+    }
+
+    materialsSettling_ = false;
+    RefreshBodyMaterial();
+    CreateDeferredBody();
+}
+
+void MeshComponent::RequestMaterialSlot(usize index) noexcept {
+    const SoftObjectRef<MaterialBase>& material = overrideMaterials_[index];
+    const auto fail = [&]() noexcept {
+        overrideSlotStates_[index] = StateValue(MaterialSlotState::Failed);
+    };
+
+    LogContextScope context("World", GetWorld().Name());
+    auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    if (loader == nullptr || loader->Manager() == nullptr) {
+        // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(메시 로드와 같다 — 33.4절).
+        static uint32 reported = 0;
+        if (platform::AtomicExchange(&reported, 1u) == 0) {
+            Log::Warning(LogMaterialLoad,
+                         "Mesh component #{Slot} material {Asset} is not loaded: the world has no "
+                         "ComponentAssetLoader bound to an AssetManager ({Code})",
+                         Handle().slot, material.asset, DiagPhysMaterialUnresolved);
+        }
+
+        fail();
+        return;
+    }
+
+    if (material.objectPath.ByteCount() != 0) {
+        Log::Warning(LogMaterialLoad,
+                     "Mesh component #{Slot} material {Asset} is not loaded: sub-object paths are "
+                     "not supported ({Code})",
+                     Handle().slot, material.asset, DiagPhysMaterialUnresolved);
+        fail();
+        return;
+    }
+
+    auto requested =
+        loader->Request(Handle(), ComponentMaterialSlotFirst + static_cast<uint32>(index),
+                        material.asset, GeneratedType<MaterialBase>::Id(), &OnMaterialReady);
+    if (!requested) {
+        Log::Warning(LogMaterialLoad,
+                     "Mesh component #{Slot} material {Asset} could not be requested: {Error} "
+                     "({Code})",
+                     Handle().slot, material.asset, ErrorCodeName(requested.Error()),
+                     DiagPhysMaterialUnresolved);
+        fail();
+    }
+}
+
+void MeshComponent::ReleaseMaterialSlot(usize index) noexcept {
+    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
+        loader->Release(Handle(), ComponentMaterialSlotFirst + static_cast<uint32>(index));
+    }
+}
+
+void MeshComponent::OnMaterialReady(const ComponentAssetReady& ready) noexcept {
+    // 1) 에셋 범위에서 머티리얼 사슬의 물리 재질 값을 읽는다(사슬·물리 재질은 hard라 상주).
+    ErrorCode error = ready.error;
+    BodyMaterial value;
+    if (error == ErrorCode::None) {
+        auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
+            ObjectRegistry& registry = ready.manager->Registry();
+            auto physical =
+                ResolveMaterialPhysicalMaterial(registry, registry.OwnerAccess(), object);
+            if (!physical) {
+                error = physical.Error();
+                return;
+            }
+
+            // 물리 재질이 없으면 엔진 기본 물리 재질(기본 재질 값)이다(UE GetPhysicalMaterial).
+            if (!physical.Value().IsNull()) {
+                if (auto read = ReadPhysicalBodyMaterial(registry, registry.OwnerAccess(),
+                                                         physical.Value(), value);
+                    !read) {
+                    error = read.Error();
+                }
+            }
+        });
+        if (!opened) {
+            error = opened.Error();
+        }
+    }
+
+    // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 With가 실패한다(무동작).
+    const usize index = ready.slot - ComponentMaterialSlotFirst;
+    (void)ready.world->With<MeshComponent>(ready.component, [&](MeshComponent& component) noexcept {
+        if (error != ErrorCode::None) {
+            LogContextScope context("World", ready.world->Name());
+            Log::Warning(LogMaterialLoad,
+                         "Mesh component #{Slot} material {Asset} physical material is not used: "
+                         "{Error} ({Code})",
+                         ready.component.slot, ready.asset, ErrorCodeName(error),
+                         DiagPhysMaterialUnresolved);
+        }
+
+        const BodyMaterial* material = error == ErrorCode::None ? &value : nullptr;
+        if (auto applied = component.ApplyOverrideMaterialPhysics(index, ready.asset, material);
+            !applied) {
+            // loader serial이 늦은 통지를 이미 거르므로 실패면 계약 위반이다(ERD77).
+            Log::Error(LogMaterialLoad, "Material {Asset} was rejected by mesh component: {Error}",
+                       ready.asset, ErrorCodeName(applied.Error()));
+        }
+    });
 }
 
 Result<void>

@@ -44,6 +44,11 @@ struct MaterialTranslationInput {
     const MaterialAttributeTable* attributes = nullptr;
     // 원본 공급이다(6.12절 MS2e2 — 함수 호출·MaterialSample). 없으면 그 노드는 에셋 없음 진단이다.
     const MaterialSourceProvider* sources = nullptr;
+    // 도달 판정 모드다(5.4절 V12 개정 65 — Unreal 교환 UXR14 c): static 선택의 고르지 않은 쪽
+    // (StaticSwitch·StaticSwitchParameter의 다른 가지, StaticSwitch Value 위쪽, 숨긴 레이어)도
+    // 번역해 닿는 것으로 보고, 닿는 자리 노드를 MaterialTranslation::reachedUnknownNodes에 담는다.
+    // 결과 IR은 셰이더로 쓰지 않는다 — FindReachingUnknownNodes가 켠다.
+    bool allStaticBranches = false;
 };
 
 } // namespace rocks::material

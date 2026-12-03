@@ -38,16 +38,30 @@ internal sealed partial class HeaderFrontEnd
                 throw new MetadataException($"{qualified}: a Binds mirror cannot have a base", "RMC2301",
                     "Declare every mirrored member in the mirror itself; a Binds mirror describes one real type without inheritance.").At(classSite);
             }
+
+            // 본문의 virtual 함수는 메타 때 거부한다(clang 앞단과 같은 진단). 다형적인 비리플렉션 base는 생성 static_assert(!IsPolymorphicV)가 잡는다(2.3절).
+            if (type.OtherFunctions.Any(function => function.Virtual) || type.Functions.Any(function => function.Virtual))
+            {
+                throw new MetadataException($"{qualified}: a ROCKS_STRUCT cannot have virtual functions", "RMC2301",
+                    "Reflected structs are plain values; hold polymorphic values in rocks::InstancedStruct<Base> instead.").At(classSite);
+            }
         }
 
-        if (!isStruct && (type.Bases.Count != 1 || type.Bases[0].Access != "public" || type.Bases[0].Virtual))
+        if (!isStruct && (type.Bases.Count == 0 || type.Bases[0].Access != "public" || type.Bases[0].Virtual))
         {
             throw new MetadataException($"{qualified}: exactly one public nonvirtual Object/reflected base is required").At(classSite);
         }
 
+        // 데이터 base 뒤 base는 구현 interface다(Docs/Design/InterfaceReflection.ko.md IR-D4 — 모양만, interface인지는 SchemaValidator가 이름으로 본다).
+        if (!isStruct && type.Bases.Skip(1).Any(item => item.Access != "public" || item.Virtual))
+        {
+            throw new MetadataException($"{qualified}: an interface base after the reflected data base must be public and nonvirtual", "RMC3307",
+                "List implemented interfaces after the data base: class C : public Base, public IFoo, public IBar { ... }.").At(classSite);
+        }
+
         // base는 클래스를 둘러싼 범위에서 찾는다.
         List<string> enclosing = Scopes(qualified, []);
-        List<string> baseSpellings = [.. type.Bases.Select(item => Resolve(item.TypeTokens, enclosing, qualified))];
+        List<string> baseSpellings = [.. type.Bases.Select(item => isStruct ? ResolveStructBase(item.TypeTokens, enclosing, qualified) : Resolve(item.TypeTokens, enclosing, qualified))];
         bool exported = false;
         if (!isStruct && type.ApiMacro is string api)
         {
@@ -71,6 +85,7 @@ internal sealed partial class HeaderFrontEnd
             Base = isStruct ? "" : baseSpellings[0],
             // 추상성은 지정자로만 정한다(HPD5 — 생성 static_assert가 실제 추상성과 대조한다).
             Abstract = classSpec?.Abstract ?? false,
+            DeclaredAbstract = classSpec?.Abstract ?? false,
             Exported = exported,
             WorldOnly = classSpec?.WorldOnly ?? false,
             Transient = classSpec?.Transient ?? false,
@@ -95,6 +110,10 @@ internal sealed partial class HeaderFrontEnd
         {
             model.StructBaseSpellings.AddRange(baseSpellings);
         }
+        else
+        {
+            model.InterfaceBaseSpellings.AddRange(baseSpellings.Skip(1));
+        }
 
         // clang 앞단의 Binds·Within 해석과 같다: 완전 한정 철자의 정규형(같은 문서 2.5절 — 생성 IsSameV가 실제 형식과 대조한다).
         if (model.BindsSpelling.Length != 0)
@@ -117,7 +136,7 @@ internal sealed partial class HeaderFrontEnd
         }
 
         CheckHooks(model, type, isStruct, generatedBody);
-        List<string> memberScopes = Scopes(qualified, isStruct ? baseSpellings : [model.Base]);
+        List<string> memberScopes = Scopes(qualified, baseSpellings);
         foreach ((string name, int line) in type.UnannotatedDataMembers)
         {
             throw new MetadataException($"{qualified}::{name}: every nonstatic field requires a PROPERTY or NATIVE annotation").At(new(type.File, line));
@@ -141,7 +160,8 @@ internal sealed partial class HeaderFrontEnd
         {
             if (member.Native)
             {
-                Specifiers.Native(member.Arguments, symbol);
+                bool declaredWorldOnly = Specifiers.Native(member.Arguments, symbol);
+                CheckNativeObjectPointer(member.TypeTokens, scopes, symbol);
                 bool resolved = resolver.TryResolve(member.TypeTokens, scopes, out string native, out _);
                 bool nativeBitfield = member.BitfieldWidth is not null;
                 if (nativeBitfield && !(resolved && IsIntegerSpelling(native)))
@@ -155,16 +175,24 @@ internal sealed partial class HeaderFrontEnd
                     throw new MetadataException($"{symbol}: private/protected NATIVE requires ROCKS_GENERATED_BODY");
                 }
 
-                // 비리플렉션 형식은 해석하지 않는다(같은 문서 5절 — 철자가 생성물에 들지 않는다). 쓴 철자를 그대로 둔다.
+                // 비리플렉션 형식은 해석하지 않는다(같은 문서 5절 — 철자가 생성물에 들지 않는다). 쓴 철자를 그대로 둔다. 배열 크기도 같은 이유로 쓴
+                // 철자 그대로다(6.2절 — 계산하는 크기는 PROPERTY만, 원소 판정은 ElementSpelling).
                 string element = resolved ? native : string.Join(" ", member.TypeTokens.Select(token => token.Text));
                 model.NativeMembers.Add(new NativeMemberModel
                 {
                     Name = member.Name,
-                    Spelling = element + string.Concat(member.Extents.Select(extent => "[" + Extent(extent, symbol) + "]")),
+                    Spelling = element + string.Concat(member.Extents.Select(extent => "[" + extent + "]")),
                     ElementSpelling = member.Extents.Count != 0 ? element : null,
                     Site = site,
-                    Bitfield = nativeBitfield
+                    Bitfield = nativeBitfield,
+                    DeclaredWorldOnly = declaredWorldOnly
                 });
+                // WorldOnly 소유자 형질은 지정으로 정한다(6.3절 — 비리플렉션 레코드는 메타가 읽지 않는다). 경로는 쓴 형식 철자다.
+                if (declaredWorldOnly)
+                {
+                    model.WorldOnlyNatives.Add((symbol, element, site));
+                }
+
                 return;
             }
 
@@ -188,7 +216,7 @@ internal sealed partial class HeaderFrontEnd
                     "Derived classes select inherited subobjects with &Base::field in InitSubobjectDefaults; declare the field protected.");
             }
 
-            string extents = string.Concat(member.Extents.Select(extent => "[" + Extent(extent, symbol) + "]"));
+            string extents = string.Concat(member.Extents.Select(extent => "[" + Extent(extent, symbol, scopes) + "]"));
             model.OwnFields.Add(new FieldModel
             {
                 Id = Identity(spec.Subobject ? "subobject" : "field", symbol),
@@ -207,11 +235,39 @@ internal sealed partial class HeaderFrontEnd
         }
     }
 
-    // C 배열 크기: 정수 상수식(리터럴 — 이름 있는 상수는 HP3의 리플렉션 상수).
-    private string Extent(string text, string symbol)
+    // NATIVE raw pointer·참조의 대상이 리플렉션 클래스(Object 파생)면 RMC2205다(6.4절 — 메타 때 판정, clang 앞단 NativeMemberProbe와 같은 진단). 리플렉션이 아닌
+    // Object 파생 대상(수동 등록·별칭·템플릿)은 HP4의 ROCKS_NATIVE_POINTEE 선언 검사가 잡는다. 그때까지는 검증 체인의 shadow(clang 탐침)가 본다.
+    private void CheckNativeObjectPointer(IReadOnlyList<CppToken> tokens, IReadOnlyList<string> scopes, string symbol)
+    {
+        bool indirect = tokens.Any(token => token.IsPunctuator("*") || token.IsPunctuator("&") || token.IsPunctuator("&&"));
+        if (!indirect)
+        {
+            return;
+        }
+
+        List<CppToken> pointee = [.. tokens.Where(token => !(token.IsPunctuator("*") || token.IsPunctuator("&") || token.IsPunctuator("&&") ||
+            token.IsIdentifier("const") || token.IsIdentifier("volatile") || token.IsIdentifier("__restrict")))];
+        if (pointee.Count == 0 || !resolver.TryResolve(pointee, scopes, out string target, out _))
+        {
+            return;
+        }
+
+        bool objectClass = target == "rocks::Object" ||
+            (moduleKinds.TryGetValue(target, out ParsedTypeKind kind) && kind == ParsedTypeKind.Class) ||
+            (imported.TryGetValue(target, out ClassModel? external) && !external.IsStruct && !external.IsEnum && !external.IsInterface);
+        if (objectClass)
+        {
+            throw new MetadataException($"{symbol}: ROCKS_NATIVE member holds a strong object reference (raw pointer to Object-derived {target})", "RMC2205",
+                "Native members are not traced; store ObjectRef/RootRef/Object pointers in ROCKS_PROPERTY fields or use WeakObjectRef/ObjectHandle.");
+        }
+    }
+
+    // PROPERTY C 배열 크기: 정수 상수식(리터럴과 리플렉션 상수 — 6.2절). 상수 이름은 멤버 선언의 찾기 범위(scopes)로 찾는다.
+    private string Extent(string text, string symbol, IReadOnlyList<string> scopes)
     {
         IReadOnlyList<CppToken> tokens = CppTokenizer.Tokenize(symbol, text);
-        if (!IntegerConstantEvaluator.TryEvaluate(tokens, new Dictionary<string, BigInteger>(), ResolveForConstant, out BigInteger value, out string? error))
+        if (!IntegerConstantEvaluator.TryEvaluate(tokens, new Dictionary<string, BigInteger>(), ResolveForConstant, out BigInteger value, out string? error,
+            name => FindConstant(name, scopes)))
         {
             throw new MetadataException($"{symbol}: array extent '{text}' is not an integer constant expression the metadata compiler can evaluate ({error})", "RMC2307",
                 "Write the extent as an integer literal or a ROCKS_CONSTANT reflected constant (Docs/Design/ReflectionHeaderParser.ko.md section 6.2).");

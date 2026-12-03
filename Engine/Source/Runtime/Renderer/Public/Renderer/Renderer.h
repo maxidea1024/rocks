@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
+#include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/InstanceBatches.h>
@@ -127,6 +128,15 @@ public:
         return meshes_;
     }
 
+    const RenderMaterialTable& Materials() const noexcept {
+        return materials_;
+    }
+
+    // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
+    // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
+    // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
+    void SetMaterialContext(const RendererMaterialContext* context) noexcept;
+
     // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효).
     Span<const RenderViewResult> Views() const noexcept {
         return Span<const RenderViewResult>(views_.Data(), viewCount_);
@@ -147,9 +157,14 @@ public:
         return frame_;
     }
 
-    // 지금까지 무시한 메시 명령·view 계약 위반 수다(장면 명령은 RenderScene::ContractViolations).
+    // 지금까지 무시한 메시·머티리얼 명령·view 계약 위반 수다(장면 명령은
+    // RenderScene::ContractViolations).
     uint64 MeshContractViolations() const noexcept {
         return meshContractViolations_;
+    }
+
+    uint64 MaterialContractViolations() const noexcept {
+        return materialContractViolations_;
     }
 
     uint64 ViewContractViolations() const noexcept {
@@ -168,6 +183,10 @@ private:
     Result<usize> FindOrCreateScene(RenderSceneId id) noexcept;
     Result<void> AddMeshes(const SceneChangeList& changes) noexcept;
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
+    Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
+    void RemoveMaterials(const SceneChangeList& changes) noexcept;
+    // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
+    void ApplyMaterialChanges() noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                             const GpuScene& gpuScene, uint64 frame) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
@@ -179,6 +198,7 @@ private:
     WorkerScheduler* scheduler_;
     uint32 frameSlots_;
     RenderMeshTable meshes_;
+    RenderMaterialTable materials_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.
@@ -195,7 +215,10 @@ private:
     uint64 frame_ = 0;
     RenderSceneId lastScene_;
     uint64 meshContractViolations_ = 0;
+    uint64 materialContractViolations_ = 0;
     uint64 viewContractViolations_ = 0;
+    // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
+    bool velocityExclusionLogged_ = false;
 };
 
 } // namespace rocks::render

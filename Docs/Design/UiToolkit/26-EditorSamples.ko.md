@@ -42,7 +42,7 @@
 ### 26.5 열 머리(`HeaderRow` — UE `SHeaderRow`, UW4w4)
 
 - 열: id(Name), 표시 글자, 툴팁, 너비 규칙(채움 비율 기본 1 / 고정 / 수동 — UE `FillWidth`·`FixedWidth`·`ManualWidth`), 최소 너비, 머리 가로 정렬, 정렬 상태(없음·오름·내림)와 정렬 가능 여부, 정렬 요청 콜백(UE `OnSort` — 누르면 없음→오름→내림→오름 순환, 앱이 정렬하고 상태를 돌려 둔다), 숨김.
-- 열 사이 경계는 26.4절 `Splitter` 규칙으로 끈다(UE `SHeaderRow`가 `SSplitter`를 `Fill` 모드·손잡이 1로 쓴다 — `ResizeMode` 기본 Fill). 고정 너비 열은 끌 수 없다.
+- 열 사이 경계는 26.4절 `Splitter` 규칙으로 끈다(UE `SHeaderRow`가 `SSplitter`를 `Fill` 모드·손잡이 1로 쓴다 — `ResizeMode` 기본 Fill). 고정 너비 열은 끌 수 없다. 경계는 바로 앞 열만 키우거나 줄인다(Rocks — UE는 바로 앞 열이 고정이면 더 앞 열을 키워 경계 쪽 열이 통째로 밀려난다, 사용자 지적 2026-12-02). 바로 앞 열이 고정이면 그 경계는 손잡이가 아니다. 손잡이 판정 띠가 머리 칸과 겹쳐도 누름은 미리보기에서 분할 막대가 먼저 받는다(커서와 끌기 판정 일치). 끄는 동안 손잡이는 누른 자리와의 차이를 유지한다(UE는 손잡이 가운데 기준이라 첫 이동에 뛴다 — 모든 분할 막대에 같다).
 - 행이 열 너비를 읽는다: `ColumnLayout()`(열마다 x·너비, 숨김 제외)와 바뀜 콜백(콜백 안의 `ColumnLayout`은 아직 앞 배치 값이다 — 새 값은 다음 배치 뒤에 유효하므로 행은 다시 배치만 요청한다, R18). 목록 행은 이 값으로 칸을 놓는다(UE `SMultiColumnTableRow` — `TableRowSource`가 열 id별 칸을 만든다). `ListView`·`TreeView`·`TileView` 자체는 바꾸지 않는다 — 열 머리는 목록 위에 두는 별도 Element이고 행 결합은 `TableRowSource` 구현의 몫이다(UE도 열 머리를 목록에 넘기지만 칸 배치는 행이 한다).
 - 모양(UE "TableView.Header" 2284–2293행): 바탕 Recessed, 열 Header·올림 Dropdown, 정렬 화살표 12 px(sort-up/down-arrow SVG — 자체 아이콘 `CoreWidgets/TableView/SortUp`·`SortDown`), 경계 두께 1(Recessed), 아래 구분선 2(Recessed), 글자 전경색.
 - 열 오른쪽 클릭 메뉴(열 숨기기·보이기 — UE `bCanSelectGeneratedColumn`)는 행 정렬 메뉴와 함께 둔다: 숨길 수 있는 열 목록(체크)만.

@@ -65,7 +65,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 |---|---|---|---|---|
 | SP-AS1 | 에셋 색인 조회·변경 감시, 에셋 조작(Import·Reimport·Move·Delete·Duplicate), 에디터 패키지 만들기·저장 | [에셋 시스템](../AssetSystem/07-AssetIndex.ko.md), `AssetDatabase`(`AssetService`·`AssetIndexWatch`·`EditorPackageSet`) | 구현 있음 | — |
 | SP-AS2 | 레벨 패키지: World·Level을 에디터 패키지로 저장하고 다시 연다 | [엔진 런타임](../EngineRuntime/README.ko.md) 14장(World 직렬화 몫 — **이 문서 세션 담당**, [World 편집 기반](../WorldEditing.ko.md) 4장·WE4), 에셋 시스템(패키지·쿠킹 몫 — 에셋 세션 rocks-73, 사용자 확인 뒤) | 없음. `AdoptLevel`만 있고 레벨 패키지 형식이 없다(에셋 Registry가 World 전용 객체를 거부한다) | ST4e(World 문서), ST9a |
-| SP-AS4 | `/Engine` 마운트에서 `Editor` 하위를 게임 쿠킹에서 빼는 규칙 | 에셋 시스템(`/Engine` 마운트) | 없음 | ST3 |
+| SP-AS4 | `/Engine` 마운트에서 `Editor` 하위를 게임 쿠킹에서 빼는 규칙 | [에셋 시스템](../AssetSystem/README.ko.md) 10.5절 EE1(에셋 세션 rocks-73) | 구현 있음(8e29b767c — `engine/editor/` 비교 키 패키지는 늘 쿠킹 제외, 게임 콘텐츠의 Hard·bundle 참조는 쿠킹 오류 NeverCookReferenced, Soft는 제외. 원시 파일의 Release 배포 제외는 패키징 후속) | — |
 | SP-WD1 | World 객체의 영속 안정 ID(편집 명령·Transaction·저장이 객체를 가리키는 수단) | 전체 계획 22.1절(`actorGuid`·`componentGuid`), 엔진 런타임 — **이 문서 세션 담당**(2026-12-02 사용자 결정), 설계 [World 편집 기반](../WorldEditing.ko.md) WE1·WE2 | 찾지 못함. Spawn·Destroy·AddComponent·AttachTo 연산은 있다 | ST4c·ST4d, ST9 |
 | SP-WD2 | World 필드의 편집 경로. 예: `SceneComponent` 변환 필드가 `ReadOnly`이고 엔진 런타임 헤더에 `ROCKS_SETTER`가 없다 | [컴포넌트 도입](../ComponentCatalog/README.ko.md), 엔진 런타임 — **이 문서 세션 담당**, 설계 [World 편집 기반](../WorldEditing.ko.md) WE3 | 없음(속성 경로 편집이 거부될 것으로 보인다 — 실행으로 확인하지 않았다) | ST6(실제 컴포넌트), ST9 |
 | SP-WD3 | 편집 World 복제와 session 격리(입력 scope·clock) | 전체 계획 22.6절 | 복제 표지·접근 문맥 조각만 있다. World 복제 API는 미확인 | ST10 |

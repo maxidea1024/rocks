@@ -353,7 +353,7 @@ namespace Rocks.Build.Cli
                 var metaStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var metadata = await MetadataRunner.GenerateAsync(context, toolchain, plan, rules.Target,
                     HostTool(root, "Rocks.MetaCompiler"), cancellationToken, buildRoots, jobs: Jobs(options), verifySources: VerifyMetadataSources(options),
-                    session: metaSession);
+                    session: metaSession, verification: args[0] == "test");
                 TimeSpan metaElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(metaStart);
                 evidence.RecordStep("metadata", ["Rocks.MetaCompiler", targetName], metadata, metaElapsed);
                 if (metadata != 0)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <World/Physics/BodyMaterialResolver.h>
 #include <World/World.h>
 
@@ -26,7 +27,7 @@ class ROCKS_WORLDINTEGRATION_API BodyMaterialResolverSubsystem final : public Wo
 public:
     // override 재질 로드 slot이다(ComponentAssetLoader 키 — 메시 slot과 다르다, EngineRuntime
     // 33.3절).
-    static constexpr uint32 BodyMaterialAssetSlot = 1;
+    static constexpr uint32 BodyMaterialAssetSlot = ComponentBodyMaterialAssetSlot;
 
     BodyMaterialResolverSubsystem() noexcept;
     ~BodyMaterialResolverSubsystem() override;

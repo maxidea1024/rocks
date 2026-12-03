@@ -570,6 +570,7 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     desc.collision = resolved.Value();
     desc.settings = &bodySettings_;
     desc.material = bodyMaterial_;
+    sceneMaterial_ = bodyMaterial_;
     desc.motion = PhysicsBodyMotion();
     if (desc.motion == BodyMotion::Static && bodySettings_.simulatePhysics) {
         LogContextScope context("World", GetWorld().Name());
@@ -731,10 +732,6 @@ void PrimitiveComponent::SetNotifyRigidBodyCollision(bool notify) noexcept {
 }
 
 void PrimitiveComponent::ApplyBodyMaterial(const BodyMaterial& material) noexcept {
-    if (bodyMaterial_ == material) {
-        return;
-    }
-
     bodyMaterial_ = material;
     // weld면 루트 body의 이 부분, 아니면 자기 body다(7.1.31절 PH7a1). body가 없으면(등록 전·World
     // 밖) 값만 쥐고 body를 만들 때 쓴다.
@@ -743,9 +740,65 @@ void PrimitiveComponent::ApplyBodyMaterial(const BodyMaterial& material) noexcep
         return;
     }
 
+    // body에 들어간 값과 대조한다(접촉 값만 보낸 뒤에는 밀도가 다를 수 있다 — 전체 반영은 질량도
+    // 다시 계산한다, UE SetPhysMaterialOverride).
+    if (sceneMaterial_ == material) {
+        return;
+    }
+
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
         scene->SetBodyMaterial(body, Handle(), material);
+        sceneMaterial_ = material;
     }
+}
+
+void PrimitiveComponent::RefreshBodyContactMaterial() noexcept {
+    const BodyMaterial effective =
+        hasOverrideMaterial_ ? overrideMaterial_ : FallbackBodyMaterial();
+    if (bodyMaterial_ == effective) {
+        return;
+    }
+
+    bodyMaterial_ = effective;
+    const PhysicsBodyHandle body = PhysicsBody();
+    if (body.IsNull() || !HasWorld()) {
+        return;
+    }
+
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    if (scene == nullptr) {
+        return;
+    }
+
+    // 질량 값(밀도·거듭제곱)은 body에 들어간 값을 둔다 — 장면이 형상을 다시 만들지 않는다.
+    BodyMaterial contact = effective;
+    contact.density = sceneMaterial_.density;
+    contact.raiseMassToPower = sceneMaterial_.raiseMassToPower;
+    if (sceneMaterial_ == contact) {
+        return;
+    }
+
+    scene->SetBodyMaterial(body, Handle(), contact);
+    sceneMaterial_ = contact;
+}
+
+void PrimitiveComponent::CreateDeferredBody() noexcept {
+    if (!IsRegistered() || HasSystemState(SystemStateKind::Physics) ||
+        !WantsSystemState(SystemStateKind::Physics)) {
+        return;
+    }
+
+    if (auto created = RecreateSystemStateNow(SystemStateKind::Physics); !created) {
+        LogContextScope context("World", GetWorld().Name());
+        Log::Warning(LogWorld,
+                     "Primitive component #{Slot} body was not created after its materials "
+                     "arrived: {Error} ({Code})",
+                     Handle().slot, ErrorCodeName(created.Error()), DiagSystemStateRecreateFailed);
+        return;
+    }
+
+    // 기다리는 동안 자기 body로 등록된 자손을 합친다(UpdateBodyCollision과 같다).
+    ApplyWeldOnChildren();
 }
 
 // UE GetSimplePhysicalMaterial 우선순위(BodyInstance.cpp:3178–3247): body override → (컴포넌트
@@ -810,18 +863,7 @@ Result<void> PrimitiveComponent::ApplyOverrideBodyMaterial(AssetId requested,
     overrideMaterial_ = material != nullptr ? *material : BodyMaterial{};
     RefreshBodyMaterial();
     // 값을 기다리느라 만들지 않은 body를 만든다(WantsSystemState — 받은 값이 오면 원한다).
-    if (IsRegistered() && !HasSystemState(SystemStateKind::Physics) &&
-        WantsSystemState(SystemStateKind::Physics)) {
-        if (auto created = RecreateSystemStateNow(SystemStateKind::Physics); !created) {
-            LogContextScope context("World", GetWorld().Name());
-            Log::Warning(LogWorld,
-                         "Primitive component #{Slot} body was not created after its physical "
-                         "material arrived: {Error} ({Code})",
-                         Handle().slot, ErrorCodeName(created.Error()),
-                         DiagSystemStateRecreateFailed);
-        }
-    }
-
+    CreateDeferredBody();
     return Result<void>::Success();
 }
 

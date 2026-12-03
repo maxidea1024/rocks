@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/EditChange.h>
 #include <Object/NativeClass.h>
 #include <World/WorldTypes.h>
 
@@ -237,17 +239,56 @@ protected:
         return tickSettings_;
     }
 
+    // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항)다. DeferEditEffect는 setter Apply가
+    // 부른다: World에 붙은 객체이고 비트가 꺼져 있으면 켜고 World 대기열에 넣는다(같은 객체는 한
+    // 번만). 실행 중 API는 setter 전에 HoldEditEffect로 비트를 켜 Apply가 대기열에 넣지 않게 하고,
+    // setter 뒤 ReleaseEditEffect로 끈 다음 효과를 바로 한다. HoldEditEffect는 이미 켜져 있었는지를
+    // 돌려준다(편집이 미뤄 둔 효과를 실행 중 API가 대신하지 않을 때 끄지 않으려고).
+    void DeferEditEffect(EditEffect effect) noexcept;
+
+    bool HoldEditEffect(EditEffect effect) noexcept {
+        const bool held = (pendingEditEffects_ & EditEffectBit(effect)) != 0;
+        pendingEditEffects_ |= EditEffectBit(effect);
+        return held;
+    }
+
+    void ReleaseEditEffect(EditEffect effect) noexcept {
+        pendingEditEffects_ &= static_cast<uint8>(~EditEffectBit(effect));
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 경로의 상태 검사다(Docs/Design/WorldEditing.ko.md 3.1절 5항): 파괴 요청된 Component의
+    // 편집을 Destroyed로 거부한다(실행 중 API와 같다). 파생 클래스의 BeforeEdit는 이것을 먼저
+    // 부른다.
+    Result<void> BeforeEdit(const EditChange& change) noexcept;
+#endif
+
 private:
     friend class World;
+
+    // enabled·tickSettings setter의 Apply다(활성 전환·Tick 다시 등록을 미룬다).
+    void OnEnabledAssigned() noexcept;
+    void OnTickSettingsAssigned() noexcept;
 
     ROCKS_NATIVE() World* world_ = nullptr;
     ROCKS_NATIVE() ObjectHandle owner_;
     // Tick 설정이다(A5c — 생성자 값은 클래스 기본값 레코드에 들어가고, 차이 저장이 기본값과 같은
-    // 값을 생략하므로 기본값 변경이 인스턴스에 반영된다. 9.1절).
-    ROCKS_PROPERTY(Name = "tickSettings") TickSettings tickSettings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "enabled", ScriptReadOnly) bool enabled_ = true;
-    // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags).
-    ROCKS_PROPERTY(ReadOnly, Name = "componentTags") Array<Name> componentTags_;
+    // 값을 생략하므로 기본값 변경이 인스턴스에 반영된다. 9.1절). 편집·경로 쓰기는 setter를 지나
+    // Tick을 다시 등록한다(Docs/Design/WorldEditing.ko.md 3.2절). 실행 중 API는
+    // World::SetTickPhase 등이다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnTickSettingsAssigned", Name = "tickSettings")
+    TickSettings tickSettings_;
+    ROCKS_SETTER(AssignTickSettings, tickSettings_)
+    // 원하는 활성 상태다. 편집·경로 쓰기는 setter를 지나 활성 전환을 미룬다(실행 중 API는
+    // SetEnabled — 같은 setter를 부르고 바로 전환한다).
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly)
+    bool enabled_ = true;
+    ROCKS_SETTER(AssignEnabled, enabled_)
+    // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "componentTags") Array<Name> componentTags_;
+    ROCKS_SETTER(AssignComponentTags, componentTags_)
+    // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
+    ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
     // World가 관리하는 수명 기록이다.
     ROCKS_NATIVE() ComponentState state_ = ComponentState::Constructed;

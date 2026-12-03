@@ -30,14 +30,14 @@ internal static class IdentityCompilerTests
             string text = Encoding.UTF8.GetString(generatedSource);
             Verify.Contains("0xb100000000000000ull, 0x0000000000000001ull", Encoding.UTF8.GetString(generated), "type ID");
             Verify.Contains("0xb100000000000000ull, 0x0000000000000011ull", text, "field ID");
-            Verify.Contains("Id(),   1,", text, "internal class version");
+            Verify.Contains("Id(),1,", System.Text.RegularExpressions.Regex.Replace(text, @"\s+", ""), "internal class version (generated code is not formatted)");
             await probe.Success("--identity-manifest", probe.ManifestPath);
             Verify.That(generated.AsSpan().SequenceEqual(File.ReadAllBytes(probe.Output)), "unchanged metadata output changed");
             Verify.That(generatedSource.AsSpan().SequenceEqual(File.ReadAllBytes(probe.GeneratedSource)), "unchanged metadata source output changed");
             Verify.That(manifestBefore.AsSpan().SequenceEqual(File.ReadAllBytes(probe.ManifestPath)), "build mutated identity manifest");
             probe.Source(Source("ROCKS_CLASS(Abstract)", "ROCKS_PROPERTY()"));
             await probe.Success("--identity-manifest", probe.ManifestPath);
-            Verify.Contains("Id(),   1,", File.ReadAllText(probe.GeneratedSource), "abstract class internal version");
+            Verify.Contains("Id(),1,", System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(probe.GeneratedSource), @"\s+", ""), "abstract class internal version");
         });
         suite.Add("Meta.IdentityMissingOrUnsupportedSyntaxDoesNotPublish", async () =>
         {
@@ -184,6 +184,7 @@ internal static class IdentityCompilerTests
             }
 
             args.AddRange(extra);
+            args.AddRange(MetaCompilerArguments.FrontEndArguments());
             return await ProcessRunner.RunAsync(new(executable, args, options.Root, environment, Timeout: TimeSpan.FromSeconds(60)));
         }
 

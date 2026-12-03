@@ -188,12 +188,13 @@ float AudioDeviceContext::UnscaledEstimate(const Record& record, uint64 now) con
         playable.normalizeStereo && playable.ChannelCount() == 2 ? StereoNormalizationGain : 1.0f;
     const uint64 at = RecordNow(record, now);
     return record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
-           record.spatial.attenuationGain * record.focus.volume * record.occlusionVolume.At(at);
+           ModulatedEstimateScale(record) * record.spatial.attenuationGain * record.focus.volume *
+           record.occlusionVolume.At(at);
 }
 
 float AudioDeviceContext::EffectivePitch(const Record& record, uint64 frame) const noexcept {
     return ClampVoicePitch(record.pitch.At(frame) * record.sound.Get()->pitch *
-                           record.categoryValues.pitch);
+                           record.categoryValues.pitch * record.modulation.pitch);
 }
 
 float AudioDeviceContext::ConcurrencyPriorityOf(const Record& record) noexcept {
@@ -691,6 +692,7 @@ void AudioDeviceContext::EndVoiceless(uint32 slot, PlaybackEndReason reason,
 
     Emit(batch, PlaybackHandle{slot, record.generation}, PlaybackEventKind::Ended, reason,
          mixFrame);
+    ReleaseRecordModulation(record);
     record = Record{};
 }
 

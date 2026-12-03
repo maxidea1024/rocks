@@ -569,11 +569,14 @@ internal static partial class CppEmitter
             checks.Add($"static_assert(::rocks::IsBaseOfV<::{type.Base}, {native}>, \"reflected base must be a C++ base\");");
         }
 
-        // interface를 구현하는 클래스는 Abstract 지정이 없으면 구체 타입이어야 한다(Docs/Design/InterfaceReflection.ko.md IR-D10 — 누락 구현을
-        // clang 앞단의 isAbstract 추론에 맡기지 않는다, IR-D13). VerifyGenerated는 함수표(construct thunk)보다 앞에 정의되어 첫 진단이 된다.
-        if (type.Interfaces.Count != 0 && !type.DeclaredAbstract)
+        // Abstract 지정이 없는 클래스는 구체 타입이어야 한다(Docs/Design/ReflectionHeaderParser.ko.md 4절 — 추상성은 지정자로만 정하고 생성 검사가 실제
+        // 추상성과 대조한다, RMC3313). interface를 구현하는 클래스는 누락 구현 진단(InterfaceReflection IR-D10·IR-D13 — RMC3310)이다. VerifyGenerated는
+        // 함수표(construct thunk)보다 앞에 정의되어 첫 진단이 된다.
+        if (!type.DeclaredAbstract)
         {
-            checks.Add($"static_assert(!::rocks::IsAbstractV<{native}>, \"{type.Name} is abstract: implement every interface function and remaining pure virtual, or declare ROCKS_CLASS(Abstract) (RMC3310)\");");
+            checks.Add(type.Interfaces.Count != 0
+                ? $"static_assert(!::rocks::IsAbstractV<{native}>, \"{type.Name} is abstract: implement every interface function and remaining pure virtual, or declare ROCKS_CLASS(Abstract) (RMC3310)\");"
+                : $"static_assert(!::rocks::IsAbstractV<{native}>, \"RMC3313: {type.Name} is abstract (it has a pure virtual function); declare ROCKS_CLASS(Abstract)\");");
         }
 
         // 구현 interface 함수와 같은 C++ 이름의 리플렉션 함수는 그 override라 시그니처(반환·매개변수·const·noexcept)가 같다(IF1c — RMC3311,
@@ -1058,6 +1061,18 @@ internal static partial class CppEmitter
             Line($"static_assert(!{value}::ContainsStrongReference, \"Map field {field.Owner}::{field.Name} holds reference struct {field.Reference}; regenerate metadata (RMC2305)\");");
         }
 
+        // 정적 배열 크기는 메타가 정한 값(리터럴 또는 ROCKS_CONSTANT — Docs/Design/ReflectionHeaderParser.ko.md 6.2절)이 실제 C++ 크기와 같아야 한다.
+        // 자기 필드만 본다(상속 필드는 base 타입의 생성 소스가 본다).
+        foreach (FieldModel field in type.OwnFields.Where(field => field.IsStaticArray))
+        {
+            if (StaticArrayRules.Split(field.CanonicalSpelling ?? field.NativeSpelling) is (string _, string bound))
+            {
+                string member = $"::{type.NativeName}::{field.Name}";
+                Line(Guard(field, $"static_assert(sizeof({member}) / sizeof({member}[0]) == {bound}u, \"RMC2307: static array field {field.Owner}::{field.Name} " +
+                    $"has an extent other than the metadata value {bound}; regenerate metadata\");"));
+            }
+        }
+
         // 정적 배열의 원소 struct는 Registry 컨테이너를 담지 않는다(리플렉션 B9g — RMC2307, 참조 struct 원소는 받는다).
         foreach (FieldModel field in type.Fields.Where(field => field.IsStaticArray && field.StructTarget))
         {
@@ -1229,6 +1244,8 @@ internal static partial class CppEmitter
         Line($"static constexpr uint32 Depth = {type.Depth}u;");
         EmitNativeKey(module, self, Line, Body);
         checks.Add($"static_assert(Depth <= ::rocks::MaxStructDepth, \"ROCKS_STRUCT {type.Name} nesting depth exceeds MaxStructDepth (RMC2303)\");");
+        // 리플렉션 struct는 다형적이지 않다(Docs/Design/ReflectionHeaderParser.ko.md 2.3절 — base의 virtual 함수까지 본다).
+        checks.Add($"static_assert(!::rocks::IsPolymorphicV<{native}>, \"RMC2301: ROCKS_STRUCT {type.Name} cannot have virtual functions; hold polymorphic values in rocks::InstancedStruct<Base>\");");
         // struct 상속(리플렉션 B9k): 리플렉션 base는 C++ base여야 하고, 비리플렉션 base는 필드가 없고 다형적이지 않아야 한다.
         if (type.Base.Length != 0)
         {
@@ -2013,7 +2030,7 @@ internal static partial class CppEmitter
     // 리플렉션 enum의 GeneratedType 특수화다: Id, Schema(EnumSchema), constexpr IsDeclared(쓰기·복원 검증),
     // Register. C++ underlying이 스키마와 같은지 컴파일 시 확인한다.
     // Binds 미러 enum(CurveData CV9 — Core enum)은 실제 enum(NativeName)의 특수화를 내고 열거자 이름·값을 실제 enum과
-    // 대조한다(미러가 나열한 열거자만 선언 값이다 — 실제 enum의 다른 열거자는 저장·쓰기에서 거부된다). 스키마 이름은
+    // 대조한다(미러와 실제 enum은 1:1 — 아래 switch 검사, RMC2401). 스키마 이름은
     // 미러 이름이다. 헤더에는 Id·IsDeclared(둘 다 constexpr로 쓰인다)와 선언만 두고, Schema·Register와 정적 검사는 생성 소스에 둔다.
     private static void EmitEnum(ClassModel type, string module, Action<string> Line, Action<string> Body)
     {
@@ -2027,6 +2044,16 @@ internal static partial class CppEmitter
         foreach (EnumeratorModel value in type.Enumerators)
         {
             checks.Add($"static_assert(static_cast<int64>({native}::{value.Name}) == {Int64(value.Value)}, \"ROCKS_ENUM {type.Name}::{value.Name} value changed; regenerate metadata\");");
+        }
+
+        // Binds enum 미러는 실제 enum과 1:1이다(RMC2401 — Docs/Design/ReflectionHeaderParser.ko.md HPD14). 실제 enum 값을 미러 값마다 case 하나로 switch하고
+        // default를 두지 않는다: 미러에 없는 실제 열거자는 -Wswitch(빌드는 경고를 오류로 본다), 실제 enum에 없는 이름은 컴파일 오류다. 값이 같은 열거자
+        // 별칭은 첫 이름만 case로 쓴다(중복 case가 되지 않게). 조건이 상수인 switch에는 clang이 -Wswitch를 내지 않으므로 lambda 매개변수로 switch한다.
+        // 빌드 컴파일러는 clang·clang-cl이다(-Wswitch 기본 켜짐, 경고를 오류로). MSVC cl.exe는 빌드 대상이 아니다(C4062는 /W4에서도 꺼져 있다).
+        if (type.Binds.Length != 0 && type.Enumerators.Count != 0)
+        {
+            string cases = string.Concat(type.Enumerators.DistinctBy(value => value.Value).Select(value => $"case {native}::{value.Name}: "));
+            checks.Add($"/* RMC2401: every enumerator of {type.Binds} must be mirrored by {type.Name} */ [[maybe_unused]] auto rocksMirrorCovers = []({native} value) noexcept {{ switch (value) {{ {cases}break; }} }};");
         }
 
         Line($"static constexpr TypeId Id() noexcept {{ return {GuidValue(type.Id)}; }}");

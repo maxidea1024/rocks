@@ -36,8 +36,12 @@ internal static class CompilerDriver
 
         // 리플렉션 선언의 조건 블록 규칙(Docs/Design/BuildTargets 3.4절 BD6 — RMC2501)은 Clang 실행 전에 원문으로 본다.
         ConditionalScan scan = ConditionalScan.Scan(options.Inputs);
-        Dictionary<string, string?> environment = await NativeEnvironment.CreateAsync(options.Compiler);
-        string compiler = NativeEnvironment.FindExecutable(options.Compiler ?? (OperatingSystem.IsWindows() ? "clang-cl" : "clang++"), environment);
+        // 새 앞단의 빌드 경로(--verify-sources 없음)는 clang을 돌리지 않으므로 네이티브 환경(컴파일러 런타임 탐침 포함)·컴파일러 해석·인자 검사를 하지 않는다
+        // (Docs/Design/ReflectionHeaderParser.ko.md HP7c — 모듈마다 프로세스 기동 비용). 컴파일러 이름은 usize 데이터 모델(clang-cl 여부)에만 쓴다.
+        bool clangFree = options.FrontEnd == MetaFrontEnd.Header && !options.VerifySources;
+        Dictionary<string, string?> environment = clangFree ? new(StringComparer.OrdinalIgnoreCase) : await NativeEnvironment.CreateAsync(options.Compiler);
+        string compiler = clangFree ? options.Compiler ?? (OperatingSystem.IsWindows() ? "clang-cl" : "clang++")
+            : NativeEnvironment.FindExecutable(options.Compiler ?? (OperatingSystem.IsWindows() ? "clang-cl" : "clang++"), environment);
         bool clangCl = Path.GetFileNameWithoutExtension(compiler).Contains("clang-cl", StringComparison.OrdinalIgnoreCase);
         // 기본 config 파일을 끄는 --no-default-config는 고정 인자에 넣지 않는다: 네이티브 프로필(--clang-arg)이 toolchain discovery가 그
         // 인자를 받는다고 확인한 컴파일러일 때만 그것을 싣고(접두 없음 — clang-cl도 직접 받는다), 아래 명령이 ClangArguments를 그대로
@@ -61,7 +65,11 @@ internal static class CompilerDriver
                 .Order(StringComparer.Ordinal).Append(root).Concat(options.Inputs.Select(input => Path.GetDirectoryName(input.Path)!)).Distinct().ToList();
         }
 
-        await ValidateCompilerArgumentsAsync(options.ClangArguments, clangCl, root, environment);
+        if (!clangFree)
+        {
+            await ValidateCompilerArgumentsAsync(options.ClangArguments, clangCl, root, environment);
+        }
+
         // 모듈 정의 헤더는 모든 Clang 실행(AST·탐침·검증 컴파일)에 강제 include한다 — native compile과 같은 파일이다.
         // 타깃 매크로는 메타 컴파일러가 정한다(Docs/Design/BuildTargets 3.4절 BS2c): 모든 Clang 실행이 에디터 조합이고, 두 변형 비교만 게임 조합으로
         // 한 번 더 돈다. 그래서 생성물·descriptor·명세는 타깃과 무관한 합집합이다.
@@ -103,9 +111,8 @@ internal static class CompilerDriver
         arguments.Add("-");
         // 모듈의 리플렉션 헤더 전부를 한 번역 단위로 읽는다(같은 모듈 안 헤더 사이의 base·참조가 풀린다).
         string unit = string.Concat(options.Inputs.Select(input => $"#include \"{input.Path.Replace('\\', '/')}\"\n"));
-        // 앞단 선택(Docs/Design/ReflectionHeaderParser.ko.md HP2d — 시험용): ROCKS_META_FRONTEND=header면 clang AST 대신 새 앞단(UHT식 헤더 파서)이 모델을
-        // 짓는다. 빌드(Cli)는 이 변수를 MetaCompiler에 넘기지 않는다 — HP5·HP6에서 정식 옵션이 된다.
-        bool headerFrontEnd = Environment.GetEnvironmentVariable(FrontEndVariable) == "header";
+        // 앞단 선택(--frontend — Docs/Design/ReflectionHeaderParser.ko.md HP5): header면 clang AST 대신 새 앞단(UHT식 헤더 파서)이 모델을 짓는다.
+        bool headerFrontEnd = options.FrontEnd == MetaFrontEnd.Header;
         recorder?.Mark("ast");
         ProcessResult compiled = headerFrontEnd ? new ProcessResult(0, "", "")
             : await ClangInvocation.RunAsync(new(compiler, arguments, root, environment, ValidateGeneratedCode(unit), TimeSpan.FromMinutes(2)), clangCl);
@@ -149,6 +156,7 @@ internal static class CompilerDriver
             Dictionary<string, ClassModel> declared = headerFrontEnd
                 ? HeaderFrontEnd.Build(options.Inputs, manifest, imported, options.Module, options.RequireGeneratedBody, DataModelOf(clangCl, clangArguments))
                 : parser.Parse(compiled.StdOut, "parse");
+            CheckBindsModule(declared, options.Module);
             long placementStart = System.Diagnostics.Stopwatch.GetTimestamp();
             // EditorOnly 필드와 #if ROCKS_WITH_EDITOR_DATA 블록의 양방향 일치(RMC2502)와 두 변형 비교(RMC2503 — 어휘 스캔을 빠져나간 조건을 잡는다).
             CheckEditorOnlyPlacement(declared, scan);
@@ -271,12 +279,17 @@ internal static class CompilerDriver
         // ROCKS_NATIVE 멤버의 직접 타입이 Object 파생 클래스를 가리키는지는 같은 번역 단위 끝에 탐침을 붙인 Clang 실행이
         // 판정한다(NativeMemberProbe — Binds 해석처럼 탐침 선언만 덤프한다). 탐침 실행은 경고를 끈다: 경고는 첫 실행과 실제
         // 빌드가 이미 강제하고, 탐침 코드의 경고가 판정을 막지 않게 한다. include는 첫 실행에서 이 모듈 출력 루트를 뺀 순서다.
-        recorder?.Mark("probes");
-        List<string> probeArguments = [.. probeIncludeArguments];
-        probeArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksProbe_"] : ["-w", "-Xclang", "-ast-dump-filter=rocksProbe_"]);
-        probeArguments.Add("-");
-        await NativeMemberProbe.VerifyAsync(schema.Ordered, options.Inputs.Count, () => ModulePublicHeaders(options),
-            extra => ClangInvocation.RunAsync(new(compiler, probeArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+        // 새 앞단은 이 탐침을 돌리지 않는다(clang 실행 없음 — Docs/Design/ReflectionHeaderParser.ko.md 6.4절의 선언 기반 검사가 HP4에서 대신한다. 그 전까지는
+        // 검증 체인의 shadow 빌드가 clang 앞단으로 이 판정을 한다 — 9절 HP5).
+        if (!headerFrontEnd)
+        {
+            recorder?.Mark("probes");
+            List<string> probeArguments = [.. probeIncludeArguments];
+            probeArguments.AddRange(clangCl ? ["/w", "/clang:-Xclang", "/clang:-ast-dump-filter=rocksProbe_"] : ["-w", "-Xclang", "-ast-dump-filter=rocksProbe_"]);
+            probeArguments.Add("-");
+            await NativeMemberProbe.VerifyAsync(schema.Ordered, options.Inputs.Count, () => ModulePublicHeaders(options),
+                extra => ClangInvocation.RunAsync(new(compiler, probeArguments, root, environment, ValidateGeneratedCode(unit + extra), TimeSpan.FromMinutes(2)), clangCl));
+        }
 
         // 생성물: 입력 헤더마다 생성 헤더(선언·형질·inline Trace)와 생성 소스(본문) 한 쌍, public·private 모듈 생성 헤더(등록 함수
         // 선언), 모듈 생성 소스(등록 함수 정의), descriptor. 생성 소스는 출력 루트의 Source 아래이고 include 루트가 아니다
@@ -301,42 +314,14 @@ internal static class CompilerDriver
 
         outputs.Add((options.ModuleSourcePath, CppEmitter.EmitModuleSource(options.Module, schema, options.Inputs, importedModules), GeneratedRoot.Source));
 
-        recorder?.Mark("format");
-        // 빌드는 clang-format 경로를 한 번 풀고 고정 판을 확인해 --clang-format으로 넘긴다(Docs/Design/BuildReuse 2.3절 — 그 실행 파일이 메타
-        // key에 든다, Docs/Design/MetaCompilerSpeed.ko.md MCD6). 넘기지 않은 단독 실행만 스스로 찾고 판을 확인한다.
-        string formatter;
-        if (options.ClangFormat is string given)
-        {
-            formatter = given;
-        }
-        else
-        {
-            formatter = NativeEnvironment.FindExecutable(Environment.GetEnvironmentVariable("ROCKS_CLANG_FORMAT") ?? "clang-format", environment);
-            long versionStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            ProcessResult version = await ProcessRunner.RunAsync(new(formatter, ["--version"], root, environment, Timeout: TimeSpan.FromSeconds(20)));
-            recorder?.AddTime("format.version", System.Diagnostics.Stopwatch.GetTimestamp() - versionStart);
-            if (version.ExitCode != 0 || !ToolchainTable.IsClangFormatVersion(version.StdOut))
-            {
-                throw new MetadataException("Rocks requires clang-format " + ToolchainTable.ClangFormatVersion, "RMC3100", "Set ROCKS_CLANG_FORMAT to the pinned formatter executable.");
-            }
-        }
-
         foreach ((string _, string text, GeneratedRoot _) in outputs)
         {
             ValidateGeneratedCode(text);
         }
 
-        // 묶음 실행(MCS1): 서식 전 생성물을 시스템 임시 디렉터리 아래 짧은 경로에 쓰고 묶음마다 clang-format 하나를 동시에 띄운다(긴 경로는
-        // clang-format이 읽지 못한다 — GeneratedFormatter). 서식 도구가 언어를 파일 이름으로 정하므로 생성 소스는 .cpp 이름이다.
-        string[] formattedTexts = await GeneratedFormatter.FormatAsync(formatter, Path.Combine(AppContext.BaseDirectory, ".clang-format"),
-            [.. outputs.Select(output => new GeneratedFormatter.Item(output.Path, output.Text, output.Root == GeneratedRoot.Source))],
-            Path.GetTempPath(), options.VerifyJobs, root, environment);
+        // 생성 코드는 서식하지 않는다(Docs/Design/ReflectionHeaderParser.ko.md HPD16 — 생성기의 줄 단위 출력을 그대로 쓴다, UE UHT와 같다).
         UTF8Encoding utf8 = new(false, true);
-        List<(string Path, byte[] Bytes, GeneratedRoot Root)> formattedOutputs = [];
-        for (int index = 0; index < outputs.Count; ++index)
-        {
-            formattedOutputs.Add((outputs[index].Path, utf8.GetBytes(formattedTexts[index]), outputs[index].Root));
-        }
+        List<(string Path, byte[] Bytes, GeneratedRoot Root)> formattedOutputs = [.. outputs.Select(output => (output.Path, utf8.GetBytes(output.Text), output.Root))];
 
         // C++ 생성/소멸·noexcept·private friend·typed accessor의 실제 제약을 출력 게시 전에 검사한다. 소비자가
         // 생성 헤더를 하나씩 include하므로 헤더마다 따로 컴파일한다. 생성물은 임시 루트에 두고, include 검색 순서에서
@@ -391,6 +376,13 @@ internal static class CompilerDriver
                         validations.Add((staged.Replace('\\', '/'), Path.Combine(validationRoot, staged)));
                     }
 
+                    continue;
+                }
+
+                // 새 앞단의 빌드 경로(--verify-sources 없음)는 생성 헤더도 검증 컴파일하지 않는다: 생성 소스의 본 컴파일이 자기 생성 헤더를 맨 앞에 include해
+                // 같은 계약(헤더 자립성·생성 검사)을 확인한다(Docs/Design/ReflectionHeaderParser.ko.md 2.7절).
+                if (headerFrontEnd && !options.VerifySources)
+                {
                     continue;
                 }
 
@@ -498,6 +490,10 @@ internal static class CompilerDriver
             // inventory는 임시 결과다. 두 파일 간 게시 경쟁도 다시 검사하되 전체 파일 트랜잭션은
             // 빌드 호출자가 담당한다. 실패한 실행의 inventory를 성공 결과로 사용하지 않는다.
             VerifyIdentitySnapshot(options.IdentityManifest, identitySnapshot);
+            if (options.VerifyInventory)
+            {
+                IdentityInventory.Verify(options.IdentityManifest!, [options.IdentityInventory]);
+            }
         }
 
         if (!options.Check)
@@ -696,9 +692,6 @@ internal static class CompilerDriver
     // 두 descriptor에 있으면 RMC2004, 클래스·struct의 타입 도구 이름이 두 import 모듈 사이에서 대소문자 무시로 겹치면
     // RMC2203이다(그 둘을 함께 쓰는 프로그램의 TypeRegistry 등록이 AlreadyExists가 되기 전에 막는다 — Docs/Design/
     // ReflectionExtensions.ko.md 5.2절).
-    /// <summary>앞단을 고르는 환경 변수다(<c>header</c>면 새 앞단 — 시험용, Docs/Design/ReflectionHeaderParser.ko.md HP2d).</summary>
-    internal const string FrontEndVariable = "ROCKS_META_FRONTEND";
-
     // usize·isize의 데이터 모델이다: clang-cl이거나 Windows 대상(--target=…windows…)이면 LLP64, 그 밖은 LP64다.
     private static CoreKeywordTable.DataModel DataModelOf(bool clangCl, IEnumerable<string> clangArguments) =>
         clangCl || clangArguments.Any(argument => argument.Contains("windows", StringComparison.OrdinalIgnoreCase) && argument.Contains("target", StringComparison.OrdinalIgnoreCase))
@@ -808,19 +801,24 @@ internal static class CompilerDriver
         }
     }
 
+    // Binds 미러는 CoreTypeBindings 모듈에서만 받는다(RMC2004 — 앞단과 무관한 규칙, 두 앞단 모두 모델을 지은 직후에 본다).
+    private static void CheckBindsModule(Dictionary<string, ClassModel> declared, string module)
+    {
+        ClassModel? mirror = declared.Values.Where(model => model.BindsSpelling.Length != 0).OrderBy(model => model.Name, StringComparer.Ordinal).FirstOrDefault();
+        if (mirror is not null && !string.Equals(module, StructRules.BindingModule, StringComparison.Ordinal))
+        {
+            throw new MetadataException($"{mirror.Name}: Binds is allowed only in module {StructRules.BindingModule} (this module is {module})", "RMC2004",
+                $"Use the real type through the {StructRules.BindingModule} module (depend on it) instead of binding it again; two modules binding one type would define its metadata twice.")
+                .At(mirror.BindsSite ?? mirror.Site);
+        }
+    }
+
     private static async Task ResolveBindsAsync(Dictionary<string, ClassModel> declared, string module, int baseLines, Func<string, Task<ProcessResult>> run)
     {
         ClassModel[] mirrors = declared.Values.Where(model => model.BindsSpelling.Length != 0).OrderBy(model => model.Name, StringComparer.Ordinal).ToArray();
         if (mirrors.Length == 0)
         {
             return;
-        }
-
-        if (!string.Equals(module, StructRules.BindingModule, StringComparison.Ordinal))
-        {
-            throw new MetadataException($"{mirrors[0].Name}: Binds is allowed only in module {StructRules.BindingModule} (this module is {module})", "RMC2004",
-                $"Use the real type through the {StructRules.BindingModule} module (depend on it) instead of binding it again; two modules binding one type would define its metadata twice.")
-                .At(mirrors[0].BindsSite ?? mirrors[0].Site);
         }
 
         // 철자는 번역 단위 끝 전역 범위에서 해석하므로 ::로 시작하지 않으면 붙인다(전역 기준 완전 한정 이름 — 같은 이름의

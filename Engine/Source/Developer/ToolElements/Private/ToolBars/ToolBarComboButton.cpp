@@ -46,6 +46,7 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
         auto image = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         auto holder = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         if (!image || !holder || !image.Value()->SetStyleBrush(combo.downArrow) ||
+            !holder.Value()->SetStyleBrush(StyleBrush::None()) ||
             !holder.Value()->SetPadding(combo.downArrowPadding) ||
             !holder.Value()->TryAddChild(image.Value())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);

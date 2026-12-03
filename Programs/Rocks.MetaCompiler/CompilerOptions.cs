@@ -36,6 +36,10 @@ internal sealed class CompilerOptions
     // (Docs/Design/ReflectionGeneratedSources.ko.md 8.1절). 빌드의 메타 단계는 늘 넘긴다. Binds 미러 선언은 대상이 아니다.
     public bool RequireGeneratedBody { get; init; }
 
+    // 쓴 identity inventory를 같은 실행 안에서 명세와 대조한다(--verify-inventory — `ids verify`와 같은 검사, Docs/Design/ReflectionHeaderParser.ko.md
+    // HP7c: 모듈마다 검사 프로세스를 따로 띄우지 않는다). --identity-manifest와 --identity-inventory가 함께 있어야 한다.
+    public bool VerifyInventory { get; init; }
+
     // 게시 전 검증 컴파일을 함께 돌리는 수다(--jobs). 검증 컴파일은 생성물마다 독립이다. 지정하지 않으면 DefaultVerifyJobs와 프로세서 수
     // 가운데 작은 값이다. 빌드는 자기 --jobs를 넘기고, MetaCompiler를 여럿 함께 띄우는 도구 시험은 1을 넘긴다.
     public int VerifyJobs { get; init; } = Math.Min(DefaultVerifyJobs, Environment.ProcessorCount);
@@ -50,10 +54,6 @@ internal sealed class CompilerOptions
     // include해 정의가 갈라지지 않는다. 없으면 강제 include하지 않는다.
     public string? DefinitionsHeader { get; init; }
 
-    // clang-format 실행 파일이다(--clang-format). 빌드가 한 번 풀고 고정 판을 확인해 넘기므로 MetaCompiler는 판을 다시 확인하지 않는다(그 파일이
-    // 메타 key에 든다 — Docs/Design/BuildReuse 2.3절, Docs/Design/MetaCompilerSpeed.ko.md MCD6). 없으면
-    // ROCKS_CLANG_FORMAT·PATH에서 찾는다(단독 실행).
-    public string? ClangFormat { get; init; }
 
     // 의존 기록 출력 경로다(--dependency-record, Docs/Design/BuildReuse 2.4절). 성공한 실행만 쓴다.
     public string? DependencyRecord { get; init; }
@@ -64,6 +64,11 @@ internal sealed class CompilerOptions
     // 앞단 모델 덤프 디렉터리다(--frontend-dump — Docs/Design/ReflectionHeaderParser.ko.md HP2·HP5). 있으면 규칙 검증 전 모델을
     // <디렉터리>/<모듈>.<앞단>.json에 쓴다(진단 자료 — 생성물에 영향 없음).
     public string? FrontEndDump { get; init; }
+
+    // 앞단이다(--frontend=clang|header — Docs/Design/ReflectionHeaderParser.ko.md HP5). clang은 clang AST JSON과 탐침, header는 리플렉션 헤더만 읽는
+    // 새 앞단(UHT식)이다. header는 생성 헤더 검증 컴파일을 --verify-sources일 때만 한다(빌드는 생성 소스의 본 컴파일이 자기 생성 헤더를 맨 앞에 include해
+    // 같은 것을 확인한다 — 같은 문서 2.7절). 두 앞단 비교(shadow)는 빌드가 같은 모듈을 두 앞단으로 돌려 출력을 대조한다.
+    public MetaFrontEnd FrontEnd { get; init; } = MetaFrontEnd.Clang;
 
     public List<string> Imports { get; } = [];
 
@@ -113,6 +118,7 @@ internal sealed class CompilerOptions
         bool check = false;
         bool verifySources = false;
         bool requireGeneratedBody = false;
+        bool verifyInventory = false;
         for (int index = 0; index < arguments.Length; ++index)
         {
             string argument = arguments[index];
@@ -138,6 +144,17 @@ internal sealed class CompilerOptions
                 continue;
             }
 
+            if (argument == "--verify-inventory")
+            {
+                if (verifyInventory)
+                {
+                    throw new MetadataException("duplicate option --verify-inventory", "RMC1000", "Specify --verify-inventory only once.");
+                }
+
+                verifyInventory = true;
+                continue;
+            }
+
             if (argument == "--require-generated-body")
             {
                 if (requireGeneratedBody)
@@ -153,7 +170,7 @@ internal sealed class CompilerOptions
             string key = equals < 0 ? argument : argument[..equals];
             if (key is not ("--module" or "--input" or "--include" or "--private" or "--output-root" or "--descriptor" or "--binding-schema" or "--import" or
                 "--compiler" or "--include-dir" or "--clang-arg" or "--identity-manifest" or "--identity-inventory" or "--jobs" or "--definitions-header" or
-                "--clang-format" or "--dependency-record" or "--phase-report" or "--frontend-dump"))
+                "--dependency-record" or "--phase-report" or "--frontend-dump" or "--frontend"))
             {
                 throw new MetadataException($"unknown option {key}", "RMC1000", "Use --module, paired --input/--include, --output-root, --descriptor and documented optional arguments.");
             }
@@ -362,16 +379,28 @@ internal sealed class CompilerOptions
             }
         }
 
-        string? clangFormat = single.TryGetValue("--clang-format", out string? formatText) ? Path.GetFullPath(formatText) : null;
-        if (clangFormat is not null && !File.Exists(clangFormat))
+
+        MetaFrontEnd frontEnd = MetaFrontEnd.Clang;
+        if (single.TryGetValue("--frontend", out string? frontEndText))
         {
-            throw new MetadataException("clang-format not found: " + clangFormat, "RMC1000", "Pass the pinned clang-format executable the build resolved.");
+            frontEnd = frontEndText switch
+            {
+                "clang" => MetaFrontEnd.Clang,
+                "header" => MetaFrontEnd.Header,
+                _ => throw new MetadataException("invalid --frontend " + frontEndText, "RMC1000", "Pass --frontend=clang or --frontend=header.")
+            };
+        }
+
+        if (verifyInventory && (manifest is null || inventory is null))
+        {
+            throw new MetadataException("--verify-inventory needs --identity-manifest and --identity-inventory", "RMC1000",
+                "Pass the module identity manifest and the inventory path with --verify-inventory.");
         }
 
         CompilerOptions options = new()
         {
+            FrontEnd = frontEnd,
             DefinitionsHeader = definitionsHeader,
-            ClangFormat = clangFormat,
             DependencyRecord = single.TryGetValue("--dependency-record", out string? recordText) ? Path.GetFullPath(recordText) : null,
             PhaseReport = single.TryGetValue("--phase-report", out string? reportText) ? Path.GetFullPath(reportText) : null,
             FrontEndDump = single.TryGetValue("--frontend-dump", out string? dumpText) ? Path.GetFullPath(dumpText) : null,
@@ -386,6 +415,7 @@ internal sealed class CompilerOptions
             Check = check,
             VerifySources = verifySources,
             RequireGeneratedBody = requireGeneratedBody,
+            VerifyInventory = verifyInventory,
             VerifyJobs = verifyJobs
         };
         options.Imports.AddRange(imports.Select(Path.GetFullPath));

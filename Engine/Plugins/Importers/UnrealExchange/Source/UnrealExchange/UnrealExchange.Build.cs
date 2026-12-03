@@ -7,7 +7,7 @@ using Rocks.Build.Rules;
 // lookup, the kind importer table and the asset-import-unreal command (section 10.5). Stage UX2b adds the common kind import frame
 // (section 10.6: the reflected import options struct, asset document re-reading, settings translation) and the texture import (section
 // 4.6). Stage UX3b adds the static mesh record loading, the conversion to the static mesh import spec and the unreal_static_mesh
-// importer (section 5.5); stage UX7b adds the skeleton and skeletal mesh conversion and importers (section 6.4); stage UX8b adds the animation clip conversion and importer (section 7.2). Plugin modules may depend on engine modules, never the reverse (Docs/Design/BuildTargets BD39). Generated headers are
+// importer (section 5.5); stage UX7b adds the skeleton and skeletal mesh conversion and importers (section 6.4); stage UX8b adds the animation clip conversion and importer (section 7.2); stage UX9b adds the physical material importer (section 19.2). Plugin modules may depend on engine modules, never the reverse (Docs/Design/BuildTargets BD39). Generated headers are
 // <UnrealExchange/<Header>.generated.h>, module registration is rocks::generated::UnrealExchange::RegisterModuleTypes (called by
 // RegisterUnrealExchangeTypes), and the identity spec is UnrealExchange.rocksids.json.
 public sealed class UnrealExchange : PluginModuleRules
@@ -30,6 +30,7 @@ public sealed class UnrealExchange : PluginModuleRules
     // ObjectSerialization: material graph node property records (section 8.7 item 14).
     // MaterialCook: the material importer's node registry and reference sync, the same as the material file importer (section 8.7 item 14);
     // CurveAtlas because the generated module registration includes the reflected modules MaterialCook links privately; Physics for the
-    // same reason through MeshTools (static mesh physics cooking — PhysicsModule section 7.1.30 PH6e3b).
-    protected override string[] PrivateDependencies => ["ContentHashing", "ImageCodec", "ObjectSerialization", "MaterialCook", "AssetCooker", "CurveAtlas", "Physics"];
+    // same reason through MeshTools (static mesh physics cooking — PhysicsModule section 7.1.30 PH6e3b). PhysicsAssets: the physical
+    // material importer's output type (section 19.2, stage UX9b).
+    protected override string[] PrivateDependencies => ["ContentHashing", "ImageCodec", "ObjectSerialization", "MaterialCook", "AssetCooker", "CurveAtlas", "Physics", "PhysicsAssets"];
 }

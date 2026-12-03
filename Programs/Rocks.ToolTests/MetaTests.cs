@@ -4,6 +4,9 @@ namespace Rocks.ToolTests;
 
 internal static partial class MetaTests
 {
+    // 시험 하나가 앞단을 고정하는 Probe 환경 key다(MetaCompilerArguments.FrontEndOverride).
+    private const string FrontEndVariable = MetaCompilerArguments.FrontEndOverride;
+
     private const string Preamble = "#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\n#include <Core/Text/String.h>\nnamespace probe {\n";
 
     // MetaCompiler·Clang probe 프로세스 하나의 제한 시간이다. meta 시험은 CPU 수만큼 병렬로 돌고, 코어가 적은
@@ -57,6 +60,14 @@ internal static partial class MetaTests
     {
         string compiler = options.Required("compiler");
         string generator = Path.GetFullPath(options.Required("metacompiler"));
+        // 묶음 앞단(--meta-frontend — Docs/Design/ReflectionHeaderParser.ko.md HP5). 모르는 값은 거부한다.
+        MetaCompilerArguments.FrontEnd = options.Optional("meta-frontend") switch
+        {
+            null => null,
+            "clang" => "clang",
+            "header" => "header",
+            string other => throw new ArgumentException($"--meta-frontend={other}: use clang or header")
+        };
         if (!File.Exists(generator))
         {
             throw new FileNotFoundException("MetaCompiler executable missing", generator);
@@ -85,13 +96,13 @@ internal static partial class MetaTests
         RegisterMaps(context);
         RegisterObjectRefMaps(context);
         RegisterStaticArrays(context);
+        RegisterReflectedConstants(context);
         RegisterInstancedStructs(context);
         RegisterStructInheritance(context);
         RegisterTextFields(context);
         RegisterBitfields(context);
         RegisterFieldFlags(context);
         RegisterEditorOnlyBlocks(context);
-        RegisterGeneratedFormatter(context);
         RegisterHeaderTokenizer(context);
         RegisterHeaderParser(context);
         RegisterTypeSpelling(context);

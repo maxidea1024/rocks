@@ -88,7 +88,7 @@ struct CookTargetRequest {
     const CookSettings* settings = nullptr;
     // 엔진 콘텐츠 설정이다(필수 — Docs/Design/AssetSystem 10.4절 결정 2·3). requiredAssets는
     // 전체·부분 쿠킹 모두 alwaysCook·인자 경로보다 먼저 뿌리가 되고, 검사 실패(없음·id 다름·타입
-    // 다름·같은 경로·같은 id·NeverCook)는 오류 진단(setting = 항목 순번)이다.
+    // 다름·같은 경로·같은 id·NeverCook·에디터 콘텐츠)는 오류 진단(setting = 항목 순번)이다.
     const EngineContentSettings* engineContent = nullptr;
     // 부분 쿠킹의 인자 경로(에셋·디렉터리 — ClassifyCookPath 형식)다. 비면 전체 쿠킹이다.
     Span<const StringView> paths{};
@@ -122,7 +122,13 @@ struct CookTargetSet {
     Array<CookDiagnostic> diagnostics;
 };
 
-// 대상을 계산한다(out을 비우고 채운다). 오류: 요청 인자(engineContent 포함) null InvalidArgument,
+// 대상을 계산한다(out을 비우고 채운다). 제외 대상은 프로젝트 neverCook 경로, EditorOnly 클래스,
+// 에디터 전용 엔진 콘텐츠(`/Engine/Editor/` 아래 — 10.5절 EE1, 늘 적용)다. Hard·bundle로 닿으면
+// 오류 NeverCookReferenced, Soft(cookSoftReferences)는 excluded, Build 원천은 허용(대상 아님)이다.
+// alwaysCook·인자로 명시하면 경고지만, 항목 자신이 에디터 콘텐츠가 아닌 더 넓은 지정(`/Engine/`)이
+// 품은 에디터 콘텐츠는 진단 없이 뺀다. 부분 쿠킹 인자의 제외 대상은 자신은 넣지 않고 역방향
+// Build만 넓힌다.
+// 오류: 요청 인자(engineContent 포함) null InvalidArgument,
 // 색인·TypeRegistry 조회 오류(ListByType의 ShuttingDown 등), 할당 실패. 설정 경로는
 // ReadCookSettings가 검증했다고 본다(형식이 틀린 항목은 InvalidArgument).
 ROCKS_ASSETCOOKER_API Result<void> ComputeCookTargets(Allocator& allocator,

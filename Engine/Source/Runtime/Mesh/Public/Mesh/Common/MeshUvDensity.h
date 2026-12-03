@@ -9,7 +9,7 @@ namespace rocks {
 
 // 텍스처 스트리밍 UV 밀도 채널 수다(UE MAX_TEXCOORDS = 4 — MeshUVChannelInfo.h, 그 위 UV 채널은
 // 스트리밍 계산에 쓰지 않는다).
-inline constexpr uint32 MeshUvDensityChannels = 4;
+ROCKS_CONSTANT inline constexpr uint32 MeshUvDensityChannels = 4;
 
 // 슬롯의 UV 채널 밀도다(UE FMeshUVChannelInfo). 텍스처 스트리밍이 표본 크기 입력으로 쓴다. 계산(UE
 // UpdateUVChannelData)은 소비자인 텍스처 스트리밍 단계에서 하고, 그때까지 빌드는 값을 바꾸지 않는다

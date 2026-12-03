@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -53,11 +54,96 @@ Result<void> SceneComponent::SetRelativeTransform(const Transform& transform) no
         return movable;
     }
 
-    relative_ = transform;
-    MarkDirty();
-    NotifyTransformUpdated();
+    // 생성 setter(같은 값이면 끝 → 대입 → Apply → 통지)를 지나고, 실행 중 API는 전파를 바로
+    // 끝낸다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
+    // setter가 대입 뒤 통지에서 실패해도(Busy) 값이 쓰였으면 전파하고 그 오류를 돌려준다. 쓰이지
+    // 않았으면 편집이 미뤄 둔 전파를 지우지 않는다.
+    const bool held = HoldEditEffect(EditEffect::Transform);
+    auto assigned = AssignRelativeTransform(transform);
+    if (!assigned && !detail::ValueSame<Transform>::Same(relative_, transform)) {
+        if (!held) {
+            ReleaseEditEffect(EditEffect::Transform);
+        }
+
+        return assigned;
+    }
+
+    ReleaseEditEffect(EditEffect::Transform);
+    ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+    return assigned;
+}
+
+void SceneComponent::OnRelativeTransformAssigned() noexcept {
+    // 편집 경로는 무효 값을 받는다(UE SceneComponent.cpp SetRelativeLocationAndRotation의
+    // NaN·비정규 회전 진단과 같다 — Docs/Design/WorldEditing.ko.md WE-D8). 받은 사실은 경고로
+    // 남긴다.
+    if (!relative_.IsValid()) {
+        Log::Warning(LogWorld,
+                     "Scene component #{Slot} was assigned an invalid relative transform "
+                     "(non-finite component or unnormalized rotation)",
+                     Handle().slot);
+    }
+
+    DeferEditEffect(EditEffect::Transform);
+}
+
+void SceneComponent::OnAbsoluteAssigned() noexcept {
+    DeferEditEffect(EditEffect::AbsoluteFlags);
+}
+
+void SceneComponent::OnVisibilityAssigned() noexcept {
+    DeferEditEffect(EditEffect::Visibility);
+}
+
+void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
+    constexpr uint8 TransformEffects =
+        EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags);
+    if ((effects & TransformEffects) != 0) {
+        // 절대 플래그가 바뀌면 부모를 무시하는 성분이 달라지므로 깨끗한 표시를 지워 자손까지 다시
+        // dirty로 만든다.
+        if ((effects & EditEffectBit(EditEffect::AbsoluteFlags)) != 0) {
+            worldDirty_ = false;
+        }
+
+        MarkDirty();
+        NotifyTransformUpdated();
+    }
+
+    if ((effects & EditEffectBit(EditEffect::Visibility)) != 0) {
+        NotifyVisibilityChanged();
+    }
+}
+
+void SceneComponent::NotifyVisibilityChanged() noexcept {
+    if (HasSystemState(SystemStateKind::Render)) {
+        auto marked = MarkSystemStateDirty(SystemStateKind::Render);
+        (void)marked;
+    }
+
+    OnVisibilityChanged();
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SceneComponent::BeforeEdit(const EditChange& change) noexcept {
+    if (auto base = Component::BeforeEdit(change); !base) {
+        return base;
+    }
+
+    using Type = GeneratedType<SceneComponent>;
+    const Guid field = change.memberField;
+    if (field == Type::NotifyId<&SceneComponent::relative_>()) {
+        return CheckMovable("move");
+    }
+
+    if (field == Type::NotifyId<&SceneComponent::absoluteLocation_>() ||
+        field == Type::NotifyId<&SceneComponent::absoluteRotation_>() ||
+        field == Type::NotifyId<&SceneComponent::absoluteScale_>()) {
+        return CheckMovable("change absolute flags");
+    }
+
     return Result<void>::Success();
 }
+#endif
 
 bool SceneComponent::IsPastGameInitialization() const noexcept {
     // 등록된 게임 World Component이고 소유 Actor가 초기화된 뒤다(Spawn·OnAwake 안은 아니다).
@@ -382,13 +468,26 @@ Result<void> SceneComponent::SetAbsolute(bool location, bool rotation, bool scal
         return movable;
     }
 
-    absoluteLocation_ = location;
-    absoluteRotation_ = rotation;
-    absoluteScale_ = scale;
-    worldDirty_ = false;
-    MarkDirty();
-    NotifyTransformUpdated();
-    return Result<void>::Success();
+    // 생성 setter를 지나고 전파를 바로 한다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
+    (void)HoldEditEffect(EditEffect::AbsoluteFlags);
+    // 미뤄 둔 상대 변환 전파도 이 전파가 함께 끝낸다.
+    const bool transformHeld = HoldEditEffect(EditEffect::Transform);
+    auto assigned = AssignAbsoluteLocation(location);
+    if (assigned) {
+        assigned = AssignAbsoluteRotation(rotation);
+    }
+
+    if (assigned) {
+        assigned = AssignAbsoluteScale(scale);
+    }
+
+    ReleaseEditEffect(EditEffect::AbsoluteFlags);
+    ReleaseEditEffect(EditEffect::Transform);
+    // 일부만 바뀌었거나 통지에서 실패했어도 지금 값으로 전파한다(같은 값이어도 전파 — 지금 동작).
+    ApplyEditEffects(
+        static_cast<uint8>(EditEffectBit(EditEffect::AbsoluteFlags) |
+                           (transformHeld ? EditEffectBit(EditEffect::Transform) : 0u)));
+    return assigned;
 }
 
 bool SceneComponent::IsVisible() const noexcept {
@@ -436,20 +535,24 @@ void SceneComponent::SetHiddenInGame(bool hidden, bool propagateToChildren) noex
 
 void SceneComponent::ApplyVisibility(bool visible, bool hidden, bool setVisible,
                                      bool propagate) noexcept {
+    // 생성 setter를 지나고 효과를 바로 한다(Docs/Design/WorldEditing.ko.md 3.1절 2·3항).
+    // 값이 쓰였으면(통지 실패 포함) 바뀌었거나 편집이 미뤄 둔 효과를 지금 하고 비트를 끈다.
     const bool changed = setVisible ? visible_ != visible : hiddenInGame_ != hidden;
-    if (setVisible) {
-        visible_ = visible;
-    } else {
-        hiddenInGame_ = hidden;
+    const bool held = HoldEditEffect(EditEffect::Visibility);
+    auto assigned = setVisible ? AssignVisible(visible) : AssignHiddenInGame(hidden);
+    const bool written = setVisible ? visible_ == visible : hiddenInGame_ == hidden;
+    if (!assigned) {
+        Log::Warning(LogWorld, "Scene component #{Slot} could not change its visibility ({Error})",
+                     Handle().slot, ErrorCodeName(assigned.Error()));
     }
 
-    if (changed) {
-        if (HasSystemState(SystemStateKind::Render)) {
-            auto marked = MarkSystemStateDirty(SystemStateKind::Render);
-            (void)marked;
+    if (written) {
+        ReleaseEditEffect(EditEffect::Visibility);
+        if (changed || held) {
+            NotifyVisibilityChanged();
         }
-
-        OnVisibilityChanged();
+    } else if (!held) {
+        ReleaseEditEffect(EditEffect::Visibility);
     }
 
     if (!propagate || !HasWorld()) {

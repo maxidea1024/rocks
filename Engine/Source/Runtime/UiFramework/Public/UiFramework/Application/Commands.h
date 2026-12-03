@@ -3,6 +3,7 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <UiCore/KeyChord.h>
 
@@ -22,39 +23,124 @@ struct CommandChords {
 // 그것, 아니면 보조 chord(둘 다 없으면 빈 chord). 메뉴 항목 단축키 열과 툴바 툴팁이 쓴다.
 ROCKS_UIFRAMEWORK_API KeyChord FirstValidChord(const CommandChords& chords) noexcept;
 
+// 명령 단축키 칸 번호다(주·보조 — UE EMultipleKeyBindingIndex Primary·Secondary).
+inline constexpr uint32 CommandPrimarySlot = 0;
+inline constexpr uint32 CommandSecondarySlot = 1;
+// 단축키 설정 파일 형식 판이다(JSON5 — Docs/Design/UiToolkit 34.5절).
+inline constexpr int64 CommandBindingsFormatVersion = 1;
+
 struct CommandInfo {
     Guid id;
     String label;
     String description;
     CommandChords defaults;
+    // 범주(UE BindingContext — 단축키 표 머리 행)와 하위 묶음(UE bundle)이다. 비어도 된다.
+    String category;
+    String bundle;
 };
 
+// 명령 정의 묶음이다(UE TCommands·FBindingContext). parent는 충돌 검사 범위를 넓힌다 — 같은
+// 문맥·부모 문맥·자식 문맥의 단축키가 겹치면 충돌이다(UE FInputBindingManager 741–768행).
 class ROCKS_UIFRAMEWORK_API CommandSet {
 public:
     explicit CommandSet(Allocator& allocator) noexcept;
-    Result<void> Add(Guid id, StringView label, StringView description,
-                     CommandChords defaults = {}) noexcept;
+    // id가 비었거나 라벨이 비었거나 기본 단축키가 잘못되면 InvalidArgument, 같은 id면
+    // AlreadyExists다.
+    Result<void> Add(Guid id, StringView label, StringView description, CommandChords defaults = {},
+                     StringView category = {}, StringView bundle = {}) noexcept;
     const CommandInfo* Find(Guid id) const noexcept;
+    // 등록 순서의 명령 전부다(단축키 표가 나열한다).
+    Span<const CommandInfo> Commands() const noexcept;
+    // 부모 문맥이다(없으면 null). 자기 자신이나 자손을 부모로 주면 InvalidArgument다. parent는 이
+    // 셋보다 오래 살아야 한다.
+    Result<void> SetParent(const CommandSet* parent) noexcept;
+    const CommandSet* Parent() const noexcept;
+    // other가 같은 셋이거나 조상·자손이면 true다(충돌 범위).
+    bool IsRelatedTo(const CommandSet& other) const noexcept;
 
 private:
     Array<CommandInfo> commands_;
+    const CommandSet* parent_ = nullptr;
 };
 
+// 단축키가 든 명령 칸이다(FindByChord 결과).
+struct CommandChordMatch {
+    const CommandSet* set = nullptr;
+    Guid command{};
+    uint32 slot = CommandPrimarySlot;
+};
+
+// 사용자 단축키 재지정이다(UE FInputBindingManager의 사용자 chord). 기본과 다른 칸만 덮어쓰기
+// 항목으로 남기고(기본과 같아지면 지운다), 바뀔 때마다 바뀜 알림을 부른다. 저장은 JSON5 글자다(UE
+// EditorKeyBindings.ini처럼 사람이 읽고 고칠 수 있다 — 파일 위치는 앱이 정한다, ColorThemeStore와
+// 같다).
+//
+// 사용 예:
+//   BindingManager bindings(allocator);
+//   bindings.Register(levelCommands);
+//   (void)bindings.SetChord(*info, CommandPrimarySlot, {.key = input::Key::F5});
+//   if (auto clash = bindings.FindByChord(chord, levelCommands)) { /* 충돌 팝업 */ }
+//   String text(allocator);
+//   (void)bindings.Serialize(text);      // 앱이 파일에 쓴다
 class ROCKS_UIFRAMEWORK_API BindingManager {
 public:
+    using ChangedHandler = Delegate<void()>;
+
     explicit BindingManager(Allocator& allocator) noexcept;
-    Result<void> Override(Guid id, CommandChords chords) noexcept;
+
+    // 충돌 검사·설정 읽기에 쓸 명령 셋을 등록한다(셋은 등록하는 동안 살아야 한다). 같은 셋을 다시
+    // 등록하면 AlreadyExists다.
+    Result<void> Register(const CommandSet& set) noexcept;
+    void Unregister(const CommandSet& set) noexcept;
+
+    // 칸 하나를 지정한다(chord가 빈 KeyChord{}면 의도적 해제). 키보드 chord가 아니거나(마우스·패드)
+    // 칸 번호가 잘못되거나 두 칸이 같은 chord가 되면 InvalidArgument다. 결과가 기본과 같으면
+    // 덮어쓰기를 지운다. 바뀌면 바뀜 알림을 부른다.
+    Result<void> SetChord(const CommandInfo& command, uint32 slot, KeyChord chord) noexcept;
+    // 두 칸을 한 번에 지정한다(SetChord와 같은 규칙).
+    Result<void> Override(const CommandInfo& command, CommandChords chords) noexcept;
+    // 기본값으로 되돌린다(덮어쓰기가 있었으면 true — 바뀜 알림).
     bool RestoreDefault(Guid id) noexcept;
+    // 모든 덮어쓰기를 지운다(하나라도 있었으면 바뀜 알림 한 번).
+    void RestoreAllDefaults() noexcept;
     CommandChords Chords(const CommandInfo& command) const noexcept;
-    Result<void> Save(Array<uint8>& bytes) const noexcept;
-    Result<void> Load(Span<const uint8> bytes) noexcept;
+    bool DiffersFromDefault(const CommandInfo& command) const noexcept;
+    // context와 같은·부모·자식 문맥(등록된 셋과 context 자신)에서 지금 chord가 든 칸이다(기본이
+    // 아니라 현재 값 — UE bCheckDefaultChord=false). 빈 chord는 찾지 않는다.
+    Optional<CommandChordMatch> FindByChord(KeyChord chord,
+                                            const CommandSet& context) const noexcept;
+
+    // 바뀜 알림이다(UE FBindingContext::CommandsChanged). 돌려준 번호로 뗀다.
+    Result<uint64> AddOnChanged(ChangedHandler&& handler) noexcept;
+    void RemoveOnChanged(uint64 handle) noexcept;
+
+    // 덮어쓰기를 JSON5 호환 JSON으로 쓴다: { version, bindings: [ { command: "<GUID>", primary:
+    // {...} | null, secondary: ... } ] } — chord는 { key, shift, control, alt, super }, null은
+    // 해제다.
+    Result<void> Serialize(String& out) const noexcept;
+    // JSON5를 읽어 덮어쓰기를 바꾼다(실패하면 지금 값을 그대로 둔다 — CorruptData, 판이 다르면
+    // Unsupported). 등록된 셋이 있으면 거기 없는 명령은 Warning 로그 후 건너뛴다. 바뀜 알림 한 번.
+    Result<void> Deserialize(StringView text) noexcept;
 
 private:
     struct Entry {
         Guid id;
         CommandChords chords;
     };
+    struct Listener {
+        uint64 handle = 0;
+        ChangedHandler handler;
+    };
+
+    // 정렬된 덮어쓰기 목록에 둔다(기본과 같으면 지운다).
+    Result<void> Store(const CommandInfo& command, CommandChords chords) noexcept;
+    const CommandInfo* FindRegistered(Guid id) const noexcept;
+    void NotifyChanged() noexcept;
+
     Array<Entry> entries_;
+    Array<const CommandSet*> sets_;
+    Array<Listener> listeners_;
+    uint64 nextListener_ = 1;
 };
 
 struct CommandAction {

@@ -566,7 +566,6 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
         const ExchangeAsset& base = bundle.Assets()[asset];
         {
             const JsonEdit edits[] = {
-                {"settings.PhysMaterial", R"({"objectPath": "/Game/P/PM.PM"})"},
                 {"settings.bEnableTessellation", "true"},
                 {"settings.bUsedWithNanite", "true"},
                 {"settings.LightmassSettings.EmissiveBoost", "2"},
@@ -580,10 +579,9 @@ TEST(UnrealExchange_MaterialSettingsWarnings) {
             REQUIRE(attempt.prepared);
             REQUIRE(attempt.error == ErrorCode::None);
             // 최상위 경고(설정 순서) 뒤에 묶음 행(postProcess의 UserTextureDivisor)의 경고가 온다.
-            const uint64 expected[] = {RowOf("PhysMaterial"),        RowOf("BlendMode"),
-                                       RowOf("bEnableTessellation"), RowOf("bUsedWithNanite"),
-                                       RowOf("LightmassSettings"),   ExchangeUnknownSettingDetail,
-                                       RowOf("UserTextureDivisor")};
+            const uint64 expected[] = {RowOf("BlendMode"),           RowOf("bEnableTessellation"),
+                                       RowOf("bUsedWithNanite"),     RowOf("LightmassSettings"),
+                                       ExchangeUnknownSettingDetail, RowOf("UserTextureDivisor")};
             REQUIRE(attempt.warnings.Size() == sizeof(expected) / sizeof(expected[0]));
             for (usize index = 0; index < attempt.warnings.Size(); ++index) {
                 CHECK(attempt.warnings[index].code == AssetDiagnosticCode::UnsupportedSetting);

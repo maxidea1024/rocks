@@ -71,10 +71,10 @@ constexpr StringView RetargetModeNames[] = {"Animation", "Skeleton", "AnimationS
 constexpr uint64 ExternalSkeletonFirstId = 0x7000;
 // 시험이 만드는 클립 패키지 id의 시작 값이다(에셋 번호를 더한다).
 constexpr uint64 ExternalClipFirstId = 0x9000;
-// golden 묶음(Tests/Bundles/Golden.rxbundle — 12.3절)의 기대 값이다: 에셋 11개(범위 밖 1),
-// 정적 메시 기록 4개(정육면체·퇴화 메시의 source·prepared), 스킨 메시 기록 3개와 클립 빌드 2개,
-// 머티리얼 기록 2개, 퇴화 메시 원본의 변 5개(UE 변 6개 중 자기 변 1개를 뺐다).
-constexpr usize GoldenAssets = 11;
+// golden 묶음(Tests/Bundles/Golden.rxbundle — 12.3절)의 기대 값이다: 에셋 12개(범위 밖 1, 물리 재질
+// 1 — 19.1절 6번), 정적 메시 기록 4개(정육면체·퇴화 메시의 source·prepared), 스킨 메시 기록 3개와
+// 클립 빌드 2개, 머티리얼 기록 2개, 퇴화 메시 원본의 변 5개(UE 변 6개 중 자기 변 1개를 뺐다).
+constexpr usize GoldenAssets = 12;
 constexpr usize GoldenMeshRecords = 4;
 constexpr usize GoldenSkeletalRecords = 5;
 constexpr usize GoldenMaterialRecords = 2;
@@ -83,6 +83,17 @@ constexpr StringView GoldenDegeneratePath = "/Game/RxGolden/SM_Degenerate.SM_Deg
 constexpr StringView GoldenClipPath =
     "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim";
 constexpr StringView GoldenSoftTargetPath = "/Game/RxGolden/SK_SoftTarget.SK_SoftTarget";
+// golden 물리 재질과 그것을 가리키는 머티리얼·인스턴스다(19.1절 6번 — 생성 스크립트의 값).
+constexpr StringView GoldenPhysicalPath = "/Game/RxGolden/PM_Golden.PM_Golden";
+constexpr StringView GoldenMaterialPath = "/Game/RxGolden/M_Golden.M_Golden";
+constexpr StringView GoldenInstancePath = "/Game/RxGolden/MI_Golden.MI_Golden";
+constexpr float GoldenPhysicalFriction = 0.45f;
+constexpr float GoldenPhysicalBaseFrictionImpulse = 10.0f;
+constexpr StringView GoldenPhysicalSurface = "SurfaceType1";
+constexpr StringView GoldenPhysicalFrictionCombine = "Max";
+constexpr StringView GoldenPhysicalRestitutionCombine = "Min";
+constexpr float GoldenPhysicalStaticFriction = 0.65f;
+constexpr float GoldenPhysicalDensity = 2.5f;
 // Substrate golden 묶음(Tests/Bundles/GoldenSubstrate.rxbundle — 8.8절 6번)의 기대 값이다: 머티리얼
 // 3개 (Substrate 개별 핀·Substrate 속성 집합·FrontMaterial 없는 옛 핀), 의존 없음.
 constexpr usize GoldenSubstrateAssets = 3;
@@ -1333,7 +1344,8 @@ bool HasExporterDiagnostic(const ExchangeAsset& asset, StringView code) noexcept
 // 저장소 golden 묶음(RocksExport로 만든 실제 묶음 — UnrealExchange 12.3절)을 늘 읽어 위
 // 판정을 모두 돌리고, 묶음이 담은 경계 사례를 확인한다: 퇴화 다각형(자기 변을 뺀 변 수와
 // DegenerateEdgesDropped), 옛 경로 soft 참조(redirect 하나, 클립 의존이 새 경로·SkeletalMesh·soft·
-// 묶음 안 대상), 범위 밖 에셋 하나(PhysicsAsset Unsupported).
+// 묶음 안 대상), 범위 밖 에셋 하나(PhysicsAsset Unsupported), 물리 재질(19.1절 — 설정 덤프 값, 빈
+// data, 머티리얼·인스턴스의 Hard 의존).
 TEST(UnrealExchange_GoldenBundle) {
     SystemAllocator allocator;
     StringBuilder<512> directory(allocator);
@@ -1369,6 +1381,39 @@ TEST(UnrealExchange_GoldenBundle) {
     }
 
     CHECK(soft);
+
+    const uint32 physical = FindAsset(bundle, GoldenPhysicalPath);
+    REQUIRE(physical != ExchangeNoIndex);
+    const ExchangeAsset& physicalAsset = bundle.Assets()[physical];
+    CHECK(physicalAsset.exchangeClass == ExchangeClass::PhysicalMaterial);
+    CHECK(physicalAsset.data.IsObject() && physicalAsset.data.Size() == 0);
+    const auto floatSetting = [&](StringView key) noexcept {
+        const Result<double> value = physicalAsset.settings.Find(key).TryGetDouble();
+        return value ? static_cast<float>(value.Value()) : -1.0f;
+    };
+    CHECK(floatSetting("Friction") == GoldenPhysicalFriction);
+    CHECK(floatSetting("BaseFrictionImpulse") == GoldenPhysicalBaseFrictionImpulse);
+    CHECK(physicalAsset.settings.Find("SurfaceType").GetString() == GoldenPhysicalSurface);
+    CHECK(physicalAsset.settings.Find("FrictionCombineMode").GetString() ==
+          GoldenPhysicalFrictionCombine);
+    CHECK(physicalAsset.settings.Find("RestitutionCombineMode").GetString() ==
+          GoldenPhysicalRestitutionCombine);
+    CHECK(floatSetting("StaticFriction") == GoldenPhysicalStaticFriction);
+    CHECK(floatSetting("Density") == GoldenPhysicalDensity);
+    const StringView users[] = {GoldenMaterialPath, GoldenInstancePath};
+    for (const StringView user : users) {
+        const uint32 index = FindAsset(bundle, user);
+        REQUIRE(index != ExchangeNoIndex);
+        bool hard = false;
+        for (const ExchangeDependency& dependency : bundle.Assets()[index].dependencies) {
+            hard = hard || (dependency.objectPath == GoldenPhysicalPath &&
+                            dependency.kind == ExchangeDependencyKind::Hard &&
+                            dependency.targetClass == ExchangeClass::PhysicalMaterial &&
+                            dependency.target == physical);
+        }
+
+        CHECK(hard);
+    }
 }
 
 // 머티리얼 출력 핀 name이다(없으면 무효 JsonValue).

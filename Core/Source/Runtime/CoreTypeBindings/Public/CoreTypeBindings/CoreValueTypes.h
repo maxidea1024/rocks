@@ -163,7 +163,9 @@ struct BoxdBinding {
 // 필터(includeFlags = SaveGame)는 멤버마다 자기 플래그를 보므로 멤버에 SaveGame을 단다(UE
 // FTransform 멤버와 같다 — 리플렉션 B9h1). Atomic 미러의 멤버는 통째 단위라 표시하지 않는다. 필드
 // ID는 이름 기반이라 순서· 정밀도를 바꿔도 그대로이고, 저장된 값이 없어 Version 1을 유지한다.
-// translation은 cm, scale은 무차원 배율이다(UE FTransform과 같다).
+// translation은 cm, scale은 무차원 배율이다(UE FTransform과 같다). 검증 hook을 두지 않는다 — 무효
+// 값을 경고와 함께 받는 저장 데이터(convex 요소 transform 등)가 decode에서 거부되지 않게
+// (Docs/Design/WorldEditing.ko.md WE-D8).
 ROCKS_STRUCT(Binds = "rocks::Transform", Version = 1)
 struct TransformBinding {
     ROCKS_PROPERTY(SaveGame) Quatd rotation;
