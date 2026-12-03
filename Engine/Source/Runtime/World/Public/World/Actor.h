@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Rotator.h>
@@ -367,6 +368,29 @@ protected:
     }
 
 private:
+    // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항 — Component::DeferEditEffect와 같은
+    // 규칙)다.
+    void DeferEditEffect(EditEffect effect) noexcept;
+
+    bool HoldEditEffect(EditEffect effect) noexcept {
+        const bool held = (pendingEditEffects_ & EditEffectBit(effect)) != 0;
+        pendingEditEffects_ |= EditEffectBit(effect);
+        return held;
+    }
+
+    void ReleaseEditEffect(EditEffect effect) noexcept {
+        pendingEditEffects_ &= static_cast<uint8>(~EditEffectBit(effect));
+    }
+
+    // enabled·tickSettings setter의 Apply다(활성 전환·Tick 다시 등록을 미룬다).
+    void OnEnabledAssigned() noexcept;
+    void OnTickSettingsAssigned() noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 경로의 상태 검사다(Docs/Design/WorldEditing.ko.md 3.1절 5항): 파괴 요청된 Actor의 편집을
+    // Destroyed로 거부한다(실행 중 API와 같다).
+    Result<void> BeforeEdit(const EditChange& change) noexcept;
+#endif
+
     ROCKS_NATIVE() World* world_ = nullptr;
     // actors 포함 관계에서 유도되는 값이다(편입이 다시 채운다).
     ROCKS_NATIVE() ObjectHandle level_;
@@ -377,14 +401,24 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "rootComponent", ScriptReadOnly)
     ObjectRef<SceneComponent> rootComponent_;
     // Tick 설정이다(A5c — 생성자 값은 클래스 기본값 레코드에 들어가고, 차이 저장이 기본값과 같은
-    // 값을 생략하므로 기본값 변경이 인스턴스에 반영된다. 9.1절).
-    ROCKS_PROPERTY(Name = "tickSettings") TickSettings tickSettings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "enabled", ScriptReadOnly) bool enabled_ = true;
+    // 값을 생략하므로 기본값 변경이 인스턴스에 반영된다. 9.1절). 편집·경로 쓰기는 setter를 지나
+    // Tick을 다시 등록한다(Docs/Design/WorldEditing.ko.md 3.2절).
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnTickSettingsAssigned", Name = "tickSettings")
+    TickSettings tickSettings_;
+    ROCKS_SETTER(AssignTickSettings, tickSettings_)
+    // 원하는 활성 상태다. 편집·경로 쓰기는 setter를 지나 활성 전환을 미룬다(실행 중 API는
+    // SetEnabled).
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly)
+    bool enabled_ = true;
+    ROCKS_SETTER(AssignEnabled, enabled_)
     // 영속 Entity ID의 저장 값이다(WorldEditing 2.1절 — ReadOnly·setter 없음, World가 Spawn 때
     // 쓴다).
     ROCKS_PROPERTY(ReadOnly, Name = "entityGuid") Guid entityGuid_;
-    // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags).
-    ROCKS_PROPERTY(ReadOnly, Name = "tags") Array<Name> tags_;
+    // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "tags") Array<Name> tags_;
+    ROCKS_SETTER(AssignTags, tags_)
+    // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
+    ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
     // 게임 논리 참조다(17.3절). 저장 여부는 Prefab·저장 단계가 정한다(지금은 실행 중 값).
     ROCKS_NATIVE() ObjectHandle owner_;

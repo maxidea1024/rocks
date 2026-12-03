@@ -132,6 +132,73 @@ enum class AudioSendStage : uint8 {
 };
 
 // voice 하나의 send다. 필터는 켰을 때만 [MinSendFilterHz, MaxSendFilterHz] 차단 주파수를 본다.
+// 신호 버스(3.54.3절 AU10c — UE FMixerAudioBus)다: 칸 수, 채널 상한(1·2·4·6·8), voice당 신호 send
+// 수, envelope follower 칸 수.
+inline constexpr uint32 MaxSignalBuses = 64;
+inline constexpr uint32 MaxSignalBusChannels = 8;
+inline constexpr uint32 MaxSignalBusSends = 8;
+inline constexpr uint32 MaxSignalBusFollowers = 64;
+
+// 신호 버스 칸이다. generation 0은 무효다.
+struct AudioSignalBusHandle {
+    uint32 index = 0;
+    uint32 generation = 0;
+
+    bool IsValid() const noexcept {
+        return generation != 0;
+    }
+
+    friend bool operator==(AudioSignalBusHandle left, AudioSignalBusHandle right) noexcept {
+        return left.index == right.index && left.generation == right.generation;
+    }
+};
+
+// 신호 send 지점이다(UE EBusSendType — 3.54.3절).
+enum class AudioSignalStage : uint8 {
+    // 리샘플 직후, 재생 gain 앞(정지 fade·일시정지 gain은 곱한다).
+    PreEffect,
+    // gain·fade·일시정지 gain 뒤, 필터 앞.
+    PostEffect,
+    // 필터·감쇠 뒤, pan 앞.
+    PostAttenuation
+};
+
+// 신호 send 하나다(pan 없이 원본 채널 → 버스 채널 2D 채널 맵).
+struct AudioSignalSend {
+    AudioSignalBusHandle bus;
+    float level = 1.0f;
+    AudioSignalStage stage = AudioSignalStage::PostEffect;
+    bool lowPassEnabled = false;
+    float lowPassCutoffHz = MaxSendFilterHz;
+    bool highPassEnabled = false;
+    float highPassCutoffHz = MinSendFilterHz;
+};
+
+// 신호 버스를 원본으로 읽는 clip이다(채널 1·2, frameCount 0 = 무한 loop — 3.54.3절).
+struct AudioSignalClipDesc {
+    AudioSignalBusHandle bus;
+    uint32 channelCount = 1;
+    uint32 frameCount = 0;
+};
+
+// envelope follower 칸이다. generation 0은 무효다.
+struct AudioSignalFollowerHandle {
+    uint32 index = 0;
+    uint32 generation = 0;
+
+    bool IsValid() const noexcept {
+        return generation != 0;
+    }
+};
+
+// envelope follower 설정이다(UE FEnvelopeFollower peak·analog — attack·release 초 > 0, gain ≥ 0).
+struct AudioSignalFollowerSettings {
+    AudioSignalBusHandle bus;
+    float attackSeconds = 0.010f;
+    float releaseSeconds = 0.100f;
+    float gain = 1.0f;
+};
+
 struct AudioVoiceSend {
     AudioBusHandle bus;
     float level = 1.0f;
@@ -146,6 +213,9 @@ struct AudioVoiceSend {
 struct AudioVoiceRoute {
     uint32 sendCount = 0;
     AudioVoiceSend sends[MaxVoiceSends] = {};
+    // 신호 버스 send(3.54.3절 — 같은 버스·지점 둘은 안 된다)다.
+    uint32 signalSendCount = 0;
+    AudioSignalSend signalSends[MaxSignalBusSends] = {};
 };
 
 // 버스 하나의 meter다(3.49.3절 — 마지막 ResetBusMeters 이후 처리한 블록의 출력 y에 대해 peak =
@@ -393,6 +463,8 @@ struct AudioMixerCounters {
     // 채택한 plan에 없는 버스로 가는 send를 건너뛴 수(계약 위반 방어 — 정상 0)와, send 칸이 넘쳐
     // 빠지는 중인 send를 끊은 수다(3.45.4·3.45.5절).
     uint64 staleBusSends = 0;
+    // 놓인(다른 generation) 신호 버스로 간 신호 send·읽기 수다(3.54.3절 — 계약 위반 방어).
+    uint64 staleSignalBusUses = 0;
     uint64 cutBusSends = 0;
     // 지금 채택한 plan의 버스 칸 수(Master 포함, 현재값)다.
     uint64 activeBuses = 0;

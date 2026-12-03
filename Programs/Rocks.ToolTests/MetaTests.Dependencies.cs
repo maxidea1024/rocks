@@ -97,14 +97,14 @@ internal static partial class MetaTests
             Verify.That(document["enumerations"]!.AsArray().All(node => node!["results"] is JsonArray), "every enumeration must carry its results");
             JsonNode report = JsonNode.Parse(File.ReadAllText(phases))!;
             JsonObject phaseTimes = report["phases"]!.AsObject();
-            foreach (string phase in new[] { "environment", "ast", "game-ast", "probes", "format", "validate", "write" })
+            foreach (string phase in new[] { "environment", "ast", "game-ast", "probes", "validate", "write" })
             {
                 Verify.That(phaseTimes.ContainsKey(phase), "phase report misses " + phase);
             }
 
             Verify.Equal(runs, report["clangRuns"]!.GetValue<int>(), "phase report clang runs");
-            // MCS0 세부 계측(Docs/Design/MetaCompilerSpeed.ko.md 3절): 형식 판 2, 두 해석의 순회별 시간, JSON 크기·노드 수, 경로 정규화,
-            // clang-format 프로세스 수. 빌드처럼 --clang-format을 넘기지 않은 단독 실행이라 판 확인(format.version)도 있다.
+            // MCS0 세부 계측(Docs/Design/MetaCompilerSpeed.ko.md 3절): 형식 판 2, 두 해석의 순회별 시간, JSON 크기·노드 수, 경로 정규화. 생성 코드
+            // 서식은 없다(ReflectionHeaderParser HPD16).
             Verify.Equal(2, report["format"]!.GetValue<int>(), "phase report format");
             JsonObject timings = report["timings"]!.AsObject();
             foreach (string measure in new[] { "parse", "game-parse" })
@@ -115,7 +115,7 @@ internal static partial class MetaTests
                 }
             }
 
-            foreach (string timing in new[] { "parse.editorOnlyPlacement", "game.clang", "game.compareVariants", "format.version", "format.processes", "canonicalPath" })
+            foreach (string timing in new[] { "parse.editorOnlyPlacement", "game.clang", "game.compareVariants", "canonicalPath" })
             {
                 Verify.That(timings.ContainsKey(timing), "phase report misses timing " + timing);
             }
@@ -125,8 +125,7 @@ internal static partial class MetaTests
             long own = counts["parse.moduleNodes"]!.GetValue<long>();
             Verify.That(counts["parse.characters"]!.GetValue<long>() > 0 && own > 0 && own < located,
                 $"the module's own nodes must be a nonempty part of the located nodes ({own} of {located})");
-            // 묶음 서식(MCS1): 생성 파일이 MinimumFilesPerBatch보다 적은 모듈은 clang-format 프로세스 하나다.
-            Verify.Equal(1L, counts["format.processes"]!.GetValue<long>(), "a small module formats every generated file in one clang-format process");
+            Verify.That(!timings.ContainsKey("format.processes"), "generated code is not formatted (HPD16)");
             Verify.That(counts["canonicalPath.resolves"]!.GetValue<long>() > 0, "canonical path resolutions are counted");
         });
     }

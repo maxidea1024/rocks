@@ -25,7 +25,7 @@ public enum MetadataIncrementalMode
 /// <item>입력 메모(<see cref="Memo"/>): 판정과 기록이 읽은 입력. native 엔진도 같은 메모를 받는다(<see cref="NativeBuildRequest.InputMemo"/>).</item>
 /// <item>기록(<c>&lt;out&gt;/Metadata/meta-cache.json</c>): 끝(<see cref="Finish"/>)의 안정 검사를 통과한 실행만 저장한다.</item>
 /// <item>보고(<c>&lt;out&gt;/Metadata/meta-report.json</c>, 2.8절): 모듈별 시간·CPU·최대 working set·MetaCompiler 단계 시간·판정. 늘 쓴다.</item>
-/// <item>호출마다 한 번 푸는 값: clang-format 실행 파일(<see cref="ClangFormat"/> — MetaCompiler에 <c>--clang-format</c>으로 넘긴다), dotnet
+/// <item>호출마다 한 번 푸는 값: dotnet
 /// 공유 런타임 목록, 툴체인 key, 도구 디렉터리 digest.</item>
 /// </list>
 /// 사용 예: <c>var session = MetadataSession.Create(context, toolchain); … MetadataRunner.GenerateAsync(…, session: session); …
@@ -56,14 +56,13 @@ public sealed class MetadataSession
 
     private readonly Lock gate = new();
 
-    private MetadataSession(MetadataIncrementalMode mode, string root, string output, string? sdk, NativeToolchain toolchain, string clangFormat)
+    private MetadataSession(MetadataIncrementalMode mode, string root, string output, string? sdk, NativeToolchain toolchain)
     {
         Mode = mode;
         Root = Path.GetFullPath(root);
         SdkRoot = sdk is null ? null : Path.GetFullPath(sdk);
         OutputDirectory = Path.GetFullPath(output);
         this.toolchain = toolchain;
-        ClangFormat = clangFormat;
         Directory = Path.Combine(OutputDirectory, "Metadata");
         Store = mode == MetadataIncrementalMode.Off ? null : new StepRecordStore(Path.Combine(Directory, RecordFileName));
         ToolchainOwned = ToolchainIdentity.OwnedFilter(toolchain);
@@ -90,9 +89,6 @@ public sealed class MetadataSession
     /// <summary>판정 기록이다(Off면 null).</summary>
     public StepRecordStore? Store { get; }
 
-    /// <summary>clang-format 실행 파일의 절대 경로다.</summary>
-    public string ClangFormat { get; }
-
     /// <summary>툴체인 소유 파일인가(의존 기록에서 뺀다).</summary>
     public Func<string, bool> ToolchainOwned { get; }
 
@@ -100,11 +96,10 @@ public sealed class MetadataSession
     public int ShadowMismatches { get; private set; }
 
     /// <summary>
-    /// 모드(<see cref="ModeVariable"/>: 없음·<c>on</c>·<c>shadow</c>·<c>off</c> — 기본 on)와 clang-format(<c>ROCKS_CLANG_FORMAT</c>, 없으면
-    /// 툴체인 환경 PATH의 <c>clang-format</c>)을 정해 세션을 만든다.
+    /// 모드(<see cref="ModeVariable"/>: 없음·<c>on</c>·<c>shadow</c>·<c>off</c> — 기본 on)를 정해 세션을 만든다(생성 코드는 서식하지 않는다 —
+    /// Docs/Design/ReflectionHeaderParser.ko.md HPD16).
     /// </summary>
     /// <exception cref="ArgumentException">모드 값이 틀렸다.</exception>
-    /// <exception cref="FileNotFoundException">clang-format을 찾지 못했다.</exception>
     public static MetadataSession Create(BuildContext context, NativeToolchain toolchain)
     {
         string? value = Environment.GetEnvironmentVariable(ModeVariable);
@@ -115,27 +110,11 @@ public sealed class MetadataSession
             "off" => MetadataIncrementalMode.Off,
             _ => throw new ArgumentException($"{ModeVariable} must be on, shadow or off (got '{value}').")
         };
-        string formatterName = toolchain.Environment.FirstOrDefault(pair => string.Equals(pair.Key, "ROCKS_CLANG_FORMAT",
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).Value is { Length: > 0 } configured
-            ? configured : "clang-format";
-        string formatter = NativeEnvironment.FindExecutable(formatterName, toolchain.Environment);
-        // 고정 판 확인은 세션마다 한 번이다(MetaCompiler는 --clang-format을 받으면 다시 확인하지 않는다 — Docs/Design/MetaCompilerSpeed.ko.md MCD6).
-        ProcessResult version = ProcessRunner.RunAsync(new(formatter, ["--version"], context.RootDirectory, toolchain.Environment,
-            Timeout: TimeSpan.FromSeconds(20))).GetAwaiter().GetResult();
-        if (version.ExitCode != 0 || !ToolchainTable.IsClangFormatVersion(version.StdOut))
-        {
-            throw new InvalidOperationException($"Rocks requires clang-format {ToolchainTable.ClangFormatVersion}; {formatter} reported: " +
-                (version.StdOut + version.StdErr).Trim());
-        }
-
-        return new MetadataSession(mode, context.RootDirectory, context.OutputDirectory, context.SdkDirectory, toolchain, formatter);
+        return new MetadataSession(mode, context.RootDirectory, context.OutputDirectory, context.SdkDirectory, toolchain);
     }
 
     /// <summary>툴체인 key다(처음 값을 메모하고 끝에 다시 대조한다).</summary>
     public string ToolchainKey => Memo.Track("toolchain", () => ToolchainIdentity.Key(toolchain));
-
-    /// <summary>clang-format 실행 파일의 경로와 내용 digest다.</summary>
-    public string ClangFormatDigest => ToolchainIdentity.Digest([ClangFormat, Memo.Content(ClangFormat)]);
 
     /// <summary>
     /// MetaCompiler 도구 ID다: compilerTool이 있는 디렉터리 전체(하위 <c>runtimes/</c>·위성 어셈블리 포함)의 경로와 내용, 그리고 dotnet 공유
@@ -207,7 +186,7 @@ public sealed class MetadataSession
     }
 
     /// <summary>
-    /// 메타 단계를 끝낸다: 안정 검사(<see cref="InputMemo.FirstChange"/> — 입력·도구 디렉터리·clang-format·툴체인 key)를 통과하면 대기 기록을
+    /// 메타 단계를 끝낸다: 안정 검사(<see cref="InputMemo.FirstChange"/> — 입력·도구 디렉터리·툴체인 key)를 통과하면 대기 기록을
     /// 저장하고, 보고를 쓰고, 요약 줄을 낸다. succeeded가 거짓이면(메타 단계 실패) 기록을 저장하지 않는다.
     /// </summary>
     public void Finish(bool succeeded, IReadOnlyDictionary<string, long>? stepMilliseconds = null)

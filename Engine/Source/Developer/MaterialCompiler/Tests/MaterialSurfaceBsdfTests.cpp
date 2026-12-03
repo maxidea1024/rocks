@@ -364,6 +364,33 @@ TEST(MaterialSurfaceBsdf_TranslucentCoverage) {
     CHECK(Near(FloatOf(ValueOf(out, opacity->value), 0), 1.0f));
 }
 
+// UXR17(06-IR Surface "opacity" — UE IsPropertyActive_Internal Substrate 분기 Material.cpp:7798·
+// 7830): 표면 트리에서 Opacity 출력 핀은 AlphaComposite에서만 읽는다. Translucent에서는 연결해도
+// 비활성(InactiveOutput 경고)이고 Opacity 진입점은 coverage(1)다. AlphaComposite면 핀 값이다.
+TEST(MaterialSurfaceBsdf_OpacityPinAlphaCompositeOnly) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid slab = AddSlab(fixture);
+    fixture.Connect(slab, "Result", OutputNodeId, "Surface");
+    fixture.Connect(AddConstant(fixture, 0.25f), "Result", OutputNodeId, "Opacity");
+    MaterialTranslation translucent(env.allocator);
+    REQUIRE(Translate(fixture, Traits(BlendMode::Translucent), translucent));
+    REQUIRE(translucent.succeeded);
+    CHECK(CountDiagnostics(translucent, MaterialDiagnosticCode::InactiveOutput,
+                           nodegraph::GraphDiagnosticSeverity::Warning) == 1);
+    const IrResult* coverage = FindEntry(translucent, IrEntry::Opacity, "Opacity");
+    REQUIRE(coverage != nullptr);
+    CHECK(Near(FloatOf(ValueOf(translucent, coverage->value), 0), 1.0f));
+
+    MaterialTranslation composite(env.allocator);
+    REQUIRE(Translate(fixture, Traits(BlendMode::AlphaComposite), composite));
+    REQUIRE(composite.succeeded);
+    const IrResult* pinned = FindEntry(composite, IrEntry::Opacity, "Opacity");
+    REQUIRE(pinned != nullptr);
+    CHECK(Near(FloatOf(ValueOf(composite, pinned->value), 0), 0.25f));
+}
+
 // thinSurface 속성의 바닥 slab에 MFP가 있으면 ThinTranslucent다.
 TEST(MaterialSurfaceBsdf_ThinSurface) {
     TranslatorEnv env;
