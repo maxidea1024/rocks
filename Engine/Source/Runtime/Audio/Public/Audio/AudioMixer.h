@@ -3,6 +3,7 @@
 #include <Audio/AudioBuffer.h>
 #include <Audio/AudioEffect.h>
 #include <Audio/AudioMixerTypes.h>
+#include <Audio/ChannelMap.h>
 #include <Audio/DynamicsProcessor.h>
 #include <Audio/GainRamp.h>
 #include <Audio/LinearResampler.h>
@@ -170,6 +171,27 @@ public:
     // 블록 끝에 게시한다 — 버스 꼬리 수명, 3.47.6절). 다른 generation이면 false다.
     bool IsBusTailSilent(AudioBusHandle bus) const noexcept;
 
+    // --- 제어 쪽: 신호 버스(3.54.3절 AU10c — UE FMixerAudioBus) ---
+
+    // 빈 신호 버스 칸을 잡는다(채널 1·2·4·6·8 — 아니면 InvalidArgument). 놓은 지 두 블록이 지나지
+    // 않은 칸은 쓰지 않는다(RT가 옛 send를 마칠 시간). 칸이 없으면 CapacityExceeded.
+    Result<AudioSignalBusHandle> AcquireSignalBus(uint32 channels) noexcept;
+    // 신호 버스 칸을 놓는다. 이전 generation은 StaleHandle, 묶인 신호 clip·follower가 있으면 Busy.
+    // 라우팅에 남은 send는 RT가 generation으로 걸러 버린다(staleSignalBusUses).
+    Result<void> ReleaseSignalBus(AudioSignalBusHandle bus) noexcept;
+    // 신호 버스를 원본으로 읽는 clip을 등록한다(채널 1·2, frameCount 0 = 무한). PreparePlay는
+    // startFrame 0, loop = (frameCount == 0)이어야 한다. 잡지 않은 버스는 StaleHandle, 채널 밖은
+    // InvalidArgument, 표가 차면 CapacityExceeded. pitch는 쓰지 않는다(UE와 같다).
+    Result<AudioClipId> RegisterSignalClip(const AudioSignalClipDesc& desc) noexcept;
+    // envelope follower 칸을 잡는다(버스 블록 끝마다 표본별 peak follower — 값은
+    // SignalFollowerValue). 잡지 않은 버스는 StaleHandle, 범위 밖 설정은 InvalidArgument, 칸이
+    // 없으면 CapacityExceeded.
+    Result<AudioSignalFollowerHandle>
+    AcquireSignalFollower(const AudioSignalFollowerSettings& settings) noexcept;
+    Result<void> ReleaseSignalFollower(AudioSignalFollowerHandle follower) noexcept;
+    // RT가 마지막 블록 끝에 게시한 값(채널 최댓값, ≥ 0)이다. 다른 generation·첫 블록 전은 0이다.
+    float SignalFollowerValue(AudioSignalFollowerHandle follower) const noexcept;
+
     // --- 제어 쪽: 진단(3.49절) ---
 
     // 버스 meter를 켜고 끈다(기본 꺼짐 — 켜면 RT가 처리한 칸마다 블록을 한 번 더 훑는다, 3.49.3절).
@@ -274,6 +296,12 @@ private:
         // 굶음 정책(AudioStreamClipDesc의 skipStarvation·startNow — 3.46.11절)이다.
         bool streamSkip = false;
         bool streamStartNow = false;
+        // 신호 버스 원본 clip이면 그 버스와 버스 채널 → clip 채널 맵이다(3.54.3절).
+        bool signal = false;
+        bool signalLoop = false;
+        AudioSignalBusHandle signalBus;
+        uint32 signalBusChannels = 0;
+        ChannelMapMatrix signalMap;
     };
 
     // 제어 스레드만 쓴다.
@@ -310,6 +338,81 @@ private:
         uint64 removalSerial = 0;
         OnePoleLowPass lowPass;
         OnePoleHighPass highPass;
+    };
+
+    // 신호 버스(3.54.3절): 제어 표, 제어 → RT 원자 칸(generation·채널), RT 상태(이번 블록 버퍼
+    // 색인).
+    struct ControlSignalBus {
+        uint32 generation = 1;
+        bool acquired = false;
+        uint32 channels = 0;
+        // 놓은 때의 블록 끝 mix frame이다(두 블록 뒤부터 다시 잡는다).
+        uint64 releasedMixFrame = 0;
+    };
+
+    struct SharedSignalBus {
+        uint32 generation = 0;
+        uint32 channels = 0;
+    };
+
+    struct RtSignalBus {
+        uint32 generation = 0;
+        uint32 channels = 0;
+        uint32 current = 0;
+    };
+
+    // voice 하나의 신호 send 칸이다(RT 전용).
+    struct SignalSendSlot {
+        AudioSignalBusHandle bus;
+        AudioSignalStage stage = AudioSignalStage::PostEffect;
+        GainRamp level{0.0f};
+        bool used = false;
+        bool removing = false;
+        bool lowPassEnabled = false;
+        bool highPassEnabled = false;
+        uint32 busChannels = 0;
+        OnePoleLowPass lowPass;
+        OnePoleHighPass highPass;
+        ChannelMapMatrix map;
+
+        // 칸을 비운다(필터 상태는 다음에 켤 때 새로 만든다).
+        void Clear() noexcept {
+            bus = AudioSignalBusHandle{};
+            stage = AudioSignalStage::PostEffect;
+            level.Reset(0.0f);
+            used = false;
+            removing = false;
+            lowPassEnabled = false;
+            highPassEnabled = false;
+            busChannels = 0;
+            map = ChannelMapMatrix{};
+        }
+    };
+
+    struct ControlFollower {
+        uint32 generation = 1;
+        bool acquired = false;
+        uint32 bus = 0;
+    };
+
+    // follower 설정 word(제어가 generation보다 먼저 쓴다)와 RT가 게시하는 값이다.
+    struct SharedFollower {
+        uint32 generation = 0;
+        uint32 busIndex = 0;
+        uint32 busGeneration = 0;
+        uint32 attackBits = 0;
+        uint32 releaseBits = 0;
+        uint32 gainBits = 0;
+        uint32 valueBits = 0;
+    };
+
+    struct RtFollower {
+        uint32 generation = 0;
+        AudioSignalBusHandle bus;
+        float attack = 0.0f;
+        float release = 0.0f;
+        float gain = 1.0f;
+        float envelope[MaxSignalBusChannels] = {};
     };
 
     // RT 스레드만 쓴다.
@@ -353,6 +456,8 @@ private:
         uint8 activeOutputs[MaxClipChannels] = {};
         // 라우팅(3.45.5절): send 칸, 마지막으로 본 라우팅 seqlock version과 적용한 순번.
         SendSlot sends[MaxVoiceSendSlots];
+        // 신호 send 칸(3.54.3절)이다.
+        SignalSendSlot signalSends[MaxSignalBusSends];
         uint32 lastRouteVersion = 0;
         uint64 lastRouteSequence = 0;
     };
@@ -364,7 +469,10 @@ private:
     // 라우팅 seqlock 내용 word 수다: generation, 순번 하위·상위, send 수, send마다 RouteSendWords.
     static constexpr uint32 RouteSendWords = 6;
     static constexpr uint32 RouteHeaderWords = 4;
-    static constexpr uint32 RouteWords = RouteHeaderWords + RouteSendWords * MaxVoiceSends;
+    // 신호 send는 수 한 word와 칸마다 RouteSignalWords다(3.54.3절).
+    static constexpr uint32 RouteSignalWords = 6;
+    static constexpr uint32 RouteSignalBase = RouteHeaderWords + RouteSendWords * MaxVoiceSends;
+    static constexpr uint32 RouteWords = RouteSignalBase + 1 + RouteSignalWords * MaxSignalBusSends;
 
     // 계수 스냅샷 word 수다. AudioMixerCounters의 uint64 필드 수와 static_assert로 묶는다.
     static constexpr uint32 CounterSnapshotWords = sizeof(AudioMixerCounters) / sizeof(uint64);
@@ -569,6 +677,19 @@ private:
     void ApplyRouteSeqlock(uint32 index, VoiceSlot& slot) noexcept;
     void StartRoute(uint32 index, VoiceSlot& slot, uint64 playSequence) noexcept;
     void ApplyRoute(VoiceSlot& slot, const AudioVoiceRoute& route, bool immediate) noexcept;
+    // 신호 버스(AudioMixerSignalBuses.cpp).
+    Result<void> InitializeSignalBuses(Allocator& allocator, uint32 frames) noexcept;
+    Result<void> ValidateSignalSends(const AudioVoiceRoute& route) const noexcept;
+    void ApplySignalRoute(VoiceSlot& slot, const AudioVoiceRoute& route, bool immediate) noexcept;
+    void BeginSignalBlock() noexcept;
+    bool IsSignalVoice(const VoiceSlot& slot) const noexcept;
+    bool HasSignalSend(const VoiceSlot& slot, AudioSignalStage stage) const noexcept;
+    void FillSignalInput(const VoiceSlot& slot, const PlanarView& voice, uint32 offset) noexcept;
+    void MixSignalSends(VoiceSlot& slot, const PlanarView& source, AudioSignalStage stage,
+                        uint32 offset, uint32 frames) noexcept;
+    void AdvanceSignalSends(VoiceSlot& slot, uint32 frames) noexcept;
+    bool ResolveSignalBus(AudioSignalBusHandle bus) noexcept;
+    void ProcessSignalFollowers() noexcept;
     void MixSends(VoiceSlot& slot, const PlanarView& post, const PlanarView* pre, uint32 offset,
                   uint32 frames) noexcept;
     void AdvanceRemovingSends(VoiceSlot& slot, uint32 frames) noexcept;
@@ -622,6 +743,10 @@ private:
     // 공유 원자값.
     Array<SharedVoice> sharedVoices_;
     Array<SharedBus> sharedBuses_;
+    Array<ControlSignalBus> controlSignalBuses_;
+    Array<SharedSignalBus> sharedSignalBuses_;
+    Array<ControlFollower> controlFollowers_;
+    Array<SharedFollower> sharedFollowers_;
     Array<SharedEffect> sharedEffects_;
     // 칸마다 꼬리 word {generation:31, 무음:1}이다(RT → 제어).
     Array<uint32> busTailWords_;
@@ -669,6 +794,13 @@ private:
     // 버스 입력 버퍼(칸 0은 master_)와 RT 버스 칸, 채택한 plan 버퍼 색인이다.
     Array<PlanarBuffer> busInputs_;
     Array<RtBus> rtBuses_;
+    Array<RtSignalBus> rtSignalBuses_;
+    // 신호 버스마다 블록 버퍼 둘(이번 블록·다음 블록 이월 — 색인 = 칸 × 2 + 0·1)이다.
+    Array<PlanarBuffer> signalBuffers_;
+    Array<RtFollower> rtFollowers_;
+    // PreEffect 사본과 신호 send 필터·채널 맵 사본이다(원본 채널 수).
+    PlanarBuffer signalPreScratch_;
+    PlanarBuffer signalSendScratch_;
     Array<RtEffect> rtEffects_;
     uint32 rtPlan_ = 0;
     // 효과 scratch(모든 버스가 차례로 같이 쓴다 — 체인 합·ping-pong 둘·stereo 다운믹스)와 key

@@ -1615,6 +1615,12 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         }
     }
 
+    // 신호 버스 원본(SignalBusSound — 3.54.4절)은 AU10c3에서 엔진이 재생한다(그 전에는 지원하지
+    // 않음).
+    if (sound.Get()->signalSource) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 재생 층 모듈레이션(3.53.4절)이다.
     if (options.modulation) {
         if (auto valid = ValidateSoundModulationValue(options.modulation.Value()); !valid) {

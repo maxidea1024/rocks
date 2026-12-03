@@ -486,6 +486,20 @@ void VmLibrary::Log(VmLibraryContext& context, VmLogLevel level, StringView mess
     }
 }
 
+bool VmLibrary::Capturable(StringView name) noexcept {
+    if (name.StartsWith("Random.") || name.StartsWith("Log.")) {
+        return false;
+    }
+
+    for (const VmLibraryEntry& entry : VmWaitEntries()) {
+        if (entry.name == name) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace rocks::sparks::detail
 
 namespace rocks::sparks {
@@ -515,6 +529,10 @@ VmFaultKind VmExecution::CallLanguage(uint32 ref, const Banks& window, uint64 bu
 
     const detail::VmLanguageBinding& binding = *reinterpret_cast<const detail::VmLanguageBinding*>(
         link_->languages_.Data() + usize(link_->languageIndex_[ref]) * detail::VmLanguageWords);
+    if (!binding.capturable && HostCallsBlocked()) {
+        return VmFaultKind::ContractViolation; // 초기값 캡처 중 금지(ScriptRuntime 9절)
+    }
+
     detail::VmLibraryContext context;
     context.execution = this;
     context.signature = &binding.signature;

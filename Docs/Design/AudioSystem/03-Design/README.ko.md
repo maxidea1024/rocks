@@ -55,3 +55,4 @@
 - [3.51 AU10 — 나눔과 순서(개정 84)](03.51-Au10Overview.ko.md)
 - [3.52 AU10a — BeatClock(개정 84)](03.52-Au10aBeatClock.ko.md)
 - [3.53 AU10b — 모듈레이션(개정 88)](03.53-Au10bModulation.ko.md)
+- [3.54 AU10c — SignalBus(개정 89)](03.54-Au10cSignalBus.ko.md)

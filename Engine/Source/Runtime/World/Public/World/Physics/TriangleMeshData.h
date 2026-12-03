@@ -24,11 +24,16 @@ inline constexpr usize TriangleMeshIndicesPerTriangle = 3;
 //   geometry.Add(BodyShapeElement::TriangleMesh(Move(mesh.Value())));
 struct TriangleMeshData {
     explicit TriangleMeshData(Allocator& allocator) noexcept
-        : vertices(allocator), indices(allocator) {
+        : vertices(allocator), indices(allocator), materialSlots(allocator) {
     }
 
     Array<Vec3d> vertices;
     Array<uint32> indices;
+    // 삼각형마다 컴포넌트 머티리얼 슬롯 번호다(PhysicsModule 7.1.32절 PH7b2 — 섹션 materialIndex,
+    // UE face 재질 index). 비면 삼각형별 재질이 없다(모든 삼각형이 부분 재질). 있으면 길이는 삼각형
+    // 수다. 슬롯 재질 값은 body 부분의 삼각형 재질 표(BodyCreateDesc::triangleMaterials)에서
+    // 고른다.
+    Array<uint16> materialSlots;
 };
 
 } // namespace rocks

@@ -1,0 +1,303 @@
+#include <SparksVm/VmSession.h>
+#include "VmValues.h"
+
+// session의 host 연동 API다(Docs/Design/ScriptRuntime.ko.md 9절 — EI2d1): 초기값 캡처(엔진 객체
+// 없는 `$init` — 기반 사슬 임시 저장소), 캡처로 만드는 instance, 생성 뒤 `$init`, host의 필드
+// 저장소 접근.
+
+namespace rocks::sparks {
+
+bool VmSession::IsStaging(const VmLinkedModule& module, uint32 classIndex) const noexcept {
+    if (staging_.module == nullptr) {
+        return false;
+    }
+
+    if (staging_.module == &module && staging_.classIndex == classIndex) {
+        return true;
+    }
+
+    if (staging_.mode != StagingMode::Chain) {
+        return false;
+    }
+
+    // Chain: 임시 저장소 클래스의 기반 사슬에 있는 클래스다(모듈 경계를 넘는 Sparks 기반 포함).
+    const VmLinkedModule* modules[MaxBaseDepth] = {};
+    uint32 classes[MaxBaseDepth] = {};
+    const uint32 depth = ChainOf(*staging_.module, staging_.classIndex, modules, classes);
+    for (uint32 at = 1; at < depth; ++at) {
+        if (modules[at] == &module && classes[at] == classIndex) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint32 VmSession::ChainOf(const VmLinkedModule& module, uint32 classIndex,
+                          const VmLinkedModule* (&modules)[MaxBaseDepth],
+                          uint32 (&classes)[MaxBaseDepth]) const noexcept {
+    uint32 depth = 0;
+    const VmLinkedModule* current = &module;
+    uint32 currentClass = classIndex;
+    while (depth < MaxBaseDepth) {
+        modules[depth] = current;
+        classes[depth] = currentClass;
+        ++depth;
+        const VmLinkedModule* baseModule = nullptr;
+        uint32 baseClass = NoBytecodeIndex;
+        if (!BaseOf(*current, currentClass, baseModule, baseClass)) {
+            break;
+        }
+
+        current = baseModule;
+        currentClass = baseClass;
+    }
+
+    return depth;
+}
+
+void VmSession::ReleaseInitialValues(VmInitialValues& values) noexcept {
+    for (VmBuffer*& buffer : values.buffers) {
+        execution_.Release(buffer);
+        buffer = nullptr;
+    }
+
+    values.scalars.Clear();
+    values.refs.Clear();
+    values.buffers.Clear();
+    values.module = nullptr;
+    values.classIndex = NoBytecodeIndex;
+}
+
+Result<bool> VmSession::CaptureOnce(const VmLinkedModule& module, uint32 classIndex,
+                                    VmInitialValues& values) noexcept {
+    uint32 start[BytecodeBankCount] = {};
+    if (!RegionStart(module, classIndex, start)) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 저장소는 instance와 같은 배치(기반 사슬 전체)다. 0·null로 시작한다.
+    const BytecodeClass& entry = module.Module().classes[classIndex];
+    if (auto resized = values.scalars.TryResize(start[0] + entry.slots[0]); !resized) {
+        return Result<bool>::Failure(resized.Error());
+    }
+
+    if (auto resized = values.refs.TryResize(start[1] + entry.slots[1]); !resized) {
+        return Result<bool>::Failure(resized.Error());
+    }
+
+    if (auto resized = values.buffers.TryResize(start[2] + entry.slots[2]); !resized) {
+        return Result<bool>::Failure(resized.Error());
+    }
+
+    for (uint64& value : values.scalars) {
+        value = 0;
+    }
+
+    for (uint64& value : values.refs) {
+        value = 0;
+    }
+
+    for (VmBuffer*& value : values.buffers) {
+        value = nullptr;
+    }
+
+    // 사슬 임시 저장소를 연다: 사슬 클래스의 필드 명령은 이 저장소를 쓰고, host 호출·캡처 불가
+    // 언어 함수는 막힌다. 끝나면(실패 포함) 닫는다.
+    staging_.module = &module;
+    staging_.classIndex = classIndex;
+    staging_.mode = StagingMode::Chain;
+    staging_.scalars = values.scalars.Data();
+    staging_.refs = values.refs.Data();
+    staging_.buffers = values.buffers.Data();
+    staging_.sizes[0] = static_cast<uint32>(values.scalars.Size());
+    staging_.sizes[1] = static_cast<uint32>(values.refs.Size());
+    staging_.sizes[2] = static_cast<uint32>(values.buffers.Size());
+    capturing_ = true;
+    struct CloseStaging {
+        VmSession& session;
+        ~CloseStaging() noexcept {
+            session.staging_ = Staging();
+            session.capturing_ = false;
+        }
+    } close{*this};
+    const VmLinkedModule* modules[MaxBaseDepth] = {};
+    uint32 classes[MaxBaseDepth] = {};
+    const uint32 depth = ChainOf(module, classIndex, modules, classes);
+    for (uint32 at = depth; at > 0; --at) {
+        const BytecodeClass& link = modules[at - 1]->Module().classes[classes[at - 1]];
+        if (link.initializer == NoBytecodeIndex) {
+            continue;
+        }
+
+        // this는 0이다(엔진 객체 없음 — 사슬 필드는 임시 저장소).
+        const uint64 self[] = {0};
+        auto called = execution_.Call(*modules[at - 1], link.initializer, {},
+                                      Span<const uint64>(self, 1), {}, FragmentLimits(false));
+        if (!called) {
+            return Result<bool>::Failure(called.Error());
+        }
+
+        const VmOutcome outcome = called.Value().outcome;
+        execution_.ReleaseReturned();
+        if (outcome != VmOutcome::Returned) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<VmCaptureOutcome> VmSession::CaptureInitialValues(const VmLinkedModule& module,
+                                                         uint32 classIndex,
+                                                         VmInitialValues& out) noexcept {
+    using Out = Result<VmCaptureOutcome>;
+    ReleaseInitialValues(out);
+    if (closed_ || execution_.running_) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bool known = false;
+    for (const VmLinkedModule* existing : modules_) {
+        known = known || existing == &module;
+    }
+
+    if (!known || classIndex >= module.Module().classes.Size()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto first = CaptureOnce(module, classIndex, out);
+    if (!first || !first.Value()) {
+        ReleaseInitialValues(out);
+        return first ? Out::Success(VmCaptureOutcome::NeedsInit) : Out::Failure(first.Error());
+    }
+
+    // 두 번째 캡처와 값이 같아야 한다(비결정 검사 — Scalar·Ref 비트, Buf는 값 비교).
+    VmInitialValues again(*allocator_);
+    auto second = CaptureOnce(module, classIndex, again);
+    bool same = second && second.Value() && again.scalars.Size() == out.scalars.Size() &&
+                again.refs.Size() == out.refs.Size() && again.buffers.Size() == out.buffers.Size();
+    for (usize at = 0; same && at < out.scalars.Size(); ++at) {
+        same = out.scalars[at] == again.scalars[at];
+    }
+
+    for (usize at = 0; same && at < out.refs.Size(); ++at) {
+        same = out.refs[at] == again.refs[at];
+    }
+
+    for (usize at = 0; same && at < out.buffers.Size(); ++at) {
+        same = VmValuesSame(out.buffers[at], again.buffers[at]);
+    }
+
+    ReleaseInitialValues(again);
+    if (!second) {
+        ReleaseInitialValues(out);
+        return Out::Failure(second.Error());
+    }
+
+    // instance 메모리 예산을 넘는 캡처는 생성 뒤 모든 Buf 쓰기가 BudgetExceeded가 되므로 받지
+    // 않는다.
+    uint64 bytes = 0;
+    for (const VmBuffer* buffer : out.buffers) {
+        bytes += VmBufferLogicalBytes(buffer);
+    }
+
+    if (!same || bytes > budgets_.instanceMemory) {
+        ReleaseInitialValues(out);
+        return Out::Success(VmCaptureOutcome::NeedsInit);
+    }
+
+    out.module = &module;
+    out.classIndex = classIndex;
+    return Out::Success(VmCaptureOutcome::Captured);
+}
+
+Result<uint32> VmSession::AttachInstance(uint64 handle, const VmLinkedModule& module,
+                                         uint32 classIndex,
+                                         const VmInitialValues* initial) noexcept {
+    if (initial != nullptr && (initial->module != &module || initial->classIndex != classIndex)) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto created = NewInstance(handle, module, classIndex);
+    if (!created || initial == nullptr) {
+        return created;
+    }
+
+    // 캡처한 값으로 채운다(배치가 같아야 한다 — 다르면 다른 revision의 캡처다). Buf는 참조를 더해
+    // 공유한다(VM 값은 COW — 쓰는 쪽이 먼저 복제한다).
+    Instance& instance = instances_[created.Value()];
+    if (instance.scalars.Size() != initial->scalars.Size() ||
+        instance.refs.Size() != initial->refs.Size() ||
+        instance.buffers.Size() != initial->buffers.Size()) {
+        static_cast<void>(Detach(created.Value()));
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize at = 0; at < instance.scalars.Size(); ++at) {
+        instance.scalars[at] = initial->scalars[at];
+    }
+
+    for (usize at = 0; at < instance.refs.Size(); ++at) {
+        instance.refs[at] = initial->refs[at];
+    }
+
+    for (usize at = 0; at < instance.buffers.Size(); ++at) {
+        execution_.Retain(initial->buffers[at]);
+        instance.buffers[at] = initial->buffers[at];
+    }
+
+    return created;
+}
+
+Result<VmCallResult> VmSession::RunInit(uint32 instance) noexcept {
+    if (closed_ || execution_.running_ || instance >= instances_.Size() ||
+        !instances_[instance].attached) {
+        return Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    VmCallResult init;
+    if (auto ran = RunInitializers(instance, init); !ran) {
+        return Result<VmCallResult>::Failure(ran.Error());
+    }
+
+    return Result<VmCallResult>::Success(init);
+}
+
+bool VmSession::FieldLocation(const VmLinkedModule& module, uint32 classIndex, uint32 field,
+                              VmFieldLocation& out) const noexcept {
+    const BytecodeModule& bytecode = module.Module();
+    if (classIndex >= bytecode.classes.Size()) {
+        return false;
+    }
+
+    const BytecodeClass& entry = bytecode.classes[classIndex];
+    uint32 start[BytecodeBankCount] = {};
+    if (field < entry.firstField || field >= entry.firstField + entry.fieldCount ||
+        !RegionStart(module, classIndex, start)) {
+        return false;
+    }
+
+    const BytecodeTypeField& slot = bytecode.classFields[field];
+    if (slot.bank >= BytecodeBankCount) {
+        return false;
+    }
+
+    out.bank = slot.bank;
+    out.slots = slot.slots;
+    out.at = start[slot.bank] + slot.offset;
+    return true;
+}
+
+VmInstanceStorage VmSession::InstanceStorage(uint32 instance) noexcept {
+    if (instance >= instances_.Size() || !instances_[instance].attached) {
+        return VmInstanceStorage{};
+    }
+
+    Instance& entry = instances_[instance];
+    return VmInstanceStorage{Span<uint64>(entry.scalars.Data(), entry.scalars.Size()),
+                             Span<uint64>(entry.refs.Data(), entry.refs.Size()),
+                             Span<VmBuffer*>(entry.buffers.Data(), entry.buffers.Size())};
+}
+
+} // namespace rocks::sparks

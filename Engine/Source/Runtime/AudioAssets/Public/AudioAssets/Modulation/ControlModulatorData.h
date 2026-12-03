@@ -2,6 +2,7 @@
 
 #include <Audio/ControlModulationMath.h>
 #include <AudioAssets/Modulation/ControlModulationLimits.h>
+#include <AudioAssets/SignalBus/SignalBusData.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -17,7 +18,18 @@ enum class ControlModulatorKind : uint8 {
     Bus,
     Lfo,
     AdEnvelope,
-    Patch
+    Patch,
+    // 신호 버스 envelope follower(3.54.2절 AU10c).
+    EnvelopeFollower
+};
+
+// envelope follower 값이다(UE USoundModulationGeneratorEnvelopeFollower — peak 모드 고정).
+struct ControlEnvelopeFollowerValue {
+    SignalBusTarget bus;
+    float gain = 1.0f;
+    float attackSeconds = 0.010f;
+    float releaseSeconds = 0.100f;
+    bool invert = false;
 };
 
 struct ControlModulatorData;
@@ -57,6 +69,7 @@ struct ControlModulatorData {
     ControlModulatorRef generators[MaxControlBusGenerators];
     audio::ControlLfoSettings lfo;
     audio::ControlAdSettings ad;
+    ControlEnvelopeFollowerValue follower;
     // Patch의 입력이다.
     uint32 inputCount = 0;
     ControlPatchInputValue inputs[MaxControlPatchInputs];
