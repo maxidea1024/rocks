@@ -36,6 +36,10 @@ constexpr uint32 BusNoLink = NumericLimits<uint32>::Max();
 constexpr uint32 RouteFlagPre = 1u << 0;
 constexpr uint32 RouteFlagLowPass = 1u << 1;
 constexpr uint32 RouteFlagHighPass = 1u << 2;
+// 신호 send flag word: 아래 8비트는 지점, 그 위는 필터 flag다(3.54.3절).
+constexpr uint32 RouteSignalStageMask = 0xFFu;
+constexpr uint32 RouteFlagSignalLowPass = 1u << 8;
+constexpr uint32 RouteFlagSignalHighPass = 1u << 9;
 
 // 라우팅 seqlock 머리 word 색인이다.
 enum RouteHeaderWord : uint32 {
@@ -118,6 +122,10 @@ Result<void> AudioMixer::ValidateRoute(const AudioVoiceRoute& route) const noexc
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto signal = ValidateSignalSends(route); !signal) {
+        return signal;
+    }
+
     for (uint32 index = 0; index < route.sendCount; ++index) {
         const AudioVoiceSend& send = route.sends[index];
         // 가장 최근에 게시한 plan에 있는 버스만 받는다(3.45.4절 — RT가 낡은 send를 보지 않게).
@@ -183,6 +191,21 @@ void AudioMixer::WriteRouteSeqlock(AudioVoiceHandle voice, const AudioVoiceRoute
                                 (send.highPassEnabled ? RouteFlagHighPass : 0u);
         entry[RouteSendLowPass] = FloatBits(send.lowPassCutoffHz);
         entry[RouteSendHighPass] = FloatBits(send.highPassCutoffHz);
+    }
+
+    // 신호 send(3.54.3절): 수 한 word, 칸마다 버스 색인·generation·level·지점|필터 flag·LPF·HPF.
+    words[RouteSignalBase] = route.signalSendCount;
+    for (uint32 index = 0; index < route.signalSendCount; ++index) {
+        const AudioSignalSend& send = route.signalSends[index];
+        uint32* entry = words + RouteSignalBase + 1 + index * RouteSignalWords;
+        entry[0] = send.bus.index;
+        entry[1] = send.bus.generation;
+        entry[2] = FloatBits(send.level);
+        entry[3] = static_cast<uint32>(send.stage) |
+                   (send.lowPassEnabled ? RouteFlagSignalLowPass : 0u) |
+                   (send.highPassEnabled ? RouteFlagSignalHighPass : 0u);
+        entry[4] = FloatBits(send.lowPassCutoffHz);
+        entry[5] = FloatBits(send.highPassCutoffHz);
     }
 
     const uint32 version = AtomicLoad<MemoryOrder::Relaxed>(&shared.routeVersion);
@@ -429,6 +452,23 @@ bool AudioMixer::ReadRouteSeqlock(uint32 index, uint32& version, uint32& generat
         target.highPassCutoffHz = BitsFloat(entry[RouteSendHighPass]);
     }
 
+    const uint32 signalCount = words[RouteSignalBase];
+    route.signalSendCount = signalCount < MaxSignalBusSends ? signalCount : MaxSignalBusSends;
+    for (uint32 send = 0; send < route.signalSendCount; ++send) {
+        const uint32* entry = words + RouteSignalBase + 1 + send * RouteSignalWords;
+        AudioSignalSend& target = route.signalSends[send];
+        target.bus = AudioSignalBusHandle{entry[0], entry[1]};
+        target.level = BitsFloat(entry[2]);
+        const uint32 stage = entry[3] & RouteSignalStageMask;
+        target.stage = stage <= static_cast<uint32>(AudioSignalStage::PostAttenuation)
+                           ? static_cast<AudioSignalStage>(stage)
+                           : AudioSignalStage::PostEffect;
+        target.lowPassEnabled = (entry[3] & RouteFlagSignalLowPass) != 0;
+        target.highPassEnabled = (entry[3] & RouteFlagSignalHighPass) != 0;
+        target.lowPassCutoffHz = BitsFloat(entry[4]);
+        target.highPassCutoffHz = BitsFloat(entry[5]);
+    }
+
     return true;
 }
 
@@ -466,6 +506,10 @@ void AudioMixer::StartRoute(uint32 index, VoiceSlot& slot, uint64 playSequence) 
         send.active = false;
     }
 
+    for (SignalSendSlot& send : slot.signalSends) {
+        send.Clear();
+    }
+
     // Play보다 뒤 순번으로 출판한 라우팅이 이긴다. 못 읽으면(찢어짐) 시작 라우팅을 쓰고 다음
     // 블록에 다시 본다(3.45.5절).
     AudioVoiceRoute route = sharedVoices_[index].startRoute;
@@ -490,6 +534,8 @@ void AudioMixer::ApplyRoute(VoiceSlot& slot, const AudioVoiceRoute& route,
                             bool immediate) noexcept {
     uint64& clamped = counters_.clampedParams;
     const uint32 outputs = OutputChannelCount();
+    // 신호 send(3.54.3절)는 같은 라우팅으로 맞춘다.
+    ApplySignalRoute(slot, route, immediate);
     const uint32 ramp = immediate ? 0u : DefaultParamRampFrames;
     // 이번 라우팅 전에 빠지는 중이던 칸(넘칠 때 끊을 후보)이다.
     bool wasRemoving[MaxVoiceSendSlots] = {};

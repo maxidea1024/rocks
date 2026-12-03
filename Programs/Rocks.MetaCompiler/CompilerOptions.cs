@@ -54,7 +54,6 @@ internal sealed class CompilerOptions
     // include해 정의가 갈라지지 않는다. 없으면 강제 include하지 않는다.
     public string? DefinitionsHeader { get; init; }
 
-
     // 의존 기록 출력 경로다(--dependency-record, Docs/Design/BuildReuse 2.4절). 성공한 실행만 쓴다.
     public string? DependencyRecord { get; init; }
 
@@ -378,7 +377,6 @@ internal sealed class CompilerOptions
                     "Pass the module definitions header written by the build (<out>/Definitions/<Module>.Definitions.h).");
             }
         }
-
 
         MetaFrontEnd frontEnd = MetaFrontEnd.Clang;
         if (single.TryGetValue("--frontend", out string? frontEndText))

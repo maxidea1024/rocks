@@ -488,7 +488,7 @@ public:
 
     // 대기 중인 미룬 부수 효과 수다(시험·진단).
     usize DeferredEditEffectCount() const noexcept {
-        return pendingTransformUpdates_.Size();
+        return pendingEditEffects_.Size();
     }
 
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
@@ -1020,9 +1020,20 @@ private:
     void DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
-    // SceneComponent relativeTransform Apply가 변환 전파를 미룬다(FlushDeferredEditEffects가
-    // 끝낸다). 넣지 못하면(할당 실패) 원인을 로그로 남기고 다음 실행 중 이동이나 Tick이 전파한다.
-    void QueueTransformUpdate(ObjectHandle component) noexcept;
+    // 미룬 편집 효과가 있는 객체를 대기열에 넣는다(Actor·Component::DeferEditEffect — WorldEditing
+    // 3.1절 3항). 넣지 못하면(할당 실패) 원인을 Error로 남기고 거짓이다(호출자가 비트를 지워 다음
+    // 편집이 다시 넣는다).
+    bool QueueEditEffect(ObjectHandle object) noexcept;
+    // handles(object의 hook별 Tick)를 settings에 맞춘다: 꺼진 hook은 풀고, 남은 등록은 phase·
+    // priority·interval을 제자리에서 고치고(tickWhenPaused가 바뀌면 그 hook만 다시 등록), 켜진
+    // hook을 등록한다(RefreshTicks).
+    void RefreshTickHandles(ObjectHandle object, uint8 kind, const TickSettings& settings,
+                            bool enabled, TickHandle (&handles)[detail::TickHookCount]) noexcept;
+    // object의 대기 비트를 꺼내 지우고 효과를 한다(파괴된 객체·비트 없음은 건너뛴다).
+    void FlushEditEffects(ObjectHandle object) noexcept;
+    // Playing인 Actor·Component의 Tick을 지금 설정에 맞춘다(RefreshTickHandles — 시작 전이면 시작이
+    // 등록한다). 실행 중 API(SetTickPhase 등)와 같은 결과다: 남은 등록의 순번·의존을 지킨다.
+    void RefreshTicks(ObjectHandle object) noexcept;
     // record의 Entity 색인 항목을 뺀다(그 Actor의 항목일 때만 — WorldEditing 2.3절).
     void ForgetEntityId(const ActorRecord& record) noexcept;
     void StepGarbageCollection() noexcept;
@@ -1183,8 +1194,8 @@ private:
     HashMap<uint32, SlotHandle> actorIndex_;
     // 영속 Entity ID → Actor 색인이다(WorldEditing 2.3절 — Spawn·편입이 넣고 파괴 요청이 뺀다).
     HashMap<Guid, ObjectHandle> entityIndex_;
-    // 편집·undo가 미룬 변환 전파 대상이다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
-    Array<ObjectHandle> pendingTransformUpdates_{allocator_};
+    // 미룬 편집 효과가 있는 객체다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
+    Array<ObjectHandle> pendingEditEffects_{allocator_};
     Array<LevelRecord> levels_;
     // Level 객체의 슬롯 번호 집합이다(값은 쓰지 않는다). 파괴 요청 목록에서 Level을 Level 수에
     // 비례하는 훑기 없이 가려낸다(RepairBypassedObjects).

@@ -736,24 +736,68 @@ ObjectHandle World::Resolve(const EntityRef& ref, ObjectHandle referrerLevel) no
     return current;
 }
 
-void World::QueueTransformUpdate(ObjectHandle component) noexcept {
-    if (auto queued = pendingTransformUpdates_.TryPushBack(component); !queued) {
+bool World::QueueEditEffect(ObjectHandle object) noexcept {
+    if (auto queued = pendingEditEffects_.TryPushBack(object); !queued) {
         Log::Error(LogWorld,
-                   "Scene component #{Slot} could not queue its transform update ({Error}); the "
-                   "next move or tick propagates it",
-                   component.slot, ErrorCodeName(queued.Error()));
+                   "Object #{Slot} could not queue its deferred edit effect ({Error}); the effect "
+                   "is dropped until the next edit or runtime change",
+                   object.slot, ErrorCodeName(queued.Error()));
+        return false;
     }
+
+    return true;
 }
 
 void World::FlushDeferredEditEffects() noexcept {
     // 처리 중 더해진 항목도 돈다(앞에서부터 — 자리 index로 걷는다).
-    for (usize index = 0; index < pendingTransformUpdates_.Size(); ++index) {
-        const ObjectHandle component = pendingTransformUpdates_[index];
-        (void)With<SceneComponent>(
-            component, [](SceneComponent& value) noexcept { value.FlushTransformUpdate(); });
+    for (usize index = 0; index < pendingEditEffects_.Size(); ++index) {
+        FlushEditEffects(pendingEditEffects_[index]);
     }
 
-    pendingTransformUpdates_.Clear();
+    pendingEditEffects_.Clear();
+}
+
+void World::FlushEditEffects(ObjectHandle object) noexcept {
+    uint8 bits = 0;
+    const bool actor = FindActorRecord(object) != nullptr;
+    auto take = [&](auto& value) noexcept {
+        bits = value.pendingEditEffects_;
+        value.pendingEditEffects_ = 0;
+    };
+    const Result<void> taken = actor ? With<Actor>(object, take) : With<Component>(object, take);
+    // 파괴된 객체이거나 실행 중 API가 이미 효과를 했다.
+    if (!taken || bits == 0) {
+        return;
+    }
+
+    constexpr uint8 SceneEffects = EditEffectBit(EditEffect::Transform) |
+                                   EditEffectBit(EditEffect::AbsoluteFlags) |
+                                   EditEffectBit(EditEffect::Visibility);
+    if ((bits & SceneEffects) != 0) {
+        (void)With<SceneComponent>(
+            object, [bits](SceneComponent& value) noexcept { value.ApplyEditEffects(bits); });
+    }
+
+    if ((bits & EditEffectBit(EditEffect::Enabled)) != 0) {
+        // 앞 효과의 사용자 콜백이 값을 바꿨을 수 있어 적용 직전 값을 읽는다.
+        bool enabled = false;
+        auto read =
+            actor ? With<Actor>(object, [&](Actor& value) noexcept { enabled = value.enabled_; })
+                  : With<Component>(object,
+                                    [&](Component& value) noexcept { enabled = value.enabled_; });
+        Result<void> applied = !read   ? Result<void>::Failure(read.Error())
+                               : actor ? SetActorEnabled(object, enabled)
+                                       : SetComponentEnabled(object, enabled);
+        if (!applied) {
+            Log::Warning(LogWorld,
+                         "Object #{Slot} could not apply its edited enabled state ({Error})",
+                         object.slot, ErrorCodeName(applied.Error()));
+        }
+    }
+
+    if ((bits & EditEffectBit(EditEffect::Ticks)) != 0) {
+        RefreshTicks(object);
+    }
 }
 
 void World::ForgetEntityId(const ActorRecord& record) noexcept {

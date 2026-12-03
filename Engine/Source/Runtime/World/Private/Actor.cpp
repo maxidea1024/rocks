@@ -1,5 +1,7 @@
 #include "WorldTags.h"
 
+#include <Base/Compiler.h>
+
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -53,12 +55,61 @@ Result<void> Actor::SetLifeSpan(double seconds) noexcept {
 }
 
 Result<void> Actor::SetEnabled(bool enabled) noexcept {
-    enabled_ = enabled;
-    if (world_ == nullptr) {
-        return Result<void>::Success();
+    // 실행 중 API는 생성 setter를 지나고(통지 지점 하나) 활성 전환을 바로 한다(Docs/Design/
+    // WorldEditing.ko.md 3.1절 2·3항).
+    // setter가 대입 뒤 통지에서 실패해도(Busy) 값이 쓰였으면 전환을 하고 그 오류를 돌려준다. 쓰이지
+    // 않았으면 편집이 미뤄 둔 전환을 지우지 않는다.
+    const bool held = HoldEditEffect(EditEffect::Enabled);
+    auto assigned = AssignEnabled(enabled);
+    if (!assigned && enabled_ != enabled) {
+        if (!held) {
+            ReleaseEditEffect(EditEffect::Enabled);
+        }
+
+        return assigned;
     }
 
-    return world_->SetActorEnabled(Handle(), enabled);
+    ReleaseEditEffect(EditEffect::Enabled);
+    if (world_ == nullptr) {
+        return assigned;
+    }
+
+    auto applied = world_->SetActorEnabled(Handle(), enabled);
+    if (!assigned) {
+        return assigned;
+    }
+
+    return applied;
+}
+
+void Actor::DeferEditEffect(EditEffect effect) noexcept {
+    if (world_ == nullptr || (pendingEditEffects_ & EditEffectBit(effect)) != 0) {
+        return;
+    }
+
+    pendingEditEffects_ |= EditEffectBit(effect);
+    // 넣지 못하면 비트를 지워 다음 편집이 다시 넣게 한다(원인은 QueueEditEffect가 남긴다).
+    if (!world_->QueueEditEffect(Handle())) {
+        ReleaseEditEffect(effect);
+    }
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> Actor::BeforeEdit(const EditChange&) noexcept {
+    if (GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    return Result<void>::Success();
+}
+#endif
+
+void Actor::OnEnabledAssigned() noexcept {
+    DeferEditEffect(EditEffect::Enabled);
+}
+
+void Actor::OnTickSettingsAssigned() noexcept {
+    DeferEditEffect(EditEffect::Ticks);
 }
 
 Result<void> Actor::Destroy() noexcept {
@@ -116,7 +167,13 @@ Result<void> Actor::AddTag(Name tag) noexcept {
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
-    return world_tags::Add(tags_, GetWorld().Objects(), tag);
+    // 제자리에서 바꾸고 같은 통지를 낸다(Docs/Design/WorldEditing.ko.md 3.1절 3항 — CN-D9).
+    const usize before = tags_.Size();
+    if (auto added = world_tags::Add(tags_, GetWorld().Objects(), tag); !added) {
+        return added;
+    }
+
+    return tags_.Size() == before ? Result<void>::Success() : NotifyChanged<&Actor::tags_>();
 }
 
 Result<void> Actor::RemoveTag(Name tag) noexcept {
@@ -128,7 +185,12 @@ Result<void> Actor::RemoveTag(Name tag) noexcept {
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
-    return world_tags::Remove(tags_, tag);
+    const usize before = tags_.Size();
+    if (auto removed = world_tags::Remove(tags_, tag); !removed) {
+        return removed;
+    }
+
+    return tags_.Size() == before ? Result<void>::Success() : NotifyChanged<&Actor::tags_>();
 }
 
 Result<void> Actor::SetTags(Span<const Name> tags) noexcept {
@@ -140,7 +202,11 @@ Result<void> Actor::SetTags(Span<const Name> tags) noexcept {
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
-    return world_tags::Set(tags_, GetWorld().Objects(), tags);
+    if (auto set = world_tags::Set(tags_, GetWorld().Objects(), tags); !set) {
+        return set;
+    }
+
+    return NotifyChanged<&Actor::tags_>();
 }
 
 } // namespace rocks

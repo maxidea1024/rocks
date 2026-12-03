@@ -1,10 +1,12 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 10 · 상태: EI2a·EI2b·EI2c1·EI2c2 구현
+기준일: 2026-12-02 · 개정 12 · 상태: EI2a·EI2b·EI2c1·EI2c2·EI2d1 구현
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 12(2026-12-04): EI2d1 구현(9절 그대로, 리뷰 반영 — 바뀜 비교는 유지 자원 해제 앞, 캡처 중 AWAIT 금지, MakeLiteral 결정성 계약).
+- 개정 11(2026-12-02): EI2d를 EI2d1(VM host API)·EI2d2(등록·attach·통지)·EI2d3(레코드 대조·그래프 왕복)로 나누고 EI2d1을 정한다(9절). attach의 Buf는 깊은 복사가 아니라 공유(VM 값은 COW — SparksVm LC5b2)로 정정.
 - 개정 10(2026-12-02): EI2c2 설계 확정·구현(8절) — 엔진 enum은 Hidden을 뺀 case 번호로 대응(SparksBinding B4), 객체 참조는 `?<x>`, 필드는 PathRead·PathWrite, 계산 속성은 EI2f로 옮김, 런타임 노출 표지가 없는 한계(EI2g). 개정 8의 생존 판정을 바로잡는다 — B12의 PendingDestroy는 World 파괴 지연(Registry로는 Alive — FunctionReflection FD8)이고 Registry 파괴 요청은 모든 접근이 Destroyed라, IsAlive는 Alive만이고 파괴 지연은 host 조회 함수(`SetPendingDestroyQuery` — EI3가 World로 채움)가 알린다.
 - 개정 9(2026-12-02): EI2c1 구현(7절).
 - 개정 8(2026-12-02): EI2b 리뷰 반영 — 종료 순서 계약(SR-D2 — 객체 회수 → 타입 해제 → runtime → Registry, 남은 instance는 Fatal), IsAlive는 Alive·DestroyRequested(lease 없는 InspectLifecycle).
@@ -96,7 +98,7 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **SR-D10 instance 수명.**
   - 초기값 캡처(등록 때 — 처리 표시 밖): host는 클래스마다 `VmSession::CaptureInitialValues(module, classIndex)`로 엔진 객체 없는 임시 instance(this는 null handle — `CreateInstance`는 살아 있는 handle을 요구하므로 별도 API)에서 기반 먼저 `$init`을 돌려 slot 값(Scalar·Ref·Buf — Buf는 참조를 쥔다)을 캡처한다. `$init`이 host를 부르면(엔진 읽기·native 호출 — null this) 캡처가 실패하고 그 클래스는 `NeedsInit`이다.
   - 캡처의 전제: SL은 변경 가능한 전역 변수가 없다(01-Requirements 제외 항목) — 모듈 상태로 instance마다 다른 값을 만들 수 없다. 남는 비결정(난수 등 라이브러리 상태)은 캡처를 두 번 돌려 slot이 다르면 `NeedsInit`으로 잡는다(클래스 기본값의 NonDeterministic 검사와 같은 방식).
-  - attach(처리 표시 아래): `VmSession::CreateInstance(handle, module, classIndex, init: false)`로 저장소를 만들고 캡처로 채운다(Buf는 깊은 복사 — instance 사이 공유 금지). `NeedsInit` 클래스는 0 값으로 채운다(레코드는 `ExternalDefaults`). 코드는 실행하지 않는다. 그래서 attach 결과 = raw load(레코드) — XF-D11이 구조로 성립한다.
+  - attach(처리 표시 아래): `VmSession::CreateInstance(handle, module, classIndex, init: false)`로 저장소를 만들고 캡처로 채운다(Buf는 참조를 더해 공유한다 — VM 값 버퍼는 COW라 쓰는 쪽이 먼저 복제한다, SparksVm LC5b2. 개정 11). `NeedsInit` 클래스는 0 값으로 채운다(레코드는 `ExternalDefaults`). 코드는 실행하지 않는다. 그래서 attach 결과 = raw load(레코드) — XF-D11이 구조로 성립한다.
   - `$init`(`NeedsInit` 클래스): 새 spawn에서만, 처리 표시 밖의 정해진 단계에서 host가 `VmSession::RunInit(instance)`로 부른다(EI3 OnConstruct 앞 — EI2는 host API `ScriptHost::Initialize(handle)`). 로드한 객체는 부르지 않는다(값은 decode가 채운다 — 부작용 포함, SL 수명 규칙의 "생성"은 새 spawn이다).
   - release: `VmSession::Detach(instance)`.
 
@@ -116,7 +118,9 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 | EI2b 모듈·session | 모듈 뼈대, `ScriptHost`(VmHost) — handle 변환·IsAlive·GetContext, 모듈 로드·링크·session 소유(누가 만들고 닫는지 — Registry보다 먼저), 시험 fixture(시험에서 SparksCompiler로 소스 컴파일, SparksTestHost 재사용, 엔진 fixture는 ReflectionTestFixtures + 생성 binding schema) | handle 왕복·죽은 handle·session 수명 시험 |
 | EI2c1 참조 ID | 형식 8 REFS의 선언 ID·주인 TypeId, 컴파일러가 binding schema `id`로 채움, VM 묶기 요청(`VmBindRequest`)에 실음, 덤프 | 컴파일러 시험(엔진 함수·필드·타입·이벤트 참조의 ID), corpus golden 갱신 |
 | EI2c2 엔진 묶기·호출 | Bind(NativeFunction·Field·Type — ID로), CallNative, GetField·SetField, IsA, AppendEnumName, 미지원 함수의 진단 | Sparks 모듈이 엔진 fixture 함수 호출·필드 읽기·쓰기·`as?` |
-| EI2d 클래스 등록 | VmSession `CaptureInitialValues`·`CreateInstance(init: false)`·`RunInit`·host 필드 접근 API·SETF hook, `ObjectRegistry::MarkExternalWrite`, TypeSchema 합성(SR-D8), 객체 밖 함수표(SR-D9), attach·release·Initialize, 레코드 대조(SR-D13) | 등록·생성(캡처 초기값)·Initialize(`$init` — NeedsInit)·엔진 경로 읽기·쓰기·그래프 왕복·VM 쓰기 통지·소멸 시험 |
+| EI2d1 VM host API | VmSession `CaptureInitialValues`·`ReleaseInitialValues`·`AttachInstance`(캡처로 채움, `$init` 없음)·`RunInit`·`FieldLocation`·`InstanceStorage`, `VmHost::OnFieldWritten`(SETF가 값을 바꾼 때만) — 9절 | 캡처(상수·문자열·기반 필드 읽기)·NeedsInit(host 호출·비결정)·캡처로 만든 instance·RunInit·필드 접근·hook(바뀐 값만, `$init` 제외) 시험 |
+| EI2d2 클래스 등록 | `ObjectRegistry::MarkExternalWrite`, TypeSchema 합성(SR-D8), 객체 밖 함수표(SR-D9), attach·release·`ScriptHost::Initialize`, SETF 통지(SR-D7) | 등록·생성(캡처 초기값)·Initialize(NeedsInit)·엔진 경로 읽기·쓰기·VM 쓰기 통지·소멸 시험 |
+| EI2d3 레코드 대조 | SR-D13(ObjectSerialization 의존), 그래프 저장·읽기 왕복 | 레코드 대조·그래프 왕복 시험 |
 | EI2e 정리 | 연동 목록 SE 항목 상태, 문서 | — |
 | EI2f 값 확장 | 엔진 struct·배열·Name·Soft 값 대응, 계산 속성(getter·setter FunctionId — 형식 8 REFS 칸), Result 반환 함수 | 형식별 왕복 시험 |
 | EI2g 런타임 노출 표지 | 생성 schema가 `ScriptCallable` 함수·노출 필드 표지를 런타임 schema에 싣고(FunctionFlags·FieldFlags), host가 노출하지 않은 선언의 묶기를 거부 | 노출하지 않은 함수·필드 ID를 가리키는 모듈 거부 시험 |
@@ -154,3 +158,17 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **알려진 한계(EI2g):** 런타임 schema에는 `ScriptCallable`·노출 필드 표지가 없어 host는 리플렉션된 함수·필드면 ID로 묶는다. 노출은 binding schema 생성(메타 컴파일러)이 보장하므로 schema로 컴파일한 모듈은 노출 선언만 가리키지만, 손으로 만든 bytecode는 노출하지 않은 선언을 가리킬 수 있다. EI2g가 표지를 런타임 schema에 싣고 host가 거부한다.
 - **시험:** `ScriptHostBindingTests.cpp` — 리플렉션 fixture `CallTarget`(FunctionFixture.h)의 등록 ID로 binding schema를 만들어 컴파일한 모듈이 인스턴스·static·const 함수(int32·string·enum·객체 인자), int32·string 필드 읽기·쓰기, `as?`(엔진 파생 클래스), enum 이름 보간, World 파괴 지연 대상 건너뛰기(읽기·Const·static만)를 실행하고 Registry 파괴 요청 대상은 죽은 handle이다. 상태를 바꾸는 엔진 호출은 메서드에서만 되므로(최상위 함수는 조회만) `class Driver : CallTarget` instance를 엔진 객체에 붙여 부른다. 묶기 거부: 매개변수·필드 서술자 불일치, 없는 FunctionId, Result 반환 함수, ID 없는 요청. `ScriptHostValueTests.cpp` — 모듈 등록 fixture(`Node`·`IntegerWidthFields`·`EnumFields`·`ScoreKeeper`)로 정수 폭별 최솟값·최댓값(부호·0 확장, int64 최댓값을 넘는 u64), Float32 반올림, Hidden을 뺀 enum case 번호의 양방향·이름(`8BitData`)과 Hidden 값 읽기의 계약 위반, interface 함수 호출(주인 interface TypeId)과 interface `as?` 거짓, 죽은 Ref 인자·필드 값의 null, 실패한 모듈 추가의 묶음 되돌림. 시험 공용 도구는 `ScriptRuntimeTestSupport.h`(컴파일·함수·클래스 찾기, 등록 ID로 schema 글자 펼치기).
 - **남은 시험(후속):** OutOfMemory 경로(NFail allocator — EI2d의 instance 할당과 함께), C++ ReadOnly 필드 SETF(schema 어긋남 — 해당 fixture가 생길 때).
+
+## 9. 설계(EI2d1 — VM host API)
+
+- **`VmInitialValues`(SparksVm `VmSession.h`):** 한 클래스의 초기값 캡처다 — 모듈·클래스 번호와 instance와 같은 배치의 저장소(기반 사슬 전체, 기반 구역 먼저 — `RegionStart`), Buf는 참조를 쥔다. session이 만든 버퍼라 `ReleaseInitialValues`로 놓는다(session보다 먼저, 그 캡처를 쓰는 revision이 retire될 때도 — TypeRevision·EI6 순서).
+- **`CaptureInitialValues(module, classIndex, out)` → `Captured`·`NeedsInit`:** 엔진 객체 없이(this = 0) 기반 먼저 각 클래스의 `$init`을 캡처 저장소에서 돌린다. 임시 저장소(Staging)에 모드를 둔다 — `SingleClass`(reload 기본값 계산 — 그 클래스 구역, 위치는 필드 offset 그대로)와 `Chain`(캡처 — 기반 사슬 전체, 위치는 `RegionStart` + offset). `Chain`에서는 사슬의 클래스(모듈 경계를 넘는 Sparks 기반 포함 — 기반 모듈이 session에 있어야 `RegionStart`·`BaseOf`가 푼다)의 GETF·SETF가 캡처 저장소를 쓰므로 파생 `$init`이 기반 필드를 읽어도 된다.
+- **캡처 중 금지(리뷰 반영 — 캡처는 등록 때 한 번 돌고 결과를 모든 instance가 쓰므로, instance마다 실행돼야 의미가 맞는 것은 막는다):** (1) 엔진 host 호출 — GETF·SETF의 host 경로, `GETCTX`, `CALLN`, `CALLV`의 native 대상, `EMIT`, `Soft.Load`(StartLoad); (2) session 상태를 바꾸거나 비결정인 언어 함수 — `Random.*`(session 난수 상태 전진), `Log.*`(등록 때 한 번만 남는다), 대기(`Delay`·`NextTick`·`NextFixedTick`·`All`·`Race`·`LoadRequest.IsDone`). 언어 함수 금지는 링크가 묶음에 "캡처 가능" 표지를 둔다(대기 표 전체와 Random·Log — `VmLibrary::Capturable`). 막힌 호출은 ContractViolation fault라 `NeedsInit`이다. 조회(`IsAlive`·`AppendEnumName`·`AppendName`·`IsA`·`ResolveVirtual`·`InitializeStruct`)와 검증 리터럴 `NEWLIT`(Tag·Asset 등 — 필드 초기값의 상수식이고 MakeLiteral은 부작용 없는 결정적 생성이다)은 허용한다. RPC는 VM이 실행하지 않는다(ContractViolation). 시각은 host 언어 함수(`Time.*` — 묶음 없음)라 이미 막힌다.
+- **캡처 판정:** fault·막힌 호출이면 `NeedsInit`. 두 번 캡처해 값(Scalar·Ref 비트, Buf는 `VmValuesEqual`)이 다르면 `NeedsInit`(비결정). 캡처 Buf의 논리 크기 합(`VmLogicalBytes`)이 instance 메모리 예산(`instanceMemory`)을 넘으면 `NeedsInit`(생성은 예산을 보지 않으므로 넘는 캡처로 만든 instance는 모든 Buf SETF가 BudgetExceeded가 된다). 할당 실패는 OutOfMemory다. 실행 중·닫힌 session·모르는 모듈·범위 밖 클래스는 InvalidArgument.
+- **`AttachInstance(handle, module, classIndex, const VmInitialValues* initial)`:** `$init` 없이 저장소를 만든다(이름을 `CreateInstance`(`$init` 실행)와 나눈다 — 리뷰 반영). initial이 있으면(그 클래스의 캡처여야 한다 — 아니면 InvalidArgument) 그 값으로 채우고 Buf는 참조를 더해 공유한다. 공유가 안전한 근거: VM 값 버퍼는 값 의미이고 쓰는 명령은 모두 COW다(SparksVm 2절 — 컨테이너 쓰기 명령·`SETSF`는 공유된 버퍼를 먼저 복제, 문자열은 바꾸는 명령이 없고 `CONCAT`·`LOADSTR`가 새 버퍼를 만든다). null이면 0·null이다(`NeedsInit` 클래스). 쓰기 bit·Changed는 없다.
+- **`RunInit(instance)`:** 기반 먼저 사슬의 `$init`을 돌린다(`CreateInstance`의 초기화와 같은 규칙 — 쓰기 bit·Changed·OnFieldWritten 없음, 명령 수 합산). fault면 결과에 담고 instance는 남긴다(host가 정한다). 없는·떨어진 instance는 InvalidArgument.
+- **`FieldLocation(module, classIndex, field, out)`:** 클래스의 CLAS 필드(절대 번호 `classFields` — 그 클래스 범위 안)의 bank·slot 수·instance 저장소 위치(`RegionStart` + 필드 offset). `InstanceStorage(instance)`는 붙은 instance의 Scalar·Ref·Buf 저장소 span이다(host가 객체 밖 필드 load·store에 쓴다 — Buf 교체는 host가 `Execution().Retain`·`Release`로 맞춘다, XF3 prepare·commit·discard와 맞물린다). host의 저장소 쓰기는 쓰기 bit·Changed·OnFieldWritten을 내지 않는다(엔진 쪽 통지는 Registry 경로가 한다).
+- **`VmHost::OnFieldWritten(handle, module, classIndex, field)`:** 같은 모듈 Sparks 클래스 필드의 SETF가 값을 **바꾼** 때만 부른다(Scalar·Ref는 비트, Buf는 `VmValuesEqual` — Changed와 같은 비교, CN-D15). 순서: 예산 검사 → `NoteWrite`(Changed 시작 값) → 쓰기 전 값 비교 → 저장 → `MarkWritten` → (바뀌었으면) `OnFieldWritten`. 저장 전에 실패한 SETF(BudgetExceeded 등)는 부르지 않는다. `$init`(생성·RunInit)·캡처·reload 기본값 계산에서는 부르지 않는다. field는 실행 중 모듈의 CLAS 필드 절대 번호다(이전 revision 코드면 그 모듈의 번호 — host는 FieldId로 바꾼다). host는 VM을 다시 부르지 않고 할당하지 않는다 — EI2d2 host는 attach 때 instance별 필드 bitset을 미리 할당해 표지만 켜고, VM 진입점이 끝난 뒤 표지를 훑어 변경 표지·Registry 통지를 한다(재진입·할당 없음이 구조로 성립). 기본 구현은 아무것도 하지 않는다. 링크가 `LocalField`에 필드 번호를 기록한다.
+- **SL 필드 초기값과의 관계:** SL은 필드 초기값을 상수식(리터럴·검증 리터럴·enum·const·산술·struct·컬렉션 리터럴·`Math.Radians`·`Degrees`)과 component 생성으로 제한한다(SL 03.11 S0510, 04절). 그래서 컴파일러가 만든 `$init`은 결정적이고 엔진을 부르지 않으며, 위 금지·두 번 캡처는 손으로 만든·손상된 bytecode에 대한 방어다. 정상 코드에서 `NeedsInit`이 되는 것은 component 생성(`NEWC` — 아직 VM이 실행하지 않아 fault)뿐이다. component 생성 초기값은 default subobject(Prefab PF1)로 엔진이 만들고 host가 attach 때 그 slot을 채우는 방식으로 EI2d2에서 정한다(캡처는 그 slot을 비워 둔다).
+- **후속(기록):** reload 기본값 계산(`SingleClass`)에서 파생 `$init`이 기반 필드를 읽으면 실제 instance의 기반 값을 읽어 기본값 레코드가 live 상태에 의존한다(기존 동작) — `Chain` 모드로 옮기는 것은 SparksReload 5절 개정과 함께 한다.
+- **시험:** 캡처(상수·문자열·배열, 기반 사슬 값), NeedsInit 사유(fault, 금지 host 호출(native), Random·Log, 예산 초과 — 금지 사유는 컴파일한 모듈의 `$init` 번호를 같은 모양의 최상위 함수로 바꿔 손으로 만든 bytecode를 모사한다), COW 격리(캡처한 배열·문자열 필드를 instance A에서 바꿔도 B와 캡처가 그대로), 다른 클래스 캡처로 AttachInstance → InvalidArgument, null 캡처 생성 뒤 RunInit(한 번·fault 결과), OnFieldWritten(바뀐 SETF에만 한 번, 같은 값·`$init`·RunInit·캡처에서는 없음), host InstanceStorage 쓰기는 hook·Changed 없음, reload 기본값 계산 회귀(기존 시험).

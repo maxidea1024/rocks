@@ -252,6 +252,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
 
             // 이름과 서술자 모양으로 구현을 고른다(리뷰 A1 — 모양이 다르면 거부).
             binding.function = detail::VmLibrary::Find(name, module.String(entry.arguments));
+            binding.capturable = detail::VmLibrary::Capturable(name);
             if (binding.function == nullptr) {
                 return Reject(reason, module, ref, "unknown language function or descriptor shape",
                               module.String(entry.arguments));
@@ -326,6 +327,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
                         bound.slots = field.slots;
                         bound.offset = field.offset;
                         bound.held = (field.flags & BytecodeFieldHeld) != 0;
+                        bound.field = at;
                         out.hosts_[ref].bank = field.bank;
                         out.hosts_[ref].slots = field.slots;
                         local = true;
@@ -499,6 +501,9 @@ bool VmHost::AppendName(uint64, StringBuilderBase&) noexcept {
 
 bool VmHost::AppendEnumName(uint64, uint64, StringBuilderBase&) noexcept {
     return false;
+}
+
+void VmHost::OnFieldWritten(uint64, const VmLinkedModule&, uint32, uint32) noexcept {
 }
 
 Result<void> LinkImports(Span<VmLinkedModule* const> modules, StringBuilderBase& reason) noexcept {

@@ -1,5 +1,6 @@
 #include "AudioAssetsValidation.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <AudioAssets/SoundSourceRef.h>
 
@@ -159,7 +160,28 @@ Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,
     const SoundPcm* pcm = playable.pcm.Get();
     const bool hasPcm = pcm != nullptr;
     const bool hasStream = playable.stream.Get() != nullptr;
-    if (hasPcm == hasStream || (hasPcm && !pcm->IsFinite()) ||
+    // pcm·stream·신호 버스 원본 중 정확히 하나다(3.54.2절).
+    const uint32 sources =
+        (hasPcm ? 1u : 0u) + (hasStream ? 1u : 0u) + (playable.signalSource ? 1u : 0u);
+    if (playable.signalSource &&
+        (!playable.signalBus.IsValid() || !IsSignalBusChannelCount(playable.signalBus.channels) ||
+         (playable.signalChannels != 1 && playable.signalChannels != 2) ||
+         !IsFiniteWithin(playable.signalDuration, 0.0f, NumericLimits<float>::Max()) ||
+         playable.looping != (playable.signalDuration == 0.0f))) {
+        return Created::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (playable.signalBusSendCount > MaxSoundSignalBusSends) {
+        return Created::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (uint32 index = 0; index < playable.signalBusSendCount; ++index) {
+        if (auto valid = ValidateSignalBusSendValue(playable.signalBusSends[index]); !valid) {
+            return Created::Failure(valid.Error());
+        }
+    }
+
+    if (sources != 1 || (hasPcm && !pcm->IsFinite()) ||
         !IsFiniteWithin(playable.volume, 0.0f, audio::MaxVoiceGain) ||
         !IsFiniteWithin(playable.pitch, audio::MinPitch, audio::MaxPitch) ||
         !IsFiniteWithin(playable.priority, MinSoundPriority, MaxSoundPriority) ||

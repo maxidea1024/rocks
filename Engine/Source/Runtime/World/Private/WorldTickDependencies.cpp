@@ -136,12 +136,23 @@ Result<TickSettings> World::ReadTickSettings(ObjectHandle object) noexcept {
 }
 
 Result<void> World::WriteTickSettings(ObjectHandle object, const TickSettings& settings) noexcept {
+    // 등록은 호출자(실행 중 API)가 이미 고쳤다. 생성 setter로 필드를 쓰고(통지 지점 하나) Tick 다시
+    // 등록 비트는 켜지 않는다. 편집이 미뤄 둔 다시 등록은 그대로
+    // 둔다(Docs/Design/WorldEditing.ko.md 3.1절 3항).
+    auto write = [&](auto& value) noexcept {
+        const bool held = value.HoldEditEffect(EditEffect::Ticks);
+        auto assigned = value.AssignTickSettings(settings);
+        if (!held) {
+            value.ReleaseEditEffect(EditEffect::Ticks);
+        }
+
+        return assigned;
+    };
     if (FindActorRecord(object) != nullptr) {
-        return With<Actor>(object, [&](Actor& actor) noexcept { actor.tickSettings_ = settings; });
+        return With<Actor>(object, write);
     }
 
-    return With<Component>(
-        object, [&](Component& component) noexcept { component.tickSettings_ = settings; });
+    return With<Component>(object, write);
 }
 
 // --- 선언 그래프 ---
