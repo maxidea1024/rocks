@@ -258,6 +258,27 @@ struct WorldStats {
     uint32 externalBorrows = 0;
 };
 
+// 미룬 편집 효과의 종류다(Docs/Design/WorldEditing.ko.md 3.1절 3항). 편집·undo 쓰기의 setter
+// Apply가 객체(Actor·Component)마다 비트를 켜고 World 대기열에 넣으면
+// World::FlushDeferredEditEffects가 통지 묶음 밖에서 한다. 실행 중 API는 setter 전에 비트를 켜 두고
+// setter 뒤 바로 한다.
+enum class EditEffect : uint8 {
+    // 변환 전파(dirty 표시·자손 전파·Render 상태·OnTransformUpdated·overlap)다.
+    Transform = 1u << 0,
+    // 절대 플래그 변경이다(깨끗한 표시를 지우고 변환 전파 — 자손까지 다시 dirty).
+    AbsoluteFlags = 1u << 1,
+    // 가시성 변경이다(Render 상태 dirty·OnVisibilityChanged).
+    Visibility = 1u << 2,
+    // 활성 전환이다(OnEnable·OnDisable — World::SetActorEnabled·SetComponentEnabled).
+    Enabled = 1u << 3,
+    // Tick 설정 변경이다(등록된 Tick을 풀고 지금 설정으로 다시 등록).
+    Ticks = 1u << 4
+};
+
+constexpr uint8 EditEffectBit(EditEffect effect) noexcept {
+    return static_cast<uint8>(effect);
+}
+
 namespace detail {
 // Tick 대상 종류와 hook 번호다. World 구현 전용이다(hook 번호는 TickHook 값과 같다).
 inline constexpr uint8 TickKindActor = 0;
