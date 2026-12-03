@@ -63,8 +63,8 @@ ref11 = field Component.Owner args ">x" id 5a7e0000000000000000000000000131 owne
 ref12 = event Actor.Pushed args "x,x>void"
 ref13 = native LoopHandle.Pause args "x>void" id 5a7e00000000000000000000000002e1 owner 5a7e00000000000000000000000002e0
 ref14 = event Actor.Damaged args "x,f64>void" id 5a7e0000000000000000000000000208 owner 5a7e0000000000000000000000000001
-class0 = Mover : ScriptableComponent s1 r1 b0 init Mover.$init
-  field Cue r0 x1 SoundAsset edit
+class0 = Mover : ScriptableComponent s1 r1 b0 init Mover.$init base 5a7e0000000000000000000000000007
+  field Cue r0 x1 SoundAsset edit target 5a7e000000000000000000000000000e
   field Speed s0 x1 float net
   handler Owner.Damaged Mover.on Owner.Damaged await skipWhileBusy ref11 -> ref14
 

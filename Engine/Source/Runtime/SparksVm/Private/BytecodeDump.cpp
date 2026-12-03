@@ -118,6 +118,7 @@ public:
             }
 
             AppendStableId(entry.id);
+            AppendStableId(entry.baseId, " base ");
             out_.Append("\n");
             for (uint32 at = entry.firstField; at < entry.firstField + entry.fieldCount; ++at) {
                 const BytecodeTypeField& field = module_.classFields[at];
@@ -141,6 +142,7 @@ public:
                 out_.Append((field.attributes & BytecodeFieldLet) != 0 ? " let" : "");
                 out_.Append((field.attributes & BytecodeFieldSubobject) != 0 ? " subobject" : "");
                 AppendStableId(field.id);
+                AppendStableId(field.targetId, " target ");
 
                 out_.Append("\n");
             }
