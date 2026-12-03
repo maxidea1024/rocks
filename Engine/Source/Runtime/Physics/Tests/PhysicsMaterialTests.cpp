@@ -22,6 +22,7 @@
 #include <Collision/BodyMaterial.h>
 #include <World/Physics/BodyWeldDesc.h>
 #include <World/Physics/ConvexHullPoints.h>
+#include <World/Physics/TriangleMeshData.h>
 
 namespace physics_material_tests_file {
 
@@ -69,6 +70,10 @@ constexpr int MaxDropSteps = 240;
 constexpr double BounceTolerance = 0.15;
 // 거의 튀지 않음의 상한(속도 비)이다.
 constexpr double DeadBounce = 0.1;
+// 삼각형 슬롯 시험(PH7b2): 띠 폭(cm), 띠마다 삼각형 수, Jolt 메시 재질 한도를 넘는 띠 수다.
+constexpr double StripWidth = 100.0;
+constexpr usize TrianglesPerStrip = 2;
+constexpr usize StripsBeyondJoltLimit = 33;
 
 // 원천 에셋이 있는 재질(결합 방식을 재질 값으로 쓴다)의 표지 id다.
 constexpr AssetId MaterialAsset{Guid{0x504d415445524941ull, 1}};
@@ -178,7 +183,8 @@ struct MaterialScene {
     }
 
     PhysicsBodyHandle Add(Span<const BodyShapeElement> elements, const Vec3d& at, BodyMotion motion,
-                          const BodyMaterial& material, uint32* tag = nullptr) noexcept {
+                          const BodyMaterial& material, uint32* tag = nullptr,
+                          Span<const BodyMaterial> triangleMaterials = {}) noexcept {
         BodyCreateDesc desc;
         desc.component = ObjectHandle{FakeRegistry, ++tags, FakeGeneration};
         desc.actor = desc.component;
@@ -188,6 +194,7 @@ struct MaterialScene {
         desc.collision.collisionEnabled = CollisionEnabled::QueryAndPhysics;
         desc.settings = &settings;
         desc.material = material;
+        desc.triangleMaterials = triangleMaterials;
         if (tag != nullptr) {
             *tag = tags;
         }
@@ -240,6 +247,88 @@ double SlideSpeedAfter(const BodyMaterial& floor, const BodyMaterial& box) noexc
     const PhysicsBodyHandle moving =
         scene.Add(cube, Vec3d(-FloorHalf * 0.5, 0.0, BoxHalf), BodyMotion::Dynamic, box);
     if (moving.IsNull() || !scene.Steps(SettleSteps)) {
+        return -1.0;
+    }
+
+    scene.scene->SetBodyLinearVelocity(moving, Vec3d(SlideSpeed, 0.0, 0.0), true);
+    if (!scene.Steps(SlideSteps)) {
+        return -1.0;
+    }
+
+    return scene.Read(moving).linearVelocity.x;
+}
+
+// 삼각형 슬롯 시험 바닥이다(PH7b2): y축으로 늘어선 띠 strips개(띠 k는 슬롯 k, x는 ±FloorHalf, 폭
+// StripWidth, 윗면 z = 0 — 앞면이 위).
+SharedPtr<TriangleMeshData> SlotStrips(Allocator& allocator, usize strips) noexcept {
+    auto made = SharedPtr<TriangleMeshData>::TryMake(allocator, allocator);
+    if (!made) {
+        return SharedPtr<TriangleMeshData>();
+    }
+
+    TriangleMeshData& mesh = *made.Value();
+    for (usize strip = 0; strip < strips; ++strip) {
+        const double low = static_cast<double>(strip) * StripWidth;
+        const double high = low + StripWidth;
+        const auto first = static_cast<uint32>(mesh.vertices.Size());
+        const Vec3d corners[] = {Vec3d(-FloorHalf, low, 0.0), Vec3d(FloorHalf, low, 0.0),
+                                 Vec3d(FloorHalf, high, 0.0), Vec3d(-FloorHalf, high, 0.0)};
+        const uint32 order[] = {0, 1, 2, 0, 2, 3};
+        for (const Vec3d& corner : corners) {
+            if (!mesh.vertices.TryPushBack(corner)) {
+                return SharedPtr<TriangleMeshData>();
+            }
+        }
+
+        for (const uint32 index : order) {
+            if (!mesh.indices.TryPushBack(first + index)) {
+                return SharedPtr<TriangleMeshData>();
+            }
+        }
+
+        for (usize triangle = 0; triangle < TrianglesPerStrip; ++triangle) {
+            if (!mesh.materialSlots.TryPushBack(static_cast<uint16>(strip))) {
+                return SharedPtr<TriangleMeshData>();
+            }
+        }
+    }
+
+    return Move(made.Value());
+}
+
+// 띠 바닥(SlotStrips — 부분 재질 part, 슬롯 재질 표 table) 위 띠 slide에서 상자(기본 재질)를
+// SlideSpeed로 민 뒤의 수평 속도다. retable이 있으면 밀기 전에 표를 그것으로 바꾼다.
+double StripSlideSpeed(usize strips, usize slide, Span<const BodyMaterial> table,
+                       const BodyMaterial& part,
+                       const Span<const BodyMaterial>* retable = nullptr) noexcept {
+    MaterialScene scene;
+    if (!scene.scene) {
+        return -1.0;
+    }
+
+    SharedPtr<TriangleMeshData> floor = SlotStrips(scene.allocator, strips);
+    if (!floor) {
+        return -1.0;
+    }
+
+    const BodyShapeElement ground[] = {BodyShapeElement::TriangleMesh(Move(floor))};
+    uint32 tag = 0;
+    const PhysicsBodyHandle mesh =
+        scene.Add(ground, Vec3d::Zero(), BodyMotion::Static, part, &tag, table);
+    const BodyShapeElement cube[] = {BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf))};
+    const double y = (static_cast<double>(slide) + 0.5) * StripWidth;
+    const PhysicsBodyHandle moving =
+        scene.Add(cube, Vec3d(-FloorHalf * 0.5, y, BoxHalf), BodyMotion::Dynamic, BodyMaterial{});
+    if (mesh.IsNull() || moving.IsNull()) {
+        return -1.0;
+    }
+
+    if (retable != nullptr) {
+        scene.scene->SetBodyTriangleMaterials(mesh, ObjectHandle{FakeRegistry, tag, FakeGeneration},
+                                              *retable);
+    }
+
+    if (!scene.Steps(SettleSteps)) {
         return -1.0;
     }
 
@@ -514,6 +603,92 @@ TEST(PhysicsMaterial_UnresolvedOverrideUsesDefaultWithWarning) {
     spawnUnresolved(fixture, "Part");
     CHECK(logs.Warnings() == 3u && resolver.requests == 1u);
     REQUIRE(fixture.world->Shutdown());
+}
+
+// 삼각형 슬롯 재질(PH7b2 — UE face 재질): 슬롯 0 띠(마찰 0·Min)에서는 미끄러지고 슬롯 1 띠(기본)
+// 에서는 감속한다. 표가 비면 모든 삼각형이 부분 재질이다(부분이 미끄러우면 둘 다 미끄럽다).
+// SetBodyTriangleMaterials로 바꾸면 다음 접촉부터 새 표다.
+TEST(PhysicsMaterial_TriangleSlotFriction) {
+    const BodyMaterial slippery = WithSource(0.0, CombineMode::Min);
+    const BodyMaterial table[] = {slippery, BodyMaterial{}};
+    const double onSlippery = StripSlideSpeed(2, 0, table, BodyMaterial{});
+    const double onGrippy = StripSlideSpeed(2, 1, table, BodyMaterial{});
+    CHECK(math::Abs(onSlippery - SlideSpeed) <= FrictionlessTolerance);
+    CHECK(onGrippy >= 0.0 && onGrippy < SlideSpeed - FrictionlessTolerance);
+
+    // 표 없음: 부분 재질(미끄러움)이 모든 삼각형이다(UE body override).
+    const double untabled = StripSlideSpeed(2, 1, {}, slippery);
+    CHECK(math::Abs(untabled - SlideSpeed) <= FrictionlessTolerance);
+
+    // 표 바꾸기: 슬롯 1을 미끄럽게.
+    const BodyMaterial swapped[] = {BodyMaterial{}, slippery};
+    const Span<const BodyMaterial> retable(swapped);
+    const double retabled = StripSlideSpeed(2, 1, table, BodyMaterial{}, &retable);
+    CHECK(math::Abs(retabled - SlideSpeed) <= FrictionlessTolerance);
+
+    // 범위 밖 표로 바꾸기는 Warning 뒤 옛 표를 둔다(슬롯 0은 여전히 미끄럽다).
+    BodyMaterial bad[2];
+    bad[0].friction = -1.0;
+    const Span<const BodyMaterial> rejected(bad);
+    const double kept = StripSlideSpeed(2, 0, table, BodyMaterial{}, &rejected);
+    CHECK(math::Abs(kept - SlideSpeed) <= FrictionlessTolerance);
+}
+
+// weld 부분의 삼각형 표: 범위 밖 표를 가진 자식은 weld하지 않는다(InvalidArgument — 루트 body는
+// 그대로다).
+TEST(PhysicsMaterial_WeldTriangleTableValidation) {
+    MaterialScene scene;
+    REQUIRE(scene.scene);
+    const BodyShapeElement cube[] = {BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf))};
+    const PhysicsBodyHandle root =
+        scene.Add(cube, Vec3d::Zero(), BodyMotion::Dynamic, BodyMaterial{});
+    REQUIRE(!root.IsNull());
+    SharedPtr<TriangleMeshData> strips = SlotStrips(scene.allocator, 1);
+    REQUIRE(strips);
+    const BodyShapeElement mesh[] = {BodyShapeElement::TriangleMesh(Move(strips))};
+    BodyMaterial bad[1];
+    bad[0].restitution = 2.0;
+    BodyWeldDesc weld;
+    weld.component = ObjectHandle{FakeRegistry, ChildTag, FakeGeneration};
+    weld.actor = weld.component;
+    weld.geometry = mesh;
+    weld.relative.translation = Vec3d(0.0, ChildOffsetHalves * BoxHalf, 0.0);
+    weld.triangleMaterials = bad;
+    CHECK(scene.scene->WeldBody(root, weld).Error() == ErrorCode::InvalidArgument);
+    const BodyMaterial good[1];
+    weld.triangleMaterials = good;
+    CHECK(scene.scene->WeldBody(root, weld));
+}
+
+// Jolt 메시 재질 한도(32) 너머: 슬롯 33개 메시는 나뉘어 만들어지고 마지막 슬롯(32) 띠도 자기 재질을
+// 쓴다. 범위 밖 재질 표는 body를 만들지 않는다.
+TEST(PhysicsMaterial_TriangleSlotsBeyondJoltLimit) {
+    MaterialScene probe;
+    REQUIRE(probe.scene);
+    BodyMaterial table[StripsBeyondJoltLimit];
+    table[StripsBeyondJoltLimit - 1] = WithSource(0.0, CombineMode::Min);
+    const double last =
+        StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 1, table, BodyMaterial{});
+    const double before =
+        StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 2, table, BodyMaterial{});
+    CHECK(math::Abs(last - SlideSpeed) <= FrictionlessTolerance);
+    CHECK(before >= 0.0 && before < SlideSpeed - FrictionlessTolerance);
+
+    SharedPtr<TriangleMeshData> floor = SlotStrips(probe.allocator, 2);
+    REQUIRE(floor);
+    const BodyShapeElement ground[] = {BodyShapeElement::TriangleMesh(Move(floor))};
+    BodyMaterial bad[2];
+    bad[1].restitution = 2.0;
+    BodyCreateDesc desc;
+    desc.component = ObjectHandle{FakeRegistry, ++probe.tags, FakeGeneration};
+    desc.actor = desc.component;
+    desc.geometry = ground;
+    desc.motion = BodyMotion::Static;
+    desc.collision.collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    desc.settings = &probe.settings;
+    desc.triangleMaterials = bad;
+    auto created = probe.scene->CreateBody(desc);
+    CHECK(!created && created.Error() == ErrorCode::InvalidArgument);
 }
 
 // 접촉 마찰 결합: 마찰 0·Min 재질 바닥과 기본 재질 상자는 Min(장면 기본 Average보다 크다)이라 결합

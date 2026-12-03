@@ -23,7 +23,8 @@ UE `UPhysicalMaterial`(PhysicsCore — 마찰·정지 마찰·반발·밀도·�
 | PH7a2 | 물리 재질 에셋(`PhysicalMaterial` — 새 Runtime 모듈 `PhysicsAssets`), body override(`BodySettings::physMaterialOverride`)·메시 물리 재질(`StaticMesh::physicalMaterial` — UE BodySetup `PhysMaterial`) 해석과 로드 |
 | PH7b1a | Material 모듈: 물리 재질 필드를 hard 참조로(MPQ-PhysicalMaterial을 텍셀 재질 몫으로 좁힘 — `Material::physicalMaterial`, `MaterialInstance` override 표지·참조), 선행 검사 항목 제거, stable id, 머티리얼 사슬 해석 함수, 재쿠킹(머티리얼·렌더 세션과 맞춤) |
 | PH7b1b | 물리 쪽: 메시 슬롯 머티리얼의 물리 재질을 로드 사본에, 단순 형상 우선순위에 머티리얼 슬롯 0, 컴포넌트 override 머티리얼(MeshComponent 머티리얼 slot 범위 — 렌더 RS0b와 공유), slot 번호 상수 한 곳 |
-| PH7b2 | 삼각형별 물리 재질(섹션 머티리얼 슬롯 — PH6e5에서 옮김): 삼각형 슬롯 번호, Jolt 메시 삼각형 재질 index, 접촉 결합·manifold reduction, 쿠킹 삼각형 형식 |
+| PH7b2a | 삼각형별 물리 재질 런타임(섹션 머티리얼 슬롯 — PH6e5에서 옮김): 삼각형 슬롯 번호, Jolt 메시 슬롯 재질(32개 한도 — 나눔), 부분 슬롯 재질 표·접촉 선택, 컴포넌트 표(body override면 비움) |
+| PH7b2b | 쿠킹 삼각형의 슬롯 번호(쿠킹 형식 판 올림·복원 때 슬롯 재질 다시 달기, MeshTools·MeshAnimationAssets 문서) |
 | PH7b3 | hit 재질(`HitResult::physicalMaterial`·`surfaceType` — `QueryParams::returnPhysicalMaterial`, 접촉 hit), 표면 종류 이름 표(UE `UPhysicsSettings::PhysicalSurfaces`) |
 
 **PH7a 구현 세부(PH7a1 — 재질 값·물리 사상·전달, PH7a2 — 에셋·해석·로드).**
@@ -70,6 +71,7 @@ UE `UPhysicalMaterial`(PhysicsCore — 마찰·정지 마찰·반발·밀도·�
 - 물리 재질은 번역·셰이더 job 키에 들어가지 않는다(번역 키 입력 `MaterialTranslationKeyDesc`는 그래프·traits·static·대상·원천뿐이라 머티리얼 객체가 없다 — 구조적으로 밖, `MaterialTranslationKey.cpp:349–389`). Hard 의존이라 물리 재질을 바꾸면 그것을 쓰는 머티리얼·인스턴스·메시의 cookKey(Hard SCC)가 바뀌어 다시 쿠킹된다(셰이더는 캐시 재사용).
 - 해석 함수(Material — 머티리얼 사슬을 안다): `ResolveMaterialPhysicalMaterial(registry, access, material) → Result<ObjectHandle>`(null = 엔진 기본 — UE `GetPhysicalMaterial`). 인스턴스 사슬은 UE 순서대로 걷고, 순환(검증 V3 오류라 로드된 데이터에는 없어야 한다)은 사슬 길이 상한(`MaxMaterialPhysicalMaterialChain`)으로 막아 null(엔진 기본)로 둔다(Warning — 처음 인스턴스 에셋 id, UE 재진입이면 기본 Surface 머티리얼의 값이고 EC4 기본 머티리얼은 물리 재질이 없어 같다).
 - 옛 값은 이어받지 않는다(하위호환 없음 — 머티리얼 패키지 재쿠킹, 렌더 세션에 알림). `MaterialInstance::physicalMaterialOverride` stable id는 은퇴(retire)하고 두 필드를 새로 등록한다. 엔진 기본 머티리얼(`/Engine/Materials/M_DefaultSurface`)은 같은 id로 다시 임포트한다.
+- 교환(2026-12-04): UX9a(d14206703)·UX9b(cb12aabff)·UX9c(026286664) push — 인스턴스 override는 UX4b2.
 - 협의(2026-12-02): 머티리얼 소유 rocks-55 승인(MaterialSystem 스펙 필드 설명은 rocks-55가 맞춤), 렌더 rocks-23 동의(번역·셰이더 키 밖, slot 범위 — 시작 16·크기 64·넘으면 등록 거부). UE 물리 재질 임포트는 교환 rocks-43의 UX9b(`unreal_physical_material` 임포터 — 열 필드 1:1, 나머지 UnsupportedSetting)·UX9c(머티리얼 PhysMaterial 행·MIC override 두 칸을 참조 대입 — PH7b1a 뒤)다(UnrealExchange 개정 40 14장).
 
 **PH7b1b 구현 세부(물리 쪽 — 슬롯 0·override 머티리얼).**
@@ -89,6 +91,8 @@ UE `UPhysicalMaterial`(PhysicsCore — 마찰·정지 마찰·반발·밀도·�
 - 부분 재질 표: 메시 원소가 슬롯별 재질 배열을 받는다(UE 복잡 재질 목록: body override면 하나, 아니면 컴포넌트 슬롯마다, 비면 단순 형상 재질). 접촉 결합(`ContactMaterial`)은 맞은 하위 형상이 메시면 `MeshShape::GetMaterialIndex(subShapeID)` → 슬롯 표로 재질을 고른다(단일 부분 빠른 경로에도 메시 갈래). 범위 밖 번호는 단순 형상 재질(UE null → 기본 — Rocks는 그 body 재질)과 진단 Warning 없음(데이터 손상은 쿠킹·로드 검사가 거른다).
 - manifold reduction은 끄지 않는다(UE는 constraint 하나에 manifold 점 0의 face 재질 하나 — Jolt 합친 manifold가 첫 하위 형상 ID를 남기는 것과 같다. 정적 레벨 메시에서 끄면 닿는 모든 body가 꺼진다). 7.1.31절 weld 부분 규칙은 그대로다(UE weld 부분은 따로 constraint).
 - 쿠킹 삼각형(7.1.30절 PH6e3b): 삼각형 재질 index는 Jolt 직렬화 `mTree` flag에 남고(`MeshShape.cpp:1214–1226`) 재질 목록은 남지 않는다 — 복원 뒤 `GetMaterialIndex`는 쓰이고 `GetMaterial`은 기본값이다. 쿠킹은 자리 표를 넘기고 압축 → 슬롯 표를 함께 굽는다(쿠킹 형식 schema 판 올림 — 재쿠킹). MeshTools 쿠킹이 섹션 `materialIndex`를 넘긴다(MeshAnimationAssets 5.6절 hook 갱신 — rocks-33 요청).
+
+- 구현(PH7b2a): `TriangleMeshData::materialSlots`(삼각형마다 `uint16` 슬롯 — `ExtractStaticMeshCollisionTriangles`의 선택 출력, 섹션 `materialIndex`가 uint16 밖이면 CorruptData). Jolt 메시는 삼각형마다 `SlotPhysicsMaterial`(슬롯 번호만 담는 `JPH::PhysicsMaterial` 파생 — Rocks 형상에서 기본이 아닌 Jolt 재질은 이것뿐)을 달고, 접촉은 `TriangleSlotAt`(루트 형상 `GetMaterial(subShapeID)` — compound·감싸기를 Jolt가 따라간다)로 슬롯을 찾는다. 압축 번호 표 대신 재질 객체가 슬롯을 들고 있어 remap을 따로 쥐지 않는다. 쓰는 슬롯이 32개를 넘으면 32개씩 나눈 메시를 StaticCompound에 담는다. 부분 표는 `ShapePart::triangleMaterials`(`SharedPtr<const TriangleMaterialTable>` — 부분 값 복사에도 나눠 쥔다), 장면 접점 `SetBodyTriangleMaterials`(접촉 값만, 같은 표면 무동작), 생성·weld가 값 범위를 검사한다(범위 밖 InvalidArgument). 컴포넌트는 `BuildTriangleMaterials`(가상 — `StaticMeshComponent`: body override면 비움, 아니면 메시 슬롯마다 override 머티리얼 값 또는 메시 슬롯 값)를 생성·weld desc에 넣고 재질 변경 때 보낸다. PH7b2b 전까지 쿠킹 삼각형에는 슬롯이 없다: 개발 구성은 원천 삼각형에 슬롯이 있으면 형식 판정(불일치 Warning 포함)은 그대로 하고 복원 대신 원천으로 만든다. 쿠킹 삼각형만 있는 원소(Release)는 모든 삼각형이 부분 재질이고 슬롯 표가 있으면 프로세스에서 한 번 Warning이다. 메시를 나누면 나뉜 경계 모서리를 Jolt가 이웃 없는 모서리로 봐 미끄러질 때 걸릴 수 있다(한계 — 나눌 때 Warning). 슬롯 재질은 자기 RTTI가 없어 Jolt 재질 직렬화(`SaveMaterialState`)를 쓰지 않는다 — PH7b2b는 복원 뒤 슬롯 재질을 직접 다시 단다. 슬롯 압축은 uint16 조회표로 O(삼각형 수)다. WeldBody는 삼각형 표를 응답 묶음보다 먼저 만든다(실패 경로 누수 없음). 슬롯 0이 아닌 슬롯만 바뀌어도 표를 보낸다(`RefreshBodyContactMaterial`이 먼저 보낸다). 시험: 슬롯 띠 마찰(슬롯 0 미끄럼·슬롯 1 감속), 표 없음은 부분 재질, 표 바꾸기·범위 밖 표는 옛 표 유지, 33슬롯(나눔) 마지막 슬롯, 생성·weld의 범위 밖 표 거부, 섹션 슬롯 번호가 삼각형에. 남은 빈틈: 컴포넌트 수준 슬롯 k>0 SetMaterial의 접촉 반영(여러 섹션 시험 메시), 나뉜 경계를 가로지르는 미끄럼.
 
 **PH7b3 구현 세부(hit 재질·표면 이름).**
 

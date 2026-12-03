@@ -344,6 +344,11 @@ protected:
     // 기본 재질이다.
     BodyMaterial FallbackBodyMaterial() const noexcept override;
 
+    // 삼각형 슬롯별 재질 표다(PhysicsModule 7.1.32절 PH7b2 — UE GetComplexPhysicalMaterials): body
+    // override면 비우고(모든 삼각형이 override), 아니면 메시 슬롯마다 override 머티리얼 값 또는
+    // 메시 슬롯 머티리얼 값이다(BodySetup PhysMaterial은 건너뛴다). 사본에 삼각형이 없으면 비운다.
+    Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
+
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 메시 슬롯 상한(30.2절 ERD62).
     usize SlotOverlayLimit() const noexcept override {
         return loadedMeshInfo_ ? loadedMesh_.materialSlotCount

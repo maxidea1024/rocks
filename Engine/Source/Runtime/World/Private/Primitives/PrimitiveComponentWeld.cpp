@@ -165,6 +165,11 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
         }
     }
 
+    Array<BodyMaterial> triangleMaterials(overlappingComponents_.GetAllocator());
+    if (welded) {
+        welded = BuildTriangleMaterials(triangleMaterials);
+    }
+
     if (welded) {
         BodyWeldDesc desc;
         desc.component = Handle();
@@ -176,6 +181,7 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
         desc.responses = resolved.Value().responses;
         desc.settings = &bodySettings_;
         desc.material = bodyMaterial_;
+        desc.triangleMaterials = triangleMaterials.View();
         sceneMaterial_ = bodyMaterial_;
         welded = scene->WeldBody(rootBody, desc);
     }

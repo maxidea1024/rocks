@@ -203,8 +203,8 @@ Result<void> ReadTriangleSource(const StaticMesh& mesh, const Package* package,
     }
 
     TriangleMeshData& triangles = *made.Value();
-    if (auto extracted =
-            ExtractStaticMeshCollisionTriangles(lod, data, triangles.vertices, triangles.indices);
+    if (auto extracted = ExtractStaticMeshCollisionTriangles(
+            lod, data, triangles.vertices, triangles.indices, &triangles.materialSlots);
         !extracted) {
         return extracted;
     }
@@ -277,6 +277,11 @@ Result<void> ShareOrCopyTriangles(const SharedPtr<TriangleMeshData>& source, All
     }
 
     if (auto copied = made.Value()->indices.TryAppend(source->indices.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = made.Value()->materialSlots.TryAppend(source->materialSlots.View());
+        !copied) {
         return copied;
     }
 
@@ -762,6 +767,28 @@ BodyMaterial StaticMeshComponent::FallbackBodyMaterial() const noexcept {
     }
 
     return loadedMesh_.slotMaterials.IsEmpty() ? BodyMaterial{} : loadedMesh_.slotMaterials[0];
+}
+
+Result<void> StaticMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
+    const bool triangles =
+        static_cast<bool>(loadedMesh_.triangles) || static_cast<bool>(loadedMesh_.cookedTriangles);
+    if (!loadedMeshInfo_ || !triangles || HasOverrideBodyMaterial()) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = out.TryEnsureCapacity(out.Size() + loadedMesh_.slotMaterials.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (usize slot = 0; slot < loadedMesh_.slotMaterials.Size(); ++slot) {
+        const BodyMaterial* overridden = OverrideSlotBodyMaterial(slot);
+        // 용량을 앞에서 잡았으므로 실패하지 않는다.
+        (void)out.TryPushBack(overridden != nullptr ? *overridden
+                                                    : loadedMesh_.slotMaterials[slot]);
+    }
+
+    return Result<void>::Success();
 }
 
 void StaticMeshComponent::ClearLoadedMeshInfo() noexcept {
