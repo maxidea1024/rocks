@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <NodeGraph/GraphDocument.h>
@@ -51,6 +52,13 @@ struct ExchangeMaterialGraphInput {
     const OrderedMap<String, AssetId>* references = nullptr;
     // 임시 값·JSON 사본의 할당기다.
     Allocator* allocator = nullptr;
+    // 번역 못 한 노드의 도달 판정 대상을 out에 채우는 함수와 그 상태다(8.7절 14번 UX4b1b4b 2 —
+    // 엔진 형식 정의마다 MakeMaterialTranslationTarget). 판정이 필요할 때(번역 못 한 노드가 진짜
+    // 출력 쪽으로 구조상 닿을 때)만 부른다 — 형식 정의 읽기 비용·실패가 판정이 없는 임포트에 걸리지
+    // 않게. 판정이 필요한데 null이거나 대상을 하나도 채우지 않으면 InvalidArgument다.
+    Result<void> (*loadTargets)(void* state,
+                                Array<material::MaterialTranslationTarget>& out) noexcept = nullptr;
+    void* targetState = nullptr;
 };
 
 // 노드 경고의 detail이 노드 번호가 아닌 경우다(임포터가 만든 노드·출력 칸).

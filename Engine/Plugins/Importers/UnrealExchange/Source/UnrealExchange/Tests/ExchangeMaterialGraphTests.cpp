@@ -108,8 +108,25 @@ struct Attempt {
     bool prepared = false;
 };
 
+// 도달 판정의 번역 대상이다(UE 기본 대상 하나 — 시험은 형식 정의를 읽지 않는다).
+const material::MaterialTranslationTarget DefaultTargets[] = {
+    material::MaterialTranslationTarget{}};
+
+// 판정 대상 공급이다(state = Span<const MaterialTranslationTarget>*).
+Result<void> CopyTargets(void* state, Array<material::MaterialTranslationTarget>& out) noexcept {
+    for (const material::MaterialTranslationTarget& target :
+         *static_cast<const Span<const material::MaterialTranslationTarget>*>(state)) {
+        if (auto pushed = out.TryPushBack(target); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void Run(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base, Span<const JsonEdit> edits,
-         Attempt& attempt) noexcept {
+         Attempt& attempt,
+         Span<const material::MaterialTranslationTarget> targets = DefaultTargets) noexcept {
     attempt.prepared = Edit(allocator, base, {}, edits, attempt.edited);
     if (!attempt.prepared) {
         return;
@@ -131,6 +148,8 @@ void Run(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base, Span<co
     input.registry = &env.objects;
     input.access = env.access;
     input.allocator = &allocator;
+    input.loadTargets = &CopyTargets;
+    input.targetState = &targets;
     auto translated = TranslateExchangeMaterialGraph(input, attempt.document, attempt.layout,
                                                      attempt.warnings, attempt.failure);
     attempt.error = translated ? ErrorCode::None : translated.Error();
@@ -640,6 +659,24 @@ TEST(UnrealExchange_MaterialGraphEdits) {
         REQUIRE(unreached.error == ErrorCode::None);
         CHECK(CountWarnings(unreached, AssetDiagnosticCode::UntranslatedMaterialNode) == 1);
         CHECK(Main(unreached).nodes.Size() == 3);
+
+        // 구조로는 닿지만 판정 번역으로는 닿지 않는다: 불투명 머티리얼의 OpacityMask(출력 칸만 —
+        // V5 비활성 핀, UX4b1b4b 4). 노드를 빼고 경고만 남긴다.
+        const JsonEdit inactiveEdit[] = {
+            {"data.nodes.0.class", R"("MaterialExpressionBogus")"},
+            {"data.outputs.0.from", "null"},
+            {"data.outputs.9.from",
+             R"({"node": "MaterialExpressionConstant3Vector_0", "output": 0})"}};
+        Attempt inactive(allocator);
+        Run(env, allocator, golden, inactiveEdit, inactive);
+        REQUIRE(inactive.error == ErrorCode::None);
+        CHECK(CountWarnings(inactive, AssetDiagnosticCode::UntranslatedMaterialNode) == 1);
+        CHECK(Main(inactive).nodes.Size() == 3);
+
+        // 판정 대상이 없으면 호출 오류다.
+        Attempt noTargets(allocator);
+        Run(env, allocator, golden, bogus, noTargets, {});
+        CHECK(noTargets.error == ErrorCode::InvalidArgument);
 
         const JsonEdit maskEdit[] = {{"data.outputs.0.mask", "[1, 0, 0, 0]"}};
         Attempt masked(allocator);
