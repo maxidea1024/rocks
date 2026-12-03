@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <AudioAssets/SignalBus/SignalBusSend.h>
 #include <AudioAssets/Modulation/SoundModulationSettings.h>
 #include <AudioAssets/AttenuationSettings.h>
 #include <AudioAssets/ConcurrencyGroup.h>
@@ -28,7 +29,9 @@ class ROCKS_AUDIOASSETS_API SoundSource : public Asset {
 
 public:
     explicit SoundSource(Allocator& allocator) noexcept
-        : concurrency(allocator), busSends(allocator), modulation(allocator) {
+        : concurrency(allocator), busSends(allocator), modulation(allocator),
+          preEffectSignalBusSends(allocator), signalBusSends(allocator),
+          postAttenuationSignalBusSends(allocator) {
     }
 
     // [0, MaxVoiceGain]다.
@@ -66,6 +69,13 @@ public:
     ROCKS_PROPERTY() bool enableBusSends = true;
     // 볼륨·pitch·LPF·HPF 모듈레이션 대상과 routing이다(UE USoundWave::ModulationSettings — 3.53절).
     ROCKS_PROPERTY() SoundModulationSettings modulation;
+    // 신호 버스 send 세 지점이다(UE PreEffectBusSends·BusSends(post-effect)·PostAttenuationBusSends
+    // — 3.54.2절, 합해서 최대 MaxSoundSignalBusSends 값). enableSignalBusSends를 끄면 level이
+    // 0이다(UE bEnableBusSends).
+    ROCKS_PROPERTY() StructRefArray<SignalBusSend> preEffectSignalBusSends;
+    ROCKS_PROPERTY() StructRefArray<SignalBusSend> signalBusSends;
+    ROCKS_PROPERTY() StructRefArray<SignalBusSend> postAttenuationSignalBusSends;
+    ROCKS_PROPERTY() bool enableSignalBusSends = true;
 
     // 재생 스냅숏을 만든다(3.35.3절): 파생 클래스의 PCM·loop와 이 클래스의 volume·pitch, 감쇠
     // 참조·동시 발음 그룹이 가리키는 값을 복사한다. registry·access는 이 객체와 감쇠·그룹 객체를
@@ -84,6 +94,16 @@ public:
 protected:
     // 파생 클래스가 PCM·loop를 채운다. 없으면 NotReady다.
     virtual Result<void> FillPlayable(SoundPlayable& playable) const noexcept = 0;
+    // 파생 클래스가 다른 객체를 가리키는 원본 값(신호 버스 — 3.54.2절)을 채운다. 기본은 없다.
+    virtual Result<void> FillPlayableReferences(SoundPlayable& playable, Allocator& allocator,
+                                                ObjectRegistry& registry,
+                                                const ObjectAccessContext& access) const noexcept {
+        (void)playable;
+        (void)allocator;
+        (void)registry;
+        (void)access;
+        return Result<void>::Success();
+    }
 };
 
 } // namespace rocks

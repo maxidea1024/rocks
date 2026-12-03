@@ -125,10 +125,12 @@ AudioMixer::AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noe
       controlEffects_(allocator), planLinkOf_(allocator), planOrder_(allocator),
       planIndegree_(allocator), planDone_(allocator), planEffectStamp_(allocator),
       planKeyBufferOf_(allocator), sharedVoices_(allocator), sharedBuses_(allocator),
-      sharedEffects_(allocator), busTailWords_(allocator), busMeterWords_(allocator),
-      rtMeterPeak_(allocator), rtMeterSquares_(allocator), rtMeterFrames_(allocator),
-      plans_(allocator), voices_(allocator), busInputs_(allocator), rtBuses_(allocator),
-      rtEffects_(allocator), keyBuffers_(allocator) {
+      controlSignalBuses_(allocator), sharedSignalBuses_(allocator), controlFollowers_(allocator),
+      sharedFollowers_(allocator), sharedEffects_(allocator), busTailWords_(allocator),
+      busMeterWords_(allocator), rtMeterPeak_(allocator), rtMeterSquares_(allocator),
+      rtMeterFrames_(allocator), plans_(allocator), voices_(allocator), busInputs_(allocator),
+      rtBuses_(allocator), rtSignalBuses_(allocator), signalBuffers_(allocator),
+      rtFollowers_(allocator), rtEffects_(allocator), keyBuffers_(allocator) {
 }
 
 Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
@@ -280,6 +282,10 @@ Result<void> AudioMixer::CreateBuses(Allocator& allocator) noexcept {
 
     preScratch_ = Move(pre.Value());
     masterGainCurve_ = Move(curve.Value());
+    if (auto signal = InitializeSignalBuses(allocator, frames); !signal) {
+        return signal;
+    }
+
     // Master 칸과 처음 plan(Master 하나)이다. RT는 처음부터 이 plan을 채택한 상태다.
     controlBuses_[MasterBusIndex].generation = MasterBusGeneration;
     controlBuses_[MasterBusIndex].acquired = true;
@@ -399,6 +405,10 @@ Result<void> AudioMixer::UnregisterClip(AudioClipId clip) noexcept {
     slot.streamLoop = false;
     slot.streamSkip = false;
     slot.streamStartNow = false;
+    slot.signal = false;
+    slot.signalLoop = false;
+    slot.signalBus = AudioSignalBusHandle{};
+    slot.signalBusChannels = 0;
     slot.generation = NextGeneration(slot.generation);
     return Result<void>::Success();
 }
@@ -484,6 +494,11 @@ Result<AudioRtCommand> AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClip
 
     // 스트림 clip은 등록 값과 같은 시작·loop이고 voice 하나만 묶는다(SPSC 링 — 3.40.1절).
     const ClipSlot& clipSlot = clips_[clip.index];
+    // 신호 버스 원본은 startFrame 0, loop = 무한이다(3.54.3절).
+    if (clipSlot.signal && (startFrame != 0 || loop != clipSlot.signalLoop)) {
+        return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (clipSlot.stream != nullptr && (startFrame != clipSlot.streamStartFrame ||
                                        loop != clipSlot.streamLoop || clipSlot.users != 0)) {
         return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
@@ -797,6 +812,7 @@ AudioMixerCounters AudioMixer::CountersSnapshot() const noexcept {
     counters.streamSkippedFrames = words[next++];
     counters.pausedVoices = words[next++];
     counters.staleBusSends = words[next++];
+    counters.staleSignalBusUses = words[next++];
     counters.cutBusSends = words[next++];
     counters.activeBuses = words[next++];
     counters.effectsProcessed = words[next++];
@@ -1408,6 +1424,8 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     AdoptPlan();
     ProcessBusSeqlocks();
     ProcessEffectSeqlocks();
+    // 신호 버스 블록 시작(3.54.3절 — 이월 버퍼를 이번 블록으로).
+    BeginSignalBlock();
 
     uint32 segmentStart = 0;
     uint32 segmentCount = 1;
@@ -1450,6 +1468,8 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     }
 
     RenderSegment(segmentStart, blockFrames - segmentStart);
+    // envelope follower는 두 단계가 끝난 이번 블록 버퍼를 본다(3.54.3절).
+    ProcessSignalFollowers();
     ProcessBuses();
     // 구간마다 모아 둔 마스터 gain 곡선을 Master 버스 출력에 곱한다(3.45.6절).
     const float* curve = masterGainCurve_.Channel(0);
@@ -1475,10 +1495,16 @@ void AudioMixer::RenderSegment(uint32 offset, uint32 frames) noexcept {
         return;
     }
 
-    for (uint32 index = 0; index < voices_.Size(); ++index) {
-        VoiceSlot& slot = voices_[index];
-        if (slot.state == AudioVoiceState::Playing || slot.state == AudioVoiceState::Stopping) {
-            RenderVoice(index, slot, offset, frames);
+    // 두 단계(3.54.3절 — UE 이전 경로): 보통 voice(신호 send는 이번 블록 버퍼), 그다음 신호 버스
+    // 원본 voice(이번 블록 버퍼를 읽고 신호 send는 다음 블록 버퍼).
+    for (uint32 phase = 0; phase < 2; ++phase) {
+        for (uint32 index = 0; index < voices_.Size(); ++index) {
+            VoiceSlot& slot = voices_[index];
+            if ((slot.state == AudioVoiceState::Playing ||
+                 slot.state == AudioVoiceState::Stopping) &&
+                IsSignalVoice(slot) == (phase == 1)) {
+                RenderVoice(index, slot, offset, frames);
+            }
         }
     }
 
@@ -1606,6 +1632,7 @@ void AudioMixer::PayStreamSkip(VoiceSlot& slot) noexcept {
 
 void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint32 frames) noexcept {
     const AudioClipDesc& desc = clips_[slot.clipIndex].desc;
+    const bool signalSource = clips_[slot.clipIndex].signal;
     AudioStreamRing* stream = clips_[slot.clipIndex].stream;
     const uint32 sourceChannels = desc.channelCount;
     const uint32 outputs = OutputChannelCount();
@@ -1658,6 +1685,7 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
 
             // 소리를 내지 않으니 빠지는 send는 바로 비운다(3.45.5절).
             FreeFinishedSends(slot, true);
+            AdvanceSignalSends(slot, rest);
             slot.unreadFrames += rest;
             produced = frames;
             break;
@@ -1682,7 +1710,9 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
         if (!slot.loop) {
             const int64 remaining =
                 static_cast<int64>(desc.frameCount) - static_cast<int64>(slot.sourceCursor);
-            const uint32 before = slot.resampler.OutputFramesBefore(remaining);
+            // 신호 버스 원본은 리샘플하지 않는다(남은 frame = 출력 frame).
+            const uint32 before = signalSource ? static_cast<uint32>(remaining > 0 ? remaining : 0)
+                                               : slot.resampler.OutputFramesBefore(remaining);
             if (before <= chunk) {
                 chunk = before;
                 ending = AudioVoiceEndReason::NaturalEnd;
@@ -1719,18 +1749,49 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
             if (rendered > 0) {
                 // SkipToNow는 처음 PCM이 오면 끝난다(그 뒤 굶음은 clip 정책 — 3.46.11절).
                 slot.skipUntilFed = false;
-                needed = slot.resampler.InputFramesNeeded(rendered).Value();
-                FillInput(slot, needed);
-                const PlanarView input = WithChannels(inputScratch_.View(needed), sourceChannels);
                 const PlanarView voice = WithChannels(voiceScratch_.View(rendered), sourceChannels);
-                const uint32 consumed = slot.resampler.Process(input, voice).Value();
-                AdvanceCursor(slot, consumed);
+                if (signalSource) {
+                    // 신호 버스 원본(3.54.3절): 이번 블록 버퍼의 같은 구간을 읽는다(리샘플·pitch
+                    // 없음).
+                    FillSignalInput(slot, voice, offset + produced);
+                    if (!slot.loop) {
+                        slot.sourceCursor += rendered;
+                    }
+                } else {
+                    needed = slot.resampler.InputFramesNeeded(rendered).Value();
+                    FillInput(slot, needed);
+                    const PlanarView input =
+                        WithChannels(inputScratch_.View(needed), sourceChannels);
+                    const uint32 consumed = slot.resampler.Process(input, voice).Value();
+                    AdvanceCursor(slot, consumed);
+                }
+
+                // PreEffect 신호 send(3.54.3절): 재생 gain 앞 사본에 정지 fade·일시정지 gain만
+                // 곱한다(같은 시작 ramp 상태의 사본으로).
+                if (HasSignalSend(slot, AudioSignalStage::PreEffect)) {
+                    const PlanarView early =
+                        WithChannels(signalPreScratch_.View(rendered), sourceChannels);
+                    CopyView(early, voice);
+                    GainRamp fade = slot.fade;
+                    fade.Apply(early);
+                    if (pauseRamping) {
+                        GainRamp pause = slot.pauseGain;
+                        pause.Apply(early);
+                    }
+
+                    MixSignalSends(slot, early, AudioSignalStage::PreEffect, offset + produced,
+                                   rendered);
+                }
+
                 // UE 순서(3.45.5절): gain·fade·pause gain까지가 pre, 필터와 감쇠 뒤가 post다.
                 slot.gain.Apply(voice);
                 slot.fade.Apply(voice);
                 if (pauseRamping) {
                     slot.pauseGain.Apply(voice);
                 }
+
+                MixSignalSends(slot, voice, AudioSignalStage::PostEffect, offset + produced,
+                               rendered);
 
                 const bool hasPre = HasPreSend(slot);
                 const PlanarView pre = WithChannels(preScratch_.View(rendered), sourceChannels);
@@ -1741,6 +1802,8 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                 slot.lowPass.Process(voice);
                 slot.highPass.Process(voice);
                 slot.attenuation.Apply(voice);
+                MixSignalSends(slot, voice, AudioSignalStage::PostAttenuation, offset + produced,
+                               rendered);
                 // pre는 같은 시작 ramp 상태의 사본으로 pan한다(두 단계가 같은 채널 맵 구간).
                 // 0인 칸은 건너뛴다(activeOutputs — 3.50.4절). pre는 쓰는 칸만 복사한다.
                 GainRamp preGains[MaxClipChannels][MaxOutputChannels];
@@ -1802,6 +1865,7 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
 
                 // 빠지는 send만 진행한다(무음이라 끝나면 비운다 — 3.45.5절).
                 AdvanceRemovingSends(slot, silent);
+                AdvanceSignalSends(slot, silent);
                 if (ending == AudioVoiceEndReason::NaturalEnd) {
                     ending = AudioVoiceEndReason::None;
                 }
@@ -2013,6 +2077,7 @@ void AudioMixer::PublishBlockEnd() noexcept {
     counters_.pausedVoices = paused;
     words[next++] = counters_.pausedVoices;
     words[next++] = counters_.staleBusSends;
+    words[next++] = counters_.staleSignalBusUses;
     words[next++] = counters_.cutBusSends;
     words[next++] = counters_.activeBuses;
     words[next++] = counters_.effectsProcessed;

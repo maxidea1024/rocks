@@ -1,5 +1,6 @@
 #include <Platform/Memory.h>
 #include <SparksVm/VmSession.h>
+#include "VmValues.h"
 
 // 발행·전달의 구현이다(Docs/Design/SparksRuntime.ko.md 2.3절, LC6b): 연결 표, 발행 큐(FIFO·깊이·
 // 단계 전달 상한·이월), Changed(조각의 시작 값과 끝 값 비교), handler 실행.
@@ -76,6 +77,10 @@ bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right) noexcept {
 }
 
 } // namespace
+
+bool VmValuesSame(const VmBuffer* left, const VmBuffer* right) noexcept {
+    return VmValuesEqual(left, right);
+}
 
 uint32 VmSession::QueuedCount() const noexcept {
     return static_cast<uint32>(queue_.Size() - queueHead_);

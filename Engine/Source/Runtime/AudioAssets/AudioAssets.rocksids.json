@@ -850,6 +850,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ControlEnvelopeFollower::attackTime",
+      "id": "e8b72e2491924fd18cf8ee5e1e31bb21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlEnvelopeFollower::gain",
+      "id": "97117b6bfffa432cb6351163254d7f36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlEnvelopeFollower::invert",
+      "id": "e20f05a8a9104577ac68fb8fb338be2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlEnvelopeFollower::releaseTime",
+      "id": "1dea899ba8e843b79e9117d7ae3c3c08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlEnvelopeFollower::signalBus",
+      "id": "59021be64cc84b9890cf840204eb6f9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ControlFrequencyParameter::unitMax",
       "id": "0781f368439a41ab8d3723e53e908504",
       "aliases": [],
@@ -1405,6 +1440,125 @@
       "kind": "field",
       "name": "rocks::ReverbPreset::reflectionsGain",
       "id": "78eac780e9b9461b8a95ca414a9a5d1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBus::channels",
+      "id": "d408ca44544948a18e7d535b2f2bf5b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::highPassEnabled",
+      "id": "3932ec99f6f34f96b152134787e4adcf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::highPassHz",
+      "id": "a161b952a4134134851c7c4c73fdcba7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::level",
+      "id": "0d8457eea6394068855be94cc614a612",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::levelCurve",
+      "id": "ba37db18130c42d8b435d7188f559da1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::levelMethod",
+      "id": "5fb00ec6a7fc4d4bb36001d52de4b2f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::lowPassEnabled",
+      "id": "906108a1697b492aab430b17df50641d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::lowPassHz",
+      "id": "0829b386b6094c1fa728faba8a9aba9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::maxDistance",
+      "id": "c485ba774a9d4bb1b1959844ab037f6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::maxLevel",
+      "id": "d8ad00ee47c9479095814295fb359776",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::minDistance",
+      "id": "d0a3cf83bfb943acb0d4b7df51431dc3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::minLevel",
+      "id": "a90401d8210643638754689f922ce74a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::signalBus",
+      "id": "7c45227fd88342f89e13229c0ffbaac6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSend::sound",
+      "id": "536308c9ac1a4b53acbac0beac64ad63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSound::busChannels",
+      "id": "9662205153f64075809b4a4f162ac05a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSound::duration",
+      "id": "3dc764061c1d4761b0045cc5251be395",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SignalBusSound::signalBus",
+      "id": "a402204c8f0e49f0b25303dc644e5c68",
       "aliases": [],
       "retired": false
     },
@@ -2005,6 +2159,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundSource::enableSignalBusSends",
+      "id": "6ae4b264b326478d9cfe3c49cb4634e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundSource::modulation",
       "id": "5ddce4d5b841409d8b46b7f3c271cae8",
       "aliases": [],
@@ -2033,8 +2194,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundSource::postAttenuationSignalBusSends",
+      "id": "f9182bb72348491ab2b2a612db337b43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundSource::preEffectSignalBusSends",
+      "id": "cf430847b94e48ecb8d27f072232fc48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundSource::priority",
       "id": "f35489aa1c404268a73b7fdfe2d3d174",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundSource::signalBusSends",
+      "id": "ab71878dfade46868850243009b42a6e",
       "aliases": [],
       "retired": false
     },
@@ -2175,6 +2357,13 @@
       "kind": "type",
       "name": "rocks::ControlCurveType",
       "id": "4c9142601921407185c2083221c5f18f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlEnvelopeFollower",
+      "id": "ccbc7d417f3743569008aedcf64f282b",
       "aliases": [],
       "retired": false
     },
@@ -2350,6 +2539,41 @@
       "kind": "type",
       "name": "rocks::ReverbSendMethod",
       "id": "6172e45a3ff44a4aa2fae7eac1159753",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SignalBus",
+      "id": "ecafe55a0ea74cd9a8e1a915bb781e8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SignalBusChannels",
+      "id": "ad62256e9bf845d89938d25c8acbc1fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SignalBusSend",
+      "id": "a28ce728860c42a1afaa6a9a597c33ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SignalBusSound",
+      "id": "fd21da1266de45998e0510aff07d4083",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SignalBusSoundChannels",
+      "id": "6606c668c4384853a646cd4eec91492c",
       "aliases": [],
       "retired": false
     },

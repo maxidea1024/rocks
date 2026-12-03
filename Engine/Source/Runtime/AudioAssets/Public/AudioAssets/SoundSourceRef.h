@@ -4,6 +4,7 @@
 #include <AudioAssets/AttenuationTypes.h>
 #include <AudioAssets/MixBusData.h>
 #include <AudioAssets/Modulation/SoundModulationData.h>
+#include <AudioAssets/SignalBus/SignalBusData.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
@@ -149,12 +150,23 @@ struct SoundPlayable {
     MixBusSendValue busSends[MaxMixBusSends];
     // 모듈레이션 대상(사운드 층 — 3.53.4절)이다.
     SoundModulationValue modulation;
+    // 신호 버스 원본(3.54.2절 — SignalBusSound): pcm·stream 대신 이 버스를 읽는다. 채널 1·2,
+    // duration 0이면 무한 loop(looping 참)이다. SampleRate·FrameCount는 0이다(엔진이 mix rate로
+    // 센다).
+    bool signalSource = false;
+    SignalBusTarget signalBus;
+    uint32 signalChannels = 0;
+    float signalDuration = 0.0f;
+    // 신호 send(세 지점 합 — 3.54.2절)와 끔(UE bEnableBusSends)이다.
+    bool enableSignalBusSends = true;
+    uint32 signalBusSendCount = 0;
+    SignalBusSendValue signalBusSends[MaxSoundSignalBusSends];
     // 진단용 원본 에셋과 revision이다(메모리 생성이면 빈 값).
     AssetId asset;
     uint64 revision = 0;
 
     uint32 ChannelCount() const noexcept {
-        return pcm ? pcm->ChannelCount() : (stream ? stream->ChannelCount() : 0);
+        return pcm ? pcm->ChannelCount() : (stream ? stream->ChannelCount() : signalChannels);
     }
 
     uint32 SampleRate() const noexcept {

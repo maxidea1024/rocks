@@ -859,7 +859,9 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             // Suspended를 돌려준다. 재개는 EXTRA 다음(재개 블록으로의 JMP)부터다.
             const uint32 resultShape = DecodeAx(words[pc++]);
             uint64 wait = r[bb];
-            if (session_ == nullptr) {
+            // 초기값 캡처 중에는 정지하지 않는다(임시 저장소는 캡처가 끝나면 닫힌다 — ScriptRuntime
+            // 9절).
+            if (session_ == nullptr || HostCallsBlocked()) {
                 return MakeFault(VmFaultKind::ContractViolation, at, steps);
             }
 

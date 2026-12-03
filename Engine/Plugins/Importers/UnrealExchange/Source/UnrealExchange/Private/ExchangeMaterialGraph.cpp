@@ -8,6 +8,7 @@
 #include <Core/Hash/Sha256.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <MaterialCompiler/MaterialReachQuery.h>
 #include <MaterialSchema/MaterialPinValue.generated.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/MaterialPinValue.h>
@@ -158,6 +159,8 @@ struct SourceNode {
     bool structural = false;
     bool translatable = false;
     bool reached = false;
+    // 번역 못 한 custom output(출력 없는 번역 못 한 노드)에서 거꾸로 닿는가다(UX4b1b4b 3).
+    bool customReached = false;
     Guid id;
     // 주 그래프 nodes·layout nodes 안의 번호다(넣지 않았으면 NoIndex — 정규화 전까지 같다).
     usize slot = NoIndex;
@@ -423,6 +426,11 @@ struct ExchangeMaterialGraphBuilder {
     StringView owner;
     Array<exchange_material_graph::SourceNode> nodes;
     OrderedMap<String, usize> nodeIndex;
+    // 판정 문서를 만드는가다(구조로 닿는 번역 못 한 노드를 자리 노드로 넣는다 — UX4b1b4b 1).
+    bool placeholders = false;
+    // 구조로 닿는 번역 못 한 노드 수와 그 가운데 번역 못 한 custom output에서 닿는 수다(8).
+    usize structuralUntranslated = 0;
+    usize customUntranslated = 0;
 
     Result<void> Fail(AssetDiagnosticCode code, ErrorCode error, uint64 detail) noexcept {
         failure.code = code;
@@ -563,36 +571,10 @@ struct ExchangeMaterialGraphBuilder {
                    : exchange_material_graph::NoIndex;
     }
 
-    // 8. 구조 도달: 뿌리는 연결된 출력 칸과 custom output(출력 없는 노드 — 주석·Composite·PinBase
-    // 제외, 하위 그래프 안도 뿌리다), 간선은 입력 연결과 이름 있는 reroute 사용 → 선언.
-    Result<void> Reach(JsonValue outputs) noexcept {
+    // stack에서 시작해 입력 연결과 이름 있는 reroute 사용 → 선언을 따라 닿는 노드에 flag를 켠다.
+    Result<void> Mark(Array<usize>& stack,
+                      bool exchange_material_graph::SourceNode::* flag) noexcept {
         using namespace exchange_material_graph;
-        Array<usize> stack(allocator);
-        for (usize index = 0; index < outputs.Size(); ++index) {
-            const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
-            if (!from.IsValid() || from.IsNull()) {
-                continue;
-            }
-
-            const usize target = LinkedNode(from);
-            if (target == NoIndex) {
-                return Corrupt(ExchangeMaterialGraphOutputDetail);
-            }
-
-            if (auto pushed = stack.TryPushBack(target); !pushed) {
-                return pushed;
-            }
-        }
-
-        for (usize index = 0; index < nodes.Size(); ++index) {
-            const SourceNode& node = nodes[index];
-            if (!node.comment && !node.structural && node.outputs.Size() == 0) {
-                if (auto pushed = stack.TryPushBack(index); !pushed) {
-                    return pushed;
-                }
-            }
-        }
-
         while (!stack.IsEmpty()) {
             auto popped = stack.TryPopBack();
             if (!popped) {
@@ -601,11 +583,11 @@ struct ExchangeMaterialGraphBuilder {
 
             const usize index = popped.Value();
             SourceNode& node = nodes[index];
-            if (node.reached) {
+            if (node.*flag) {
                 continue;
             }
 
-            node.reached = true;
+            node.*flag = true;
             for (usize slot = 0; slot < node.inputs.Size(); ++slot) {
                 const JsonValue item = node.inputs.At(slot);
                 if (!item.IsObject()) {
@@ -637,15 +619,64 @@ struct ExchangeMaterialGraphBuilder {
             }
         }
 
-        // 번역 못 한 노드는 모두 경고로 남긴다(key = 클래스). 하나라도 닿으면 실패다.
-        usize reachedUntranslated = 0;
+        return Result<void>::Success();
+    }
+
+    // 8. 구조 도달: 뿌리는 연결된 출력 칸과 custom output(출력 없는 노드 — 주석·Composite·PinBase
+    // 제외, 하위 그래프 안도 뿌리다), 간선은 입력 연결과 이름 있는 reroute 사용 → 선언. 번역 못 한
+    // 노드는 모두 경고로 남기고(key = 클래스), 닿는 수를 센다(판정은 Run — UX4b1b4b).
+    Result<void> Reach(JsonValue outputs) noexcept {
+        using namespace exchange_material_graph;
+        Array<usize> stack(allocator);
+        Array<usize> customStack(allocator);
+        for (usize index = 0; index < outputs.Size(); ++index) {
+            const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
+            if (!from.IsValid() || from.IsNull()) {
+                continue;
+            }
+
+            const usize target = LinkedNode(from);
+            if (target == NoIndex) {
+                return Corrupt(ExchangeMaterialGraphOutputDetail);
+            }
+
+            if (auto pushed = stack.TryPushBack(target); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SourceNode& node = nodes[index];
+            if (!node.comment && !node.structural && node.outputs.Size() == 0) {
+                if (auto pushed = stack.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+
+                // 번역 못 한 custom output은 판정 번역의 뿌리가 아니다(UX4b1b4b 3).
+                if (!node.translatable) {
+                    if (auto pushed = customStack.TryPushBack(index); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        if (auto marked = Mark(stack, &SourceNode::reached); !marked) {
+            return marked;
+        }
+
+        if (auto marked = Mark(customStack, &SourceNode::customReached); !marked) {
+            return marked;
+        }
+
         for (usize index = 0; index < nodes.Size(); ++index) {
             const SourceNode& node = nodes[index];
             if (node.comment || node.translatable) {
                 continue;
             }
 
-            reachedUntranslated += node.reached ? 1 : 0;
+            structuralUntranslated += node.reached ? 1 : 0;
+            customUntranslated += node.customReached ? 1 : 0;
             if (auto warned =
                     Warn(AssetDiagnosticCode::UntranslatedMaterialNode, index, node.ueClass);
                 !warned) {
@@ -653,9 +684,54 @@ struct ExchangeMaterialGraphBuilder {
             }
         }
 
-        if (reachedUntranslated != 0) {
-            return Fail(AssetDiagnosticCode::UntranslatedMaterialNode, ErrorCode::Unsupported,
-                        reachedUntranslated);
+        return Result<void>::Success();
+    }
+
+    // 자리 노드(판정 문서)인가다 — 구조로 닿는 번역 못 한 노드(UX4b1b4b 1).
+    bool IsPlaceholder(const exchange_material_graph::SourceNode& node) const noexcept {
+        return placeholders && node.reached && !node.translatable && !node.comment &&
+               !node.structural;
+    }
+
+    // 자리 노드의 핀이다: 내보낸 입력·출력 이름(None·빈 이름은 Input<n>·Output<n>, UX4b1b4b 1).
+    Result<void> PlaceholderPins(usize index, exchange_material_graph::NodePins& out) noexcept {
+        using namespace exchange_material_graph;
+        const SourceNode& node = nodes[index];
+        for (int side = 0; side < 2; ++side) {
+            const bool inputSide = side == 0;
+            const JsonValue list = inputSide ? node.inputs : node.outputs;
+            for (usize at = 0; at < list.Size(); ++at) {
+                const JsonValue name = exchange_detail::Member(list.At(at), "name");
+                if (!name.IsString()) {
+                    return Corrupt(index);
+                }
+
+                const StringView text = name.GetString();
+                StringBuilder<64> key(allocator);
+                const bool unnamed = text.IsEmpty() || text == NoneName;
+                if (auto built =
+                        unnamed ? key.TryAppendFormat(
+                                      "{}{}", inputSide ? PlaceholderInput : PlaceholderOutput, at)
+                                : key.TryAppend(text);
+                    !built) {
+                    return built;
+                }
+
+                auto interned = Intern(key.View());
+                if (!interned) {
+                    return Result<void>::Failure(interned.Error());
+                }
+
+                nodegraph::PinDescriptor pin;
+                pin.key = interned.Value();
+                pin.displayName = text;
+                pin.direction =
+                    inputSide ? nodegraph::PinDirection::Input : nodegraph::PinDirection::Output;
+                if (auto pushed = (inputSide ? out.inputs : out.outputs).TryPushBack(pin);
+                    !pushed) {
+                    return pushed;
+                }
+            }
         }
 
         return Result<void>::Success();
@@ -2201,15 +2277,9 @@ struct ExchangeMaterialGraphBuilder {
         return folded;
     }
 
-    // 전체 흐름이다.
-    Result<void> Run() noexcept {
+    // 노드 읽기·구조 도달·파라미터 맞춤이다(문서를 만들기 전).
+    Result<void> Prepare(JsonValue list, JsonValue outputs, bool align) noexcept {
         using namespace exchange_material_graph;
-        const JsonValue data = input.asset->data;
-        const JsonValue list = exchange_detail::Member(data, "nodes");
-        const JsonValue outputs = exchange_detail::Member(data, "outputs");
-        if (!list.IsArray() || !outputs.IsArray()) {
-            return Corrupt(ExchangeMaterialGraphOutputDetail);
-        }
 
         // FrontMaterial 연결(UX5b 전)은 받지 않는다.
         for (usize index = 0; index < outputs.Size(); ++index) {
@@ -2230,10 +2300,19 @@ struct ExchangeMaterialGraphBuilder {
             return reached;
         }
 
-        if (auto aligned = AlignParameters(); !aligned) {
-            return aligned;
+        // 주 빌더는 판정 뒤에 맞춘다(판정 실패가 파라미터 진단보다 먼저 — 옛 순서).
+        if (align) {
+            if (auto aligned = AlignParameters(); !aligned) {
+                return aligned;
+            }
         }
 
+        return Result<void>::Success();
+    }
+
+    // 평탄 문서다(주 그래프·노드·layout·연결·출력 — 판정 문서는 자리 노드를 더한다).
+    Result<void> BuildFlat(JsonValue outputs) noexcept {
+        using namespace exchange_material_graph;
         auto domainName = Intern(MaterialDomainName);
         if (!domainName) {
             return Result<void>::Failure(domainName.Error());
@@ -2255,6 +2334,22 @@ struct ExchangeMaterialGraphBuilder {
 
         for (usize index = 0; index < nodes.Size(); ++index) {
             SourceNode& node = nodes[index];
+            if (IsPlaceholder(node)) {
+                auto type = Intern(node.ueClass);
+                if (!type) {
+                    return Result<void>::Failure(type.Error());
+                }
+
+                auto placed =
+                    AddNode(node.id, type.Value(), PlaceholderSchemaVersion, PositionOf(node));
+                if (!placed) {
+                    return Result<void>::Failure(placed.Error());
+                }
+
+                node.slot = placed.Value();
+                continue;
+            }
+
             if (node.comment || node.structural || !node.translatable) {
                 continue;
             }
@@ -2278,7 +2373,11 @@ struct ExchangeMaterialGraphBuilder {
         Array<NodePins> pins(allocator);
         for (usize index = 0; index < nodes.Size(); ++index) {
             NodePins nodePins(allocator);
-            if (nodes[index].slot != NoIndex) {
+            if (IsPlaceholder(nodes[index])) {
+                if (auto collected = PlaceholderPins(index, nodePins); !collected) {
+                    return collected;
+                }
+            } else if (nodes[index].slot != NoIndex) {
                 if (auto collected = CollectNodePins(nodes[index].slot, nodePins); !collected) {
                     return collected;
                 }
@@ -2300,6 +2399,109 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         if (auto built = BuildOutputs(outputs, pins); !built) {
+            return built;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // UX4b1b4b 2: 구조로 닿는 번역 못 한 노드를 자리 노드로 둔 판정 문서를 따로 만들어 판정
+    // 번역이 닿는다고 본 노드 수를 reached에 둔다.
+    Result<void> JudgeReach(JsonValue list, JsonValue outputs,
+                            Array<material::MaterialReachedNode>& found) noexcept {
+        using namespace exchange_material_graph;
+        if (input.loadTargets == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Array<material::MaterialTranslationTarget> targets(allocator);
+        if (auto loaded = input.loadTargets(input.targetState, targets); !loaded) {
+            return loaded;
+        }
+
+        nodegraph::GraphDocument judgeDocument(allocator);
+        nodegraph::GraphDocumentLayout judgeLayout(allocator);
+        Array<ExchangeSettingWarning> scratch(allocator);
+        ExchangeMaterialGraphBuilder judge{input,
+                                           judgeDocument,
+                                           judgeLayout,
+                                           scratch,
+                                           failure,
+                                           allocator,
+                                           names,
+                                           owner,
+                                           Array<SourceNode>(allocator),
+                                           OrderedMap<String, usize>(allocator)};
+        judge.placeholders = true;
+        // 판정 문서의 덤프 오류(자리 노드로 들어가는 연결 포함)도 덤프 오류다(UX4b1b4b 1).
+        if (auto prepared = judge.Prepare(list, outputs, true); !prepared) {
+            return prepared;
+        }
+
+        if (auto built = judge.BuildFlat(outputs); !built) {
+            return built;
+        }
+
+        const material::MaterialTranslationInput translation{judgeDocument, *input.catalog, names,
+                                                             *input.traits, Guid{}};
+        return material::FindReachingUnknownNodes(allocator, translation, targets.View(), found);
+    }
+
+    // 결과에 닿는 번역 못 한 노드 수다: 판정이 닿는다고 본 노드 ∪ 번역 못 한 custom output 쪽
+    // 노드(UX4b1b4b 3·4 — 한 노드는 한 번).
+    usize CountReached(Span<const material::MaterialReachedNode> found) const noexcept {
+        usize count = 0;
+        for (const exchange_material_graph::SourceNode& node : nodes) {
+            if (node.comment || node.translatable) {
+                continue;
+            }
+
+            bool judged = false;
+            for (const material::MaterialReachedNode& item : found) {
+                judged = judged || item.node == node.id;
+            }
+
+            count += judged || node.customReached ? 1 : 0;
+        }
+
+        return count;
+    }
+
+    // 전체 흐름이다.
+    Result<void> Run() noexcept {
+        using namespace exchange_material_graph;
+        const JsonValue data = input.asset->data;
+        const JsonValue list = exchange_detail::Member(data, "nodes");
+        const JsonValue outputs = exchange_detail::Member(data, "outputs");
+        if (!list.IsArray() || !outputs.IsArray()) {
+            return Corrupt(ExchangeMaterialGraphOutputDetail);
+        }
+
+        if (auto prepared = Prepare(list, outputs, false); !prepared) {
+            return prepared;
+        }
+
+        // 결과 판정(UX4b1b4b): 번역 못 한 custom output 쪽은 구조 도달, 나머지는 판정 번역이다.
+        if (structuralUntranslated != 0) {
+            Array<material::MaterialReachedNode> found(allocator);
+            if (structuralUntranslated != customUntranslated) {
+                if (auto judged = JudgeReach(list, outputs, found); !judged) {
+                    return judged;
+                }
+            }
+
+            const usize reached = CountReached(found.View());
+            if (reached != 0) {
+                return Fail(AssetDiagnosticCode::UntranslatedMaterialNode, ErrorCode::Unsupported,
+                            reached);
+            }
+        }
+
+        if (auto aligned = AlignParameters(); !aligned) {
+            return aligned;
+        }
+
+        if (auto built = BuildFlat(outputs); !built) {
             return built;
         }
 

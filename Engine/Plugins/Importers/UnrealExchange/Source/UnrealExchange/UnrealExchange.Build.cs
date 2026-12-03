@@ -22,9 +22,10 @@ public sealed class UnrealExchange : PluginModuleRules
     // import service specs (sections 6.4, 7.2). Curves: TangentCurve for clip curves (section 7.2). MaterialSchema, Material: the material
     // traits, usage and preview settings the material settings translation fills (section 8.7 item 7). NodeGraph: the material graph document
     // the graph translation builds (section 8.7 item 14).
+    // MaterialCompiler: MaterialTranslationTarget in the public graph input and FindReachingUnknownNodes (section 8.7 item 14, UX4b1b4b).
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "ReflectionText", "AssetRuntime", "MeshSource", "AssetDatabase", "AssetCommandlets", "Texture", "Mesh",
-         "MeshTools", "Animation", "AnimationTools", "Curves", "MaterialSchema", "Material", "NodeGraph"];
+         "MeshTools", "Animation", "AnimationTools", "Curves", "MaterialSchema", "Material", "NodeGraph", "MaterialCompiler"];
 
     // ImageCodec: the source size limits shared with file imports (ImageDecodeLimits defaults — section 4.6 item 2).
     // ObjectSerialization: material graph node property records (section 8.7 item 14).
