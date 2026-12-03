@@ -5,6 +5,13 @@ using Rocks.Build.Cli;
 using Rocks.Build.IntegrationTests;
 using Rocks.Tooling.Common;
 
+if (args.Length == 1 && args[0] == "--module-rule-validation")
+{
+    ModuleRuleValidationTests.Run();
+    Console.WriteLine("[PASS] module-rule-validation");
+    return 0;
+}
+
 if (args.Length != 0 && args[0] == "--output-lock-child")
 {
     return await OutputInvocationLockTests.ChildAsync(args);
@@ -157,6 +164,7 @@ try
     await ProjectFilesWriterTests.RunAsync(root, toolchain);
     await IdeScriptsTests.RunAsync(root);
     await GameProjectTests.RunAsync();
+    ModuleRuleValidationTests.Run();
     MetadataTemporaryCleanupTests.Run();
     MetadataFrontEndTests.Run();
     await PlatformPrivateHeaderTests.RunAsync(toolchain, Path.Combine(fixture, "platform-header"));

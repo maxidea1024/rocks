@@ -37,6 +37,8 @@ internal static class NativeTests
             throw new FileNotFoundException("Native test executable missing", executable);
         }
 
+        HttpTransportTests.Register(suite, options, environment, executable);
+
         Task<ProcessResult> Run(params string[] args) => ProcessRunner.RunAsync(new(executable, args, options.Root,
             environment, Timeout: TimeSpan.FromSeconds(20)));
         foreach (string control in new[] { "check", "require" })
