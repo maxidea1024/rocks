@@ -130,7 +130,8 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     float width = DropZoneOutline;
     if (candidate_) {
         outline = theme.Get(ThemeSlot::Primary);
-        outline.a *= 0.45f;
+        outline.a *= 0.8f;
+        width = DropZoneVerdictOutline;
     }
     if (verdict_) {
         outline = theme.Get(verdict_.Value() ? ThemeSlot::Primary : ThemeSlot::Error);
@@ -138,11 +139,12 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     }
 
     LinearColor fill = theme.Get(ThemeSlot::Recessed);
-    if (externalFilesOnly_ && verdict_ && verdict_.Value()) {
+    if (candidate_ || (externalFilesOnly_ && verdict_ && verdict_.Value())) {
         const LinearColor accent = theme.Get(ThemeSlot::Primary);
-        fill.r = fill.r * 0.78f + accent.r * 0.22f;
-        fill.g = fill.g * 0.78f + accent.g * 0.22f;
-        fill.b = fill.b * 0.78f + accent.b * 0.22f;
+        const float strength = verdict_ && verdict_.Value() ? 0.28f : 0.14f;
+        fill.r = fill.r * (1.0f - strength) + accent.r * strength;
+        fill.g = fill.g * (1.0f - strength) + accent.g * strength;
+        fill.b = fill.b * (1.0f - strength) + accent.b * strength;
     }
     const Brush box = Brush::RoundedBox(fill, DropZoneRadius, outline, width);
     return list.TryAddBrush(GetGeometry(), box, LinearColor{1, 1, 1, 1}, layer);
