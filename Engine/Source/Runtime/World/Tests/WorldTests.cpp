@@ -1,6 +1,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 #include <World/Level.generated.h>
@@ -237,6 +239,20 @@ public:
     }
 };
 
+// 가시성 효과 횟수를 기록한다(WorldEdit 시험 — 미룬 편집 효과).
+class VisibilityScene final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(VisibilityScene, SceneComponent, 0xbc573e8d5d23462bull, 0xa128bfbab96c0aa6ull)
+
+public:
+    explicit VisibilityScene(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+protected:
+    void OnVisibilityChanged() noexcept override {
+        Record("s.visibility");
+    }
+};
+
 struct OrderLog {
     char names[8] = {};
     uint32 count = 0;
@@ -287,7 +303,8 @@ struct Fixture {
         : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() && Register<LoggingComponent>() &&
                      Register<LoggingActor>() && Register<PhaseActor>() &&
-                     Register<PausedTicker>() && Register<TickingScene>();
+                     Register<PausedTicker>() && Register<TickingScene>() &&
+                     Register<VisibilityScene>();
         WorldDesc desc;
         desc.name = "Test";
         desc.context = {0x574f524c44ull, context};
@@ -1651,4 +1668,187 @@ TEST(World_BypassedRootComponentDestroyClearsRoot) {
     CHECK(world.Resolve<SceneComponent>(scene.Value()).Error() == ErrorCode::StaleHandle);
     REQUIRE(world.Shutdown());
 }
+
+// World 공통 필드 편집 경로(Docs/Design/WorldEditing.ko.md 3장 WE3b): enabled·tickSettings·가시성·
+// 절대 플래그 편집이 setter를 지나 효과(활성 전환·Tick 다시 등록·가시성·변환 전파)를 미뤘다가
+// FlushDeferredEditEffects가 하고, 실행 중 API는 같은 setter를 지나 바로 하며 대기열을 쓰지 않는다.
+// 무효 Tick 설정과 게임 World Static의 절대 플래그 편집, Registry 참조 필드 쓰기는 거부한다.
+TEST(WorldEdit_CommonFieldsDeferEffectsAndMatchRuntimeApis) {
+    ResetEvents();
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<LoggingActor>();
+    REQUIRE(actor);
+    auto scene = world.AddComponent<VisibilityScene>(actor.Value());
+    REQUIRE(scene);
+    REQUIRE(world.BeginPlay());
+    ResetEvents();
+    auto actorType = fixture.types.Acquire(ObjectTypeIdOf<Actor>());
+    auto sceneType = fixture.types.Acquire(ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(actorType && sceneType);
+    const ObjectHandle actors[] = {actor.Value()};
+    const ObjectHandle scenes[] = {scene.Value()};
+    PropertyPathBuffer path;
+    auto boolValue = [&](bool value) noexcept {
+        FieldValue result(fixture.allocator);
+        result.kind = ValueKind::Bool;
+        result.boolean = value;
+        return result;
+    };
+    auto edit = [&](Span<const ObjectHandle> targets, const FieldValue& value) noexcept {
+        return EditField(world.Objects(), world.Access(), targets, path.View(), value,
+                         EditChangeKind::Committed, EditOrigin::User);
+    };
+
+    // enabled: 쓰기 동안 OnDisable이 돌지 않고 flush가 한 번 부른다. 같은 값은 대기열에 넣지
+    // 않는다.
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("enabled"), path));
+    auto edited = edit(actors, boolValue(false));
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1);
+    CHECK(CountEvent("a.disable") == 0);
+    CHECK(world.DeferredEditEffectCount() == 1);
+    world.FlushDeferredEditEffects();
+    CHECK(CountEvent("a.disable") == 1);
+    CHECK(world.DeferredEditEffectCount() == 0);
+    REQUIRE(edit(actors, boolValue(false)));
+    CHECK(world.DeferredEditEffectCount() == 0);
+    // undo는 상자를 되쓰고 Apply가 전환을 미룬다(편집 전 값 true로 돌아간다).
+    {
+        REQUIRE(world.With<Actor>(actor.Value(),
+                                  [](Actor& value) noexcept { return value.SetEnabled(true); }));
+        CHECK(CountEvent("a.enable") == 1);
+        DetachedValue before(world.Objects().ObjectAllocator());
+        const Guid field = path.View().steps[0].fieldId;
+        REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), actor.Value(), field, before));
+        REQUIRE(edit(actors, boolValue(false)));
+        world.FlushDeferredEditEffects();
+        CHECK(CountEvent("a.disable") == 2);
+        const Guid fields[] = {field};
+        DetachedValue* const boxes[] = {&before};
+        const UndoTarget targets[] = {
+            {actor.Value(), Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+        auto undone =
+            ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets, 1));
+        REQUIRE(undone);
+        CHECK(world.DeferredEditEffectCount() == 1);
+        CHECK(CountEvent("a.enable") == 1);
+        world.FlushDeferredEditEffects();
+        CHECK(CountEvent("a.enable") == 2);
+        REQUIRE(world.With<Actor>(actor.Value(),
+                                  [](Actor& value) noexcept { return value.SetEnabled(false); }));
+        ResetEvents();
+    }
+
+    // 실행 중 API는 같은 setter를 지나 바로 전환한다.
+    REQUIRE(world.With<Actor>(actor.Value(),
+                              [](Actor& value) noexcept { return value.SetEnabled(true); }));
+    CHECK(CountEvent("a.enable") == 1);
+    CHECK(world.DeferredEditEffectCount() == 0);
+
+    // tickSettings: tick을 끄면 flush가 Update Tick 등록을 푼다.
+    const TickPoint update{actor.Value(), TickHook::Update};
+    CHECK(world.GetTickEffectivePhase(update).IsOk());
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("tickSettings.tick"), path));
+    edited = edit(actors, boolValue(false));
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1);
+    CHECK(world.GetTickEffectivePhase(update).IsOk());
+    world.FlushDeferredEditEffects();
+    CHECK(!world.GetTickEffectivePhase(update));
+    edited = edit(actors, boolValue(true));
+    REQUIRE(edited);
+    world.FlushDeferredEditEffects();
+    CHECK(world.GetTickEffectivePhase(update).IsOk());
+    // 무효 설정(음수 간격)은 TickSettings Validate가 거부한다(대기열 그대로).
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("tickSettings.intervalSeconds"), path));
+    FieldValue negative(fixture.allocator);
+    negative.kind = ValueKind::Float64;
+    negative.float64 = -1.0;
+    auto rejected = edit(actors, negative);
+    CHECK(!rejected || rejected.Value().failed == 1);
+    CHECK(world.DeferredEditEffectCount() == 0);
+    // 실행 중 API(SetTickPriority)는 등록을 직접 고치고 다시 등록을 미루지 않는다.
+    REQUIRE(world.SetTickPriority(actor.Value(), 5));
+    CHECK(world.DeferredEditEffectCount() == 0);
+    auto priority = world.With<Actor>(
+        actor.Value(), [](Actor& value) noexcept { return value.GetTickSettings().priority; });
+    CHECK(priority && priority.Value() == 5);
+
+    // visible: Render 상태·OnVisibilityChanged를 미뤘다가 flush가 한다. 편집이 대기 중일 때 값이
+    // 그대로인 실행 중 호출(SetHiddenInGame(false))이 와도 미룬 효과를 잃지 않는다.
+    ResetEvents();
+    REQUIRE(ParsePropertyPath(sceneType.Value(), StringView("visible"), path));
+    edited = edit(scenes, boolValue(false));
+    REQUIRE(edited);
+    CHECK(world.DeferredEditEffectCount() == 1);
+    CHECK(CountEvent("s.visibility") == 0);
+    REQUIRE(world.With<SceneComponent>(
+        scene.Value(), [](SceneComponent& value) noexcept { value.SetHiddenInGame(false); }));
+    world.FlushDeferredEditEffects();
+    CHECK(CountEvent("s.visibility") == 1);
+    auto visible = world.With<SceneComponent>(
+        scene.Value(), [](SceneComponent& value) noexcept { return value.IsVisible(); });
+    CHECK(visible && !visible.Value());
+    // hiddenInGame도 같은 길이고, 실행 중 SetVisibility는 바로 효과를 낸다.
+    REQUIRE(ParsePropertyPath(sceneType.Value(), StringView("hiddenInGame"), path));
+    REQUIRE(edit(scenes, boolValue(true)));
+    world.FlushDeferredEditEffects();
+    CHECK(CountEvent("s.visibility") == 2);
+    REQUIRE(world.With<SceneComponent>(
+        scene.Value(), [](SceneComponent& value) noexcept { value.SetVisibility(true); }));
+    CHECK(CountEvent("s.visibility") == 3);
+    CHECK(world.DeferredEditEffectCount() == 0);
+
+    // Component enabled: 전환을 미뤘다가 flush가 한다(Component는 OnDisable 기록이 없어 값으로
+    // 본다).
+    REQUIRE(ParsePropertyPath(sceneType.Value(), StringView("enabled"), path));
+    REQUIRE(edit(scenes, boolValue(false)));
+    CHECK(world.DeferredEditEffectCount() == 1);
+    world.FlushDeferredEditEffects();
+    auto componentEnabled = world.With<SceneComponent>(
+        scene.Value(), [](SceneComponent& value) noexcept { return value.IsEnabled(); });
+    CHECK(componentEnabled && !componentEnabled.Value());
+
+    // 절대 플래그: 변환 전파를 미루고, 실행 중 SetAbsolute는 같은 값을 쓴다.
+    REQUIRE(ParsePropertyPath(sceneType.Value(), StringView("absoluteScale"), path));
+    edited = edit(scenes, boolValue(true));
+    REQUIRE(edited);
+    CHECK(world.DeferredEditEffectCount() == 1);
+    world.FlushDeferredEditEffects();
+    REQUIRE(world.With<SceneComponent>(scene.Value(), [](SceneComponent& value) noexcept {
+        CHECK(value.IsAbsoluteScale());
+        return value.SetAbsolute(false, false, false);
+    }));
+    CHECK(world.DeferredEditEffectCount() == 0);
+    // 게임 World에서 시작한 Static Component의 절대 플래그 편집은 BeforeEdit가 거부한다.
+    REQUIRE(world.With<SceneComponent>(scene.Value(), [](SceneComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Static);
+    }));
+    CHECK(!edit(scenes, boolValue(true)));
+    CHECK(world.DeferredEditEffectCount() == 0);
+
+    // Registry 참조 필드(rootComponent)는 setter가 없어 쓰기가 거부된다.
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("rootComponent"), path));
+    FieldValue reference(fixture.allocator);
+    reference.kind = ValueKind::ObjectReference;
+    reference.reference = scene.Value();
+    auto blocked = edit(actors, reference);
+    CHECK(!blocked || blocked.Value().failed == 1);
+
+    // 파괴 요청된 Actor의 편집은 BeforeEdit가 거부한다(실행 중 API와 같다).
+    REQUIRE(world.DestroyActor(actor.Value()));
+    CHECK(world.GetActorState(actor.Value()).Value() == ActorState::PendingDestroy);
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("enabled"), path));
+    auto destroyedEdit = edit(actors, boolValue(false));
+    CHECK(!destroyedEdit || destroyedEdit.Value().written == 0);
+    auto stillEnabled =
+        world.With<Actor>(actor.Value(), [](Actor& value) noexcept { return value.IsEnabled(); });
+    CHECK(stillEnabled && stillEnabled.Value());
+    CHECK(world.DeferredEditEffectCount() == 0);
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_tests_file

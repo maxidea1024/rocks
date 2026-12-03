@@ -69,7 +69,9 @@ private:
 
     ROCKS_NATIVE() World* world_ = nullptr;
     ROCKS_PROPERTY(ReadOnly, Required, Name = "actors") ObjectRefArray<Actor> actors_;
-    ROCKS_PROPERTY(ReadOnly, Name = "name") String name_;
+    // 표시 이름이다(편집·경로 쓰기는 setter — Docs/Design/WorldEditing.ko.md 3.2절).
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "name") String name_;
+    ROCKS_SETTER(AssignName, name_)
     ROCKS_NATIVE() bool persistent_ = false;
     ROCKS_NATIVE() bool pendingDestroy_ = false;
 };

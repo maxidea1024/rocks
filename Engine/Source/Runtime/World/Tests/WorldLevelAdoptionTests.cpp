@@ -3,9 +3,15 @@
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionTypes.generated.h>
 #include <ContentHashing/DeriveGuid.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Core/Math/MathUtility.h>
+#include <Object/DetachedPath.h>
+#include <Object/PropertyPath.h>
+#include <Object/EditObjects.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -34,6 +40,7 @@
 #include <World/World.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 // 레벨 편입 시험이다(Docs/Design/EngineRuntime 29절): 저장한 Level 그래프를 같은 World registry로
 // 읽어 AdoptLevel — 레코드·소유·부착·수명, 실패 Actor 계수, 거부 조건.
@@ -769,6 +776,143 @@ TEST(EntityRef_MakeAndResolveFollowLevelScope) {
     REQUIRE(world.DestroyActor(holder.Value()));
     CHECK(world.Resolve(actorRef.Value()).IsNull());
     CHECK(world.Resolve(sceneRef.Value()).IsNull());
+    REQUIRE(world.Shutdown());
+}
+
+// 무효 relativeTransform 경고 수를 센다(Manual 모드 LogSystem에 붙여 Pump로 받는다).
+class InvalidTransformCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        constexpr StringView needle("invalid relative transform");
+        const StringView text = event.message;
+        if (event.level != LogLevel::Warning) {
+            return Result<void>::Success();
+        }
+
+        for (usize start = 0; start + needle.ByteCount() <= text.ByteCount(); ++start) {
+            if (memcmp(text.Data() + start, needle.Data(), needle.ByteCount()) == 0) {
+                ++count;
+                break;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+// World 필드 편집 경로(Docs/Design/WorldEditing.ko.md 3장 WE3a): relativeTransform의 멤버 경로
+// 편집이 setter를 지나고 전파는 미뤘다가 FlushDeferredEditEffects가 끝낸다, 비유한 값은 받고 경고
+// (UE와 같다 — WE-D8), 실행 중 API는 거부, undo가 되돌리고 같은 전파를 미룬다, 게임 World에서
+// 시작한 Static Component는 편집 경로가 거부한다.
+TEST(WorldEdit_RelativeTransformGoesThroughSetterAndDefersPropagation) {
+    // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).
+    InvalidTransformCounter warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto scene = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(scene);
+    REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(scene.Value());
+    }));
+
+    auto lease = fixture.types.Acquire(ObjectTypeIdOf<SceneComponent>());
+    REQUIRE(lease);
+    PropertyPathBuffer x;
+    REQUIRE(ParsePropertyPath(lease.Value(), StringView("relativeTransform.translation.x"), x));
+    const ObjectHandle objects[] = {scene.Value()};
+    auto worldX = [&]() noexcept {
+        auto read = world.With<SceneComponent>(scene.Value(), [](SceneComponent& value) noexcept {
+            auto transform = value.TryWorldTransform();
+            return transform ? transform.Value().translation.x : -1.0;
+        });
+        return read ? read.Value() : -1.0;
+    };
+
+    // undo 기록을 먼저 남긴다(편집 전 값).
+    DetachedValue before(world.Objects().ObjectAllocator());
+    const Guid field = [&]() noexcept {
+        for (const FieldSchema& candidate : lease.Value().Schema().fields) {
+            const Span<const char> tool = EffectiveToolName(candidate);
+            if (StringView(tool.Data(), tool.Size()) == StringView("relativeTransform")) {
+                return candidate.id;
+            }
+        }
+        return Guid{};
+    }();
+    REQUIRE(!(field == Guid{}));
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), scene.Value(), field, before));
+
+    FieldValue moved(fixture.allocator);
+    moved.kind = ValueKind::Float64;
+    moved.float64 = 250.0;
+    auto edited = EditField(world.Objects(), world.Access(), objects, x.View(), moved,
+                            EditChangeKind::Committed, EditOrigin::User);
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1);
+    CHECK(world.DeferredEditEffectCount() == 1);
+    world.FlushDeferredEditEffects();
+    CHECK(world.DeferredEditEffectCount() == 0);
+    CHECK(worldX() == 250.0);
+
+    // 실행 중 API는 비유한 값을 거부한다(값·대기열 그대로, 경고 없음).
+    Transform infinite = Transform::Identity();
+    infinite.translation.x = HUGE_VAL;
+    auto runtime = world.With<SceneComponent>(scene.Value(), [&](SceneComponent& value) noexcept {
+        return value.SetRelativeTransform(infinite);
+    });
+    CHECK(!runtime && runtime.Error() == ErrorCode::InvalidArgument);
+    CHECK(world.DeferredEditEffectCount() == 0);
+    (void)logs.Pump();
+    CHECK(warnings.count == 0);
+
+    // 편집 경로는 비유한 값을 받고 Apply가 경고를 남긴다(UE와 같다 — WE-D8).
+    FieldValue invalid(fixture.allocator);
+    invalid.kind = ValueKind::Float64;
+    invalid.float64 = HUGE_VAL;
+    auto accepted = EditField(world.Objects(), world.Access(), objects, x.View(), invalid,
+                              EditChangeKind::Committed, EditOrigin::User);
+    REQUIRE(accepted);
+    CHECK(accepted.Value().written == 1);
+    world.FlushDeferredEditEffects();
+    auto relativeX = world.With<SceneComponent>(scene.Value(), [](SceneComponent& value) noexcept {
+        return value.RelativeTransform().translation.x;
+    });
+    CHECK(relativeX && relativeX.Value() == HUGE_VAL);
+    (void)logs.Pump();
+    CHECK(warnings.count == 1);
+
+    // undo는 상자를 되쓰고 Apply가 전파를 미룬다.
+    const Guid fields[] = {field};
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget targets[] = {
+        {scene.Value(), Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+    auto undone = ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets, 1));
+    REQUIRE(undone);
+    CHECK(undone.Value().written == 1);
+    world.FlushDeferredEditEffects();
+    CHECK(worldX() == 0.0);
+
+    // 게임 World에서 시작한 Static Component의 변환 편집은 BeforeEdit가 거부한다.
+    REQUIRE(world.With<SceneComponent>(scene.Value(), [](SceneComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Static);
+    }));
+    auto blocked = EditField(world.Objects(), world.Access(), objects, x.View(), moved,
+                             EditChangeKind::Committed, EditOrigin::User);
+    CHECK(!blocked);
+    CHECK(worldX() == 0.0);
     REQUIRE(world.Shutdown());
 }
 

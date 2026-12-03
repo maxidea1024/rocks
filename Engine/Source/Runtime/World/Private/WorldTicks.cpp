@@ -85,6 +85,102 @@ void World::SetTicksEnabled(TickHandle (&handles)[detail::TickHookCount], bool e
     }
 }
 
+void World::RefreshTicks(ObjectHandle object) noexcept {
+    if (ActorRecord* record = FindActorRecord(object); record != nullptr) {
+        // 시작 전이면 시작(ProcessStarts)이 지금 설정으로 등록한다.
+        if (record->state != ActorState::Playing) {
+            return;
+        }
+
+        TickSettings settings;
+        bool tickEnabled = false;
+        auto read = With<Actor>(object, [&](Actor& value) noexcept {
+            settings = value.tickSettings_;
+            tickEnabled = value.tickEnabled_;
+        });
+        record = FindActorRecord(object);
+        if (!read || record == nullptr) {
+            return;
+        }
+
+        RefreshTickHandles(object, detail::TickKindActor, settings,
+                           record->enabledApplied && tickEnabled, record->ticks);
+        return;
+    }
+
+    TickSettings settings;
+    bool enabled = false;
+    ObjectHandle owner;
+    TickHandle handles[detail::TickHookCount];
+    auto read = With<Component>(object, [&](Component& value) noexcept {
+        settings = value.tickSettings_;
+        enabled = value.enabledApplied_ && value.tickEnabled_;
+        owner = value.owner_;
+        for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
+            handles[hook] = value.ticks_[hook];
+        }
+
+        return value.state_ == ComponentState::Playing;
+    });
+    const ActorRecord* record = FindActorRecord(owner);
+    // 시작 전이면 시작(RegisterComponentTicks)이 지금 설정으로 등록한다.
+    if (!read || !read.Value() || record == nullptr || record->state != ActorState::Playing) {
+        return;
+    }
+
+    RefreshTickHandles(object, detail::TickKindComponent, settings, enabled, handles);
+    auto stored = With<Component>(object, [&](Component& value) noexcept {
+        for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
+            value.ticks_[hook] = handles[hook];
+        }
+    });
+    if (!stored) {
+        UnregisterTicks(handles);
+    }
+}
+
+void World::RefreshTickHandles(ObjectHandle object, uint8 kind, const TickSettings& settings,
+                               bool enabled,
+                               TickHandle (&handles)[detail::TickHookCount]) noexcept {
+    for (uint8 hook = 0; hook < detail::TickHookCount; ++hook) {
+        TickHandle& handle = handles[hook];
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        auto current = ticks_.RegistrationOf(handle);
+        // 꺼진 hook과 제자리에서 바꿀 수 없는 tickWhenPaused 변경은 풀고 아래에서 다시 등록한다.
+        if (!current || !HookWanted(hook, settings) ||
+            current.Value().tickWhenPaused != settings.tickWhenPaused) {
+            (void)ticks_.Unregister(handle);
+            handle = {};
+            continue;
+        }
+
+        const TickRegistration& registered = current.Value();
+        const TickPhase phase = HookPhase(hook, settings);
+        Result<void> changed = Result<void>::Success();
+        if (registered.phase != phase) {
+            changed = ticks_.SetPhase(handle, phase);
+        }
+
+        if (changed && registered.priority != settings.priority) {
+            changed = ticks_.SetPriority(handle, settings.priority);
+        }
+
+        if (changed && registered.intervalSeconds != settings.intervalSeconds) {
+            changed = ticks_.SetInterval(handle, settings.intervalSeconds);
+        }
+
+        if (!changed) {
+            Log::Warning(LogWorld, "Object #{Slot} could not update its tick hook {Hook} ({Error})",
+                         object.slot, hook, ErrorCodeName(changed.Error()));
+        }
+    }
+
+    RegisterTicks(object, kind, settings, enabled, handles);
+}
+
 void World::RegisterComponentTicks(ObjectHandle component) noexcept {
     TickSettings settings;
     bool enabled = false;
@@ -212,6 +308,9 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                                                                    : ErrorCode::ShuttingDown);
     }
 
+    // 편집·undo가 미룬 효과(변환 전파·가시성·활성 전환·Tick 다시 맞추기)를 먼저 끝낸다
+    // (Docs/Design/WorldEditing.ko.md 3.1절 3항).
+    FlushDeferredEditEffects();
     auto plan = clock_.Advance(realDeltaSeconds);
     if (!plan) {
         return Result<void>::Failure(plan.Error());

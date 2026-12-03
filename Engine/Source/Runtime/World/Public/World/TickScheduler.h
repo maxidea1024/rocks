@@ -271,6 +271,10 @@ public:
     // 등록의 대상이다(진단 — 선행 handle을 이름으로 바꿀 때). 없으면 NotFound다.
     Result<TickTarget> TargetOf(TickHandle handle) const noexcept;
 
+    // 등록 값(요청 단계·priority·interval·enabled·tickWhenPaused — 반영 전 변경 포함)이다. 편집이
+    // 바꾼 설정과 비교해 바뀐 것만 고칠 때 쓴다(World::RefreshTicks). 없으면 NotFound다.
+    Result<TickRegistration> RegistrationOf(TickHandle handle) const noexcept;
+
 private:
     // 시험이 Reaches 방문 번호를 한 바퀴 끝 근처로 옮기고 선행 목록 길이를 본다
     // (Private/TickSchedulerTestAccess.h).

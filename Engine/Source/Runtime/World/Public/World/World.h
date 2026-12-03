@@ -480,6 +480,17 @@ public:
     // 붙인다. 21.3절 전환 정리가 이 순서에 기댄다).
     Result<void> DestroyActor(ObjectHandle actor) noexcept;
 
+    // 편집·undo 쓰기가 미뤄 둔 부수 효과를 지금 한다(Docs/Design/WorldEditing.ko.md 3.1절 3항 —
+    // relativeTransform 같은 setter의 Apply는 쓰기 borrow 안이라 전파를 대기열에 넣는다). 편집
+    // 명령· undo 적용 뒤(묶음이 닫힌 뒤) 편집 기반이 부르고, Tick 시작에서도 돈다. 대기열이 비면
+    // 아무것도 하지 않는다. 처리 중 다시 쌓인 항목도 같은 호출에서 돈다.
+    void FlushDeferredEditEffects() noexcept;
+
+    // 대기 중인 미룬 부수 효과 수다(시험·진단).
+    usize DeferredEditEffectCount() const noexcept {
+        return pendingEditEffects_.Size();
+    }
+
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
     // 넣고 파괴 요청이 뺀다. 없으면(빈 값·파괴 요청된 Actor·다른 World) null handle이다.
     //
@@ -1009,6 +1020,20 @@ private:
     void DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
+    // 미룬 편집 효과가 있는 객체를 대기열에 넣는다(Actor·Component::DeferEditEffect — WorldEditing
+    // 3.1절 3항). 넣지 못하면(할당 실패) 원인을 Error로 남기고 거짓이다(호출자가 비트를 지워 다음
+    // 편집이 다시 넣는다).
+    bool QueueEditEffect(ObjectHandle object) noexcept;
+    // handles(object의 hook별 Tick)를 settings에 맞춘다: 꺼진 hook은 풀고, 남은 등록은 phase·
+    // priority·interval을 제자리에서 고치고(tickWhenPaused가 바뀌면 그 hook만 다시 등록), 켜진
+    // hook을 등록한다(RefreshTicks).
+    void RefreshTickHandles(ObjectHandle object, uint8 kind, const TickSettings& settings,
+                            bool enabled, TickHandle (&handles)[detail::TickHookCount]) noexcept;
+    // object의 대기 비트를 꺼내 지우고 효과를 한다(파괴된 객체·비트 없음은 건너뛴다).
+    void FlushEditEffects(ObjectHandle object) noexcept;
+    // Playing인 Actor·Component의 Tick을 지금 설정에 맞춘다(RefreshTickHandles — 시작 전이면 시작이
+    // 등록한다). 실행 중 API(SetTickPhase 등)와 같은 결과다: 남은 등록의 순번·의존을 지킨다.
+    void RefreshTicks(ObjectHandle object) noexcept;
     // record의 Entity 색인 항목을 뺀다(그 Actor의 항목일 때만 — WorldEditing 2.3절).
     void ForgetEntityId(const ActorRecord& record) noexcept;
     void StepGarbageCollection() noexcept;
@@ -1169,6 +1194,8 @@ private:
     HashMap<uint32, SlotHandle> actorIndex_;
     // 영속 Entity ID → Actor 색인이다(WorldEditing 2.3절 — Spawn·편입이 넣고 파괴 요청이 뺀다).
     HashMap<Guid, ObjectHandle> entityIndex_;
+    // 미룬 편집 효과가 있는 객체다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
+    Array<ObjectHandle> pendingEditEffects_{allocator_};
     Array<LevelRecord> levels_;
     // Level 객체의 슬롯 번호 집합이다(값은 쓰지 않는다). 파괴 요청 목록에서 Level을 Level 수에
     // 비례하는 훑기 없이 가려낸다(RepairBypassedObjects).

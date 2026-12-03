@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 67(초안) | 2026-12-02 | 06-IR Surface "opacity": Opacity 출력 핀은 AlphaComposite에서만(교환 UXR17 — 기존 V5 판정으로 충족, 시험 추가) |
 | 66(초안) | 2026-12-02 | 4장·19장 물리 재질 필드: `physicalMaterial` Hard `ObjectRef<PhysicalMaterial>`, 인스턴스 `overridePhysicalMaterial`·`physicalMaterial`(물리 PH7b1a 반영) |
 | 65(초안) | 2026-12-02 | 5.4절 V12 자리 노드 도달 판정 `FindReachingUnknownNodes`·`allStaticBranches`(교환 UXR14) |
 | 64(초안) | 2026-12-02 | 12.8절 MS3f2(MS-T10): 형식별 텍스처 예산은 셰이더 워커 상한 검사가 job에서 집행, D3D12 통과·D3D11만 실패 시험 |

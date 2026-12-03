@@ -151,7 +151,7 @@ TEST(ToolElements_ToolBarCommandButtonsFollowCommandState) {
     String tip(fixture.bench.allocator);
     REQUIRE(save->BuildToolTipText(tip));
     CHECK(tip.View() == "Save the level (Ctrl+S)");
-    REQUIRE(fixture.bindings.Override(SaveId, {{}, {.key = input::Key::F5}}));
+    REQUIRE(fixture.bindings.Override(*fixture.set.Find(SaveId), {{}, {.key = input::Key::F5}}));
     tip.Clear();
     REQUIRE(save->BuildToolTipText(tip));
     CHECK(tip.View() == "Save the level (F5)");

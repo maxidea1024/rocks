@@ -254,6 +254,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
     TypeRegistry& types = fixture.types;
     const uint32 readOnly = static_cast<uint32>(FieldFlags::ReadOnly);
     const uint32 required = static_cast<uint32>(FieldFlags::Required);
+    const uint32 notify = static_cast<uint32>(FieldFlags::Notify);
     struct Expected {
         TypeId id;
         TypeId base;
@@ -295,7 +296,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         CHECK(actors->element.kind == ValueKind::ObjectReference);
         CHECK(actors->element.type == ObjectTypeIdOf<Actor>());
         CHECK(actors->flags == (readOnly | required));
-        CHECK(name->value.kind == ValueKind::Utf8String && name->flags == readOnly);
+        CHECK(name->value.kind == ValueKind::Utf8String && name->flags == (readOnly | notify));
         // 도구 이름이 있으면 C++ 이름은 실효 이름이 아니다.
         CHECK(FindField(level.Value().Schema(), "actors_") == nullptr);
     }
@@ -315,7 +316,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         CHECK(root->value.kind == ValueKind::ObjectReference);
         CHECK(root->value.type == ObjectTypeIdOf<SceneComponent>());
         CHECK(root->flags == readOnly);
-        CHECK(enabled->value.kind == ValueKind::Bool && enabled->flags == readOnly);
+        CHECK(enabled->value.kind == ValueKind::Bool && enabled->flags == (readOnly | notify));
         componentsId = components->id;
     }
 
@@ -325,7 +326,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         REQUIRE(component);
         const FieldSchema* enabled = FindField(component.Value().Schema(), "enabled");
         REQUIRE(enabled != nullptr);
-        CHECK(enabled->value.kind == ValueKind::Bool && enabled->flags == readOnly);
+        CHECK(enabled->value.kind == ValueKind::Bool && enabled->flags == (readOnly | notify));
         enabledId = enabled->id;
     }
 
@@ -337,7 +338,8 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         REQUIRE(relative != nullptr && enabled != nullptr);
         CHECK(relative->value.kind == ValueKind::Struct);
         CHECK(relative->value.type == GeneratedType<Transform>::Id());
-        CHECK(relative->flags == readOnly);
+        // ReadOnly 통지 필드다(setter가 쓰기를 받는다 — WorldEditing 3.1절).
+        CHECK(relative->flags == (readOnly | static_cast<uint32>(FieldFlags::Notify)));
         CHECK(enabled->id == enabledId);
     }
 
@@ -910,7 +912,10 @@ TEST(WorldReflection_TickSettingsAreReflected) {
         REQUIRE(lease);
         const FieldSchema* tick = FindField(lease.Value().Schema(), "tickSettings");
         REQUIRE(tick != nullptr);
-        CHECK(tick->value.kind == ValueKind::Struct && tick->flags == 0);
+        // ReadOnly 통지 필드다(setter가 쓰기를 받아 Tick을 다시 등록한다 — WorldEditing 3.2절).
+        CHECK(tick->value.kind == ValueKind::Struct &&
+              tick->flags == (static_cast<uint32>(FieldFlags::ReadOnly) |
+                              static_cast<uint32>(FieldFlags::Notify)));
         CHECK(FindField(lease.Value().Schema(), "tickSettings_") == nullptr);
     }
 
@@ -996,18 +1001,21 @@ TEST(WorldReflection_PathReadsWorldFieldsAndWritesOnlyFixtureFields) {
     REQUIRE(PathRead(objects, access, root.Value(), path.View(), read));
     CHECK(read.kind == ValueKind::Float64 && read.float64 == 4.5);
 
-    // World 필드 쓰기는 ReadOnly로 막힌다(World 장부·MarkDirty를 우회하지 않게).
+    // setter를 단 World 필드(relativeTransform)는 경로 쓰기가 setter를 지난다(WorldEditing 3.1절 —
+    // 전파는 World 대기열로 미룬다). setter 없는 ReadOnly 필드는 막힌다(아래 enabled).
     FieldValue x(allocator);
     x.kind = ValueKind::Float64;
     x.float64 = 9.0;
-    CHECK(ErrorOf(PathWrite(objects, access, root.Value(), path.View(), x, nullptr, &failure)) ==
-          ErrorCode::Unsupported);
-    CHECK(failure.reason == PropertyPathError::ReadOnly);
+    REQUIRE(PathWrite(objects, access, root.Value(), path.View(), x, nullptr, &failure));
+    REQUIRE(PathRead(objects, access, root.Value(), path.View(), read));
+    CHECK(read.kind == ValueKind::Float64 && read.float64 == 9.0);
+    // setter를 단 enabled는 쓰기를 받고 활성 전환을 미룬다(WorldEditing 3.2절).
     REQUIRE(ParsePropertyPath(actorType.Value(), StringView("enabled"), path));
-    CHECK(ErrorOf(PathWrite(objects, access, actor.Value(), path.View(),
-                            BoolValue(allocator, false), nullptr, &failure)) ==
-          ErrorCode::Unsupported);
-    CHECK(failure.reason == PropertyPathError::ReadOnly);
+    REQUIRE(PathWrite(objects, access, actor.Value(), path.View(), BoolValue(allocator, false),
+                      nullptr, &failure));
+    REQUIRE(PathRead(objects, access, actor.Value(), path.View(), read));
+    CHECK(read.kind == ValueKind::Bool && !read.boolean);
+    // setter 없는 Registry 참조 필드는 ReadOnly로 막힌다(World 장부를 우회하지 않게).
     FieldValue reference(allocator);
     reference.kind = ValueKind::ObjectReference;
     reference.reference = extra.Value();
@@ -1027,16 +1035,17 @@ TEST(WorldReflection_PathReadsWorldFieldsAndWritesOnlyFixtureFields) {
     auto length = PathCount(objects, access, actor.Value(), path.View());
     CHECK(length && length.Value() == 2);
     REQUIRE(ParsePropertyPath(saveType.Value(), StringView("enabled"), path));
-    CHECK(ErrorOf(PathWrite(objects, access, extra.Value(), path.View(),
-                            BoolValue(allocator, false), nullptr, &failure)) ==
-          ErrorCode::Unsupported);
+    REQUIRE(PathWrite(objects, access, extra.Value(), path.View(), BoolValue(allocator, false),
+                      nullptr, &failure));
     FieldValue name(allocator);
     name.kind = ValueKind::Utf8String;
     REQUIRE(name.string.TryAssign("이름"));
     REQUIRE(ParsePropertyPath(levelType.Value(), StringView("name"), path));
-    CHECK(ErrorOf(PathWrite(objects, access, world.PersistentLevel(), path.View(), name, nullptr,
-                            &failure)) == ErrorCode::Unsupported);
-    CHECK(failure.reason == PropertyPathError::ReadOnly);
+    REQUIRE(
+        PathWrite(objects, access, world.PersistentLevel(), path.View(), name, nullptr, &failure));
+    REQUIRE(PathRead(objects, access, world.PersistentLevel(), path.View(), read));
+    CHECK(read.kind == ValueKind::Utf8String && read.string.View() == StringView("이름"));
+    world.FlushDeferredEditEffects();
     CHECK(RootOf(world, actor.Value()) == root.Value());
 
     // fixture 필드는 경로로 쓰고 옛 값을 받는다.

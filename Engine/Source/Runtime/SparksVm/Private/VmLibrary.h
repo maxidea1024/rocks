@@ -159,6 +159,8 @@ struct VmLibraryContext {
 struct VmLanguageBinding {
     VmLibraryFunction function = nullptr;
     VmSignature signature;
+    // 초기값 캡처 중에 불러도 되는지다(VmLibrary::Capturable — ScriptRuntime 9절).
+    bool capturable = true;
 };
 
 inline constexpr usize VmLanguageWords =
@@ -172,6 +174,11 @@ public:
     // 실행 의미가 LC6(대기)·host(시간·에셋·Tag…)에 있는 언어 함수 이름인지다(링크는 하되 부르면
     // ContractViolation — V5).
     static bool Deferred(StringView name) noexcept;
+
+    // 초기값 캡처(ScriptRuntime 9절) 중에 불러도 되는 언어 함수인지다: session 상태를 바꾸거나
+    // 비결정인 것(대기 표 전체 — 대기·로드 요청, `Random.*` — session 난수 상태, `Log.*` — 등록 때
+    // 한 번만 남는다)은 거짓이다.
+    static bool Capturable(StringView name) noexcept;
 
     // 새 버퍼(원소 elements개 × elementBytes byte, 내용은 쓰지 않는다)를 만든다. fault·error는
     // context가 받는다(nullptr).

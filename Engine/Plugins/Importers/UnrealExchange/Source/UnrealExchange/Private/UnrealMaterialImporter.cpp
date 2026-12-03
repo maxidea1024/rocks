@@ -28,6 +28,9 @@ constexpr uint32 ImporterVersion = 1;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView PreviewMeshKey = "PreviewMesh";
+// 물리 재질 설정 키와 Rocks 필드다(19.3절 1번).
+constexpr StringView PhysMaterialKey = "PhysMaterial";
+constexpr StringView PhysicalMaterialField = "physicalMaterial";
 constexpr StringView ObjectPathKey = "objectPath";
 
 Result<void> Fail(AssetImportContext& context, AssetDiagnosticCode code, ErrorCode error,
@@ -208,6 +211,18 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         if (auto validated = ValidateSchema(context, catalog, material); !validated) {
             return validated;
         }
+    }
+
+    // 물리 재질 Hard 참조(19.3절 1번 — 쓰기 borrow를 놓은 뒤).
+    const JsonValue physicalMaterial = exchange_detail::Member(
+        exchange_detail::Member(asset.settings, PhysMaterialKey), ObjectPathKey);
+    // null·대상 없음이면 비운다(재임포트도 새 값 — 19.3절 1번).
+    const StringView physicalPath =
+        physicalMaterial.IsString() ? physicalMaterial.GetString() : StringView();
+    if (auto linked = exchange_detail::ImportReferenceField(
+            context, *options, output.Value(), PhysicalMaterialField, physicalPath, allocator);
+        !linked) {
+        return linked;
     }
 
     // 참조 필드 동기화(쓰기 borrow를 놓은 뒤 — 동기화가 참조를 쓴다).

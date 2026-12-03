@@ -14,6 +14,8 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
+#include <Material/Material.generated.h>
+#include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
@@ -100,6 +102,12 @@ constexpr uint64 MaterialIce = 43;
 constexpr uint64 MaterialBad = 44;
 constexpr uint64 MeshIce = 45;
 constexpr uint64 MeshBadMaterial = 46;
+// 머티리얼 물리 재질 시험 패키지다(PhysicsModule 7.1.32절 PH7b1b). MaterialSurfaceIce:
+// Material(물리 재질 MaterialIce — hard). MaterialSurfacePlain: 물리 재질 없는 Material(엔진 기본).
+// MeshSlotIce: ±HalfA 상자 메시이고 슬롯 0 머티리얼이 MaterialSurfaceIce다(메시 물리 재질 없음).
+constexpr uint64 MaterialSurfaceIce = 47;
+constexpr uint64 MaterialSurfacePlain = 48;
+constexpr uint64 MeshSlotIce = 49;
 constexpr float IceFriction = 0.05f;
 constexpr float IceDensity = 2.0f;
 constexpr float BadRestitution = 2.0f;
@@ -292,6 +300,7 @@ public:
         // override 재질 해석 Warning(PhysicsModule 7.1.31절 PH7a2)은 따로 센다.
         if (event.level == LogLevel::Warning &&
             (event.category == "WorldIntegration.BodyMaterialLoad" ||
+             event.category == "WorldIntegration.MaterialLoad" ||
              StringView(event.message)
                  .Contains("physical material override", StringComparison::CaseSensitive))) {
             ++materials;
@@ -483,6 +492,10 @@ struct LoadRig {
     ~LoadRig() noexcept {
         Close();
         // 재질 패키지 root는 source Registry보다 먼저 놓는다.
+        for (RootRef<Package>& package : surfacePackages) {
+            package.Reset();
+        }
+
         for (RootRef<Package>& package : materialPackages) {
             package.Reset();
         }
@@ -560,6 +573,38 @@ struct LoadRig {
             id, Write(allocator, registry, materialPackages[slot].Handle(), CookedOptions()));
     }
 
+    // 머티리얼 패키지를 쓴다(위 MaterialSurfaceIce·MaterialSurfacePlain 설명). 패키지는 메시가
+    // 참조하도록 쥔다.
+    bool AddSurfaceMaterial(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material = Make<rocks::Material>(
+            registry, GeneratedType<rocks::Material>::Id(), package.Value().Handle(), "");
+        const bool filled =
+            !material.IsNull() &&
+            (id != MaterialSurfaceIce ||
+             WithBorrow<rocks::Material>(registry, material, [&](rocks::Material& value) {
+                 return registry
+                     .SetReference(registry.OwnerAccess(), material, value.physicalMaterial,
+                                   iceMaterial)
+                     .IsOk();
+             }));
+        if (!filled) {
+            return false;
+        }
+
+        const usize slot = id == MaterialSurfaceIce ? 0 : 1;
+        (id == MaterialSurfaceIce ? surfaceIce : surfacePlain) = material;
+        surfacePackages[slot] = Move(package.Value());
+        return AddFile(id,
+                       Write(allocator, registry, surfacePackages[slot].Handle(), CookedOptions()));
+    }
+
     // 메시 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다(렌더 bounds 상자 ±half, 슬롯
     // slots개). id 오름차순으로 부른다.
     bool AddMesh(uint64 id, usize slots, double half) noexcept {
@@ -601,6 +646,15 @@ struct LoadRig {
                     if (!registry.AddElement(registry.OwnerAccess(), mesh, value.materialSlots)) {
                         return false;
                     }
+                }
+
+                // 슬롯 0 머티리얼(다른 패키지의 hard 참조 — 7.1.32절 PH7b1b)이다.
+                if (id == MeshSlotIce && slots != 0 &&
+                    !registry
+                         .SetElementReference(registry.OwnerAccess(), mesh, value.materialSlots, 0,
+                                              value.materialSlots[0].material, surfaceIce)
+                         .IsOk()) {
+                    return false;
                 }
 
                 // 메시 물리 재질(다른 패키지의 hard 참조 — 7.1.31절 PH7a2)이다.
@@ -675,7 +729,7 @@ struct LoadRig {
 
         if (id == MeshA || id == MeshF || id == MeshG || id == MeshH ||
             (id >= MeshTri && id <= MeshTriBare) || id == MeshCookedSac || id == MeshIce ||
-            id == MeshBadMaterial) {
+            id == MeshBadMaterial || id == MeshSlotIce) {
             CollisionBox box;
             box.size = Vec3d(half, half, half) * 2.0;
             return collision.boxes.TryPushBack(box).IsOk();
@@ -849,7 +903,9 @@ struct LoadRig {
         }
 
         if (!AddPhysicalMaterial(MaterialIce) || !AddPhysicalMaterial(MaterialBad) ||
-            !AddMesh(MeshIce, SlotsA, HalfA) || !AddMesh(MeshBadMaterial, SlotsA, HalfA)) {
+            !AddMesh(MeshIce, SlotsA, HalfA) || !AddMesh(MeshBadMaterial, SlotsA, HalfA) ||
+            !AddSurfaceMaterial(MaterialSurfaceIce) || !AddSurfaceMaterial(MaterialSurfacePlain) ||
+            !AddMesh(MeshSlotIce, SlotsA, HalfA)) {
             return false;
         }
 
@@ -1001,6 +1057,32 @@ struct LoadRig {
             .IsOk();
     }
 
+    // 컴포넌트 override 머티리얼 슬롯 index를 바꾼다(0이면 null).
+    bool SetSurface(ObjectHandle component, int32 index, uint64 material) noexcept {
+        SoftObjectRef<MaterialBase> value(allocator);
+        if (material != 0 && !value.TryAssign(FixedId(material), {})) {
+            return false;
+        }
+
+        return world
+            ->With<MeshComponent>(
+                component,
+                [&](MeshComponent& target) noexcept { return target.SetMaterial(index, value); })
+            .IsOk();
+    }
+
+    // 컴포넌트 body 질량(kg)이다(body가 없으면 음수).
+    double BodyMass(ObjectHandle component) noexcept {
+        auto body = world->With<StaticMeshComponent>(
+            component, [](StaticMeshComponent& target) noexcept { return target.PhysicsBody(); });
+        if (!body || body.Value().IsNull()) {
+            return -1.0;
+        }
+
+        auto kinematics = world->GetPhysicsScene()->ReadKinematics(body.Value());
+        return kinematics ? kinematics.Value().mass : -1.0;
+    }
+
     // 컴포넌트의 실효 물리 재질 값과 override 상태다.
     struct MaterialView {
         BodyMaterial material;
@@ -1133,6 +1215,10 @@ struct LoadRig {
     RootRef<Package> materialPackages[2];
     ObjectHandle iceMaterial;
     ObjectHandle badMaterial;
+    // 머티리얼 패키지와 그 대표 에셋이다(PH7b1b).
+    RootRef<Package> surfacePackages[2];
+    ObjectHandle surfaceIce;
+    ObjectHandle surfacePlain;
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
@@ -2432,6 +2518,184 @@ TEST(MeshMaterial_OverrideResolvesThroughLoader) {
     CHECK(!rig.Material(box).overridden && rig.Material(box).material == BodyMaterial{});
     CHECK(rig.Loader()->FindLease(box, BodyMaterialResolverSubsystem::BodyMaterialAssetSlot) ==
           nullptr);
+}
+
+// PhysicsModule 7.1.32절 PH7b1b 머티리얼 슬롯 0: 메시 물리 재질이 없으면 메시 슬롯 0 머티리얼의
+// 물리 재질이 단순 형상 재질이다(사본 slotMaterials). 메시 물리 재질이 있으면 그것이 앞선다.
+TEST(MeshMaterial_SlotZeroMaterialPhysicalMaterial) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshSlotIce, actor, mesh));
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.HasBody(mesh));
+    CHECK(IsIce(rig.Material(mesh).material));
+    REQUIRE(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
+        const Array<BodyMaterial>& slots = target.LoadedMeshInfo().slotMaterials;
+        CHECK(slots.Size() == SlotsA && IsIce(slots[0]) && slots[1] == BodyMaterial{});
+        return Result<void>::Success();
+    }));
+
+    // MeshA는 메시 물리 재질도 슬롯 머티리얼도 없어 기본이다.
+    REQUIRE(rig.SetMesh(mesh, MeshA));
+    REQUIRE(rig.Settle());
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+}
+
+// PhysicsModule 7.1.32절 PH7b1b override 머티리얼: 등록 때 요청이 대기면 시작을 미루고 body를
+// 만들지 않는다. 오면 그 머티리얼의 물리 재질로 body를 만든다(슬롯 0 — 메시 슬롯 머티리얼보다
+// 앞선다). 게임 중 SetMaterial은 새 값이 올 때까지 지금 값을 두고, 오면 접촉 값만 바꾼다(질량 유지
+// — UE SetMaterial). 물리 재질 없는 머티리얼은 엔진 기본, override를 지우면 메시 슬롯 재질이다.
+TEST(MeshMaterial_OverrideMaterialSlotZero) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    auto spawned = rig.world->SpawnActorDeferred<EmptyActor>();
+    REQUIRE(spawned);
+    const ObjectHandle actor = spawned.Value();
+    auto added = rig.world->AddComponent<StaticMeshComponent>(actor);
+    REQUIRE(added);
+    const ObjectHandle mesh = added.Value();
+    REQUIRE(rig.SetMesh(mesh, MeshA));
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfaceIce));
+    REQUIRE(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
+        target.SetMobility(ComponentMobility::Movable);
+        target.SetSimulatePhysics(true);
+        return Result<void>::Success();
+    }));
+    REQUIRE(rig.world->FinishSpawning(actor));
+    CHECK(rig.Loader()->IsPending(mesh, ComponentMaterialSlotFirst) && !rig.Playing(actor));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.world->Tick(FrameSeconds));
+    CHECK(rig.HasBody(mesh) && rig.Playing(actor));
+    CHECK(IsIce(rig.Material(mesh).material));
+    const double iceMass = rig.BodyMass(mesh);
+    CHECK(iceMass > 0.0);
+
+    // 게임 중 바꿈: 새 값까지 얼음을 두고, 오면 기본 마찰이지만 질량은 그대로다.
+    REQUIRE(rig.SetSurface(mesh, 0, MaterialSurfacePlain));
+    CHECK(IsIce(rig.Material(mesh).material));
+    REQUIRE(rig.Settle());
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+    CHECK(rig.BodyMass(mesh) == iceMass);
+
+    // override를 지우면 메시 슬롯 머티리얼(MeshSlotIce 슬롯 0 = 얼음)이다.
+    REQUIRE(rig.SetMesh(mesh, MeshSlotIce));
+    REQUIRE(rig.Settle());
+    CHECK(rig.Material(mesh).material == BodyMaterial{});
+    REQUIRE(rig.SetSurface(mesh, 0, 0));
+    CHECK(IsIce(rig.Material(mesh).material));
+}
+
+// PhysicsModule 7.1.32절 PH7b1b override 수 상한: override가 ComponentMaterialSlotCount를 넘으면
+// 등록을 거부한다(오류 로그 — 조용히 자르지 않는다). 등록된 동안 상한 밖 슬롯을 정하면
+// CapacityExceeded다. 로드에 실패한 머티리얼은 메시 슬롯 재질을 쓴다(Warning).
+TEST(MeshMaterial_OverrideSlotLimitAndFailure) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    auto spawned = rig.world->SpawnActorDeferred<EmptyActor>();
+    REQUIRE(spawned);
+    auto added = rig.world->AddComponent<StaticMeshComponent>(spawned.Value());
+    REQUIRE(added);
+    REQUIRE(rig.SetSurface(added.Value(), static_cast<int32>(ComponentMaterialSlotCount),
+                           MaterialSurfacePlain));
+    (void)rig.world->FinishSpawning(spawned.Value());
+    auto registered = rig.world->With<StaticMeshComponent>(
+        added.Value(), [](StaticMeshComponent& target) noexcept { return target.IsRegistered(); });
+    CHECK(!registered || !registered.Value());
+
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshSlotIce, actor, mesh));
+    REQUIRE(rig.Settle());
+    SoftObjectRef<MaterialBase> plain(rig.allocator);
+    REQUIRE(plain.TryAssign(FixedId(MaterialSurfacePlain), {}));
+    auto beyond = rig.world->With<MeshComponent>(mesh, [&](MeshComponent& target) noexcept {
+        return target.SetMaterial(static_cast<int32>(ComponentMaterialSlotCount), plain);
+    });
+    CHECK(!beyond && beyond.Error() == ErrorCode::CapacityExceeded);
+
+    // 매니페스트에 없는 머티리얼: 요청 실패 Warning, 메시 슬롯 재질(얼음)을 쓴다.
+    const uint32 before = logs.MaterialWarnings();
+    REQUIRE(rig.SetSurface(mesh, 0, MissingMesh));
+    CHECK(IsIce(rig.Material(mesh).material));
+    CHECK(!rig.Loader()->IsPending(mesh, ComponentMaterialSlotFirst));
+    CHECK(logs.MaterialWarnings() == before + 1);
+}
+
+// PhysicsModule 7.1.32절 PH7b1b 기다림 풀기: 등록 때 요청이 대기 중에 null로 지우거나(마지막 대기
+// 슬롯) 비동기로 실패해도(메시 에셋 — 다른 클래스) body를 만든다. 받은 값이 있던 슬롯이 곧바로
+// 실패하면 메시 슬롯 재질로 돌아간다. 슬롯 1 override는 단순 형상 재질을 바꾸지 않는다. 뒤쪽 null은
+// 상한에 세지 않는다.
+TEST(MeshMaterial_OverrideSettlingAndFailures) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    const auto spawnWith = [&](uint64 mesh, uint64 surface, ObjectHandle& actor,
+                               ObjectHandle& component) noexcept {
+        auto spawned = rig.world->SpawnActorDeferred<EmptyActor>();
+        if (!spawned) {
+            return false;
+        }
+
+        actor = spawned.Value();
+        auto added = rig.world->AddComponent<StaticMeshComponent>(actor);
+        if (!added) {
+            return false;
+        }
+
+        component = added.Value();
+        return rig.SetMesh(component, mesh) && rig.SetSurface(component, 0, surface) &&
+               rig.world->FinishSpawning(actor).IsOk();
+    };
+
+    // 대기 중 null로 지움: 기다림이 풀려 메시가 오면 body를 만든다(메시 슬롯 얼음).
+    ObjectHandle clearedActor;
+    ObjectHandle cleared;
+    REQUIRE(spawnWith(MeshSlotIce, MaterialSurfacePlain, clearedActor, cleared));
+    REQUIRE(rig.SetSurface(cleared, 0, 0));
+    REQUIRE(rig.Settle());
+    CHECK(rig.HasBody(cleared) && IsIce(rig.Material(cleared).material));
+
+    // 비동기 실패(메시 에셋은 머티리얼이 아니다 — TypeMismatch): body를 만들고 메시 슬롯 재질이다.
+    ObjectHandle wrongActor;
+    ObjectHandle wrong;
+    uint32 before = logs.MaterialWarnings();
+    REQUIRE(spawnWith(MeshSlotIce, MeshA, wrongActor, wrong));
+    REQUIRE(rig.Settle());
+    CHECK(rig.HasBody(wrong) && IsIce(rig.Material(wrong).material));
+    CHECK(logs.MaterialWarnings() == before + 1);
+
+    // 받은 값(엔진 기본)이 있던 슬롯이 곧바로 실패하면 메시 슬롯 재질(얼음)이다.
+    REQUIRE(rig.SetSurface(wrong, 0, MaterialSurfacePlain));
+    REQUIRE(rig.Settle());
+    CHECK(rig.Material(wrong).material == BodyMaterial{});
+    REQUIRE(rig.SetSurface(wrong, 0, MissingMesh));
+    CHECK(IsIce(rig.Material(wrong).material));
+
+    // 슬롯 1 override는 단순 형상 재질(슬롯 0)을 바꾸지 않는다.
+    REQUIRE(rig.SetSurface(wrong, 0, 0));
+    REQUIRE(rig.SetSurface(wrong, 1, MaterialSurfacePlain));
+    REQUIRE(rig.Settle());
+    CHECK(IsIce(rig.Material(wrong).material));
+
+    // 뒤쪽 null은 상한에 세지 않는다: 상한 밖 null 슬롯을 둔 컴포넌트도 등록된다.
+    auto spawned = rig.world->SpawnActorDeferred<EmptyActor>();
+    REQUIRE(spawned);
+    auto added = rig.world->AddComponent<StaticMeshComponent>(spawned.Value());
+    REQUIRE(added);
+    REQUIRE(rig.SetSurface(added.Value(), static_cast<int32>(ComponentMaterialSlotCount), 0));
+    REQUIRE(rig.world->FinishSpawning(spawned.Value()));
+    auto registered = rig.world->With<StaticMeshComponent>(
+        added.Value(), [](StaticMeshComponent& target) noexcept { return target.IsRegistered(); });
+    CHECK(registered && registered.Value());
 }
 
 } // namespace static_mesh_load_tests_file

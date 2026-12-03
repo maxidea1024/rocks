@@ -817,6 +817,15 @@ Result<TickTarget> TickScheduler::TargetOf(TickHandle handle) const noexcept {
     return Result<TickTarget>::Success(entry->registration.target);
 }
 
+Result<TickRegistration> TickScheduler::RegistrationOf(TickHandle handle) const noexcept {
+    const Entry* entry = entries_.Find(handle.slot);
+    if (entry == nullptr || entry->removed) {
+        return Result<TickRegistration>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<TickRegistration>::Success(entry->registration);
+}
+
 TickStats TickScheduler::Stats() const noexcept {
     TickStats stats;
     for (const Entry& entry : entries_) {
