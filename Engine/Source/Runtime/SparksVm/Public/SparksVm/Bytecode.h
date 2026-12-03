@@ -156,6 +156,10 @@ struct BytecodeTypeField {
     // CLASS 필드만(형식 8 — ScriptRuntime SR-D3): FieldId와 attribute bit.
     BytecodeStableId id{};
     uint32 attributes = 0;
+    // CLASS 필드만(형식 9 — ScriptRuntime 10절): 객체 필드(`T?` — Ref 1 slot)의 대상 TypeId(엔진
+    // 타입은 binding schema 타입 id, Sparks 클래스는 manifest TypeId). 객체 필드가 아니거나 발급
+    // 대기면 0.
+    BytecodeStableId targetId{};
     uint32 formerName = NoBytecodeIndex;
     // CLASS 필드만(형식 v6 — SparksReload 5절): 형태 표기(타입 표기의 Sparks struct·enum 뒤에
     // `{…}`로 배치·case를 펼친 글자 — 펼칠 것이 없으면 타입 표기와 같은 번호). reload는 타입과
@@ -211,6 +215,9 @@ struct BytecodeClass {
     uint16 slots[BytecodeBankCount] = {}; // 자기 필드의 bank별 slot 수
     uint32 initializer = NoBytecodeIndex; // `<Class>.$init` 함수 번호
     BytecodeStableId id{};                // TypeId(형식 8 — 발급 대기면 0)
+    // 기반의 TypeId다(형식 9 — ScriptRuntime 10절): 엔진 기반은 binding schema 타입 id, Sparks
+    // 기반은 그 클래스의 TypeId(발급 대기면 0). 기반이 없으면 0이다.
+    BytecodeStableId baseId{};
 };
 
 struct BytecodeHook {
