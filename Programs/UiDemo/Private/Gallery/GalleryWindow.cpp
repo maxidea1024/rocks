@@ -8,6 +8,7 @@
 #include "IconsPage.h"
 #include "Outliner/OutlinerPage.h"
 #include "OutputLog/OutputLogView.h"
+#include "ProjectSettings/ProjectSettingsView.h"
 #include "TextPage.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -68,7 +69,45 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
     }
 
     return gallery::BuildMainMenu(context_, app, definitions_, *commands_, window, area,
-                                  browserDock_, layout_.docking);
+                                  browserDock_, layout_.docking, &openProjectSettings_);
+}
+
+void GalleryWindow::SetProjectSettingsOpen(Delegate<void()>&& callback) noexcept {
+    openProjectSettings_ = Move(callback);
+}
+
+Result<SharedPtr<DockManager>> GalleryWindow::CreateProjectSettings() noexcept {
+    if (!projectSettings_) {
+        auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
+        if (!shaper) {
+            return Result<SharedPtr<DockManager>>::Failure(shaper.Error());
+        }
+
+        auto view = SharedPtr<ProjectSettingsView>::TryMake(allocator_, allocator_, context_,
+                                                            shaper.Value());
+        if (!view) {
+            return Result<SharedPtr<DockManager>>::Failure(view.Error());
+        }
+
+        auto initialized = view.Value()->Initialize();
+        if (!initialized) {
+            return Result<SharedPtr<DockManager>>::Failure(initialized.Error());
+        }
+
+        projectSettings_ = view.Value();
+    }
+
+    auto dock = SharedPtr<DockManager>::TryMake(allocator_, allocator_);
+    if (!dock) {
+        return dock;
+    }
+
+    auto added = AddTab(*dock.Value(), "Project Settings", projectSettings_);
+    if (!added) {
+        return Result<SharedPtr<DockManager>>::Failure(added.Error());
+    }
+
+    return dock;
 }
 
 const SharedPtr<CommandList>& GalleryWindow::Commands() const noexcept {

@@ -404,6 +404,24 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
+        gallery.SetProjectSettingsOpen(
+            Delegate<void()>::CreateLambda([&gallery, &windows]() noexcept {
+                if (windows.ActivateProjectSettings()) {
+                    return;
+                }
+
+                auto settings = gallery.CreateProjectSettings();
+                if (settings) {
+                    auto opened = windows.OpenProjectSettings(settings.Value());
+                    if (!opened) {
+                        Log::Warning(LogUiDemo, "Project Settings window could not open: {Error}",
+                                     ErrorCodeName(opened.Error()));
+                    }
+                } else {
+                    Log::Warning(LogUiDemo, "Project Settings could not be created: {Error}",
+                                 ErrorCodeName(settings.Error()));
+                }
+            }));
         windows.SetOsFileDragHandler(DockWindows::OsFileDragHandler::CreateLambda(
             [&gallery](DockManager& target, platform::OsFileDragPhase phase, Vec2 position,
                        Span<const String> paths, bool& repaint) noexcept {

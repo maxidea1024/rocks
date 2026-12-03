@@ -34,6 +34,7 @@ class BrowserView;
 class OutlinerView;
 class LogBuffer;
 class OutputLogView;
+class ProjectSettingsView;
 
 class GalleryWindow {
 public:
@@ -67,6 +68,8 @@ public:
     // 들어가 단축키로도 실행된다. 한 번만 부른다.
     Result<SharedPtr<MenuBar>> BuildMainMenu(Application& app, platform::Window& window,
                                              const SharedPtr<DockManager>& area) noexcept;
+    void SetProjectSettingsOpen(Delegate<void()>&& callback) noexcept;
+    Result<SharedPtr<DockManager>> CreateProjectSettings() noexcept;
 
     // 탭의 행 격자와 배치 탭의 도킹 영역이다(Create 뒤에만 유효하다 — self-test가 쓴다).
     const GalleryGrid* Widgets() const noexcept;
@@ -118,6 +121,8 @@ private:
     SharedPtr<DockManager> browserDock_;
     SharedPtr<LogBuffer> logBuffer_;
     SharedPtr<OutputLogView> outputLog_;
+    SharedPtr<ProjectSettingsView> projectSettings_;
+    Delegate<void()> openProjectSettings_;
     config::ConfigContext* config_ = nullptr;
     GalleryRichTextSamples richText_;
 };

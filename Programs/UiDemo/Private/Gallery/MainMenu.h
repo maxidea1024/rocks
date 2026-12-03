@@ -13,11 +13,10 @@
 namespace rocks::ui::gallery {
 
 // definitions·commands(바인딩은 commands가 가리킨다)·window·area는 메뉴 막대보다 오래 살아야 한다.
-Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& app,
-                                         CommandSet& definitions, CommandList& commands,
-                                         platform::Window& window,
-                                         const SharedPtr<DockManager>& area,
-                                         const SharedPtr<DockManager>& browserDock,
-                                         const SharedPtr<DockManager>& layoutDock) noexcept;
+Result<SharedPtr<MenuBar>>
+BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions,
+              CommandList& commands, platform::Window& window, const SharedPtr<DockManager>& area,
+              const SharedPtr<DockManager>& browserDock, const SharedPtr<DockManager>& layoutDock,
+              Delegate<void()>* openProjectSettings) noexcept;
 
 } // namespace rocks::ui::gallery

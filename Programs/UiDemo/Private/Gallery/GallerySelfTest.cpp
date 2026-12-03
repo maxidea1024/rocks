@@ -9,6 +9,7 @@
 #include "Outliner/OutlinerRow.h"
 #include "Outliner/OutlinerView.h"
 #include "OutputLog/OutputLogView.h"
+#include "ProjectSettings/ProjectSettingsView.h"
 #include "RichText/GalleryRichTextSamples.h"
 
 #include <Platform/Clock.h>
@@ -26,6 +27,7 @@
 #include <ToolElements/Colors/ColorSpectrum.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Application/Application.h>
@@ -37,6 +39,7 @@
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -2332,10 +2335,97 @@ bool VerifySpectrumEdgeDrag(Allocator& allocator) noexcept {
     return true;
 }
 
+bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcept {
+    ProjectSettingsView* settingsView = nullptr;
+    EditableTextBox* projectName = nullptr;
+    {
+        auto dock = gallery.CreateProjectSettings();
+        if (!dock) {
+            return false;
+        }
+
+        Application app(allocator);
+        ROCKS_ON_SCOPE_EXIT {
+            app.Shutdown();
+        };
+        app.SetRoot(dock.Value());
+        const Geometry viewport = Geometry::Root({1100, 760}, {});
+        if (!app.UpdatePaintCache(viewport, 1)) {
+            return false;
+        }
+
+        settingsView = FindActive<ProjectSettingsView>(*dock.Value());
+        if (!settingsView || settingsView->SelectedSection() != 1 ||
+            !FindLabel(*settingsView, "Default GameMode") ||
+            !FindLabel(*settingsView, "Editor Template Map Overrides")) {
+            return false;
+        }
+
+        settingsView->SelectSection(0);
+        auto* nameRow = Ancestor<HorizontalStack>(FindLabel(*settingsView, "Project Name"));
+        projectName = nameRow ? FindActive<EditableTextBox>(*nameRow) : nullptr;
+        if (!projectName || !projectName->Editor().SetText("Review Sample")) {
+            return false;
+        }
+
+        settingsView->SelectSection(1);
+        settingsView->SelectSection(0);
+        if (projectName->Editor().GetText() != "Review Sample") {
+            return false;
+        }
+
+        settingsView->SelectSection(4);
+        auto* priorityRow = Ancestor<HorizontalStack>(FindLabel(*settingsView, "Priority"));
+        auto* priority = priorityRow ? FindActive<SpinBox>(*priorityRow) : nullptr;
+        if (!priority || priority->GetNumericKind() != NumericKind::Int32 ||
+            !priority->SetValue(-1) || priority->Value() != -1) {
+            return false;
+        }
+
+        settingsView->SelectSection(8);
+        auto* sampleRateRow = Ancestor<HorizontalStack>(FindLabel(*settingsView, "Sample Rate"));
+        auto* sampleRate = sampleRateRow ? FindActive<SpinBox>(*sampleRateRow) : nullptr;
+        if (!sampleRate || sampleRate->GetNumericKind() != NumericKind::UInt32 ||
+            !sampleRate->SetValue(-1) || sampleRate->Value() != 1 || !sampleRate->SetValue(2.7) ||
+            sampleRate->Value() != 3 || !sampleRate->SetValue(48000)) {
+            return false;
+        }
+
+        settingsView->SelectSection(-1);
+        if (!app.UpdatePaintCache(viewport, 1) || !settingsView->Search() ||
+            !app.SetFocus(0, settingsView->Search()->Box()->Editor())) {
+            return false;
+        }
+
+        for (char letter : StringView("zznomatch")) {
+            if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+                return false;
+            }
+        }
+
+        if (!FindLabel(*settingsView, "No matching settings") ||
+            FindLabel(*settingsView, "Engine - Input")) {
+            return false;
+        }
+
+        settingsView->Search()->Clear(0);
+        settingsView->SelectSection(0);
+    }
+
+    auto reopened = gallery.CreateProjectSettings();
+    return reopened && FindActive<ProjectSettingsView>(*reopened.Value()) == settingsView &&
+           projectName && projectName->Editor().GetText() == "Review Sample";
+}
+
 } // namespace
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                   const SharedPtr<DockManager>& area) noexcept {
+    if (!VerifyProjectSettings(allocator, gallery)) {
+        Log::Error(LogGallerySelfTest, "Project Settings verification failed");
+        return LayoutFailed;
+    }
+
     if (!VerifyOsFileDrag(allocator)) {
         Log::Error(LogGallerySelfTest, "Native file drag verification failed");
         return DragDropResultFailed;

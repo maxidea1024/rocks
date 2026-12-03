@@ -63,12 +63,11 @@ Delegate<void()> LogCommand(StringView label) noexcept {
 
 } // namespace
 
-Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& app,
-                                         CommandSet& definitions, CommandList& commands,
-                                         platform::Window& window,
-                                         const SharedPtr<DockManager>& area,
-                                         const SharedPtr<DockManager>& browserDock,
-                                         const SharedPtr<DockManager>& layoutDock) noexcept {
+Result<SharedPtr<MenuBar>>
+BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions,
+              CommandList& commands, platform::Window& window, const SharedPtr<DockManager>& area,
+              const SharedPtr<DockManager>& browserDock, const SharedPtr<DockManager>& layoutDock,
+              Delegate<void()>* openProjectSettings) noexcept {
     Allocator& allocator = context.allocator;
     // 명령 정의(UE UI_COMMAND — 라벨·설명·기본 단축키)다.
     const CommandSpec specs[] = {
@@ -231,8 +230,16 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
         DockManager* browser = browserDock.Get();
         DockManager* layout = layoutDock.Get();
         added = bar.Value()->AddMenu(
-            "View", MenuFill::CreateLambda([command, tabs, activate, browser,
+            "View", MenuFill::CreateLambda([command, tabs, activate, browser, openProjectSettings,
                                             layout](MenuBuilder& menu) noexcept -> Result<void> {
+                menu.BeginSection("Settings");
+                menu.AddEntry(
+                    "Project Settings...",
+                    {.execute = Delegate<void()>::CreateLambda([openProjectSettings]() noexcept {
+                         if (openProjectSettings) {
+                             openProjectSettings->ExecuteIfBound();
+                         }
+                     })});
                 // 탭 항목은 그 탭을 앞으로 가져온다(라디오 — 지금 앞에 있는 탭).
                 menu.BeginSection("Tabs");
                 constexpr StringView Tabs[] = {

@@ -40,6 +40,8 @@ public:
     // 전에 부른다.
     void SetFrameStats(bool enabled) noexcept;
     void SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept;
+    bool ActivateProjectSettings() noexcept;
+    Result<void> OpenProjectSettings(const SharedPtr<DockManager>& area) noexcept;
     // 떠 있는 도킹 창의 OS 아이콘(19.6절)과 스포이드 커서 그림(25.2절)이다. 둘 다 이 객체보다 오래
     // 살아야 한다. Run 전에 부른다.
     void SetWindowImages(Span<const platform::WindowIconImage> icons,
@@ -73,6 +75,7 @@ private:
         // 크기 조절 modal 루프 안의 실시간 그리기가 실패한 원인이다(Run이 다음 차례에 돌려준다).
         ErrorCode liveResizeError = ErrorCode::None;
         bool osFileDragOver = false;
+        bool standalone = false;
         SharedPtr<DragOperation> osFileDrag;
         // 창의 텍스트 입력 서비스다(19.2절 — 만들지 못하면 IME 글자가 Text 이벤트로 온다).
         SharedPtr<WindowTextInput> textInput;
@@ -87,7 +90,7 @@ private:
         uint32 statsIndex = 0;
     };
     Result<SlotHandle> Add(UniquePtr<platform::Window> window, const SharedPtr<DockManager>& area,
-                           StringView title) noexcept;
+                           StringView title, bool standalone = false) noexcept;
     // Custom 창이면 제목 막대와 테두리를 만들어 루트로 둔다(창 버튼은 그 창의 동작에 건다).
     // OS 테두리 주 창의 내용 위 줄에 주 메뉴를 둔다.
     Result<void> AttachMenuRow(Surface& host) noexcept;
@@ -122,6 +125,7 @@ private:
     // 모든 창이 함께 쓰는 스타일 등록부다(첫 창을 만들 때 — 앱 스타일은 EditorStyle, 20.11절).
     SharedPtr<StyleRegistry> styles_;
     SlotHandle primary_{};
+    SlotHandle projectSettings_{};
 };
 
 } // namespace rocks::ui

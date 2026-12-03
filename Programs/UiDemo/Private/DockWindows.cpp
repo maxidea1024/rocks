@@ -253,7 +253,8 @@ Result<void> DockWindows::AttachChrome(Surface& host, StringView title, bool mai
 }
 
 Result<SlotHandle> DockWindows::Add(UniquePtr<platform::Window> window,
-                                    const SharedPtr<DockManager>& area, StringView title) noexcept {
+                                    const SharedPtr<DockManager>& area, StringView title,
+                                    bool standalone) noexcept {
     auto surface =
         UniquePtr<Surface>::TryMake(allocator_, allocator_, renderer_, Move(window), area);
     if (!surface) {
@@ -261,8 +262,9 @@ Result<SlotHandle> DockWindows::Add(UniquePtr<platform::Window> window,
     }
 
     auto& host = *surface.Value();
+    host.standalone = standalone;
 
-    if (osFileDrag_) {
+    if (osFileDrag_ && !standalone) {
         auto operation = SharedPtr<OsFileDragOperation>::TryMake(allocator_);
         if (!operation) {
             return Result<SlotHandle>::Failure(operation.Error());
@@ -342,7 +344,7 @@ Result<SlotHandle> DockWindows::Add(UniquePtr<platform::Window> window,
 
     host.app.SetVectorImageResolver(&icons_);
     host.surfaces.SetVectorImages(&icons_);
-    auto initialized = host.app.SetCommands({}, commands_);
+    auto initialized = standalone ? Result<void>::Success() : host.app.SetCommands({}, commands_);
     if (initialized) {
         initialized = host.queue.TryInitialize(1024);
     }
@@ -399,16 +401,64 @@ Result<SlotHandle> DockWindows::Add(UniquePtr<platform::Window> window,
         return slot;
     }
 
-    area->SetWindowHitTest(
-        DockWindowHitTest::CreateLambda([this, source = &host](Vec2 point, Vec2& client) noexcept {
-            return FindArea(*source, point, client);
-        }));
-    area->SetOnExternalDrop(Delegate<void(StringView, Vec2)>::CreateLambda(
-        [this, source = &host](StringView id, Vec2 p) noexcept {
-            // 대상 창이나 스왑 체인을 만들지 못하면 패널은 원래 창에 남는다.
-            (void)FloatTab(*source, id, p);
-        }));
+    if (!standalone) {
+        area->SetWindowHitTest(DockWindowHitTest::CreateLambda(
+            [this, source = &host](Vec2 point, Vec2& client) noexcept {
+                return FindArea(*source, point, client);
+            }));
+        area->SetOnExternalDrop(Delegate<void(StringView, Vec2)>::CreateLambda(
+            [this, source = &host](StringView id, Vec2 p) noexcept {
+                // 대상 창이나 스왑 체인을 만들지 못하면 패널은 원래 창에 남는다.
+                (void)FloatTab(*source, id, p);
+            }));
+    }
     return slot;
+}
+
+bool DockWindows::ActivateProjectSettings() noexcept {
+    if (!windows_.IsValid(projectSettings_)) {
+        return false;
+    }
+    auto& window = *windows_[projectSettings_]->window;
+    window.ClearCloseRequest();
+    window.ShowAndActivate();
+    return true;
+}
+
+Result<void> DockWindows::OpenProjectSettings(const SharedPtr<DockManager>& area) noexcept {
+    if (!area) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (ActivateProjectSettings()) {
+        return Result<void>::Success();
+    }
+
+    platform::WindowDesc desc;
+    desc.title = "Project Settings";
+    desc.width = 1100;
+    desc.height = 760;
+    desc.centerInWorkArea = true;
+    desc.frame = platform::WindowFrame::Custom;
+    desc.icons = windowIcons_;
+    auto window = platform::Window::Create(allocator_, desc);
+    if (!window && window.Error() == ErrorCode::Unsupported) {
+        desc.frame = platform::WindowFrame::System;
+        window = platform::Window::Create(allocator_, desc);
+    }
+
+    if (!window) {
+        return Result<void>::Failure(window.Error());
+    }
+
+    auto added = Add(Move(window.Value()), area, "Project Settings", true);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    projectSettings_ = added.Value();
+    windows_[projectSettings_]->window->ShowAndActivate();
+    return Result<void>::Success();
 }
 
 SharedPtr<DockManager> DockWindows::FindArea(Surface& source, Vec2 point,
@@ -419,6 +469,9 @@ SharedPtr<DockManager> DockWindows::FindArea(Surface& source, Vec2 point,
     }
 
     for (const auto& other : windows_) {
+        if (other->standalone) {
+            continue;
+        }
         if (other->window->IsCloseRequested() ||
             !other->window->IsAtDesktopPoint(desktop.Value())) {
             continue;
@@ -810,6 +863,9 @@ uint32 DockWindows::IdleWaitMilliseconds() const noexcept {
 }
 
 Result<void> DockWindows::ReturnTabs(Surface& surface) noexcept {
+    if (surface.standalone) {
+        return Result<void>::Success();
+    }
     while (surface.area->RegisteredCount()) {
         const auto info = surface.area->TabInfo(0);
         if (!info) {
