@@ -45,8 +45,8 @@ constexpr bool RuntimeConvexHulls = !ROCKS_BUILD_RELEASE;
 // 오류: bulk를 못 읽음(그 오류 — Warning), 할당 실패.
 Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& cooked,
                                                const BulkDataRef& ref, const Package& package,
-                                               Allocator& allocator, const char* what,
-                                               usize index) noexcept {
+                                               Allocator& allocator, const char* what, usize index,
+                                               Span<const uint16> materialSlots = {}) noexcept {
     using ShapeResult = Result<SharedPtr<CookedShape>>;
     auto bytes = package.BulkBytes(ref);
     if (!bytes) {
@@ -67,6 +67,10 @@ Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& 
 
     made.Value()->format = cooked.format;
     made.Value()->hash = ref.hash;
+    if (auto copied = made.Value()->materialSlots.TryAppend(materialSlots); !copied) {
+        return ShapeResult::Failure(copied.Error());
+    }
+
     return ShapeResult::Success(Move(made.Value()));
 }
 
@@ -232,8 +236,9 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto shape = ReadCookedShape(cooked, cooked.triangles, *package,
-                                 out.collisionElements.GetAllocator(), "triangle mesh", 0);
+    auto shape =
+        ReadCookedShape(cooked, cooked.triangles, *package, out.collisionElements.GetAllocator(),
+                        "triangle mesh", 0, cooked.triangleSlots.View());
     if (!shape) {
         return Result<void>::Failure(shape.Error());
     }
@@ -314,6 +319,11 @@ Result<void> ShareOrCopyCooked(const SharedPtr<CookedShape>& source, Allocator& 
 
     made.Value()->format = source->format;
     made.Value()->hash = source->hash;
+    if (auto copied = made.Value()->materialSlots.TryAppend(source->materialSlots.View());
+        !copied) {
+        return copied;
+    }
+
     target = Move(made.Value());
     return Result<void>::Success();
 }
