@@ -48,9 +48,4 @@ inline constexpr uint32 EyeDropperCursorSizes[] = {32, 48, 64, 96};
 // 스포이드 끝(그림 왼쪽 아래)이다.
 inline constexpr Vec2 EyeDropperCursorHotspot{0.12f, 0.98f};
 
-// 창에 스포이드 커서 그림을 건다(25.2절). 그림이 없으면 아무것도 하지 않고, 실패는 원인을 로그로
-// 남긴다(창은 Crosshair로 보인다).
-void ApplyEyeDropperCursor(platform::Window& window,
-                           Span<const platform::WindowIconImage> images) noexcept;
-
 } // namespace rocks::ui

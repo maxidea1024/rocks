@@ -37,6 +37,7 @@
 #include <MaterialCook/MaterialShaderBundles.h>
 #include <MaterialCook/MaterialShaderJobCounts.h>
 #include <MaterialCook/MaterialSourceImporter.h>
+#include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -2561,6 +2562,90 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
 
         CHECK(forwardPixel);
     }
+}
+
+// MS6b1(12.9절 MS6b 2항): 변형 판정은 부모 사슬 대비다 — 변형 아래 override 없는 자식·같은 값
+// 자식은 변형이 아니고 다른 값 자식은 변형이다. 루트와 같은 trait·루트 usage에 없는 이름 제거는
+// 변형이 아니다. 루트가 엔진 기본 머티리얼이면 trait는 세지 않고 static 값은 센다.
+TEST(MaterialCook_StaticVariantAgainstParent) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    constexpr usize InstanceCount = 7;
+    RootRef<Package> packages[InstanceCount];
+    ObjectHandle instances[InstanceCount];
+    constexpr uint64 FirstVariantIdValue = 0x9f0;
+    for (usize index = 0; index < InstanceCount; ++index) {
+        auto made = NewPackage(registry, access, asset_test::FixedId(FirstVariantIdValue + index),
+                               PackageKind::Editor);
+        REQUIRE(made);
+        packages[index] = Move(made.Value());
+        instances[index] = asset_test::Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), packages[index].Handle(), "");
+        REQUIRE(!instances[index].IsNull());
+    }
+
+    const Guid switchId{0x9f, 1};
+    // edit(value) 뒤 parent를 건다. flag가 있으면 그 static 스위치 값을 덮는다.
+    const auto setup = [&](usize index, ObjectHandle parent, int32 flag, auto&& edit) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            registry, instances[index], [&](MaterialInstance& value) noexcept {
+                if (flag >= 0) {
+                    material::StaticSwitchOverride item(registry.ObjectAllocator());
+                    item.key.parameterId = switchId;
+                    item.value = flag != 0;
+                    if (!value.staticSwitchOverrides.TryPushBack(Move(item))) {
+                        return false;
+                    }
+                }
+
+                return edit(value) &&
+                       registry.SetReference(access, instances[index], value.parent, parent).IsOk();
+            });
+    };
+    const auto none = [](MaterialInstance&) noexcept { return true; };
+    const auto variant = [&](usize index) noexcept {
+        auto judged = IsMaterialStaticVariant(registry, access, instances[index]);
+        return judged ? (judged.Value() ? 1 : 0) : -1;
+    };
+
+    REQUIRE(setup(0, scene.material, 1, none));
+    REQUIRE(setup(1, instances[0], -1, none));
+    REQUIRE(setup(2, instances[0], 1, none));
+    REQUIRE(setup(3, instances[0], 0, none));
+    REQUIRE(setup(4, scene.material, -1, [](MaterialInstance& value) noexcept {
+        value.traitOverrides.blendMode = BlendMode::Opaque;
+        return true;
+    }));
+    REQUIRE(setup(5, scene.material, -1, [&](MaterialInstance& value) noexcept {
+        auto name = registry.Names()->TryIntern("MaterialCookAbsentInput");
+        return name && value.traitOverrides.removedVertexInputs.TryPushBack(name.Value()).IsOk();
+    }));
+    REQUIRE(setup(6, scene.material, -1, [](MaterialInstance& value) noexcept {
+        value.traitOverrides.blendMode = BlendMode::Masked;
+        return true;
+    }));
+    CHECK(variant(0) == 1);
+    CHECK(variant(1) == 0);
+    CHECK(variant(2) == 0);
+    CHECK(variant(3) == 1);
+    CHECK(variant(4) == 0);
+    CHECK(variant(5) == 0);
+    CHECK(variant(6) == 1);
+
+    // 엔진 기본 머티리얼 루트: trait는 세지 않고 static 값은 센다.
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [](Material& value) noexcept {
+            value.traits.engineDefaultMaterial = true;
+            return true;
+        }));
+    CHECK(variant(6) == 0);
+    CHECK(variant(0) == 1);
+    CHECK(IsMaterialStaticVariant(registry, access, ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(IsMaterialStaticVariant(registry, access, scene.material).Error() ==
+          ErrorCode::TypeMismatch);
 }
 
 ROCKS_SHADER_TYPE_NAME(NeverMaterialName, "MaterialCookNeverMaterial");

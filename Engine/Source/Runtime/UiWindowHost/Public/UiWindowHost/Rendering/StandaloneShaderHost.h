@@ -1,0 +1,53 @@
+#pragma once
+
+#include <Core/Memory/Allocator.h>
+#include <Core/Text/StringView.h>
+#include <Graphics/Device.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/ShaderSet.h>
+
+namespace rocks::ui {
+
+// 엔진 렌더러 없이 UI만 그리는 프로그램(UiDemo, Rocks Lens, 장면이 붙기 전의 Rocks Strata)의 셰이더
+// 연결이다(Docs/Design/UiToolkit 33.7절, RenderBase 9.12절 RR11). Sandbox self-test와 같은 순서다:
+// 엔진 셰이더 호스트(render::EngineShaderHost)를 호스트 서비스로 붙이고 엔진 모듈 묶음을 시작하면
+// 각 모듈이 셰이더 타입을 등록하고(RenderBase 엔진 타입, UiRender UI 타입) 개발 구성에서는
+// DevelopmentShaderProvider 모듈이 공급자를 붙인다. Freeze 뒤 장치마다 셰이더 집합을 연다
+// (StandaloneUiLaneProcessor). Release 실행 파일에는 공급자가 없어 집합을 열지 못한다(쿠킹된 셰이더
+// 라이브러리를 읽는 경로는 쿠킹 단계 몫). 엔진 렌더러를 쓰는 프로그램은 이것 대신 엔진 lane에
+// UiLaneRenderer를 단다.
+//
+// 사용 예:
+//   StandaloneShaderHost host(context.Modules());   // 프로세스 앞부분에서 한 번, 장치보다 먼저
+//   if (!host.IsReady()) { return 2; }
+//   StandaloneUiLaneProcessor processor(allocator); // 렌더 lane 처리기(장치마다 집합을 연다)
+class ROCKS_UIWINDOWHOST_API StandaloneShaderHost {
+public:
+    // 호스트를 붙이고 엔진 모듈 묶음을 시작해 Freeze한다. 실패는 원인을 Error로 남기고
+    // IsReady가 거짓이다(붙인 것은 소멸자가 거꾸로 푼다).
+    explicit StandaloneShaderHost(ModuleLoader& modules) noexcept;
+    ~StandaloneShaderHost() noexcept;
+
+    StandaloneShaderHost(const StandaloneShaderHost&) = delete;
+    StandaloneShaderHost& operator=(const StandaloneShaderHost&) = delete;
+
+    // 등록부를 Freeze했다(장치 집합을 열 수 있다).
+    bool IsReady() const noexcept {
+        return frozen_;
+    }
+
+    // 장치의 엔진 셰이더 집합(UI 셰이더 포함)을 resources로 연다. 렌더 lane 처리기가
+    // OnLaneStart에서 부른다(장치 소유 스레드). 실패: 호스트가 Freeze 전이거나 집합을 열지 못하면
+    // NotReady(원인은 resources.Problem()).
+    static Result<void> OpenShaders(render::EngineRenderResources& resources,
+                                    graphics::Device& device) noexcept;
+
+private:
+    ModuleLoader& modules_;
+    bool attached_ = false;
+    bool engineGroup_ = false;
+    bool frozen_ = false;
+};
+
+} // namespace rocks::ui

@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 70(초안) | 2026-12-04 | 12.9절 MS6b1 구현 `IsMaterialStaticVariant`(부모 사슬 대비 변형 판정) |
 | 69(초안) | 2026-12-04 | 12.9절 MS6b static 변형 인스턴스 설계(유효 집합·부모 대비 판정·번역 입력·쿠킹·로드 — UE 교차 검증 반영) |
 | 68(초안) | 2026-12-04 | 12.4절 인스턴스 패키지 = override 그대로, 12.9절 MS6a `ResolveMaterialInstanceParameters`(로드 때 부모 사슬 해석 — 렌더와 합의) |
 | 67(초안) | 2026-12-02 | 06-IR Surface "opacity": Opacity 출력 핀은 AlphaComposite에서만(교환 UXR17 — 기존 V5 판정으로 충족, 시험 추가) |

@@ -1,6 +1,5 @@
-#include "DemoShaders.h"
-
-#include "DemoLog.h"
+#include <UiWindowHost/Rendering/StandaloneShaderHost.h>
+#include <UiWindowHost/WindowHostLog.h>
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -23,9 +22,9 @@ render::EngineShaderHost& Host() noexcept {
 
 } // namespace
 
-DemoShaderHost::DemoShaderHost(ModuleLoader& modules) noexcept : modules_(modules) {
+StandaloneShaderHost::StandaloneShaderHost(ModuleLoader& modules) noexcept : modules_(modules) {
     if (auto attached = Host().Attach(modules.Services()); !attached) {
-        Log::Error(LogUiDemo, "The engine shader host could not be attached: {Error}",
+        Log::Error(LogUiWindowHost, "The engine shader host could not be attached: {Error}",
                    ErrorCodeName(attached.Error()));
         return;
     }
@@ -33,7 +32,7 @@ DemoShaderHost::DemoShaderHost(ModuleLoader& modules) noexcept : modules_(module
     attached_ = true;
     const ModuleLoadReport started = modules.StartEngineGroup();
     if (!started.IsOk()) {
-        Log::Error(LogUiDemo,
+        Log::Error(LogUiWindowHost,
                    "Engine modules could not start for the shader host: {Module} at {Stage}: "
                    "{Message}",
                    StringView(started.failed), StringView(started.stage),
@@ -45,7 +44,7 @@ DemoShaderHost::DemoShaderHost(ModuleLoader& modules) noexcept : modules_(module
     frozen_ = Host().Freeze().IsOk();
 }
 
-DemoShaderHost::~DemoShaderHost() noexcept {
+StandaloneShaderHost::~StandaloneShaderHost() noexcept {
     if (engineGroup_) {
         modules_.ShutdownEngineGroup();
     }
@@ -55,8 +54,8 @@ DemoShaderHost::~DemoShaderHost() noexcept {
     }
 }
 
-Result<void> OpenDemoShaders(render::EngineRenderResources& resources,
-                             graphics::Device& device) noexcept {
+Result<void> StandaloneShaderHost::OpenShaders(render::EngineRenderResources& resources,
+                                               graphics::Device& device) noexcept {
     if (!resources.Open(device, Host()) || resources.Shaders() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
