@@ -51,13 +51,14 @@
   | 잠금 툴팁 | "When locked, all axis values scale together so the object maintains its proportions in all directions." | 262행 |
 
 - 스핀: 대상이 하나일 때만 허용(`SetMultipleTargets(true)`면 끈다 — UE 528·573·653행). 회전 슬라이더 범위는 호출자가 넘긴다(UE 메타 UIMin·UIMax).
+- 구현(UW4d2b): 행 값 칸은 `TransformRowValue`(Inputs/ — 값 입력 + 배율 잠금, 디테일 격자가 행마다 쓴다), `TransformInputBox`는 [이름][TransformRowValue][ResetToDefaultButton] 세 줄과 이름 칸 오른쪽 클릭 Copy·Paste 메뉴, 클립보드 글자는 `TransformRowText`(FormatTransformRow·ParseTransformRow). Paste·기본값 복원은 성분마다 확정 콜백(Enter 사유)을 부른다.
 - 값 API: 행별 `Optional<double>` 성분 아홉(위치 X·Y·Z, Roll·Pitch·Yaw, 배율 X·Y·Z) — `SetComponent(TransformRow, index, Optional<double>)`·`GetComponent`. 회전은 Euler 그대로 지킨다(yaw 190은 190 — quaternion을 거치지 않는다, UE 디테일 패널 `bEditingRotationInUI`·SAdvanced 성분 경로 55·349–355행). 편의 `SetTransform(const Transform&)`은 보조이고 회전이 정규화된다고 주석에 적는다. 콜백 `OnComponentChanged(row, index, value)`·`OnComponentCommitted(row, index, value, commitKind)`, 끌기 시작·끝.
 - 배율 잠금(UE 디테일 패널 방식 — VectorInputBox `ConstrainVector`로 만든다):
   - 끌기 중: 끌기 시작 때 성분 비율을 잡아 두고(`SliderScaleRatio` 대응) 다른 축을 그 비율로 맞춘다 — 값이 0을 지나도 비율을 잃지 않는다(UE 1588–1640행).
   - 글자 확정: 새 값 / 옛 값 비율을 다른 축에 곱한다(UE 1863–1865행). 옛 값의 절댓값이 `TransformScaleRatioEpsilon`(1e-4 — UE `KINDA_SMALL_NUMBER`) 이하면 다른 축은 고치지 않는다(SAdvanced 1351–1369행 규칙).
   - 잠금 상태는 `SetPreserveScaleRatio(bool)`·`OnPreserveScaleRatioChanged`로 드러내고, 저장은 호출자가 사용자 설정 키 `TransformInput.PreserveScaleRatio`(UE `SelectionDetails.PreserveScaleRatio` 158·781행)로 한다(ColorThemeStore처럼 파일 위치는 앱이 정한다 — 갤러리는 UiDemo 설정에 쓴다).
 - 기본값 되돌리기: 행마다 `ResetToDefaultButton`. 보임 = "기본과 다르거나 값이 섞였을 때"(UE 1046–1113행 — 섞인 값도 보인다). 판단과 동작은 행 콜백 `DiffersFromDefault(row)`·`ResetToDefault(row)`로 받는다(UE `FResetToDefaultOverride` — 기본값은 호출자가 안다, 없으면 위치·회전 0, 배율 1을 쓰는 기본 구현).
-- 단위: 저장 cm·°. 위치 단위 표시는 옵션 `displayLocationUnits` 기본 false(UE `bDisplayUnitsOnComponentTransforms` 기본 false — `EditorProjectSettings.cpp` 77행, ComponentTransformDetails 147행), 회전 °는 기본 표시. UE보다 낫게: 표시를 끈 상태에서도 "1m"·"30cm" 입력을 cm로 바꿔 받는다(NumericUnitOptions 길이 변환).
+- 단위: 저장 cm·°. 위치 단위 표시는 옵션 `displayLocationUnits` 기본 false(UE `bDisplayUnitsOnComponentTransforms` 기본 false — `EditorProjectSettings.cpp` 77행, ComponentTransformDetails 147행), 회전 °는 기본 표시. 표시를 켜면(`displayLocationUnits`) 저장 단위 cm로 "1m"·"30cm" 입력을 받는다. 표시를 끈 상태의 단위 입력은 후속이다(NumericUnitOptions에 "단위 숨김" 표지가 필요 — UW4e 빈칸 목록).
 - 행 메뉴(이름 칸 오른쪽 클릭 — UE 495–496행): Copy·Paste. 형식은 UE `FVector::ToString`·`FRotator::ToString`과 같은 글자("X=1.000 Y=2.000 Z=3.000", "P=0.000 Y=90.000 R=0.000")이고 붙여넣기는 UE `InitFromString`처럼 키 순서 무관·빠진 키 실패. 클립보드는 Platform.
 - 미룸(이름을 적어 둔다): 행별 Relative/World 전환(UE 200–245행 — 대상 객체·부모가 필요, Strata ST6c), 배율 축 "Mirror {0} Axis"(UE 1129–1160행 — Transaction 뒤, Strata ST6c), 회전 표현 고르기 Euler 6종·Rotator·Quaternion·Axis And Angle(SAdvanced 918–978행 — 애니메이션 도구 단계).
 

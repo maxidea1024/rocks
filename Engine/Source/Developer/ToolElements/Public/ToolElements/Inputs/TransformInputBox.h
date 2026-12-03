@@ -1,0 +1,119 @@
+#pragma once
+
+#include <Core/Math/Transform.h>
+#include <ToolElements/Controls/ResetToDefaultButton.h>
+#include <ToolElements/Inputs/TransformRowValue.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+
+namespace rocks::ui {
+
+class TextLabel;
+
+// 이름 칸 최소 폭·오른쪽 여백이다(UE ComponentTransformDetails 240행).
+inline constexpr float TransformNameMinWidth = 50.0f;
+inline constexpr float TransformNamePaddingRight = 2.0f;
+// 행 사이 세로 간격이다(디테일 행 1px 선 대신 — 혼자 쓰는 변환 입력).
+inline constexpr float TransformRowGap = 2.0f;
+
+// 변환 입력 설정이다(34.3절).
+struct TransformInputOptions {
+    float fontSize = 0;
+    // 행 구성이다(UE ConstructLocation/Rotation/Scale — 끈 행은 두지 않는다).
+    bool showLocation = true;
+    bool showRotation = true;
+    bool showScale = true;
+    // 대상이 여럿이면 스핀을 끈다(UE 528·573·653행).
+    bool multipleTargets = false;
+    bool displayLocationUnits = false;
+};
+
+// 변환 입력이다(Docs/Design/UiToolkit 34.3절 — UE 디테일 패널 Transform 행,
+// ComponentTransformDetails). 행마다 [이름(Location·Rotation·Scale)][값 칸(TransformRowValue —
+// 배율은 잠금)][기본값 되돌리기]다. 값은 행별 Optional 성분 아홉(섞인 값은 빈 성분)이고 회전은
+// Euler 그대로 지킨다(quaternion을 거치지 않는다). 되돌리기 화살표는 기본과 다르거나 값이 섞였을 때
+// 보인다(UE 1046–1113행). 판단·동작은 행 콜백(SetDiffersFromDefault·SetOnResetToDefault)으로 받고,
+// 없으면 위치·회전 0, 배율 1과 비교·복원한다. 이름 칸 오른쪽 클릭은 Copy·Paste 메뉴다(UE
+// CopyAction·PasteAction — 글자는 UE ToString 형식, TransformRowText). 디테일 격자(35장)는 이 상자
+// 대신 TransformRowValue를 행마다 쓴다.
+//
+// 사용 예:
+//   auto box = SharedPtr<TransformInputBox>::TryMake(allocator, allocator, shaper, platform);
+//   (void)box.Value()->Initialize({.fontSize = 10});
+//   (void)box.Value()->SetComponent(TransformRow::Location, 0, 100.0);
+//   box.Value()->SetOnComponentCommitted(...);
+class ROCKS_TOOLELEMENTS_API TransformInputBox final : public Element {
+    ROCKS_UI_ELEMENT(TransformInputBox, Element)
+
+public:
+    using RowQuery = Delegate<bool(TransformRow)>;
+    using RowAction = Delegate<void(TransformRow)>;
+
+    TransformInputBox(Allocator& allocator, SharedPtr<TextShaper> shaper,
+                      Platform platform) noexcept;
+    ~TransformInputBox() noexcept override;
+
+    // 한 번만 부른다(두 번째는 AlreadyExists). 행이 하나도 없거나 글꼴 크기가 잘못되면
+    // InvalidArgument다.
+    Result<void> Initialize(const TransformInputOptions& options) noexcept;
+
+    // 행의 값 칸이다(끈 행은 null).
+    TransformRowValue* RowValue(TransformRow row) const noexcept;
+    ResetToDefaultButton* RowReset(TransformRow row) const noexcept;
+
+    // 성분 하나를 준다(비우면 섞인 값). 끈 행이면 NotFound, 번호가 범위 밖이면 InvalidArgument다.
+    Result<void> SetComponent(TransformRow row, uint32 component, Optional<double> value) noexcept;
+    Optional<double> GetComponent(TransformRow row, uint32 component) const noexcept;
+    // 보조 편의다: 회전은 quaternion을 거쳐 정규화된다(yaw 190 → −170 — 34.3절). Euler를 지키려면
+    // SetComponent를 쓴다.
+    Result<void> SetTransform(const Transform& transform) noexcept;
+
+    // 기본값 판단·복원이다(UE FResetToDefaultOverride). 비우면 위치·회전 0, 배율 1 기준이다.
+    void SetDiffersFromDefault(RowQuery&& query) noexcept;
+    void SetOnResetToDefault(RowAction&& action) noexcept;
+    // 되돌리기 화살표 보임을 다시 정한다(바깥에서 값·기본값이 바뀌었을 때).
+    void RefreshResetButtons() noexcept;
+
+    void SetOnComponentChanged(Delegate<void(TransformRow, uint32, double)>&& callback) noexcept;
+    void SetOnComponentCommitted(
+        Delegate<void(TransformRow, uint32, double, SpinCommitReason)>&& callback) noexcept;
+    void SetOnDragBegin(Delegate<void(TransformRow, uint32)>&& callback) noexcept;
+    void SetOnDragEnd(Delegate<void(TransformRow, uint32, double)>&& callback) noexcept;
+
+    // 행 값을 클립보드에 쓰고 읽는다(이름 칸 메뉴 Copy·Paste — 섞인 값이면 Copy는 InvalidArgument,
+    // 클립보드가 없으면 NotReady). Paste·기본값 복원은 성분마다 확정 콜백(Enter 사유 — 코드가 준
+    // 확정)을 부른다.
+    Result<void> CopyRow(TransformRow row) noexcept;
+    Result<void> PasteRow(TransformRow row) noexcept;
+
+    PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+
+private:
+    struct RowParts {
+        SharedPtr<Element> line;
+        SharedPtr<TextLabel> name;
+        SharedPtr<TransformRowValue> value;
+        SharedPtr<ResetToDefaultButton> reset;
+    };
+
+    Result<void> BuildRow(TransformRow row, const TransformInputOptions& options) noexcept;
+    bool RowDiffers(TransformRow row) const noexcept;
+    void ResetRow(TransformRow row) noexcept;
+    Result<SharedPtr<Element>> MakeRowMenu(TransformRow row) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<TextShaper> shaper_;
+    Platform platform_;
+    RowParts rows_[TransformRowCount];
+    SharedPtr<Element> column_;
+    SharedPtr<MenuAnchor> menu_;
+    RowQuery differs_;
+    RowAction reset_;
+    Delegate<void(TransformRow, uint32, double)> changed_;
+    Delegate<void(TransformRow, uint32, double, SpinCommitReason)> committed_;
+    Delegate<void(TransformRow, uint32)> dragBegin_;
+    Delegate<void(TransformRow, uint32, double)> dragEnd_;
+};
+
+} // namespace rocks::ui
