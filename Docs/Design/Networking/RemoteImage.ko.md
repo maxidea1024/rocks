@@ -1,6 +1,6 @@
 # 원격 이미지 런타임 서비스
 
-상태: Windows x64 런타임과 UiDemo 통합 검증 중. 아래 시험 항목에는 후속 목표도 포함한다.
+Windows x64 런타임의 구현 범위와 후속 목표를 구분해 기록한다. 8절에는 현재 기능의 인수 테스트와 실행 결과를 둔다.
 
 ## 현재 구현 경계
 
@@ -79,3 +79,7 @@ HTTP 모듈과 런타임 디코더의 선행 검증을 통과하고, 서비스·
 | 텍스처가 실제로 그려졌는지 확인한다. | UiDemo의 `--web-image-test=<URL>`로 1×1 회색 JPEG의 WARP 렌더 타깃 픽셀을 판독한다. |
 
 UiDemo는 `Widgets > Web Image`에서 사용자가 입력한 URL을 열고 `Saved/UiDemo/Cache/WebImages`에 디스크 캐시를 둔다. CPU 디코드 완료와 GPU 표시 가능 상태는 별도로 관찰한다. 목표 상태인 stale-while-refresh, 가시성 기반 프리페치 우선순위 및 모든 플랫폼 검증은 위 인수 테스트 범위 밖이다.
+
+2026-12-03 Windows x64 Debug 단일 실행 파일 구성에서 `Native.RemoteImage` 26개를 세 차례 통과했다. 디코드 후 실제 픽셀, 동일 URL 전송 횟수, URL 교체 순서, HTTP 캐시의 프로세스 간 재사용을 검사했다. `UiRender_` 14개가 5회 반복 통과했고 UiDemo를 빌드했다.
+
+모듈 DLL 구성에서도 이미지 통합 시험 26개가 통과했다. UiDemo의 기본 `--self-test`는 종료 코드 0이었다. `--web-image-test=<URL>`에서는 로컬 서버의 JPEG를 받아 WARP로 그린 뒤 8×8 sRGB 렌더 타깃을 읽었다. 인라인과 별도 렌더 스레드에서 각각 64픽셀 모두 RGB 126~130, 알파 255를 만족했다.
