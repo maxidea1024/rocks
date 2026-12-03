@@ -48,7 +48,10 @@ struct EditObjectResult {
 // OnAfterEdit·OnEditCancelled·OnUndoApplied에서 objects와 같은 순서다. kind는 General이면
 // 항목마다의 종류이고, 아니면 이번 발행의 종류다(Interactive 갱신·Commit). undo는
 // OnUndoApplied에서만 objects와 같은 순서의 되쓴 필드다(items는 비어 있다 — 객체마다 필드가
-// 다르다). 모든 view는 콜백 동안만 유효하다.
+// 다르다). serial은 편집 진입점 호출 하나의 번호다(Registry마다 1부터 늘어난다 — EditObjects·
+// EditField 호출마다, Interactive는 Begin부터 Commit·Cancel까지 같은 번호, ApplyUndo 호출마다):
+// 관찰자가 Before·After·Cancelled를 짝짓고 콜백 안의 재진입 편집과 가른다(Transaction 기록 —
+// Docs/Design/RocksStrata/15-Transactions.ko.md 15.4절, SP-RF7). 모든 view는 콜백 동안만 유효하다.
 struct EditBatch {
     Span<const ObjectHandle> objects{};
     Span<const EditItem> items{};
@@ -56,6 +59,7 @@ struct EditBatch {
     EditChangeKind kind = EditChangeKind::General;
     Span<const EditObjectResult> results{};
     Span<const UndoEvent> undo{};
+    uint64 serial = 0;
 };
 
 // 편집 관찰자다(UE OnObjectPropertyChanged 계열 — CN-D18). 소유 스레드에서 불린다. 콜백 안의 다른

@@ -124,6 +124,8 @@ struct EditRun {
     Span<const uint32> requests;
     EditObservers* observers = nullptr;
     uint64 limit = 0;
+    // 편집 진입점 호출의 번호다(EditBatch::serial).
+    uint64 serial = 0;
 
     EditChange Change(uint32 objectIndex, uint32 itemIndex, EditChangeKind kind) const noexcept {
         const EditItem& item = items[itemIndex];
@@ -140,7 +142,7 @@ struct EditRun {
     }
 
     EditBatch Batch(EditChangeKind kind, Span<const EditObjectResult> results) const noexcept {
-        return EditBatch{objects, items, origin, kind, results};
+        return EditBatch{objects, items, origin, kind, results, {}, serial};
     }
 
     template <class Call>
@@ -594,9 +596,15 @@ Result<EditOutcome> EditObjects(ObjectRegistry& registry, const ObjectAccessCont
     }
 
     EditObservers* observers = registry.GetEditObservers();
-    const EditRun run{
-        registry,       access,          request.items, request.origin,
-        objects.View(), requests.View(), observers,     EditDispatch::Limit(observers)};
+    const EditRun run{registry,
+                      access,
+                      request.items,
+                      request.origin,
+                      objects.View(),
+                      requests.View(),
+                      observers,
+                      EditDispatch::Limit(observers),
+                      registry.NextEditSerial()};
     if (auto allowed = run.CheckCanEdit(); !allowed) {
         return Result<EditOutcome>::Failure(allowed.Error());
     }
@@ -664,8 +672,8 @@ struct InteractiveEdit::State {
     }
 
     EditRun Run() const noexcept {
-        return EditRun{registry,       access,          items,     origin,
-                       objects.View(), requests.View(), observers, limit};
+        return EditRun{registry,        access,    items, origin, objects.View(),
+                       requests.View(), observers, limit, serial};
     }
 
     // 진행 중 표시를 내린다(한 번만).
@@ -696,6 +704,8 @@ struct InteractiveEdit::State {
     // Begin의 관찰자 목록과 발행 한도다(After·Cancelled는 Begin의 Before를 받은 관찰자에게만).
     EditObservers* observers = nullptr;
     uint64 limit = 0;
+    // Begin에서 받은 편집 일련번호다(Commit·Cancel까지 같은 번호 — EditBatch::serial).
+    uint64 serial = 0;
     // Registry의 진행 중 Interactive 수에 들어가 있는지다(Begin 시작부터 Commit·Cancel 끝까지).
     bool counted = false;
     bool active = false;
@@ -860,6 +870,7 @@ Result<InteractiveEdit> InteractiveEdit::Begin(ObjectRegistry& registry,
 
     state.observers = registry.GetEditObservers();
     state.limit = EditDispatch::Limit(state.observers);
+    state.serial = registry.NextEditSerial();
     const EditRun run = state.Run();
     if (auto allowed = run.CheckCanEdit(); !allowed) {
         return Result<InteractiveEdit>::Failure(allowed.Error());
@@ -1152,6 +1163,8 @@ Result<EditOutcome> ApplyUndo(ObjectRegistry& registry, const ObjectAccessContex
         return Result<EditOutcome>::Failure(ErrorCode::Busy);
     }
 
+    // 적용 호출 하나의 편집 일련번호다(OnUndoApplied의 EditBatch::serial).
+    const uint64 serial = registry.NextEditSerial();
     // 작업 배열은 쓰기 전에 모두 확보한다(할당 실패는 아무것도 쓰지 않는다).
     Allocator& allocator = registry.ObjectAllocator();
     const usize count = targets.Size();
@@ -1231,9 +1244,9 @@ Result<EditOutcome> ApplyUndo(ObjectRegistry& registry, const ObjectAccessContex
 
         // undo에는 Before가 없다 — 지금 걸린 목록에 보낸다(발행 중 추가는 빠진다).
         EditObservers* observers = registry.GetEditObservers();
-        const EditBatch batch{objects.View(),   {},
-                              EditOrigin::Undo, EditChangeKind::General,
-                              results.View(),   events.View()};
+        const EditBatch batch{
+            objects.View(), {},    EditOrigin::Undo, EditChangeKind::General, results.View(),
+            events.View(),  serial};
         EditDispatch::Each(
             observers, EditDispatch::Limit(observers),
             [&batch](EditObserver& observer) noexcept { observer.OnUndoApplied(batch); });
