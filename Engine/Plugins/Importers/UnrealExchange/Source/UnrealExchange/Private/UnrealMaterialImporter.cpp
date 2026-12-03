@@ -4,7 +4,9 @@
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialImportDependencyOpener.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -85,6 +87,29 @@ Result<void> ValidateSchema(AssetImportContext& context, const MaterialCookCatal
     return failed ? context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
                                  firstError)
                   : Result<void>::Success();
+}
+
+} // namespace unreal_material_import
+
+namespace unreal_material_import {
+
+// 번역 못 한 노드의 도달 판정 대상이다(8.7절 14번 UX4b1b4b 2 — 엔진 형식 정의마다, 품질 None).
+// 판정이 필요할 때만 불린다.
+Result<void> LoadReachTargets(void*, Array<material::MaterialTranslationTarget>& out) noexcept {
+    Array<shader::ShaderFormatFacts> formats(out.GetAllocator());
+    if (auto loaded = LoadMaterialCookFormats(out.GetAllocator(), formats); !loaded) {
+        return loaded;
+    }
+
+    for (const shader::ShaderFormatFacts& facts : formats) {
+        if (auto pushed = out.TryPushBack(
+                MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts));
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace unreal_material_import
@@ -174,6 +199,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     graph.access = context.Access();
     graph.references = &options->references;
     graph.allocator = &allocator;
+    graph.loadTargets = &LoadReachTargets;
     if (auto translated =
             TranslateExchangeMaterialGraph(graph, document, layout, warnings, failure);
         !translated) {

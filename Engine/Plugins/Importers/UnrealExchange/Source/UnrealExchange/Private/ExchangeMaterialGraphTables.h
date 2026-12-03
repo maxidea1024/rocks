@@ -11,6 +11,10 @@ namespace rocks::exchange_material_graph {
 // UE 덤프의 키·클래스·값 이름이다.
 constexpr StringView CommentClass = "MaterialExpressionComment";
 constexpr StringView PinBaseClass = "MaterialExpressionPinBase";
+// 판정 문서 자리 노드의 이름 없는 핀 접두와 스키마 버전이다(8.7절 14번 UX4b1b4b 1).
+constexpr StringView PlaceholderInput = "Input";
+constexpr StringView PlaceholderOutput = "Output";
+constexpr uint32 PlaceholderSchemaVersion = 1;
 constexpr StringView CompositeClass = "MaterialExpressionComposite";
 constexpr StringView RerouteClass = "MaterialExpressionReroute";
 // Composite·PinBase 칸이다(UX4b1b4a 1 — MaterialExpressionComposite.h·MaterialExpressionPinBase.h).
