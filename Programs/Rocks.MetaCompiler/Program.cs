@@ -8,6 +8,18 @@ internal static class Program
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         Console.InputEncoding = new UTF8Encoding(false);
+        // 빌드당 프로세스 하나로 여러 요청을 받는다(Docs/Design/ReflectionHeaderParser.ko.md HP7c — MetaCompilerServer).
+        if (arguments.Length == 1 && arguments[0] == "serve")
+        {
+            return await MetaCompilerServer.RunAsync();
+        }
+
+        return await RunAsync(arguments);
+    }
+
+    /// <summary>명령 하나를 실행한다(단독 실행과 serve 요청이 같은 코드다). 진단은 콘솔에 쓰고 종료 코드를 돌려준다.</summary>
+    internal static async Task<int> RunAsync(string[] arguments)
+    {
         string input = "<command-line>";
         try
         {
