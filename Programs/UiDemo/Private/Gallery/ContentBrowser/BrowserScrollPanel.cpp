@@ -29,13 +29,10 @@ Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
         added = TryAddChild(bar.Value());
     }
     if (added) {
-        auto brush = StyleBrush::RoundedBox(LinearColor{0.04f, 0.28f, 0.65f, 0.12f}, 0,
-                                            LinearColor{0, 0, 0, 0}, 2);
-        brush.outlineColor = ColorRef::FromTheme(ThemeSlot::Primary);
-        added = highlight.Value()->SetStyleBrush(brush);
+        added = highlight.Value()->SetStyleBrush(StyleBrush::None());
     }
     if (added) {
-        highlight.Value()->SetVisibility(Visibility::Collapsed);
+        highlight.Value()->SetVisibility(Visibility::HitTestInvisible);
         added = TryAddChild(highlight.Value());
     }
 
@@ -91,7 +88,7 @@ Result<void> BrowserScrollPanel::Arrange(const Geometry& geometry) noexcept {
     const float top = inverse.Apply(listGeometry.render.Apply({0, 0})).y;
     arranged = bar_->ArrangeIfNeeded(
         geometry.MakeChild({width, listGeometry.size.y}, {1, 0, 0, 1, contentSize.x, top}, {}, {}));
-    if (arranged && dropHighlight_->GetVisibility() != Visibility::Collapsed) {
+    if (arranged) {
         arranged = dropHighlight_->ArrangeIfNeeded(listGeometry);
     }
     return arranged;
@@ -111,11 +108,18 @@ void BrowserScrollPanel::SetOsFileDragState(bool candidate, bool over) noexcept 
     }
     fileCandidate_ = candidate;
     fileOver_ = over;
-    auto brush = StyleBrush::RoundedBox(LinearColor{0.04f, 0.28f, 0.65f, over ? 0.22f : 0.08f}, 0,
-                                        LinearColor{0, 0, 0, 0}, over ? 2.0f : 1.0f);
-    brush.outlineColor = ColorRef::FromTheme(ThemeSlot::Primary);
+    auto brush =
+        candidate ? StyleBrush::RoundedBox(LinearColor{0.04f, 0.28f, 0.65f, over ? 0.22f : 0.08f},
+                                           0, LinearColor{0, 0, 0, 0}, over ? 2.0f : 1.0f)
+                  : StyleBrush::None();
+    if (candidate) {
+        brush.outlineColor = ColorRef::FromTheme(ThemeSlot::Primary);
+    }
     (void)dropHighlight_->SetStyleBrush(brush);
-    dropHighlight_->SetVisibility(candidate ? Visibility::HitTestInvisible : Visibility::Collapsed);
+}
+
+bool BrowserScrollPanel::IsOsFileDragCandidate() const noexcept {
+    return fileCandidate_;
 }
 
 bool BrowserScrollPanel::IsOsFileDragOver() const noexcept {

@@ -357,13 +357,15 @@ Result<void> BrowserAssetRow::OnPaint(PaintList& list, int32 layer) const noexce
             return list.TryAddBrush(area, brush.Resolve(list.Theme(), list.ColorContext()),
                                     LinearColor{1, 1, 1, 1}, layer);
         };
-        const bool dropTarget = item_.key == view_.OsFileDropFolder();
+        const bool dropTarget = view_.IsOsFileDropTarget(item_.key, false);
         const ThemeSlot cardColor = dropTarget  ? ThemeSlot::Select
                                     : selected_ ? ThemeSlot::SelectInactive
                                                 : ThemeSlot::Dropdown;
         auto painted =
-            paint(tile.card, StyleBrush::RoundedBox(cardColor, TileCornerRadius,
-                                                    ThemeSlot::Recessed, TileBorderWidth));
+            paint(tile.card,
+                  StyleBrush::RoundedBox(cardColor, TileCornerRadius,
+                                         dropTarget ? ThemeSlot::Foreground : ThemeSlot::Recessed,
+                                         dropTarget ? 2.0f : TileBorderWidth));
         if (painted) {
             painted =
                 paint(tile.thumbnail, StyleBrush::RoundedBox(ThemeSlot::Header, TileCornerRadius,
@@ -383,13 +385,14 @@ Result<void> BrowserAssetRow::OnPaint(PaintList& list, int32 layer) const noexce
         return painted;
     }
 
-    const bool dropTarget = item_.key == view_.OsFileDropFolder();
+    const bool dropTarget = view_.IsOsFileDropTarget(item_.key, false);
     if (!selected_ && !dropTarget && item_.listIndex % 2 == 0) {
         return Result<void>::Success();
     }
 
     StyleBrush background =
-        StyleBrush::Color(selected_ || dropTarget ? ThemeSlot::Select : ThemeSlot::Header);
+        dropTarget ? StyleBrush::RoundedBox(ThemeSlot::Select, 0, ThemeSlot::Foreground, 1.5f)
+                   : StyleBrush::Color(selected_ ? ThemeSlot::Select : ThemeSlot::Header);
     background.opacity = selected_ || dropTarget ? 1.0f : AlternateRowOpacity;
     return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);

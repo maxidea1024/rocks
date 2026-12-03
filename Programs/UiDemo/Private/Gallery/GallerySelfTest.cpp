@@ -2437,10 +2437,27 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         if (!app.UpdatePaintCache(viewport, 1)) {
             return BrowserViewFailed;
         }
+        const Geometry& assetGeometry = browser.AssetView()->GetGeometry();
+        const Vec2 emptyPoint =
+            assetGeometry.render.Apply({assetGeometry.size.x - 8.0f, assetGeometry.size.y - 8.0f});
+        if (!gallery.UpdateOsFileDrag(*area, emptyPoint, true) ||
+            !browser.IsOsFileDragCandidate() || !browser.IsOsFileDragOver() ||
+            browser.OsFileDropFolder() != BrowserNoItem) {
+            return BrowserViewFailed;
+        }
         const auto point = Center(browser.AssetRowFor(folders[i]));
         bool repaint = false;
         if (!point || !gallery.UpdateOsFileDrag(*area, *point, true, &repaint) || !repaint ||
-            browser.OsFileDropFolder() != folders[i]) {
+            browser.IsOsFileDragCandidate() || browser.IsOsFileDragOver() ||
+            !browser.IsOsFileDropTarget(folders[i], false) ||
+            browser.IsOsFileDropTarget(folders[i], true)) {
+            return BrowserViewFailed;
+        }
+        if (!gallery.UpdateOsFileDrag(*area, emptyPoint, true) ||
+            !browser.IsOsFileDragCandidate() || !browser.IsOsFileDragOver() ||
+            browser.OsFileDropFolder() != BrowserNoItem ||
+            !gallery.UpdateOsFileDrag(*area, *point, true) || browser.IsOsFileDragCandidate() ||
+            !browser.IsOsFileDropTarget(folders[i], false)) {
             return BrowserViewFailed;
         }
         if (i == 0) {
@@ -2480,8 +2497,17 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         }
     }
     const auto treePoint = Center(treeRow);
-    if (!treePoint || !gallery.UpdateOsFileDrag(*area, *treePoint, true) ||
-        browser.OsFileDropFolder() != folders[0] ||
+    const auto sameFolderAsset = Center(browser.AssetRowFor(folders[0]));
+    bool repaint = false;
+    if (!sameFolderAsset || !gallery.UpdateOsFileDrag(*area, *sameFolderAsset, true, &repaint) ||
+        !browser.IsOsFileDropTarget(folders[0], false) ||
+        browser.IsOsFileDropTarget(folders[0], true)) {
+        return BrowserViewFailed;
+    }
+    repaint = false;
+    if (!treePoint || !gallery.UpdateOsFileDrag(*area, *treePoint, true, &repaint) || !repaint ||
+        browser.IsOsFileDragCandidate() || !browser.IsOsFileDropTarget(folders[0], true) ||
+        browser.IsOsFileDropTarget(folders[0], false) ||
         !gallery.HandleOsFileDrop(*area, *treePoint, Span<const String>(&folderFiles[2], 1)) ||
         browser.CurrentFolder() != folders[0]) {
         return BrowserViewFailed;

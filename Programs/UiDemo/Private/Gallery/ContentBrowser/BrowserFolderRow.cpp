@@ -140,14 +140,16 @@ Result<void> BrowserFolderRow::Arrange(const Geometry& geometry) noexcept {
 }
 
 Result<void> BrowserFolderRow::OnPaint(PaintList& list, int32 layer) const noexcept {
-    if (!selected_ && item_.key != view_.OsFileDropFolder()) {
+    const bool dropTarget = view_.IsOsFileDropTarget(item_.key, true);
+    if (!selected_ && !dropTarget) {
         return Result<void>::Success();
     }
 
-    return list.TryAddBrush(
-        GetGeometry(),
-        StyleBrush::Color(ThemeSlot::Select).Resolve(list.Theme(), list.ColorContext()),
-        LinearColor{1, 1, 1, 1}, layer);
+    const StyleBrush brush =
+        dropTarget ? StyleBrush::RoundedBox(ThemeSlot::Select, 0, ThemeSlot::Foreground, 1.5f)
+                   : StyleBrush::Color(ThemeSlot::Select);
+    return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
 }
 
 } // namespace rocks::ui::gallery

@@ -528,6 +528,11 @@ void BrowserView::SetOsFileDragState(bool candidate, bool over) noexcept {
     }
 }
 
+bool BrowserView::IsOsFileDragCandidate() const noexcept {
+    const auto& panel = mode_ == BrowserViewMode::Tiles ? tilePanel_ : listPanel_;
+    return panel && panel->IsOsFileDragCandidate();
+}
+
 bool BrowserView::IsOsFileDragOver() const noexcept {
     const auto& panel = mode_ == BrowserViewMode::Tiles ? tilePanel_ : listPanel_;
     return panel && panel->IsOsFileDragOver();
@@ -653,12 +658,18 @@ uint32 BrowserView::OsFileDropFolder() const noexcept {
     return osFileDropFolder_;
 }
 
-bool BrowserView::SetOsFileDropFolder(uint32 folder) noexcept {
-    if (osFileDropFolder_ == folder) {
+bool BrowserView::IsOsFileDropTarget(uint64 key, bool tree) const noexcept {
+    return osFileDropFolder_ != BrowserNoItem && key == osFileDropFolder_ &&
+           tree == osFileDropTree_;
+}
+
+bool BrowserView::SetOsFileDropFolder(uint32 folder, bool tree) noexcept {
+    if (osFileDropFolder_ == folder && osFileDropTree_ == tree) {
         return false;
     }
     const uint32 previous = osFileDropFolder_;
     osFileDropFolder_ = folder;
+    osFileDropTree_ = tree;
     ListView* views[] = {AssetView(), folders_.Get()};
     for (ListView* view : views) {
         if (!view) {

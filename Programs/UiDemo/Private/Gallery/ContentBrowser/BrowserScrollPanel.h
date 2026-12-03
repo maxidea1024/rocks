@@ -22,6 +22,7 @@ public:
     ScrollBar* Bar() const noexcept;
     void SetOsFileDragOver(bool over) noexcept;
     void SetOsFileDragState(bool candidate, bool over) noexcept;
+    bool IsOsFileDragCandidate() const noexcept;
     bool IsOsFileDragOver() const noexcept;
     bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept override;
     void OnDragCandidateChanged(bool candidate) noexcept override;

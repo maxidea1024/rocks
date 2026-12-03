@@ -150,11 +150,15 @@ bool GalleryWindow::UpdateOsFileDrag(DockManager& area, Vec2 position, bool acti
     const bool zone = zoneCandidate && IsActiveDropTarget(area, *dragDrop_.sample->fileZone, hit);
     if (contentBrowser_) {
         const bool overAssets = browser && assetArea && folder == BrowserNoItem;
-        if (repaint && contentBrowser_->IsOsFileDragOver() != overAssets) {
+        const bool showAssetCandidate = browserCandidate && !(browser && folder != BrowserNoItem);
+        if (repaint && (contentBrowser_->IsOsFileDragOver() != overAssets ||
+                        contentBrowser_->IsOsFileDragCandidate() != showAssetCandidate)) {
             *repaint = true;
         }
-        contentBrowser_->SetOsFileDragState(browserCandidate, overAssets);
-        if (contentBrowser_->SetOsFileDropFolder(browser ? folder : BrowserNoItem) && repaint) {
+        contentBrowser_->SetOsFileDragState(showAssetCandidate, overAssets);
+        if (contentBrowser_->SetOsFileDropFolder(browser ? folder : BrowserNoItem,
+                                                 browser && treeArea) &&
+            repaint) {
             *repaint = true;
         }
     }

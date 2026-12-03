@@ -67,10 +67,12 @@ public:
     void SetOsFileDragOver(bool over) noexcept;
     void SetOsFileDragState(bool candidate, bool over) noexcept;
     Result<void> RegisterOsFileDragCandidates(Application& app) noexcept;
+    bool IsOsFileDragCandidate() const noexcept;
     bool IsOsFileDragOver() const noexcept;
     uint32 OsFileDropFolderAt(Vec2 window, const Element* hit) const noexcept;
     uint32 OsFileDropFolder() const noexcept;
-    bool SetOsFileDropFolder(uint32 folder) noexcept;
+    bool IsOsFileDropTarget(uint64 key, bool tree) const noexcept;
+    bool SetOsFileDropFolder(uint32 folder, bool tree = false) noexcept;
     ScrollBar* AssetScrollBar() const noexcept;
     HeaderRow* Header() const noexcept;
     Breadcrumb* Path() const noexcept;
@@ -177,6 +179,7 @@ private:
     usize historyIndex_ = 0;
     uint32 current_ = BrowserNoItem;
     uint32 osFileDropFolder_ = BrowserNoItem;
+    bool osFileDropTree_ = false;
     uint32 typeMask_ = 0;
     BrowserViewMode mode_ = BrowserViewMode::Tiles;
     BrowserSortColumn sortColumn_ = BrowserSortColumn::Name;
