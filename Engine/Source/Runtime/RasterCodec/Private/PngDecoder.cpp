@@ -1,4 +1,4 @@
-#include "ImageCodecInternal.h"
+#include "RasterDecodeInternal.h"
 
 #include <Compression/Compression.h>
 #include <Core/Hash/Crc32.h>
@@ -7,7 +7,7 @@
 // PLTE·tRNS, chunk CRC, zlib(Core Compression — Adler-32 포함), 해제 크기 = IHDR 계산값. 결과
 // 형식은 12.2절 표다(회색 1–8 G8, 16 G16, tRNS·알파 GA8·GA16, 팔레트·색 8 RGBA8, 색 16 RGBA16). 색
 // 공간은 변환하지 않고 sRGB가 아닌 표시는 NonSrgbSource 경고다.
-namespace rocks::image::detail {
+namespace rocks::raster::detail {
 namespace {
 
 constexpr usize PngSignatureBytes = 8;
@@ -131,7 +131,7 @@ bool PngUnfilter(uint8 filter, uint8* row, const uint8* previous, usize bytes, u
 // 행의 n번째 표본(비트 깊이 depth, 16이면 big-endian 2 byte)이다.
 uint32 PngSample(const uint8* row, usize index, uint32 depth) noexcept {
     if (depth == 16) {
-        return LoadBe16(row + index * 2);
+        return LoadBigEndian<uint16>(row + index * 2);
     }
 
     if (depth == 8) {
@@ -156,32 +156,32 @@ struct PngHeader {
     uint32 transparencyBytes = 0;
 };
 
-TextureSourceFormat PngOutputFormat(const PngHeader& header) noexcept {
+PixelFormat PngOutputFormat(const PngHeader& header) noexcept {
     const bool keyed = header.transparency != nullptr;
     switch (header.colorType) {
     case PngGray:
         if (keyed) {
-            return header.depth == 16 ? TextureSourceFormat::GA16 : TextureSourceFormat::GA8;
+            return header.depth == 16 ? PixelFormat::GA16 : PixelFormat::GA8;
         }
 
-        return header.depth == 16 ? TextureSourceFormat::G16 : TextureSourceFormat::G8;
+        return header.depth == 16 ? PixelFormat::G16 : PixelFormat::G8;
     case PngGrayAlpha:
-        return header.depth == 16 ? TextureSourceFormat::GA16 : TextureSourceFormat::GA8;
+        return header.depth == 16 ? PixelFormat::GA16 : PixelFormat::GA8;
     case PngPalette:
-        return TextureSourceFormat::RGBA8;
+        return PixelFormat::RGBA8;
     default:
-        return header.depth == 16 ? TextureSourceFormat::RGBA16 : TextureSourceFormat::RGBA8;
+        return header.depth == 16 ? PixelFormat::RGBA16 : PixelFormat::RGBA8;
     }
 }
 
 // 행 하나의 표본을 결과 texel로 옮긴다(x = 결과 열 시작, step = 열 간격).
 void PngEmitRow(const PngHeader& header, const uint8* row, uint32 count, uint32 y, uint32 x0,
-                uint32 step, DecodedImage& image) noexcept {
+                uint32 step, RasterImage& image) noexcept {
     const uint32 channels = PngChannels(header.colorType);
-    const uint32 texelBytes = TextureSourceTexelBytes(image.format);
+    const uint32 texelBytes = PixelBytes(image.format);
     const bool wide = header.depth == 16;
     const uint32 keyGray = header.transparency != nullptr && header.colorType == PngGray
-                               ? LoadBe16(header.transparency)
+                               ? LoadBigEndian<uint16>(header.transparency)
                                : NumericLimits<uint32>::Max();
     for (uint32 n = 0; n < count; ++n) {
         uint8* texel = image.pixels.Data() +
@@ -192,9 +192,9 @@ void PngEmitRow(const PngHeader& header, const uint8* row, uint32 count, uint32 
             const uint32 value = PngSample(row, base, header.depth);
             const bool transparent = header.transparency != nullptr && value == keyGray;
             if (wide) {
-                StoreLe16(texel, static_cast<uint16>(value));
+                StoreLittleEndian<uint16>(texel, static_cast<uint16>(value));
                 if (header.transparency != nullptr) {
-                    StoreLe16(texel + 2, transparent ? 0 : 0xFFFF);
+                    StoreLittleEndian<uint16>(texel + 2, transparent ? 0 : 0xFFFF);
                 }
             } else {
                 texel[0] = header.depth == 8 ? static_cast<uint8>(value)
@@ -208,8 +208,9 @@ void PngEmitRow(const PngHeader& header, const uint8* row, uint32 count, uint32 
         }
         case PngGrayAlpha:
             if (wide) {
-                StoreLe16(texel, static_cast<uint16>(PngSample(row, base, 16)));
-                StoreLe16(texel + 2, static_cast<uint16>(PngSample(row, base + 1, 16)));
+                StoreLittleEndian<uint16>(texel, static_cast<uint16>(PngSample(row, base, 16)));
+                StoreLittleEndian<uint16>(texel + 2,
+                                          static_cast<uint16>(PngSample(row, base + 1, 16)));
             } else {
                 texel[0] = row[base];
                 texel[1] = row[base + 1];
@@ -241,18 +242,19 @@ void PngEmitRow(const PngHeader& header, const uint8* row, uint32 count, uint32 
 
             bool transparent = false;
             if (!alpha && header.transparency != nullptr) {
-                transparent = rgb[0] == LoadBe16(header.transparency) &&
-                              rgb[1] == LoadBe16(header.transparency + 2) &&
-                              rgb[2] == LoadBe16(header.transparency + 4);
+                transparent = rgb[0] == LoadBigEndian<uint16>(header.transparency) &&
+                              rgb[1] == LoadBigEndian<uint16>(header.transparency + 2) &&
+                              rgb[2] == LoadBigEndian<uint16>(header.transparency + 4);
             }
 
             if (wide) {
                 for (uint32 c = 0; c < 3; ++c) {
-                    StoreLe16(texel + c * 2, static_cast<uint16>(rgb[c]));
+                    StoreLittleEndian<uint16>(texel + c * 2, static_cast<uint16>(rgb[c]));
                 }
 
-                StoreLe16(texel + 6, alpha ? static_cast<uint16>(PngSample(row, base + 3, 16))
-                                           : (transparent ? 0 : 0xFFFF));
+                StoreLittleEndian<uint16>(texel + 6,
+                                          alpha ? static_cast<uint16>(PngSample(row, base + 3, 16))
+                                                : (transparent ? 0 : 0xFFFF));
             } else {
                 for (uint32 c = 0; c < 3; ++c) {
                     texel[c] = static_cast<uint8>(rgb[c]);
@@ -277,7 +279,7 @@ bool PngNonSrgb(bool srgb, bool icc, const uint8* gamma, const uint8* chromatici
     }
 
     if (gamma != nullptr) {
-        const uint32 value = LoadBe32(gamma);
+        const uint32 value = LoadBigEndian<uint32>(gamma);
         const uint32 difference =
             value > PngSrgbGamma ? value - PngSrgbGamma : PngSrgbGamma - value;
         if (difference > PngGammaTolerance) {
@@ -287,7 +289,7 @@ bool PngNonSrgb(bool srgb, bool icc, const uint8* gamma, const uint8* chromatici
 
     if (chromaticities != nullptr) {
         for (uint32 index = 0; index < 8; ++index) {
-            const uint32 value = LoadBe32(chromaticities + index * 4);
+            const uint32 value = LoadBigEndian<uint32>(chromaticities + index * 4);
             const uint32 expected = PngSrgbChromaticities[index];
             const uint32 difference = value > expected ? value - expected : expected - value;
             if (difference > PngChromaticityTolerance) {
@@ -301,8 +303,8 @@ bool PngNonSrgb(bool srgb, bool icc, const uint8* gamma, const uint8* chromatici
 
 } // namespace
 
-Result<void> DecodePng(Allocator& allocator, Span<const uint8> file,
-                       const ImageDecodeLimits& limits, ImageDecodeResult& out) noexcept {
+Result<void> DecodePng(Allocator& allocator, Span<const uint8> file, const DecodeLimits& limits,
+                       DecodeResult& out) noexcept {
     static constexpr uint8 Signature[PngSignatureBytes] = {0x89, 'P',  'N',  'G',
                                                            '\r', '\n', 0x1A, '\n'};
     if (file.Size() < PngSignatureBytes) {
@@ -330,14 +332,14 @@ Result<void> DecodePng(Allocator& allocator, Span<const uint8> file,
             return Invalid(out, at);
         }
 
-        const uint32 length = LoadBe32(file.Data() + at);
+        const uint32 length = LoadBigEndian<uint32>(file.Data() + at);
         if (length > PngMaxChunkBytes || uint64{at} + 12 + length > file.Size()) {
             return Invalid(out, at);
         }
 
         const uint8* type = file.Data() + at + 4;
         const uint8* data = type + 4;
-        const uint32 stored = LoadBe32(data + length);
+        const uint32 stored = LoadBigEndian<uint32>(data + length);
         if (Crc32(Span<const uint8>(type, length + 4)) != stored) {
             return Invalid(out, at);
         }
@@ -351,8 +353,8 @@ Result<void> DecodePng(Allocator& allocator, Span<const uint8> file,
                 return Invalid(out, at);
             }
 
-            header.width = LoadBe32(data);
-            header.height = LoadBe32(data + 4);
+            header.width = LoadBigEndian<uint32>(data);
+            header.height = LoadBigEndian<uint32>(data + 4);
             header.depth = data[8];
             header.colorType = data[9];
             if (header.width == 0 || header.height == 0 || header.width > PngMaxChunkBytes ||
@@ -424,7 +426,7 @@ Result<void> DecodePng(Allocator& allocator, Span<const uint8> file,
         at += 12 + length;
     }
 
-    const TextureSourceFormat format = PngOutputFormat(header);
+    const PixelFormat format = PngOutputFormat(header);
     if (auto allocated = AllocateImage(limits, format, header.width, header.height, out);
         !allocated) {
         return allocated;
@@ -444,15 +446,24 @@ Result<void> DecodePng(Allocator& allocator, Span<const uint8> file,
             continue;
         }
 
-        expected += rows * (1 + (columns * bitsPerPixel + 7) / 8);
+        const uint64 passRowBytes = 1 + (columns * bitsPerPixel + 7) / 8;
+        if (rows > (NumericLimits<uint64>::Max() - expected) / passRowBytes) {
+            return Fail(out, Diagnostic::InvalidSource, ErrorCode::CapacityExceeded, 0);
+        }
+        expected += rows * passRowBytes;
     }
 
-    if (expected > NumericLimits<usize>::Max() || expected > limits.maxPixelBytes * 2 + 64) {
-        return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::CapacityExceeded, 0);
+    constexpr uint64 FilterOverhead = 64;
+    const uint64 max = NumericLimits<uint64>::Max();
+    const uint64 rawLimit = limits.maxPixelBytes > (max - FilterOverhead) / 2
+                                ? max
+                                : limits.maxPixelBytes * 2 + FilterOverhead;
+    if (expected > NumericLimits<usize>::Max() || expected > rawLimit) {
+        return Fail(out, Diagnostic::InvalidSource, ErrorCode::CapacityExceeded, 0);
     }
 
     Array<uint8> raw(allocator);
-    if (auto sized = raw.TryResize(static_cast<usize>(expected)); !sized) {
+    if (auto sized = raw.TryAppendUninitialized(static_cast<usize>(expected)); !sized) {
         return Resource(out, sized.Error());
     }
 
@@ -492,10 +503,10 @@ Result<void> DecodePng(Allocator& allocator, Span<const uint8> file,
     }
 
     if (PngNonSrgb(srgb, icc, gamma, chromaticities)) {
-        return Warn(out, AssetDiagnosticCode::NonSrgbSource, 0);
+        out.nonSrgbSource = true;
     }
 
     return Result<void>::Success();
 }
 
-} // namespace rocks::image::detail
+} // namespace rocks::raster::detail

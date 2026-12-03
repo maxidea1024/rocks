@@ -1,12 +1,12 @@
-#include "ExternalBindings.h"
-#include "ImageCodecInternal.h"
+#include "JpegBindings.h"
+#include "RasterDecodeInternal.h"
 
 // JPEG 디코더다(Docs/Design/AssetSystem 12.11절 — libjpeg-turbo libjpeg API, UE JpegImageWrapper와
 // 같은 받는 범위에 비표준 sampling factor를 더한 상위집합). 머리를 먼저 읽어 정밀도·성분·색 공간을
 // 디코딩 전에 판정하고, 회색은 G8, 색은 RGBA8(알파 255)로 푼다. IDCT는 JDCT_ISLOW(UE는 FASTDCT —
 // 영구 원본 정확도), 손상 경고는 InvalidSource(UE TurboJPEG도 실패), progressive scan은
 // JpegMaxScans까지만 받는다. longjmp는 rocksjpeg.c(C) 안에 갇혀 있다.
-namespace rocks::image::detail {
+namespace rocks::raster::detail {
 namespace {
 
 // TurboJPEG TJPARAM_SCANLIMIT·djpeg -maxscans와 같은 방식의 progressive scan 상한이다.
@@ -17,7 +17,7 @@ constexpr int JpegGrayComponents = 1;
 constexpr int JpegColorComponents = 3;
 
 Result<void> JpegFailure(RocksJpegResult result, const ExternalAllocationScope& scope,
-                         ImageDecodeResult& out) noexcept {
+                         DecodeResult& out) noexcept {
     switch (result) {
     case ROCKS_JPEG_OK:
         return Result<void>::Success();
@@ -36,8 +36,8 @@ Result<void> JpegFailure(RocksJpegResult result, const ExternalAllocationScope& 
 
 } // namespace
 
-Result<void> DecodeJpeg(Allocator& allocator, Span<const uint8> file,
-                        const ImageDecodeLimits& limits, ImageDecodeResult& out) noexcept {
+Result<void> DecodeJpeg(Allocator& allocator, Span<const uint8> file, const DecodeLimits& limits,
+                        DecodeResult& out) noexcept {
     ExternalAllocationScope scope(allocator);
     JpegAllocatorBinding binding;
     RocksJpegInfo info{};
@@ -66,15 +66,15 @@ Result<void> DecodeJpeg(Allocator& allocator, Span<const uint8> file,
         return Unsupported(out, 0);
     }
 
-    const TextureSourceFormat format = gray ? TextureSourceFormat::G8 : TextureSourceFormat::RGBA8;
+    const PixelFormat format = gray ? PixelFormat::G8 : PixelFormat::RGBA8;
     if (auto allocated = AllocateImage(limits, format, info.width, info.height, out); !allocated) {
         return allocated;
     }
 
-    const usize rowBytes = static_cast<usize>(info.width) * TextureSourceTexelBytes(format);
+    const usize rowBytes = static_cast<usize>(info.width) * PixelBytes(format);
     const RocksJpegResult decoded = RocksJpegDecode(
         file.Data(), file.Size(), gray ? 1 : 0, JpegMaxScans, out.image.pixels.Data(), rowBytes);
     return JpegFailure(decoded, scope, out);
 }
 
-} // namespace rocks::image::detail
+} // namespace rocks::raster::detail

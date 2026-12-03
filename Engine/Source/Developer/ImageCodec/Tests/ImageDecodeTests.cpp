@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <ImageCodec/ImageDecode.h>
 #include <Platform/Memory.h>
+#include <RasterCodec/RasterDecode.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -935,6 +936,52 @@ TEST(ImageDecode_FixedSeedMutationFuzz) {
     FuzzStats photoshop;
     CHECK(FuzzDecode(allocator, psdSeeds, ImageFileFormat::Psd, 0x5EED0B5Dull, 4000, photoshop));
     CHECK(photoshop.Clean() && photoshop.rejected > 0);
+}
+
+TEST(ImageDecode_PngOutputReuseAndRuntimeLimits) {
+    SystemAllocator scratch;
+    test::NFailAllocator output(scratch);
+    const uint8 pixels[] = {0, 10, 200};
+    PngSpec spec;
+    spec.width = 2;
+    spec.raw = pixels;
+    const Array<uint8> file = Png(scratch, spec);
+
+    ImageDecodeResult imported(output);
+    REQUIRE(DecodeImage(scratch, file.View(), ImageFileFormat::Png, {}, imported));
+    const uint8* original = imported.image.pixels.Data();
+    output.FailOnAttempt(1);
+    REQUIRE(DecodeImage(scratch, file.View(), ImageFileFormat::Png, {}, imported));
+    CHECK(imported.image.pixels.Data() == original);
+    REQUIRE(imported.image.pixels.Size() == 2);
+    CHECK(imported.image.pixels[0] == 10);
+    CHECK(imported.image.pixels[1] == 200);
+    auto failedImport =
+        DecodeImage(scratch, file.View().Slice(0, 4), ImageFileFormat::Png, {}, imported);
+    CHECK(!failedImport);
+    CHECK(imported.image.pixels.IsEmpty());
+    REQUIRE(DecodeImage(scratch, file.View(), ImageFileFormat::Png, {}, imported));
+    CHECK(imported.image.pixels.Data() == original);
+    output.DisableFailure();
+
+    raster::DecodeResult runtime(scratch);
+    raster::DecodeLimits unlimited;
+    unlimited.maxPixelBytes = NumericLimits<uint64>::Max();
+    REQUIRE(raster::DecodePng(scratch, file.View(), unlimited, runtime));
+    CHECK(runtime.image.format == raster::PixelFormat::G8);
+    CHECK(runtime.image.width == 2);
+    CHECK(runtime.image.height == 1);
+    REQUIRE(runtime.image.pixels.Size() == 2);
+    CHECK(runtime.image.pixels[0] == 10);
+    CHECK(runtime.image.pixels[1] == 200);
+
+    auto invalid = raster::DecodePng(scratch, file.View().Slice(0, 4), unlimited, runtime);
+    CHECK(!invalid);
+    CHECK(runtime.failure.error == ErrorCode::CorruptData);
+    CHECK(runtime.image.format == raster::PixelFormat::Invalid);
+    CHECK(runtime.image.pixels.IsEmpty());
+    CHECK(runtime.image.width == 0);
+    CHECK(runtime.image.height == 0);
 }
 
 } // namespace image_decode_tests_file
