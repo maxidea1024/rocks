@@ -17,7 +17,8 @@ internal static class HttpTransportTests
             return;
         }
 
-        foreach (string probe in new[] { "http-curl", "http-client" })
+        string[] probes = name == "EngineTests" ? ["http-curl", "http-client"] : ["http-client"];
+        foreach (string probe in probes)
         foreach (string scenario in new[] { "get", "post", "limited" })
         {
             suite.Add("Native.HttpTransport." + probe + "." + scenario, async () =>

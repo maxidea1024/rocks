@@ -85,6 +85,7 @@ void Finish(ClientState& state, RequestNode& node, ErrorCode error,
                                   : error == ErrorCode::None ? HttpOutcome::Succeeded
                                                              : HttpOutcome::Failed;
     }
+    node.completion.completedNs = platform::MonotonicNanoseconds();
     node.state = RequestState::Completed;
 }
 

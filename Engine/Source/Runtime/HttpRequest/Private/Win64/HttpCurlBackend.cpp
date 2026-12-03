@@ -1,7 +1,10 @@
 #include "HttpCurlBackend.h"
 
-#include <curl/curl.h>
 #include <Platform/Fatal.h>
+
+#include <Platform/Win64/WindowsHeadersBegin.h>
+#include <curl/curl.h>
+#include <Platform/Win64/WindowsHeadersEnd.h>
 
 namespace rocks::http::detail {
 

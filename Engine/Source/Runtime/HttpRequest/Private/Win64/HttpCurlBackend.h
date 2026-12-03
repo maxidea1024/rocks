@@ -10,7 +10,7 @@ class CurlBackend;
 // 하며 request는 Initialize부터 파괴까지 변경하거나 이동할 수 없다. Initialize는 한 번만
 // 시도한다. 실패한 객체도 backend보다 먼저 파괴해야 한다.
 // 헤더는 상태 줄과 중간 응답, trailer의 경계를 잃지 않도록 원본 바이트로 보관한다.
-class ROCKS_HTTPREQUEST_API CurlTransfer {
+class CurlTransfer {
 public:
     CurlTransfer(Allocator& allocator, const HttpRequest& request, usize maxBodyBytes,
                  usize maxHeaderBytes) noexcept;
@@ -62,7 +62,7 @@ private:
 // 이 객체는 서비스의 작업 스레드 소유다. Initialize와 Shutdown은 다른 curl 전역
 // 소비자가 없는 상태에서 호출한다. Wakeup을 제외한 모든 메서드는 같은 스레드에서
 // 호출하며, Wakeup과 Shutdown 사이의 수명 동기화는 서비스가 보장해야 한다.
-class ROCKS_HTTPREQUEST_API CurlBackend {
+class CurlBackend {
 public:
     CurlBackend() noexcept = default;
     ~CurlBackend() noexcept;

@@ -38,6 +38,8 @@ struct HttpCompletion {
     HttpCompletion& operator=(HttpCompletion&&) noexcept = default;
 
     uint64 id = 0;
+    // 전송 작업이 terminal 상태를 확정한 단조 시각이다. 소비자의 폴링 시각과 독립적이다.
+    uint64 completedNs = 0;
     HttpOutcome outcome = HttpOutcome::Failed;
     ErrorCode error = ErrorCode::None;
     int backendCode = 0; // 진단용 백엔드 코드. 값과 의미는 백엔드별로 다르다.

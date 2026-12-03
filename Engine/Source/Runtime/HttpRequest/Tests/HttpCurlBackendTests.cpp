@@ -2,10 +2,13 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <HttpRequest/HttpClient.h>
-#include <HttpRequest/Private/Win64/HttpCurlBackend.h>
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
 #include <TestSupport/Test.h>
+
+#if ROCKS_MONOLITHIC
+#include <HttpRequest/Private/Win64/HttpCurlBackend.h>
+#endif
 
 #include <string.h>
 
@@ -18,6 +21,8 @@ namespace http_curl_backend_tests_file {
 
 using namespace rocks;
 using namespace rocks::http;
+
+#if ROCKS_MONOLITHIC
 using namespace rocks::http::detail;
 
 int HttpCurlProbe(int argc, const char* const* argv) noexcept {
@@ -77,6 +82,8 @@ int HttpCurlProbe(int argc, const char* const* argv) noexcept {
     return rawText.Contains("X-Reply: yes", StringComparison::CaseSensitive) ? 0 : 12;
 }
 
+#endif
+
 int HttpClientProbe(int argc, const char* const* argv) noexcept {
     if (argc < 5) {
         return 2;
@@ -118,7 +125,8 @@ int HttpClientProbe(int argc, const char* const* argv) noexcept {
             continue;
         }
         const HttpCompletion& response = result.Value();
-        if (response.id != submitted.Value()) {
+        if (response.id != submitted.Value() || response.completedNs == 0 ||
+            response.completedNs > platform::MonotonicNanoseconds()) {
             return 8;
         }
         if (limited) {
@@ -139,7 +147,9 @@ int HttpClientProbe(int argc, const char* const* argv) noexcept {
     return 12;
 }
 
+#if ROCKS_MONOLITHIC
 const bool ProbeRegistered = rocks::test::RegisterProcessProbe("http-curl", &HttpCurlProbe);
+#endif
 const bool ClientProbeRegistered =
     rocks::test::RegisterProcessProbe("http-client", &HttpClientProbe);
 
@@ -218,10 +228,12 @@ int HttpClientShutdownProbe(int argc, const char* const* argv) noexcept {
     if (started != 4 || !joined) {
         return 10;
     }
+    const uint64 shutdownReturnedNs = platform::MonotonicNanoseconds();
     bool seen[4]{};
     for (usize index = 0; index < 4; ++index) {
         auto result = client.TryTakeCompletion();
         if (!result || result.Value().id < 1 || result.Value().id > 4 ||
+            result.Value().completedNs == 0 || result.Value().completedNs > shutdownReturnedNs ||
             result.Value().outcome != HttpOutcome::Cancelled || seen[result.Value().id - 1]) {
             return 11;
         }
@@ -234,7 +246,9 @@ const bool ShutdownProbeRegistered =
     rocks::test::RegisterProcessProbe("http-shutdown", &HttpClientShutdownProbe);
 
 TEST(HttpRequest_CurlProbeRegistered) {
+#if ROCKS_MONOLITHIC
     CHECK(ProbeRegistered);
+#endif
     CHECK(ClientProbeRegistered);
     CHECK(ShutdownProbeRegistered);
 }
@@ -317,6 +331,7 @@ TEST(HttpRequest_ClientConcurrentShutdownKeepsEveryAcceptedCompletion) {
     CHECK(!client.TryTakeCompletion());
 }
 
+#if ROCKS_MONOLITHIC
 TEST(HttpRequest_CurlRejectsInvalidAuthorityAndCredentials) {
     SystemAllocator allocator;
     CurlBackend backend;
@@ -332,6 +347,8 @@ TEST(HttpRequest_CurlRejectsInvalidAuthorityAndCredentials) {
         CHECK(!backend.Add(transfer));
     }
 }
+
+#endif
 
 } // namespace http_curl_backend_tests_file
 
