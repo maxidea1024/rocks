@@ -403,7 +403,15 @@ void AudioMixer::MixSignalSends(VoiceSlot& slot, const PlanarView& source, Audio
         const PlanarView bus =
             signalBuffers_[send.bus.index * 2 + (nextBlock ? (rt.current ^ 1u) : rt.current)]
                 .View();
-        const uint32 busChannels = rt.channels < send.busChannels ? rt.channels : send.busChannels;
+        // 라우팅을 적용한 때 RT가 아직 그 버스를 보지 못했으면(같은 블록에 잡은 칸) 채널 맵을 지금
+        // 버스 채널로 다시 만든다(RT 할당 없음).
+        if (send.busChannels != rt.channels) {
+            send.busChannels = rt.channels;
+            (void)Make2DChannelMap(source.channelCount, SignalLayoutOf(rt.channels), false,
+                                   send.map);
+        }
+
+        const uint32 busChannels = rt.channels;
         for (uint32 from = 0; from < input.channelCount; ++from) {
             for (uint32 to = 0; to < busChannels; ++to) {
                 const float gain = send.map.gains[from][to];
