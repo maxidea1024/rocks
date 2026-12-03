@@ -54,8 +54,10 @@ public:
 
     // 한 번만 부른다(두 번째는 AlreadyExists). 셋이 없거나 글꼴 크기가 잘못되면 InvalidArgument다.
     // bindings·셋은 표보다 오래 살아야 한다(셋은 bindings에 등록돼 있어야 충돌 범위에 든다).
+    // nameMinWidth는 이름 칸 최소 폭이다(기본 UE 500 — 좁은 견본·패널은 줄인다).
     Result<void> Initialize(float fontSize, BindingManager& bindings,
-                            Span<const CommandSet* const> sets) noexcept;
+                            Span<const CommandSet* const> sets,
+                            float nameMinWidth = BindingNameMinWidth) noexcept;
 
     // 검색 글자를 준다(상자 글자도 바꾼다 — 거르기를 바로 다시 한다).
     Result<void> SetSearchText(StringView text) noexcept;
@@ -93,6 +95,7 @@ private:
     SharedPtr<TextShaper> shaper_;
     Platform platform_;
     float fontSize_ = 0;
+    float nameMinWidth_ = BindingNameMinWidth;
     BindingManager* bindings_ = nullptr;
     uint64 changedHandle_ = 0;
     Array<CommandRef> commands_;

@@ -108,16 +108,19 @@ CommandBindingTable::~CommandBindingTable() noexcept {
 }
 
 Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bindings,
-                                             Span<const CommandSet* const> sets) noexcept {
+                                             Span<const CommandSet* const> sets,
+                                             float nameMinWidth) noexcept {
     if (column_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || sets.IsEmpty() || !math::IsFinite(fontSize) || fontSize <= 0) {
+    if (!shaper_ || sets.IsEmpty() || !math::IsFinite(fontSize) || fontSize <= 0 ||
+        !math::IsFinite(nameMinWidth) || nameMinWidth < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     fontSize_ = fontSize;
+    nameMinWidth_ = nameMinWidth;
     bindings_ = &bindings;
     // 범주 → 묶음 → 이름 순서로 둔다(UE 77–126·288행). 같으면 등록 순서다(안정 삽입).
     for (const CommandSet* set : sets) {
@@ -481,8 +484,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandRef& command) noexc
 
     if (built) {
         built = nameBox.Value()->SetSizeRange(
-            {BindingNameMinWidth, 0.0f},
-            {NumericLimits<float>::Max(), NumericLimits<float>::Max()});
+            {nameMinWidth_, 0.0f}, {NumericLimits<float>::Max(), NumericLimits<float>::Max()});
     }
 
     if (built) {

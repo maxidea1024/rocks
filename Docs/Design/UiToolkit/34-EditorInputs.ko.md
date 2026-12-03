@@ -101,8 +101,8 @@
 - self-test(16.8 표에 더함, 255를 넘는 번호는 종료 코드 255·로그 규칙 그대로):
   - 263 RotatorInputFailed: 툴팁 "Roll: …", ° 표시, 끌기 → 값 바뀜·커밋 콜백, 섞인 값에서 Rotator 콜백 안 부름.
   - 264 TransformInputFailed: 잠금 끌기에서 비율 유지(0을 지나도), 글자 확정 비율, 섞인 값에서 되돌리기 보임, 누름 → 기본값.
-  - 265 ColorPropertyFailed: 누름 → 피커 열림, 고른 색 반영.
-  - 266 BindingTableFailed: 검색 토큰 거르기, chord 다시 지정 → 그 키로 명령 실행, 마우스 버튼 거부.
+  - 265 ColorPropertyFailed: 누름 → 피커 열림(지금 색을 보임), OK로 닫힘(고른 색 반영은 UW4p 색 선택 self-test가 본다).
+  - 266 BindingTableFailed: 검색 토큰 거르기, chord 다시 지정(칸 누름 → F5) → 그 키로 명령 실행(마우스 버튼 거부는 단위 시험 — 칸은 키보드 chord만 받는다).
   - 267 BindingConflictFailed: 충돌 팝업, Override → 다른 명령의 그 칸만 비움(다른 칸 유지), 팝업 닫힘 → 바뀌지 않음, Reset All.
 - 단위 시험: 회전 성분 대응·툴팁·색·단위·Swizzle 거부, 섞인 값 콜백 규칙, 변환 잠금 비율(끌기·확정·0 근처), 되돌리기 보임, Copy/Paste 글자 왕복·실패, 위치 "1m" 입력, 명령 나열·범주·FindByChord 범위·SetChord 기본값 같으면 항목 지움·바뀜 알림·JSON5 왕복·모르는 GUID, ChordEditBox 즉시 확정·충돌·취소·지우기 버튼 보임, 표 검색 토큰.
 - 순서: UW4d2a RotatorInputBox(UiFramework — 지금 가능) → d2c0 명령 기반 보강(UiFramework) → rocks-e8 ToolElements 이동 push 뒤(32장 d1c와 같은 조건) d2b ResetToDefaultButton·TransformInputBox → d2c ChordEditBox·CommandBindingTable → d2d 갤러리 행·self-test(Color Property 행은 ColorPicker의 ToolElements 이동 뒤 경로 — RocksStrata 05장). 리뷰어 한 명은 UW4d2 끝에.
