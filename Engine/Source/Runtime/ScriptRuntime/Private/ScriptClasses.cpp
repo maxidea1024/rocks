@@ -143,6 +143,14 @@ bool SplitMapType(StringView inner, StringView& key, StringView& value) noexcept
     return false;
 }
 
+// 등록되지 않은 Sparks enum을 가리키는 필드의 거부 사유다(12절 EI2f8e2 — 선언 모듈이 등록한다).
+constexpr const char* UnregisteredSparksEnum =
+    "the Sparks enum is not registered (its manifest case ids are pending, or its declaring "
+    "module is not registered yet - register modules in import order)";
+
+// Sparks enum case 수 상한이다(Core RegisterEnum의 열거자 상한과 같다).
+constexpr usize MaxSparksEnumCases = 4096;
+
 // CLAS 필드 타입 표기가 `Soft<…>?`(SL 3.6 정규형 — 12절 EI2f8a)인지다.
 bool IsSoftFieldType(StringView type) noexcept {
     return type.StartsWith("Soft<") && type.EndsWith(">?");
@@ -2498,6 +2506,91 @@ struct ScriptClassOps {
 
     // ---- 등록(SR-D8) ----
 
+    // 모듈이 선언한 Sparks enum을 등록한다(12절 EI2f8e2 — 클래스보다 먼저). 열거자 i는 case 이름과
+    // case manifest ID의 low 63비트(저장 wire가 case 재배열에 견딘다), underlying Int64, native
+    // 키는 기록 주소다. case ID가 하나라도 발급 대기면 그 enum은 등록하지 않는다(그 enum을 쓰는
+    // 필드가 사유와 함께 거부된다).
+    static Result<void> RegisterEnums(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
+                                      StringBuilderBase& reason) noexcept {
+        const sparks::BytecodeModule& bytecode = linked.Module();
+        TypeRegistry& types = runtime.host_.Registry().Types();
+        for (const sparks::BytecodeType& type : bytecode.types) {
+            if (type.kind != sparks::BytecodeTypeKind::Enum ||
+                (type.flags & sparks::BytecodeTypeDeclared) == 0 || type.id.IsZero()) {
+                continue;
+            }
+
+            const StringView name = bytecode.String(type.name);
+            if (type.fieldCount > MaxSparksEnumCases) {
+                reason.AppendFormat("Sparks enum '{}': has more than {} cases", name,
+                                    MaxSparksEnumCases);
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
+            bool pending = false;
+            for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
+                pending = pending || bytecode.typeFields[at].id.IsZero();
+            }
+
+            if (pending) {
+                continue;
+            }
+
+            auto made =
+                UniquePtr<ScriptEnumRecord>::TryMake(*runtime.allocator_, *runtime.allocator_);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            ScriptEnumRecord& record = *made.Value();
+            record.id = GuidOf(type.id);
+            StringBuilder<ToolNameBytes> toolName(*runtime.allocator_);
+            AppendToolName(toolName,
+                           bytecode.path == sparks::NoBytecodeIndex
+                               ? StringView()
+                               : bytecode.String(bytecode.path),
+                           name);
+            Array<EnumeratorSchema> values(*runtime.allocator_);
+            if (toolName.HasFailed() || !record.toolName.TryAssign(toolName.View()) ||
+                !values.TryReserve(type.fieldCount) ||
+                !runtime.enums_.TryReserve(runtime.enums_.Size() + 1)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
+                const sparks::BytecodeTypeField& entry = bytecode.typeFields[at];
+                const StringView caseName = bytecode.String(entry.name);
+                EnumeratorSchema value;
+                value.name = Span<const char>(caseName.Data(), caseName.ByteCount());
+                value.value =
+                    static_cast<int64>(entry.id.low & uint64(NumericLimits<int64>::Max()));
+                static_cast<void>(values.TryPushBack(value)); // 예약했다
+            }
+
+            EnumSchema schema;
+            schema.id = record.id;
+            schema.name = Span<const char>(record.toolName.Data(), record.toolName.ByteCount());
+            schema.underlying = ValueKind::Int64;
+            schema.values = values.View();
+            RuntimeEnumOps ops;
+            ops.nativeType = &record;
+            auto token = types.RegisterEnum(schema, Move(ops));
+            if (!token) {
+                // AlreadyExists는 같은 enum의 재등록(재적재 — TR·EI3 몫), 도구 이름 충돌, 또는
+                // case ID low 63비트가 겹친 열거자 값(사실상 없다)이다.
+                reason.AppendFormat("Sparks enum '{}': registration failed ({} - a repeated "
+                                    "registration, a tool name clash or colliding case ids)",
+                                    name, ErrorCodeName(token.Error()));
+                return Result<void>::Failure(token.Error());
+            }
+
+            record.token = token.Value();
+            static_cast<void>(runtime.enums_.TryPushBack(Move(made.Value()))); // 예약했다
+        }
+
+        return Result<void>::Success();
+    }
+
     static Result<void> Register(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
                                  uint32 classIndex, StringBuilderBase& reason) noexcept {
         const sparks::BytecodeModule& bytecode = linked.Module();
@@ -2634,8 +2727,7 @@ struct ScriptClassOps {
             }
 
             if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Enum)) {
-                return refuse(ErrorCode::Unsupported,
-                              "Sparks enum set elements and map keys arrive in EI2f8e");
+                return refuse(ErrorCode::NotFound, UnregisteredSparksEnum);
             }
 
             if (target != TypeId{}) {
@@ -2700,10 +2792,12 @@ struct ScriptClassOps {
                 out = ValueType{ValueKind::Struct, target};
                 structLayout = layout.Value();
                 structLease = Move(structure.Value());
-            } else if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Enum) ||
-                       IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Struct)) {
+            } else if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Enum)) {
+                return refuse(ErrorCode::NotFound, UnregisteredSparksEnum);
+            } else if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Struct)) {
                 return refuse(ErrorCode::Unsupported,
-                              "Sparks enum and struct elements arrive in EI2f8e");
+                              "Sparks struct elements arrive in EI2f8e3 (runtime struct "
+                              "registration)");
             } else if (target == TypeId{}) {
                 return refuse(ErrorCode::InvalidArgument,
                               "a container element has no target TypeId (the manifest entry is "
@@ -2767,9 +2861,7 @@ struct ScriptClassOps {
                 auto enumeration = types.AcquireValueType(target, TypeKind::Enum);
                 if (!enumeration) {
                     if (IsModuleType(bytecode, bare, sparks::BytecodeTypeKind::Enum)) {
-                        return refuse(ErrorCode::Unsupported,
-                                      "Sparks enum fields arrive in EI2f8e (runtime enum "
-                                      "registration)");
+                        return refuse(ErrorCode::NotFound, UnregisteredSparksEnum);
                     }
 
                     return refuse(ErrorCode::NotFound,
@@ -2861,7 +2953,7 @@ struct ScriptClassOps {
                 if (!structure) {
                     if (IsModuleType(bytecode, bare, sparks::BytecodeTypeKind::Struct)) {
                         return refuse(ErrorCode::Unsupported,
-                                      "Sparks struct fields arrive in EI2f8e (runtime struct "
+                                      "Sparks struct fields arrive in EI2f8e3 (runtime struct "
                                       "registration)");
                     }
 
@@ -3146,12 +3238,20 @@ void WarnUnstorableScriptField(ScriptRuntime& runtime, uint64 handle,
 Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked,
                                             StringBuilderBase& reason) noexcept {
     const usize first = classes_.Size();
+    const usize firstEnum = enums_.Size();
     const sparks::BytecodeModule& bytecode = linked.Module();
+    // 모듈이 선언한 Sparks enum이 먼저다(12절 EI2f8e2 — 클래스 필드가 의존으로 붙잡는다).
+    if (auto enums = detail::ScriptClassOps::RegisterEnums(*this, linked, reason); !enums) {
+        RollbackEnums(firstEnum);
+        return enums;
+    }
+
     // CLAS는 같은 모듈 기반이 앞선다(verifier) — 순서대로 등록하면 기반이 먼저다.
     for (uint32 index = 0; index < bytecode.classes.Size(); ++index) {
         if (auto registered = detail::ScriptClassOps::Register(*this, linked, index, reason);
             !registered) {
             RollbackClasses(first);
+            RollbackEnums(firstEnum);
             return registered;
         }
     }
@@ -3160,11 +3260,24 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     for (usize at = first; at < classes_.Size(); ++at) {
         if (auto probed = ProbeDefaults(*classes_[at], reason); !probed) {
             RollbackClasses(first);
+            RollbackEnums(firstEnum);
             return probed;
         }
     }
 
     return Result<void>::Success();
+}
+
+void ScriptRuntime::RollbackEnums(usize first) noexcept {
+    TypeRegistry& types = host_.Registry().Types();
+    while (enums_.Size() > first) {
+        // 방금 등록했고 이 호출의 클래스는 이미 되돌렸다 — 해제 실패는 계약 위반이다.
+        if (auto removed = types.Unregister(enums_[enums_.Size() - 1]->token); !removed) {
+            platform::Fatal("Rollback of a just-registered Sparks enum failed");
+        }
+
+        static_cast<void>(enums_.TryRemoveAt(enums_.Size() - 1));
+    }
 }
 
 void ScriptRuntime::RollbackClasses(usize first) noexcept {
@@ -3191,6 +3304,22 @@ Result<void> ScriptRuntime::UnregisterClasses() noexcept {
 
         session_.ReleaseInitialValues(record.initial);
         static_cast<void>(classes_.TryRemoveAt(classes_.Size() - 1));
+    }
+
+    // Sparks enum은 모든 클래스 뒤 등록 역순이다(12절 EI2f8e2 — 클래스 필드가 붙잡던 의존이
+    // 풀렸다). 해제 실패(Busy — 다른 runtime·엔진 쪽이 그 enum을 의존·lease로 쥐고 있다)면 남은
+    // enum을 둔 채 원인 로그와 함께 돌아간다 — 쥔 쪽을 푼 뒤 다시 부르면 이어서 지운다.
+    while (!enums_.IsEmpty()) {
+        const detail::ScriptEnumRecord& record = *enums_[enums_.Size() - 1];
+        if (auto removed = types.Unregister(record.token); !removed) {
+            Log::Error(detail::LogScriptClass,
+                       "Sparks enum {Enum} could not be unregistered ({Error}); something still "
+                       "holds it - call UnregisterClasses again after releasing it",
+                       record.toolName.View(), ErrorCodeName(removed.Error()));
+            return removed;
+        }
+
+        static_cast<void>(enums_.TryRemoveAt(enums_.Size() - 1));
     }
 
     return Result<void>::Success();
