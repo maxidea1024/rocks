@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
 #include <Object/ConstructionContext.h>
 #include <TestSupport/Test.h>
@@ -140,6 +141,78 @@ TEST(LevelBody_EncodeWorldLevel) {
     }
 
     REQUIRE(world.Shutdown());
+}
+
+// 편입(3.3절 5단계 — AdoptLevelBody): 원본 World에서 인코딩한 본문을 다른 World registry로 해석해
+// 생성 허가 문맥으로 Commit하고 편입한다(Actor 둘). 같은 본문을 인스턴스 Guid 없이 다시 편입하면
+// 같은 Entity ID라 AlreadyExists, 인스턴스 Guid를 주면 된다. 초기화 전 World는 허가 발급이
+// InvalidArgument다.
+TEST(LevelBody_AdoptIntoWorld) {
+    EncodeWorld source;
+    REQUIRE(source.registered && source.world.Get() != nullptr);
+    REQUIRE(source.world->Initialize());
+    auto level = source.world->CreateLevel("Source");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    REQUIRE(source.world->SpawnActorDeferred<SaveActor>(params));
+    REQUIRE(source.world->SpawnActorDeferred<SaveActor>(params));
+    LevelBodyEncodeResult body(source.allocator);
+    REQUIRE(EncodeLevelBody(source.allocator, source.world->Objects(), source.types,
+                            source.world->Access(), level.Value(), LevelSaveConfig::Editor, body));
+    const LevelBodyTables tables{body.description.types.View(), body.description.subobjects.View()};
+    LevelBodyLoadOptions options;
+    options.configuration = ClassDefaultsConfiguration::Editor;
+
+    WorldDesc desc;
+    desc.name = "LevelBodyAdopt";
+    desc.context = {0x4c4241ull, 1};
+    desc.timeStep = {1.0 / 60.0, 0.25, 8};
+    auto made = UniquePtr<World>::TryMake(source.allocator, source.allocator, source.types, desc);
+    REQUIRE(made);
+    World& target = *made.Value();
+    auto begin = [&]() noexcept {
+        auto stage = BeginLevelBody(source.allocator, target.Objects(), source.types,
+                                    target.Access(), body.bytes.View(), tables, options);
+        CHECK(stage && ValidateLevelBody(*stage.Value()));
+        return stage;
+    };
+    {
+        auto stage = begin();
+        REQUIRE(stage);
+        CHECK(AdoptLevelBody(source.allocator, target, *stage.Value()).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
+    REQUIRE(target.Initialize());
+    {
+        auto stage = begin();
+        REQUIRE(stage);
+        auto adopted = AdoptLevelBody(source.allocator, target, *stage.Value());
+        REQUIRE(adopted);
+        CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0 &&
+              target.HasLevel(adopted.Value().level));
+    }
+
+    {
+        auto stage = begin();
+        REQUIRE(stage);
+        CHECK(AdoptLevelBody(source.allocator, target, *stage.Value()).Error() ==
+              ErrorCode::AlreadyExists);
+    }
+
+    {
+        auto stage = begin();
+        REQUIRE(stage);
+        auto instanced =
+            AdoptLevelBody(source.allocator, target, *stage.Value(), Guid{0x1a57a2ce, 0x2});
+        REQUIRE(instanced);
+        CHECK(instanced.Value().actors == 2);
+    }
+
+    REQUIRE(target.Shutdown());
+    made.Value().Reset();
+    REQUIRE(source.world->Shutdown());
 }
 
 } // namespace level_body_encode_tests_file

@@ -101,6 +101,7 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 5. **생성·편입**(Game lane, 한 번에): World에서 생성 허가를 받아(3.5절 — 허가는 이 단계 안에서만 쥔다) `CommitLevelBody`(prepare = 클러스터 가입) → 6장 cooked 검증(LD5) → `World::AdoptLevel(root, LevelAdoptOptions{levelInstanceGuid, levelAsset, clustered, keepAlive})`. 버퍼를 놓는다.
 6. **결과** `LoadedLevel`: Level handle을 쥔다(move-only). `LevelAsset` lease는 `LevelKeepAlive` 파생에 넣어 편입 옵션으로 Level 레코드에 단다 — World가 소속 Actor를 모두 정리한 뒤 소멸시킨다(6.8절, 회수 통지 없음). `UnloadLevel(LoadedLevel&&)`은 `World::DestroyLevel`만 부른다. 로더는 World Subsystem이라 World 종료 때 남은 티켓을 끝낸다(6.7절).
 
+- **LP5a 구현**(2026-12-04): 5단계의 핵심 `AdoptLevelBody(allocator, world, stage, levelInstanceGuid)`(`LevelAssets/LevelAdopt.h`) — 생성 허가(`BeginExternalCreation`·`CreateContext`)로 `CommitLevelBody`를 하고 허가를 놓은 뒤 `World::AdoptLevel`. LP3w의 편입 옵션(`LevelAdoptOptions` — 레벨 AssetId·클러스터·keepAlive)과 cooked LD5 재검사가 생기면 이 함수가 그것을 넘긴다. 에셋 요청·본문 읽기·Subsystem(`LevelLoaderSubsystem`)은 LP4 쿠킹 뒤 LP5b다.
 - 같은 `LevelAsset`을 인스턴스 Guid를 달리해 여러 번 읽으면 lease를 나눠 쥔다(`DuplicateLease`). 본문은 편입마다 다시 읽는다(sidecar는 상주하지 않으므로).
 - **레벨 Transform**: 1차는 없다(본문 좌표 그대로 편입). UE `AddToWorld`의 LevelTransform(`World.cpp:3666`)은 레벨 인스턴스·스트리밍과 함께 6장·CR22에서 정한다.
 - **취소**: 티켓을 놓으면 실제로 기다리는 창에서 멈춘다 — 에셋 대기(요청을 거둔다), 본문 읽기(`BulkReadHandle` 취소), worker 검증(끝난 뒤 결과를 버리고 Stage를 놓는다). 5단계는 한 Game lane 작업이라 중간 취소가 없다. 편입 뒤에는 취소가 없다(결과로 온다).
