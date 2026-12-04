@@ -90,16 +90,16 @@ struct SamplerDesc {
 ROCKS_GRAPHICSTYPES_API bool IsValidSamplerDesc(const SamplerDesc& desc) noexcept;
 
 // border 색의 선형 RGBA 값이다(out[4]).
-void BorderColorValue(BorderColor color, float (&out)[4]) noexcept;
+ROCKS_GRAPHICSTYPES_API void BorderColorValue(BorderColor color, float (&out)[4]) noexcept;
 
 // 진단·도구용 이름이다(열거자 이름: "Point"·"Bilinear"·"Trilinear"·"AnisotropicPoint"·
 // "AnisotropicLinear", "Wrap"·"Clamp"·"Mirror"·"Border", "TransparentBlack"·"OpaqueBlack"·
 // "OpaqueWhite"). Parse는 대소문자를 무시하며 모르는 이름은 InvalidArgument다.
 ROCKS_GRAPHICSTYPES_API const char* FilterName(Filter filter) noexcept;
-const char* AddressModeName(AddressMode mode) noexcept;
-const char* BorderColorName(BorderColor color) noexcept;
+ROCKS_GRAPHICSTYPES_API const char* AddressModeName(AddressMode mode) noexcept;
+ROCKS_GRAPHICSTYPES_API const char* BorderColorName(BorderColor color) noexcept;
 ROCKS_GRAPHICSTYPES_API Result<Filter> ParseFilter(StringView name) noexcept;
-Result<AddressMode> ParseAddressMode(StringView name) noexcept;
-Result<BorderColor> ParseBorderColor(StringView name) noexcept;
+ROCKS_GRAPHICSTYPES_API Result<AddressMode> ParseAddressMode(StringView name) noexcept;
+ROCKS_GRAPHICSTYPES_API Result<BorderColor> ParseBorderColor(StringView name) noexcept;
 
 } // namespace rocks::graphics

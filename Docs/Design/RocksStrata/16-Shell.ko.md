@@ -1,13 +1,13 @@
 ## 16. Strata 뼈대(ST3 상세 설계)
 
-ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 설계 개정 2(2026-12-04 — 개정 1 초안, 개정 2 교차 검증 반영 16.11절).
+ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 3(2026-12-04 — ST3a 구현). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
 
 ### 16.1 확인한 사실
 
 | 사실 | 근거 | 설계에 주는 영향 |
 |---|---|---|
 | 그래픽 장치는 backend 모듈 함수를 직접 링크해 만든다(`graphics::CreateD3D11Device`). backend 등록부·팩토리가 없다. D3D11Graphics는 모든 플랫폼에서 빌드되고 Windows 밖에서는 Unsupported를 돌려준다 | `D3D11Graphics/D3D11Device.h:40`, `D3D11Graphics.Build.cs:22-29` | 장치를 만드는 모듈이 backend를 링크한다(조건부 의존 없이). 6.1절의 "그래픽 backend를 호스트 `DynamicModules`로"는 그대로 못 한다 |
-| `DynamicModules`는 Modular에서 링크하지 않고 manifest에만 싣는다. 동적 모듈과 그 링크 폐포 중 호스트 폐포 밖 모듈은 onRequest 행이 되어 `StartEngineGroup`이 건너뛰고 `Load` 때 시작한다. `Load`는 LoadingPhase를 보지 않고 지금 묶음에 넣는다(LoadingPhase는 MD6 검사에만 쓰인다). Modular는 시작 때 onRequest 행까지 DLL을 연다 | `LinkClosure.cs:96-106`, `ModuleLoader.cpp:706·819`, `ModuleTables.cs:255-272`, `ModuleLoader.h:159-163` | 엔진 셰이더 타입을 등록하는 모듈(RenderBase·UiRender)은 셰이더 호스트를 붙인 뒤 시작해야 한다(16.5절) |
+| `DynamicModules`는 Modular에서 링크하지 않고 manifest에만 싣는다. 동적 모듈과 그 링크 폐포 중 호스트 폐포 밖 모듈은 onRequest 행이 되어 `StartEngineGroup`이 건너뛰고 `Load` 때 시작한다. `Load`는 LoadingPhase를 보지 않고 지금 묶음에 넣는다(LoadingPhase는 MD6 검사에만 쓰인다). Modular는 시작 때 onRequest 행까지 DLL을 연다 | `LinkClosure.cs:96-106`, `ModuleLoader.cpp:706·819`, `ModuleTables.cs:255-272`, `ModuleLoader.h:159-163` | 동적 폐포에 셰이더 타입을 등록하는 모듈이 있으면 셰이더 호스트를 붙인 뒤·Freeze 전에 시작해야 한다(16.5절). ST3a에서는 호스트가 UiWindowHost를 링크해 RenderBase·UiRender가 `StartEngineGroup` 때 시작하므로 동적 폐포에 그런 모듈이 아직 없다 — 장면·viewport 모듈(ST9b)이 셸 폐포에 셰이더 타입을 더할 때를 위한 순서다 |
 | 호스트는 동적 모듈 헤더를 볼 수 없고 `ModuleLoader::Find<T>(name)`으로 수명 객체를 얻는다. 공개 interface는 별도 header-only 모듈에 둔다 | `DynamicModuleTestApi/DynamicProbe.h`(UE `GetModuleChecked<IMainFrameModule>`), header-only 모듈은 Modular에서도 된다(`ModularExports.cs:97`) | 호스트와 셸 사이에 header-only interface 모듈을 둔다 |
 | 셰이더 등록부는 Freeze 뒤 등록을 ScopeClosed로 거부하고, 호스트가 붙기 전 모듈의 등록은 생략된다. `StandaloneShaderHost`는 붙이기·`StartEngineGroup`·Freeze를 생성자에서 한 번에 한다 | `ShaderTypeRegistry.h:34·140-143`, `StandaloneShaderHost.cpp:25-45` | 셰이더 호스트를 두 단계로 나눈다(16.5절) |
 | 개발 구성의 셰이더 공급자는 `DevelopmentShaderProvider` 모듈이다(UiDemo가 Release 밖에서 링크) | `UiDemo.Build.cs:17-18` | 호스트가 Release 밖에서 링크한다 |
@@ -22,8 +22,8 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 | 모듈 | 그룹·종류 | 의존 | 내용 |
 |---|---|---|---|
-| `EditorShellApi` | Editor, header-only(`HasSources => false`) | Core, ModuleLoader | `editor::EditorShell`(`ModuleImplementation` 파생 interface): `static constexpr const char* ModuleName = "EditorFramework"`, `virtual int32 RunShell(const EditorShellArgs&) noexcept = 0`. `EditorShellArgs`: allocator, `ModuleLoader&`, 명령줄 플래그(`selfTest`·`snapshot`·`frameStats`), 시작 화면을 닫을 수 있는지 묻고 닫는 콜백 둘 |
-| `EditorFramework` | Editor, LoadingPhase `PostEngineInit`(MD6 검사용 — 실제 시작은 `Load` 시점) | EditorShellApi, ToolElements, UiWindowHost, UiWidget, TextLayoutBackend, ToolFontSet(16.4절), RenderBase, D3D11Graphics | `EditorShell` 구현(셸 수명 객체), 주 창·셸 조립과 주 루프, 패널 등록, 셸 스타일 추가분. EditorBackend 의존은 처음 쓰는 단계(ST4c)에서 더한다(4.3절 — 빈 의존을 두지 않는다) |
+| `EditorShellApi` | Editor, header-only(`HasSources => false`) | Core(`ModuleLoader`는 앞 선언) | `editor::EditorShell`(`ModuleImplementation` 파생 interface): `static constexpr const char* ModuleName = "EditorFramework"`, `virtual int32 RunShell(const EditorShellArgs&) noexcept = 0`. `EditorShellArgs`(구조체 — 포인터 칸): allocator, 모듈 로더, 명령줄 플래그(`selfTest`·`snapshot`·`frameStats`), 시작 화면을 닫을 수 있는지 묻고 닫는 함수 포인터 둘과 그 문맥 |
+| `EditorFramework` | Editor, LoadingPhase `PostEngineInit`(MD6 검사용 — 실제 시작은 `Load` 시점) | EditorShellApi, ToolElements, UiWindowHost, RenderBase, Graphics, D3D11Graphics(ST3a). ST3b에서 UiWidget·TextLayoutBackend·ToolFontSet(16.4절) | `EditorShell` 구현(셸 수명 객체), 주 창·셸 조립과 주 루프, 패널 등록, 셸 스타일 추가분. EditorBackend 의존은 처음 쓰는 단계(ST4c)에서 더한다(4.3절 — 빈 의존을 두지 않는다) |
 | `RocksStrata`(호스트) | Programs 실행 파일, `ApplicationKind::EngineHost` | Launch, EditorShellApi, SplashScreen, HostConfig, UiWindowHost, Release 밖에서 DevelopmentShaderProvider. `DynamicModules = [EditorFramework]` | 부트 순서만 쥔다(16.5절) |
 
 - 호스트는 에디터 모듈 헤더를 보지 않는다(interface 모듈만). 그래서 에디터 모듈은 실행 중 해제(ML6)와 게임·플러그인 에디터 모듈 적재(ST7)를 막지 않는다. 호스트가 링크하는 UiWindowHost·SplashScreen·HostConfig는 Runtime 모듈이다.
@@ -55,7 +55,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`. 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
 2. 시작 화면: `FindEngineDirectory`로 엔진 폴더를 찾고 `DecideSplashVisibility`로 정해 `SplashKind::Strata`를 Show한다(self-test·snapshot은 띄우지 않는다).
 3. 셰이더 호스트 1단계: 엔진 셰이더 호스트를 서비스로 붙이고 `StartEngineGroup`(호스트 폐포의 엔진 모듈 — DevelopmentShaderProvider 포함).
-4. `Load("EditorFramework")`: 동적 폐포(RenderBase·UiRender 등 onRequest 행)가 이때 시작하며 셰이더 타입을 등록한다. 실패는 report를 Error로 남기고 종료 코드.
+4. `Load("EditorFramework")`: 동적 폐포 중 호스트 폐포 밖 모듈(onRequest 행)이 이때 시작한다. 셰이더 타입을 등록하는 모듈은 여기서 등록한다(ST3a에는 없다 — 16.1절). 실패는 report를 Error로 남기고 종료 코드.
 5. 셰이더 호스트 2단계: Freeze.
 6. `Find<EditorShell>` → `RunShell`(셸이 주 창 첫 프레임 뒤 `CanHide`를 지켜 시작 화면을 닫는다).
 7. 종료: 셸이 창·lane을 닫고 돌아오면 호스트가 `ShutdownEngineGroup`과 셰이더 호스트 떼기를 하고 결과 코드를 돌려준다. 동적으로 적재한 모듈의 Shutdown은 로더 종료가 역순으로 한다.
@@ -106,3 +106,4 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 |---|---|
 | 1 | 초안(ST3 착수 — 사실 확인, 모듈 연결, 셸·부트·self-test·CI, 6장 정정 D1·D2) |
 | 2 | 교차 검증(리뷰어 1명, 필수 4·권장 9·참고 6) 반영: 부트 순서(셰이더 호스트 두 단계 — 동적 폐포의 셰이더 타입 등록이 Freeze 앞에 오게), 호스트 의존(DevelopmentShaderProvider·HostConfig·UiWindowHost), 시작 화면(`DecideSplashVisibility`·`CanHide`·숨긴 주 창), self-test 통과 기준을 구조·픽셀 표본으로(byte 비교 철회), 글꼴 묶음을 Developer `ToolFontSet`으로(backend 생성은 호출자), 엔진 경로 API 확정, EditorBackend 의존을 ST4c로, `Load` 의미, 오류 대화상자, D3D11 조건부 의존 불필요·macOS 범위 밖, 공개 헤더 검사 경로, 정정 D3 |
+| 3 | ST3a 구현과 리뷰(권장 4·참고 7) 반영: `EditorShellApi` 의존·인자 형태를 코드에 맞춤, `EditorFramework` 의존에 Graphics, 셰이더 호스트 두 단계의 근거 정정(ST3a 동적 폐포에는 셰이더 타입 등록 모듈이 없다), `--snapshot`은 ST3d 전까지 Unsupported, 창 실행은 고 DPI 인식, self-test는 한 번은 그렸는지 확인, Modular 링크용 export 매크로(DxgiGraphics·GraphicsTypes Sampler 이름 함수·D3D11 장치 생성), 엔진 UI 그림 등록 공용화(`RegisterEngineUiImages`) |

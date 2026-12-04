@@ -121,7 +121,7 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 엔진 셰이더 호스트(셰이더 타입 등록·Development 공급자 — RenderBase 9.12절 RR11)다.
     StandaloneShaderHost shaderHost(context.Modules());
-    if (!shaderHost.IsReady()) {
+    if (!shaderHost.IsStarted() || !shaderHost.Freeze()) {
         return 2;
     }
 
