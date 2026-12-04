@@ -1,0 +1,129 @@
+#include <AudioAssets/SoundClip.generated.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Object/ObjectRegistry.h>
+#include <SoundGraph/SoundGraph.generated.h>
+#include <SoundGraph/SoundGraph.h>
+#include <SoundGraph/SoundGraphProgramFormat.h>
+
+// SoundGraph 에셋이다(Docs/Design/AudioSystem 3.57.7·3.57.18절).
+namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogSoundGraphAssets{"SoundGraphAssets"};
+
+} // namespace
+
+Result<void> SoundGraph::SetProgramBytes(Span<const uint8> bytes) noexcept {
+    Array<uint8> copy(*allocator_);
+    if (auto appended = copy.TryAppend(bytes); !appended) {
+        return appended;
+    }
+
+    programBytes_ = Move(copy);
+    loadedBulk_ = BulkDataRef{};
+    ++programRevision_;
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraph::LoadProgram(Allocator& allocator, SoundBulkReader reader,
+                                     void* context) noexcept {
+    if (program.IsEmpty() || reader == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!programBytes_.IsEmpty() && loadedBulk_.SameContent(program)) {
+        return Result<void>::Success();
+    }
+
+    auto read = reader(context, program);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    Array<uint8> copy(allocator);
+    if (auto appended = copy.TryAppend(read.Value()); !appended) {
+        return appended;
+    }
+
+    programBytes_ = Move(copy);
+    loadedBulk_ = program;
+    ++programRevision_;
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraph::FillPlayable(SoundPlayable& playable) const noexcept {
+    if (programBytes_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 생성기 원본은 non-loop다. loop 그래프(oneShot 거짓)의 가상화는 f4c에서 엔진이 맡는다.
+    playable.looping = false;
+    playable.revision = programRevision_;
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocator& allocator,
+                                                ObjectRegistry& registry,
+                                                const ObjectAccessContext& access) const noexcept {
+    Array<SharedPtr<const SoundPcm>> pcms(allocator);
+    if (auto reserved = pcms.TryReserve(clips.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < clips.Size(); ++index) {
+        auto resolved = registry.Resolve<SoundClip>(access, clips[index]);
+        if (!resolved || !resolved.Value().Get()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const SharedPtr<const SoundPcm>& pcm = resolved.Value().Get().Value()->Pcm();
+        if (!pcm) {
+            // 그래프 clip은 상주 PCM만 받는다(상주 압축은 f5). 로드 전이면 준비되지 않은 것이다.
+            Log::Warning(LogSoundGraphAssets,
+                         "Sound graph clip {Index} has no resident PCM yet; the graph is not ready",
+                         index);
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        (void)pcms.TryPushBack(pcm);
+    }
+
+    bool same =
+        factory_ && factoryRevision_ == programRevision_ && clipSnapshots_.Size() == pcms.Size();
+    for (usize index = 0; same && index < pcms.Size(); ++index) {
+        same = clipSnapshots_[index].Get() == pcms[index].Get();
+    }
+
+    if (!same) {
+        auto read = soundgraph::ReadSoundGraphProgram(
+            programBytes_.View(), Span<const SharedPtr<const SoundPcm>>(pcms.View()), *allocator_);
+        if (!read) {
+            Log::Warning(LogSoundGraphAssets, "Sound graph program cannot be read ({Error})",
+                         ErrorCodeName(read.Error()));
+            return Result<void>::Failure(read.Error());
+        }
+
+        auto made = SharedPtr<soundgraph::SoundGraphGeneratorFactory>::TryMake(
+            *allocator_, Move(read.Value()), audio::DefaultMixSampleRate);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        Array<SharedPtr<const SoundPcm>> snapshots(*allocator_);
+        if (auto appended = snapshots.TryAppend(pcms.View()); !appended) {
+            return appended;
+        }
+
+        factory_ = Move(made.Value());
+        factoryRevision_ = programRevision_;
+        clipSnapshots_ = Move(snapshots);
+    }
+
+    SharedPtr<soundgraph::SoundGraphGeneratorFactory> shared = factory_;
+    playable.generator = SharedPtr<SoundGeneratorFactory>(Move(shared));
+    return Result<void>::Success();
+}
+
+} // namespace rocks

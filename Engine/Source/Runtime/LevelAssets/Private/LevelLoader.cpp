@@ -751,7 +751,10 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     adopt.levelAsset = request.asset;
     adopt.keepAlive = UniquePtr<LevelKeepAlive>(Move(keepAlive.Value()));
     // 편입이 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
-    auto adopted = AdoptLevelBody(allocator_, *world_, *request.stage, Move(adopt));
+    LevelBodyAdoptChecks checks;
+    checks.cookedLoad = true;
+    checks.level = request.asset;
+    auto adopted = AdoptLevelBody(allocator_, *world_, *request.stage, Move(adopt), checks);
     request.stage.Reset();
     request.buffer.Clear();
     request.decoded.Clear();

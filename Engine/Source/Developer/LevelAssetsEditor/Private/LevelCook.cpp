@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <Object/ConstructionContext.h>
@@ -150,9 +151,10 @@ Result<void> LevelCookFail(CookContext& context, AssetDiagnosticCode code, Error
 // 에디터 본문(editorBytes, 에디터 표)을 registry 타입·이름으로 정책 없는 임시 Registry에 해석하고
 // EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects — 버릴 임시 Registry) Cooked 구성으로
 // 다시 인코딩한다. 실패하면 code에 본문 진단을 둔다.
-Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry,
+Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                         Span<const uint8> editorBytes, const LevelBodyTables& tables,
-                        LevelBodyEncodeResult& out, AssetDiagnosticCode& code) noexcept {
+                        LevelBodyEncodeResult& out, AssetDiagnosticCode& code,
+                        uint64& violations) noexcept {
     RegistryOptions options;
     options.names = registry.Names();
     ObjectRegistry temporary(allocator, registry.Types(), LevelCookRegistryContext, options);
@@ -171,17 +173,26 @@ Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry,
         } else {
             ConstructionContext transaction(temporary, access);
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
+            // 쿠킹 검증(06-World 6.2·6.4절)은 Strip이 배열을 고치기 전에 한 번 돌리고 위반을
+            // found로 돌려준다 — 그것을 에셋 진단으로 낸다.
+            Array<LevelDiagnostic> found(allocator);
             Result<LevelStripResult> stripped =
-                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle())
+                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found)
                      : Result<LevelStripResult>::Failure(root.Error());
             if (!root) {
                 error = root.Error();
             } else if (!stripped) {
-                // EditorOnly root Component 등(저장 검증이 먼저 막는다 — 6.4절).
-                Log::Error(LogLevelCook,
-                           "Level body could not drop its editor-only objects ({Error}); an "
-                           "editor-only component may be the root of a game actor",
-                           ErrorCodeName(stripped.Error()));
+                if (stripped.Error() == ErrorCode::InvalidArgument && !found.IsEmpty()) {
+                    LogLevelDiagnostics(asset, LevelCheckPoint::Cook, found.View());
+                    code = LevelDiagnosticAssetCode(found[0].code);
+                    violations = found.Size();
+                } else {
+                    Log::Error(LogLevelCook,
+                               "Level {Level} could not be checked and stripped for cooking: "
+                               "{Error}",
+                               asset.value, ErrorCodeName(stripped.Error()));
+                }
+
                 error = stripped.Error();
             } else {
                 if (stripped.Value().removedActors != 0 ||
@@ -308,11 +319,17 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     LevelBodyEncodeResult cooked(allocator);
     {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
-        auto recoded = RecodeBody(allocator, registry, editorBytes.Value(),
+        uint64 violations = 0;
+        auto recoded = RecodeBody(allocator, registry, context.entry->id, editorBytes.Value(),
                                   LevelBodyTables{values.types.View(), values.subobjects.View()},
-                                  cooked, code);
+                                  cooked, code, violations);
         if (!recoded) {
-            return LevelCookFail(context, code, recoded.Error());
+            auto failed = LevelCookFail(context, code, recoded.Error());
+            if (violations != 0 && context.failure != nullptr) {
+                context.failure->detail = violations;
+            }
+
+            return failed;
         }
     }
 

@@ -11,6 +11,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 표이고 행 =
@@ -182,6 +183,15 @@ public:
         return contractViolations_;
     }
 
+    // 장면 광원 표다(24.2절 — 렌더러가 인스턴스 적용 뒤 Apply한다).
+    RenderLightTable& Lights() noexcept {
+        return lights_;
+    }
+
+    const RenderLightTable& Lights() const noexcept {
+        return lights_;
+    }
+
     // 지금까지 그리기 항목 키를 다시 만든 행 수다(캐시 관찰 — 시험).
     uint64 DrawItemRebuilds() const noexcept {
         return drawItemRebuilds_;
@@ -232,6 +242,7 @@ private:
     Array<uint32> removedRows_;
     Array<uint32> movedThisFrame_;
     Array<uint32> movedLastFrame_;
+    RenderLightTable lights_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;
     uint64 applyCount_ = 0;

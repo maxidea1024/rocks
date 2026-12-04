@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Text/StringView.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 
 // 머티리얼 그래프 번역의 교환 쪽 표다(Docs/Design/UnrealExchange 8.7절 14번 3·4·5·6·7). 노드 찾기의
 // 정본은 머티리얼 카탈로그(UE 클래스 표)이고, 여기에는 카탈로그 규칙으로 풀리지 않는 UE 쪽 사실만
@@ -294,6 +295,11 @@ constexpr StringView ParameterKindNames[] = {"Scalar",       "Vector",
 
 // 기본값 칸의 최대 수다(StaticComponentMask R·G·B·A).
 constexpr usize MaxDefaultKeys = 4;
+// 함수 쪽 값의 수 칸 수다(ExchangeFunctionParameter::defaults — UX4b1b3b2 2)와 UE 색·벡터 칸
+// 이름이다(FLinearColor·FVector4d 덤프).
+constexpr usize FunctionValueComponents = material::MaterialParameterComponents;
+constexpr StringView ColorComponentKeys[FunctionValueComponents] = {"R", "G", "B", "A"};
+constexpr StringView VectorComponentKeys[FunctionValueComponents] = {"X", "Y", "Z", "W"};
 
 // 파라미터 UE 클래스 하나와 그 종류·기본값 칸이다(빈 칸은 끝).
 struct ParameterClass {

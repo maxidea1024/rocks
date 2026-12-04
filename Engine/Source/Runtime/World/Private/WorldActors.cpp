@@ -508,6 +508,47 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
         return finish(Result<void>::Failure(ErrorCode::Destroyed));
     }
 
+    // 편집 World 모드(LevelPackage 6.6절 LP-W9): 등록과 시스템 상태(렌더·물리·오디오 — OnRegister
+    // 단계)까지만 하고 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable)은 부르지 않는다. Spawn
+    // Transform은 적용한다. 깨어나지 않았으므로 정리 때 OnDestroy도 받지 않는다(OnUnregister만).
+    if (!RunsGameplayHooks()) {
+        auto placed = ApplySpawnTransform(actor);
+        record = FindActorRecord(actor);
+        if (record == nullptr) {
+            return finish(Result<void>::Failure(ErrorCode::Destroyed));
+        }
+
+        if (!placed) {
+            auto destroyed = DestroyActor(actor);
+            (void)destroyed;
+            return finish(Result<void>::Failure(placed.Error()));
+        }
+
+        // 배치 중 hook(OnTransformUpdated)이 파괴를 요청했으면 그 상태를 지킨다(OnRegister 안
+        // 파괴와 같다 — 깨어나지 않았으므로 OnDestroy 없이 정리된다).
+        record->registeredOnly = true;
+        if (record->state == ActorState::PendingDestroy) {
+            return finish(Result<void>::Failure(ErrorCode::Destroyed));
+        }
+
+        // Tick 설정 검증은 데이터 검증이라 편집 World도 한다(게임 경로와 같은 거부).
+        auto editorSettings =
+            With<Actor>(actor, [](Actor& value) noexcept { return value.tickSettings_; });
+        if (!editorSettings || !IsValidTickSettings(editorSettings.Value())) {
+            auto destroyed = DestroyActor(actor);
+            (void)destroyed;
+            return finish(Result<void>::Failure(ErrorCode::InvalidArgument));
+        }
+
+        record = FindActorRecord(actor);
+        if (record == nullptr) {
+            return finish(Result<void>::Failure(ErrorCode::Destroyed));
+        }
+
+        record->state = ActorState::Initialized;
+        return finish(Result<void>::Success());
+    }
+
     // 2) 프레임워크 PreAwake(UE PreInitializeComponents) → Actor OnAwake. PreAwake 실패는 OnAwake
     //    실패와 같다.
     auto prepared =

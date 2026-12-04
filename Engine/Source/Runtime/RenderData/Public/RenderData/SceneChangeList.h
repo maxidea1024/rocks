@@ -5,6 +5,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 
@@ -82,6 +83,15 @@ struct SceneChangeList {
     Span<const RenderMaterialAssignment> materialAssignments;
     Span<const RenderMeshId> meshRemoves;
     Span<const RenderMaterialId> materialRemoves;
+    // 광원(Docs/Design/Renderer 24.2절 — 인스턴스 다음에 제거 → 추가 → 값 교체 → 변환 순으로
+    // 적용)이다.
+    Span<const RenderLightId> lightRemoves;
+    Span<const RenderLightAdd> lightAdds;
+    Span<const RenderLightUpdate> lightUpdates;
+    Span<const RenderLightTransform> lightTransforms;
+    // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
+    bool skyLightChanged = false;
+    RenderSkyLightDesc skyLight;
     // 엔진 기본 머티리얼이다(Docs/Design/Renderer 21.4·23.6절 — 머티리얼 없음·Skip section을
     // 그린다). null이면 그대로다. 같은 packet의 머티리얼 추가 뒤에 받으며, 렌더러가 붙잡아 지워지지
     // 않는다. 게임 lane은 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 보낸다.

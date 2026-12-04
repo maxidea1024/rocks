@@ -89,6 +89,11 @@ struct CookSetup {
     // 참이면 편집 World에서 EditorOnly Actor 하나와 첫 Actor의 EditorOnly Component를 더한다(쿠킹
     // Strip이 뺀다).
     bool withEditorOnly = false;
+    // withEditorOnly와 함께 참이면 첫 Actor의 참조 Component가 EditorOnly Component를 강한 참조로
+    // 가리킨다(쿠킹 검증 EditorOnlyStrongReference — 저장 검증을 거치지 않은 본문).
+    bool withEditorOnlyReference = false;
+    // 쿠킹이 실패하면 그 진단을 담는다(null이면 담지 않는다).
+    AssetDiagnostic* cookFailure = nullptr;
 };
 
 // 편집 World 레벨(SaveActor LevelActors개 — 값·Component)을 에디터 패키지로 저장하고 쿠킹한다.
@@ -144,9 +149,25 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
                     first = actor;
                 }
             });
-            if (!marker || first.IsNull() ||
-                !world.AddComponent<world_fixture::EditorMarkerComponent>(first)) {
+            auto editorOnly = first.IsNull()
+                                  ? Result<ObjectHandle>::Failure(ErrorCode::NotFound)
+                                  : world.AddComponent<world_fixture::EditorMarkerComponent>(first);
+            if (!marker || !editorOnly) {
                 return false;
+            }
+
+            if (setup.withEditorOnlyReference) {
+                auto probe = world.AddComponent<world_fixture::ReferenceProbeComponent>(first);
+                if (!probe ||
+                    !world.With<world_fixture::ReferenceProbeComponent>(
+                        probe.Value(), [&](world_fixture::ReferenceProbeComponent& value) noexcept {
+                            return world.Objects()
+                                .SetReference(world.Access(), probe.Value(), value.strong,
+                                              editorOnly.Value())
+                                .IsOk();
+                        })) {
+                    return false;
+                }
             }
         }
 
@@ -248,7 +269,15 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     context.sidecar = setup.sidecar ? &side : nullptr;
     context.failure = &failure;
     context.dependencies = &opener;
-    if (!RegisterLevelCookProcessor(&processor, table) || !processor.Cook(context)) {
+    if (!RegisterLevelCookProcessor(&processor, table)) {
+        return false;
+    }
+
+    if (!processor.Cook(context)) {
+        if (setup.cookFailure != nullptr) {
+            *setup.cookFailure = failure;
+        }
+
         return false;
     }
 
@@ -563,6 +592,54 @@ TEST(LevelLoader_CookStripsEditorOnlyObjects) {
                           : 0;
     });
     CHECK(editorOnly == 0);
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+}
+
+// 쿠킹 검증(06-World 6.4절): 저장 검증을 거치지 않은 본문의 EditorOnly 강한 참조는 쿠킹이 Strip
+// 전에 거부하고 같은 이름의 에셋 진단(EditorOnlyStrongReference, detail = 위반 수)을 낸다.
+TEST(LevelCook_RejectsCookCheckViolations) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    AssetDiagnostic failure;
+    CookSetup setup{CookBulkCodec::None, true};
+    setup.withEditorOnly = true;
+    setup.withEditorOnlyReference = true;
+    setup.cookFailure = &failure;
+    Array<uint8> package(env.allocator);
+    Array<uint8> sidecar(env.allocator);
+    Array<uint8> basePackage(env.allocator);
+    CHECK(!CookLevel(env, setup, package, sidecar, basePackage));
+    CHECK(failure.code == AssetDiagnosticCode::EditorOnlyStrongReference);
+    CHECK(failure.error == ErrorCode::InvalidArgument);
+    CHECK(failure.asset == FixedId(LevelId) && failure.detail == 1);
+}
+
+// 클러스터 가입(06-World 6.9절): 로더가 본문을 만드는 트랜잭션에서 Level을 GC 클러스터 루트로
+// 하고(World::JoinLevelCluster) 완전한 필드 배치 Actor가 소속이 된다. 쿠킹 본문 검사(CookedLoad)는
+// 위반 없는 본문을 통과시킨다.
+TEST(LevelLoader_JoinsLevelCluster) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
+    usize members = 0;
+    usize actors = 0;
+    scene.world->ForEachActor([&](ObjectHandle actor) noexcept {
+        auto level = scene.world->GetActorLevel(actor);
+        if (!level || level.Value() != record.level.Level()) {
+            return;
+        }
+
+        ++actors;
+        auto member = scene.world->Objects().InspectClusterMembership(scene.world->Access(), actor);
+        members += member && member.Value() ? 1 : 0;
+    });
+    CHECK(actors == LevelActors && members == LevelActors);
     CHECK(scene.loader->UnloadLevel(Move(record.level)));
 }
 

@@ -8,6 +8,7 @@
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/SceneChangeList.h>
+#include <World/Lights/RenderLightScene.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -34,6 +35,10 @@ struct RenderPrimitiveId {
 //   항목 하나).
 // - 연결이 없으면(엔진에 RenderSceneEngineSubsystem 연결이 없음) 모든 호출이 무동작이다.
 //
+// 광원(24.3절 RS1b)은 World 광원 접점(RenderLightScene)으로 들어온다: 종류는 송신 때 정하고(rect는
+// RS9까지 보내지 않음), 추가·값 교체·변환·제거를 프리미티브와 같은 받아들임 규칙으로 쌓는다. sky
+// light는 UE처럼 가장 최근에 추가된 것을 장면 sky로 보낸다.
+//
 // 사용 예(컴포넌트 Render 상태):
 //   auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
 //   auto added = scene->AddPrimitive(Handle());          // CreateSystemState(Render)
@@ -41,7 +46,8 @@ struct RenderPrimitiveId {
 //   scene->RemovePrimitive(primitive);                    // DestroySystemState(Render)
 //
 // 스레드: 게임 lane 전용이다.
-class ROCKS_WORLDINTEGRATION_API RenderSceneSubsystem final : public WorldSubsystem {
+class ROCKS_WORLDINTEGRATION_API RenderSceneSubsystem final : public WorldSubsystem,
+                                                              public RenderLightScene {
 public:
     explicit RenderSceneSubsystem(Allocator& allocator) noexcept;
     ~RenderSceneSubsystem() noexcept override;
@@ -63,6 +69,12 @@ public:
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 표지를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
+
+    // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
+    Result<SlotHandle> AddLight(ObjectHandle component) noexcept override;
+    void RemoveLight(SlotHandle light) noexcept override;
+    void MarkLightTransformDirty(SlotHandle light) noexcept override;
+    void MarkLightValuesDirty(SlotHandle light) noexcept override;
 
     // --- 연결(RenderSceneConnection이 부른다) ---
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
@@ -91,6 +103,8 @@ public:
 
     uint32 LivePrimitives() const noexcept;
     uint32 PendingPrimitives() const noexcept;
+    // 장면에 들어온 광원 수다(sky·보내지 않는 rect 포함).
+    uint32 LiveLights() const noexcept;
 
 private:
     enum class PrimitiveState : uint8 {
@@ -123,7 +137,33 @@ private:
         bool waitReported = false;
     };
 
+    // 광원 하나다(역할은 송신 때 정한다).
+    struct Light {
+        bool live = false;
+        uint32 generation = 0;
+        ObjectHandle component{};
+        // RenderLightRole(Private/Rendering/RenderLightReader.h) 값이다.
+        uint8 role = 0;
+        // 추가 순서다(sky light는 가장 큰 것을 쓴다).
+        uint64 order = 0;
+        render::RenderLightId id;
+        bool addSent = false;
+        bool addInFlight = false;
+        bool transformDirty = false;
+        bool transformInFlight = false;
+        bool valuesDirty = false;
+        bool valuesInFlight = false;
+        // 컴포넌트를 읽지 못함을 알렸다(한 번).
+        bool readReported = false;
+    };
+
     Primitive* Find(RenderPrimitiveId primitive) noexcept;
+    Light* FindLight(SlotHandle light) noexcept;
+    Result<render::RenderLightId> AllocateLightId() noexcept;
+    void ResolveLights() noexcept;
+    Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    void CommitLights(bool accepted) noexcept;
+    void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
     void ReleaseUses(Primitive& primitive) noexcept;
     Result<render::RenderInstanceId> AllocateInstance() noexcept;
@@ -140,6 +180,19 @@ private:
     usize removesInFlight_ = 0;
     bool defaultSent_ = false;
     bool defaultInFlight_ = false;
+    Array<Light> lights_;
+    Array<uint32> freeLights_;
+    Array<uint32> lightIdGenerations_;
+    Array<uint32> freeLightIds_;
+    Array<render::RenderLightId> lightRemoves_;
+    usize lightRemovesInFlight_ = 0;
+    uint64 nextLightOrder_ = 0;
+    // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
+    bool skyDirty_ = false;
+    bool skyInFlight_ = false;
+    bool rectReported_ = false;
+    bool capsuleReported_ = false;
+    bool multipleSkyReported_ = false;
 };
 
 // 늦게 붙은 연결이 액터마다 다시 보는 컴포넌트 수 상한이다(넘으면 Warning).

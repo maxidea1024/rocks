@@ -20,7 +20,8 @@ namespace rocks::soundgraph {
 class ROCKS_SOUNDGRAPH_API SoundGraphInstance {
 public:
     // program의 인스턴스를 만든다(제어 쪽 — 할당). 노드 상태를 초기화하고 첫 블록에 OnPlay를 낸다.
-    // 오류: program null InvalidArgument, 할당 실패 OutOfMemory.
+    // 오류: program null·PCM 없는 clip 칸(AddClipSlot)이 있음 InvalidArgument, 할당 실패
+    // OutOfMemory.
     [[nodiscard]] static Result<UniquePtr<SoundGraphInstance>>
     TryCreate(SharedPtr<const SoundGraphProgram> program, const SoundNodeEnvironment& environment,
               Allocator& allocator) noexcept;
