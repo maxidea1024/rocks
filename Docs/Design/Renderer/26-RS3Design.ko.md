@@ -71,6 +71,12 @@
 - **깊이 식**(UE `SDVS:97–139`): NoL = |광원 z축·법선|, slope = clamp(√(1 − NoL²)/NoL, 0, maxSlope), bias = 상수 + slope·slopeBias. directional: VS가 선형 정규화 깊이 + bias를 쓰고 근평면 앞 정점은 근평면에 붙인다(pancaking — UE `bClampToNearPlane`, 깊이 clamp 능력과 무관). spot·point: PS가 `saturate((z − minZ)/(maxZ − minZ) + bias)`. 비교는 `LessEqual`·clear 1(9.2절 — UE 저장값과 같은 near 0 선형 깊이).
 - **상수**: 그림자 view 상수 블록 `ShadowDepthConstants`(translatedWorldToShadowClip·광원 z축·(bias, slopeBias, maxSlope, invMaxSubjectDepth)·(minZ, pancake 여부))를 그림자 view마다 하나.
 
+- **구현 세부(RS3b)**:
+  - 엔진 타입은 `ShadowDepthPositionOnlyVertex`·`ShadowDepthLinearPixel`(위 `PositionNormal` 이름을 바꿈 — 위치 전용 정점 입력, VS·PS 모두 정점 입력 축 메시 pass 타입, velocity와 같다)이고 원문은 `/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf`, 머티리얼 타입 원문은 `/Engine/Private/Shadow/ShadowDepthMaterial.rsf`, 공통 식은 `Shadow/ShadowDepthCommon.rsh`다. **slope bias의 법선은 PS가 화면 미분으로 구한 면 법선**이다(정점 법선을 읽으려면 위치 전용이 아닌 엔진 정점 입력 조합이 필요하다 — UE는 PositionAndNormalOnly 정점 법선. 평면에서 같고 곡면에서 면 단위로 다르다). 모든 종류가 PS에서 `SV_Depth` = saturate(선형 깊이 + bias + slope·slopeBias)를 쓰고, 머티리얼 PS는 VS 위치 varying으로 같은 값을 계산한다.
+  - 그림자 view 상수는 공유 상수 slot `ShadowDepth`(`ShadowDepthConstants` — 타일 clip 행렬, 광원 축과 directional 표지, (bias, slope bias, slope 상한), local (near, 1/(far − near)))이고 그림자 view마다 블록 하나(장면 버퍼 `shadowConstants`)다. 메시 pass 파라미터 넷 + ShadowDepth가 그림자 타입의 레이아웃이다.
+  - 머티리얼 묶음 판정(`MaterialBundlePasses`)은 그림자 머티리얼 타입 둘도 요구한다(WPO·마스크·엔진 기본). 머티리얼 GPU 자원에 `shadow` pass 셰이더를 연다.
+  - 그래프: 장면마다 view pass들 앞에 그림자 pass를 넣는다(첫 그림자 pass가 atlas 전체를 1로 지우고 뒤는 Load, 타일 viewport·scissor). 그림자 pass의 View 상수는 view 0이고 행렬도 view 0 카메라 기준 translated world다. atlas가 장치 2D 텍스처 한도(`textureSize2D`)를 넘으면 그림자 없이 Error 한 번이다. `RendererSceneOutput::shadowAtlas`로 내보낸다(장면의 view들이 같다). cull은 caster 묶음의 cull 그대로다(광원 기저가 카메라와 같은 손잡이 — X × Y = Z).
+
 ### 26.7 그림자 표본(RS3c)
 
 - **자원**(교차 검증 반영): `ForwardLightResources`에 `shadowAtlas`(그래프 텍스처 SRV `Texture2D<float>`, 점 표본 Gather — 비교 샘플러가 아니다)와 `shadowData`(typed `Buffer<float4>`)를 더한다. 이 구조체는 `MeshPassParameters`·`DeferredLightingParameters`가 같이 쓰므로 두 바인딩 이름 표(`MeshPassBindingNames`·`DeferredLightingBindingNames`)에 shadowData slot을 더한다. 7.4절 SRV 예산 표를 +2(atlas·shadowData)로 고치고 머티리얼 텍스처 상한이 줄어든 형식에서 기존 TestContent가 쿠킹되는지 본다.

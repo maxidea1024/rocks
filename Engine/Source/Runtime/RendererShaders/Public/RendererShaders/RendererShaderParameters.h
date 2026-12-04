@@ -142,6 +142,20 @@ struct alignas(16) ForwardLightResources {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> lightGrid;
 };
 
+// 그림자 depth 상수 slot `ShadowDepth`다(Renderer 26.6절 RS3b — 그림자 view마다 블록 하나, 수명
+// PerFrame). HLSL 이름은 멤버 이름 그대로다(셰이더 /Engine/Private/Shadow/ShadowDepthCommon.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "ShadowDepth")
+struct alignas(16) ShadowDepthConstants {
+    // translated world → 그림자 타일 clip(Renderer/ShadowSetup.h TranslatedWorldToShadowClip)이다.
+    shader::ShaderFloat4x4 shadowTranslatedWorldToClip;
+    // 빛이 나아가는 방향(xyz)과 directional이면 1(w — 근평면 pancaking·clip z 깊이)이다.
+    shader::ShaderFloat4 shadowLightAxis;
+    // (깊이 bias, slope bias, slope 상한, 0)이다(26.3절 UE 식).
+    shader::ShaderFloat4 shadowDepthBias;
+    // local 선형 깊이: (near, 1/(far − near), 0, 0)이다.
+    shader::ShaderFloat4 shadowLinearDepth;
+};
+
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshDraw", RootConstants)
