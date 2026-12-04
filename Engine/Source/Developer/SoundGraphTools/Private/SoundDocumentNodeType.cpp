@@ -983,6 +983,12 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     RuntimeType("Sound.Compressor.Sidechain", "Sound.Compressor", DocumentSettings(1, 0),
                 "Compressor (Sidechain)", CategoryDynamics),
     RuntimeType("Sound.Limiter", "Sound.Limiter", NoSettings, "Limiter", CategoryDynamics),
+    // f6e1 Diffuser·Delay Pitch Shift·Subharmonizer(3.57.42절)
+    RuntimeType("Sound.Diffuser", "Sound.Diffuser", NoSettings, "Diffuser", CategoryDelays),
+    RuntimeType("Sound.DelayPitchShift", "Sound.DelayPitchShift", NoSettings, "Delay Pitch Shift",
+                CategoryDelays),
+    RuntimeType("Sound.Subharmonizer", "Sound.Subharmonizer", NoSettings, "Subharmonizer",
+                CategoryGenerators),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

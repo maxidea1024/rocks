@@ -103,5 +103,9 @@ extern const SoundNodeType GrainDelayNode;
 // f6d dynamics(3.57.41절).
 extern const SoundNodeType CompressorNode;
 extern const SoundNodeType LimiterNode;
+// f6e1 Diffuser·Delay Pitch Shift·Subharmonizer(3.57.42절).
+extern const SoundNodeType DiffuserNode;
+extern const SoundNodeType DelayPitchShiftNode;
+extern const SoundNodeType SubharmonizerNode;
 
 } // namespace rocks::soundgraph::nodes
