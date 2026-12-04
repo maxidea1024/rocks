@@ -88,7 +88,7 @@ UE `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`GetK
 | `AllowAbstract` | `AllowAbstract`(15회) | 클래스 선택에 Abstract 클래스도 보인다. ClassRef 계열에만 |
 | `NoClear` | `NoClear` 지정자(31회) | None으로 비울 수 없다 |
 
-- 이름은 리플렉션 타입 이름(타입 도구 이름 또는 C++ 정규 이름)이고 MetaCompiler가 TypeId로 푼다. 못 풀면 오류(UE는 조용히 건너뛴다). 다른 모듈 타입은 그 모듈이 의존 목록에 있어야 한다.
+- 이름은 리플렉션 타입의 C++ 정규 이름(`rocks::StaticMesh` — `Within` 지정자와 같은 철자)이고 MetaCompiler가 TypeId로 푼다. 도구 이름은 받지 않는다(모듈 사이에서 모호하지 않게). 못 풀면 오류(UE는 조용히 건너뛴다). 다른 모듈 타입은 그 모듈이 의존 목록에 있어야 한다.
 - 필드의 기대 타입과 관계가 없는 타입(기대 타입의 파생도 조상도 아닌 클래스)은 오류다.
 - `MetaClass`(38회)는 Rocks `ClassRef<Base>`의 기대 타입이 이미 맡는다(별도 지정자 없음).
 

@@ -1007,6 +1007,10 @@ internal sealed record SubobjectModel(string Id, string Field, string ToolName, 
 internal sealed record SchemaModel(IReadOnlyDictionary<string, ClassModel> Classes, IReadOnlyList<ClassModel> Ordered,
     IReadOnlyDictionary<string, ClassModel> Imported)
 {
+    // name의 리플렉션 타입(이 모듈 또는 import)이다. 없으면 null이다.
+    public ClassModel? TryFind(string name) =>
+        Classes.TryGetValue(name, out ClassModel? own) ? own : Imported.GetValueOrDefault(name);
+
     public ClassModel Find(string name) =>
         Classes.TryGetValue(name, out ClassModel? own) ? own : Imported[name];
 }

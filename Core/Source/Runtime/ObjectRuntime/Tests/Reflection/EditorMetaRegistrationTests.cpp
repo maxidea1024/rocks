@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <ReflectionTestFixtures/EditorMetaFixture.generated.h>
+#include <ReflectionTestFixtures/InterfaceFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <Core/Math/DisplayUnitNames.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -401,6 +402,29 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
         CHECK(bytes->units == DisplayUnit::Bytes &&
               HasFlag(bytes->flags, FieldEditFlags::FixedUnits));
         CHECK(field("hidden").editor == nullptr);
+
+        // 객체·클래스 필터와 후보 함수(EditorMetadata 2.5·2.6절).
+        const FieldEditorMeta* link = field("link").editor;
+        REQUIRE(link != nullptr);
+        REQUIRE(link->allowedTypes.Size() == 1);
+        CHECK(link->allowedTypes[0] == GeneratedType<EditorMetaHolder>::Id());
+        CHECK(HasFlag(link->flags, FieldEditFlags::NoClear));
+        const FieldEditorMeta* kind = field("kind").editor;
+        REQUIRE(kind != nullptr);
+        CHECK(HasFlag(kind->flags, FieldEditFlags::AllowAbstract));
+        CHECK(kind->mustImplement == TypeIdOf<reflection_fixture::IFixtureMarked>());
+        const FieldEditorMeta* preset = field("preset").editor;
+        REQUIRE(preset != nullptr);
+        CHECK(!preset->optionsStatic);
+        bool optionsFound = false;
+        for (const FunctionSchema& function : schema.functions) {
+            optionsFound =
+                optionsFound || (function.id == preset->options &&
+                                 StringView(function.name.Data(), function.name.Size()) ==
+                                     StringView("PresetOptions"));
+        }
+
+        CHECK(optionsFound);
 
         auto entry = types.AcquireValueType(GeneratedType<EditorMetaEntry>::Id(), TypeKind::Struct);
         REQUIRE(entry);
