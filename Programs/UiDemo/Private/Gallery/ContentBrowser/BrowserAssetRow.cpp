@@ -2,6 +2,8 @@
 
 #include "BrowserView.h"
 
+#include <UiCore/DragEvent.h>
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
@@ -395,6 +397,28 @@ Result<void> BrowserAssetRow::OnPaint(PaintList& list, int32 layer) const noexce
     background.opacity = selected_ || dropTarget ? 1.0f : GalleryAlternateRowOpacity;
     return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
+}
+
+DragOverReply BrowserAssetRow::OnDragOver(const DragEvent& event) noexcept {
+    // 받은 폴더 id를 기억해 Leave에서 지운다(행이 다른 항목으로 다시 묶여도 그 강조를 지운다).
+    const auto id = static_cast<uint32>(Key());
+    const DragOverReply reply =
+        view_.OsFileDragOverFolder(event, id, false, ContainsDropPoint(event.pointer.position));
+    dropFolder_ = reply == DragOverReply::Accept ? id : BrowserNoItem;
+    return reply;
+}
+
+void BrowserAssetRow::OnDragLeave(const DragEvent&) noexcept {
+    if (dropFolder_ != BrowserNoItem) {
+        view_.OsFileDragLeaveFolder(dropFolder_, false);
+        dropFolder_ = BrowserNoItem;
+    }
+}
+
+bool BrowserAssetRow::OnDrop(const DragEvent& event) noexcept {
+    dropFolder_ = BrowserNoItem;
+    return view_.OsFileDropOnFolder(event, static_cast<uint32>(Key()), false,
+                                    ContainsDropPoint(event.pointer.position));
 }
 
 } // namespace rocks::ui::gallery

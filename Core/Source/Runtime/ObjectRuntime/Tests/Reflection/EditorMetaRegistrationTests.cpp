@@ -1,0 +1,430 @@
+#include <Base/Compiler.h>
+#include <ReflectionTestFixtures/EditorMetaFixture.generated.h>
+#include <ReflectionTestFixtures/ReflectionFixture.generated.h>
+#include <Core/Math/DisplayUnitNames.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Object/EditorDisplayText.h>
+#include <TestSupport/Test.h>
+#include <stdio.h>
+
+// 편집 메타데이터 블록 등록 시험이다(Docs/Design/EditorMetadata 1.1절 CU1a): 등록이 블록을 깊게
+// 복사하고 형식·의미(알 수 없는 비트·노출 없는 편집 위치·범주 경로·표시 문자열·숫자 종류와 폭·범위
+// 순서·단위 대상·편집 조건 표·DisplayAfter·타입 필터·bundle 대상)를 검사한다. 타입·enum 블록도
+// 같다.
+using namespace rocks;
+namespace editor_meta_registration_tests_file {
+
+namespace {
+
+using reflection_fixture::AbstractBase;
+using reflection_fixture::PropertyNode;
+using reflection_fixture::TextureGroup;
+
+Span<const char> Text(const char* text) noexcept {
+    usize length = 0;
+    while (text[length] != '\0') {
+        ++length;
+    }
+
+    return {text, length};
+}
+
+EditNumber Int(int64 value) noexcept {
+    EditNumber number;
+    number.kind = EditNumber::Kind::Int;
+    number.integer = value;
+    return number;
+}
+
+EditNumber Real(double value) noexcept {
+    EditNumber number;
+    number.kind = EditNumber::Kind::Float;
+    number.real = value;
+    return number;
+}
+
+// PropertyNode 자기 필드(index 2 — label String, 3 — runtimeCache int32)에 meta를 두고 등록한
+// 결과다.
+ErrorCode RegisterNodeWith(const FieldEditorMeta& meta, usize fieldIndex) noexcept {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    if (!GeneratedType<AbstractBase>::Register(types)) {
+        return ErrorCode::NotReady;
+    }
+
+    TypeSchema schema = GeneratedType<PropertyNode>::Schema();
+    FieldSchema fields[4];
+    for (usize index = 0; index < 4; ++index) {
+        fields[index] = schema.fields[index];
+    }
+
+    fields[fieldIndex].editor = &meta;
+    schema.fields = {fields, 4};
+    auto registered = types.Register(schema, GeneratedType<PropertyNode>::Ops());
+    return registered ? ErrorCode::None : registered.Error();
+}
+
+constexpr usize LabelField = 2;
+constexpr usize CountField = 3;
+
+} // namespace
+
+TEST(EditorMeta_FieldBlockRulesAreCheckedAtRegistration) {
+    // 기본 블록(노출만)은 받는다.
+    FieldEditorMeta plain;
+    plain.exposure = EditExposure::Edit;
+    CHECK(RegisterNodeWith(plain, LabelField) == ErrorCode::None);
+
+    struct Case {
+        const char* name;
+        void (*apply)(FieldEditorMeta&) noexcept;
+        usize field;
+    };
+    const Case rejected[] = {
+        {"unknown flag", [](FieldEditorMeta& m) noexcept { m.flags = 1u << 30; }, LabelField},
+        {"scope without exposure",
+         [](FieldEditorMeta& m) noexcept {
+             m.exposure = EditExposure::None;
+             m.scope = EditScope::Instance;
+         },
+         LabelField},
+        {"empty category segment", [](FieldEditorMeta& m) noexcept { m.category = Text("A||B"); },
+         LabelField},
+        {"category segment space", [](FieldEditorMeta& m) noexcept { m.category = Text("A| B"); },
+         LabelField},
+        {"help control", [](FieldEditorMeta& m) noexcept { m.help = Text("a\tb"); }, LabelField},
+        {"number on string", [](FieldEditorMeta& m) noexcept { m.min = Int(0); }, LabelField},
+        {"float on int", [](FieldEditorMeta& m) noexcept { m.min = Real(0.5); }, CountField},
+        {"min above max",
+         [](FieldEditorMeta& m) noexcept {
+             m.min = Int(5);
+             m.max = Int(1);
+         },
+         CountField},
+        {"slider outside clamp",
+         [](FieldEditorMeta& m) noexcept {
+             m.min = Int(0);
+             m.sliderMin = Int(-1);
+         },
+         CountField},
+        {"equal slider ends",
+         [](FieldEditorMeta& m) noexcept {
+             m.sliderMin = Int(3);
+             m.max = Int(3);
+         },
+         CountField},
+        {"zero step", [](FieldEditorMeta& m) noexcept { m.step = Int(0); }, CountField},
+        {"units on string", [](FieldEditorMeta& m) noexcept { m.units = DisplayUnit::Centimeters; },
+         LabelField},
+        {"fixed units without units",
+         [](FieldEditorMeta& m) noexcept {
+             m.flags = static_cast<uint32>(FieldEditFlags::FixedUnits);
+         },
+         CountField},
+        {"exclusive min without min",
+         [](FieldEditorMeta& m) noexcept {
+             m.flags = static_cast<uint32>(FieldEditFlags::ExclusiveMin);
+         },
+         CountField},
+        {"display after self",
+         [](FieldEditorMeta& m) noexcept {
+             m.displayAfter = GeneratedType<PropertyNode>::Schema().fields[LabelField].id;
+         },
+         LabelField},
+        {"bundles on string", [](FieldEditorMeta& m) noexcept { m.assetBundles = Text("Ui"); },
+         LabelField},
+    };
+    for (const Case& test : rejected) {
+        FieldEditorMeta meta;
+        meta.exposure = EditExposure::Edit;
+        test.apply(meta);
+        const ErrorCode error = RegisterNodeWith(meta, test.field);
+        if (error != ErrorCode::InvalidArgument) {
+            printf("  case: %s\n", test.name);
+        }
+
+        CHECK(error == ErrorCode::InvalidArgument);
+    }
+
+    // 맞는 숫자 범위·단위·DisplayAfter(다른 필드)는 받는다.
+    FieldEditorMeta ranged;
+    ranged.exposure = EditExposure::Edit;
+    ranged.min = Int(0);
+    ranged.max = Int(100);
+    ranged.sliderMax = Int(50);
+    ranged.step = Int(5);
+    ranged.units = DisplayUnit::Seconds;
+    ranged.flags = static_cast<uint32>(FieldEditFlags::ExclusiveMin);
+    ranged.displayAfter = GeneratedType<PropertyNode>::Schema().fields[LabelField].id;
+    CHECK(RegisterNodeWith(ranged, CountField) == ErrorCode::None);
+
+    // int32 폭 밖 값은 거부한다.
+    FieldEditorMeta wide;
+    wide.exposure = EditExposure::Edit;
+    wide.max = Int(int64{1} << 40);
+    CHECK(RegisterNodeWith(wide, CountField) == ErrorCode::InvalidArgument);
+}
+
+TEST(EditorMeta_ConditionProgramsAreShapeChecked) {
+    const Guid label = GeneratedType<PropertyNode>::Schema().fields[LabelField].id;
+    const Guid count = GeneratedType<PropertyNode>::Schema().fields[CountField].id;
+    // count > 3 && !(label == null) 꼴의 바른 표.
+    EditConditionOp good[6];
+    good[0].code = EditConditionOpCode::LoadField;
+    good[0].field = count;
+    good[1].code = EditConditionOpCode::PushInt;
+    good[1].number = Int(3);
+    good[2].code = EditConditionOpCode::Greater;
+    good[3].code = EditConditionOpCode::LoadField;
+    good[3].field = label;
+    good[4].code = EditConditionOpCode::Not;
+    good[5].code = EditConditionOpCode::And;
+    FieldEditorMeta meta;
+    meta.exposure = EditExposure::Edit;
+    meta.enableIf = {Span<const EditConditionOp>(good, 6), Text("count > 3 && !label")};
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::None);
+
+    // 스택이 하나로 끝나지 않음·모르는 필드·원문 없는 표·PushInt 종류 어긋남은 거부한다.
+    meta.enableIf = {Span<const EditConditionOp>(good, 5), Text("count > 3")};
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::InvalidArgument);
+    EditConditionOp unknown[1];
+    unknown[0].code = EditConditionOpCode::LoadField;
+    unknown[0].field = Guid{0x1234, 0x5678};
+    meta.enableIf = {Span<const EditConditionOp>(unknown, 1), Text("missing")};
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::InvalidArgument);
+    meta.enableIf = {Span<const EditConditionOp>(good, 1), {}};
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::InvalidArgument);
+    EditConditionOp mistyped[1];
+    mistyped[0].code = EditConditionOpCode::PushInt;
+    mistyped[0].number = Real(1.0);
+    meta.enableIf = {Span<const EditConditionOp>(mistyped, 1), Text("1")};
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::InvalidArgument);
+}
+
+TEST(EditorMeta_TypeAndEnumBlocksAreCopiedAndChecked) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(GeneratedType<AbstractBase>::Register(types));
+        TypeSchema schema = GeneratedType<PropertyNode>::Schema();
+        char name[] = "Property Node";
+        TypeEditorMeta meta;
+        meta.displayName = {name, 13};
+        meta.category = Text("Tests|Reflection");
+        meta.hideCategories = Text("Stats;Text|Inner");
+        meta.flags = static_cast<uint32>(TypeEditFlags::HiddenInPicker);
+        schema.editor = &meta;
+        auto registered = types.Register(schema, GeneratedType<PropertyNode>::Ops());
+        REQUIRE(registered);
+        name[0] = 'X';
+        auto lease = types.Acquire(schema.id);
+        REQUIRE(lease);
+        const TypeEditorMeta* copied = lease.Value().Schema().editor;
+        REQUIRE(copied != nullptr);
+        CHECK(copied != &meta);
+        CHECK(StringView(copied->displayName.Data(), copied->displayName.Size()) ==
+              StringView("Property Node"));
+        CHECK(HasFlag(copied->flags, TypeEditFlags::HiddenInPicker));
+        lease.Value().Reset();
+        REQUIRE(types.Unregister(registered.Value()));
+
+        // 빈 범주 목록 항목·모르는 플래그는 거부한다.
+        meta.hideCategories = Text("Stats;;Text");
+        CHECK(types.Register(schema, GeneratedType<PropertyNode>::Ops()).Error() ==
+              ErrorCode::InvalidArgument);
+        meta.hideCategories = {};
+        meta.flags = 1u << 20;
+        CHECK(types.Register(schema, GeneratedType<PropertyNode>::Ops()).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(types.Shutdown());
+    }
+
+    {
+        TypeRegistry types(allocator);
+        EnumSchema schema = GeneratedType<TextureGroup>::Schema();
+        Span<const char> helps[64];
+        REQUIRE(schema.values.Size() <= 64);
+        char first[] = "World textures";
+        for (usize index = 0; index < schema.values.Size(); ++index) {
+            helps[index] = index == 0 ? Span<const char>(first, 14) : Span<const char>();
+        }
+
+        EnumEditorMeta meta;
+        meta.displayName = Text("Texture Group");
+        meta.enumeratorHelp = {helps, schema.values.Size()};
+        schema.editor = &meta;
+        const RuntimeEnumOps ops{NativeTypeKey<TextureGroup>(), {}};
+        auto registered = types.RegisterEnum(schema, ops);
+        REQUIRE(registered);
+        first[0] = 'X';
+        auto lease = types.AcquireValueType(schema.id, TypeKind::Enum);
+        REQUIRE(lease);
+        const EnumEditorMeta* copied = lease.Value().Enum().editor;
+        REQUIRE(copied != nullptr);
+        REQUIRE(copied->enumeratorHelp.Size() == schema.values.Size());
+        CHECK(StringView(copied->enumeratorHelp[0].Data(), copied->enumeratorHelp[0].Size()) ==
+              StringView("World textures"));
+        lease.Value().Reset();
+        REQUIRE(types.Unregister(registered.Value()));
+
+        // 열거자 도움말 수가 열거자 수와 다르면 거부한다.
+        meta.enumeratorHelp = {helps, 1};
+        CHECK(types.RegisterEnum(schema, ops).Error() == ErrorCode::InvalidArgument);
+        CHECK(types.Shutdown());
+    }
+}
+
+TEST(EditorMeta_DisplayUnitNamesRoundTrip) {
+    CHECK(DisplayUnitName(DisplayUnit::None).IsEmpty());
+    CHECK(DisplayUnitName(DisplayUnit::Centimeters) == StringView("Centimeters"));
+    CHECK(DisplayUnitName(DisplayUnit::Fahrenheit) == StringView("Fahrenheit"));
+    CHECK(DisplayUnitName(DisplayUnit::GigaPascals) == StringView("GigaPascals"));
+    for (uint32 value = 1; value < DisplayUnitCount; ++value) {
+        const auto unit = static_cast<DisplayUnit>(value);
+        auto parsed = ParseDisplayUnit(DisplayUnitName(unit));
+        REQUIRE(parsed);
+        CHECK(parsed.Value() == unit);
+    }
+
+    // 정규 이름만 받는다(대소문자·약어·UE 철자 Farenheit·빈 값 거부).
+    CHECK(ParseDisplayUnit("centimeters").Error() == ErrorCode::NotFound);
+    CHECK(ParseDisplayUnit("cm").Error() == ErrorCode::NotFound);
+    CHECK(ParseDisplayUnit("Farenheit").Error() == ErrorCode::NotFound);
+    CHECK(ParseDisplayUnit("").Error() == ErrorCode::NotFound);
+}
+
+// 기본 표시 이름은 UE FName::NameToDisplayString과 같은 결과다(EditorMetadata 1.4절). 기대값은 UE
+// 5.8.4 UnrealNames.cpp:2724-2890을 손으로 따라 만든 것이다(낱말 경계 2799-2808행, 밑줄
+// 2816-2820행, 관사 2826-2868행).
+TEST(EditorMeta_DefaultDisplayNameFollowsUnreal) {
+    SystemAllocator allocator;
+    String out(allocator);
+    struct Case {
+        const char* input;
+        const char* expected;
+    };
+    const Case cases[] = {
+        {"relativeTransform", "Relative Transform"},
+        {"use3DSound", "Use 3DSound"},   // 숫자·대문자 연속은 한 낱말
+        {"maxLODCount", "Max LODCount"}, // 대문자 연속 뒤 대문자+소문자도 나누지 않는다
+        {"HTTPServer", "HTTPServer"},
+        {"uv2Channel", "Uv 2Channel"},
+        {"useInWorld", "Use in World"},  // 관사·전치사는 소문자
+        {"forInstance", "For Instance"}, // 뒤 글자가 소문자면 관사가 아니다
+        {"aToB", "A to B"},
+        {"theCount", "The Count"}, // 첫 글자는 늘 대문자
+        {"enable_shadow", "Enable Shadow"},
+        {"value_2", "Value 2"},
+        {"x", "X"},
+        {"", ""},
+    };
+    for (const Case& test : cases) {
+        REQUIRE(DefaultDisplayName(StringView(test.input), out));
+        if (out.View() != StringView(test.expected)) {
+            printf("  input '%s' -> '%.*s'\n", test.input, static_cast<int>(out.View().ByteCount()),
+                   out.View().Data());
+        }
+
+        CHECK(out.View() == StringView(test.expected));
+    }
+
+    // 필드 표시 이름은 displayName이 먼저다.
+    const FieldSchema& label = GeneratedType<PropertyNode>::Schema().fields[LabelField];
+    REQUIRE(FieldDisplayName(label, out));
+    CHECK(out.View() == StringView("\xED\x91\x9C\xEC\x8B\x9C \xEC\x9D\xB4\xEB\xA6\x84"));
+    const FieldSchema& child = GeneratedType<PropertyNode>::Schema().fields[1];
+    REQUIRE(FieldDisplayName(child, out));
+    CHECK(out.View() == StringView("Transient Child"));
+}
+
+// 생성 코드가 지정자마다 편집 블록을 맞게 낸다(EditorMetadata 2장 CU1b — EditorMetaFixture.h). 편집
+// 데이터가 꺼진 빌드는 블록이 없다.
+TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
+    using reflection_fixture::EditorMetaEntry;
+    using reflection_fixture::EditorMetaHolder;
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(GeneratedType<EditorMetaEntry>::Register(types));
+        REQUIRE(GeneratedType<EditorMetaHolder>::Register(types));
+        auto holder = types.Acquire(GeneratedType<EditorMetaHolder>::Id());
+        REQUIRE(holder);
+        const TypeSchema& schema = holder.Value().Schema();
+        const auto field = [&](StringView name) noexcept -> const FieldSchema& {
+            for (const FieldSchema& candidate : schema.fields) {
+                if (StringView(candidate.name.Data(), candidate.name.Size()) == name) {
+                    return candidate;
+                }
+            }
+
+            return schema.fields[0];
+        };
+        const auto text = [](Span<const char> value) noexcept {
+            return StringView(value.Data(), value.Size());
+        };
+#if ROCKS_WITH_EDITOR_DATA
+        const FieldEditorMeta* delay = field("delay").editor;
+        REQUIRE(delay != nullptr);
+        CHECK(delay->exposure == EditExposure::Edit);
+        CHECK(text(delay->category) == StringView("Tuning|Limits"));
+        CHECK(text(delay->help) == StringView("Seconds before respawn.\nZero disables."));
+        CHECK(delay->min.kind == EditNumber::Kind::Int && delay->min.integer == 0);
+        CHECK(delay->max.kind == EditNumber::Kind::Int && delay->max.integer == 600);
+        CHECK(delay->sliderMax.integer == 120 && delay->step.integer == 5);
+        CHECK(delay->sliderMin.kind == EditNumber::Kind::None);
+        CHECK(delay->units == DisplayUnit::Seconds);
+
+        const FieldEditorMeta* ratio = field("ratio").editor;
+        REQUIRE(ratio != nullptr);
+        CHECK(HasFlag(ratio->flags, FieldEditFlags::Advanced));
+        CHECK(HasFlag(ratio->flags, FieldEditFlags::ExclusiveMin));
+        CHECK(ratio->min.kind == EditNumber::Kind::Float && ratio->min.real == 0.0);
+        // Float32 필드의 한정자는 float로 반올림한 값이다(EditorMetadata 2.3절).
+        CHECK(ratio->max.real == static_cast<double>(0.1f));
+
+        const FieldEditorMeta* offset = field("offset").editor;
+        REQUIRE(offset != nullptr);
+        CHECK(offset->min.kind == EditNumber::Kind::Float && offset->min.real == -1.5);
+        CHECK(offset->sliderExponent == 2.0);
+        CHECK(offset->displayAfter == field("delay").id);
+
+        REQUIRE(field("note").editor != nullptr);
+        CHECK(HasFlag(field("note").editor->flags, FieldEditFlags::MultiLine));
+        const FieldEditorMeta* entries = field("entries").editor;
+        REQUIRE(entries != nullptr);
+        CHECK(text(entries->elementTitle) == StringView("Rank {rank}"));
+        CHECK(HasFlag(entries->flags, FieldEditFlags::FixedOrder));
+        CHECK(HasFlag(entries->flags, FieldEditFlags::NoDuplicate));
+        const FieldEditorMeta* bytes = field("bytes").editor;
+        REQUIRE(bytes != nullptr);
+        CHECK(bytes->exposure == EditExposure::DisplayOnly);
+        CHECK(bytes->units == DisplayUnit::Bytes &&
+              HasFlag(bytes->flags, FieldEditFlags::FixedUnits));
+        CHECK(field("hidden").editor == nullptr);
+
+        auto entry = types.AcquireValueType(GeneratedType<EditorMetaEntry>::Id(), TypeKind::Struct);
+        REQUIRE(entry);
+        const FieldEditorMeta* rank = nullptr;
+        for (const FieldSchema& member : entry.Value().Schema().fields) {
+            if (StringView(member.name.Data(), member.name.Size()) == StringView("rank")) {
+                rank = member.editor;
+            }
+        }
+
+        REQUIRE(rank != nullptr);
+        CHECK(rank->scope == EditScope::Instance);
+        CHECK(rank->min.kind == EditNumber::Kind::Int);
+        entry.Value().Reset();
+#else
+        for (const FieldSchema& candidate : schema.fields) {
+            CHECK(candidate.editor == nullptr);
+        }
+#endif
+        holder.Value().Reset();
+        CHECK(types.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+} // namespace editor_meta_registration_tests_file

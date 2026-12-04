@@ -236,4 +236,111 @@ ROCKS_OBJECTRUNTIME_API const RuntimeValueOps& ErasedOptionalStructValueOps() no
 ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedOptionalStruct(PathCursor& cursor,
                                                                    void* value) noexcept;
 
+// ---- 형식 지움 배열 상자(Docs/Design/ExternalFieldStorage.ko.md XF-D18 — XF8) ----
+
+// C++ 형식 없이 런타임 TypeId로만 아는 원소(엔진 enum — enumerator 값 int64 하나, 엔진 struct —
+// inner 값 연산)의 Array 값이다. RuntimeValueOps는 문맥을 받지 않으므로 상자가 원소 형식을 쥔다
+// (XF-D17과 같다 — 불변식: host load·decode 2단계가 원소 형식을 채운다, 복사는 원본의 것을 옮긴다).
+// struct 원소는 생성·교환(inner swap)만으로 옮긴다(memcpy하지 않는다 — 원소 안 String의 자리).
+// 소유 스레드 전용이다.
+class ROCKS_OBJECTRUNTIME_API ErasedArray {
+public:
+    explicit ErasedArray(Allocator& allocator) noexcept : allocator_(&allocator) {
+    }
+
+    ~ErasedArray() {
+        Release();
+    }
+
+    ErasedArray(const ErasedArray&) = delete;
+    ErasedArray& operator=(const ErasedArray&) = delete;
+
+    // 원소 형식을 정한다(원소가 있고 형식이 다르면 먼저 비운다).
+    void SetEnumElements(TypeId enumeration) noexcept;
+    void SetStructElements(const RuntimeValueOps& inner) noexcept;
+
+    bool HasElementType() const noexcept {
+        return isStruct_ ? inner_ != nullptr : enumeration_ != TypeId{};
+    }
+
+    bool IsStruct() const noexcept {
+        return isStruct_;
+    }
+
+    TypeId EnumType() const noexcept {
+        return enumeration_;
+    }
+
+    const RuntimeValueOps* Inner() const noexcept {
+        return inner_;
+    }
+
+    usize Size() const noexcept {
+        return count_;
+    }
+
+    usize Capacity() const noexcept {
+        return capacity_;
+    }
+
+    Allocator& GetAllocator() const noexcept {
+        return *allocator_;
+    }
+
+    // struct 원소의 주소다(index < Size).
+    void* StructAt(usize index) const noexcept;
+
+    // enum 원소의 enumerator 값이다(index < Size).
+    int64 EnumAt(usize index) const noexcept;
+    void SetEnumAt(usize index, int64 value) noexcept;
+
+    // 용량을 늘린다(줄이지 않는다). 원소 형식이 없으면 InvalidArgument, 할당 실패는 OutOfMemory.
+    Result<void> Reserve(usize capacity) noexcept;
+
+    // 끝에 기본 원소(struct 기본 값·enum 0)를 넣는다(용량이 모자라면 늘린다).
+    Result<void> AppendDefault() noexcept;
+
+    // index 위치에 기본 원소를 넣는다(용량 안이어야 한다 — 아니면 InvalidArgument, 뒤 원소는
+    // 교환으로 민다).
+    Result<void> InsertDefaultWithinCapacity(usize index) noexcept;
+
+    // index 원소를 지운다(뒤 원소를 교환으로 당긴 뒤 끝을 소멸한다).
+    void RemoveAt(usize index) noexcept;
+
+    // 원소를 모두 소멸하고 저장소를 반환한다(원소 형식은 둔다).
+    void Release() noexcept;
+
+    // 원소 형식·저장소·allocator를 맞바꾼다(할당 없음).
+    void Swap(ErasedArray& other) noexcept;
+
+private:
+    usize Stride() const noexcept;
+
+    bool isStruct_ = false;
+    TypeId enumeration_{};
+    const RuntimeValueOps* inner_ = nullptr;
+    uint8* data_ = nullptr;
+    usize count_ = 0;
+    usize capacity_ = 0;
+    Allocator* allocator_;
+};
+
+// ErasedArray 상자의 값 연산이다(모든 원소 형식이 공유 — 생성·소멸·복사(새 배열에 만든 뒤 교환 —
+// 강한 보장)·교환·validateTree(struct 원소)).
+ROCKS_OBJECTRUNTIME_API const RuntimeValueOps& ErasedArrayValueOps() noexcept;
+
+// ErasedArray 상자의 native 키다.
+ROCKS_OBJECTRUNTIME_API const void* ErasedArrayNativeType() noexcept;
+
+// 상자가 ErasedArray인 함수표다(생성 Array<E>와 같은 wire·경로 — enum 원소는 ValueArray, struct
+// 원소는 RecordList). slot은 호출자 소유({&ErasedArrayValueOps(), read·write null}). struct 원소면
+// inner(struct 값 연산 — 함수표 inner 칸)를 주고, enum 원소면 null이다(원소 enum ID는 필드
+// 스키마 element.type). host는 context·load·prepareStore·commitStore·discardStore를 채우고 함수표
+// valueNativeType에 struct 원소면 그 레코드 native 키, enum 원소면 ErasedValueNativeType()을 둔다.
+ROCKS_OBJECTRUNTIME_API RuntimeExternalFieldOps MakeErasedArrayExternalFieldOps(
+    const RuntimeParameterOps& slot, const RuntimeValueOps* inner) noexcept;
+
+// 형식 지움 배열 상자의 경로 진입이다(생성 PathContainer와 같은 연산).
+ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedArray(PathCursor& cursor, void* value) noexcept;
+
 } // namespace rocks::detail

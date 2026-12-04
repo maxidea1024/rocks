@@ -1,0 +1,322 @@
+using System.Globalization;
+
+namespace Rocks.MetaCompiler;
+
+// 필드 편집 메타데이터 지정자의 형식별 규칙이다(Docs/Design/EditorMetadata 2장·4.1절 — CU1b1). 값 모양·문자열 규칙은
+// EditorSpecifiers가 이미 봤다. 여기서는 필드 종류가 정해진 뒤에만 알 수 있는 것을 본다: 노출이 필요한 지정자(RMC3401), 숫자 한정자의
+// 종류·폭·순서(RMC3406·RMC3407), 지정자와 필드 종류(RMC3408), 단위 대상(RMC3409), 배열 제목 멤버(RMC3416), 표시 순서(RMC3417).
+internal static partial class SchemaValidator
+{
+    private static readonly string[] SignedKinds = ["Int8", "Int16", "Int32", "Int64"];
+    private static readonly string[] UnsignedKinds = ["UInt8", "UInt16", "UInt32", "UInt64"];
+    private static readonly string[] RealKinds = ["Float32", "Float64"];
+
+    // 숫자 한정자가 맞는 분류다. struct 대상은 모든 리플렉션 멤버(재귀)가 같은 분류일 때 그 분류다.
+    private enum NumberClass
+    {
+        None,
+        Signed,
+        Unsigned,
+        Real,
+    }
+
+    private static NumberClass ClassOfKind(string? kind) =>
+        kind is null ? NumberClass.None
+        : SignedKinds.Contains(kind) ? NumberClass.Signed
+        : UnsignedKinds.Contains(kind) ? NumberClass.Unsigned
+        : RealKinds.Contains(kind) ? NumberClass.Real
+        : NumberClass.None;
+
+    // 생성 코드가 쓰는 숫자 한정자 종류("Int"·"UInt"·"Float", 숫자가 아니면 "")다.
+    internal static string EditNumberKind(FieldModel field, Func<string, ClassModel> find) => TargetNumberClass(field, find) switch
+    {
+        NumberClass.Signed => "Int",
+        NumberClass.Unsigned => "UInt",
+        NumberClass.Real => "Float",
+        _ => "",
+    };
+
+    private static void ValidateEditorFields(Dictionary<string, ClassModel> classes, Func<string, ClassModel> find)
+    {
+        foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum && !model.Imported).OrderBy(model => model.Name, StringComparer.Ordinal))
+        {
+            foreach (FieldModel field in model.OwnFields)
+            {
+                ValidateEditorField(model, field, find);
+            }
+        }
+    }
+
+    // 필드 대상(컨테이너면 원소·값)의 숫자 분류다. struct면 멤버를 재귀로 보고, 분류가 섞이거나 숫자가 아닌 멤버가 있으면 None이다.
+    private static NumberClass TargetNumberClass(FieldModel field, Func<string, ClassModel> find)
+    {
+        string? kind = field.TargetKind;
+        if (kind == "Struct" && field.Reference is string structure)
+        {
+            return StructNumberClass(find(structure), find, 0);
+        }
+
+        return ClassOfKind(kind);
+    }
+
+    private static NumberClass StructNumberClass(ClassModel structure, Func<string, ClassModel> find, int depth)
+    {
+        if (depth > 16 || structure.Fields.Count == 0)
+        {
+            return NumberClass.None;
+        }
+
+        NumberClass common = NumberClass.None;
+        foreach (FieldModel member in structure.Fields)
+        {
+            NumberClass memberClass = member.Kind == "Struct" && member.Reference is string inner
+                ? StructNumberClass(find(inner), find, depth + 1)
+                : ClassOfKind(member.Kind);
+            if (memberClass == NumberClass.None || (common != NumberClass.None && memberClass != common))
+            {
+                return NumberClass.None;
+            }
+
+            common = memberClass;
+        }
+
+        return common;
+    }
+
+    private static void ValidateEditorField(ClassModel model, FieldModel field, Func<string, ClassModel> find)
+    {
+        FieldEditorSpec editor = field.Spec.Editor;
+        string where = $"{field.Owner}::{field.Name}";
+        bool exposed = editor.Exposure.Length != 0;
+        // 노출이 필요한 지정자(EditorMetadata 2.1절): 범위·단위·표시 플래그·배열 제목·표시 순서와 Category. DisplayName·Help는 실행 중
+        // 소비처(콘솔 설정·명령줄)가 있어 노출 없이 받고, 이벤트 필드의 Category도 받는다(EventReflection ED14).
+        bool needsExposure = editor.Flags.Count != 0 || editor.Min.Length != 0 || editor.Max.Length != 0 || editor.SliderMin.Length != 0 ||
+            editor.SliderMax.Length != 0 || editor.Step.Length != 0 || editor.SliderExponent.Length != 0 || editor.Units.Length != 0 ||
+            editor.ElementTitle.Length != 0 || editor.DisplayAfter.Length != 0 || (field.Spec.Category.Length != 0 && !field.IsEvent);
+        if (needsExposure && !exposed)
+        {
+            throw new MetadataException($"{where}: editor specifiers need Edit or DisplayOnly", "RMC3401",
+                "Add Edit (editable Inspector row) or DisplayOnly (read-only row); fields without either are not shown (Docs/Design/EditorMetadata section 2.1).").At(field.Site);
+        }
+
+        if (exposed && field.IsEvent)
+        {
+            throw new MetadataException($"{where}: an Event field is not an Inspector row", "RMC3408",
+                "Remove Edit/DisplayOnly; events are bound in the event binding UI (Docs/Design/EditorMetadata section 2.1).").At(field.Site);
+        }
+
+        // 편집 위치(UiToolkit 7.3 (a)): WorldOnly·Widget 클래스 필드와 struct 멤버만(Widget 판정은 CU1b2에서 기반 체인으로 — 지금은 WorldOnly·struct).
+        if (editor.Scope.Length != 0 && !model.IsStruct && !model.WorldOnly)
+        {
+            throw new MetadataException($"{where}: EditScope applies only to WorldOnly class fields and struct members", "RMC3402",
+                "Archetype and instance are separate only for prefab nodes (WorldOnly classes) and UI widgets; remove EditScope here (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (a)).").At(field.Site);
+        }
+
+        NumberClass numbers = TargetNumberClass(field, find);
+        string[] limits = [editor.Min, editor.Max, editor.SliderMin, editor.SliderMax, editor.Step, editor.SliderExponent];
+        bool hasNumbers = limits.Any(limit => limit.Length != 0);
+        if ((hasNumbers || editor.Units.Length != 0) && numbers == NumberClass.None)
+        {
+            throw new MetadataException($"{where}: Min, Max, SliderMin, SliderMax, Step, SliderExponent and Units apply only to numeric fields", "RMC3408",
+                "Use them on integer or floating-point fields, their containers, or structs whose members are all numbers of one kind (Docs/Design/EditorMetadata sections 2.3-2.4).").At(field.Site);
+        }
+
+        if (hasNumbers)
+        {
+            ValidateEditorNumbers(field, editor, numbers, where);
+        }
+
+        bool StringTarget() => field.TargetKind == "Utf8String";
+        bool StructTarget() => field.TargetKind == "Struct";
+        bool ColorTarget() => field.TargetKind == "Struct" && field.Reference is "rocks::LinearColor" or "rocks::Color";
+        (string Flag, Func<bool> Allowed, string Where)[] flagRules =
+        [
+            ("MultiLine", StringTarget, "string fields"),
+            ("FlattenStruct", () => field.Kind == "Struct", "struct fields"),
+            ("NoAlpha", ColorTarget, "LinearColor and Color fields"),
+            ("FixedSize", () => field.IsArray || field.IsMap || field.IsSet, "arrays, maps and sets"),
+            ("FixedOrder", () => field.IsArray, "arrays"),
+            ("NoDuplicate", () => field.IsArray || field.IsMap || field.IsSet, "arrays, maps and sets"),
+        ];
+        foreach ((string flag, Func<bool> allowed, string target) in flagRules)
+        {
+            if (editor.HasFlag(flag) && !allowed())
+            {
+                throw new MetadataException($"{where}: {flag} applies only to {target}", "RMC3408").At(field.Site);
+            }
+        }
+
+        if (editor.ElementTitle.Length != 0)
+        {
+            ValidateElementTitle(field, editor.ElementTitle, find, where, StructTarget() && (field.HasElement));
+        }
+
+        if (editor.DisplayAfter.Length != 0)
+        {
+            FieldModel? target = model.Fields.FirstOrDefault(candidate =>
+                string.Equals(candidate.Spec.ToolName.Length != 0 ? candidate.Spec.ToolName : candidate.Name, editor.DisplayAfter, StringComparison.Ordinal));
+            if (target is null || ReferenceEquals(target, field) || target.Name == field.Name)
+            {
+                throw new MetadataException($"{where}: DisplayAfter names no other field of {model.Name}", "RMC3417",
+                    "Name a field (tool name) of this class or a base class.").At(field.Site);
+            }
+
+            if (target.Spec.Editor.Exposure.Length == 0 || target.Spec.Category != field.Spec.Category)
+            {
+                throw new MetadataException($"{where}: DisplayAfter target {editor.DisplayAfter} must be an exposed field of the same Category", "RMC3417").At(field.Site);
+            }
+
+            // 순환(A 뒤 B, B 뒤 A …)을 막는다.
+            HashSet<string> seen = new(StringComparer.Ordinal) { field.Name };
+            FieldModel? cursor = target;
+            while (cursor is not null && cursor.Spec.Editor.DisplayAfter.Length != 0)
+            {
+                if (!seen.Add(cursor.Name))
+                {
+                    throw new MetadataException($"{where}: DisplayAfter forms a cycle", "RMC3417").At(field.Site);
+                }
+
+                string next = cursor.Spec.Editor.DisplayAfter;
+                cursor = model.Fields.FirstOrDefault(candidate =>
+                    string.Equals(candidate.Spec.ToolName.Length != 0 ? candidate.Spec.ToolName : candidate.Name, next, StringComparison.Ordinal));
+            }
+        }
+    }
+
+    private static void ValidateEditorNumbers(FieldModel field, FieldEditorSpec editor, NumberClass numbers, string where)
+    {
+        string? kind = numbers == NumberClass.Real ? (field.TargetKind == "Struct" ? "Float64" : field.TargetKind) : field.TargetKind;
+        (string Name, string Token)[] values =
+            [("Min", editor.Min), ("Max", editor.Max), ("SliderMin", editor.SliderMin), ("SliderMax", editor.SliderMax), ("Step", editor.Step)];
+        Dictionary<string, decimal> exact = new(StringComparer.Ordinal);
+        Dictionary<string, double> real = new(StringComparer.Ordinal);
+        foreach ((string name, string token) in values.Where(value => value.Token.Length != 0))
+        {
+            if (numbers is NumberClass.Signed or NumberClass.Unsigned)
+            {
+                if (!EditorSpecifiers.IsIntegerToken(token) || !decimal.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal value) ||
+                    !FitsInteger(value, field.TargetKind == "Struct" ? (numbers == NumberClass.Signed ? "Int64" : "UInt64") : field.TargetKind!))
+                {
+                    throw new MetadataException($"{where}: {name} = {token} is not an integer value of the field type", "RMC3406").At(field.Site);
+                }
+
+                exact[name] = value;
+            }
+            else
+            {
+                double value = EditorSpecifiers.ParseReal(token);
+                if (double.IsInfinity(value) || double.IsNaN(value))
+                {
+                    throw new MetadataException($"{where}: {name} = {token} is out of range", "RMC3406").At(field.Site);
+                }
+
+                // Float32 필드의 한정자는 float로 반올림한 값으로 비교·저장한다(EditorMetadata 2.3절).
+                real[name] = kind == "Float32" ? (double)(float)value : value;
+                if (kind == "Float32" && float.IsInfinity((float)value))
+                {
+                    throw new MetadataException($"{where}: {name} = {token} is out of the float range", "RMC3406").At(field.Site);
+                }
+            }
+        }
+
+        if (editor.SliderExponent.Length != 0)
+        {
+            double exponent = EditorSpecifiers.ParseReal(editor.SliderExponent);
+            if (!(exponent > 0.0) || double.IsInfinity(exponent))
+            {
+                throw new MetadataException($"{where}: SliderExponent must be greater than 0", "RMC3406").At(field.Site);
+            }
+        }
+
+        int Compare(string left, string right) =>
+            exact.Count != 0 ? exact[left].CompareTo(exact[right]) : real[left].CompareTo(real[right]);
+        bool Has(string name) => exact.ContainsKey(name) || real.ContainsKey(name);
+        if (Has("Step") && (exact.TryGetValue("Step", out decimal step) ? step <= 0 : real["Step"] <= 0.0))
+        {
+            throw new MetadataException($"{where}: Step must be greater than 0", "RMC3406").At(field.Site);
+        }
+
+        (string Low, string High)[] ordered = [("Min", "Max"), ("SliderMin", "SliderMax"), ("Min", "SliderMin"), ("SliderMax", "Max")];
+        foreach ((string low, string high) in ordered)
+        {
+            if (Has(low) && Has(high) && Compare(low, high) > 0)
+            {
+                throw new MetadataException($"{where}: {low} must not exceed {high}", "RMC3407",
+                    "The slider range must lie inside Min..Max and each lower bound must not exceed its upper bound (Docs/Design/EditorMetadata section 2.3).").At(field.Site);
+            }
+        }
+
+        string? effectiveLow = Has("SliderMin") ? "SliderMin" : Has("Min") ? "Min" : null;
+        string? effectiveHigh = Has("SliderMax") ? "SliderMax" : Has("Max") ? "Max" : null;
+        if (effectiveLow is not null && effectiveHigh is not null && Compare(effectiveLow, effectiveHigh) == 0)
+        {
+            throw new MetadataException($"{where}: the slider range is empty ({effectiveLow} equals {effectiveHigh})", "RMC3407").At(field.Site);
+        }
+    }
+
+    private static bool FitsInteger(decimal value, string kind) => kind switch
+    {
+        "Int8" => value is >= sbyte.MinValue and <= sbyte.MaxValue,
+        "Int16" => value is >= short.MinValue and <= short.MaxValue,
+        "Int32" => value is >= int.MinValue and <= int.MaxValue,
+        "Int64" => value is >= long.MinValue and <= long.MaxValue,
+        "UInt8" => value is >= 0 and <= byte.MaxValue,
+        "UInt16" => value is >= 0 and <= ushort.MaxValue,
+        "UInt32" => value is >= 0 and <= uint.MaxValue,
+        "UInt64" => value is >= 0 and <= ulong.MaxValue,
+        _ => false,
+    };
+
+    // ElementTitle(EditorMetadata 2.7절): struct 원소(또는 Map struct 값) 컨테이너에만. "{member}" 자리표시자의 멤버(도구 이름)를 확인한다.
+    // 자리표시자가 없으면 원문 전체가 멤버 이름이다("name" = "{name}").
+    private static void ValidateElementTitle(FieldModel field, string title, Func<string, ClassModel> find, string where, bool structElements)
+    {
+        if (!structElements || field.Reference is not string structure)
+        {
+            throw new MetadataException($"{where}: ElementTitle applies only to containers of structs", "RMC3416").At(field.Site);
+        }
+
+        ClassModel element = find(structure);
+        bool Known(string name) => element.Fields.Any(member =>
+            string.Equals(member.Spec.ToolName.Length != 0 ? member.Spec.ToolName : member.Name, name, StringComparison.Ordinal));
+        if (!title.Contains('{'))
+        {
+            if (!Known(title))
+            {
+                throw new MetadataException($"{where}: ElementTitle names no member of {structure}", "RMC3416").At(field.Site);
+            }
+
+            return;
+        }
+
+        int position = 0;
+        while (position < title.Length)
+        {
+            int open = title.IndexOf('{', position);
+            int close = title.IndexOf('}', position);
+            if (open < 0)
+            {
+                if (close >= 0)
+                {
+                    throw new MetadataException($"{where}: ElementTitle has an unmatched '}}'", "RMC3416").At(field.Site);
+                }
+
+                break;
+            }
+
+            close = title.IndexOf('}', open);
+            if (close < 0 || (title.IndexOf('}', position) is int early && early >= 0 && early < open))
+            {
+                throw new MetadataException($"{where}: ElementTitle has an unmatched brace", "RMC3416").At(field.Site);
+            }
+
+            string name = title[(open + 1)..close];
+            if (!Specifiers.IsAsciiIdentifier(name) || !Known(name))
+            {
+                throw new MetadataException($"{where}: ElementTitle placeholder {{{name}}} names no member of {structure}", "RMC3416").At(field.Site);
+            }
+
+            position = close + 1;
+        }
+    }
+}

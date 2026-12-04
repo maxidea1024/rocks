@@ -25,10 +25,10 @@ void DepthPassPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontF
                     out float depth : SV_Depth
 #endif
 ) {
-    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
-    depth = MeshPassPixelDepthOffsetDepth(inputs);
+    depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
 }
 #else

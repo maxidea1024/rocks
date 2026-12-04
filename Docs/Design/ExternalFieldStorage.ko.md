@@ -1,9 +1,11 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 14 · 상태: XF1–XF7 구현
+기준일: 2026-12-02 · 개정 16 · 상태: XF1–XF8 구현, XF9 설계
 
 ## 개정 이력
 
+- 개정 16(2026-12-04): XF8 구현(18절 — 범위는 C++ 형식 없는 enum·struct 원소만, 고정 원소 배열은 기존 템플릿).
+- 개정 15(2026-12-04): XF8(형식 지움 배열)·XF9(형식 지움 Set·Map) 설계(17절 — ScriptRuntime EI2f8d; 리뷰 반영: 정책 템플릿 일반화, 원소 종류별 압축 저장, weak 원소, O(N) 한계).
 - 개정 14(2026-12-04): XF7 구현(16절).
 - 개정 13(2026-12-04): XF7 설계(15절 — XF-D17 형식 지움 Optional<struct> 상자, ScriptRuntime EI2f8c2; 리뷰 반영: 공유 validateTree, 복사·decode의 allocator는 대상 상자의 것, inner가 다른 복사, 관찰 상자 계약, 등록 aggregate 조건).
 - 개정 12(2026-12-04): XF6 구현(14절).
@@ -291,3 +293,22 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 
 - `detail::ErasedOptionalStruct`(ExternalFieldOps.h — `SetInner`·`Emplace`·`Reset`·`Swap`), 공유 값 연산 `ErasedOptionalStructValueOps()`(validateTree 포함), `MakeErasedOptionalStructExternalFieldOps(slot, inner)`, 진입 `PathEnterErasedOptionalStruct`, codec(ErasedExternalValue.cpp). `RuntimeExternalFieldOps::inner` 칸과 `ErasedOptionalStructNativeType()`(RuntimeTypeOps.h). `IsValidExternalField`가 상자 native ↔ `inner` ↔ Optional<struct> 필드 ↔ `valueNativeType`을 함께 본다.
 - 시험: `ErasedExternalField_OptionalStruct`(가짜 host — inner 없는 함수표 거부, 상자 값 연산: inner 없는 Emplace InvalidArgument·복사의 inner 이동·교환·validateTree, 없음 Query·멤버 OptionalUnset, Emplace·멤버 쓰기, 있음·없음 그래프 왕복), ScriptRuntime `StructFields`의 `S?`. 리뷰 반영: decode 없음 분기에서도 inner를 채운다(없음 로드 뒤 Emplace — 시험), 복사는 임시 상자에 만든 뒤 교환(강한 보장), ResetOptional도 생성 순서(CheckOwner → 교체 → ReleasePin). 남은 시험: 분리 상자 통째 재분리 뒤 Emplace, 검증 hook 있는 struct의 상자 검증 거부, 할당 계수로 누수·복사 실패(실패하는 allocator) 확인.
+
+## 17. 설계(XF8·XF9 — 형식 지움 컨테이너)
+
+- **배경:** 배열·Set·Map codec(ArrayFieldCodec 881줄·MapFieldCodec 884줄)과 경로(`PathContainer`·`PathKeyedContainer`)는 원소·키 C++ 형식의 템플릿이다. Sparks 컨테이너 스크립트 필드(ScriptRuntime EI2f8d)의 원소·키는 수·문자열·Soft·enum·엔진 struct(수학 미러 포함)이고, 고정 형식 템플릿으로 모두 내면 Map에서 K × V 인스턴스가 폭증한다(빌드 시간 최우선 원칙에 어긋난다). 그래서 형식 지움 컨테이너를 Core에 둔다.
+- **원소 저장(리뷰 반영 — 원소 종류별 압축):** 원소마다 FieldValue를 두면 int32 하나에 수십 배 크기와 생성·소멸 비용이 붙는다. 상자는 원소 종류·stride·연속 저장소를 쥐고 FieldValue는 원소 접근 경계(경로 읽기·쓰기·codec)에서만 만든다: 수·enum·bool은 8 byte slot(enum은 enumerator 값), 문자열은 `String`, Soft는 `SoftObjectRef<Object>`, weak 객체는 `WeakObjectRef<Object>`(XF-D5 — 강한 참조는 둘 수 없다), struct는 `inner` 값 연산(XF6과 같다).
+- **XF-D18 형식 지움 배열(XF8).** 상자 `detail::ErasedArray`(Core): 원소 종류(단일 값 FieldValue 또는 struct — `inner` struct 값 연산), 원소 수·저장소(상자 allocator). 상자 값 연산은 문맥 없이 공유하고 원소 연산은 상자가 쥔다(XF-D17과 같은 이유 — 불변식: host load·decode 2단계가 원소 형식을 채운다).
+  - codec: 생성 `EncodeArrayElements`·`DecodeValueArray`·`DecodeStructArray`와 같은 wire다. 몸통 일반화(리뷰 반영): 런타임 함수 인자(원소마다 간접 호출 — 생성 codec의 뜨거운 경로가 느려진다)가 아니라 **정책 템플릿**(원소 접근 정책 클래스 — 원소 수·원소 i 읽기(FieldValue·text)·struct 원소 주소·예약·추가)으로 몸통을 받는다. 생성 쪽은 지금처럼 원소 C++ 형식 정책으로 인스턴스화되어 성능이 같고, 형식 지움 쪽은 상자 정책 하나로 한 벌만 늘어난다(빌드 시간 영향이 작다). 그래서 wire·상한(`maxElements`·`MaxArrayElements`)·enum 판정 집합·`AddElements`·`ReserveArrayApply`가 한 몸통을 지난다. 시험은 그래도 원소 종류마다 생성 `Array<T>` 필드와 wire byte를 대조한다.
+  - 경로 진입 `PathEnterErasedArray`: 생성 `PathContainer`와 같은 연산(끝 Length·Clear, index 단계의 Read·Write(단일 값 — 원소 접근 경계의 FieldValue로 `PathValue`와 같은 규칙), struct 원소 Descend, Insert·Remove(`InsertArrayElement`·`RemoveArrayElement`와 같은 규칙 — 할당은 고정 아래, 옛 원소는 게시 뒤 소멸), 끝 Detach·Attach는 루트 상자 값 연산). 가능한 곳은 codec과 같이 정책 템플릿으로 생성 몸통을 공유한다.
+  - 성능 한계(리뷰 반영): 객체 밖 컨테이너는 원소 하나에 접근해도 dispatcher가 상자 전체를 load하고(쓰기는 prepare도) O(N)이다. 큰 스크립트 컨테이너의 엔진 쪽 원소 접근은 비싸다 — 스크립트 쪽(VM) 접근은 그대로다.
+  - 통지 단위: 원소 단위 엔진 연산(Insert·Remove·원소 쓰기)도 필드 하나의 통지 하나다(객체 밖 필드 규칙) — 스크립트 `Changed`는 원소 변경을 구분하지 않는다.
+  - 등록: 함수표 `valueNativeType` = 원소 enum이면 `ErasedValueNativeType()`(XF5 예외 — 원소 대상), struct 원소면 그 레코드 native, 그 밖은 null. `IsValidExternalField`가 배열 상자 native ↔ 함수표 원소 정보 ↔ Array 필드를 함께 본다.
+- **XF-D19 형식 지움 Set·Map(XF9).** 상자 `detail::ErasedMap`(Set은 값 없음): 키는 단일 값(FieldValue — 같음은 wire 같음과 같은 `SameFieldValue` 규칙, 해시는 그 값으로), 값은 단일 값 또는 struct. 순서는 OrderedMap·OrderedSet처럼 넣은 순서. codec은 MapFieldCodec과 같은 wire, 경로는 `PathKeyedContainer`와 같은 연산(key 단계 Read·Write·InsertKey·EraseKey·Contains·ReadKeys, 값 struct Descend). 설계 세부는 XF8 구현 뒤 그 일반화 결과로 정한다.
+- **나눔:** XF8(배열) → ScriptRuntime f8d1, XF9(Set·Map) → f8d2. 각 단계는 Core 시험(가짜 host — 생성 같은 원소 배열 필드와 wire byte 대조 포함)과 ScriptRuntime 시험을 둔다.
+
+## 18. 구현(XF8)
+
+- **범위 조정:** 배열은 원소 형식당 인스턴스 하나라 조합 폭증이 없으므로, 고정 C++ 원소(수·문자열·Soft·weak·수학 미러)는 기존 `MakeExternalFieldOps<Array<T>>`(생성 codec·경로 그대로)를 쓰고, 형식 지움 배열은 C++ 형식이 없는 enum·엔진 struct 원소만 맡는다(ScriptRuntime f8d1a·f8d1b). 그래서 정책 템플릿 일반화는 하지 않고, 원소와 무관한 공용 함수(`ValueArrayWriter`·`RecordListWriter`·`PrepareEnumElements`·`ReadValueWire`·`ResolveUndeclaredEnum`·`ReportParsedValue`·`ReserveArrayApply`·`ArrayGrowthCapacity`)를 같이 쓰는 별도 몸통이다(리뷰의 차선책 — 생성과 같은 wire는 시험으로 지킨다).
+- `Private/ErasedExternalArray.cpp`: `detail::ErasedArray`(enum 원소 int64·struct 원소 inner 값 연산 — 옮김은 생성 + inner swap, memcpy 없음), 공유 값 연산(복사는 새 배열 뒤 교환), codec(enum 원소 ValueArray — enum 판정 집합, struct 원소 RecordList — 프레임 struct native 대조), 경로 `PathEnterErasedArray`(Length·Clear·원소 Read·Write(enum)·Insert(용량 안·성장)·Remove, struct 원소 Descend, 끝 Detach·Attach는 루트 상자 값 연산). `IsValidExternalField`의 상자별 규칙을 하나로 정리했다(FieldValue 상자·Optional<struct>·배열·고정 형식).
+- 시험: `ErasedExternalField_ArrayElements`(가짜 host — struct 원소 inner 없는 함수표 거부, enum 원소 읽기·쓰기·넣기·빼기·선언 안 된 값 거부, struct 원소 멤버 쓰기·기본 원소 넣기·비우기, 그래프 왕복, 레코드), ScriptRuntime `ErasedArrayFields`. 리뷰 반영: struct 원소 Remove는 옛 원소를 지역 자리로 옮겨 배열을 먼저 일관되게 한 뒤 소멸(생성과 같은 순서), enum 원소 Write는 CheckOwner → 대입 → ReleasePin → 게시. 수용 한계 차이(기록): enum 원소의 2단계 몫은 저장 크기 8 byte로 세므로(생성은 밑 정수 크기) wire는 같아도 몫 상한 근처의 같은 데이터를 생성 필드는 받고 형식 지움 필드는 거부할 수 있다. 남은 시험: 생성 `Array<E>`(같은 enum·struct, 밑 정수 폭 uint8·int64) 필드와 wire byte 대조, 성장 경로의 할당 실패, 분리 상자 원소 경로, String 멤버 struct 원소 Remove의 소멸이 게시 뒤인지.

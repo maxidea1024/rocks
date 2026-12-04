@@ -6,6 +6,7 @@
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
+#include <UiCore/Styles/DropTargetStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
 #include <UiCore/Styles/ExpandableAreaStyle.h>
 #include <UiCore/Styles/HeaderRowStyle.h>
@@ -13,6 +14,7 @@
 #include <UiCore/Styles/MenuBarStyle.h>
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiCore/Styles/NoticeBoxStyle.h>
+#include <UiCore/Styles/OutputLogStyle.h>
 #include <UiCore/Styles/ProgressBarStyle.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/SliderStyle.h>
@@ -130,6 +132,10 @@ ROCKS_UICORE_API const ScrollBarStyle& DefaultScrollBarStyle() noexcept;
 ROCKS_UICORE_API const HyperlinkStyle& DefaultHyperlinkStyle() noexcept;
 ROCKS_UICORE_API const ExpandableAreaStyle& DefaultExpandableAreaStyle() noexcept;
 ROCKS_UICORE_API const NoticeBoxStyle& DefaultNoticeBoxStyle() noexcept;
+// 드롭 대상 표시 기본값이다(36.10절 — 앱 스타일 "DropTarget").
+ROCKS_UICORE_API const DropTargetStyle& DefaultDropTargetStyle() noexcept;
+// Output Log 기본값이다(37.3절 — 앱 스타일 "OutputLog").
+ROCKS_UICORE_API const OutputLogStyle& DefaultOutputLogStyle() noexcept;
 // 분할 막대 손잡이다(UE "Splitter" — 보통 Background·올림 Secondary, 두께 5 — 26.4절).
 ROCKS_UICORE_API const SplitterStyle& DefaultSplitterStyle() noexcept;
 // 열 머리다(UE "TableView.Header" 2284–2293행 — 바탕 Recessed, 열 Header·올림 Dropdown, 경계 1

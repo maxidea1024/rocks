@@ -489,6 +489,9 @@ struct DevelopmentShaderProvider::State {
             desc.library = static_cast<ShaderLibraryKind>(kind);
             // 개발 전용 타입도 만든다(진단 버퍼 퍼뮤테이션 — ShaderSystem 7.2절 12항, SSD16).
             desc.includeDevelopment = true;
+            // 두 렌더 경로를 다 만든다(Renderer 25.2절 — 호스트가 어느 경로의 view든 그릴 수 있게.
+            // 이 라이브러리는 머티리얼 묶음이 없어 경로별 엔진 타입만 늘어난다).
+            desc.renderPaths = AllShaderRenderPaths;
             desc.manager = manager;
             desc.formatDirectory = StringView(formats);
             desc.debugSymbols = options.debugSymbols;

@@ -10,6 +10,7 @@
 #include "WebImages/WebImageCatalog.h"
 #include "WidgetsPage.h"
 
+#include <Core/Diagnostics/RingLogSink.h>
 #include <UiFramework/Application/Commands.h>
 #include <PlatformWindow/Window.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -37,7 +38,6 @@ namespace rocks::ui::gallery {
 
 class BrowserView;
 class OutlinerView;
-class LogBuffer;
 class OutputLogView;
 class ProjectSettingsView;
 class WebImagesPage;
@@ -74,7 +74,7 @@ public:
     // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
     GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                   const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
-                  SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config,
+                  SharedPtr<RingLogSink> logSink, config::ConfigContext* config,
                   RemoteImagePresenter* remoteImages = nullptr) noexcept;
 
     // 문자열 표를 읽고 탭을 만든다. catalog는 Web Images 탭 견본이며 창보다 오래 살아야 한다
@@ -110,13 +110,6 @@ public:
     BrowserView* ContentBrowser() const noexcept;
     // Content Browser 탭 안의 Assets·Details 도킹 영역이다(self-test 접근자).
     const SharedPtr<DockManager>& BrowserDocking() const noexcept;
-    // OS 파일을 area의 position(창 좌표)에 놓는다(36장). 그 아래가 Content Browser면 그 폴더로,
-    // Drag & Drop 탭의 OS 파일 칸이면 그 칸으로 보낸다. 받은 곳이 있으면 참이다.
-    bool HandleOsFileDrop(DockManager& area, Vec2 position, Span<const String> paths) noexcept;
-    // OS 파일 끌기 중 강조를 갱신한다(active 거짓이면 모두 끈다 — Leave·Drop 뒤). position 아래가
-    // 받을 수 있는 곳이면 참이다. repaint가 있으면 강조가 바뀌었는지 쓴다.
-    bool UpdateOsFileDrag(DockManager& area, Vec2 position, bool active,
-                          bool* repaint = nullptr) noexcept;
     // Output Log 탭 견본이다(self-test 접근자).
     OutputLogView* OutputLog() const noexcept;
     // Text 탭 리치 텍스트 견본이다(Docs/Design/UiToolkit 27.13절 — self-test 접근자).
@@ -162,7 +155,7 @@ private:
     SharedPtr<OutlinerView> outliner_;
     SharedPtr<BrowserView> contentBrowser_;
     SharedPtr<DockManager> browserDock_;
-    SharedPtr<LogBuffer> logBuffer_;
+    SharedPtr<RingLogSink> logSink_;
     SharedPtr<OutputLogView> outputLog_;
     SharedPtr<ProjectSettingsView> projectSettings_;
     // 도킹 영역 탭 머리 글자(닫기 툴팁)용 셰이퍼다(처음 쓸 때 만든다).

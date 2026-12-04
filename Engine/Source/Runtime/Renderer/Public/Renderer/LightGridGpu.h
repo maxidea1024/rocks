@@ -32,6 +32,9 @@ struct LightGridGraphOutput {
     // grid 버퍼(R32Uint typed — 머리 2·셀 수 + 목록, 24.4절)다. local 광원이 없으면 원소 둘(0,
     // 0)이다.
     GraphBuffer grid;
+    // 셰이딩이 읽는 두 버퍼의 읽기 view(base pass — 24.5절)다.
+    GraphBufferView lightDataView;
+    GraphBufferView gridView;
 };
 
 // view 하나의 광원 데이터 업로드와 light grid CS(개수 → 다단계 scan → 쓰기)를 그래프에 더한다.

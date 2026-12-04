@@ -74,8 +74,9 @@ Result<void> Element::TryInsertChild(usize index, const SharedPtr<Element>& chil
     }
 
     // 묶음 있는 트리에 들어가면 하위 트리에 알린다(측정되지 않는 페이지도 — 21.4절).
-    if (FindUiHostServices()) {
+    if (const UiHostServices* host = FindUiHostServices()) {
         child->NotifyUiHostAttached();
+        host->NoteInputPathChanged();
     }
 
     InvalidateLayout();
@@ -125,6 +126,7 @@ bool Element::RemoveChild(Element& child) noexcept {
             child.parent_ = nullptr;
             (void)children_.TryRemoveAt(i);
             InvalidateLayout();
+            NoteInputPathChanged();
             for (auto* host = this; host; host = host->parent_) {
                 host->OnDescendantDetached(*detached);
             }
@@ -335,7 +337,7 @@ bool Element::CanAcceptDragCandidate(const DragOperation&) const noexcept {
     return false;
 }
 
-void Element::OnDragCandidateChanged(bool) noexcept {
+void Element::OnDropHintChanged(DropHintState) noexcept {
 }
 
 bool Element::IsTabStop() const noexcept {
@@ -614,6 +616,17 @@ uint64 Element::PaintPlanRevision() const noexcept {
     return planRevision_;
 }
 
+uint64 Element::SubtreePaintRevision() const noexcept {
+    return subtreePaintRevision_;
+}
+
+void Element::NoteInputPathChanged() const noexcept {
+    // 호스트가 없는 떨어진 트리는 끄는 세션과 무관하다(아무것도 하지 않는다).
+    if (const UiHostServices* host = FindUiHostServices()) {
+        host->NoteInputPathChanged();
+    }
+}
+
 WidgetSurface* Element::GetWidgetSurface() noexcept {
     return nullptr;
 }
@@ -879,6 +892,7 @@ void Element::ApplyVisibility(Visibility visibility) noexcept {
     }
 
     InvalidateLayout();
+    NoteInputPathChanged();
 }
 
 Visibility Element::GetVisibility() const noexcept {
@@ -897,6 +911,7 @@ void Element::ApplyEnabled(bool enabled) noexcept {
 
     enabled_ = enabled;
     InvalidatePaintPlan();
+    NoteInputPathChanged();
 }
 
 bool Element::IsEnabled() const noexcept {

@@ -317,10 +317,26 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                                          c_.schemas_[c_.symbols_[generic].index]
                                                  .schema.Types()[c_.symbols_[generic].item]
                                                  .kind == SchemaTypeKind::Struct));
+                // 배열·Set 필드(`Array<T>`·`Set<T>` — Buf 1 slot)는 원소 T의 대상(객체 클래스·
+                // enum·struct, `Soft<A>` 원소면 A — 12절 EI2f8d1·f8d2a).
+                const bool array =
+                    field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
+                    generic != NoSymbol &&
+                    (c_.symbols_[generic].name == "Array" || c_.symbols_[generic].name == "Set");
+                uint32 elementType = array ? checker_.Argument(nonOptional, 0) : NoType;
+                if (array) {
+                    const uint32 elementSymbol = checker_.SymbolOf(elementType);
+                    if (elementSymbol != NoSymbol && c_.symbols_[elementSymbol].name == "Soft") {
+                        elementType = checker_.Argument(elementType, 0);
+                    }
+                }
+
                 if ((field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
-                    soft || enumeration || structure) {
+                    soft || enumeration || structure || array) {
                     const uint32 target =
-                        checker_.SymbolOf(soft ? checker_.Argument(nonOptional, 0) : nonOptional);
+                        checker_.SymbolOf(array  ? elementType
+                                          : soft ? checker_.Argument(nonOptional, 0)
+                                                 : nonOptional);
                     if (target != NoSymbol && c_.symbols_[target].kind == SymbolKind::EngineType) {
                         BytecodeStableId owner;
                         EngineIds(target, field.targetId, owner);

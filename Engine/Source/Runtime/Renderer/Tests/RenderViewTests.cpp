@@ -190,6 +190,16 @@ TEST(RenderView_ValidateRejectsContractViolations) {
     desc = PerspectiveView();
     desc.time = NumericLimits<float>::Max() * 2.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // 렌더 경로(25.4절): 기본은 Forward+, Deferred도 받고 view로 옮겨지며, 모르는 값은 거부한다.
+    CHECK(PerspectiveView().renderPath == render::RenderPath::ForwardPlus);
+    desc = PerspectiveView();
+    desc.renderPath = render::RenderPath::Deferred;
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    auto deferredView = render::MakeRenderView(desc);
+    REQUIRE(deferredView);
+    CHECK(deferredView.Value().renderPath == render::RenderPath::Deferred);
+    desc.renderPath = static_cast<render::RenderPath>(2);
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
 
     // 검사를 통과한 극단 입력은 MakeRenderView가 InvalidArgument다(Fatal이 아니다).
     desc = PerspectiveView();

@@ -1,0 +1,1113 @@
+#include "OutputLogRowSource.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
+#include <ToolElements/Logs/OutputLog.h>
+#include <ToolElements/ToolElementsLog.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/UiTimer.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/SegmentOption.h>
+#include <UiFramework/Controls/SegmentedControl.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Scrolling/ScrollBar.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+namespace rocks::ui {
+
+namespace {
+
+// 부품 바깥 여백이다(UE SOutputLog ChildSlot Padding(3)).
+constexpr float OutputLogOuterPadding = 3.0f;
+// 위 줄·입력 줄과 목록 사이 간격이다(UE SOutputLog 1336행 Padding(0, 4)).
+constexpr float OutputLogBarGap = 4.0f;
+// 목록 글자의 왼쪽 안 여백이다(UE "Log.TextBox" 상자 여백 4).
+constexpr float OutputLogTextInset = 4.0f;
+// Filters 단추 아이콘 크기와 글자 앞 간격이다(UE "Icons.Filter" 16, Padding(2, 0)).
+constexpr Vec2 OutputLogFilterIconSize{16, 16};
+constexpr float OutputLogFilterLabelGap = 2.0f;
+// 끝에서 이 픽셀 안이면 끝에 있다고 본다(줄 높이 반올림 여유).
+constexpr float OutputLogTailTolerance = 2.0f;
+// 줄 키 = 순서 번호 << 이 값 | 메시지 안 줄 번호다(메시지 하나에 이보다 많은 줄은 앞만 보인다 —
+// 경고).
+constexpr uint32 OutputLogLineKeyBits = 20;
+constexpr usize OutputLogMaxLinesPerMessage = usize{1} << OutputLogLineKeyBits;
+// 탭 하나를 바꾸는 공백 수다(UE SOutputLog 1560행 — 탭은 공백 넷).
+constexpr StringView OutputLogTabSpaces = "    ";
+constexpr StringView OutputLogSearchHint = "Search Log";
+constexpr StringView OutputLogFiltersLabel = "Filters";
+constexpr StringView OutputLogFiltersToolTip = "Add an output log filter.";
+// Filters 메뉴 문구다(UE SOutputLog.cpp 1944–2063행).
+constexpr StringView OutputLogVerbosityHeading = "Verbosity";
+constexpr StringView OutputLogCategoriesHeading = "Categories";
+constexpr StringView OutputLogCategoryFiltersLabel = "Category Filters";
+constexpr StringView OutputLogShowAllLabel = "Show All";
+// 행 메뉴 문구다(UE "Copy"·"Select All"·"Clear Log" — 1636행).
+constexpr StringView OutputLogCopyLabel = "Copy";
+constexpr StringView OutputLogSelectAllLabel = "Select All";
+constexpr StringView OutputLogClearLabel = "Clear Log";
+// 줄 높이를 재는 글자다(위·아래로 긴 글자).
+constexpr StringView OutputLogProbeText = "Wg[]";
+
+constexpr StringView VerbosityLabels[OutputLogVerbosityCount] = {"Messages", "Warnings", "Errors"};
+// UE 세그먼트 순서(None·Filtered·All)와 값이다.
+const SegmentOption FilterOptions[] = {
+    {.value = static_cast<uint64>(OutputLogLevelFilter::None), .text = "None"},
+    {.value = static_cast<uint64>(OutputLogLevelFilter::Filtered), .text = "Filtered"},
+    {.value = static_cast<uint64>(OutputLogLevelFilter::All), .text = "All"}};
+
+OutputLogVerbosity VerbosityOf(LogLevel level) noexcept {
+    switch (level) {
+    case LogLevel::Warning:
+        return OutputLogVerbosity::Warnings;
+    case LogLevel::Error:
+    case LogLevel::Fatal:
+        return OutputLogVerbosity::Errors;
+    case LogLevel::Trace:
+    case LogLevel::Debug:
+    case LogLevel::Info:
+        break;
+    }
+
+    return OutputLogVerbosity::Messages;
+}
+
+char FoldAscii(char c) noexcept {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+// ASCII 대소문자 무시 부분 문자열인지다.
+bool ContainsFolded(StringView text, StringView word) noexcept {
+    if (word.IsEmpty()) {
+        return true;
+    }
+
+    const usize length = text.ByteCount();
+    const usize wordLength = word.ByteCount();
+    for (usize i = 0; i + wordLength <= length; ++i) {
+        usize j = 0;
+        while (j < wordLength && FoldAscii(text.Data()[i + j]) == FoldAscii(word.Data()[j])) {
+            ++j;
+        }
+
+        if (j == wordLength) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// ASCII 대소문자 무시 사전순 비교다(분류 이름순).
+bool LessFolded(StringView a, StringView b) noexcept {
+    const usize count = a.ByteCount() < b.ByteCount() ? a.ByteCount() : b.ByteCount();
+    for (usize i = 0; i < count; ++i) {
+        const char x = FoldAscii(a.Data()[i]);
+        const char y = FoldAscii(b.Data()[i]);
+        if (x != y) {
+            return x < y;
+        }
+    }
+
+    return a.ByteCount() < b.ByteCount();
+}
+
+} // namespace
+
+OutputLog::OutputLog(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
+      entries_(allocator), lines_(allocator), visible_(allocator), visibleText_(allocator),
+      categories_(allocator), searchText_(allocator) {
+}
+
+OutputLog::~OutputLog() noexcept = default;
+
+Result<void> OutputLog::Initialize(Args&& args) noexcept {
+    if (initialized_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!args.sink || !shaper_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto rows = SharedPtr<OutputLogRowSource>::TryMake(allocator_, *this);
+    auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
+    auto body = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+    auto bar = SharedPtr<ScrollBar>::TryMake(allocator_, allocator_);
+    auto menu = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
+    if (!rows || !stack || !body || !bar || !menu) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto list = SharedPtr<ListView>::TryMake(allocator_, allocator_, *rows.Value());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    sink_ = args.sink;
+    onCommand_ = Move(args.onCommand);
+    rows_ = rows.Value();
+    stack_ = stack.Value();
+    list_ = list.Value();
+    bar_ = bar.Value();
+    body_ = body.Value();
+    rowMenu_ = menu.Value();
+    rowMenu_->SetMenuFactory(MenuAnchor::MenuFactory::CreateRaw(this, &OutputLog::MakeRowMenu));
+    list_->SetSelectionMode(ListSelectionMode::Multi);
+
+    // 실패한 단계를 남긴다(원인을 바로 알 수 있게).
+    StringView step = "row height";
+    auto built = UpdateRowHeight();
+    if (built) {
+        step = "list";
+        built = body.Value()->TryAddSlot(
+            list_, {.rule = StackSizeRule::Fill, .before = OutputLogTextInset});
+    }
+
+    if (built) {
+        built = body.Value()->TryAddSlot(bar_, {});
+    }
+
+    if (built) {
+        step = "top bar";
+        built = BuildTopBar(*stack_);
+    }
+
+    if (built) {
+        built = stack_->TryAddSlot(body_, {.rule = StackSizeRule::Fill, .before = OutputLogBarGap});
+    }
+
+    if (built) {
+        step = "input";
+        built = BuildInput(*stack_, args);
+    }
+
+    if (built) {
+        step = "children";
+        built = TryAddChild(stack_);
+    }
+
+    if (built) {
+        built = TryAddChild(rowMenu_);
+    }
+
+    if (!built) {
+        Log::Error(LogToolElements, "The output log could not build its {Step}: {Error}", step,
+                   ErrorCodeName(built.Error()));
+        return built;
+    }
+
+    OutputLog* self = this;
+    bar_->SetOnScrolled(Delegate<void(float)>::CreateLambda([self](float offset) noexcept {
+        const double extent = self->list_->MaxScrollOffset() + self->list_->GetGeometry().size.y;
+        if (auto scrolled = self->list_->SetScrollOffset(static_cast<double>(offset) * extent);
+            !scrolled) {
+            Log::Warning(LogToolElements, "The output log could not scroll: {Error}",
+                         ErrorCodeName(scrolled.Error()));
+        }
+    }));
+    initialized_ = true;
+    Refresh();
+    return Result<void>::Success();
+}
+
+Result<void> OutputLog::UpdateRowHeight() noexcept {
+    // 행 높이는 스타일 글꼴의 줄 높이다(한 줄 고정 — 37.3절).
+    auto probe = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+    if (!probe) {
+        return Result<void>::Failure(probe.Error());
+    }
+
+    const TextShapeRun probeRun[] = {
+        {.byteEnd = OutputLogProbeText.ByteCount(), .font = style_.text.font}};
+    if (auto shaped = shaper_->ShapeRuns(allocator_, *probe.Value(), OutputLogProbeText, probeRun,
+                                         {.defaultFont = style_.text.font});
+        !shaped) {
+        return shaped;
+    }
+
+    const float height = probe.Value()->LineHeight();
+    if (!(height > 0)) {
+        // 셰이퍼가 줄 높이를 주지 않았다 — 목록 행 높이를 정할 수 없다(조용히 기본값을 쓰지
+        // 않는다).
+        Log::Error(LogToolElements, "The output log font has no line height ({Height})", height);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto set = list_->SetRowHeight(height); !set) {
+        return set;
+    }
+
+    rowHeight_ = height;
+    return Result<void>::Success();
+}
+
+Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
+    auto bar = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+    auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
+    auto button = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
+    auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+    auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+    auto label = MakePlainLabel(allocator_, *shaper_, OutputLogFiltersLabel, NormalFontSize);
+    if (!bar || !search || !button || !content || !icon || !label) {
+        return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
+    }
+
+    search_ = search.Value();
+    filters_ = button.Value();
+    OutputLog* self = this;
+    auto built = search_->Initialize(
+        {.hint = OutputLogSearchHint,
+         .onTextChanged =
+             Delegate<void(StringView)>::CreateLambda([self](StringView text) noexcept {
+                 if (auto set = self->SetSearchText(text); !set) {
+                     Log::Warning(LogToolElements, "The output log search could not apply: {Error}",
+                                  ErrorCodeName(set.Error()));
+                 }
+             })});
+    icon.Value()->SetDesiredSize(OutputLogFilterIconSize);
+    icon.Value()->SetVisibility(Visibility::HitTestInvisible);
+    label.Value()->SetVisibility(Visibility::HitTestInvisible);
+    if (built) {
+        built = icon.Value()->SetStyleBrush(
+            StyleBrush::Svg(icons::Filter, OutputLogFilterIconSize, ThemeSlot::Foreground));
+    }
+
+    if (built) {
+        built = content.Value()->TryAddSlot(icon.Value(), {.alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = content.Value()->TryAddSlot(label.Value(), {.before = OutputLogFilterLabelGap,
+                                                            .alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = filters_->Construct(
+            {.content = content.Value(),
+             .makeMenu = MenuAnchor::MenuFactory::CreateRaw(this, &OutputLog::MakeFiltersMenu)});
+    }
+
+    if (built) {
+        built = filters_->SetStyle(SimpleButtonStyle());
+    }
+
+    if (built) {
+        built = SetTextToolTip(*filters_, allocator_, shaper_, OutputLogFiltersToolTip);
+    }
+
+    if (built) {
+        built = bar.Value()->TryAddSlot(
+            search_, {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = bar.Value()->TryAddSlot(
+            filters_, {.before = OutputLogBarGap, .alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = stack.TryAddSlot(bar.Value(), {});
+    }
+
+    return built;
+}
+
+Result<void> OutputLog::BuildInput(VerticalStack& stack, Args& args) noexcept {
+    if (!onCommand_.IsBound()) {
+        return Result<void>::Success();
+    }
+
+    auto input = SharedPtr<SuggestionTextBox>::TryMake(allocator_, allocator_, shaper_, platform_);
+    if (!input) {
+        return Result<void>::Failure(input.Error());
+    }
+
+    OutputLog* self = this;
+    auto built = input.Value()->Initialize(
+        {.onShowingSuggestions = Move(args.onSuggestions),
+         .onShowingHistory = Move(args.onHistory),
+         .onTextCommitted = SuggestionTextBox::CommitHandler::CreateLambda(
+             [self](StringView text, TextCommitReason reason) noexcept {
+                 if (reason != TextCommitReason::Enter || text.TrimAscii().IsEmpty()) {
+                     return;
+                 }
+
+                 // 비우기 전에 복사한다(콜백이 받는 글자는 상자 버퍼다).
+                 String command(self->allocator_);
+                 if (auto copied = command.TryAssign(text); !copied) {
+                     Log::Warning(LogToolElements,
+                                  "The console command could not be copied: {Error}",
+                                  ErrorCodeName(copied.Error()));
+                     return;
+                 }
+
+                 if (auto cleared = self->input_->SetText(""); !cleared) {
+                     Log::Warning(LogToolElements,
+                                  "The console input could not be cleared: {Error}",
+                                  ErrorCodeName(cleared.Error()));
+                 }
+
+                 self->onCommand_.ExecuteIfBound(command.View());
+                 self->Refresh();
+             })});
+    if (built) {
+        built = input.Value()->Box()->Editor().SetHintText(Text::FromValue(args.commandHint));
+    }
+
+    if (built) {
+        built = stack.TryAddSlot(input.Value(), {.before = OutputLogBarGap});
+    }
+
+    if (built) {
+        input_ = input.Value();
+    }
+
+    return built;
+}
+
+void OutputLog::Refresh() noexcept {
+    if (!initialized_) {
+        return;
+    }
+
+    auto read = sink_->Read(revision_, entries_);
+    if (!read) {
+        // Read는 실패하면 entries_를 바꾸지 않는다 — 옛 줄 그대로 두고 다음에 다시 읽는다.
+        Log::Warning(LogToolElements, "The output log could not read its sink: {Error}",
+                     ErrorCodeName(read.Error()));
+        return;
+    }
+
+    if (!read.Value()) {
+        return;
+    }
+
+    if (auto rebuilt = RebuildLines(); !rebuilt) {
+        // 줄 자리가 새 항목을 가리키지 않게 비우고 다음 판에서 다시 짓게 한다.
+        Log::Warning(LogToolElements, "The output log lines could not be rebuilt: {Error}",
+                     ErrorCodeName(rebuilt.Error()));
+        ResetLines();
+        revision_ = 0;
+        return;
+    }
+
+    Refilter(false);
+}
+
+void OutputLog::ResetLines() noexcept {
+    lines_.Clear();
+    visible_.Clear();
+    visibleText_.Clear();
+    if (list_) {
+        list_->Refresh();
+    }
+}
+
+Result<void> OutputLog::AddCategory(StringView name) noexcept {
+    // 이름순 자리에 넣는다(UE KeyStableSort — Category Filters 메뉴 순서).
+    usize at = 0;
+    while (at < categories_.Size() && LessFolded(categories_[at].name.View(), name)) {
+        ++at;
+    }
+
+    Category category(allocator_);
+    if (auto named = category.name.TryAssign(name); !named) {
+        return named;
+    }
+
+    return categories_.TryInsert(Move(category), at);
+}
+
+Result<void> OutputLog::RebuildLines() noexcept {
+    // 다 만든 뒤에만 바꾼다(실패하면 앞 줄 그대로).
+    Array<Line> lines(allocator_);
+    bool truncated = false;
+    for (usize e = 0; e < entries_.Size(); ++e) {
+        const RingLogEntry& entry = entries_[e];
+        if (entry.sequence <= clearedThrough_) {
+            continue;
+        }
+
+        if (!FindCategory(entry.category.View())) {
+            if (auto added = AddCategory(entry.category.View()); !added) {
+                return added;
+            }
+        }
+
+        // 잃은 항목은 고정 문구 한 줄이다(37.2절).
+        if (entry.lost) {
+            if (auto added =
+                    lines.TryPushBack({entry.sequence << OutputLogLineKeyBits, e, 0, 0, true});
+                !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        // 줄마다 행이다. 빈 줄은 건너뛰고 첫 비지 않은 줄에 분류를 붙인다. CR·LF·CRLF가 줄바꿈이다
+        // (UE SOutputLog.cpp 1543–1575행 — CalculateLineRangesFromString).
+        const StringView message = entry.message.View();
+        const usize size = message.ByteCount();
+        usize begin = 0;
+        usize index = 0;
+        bool first = true;
+        while (begin <= size) {
+            usize end = begin;
+            while (end < size && message.Data()[end] != '\n' && message.Data()[end] != '\r') {
+                ++end;
+            }
+
+            if (end > begin) {
+                if (index == OutputLogMaxLinesPerMessage) {
+                    truncated = true;
+                    break;
+                }
+
+                const uint64 key = (entry.sequence << OutputLogLineKeyBits) | index;
+                if (auto added = lines.TryPushBack({key, e, begin, end - begin, first}); !added) {
+                    return added;
+                }
+
+                first = false;
+                ++index;
+            }
+
+            if (end >= size) {
+                break;
+            }
+
+            // CRLF는 줄바꿈 하나다.
+            begin = message.Data()[end] == '\r' && end + 1 < size && message.Data()[end + 1] == '\n'
+                        ? end + 2
+                        : end + 1;
+        }
+    }
+
+    if (truncated) {
+        Log::Warning(LogToolElements,
+                     "An output log message has more than {Count} lines; the "
+                     "rest is not shown",
+                     OutputLogMaxLinesPerMessage);
+    }
+
+    lines_ = Move(lines);
+    return Result<void>::Success();
+}
+
+bool OutputLog::Passes(const Line& line) const noexcept {
+    const RingLogEntry& entry = entries_[line.entry];
+    switch (levelFilters_[static_cast<usize>(VerbosityOf(entry.level))]) {
+    case OutputLogLevelFilter::None:
+        return false;
+    case OutputLogLevelFilter::Filtered: {
+        const Category* category = FindCategory(entry.category.View());
+        if (category && !category->enabled) {
+            return false;
+        }
+
+        break;
+    }
+    case OutputLogLevelFilter::All:
+        break;
+    }
+
+    return true;
+}
+
+Result<void> OutputLog::LineText(const Line& line, String& out) const noexcept {
+    const RingLogEntry& entry = entries_[line.entry];
+    out.Clear();
+    StringBuilder<> builder(allocator_);
+    if (line.first) {
+        if (auto built = builder.TryAppendFormat("[{}] ", entry.category.View()); !built) {
+            return built;
+        }
+    }
+
+    if (entry.lost) {
+        if (auto built = builder.TryAppend(OutputLogLostMessage); !built) {
+            return built;
+        }
+
+        return out.TryAssign(builder.View());
+    }
+
+    // 탭은 공백 넷이다(UE와 같다 — 고정폭 글꼴에서 줄이 맞는다).
+    const StringView text = entry.message.View().SliceBytes(line.offset, line.length);
+    for (usize i = 0; i < text.ByteCount(); ++i) {
+        const char c = text.Data()[i];
+        auto added = c == '\t' ? builder.TryAppend(OutputLogTabSpaces)
+                               : builder.TryAppend(text.SliceBytes(i, 1));
+        if (!added) {
+            return added;
+        }
+    }
+
+    return out.TryAssign(builder.View());
+}
+
+void OutputLog::Refilter(bool forceTail) noexcept {
+    if (!initialized_) {
+        return;
+    }
+
+    // 범위 선택 기준은 다시 채운 뒤에도 같은 줄로 둔다(줄 키는 순서 번호라 안정적이다).
+    const Optional<uint64> anchor = list_->RangeAnchorKey();
+    visible_.Clear();
+    visibleText_.Clear();
+    String text(allocator_);
+    usize failures = 0;
+    ErrorCode lastFailure = ErrorCode::None;
+    for (usize i = 0; i < lines_.Size(); ++i) {
+        const Line& line = lines_[i];
+        if (!Passes(line)) {
+            continue;
+        }
+
+        auto made = LineText(line, text);
+        if (made && !ContainsFolded(text.View(), searchText_.View())) {
+            continue;
+        }
+
+        String copy(allocator_);
+        if (made) {
+            made = copy.TryAssign(text.View());
+        }
+
+        if (made) {
+            made = visible_.TryPushBack(static_cast<uint32>(i));
+        }
+
+        if (made) {
+            made = visibleText_.TryPushBack(Move(copy));
+            if (!made) {
+                // 짝이 맞게 방금 넣은 자리를 되돌린다(자리가 있으니 실패하지 않는다).
+                (void)visible_.TryPopBack();
+            }
+        }
+
+        if (!made) {
+            ++failures;
+            lastFailure = made.Error();
+        }
+    }
+
+    // 실패는 모아 한 번만 남긴다(같은 sink로 돌아와 다시 실패하는 되먹임을 줄인다).
+    if (failures > 0) {
+        Log::Warning(LogToolElements, "{Count} output log lines could not be shown: {Error}",
+                     failures, ErrorCodeName(lastFailure));
+    }
+
+    list_->Refresh();
+    if (anchor) {
+        if (auto kept = list_->SetRangeAnchorKey(*anchor); !kept) {
+            // 그 줄이 거르기로 빠졌다 — 다음 Shift+누름은 새 기준에서 시작한다(UE와 같다).
+            Log::Debug(LogToolElements, "The output log range anchor was filtered out: {Error}",
+                       ErrorCodeName(kept.Error()));
+        }
+    }
+
+    // 거르기를 바꿨거나 사용자가 위로 스크롤하지 않았으면 끝으로 간다(UE RequestForceScroll·
+    // bIsUserScrolled).
+    if (forceTail) {
+        followTail_ = true;
+    }
+
+    if (followTail_) {
+        if (auto scrolled = list_->ScrollToEnd(); !scrolled) {
+            Log::Warning(LogToolElements, "The output log could not follow its tail: {Error}",
+                         ErrorCodeName(scrolled.Error()));
+        } else {
+            tailRequested_ = true;
+        }
+    }
+
+    InvalidateLayout();
+}
+
+void OutputLog::SetLevelFilter(OutputLogVerbosity verbosity, OutputLogLevelFilter filter) noexcept {
+    OutputLogLevelFilter& slot = levelFilters_[static_cast<usize>(verbosity)];
+    if (slot != filter) {
+        slot = filter;
+        Refilter(true);
+    }
+}
+
+OutputLogLevelFilter OutputLog::LevelFilter(OutputLogVerbosity verbosity) const noexcept {
+    return levelFilters_[static_cast<usize>(verbosity)];
+}
+
+OutputLog::Category* OutputLog::FindCategory(StringView name) noexcept {
+    for (Category& category : categories_) {
+        if (category.name.View() == name) {
+            return &category;
+        }
+    }
+
+    return nullptr;
+}
+
+const OutputLog::Category* OutputLog::FindCategory(StringView name) const noexcept {
+    for (const Category& category : categories_) {
+        if (category.name.View() == name) {
+            return &category;
+        }
+    }
+
+    return nullptr;
+}
+
+void OutputLog::SetCategoryEnabled(StringView category, bool enabled) noexcept {
+    Category* found = FindCategory(category);
+    if (found && found->enabled != enabled) {
+        found->enabled = enabled;
+        Refilter(true);
+    }
+}
+
+bool OutputLog::IsCategoryEnabled(StringView category) const noexcept {
+    const Category* found = FindCategory(category);
+    return found && found->enabled;
+}
+
+usize OutputLog::CategoryCount() const noexcept {
+    return categories_.Size();
+}
+
+StringView OutputLog::CategoryName(usize index) const noexcept {
+    return index < categories_.Size() ? categories_[index].name.View() : StringView{};
+}
+
+bool OutputLog::AreAllCategoriesShown() const noexcept {
+    for (const Category& category : categories_) {
+        if (!category.enabled) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void OutputLog::ToggleShowAllCategories() noexcept {
+    // UE CategoriesShowAll_Execute: 모두 켜져 있으면 모두 끄고, 아니면 모두 켠다.
+    const bool enable = !AreAllCategoriesShown();
+    for (Category& category : categories_) {
+        category.enabled = enable;
+    }
+
+    Refilter(true);
+}
+
+Result<void> OutputLog::SetSearchText(StringView text) noexcept {
+    if (searchText_.View() == text) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = searchText_.TryAssign(text); !assigned) {
+        return assigned;
+    }
+
+    Refilter(true);
+    return Result<void>::Success();
+}
+
+void OutputLog::ClearLog() noexcept {
+    // 이 보기만 비운다(UE OnClearLog — 그 위젯의 줄만). 지금까지 받은 마지막 순서 번호가
+    // 기준선이다.
+    for (const RingLogEntry& entry : entries_) {
+        clearedThrough_ = entry.sequence > clearedThrough_ ? entry.sequence : clearedThrough_;
+    }
+
+    if (auto rebuilt = RebuildLines(); !rebuilt) {
+        Log::Warning(LogToolElements, "The output log could not be cleared: {Error}",
+                     ErrorCodeName(rebuilt.Error()));
+        ResetLines();
+        return;
+    }
+
+    Refilter(true);
+}
+
+void OutputLog::SelectAllLines() noexcept {
+    if (auto selected = list_->SelectAll(); !selected) {
+        Log::Warning(LogToolElements, "The output log lines could not be selected: {Error}",
+                     ErrorCodeName(selected.Error()));
+    }
+}
+
+Result<void> OutputLog::SelectedText(String& out) const noexcept {
+    out.Clear();
+    StringBuilder<> builder(allocator_);
+    bool any = false;
+    for (usize i = 0; i < visible_.Size(); ++i) {
+        if (!list_->IsSelected(lines_[visible_[i]].key)) {
+            continue;
+        }
+
+        if (any) {
+            if (auto added = builder.TryAppend("\n"); !added) {
+                return added;
+            }
+        }
+
+        if (auto added = builder.TryAppend(visibleText_[i].View()); !added) {
+            return added;
+        }
+
+        any = true;
+    }
+
+    return out.TryAssign(builder.View());
+}
+
+void OutputLog::CopySelection() noexcept {
+    String text(allocator_);
+    if (auto made = SelectedText(text); !made) {
+        Log::Warning(LogToolElements, "The output log selection could not be copied: {Error}",
+                     ErrorCodeName(made.Error()));
+        return;
+    }
+
+    if (text.IsEmpty()) {
+        return;
+    }
+
+    if (!platform_.writeClipboardText) {
+        Log::Warning(LogToolElements, "The output log has no clipboard to copy to");
+        return;
+    }
+
+    if (auto written = platform_.writeClipboardText(text.View()); !written) {
+        Log::Warning(LogToolElements, "The output log could not write the clipboard: {Error}",
+                     ErrorCodeName(written.Error()));
+    }
+}
+
+usize OutputLog::VisibleLineCount() const noexcept {
+    return visible_.Size();
+}
+
+StringView OutputLog::VisibleLineText(usize index) const noexcept {
+    return index < visibleText_.Size() ? visibleText_[index].View() : StringView{};
+}
+
+LogLevel OutputLog::VisibleLineLevel(usize index) const noexcept {
+    return index < visible_.Size() ? entries_[lines_[visible_[index]].entry].level : LogLevel::Info;
+}
+
+bool OutputLog::IsFollowingTail() const noexcept {
+    return followTail_;
+}
+
+float OutputLog::RowHeight() const noexcept {
+    return rowHeight_;
+}
+
+ListView* OutputLog::List() const noexcept {
+    return list_.Get();
+}
+
+SearchBox* OutputLog::Search() const noexcept {
+    return search_.Get();
+}
+
+MenuAnchor* OutputLog::FiltersButton() const noexcept {
+    return filters_.Get();
+}
+
+MenuAnchor* OutputLog::RowMenu() const noexcept {
+    return rowMenu_.Get();
+}
+
+SuggestionTextBox* OutputLog::Input() const noexcept {
+    return input_.Get();
+}
+
+const OutputLogStyle& OutputLog::GetStyle() const noexcept {
+    return style_;
+}
+
+void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
+    if (style_ == style) {
+        return;
+    }
+
+    const OutputLogStyle previous = style_;
+    style_ = style;
+    if (initialized_ && !(previous.text.font == style.text.font)) {
+        if (auto measured = UpdateRowHeight(); !measured) {
+            Log::Warning(LogToolElements, "The output log style could not be applied: {Error}",
+                         ErrorCodeName(measured.Error()));
+            style_ = previous;
+            return;
+        }
+    }
+
+    if (list_) {
+        list_->Refresh();
+    }
+
+    InvalidateLayout();
+}
+
+void OutputLog::SetStyle(const OutputLogStyle& style) noexcept {
+    styleExplicit_ = true;
+    ApplyOutputStyle(style);
+}
+
+void OutputLog::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (styleExplicit_) {
+        return;
+    }
+
+    // 활성 집합에 키가 없으면 내장 기본값이다(20.11절).
+    const OutputLogStyle* style = host.FindStyle<OutputLogStyle>("OutputLog");
+    ApplyOutputStyle(style ? *style : DefaultOutputLogStyle());
+}
+
+Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
+    auto context = MenuContext::ForElement(allocator_, *this, shaper_, *filters_);
+    if (!context) {
+        return Result<SharedPtr<Element>>::Failure(context.Error());
+    }
+
+    OutputLog* self = this;
+    MenuBuilder menu(context.Value(), filters_.Get());
+    // Verbosity: 묶음마다 None·Filtered·All 세그먼트 줄이다(UE SOutputLog.cpp 1944–2040행).
+    menu.BeginSection(OutputLogVerbosityHeading);
+    for (usize v = 0; v < OutputLogVerbosityCount; ++v) {
+        const auto verbosity = static_cast<OutputLogVerbosity>(v);
+        auto segments = SharedPtr<SegmentedControl>::TryMake(allocator_, allocator_, shaper_);
+        if (!segments) {
+            return Result<SharedPtr<Element>>::Failure(segments.Error());
+        }
+
+        const uint64 current = static_cast<uint64>(LevelFilter(verbosity));
+        if (auto ready = segments.Value()->Initialize(
+                {.options = FilterOptions, .initial = Span<const uint64>(&current, 1)});
+            !ready) {
+            return Result<SharedPtr<Element>>::Failure(ready.Error());
+        }
+
+        segments.Value()->SetOnValueChanged(
+            SegmentedControl::ValueHandler::CreateLambda([self, verbosity](uint64 value) noexcept {
+                self->SetLevelFilter(verbosity, static_cast<OutputLogLevelFilter>(value));
+            }));
+        menu.AddWidget(VerbosityLabels[v], segments.Value());
+    }
+
+    // Categories: "Category Filters" 하위 메뉴 — Show All 토글과 이름순 분류 체크(2051–2150행).
+    menu.BeginSection(OutputLogCategoriesHeading);
+    menu.AddSubMenu(
+        OutputLogCategoryFiltersLabel, MenuFill::CreateLambda([self](MenuBuilder& sub) noexcept {
+            sub.AddEntry(OutputLogShowAllLabel,
+                         {.execute = Delegate<void()>::CreateLambda(
+                              [self]() noexcept { self->ToggleShowAllCategories(); }),
+                          .isChecked = Delegate<bool()>::CreateLambda(
+                              [self]() noexcept { return self->AreAllCategoriesShown(); }),
+                          .check = MenuCheckKind::Check});
+            sub.AddSeparator();
+            for (usize c = 0; c < self->categories_.Size(); ++c) {
+                // 분류는 지우지 않고 이름순 자리에만 더해진다 — 메뉴가 열린 동안 번호가 밀릴 수
+                // 있어 이름으로 다시 찾는다.
+                const StringView name = self->categories_[c].name.View();
+                String captured(self->allocator_);
+                if (!captured.TryAssign(name)) {
+                    Log::Warning(LogToolElements,
+                                 "An output log category entry could not be built");
+                    break;
+                }
+
+                auto shared = SharedPtr<String>::TryMake(self->allocator_, Move(captured));
+                if (!shared) {
+                    Log::Warning(LogToolElements,
+                                 "An output log category entry could not be built");
+                    break;
+                }
+
+                const SharedPtr<String> key = shared.Value();
+                sub.AddEntry(name,
+                             {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
+                                  self->SetCategoryEnabled(key->View(),
+                                                           !self->IsCategoryEnabled(key->View()));
+                              }),
+                              .isChecked = Delegate<bool()>::CreateLambda([self, key]() noexcept {
+                                  return self->IsCategoryEnabled(key->View());
+                              }),
+                              .check = MenuCheckKind::Check});
+            }
+
+            return Result<void>::Success();
+        }));
+    auto panel = menu.MakePanel();
+    return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
+                 : Result<SharedPtr<Element>>::Failure(panel.Error());
+}
+
+Result<SharedPtr<Element>> OutputLog::MakeRowMenu() noexcept {
+    auto context = MenuContext::ForElement(allocator_, *this, shaper_, *rowMenu_);
+    if (!context) {
+        return Result<SharedPtr<Element>>::Failure(context.Error());
+    }
+
+    OutputLog* self = this;
+    MenuBuilder menu(context.Value(), rowMenu_.Get());
+    menu.BeginSection();
+    menu.AddEntry(
+        OutputLogCopyLabel,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CopySelection(); }),
+         .canExecute = Delegate<bool()>::CreateLambda(
+             [self]() noexcept { return !self->list_->SelectedKeys().IsEmpty(); })});
+    menu.AddEntry(OutputLogSelectAllLabel, {.execute = Delegate<void()>::CreateLambda(
+                                                [self]() noexcept { self->SelectAllLines(); })});
+    menu.BeginSection();
+    menu.AddEntry(OutputLogClearLabel, {.execute = Delegate<void()>::CreateLambda(
+                                            [self]() noexcept { self->ClearLog(); })});
+    auto panel = menu.MakePanel();
+    return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
+                 : Result<SharedPtr<Element>>::Failure(panel.Error());
+}
+
+KeyReply OutputLog::OnKeyEvent(const KeyEvent& key) noexcept {
+    const input::InputEvent& event = key.input;
+    const bool command = (key.chord.control || key.chord.super) && !key.chord.alt;
+    if (event.type == input::InputEventType::KeyDown && command && event.key == input::Key::C) {
+        CopySelection();
+        return KeyReply::Handled();
+    }
+
+    return Element::OnKeyEvent(key);
+}
+
+PointerReply OutputLog::OnPointerEvent(const PointerEvent& event) noexcept {
+    // 목록 위 오른쪽 누름을 놓으면 행 메뉴다(UE 출력 상자 문맥 메뉴 — ListView는 왼쪽 누름만
+    // 받는다).
+    if (event.type == PointerEventType::Up && event.button == input::MouseButton::Right && list_ &&
+        list_->GetGeometry().Contains(event.position)) {
+        AffineTransform2D inverse;
+        if (GetGeometry().render.TryInverse(inverse)) {
+            if (auto opened = rowMenu_->OpenAt(inverse.Apply(event.position), event.userId,
+                                               FocusCause::Pointer);
+                !opened) {
+                Log::Warning(LogToolElements, "The output log menu could not open: {Error}",
+                             ErrorCodeName(opened.Error()));
+            }
+
+            return {.handled = true};
+        }
+    }
+
+    return Element::OnPointerEvent(event);
+}
+
+AccessibleRole OutputLog::GetAccessibleRole() const noexcept {
+    return AccessibleRole::Group;
+}
+
+void OutputLog::OnUiHostServicesChanged() noexcept {
+    timer_.Reset();
+    Element::OnUiHostServicesChanged();
+    Application* app = Application::Find(*this);
+    SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!app || self.Get() != this) {
+        return;
+    }
+
+    auto timer = app->StartTimer(self, OutputLogRefreshSeconds,
+                                 Delegate<void()>::CreateLambda([this]() noexcept { Refresh(); }));
+    if (!timer) {
+        Log::Warning(LogToolElements, "The output log refresh timer could not start: {Error}",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    timer_ = Move(timer.Value());
+}
+
+void OutputLog::SyncScrollBar() noexcept {
+    const Geometry& listGeometry = list_->GetGeometry();
+    const double viewport = listGeometry.size.y;
+    const double extent = list_->MaxScrollOffset() + viewport;
+    const float thumb = extent > 0 ? static_cast<float>(viewport / extent) : 1.0f;
+    const float offset = extent > 0 ? static_cast<float>(list_->ScrollOffset() / extent) : 0.0f;
+    if (auto state = bar_->SetState(offset, thumb); !state) {
+        Log::Warning(LogToolElements, "The output log scroll bar could not update: {Error}",
+                     ErrorCodeName(state.Error()));
+    }
+
+    // 넘치지 않으면 막대를 그리지 않는다(자리는 둔다 — 목록 막대는 LS1, 38장).
+    bar_->SetVisibility(list_->MaxScrollOffset() > 0 ? Visibility::Visible : Visibility::Hidden);
+    // 따라가기는 사용자 스크롤로만 바뀐다(UE bIsUserScrolled — 창 크기만 바뀌면 그대로다). 우리가
+    // 끝으로 보낸 이동은 사용자 스크롤이 아니다.
+    const double current = list_->ScrollOffset();
+    if (tailRequested_) {
+        tailRequested_ = false;
+    } else if (current != lastOffset_) {
+        followTail_ = current >= list_->MaxScrollOffset() - OutputLogTailTolerance;
+    }
+
+    lastOffset_ = current;
+}
+
+Vec2 OutputLog::ComputeDesiredSize(float) const noexcept {
+    if (!stack_) {
+        return {};
+    }
+
+    const Vec2 inner = stack_->GetDesiredSize();
+    return {inner.x + OutputLogOuterPadding * 2, inner.y + OutputLogOuterPadding * 2};
+}
+
+Result<void> OutputLog::Arrange(const Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!stack_) {
+        return Result<void>::Success();
+    }
+
+    const Vec2 inner{math::Max(0.0f, geometry.size.x - OutputLogOuterPadding * 2),
+                     math::Max(0.0f, geometry.size.y - OutputLogOuterPadding * 2)};
+    auto arranged = stack_->ArrangeIfNeeded(geometry.MakeChild(
+        inner, {1, 0, 0, 1, OutputLogOuterPadding, OutputLogOuterPadding}, {}, {}));
+    if (arranged) {
+        arranged = rowMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {}, {}, {}));
+    }
+
+    if (arranged) {
+        SyncScrollBar();
+    }
+
+    return arranged;
+}
+
+Result<void> OutputLog::OnPaint(PaintList& list, int32 layer) const noexcept {
+    // 목록 바탕이다(UE "Log.TextBox" — 둥근 상자에 Recessed).
+    if (!body_) {
+        return Result<void>::Success();
+    }
+
+    return list.TryAddBrush(body_->GetGeometry(),
+                            style_.background.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
+}
+
+} // namespace rocks::ui

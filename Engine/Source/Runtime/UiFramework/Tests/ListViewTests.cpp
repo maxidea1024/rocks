@@ -388,6 +388,28 @@ TEST(UiFramework_TilesReflowAndTreeFlattensOnlyExpandedNodes) {
     app.SetRoot({});
 }
 
+// SelectAll은 Multi에서 모든 항목을 한 번에 고르고 알림은 한 번이다(Ctrl+A와 같다 — 37.3 Output Log
+// Select All). 다른 모드는 InvalidArgument다.
+TEST(UiFramework_ListSelectAllSelectsEveryItemOnce) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 30;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    ListView& view = *list.Value();
+    app.SetRoot(list.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 60}, {}), 1));
+    CHECK(view.SelectAll().Error() == ErrorCode::InvalidArgument);
+    view.SetSelectionMode(ListSelectionMode::Multi);
+    uint32 changes = 0;
+    view.SetOnSelectionChanged(
+        Delegate<void()>::CreateLambda([&changes]() noexcept { ++changes; }));
+    REQUIRE(view.SelectAll());
+    CHECK(view.SelectedKeys().Size() == 30 && changes == 1);
+    app.SetRoot({});
+}
+
 // 사용자 브랜치 보강(Docs/Design/UiToolkit 26.5절): 범위 선택 기준 키(다른 보기로 옮김 — 없는 키는
 // NotFound), 타일 고정 폭(stretchToFill 거짓은 남는 폭을 나누지 않음), 트리 listIndex(펼친 순서).
 TEST(UiFramework_ListRangeAnchorTileFixedWidthAndListIndex) {

@@ -15,6 +15,13 @@ enum class ViewProjection : uint8 {
     Orthographic = 1
 };
 
+// 렌더 경로다(Docs/Design/Renderer 25.2절 — view마다 고르고 한 장면의 두 view가 달라도 된다). 그
+// 경로가 쿠킹 렌더 경로 집합에 없으면 그 view의 머티리얼 pass는 그리지 않는다(25.4절).
+enum class RenderPath : uint8 {
+    ForwardPlus = 0,
+    Deferred = 1
+};
+
 // 직교 기본 near·far(cm — UE OrthoNearClipPlane·OrthoFarClipPlane 기본값)다.
 inline constexpr double DefaultOrthoNearPlane = 0.0;
 inline constexpr double DefaultOrthoFarPlane = 2097152.0;
@@ -46,6 +53,8 @@ struct ViewDesc {
     float cullingSign = 1.0f;
     // 노출 전 배율이다(RS6 노출 전에는 1).
     float preExposure = 1.0f;
+    // 렌더 경로다(기본 Forward+ — 기존 호스트·기준 영상 유지, 25.2절).
+    RenderPath renderPath = RenderPath::ForwardPlus;
 };
 
 } // namespace rocks::render

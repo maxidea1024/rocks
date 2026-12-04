@@ -306,8 +306,16 @@ bool IsConvertScalar(int32 type) noexcept {
            type == static_cast<int32>(SoundPinType::Time);
 }
 
+// Float ↔ Audio 변환이다(UE ConversionFloatToAudio·AudioToFloat — Int·Bool·Time ↔ Audio는 없다).
+bool IsAudioConvert(int32 from, int32 to) noexcept {
+    const auto audio = static_cast<int32>(SoundPinType::Audio);
+    const auto real = static_cast<int32>(SoundPinType::Float);
+    return (from == real && to == audio) || (from == audio && to == real);
+}
+
 Result<void> DescribeConvert(const SoundNodeSettings& settings, SoundNodeLayout& layout) noexcept {
-    if (!IsConvertScalar(settings.ints[0]) || !IsConvertScalar(settings.ints[1]) ||
+    const bool scalar = IsConvertScalar(settings.ints[0]) && IsConvertScalar(settings.ints[1]);
+    if ((!scalar && !IsAudioConvert(settings.ints[0], settings.ints[1])) ||
         settings.ints[0] == settings.ints[1]) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -349,6 +357,30 @@ int32 ConvertToInt(double value) noexcept {
 }
 
 void ExecuteConvert(void*, const SoundNodeContext& context) noexcept {
+    const auto from = static_cast<SoundPinType>(context.settings->ints[0]);
+    const auto to = static_cast<SoundPinType>(context.settings->ints[1]);
+    // Float → Audio는 모든 표본을 그 값으로(블록 상수), Audio → Float는 블록 평균이다(UE).
+    if (to == SoundPinType::Audio) {
+        const float value = context.FloatIn(0);
+        float* out = context.AudioOut(0);
+        for (uint32 frame = 0; frame < context.frames; ++frame) {
+            out[frame] = value;
+        }
+
+        return;
+    }
+
+    if (from == SoundPinType::Audio) {
+        const float* in = context.AudioIn(0);
+        double sum = 0.0;
+        for (uint32 frame = 0; frame < context.frames; ++frame) {
+            sum += static_cast<double>(in[frame]);
+        }
+
+        context.FloatOut(0) = static_cast<float>(sum / static_cast<double>(context.frames));
+        return;
+    }
+
     const double value =
         ConvertInputValue(context, static_cast<SoundPinType>(context.settings->ints[0]));
     switch (static_cast<SoundPinType>(context.settings->ints[1])) {

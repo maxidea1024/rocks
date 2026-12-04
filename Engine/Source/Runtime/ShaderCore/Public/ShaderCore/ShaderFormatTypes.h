@@ -107,6 +107,17 @@ enum class ShaderCapabilityTier : uint8 {
     Sm6 = 2
 };
 
+// 렌더 경로 비트다(Docs/Design/ShaderSystem 12.2절 SSD25 개정 75, Renderer 25.2절 — UE
+// r.ForwardShading처럼 쓰지 않는 경로의 base pass 타입을 거른다). 프로젝트 쿠킹 설정이 정한다.
+enum ShaderRenderPathBits : uint32 {
+    ShaderRenderPathForwardPlus = 1u << 0,
+    ShaderRenderPathDeferred = 1u << 1
+};
+
+// 모든 렌더 경로 비트다(라이브러리 머리의 u8 칸에 들어간다).
+inline constexpr uint32 AllShaderRenderPaths =
+    ShaderRenderPathForwardPlus | ShaderRenderPathDeferred;
+
 // 모든 플랫폼 분류 비트다(라이브러리 머리의 u8 칸에 들어간다).
 inline constexpr uint32 AllShaderPlatformClasses =
     ShaderPlatformClassMobile | ShaderPlatformClassPc | ShaderPlatformClassConsole;

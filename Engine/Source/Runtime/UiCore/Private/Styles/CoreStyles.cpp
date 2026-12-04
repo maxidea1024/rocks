@@ -561,6 +561,19 @@ const NoticeBoxStyle& DefaultNoticeBoxStyle() noexcept {
     return style;
 }
 
+const DropTargetStyle& DefaultDropTargetStyle() noexcept {
+    // 멤버 기본값이다(DropTargetStyle.cpp — 색은 UE SDropTarget의 AccentBlue·Error, 불투명도·외곽선
+    // 두께는 Rocks가 정한 값이다. UE는 WideDash 이미지와 DropTarget.Background brush를 쓴다).
+    static const DropTargetStyle style{};
+    return style;
+}
+
+const OutputLogStyle& DefaultOutputLogStyle() noexcept {
+    // 멤버 기본값이 UE 값이다(OutputLogStyle.h).
+    static const OutputLogStyle style{};
+    return style;
+}
+
 const ScrollBarStyle& DefaultScrollBarStyle() noexcept {
     static const ScrollBarStyle style{
         StyleBrush::None(), StyleBrush::RoundedBox(ThemeSlot::Hover, ButtonCornerRadius),

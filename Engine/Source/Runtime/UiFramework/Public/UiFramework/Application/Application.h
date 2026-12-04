@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
 #include <Input/WindowRegionMap.h>
 
@@ -17,6 +18,10 @@
 #include <UiFramework/Application/UiTimer.h>
 
 namespace rocks::ui {
+
+// 외부(OS) 끌기의 포인터 번호다(Docs/Design/UiToolkit 36.10절 — 실제 포인터 번호와 겹치지 않게
+// uint32 최댓값 바로 아래).
+inline constexpr uint32 ExternalDragPointerId = NumericLimits<uint32>::Max() - 1;
 
 // BuildWindowRegionMap의 작업량이다(Docs/Design/UiToolkit 19.5절 — 선형 상한 시험·진단용).
 struct WindowRegionMapStats {
@@ -330,8 +335,8 @@ public:
 
     // 끄는 동안 받을 수 있으면 후보로 표시할 요소를 등록한다(Docs/Design/UiToolkit 36장 — UE
     // SDropTarget). 약한 참조라 요소의 수명을 늘리지 않고, 사라진 요소는 다음 갱신에서 빠진다. 같은
-    // 요소를 다시 등록하면 아무것도 하지 않는다(O(1) — 36.4절). 끄는 세션(내부 끌기·OS 후보)이
-    // 있으면 그 요소만 바로 판정해 OnDragCandidateChanged를 부른다. 요소가 비면 InvalidArgument,
+    // 요소를 다시 등록하면 아무것도 하지 않는다(O(1) — 36.4절). 끄는 세션(내부·외부 끌기)이
+    // 있으면 그 요소만 바로 판정해 OnDropHintChanged를 부른다. 요소가 비면 InvalidArgument,
     // 할당 실패는 OutOfMemory다. 후보 통지 안에서 불러도 된다.
     //
     // 사용 예(요소가 Application에 붙을 때):
@@ -339,16 +344,36 @@ public:
     //       (void)app->RegisterDragCandidate(self);
     //   }
     Result<void> RegisterDragCandidate(const SharedPtr<Element>& element) noexcept;
-    // 등록을 뗀다(등록되지 않았으면 아무것도 하지 않는다). 보이던 후보면 등록을 다 뗀 뒤
-    // OnDragCandidateChanged(false)를 부른다(통지 안에서 다시 등록·해제해도 된다). 요소 소멸자에서
+    // 등록을 뗀다(등록되지 않았으면 아무것도 하지 않는다). 표시 중이던 후보면 등록을 다 뗀 뒤
+    // OnDropHintChanged(None)를 부른다(통지 안에서 다시 등록·해제해도 된다). 요소 소멸자에서
     // 불러도 된다.
     void UnregisterDragCandidate(const Element& element) noexcept;
-    // 대상의 표시·활성 또는 수락 조건이 바뀌었을 때 부른다(자동 무효화는 DT2 — 36.9절). 끄는 세션도
-    // 보이는 후보도 없으면 아무것도 하지 않는다. 통지 안에서 부르면 그 갱신이 끝난 뒤 다시 돈다.
+    // 대상의 수락 조건(데이터)이 바뀌었을 때 부른다. 보이기·활성·트리 바뀜은 자동이다(36.10절 DT2 —
+    // 다음 배치에서 다시 판정한다). 끄는 세션도 표시 중인 후보도 없으면 아무것도 하지 않는다. 통지
+    // 안에서 부르면 그 갱신이 끝난 뒤 다시 돈다.
     void RefreshDragCandidates() noexcept;
-    // OS 파일 끌기 세션의 후보 판정 연산을 두거나(Enter) 지운다(Leave·Drop — 창 호스트가 부른다,
-    // 33.13절). 바뀌면 후보를 다시 판정한다.
-    void SetOsDragCandidate(SharedPtr<DragOperation> operation) noexcept;
+    // 앱 수준 드롭 표시 켬·끔이다(36.10절 — 기본 켬). 끄면 모든 등록 후보가 None을 받는다. 라우팅·
+    // 놓기는 그대로다.
+    void SetDropHintsEnabled(bool enabled) noexcept;
+    bool DropHintsEnabled() const noexcept;
+
+    // 외부(OS) 끌기다(Docs/Design/UiToolkit 36.10절 DT3 — UE FExternalDragOperation). 창 호스트가
+    // OS 끌기 단계를 보낸다. 내부 끌기와 같은 경로 Enter·Leave·Over bubble·Drop bubble·드롭 표시를
+    // 쓰고, capture·hover·장식은 건드리지 않는다. 사용자 끌기(IsDragging·ActiveDrag·CancelDrag)에
+    // 들지 않는다. Begin·Update는 받아들임(마지막 OnDragOver 응답이 Accept)이고, Drop은 OnDrop이
+    // 처리했는지다. 세션이 없으면 Update·Drop은 거짓, Leave는 아무것도 하지 않는다. 앞 세션이
+    // 끝나지 않았는데 Begin이 오면 앞 세션을 취소하고(경고) 새로 시작한다. 연산이 비면
+    // InvalidArgument, 상태 할당 실패는 그 오류다.
+    //
+    // 사용 예(창 호스트):
+    //   auto accepted = app.BeginExternalDrag(osFiles, point);   // OS DragEnter
+    //   bool over = app.UpdateExternalDrag(point);                // OS DragOver
+    //   osFiles->SetPaths(paths); bool handled = app.DropExternalDrag(point);   // OS Drop
+    Result<bool> BeginExternalDrag(SharedPtr<DragOperation> operation, Vec2 position) noexcept;
+    bool UpdateExternalDrag(Vec2 position) noexcept;
+    void LeaveExternalDrag() noexcept;
+    bool DropExternalDrag(Vec2 position) noexcept;
+    bool IsExternalDragging() const noexcept;
 
 private:
     // resolver revision이 바뀌었으면 테마 revision을 올려 캐시를 다시 만든다.
@@ -447,6 +472,10 @@ private:
         // RoutePointerWithin의 scope 안에서 시작했으면 그 scope다(경로·hover를 그 안에서 구한다).
         WeakPtr<Element> scope;
         bool scoped;
+        // 마지막 Over bubble에서 응답한 요소다(드롭 표시 활성·거부 — 36.10절).
+        WeakPtr<Element> overTarget{};
+        // 외부(OS) 끌기다(36.10절 DT3).
+        bool external = false;
     };
     usize FindDrag(PointerSource source, uint32 user, uint32 pointer) const noexcept;
     usize FindUserDrag(uint32 user) const noexcept;
@@ -474,8 +503,9 @@ private:
     void UpdateDragPath(PointerSource source, uint32 user, uint32 pointer, Vec2 position) noexcept;
     // 끌기를 끝낸다(놓기면 event가 있고 OnDrop을 bubble한다). restoreHover면 끝난 위치에서 hover를
     // 다시 구한다(입력 끊김 취소는 hover도 함께 지우므로 거짓).
-    void EndDrag(usize index, DragEndReason reason, const PointerEvent* event,
-                 bool restoreHover) noexcept;
+    // 끝난 결과(Dropped·NotHandled·Cancelled)를 돌려준다.
+    DragEndReason EndDrag(usize index, DragEndReason reason, const PointerEvent* event,
+                          bool restoreHover) noexcept;
     // source가 있으면 그 입력 종류의 끌기·감지만, 없으면 모두 취소한다.
     void CancelDrags(Optional<PointerSource> source) noexcept;
     // 수정키가 바뀌면 지금 위치로 Over·커서를 다시 평가한다.
@@ -492,19 +522,34 @@ private:
         WeakPtr<Element> element;
         // 등록한 요소의 주소다(자리 찾기 키 — 요소가 사라져도 남아 다음 갱신에서 빠진다).
         const Element* address = nullptr;
-        bool visible = false;
+        DropHintState hint = DropHintState::None;
     };
-    // 끄는 세션(내부 끌기·OS 후보)이 있는지다.
+    // 끄는 세션(내부·외부 끌기)이 있는지다.
     bool HasDragSession() const noexcept;
-    // 후보 하나를 판정해 보임이 바뀌었으면 통지한다(바뀌었으면 참).
+    // 후보 하나를 판정해 표시 상태가 바뀌었으면 통지한다(바뀌었으면 참).
     bool EvaluateDragCandidate(usize index) noexcept;
+    // 그 요소가 등록 후보면 판정한다(Over 응답 대상이 바뀔 때 — 갱신 중이면 다시 돌게만 한다).
+    void EvaluateDragCandidateAt(const Element* element) noexcept;
+    // 외부 끌기 자리다(없으면 drags_.Size()).
+    usize FindExternalDrag() const noexcept;
+    // 외부 끌기의 받아들임이다(그 번호의 끌기가 살아 있고 마지막 Over가 Accept).
+    bool ExternalDragAccepted(uint64 id) const noexcept;
+    // 입력 경로 revision이 바뀌었으면(36.10절 DT2) 후보를 다시 판정하고 끌기 경로 재판정을
+    // 예약한다.
+    void SyncDropInputPath() noexcept;
+    // hit grid를 새로 만든 뒤 예약된 끌기 경로를 지금 위치로 다시 구한다.
+    void RefreshStaleDragPaths() noexcept;
     // 후보를 뗀다(마지막 후보를 그 자리로 옮긴다 — 순서는 의미 없다).
     void RemoveDragCandidateAt(usize index) noexcept;
     Array<DragCandidate> dragCandidates_;
     // 요소 주소 → dragCandidates_ 자리다(중복 검사·해제 O(1) — 36.4절).
     HashMap<usize, usize> dragCandidateIndex_;
+    // 표시 상태가 None이 아닌 후보 수다.
     usize visibleDragCandidates_ = 0;
-    SharedPtr<DragOperation> osDragCandidate_;
+    bool dropHintsEnabled_ = true;
+    // 마지막으로 본 입력 경로 revision과 경로 재판정 예약이다(DT2).
+    uint64 seenInputPathRevision_ = 0;
+    bool dragPathsStale_ = false;
     bool refreshingDragCandidates_ = false;
     bool dragCandidatesDirty_ = false;
     Array<DragDetect> dragDetects_;

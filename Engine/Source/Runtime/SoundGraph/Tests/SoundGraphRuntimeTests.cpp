@@ -383,7 +383,7 @@ TEST(SoundGraph_ConvertNode) {
         Settings(static_cast<int32>(SoundPinType::Float), static_cast<int32>(SoundPinType::Float)),
         layout));
     CHECK(!convert->describe(
-        Settings(static_cast<int32>(SoundPinType::Audio), static_cast<int32>(SoundPinType::Float)),
+        Settings(static_cast<int32>(SoundPinType::Audio), static_cast<int32>(SoundPinType::Int)),
         layout));
     const auto run = [&](SoundPinType from, SoundPinType to, const void* input,
                          void* output) noexcept {

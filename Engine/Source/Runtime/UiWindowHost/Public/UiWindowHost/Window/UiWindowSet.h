@@ -42,11 +42,6 @@ public:
     // 주 창 제목 막대 왼쪽(OS 테두리면 내용 위 줄)에 둘 주 메뉴를 만든다(그 창의 Application과 창
     // — UiToolkit 9.1절 UW7c).
     using MainMenuFactory = Delegate<Result<SharedPtr<Element>>(Application&, platform::Window&)>;
-    // OS 파일 드래그 판정이다(Docs/Design/UiToolkit 33.13절): 창, 단계, 창 클라이언트 점, 파일
-    // 경로(Enter·Over에서 비어 있을 수 있다 — 플랫폼이 Drop 전에 경로를 주지 않으면), 다시 그리기
-    // 요청. 받아들이면 참이다(Drop이면 처리했으면 참).
-    using OsFileDragHandler = Delegate<bool(UiWindow&, platform::OsFileDragPhase, Vec2,
-                                            Span<const String>, bool& repaint)>;
 
     UiWindowSet(Allocator& allocator, UiRenderer& renderer, const SharedPtr<CommandList>& commands,
                 VectorImageAtlas& icons, TitleFactory&& makeTitle) noexcept;
@@ -77,21 +72,17 @@ public:
     //       [&presenter]() noexcept { return presenter.Pump(); }));
     void SetBackgroundUpdate(Delegate<bool()>&& update) noexcept;
 
-    // OS 파일 드래그 처리기다(33.13절). 창을 더하기 전에 부른다 — Add가 창마다 OS drop·drag
-    // 처리기를 건다. 세션이 창에 들어오면(Enter) 그 창 Application의 OS 드래그 후보를 두고
-    // Leave·Drop에서 지운다(포인터가 대상 밖이어도 후보는 보인다 — 36.2.1절). 처리기의 받아들임은
-    // 활성 표시와 OS 효과에만 쓴다. 드래그 중(Step이 돌지 않는 OS 모달 루프)에는 후보·받아들임이
-    // 바뀌거나 repaint를 요청할 때만 그 창만 바로 그린다. 처리기 안에서 그 창을 Remove하면 다음
-    // Step에서 뺀다. 잡은 대상은 집합보다 오래 살아야 한다.
+    // OS 파일 끌기를 켠다(33.13·36.10절 DT3 — 기본 끔). 창을 더하기 전에 부른다 — Add가 창마다 OS
+    // drop·drag 처리기를 건다. 단계는 그 창 Application의 외부 끌기(BeginExternalDrag·Update·Leave·
+    // Drop)로 가서 요소의 OnDragEnter·OnDragOver·OnDrop이 받고, 연산은 OsFileDragOperation(드롭 때
+    // 경로)이다. OS 효과는 받아들임(복사만 — 36.9절)이다. 끄는 중(Step이 돌지 않는 OS 모달
+    // 루프)에는 루트의 하위 그리기 revision이 바뀌었거나 세션이 시작·끝날 때만 그 창만 바로 그린다.
+    // 끄는 동안 요소 콜백이 그 창을 Remove하면 다음 Step에서 뺀다.
     //
     // 사용 예:
-    //   windows.SetOsFileDragHandler(UiWindowSet::OsFileDragHandler::CreateLambda(
-    //       [&](UiWindow& window, platform::OsFileDragPhase phase, Vec2 point,
-    //           Span<const String> paths, bool& repaint) noexcept {
-    //           return phase == platform::OsFileDragPhase::Drop ? Import(window, paths)
-    //                                                           : CanImportAt(window, point);
-    //       }));
-    void SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept;
+    //   windows.SetOsFileDragEnabled(true);   // 요소는 OsFileDragOperation을 OnDragOver·OnDrop에서
+    //   받는다
+    void SetOsFileDragEnabled(bool enabled) noexcept;
 
     // 창 Application의 앱 스타일 이름이다(기본 EditorStyleName). 첫 창을 더하기 전에 부른다.
     // name은 이 객체보다 오래 살아야 한다(상수).
@@ -194,7 +185,7 @@ private:
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
     Delegate<bool()> backgroundUpdate_;
-    OsFileDragHandler osFileDrag_;
+    bool osFileDragEnabled_ = false;
     // 앞 Step의 백그라운드 갱신에 남은 작업이 있었다(Run의 대기 상한).
     bool backgroundPending_ = false;
     StringView appStyle_ = EditorStyleName;

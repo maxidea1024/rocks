@@ -1709,6 +1709,8 @@ internal static partial class SchemaValidator
             }
         }
 
+        // 편집 메타데이터 지정자의 형식별 규칙(Docs/Design/EditorMetadata 4.1절 — 상속 필드까지 모은 뒤에 본다: DisplayAfter).
+        ValidateEditorFields(classes, Find);
         return new(classes, ordered, imported);
     }
 

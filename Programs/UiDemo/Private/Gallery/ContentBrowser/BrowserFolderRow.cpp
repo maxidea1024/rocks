@@ -2,6 +2,8 @@
 
 #include "BrowserView.h"
 
+#include <UiCore/DragEvent.h>
+
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -150,6 +152,28 @@ Result<void> BrowserFolderRow::OnPaint(PaintList& list, int32 layer) const noexc
                    : StyleBrush::Color(ThemeSlot::Select);
     return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
+}
+
+DragOverReply BrowserFolderRow::OnDragOver(const DragEvent& event) noexcept {
+    // 받은 폴더 id를 기억해 Leave에서 지운다(행이 다른 항목으로 다시 묶여도 그 강조를 지운다).
+    const auto id = static_cast<uint32>(Key());
+    const DragOverReply reply =
+        view_.OsFileDragOverFolder(event, id, true, GetGeometry().Contains(event.pointer.position));
+    dropFolder_ = reply == DragOverReply::Accept ? id : BrowserNoItem;
+    return reply;
+}
+
+void BrowserFolderRow::OnDragLeave(const DragEvent&) noexcept {
+    if (dropFolder_ != BrowserNoItem) {
+        view_.OsFileDragLeaveFolder(dropFolder_, true);
+        dropFolder_ = BrowserNoItem;
+    }
+}
+
+bool BrowserFolderRow::OnDrop(const DragEvent& event) noexcept {
+    dropFolder_ = BrowserNoItem;
+    return view_.OsFileDropOnFolder(event, static_cast<uint32>(Key()), true,
+                                    GetGeometry().Contains(event.pointer.position));
 }
 
 } // namespace rocks::ui::gallery

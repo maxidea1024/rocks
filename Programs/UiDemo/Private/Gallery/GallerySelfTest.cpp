@@ -17,6 +17,7 @@
 #include <Platform/Clock.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Colors/ColorPicker.h>
+#include <ToolElements/Logs/OutputLog.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorSpectrum.h>
@@ -3266,13 +3267,52 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return BrowserOsDropFailed;
     }
 
+    // OS 파일 끌기는 창 호스트처럼 Application 외부 끌기로 보낸다(36.10절 DT3 — 요소가 판정한다).
+    auto osFiles = SharedPtr<OsFileDragOperation>::TryMake(allocator, allocator);
+    if (!osFiles) {
+        return BrowserOsDropFailed;
+    }
+
+    // OS Enter·Over다(세션이 없으면 연다). 받아들임을 돌려준다.
+    const auto osOver = [&](Vec2 point) noexcept {
+        if (app.IsExternalDragging()) {
+            return app.UpdateExternalDrag(point);
+        }
+
+        auto began = app.BeginExternalDrag(osFiles.Value(), point);
+        return began && began.Value();
+    };
+    // OS Drop이다(경로를 넣어 놓고, 처리했으면 참).
+    const auto osDrop = [&](Vec2 point, Span<const String> paths) noexcept {
+        // 드롭만 오는 경로처럼 세션을 연다(받아들임은 아래 Drop이 다시 판정한다).
+        if (!app.IsExternalDragging()) {
+            (void)osOver(point);
+        }
+
+        if (!osFiles.Value()->SetPaths(paths)) {
+            app.LeaveExternalDrag();
+            return false;
+        }
+
+        const bool handled = app.DropExternalDrag(point);
+        (void)osFiles.Value()->SetPaths({});
+        return handled;
+    };
     BrowserView& browser = *gallery.ContentBrowser();
+    const auto assetActive = [&]() noexcept {
+        return browser.AssetDropHint() == DropHintState::Active;
+    };
+    const auto assetShown = [&]() noexcept {
+        return browser.AssetDropHint() != DropHintState::None;
+    };
     const auto assetPoint = Center(browser.AssetView());
-    if (!assetPoint || !gallery.UpdateOsFileDrag(*area, *assetPoint, true) ||
-        !browser.IsOsFileDragOver() || gallery.UpdateOsFileDrag(*area, {-100, -100}, true) ||
-        browser.IsOsFileDragOver() || !gallery.UpdateOsFileDrag(*area, *assetPoint, true) ||
-        gallery.UpdateOsFileDrag(*area, *assetPoint, false) || browser.IsOsFileDragOver() ||
-        !gallery.HandleOsFileDrop(*area, *assetPoint, droppedFiles) ||
+    if (!assetPoint || !osOver(*assetPoint) || !assetActive() || osOver({-100, -100}) ||
+        assetActive() || !osOver(*assetPoint)) {
+        return BrowserOsDropFailed;
+    }
+
+    app.LeaveExternalDrag();
+    if (assetShown() || !osDrop(*assetPoint, droppedFiles) ||
         BrowserKey(browser, "T_Demo") == BrowserNoItem ||
         BrowserKey(browser, "T_Demo_1") == BrowserNoItem ||
         BrowserKey(browser, "SM_Demo") == BrowserNoItem ||
@@ -3289,7 +3329,8 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return BrowserOsDropFailed;
     }
 
-    // 타일, 목록과 폴더 트리의 대상 폴더에 추가하고 그 위치로 이동한다.
+    // 타일, 목록과 폴더 트리의 대상 폴더에 추가하고 그 위치로 이동한다. 폴더 행 위에서는 그 행만
+    // 강조하고 자산 판 강조는 끈다(36.2.2).
     const uint32 content = browser.Model().ContentId();
     const uint32 folders[] = {static_cast<uint32>(BrowserKey(browser, "Audio")),
                               static_cast<uint32>(BrowserKey(browser, "Curves"))};
@@ -3311,46 +3352,36 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         const Geometry& assetGeometry = browser.AssetView()->GetGeometry();
         const Vec2 emptyPoint =
             assetGeometry.render.Apply({assetGeometry.size.x - 8.0f, assetGeometry.size.y - 8.0f});
-        if (!gallery.UpdateOsFileDrag(*area, emptyPoint, true) ||
-            !browser.IsOsFileDragCandidate() || !browser.IsOsFileDragOver() ||
-            browser.OsFileDropFolder() != BrowserNoItem) {
+        if (!osOver(emptyPoint) || !assetActive() || browser.OsFileDropFolder() != BrowserNoItem) {
             return BrowserOsDropFailed;
         }
 
+        // 강조 전환은 다시 그리기를 부른다(창 호스트의 바로 그리기 판정 — 그리기 revision).
         const auto point = Center(browser.AssetRowFor(folders[i]));
-        bool repaint = false;
-        if (!point || !gallery.UpdateOsFileDrag(*area, *point, true, &repaint) || !repaint ||
-            browser.IsOsFileDragCandidate() || browser.IsOsFileDragOver() ||
-            !browser.IsOsFileDropTarget(folders[i], false) ||
+        const uint64 beforeFolder = browser.SubtreePaintRevision();
+        if (!point || !osOver(*point) || browser.SubtreePaintRevision() == beforeFolder ||
+            assetShown() || !browser.IsOsFileDropTarget(folders[i], false) ||
             browser.IsOsFileDropTarget(folders[i], true)) {
             return BrowserOsDropFailed;
         }
 
-        if (!gallery.UpdateOsFileDrag(*area, emptyPoint, true) ||
-            !browser.IsOsFileDragCandidate() || !browser.IsOsFileDragOver() ||
-            browser.OsFileDropFolder() != BrowserNoItem ||
-            !gallery.UpdateOsFileDrag(*area, *point, true) || browser.IsOsFileDragCandidate() ||
-            !browser.IsOsFileDropTarget(folders[i], false)) {
+        if (!osOver(emptyPoint) || !assetActive() || browser.OsFileDropFolder() != BrowserNoItem ||
+            !osOver(*point) || assetShown() || !browser.IsOsFileDropTarget(folders[i], false)) {
             return BrowserOsDropFailed;
         }
 
         if (i == 0) {
             const auto other = Center(browser.AssetRowFor(folders[1]));
-            repaint = false;
-            if (!other || !gallery.UpdateOsFileDrag(*area, *other, true, &repaint) || !repaint ||
-                browser.OsFileDropFolder() != folders[1]) {
-                return BrowserOsDropFailed;
-            }
-
-            repaint = false;
-            if (!gallery.UpdateOsFileDrag(*area, *point, true, &repaint) || !repaint ||
+            const uint64 beforeOther = browser.SubtreePaintRevision();
+            if (!other || !osOver(*other) || browser.SubtreePaintRevision() == beforeOther ||
+                browser.OsFileDropFolder() != folders[1] || !osOver(*point) ||
                 browser.OsFileDropFolder() != folders[i]) {
                 return BrowserOsDropFailed;
             }
         }
 
-        if (!gallery.HandleOsFileDrop(*area, *point, Span<const String>(&folderFiles[i], 1)) ||
-            browser.CurrentFolder() != folders[i]) {
+        if (!osDrop(*point, Span<const String>(&folderFiles[i], 1)) ||
+            browser.CurrentFolder() != folders[i] || browser.OsFileDropFolder() != BrowserNoItem) {
             return BrowserOsDropFailed;
         }
 
@@ -3359,8 +3390,6 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
             browser.Model().ParentOf(static_cast<uint32>(created)) != folders[i]) {
             return BrowserOsDropFailed;
         }
-
-        (void)gallery.UpdateOsFileDrag(*area, *point, false);
     }
 
     browser.Navigate(content, true);
@@ -3377,20 +3406,19 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         }
     }
 
+    // 같은 폴더가 자산 보기와 트리에 함께 보여도 포인터가 있는 행만 강조한다.
     const auto treePoint = Center(treeRow);
     const auto sameFolderAsset = Center(browser.AssetRowFor(folders[0]));
-    bool repaint = false;
-    if (!sameFolderAsset || !gallery.UpdateOsFileDrag(*area, *sameFolderAsset, true, &repaint) ||
+    if (!sameFolderAsset || !osOver(*sameFolderAsset) ||
         !browser.IsOsFileDropTarget(folders[0], false) ||
         browser.IsOsFileDropTarget(folders[0], true)) {
         return BrowserOsDropFailed;
     }
 
-    repaint = false;
-    if (!treePoint || !gallery.UpdateOsFileDrag(*area, *treePoint, true, &repaint) || !repaint ||
-        browser.IsOsFileDragCandidate() || !browser.IsOsFileDropTarget(folders[0], true) ||
+    if (!treePoint || !osOver(*treePoint) || assetShown() ||
+        !browser.IsOsFileDropTarget(folders[0], true) ||
         browser.IsOsFileDropTarget(folders[0], false) ||
-        !gallery.HandleOsFileDrop(*area, *treePoint, Span<const String>(&folderFiles[2], 1)) ||
+        !osDrop(*treePoint, Span<const String>(&folderFiles[2], 1)) ||
         browser.CurrentFolder() != folders[0]) {
         return BrowserOsDropFailed;
     }
@@ -3401,8 +3429,6 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return BrowserOsDropFailed;
     }
 
-    (void)gallery.UpdateOsFileDrag(*area, *treePoint, false);
-
     if (int checked = VerifyRichText(allocator, app, *area, gallery.RichText(), viewport);
         checked != 0) {
         return checked;
@@ -3412,36 +3438,29 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return checked;
     }
 
+    // OS 파일 칸: 세션 동안 후보, 위에서 받음 판정, 나가면 판정 지움, 놓으면 경로를 보인다. 받지
+    // 않는 곳에 놓으면 거짓이다.
     const auto& sample = gallery.DragDrop().sample;
     if (!sample || !sample->fileZone || !Reveal(app, *sample->fileZone, viewport)) {
         return DropCandidateFailed;
     }
 
     const auto dropPoint = Center(sample->fileZone.Get());
-    auto osFile = SharedPtr<OsFileDragOperation>::TryMake(allocator);
-    if (!osFile || !app.RegisterDragCandidate(sample->fileZone)) {
+    if (osOver({-100, -100}) || !sample->fileZone->IsDragCandidate()) {
         return DropCandidateFailed;
     }
 
-    app.SetOsDragCandidate(osFile.Value());
-    if (!sample->fileZone->IsDragCandidate()) {
+    if (!dropPoint || !osOver(*dropPoint) || !sample->fileZone->Verdict() ||
+        !sample->fileZone->Verdict().Value() || osOver({-100, -100}) ||
+        sample->fileZone->Verdict() || !osOver(*dropPoint)) {
         return DropCandidateFailed;
     }
 
-    if (!dropPoint || !gallery.UpdateOsFileDrag(*area, *dropPoint, true) ||
-        !sample->fileZone->Verdict() || !sample->fileZone->Verdict().Value() ||
-        gallery.UpdateOsFileDrag(*area, {-100, -100}, true) || sample->fileZone->Verdict() ||
-        !gallery.UpdateOsFileDrag(*area, *dropPoint, true) ||
-        gallery.UpdateOsFileDrag(*area, *dropPoint, false) || sample->fileZone->Verdict() ||
-        !gallery.HandleOsFileDrop(*area, *dropPoint, droppedFiles) ||
-        sample->fileZone->DropCount() != 4 ||
+    app.LeaveExternalDrag();
+    if (sample->fileZone->Verdict() || sample->fileZone->IsDragCandidate() ||
+        !osDrop(*dropPoint, droppedFiles) || sample->fileZone->DropCount() != 4 ||
         sample->status->Text().Find("T_Demo.PNG", StringComparison::CaseSensitive) == IndexNone ||
-        gallery.HandleOsFileDrop(*area, {-100, -100}, droppedFiles)) {
-        return DropCandidateFailed;
-    }
-
-    app.SetOsDragCandidate({});
-    if (sample->fileZone->IsDragCandidate()) {
+        osDrop({-100, -100}, droppedFiles) || sample->fileZone->IsDragCandidate()) {
         return DropCandidateFailed;
     }
 
@@ -3792,13 +3811,24 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     // 새로 읽기 타이머 한 바퀴 뒤다.
     clock.Advance(OutputLogRefreshSeconds);
     app.BeginFrame();
-    if (!app.UpdatePaintCache(viewport, 1) ||
-        outputLog->Output()->Editor().GetText().Find(
-            "Output log sink verification", StringComparison::CaseSensitive) == IndexNone) {
+    if (!app.UpdatePaintCache(viewport, 1) || !outputLog->HasLine("Output log sink verification")) {
         return OutputLogFailed;
     }
 
-    auto inputPoint = Center(outputLog->Input());
+    // 수준 거르기: Messages None이면 정보 줄이 사라지고 Filtered로 돌아온다(37.4절).
+    OutputLog* part = outputLog->LogPart();
+    if (!part) {
+        return OutputLogFailed;
+    }
+
+    part->SetLevelFilter(OutputLogVerbosity::Messages, OutputLogLevelFilter::None);
+    const bool hidden = !outputLog->HasLine("Output log sink verification");
+    part->SetLevelFilter(OutputLogVerbosity::Messages, OutputLogLevelFilter::Filtered);
+    if (!hidden || !outputLog->HasLine("Output log sink verification")) {
+        return OutputLogFailed;
+    }
+
+    auto inputPoint = Center(part->Input());
     if (!inputPoint || !Click(app, *inputPoint)) {
         return OutputLogFailed;
     }
@@ -3810,8 +3840,30 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     }
 
     if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) ||
-        outputLog->Output()->Editor().GetText().Find(
-            "Commands: help", StringComparison::CaseSensitive) == IndexNone) {
+        !outputLog->HasLine("Commands: help")) {
+        return OutputLogFailed;
+    }
+
+    // log 명령은 줄을 더하고, Warnings None은 경고 줄을 숨기며, 검색은 거르고, clear는 이 보기를
+    // 비운다(37.4절).
+    outputLog->Execute("log Output log command verification");
+    Log::Warning(LogGallerySelfTest, "Output log warning verification");
+    part->Refresh();
+    if (!outputLog->HasLine("Output log command verification") ||
+        !outputLog->HasLine("Output log warning verification")) {
+        return OutputLogFailed;
+    }
+
+    part->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::None);
+    const bool warningHidden = !outputLog->HasLine("Output log warning verification");
+    part->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::Filtered);
+    if (!warningHidden || !part->SetSearchText("warning verification") ||
+        part->VisibleLineCount() != 1 || !part->SetSearchText("")) {
+        return OutputLogFailed;
+    }
+
+    outputLog->Execute("clear");
+    if (part->VisibleLineCount() != 0) {
         return OutputLogFailed;
     }
 
