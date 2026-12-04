@@ -21,6 +21,7 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -288,6 +289,22 @@ constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
 
+// height fog PS다(28.2절 RS5a — 정점 입력 축 없음, 두 렌더 경로).
+constexpr shader::ShaderParameterLayout HeightFogLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(HeightFogPixelType, HeightFogSource, "HeightFogPixel",
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = HeightFogLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
+
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
                                                    &ForwardOpaqueVertexDesc,
@@ -303,6 +320,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &HeightFogPixelDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
@@ -400,6 +418,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"Scene", &shader::ShaderParameterLayoutOf<SceneConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"ShadowDepth", &shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"Fog", &shader::ShaderParameterLayoutOf<HeightFogConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

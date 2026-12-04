@@ -508,8 +508,15 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // height fog pass(28.2절 RS5a): 두 경로 모두 쓰는 엔진 타입이다.
+    HeightFogShaders fog;
+    if (auto opened = OpenHeightFog(*allocator_, shaders, slots, fog); !opened) {
+        return opened;
+    }
+
     shaders_ = &shaders;
     project_ = projectShaders;
+    heightFog_ = Move(fog);
     deferredLighting_ = Move(deferred);
     deferredLightingOpen_ = deferredOpen;
     renderPathMissingReported_[0] = false;
@@ -636,6 +643,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
     deferredLightingOpen_ = false;
+    heightFog_ = HeightFogShaders{};
     shaders_ = nullptr;
     project_ = nullptr;
 }
@@ -843,6 +851,20 @@ Result<ConstantBlock*> RendererGpu::ShadowConstantBlock(SceneBuffers& scene, usi
     }
 
     return Result<ConstantBlock*>::Success(scene.shadowConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::FogConstantBlock(SceneBuffers& scene, usize index) noexcept {
+    while (scene.fogConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::HeightFogConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.fogConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.fogConstants[index].Get());
 }
 
 Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass,
@@ -2783,6 +2805,42 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.bindings = &bindings;
             if (auto added =
                     AddDeferredLightingPass(graph, cache, *shaders_, deferredLighting_, lighting);
+                !added) {
+                return added;
+            }
+        }
+
+        // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다.
+        if (drawMaterials && view.fog) {
+            auto fogBlock = FogConstantBlock(buffers, viewIndex);
+            if (!fogBlock) {
+                return Result<void>::Failure(fogBlock.Error());
+            }
+
+            if (auto set = fogBlock.Value()->SetStruct(view.fogConstants); !set) {
+                return set;
+            }
+
+            if (auto committed = fogBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            auto fogBindings = graph.Arena().TryNew<SharedConstantBindings>(bindings);
+            if (!fogBindings) {
+                return Result<void>::Failure(fogBindings.Error());
+            }
+
+            if (!fogBindings.Value()->Bind("Fog", fogBlock.Value())) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            HeightFogInputs fogInputs;
+            fogInputs.sceneColor = output.sceneColor;
+            fogInputs.depth = depth.Value();
+            fogInputs.viewRectMin = view.view.viewRectMin;
+            fogInputs.renderSize = view.view.renderSize;
+            fogInputs.bindings = fogBindings.Value();
+            if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {
                 return added;
             }

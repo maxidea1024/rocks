@@ -80,7 +80,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 23);
+    REQUIRE(types.Size() == 24);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -185,7 +185,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     }
 
     // 엔진 열거에는 엔진 메시 타입 셋 × StaticMesh, HZB CS의 퍼뮤테이션(D3D12 둘, GLES는 R32f
-    // 하나), light grid CS 넷, 인스턴스 culling CS 넷이 나온다(머티리얼 타입은 묶음마다 — SSD88).
+    // 하나), light grid CS 넷, 인스턴스 culling CS 넷, height fog PS 하나가 나온다(머티리얼 타입은
+    // 묶음마다 — SSD88).
     const struct {
         const char* format;
         usize hzbPermutations;
@@ -198,16 +199,18 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             false, combinations));
         constexpr usize LightGridTypeCount = 4;
         constexpr usize InstanceCullTypeCount = 4;
+        constexpr usize HeightFogTypeCount = 1;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() ==
-                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount);
+        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
+                                           InstanceCullTypeCount + HeightFogTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
             if (combination.type == hzb) {
                 ++hzbCombinations;
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
-            } else if (combination.type->stage == shader::ShaderStageCompute) {
+            } else if (combination.type->stage == shader::ShaderStageCompute ||
+                       combination.type == FindType("HeightFogPixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);

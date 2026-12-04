@@ -3,6 +3,9 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
+#include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Environment/HeightFogComponent.h>
+#include <World/Environment/HeightFogSettings.generated.h>
 #include <World/Component.generated.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
@@ -92,6 +95,34 @@ bool TryRead(World& world, ObjectHandle component, Function&& function) noexcept
 
 RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
     RenderLightRead read;
+    // height fog(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환, SceneCore.cpp:399–407).
+    if (TryRead<HeightFogComponent>(world, component, [&](HeightFogComponent& fog) noexcept {
+            const HeightFogSettings& settings = fog.Settings();
+            render::RenderHeightFogDesc& desc = read.fog;
+            read.role = RenderLightRole::Fog;
+            desc.present = fog.IsFogVisible();
+            desc.density[0] = settings.fogDensity / HeightFogComponent::DensityArtistScale;
+            desc.heightFalloff[0] =
+                settings.fogHeightFalloff / HeightFogComponent::DensityArtistScale;
+            desc.density[1] =
+                settings.secondFogData.fogDensity / HeightFogComponent::DensityArtistScale;
+            desc.heightFalloff[1] =
+                settings.secondFogData.fogHeightFalloff / HeightFogComponent::DensityArtistScale;
+            desc.height[0] = fog.FogHeight();
+            desc.height[1] = fog.SecondFogHeight();
+            desc.inscatteringColor = ToVector(settings.fogInscatteringLuminance);
+            desc.directionalInscatteringColor = ToVector(settings.directionalInscatteringLuminance);
+            desc.directionalInscatteringExponent = settings.directionalInscatteringExponent;
+            desc.directionalInscatteringStartDistance =
+                settings.directionalInscatteringStartDistance;
+            desc.maxOpacity = settings.fogMaxOpacity;
+            desc.startDistance = settings.startDistance;
+            desc.endDistance = settings.endDistance;
+            desc.cutoffDistance = settings.fogCutoffDistance;
+        })) {
+        return read;
+    }
+
     if (TryRead<SkyLightComponent>(world, component, [&](SkyLightComponent& sky) noexcept {
             read.role = RenderLightRole::Sky;
             read.sky.present = true;

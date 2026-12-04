@@ -14,6 +14,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Float16.h>
+#include <Renderer/HeightFog.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/MatrixFactory.h>
@@ -906,12 +907,33 @@ struct LitCascade {
 // 읽지 못한 culling 표지다.
 constexpr uint32 NoCullingFlag = 0xFFFF'FFFFu;
 
+// 넷째 프레임에 장면 E에 넣는 height fog다(28.2절 RS5a — 두 층·시작 거리·방향성·최대 불투명도를
+// 모두 쓴다). 카메라 높이(0) 근처라 장면 물체와 하늘이 모두 눈에 띄게 흐려진다.
+render::RenderHeightFogDesc SceneEFog() noexcept {
+    render::RenderHeightFogDesc fog;
+    fog.present = true;
+    fog.density[0] = 0.0008f;
+    fog.heightFalloff[0] = 0.0005f;
+    fog.height[0] = -50.0;
+    fog.density[1] = 0.0003f;
+    fog.heightFalloff[1] = 0.002f;
+    fog.height[1] = 150.0;
+    fog.inscatteringColor = Vec3d(0.3, 0.4, 0.5);
+    fog.directionalInscatteringColor = Vec3d(0.5, 0.4, 0.2);
+    fog.directionalInscatteringExponent = 4.0f;
+    fog.directionalInscatteringStartDistance = 100.0f;
+    fog.startDistance = 50.0f;
+    fog.maxOpacity = 0.9f;
+    return fog;
+}
+
 // 한 번의 장면 실행 결과다(장면 D view 하나).
 struct SceneRun {
     explicit SceneRun(Allocator& allocator) noexcept
         : depth(allocator), color(allocator), swappedColor(allocator), litColor(allocator),
           deferredColor(allocator), deferredLitColor(allocator), litDepth(allocator),
-          deferredLitDepth(allocator), gbufferA(allocator) {
+          deferredLitDepth(allocator), gbufferA(allocator), foggedLit(allocator),
+          foggedDeferredLit(allocator) {
     }
 
     render::RenderView view;
@@ -930,6 +952,11 @@ struct SceneRun {
     Array<uint8> litDepth;
     Array<uint8> deferredLitDepth;
     Array<uint8> gbufferA;
+    // 넷째 프레임(장면 E에 안개 — 28.2절)의 두 경로 장면 색과 view 안개 상수다.
+    Array<uint8> foggedLit;
+    Array<uint8> foggedDeferredLit;
+    render::HeightFogConstants fogConstants[2];
+    bool fogViews = false;
     // 장면 E 그림자(RS3d 26.8절)다.
     LitShadow shadows[SceneELightCount];
     // view마다(0 Forward+, 1 Deferred — 각자 CSM) 단이다.
@@ -1208,8 +1235,12 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     uint32 hiddenCandidates[2] = {NoCullingFlag, NoCullingFlag};
     uint32 flagCount = 0;
     Array<uint32> sceneDRows(allocator);
+    // 넷째 프레임 장면 E(안개)의 두 경로 장면 색이다.
+    render::RenderHandle exportedFogged[2];
+    const render::RenderHeightFogDesc sceneEFog = SceneEFog();
     const uint64 swapFrame = FirstFrame + 1;
-    for (uint64 frame = FirstFrame; frame <= swapFrame + 1; ++frame) {
+    const uint64 fogFrame = swapFrame + 2;
+    for (uint64 frame = FirstFrame; frame <= fogFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1229,6 +1260,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetB.changes.adds = Span<const render::RenderInstanceAdd>(&addB, 1);
         } else if (frame == swapFrame) {
             packetB.changes.materialUpdates = Span<const render::RenderMaterialUpdate>(&update, 1);
+        } else if (frame == fogFrame) {
+            packetE.changes.fogChanged = true;
+            packetE.changes.fog = sceneEFog;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -1327,13 +1361,25 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 exportedGBufferA = gbufferA ? gbufferA.Value() : render::RenderHandle{};
                 exportedDeferred = deferredD ? deferredD.Value() : render::RenderHandle{};
             }
+            if (ok && frame == fogFrame) {
+                // 안개 프레임(28.2절): 같은 카메라·장면이라 둘째 프레임 색이 안개 전 색이다.
+                out.fogViews = renderer.Views().Size() == 2 && renderer.Views()[0].fog &&
+                               renderer.Views()[1].fog;
+                for (uint32 path = 0; path < 2 && out.fogViews; ++path) {
+                    out.fogConstants[path] = renderer.Views()[path].fogConstants;
+                    auto fogged = graph.ExportTexture(outputs[3 + path].sceneColor);
+                    ok = ok && fogged.IsOk();
+                    exportedFogged[path] = fogged ? fogged.Value() : render::RenderHandle{};
+                }
+            }
+
             if (ok && frame == swapFrame) {
                 auto depth = graph.ExportTexture(outputs[0].depth);
                 auto color = graph.ExportTexture(outputs[0].sceneColor);
                 ok = depth && color;
                 exportedDepth = depth ? depth.Value() : render::RenderHandle{};
                 exportedColor = color ? color.Value() : render::RenderHandle{};
-            } else if (ok && frame > swapFrame) {
+            } else if (ok && frame == swapFrame + 1) {
                 auto color = graph.ExportTexture(outputs[0].sceneColor);
                 auto flags = graph.ExportBuffer(outputs[0].cullingFlags,
                                                 graphics::ResourceAccess::SrvCompute);
@@ -1433,6 +1479,20 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     RetireHandle(device, handles, exportedFlags, removals);
     RetireHandle(device, handles, exportedLit, removals);
+    // 안개 프레임 장면 색(28.2절)이다.
+    Array<uint8>* foggedBytes[2] = {&out.foggedLit, &out.foggedDeferredLit};
+    for (uint32 path = 0; path < 2; ++path) {
+        auto texture = handles.Texture(exportedFogged[path]);
+        const bool read =
+            texture && foggedBytes[path]->TryResize(pixels * 4 * sizeof(uint16)) &&
+            device.ReadTexture(texture.Value(), 0, 0, foggedBytes[path]->View()).IsOk();
+        if (!read) {
+            foggedBytes[path]->Clear();
+        }
+
+        RetireHandle(device, handles, exportedFogged[path], removals);
+    }
+
     close();
 }
 
@@ -2040,6 +2100,88 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
           "deferred and Forward+ scene depths are bit identical");
 }
 
+// 안개 대조 허용 오차(28.2절 — 채널 2/255 + 2%)와 안개가 바꿔야 하는 픽셀 비율 하한이다.
+constexpr double FogTolerance = 2.0 / 255.0;
+constexpr double FogRelativeTolerance = 0.02;
+constexpr double FogChangedPixelRatio = 0.5;
+// 안개가 바꾼 것으로 치는 채널 차이다.
+constexpr double FogChangeThreshold = 4.0 / 255.0;
+// 하늘 픽셀 방향을 얻는 근평면 device 깊이(reversed-Z)다.
+constexpr double FogNearDeviceDepth = 1.0;
+
+// 안개 프레임 대조(28.2절 RS5a): 두 경로마다 안개 뒤 색 = CPU 안개 색 + 안개 전 색 × CPU
+// 투과율이고, 픽셀 절반 이상이 눈에 띄게 바뀐다.
+void CheckFog(const char* label, const SceneRun& run) noexcept {
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    Check(run.fogViews, "both scene E views carry the height fog constants on the fog frame");
+    const Array<uint8>* before[2] = {&run.litColor, &run.deferredLitColor};
+    const Array<uint8>* after[2] = {&run.foggedLit, &run.foggedDeferredLit};
+    const float* depths = reinterpret_cast<const float*>(run.litDepth.Data());
+    const render::RenderView& view = run.litView;
+    for (uint32 path = 0; path < 2; ++path) {
+        const bool sized = run.fogViews && after[path]->Size() == pixels * 4 * sizeof(uint16) &&
+                           before[path]->Size() == after[path]->Size() &&
+                           run.litDepth.Size() == pixels * sizeof(float);
+        Check(sized, "the fogged scene E colors read back");
+        if (!sized) {
+            continue;
+        }
+
+        const uint16* pre = reinterpret_cast<const uint16*>(before[path]->Data());
+        const uint16* post = reinterpret_cast<const uint16*>(after[path]->Data());
+        uint32 mismatches = 0;
+        uint32 changed = 0;
+        for (int32 y = 0; y < SceneSize; ++y) {
+            for (int32 x = 0; x < SceneSize; ++x) {
+                const usize pixel = static_cast<usize>(y) * SceneSize + x;
+                const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
+                const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
+                const double depth = depths[pixel];
+                const bool sky = !(depth > 0.0);
+                const Vec4d clip(ndcX, ndcY, sky ? FogNearDeviceDepth : depth, 1.0);
+                const Vec4d homogeneous = view.clipToTranslatedWorld.TransformVector4(clip);
+                Vec3d receiver = Vec3d(homogeneous.x, homogeneous.y, homogeneous.z) / homogeneous.w;
+                if (sky) {
+                    receiver = receiver * (render::HeightFogSkyDistance / receiver.Length());
+                }
+
+                const render::HeightFogSample fog =
+                    render::EvaluateHeightFog(run.fogConstants[path], receiver);
+                const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
+                bool pixelMismatch = false;
+                bool pixelChanged = false;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const double source = Float16{pre[pixel * 4 + channel]}.ToFloat();
+                    const double actual = Float16{post[pixel * 4 + channel]}.ToFloat();
+                    const double expected = fogColor[channel] + source * fog.transmittance;
+                    const double tolerance =
+                        FogTolerance + FogRelativeTolerance * math::Abs(expected);
+                    pixelMismatch = pixelMismatch || !(math::Abs(actual - expected) <= tolerance);
+                    pixelChanged = pixelChanged || math::Abs(actual - source) > FogChangeThreshold;
+                    if (!(math::Abs(actual - expected) <= tolerance) && mismatches == 0) {
+                        printf(
+                            "    %s fog path %u pixel (%d, %d) channel %u: %f, expected %f (source "
+                            "%f, T %f, depth %g)\n",
+                            label, path, x, y, channel, actual, expected, source, fog.transmittance,
+                            depth);
+                    }
+                }
+
+                mismatches += pixelMismatch ? 1u : 0u;
+                changed += pixelChanged ? 1u : 0u;
+            }
+        }
+
+        Check(mismatches == 0, "the fog pass matches the CPU height fog reference on both paths");
+        Check(static_cast<double>(changed) >= FogChangedPixelRatio * static_cast<double>(pixels),
+              "the height fog visibly changes most scene E pixels");
+        if (mismatches != 0 || static_cast<double>(changed) < FogChangedPixelRatio * pixels) {
+            printf("    %s fog path %u: %u mismatches, %u changed of %u\n", label, path, mismatches,
+                   changed, static_cast<uint32>(pixels));
+        }
+    }
+}
+
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Array<PixelReference> reference(allocator);
@@ -2059,6 +2201,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     (void)swappedLabel.TryAppend(StringView(" after the texture swap"));
     CheckColors(swappedLabel.CStr(), run, run.swappedColor.View(), swapped.View());
     CheckLitScene(label, run, allocator);
+    CheckFog(label, run);
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
     Check(run.color.Size() == run.deferredColor.Size() &&

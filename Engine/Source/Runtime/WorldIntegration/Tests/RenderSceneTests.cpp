@@ -19,6 +19,8 @@
 #include <World/Lights/PointLightComponent.h>
 #include <World/Lights/RectLightComponent.generated.h>
 #include <World/Lights/RectLightComponent.h>
+#include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Environment/HeightFogComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLightComponent.generated.h>
@@ -691,6 +693,55 @@ TEST(WorldIntegration_RenderSceneSkyLightStack) {
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.skyLightChanged);
     CHECK(!frame.packets[0].changes.skyLight.present);
+    rig.connection->Commit(true);
+}
+
+// height fog(Renderer 28.2절 RS5a): 첫 안개를 UE 변환 값(밀도·falloff ÷ 1000, 높이 = 월드 Z)으로
+// 보내고, 위치·값이 바뀌면 다시 보내며(받아들여지지 않으면 다음 packet에 다시), 빼면 끈다. 안개는
+// 광원 목록에 들어가지 않는다.
+TEST(WorldIntegration_RenderSceneHeightFog) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle fog = rig.AddLight<HeightFogComponent>();
+    REQUIRE(!fog.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& added = frame.packets[0].changes;
+    CHECK(added.fogChanged && added.fog.present);
+    CHECK(added.lightAdds.IsEmpty());
+    CHECK(Near(added.fog.density[0], 0.02 / HeightFogComponent::DensityArtistScale, 1.0e-9));
+    CHECK(Near(added.fog.heightFalloff[0], 0.2 / HeightFogComponent::DensityArtistScale, 1.0e-9));
+    CHECK(Near(added.fog.height[0], 0.0));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(!frame.packets[0].changes.fogChanged);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->With<HeightFogComponent>(fog, [](HeightFogComponent& value) noexcept {
+        return value.SetRelativeLocation(Vec3d(0.0, 0.0, 300.0)).IsOk();
+    }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.fogChanged);
+    CHECK(Near(frame.packets[0].changes.fog.height[0], 300.0));
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.fogChanged);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->With<HeightFogComponent>(fog, [](HeightFogComponent& value) noexcept {
+        HeightFogSettings settings = value.Settings();
+        settings.fogMaxOpacity = 0.5f;
+        return value.SetSettings(settings).IsOk();
+    }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.fogChanged);
+    CHECK(Near(frame.packets[0].changes.fog.maxOpacity, 0.5));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->DestroyComponent(fog));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.fogChanged);
+    CHECK(!frame.packets[0].changes.fog.present);
     rig.connection->Commit(true);
 }
 

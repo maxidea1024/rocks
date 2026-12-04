@@ -107,6 +107,9 @@ struct RenderViewResult {
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
     ViewConstants constants;
+    // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 0)다.
+    bool fog = false;
+    HeightFogConstants fogConstants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
