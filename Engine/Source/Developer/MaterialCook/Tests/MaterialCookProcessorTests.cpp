@@ -21,9 +21,12 @@
 #include <Material/Material.generated.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialFunction.generated.h>
+#include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialFunction.h>
 #include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
@@ -1854,6 +1857,247 @@ TEST(MaterialCook_ProcessorFunctionParameterHitMatchesMiss) {
     CHECK(inner->key.ownerAssetId == asset_test::FixedId(FunctionIdValue));
     CHECK(inner->type == material::MaterialParameterType::Scalar);
     CHECK(inner->defaults[0] == static_cast<double>(InnerDefault));
+}
+
+// 함수 인스턴스 override(12.9절 MS6c 2·3항): 함수 Inner(기본 0.5)를 static 스위치(기본 참 —
+// 참이면 Inner, 거짓이면 상수 3)로 고르는 함수를 함수 인스턴스로 부른다. 숫자 override는 쿠킹
+// 파라미터 표의 기본값이 되고(소유는 함수 인스턴스, 적중·미적중 같은 byte), static override 거짓은
+// 상수 가지를 골라 Inner가 표에 없다.
+TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    NamePool& names = *registry.Names();
+    const ObjectAccessContext access = registry.OwnerAccess();
+    constexpr uint64 NumericIdValue = 0x9e1;
+    constexpr uint64 StaticIdValue = 0x9e2;
+    constexpr Guid FunctionSwitchNodeId{0x12, 4};
+    constexpr Guid FunctionConstantNodeId{0x12, 5};
+    constexpr Guid FunctionSwitchId{0x67, 13};
+    constexpr float OverrideValue = 0.875f;
+    const ObjectHandle function = scene.MakeAsset<MaterialFunction>(FunctionIdValue, 3);
+    REQUIRE(!function.IsNull());
+    REQUIRE(scene.CallFunction(function));
+    // 함수 출력 앞에 static 스위치를 끼운다(A = Inner, B = 상수 3).
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        registry, function, [&](MaterialFunction& value) noexcept {
+            material::StaticSwitchParameterProperties flag;
+            flag.parameterName = names.TryIntern("UseInner").Value();
+            flag.parameterId = FunctionSwitchId;
+            flag.defaultValue = true;
+            material::ConstantProperties three;
+            three.r = 3.0f;
+            if (!scene.AddNode(value.graph, FunctionSwitchNodeId, "Material.StaticSwitchParameter",
+                               &flag) ||
+                !scene.AddNode(value.graph, FunctionConstantNodeId, "Material.Constant", &three) ||
+                !scene.Connect(value.graph, InnerNodeId, "Result", FunctionSwitchNodeId, "A") ||
+                !scene.Connect(value.graph, FunctionConstantNodeId, "Result", FunctionSwitchNodeId,
+                               "B")) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.toNode == FunctionOutputNodeId) {
+                    edge.fromNode = FunctionSwitchNodeId;
+                    edge.fromPin = names.TryIntern("Result").Value();
+                }
+            }
+
+            return true;
+        }));
+
+    // 함수 인스턴스 둘: 숫자 override, static override(거짓).
+    RootRef<Package> instancePackages[2];
+    ObjectHandle instances[2];
+    const uint64 instanceIds[2] = {NumericIdValue, StaticIdValue};
+    for (usize index = 0; index < 2; ++index) {
+        auto made = NewPackage(registry, access, asset_test::FixedId(instanceIds[index]),
+                               PackageKind::Editor);
+        REQUIRE(made);
+        instancePackages[index] = Move(made.Value());
+        REQUIRE(scene.opener.Add(asset_test::FixedId(instanceIds[index]),
+                                 instancePackages[index].Handle()));
+        instances[index] = asset_test::Make<MaterialFunctionInstance>(
+            registry, GeneratedType<MaterialFunctionInstance>::Id(),
+            instancePackages[index].Handle(), "");
+        REQUIRE(!instances[index].IsNull());
+        REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+            registry, instances[index], [&](MaterialFunctionInstance& value) noexcept {
+                material::ScalarParameterOverride scalar(value.scalarOverrides.GetAllocator());
+                scalar.key.parameterId = InnerId;
+                scalar.value = OverrideValue;
+                if (!registry.SetReference(access, instances[index], value.parent, function) ||
+                    !value.scalarOverrides.TryPushBack(Move(scalar))) {
+                    return false;
+                }
+
+                if (index == 0) {
+                    return true;
+                }
+
+                material::StaticSwitchOverride flag(value.staticSwitchOverrides.GetAllocator());
+                flag.key.parameterId = FunctionSwitchId;
+                flag.value = false;
+                return value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk();
+            }));
+    }
+
+    // 머티리얼의 호출 노드를 함수 인스턴스로 돌린다.
+    const auto callInstance = [&](uint64 id) noexcept {
+        return asset_test::WithBorrow<Material>(
+                   registry, scene.material,
+                   [&](Material& value) noexcept {
+                       material::FunctionCallProperties call(registry.ObjectAllocator());
+                       call.materialFunction.assetId = asset_test::FixedId(id);
+                       material::FunctionCallOutput output;
+                       output.id = FunctionOutputId;
+                       output.outputName = names.TryIntern("Result").Value();
+                       if (!call.outputs.TryPushBack(output)) {
+                           return false;
+                       }
+
+                       for (nodegraph::GraphNode& node : value.graph.graphs[0].nodes) {
+                           if (node.id == CallNodeId) {
+                               node.properties.bytes.Clear();
+                               return scene.Save(call, node.properties.bytes);
+                           }
+                       }
+
+                       return false;
+                   }) &&
+               scene.Sync();
+    };
+    // 쿠킹 로드한 파라미터 표에서 Inner 항목이다(없으면 null — copy에 복사한다).
+    const auto cookInner = [&](CookOut& out, material::MaterialParameterInfo& copy) noexcept {
+        DefaultCookProcessor others;
+        CookOut brick(scene.env.allocator);
+        CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+        if (!others.Cook(brickContext)) {
+            return -1;
+        }
+
+        Array<uint8> files[2] = {asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+                                 asset_test::Copy(scene.env.allocator, brick.sink.Bytes())};
+        RootRef<Object> loaded[2];
+        ObjectHandle handles[2];
+        if (!asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                 loaded, handles)) {
+            return -1;
+        }
+
+        auto found =
+            scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+        const Material* cooked =
+            found ? asset_test::Pointer<Material>(*scene.env.target, found.Value()) : nullptr;
+        if (cooked == nullptr) {
+            return -1;
+        }
+
+        for (const material::MaterialParameterInfo& info : cooked->parameters) {
+            if (info.key.parameterId == InnerId) {
+                copy.key.ownerAssetId = info.key.ownerAssetId;
+                copy.defaults[0] = info.defaults[0];
+                return 1;
+            }
+        }
+
+        return 0;
+    };
+
+    REQUIRE(callInstance(NumericIdValue));
+    NuggetScene nuggets(scene.env.allocator);
+    REQUIRE(nuggets.ready);
+    CookOut miss(scene.env.allocator);
+    REQUIRE(scene.Cook(miss, nuggets.cache.Get()));
+    REQUIRE(nuggets.Reopen());
+    CookOut hit(scene.env.allocator);
+    REQUIRE(scene.Cook(hit, nuggets.cache.Get()));
+    CHECK(nuggets.cache->Stats().misses == 0);
+    CHECK(SameBytes(miss.sink.Bytes(), hit.sink.Bytes()));
+    material::MaterialParameterInfo inner(scene.env.allocator);
+    REQUIRE(cookInner(hit, inner) == 1);
+    CHECK(inner.key.ownerAssetId == asset_test::FixedId(NumericIdValue));
+    CHECK(inner.defaults[0] == static_cast<double>(OverrideValue));
+
+    // static override 거짓: 상수 가지라 Inner가 표에 없다.
+    REQUIRE(callInstance(StaticIdValue));
+    CookOut flagged(scene.env.allocator);
+    REQUIRE(scene.Cook(flagged));
+    CHECK(cookInner(flagged, inner) == 0);
+
+    // 머티리얼에서 직접 부른 기반 함수는 override가 없다(기본값 0.5, 소유는 함수).
+    REQUIRE(callInstance(FunctionIdValue));
+    CookOut plain(scene.env.allocator);
+    REQUIRE(scene.Cook(plain));
+    REQUIRE(cookInner(plain, inner) == 1);
+    CHECK(inner.key.ownerAssetId == asset_test::FixedId(FunctionIdValue));
+    CHECK(inner.defaults[0] == static_cast<double>(InnerDefault));
+
+    // 머티리얼 인스턴스 static 값(원래 parameterId)이 함수 안 static 파라미터에 걸리고 함수
+    // 인스턴스 override를 이긴다(12.9절 MS6c 2·7·10항). 집합 id로 본다: 기반 함수 직접 호출에
+    // 인스턴스 거짓 = 함수 인스턴스 거짓(상수 가지), 함수 인스턴스 거짓에 인스턴스 참 = Inner 가지.
+    MaterialShaderBundleTable table(scene.env.allocator);
+    MaterialCookProcessor materials(scene.env.allocator,
+                                    Span<const shader::ShaderFormatFacts>(scene.formats), nullptr);
+    materials.SetBundleTable(&table);
+    MaterialInstanceCookProcessor instanceProcessor(materials);
+    constexpr uint64 VariantIdValue = 0x9e3;
+    RootRef<Package> variantPackage;
+    auto made =
+        NewPackage(registry, access, asset_test::FixedId(VariantIdValue), PackageKind::Editor);
+    REQUIRE(made);
+    variantPackage = Move(made.Value());
+    REQUIRE(scene.opener.Add(asset_test::FixedId(VariantIdValue), variantPackage.Handle()));
+    const ObjectHandle variant = asset_test::Make<MaterialInstance>(
+        registry, GeneratedType<MaterialInstance>::Id(), variantPackage.Handle(), "");
+    REQUIRE(!variant.IsNull());
+    const auto setVariant = [&](bool flag) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            registry, variant, [&](MaterialInstance& value) noexcept {
+                value.staticSwitchOverrides.Clear();
+                material::StaticSwitchOverride item(value.staticSwitchOverrides.GetAllocator());
+                item.key.parameterId = FunctionSwitchId;
+                item.value = flag;
+                return registry.SetReference(access, variant, value.parent, scene.material)
+                           .IsOk() &&
+                       value.staticSwitchOverrides.TryPushBack(Move(item)).IsOk();
+            });
+    };
+    const ContentHash cookKey = ContentHasher::Hash(Span<const uint8>());
+    const auto rootSet = [&]() noexcept {
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+        const MaterialShaderBundleRecord* record =
+            materials.Cook(context) ? table.Find(asset_test::FixedId(MaterialIdValue), cookKey)
+                                    : nullptr;
+        return record != nullptr && record->sets.Size() == 1 ? record->sets[0].shaderSetId
+                                                             : ContentHash{};
+    };
+    const auto variantSet = [&]() noexcept {
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(variantPackage.Handle(), VariantIdValue, out);
+        const MaterialShaderBundleRecord* record =
+            instanceProcessor.Cook(context)
+                ? table.Find(asset_test::FixedId(VariantIdValue), cookKey)
+                : nullptr;
+        return record != nullptr && record->sets.Size() == 1 ? record->sets[0].shaderSetId
+                                                             : ContentHash{};
+    };
+
+    // 기반 함수 직접 호출: 루트는 Inner 가지, 인스턴스 거짓은 상수 가지.
+    const ContentHash innerBranch = rootSet();
+    REQUIRE(!(innerBranch == ContentHash{}));
+    REQUIRE(setVariant(false));
+    const ContentHash constantBranch = variantSet();
+    REQUIRE(!(constantBranch == ContentHash{}));
+    CHECK(!(constantBranch == innerBranch));
+    // 함수 인스턴스 거짓 호출: 루트는 상수 가지(같은 집합), 인스턴스 참(노드 기본값과 같아도
+    // 남는다)은 Inner 가지.
+    REQUIRE(callInstance(StaticIdValue));
+    const ContentHash overriddenRoot = rootSet();
+    CHECK(overriddenRoot == constantBranch);
+    REQUIRE(setVariant(true));
+    CHECK(variantSet() == innerBranch);
 }
 
 // 다시 만들기 통합(12.8절 MS3d5): 디스크 임시 프로젝트의 에디터 패키지 집합에 머티리얼을 만들어

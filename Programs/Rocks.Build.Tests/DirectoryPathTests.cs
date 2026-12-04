@@ -87,7 +87,9 @@ internal static class DirectoryPathTests
         }
 
         string basePath = OperatingSystem.IsWindows() ? @"C:\work\rocks" : "/work/rocks";
-        foreach (string spelling in spellings.Where(value => !(OperatingSystem.IsWindows() && value == "C:a.h")))
+        string[] relatives = OperatingSystem.IsWindows() ? ["Engine/Source", @"Engine\Source\", @"a\..\b", "a//b", "a/./b", @"\rooted", "D:drive"]
+            : ["Engine/Source", "Engine/Source/", "a/../b", "a//b", "a/./b"];
+        foreach (string spelling in spellings.Concat(relatives).Where(value => !(OperatingSystem.IsWindows() && value is "C:a.h" or "D:drive")))
         {
             Check(DirectoryPath.Full(spelling, basePath) == Path.GetFullPath(spelling, basePath), $"Full({spelling}, {basePath}) must equal GetFullPath");
         }
