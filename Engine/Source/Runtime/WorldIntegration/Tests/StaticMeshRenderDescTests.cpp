@@ -1,0 +1,152 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <GraphicsTypes/IndexFormat.h>
+#include <GraphicsTypes/VertexFormat.h>
+#include <TestSupport/Test.h>
+#include <WorldIntegration/Meshes/StaticMeshRenderDesc.h>
+
+// 쿠킹 정적 메시 LOD → 렌더 메시 기술 변환 시험이다(Docs/Design/Renderer 23.7절 RS0b4a).
+using namespace rocks;
+
+namespace static_mesh_render_desc_tests_file {
+
+constexpr render::RenderBufferRef Bulk{SlotHandle{3, 1}};
+
+uint32 Number(graphics::VertexFormat format) noexcept {
+    return static_cast<uint32>(format);
+}
+
+MeshRenderStream Stream(uint32 format, uint64 offset, uint64 bytes) noexcept {
+    MeshRenderStream stream;
+    stream.vertexFormat = format;
+    stream.offset = offset;
+    stream.byteSize = bytes;
+    return stream;
+}
+
+// 정점 4개: 위치 48 byte, tangent 기저 Byte4Snorm 32, UV Half4(채널 0·1) 32·Half2(채널 2) 16, 색
+// UByte4Unorm 16, index UInt16 6개 12 byte(삼각형 둘), section 둘.
+struct LodFixture {
+    explicit LodFixture(Allocator& allocator) noexcept : lod(allocator) {
+        lod.vertexCount = 4;
+        lod.data.bulkId = 1;
+        lod.data.rawBytes = 160;
+        lod.positions = Stream(Number(graphics::VertexFormat::Float3), 0, 48);
+        lod.tangentBasis = Stream(Number(graphics::VertexFormat::Byte4Snorm), 48, 32);
+        (void)lod.texCoords.TryPushBack(Stream(Number(graphics::VertexFormat::Half4), 80, 32));
+        (void)lod.texCoords.TryPushBack(Stream(Number(graphics::VertexFormat::Half2), 112, 16));
+        lod.colors = Stream(Number(graphics::VertexFormat::UByte4Unorm), 128, 16);
+        lod.indexFormat = static_cast<uint32>(graphics::IndexFormat::UInt16);
+        lod.indices = Stream(MeshRenderStreamNone, 144, 12);
+        MeshRenderSection first;
+        first.firstIndex = 0;
+        first.triangleCount = 1;
+        MeshRenderSection second;
+        second.firstIndex = 3;
+        second.triangleCount = 1;
+        (void)lod.sections.TryPushBack(first);
+        (void)lod.sections.TryPushBack(second);
+        bounds.box.min = Vec3d(-50.0, -50.0, 0.0);
+        bounds.box.max = Vec3d(50.0, 50.0, 10.0);
+        bounds.sphereRadius = 71.0;
+    }
+
+    StaticMeshRenderLod lod;
+    MeshBounds bounds;
+};
+
+// 정상 LOD는 21.5절 location 표대로 stream을 만들고, section·index·bounds·UV 채널 수·정점 수를
+// 옮긴다.
+TEST(WorldIntegration_StaticMeshRenderDescMapsStreams) {
+    SystemAllocator allocator;
+    LodFixture fixture(allocator);
+    StaticMeshRenderStreams out(allocator);
+    REQUIRE(MakeStaticMeshRenderDesc(fixture.lod, Bulk, fixture.bounds, out));
+    const render::RenderMeshDesc& desc = out.desc;
+    REQUIRE(desc.streams.Size() == 6);
+    const struct {
+        uint64 offset;
+        uint32 stride;
+        graphics::VertexFormat format;
+        uint32 location;
+    } expected[] = {{0, 12, graphics::VertexFormat::Float3, 0},
+                    {48, 8, graphics::VertexFormat::Byte4Snorm, 1},
+                    {52, 8, graphics::VertexFormat::Byte4Snorm, 2},
+                    {80, 8, graphics::VertexFormat::Half4, 3},
+                    {112, 4, graphics::VertexFormat::Half2, 4},
+                    {128, 4, graphics::VertexFormat::UByte4Unorm, 7}};
+    for (usize index = 0; index < desc.streams.Size(); ++index) {
+        const render::RenderVertexStreamDesc& stream = desc.streams[index];
+        CHECK(stream.buffer == Bulk);
+        CHECK(stream.offset == expected[index].offset);
+        CHECK(stream.stride == expected[index].stride);
+        CHECK(stream.format == expected[index].format);
+        CHECK(stream.location == expected[index].location);
+    }
+
+    CHECK(desc.indices.buffer == Bulk && desc.indices.offset == 144 &&
+          desc.indices.format == graphics::IndexFormat::UInt16);
+    REQUIRE(desc.sections.Size() == 2);
+    CHECK(desc.sections[0].firstIndex == 0 && desc.sections[0].indexCount == 3);
+    CHECK(desc.sections[1].firstIndex == 3 && desc.sections[1].indexCount == 3);
+    CHECK(desc.texCoordCount == 3);
+    CHECK(desc.vertexCount == 4);
+    CHECK(desc.bounds.center == Vec3d(0.0, 0.0, 5.0));
+    CHECK(desc.bounds.extent == Vec3d(50.0, 50.0, 5.0));
+    CHECK(desc.bounds.sphereRadius == 71.0);
+
+    // Short4Snorm 기저는 stride 16, 법선 offset +8이다. 색이 없으면 stream이 하나 준다.
+    fixture.lod.data.rawBytes = 224;
+    fixture.lod.tangentBasis = Stream(Number(graphics::VertexFormat::Short4Snorm), 160, 64);
+    fixture.lod.colors = MeshRenderStream{};
+    REQUIRE(MakeStaticMeshRenderDesc(fixture.lod, Bulk, fixture.bounds, out));
+    REQUIRE(out.desc.streams.Size() == 5);
+    CHECK(out.desc.streams[1].offset == 160 && out.desc.streams[1].stride == 16);
+    CHECK(out.desc.streams[2].offset == 168 && out.desc.streams[2].location == 2);
+}
+
+// 쿠킹 계약 위반은 InvalidArgument다.
+TEST(WorldIntegration_StaticMeshRenderDescRejectsContractViolations) {
+    SystemAllocator allocator;
+    StaticMeshRenderStreams out(allocator);
+    const auto rejects = [&](void (*mutate)(StaticMeshRenderLod&)) noexcept {
+        LodFixture fixture(allocator);
+        mutate(fixture.lod);
+        auto made = MakeStaticMeshRenderDesc(fixture.lod, Bulk, fixture.bounds, out);
+        return !made && made.Error() == ErrorCode::InvalidArgument;
+    };
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.vertexCount = 0; }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept {
+        lod.positions.vertexFormat = Number(graphics::VertexFormat::Float4);
+    }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept {
+        lod.tangentBasis.vertexFormat = Number(graphics::VertexFormat::Float4);
+    }));
+    // 한 채널 원소가 마지막이 아니다.
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept {
+        lod.texCoords[0].vertexFormat = Number(graphics::VertexFormat::Half2);
+        lod.texCoords[0].byteSize = 16;
+    }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept {
+        lod.texCoords[1].vertexFormat = Number(graphics::VertexFormat::UByte4);
+    }));
+    // UV 원소 다섯(채널 열 이상)이다.
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept {
+        lod.texCoords[1] = lod.texCoords[0];
+        for (int extra = 0; extra < 3; ++extra) {
+            (void)lod.texCoords.TryPushBack(lod.texCoords[0]);
+        }
+    }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept {
+        lod.colors.vertexFormat = Number(graphics::VertexFormat::Float4);
+    }));
+    // stream 구간이 덩어리 밖이거나 크기가 정점 수와 맞지 않는다.
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.positions.offset = 150; }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.positions.byteSize = 36; }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.indexFormat = 9; }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.indices.byteSize = 10; }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.indices.offset = 155; }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.sections.Clear(); }));
+    CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.sections[1].firstIndex = 4; }));
+}
+
+} // namespace static_mesh_render_desc_tests_file

@@ -2,6 +2,8 @@
 
 #include <Audio/AudioEffect.h>
 #include <Audio/AudioMixerTypes.h>
+#include <Audio/ConvolutionEffect.h>
+#include <AudioAssets/ImpulseResponseData.h>
 #include <Base/Types.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -47,6 +49,17 @@ enum class BusDynamicsKeySource : uint8 {
     Bus
 };
 
+// convolution 분할 크기다(UE ESubmixEffectConvolutionReverbBlockSize — Rocks 기본 256, 3.56.5절).
+ROCKS_ENUM()
+enum class ConvolutionBlockSize : uint8 {
+    Frames256,
+    Frames512,
+    Frames1024
+};
+
+// 분할 크기의 frame 수다(범위 밖 값은 0 — 값 검사가 InvalidArgument로 본다).
+ROCKS_AUDIOASSETS_API uint32 ConvolutionBlockFrames(ConvolutionBlockSize size) noexcept;
+
 // EQ 밴드다(UE FSubmixEffectEQBand 기본값 — 범위는 audio::MinEqFrequency 등).
 ROCKS_STRUCT()
 struct BusEqBand {
@@ -69,11 +82,15 @@ struct BusDynamicsShelf {
     ROCKS_PROPERTY() float gainDb = 0.0f;
 };
 
-// 효과 하나의 값 스냅숏이다(프리셋 키·믹서 효과 값·key 버스 키 — 0이면 입력이 key).
+// 효과 하나의 값 스냅숏이다(프리셋 키·믹서 효과 값·key 버스 키 — 0이면 입력이 key). Convolution은
+// 생성 값(layout)과 IR 스냅숏(null이면 wet 무음 — UE와 같다)을 함께 싣는다(3.56.5절 — 엔진은
+// layout· IR 주소가 다르면 효과를 새로 만든다).
 struct BusEffectValue {
     uint64 presetKey = 0;
     audio::AudioEffectParams params;
     uint64 keyBusKey = 0;
+    audio::ConvolutionEffectLayout convolutionLayout;
+    ImpulseResponseRef impulse;
 };
 
 // 버스 효과 체인 스냅숏이다(앞 count개 — 게임 스레드가 만들고 제어 pipe가 공유 참조로 읽는다).
@@ -94,7 +111,9 @@ inline constexpr float DefaultBusAutoDisableTime = 0.1f;
 inline constexpr float MaxBusAutoDisableTime = 600.0f;
 
 // 효과 값 하나의 검사다(제어 pipe가 그대로 효과를 만들 수 있는지 — 3.47.6절). 프리셋 키 0, 값 검사
-// 실패(ValidateAudioEffectParams), dynamics가 아닌 효과의 key 버스는 InvalidArgument다.
+// 실패(ValidateAudioEffectParams), dynamics가 아닌 효과의 key 버스, Convolution의 분할 크기 밖·IR
+// 값 오류(ValidateImpulseResponseData — 표본 없음은 NotReady), Convolution이 아닌 효과의 IR은
+// InvalidArgument다.
 ROCKS_AUDIOASSETS_API Result<void> ValidateBusEffectValue(const BusEffectValue& value) noexcept;
 
 // 체인 스냅숏 검사다. 효과 수 초과 CapacityExceeded, 효과 값 오류·자동 비활성 시간이 [0,

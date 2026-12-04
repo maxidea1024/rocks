@@ -6,8 +6,11 @@
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelLoader.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/Sync.h>
 #include <Task/WorkerScheduler.h>
+#include <TraceCapture/TraceCpuScope.h>
+#include <TraceCapture/TraceMark.h>
 
 // 쿠킹 레벨 런타임 로더다(Docs/Design/LevelPackage 3.3절 LP5b).
 namespace rocks {
@@ -16,26 +19,40 @@ namespace {
 
 constexpr LogCategory LogLevelLoader{"LevelAssets"};
 
-// worker에서 끝나는 일 하나의 완료 표지다(결과를 쓰고 done을 Release로 세운 뒤 event를 알린다 —
-// Game은 done을 Acquire로 보고, 종료는 event를 기다린다).
-struct CompletionMark {
+// 본문 읽기 callback(worker)의 완료 표지다. callback은 결과를 쓰고 event를 알린 뒤 마지막으로
+// done을 Release로 세운다 — done을 Acquire로 본 쪽은 callback이 표지를 더 건드리지 않음을 안다
+// (그 뒤 표지를 지워도 된다). Game 진행은 done만 보고, 종료는 event로 잠들었다가 done까지 기다린다
+// (Signal이 잠금을 푼 뒤 깨우기를 마치는 짧은 창).
+struct ReadMark {
     uint32 done = 0;
     ErrorCode error = ErrorCode::None;
     platform::ManualResetEvent event;
 
     void Complete(ErrorCode result) noexcept {
         error = result;
-        platform::AtomicStore<platform::MemoryOrder::Release>(&done, uint32{1});
         event.Signal();
+        platform::AtomicStore<platform::MemoryOrder::Release>(&done, uint32{1});
     }
 
     bool IsDone() const noexcept {
         return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&done) != 0;
     }
+
+    // 종료 경로의 기다림이다(callback이 반드시 온다 — 취소해도 정확히 한 번).
+    void WaitDone() noexcept {
+        (void)event.Wait();
+        while (!IsDone()) {
+        }
+    }
 };
 
+// 두 시각 사이의 microsecond다(Trace 표지 값).
+uint64 MicrosecondsSince(uint64 started) noexcept {
+    return (platform::MonotonicNanoseconds() - started) / 1000;
+}
+
 void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
-    static_cast<CompletionMark*>(context)->Complete(result.error);
+    static_cast<ReadMark*>(context)->Complete(result.error);
 }
 
 } // namespace
@@ -52,7 +69,7 @@ struct LevelLoader::Request {
         AssetReady,
         // sidecar 본문 읽기가 걸려 있다(readMark).
         Reading,
-        // 검증이 걸려 있다(validateMark — inline 검증은 바로 표지를 세운다).
+        // 검증이 걸려 있다(worker task의 끝 상태 — inline 검증은 validated로 바로 끝난다).
         Validating,
         // 결과를 냈거나 취소했다(걸린 일이 끝나면 지운다).
         Finished
@@ -60,6 +77,9 @@ struct LevelLoader::Request {
 
     uint64 serial = 0;
     State state = State::WaitingAsset;
+    // 단계 측정 시각이다(3.3절 측정 — 요청·읽기 시작).
+    uint64 requestedAt = 0;
+    uint64 readStartedAt = 0;
     bool cancelled = false;
     AssetId asset{};
     LevelLoadOptions options{};
@@ -76,13 +96,15 @@ struct LevelLoader::Request {
     // 본문 byte다: sidecar면 buffer, 패키지 안이면 Package bulk span(lease가 쥔다).
     StreamedBulk streamed;
     BulkReadHandle read;
-    CompletionMark readMark;
+    ReadMark readMark;
     Array<uint8> buffer;
     Span<const uint8> stored{};
     Array<uint8> decoded;
     UniquePtr<LevelBodyStage> stage;
     WorkerTaskHandle validation;
-    CompletionMark validateMark;
+    // inline 검증 결과다(worker 검증은 task 끝 상태가 결과다).
+    bool validated = false;
+    ErrorCode validateError = ErrorCode::None;
 };
 
 LevelLoadTicket::LevelLoadTicket(LevelLoadTicket&& other) noexcept
@@ -166,14 +188,13 @@ void LevelLoader::Deinitialize(World& world) noexcept {
     // 걸린 비동기 일을 끝낸다(읽기는 취소 뒤 callback 완료, 검증은 worker 완료).
     for (UniquePtr<Request>& owned : requests_) {
         Request& request = *owned;
-        if (request.state == Request::State::Reading && !request.readMark.IsDone()) {
+        if (request.read.IsValid() && !request.readMark.IsDone()) {
             request.read.Cancel();
-            (void)request.readMark.event.Wait();
+            request.readMark.WaitDone();
         }
 
-        if (request.state == Request::State::Validating && !request.validateMark.IsDone()) {
+        if (request.validation.IsValid()) {
             (void)request.validation.Wait();
-            (void)request.validateMark.event.Wait();
         }
     }
 
@@ -229,6 +250,7 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset
     request.serial = nextSerial_++;
     request.asset = level.asset;
     request.options = options;
+    request.requestedAt = platform::MonotonicNanoseconds();
     AssetRequest asset;
     asset.id = level.asset;
     asset.expectedType = GeneratedType<LevelAsset>::Id();
@@ -362,7 +384,7 @@ LevelLoader::Request* LevelLoader::Find(uint64 serial) noexcept {
 
 bool LevelLoader::Quiet(const Request& request) noexcept {
     const bool reading = request.read.IsValid() && !request.readMark.IsDone();
-    const bool validating = request.validation.IsValid() && !request.validateMark.IsDone();
+    const bool validating = request.validation.IsValid() && !ValidationEnded(request).ended;
     return !reading && !validating;
 }
 
@@ -402,23 +424,28 @@ bool LevelLoader::Step(Request& request) noexcept {
             if (request.readMark.error != ErrorCode::None) {
                 Fail(request, request.readMark.error);
             } else {
+                ROCKS_TRACE_MARK("LevelLoad {} body read {} bytes {} us", request.serial,
+                                 static_cast<uint64>(request.buffer.Size()),
+                                 MicrosecondsSince(request.readStartedAt));
                 request.stored = request.buffer.View();
                 StartBody(request);
             }
 
             break;
-        case Request::State::Validating:
-            if (!request.validateMark.IsDone()) {
+        case Request::State::Validating: {
+            const ValidationResult result = ValidationEnded(request);
+            if (!result.ended) {
                 return false;
             }
 
-            if (request.validateMark.error != ErrorCode::None) {
-                Fail(request, request.validateMark.error);
+            if (result.error != ErrorCode::None) {
+                Fail(request, result.error);
             } else {
                 FinishAdopt(request);
             }
+        }
 
-            break;
+        break;
         case Request::State::Finished:
             break;
         }
@@ -430,6 +457,10 @@ bool LevelLoader::Step(Request& request) noexcept {
 }
 
 void LevelLoader::StartRead(Request& request) noexcept {
+    // 에셋 상주 대기(Hard 의존 포함)가 끝났다.
+    ROCKS_TRACE_MARK("LevelLoad {} asset resident {} us", request.serial,
+                     MicrosecondsSince(request.requestedAt));
+    request.readStartedAt = platform::MonotonicNanoseconds();
     // LevelAsset 필드를 읽는다(에셋 Registry — 소유 스레드).
     ErrorCode error = ErrorCode::None;
     ObjectHandle package{};
@@ -503,7 +534,9 @@ void LevelLoader::StartRead(Request& request) noexcept {
         return;
     }
 
-    // 패키지 안 본문(sidecar 없는 프로필 — 3.4절): Package bulk span(lease가 상주를 쥔다).
+    // 패키지 안 본문(sidecar 없는 프로필 — 3.4절): Package bulk span(lease가 상주를 쥐는 동안
+    // 바뀌지 않는다 — worker 검증까지 빌린다). OpenStreamedBulk의 Unsupported는 범위 IO 없음일 수도
+    // 있다 — 그때 sidecar 본문은 BulkBytes가 Unsupported로 실패한다(원인을 로그로 남긴다).
     error = ErrorCode::None;
     opened = manager_->With(request.lease, [&](ObjectHandle) noexcept {
         ObjectRegistry& registry = manager_->Registry();
@@ -521,6 +554,13 @@ void LevelLoader::StartRead(Request& request) noexcept {
 
         auto bytes = value.Value()->BulkBytes(request.body);
         if (!bytes) {
+            if (bytes.Error() == ErrorCode::Unsupported) {
+                Log::Error(LogLevelLoader,
+                           "Level {Level} body is a streamed bulk but the asset manager has no "
+                           "range IO to read it",
+                           request.asset.value);
+            }
+
             error = bytes.Error();
             return;
         }
@@ -536,6 +576,7 @@ void LevelLoader::StartRead(Request& request) noexcept {
 }
 
 void LevelLoader::StartBody(Request& request) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Begin");
     auto bytes =
         DecodeLevelBodyBytes(request.codec, request.rawBytes, request.stored, request.decoded);
     if (!bytes) {
@@ -561,9 +602,12 @@ void LevelLoader::StartBody(Request& request) noexcept {
     if (WorkerScheduler* scheduler = world_->GcScheduler()) {
         Request* target = &request;
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
-            allocator_, [target](WorkerTaskContext&) noexcept {
-                auto valid = ValidateLevelBody(*target->stage);
-                target->validateMark.Complete(valid ? ErrorCode::None : valid.Error());
+            allocator_, [target](WorkerTaskContext& context) noexcept {
+                // 결과는 task 끝 상태다(실패면 Failed와 그 오류 — Request를 건드리지 않는다).
+                ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
+                if (auto valid = ValidateLevelBody(*target->stage); !valid) {
+                    context.Fail(valid.Error());
+                }
             });
         if (!body) {
             Fail(request, body.Error());
@@ -580,11 +624,40 @@ void LevelLoader::StartBody(Request& request) noexcept {
         return;
     }
 
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
     auto valid = ValidateLevelBody(*request.stage);
-    request.validateMark.Complete(valid ? ErrorCode::None : valid.Error());
+    request.validated = true;
+    request.validateError = valid ? ErrorCode::None : valid.Error();
+}
+
+LevelLoader::ValidationResult LevelLoader::ValidationEnded(const Request& request) noexcept {
+    if (!request.validation.IsValid()) {
+        return ValidationResult{request.validated, request.validateError};
+    }
+
+    // terminal 관측은 body·capture 정리 뒤다(WorkerTaskHandle). body 없이 끝나면(scheduler 취소)
+    // Cancelled다.
+    auto status = request.validation.Status();
+    if (!status) {
+        return ValidationResult{true, status.Error()};
+    }
+
+    switch (status.Value().state) {
+    case WorkerTaskState::Succeeded:
+        return ValidationResult{true, ErrorCode::None};
+    case WorkerTaskState::Failed:
+        return ValidationResult{true, status.Value().error != ErrorCode::None
+                                          ? status.Value().error
+                                          : ErrorCode::DependencyFailed};
+    case WorkerTaskState::Cancelled:
+        return ValidationResult{true, ErrorCode::Cancelled};
+    default:
+        return ValidationResult{false, ErrorCode::None};
+    }
 }
 
 void LevelLoader::FinishAdopt(Request& request) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
     auto adopted =
         AdoptLevelBody(allocator_, *world_, *request.stage, request.options.levelInstanceGuid);
     request.stage.Reset();
@@ -602,6 +675,8 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     loaded.actors_ = adopted.Value().actors;
     loaded.failedActors_ = adopted.Value().failedActors;
     loaded.lease_ = Move(request.lease);
+    ROCKS_TRACE_MARK("LevelLoad {} adopted {} actors total {} us", request.serial,
+                     static_cast<uint64>(loaded.actors_), MicrosecondsSince(request.requestedAt));
     request.state = Request::State::Finished;
     ++stats_.loaded;
     LevelLoadCallback callback = Move(request.callback);
