@@ -22,6 +22,8 @@ constexpr uint8 PostProcess = static_cast<uint8>(ExchangeMaterialSettingGroup::P
 // 묶음 출력 키(MaterialTraitsDesc의 하위 struct 필드 이름 — 묶음 번호 순)다.
 constexpr StringView GroupKeys[] = {"translucency", "forward", "postProcess"};
 
+// 설정 ShadingModel 키다(행과 Substrate 모드 되돌림 — 8.8절 8번 4).
+constexpr StringView ShadingModelKey = "ShadingModel";
 // BLEND_TranslucentColoredTransmittance의 덤프 이름이다(8.8절 3번 경고).
 constexpr StringView ColoredTransmittanceName = "BLEND_TranslucentColoredTransmittance";
 
@@ -48,6 +50,25 @@ constexpr ExchangeSettingRow Mapped(StringView key, const ExchangeSettingRow (&v
 constexpr ExchangeSettingRow Unmapped(StringView ueValue) noexcept {
     return EnumValue(ueValue, StringView());
 }
+
+// UE EMaterialShadingModel(EngineTypes.h:709-726) → ShadingModelPreset. Substrate(MSM_Strata — UE가
+// Substrate 그래프에서 다시 계산하는 값)는 Rocks에 없어 경고 뒤 기본값이다(8.7절 7번).
+constexpr ExchangeSettingRow ShadingModelValues[] = {
+    EnumValue("MSM_Unlit", "Unlit"),
+    EnumValue("MSM_DefaultLit", "DefaultLit"),
+    EnumValue("MSM_Subsurface", "Subsurface"),
+    EnumValue("MSM_PreintegratedSkin", "PreintegratedSkin"),
+    EnumValue("MSM_ClearCoat", "ClearCoat"),
+    EnumValue("MSM_SubsurfaceProfile", "SubsurfaceProfile"),
+    EnumValue("MSM_TwoSidedFoliage", "TwoSidedFoliage"),
+    EnumValue("MSM_Hair", "Hair"),
+    EnumValue("MSM_Cloth", "Cloth"),
+    EnumValue("MSM_Eye", "Eye"),
+    EnumValue("MSM_SingleLayerWater", "SingleLayerWater"),
+    EnumValue("MSM_ThinTranslucent", "ThinTranslucent"),
+    EnumValue("MSM_FromMaterialExpression", "FromMaterialExpression"),
+    Unmapped("MSM_Strata"),
+};
 
 // UE EMaterialDomain(MaterialDomain.h) → MaterialDomain.
 constexpr ExchangeSettingRow DomainValues[] = {
@@ -139,7 +160,7 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     UnsupportedRow("DisplacementScaling", R"({"Magnitude": 4, "Center": 0.5})"),
     UnsupportedRow("DisplacementFadeRange", R"({"StartSizePixels": 4, "EndSizePixels": 1})"),
     // UXR18(개정 38): 속성 집합 숨은 변환과 그래프 번역이 쓰는 shading model이다.
-    Grouped(Renamed("ShadingModel", "shadingModel"), Kind::Enum, 0),
+    Mapped(ShadingModelKey, ShadingModelValues, "shadingModel"),
     Row("bCastDynamicShadowAsMasked"),
     Row("ShadingModels", Kind::Ignore),
     Row("OpacityMaskClipValue"),
@@ -377,6 +398,38 @@ Result<void> Translate(ExchangeMeshContext& context, const ExchangeMaterialSetti
 }
 
 } // namespace exchange_material_settings
+
+uint64 ExchangeMaterialShadingModelRow() noexcept {
+    const Span<const ExchangeSettingRow> rows = ExchangeMaterialSettingRows();
+    for (usize index = 0; index < rows.Size(); ++index) {
+        if (rows[index].ueKey == exchange_material_settings::ShadingModelKey) {
+            return index;
+        }
+    }
+
+    return ExchangeUnknownSettingDetail;
+}
+
+void DropExchangeShadingModelSetting(material::MaterialTraitsDesc& traits,
+                                     Array<ExchangeSettingWarning>& warnings,
+                                     usize settingWarnings) noexcept {
+    traits.shadingModel = material::ShadingModelPreset::DefaultLit;
+    const uint64 row = ExchangeMaterialShadingModelRow();
+    usize kept = 0;
+    for (usize index = 0; index < warnings.Size(); ++index) {
+        if (index < settingWarnings &&
+            warnings[index].code == AssetDiagnosticCode::UnsupportedSetting &&
+            warnings[index].detail == row) {
+            continue;
+        }
+
+        warnings[kept++] = warnings[index];
+    }
+
+    while (warnings.Size() > kept) {
+        (void)warnings.TryPopBack();
+    }
+}
 
 Span<const ExchangeSettingRow> ExchangeMaterialSettingRows() noexcept {
     using namespace exchange_material_settings;

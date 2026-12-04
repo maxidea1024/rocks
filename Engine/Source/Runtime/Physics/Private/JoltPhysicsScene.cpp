@@ -188,8 +188,8 @@ bool ContactNoticeBefore(const Notice& a, const Notice& b) noexcept {
     return CompareVectors(a.estimatedImpulse, b.estimatedImpulse) < 0;
 }
 
-// 쿠킹 삼각형만 있는 메시 원소(원천 삼각형 없음)는 슬롯 번호가 없어 모든 삼각형이 부분 재질이다
-// (7.1.32절 PH7b2b 전 한계). 슬롯 재질이 둘 이상이면 조용히 넘기지 않고 알린다.
+// 쿠킹 삼각형만 있는 메시 원소(원천 삼각형 없음)가 슬롯 없이 구워졌으면(쓰는 슬롯이 32개 초과 —
+// 7.1.32절 PH7b2b 한계) 모든 삼각형이 부분 재질이다. 슬롯 표가 있으면 조용히 넘기지 않고 알린다.
 void WarnCookedTrianglesWithoutSlots(Span<const BodyShapeElement> geometry,
                                      const SharedPtr<const TriangleMaterialTable>& table) noexcept {
     if (!table) {
@@ -198,7 +198,7 @@ void WarnCookedTrianglesWithoutSlots(Span<const BodyShapeElement> geometry,
 
     for (const BodyShapeElement& element : geometry) {
         if (element.kind == BodyGeometryKind::TriangleMesh && element.cooked &&
-            !element.triangles) {
+            !element.triangles && element.cooked->materialSlots.IsEmpty()) {
             // 같은 원인이 메시 인스턴스마다 반복되므로 프로세스에서 처음 한 번만 남긴다.
             static uint32 reported = 0;
             if (platform::AtomicExchange(&reported, 1u) == 0) {

@@ -146,7 +146,7 @@ MA2b를 셋으로 나눈다. MA2b1 = 타입과 로드 검증, MA2b2 = 쿠킹 패
     - **연쇄 bulk 원본.** 텍스처 처리기의 사본을 `AssetCooker/CookBulkSource.h`의 `CookChainedBulkSource`로 옮겼다(동작 불변 — 텍스처 시험 그대로 통과).
     - **정체성.** 처리기 `StaticMeshCookProcessorId`와 너겟 키 머리 `StaticMeshNuggetProcessorId`를 나눴다(텍스처와 같은 이유 — renderData 채우기만 바뀌면 처리기 버전만 올린다).
 
-13. **물리 쿠킹 형상(PhysicsModule 7.1.30절 PH6e3b).** 처리기가 LOD 빌드 뒤 convex·충돌 LOD 삼각형을 Physics 쿠킹 API로 굽고 `cookedCollision`(형식·convex ref·삼각형 ref — 패키지 안 bulk)에 싣는다. 물리 byte는 너겟 값의 LOD 값 뒤 부분이고 머리 판 2가 수를 담는다. 지역 키에 물리 형식·convex bulk 정체성·transform·`lodForCollision`·complex 삼각형 사용(SimpleAsComplex에 단순 형상이 있으면 삼각형을 굽지 않는다)이 든다. 장치 없는 프로파일도 삼각형을 쿠킹한다. 쿠킹 거부는 `InvalidSource` 경고와 빈 ref, 무효 convex transform은 `InvalidSetting` 경고다.
+13. **물리 쿠킹 형상(PhysicsModule 7.1.30절 PH6e3b).** 처리기가 LOD 빌드 뒤 convex·충돌 LOD 삼각형을 Physics 쿠킹 API로 굽고 `cookedCollision`(형식·convex ref·삼각형 ref·삼각형 슬롯 표 — 패키지 안 bulk)에 싣는다. 삼각형은 섹션 `materialIndex`를 삼각형 재질 index로 함께 굽고 압축 번호 → 머티리얼 슬롯 표를 `triangleSlots`에 둔다(PhysicsModule 7.1.32절 PH7b2b — 쓰는 슬롯이 Jolt 한도 32를 넘으면 슬롯 없이 굽고 Physics Warning, 쿠킹 schema 판 2). 물리 byte는 너겟 값의 LOD 값 뒤 부분이고 머리(판 4)가 수와 슬롯 표를 담는다. 지역 키에 물리 형식·convex bulk 정체성·transform·`lodForCollision`·complex 삼각형 사용(SimpleAsComplex에 단순 형상이 있으면 삼각형을 굽지 않는다)이 든다. 장치 없는 프로파일도 삼각형을 쿠킹한다. 쿠킹 거부는 `InvalidSource` 경고와 빈 ref, 무효 convex transform은 `InvalidSetting` 경고다.
 
 #### 5.5.3 MA2b3 — 임포트 서비스
 

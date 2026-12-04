@@ -286,6 +286,9 @@ private:
         bool seen = false;
     };
 
+    // 신호 버스 칸이 없음이다(3.54.4절).
+    static constexpr uint32 NoSignalBus = NumericLimits<uint32>::Max();
+
     // 재생 하나의 모듈레이션 대상(3.53.4절)이다: 대상마다 기본 단위 값·모듈레이터 칸과 계산한 값.
     struct RecordModulation {
         bool active = false;
@@ -382,6 +385,12 @@ private:
         bool hasPlaybackModulation = false;
         SoundModulationValue playbackModulation;
         RecordModulation modulation;
+        // 신호 send(3.54.4절): 사운드 send와 재생 단위 재정의를 합친 값과 그 버스 칸이다.
+        uint32 signalSendCount = 0;
+        SignalBusSendValue signalSends[MaxSoundSignalBusSends];
+        uint32 signalSendBuses[MaxSoundSignalBusSends] = {};
+        uint32 signalOverrideCount = 0;
+        PlaySignalBusSend signalOverrides[MaxSoundSignalBusSends];
         // 요청한 시작 위치와 지금 voice가 시작한 위치(원본 frame)다.
         uint32 startFrame = 0;
         uint32 voiceStartFrame = 0;
@@ -596,6 +605,24 @@ private:
         bool hasStreamSlot = false;
         // 믹서 해제 뒤 서비스 반납을 기다린다.
         bool draining = false;
+        // 신호 버스 원본 clip이면 그 버스 칸이다(3.54.4절 — 재생마다 하나, 공유하지 않는다).
+        uint32 signalBus = NoSignalBus;
+    };
+
+    // 신호 버스 칸(3.54.4절): 키·채널·믹서 handle·참조 수(send voice·원본 clip·follower·수동)·수동
+    // 표지.
+    struct SignalBusEntry {
+        uint64 key = 0;
+        uint32 channels = 0;
+        audio::AudioSignalBusHandle handle;
+        uint32 refs = 0;
+        bool manual = false;
+    };
+
+    struct SignalFollowerEntry {
+        audio::AudioSignalFollowerHandle handle;
+        uint32 bus = NoSignalBus;
+        bool used = false;
     };
 
     struct ControlScene {
@@ -732,6 +759,20 @@ private:
     void ReleaseRecordModulation(Record& record) noexcept;
     bool ComputeRecordModulation(Record& record) noexcept;
     void UpdateModulationTargets() noexcept;
+    // 신호 버스(3.54.4절 — AudioSignalBuses.cpp).
+    uint32 AcquireSignalBusEntry(const SignalBusTarget& target) noexcept;
+    void ReleaseSignalBusEntry(uint32 entry) noexcept;
+    uint32 FindSignalBusEntry(uint64 key) const noexcept;
+    void ResolveRecordSignalSends(Record& record) noexcept;
+    void ReleaseRecordSignalSends(Record& record) noexcept;
+    void AddSignalSends(const Record& record, audio::AudioVoiceRoute& route,
+                        float distance) noexcept;
+    Result<uint32> AcquireSignalClip(const SoundPlayable& playable, uint32 startFrame) noexcept;
+    void ApplySignalBusCommand(const ControlCommand& command, ControlBatch& batch) noexcept;
+    static uint32 AcquireFollowerHook(void* context,
+                                      const ControlEnvelopeFollowerValue& follower) noexcept;
+    static void ReleaseFollowerHook(void* context, uint32 slot) noexcept;
+    static float FollowerValueHook(void* context, uint32 slot) noexcept;
     void ApplySetModulationRouting(const ControlCommand& command) noexcept;
     float ModulatedEstimateScale(const Record& record) const noexcept;
     void AcquireBusModulation(BusModulation& modulation, const MixBusLinkValue& value) noexcept;
@@ -991,6 +1032,11 @@ private:
     engine_audio_detail::BeatScheduler beats_;
     // 모듈레이션 상태(3.53절 AU10b3)다.
     engine_audio_detail::ModulationSystem modulation_;
+    // 신호 버스 칸·follower 칸과 칸이 없어 뺀 수(3.54.4절)다.
+    Array<SignalBusEntry> signalBuses_;
+    Array<SignalFollowerEntry> signalFollowers_;
+    uint64 signalBusDropped_ = 0;
+    uint64 signalBusChannelMismatches_ = 0;
     // Master 버스 모듈레이터 칸(3.53.4절)이다.
     BusModulation masterModulation_;
     // 모듈레이터가 걸린 값의 게시 ramp 길이(지난 묶음 간격, frame — 0이면 기본)와 그 계산용

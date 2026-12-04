@@ -211,6 +211,20 @@ Result<void> RunModulation(cvar::CommandContext& context) noexcept {
     return Report(context, text);
 }
 
+Result<void> RunSignalBuses(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    if (auto described = audio->DescribeSignalBuses(text); !described) {
+        return described;
+    }
+
+    return Report(context, text);
+}
+
 Result<void> RunPlaybacks(cvar::CommandContext& context) noexcept {
     AudioEngineSubsystem* audio = TargetOf(context);
     if (audio == nullptr) {
@@ -375,6 +389,10 @@ constinit cvar::ConsoleCommand AudioModulationCommand =
         .Help("Print modulators (control buses, generators, patches) with values and active "
               "control mixes");
 
+constinit cvar::ConsoleCommand AudioSignalBusesCommand =
+    cvar::Command<&RunSignalBuses>("audio.signalbuses")
+        .Help("Print signal bus counts and the manually started signal buses");
+
 constinit cvar::ConsoleCommand AudioBeatClocksCommand =
     cvar::Command<&RunBeatClocks>("audio.beatclocks")
         .Help("Print beat clocks: tempo, time signature, transport and pending commands");
@@ -387,10 +405,10 @@ constinit cvar::ConsoleCommand AudioDeviceCommand =
 
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
     static cvar::ConsoleCommand* const Commands[] = {
-        &AudioStatsCommand,     &AudioPlaybacksCommand, &AudioPlaybackCommand,
-        &AudioBusesCommand,     &AudioCaptureCommand,   &AudioStopCaptureCommand,
-        &AudioDevicesCommand,   &AudioDeviceCommand,    &AudioBeatClocksCommand,
-        &AudioModulationCommand};
+        &AudioStatsCommand,      &AudioPlaybacksCommand,  &AudioPlaybackCommand,
+        &AudioBusesCommand,      &AudioCaptureCommand,    &AudioStopCaptureCommand,
+        &AudioDevicesCommand,    &AudioDeviceCommand,     &AudioBeatClocksCommand,
+        &AudioModulationCommand, &AudioSignalBusesCommand};
     return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
 }
 
@@ -450,6 +468,10 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
     (void)out.TryAppendFormat("audio modulation modulators={} mixes={} dropped={} nonFinite={}\n",
                               stats.controlModulators, stats.controlMixes, stats.modulationDropped,
                               stats.modulationNonFinite);
+    (void)out.TryAppendFormat(
+        "audio signalbus buses={} voices={} followers={} dropped={} channelMismatches={}\n",
+        stats.signalBuses, stats.signalBusVoices, stats.signalBusFollowers, stats.signalBusDropped,
+        stats.signalBusChannelMismatches);
     return out.TryAppendFormat("audio output underrunCallbacks={} underrunFrames={}\n",
                                ring.underrunCallbacks, ring.underrunFrames);
 }
@@ -488,6 +510,19 @@ Result<void> AudioEngineSubsystem::DescribePlayback(uint32 slot,
     return out.TryAppendFormat("last event kind={} reason={} mixFrame={}\n",
                                static_cast<uint32>(playback.lastKind),
                                static_cast<uint32>(playback.lastReason), playback.lastMixFrame);
+}
+
+Result<void> AudioEngineSubsystem::DescribeSignalBuses(StringBuilderBase& out) const noexcept {
+    const AudioControlStats& stats = lastControlStats_;
+    (void)out.TryAppendFormat(
+        "signal buses={} voices={} followers={} dropped={} channelMismatches={}\n",
+        stats.signalBuses, stats.signalBusVoices, stats.signalBusFollowers, stats.signalBusDropped,
+        stats.signalBusChannelMismatches);
+    for (const uint64 key : manualSignalBuses_) {
+        (void)out.TryAppendFormat("manual {}\n", key);
+    }
+
+    return out.TryAppendFormat("{} manual signal buses\n", manualSignalBuses_.Size());
 }
 
 Result<void> AudioEngineSubsystem::DescribeBuses(StringBuilderBase& out) const noexcept {

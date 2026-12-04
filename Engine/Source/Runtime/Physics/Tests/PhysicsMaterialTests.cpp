@@ -14,6 +14,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <DeterministicMath/DeterministicMath.h>
 #include <Physics/PhysicsSettings.h>
+#include <Physics/PhysicsShapeCook.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Physics/BodyCreateDesc.h>
@@ -299,8 +300,8 @@ SharedPtr<TriangleMeshData> SlotStrips(Allocator& allocator, usize strips) noexc
 // 띠 바닥(SlotStrips — 부분 재질 part, 슬롯 재질 표 table) 위 띠 slide에서 상자(기본 재질)를
 // SlideSpeed로 민 뒤의 수평 속도다. retable이 있으면 밀기 전에 표를 그것으로 바꾼다.
 double StripSlideSpeed(usize strips, usize slide, Span<const BodyMaterial> table,
-                       const BodyMaterial& part,
-                       const Span<const BodyMaterial>* retable = nullptr) noexcept {
+                       const BodyMaterial& part, const Span<const BodyMaterial>* retable = nullptr,
+                       bool cooked = false) noexcept {
     MaterialScene scene;
     if (!scene.scene) {
         return -1.0;
@@ -311,7 +312,20 @@ double StripSlideSpeed(usize strips, usize slide, Span<const BodyMaterial> table
         return -1.0;
     }
 
-    const BodyShapeElement ground[] = {BodyShapeElement::TriangleMesh(Move(floor))};
+    // cooked면 띠를 슬롯과 함께 구워 쿠킹 형상만 쓴다(원천 없음 — Release 경로, PH7b2b).
+    BodyShapeElement element = BodyShapeElement::TriangleMesh(floor);
+    if (cooked) {
+        auto shape = SharedPtr<CookedShape>::TryMake(scene.allocator, scene.allocator);
+        if (!shape ||
+            !CookTriangleMeshShape(floor->vertices.View(), floor->indices.View(), TestSettings(),
+                                   *shape.Value(), floor->materialSlots.View())) {
+            return -1.0;
+        }
+
+        element = BodyShapeElement::CookedTriangleMesh(Move(shape.Value()));
+    }
+
+    const BodyShapeElement ground[] = {element};
     uint32 tag = 0;
     const PhysicsBodyHandle mesh =
         scene.Add(ground, Vec3d::Zero(), BodyMotion::Static, part, &tag, table);
@@ -658,6 +672,49 @@ TEST(PhysicsMaterial_WeldTriangleTableValidation) {
     const BodyMaterial good[1];
     weld.triangleMaterials = good;
     CHECK(scene.scene->WeldBody(root, weld));
+}
+
+// 쿠킹 삼각형 슬롯(PH7b2b): 슬롯과 함께 구운 띠 바닥(쿠킹 형상만)도 슬롯 재질을 쓴다. 쿠킹 표는
+// 압축 번호 → 슬롯이다. 33슬롯은 슬롯 없이 굽는다(Warning). 32개 넘는 표는 손상(CorruptData)이다.
+TEST(PhysicsMaterial_CookedTriangleSlots) {
+    const BodyMaterial slippery = WithSource(0.0, CombineMode::Min);
+    const BodyMaterial table[] = {slippery, BodyMaterial{}};
+    const double onSlippery = StripSlideSpeed(2, 0, table, BodyMaterial{}, nullptr, true);
+    const double onGrippy = StripSlideSpeed(2, 1, table, BodyMaterial{}, nullptr, true);
+    CHECK(math::Abs(onSlippery - SlideSpeed) <= FrictionlessTolerance);
+    CHECK(onGrippy >= 0.0 && onGrippy < SlideSpeed - FrictionlessTolerance);
+
+    SystemAllocator allocator;
+    SharedPtr<TriangleMeshData> two = SlotStrips(allocator, 2);
+    REQUIRE(two);
+    CookedShape cooked(allocator);
+    REQUIRE(CookTriangleMeshShape(two->vertices.View(), two->indices.View(), TestSettings(), cooked,
+                                  two->materialSlots.View()));
+    REQUIRE(cooked.materialSlots.Size() == 2);
+    CHECK(cooked.materialSlots[0] == 0 && cooked.materialSlots[1] == 1);
+
+    SharedPtr<TriangleMeshData> many = SlotStrips(allocator, StripsBeyondJoltLimit);
+    REQUIRE(many);
+    CookedShape plain(allocator);
+    REQUIRE(CookTriangleMeshShape(many->vertices.View(), many->indices.View(), TestSettings(),
+                                  plain, many->materialSlots.View()));
+    CHECK(plain.materialSlots.IsEmpty());
+
+    for (usize index = 0; index < StripsBeyondJoltLimit; ++index) {
+        REQUIRE(cooked.materialSlots.TryPushBack(static_cast<uint16>(index)));
+    }
+
+    CHECK(physics::RestoreCookedShape(cooked, JPH::EShapeSubType::Mesh).Error() ==
+          ErrorCode::CorruptData);
+
+    // 메시가 아닌 쿠킹 형상(hull)에 슬롯 표가 있으면 손상이다.
+    const Vec3d corners[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(BoxHalf, 0.0, 0.0),
+                             Vec3d(0.0, BoxHalf, 0.0), Vec3d(0.0, 0.0, BoxHalf)};
+    CookedShape hull(allocator);
+    REQUIRE(CookConvexShape(corners, TestSettings(), hull));
+    REQUIRE(hull.materialSlots.TryPushBack(0));
+    CHECK(physics::RestoreCookedShape(hull, JPH::EShapeSubType::ConvexHull).Error() ==
+          ErrorCode::CorruptData);
 }
 
 // Jolt 메시 재질 한도(32) 너머: 슬롯 33개 메시는 나뉘어 만들어지고 마지막 슬롯(32) 띠도 자기 재질을

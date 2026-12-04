@@ -22,7 +22,8 @@ ROCKS_STRUCT()
 struct StaticMeshCookedCollision {
     ROCKS_GENERATED_BODY()
 
-    explicit StaticMeshCookedCollision(Allocator& allocator) noexcept : convexes(allocator) {
+    explicit StaticMeshCookedCollision(Allocator& allocator) noexcept
+        : convexes(allocator), triangleSlots(allocator) {
     }
 
     // 쿠킹 형상이 있는지다(쿠킹 패키지).
@@ -35,6 +36,7 @@ struct StaticMeshCookedCollision {
         format = CookedShapeFormat{};
         convexes.Clear();
         triangles = BulkDataRef{};
+        triangleSlots.Clear();
     }
 
     // 쿠킹 형식이다(모든 형상이 같다 — PC05).
@@ -43,6 +45,9 @@ struct StaticMeshCookedCollision {
     ROCKS_PROPERTY() Array<BulkDataRef> convexes;
     // 충돌 LOD의 complex 삼각형 쿠킹 메시다(충돌 삼각형이 없으면 빈 ref).
     ROCKS_PROPERTY() BulkDataRef triangles;
+    // 쿠킹 삼각형의 압축 재질 번호 → 머티리얼 슬롯 표다(PhysicsModule 7.1.32절 PH7b2b — 32개 이하,
+    // 비면 삼각형별 재질 없음).
+    ROCKS_PROPERTY() Array<uint16> triangleSlots;
 };
 
 } // namespace rocks

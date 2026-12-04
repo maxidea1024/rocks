@@ -47,6 +47,13 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
     }
 
     busSendCount_ = 0;
+    options.signalBusSendCount = signalBusSendCount_;
+    for (uint32 index = 0; index < signalBusSendCount_; ++index) {
+        options.signalBusSends[index] = signalBusSends_[index];
+        signalBusSends_[index] = PlaySignalBusSend{};
+    }
+
+    signalBusSendCount_ = 0;
 
     options.alwaysPlay = alwaysPlay;
     options.isUiSound = isUiSound;
@@ -82,6 +89,36 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
     }
 
     playback_ = played.Value();
+    return Result<void>::Success();
+}
+
+Result<void> AudioComponent::SetSignalBusSend(audio::AudioSignalStage stage,
+                                              const SignalBusTarget& bus, float level) noexcept {
+    if (!bus.IsValid() || !IsSignalBusChannelCount(bus.channels) ||
+        static_cast<uint8>(stage) > static_cast<uint8>(audio::AudioSignalStage::PostAttenuation) ||
+        !math::IsFinite(level) || level < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && IsPlaying()) {
+        return audio->SetSignalBusSend(playback_, stage, bus, level);
+    }
+
+    uint32 index = 0;
+    while (index < signalBusSendCount_ &&
+           (signalBusSends_[index].bus.key != bus.key || signalBusSends_[index].stage != stage)) {
+        ++index;
+    }
+
+    if (index == signalBusSendCount_) {
+        if (signalBusSendCount_ >= MaxSoundSignalBusSends) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        ++signalBusSendCount_;
+    }
+
+    signalBusSends_[index] = PlaySignalBusSend{bus, stage, level};
     return Result<void>::Success();
 }
 
