@@ -518,7 +518,8 @@
         "AlreadyTraveling",
         "ModuleUnloading",
         "Unsupported",
-        "Busy"
+        "Busy",
+        "Failed"
       ]
     },
     {
