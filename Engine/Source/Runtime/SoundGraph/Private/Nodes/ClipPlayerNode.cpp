@@ -3,6 +3,7 @@
 #include <Audio/ChannelMap.h>
 #include <Audio/LinearResampler.h>
 #include <Platform/Memory.h>
+#include <SoundGraph/SoundGraphClipStreams.h>
 #include <Platform/PlatformMath.h>
 
 // Clip Player 노드다(Docs/Design/AudioSystem 3.57.9절 Clip Player 계약·3.57.33절 2판 — UE Wave
@@ -50,7 +51,17 @@ constexpr StringView PlayerOutputNames[audio::MaxClipChannels] = {
     "Out 0", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7"};
 
 struct ClipPlayerState {
-    const SoundPcm* clip = nullptr;
+    // 원본 모양이다(PCM이면 pcm, 상주 압축이면 stream — 3.57.34절).
+    const SoundPcm* pcm = nullptr;
+    SoundGraphClipStream* stream = nullptr;
+    SoundGraphClipShape shape;
+    // stream 디코더에 지금 건 loop 설정이다(바뀌면 지금 커서에서 다시 시작한다).
+    bool streamLoop = false;
+    uint32 streamLoopBegin = 0;
+    uint32 streamLoopEnd = 0;
+    // 인스턴스 디코더 표와 이 노드 번호다(init 때).
+    const SoundGraphClipStreams* streams = nullptr;
+    uint32 node = 0;
     const SoundGraphClipInfo* info = nullptr;
     audio::LinearResampler resampler;
     audio::ChannelMapMatrix map;
@@ -108,8 +119,11 @@ usize ClipPlayerStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&
     return sizeof(ClipPlayerState);
 }
 
-void InitClipPlayer(void* state, const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    (void)ConstructAt<ClipPlayerState>(state);
+void InitClipPlayer(void* state, const SoundNodeSettings&,
+                    const SoundNodeEnvironment& environment) noexcept {
+    ClipPlayerState& player = *ConstructAt<ClipPlayerState>(state);
+    player.streams = environment.clipStreams;
+    player.node = environment.node;
 }
 
 // 초 → clip frame(반올림, [0, frames])이다.
@@ -124,22 +138,22 @@ uint64 SecondsToClipFrames(double seconds, uint32 rate, uint32 frames) noexcept 
 
 // 블록 값(pitch·loop)으로 비율·loop 구간을 정한다.
 void UpdatePlayerRate(ClipPlayerState& player, const SoundNodeContext& context) noexcept {
-    const SoundPcm& clip = *player.clip;
+    const SoundGraphClipShape& clip = player.shape;
     const double pitch = platform::PlatformMath::Pow(
         2.0, static_cast<double>(context.FloatIn(PlayerPitchPin)) / PlayerSemitonesPerOctave);
-    double ratio = static_cast<double>(clip.SampleRate()) /
+    double ratio = static_cast<double>(clip.sampleRate) /
                    static_cast<double>(context.environment->mixRate) * pitch;
     ratio = ratio < audio::MinFrameRatio ? audio::MinFrameRatio : ratio;
     ratio = ratio > audio::MaxFrameRatio ? audio::MaxFrameRatio : ratio;
     (void)player.resampler.SetFrameRatio(ratio, 0);
     player.loop = context.BoolIn(PlayerLoopPin);
-    const uint32 frames = clip.FrameCount();
-    const uint64 begin = SecondsToClipFrames(context.TimeIn(PlayerLoopStartPin), clip.SampleRate(),
+    const uint32 frames = clip.frames;
+    const uint64 begin = SecondsToClipFrames(context.TimeIn(PlayerLoopStartPin), clip.sampleRate,
                                              frames > 0 ? frames - 1 : 0);
     const double duration = context.TimeIn(PlayerLoopDurationPin);
     uint64 end = frames;
     if (duration > 0.0) {
-        end = begin + SecondsToClipFrames(duration, clip.SampleRate(), frames);
+        end = begin + SecondsToClipFrames(duration, clip.sampleRate, frames);
         end = end > frames ? frames : end;
     }
 
@@ -148,31 +162,63 @@ void UpdatePlayerRate(ClipPlayerState& player, const SoundNodeContext& context) 
     player.loopEnd = player.loopEnd > frames ? frames : player.loopEnd;
 }
 
+// stream 디코더를 지금 커서·loop 설정에서 다시 시작한다(링을 비운다 — 무할당). 실패하면 false다.
+bool RestartPlayerStream(ClipPlayerState& player) noexcept {
+    SoundGraphClipStream& stream = *player.stream;
+    if (player.loop && player.cursor >= player.loopEnd && player.loopEnd > player.loopBegin) {
+        player.cursor = player.loopBegin +
+                        (player.cursor - player.loopEnd) % (player.loopEnd - player.loopBegin);
+    }
+
+    if (player.cursor >= player.shape.frames) {
+        return false;
+    }
+
+    stream.ring->Reset(player.shape.channels);
+    player.streamLoop = player.loop;
+    player.streamLoopBegin = player.loopBegin;
+    player.streamLoopEnd = player.loopEnd;
+    return stream.decoder
+        ->Restart(static_cast<uint32>(player.cursor), player.loop, player.loopBegin, player.loopEnd)
+        .IsOk();
+}
+
 // 재생을 시작한다(clip이 없거나 비면 시작하지 않는다).
 bool StartPlayer(ClipPlayerState& player, const SoundNodeContext& context,
                  uint32 outputs) noexcept {
     const SoundGraphClip* clip = context.ClipIn(PlayerClipPin);
-    const SoundPcm* pcm = clip != nullptr ? clip->pcm.Get() : nullptr;
-    if (pcm == nullptr || pcm->FrameCount() == 0) {
+    const SoundGraphClipShape shape = SoundGraphClipShapeOf(clip);
+    // 상주 압축은 제어 쪽이 준비한 이 노드의 디코더가 있어야 한다(3.57.34절).
+    SoundGraphClipStream* stream =
+        clip != nullptr && !clip->pcm && clip->stream && player.streams != nullptr
+            ? player.streams->Find(clip, player.node)
+            : nullptr;
+    if (shape.frames == 0 || (clip->pcm == nullptr && stream == nullptr)) {
         player.playing = false;
         return false;
     }
 
     audio::ChannelLayout layout = audio::ChannelLayout::Mono;
     (void)audio::ClipLayoutForChannels(outputs, layout);
-    auto resampler = audio::LinearResampler::TryCreate(pcm->ChannelCount(), 1.0);
-    if (!resampler || !audio::Make2DChannelMap(pcm->ChannelCount(), layout, false, player.map)) {
+    auto resampler = audio::LinearResampler::TryCreate(shape.channels, 1.0);
+    if (!resampler || !audio::Make2DChannelMap(shape.channels, layout, false, player.map)) {
         player.playing = false;
         return false;
     }
 
-    player.clip = pcm;
+    player.pcm = clip->pcm.Get();
+    player.stream = stream;
+    player.shape = shape;
     player.info = clip->info.Get();
     player.resampler = resampler.Value();
     UpdatePlayerRate(player, context);
     player.cursor =
-        SecondsToClipFrames(context.TimeIn(PlayerStartPin), pcm->SampleRate(), pcm->FrameCount());
-    player.playing = player.cursor < pcm->FrameCount();
+        SecondsToClipFrames(context.TimeIn(PlayerStartPin), shape.sampleRate, shape.frames);
+    player.playing = player.cursor < shape.frames;
+    if (player.playing && stream != nullptr) {
+        player.playing = RestartPlayerStream(player);
+    }
+
     player.nearlyArmed = true;
     return player.playing;
 }
@@ -225,11 +271,50 @@ void EmitPlayerCues(ClipPlayerState& player, const SoundNodeContext& context, ui
 }
 
 // [from, to) 출력을 그린다. 끝나면 끝 frame을 돌려준다(아니면 to).
+// stream 링에서 needed frame을 input에 채운다(그 자리 Pump — 상주라 청크가 늘 있다). 디코더가 끝
+// (non-loop 끝)이면 모자란 뒤를 0으로 채운다. 실패면 false다.
+bool FillStreamInput(ClipPlayerState& player, uint32 needed, uint32 channels) noexcept {
+    audio::AudioStreamRing& ring = *player.stream->ring;
+    audio::AudioStreamSnapshot snapshot = ring.Snapshot();
+    while (snapshot.readable < needed && snapshot.state == audio::AudioStreamState::Running) {
+        player.stream->decoder->Pump(ring);
+        const audio::AudioStreamSnapshot after = ring.Snapshot();
+        if (after.readable == snapshot.readable && after.state == snapshot.state) {
+            break;
+        }
+
+        snapshot = after;
+    }
+
+    if (snapshot.state == audio::AudioStreamState::Failed) {
+        return false;
+    }
+
+    const uint32 available = snapshot.readable < needed ? snapshot.readable : needed;
+    audio::PlanarView view;
+    view.channelCount = channels;
+    view.frameCount = needed;
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        view.channels[channel] = player.input[channel];
+    }
+
+    if (available != 0) {
+        ring.Peek(available, view);
+    }
+
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        for (uint32 frame = available; frame < needed; ++frame) {
+            player.input[channel][frame] = 0.0f;
+        }
+    }
+
+    return true;
+}
+
 uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, uint32 from,
                     uint32 to, uint32 outputs) noexcept {
-    const SoundPcm& clip = *player.clip;
-    const uint32 channels = clip.ChannelCount();
-    const uint32 frames = clip.FrameCount();
+    const uint32 channels = player.shape.channels;
+    const uint32 frames = player.shape.frames;
     // loop를 켰을 때 이미 loop 끝을 지났으면 loop 시작으로 감는다(UE — On Looped).
     if (player.loop && player.cursor >= player.loopEnd && player.loopEnd > player.loopBegin) {
         player.cursor = player.loopBegin +
@@ -270,9 +355,21 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
             input.channelCount = channels;
             input.frameCount = needed;
             const uint32 loopLength = player.loopEnd - player.loopBegin;
+            if (player.stream != nullptr) {
+                if (!FillStreamInput(player, needed, channels)) {
+                    player.playing = false;
+                    return from;
+                }
+            }
+
             for (uint32 channel = 0; channel < channels; ++channel) {
-                const float* source = clip.Channel(channel).Data();
                 float* target = player.input[channel];
+                input.channels[channel] = target;
+                if (player.pcm == nullptr) {
+                    continue;
+                }
+
+                const float* source = player.pcm->Channel(channel).Data();
                 for (uint32 frame = 0; frame < needed; ++frame) {
                     uint64 at = player.cursor + frame;
                     if (player.loop && at >= player.loopEnd) {
@@ -281,8 +378,6 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
 
                     target[frame] = at < frames ? source[at] : 0.0f;
                 }
-
-                input.channels[channel] = target;
             }
 
             audio::PlanarView output;
@@ -293,6 +388,11 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
             }
 
             const uint32 consumed = player.resampler.Process(input, output).Value();
+            if (player.stream != nullptr) {
+                const uint32 readable = player.stream->ring->ReadableFrames();
+                player.stream->ring->Consume(consumed < readable ? consumed : readable);
+            }
+
             for (uint32 out = 0; out < outputs; ++out) {
                 float* target = context.AudioOut(PlayerFirstAudioPin + out) + from;
                 for (uint32 channel = 0; channel < channels; ++channel) {
@@ -362,6 +462,14 @@ void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
 
     if (player.playing) {
         UpdatePlayerRate(player, context);
+        // stream은 loop 설정이 바뀌면 지금 커서에서 다시 시작한다(UE도 블록마다 다시 적용).
+        if (player.stream != nullptr &&
+            (player.loop != player.streamLoop || player.loopBegin != player.streamLoopBegin ||
+             player.loopEnd != player.streamLoopEnd) &&
+            !RestartPlayerStream(player)) {
+            player.playing = false;
+            FinishPlayer(onFinished, player, 0);
+        }
     }
 
     // Play·Stop을 frame 순으로 처리한다(같은 frame이면 Play 다음 Stop — UE). On Play는 Play 입력
@@ -403,8 +511,8 @@ void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
         }
     }
 
-    const SoundPcm* clip = player.clip;
-    const bool known = clip != nullptr && clip->FrameCount() != 0;
+    const SoundGraphClipShape& clip = player.shape;
+    const bool known = clip.frames != 0 && clip.sampleRate != 0;
     context.IntOut(PlayerCueIdPin) = player.cueId;
     context.StringOut(PlayerCueLabelPin) = player.cueLabel;
     context.FloatOut(PlayerLoopRatioPin) =
@@ -415,10 +523,10 @@ void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
             : 0.0f;
     context.FloatOut(PlayerLocationPin) =
         known ? static_cast<float>(static_cast<double>(player.cursor) /
-                                   static_cast<double>(clip->FrameCount()))
+                                   static_cast<double>(clip.frames))
               : 0.0f;
     context.TimeOut(PlayerTimePin) =
-        known ? static_cast<double>(player.cursor) / static_cast<double>(clip->SampleRate()) : 0.0;
+        known ? static_cast<double>(player.cursor) / static_cast<double>(clip.sampleRate) : 0.0;
 }
 
 // --- Clip Info(UE Get Wave Info — 블록마다) ---
@@ -440,15 +548,13 @@ void InitClipInfo(void*, const SoundNodeSettings&, const SoundNodeEnvironment&) 
 }
 
 void ExecuteClipInfo(void*, const SoundNodeContext& context) noexcept {
-    const SoundGraphClip* clip = context.ClipIn(0);
-    const SoundPcm* pcm = clip != nullptr ? clip->pcm.Get() : nullptr;
-    const bool known = pcm != nullptr && pcm->SampleRate() != 0;
+    const SoundGraphClipShape shape = SoundGraphClipShapeOf(context.ClipIn(0));
+    const bool known = shape.sampleRate != 0;
     context.TimeOut(0) =
-        known ? static_cast<double>(pcm->FrameCount()) / static_cast<double>(pcm->SampleRate())
-              : 0.0;
-    context.IntOut(1) = known ? static_cast<int32>(pcm->SampleRate()) : 0;
-    context.IntOut(2) = known ? static_cast<int32>(pcm->ChannelCount()) : 0;
-    context.IntOut(3) = known ? static_cast<int32>(pcm->FrameCount()) : 0;
+        known ? static_cast<double>(shape.frames) / static_cast<double>(shape.sampleRate) : 0.0;
+    context.IntOut(1) = known ? static_cast<int32>(shape.sampleRate) : 0;
+    context.IntOut(2) = known ? static_cast<int32>(shape.channels) : 0;
+    context.IntOut(3) = known ? static_cast<int32>(shape.frames) : 0;
 }
 
 } // namespace

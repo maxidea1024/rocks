@@ -1,6 +1,6 @@
 # 편집 메타데이터(CU1)
 
-기준일: 2026-12-04 · 개정 2 · 상태: **설계 확정**(교차 검증 반영)
+기준일: 2026-12-04 · 개정 4 · 상태: **설계 확정**(교차 검증 반영)
 
 리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
 
@@ -45,4 +45,6 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 2 | 2026-12-04 | 교차 검증 반영(차단 2·중요 11·사소 15): descriptor 1.5절, 숨김·재생성 표지(2.2), 숫자 리터럴 문법(2.3), 기본값 범위 검사는 실행 중 검사로(4.4), EditorOnly 함수 금지(EM-D12), 실행 `Help` 위치(설정 스키마·명령줄 바인더), AppInfo 철자 통일(EM-D13), 모듈 종류·Widget 판정 입력(1.6), Sparks 발급 검증(1.7), 섞임 체크 상자(3.4 — 35장 요구), `Step` 맞춤 순서(2.3), static 함수(2.5·3.2), AssetId·InstancedStruct 필터(2.6), 기본 표시 이름을 UE 알고리즘으로(1.4), 문법 우선순위 서술 정정, 인라인 토글 UE 규칙, 끌기 범위 같은 끝 금지, Float32 반올림, 인용 줄 정정, RMC3418 제거 |
+| 3 | 2026-12-04 | CU1c를 CU1c1(MetaCompiler)·CU1c2(평가기)로 나눔, 편집 조건 판정 세부 3.6절(원자 피연산자·Float32 리터럴 반올림·enum 이름 세 형식·자기 참조·`NoInlineToggle` 규칙·descriptor 18 원문) |
+| 4 | 2026-12-04 | CU1c2 평가 대상·API(3.4.1절), 함수 조회 타입 `functionType`·`optionsType`(static 함수의 타입을 실행 중에 알 수 없음), CU1b 리뷰 반영 기록(04 CU1c1 행), `sliderExponent` 기본값 0 정정 |
 | 1 | 2026-12-04 | 초안: UE 5.8 Details 메타 조사(키 목록·소비처·UHT 검증·빈도)와 Rocks 현재 상태(`FieldSchema`의 `category`·`displayName`만, `Specifiers.cs:364-368`) 대조 |

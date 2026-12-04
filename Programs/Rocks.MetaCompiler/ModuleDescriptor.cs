@@ -36,11 +36,12 @@ internal static class ModuleDescriptor
     // 16: 필드 editor(편집 메타데이터 지정자 — 노출·편집 위치·도움말·플래그·숫자 범위·단위·배열 제목·표시 순서, Docs/Design/EditorMetadata 1.5절
     // EM-D11). 파생 모듈이 상속 필드의 편집 블록을 같은 값으로 내고(등록이 깊게 대조한다) DisplayAfter·범주 검사가 기반 필드를 본다.
     // 17: 필드 editor에 객체·클래스 필터(allowedTypes·excludedTypes·mustImplement)와 후보 함수(options) — EditorMetadata 2.5·2.6절.
-    private const int DescriptorSchema = 17;
+    // 18: 필드 editor에 편집 조건 원문(enableIf·showIf) — EditorMetadata 3.6절. 파생 모듈이 상속 필드의 후위 표를 다시 컴파일한다.
+    private const int DescriptorSchema = 18;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
-         "allowedTypes", "excludedTypes", "mustImplement", "options"];
+         "allowedTypes", "excludedTypes", "mustImplement", "options", "enableIf", "showIf"];
 
     // 필드 편집 지정자를 쓴다(빈 값도 모든 키를 쓴다 — 결정적 서식).
     private static void WriteFieldEditor(Utf8JsonWriter json, FieldEditorSpec editor)
@@ -78,6 +79,9 @@ internal static class ModuleDescriptor
 
         json.WriteString("mustImplement", editor.MustImplement);
         json.WriteString("options", editor.Options);
+        // 편집 조건은 원문을 싣는다(파생 모듈이 상속 필드의 표를 같은 규칙으로 다시 컴파일한다 — EditorMetadata 3.6절).
+        json.WriteString("enableIf", editor.EnableIf);
+        json.WriteString("showIf", editor.ShowIf);
         json.WriteEndObject();
     }
 
@@ -124,8 +128,18 @@ internal static class ModuleDescriptor
             ExcludedTypes = Names("excludedTypes"),
             MustImplement = Qualified("mustImplement"),
             Options = Qualified("options"),
+            EnableIf = Condition("enableIf"),
+            ShowIf = Condition("showIf"),
         };
         return editor;
+
+        string Condition(string key)
+        {
+            string text = Text(key);
+            return text.Length == 0 || EditorSpecifiers.IsDisplayText(text, EditorSpecifiers.MaxEditConditionBytes, allowNewline: false)
+                ? text
+                : throw invalid("editor." + key);
+        }
 
         string Qualified(string key)
         {

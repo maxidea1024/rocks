@@ -25,6 +25,8 @@ public:
     Span<const ObjectHandle> Items() const noexcept;
     Optional<uint32> FindItem(ObjectHandle item) const noexcept;
     Result<void> SetSelectedItem(ObjectHandle item) noexcept;
+    // 고른 항목 객체다(UE UListView::GetSelectedItem — 여럿이면 첫째, 없으면 빈 handle).
+    ObjectHandle SelectedItem() const noexcept;
     Result<void> ScrollObjectIntoView(ObjectHandle item) noexcept;
     Result<void> SetRowHeight(float height) noexcept;
 

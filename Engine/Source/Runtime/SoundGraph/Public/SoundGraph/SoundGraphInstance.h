@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <SoundGraph/SoundGraphProgram.h>
+#include <SoundGraph/SoundGraphClipStreams.h>
 #include <SoundGraph/SoundGraphSharedStates.h>
 
 // SoundGraph 인스턴스와 생성기다(Docs/Design/AudioSystem 3.57.5·3.57.6·3.57.8절).
@@ -54,6 +55,12 @@ public:
     // trigger 파라미터를 한 번 낸다(Trigger 입력만 — 아니면 InvalidArgument).
     Result<void> Trigger(uint32 input) noexcept;
 
+    // 상주 압축 clip의 디코더를 이 인스턴스의 Clip Player마다 준비한다(3.57.34절 — 값으로 넣기
+    // 전에, 같은 clip은 한 번). stream이 없는 clip·Clip Player가 없는 프로그램은 아무것도 하지
+    // 않는다. 오류는 SoundGraphClipStreams::Prepare와 같다.
+    Result<void> PrepareClipStream(const SoundGraphClip& clip,
+                                   const audio::AudioDecoderTable& decoders) noexcept;
+
     // --- AudioRT ---
 
     // 그래프 블록 하나를 실행한다.
@@ -89,6 +96,9 @@ private:
     SharedPtr<const SoundGraphProgram> program_;
     SharedPtr<SoundGraphSharedStates> shared_;
     SoundNodeEnvironment environment_;
+    // Clip Player 노드 번호(sourceNode)와 그 디코더 표다(Clip Player가 없으면 비었다).
+    Array<uint32> clipPlayers_;
+    UniquePtr<SoundGraphClipStreams> clipStreams_;
     uint8* arena_ = nullptr;
     usize arenaBytes_ = 0;
     // 노드 실행 문맥의 칸 포인터 배열(program PinSlots 순)과 노드 상태 포인터(실행 순)다.

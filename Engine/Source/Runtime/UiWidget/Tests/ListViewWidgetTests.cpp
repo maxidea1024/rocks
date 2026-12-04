@@ -41,6 +41,7 @@ TEST(UiWidget_ObjectListKeepsSelectedObjectWhenInsertingBeforeIt) {
     REQUIRE(list->SetSelectedItem(second.Value().Handle()));
     auto selected = list->SelectedKey();
     REQUIRE(selected);
+    CHECK(list->SelectedItem() == second.Value().Handle());
     REQUIRE(list->InsertItem(objects, 0, first.Value().Handle()));
     REQUIRE(app.UpdatePaintCache(area, 1));
     REQUIRE(list->SelectedKey());

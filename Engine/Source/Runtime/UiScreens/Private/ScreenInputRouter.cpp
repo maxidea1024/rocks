@@ -114,10 +114,27 @@ Result<SharedPtr<ScreenDeviceState>> ScreenInputRouter::ObserveDevice() noexcept
             return state;
         }
 
+        // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다.
+        auto subscribed =
+            state.Value()->OnChanged().TryAddLambda([this](ScreenInputDevice device) noexcept {
+                device_ = device;
+                deviceChanged_.ExecuteIfBound(device);
+            });
+        if (!subscribed) {
+            return Result<SharedPtr<ScreenDeviceState>>::Failure(subscribed.Error());
+        }
+
+        deviceSubscription_ = subscribed.Value();
         deviceState_ = Move(state.Value());
     }
 
     return Result<SharedPtr<ScreenDeviceState>>::Success(deviceState_);
+}
+
+ScreenInputRouter::~ScreenInputRouter() noexcept {
+    if (deviceState_) {
+        deviceState_->OnChanged().Remove(deviceSubscription_);
+    }
 }
 
 ScreenInputDevice ScreenInputRouter::Device() const noexcept {
@@ -129,12 +146,15 @@ void ScreenInputRouter::SetOnDeviceChanged(Delegate<void(ScreenInputDevice)>&& c
 }
 
 void ScreenInputRouter::Observe(ScreenInputDevice device) noexcept {
+    // 상태가 있으면 상태가 기준이다 — 구독이 device_와 알림을 맞춘다(바깥 SetDevice 뒤에도 어긋나지
+    // 않게).
+    if (deviceState_) {
+        deviceState_->SetDevice(device);
+        return;
+    }
+
     if (device_ != device) {
         device_ = device;
-        if (deviceState_) {
-            deviceState_->SetDevice(device);
-        }
-
         deviceChanged_.ExecuteIfBound(device);
     }
 }

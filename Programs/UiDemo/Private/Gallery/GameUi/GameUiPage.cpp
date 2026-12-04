@@ -1,9 +1,13 @@
 #include "GameUiPage.h"
 
+#include "GameUiMoreRows.h"
+#include "GameUiParts.h"
+
 #include "../../DemoLog.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/Slider.h>
@@ -48,31 +52,6 @@ constexpr DynamicBoxType EntryBoxTypes[] = {DynamicBoxType::Vertical, DynamicBox
 constexpr int32 EntryBoxRadialIndex = 3;
 // 탭 목록 견본 탭 이름이다.
 constexpr StringView GameUiTabNames[] = {"Options", "Controls", "Audio"};
-
-void WarnGameUiFailure(const Result<void>& result, StringView action) noexcept {
-    if (!result) {
-        Log::Warning(LogUiDemo, "The Game UI tab could not {Action}: {Error}", action,
-                     ErrorCodeName(result.Error()));
-    }
-}
-
-// 레이블 위젯을 만들고 글자를 준다.
-Result<ObjectHandle> MakeLabelWidget(GalleryWidgetHost& host, StringView name,
-                                     StringView text) noexcept {
-    auto label = host.Construct(GeneratedType<TextLabelWidget>::Id(), name);
-    if (!label) {
-        return label;
-    }
-
-    auto set = host.Edit<TextLabelWidget>(label.Value(), [text](TextLabelWidget& widget) noexcept {
-        return widget.SetText(Text::FromValue(text));
-    });
-    if (!set) {
-        return Result<ObjectHandle>::Failure(set.Error());
-    }
-
-    return label;
-}
 
 // 화면 견본 템플릿(controller Screen, 루트 제목 레이블)을 만든다.
 Result<void> BuildScreenTemplate(GameUiSample& sample) noexcept {
@@ -287,26 +266,6 @@ Result<void> AddEntry(GameUiSample& sample) noexcept {
     return made;
 }
 
-// 오목 바탕 고정 크기 칸이다(위젯 견본 경계가 보이게).
-Result<SharedPtr<Element>> Panel(GalleryContext& context, const SharedPtr<Element>& content,
-                                 Vec2 size) noexcept {
-    auto frame = SharedPtr<Frame>::TryMake(context.allocator, context.allocator);
-    if (!frame) {
-        return Result<SharedPtr<Element>>::Failure(frame.Error());
-    }
-
-    auto built = frame.Value()->Construct({.content = content, .desiredSize = size});
-    if (built) {
-        built = frame.Value()->SetStyleBrush(StyleBrush::Color(ThemeSlot::Recessed));
-    }
-
-    if (!built) {
-        return Result<SharedPtr<Element>>::Failure(built.Error());
-    }
-
-    return Result<SharedPtr<Element>>::Success(frame.Value());
-}
-
 } // namespace
 
 Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& host) noexcept {
@@ -390,8 +349,8 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
             }));
             UpdateScreenStatus(context, *sample.stackStatus, *sample.stack);
             UpdateScreenStatus(context, *sample.queueStatus, *sample.queue);
-            auto stackPanel = Panel(context, sample.stack, GameUiScreenSize);
-            auto queuePanel = Panel(context, sample.queue, GameUiScreenSize);
+            auto stackPanel = MakeGameUiPanel(context, sample.stack, GameUiScreenSize);
+            auto queuePanel = MakeGameUiPanel(context, sample.queue, GameUiScreenSize);
             if (status.Take(stackPanel) && status.Take(queuePanel)) {
                 const SharedPtr<Element> stackParts[] = {stackPanel.Value(), sample.push,
                                                          sample.back, sample.stackStatus};
@@ -422,8 +381,9 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
 
                         StringBuilder<> body(allocator);
                         linked = body.TryAppendFormat("{} page", name);
-                        auto page = linked ? MakeLabelWidget(host, name, body.View())
-                                           : Result<ObjectHandle>::Failure(linked.Error());
+                        auto page = linked
+                                        ? MakeGameUiLabel(host, name, Text::FromValue(body.View()))
+                                        : Result<ObjectHandle>::Failure(linked.Error());
                         auto id = host.Names().TryIntern(name);
                         if (!page || !id) {
                             linked = Result<void>::Failure(!page ? page.Error() : id.Error());
@@ -456,8 +416,9 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
                                     : Result<SharedPtr<Element>>::Failure(built.Error());
             auto pageElement = tabElement ? host.Take(sample.tabPages)
                                           : Result<SharedPtr<Element>>::Failure(tabElement.Error());
-            auto pagePanel = pageElement ? Panel(context, pageElement.Value(), GameUiPageSize)
-                                         : Result<SharedPtr<Element>>::Failure(pageElement.Error());
+            auto pagePanel = pageElement
+                                 ? MakeGameUiPanel(context, pageElement.Value(), GameUiPageSize)
+                                 : Result<SharedPtr<Element>>::Failure(pageElement.Error());
             if (status.Take(tabElement, "Game UI tab list") &&
                 status.Take(pagePanel, "Game UI tab pages")) {
                 sample.tabElement = tabElement.Value();
@@ -486,8 +447,9 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
                             added = name.TryAppendFormat("Page{}", i + 1);
                         }
 
-                        auto page = added ? MakeLabelWidget(host, name.View(), body.View())
-                                          : Result<ObjectHandle>::Failure(added.Error());
+                        auto page =
+                            added ? MakeGameUiLabel(host, name.View(), Text::FromValue(body.View()))
+                                  : Result<ObjectHandle>::Failure(added.Error());
                         if (!page) {
                             return Result<void>::Failure(page.Error());
                         }
@@ -511,8 +473,9 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
             auto navElement = pagesElement
                                   ? host.Take(nav.Value())
                                   : Result<SharedPtr<Element>>::Failure(pagesElement.Error());
-            auto pagesPanel = navElement ? Panel(context, pagesElement.Value(), GameUiPageSize)
-                                         : Result<SharedPtr<Element>>::Failure(navElement.Error());
+            auto pagesPanel = navElement
+                                  ? MakeGameUiPanel(context, pagesElement.Value(), GameUiPageSize)
+                                  : Result<SharedPtr<Element>>::Failure(navElement.Error());
             auto previous = MakeTextButton(context, "Previous", DefaultButtonStyle());
             auto next = MakeTextButton(context, "Next", DefaultButtonStyle());
             auto autoCheck = SharedPtr<CheckBox>::TryMake(allocator, allocator);
@@ -579,7 +542,7 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
 
             auto element = built ? host.Take(sample.entryBox)
                                  : Result<SharedPtr<Element>>::Failure(built.Error());
-            auto panel = element ? Panel(context, element.Value(), GameUiEntryBoxSize)
+            auto panel = element ? MakeGameUiPanel(context, element.Value(), GameUiEntryBoxSize)
                                  : Result<SharedPtr<Element>>::Failure(element.Error());
             auto add = MakeTextButton(context, "Add", DefaultButtonStyle());
             auto clear = MakeTextButton(context, "Clear", DefaultButtonStyle());
@@ -643,7 +606,8 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
     // Safe zone(SafeZoneWidget — UE USafeZone): 흉내 inset으로 안쪽 내용이 비켜난다.
     if (status.Ok()) {
         auto zone = host.Construct(GeneratedType<SafeZoneWidget>::Id(), "SafeZone");
-        auto content = zone ? MakeLabelWidget(host, "SafeContent", "Safe content")
+        auto content = zone ? MakeGameUiLabel(host, "SafeContent",
+                                              Loc("Gallery.GameUi.SafeContent", "Safe content"))
                             : Result<ObjectHandle>::Failure(zone.Error());
         if (status.Take(zone, "Game UI safe zone") &&
             status.Take(content, "Game UI safe content")) {
@@ -657,7 +621,7 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
                                  : Result<SharedPtr<Element>>::Failure(built.Error());
             auto inner = element ? host.Take(content.Value())
                                  : Result<SharedPtr<Element>>::Failure(element.Error());
-            auto panel = inner ? Panel(context, element.Value(), GameUiSafeZoneSize)
+            auto panel = inner ? MakeGameUiPanel(context, element.Value(), GameUiSafeZoneSize)
                                : Result<SharedPtr<Element>>::Failure(inner.Error());
             auto slider = SharedPtr<Slider>::TryMake(allocator, allocator);
             if (status.Take(panel, "Game UI panel") && status.Take(slider)) {
@@ -682,6 +646,11 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
                 }
             }
         }
+    }
+
+    // 입력 장치별 보이기·객체 목록·값 바인딩·UserWidget 애니메이션(39.7절 GL1d)이다.
+    if (status.Ok()) {
+        AddGameUiMoreRows(context, sample, rows, status);
     }
 
     // 월드 위젯은 3D 장면이 필요해 따로 시험한다(16.2절 — SurfaceSelfTest의

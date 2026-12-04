@@ -28,6 +28,12 @@ internal static partial class MetaTests
         AddRejectGroup(context, "Meta.EditorScopeNeedsWorldOnlyOrStruct", [
             EditorField("Edit, EditScope = \"Archetype\"")],
             "RMC3402", "EditScope");
+        // Atomic struct 멤버의 EditScope, 바깥 필드와 struct 안 멤버의 반대 위치(RMC3402 — UiToolkit 7.3 (a)).
+        AddRejectGroup(context, "Meta.EditorScopeAtomicAndContradiction", [
+            EditorPreamble + "ROCKS_STRUCT(Atomic)\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit, EditScope = \"Instance\") rocks::int32 rank = 0;\n};\n}\n",
+            EditorPreamble + "ROCKS_STRUCT()\nstruct Entry {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit, EditScope = \"Instance\") rocks::int32 rank = 0;\n};\n" +
+                "ROCKS_STRUCT()\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit, EditScope = \"Archetype\") Entry inner;\n};\n}\n"],
+            "RMC3402", "EditScope");
         // 엔진 모듈의 노출 필드는 범주가 필요하다(RMC3403 — 빌드가 --module-kind engine을 넘긴다). 범주가 있거나 엔진이 아니면 받는다.
         context.Suite.Add("Meta.EditorEngineFieldsNeedCategory", async () =>
         {
@@ -69,7 +75,9 @@ internal static partial class MetaTests
             EditorField("Edit, Min = -1", "rocks::uint32"),
             EditorField("Edit, Step = 0"),
             EditorField("Edit, SliderExponent = 0", "float", "value", " = 0.0f"),
-            EditorField("Edit, Max = 1e40", "float", "value", " = 0.0f")],
+            EditorField("Edit, Max = 1e40", "float", "value", " = 0.0f"),
+            EditorField("Edit, Min = 01"),
+            EditorField("Edit, Max = 1.", "float", "value", " = 0.0f")],
             "RMC3406", "");
         // 범위 순서(RMC3407).
         AddRejectGroup(context, "Meta.EditorRangeOrder", [
@@ -78,6 +86,8 @@ internal static partial class MetaTests
             EditorField("Edit, Min = 0, SliderMin = -1"),
             EditorField("Edit, Max = 10, SliderMax = 11"),
             EditorField("Edit, SliderMin = 3, Max = 3"),
+            EditorField("Edit, Max = 10, SliderMin = 20"),
+            EditorField("Edit, Min = 10, SliderMax = 5"),
             EditorField("Edit, ExclusiveMin")],
             "RMC3407", "");
         // 지정자와 필드 종류(RMC3408).
@@ -120,7 +130,11 @@ internal static partial class MetaTests
             Options("ROCKS_FUNCTION() rocks::int32 Choices() const noexcept { return 0; }\n"),
             Options("ROCKS_FUNCTION(Pure) rocks::int32 Choices() const noexcept { return 0; }\n"),
             Options("ROCKS_FUNCTION(Pure) rocks::int32 Choices(rocks::int32 x) const noexcept { return x; }\n"),
-            EditorField("Edit, Options = \"Choices\"")],
+            EditorField("Edit, Options = \"Choices\""),
+            Options("ROCKS_FUNCTION(Pure) rocks::Array<rocks::String> Choices() const noexcept;\n",
+                "Edit, Options = \"probe::Value::Choices\""),
+            Options("#if ROCKS_WITH_EDITOR\nROCKS_FUNCTION(Pure, EditorOnly) rocks::Array<rocks::String> Choices() const noexcept;\n#endif\n"),
+            "#include <Core/Text/Name.h>\n" + EditorPreamble + "ROCKS_STRUCT()\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit, Options = \"Choices\") rocks::Name rank;\n};\n}\n"],
             "RMC3414", "Options");
         // 배열 제목(RMC3416): struct 원소가 아님·모르는 멤버·괄호 짝.
         const string entry = "ROCKS_STRUCT()\nstruct Entry {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit) rocks::int32 rank = 0;\n};\n";
@@ -143,5 +157,99 @@ internal static partial class MetaTests
             Pair("Edit, DisplayAfter = \"b\"", "Edit, DisplayAfter = \"a\""),
             Pair("Edit, Category = \"One\", DisplayAfter = \"b\"", "Edit, Category = \"Two\"")],
             "RMC3417", "DisplayAfter");
+        RegisterEditConditions(context);
+    }
+
+    // 편집 조건(Docs/Design/EditorMetadata 3장 — CU1c1). Conditions(지정자)는 식이 가리킬 필드·함수·enum을 모두 둔 클래스의 필드 value다.
+    private static string Conditions(string specifiers, string extra = "") =>
+        "#include <Object/ObjectRefs.h>\n" + EditorPreamble +
+        "ROCKS_ENUM()\nenum class Mode : rocks::uint8 {\nOff = 0,\nFast = 1,\n};\n" +
+        "ROCKS_ENUM(Flags)\nenum class Bits : rocks::uint32 {\nNone = 0,\nA = 1,\n};\n" +
+        "ROCKS_CLASS()\nstruct Value : public rocks::Object {\n" +
+        "explicit Value(rocks::Allocator& a) noexcept : toggle(a) {}\n" +
+        "ROCKS_FUNCTION(Pure) bool Ready() const noexcept { return true; }\n" +
+        "ROCKS_FUNCTION() bool Impure() noexcept { return true; }\n" +
+        "ROCKS_FUNCTION(Pure) rocks::int32 Count() const noexcept { return 0; }\n" +
+        "ROCKS_FUNCTION(Pure) static bool Global() noexcept { return true; }\n" +
+        "ROCKS_PROPERTY(Edit) bool on = false;\n" +
+        "ROCKS_PROPERTY(Edit) rocks::int32 count = 0;\n" +
+        "ROCKS_PROPERTY(Edit) rocks::uint8 small = 0;\n" +
+        "ROCKS_PROPERTY(Edit) float ratio = 0.0f;\n" +
+        "ROCKS_PROPERTY(Edit) Mode mode = Mode::Off;\n" +
+        "ROCKS_PROPERTY(Edit) Bits bits = Bits::None;\n" +
+        "ROCKS_PROPERTY(Edit) rocks::ObjectRef<rocks::Object> link;\n" +
+        "ROCKS_PROPERTY(Edit) rocks::Array<rocks::int32> toggle;\n" +
+        extra +
+        "ROCKS_PROPERTY(" + specifiers + ") rocks::int32 value = 0;\n};\n}\n";
+
+    private static void RegisterEditConditions(MetaContext context)
+    {
+        // 구문(RMC3410): 빈 식·모르는 문자·짝 없는 괄호·사슬 비교·잘린 식·잘못된 숫자·'::' 뒤 이름 없음·원문 한도.
+        AddRejectGroup(context, "Meta.EditConditionSyntax", [
+            Conditions("Edit, EnableIf = \"\""),
+            Conditions("Edit, EnableIf = \"count + 1 > 0\""),
+            Conditions("Edit, EnableIf = \"(on\""),
+            Conditions("Edit, EnableIf = \"on)\""),
+            Conditions("Edit, EnableIf = \"0 < count < 5\""),
+            Conditions("Edit, EnableIf = \"on &&\""),
+            Conditions("Edit, EnableIf = \"count > 01\""),
+            Conditions("Edit, ShowIf = \"mode == Mode::\""),
+            Conditions("Edit, EnableIf = \"on || " + string.Join(" || ", Enumerable.Repeat("on", 70)) + "\"")],
+            "RMC3410", "");
+        // 이름(RMC3411): 모르는 필드·함수·열거자, 자기 참조, Pure 아님·bool 아님·static 아님, struct의 멤버 함수.
+        AddRejectGroup(context, "Meta.EditConditionNames", [
+            Conditions("Edit, EnableIf = \"missing\""),
+            Conditions("Edit, EnableIf = \"value > 0\""),
+            Conditions("Edit, EnableIf = \"Missing()\""),
+            Conditions("Edit, EnableIf = \"Impure()\""),
+            Conditions("Edit, EnableIf = \"Count()\""),
+            Conditions("Edit, EnableIf = \"probe::Value::Ready()\""),
+            Conditions("Edit, EnableIf = \"probe::Missing::Global()\""),
+            Conditions("Edit, EnableIf = \"mode == Mode::Slow\""),
+            EditorPreamble + "ROCKS_STRUCT()\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit) bool on = false;\n" +
+                "ROCKS_PROPERTY(Edit, EnableIf = \"Ready()\") rocks::int32 rank = 0;\n};\n}\n"],
+            "RMC3411", "");
+        // 형식(RMC3412): 3.2절 표 밖의 조합, 원자 아닌 비교 피연산자, 비교한 비트 시험, 리터럴만, 범위 밖 리터럴, 컨테이너, 표 길이.
+        AddRejectGroup(context, "Meta.EditConditionTypes", [
+            Conditions("Edit, EnableIf = \"count\""),
+            Conditions("Edit, EnableIf = \"!count\""),
+            Conditions("Edit, EnableIf = \"on < true\""),
+            Conditions("Edit, EnableIf = \"count == true\""),
+            Conditions("Edit, EnableIf = \"count > 1.5\""),
+            Conditions("Edit, EnableIf = \"small > 300\""),
+            Conditions("Edit, EnableIf = \"small >= -1\""),
+            Conditions("Edit, EnableIf = \"count == ratio\""),
+            Conditions("Edit, EnableIf = \"mode < Mode::Fast\""),
+            Conditions("Edit, EnableIf = \"mode == Bits::A\""),
+            Conditions("Edit, EnableIf = \"bits == Bits::A\""),
+            Conditions("Edit, EnableIf = \"bits & Bits::None\""),
+            Conditions("Edit, EnableIf = \"(bits & Bits::A) == true\""),
+            Conditions("Edit, EnableIf = \"bits & Bits::A == true\""),
+            Conditions("Edit, EnableIf = \"mode & Mode::Fast\""),
+            Conditions("Edit, EnableIf = \"link == 0\""),
+            Conditions("Edit, EnableIf = \"link\""),
+            Conditions("Edit, EnableIf = \"(on && on) == true\""),
+            Conditions("Edit, EnableIf = \"true\""),
+            Conditions("Edit, EnableIf = \"1 == 1\""),
+            Conditions("Edit, EnableIf = \"toggle == null\""),
+            Conditions("Edit, EnableIf = \"" + string.Join(" && ", Enumerable.Repeat("count > 0", 17)) + "\"")],
+            "RMC3412", "");
+        // 인라인 토글(RMC3413): bool 아님·Edit 아님·쓰는 EnableIf 없음·EditScope 불일치·토글 자신의 조건·NoInlineToggle 오용.
+        AddRejectGroup(context, "Meta.EditConditionInlineToggle", [
+            Conditions("Edit, InlineToggle"),
+            Conditions("Edit, EnableIf = \"gate\"", "ROCKS_PROPERTY(DisplayOnly, InlineToggle) bool gate = false;\n"),
+            Conditions("Edit, EnableIf = \"gate && on\"", "ROCKS_PROPERTY(Edit, InlineToggle) bool gate = false;\n"),
+            Conditions("Edit, EnableIf = \"on\"", "ROCKS_PROPERTY(Edit, InlineToggle, EnableIf = \"on\") bool gate = false;\n"),
+            Conditions("Edit, NoInlineToggle"),
+            Conditions("Edit, EnableIf = \"!gate\", NoInlineToggle", "ROCKS_PROPERTY(Edit, InlineToggle) bool gate = false;\n"),
+            EditorPreamble + "ROCKS_STRUCT()\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit, EditScope = \"Instance\", InlineToggle) bool gate = false;\n" +
+                "ROCKS_PROPERTY(Edit, EnableIf = \"gate\") rocks::int32 rank = 0;\n};\n}\n"],
+            "RMC3413", "");
+        // 조건 지정자는 노출이 필요하다(RMC3401).
+        AddRejectGroup(context, "Meta.EditConditionNeedsExposure", [
+            Conditions("EnableIf = \"on\""),
+            Conditions("ShowIf = \"on\""),
+            Conditions("InlineToggle")],
+            "RMC3401", "");
     }
 }

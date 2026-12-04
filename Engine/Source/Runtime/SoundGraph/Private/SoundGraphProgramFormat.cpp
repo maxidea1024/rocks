@@ -386,7 +386,8 @@ ReadSoundGraphProgram(Span<const uint8> bytes, Span<const SharedPtr<const SoundP
     }
 
     for (const SharedPtr<const SoundPcm>& pcm : clips) {
-        (void)table.TryPushBack(SoundGraphClip{pcm, SharedPtr<const SoundGraphClipInfo>()});
+        (void)table.TryPushBack(SoundGraphClip{pcm, SharedPtr<const SoundGraphClipInfo>(),
+                                               SharedPtr<const SoundStreamData>()});
     }
 
     return ReadSoundGraphProgram(bytes, Span<const SoundGraphClip>(table.View()), allocator);
@@ -465,7 +466,7 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
     }
 
     for (uint32 index = 0; index < clipCount; ++index) {
-        if (!clips[index].pcm) {
+        if (!clips[index].HasSource()) {
             return Read::Failure(ErrorCode::InvalidArgument);
         }
 
