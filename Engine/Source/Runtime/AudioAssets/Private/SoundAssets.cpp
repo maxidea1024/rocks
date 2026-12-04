@@ -6,6 +6,7 @@
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundSource.generated.h>
 #include <AudioAssets/SoundCategory.generated.h>
+#include <AudioAssets/SpatializerSourceSettings.generated.h>
 #include <AudioAssets/MixBus.generated.h>
 #include <AudioAssets/MixBusSend.generated.h>
 #include "AudioAssetsValidation.h"
@@ -123,6 +124,27 @@ AttenuationSettings::ToSnapshot(Allocator& allocator, ObjectRegistry& registry,
     snapshot.nonSpatializedRadiusStart = nonSpatializedRadiusStart;
     snapshot.nonSpatializedRadiusEnd = nonSpatializedRadiusEnd;
     snapshot.nonSpatializedMode = nonSpatializedRadiusMode;
+    snapshot.spatialization = spatialization;
+    // plugin 설정(3.55.2절)은 Plugin일 때만 만든다.
+    if (spatialization == SoundSpatializationMethod::Plugin && !pluginSettings.Handle().IsNull()) {
+        auto resolved =
+            registry.Resolve<SpatializerSourceSettings>(access, pluginSettings.Handle());
+        if (!resolved) {
+            return Made::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto settings = resolved.Value().Get();
+        if (!settings) {
+            return Made::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto made = settings.Value()->MakeSettings(allocator);
+        if (!made) {
+            return Made::Failure(made.Error());
+        }
+
+        snapshot.pluginSettings = made.Value();
+    }
     snapshot.enableOcclusion = enableOcclusion;
     snapshot.occlusionLowPassFrequency = occlusionLowPassFrequency;
     snapshot.occlusionVolumeAttenuation = occlusionVolumeAttenuation;
@@ -410,6 +432,7 @@ Result<void> SoundClip::FillPlayable(SoundPlayable& playable) const noexcept {
     playable.looping = looping;
     EffectiveLoop(playable.loopBegin, playable.loopEnd);
     playable.starvationPolicy = starvationPolicy;
+    playable.isAmbisonics = isAmbisonics;
     playable.revision = pcmRevision_;
     return Result<void>::Success();
 }

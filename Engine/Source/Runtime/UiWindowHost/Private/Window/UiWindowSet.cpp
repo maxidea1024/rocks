@@ -71,6 +71,15 @@ void UiWindowSet::SetAppStyle(StringView name) noexcept {
     appStyle_ = name;
 }
 
+Result<void> UiWindowSet::SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept {
+    if (!windows_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    styles_ = styles;
+    return Result<void>::Success();
+}
+
 Result<void> UiWindowSet::AddListener(UiWindowSetListener& listener) noexcept {
     for (UiWindowSetListener* existing : listeners_) {
         if (existing == &listener) {

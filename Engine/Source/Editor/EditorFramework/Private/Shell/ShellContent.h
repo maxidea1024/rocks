@@ -1,9 +1,13 @@
 #pragma once
 
+#include "../Text/ShellTexts.h"
+
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <PlatformWindow/Window.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Application/Application.h>
 
 namespace rocks::editor {
@@ -12,7 +16,7 @@ namespace rocks::editor {
 // 루트.
 struct ShellContent {
     SharedPtr<ui::DockManager> area;
-    SharedPtr<ui::Element> statusBar;
+    SharedPtr<ui::Frame> statusBar;
     SharedPtr<ui::Element> root;
 };
 
@@ -22,18 +26,28 @@ inline constexpr StringView PartsPanelId = "ToolParts";
 // 셸 고정 메뉴 수(File·Edit·Window·Help)다(self-test 검사).
 inline constexpr usize ShellMenuCount = 4;
 
-// 주 독 영역과 상태 표시줄로 셸 내용을 만든다. 오류는 할당·글자 셰이핑 오류다.
-Result<ShellContent> BuildShellContent(Allocator& allocator,
-                                       const PanelLabelFactory& makeLabel) noexcept;
+// 셸 부품이 읽는 문자열·스타일이다(Docs/Design/RocksStrata 16.13절). 모두 셸 화면보다 오래 산다.
+struct ShellResources {
+    const ShellTexts& texts;
+    const ui::StyleRegistry& styles;
+    // StrataStyle 집합이다(styles에 등록된 것).
+    const ui::StyleSet& strata;
+};
+
+// 주 독 영역과 상태 표시줄로 셸 내용을 만든다. 오류는 할당·글자 셰이핑 오류, StrataStyle 값이
+// 없으면 NotFound(계약 위반 — Error를 남긴다)다.
+Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFactory& makeLabel,
+                                       const ShellResources& resources) noexcept;
 
 // 셸 기본 패널 둘을 등록하고 연다(owner는 EditorFramework).
-Result<void> RegisterShellPanels(PanelRegistry& panels,
-                                 const PanelLabelFactory& makeLabel) noexcept;
+Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory& makeLabel,
+                                 const ShellResources& resources) noexcept;
 
 // 주 메뉴(File·Edit·Window·Help — Edit은 Transaction 연결 전이라 비활성)다. Window 메뉴는 panels의
 // 등록 목록으로 패널을 연다. panels·window는 메뉴보다 오래 산다.
 Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Application& app,
                                               platform::Window& window, PanelRegistry& panels,
-                                              const PanelLabelFactory& makeLabel) noexcept;
+                                              const PanelLabelFactory& makeLabel,
+                                              const ShellTexts& texts) noexcept;
 
 } // namespace rocks::editor

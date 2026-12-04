@@ -293,7 +293,7 @@ Result<RootRef<Object>> LoadObjectGraph(Allocator& allocator, ObjectRegistry& re
         return Output::Failure(targets.Error());
     }
 
-    ConstructionContext transaction(registry, access);
+    ConstructionContext transaction(registry, access, options.worldOnlyCreationKey);
     if (auto created = stage.CreateObjects(transaction, options.baseOuter); !created) {
         return Output::Failure(created.Error());
     }

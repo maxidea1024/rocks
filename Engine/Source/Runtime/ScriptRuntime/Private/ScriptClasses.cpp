@@ -662,6 +662,8 @@ struct ScriptClassOps {
         ops.parallelTraceSafe = baseOps.parallelTraceSafe;
         ops.hasStrongReferences = baseOps.hasStrongReferences;
         ops.completeFieldLayout = baseOps.completeFieldLayout;
+        // native 파생 base(조상 배치 선언 — LevelPackage 3.6절)의 Sparks 파생도 그 배치로 저장한다.
+        ops.ancestorFieldLayout = baseOps.ancestorFieldLayout;
         ops.generatedFieldCodecs = baseOps.generatedFieldCodecs;
         ops.referenceLayout = baseOps.referenceLayout;
         ops.events = baseOps.events;

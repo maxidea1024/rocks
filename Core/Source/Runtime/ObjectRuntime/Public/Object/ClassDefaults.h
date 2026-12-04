@@ -27,7 +27,8 @@ enum class ClassDefaultsReason : uint8 {
     None,
     // 추상 타입(construct 없음) — 기본값 조회가 Unsupported다.
     Abstract,
-    // completeFieldLayout이 거짓인 타입(저장 자체가 Unsupported).
+    // completeFieldLayout이 거짓인 타입이다. 손 함수표는 저장 자체가 Unsupported이고, native 파생
+    // (ancestorFieldLayout)은 레코드 없이 조상 필드를 전부 저장한다.
     IncompleteLayout,
     // base 사슬에 생성 코덱 표지(RuntimeTypeOps::generatedFieldCodecs)가 없는 레코드가 있다(손
     // 함수표 — 레코드 없이 전부 저장한다).

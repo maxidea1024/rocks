@@ -647,9 +647,13 @@ AudioDeviceContext::EffectsLinkOf(const BusEffectState& state) const noexcept {
         chain.fadeFrames = source.fadeFrames;
         for (uint32 slot = 0; slot < source.count; ++slot) {
             chain.effects[slot] = source.slots[slot].handle;
-            chain.keys[slot] = source.slots[slot].keyEntry != NoBusEntry
-                                   ? BusHandleOf(source.slots[slot].keyEntry)
-                                   : audio::AudioBusHandle{};
+            // 앰비소닉 버스는 key가 될 수 없다(3.55.3절 — 입력이 key).
+            const uint32 keyEntry = source.slots[slot].keyEntry;
+            const bool ambisonicKey =
+                keyEntry != NoBusEntry && keyEntry != MasterBusEntry &&
+                busEntries_[keyEntry].value.format == MixBusFormat::Ambisonics;
+            chain.keys[slot] = keyEntry != NoBusEntry && !ambisonicKey ? BusHandleOf(keyEntry)
+                                                                       : audio::AudioBusHandle{};
         }
     }
 

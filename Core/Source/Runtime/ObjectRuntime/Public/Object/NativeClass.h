@@ -21,9 +21,15 @@
 //   거부한다). Abstract 비트는 T 자신의 C++ 추상 여부로만 정한다.
 // - GC Trace는 native 사슬의 손 Trace를 부르다가 R에서 생성 Trace(GeneratedType<R>::Trace —
 //   상속 필드 포함)를 부르고 멈춘다.
-// - completeFieldLayout은 false다: native 파생의 C++ 상태를 모르므로 그 객체가 들어간 객체
-//   그래프의 저장과 그 타입 노드의 로드는 Unsupported다(GC는 Trace만 쓴다). parallelTraceSafe도
-//   false다(손 Trace는 소유 스레드에서만 부른다).
+// - completeFieldLayout은 false다: native 파생의 C++ 상태(손 Trace 간선 포함)는 metadata에 없다
+//   (GC는 Trace만 쓰고, 패키지 정책 Registry·GC 클러스터는 이 타입을 받지 않는다). 대신 R이
+//   completeFieldLayout이면 ancestorFieldLayout을 true로 둔다 — native 파생은 영속 상태를 더하지
+//   않으므로 그 영속 배치는 R의 배치이고, 객체 그래프는 R의 필드만 저장·복원한다(파생 C++ 멤버는
+//   생성자 값 — Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.6절). 스키마 버전은 R의 버전이다(R을
+//   올리면 이 타입 노드도 같은 버전 판정을 받는다). 그래서 native 파생이 쥔 런타임 상태(C++
+//   멤버·손 Trace 간선)는 저장·복제(undo 스냅샷·Tryout 복제 포함)를 거치면 생성자 값이 된다 —
+//   필요하면 시작 hook에서 다시 만든다. parallelTraceSafe는 false다(손 Trace는 소유 스레드에서만
+//   부른다).
 // - 빌린 thunk와 생성 Trace는 RegisterNativeClass<T>를 인스턴스화한 번역 단위에서 인스턴스화되므로
 //   그 코드 수명은 T의 module lease가 지키고, base 스키마와 enum·struct 의존 레코드는 base 레코드의
 //   dependents가 지킨다(파생이 등록되어 있으면 base의 Unregister는 Busy).
@@ -243,8 +249,9 @@ constexpr TypeId ObjectTypeIdOf() noexcept {
 // 있으면 Busy).
 // - 기반 사슬에 리플렉션 조상이 없으면 필드 없는 스키마다. 리플렉션 조상 R이 있으면 R의 스키마
 //   필드와 생성 함수표를 빌리고(R의 thunk는 Resolve<R>·construction.Get<R>의 IsNativeA 판정이라
-//   파생 객체에 맞다) R의 WorldOnly를 물려받으며 completeFieldLayout·parallelTraceSafe는
-//   false다(이 타입 객체의 그래프 저장은 Unsupported).
+//   파생 객체에 맞다) R의 WorldOnly와 스키마 버전을 물려받으며 completeFieldLayout·
+//   parallelTraceSafe는 false, ancestorFieldLayout은 R의 completeFieldLayout이다(그래프 저장은 R의
+//   필드로 — 위 클래스 설명).
 // - GC Trace는 상속 사슬의 각 native 클래스가 직접 선언한
 //   `void Trace(TraceVisitor&) const noexcept`(접근 지정 무관)를 기반부터 차례로 부르고, 리플렉션
 //   조상이 있으면 그 생성 Trace에서 멈춘다. 사슬의 어느 native 클래스든 Trace라는 이름을 다른
@@ -297,6 +304,7 @@ Result<TypeRegistrationToken> RegisterNativeClass(TypeRegistry& types,
         // 값을 건너뛴다 — Docs/Design/BuildTargets 3.4절 BS2c).
         schema.editorOnlyFieldIds = reflected.editorOnlyFieldIds;
         schema.flags |= reflected.flags & InheritedTypeFlags;
+        schema.version = reflected.version;
         ops.fields = GeneratedType<Reflected>::Ops().fields;
         // 이벤트 필드 연산(EventReflection ED15)도 빌린다(thunk는
         // Resolve·ResolveForWrite<Reflected> — 파생 객체도 받는다).
@@ -311,6 +319,7 @@ Result<TypeRegistrationToken> RegisterNativeClass(TypeRegistry& types,
         schema.subobjectAttachField = reflected.subobjectAttachField;
         ops.subobjects = GeneratedType<Reflected>::Ops().subobjects;
         ops.completeFieldLayout = false;
+        ops.ancestorFieldLayout = GeneratedType<Reflected>::Ops().completeFieldLayout;
         ops.parallelTraceSafe = false;
         ops.hasStrongReferences =
             ops.hasStrongReferences || GeneratedType<Reflected>::Ops().hasStrongReferences;

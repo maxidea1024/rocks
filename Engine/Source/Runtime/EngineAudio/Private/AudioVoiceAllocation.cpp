@@ -389,6 +389,9 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
         }
     }
 
+    // plugin voice·Soundfield는 voice를 받을 때 정한다(라우팅의 external 기본 버스 제외가 쓴다 —
+    // 3.55.5절).
+    DecideSpatialization(record);
     // 라우팅을 먼저 만든다(새 버스는 plan을 게시한 뒤에만 쓴다 — 3.45.8절).
     audio::AudioVoiceRoute route;
     uint32 routeEntries[audio::MaxVoiceSends] = {};
@@ -423,9 +426,17 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     record.resumePending = fadeIn;
 
     // 신호 버스 원본 clip은 남은 길이로 열었으니 늘 0부터다(3.54.3절).
+    // plugin voice의 설정은 voice를 놓을 때까지 voice 칸이 쥔다(분리 voice가 재생보다 오래 산다).
+    audio::AudioVoiceSpatialization spatialization;
+    if (record.pluginVoice) {
+        spatialization.enabled = true;
+        spatialization.settings = playable.attenuation.Value().pluginSettings.Get();
+        spatialization.initial = SpatialParamsFor(record);
+    }
+
     auto play =
         mixer_.PreparePlay(record.voice, clips_[record.clip].id, playable.signalSource ? 0u : start,
-                           playable.looping, ParamsFor(record, now), route);
+                           playable.looping, ParamsFor(record, now), route, spatialization);
     if (!play) {
         (void)mixer_.ReleaseVoice(record.voice);
         ReleaseClipUser(record.clip);
@@ -436,6 +447,8 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
         return StartOutcome::Failed;
     }
 
+    voiceSpatializerSettings_[record.voice.index] =
+        record.pluginVoice ? playable.attenuation.Value().pluginSettings : SpatializerSettingsRef{};
     // 새 voice는 참조가 없으므로 라우팅의 버스 수(≤ MaxVoiceSends)는 늘 들어간다.
     const bool retained = AddVoiceBusRefs(record.voice.index, route, routeEntries);
     ROCKS_ASSERT(retained);
@@ -461,7 +474,8 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     record.voicePaused = false;
     record.pendingStopFade = NoPendingStop;
     // 공간 재생과 ramp 중 재생은 묶음마다 다시 게시한다(PublishParams).
-    record.paramsDirty = record.spatialized || record.volume.IsRamping(RecordNow(record, now)) ||
+    record.paramsDirty = record.spatialized || record.soundfield ||
+                         record.volume.IsRamping(RecordNow(record, now)) ||
                          record.pitch.IsRamping(RecordNow(record, now));
     voiceOwners_[record.voice.index] = slot + 1;
     // 앞에 미룬 Play가 있으면 순서를 지키려고 뒤에 붙인다.
@@ -598,6 +612,7 @@ void AudioDeviceContext::ReleaseDeferredVoice(uint32 slot, uint64 now) noexcept 
     ROCKS_ASSERT(released);
     (void)released;
     ReleaseVoiceBusRefs(record.voice.index);
+    voiceSpatializerSettings_[record.voice.index] = SpatializerSettingsRef{};
     ReleaseClipUser(record.clip);
     voiceOwners_[record.voice.index] = 0;
     RemoveSlot(deferred_, slot);

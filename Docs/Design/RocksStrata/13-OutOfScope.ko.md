@@ -24,6 +24,6 @@
 | SO7 | 선택을 Transaction에 기록할지(UE는 기록한다) | ST4a |
 | SO8 | 도구 스타일 형식(`DockTabStyle` 등)을 `ToolElements`로 옮기기 위한 `StyleSet` 형식 확장 장치(SP-UI11) | UI 세션과, ST2 뒤 |
 | SO9 | `HostKind`에 `Editor`를 더할지. 시작 화면 4장(더하지 않음, `SplashKind`로 구분)과 빌드 타깃 3.1절(더함)이 어긋난다 | 앱 정보·명령줄 구현 때 |
-| SO10 | 에디터 화면 문자열의 지역화 표·키 배치(SP-AP4) | ST3c |
+| SO10 | 에디터 화면 문자열의 지역화 표·키 배치(SP-AP4) — 키·표는 ST3c에서 정함(16.13절). 남은 것: 번역 catalog 파일·culture 설정·실행 중 언어 바꾸기·원문 모으기 도구 | ST3c(키·표), 나머지는 지역화 단계 |
 | SO11 | Editor 그룹 모듈의 기본 시작 단계를 `PostEngineInit`으로 둘지, 모듈마다 명시할지 | ST1c |
 | SO12 | World 쪽 선행 셋(SP-AS2 레벨 패키지, SP-WD1 객체 안정 ID, SP-WD2 필드 편집 경로)을 맡을 세션과 문서 | ST0b |
