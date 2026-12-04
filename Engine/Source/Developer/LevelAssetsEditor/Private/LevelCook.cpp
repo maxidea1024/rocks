@@ -26,6 +26,8 @@ struct LevelCookValues {
     }
 
     BulkDataRef body{};
+    LevelBodyCodec codec = LevelBodyCodec::None;
+    uint64 rawBytes = 0;
     Array<LevelBodyType> types;
     Array<LevelBodySubobject> subobjects;
     Array<SoftObjectRef<>> soft;
@@ -88,6 +90,8 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
 
     LevelAsset& level = *pointer.Value();
     SwapValue(level.body, values.body);
+    SwapValue(level.bodyCodec, values.codec);
+    SwapValue(level.bodyRawBytes, values.rawBytes);
     SwapValue(level.bodyTypes, values.types);
     SwapValue(level.bodySubobjects, values.subobjects);
     SwapValue(level.softReferences, values.soft);
@@ -236,6 +240,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     LevelCookValues values(allocator);
     Array<LevelEntityLevel> editorEntities(allocator);
     BulkDataRef editorBody{};
+    LevelBodyCodec editorCodec = LevelBodyCodec::None;
+    uint64 editorRawBytes = 0;
     usize editorReferences = 0;
     {
         auto borrowed = registry.Resolve<LevelAsset>(access, asset);
@@ -254,6 +260,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
         const LevelAsset& level = *pointer.Value();
         editorBody = level.body;
+        editorCodec = level.bodyCodec;
+        editorRawBytes = level.bodyRawBytes;
         editorReferences = level.assetReferences.Size();
         for (const LevelBodyType& row : level.bodyTypes) {
             if (auto pushed = values.types.TryPushBack(row); !pushed) {
@@ -280,7 +288,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
-    auto editorBytes = context.bulkSource->ReadBulk(editorBody);
+    auto editorStored = context.bulkSource->ReadBulk(editorBody);
+    if (!editorStored) {
+        return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorStored.Error());
+    }
+
+    Array<uint8> editorScratch(allocator);
+    auto editorBytes =
+        DecodeLevelBodyBytes(editorCodec, editorRawBytes, editorStored.Value(), editorScratch);
     if (!editorBytes) {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorBytes.Error());
     }
@@ -384,8 +399,23 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     // Cooked 본문은 sidecar 배치다(sidecar 출력이 없으면 쓰기가 패키지 안으로 돌린다 — 3.4절).
+    // sidecar 항목은 압축이 없으므로 프로필 bulkCodec이 Zstd면 본문 자체를 압축한다(2.6절 본문
+    // codec — 패키지 안 배치는 패키지 bulk codec이 맡는다).
+    Array<uint8> packed(allocator);
+    Span<const uint8> stored = cooked.bytes.View();
+    if (context.sidecar != nullptr && context.profile != nullptr &&
+        context.profile->bulkCodec == CookBulkCodec::Zstd) {
+        if (auto compressed = CompressLevelBodyBytes(cooked.bytes.View(), packed); !compressed) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, compressed.Error());
+        }
+
+        stored = packed.View();
+        values.codec = LevelBodyCodec::Zstd;
+        values.rawBytes = cooked.bytes.Size();
+    }
+
     CookChainedBulkSource bulk(allocator, context.bulkSource);
-    auto body = bulk.Add(cooked.bytes.View(), PackageBulkPlacement::Sidecar);
+    auto body = bulk.Add(stored, PackageBulkPlacement::Sidecar);
     if (!body) {
         return LevelCookFail(context, AssetDiagnosticCode::None, body.Error());
     }
