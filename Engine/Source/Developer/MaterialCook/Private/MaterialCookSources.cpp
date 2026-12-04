@@ -563,6 +563,16 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
         }
     }
 
+    // 사슬이 상한까지 함수 인스턴스면(순환 포함) 기반 함수가 없다(번역이 Unavailable로 진단한다 —
+    // 모으기도 원인을 남긴다).
+    if (instanceCount == MaxReferenceChain) {
+        Log::Warning(LogMaterialCook,
+                     "Material function instance {Asset}: the parent chain exceeds {Limit} steps "
+                     "or loops; the function is not gathered",
+                     AssetId{asset}, static_cast<uint64>(MaxReferenceChain));
+        return Result<void>::Success();
+    }
+
     auto owned = UniquePtr<OwnedGraph>::TryMake(*allocator_, *allocator_);
     if (!owned) {
         return Result<void>::Failure(owned.Error());

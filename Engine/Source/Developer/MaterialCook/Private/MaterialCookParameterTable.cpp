@@ -168,9 +168,27 @@ ParameterTable::Scan(const ParameterTableInputs& inputs, const nodegraph::GraphD
     return ScanResult::Success(&scans_[scans_.Size() - 1]);
 }
 
-Result<bool> ParameterTable::Merge(const ParameterTableInputs& inputs, const NodeValue& node,
-                                   AssetId owner, material::ParameterScopeKind kind, Guid layer,
-                                   Span<const Guid> callPath) noexcept {
+Result<bool> ParameterTable::Merge(
+    const ParameterTableInputs& inputs, const NodeValue& node, AssetId owner,
+    material::ParameterScopeKind kind, Guid layer, Span<const Guid> callPath,
+    const material::MaterialFunctionParameterOverride* functionOverride) noexcept {
+    // 함수 인스턴스 override면 그 값이 기본값이다(텍스처는 대상 AssetId).
+    double defaults[material::MaterialParameterComponents];
+    Guid texture = node.texture;
+    for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+        defaults[index] = node.defaults[index];
+    }
+
+    if (functionOverride != nullptr) {
+        if (node.type == material::MaterialParameterType::Texture) {
+            texture = functionOverride->texture;
+        } else {
+            for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+                defaults[index] = functionOverride->values[index];
+            }
+        }
+    }
+
     if (node.curveMissing) {
         Log::Error(LogMaterialCook,
                    "Material {Asset}: the curve {Curve} of parameter node {Node} in {Owner} is not "
@@ -198,9 +216,9 @@ Result<bool> ParameterTable::Merge(const ParameterTableInputs& inputs, const Nod
 
         entry.type = node.type;
         entry.primitiveDataIndex = node.primitiveDataIndex;
-        entry.texture = node.texture;
+        entry.texture = texture;
         for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
-            entry.defaults[index] = node.defaults[index];
+            entry.defaults[index] = defaults[index];
         }
 
         if (auto inserted = entries_.TryInsert(Move(entry), at); !inserted) {
@@ -213,9 +231,9 @@ Result<bool> ParameterTable::Merge(const ParameterTableInputs& inputs, const Nod
     Entry& existing = entries_[at];
     bool same =
         existing.type == node.type && NameTextEquals(existing.name.View(), node.name.View()) &&
-        existing.primitiveDataIndex == node.primitiveDataIndex && existing.texture == node.texture;
+        existing.primitiveDataIndex == node.primitiveDataIndex && existing.texture == texture;
     for (usize index = 0; same && index < material::MaterialParameterComponents; ++index) {
-        same = SameBits(existing.defaults[index], node.defaults[index]);
+        same = SameBits(existing.defaults[index], defaults[index]);
     }
 
     if (!same) {
@@ -266,11 +284,51 @@ Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
         }
     }
 
+    // 함수 인스턴스 override 출처면 그 snapshot 표에서 값을 다시 읽는다(12.9절 MS6c 3항).
+    const material::MaterialGraphSnapshot* overrides = nullptr;
+    if (!(origin.overrideFunction == Guid{})) {
+        overrides = inputs.sources->FindFunction(origin.overrideFunction);
+        if (overrides == nullptr) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: the function instance {Function} that overrides "
+                       "parameter {Parameter} is not among the gathered sources",
+                       inputs.rootAsset, AssetId{origin.overrideFunction}, origin.parameterId);
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (origin.overrideCalls > origin.callPath.Size()) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: the override of parameter {Parameter} names {Calls} "
+                       "calls but its call path has {Length}",
+                       inputs.rootAsset, origin.parameterId,
+                       static_cast<uint64>(origin.overrideCalls),
+                       static_cast<uint64>(origin.callPath.Size()));
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 위에서 overrideCalls ≤ callPath 길이를 확인했다(override가 없으면 0 — 빈 범위).
+    const usize calls = overrides != nullptr ? static_cast<usize>(origin.overrideCalls) : 0;
+    const Span<const Guid> relative =
+        origin.callPath.View().Slice(origin.callPath.Size() - calls, calls);
     bool conflict = false;
     usize at = low;
     for (; at < nodes.Size() && nodes[at].parameterId == origin.parameterId; ++at) {
-        auto merged =
-            Merge(inputs, nodes[at], owner, origin.scope, origin.layer, origin.callPath.View());
+        const material::MaterialFunctionParameterOverride* functionOverride = nullptr;
+        if (overrides != nullptr) {
+            functionOverride = material::FindMaterialFunctionParameterOverride(
+                overrides->overrides, origin.parameterId, relative, nodes[at].type);
+            if (functionOverride == nullptr) {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset}: the override of parameter {Parameter} in function "
+                           "instance {Function} is not in its override table",
+                           inputs.rootAsset, origin.parameterId, AssetId{origin.overrideFunction});
+                return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        auto merged = Merge(inputs, nodes[at], owner, origin.scope, origin.layer,
+                            origin.callPath.View(), functionOverride);
         if (!merged) {
             return merged;
         }
@@ -290,7 +348,10 @@ Result<bool> ParameterTable::AddOrigin(const ParameterTableInputs& inputs,
 
 Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs) noexcept {
     bool conflict = false;
-    const auto add = [&](const nodegraph::GraphDocument& document, AssetId owner) noexcept {
+    // 함수 인스턴스 snapshot은 자기 표의 빈 callPath 항목을 적용한다(12.9절 MS6c 3항 — UE는 최상위
+    // 함수 override가 든 cached 값).
+    const auto add = [&](const nodegraph::GraphDocument& document, AssetId owner,
+                         Span<const material::MaterialFunctionParameterOverride> table) noexcept {
         auto scanned = Scan(inputs, document, owner);
         if (!scanned) {
             return Result<void>::Failure(scanned.Error());
@@ -302,7 +363,9 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
             }
 
             auto merged = Merge(inputs, node, owner, material::ParameterScopeKind::Global, Guid{},
-                                Span<const Guid>());
+                                Span<const Guid>(),
+                                material::FindMaterialFunctionParameterOverride(
+                                    table, node.parameterId, Span<const Guid>(), node.type));
             if (!merged) {
                 return Result<void>::Failure(merged.Error());
             }
@@ -313,7 +376,7 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
         return Result<void>::Success();
     };
 
-    if (auto added = add(*inputs.root, inputs.rootAsset); !added) {
+    if (auto added = add(*inputs.root, inputs.rootAsset, {}); !added) {
         return Result<bool>::Failure(added.Error());
     }
 
@@ -323,7 +386,8 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
             continue;
         }
 
-        if (auto added = add(*snapshot.document, AssetId{snapshot.asset}); !added) {
+        if (auto added = add(*snapshot.document, AssetId{snapshot.asset}, snapshot.overrides);
+            !added) {
             return Result<bool>::Failure(added.Error());
         }
     }

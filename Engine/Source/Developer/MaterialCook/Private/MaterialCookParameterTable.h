@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialFunctionParameterOverride.h>
 #include <MaterialCompiler/MaterialIrParameterOrigin.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCook/MaterialCookSources.h>
@@ -144,9 +145,11 @@ private:
                                      AssetId owner) noexcept;
 
     // node를 키 부품의 항목으로 더하거나 같은 키 항목과 대조한다(다르면 충돌 true와 Log Error).
-    Result<bool> Merge(const ParameterTableInputs& inputs, const NodeValue& node, AssetId owner,
-                       material::ParameterScopeKind kind, Guid layer,
-                       Span<const Guid> callPath) noexcept;
+    // functionOverride가 있으면 node 기본값 대신 그 값(텍스처는 대상)이다(12.9절 MS6c 3항).
+    Result<bool>
+    Merge(const ParameterTableInputs& inputs, const NodeValue& node, AssetId owner,
+          material::ParameterScopeKind kind, Guid layer, Span<const Guid> callPath,
+          const material::MaterialFunctionParameterOverride* functionOverride) noexcept;
 
     Allocator* allocator_;
     Array<Entry> entries_;
