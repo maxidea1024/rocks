@@ -71,6 +71,12 @@
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.h>
+#include <MaterialSchema/Nodes/Functions/LayerOutputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/LayerOutputProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Switches/SamplerBudgetSwitchProperties.generated.h>
 #include <MaterialSchema/Nodes/Switches/SamplerBudgetSwitchProperties.h>
@@ -1062,8 +1068,8 @@ constexpr auto NoEdit = [](ObjectRegistry&, MaterialInstance&) noexcept { return
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를
 // 쓴다(12.9절 MS6b2). 변형이 아닌 자식은 빈 Record, 루트 기본값으로 되돌린 자식·루트 그래프에 없는
 // static 키·StaticEnum만인 변형은 자기 집합이 루트와 같은 집합 id다. trait·사용 대상 변형은
-// traits·정점 입력(추가·루트 선언 제거)이 바뀐다. 레이어 스택 override는 자기든 조상이든
-// MaterialStaticVariantPending 경고 뒤 빈 Record다.
+// traits·정점 입력(추가·루트 선언 제거)이 바뀐다. 레이어 노드가 없는 루트의 레이어 스택 override는
+// 무시되고 그 아래 static 변형은 그대로다(12.10절 MS7a 1항).
 TEST(MaterialCook_InstanceStaticVariantCooks) {
     VariantScene variants;
     REQUIRE(variants.ready);
@@ -1157,22 +1163,18 @@ TEST(MaterialCook_InstanceStaticVariantCooks) {
     CHECK(hasInput(*rootRecord));
     CHECK(hasInput(*records[0]));
     CHECK(!hasInput(*records[3]));
+    // 레이어 노드가 없는 루트의 레이어 스택 override는 무시한다(12.10절 MS7a 1항 — Warning Log).
     CHECK(records[4]->sets.IsEmpty());
-    REQUIRE(outs[4].warnings.Size() == 1);
-    CHECK(outs[4].warnings[0].code == AssetDiagnosticCode::MaterialStaticVariantPending);
-    CHECK(outs[4].warnings[0].related == asset_test::FixedId(MaterialIdValue));
     // 루트 그래프에 없는 static 키는 번역 입력이 비어 루트와 같은 집합이다.
     REQUIRE(records[5]->sets.Size() == 1);
     CHECK(records[5]->sets[0].shaderSetId == rootSet);
     REQUIRE(records[6]->sets.Size() == 1);
     CHECK(records[6]->sets[0].shaderSetId == rootSet);
-    // 조상의 레이어 override는 변형 쿠킹을 막고 그 조상을 related로 알린다.
-    CHECK(records[7]->sets.IsEmpty());
-    REQUIRE(outs[7].warnings.Size() == 1);
-    CHECK(outs[7].warnings[0].code == AssetDiagnosticCode::MaterialStaticVariantPending);
-    CHECK(outs[7].warnings[0].related == asset_test::FixedId(VariantScene::FirstIdValue + 4));
+    // 그 아래 static 변형은 그대로 쿠킹된다(변형 0과 같은 상수 가지).
+    REQUIRE(records[7]->sets.Size() == 1);
+    CHECK(records[7]->sets[0].shaderSetId == records[0]->sets[0].shaderSetId);
     for (usize index = 0; index < VariantScene::Count; ++index) {
-        CHECK(index == 4 || index == 7 || outs[index].warnings.IsEmpty());
+        CHECK(outs[index].warnings.IsEmpty());
     }
 
     // 에디터 객체는 그대로다(쓰기 동안만 채운다).
@@ -1245,6 +1247,156 @@ TEST(MaterialCook_InstanceStaticVariantCooks) {
         permutation.parameters.View(), permutation.artifacts.View(),
         permutation.formatArtifacts.View(), cookedRoot->referencedTextures.Size(),
         cookedRoot->parameterCollections.Size()));
+}
+
+// 인스턴스 레이어 스택 override(12.10절 MS7a 1–4항): 루트가 AttributeLayers(L1 = 낮은 상수
+// 레이어)의 BaseColor를 Emissive로 낸다. 자기 레이어(높은 상수)로 끊은 인스턴스는 변형이라 루트와
+// 다른 셰이더 집합을 쿠킹하고(레이어 함수를 모은다), 부모 레이어에 그대로 연결한 인스턴스는 빈
+// Record다.
+TEST(MaterialCook_InstanceLayerStackVariant) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    NamePool& names = *registry.Names();
+    const ObjectAccessContext access = registry.OwnerAccess();
+    constexpr uint64 LowLayerIdValue = 0xa30;
+    constexpr uint64 HighLayerIdValue = 0xa31;
+    constexpr uint64 OverriddenIdValue = 0xa32;
+    constexpr uint64 LinkedIdValue = 0xa33;
+    constexpr Guid LayerOutputId{0x68, 3};
+    constexpr Guid LayerId{0x69, 1};
+    constexpr Guid LayersNodeId{0x11, 20};
+    constexpr Guid BreakNodeId{0x11, 21};
+    const uint64 ids[4] = {LowLayerIdValue, HighLayerIdValue, OverriddenIdValue, LinkedIdValue};
+    RootRef<Package> packages[4];
+    ObjectHandle handles[4];
+    for (usize index = 0; index < 4; ++index) {
+        auto made =
+            NewPackage(registry, access, asset_test::FixedId(ids[index]), PackageKind::Editor);
+        REQUIRE(made);
+        packages[index] = Move(made.Value());
+        REQUIRE(scene.opener.Add(asset_test::FixedId(ids[index]), packages[index].Handle()));
+        handles[index] =
+            index < 2 ? asset_test::Make<MaterialFunction>(registry,
+                                                           GeneratedType<MaterialFunction>::Id(),
+                                                           packages[index].Handle(), "")
+                      : asset_test::Make<MaterialInstance>(registry,
+                                                           GeneratedType<MaterialInstance>::Id(),
+                                                           packages[index].Handle(), "");
+        REQUIRE(!handles[index].IsNull());
+    }
+
+    // 상수 레이어 함수: Constant → MakeAttributes(BaseColor) → LayerOutput.
+    const auto buildLayer = [&](ObjectHandle function, float value) noexcept {
+        return asset_test::WithBorrow<MaterialFunction>(
+            registry, function, [&](MaterialFunction& graph) noexcept {
+                graph.usage = material::MaterialFunctionUsage::Layer;
+                graph.graph.domain = names.TryIntern("MaterialFunction").Value();
+                graph.graph.mainGraph = FunctionGraphId;
+                nodegraph::Graph main(registry.ObjectAllocator());
+                main.id = FunctionGraphId;
+                if (!graph.graph.graphs.TryPushBack(Move(main))) {
+                    return false;
+                }
+
+                material::ConstantProperties constant;
+                constant.r = value;
+                material::LayerOutputProperties output(registry.ObjectAllocator());
+                output.outputName = names.TryIntern("Result").Value();
+                output.id = LayerOutputId;
+                const Guid constantNode{0x12, 30};
+                const Guid makeNode{0x12, 31};
+                const Guid outputNode{0x12, 32};
+                return scene.AddNode(graph.graph, constantNode, "Material.Constant", &constant) &&
+                       scene.AddNode<material::ConstantProperties>(
+                           graph.graph, makeNode, "Material.MakeAttributes", nullptr) &&
+                       scene.AddNode(graph.graph, outputNode, "Material.LayerOutput", &output) &&
+                       scene.Connect(graph.graph, constantNode, "Result", makeNode, "BaseColor") &&
+                       scene.Connect(graph.graph, makeNode, "Result", outputNode, "A");
+            });
+    };
+    REQUIRE(buildLayer(handles[0], 0.25f));
+    REQUIRE(buildLayer(handles[1], 0.75f));
+    // 루트: AttributeLayers(L1 = 낮은 레이어) → BreakAttributes → Unlit Emissive.
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            material::AttributeLayersProperties layers(registry.ObjectAllocator());
+            material::LayerStackLayer layer(registry.ObjectAllocator());
+            layer.layerId = LayerId;
+            layer.layer.assetId = asset_test::FixedId(LowLayerIdValue);
+            if (!layers.defaultLayers.layers.TryPushBack(Move(layer)) ||
+                !scene.AddNode(value.graph, LayersNodeId, "Material.AttributeLayers", &layers) ||
+                !scene.AddNode<material::ConstantProperties>(value.graph, BreakNodeId,
+                                                             "Material.BreakAttributes", nullptr) ||
+                !scene.Connect(value.graph, LayersNodeId, "Result", BreakNodeId,
+                               "MaterialAttributes")) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.toNode == UnlitNodeId) {
+                    edge.fromNode = BreakNodeId;
+                    edge.fromPin = names.TryIntern("BaseColor").Value();
+                }
+            }
+
+            return true;
+        }));
+    REQUIRE(scene.Sync());
+    // 인스턴스: 자기 레이어(높은 상수)로 끊음 / 부모 레이어에 연결.
+    const auto setLayers = [&](ObjectHandle instance, MaterialLayerLinkState link,
+                               ObjectHandle function) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            registry, instance, [&](MaterialInstance& value) noexcept {
+                if (!registry.SetReference(access, instance, value.parent, scene.material)) {
+                    return false;
+                }
+
+                value.overridesLayerStack = true;
+                auto at = registry.AddElement(access, instance, value.layerStack.layers);
+                if (!at) {
+                    return false;
+                }
+
+                MaterialLayerEntry& entry = value.layerStack.layers[at.Value()];
+                entry.layerId = LayerId;
+                entry.linkState = link;
+                return function.IsNull() ||
+                       registry
+                           .SetElementReference(access, instance, value.layerStack.layers,
+                                                at.Value(), entry.layer, function)
+                           .IsOk();
+            });
+    };
+    REQUIRE(setLayers(handles[2], MaterialLayerLinkState::UnlinkedFromParent, handles[1]));
+    REQUIRE(setLayers(handles[3], MaterialLayerLinkState::LinkedToParent, ObjectHandle{}));
+
+    MaterialShaderBundleTable table(scene.env.allocator);
+    CookOut root(scene.env.allocator);
+    REQUIRE(scene.Cook(root, nullptr, false, &table));
+    MaterialCookProcessor materials(scene.env.allocator,
+                                    Span<const shader::ShaderFormatFacts>(scene.formats), nullptr);
+    materials.SetBundleTable(&table);
+    MaterialInstanceCookProcessor instances(materials);
+    const ContentHash cookKey = ContentHasher::Hash(Span<const uint8>());
+    for (usize index = 2; index < 4; ++index) {
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(packages[index].Handle(), ids[index], out);
+        REQUIRE(instances.Cook(context));
+        CHECK(out.warnings.IsEmpty());
+    }
+
+    const MaterialShaderBundleRecord* rootRecord =
+        table.Find(asset_test::FixedId(MaterialIdValue), cookKey);
+    const MaterialShaderBundleRecord* overridden =
+        table.Find(asset_test::FixedId(OverriddenIdValue), cookKey);
+    const MaterialShaderBundleRecord* linked =
+        table.Find(asset_test::FixedId(LinkedIdValue), cookKey);
+    REQUIRE(rootRecord != nullptr && overridden != nullptr && linked != nullptr);
+    REQUIRE(rootRecord->sets.Size() == 1);
+    REQUIRE(overridden->sets.Size() == 1);
+    CHECK(overridden->sets[0].shaderSetId != rootRecord->sets[0].shaderSetId);
+    CHECK(linked->sets.IsEmpty());
 }
 
 // static 변형 판정(UE InitStaticPermutation): 부모가 있어야 하고, 기본 속성은
@@ -1376,7 +1528,7 @@ TEST(MaterialCook_StaticVariantInputs) {
     CHECK(inputs.addedVertexInputs[0] == second.Value());
     REQUIRE(inputs.removedVertexInputs.Size() == 1);
     CHECK(inputs.removedVertexInputs[0] == first.Value());
-    CHECK(inputs.layered.IsNull());
+    CHECK(!inputs.overridesLayers);
 
     // 테셀레이션은 루트 traits.displacement 값과 비교한다(루트가 켰으면 켬 override는 변형이
     // 아니고 끔 override는 변형이다).

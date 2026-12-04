@@ -7,6 +7,8 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/ParameterKey.h>
 #include <MaterialSchema/VertexInputUsage.h>
@@ -88,12 +90,26 @@ Result<bool> FindInParents(ObjectRegistry& registry, const ObjectAccessContext& 
     return Result<bool>::Success(false);
 }
 
-// list[at]의 parameterId가 list 앞쪽에 이미 있는가(한 인스턴스 안의 같은 parameterId는 처음 것만
-// 본다 — 번역이 parameterId로 찾는다).
+// 두 override 키가 같은 static 키인가(parameterId, 레이어 scope면 그 scope·layer까지 — 번역 조회와
+// 같은 기준, 12.10절 MS7a0).
+bool SameStaticKey(const material::ParameterKey& left,
+                   const material::ParameterKey& right) noexcept {
+    material::MaterialStaticParameterValue a;
+    a.parameterId = left.parameterId;
+    a.scope = left.scope.kind;
+    a.layer = left.scope.layer;
+    material::MaterialStaticParameterValue b;
+    b.parameterId = right.parameterId;
+    b.scope = right.scope.kind;
+    b.layer = right.scope.layer;
+    return material::SameStaticParameterKey(a, b);
+}
+
+// list[at]의 static 키가 list 앞쪽에 이미 있는가(한 인스턴스 안의 같은 키는 처음 것만 본다).
 template <typename List>
 bool EarlierKey(const List& list, usize at) noexcept {
     for (usize earlier = 0; earlier < at; ++earlier) {
-        if (list[earlier].key.parameterId == list[at].key.parameterId) {
+        if (SameStaticKey(list[earlier].key, list[at].key)) {
             return true;
         }
     }
@@ -116,7 +132,7 @@ Result<bool> StaticChanges(ObjectRegistry& registry, const ObjectAccessContext& 
         bool equal = false;
         auto found = FindInParents(registry, access, chain, [&](const MaterialInstance& parent) {
             for (const auto& item : members(parent)) {
-                if (item.key.parameterId == own[at].key.parameterId) {
+                if (SameStaticKey(item.key, own[at].key)) {
                     equal = same(own[at], item);
                     return true;
                 }
@@ -350,9 +366,16 @@ Result<void> AddUsageDecisions(const material::MaterialTraitOverrides& from,
 // 인스턴스 하나의 static 값을 아직 없는 (parameterId, 종류)에 더한다(같은 인스턴스 안은 처음 것).
 Result<void> AddStatics(const MaterialInstance& from,
                         Array<material::MaterialStaticParameterValue>& out) noexcept {
-    const auto add = [&](const material::MaterialStaticParameterValue& value) noexcept {
+    const auto add = [&](material::MaterialStaticParameterValue value,
+                         const material::ParameterKey& key) noexcept {
+        // 레이어 scope 키는 그 레이어에만 건다(12.10절 MS7a0).
+        if (material::IsLayerStaticScope(key.scope.kind)) {
+            value.scope = key.scope.kind;
+            value.layer = key.scope.layer;
+        }
+
         for (const material::MaterialStaticParameterValue& existing : out) {
-            if (existing.parameterId == value.parameterId && existing.kind == value.kind) {
+            if (material::SameStaticParameterKey(existing, value)) {
                 return Result<void>::Success();
             }
         }
@@ -370,7 +393,7 @@ Result<void> AddStatics(const MaterialInstance& from,
         value.parameterId = item.key.parameterId;
         value.kind = material::MaterialStaticParameterKind::Bool;
         value.value = item.value;
-        if (auto added = add(value); !added) {
+        if (auto added = add(value, item.key); !added) {
             return added;
         }
     }
@@ -383,7 +406,7 @@ Result<void> AddStatics(const MaterialInstance& from,
         value.mask[1] = item.g;
         value.mask[2] = item.b;
         value.mask[3] = item.a;
-        if (auto added = add(value); !added) {
+        if (auto added = add(value, item.key); !added) {
             return added;
         }
     }
@@ -402,7 +425,8 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
     out.statics.Clear();
     out.addedVertexInputs.Clear();
     out.removedVertexInputs.Clear();
-    out.layered = ObjectHandle{};
+    out.layers.Clear();
+    out.overridesLayers = false;
     if (instance.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -464,12 +488,6 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
             return added;
         }
 
-#if ROCKS_WITH_EDITOR_DATA
-        if (out.layered.IsNull() && value.Value()->overridesLayerStack) {
-            out.layered = instances[at];
-        }
-#endif
-
         if (engineDefault) {
             continue;
         }
@@ -493,6 +511,22 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
         }
 
         ApplyTraitOverrides(value.Value()->traitOverrides, out.traits);
+    }
+
+    // 유효 레이어 스택과 루트 기본 목록과 다른가다(12.10절 MS7a 1·3항).
+    auto layered = ResolveMaterialLayerStack(registry, access, instance, out.layers);
+    if (!layered) {
+        return Result<void>::Failure(layered.Error());
+    }
+
+    if (layered.Value()) {
+        Array<material::MaterialLayerOverride> rootLayers(out.layers.GetAllocator());
+        auto rooted = ResolveMaterialLayerStack(registry, access, parents.root, rootLayers);
+        if (!rooted) {
+            return Result<void>::Failure(rooted.Error());
+        }
+
+        out.overridesLayers = !SameMaterialLayerStacks(out.layers.View(), rootLayers.View());
     }
 
     return Result<void>::Success();
@@ -520,9 +554,27 @@ Result<bool> IsMaterialStaticVariant(ObjectRegistry& registry, const ObjectAcces
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 레이어 스택 override는 MS7이다(그때까지 변형 — MaterialStaticVariantPending).
+    // 레이어 스택 override는 유효 스택이 부모의 유효 스택과 다르면 변형이다(12.10절 MS7a 2항).
     if (self.overridesLayerStack) {
-        return Result<bool>::Success(true);
+        SystemAllocator scratch;
+        Array<material::MaterialLayerOverride> own(scratch);
+        Array<material::MaterialLayerOverride> parentLayers(scratch);
+        auto mine = ResolveMaterialLayerStack(registry, access, instance, own);
+        if (!mine) {
+            return Result<bool>::Failure(mine.Error());
+        }
+
+        if (mine.Value()) {
+            auto theirs =
+                ResolveMaterialLayerStack(registry, access, self.parent.Handle(), parentLayers);
+            if (!theirs) {
+                return Result<bool>::Failure(theirs.Error());
+            }
+
+            if (!SameMaterialLayerStacks(own.View(), parentLayers.View())) {
+                return Result<bool>::Success(true);
+            }
+        }
     }
 #endif
 

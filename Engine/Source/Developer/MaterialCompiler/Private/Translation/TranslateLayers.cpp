@@ -211,7 +211,16 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
                                                definition->propertiesSchema());
         Result<void> read =
             reader ? Result<void>::Success() : Result<void>::Failure(reader.Error());
-        if (read) {
+        // 인스턴스 유효 레이어 스택은 주 그래프 레이어 노드에만 건다(12.10절 MS7a 3항 — 사본이면
+        // origin이 있다).
+        const bool overridden = input_.overridesLayers && origins_.Find(node.id) == nullptr;
+        for (usize at = 0; read && overridden && at < input_.layers.Size(); ++at) {
+            const MaterialLayerOverride& layer = input_.layers[at];
+            read = entries.TryPushBack(LayerEntry{layer.layerId, layer.layer, layer.blend,
+                                                  layer.visible || input_.allStaticBranches});
+        }
+
+        if (read && !overridden) {
             auto defaults = reader.Value().OpenStruct("defaultLayers",
                                                       GeneratedType<LayerStackDefaults>::Schema());
             auto list = defaults ? defaults.Value().OpenStructArray(
