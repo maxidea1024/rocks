@@ -144,7 +144,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 | `SPropertyEditorStruct`, 수학 구조체 사용자 정의(FVector → `SNumericVectorInputBox`) | 구조체 펼침, 벡터 한 줄 표시 | **없음** |
 | `SPropertyEditorEditInline` | instanced 하위 객체의 클래스 선택 + 펼침 | **없음** |
 | `SPropertyEditorOptional` | Optional 값 설정·해제 | **없음** |
-| `SResetToDefaultPropertyEditor`·`SResetToDefaultMenu` (`PE/Public/`) | 기본값으로 되돌리기 화살표 | **없음** |
+| `SResetToDefaultPropertyEditor`·`SResetToDefaultMenu` (`PE/Public/`) | 기본값으로 되돌리기 화살표 | `ResetToDefaultButton`(34.4 — UW4d2b). 메뉴형 `SResetToDefaultMenu`는 디테일 패널(35장)에서 |
 | `PropertyCustomizationHelpers::Make*Button` (`PropertyCustomizationHelpers.h:156-186`) | Add·Remove·Clear·Browse·UseSelected·InsertDeleteDuplicate 같은 작은 아이콘 버튼 | **없음** |
 | `PropertyEditorCopyPaste`·`PropertyEditorClipboard` (`PE/Public/`) | 행 복사·붙여넣기 | **없음** |
 

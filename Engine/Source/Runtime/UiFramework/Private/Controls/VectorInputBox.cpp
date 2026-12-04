@@ -148,6 +148,22 @@ Result<void> VectorInputBox::RefreshLabel(uint32 component) noexcept {
     return entry->SetLabel(bar.Value(), NumericLabelLocation::Inside, VectorLabelPadding);
 }
 
+Result<void> VectorInputBox::SetAllowSpin(bool allow) noexcept {
+    for (uint32 i = 0; i < options_.componentCount; ++i) {
+        NumericEntryBox* entry = Entry(i);
+        if (!entry) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        auto set = entry->SetAllowSpin(allow);
+        if (!set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 uint32 VectorInputBox::ComponentCount() const noexcept {
     return options_.componentCount;
 }

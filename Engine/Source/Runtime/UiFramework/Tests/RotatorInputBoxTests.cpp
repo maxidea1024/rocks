@@ -193,4 +193,21 @@ TEST(UiFramework_RotatorInputBoxSpinsByDefault) {
     bench.app.Shutdown();
 }
 
+TEST(UiFramework_RotatorInputBoxToolTipNamesTheAxis) {
+    SystemAllocator allocator;
+    RotatorBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.rotator->SetRotator(Rotator<double>(10.0, 20.0, 30.0)));
+    REQUIRE(bench.Layout());
+    // 이름은 툴팁 앞말로만 쓴다("Roll: 값" — UE 171–178·204행).
+    const StringView names[RotatorComponentCount] = {"Roll: ", "Pitch: ", "Yaw: "};
+    for (uint32 c = 0; c < RotatorComponentCount; ++c) {
+        auto tip = bench.rotator->Vector()->Entry(c)->MakeToolTip();
+        REQUIRE(tip);
+        CHECK(bench.shaper->last.View().StartsWith(names[c]));
+    }
+
+    bench.app.Shutdown();
+}
+
 } // namespace rocks::ui
