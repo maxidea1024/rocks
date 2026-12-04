@@ -23,7 +23,7 @@ constexpr usize ScalarBytes = 8;
 constexpr usize StringHeaderBytes = 4;
 constexpr usize RefBytes = 13 + 64; // 종류·이름·보조·인자 + id·owner·getter·setter(형식 10)
 // 형식 12: TYPE 항목 표지·ID, TYPE 필드 타입 표기·ID·attribute·대상 둘.
-constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount + 1 + 16;
+constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount + 1 + 16 + 4;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
 constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
 constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16;
@@ -190,6 +190,7 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU8(type.flags);
             writer.WriteU64LE(type.id.high);
             writer.WriteU64LE(type.id.low);
+            writer.WriteU32LE(type.defaultFunction);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.typeFields.Size()));
@@ -567,6 +568,7 @@ private:
             type.flags = reader.ReadU8();
             type.id.high = reader.ReadU64LE();
             type.id.low = reader.ReadU64LE();
+            type.defaultFunction = reader.ReadU32LE();
         }
 
         if (!Count(reader, TypeEntryFieldBytes, count) || !Resize(out_.typeFields, count)) {
@@ -803,6 +805,72 @@ public:
     explicit Verifier(const BytecodeModule& module) noexcept : module_(module) {
     }
 
+    // struct 기본값 함수(형식 13 — ScriptRuntime 12절 EI2f8e3b)의 모양이다: 이 모듈이 선언한
+    // struct만 (선언 표지 — 다른 모듈 struct 항목에 이 모듈 함수를 싣지 않는다), 함수 범위 안,
+    // 매개변수 없음, 결과는 Buf 1 slot, 본문에 SL 상수식(§3.11 — 멤버 초기값)이 낼 수 없는
+    // 명령(필드·문맥·호출· 이벤트·대기·형 변환 검사)이 없다. 상수식이 내는 host 조회 — 엔진 struct
+    // 기본값(`NEWS` InitializeStruct), 검증 리터럴(`NEWLIT`), 언어 라이브러리(`CALLL` —
+    // Math.Radians·Degrees)는 엔진 상태를 바꾸지 않는 조회라 받는다(host 등록이 부르는 함수 — 결과
+    // 모양은 host가 TYPE과 대조한다).
+    bool DefaultFunctionValid(const BytecodeType& type) const noexcept {
+        if (type.defaultFunction == NoBytecodeIndex) {
+            return true;
+        }
+
+        if (type.kind != BytecodeTypeKind::Struct || (type.flags & BytecodeTypeDeclared) == 0 ||
+            type.defaultFunction >= module_.functions.Size()) {
+            return false;
+        }
+
+        const BytecodeFunction& function = module_.functions[type.defaultFunction];
+        for (const uint16 parameters : function.parameters) {
+            if (parameters != 0) {
+                return false;
+            }
+        }
+
+        if (function.returnBank != static_cast<uint8>(BytecodeBank::Buf) ||
+            function.returnSlots != 1 ||
+            usize(function.firstWord) + function.wordCount > module_.words.Size()) {
+            return false;
+        }
+
+        for (uint32 at = function.firstWord; at < function.firstWord + function.wordCount; ++at) {
+            const uint32 op = module_.words[at] & 0xFF;
+            if (op >= static_cast<uint32>(Opcode::Count)) {
+                return false;
+            }
+
+            switch (static_cast<Opcode>(op)) {
+            case Opcode::GetFS:
+            case Opcode::GetFR:
+            case Opcode::GetFB:
+            case Opcode::SetFS:
+            case Opcode::SetFR:
+            case Opcode::SetFB:
+            case Opcode::GetCtx:
+            case Opcode::Call:
+            case Opcode::CallV:
+            case Opcode::CallN:
+            case Opcode::CallRpc:
+            case Opcode::CallW:
+            case Opcode::Emit:
+            case Opcode::Await:
+            case Opcode::WaitEv:
+            case Opcode::Cast:
+                return false;
+            default:
+                break;
+            }
+
+            if (InfoOf(static_cast<Opcode>(op)).extra) {
+                ++at; // EXTRA 단어는 명령이 아니다
+            }
+        }
+
+        return true;
+    }
+
     BytecodeRejection Run() noexcept {
         const usize strings = module_.stringOffsets.Size();
         if (module_.stringLengths.Size() != strings ||
@@ -931,6 +999,13 @@ public:
             if (const BytecodeRejection rejection = Function(module_.functions[index]);
                 rejection.error != BytecodeLoadError::None) {
                 return rejection;
+            }
+        }
+
+        // TYPE struct 기본값 함수(형식 13 — 함수 검사 뒤: 함수 표의 사유가 먼저다).
+        for (const BytecodeType& type : module_.types) {
+            if (!DefaultFunctionValid(type)) {
+                return Reject(BytecodeLoadError::BadTable);
             }
         }
 

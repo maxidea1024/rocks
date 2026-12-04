@@ -738,6 +738,16 @@ uint32 BytecodeEncoder::TypeTable(uint32 symbol) noexcept {
     return index;
 }
 
+bool BytecodeEncoder::SetStructDefault(uint32 symbol, uint32 function) noexcept {
+    const uint32 index = TypeTable(symbol);
+    if (index == NoBytecodeIndex) {
+        return checker_.binder_.error_ == ErrorCode::None;
+    }
+
+    out_.types[index].defaultFunction = function;
+    return true;
+}
+
 uint32 BytecodeEncoder::CallRef(uint32 callee, uint8 sub, uint32 types, Opcode& op) noexcept {
     const Symbol& entry = c_.symbols_[callee];
     if (sub == IrCallRpc) {
@@ -1508,7 +1518,10 @@ bool BytecodeEncoder::Encode(const IrFunction& function, uint32 index, StringVie
     // 반환 모양: 함수 반환 타입의 bank와 slot 수(handler·void는 slot 0).
     const uint32 signature =
         function.symbol == NoSymbol ? NoSignature : c_.symbols_[function.symbol].signature;
-    const uint32 returns = signature == NoSignature ? NoType : c_.signatures_[signature].returnType;
+    // 심볼 없는 struct 기본값 함수는 IR 함수의 반환 타입이다(형식 13).
+    const uint32 returns = signature == NoSignature
+                               ? (function.returnType != 0 ? function.returnType : NoType)
+                               : c_.signatures_[signature].returnType;
     const IrLayout layout = IrBuilder::Layout(checker_, returns);
     result.returnBank = static_cast<uint8>(BankIndex(layout.bank));
     result.returnSlots = static_cast<uint8>(layout.slots);

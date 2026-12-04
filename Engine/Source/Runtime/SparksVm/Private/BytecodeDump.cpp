@@ -92,6 +92,12 @@ public:
             // 형식 12: 선언 표지와 0이 아닌 TypeId.
             out_.Append((type.flags & BytecodeTypeDeclared) != 0 ? " declared" : "");
             AppendStableId(type.id);
+            // 형식 13: struct 기본값 함수.
+            if (type.defaultFunction != NoBytecodeIndex &&
+                type.defaultFunction < module_.functions.Size()) {
+                out_.AppendFormat(" default {}",
+                                  module_.String(module_.functions[type.defaultFunction].name));
+            }
             out_.Append("\n");
             for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
                 const BytecodeTypeField& field = module_.typeFields[at];

@@ -39,12 +39,13 @@ t32 = "Probe.$init"
 t33 = "DataAsset"
 t34 = "Probe.Data"
 t35 = "Set<string>"
-t36 = "ScriptableComponent"
-t37 = "Data"
-t38 = "Names"
-t39 = "Ready"
-t40 = "sparks 0.4.0"
-t41 = "Main"
+t36 = "Label.$default"
+t37 = "ScriptableComponent"
+t38 = "Data"
+t39 = "Names"
+t40 = "Ready"
+t41 = "sparks 0.4.0"
+t42 = "Main"
 ref0 = literal Soft<DataAsset> "/Game/Data/Rules"
 ref1 = field Probe.Names args ">S<s>"
 ref2 = language Set.Add args "S<s>,s>b"
@@ -59,7 +60,7 @@ ref10 = native Actor.Find<Probe> type ref9 args "x>?<x>" id 5a7e0000000000000000
 ref11 = literal DataAsset "/Game/Data/Rules"
 ref12 = field Probe.Data args ">x"
 ref13 = type Set<string>
-type0 = struct Label s1 r0 b1 declared
+type0 = struct Label s1 r0 b1 declared default Label.$default
   field0 Words b1 x1 : string
   field1 Count s0 x1 : int
 class0 = Probe : ScriptableComponent s0 r1 b1 init Probe.$init base 5a7e0000000000000000000000000007
@@ -149,3 +150,12 @@ function Probe.$init  scalar=0/0 ref=2/2 buf=1/1 params=0/1/0 returns sx0
   0005  NEWSET  b0, ref13    ; 8:5
   0006  SETF.B  r0, b0, ref1    ; 8:5
   0008  RET  -    ; 41:1
+
+function Label.$default  scalar=1/1 ref=0/0 buf=2/2 params=0/0/0 returns bx1
+  body 1a11e87e385eda28db3004eb6862b5bbfebe1e3a775e615f6ff396fa9369cedf
+  0000  LOADSTR  b0, t2    ; 1:1
+  0001  LOADI  s0, 0    ; 1:1
+  0002  NEWS  b1, ref3    ; 1:1
+  0003  SETSF.B  b1, b0, ref4    ; 1:1
+  0005  SETSF.S  b1, s0, ref5    ; 1:1
+  0007  RET  b1 x1    ; 1:1
