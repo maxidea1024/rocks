@@ -3,6 +3,7 @@
 #include <Base/Guid.h>
 #include <Core/Assert.h>
 #include <Core/Containers/Span.h>
+#include <Meta/EditorMetadata.h>
 
 namespace rocks {
 
@@ -545,8 +546,12 @@ struct FieldSchema {
     // ObjectRefMap)다. 접근기 없는 Opaque 필드는 수동
     // Trace의 간선을 FieldKind::ObjectReference로 서술할 수 있다.
     ValueType value{};
-    // 표시 문자열도 등록 시 깊게 복사한다. category는 그룹, displayName은 표시용이며 ID가 아니다.
-    Span<const char> category{};
+    // 편집 메타데이터 블록(Docs/Design/EditorMetadata 1.1절 — 노출·범주·범위·단위·편집 조건
+    // 등)이다. ROCKS_WITH_EDITOR_DATA=0 빌드에서는 null이다. 등록이 깊게 복사한다. 이 칸은 예전
+    // category 칸 자리다 — 범주 문자열을 넘기던 위치 초기화가 컴파일 오류가 되어 옮김을 놓치지
+    // 않는다.
+    const FieldEditorMeta* editor = nullptr;
+    // 표시용 이름이며 ID가 아니다(실행 스키마 — 콘솔 설정 도움말이 쓴다). 등록 시 깊게 복사한다.
     Span<const char> displayName{};
     // 도구·명령행 이름(ROCKS_PROPERTY(Name="…"))이다. 비어 있으면 name을 쓴다. 비어 있지 않으면
     // ASCII 식별자([A-Za-z_][A-Za-z0-9_]*)여야 하고, 실효 이름(toolName 또는 name)은 상속 필드를
@@ -575,19 +580,24 @@ struct FieldSchema {
     // Required가 없다(필드의 Required는 값마다 non-null — 대상 형식 element로 판정한다). Map이 아닌
     // 필드는 {Opaque, 0}이어야 한다.
     ValueType key{};
-    // 에셋 bundle 이름 목록(ROCKS_PROPERTY(AssetBundles="a,b") —
-    // Docs/Design/AssetSystem 10.2절 A4e2a, UE meta=(AssetBundles=…))이다. 쉼표로 이은 정규
-    // 텍스트(공백 없음 — IsAssetBundleList)이고 비면 없다. 대상 종류(FieldTargetType)가
-    // SoftObjectReference·Struct· InstancedStruct이거나 Map 키가 SoftObjectReference인 필드에만
-    // 쓰고, EditorOnly 필드에는 쓰지 않는다(등록 InvalidArgument). 저장 때 bundle 태그만 읽는 편집
-    // 정보라 UiToolkit 7.3 편집 메타데이터 블록(CU1)이 생기면 그리로 옮긴다.
-    Span<const char> assetBundles{};
     // 이벤트 필드(FieldKind::Event)의 인자다(Docs/Design/EventReflection.ko.md ED15·ED17 — 이름은
     // Params 지정자, 형식·flag·원소 상한은 함수 매개변수와 같은 규칙, offset은 발행 frame 안 위치 —
     // BindingFrame<Args...>와 같은 배치). 이벤트가 아닌 필드는 비어 있어야 한다. 등록이 깊게
     // 복사한다.
     Span<const ParameterSchema> eventParameters{};
 };
+
+// field의 편집 블록 범주 경로다(Docs/Design/EditorMetadata 1.1절 — 블록이 없거나 편집 데이터가
+// 꺼진 빌드면 빈 값).
+inline Span<const char> FieldCategory(const FieldSchema& field) noexcept {
+    return field.editor != nullptr ? field.editor->category : Span<const char>();
+}
+
+// field의 에셋 bundle 목록이다(AssetSystem 10.2절 A4e2a — 편집 블록에 있다, 없으면 빈 값). 쿠킹·
+// 자산 데이터베이스(편집 데이터 빌드)가 쓴다.
+inline Span<const char> FieldAssetBundles(const FieldSchema& field) noexcept {
+    return field.editor != nullptr ? field.editor->assetBundles : Span<const char>();
+}
 
 // field가 리플렉션 이벤트 필드인지다(Docs/Design/EventReflection.ko.md 3.1절 — 값 경로는 이
 // 판정으로 이벤트 필드를 건너뛴다).
@@ -886,6 +896,9 @@ struct TypeSchema {
     // 그 interface까지 싣는다. 같은 interface는 한 번만 나온다. 크기는 MaxClassInterfaces 이하다.
     // 등록이 깊게 복사한다(slots 포함).
     Span<const InterfaceImplSchema> interfaces{};
+    // 타입 편집 메타데이터(Docs/Design/EditorMetadata 2.9절 — 표시 이름·범주·도움말·범주 목록·선택
+    // 목록 플래그)다. ROCKS_WITH_EDITOR_DATA=0 빌드에서는 null이다. 등록이 깊게 복사한다.
+    const TypeEditorMeta* editor = nullptr;
 };
 
 // schema가 id를 EditorOnly 필드 ID로 싣는지다(editorOnlyFieldIds — 선형 탐색, 목록은 작다).
@@ -991,6 +1004,9 @@ struct EnumSchema {
     // 도구 이름 조회가 앞에 붙어 있어도 받는 접두(ROCKS_ENUM(ToolPrefix="…"), 예:
     // "TEXTUREGROUP_")다.
     Span<const char> toolPrefix{};
+    // enum 편집 메타데이터(Docs/Design/EditorMetadata 2.8절 — 표시 이름·범주·도움말·열거자
+    // 도움말)다. ROCKS_WITH_EDITOR_DATA=0 빌드에서는 null이다. 등록이 깊게 복사한다.
+    const EnumEditorMeta* editor = nullptr;
 };
 
 // underlying 폭의 값 범위를 minimum·maximum에 쓴다. underlying은 UE와 같은 정수 8종이고 그 밖의

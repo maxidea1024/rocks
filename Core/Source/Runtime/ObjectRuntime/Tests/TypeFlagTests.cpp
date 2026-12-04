@@ -167,7 +167,9 @@ TEST(TypeFlags_AssetBundleLists) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
     FieldSchema opaque[] = {Field(1, "target")};
-    opaque[0].assetBundles = Chars("UI");
+    FieldEditorMeta bundles;
+    bundles.assetBundles = Chars("UI");
+    opaque[0].editor = &bundles;
     CHECK(RegisterBase(types, Span<const FieldSchema>(opaque, 1)).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(types.Shutdown());

@@ -26,7 +26,7 @@ struct BundleFrame {
 // 필드가 스스로 bundle 대상인지다(목록이 있거나 InstancedStruct — 내용 struct가 자기 목록을 가질
 // 수 있다).
 bool FieldCarriesBundles(const FieldSchema& field) noexcept {
-    return field.assetBundles.Size() != 0 ||
+    return FieldAssetBundles(field).Size() != 0 ||
            FieldTargetType(field).kind == ValueKind::InstancedStruct;
 }
 
@@ -121,7 +121,7 @@ public:
     Result<void> Field(StringView name, const FieldSchema& field, uint32 flags) noexcept override {
         (void)name;
         return frames_.TryPushBack(
-            BundleFrame{field.assetBundles, HasFlag(flags, FieldFlags::EditorOnly), 0});
+            BundleFrame{FieldAssetBundles(field), HasFlag(flags, FieldFlags::EditorOnly), 0});
     }
 
     Result<void> Value(const FieldValue& value) noexcept override {

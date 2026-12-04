@@ -1,4 +1,5 @@
 #include "ExternalFields.h"
+#include "TypeRegistryEditorMeta.h"
 #include "TypeRegistryFunctions.h"
 #include "TypeRegistryInternal.h"
 #include "TypeRegistryRegisterInternal.h"
@@ -218,8 +219,7 @@ Result<void> ValidateFieldList(Span<const FieldSchema> fields, bool structMember
         // ValidateEventList가 본다. 이벤트가 아닌 필드(struct 멤버 포함)는 인자가 없다.
         const bool event = IsEventField(field);
         if ((event && (structMembers || field.value.kind != ValueKind::Opaque ||
-                       !IsAsciiIdentifier(field.name) || field.assetBundles.Size() != 0 ||
-                       (field.flags & ~EventFieldFlags) != 0)) ||
+                       !IsAsciiIdentifier(field.name) || (field.flags & ~EventFieldFlags) != 0)) ||
             (!event && field.eventParameters.Size() != 0)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -240,24 +240,9 @@ Result<void> ValidateFieldList(Span<const FieldSchema> fields, bool structMember
              !event) ||
             !SupportedFieldKind(field.value.kind, structMembers) || !arrayShape || !keyShape ||
             !StringView(field.name.Data(), field.name.Size()).ValidateUtf8() ||
-            !StringView(field.category.Data(), field.category.Size()).ValidateUtf8() ||
             !StringView(field.displayName.Data(), field.displayName.Size()).ValidateUtf8() ||
             (field.toolName.Size() != 0 && !IsAsciiIdentifier(field.toolName))) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // bundle 목록(에셋 A4e2a)은 정규 목록이고, 소프트 참조·struct·InstancedStruct 값(Map은 키
-        // 소프트 참조도)에만, EditorOnly가 아닌 필드에만 쓴다(쿠킹 패키지에서 빠지는 참조는 bundle
-        // 구성원이 될 수 없다 — MetaCompiler RMC2202·RMC2212와 같은 규칙).
-        if (field.assetBundles.Size() != 0) {
-            const bool carries = target.kind == ValueKind::SoftObjectReference ||
-                                 target.kind == ValueKind::Struct ||
-                                 target.kind == ValueKind::InstancedStruct ||
-                                 (map && key.kind == ValueKind::SoftObjectReference);
-            if (!carries || HasFlag(field.flags, FieldFlags::EditorOnly) ||
-                !IsAssetBundleList(field.assetBundles)) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
         }
 
         // FieldKind::ObjectReference(강한 GC 간선) ⇔ 대상 형식이 ObjectReference(단일 참조,
@@ -316,7 +301,7 @@ bool ContainsInheritedFields(Span<const FieldSchema> base,
                 field.key.kind == inherited.key.kind && field.key.type == inherited.key.type &&
                 field.maxElements == inherited.maxElements && field.flags == inherited.flags &&
                 SameBytes(EffectiveToolName(field), EffectiveToolName(inherited)) &&
-                SameBytes(field.assetBundles, inherited.assetBundles) &&
+                detail::SameFieldEditorMeta(field.editor, inherited.editor) &&
                 detail::SameEventParameters(field, inherited)) {
                 matched = true;
                 break;
@@ -399,6 +384,19 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     }
 
     detail::EventBlockLayout eventBlock = eventsChecked.Value();
+    // 편집 메타데이터 블록(Docs/Design/EditorMetadata 1.1절 — 필드·타입)이다.
+    auto fieldEditorChecked = detail::ValidateFieldEditorMetas(schema.fields);
+    if (!fieldEditorChecked) {
+        return Result<TypeRegistrationToken>::Failure(fieldEditorChecked.Error());
+    }
+
+    detail::EditorMetaBlockLayout fieldEditorBlock = fieldEditorChecked.Value();
+    auto typeEditorChecked = detail::ValidateTypeEditorMeta(schema.editor);
+    if (!typeEditorChecked) {
+        return Result<TypeRegistrationToken>::Failure(typeEditorChecked.Error());
+    }
+
+    detail::EditorMetaBlockLayout typeEditorBlock = typeEditorChecked.Value();
 
     if (auto listed = ValidateEditorOnlyFieldIds(schema.fields, schema.editorOnlyFieldIds);
         !listed) {
@@ -562,20 +560,23 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     const usize subobjectsEnd = subobjectBlock.Place(eventsEnd);
     // interface 구현 표·slot·interface 레코드 포인터(IR-D4)를 subobject 배열 뒤에 둔다.
     const usize interfacesEnd = interfaceBlock.Place(subobjectsEnd);
+    // 편집 메타데이터 블록(필드·타입)을 interface 배열 뒤에 둔다.
+    const usize fieldEditorsEnd = fieldEditorBlock.Place(interfacesEnd);
+    const usize typeEditorEnd = typeEditorBlock.Place(fieldEditorsEnd);
     // EditorOnly 필드 ID 목록(Guid 정렬)을 문자열보다 먼저 둔다.
-    const usize idsOffset = (interfacesEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
+    const usize idsOffset = (typeEditorEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
     usize bytes = idsOffset + schema.editorOnlyFieldIds.Size() * sizeof(Guid);
     if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolName.Size()) ||
-        !AddBytes(bytes, functionBlock.textBytes) || !AddBytes(bytes, eventBlock.textBytes)) {
+        !AddBytes(bytes, functionBlock.textBytes) || !AddBytes(bytes, eventBlock.textBytes) ||
+        !AddBytes(bytes, fieldEditorBlock.textBytes) ||
+        !AddBytes(bytes, typeEditorBlock.textBytes)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
     }
 
     for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {
         const auto& field = schema.fields[fieldIndex];
         if (!AddBytes(bytes, field.name.Size()) || !AddBytes(bytes, field.attributes.Size()) ||
-            !AddBytes(bytes, field.category.Size()) || !AddBytes(bytes, field.displayName.Size()) ||
-            !AddBytes(bytes, field.toolName.Size()) ||
-            !AddBytes(bytes, field.assetBundles.Size())) {
+            !AddBytes(bytes, field.displayName.Size()) || !AddBytes(bytes, field.toolName.Size())) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
         }
     }
@@ -978,10 +979,8 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         ::new (fields + index) FieldSchema(schema.fields[index]);
         fields[index].name = CopyBytes(schema.fields[index].name, cursor);
         fields[index].attributes = CopyBytes(schema.fields[index].attributes, cursor);
-        fields[index].category = CopyBytes(schema.fields[index].category, cursor);
         fields[index].displayName = CopyBytes(schema.fields[index].displayName, cursor);
         fields[index].toolName = CopyBytes(schema.fields[index].toolName, cursor);
-        fields[index].assetBundles = CopyBytes(schema.fields[index].assetBundles, cursor);
         fieldOrder[index] = static_cast<uint32>(index);
         opsIndex[index] = Record::NoOps;
     }
@@ -1037,6 +1036,10 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         }
     }
 
+    detail::CopyFieldEditorMetas(fieldEditorBlock, static_cast<uint8*>(memory.Value()),
+                                 schema.fields, fields, cursor);
+    record->schema.editor = detail::CopyTypeEditorMeta(
+        typeEditorBlock, static_cast<uint8*>(memory.Value()), schema.editor, cursor);
     Span<const RuntimeFunctionOps> functionOps;
     detail::CopyFunctions(functionBlock, static_cast<uint8*>(memory.Value()), schema.functions,
                           ops.functions, cursor, record->schema.functions, functionOps);
