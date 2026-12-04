@@ -237,6 +237,20 @@ TEST(MaterialInstance_ResolvesParameterChain) {
         CHECK(index == 2 || textures[index].IsNull());
     }
 
+    // MS-T9: 파라미터 이름을 바꿔도 override는 키(parameterId)로 남는다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        auto renamed = source.Names()->TryIntern("RenamedGloss");
+        if (!renamed) {
+            return false;
+        }
+
+        value.parameters[0].name = renamed.Value();
+        return true;
+    }));
+    auto afterRename = resolve(leaf);
+    REQUIRE(afterRename);
+    CHECK(parameters[0].defaults[0] == static_cast<double>(LeafScalar));
+
     auto fromMid = resolve(mid);
     REQUIRE(fromMid && fromMid.Value().root == root);
     CHECK(parameters[0].defaults[0] == static_cast<double>(MidScalar));

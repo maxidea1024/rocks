@@ -161,6 +161,7 @@ Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
         member.field = field.id;
         member.value = field.value;
         member.element = field.element;
+        member.readOnly = HasFlag(field.flags, FieldFlags::ReadOnly);
         member.offset = static_cast<uint16>(next[member.bank]);
         next[member.bank] += member.slots;
         static_cast<void>(structMembers_.TryPushBack(member)); // 예약했다
@@ -618,6 +619,11 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
     const uint32 memberCount = structLayouts_[layout].memberCount;
     for (uint32 at = 0; at < memberCount; ++at) {
         const StructMember member = structMembers_[structLayouts_[layout].firstMember + at];
+        // ReadOnly 멤버는 스크립트가 바꿀 수 없다 — 숨은 멤버처럼 엔진 값을 둔다(12절 EI2f5f).
+        if (member.readOnly) {
+            continue;
+        }
+
         steps[depth] = PathStep{member.field};
         const PropertyPath memberPath{Span<const PathStep>(steps, depth + 1)};
         if (member.bank == StructBufBank) {
@@ -771,6 +777,11 @@ sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const
         return Fault(call, binding, "convert a script struct value", ErrorCode::TypeMismatch);
     }
 
+    // 강한 참조를 담은 struct는 상자 없이 멤버마다 쓴다(12절 EI2f5f).
+    if (LayoutHasStrongReference(binding.structLayout)) {
+        return WriteReferenceStruct(call, binding, object, *value);
+    }
+
     auto kind = FieldWriteKind(object, binding.member);
     if (!kind) {
         return Fault(call, binding, "write the field", kind.Error());
@@ -781,6 +792,162 @@ sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const
     source.structure = value;
     source.layout = binding.structLayout;
     return CommitAggregate(call, binding, object, (kind.Value() & SetterField) != 0, source);
+}
+
+bool ScriptHost::LayoutHasStrongReference(usize layout) noexcept {
+    const uint32 memberCount = structLayouts_[layout].memberCount;
+    for (uint32 at = 0; at < memberCount; ++at) {
+        const StructMember member = structMembers_[structLayouts_[layout].firstMember + at];
+        if (member.value.kind == ValueKind::ObjectReference) {
+            return true;
+        }
+
+        if (member.bank == StructBufBank && member.value.kind == ValueKind::Struct) {
+            auto nested = StructLayoutIndex(member.value.type);
+            if (nested && LayoutHasStrongReference(nested.Value())) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+Result<void> ScriptHost::CheckStructReferences(usize layout,
+                                               const sparks::VmBuffer& value) noexcept {
+    // 쓰기 전에 모든 멤버 값을 미리 변환·검증한다(12절 EI2f5f — 상자 없는 쓰기가 중간에 변환으로
+    // 거부되지 않게): 참조는 살아 있으면 멤버의 기대 클래스(또는 파생)인지(죽은 handle은 null로
+    // 쓴다 — VM 계약), 수·enum·Soft·수학 미러·Optional 표지는 엔진 형식으로 바꿀 수 있는지.
+    const uint32 scalars = structLayouts_[layout].slots[0];
+    const uint32 refs = structLayouts_[layout].slots[1];
+    const uint32 memberCount = structLayouts_[layout].memberCount;
+    for (uint32 at = 0; at < memberCount; ++at) {
+        const StructMember member = structMembers_[structLayouts_[layout].firstMember + at];
+        if (member.readOnly) {
+            continue;
+        }
+
+        if (member.bank == StructScalarBank) {
+            const uint64* slots = sparks::VmStructScalars(&value).Data() + member.offset;
+            const script_math::MathMirror* mirror =
+                member.value.kind == ValueKind::Struct
+                    ? script_math::FindMathMirror(member.value.type)
+                    : nullptr;
+            bool valid = true;
+            if (mirror != nullptr) {
+                double values[script_math::MaxMathSlots] = {};
+                valid = script_math::ValuesFromSlots(*mirror, slots, values);
+            } else if (member.value.kind == ValueKind::Optional) {
+                const bool present = slots[0] == 1;
+                valid = slots[0] <= 1;
+                for (uint32 slot = 1; valid && !present && slot < member.slots; ++slot) {
+                    valid = slots[slot] == 0;
+                }
+
+                FieldValue scratch(*allocator_);
+                valid = valid && (!present || FromScalars(member.element, slots + 1, scratch));
+            } else {
+                FieldValue scratch(*allocator_);
+                valid = FromScalars(member.value, slots, scratch);
+            }
+
+            if (!valid) {
+                Log::Error(LogScriptHostStruct,
+                           "Script struct member {Field} holds a value the engine member cannot "
+                           "take",
+                           member.field);
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            continue;
+        }
+
+        if (member.bank == StructRefBank) {
+            const uint64 handle = sparks::VmStructRefs(&value)[member.offset - scalars];
+            if (handle == 0 || !IsAlive(handle) || member.value.type == TypeId{}) {
+                continue;
+            }
+
+            auto lease = registry_->AcquireType(access_, FromVm(handle));
+            if (!lease || !lease.Value().IsA(member.value.type)) {
+                Log::Error(LogScriptHostStruct,
+                           "Script struct member {Field} references an object that is not of the "
+                           "member's class",
+                           member.field);
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            continue;
+        }
+
+        if (member.bank == StructBufBank && member.value.kind == ValueKind::Struct) {
+            auto nested = StructLayoutIndex(member.value.type);
+            if (!nested) {
+                return Result<void>::Failure(nested.Error());
+            }
+
+            const sparks::VmBuffer* child =
+                sparks::VmStructChildAt(&value, member.offset - scalars - refs);
+            if (auto checked = CheckStructReferences(nested.Value(), *child); !checked) {
+                return checked;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
+                                                     const Binding& binding, ObjectHandle object,
+                                                     const sparks::VmBuffer& value) noexcept {
+    // 강한 참조를 담은 struct는 상자로 분리할 수 없고 setter도 없다(12절 EI2f5f): 미리 검증한 뒤
+    // 통지 묶음 하나 안에서 멤버마다 객체 경로로 쓴다. 안쪽 값 struct의 검증 hook은 멤버 쓰기
+    // 중간에 거부할 수 있어(원자성) 받지 않는다 — 참조 struct 자신은 hook을 가질 수 없다(등록
+    // 거부).
+    auto lease = registry_->Types().AcquireValueType(binding.value.type, TypeKind::Struct);
+    if (!lease) {
+        return Fault(call, binding, "write the field", lease.Error());
+    }
+
+    if (lease.Value().StructOps().validateTree != nullptr) {
+        return Fault(call, binding, "write a struct with a validated member",
+                     ErrorCode::Unsupported);
+    }
+
+    if (auto checked = CheckStructReferences(binding.structLayout, value); !checked) {
+        return Fault(call, binding, "convert a script struct value", checked.Error());
+    }
+
+    auto group = registry_->BeginNotifyGroup(access_);
+    if (!group) {
+        return Fault(call, binding, "write the field", group.Error());
+    }
+
+    PathStep steps[MaxPropertyPathSteps];
+    steps[0] = PathStep{binding.member};
+    auto written = WriteStructMembers(object, steps, 1, binding.structLayout, value);
+    group.Value().End();
+    if (written) {
+        return sparks::VmFaultKind::None;
+    }
+
+    // 미리 검증한 뒤에도 남는 실패(관찰자 Registry의 참조 키 예약 등 — 12절 한계)는 앞 멤버를 이미
+    // 썼을 수 있다. 원인 로그에 드러낸다.
+    Log::Error(LogScriptHostStruct,
+               "Script assignment to engine reference struct field '{Member}' failed ({Error}); "
+               "earlier members may already be written",
+               binding.name, ErrorCodeName(written.Error()));
+
+    // 값 거부(검증의 InvalidArgument)는 B33 경고 뒤 이어 간다.
+    if (written.Error() == ErrorCode::InvalidArgument) {
+        Log::Warning(LogScriptHostStruct,
+                     "Script assignment to engine field '{Member}' was rejected ({Error}); the "
+                     "field keeps its value",
+                     binding.name, ErrorCodeName(written.Error()));
+        return sparks::VmFaultKind::None;
+    }
+
+    return Fault(call, binding, "write the field", written.Error());
 }
 
 } // namespace rocks

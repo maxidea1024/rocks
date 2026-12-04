@@ -2100,6 +2100,395 @@ TEST(MaterialCook_ProcessorFunctionInstanceOverrides) {
     CHECK(variantSet() == innerBranch);
 }
 
+// 함수 인스턴스 override 중첩(12.9절 MS6c 1·2항): 머티리얼 → FI1(기반 F) → F 안 호출 CG →
+// FIG(기반 G) → G의 P. FIG는 P를 빈 callPath로, FI1은 [CG]로 덮는다. 가장 바깥(FI1)이 이기고 쿠킹
+// 표의 기본값·적중 byte가 맞으며, FI1 override를 지우면 안쪽(FIG)이 된다. 소유는 P 그래프의
+// snapshot(FIG)이다.
+TEST(MaterialCook_ProcessorNestedFunctionInstanceOverrides) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    NamePool& names = *registry.Names();
+    const ObjectAccessContext access = registry.OwnerAccess();
+    constexpr uint64 InnerFunctionIdValue = 0xa10;
+    constexpr uint64 InnerInstanceIdValue = 0xa11;
+    constexpr uint64 OuterFunctionIdValue = 0xa12;
+    constexpr uint64 OuterInstanceIdValue = 0xa13;
+    constexpr Guid NestedParameterId{0x67, 20};
+    constexpr Guid NestedParameterNodeId{0x12, 6};
+    constexpr Guid InnerOutputNodeId{0x12, 7};
+    constexpr Guid InnerOutputId{0x68, 2};
+    constexpr Guid NestedCallNodeId{0x12, 8};
+    constexpr Guid OuterOutputNodeId{0x12, 9};
+    constexpr float BaseValue = 0.125f;
+    constexpr float InnerValue = 0.375f;
+    constexpr float OuterValue = 0.625f;
+
+    RootRef<Package> packages[4];
+    ObjectHandle handles[4];
+    const uint64 ids[4] = {InnerFunctionIdValue, InnerInstanceIdValue, OuterFunctionIdValue,
+                           OuterInstanceIdValue};
+    for (usize index = 0; index < 4; ++index) {
+        auto made =
+            NewPackage(registry, access, asset_test::FixedId(ids[index]), PackageKind::Editor);
+        REQUIRE(made);
+        packages[index] = Move(made.Value());
+        REQUIRE(scene.opener.Add(asset_test::FixedId(ids[index]), packages[index].Handle()));
+        handles[index] =
+            index % 2 == 0
+                ? asset_test::Make<MaterialFunction>(
+                      registry, GeneratedType<MaterialFunction>::Id(), packages[index].Handle(), "")
+                : asset_test::Make<MaterialFunctionInstance>(
+                      registry, GeneratedType<MaterialFunctionInstance>::Id(),
+                      packages[index].Handle(), "");
+        REQUIRE(!handles[index].IsNull());
+    }
+
+    const auto mainGraph = [&](MaterialFunction& value) noexcept {
+        value.graph.domain = names.TryIntern("MaterialFunction").Value();
+        value.graph.mainGraph = FunctionGraphId;
+        nodegraph::Graph main(registry.ObjectAllocator());
+        main.id = FunctionGraphId;
+        return value.graph.graphs.TryPushBack(Move(main)).IsOk();
+    };
+    const auto output = [&](Guid id) noexcept {
+        material::FunctionOutputProperties properties(registry.ObjectAllocator());
+        properties.outputName = names.TryIntern("Result").Value();
+        properties.id = id;
+        return properties;
+    };
+    // G: P → 출력(InnerOutputId).
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        registry, handles[0], [&](MaterialFunction& value) noexcept {
+            const material::ScalarParameterProperties parameter =
+                scene.Parameter("Nested", NestedParameterId, BaseValue);
+            const material::FunctionOutputProperties out = output(InnerOutputId);
+            return mainGraph(value) &&
+                   scene.AddNode(value.graph, NestedParameterNodeId, "Material.ScalarParameter",
+                                 &parameter) &&
+                   scene.AddNode(value.graph, InnerOutputNodeId, "Material.FunctionOutput", &out) &&
+                   scene.Connect(value.graph, NestedParameterNodeId, "Result", InnerOutputNodeId,
+                                 "A");
+        }));
+    // F: 호출 CG(FIG) → 출력(FunctionOutputId — 머티리얼 호출이 읽는 id).
+    auto innerPin = material::MaterialGuidPinKey(names, "P_", InnerOutputId);
+    REQUIRE(innerPin);
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        registry, handles[2], [&](MaterialFunction& value) noexcept {
+            material::FunctionCallProperties call(registry.ObjectAllocator());
+            call.materialFunction.assetId = asset_test::FixedId(InnerInstanceIdValue);
+            material::FunctionCallOutput callOutput;
+            callOutput.id = InnerOutputId;
+            callOutput.outputName = names.TryIntern("Result").Value();
+            const material::FunctionOutputProperties out = output(FunctionOutputId);
+            if (!mainGraph(value) || !call.outputs.TryPushBack(callOutput) ||
+                !scene.AddNode(value.graph, NestedCallNodeId, "Material.FunctionCall", &call) ||
+                !scene.AddNode(value.graph, OuterOutputNodeId, "Material.FunctionOutput", &out)) {
+                return false;
+            }
+
+            nodegraph::GraphEdge edge;
+            edge.fromNode = NestedCallNodeId;
+            edge.fromPin = innerPin.Value();
+            edge.toNode = OuterOutputNodeId;
+            edge.toPin = names.TryIntern("A").Value();
+            return value.graph.graphs[0].edges.TryPushBack(edge).IsOk();
+        }));
+    // FIG(기반 G): P 빈 callPath. FI1(기반 F): P [CG].
+    const auto setInstance = [&](usize index, ObjectHandle parent, float value,
+                                 bool nested) noexcept {
+        return asset_test::WithBorrow<MaterialFunctionInstance>(
+            registry, handles[index], [&](MaterialFunctionInstance& instance) noexcept {
+                instance.scalarOverrides.Clear();
+                if (!registry.SetReference(access, handles[index], instance.parent, parent)) {
+                    return false;
+                }
+
+                if (value < 0.0f) {
+                    return true;
+                }
+
+                material::ScalarParameterOverride scalar(instance.scalarOverrides.GetAllocator());
+                scalar.key.parameterId = NestedParameterId;
+                scalar.value = value;
+                if (nested && !scalar.key.scope.callPath.TryPushBack(NestedCallNodeId)) {
+                    return false;
+                }
+
+                return instance.scalarOverrides.TryPushBack(Move(scalar)).IsOk();
+            });
+    };
+    REQUIRE(setInstance(1, handles[0], InnerValue, false));
+    REQUIRE(setInstance(3, handles[2], OuterValue, true));
+    // 머티리얼: FI1 호출 출력 → PixelDepthOffset(첫 간선).
+    auto outerPin = material::MaterialGuidPinKey(names, "P_", FunctionOutputId);
+    REQUIRE(outerPin);
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            material::FunctionCallProperties call(registry.ObjectAllocator());
+            call.materialFunction.assetId = asset_test::FixedId(OuterInstanceIdValue);
+            material::FunctionCallOutput callOutput;
+            callOutput.id = FunctionOutputId;
+            callOutput.outputName = names.TryIntern("Result").Value();
+            if (!call.outputs.TryPushBack(callOutput) ||
+                !scene.AddNode(value.graph, CallNodeId, "Material.FunctionCall", &call)) {
+                return false;
+            }
+
+            nodegraph::GraphEdge& edge = value.graph.graphs[0].edges[0];
+            edge.fromNode = CallNodeId;
+            edge.fromPin = outerPin.Value();
+            return true;
+        }));
+    REQUIRE(scene.Sync());
+
+    // 쿠킹 로드한 표에서 P 항목(소유·기본값)이다.
+    const auto cookNested = [&](CookOut& out, AssetId& owner, double& value) noexcept {
+        DefaultCookProcessor others;
+        CookOut brick(scene.env.allocator);
+        CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+        if (!others.Cook(brickContext)) {
+            return false;
+        }
+
+        Array<uint8> files[2] = {asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+                                 asset_test::Copy(scene.env.allocator, brick.sink.Bytes())};
+        RootRef<Object> loaded[2];
+        ObjectHandle loadedHandles[2];
+        if (!asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                 loaded, loadedHandles)) {
+            return false;
+        }
+
+        auto found = scene.env.target->FindObject(scene.env.target->OwnerAccess(), loadedHandles[0],
+                                                  StringView());
+        const Material* cooked =
+            found ? asset_test::Pointer<Material>(*scene.env.target, found.Value()) : nullptr;
+        if (cooked == nullptr) {
+            return false;
+        }
+
+        for (const material::MaterialParameterInfo& info : cooked->parameters) {
+            if (info.key.parameterId == NestedParameterId) {
+                owner = info.key.ownerAssetId;
+                value = info.defaults[0];
+                return info.key.scope.callPath.Size() == 2;
+            }
+        }
+
+        return false;
+    };
+
+    NuggetScene nuggets(scene.env.allocator);
+    REQUIRE(nuggets.ready);
+    CookOut miss(scene.env.allocator);
+    REQUIRE(scene.Cook(miss, nuggets.cache.Get()));
+    REQUIRE(nuggets.Reopen());
+    CookOut hit(scene.env.allocator);
+    REQUIRE(scene.Cook(hit, nuggets.cache.Get()));
+    CHECK(nuggets.cache->Stats().misses == 0);
+    CHECK(SameBytes(miss.sink.Bytes(), hit.sink.Bytes()));
+    AssetId owner{};
+    double value = 0.0;
+    REQUIRE(cookNested(hit, owner, value));
+    CHECK(owner == asset_test::FixedId(InnerInstanceIdValue));
+    CHECK(value == static_cast<double>(OuterValue));
+
+    // 바깥(FI1) override를 지우면 안쪽(FIG) 값이다.
+    REQUIRE(setInstance(3, handles[2], -1.0f, true));
+    CookOut inner(scene.env.allocator);
+    REQUIRE(scene.Cook(inner));
+    REQUIRE(cookNested(inner, owner, value));
+    CHECK(value == static_cast<double>(InnerValue));
+}
+
+// 함수 인스턴스 텍스처·primitive data override(12.9절 MS6c 2·3·6항): 함수가 Inner(custom primitive
+// data 3번)와 텍스처 파라미터 T(벽돌)의 곱을 낸다. 함수 인스턴스가 Inner 기본값과 T를 쌍둥이
+// 텍스처로 덮으면 쿠킹 표의 primitive data 기본값·T의 기본 텍스처가 override이고, 쌍둥이는 참조
+// 동기화로 머티리얼 referencedTextures에 든다. T를 큐브로 덮으면 종류가 달라 번역 오류다.
+TEST(MaterialCook_ProcessorFunctionInstanceTextureOverride) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    NamePool& names = *registry.Names();
+    const ObjectAccessContext access = registry.OwnerAccess();
+    constexpr uint64 InstanceIdValue = 0xa20;
+    constexpr uint64 TwinIdValue = 0xa21;
+    constexpr uint64 CubeIdValue = 0xa22;
+    constexpr Guid TextureNodeId{0x12, 10};
+    constexpr Guid MultiplyNodeId{0x12, 11};
+    constexpr Guid TextureParameterId{0x67, 21};
+    constexpr uint8 PrimitiveIndex = 3;
+    constexpr float OverrideValue = 0.875f;
+    const ObjectHandle function = scene.MakeAsset<MaterialFunction>(FunctionIdValue, 3);
+    REQUIRE(!function.IsNull());
+    REQUIRE(scene.CallFunction(function));
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        registry, function, [&](MaterialFunction& value) noexcept {
+            material::ScalarParameterProperties inner =
+                scene.Parameter("Inner", InnerId, InnerDefault);
+            inner.useCustomPrimitiveData = true;
+            inner.primitiveDataIndex = PrimitiveIndex;
+            material::TextureSampleParameter2DProperties texture(registry.ObjectAllocator());
+            texture.texture.assetId = asset_test::FixedId(BrickIdValue);
+            texture.samplerSource = material::SamplerSourceMode::WrapWorldGroupSettings;
+            texture.parameterName = names.TryIntern("Tint").Value();
+            texture.parameterId = TextureParameterId;
+            for (nodegraph::GraphNode& node : value.graph.graphs[0].nodes) {
+                if (node.id == InnerNodeId) {
+                    node.properties.bytes.Clear();
+                    if (!scene.Save(inner, node.properties.bytes)) {
+                        return false;
+                    }
+                }
+            }
+
+            if (!scene.AddNode(value.graph, TextureNodeId, "Material.TextureSampleParameter2D",
+                               &texture) ||
+                !scene.AddNode<material::ConstantProperties>(value.graph, MultiplyNodeId,
+                                                             "Material.Multiply", nullptr) ||
+                !scene.Connect(value.graph, InnerNodeId, "Result", MultiplyNodeId, "A") ||
+                !scene.Connect(value.graph, TextureNodeId, "R", MultiplyNodeId, "B")) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.toNode == FunctionOutputNodeId) {
+                    edge.fromNode = MultiplyNodeId;
+                    edge.fromPin = names.TryIntern("Result").Value();
+                }
+            }
+
+            return true;
+        }));
+
+    RootRef<Package> packages[3];
+    ObjectHandle handles[3];
+    const uint64 ids[3] = {InstanceIdValue, TwinIdValue, CubeIdValue};
+    for (usize index = 0; index < 3; ++index) {
+        auto made =
+            NewPackage(registry, access, asset_test::FixedId(ids[index]), PackageKind::Editor);
+        REQUIRE(made);
+        packages[index] = Move(made.Value());
+        REQUIRE(scene.opener.Add(asset_test::FixedId(ids[index]), packages[index].Handle()));
+    }
+
+    handles[0] = asset_test::Make<MaterialFunctionInstance>(
+        registry, GeneratedType<MaterialFunctionInstance>::Id(), packages[0].Handle(), "");
+    handles[1] = asset_test::Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(),
+                                             packages[1].Handle(), "");
+    handles[2] = asset_test::Make<TextureCube>(registry, GeneratedType<TextureCube>::Id(),
+                                               packages[2].Handle(), "");
+    REQUIRE(!handles[0].IsNull() && !handles[1].IsNull() && !handles[2].IsNull());
+    const auto setInstance = [&](ObjectHandle texture) noexcept {
+        return asset_test::WithBorrow<MaterialFunctionInstance>(
+            registry, handles[0], [&](MaterialFunctionInstance& value) noexcept {
+                value.scalarOverrides.Clear();
+                if (!registry.ClearElements(access, handles[0], value.textureOverrides) ||
+                    !registry.SetReference(access, handles[0], value.parent, function)) {
+                    return false;
+                }
+
+                material::ScalarParameterOverride scalar(value.scalarOverrides.GetAllocator());
+                scalar.key.parameterId = InnerId;
+                scalar.value = OverrideValue;
+                if (!value.scalarOverrides.TryPushBack(Move(scalar))) {
+                    return false;
+                }
+
+                auto index = registry.AddElement(access, handles[0], value.textureOverrides);
+                if (!index) {
+                    return false;
+                }
+
+                value.textureOverrides[index.Value()].key.parameterId = TextureParameterId;
+                return registry
+                    .SetElementReference(access, handles[0], value.textureOverrides, index.Value(),
+                                         value.textureOverrides[index.Value()].value, texture)
+                    .IsOk();
+            });
+    };
+    REQUIRE(setInstance(handles[1]));
+    // 머티리얼 호출을 함수 인스턴스로 돌리고 참조를 동기화한다(쌍둥이가 referencedTextures에 든다).
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            material::FunctionCallProperties call(registry.ObjectAllocator());
+            call.materialFunction.assetId = asset_test::FixedId(InstanceIdValue);
+            material::FunctionCallOutput output;
+            output.id = FunctionOutputId;
+            output.outputName = names.TryIntern("Result").Value();
+            if (!call.outputs.TryPushBack(output)) {
+                return false;
+            }
+
+            for (nodegraph::GraphNode& node : value.graph.graphs[0].nodes) {
+                if (node.id == CallNodeId) {
+                    node.properties.bytes.Clear();
+                    return scene.Save(call, node.properties.bytes);
+                }
+            }
+
+            return false;
+        }));
+    REQUIRE(scene.Sync());
+    uint32 twinSlot = material::NoMaterialReference;
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            for (usize index = 0; index < value.referencedTextures.Size(); ++index) {
+                if (value.referencedTextures[index] == handles[1]) {
+                    twinSlot = static_cast<uint32>(index);
+                }
+            }
+
+            return true;
+        }));
+    REQUIRE(twinSlot != material::NoMaterialReference);
+
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out));
+    DefaultCookProcessor others;
+    CookOut brick(scene.env.allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(others.Cook(brickContext));
+    CookOut twin(scene.env.allocator);
+    CookContext twinContext = scene.Context(packages[1].Handle(), TwinIdValue, twin);
+    REQUIRE(others.Cook(twinContext));
+    Array<uint8> files[3] = {asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, brick.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, twin.sink.Bytes())};
+    RootRef<Object> loaded[3];
+    ObjectHandle loadedHandles[3];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, loadedHandles));
+    auto found = scene.env.target->FindObject(scene.env.target->OwnerAccess(), loadedHandles[0],
+                                              StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    bool sawTexture = false;
+    bool sawPrimitive = false;
+    for (const material::MaterialParameterInfo& info : cooked->parameters) {
+        if (info.key.parameterId == TextureParameterId) {
+            sawTexture = true;
+            CHECK(info.texture == twinSlot);
+        } else if (info.key.parameterId == InnerId) {
+            sawPrimitive = true;
+            CHECK(info.primitiveDataIndex == PrimitiveIndex);
+            CHECK(info.defaults[0] == static_cast<double>(OverrideValue));
+        }
+    }
+
+    CHECK(sawTexture);
+    CHECK(sawPrimitive);
+
+    // 큐브로 덮으면 2D 파라미터와 종류가 달라 번역 오류다(조용히 다른 종류로 번역하지 않는다).
+    REQUIRE(setInstance(handles[2]));
+    REQUIRE(scene.Sync());
+    CookOut failed(scene.env.allocator);
+    CHECK(!scene.Cook(failed));
+    CHECK(failed.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
+}
+
 // 다시 만들기 통합(12.8절 MS3d5): 디스크 임시 프로젝트의 에디터 패키지 집합에 머티리얼을 만들어
 // 저장하고 닫은 뒤, 표·너겟 없이 hook 구현을 묶은 원천이 묶음을 넘긴다(축출 → 다시 만들기). 끝나면
 // 패키지는 닫혀 있고, 다시 만든 Record는 같은 집합에서 쿠킹한 실행 안 표 Record와 byte로 같다.
