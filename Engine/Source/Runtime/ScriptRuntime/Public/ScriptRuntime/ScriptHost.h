@@ -25,9 +25,9 @@ struct MathMirror;
 
 } // namespace script_math
 
-// Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime.ko.md — EI2). ObjectRegistry 하나에 묶이고 그
-// Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든 함수는
-// Registry 소유 스레드에서만 부른다(SR-D11).
+// Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
+// 묶이고 그 Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든
+// 함수는 Registry 소유 스레드에서만 부른다(SR-D11).
 //
 // handle 표현(SR-D2): VM Ref 값(u64) = 상위 32비트 slot, 하위 32비트 generation. 0은 null이다.
 // 생존(IsAlive): Registry에서 Alive인 객체만 살아 있다. 파괴 요청·Discard·cutoff·회수는
@@ -108,6 +108,11 @@ public:
     // VM Ref 값을 이 Registry의 handle로 되살린다(0은 null handle). 검증 전 값이다 — 쓰는 쪽은 늘
     // Registry의 생존·문맥 검사를 거친다(살아 있는지는 IsAlive가 본다).
     ObjectHandle FromVm(uint64 value) const noexcept;
+    // 살아 있는 object가 expected 타입(엔진·Sparks 클래스는 기반 사슬, 엔진 interface는 구현 표)이
+    // 아닌지다(12절 EI2f8d2b — Core 쓰기 검증의 native 파생은 같은 C++ 기반의 다른 Sparks 클래스를
+    // 가르지 못한다). 타입을 얻지 못하는 객체(죽음 — weak는 null로 읽힌다, 다른 Registry는 ToVm이
+    // 거부한다)와 expected 0(Object)은 거짓이다.
+    bool IsOtherTypeObject(ObjectHandle object, TypeId expected) const noexcept;
 
     // GetContext가 돌려줄 문맥 객체다(EI3가 ScriptableComponent를 준다). null이면 문맥이 없다
     // (GetContext가 ContractViolation). 이 Registry의 handle이어야 한다(아니면 WrongContext).

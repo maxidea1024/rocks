@@ -430,7 +430,7 @@ bool VerifyOutlinerMenus(Application& app, OutlinerView& view, const Geometry& v
     Element* folderMenu = open(OutlinerKey(view, "Lighting"));
     if (!folderMenu || !FindLabel(*folderMenu, "Create Sub Folder") ||
         !choose(*folderMenu, "Collapse All") || view.Tree()->IsExpanded(world) ||
-        view.Tree()->ChildCount() != 1) {
+        view.Tree()->RowCount() != 1) {
         return false;
     }
 
@@ -470,7 +470,7 @@ int VerifyOutliner(Application& app, DockManager& area, OutlinerView* view,
     const uint64 lighthouse = OutlinerKey(*view, "Lighthouse");
     const uint64 cube = OutlinerKey(*view, "Cube");
     // 처음은 모두 펼침·이름 순(폴더 먼저)이고 바닥 줄은 액터 수다(26.11절).
-    if (tree.ChildCount() < 3 || tree.ItemAtRow(0).key != world || tree.ItemAtRow(1).depth != 1 ||
+    if (tree.RowCount() < 3 || tree.ItemAtRow(0).key != world || tree.ItemAtRow(1).depth != 1 ||
         view->FooterText() != "11 actors" || !view->RowFor(lighthouse) || !view->RowFor(geometry)) {
         return OutlinerHierarchyFailed;
     }
@@ -950,7 +950,7 @@ int VerifyContentBrowser(Allocator& allocator, Application& app, DockManager& do
     }
 
     HeaderRow& header = *view->Header();
-    if (!layout() || view->AssetView()->ChildCount() < 2) {
+    if (!layout() || view->AssetView()->RowCount() < 2) {
         return BrowserViewFailed;
     }
 

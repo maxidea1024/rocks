@@ -2,11 +2,17 @@
 #include "../Scrolling/TouchPan.h"
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Scrolling/ScrollBar.h>
 
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogList{"UiFramework.ListView"};
 
 // 두 번 누르기 횟수다(PointerEvent::clickCount).
 constexpr uint8 DoubleClickCount = 2;
@@ -27,8 +33,13 @@ ListView::ListView(Allocator& allocator, const SharedRef<TableRowSource>& source
     retainedSource_ = source.AsSharedPtr();
 }
 
-// 행 원본(사용자 코드)을 부르지 않는다 — 명시 해제는 ReleaseAllRows다(21.4절).
-ListView::~ListView() noexcept = default;
+// 행 원본(사용자 코드)을 부르지 않는다 — 명시 해제는 ReleaseAllRows다(21.4절). 바깥 막대는 이
+// 목록보다 오래 살 수 있어 끌기 연결을 끊는다(38.1절).
+ListView::~ListView() noexcept {
+    if (externalBar_) {
+        externalBar_->SetOnScrolled({});
+    }
+}
 
 void ListView::ReleaseAllRows() noexcept {
     for (usize i = items_.Size(); i > 0; --i) {
@@ -432,6 +443,10 @@ TableItem ListView::ItemAt(uint32 index) const noexcept {
     return {.key = source_.RootKey(index), .listIndex = index};
 }
 
+usize ListView::RowCount() const noexcept {
+    return items_.Size();
+}
+
 TableItem ListView::ItemAtRow(usize row) const noexcept {
     return items_[row];
 }
@@ -541,11 +556,251 @@ bool ListView::IsArranging() const noexcept {
     return arranging_;
 }
 
+void ListView::SetShowScrollbar(bool show) noexcept {
+    if (showBar_ != show) {
+        showBar_ = show;
+        InvalidateLayout();
+    }
+}
+
+bool ListView::IsScrollbarShown() const noexcept {
+    return showBar_;
+}
+
+Result<void> ListView::SetScrollBarVisibility(ScrollBarVisibility visibility) noexcept {
+    // 흐려짐 정책은 ScrollView 전용이다(38.1절 — 조용히 Auto로 바꾸지 않는다).
+    if (visibility != ScrollBarVisibility::Auto && visibility != ScrollBarVisibility::Always) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (barVisibility_ != visibility) {
+        barVisibility_ = visibility;
+        InvalidateLayout();
+    }
+
+    return Result<void>::Success();
+}
+
+ScrollBarVisibility ListView::GetScrollBarVisibility() const noexcept {
+    return barVisibility_;
+}
+
+void ListView::SetScrollBarPlacement(ScrollBarPlacement placement) noexcept {
+    if (barPlacement_ != placement) {
+        barPlacement_ = placement;
+        InvalidateLayout();
+    }
+}
+
+ScrollBarPlacement ListView::GetScrollBarPlacement() const noexcept {
+    return barPlacement_;
+}
+
+Result<void> ListView::SetScrollbarThickness(float value) noexcept {
+    if (!math::IsFinite(value) || value < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!barThickness_ || *barThickness_ != value) {
+        barThickness_ = value;
+        // Reserve 칸이 바뀐다.
+        InvalidateLayout();
+    }
+
+    return Result<void>::Success();
+}
+
+Vec4 ListView::GetScrollbarPadding() const noexcept {
+    return barPadding_;
+}
+
+void ListView::SetHeaderRow(const SharedPtr<HeaderRow>& header) noexcept {
+    if (auto old = header_.Lock(); old && old.Get() != header.Get()) {
+        if (auto reset = old->SetScrollBarReserve(0); !reset) {
+            Log::Warning(LogList, "The old header row could not drop its scroll bar space: {Error}",
+                         ErrorCodeName(reset.Error()));
+        }
+    }
+
+    header_ = WeakPtr<HeaderRow>(header);
+    headerReserve_ = 0;
+    SyncHeaderReserve();
+}
+
+void ListView::SyncHeaderReserve() noexcept {
+    auto header = header_.Lock();
+    if (!header || headerReserve_ == reservedWidth_) {
+        return;
+    }
+
+    headerReserve_ = reservedWidth_;
+    if (auto reserved = header->SetScrollBarReserve(reservedWidth_); !reserved) {
+        Log::Warning(LogList, "The header row could not follow the list scroll bar: {Error}",
+                     ErrorCodeName(reserved.Error()));
+    }
+}
+
+bool ListView::IsOverInnerBar(Vec2 position) const noexcept {
+    return bar_ && bar_->GetVisibility() == Visibility::Visible &&
+           bar_->GetGeometry().Contains(position);
+}
+
+Result<void> ListView::SetScrollbarPadding(Vec4 value) noexcept {
+    if (!value.IsFinite() || value.x < 0 || value.y < 0 || value.z < 0 || value.w < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (barPadding_ != value) {
+        barPadding_ = value;
+        InvalidateLayout();
+    }
+
+    return Result<void>::Success();
+}
+
+void ListView::SetExternalScrollBar(SharedPtr<ScrollBar> bar) noexcept {
+    if (externalBar_.Get() == bar.Get()) {
+        return;
+    }
+
+    if (externalBar_) {
+        externalBar_->SetOnScrolled({});
+    }
+
+    externalBar_ = Move(bar);
+    if (externalBar_) {
+        externalBar_->SetOnScrolled(Delegate<void(float)>::CreateLambda(
+            [this](float offset) noexcept { ScrollToFraction(offset); }));
+    }
+
+    InvalidateLayout();
+}
+
+ScrollBar* ListView::GetScrollBar() const noexcept {
+    return externalBar_ ? externalBar_.Get() : bar_.Get();
+}
+
+bool ListView::IsScrollbarVisible() const noexcept {
+    return barVisible_;
+}
+
+float ListView::RowAreaWidth() const noexcept {
+    return math::Max(0.0f, GetGeometry().size.x - reservedWidth_);
+}
+
+void ListView::ScrollToFraction(float fraction) noexcept {
+    // 막대 위치(전체 길이를 1로 둔 비율)를 목록 위치로 바꾼다.
+    const double extent = maxOffset_ + GetGeometry().size.y;
+    if (auto scrolled = SetScrollOffset(static_cast<double>(fraction) * extent); !scrolled) {
+        Log::Warning(LogList, "The list could not scroll from its scroll bar: {Error}",
+                     ErrorCodeName(scrolled.Error()));
+    }
+}
+
+Result<void> ListView::EnsureScrollBar(float scale) noexcept {
+    if (bar_) {
+        return bar_->Prepass(scale);
+    }
+
+    auto bar = SharedPtr<ScrollBar>::TryMake(allocator_, allocator_);
+    if (!bar) {
+        return Result<void>::Failure(bar.Error());
+    }
+
+    // 늘 마지막 자식이다 — 행은 행 수 이하 자리에 끼워지므로 막대 앞에 들어간다.
+    if (auto attached = TryInsertChild(ChildCount(), bar.Value()); !attached) {
+        return attached;
+    }
+
+    bar_ = bar.Value();
+    bar_->SetVisibility(Visibility::Hidden);
+    bar_->SetOnScrolled(Delegate<void(float)>::CreateLambda(
+        [this](float offset) noexcept { ScrollToFraction(offset); }));
+    return bar_->Prepass(scale);
+}
+
+void ListView::SyncScrollBar(const Geometry& geometry) noexcept {
+    const double viewport = geometry.size.y;
+    const double extent = maxOffset_ + viewport;
+    const float thumb = extent > 0 ? static_cast<float>(viewport / extent) : 1.0f;
+    const float offset = extent > 0 ? static_cast<float>(offset_ / extent) : 0.0f;
+    ScrollBar* bar = GetScrollBar();
+    if (!bar) {
+        return;
+    }
+
+    if (auto state = bar->SetState(offset, thumb); !state) {
+        Log::Warning(LogList, "The list scroll bar could not update: {Error}",
+                     ErrorCodeName(state.Error()));
+    }
+}
+
 Result<void> ListView::Arrange(const Geometry& geometry) noexcept {
     // 행 묶기·배치가 부르는 콜백이 다시 채우기를 요청하면 이 배치가 끝난 뒤에 적용한다(26.10절).
     // InvalidateLayout이 다음 프레임 Prepass에서 이 뷰를 다시 배치하게 한다.
     arranging_ = true;
-    auto arranged = ArrangeRows(geometry);
+    const bool inner = showBar_ && !externalBar_;
+    const float scale = MeasuredLayoutScale() > 0 ? MeasuredLayoutScale() : 1.0f;
+    Result<void> arranged = inner ? EnsureScrollBar(scale) : Result<void>::Success();
+    if (!inner) {
+        if (bar_) {
+            bar_->SetVisibility(Visibility::Hidden);
+        }
+
+        barVisible_ = false;
+        reservedWidth_ = 0;
+    }
+
+    const float thickness =
+        barThickness_ ? *barThickness_ : (bar_ ? bar_->GetStyle().thickness : 0.0f);
+    if (arranged) {
+        arranged = ArrangeRows(geometry);
+    }
+
+    // 넘침으로 막대를 보일지 정하고, Reserve 칸이 바뀌었으면 행을 한 번 더 놓는다(행 폭이 바뀌면
+    // 잰 행 높이도 바뀔 수 있다 — 한 번이면 멈춘다).
+    if (arranged && inner) {
+        const bool visible = barVisibility_ == ScrollBarVisibility::Always || maxOffset_ > 0;
+        const float reserve = visible && barPlacement_ == ScrollBarPlacement::Reserve
+                                  ? thickness + barPadding_.x + barPadding_.z
+                                  : 0.0f;
+        if (reserve != reservedWidth_) {
+            reservedWidth_ = reserve;
+            arranged = ArrangeRows(geometry);
+            // 다시 놓은 행으로 넘침이 또 바뀌면 다음 배치에서 다시 본다(한 배치 안에서 오가지
+            // 않게).
+            const bool next = barVisibility_ == ScrollBarVisibility::Always || maxOffset_ > 0;
+            if (arranged && next != visible) {
+                InvalidateLayout();
+            }
+        }
+
+        barVisible_ = visible;
+        bar_->SetVisibility(visible ? Visibility::Visible : Visibility::Hidden);
+        if (arranged) {
+            // 막대는 여백 안쪽 오른쪽 끝이다(ScrollView GetTrack과 같은 규칙).
+            const float width = math::Max(
+                0.0f, math::Min(thickness, geometry.size.x - barPadding_.x - barPadding_.z));
+            const float height = math::Max(0.0f, geometry.size.y - barPadding_.y - barPadding_.w);
+            arranged = bar_->ArrangeIfNeeded(geometry.MakeChild(
+                {width, height},
+                {1, 0, 0, 1, geometry.size.x - barPadding_.z - width, barPadding_.y}, {}, {}));
+        }
+    } else if (arranged && externalBar_ && showBar_) {
+        barVisible_ = barVisibility_ == ScrollBarVisibility::Always || maxOffset_ > 0;
+    }
+
+    // 마무리(요청 항목 알림·초점)는 마지막 행 배치 뒤 한 번이다 — Reserve 칸이 바뀌어 다시 놓았으면
+    // 그 배치 기준으로 요청 항목을 맞춘다.
+    if (arranged) {
+        arranged = FinishArrangement();
+    }
+
+    if (arranged) {
+        SyncScrollBar(geometry);
+        SyncHeaderReserve();
+    }
+
     arranging_ = false;
     if (refreshDeferred_) {
         refreshDeferred_ = false;
@@ -566,7 +821,9 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
     }
 
     SetGeometry(geometry);
-    const uint32 columns = Columns(geometry.size.x);
+    // 행 영역 폭이다(막대 칸을 뺀다 — 38장).
+    const float rowWidth = math::Max(0.0f, geometry.size.x - reservedWidth_);
+    const uint32 columns = Columns(rowWidth);
     const uint32 count = ItemCount();
 
     const uint32 lines = count / columns + (count % columns != 0);
@@ -618,12 +875,12 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
         return line == lines ? count : line * columns;
     };
     const uint32 start = indexAt(startLine);
-    const uint32 end = geometry.size.x > 0 && geometry.size.y > 0 ? indexAt(endLine) : start;
+    const uint32 end = rowWidth > 0 && geometry.size.y > 0 ? indexAt(endLine) : start;
     if (auto synced = SyncRows(start, end); !synced) {
         return synced;
     }
 
-    const float cellWidth = ColumnWidth(geometry.size.x, columns);
+    const float cellWidth = ColumnWidth(rowWidth, columns);
     for (usize i = 0; i < items_.Size(); ++i) {
         const auto index = first_ + static_cast<uint32>(i);
         const float x = static_cast<float>(index % columns) * cellWidth;
@@ -640,7 +897,7 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
         }
     }
 
-    return FinishArrangement();
+    return Result<void>::Success();
 }
 
 Result<void> ListView::SyncRows(uint32 start, uint32 end) noexcept {
@@ -760,7 +1017,8 @@ Result<void> ListView::RebuildTops(uint32 count) noexcept {
 
 Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) noexcept {
     const float viewHeight = geometry.size.y;
-    const bool visible = geometry.size.x > 0 && viewHeight > 0;
+    const float rowWidth = math::Max(0.0f, geometry.size.x - reservedWidth_);
+    const bool visible = rowWidth > 0 && viewHeight > 0;
     const float scale = MeasuredLayoutScale() > 0 ? MeasuredLayoutScale() : 1.0f;
     // 잰 높이가 추정과 다르면 위치가 바뀌어 보이는 행이 달라진다 — 몇 번만 다시 맞춘다(행 높이가
     // 행 폭에만 달렸으므로 보통 한 번이면 멈춘다).
@@ -816,7 +1074,7 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
                 return measured;
             }
 
-            const float height = math::Max(rowHeight_, row->MeasureForWidth(geometry.size.x).y);
+            const float height = math::Max(rowHeight_, row->MeasureForWidth(rowWidth).y);
             const uint64 key = items_[i].key;
             if (const float* known = measured_.Find(key); known && *known == height) {
                 continue;
@@ -852,21 +1110,36 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
         const uint32 index = first_ + static_cast<uint32>(i);
         const float y = static_cast<float>(tops_[index] - offset_);
         auto placed = ChildAt(i)->ArrangeIfNeeded(GetGeometry().MakeChild(
-            {geometry.size.x, MeasuredHeight(index, estimate)}, {1, 0, 0, 1, 0, y}, {}, {}));
+            {rowWidth, MeasuredHeight(index, estimate)}, {1, 0, 0, 1, 0, y}, {}, {}));
         if (!placed) {
             return placed;
         }
     }
 
-    return FinishArrangement();
+    return Result<void>::Success();
 }
 
 Result<void> ListView::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {
     if (selectionOverlayEnabled_ && !selected_.IsEmpty()) {
+        // Overlay 배치면 행이 막대 밑까지 가므로 선택 바탕은 막대 왼쪽에서 자른다(막대를 덮지 않게
+        // — 선택 바탕은 자식 뒤에 그린다).
+        const Geometry& whole = GetGeometry();
+        AffineTransform2D inverse;
+        const bool clip = bar_ && bar_->GetVisibility() == Visibility::Visible &&
+                          barPlacement_ == ScrollBarPlacement::Overlay &&
+                          whole.layout.TryInverse(inverse);
+        const float barLeft = clip ? inverse.Apply(bar_->GetGeometry().layout.Apply({})).x : 0.0f;
         for (usize i = 0; i < items_.Size(); ++i) {
             if (IsSelected(items_[i].key)) {
-                auto added = list.TryAddBox(
-                    {ChildAt(i)->GetGeometry(), {0.18f, 0.42f, 0.78f, 0.18f}, layer});
+                Geometry box = ChildAt(i)->GetGeometry();
+                if (clip) {
+                    const Vec2 origin = inverse.Apply(box.layout.Apply({}));
+                    const float width = math::Max(0.0f, math::Min(box.size.x, barLeft - origin.x));
+                    box = whole.MakeChild({width, box.size.y}, {1, 0, 0, 1, origin.x, origin.y}, {},
+                                          {});
+                }
+
+                auto added = list.TryAddBox({box, {0.18f, 0.42f, 0.78f, 0.18f}, layer});
                 if (!added) {
                     return added;
                 }
@@ -985,7 +1258,7 @@ NavigationBoundary ListView::OnNavigation(uint32 user, FocusDirection direction)
 }
 
 Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noexcept {
-    const uint32 columns = Columns(GetGeometry().size.x);
+    const uint32 columns = Columns(RowAreaWidth());
     const Optional<uint32> keyboard = KeyboardAnchor(user);
     int64 index = keyboard ? static_cast<int64>(*keyboard) : static_cast<int64>(first_);
     const bool hasAnchor = keyboard.HasValue();
@@ -1071,6 +1344,11 @@ void ListView::OnPointerCaptureLost(PointerSource source, uint32 user, uint32 po
 }
 
 bool ListView::PressRow(const PointerEvent& event) noexcept {
+    // 막대 위 누름은 행으로 가지 않는다(Overlay 배치·손잡이가 트랙 전체여서 막대가 받지 않을 때).
+    if (IsOverInnerBar(event.position)) {
+        return false;
+    }
+
     for (usize i = 0; i < items_.Size(); ++i) {
         if (!ChildAt(i)->GetGeometry().Contains(event.position)) {
             continue;

@@ -11,7 +11,7 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f5e(Docs/Design/ScriptRuntime.ko.md 12절 — Optional)의 시험이다: 엔진
+// ScriptRuntime EI2f5e(Docs/Design/ScriptRuntime/README.ko.md 12절 — Optional)의 시험이다: 엔진
 // Optional 필드(OptionalTarget — ScriptOptionalFixture.h)를 Sparks `T?`로 읽고 쓴다 — 단일 값
 // 내부(수·문자열)는 present, aggregate 내부(vec3·struct)는 Emplace·Reset, Optional 인자·반환, VM이
 // 만들 수 없는 값의 거부, 파괴 지연의 없음.

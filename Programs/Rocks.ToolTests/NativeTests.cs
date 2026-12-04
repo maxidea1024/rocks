@@ -30,6 +30,7 @@ internal static class NativeTests
         AlgorithmsCompilerTests.Register(suite, options, environment);
         LogCompilerTests.Register(suite, options, environment);
         CVarCompilerTests.Register(suite, options, environment);
+        LocCompilerTests.Register(suite, options, environment);
         ModuleEntryCompilerTests.Register(suite, options, environment);
         string executable = Path.GetFullPath(options.Required("native-executable"));
         if (!File.Exists(executable))

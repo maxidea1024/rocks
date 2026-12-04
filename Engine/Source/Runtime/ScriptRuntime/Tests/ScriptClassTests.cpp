@@ -16,8 +16,8 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2d2b(Docs/Design/ScriptRuntime.ko.md 10절 — 클래스 등록)의 시험이다: Sparks
-// 클래스를 엔진 클래스(CallTarget — 함수가 있는 리플렉션 클래스) 아래 런타임 타입으로
+// ScriptRuntime EI2d2b(Docs/Design/ScriptRuntime/README.ko.md 10절 — 클래스 등록)의 시험이다:
+// Sparks 클래스를 엔진 클래스(CallTarget — 함수가 있는 리플렉션 클래스) 아래 런타임 타입으로
 // 등록하고(스키마 필드· flag·기반·도구 이름, 파생 Sparks 클래스), 엔진 생성이 캡처 초기값으로
 // instance를 붙이며, 엔진 경로 읽기·쓰기와 VM 쓰기가 같은 저장소를 보고, VM 쓰기는
 // FlushFieldWrites가 통지·변경 표지로 알리고, 객체 필드는 대상 타입만 받으며, 소멸·해제 순서를

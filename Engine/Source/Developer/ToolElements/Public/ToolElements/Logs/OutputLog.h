@@ -14,7 +14,6 @@ namespace rocks::ui {
 class ListView;
 class MenuAnchor;
 class OutputLogRowSource;
-class ScrollBar;
 class SearchBox;
 class TextShaper;
 class UiTimer;
@@ -178,7 +177,8 @@ private:
     const Category* FindCategory(StringView name) const noexcept;
     // 분류를 이름순 자리에 더한다.
     Result<void> AddCategory(StringView name) noexcept;
-    void SyncScrollBar() noexcept;
+    // 배치 뒤 목록 위치로 끝 따라가기를 정한다(사용자 스크롤만 바꾼다).
+    void UpdateFollowTail() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -190,7 +190,6 @@ private:
     SharedPtr<SearchBox> search_;
     SharedPtr<MenuAnchor> filters_;
     SharedPtr<ListView> list_;
-    SharedPtr<ScrollBar> bar_;
     SharedPtr<Element> body_;
     SharedPtr<SuggestionTextBox> input_;
     SharedPtr<MenuAnchor> rowMenu_;

@@ -31,7 +31,7 @@ struct TextArgumentData {
 // 않는다. references=0이 된 노드만 cleanupNext에 연결해 할당 없는 반복 해제에 사용한다.
 struct TextNode {
     TextNode(Allocator& owner, TextKind value) noexcept
-        : allocator(&owner), kind(value), source(owner), arguments(owner) {
+        : allocator(&owner), kind(value), key(owner), source(owner), arguments(owner) {
     }
 
     Allocator* allocator;
@@ -39,6 +39,11 @@ struct TextNode {
     uint64 references = 1;
     TextNode* cleanupNext = nullptr;
     TextKind kind;
+    // intern 노드(코드 문구 — Loc·Invariant, Docs/Design/Localization 4.4절)다. 게시 전에 정하고
+    // 바뀌지 않는다. intern 노드는 참조 계수를 쓰지 않고 해제하지 않는다(프로세스 끝까지 산다).
+    bool interned = false;
+    // 코드 문구의 키다(intern한 Loc 노드만 — Invariant와 다른 노드는 비어 있다).
+    String key;
     String source;
     TextId id;
     uint64 sourceRevision = 0;
@@ -74,6 +79,20 @@ struct CatalogData {
     uint64 revision = 0;
     Array<CatalogOwnedEntry> entries;
 };
+
+// 기본 문구 allocator다(프로세스 수명, 실패는 Fatal). intern 노드는 시험 override와 무관하게 늘
+// 여기에 만든다(프로세스 끝까지 살아야 하므로).
+Allocator& DefaultTextAllocator() noexcept;
+
+// 기본 문구 allocator에 있는 살아 있는 보통 객체(intern 아닌 노드·catalog) 수를 센다(누수 확인 —
+// Docs/Design/Localization 4.8절). owner가 기본 문구 allocator가 아니면(시험 override) 세지 않는다.
+void NoteTextObjectCreated(const Allocator& owner) noexcept;
+void NoteTextObjectDestroyed(const Allocator& owner) noexcept;
+
+// intern 표의 노드 수·리터럴 주소 항목 수다(TextIntern.cpp — 통계).
+uint64 InternedTextNodeCount() noexcept;
+uint64 InternedLiteralAddressCount() noexcept;
+uint64 InternedLiteralAddressCapacity() noexcept;
 
 // 호출 스레드의 문구 allocator다(Docs/Design/Localization 4.8절). 기본은 할당 실패를 Fatal로 바꾸는
 // 프로세스 수명 allocator이고, 시험이 ScopedTextAllocatorOverride로 바꾼 동안은 그

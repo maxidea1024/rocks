@@ -1,9 +1,15 @@
 #include "LocalizationInternal.h"
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 
 namespace rocks::detail {
 
 Result<void> RetainText(TextNode* node) noexcept {
+    // intern 노드는 해제하지 않으므로 계수가 없다(게시 전에 정한 값이라 잠그지 않고 읽는다).
+    if (node->interned) {
+        return Result<void>::Success();
+    }
+
     platform::LockGuard lock(node->gate);
     if (node->references == NumericLimits<uint64>::Max()) {
         return Result<void>::Failure(ErrorCode::Overflow);
@@ -15,7 +21,7 @@ Result<void> RetainText(TextNode* node) noexcept {
 namespace {
 
 void DropToQueue(TextNode* node, TextNode*& pending) noexcept {
-    if (!node) {
+    if (!node || node->interned) {
         return;
     }
     platform::LockGuard lock(node->gate);
@@ -43,6 +49,7 @@ void ReleaseText(TextNode* node) noexcept {
         // 자식 계수를 반환한 후 현재 노드의 이름/원문을 해제한다. 어떤 node gate도 잡고 있지 않다.
         // shared child는 마지막 parent만 큐에 넣으므로 DAG에서도 한 번만 파괴된다.
         Allocator* allocator = current->allocator;
+        NoteTextObjectDestroyed(*allocator);
         DestroyAt(current);
         if (!allocator->Deallocate(current)) {
             platform::Fatal("Text allocation ownership mismatch");
@@ -81,6 +88,7 @@ Result<detail::TextNode*> NewNode(detail::TextKind kind) noexcept {
     if (!memory.Value()) {
         platform::Fatal("Allocator returned null Text node");
     }
+    detail::NoteTextObjectCreated(allocator);
     return Result<detail::TextNode*>::Success(
         InitializeAt<detail::TextNode>(memory.Value(), allocator, kind));
 }
@@ -315,7 +323,12 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
         }
 
         detail::TextNode* value = nullptr;
-        if (argument.value.kind_ == TextArgumentValue::Kind::Text) {
+        if (argument.value.kind_ == TextArgumentValue::Kind::Literal) {
+            // intern 노드라 계수가 없다(부모가 놓아도 해제하지 않는다).
+            Text literal = detail::InternTextLiteral(argument.value.literalKey_,
+                                                     argument.value.literalSource_);
+            value = literal.node_;
+        } else if (argument.value.kind_ == TextArgumentValue::Kind::Text) {
             if (!detail::RetainText(argument.value.text_->node_)) {
                 platform::Fatal("Text reference count overflow");
             }

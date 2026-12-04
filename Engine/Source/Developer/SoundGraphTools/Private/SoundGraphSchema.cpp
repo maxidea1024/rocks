@@ -11,9 +11,9 @@ namespace {
 
 // 핀 타입 표다(색인 = SoundPinType 값).
 constexpr nodegraph::PinTypeInfo SoundPinTypeInfos[SoundPinTypeCount] = {
-    {"Audio"},     {"Trigger"},   {"Float"},      {"Int"},        {"Bool"},
-    {"Time"},      {"Clip"},      {"String"},     {"FloatArray"}, {"IntArray"},
-    {"BoolArray"}, {"ClipArray"}, {"StringArray"}};
+    {"Audio"},     {"Trigger"},   {"Float"},       {"Int"},        {"Bool"},
+    {"Time"},      {"Clip"},      {"String"},      {"FloatArray"}, {"IntArray"},
+    {"BoolArray"}, {"ClipArray"}, {"StringArray"}, {"TimeArray"}};
 
 const nodegraph::PinTypeTable SoundPinTypeTable{
     Span<const nodegraph::PinTypeInfo>(SoundPinTypeInfos)};

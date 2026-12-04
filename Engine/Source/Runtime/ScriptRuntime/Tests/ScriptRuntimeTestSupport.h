@@ -14,8 +14,8 @@
 #include <TestSupport/Test.h>
 #include <string.h>
 
-// ScriptRuntime 시험의 공용 도구다(Docs/Design/ScriptRuntime.ko.md 4절 — 시험에서 SparksCompiler로
-// 소스를 컴파일한다, SR-D1).
+// ScriptRuntime 시험의 공용 도구다(Docs/Design/ScriptRuntime/README.ko.md 4절 — 시험에서
+// SparksCompiler로 소스를 컴파일한다, SR-D1).
 namespace rocks::test::script_runtime {
 
 // 시험 안에서 binding schema(선택)와 Sparks 소스 하나를 컴파일한다. 모듈 파일 이름은 runtime의 모듈

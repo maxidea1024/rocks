@@ -60,7 +60,7 @@ TEST(SoundGraphTools_VariableFeedbackCounter) {
     const Guid add = document.Add("Sound.Add.Float");
     const Guid set = document.Add("Sound.VariableSet.Float", VariableRecord(env, "acc"));
     const Guid get = document.Add("Sound.VariableGet.Float", VariableRecord(env, "acc"));
-    SoundPinValue one;
+    SoundPinValue one(env.objects.ObjectAllocator());
     one.floatValue = 1.0f;
     document.SetValue(add, "B", one);
     document.Connect(delayed, "Value", add, "A");
@@ -103,7 +103,7 @@ TEST(SoundGraphTools_VariableLiteralValues) {
     SoundDocument setDefault(env);
     const Guid set =
         setDefault.Add("Sound.VariableSet.Float", VariableRecord(env, "y", InitialValue));
-    SoundPinValue value;
+    SoundPinValue value(env.objects.ObjectAllocator());
     value.floatValue = SetDefaultValue;
     setDefault.SetValue(set, "Value", value);
     OutputValue(setDefault,
@@ -129,7 +129,7 @@ TEST(SoundGraphTools_VariableAudioDelay) {
     const Guid set = document.Add("Sound.VariableSet.Audio", VariableRecord(env, "sig"));
     const Guid delayed = document.Add("Sound.VariableGetDelayed.Audio", VariableRecord(env, "sig"));
     const Guid output = document.Add("Sound.Output.Mono");
-    SoundPinValue clip;
+    SoundPinValue clip(env.objects.ObjectAllocator());
     clip.clipAsset = ClipAsset;
     document.SetValue(player, "Clip", clip);
     document.Connect(onPlay, "On Play", player, "Play");

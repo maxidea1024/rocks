@@ -46,7 +46,7 @@
   - 고르기는 여러 개(Shift·Ctrl)이고, Ctrl+C·행 메뉴 Copy가 고른 줄을 클립보드에 넣는다.
   - 행 메뉴: Copy, Select All, Clear Log(UE "Clear Log" — sink를 비운다).
   - 끝 따라가기: 목록이 끝에 있었으면 새 줄이 오면 끝으로 간다. 위로 스크롤하면 멈추고, 끝으로 오면 다시 따라간다(UE와 같다).
-  - 목록 스크롤 막대는 LS1 전까지 부품 안에서 단다(LS1에서 목록 내장 막대로 옮긴다).
+  - 스크롤 막대는 목록 막대다(LS1 — 38장). 부품은 배치 뒤 목록 위치로 끝 따라가기만 정한다(`UpdateFollowTail`).
 - 갱신: `OutputLogRefreshSeconds`(0.2초 — UE `SOutputLog`도 Tick에서 모아 갱신한다)마다 sink를 `Read`한다. 판이 바뀌었을 때만 줄을 다시 만들고, 필터·검색이 바뀌면 보이는 줄 목록만 다시 거른다.
 - 입력: 확정되면 `onCommand(text)`를 부르고 입력 상자를 비운다. 명령 해석은 앱 몫이다(UE도 콘솔 명령 실행기는 바깥이다).
 - 스타일 `OutputLogStyle`: `text`(TextStyle — Mono 9 Foreground), `warning`·`error`(ThemeSlot), `background`(StyleBrush — Recessed).

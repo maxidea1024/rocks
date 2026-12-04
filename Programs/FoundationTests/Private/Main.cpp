@@ -3,6 +3,7 @@
 #include <Core/App/ProcessCommandLine.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Launch/EntryPoint.h>
+#include <Localization/TextMemory.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Sync.h>
@@ -534,6 +535,12 @@ static int RunTestRunner(int argc, const char* const* argv) {
             fprintf(stderr, "JSON report write failed\n");
             return 2;
         }
+    }
+
+    // 모든 시험 뒤에 남은 Text는 누수다(Docs/Design/Localization 4.8절 — 문구 allocator는 해제하지
+    // 않으므로 누수가 조용히 쌓인다). 시험 실패로 친다.
+    if (!rocks::ReportTextLeaks()) {
+        ++rocks::test::failures;
     }
 
     printf("%llu tests, %llu iterations each, %llu failed tests, seed %llu\n",

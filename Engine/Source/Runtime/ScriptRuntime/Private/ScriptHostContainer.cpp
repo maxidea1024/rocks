@@ -12,7 +12,7 @@
 #include <SparksVm/Opcode.h>
 #include <SparksVm/Vm.h>
 
-// ScriptHost의 컨테이너 필드(Array·Map·Set) 읽기·쓰기다(Docs/Design/ScriptRuntime.ko.md 12절
+// ScriptHost의 컨테이너 필드(Array·Map·Set) 읽기·쓰기다(Docs/Design/ScriptRuntime/README.ko.md 12절
 // EI2f6a): 원소마다 경로로 읽어 VM 컨테이너(NewContainer)를 만들고, 쓰기는 상자 안에서 Clear 뒤
 // 원소마다 넣는다(CommitAggregate — setter 한 번 또는 자리 교환·통지 한 번).
 namespace rocks {

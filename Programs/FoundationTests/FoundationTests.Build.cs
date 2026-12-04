@@ -219,7 +219,7 @@ public abstract class TestsModule : ModuleRules
         // The renderer shader tests compile the mesh pass types with the shader compile manager test support (Docs/Design/Renderer section 21.11).
         ["RendererShaders"] = ["ShaderCompiler"],
         // The script runtime tests compile Sparks sources with the compiler (test only — ScriptRuntime does not depend on it, Docs/Design/
-        // ScriptRuntime.ko.md SR-D1) and bind reflected fixture types and their generated binding schemas.
+        // ScriptRuntime/README.ko.md SR-D1) and bind reflected fixture types and their generated binding schemas.
         ["ScriptRuntime"] = ["SparksCompiler", "SparksTestHost", "ReflectionTestFixtures", "ObjectSerialization", "CoreTypeBindings"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],

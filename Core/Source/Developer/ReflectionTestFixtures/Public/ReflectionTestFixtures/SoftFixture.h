@@ -8,7 +8,7 @@
 
 namespace rocks::reflection_fixture {
 
-// 소프트 참조 필드·함수 fixture다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f3 — Sparks host의
+// 소프트 참조 필드·함수 fixture다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f3 — Sparks host의
 // `Soft<T>?` 대응). 함수는 객체 경로를 다루지 않는다(Sparks `Soft<T>`는 에셋 단위다).
 ROCKS_CLASS()
 class SoftTarget : public Object {
