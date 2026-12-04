@@ -58,15 +58,15 @@ private:
     void OnCommittedText(ObjectRegistry& objects, StringView text,
                          TextCommitReason reason) noexcept;
     Result<void> SetCaption(const Text& value, bool error) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "hintText") Text hintText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "errorText") Text errorText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnFocus") bool selectAllOnFocus_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnCommit") bool selectAllOnCommit_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "revertOnEscape") bool revertOnEscape_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "text") String text_;
-    ROCKS_PROPERTY(ReadOnly, Name = "fontSize") float fontSize_ = 16;
-    ROCKS_PROPERTY(Name = "readOnly") bool readOnly_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "password") bool password_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "hintText", Notify) Text hintText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "errorText", Notify) Text errorText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnFocus", Notify) bool selectAllOnFocus_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnCommit", Notify) bool selectAllOnCommit_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "revertOnEscape", Notify) bool revertOnEscape_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify) String text_;
+    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify) float fontSize_ = 16;
+    ROCKS_PROPERTY(Name = "readOnly", Notify) bool readOnly_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "password", Notify) bool password_ = false;
     ROCKS_PROPERTY(Transient, Name = "textChanged", Params = "text") Event<const String&> changed_;
     ROCKS_PROPERTY(Transient, Name = "textCommitted", Params = "text,reason")
     Event<const String&, WidgetTextCommitReason> committed_;

@@ -1,3 +1,4 @@
+#include <UiWidget/Core/Widget.generated.h>
 #include <Core/Containers/HashSet.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Popups/ToolTip.h>
@@ -132,6 +133,7 @@ Result<void> Widget::SetToolTipText(ObjectRegistry& objects, const Text& text) n
     }
 
     toolTipText_ = Move(copy);
+    LogNotifyFailure(NotifyChanged<&Widget::toolTipText_>(), "toolTipText");
     return Result<void>::Success();
 }
 

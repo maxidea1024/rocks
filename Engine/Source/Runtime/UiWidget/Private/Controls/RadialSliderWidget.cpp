@@ -21,7 +21,12 @@ Result<void> RadialSliderWidget::SetLimits(float minimum, float maximum, float s
     minimum_ = minimum;
     maximum_ = maximum;
     step_ = step;
-    value_ = math::Clamp(value_, minimum, maximum);
+    const float clamped = math::Clamp(value_, minimum, maximum);
+    if (clamped != value_) {
+        value_ = clamped;
+        LogNotifyFailure(NotifyChanged<&RadialSliderWidget::value_>(), "value");
+    }
+
     return Result<void>::Success();
 }
 
@@ -35,15 +40,16 @@ Result<void> RadialSliderWidget::SetValue(float value) noexcept {
         return Result<void>::Success();
     }
 
-    value_ = next;
+    // Element를 먼저 바꾸고 성공하면 필드·통지다(실패하면 둘 다 그대로).
     if (auto live = CachedElement()) {
-        auto applied = StaticElementCast<RadialSlider>(*live).SetValue(value_);
+        auto applied = StaticElementCast<RadialSlider>(*live).SetValue(next);
         if (!applied) {
             return applied;
         }
     }
 
-    NotifyPropertyChanged("value");
+    value_ = next;
+    LogNotifyFailure(NotifyChanged<&RadialSliderWidget::value_>(), "value");
     return Result<void>::Success();
 }
 
@@ -133,6 +139,8 @@ Result<SharedPtr<Element>> RadialSliderWidget::BuildElement(ObjectRegistry& obje
                      auto* current = widget.Value().Get().Value();
                      if (current->CachedElement().Get() == native) {
                          current->value_ = amount;
+                         current->LogNotifyFailure(
+                             current->NotifyChanged<&RadialSliderWidget::value_>(), "value");
                          current->changed_.Broadcast({objects, objects.OwnerAccess(), owner},
                                                      amount);
                      }

@@ -31,7 +31,7 @@ protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "value") float value_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify) float value_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "minimum") float minimum_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "maximum") float maximum_ = 1;
     ROCKS_PROPERTY(ReadOnly, Name = "step") float step_ = 0.01f;

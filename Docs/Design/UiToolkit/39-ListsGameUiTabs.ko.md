@@ -135,7 +135,7 @@ self-test는 행마다 핵심 동작 하나를 본다.
    - 엔진 변경: `ScreenDeviceState::SetDevice`를 공개한다(UE `UCommonInputSubsystem::SetCurrentInputType`도 공개 — 도구·시험·설정 화면이 장치를 정할 수 있다). 같은 장치면 알리지 않게 바꾼다(전에는 늘 알렸고 중복 거름은 라우터에만 있었다). 범위 밖 값은 계약 위반(Fatal)이다. `ScreenInputRouter`는 상태를 구독해 바깥에서 정한 장치도 따른다(39.8 1번).
    - Escape·게임패드 뒤로(39.3.2-1)는 게임 입력 앞단 `ScreenInputRouter` 경로라 에디터 갤러리 창 입력에는 없다 — UiScreens 시험 `UiScreens_StackQueuePoolAndBackArePlayerScoped`가 본다. 갤러리 스택은 Back 단추다.
 2. **객체 목록**(39.3.2-8): `ListViewWidget` + Object 항목(항목은 글자 위젯 객체 — 행은 그 글자를 보인다). Add Item(더한 항목을 고르고 보이게)·Remove Last, 목록 막대 보이기 체크(38.6 11번 속성). 처음 채우는 항목은 고르지 않는다(목록 Element 전 고르기·스크롤은 NotReady).
-3. **값 바인딩**(39.3.2-9): 모델은 슬라이더 위젯 객체의 "value" 필드(리플렉션 필드면 무엇이든 모델이다 — `WidgetFieldBindings`). 행의 Element 슬라이더가 모델의 네이티브 setter(`SliderWidget::SetValue`)로 쓰고 `NotifyNamed("value")`로 알리면 묶인 진행 막대(`ProgressBarWidget::SetValue`)가 따라온다.
+3. **값 바인딩**(39.3.2-9): 모델은 슬라이더 위젯 객체의 "value" 필드(Notify 필드면 모델이 된다 — `WidgetFieldBindings`, 40장). 행의 Element 슬라이더가 모델의 setter(`SliderWidget::SetValue`)로 쓰면 setter가 Notify 통지를 내고, 묶인 진행 막대(`ProgressBarWidget::SetValue`)가 따라온다.
 4. **UserWidget 애니메이션**(39.3.2-10): 글자 하나를 가진 UserWidget과 WidgetAnimation(1초 — 자기 불투명도 0.2 → 1, 글자 TranslationX 0 → 60). Play(Forward)·Reverse·Ping Pong 단추.
 - self-test 289 GameUiMoreFailed: 장치 Gamepad 뒤 게임패드 안내만 보임, 객체 목록 Add 뒤 항목 수·Remove, 모델 쓰기 뒤 진행 막대 값, 애니메이션 끝 뒤 글자 이동 60.
 

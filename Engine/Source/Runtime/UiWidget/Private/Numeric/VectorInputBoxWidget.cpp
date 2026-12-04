@@ -26,7 +26,24 @@ void VectorInputBoxWidget::StoreComponent(uint32 component, float value) noexcep
     // 사건이 오는 성분은 늘 성분 수 안이다.
     *ComponentField(component) = value;
     *ComponentFlag(component) = true;
-    NotifyPropertyChanged(component == 0 ? "x" : component == 1 ? "y" : component == 2 ? "z" : "w");
+    NotifyComponent(component);
+}
+
+void VectorInputBoxWidget::NotifyComponent(uint32 component) noexcept {
+    switch (component) {
+    case 0:
+        LogNotifyFailure(NotifyChanged<&VectorInputBoxWidget::x_>(), "x");
+        break;
+    case 1:
+        LogNotifyFailure(NotifyChanged<&VectorInputBoxWidget::y_>(), "y");
+        break;
+    case 2:
+        LogNotifyFailure(NotifyChanged<&VectorInputBoxWidget::z_>(), "z");
+        break;
+    default:
+        LogNotifyFailure(NotifyChanged<&VectorInputBoxWidget::w_>(), "w");
+        break;
+    }
 }
 
 Result<void> VectorInputBoxWidget::SetComponentCount(uint32 count) noexcept {
@@ -61,8 +78,9 @@ Result<void> VectorInputBoxWidget::SetComponent(uint32 component, Optional<float
     }
 
     *ComponentFlag(component) = static_cast<bool>(value);
-    if (value) {
+    if (value && *ComponentField(component) != value.Value()) {
         *ComponentField(component) = value.Value();
+        NotifyComponent(component);
     }
 
     return Result<void>::Success();
