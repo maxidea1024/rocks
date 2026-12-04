@@ -737,7 +737,9 @@ private:
     platform::Mutex gate_;
     platform::ManualResetEvent acquireOpen_{true};
     uint64 fenceValue_ = 0;
-    bool pendingTextureUpload_ = false;
+    // 쌓인 업로드 기록이 있는가다(초기 픽셀 CreateTexture·UpdateTexture·UpdateBuffer·staging 업로드
+    // — SubmitUploads가 제출하고 fence를 올린다, Device 계약 "쌓인 업로드 기록 제출").
+    bool pendingUpload_ = false;
     uint64 reclaimed_ = 0;
     uint64 ownershipTransfers_ = 0;
     uint64 failedResizes_ = 0;

@@ -103,6 +103,7 @@ public:
 
     uint64 Completed() const noexcept;
 
+    // 장치 손실 표지다. 스레드 안전(Device::IsLost의 근거).
     bool IsLost() const noexcept;
 
     // point가 끝났는지다. 실패: 다른 장치·queue의 지점 WrongContext, 아직 제출되지 않은 값
