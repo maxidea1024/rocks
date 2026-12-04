@@ -491,6 +491,9 @@ bool FRocksMaterialExtractor::Extract(UObject& Asset, int32 BakeSize, FRocksBund
 	}
 	else if (Function != nullptr)
 	{
+		// 함수 안 호출 노드의 입출력을 부른 함수와 맞춘다. UE는 머티리얼 로드 때만 하므로(Material.cpp:2217) 단독으로
+		// 연 함수의 호출 노드는 입력 이름에 종류 약자가 빠진다(GetInputNameWithType — 8.6절 12번).
+		Function->UpdateFromFunctionResource();
 		MarkNodesExpanded(Function->GetExpressions(), Function->GetEditorComments(), Dumper);
 	}
 

@@ -122,7 +122,18 @@ static_assert(sizeof(FunctionInputTypeAbbreviations) == sizeof(FunctionInputType
 constexpr StringView FunctionInputTypeOpen = " (";
 constexpr StringView FunctionInputTypeClose = ")";
 
-// 이름이 다른 enum 값이다(UE 값 → Rocks 도구 이름 — 접두 떼기로 풀리지 않는 것).
+// 공용 접두 떼기(대문자·숫자 접두)로 풀리지 않는 enum 값 접두다(UE 값 → 접두를 뗀 이름).
+struct EnumValuePrefix {
+    StringView ueClass;
+    StringView ueKey;
+    StringView prefix;
+};
+
+constexpr EnumValuePrefix EnumValuePrefixes[] = {
+    {FunctionInputClass, "InputType", "FunctionInput_"},
+};
+
+// 접두를 뗀 뒤에도 이름이 다른 enum 값이다(UE 값 → Rocks 도구 이름).
 struct EnumValueAlias {
     StringView ueClass;
     StringView ueKey;
@@ -131,19 +142,8 @@ struct EnumValueAlias {
 };
 
 constexpr EnumValueAlias EnumValueAliases[] = {
-    {FunctionInputClass, "InputType", "FunctionInput_Scalar", "Scalar"},
-    {FunctionInputClass, "InputType", "FunctionInput_Vector2", "Vector2"},
-    {FunctionInputClass, "InputType", "FunctionInput_Vector3", "Vector3"},
-    {FunctionInputClass, "InputType", "FunctionInput_Vector4", "Vector4"},
-    {FunctionInputClass, "InputType", "FunctionInput_Texture2D", "Texture2D"},
-    {FunctionInputClass, "InputType", "FunctionInput_TextureCube", "TextureCube"},
-    {FunctionInputClass, "InputType", "FunctionInput_Texture2DArray", "Texture2DArray"},
-    {FunctionInputClass, "InputType", "FunctionInput_VolumeTexture", "Texture3D"},
-    {FunctionInputClass, "InputType", "FunctionInput_StaticBool", "StaticBool"},
-    {FunctionInputClass, "InputType", "FunctionInput_MaterialAttributes", "MaterialAttributes"},
-    {FunctionInputClass, "InputType", "FunctionInput_TextureExternal", "TextureExternal"},
-    {FunctionInputClass, "InputType", "FunctionInput_Bool", "Bool"},
-    {FunctionInputClass, "InputType", "FunctionInput_Substrate", "Surface"},
+    {FunctionInputClass, "InputType", "VolumeTexture", "Texture3D"},
+    {FunctionInputClass, "InputType", "Substrate", "Surface"},
 };
 
 // 속성 규칙의 종류다.
