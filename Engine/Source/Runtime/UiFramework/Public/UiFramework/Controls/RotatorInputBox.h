@@ -68,6 +68,8 @@ public:
     // 187–190행). 값 범위만 따로 넓히려면 그 뒤 SetValueRange를 부른다(정한 순서대로 마지막이
     // 이긴다).
     Result<void> SetSliderRange(Optional<double> minimum, Optional<double> maximum) noexcept;
+    // 세 성분의 값 범위만 정한다(글자 입력·끌기가 이 범위로 잘린다 — 빈 값은 그쪽 끝 없음). 최소가
+    // 최대보다 크거나 비유한이면 InvalidArgument이고 그대로다. Initialize 전이면 NotReady다.
     Result<void> SetValueRange(Optional<double> minimum, Optional<double> maximum) noexcept;
     // 도(°) 단위 표시를 켜고 끈다.
     Result<void> SetDisplayUnits(bool display) noexcept;

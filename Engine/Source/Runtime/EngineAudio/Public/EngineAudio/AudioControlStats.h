@@ -82,6 +82,14 @@ struct AudioControlStats {
     uint32 signalBusFollowers = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
+    // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해
+    // 패닝한 재생·4채널이 아니라 무시한 앰비소닉 표지·공간 파라미터를 못 읽은 블록 수(누계)다.
+    uint32 spatializerVoices = 0;
+    uint32 ambisonicVoices = 0;
+    uint32 ambisonicBuses = 0;
+    uint64 spatializerFallbacks = 0;
+    uint64 ambisonicsIgnored = 0;
+    uint64 spatialParamsStale = 0;
     // 믹서의 읽지 않은 누적을 읽지 못해 커서 진행을 다음 묶음으로 미룬 수다(누계 — 3.44.6절).
     uint64 cursorUnreadRetries = 0;
     // 버스(3.45.8절): 지금 plan에 든 버스 수(Master 제외), plan 게시 수·미채택이 차서 미룬 수,

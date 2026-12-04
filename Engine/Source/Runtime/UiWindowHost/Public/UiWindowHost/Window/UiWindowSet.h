@@ -66,6 +66,11 @@ public:
     // name은 이 객체보다 오래 살아야 한다(상수).
     void SetAppStyle(StringView name) noexcept;
 
+    // 창 Application이 쓰는 스타일 등록부다(비우면 첫 창이 CreateStandardStyleRegistry로 만든다).
+    // 앱 전용 자식 집합(Strata의 StrataStyle 등)을 등록한 등록부를 넘긴다. 첫 창을 더하기 전에
+    // 부른다(이미 창이 있으면 InvalidArgument — 창마다 다른 등록부를 쓰지 않는다).
+    Result<void> SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept;
+
     // listener를 등록·해제한다(같은 listener를 두 번 등록하지 않는다). 할당 실패는 OutOfMemory다.
     // listener는 집합보다 먼저 뗀다(남아 있으면 소멸자가 Error로 알린다). hook 안에서 등록·해제해도
     // 되지만 해제된 다음 listener는 그 차례의 hook을 건너뛸 수 있다.

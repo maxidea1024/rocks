@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Audio/AudioSpatializer.h>
 #include <Audio/DistanceAttenuation.h>
 #include <AudioAssets/AttenuationTypes.h>
 #include <AudioAssets/MixBusData.h>
@@ -27,6 +28,10 @@
 //   auto sound = SoundSourceRef::TryCreate(allocator, playable);
 //   (void)audio->Play2D(sound.Value());
 namespace rocks {
+
+// 공간화 plugin 설정 스냅숏이다(SpatializerSourceSettings::MakeSettings — plugin이 TypeKey로 형식을
+// 확인한다, 3.55.2절).
+using SpatializerSettingsRef = SharedPtr<const audio::AudioSpatializerSettings>;
 
 // 감쇠 스냅숏이다(AttenuationSettings 값 — 3.13.1·3.42.1절). 거리는 cm, 각도는 도, 주파수는 Hz다.
 // 곡선은 에셋 커브를 깊이 복사한 공유 사본이다(제어 쪽이 Registry 없이 평가한다). 쓰이는 곡선(모델·
@@ -86,6 +91,9 @@ struct SoundAttenuation {
     float nonSpatializedRadiusStart = 0.0f;
     float nonSpatializedRadiusEnd = 0.0f;
     SoundNonSpatializedMode nonSpatializedMode = SoundNonSpatializedMode::OmniDirectional;
+    // 공간화 방법과 plugin 설정 스냅숏(3.55.2절 — Plugin이고 설정 에셋이 있을 때만)이다.
+    SoundSpatializationMethod spatialization = SoundSpatializationMethod::Panning;
+    SpatializerSettingsRef pluginSettings;
     // 차폐(3.42.7절)다.
     bool enableOcclusion = false;
     float occlusionLowPassFrequency = MaxAttenuationFilterFrequency;
@@ -126,6 +134,9 @@ struct SoundPlayable {
     float pitch = 1.0f;
     // 없으면 비공간화(2D)다.
     Optional<SoundAttenuation> attenuation;
+    // 4채널 원본을 1차 앰비소닉(ACN·UE 규약)으로 재생한다(UE bIsAmbisonics — 3.55.3절). 4채널이
+    // 아니면 엔진이 무시하고 Warning을 남긴다.
+    bool isAmbisonics = false;
     // 재생 우선순위([MinSoundPriority, MaxSoundPriority] — 3.41.1절)와 voice 배정 때 들리는 크기를
     // 곱하지 않을지(UE bBypassVolumeScaleForPriority)다.
     float priority = DefaultSoundPriority;

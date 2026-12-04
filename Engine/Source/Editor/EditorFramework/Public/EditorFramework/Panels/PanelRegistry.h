@@ -5,6 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <Localization/LocalizedTextDesc.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -17,12 +18,13 @@ using PanelContentFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>
 using PanelLabelFactory =
     Delegate<Result<SharedPtr<ui::TextLabel>>(StringView, const ui::FontStyle&)>;
 
-// 패널 하나의 등록 정보다. 문자열은 Register가 복사한다.
+// 패널 하나의 등록 정보다. 문자열은 Register가 복사한다(표시 이름은 셸 catalog로 풀어 담는다).
 struct PanelDesc {
     // 배치 저장과 다시 열기에 쓰는 고정 ID다(표시 문자열과 분리 — 독 영역 규칙).
     StringView id{};
-    // 탭 머리·Window 메뉴에 보이는 이름이다.
-    StringView displayName{};
+    // 탭 머리·Window 메뉴에 보이는 이름이다(지역화 문구 — Docs/Design/RocksStrata 16.13절, 필수 —
+    // 등록하는 모듈의 namespace를 쓴다).
+    LocalizedTextDesc displayName{};
     // 등록한 모듈 이름이다(모듈이 내려가면 CloseOwner로 그 패널을 닫는다).
     StringView owner{};
     PanelContentFactory makeContent{};
@@ -35,20 +37,23 @@ struct PanelDesc {
 // 쓴다.
 //
 // 사용 예:
-//   (void)panels.Register({.id = "Log", .displayName = "Output Log", .owner = "EditorFramework",
+//   (void)panels.Register({.id = "Outliner",
+//                          .displayName = {"Strata.Outliner", "Panel.Name", "Outliner"},
+//                          .owner = "WorldEditor",
 //                          .makeContent = PanelContentFactory::CreateLambda(...)});
 //   (void)panels.Open("Log");
 class ROCKS_EDITORFRAMEWORK_API PanelRegistry {
 public:
-    // area는 패널을 여는 주 독 영역이다(이 객체보다 오래 산다).
-    PanelRegistry(Allocator& allocator, ui::DockManager& area,
+    // area는 패널을 여는 주 독 영역, catalog는 표시 이름을 푸는 셸 catalog다(둘 다 이 객체보다
+    // 오래 산다).
+    PanelRegistry(Allocator& allocator, ui::DockManager& area, const CatalogSnapshot& catalog,
                   PanelLabelFactory&& makeLabel) noexcept;
 
     PanelRegistry(const PanelRegistry&) = delete;
     PanelRegistry& operator=(const PanelRegistry&) = delete;
 
-    // 패널을 등록한다. 오류: 빈 id·내용 함수 없음 InvalidArgument, 같은 id AlreadyExists, 할당 실패
-    // OutOfMemory, 독 영역 등록 오류는 그 오류.
+    // 패널을 등록한다. 오류: 빈 id·빈 표시 이름 namespace·key·내용 함수 없음 InvalidArgument, 같은
+    // id AlreadyExists, 할당 실패 OutOfMemory, 독 영역 등록 오류는 그 오류.
     Result<void> Register(PanelDesc&& desc) noexcept;
 
     // 패널을 연다(이미 열렸으면 앞으로). 모르는 id는 NotFound다.
@@ -79,6 +84,7 @@ private:
 
     Allocator& allocator_;
     ui::DockManager& area_;
+    const CatalogSnapshot& catalog_;
     PanelLabelFactory makeLabel_;
     Array<UniquePtr<Entry>> entries_;
 };

@@ -323,6 +323,11 @@ private:
         // 고정 위치·emitter 재생이면서 감쇠 스냅숏이 있으면 묶음마다 공간 값을 다시 계산한다.
         bool spatialized = false;
         SpatialParams spatial;
+        // 공간화(3.55.5절): plugin voice인지(voice를 받을 때 정한다)·Soundfield 재생인지(4채널
+        // 앰비소닉 원본)와, 지난 plugin 게시의 원천 회전(UE LastEmitterWorldRotation)이다.
+        bool pluginVoice = false;
+        bool soundfield = false;
+        Quatd lastEmitterRotation = Quatd::Identity();
         // focus(3.42.5절): 계수와 첫 갱신 표지·마지막 갱신 mix frame, 지금 배수다.
         float focusFactor = 1.0f;
         bool focusInitialized = false;
@@ -765,6 +770,13 @@ private:
     uint32 FindSignalBusEntry(uint64 key) const noexcept;
     void ResolveRecordSignalSends(Record& record) noexcept;
     void ReleaseRecordSignalSends(Record& record) noexcept;
+    // 공간화(AudioSpatialControl.cpp — 3.55.5절): voice를 받을 때 plugin voice·Soundfield를 정하고
+    // (불가하면 사운드마다 한 번 Warning·계수), plugin 공간 파라미터를 만들고, Soundfield decode
+    // 회전(청자 × 원천)을 낸다.
+    void DecideSpatialization(Record& record) noexcept;
+    audio::AudioSpatialParams SpatialParamsFor(Record& record) noexcept;
+    Quat SoundfieldRotationFor(const Record& record) const noexcept;
+    bool WarnSpatialOnce(const SoundPlayable& playable, uint8 kind) noexcept;
     void AddSignalSends(const Record& record, audio::AudioVoiceRoute& route,
                         float distance) noexcept;
     Result<uint32> AcquireSignalClip(const SoundPlayable& playable, uint32 startFrame) noexcept;
@@ -1037,6 +1049,20 @@ private:
     Array<SignalFollowerEntry> signalFollowers_;
     uint64 signalBusDropped_ = 0;
     uint64 signalBusChannelMismatches_ = 0;
+    // 공간화(3.55.5절): voice 색인마다 plugin 설정 참조(믹서 voice를 놓을 때까지), plugin을 쓰지
+    // 못한 재생 수·4채널이 아닌 앰비소닉 표지 수(누계), 한 번 Warning한 사운드 고리다.
+    Array<SpatializerSettingsRef> voiceSpatializerSettings_;
+    uint64 spatializerFallbacks_ = 0;
+    uint64 ambisonicsIgnored_ = 0;
+    struct SpatialWarned {
+        AssetId asset;
+        const SoundPlayable* playable = nullptr;
+        uint8 kind = 0;
+    };
+
+    static constexpr uint32 MaxSpatialWarnedSounds = 64;
+    SpatialWarned spatialWarned_[MaxSpatialWarnedSounds] = {};
+    uint32 spatialWarnedNext_ = 0;
     // Master 버스 모듈레이터 칸(3.53.4절)이다.
     BusModulation masterModulation_;
     // 모듈레이터가 걸린 값의 게시 ramp 길이(지난 묶음 간격, frame — 0이면 기본)와 그 계산용

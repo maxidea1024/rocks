@@ -58,6 +58,7 @@ extern cvar::BootCVar<int32> MixerMaxBusesVar;
 extern cvar::BootCVar<int32> MixerMaxEffectsVar;
 extern cvar::BootCVar<int32> ReverbQuadVar;
 extern cvar::BootCVar<int32> OutputChannelsVar;
+extern cvar::BootCVar<String> SpatializationPluginVar;
 extern cvar::CVar<int32> DeviceStallMsVar;
 ROCKS_ENGINEAUDIO_API extern cvar::CVar<float> VoicesScaleVar;
 extern cvar::CVar<int32> VoicesCountVar;

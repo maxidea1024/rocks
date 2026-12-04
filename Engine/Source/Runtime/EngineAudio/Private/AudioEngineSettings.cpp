@@ -113,6 +113,13 @@ constinit cvar::BootCVar<int32> OutputChannelsVar =
               "5.1 or 7.1. Fixed after startup.")
         .Range(0, int32{audio::MaxOutputChannels});
 
+// 공간화 plugin 이름이다(3.55.2절 — UE 프로젝트 설정 SpatializationPlugin). plugin 모듈이
+// AudioSpatializerRegistry에 등록한 이름이고, 빈 값이면 plugin 없이 연다. 장치를 열 때 읽는다.
+constinit cvar::BootCVar<String> SpatializationPluginVar =
+    cvar::Boot("audio.spatialization.plugin", "")
+        .Help("Spatialization plugin name registered by a plugin module. Empty disables the "
+              "plugin. Fixed after startup.");
+
 // UE au.AllowReverbForMultichannelSources(3.48.3절)다.
 constinit cvar::CVar<int32> ReverbMultichannelVar =
     cvar::Var("audio.reverb.multichannel", int32{1})
@@ -294,15 +301,15 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
     return context.Register(
         MasterVolumeVar, UnfocusedVolumeVar, MixerBlockFramesVar, MixerMaxBusesVar,
         MixerMaxEffectsVar, ReverbQuadVar, ReverbMultichannelVar, OutputChannelsVar,
-        DeviceStallMsVar, DeviceRetryMsVar, AudioDevicesCommand, AudioDeviceCommand, VoicesScaleVar,
-        VoicesCountVar, AudioQualityGroup, AudioStatsCommand, AudioBeatClocksCommand,
-        AudioModulationCommand, AudioSignalBusesCommand, AudioPlaybacksCommand,
-        AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand, AudioStopCaptureCommand,
-        MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar, StreamRingFramesVar,
-        StreamMaxStreamsVar, StreamWideStreamsVar, StreamCacheKilobytesVar, StreamDefaultLoadingVar,
-        ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar, MusicVolumeVar,
-        EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar, OcclusionCheckIntervalVar,
-        OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
+        SpatializationPluginVar, DeviceStallMsVar, DeviceRetryMsVar, AudioDevicesCommand,
+        AudioDeviceCommand, VoicesScaleVar, VoicesCountVar, AudioQualityGroup, AudioStatsCommand,
+        AudioBeatClocksCommand, AudioModulationCommand, AudioSignalBusesCommand,
+        AudioPlaybacksCommand, AudioPlaybackCommand, AudioBusesCommand, AudioCaptureCommand,
+        AudioStopCaptureCommand, MixerBufferCountVar, MixerSampleRateVar, MaxVoicesVar,
+        StreamRingFramesVar, StreamMaxStreamsVar, StreamWideStreamsVar, StreamCacheKilobytesVar,
+        StreamDefaultLoadingVar, ConcurrencyMinDistanceDeltaVar, FocusInitializeOnFirstUpdateVar,
+        MusicVolumeVar, EffectsVolumeVar, DialogueVolumeVar, InterfaceVolumeVar,
+        OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
         VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar,
         ModulationEnabledVar, ModulationForceClampVar, ConcurrencyIncludeVolumeModulationVar);

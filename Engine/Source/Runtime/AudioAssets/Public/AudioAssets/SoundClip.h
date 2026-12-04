@@ -115,6 +115,8 @@ public:
     ROCKS_PROPERTY() SoundLoadingBehavior loadingBehavior = SoundLoadingBehavior::Inherited;
     // 스트림 재생이 굶을 때의 정책이다(3.46.11절 — Skip은 박자 음악). 쿠킹 데이터와 무관하다.
     ROCKS_PROPERTY() SoundStarvationPolicy starvationPolicy = SoundStarvationPolicy::Resume;
+    // 4채널 원본이 1차 앰비소닉(ACN·UE 규약)이다(UE bIsAmbisonics — 사용자가 켠다, 3.55.3절).
+    ROCKS_PROPERTY() bool isAmbisonics = false;
 
     // --- 임포트 결과 ---
 

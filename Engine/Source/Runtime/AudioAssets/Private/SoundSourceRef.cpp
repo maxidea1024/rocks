@@ -29,6 +29,11 @@ Result<void> ValidateSoundAttenuation(const SoundAttenuation& value) noexcept {
         return fail();
     }
 
+    if (static_cast<uint8>(value.spatialization) >
+        static_cast<uint8>(SoundSpatializationMethod::Plugin)) {
+        return fail();
+    }
+
     // 모양(3.42.2절): 크기 성분·거리 ≥ 0, Cone의 Y·Z는 각도.
     if (static_cast<uint8>(value.shape) > static_cast<uint8>(SoundAttenuationShape::Cone) ||
         !NonNegative(value.shapeExtents.x) || !NonNegative(value.shapeExtents.y) ||

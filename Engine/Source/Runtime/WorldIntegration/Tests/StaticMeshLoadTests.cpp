@@ -108,6 +108,13 @@ constexpr uint64 MeshBadMaterial = 46;
 constexpr uint64 MaterialSurfaceIce = 47;
 constexpr uint64 MaterialSurfacePlain = 48;
 constexpr uint64 MeshSlotIce = 49;
+// 두 섹션 삼각형 메시다(PH7b2 — Tri의 렌더 LOD에서 두 섹션 모두 충돌 켬, 섹션 1(x = HiddenX)은
+// 머티리얼 슬롯 1이고 그 메시 슬롯 머티리얼이 MaterialSurfaceIce다). 슬롯 2개다.
+constexpr uint64 MeshTriSlots = 50;
+constexpr usize SlotsTriSlots = 2;
+// 마찰 1·Max PhysicalMaterial이다(override와 슬롯 교차 시험 — 얼음과 구별된다).
+constexpr uint64 MaterialGrip = 51;
+constexpr float GripFriction = 1.0f;
 constexpr float IceFriction = 0.05f;
 constexpr float IceDensity = 2.0f;
 constexpr float BadRestitution = 2.0f;
@@ -556,6 +563,12 @@ struct LoadRig {
                     return true;
                 }
 
+                if (id == MaterialGrip) {
+                    value.friction = GripFriction;
+                    value.frictionCombineMode = CombineMode::Max;
+                    return true;
+                }
+
                 value.friction = IceFriction;
                 value.frictionCombineMode = CombineMode::Min;
                 value.density = IceDensity;
@@ -566,8 +579,10 @@ struct LoadRig {
             return false;
         }
 
-        const usize slot = id == MaterialIce ? 0 : 1;
-        (id == MaterialIce ? iceMaterial : badMaterial) = material;
+        const usize slot = id == MaterialIce ? 0 : id == MaterialBad ? 1 : 2;
+        (id == MaterialIce   ? iceMaterial
+         : id == MaterialBad ? badMaterial
+                             : gripMaterial) = material;
         materialPackages[slot] = Move(package.Value());
         return AddFile(
             id, Write(allocator, registry, materialPackages[slot].Handle(), CookedOptions()));
@@ -646,6 +661,15 @@ struct LoadRig {
                     if (!registry.AddElement(registry.OwnerAccess(), mesh, value.materialSlots)) {
                         return false;
                     }
+                }
+
+                // 슬롯 1 머티리얼(두 섹션 삼각형 메시 — 7.1.32절 PH7b2)이다.
+                if (id == MeshTriSlots &&
+                    !registry
+                         .SetElementReference(registry.OwnerAccess(), mesh, value.materialSlots, 1,
+                                              value.materialSlots[1].material, surfaceIce)
+                         .IsOk()) {
+                    return false;
                 }
 
                 // 슬롯 0 머티리얼(다른 패키지의 hard 참조 — 7.1.32절 PH7b1b)이다.
@@ -729,7 +753,7 @@ struct LoadRig {
 
         if (id == MeshA || id == MeshF || id == MeshG || id == MeshH ||
             (id >= MeshTri && id <= MeshTriBare) || id == MeshCookedSac || id == MeshIce ||
-            id == MeshBadMaterial || id == MeshSlotIce) {
+            id == MeshBadMaterial || id == MeshSlotIce || id == MeshTriSlots) {
             CollisionBox box;
             box.size = Vec3d(half, half, half) * 2.0;
             return collision.boxes.TryPushBack(box).IsOk();
@@ -748,7 +772,7 @@ struct LoadRig {
     bool AddTriangles(uint64 id, StaticMesh& mesh, MemoryBulkSource& bulk) noexcept {
         const bool cookedTriangles =
             id == MeshCookedTri || id == MeshCookedTriStale || id == MeshCookedSac;
-        if (id < MeshTri || (id > MeshTriBare && !cookedTriangles)) {
+        if (id != MeshTriSlots && (id < MeshTri || (id > MeshTriBare && !cookedTriangles))) {
             return true;
         }
 
@@ -806,6 +830,16 @@ struct LoadRig {
 
         PlaneTriangle(TriangleX, positions);
         PlaneTriangle(HiddenX, positions + PlaneVertices);
+        if (id == MeshTriSlots) {
+            const bool both[2] = {true, true};
+            if (!AddRenderLod(allocator, mesh, bulk, positions, sequence, both, false)) {
+                return false;
+            }
+
+            mesh.renderData.lods[0].sections[1].materialIndex = 1;
+            return true;
+        }
+
         const bool visibleFirst[2] = {true, false};
         const uint32 count = id == MeshTriOnly ? PlaneVertices : 2 * PlaneVertices;
         return AddRenderLod(allocator, mesh, bulk, Span<const Vec3d>(positions, count),
@@ -905,7 +939,8 @@ struct LoadRig {
         if (!AddPhysicalMaterial(MaterialIce) || !AddPhysicalMaterial(MaterialBad) ||
             !AddMesh(MeshIce, SlotsA, HalfA) || !AddMesh(MeshBadMaterial, SlotsA, HalfA) ||
             !AddSurfaceMaterial(MaterialSurfaceIce) || !AddSurfaceMaterial(MaterialSurfacePlain) ||
-            !AddMesh(MeshSlotIce, SlotsA, HalfA)) {
+            !AddMesh(MeshSlotIce, SlotsA, HalfA) ||
+            !AddMesh(MeshTriSlots, SlotsTriSlots, HalfTri) || !AddPhysicalMaterial(MaterialGrip)) {
             return false;
         }
 
@@ -1162,6 +1197,22 @@ struct LoadRig {
                               params, hit);
     }
 
+    // TraceAlongX의 complex trace로 맞은 표면의 물리 재질이다(hit가 없으면 거짓).
+    bool TraceMaterialAlongX(AssetId& material) noexcept {
+        QueryParams params;
+        params.traceComplex = true;
+        params.returnPhysicalMaterial = true;
+        const Vec3d start(RayStartX, RayInside, RayInside);
+        HitResult hit;
+        if (!LineTraceFirst(*world, start, start + Vec3d(RayLength, 0.0, 0.0), StaticAndDynamic(),
+                            params, hit)) {
+            return false;
+        }
+
+        material = hit.physicalMaterial;
+        return true;
+    }
+
     static QueryFilter StaticAndDynamic() noexcept {
         return QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic) |
                                           CollisionObjectTypeBit(CollisionChannel::WorldDynamic));
@@ -1212,9 +1263,10 @@ struct LoadRig {
     NamePool names;
     UniquePtr<ObjectRegistry> source;
     // 물리 재질 패키지(메시가 참조하는 동안 쥔다)와 그 대표 에셋이다.
-    RootRef<Package> materialPackages[2];
+    RootRef<Package> materialPackages[3];
     ObjectHandle iceMaterial;
     ObjectHandle badMaterial;
+    ObjectHandle gripMaterial;
     // 머티리얼 패키지와 그 대표 에셋이다(PH7b1b).
     RootRef<Package> surfacePackages[2];
     ObjectHandle surfaceIce;
@@ -2726,6 +2778,110 @@ TEST(MeshMaterial_TriangleSlotsFromSections) {
 
         return Result<void>::Success();
     }));
+}
+
+// PhysicsModule 7.1.32절 PH7b2 컴포넌트 슬롯 1: 섹션 1 삼각형(complex trace가 먼저 맞는 x =
+// HiddenX)은 메시 슬롯 1 머티리얼(얼음)의 물리 재질이고, 게임 중 SetMaterial(1, 기본)이 오면 장면
+// 삼각형 표가 바뀌어 hit 재질이 기본(null)이 된다(슬롯 0이 아닌 슬롯만 바뀌어도 — 질량은 그대로).
+// Release 구성은 원천 삼각형을 읽지 않는다(쿠킹 슬롯은 Physics·MeshTools 쿠킹 시험이 본다).
+TEST(MeshMaterial_OverrideSlotOneReachesTriangles) {
+    if constexpr (ROCKS_BUILD_RELEASE == 0) {
+        MeshLoadLogs logs;
+        LogInstallScope installed(logs.logs);
+        LoadRig rig;
+        REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+        ObjectHandle actor;
+        ObjectHandle mesh;
+        REQUIRE(rig.Spawn(MeshTriSlots, actor, mesh));
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.HasBody(mesh));
+        AssetId material{};
+        REQUIRE(rig.TraceMaterialAlongX(material));
+        CHECK(material == FixedId(MaterialIce));
+
+        REQUIRE(rig.SetSurface(mesh, 1, MaterialSurfacePlain));
+        REQUIRE(rig.Settle());
+        REQUIRE(rig.TraceMaterialAlongX(material));
+        CHECK(material.IsNull());
+
+        // 지우면 메시 슬롯 1(얼음)로 돌아간다.
+        REQUIRE(rig.SetSurface(mesh, 1, 0));
+        REQUIRE(rig.TraceMaterialAlongX(material));
+        CHECK(material == FixedId(MaterialIce));
+    }
+}
+
+// PhysicsModule 7.1.32절 PH7b1b weld 자식 SetMaterial: 루트 body에 합친 자식의 머티리얼 슬롯 0이
+// 바뀌면 자식 부분의 실효 재질이 바뀌고(접촉 값) 루트 body 질량은 그대로다(UE SetMaterial →
+// UpdatePhysicalMaterials — 질량은 다시 계산하지 않는다).
+TEST(MeshMaterial_WeldedChildSetMaterialKeepsMass) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    auto spawned = rig.world->SpawnActorDeferred<EmptyActor>();
+    REQUIRE(spawned);
+    const ObjectHandle actor = spawned.Value();
+    auto rootAdded = rig.world->AddComponent<StaticMeshComponent>(actor);
+    auto childAdded = rig.world->AddComponent<StaticMeshComponent>(actor);
+    REQUIRE(rootAdded && childAdded);
+    const ObjectHandle root = rootAdded.Value();
+    const ObjectHandle child = childAdded.Value();
+    REQUIRE(rig.SetMesh(root, MeshA) && rig.SetMesh(child, MeshSlotIce));
+    for (const ObjectHandle component : {root, child}) {
+        REQUIRE(rig.world->With<StaticMeshComponent>(
+            component, [&](StaticMeshComponent& target) noexcept {
+                target.SetMobility(ComponentMobility::Movable);
+                target.SetSimulatePhysics(component == root);
+                return Result<void>::Success();
+            }));
+    }
+
+    REQUIRE(rig.world->FinishSpawning(actor));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.world->With<PrimitiveComponent>(child, [&](PrimitiveComponent& target) noexcept {
+        target.WeldTo(root);
+        CHECK(target.IsWelded());
+        return Result<void>::Success();
+    }));
+    CHECK(IsIce(rig.Material(child).material));
+    const double weldedMass = rig.BodyMass(root);
+    CHECK(weldedMass > 0.0);
+
+    REQUIRE(rig.SetSurface(child, 0, MaterialSurfacePlain));
+    REQUIRE(rig.Settle());
+    CHECK(rig.Material(child).material == BodyMaterial{});
+    CHECK(rig.BodyMass(root) == weldedMass);
+}
+
+// PhysicsModule 7.1.32절 PH7b override 물리 재질과 머티리얼 슬롯 교차(UE GetSimplePhysicalMaterial·
+// GetComplexPhysicalMaterials): body override(마찰 1 재질)가 있으면 단순 형상도 모든 삼각형도 그
+// 재질이다(슬롯 1 얼음을 덮는다). override를 지우면 단순 형상은 슬롯 0(재질 없음 — 기본), 삼각형은
+// 슬롯 재질(섹션 1 — 얼음)이다. Release 구성은 원천 삼각형을 읽지 않아 단순 형상만 본다.
+TEST(MeshMaterial_OverrideCoversMaterialSlots) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshTriSlots, actor, mesh, MaterialGrip));
+    REQUIRE(rig.Settle());
+    const LoadRig::MaterialView overridden = rig.Material(mesh);
+    CHECK(overridden.overridden && overridden.material.source == FixedId(MaterialGrip) &&
+          overridden.material.friction == static_cast<double>(GripFriction));
+    AssetId material{};
+    if constexpr (ROCKS_BUILD_RELEASE == 0) {
+        REQUIRE(rig.TraceMaterialAlongX(material));
+        CHECK(material == FixedId(MaterialGrip));
+    }
+
+    REQUIRE(rig.SetOverride(mesh, 0));
+    CHECK(!rig.Material(mesh).overridden && rig.Material(mesh).material == BodyMaterial{});
+    if constexpr (ROCKS_BUILD_RELEASE == 0) {
+        REQUIRE(rig.TraceMaterialAlongX(material));
+        CHECK(material == FixedId(MaterialIce));
+    }
 }
 
 } // namespace static_mesh_load_tests_file
