@@ -19,6 +19,7 @@ constexpr StringView CategoryFilters = "Filters";
 constexpr StringView CategorySpatial = "Spatialization";
 constexpr StringView CategoryEnvelopes = "Envelopes";
 constexpr StringView CategoryDelays = "Delays";
+constexpr StringView CategoryDynamics = "Dynamics";
 constexpr StringView CategoryVariables = "Variables";
 constexpr StringView CategoryArrays = "Array";
 
@@ -976,6 +977,12 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     WithProperties(RuntimeType("Sound.GrainDelay", "Sound.GrainDelay", NoSettings, "Grain Delay",
                                CategoryDelays),
                    SoundDocumentProperties::GrainDelay),
+    // f6d dynamics(3.57.41절)
+    RuntimeType("Sound.Compressor", "Sound.Compressor", DocumentSettings(0, 0), "Compressor",
+                CategoryDynamics),
+    RuntimeType("Sound.Compressor.Sidechain", "Sound.Compressor", DocumentSettings(1, 0),
+                "Compressor (Sidechain)", CategoryDynamics),
+    RuntimeType("Sound.Limiter", "Sound.Limiter", NoSettings, "Limiter", CategoryDynamics),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

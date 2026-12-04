@@ -100,5 +100,8 @@ extern const SoundNodeType RingModNode;
 extern const SoundNodeType WaveShaperNode;
 // f6c2 Grain Delay(3.57.40절).
 extern const SoundNodeType GrainDelayNode;
+// f6d dynamics(3.57.41절).
+extern const SoundNodeType CompressorNode;
+extern const SoundNodeType LimiterNode;
 
 } // namespace rocks::soundgraph::nodes
