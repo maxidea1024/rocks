@@ -88,11 +88,12 @@ Result<bool> FindInParents(ObjectRegistry& registry, const ObjectAccessContext& 
     return Result<bool>::Success(false);
 }
 
-// list[at]의 키가 list 앞쪽에 이미 있는가(한 인스턴스 안의 같은 키는 처음 것만 본다).
+// list[at]의 parameterId가 list 앞쪽에 이미 있는가(한 인스턴스 안의 같은 parameterId는 처음 것만
+// 본다 — 번역이 parameterId로 찾는다).
 template <typename List>
 bool EarlierKey(const List& list, usize at) noexcept {
     for (usize earlier = 0; earlier < at; ++earlier) {
-        if (material::CompareParameterKeys(list[earlier].key, list[at].key) == 0) {
+        if (list[earlier].key.parameterId == list[at].key.parameterId) {
             return true;
         }
     }
@@ -115,7 +116,7 @@ Result<bool> StaticChanges(ObjectRegistry& registry, const ObjectAccessContext& 
         bool equal = false;
         auto found = FindInParents(registry, access, chain, [&](const MaterialInstance& parent) {
             for (const auto& item : members(parent)) {
-                if (material::CompareParameterKeys(item.key, own[at].key) == 0) {
+                if (item.key.parameterId == own[at].key.parameterId) {
                     equal = same(own[at], item);
                     return true;
                 }
@@ -239,13 +240,12 @@ Result<bool> TraitsChange(ObjectRegistry& registry, const ObjectAccessContext& a
                 return o.hasPixelAnimation;
             },
             traits.hasPixelAnimation, equal),
-        // 루트 traits에 칸이 없다(UE UMaterial bEnableTessellation 기본 false).
         TraitChanges(
             registry, access, chain, self,
             [](const material::MaterialTraitOverrides& o) -> const auto& {
                 return o.enableTessellation;
             },
-            false, equal),
+            traits.displacement.enableTessellation, equal),
         TraitChanges(
             registry, access, chain, self,
             [](const material::MaterialTraitOverrides& o) -> const auto& {
@@ -284,7 +284,219 @@ Result<bool> TraitsChange(ObjectRegistry& registry, const ObjectAccessContext& a
     return Result<bool>::Success(false);
 }
 
+// 사슬 하나의 trait override를 traits에 덮는다(값이 있는 칸만).
+void ApplyTraitOverrides(const material::MaterialTraitOverrides& from,
+                         material::MaterialTraitsDesc& to) noexcept {
+    const auto apply = [](const auto& value, auto& field) noexcept {
+        if (value.HasValue()) {
+            field = *value;
+        }
+    };
+    apply(from.opacityMaskClipValue, to.opacityMaskClipValue);
+    apply(from.blendMode, to.blendMode);
+    apply(from.shadingModel, to.shadingModel);
+    apply(from.ditheredLodTransition, to.ditheredLodTransition);
+    apply(from.castDynamicShadowAsMasked, to.castDynamicShadowAsMasked);
+    apply(from.twoSided, to.twoSided);
+    apply(from.thinSurface, to.thinSurface);
+    apply(from.outputTranslucentVelocity, to.outputTranslucentVelocity);
+    apply(from.hasPixelAnimation, to.hasPixelAnimation);
+    apply(from.enableTessellation, to.displacement.enableTessellation);
+    apply(from.displacementMagnitude, to.displacement.magnitude);
+    apply(from.displacementCenter, to.displacement.center);
+    apply(from.enableDisplacementFade, to.displacement.enableFade);
+    apply(from.displacementFadeStartSizePixels, to.displacement.fadeStartSizePixels);
+    apply(from.displacementFadeEndSizePixels, to.displacement.fadeEndSizePixels);
+    apply(from.maxWorldPositionOffset, to.maxWorldPositionOffset);
+    apply(from.surfaceCacheSharing, to.surfaceCacheSharing);
+    apply(from.blendableLocation, to.postProcess.location);
+    apply(from.blendablePriority, to.postProcess.priority);
+}
+
+// 이름이 목록에 있는가.
+bool HasName(const Array<Name>& names, Name name) noexcept {
+    for (const Name& item : names) {
+        if (item == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 인스턴스 하나의 사용 대상 결정을 아직 정하지 않은 이름에 더한다(추가 먼저 — 판정과 같다).
+Result<void> AddUsageDecisions(const material::MaterialTraitOverrides& from,
+                               MaterialStaticVariantInputs& out) noexcept {
+    const struct {
+        const Array<Name>& names;
+        Array<Name>& decided;
+    } lists[] = {{from.addedVertexInputs, out.addedVertexInputs},
+                 {from.removedVertexInputs, out.removedVertexInputs}};
+    for (const auto& list : lists) {
+        for (const Name& name : list.names) {
+            if (HasName(out.addedVertexInputs, name) || HasName(out.removedVertexInputs, name)) {
+                continue;
+            }
+
+            if (auto pushed = list.decided.TryPushBack(name); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 인스턴스 하나의 static 값을 아직 없는 (parameterId, 종류)에 더한다(같은 인스턴스 안은 처음 것).
+Result<void> AddStatics(const MaterialInstance& from,
+                        Array<material::MaterialStaticParameterValue>& out) noexcept {
+    const auto add = [&](const material::MaterialStaticParameterValue& value) noexcept {
+        for (const material::MaterialStaticParameterValue& existing : out) {
+            if (existing.parameterId == value.parameterId && existing.kind == value.kind) {
+                return Result<void>::Success();
+            }
+        }
+
+        usize at = out.Size();
+        while (at > 0 && GuidLess(value.parameterId, out[at - 1].parameterId)) {
+            --at;
+        }
+
+        return out.TryInsert(value, at);
+    };
+
+    for (const material::StaticSwitchOverride& item : from.staticSwitchOverrides) {
+        material::MaterialStaticParameterValue value;
+        value.parameterId = item.key.parameterId;
+        value.kind = material::MaterialStaticParameterKind::Bool;
+        value.value = item.value;
+        if (auto added = add(value); !added) {
+            return added;
+        }
+    }
+
+    for (const material::StaticComponentMaskOverride& item : from.staticComponentMaskOverrides) {
+        material::MaterialStaticParameterValue value;
+        value.parameterId = item.key.parameterId;
+        value.kind = material::MaterialStaticParameterKind::ComponentMask;
+        value.mask[0] = item.r;
+        value.mask[1] = item.g;
+        value.mask[2] = item.b;
+        value.mask[3] = item.a;
+        if (auto added = add(value); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
+                                                const ObjectAccessContext& access,
+                                                ObjectHandle instance,
+                                                MaterialStaticVariantInputs& out) noexcept {
+    out.root = ObjectHandle{};
+    out.traits = material::MaterialTraitsDesc{};
+    out.statics.Clear();
+    out.addedVertexInputs.Clear();
+    out.removedVertexInputs.Clear();
+    out.layered = ObjectHandle{};
+    if (instance.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 사슬 전체(자기 → 루트 바로 아래)다.
+    ObjectHandle instances[MaxMaterialInstanceChain + 1];
+    usize depth = 0;
+    ParentChain parents;
+    instances[depth++] = instance;
+    {
+        auto lease = registry.Resolve<MaterialInstance>(access, instance);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto value = lease.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (auto built = BuildParents(registry, access, value.Value()->parent.Handle(),
+                                      value.Value()->Id(), parents);
+            !built) {
+            return built;
+        }
+
+        for (usize at = 0; at < parents.depth; ++at) {
+            instances[depth++] = parents.instances[at];
+        }
+    }
+
+    auto root = registry.Resolve<Material>(access, parents.root);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    auto rootValue = root.Value().Get();
+    if (!rootValue) {
+        return Result<void>::Failure(rootValue.Error());
+    }
+
+    out.root = parents.root;
+    out.traits = rootValue.Value()->traits;
+    const bool engineDefault = out.traits.engineDefaultMaterial;
+    out.traits.engineDefaultMaterial = false;
+    // 잎 → 루트: static 값·사용 대상은 처음 것이 이긴다.
+    for (usize at = 0; at < depth; ++at) {
+        auto lease = registry.Resolve<MaterialInstance>(access, instances[at]);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto value = lease.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        if (auto added = AddStatics(*value.Value(), out.statics); !added) {
+            return added;
+        }
+
+#if ROCKS_WITH_EDITOR_DATA
+        if (out.layered.IsNull() && value.Value()->overridesLayerStack) {
+            out.layered = instances[at];
+        }
+#endif
+
+        if (engineDefault) {
+            continue;
+        }
+
+        if (auto decided = AddUsageDecisions(value.Value()->traitOverrides, out); !decided) {
+            return decided;
+        }
+    }
+
+    // 루트 → 잎: trait는 나중 것(잎 쪽)이 덮는다(UE는 엔진 기본 머티리얼 루트의 trait를 보지
+    // 않는다).
+    for (usize at = depth; at > 0 && !engineDefault; --at) {
+        auto lease = registry.Resolve<MaterialInstance>(access, instances[at - 1]);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto value = lease.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        ApplyTraitOverrides(value.Value()->traitOverrides, out.traits);
+    }
+
+    return Result<void>::Success();
+}
 
 Result<bool> IsMaterialStaticVariant(ObjectRegistry& registry, const ObjectAccessContext& access,
                                      ObjectHandle instance) noexcept {

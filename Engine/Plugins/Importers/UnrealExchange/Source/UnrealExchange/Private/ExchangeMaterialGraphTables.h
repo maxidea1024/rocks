@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Text/StringView.h>
 
 // 머티리얼 그래프 번역의 교환 쪽 표다(Docs/Design/UnrealExchange 8.7절 14번 3·4·5·6·7). 노드 찾기의
@@ -30,6 +31,8 @@ constexpr StringView InputBaseDirection = "EGPD_Output";
 constexpr StringView OutputBaseDirection = "EGPD_Input";
 constexpr StringView NamedRerouteUsageClass = "MaterialExpressionNamedRerouteUsage";
 constexpr StringView NamedRerouteDeclarationClass = "MaterialExpressionNamedRerouteDeclaration";
+constexpr StringView SlabClass = "MaterialExpressionSubstrateSlabBSDF";
+constexpr StringView ShadingModelsClass = "MaterialExpressionSubstrateShadingModels";
 constexpr StringView ExpressionGuidKey = "ExpressionGUID";
 constexpr StringView DeclarationKey = "Declaration";
 constexpr StringView SubgraphKey = "SubgraphExpression";
@@ -87,7 +90,10 @@ enum class KeyRuleKind : uint8 {
     // 이름 있는 reroute 선언 참조 → 선언 노드의 결정적 id.
     Declaration,
     // 버린다.
-    Ignore
+    Ignore,
+    // Substrate 프로젝트의 UE 로드가 변환한 deprecated 칸이다: 버리고, Substrate가 꺼진
+    // 프로젝트에서 참이면(변환되지 않은 옛 값) UnsupportedSetting이다(8.8절 9번 3).
+    SubstrateConverted
 };
 
 // 이름·모양이 다른 속성 하나다(ueClass가 비면 모든 클래스).
@@ -103,6 +109,7 @@ constexpr KeyRule KeyRules[] = {
     {NamedRerouteUsageClass, DeclarationKey, "declaration", KeyRuleKind::Declaration},
     {NamedRerouteUsageClass, "DeclarationGuid", {}, KeyRuleKind::Ignore},
     {NamedRerouteDeclarationClass, "VariableGuid", {}, KeyRuleKind::Ignore},
+    {SlabClass, "bUseSSSDiffusion", {}, KeyRuleKind::SubstrateConverted},
 };
 
 // UE OverridingInputProperty 상수 칸 하나다(미연결 입력 핀의 값 — UE 5.8 헤더 전수, component는 그
@@ -312,12 +319,13 @@ constexpr OutputSlot OutputSlots[] = {
 };
 
 // Substrate 모드에서 domain이 읽는 출력 칸이다(8.8절 8번 3 — UE IsPropertyActive_Internal의
-// Substrate 분기에서 조건을 뗀 것, CustomizedUVs는 접두로 본다).
+// Substrate 분기에서 조건을 뗀 것, CustomizedUVs는 접두로 본다). 속성 집합의 MaterialAttributes
+// 칸은 표가 아니라 domain과 상관없이 잇는다(8.8절 9번 1).
 constexpr StringView CustomizedUvPrefix = "CustomizedUVs[";
 constexpr StringView SubstrateSurfaceSlots[] = {
-    "Refraction",          "Opacity",         "OpacityMask",      "AmbientOcclusion",
-    "WorldPositionOffset", "Displacement",    "PixelDepthOffset", "SurfaceThickness",
-    AttributesSlot,        CustomizedUvPrefix};
+    "Refraction",          "Opacity",      "OpacityMask",      "AmbientOcclusion",
+    "WorldPositionOffset", "Displacement", "PixelDepthOffset", "SurfaceThickness",
+    CustomizedUvPrefix};
 constexpr StringView SubstrateDecalSlots[] = {"WorldPositionOffset", "AmbientOcclusion", "Opacity"};
 constexpr StringView SubstratePostProcessSlots[] = {"Opacity"};
 constexpr StringView SubstrateInterfaceSlots[] = {"WorldPositionOffset", "OpacityMask", "Opacity",
@@ -332,6 +340,84 @@ struct PinAlias {
 
 constexpr PinAlias PinAliases[] = {
     {"MaterialExpressionReroute", "Input", "In"},
+};
+
+// 접미 별칭이다: 이 접미를 떼고 다시 맞춘다(Slab glint 입력 — 플랫폼 glint 지원에 따라 붙는다,
+// MaterialExpressionSubstrate.cpp:1166-1170, 8.8절 9번 2).
+struct PinSuffixAlias {
+    StringView ueClass;
+    StringView suffix;
+};
+
+constexpr PinSuffixAlias PinSuffixAliases[] = {
+    {SlabClass, " (Disabled)"},
+};
+
+// 번호 별칭이다: 속성에 따라 이름이 바뀌는 입력을 UE 입력 번호로 맞춘다(이름 맞춤보다 먼저 —
+// MaterialExpressionSubstrate.cpp:442-527, 8.8절 9번 2).
+struct PinIndexAlias {
+    StringView ueClass;
+    usize index;
+    StringView pin;
+};
+
+constexpr PinIndexAlias PinIndexAliases[] = {
+    {ShadingModelsClass, 8, "SubSurfaceColor"},     {ShadingModelsClass, 9, "ClearCoat"},
+    {ShadingModelsClass, 10, "ClearCoatRoughness"}, {ShadingModelsClass, 17, "ClearCoatNormal"},
+    {ShadingModelsClass, 18, "CustomTangent"},
+};
+
+// Substrate 한도(8.8절 9번 4)다: 연산 수는 UE SUBSTRATE_MAX_OPERATOR_COUNT
+// (Shaders/Shared/SubstrateDefinitions.h:22), 깊이는 SUBSTRATE_TREE_MAX_DEPTH(EngineTypes.h:840).
+constexpr uint64 SubstrateMaxOperatorCount = 15;
+constexpr uint64 SubstrateTreeMaxDepth = 48;
+// 셈의 포화 값이다(경고 detail에서 연산 수·깊이가 32비트씩).
+constexpr uint64 SubstrateTallyCap = NumericLimits<uint32>::Max();
+constexpr uint32 SubstrateLimitDetailShift = 32;
+constexpr StringView ParameterBlendingKey = "bUseParameterBlending";
+
+// UE SubstrateCompilationRegisterOperator를 부르는 연산 클래스다(MaterialExpressionSubstrate.cpp).
+// blending이면 parameter blending 속성을 보고, always면 늘 접는다(Select, ConvertToDecal —
+// MaterialExpressionSubstrate.cpp:2013).
+struct SubstrateOperatorClass {
+    StringView ueClass;
+    bool blending;
+    bool always;
+};
+
+constexpr SubstrateOperatorClass SubstrateOperatorClasses[] = {
+    {SlabClass, false, false},
+    {"MaterialExpressionSubstrateSimpleClearCoatBSDF", false, false},
+    {"MaterialExpressionSubstrateVolumetricFogCloudBSDF", false, false},
+    {"MaterialExpressionSubstrateUnlitBSDF", false, false},
+    {"MaterialExpressionSubstrateHairBSDF", false, false},
+    {"MaterialExpressionSubstrateEyeBSDF", false, false},
+    {"MaterialExpressionSubstrateSingleLayerWaterBSDF", false, false},
+    {"MaterialExpressionSubstrateLightFunction", false, false},
+    {"MaterialExpressionSubstratePostProcess", false, false},
+    {"MaterialExpressionSubstrateUI", false, false},
+    {"MaterialExpressionSubstrateConvertToDecal", true, true},
+    {ShadingModelsClass, false, false},
+    {"MaterialExpressionSubstrateConvertMaterialAttributes", false, false},
+    {"MaterialExpressionSubstrateToonBSDF", false, false},
+    {"MaterialExpressionSubstrateAdd", true, false},
+    {"MaterialExpressionSubstrateWeight", false, false},
+    {"MaterialExpressionSubstrateHorizontalMixing", true, false},
+    {"MaterialExpressionSubstrateVerticalLayering", true, false},
+    {"MaterialExpressionSubstrateSelect", true, true},
+};
+
+// Substrate 트리에서 입력마다 센 값의 최대를 쓰는 분기 노드다(UE
+// SubstrateGenerateMaterialTopologyTree 구현 클래스).
+constexpr StringView SubstrateSwitchClasses[] = {
+    "MaterialExpressionStaticSwitch",
+    "MaterialExpressionStaticSwitchParameter",
+    "MaterialExpressionQualitySwitch",
+    "MaterialExpressionShadingPathSwitch",
+    "MaterialExpressionDataDrivenShaderPlatformInfoSwitch",
+    "MaterialExpressionPathTracingQualitySwitch",
+    "MaterialExpressionPathTracingRayTypeSwitch",
+    "MaterialExpressionRayTracingQualitySwitch",
 };
 
 } // namespace rocks::exchange_material_graph

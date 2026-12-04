@@ -14,6 +14,9 @@ public sealed class OpenGLGraphics : EngineModuleRules
 
     protected override string[] PublicDependencies => ["Graphics"];
 
+    // The module lifecycle object registers the device factory in the host service (Docs/Design/RocksStrata section 16.12).
+    protected override string[] PrivateDependencies => ["ModuleLoader"];
+
     public override NativeModuleInput Configure(BuildContext context)
     {
         string backend = $"{ModuleDirectory}/Private";
@@ -38,6 +41,7 @@ public sealed class OpenGLGraphics : EngineModuleRules
             ],
             PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],
             PublicDependencies = PublicDependencies,
+            PrivateDependencies = PrivateDependencies,
             // Windows: WGL and the GL 1.0/1.1 entry points come from opengl32; every other GL function is obtained at
             // run time with wglGetProcAddress. Android: EGL and GLESv3 are NDK system libraries; GL functions are
             // obtained with eglGetProcAddress (dlsym fallback).

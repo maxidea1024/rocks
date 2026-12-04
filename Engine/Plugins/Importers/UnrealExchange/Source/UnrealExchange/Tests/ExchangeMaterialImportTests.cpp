@@ -17,6 +17,8 @@ constexpr StringView GoldenMaterialAsset = "/Game/Unreal/Game/RxGolden/M_Golden"
 constexpr StringView GoldenMaterialPackage = "Content/Unreal/Game/RxGolden/M_Golden.rasset";
 // Substrate 프로젝트 묶음의 머티리얼 둘이다(고전 그래프, FrontMaterial 연결).
 constexpr StringView SubstrateClassicPath = "/Game/RxGoldenSubstrate/M_Golden.M_Golden";
+constexpr StringView SubstrateAttributesPath =
+    "/Game/RxGoldenSubstrate/M_GoldenSubstrateAttributes.M_GoldenSubstrateAttributes";
 constexpr StringView SubstrateFrontPath =
     "/Game/RxGoldenSubstrate/M_GoldenSubstrate.M_GoldenSubstrate";
 constexpr StringView SubstrateClassicAsset = "/Game/Unreal/Game/RxGoldenSubstrate/M_Golden";
@@ -69,7 +71,8 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
 }
 
 // Substrate 프로젝트 묶음: 고전 그래프 머티리얼은 옛 핀 모드로, FrontMaterial이 연결된 머티리얼은
-// Substrate 모드로 임포트된다(읽지 않는 BaseColor는 InactiveMaterialPin — 8.8절 8번).
+// Substrate 모드로 임포트된다(읽지 않는 BaseColor는 InactiveMaterialPin — 8.8절 8번, 속성 집합은
+// 9번 1).
 TEST(UnrealExchangeMaterial_SubstrateBundle) {
     SystemAllocator allocator;
     {
@@ -94,6 +97,14 @@ TEST(UnrealExchangeMaterial_SubstrateBundle) {
         CHECK(tool.Unreal(frontRun) == 0);
         CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
         CHECK(tool.Error("InactiveMaterialPin"));
+
+        // 속성 집합 + FrontMaterial도 Substrate 모드로 임포트된다(SetAttributes 삽입 — 8.8절 9번
+        // 1).
+        StringBuilder<256> attributes(allocator);
+        REQUIRE(attributes.TryAppendFormat("--only={}", SubstrateAttributesPath));
+        const StringView attributesRun[] = {bundle.View(), attributes.View(), scene.project.View()};
+        CHECK(tool.Unreal(attributesRun) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

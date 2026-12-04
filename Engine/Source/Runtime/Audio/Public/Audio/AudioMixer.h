@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Audio/Ambisonics.h>
 #include <Audio/AudioBuffer.h>
 #include <Audio/AudioEffect.h>
 #include <Audio/AudioMixerTypes.h>
+#include <Audio/AudioSpatializer.h>
 #include <Audio/ChannelMap.h>
 #include <Audio/DynamicsProcessor.h>
 #include <Audio/GainRamp.h>
@@ -36,6 +38,15 @@
 namespace rocks::audio {
 
 class AudioMixerTestAccess;
+
+// plugin voice 시작 값이다(3.55.2절). enabled면 믹서 설정에 plugin이 있고 clip 채널이 plugin
+// MaxChannels 이하여야 한다(PreparePlay 검사). settings는 그 voice를 놓을 때(ReleaseVoice)까지
+// 살아 있어야 한다. initial은 PublishSpatialParams 전의 첫 공간 파라미터다.
+struct AudioVoiceSpatialization {
+    bool enabled = false;
+    const AudioSpatializerSettings* settings = nullptr;
+    AudioSpatialParams initial;
+};
 
 class ROCKS_AUDIO_API AudioMixer {
 public:
@@ -91,6 +102,13 @@ public:
                                        const AudioVoiceRoute& route) noexcept;
     Result<AudioRtCommand> PreparePlay(AudioVoiceHandle voice, AudioClipId clip, uint32 startFrame,
                                        bool loop, const AudioVoiceParams& params) noexcept;
+    // plugin voice로 시작하는 Play다(3.55.2절). spatialization.enabled인데 plugin이 없거나 clip
+    // 채널이 plugin MaxChannels를 넘거나 신호 버스 원본 clip이면 InvalidArgument. 그 밖의 규칙은
+    // 위와 같다.
+    Result<AudioRtCommand> PreparePlay(AudioVoiceHandle voice, AudioClipId clip, uint32 startFrame,
+                                       bool loop, const AudioVoiceParams& params,
+                                       const AudioVoiceRoute& route,
+                                       const AudioVoiceSpatialization& spatialization) noexcept;
 
     // Master 하나로 가는 기본 라우팅이다(level 1, post, 필터 없음).
     static AudioVoiceRoute MasterRoute() noexcept;
@@ -116,6 +134,13 @@ public:
     // 최신 파라미터를 seqlock 슬롯에 출판한다(3.23.2절). 다음 블록 시작에 DefaultParamRampFrames로
     // 적용된다. 거부 규칙은 MakeSetParams와 같다.
     Result<void> PublishParams(AudioVoiceHandle voice, const AudioVoiceParams& params) noexcept;
+
+    // plugin voice의 공간 파라미터를 공간 seqlock에 출판한다(3.55.2절). RT가 다음 블록 시작에
+    // 읽는다(찢어지면 정해진 횟수만큼 다시 읽고, 못 읽으면 지난 값 — spatialParamsStale). 값이
+    // 유한하지 않으면 InvalidArgument, 거부 규칙은 MakeStop과 같다. plugin voice가 아닌 재생에도
+    // 쓸 수 있지만 쓰는 곳이 없다.
+    Result<void> PublishSpatialParams(AudioVoiceHandle voice,
+                                      const AudioSpatialParams& params) noexcept;
 
     // 바뀐 라우팅을 라우팅 seqlock에 순번과 함께 출판한다(3.45.5절). 다음 블록 시작에 적용된다.
     // 같은 버스의 level·필터 변화와 새 send는 DefaultParamRampFrames로 ramp하고, 빠진 send는 0으로
@@ -334,6 +359,10 @@ private:
         bool active = false;
         bool lowPassEnabled = false;
         bool highPassEnabled = false;
+        // 필터 차단 주파수다(버스 채널 수가 바뀌면 — 앰비소닉 4채널 — 이 값으로 필터를 다시
+        // 만든다).
+        float lowPassHz = MaxSendFilterHz;
+        float highPassHz = MinSendFilterHz;
         // 빠지기 시작한 순서다(넘칠 때 가장 오래된 칸을 끊는다).
         uint64 removalSerial = 0;
         OnePoleLowPass lowPass;
@@ -371,6 +400,8 @@ private:
         bool lowPassEnabled = false;
         bool highPassEnabled = false;
         uint32 busChannels = 0;
+        // map을 만든 원천 채널 수다(plugin voice의 PostAttenuation은 plugin stereo — 3.55.2절).
+        uint32 mapSourceChannels = 0;
         OnePoleLowPass lowPass;
         OnePoleHighPass highPass;
         ChannelMapMatrix map;
@@ -385,6 +416,7 @@ private:
             lowPassEnabled = false;
             highPassEnabled = false;
             busChannels = 0;
+            mapSourceChannels = 0;
             map = ChannelMapMatrix{};
         }
     };
@@ -454,6 +486,15 @@ private:
         // 아닌 칸 — 0인 칸은 건너뛴다, 3.50.4절)다.
         GainRamp channelGains[MaxClipChannels][MaxOutputChannels];
         uint8 activeOutputs[MaxClipChannels] = {};
+        // 앰비소닉 버스 인코드 이득 [원본 채널][FOA 채널]이다(3.55.3절 — 점 원천은 방향 인코드,
+        // Soundfield는 장 회전 행렬).
+        GainRamp encodeGains[MaxClipChannels][FoaChannelCount];
+        // plugin voice(3.55.2절)와 그 공간 파라미터, 공간 seqlock에서 마지막으로 본
+        // version·순번이다.
+        bool spatialized = false;
+        AudioSpatialParams spatial;
+        uint32 lastSpatialVersion = 0;
+        uint64 lastSpatialSequence = 0;
         // 라우팅(3.45.5절): send 칸, 마지막으로 본 라우팅 seqlock version과 적용한 순번.
         SendSlot sends[MaxVoiceSendSlots];
         // 신호 send 칸(3.54.3절)이다.
@@ -462,9 +503,14 @@ private:
         uint64 lastRouteSequence = 0;
     };
 
-    // seqlock 내용 word 수다: generation, 순번 하위·상위, 파라미터 9개(비트 패턴). AudioMixer.cpp의
-    // SeqlockWord 열거와 static_assert로 묶는다.
-    static constexpr uint32 SeqlockWords = 13;
+    // seqlock 내용 word 수다: generation, 순번 하위·상위, 파라미터 15개(비트 패턴).
+    // AudioMixer.cpp의 SeqlockWord 열거와 static_assert로 묶는다.
+    static constexpr uint32 SeqlockWords = 18;
+
+    // 공간 seqlock 내용 word 수다: generation, 순번 하위·상위, AudioSpatialParams float 30개
+    // (AudioMixerSpatial.cpp의 묶기와 static_assert로 묶는다 — 3.55.2절).
+    static constexpr uint32 SpatialParamFloats = 30;
+    static constexpr uint32 SpatialWords = 3 + SpatialParamFloats;
 
     // 라우팅 seqlock 내용 word 수다: generation, 순번 하위·상위, send 수, send마다 RouteSendWords.
     static constexpr uint32 RouteSendWords = 6;
@@ -505,6 +551,12 @@ private:
         // 시작 라우팅이다. PreparePlay가 Play 명령을 내기 전에 쓰고 그 수명 동안 다시 쓰지 않는다
         // (명령 링 게시가 RT에 보이게 한다 — 원자값이 아니다).
         AudioVoiceRoute startRoute;
+        // 공간 seqlock(3.55.2절 — 제어가 쓰고 RT가 읽는다)과, startRoute처럼 PreparePlay가 쓰는
+        // plugin 시작 값(설정·첫 공간 파라미터)이다.
+        uint32 spatialVersion = 0;
+        uint32 spatialContents[SpatialWords] = {};
+        const AudioSpatializerSettings* startSpatialSettings = nullptr;
+        AudioSpatialParams startSpatial;
     };
 
     // 제어 쪽 버스 칸이다.
@@ -544,7 +596,7 @@ private:
     struct BusPlan {
         explicit BusPlan(Allocator& allocator) noexcept
             : order(allocator), parent(allocator), generation(allocator), initial(allocator),
-              chainCount(allocator), chains(allocator), autoDisable(allocator),
+              format(allocator), chainCount(allocator), chains(allocator), autoDisable(allocator),
               autoDisableFrames(allocator), keyBuffer(allocator) {
         }
 
@@ -554,6 +606,9 @@ private:
         Array<uint32> parent;
         Array<uint32> generation;
         Array<AudioBusParams> initial;
+        // 칸마다 버스 형식(AudioBusFormat — 3.55.3절)과 앰비소닉 버스 수다.
+        Array<uint8> format;
+        uint32 ambisonicCount = 0;
         // 효과(3.47.6절): 칸마다 체인 수·체인(칸 × MaxBusEffectChains)·자동 비활성, key 버퍼 색인
         // (NoKeyBuffer면 key로 쓰이지 않음)과 효과 수다.
         Array<uint32> chainCount;
@@ -690,8 +745,36 @@ private:
     void AdvanceSignalSends(VoiceSlot& slot, uint32 frames) noexcept;
     bool ResolveSignalBus(AudioSignalBusHandle bus) noexcept;
     void ProcessSignalFollowers() noexcept;
-    void MixSends(VoiceSlot& slot, const PlanarView& post, const PlanarView* pre, uint32 offset,
+    // post·pre는 pan한 출력 레이아웃, foaPost·foaPre는 앰비소닉 버스용 FOA 인코드다(그 지점의
+    // 앰비소닉 send가 없으면 null — 3.55.3절).
+    void MixSends(VoiceSlot& slot, const PlanarView& post, const PlanarView* pre,
+                  const PlanarView* foaPost, const PlanarView* foaPre, uint32 offset,
                   uint32 frames) noexcept;
+    // 그 지점에 소리를 내는 앰비소닉 버스 send가 있는지다(채택한 plan 기준).
+    bool HasAmbisonicSend(const VoiceSlot& slot, AudioSendStage stage) const noexcept;
+    // 채택한 plan에서 그 칸이 앰비소닉 버스인지, 그 버스 입력 채널 수다.
+    bool IsAmbisonicBus(uint32 index) const noexcept;
+    uint32 BusChannelCount(uint32 index) const noexcept;
+    // 공간화·앰비소닉(AudioMixerSpatial.cpp — 3.55절).
+    Result<void> InitializeSpatial(Allocator& allocator) noexcept;
+    Result<void> ValidatePlanFormats(Span<const AudioBusLink> links,
+                                     const AudioBusEffects& masterEffects) const noexcept;
+    void WriteSpatialSeqlock(AudioVoiceHandle voice, const AudioSpatialParams& params) noexcept;
+    bool ReadSpatialSeqlock(uint32 index, uint32& version, uint32& generation, uint64& sequence,
+                            AudioSpatialParams& params) noexcept;
+    void ApplySpatialSeqlock(uint32 index, VoiceSlot& slot) noexcept;
+    void StartSpatializer(uint32 index, VoiceSlot& slot, const AudioRtCommand& command) noexcept;
+    void ReleaseSpatializer(uint32 index, VoiceSlot& slot) noexcept;
+    // 원본 채널마다 인코드 목표(3.55.3절)를 targets에 쓴다(ApplyParams가 부른다).
+    void ComputeEncodeTargets(const AudioVoiceParams& params, uint32 sourceChannels,
+                              float (&targets)[MaxClipChannels][FoaChannelCount]) const noexcept;
+    // source(원본 채널)를 slot 인코드 이득 사본으로 FOA에 인코드한다(이득은 진행하지 않는다).
+    void EncodeFoa(const VoiceSlot& slot, const PlanarView& source,
+                   const PlanarView& foa) const noexcept;
+    // plugin stereo 출력을 FL·FR 위치로 인코드한다.
+    void EncodeSpatializerFoa(const PlanarView& stereo, const PlanarView& foa) const noexcept;
+    // 앰비소닉 버스 출력을 부모 스피커 버스에 회전 없는 가상 decode로 더한다.
+    void DecodeAmbisonicBus(const PlanarView& field, const PlanarView& parent) const noexcept;
     void AdvanceRemovingSends(VoiceSlot& slot, uint32 frames) noexcept;
     void FreeFinishedSends(VoiceSlot& slot, bool all) noexcept;
     bool HasPreSend(const VoiceSlot& slot) const noexcept;
@@ -817,6 +900,17 @@ private:
     PlanarBuffer sendScratch_;
     PlanarBuffer dryScratch_;
     PlanarBuffer masterGainCurve_;
+    // 공간화·앰비소닉(3.55절): plugin(빌림)과 그 표지, plugin 출력·FOA 인코드 scratch, 회전 없는
+    // decode·plugin stereo 인코드·plugin stereo → 출력 2D 맵.
+    AudioSpatializer* spatializer_ = nullptr;
+    uint32 spatializerMaxChannels_ = 0;
+    bool spatializerExternal_ = false;
+    PlanarBuffer spatializerOut_;
+    PlanarBuffer foaPost_;
+    PlanarBuffer foaPre_;
+    FoaDecodeMatrix busDecode_;
+    float spatializerEncode_[SpatializerOutputChannels][FoaChannelCount] = {};
+    ChannelMapMatrix spatializerMap_;
     uint64 nextRemovalSerial_ = 0;
     DynamicsProcessor limiter_;
     GainRamp masterGain_;

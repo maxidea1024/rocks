@@ -7,6 +7,7 @@
 #include <Material/MaterialBase.h>
 #include <Material/MaterialLayerStack.h>
 #include <Material/MaterialLightBakeOverrides.h>
+#include <Material/MaterialStaticPermutation.h>
 #include <Material/TextureParameterOverride.h>
 #include <Material/UserSceneTextureOverride.h>
 #include <MaterialSchema/AssetParameterOverride.h>
@@ -52,7 +53,7 @@ public:
           sparseVolumeTextureOverrides(allocator), fontOverrides(allocator),
           userSceneTextureOverrides(allocator), staticSwitchOverrides(allocator),
           staticComponentMaskOverrides(allocator), staticEnumOverrides(allocator),
-          traitOverrides(allocator)
+          traitOverrides(allocator), staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           layerStack(allocator)
@@ -85,6 +86,9 @@ public:
     ROCKS_PROPERTY() Array<material::StaticEnumOverride> staticEnumOverrides;
     ROCKS_PROPERTY() material::MaterialTraitOverrides traitOverrides;
     ROCKS_PROPERTY() MaterialLightBakeOverrides lightBakeOverrides;
+    // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
+    // 패키지에서도 빈다).
+    ROCKS_PROPERTY() MaterialStaticPermutation staticPermutation;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 레이어 스택을 덮는가와 그 값이다(static 변형 번역의 입력 — 4.6.1절). 함수 참조는 Build
