@@ -1,0 +1,31 @@
+# 레벨 패키지
+
+기준일: 2026-12-04 · 개정 1 · 상태: **설계 초안**(에셋 몫 — rocks-73. World 몫 6장은 rocks-e8이 채운다. 결정 LP-D1–LP-D16 권장안, 설계 교차 검증 1차 반영).
+
+Rocks Strata SP-AS2([8.5절](../RocksStrata/08-Prerequisites.ko.md))이고 [WorldEditing](../WorldEditing.ko.md) WE4다. 편집 World의 Level을 에셋 패키지로 저장하고, 편집기·게임이 그 패키지를 World로 다시 읽는 길을 정한다. UE의 맵 에셋(`.umap` — `UWorld`와 `PersistentLevel`)에 해당한다.
+
+| 장 | 내용 | 담당 |
+|---|---|---|
+| [1. 범위·UE 대조](01-ScopeUe.ko.md) | 범위, 지금 막힌 이유, UE 5.8 구조 | 에셋 |
+| [2. 패키지 형식](02-PackageFormat.ko.md) | `LevelAsset` 필드, 본문(graph v2), Soft 값의 Hard·EditorOnly·Soft 분류, 타입 지문, 상한 | 에셋 |
+| [3. 저장·열기·로드](03-SaveLoad.ko.md) | 본문 API, 편집 저장·열기, 런타임 로드(`LevelLoader`), bulk 배치, `worldOnlyCreationKey`, native 파생 저장, Sparks 클래스 Actor | 에셋 |
+| [4. 쿠킹·복제·참조 규칙](04-CookDuplicateReferences.ko.md) | 쿠킹 다시 인코딩, 복제의 Entity Guid 다시 매기기, World 객체 `SoftObjectRef` 금지, 다른 Level 값의 대상 레벨 표 | 에셋 |
+| [5. 결정·단계](05-DecisionsStages.ko.md) | 결정 LP-D1–LP-D16, 단계 LP1–LP9(World 단계 LP1w–LP3w 포함), 시험, 다른 문서 개정 | 에셋 |
+| [6. World 몫](06-World.ko.md) | Outer·이름·label, 저장 집합, 부착, 편입 계약, 레벨 저장 검증 규칙 | World(rocks-e8) |
+
+## 용어
+
+| Rocks | UE 5.8 | 뜻 |
+|---|---|---|
+| 레벨 패키지 | 맵 패키지(`.umap`) | 대표 에셋이 `LevelAsset`인 `.rasset` 패키지 |
+| `LevelAsset` | `UWorld`(에셋) | 레벨 패키지의 대표 에셋. 에셋 객체 Registry에 산다 |
+| 레벨 본문 | `PersistentLevel`과 그 Actor export | `LevelAsset.body`의 graph v2 byte. Level·Actor·Component를 담는다 |
+| `Level` | `ULevel` | World registry의 Level 객체(World 모듈) |
+| `LevelLoader` | `UEngine::LoadMap`·`ULevelStreaming`의 로드 몫 | 레벨 패키지를 World로 읽어 편입하는 런타임 단계 |
+
+## 다른 문서와의 관계
+
+- World 쪽 계약(Entity ID, 편입, 필드 편집): [WorldEditing](../WorldEditing.ko.md), [엔진 런타임 29장](../EngineRuntime/29-LevelAdoption.ko.md).
+- 패키지 형식·쿠킹: [에셋 시스템](../AssetSystem/README.ko.md) 5·6·10·11·20절.
+- 선례: 프리팹 패키지가 원형 본문을 대표 에셋의 값으로 담는다([Prefab](../Prefab/04-StoragePropagationRuntime.ko.md) 3.6절). 레벨 패키지도 같은 방식이다(LP-D1).
+- 레벨 저장 검증 규칙(LevelScript LD5·LD6·LD17, Prefab D22)은 각 문서가 정본이고, 이 문서는 그 검증을 부르는 지점만 정한다.
