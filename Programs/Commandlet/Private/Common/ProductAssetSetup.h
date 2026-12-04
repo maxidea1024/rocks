@@ -37,6 +37,9 @@ struct ProductCookProcessors {
           bundles(allocator) {
     }
 
+    // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook이 쿠킹 프로젝트 층을 넣은
+    // 뒤 등록하므로 등록 때 읽는다). null(설정 부팅 실패)이면 등록이 실패한다.
+    config::ConfigContext* settings = nullptr;
     TextureCookProcessor texture;
     StaticMeshCookProcessor staticMesh;
     SkeletalMeshCookProcessor skeletalMesh;
@@ -57,8 +60,10 @@ struct ProductCookProcessors {
 };
 
 // state(ProductCookProcessors*)의 처리기를 table에 차례로 등록한다(머티리얼은 형식 정의를 읽고
-// 셰이더 묶음 표를 원천에 건다). 오류: null state InvalidArgument, 형식 정의 읽기 오류, 원천이 다른
-// 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
+// 셰이더 묶음 표를 원천에 건다, 정적 메시는 settings의 PhysicsSettings를 받는다 — PhysicsModule
+// 7.1.30절 PH6e3c). 오류: null state InvalidArgument, ConfigureStaticMeshCookPhysics의
+// 오류(settings null InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument —
+// Error 로그), 형식 정의 읽기 오류, 원천이 다른 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 
 // 텍스처 hook(설정 정규화·원본 재구성), 애니메이션 hook(Build 의존), 메시 hook(정점 입력

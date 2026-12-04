@@ -156,8 +156,9 @@ public abstract class TestsModule : ModuleRules
         ["PlatformWindow"] = ["PlatformWindowTestFixtures"],
         ["Renderer"] = ["ConfigTestFixtures"],
         // Gameplay diagnostics tests drive the console commands through the Config test fixture context; the input asset tests
-        // (InputActions IA6b) cook input context packages with the asset test scene support.
-        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        // (InputActions IA6b) cook input context packages with the asset test scene support; the character movement collision tests
+        // (Docs/Design/EngineRuntime section 35.11) put the PhysicsWorldSubsystem in the game world (Gameplay itself does not depend on Physics).
+        ["Gameplay"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics"],
         ["EngineAssets"] = ["AssetTestFixtures", "ConfigTestFixtures", "Curves", "ContentHashing"],
         // The EngineAudio settings test builds an engine on the Config test fixture context (audio.* CVars); the sidecar tests (AudioSystem 3.46 AU6b)
         // open a streamed bulk of an AssetManager test scene (AssetRuntime ManagerTestSupport.h uses the asset fixture types); the diagnostics
@@ -187,8 +188,9 @@ public abstract class TestsModule : ModuleRules
         ["Mesh"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         ["MeshSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Mesh"],
         // The mesh type hook tests check the vertex input tag key and names (Docs/Design/MeshAnimationAssets section 5.6 MA8).
-        // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API.
-        ["MeshTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves", "MaterialSchema", "Physics"],
+        // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API, and the
+        // project physics settings test (PH6e3c) reads them from a host settings context.
+        ["MeshTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves", "MaterialSchema", "Physics", "Config", "HostConfig"],
         // The lane transfer tests check the reflected fixture structs (Object references, weak references) against the schema rule.
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],

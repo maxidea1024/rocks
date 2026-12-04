@@ -176,11 +176,9 @@ enum class AssetDiagnosticCode : uint16 {
     // 의존이 모은 참조 밖이다(MaterialDependencyUndeclared — 오류, related = 그 에셋, 노드 참조
     // 선언 결함), 번역 경고(MaterialTranslationWarning — 경고, 쿠킹 진단 setting =
     // MaterialDiagnosticCode 번호, related = 진단 에셋), 셰이더 묶음 원천이 셰이더 집합을 찾지도
-    // 다시 만들지도 못했다(MaterialShaderSetMissing — 오류), 레이어 스택 override가 사슬에 있는
-    // static 변형 인스턴스가 부모 artifact를 쓴다(MaterialStaticVariantPending — 경고, related =
-    // 부모 또는 그 override 조상, MS7까지), 엔진 기본 머티리얼이 형식의 머티리얼 pass 타입 × 정점
-    // 입력 조합을 다 갖추지 못했다(MaterialDefaultIncomplete — 오류, setting = 프로필 형식 번호,
-    // MaterialSystem 11.3절 EC3), 머티리얼 하나의 셰이더 job 수가 프로필 상한을
+    // 다시 만들지도 못했다(MaterialShaderSetMissing — 오류), 엔진 기본 머티리얼이 형식의 머티리얼
+    // pass 타입 × 정점 입력 조합을 다 갖추지 못했다(MaterialDefaultIncomplete — 오류, setting =
+    // 프로필 형식 번호, MaterialSystem 11.3절 EC3), 머티리얼 하나의 셰이더 job 수가 프로필 상한을
     // 넘었다(MaterialShaderJobsOverLimit — materialShaderJobError 초과는 오류,
     // materialShaderJobWarning 초과는 경고, setting = job 수(u32 포화), MaterialSystem 12.8절
     // MS3e·MAS13).
@@ -188,7 +186,6 @@ enum class AssetDiagnosticCode : uint16 {
     MaterialDependencyUndeclared,
     MaterialTranslationWarning,
     MaterialShaderSetMissing,
-    MaterialStaticVariantPending,
     MaterialDefaultIncomplete,
     MaterialShaderJobsOverLimit,
     // 텍스처 빌드(AssetSystem 12.18 TP3): Downscale 값이 적용 조건(NoMipmaps·Texture2D)을 못 맞춰

@@ -22,7 +22,9 @@ constexpr StringView EngineSchema =
     R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
 { "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true, "events": [ { "name": "Destroyed", "id": "5a7e0000000000000000000000000104" } ] },
 { "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object", "fields": [ { "name": "Owner", "id": "5a7e0000000000000000000000000201", "type": "Actor" } ] },
-{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true },
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true, "fields": [
+  { "name": "Heft", "computed": true, "getter": "5a7e0000000000000000000000000302", "setter": "5a7e0000000000000000000000000303", "type": "float64", "access": "readWrite" },
+  { "name": "Tally", "computed": true, "getter": "5a7e0000000000000000000000000304", "type": "int32", "access": "read" } ] },
 { "name": "World", "id": "5a7e0000000000000000000000000006", "kind": "object" },
 { "name": "Usable", "id": "5a7e0000000000000000000000000007", "kind": "interface", "functions": [ { "name": "Use", "id": "5a7e0000000000000000000000000701" } ] }
 ] })";
@@ -351,6 +353,95 @@ class Part : ScriptableComponent {
     BytecodeModule rejectedBits(allocator);
     CHECK(ReadBytecodeFile(unknown.View(), rejectedBits, rejection).Error() ==
           ErrorCode::CorruptData);
+}
+
+// 형식 10(ScriptRuntime 12절 EI2f7): 계산 속성 Field 참조는 필드 id 0, getter·setter FunctionId,
+// 주인 TypeId를 싣는다(읽기 전용은 setter 0). verifier는 필드 id나 주인이 함께 있는 계산 속성,
+// getter 없는 setter, Field 밖의 getter·setter를 거부한다.
+TEST(SparksStableIds_ComputedPropertyRefs) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Build(R"(class Keeper : ScriptableComponent {
+    fn Push() {
+        Heft = 2.0;
+    }
+
+    fn Count(): int32 {
+        return Tally;
+    }
+
+    fn Both() {
+        Push();
+    }
+}
+)"));
+    if (fixture.diagnostics.Count() != 0) {
+        fixture.Print();
+    }
+
+    CHECK(fixture.diagnostics.Count() == 0);
+    const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+    REQUIRE(module);
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBytecodeFile(*module, bytes));
+    BytecodeModule read(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
+
+    usize heft = read.refs.Size();
+    usize tally = read.refs.Size();
+    usize other = read.refs.Size();
+    for (usize index = 0; index < read.refs.Size(); ++index) {
+        const BytecodeRef& ref = read.refs[index];
+        if (ref.kind == BytecodeRefKind::Field && ref.getter.low == 0x302) {
+            heft = index;
+        } else if (ref.kind == BytecodeRefKind::Field && ref.getter.low == 0x304) {
+            tally = index;
+        } else if (ref.kind != BytecodeRefKind::Field) {
+            CHECK(ref.getter.IsZero() && ref.setter.IsZero());
+            other = index;
+        }
+    }
+
+    REQUIRE(heft < read.refs.Size());
+    REQUIRE(tally < read.refs.Size());
+    REQUIRE(other < read.refs.Size());
+    CHECK(read.refs[heft].id.IsZero());
+    CHECK(read.refs[heft].getter.high == 0x5a7e000000000000ull);
+    CHECK(read.refs[heft].setter.high == 0x5a7e000000000000ull);
+    CHECK(read.refs[heft].setter.low == 0x303);
+    CHECK(read.refs[heft].owner.low == 0x3);
+    CHECK(read.refs[tally].id.IsZero());
+    CHECK(read.refs[tally].setter.IsZero());
+    CHECK(read.refs[tally].owner.low == 0x3);
+
+    const auto rejects = [&](BytecodeModule& changed) noexcept {
+        Array<uint8> again(allocator);
+        BytecodeModule reread(allocator);
+        BytecodeRejection why;
+        return WriteBytecodeFile(changed, again) &&
+               ReadBytecodeFile(again.View(), reread, why).Error() == ErrorCode::CorruptData;
+    };
+    const BytecodeRef saved = read.refs[heft];
+    read.refs[heft].id = BytecodeStableId{0, 9};
+    CHECK(rejects(read));
+    read.refs[heft] = saved;
+    read.refs[heft].owner = BytecodeStableId{};
+    CHECK(rejects(read));
+    read.refs[heft] = saved;
+    read.refs[heft].getter = BytecodeStableId{};
+    CHECK(rejects(read));
+    read.refs[heft] = saved;
+    read.refs[other].getter = BytecodeStableId{0, 1};
+    CHECK(rejects(read));
+    read.refs[other].getter = BytecodeStableId{};
+    read.refs[other].setter = BytecodeStableId{0, 1};
+    CHECK(rejects(read));
+    read.refs[other].setter = BytecodeStableId{};
+    Array<uint8> restored(allocator);
+    BytecodeModule reread(allocator);
+    REQUIRE(WriteBytecodeFile(read, restored));
+    CHECK(ReadBytecodeFile(restored.View(), reread, rejection));
 }
 
 TEST(SparksStableIds_LostDataIdsS1005) {

@@ -362,6 +362,8 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         request.name = module.String(entry.name);
         request.id = entry.id;
         request.owner = entry.owner;
+        request.getter = entry.getter;
+        request.setter = entry.setter;
         if (entry.kind == BytecodeRefKind::Literal) {
             request.literal = TextOf(module, entry.detail);
             request.namedArguments = TextOf(module, entry.arguments);

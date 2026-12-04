@@ -10,7 +10,10 @@
 #include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookRootLock.h>
 #include <Core/FileRead.h>
+#include <Config/ConfigContext.h>
 #include <HostConfig/HostSettings.h>
+#include <TraceControl/TraceSettings.generated.h>
+#include <TraceControl/TraceSettings.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
 #include <AssetNugget/NuggetRecord.h>
@@ -441,6 +444,93 @@ TEST(AssetCookCommand_EngineCook) {
     const StringView json[] = {"--engine", "--profile=Windows", "--json"};
     CHECK(cook.run.Cook(json) == 0);
     CHECK(cook.run.Out("\"ShaderLibrary\"") && cook.run.Out("\"name\": \"Engine\""));
+}
+
+namespace {
+
+// 처리기 등록 때의 시험 섹션(TracePresets) 묶음 수를 기록한다(PH6e3c — 등록 전에 프로젝트 층이
+// 들어갔는지).
+struct PresetProbe {
+    config::ConfigContext* context = nullptr;
+    usize atRegistration = 0;
+    usize registrations = 0;
+};
+
+Result<void> RecordPresetsAtRegistration(void* state, CookProcessorTable& table) noexcept {
+    (void)table;
+    PresetProbe& probe = *static_cast<PresetProbe*>(state);
+    probe.atRegistration =
+        probe.context->Get<trace_control::TracePresetSettings>().defaultChannels.Size();
+    ++probe.registrations;
+    return Result<void>::Success();
+}
+
+} // namespace
+
+// PhysicsModule 7.1.30절 PH6e3c: 프로세스 설정 문맥(HostSettings — 엔진 층 파일 없이 코드 기본값)을
+// 건 asset-cook은 처리기 등록 전에 프로젝트 `Config/Engine.json`으로 Project 층을 바꾼다(시험 섹션
+// TracePresets 값이 등록 때 이미 바뀜). 파일이 없으면 코드 기본값, 있다가 없어지면 그 층을
+// 비운다(앞 값이 남지 않음), 거부되는 파일(모르는 섹션)은 명령 실패(파일 이름·진단 이름)이고
+// 처리기를 등록하지 않는다. 엔진 전용 쿠킹(`--engine`)은 프로젝트 층을 넣지 않는다(엔진 Config의
+// 거부되는 Engine.json도 읽지 않는다).
+TEST(AssetCookCommand_ProjectEngineSettings) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    HostSettings settings(env.allocator);
+    HostSettingsOptions options;
+    options.modules = &test::ProcessModules();
+    REQUIRE(settings.Initialize(options));
+    REQUIRE(settings.CompleteStartup());
+    config::ConfigContext& context = settings.Context();
+    const auto presets = [&]() noexcept -> const Array<String>& {
+        return context.Get<trace_control::TracePresetSettings>().defaultChannels;
+    };
+    REQUIRE(presets().IsEmpty());
+
+    CookScene cook(env.allocator, "cook-command-project-settings");
+    REQUIRE(cook.ready);
+    cook.run.context.settings = &context;
+    PresetProbe probe;
+    probe.context = &context;
+    cook.run.context.cookProcessors = {&RecordPresetsAtRegistration, &probe};
+    CHECK(cook.Cook() == 0);
+    CHECK(presets().IsEmpty() && probe.registrations == 1 && probe.atRegistration == 0);
+
+    REQUIRE(cook.scene.WriteFile("Config/Engine.json",
+                                 "{ \"TracePresets\": { \"default\": [\"cpu\", \"frame\"] } }\n"));
+    CHECK(cook.Cook() == 0);
+    REQUIRE(presets().Size() == 2);
+    CHECK(presets()[0].View() == "cpu" && presets()[1].View() == "frame");
+    CHECK(probe.registrations == 2 && probe.atRegistration == 2);
+
+    // 같은 문맥으로 다시 쿠킹해도 입력이 쌓이지 않고(바꿈), 파일이 없어지면 층이 빈다.
+    REQUIRE(cook.scene.WriteFile("Config/Engine.json",
+                                 "{ \"TracePresets\": { \"default\": [\"log\"] } }\n"));
+    CHECK(cook.Cook() == 0);
+    REQUIRE(presets().Size() == 1);
+    CHECK(presets()[0].View() == "log");
+    REQUIRE(cook.scene.RemoveFile("Config/Engine.json"));
+    CHECK(cook.Cook() == 0);
+    CHECK(presets().IsEmpty() && probe.atRegistration == 0);
+
+    REQUIRE(cook.scene.WriteFile("Config/Engine.json",
+                                 "{ \"TracePresets\": { \"default\": [\"cpu\"] } }\n"));
+    CHECK(cook.Cook() == 0);
+    const usize registered = probe.registrations;
+    REQUIRE(cook.scene.WriteFile("Config/Engine.json", "{ \"NoSuchSection\": {} }\n"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("asset-cook: ") && cook.run.Error("Config/Engine.json") &&
+          cook.run.captured.out.IsEmpty());
+    CHECK(probe.registrations == registered);
+    // 거부된 파일은 앞 입력을 지우지 않는다(바꿈이 거부되면 옛 입력 유지 — 명령은 실패했다).
+    CHECK(presets().Size() == 1);
+
+    CommandScene engine("cook-command-project-settings-engine");
+    REQUIRE(engine.ready && PrepareEngine(env.allocator, engine));
+    REQUIRE(engine.WriteFile("Config/Engine.json", "{ \"NoSuchSection\": {} }\n"));
+    cook.run.context.engineDirectory = engine.root.Root();
+    const StringView engineArgs[] = {"--engine", "--profile=Windows"};
+    CHECK(cook.run.Cook(engineArgs) == 0);
 }
 
 namespace {

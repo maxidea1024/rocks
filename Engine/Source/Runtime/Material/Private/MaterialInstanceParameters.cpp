@@ -395,7 +395,7 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
 
         // 쿠킹 안 된 패키지에서 주인보다 잎 쪽 인스턴스의 static override는 반영되지 않는다(조용히
         // 넘기지 않는다 — 12.9절 MS6b 9항). 쿠킹 패키지는 쿠커가 판정했다(부모와 같은 값은 변형이
-        // 아니고, 반영 못 한 레이어 스택은 쿠킹 때 MaterialStaticVariantPending).
+        // 아니고, 레이어 스택은 유효 스택으로 변형 쿠킹한다 — 12.10절 MS7a).
         if (at < ownerAt && HasStaticOverrides(*value.Value(), engineDefaultRoot) &&
             !InCookedPackage(registry, access, chain[at])) {
             Log::Warning(LogMaterialInstance,

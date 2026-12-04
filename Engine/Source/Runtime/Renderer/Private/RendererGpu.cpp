@@ -827,10 +827,11 @@ void RendererGpu::ReportMeshState(RenderMeshId mesh, RenderResourceState state) 
                    "Render mesh {Index}:{Generation} buffers failed; its draws are skipped",
                    mesh.slot.index, mesh.slot.generation);
     } else if (state != RenderResourceState::Ready) {
-        Log::Warning(
-            LogRenderer,
-            "Render mesh {Index}:{Generation} buffers are not ready; its draws are skipped",
-            mesh.slot.index, mesh.slot.generation);
+        // 업로드 중(스트리밍)은 정상 상태라 Info다(23.7절 RS0b4b).
+        Log::Info(LogRenderer,
+                  "Render mesh {Index}:{Generation} buffers are not ready yet; its draws are "
+                  "skipped",
+                  mesh.slot.index, mesh.slot.generation);
     }
 }
 

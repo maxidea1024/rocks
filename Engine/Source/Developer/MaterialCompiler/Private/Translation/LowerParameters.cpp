@@ -438,9 +438,16 @@ Result<bool> StaticBoolValue(LoweringContext& context, bool& found) noexcept {
 
     found = true;
     // 머티리얼 인스턴스 static 값이 먼저, 없으면 함수 인스턴스 override(12.9절 MS6c 2항).
-    const MaterialStaticParameterValue* overridden =
-        context.SampledCopy() ? nullptr
-                              : context.FindStaticParameter(id, MaterialStaticParameterKind::Bool);
+    const MaterialStaticParameterValue* overridden = nullptr;
+    if (!context.SampledCopy()) {
+        auto found = context.FindStaticParameter(id, MaterialStaticParameterKind::Bool);
+        if (!found) {
+            return Result<bool>::Failure(found.Error());
+        }
+
+        overridden = found.Value();
+    }
+
     if (overridden != nullptr) {
         value = overridden->value;
     } else {
@@ -554,10 +561,16 @@ Result<void> LowerStaticComponentMaskParameter(LoweringContext& context) noexcep
         }
     }
 
-    const MaterialStaticParameterValue* overridden =
-        context.SampledCopy()
-            ? nullptr
-            : context.FindStaticParameter(id, MaterialStaticParameterKind::ComponentMask);
+    const MaterialStaticParameterValue* overridden = nullptr;
+    if (!context.SampledCopy()) {
+        auto found = context.FindStaticParameter(id, MaterialStaticParameterKind::ComponentMask);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        overridden = found.Value();
+    }
+
     if (overridden != nullptr) {
         for (usize index = 0; index < MaxIrComponents; ++index) {
             mask[index] = overridden->mask[index];

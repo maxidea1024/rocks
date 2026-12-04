@@ -995,7 +995,14 @@ private:
     static constexpr float ReverbLateBypassHoldSeconds = 0.5f;
     static constexpr uint32 MaxReverbStereoChannels = 2;
     Result<void> RegisterReverbReturn() noexcept;
+    // ReverbReturn에서 지금 fade 목표가 1인 가장 새 체인의 효과다(종류 전환 중에는 새 체인 —
+    // 3.56.6절). 없으면 null·빈 handle이다.
+    const BusEffectSlot* ActiveReverbSlot() const noexcept;
     audio::AudioEffectHandle ReverbEffectHandle() const noexcept;
+    // ReverbReturn 체인들의 효과 수다(엔진 효과라 liveEffects에서 뺀다).
+    uint32 ReverbEffectCount() const noexcept;
+    // 지금 종류·IR·분할 크기의 끝값 효과 하나로 된 체인이다(종류 전환 재정의 — 실패하면 null).
+    BusEffectChainRef MakeReverbChain() noexcept;
     void ApplyReverbTarget(const ReverbSettingsValue& next, uint64 now) noexcept;
     // 리버브 영역(AudioReverbZones.cpp — 3.48.5절).
     struct ControlReverbZone {
@@ -1189,6 +1196,12 @@ private:
     audio::ReverbEffectParams reverbPublished_;
     bool reverbPublishedValid_ = false;
     audio::ReverbEffectParams reverbLastPreset_ = DefaultReverbPresetParams();
+    // 지금 목표 체인의 종류·IR·분할 크기와 마지막으로 게시한 종류다(3.56.6절 — 처음은 기본 체인의
+    // 알고리즘 리버브).
+    ReverbPresetKind reverbKind_ = ReverbPresetKind::Algorithmic;
+    ImpulseResponseRef reverbImpulse_;
+    uint32 reverbBlockFrames_ = audio::DefaultConvolutionPartitionFrames;
+    ReverbPresetKind reverbPublishedKind_ = ReverbPresetKind::Algorithmic;
     uint64 reverbEndKey_ = 0;
     uint64 reverbStartFrame_ = 0;
     uint32 reverbLengthFrames_ = 0;

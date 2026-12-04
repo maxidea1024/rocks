@@ -435,7 +435,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         }
     }
 
-    // static 값(parameterId 순).
+    // static 값((parameterId, 레이어 scope, layer) 순 — 12.10절 MS7a0).
     {
         SystemAllocator scratch;
         Array<const material::MaterialStaticParameterValue*> order(scratch);
@@ -445,18 +445,36 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
             }
         }
 
+        // (parameterId, 레이어 scope인가, scope, layer) 순이다(12.10절 MS7a0 — 레이어마다 값이
+        // 있다).
+        const auto before = [](const material::MaterialStaticParameterValue& left,
+                               const material::MaterialStaticParameterValue& right) noexcept {
+            if (!(left.parameterId == right.parameterId)) {
+                return GuidLess(left.parameterId, right.parameterId);
+            }
+
+            const uint32 leftScope =
+                material::IsLayerStaticScope(left.scope) ? static_cast<uint32>(left.scope) : 0u;
+            const uint32 rightScope =
+                material::IsLayerStaticScope(right.scope) ? static_cast<uint32>(right.scope) : 0u;
+            if (leftScope != rightScope) {
+                return leftScope < rightScope;
+            }
+
+            return GuidLess(left.layer, right.layer);
+        };
         for (usize index = 1; index < order.Size(); ++index) {
-            for (usize at = index;
-                 at > 0 && GuidLess(order[at]->parameterId, order[at - 1]->parameterId); --at) {
+            for (usize at = index; at > 0 && before(*order[at], *order[at - 1]); --at) {
                 const material::MaterialStaticParameterValue* swap = order[at];
                 order[at] = order[at - 1];
                 order[at - 1] = swap;
             }
         }
 
-        // 같은 parameterId가 둘이면 입력 오류다(합친 사슬은 하나여야 한다).
+        // 같은 (parameterId, scope, layer)가 둘이면 입력 오류다(합친 사슬은 하나여야 한다).
         for (usize index = 1; index < order.Size(); ++index) {
-            if (order[index]->parameterId == order[index - 1]->parameterId) {
+            if (!before(*order[index - 1], *order[index]) &&
+                !before(*order[index], *order[index - 1])) {
                 Log::Error(LogMaterialCook,
                            "Material translation key: static parameter {Parameter} has two values "
                            "(a static switch and a component mask share the parameter id)",
@@ -470,6 +488,9 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         for (const material::MaterialStaticParameterValue* value : order) {
             writer.WriteGuid(value->parameterId);
             writer.WriteU32(static_cast<uint32>(value->kind));
+            const bool layered = material::IsLayerStaticScope(value->scope);
+            writer.WriteU32(layered ? static_cast<uint32>(value->scope) : 0u);
+            writer.WriteGuid(layered ? value->layer : Guid{});
             if (value->kind == material::MaterialStaticParameterKind::Bool) {
                 writer.WriteBool(value->value);
             } else {
@@ -477,6 +498,18 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
                     writer.WriteBool(channel);
                 }
             }
+        }
+    }
+
+    // 인스턴스 유효 레이어 스택이다(12.10절 MS7a 3항 — 함수 내용은 Function 역할 의존이 담는다).
+    writer.WriteBool(desc.overridesLayers);
+    if (desc.overridesLayers) {
+        writer.WriteList(desc.layers.Size());
+        for (const material::MaterialLayerOverride& layer : desc.layers) {
+            writer.WriteGuid(layer.layerId);
+            writer.WriteGuid(layer.layer);
+            writer.WriteGuid(layer.blend);
+            writer.WriteBool(layer.visible);
         }
     }
 

@@ -263,11 +263,8 @@ void SceneComponent::UpdateOverlaps() noexcept {
 
 void SceneComponent::PropagateTransformUpdated() noexcept {
     boundsDirty_ = true;
-    if (HasSystemState(SystemStateKind::Render)) {
-        auto marked = MarkSystemStateDirty(SystemStateKind::Render);
-        (void)marked;
-    }
-
+    // Render 상태는 다시 만들지 않는다 — 변환은 OnTransformUpdated가 보낸다(UE
+    // UpdateComponentToWorld → MarkRenderTransformDirty, Docs/Design/Renderer 23.7절 RS0b4b).
     OnTransformUpdated();
     if (children_.Size() == 0 || !HasWorld()) {
         return;

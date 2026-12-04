@@ -6,6 +6,13 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/StaticMeshNuggetHeader.h>
 #include <MeshTools/StaticMeshPacking.h>
+#include <Physics/PhysicsSettings.h>
+
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
 
 // 정적 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 5.5.2절 — MA2b2). StaticMesh의 쿠킹
 // 패키지를 만든다: LOD 입력 고르기(생성 LOD·baked 원본) → 너겟 조회(bucket mesh, SCC Record) →
@@ -18,8 +25,12 @@
 // 다른 패키지 메시면 그 메시 충돌 LOD의 삼각형을 굽는다(PhysicsModule 7.1.30절 PH6e5a — 열 수
 // 없으면 MissingDependency).
 //
+// 물리 쿠킹 형상은 SetPhysicsSettings로 받은 프로젝트 물리 설정(margin)으로 굽는다(PhysicsModule
+// 7.1.30절 PH6e3c — 받지 않으면 코드 기본값).
+//
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   StaticMeshCookProcessor meshCook;
+//   if (auto set = meshCook.SetPhysicsSettings(projectPhysics); !set) { return set; }
 //   context.cookProcessors = {&RegisterStaticMeshCookProcessors, &meshCook};
 namespace rocks {
 
@@ -86,6 +97,27 @@ public:
 
     Result<void> Cook(CookContext& context) const noexcept override;
 
+    // 쿠킹이 읽는 물리 설정 값(margin 비율·상한 — UE GetGeometryDDCKey와 같이)을 패키지 cookKey에
+    // 넣는다(PhysicsModule 7.1.30절 PH6e3c — 프로젝트가 margin을 바꾸면 메시 패키지를 다시 굽는다).
+    void WriteSettingsKey(NuggetKeyWriter& writer,
+                          const AssetIndexEntry& entry) const noexcept override;
+
+    // 물리 쿠킹 형상(convex hull·삼각형 메시)과 그 형식·너겟 키가 쓰는 프로젝트 물리 설정을
+    // 둔다(PhysicsModule 7.1.30절 PH6e3c — 실행 중 장면이 쓰는 PhysicsSettings와 같아야 쿠킹 hull이
+    // 맞는다). 쿠킹 전에 부른다(cookKey가 이 값을 읽는다). 오류: PhysicsSettings::Validate
+    // 거부(InvalidArgument — 값은 그대로).
+    //
+    // 사용 예:
+    //   PhysicsSettings physics;
+    //   physics.collisionMarginFraction = 0.08f;
+    //   if (auto set = meshCook.SetPhysicsSettings(physics); !set) { /* 설정 오류 */ }
+    Result<void> SetPhysicsSettings(const PhysicsSettings& settings) noexcept;
+
+    // 쿠킹이 쓰는 물리 설정이다(SetPhysicsSettings 값, 없으면 코드 기본값).
+    const PhysicsSettings& GetPhysicsSettings() const noexcept {
+        return physics_;
+    }
+
     // 빌드한 LOD 수다(시험 — 너겟 적중이면 오르지 않는다).
     uint64 Builds() const noexcept {
         return builds_;
@@ -97,9 +129,22 @@ public:
     }
 
 private:
+    PhysicsSettings physics_{};
     mutable uint64 builds_ = 0;
     mutable ContentHash lastKey_{};
 };
+
+// 설정 문맥(호스트 HostSettings — asset-cook이 쿠킹 프로젝트 층을 넣은 뒤)의 PhysicsSettings를
+// processor에 넘긴다(PhysicsModule 7.1.30절 PH6e3c — 제품 쿠킹 등록이 부른다). 설정 없이 기본값으로
+// 굽지 않는다: 오류(Error 로그): settings가 null(호스트 설정 부팅 실패 — InvalidArgument),
+// PhysicsSettings가 등록되지 않음(Physics 모듈이 호스트 모듈 집합에 없음 — NotFound),
+// SetPhysicsSettings 거부(InvalidArgument). 실패하면 processor 값은 그대로다.
+//
+// 사용 예:
+//   if (auto set = ConfigureStaticMeshCookPhysics(meshCook, settings); !set) { return set; }
+ROCKS_MESHTOOLS_API Result<void>
+ConfigureStaticMeshCookPhysics(StaticMeshCookProcessor& processor,
+                               const config::ConfigContext* settings) noexcept;
 
 // 쿠킹 처리기 등록이다(AssetCookProcessorSetup — state = StaticMeshCookProcessor*, 명령 동안 산다).
 // 오류: null state InvalidArgument, CookProcessorTable::Register의 오류.
