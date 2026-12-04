@@ -15,7 +15,7 @@ namespace {
 constexpr float MinMaxDelaySeconds = 0.001f;
 constexpr float MaxMaxDelaySeconds = 1000.0f;
 constexpr float DefaultMaxDelaySeconds = 5.0f;
-constexpr double DefaultDelaySeconds = 1.0;
+constexpr double DefaultDelayLineSeconds = 1.0;
 // UE au.DSP.DelayResetFadeLengthSamples 기본값이다.
 constexpr int32 DelayResetFadeFrames = 64;
 // UE SMALL_NUMBER(feedback 상한 1 − ε)다.
@@ -59,7 +59,8 @@ Result<void> DescribeDelayNode(const SoundNodeSettings& settings,
 
     layout.AddInput("In", SoundPinType::Audio);
     if (timeType == SoundPinType::Time) {
-        layout.AddInput("Delay Time", SoundPinType::Time, SoundValue::Time(DefaultDelaySeconds));
+        layout.AddInput("Delay Time", SoundPinType::Time,
+                        SoundValue::Time(DefaultDelayLineSeconds));
     } else {
         layout.AddInput("Delay Time", SoundPinType::Audio);
     }
