@@ -171,6 +171,8 @@ private:
     struct StructMember {
         Guid field{};
         ValueType value{};
+        // Optional 멤버의 내부 형식이다(12절 EI2f5e2).
+        ValueType element{};
         uint8 bank = 0;
         uint8 slots = 0;
         uint16 offset = 0;

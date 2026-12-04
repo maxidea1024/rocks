@@ -43,7 +43,9 @@ constexpr StringView SchemaText =
   { "name": "Offset", "id": @{ScriptPoint.offset}, "type": "vec3", "access": "readWrite" },
   { "name": "Label", "id": @{ScriptPoint.label}, "type": "string", "access": "readWrite" },
   { "name": "Owner", "id": @{ScriptPoint.owner}, "type": "StructTarget?", "access": "readWrite" },
-  { "name": "Inner", "id": @{ScriptPoint.inner}, "type": "Inner", "access": "readWrite" } ] }
+  { "name": "Inner", "id": @{ScriptPoint.inner}, "type": "Inner", "access": "readWrite" },
+  { "name": "Limit", "id": @{ScriptPoint.limit}, "type": "int32?", "access": "readWrite" },
+  { "name": "Alias", "id": @{ScriptPoint.alias}, "type": "string?", "access": "readWrite" } ] }
 ] })";
 
 constexpr StringView Program = R"(fn PointCount(): int32 {
@@ -74,6 +76,11 @@ fn InnerDepth(): int32 {
 fn InnerTag(): string {
     let p = Point();
     return p.Inner.Tag;
+}
+
+fn LimitIsNone(): bool {
+    let p = Point();
+    return p.Limit == null && p.Alias == null;
 }
 
 fn OwnerIsNull(): bool {
@@ -148,6 +155,28 @@ class Holder : StructTarget {
         }
 
         return false;
+    }
+
+    fn WriteOptional() {
+        var p = Spot;
+        p.Limit = 4;
+        p.Alias = "a";
+        Spot = p;
+    }
+
+    fn ReadLimit(): int32 {
+        if (let l = Spot.Limit) {
+            return l;
+        }
+
+        return -1;
+    }
+
+    fn ClearOptional() {
+        var p = Spot;
+        p.Limit = null;
+        p.Alias = null;
+        Spot = p;
     }
 
     fn WriteFresh() {
@@ -277,6 +306,7 @@ TEST(ScriptStruct_LaysOutEngineStructs) {
         CHECK(Text(runtime) == StringView("inner"));
         runtime.Session().Execution().ReleaseReturned();
         CHECK(Call(runtime, *linked.Value(), *module, "OwnerIsNull", ok) == 1);
+        CHECK(Call(runtime, *linked.Value(), *module, "LimitIsNone", ok) == 1);
         CHECK(Call(runtime, *linked.Value(), *module, "NamedCount", ok) == 16);
         Call(runtime, *linked.Value(), *module, "Rewritten", ok);
         CHECK(Text(runtime) == StringView("5 changed 0.5"));
@@ -385,9 +415,32 @@ TEST(ScriptStruct_LaysOutEngineStructs) {
                 CHECK(fields->calls == calls);
             }
 
+            // 단일 값 Optional 멤버(12절 EI2f5e2): 쓰기·읽기·지우기(통지는 쓰기마다 한 번).
+            const int32 before = changes;
+            REQUIRE(method("Holder.WriteOptional"));
+            CHECK(changes == before + 1);
+            {
+                const StructTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                CHECK(fields->point.limit.HasValue() && fields->point.limit.Value() == 4);
+                CHECK(fields->point.alias.HasValue() &&
+                      fields->point.alias.Value().View() == StringView("a"));
+            }
+
+            REQUIRE(method("Holder.ReadLimit"));
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 4);
+            REQUIRE(method("Holder.ClearOptional"));
+            CHECK(changes == before + 2);
+            {
+                const StructTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                CHECK(!fields->point.limit.HasValue());
+                CHECK(!fields->point.alias.HasValue());
+            }
+
             // 새로 만든 struct를 쓰면 대응 멤버는 그 값(기본값 포함)이 된다.
             REQUIRE(method("Holder.WriteFresh"));
-            CHECK(changes == 3);
+            CHECK(changes == before + 3);
             {
                 const StructTarget* fields = Read(registry, handle);
                 REQUIRE(fields);
