@@ -90,7 +90,12 @@ enum class FieldFlags : uint32 {
     // 실행 중 변경 통지 대상이다(ROCKS_PROPERTY(Notify) — Docs/Design/ChangeNotification.ko.md
     // CN-D1, UE FieldNotify). 클래스의 이벤트가 아닌 EditorOnly 아닌 필드만(struct 멤버는 그것을
     // 담은 최상위 필드로 통지한다). 안쪽으로 전파하지 않는다.
-    Notify = 512
+    Notify = 512,
+    // World 데이터(레벨·prefab 본문)의 Soft 참조를 패키지와 함께 읽지 않고 필요할 때
+    // 읽는다(ROCKS_PROPERTY(LazyLoad) — Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.4절, UE
+    // TSoftObjectPtr의 지연 의미). 기본은 레벨과 함께 읽는 Hard 의미다. 소프트 참조를 담는
+    // 필드만(struct 필드면 안쪽으로 전파된다). 에셋 객체의 Soft 필드는 원래 Soft라 뜻이 없다.
+    LazyLoad = 1024
 };
 
 constexpr bool HasFlag(uint32 flags, TypeFlags flag) noexcept {
@@ -102,13 +107,13 @@ constexpr bool HasFlag(uint32 flags, FieldFlags flag) noexcept {
 }
 
 // 바깥 필드(struct 필드·배열 필드)의 플래그 중 안쪽으로 전파되는
-// 것(EditorOnly·Transient·ReadOnly)과 안쪽 필드 자기 플래그를 합친 유효
+// 것(EditorOnly·Transient·ReadOnly·LazyLoad)과 안쪽 필드 자기 플래그를 합친 유효
 // 플래그다(Docs/Design/ReflectionFoundations.ko.md 6.4절). 최상위 필드의 유효 플래그는 자기
 // 플래그다. 직렬화(제외·Required)와 경로 쓰기(ReadOnly)가 같은 규칙을 쓴다.
 constexpr uint32 PropagateFieldFlags(uint32 parent, uint32 own) noexcept {
-    constexpr uint32 inherited = static_cast<uint32>(FieldFlags::EditorOnly) |
-                                 static_cast<uint32>(FieldFlags::Transient) |
-                                 static_cast<uint32>(FieldFlags::ReadOnly);
+    constexpr uint32 inherited =
+        static_cast<uint32>(FieldFlags::EditorOnly) | static_cast<uint32>(FieldFlags::Transient) |
+        static_cast<uint32>(FieldFlags::ReadOnly) | static_cast<uint32>(FieldFlags::LazyLoad);
     return (parent & inherited) | own;
 }
 

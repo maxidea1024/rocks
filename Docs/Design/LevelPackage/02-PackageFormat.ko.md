@@ -73,7 +73,7 @@ AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패
 | 3 | 모든 쓰임이 EditorOnly(지연이어도) | `editorAssetReferences` | EditorOnly — 편집기 전용 참조가 `cookSoftReferences`로 게임 쿠킹에 끌려가지 않는다 |
 
 - 대표 타입이 `LevelAsset`인 대상은 1행에 가지 않는다(늘 지연 — 레벨끼리 Hard로 묶지 않는다, 아래). 3행의 레벨 대상도 `editorAssetReferences`가 아니라 지연이므로 handle을 만들지 않고 행에서 뺀다(편집기 전용 레벨 참조는 의존을 남기지 않는다 — 편집기는 값 자체로 연다).
-- `LazyLoad`는 `SoftObjectRef` 필드 지정자이고 FieldFlags 비트다 — struct·배열 안 값도 `effectiveFlags`로 전해진다(MetaCompiler 새 지정자, World 타입 필드에서만 뜻이 있다. 에셋 객체의 Soft 필드는 원래 Soft다). LP2에서 더한다.
+- `LazyLoad`는 `SoftObjectRef` 필드 지정자이고 FieldFlags 비트다 — struct·배열 안 값도 `effectiveFlags`로 전해진다(MetaCompiler 새 지정자, World 타입 필드에서만 뜻이 있다. 에셋 객체의 Soft 필드는 원래 Soft다). LP2에서 더했다(`FieldFlags::LazyLoad` = 1024, `PropagateFieldFlags`가 안쪽으로 전파, 종류 위반은 RMC2202 — 2026-12-04).
 - 본문 Soft 값이 아닌 Hard 의존도 하나 있다: 본문 노드 타입이 Sparks 클래스면 그 클래스를 담은 스크립트 에셋을 `assetReferences`에 넣는다(3.7절).
 - 정렬은 (AssetId, 객체 경로) byte 순, 같은 대상은 한 목록에 하나다.
 - Hard 목록 덕분에 writer가 대상을 ObjectImports·Dependencies(Hard)로 쓰고(`PackageWriter.cpp:131-161`·`1570-1577`), 로더는 `LevelAsset`을 공개하기 전에 그 대상을 읽는다. 레벨이 상주하는 동안 대상도 상주한다(에셋 Registry GC 간선). 쿠킹 폐포도 Hard로 따라간다(EE1의 `/Engine/Editor` 규칙 포함 — AS 10.5절). EditorOnly 목록은 쿠킹 대상 계산이 따라가지 않으므로 편집기 전용 Actor가 `/Engine/Editor` 에셋을 써도 쿠킹 오류가 아니다.

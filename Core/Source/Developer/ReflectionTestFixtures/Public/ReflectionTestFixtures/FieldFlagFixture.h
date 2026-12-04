@@ -95,4 +95,32 @@ struct FlagContainers final : Object {
     ROCKS_PROPERTY(SaveGame) FlagSlot fixed[2];
 };
 
+// LazyLoad(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.4절) fixture다. LazySlot은 플래그 없는
+// 소프트 참조 멤버를 담은 struct이고, LazyHolder는 LazyLoad를 단 소프트 참조·배열·struct
+// 필드(struct 멤버로 전파)와 플래그 없는 소프트 참조를 담는다(유효 플래그 시험 —
+// FieldFlagGraphTests).
+ROCKS_STRUCT()
+struct LazySlot {
+    ROCKS_GENERATED_BODY()
+
+    explicit LazySlot(Allocator& allocator) noexcept : target(allocator) {
+    }
+
+    ROCKS_PROPERTY() SoftObjectRef<> target;
+};
+
+ROCKS_CLASS()
+struct LazyHolder final : Object {
+    ROCKS_GENERATED_BODY()
+
+    explicit LazyHolder(Allocator& allocator) noexcept
+        : lazy(allocator), lazyList(allocator), lazySlot(allocator), eager(allocator) {
+    }
+
+    ROCKS_PROPERTY(LazyLoad) SoftObjectRef<> lazy;
+    ROCKS_PROPERTY(LazyLoad) Array<SoftObjectRef<>> lazyList;
+    ROCKS_PROPERTY(LazyLoad) LazySlot lazySlot;
+    ROCKS_PROPERTY() SoftObjectRef<> eager;
+};
+
 } // namespace rocks::reflection_fixture
