@@ -647,7 +647,21 @@ internal static partial class CppEmitter
 
         string functionsTail = functionSpan.Length == 0 && subobjectTail.Length == 0 ? ""
             : $"{(editorOnlyIds.Length == 0 ? ", Span<const Guid>{}" : "")}, {(functionSpan.Length == 0 ? "Span<const FunctionSchema>{}" : functionSpan)}";
-        Body($"static const TypeSchema schema{{Id(), {type.Version}, {fieldSpan}, {View(type.Name)}, {GuidValue(baseId)}, {type.Flags}u, {View(type.EffectiveToolName)}, {GuidValue(type.WithinId)}{editorOnlyIds}{functionsTail}{subobjectTail}{interfaceTail}}};");
+        // 타입 편집 블록(EditorMetadata 2.9절)은 TypeSchema의 마지막 칸이라, 있으면 앞 칸을 모두 빈 값으로라도 채운다.
+        string? typeEditor = EmitTypeEditor(type, Body);
+        if (typeEditor is not null)
+        {
+            string ids = editorOnlyIds.Length == 0 ? ", Span<const Guid>{}" : editorOnlyIds;
+            string functions = functionSpan.Length == 0 ? "Span<const FunctionSchema>{}" : functionSpan;
+            string subobjects = subobjectTail.Length != 0 ? subobjectTail : ", Span<const SubobjectSchema>{}, Guid{}, Guid{}, Guid{}";
+            string interfaces = interfaceTail.Length != 0 ? interfaceTail : ", Span<const InterfaceImplSchema>{}";
+            Body($"static const TypeSchema schema{{Id(), {type.Version}, {fieldSpan}, {View(type.Name)}, {GuidValue(baseId)}, {type.Flags}u, {View(type.EffectiveToolName)}, {GuidValue(type.WithinId)}{ids}, {functions}{subobjects}{interfaces}, {typeEditor}}};");
+        }
+        else
+        {
+            Body($"static const TypeSchema schema{{Id(), {type.Version}, {fieldSpan}, {View(type.Name)}, {GuidValue(baseId)}, {type.Flags}u, {View(type.EffectiveToolName)}, {GuidValue(type.WithinId)}{editorOnlyIds}{functionsTail}{subobjectTail}{interfaceTail}}};");
+        }
+
         Body("return schema;");
         Body("}");
         // 클래스 생성 Trace다(Docs/Design/ReflectionFoundations.ko.md 9.1절 B8a). 상속 필드를 포함한 모든 참조·struct·배열
@@ -1314,7 +1328,11 @@ internal static partial class CppEmitter
         string? structBaseId = type.Base.Length == 0 ? null : schema.Find(type.Base).Id;
         // struct는 Within이 없다(TypeId{}) — EditorOnly ID 목록이 있을 때만 그 칸까지 쓴다.
         string structIds = EditorOnlyIds(type);
-        Body($"static const TypeSchema schema{{Id(), {type.Version}, {fieldSpan}, {View(type.Name)}, {GuidValue(structBaseId)}, {type.Flags}u, {View(type.EffectiveToolName)}{(structIds.Length == 0 ? "" : ", TypeId{}" + structIds)}}};");
+        string? structEditor = EmitTypeEditor(type, Body);
+        string structTail = structEditor is null
+            ? (structIds.Length == 0 ? "" : ", TypeId{}" + structIds)
+            : $", TypeId{{}}{(structIds.Length == 0 ? ", Span<const Guid>{}" : structIds)}, Span<const FunctionSchema>{{}}, Span<const SubobjectSchema>{{}}, Guid{{}}, Guid{{}}, Guid{{}}, Span<const InterfaceImplSchema>{{}}, {structEditor}";
+        Body($"static const TypeSchema schema{{Id(), {type.Version}, {fieldSpan}, {View(type.Name)}, {GuidValue(structBaseId)}, {type.Flags}u, {View(type.EffectiveToolName)}{structTail}}};");
         Body("return schema;");
         Body("}");
         if (type.IsSettings)
@@ -1993,6 +2011,26 @@ internal static partial class CppEmitter
     private static bool HasFieldEditorMeta(FieldModel field) =>
         field.Spec.Category.Length != 0 || field.Spec.AssetBundles.Length != 0 || !field.Spec.Editor.IsEmpty;
 
+    // 타입 편집 블록(TypeEditorMeta — 편집 데이터 조합만, EditorMetadata 2.9절)을 body에 내고 TypeSchema::editor 칸 식을 돌려준다. 병합한 값
+    // (EffectiveEditor)이 비면 null이다. 칸 순서는 Meta/EditorMetadata.h 선언 순서다.
+    private static string? EmitTypeEditor(ClassModel type, Action<string> body)
+    {
+        TypeEditorSpec editor = type.EffectiveEditor;
+        if (editor.IsEmpty)
+        {
+            return null;
+        }
+
+        uint flags = (editor.HiddenInPicker ? 1u : 0u) | (editor.NotPlaceable ? 2u : 0u);
+        string List(IReadOnlyList<string> list) => View(string.Join(';', list));
+        body($"#if {EditorDataCondition}");
+        body($"static const TypeEditorMeta rocksTypeEditor{{{View(editor.DisplayName)}, {View(editor.Category)}, {View(editor.Help)}, " +
+            $"{List(editor.HideCategories)}, {List(editor.ShowCategories)}, {List(editor.AutoExpandCategories)}, {List(editor.AutoCollapseCategories)}, " +
+            $"{List(editor.PrioritizeCategories)}, {flags}u}};");
+        body("#endif");
+        return "ROCKS_EDITOR_META(&rocksTypeEditor)";
+    }
+
     // FieldEditorMeta의 위치 초기화다(칸 순서는 Meta/EditorMetadata.h 선언 순서 — 바꾸면 여기와 같이 바꾼다).
     private static string FieldEditorInitializer(SchemaModel schema, ClassModel type, FieldModel field, int fieldIndex)
     {
@@ -2211,12 +2249,20 @@ internal static partial class CppEmitter
 
         Body("};");
         // 열거자 도움말이 있으면 편집 메타데이터 블록(EnumEditorMeta — 편집 데이터 조합에만)을 낸다(Docs/Design/EditorMetadata 2.8절).
+        // 타입 표시 문자열(EditorMetadata 2.9절)도 같은 블록이다.
         string editor = "nullptr";
-        if (type.Enumerators.Any(value => value.Help.Length != 0))
+        bool enumeratorHelp = type.Enumerators.Any(value => value.Help.Length != 0);
+        if (enumeratorHelp || !type.EffectiveEditor.IsEmpty)
         {
+            TypeEditorSpec display = type.EffectiveEditor;
             Body($"#if {EditorDataCondition}");
-            Body("static const Span<const char> rocksEnumeratorHelp[] = {" + string.Join(", ", type.Enumerators.Select(value => View(value.Help))) + "};");
-            Body($"static const EnumEditorMeta rocksEnumEditor{{{{}}, {{}}, {{}}, Span<const Span<const char>>(rocksEnumeratorHelp, {type.Enumerators.Count})}};");
+            if (enumeratorHelp)
+            {
+                Body("static const Span<const char> rocksEnumeratorHelp[] = {" + string.Join(", ", type.Enumerators.Select(value => View(value.Help))) + "};");
+            }
+
+            string helps = enumeratorHelp ? $"Span<const Span<const char>>(rocksEnumeratorHelp, {type.Enumerators.Count})" : "{}";
+            Body($"static const EnumEditorMeta rocksEnumEditor{{{View(display.DisplayName)}, {View(display.Category)}, {View(display.Help)}, {helps}}};");
             Body("#endif");
             editor = "ROCKS_EDITOR_META(&rocksEnumEditor)";
         }

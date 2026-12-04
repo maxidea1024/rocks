@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
+#include <UiCore/FocusCause.h>
 #include <UiCore/Style.h>
 #include <UiFramework/Layout/Frame.h>
 
@@ -93,6 +94,9 @@ public:
     // 마지막 활성화(누름·키 확인)를 한 사용자다(Docs/Design/UiToolkit 26.6절 — 활성화 콜백 안에서
     // 그 사용자에게 초점·메뉴를 줄 때 쓴다). 아직 활성화된 적 없으면 0이다.
     uint32 ActivatingUser() const noexcept;
+    // 마지막 활성화의 입력이다(누름은 Pointer, 키 확인은 Navigation — 활성화 콜백이 초점을 옮길
+    // 때 외곽선 여부를 정한다). 아직 활성화된 적 없으면 Pointer다.
+    FocusCause ActivatingCause() const noexcept;
 
     // SetForegroundColor로 정하지 않았으면(ColorSource::Style) 상태별 스타일 전경색이다.
     ColorRef GetForegroundColor() const noexcept override;
@@ -135,7 +139,7 @@ private:
     void ReleasePointer() noexcept;
     // 눌림 상태가 바뀌면 스타일 여백 + 파생 형식 여백 + 내용 여백을 다시 정한다(UE UpdatePadding).
     void UpdatePadding() noexcept;
-    void Activate(uint32 user) noexcept;
+    void Activate(uint32 user, FocusCause cause) noexcept;
 
     Delegate<void()> onClicked_, onPressed_, onReleased_, onHovered_, onUnhovered_;
     ButtonClickMethod clickMethod_ = ButtonClickMethod::DownAndUp,
@@ -145,6 +149,7 @@ private:
     ButtonPressMethod activePress_ = ButtonPressMethod::DownAndUp;
     Vec2 pressOrigin_{};
     uint32 activatingUser_ = 0;
+    FocusCause activatingCause_ = FocusCause::Pointer;
     uint32 hoverCount_ = 0;
     bool focusable_ = true;
     ButtonStyle style_ = DefaultButtonStyle();

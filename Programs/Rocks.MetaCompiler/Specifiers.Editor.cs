@@ -75,8 +75,198 @@ internal sealed record FieldEditorSpec
     public override int GetHashCode() => HashCode.Combine(Exposure, Scope, Help, Flags.Count, Min, Max, Units, DisplayAfter);
 }
 
+// 타입 편집 메타데이터 지정자다(Docs/Design/EditorMetadata 2.9절 — CU1d). 표시 문자열은 CLASS·STRUCT·ENUM, 범주 목록과 선택 목록
+// 플래그는 CLASS만이다. ClassModel.Editor는 선언이 쓴 값이고 EffectiveEditor는 부모와 병합한 값(UHT 규칙)이다.
+internal sealed record TypeEditorSpec
+{
+    public static readonly TypeEditorSpec None = new();
+
+    public string DisplayName { get; init; } = "";
+
+    public string Category { get; init; } = "";
+
+    public string Help { get; init; } = "";
+
+    public IReadOnlyList<string> HideCategories { get; init; } = [];
+
+    public IReadOnlyList<string> ShowCategories { get; init; } = [];
+
+    public IReadOnlyList<string> AutoExpandCategories { get; init; } = [];
+
+    public IReadOnlyList<string> AutoCollapseCategories { get; init; } = [];
+
+    public IReadOnlyList<string> PrioritizeCategories { get; init; } = [];
+
+    public bool HiddenInPicker { get; init; }
+
+    public bool NotPlaceable { get; init; }
+
+    public bool IsEmpty => DisplayName.Length == 0 && Category.Length == 0 && Help.Length == 0 && HideCategories.Count == 0 &&
+        ShowCategories.Count == 0 && AutoExpandCategories.Count == 0 && AutoCollapseCategories.Count == 0 && PrioritizeCategories.Count == 0 &&
+        !HiddenInPicker && !NotPlaceable;
+
+    public bool Equals(TypeEditorSpec? other) =>
+        other is not null && DisplayName == other.DisplayName && Category == other.Category && Help == other.Help &&
+        HideCategories.SequenceEqual(other.HideCategories) && ShowCategories.SequenceEqual(other.ShowCategories) &&
+        AutoExpandCategories.SequenceEqual(other.AutoExpandCategories) && AutoCollapseCategories.SequenceEqual(other.AutoCollapseCategories) &&
+        PrioritizeCategories.SequenceEqual(other.PrioritizeCategories) && HiddenInPicker == other.HiddenInPicker && NotPlaceable == other.NotPlaceable;
+
+    public override int GetHashCode() => HashCode.Combine(DisplayName, Category, Help, HideCategories.Count, ShowCategories.Count, HiddenInPicker, NotPlaceable);
+
+    // 부모(병합된 값 — 뿌리 클래스는 None)와 병합한 값이다(UE UhtClass.cs MergeCategories·MergeShowCategories·PrioritizeCategories —
+    // EditorMetadata 2.9절). 지울 때 남은 항목 순서는 유지하고 합친 목록은 중복 없이 처음 나온 순서다(UE는 이전 UHT 호환으로 중복을 남긴다 —
+    // Rocks는 보임 하나가 숨김을 푼다). 표시 문자열과 HiddenInPicker는 상속하지 않고 NotPlaceable은 상속한다. 숨김에도 없고 상위 경로도 숨겨지지
+    // 않아 아무것도 다시 보이지 않는 보임 항목은 dropped에 담는다(UE는 조용히 버린다 — Rocks는 오류다).
+    public TypeEditorSpec MergeWith(TypeEditorSpec parent) => MergeWith(parent, out _);
+
+    public TypeEditorSpec MergeWith(TypeEditorSpec parent, out IReadOnlyList<string> dropped)
+    {
+        List<string> unused = [];
+        List<string> hide = [.. HideCategories];
+        AddUnique(hide, parent.HideCategories);
+        List<string> show = [.. parent.ShowCategories];
+        foreach (string value in ShowCategories)
+        {
+            if (hide.Remove(value))
+            {
+                continue;
+            }
+
+            string[] segments = value.Split('|');
+            bool kept = false;
+            for (int count = 1; count < segments.Length && !kept; ++count)
+            {
+                if (hide.Contains(string.Join('|', segments.Take(count))))
+                {
+                    AddUnique(show, [value]);
+                    kept = true;
+                }
+            }
+
+            if (!kept)
+            {
+                unused.Add(value);
+            }
+        }
+
+        dropped = unused;
+
+        List<string> expand = [.. AutoExpandCategories];
+        List<string> collapse = [.. AutoCollapseCategories];
+        List<string> parentExpand = [.. parent.AutoExpandCategories];
+        List<string> parentCollapse = [.. parent.AutoCollapseCategories];
+        foreach (string value in AutoExpandCategories)
+        {
+            collapse.Remove(value);
+            parentCollapse.Remove(value);
+        }
+
+        foreach (string value in AutoCollapseCategories)
+        {
+            expand.Remove(value);
+            parentExpand.Remove(value);
+        }
+
+        AddUnique(collapse, parentCollapse);
+        AddUnique(expand, parentExpand);
+        return this with
+        {
+            HideCategories = hide,
+            ShowCategories = show,
+            AutoExpandCategories = expand,
+            AutoCollapseCategories = collapse,
+            PrioritizeCategories = PrioritizeCategories.Count != 0 ? PrioritizeCategories : parent.PrioritizeCategories,
+            NotPlaceable = NotPlaceable || parent.NotPlaceable,
+        };
+    }
+
+    private static void AddUnique(List<string> list, IEnumerable<string> values)
+    {
+        foreach (string value in values)
+        {
+            if (!list.Contains(value))
+            {
+                list.Add(value);
+            }
+        }
+    }
+}
+
 internal static class EditorSpecifiers
 {
+    // CLASS 범주 목록 지정자다(EditorMetadata 2.9절 — 값은 ';'로 이은 범주 경로).
+    public static readonly string[] TypeListKeys =
+        ["HideCategories", "ShowCategories", "AutoExpandCategories", "AutoCollapseCategories", "PrioritizeCategories"];
+
+    // 타입 범주 목록 전체 byte 상한이다(런타임 MaxCategoryListBytes와 같다).
+    public const int MaxCategoryListBytes = 1024;
+
+    // 타입 지정자의 표시 문자열(DisplayName·Category·Help — RMC3404·RMC3405)과 범주 목록(RMC3418)을 읽는다. classes가 아니면 목록·플래그는 없다
+    // (호출자가 지정자 표에서 거른다).
+    public static TypeEditorSpec ParseType(IReadOnlyDictionary<string, string?> texts, IReadOnlySet<string> flags, string symbol)
+    {
+        string displayName = texts.GetValueOrDefault("DisplayName") ?? "";
+        if (texts.ContainsKey("DisplayName") && (displayName.Length == 0 || !IsDisplayText(displayName, MaxDisplayNameBytes, allowNewline: false)))
+        {
+            throw new MetadataException($"{symbol}: DisplayName must be non-empty UTF-8 text without control characters and at most {MaxDisplayNameBytes} bytes", "RMC3404");
+        }
+
+        string help = texts.GetValueOrDefault("Help") ?? "";
+        if (texts.ContainsKey("Help") && (help.Length == 0 || !IsDisplayText(help, MaxHelpBytes, allowNewline: true)))
+        {
+            throw new MetadataException($"{symbol}: Help must be non-empty UTF-8 text without control characters (except new line) and at most {MaxHelpBytes} bytes", "RMC3404");
+        }
+
+        string category = texts.GetValueOrDefault("Category") ?? "";
+        if (texts.ContainsKey("Category") && (category.Length == 0 || !IsCategoryPath(category)))
+        {
+            throw new MetadataException($"{symbol}: Category must be a category path (segments separated by '|', no empty segment, no leading or trailing space)", "RMC3405");
+        }
+
+        IReadOnlyList<string> List(string key) => texts.TryGetValue(key, out string? text) && text is not null ? ParseCategoryList(text, key, symbol) : [];
+        TypeEditorSpec spec = new()
+        {
+            DisplayName = displayName,
+            Category = category,
+            Help = help,
+            HideCategories = List("HideCategories"),
+            ShowCategories = List("ShowCategories"),
+            AutoExpandCategories = List("AutoExpandCategories"),
+            AutoCollapseCategories = List("AutoCollapseCategories"),
+            PrioritizeCategories = List("PrioritizeCategories"),
+            HiddenInPicker = flags.Contains("HiddenInPicker"),
+            NotPlaceable = flags.Contains("NotPlaceable"),
+        };
+        // 한 선언의 반대 목록에 같은 범주를 두면 뜻이 모호하다(UE는 나중 지정자가 이긴다 — Rocks는 거부한다).
+        foreach ((IReadOnlyList<string> left, IReadOnlyList<string> right, string pair) in new[]
+        {
+            (spec.HideCategories, spec.ShowCategories, "HideCategories and ShowCategories"),
+            (spec.AutoExpandCategories, spec.AutoCollapseCategories, "AutoExpandCategories and AutoCollapseCategories"),
+        })
+        {
+            if (left.FirstOrDefault(right.Contains) is string both)
+            {
+                throw new MetadataException($"{symbol}: category {both} is in both {pair}", "RMC3418");
+            }
+        }
+
+        return spec;
+    }
+
+    // ';'로 이은 범주 경로 목록이다(빈 항목·중복·범주 문법·전체 byte 한도 — RMC3418).
+    public static IReadOnlyList<string> ParseCategoryList(string text, string key, string symbol)
+    {
+        string[] items = text.Split(';');
+        if (Encoding.UTF8.GetByteCount(text) > MaxCategoryListBytes || items.Any(item => item.Length == 0 || !IsCategoryPath(item)) ||
+            items.Distinct(StringComparer.Ordinal).Count() != items.Length)
+        {
+            throw new MetadataException($"{symbol}: {key} must list distinct category paths separated by ';' (at most {MaxCategoryListBytes} bytes)", "RMC3418",
+                "Write category paths such as \"Rendering|Lighting;Physics\" (Docs/Design/EditorMetadata section 2.9).");
+        }
+
+        return items;
+    }
+
     // 런타임 FieldEditFlags 순서의 플래그 지정자다(Meta/EditorMetadata.h — 비트 = 목록 위치). Edit·DisplayOnly는 노출이고 비트가 아니다.
     public static readonly string[] FlagBits =
         ["Advanced", "InlineToggle", "NoInlineToggle", "MultiLine", "FixedUnits", "NoClear", "AllowAbstract", "FixedSize", "FixedOrder",
@@ -364,6 +554,12 @@ internal static class EditorSpecifiers
         }
 
         if (!IsDisplayText(path, MaxCategoryBytes, allowNewline: false))
+        {
+            return false;
+        }
+
+        // ';'는 범주 목록 구분자라 경로에 쓸 수 없다(EditorMetadata 2.9절).
+        if (path.Contains(';'))
         {
             return false;
         }

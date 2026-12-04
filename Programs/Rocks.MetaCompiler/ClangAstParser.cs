@@ -976,7 +976,8 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                     ToolName = (classSpec?.ToolName ?? structSpec!.ToolName) is string toolName && toolName != TypeToolName.Default(qualified) ? toolName : "",
                     BindsSpelling = structSpec?.Binds ?? "",
                     BindsSite = structSpec is { Binds.Length: > 0 } ? prefix.Site : null,
-                    Script = classSpec?.Script ?? structSpec!.Script
+                    Script = classSpec?.Script ?? structSpec!.Script,
+                    Editor = classSpec?.Editor ?? structSpec!.Editor
                 };
                 if (isStruct)
                 {

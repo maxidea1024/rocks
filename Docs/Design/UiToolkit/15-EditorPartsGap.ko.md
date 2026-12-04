@@ -21,7 +21,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 | `SSegmentedControl<T>` | 보기 방식 전환 | **있음** `SegmentedControl` (`UF/Controls/SegmentedControl.h`) |
 | `SComboButton` | 화살표 붙은 버튼 + 드롭다운 | **있음** `MenuAnchor` + `ComboButtonStyle`, 툴바 `ToolBarComboButton` |
 | `SComboBox<T>`·`STextComboBox` | enum·옵션 선택 | **있음** `ComboBox`·`TextComboBox` |
-| `SSearchableComboBox` | 항목이 많은 enum·클래스 선택 | **없음**(UW4u — 콤보 메뉴 위 `SearchBox` 거르기) |
+| `SSearchableComboBox` | 항목이 많은 enum·클래스 선택 | **있음**(`TE/Controls/SearchableComboBox` — 41.1절) |
 | `SEditableComboBox` | 직접 입력도 받는 콤보 | **있음** `EditableComboBox` |
 | `SSpinBox<T>` | 숫자 드래그 입력 | **있음** `SpinBox` — `NumericKind`(Double·Float·Int8–Int64·UInt8–UInt64), 단위(`NumericUnit*`), 수식 입력(`NumericExpression`) |
 | `SNumericEntryBox<T>` | 디테일 숫자 행(축 색 띠·Undetermined·스핀 없는 모드) | **있음** `NumericEntryBox` (`UF/Controls/NumericEntryBox.h`, `AxisColors`) |
@@ -30,7 +30,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 | `SNumericDropDown` | viewport 카메라 속도 | **없음**(낮음 — 에디터 viewport 도구 모음 때) |
 | `SHyperlink`·`SRichTextHyperlink` | 문서 링크, 로그·알림 안의 링크 | **있음** `Hyperlink`(31장), `RichText` 링크(27.7절 — 초점·접근성 Link 노드) |
 | `SSearchBox` | 모든 패널의 검색 | **있음** `SearchBox`(+ `SearchResultInfo`) |
-| `SFilterSearchBox`·`SBasicFilterBar`·`SFilterBar` | 필터 칩, 저장된 검색 | **없음**(4절 G4) |
+| `SFilterSearchBox`·`SBasicFilterBar`·`SFilterBar` | 필터 칩, 저장된 검색 | **부분**(`TE/Filtering/FilterBar`·`TextFilterExpression` — 41.1절. 저장된 검색·사용자 정의 텍스트 필터·필터 배지는 없음, 4절 G4) |
 | `SInputKeySelector`, `SInputChord` | 키 선택, 단축키 편집 | **있음** `InputKeySelector`, `ChordEditBox`·`CommandBindingTable`(`TE/Controls/` — 34장 단축키 표·충돌 표시) |
 
 ### 1.2 텍스트
@@ -182,7 +182,7 @@ UI 몫은 `PropertyGrid`(35장 — UW4d3·PGM)가 채웠다. 남은 것은 리�
 | 속성 handle·사용자 정의 | `IPropertyHandle`·`IDetailCustomization` | `PropertyGridSource`(앱이 짓는 원본) | FieldHandle·등록(G2 — CU1 뒤) |
 | Transaction·Undo | `FScopedTransaction` | NodeGraph `GraphChange`만 | Object Transaction(G3) |
 | 숫자 형식 | `TNumericUnitTypeInterface`·수식 | `NumericFormat`·`NumericUnit*`·`NumericExpression` | 단위 숨김 표지(G1) |
-| 검색·필터 | `TTextFilter`·`SFilterBar` | 부분 문자열 거르기(PropertyGrid·Outliner·Content Browser 견본) | 필터 식·칩(G4) |
+| 검색·필터 | `TTextFilter`·`SFilterBar` | 필터 식(`TextFilterExpression`)·필터 칩(`FilterBar`)·검색 콤보 — 41.1절 | 저장된 검색(G4) |
 | UI 애니메이션 곡선 | `FCurveSequence` | `RolloutBox`·`RolloutEasing`·`UiTimer` | 없음 |
 | 레이아웃 보조 | 가변 높이 행, 다중 열 | `ListRowHeightMode::Measured`, `HeaderRow` | 없음 |
 | 접근성 | `FSlateAccessibleWidget` | `Application::AccessibleTree`, 역할(Link·Tree·ListItem 등), RichText 링크 노드(27.7절) | 플랫폼 접근성 API 연결(UW4u 뒤) |
@@ -209,7 +209,7 @@ Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3·39.7절 GL1c·GL1
 | G1 | 위치 단위 표시를 끈 상태의 단위 입력 — `NumericUnitOptions`에 "단위 숨김" 표지(표시하지 않되 "1m" 입력은 받음, 34.3절) | 34장 후속(숫자 입력 다음 손질 때) |
 | G2 | 리플렉션 → PropertyGrid 원본(FieldHandle, 형식별 값 칸 자동 선택, 사용자 정의 등록, 여러 객체) | CU1(진행 중) → FieldHandle(스펙 6절) |
 | G3 | Object Transaction·Undo(drag 한 번에 Undo 하나) | Strata 편집 단계 |
-| G4 | 필터 식·필터 칩·검색 콤보(`SSearchableComboBox`) | UW4u |
+| G4 | 필터 식·필터 칩·검색 콤보는 해소(UW4u-a1 — 41장). 남은 것: 저장된 검색·사용자 정의 텍스트 필터(UE `SFilterSearchBox` 저장·`FCustomTextFilter`), 추가 단추의 켜짐 배지(UE `Icons.BadgeModified`), Content Browser 견본의 칩 막대 | Strata 콘텐츠 브라우저 단계 |
 | G5 | 알림 관리자·toast | UW4u |
 | G6 | modal stack·대화상자 부품(`SCustomDialog`·`SMessageDialog`·`SCheckBoxList`) | UW4u |
 | G7 | 탭 아이콘·탭 오른쪽 클릭 메뉴·sidebar drawer·배치 선언 빌더·Window 메뉴 자동 생성 | Strata 셸 단계 |

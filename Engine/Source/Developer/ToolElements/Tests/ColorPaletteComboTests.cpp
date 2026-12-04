@@ -1,3 +1,5 @@
+#include "ToolElementsTestShaper.h"
+
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -20,46 +22,6 @@
 namespace rocks::ui {
 
 namespace {
-
-// 코드 포인트마다 8 px 폭 클러스터 하나다.
-class PaletteTestShaper final : public TextShaper {
-public:
-    explicit PaletteTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
-        TextPersistentView view;
-        auto got = text.TryGetPersistentForm(view);
-        if (!got) {
-            return got;
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        auto points = view.source.TryCodePoints();
-        if (!points) {
-            return Result<void>::Failure(points.Error());
-        }
-
-        usize index = 0;
-        for (char32_t point : points.Value()) {
-            (void)point;
-            auto offset = view.source.TryByteOffsetOfCodePoint(++index);
-            if (!offset) {
-                return Result<void>::Failure(offset.Error());
-            }
-
-            auto added = clusters.TryPushBack({.byteEnd = offset.Value(), .advance = 8.0f});
-            if (!added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
-    }
-
-private:
-    Allocator& allocator_;
-};
 
 constexpr float PaletteTestFontSize = 10.0f;
 // 테마 slot 칸 수(12 + 7 + 8 + 16)다.
@@ -95,7 +57,7 @@ KeyReply TypePaletteText(ColorPaletteGrid& grid, uint32 value) noexcept {
 
 TEST(ToolElements_ColorPaletteGridGroupsSlotsPaletteAndRecents) {
     SystemAllocator allocator;
-    auto shaper = SharedPtr<PaletteTestShaper>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
     Array<ColorPaletteEntry> palette(allocator);
     REQUIRE(MakeTestPalette(allocator, palette));
@@ -143,7 +105,7 @@ TEST(ToolElements_ColorPaletteGridGroupsSlotsPaletteAndRecents) {
 
 TEST(ToolElements_ColorPaletteGridMovesByKeysAndFindsByText) {
     SystemAllocator allocator;
-    auto shaper = SharedPtr<PaletteTestShaper>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
     auto grid = SharedPtr<ColorPaletteGrid>::TryMake(allocator, allocator, shaper.Value());
     REQUIRE(grid);
@@ -191,7 +153,7 @@ TEST(ToolElements_ColorPaletteGridMovesByKeysAndFindsByText) {
 
 TEST(ToolElements_ColorPaletteComboChoosesAndOpensThePickerFromMore) {
     SystemAllocator allocator;
-    auto shaper = SharedPtr<PaletteTestShaper>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
     auto combo = shaper ? SharedPtr<ColorPaletteCombo>::TryMake(allocator, allocator,
                                                                 shaper.Value(), Platform{})
                         : Result<SharedPtr<ColorPaletteCombo>>::Failure(shaper.Error());

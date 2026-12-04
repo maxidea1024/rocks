@@ -36,6 +36,8 @@
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
+#include <ToolElements/Controls/SearchableComboBox.h>
+#include <ToolElements/Filtering/FilterBar.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
@@ -208,7 +210,8 @@ enum Failure : int {
     WindowFlashFailed = 286,
     ListsFailed = 287,
     GameUiFailed = 288,
-    GameUiMoreFailed = 289
+    GameUiMoreFailed = 289,
+    FilteringFailed = 290
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -2414,6 +2417,104 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
     return 0;
 }
 
+// 거르기(41.1절 — 290): 검색 상자에 친 식이 견본 자산을 거르고(이름 포함·OR·키 비교·수 비교), 필터
+// 막대 칩은 형식 OR·크기 AND로 더 거르며, 틀린 식은 상자 오류 표시와 빈 목록이고, 검색 콤보는 친
+// 글자로 거른 항목을 Enter로 원본 번호로 고른다.
+bool VerifyFiltering(Application& app, DockManager& area, EditorPartsPage& page,
+                     const Geometry& viewport) noexcept {
+    FilteringSample* sample = page.filtering.Get();
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "Filtering {Step} check failed", step);
+        return false;
+    };
+    const auto paint = [&app, &viewport]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto type = [&app](StringView text) noexcept {
+        for (const char letter : text) {
+            if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    if (!sample || !sample->Search() || !sample->Bar() || !sample->Combo() ||
+        !area.ActivateTab(GalleryWindow::EditorPartsTab) || !paint()) {
+        return fail("tab");
+    }
+
+    // 꺼진 칩(Mesh·Sound)은 거르지 않는다.
+    FilterBar& bar = *sample->Bar();
+    if (sample->VisibleCount() != FilteringAssetCount || !bar.IsAdded(FilteringMeshChip) ||
+        bar.IsEnabled(FilteringMeshChip) || !bar.IsAdded(FilteringSoundChip)) {
+        return fail("initial list");
+    }
+
+    // 친 글자는 늦춤 없이 거른다: "rock"은 이름에 rock이 든 8개다.
+    SearchBox& search = *sample->Search();
+    const auto at = Reveal(app, search, viewport) ? Center(search.Box()) : Optional<Vec2>{};
+    if (!at || !Click(app, *at) || !type("rock") || !paint() || sample->VisibleCount() != 8) {
+        return fail("typed search");
+    }
+
+    // OR와 키 비교: 소리 6개 중 S_Footstep_Rock은 이미 들었다.
+    const auto apply = [&](StringView text) noexcept {
+        if (!search.SetText(text)) {
+            return false;
+        }
+
+        sample->ApplySearch(text);
+        return paint();
+    };
+    if (!apply("rock OR type=sound") || sample->VisibleCount() != 13) {
+        return fail("or search");
+    }
+
+    // 칩: Texture만 켜면 rock 텍스처 둘, Large를 더해도 둘(4 MB), Mesh를 켜면 같은 범주 OR라
+    // rock 메시 둘이 맞지만 크기 AND로 빠진다.
+    if (!bar.AddFilter(FilteringTextureChip) || !paint() || sample->VisibleCount() != 2 ||
+        !bar.AddFilter(FilteringLargeChip) || sample->VisibleCount() != 2 ||
+        !bar.AddFilter(FilteringMeshChip) || sample->VisibleCount() != 2) {
+        return fail("filter chips");
+    }
+
+    // 크기 칩을 끄면 rock 메시 둘이 들어온다. 모두 지우면 식만 남는다.
+    if (!bar.SetFilterEnabled(FilteringLargeChip, false) || sample->VisibleCount() != 4) {
+        return fail("chip toggle");
+    }
+
+    bar.RemoveAll();
+    if (!paint() || sample->VisibleCount() != 13) {
+        return fail("chip removal");
+    }
+
+    // 수 비교: 2 MB 넘는 텍스처는 셋(T_Rock_Albedo·T_Rock_Normal·T_Sky_HDR)이다.
+    if (!apply("type=texture size>2048") || sample->VisibleCount() != 3) {
+        return fail("size comparison");
+    }
+
+    // 틀린 식(닫히지 않은 따옴표)은 오류 표시이고 아무것도 맞지 않으며(UE), 고치면 오류가 사라진다.
+    if (!apply("\"rock") || !search.Box()->HasError() || sample->VisibleCount() != 0) {
+        return fail("parse error");
+    }
+
+    if (!apply({}) || search.Box()->HasError()) {
+        return fail("error clear");
+    }
+
+    // 검색 콤보: 펼치고 "snow_n"을 치면 T_Snow_Normal(원본 16)이 강조되고 Enter가 고른다.
+    ComboBox& combo = *sample->Combo()->Combo();
+    if (!Reveal(app, combo, viewport) || !combo.OpenFocused(0) || !paint() || !type("snow_n") ||
+        !paint() || combo.HighlightedIndex() != 16 ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) || !paint() ||
+        sample->ComboSelection() != 16 || combo.IsOpen()) {
+        return fail("searchable combo");
+    }
+
+    return true;
+}
+
 // 디테일 패널(Docs/Design/UiToolkit 35.7절): 범주·들여쓰기·공유 분할선 끌기·가변 높이 행(268),
 // 검색 AND·조상 펼침·빈 결과·강조·펼침 복원(269), 되돌리기 열·편집 조건(270), 고급 행·검색 강제
 // 펼침·수정된 것만 보기(271), 배열 머리 문구·더하기·비우기·원소 메뉴(272).
@@ -3888,6 +3989,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (int checked = VerifyDetailsPanel(app, *area, gallery.EditorParts(), viewport);
         checked != 0) {
         return checked;
+    }
+
+    if (!VerifyFiltering(app, *area, gallery.EditorParts(), viewport)) {
+        Log::Error(LogGallerySelfTest, "Filtering search, chips or searchable combo failed");
+        return FilteringFailed;
     }
 
     if (!area->ActivateTab(GalleryWindow::WidgetsTab) || !app.UpdatePaintCache(viewport, 1)) {

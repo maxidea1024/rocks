@@ -195,7 +195,8 @@ internal sealed partial class ClangAstParser
             ToolPrefix = spec.ToolPrefix,
             Enumerators = enumerators,
             BindsSpelling = spec.Binds,
-            BindsSite = spec.Binds.Length != 0 ? prefix.Site : null
+            BindsSite = spec.Binds.Length != 0 ? prefix.Site : null,
+            Editor = spec.Editor
         });
     }
 

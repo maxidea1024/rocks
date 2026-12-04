@@ -17,10 +17,23 @@ class ROCKS_UIFRAMEWORK_API ComboBox final : public MenuAnchor {
 
 public:
     using MakeOption = Delegate<Result<SharedPtr<Element>>(usize, bool)>;
+    // 펼침 목록 위에 둘 Element를 만든다(검색 상자 등 — Docs/Design/UiToolkit 41.1절). 펼칠
+    // 때마다 새로 부르며, 돌려준 Element는 부모가 없어야 한다(null·부모 있음은 InvalidArgument로
+    // 펼치기 실패). 머리가 있으면 눌러 펼쳐도 초점이 머리 안 첫 초점 요소로 간다
+    // (SetFocusMenuOnOpen). 캡처한 대상은 콤보보다 오래 살아야 한다.
+    //
+    // 사용 예:
+    //   combo->Construct({.count = names.Size(),
+    //                     .makeOption = ...,
+    //                     .makeHeader = ComboBox::MakeHeader::CreateRaw(this,
+    //                     &Owner::MakeSearch)});
+    using MakeHeader = Delegate<Result<SharedPtr<Element>>()>;
     struct Args {
         usize count = 0;
         int32 selected = -1;
         MakeOption makeOption{};
+        // 비우면 머리 없음이다.
+        MakeHeader makeHeader{};
         Delegate<void(int32, SelectionCause)> onSelectionChanged{};
         Delegate<void()> onOpening{};
         float maxListHeight = 450;
@@ -46,6 +59,25 @@ public:
     int32 SelectedIndex() const noexcept;
     // 펼친 목록에서 키보드로 옮긴 강조 행이다(닫혀 있으면 -1).
     int32 HighlightedIndex() const noexcept;
+    // 항목 거르기다(41.1절 — UE SSearchableComboBox): filter(번호)가 거짓인 행은 접힌다. 비우면
+    // 모두 보인다. 펼칠 때와 RefreshOptionFilter 때 부른다(캡처한 대상은 콤보보다 오래 산다). 닫힌
+    // 콤보의 ↑↓(선택 바꾸기)는 거르기를 보지 않는다.
+    //
+    // 사용 예:
+    //   combo->SetOptionFilter(Delegate<bool(usize)>::CreateLambda(
+    //       [this](usize i) noexcept { return names_[i].View().Contains(query_.View()); }));
+    //   combo->RefreshOptionFilter(true);   // 글자가 바뀌면 첫 일치를 강조
+    void SetOptionFilter(Delegate<bool(usize)>&& filter) noexcept;
+    // 펼친 목록에 거르기를 적용한다. highlightFirst면 강조를 첫 보이는 행으로 옮기고(UE: 검색
+    // 글자가 바뀌면 거른 첫 항목), 아니면 강조가 거른 행일 때만 옮긴다. 보이는 행이 없으면 강조
+    // 없음(-1)이다.
+    void RefreshOptionFilter(bool highlightFirst = false) noexcept;
+    bool IsOptionVisible(usize index) const noexcept;
+    // 머리(검색 상자)가 받은 키를 목록으로 넘긴다: 보이는 행 사이로 강조를 step만큼(음수는 위)
+    // 옮긴다(끝에서 멈춘다). 강조가 없으면 첫(아래로)·마지막(위로) 보이는 행부터다.
+    // SelectHighlighted는 강조 행을 고른다(강조가 없거나 거른 행이면 NotFound).
+    void MoveHighlight(int32 step) noexcept;
+    Result<void> SelectHighlighted(SelectionCause cause) noexcept;
     // 콤보 모양이다(UE FComboBoxStyle). 부르지 않으면 활성 앱 스타일의 "ComboBox"(없으면
     // DefaultComboBoxStyle)다(20.11절). 버튼 brush·여백이 잘못되면 InvalidArgument다. 버튼 모양
     // (Button::GetStyle)은 comboButton.button이다.
@@ -79,6 +111,8 @@ private:
     WeakPtr<SizeBox> menuBounds_;
     WeakPtr<ScrollView> scroll_;
     MakeOption makeOption_;
+    MakeHeader makeHeader_;
+    Delegate<bool(usize)> filter_;
     Delegate<void(int32, SelectionCause)> selectionChanged_;
     usize count_ = 0;
     int32 selected_ = -1;

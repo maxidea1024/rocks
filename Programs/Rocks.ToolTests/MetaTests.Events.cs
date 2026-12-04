@@ -34,7 +34,7 @@ internal static partial class MetaTests
                 "changed(allocator), named(allocator), pinged(allocator), placed(allocator),\n" + EditorDataOpen + "edited(allocator),\n#endif\nsecret(allocator)"));
             using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor)))
             {
-                Verify.Equal(15, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema 15");
+                Verify.Equal(Rocks.MetaCompiler.ModuleDescriptor.DescriptorSchema, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema");
                 JsonElement[] fields = [.. DescriptorType(descriptor, "probe::Value").GetProperty("fields").EnumerateArray()];
                 JsonElement Field(string name) => fields.Single(field => field.GetProperty("name").GetString() == name);
                 Verify.Equal("Value", Field("count").GetProperty("fieldKind").GetString(), "value field kind");

@@ -37,11 +37,107 @@ internal static class ModuleDescriptor
     // EM-D11). 파생 모듈이 상속 필드의 편집 블록을 같은 값으로 내고(등록이 깊게 대조한다) DisplayAfter·범주 검사가 기반 필드를 본다.
     // 17: 필드 editor에 객체·클래스 필터(allowedTypes·excludedTypes·mustImplement)와 후보 함수(options) — EditorMetadata 2.5·2.6절.
     // 18: 필드 editor에 편집 조건 원문(enableIf·showIf) — EditorMetadata 3.6절. 파생 모듈이 상속 필드의 후위 표를 다시 컴파일한다.
-    private const int DescriptorSchema = 18;
+    // 19: 클래스 항목 editor(타입 편집 메타 — 병합한 범주 목록·선택 목록 플래그·표시 문자열, EditorMetadata 2.9절). 파생 모듈이 부모 목록과
+    // 병합한다.
+    internal const int DescriptorSchema = 19;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
          "allowedTypes", "excludedTypes", "mustImplement", "options", "enableIf", "showIf"];
+
+    // 클래스의 병합한 타입 편집 메타를 쓴다(빈 값도 모든 키를 쓴다 — 결정적 서식).
+    private static void WriteTypeEditor(Utf8JsonWriter json, TypeEditorSpec editor)
+    {
+        json.WriteStartObject("editor");
+        json.WriteString("displayName", editor.DisplayName);
+        json.WriteString("category", editor.Category);
+        json.WriteString("help", editor.Help);
+        foreach ((string key, IReadOnlyList<string> list) in new[]
+        {
+            ("hideCategories", editor.HideCategories), ("showCategories", editor.ShowCategories), ("autoExpandCategories", editor.AutoExpandCategories),
+            ("autoCollapseCategories", editor.AutoCollapseCategories), ("prioritizeCategories", editor.PrioritizeCategories),
+        })
+        {
+            json.WriteStartArray(key);
+            foreach (string value in list)
+            {
+                json.WriteStringValue(value);
+            }
+
+            json.WriteEndArray();
+        }
+
+        json.WriteStartArray("flags");
+        if (editor.HiddenInPicker)
+        {
+            json.WriteStringValue("HiddenInPicker");
+        }
+
+        if (editor.NotPlaceable)
+        {
+            json.WriteStringValue("NotPlaceable");
+        }
+
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    // 클래스의 병합한 타입 편집 메타를 읽는다(값 모양은 원본 선언 규칙과 같다).
+    private static TypeEditorSpec ReadTypeEditor(JsonElement type, Func<string, MetadataException> invalid)
+    {
+        JsonElement element = type.GetProperty("editor");
+        RequireKeys(element, TypeEditorKeys, invalid);
+        string Text(string key) => element.GetProperty(key).GetString() ?? throw invalid("editor." + key);
+        IReadOnlyList<string> List(string key)
+        {
+            List<string> items = [];
+            foreach (JsonElement item in element.GetProperty(key).EnumerateArray())
+            {
+                string value = item.GetString() ?? throw invalid("editor." + key);
+                if (value.Length == 0 || !EditorSpecifiers.IsCategoryPath(value) || items.Contains(value))
+                {
+                    throw invalid("editor." + key);
+                }
+
+                items.Add(value);
+            }
+
+            return System.Text.Encoding.UTF8.GetByteCount(string.Join(';', items)) <= EditorSpecifiers.MaxCategoryListBytes ? items : throw invalid("editor." + key);
+        }
+
+        HashSet<string> flags = [];
+        foreach (JsonElement flag in element.GetProperty("flags").EnumerateArray())
+        {
+            string value = flag.GetString() ?? throw invalid("editor.flags");
+            if (value is not ("HiddenInPicker" or "NotPlaceable") || !flags.Add(value))
+            {
+                throw invalid("editor.flags");
+            }
+        }
+
+        string category = Text("category");
+        string displayName = Text("displayName");
+        string help = Text("help");
+        if (!EditorSpecifiers.IsDisplayText(displayName, EditorSpecifiers.MaxDisplayNameBytes, allowNewline: false) ||
+            !EditorSpecifiers.IsDisplayText(help, EditorSpecifiers.MaxHelpBytes, allowNewline: true))
+        {
+            throw invalid("editor.displayName or editor.help");
+        }
+
+        return new()
+        {
+            DisplayName = displayName,
+            Category = category.Length == 0 || EditorSpecifiers.IsCategoryPath(category) ? category : throw invalid("editor.category"),
+            Help = help,
+            HideCategories = List("hideCategories"),
+            ShowCategories = List("showCategories"),
+            AutoExpandCategories = List("autoExpandCategories"),
+            AutoCollapseCategories = List("autoCollapseCategories"),
+            PrioritizeCategories = List("prioritizeCategories"),
+            HiddenInPicker = flags.Contains("HiddenInPicker"),
+            NotPlaceable = flags.Contains("NotPlaceable"),
+        };
+    }
 
     // 필드 편집 지정자를 쓴다(빈 값도 모든 키를 쓴다 — 결정적 서식).
     private static void WriteFieldEditor(Utf8JsonWriter json, FieldEditorSpec editor)
@@ -253,7 +349,12 @@ internal static class ModuleDescriptor
     // 클래스 항목이다. toolName은 실효 타입 도구 이름(Docs/Design/ReflectionExtensions.ko.md 1.8·5.2절 — 지정하지 않았으면 한정하지
     // 않은 C++ 이름)이다.
     private static readonly string[] TypeKeys =
-        ["kind", "name", "id", "version", "flags", "within", "base", "header", "visibility", "toolName", "fields", "functions", "subobjects", "interfaces"];
+        ["kind", "name", "id", "version", "flags", "within", "base", "header", "visibility", "toolName", "fields", "functions", "subobjects", "interfaces",
+            "editor"];
+
+    private static readonly string[] TypeEditorKeys =
+        ["displayName", "category", "help", "hideCategories", "showCategories", "autoExpandCategories", "autoCollapseCategories", "prioritizeCategories",
+            "flags"];
 
     // 클래스 항목 subobjects의 키다(Docs/Design/Prefab 10.2절). list·root·attach는 실효 소유 구조 지정자의 필드 ID(없으면 null), entries는
     // 펼친 표다.
@@ -386,6 +487,7 @@ internal static class ModuleDescriptor
                 json.WriteString("toolName", type.EffectiveToolName);
                 if (!type.IsStruct)
                 {
+                    WriteTypeEditor(json, type.EffectiveEditor);
                     WriteSubobjects(json, type);
                     json.WriteStartArray("interfaces");
                     foreach (string implemented in type.Interfaces)
@@ -945,7 +1047,9 @@ internal static class ModuleDescriptor
                 Binds = binds,
                 ToolName = typeToolName == TypeToolName.Default(name) ? "" : typeToolName,
                 ScriptType = flags.Contains("ScriptType"),
-                ScriptExtensible = flags.Contains("ScriptExtensible")
+                ScriptExtensible = flags.Contains("ScriptExtensible"),
+                // 클래스의 병합한 타입 편집 메타다(descriptor 19 — 파생 모듈이 부모 목록으로 쓴다).
+                EffectiveEditor = isStruct ? TypeEditorSpec.None : ReadTypeEditor(type, Invalid)
             };
             // EditorOnly 타입은 Sparks에 보이지 않는다(원본 규칙 RMC2607 — Docs/Design/SparksBinding.ko.md B1). ScriptExtensible은 확장 상속
             // 값이라 NotScriptType 타입에도 있을 수 있다(UE Blueprintable처럼 노출과 따로 내려간다 — B1).

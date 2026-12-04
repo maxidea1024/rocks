@@ -77,6 +77,9 @@ public:
     // anchor가 숨어도(고르지 않은 탭 등) 닫지 않고 층만 접는다(기본 끔 — 숨으면 닫는다). 초점을
     // 받지 않는 팝업(편집 상자 오류 팝업)만 켠다(Docs/Design/UiToolkit 22.6절).
     void SetKeepOpenWhileHidden(bool keep) noexcept;
+    // 눌러서(마우스·Enter·Space) 열 때도 초점을 메뉴 안 첫 초점 요소로 옮길지다(기본 끔 — UE
+    // SComboButton SetMenuContentWidgetToFocus). 검색 상자를 머리로 둔 콤보가 켠다(41.1절).
+    void SetFocusMenuOnOpen(bool focus) noexcept;
     void SetFitInWindow(bool fit) noexcept;
     Optional<Vec2> MenuPosition() const noexcept;
     // 열린 메뉴 내용(factory가 만든 요소)이다. 닫혀 있으면 null이다.
@@ -106,6 +109,7 @@ private:
     bool fit_ = true;
     bool catchOutside_ = true;
     bool keepWhileHidden_ = false;
+    bool focusOnOpen_ = false;
     Vec2 menuOffset_{};
     // OpenAt 지점(anchor 로컬)이다. 열린 동안만 있다.
     Optional<Vec2> summonPoint_{};
