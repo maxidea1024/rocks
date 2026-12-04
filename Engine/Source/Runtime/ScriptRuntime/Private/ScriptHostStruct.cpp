@@ -439,7 +439,11 @@ Result<uint32> ScriptHost::DefaultImage(usize layout) noexcept {
         return Result<uint32>::Failure(storage.Error());
     }
 
-    ::rocks::detail::ConstructValue(ops, storage.Value(), *allocator_);
+    if (auto made = ::rocks::detail::ConstructValue(ops, storage.Value(), *allocator_); !made) {
+        static_cast<void>(allocator_->Deallocate(storage.Value()));
+        return Result<uint32>::Failure(made.Error());
+    }
+
     const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
                            imageStrings_.Size()};
     PathStep steps[MaxPropertyPathSteps];

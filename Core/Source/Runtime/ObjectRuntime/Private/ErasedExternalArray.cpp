@@ -85,10 +85,21 @@ Result<void> ErasedArray::Reserve(usize capacity) noexcept {
 
     auto* data = static_cast<uint8*>(memory.Value());
     if (isStruct_) {
-        // 새 자리에 기본 값을 만들고 교환으로 옮긴 뒤 옛 원소(이제 기본 값)를 소멸한다.
+        // 새 자리를 모두 기본 값으로 만든 뒤(실패하면 만든 것을 소멸하고 새 저장소를 돌려준다 — 옛
+        // 원소 그대로) 교환으로 옮기고 옛 원소(이제 기본 값)를 소멸한다.
+        for (usize index = 0; index < count_; ++index) {
+            if (auto made = ConstructValue(*inner_, data + index * stride, *allocator_); !made) {
+                for (usize undo = 0; undo < index; ++undo) {
+                    inner_->destroy(data + undo * stride);
+                }
+
+                static_cast<void>(allocator_->Deallocate(data));
+                return made;
+            }
+        }
+
         for (usize index = 0; index < count_; ++index) {
             void* target = data + index * stride;
-            ConstructValue(*inner_, target, *allocator_);
             inner_->swap(target, StructAt(index));
             inner_->destroy(StructAt(index));
         }
@@ -113,7 +124,9 @@ Result<void> ErasedArray::AppendDefault() noexcept {
     }
 
     if (isStruct_) {
-        ConstructValue(*inner_, StructAt(count_), *allocator_);
+        if (auto made = ConstructValue(*inner_, StructAt(count_), *allocator_); !made) {
+            return made;
+        }
     } else {
         SetEnumAt(count_, 0);
     }
@@ -128,7 +141,10 @@ Result<void> ErasedArray::InsertDefaultWithinCapacity(usize index) noexcept {
     }
 
     if (isStruct_) {
-        ConstructValue(*inner_, StructAt(count_), *allocator_);
+        if (auto made = ConstructValue(*inner_, StructAt(count_), *allocator_); !made) {
+            return made;
+        }
+
         for (usize at = count_; at > index; --at) {
             inner_->swap(StructAt(at), StructAt(at - 1));
         }
@@ -649,7 +665,11 @@ Result<void> RemoveElement(PathCursor& cursor, ErasedArray& array) noexcept {
         }
 
         held = memory.Value();
-        ConstructValue(*inner, held, array.GetAllocator());
+        if (auto made = ConstructValue(*inner, held, array.GetAllocator()); !made) {
+            static_cast<void>(array.GetAllocator().Deallocate(held));
+            return cursor.Fail(made.Error());
+        }
+
         inner->swap(held, array.StructAt(index));
     }
 

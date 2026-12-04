@@ -50,7 +50,16 @@ public:
             heap_ = true;
         }
 
-        ConstructValue(ops_, value_, allocator_);
+        if (auto made = ConstructValue(ops_, value_, allocator_); !made) {
+            if (heap_) {
+                static_cast<void>(allocator_.Deallocate(value_));
+                heap_ = false;
+            }
+
+            value_ = nullptr;
+            return Result<void*>::Failure(made.Error());
+        }
+
         return Result<void*>::Success(value_);
     }
 

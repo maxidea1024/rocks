@@ -157,7 +157,11 @@ public:
             return Result<void>::Failure(memory.Error());
         }
 
-        detail::ConstructValue(ops, memory.Value(), allocator);
+        if (auto made = detail::ConstructValue(ops, memory.Value(), allocator); !made) {
+            static_cast<void>(allocator.Deallocate(memory.Value()));
+            return made;
+        }
+
         Reset();
         type_ = Move(type);
         value_ = memory.Value();
@@ -250,7 +254,11 @@ public:
             return Result<InstancedStruct>::Failure(memory.Error());
         }
 
-        detail::ConstructValue(ops, memory.Value(), allocator);
+        if (auto made = detail::ConstructValue(ops, memory.Value(), allocator); !made) {
+            static_cast<void>(allocator.Deallocate(memory.Value()));
+            return Result<InstancedStruct>::Failure(made.Error());
+        }
+
         clone.type_ = Move(lease.Value());
         clone.value_ = memory.Value();
         clone.allocator_ = &allocator;

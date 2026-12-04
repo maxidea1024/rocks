@@ -19,8 +19,9 @@ struct Cell {
     uint64 tag = 0;
 };
 
-void ConstructCell(void* storage, Allocator&, const void* context) noexcept {
+Result<void> ConstructCell(void* storage, Allocator&, const void* context) noexcept {
     ::new (storage) Cell{*static_cast<const uint64*>(context)};
+    return Result<void>::Success();
 }
 
 void DestroyCell(void*) noexcept {
@@ -74,13 +75,13 @@ TEST(ConstructContext_RuntimeStructCarriesContext) {
             CHECK(stored.constructWith == &ConstructCell);
             CHECK(stored.constructContext == &magic);
             Cell made;
-            detail::ConstructValue(stored, &made, allocator);
+            REQUIRE(detail::ConstructValue(stored, &made, allocator));
             CHECK(made.tag == magic);
             RuntimeValueOps value;
             detail::StructValueOps(lease.Value(), value);
             CHECK(value.constructWith == &ConstructCell);
             Cell copy;
-            detail::ConstructValue(value, &copy, allocator);
+            REQUIRE(detail::ConstructValue(value, &copy, allocator));
             CHECK(copy.tag == magic);
 
             // 형식 지움 상자도 문맥으로 만든다: 배열 기본 원소, Optional<struct> Emplace, Map
