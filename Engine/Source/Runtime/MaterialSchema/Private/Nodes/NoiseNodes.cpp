@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialDynamicPins.h"
 
 #include <MaterialSchema/Nodes/Noise/NoiseProperties.generated.h>
 #include <MaterialSchema/Nodes/Noise/NoiseProperties.h>
@@ -14,7 +15,7 @@ namespace rocks::material::detail {
 namespace {
 
 constexpr MaterialPinDefinition NoisePins[] = {
-    MaterialInput("Position", MaterialPinType::Numeric, "Position", {},
+    MaterialInput("Position", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialInput("FilterWidth", MaterialPinType::Numeric, "FilterWidth", {},
                   MaterialPinFlags::HideValue),
@@ -22,7 +23,7 @@ constexpr MaterialPinDefinition NoisePins[] = {
 };
 
 constexpr MaterialPinDefinition VectorNoisePins[] = {
-    MaterialInput("Position", MaterialPinType::Numeric, "Position", {},
+    MaterialInput("Position", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
@@ -50,10 +51,12 @@ constexpr MaterialNodeDefinition NoiseDefinitions[] = {
     MaterialNode("Material.Noise")
         .Properties(&GeneratedType<NoiseProperties>::Schema)
         .Pins(NoisePins)
+        .DynamicPins(&PositionDisplayNames<NoiseProperties>)
         .Menu("Noise", "Noise", "Utility", "Noise."),
     MaterialNode("Material.VectorNoise")
         .Properties(&GeneratedType<VectorNoiseProperties>::Schema)
         .Pins(VectorNoisePins)
+        .DynamicPins(&PositionDisplayNames<VectorNoiseProperties>)
         .Menu("Vector Noise", "Noise", "Utility", "Vector Noise."),
     MaterialNode("Material.ScalarBlueNoise")
         .Pins(ScalarBlueNoisePins)

@@ -71,3 +71,4 @@
   - 코드 리뷰 1회 반영(필수 2·권장 4·참고 4): 펼치기에서 그대로 지나는 경계 간선(Input → Output)을 바깥끼리 잇고, `Graph.Collapsed`·경계 노드의 고아 핀이 있으면 `Unsupported`로 거부한다(간선·값을 조용히 버리던 결함). 접기는 Structural 핀을 `Unsupported`로 거부한다(Data로 바꾸던 결함). 옮길 곳 없는 기본값을 모두 센다. 스펙의 순환 사유를 `CollapsedCycle`로, 표시 이름 문구를 실제 동작(빈 표시 이름, 화면이 키 원문)으로 고쳤다. 검증이 경계 타입 Name 유효성을 명령과 같게 본다. 이름 있는 상수. 시험을 더했다: 그대로 지나는 간선 펼치기, 고아 핀 거부, 기본값 옮기기·버리기 수, redo 바이트.
   - 남긴 것: 무작위 명령열에 접기·펼치기 섞기와 경계 세 종류 붙여넣기 조각 시험(NG4 Transaction 시험과 함께), 경계 핀 타입 이름 → 색인 조회의 캐시(측정 뒤).
 - 개정 11(2026-12-04): 컴파일 공용 도우미(10.1절)를 더했다. 머티리얼 모듈의 `FlattenCollapsedGraphs`(MaterialCompiler 비공개)와 `NodePropertyReader`·`NodePropertyList`(MaterialSchema)를 NodeGraph(`GraphFlatten.h`·`NodePropertyReader.h`·`NodePropertyList.h`, namespace `nodegraph`)로 옮겼다. 동작은 그대로이고 SoundGraph 컴파일러(AudioSystem 3.57 AU10f3)가 함께 쓴다.
+- 개정 12(2026-12-04): 동적 핀 함수가 `PinList::SetDisplayName`으로 정적 핀 표시 이름을 바꿀 수 있게 했다(6.2절 — MaterialSystem UXR13).

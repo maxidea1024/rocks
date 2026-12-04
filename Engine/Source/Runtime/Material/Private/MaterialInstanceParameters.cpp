@@ -8,6 +8,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <Material/MaterialStaticVariantRule.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/ParameterKey.h>
@@ -182,21 +183,6 @@ private:
     uint32 index_ = 0;
 };
 
-// static override(값·변형 trait·레이어 스택)가 있는가. 루트가 엔진 기본 머티리얼이면 trait는 변형을
-// 만들지 않는다(쿠킹 판정과 같다 — UE MI:5172–5176).
-bool HasStaticOverrides(const MaterialInstance& instance, bool engineDefaultRoot) noexcept {
-#if ROCKS_WITH_EDITOR_DATA
-    if (instance.overridesLayerStack) {
-        return true;
-    }
-#endif
-
-    return !instance.staticSwitchOverrides.IsEmpty() ||
-           !instance.staticComponentMaskOverrides.IsEmpty() ||
-           !instance.staticEnumOverrides.IsEmpty() ||
-           (!engineDefaultRoot && instance.traitOverrides.HasStaticPermutationOverrides());
-}
-
 // object가 쿠킹 패키지에 있는가(패키지를 찾지 못하면 쿠킹 안 된 것으로 본다 — 경고 쪽).
 bool InCookedPackage(ObjectRegistry& registry, const ObjectAccessContext& access,
                      ObjectHandle object) noexcept {
@@ -343,7 +329,6 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
     resolution.artifactOwner = ownerAt == depth ? root : chain[ownerAt];
     // 주인 에셋이다(Warning Log용).
     AssetId ownerId{};
-    bool engineDefaultRoot = false;
     // 주인 번호 공간이다(12.10절 MS7a 5항).
     Array<ObjectHandle> referenced(textures.GetAllocator());
     Array<ObjectHandle> collections(textures.GetAllocator());
@@ -366,7 +351,6 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
 
         const Material& rootValue = *value.Value();
         ownerId = rootValue.Id();
-        engineDefaultRoot = rootValue.traits.engineDefaultMaterial;
         if (ownerAt == depth) {
             if (auto copied = CopyTable(referenced.View(), rootValue.parameters, rootValue.Id(),
                                         parameters, textures);
@@ -407,9 +391,9 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
         }
 
         // 쿠킹 안 된 패키지에서 주인보다 잎 쪽 인스턴스의 static override는 반영되지 않는다(조용히
-        // 넘기지 않는다 — 12.9절 MS6b 9항). 쿠킹 패키지는 쿠커가 판정했다(부모와 같은 값은 변형이
-        // 아니고, 레이어 스택은 유효 스택으로 변형 쿠킹한다 — 12.10절 MS7a).
-        if (at < ownerAt && HasStaticOverrides(*value.Value(), engineDefaultRoot) &&
+        // 넘기지 않는다 — 12.9절 MS6b 9항). 쿠킹 패키지는 쿠커가 같은 규칙
+        // (HasMaterialStaticVariantOverrides — 12.11절 MS7c)으로 판정했다.
+        if (at < ownerAt && HasMaterialStaticVariantOverrides(*value.Value()) &&
             !InCookedPackage(registry, access, chain[at])) {
             Log::Warning(LogMaterialInstance,
                          "Material instance {Asset} has static overrides that no cooked static "

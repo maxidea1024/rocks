@@ -12,6 +12,7 @@
 #include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialInstance.h>
+#include <Material/MaterialStaticVariantRule.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
@@ -201,6 +202,27 @@ Result<void> FunctionInstanceBuildDependencies(const AssetTypeHookContext& conte
 #endif
 }
 
+// 변형 인스턴스 색인 태그다(12.11절 MS7c — 사용 대상 유도가 변형 아래로 내려가지 않게).
+Result<void> InstanceTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    auto borrow = context.registry.Resolve<MaterialInstance>(context.access, context.object);
+    if (!borrow) {
+        return Result<void>::Failure(borrow.Error());
+    }
+
+    auto pointer = borrow.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    return HasMaterialStaticVariantOverrides(*pointer.Value())
+               ? sink.Add(MaterialStaticVariantTagKey, MaterialStaticVariantTagValue)
+               : Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
@@ -208,14 +230,16 @@ Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
     struct Entry {
         TypeId type;
         AssetBuildDependencyHook hook;
+        AssetTagHook tags;
     };
 
     const Entry entries[] = {
-        {GeneratedType<MaterialInstance>::Id(), &InstanceBuildDependencies},
-        {GeneratedType<MaterialFunctionInstance>::Id(), &FunctionInstanceBuildDependencies},
+        {GeneratedType<MaterialInstance>::Id(), &InstanceBuildDependencies, &InstanceTags},
+        {GeneratedType<MaterialFunctionInstance>::Id(), &FunctionInstanceBuildDependencies,
+         nullptr},
 #if ROCKS_WITH_EDITOR_DATA
-        {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>},
-        {GeneratedType<MaterialFunction>::Id(), &GraphBuildDependencies<MaterialFunction>},
+        {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>, nullptr},
+        {GeneratedType<MaterialFunction>::Id(), &GraphBuildDependencies<MaterialFunction>, nullptr},
 #endif
     };
 
@@ -223,6 +247,7 @@ Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
     for (const Entry& entry : entries) {
         AssetTypeHooks hooks;
         hooks.buildDependencies = entry.hook;
+        hooks.tags = entry.tags;
         auto registered = table.Register(entry.type, hooks);
         if (!registered) {
             while (out.Size() > first) {

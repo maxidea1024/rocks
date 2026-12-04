@@ -100,6 +100,17 @@ const PinDescriptor* PinList::Find(Name key) const noexcept {
     return nullptr;
 }
 
+Result<void> PinList::SetDisplayName(Name key, StringView displayName) noexcept {
+    for (PinDescriptor& pin : pins_) {
+        if (pin.key == key) {
+            pin.displayName = displayName;
+            return Result<void>::Success();
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
 NodeTypeRegistry::NodeTypeRegistry(Allocator& allocator, NamePool& names) noexcept
     : allocator_(allocator), names_(names), schemas_(allocator), nodeTypes_(allocator),
       typeLookup_(allocator), listeners_(allocator) {

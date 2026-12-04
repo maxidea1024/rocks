@@ -50,3 +50,5 @@
 - 개정 48(2026-12-04): 정적 메시 충돌 상자의 0 이상 2e-4 cm 미만 크기를 2e-4 cm로 올린다(5.5절 9번 — UE 실행 반폭 하한 `UE_KINDA_SMALL_NUMBER`, 엔진 Plane의 두께 0 상자). 렌더 TestContent의 SM_Cube·SM_Plane 임포트에서 드러났다.
 - 개정 49(2026-12-04): UX4b1b3a 리뷰 반영 — 함수 호출 입력 위쪽의 번역 못 한 노드는 구조 도달로 닿음(판정 번역이 호출 입력을 보지 않는다), 참조 칸 형식 오류는 `CorruptBundle`, 참조 없는 호출은 모양 검사 생략, 컬렉션 파라미터 원소 검사, 모르는 키 detail, `InputType` 접두 규칙. 추출기가 함수 덤프 전에 `UpdateFromFunctionResource`를 부른다(8.6절 12번).
 - 개정 50(2026-12-04): 함수 표시 문구 칸의 Localization LZ5 전환 규칙(Localized + 결정적 id, 8.7절 14번 UX4b1b3a 4)을 기록했다.
+- 개정 51(2026-12-04): UX4b1b3b를 b1(함수 인스턴스 — 지금)·b2(값 맞춤·Substrate 셈)로 나누고 b1 착수 세부를 정했다(8.7절 14번) — UE FI 조회 규칙(Global association·bOverride·null 값), 기반 함수 닫힘의 이름 → (parameterId, callPath) 펼치기, 새 경고 `UnmatchedParameterOverride`, 부모 없음 실패.
+- 개정 52(2026-12-04): UX4b1b3b1 리뷰 반영 — 같은 이름 처음 것 판정은 UE 조회를 통과한 원소만, 원소의 모르는 멤버·atlas 위치 경고, 실패 앞 경고 전달, 부모 없음 판정을 사슬 끝 찾기로 한정, 버리는 키 목록, 경고 key 한계 기록.

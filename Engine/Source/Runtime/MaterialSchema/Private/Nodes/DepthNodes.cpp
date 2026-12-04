@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialDynamicPins.h"
 
 #include <MaterialSchema/Nodes/Depth/SceneDepthProperties.generated.h>
 #include <MaterialSchema/Nodes/Depth/SceneDepthProperties.h>
@@ -12,7 +13,7 @@ namespace rocks::material::detail {
 namespace {
 
 constexpr MaterialPinDefinition SceneDepthPins[] = {
-    MaterialInput("Input", MaterialPinType::Numeric, "Input",
+    MaterialInput("Input", MaterialPinType::Numeric, "Coordinates",
                   MaterialPinDefault::Vector2(0.0f, 0.0f)),
     MaterialOutput("Result", MaterialPinType::Float1, ""),
 };
@@ -29,6 +30,7 @@ constexpr MaterialNodeDefinition DepthDefinitions[] = {
     MaterialNode("Material.SceneDepth")
         .Properties(&GeneratedType<SceneDepthProperties>::Schema)
         .Pins(SceneDepthPins)
+        .DynamicPins(&SceneInputDisplayNames<SceneDepthProperties>)
         .Menu("Scene Depth", "Depth", "Depth", "Scene Depth.")
         .Features(ToMask(MaterialContextFeature::Scene)),
     MaterialNode("Material.DepthFade")

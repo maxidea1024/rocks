@@ -419,7 +419,8 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     // 주인(upper)보다 잎 쪽의 static override(variant의 스위치)는 쿠킹 안 된 패키지라 Warning이다.
     CHECK(warnings.Take() == 1);
 
-    // 엔진 기본 머티리얼 루트에서 trait만 덮은 인스턴스는 경고하지 않는다(쿠킹 판정과 같다).
+    // 엔진 기본 머티리얼 루트에서도 trait만 덮은 인스턴스는 변형이라 경고한다(쿠킹 판정·색인
+    // 태그와 같은 규칙 — 12.11절 MS7c).
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, leaf, [](MaterialInstance& value) noexcept {
             value.traitOverrides.blendMode = BlendMode::Masked;
@@ -433,7 +434,7 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
         return true;
     }));
     REQUIRE(resolve(leaf));
-    CHECK(warnings.Take() == 0);
+    CHECK(warnings.Take() == 1);
 
     // MS7a2: 번호가 루트 표 크기 이상이면 주인 사슬의 layerTextures다(루트 표 ++ 레이어 표).
     REQUIRE(fillPermutation(variant, 1, true));
