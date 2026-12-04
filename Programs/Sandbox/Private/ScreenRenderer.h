@@ -12,7 +12,10 @@
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
 #include <RenderGraph/GraphResourcePool.h>
+#include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/RendererLaneScenes.h>
+#include <Task/WorkerScheduler.h>
 #include <UiRender/UiFramePacket.h>
 #include <UiRender/UiLaneRenderer.h>
 
@@ -121,6 +124,11 @@ struct ScreenPacket {
     // 창은 window여야 한다.
     ui::UiFramePacket ui;
     Span<const ScreenItem> items;
+    // 게임 lane 렌더 장면 연결의 packet이다(Docs/Design/Renderer 23.7절 RS0b4d — 월드 순, 사라진
+    // 장면은 먼저 적용한다). 비어 있지 않고 장면 색이 나오면 내장 items 대신 Renderer 장면을 tone
+    // map한다.
+    Span<const render::RendererFramePacket> scenes;
+    Span<const render::RenderSceneId> removedScenes;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,
@@ -173,6 +181,8 @@ struct ScreenRendererStats {
     uint64 uiFailures = 0;
     // 텍스처 표시로 그린 프레임 수다.
     uint64 inspectorFrames = 0;
+    // Renderer 장면(게임 월드 — RS0b4d)을 tone map한 프레임 수다.
+    uint64 rendererSceneFrames = 0;
     // 텍스처 표시가 준비되지 않은 handle을 대체(typed 대체·검정)로 그린 프레임 수다.
     uint64 inspectorFallbacks = 0;
 };
@@ -237,6 +247,16 @@ private:
     // 셰이더 교체 뒤 요청과 UI 파이프라인을 새 집합으로 다시 만든다. 요청 준비가 실패하면 false다
     // (UI 다시 만들기 실패는 Error를 남기고 옛 UI 파이프라인으로 계속 그린다).
     bool ApplyShaderSwap(render::RenderFrameContext& context) noexcept;
+    // Renderer 장면(packet.scenes)을 그리고 첫 장면 색을 tone map한다. 장면 색이 없으면(view 없음)
+    // false이고 아무 pass도 더하지 않는다(호출자가 내장 장면으로 그린다).
+    bool AddRendererScenes(render::RenderFrameContext& context, render::RenderGraph& graph,
+                           graphics::SwapChainHandle swapChain,
+                           const ScreenPacket& packet) noexcept;
+    // 장면 색을 스왑체인에 tone map한다(스왑체인 첫 pass — Clear). 실패하면 false다.
+    bool AddTonemapPass(render::RenderGraph& graph, render::GraphTexture sceneColor,
+                        graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
+    // 그래프 실행 뒤 장면 도우미가 넘긴 handle을 lane Retire한다.
+    void RetireSceneHandles(render::RenderLaneContext& context) noexcept;
     // 장면 pass(BasePass·Tonemap)를 더한다. 실패하면 false다(통계를 올렸다).
     bool AddScenePasses(render::RenderFrameContext& context, render::RenderGraph& graph,
                         graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
@@ -280,6 +300,12 @@ private:
     uint32 captureWidth_ = 0;
     uint32 captureHeight_ = 0;
     ScreenRendererStats stats_;
+    // Renderer 장면 도우미(RS0b4d)다. 열지 못하면 장면 packet을 무시하고 내장 장면을 그린다.
+    WorkerScheduler scheduler_;
+    render::RendererLaneScenes scenes_;
+    Array<render::RenderHandle> sceneRetired_;
+    Array<render::RendererSceneOutput> sceneOutputs_;
+    bool scenesWarned_ = false;
     bool opened_ = false;
     // UI를 뺀 프레임의 Warning을 이미 남겼다.
     bool uiWarned_ = false;

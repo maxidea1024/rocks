@@ -7,6 +7,7 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
 #include <SparksVm/VmSession.h>
+#include "ScriptMath.h"
 
 // 등록한 Sparks 클래스의 기록이다(Docs/Design/ScriptRuntime.ko.md 10절 — EI2d2). TypeRegistry는
 // 함수표의 `external` 포인터와 externalInstance context를 보관하므로 기록은 등록 동안 주소가
@@ -24,6 +25,10 @@ struct ScriptFieldRecord {
     ScriptClassRecord* owner = nullptr;
     Guid id{};
     ValueKind kind = ValueKind::Opaque;
+    // 필드 이름(모듈 문자열 — 모듈은 등록보다 오래 산다)과 수학 미러 필드의 표 항목(12절 EI2f8a —
+    // 아니면 null)이다.
+    StringView name;
+    const script_math::MathMirror* mirror = nullptr;
     sparks::VmFieldLocation location;
     RuntimeExternalFieldOps ops;
 };
@@ -56,6 +61,12 @@ struct ScriptClassRecord {
 
 // 클래스 등록·instance hook·객체 밖 함수표의 구현이다(ScriptRuntime의 friend — ScriptClasses.cpp).
 struct ScriptClassOps;
+
+// VM이 바꾼 스크립트 필드(record 사슬의 FieldId field)의 값을 엔진 필드가 담을 수 없으면(Color의
+// float 범위 밖 성분 — 12절 EI2f8a) 필드 이름과 함께 원인 경고를 남긴다. 엔진 load(저장·경로
+// 읽기)가 실패하기 전에 원인을 알린다(FlushFieldWrites가 부른다).
+void WarnUnstorableScriptField(ScriptRuntime& runtime, uint64 handle,
+                               const ScriptClassRecord& record, const Guid& field) noexcept;
 
 } // namespace detail
 
