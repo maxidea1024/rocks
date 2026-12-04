@@ -893,6 +893,12 @@ internal sealed class ClassModel
     // SchemaValidator가 본다(RMC2203).
     public string EffectiveToolName => ToolName.Length != 0 ? ToolName : TypeToolName.Default(Name);
 
+    // 타입 편집 메타데이터다(Docs/Design/EditorMetadata 2.9절): Editor는 이 모듈 선언이 쓴 값, EffectiveEditor는 부모와 병합한 값이다
+    // (SchemaValidator가 채우고 생성 블록·descriptor가 쓴다 — import 클래스는 descriptor에서 온 병합 값).
+    public TypeEditorSpec Editor { get; init; } = TypeEditorSpec.None;
+
+    public TypeEditorSpec EffectiveEditor { get; set; } = TypeEditorSpec.None;
+
     // ROCKS_NATIVE 멤버다(스키마에 넣지 않고 생성 코드의 static_assert만 받는다).
     public List<NativeMemberModel> NativeMembers { get; } = [];
 

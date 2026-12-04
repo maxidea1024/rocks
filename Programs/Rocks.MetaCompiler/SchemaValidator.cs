@@ -1710,6 +1710,8 @@ internal static partial class SchemaValidator
         }
 
         // 편집 메타데이터 지정자의 형식별 규칙(Docs/Design/EditorMetadata 4.1절 — 상속 필드까지 모은 뒤에 본다: DisplayAfter).
+        // 타입 편집 메타 병합이 먼저다(필드 범주 대소문자 검사가 병합한 범주 목록을 본다).
+        ValidateTypeEditors(classes, name => classes.TryGetValue(name, out ClassModel? own) ? own : imported.GetValueOrDefault(name));
         ValidateEditorFields(classes, Find, name => classes.TryGetValue(name, out ClassModel? own) ? own : imported.GetValueOrDefault(name), engineModule);
         return new(classes, ordered, imported);
     }
