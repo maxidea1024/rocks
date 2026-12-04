@@ -39,6 +39,9 @@ private:
     // class 초기화 함수 `<Class>.$init`(SparksRuntime 2.1절): 자기 필드의 초기값(없으면 0·null이
     // 아닌 0 값)을 선언 순으로 this에 쓴다.
     bool BuildInitializer() noexcept;
+    // Sparks struct 기본값 함수 `<Struct>.$default`(ScriptRuntime 12절 EI2f8e3b — `S()`와 같은
+    // 내림).
+    bool BuildStructDefault() noexcept;
     void Fail(ErrorCode error) noexcept;
 
     // ---- 블록·명령·값(IrBuilder.cpp) ----

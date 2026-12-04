@@ -259,3 +259,11 @@ L0:
     b6 = NEW.COLLECTION Map()    ; 18:5
     SETF r0.Door.Scores, b6    ; 18:5
     RETURN    ; 88:1
+
+function Stats.$default()
+  s0: int [I64]
+  b1: Stats
+L0:
+    s0 = LOADINT 1    ; 7:1
+    b1 = NEW Stats(Level: s0)    ; 7:1
+    RETURN b1    ; 7:1

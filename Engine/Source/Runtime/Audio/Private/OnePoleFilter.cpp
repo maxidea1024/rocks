@@ -87,12 +87,14 @@ float OnePoleLowPass::ComputeCoefficient(float cutoffHz, uint32 sampleRate) noex
     return static_cast<float>(PlatformMath::Exp(-math::Pi<double> * normalized));
 }
 
-Result<void> OnePoleLowPass::SetCutoff(float cutoffHz, uint32 interpFrames) noexcept {
+Result<void> OnePoleLowPass::SetCutoff(float cutoffHz, uint32 interpFrames,
+                                       OnePoleBypass bypassMode) noexcept {
     if (!IsValidCutoff(cutoffHz)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const bool bypass = cutoffHz >= FilterBypassFrequency - FilterFrequencyTolerance;
+    const bool bypass = bypassMode == OnePoleBypass::Mixer &&
+                        cutoffHz >= FilterBypassFrequency - FilterFrequencyTolerance;
     SetCoefficient(cutoffHz, bypass ? 0.0f : ComputeCoefficient(cutoffHz, sampleRate_), bypass,
                    interpFrames);
     return Result<void>::Success();
@@ -152,7 +154,8 @@ float OnePoleHighPass::ComputeCoefficient(float cutoffHz, uint32 sampleRate) noe
     return static_cast<float>(g / (1.0 + g));
 }
 
-Result<void> OnePoleHighPass::SetCutoff(float cutoffHz, uint32 interpFrames) noexcept {
+Result<void> OnePoleHighPass::SetCutoff(float cutoffHz, uint32 interpFrames,
+                                        OnePoleBypass bypassMode) noexcept {
     if (!IsValidCutoff(cutoffHz)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -160,7 +163,8 @@ Result<void> OnePoleHighPass::SetCutoff(float cutoffHz, uint32 interpFrames) noe
     // 보관하는 차단 주파수도 UE처럼 자른 값이다.
     const float nyquistLimit = 0.5f * static_cast<float>(sampleRate_) - HighPassNyquistMargin;
     const float cutoff = math::Min(cutoffHz, nyquistLimit);
-    const bool bypass = cutoff <= FilterMinFrequency + FilterFrequencyTolerance;
+    const bool bypass = bypassMode == OnePoleBypass::Mixer &&
+                        cutoff <= FilterMinFrequency + FilterFrequencyTolerance;
     SetCoefficient(cutoff, bypass ? 0.0f : ComputeCoefficient(cutoff, sampleRate_), bypass,
                    interpFrames);
     return Result<void>::Success();

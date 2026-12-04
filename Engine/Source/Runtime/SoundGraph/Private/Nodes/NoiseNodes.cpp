@@ -1,6 +1,7 @@
 #include "SoundNodeList.h"
 #include "SoundNodeValues.h"
 
+#include <Audio/EnvelopeDetector.h>
 #include <Audio/Noise.h>
 #include <Core/Move.h>
 #include <Platform/PlatformMath.h>
@@ -335,25 +336,12 @@ void ExecutePerlin(void* state, const SoundNodeContext& context) noexcept {
     perlin.frames += context.frames;
 }
 
-// --- Envelope Follower ---
+// --- Envelope Follower(공용 감지기 — 3.57.39절) ---
 
-enum class FollowMode : int32 {
-    Peak = 0,
-    MeanSquared = 1,
-    RootMeanSquared = 2
-};
-
-// UE FEnvelopeFollower: analog 시간 상수와 MS 분석 창(5 ms)이다.
-constexpr double FollowAnalogTimeConstant = 1.00239343;
-constexpr double FollowWindowMs = 5.0;
-constexpr double FollowMillisecondsPerSecond = 1000.0;
 constexpr double DefaultFollowAttackSeconds = 0.01;
 constexpr double DefaultFollowReleaseSeconds = 0.1;
-
-struct FollowState {
-    double meanSquare = 0.0;
-    double envelope = 0.0;
-};
+constexpr double FollowMillisecondsPerSecond = 1000.0;
+constexpr int32 LastFollowMode = static_cast<int32>(audio::EnvelopePeakMode::RootMeanSquared);
 
 Result<void> DescribeEnvelopeFollower(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
     layout.AddInput("Enable", SoundPinType::Bool, SoundValue::Bool(true));
@@ -363,31 +351,22 @@ Result<void> DescribeEnvelopeFollower(const SoundNodeSettings&, SoundNodeLayout&
     layout.AddInput("Release Time", SoundPinType::Time,
                     SoundValue::Time(DefaultFollowReleaseSeconds));
     layout.AddInput("Peak Mode", SoundPinType::Int,
-                    SoundValue::Int(static_cast<int32>(FollowMode::Peak)));
+                    SoundValue::Int(static_cast<int32>(audio::EnvelopePeakMode::Peak)));
     layout.AddOutput("Envelope", SoundPinType::Float);
     layout.AddOutput("Audio Envelope", SoundPinType::Audio);
     return Result<void>::Success();
 }
 
 usize FollowStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(FollowState);
+    return sizeof(audio::EnvelopeState);
 }
 
 void InitFollow(void* state, const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    (void)ConstructAt<FollowState>(state);
-}
-
-// 평활 계수다(ms ≤ 0은 0 — 바로).
-double FollowCoefficient(double seconds, double rate) noexcept {
-    const double milliseconds = seconds * FollowMillisecondsPerSecond;
-    return milliseconds > 0.0
-               ? platform::PlatformMath::Exp(-FollowMillisecondsPerSecond *
-                                             FollowAnalogTimeConstant / (milliseconds * rate))
-               : 0.0;
+    (void)ConstructAt<audio::EnvelopeState>(state);
 }
 
 void ExecuteEnvelopeFollower(void* state, const SoundNodeContext& context) noexcept {
-    FollowState& follow = *static_cast<FollowState*>(state);
+    audio::EnvelopeState& follow = *static_cast<audio::EnvelopeState*>(state);
     float* out = context.AudioOut(1);
     if (!context.BoolIn(0)) {
         // 꺼지면 0이고 상태는 그대로다(UE).
@@ -399,30 +378,19 @@ void ExecuteEnvelopeFollower(void* state, const SoundNodeContext& context) noexc
         return;
     }
 
-    const double rate = static_cast<double>(context.environment->mixRate);
-    const double attack = FollowCoefficient(context.TimeIn(2), rate);
-    const double release = FollowCoefficient(context.TimeIn(3), rate);
-    const double window =
-        platform::PlatformMath::Exp(-FollowMillisecondsPerSecond / (rate * FollowWindowMs));
     int32 mode = context.IntIn(4);
-    mode = mode < 0 ? 0 : (mode > static_cast<int32>(FollowMode::RootMeanSquared) ? 2 : mode);
+    mode = mode < 0 ? 0 : (mode > LastFollowMode ? LastFollowMode : mode);
+    const audio::EnvelopeDetector detector = audio::MakeEnvelopeDetector(
+        context.environment->mixRate,
+        static_cast<float>(context.TimeIn(2) * FollowMillisecondsPerSecond),
+        static_cast<float>(context.TimeIn(3) * FollowMillisecondsPerSecond),
+        static_cast<audio::EnvelopePeakMode>(mode), true);
     const float* in = context.AudioIn(1);
     for (uint32 frame = 0; frame < context.frames; ++frame) {
-        const double sample = in[frame];
-        double detected = sample < 0.0 ? -sample : sample;
-        if (mode != static_cast<int32>(FollowMode::Peak)) {
-            follow.meanSquare = (1.0 - window) * sample * sample + window * follow.meanSquare;
-            detected = mode == static_cast<int32>(FollowMode::RootMeanSquared)
-                           ? platform::PlatformMath::Sqrt(follow.meanSquare)
-                           : follow.meanSquare;
-        }
-
-        const double coefficient = follow.envelope <= detected ? attack : release;
-        follow.envelope = coefficient * (follow.envelope - detected) + detected;
-        out[frame] = static_cast<float>(follow.envelope);
+        out[frame] = audio::NextEnvelope(detector, follow, in[frame]);
     }
 
-    context.FloatOut(0) = static_cast<float>(follow.envelope);
+    context.FloatOut(0) = follow.envelope;
 }
 
 } // namespace
